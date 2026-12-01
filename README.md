@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://crates.io/crates/synop"><img src="https://img.shields.io/crates/v/synop.svg" alt="Crates.io" /></a>
-  <a href="https://pypi.org/project/synop/"><img src="https://img.shields.io/pypi/v/synop.svg" alt="PyPI" /></a>
+  <a href="https://pypi.org/project/synop-rs/"><img src="https://img.shields.io/pypi/v/synop-rs.svg" alt="PyPI" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg" alt="License: MIT OR Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/rust-1.75%2B-orange.svg" alt="Rust 1.75+" />
 </p>
@@ -80,7 +80,7 @@ fn main() {
 Install from PyPI (once published) or build locally with `maturin`:
 
 ```bash
-pip install synop
+pip install synop-rs
 ```
 
 ```python
