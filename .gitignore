@@ -1,0 +1,29 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+Cargo.lock
+
+# Python / maturin artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+*.dylib
+.venv/
+venv/
+build/
+dist/
+wheels/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

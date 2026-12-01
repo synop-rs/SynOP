@@ -1,0 +1,50 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "synop"
+version = "0.0.1"
+description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT OR Apache-2.0" }
+authors = [
+    { name = "SynOP Contributors" },
+]
+keywords = [
+    "deep-learning",
+    "machine-learning",
+    "pytorch",
+    "rust",
+    "tensor",
+    "gpu",
+    "tpu",
+    "npu",
+]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/synop-rs/SynOP"
+Repository = "https://github.com/synop-rs/SynOP"
+Issues = "https://github.com/synop-rs/SynOP/issues"
+
+[tool.maturin]
+features = ["extension-module"]
+module-name = "synop"

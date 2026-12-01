@@ -1,0 +1,26 @@
+[package]
+name = "synop"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.75"
+description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/synop-rs/SynOP"
+homepage = "https://github.com/synop-rs/SynOP"
+documentation = "https://docs.rs/synop"
+keywords = ["deep-learning", "machine-learning", "tensor", "gpu", "ai"]
+categories = ["science", "algorithms", "hardware-support"]
+exclude = [".github/", "target/"]
+
+[lib]
+name = "synop"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+python = ["dep:pyo3"]
+extension-module = ["python", "pyo3/extension-module"]
+
+[dependencies]
+pyo3 = { version = "0.23", optional = true }
