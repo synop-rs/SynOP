@@ -1,0 +1,55 @@
+@startuml SynOP_Component_19_Framework_Control_And_Transactions
+title SynOP Component 19 — synop-framework::control: ControlPlane, CheckpointLifecycle & Atomic Rollback
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IFrameworkControl\n(register_model / tick / apply_action / audit_log)" as I_FWC
+interface "ICheckpointLifecycle\n(save_sharded / load_version / snapshot / gc)" as I_CKPT
+interface "IModelRuntime & IWeightBufferView\n(from synop-model L4)" as I_MOD #DCFCE7
+interface "IServingGovernancePort\n(from synop-serve L5)" as I_SRV #E0F2FE
+interface "IProbeInspect & IInterventionControl\n(from synop-inspect L3b)" as I_INSP #FEF9C3
+interface "IMlTranslator\n(from synop-translate)" as I_TR #FEF3C7
+
+package "synop-framework::control (L6 Sole Owner of Governance, Checkpointing & Rollback)" #DBEAFE {
+
+  package "1. Closed-Loop Control Runtime" #FFFFFF {
+    component "ControlPlaneRuntime\n(Observe -> Analyze -> Decide -> Act Cycle\nManages Multiple ModelHandles & ServingHandles)" as CPRT
+    component "PolicyGuardEngine\n(Declarative GuardRules over repr(C) InspectionReports:\nParam Rank Collapse / Grad Conflict / Quant SQNR Drop)" as PGENG
+    component "DeterministicAuditLogger\n(Immutable Step-Stamped Decision, Action & Outcome Log)" as ALOG
+    CPRT --> PGENG
+    CPRT --> ALOG
+  }
+
+  package "2. Path-Addressed Precision Control" #DCFCE7 {
+    component "PrecisionHandleDispatcher\n(Glob PathSelector e.g. backbone::blocks.18..31.mlp.*\nActions: Freeze / LrScale / SetStorageFormat /\nGradMask / GradProjectOut / Steer / SwapAdapter /\nRebalanceCpuPartition)" as PHDSP
+  }
+
+  package "3. L6-Exclusive Checkpoint Lifecycle & Atomic Transactions" #FEF9C3 {
+    component "CheckpointLifecycleManager\n(Sole Owner of Persistence: Sharded Async Save/Load,\nLineage Versioning, Retention & GC — Zero Logic in L0-L5)" as CKPTM
+    component "ControlTransactionManager\n(BeginTx -> Pre-Action Snapshot -> Apply Action ->\nVerification Micro-Probe -> Commit or Atomic Rollback)" as TXM
+    TXM --> CKPTM : "Snapshot / Restore"
+  }
+}
+
+' Provided Interfaces
+CPRT -up- I_FWC
+TXM -up- I_FWC
+CKPTM -up- I_CKPT
+
+' Internal Collaborations
+PGENG --> TXM : "Emit ControlAction(s)"
+TXM --> PHDSP : "Apply Atomically"
+TXM --> ALOG : "Record Commit/Rollback"
+
+' Lower Dependencies
+CPRT ..> I_INSP : "Observe repr(C) Reports"
+PHDSP ..> I_MOD : "PrecisionMap / Adapter / State"
+PHDSP ..> I_SRV : "Quota / AdapterRoute / Telemetry"
+PHDSP ..> I_INSP : "Dynamic Probe / GradProjectOut"
+CKPTM ..> I_MOD : "Stream Raw Weight Views"
+CKPTM ..> I_TR : "Export/Import Formats"
+
+@enduml

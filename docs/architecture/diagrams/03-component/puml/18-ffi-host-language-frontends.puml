@@ -1,0 +1,53 @@
+@startuml SynOP_Component_18_FFI_Host_Language_Frontends
+title SynOP Component 18 — synop-ffi::frontends: Python (PyO3), Java (Panama FFM) & C/C++ Compiler Frontends
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "ICAbiIrBuilder\n(from Component 17)" as I_IR #DBEAFE
+interface "INativeCodegenAbi\n(JIT FnPtr / AOT .dll-.so from Component 17)" as I_CG #DCFCE7
+interface "IBinaryMemoryAbi\n(TensorDesc / DLPack / Arrow C from Component 17)" as I_BM #FEF9C3
+
+package "synop-ffi::frontends (Compiler-Level Multi-Language Frontends & Native Bindings)" #E0E7FF {
+
+  package "1. Python Frontend (synop-rs PyPI Wheel)" #FFFFFF {
+    component "PyO3NoGilExtension\n(synop.cpython-*.so/.pyd | py.allow_threads() No-GIL\nDirect In-Memory JIT Function Pointer Dispatch)" as PY_EXT
+    component "PythonAstBytecodeTracer\n(@synop.jit Decorator: Captures Python AST/Bytecode\nDirectly into SynOP SSA IR via C-ABI IR Builder)" as PY_AST
+    component "PythonDlPackArrowPort\n(DLPack v1.0 & Arrow C Data Protocol\nZero-Copy Interop with PyTorch, JAX, NumPy, Polars)" as PY_MEM
+    PY_AST --> PY_EXT
+    PY_MEM --> PY_EXT
+  }
+
+  package "2. Java / Kotlin JVM Frontend (synop-java.jar)" #FEF3C7 {
+    component "PanamaFfmSymbolLinker\n(JDK 22+ SymbolLookup + Linker.downcallHandle\nDirectly Binds libsynop.dll/.so & AOT/JIT FnPtrs\nZero JNI Overhead; Optional Legacy JNI Shim)" as JV_FFM
+    component "JvmCodeReflectionFrontend\n(Babylon Code Reflection & Fluent Native IR Builder\nEmits Directly into SynOP SSA IR)" as JV_IR
+    component "OffHeapMemorySegmentBridge\n(java.lang.foreign.Arena + MemorySegment <-> TensorDesc\nAutoCloseable Deterministic Free, Zero GC Pause)" as JV_MEM
+    JV_IR --> JV_FFM
+    JV_MEM --> JV_FFM
+  }
+
+  package "3. Native C / C++20 Frontend (synop.h / synop.hpp)" #DCFCE7 {
+    component "CppRaiiAndExprTemplates\n(Zero-Overhead RAII Handles + Expression Templates\nDirect Compile-Time / Runtime IR Construction)" as CP_ET
+    component "DirectDllAndJitInvoker\n(Static/Dynamic Link libsynop & AOT model.dll/.so\nDirect extern C JIT Function Pointer Invocation)" as CP_INV
+    component "ClangLlvmIrOptionalBridge\n(Optional LLVM/MLIR Dialect Bridge for C++ Kernels)" as CP_LLVM
+    CP_ET --> CP_INV
+    CP_LLVM -[hidden]-> CP_ET
+  }
+}
+
+' Bindings to Component 17 Core Compiler/Binary ABI
+PY_AST ..> I_IR
+PY_EXT ..> I_CG
+PY_MEM ..> I_BM
+
+JV_IR ..> I_IR
+JV_FFM ..> I_CG
+JV_MEM ..> I_BM
+
+CP_ET ..> I_IR
+CP_INV ..> I_CG
+CP_INV ..> I_BM
+
+@enduml

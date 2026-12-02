@@ -1,7 +1,7 @@
 # 03. Model Organization, Serving Engine & Compiler-Level Dual-Axis Interop (`synop-model` · `synop-serve` · `synop-translate` · `synop-ffi`)
 
 > **Status**: Design Frozen (Baseline v1.1 — Strict Layer Purity & Compiler-Level ABI)
-> **Diagrams**: [05-model-and-serving.puml](diagrams/03-component/puml/05-model-and-serving.puml) · [03-ml-framework-translation.puml](diagrams/05-sequence/puml/03-ml-framework-translation.puml) · [06-cross-language-ffi.puml](diagrams/03-component/puml/06-cross-language-ffi.puml)
+> **Diagrams**: [13-model-composition-and-state.puml](diagrams/03-component/puml/13-model-composition-and-state.puml) · [14-serve-scheduler-and-paged-kv.puml](diagrams/03-component/puml/14-serve-scheduler-and-paged-kv.puml) · [16-translate-ml-ir-and-weights.puml](diagrams/03-component/puml/16-translate-ml-ir-and-weights.puml) · [17-ffi-compiler-abi-and-jit-dll.puml](diagrams/03-component/puml/17-ffi-compiler-abi-and-jit-dll.puml) · [03-ml-framework-translation.puml](diagrams/05-sequence/puml/03-ml-framework-translation.puml)
 
 ## 1. Layer 4: `synop-model` (다중 뉴럴넷 조직 & 런타임 모델 단위)
 

@@ -1,5 +1,5 @@
-@startuml SynOP_Comp_Z1_01_DType_Internals
-title SynOP Component Zone 1-1 — synop-dtype Internals (Zero-Dep, no_std Numeric & Quantization Engine)
+@startuml SynOP_Component_01_DType_Internals
+title SynOP Component 01 — synop-dtype Internals (Zero-Dep, no_std Numeric & Quantization Engine)
 
 skinparam shadowing false
 skinparam roundcorner 6

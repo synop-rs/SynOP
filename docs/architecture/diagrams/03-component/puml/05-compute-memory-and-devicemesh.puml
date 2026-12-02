@@ -1,0 +1,69 @@
+@startuml SynOP_Component_05_Compute_Memory_And_DeviceMesh
+title SynOP Component 05 — synop-compute: Unified/Paged Memory Pool & DeviceMesh SPMD Scheduler
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IUnifiedMemoryPool\n(alloc_buffer / cow_clone / register_external / pressure_hook)" as I_UMEM
+interface "IPagedBlockAllocator\n(alloc_page / retain_prefix / free_page / stats)" as I_PAGED
+interface "IDeviceMeshScheduler\n(propagate_sharding / insert_collectives / dispatch_streams)" as I_MESH
+interface "IHardwareDevice & ICollectiveDriver\n(from synop-hal)" as I_HAL #F1F5F9
+
+package "synop-compute::memory (Unified, Paged & OOM-Safe Memory Subsystem)" #FEF3C7 {
+
+  package "1. Unified Buffer Ownership & External Zero-Copy" #FFFFFF {
+    component "UnifiedBufferTable\n(Arc<UnifiedBuffer> Ownership + Copy-on-Write\nHost/Device Residency State Machine)" as UBT
+    component "ExternalBufferRegistry\n(DLPack v1.0 / C Ptr / JVM MemorySegment\nAttach ExternalBufferDeleter After Stream Event)" as EXTB
+    UBT --> EXTB
+  }
+
+  package "2. Hardware-Matched Backing Allocators" #DBEAFE {
+    component "UmaZeroCopyAllocator\n(Apple Silicon / SoC Shared Physical Pages\nZero H2D / D2H Copy)" as UMA
+    component "DiscreteSlabBuddyPool\n(CUDA/ROCm/TPU/NPU HBM Sub-Allocator\nLow-Fragmentation Bucketed Free Lists)" as SLAB
+    component "PagedBlockPool\n(Fixed-Size Page Blocks + Ref-Counted Sharing\nFoundation for L5 Paged KV & Radix Prefix Cache)" as PPOOL
+    component "PinnedStagingRing\n(Page-Locked Async H2D / D2H DMA Pipeline)" as PRING
+    UMA -[hidden]-> SLAB
+    SLAB -[hidden]-> PPOOL
+    PPOOL -[hidden]-> PRING
+  }
+
+  package "3. Memory Pressure & OOM Recovery" #FEE2E2 {
+    component "OomPressureGuard\n(Watermark Monitor:\n1. Drain DeferredFree -> 2. Evict/Offload ->\n3. Mark Rematerializable -> 4. Retry Alloc)" as OOM
+  }
+
+  UBT --> UMA
+  UBT --> SLAB
+  UBT --> PPOOL
+  UBT --> PRING
+  SLAB --> OOM
+  PPOOL --> OOM
+}
+
+package "synop-compute::mesh (Multi-Device & SPMD Distribution)" #E0F2FE {
+  component "DeviceMeshTopology\n(N-D Processor Grid e.g. [dp=2, tp=4]\nHeterogeneous CPU + GPU + TPU + NPU Map)" as MTOP
+  component "ShardingPropagator\n(PartitionSpec: Replicated | Sharded(axis)\nAuto-Infer Output Sharding per Op)" as SPROP
+  component "CollectiveInsertionPass\n(Emit AllReduce / AllGather / ReduceScatter /\nAllToAll / P2P on Sharding Mismatch)" as CINS
+  component "MultiStreamEventDispatcher\n(Coordinate Compute / Comm / Telemetry Streams\nvia Cross-Stream EventHandle Barriers)" as MSTR
+
+  MTOP --> SPROP
+  SPROP --> CINS
+  CINS --> MSTR
+}
+
+' Provided Interfaces
+UBT -up- I_UMEM
+PPOOL -up- I_PAGED
+MSTR -up- I_MESH
+SPROP -up- I_MESH
+
+' Lower Dependencies
+UMA ..> I_HAL
+SLAB ..> I_HAL
+PPOOL ..> I_HAL
+PRING ..> I_HAL
+MSTR ..> I_HAL
+CINS ..> I_HAL
+
+@enduml

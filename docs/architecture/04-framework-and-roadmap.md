@@ -1,7 +1,7 @@
 # 04. Framework Control Plane & Waterfall Implementation Roadmap (`synop-framework`)
 
 > **Status**: Design Frozen (Baseline v1.1 — L6 Ownership of Training / RL / Checkpointing / Precision Control)
-> **Diagrams**: [07-framework-control-plane.puml](diagrams/03-component/puml/07-framework-control-plane.puml) · [04-e2e-precision-control.puml](diagrams/05-sequence/puml/04-e2e-precision-control.puml)
+> **Diagrams**: [19-framework-control-and-transactions.puml](diagrams/03-component/puml/19-framework-control-and-transactions.puml) · [20-framework-workflow-plugins.puml](diagrams/03-component/puml/20-framework-workflow-plugins.puml) · [04-e2e-precision-control.puml](diagrams/05-sequence/puml/04-e2e-precision-control.puml)
 
 ## 1. Layer 6: `synop-framework` (상위 워크플로 · 체크포인트 수명주기 · 정밀 제어 평면)
 

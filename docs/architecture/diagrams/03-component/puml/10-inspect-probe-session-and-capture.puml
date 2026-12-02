@@ -1,0 +1,61 @@
+@startuml SynOP_Component_10_Inspect_Probe_Session_And_Capture
+title SynOP Component 10 — synop-inspect::session: Zero-Cost Probe Session, OOM-Safe Capture & Interventions
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IProbeInspect\n(attach / detach / run_static / collect_report)" as I_PI
+interface "IInterventionControl\n(attach_forward_op / attach_grad_op / clear)" as I_INT
+interface "IProbeIrHook & IPathRegistry\n(from synop-nn L3a)" as I_NN #ECFCCB
+interface "ICpuPartitionControl\n(CorePartition::Inspect from synop-hal)" as I_HAL #F1F5F9
+
+package "synop-inspect::session (Zero-Cost When Detached, OOM-Safe When Active)" #FEF9C3 {
+
+  package "1. Session Lifecycle & Path Resolution" #FFFFFF {
+    component "ProbeSessionManager\n(Attach / Detach Lifecycle + ProbeSignature Hash\nEmpty Signature -> 0.0% JIT Runtime Overhead)" as SESS
+    component "PathSelectorResolver\n(Resolve Glob/Range e.g. blocks.16..24.mlp.*\ninto Exact ParamPath / GradPath / NodePath Sets)" as RES
+    component "ProbePlanCompiler\n(Merge Multi-Analyzer ProbeSpecs into Single\nDeduplicated IR Weaving Plan)" as PCOMP
+    SESS --> RES
+    RES --> PCOMP
+  }
+
+  package "2. 3-Tier OOM-Safe Capture Engine" #DBEAFE {
+    component "OnlineReduceDispatcher\n(Default: Compute Top-k RandSVD / Norm / SNR\nIn-HBM and Immediately Discard Raw Tensor)" as ONL
+    component "SampledWindowGate\n(Step Interval / Probabilistic Token Sampling /\nConditional Anomaly Trigger Gate)" as SAMP
+    component "AsyncOffloadRingBridge\n(Event-Gated D2H -> Pinned Ring Buffer ->\nIsolated CorePartition::Inspect; Drop-on-Full Zero-Stall)" as OFFL
+    SAMP --> ONL
+    SAMP --> OFFL
+  }
+
+  package "3. Forward & Backward Intervention Executors" #FEE2E2 {
+    component "ForwardInterventionExecutor\n(Patch(tensor) / Steer(dir, alpha) / Clamp(min, max))" as F_INT
+    component "GradientInterventionExecutor\n(GradMask / GradProjectOut(subspace) / LayerGradClip)" as G_INT
+    F_INT -[hidden]-> G_INT
+  }
+
+  package "4. Zero-Copy Native Binary Report Assembly" #DCFCE7 {
+    component "NativeBinaryReportAssembler\n(Emit repr(C) Metric Structs + Arrow C Data /\nTensorDescriptor Spectrum Views — Zero JSON RPC)" as BREP
+  }
+}
+
+' Provided Interfaces
+SESS -up- I_PI
+BREP -up- I_PI
+F_INT -up- I_INT
+G_INT -up- I_INT
+
+' Internal Flow
+PCOMP --> SAMP
+PCOMP --> F_INT
+PCOMP --> G_INT
+ONL --> BREP
+OFFL --> BREP
+
+' External Dependencies
+RES ..> I_NN : "PathRegistry Lookup"
+PCOMP ..> I_NN : "Weave / Strip IR Probes"
+OFFL ..> I_HAL : "Isolated Inspect Cores"
+
+@enduml

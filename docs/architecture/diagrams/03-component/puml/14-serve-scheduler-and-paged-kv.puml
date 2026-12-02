@@ -1,0 +1,57 @@
+@startuml SynOP_Component_14_Serve_Scheduler_And_Paged_KV
+title SynOP Component 14 — synop-serve::core: Continuous Batching, Paged KV Radix Cache & Sampling
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IServingCore\n(submit / cancel / step / stream_tokens / stats)" as I_SC
+interface "IKvCacheControl\n(allocate_seq / share_prefix / preempt / free_seq)" as I_KVC
+interface "IModelRuntime\n(from synop-model L4)" as I_MOD #DCFCE7
+interface "IPagedBlockAllocator & IUnifiedMemoryPool\n(from synop-compute L1)" as I_L1 #FEE2E2
+
+package "synop-serve::core (Pure High-Throughput Inference Core)" #E0F2FE {
+
+  package "1. Admission, Continuous Batching & Preemption" #FFFFFF {
+    component "EngineCoreQueue\n(Async Request Admission / Cancellation /\nBackpressure / Tenant Quota Enforcement)" as ECQ
+    component "ContinuousBatchScheduler\n(Iteration-Level Batching: Chunked Prefill +\nDecode Interleaving / Priority Queue)" as CBS
+    component "PreemptionCoordinator\n(Memory-Pressure Recovery:\nSwap-Out to Pinned Host RAM or Recompute Policy)" as PREM
+    ECQ --> CBS
+    CBS --> PREM
+  }
+
+  package "2. Paged KV-Cache, Prefix Sharing & Hybrid SSM" #DCFCE7 {
+    component "PagedKvBlockTable\n(Logical Token Pos -> L1 Fixed Physical Pages\nSub-4% Memory Fragmentation)" as PKVT
+    component "PrefixRadixCache\n(Radix Tree Ref-Counted Shared Prompt Blocks\nZero-Copy System Prompt Reuse)" as RADIX
+    component "HybridSsmStatePool\n(Unified Management of Attention KV Pages +\nFixed-Size SSM/Mamba Recurrent Slots)" as HSSM
+    RADIX --> PKVT
+    PKVT -[hidden]-> HSSM
+  }
+
+  package "3. Deterministic Sampling & Structured Decoding" #FEF9C3 {
+    component "LogitProcessorChain\n(Temperature / Top-k / Top-p / Min-p /\nRepetition Penalty / Guided Grammar FSM Mask)" as LPROC
+    component "StatelessTokenSampler\n(Philox Counter-Based Reproducible Sampling — ADR-002)" as SAMP
+    LPROC --> SAMP
+  }
+}
+
+' Provided Interfaces
+ECQ -up- I_SC
+SAMP -up- I_SC
+PKVT -up- I_KVC
+RADIX -up- I_KVC
+
+' Internal Flow
+CBS --> RADIX : "Lookup Shared Prefix"
+CBS --> PKVT : "Reserve Step Pages"
+CBS --> HSSM : "Bind SSM Slots"
+CBS --> LPROC : "Step Logits"
+PREM --> PKVT : "Evict / Swap Pages"
+
+' External Dependencies
+CBS ..> I_MOD : "Execute Batched Forward"
+PKVT ..> I_L1 : "alloc_page / retain / free"
+PREM ..> I_L1 : "Pinned Staging Ring"
+
+@enduml

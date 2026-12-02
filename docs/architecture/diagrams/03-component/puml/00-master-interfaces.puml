@@ -1,5 +1,5 @@
-@startuml SynOP_Component_01_Master_Interfaces
-title SynOP Component 01 — Master System Component & Provided/Required Interface Contracts (v1.1)
+@startuml SynOP_Component_00_Master_Interfaces
+title SynOP Component 00 — Master System Component & Provided/Required Interface Contracts (v1.1)
 
 skinparam shadowing false
 skinparam roundcorner 6

@@ -1,0 +1,61 @@
+@startuml SynOP_Component_15_Serve_Speculative_LoRA_Telemetry
+title SynOP Component 15 — synop-serve::execution: Multi-LoRA, Speculative Decode, Telemetry & Transports
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IServingTransport\n(HTTP-SSE / gRPC / In-Process Native Entry)" as I_TRN
+interface "IServingGovernancePort\n(swap_adapter / set_quota / set_telemetry_rate for L6)" as I_GOV
+interface "IServingCore & IKvCacheControl\n(from Component 14)" as I_Z52 #E0F2FE
+interface "IModelRuntime\n(from synop-model L4)" as I_MOD #DCFCE7
+interface "IProbeInspect\n(from synop-inspect L3b)" as I_INSP #FEF9C3
+interface "ICollectiveDriver\n(RDMA/NVLink from synop-hal L0)" as I_COL #F1F5F9
+
+package "synop-serve::execution (Transports, Accelerators & Non-Invasive Telemetry)" #E0F2FE {
+
+  package "1. Decoupled Transport & Invocation Adapters" #FFFFFF {
+    component "OpenAiHttpSseAdapter\n(OpenAI-Compatible REST + SSE Token Streaming)" as T_HTTP
+    component "GrpcStreamingAdapter\n(Low-Latency Bidirectional gRPC Stream)" as T_GRPC
+    component "InProcessNativeCallPort\n(Direct Zero-Copy Rust / C-ABI DLL / PyO3 / Panama Entry)" as T_INP
+    T_HTTP -[hidden]-> T_GRPC
+    T_GRPC -[hidden]-> T_INP
+  }
+
+  package "2. Multi-Adapter, Speculative & Disaggregated Execution" #DBEAFE {
+    component "MultiLoraBatchDispatcher\n(Per-Request AdapterId Routing via\nSegmented Gather-MatMul / SGMV Batched Kernel)" as MLORA
+    component "SpeculativeDecodeCoordinator\n(Draft Net K-Token Proposal -> Single Target Verify\nAtomic KV BlockTable Rewind on Rejection)" as SPEC
+    component "DisaggregatedKvTransferPort\n(Direct Page-to-Page Prefill -> Decode KV Migration\nOver NVLink / RDMA Zero-Copy)" as DKV
+    MLORA -[hidden]-> SPEC
+    SPEC -[hidden]-> DKV
+  }
+
+  package "3. Zero-Stall Live Observability Sidecar" #FEF9C3 {
+    component "LiveTelemetrySidecar\n(Probabilistic Sampling + Anomaly Trigger\nAttaches AsyncOffload(CorePartition::Inspect)\nZero TTFT/TPOT Stall on Main Decode Stream)" as LTEL
+    component "RuntimeQuotaAndAdapterCtrl\n(Applies L6 Dynamic Quota / Adapter Hot-Swap)" as QCTRL
+    LTEL -[hidden]-> QCTRL
+  }
+}
+
+' Provided Interfaces
+T_HTTP -up- I_TRN
+T_GRPC -up- I_TRN
+T_INP -up- I_TRN
+QCTRL -up- I_GOV
+LTEL -up- I_GOV
+
+' Internal & External Dependencies
+T_HTTP ..> I_Z52
+T_GRPC ..> I_Z52
+T_INP ..> I_Z52
+MLORA ..> I_MOD : "AdapterBank Lookup"
+SPEC ..> I_MOD : "draft + target NetRole"
+SPEC ..> I_Z52 : "Rewind KV Pages"
+DKV ..> I_Z52 : "Export/Import KV Pages"
+DKV ..> I_COL : "RDMA / NVLink P2P"
+LTEL ..> I_INSP : "Attach Sampled ProbePlan"
+QCTRL ..> I_Z52
+QCTRL ..> I_MOD
+
+@enduml

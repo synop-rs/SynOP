@@ -1,0 +1,71 @@
+@startuml SynOP_Component_17_FFI_Compiler_ABI_And_JIT_DLL
+title SynOP Component 17 — synop-ffi::core: Panic-Safe C-ABI, SSA IR Builder, AOT DLL & JIT FnPtr (Zero JSON)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "ICAbiIrBuilder\n(synop_ir_module_new / emit_* / attach_probe)" as I_CABI_IR
+interface "INativeCodegenAbi\n(compile_jit_fnptr / emit_shared_lib .dll-.so-.dylib)" as I_CODEGEN
+interface "IBinaryMemoryAbi\n(SynopTensorDesc / DLPack / Arrow C Data / retain-release)" as I_BMEM
+interface "IDirectIrBuilder & INeuralJit\n(from synop-nn L3a)" as I_NN #DBEAFE
+interface "IUnifiedMemoryPool\n(from synop-compute L1)" as I_L1 #FEE2E2
+interface "IPalJitCodeBuffer & IPalDynamicLib\n(from synop-hal::pal)" as I_PAL #FEF3C7
+
+package "synop-ffi::core (Compiler & Binary ABI Surface — Zero JSON / Zero String RPC)" #F3E8FF {
+
+  package "1. Safety Firewall & Fixed-Width ABI (LP64 / LLP64 Immune)" #FFFFFF {
+    component "PanicFirewallAndErrorTls\n(Mandatory std::panic::catch_unwind on Every extern C\nFixed int32_t SynopStatus + Thread-Local Error Buffer)" as PFW
+    component "OpaqueHandleRefCounter\n(repr(C) Opaque Handles + Explicit retain/release Arc\nZero Double-Free & Deterministic Ownership)" as HREF
+    component "FixedWidthCHeaderSurface\n(cbindgen synop.h: Strict stdint.h int32/int64/uint64/uintptr\nForbids C long/int Across Windows LLP64 & Unix LP64)" as CHDR
+    CHDR --> PFW
+    HREF --> PFW
+  }
+
+  package "2. LLVM/MLIR-Style C-ABI SSA IR Builder" #DBEAFE {
+    component "CAbiSsaIrBuilder\n(Native C Functions to Construct Ops, Control Flow,\nQuantized Ops & Probe Taps Directly into SynOP SSA IR)" as IRBLD
+  }
+
+  package "3. Native Binary Codegen & Direct Call Exporters" #DCFCE7 {
+    component "InMemoryJitFnPtrExporter\n(Exposes JIT-Compiled extern C Function Pointer:\nfn(*const SynopTensorDesc, usize, *mut SynopTensorDesc, usize))" as JIT_EX
+    component "AotSharedLibExporter\n(Emits Standalone Target Shared Lib:\nmodel.dll / model.so / model.dylib + Symbol Table)" as AOT_EX
+    JIT_EX -[hidden]-> AOT_EX
+  }
+
+  package "4. Zero-Copy Binary Memory & Telemetry ABI" #FEF9C3 {
+    component "TensorDescAndDlPackAbi\n(repr(C) SynopTensorDesc: data_ptr / shape / strides /\ndtype_tag / device_id / stream + DLPack v1.0)" as TDESC
+    component "ArrowCDataTelemetryBridge\n(Zero-Copy Export of Param/Grad Spectral Arrays\n& InspectionReport Tables to Python/Java/C++)" as ARROW
+    component "ExternalDeleterLifecycleGuard\n(Defer Host/JVM/C Buffer Free Until HAL Stream Event)" as EDEL
+    TDESC -[hidden]-> ARROW
+    TDESC --> EDEL
+    ARROW --> EDEL
+  }
+  PFW -[hidden]-> IRBLD
+  PFW -[hidden]-> TDESC
+  IRBLD -[hidden]-> JIT_EX
+}
+
+' Provided Interfaces
+IRBLD -up- I_CABI_IR
+JIT_EX -up- I_CODEGEN
+AOT_EX -up- I_CODEGEN
+TDESC -up- I_BMEM
+ARROW -up- I_BMEM
+HREF -up- I_BMEM
+
+' Internal Safety Wiring
+IRBLD --> PFW
+JIT_EX --> PFW
+AOT_EX --> PFW
+TDESC --> PFW
+
+' Lower Dependencies
+IRBLD ..> I_NN
+JIT_EX ..> I_NN
+AOT_EX ..> I_NN
+JIT_EX ..> I_PAL : "W^X / MAP_JIT"
+AOT_EX ..> I_PAL : "OS Shared-Lib Format"
+EDEL ..> I_L1 : "ExternalBufferRegistry"
+
+@enduml

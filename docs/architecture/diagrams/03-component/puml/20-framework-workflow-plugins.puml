@@ -1,0 +1,54 @@
+@startuml SynOP_Component_20_Framework_Workflow_Plugins
+title SynOP Component 20 — synop-framework::workflows: Pluggable Training, Distillation, Optional RL & Governance
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IWorkflowRunner\n(configure / run_epoch / run_step / shutdown)" as I_WFR
+interface "IFrameworkControl & ICheckpointLifecycle\n(from Component 19)" as I_FWC #DBEAFE
+interface "IModelRuntime\n(from synop-model L4)" as I_MOD #DCFCE7
+interface "IServingCore & IServingGovernancePort\n(from synop-serve L5)" as I_SRV #E0F2FE
+interface "IAutogradEngine\n(from synop-nn L3a)" as I_AG #ECFCCB
+
+package "synop-framework::workflows (High-Level Domain Orchestration — Plug-In Based)" #DBEAFE {
+
+  package "1. Workflow Host & Distributed Step Orchestrator" #FFFFFF {
+    component "WorkflowPluginRegistry\n(Extensible Trait Host for Built-In & Custom User Workflows)" as WREG
+    component "DistributedStepOrchestrator\n(Micro-Batch Accumulation / Optimizer State Update /\nLR & Precision Scheduler / Barrier Sync)" as DORCH
+    WREG --> DORCH
+  }
+
+  package "2. Built-In Pluggable Workflows" #ECFCCB {
+    component "SupervisedTrainWorkflow\n(Pretrain / Fine-Tune / QAT-STE / Mixed-Precision\n+ Continuous Param & Grad Matrix Diagnostics)" as WF_TR
+    component "DistillationWorkflow\n(Teacher + Student Multi-Model Alignment:\nLogit KL + Intermediate Spectral/CKA Matching)" as WF_DS
+    component "OptionalRlWorkflowPlugin\n(Optional Plugin Composing Multiple Models +\nServingEngine Rollouts Under L6 Control Only)" as WF_RL
+    component "InterpretabilityWorkflow\n(Automated Sweep of Param/Grad Geometry,\nHigher-Order Sensitivity & Causal Steering)" as WF_IN
+    component "ServeGovernanceWorkflow\n(Production Multi-LoRA Routing, SLA Quota,\nLive Drift Detection & Auto-Recovery)" as WF_SV
+
+    WF_TR -[hidden]-> WF_DS
+    WF_DS -[hidden]-> WF_RL
+    WF_IN -[hidden]-> WF_SV
+  }
+}
+
+' Provided Interface
+WREG -up- I_WFR
+
+' Internal Links
+WF_TR --> DORCH
+WF_DS --> DORCH
+WF_RL --> DORCH
+WF_IN --> WREG
+WF_SV --> WREG
+
+' Lower Dependencies
+DORCH ..> I_FWC : "Control Tick & Checkpoint"
+DORCH ..> I_AG : "Backward / VJP / Grad Step"
+DORCH ..> I_MOD : "Multi-Model Forward"
+WF_RL ..> I_SRV : "Optional Rollout Pool"
+WF_SV ..> I_SRV : "Serve Governance"
+WF_IN ..> I_FWC : "Automated Probe Loop"
+
+@enduml

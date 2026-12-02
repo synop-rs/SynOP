@@ -1,5 +1,5 @@
-@startuml SynOP_Comp_Z1_02_HAL_PAL_And_Parallel_CPU
-title SynOP Component Zone 1-2 — synop-hal::pal (OS Firewall) & synop-hal::cpu (1st-Class Parallel Processor)
+@startuml SynOP_Component_02_HAL_PAL_And_Parallel_CPU
+title SynOP Component 02 — synop-hal::pal (OS Firewall) & synop-hal::cpu (1st-Class Parallel Processor)
 
 skinparam shadowing false
 skinparam roundcorner 6

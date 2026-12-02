@@ -1,0 +1,58 @@
+@startuml SynOP_Component_12_Inspect_HigherOrder_Quant_And_Plugins
+title SynOP Component 12 — synop-inspect: Higher-Order Geometry, Activation/Quant Forensics & Plugin Platform
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IHigherOrderAnalyzer\n(jacobian_spectrum / hessian_top_k / fisher)" as I_HO
+interface "IQuantFeedback\n(layer_sqnr_report / recommend_precision_map)" as I_QF
+interface "ICustomPluginRegistry\n(register_rust_plugin / register_c_abi_plugin)" as I_PLG
+interface "IDiffOracle\n(JVP / VJP / HVP from synop-nn L3a)" as I_DO #ECFCCB
+interface "ILinalgApi\n(from synop-tensor L2)" as I_L2 #FFEDD5
+interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
+
+package "synop-inspect::extended (Higher-Order, Quantization Forensics & Extensible Plugins)" #FEF9C3 {
+
+  package "1. Higher-Order Differential Geometry" #DBEAFE {
+    component "JacobianSpectrumProbe\n(Layer i -> j Jacobian Top-k Singular Values\n& Token/Input Sensitivity via JVP/VJP Power Iter)" as H_JAC
+    component "HessianSharpnessProbe\n(Loss Landscape Top-k Eigenvalues / Sharpness\nvia Lanczos & HVP Oracle — Linear Memory)" as H_HES
+    component "FisherApproximationProbe\n(Diagonal / Block-Diagonal / K-FAC Fisher Matrix)" as H_FIS
+    H_JAC -[hidden]-> H_HES
+    H_HES -[hidden]-> H_FIS
+  }
+
+  package "2. Activation Flow & Quantization Sensitivity Forensics" #DCFCE7 {
+    component "ActivationDistributionProbe\n(Mean / Var / Kurtosis / Outlier Channel Coords /\nDead & Saturated Neuron Ratio)" as A_DIST
+    component "RepresentationSimilarityProbe\n(Linear CKA / Cross-Layer Cosine /\nResidual Stream Output Projection)" as A_SIM
+    component "QuantSensitivityForensics\n(Compare Reference vs FP8 / GGUF Q4_K / MXFP4 /\nCustomFloat: Per-Layer SQNR & Drift ->\nAuto Mixed-Precision Recommendation)" as A_QNT
+    A_DIST -[hidden]-> A_SIM
+    A_SIM -[hidden]-> A_QNT
+  }
+
+  package "3. Extensible Custom Analyzer Plugin Platform" #F3E8FF {
+    component "AnalyzerPluginTraitHost\n(Open Extension API for Any Custom Research Tool:\nRust Trait Plugins + Native C-ABI Callback Plugins)" as C_HOST
+    component "CompositeProbeDeduplicator\n(Union Multiple Plugins' Tap/GradTap Requests\ninto One Zero-Duplicate Execution Pass)" as C_DEDUP
+    C_HOST --> C_DEDUP
+  }
+}
+
+' Provided Interfaces
+H_JAC -up- I_HO
+H_HES -up- I_HO
+H_FIS -up- I_HO
+A_QNT -up- I_QF
+C_HOST -up- I_PLG
+
+' External Dependencies
+H_JAC ..> I_DO
+H_HES ..> I_DO
+H_FIS ..> I_DO
+H_JAC ..> I_L2
+H_HES ..> I_L2
+A_SIM ..> I_L2
+A_QNT ..> I_L2
+A_QNT ..> I_DT : "Simulate Candidate\nQuant Schemes"
+
+@enduml

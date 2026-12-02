@@ -1,0 +1,65 @@
+@startuml SynOP_Component_13_Model_Composition_And_State
+title SynOP Component 13 — synop-model: Pure Multi-Net Composition, Runtime State & PrecisionMap (Zero RL / Zero Checkpoint Mgr)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IModelRuntime\n(forward_role / swap_adapter / update_precision / state_slots)" as I_MR
+interface "IInspectableModel\n(unified_paths / attach_probe / param_views)" as I_IM
+interface "IWeightBufferView\n(bind_weight_buffers / expose_raw_views for L6 & Translate)" as I_WB
+interface "INeuralJit & IPathRegistry\n(from synop-nn L3a)" as I_NN #ECFCCB
+interface "IProbeInspect & IQuantFeedback\n(from synop-inspect L3b)" as I_INSP #FEF9C3
+interface "IUnifiedMemoryPool\n(from synop-compute L1)" as I_L1 #FEE2E2
+interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
+
+package "synop-model (Layer 4 — Pure Model Runtime Entity)" #DCFCE7 {
+
+  package "1. Multi-Net Topology & Role Contracts" #FFFFFF {
+    component "ModelSpecAndTopology\n(Declarative Multi-Net Dataflow:\nembed->backbone->head | vision->proj->lm |\nencoder->decoder | draft+target)" as MSPEC
+    component "NetRegistry\n(Named NetRole Table + Unified Namespace\n'{net_role}::{param_path}' Across All Subnets)" as NREG
+    component "RoleContractAdapters\n(GenerativeModel / EmbeddingModel /\nMultimodalModel / ScoringModel)" as ROLES
+    MSPEC --> NREG
+    ROLES --> NREG
+  }
+
+  package "2. Runtime State & Dynamic Overlays" #DBEAFE {
+    component "StateBank\n(Explicit Runtime StateSlots — ADR-003:\nKV-Cache Ref / SSM Recurrent / FP8 Amax / RunningStats)" as SBANK
+    component "AdapterBank\n(Hot-Swap LoRA / DoRA / Steering Overlays\nZero Base-Weight Duplication)" as ABANK
+    component "PrecisionMapManager\n(Per-Path StorageFormat: BF16 / FP8 / GGUF / CustomFloat\nApplies L3b Quant Sensitivity Recommendations)" as PMAP
+    SBANK -[hidden]-> ABANK
+    ABANK -[hidden]-> PMAP
+  }
+
+  package "3. Pure Weight Binding & Modality Codecs" #FEF3C7 {
+    component "WeightBufferBinder\n(Bind Zero-Copy External/mmap Buffers to ParamPaths\nExposes Raw Views Only — L6 Owns Checkpoint Lifecycle)" as WBIND
+    component "ModalityCodecRegistry\n(Pluggable InputCodec / OutputCodec:\nBPE-Unigram Tokenizer / Vision / Audio Pre-Post)" as MCOD
+    WBIND -[hidden]-> MCOD
+  }
+}
+
+' Provided Interfaces
+ROLES -up- I_MR
+ABANK -up- I_MR
+PMAP -up- I_MR
+NREG -up- I_IM
+WBIND -up- I_WB
+
+' Internal Collaborations
+NREG --> SBANK
+NREG --> ABANK
+NREG --> PMAP
+NREG --> WBIND
+ROLES --> MCOD
+
+' Lower Layer Dependencies
+NREG ..> I_NN
+PMAP ..> I_NN : "Trigger Guard Recompile"
+NREG ..> I_INSP
+PMAP ..> I_INSP : "Consume IQuantFeedback"
+SBANK ..> I_L1
+WBIND ..> I_L1
+PMAP ..> I_DT
+
+@enduml

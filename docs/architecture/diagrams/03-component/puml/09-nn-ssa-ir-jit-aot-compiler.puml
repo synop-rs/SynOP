@@ -1,0 +1,61 @@
+@startuml SynOP_Component_09_NN_SSA_IR_JIT_AOT_Compiler
+title SynOP Component 09 — synop-nn::jit: Hybrid Define-by-Run -> Define-and-Run SSA IR, Probe Weaving & JIT/AOT
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "INeuralJit\n(compile_jit / emit_shared_lib / run_compiled)" as I_NJ
+interface "IProbeIrHook\n(weave_probe_plan / strip_probes for L3b)" as I_PH
+interface "IDirectIrBuilder\n(Pure Define-and-Run Port for C-ABI & Translate)" as I_IRB
+interface "IUnifiedCompute & IExecutableRunner\n(from synop-compute L1)" as I_COMP #FEE2E2
+interface "IPalJitCodeBuffer\n(W^X / MAP_JIT from synop-hal::pal)" as I_PAL #FEF3C7
+
+package "synop-nn::jit (Canonical SSA Compiler & Dual JIT/AOT Backend)" #DBEAFE {
+
+  package "1. Hybrid Frontends (Dynamic Promotion & Direct Static IR)" #FFFFFF {
+    component "DynamicTracerCapture\n(Promotes Define-by-Run Module::forward\nvia TracerTensor -> Symbolic SSA IR + Guard Specs)" as TRACE
+    component "DirectIrImporter\n(Accepts Pure Define-and-Run Graphs from\nC-ABI IR Builder / StableHLO / PyTorch ATen / ONNX)" as DIMP
+    TRACE -[hidden]-> DIMP
+  }
+
+  package "2. Canonical SSA IR & Structured Control Flow" #E0F2FE {
+    component "CanonicalSsaIrStore\n(SSA ValueId / OpNode / SymDim / StorageFormat\nPreserves NodePath & ParamPath Metadata)" as SSA
+    component "StructuredControlFlowOps\n(First-Class Cond / Scan-Loop / DynamicSlice-Scatter\n1:1 Compatible with StableHLO & Decode Loops)" as SCF
+    SSA --> SCF
+  }
+
+  package "3. Zero-Cost Probe Weaving & Optimization Passes" #FEF9C3 {
+    component "ProbeIrWeaver\n(Empty ProbePlan -> Skipped = 0.0% Overhead;\nActive -> Insert ValueTap / GradTap / Patch / Steer /\nGradMask / GradProjectOut at Matched Paths)" as WEAVE
+    component "TargetIndependentOptPasses\n(ConstantFolding / CSE / AlgebraicSimplify /\nProbe-Preserving DCE Anchoring Active Taps)" as OPT
+    WEAVE --> OPT
+  }
+
+  package "4. Guard Cache & Dual Native Codegen (In-Memory JIT + AOT DLL/SO)" #DCFCE7 {
+    component "SymbolicGuardCache\n(GuardKey = SymShape + StorageFormat +\nDeviceMesh + ActiveProbeSignature)" as GCACHE
+    component "InMemoryJitEmitter\n(Lowers to L1 ExecutableProgram +\nDirect extern C Native JIT Function Pointer)" as JIT_EM
+    component "AotSharedLibEmitter\n(Compiles Frozen SSA IR -> Standalone\nmodel.dll / .so / .dylib + extern C Symbols)" as AOT_EM
+    GCACHE --> JIT_EM
+    GCACHE --> AOT_EM
+  }
+}
+
+' Provided Interfaces
+GCACHE -up- I_NJ
+AOT_EM -up- I_NJ
+WEAVE -up- I_PH
+DIMP -up- I_IRB
+
+' Pipeline flow
+TRACE --> SSA
+DIMP --> SSA
+SSA --> WEAVE
+OPT --> GCACHE
+
+' Lower Dependencies
+JIT_EM ..> I_COMP : "Lower to ExecutableProgram"
+JIT_EM ..> I_PAL : "W^X Executable Code Pages"
+AOT_EM ..> I_COMP : "Backend Kernel Codegen"
+
+@enduml

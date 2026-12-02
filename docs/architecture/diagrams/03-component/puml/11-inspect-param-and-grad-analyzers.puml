@@ -1,0 +1,56 @@
+@startuml SynOP_Component_11_Inspect_Param_And_Grad_Analyzers
+title SynOP Component 11 — synop-inspect::analyzers: Parameter Matrix Geometry & Gradient Dynamics Analyzers
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IParamGeometryAnalyzer\n(analyze_static / analyze_delta_pair)" as I_PG
+interface "IGradDynamicsAnalyzer\n(analyze_grad_matrix / snr / conflict)" as I_GD
+interface "ILinalgApi & ITensorApi\n(SVD / RandSVD / Eigh / Norm from synop-tensor L2)" as I_L2 #FFEDD5
+interface "IProbeSessionStream\n(from Component 10)" as I_Z41 #FEF9C3
+
+package "synop-inspect::param_and_grad (Core Matrix Shape & Gradient Forensics)" #FEF9C3 {
+
+  package "1. Parameter Matrix Geometry Subsystem (Static & Delta)" #DCFCE7 {
+    component "SpectralProfileAnalyzer\n(Singular Value Spectrum via Exact & Randomized SVD\nEffective Rank / Stable Rank / Condition Number\nSpectral Norm & Frobenius Norm)" as P_SPEC
+    component "StructureAndDistAnalyzer\n(Row/Col Norm Profile / Sparsity Ratio /\nOrthogonality Error ||W^T W - I|| /\nHeavy-Tail ESD & Marchenko-Pastur Deviation)" as P_DIST
+    component "SnapshotDeltaGeometryAnalyzer\n(Compare Any Two Param Snapshots W_A vs W_B:\nDelta-W Rank / Energy Concentration /\nCosine Alignment / Subspace Principal Angles)" as P_DELT
+    P_SPEC -[hidden]-> P_DIST
+    P_DIST -[hidden]-> P_DELT
+  }
+
+  package "2. Gradient Matrix & Training Dynamics Subsystem" #DBEAFE {
+    component "GradMatrixSpectralAnalyzer\n(SVD / Effective Rank / Stable Rank of dL/dW Matrix\nDetect Low-Rank Gradient Collapse or Subspace Lock)" as G_SPEC
+    component "GradScaleAndSnrAnalyzer\n(Per-Layer ||dL/dW|| / Update Ratio ||eta*G|| / ||W||\nMicro-Batch Gradient SNR /\nVanishing, Exploding & NaN/Inf Origin Locator)" as G_SNR
+    component "GradConflictAnalyzer\n(Cross-Loss / Cross-Layer / Cross-Batch\nGradient Cosine Similarity & Conflict Matrix)" as G_CONF
+    G_SPEC -[hidden]-> G_SNR
+    G_SNR -[hidden]-> G_CONF
+  }
+}
+
+' Provided Interfaces
+P_SPEC -up- I_PG
+P_DIST -up- I_PG
+P_DELT -up- I_PG
+G_SPEC -up- I_GD
+G_SNR -up- I_GD
+G_CONF -up- I_GD
+
+' Dependencies to Capture Stream & L2 Standalone Linalg
+P_SPEC ..> I_Z41
+P_DIST ..> I_Z41
+P_DELT ..> I_Z41
+G_SPEC ..> I_Z41
+G_SNR ..> I_Z41
+G_CONF ..> I_Z41
+
+P_SPEC ..> I_L2 : "svd / randomized_svd"
+P_DIST ..> I_L2 : "norm / matmul"
+P_DELT ..> I_L2 : "svd / principal_angles"
+G_SPEC ..> I_L2 : "randomized_svd / rank"
+G_SNR ..> I_L2 : "norm / reduce"
+G_CONF ..> I_L2 : "dot / cosine"
+
+@enduml

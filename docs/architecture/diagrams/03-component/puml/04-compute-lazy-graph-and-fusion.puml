@@ -1,0 +1,63 @@
+@startuml SynOP_Component_04_Compute_Lazy_Graph_And_Fusion
+title SynOP Component 04 — synop-compute: UnifiedProcessor MLX-Style Lazy Graph, Fusion & ExecutableProgram
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IUnifiedCompute\n(record / eval / set_mode / compile_program)" as I_UC
+interface "IExecutableRunner\n(run_program / bind_inputs / cache_lookup)" as I_EXEC
+interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
+interface "IMemoryAndMesh\n(from Component 05)" as I_MM #FEE2E2
+interface "IHardwareDevice\n(from synop-hal)" as I_HAL #F1F5F9
+
+package "synop-compute::graph (All-Processor Virtualization Core)" #FEE2E2 {
+
+  package "1. Recording & Execution Mode Control" #FFFFFF {
+    component "OpRecorderAndLazyDag\n(SSA OpNode Table / NodeId Arena\nSymbolic Shape & StorageFormat Inference)" as REC
+    component "ExecutionModeSwitch\n(Lazy Default vs Eager Debug Mode)" as MODE
+    component "StatelessPrngSplitter\n(JAX/Philox Counter Key Split — ADR-002)" as PRNG
+    component "EvalBoundaryTrigger\n(Explicit eval() / Host Read / Branch /\nGraph Depth & Memory Watermark Guard)" as TRIG
+    MODE --> REC
+    PRNG --> REC
+    REC --> TRIG
+  }
+
+  package "2. Graph Optimization & Quantization Lowering Passes" #FEF9C3 {
+    component "MinimalBackwardSlicer\n(Target-Driven Reachability + Zero-Cost DCE\nPrune Dropped Unmaterialized Nodes)" as SLICE
+    component "ElementwiseFusionPass\n(Fuse Unary/Binary/Cast/Activation Chains\ninto Single Memory-Bound Kernel)" as EFUSE
+    component "QuantPatternFusionPass\n(Dequant(W_q) + MatMul -> FusedQuantMatMul\nFP8 -> ScaledMatMul + Accumulation Check)" as QFUSE
+    component "LayoutAndConstantFolder\n(Fold Transpose / Broadcast / Scalar Constants)" as LFOLD
+    SLICE --> LFOLD
+    LFOLD --> EFUSE
+    EFUSE --> QFUSE
+  }
+
+  package "3. Functional In-Place Proof & Program Emission" #DCFCE7 {
+    component "LivenessAndInPlaceProver\n(Verify RefCount==1 & No Alias Overlap\nSafe In-Place Buffer Reuse — ADR-003)" as INPL
+    component "KernelScheduleEmitter\n(Bind Lowered Ops -> HAL KernelSpecs +\nCross-Stream Event Dependency Plan)" as EMIT
+    component "ExecutableProgramCache\n(Guard-Keyed Reusable Program Bundles\nShared by Standalone L2 & L3a JIT)" as PCACHE
+    INPL --> EMIT
+    EMIT --> PCACHE
+  }
+}
+
+' Provided Interfaces
+REC -up- I_UC
+TRIG -up- I_UC
+PCACHE -up- I_EXEC
+
+' Internal pipeline
+TRIG --> SLICE : "Subgraph on eval()"
+QFUSE --> INPL
+
+' External Dependencies
+REC ..> I_DT
+QFUSE ..> I_DT
+INPL ..> I_MM : "Buffer Slot Plan"
+EMIT ..> I_MM : "Mesh & Sharding Plan"
+EMIT ..> I_HAL : "compile_kernel / launch"
+PCACHE ..> I_HAL
+
+@enduml

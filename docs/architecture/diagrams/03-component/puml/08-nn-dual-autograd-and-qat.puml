@@ -1,0 +1,62 @@
+@startuml SynOP_Component_08_NN_Dual_Autograd_And_QAT
+title SynOP Component 08 — synop-nn::autograd: Hybrid Dynamic Tape + Graph Dual Autograd (VJP/JVP) & QAT-STE
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IAutogradEngine\n(backward / vjp / jvp / no_grad / checkpoint)" as I_AG
+interface "IDiffOracle\n(jvp_fn / vjp_fn / hvp_fn for L3b synop-inspect)" as I_DO
+interface "ISsaIrStore\n(from Component 09)" as I_IR #DBEAFE
+interface "ITensorApi\n(from synop-tensor L2)" as I_TENS #FFEDD5
+interface "IRoundingAndScale\n(from synop-dtype)" as I_DT #E2E8F0
+
+package "synop-nn::autograd (Dual-Mode Differentiation: Define-by-Run & Define-and-Run)" #ECFCCB {
+
+  package "1. Define-by-Run Dynamic Differentiation (PyTorch/MLX UX)" #FFFFFF {
+    component "DynamicReverseTape\n(Runtime GradFn Chain for requires_grad Tensors\nScoped no_grad() & inference_mode() Zero-Track)" as D_TAPE
+    component "DynamicForwardDual\n(Live Dual Number (primal, tangent) Propagation\nSingle-Pass Runtime JVP)" as D_DUAL
+    component "SavedTensorPolicy\n(Avoid Stale Aliasing via Functional Core — ADR-003)" as D_SAVE
+    D_TAPE --> D_SAVE
+    D_TAPE -[hidden]-> D_DUAL
+  }
+
+  package "2. Define-and-Run Graph-to-Graph Differentiation (JIT/AOT)" #DBEAFE {
+    component "VjpGraphTransformer\n(Forward SSA IR -> Augmented Forward + Backward IR\nBinds Exact dL/dW SSA Values to GradPath Anchors)" as G_VJP
+    component "JvpGraphTransformer\n(Forward SSA IR -> Primal + Tangent SSA IR\nLinear Memory Directional Derivatives)" as G_JVP
+    component "HigherOrderComposer\n(Compose JVP(VJP(f)) -> Hessian-Vector Product Hv\n& Layer-to-Layer Jacobian Oracle)" as G_HO
+    G_HO --> G_VJP
+    G_HO --> G_JVP
+  }
+
+  package "3. Quantization-Aware Diff & Memory Rematerialization" #FEF9C3 {
+    component "QatSteDifferentiator\n(FakeQuantOp & CastWithSte Backward Rules:\nIdentity STE | Clipped STE + FP8 Amax StateSlot Update)" as Q_STE
+    component "RematerializationPlanner\n(CheckpointBoundary Analysis:\nTrade Extra Forward Recomputation for Peak HBM Savings)" as REMAT
+    component "PrimitiveAdjointRegistry\n(VJP/JVP Rules for MatMul, QuantMatMul, SDPA,\nRMSNorm, Softmax, Cond, Scan/Loop, Collectives)" as ADJ
+    Q_STE --> ADJ
+    REMAT --> G_VJP
+  }
+}
+
+' Provided Interfaces
+D_TAPE -up- I_AG
+G_VJP -up- I_AG
+G_HO -up- I_DO
+D_DUAL -up- I_DO
+
+' Internal Connections
+D_TAPE ..> ADJ
+D_DUAL ..> ADJ
+G_VJP ..> ADJ
+G_JVP ..> ADJ
+
+' External Dependencies
+G_VJP ..> I_IR
+G_JVP ..> I_IR
+REMAT ..> I_IR
+D_TAPE ..> I_TENS
+D_DUAL ..> I_TENS
+Q_STE ..> I_DT
+
+@enduml

@@ -1,5 +1,5 @@
-@startuml SynOP_Comp_Z1_03_HAL_Accelerators_And_Collective
-title SynOP Component Zone 1-3 — synop-hal Independent Accelerator Drivers & Collective Plugins
+@startuml SynOP_Component_03_HAL_Accelerators_And_Collective
+title SynOP Component 03 — synop-hal Independent Accelerator Drivers & Collective Plugins
 
 skinparam shadowing false
 skinparam roundcorner 6

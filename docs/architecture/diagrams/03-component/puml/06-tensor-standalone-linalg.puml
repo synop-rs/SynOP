@@ -1,0 +1,70 @@
+@startuml SynOP_Component_06_Tensor_Standalone_Linalg
+title SynOP Component 06 — synop-tensor: Standalone Matrix & Linear Algebra Engine (Zero NN Dependency)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "ITensorApi\n(creation / views / elementwise / reduce / matmul / quant)" as I_TAPI
+interface "ILinalgApi\n(svd / randomized_svd / qr / eigh / cholesky / solve / rank)" as I_LAPI
+interface "IUnifiedCompute & IExecutableRunner\n(from synop-compute)" as I_COMP #FEE2E2
+interface "IScalarCodec & IStorageLayoutValidator\n(from synop-dtype)" as I_DT #E2E8F0
+
+package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / model / serve)" #FFEDD5 {
+
+  package "1. Tensor Handle & Zero-Copy View Engine" #FFFFFF {
+    component "TensorHandleAndMeta\n(ComputeNodeHandle + Shape / Strides / Offset +\nStorageFormat + Optional ShardingSpec)" as TMETA
+    component "ZeroCopyViewEngine\n(transpose / permute / reshape / slice / narrow /\nbroadcast_to / contiguous — 0-Copy on Dense)" as TVIEW
+    component "QuantizedSlicePolicy\n(Allow Block-Aligned Slices Zero-Copy;\nReject Unaligned Unless Explicit lazy_dequant)" as QSLICE
+    TMETA --> TVIEW
+    TVIEW --> QSLICE
+  }
+
+  package "2. Core Matrix Contraction & Elementwise Ops" #FEF3C7 {
+    component "DenseContractionOps\n(matmul / bmm / addmm / outer / batched_dot)" as DGEMM
+    component "QuantAndScaledMatMulOps\n(scaled_matmul FP8-INT8 |\nquantized_matmul GGUF Q4_K-Q8_0 / MXFP / W4A16)" as QGEMM
+    component "EinsumPathOptimizer\n(Contraction Order Planner -> GEMM / Transpose)" as EINS
+    component "ElementwiseAndReduceOps\n(broadcast arith / exp-log-rsqrt / softmax /\nlogsumexp / cast / quantize / dequantize)" as EWOP
+    EINS --> DGEMM
+    DGEMM -[hidden]-> QGEMM
+    QGEMM -[hidden]-> EWOP
+  }
+
+  package "3. Standalone Linear Algebra & Spectral Engine (Reused by L3b synop-inspect)" #DCFCE7 {
+    component "ExactDecompositionEngine\n(svd / qr / eigh / cholesky / lu / solve / inv)" as L_EXACT
+    component "RandomizedSpectralEngine\n(randomized_svd / power_iteration_top_k /\nhutchinson_trace — Fast Large-Matrix Analysis)" as L_RAND
+    component "MatrixGeometryMetrics\n(spectral_norm / frobenius_norm / cond /\neffective_rank / stable_rank / orthogonality_err /\nsubspace_principal_angles)" as L_GEOM
+    L_GEOM --> L_EXACT
+    L_GEOM --> L_RAND
+  }
+}
+
+' Provided Interfaces
+TMETA -up- I_TAPI
+DGEMM -up- I_TAPI
+QGEMM -up- I_TAPI
+EWOP -up- I_TAPI
+L_EXACT -up- I_LAPI
+L_RAND -up- I_LAPI
+L_GEOM -up- I_LAPI
+
+' Internal Collaborations
+DGEMM ..> TVIEW
+QGEMM ..> TVIEW
+EWOP ..> TVIEW
+L_EXACT ..> DGEMM
+L_RAND ..> DGEMM
+
+' Lower Layer Dependencies (Only L1 & Foundation!)
+TMETA ..> I_COMP
+DGEMM ..> I_COMP
+QGEMM ..> I_COMP
+EWOP ..> I_COMP
+L_EXACT ..> I_COMP
+L_RAND ..> I_COMP
+QSLICE ..> I_DT
+QGEMM ..> I_DT
+EWOP ..> I_DT
+
+@enduml
