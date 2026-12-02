@@ -1,0 +1,65 @@
+@startuml SynOP_Deployment_03_Distributed_Training_Align
+title SynOP Deployment 03 — Distributed Training, RL/Alignment & Forensics-in-the-Loop Cluster
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+node "Coordinator / Governance Node" <<server>> as COORD #DBEAFE {
+  artifact "synop-framework\n(AlignFramework / TrainFramework)" as AFW
+  artifact "PolicyEngine & GuardRules\n(Rank Collapse / Grad Conflict / SQNR)" as POL
+  artifact "ControlTransaction Manager\n(Atomic Commit & Rollback)" as TXM
+  artifact "Global Scheduler & Step Barrier" as GSCHED
+  AFW --> POL
+  POL --> TXM
+  AFW --> GSCHED
+}
+
+package "Rollout & Serving Pool (Nodes 1..R — Inference Optimized)" #E0F2FE {
+  node "Rollout Node 1..R" <<device>> as ROLL {
+    artifact "synop-serve (ServingEngine)" as R_SRV
+    artifact "Policy Model Replica\n(FP8 / BF16 + Paged KV + Prefix Cache)" as R_MOD
+    artifact "LiveTelemetrySidecar" as R_TEL
+    R_SRV --> R_MOD
+    R_SRV --> R_TEL
+  }
+}
+
+package "Training & Scoring Pool (Nodes R+1..N — DeviceMesh [dp, tp, pp])" #ECFCCB {
+  node "Trainer Rank 0..K-1" <<device>> as TRN {
+    artifact "UnifiedProcessor (DeviceMesh SPMD)" as T_UP
+    artifact "Policy Net (Trainable + JIT + Dual Autograd + QAT-STE)" as T_POL
+    artifact "Reference Net (Frozen / BlockQuantized)" as T_REF
+    artifact "Reward / Verifier Net" as T_REW
+    artifact "ProbeSession (GradTap + ValueTap + GradProjectOut)" as T_PRB
+    artifact "CpuDevice::CorePartition::Inspect\n(Async Param & Grad Matrix SVD)" as T_INSP
+
+    T_UP --> T_POL
+    T_UP --> T_REF
+    T_UP --> T_REW
+    T_PRB --> T_POL : "IR Probe Weaving"
+    T_PRB --> T_INSP : "AsyncOffload Ring"
+  }
+}
+
+cloud "RDMA / InfiniBand / NVLink Fabric\n(synop-hal CollectiveDriver: NCCL / RCCL / PJRT / Gloo)" as NET #FEF3C7
+
+database "Shared Cluster Storage (Lustre / NVMe-oF / S3)\n- Sharded safetensors / GGUF Checkpoints\n- StateBank Snapshots (Rollback)\n- InspectionReport & AuditLog Archive" as STORE #DCFCE7
+
+GSCHED --> R_SRV : "Prompt Batches"
+R_SRV --> TRN : "Rollout Trajectories & Logprobs"
+GSCHED --> T_UP : "Training Micro-Batches"
+
+TRN <--> NET : "AllReduce / ReduceScatter / AllGather"
+NET --> ROLL : "Async Weight Broadcast\n(Policy Delta Sync)"
+
+T_INSP --> POL : "Streaming InspectionReport\n(Param/Grad Matrix Metrics)"
+R_TEL --> POL : "Live Drift & Entropy Alerts"
+
+TXM --> T_UP : "PrecisionHandle:\nPromote Dtype / GradProjectOut / Freeze"
+TXM --> R_SRV : "SwapAdapter / QuantPlan Update"
+
+TRN <--> STORE : "Async Checkpoint Save / Load"
+TXM --> STORE : "Verified Rollback Snapshots & Audit"
+
+@enduml

@@ -1,0 +1,98 @@
+@startuml SynOP_Deployment_01_System_Topology
+title SynOP Deployment 01 — End-to-End Multi-Tier System Deployment Topology
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+package "Tier 1: Host Application & Multi-Language Clients" #E0E7FF {
+  node "Python Research / App Host" <<executionEnvironment>> as PY_NODE {
+    artifact "synop-rs.whl (PyO3 No-GIL)" as PY_WHL
+    component "PyTorch / JAX / HF Runtime" as PY_EXT
+    component "DLPack v1.0 Zero-Copy" as PY_DL
+    PY_EXT --> PY_DL
+    PY_DL --> PY_WHL
+  }
+
+  node "JVM Enterprise Service Host" <<executionEnvironment>> as JVM_NODE {
+    artifact "synop-java.jar (JDK 22+ Panama FFM)" as JAVA_JAR
+    artifact "libsynop_ffi.so" as JAVA_SO
+    component "Off-Heap MemorySegment Arena" as JAVA_MEM
+    JAVA_JAR --> JAVA_MEM
+    JAVA_JAR --> JAVA_SO
+  }
+
+  node "Native C / C++ Application Host" <<executionEnvironment>> as CPP_NODE {
+    artifact "synop.h / synop.hpp" as CPP_HDR
+    artifact "libsynop_ffi.so" as CPP_SO
+    CPP_HDR --> CPP_SO
+  }
+}
+
+package "Tier 2: Serving Gateway & Governance Control Plane" #DBEAFE {
+  node "SynOP Control & Gateway Node" <<server>> as CTRL_NODE {
+    artifact "synop-framework\n(ControlPlane / PolicyEngine / ControlTransaction)" as FW_ART
+    artifact "synop-serve Gateway\n(OpenAI HTTP-SSE / gRPC / BatchScheduler)" as SRV_ART
+    artifact "synop-ffi Wire Codec\n(FlatBuffers + JSON Schema)" as WIRE_ART
+    WIRE_ART --> FW_ART
+    WIRE_ART --> SRV_ART
+    FW_ART --> SRV_ART : "PrecisionHandle /\nGuardRules"
+  }
+}
+
+package "Tier 3: Heterogeneous Compute Cluster (Physical Processor Independence)" #FEE2E2 {
+  node "GPU Compute Node (x86_64 + Multi-GPU)" <<device>> as GPU_NODE {
+    artifact "synop-compute (UnifiedProcessor)" as G_UP
+    artifact "synop-hal::cpu (Parallel-CPU + CorePartition)" as G_CPU
+    artifact "synop-hal::cuda / rocm (GPU 0..7)" as G_GPU
+    artifact "synop-inspect (OnlineReduce / AsyncOffload)" as G_INSP
+    G_UP --> G_CPU
+    G_UP --> G_GPU
+    G_INSP --> G_CPU : "Isolated Inspect Cores"
+  }
+
+  node "TPU Accelerator Pod (Cloud Host + TPU)" <<device>> as TPU_NODE {
+    artifact "synop-compute (DeviceMesh)" as T_UP
+    artifact "synop-hal::tpu (PJRT / StableHLO / MXU BF16)" as T_TPU
+    artifact "synop-translate (StableHLO Bridge)" as T_TR
+    T_UP --> T_TPU
+    T_TR --> T_UP
+  }
+
+  node "Edge / UMA / NPU Node (Apple Silicon / Mobile / NPU)" <<device>> as EDGE_NODE {
+    artifact "synop-compute (Zero-Copy UMA)" as E_UP
+    artifact "synop-hal::metal / vulkan / npu" as E_DEV
+    artifact "GGUF v3 Zero-Copy mmap (Q4_K / Q8_0)" as E_GGUF
+    E_UP --> E_DEV
+    E_GGUF --> E_UP
+  }
+
+  cloud "High-Speed Collective Interconnect\n(NVLink / RoCE-RDMA / ICI / NCCL / Gloo)" as FABRIC #FEF3C7
+}
+
+package "Tier 4: Model Artifact & Telemetry Storage" #DCFCE7 {
+  database "Model & Weight Registry\n(NVMe / S3 / HF Hub:\nsafetensors / GGUF v3 / SavedModel / Orbax / ONNX)" as MODEL_DB
+  database "Forensics & Audit Store\n(InspectionReport FlatBuffers /\nParam & Grad Spectral TSDB / AuditLog)" as OBS_DB
+}
+
+PY_WHL --> CTRL_NODE : "In-Proc / gRPC / WireSchema"
+JAVA_SO --> CTRL_NODE : "gRPC / WireSchema"
+CPP_SO --> CTRL_NODE : "Direct C-ABI / gRPC"
+
+SRV_ART --> GPU_NODE : "Paged Batch Dispatch"
+SRV_ART --> TPU_NODE : "SPMD Dispatch"
+FW_ART --> GPU_NODE : "ControlAction"
+FW_ART --> TPU_NODE : "ControlAction"
+FW_ART --> EDGE_NODE : "QuantPlan / Adapter"
+
+GPU_NODE <--> FABRIC : "NCCL / RDMA"
+TPU_NODE <--> FABRIC : "PJRT / ICI"
+
+MODEL_DB --> GPU_NODE : "mmap / Stream Load"
+MODEL_DB --> TPU_NODE : "Sharded Load"
+MODEL_DB --> EDGE_NODE : "GGUF mmap"
+
+G_INSP --> OBS_DB : "Async Metrics & Reports"
+FW_ART --> OBS_DB : "AuditLog & Rollback Snapshots"
+
+@enduml

@@ -11,6 +11,7 @@
 | [02-nn-jit-inspect.md](02-nn-jit-inspect.md) | L3a `synop-nn` · L3b `synop-inspect` | `PathRegistry`, Dual Autograd(VJP+JVP+QAT/STE), SSA IR & 6단계 JIT(Zero-Cost Probe Weaving), 범용 파라미터·그래디언트·활성화·양자화 분석 플랫폼 |
 | [03-model-serve-translate.md](03-model-serve-translate.md) | L4 `synop-model` · L5 `synop-serve` · `synop-translate` · `synop-ffi` | 다중 뉴럴넷 `Model`, Continuous Batching & Paged KV `ServingEngine`, ML 생태계 번역(PyTorch/TF/JAX/HF/GGUF/ONNX), 다중 언어 ABI/Schema(Python/C/Java) |
 | [04-framework-and-roadmap.md](04-framework-and-roadmap.md) | L6 `synop-framework` | 폐루프 `ControlPlane`(`Observe → Analyze → Decide → Act`), `PrecisionHandle`, `ControlTransaction` 롤백, 교차 무결성 감사, Phase 0~6 워터폴 구현 로드맵 |
+| [05-deployment-architecture.md](05-deployment-architecture.md) | UML Deployment View | 4-Tier 시스템 토폴로지, 단일 노드 NUMA·CorePartition·HBM 배치, 분산 학습/정렬 클러스터, Rust/Python/C++/Java 배포 아티팩트 |
 
 ---
 
@@ -37,3 +38,7 @@
 | **Gate 3** | [03-cross-language-ffi.puml](diagrams/03-cross-language-ffi.puml) | [PNG](diagrams/rendered/03-cross-language-ffi.png) | `synop-ffi` Stable C-ABI · Canonical Schema · Python/C/Java 브리지 |
 | **Gate 4** | [04-framework-control-plane.puml](diagrams/04-framework-control-plane.puml) | [PNG](diagrams/rendered/04-framework-control-plane.png) | `synop-framework` 폐루프 제어 평면 컴포넌트 아키텍처 |
 | **Gate 4** | [04-e2e-precision-control-sequence.puml](diagrams/04-e2e-precision-control-sequence.puml) | [PNG](diagrams/rendered/04-e2e-precision-control-sequence.png) | 다중 언어 → 코어 → 포렌식 → 정밀 보정 End-to-End 시퀀스 |
+| **Deployment** | [deployment-01-system-topology.puml](diagrams/deployment-01-system-topology.puml) | [PNG](diagrams/rendered/deployment-01-system-topology.png) | 전체 4-Tier 시스템 마스터 배치도 |
+| **Deployment** | [deployment-02-single-node-hardware-partition.puml](diagrams/deployment-02-single-node-hardware-partition.puml) | [PNG](diagrams/rendered/deployment-02-single-node-hardware-partition.png) | 단일 노드 내부 NUMA · CorePartition · HBM · 멀티스트림 배치도 |
+| **Deployment** | [deployment-03-distributed-training-align.puml](diagrams/deployment-03-distributed-training-align.puml) | [PNG](diagrams/rendered/deployment-03-distributed-training-align.png) | 분산 학습 · RL/정렬 · Forensics-in-the-Loop 클러스터 배치도 |
+| **Deployment** | [deployment-04-cross-language-artifact-packaging.puml](diagrams/deployment-04-cross-language-artifact-packaging.puml) | [PNG](diagrams/rendered/deployment-04-cross-language-artifact-packaging.png) | Rust / Python / C++ / Java / OCI 배포 아티팩트 및 런타임 배치도 |
