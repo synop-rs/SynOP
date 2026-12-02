@@ -1,0 +1,32 @@
+@startuml Gate2_Realtime_Grad_And_Param_Inspection
+title SynOP Sequence — OOM-Safe Realtime Parameter/Gradient Matrix Inspection & Native ABI Delivery
+
+skinparam shadowing false
+skinparam roundcorner 6
+
+participant "Framework / Host (L6 / FFI)" as USR
+participant "ProbeSession (L3b)" as SESS
+participant "JitCompiler (L3a)" as JIT
+participant "UnifiedProcessor (L1)" as COMP
+participant "L2 linalg\n(GPU / Dedicated CPU Partition)" as LALG
+
+USR -> SESS : attach([ParamMatrixGeometry, GradientDynamics],\npolicy = OnlineReduce | AsyncOffload(CorePartition::Inspect))
+SESS -> JIT : compile_with_probe(module, probe_plan)
+JIT --> SESS : ExecutableProgram (with anchored ValueTap & GradTap)
+
+SESS -> COMP : execute_step(batch)
+COMP -> COMP : Forward pass (ValueTap / Intervene applied inline in JIT)
+COMP -> COMP : Backward pass (produce dL/dW for each ParamPath)
+
+alt CapturePolicy::OnlineReduce (Default for large tensors)
+    COMP -> LALG : compute top-k randomized_svd / norms / SNR on-device
+    LALG --> SESS : compact repr(C) SpectralMetrics (discard raw tensor)
+else CapturePolicy::AsyncOffload (Full matrix forensics)
+    COMP -> LALG : async D2H copy to pinned ring buffer\n-> dedicated CpuDevice CorePartition (e.g. cores 16..19)
+    note right: Main inference/training stream\ncontinues with zero stall
+    LALG --> SESS : full matrix SVD / delta / conflict report
+end
+
+SESS --> USR : Zero-Copy Native InspectionReport\n(repr(C) struct + Arrow C Data / TensorDescriptor)
+
+@enduml

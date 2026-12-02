@@ -1,41 +1,26 @@
-# 05. Deployment Architecture Specification (UML Deployment View)
+# 05. Deployment Architecture Specification (12-View Detailed UML Deployment Suite)
 
-> **Status**: Design Review Ready
-> **Diagrams**:
-> - [deployment-01-system-topology.puml](diagrams/deployment-01-system-topology.puml) ([PNG](diagrams/rendered/deployment-01-system-topology.png))
-> - [deployment-02-single-node-hardware-partition.puml](diagrams/deployment-02-single-node-hardware-partition.puml) ([PNG](diagrams/rendered/deployment-02-single-node-hardware-partition.png))
-> - [deployment-03-distributed-training-align.puml](diagrams/deployment-03-distributed-training-align.puml) ([PNG](diagrams/rendered/deployment-03-distributed-training-align.png))
-> - [deployment-04-cross-language-artifact-packaging.puml](diagrams/deployment-04-cross-language-artifact-packaging.puml) ([PNG](diagrams/rendered/deployment-04-cross-language-artifact-packaging.png))
+> **Status**: Design Review Ready (12 Detailed Physical & Runtime Deployment Views)
+> **Diagram Directory**: `diagrams/02-deployment/{puml,rendered}/`
 
 ---
 
-## 1. 배치 아키텍처 개요 (4-View Deployment Suite)
+## 1. 정밀 배치 아키텍처 구성 (12 Views)
 
-SynOP은 단일 노트북/엣지 장치부터 멀티-GPU 워크스테이션, 대규모 이종 클러스터(GPU/TPU/NPU), 다중 호스트 언어(Python/Java/C++) 런타임까지 동일한 계층 경계로 배치됩니다. 이를 다음 4개의 상호보완적 UML 배치 관점으로 명세합니다.
+상위 아키텍처 개요도(4종) 대비 3배의 해상도로, 물리 하드웨어(CPU/NUMA · Multi-GPU · TPU Pod · Edge UMA/NPU), 분산 토폴로지(Training Mesh · Disaggregated RL · Prefill/Decode Serving), 전용 포렌식 파이프라인, 다중 언어 임베딩, 양자화 스토리지 I/O, CI/CD 배포까지 12개의 독립 UML 배치도로 완전 분해했습니다.
 
-### View 1. 전체 4-Tier 시스템 마스터 토폴로지 (`deployment-01`)
-- **Tier 1 (Multi-Language Host Clients)**: Python(`synop-rs.whl` PyO3 No-GIL + DLPack), JVM(`synop-java.jar` JDK 22+ Panama FFM + Off-Heap `MemorySegment`), Native C/C++(`synop.h`/`libsynop_ffi.so`) 호스트 환경.
-- **Tier 2 (Gateway & Control Plane)**: `synop-serve` 게이트웨이(OpenAI HTTP/SSE, gRPC, `BatchScheduler`)와 `synop-framework` 제어 평면(`ControlPlane`, `PolicyEngine`, `ControlTransaction`).
-- **Tier 3 (Heterogeneous Compute Cluster)**: 물리 프로세서 독립성을 유지하는 Multi-GPU 서버 노드, Cloud TPU Pod(PJRT/StableHLO), Edge/UMA/NPU 노드(Apple Silicon Metal/Vulkan/NPU + GGUF mmap) 및 Collective Interconnect(NVLink/RDMA/ICI).
-- **Tier 4 (Artifact & Telemetry Storage)**: 가중치/모델 저장소(`safetensors`, `GGUF v3`, `SavedModel`, `Orbax`, `ONNX`)와 포렌식·감사 저장소(`InspectionReport` FlatBuffers, 스펙트럼/그래디언트 시계열, `AuditLog`).
-
-### View 2. 단일 노드 내부 하드웨어 · NUMA · CorePartition 배치 (`deployment-02`)
-- **CPU 코어 3분할 격리**:
-  - `CorePartition::Inference`: 수치 커널 전용 물리 코어(BLIS 캐시 타일링 + AVX-512/AVX2/NEON, Hybrid Spin-Park `50µs`, SMT 제외).
-  - `CorePartition::Inspect`: 파라미터·그래디언트 행렬 SVD/포렌식 전용 격리 물리 코어 — 메인 추론/학습 지연 간섭 0%.
-  - `CorePartition::IO_Serve`: HTTP/gRPC/Tokenizer/Async Prefetch 전용 코어.
-- **호스트 메모리 5영역 분리**: NUMA 로컬 64B 정렬 슬랩(First-Touch), Pinned DMA Staging Ring, OS Page Cache `mmap`(GGUF/safetensors Zero-Copy), 외부 언어 Zero-Copy Arena(DLPack / JVM `MemorySegment`).
-- **가속기 HBM & 멀티 스트림**: Weights(Dense 또는 BlockQuantized) · Paged KV-Cache · Workspace · OnlineReduce Scratchpad를 통합 풀로 관리하고, Main Compute / Collective / Async Telemetry D2H 3개 스트림을 `EventHandle`로 동기화.
-
-### View 3. 분산 학습 · RL/정렬 · Forensics-in-the-Loop 클러스터 (`deployment-03`)
-- **Coordinator Node**: `AlignFramework` / `TrainFramework` + `PolicyEngine` + 원자적 `ControlTransaction` 관리자.
-- **Rollout Pool (Nodes 1..R)**: `synop-serve` + FP8/BF16 Policy Replica + Paged KV + `LiveTelemetrySidecar`로 고속 롤아웃 생성.
-- **Training Pool (Nodes R+1..N)**: `DeviceMesh [dp, tp, pp]` 위에서 Trainable Policy + Frozen/Quantized Reference + Reward Net 조율, `GradTap`/`GradProjectOut` 및 각 노드 `CorePartition::Inspect`로 비동기 파라미터·그래디언트 행렬 분석 스트리밍.
-- **Fabric & Storage**: RDMA/InfiniBand/NVLink를 통한 그래디언트 집합 통신과 Rollout 가중치 비동기 동기화, Lustre/NVMe-oF/S3 체크포인트 및 롤백 스냅샷 저장.
-
-### View 4. 바이너리 아티팩트 · 패키지 레지스트리 · 타깃 런타임 (`deployment-04`)
-- 단일 CI/CD 파이프라인(`Cargo Workspace` + `synop_schema.fbs` + `cbindgen`/`maturin`/`flatc`/`jextract`)에서 4대 레지스트리 산출물을 일관되게 배포:
-  - **crates.io**: `synop` 파사드 + 10개 계층별 독립 크레이트
-  - **PyPI**: `synop-rs` 멀티 플랫폼 휠(`manylinux`, `macOS arm64`, `Windows x64`, `sdist`)
-  - **Maven Central / Native Release**: `synop-java.jar` + `libsynop_ffi.so/.dylib/.dll` + `synop.h/.hpp`
-  - **OCI Container Registry**: `synop-serve:cuda` / `cpu-avx512` / `rocm` / `tpu` 컨테이너 이미지
+| # | 배치도 | PlantUML | PNG | 핵심 명세 범위 |
+| :---: | :--- | :---: | :---: | :--- |
+| **01** | **Master System Topology** | [puml](diagrams/02-deployment/puml/01-master-system-topology.puml) | [png](diagrams/02-deployment/rendered/01-master-system-topology.png) | 4-Tier 전체 마스터 배치도 (Compiler/DLL/JIT Multi-Lang Clients ↔ L6 Framework & L5 Serving ↔ GPU/TPU/Edge Compute ↔ Binary Storage) |
+| **02** | **CPU · NUMA · CorePartition** | [puml](diagrams/02-deployment/puml/02-cpu-numa-core-partition.puml) | [png](diagrams/02-deployment/rendered/02-cpu-numa-core-partition.png) | Dual-Socket NUMA 0/1 DRAM(64B First-Touch), L1/L2/L3 캐시, `Inference` / `Inspect` / `IO_Serve` 물리 코어 격리, BLIS/SIMD, UPI 최소화 |
+| **03** | **Multi-GPU NVLink & HBM Node** | [puml](diagrams/02-deployment/puml/03-multi-gpu-nvlink-node.puml) | [png](diagrams/02-deployment/rendered/03-multi-gpu-nvlink-node.png) | 단일 노드 다중 GPU, PCIe Gen5 Pinned DMA Ring, HBM 4분할(Weights/Paged KV/Workspace/OnlineReduce), Compute·Collective·Telemetry 3중 스트림 & DeferredFree |
+| **04** | **Cloud TPU Pod (PJRT / ICI)** | [puml](diagrams/02-deployment/puml/04-tpu-pod-pjrt-topology.puml) | [png](diagrams/02-deployment/rendered/04-tpu-pod-pjrt-topology.png) | TPU Host VM + `synop-translate(StableHLO)` + `PJRT(libtpu)` + MXU/VPU + 2D/3D ICI Torus + Multi-Slice DCN + GCS |
+| **05** | **Edge / Apple Silicon UMA / NPU** | [puml](diagrams/02-deployment/puml/05-edge-uma-npu-gguf.puml) | [png](diagrams/02-deployment/rendered/05-edge-uma-npu-gguf.png) | 통합 물리 메모리(UMA Zero-Copy), `GGUF v3 (Q4_K/Q6_K/Q8_0)` 사전 역양자화 없는 `mmap`, P-Core/E-Core + Metal/Vulkan GPU + NPU 하이브리드 배치 |
+| **06** | **Distributed Training Mesh** | [puml](diagrams/02-deployment/puml/06-distributed-training-mesh.puml) | [png](diagrams/02-deployment/rendered/06-distributed-training-mesh.png) | L6 `TrainWorkflow`·`CheckpointLifecycleManager` 오케스트레이션 하의 순수 `DeviceMesh [DP × TP × PP]` 연산 노드 및 NVLink/RDMA Collective |
+| **07** | **L6 Framework & Checkpoint Cluster** | [puml](diagrams/02-deployment/puml/07-framework-orchestration-and-checkpointing.puml) | [png](diagrams/02-deployment/rendered/07-framework-orchestration-and-checkpointing.png) | L6 `synop-framework` 전속 워크플로(Train/Distill/Optional RL/Interpret/ServeGov) · `CheckpointLifecycleManager` · `ControlTransaction` 롤백 클러스터 |
+| **08** | **Disaggregated Prefill / Decode Serving** | [puml](diagrams/02-deployment/puml/08-serving-disaggregated-prefill-decode.puml) | [png](diagrams/02-deployment/rendered/08-serving-disaggregated-prefill-decode.png) | L7 Prefix-Sticky LB → Gateway → Compute-bound Prefill Pool ↔ RDMA KV Page Transfer ↔ Bandwidth-bound Decode Pool(Multi-LoRA + Speculative + Live Telemetry) |
+| **09** | **Forensics & Introspection Pipeline** | [puml](diagrams/02-deployment/puml/09-forensics-introspection-pipeline.puml) | [png](diagrams/02-deployment/rendered/09-forensics-introspection-pipeline.png) | `OnlineReduce`(HBM) + `AsyncOffload`(Pinned Ring → `CorePartition::Inspect` / Forensics Cluster) → `repr(C)` / Arrow C Data Zero-Copy 바이너리 스트림 |
+| **10** | **Compiler-Level Multi-Language Runtime** | [puml](diagrams/02-deployment/puml/10-multi-language-runtime-embedding.puml) | [png](diagrams/02-deployment/rendered/10-multi-language-runtime-embedding.png) | Python(PyO3 No-GIL + AST→IR + JIT FnPtr + DLPack) · JVM(Panama FFM `SymbolLookup`→DLL/JIT FnPtr + `MemorySegment`) · C/C++(AOT `.dll`/`.so` + `synop.hpp`) |
+| **11** | **Pure Weight & Quantization Storage I/O** | [puml](diagrams/02-deployment/puml/11-quantization-storage-io-pipeline.puml) | [png](diagrams/02-deployment/rendered/11-quantization-storage-io-pipeline.png) | HF/S3/NVMe → Page Cache `mmap` / Direct-IO Ring → `synop-translate` + `synop-dtype` → `Dense` & `BlockQuantized` 순수 가중치 메모리 배치 |
+| **12** | **CI/CD & Native Artifact Deployment** | [puml](diagrams/02-deployment/puml/12-cicd-registry-artifact-deployment.puml) | [png](diagrams/02-deployment/rendered/12-cicd-registry-artifact-deployment.png) | GitHub Actions(`rustc`/`maturin`/`cbindgen`/`jextract`) → `crates.io` · `PyPI` · `Maven`/`libsynop.dll-.so` · `OCI` → Rust/Python/JVM/C++/K8s 배포 |
+| **13** | **Cross-Platform OS & PAL Matrix** | [puml](diagrams/02-deployment/puml/13-cross-platform-os-pal-matrix.puml) | [png](diagrams/02-deployment/rendered/13-cross-platform-os-pal-matrix.png) | **Linux · Windows · macOS** 커널/스레드/NUMA·QoS/mmap/JIT(W^X·MAP_JIT)/동적 드라이버 로딩 차이를 `synop-hal::pal` 단일 방화벽으로 완전 격리 |

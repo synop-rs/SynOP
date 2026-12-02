@@ -1,0 +1,52 @@
+@startuml Gate4_Framework_Control_Plane
+title SynOP Component 07 — synop-framework (L6 Sole Owner of Training, RL, Checkpointing & Control)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle rectangle
+
+package "Layer 6: synop-framework (Workflows, Checkpoint Lifecycle & Precision Control)" #DBEAFE {
+  package "Pluggable High-Level Workflows" #FFFFFF {
+    component "SupervisedTrainWorkflow\n(Pretrain / Fine-Tune / QAT / Mixed-Precision)" as F_TR
+    component "DistillationWorkflow\n(Teacher -> Student Spectral Alignment)" as F_DS
+    component "RlWorkflow (Optional Plugin)\n(Multi-Model + Serving Rollout Orchestration)" as F_RL
+    component "InterpretabilityWorkflow\n(Automated Param/Grad/Activation Study)" as F_IN
+    component "ServeGovernanceWorkflow\n(Multi-LoRA / Live Drift Guard)" as F_SV
+  }
+
+  component "ControlPlane Runtime\n(Observe -> Analyze -> Decide -> Act\nDeterministic Audit Log)" as CP
+  component "CheckpointLifecycleManager\n(Sharded Save/Load / Versioning / Snapshot Vault)" as CKPT
+  component "PolicyEngine & GuardRules\n(Rank Collapse / Grad Conflict / Quant SQNR)" as POL
+  component "PrecisionHandle & ParamSelector\n(Glob: backbone::blocks.20..31.mlp.*\nFreeze / Dtype / Quant / GradMask / Steer / LR)" as PH
+  component "ControlTransaction\n(Atomic Commit & Verified Rollback)" as TX
+}
+
+component "L5: synop-serve\n(Pure Inference Serving + LiveTelemetry)" as L5 #E0F2FE
+component "L4: synop-model\n(Pure Multi-Net Model + Runtime StateBank)" as L4 #DCFCE7
+component "L3b: synop-inspect\n(ProbeSession + repr(C) InspectionReport)" as L3B #FEF9C3
+component "Interop: synop-translate & synop-ffi\n(Compiler IR Hub + Native DLL / JIT ABI)" as EXT #F3E8FF
+
+F_TR --> CP
+F_RL --> CP
+F_DS --> CP
+F_IN --> CP
+F_SV --> CP
+
+EXT <--> CP : "Native C-ABI / JIT Handles"
+
+CP --> POL
+CP --> PH
+CP --> TX
+CP --> CKPT
+POL --> TX : "Emit ControlAction(s)"
+TX --> CKPT : "Snapshot / Restore"
+TX --> PH : "Apply atomically"
+
+CP --> L3B : "1. Observe & Analyze"
+L3B --> POL : "2. repr(C) InspectionReport"
+PH --> L4 : "3. Act: PrecisionMap / Adapter / State"
+PH --> L5 : "3. Act: BatchQuota / AdapterRoute / Partition"
+PH --> L3B : "3. Act: Dynamic Probe / GradProjectOut / Steer"
+CKPT ..> L4 : "Read/Restore Weight Buffers\n(L6 owns checkpoint lifecycle)"
+
+@enduml

@@ -1,0 +1,91 @@
+@startuml SynOP_Full_Layer_Architecture
+title SynOP — Full Layered Architecture & Strict Dependency DAG (v1.1)
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam componentStyle rectangle
+skinparam linetype ortho
+skinparam defaultFontName "DejaVu Sans"
+
+package "Interop Axis 2: Compiler-Level Cross-Language ABI (DLL / JIT / IR Builder)" as FFI_PKG #F3E8FF {
+  component "synop-ffi\n(AOT .dll/.so/.dylib | In-Memory JIT extern C Fn Ptr\nC-ABI IR Builder | repr(C) TensorDesc / DLPack\nPython PyO3 No-GIL | C/C++ | Java Panama FFM)" as FFI
+}
+
+package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpointing)" as L6 #DBEAFE {
+  component "synop-framework\n(Training / RL Plugins / Checkpoint Lifecycle &\nRollback / Observe-Analyze-Decide-Act Control)" as FW
+}
+
+package "Layer 5: Pure Inference Serving Engine" as L5 #E0F2FE {
+  component "synop-serve\n(Continuous Batching / Paged KV\nSpeculative / Multi-LoRA / Live Telemetry)" as SERVE
+}
+
+package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #FEF3C7 {
+  component "synop-translate\n(PyTorch ATen-FX / TensorFlow / JAX-StableHLO\nHuggingFace / GGUF mmap / ONNX / DLPack)" as TR
+}
+
+package "Layer 4: Model Organization & Runtime State" as L4 #DCFCE7 {
+  component "synop-model\n(Multi-Net Registry / Runtime StateBank\nAdapterBank / PrecisionMap / WeightBinding)" as MODEL
+}
+
+package "Layer 3: Neural Computation & Introspection" as L3 #ECFCCB {
+  component "synop-nn\n(Dual Autograd VJP+JVP / ParamPath Modules\nCanonical SSA IR / JIT & AOT Shared-Lib Emitter)" as NN
+  component "synop-inspect\n(Param Matrix Geometry / Grad Dynamics\nActivation & Quant Forensics / Probe IR)" as INSP
+}
+
+package "Layer 2: Standalone Matrix & Linear Algebra" as L2 #FFEDD5 {
+  component "synop-tensor\n(Zero-NN-Dep Tensor & Matrix Engine\nGEMM / Einsum / Exact & Randomized SVD / QR / Eigh)" as TENSOR
+}
+
+package "Layer 1: All-Processor Virtualization" as L1 #FEE2E2 {
+  component "synop-compute\n(UnifiedProcessor / MLX-style Lazy Graph\nUnified & Paged Memory / Fusion / DeviceMesh)" as COMPUTE
+}
+
+package "Layer 0: Independent Physical Processors" as L0 #F1F5F9 {
+  component "synop-hal\n(Isolated Parallel-CPU / CUDA / ROCm\nMetal / Vulkan / TPU-PJRT / NPU / Collective)" as HAL
+}
+
+package "Foundation Layer (Zero Dependencies, no_std-capable)" as FND #E2E8F0 {
+  component "synop-dtype\n(Pure Rust Float Engine: f16 / bf16 / fp8 / fp4 / Custom Float<E,M>\nBlock Quantization: GGUF Q4_K..Q8_0 / MXFP / NF4 / AWQ / GPTQ)" as DTYPE
+}
+
+FFI --> FW
+FFI --> SERVE
+FFI --> TR
+FFI --> MODEL
+FFI --> INSP
+FFI --> NN
+FFI --> TENSOR
+FFI --> COMPUTE
+
+FW --> SERVE
+FW --> MODEL
+FW --> INSP
+FW --> TR
+
+SERVE --> MODEL
+SERVE --> INSP
+
+TR --> MODEL
+TR --> NN
+TR --> TENSOR
+TR --> COMPUTE
+
+MODEL --> NN
+MODEL --> INSP
+
+INSP --> NN
+INSP --> TENSOR
+NN --> TENSOR
+
+TENSOR --> COMPUTE
+COMPUTE --> HAL
+
+HAL --> DTYPE
+COMPUTE --> DTYPE
+TENSOR --> DTYPE
+NN --> DTYPE
+INSP --> DTYPE
+MODEL --> DTYPE
+TR --> DTYPE
+
+@enduml

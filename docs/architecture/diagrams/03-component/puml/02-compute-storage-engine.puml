@@ -1,0 +1,94 @@
+@startuml SynOP_Component_02_Compute_Storage_Engine
+title SynOP Component 02 — Compute, Parallel-CPU, UnifiedProcessor & Standalone Tensor Internals
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+package "synop-tensor (L2: Zero-NN-Dependency Standalone Engine)" #FFEDD5 {
+  component "TensorViewEngine\n(Shape / Strides / BlockAlignedCheck)" as TVIEW
+  component "ContractionEngine\n(GEMM / BMM / ScaledMatMul / QuantMatMul / Einsum)" as TGEMM
+  component "StandaloneLinalg\n(Exact SVD / Randomized SVD / QR / Eigh / Cholesky / Rank)" as TLALG
+  component "QuantOpFacade\n(quantize / dequantize / lazy_dequant)" as TQUANT
+  interface "ITensorApi" as I_TAPI
+  interface "ILinalgApi" as I_LAPI
+  TVIEW -up- I_TAPI
+  TLALG -up- I_LAPI
+  TGEMM ..> TVIEW
+  TLALG ..> TGEMM
+  TQUANT ..> TVIEW
+}
+
+package "synop-compute (L1: UnifiedProcessor Virtualization)" #FEE2E2 {
+  component "LazyGraphRecorder\n(SSA OpNode / SymbolicMeta)" as LREC
+  component "FusionQuantPlanner\n(Elementwise Fusion / Fused Dequant-GEMM / In-Place Proof)" as FPLAN
+  component "DeviceMeshRouter\n(ShardingSpec / Collective Insertion)" as MESH
+  component "UnifiedPagedMemoryPool\n(UMA Zero-Copy / Slab / Paged KV Blocks / OOM Eviction)" as UPOOL
+  component "ExecutableProgramCache\n(Reusable Compiled Schedules)" as PCACHE
+  interface "IUnifiedCompute" as I_UC
+  interface "IPagedBlockAllocator" as I_PBA
+  LREC -up- I_UC
+  UPOOL -up- I_PBA
+  LREC --> FPLAN
+  FPLAN --> MESH
+  FPLAN --> UPOOL
+  FPLAN --> PCACHE
+}
+
+package "synop-hal (L0: Independent Physical Processors)" #F1F5F9 {
+  package "CpuDevice Subsystem (1st-Class Parallel Processor)" #FFFFFF {
+    component "CpuTopologyDiscovery\n(Cores / SMT / L1-L3 / NUMA / CPUID SIMD)" as CTOP
+    component "IsolatedWorkStealingPool\n(CorePartition + Affinity + Spin-Park 50us)" as CPOOL
+    component "AdaptiveCostDispatcher\n(Inline vs K-Workers vs 2D Tile)" as CDISP
+    component "BlisSimdMicroKernels\n(MC/KC/NC + AVX-512/AVX2/NEON + Fused GGUF)" as CBLIS
+    component "NumaAlignedAllocator\n(64B Align + First-Touch + DeferredFree)" as CALLOC
+    CTOP --> CPOOL
+    CTOP --> CBLIS
+    CDISP --> CPOOL
+    CPOOL --> CBLIS
+    CBLIS --> CALLOC
+  }
+  component "GpuDriverPlugins\n(Runtime dlopen/LoadLibrary: CUDA / ROCm / Metal / Vulkan)" as GDRV
+  component "TpuNpuDriverPlugins\n(PJRT-StableHLO / DirectML / ANE / NPU)" as TDRV
+  component "CollectiveDriverPlugins\n(NCCL / RCCL / Gloo / RDMA)" as CDRV
+  component "OsPlatformAbstractionLayer (synop-hal::pal)\n(Linux / Windows / macOS: Futex / Affinity-QoS /\nmmap / MAP_JIT W^X / DynamicLib)" as PAL #DBEAFE
+  interface "IHardwareDevice" as I_DEV
+  interface "ICollectiveDriver" as I_COL
+  CDISP -up- I_DEV
+  GDRV -up- I_DEV
+  TDRV -up- I_DEV
+  CDRV -up- I_COL
+  CPOOL --> PAL
+  CALLOC --> PAL
+  GDRV --> PAL
+  TDRV --> PAL
+}
+
+package "synop-dtype (Foundation: Zero-Dep Numeric SSOT)" #E2E8F0 {
+  component "SoftFloatEngine\n(f16 / bf16 / fp8 / fp4 / Custom Float<E,M>)" as SFLT
+  component "QuantBlockRegistry\n(GGUF Q4_K..Q8_0 / MXFP / NF4 / AWQ / GPTQ)" as QREG
+  component "RoundingScaleRules\n(NearestEven / Stochastic / Amax)" as RRUL
+  interface "INumericSpec" as I_NS
+  SFLT -up- I_NS
+  QREG -up- I_NS
+  RRUL -up- I_NS
+}
+
+' Inter-layer port bindings
+TGEMM ..> I_UC
+TQUANT ..> I_UC
+TVIEW ..> I_UC
+TLALG ..> I_UC
+
+MESH ..> I_DEV
+MESH ..> I_COL
+UPOOL ..> I_DEV
+PCACHE ..> I_DEV
+
+TVIEW ..> I_NS
+FPLAN ..> I_NS
+CBLIS ..> I_NS
+GDRV ..> I_NS
+
+@enduml

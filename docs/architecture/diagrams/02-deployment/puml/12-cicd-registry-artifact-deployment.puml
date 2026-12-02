@@ -1,0 +1,60 @@
+@startuml SynOP_Deploy_12_CICD_Registry_Artifact_Deployment
+title SynOP Deployment 12 — CI/CD Build Matrix, Native Compiler Artifacts (DLL/SO/Wheel) & Target Runtimes
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+node "GitHub Actions CI/CD Runners (Linux / macOS / Windows)" <<server>> as CI #F1F5F9 {
+  artifact "Git Monorepo (synop-rs/SynOP)\nCargo Workspace (11 Crates + synop Facade)" as REPO
+  component "Native Compiler & Packaging Toolchain\n(rustc + maturin + cbindgen + jextract Panama FFM)" as BUILD
+  component "Architecture & ABI Verification Gate\n(DAG Purity / SoftFloat Bit-Exact / Parallel-CPU /\nC-ABI & JIT FnPtr Cross-Lang / DLPack Check)" as GATE
+  REPO --> BUILD
+  BUILD --> GATE
+}
+
+package "Artifact Registries (Versioned Native & Language Packages)" #FEF3C7 {
+  database "crates.io (Rust)" as R_CRATE {
+    artifact "synop (Facade) + 11 Layer Crates" as A_CRATE
+  }
+  database "PyPI (OIDC Trusted Publishing)" as R_PYPI {
+    artifact "synop-rs wheels:\nmanylinux x86_64/arm64\nmacOS arm64 | Windows x64 | sdist" as A_PYPI
+  }
+  database "Maven Central & Native Releases" as R_NAT {
+    artifact "synop-java.jar (Panama FFM Bindings)\nlibsynop (.so / .dylib / .dll) + synop.h / .hpp\nAOT Compiled Model Shared Libraries" as A_NAT
+  }
+  database "OCI Container Registry (GHCR)" as R_OCI {
+    artifact "synop-serve:cuda-12.8\nsynop-serve:rocm | tpu\nsynop-serve:cpu-avx512" as A_OCI
+  }
+}
+
+package "Production & Developer Target Environments" #DCFCE7 {
+  node "Pure Rust Native Binary / Embedded" <<executionEnvironment>> as E_RS {
+    component "Static Link (Tensor-Only or Full Stack)" as C_RS
+  }
+  node "Python ML Workstation / Notebook (uv)" <<executionEnvironment>> as E_PY {
+    component "import synop (No-GIL + JIT FnPtr + DLPack)" as C_PY
+  }
+  node "JVM Production Service (JDK 22+)" <<executionEnvironment>> as E_JV {
+    component "synop-java + libsynop.dll/.so (Panama FFM)" as C_JV
+  }
+  node "C / C++ Real-Time / Edge Binary" <<executionEnvironment>> as E_CP {
+    component "synop.hpp + libsynop.dll/.so + AOT model.dll/.so" as C_CP
+  }
+  node "Kubernetes / Bare-Metal AI Cluster" <<executionEnvironment>> as E_K8S {
+    component "synop-serve Pods + Device Plugin\n+ Mounted NVMe (GGUF / safetensors)\n+ L6 Framework Governance Controller" as C_K8S
+  }
+}
+
+GATE --> A_CRATE : "cargo publish"
+GATE --> A_PYPI : "OIDC Trusted Publish"
+GATE --> A_NAT : "Release & Maven Sign"
+GATE --> A_OCI : "Multi-Arch Container Push"
+
+A_CRATE --> E_RS
+A_PYPI --> E_PY
+A_NAT --> E_JV
+A_NAT --> E_CP
+A_OCI --> E_K8S
+
+@enduml

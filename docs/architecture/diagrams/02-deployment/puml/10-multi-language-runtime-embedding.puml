@@ -1,0 +1,46 @@
+@startuml SynOP_Deploy_10_Multi_Language_Runtime_Embedding
+title SynOP Deployment 10 — Compiler-Level Multi-Language Runtime (DLL / AOT / JIT FnPtr / C-ABI IR — Zero JSON)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+node "Process A: Python ML Runtime (CPython 3.10-3.13)" <<executionEnvironment>> as P_PY #E0E7FF {
+  component "Python Frontend (@synop.jit AST/Bytecode Tracer +\nPyTorch / JAX / NumPy Interop)" as PY_USR
+  storage "Zero-Copy Shared Memory\n(DLPack v1.0 DLManagedTensorVersioned +\nArrow C Data Interface + Stream Sync)" as PY_MEM
+  artifact "synop.cpython-*.so (PyO3 No-GIL Extension)\n- Calls C-ABI SSA IR Builder directly\n- Invokes In-Memory JIT extern C Fn Ptrs\n- Loads AOT compiled model.so/.dll" as PY_SO
+  component "SynOP Native Core & JIT/AOT Compiler\n(L0 Parallel-CPU/GPU ~ L6)" as PY_CORE
+
+  PY_USR --> PY_SO : "AST/Graph -> C-ABI IR"
+  PY_USR <--> PY_MEM
+  PY_SO <--> PY_MEM : "Zero-Copy Pointer"
+  PY_SO --> PY_CORE : "py.allow_threads() + Direct FnPtr"
+}
+
+node "Process B: JVM Runtime (JDK 22+ HotSpot / GraalVM)" <<executionEnvironment>> as P_JVM #FEF3C7 {
+  component "Java / Kotlin Frontend\n(Babylon Code Reflection / Native IR Builder API)" as JV_USR
+  artifact "synop-java.jar\n(Panama FFM SymbolLookup + Linker.downcallHandle)" as JV_JAR
+  storage "Off-Heap MemorySegment Arena\n(java.lang.foreign.Arena + ExternalDeleter\nrepr(C) SynopTensorDesc — Zero GC / Zero Copy)" as JV_ARENA
+  artifact "libsynop.dll / .so + AOT model_compiled.dll / .so\n- catch_unwind Panic Firewall\n- Direct extern C JIT & AOT Entrypoint Symbols" as JV_SO
+  component "SynOP Native Core & JIT Machine Code" as JV_CORE
+
+  JV_USR --> JV_JAR
+  JV_JAR <--> JV_ARENA
+  JV_JAR --> JV_SO : "Direct Native MethodHandle\n(Zero JNI / Zero Serialization)"
+  JV_SO <--> JV_ARENA : "Direct MemorySegment Ptr"
+  JV_SO --> JV_CORE
+}
+
+node "Process C: Native C / C++20 Runtime" <<executionEnvironment>> as P_CPP #DCFCE7 {
+  component "C / C++20 Application\n(Expression Templates / Clang-LLVM IR Bridge)" as CP_USR
+  storage "64B-Aligned C Heap / Custom Allocator\n(repr(C) SynopTensorDesc + ExternalDeleter)" as CP_MEM
+  artifact "libsynop.dll / .so (or Static .a) + AOT model.dll / .so\n+ synop.h (C99) / synop.hpp (RAII)\n+ In-Memory JIT extern C FnPtr" as CP_LIB
+  component "SynOP Native Core & JIT Machine Code" as CP_CORE
+
+  CP_USR --> CP_LIB : "Direct Native Call / Link"
+  CP_USR <--> CP_MEM
+  CP_LIB <--> CP_MEM : "Zero-Copy Descriptor"
+  CP_LIB --> CP_CORE
+}
+
+@enduml

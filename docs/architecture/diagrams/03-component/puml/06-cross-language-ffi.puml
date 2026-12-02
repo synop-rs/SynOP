@@ -1,0 +1,44 @@
+@startuml Gate3_Cross_Language_FFI
+title SynOP Component 06 — synop-ffi: Compiler-Level Native DLL, JIT FnPtr & C-ABI IR Bridge
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle rectangle
+
+package "Host Languages (Compiler Frontends & Native Binary Callers)" #E0E7FF {
+  component "Python (synop-rs)\nPyO3 No-GIL + @synop.jit AST Tracer\n+ __dlpack__ + Direct JIT FnPtr Call" as PY
+  component "C / C++\nDirect Link libsynop.dll/.so + AOT model.dll/.so\nsynop.h / synop.hpp + Expression Templates" as CPP
+  component "Java / Kotlin (JVM)\nJDK 22+ Panama FFM SymbolLookup -> JIT/AOT FnPtr\nCode Reflection -> C-ABI IR + MemorySegment" as JAVA
+  component "Future Native Languages\n(Go cgo / Swift / Zig / WASM)" as FUT
+}
+
+package "synop-ffi (Compiler-Level Native ABI & Safety Firewall — Zero JSON RPC)" #F3E8FF {
+  component "Panic Firewall & Error TLS\n(catch_unwind on every extern C\nSynopStatus + thread-local error code)" as ERR
+  component "AOT Shared-Lib & JIT FnPtr Exporter\n(Emit model.dll/.so/.dylib symbols +\nIn-Memory extern C JIT Entrypoint Pointers)" as AOTJIT
+  component "C-ABI SSA IR Builder (LLVM/MLIR-Style)\n(synop_ir_module_new / emit_matmul / emit_cond /\nattach_probe / compile_jit / emit_shared_lib)" as IRBLD
+  component "Zero-Copy Binary Memory ABI\n(repr(C) SynopTensorDesc / DLPack v1.0 /\nArrow C Data Interface / ExternalBufferDeleter)" as ZC
+}
+
+component "SynOP Pure Rust Core & JIT/AOT Compiler\n(L0 ~ L6 + synop-dtype + synop-translate)" as CORE #DCFCE7
+
+PY --> AOTJIT : "Direct Native Call"
+PY <--> IRBLD : "AST/Bytecode -> SSA IR"
+PY <--> ZC : "DLPack / Arrow C"
+
+CPP <--> AOTJIT : "Link .dll/.so / FnPtr"
+CPP <--> IRBLD : "C++ IR Builder"
+CPP <--> ZC : "repr(C) TensorDesc"
+
+JAVA <--> AOTJIT : "Panama MethodHandle"
+JAVA <--> IRBLD : "FFM -> SSA IR"
+JAVA <--> ZC : "MemorySegment Off-Heap"
+
+FUT <--> AOTJIT
+FUT <--> IRBLD
+
+AOTJIT --> ERR
+IRBLD --> ERR
+ZC --> ERR
+ERR --> CORE
+
+@enduml

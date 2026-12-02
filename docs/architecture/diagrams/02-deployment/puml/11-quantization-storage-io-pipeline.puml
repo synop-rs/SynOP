@@ -1,0 +1,37 @@
+@startuml SynOP_Deploy_11_Quantization_Storage_IO_Pipeline
+title SynOP Deployment 11 — Pure Weight & Block-Quantization (GGUF / MXFP / FP8) Binary Storage I/O Topology
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+package "External Model & Weight Binary Sources (Read-Only / Imported Artifacts)" #DCFCE7 {
+  database "HuggingFace Hub / Object Store (S3 / GCS)\n- config.json + tokenizer.json\n- model.safetensors.index.json (Sharded)" as S_HF
+  database "Local NVMe / Lustre / Shared FS\n- model-Q4_K_M.gguf / Q6_K.gguf / Q8_0.gguf\n- PyTorch zip / TF SavedModel / JAX Orbax / ONNX\n- AOT Compiled Shared Libs (model.so / .dll)" as S_FS
+}
+
+node "Host Binary Storage & Translation I/O Subsystem" <<server>> as IO_NODE #FEF3C7 {
+  storage "OS Virtual Memory / Page Cache\n(mmap PROT_READ Zero-Copy Regions)" as PAGE_C
+  storage "Direct-IO / Async Prefetch Staging Ring\n(64B-Aligned Pinned Buffers)" as DIO_R
+  component "synop-translate Binary Ingestion Engine\n- GGUF v3 Zero-Copy Header & Super-Block Mapper\n- Safetensors Sharded mmap Reader\n- KeyMapper / Fused QKV Split / NHWC<->NCHW\n- EquivalenceVerifier (atol/rtol/SQNR)" as TR_IO
+  component "synop-dtype Format Validator\n- Dense(f16/bf16/fp8/fp4/Custom Float<E,M>)\n- BlockQuantized(GGUF Q4_K..Q8_0 / MXFP / NF4)" as DT_VAL
+
+  PAGE_C --> TR_IO
+  DIO_R --> TR_IO
+  TR_IO --> DT_VAL
+}
+
+node "Target Compute Memory Layout (Host NUMA RAM & Accelerator HBM)" <<device>> as MEM_NODE #FEE2E2 {
+  storage "StorageFormat::Dense Buffers\n(BF16 / FP16 / FP8 E4M3FN + Scale Pairs\nStrided Zero-Copy Views Allowed)" as M_DENSE
+  storage "StorageFormat::BlockQuantized Buffers\n(GGUF Super-Blocks 144B..210B / MXFP E8M0\nBlock-Aligned Views Only; Fused Dequant-GEMM)" as M_QUANT
+  storage "Runtime Adapter & State Buffers (L4 StateBank)\n(LoRA Overlays / Paged KV Blocks / FP8 Amax)" as M_STATE
+}
+
+S_HF --> DIO_R : "Streaming Shard Download"
+S_FS --> PAGE_C : "Zero-Copy mmap"
+
+DT_VAL --> M_DENSE : "Dense Aligned Load"
+DT_VAL --> M_QUANT : "Direct Block Load\n(No Upfront Dequantization)"
+TR_IO --> M_STATE : "Bind Adapter Weights"
+
+@enduml

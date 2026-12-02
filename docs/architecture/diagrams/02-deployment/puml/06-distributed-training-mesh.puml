@@ -1,0 +1,68 @@
+@startuml SynOP_Deploy_06_Distributed_Training_Mesh
+title SynOP Deployment 06 — Distributed Training Cluster (L6 Orchestration over Pure DeviceMesh [DP x TP x PP])
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+node "L6 synop-framework Training Coordinator" <<server>> as ORCH #DBEAFE {
+  artifact "SupervisedTrainWorkflow (L6)" as TFW
+  artifact "CheckpointLifecycleManager (L6 Sole Owner)\n(Async Sharded Save / Versioning / Rollback)" as TCKPT
+  artifact "PolicyEngine & ControlTransaction (L6)\n(Rank Collapse / Grad Conflict / Quant SQNR Guard)" as TPOL
+  TFW --> TPOL
+  TFW --> TCKPT
+  TPOL --> TCKPT
+}
+
+package "Compute Mesh — Pipeline Stage 0 (Nodes 0..1, Pure L0-L4 Execution)" #ECFCCB {
+  node "Compute Node 0 (DP=0, PP=0, TP=0..7)" <<device>> as N0 {
+    artifact "UnifiedProcessor (DeviceMesh [dp=0, pp=0, tp=0..7])" as N0_UP
+    artifact "synop-nn (JIT + Dual Autograd + QAT-STE + Checkpointing)" as N0_NN
+    artifact "Multi-GPU NVLink TP Group (AllReduce / AllGather)" as N0_TP
+    artifact "CpuDevice::CorePartition::Inspect\n(Async Param & Grad Matrix SVD)" as N0_INSP
+    N0_UP --> N0_NN
+    N0_NN --> N0_TP
+    N0_NN ..> N0_INSP : "GradTap AsyncOffload"
+  }
+  node "Compute Node 1 (DP=1, PP=0, TP=0..7)" <<device>> as N1 {
+    artifact "UnifiedProcessor (Mesh [dp=1, pp=0, tp=0..7])" as N1_UP
+    artifact "Multi-GPU NVLink TP Group + Inspect Core" as N1_TP
+    N1_UP --> N1_TP
+  }
+}
+
+package "Compute Mesh — Pipeline Stage 1 (Nodes 2..3, Pure L0-L4 Execution)" #E0F2FE {
+  node "Compute Node 2 (DP=0, PP=1, TP=0..7)" <<device>> as N2 {
+    artifact "UnifiedProcessor (Mesh [dp=0, pp=1, tp=0..7])" as N2_UP
+    artifact "Multi-GPU NVLink TP Group + Inspect Core" as N2_TP
+    N2_UP --> N2_TP
+  }
+  node "Compute Node 3 (DP=1, PP=1, TP=0..7)" <<device>> as N3 {
+    artifact "UnifiedProcessor (Mesh [dp=1, pp=1, tp=0..7])" as N3_UP
+    artifact "Multi-GPU NVLink TP Group + Inspect Core" as N3_TP
+    N3_UP --> N3_TP
+  }
+}
+
+cloud "Inter-Node InfiniBand / RoCE RDMA Fabric\n(synop-hal CollectiveDriver: NCCL / RCCL / Gloo)" as RDMA #FEF3C7
+
+database "Cluster Storage (Lustre / GPFS / S3)\n(Managed Exclusively by L6 CheckpointLifecycleManager)" as FS #DCFCE7
+
+TFW --> N0_UP : "Step Graph & PrecisionMap"
+TFW --> N1_UP
+TFW --> N2_UP
+TFW --> N3_UP
+
+N0_TP <--> RDMA : "DP ReduceScatter / AllGather\n+ PP Send/Recv Activations"
+N1_TP <--> RDMA
+N2_TP <--> RDMA
+N3_TP <--> RDMA
+
+N0_INSP --> TPOL : "repr(C) Param/Grad Matrix Reports"
+TPOL --> N0_UP : "PrecisionHandle:\nPromote Dtype / GradProjectOut"
+
+TCKPT <--> FS : "L6 Coordinated Sharded Checkpoints\n& Rollback Snapshots"
+TCKPT ..> N0_UP : "Stream Raw Weight Views on L6 Command"
+TCKPT ..> N2_UP : "Stream Raw Weight Views on L6 Command"
+
+@enduml

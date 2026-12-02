@@ -1,0 +1,50 @@
+@startuml SynOP_Deploy_05_Edge_UMA_NPU_GGUF
+title SynOP Deployment 05 — Edge / Apple Silicon UMA / Local NPU Device (Zero-Copy Unified Memory & GGUF mmap)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+node "Edge / Desktop / Mobile SoC (e.g. Apple M-Series / Snapdragon / Edge AI Box)" {
+
+  storage "Local NVMe / UFS Flash Storage\n- model.gguf (Q4_K_M / Q6_K / Q8_0)\n- adapter_lora.safetensors\n- model_compiled.dylib / .so (AOT Native)" as FLASH #DCFCE7
+
+  frame "Unified Physical Memory (UMA — Zero-Copy Shared Address Space)" #FEF3C7 {
+    storage "OS Page Cache mmap Region\n(GGUF v3 BlockQuantized Weights Mapped Read-Only\nZero Upfront Dequantization)" as UMA_GGUF
+    storage "UnifiedBuffer Shared Pool\n(Shared CPU / GPU / NPU Physical Pages\nZero H2D / D2H Copy)" as UMA_POOL
+    storage "Compact Paged KV-Cache & LoRA Slots" as UMA_KV
+  }
+
+  frame "SynOP Lightweight Local Process (Single Static Rust Binary or App Lib)" #DBEAFE {
+    component "synop-translate (GGUF v3 mmap Parser +\nEmbedded Tokenizer Codec)" as E_TR
+    component "synop-compute (UnifiedProcessor UMA Mode)\nMLX-Style Lazy Graph + Elementwise Fusion" as E_UP
+    component "synop-model & Lightweight synop-serve\n(Local OpenAI API / In-Proc Mobile SDK)" as E_SRV
+    component "synop-inspect (OnlineReduce Low-Memory Probe)" as E_INSP
+    E_TR --> E_UP
+    E_SRV --> E_UP
+    E_INSP --> E_UP
+  }
+
+  node "On-Die Heterogeneous Compute Engines" <<device>> #FEE2E2 {
+    component "Performance CPU Cores (ARM64 NEON + AMX)\nsynop-hal::cpu (CorePartition::Inference)" as SOC_CPU
+    component "Efficiency CPU Cores\nsynop-hal::cpu (CorePartition::Inspect + IO)" as SOC_ECPU
+    component "Integrated GPU (Metal / Vulkan)\nsynop-hal::metal | vulkan\n(Fused GGUF Q4_K Dequant-GEMM Shaders)" as SOC_GPU
+    component "Dedicated NPU / Neural Engine\nsynop-hal::npu\n(Static INT8 / FP8 / INT4 Graph Offload)" as SOC_NPU
+  }
+
+  FLASH --> UMA_GGUF : "mmap(PROT_READ)"
+  E_TR --> UMA_GGUF : "Zero-Copy Block Slice"
+
+  E_UP --> SOC_CPU : "Small Ops / Control Flow"
+  E_UP --> SOC_GPU : "Decode & Attention Kernels"
+  E_UP --> SOC_NPU : "Prefill / Vision Encoder Offload"
+  E_INSP --> SOC_ECPU : "Low-Power Background Telemetry"
+
+  SOC_CPU <--> UMA_POOL : "Zero-Copy Pointer"
+  SOC_GPU <--> UMA_POOL : "Zero-Copy Pointer"
+  SOC_NPU <--> UMA_POOL : "DMA / Shared Buffer"
+  SOC_GPU --> UMA_GGUF : "Direct Quantized Read"
+  SOC_GPU <--> UMA_KV
+}
+
+@enduml

@@ -1,44 +1,88 @@
-# SynOP Architecture Documentation (Design Freeze Baseline)
+# SynOP Architecture Documentation (UML Layered Repository)
 
-이 디렉터리는 **SynOP** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 확정된 아키텍처 명세서와 PlantUML 다이어그램 원본(`.puml`) 및 렌더링 이미지(`.png`)를 관리합니다.
+이 디렉터리는 **SynOP** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 명세서와 **UML 계층별 다이어그램 저장소**입니다.
 
-## Architecture Specification Index
+## Directory Layout (UML Layer Separation)
 
-| 문서 | 담당 계층 | 핵심 내용 |
-| :--- | :--- | :--- |
-| [00-constitution.md](00-constitution.md) | System-wide | 9계층 + Foundation 의존성 DAG, 금지 규칙 매트릭스, 8대 불변식, 6대 확정 ADR |
-| [01-compute-core.md](01-compute-core.md) | `synop-dtype` · L0 `synop-hal` · L1 `synop-compute` · L2 `synop-tensor` | Pure Rust 부동소수점/블록 양자화(`GGUF`/`MXFP`), 1급 Parallel-CPU(격리 풀·CorePartition·NUMA·BLIS·SIMD), `UnifiedProcessor`(MLX식 Lazy Graph), 독립 행렬·`linalg` |
-| [02-nn-jit-inspect.md](02-nn-jit-inspect.md) | L3a `synop-nn` · L3b `synop-inspect` | `PathRegistry`, Dual Autograd(VJP+JVP+QAT/STE), SSA IR & 6단계 JIT(Zero-Cost Probe Weaving), 범용 파라미터·그래디언트·활성화·양자화 분석 플랫폼 |
-| [03-model-serve-translate.md](03-model-serve-translate.md) | L4 `synop-model` · L5 `synop-serve` · `synop-translate` · `synop-ffi` | 다중 뉴럴넷 `Model`, Continuous Batching & Paged KV `ServingEngine`, ML 생태계 번역(PyTorch/TF/JAX/HF/GGUF/ONNX), 다중 언어 ABI/Schema(Python/C/Java) |
-| [04-framework-and-roadmap.md](04-framework-and-roadmap.md) | L6 `synop-framework` | 폐루프 `ControlPlane`(`Observe → Analyze → Decide → Act`), `PrecisionHandle`, `ControlTransaction` 롤백, 교차 무결성 감사, Phase 0~6 워터폴 구현 로드맵 |
-| [05-deployment-architecture.md](05-deployment-architecture.md) | UML Deployment View | 4-Tier 시스템 토폴로지, 단일 노드 NUMA·CorePartition·HBM 배치, 분산 학습/정렬 클러스터, Rust/Python/C++/Java 배포 아티팩트 |
+```text
+docs/architecture/
+├── README.md
+├── 00-constitution.md               # 시스템 헌법 · 의존성 DAG · 8대 불변식 · 6대 ADR
+├── 01-compute-core.md               # synop-dtype · L0 hal · L1 compute · L2 tensor
+├── 02-nn-jit-inspect.md             # L3a nn/JIT · L3b inspect
+├── 03-model-serve-translate.md      # L4 model · L5 serve · translate · ffi
+├── 04-framework-and-roadmap.md      # L6 framework · 교차 감사 · 구현 로드맵
+├── 05-deployment-architecture.md    # UML Deployment View (12 Detailed Views)
+├── 06-component-architecture.md     # UML Component View (Provided/Required Interfaces)
+├── 07-cross-platform-pal.md         # Windows · Linux · macOS OS 격리 계층 (synop-hal::pal)
+└── diagrams/
+    ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
+    ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
+    ├── 03-component/{puml,rendered}/       # UML2 컴포넌트 & 인터페이스 계약도 (7)
+    ├── 04-object/{puml,rendered}/          # UML 객체도 — 런타임 스냅샷 (예정)
+    ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
+    ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
+    └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
+```
 
 ---
 
 ## Full Layer Architecture Overview
 
-![SynOP Full Layer Architecture](diagrams/rendered/00-full-layer-dag.png)
+![SynOP Full Layer Architecture](diagrams/01-architecture/rendered/01-full-layer-dag.png)
 
-## PlantUML Diagram Catalog (`diagrams/` & `diagrams/rendered/`)
+## Diagram Index by UML Layer
 
-| Gate | PlantUML Source | Rendered PNG | 다이어그램 주제 |
-| :--- | :--- | :--- | :--- |
-| **Gate 0** | [00-full-layer-dag.puml](diagrams/00-full-layer-dag.puml) | [PNG](diagrams/rendered/00-full-layer-dag.png) | 전체 계층 컴포넌트 및 단방향 의존성 DAG |
-| **Gate 0** | [00-compute-and-quantization.puml](diagrams/00-compute-and-quantization.puml) | [PNG](diagrams/rendered/00-compute-and-quantization.png) | Compute Core + 수치/양자화 통합 개요 |
-| **Gate 0** | [00-introspection-and-control.puml](diagrams/00-introspection-and-control.puml) | [PNG](diagrams/rendered/00-introspection-and-control.png) | NN/JIT + 내부 분석 + Model/Serve/Framework 개요 |
-| **Gate 0** | [00-dual-axis-translator.puml](diagrams/00-dual-axis-translator.puml) | [PNG](diagrams/rendered/00-dual-axis-translator.png) | 2축 Translator(ML 프레임워크 + 다중 호스트 언어) 개요 |
-| **Gate 1** | [01-dtype-and-quantization.puml](diagrams/01-dtype-and-quantization.puml) | [PNG](diagrams/rendered/01-dtype-and-quantization.png) | `synop-dtype` 커스텀 부동소수점 & 블록 양자화 클래스 모델 |
-| **Gate 1** | [01-parallel-cpu-architecture.puml](diagrams/01-parallel-cpu-architecture.puml) | [PNG](diagrams/rendered/01-parallel-cpu-architecture.png) | `synop-hal::cpu` 격리 쓰레드 풀·Adaptive Dispatch·BLIS 시퀀스 |
-| **Gate 1** | [01-unified-processor-lifecycle.puml](diagrams/01-unified-processor-lifecycle.puml) | [PNG](diagrams/rendered/01-unified-processor-lifecycle.png) | `UnifiedProcessor` MLX식 Lazy Graph 상태 머신 |
-| **Gate 2** | [02-jit-and-probe-weaving.puml](diagrams/02-jit-and-probe-weaving.puml) | [PNG](diagrams/rendered/02-jit-and-probe-weaving.png) | 6단계 JIT 컴파일 & Zero-Cost Probe IR Weaving 파이프라인 |
-| **Gate 2** | [02-inspect-platform-class.puml](diagrams/02-inspect-platform-class.puml) | [PNG](diagrams/rendered/02-inspect-platform-class.png) | `synop-inspect` 플러그인 및 4대 분석 도메인 클래스 모델 |
-| **Gate 2** | [02-realtime-grad-param-inspection.puml](diagrams/02-realtime-grad-param-inspection.puml) | [PNG](diagrams/rendered/02-realtime-grad-param-inspection.png) | OOM-Safe 실시간 파라미터·그래디언트 행렬 분석 시퀀스 |
-| **Gate 3** | [03-model-and-serving.puml](diagrams/03-model-and-serving.puml) | [PNG](diagrams/rendered/03-model-and-serving.png) | `synop-model` & `synop-serve` 내부 컴포넌트 아키텍처 |
-| **Gate 3** | [03-ml-framework-translation.puml](diagrams/03-ml-framework-translation.puml) | [PNG](diagrams/rendered/03-ml-framework-translation.png) | PyTorch/TensorFlow/JAX/HF/GGUF 양방향 번역 시퀀스 |
-| **Gate 3** | [03-cross-language-ffi.puml](diagrams/03-cross-language-ffi.puml) | [PNG](diagrams/rendered/03-cross-language-ffi.png) | `synop-ffi` Stable C-ABI · Canonical Schema · Python/C/Java 브리지 |
-| **Gate 4** | [04-framework-control-plane.puml](diagrams/04-framework-control-plane.puml) | [PNG](diagrams/rendered/04-framework-control-plane.png) | `synop-framework` 폐루프 제어 평면 컴포넌트 아키텍처 |
-| **Gate 4** | [04-e2e-precision-control-sequence.puml](diagrams/04-e2e-precision-control-sequence.puml) | [PNG](diagrams/rendered/04-e2e-precision-control-sequence.png) | 다중 언어 → 코어 → 포렌식 → 정밀 보정 End-to-End 시퀀스 |
-| **Deployment** | [deployment-01-system-topology.puml](diagrams/deployment-01-system-topology.puml) | [PNG](diagrams/rendered/deployment-01-system-topology.png) | 전체 4-Tier 시스템 마스터 배치도 |
-| **Deployment** | [deployment-02-single-node-hardware-partition.puml](diagrams/deployment-02-single-node-hardware-partition.puml) | [PNG](diagrams/rendered/deployment-02-single-node-hardware-partition.png) | 단일 노드 내부 NUMA · CorePartition · HBM · 멀티스트림 배치도 |
-| **Deployment** | [deployment-03-distributed-training-align.puml](diagrams/deployment-03-distributed-training-align.puml) | [PNG](diagrams/rendered/deployment-03-distributed-training-align.png) | 분산 학습 · RL/정렬 · Forensics-in-the-Loop 클러스터 배치도 |
-| **Deployment** | [deployment-04-cross-language-artifact-packaging.puml](diagrams/deployment-04-cross-language-artifact-packaging.puml) | [PNG](diagrams/rendered/deployment-04-cross-language-artifact-packaging.png) | Rust / Python / C++ / Java / OCI 배포 아티팩트 및 런타임 배치도 |
+### 01. Architecture Overviews (`diagrams/01-architecture/`) — 4 Views
+- [01-full-layer-dag](diagrams/01-architecture/puml/01-full-layer-dag.puml) ([PNG](diagrams/01-architecture/rendered/01-full-layer-dag.png)) — 전체 계층 컴포넌트 및 단방향 의존성 DAG
+- [02-compute-and-quantization](diagrams/01-architecture/puml/02-compute-and-quantization.puml) ([PNG](diagrams/01-architecture/rendered/02-compute-and-quantization.png)) — Compute Core + 수치/양자화 통합 개요
+- [03-introspection-and-control](diagrams/01-architecture/puml/03-introspection-and-control.puml) ([PNG](diagrams/01-architecture/rendered/03-introspection-and-control.png)) — NN/JIT + 내부 분석 + Model/Serve/Framework 개요
+- [04-dual-axis-translator](diagrams/01-architecture/puml/04-dual-axis-translator.puml) ([PNG](diagrams/01-architecture/rendered/04-dual-axis-translator.png)) — 2축 Translator(ML 생태계 + 다중 호스트 언어) 개요
+
+### 02. Deployment Diagrams (`diagrams/02-deployment/`) — 13 Detailed Views
+상세 명세: [05-deployment-architecture.md](05-deployment-architecture.md) · [07-cross-platform-pal.md](07-cross-platform-pal.md)
+- [01-master-system-topology](diagrams/02-deployment/puml/01-master-system-topology.puml) ([PNG](diagrams/02-deployment/rendered/01-master-system-topology.png))
+- [02-cpu-numa-core-partition](diagrams/02-deployment/puml/02-cpu-numa-core-partition.puml) ([PNG](diagrams/02-deployment/rendered/02-cpu-numa-core-partition.png))
+- [03-multi-gpu-nvlink-node](diagrams/02-deployment/puml/03-multi-gpu-nvlink-node.puml) ([PNG](diagrams/02-deployment/rendered/03-multi-gpu-nvlink-node.png))
+- [04-tpu-pod-pjrt-topology](diagrams/02-deployment/puml/04-tpu-pod-pjrt-topology.puml) ([PNG](diagrams/02-deployment/rendered/04-tpu-pod-pjrt-topology.png))
+- [05-edge-uma-npu-gguf](diagrams/02-deployment/puml/05-edge-uma-npu-gguf.puml) ([PNG](diagrams/02-deployment/rendered/05-edge-uma-npu-gguf.png))
+- [06-distributed-training-mesh](diagrams/02-deployment/puml/06-distributed-training-mesh.puml) ([PNG](diagrams/02-deployment/rendered/06-distributed-training-mesh.png))
+- [07-framework-orchestration-and-checkpointing](diagrams/02-deployment/puml/07-framework-orchestration-and-checkpointing.puml) ([PNG](diagrams/02-deployment/rendered/07-framework-orchestration-and-checkpointing.png))
+- [08-serving-disaggregated-prefill-decode](diagrams/02-deployment/puml/08-serving-disaggregated-prefill-decode.puml) ([PNG](diagrams/02-deployment/rendered/08-serving-disaggregated-prefill-decode.png))
+- [09-forensics-introspection-pipeline](diagrams/02-deployment/puml/09-forensics-introspection-pipeline.puml) ([PNG](diagrams/02-deployment/rendered/09-forensics-introspection-pipeline.png))
+- [10-multi-language-runtime-embedding](diagrams/02-deployment/puml/10-multi-language-runtime-embedding.puml) ([PNG](diagrams/02-deployment/rendered/10-multi-language-runtime-embedding.png))
+- [11-quantization-storage-io-pipeline](diagrams/02-deployment/puml/11-quantization-storage-io-pipeline.puml) ([PNG](diagrams/02-deployment/rendered/11-quantization-storage-io-pipeline.png))
+- [12-cicd-registry-artifact-deployment](diagrams/02-deployment/puml/12-cicd-registry-artifact-deployment.puml) ([PNG](diagrams/02-deployment/rendered/12-cicd-registry-artifact-deployment.png))
+- [13-cross-platform-os-pal-matrix](diagrams/02-deployment/puml/13-cross-platform-os-pal-matrix.puml) ([PNG](diagrams/02-deployment/rendered/13-cross-platform-os-pal-matrix.png))
+
+### 03. Component Diagrams (`diagrams/03-component/`) — Zoned Detailed Suite
+상세 명세: [06-component-architecture.md](06-component-architecture.md)
+- **Master Overviews**:
+  - [01-master-interfaces](diagrams/03-component/puml/01-master-interfaces.puml) ([PNG](diagrams/03-component/rendered/01-master-interfaces.png))
+  - [02-compute-storage-engine](diagrams/03-component/puml/02-compute-storage-engine.puml) ([PNG](diagrams/03-component/rendered/02-compute-storage-engine.png))
+  - [03-nn-jit-inspect-model](diagrams/03-component/puml/03-nn-jit-inspect-model.puml) ([PNG](diagrams/03-component/rendered/03-nn-jit-inspect-model.png))
+  - [04-serve-framework-interop](diagrams/03-component/puml/04-serve-framework-interop.puml) ([PNG](diagrams/03-component/rendered/04-serve-framework-interop.png))
+  - [05-model-and-serving](diagrams/03-component/puml/05-model-and-serving.puml) ([PNG](diagrams/03-component/rendered/05-model-and-serving.png))
+  - [06-cross-language-ffi](diagrams/03-component/puml/06-cross-language-ffi.puml) ([PNG](diagrams/03-component/rendered/06-cross-language-ffi.png))
+  - [07-framework-control-plane](diagrams/03-component/puml/07-framework-control-plane.puml) ([PNG](diagrams/03-component/rendered/07-framework-control-plane.png))
+- **Zone 1 (`synop-dtype` + `synop-hal` PAL / Parallel-CPU / Accelerators & Collective)**:
+  - [z1-01-dtype-internals](diagrams/03-component/puml/z1-01-dtype-internals.puml) ([PNG](diagrams/03-component/rendered/z1-01-dtype-internals.png))
+  - [z1-02-hal-pal-and-parallel-cpu](diagrams/03-component/puml/z1-02-hal-pal-and-parallel-cpu.puml) ([PNG](diagrams/03-component/rendered/z1-02-hal-pal-and-parallel-cpu.png))
+  - [z1-03-hal-accelerators-and-collective](diagrams/03-component/puml/z1-03-hal-accelerators-and-collective.puml) ([PNG](diagrams/03-component/rendered/z1-03-hal-accelerators-and-collective.png))
+
+### 04. Object Diagrams (`diagrams/04-object/`) — Scheduled Next
+- [README](diagrams/04-object/README.md)
+
+### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
+- [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))
+- [02-realtime-grad-param-inspection](diagrams/05-sequence/puml/02-realtime-grad-param-inspection.puml) ([PNG](diagrams/05-sequence/rendered/02-realtime-grad-param-inspection.png))
+- [03-ml-framework-translation](diagrams/05-sequence/puml/03-ml-framework-translation.puml) ([PNG](diagrams/05-sequence/rendered/03-ml-framework-translation.png))
+- [04-e2e-precision-control](diagrams/05-sequence/puml/04-e2e-precision-control.puml) ([PNG](diagrams/05-sequence/rendered/04-e2e-precision-control.png))
+
+### 06. Class Diagrams (`diagrams/06-class/`) — 2 Views (Expansion Scheduled)
+- [01-dtype-and-quantization](diagrams/06-class/puml/01-dtype-and-quantization.puml) ([PNG](diagrams/06-class/rendered/01-dtype-and-quantization.png))
+- [02-inspect-platform-class](diagrams/06-class/puml/02-inspect-platform-class.puml) ([PNG](diagrams/06-class/rendered/02-inspect-platform-class.png))
+
+### 07. State & Activity Diagrams (`diagrams/07-state-activity/`) — 2 Views
+- [01-unified-processor-lifecycle](diagrams/07-state-activity/puml/01-unified-processor-lifecycle.puml) ([PNG](diagrams/07-state-activity/rendered/01-unified-processor-lifecycle.png))
+- [02-jit-and-probe-weaving](diagrams/07-state-activity/puml/02-jit-and-probe-weaving.puml) ([PNG](diagrams/07-state-activity/rendered/02-jit-and-probe-weaving.png))

@@ -1,0 +1,98 @@
+@startuml SynOP_Component_01_Master_Interfaces
+title SynOP Component 01 — Master System Component & Provided/Required Interface Contracts (v1.1)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam defaultFontName "DejaVu Sans"
+
+interface "INumericSpec\n(SoftFloat / QuantBlockSpec)" as I_NUM
+interface "IHalDevice & ICollective\n(Parallel-CPU / GPU / TPU / NPU)" as I_HAL
+interface "IUnifiedCompute\n(LazyGraph / eval / ExecutableProgram)" as I_COMP
+interface "ITensorLinalg\n(Tensor / GEMM / Dequant / SVD)" as I_TENS
+interface "INeuralJit\n(Module / VJP-JVP / JIT & AOT .dll/.so)" as I_NN
+interface "IProbeInspect\n(ProbePlan / Analyzers / Intervene)" as I_INSP
+interface "IModelRuntime\n(NetRegistry / StateBank / PrecisionMap)" as I_MOD
+interface "IServingEngine\n(Batching / PagedKV / Telemetry)" as I_SRV
+interface "IFrameworkControl\n(Train / RL / Checkpoint / Rollback / Policy)" as I_FW
+interface "IMlTranslator\n(PyTorch / TF / JAX / HF / GGUF / DLPack)" as I_TR
+interface "ICompilerAbi\n(AOT .dll/.so / JIT FnPtr / C-ABI IR Builder)" as I_FFI
+
+package "Foundation (Zero-Dep)" #E2E8F0 {
+  component "synop-dtype" as C_DTYPE
+}
+
+package "Compute Core (L0 - L2)" #FEE2E2 {
+  component "synop-hal" as C_HAL
+  component "synop-compute" as C_COMP
+  component "synop-tensor" as C_TENS
+}
+
+package "Neural & Introspection Core (L3)" #ECFCCB {
+  component "synop-nn" as C_NN
+  component "synop-inspect" as C_INSP
+}
+
+package "Model, Serving & L6 Framework (L4 - L6)" #DBEAFE {
+  component "synop-model" as C_MOD
+  component "synop-serve" as C_SRV
+  component "synop-framework" as C_FW
+}
+
+package "Compiler-Level Dual-Axis Interop" #F3E8FF {
+  component "synop-translate" as C_TR
+  component "synop-ffi" as C_FFI
+}
+
+C_DTYPE -up- I_NUM
+C_HAL -up- I_HAL
+C_COMP -up- I_COMP
+C_TENS -up- I_TENS
+C_NN -up- I_NN
+C_INSP -up- I_INSP
+C_MOD -up- I_MOD
+C_SRV -up- I_SRV
+C_FW -up- I_FW
+C_TR -up- I_TR
+C_FFI -up- I_FFI
+
+C_HAL ..> I_NUM
+C_COMP ..> I_HAL
+C_COMP ..> I_NUM
+C_TENS ..> I_COMP
+C_TENS ..> I_NUM
+
+C_NN ..> I_TENS
+C_NN ..> I_NUM
+C_INSP ..> I_NN
+C_INSP ..> I_TENS
+C_INSP ..> I_NUM
+
+C_MOD ..> I_NN
+C_MOD ..> I_INSP
+C_MOD ..> I_NUM
+
+C_SRV ..> I_MOD
+C_SRV ..> I_INSP
+
+C_TR ..> I_MOD
+C_TR ..> I_NN
+C_TR ..> I_TENS
+C_TR ..> I_COMP
+C_TR ..> I_NUM
+
+C_FW ..> I_SRV
+C_FW ..> I_MOD
+C_FW ..> I_INSP
+C_FW ..> I_TR
+
+C_FFI ..> I_FW
+C_FFI ..> I_SRV
+C_FFI ..> I_TR
+C_FFI ..> I_MOD
+C_FFI ..> I_INSP
+C_FFI ..> I_NN
+C_FFI ..> I_TENS
+
+@enduml

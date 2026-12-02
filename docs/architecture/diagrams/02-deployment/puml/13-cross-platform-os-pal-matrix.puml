@@ -1,0 +1,68 @@
+@startuml SynOP_Deploy_13_Cross_Platform_OS_PAL_Matrix
+title SynOP Deployment 13 — Cross-Platform OS Isolation Matrix (Linux / Windows / macOS via synop-hal::pal)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+package "100% OS-Agnostic SynOP Stack (Zero cfg(target_os) Branches Allowed)" #DCFCE7 {
+  artifact "synop-ffi (Fixed-Width stdint.h C-ABI — Immune to LP64 vs LLP64)" as FFI_C
+  artifact "L6 synop-framework | L5 synop-serve | L4 synop-model | L3 synop-nn & inspect" as UPPER
+  artifact "L2 synop-tensor | L1 synop-compute (UnifiedProcessor) | L0 CpuDevice & Accelerators" as LOWER
+  FFI_C --> UPPER
+  UPPER --> LOWER
+}
+
+package "Single OS Isolation Firewall: synop-hal::pal (Platform Abstraction Layer)" #DBEAFE {
+  component "pal::FutexWord & TopologyPin\n(32b Wait/Wake | HardPin or P/E QoS)" as P_THR
+  component "pal::Memory, Mmap & SharedMemIpc\n(64B Align | Zero-Copy mmap | Pinned)" as P_MEM
+  component "pal::JitCodeBuffer (W^X Safe)\n(RW -> RX Transition + I-Cache Flush)" as P_JIT
+  component "pal::DynamicLib & AccelProbe\n(Runtime Driver & AOT .so/.dll/.dylib)" as P_LIB
+}
+
+package "Target Operating Systems (Only PAL Touches Kernel Syscalls)" #F1F5F9 {
+
+  node "Linux (x86_64 / aarch64)\nELF | SysV ABI | LP64" <<executionEnvironment>> as OS_LIN #FEE2E2 {
+    component "Threads / NUMA:\nfutex() + sched_setaffinity + libnuma" as L_THR
+    component "Memory / mmap:\nposix_memalign + mmap + madvise(HUGEPAGE) + mlock" as L_MEM
+    component "JIT W^X:\nmmap(RW) -> mprotect(RX) + icache flush" as L_JIT
+    component "Runtime Drivers (dlopen):\nlibcuda.so / libamdhip64.so / libvulkan.so / libtpu.so" as L_DRV
+    L_THR -[hidden]-> L_MEM
+    L_MEM -[hidden]-> L_JIT
+    L_JIT -[hidden]-> L_DRV
+  }
+
+  node "Windows (x86_64 / aarch64)\nPE-COFF | MSVC | LLP64" <<executionEnvironment>> as OS_WIN #FEF3C7 {
+    component "Threads / NUMA:\nWaitOnAddress + SetThreadGroupAffinity (>64 Cores)" as W_THR
+    component "Memory / mmap:\n_aligned_malloc + CreateFileMappingW + VirtualLock" as W_MEM
+    component "JIT W^X:\nVirtualAlloc(RW) -> VirtualProtect(RX) + FlushICache" as W_JIT
+    component "Runtime Drivers (LoadLibraryExW):\nnvcuda.dll / amdhip64.dll / vulkan-1.dll / DirectML.dll" as W_DRV
+    W_THR -[hidden]-> W_MEM
+    W_MEM -[hidden]-> W_JIT
+    W_JIT -[hidden]-> W_DRV
+  }
+
+  node "macOS (Apple Silicon / x86_64)\nMach-O | LP64 | UMA" <<executionEnvironment>> as OS_MAC #E0E7FF {
+    component "Threads / P-E Core:\nulock + pthread_set_qos_class_self_np (P vs E Core)" as M_THR
+    component "Memory / UMA mmap:\nposix_memalign + mmap (Shared Pages with Metal)" as M_MEM
+    component "JIT W^X (Apple Silicon):\nmmap(MAP_JIT) + pthread_jit_write_protect_np + icache" as M_JIT
+    component "Runtime Drivers (dlopen):\nMetal.framework / CoreML-ANE / MoltenVK" as M_DRV
+    M_THR -[hidden]-> M_MEM
+    M_MEM -[hidden]-> M_JIT
+    M_JIT -[hidden]-> M_DRV
+  }
+}
+
+LOWER --> P_THR
+LOWER --> P_MEM
+LOWER --> P_JIT
+LOWER --> P_LIB
+
+P_THR --> OS_LIN : "linux.rs"
+P_MEM --> OS_LIN
+P_JIT --> OS_WIN : "windows.rs"
+P_LIB --> OS_WIN
+P_THR --> OS_MAC : "macos.rs"
+P_LIB --> OS_MAC
+
+@enduml

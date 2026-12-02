@@ -1,0 +1,72 @@
+@startuml SynOP_Deploy_03_Multi_GPU_NVLink_Node
+title SynOP Deployment 03 — Single-Node Multi-GPU Server (PCIe Gen5 / NVLink / HBM Partition / 3-Stream Sync)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+node "Multi-GPU Compute Node (e.g. 4x / 8x RTX A6000 Ada or H100/B200)" {
+
+  frame "Host Memory & PCIe Root Complex" #FEF3C7 {
+    storage "Pinned Staging Ring Pool (Page-Locked RAM)\nH2D Batch & Weight Feed | D2H Telemetry & Grad Offload" as PIN_RING
+    storage "OS Page Cache mmap\n(safetensors / GGUF v3 Shards)" as MMAP_W
+    component "SynOP UnifiedProcessor + PagedBlockAllocator\n(L1 Host Coordinator)" as HOST_UP
+    component "CpuDevice::CorePartition::Inspect\n(Async Full SVD / Forensics)" as HOST_INSP
+    MMAP_W --> PIN_RING
+    HOST_UP --> PIN_RING
+  }
+
+  node "GPU 0 (CUDA / ROCm Device 0)" <<device>> #FEE2E2 {
+    frame "HBM3 / GDDR6X Memory Pool (e.g. 48-192 GiB)" #FFFFFF {
+      storage "Static Model Weights\n(Dense BF16/FP8 or BlockQuantized GGUF Q4_K)" as G0_W
+      storage "Paged KV-Cache Block Pool\n(Fixed 16-token Pages + Prefix Radix Blocks)" as G0_KV
+      storage "Dynamic Activation & Grad Workspace\n(In-Place Buffer Reuse + Remat Slots)" as G0_ACT
+      storage "OnlineReduce Scratchpad\n(Per-Step Top-k SVD / Norm / Amax)" as G0_RED
+    }
+    component "Stream 0: Main Compute\n(JIT Fused Kernels / FP8 TensorCore / W4A16)" as G0_S0
+    component "Stream 1: Collective Comm\n(NCCL/RCCL AllReduce / AllGather)" as G0_S1
+    component "Stream 2: Async D2H Telemetry\n(Event-Gated Probe Capture)" as G0_S2
+    component "DeferredFree Queue\n(Event-Safe Drop Guard)" as G0_DF
+
+    G0_S0 --> G0_W
+    G0_S0 --> G0_KV
+    G0_S0 --> G0_ACT
+    G0_S0 --> G0_RED
+    G0_S2 --> G0_RED
+    G0_S2 --> G0_ACT
+    G0_DF ..> G0_ACT : "Free after Event"
+  }
+
+  node "GPU 1 (CUDA / ROCm Device 1)" <<device>> #FEE2E2 {
+    frame "HBM Memory Pool (TP Rank 1)" #FFFFFF {
+      storage "Sharded Weights + Paged KV + Workspace" as G1_MEM
+    }
+    component "Stream 0: Main Compute" as G1_S0
+    component "Stream 1: Collective Comm" as G1_S1
+    component "Stream 2: Async D2H Telemetry" as G1_S2
+    G1_S0 --> G1_MEM
+  }
+
+  node "GPU 2..N-1 (TP/PP Peer Devices)" <<device>> #FEE2E2 {
+    storage "Sharded HBM Pools + Streams" as GN_MEM
+  }
+
+  cloud "Intra-Node High-Speed Switch\n(NVLink / NVSwitch / XGMI / PCIe P2P)" as NVL #DCFCE7
+
+  HOST_UP --> G0_S0 : "Kernel Launch & Event Sync"
+  HOST_UP --> G1_S0 : "Kernel Launch & Event Sync"
+  HOST_UP --> GN_MEM : "Kernel Launch"
+
+  PIN_RING <--> G0_W : "PCIe Gen5 Async DMA (H2D)"
+  PIN_RING <--> G1_MEM : "PCIe Gen5 Async DMA (H2D)"
+
+  G0_S2 --> PIN_RING : "AsyncOffload (Event-Synced)"
+  G1_S2 --> PIN_RING : "AsyncOffload"
+  PIN_RING --> HOST_INSP : "Zero-Stall Forensics Stream"
+
+  G0_S1 <--> NVL : "P2P / Ring AllReduce"
+  G1_S1 <--> NVL : "P2P / Ring AllReduce"
+  GN_MEM <--> NVL : "P2P / Ring AllReduce"
+}
+
+@enduml

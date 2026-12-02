@@ -1,0 +1,63 @@
+@startuml SynOP_Deploy_02_CPU_NUMA_Core_Partition
+title SynOP Deployment 02 — Dual-Socket CPU, NUMA Topology, Cache Hierarchy & CorePartition Isolation
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+node "Linux / macOS / Windows Host Server (Dual-Socket Physical CPU)" {
+
+  frame "NUMA Domain 0 (Socket 0 — Local Memory Controller)" #FEF3C7 {
+    database "NUMA 0 DRAM (DDR5 Channels 0..7)\n- 64B-Aligned First-Touch Slabs\n- Weight Matrix Tiles (A/B Packed)\n- Pinned DMA Ring (Socket 0 PCIe)" as DRAM0
+
+    node "CPU Socket 0 (Physical Cores 0..31, SMT Excluded for Compute)" <<device>> #F1F5F9 {
+      storage "Shared L3 Cache (Socket 0 — e.g. 64-128 MiB)" as L3_0
+
+      frame "CorePartition::Inference_0 (Cores 0..23, sched_setaffinity)" #DBEAFE {
+        component "IsolatedWorkStealingPool_0\n(24 Pinned Workers, Hybrid Spin 50us -> Futex Park)" as POOL0
+        component "AdaptiveCostDispatcher_0\n(Inline < 4K | Subset k | Full 24-Core 2D Tile)" as DISP0
+        storage "Per-Core L1d (48 KiB) + L2 (2 MiB)\nBLIS Packing Buffers (MC x KC, KC x NC)" as L12_0
+        component "Runtime SIMD Micro-Kernel\n(AVX-512 F/BF16/VNNI | AVX2+FMA | NEON)\nDense GEMM & Fused GGUF Q4_K Dequant-FMA" as SIMD0
+        DISP0 --> POOL0
+        POOL0 --> L12_0
+        L12_0 --> SIMD0
+      }
+
+      frame "CorePartition::IO_Serve (Cores 24..31, Isolated from Compute)" #E0F2FE {
+        component "Async Tokio / Transport Workers\n(HTTP/SSE, gRPC, Tokenizer, Prefetch)" as IO_W
+      }
+    }
+    L3_0 <--> DRAM0
+    SIMD0 <--> L3_0
+    IO_W <--> DRAM0
+  }
+
+  frame "NUMA Domain 1 (Socket 1 — Local Memory Controller)" #FEF3C7 {
+    database "NUMA 1 DRAM (DDR5 Channels 8..15)\n- 64B-Aligned First-Touch Slabs\n- AsyncOffload Forensics Ring Buffer\n- Full Matrix SVD Workspace" as DRAM1
+
+    node "CPU Socket 1 (Physical Cores 32..63)" <<device>> #F1F5F9 {
+      storage "Shared L3 Cache (Socket 1 — e.g. 64-128 MiB)" as L3_1
+
+      frame "CorePartition::Inference_1 (Cores 32..51, Pinned)" #DBEAFE {
+        component "IsolatedWorkStealingPool_1\n(20 Pinned Workers + BLIS/SIMD)" as POOL1
+      }
+
+      frame "CorePartition::Inspect (Cores 52..63, Strict Latency Isolation)" #FEF9C3 {
+        component "Forensics & Introspection Pool\n(12 Dedicated Physical Cores)\nExact & Randomized SVD on Param/Grad Matrices\nCheckpoint Delta / Quant SQNR / Conflict Cosine" as INSP_POOL
+      }
+    }
+    L3_1 <--> DRAM1
+    POOL1 <--> L3_1
+    INSP_POOL <--> L3_1
+  }
+
+  cloud "Inter-Socket Interconnect (UPI / Infinity Fabric)\nMinimized via NUMA-Local First-Touch Policy" as UPI #E2E8F0
+
+  DRAM0 <..> UPI : "Cross-Socket Only on Reduction"
+  UPI <..> DRAM1
+  IO_W --> DISP0 : "Lock-Free CpuStream Submit"
+  DISP0 ..> POOL1 : "Large Matrix 2-Socket Split"
+  DRAM0 ..> DRAM1 : "AsyncOffload Ring Copy\n(Zero Stall on Inference_0)"
+}
+
+@enduml

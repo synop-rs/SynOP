@@ -1,0 +1,107 @@
+@startuml SynOP_Component_04_Serve_Framework_Interop
+title SynOP Component 04 — Pure Serving, L6 Framework (Train/RL/Checkpoint) & Compiler-Level FFI (v1.1)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+package "synop-ffi (Interop Axis 2: Compiler / DLL / JIT Native ABI — Zero JSON RPC)" #F3E8FF {
+  component "PanicFirewallAndErrorTls\n(catch_unwind / SynopStatus / ThreadLocal Error)" as PFW
+  component "AotSharedLibAndJitFnPtrBridge\n(Emit model.dll/.so/.dylib & extern C JIT Fn Ptrs)" as AOTJ
+  component "CAbiSsaIrBuilder\n(LLVM/MLIR-Style Native IR Construction + synop.h)" as IRAB
+  component "ZeroCopyBinaryMemoryBridge\n(repr(C) TensorDesc / DLPack v1.0 / Arrow C Data)" as ZCB
+  component "PythonPyO3NoGilFrontend\n(@synop.jit AST -> IR Builder + py.allow_threads)" as PYAD
+  component "JavaPanamaFfmFrontend\n(SymbolLookup -> JIT/AOT FnPtr + MemorySegment)" as JVAD
+  component "CppNativeAndIrFrontend\n(Direct Link .dll/.so + synop.hpp + Expr Templates)" as CPAD
+  PYAD --> IRAB
+  PYAD --> AOTJ
+  PYAD --> ZCB
+  JVAD --> AOTJ
+  JVAD --> IRAB
+  JVAD --> ZCB
+  CPAD --> AOTJ
+  CPAD --> IRAB
+  CPAD --> ZCB
+  AOTJ --> PFW
+  IRAB --> PFW
+  ZCB --> PFW
+}
+
+package "synop-framework (L6: Sole Owner of Training / RL / Checkpointing / Precision Control)" #DBEAFE {
+  component "ControlPlaneRuntime\n(Observe -> Analyze -> Decide -> Act / AuditLog)" as CPRT
+  component "CheckpointLifecycleManager\n(Sharded Persistence / Versioning / Verified Snapshots)" as CKPT
+  component "PolicyGuardEngine\n(Rank Collapse / Grad Conflict / SQNR Rules)" as PGENG
+  component "PrecisionHandleDispatcher\n(PathSelector -> Freeze / Dtype / Steer / GradMask)" as PHDSP
+  component "ControlTransactionManager\n(Atomic Commit & Verified Rollback)" as CTX
+  component "WorkflowPlugins\n(Supervised Train / Distill / RL Plugin / Interpret / ServeGov)" as PRES
+  interface "IFrameworkControl" as I_CP
+  CPRT -up- I_CP
+  PRES --> CPRT
+  CPRT --> PGENG
+  CPRT --> CKPT
+  PGENG --> CTX
+  CTX --> CKPT
+  CTX --> PHDSP
+}
+
+package "synop-serve (L5: Pure Inference Serving Engine)" #E0F2FE {
+  component "TransportAdapters\n(OpenAI HTTP-SSE / gRPC / In-Process DLL Call)" as TRAN
+  component "EngineCoreQueue\n(Async Admission / Cancel / Backpressure)" as ECQ
+  component "ContinuousBatchScheduler\n(Chunked Prefill + Decode + Preemption)" as CBS
+  component "PagedKvRadixManager\n(Paged Blocks + Prefix Cache + Hybrid SSM)" as PKV
+  component "SpeculativeAndLoRaRunner\n(Draft+Target / Multi-LoRA Batching)" as SLOR
+  component "LiveTelemetrySidecar\n(Sampled AsyncOffload Probe -> CorePartition::Inspect)" as LTEL
+  interface "IServingEngine" as I_SE
+  ECQ -up- I_SE
+  TRAN --> ECQ
+  ECQ --> CBS
+  CBS --> PKV
+  CBS --> SLOR
+  CBS --> LTEL
+}
+
+package "synop-translate (Interop Axis 1: ML Compiler IR & Binary Weight Hub)" #FEF3C7 {
+  component "DeclarativeWeightTranslator\n(safetensors / GGUF v3 Zero-Copy mmap /\nPyTorch zip / TF SavedModel / JAX Orbax)" as DWTR
+  component "BidirectionalGraphTranslator\n(StableHLO / PyTorch ExportedProgram-ATen /\nONNX <-> SynOP Canonical SSA IR)" as BGTR
+  component "ArchBlueprintRegistry\n(HF config.json / GGUF meta -> ModelSpec)" as ABPR
+  component "DlPackTensorBridge\n(DLManagedTensorVersioned + Quant Scale Pair)" as DLTB
+  component "EquivalenceVerifier\n(Cross-Framework atol / rtol / Cosine / SQNR)" as EQVR
+  interface "IMlTranslator" as I_MT
+  DWTR -up- I_MT
+  BGTR -up- I_MT
+  ABPR -up- I_MT
+  DLTB -up- I_MT
+  EQVR --> BGTR
+  EQVR --> DWTR
+}
+
+interface "IModelRuntime & IInspectableModel (L4)" as I_L4 #DCFCE7
+interface "IProbeInspect (L3b)" as I_L3B #FEF9C3
+interface "INeuralJit (L3a)" as I_L3A #ECFCCB
+interface "IPagedBlockAllocator (L1)" as I_L1P #FEE2E2
+
+PFW ..> I_CP
+PFW ..> I_SE
+PFW ..> I_MT
+PFW ..> I_L4
+PFW ..> I_L3B
+PFW ..> I_L3A
+
+CPRT ..> I_L3B : "Observe & Analyze"
+CKPT ..> I_L4 : "Read/Restore Weight Buffers"
+PHDSP ..> I_L4 : "PrecisionMap / Adapter / State"
+PHDSP ..> I_SE : "BatchQuota / Partition"
+PHDSP ..> I_L3B : "Dynamic Probe / GradProjectOut"
+PRES ..> I_MT : "Import / Export Models"
+
+SLOR ..> I_L4
+PKV ..> I_L1P
+LTEL ..> I_L3B
+
+DWTR ..> I_L4
+ABPR ..> I_L4
+BGTR ..> I_L3A
+DLTB ..> I_L1P
+
+@enduml

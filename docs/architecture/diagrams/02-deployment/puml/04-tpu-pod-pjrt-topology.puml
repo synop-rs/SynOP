@@ -1,0 +1,60 @@
+@startuml SynOP_Deploy_04_TPU_Pod_PJRT_Topology
+title SynOP Deployment 04 — Cloud TPU Pod Slice (PJRT / StableHLO / ICI 2D-3D Torus / DCN)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+package "TPU Slice A (e.g. v5p / v6e Pod Slice)" #E0F2FE {
+
+  node "TPU Host VM 0 (x86_64 Linux)" <<server>> as HOST0 {
+    artifact "SynOP UnifiedProcessor (DeviceMesh SPMD)" as H0_UP
+    artifact "synop-translate (SynopIR <-> StableHLO)" as H0_TR
+    artifact "synop-hal::tpu (PJRT C-API Client)" as H0_PJRT
+    artifact "XLA / PJRT Runtime Compiler Plugin\n(libtpu.so)" as H0_LIBTPU
+    artifact "CpuDevice::CorePartition::Inspect\n(Host-Side Spectral & Audit Analysis)" as H0_INSP
+    H0_UP --> H0_TR
+    H0_TR --> H0_PJRT
+    H0_PJRT --> H0_LIBTPU
+  }
+
+  node "TPU Chip 0..3 (PCIe Attached to Host 0)" <<device>> #FEE2E2 {
+    storage "TPU HBM (Unified Sharded Parameters + Activations + Paged KV)" as T0_HBM
+    component "MXU Matrix Units\n(Native BF16 / FP8 / INT8 Systolic Arrays)" as T0_MXU
+    component "VPU Vector & Scalar Units\n(Elementwise Fusion / Softmax / RMSNorm)" as T0_VPU
+    component "ICI DMA & Collective Engine" as T0_ICI
+    T0_MXU --> T0_HBM
+    T0_VPU --> T0_HBM
+    T0_ICI --> T0_HBM
+  }
+
+  node "TPU Host VM 1..M & TPU Chips 4..K" <<device>> as PEER_TPU #FEE2E2 {
+    artifact "PJRT SPMD Peer Ranks" as TP_PEER
+    storage "Peer TPU HBM + MXU" as TP_HBM
+    TP_PEER --> TP_HBM
+  }
+
+  cloud "ICI Optical 2D/3D Torus Interconnect\n(Ultra-Low-Latency Intra-Slice Collectives)" as ICI #DCFCE7
+
+  H0_LIBTPU --> T0_MXU : "Compiled StableHLO Executable"
+  H0_LIBTPU --> T0_VPU
+  T0_HBM ..> H0_INSP : "Async Host Callback / Probe Tap"
+  T0_ICI <--> ICI
+  TP_HBM <--> ICI
+}
+
+package "TPU Slice B (Multi-Slice Data Parallel)" #DBEAFE {
+  node "Remote TPU Slice B (Host VMs + TPU Chips)" <<device>> as SLICE_B {
+    artifact "SynOP DeviceMesh Remote Slice" as SB_RT
+  }
+}
+
+cloud "DCN (Data Center Network — Inter-Slice AllReduce)" as DCN #FEF3C7
+database "GCS / Persistent Checkpoint & Forensics Storage\n(Sharded Orbax / safetensors / InspectionReport)" as GCS #DCFCE7
+
+HOST0 <--> DCN : "DP Gradient Sync"
+SLICE_B <--> DCN
+HOST0 <--> GCS : "Async Sharded Load/Save"
+H0_INSP --> GCS : "Forensics Reports"
+
+@enduml

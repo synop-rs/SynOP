@@ -1,0 +1,77 @@
+@startuml SynOP_Introspection_And_Control_Plane
+title SynOP — JIT + General Introspection + Pure Model/Serve + L6 Framework Ownership (v1.1)
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam componentStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+
+package "Layer 6: synop-framework (Sole Owner of Training / RL / Checkpointing / Control)" #DBEAFE {
+  component "ControlPlane\n(Observe -> Analyze -> Decide -> Act)" as CP
+  component "CheckpointLifecycle & ControlTransaction\n(Sharded Versioning / Verified Snapshot / Atomic Rollback)" as CKPT
+  component "PrecisionHandle & ParamSelector\n(Glob Path: backbone::blocks.20..31.mlp.*\nFreeze / Mixed Dtype / Quant / Steer / GradMask)" as PH
+  component "Pluggable Workflows\n(Supervised Train / Distill / RL Plugin /\nInterpretability / Serve Governance)" as WF
+}
+
+package "Layer 5: synop-serve (Pure Inference Serving Engine)" #E0F2FE {
+  component "BatchScheduler\n(Continuous Prefill/Decode Batching)" as BS
+  component "PagedStatePool\n(KV-Cache Blocks on UnifiedMemory)" as KV
+  component "LiveTelemetrySidecar\n(Non-invasive Sampled Probing)" as TEL
+}
+
+package "Layer 4: synop-model (Pure Multi-Net Organization & Runtime State)" #DCFCE7 {
+  component "NetRegistry\n(Multi-Net Composition:\nEncoder+Decoder / Backbone+Head / VLM / Draft+Target)" as NETS
+  component "StateBank & AdapterBank\n(Runtime KV/SSM State / LoRA Hot-Swap)" as STATE
+  component "PrecisionMap & WeightBinding\n(Per-Layer BF16 / FP8 / GGUF Policy\nRaw Tensor Buffer Binding Only)" as PMAP
+}
+
+package "Layer 3a: synop-nn (Neural Net, Autograd & JIT/AOT Compiler)" #ECFCCB {
+  component "Module Tree & PathRegistry\n(ParamPath / GradPath / NodePath)" as MOD
+  component "Dual-Mode Autograd\n(Reverse VJP + Forward JVP +\nQAT STE + Activation Checkpointing)" as AG
+  component "SSA IR & JIT/AOT Compiler\n(Symbolic Shapes / Guard Cache /\nIn-Memory JIT Fn Ptr & AOT .dll/.so Emitter)" as JIT
+}
+
+package "Layer 3b: synop-inspect (General Introspection Platform)" #FEF9C3 {
+  component "ProbeSession & IR Rewriter\n(Zero-cost when detached;\nValueTap / GradTap / ParamSnap / Intervene)" as PROBE
+  component "Param Matrix Geometry Analyzer\n(SVD Spectrum / Effective & Stable Rank /\nCondition / Sparsity / Delta Geometry)" as W_ANA
+  component "Gradient & Higher-Order Analyzer\n(Grad Matrix Rank / Norm / SNR /\nConflict / Jacobian & Hessian Probes)" as G_ANA
+  component "Activation & Quant Sensitivity\n(Outliers / Dead Neurons / CKA /\nLayer SQNR -> Mixed-Quant Guidance)" as A_ANA
+  component "Custom Analyzer Plugin API\n(User-Defined Diagnostic Tools)" as CUST
+}
+
+component "synop-tensor (L2)\nStandalone SVD / Eigh / Norm on Accelerator" as L2T #FFEDD5
+
+WF --> CP
+CP --> CKPT
+CP --> PH
+CP --> BS
+CP --> NETS
+CP --> PROBE
+
+BS --> NETS
+BS --> KV
+BS --> TEL
+TEL --> PROBE
+
+NETS --> MOD
+NETS --> JIT
+STATE --> KV
+PMAP --> JIT
+CKPT ..> PMAP : "Read/Restore Weight Views\n(L6 owns persistence)"
+
+MOD --> AG
+AG --> JIT
+PROBE <--> JIT : "Insert/Strip Probe Nodes\nin SSA IR"
+PROBE --> W_ANA
+PROBE --> G_ANA
+PROBE --> A_ANA
+PROBE --> CUST
+
+W_ANA --> L2T
+G_ANA --> L2T
+A_ANA --> L2T
+A_ANA ..> PMAP : "Quant sensitivity\nfeedback"
+CP ..> PMAP : "Dynamic precision\nre-allocation"
+PH ..> MOD : "Path-addressed\nfine-grained control"
+
+@enduml

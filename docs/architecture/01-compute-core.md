@@ -1,7 +1,7 @@
 # 01. Compute & Numeric Core Specification (`synop-dtype` · `synop-hal` · `synop-compute` · `synop-tensor`)
 
 > **Status**: Design Frozen (Baseline v1.0)
-> **Diagrams**: [01-dtype-and-quantization.puml](diagrams/01-dtype-and-quantization.puml) · [01-parallel-cpu-architecture.puml](diagrams/01-parallel-cpu-architecture.puml) · [01-unified-processor-lifecycle.puml](diagrams/01-unified-processor-lifecycle.puml)
+> **Diagrams**: [01-dtype-and-quantization.puml](diagrams/06-class/puml/01-dtype-and-quantization.puml) · [01-parallel-cpu-dispatch.puml](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) · [01-unified-processor-lifecycle.puml](diagrams/07-state-activity/puml/01-unified-processor-lifecycle.puml)
 
 ## 1. Foundation: `synop-dtype` (Pure Rust 수치 타입 & 블록 양자화 엔진)
 

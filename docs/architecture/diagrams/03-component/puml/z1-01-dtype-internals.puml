@@ -1,0 +1,79 @@
+@startuml SynOP_Comp_Z1_01_DType_Internals
+title SynOP Component Zone 1-1 — synop-dtype Internals (Zero-Dep, no_std Numeric & Quantization Engine)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IScalarCodec\n(encode / decode / cast / arithmetic)" as I_SCAL
+interface "IBlockQuantCodec\n(quantize_block / dequant_block / dot_f32)" as I_BQ
+interface "IStorageLayoutValidator\n(byte_size / block_align_check / slice_guard)" as I_VAL
+interface "IRoundingAndScale\n(NearestEven / Stochastic / Amax / E8M0)" as I_RND
+
+package "synop-dtype (Foundation Crate — Zero External Dependencies, no_std)" #E2E8F0 {
+
+  package "1. Scalar & Arbitrary Floating-Point Subsystem" #FFFFFF {
+    component "StandardFloatTypes\n(f64 / f32 / f16 / bf16 / tf32\nfp8_e4m3fn / fp8_e5m2 / fp8_e4m3fnuz / fp4_e2m1)" as STD_FLT
+    component "GenericSoftFloatEngine\n(Parametric FloatSpec<E, M, Bias, Inf, NaN, Subnormal>\nBit-Exact SW Emulation for Custom Floats e.g. bf17)" as SOFT_FLT
+    component "IntegerAndBoolTypes\n(bool / u8 / i8 / i16 / i32 / i64 / u32 / u64)" as INT_TYP
+    component "AccumulationPolicyTable\n(Default F32 Accum for Low-Bit GEMM +\nExplicit Override Guard)" as ACC_POL
+
+    STD_FLT --> SOFT_FLT : "Golden Reference /\nFallback Path"
+    STD_FLT -[hidden]-> INT_TYP
+    INT_TYP -[hidden]-> ACC_POL
+  }
+
+  package "2. Rounding & Microscaling Rules" #FEF9C3 {
+    component "RoundingKernel\n(IEEE RoundNearestEven / RoundTowardZero)" as RND_IEEE
+    component "StochasticRounder\n(Stateless Counter PRNG Philox Key Input)" as RND_STOC
+    component "ScaleGranularityEngine\n(PerTensor / PerChannel / PerGroup /\nOCP MX E8M0 Shared Exponent)" as SCL_ENG
+    component "DelayedAmaxCalculator\n(FP8 History Window -> Scale Factor)" as AMAX_C
+
+    RND_IEEE -[hidden]-> RND_STOC
+    RND_STOC -[hidden]-> SCL_ENG
+    SCL_ENG -[hidden]-> AMAX_C
+  }
+
+  package "3. Block-Quantized Storage Subsystem" #FEF3C7 {
+    component "GgufBlockCodecs\n(Q4_0: 32e/18B | Q4_K: 256e/144B\nQ5_K: 256e/176B | Q6_K: 256e/210B\nQ8_0: 32e/34B | IQ2_XXS..IQ4_NL)" as Q_GGUF
+    component "OcpMicroscalingCodecs\n(MXFP4 E2M1 + E8M0 | MXFP8 E4M3 + E8M0)" as Q_MX
+    component "WeightOnlyCodecs\n(NF4 Double-Quant | AWQ INT4 | GPTQ INT4 | BitNet 1.58b)" as Q_WO
+    component "QuantBlockRegistry\n(SchemeId -> BlockSpec Metadata Lookup)" as Q_REG
+
+    Q_GGUF --> Q_REG
+    Q_MX --> Q_REG
+    Q_WO --> Q_REG
+  }
+
+  package "4. StorageFormat & View Boundary Validator" #DCFCE7 {
+    component "StorageFormatEnum\n(Dense(ScalarDType) | BlockQuantized(QuantBlockSpec))" as SF_ENUM
+    component "BlockAlignmentGuard\n(Verify Inner-Dim Multiple of block_elements\nReject Unaligned Slice -> Require lazy_dequant Opt-In)" as ALIGN_G
+    component "ByteSizeAndStrideCalc\n(Checked Overflow-Safe Byte Calculation)" as BYTE_C
+
+    SF_ENUM --> ALIGN_G
+    SF_ENUM --> BYTE_C
+  }
+}
+
+' Provided Interfaces
+SOFT_FLT -up- I_SCAL
+STD_FLT -up- I_SCAL
+Q_REG -up- I_BQ
+ALIGN_G -up- I_VAL
+BYTE_C -up- I_VAL
+SCL_ENG -up- I_RND
+RND_STOC -up- I_RND
+
+' Internal Collaborations
+SOFT_FLT ..> RND_IEEE
+SOFT_FLT ..> RND_STOC
+Q_GGUF ..> STD_FLT
+Q_GGUF ..> SCL_ENG
+Q_MX ..> SOFT_FLT
+Q_MX ..> SCL_ENG
+Q_WO ..> SCL_ENG
+ALIGN_G ..> Q_REG
+BYTE_C ..> Q_REG
+
+@enduml

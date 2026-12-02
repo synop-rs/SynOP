@@ -1,0 +1,60 @@
+@startuml SynOP_Deploy_07_Framework_Orchestration_And_Checkpointing
+title SynOP Deployment 07 — L6 synop-framework Governance, Pluggable Workflows & Checkpoint Lifecycle Cluster
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+
+package "Layer 6: synop-framework Control Plane Cluster (Sole Owner of Workflows & Persistence)" #DBEAFE {
+  node "Framework Orchestrator Node" <<server>> as F_ORCH {
+    artifact "ControlPlane Runtime\n(Observe -> Analyze -> Decide -> Act)" as CP_RT
+    artifact "Pluggable Workflow Runners\n- SupervisedTrainWorkflow\n- DistillationWorkflow\n- Optional RlWorkflow Plugin\n- InterpretabilityWorkflow\n- ServeGovernanceWorkflow" as WF_PLG
+    artifact "PolicyEngine & GuardRules\n(Param Rank / Grad Conflict / Quant SQNR)" as POL_E
+    artifact "ControlTransaction Manager\n(Atomic Commit & Verified Rollback)" as TX_MGR
+    WF_PLG --> CP_RT
+    CP_RT --> POL_E
+    POL_E --> TX_MGR
+  }
+
+  node "L6 Checkpoint & Snapshot Service Node" <<server>> as F_CKPT {
+    artifact "CheckpointLifecycleManager\n- Sharded Async Writer/Reader\n- Version Lineage & Metadata\n- Verified Rollback Snapshotter\n- Retention & Garbage Collection" as CKPT_SVC
+    artifact "Deterministic Audit Logger" as AUD_SVC
+  }
+
+  CP_RT --> CKPT_SVC : "Schedule Checkpoint / Restore"
+  TX_MGR --> CKPT_SVC : "Atomic Pre-Action Snapshot"
+  TX_MGR --> AUD_SVC : "Record Decision & Outcome"
+}
+
+package "Lower Layers (L0 - L5 Pure Stateless / Runtime-Only Compute Pools)" #FEE2E2 {
+  node "L4/L3 Training & Analysis Compute Pool" <<device>> as POOL_TRN {
+    artifact "Pure synop-model + synop-nn (JIT/Autograd)" as P_MOD
+    artifact "synop-inspect ProbeSession" as P_INSP
+    P_INSP --> P_MOD
+  }
+  node "L5 Pure Serving Pool" <<device>> as POOL_SRV {
+    artifact "synop-serve (ServingEngine + Paged KV + LiveTelemetry)" as P_SRV
+  }
+  node "Evaluation & Benchmark Worker Pool" <<device>> as POOL_EVAL {
+    artifact "Pure synop-model + synop-tensor (Validation Runner)" as P_EVAL
+  }
+}
+
+package "Persistent Cluster Storage Tier (Accessed via L6 Policy)" #DCFCE7 {
+  database "Checkpoint & Lineage Store\n(Lustre / S3 / NVMe-oF:\nSharded safetensors / GGUF Exports)" as DB_CKPT
+  database "Rollback Snapshot & Audit Vault\n(Verified Weight/StateBank Snapshots)" as DB_SNAP
+}
+
+CP_RT --> P_MOD : "PrecisionHandle / Step Dispatch"
+CP_RT --> P_SRV : "Adapter Swap / Weight Sync / Quota"
+CP_RT --> P_EVAL : "Trigger Verification Micro-Probe"
+
+P_INSP --> POL_E : "repr(C) / Arrow C InspectionReport"
+P_SRV --> POL_E : "Live Telemetry Signals"
+
+CKPT_SVC <--> P_MOD : "Read/Write Raw Weight Views\n(L4 holds no checkpoint logic)"
+CKPT_SVC <--> DB_CKPT : "Sharded Async I/O"
+CKPT_SVC <--> DB_SNAP : "Atomic Rollback Snapshots"
+AUD_SVC --> DB_SNAP : "Immutable Audit Trail"
+
+@enduml
