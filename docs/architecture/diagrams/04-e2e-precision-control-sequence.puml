@@ -1,0 +1,41 @@
+@startuml Gate4_EndToEnd_Precision_Control_Sequence
+title Gate 4 — End-to-End Closed-Loop Precision Control (Multi-Language -> Core -> Forensics -> Action)
+
+skinparam shadowing false
+skinparam roundcorner 6
+
+participant "Host App\n(Python / Java / C++)" as HOST
+participant "synop-ffi / WireSchema" as FFI
+participant "synop-framework\n(ControlPlane + Policy)" as FW
+participant "synop-model & serve\n(Model + PrecisionMap)" as MOD
+participant "synop-nn (JIT) &\nsynop-inspect (Probe)" as NNIN
+participant "synop-compute & hal\n(UnifiedProcessor + Parallel-CPU/GPU)" as COMP
+
+HOST -> FFI : submit ControlPolicy & ModelSpec\n(FlatBuffers / JSON Wire Schema)
+FFI -> FW : materialize ControlPlane + GuardRules
+
+loop Control Tick (Training Step or Live Serving Window)
+    FW -> MOD : execute step / serve batch
+    MOD -> NNIN : run JIT ExecutableProgram (with active ProbePlan)
+    NNIN -> COMP : dispatch fused kernels + OnlineReduce / AsyncOffload(CorePartition::Inspect)
+    COMP --> NNIN : outputs + compact Param/Grad matrix metrics
+    NNIN --> FW : InspectionReport\n(e.g. blocks.24.mlp grad_effective_rank drop & quant_sqnr < 22dB)
+
+    FW -> FW : PolicyEngine evaluates GuardRules
+    alt Anomaly Detected
+        FW -> FW : ControlTransaction::begin()
+        FW -> MOD : PrecisionHandle::promote("blocks.24.mlp.*", StorageFormat::Dense(BF16))
+        FW -> NNIN : PrecisionHandle::attach(GradProjectOut / ActivationClamp)
+        FW -> MOD : run verification micro-probe
+        alt Verification Passed
+            FW -> FW : ControlTransaction::commit() + emit AuditEvent
+        else Regression Detected
+            FW -> MOD : ControlTransaction::rollback()
+        end
+    end
+end
+
+FW --> FFI : stream AuditReport & InspectionReport (Wire Schema)
+FFI --> HOST : native Python / Java / C++ report objects
+
+@enduml

@@ -1,0 +1,44 @@
+@startuml Gate3_Cross_Language_FFI
+title Gate 3 — synop-ffi: Cross-Language ABI, Ownership Firewall & Canonical Wire Schema
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle rectangle
+
+package "Host Languages (Consumers & Spec Authors)" #E0E7FF {
+  component [Python (synop-rs)\nPyO3 Native + No-GIL +\n__dlpack__ + Dataclass Specs] as PY
+  component [C / C++\nsynop.h (C99) + synop.hpp (RAII)\nDirect C-ABI & Zero-Copy Buffers] as CPP
+  component [Java / Kotlin (JVM)\nProject Panama FFM (JDK 22+) / JNI\nMemorySegment Off-Heap Zero-Copy\nJava Record Specs] as JAVA
+  component [Future Languages\n(Go cgo / Swift / Zig / WASM)] as FUT
+}
+
+package "synop-ffi (Language Bridge & Safety Firewall)" #F3E8FF {
+  component [Panic Firewall & Error TLS\n(catch_unwind on every extern "C"\nSynopStatus + thread-local error msg)] as ERR
+  component "Stable C-ABI Surface\n(repr(C) Opaque Handles:\nSynopProcessor / SynopTensor / SynopIr /\nSynopModel / SynopProbe / SynopEngine\nExplicit retain/release ownership)" as CABI
+  component [Canonical Wire Schema Codec\n(Versioned FlatBuffers + JSON:\nIrGraph / ModelSpec / QuantPlan /\nProbePlan / InspectionReport / ControlPolicy)] as WIRE
+  component [Zero-Copy External Buffer Bridge\n(DLPack v1.0 / C raw ptr+deleter /\nJVM MemorySegment -> UnifiedBuffer)] as ZC
+}
+
+component [SynOP Pure Rust Core\n(L0 ~ L6 + synop-dtype + synop-translate)] as CORE #DCFCE7
+
+PY --> CORE : "Native PyO3\n(py.allow_threads)"
+PY <--> WIRE
+PY <--> ZC
+
+CPP <--> CABI
+CPP <--> WIRE
+CPP <--> ZC
+
+JAVA <--> CABI : "Panama FFM\n(Zero JNI Overhead)"
+JAVA <--> WIRE
+JAVA <--> ZC
+
+FUT <--> CABI
+FUT <--> WIRE
+
+CABI --> ERR
+WIRE --> ERR
+ZC --> ERR
+ERR --> CORE
+
+@enduml

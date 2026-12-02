@@ -1,0 +1,73 @@
+@startuml SynOP_Dual_Axis_Translator
+title SynOP — Dual-Axis Translation Architecture (ML Ecosystems & Multi-Language Bindings)
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam componentStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+
+package "External ML Ecosystems (Axis 1 Sources/Targets)" #FEF3C7 {
+  component [PyTorch\n(state_dict / FX / ExportedProgram /\nATen / TorchScript)] as PT
+  component [TensorFlow / Keras\n(SavedModel / GraphDef /\nTFLite / StableHLO)] as TF
+  component [JAX / Flax / Orbax\n(jaxpr / StableHLO / PyTree)] as JAX
+  component [HuggingFace / GGUF / ONNX\n(config.json / safetensors /\nGGUF Q4_K..Q8_0 / ONNX IR)] as HF
+}
+
+package "synop-translate (Canonical Hub-and-Spoke)" #FDE68A {
+  component [WeightTranslator\n(KeyMapper / Fused QKV Split /\nRoPE Layout / Safetensors & GGUF mmap)] as WTR
+  component [GraphTranslator\n(StableHLO / ATen / TF / ONNX\n<-> SynOP SSA IR + DialectRules)] as GTR
+  component [ArchTranslator\n(HF & GGUF Metadata -> ModelSpec)] as ATR
+  component [TensorBridge\n(DLPack v1.0 Zero-Copy +\nQuant Scale Pair Binding)] as TBR
+  component [EquivalenceVerifier\n(Cross-Framework atol/rtol Check)] as EQV
+}
+
+component [SynOP Pure Rust Core\n(L0 HAL ~ L6 Framework + synop-dtype)] as CORE #DCFCE7
+
+package "synop-ffi (Axis 2: Cross-Language ABI & Schema)" #F3E8FF {
+  component "Stable C-ABI\n(repr(C) Opaque Handles /\nExplicit Ownership / synop.h)" as CABI
+  component [Canonical Wire Schema\n(Versioned FlatBuffers/JSON:\nGraph / ModelSpec / ProbePlan /\nForensicReport / ControlPolicy)] as SCHEMA
+  component [Off-Heap / DLPack Pointer Bridge] as OFH
+}
+
+package "Host Language Adapters (Axis 2 Consumers)" #E0E7FF {
+  component [Python Adapter\n(PyO3 + maturin + DLPack\nsynop-rs)] as PY
+  component [C / C++ Adapter\n(synop.h + RAII synop.hpp)] as CPP
+  component [Java / JVM Adapter\n(Panama FFM / JNI +\nMemorySegment Zero-Copy)] as JAVA
+  component [Future Languages\n(Go / Swift / Zig / WASM)] as FUT
+}
+
+PT <--> WTR
+PT <--> GTR
+PT <--> TBR
+TF <--> WTR
+TF <--> GTR
+TF <--> TBR
+JAX <--> WTR
+JAX <--> GTR
+JAX <--> TBR
+HF <--> WTR
+HF <--> ATR
+HF <--> GTR
+
+WTR <--> CORE
+GTR <--> CORE
+ATR <--> CORE
+TBR <--> CORE
+EQV --> CORE
+
+CORE <--> CABI
+CORE <--> SCHEMA
+CORE <--> OFH
+
+CABI <--> CPP
+CABI <--> JAVA
+CABI <--> FUT
+SCHEMA <--> PY
+SCHEMA <--> CPP
+SCHEMA <--> JAVA
+SCHEMA <--> FUT
+OFH <--> PY
+OFH <--> JAVA
+CORE <--> PY : "Native PyO3\n(No-GIL path)"
+
+@enduml

@@ -1,0 +1,39 @@
+@startuml Gate2_JIT_And_Probe_Weaving
+title Gate 2 — synop-nn::jit: SSA IR, Guard Cache & Zero-Cost Probe Weaving Pipeline
+
+skinparam shadowing false
+skinparam roundcorner 6
+
+start
+:Module::forward(Symbolic Inputs) OR\nsynop-translate External IR;
+
+:Build GuardKey\n(SymbolicShape + StorageFormat +\nDeviceMesh + ActiveProbeSignature);
+
+if (Compiled Cache Hit?) then (Yes)
+  :Reuse L1 ExecutableProgram\n(Zero Recompile Overhead);
+  stop
+else (No)
+  :Stage 1: Trace / Capture Canonical SSA IR\n(Preserve NodePath & ParamPath metadata);
+
+  if (ActiveProbePlan is Empty?) then (Zero-Cost Path)
+    note right
+      Probe nodes = 0
+      Runtime overhead = 0.0%
+    end note
+  else (Inspection / Intervention Active)
+    :Stage 2: Probe IR Weaving\nInsert ValueTap / GradTap / InterveneOp\nat matched NodePath & ParamPath;
+  endif
+
+  :Stage 3: Dual-Mode Autograd Transform\n(Optional VJP / JVP / QAT-STE / Checkpointing)\nBind GradTap nodes to exact dL/dW SSA values;
+
+  :Stage 4: Target-Independent IR Optimization\n(Constant Folding / CSE / DCE preserving Taps);
+
+  :Stage 5: Fusion & Quantization Lowering\n(Elementwise Chain / Fused Dequant-GEMM / FP8 ScaledMatMul);
+
+  :Stage 6: Lower to L1 UnifiedProcessor::ExecutableProgram\n(Buffer Reuse Proof + Sharding Collectives + HAL Kernels);
+
+  :Store in Guard Cache[GuardKey];
+  stop
+endif
+
+@enduml

@@ -1,0 +1,84 @@
+@startuml Gate1_DType_And_Quantization
+title Gate 1 — synop-dtype: Pure Rust Custom Floats & Block-Quantized Storage Model
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+
+enum StorageFormat {
+  Dense(ScalarDType)
+  BlockQuantized(QuantBlockSpec)
+}
+
+enum ScalarDType {
+  Bool
+  U8 / I8 / I16 / I32 / I64 / U32 / U64
+  F8E4M3FN
+  F8E5M2
+  F8E4M3FNUZ
+  F16
+  BF16
+  TF32
+  F32
+  F64
+  CustomFloat(FloatSpec)
+}
+
+class FloatSpec <<value>> {
+  +exp_bits: u8
+  +mantissa_bits: u8
+  +bias: i32
+  +has_inf: bool
+  +has_nan: bool
+  +supports_subnormal: bool
+  +total_bits(): u8
+  +encode_from_f32(val: f32, mode: RoundingMode): u32
+  +decode_to_f32(bits: u32): f32
+}
+
+class QuantBlockSpec <<value>> {
+  +scheme: QuantScheme
+  +block_elements: usize
+  +block_bytes: usize
+  +scale_granularity: ScaleGranularity
+  +scale_dtype: ScalarDType
+  +alignment_bytes: usize
+  +byte_size_for_elements(n: usize): Result<usize>
+}
+
+enum QuantScheme {
+  GgufQ4_0      ' 32 elems / 18B (f16 scale + 4b packed)
+  GgufQ4_K      ' 256 elems / 144B (super-block)
+  GgufQ5_K      ' 256 elems / 176B
+  GgufQ6_K      ' 256 elems / 210B
+  GgufQ8_0      ' 32 elems / 34B
+  GgufIq2Xxs    ' Importance-weighted 2-bit
+  Mxfp4E2M1     ' OCP Microscaling 32 elems + E8M0 scale
+  Mxfp8E4M3     ' OCP Microscaling 32 elems + E8M0 scale
+  Nf4           ' NormalFloat4 + double-quant scale
+  AwqInt4
+  GptqInt4
+  BitNet158     ' Ternary {-1, 0, +1} packed
+}
+
+enum RoundingMode {
+  NearestEven
+  TowardZero
+  Stochastic(u64)
+}
+
+enum ScaleGranularity {
+  PerTensor
+  PerChannel(usize)
+  PerGroup(usize)
+  MicroScaling(usize)
+}
+
+StorageFormat *-- ScalarDType
+StorageFormat *-- QuantBlockSpec
+ScalarDType *-- FloatSpec
+QuantBlockSpec *-- QuantScheme
+QuantBlockSpec *-- ScaleGranularity
+FloatSpec ..> RoundingMode
+
+@enduml

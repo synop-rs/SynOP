@@ -1,0 +1,41 @@
+@startuml Gate3_ML_Framework_Translation
+title Gate 3 — synop-translate: Bidirectional PyTorch / TensorFlow / JAX / HF / GGUF Translation
+
+skinparam shadowing false
+skinparam roundcorner 6
+
+participant "External Artifact\n(PyTorch / TF / JAX / HF / GGUF)" as EXT
+participant "ArchTranslator\n(Blueprint Registry)" as ARCH
+participant "WeightTranslator\n(KeyMap + Layout + mmap)" as WTR
+participant "GraphTranslator\n(Dialect -> SynopIR)" as GTR
+participant "SynOP Core\n(Model + ParamStore + IR)" as CORE
+participant "EquivalenceVerifier\n(atol / rtol / SQNR)" as VER
+
+== Import Path (External -> SynOP) ==
+EXT -> ARCH : inspect metadata\n(HF config.json / GGUF KV / SavedModel / ExportedProgram)
+ARCH --> CORE : construct ModelSpec + PrecisionMap + ModalityContract
+
+EXT -> WTR : stream / mmap weights\n(safetensors / GGUF Q4_K..Q8_0 / PyTorch / TF / Orbax)
+WTR -> WTR : apply Declarative Mapping DSL\n(Key rename / Fused QKV split / NHWC<->NCHW / RoPE permute)
+note right of WTR
+  GGUF block-quantized tensors are mmap'd
+  directly into StorageFormat::BlockQuantized
+  without upfront dequantization!
+end note
+WTR --> CORE : populate ParamStore (zero-copy where aligned)
+
+opt Graph / IR Import (JAX StableHLO / PyTorch ATen / TF / ONNX)
+  EXT -> GTR : parse external dialect graph
+  GTR -> GTR : apply DialectRules\n(Op decomposition, RNG -> Stateless, ControlFlow -> Cond/Scan)
+  GTR --> CORE : emit Canonical SynopIR
+end
+
+CORE -> VER : run reference inputs vs external golden outputs
+VER --> CORE : VerificationReport (max_abs_err, rel_err, cosine_sim, layer_sqnr)
+
+== Export Path (SynOP -> External) ==
+CORE -> GTR : lower SynopIR -> StableHLO / ONNX / Torch FX
+CORE -> WTR : map ParamStore -> safetensors / GGUF / PyTorch state_dict / TF / Orbax
+WTR --> EXT : write target artifact
+
+@enduml

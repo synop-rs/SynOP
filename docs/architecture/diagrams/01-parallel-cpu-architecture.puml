@@ -1,0 +1,35 @@
+@startuml Gate1_Parallel_CPU_Architecture
+title Gate 1 — synop-hal::cpu: Isolated Thread Pool, CorePartition, Adaptive Dispatch & BLIS Tiling
+
+skinparam shadowing false
+skinparam roundcorner 6
+
+participant "UnifiedProcessor (L1)" as VPU
+participant "CpuStream\n(Lock-Free SPSC/MPSC)" as STR
+participant "AdaptiveCostModel\n(FLOP / Byte Estimator)" as COST
+participant "CorePartition\n(e.g. Infer 0..15 / Inspect 16..19)" as PART
+participant "IsolatedWorkerPool\n(Work-Stealing + Spin-Park)" as POOL
+participant "BLIS Tiler + SIMD\n(MC/KC/NC + AVX-512/AVX2/NEON)" as KERN
+
+VPU -> STR : submit(KernelLaunch, args)
+STR -> COST : estimate_cost(op, shape, storage_format)
+
+alt work_cost < inline_threshold (e.g. < 4K elems)
+    COST -> KERN : execute_inline(caller_thread)
+    note right: Zero wake-up & barrier overhead
+else medium_cost
+    COST -> PART : select_workers(k = ceil(cost / min_chunk))
+    PART -> POOL : wake_subset(k workers, affinity-pinned)
+    POOL -> KERN : parallel_tiles(2D M/N partition)
+else large_cost (GEMM / Dequant-GEMM / SVD)
+    COST -> PART : select_all_physical_cores()
+    PART -> POOL : dispatch_fork_join(all partition workers)
+    loop Each Worker (NUMA-local First-Touch buffer)
+        POOL -> KERN : pack_A_B(L1/L2 cache block) + micro_kernel(MR x NR SIMD)
+    end
+end
+
+KERN --> STR : completion signal (atomic counter / event)
+STR --> VPU : EventHandle ready
+
+@enduml

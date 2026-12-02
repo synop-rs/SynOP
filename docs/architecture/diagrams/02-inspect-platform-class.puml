@@ -1,0 +1,85 @@
+@startuml Gate2_Inspect_Platform_Class
+title Gate 2 — synop-inspect: Extensible Neural Introspection & Diagnostic Platform
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+
+interface AnalyzerPlugin <<trait>> {
+  +id(): AnalyzerId
+  +required_probes(): ProbeSpec
+  +capture_policy(): CapturePolicy
+  +on_static_params(registry: &ParamRegistry, linalg: &LinalgCtx): ReportFragment
+  +on_forward_tap(path: &NodePath, val: &Tensor, ctx: &InspectCtx): ReportFragment
+  +on_backward_grad(path: &GradPath, grad: &Tensor, ctx: &InspectCtx): ReportFragment
+  +on_higher_order(oracle: &DiffOracle, ctx: &InspectCtx): ReportFragment
+  +finalize(): InspectionReport
+}
+
+class ProbePlan {
+  +selectors: Vec<PathSelector>
+  +taps: Vec<TapSpec>
+  +grad_taps: Vec<GradTapSpec>
+  +interventions: Vec<InterventionSpec>
+  +capture_policy: CapturePolicy
+  +signature_hash(): ProbeSignature
+}
+
+enum CapturePolicy {
+  OnlineReduce(ReduceKernel)
+  SampledWindow(step_interval: u64, layers: PathSelector)
+  AsyncOffload(cpu_partition: PartitionId, ring_bytes: usize)
+}
+
+enum InterventionSpec {
+  Patch(target: NodePath, replacement: Tensor)
+  Steer(target: NodePath, direction: Tensor, alpha: f32)
+  Clamp(target: NodePath, min: f32, max: f32)
+  GradMask(target: GradPath, mask: Tensor)
+  GradProjectOut(target: GradPath, subspace: Tensor)
+}
+
+class ParamMatrixGeometryAnalyzer {
+  +svd_spectrum / top_k_singular_values
+  +effective_rank / stable_rank / condition_number
+  +row_col_norm_profile / sparsity / orthogonality
+  +heavy_tail_esd / marchenko_pastur_deviation
+  +checkpoint_delta_rank_and_subspace_angle
+}
+
+class GradientDynamicsAnalyzer {
+  +grad_matrix_svd_and_effective_rank
+  +grad_norm / update_to_weight_ratio
+  +microbatch_grad_snr
+  +cross_layer_or_task_grad_conflict_cosine
+  +vanishing_exploding_detector
+}
+
+class HigherOrderGeometryAnalyzer {
+  +jacobian_spectrum_via_jvp_vjp
+  +hessian_top_eigenvalues_sharpness
+  +diagonal_and_kfac_fisher_approx
+  +layer_to_layer_sensitivity_map
+}
+
+class ActivationAndQuantAnalyzer {
+  +mean_var_kurtosis_outlier_channels
+  +dead_and_saturated_neuron_ratio
+  +representation_similarity_cka
+  +layer_quant_sqnr_and_mixed_precision_hint
+}
+
+class CustomUserAnalyzer {
+  +user_defined_metrics_and_hooks
+}
+
+ProbePlan *-- CapturePolicy
+ProbePlan *-- InterventionSpec
+AnalyzerPlugin <|.. ParamMatrixGeometryAnalyzer
+AnalyzerPlugin <|.. GradientDynamicsAnalyzer
+AnalyzerPlugin <|.. HigherOrderGeometryAnalyzer
+AnalyzerPlugin <|.. ActivationAndQuantAnalyzer
+AnalyzerPlugin <|.. CustomUserAnalyzer
+AnalyzerPlugin ..> ProbePlan : declares
+
+@enduml

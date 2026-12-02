@@ -1,0 +1,33 @@
+@startuml Gate1_UnifiedProcessor_Lifecycle
+title Gate 1 — synop-compute::UnifiedProcessor: MLX-Style Lazy Graph & Buffer Lifecycle
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+[*] --> Recorded : tensor op called\n(record PrimitiveOp into LazyGraph)
+
+Recorded : Zero kernel launch yet\nTracks symbolic shape & storage_format
+
+Recorded --> Optimizing : eval() / host_read() /\nbranch() / graph_depth_limit
+state Optimizing {
+  state "1. Minimal Backward Slice\n(DCE unreachable nodes)" as S1
+  state "2. Pattern & Fusion Pass\n(Elementwise Chain / Fused Dequant-GEMM)" as S2
+  state "3. Sharding & Collective Pass\n(DeviceMesh -> Insert AllReduce/AllGather)" as S3
+  state "4. Buffer Reuse & In-Place Proof\n(Liveness + RefCount==1)" as S4
+  [*] --> S1
+  S1 --> S2
+  S2 --> S3
+  S3 --> S4
+}
+
+Optimizing --> Lowered : emit ExecutableProgram\n(reusable kernel schedule)
+Lowered --> Executing : dispatch to HAL Streams\n(with Cross-Stream Event deps)
+Executing --> Materialized : HAL Event complete\n(UnifiedBuffer owns valid data)
+
+Materialized --> Evicted : memory pressure > watermark\n(offload to host or drop rematerializable)
+Evicted --> Optimizing : accessed again\n(reload or rematerialize)
+
+Materialized --> [*] : Arc refcount == 0\n(DeferredFree after stream event)
+Recorded --> [*] : dropped before eval()\n(pruned with zero cost)
+
+@enduml
