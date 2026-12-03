@@ -1,0 +1,86 @@
+@startuml SynOP_Object_11_NVLink_MNNVL_Symmetric_Slab_Pool_And_Multicast_Setup
+title SynOP Object 11 — NVLink/MNNVL SymmetricSlabPool (128B [signal_pad|multimem|data]) & 4-Stage MulticastSetup (t = comm_epoch 3, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L1 05::SymmetricSlabPool — Isolated CommP2P Pool (Zero Split, Zero OOM Evict)" #FEF3C7 {
+  object "symm_pool : SymmetricSlabPool" as S_POOL #FFFFFF {
+    scope = SymmetricPoolScope(group_uid = 0x4E88_0003)
+    pool_kind = PoolKind::CommP2P { alloc_id: 0xA91F_88C2_104E_7B3D }
+    alloc_id_rng = 02::pal::Csprng (0 deterministic seed collision)
+    index = BTreeMap<u64, SymmBlock> [O(log N)]
+    no_split = true | use_on_oom = false (Exempt from OOM evict)
+  }
+
+  object "symm_alloc : SymmAllocation" as S_ALLOC #DBEAFE {
+    arc_strong = 2 (pool + active OneSidedWindow)
+    comm_epoch = 3 | total_bytes = 67_108_864 (64 MiB)
+    base_va = 0x7FA0_0000_0000 (128B aligned)
+    multimem_va = 0x7FB0_0000_0000 (NVSwitch Multicast alias)
+    offset_0_hardcode = Forbidden (R-03-3)
+  }
+
+  object "sig_pad : SignalPad128B" as SIG_PAD #DCFCE7 {
+    va_slice = [0x7FA0_0000_0000..+128B] (Leading Cache-Line Pad)
+    data_payload_start = 0x7FA0_0000_0080 (+128B)
+    channels = [AtomicU32; 32] (16 channels x seq/flag)
+    atomic_scope = SystemScope (red.release.sys / ld.acquire.sys)
+    non_system_atomic = Forbidden (R-03-3)
+  }
+
+  S_POOL --> S_ALLOC : "alloc_symmetric(64 MiB)"
+  S_ALLOC --> SIG_PAD : "leading 128B\nsignal_pad header"
+  S_POOL -[hidden]right-> S_ALLOC
+  S_ALLOC -[hidden]right-> SIG_PAD
+}
+
+package "L0 03::ISymmetricMemoryBackend — 4-Stage MulticastSetup & PAL HandleTransfer" #E0F2FE {
+  object "mc_fsm : MulticastSetupFsm" as MC_FSM #FFFFFF {
+    stage_1 = cuMulticastCreate(ranks = 8, gran = 2 MiB) [Done]
+    stage_2 = 02::pal::HandleTransfer(CUmemFabricHandle | pidfd) [Done]
+    stage_3 = cuMulticastAddDevice(ranks 0..7) [Done]
+    stage_4 = cuMulticastBindMem(0x7FB0_0000_0000) [Active]
+    handle = MulticastHandle(0x410)
+    unauth_tmp_socket = Forbidden (R-03-3, 0 /tmp/symm_mem)
+  }
+
+  object "win_0 : OneSidedWindow" as WIN_0 #FEF9C3 {
+    access = WindowAccessType::ReadWriteMultimem
+    dst_rank = 3 | channel = 2 | byte_offset = 0x0040_0000
+    op = put_signal_system_atomic() -> HalEventToken(tl = 9102, slot = 6)
+    multimem_reduce = multimem.ld_reduce.bf16x2 (in-switch NVLS)
+    deregister_rule = ExplicitSyncBarrierOutsideAllocatorLock (R-05-1)
+  }
+
+  object "reclaim_q : DeferredSymmTeardown" as TEAR #FEE2E2 {
+    gate_token = HalEventToken { Cuda:0, s=1, tl=9102, slot=6 }
+    cuda_device_sync_storm = Forbidden (R-03-3)
+    allocator_lock_held = false (R-05-1)
+    action_on_ready = cuMulticastUnbind + ncclCommWindowDeregister
+  }
+
+  MC_FSM --> WIN_0 : "binds multimem_va\nto window"
+  WIN_0 ..> TEAR : "deferred teardown\ngated on tl=9102"
+  MC_FSM -[hidden]right-> WIN_0
+}
+
+' Cross-Package Bindings
+S_ALLOC --> MC_FSM : "4-stage multicast_setup()"
+WIN_0 --> SIG_PAD : "system-scope release\nsignal on channel 2"
+
+' Compact Vertical Stacking (< 3600px Width)
+S_POOL -[hidden]down-> MC_FSM
+S_ALLOC -[hidden]down-> WIN_0
+SIG_PAD -[hidden]down-> TEAR
+
+legend bottom
+  **Atomic Snapshot 11 Invariants (L1 05::SymmetricSlabPool + L0 03::ISymmetricMemoryBackend — ADR-012 / R-03-3 / R-05-1)**
+  • **128B Leading Signal Pad & CSPRNG Pool**: **symm_alloc** isolates **signal_pad (+0..128B)** from payload (+128B), uses **SystemScope** atomics, and assigns **pal::Csprng** 64b **alloc_id** with **no_split / use_on_oom = false**.
+  • **Authenticated 4-Stage MulticastSetup**: Exchanges **CUmemFabricHandle / pidfd** strictly via **02::pal::HandleTransfer** (forbidding unauthenticated **/tmp/symm_mem** sockets) and binds **multimem_va** for NVLS reduction.
+  • **Storm-Free Teardown**: Forbids **cudaDeviceSynchronize()** storms and remote barriers inside allocator locks; **cuMulticastUnbind / deregister** runs out-of-lock after **HalEventToken(tl=9102)** completes.
+endlegend
+
+@enduml

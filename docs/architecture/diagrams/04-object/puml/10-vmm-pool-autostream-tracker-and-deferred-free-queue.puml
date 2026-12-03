@@ -1,0 +1,103 @@
+@startuml SynOP_Object_10_VMM_Pool_AutoStream_Tracker_And_DeferredFreeQueue
+title SynOP Object 10 — VMM Expandable Pool, AutoStreamUseTracker & HoL-Free DeviceDeferredFreeQueue (t = tl 8812, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L1 05::synop-compute::memory — Sharded Slab Pool & VMM Expandable Backing" #FEF3C7 {
+  object "slab_pool : DiscreteSlabBuddyPool" as SLAB #FFFFFF {
+    shards = 67 Sorted Ptr Maps (0-Alloc Stack Search Key)
+    lock_discipline = NonRecursive ShardedMutex (0 recursive_mutex)
+    rounding = PowerOf2_16Split | max_split_size = 512 MiB (Sliver Guard)
+    pool_isolation = [Regular, CommP2P(CSPRNG 64b), NeverReuseButFree]
+  }
+
+  object "vmm_seg0 : VmmExpandableBacking" as VMM #DBEAFE {
+    backend = 03::IVmmMemoryBackend (cuMemCreate + cuMemMap)
+    va_cap = VaReserveClassCap { Training, max_va = 4 GiB, chunk = 20 MiB }
+    base_va = 0x7F00_4000_0000 | mapped_chunks = 6 (120 MiB)
+    peer_access = [Cuda:1, Cuda:2, Cuda:3]
+    exact_va_mismatch = Err(HalError)
+  }
+
+  SLAB --> VMM : "backs shard VA\nwith 20 MiB chunks"
+  SLAB -[hidden]right-> VMM
+}
+
+package "Immutable UnifiedBuffer & Automatic Multi-Stream Use Tracking" #FFEDD5 {
+  object "buf_act : UnifiedBuffer" as BUF_ACT #FFFFFF {
+    alloc_id = AllocationId(9048, gen = 3)
+    role = BufferRole::Activation | pool_kind = PoolKind::Regular
+    strong_ref = 1 | va_ptr = 0x7F00_4200_0000
+    byte_len = 58_720_256 (56 MiB)
+    residency_bit = DeviceResident (1-bit flag)
+  }
+
+  object "stream_trk : AutoStreamUseTracker" as STR_TRK #DBEAFE {
+    tracked_alloc = AllocationId(9048, gen = 3)
+    storage = SmallVec<[StreamKey; 4]> (0 heap alloc)
+    recorded_streams = [StreamKey(Cuda:0, s=0, gen=4), StreamKey(Cuda:0, s=2, gen=1)]
+    limbo_bytes = 33_554_432 (active - allocated = 32 MiB)
+    manual_record_stream_bug = Eliminated
+  }
+
+  BUF_ACT --> STR_TRK : "auto-tags cross-stream\nreads on dispatch"
+  BUF_ACT -[hidden]right-> STR_TRK
+}
+
+package "L0 03::synop-hal — Per-Stream HoL-Free DeviceDeferredFreeQueue & 24B HalEventToken" #DCFCE7 {
+  object "dfq_s2 : DeviceDeferredFreeQueue" as DFQ_S2 #FFFFFF {
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    stream_key = StreamKey(Cuda:0, s = 2, gen = 1)
+    queue = VecDeque<(HalEventToken, DeferredBuf)> [Per-Stream FIFO]
+    pending_count = 1 | pending_bytes = 33_554_432 (32 MiB)
+    allocator_lock_held_on_query = false (Watchdog-Safe)
+  }
+
+  object "ev_8812 : HalEventToken" as EV_8812 #F0FDF4 {
+    size_bytes = 24 (Copy, C-ABI SynopEventToken)
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    stream_id = StreamId(2) | timeline_value = 8812
+    pool_slot = 7
+    query_event() = Ok(false) [NotReady, sticky_err = None]
+  }
+
+  object "def_buf_7 : DeferredBuf" as DEF_BUF #FFFFFF {
+    alloc_id = AllocationId(8995, gen = 2)
+    role = BufferRole::Temp
+    va_ptr = 0x7F00_4600_0000 | byte_len = 33_554_432 (32 MiB)
+    reclaim_rule = ReturnToShard[19] after timeline >= 8812
+  }
+
+  object "dfq_s0 : DeviceDeferredFreeQueue" as DFQ_S0 #F0FDF4 {
+    stream_key = StreamKey(Cuda:0, s = 0, gen = 4)
+    pending_count = 0 (already drained -> 0 HoL block from s=2)
+  }
+
+  DFQ_S2 --> EV_8812 : "head.0 fence"
+  DFQ_S2 --> DEF_BUF : "head.1 pending buf"
+  EV_8812 -[hidden]right-> DEF_BUF
+  DFQ_S2 -[hidden]right-> DFQ_S0
+}
+
+' Cross-Package Pointer & Tracking Links
+BUF_ACT --> VMM : "va_subrange\n[0x7F00_4200_0000..+56 MiB]"
+DEF_BUF --> VMM : "va_subrange\n[0x7F00_4600_0000..+32 MiB]"
+STR_TRK ..> DFQ_S2 : "limbo_bytes reflects\ns=2 pending 32 MiB"
+
+' Compact Vertical Stacking (< 3600px Width)
+SLAB -[hidden]down-> BUF_ACT
+VMM -[hidden]down-> STR_TRK
+BUF_ACT -[hidden]down-> DFQ_S2
+STR_TRK -[hidden]down-> DFQ_S0
+
+legend bottom
+  **Atomic Snapshot 10 Invariants (L1 05::memory + L0 03::DFQ — ADR-009 / CA-01 / CA-03 / R-05-1 / R-05-2)**
+  • **Non-Recursive Sharded VMM Pool**: 67 sorted pointer shards use 0-alloc stack keys and **VaReserveClassCap** (20 MiB VMM chunks); forbids **std::recursive_mutex** and 96B heap search keys.
+  • **Zero Manual recordStream Bugs**: **AutoStreamUseTracker** (**SmallVec<[StreamKey; 4]>**) records every cross-stream read automatically and tracks **limbo_bytes = active - allocated**.
+  • **Per-Stream HoL-Free Reclamation**: **dfq_s0** drains freely while **dfq_s2** gates **def_buf_7 (32 MiB)** strictly on 24B **HalEventToken(tl=8812)** without holding any allocator lock.
+endlegend
+
+@enduml

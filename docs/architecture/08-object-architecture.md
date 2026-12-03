@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–3 Complete (`01`–`09` Foundation & L0 HAL Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–3: `01`–`09` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–4 Complete (`01`–`12` Foundation, L0 HAL & L1 Memory Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–4: `01`–`12` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–3 (`01`–`09`, Complete: Foundation + L0 HAL)
+### 2.1 Completed Atomic Views — Waves 1–4 (`01`–`12`, Complete)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -32,12 +32,15 @@
 | **07** | **CUDA/HIP Graph Capture, `GraphPrivatePoolManager` VA Isolation & 2× RAII Failure Rollback** | [puml](diagrams/04-object/puml/07-cuda-graph-capture-va-isolation-and-2x-raii-rollback.puml) | [png](diagrams/04-object/rendered/07-cuda-graph-capture-va-isolation-and-2x-raii-rollback.png) | `t = sess 17 fault` | `03::hal::gcap` · `05::memory` | `ADR-009` · `R-05-2` |
 | **08** | **Apple Silicon 4-Tier `UmaZeroCopyAllocator` & Metal 3-Tier Metallib / `commitAndContinue(16)`** | [puml](diagrams/04-object/puml/08-apple-uma-4tier-and-metal-3tier-metallib.puml) | [png](diagrams/04-object/rendered/08-apple-uma-4tier-and-metal-3tier-metallib.png) | `t = cb 16` | `03::hal::metal` · `05::memory` | `ADR-009` · `ADR-016` · `GATE-03` · `R-03-2` |
 | **09** | **Vulkan 1.2+ Timeline Semaphore & TPU/NPU (`PJRT`/`DirectML`) Unified 24B `HalEventToken` Sync** | [puml](diagrams/04-object/puml/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.puml) | [png](diagrams/04-object/rendered/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.png) | `t = tl 2048` | `03::hal::{vk,tpu,npu}` | `ADR-009` · `ADR-017` · `CA-01` · `CA-05` · `GATE-03` |
+| **10** | **VMM Expandable Pool, `AutoStreamUseTracker` & HoL-Free `DeviceDeferredFreeQueue`** | [puml](diagrams/04-object/puml/10-vmm-pool-autostream-tracker-and-deferred-free-queue.puml) | [png](diagrams/04-object/rendered/10-vmm-pool-autostream-tracker-and-deferred-free-queue.png) | `t = tl 8812` | `03::hal` · `05::memory` | `ADR-009` · `CA-01` · `CA-03` · `R-05-1` · `R-05-2` |
+| **11** | **NVLink/MNNVL `SymmetricSlabPool` (`128B [signal_pad\|multimem\|data]`) & 4-Stage `MulticastSetup`** | [puml](diagrams/04-object/puml/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.puml) | [png](diagrams/04-object/rendered/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.png) | `t = comm_epoch 3` | `02::pal` · `03::symm` · `05::memory` | `ADR-012` · `R-03-3` · `R-05-1` |
+| **12** | **`OomPressureGuard` Out-of-Lock 4-Stage OOM Recovery Machine** | [puml](diagrams/04-object/puml/12-oom-pressure-guard-out-of-lock-4stage-recovery.puml) | [png](diagrams/04-object/rendered/12-oom-pressure-guard-out-of-lock-4stage-recovery.png) | `t = retry 1` | `05::memory` · `11::inspect` | `ADR-009` · `INV-5` · `CA-09` · `R-05-1` · `R-05-2` |
 
-### 2.2 Waves 4–21 — Layer-Ordered Atomic Roadmap (`10`–`64`, Scheduled)
+### 2.2 Waves 5–21 — Layer-Ordered Atomic Roadmap (`13`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L1 Compute (`04`–`05`)** | `10`–`16` | 7 | `10` VMM 풀·`AutoStreamUseTracker`·HoL-Free `DeviceDeferredFreeQueue` · `11` NVLink/MNNVL `SymmetricSlabPool` & `MulticastSetup` · `12` `OomPressureGuard` 락 바깥 4단계 OOM 복구 · `13` `MultiOperandGeometryNormalizer` & `IntDivider<u32>` · `14` CuTe `DeviceMesh` & 선형 SSA · `15` FSDP 고정 `ArenaSlotBinding` & 3-레인 `StreamRole` · `16` `CollectiveHandle` 30s 리스 & SWAR NaN |
+| **L1 Compute Part 2 (`04`–`05`)** | `13`–`16` | 4 | `13` `MultiOperandGeometryNormalizer` & `IntDivider<u32>` · `14` CuTe `DeviceMesh` & 선형 SSA · `15` FSDP 고정 `ArenaSlotBinding` & 3-레인 `StreamRole` · `16` `CollectiveHandle` 30s 리스 & SWAR NaN |
 | **L2 Tensor (`06`)** | `17`–`18` | 2 | `17` `ScaledBlas v2` (MXFP8/NVFP4) · `18` 비동기 GPU LAPACK/SVD & `RandomizedSpectralEngine` |
 | **L3a NN / Compiler (`07`–`09`)** | `19`–`27` | 9 | `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
 | **L3b Inspect (`10`–`12`)** | `28`–`31` | 4 | `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable` |
@@ -49,7 +52,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.9)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.12)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -95,3 +98,18 @@
 - **다이어그램**: [09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.puml](diagrams/04-object/puml/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.puml) ([PNG](diagrams/04-object/rendered/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.png))
 - **단일 24B 동기화 화폐 수렴**: `dev_vk0 : VulkanPortableDriver`(`VkSemaphore(TIMELINE u64)`, 128B Push Constant, 4-프레임 링 풀, SSBO/BDA, `VK_KHR_cooperative_matrix`), `dev_tpu0 : TpuPjrtDriver`(`libtpu.so` PJRT C-API, `PJRT_Event`), `dev_npu0 : NpuDeviceDriver`(`DirectML.dll`/ANE, `ID3D12Fence`)가 모두 `02::pal::DynamicLib`으로 로딩되며, 각자의 원시 동기화 객체를 내부 `EventPool`에 은닉한 채 동일한 24B `Copy` `HalEventToken(tl = 2048)`으로 `StreamAndEventSync`에 수렴한다.
 - **전면 드레인·폴링 금지**: `vkQueueWaitIdle`과 100 µs 폴링 루프를 영구 금지하고, 비차단 `vkGetSemaphoreCounterValue() >= 2048` 및 이벤트 콜백 기반 `query_event()`(+ 즉시 sticky-error 클리어)로 HoL-Free `DeviceDeferredFreeQueue`를 구동한다.
+
+### 3.10 VMM Expandable Pool, `AutoStreamUseTracker` & HoL-Free `DeviceDeferredFreeQueue` (`10`, `t = tl 8812`)
+- **다이어그램**: [10-vmm-pool-autostream-tracker-and-deferred-free-queue.puml](diagrams/04-object/puml/10-vmm-pool-autostream-tracker-and-deferred-free-queue.puml) ([PNG](diagrams/04-object/rendered/10-vmm-pool-autostream-tracker-and-deferred-free-queue.png))
+- **비재귀 67-샤드 VMM 풀**: `slab_pool : DiscreteSlabBuddyPool`은 0-할당 스택 탐색 키와 비재귀 `ShardedMutex` 67샤드(`std::recursive_mutex` 금지, `max_split_size = 512 MiB`)를 `vmm_seg0 : VmmExpandableBacking`(20 MiB 청크 × 6 = 120 MiB, `VaReserveClassCap = 4 GiB`, P2P `set_peer_access`) 위에 배치한다.
+- **자동 다중 스트림 추적 & 스트림별 HoL-Free 회수**: `stream_trk : AutoStreamUseTracker`(`SmallVec<[StreamKey; 4]>`, `limbo_bytes = 32 MiB`)가 교차 스트림 읽기를 자동 기록해 수동 `recordStream` 누락 버그를 원천 제거한다. `dfq_s0`는 즉시 드레인되면서도 `dfq_s2`는 `ev_8812 : HalEventToken(tl = 8812, slot = 7)` 완료 전까지 `def_buf_7`(32 MiB)의 샤드 반환을 할당기 락 보유 없이 안전 봉인한다.
+
+### 3.11 NVLink/MNNVL `SymmetricSlabPool` (`128B [signal_pad|multimem|data]`) & 4-Stage `MulticastSetup` (`11`, `t = comm_epoch 3`)
+- **다이어그램**: [11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.puml](diagrams/04-object/puml/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.puml) ([PNG](diagrams/04-object/rendered/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.png))
+- **128B 선두 시그널 패드 & CSPRNG 격리**: `symm_pool : SymmetricSlabPool`(`no_split = true`, `use_on_oom = false`, `BTreeMap`, `pal::Csprng` 64b `alloc_id`)이 64 MiB `symm_alloc`의 선두 128B(`+0x00..+0x80`)를 `SystemScope` 아토믹(`red.release.sys`) 전용 `sig_pad`로 분리하고 페이로드를 `+128B`부터 배치해 오프셋 0 하드코딩을 제거한다.
+- **인증된 4단계 `MulticastSetup` & 폭풍 없는 지연 해제**: `mc_fsm`이 `cuMulticastCreate` → `02::pal::HandleTransfer`(`CUmemFabricHandle`/`pidfd`, 비인증 `/tmp/symm_mem` 금지) → `cuMulticastAddDevice` → `cuMulticastBindMem(0x7FB0_0000_0000)` 4단계를 거쳐 `win_0 : OneSidedWindow`에 NVLS 멀티캐스트를 바인딩한다. 해제는 `cudaDeviceSynchronize()` 폭풍이나 할당기 락 내부 원격 배리어 없이 `HalEventToken(tl=9102)` 완료 후 락 밖에서 지연 실행된다.
+
+### 3.12 `OomPressureGuard` Out-of-Lock 4-Stage OOM Recovery Machine (`12`, `t = retry 1`)
+- **다이어그램**: [12-oom-pressure-guard-out-of-lock-4stage-recovery.puml](diagrams/04-object/puml/12-oom-pressure-guard-out-of-lock-4stage-recovery.puml) ([PNG](diagrams/04-object/rendered/12-oom-pressure-guard-out-of-lock-4stage-recovery.png))
+- **락 0개 진입 불변식 & 조기 종료 4단계 복구**: 512 MiB 할당 요청 시 가용 HBM이 180 MiB에 불과하자 67개 샤드 락을 모두 해제(`shard_locks_held = 0`)한 상태에서 `oom_guard : OomPressureGuard`로 진입한다. Stage 1(`DeviceDeferredFreeQueue` + `PendingHostFrees` 드레인, +96 MiB → 276 MiB)과 Stage 2(비임대 캐시 축출 + 순수 DMA `PinnedStagingRing(K=3)` D2H 오프로드, +256 MiB → 532 MiB)만으로 요구량을 충족해 고비용 Stage 3(`08::REMAT`)·Stage 4(`unmap_chunk`)를 건너뛰고 재시도 1회에 성공한다.
+- **대칭 풀 면제 & 무잠금 텔레메트리**: `SymmetricSlabPool(use_on_oom=false)`은 건드리지 않으며, 복구 이벤트(`+352 MiB`)는 락프리 `MemoryTraceRingBuffer`(`05::IMemoryTelemetry`)로 `11::synop-inspect`에 무스톨 기록된다.

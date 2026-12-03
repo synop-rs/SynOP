@@ -1,0 +1,102 @@
+@startuml SynOP_Object_12_OOM_Pressure_Guard_Out_Of_Lock_4Stage_Recovery
+title SynOP Object 12 — OomPressureGuard Out-of-Lock 4-Stage OOM Recovery Machine (t = retry 1, req 512 MiB, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "OOM Trigger & Zero-Lock Entry Invariant (L1 05::OomPressureGuard)" #FEE2E2 {
+  object "alloc_req : AllocPressureEvent" as REQ #FFFFFF {
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    requested_bytes = 536_870_912 (512 MiB)
+    role = BufferRole::Activation
+    free_hbm_initial = 188_743_680 (180 MiB < 512 MiB)
+    shard_locks_held = 0 (Dropped BEFORE Guard Entry)
+    recursive_mutex_used = false (R-05-1 Deadlock-Free)
+  }
+
+  object "oom_guard : OomPressureGuard" as GUARD #FFF7ED {
+    current_stage = Stage2_Completed -> RetryAlloc #1
+    retry_budget = 1 | symm_pool_touched = false (use_on_oom=false)
+    cumulative_free_hbm = 557_842_432 (532 MiB >= 512 MiB)
+    outcome = RetrySucceeded (No Fatal OOM Crash)
+  }
+
+  REQ --> GUARD : "0 locks held ->\nenter 4-stage FSM"
+  REQ -[hidden]right-> GUARD
+}
+
+package "Out-of-Lock 4-Stage Recovery Pipeline (Sequential Escalation, Stop Early on Satisfaction)" #FEF3C7 {
+  object "stage_1 : Stage1_DrainPending" as S1 #DCFCE7 {
+    step_a = drain ready DeviceDeferredFreeQueue entries
+    step_b = drain PinnedStagingRing::PendingHostFrees (RAII)
+    reclaimed_bytes = 100_663_296 (96 MiB)
+    free_after_s1 = 289_406_976 (276 MiB < 512 MiB -> Escalate)
+  }
+
+  object "stage_2 : Stage2_EvictAndOffload" as S2 #DCFCE7 {
+    step_a = evict unleased PrefixRadixCache / scratch blocks
+    step_b = D2H offload cold activations via PinnedStagingRing(K=3)
+    reclaimed_bytes = 268_435_456 (256 MiB)
+    free_after_s2 = 557_842_432 (532 MiB >= 512 MiB -> STOP)
+  }
+
+  object "stage_3 : Stage3_Rematerialize" as S3 #F1F5F9 {
+    delegate = 08::RematerializationPlanner (checkpointed recompute)
+    status = Standby (Skipped: Stage 2 satisfied 512 MiB)
+    available_reclaim_est = 2_147_483_648 (2 GiB)
+  }
+
+  object "stage_4 : Stage4_UnmapUnusedVmm" as S4 #F1F5F9 {
+    delegate = 03::IVmmMemoryBackend::unmap_chunk(sync_stream)
+    action = Release idle 20 MiB VMM physical chunks to OS
+    status = Standby (Last Resort before Err(OomReport))
+  }
+
+  S1 --> S2 : "276 < 512 MiB\nescalate"
+  S2 ..> S3 : "skipped\n(532 >= 512 MiB)"
+  S3 ..> S4 : "last resort"
+  S1 -[hidden]right-> S2
+  S3 -[hidden]right-> S4
+  S1 -[hidden]down-> S3
+  S2 -[hidden]down-> S4
+}
+
+package "Pure DMA PinnedStagingRing (INV-5) & Out-of-Lock Telemetry (IMemoryTelemetry)" #DBEAFE {
+  object "pring : PinnedStagingRing" as PRING #FFFFFF {
+    slots = K = 3 x 64 MiB (5-Level Lock, Out-of-Lock PendingHostFrees)
+    active_offload = Slot(1) [HalEventToken { Cuda:0, s=3, tl=9204 }]
+    idle_cpu_pct = 0.0% (Zero 100us polling thread, R-05-2)
+    l6_checkpoint_logic_bytes = 0 (INV-5 Pure DMA)
+  }
+
+  object "trace_ring : MemoryTraceRingBuffer" as TRACE #DCFCE7 {
+    port = 05::IMemoryTelemetry -> 11::synop-inspect
+    concurrency = LockFreeSPSC (Out-of-Lock Record)
+    seq = 4091 | event = OomRecovered(stage = 2, reclaimed = 352 MiB)
+    oom_report = None (Allocation Succeeded on Retry #1)
+  }
+
+  PRING -[hidden]right-> TRACE
+}
+
+' Cross-Package Execution Links
+GUARD --> S1 : "run Stage 1"
+S2 --> PRING : "async D2H offload\n(256 MiB)"
+GUARD --> TRACE : "lock-free record\n(+352 MiB recovered)"
+
+' Compact Vertical Stacking (< 3600px Width)
+REQ -[hidden]down-> S1
+GUARD -[hidden]down-> S2
+S3 -[hidden]down-> PRING
+S4 -[hidden]down-> TRACE
+
+legend bottom
+  **Atomic Snapshot 12 Invariants (L1 05::OomPressureGuard + PinnedStagingRing — ADR-009 / INV-5 / CA-09 / R-05-1 / R-05-2)**
+  • **Strict Out-of-Lock Recovery**: All 67 shard mutexes drop (**shard_locks_held = 0**) before entering **OomPressureGuard**, eliminating **std::recursive_mutex** and callback-in-lock deadlocks.
+  • **Early-Stop 4-Stage Escalation**: Stage 1 (+96 MiB) + Stage 2 (+256 MiB) lifts free HBM from **180 -> 532 MiB (>= 512 MiB)**, avoiding expensive Stage 3 recompute and Stage 4 VMM unmap.
+  • **Symmetric Pool Exempt & Lock-Free Telemetry**: **SymmetricSlabPool (use_on_oom=false)** is untouched; **MemoryTraceRingBuffer** streams recovery telemetry out-of-lock to **11::synop-inspect**.
+endlegend
+
+@enduml
