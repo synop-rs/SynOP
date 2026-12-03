@@ -1,0 +1,79 @@
+@startuml SynOP_Object_35_Disaggregated_Prefill_Decode_Paged_KV_RDMA_Transfer
+title SynOP Object 35 — Disaggregated Prefill->Decode Paged KV RDMA Transfer (1x Boot MR, Dual Lease, 4-Span Batch & CQ eventfd, t = iter 512, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Prefill Node 0 — Boot-Time 1x Slab MR, mTLS+HMAC Grant & DMA_READ Lease" #E0F2FE {
+  object "kv_mr : BootTimeKvSlabMr" as MR #FFFFFF {
+    registered_once_at = Boot (via 05::PagedBlockPool -> 03::IRdmaTransportBackend)
+    mr_id = MemoryRegionHandle(0x01) | slab_va = 0x7F80_0000_0000 (32 GiB)
+    per_request_mr_reg = 0 (Eliminates T2 Per-Transfer MR Overhead)
+  }
+
+  object "grant_mtls : VerifiedRemoteSlabGrant" as GRANT #FEF9C3 {
+    peer_id = AuthenticatedPeerId("decode-node-2", mTLS Verified)
+    rkey = 0x9A20 (Scoped to Remote KV Slab Only, T6)
+    remote_base = 0x7FA0_0000_0000 | allowed_range = 0..32 GiB
+    hmac_sig = [u8; 32] Verified | cached_once = cache_peer_endpoint (T2)
+  }
+
+  object "lease_r : PageLeaseGuard(DMA_READ)" as LEASE_R #FEE2E2 {
+    req_id = ReqId(901) | kind = PageLeaseKind::DmaRead
+    pages = [64..128] (64 physical pages = 32 MiB) | dma_pin_ref = 1
+    seals = [14::PREM Evict/Swap, 14::RADIX Evict] until TransferFuture Ready
+  }
+
+  MR -[hidden]right-> GRANT
+  GRANT -[hidden]right-> LEASE_R
+}
+
+package "L0 03::IRdmaTransportBackend (I_RDMA) — Coalesced Scatter-Gather Batch WR" #DCFCE7 {
+  object "batch_wr : RdmaCoalescedBatch" as BATCH #FFFFFF {
+    api = submit_batch(PeerHandle(2), RdmaOpKind::WriteWithImm)
+    coalesced_runs = 4 CoalescedPageRun spans (64 pages -> 4 SG-WRs, T1)
+    total_bytes = 33_554_432 (32 MiB, Layer 31/31)
+    arm64_fence = Explicit Release Memory Bridge (T4)
+    per_page_serial_send = Eliminated (T1)
+  }
+}
+
+package "Decode Node 2 — DMA_WRITE Lease & 0.0 ms CQ/eventfd SeqLayerReady Admission" #DBEAFE {
+  object "lease_w : PageLeaseGuard(DMA_WRITE)" as LEASE_W #FEE2E2 {
+    req_id = ReqId(901) | kind = PageLeaseKind::DmaWrite
+    dst_pages = [0..64] | dma_pin_ref = 1
+    seals = [14::PREM, 15::SPEC Early Rewind] until CQ Complete
+  }
+
+  object "cq_ready : SeqLayerReady" as CQ #DCFCE7 {
+    req_id = ReqId(901) | layer_idx = 31 / 31
+    wakeup_fd = cq_eventfd(19) [0.0 ms Polling Delay — Zero 1ms Sleep, T3]
+    dma_fence = HalEventToken(Cuda:2, s = 5, tl = 6124, slot = 9)
+    target_port = 14::I_SC_KVC::notify_seq_layer_ready -> CBS Immediate Admit
+  }
+
+  LEASE_W -[hidden]right-> CQ
+}
+
+' Cross-Node RDMA Transfer Links
+MR --> BATCH : "local mr_id=0x01"
+GRANT --> BATCH : "verified rkey=0x9A20"
+LEASE_R --> BATCH : "pins src [64..128]"
+BATCH --> LEASE_W : "RDMA WRITE 32 MiB\ninto dst [0..64]"
+BATCH --> CQ : "CQE + eventfd(19)\n0.0 ms notify"
+
+' Compact Vertical Stacking (< 3600px Width)
+GRANT -[hidden]down-> BATCH
+BATCH -[hidden]down-> LEASE_W
+BATCH -[hidden]down-> CQ
+
+legend bottom
+  **Atomic Snapshot 35 Invariants (L5 14/15::DKV + L0 03::I_RDMA — ADR-012 / I_SC_KVC / T1..T4 / T6)**
+  • **Zero Per-Request MR & Coalesced Batch (T1/T2)**: Boot-time **mr_id=0x01** + 1x **cache_peer_endpoint** merges 64 pages into **4 SG-WRs** (**32 MiB**) in a single **submit_batch** call.
+  • **Authenticated Grants & Dual Lease Sealing (T6)**: mTLS + 32B HMAC **VerifiedRemoteSlabGrant** scopes **rkey** strictly to the KV slab; **DMA_READ / DMA_WRITE** guards seal eviction and early rewind.
+  • **0.0 ms Event-Driven Admission (T3/T4)**: ARM64 Release fence + CQ **eventfd(19)** fires **SeqLayerReady(HalEventToken)** directly into **14::CBS** with **0** sleep polling or **cuda.synchronize()**.
+endlegend
+
+@enduml

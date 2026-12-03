@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–11 Complete (`01`–`33` Foundation + L0–L4 Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–11: `01`–`33` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–12 Complete (`01`–`36` Foundation + L0–L4 + L5 Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–12: `01`–`36` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–11 (`01`–`33`, Complete: Foundation + L0–L4)
+### 2.1 Completed Atomic Views — Waves 1–12 (`01`–`36`, Complete: Foundation + L0–L4 + L5 Part 1)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -56,19 +56,22 @@
 | **31** | **Third-Party Versioned C-ABI `AnalyzerPluginVTable`, `_field_union` Plan Merge & Read-Only `Arrow-SoA` Boundary** | [puml](diagrams/04-object/puml/31-c-abi-analyzer-plugin-vtable-and-field-union.puml) | [png](diagrams/04-object/rendered/31-c-abi-analyzer-plugin-vtable-and-field-union.png) | `t = attach 2` | `10` · `12::inspect` | `INV-5` · `ADR-013` · `CA-03` · `P7d` |
 | **32** | **L4 Multi-Net `NetRegistry` (3-Way Split), $O(1)$ `AliasGroupId` Weight Tying & Orthogonal `AdapterBank`** | [puml](diagrams/04-object/puml/32-l4-multinet-netregistry-alias-group-and-adapter-bank.puml) | [png](diagrams/04-object/rendered/32-l4-multinet-netregistry-alias-group-and-adapter-bank.png) | `t = bind 1` | `07::nn` · `13::model` | `INV-5` · `ADR-006` · `#2` · `#9` · `#11` |
 | **33** | **L4 4-Domain `PrecisionMapManager` (`NetRole` Isolated, Hard Grad Guard) & 4-Kind `StateBank`** | [puml](diagrams/04-object/puml/33-l4-4domain-precision-map-and-4kind-state-bank.puml) | [png](diagrams/04-object/rendered/33-l4-4domain-precision-map-and-4kind-state-bank.png) | `t = tx 12` | `13::model` · `14::serve` | `INV-5` · `ADR-003` · `ADR-018` · `R6` · `M4` |
+| **34** | **`PrefixRadixCache` Tree (Shared Refcounts & DMA Pin) & `ContinuousBatchScheduler` ChunkedPrefill/Decode Mix** | [puml](diagrams/04-object/puml/34-prefix-radix-cache-and-continuous-batch-chunked-prefill.puml) | [png](diagrams/04-object/rendered/34-prefix-radix-cache-and-continuous-batch-chunked-prefill.png) | `t = iter 512` | `14::serve` · `05::memory` | `INV-2` · `INV-5` · `ADR-002` · `02 A5` |
+| **35** | **Disaggregated Prefill→Decode Paged KV RDMA Transfer (1× Boot MR, Dual Lease, 4-Span Batch & CQ `eventfd`)** | [puml](diagrams/04-object/puml/35-disaggregated-prefill-decode-paged-kv-rdma-transfer.puml) | [png](diagrams/04-object/rendered/35-disaggregated-prefill-decode-paged-kv-rdma-transfer.png) | `t = iter 512` | `03::hal` · `14`–`15::serve` | `ADR-012` · `I_SC_KVC` · `I_RDMA` · `T1..T4` · `T6` |
+| **36** | **RDMA Peer-Isolated `TransportAborted` Lease Recovery & Co-Hosted Heterogeneous `PagedStatePool` (KV/SSM/SNN)** | [puml](diagrams/04-object/puml/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.puml) | [png](diagrams/04-object/rendered/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.png) | `t = iter 519` | `14`–`15::serve` · `05::memory` | `ADR-012` · `ADR-018` · `T4` · `T5` |
 
-### 2.2 Waves 12–21 — Layer-Ordered Atomic Roadmap (`34`–`64`, Scheduled)
+### 2.2 Waves 13–21 — Layer-Ordered Atomic Roadmap (`37`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L5 Serve (`14`–`15`)** | `34`–`39` | 6 | `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar` |
+| **L5 Serve Tail (`15`)** | `37`–`39` | 3 | `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar` |
 | **Interop-1/2 (`16`–`18`)** | `40`–`47` | 8 | `40` Zero-Pickle `.pt2` & GGUF v3 mmap · `41` `IrVersionUpgrader` & `EquivalenceVerifier` · `42` C99 `libsynop`·C++20 RAII·`EDEL` GPU UAF 봉쇄 · `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
 | **L6 Framework (`19`–`20`)** | `48`–`54` | 7 | `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
 | **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.33)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.36)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -231,3 +234,18 @@
 - **다이어그램**: [33-l4-4domain-precision-map-and-4kind-state-bank.puml](diagrams/04-object/puml/33-l4-4domain-precision-map-and-4kind-state-bank.puml) ([PNG](diagrams/04-object/rendered/33-l4-4domain-precision-map-and-4kind-state-bank.png))
 - **4도메인 SSOT & 하드 미분 가드**: `PrecisionMapManager`가 가중치·활성화·KV-Cache/SDPA·어댑터 4도메인을 `NetRole`별로 격리하고, `qat_ste == None`인 `GgufQ4K`에 `requires_grad = true`가 진입하면 무음 강등(`R6`) 대신 컴파일 타임 하드 에러를 발생시킨다.
 - **4종 비학습 `StateBank`**: `StateBank`는 KV(`14::PagedBlockMaskView`, 0 `.item()` 동기화)·SSM(`H_t`)·SNN(`SpikingStateSlot(V_t, I_t)`)·FP8 `AmaxHistory` 4종 런타임 상태만 명시 슬롯으로 격리하며, 학습용 옵티마이저/EMA 상태는 L6 `20`에 전속 유지한다(`INV-5`).
+
+### 3.34 `PrefixRadixCache` Tree (Shared Refcounts & DMA Pin) & `ContinuousBatchScheduler` ChunkedPrefill/Decode Mix (`34`, `t = iter 512`)
+- **다이어그램**: [34-prefix-radix-cache-and-continuous-batch-chunked-prefill.puml](diagrams/04-object/puml/34-prefix-radix-cache-and-continuous-batch-chunked-prefill.puml) ([PNG](diagrams/04-object/rendered/34-prefix-radix-cache-and-continuous-batch-chunked-prefill.png))
+- **Zero-Copy 접두 공유 & DMA 퇴거 봉쇄**: `radix_sys : RadixNode(SystemPrompt)`는 `1_024` 토큰(64 KV 페이지)을 3개 요청(`req_901`/`904`/`907`)이 Zero-Copy 공유하며 `dma_pin_cnt = 1`로 `PageLeaseGuard` 활성 중 퇴거를 원천 봉쇄한다. 반면 `radix_idle`은 `ref_count = 0, dma_pin_cnt = 0`으로 안전한 LRU 퇴거 대상이다.
+- **100% 토큰 예산 혼재 & 0 `.item()` GPU 뷰**: `ContinuousBatchScheduler`는 1개 `ChunkedPrefill`(`1_536` tok, 96페이지) + `512`개 `Decode`(`512` tok) = `2_048` 토큰으로 예산을 100% 채우고, `PagedBlockMaskView`(`repr(C)`, GPU `page_table_dev_ptr`/`kv_lens_dev_ptr`, 호스트 `.item()` 동기화 `0`, `02 A5`)와 재현 가능한 `Philox4x32_10` `StatelessTokenSampler`를 구동한다.
+
+### 3.35 Disaggregated Prefill→Decode Paged KV RDMA Transfer (1× Boot MR, Dual Lease, 4-Span Batch & CQ `eventfd`) (`35`, `t = iter 512`)
+- **다이어그램**: [35-disaggregated-prefill-decode-paged-kv-rdma-transfer.puml](diagrams/04-object/puml/35-disaggregated-prefill-decode-paged-kv-rdma-transfer.puml) ([PNG](diagrams/04-object/rendered/35-disaggregated-prefill-decode-paged-kv-rdma-transfer.png))
+- **부트 1회 MR · 인증 Grant · 4-Span 일괄 전송**: `BootTimeKvSlabMr`가 부트 시 32 GiB 슬랩을 1회 등록(`mr_id = 0x01`, 요청당 MR 등록 `0`, `T2`)하고 mTLS+32B HMAC `VerifiedRemoteSlabGrant`(`T6`)로 `rkey = 0x9A20`을 원격 KV 슬랩으로만 한정한다. `03::IRdmaTransportBackend::submit_batch`가 64개 페이지를 4개 `CoalescedPageRun` SG-WR(32 MiB)로 병합 전송한다(`T1`).
+- **양단 `PageLeaseGuard` & 0.0 ms `eventfd` 통지**: 송신측 `DMA_READ` 리스와 수신측 `DMA_WRITE` 리스가 전송 완료 전 퇴거·스왑·Speculative 조기 Rewind를 봉쇄하며, ARM64 명시적 Release 펜스(`T4`)와 CQ `eventfd(19)`(`T3`, 1ms 슬립 폴링 `0`)가 24B `HalEventToken` 기반 `SeqLayerReady`를 `14::I_SC_KVC`에 0.0 ms 지연으로 전달한다.
+
+### 3.36 RDMA Peer-Isolated `TransportAborted` Lease Recovery & Co-Hosted Heterogeneous `PagedStatePool` (KV/SSM/SNN) (`36`, `t = iter 519`)
+- **다이어그램**: [36-rdma-peer-abort-lease-recovery-and-paged-state-pool.puml](diagrams/04-object/puml/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.puml) ([PNG](diagrams/04-object/rendered/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.png))
+- **피어 격리 장애 회수(`T4`/`T5`)**: `Decode Node 3`의 `IBV_QPS_ERR` 발생 시 L0가 해당 QP만 리셋·WQE 플러시하고 `os._exit(1)` 자살을 금지한다. `15::DKV::handle_peer_abort`는 `Node 3` 소속 `[ReqId(914), ReqId(919)]`만 `14::EngineCoreQueue`에서 취소·재스케줄하고 두 `PageLeaseGuard`를 즉시 `Drop`(`dma_pin_cnt: 1 → 0`, `Ordering::Release`)하여 128개 물리 페이지를 `0B` HBM 누수 없이 회수한다.
+- **이기종 무중단 `PagedStatePool`**: 동일 풀에 공존하는 정상 피어 Attention KV(`req_901`), Mamba-2/Gated DeltaNet 순환 상태 `H_t`(`req_905`), 스트리밍 SNN `SpikingStateSlot`(`req_902`, `BitPacked1`, `ADR-018`)은 0.0 ms 중단 없이 계속 실행된다.

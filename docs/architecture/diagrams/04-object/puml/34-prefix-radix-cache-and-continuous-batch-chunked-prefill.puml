@@ -1,0 +1,80 @@
+@startuml SynOP_Object_34_PrefixRadixCache_And_ContinuousBatch_ChunkedPrefill
+title SynOP Object 34 — PrefixRadixCache Tree (Shared Refcounts) & ContinuousBatchScheduler ChunkedPrefill/Decode Mix (t = iter 512, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L5 14::PrefixRadixCache — Ref-Counted Shared Prompt Tree & DMA Lease Pinning" #DCFCE7 {
+  object "radix_sys : RadixNode(SystemPrompt)" as R_SYS #FFFFFF {
+    prefix_tokens = 1_024 (64 shared pages: [0..64], page_size = 16)
+    ref_count = 3 (shared Zero-Copy by req_901, req_904, req_907)
+    dma_pin_cnt = 1 (PageLeaseGuard active -> Eviction Sealed)
+    recompute_saved_tokens = 2_048
+  }
+
+  object "radix_idle : RadixNode(CachedTail)" as R_IDLE #FFF7ED {
+    prefix_tokens = 256 (16 pages: [64..80])
+    ref_count = 0 | dma_pin_cnt = 0
+    eviction_state = LruEvictable (Safe for PreemptionCoordinator)
+  }
+
+  R_SYS --> R_IDLE : "child branch\n(ref=0, evictable)"
+  R_SYS -[hidden]right-> R_IDLE
+}
+
+package "L5 14::ContinuousBatchScheduler — Iteration-Level ChunkedPrefill + Decode Budget Fill" #E0F2FE {
+  object "cbs_512 : ContinuousBatchScheduler" as CBS #FFFFFF {
+    iteration = 512 | step_token_budget = 2_048
+    chunked_prefill = req_901 (chunk 2/4: tokens 1024..2560 -> 1_536 tok, 96 pages)
+    decode_batch = 512 active seqs x 1 tok = 512 tok
+    total_step_tokens = 1_536 + 512 = 2_048 (100% Budget Utilization)
+    active_seqs_in_step = 513 (1 ChunkedPrefill + 512 Decode)
+  }
+
+  object "pkvt : PagedKvBlockTable" as PKVT #FFFFFF {
+    backing = 05::PagedBlockPool (Sub-4% Frag, Unique-Owner RMW Elision)
+    req_901_map = [shared 0..64] + [private 128..224] (160 pages total)
+    dense_n_pages_mask = Forbidden (02 A5)
+  }
+
+  CBS --> PKVT : "reserves 96 new pages\nfor chunk 2/4"
+  CBS -[hidden]right-> PKVT
+}
+
+package "Device-Resident PagedBlockMaskView (0 .item() Sync) & Stateless Philox Sampler" #FEF9C3 {
+  object "sampler : StatelessTokenSampler" as SAMP #FFFFFF {
+    logit_chain = [Temp(0.7) -> TopP(0.9) -> GuidedGrammarFsm]
+    prng = Philox4x32_10 (Counter-Based Reproducible, ADR-002)
+  }
+
+  object "mask_view : PagedBlockMaskView" as MVIEW #DBEAFE {
+    repr = C | page_table_dev_ptr = 0x7F00_5800_0000
+    kv_lens_dev_ptr = 0x7F00_5804_0000
+    page_size = 16 | max_logical_pages = 512 | num_seqs = 513
+    host_item_sync = 0 (Direct via 13::StateBank -> 07::FlexAttention)
+  }
+
+  SAMP -[hidden]right-> MVIEW
+}
+
+' Cross-Package Serving Flow Links
+CBS --> R_SYS : "prefix hit\n(64 pages Zero-Copy)"
+CBS --> SAMP : "samples 512\ndecode tokens"
+PKVT --> MVIEW : "exports device-resident\nPagedBlockMaskView"
+
+' Compact Vertical Stacking (< 3600px Width)
+R_SYS -[hidden]down-> CBS
+R_IDLE -[hidden]down-> PKVT
+CBS -[hidden]down-> SAMP
+PKVT -[hidden]down-> MVIEW
+
+legend bottom
+  **Atomic Snapshot 34 Invariants (L5 14::synop-serve::core — INV-2 / INV-5 / ADR-002 / 02 A5)**
+  • **Zero-Copy Prefix Sharing & DMA Pinning**: **radix_sys** shares 64 KV pages across 3 sequences with **dma_pin_cnt = 1** sealing eviction, while **radix_idle (ref=0, pin=0)** remains LRU-evictable.
+  • **100% Token-Budget Interleaving**: **ContinuousBatchScheduler** mixes 1 **ChunkedPrefill** (1,536 tok) + 512 **Decode** seqs (512 tok) = **2,048 tokens** in a single iteration.
+  • **Zero Host .item() Stalls (02 A5)**: **PagedBlockMaskView** keeps **page_table_dev_ptr** and **kv_lens_dev_ptr** strictly on GPU for direct **07::FlexAttention** consumption.
+endlegend
+
+@enduml

@@ -1,0 +1,76 @@
+@startuml SynOP_Object_36_RDMA_Peer_Abort_Lease_Recovery_And_PagedStatePool
+title SynOP Object 36 — RDMA Peer-Isolated TransportAborted Lease Recovery & Co-Hosted PagedStatePool (KV/SSM/SNN, t = iter 519, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Fault Isolation: L0 QP ERR Reset -> L5 Peer-Isolated Recovery (Zero os._exit(1) / Zero HBM Leak)" #FEE2E2 {
+  object "qp_fault : HalError::TransportAborted" as FAULT #FFFFFF {
+    failed_peer = PeerHandle(Decode Node 3)
+    cause = IBV_QPS_ERR (NIC Link Drop / Timeout)
+    l0_cleanup = ResetQP + FlushAllPendingWQEs
+    suicidal_os_exit_1 = Forbidden (T4)
+    permanent_hbm_leak_bytes = 0B (Fixes Mooncake T5 Leak)
+  }
+
+  object "abort_hdl : 15::DKV::handle_peer_abort" as ABORT #FFF7ED {
+    affected_reqs = [ReqId(914), ReqId(919)] (Node 3 Only)
+    surviving_reqs = [ReqId(901), ReqId(902), ReqId(905)] (0.0 ms Stall)
+    action = Invoke 14::I_SC_KVC::peer_abort_reschedule(PeerHandle(3))
+  }
+
+  FAULT --> ABORT : "isolates failure strictly\nto PeerHandle(3)"
+  FAULT -[hidden]right-> ABORT
+}
+
+package "L5 14::EngineCoreQueue — Atomic Affected-Req Cancel & Immediate PageLeaseGuard Release" #FEF3C7 {
+  object "ecq_rec : 14::EngineCoreQueue" as ECQ #FFFFFF {
+    cancelled_batch = [ReqId(914), ReqId(919)] -> Re-Queued to Healthy Node 2
+    lease_drops = Drop(lease_914), Drop(lease_919)
+    atomic_pin_dec = dma_pin_cnt: 1 -> 0 (Ordering::Release)
+    reclaimed_pages = 128 Physical Pages Returned to 05::PagedBlockPool
+    other_tenants_impact = None (Zero Global Restart)
+  }
+}
+
+package "L5 14::PagedStatePool — Uninterrupted Co-Hosted Heterogeneous State Slots (KV + SSM + SNN)" #DCFCE7 {
+  object "slot_kv : PagedStateSlot(KV)" as S_KV #FFFFFF {
+    req_id = ReqId(901) | peer = Healthy Decode Node 2
+    state = ActiveDecode (Attention KV Pages, Sub-4% Frag)
+  }
+
+  object "slot_ssm : PagedStateSlot(SSM/SSD)" as S_SSM #DBEAFE {
+    req_id = ReqId(905) | kind = Mamba2 / Gated DeltaNet Recurrent H_t
+    state = ActiveDecode (Fixed-Size State Slot, Lease-Safe Swap)
+  }
+
+  object "slot_snn : PagedStateSlot(SpikingStateSlot)" as S_SNN #FFF7ED {
+    req_id = ReqId(902) | kind = Streaming SNN (V_t, I_t + BitPacked1, ADR-018)
+    state = ActiveStreaming (0.0 ms Impact from Node 3 Fault)
+    swap_ring = 05::PinnedStagingRing (PageLeaseGuard-Safe)
+  }
+
+  S_KV -[hidden]right-> S_SSM
+  S_SSM -[hidden]right-> S_SNN
+}
+
+' Cross-Package Recovery & Isolation Links
+ABORT --> ECQ : "cancels [914, 919]\n& drops leases"
+ECQ ..> S_KV : "surviving tenants\ncontinue uninterrupted"
+
+' Compact Vertical Stacking (< 3600px Width)
+FAULT -[hidden]down-> ECQ
+ABORT -[hidden]down-> ECQ
+ECQ -[hidden]down-> S_KV
+ECQ -[hidden]down-> S_SSM
+
+legend bottom
+  **Atomic Snapshot 36 Invariants (L5 14/15 Fault Isolation + PagedStatePool — ADR-012 / ADR-018 / T4 / T5)**
+  • **Peer-Isolated Recovery (T4/T5)**: Node 3 QP ERR resets QP & flushes WQEs cleanly without **os._exit(1)**; only Node 3's **[914, 919]** cancel and drop **PageLeaseGuard**, returning 128 pages with **0B** HBM leak.
+  • **Zero Blast Radius**: Surviving requests on healthy peers and local decode streams continue with **0.0 ms** interruption and zero global cluster restart.
+  • **Unified Heterogeneous PagedStatePool**: Co-hosts Attention KV (**req_901**), Mamba-2/SSD recurrent **H_t** (**req_905**), and streaming SNN **SpikingStateSlot** (**req_902**, **BitPacked1**) on one pool.
+endlegend
+
+@enduml
