@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–10 `01`–`30` Complete)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–11 `01`–`33` Complete)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -17,12 +17,12 @@ docs/architecture/
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
-├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–10 Complete)
+├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–11 Complete)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
-    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–10: 01–30 완료)
+    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–11: 01–33 완료)
     ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
@@ -91,7 +91,7 @@ docs/architecture/
 - [19-framework-control-and-transactions](diagrams/03-component/puml/19-framework-control-and-transactions.puml) ([PNG](diagrams/03-component/rendered/19-framework-control-and-transactions.png))
 - [20-framework-workflow-plugins](diagrams/03-component/puml/20-framework-workflow-plugins.puml) ([PNG](diagrams/03-component/rendered/20-framework-workflow-plugins.png))
 
-### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–10 `01`–`30` Complete)
+### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–11 `01`–`33` Complete)
 상세 명세: [08-object-architecture.md](08-object-architecture.md) · [diagrams/04-object/README.md](diagrams/04-object/README.md)
 - **Wave 1 — Foundation (`01`–`03`, Complete)**:
   - [01-tensor-meta-quant-layout-and-cow-clone](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png)) — `t = mb0`: `112B` `TensorMeta` · `88B` `InlineShapeStrides(<=5D)` · GGUF `Q4_K` 논리 `(4096, 14336)` `QuantLayoutDescriptor` · `G1-Q1` `BlockAlignmentGuard` · `10-Attr` 순수 정수 `FloatSpec` · O(1) 불변 `Arc` `cow_clone`
@@ -133,7 +133,11 @@ docs/architecture/
   - [28-active-session-registry-lockfree-subqueue-and-dma-offload](diagrams/04-object/puml/28-active-session-registry-lockfree-subqueue-and-dma-offload.puml) ([PNG](diagrams/04-object/rendered/28-active-session-registry-lockfree-subqueue-and-dma-offload.png)) — `t = step 1024`: `ActiveSessionRegistry`(`l6_spy=0`) · 512-ID `ThreadLocalSubqueue` · `Early HES` · `PinnedStagingRing(K=3)` DMA 오프로드
   - [29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk](diagrams/04-object/puml/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.puml) ([PNG](diagrams/04-object/rendered/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.png)) — `t = step 1024`: `GradTap(PreSync)` 1-bit MTA · `AllocTagRecord(BufferRole)` · O(1) N-Shadow SQNR · `Arrow-SoA` 청크
   - [30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos](diagrams/04-object/puml/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml) ([PNG](diagrams/04-object/rendered/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.png)) — `t = win 16`: 컴파일 SSA `linearize_jvp` · `hvp_fn` Lanczos/MP ESD · `chunk_vmap_vjp`→`I_PSTR` 인-HBM Fisher
-- **Waves 11–21 (`31`–`64`, Scheduled)**: L3b Tail & L4 Model(`31`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
+- **Wave 11 — L3b Plugin Tail & L4 Model (`31`–`33`, Complete — Foundation + L0–L4 Complete)**:
+  - [31-c-abi-analyzer-plugin-vtable-and-field-union](diagrams/04-object/puml/31-c-abi-analyzer-plugin-vtable-and-field-union.puml) ([PNG](diagrams/04-object/rendered/31-c-abi-analyzer-plugin-vtable-and-field-union.png)) — `t = attach 2`: 버전드 C-ABI `AnalyzerPluginVTable` · `_field_union` 1회 HBM 읽기 · 읽기 전용 `Arrow-SoA`
+  - [32-l4-multinet-netregistry-alias-group-and-adapter-bank](diagrams/04-object/puml/32-l4-multinet-netregistry-alias-group-and-adapter-bank.puml) ([PNG](diagrams/04-object/rendered/32-l4-multinet-netregistry-alias-group-and-adapter-bank.png)) — `t = bind 1`: `NetRegistry` 3분리 · $O(1)$ `AliasGroupId` 타이잉 검증 · 직교 `AdapterBank` 핫스왑
+  - [33-l4-4domain-precision-map-and-4kind-state-bank](diagrams/04-object/puml/33-l4-4domain-precision-map-and-4kind-state-bank.puml) ([PNG](diagrams/04-object/rendered/33-l4-4domain-precision-map-and-4kind-state-bank.png)) — `t = tx 12`: 4도메인 `PrecisionMapManager`(하드 미분 가드) · 4종 비학습 `StateBank`
+- **Waves 12–21 (`34`–`64`, Scheduled)**: L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
 
 ### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
 - [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))

@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–10 Complete (`01`–`30` Foundation, L0–L3a & L3b Part 1 / 64 Atomic Views Planned)
+> **Status**: Waves 1–11 Complete (`01`–`33` Foundation + L0–L4 Complete / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`30` — Waves 1–10)
+## Completed Atomic Views (`01`–`33` — Waves 1–11: Foundation + L0–L4 Complete)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -39,9 +39,11 @@
 | **28** | L3b `10::session` | **`ActiveSessionRegistry` (0 L6 Spy), Lock-Free `ThreadLocalSubqueue` & `PinnedStagingRing(K=3)` DMA Offload** | [puml](puml/28-active-session-registry-lockfree-subqueue-and-dma-offload.puml) | [png](rendered/28-active-session-registry-lockfree-subqueue-and-dma-offload.png) | `t = step 1024` | 단일 원자 `ActiveSessionRegistry`(`active_mask==0` 0.0% 바이패스, `l6_spy_hooks=0`), 512-ID `EventBlock` + Early HES + `Host→Device→FreeQueue` 락 순서, `TransferTicketId(88)` + `PinnedStagingRing(K=3)` (`INV-4`/`5`/`ADR-013`) |
 | **29** | L3b `11` · `12` · `10` | **`GradTap(PreSync)` 1-Bit MTA, `AllocTagRecord`, Single-Pass N-Shadow SQNR & `Arrow-SoA` Chunk** | [puml](puml/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.puml) | [png](rendered/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.png) | `t = step 1024` | 순수 읽기 전용 MTA(CPU 스레드 로컬 OR `G5` · 분산 `ReduceOp::Max {0,1}` `G1`), `AllocTagRecord(BufferRole)`, O(1) 메모리 FP32 N-Shadow SQNR(`19.4 dB`, 0-채널 가드 `F6`), Zero-Copy `Arrow-SoA` (`INV-5`/`CA-03`) |
 | **30** | L3b `12` · L3a `08` | **Matrix-Free Higher-Order Differential Geometry (`linearize_jvp`, `hvp_fn`, `chunk_vmap_vjp` Fisher & Lanczos ESD)** | [puml](puml/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml) | [png](rendered/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.png) | `t = win 16` | 컴파일 SSA `IDiffOracle`(`linearize_jvp` 1회 프라이멀 · 퓨전 `hvp_fn[JVP(VJP)]` Lanczos+MP ESD · `chunk_vmap_vjp`→`I_PSTR` 인-HBM Fisher 0B `.grad_sample`), L2 `06::RandomizedSpectralEngine` 재사용 (`ADR-011`/`013`) |
+| **31** | L3b `12` · `10` | **Third-Party Versioned C-ABI `AnalyzerPluginVTable`, `_field_union` Plan Merge & Read-Only `Arrow-SoA` Boundary** | [puml](puml/31-c-abi-analyzer-plugin-vtable-and-field-union.puml) | [png](rendered/31-c-abi-analyzer-plugin-vtable-and-field-union.png) | `t = attach 2` | 버전드 32B `AnalyzerPluginVTable`(`abi_version=13`, 9-arm `variant`·`ctypes` 제거), `_field_union(0x0003\|0x0006→0x0007)` 1회 HBM 읽기, 읽기 전용 `Arrow-SoA` 격리 (`INV-5`/`CA-03`/`P7d`) |
+| **32** | L4 `13::model` | **L4 Multi-Net `NetRegistry` (3-Way Split), $O(1)$ `AliasGroupId` Weight Tying & Orthogonal `AdapterBank`** | [puml](puml/32-l4-multinet-netregistry-alias-group-and-adapter-bank.puml) | [png](rendered/32-l4-multinet-netregistry-alias-group-and-adapter-bank.png) | `t = bind 1` | 토폴로지↔외부 가중치↔상태 3분리(`0B` 학습/체크포인트), $O(K)$ 배치 mmap 바인딩 + $O(1)$ `AliasGroupId(1)` 타이잉 검증, `ParamTransform` + `ArcSwap` 직교 LoRA 핫스왑 (`INV-5`/`ADR-006`) |
+| **33** | L4 `13::pmap/state` | **L4 4-Domain `PrecisionMapManager` (`NetRole` Isolated, Hard Grad Guard) & 4-Kind `StateBank`** | [puml](puml/33-l4-4domain-precision-map-and-4kind-state-bank.puml) | [png](rendered/33-l4-4domain-precision-map-and-4kind-state-bank.png) | `t = tx 12` | 4도메인 `PathPrecisionEntry` SSOT & `NetRole` 격리, `qat_ste==None && requires_grad` 컴파일 하드 에러(`R6`), 4종 비학습 `StateBank`(KV `PagedBlockMaskView`/SSM/SNN/FP8 Amax, `INV-5`) |
 
-## Scheduled Atomic Waves (`31`–`64` — Waves 11–21)
-- **L3b Plugin Tail & L4 Model (`31`–`33`)**: `31` C-ABI `AnalyzerPluginVTable` (`_field_union` + `Arrow-SoA`) · `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank`
+## Scheduled Atomic Waves (`34`–`64` — Waves 12–21)
 - **L5 Serve (`34`–`39`)**: `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar`
 - **Interop-1 Translate & Interop-2 FFI (`40`–`47`)**: `40` Zero-Pickle `.pt2` & GGUF v3 mmap · `41` `IrVersionUpgrader` & `EquivalenceVerifier` · `42` C99 `libsynop`·C++20 RAII·`EDEL` GPU UAF 봉쇄 · `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU)
 - **L6 Framework (`48`–`54`)**: `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩

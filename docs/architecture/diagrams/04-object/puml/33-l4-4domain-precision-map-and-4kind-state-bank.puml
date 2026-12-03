@@ -1,0 +1,91 @@
+@startuml SynOP_Object_33_L4_4Domain_PrecisionMap_And_4Kind_StateBank
+title SynOP Object 33 — L4 4-Domain PrecisionMapManager (NetRole Isolated, Hard Grad Guard) & 4-Kind StateBank (t = tx 12, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L4 13::PrecisionMapManager — Unified 4-Domain PathPrecisionEntry SSOT & NetRole Isolation" #DBEAFE {
+  object "pmap_mgr : PrecisionMapManager" as PMAP #FFFFFF {
+    ssot_domains = 4 [Weights | Activations | KV-Cache/SDPA | Adapters]
+    role_isolation = Strict NetRole Scope (draft != target | vision != lm)
+    global_tls_autocast = Forbidden (0 QConfigMapping / 0 sdpa_kernel, M4)
+    feedback_loop = 12::IQuantFeedback -> Atomic Update -> GuardKey Dirty
+  }
+
+  object "entry_ok : PathPrecisionEntry(target::blocks.24)" as P_OK #DCFCE7 {
+    weight_format = BlockQuantized(Mxfp4E2M1)
+    activation_scope = PrecisionScope::MixedBf16
+    kv_cache_spec = Some(F8E4M3FN, AttnDescaleGranularity::PerHead)
+    adapter_dtype = Some(ScalarDType::BF16)
+    qat_ste = Some(QatStePolicy::DualAxisSte) -> requires_grad Ok
+  }
+
+  object "entry_err : PathPrecisionEntry(vision_enc::patch)" as P_ERR #FEE2E2 {
+    weight_format = BlockQuantized(GgufQ4K)
+    activation_scope = PrecisionScope::MixedBf16
+    qat_ste = None (Inference-Only Format)
+    incoming_grad_req = requires_grad = true
+    verdict = CompileTimeHardError (Blocks Silent R6 Grad Disconnect!)
+  }
+
+  PMAP --> P_OK : "target::blocks.24\n(4-domain entry)"
+  PMAP --> P_ERR : "vision_enc::patch\n(hard error guard)"
+  P_OK -[hidden]right-> P_ERR
+}
+
+package "L4 13::StateBank — Explicit Non-Trainable Runtime StateSlots (ADR-003 / INV-5)" #FEF3C7 {
+  object "state_bank : StateBank" as SBANK #FFFFFF {
+    contract = Explicit Non-Trainable StateSlots Only (ADR-003)
+    module_buffer_pollution = 0B (Zero nn.Module state_dict bloat)
+    l6_opt_or_ema_state = 0B (INV-5: OptState / EMA Owned by L6 20)
+  }
+
+  object "slot_kv : StateSlot(KV-Cache Ref)" as S_KV #FFFFFF {
+    backing = 14::PagedBlockMaskView (page_table_dev_ptr, kv_lens_dev_ptr)
+    host_item_sync = 0 (Device-Resident Direct to 07::FlexAttention)
+  }
+
+  object "slot_ssm : StateSlot(SSM Recurrent)" as S_SSM #FFFFFF {
+    kind = Mamba2_RecurrentState (H_t: [B, 32, 64, 128], BF16)
+    pure_functional_update = true (Explicit State In -> State Out)
+  }
+
+  object "slot_snn : StateSlot(SpikingStateSlot)" as S_SNN #FFFFFF {
+    kind = LIF Membrane (V_t, I_t) + BitPacked1 Spike History
+    self_v_mutation = Forbidden (Zero reset_net() Bugs, ADR-018)
+  }
+
+  object "slot_amax : StateSlot(FP8 Amax & Stats)" as S_AMAX #FFFFFF {
+    fp8_amax = DelayedAmaxHistory(window = 16, F32)
+    online_scales = BlockScaleBuf | running_stats = NormRunningStats
+  }
+
+  SBANK --> S_KV : "Slot 0"
+  SBANK --> S_SSM : "Slot 1"
+  SBANK --> S_SNN : "Slot 2"
+  SBANK --> S_AMAX : "Slot 3"
+  S_KV -[hidden]right-> S_SSM
+  S_SNN -[hidden]right-> S_AMAX
+  S_KV -[hidden]down-> S_SNN
+  S_SSM -[hidden]down-> S_AMAX
+}
+
+' Cross-Package Precision Coupling
+P_OK ..> S_KV : "governs F8E4M3FN\nPerHead KV spec"
+P_OK ..> S_AMAX : "reads DelayedAmax\nscales"
+
+' Compact Vertical Stacking (< 3600px Width)
+PMAP -[hidden]down-> P_OK
+P_OK -[hidden]down-> SBANK
+P_ERR -[hidden]down-> SBANK
+
+legend bottom
+  **Atomic Snapshot 33 Invariants (L4 13::PrecisionMap & StateBank — INV-5 / ADR-003 / ADR-018 / R6 / M4)**
+  • **4-Domain PrecisionMap SSOT**: Unifies Weights, Activations, KV-Cache/SDPA, and Adapters under NetRole-isolated **PathPrecisionEntry**; triggers atomic **09::GuardKey** recompile on **12::IQuantFeedback**.
+  • **Hard Compile-Time Grad Guard (R6)**: Attempting **requires_grad = true** on **GgufQ4K** with **qat_ste == None** raises a hard compile error instead of silently disconnecting gradients.
+  • **Explicit 4-Kind StateBank**: Physically separates KV (**PagedBlockMaskView**), SSM (**H_t**), SNN (**V_t, I_t**), and FP8 **AmaxHistory** from weights while keeping Optimizer/EMA state strictly in L6 (**INV-5**).
+endlegend
+
+@enduml

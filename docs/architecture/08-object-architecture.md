@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–10 Complete (`01`–`30` Foundation, L0–L3a & L3b Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–10: `01`–`30` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–11 Complete (`01`–`33` Foundation + L0–L4 Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–11: `01`–`33` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–10 (`01`–`30`, Complete)
+### 2.1 Completed Atomic Views — Waves 1–11 (`01`–`33`, Complete: Foundation + L0–L4)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -53,12 +53,14 @@
 | **28** | **`ActiveSessionRegistry` (0 L6 Spy), Lock-Free `ThreadLocalSubqueue` & `PinnedStagingRing(K=3)` DMA Offload** | [puml](diagrams/04-object/puml/28-active-session-registry-lockfree-subqueue-and-dma-offload.puml) | [png](diagrams/04-object/rendered/28-active-session-registry-lockfree-subqueue-and-dma-offload.png) | `t = step 1024` | `05::memory` · `10::inspect` | `INV-4` · `INV-5` · `ADR-013` · `P2` · `P7a` |
 | **29** | **`GradTap(PreSync)` 1-Bit MTA, `AllocTagRecord`, Single-Pass N-Shadow SQNR & `Arrow-SoA` Chunk** | [puml](diagrams/04-object/puml/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.puml) | [png](diagrams/04-object/rendered/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.png) | `t = step 1024` | `10`–`12::inspect` | `INV-5` · `ADR-013` · `CA-03` · `G1` · `G5` · `F6` |
 | **30** | **Matrix-Free Higher-Order Differential Geometry (`linearize_jvp`, `hvp_fn`, `chunk_vmap_vjp` Fisher & Lanczos ESD)** | [puml](diagrams/04-object/puml/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml) | [png](diagrams/04-object/rendered/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.png) | `t = win 16` | `06::tensor` · `08::nn` · `10` · `12::inspect` | `ADR-011` · `ADR-013` |
+| **31** | **Third-Party Versioned C-ABI `AnalyzerPluginVTable`, `_field_union` Plan Merge & Read-Only `Arrow-SoA` Boundary** | [puml](diagrams/04-object/puml/31-c-abi-analyzer-plugin-vtable-and-field-union.puml) | [png](diagrams/04-object/rendered/31-c-abi-analyzer-plugin-vtable-and-field-union.png) | `t = attach 2` | `10` · `12::inspect` | `INV-5` · `ADR-013` · `CA-03` · `P7d` |
+| **32** | **L4 Multi-Net `NetRegistry` (3-Way Split), $O(1)$ `AliasGroupId` Weight Tying & Orthogonal `AdapterBank`** | [puml](diagrams/04-object/puml/32-l4-multinet-netregistry-alias-group-and-adapter-bank.puml) | [png](diagrams/04-object/rendered/32-l4-multinet-netregistry-alias-group-and-adapter-bank.png) | `t = bind 1` | `07::nn` · `13::model` | `INV-5` · `ADR-006` · `#2` · `#9` · `#11` |
+| **33** | **L4 4-Domain `PrecisionMapManager` (`NetRole` Isolated, Hard Grad Guard) & 4-Kind `StateBank`** | [puml](diagrams/04-object/puml/33-l4-4domain-precision-map-and-4kind-state-bank.puml) | [png](diagrams/04-object/rendered/33-l4-4domain-precision-map-and-4kind-state-bank.png) | `t = tx 12` | `13::model` · `14::serve` | `INV-5` · `ADR-003` · `ADR-018` · `R6` · `M4` |
 
-### 2.2 Waves 11–21 — Layer-Ordered Atomic Roadmap (`31`–`64`, Scheduled)
+### 2.2 Waves 12–21 — Layer-Ordered Atomic Roadmap (`34`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L3b Tail & L4 Model (`12`–`13`)** | `31`–`33` | 3 | `31` C-ABI `AnalyzerPluginVTable` (`_field_union` + `Arrow-SoA`) · `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank` |
 | **L5 Serve (`14`–`15`)** | `34`–`39` | 6 | `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar` |
 | **Interop-1/2 (`16`–`18`)** | `40`–`47` | 8 | `40` Zero-Pickle `.pt2` & GGUF v3 mmap · `41` `IrVersionUpgrader` & `EquivalenceVerifier` · `42` C99 `libsynop`·C++20 RAII·`EDEL` GPU UAF 봉쇄 · `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
 | **L6 Framework (`19`–`20`)** | `48`–`54` | 7 | `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
@@ -66,7 +68,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.30)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.33)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -216,3 +218,16 @@
 ### 3.30 Matrix-Free Higher-Order Differential Geometry (`linearize_jvp`, `hvp_fn`, `chunk_vmap_vjp` Fisher & Lanczos ESD) (`30`, `t = win 16`)
 - **다이어그램**: [30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml](diagrams/04-object/puml/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml) ([PNG](diagrams/04-object/rendered/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.png))
 - **컴파일 SSA 행렬 비생성 2차 미분**: `08::IDiffOracle` 위에서 `JacobianSpectrumProbe`(`linearize_jvp` 1회 프라이멀 재사용, 0B $N \times N$ 행렬), `HessianSharpnessProbe`(퓨전 `hvp_fn [JVP(VJP)]` Lanczos + Marchenko-Pastur ESD 벌크 비교), `FisherApproximationProbe`(`chunk_vmap_vjp(chunk=16)` → `10::ONL` `I_PSTR` 인-HBM 즉시 축약, 0B `.grad_sample`)가 0 그래프 브레이크로 동작하며 L2 `06::RandomizedSpectralEngine`을 비순환 재사용한다.
+
+### 3.31 Third-Party Versioned C-ABI `AnalyzerPluginVTable`, `_field_union` Plan Merge & Read-Only `Arrow-SoA` Boundary (`31`, `t = attach 2`)
+- **다이어그램**: [31-c-abi-analyzer-plugin-vtable-and-field-union.puml](diagrams/04-object/puml/31-c-abi-analyzer-plugin-vtable-and-field-union.puml) ([PNG](diagrams/04-object/rendered/31-c-abi-analyzer-plugin-vtable-and-field-union.png))
+- **버전드 C-ABI VTable & `_field_union`**: 네이티브 Rust 플러그인과 `02::pal::DynamicLib` 외부 C-ABI 플러그인(`abi_version = 13, struct_size = 32` `AnalyzerPluginVTable`, 9-arm `std::variant`·무헤더 `ctypes` 제거)의 중복 구독(`0x0003 | 0x0006`)을 `CompositeProbeDeduplicator`가 `0x0007`로 단일 병합해 1회 HBM 읽기·1회 IR 위빙으로 팬아웃한다. 플러그인에는 불변 `Arrow-SoA` 슬라이스(`*const`)만 전달되어 L6 스파이 및 텐서 변이가 원천 차단된다(`INV-5`).
+
+### 3.32 L4 Multi-Net `NetRegistry` (3-Way Split), $O(1)$ `AliasGroupId` Weight Tying & Orthogonal `AdapterBank` (`32`, `t = bind 1`)
+- **다이어그램**: [32-l4-multinet-netregistry-alias-group-and-adapter-bank.puml](diagrams/04-object/puml/32-l4-multinet-netregistry-alias-group-and-adapter-bank.puml) ([PNG](diagrams/04-object/rendered/32-l4-multinet-netregistry-alias-group-and-adapter-bank.png))
+- **엄격 3분리 & $O(1)$ 가중치 타이잉 검증**: `NetRegistry`(토폴로지 전용, 학습/체크포인트 0B) · `WeightBufferBinder`(64b `pal::MappedFile` $O(K)$ 일괄 바인딩, 포인터 `id()` 키 금지) · `StateBank`를 완전 분리한다. `AliasGroupVerifier`는 `07::AliasGroupId(1)` 공유 가중치의 VA 불일치(`assign=True` 타이잉 절단)를 즉시 `Err(AliasGroupMismatch)`로 차단하며, `AdapterBank`는 동결 `GgufQ4K` 위에 `ParamTransform`과 LoRA를 `__class__` 변이 없이 무잠금 `ArcSwap` 합성한다.
+
+### 3.33 L4 4-Domain `PrecisionMapManager` (`NetRole` Isolated, Hard Grad Guard) & 4-Kind `StateBank` (`33`, `t = tx 12`)
+- **다이어그램**: [33-l4-4domain-precision-map-and-4kind-state-bank.puml](diagrams/04-object/puml/33-l4-4domain-precision-map-and-4kind-state-bank.puml) ([PNG](diagrams/04-object/rendered/33-l4-4domain-precision-map-and-4kind-state-bank.png))
+- **4도메인 SSOT & 하드 미분 가드**: `PrecisionMapManager`가 가중치·활성화·KV-Cache/SDPA·어댑터 4도메인을 `NetRole`별로 격리하고, `qat_ste == None`인 `GgufQ4K`에 `requires_grad = true`가 진입하면 무음 강등(`R6`) 대신 컴파일 타임 하드 에러를 발생시킨다.
+- **4종 비학습 `StateBank`**: `StateBank`는 KV(`14::PagedBlockMaskView`, 0 `.item()` 동기화)·SSM(`H_t`)·SNN(`SpikingStateSlot(V_t, I_t)`)·FP8 `AmaxHistory` 4종 런타임 상태만 명시 슬롯으로 격리하며, 학습용 옵티마이저/EMA 상태는 L6 `20`에 전속 유지한다(`INV-5`).

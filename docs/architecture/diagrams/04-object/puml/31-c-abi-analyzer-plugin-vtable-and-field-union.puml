@@ -1,0 +1,74 @@
+@startuml SynOP_Object_31_CABI_AnalyzerPluginVTable_And_FieldUnion
+title SynOP Object 31 — Third-Party Versioned C-ABI AnalyzerPluginVTable, _field_union Plan Merge & Read-Only Arrow-SoA Boundary (t = attach 2, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3b 12::AnalyzerPluginTraitHost — Native Rust & Versioned C-ABI Plugins (INV-5 Read-Only)" #F3E8FF {
+  object "plugin_rust : RustAnalyzerPlugin" as P_RS #FFFFFF {
+    name = "dead_neuron_auditor" (Native Rust Trait)
+    subscription = PathId(241) -> FieldBitmask(0x0003) [Mean | Sparsity]
+    surface = ReadOnly(PathId, BufferRole, Arrow-SoA, IDiffOracle)
+    l6_optimizer_spy = Forbidden (INV-5)
+  }
+
+  object "plugin_cabi : ExternalCAbiPlugin" as P_C #FFFFFF {
+    lib = 02::pal::DynamicLib("custom_outlier_guard.so", SidecarBundle)
+    subscription = PathId(241) -> FieldBitmask(0x0006) [Sparsity | MaxAbs]
+    headerless_ctypes_mirror = Forbidden (P7d)
+    l6_optimizer_spy = Forbidden (INV-5)
+  }
+
+  object "vtable_ext : AnalyzerPluginVTable" as VTAB #FEF9C3 {
+    repr = C | abi_version = 13 | struct_size = 32 (Versioned Header)
+    required_fields = extern "C" fn(0x7F51_0200) -> SynopStatus
+    on_soa_chunk = extern "C" fn(0x7F51_0480) -> SynopStatus
+    finalize = extern "C" fn(0x7F51_0900) -> SynopStatus
+    hardcoded_9arm_variant = Eliminated (P7d)
+  }
+
+  P_C --> VTAB : "binds versioned\n32B C-ABI VTable"
+  P_RS -[hidden]right-> P_C
+  P_C -[hidden]right-> VTAB
+}
+
+package "L3b 12::CompositeProbeDeduplicator — Single-Read _field_union Plan Merge" #DCFCE7 {
+  object "dedup : CompositeProbeDeduplicator" as DEDUP #FFFFFF {
+    target_path = PathId(241) ("backbone::blocks.24.mlp.down_proj")
+    merged_mask = _field_union(0x0003 | 0x0006) = FieldBitmask(0x0007)
+    fields = [Mean, Sparsity, MaxAbs]
+    hbm_reads = 1 (vs 2 Duplicate Reads) | ir_weave_passes = 1
+    output = CompositeProbePlan -> 10::IProbeSessionStream (I_PSTR)
+  }
+}
+
+package "L3b 10::IProbeSessionStream (I_PSTR) — Zero-Copy Read-Only Arrow-SoA Fan-Out" #DBEAFE {
+  object "soa_fanout : ReadOnlySoaFanOut" as FANOUT #FFFFFF {
+    header = SynopCaptureChunkHeader(abi = 13, path = 241, role = BufferRole::Activation)
+    arrow_c_data_ptr = 0x7F22_0080 (Immutable Borrow — 0B Copy)
+    fanout_receivers = [plugin_rust::on_chunk, vtable_ext::on_soa_chunk]
+    mutable_tensor_write = Physically Impossible (const *c_void)
+  }
+}
+
+' Cross-Package Subscription & Fan-Out Links
+P_RS --> DEDUP : "subscribes 0x0003"
+P_C --> DEDUP : "subscribes 0x0006"
+DEDUP --> FANOUT : "1x I_PSTR weave\n(mask = 0x0007)"
+FANOUT ..> P_RS : "RO Arrow-SoA\nborrow"
+FANOUT ..> VTAB : "on_soa_chunk(\n*const hdr, *const arrow)"
+
+' Compact Vertical Stacking (< 3600px Width)
+P_C -[hidden]down-> DEDUP
+DEDUP -[hidden]down-> FANOUT
+
+legend bottom
+  **Atomic Snapshot 31 Invariants (L3b 12::AnalyzerPluginHost + 10::I_PSTR — INV-5 / ADR-013 / CA-03 / P7d)**
+  • **Versioned C-ABI VTable**: **AnalyzerPluginVTable** (**abi_version = 13, struct_size = 32**) eliminates hardcoded 9-arm **std::variant** enums and fragile headerless **ctypes** mirrors.
+  • **Single-Read _field_union Deduplication**: **CompositeProbeDeduplicator** merges **0x0003 | 0x0006 -> 0x0007** so both Rust and C-ABI plugins share **1 HBM read** and **1 IR weave pass**.
+  • **Strict Read-Only INV-5 Boundary**: Plugins receive only immutable **Arrow-SoA** slices (**PathId**, **BufferRole**) with **0** mutable tensor handles and **0** L6 optimizer/module spying.
+endlegend
+
+@enduml

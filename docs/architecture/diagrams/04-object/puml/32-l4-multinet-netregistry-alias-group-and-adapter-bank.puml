@@ -1,0 +1,71 @@
+@startuml SynOP_Object_32_L4_MultiNet_NetRegistry_AliasGroup_And_AdapterBank
+title SynOP Object 32 — L4 Multi-Net NetRegistry (3-Way Split), O(1) AliasGroupId Weight Tying & Orthogonal AdapterBank (t = bind 1, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L4 13::NetRegistry — Strict 3-Way Split (Topology <-> Weights <-> State, Zero Train INV-5)" #DCFCE7 {
+  object "net_reg : NetRegistry" as NREG #FFFFFF {
+    composition = "vision_enc -> proj -> lm_backbone" (VLM Multi-Net)
+    namespaces = ["vision_enc::patch.w", "lm_backbone::embed.w", "lm_backbone::lm_head.w"]
+    owned_layer = TopologyOnly (Weights in Binder, State in StateBank)
+    train_or_ckpt_bytes = 0B (INV-5 Pure Model Entity)
+  }
+
+  object "wbinder : WeightBufferBinder" as WBIND #FEF3C7 {
+    bind_complexity = O(K) Hash/Trie Batch Zero-Copy (0 O(M*K) scan)
+    backing = 64b 02::pal::MappedFile (GGUF / Safetensors, 0B Copy)
+    key_type = Immutable ParamPathId (Zero Pointer id() Keys, #2)
+    ro_export = expose_raw_views() -> L6 19::CKPTM & 16::Translate
+  }
+
+  object "tie_check : AliasGroupVerifier" as TIE #FEE2E2 {
+    group = 07::AliasGroupId(1) [lm_backbone::embed.w <-> lm_head.w]
+    complexity = O(1) Base-VA + Offset Equality Check
+    valid_bind = Same VA 0x7F00_1000_0000 -> Ok(Tied)
+    broken_bind = Mismatched VA (assign=True cut) -> Err(AliasGroupMismatch)
+  }
+
+  NREG --> WBIND : "binds O(K)\nParamPathId batch"
+  WBIND --> TIE : "verifies O(1)\nAliasGroupId(1)"
+  NREG -[hidden]right-> WBIND
+  WBIND -[hidden]right-> TIE
+}
+
+package "L4 13::AdapterBank — Declarative ParamTransform & Lock-Free Orthogonal Hot-Swap" #DBEAFE {
+  object "abank : AdapterBank" as ABANK #FFFFFF {
+    active_slot = AdapterSlotId(3) ("sql-v3", LoRA rank = 16, BF16)
+    swap_mechanism = LockFree ArcSwap Hot-Swap (0B Base Weight Copy)
+    dynamic_class_mutation = Forbidden (0 parametrize ~__class~__ patch, #9)
+    in_place_param_swap = Forbidden (0 _parameters overwrite, #11)
+  }
+
+  object "overlay_24 : AdapterOverlayBinding" as OVERLAY #FEF9C3 {
+    base_view = RawBufferView(BlockQuantized(GgufQ4K), Frozen 0B Copy)
+    transforms = SmallVec[ParamTransform::WeightNorm { dim: 0 }]
+    adapter_slot = Some(AdapterSlotId(3))
+    hw_2_4_sparsity = Orthogonal 01::StorageFormat::Sparse (0 BaseSparsifier)
+  }
+
+  ABANK --> OVERLAY : "composes orthogonal\noverlay on Q4_K base"
+  ABANK -[hidden]right-> OVERLAY
+}
+
+' Cross-Package Composition Link
+NREG --> ABANK : "attaches declarative\nParamTransform + LoRA"
+WBIND ..> OVERLAY : "supplies frozen\nbase RawBufferView"
+
+' Compact Vertical Stacking (< 3600px Width)
+NREG -[hidden]down-> ABANK
+WBIND -[hidden]down-> OVERLAY
+
+legend bottom
+  **Atomic Snapshot 32 Invariants (L4 13::synop-model — INV-5 / ADR-006 / #2 / #9 / #11)**
+  • **Strict 3-Way Split**: **NetRegistry** owns topology only (**0B** training/checkpoint logic), **WeightBufferBinder** binds external/mmap buffers in **O(K)**, and **StateBank** isolates runtime state.
+  • **O(1) Weight-Tying Proof**: **AliasGroupVerifier** validates **07::AliasGroupId(1)** on bind, turning silent **assign=True** tying breaks into immediate **Err(AliasGroupMismatch)**.
+  • **Orthogonal Lock-Free Overlays**: **AdapterOverlayBinding** layers declarative **ParamTransform** + **LoRA** directly over frozen **GgufQ4K** without **~__class~__** mutation or base weight cloning.
+endlegend
+
+@enduml
