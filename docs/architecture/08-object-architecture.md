@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Wave 1 Complete (`01`–`03` Foundation / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Wave 1: `01`–`03` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–2 Complete (`01`–`06` Foundation & L0 HAL Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–2: `01`–`06` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,19 +19,22 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Wave 1 — Foundation (`01`–`03`, Complete)
+### 2.1 Completed Atomic Views — Waves 1–2 (`01`–`06`, Complete)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
 | **01** | **TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone** | [puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) | [png](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png) | `t = mb0` | `01::dtype` · `05::memory` · `06::tensor` | `INV-3` · `INV-8` · `ADR-005` · `ADR-017` · `G1-Q1` · `CA-02` · `CA-03` |
 | **02** | **Static CORE_OP_TABLE Bootstrap, Fixed OpFlags(u64) & Monoid Feature Pruning** | [puml](diagrams/04-object/puml/02-static-core-op-table-and-monoid-pruning.puml) | [png](diagrams/04-object/rendered/02-static-core-op-table-and-monoid-pruning.png) | `t = boot + 0.02 ms` | `01::dtype` · `01b::opschema` | `INV-7` · `ADR-008` · `ADR-018` · `GATE-01` |
 | **03** | **Dynamic OOT Extension Registration (`synop_plugin_init` → `ArcSwap<ExtOpRegistry>` RCU & Collision Guard)** | [puml](diagrams/04-object/puml/03-dynamic-oot-extension-arcswap-registry.puml) | [png](diagrams/04-object/rendered/03-dynamic-oot-extension-arcswap-registry.png) | `t = boot + 42.7 ms` | `01b::opschema` · `02::pal` · `17::ffi` | `INV-5` · `INV-9` · `ADR-008` · `ADR-018` · `GATE-04` |
+| **04** | **Parallel CPU 32-Core 2-NUMA 3-Partition, 0B-Heap Stack SyncBarrier & First-Touch 2 MiB THP** | [puml](diagrams/04-object/puml/04-parallel-cpu-numa-sync-barrier-and-thp.puml) | [png](diagrams/04-object/rendered/04-parallel-cpu-numa-sync-barrier-and-thp.png) | `t = gen 402` | `02::hal::cpu` | `INV-1` · `ADR-016` · `ADR-017` · `GATE-03` · `R-02-1` |
+| **05** | **13-Row `synop-hal::pal` OS Firewall & Post-Fork Symmetric Guard** | [puml](diagrams/04-object/puml/05-pal-13-row-os-firewall-and-fork-guard.puml) | [png](diagrams/04-object/rendered/05-pal-13-row-os-firewall-and-fork-guard.png) | `t = fork_gen 2` | `02::hal::pal` | `INV-9` · `ADR-016` · `GATE-02` · `GATE-03` · `GATE-06` |
+| **06** | **6-Backend Heterogeneous Coexistence, VersionedDriverLoader & Structured DeviceCapabilitiesTable** | [puml](diagrams/04-object/puml/06-heterogeneous-accelerators-and-versioned-driver-loader.puml) | [png](diagrams/04-object/rendered/06-heterogeneous-accelerators-and-versioned-driver-loader.png) | `t = boot + 6.4 ms` | `02::pal` · `03::hal::registry` | `ADR-009` · `ADR-017` · `ADR-018` · `CA-01` · `CA-05` · `GATE-03` |
 
-### 2.2 Waves 2–21 — Layer-Ordered Atomic Roadmap (`04`–`64`, Scheduled)
+### 2.2 Waves 3–21 — Layer-Ordered Atomic Roadmap (`07`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L0 HAL (`02`–`03`)** | `04`–`09` | 6 | `04` Parallel CPU 2-NUMA·스택 `SyncBarrier`·2 MiB THP · `05` 13-Row `02::pal` OS 방화벽 · `06` 6대 이기종 가속기 공존 · `07` CUDA/HIP Graph 캡처 예외 2× RAII 롤백 · `08` Apple UMA 4계층 & Metal 3계층 · `09` Vulkan Timeline Semaphore & TPU/NPU `HalEventToken` |
+| **L0 HAL Part 2 (`03`)** | `07`–`09` | 3 | `07` CUDA/HIP Graph 캡처 예외 2× RAII 롤백 · `08` Apple UMA 4계층 & Metal 3계층 · `09` Vulkan Timeline Semaphore & TPU/NPU `HalEventToken` |
 | **L1 Compute (`04`–`05`)** | `10`–`16` | 7 | `10` VMM 풀·`AutoStreamUseTracker`·HoL-Free `DeviceDeferredFreeQueue` · `11` NVLink/MNNVL `SymmetricSlabPool` & `MulticastSetup` · `12` `OomPressureGuard` 락 바깥 4단계 OOM 복구 · `13` `MultiOperandGeometryNormalizer` & `IntDivider<u32>` · `14` CuTe `DeviceMesh` & 선형 SSA · `15` FSDP 고정 `ArenaSlotBinding` & 3-레인 `StreamRole` · `16` `CollectiveHandle` 30s 리스 & SWAR NaN |
 | **L2 Tensor (`06`)** | `17`–`18` | 2 | `17` `ScaledBlas v2` (MXFP8/NVFP4) · `18` 비동기 GPU LAPACK/SVD & `RandomizedSpectralEngine` |
 | **L3a NN / Compiler (`07`–`09`)** | `19`–`27` | 9 | `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
@@ -44,7 +47,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.3)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.6)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -60,3 +63,18 @@
 - **다이어그램**: [03-dynamic-oot-extension-arcswap-registry.puml](diagrams/04-object/puml/03-dynamic-oot-extension-arcswap-registry.puml) ([PNG](diagrams/04-object/rendered/03-dynamic-oot-extension-arcswap-registry.png))
 - **명시적 OOT 로딩 & 코어 네임스페이스 불변성**: `plugin_lib : 02::pal::DynamicLib`(`$ORIGIN/plugins/libloihi2_oot.so`, `LibSearchPolicy::SidecarBundle`, `l6_symbols_linked = 0`)가 `synop_plugin_init`을 호출해 `spec_ok : SynopExtOpSpec`(`96B`, `"loihi2::async_spike_route"`, `ExtOpCode(0x8001)`, `OpFlags(0x0000_3801)`)을 등록한다. 반면 예약된 코어 영역(`0x0000..0x7FFF`)을 침범하려는 `spec_dup("core::quant_matmul")`은 `CORE_OP_TABLE[19]` 충돌 검사에서 `ArcSwap::store` 이전에 `Err(SynopStatus::OpNameCollision)`으로 즉시 거부된다.
 - **콜드 라이터 직렬화 & 핫패스 무잠금 RCU**: `write_gate : Mutex<ExtRegistryWriter>`는 콜드 플러그인 등록 시에만 스레드를 직렬화해 `reg_gen1`을 복제·확장한 불변 `reg_gen2`(`strong_ref = 2`)를 생성하고 `rcu_root : ArcSwap<ExtOpRegistry>`에 `Ordering::Release`로 원자 게시한다. 스왑 이전에 진입한 `reader_a`(`tid = 4108`, `Ordering::Acquire`, `mutex_waits = 0`)는 `reg_gen1`(`strong_ref = 1`)을 중단 없이 읽은 뒤 `Guard` 드롭 시 자동 회수하며, 신규 `reader_b`(`tid = 4111`)는 즉시 `reg_gen2`에서 `ExtOpCode(0x8001)`을 무잠금 해석한다.
+
+### 3.4 Parallel CPU 32-Core 2-NUMA 3-Partition, 0B-Heap Stack SyncBarrier & First-Touch 2 MiB THP (`04`, `t = gen 402`)
+- **다이어그램**: [04-parallel-cpu-numa-sync-barrier-and-thp.puml](diagrams/04-object/puml/04-parallel-cpu-numa-sync-barrier-and-thp.puml) ([PNG](diagrams/04-object/rendered/04-parallel-cpu-numa-sync-barrier-and-thp.png))
+- **3-파티션 격리 & 선택 기상(`wake_subset`)**: `topo : CpuTopologyModel`(32 물리 코어 `smt_excluded = true`, 2 NUMA 노드, write-once `AtomicPtr -> AVX512_BF16`, 정적 NUMA 링크 0건)이 `part_mgr : CorePartitionManager`로 `Inference(0..23)` · `Inspect(24..27)` · `Io(28..31)` 배타 파티션을 구성한다. `cost_disp : AdaptiveCostDispatcher`는 48.2 GFLOP Q4_K GEMM에 `wake_subset(16)`만 기상해 8개 유휴 코어를 `HybridSpinParkWaiter`에서 0.0% CPU로 파킹 유지한다(외부 OpenMP/Rayon 0건).
+- **스택 `SyncBarrier` & First-Touch THP**: `barrier_0 : SyncBarrier`는 힙 할당 `0B`·`128B` 정렬 스택 프레임에서 `while remaining.load(Acquire) != 0` 루프로 가짜 기상(spurious wakeup) UAF를 원천 차단한다. 각 워커는 `DenormalGuard`(x86 MXCSR / AArch64 전체 64b `FPCR`+`FZ16`) RAII 하에 노드 0 First-Touch `slab_n0 : NumaSlabAllocator`(2 MiB `MADV_HUGEPAGE` + 64B 테일 패딩)와 `CpuStreamQueue`(`HalEventToken(tl=402)`)로 1급 비동기 `IHardwareDevice` 계약을 완결한다.
+
+### 3.5 13-Row `synop-hal::pal` OS Firewall & Post-Fork Symmetric Guard (`05`, `t = fork_gen 2`)
+- **다이어그램**: [05-pal-13-row-os-firewall-and-fork-guard.puml](diagrams/04-object/puml/05-pal-13-row-os-firewall-and-fork-guard.puml) ([PNG](diagrams/04-object/rendered/05-pal-13-row-os-firewall-and-fork-guard.png))
+- **단일 OS 격리 벽 (`INV-9` · `GATE-02`/`03`/`06`)**: `pal_contract : PalFirewallAudit`가 `synop-hal/src/pal/{linux,windows,macos}.rs` 외부의 `#[cfg(target_os)]` · `windows_sys` · `libc` 참조 0건과 100% `CARGO_CFG_TARGET_*` 크로스-컴파일을 보증한다. 11개 PAL 모듈(`FutexWord`, `PinPolicy`, `MappedFile` 18.1 GiB 64b `LARGE_INTEGER`+UTF-16, `JitCodeBuffer` Apple `MAP_JIT` W^X RAII, `DynamicLib` `SystemDriver`/`SidecarBundle`, `HandleTransfer` `pidfd`/NT/MNNVL, `CoreOsServices` Rows 9–12, `ForkGuard` Row 13)이 13행 OS 매트릭스와 1:1 정합한다.
+- **대칭 포크 세대 보호 (Row 13)**: `fork(2)` 직후 `pthread_atfork` 훅이 `FORK_GENERATION`을 `1 → 2`로 증가시키면, 자식 프로세스(`pid = 19422`)의 `cuda_ctx_child : CudaContextHandle`(`captured_fork_gen = 1`)는 커널 제출 전 `2 != 1` 불일치를 감지해 즉시 `Err(HalError::ForkedChildContextInvalid)`로 차단함으로써 CUDA/ROCm/Metal/Vulkan/NPU 전 백엔드의 포크 데드락을 방지한다.
+
+### 3.6 6-Backend Heterogeneous Coexistence, VersionedDriverLoader & Structured DeviceCapabilitiesTable (`06`, `t = boot + 6.4 ms`)
+- **다이어그램**: [06-heterogeneous-accelerators-and-versioned-driver-loader.puml](diagrams/04-object/puml/06-heterogeneous-accelerators-and-versioned-driver-loader.puml) ([PNG](diagrams/04-object/rendered/06-heterogeneous-accelerators-and-versioned-driver-loader.png))
+- **이기종 동시 공존 & 우아 강등**: `probe_reg : AcceleratorProbeRegistry`(`RwLock<Vec<Arc<dyn HardwareDevice>>>`)가 `Cpu:0`, `Cuda:0`, `Vulkan:0`, Neuromorphic OOT `Oot(Loihi2):0` 4개 드라이버를 교차 의존성 0으로 동시 보유한다. `cuda_loader : VersionedDriverLoader`는 `cuGetProcAddress_v2`로 최소 ABI(`12000/12030/12080`)를 핀닝하고 선택 `12090` 심볼은 `Option<FnPtr>::None`으로 우아 폴백하며, 부재한 `rocm_loader("libamdhip64.so")`는 패닉 없이 `device_count = 0`으로 강등한다.
+- **구조화 역량 테이블 & 원시 이벤트 은닉**: `caps_cuda0 : DeviceCapabilitiesTable`은 64비트 비트마스크 포화 없이 구조화 필드로 `sm_90a`·Tensor Core·SDPA·VMM 2 MiB 단위를 노출하며, `ev_pool0 : EventPool`(`64B` 정렬, `256` 슬롯)은 원시 `CUevent` 핸들을 비공개 은닉하고 24B `Copy` `HalEventToken` 및 즉시 sticky-error 클리어 계약만 상위에 제공한다.

@@ -1,21 +1,24 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Wave 1 Complete (`01`–`03` Foundation / 64 Atomic Views Planned)
+> **Status**: Waves 1–2 Complete (`01`–`06` Foundation & L0 HAL Part 1 / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`03` — Wave 1: Foundation)
+## Completed Atomic Views (`01`–`06` — Waves 1–2)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
 | **01** | Foundation `01` · L2 `06` | **TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone** | [puml](puml/01-tensor-meta-quant-layout-and-cow-clone.puml) | [png](rendered/01-tensor-meta-quant-layout-and-cow-clone.png) | `t = mb0` | `112B TensorMeta`, `88B InlineShapeStrides(<=5D)`, `Q4_K` 논리 `(4096, 14336)`, `G1-Q1 BlockAlignmentGuard`, `10-Attr` 순수 정수 `FloatSpec`, `O(1) Arc cow_clone` (`ADR-005`/`017`/`CA-02`/`03`) |
 | **02** | Foundation `01b` | **Static CORE_OP_TABLE Bootstrap, Fixed OpFlags(u64) & Monoid Feature Pruning** | [puml](puml/02-static-core-op-table-and-monoid-pruning.puml) | [png](rendered/02-static-core-op-table-and-monoid-pruning.png) | `t = boot + 0.02 ms` | `synop_runtime_init()` (`OnceLock`), `.init_array`/`#[ctor]` 0건, `.rodata` `CORE_OP_TABLE`(64×64B, 0B heap), 고정 비트 `OpFlags(u64)`, `FiveAxisNumericPolicy`, `32B Copy ExecutionContext`, 단일 AST 4언어 코드젠 (`ADR-008`/`018`/`GATE-01`) |
 | **03** | Foundation `01b` · Interop `17` | **Dynamic OOT Extension Registration (`synop_plugin_init` → `ArcSwap<ExtOpRegistry>` RCU & Collision Guard)** | [puml](puml/03-dynamic-oot-extension-arcswap-registry.puml) | [png](rendered/03-dynamic-oot-extension-arcswap-registry.png) | `t = boot + 42.7 ms` | `02::pal::DynamicLib` (`$ORIGIN`/`SidecarBundle`), `OpCode(0x0000..0x7FFF)` 코어 불변(`OpNameCollision` 사전 차단), 콜드 `Mutex` + 핫패스 무잠금 `ArcSwap::load(Acquire)`, `gen 1` 안전 회수 (`ADR-008`/`018`/`GATE-04`) |
+| **04** | L0 `02::cpu` | **Parallel CPU 32-Core 2-NUMA 3-Partition, 0B-Heap Stack SyncBarrier & First-Touch 2 MiB THP** | [puml](puml/04-parallel-cpu-numa-sync-barrier-and-thp.puml) | [png](rendered/04-parallel-cpu-numa-sync-barrier-and-thp.png) | `t = gen 402` | 3-파티션(`Infer`/`Insp`/`Io`), 무-OpenMP/무-Rayon, `wake_subset(16)`, 0B 힙 스택 `SyncBarrier(while remaining != 0)`, `DenormalGuard(64b FPCR/MXCSR)`, First-Touch 2 MiB THP + 64B 테일 패딩 (`INV-1`/`ADR-016`/`GATE-03`) |
+| **05** | L0 `02::pal` | **13-Row `synop-hal::pal` OS Firewall & Post-Fork Symmetric Guard** | [puml](puml/05-pal-13-row-os-firewall-and-fork-guard.puml) | [png](rendered/05-pal-13-row-os-firewall-and-fork-guard.png) | `t = fork_gen 2` | PAL 외부 `#[cfg(target_os)]` 0줄(`GATE-02`), 11모듈=13행 1:1 매핑, 64b `MappedFile`(>4 GiB), `MAP_JIT` W^X RAII, `SidecarBundle`/`SystemDriver`, `FORK_GENERATION (2 != 1)` 전 가속기 포크 데드락 차단 (`INV-9`/`GATE-02`/`03`/`06`) |
+| **06** | L0 `03::registry` | **6-Backend Heterogeneous Coexistence, VersionedDriverLoader & Structured DeviceCapabilitiesTable** | [puml](puml/06-heterogeneous-accelerators-and-versioned-driver-loader.puml) | [png](rendered/06-heterogeneous-accelerators-and-versioned-driver-loader.png) | `t = boot + 6.4 ms` | `RwLock<Vec<Arc<dyn HardwareDevice>>>` 4종 동시 공존(`Cpu`/`Cuda`/`Vulkan`/`Oot(Loihi2)`), `cuGetProcAddress_v2` ABI 핀닝 & 부재 드라이버 우아 강등(`device_count = 0`), 구조화 `DeviceCapabilitiesTable`, `EventPool`↔24B `HalEventToken` (`ADR-009`/`018`/`CA-01`/`05`) |
 
-## Scheduled Atomic Waves (`04`–`64` — Waves 2–21)
+## Scheduled Atomic Waves (`07`–`64` — Waves 3–21)
 
-- **L0 HAL (`04`–`09`)**: `04` Parallel CPU 2-NUMA·스택 `SyncBarrier`·2 MiB THP · `05` 13-Row `02::pal` OS 방화벽 · `06` 6대 이기종 가속기 공존 · `07` CUDA/HIP Graph 캡처 예외 2× RAII 롤백 · `08` Apple UMA 4계층 & Metal 3계층 · `09` Vulkan Timeline Semaphore & TPU/NPU `HalEventToken`
+- **L0 HAL Part 2 (`07`–`09`)**: `07` CUDA/HIP Graph 캡처 예외 2× RAII 롤백 · `08` Apple UMA 4계층 & Metal 3계층 · `09` Vulkan Timeline Semaphore & TPU/NPU `HalEventToken`
 - **L1 Compute (`10`–`16`)**: `10` VMM 풀·`AutoStreamUseTracker`·HoL-Free `DeviceDeferredFreeQueue` · `11` NVLink/MNNVL `SymmetricSlabPool` & MulticastSetup · `12` `OomPressureGuard` 락 바깥 4단계 OOM 복구 · `13` `MultiOperandGeometryNormalizer` & `IntDivider<u32>` · `14` CuTe `DeviceMesh` & 선형 SSA · `15` FSDP 고정 `ArenaSlotBinding` & 3-레인 `StreamRole` · `16` `CollectiveHandle` 30s 리스 & SWAR NaN
 - **L2 Tensor (`17`–`18`)**: `17` `ScaledBlas v2` (MXFP8/NVFP4) · `18` 비동기 GPU LAPACK/SVD & `RandomizedSpectralEngine`
 - **L3a NN / Autograd / Compiler (`19`–`27`)**: `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism

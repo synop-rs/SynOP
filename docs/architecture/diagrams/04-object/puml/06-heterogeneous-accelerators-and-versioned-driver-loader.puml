@@ -1,0 +1,121 @@
+@startuml SynOP_Object_06_Heterogeneous_Accelerators_And_Versioned_Driver_Loader
+title SynOP Object 06 — 6-Backend Heterogeneous Coexistence, VersionedDriverLoader & Structured DeviceCapabilitiesTable (t = boot + 6.4 ms, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L0 synop-hal::registry — Heterogeneous Coexistence & Graceful Degradation" #DBEAFE {
+  object "probe_reg : AcceleratorProbeRegistry" as PROBE #FFFFFF {
+    storage = RwLock<Vec<Arc<dyn HardwareDevice>>>
+    active_devices = 4 [Cpu:0, Cuda:0, Vulkan:0, Oot(Loihi2):0]
+    gracefully_absent = [Rocm(0), Tpu(0)]
+    compile_time_sdk_links = 0 (GATE-03)
+    persistent_stub_leaks = 0
+  }
+
+  object "cuda_loader : VersionedDriverLoader" as LD_CUDA #FEF9C3 {
+    lib = 02::pal::DynamicLib("libcuda.so.1" | "nvcuda.dll")
+    resolver = cuGetProcAddress_v2
+    pinned_12000 = Some(cuMemCreate)
+    pinned_12030 = Some(cuGraphLaunch)
+    pinned_12080 = Some(cuTensorMapEncodeTiled)
+    opt_12090 = None -> GracefulFallback (No Crash)
+    device_count = 2
+  }
+
+  object "rocm_loader : VersionedDriverLoader" as LD_ROCM #FEE2E2 {
+    lib = 02::pal::DynamicLib("libamdhip64.so" | "amdhip64.dll")
+    load_status = Err(LibraryNotFound)
+    degrade_action = ReturnEmpty(device_count = 0)
+    panic_or_abort = false
+  }
+
+  PROBE --> LD_CUDA : "runtime probe\n(SystemDriver)"
+  PROBE --> LD_ROCM : "absent driver ->\ngraceful 0-dev"
+  LD_CUDA -[hidden]right-> LD_ROCM
+}
+
+package "Simultaneously Active Independent HardwareDevice Instances (Zero Cross-Driver Deps)" #FEE2E2 {
+  object "dev_cuda0 : CudaDeviceDriver" as DEV_CUDA #FFFFFF {
+    handle = DeviceHandle { kind: DeviceKind::Cuda, id: DeviceId(0) }
+    arc_strong = 2 (registry + active stream owner)
+    opt_traits = [Vmm=Some, GraphCapture=Some, Uma=None]
+    blas_pool = (dev=0, stream)-bound cublasLt + IntKey LRU(256)
+    fork_gen_at_init = 1 (pal::ForkGuard synced)
+    shutdown_mode = DeterministicDrain (0 intentional leak)
+  }
+
+  object "dev_vk0 : VulkanPortableDriver" as DEV_VK #FFFFFF {
+    handle = DeviceHandle { kind: DeviceKind::Vulkan, id: DeviceId(0) }
+    arc_strong = 1
+    opt_traits = [Vmm=None, GraphCapture=None, Uma=Some]
+    coop_mat = VK_KHR_cooperative_matrix (SPIR-V)
+    shader_abi = repr(C, align(16)) const_assert!
+  }
+
+  object "dev_cpu0 : CpuDeviceDriver" as DEV_CPU #FFFFFF {
+    handle = DeviceHandle { kind: DeviceKind::Cpu, id: DeviceId(0) }
+    arc_strong = 1
+    opt_traits = [Vmm=None, GraphCapture=None, Uma=None]
+    isa = AVX512_BF16 | partitions = 3 (Infer/Insp/Io)
+  }
+
+  object "dev_loihi : NeuromorphicOotDriver" as DEV_OOT #FFF7ED {
+    handle = DeviceHandle { kind: DeviceKind::Oot(0x01), id: DeviceId(0) }
+    arc_strong = 1 | vendor = "Loihi2"
+    registered_via = synop_plugin_init (E0046 / Stable C-ABI)
+    supported_ops = [spike_matmul, loihi2::async_spike_route]
+  }
+
+  DEV_CUDA -[hidden]right-> DEV_VK
+  DEV_CPU -[hidden]right-> DEV_OOT
+  DEV_CUDA -[hidden]down-> DEV_CPU
+  DEV_VK -[hidden]down-> DEV_OOT
+}
+
+package "Structured Capabilities (Zero 64b Saturation) & Per-Device EventPool" #DCFCE7 {
+  object "caps_cuda0 : DeviceCapabilitiesTable" as CAPS_CU #FFFFFF {
+    owner = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    layout = StructuredFields (Zero 64-bit Flag Saturation)
+    arch = sm_90a | warp_size = 32 | sm_count = 132
+    tensor_cores = [BF16, F8E4M3FN, F8E5M2, NVFP4]
+    sdpa_flash = true | scaled_gemm = true | coop_mat = false
+    vmm_granularity_bytes = 2_097_152 (2 MiB)
+  }
+
+  object "ev_pool0 : EventPool" as EV_POOL #FFFFFF {
+    owner = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    align_bytes = 64 (repr align CACHE_LINE_BYTES)
+    capacity = 256 | free_slots = 248 | in_use = 8
+    raw_handles = [CUevent; 256] (encapsulated private)
+    public_token = HalEventToken (24B Copy, C-ABI)
+    query_contract = NonBlocking + ImmediateStickyErrClear
+  }
+
+  CAPS_CU -[hidden]right-> EV_POOL
+}
+
+' Ownership & Capability Links
+PROBE --> DEV_CUDA : "Arc[1]"
+PROBE --> DEV_VK : "Arc[2]"
+PROBE --> DEV_CPU : "Arc[0]"
+PROBE --> DEV_OOT : "Arc[3] (OOT)"
+DEV_CUDA --> CAPS_CU : "capabilities()"
+DEV_CUDA --> EV_POOL : "records 24B\nHalEventToken"
+
+' Compact Vertical Stacking (< 3600px Width)
+LD_CUDA -[hidden]down-> DEV_CUDA
+LD_ROCM -[hidden]down-> DEV_VK
+DEV_CPU -[hidden]down-> CAPS_CU
+DEV_OOT -[hidden]down-> EV_POOL
+
+legend bottom
+  **Atomic Snapshot 06 Invariants (L0 synop-hal::registry — ADR-009 / ADR-017 / ADR-018 / CA-01 / CA-05 / GATE-03)**
+  • **True Heterogeneous Coexistence**: **RwLock<Vec<Arc<dyn HardwareDevice>>>** holds **Cpu**, **Cuda**, **Vulkan**, and Neuromorphic **Oot(Loihi2)** concurrently with zero cross-driver imports.
+  • **Versioned Runtime Loading**: **cuGetProcAddress_v2** pins minimum ABI versions (**12000/12030/12080**) with **Option<FnPtr>** fallback; missing **libamdhip64.so** degrades cleanly to **device_count = 0**.
+  • **Structured Capabilities & Encapsulated Events**: **DeviceCapabilitiesTable** avoids 64b bitmask saturation; **EventPool** hides raw **CUevent** behind 24B **HalEventToken** with immediate sticky-error clearing.
+endlegend
+
+@enduml

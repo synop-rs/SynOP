@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Wave 1 `01`–`03` Complete)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–2 `01`–`06` Complete)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -17,12 +17,12 @@ docs/architecture/
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
-├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Wave 1 Complete)
+├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–2 Complete)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
-    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Wave 1: 01–03 완료)
+    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–2: 01–06 완료)
     ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
@@ -91,13 +91,17 @@ docs/architecture/
 - [19-framework-control-and-transactions](diagrams/03-component/puml/19-framework-control-and-transactions.puml) ([PNG](diagrams/03-component/rendered/19-framework-control-and-transactions.png))
 - [20-framework-workflow-plugins](diagrams/03-component/puml/20-framework-workflow-plugins.puml) ([PNG](diagrams/03-component/rendered/20-framework-workflow-plugins.png))
 
-### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Wave 1 `01`–`03` Complete)
+### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–2 `01`–`06` Complete)
 상세 명세: [08-object-architecture.md](08-object-architecture.md) · [diagrams/04-object/README.md](diagrams/04-object/README.md)
 - **Wave 1 — Foundation (`01`–`03`, Complete)**:
   - [01-tensor-meta-quant-layout-and-cow-clone](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png)) — `t = mb0`: `112B` `TensorMeta` · `88B` `InlineShapeStrides(<=5D)` · GGUF `Q4_K` 논리 `(4096, 14336)` `QuantLayoutDescriptor` · `G1-Q1` `BlockAlignmentGuard` · `10-Attr` 순수 정수 `FloatSpec` · O(1) 불변 `Arc` `cow_clone`
   - [02-static-core-op-table-and-monoid-pruning](diagrams/04-object/puml/02-static-core-op-table-and-monoid-pruning.puml) ([PNG](diagrams/04-object/rendered/02-static-core-op-table-and-monoid-pruning.png)) — `t = boot + 0.02 ms`: `synop_runtime_init()` (`OnceLock`, `.init_array`/`#[ctor]` 0건) · `.rodata CORE_OP_TABLE` (64×64B, 0B heap) · `OrthogonalFeaturePruner` · 고정 비트 `OpFlags(u64)` · `FiveAxisNumericPolicy` · `32B Copy ExecutionContext` · 단일 AST 4언어 코드젠
   - [03-dynamic-oot-extension-arcswap-registry](diagrams/04-object/puml/03-dynamic-oot-extension-arcswap-registry.puml) ([PNG](diagrams/04-object/rendered/03-dynamic-oot-extension-arcswap-registry.png)) — `t = boot + 42.7 ms`: `02::pal::DynamicLib` `synop_plugin_init` · `OpCode(0x0000..0x7FFF)` 코어 불변(`OpNameCollision` 차단) · 콜드 `Mutex` + 핫패스 무잠금 `ArcSwap<ExtOpRegistry>` RCU 스왑 · `gen 1` 안전 회수
-- **Waves 2–21 (`04`–`64`, Scheduled)**: L0 HAL(`04`–`09`) · L1 Compute(`10`–`16`) · L2 Tensor(`17`–`18`) · L3a NN/Compiler(`19`–`27`) · L3b Inspect(`28`–`31`) · L4 Model(`32`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
+- **Wave 2 — L0 HAL Part 1 (`04`–`06`, Complete)**:
+  - [04-parallel-cpu-numa-sync-barrier-and-thp](diagrams/04-object/puml/04-parallel-cpu-numa-sync-barrier-and-thp.puml) ([PNG](diagrams/04-object/rendered/04-parallel-cpu-numa-sync-barrier-and-thp.png)) — `t = gen 402`: 32코어 2-NUMA 3-파티션 · 무-OpenMP `wake_subset(16)` · 0B 힙 스택 `SyncBarrier(while remaining != 0)` · `DenormalGuard(64b)` · First-Touch 2 MiB THP
+  - [05-pal-13-row-os-firewall-and-fork-guard](diagrams/04-object/puml/05-pal-13-row-os-firewall-and-fork-guard.puml) ([PNG](diagrams/04-object/rendered/05-pal-13-row-os-firewall-and-fork-guard.png)) — `t = fork_gen 2`: 11모듈 = 13행 OS 방화벽(`#[cfg(target_os)]` 0줄) · 64b `MappedFile` · `MAP_JIT` W^X RAII · `FORK_GENERATION (2 != 1)` 대칭 포크 보호
+  - [06-heterogeneous-accelerators-and-versioned-driver-loader](diagrams/04-object/puml/06-heterogeneous-accelerators-and-versioned-driver-loader.puml) ([PNG](diagrams/04-object/rendered/06-heterogeneous-accelerators-and-versioned-driver-loader.png)) — `t = boot + 6.4 ms`: 4종 이기종 동시 공존(`Cpu`/`Cuda`/`Vulkan`/`Oot(Loihi2)`) · `cuGetProcAddress_v2` ABI 핀닝 & 우아 강등 · 구조화 `DeviceCapabilitiesTable` · `EventPool`↔24B `HalEventToken`
+- **Waves 3–21 (`07`–`64`, Scheduled)**: L0 HAL Part 2(`07`–`09`) · L1 Compute(`10`–`16`) · L2 Tensor(`17`–`18`) · L3a NN/Compiler(`19`–`27`) · L3b Inspect(`28`–`31`) · L4 Model(`32`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
 
 ### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
 - [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))

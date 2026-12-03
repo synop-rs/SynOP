@@ -1,0 +1,121 @@
+@startuml SynOP_Object_05_PAL_13_Row_OS_Firewall_And_ForkGuard
+title SynOP Object 05 — 13-Row synop-hal::pal OS Firewall & Post-Fork Symmetric Guard (t = fork_gen 2, child pid = 19422, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Governance Firewall Contract (INV-9 / GATE-02 / GATE-03 / GATE-06)" #E2E8F0 {
+  object "pal_contract : PalFirewallAudit" as PAL_AUD #FFFFFF {
+    only_os_module = "synop-hal/src/pal/{linux,windows,macos}.rs"
+    cfg_target_os_outside_pal = 0 (GATE-02)
+    windows_sys_outside_pal = 0 | libc_outside_pal = 0
+    build_rs_target_var = 100% CARGO_CFG_TARGET_*
+    row8_c_abi_fixed_width = int32/int64/uint64 (ucrt, 0 msvcp140)
+    module_coverage = 11 PAL modules == 13-Row OS Matrix
+  }
+}
+
+package "Rows 1-7: Execution Wait, Pinning, 64b Mmap, W^X JIT, Safe DynamicLib & VMM IPC" #FEF3C7 {
+  object "futex_0 : pal::FutexWord" as P_FUT #FFFFFF {
+    matrix_row = 1 | size_bytes = 4 (AtomicU32)
+    linux = futex(FUTEX_WAIT / WAKE)
+    windows = WaitOnAddress / WakeByAddressSingle
+    macos = ulock / os_unfair_lock
+    parked_waiters = 8
+  }
+
+  object "pin_pol : pal::PinPolicy" as P_PIN #FFFFFF {
+    matrix_row = 2
+    linux = sched_setaffinity + sysfs (0 static NUMA link)
+    windows = SetThreadGroupAffinity (>64c Processor Group)
+    macos = pthread_set_qos_class (P-Core / E-Core QoS)
+  }
+
+  object "mmap_gguf : pal::MappedFile" as P_MMAP #FFFFFF {
+    matrix_row = 3 | file = "llama3_70b_q4k.gguf"
+    byte_len = 19_482_910_720 (~18.1 GiB > 4 GiB)
+    windows = 64b LARGE_INTEGER + UTF-16 CreateFileW
+    linux_macos = mmap(MAP_PRIVATE) + MADV_WILLNEED
+    align = 2 MiB THP (Linux) | 128B L2 (Apple Silicon)
+  }
+
+  object "jit_rx : pal::JitCodeBuffer" as P_JIT #FFFFFF {
+    matrix_row = 4 | state = ExecutableRX (W^X RAII)
+    va_ptr = 0x7F31_0000_0000 | byte_len = 65_536
+    linux_win = mprotect(RX) | VirtualProtect(RX)
+    macos_arm64 = MAP_JIT + write_protect(0->1) + icache
+    sigbus_guard = EnforcedByClosureRaii
+  }
+
+  object "dyn_lib : pal::DynamicLib" as P_DYN #FFFFFF {
+    matrix_row = 5-6 | loaded = "libcuda.so.1" / "nvcuda.dll"
+    driver_policy = SystemDriver (Win SYSTEM32 | Linux $ORIGIN)
+    sidecar_policy = SidecarBundle (Win DLL_LOAD_DIR, 0 PATH edit)
+    macos_policy = @loader_path + -weak_framework Metal*
+    resolved_sym = cuGetProcAddress_v2 (0 static SDK link)
+  }
+
+  object "vmm_ipc : pal::HandleTransfer" as P_IPC #FFFFFF {
+    matrix_row = 7 | kind = GpuVmmIpc + HostSHM
+    linux = pidfd_open/pidfd_getfd (>=5.6, 0 raw 434/438) | SCM_RIGHTS
+    windows = DuplicateHandle / CU_MEM_HANDLE_TYPE_WIN32
+    mnnvl = CUmemFabricHandle (cross-node fabric)
+  }
+
+  P_FUT -[hidden]right-> P_PIN
+  P_PIN -[hidden]right-> P_MMAP
+  P_JIT -[hidden]right-> P_DYN
+  P_DYN -[hidden]right-> P_IPC
+  P_FUT -[hidden]down-> P_JIT
+  P_PIN -[hidden]down-> P_DYN
+  P_MMAP -[hidden]down-> P_IPC
+}
+
+package "Rows 9-13: Entropy, Monotonic Clock, Boot Snapshot, Async-Safe Crash & Post-Fork Trap" #FEE2E2 {
+  object "sys_row9_12 : pal::CoreOsServices" as P_UTIL #FFFFFF {
+    row9_csprng = getrandom | BCryptGenRandom | CCRandomGenerateBytes
+    row10_clock = 18_402_911_040 ns (CLOCK_MONOTONIC + rdtsc)
+    row11_env = ImmutableBootOnceLock (0 runtime getenv race)
+    row11_thread = pthread_setname_np | SetThreadDescription
+    row12_crash = sigaltstack + async-safe write(2) (0 malloc)
+  }
+
+  object "fork_guard : pal::ForkGuard" as P_FORK #FFF7ED {
+    matrix_row = 13 | hook = pthread_atfork (1x, Win no-op)
+    global_gen = FORK_GENERATION: AtomicU64(2, Ordering::Acquire)
+    parent_pid = 19400 | current_pid = 19422 (child post-fork)
+    lock_discipline = No-GIL Mutex / OnceLock Symmetric Guard
+  }
+
+  object "cuda_ctx_child : CudaContextHandle" as CHILD_CTX #FEE2E2 {
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    captured_fork_gen = 1 (inherited from parent pid 19400)
+    pre_launch_check = (pal::fork_generation() == 2 != 1)
+    result = Err(HalError::ForkedChildContextInvalid)
+    silent_gpu_deadlock = Blocked (CUDA/ROCm/Metal/Vulkan/NPU)
+  }
+
+  P_UTIL -[hidden]right-> P_FORK
+  P_FORK --> CHILD_CTX : "fork_generation() == 2 != 1\nrejects stale parent ctx"
+}
+
+' Governance & Firewall Links
+PAL_AUD ..> P_FUT : "isolates Rows 1-7"
+PAL_AUD ..> P_FORK : "isolates Rows 9-13"
+
+' Compact Vertical Stacking (< 3600px Width)
+PAL_AUD -[hidden]down-> P_PIN
+P_JIT -[hidden]down-> P_UTIL
+P_DYN -[hidden]down-> P_FORK
+P_IPC -[hidden]down-> CHILD_CTX
+
+legend bottom
+  **Atomic Snapshot 05 Invariants (L0 synop-hal::pal — INV-9 / ADR-016 / GATE-02 / GATE-03 / GATE-06 / R-02-3)**
+  • **Single OS Firewall**: All 3-OS kernel divergences (13-Row Matrix) terminate inside **synop-hal/src/pal/**; **0** lines of **cfg(target_os)**, **windows_sys**, or **libc** exist in any upper crate.
+  • **64b Mmap & W^X Security**: **pal::MappedFile** handles >4 GiB GGUF weights via Windows **LARGE_INTEGER** + UTF-16; **pal::JitCodeBuffer** enforces Apple Silicon **MAP_JIT** RAII W^X transitions.
+  • **Symmetric Post-Fork Protection (Row 13)**: After **fork(2)** bumps **FORK_GENERATION (1 -> 2)** via **pthread_atfork**, **child_ctx** catches **2 != 1** before touching any driver, blocking CUDA/Metal/Vulkan deadlocks.
+endlegend
+
+@enduml

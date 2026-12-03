@@ -1,0 +1,133 @@
+@startuml SynOP_Object_04_Parallel_CPU_NUMA_SyncBarrier_And_THP
+title SynOP Object 04 — Parallel CPU 32-Core 2-NUMA 3-Partition, 0B-Heap Stack SyncBarrier & First-Touch 2 MiB THP (t = gen 402, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L0 synop-hal::cpu — Topology, 3-Partition Isolation & Cost-Driven Subset Wake" #DBEAFE {
+  object "topo : CpuTopologyModel" as TOPO #FFFFFF {
+    os_target = Linux x86_64 (runtime sysfs probe)
+    physical_cores = 32 (smt_excluded = true)
+    numa_nodes = 2 (Node0: 0..15 | Node1: 16..31)
+    isa_ptr = AtomicPtr(WriteOnce, Relaxed -> AVX512_BF16)
+    isa_downgrade_env = SYNOP_CPU_ISA(None)
+    static_numa_link = false (GATE-03)
+  }
+
+  object "part_mgr : CorePartitionManager" as PART_MGR #FFFFFF {
+    part_infer = CorePartition::Inference [cores 0..23, 24c]
+    part_insp = CorePartition::Inspect [cores 24..27, 4c, Welford]
+    part_io = CorePartition::Io [cores 28..31, 4c, L6 DCP]
+    cross_partition_steal = Forbidden
+  }
+
+  object "cost_disp : AdaptiveCostDispatcher" as COST_DISP #FEF9C3 {
+    op = "fused_q4k_gemm_4096x14336"
+    est_flops = 48.2 GFLOP | est_bytes = 64.0 MiB
+    inline_threshold_ops = 4_096
+    selected_action = wake_subset(16)
+    gomp_wake_all_32_stall = Eliminated
+  }
+
+  TOPO --> PART_MGR : "physical core map"
+  COST_DISP --> PART_MGR : "targets Inference\npartition"
+  TOPO -[hidden]right-> PART_MGR
+  PART_MGR -[hidden]right-> COST_DISP
+}
+
+package "Isolated Work-Stealing Pool, 0B-Heap Stack SyncBarrier & Kernel RAII Guard" #E0F2FE {
+  object "pool_infer : IsolatedWorkStealingPool" as POOL #FFFFFF {
+    owner = DeviceHandle { kind: Cpu, id: DeviceId(0) }
+    external_openmp = None (Zero libomp/libgomp/vcomp)
+    global_rayon_pool = None
+    active_workers = 16 (cores 0..15, Node 0 local)
+    parked_workers = 8 (cores 16..23)
+    tls_in_pool_check = O(1) true
+    task_closure_drop = OutOfLock (Deadlock-Free)
+  }
+
+  object "barrier_0 : SyncBarrier" as BARRIER #DCFCE7 {
+    allocation = StackFrame (heap_alloc = 0B)
+    align_bytes = 128 (repr align CACHE_LINE_BYTES)
+    remaining = AtomicUsize(5) [Ordering::Acquire]
+    gen = 402
+    wait_condition = "while remaining.load(Acquire) != 0"
+    spurious_wakeup_uaf = Impossible
+    on_zero_signal = futex.wake_all()
+  }
+
+  object "waiter_park : HybridSpinParkWaiter" as WAITER #FFFFFF {
+    spin_budget_us = 50
+    parked_set = [cores 16..23] (8 idle workers)
+    idle_cpu_usage = 0.0%
+    backing_primitive = 02::pal::FutexWord
+  }
+
+  object "denorm_g : DenormalGuard" as DENORM #FEF3C7 {
+    scope = MicroKernelRAII
+    saved_reg = u64(0x0000_0000_0000_1F80) [x86 MXCSR]
+    aarch64_contract = Full 64b FPCR (FZ | FZ16, Zero u32 trunc)
+    restore_on_drop = true
+  }
+
+  POOL --> BARRIER : "16 workers dec\n(fetch_sub Release)"
+  POOL --> WAITER : "parks unused 8c"
+  POOL --> DENORM : "RAII per-kernel\nentry/exit"
+  BARRIER -[hidden]right-> WAITER
+  WAITER -[hidden]right-> DENORM
+}
+
+package "NUMA First-Touch 2 MiB THP Slab & 1st-Class Async CpuStreamQueue" #DCFCE7 {
+  object "slab_n0 : NumaSlabAllocator" as SLAB_N0 #FFFFFF {
+    numa_node = 0 (Node0 local DRAM)
+    init_policy = ParallelWorkerFirstTouch (Zero post-hoc page migration)
+    base_va = 0x7F20_0020_0000 (2 MiB aligned)
+    thp_policy = MADV_HUGEPAGE (2_097_152 B chunks)
+    cache_line_align = 64B (Apple Silicon 128B)
+    tail_pad_bytes = 64 (ctx == data, SIMD overrun safe)
+  }
+
+  object "blis_tile : BlisWorkerArena" as BLIS #FFFFFF {
+    worker_id = 3 (pinned core 3, Node 0)
+    mc_kc_nc = (192, 512, 2048) [L1/L2/L3 blocked]
+    pack_a_reuse = true (0 per-call malloc)
+    simd_kernel = AVX512_BF16 (#[target_feature])
+    tail_mask_pad = 1.0 (NaN/domain-safe masked tail)
+  }
+
+  object "cpu_stream : CpuStreamQueue" as CPU_STR #FFFFFF {
+    device = DeviceHandle { kind: Cpu, id: DeviceId(0) }
+    stream_id = StreamId(0) | ring = LockFreeSPSC
+    active_token = HalEventToken(tl = 402, slot = 1)
+    dfq_gate = DeferredFreeQueue (Per-Stream HoL-Free FIFO)
+  }
+
+  SLAB_N0 -[hidden]right-> BLIS
+  BLIS -[hidden]right-> CPU_STR
+}
+
+' Cross-Package Execution Links
+PART_MGR --> POOL : "binds 24c\nInference"
+COST_DISP ..> WAITER : "wake_subset(16)"
+POOL --> BLIS : "dispatches\n2D tiles"
+BLIS --> SLAB_N0 : "Node0 First-Touch\n2 MiB THP reads"
+CPU_STR --> COST_DISP : "submits op &\ntracks HalEventToken"
+
+' Compact Vertical Stacking (< 3600px Width)
+TOPO -[hidden]down-> POOL
+PART_MGR -[hidden]down-> BARRIER
+COST_DISP -[hidden]down-> WAITER
+POOL -[hidden]down-> SLAB_N0
+BARRIER -[hidden]down-> BLIS
+WAITER -[hidden]down-> CPU_STR
+
+legend bottom
+  **Atomic Snapshot 04 Invariants (L0 synop-hal::cpu — INV-1 / INV-9 / ADR-016 / ADR-017 / GATE-03 / R-02-1..R-02-2)**
+  • **Zero OpenMP & Zero Global Pool**: **pool_infer** isolates 24 Inference cores from 4 Inspect + 4 IO cores; **wake_subset(16)** avoids waking all 32 cores (0.0% idle CPU on 8 parked cores).
+  • **Spurious-Wakeup UAF Proof**: **barrier_0** lives on stack (**0B heap**, 128B aligned) and loops **while remaining.load(Acquire) != 0** before returning, guaranteeing safe stack unwind.
+  • **NUMA & SIMD Safety**: **slab_n0** uses Parallel Worker First-Touch with 2 MiB THP + 64B tail pad (zero static NUMA link); **DenormalGuard** restores full 64b FPCR/MXCSR on drop.
+endlegend
+
+@enduml
