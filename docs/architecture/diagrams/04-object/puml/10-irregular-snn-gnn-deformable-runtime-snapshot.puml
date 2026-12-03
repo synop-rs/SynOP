@@ -1,0 +1,138 @@
+@startuml SynOP_Object_10_Irregular_Snn_Gnn_Deformable_Runtime_Snapshot
+title SynOP Object 10 — Irregular SNN, GNN, Deformable & Spectral Coexistence Snapshot (ADR-018 + ADR-019, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Shared SynOP v1.3 Runtime Anchor (L1 04/05 + L3a 09 SymEngine)" #FFFBEB {
+  object "rt_ctx : UnifiedProcessor & SymEngine" as RT_CTX #FEF9C3 {
+    device = DeviceHandle(Cuda, 0)
+    stream_role = StreamRole::Compute
+    ir_module = IrModuleId(11)
+    sym_dims = "s0=120K, s1=1.4M, T=64"
+    numeric_policy = FiveAxisNumericPolicy
+    sympy_used = false
+  }
+}
+
+package "Lane A: Event-Driven SNN (ADR-018 / 019)" #F0FDF4 {
+  object "spk_t : Tensor" as SPK_T #FFEDD5 {
+    fmt = BitPacked1(u1_64b)
+    shape = [64,8,4096]
+    shape_meta = InlineShapeStrides(rank=3)
+    bytes = 256KiB (32x_less)
+    role = BufferRole::Activation
+    base_va = 0x7F10_0000_0000
+    strong_ref = 2
+  }
+
+  object "lif_slot : 13::SpikingStateSlot" as LIF_SLOT #DCFCE7 {
+    neuron = PureFunctional(LIF)
+    V_t = 0x7F10...
+    I_t = 0x7F11...
+    module_mut = false
+    role = BufferRole::StateSlot
+    surrogate = SurrogateKind::ATan
+  }
+
+  object "scan_r3 : TemporalScanOp" as SCAN_R3 #DBEAFE {
+    ir_region = RegionId(3)
+    mode = fused_scan
+    remat = BinomialRevolve
+    kernel = "spike_matmul (ADD_ONLY_ACCUM)"
+    elig_trace = "08::LocalEligibilityTrace"
+  }
+
+  SPK_T --> LIF_SLOT : "BitPacked1 / immutable spike"
+  LIF_SLOT --> SCAN_R3 : "StateSlot (V_t, I_t) / T=64 scan"
+}
+
+package "Lane B: Sparse GNN (ADR-018)" #EFF6FF {
+  object "sampler : 20::GraphNeighborSampler" as SAMPLER #E0F2FE {
+    owner_layer = L6_Exclusive
+    partition = METIS_Halo
+    ring = OrderedSequencer
+    feature_store = "05 UVA/RDMA Store"
+    halo_token = HalEventToken(7301)
+  }
+
+  object "g_topo : 06::GraphTopology" as G_TOPO #FFEDD5 {
+    layout = SparseLayout::CSR
+    dual_view = ZeroCopyCSC
+    N_b = 120K(s0)
+    E_b = 1.4M(s1)
+    degree_aware = WarpPerHub
+    nn_dep_bytes = 0
+  }
+
+  object "gnn_fuse : FusedGspmmOp" as GNN_FUSE #DBEAFE {
+    ir_node = NodeId(418)
+    ir_block = BlockId(9)
+    fusion = "gSDDMM + edge_softmax + gSpMM"
+    edge_hbm_bytes = 0
+    deterministic = true
+    op_flags = SPARSE_INVARIANT
+  }
+
+  SAMPLER --> G_TOPO : "halo_batch / HalEventToken(7301)"
+  G_TOPO --> GNN_FUSE : "CSR<->CSC / 0 [|E|,d] HBM"
+}
+
+package "Lane C: Deformable & Spectral FNO (ADR-018 / 019)" #FFF7ED {
+  object "pyr : RaggedLayout" as PYR #FEF3C7 {
+    levels = 4
+    total_tokens = 21840
+    offsets = [0,16384,20480,21504,21840]
+    sym_guard = "(H_l, W_l) 0-recompile"
+    base_va = 0x7F30_0000_0000
+  }
+
+  object "dcn_v4 : DeformSampleAggregateOp" as DCN_V4 #DBEAFE {
+    ir_node = NodeId(522)
+    layout = NHWC
+    im2col_bytes = 0
+    flags = FP32_COORD_REQUIRED
+    bwd_pass = "(dX, dOffset, dMask) 1-pass"
+  }
+
+  object "off_prec : 13::PathPrecisionEntry" as OFF_PREC #DCFCE7 {
+    path_split = "07::PathRegistry"
+    offset_proj = Dense(F32)
+    mask_proj = Dense(BF16)
+    value_proj = Dense(F8E4M3FN)
+    net_role = "vision_encoder"
+  }
+
+  object "fno_fft : SpectralConvOp" as FNO_FFT #ECFCCB {
+    ir_value = ValueId(1041)
+    op = rfft_nd
+    dtype = C64
+    wirtinger = true
+    backend = "03 pal::DynamicLib cuFFT"
+  }
+
+  PYR --> DCN_V4 : "4-level pyramid / zero-im2col"
+  DCN_V4 --> OFF_PREC : "coord_pin / 5-Axis policy check"
+  OFF_PREC -[hidden]down-> FNO_FFT
+}
+
+' Single-Runtime Coexistence Links
+RT_CTX --> SPK_T : "BitPacked1 alloc / IrModuleId(11)"
+RT_CTX --> SAMPLER : "SymDim (s0, s1) / 05 RDMA"
+RT_CTX --> PYR : "SymDim (H_l, W_l) / RaggedLayout"
+RT_CTX ..> FNO_FFT : "06::fft / dynamic cuFFT (0 static)"
+
+' Balanced 3-Lane Side-by-Side Alignment
+SPK_T -[hidden]right-> SAMPLER
+SAMPLER -[hidden]right-> PYR
+
+legend bottom
+  **Snapshot Invariants — Unified Irregular & Scientific AI Runtime (ADR-018, ADR-019, INV-3, INV-5, GATE-03, GATE-08)**
+  • **SNN Lane**: **BitPacked1(u1_64b)** cuts spike HBM 32x; pure functional **SpikingStateSlot** eliminates mutable **self.v**; **TemporalScanOp** uses **BinomialRevolve** O(log T)
+  • **GNN Lane**: Standalone L2 **06::GraphTopology** (**0B** NN dep, INV-3), **WarpPerHub** fused **gSDDMM+gSpMM** (**0B** edge HBM), L6-exclusive **GraphNeighborSampler** (**OrderedSequencer**)
+  • **Deform & Spectral Lane**: Zero-im2col **NHWC** **DeformSampleAggregateOp** enforces **FP32_COORD_REQUIRED** on **offset_proj**; **SpectralConvOp** (**rfft_nd**, **C64**, Wirtinger) uses **pal::DynamicLib**
+endlegend
+
+@enduml

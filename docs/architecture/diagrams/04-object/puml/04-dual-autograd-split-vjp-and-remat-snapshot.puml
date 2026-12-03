@@ -1,0 +1,102 @@
+@startuml SynOP_Object_04_Dual_Autograd_Split_VJP_And_Remat_Snapshot
+title SynOP Object 04 — Dual-Mode Autograd, SplitVjpBundle (I/W), NonSmooth SNN/QAT & DIP Remat Snapshot (mb = 3, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set namespaceSeparator none
+
+package "L3a 08::synop-nn::autograd — Dual-Mode AD, SplitVjpBundle & NonSmooth Engine (Zero Dep on L3b 12)" #ECFCCB {
+  object "tape_0 : DynamicReverseTape" as TAPE_0 #FFFFFF {
+    arena_nodes = 128
+    node_bytes = 40B (32-48B compact budget)
+    max_topo_depth = 14 (O(1) unreachable prune)
+    saved_refs = Versionless NodeId (0 ver counters)
+    node_mutex_and_hooks = 0B (zero mutex / hooks)
+    drop_strategy = NonRecursiveHeapStack
+    leaf_stealing = Arc==1 ZeroCopyMove
+  }
+
+  object "bundle_mb3 : SplitVjpBundle" as BUNDLE_MB3 #DBEAFE {
+    microbatch = 3 (ZeroBubble / DualPipeV)
+    fwd = IrModuleId(12) [fwd_augmented_ir]
+    bwd_input_I = IrModuleId(13) [dX critical path]
+    bwd_weight_W = IrModuleId(14) [dW bubble fill]
+    liveness_slots = 8 (F..W activation liveness)
+    jit_aot_parity = 100% (StaticBinary + Container)
+  }
+
+  object "nsm : NonSmoothDiffEngine" as NSM #FEF9C3 {
+    surrogate = SurrogateKind::ATan (alpha = 2.0)
+    qat_op = DualAxisQuantizeOp (FP8 StateSlot)
+    spike_fmt = StorageFormat::BitPacked1 (32x HBM)
+    eligibility_trace = O(1)_eprop (LocalEligibility)
+    oracle_port = IDiffOracle (compiled fwd trace)
+  }
+
+  object "remat : RematerializationPlanner" as REMAT #FEF9C3 {
+    solver = Dinic + Hirschberg + BinomialRevolve
+    tier1_mincut = FlatArray(edge^1, MUST_SAVE)
+    tier2_knapsack = Hirschberg(C - best_split)
+    tier3_scan = BinomialRevolve(O(log T) fused_scan)
+    budget_invariant = "sum(w_i) <= C (8192 MiB)"
+    external_mip = None (100% Pure Rust)
+  }
+
+  object "remat_prof : 08::RematCostProfile" as REMAT_PROF #FFFFFF {
+    owner = 08::synop-nn::autograd (pure value DIP)
+    sqnr_sens = [18.2, 31.4] (dB per layer)
+    codec = QuantScheme::Mxfp4E2M1
+    codec_pair = QuantCodecPair(enc_f32, dec_f32)
+    injection_arg = "Option<&08::RematCostProfile>"
+  }
+
+  TAPE_0 -[hidden]right-> BUNDLE_MB3
+  BUNDLE_MB3 -[hidden]right-> NSM
+  TAPE_0 -[hidden]down-> REMAT
+  NSM -[hidden]down-> REMAT_PROF
+  REMAT -[hidden]right-> REMAT_PROF
+  REMAT --> BUNDLE_MB3 : "injects remat cut &\nliveness_slots = 8"
+  REMAT_PROF --> REMAT : "borrowed &RematCostProfile\n(DIP value)"
+  NSM ..> BUNDLE_MB3 : "ATan &\ne-prop IR"
+  TAPE_0 ..> NSM : "shared\nPrimitiveAdjointRegistry"
+}
+
+package "L1 04::synop-compute — Stateless Counter PRNG (ADR-002)" #FEE2E2 {
+  object "prng : StatelessPrngSplitter" as PRNG #FFFFFF {
+    algorithm = Philox4x32_10
+    key = 0x9E3779B9
+    counter = 42
+    remat_bit_exact = true (zero patch / zero drift)
+    graph_capture_safe = true (unconstrained if/while)
+  }
+}
+
+package "L3b 12::synop-inspect — Unidirectional DIP Quant Forensics Producer (12 -> 08 ONLY)" #F3E8FF {
+  object "q_forensics : 12::QuantSensitivityForensics" as Q_FORENSICS #FFFFFF {
+    mode = SinglePass N-Shadow SQNR (FP32 + eps)
+    target_path = PathId(241) ("backbone::blocks.24.mlp.down_proj")
+    measured_sqnr_db = [18.2, 31.4]
+    dip_port = IQuantFeedback::build_remat_cost_profile()
+    dep_direction = "12 -> 08 ONLY (0 reverse deps, GATE-01)"
+  }
+}
+
+' Cross-Layer Ownership, Value Injection & PRNG Links
+Q_FORENSICS --> REMAT_PROF : "constructs & injects by value\n(unidirectional DIP 12 -> 08)"
+REMAT --> PRNG : "splits bit-exact\n(key=0x9E3779B9, ctr=42)"
+BUNDLE_MB3 ..> PRNG : "captures RngKey inside\nIrModuleId(12)"
+
+' Vertical Compact Stacking Hints (Strict < 3600px Width, Zero Cluster Overlap)
+REMAT -[hidden]down-> PRNG
+REMAT_PROF -[hidden]down-> Q_FORENSICS
+PRNG -[hidden]right-> Q_FORENSICS
+
+legend bottom
+  **Runtime Snapshot Invariants (mb = 3 — INV-7 / ADR-002 / ADR-011 / ADR-018 / ADR-019 / CA-06 / GATE-01 / GATE-08)**
+  • **Strict DIP Acyclicity (CA-06)**: **08::RematCostProfile** is owned by **08**; L3b **12::QuantSensitivityForensics** constructs and injects it unidirectionally (**08** never depends on **12**).
+  • **Compact Dual AD**: **tape_0** keeps 40B arena nodes with versionless **NodeId** refs (zero mutex/hooks), while **bundle_mb3** splits **fwd / I / W** into 3 first-class SSA **IrModuleId**s.
+  • **3-Tier Pure Rust Remat**: **Dinic + Hirschberg + BinomialRevolve** combines symmetric **Mxfp4E2M1 QuantCodecPair** with bit-exact **StatelessPrngSplitter { key=0x9E3779B9, counter=42 }**.
+endlegend
+
+@enduml

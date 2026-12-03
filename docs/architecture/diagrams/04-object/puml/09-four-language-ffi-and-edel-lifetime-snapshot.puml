@@ -1,0 +1,127 @@
+@startuml SynOP_Object_09_Four_Language_Ffi_And_Edel_Lifetime_Snapshot
+title SynOP Object 09 — Four-Language Zero-Copy FFI & ExternalDeleterLifecycleGuard Snapshot (t = dl_tx 8812, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "1. Four First-Class Host Language Frontends (18::synop-ffi::frontends — Single-AST Codegen)" #EEF2FF {
+  object "py_buf : PythonDlPackArrowPort" as PY_BUF #FFFFFF {
+    runtime = CPython_3.13t_NoGIL
+    path = ExchangeAPI_v1.3
+    exchange_sym = ~__dlpack_c_exchange_api~__
+    pybuffer_locked = true
+    latch = PINNED_IMMUTABLE
+    ast_jit = PythonAstControlFlowRewriter
+  }
+
+  object "jv_seg : OffHeapMemorySegmentBridge" as JV_SEG #FEF3C7 {
+    runtime = JDK22_Panama
+    pin = JVM_ARENA_PINNED
+    arena_close_blocked = true
+    segment_va = 0x7F00_6100_0000
+    linker = "Linker.downcallHandle (0 JNI)"
+  }
+
+  object "ts_ab : ArrayBufferZeroCopyBridge" as TS_AB #FCE7F3 {
+    runtime = Node22_NAPI_v9
+    pin = napi_ref(JS_BUFFER_PINNED)
+    dispose = Symbol.dispose
+    env_alive = true
+    latch = PINNED_IMMUTABLE
+    addon = "@synop-rs/synop (.node)"
+  }
+
+  object "cpp_h : synop::TensorHandle" as CPP_H #DCFCE7 {
+    size = 8B_MoveOnly
+    raw = 0x55A0_1080
+    rtti = off
+    exceptions = off
+    abi = "Direct C99 libsynop (0 LibTorch)"
+  }
+
+  ' 2x2 Compact Grid
+  PY_BUF -[hidden]right-> JV_SEG
+  TS_AB -[hidden]right-> CPP_H
+  PY_BUF -[hidden]down-> TS_AB
+  JV_SEG -[hidden]down-> CPP_H
+}
+
+package "2. Pure C99 libsynop ABI & Zero-Copy Descriptor Bridge (17::synop-ffi::core)" #FAF5FF {
+  object "lib_abi : FixedWidthCHeaderSurface" as LIB_ABI #F3E8FF {
+    cdylib = "libsynop (<=512 C99 symbols)"
+    l6_symbols = 0
+    l6_gate = "<<optional feature: framework>>"
+    abi_handshake = 0x0103_0000_000F
+    ir_entry = "O(1) synop_ir_emit_op"
+    py_v8_msvcp140 = 0
+  }
+
+  object "desc_0 : SynopTensorDesc" as DESC_0 #FEF9C3 {
+    bytes = 256
+    abi_ver = 0x0103...
+    fmt_tag = BF16
+    shape = InlineShapeStrides(dims=[64,4096])
+    data_ptr = 0x7F00_6100_0000
+    stream_handle = Cuda:0/s0
+    reserved = [0;7]
+  }
+
+  object "ext_del : SynopExternalDeleter" as EXT_DEL #F3E8FF {
+    kind = HostPinned
+    flags = NEEDS_HOST_RUNTIME_ALIVE
+    strong_ref = 2
+    sync_event = 8812
+    double_heap_ctx = false
+    raii_import_recover = true
+  }
+
+  LIB_ABI --> DESC_0 : "abi_handshake / C99 struct"
+  DESC_0 --> EXT_DEL : "deleter_ptr / fixed repr(C)"
+}
+
+package "3. L1 External Buffer Tracking & L0 Async GPU Reclamation (05 / 03)" #FEF2F2 {
+  object "ebr : 05::ExternalBufferRegistry" as EBR #FEE2E2 {
+    base_va = 0x7F00_6100_0000
+    role = BufferRole::Activation
+    device = DeviceHandle(Cuda, 0)
+    record_stream = Cuda:0/s0
+    stream_role = StreamRole::Compute
+    used_streams = [Cuda:0/s0, Cuda:0/s2]
+  }
+
+  object "dfq : 03::DeviceDeferredFreeQueue" as DFQ #F1F5F9 {
+    queue = HoLFreeVecDeque
+    stream_key = (Cuda:0, s0, gen=4)
+    wait_token = HalEventToken(8812)
+    timeline_value = 8812
+    reclaim_on_arc_0 = "unlock PyBuf / Arena / napi_ref"
+  }
+
+  EBR --> DFQ : "defer_free / HalEventToken(8812) fence"
+}
+
+' Zero-Copy Ownership & Async Deleter Lifetime Links
+PY_BUF --> DESC_0 : "DLPack v1.3 / PyBuffer locked ptr"
+JV_SEG --> DESC_0 : "MemorySegment / JVM_ARENA_PINNED"
+TS_AB --> DESC_0 : "ArrayBuffer / napi_ref JS_BUFFER_PINNED"
+CPP_H --> DESC_0 : "raw=0x55A0_1080 / 8B move-only"
+TS_AB --> LIB_ABI : "Pure C N-API v9 / 0 V8 C++ ABI"
+CPP_H --> LIB_ABI : "C99 synop.h / 0 exceptions"
+EXT_DEL --> EBR : "register / Arc<UnifiedBuffer> + record_stream"
+DFQ ..> EXT_DEL : "on_token_complete / release pin (env_alive)"
+
+' Compact Vertical Band Stacking
+TS_AB -[hidden]down-> LIB_ABI
+CPP_H -[hidden]down-> EXT_DEL
+DESC_0 -[hidden]down-> EBR
+
+legend bottom
+  **Snapshot Invariants — 4 Host Languages, Pure C99 ABI & EDEL Async GPU Safety (ADR-004, ADR-015, INV-5, INV-6, GATE-04, GATE-10)**
+  • **Single Pure C99 CDYLIB**: **libsynop** exports <=512 C99 symbols with **0 L6 symbols** (**<<optional feature: framework>>**), **0 Python.h**, **0 V8 C++**, **0 msvcp140**
+  • **Bidirectional EDEL UAF Proof**: **SynopExternalDeleter** pins PyBuffer / Panama Arena / JS **napi_ref** (**JS_BUFFER_PINNED**) until **HalEventToken(8812)** drains in **dfq**
+  • **4-Language Parity (Single-AST Codegen)**: Python 3.13t No-GIL (**DLPack v1.3**), Java JDK 22 Panama, C++20 (8B **-fno-rtti -fno-exceptions**), TypeScript Node 22 N-API v9 (**Symbol.dispose**)
+endlegend
+
+@enduml

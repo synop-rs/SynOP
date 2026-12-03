@@ -1,0 +1,151 @@
+@startuml SynOP_Object_06_Zero_Cost_Probe_And_Forensics_Snapshot
+title SynOP Object 06 — Zero-Cost Probe Session, Async DMA Offload & Forensics Snapshot (t = step 1024, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "1. Session Registry & Immutable Path SSOT (L3b 10 / L3a 07)" #FFFBEB {
+  object "reg : ActiveSessionRegistry" as REG #FEF9C3 {
+    sig = 0xA4F1_88C0
+    bypass = false
+    session_id = SessionId(7)
+    step_boundary = StepBoundaryMarker(step=1024)
+    schedule_fsm = ScheduleState::Record
+    field_union_mask = 0x0000_003F
+    l6_spy_hooks = 0
+  }
+
+  object "path_reg : PathRegistry" as PATH_REG #ECFCCB {
+    frozen = true
+    PathId(241) = "backbone::blocks.24.mlp.down_proj"
+    AliasGroupId = None
+    dims = [4096, 14336]
+    shape_meta = InlineShapeStrides(rank=2)
+    storage_fmt = BlockQuantized(Mxfp4E2M1)
+    strong_ref = 4
+  }
+
+  REG --> PATH_REG : "path_table / Arc borrow"
+}
+
+package "2. Lock-Free Telemetry, DMA Offload & Alloc Tag (10 / 05 / 02)" #FEF2F2 {
+  object "subq_t2 : ThreadLocalSubqueue" as SUBQ_T2 #DBEAFE {
+    owner_tid = ThreadId(2)
+    block_512_idx = 37
+    lock_free = true
+    tls_cache_bytes = 16
+    cuspy_lifo_depth = 3
+    unwind_table = ArcSwap(gen=12)
+    dropped_events = 0
+  }
+
+  object "offload_88 : AsyncOffloadRingBridge" as OFFLOAD_88 #FEE2E2 {
+    ticket = TransferTicketId(88)
+    ring_slot = 1/3
+    staging_ring = PinnedStagingRing(K=3)
+    token = HalEventToken(4410)
+    stream_role = StreamRole::DmaOffload
+    device = DeviceHandle(Cuda, 0)
+    host_va = 0x7F00_4000_0000
+    target_partition = CorePartition::Inspect
+  }
+
+  object "tag_241 : AllocTagRecord" as TAG_241 #FFEDD5 {
+    path = PathId(241)
+    role = BufferRole::Grad
+    alloc_id = 0x881F
+    generation = 19
+    base_va = 0x7F42_1800_0000
+    nbytes = 117_440_512
+    limbo_bytes = 0
+  }
+
+  SUBQ_T2 -[hidden]down-> OFFLOAD_88
+  OFFLOAD_88 -[hidden]down-> TAG_241
+}
+
+package "3. Online Reducers, N-Shadow SQNR & Domain Forensics (11 / 12)" #EFF6FF {
+  object "grad_tap : GradTap" as GRAD_TAP #DBEAFE {
+    ir_anchor = NodeId(912)
+    ir_flag = PROBE_TRANSPARENT
+    path = PathId(241)
+    mode = PreSync
+    mta_non_finite_flag = 0
+    grad_norm_f32 = 1.842
+    effective_rank = 184.6
+    raw_grad_freed = true
+  }
+
+  object "sqnr_24 : LayerQuantMetrics" as SQNR_24 #DCFCE7 {
+    path = PathId(241)
+    candidate_fmt = BlockQuantized(Mxfp4E2M1)
+    sqnr_db = 19.4
+    outlier_ratio = 0.041
+    accum_dtype = ScalarDType::F32
+    shadow_mode = SinglePassNShadow
+  }
+
+  object "dom_24 : DomainForensicsReport" as DOM_24 #FFEDD5 {
+    abi_ver = 0x0103_0000
+    snn_dead = 0.02
+    gnn_dirichlet = 0.81
+    deform_oob = 0.14
+    offset_entropy = 1.92
+    read_only_sink = "19::PolicyGuardEngine"
+  }
+
+  GRAD_TAP -[hidden]down-> SQNR_24
+  SQNR_24 -[hidden]down-> DOM_24
+}
+
+package "4. DIP Value Injection & Arrow SoA Chunk (08 / 10)" #F0FDF4 {
+  object "remat_dip : 08::RematCostProfile" as REMAT_DIP #ECFCCB {
+    owner_crate = "08::synop-nn::autograd"
+    path = PathId(241)
+    sqnr_sensitivity = 19.4
+    recommended_fmt = Dense(BF16)
+    injection = ValueDip(12 -> 08)
+  }
+
+  object "chunk_hdr : SynopCaptureChunkHeader" as CHUNK_HDR #DCFCE7 {
+    abi_ver = 0x0103_0000
+    format = ArrowSoA
+    step = 1024
+    path = PathId(241)
+    role = BufferRole::Grad
+    dropped_count = 0
+    timestamp_ns = 1764741002441000000
+    base_va = 0x7F00_4008_0000
+    strong_ref = 2
+  }
+
+  REMAT_DIP -[hidden]down-> CHUNK_HDR
+}
+
+' Runtime Instance Ownership & Dataflow Links
+REG --> SUBQ_T2 : "tls_subqueue / lock-free ptr"
+REG --> OFFLOAD_88 : "dma_bridge / TransferTicketId(88)"
+REG --> GRAD_TAP : "ir_weave / PROBE_TRANSPARENT"
+PATH_REG --> TAG_241 : "PathId(241) / immutable key"
+PATH_REG --> GRAD_TAP : "PathId(241) / GradPath ref"
+OFFLOAD_88 --> CHUNK_HDR : "dma_ring / HalEventToken(4410) fence"
+TAG_241 --> CHUNK_HDR : "alloc_row / value copy"
+GRAD_TAP --> CHUNK_HDR : "mta_1bit / async D2H RO"
+SQNR_24 --> REMAT_DIP : "IQuantFeedback / DIP value inject"
+SQNR_24 --> CHUNK_HDR : "sqnr_row / SoA append"
+DOM_24 --> CHUNK_HDR : "domain_row / repr(C) RO"
+
+' Compact 2-Column Vertical Layout Hints
+PATH_REG -[hidden]down-> GRAD_TAP
+TAG_241 -[hidden]down-> REMAT_DIP
+
+legend bottom
+  **Snapshot Invariants — t = training step 1024 (ADR-013, ADR-018, INV-4, INV-5, CA-03, CA-06)**
+  • **Zero-Cost Guarantee**: **reg.sig == 0xA4F1_88C0** activates single-pass IR weaving; when **sig == 0**, bypass is 0.0% overhead
+  • **Strict INV-5 & Acyclic DIP**: L6 pushes unidirectional **StepBoundaryMarker(1024)** only; **sqnr_24** injects **08::RematCostProfile** by value (0 **08 -> 12** edge)
+  • **Zero-Stall & Canonical Tokens**: **DeviceHandle { kind: DeviceKind, id: DeviceId }**, 24B **HalEventToken(4410)**, 9-variant **BufferRole**, **PinnedStagingRing**
+endlegend
+
+@enduml

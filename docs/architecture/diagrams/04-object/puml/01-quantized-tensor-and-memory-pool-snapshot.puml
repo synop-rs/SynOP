@@ -1,0 +1,178 @@
+@startuml SynOP_Object_01_Quantized_Tensor_And_Memory_Pool_Snapshot
+title SynOP Object 01 — Quantized Tensor (GGUF Q4_K), CoW FP8 Activation & VMM Memory Pool Snapshot (t = 8812, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set namespaceSeparator none
+
+package "L2 synop-tensor — Concrete Handles & <= 128B Metadata (0B Autograd / PyObjectSlot)" #FFEDD5 {
+
+  package "Quantized Weight Handle (GGUF Q4_K)" #FFF7ED {
+    object "w_down : Tensor" as W_DOWN #FFFFFF {
+      path_id = PathId(241)
+      path = "backbone::blocks.24.mlp.down_proj"
+      device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+      storage_ptr = Arc<UnifiedBuffer>(strong_ref = 1)
+      autograd_meta_bytes = 0
+    }
+
+    object "meta_w : TensorMeta" as META_W #FFFFFF {
+      size_bytes = 112 (const_assert <= 128B)
+      storage_offset = 0
+      format = BlockQuantized(GgufQ4_K)
+      flags = LayoutFlags(CONTIGUOUS | NON_OVERLAPPING)
+      sharding = Some(ShardingSpecId(14))
+    }
+
+    object "shape_w : InlineShapeStrides" as SHAPE_W #FEF3C7 {
+      variant = Inline (heap_alloc = 0B)
+      rank = 2
+      dims = [4096, 14336]
+      strides = [14336, 1]
+    }
+
+    object "qlay_w : QuantLayoutDescriptor" as QLAY_W #E2E8F0 {
+      logical = (4096, 14336)
+      scheme = QuantScheme::GgufQ4_K
+      block_elems = 256
+      block_bytes = 144
+      total_blocks = 229_376
+      physical_bytes = 33_030_144 (~31.5 MiB)
+      slice_policy = BlockAlignedZeroCopy
+    }
+
+    W_DOWN --> META_W : "meta (inline value)"
+    META_W --> SHAPE_W : "shape_strides"
+    META_W --> QLAY_W : "quant_layout / Some(...)"
+  }
+
+  package "CoW-Shared FP8 Activation (O(1) Immutable Arc)" #FFF7ED {
+    object "act_h : Tensor" as ACT_H #FFFFFF {
+      path_id = PathId(240)
+      path = "backbone::blocks.24.mlp.swiglu_out"
+      device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+      storage_ptr = Arc<UnifiedBuffer>(strong_ref = 2)
+      autograd_meta_bytes = 0
+    }
+
+    object "act_h_clone : Tensor" as ACT_CLONE #FFFFFF {
+      origin = cow_clone(&act_h) [O(1) Arc clone]
+      device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+      storage_ptr = Arc<UnifiedBuffer>(strong_ref = 2)
+      eager_hbm_copy = false (SSA liveness reuse only)
+    }
+
+    object "meta_act : TensorMeta" as META_ACT #FFFFFF {
+      size_bytes = 112 (const_assert <= 128B)
+      shape = Inline { rank: 3, dims: [8, 512, 14336] }
+      strides = [7_340_032, 14336, 1]
+      format = Dense(ScalarDType::F8E4M3FN)
+      quant_layout = None
+      flags = LayoutFlags(CONTIGUOUS)
+    }
+
+    ACT_H --> META_ACT : "meta (inline value)"
+    ACT_CLONE --> META_ACT : "cloned TensorMeta"
+    ACT_H -[hidden]down-> ACT_CLONE
+  }
+
+  W_DOWN -[hidden]right-> ACT_H
+}
+
+package "L1 synop-compute::memory — Immutable UnifiedBuffer, VMM Backing & AutoStreamUseTracker" #FEF3C7 {
+  object "buf_w : UnifiedBuffer" as BUF_W #FFFFFF {
+    alloc_id = AllocationId(9011, gen = 1)
+    role = BufferRole::Param
+    pool_kind = PoolKind::Regular
+    strong_ref = 1
+    va_ptr = 0x7F00_4000_0000
+    byte_len = 33_030_144
+  }
+
+  object "buf_act : UnifiedBuffer" as BUF_ACT #FFFFFF {
+    alloc_id = AllocationId(9048, gen = 3)
+    role = BufferRole::Activation
+    pool_kind = PoolKind::Regular
+    strong_ref = 2 (immutable Arc shared)
+    va_ptr = 0x7F00_4200_0000
+    byte_len = 58_720_256 (56 MiB)
+  }
+
+  object "stream_trk : AutoStreamUseTracker" as STR_TRK #DBEAFE {
+    tracked_alloc = AllocationId(9048, gen = 3)
+    streams = [StreamKey(Cuda:0, s=0, gen=4), StreamKey(Cuda:0, s=2, gen=1)]
+    inline_cap = SmallVec<[StreamKey; 4]>
+    limbo_bytes = 33_554_432 (active - allocated)
+    oom_guard_stage = Idle
+  }
+
+  object "vmm_seg0 : VmmExpandableSegment" as VMM_SEG #DBEAFE {
+    segment_id = 0
+    base_va = 0x7F00_4000_0000
+    chunk_mb = 20 (mapped_chunks = 6 -> 120 MiB)
+    va_cap = 4GiB (VaReserveClassCap)
+    peer_access = [Cuda:1, Cuda:2, Cuda:3]
+    vmm_backend = IVmmMemoryBackend (cuMemMap)
+  }
+
+  BUF_W -[hidden]right-> BUF_ACT
+  BUF_ACT -[hidden]right-> STR_TRK
+  BUF_W -[hidden]down-> VMM_SEG
+}
+
+package "L0 synop-hal — Per-Stream HoL-Free DeferredFreeQueue & HalEventToken (24B)" #DCFCE7 {
+  object "dfq_s2 : DeviceDeferredFreeQueue" as DFQ_S2 #FFFFFF {
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    stream_key = StreamKey(Cuda:0, s=2, gen=1)
+    queue_type = VecDeque<(HalEventToken, DeferredBuf)>
+    pending_count = 1
+    pending_bytes = 33_554_432 (32 MiB)
+  }
+
+  object "ev_8812 : HalEventToken" as EV_8812 #F0FDF4 {
+    size_bytes = 24 (Copy, C-ABI HalEventToken)
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    stream_id = StreamId(2)
+    timeline_value = 8812
+    pool_slot = 7
+    query_status = NotReady (sticky_err = None)
+  }
+
+  object "def_buf_7 : DeferredBuf" as DEF_BUF #FFFFFF {
+    alloc_id = AllocationId(8995, gen = 2)
+    role = BufferRole::Temp
+    va_ptr = 0x7F00_4600_0000
+    byte_len = 33_554_432 (32 MiB)
+    reclaim_rule = FreeAfter(timeline >= 8812)
+  }
+
+  DFQ_S2 --> EV_8812 : "head.0 / HalEventToken fence"
+  DFQ_S2 --> DEF_BUF : "head.1 / owned pending buf"
+  EV_8812 -[hidden]right-> DEF_BUF
+}
+
+' Cross-Layer Ownership & Pointer Links
+W_DOWN --> BUF_W : "Arc<UnifiedBuffer>\n(strong = 1)"
+ACT_H --> BUF_ACT : "Arc<UnifiedBuffer>\n(strong = 2)"
+ACT_CLONE --> BUF_ACT : "Arc<UnifiedBuffer>\n(cow_clone)"
+BUF_W --> VMM_SEG : "va_subrange\n[0x7F00_4000_0000..+31.5MiB]"
+BUF_ACT --> VMM_SEG : "va_subrange\n[0x7F00_4200_0000..+56MiB]"
+BUF_ACT --> STR_TRK : "stream_tracker /\nauto recordStream"
+STR_TRK ..> DFQ_S2 : "limbo_bytes tracks\ns=2 pending"
+DEF_BUF --> VMM_SEG : "va_subrange\n[0x7F00_4600_0000..+32MiB]"
+
+' Vertical Compact Stacking Hints (Strict < 3600px Width)
+QLAY_W -[hidden]down-> BUF_W
+META_ACT -[hidden]down-> BUF_ACT
+VMM_SEG -[hidden]down-> DFQ_S2
+STR_TRK -[hidden]down-> DEF_BUF
+
+legend bottom
+  **Runtime Snapshot Invariants (t = 8812 — ADR-005 / ADR-009 / ADR-017 / CA-01 / CA-02 / CA-03)**
+  • **TensorMeta <= 128B (112B)**: Concrete **InlineShapeStrides (<=5D)** + **QuantLayoutDescriptor** logical **(4096, 14336)** without physical K/2 hack (**0B** Autograd).
+  • **Immutable Arc cow_clone**: **act_h** and **act_h_clone** share **buf_act (strong_ref = 2)** in O(1); **AutoStreamUseTracker** tracks multi-stream reads and **limbo_bytes**.
+  • **HoL-Free Reclamation**: **dfq_s2** gates **def_buf_7** reclamation strictly on **HalEventToken { timeline_value = 8812, pool_slot = 7 }** (24B Copy).
+endlegend
+
+@enduml

@@ -1,0 +1,136 @@
+@startuml SynOP_Object_03_Lazy_SSA_Graph_And_Arena_IR_Snapshot
+title SynOP Object 03 — EvalBoundaryTrigger, Dense Arena SSA IrModule, GuardCache & Launcher Snapshot (eval_gen = 512, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set namespaceSeparator none
+
+package "L1/L3a EvalBoundaryTrigger Snapshot & Dense Arena Region SSA IR (<= 64B/Node)" #DBEAFE {
+  object "ctx_snap : CompileContext" as CTX_SNAP #FEE2E2 {
+    captured_at = EvalBoundaryTrigger (0 TLS reads)
+    deterministic = true
+    eval_gen = 512
+    mode = ExecutionMode::Lazy
+    stance = CompileStance::Default
+    active_probe_sig = 0x0 (0.0% probe bypass)
+    caps = &DeviceCapabilitiesTable(Cuda:0)
+  }
+
+  object "ir_mod7 : IrModule" as IR_MOD7 #FFFFFF {
+    id = IrModuleId(7)
+    ir_schema_version = 3
+    root_region = RegionId(0)
+    entry_block = BlockId(0)
+    nodes = 6 (56B/node, dense arena)
+    values = 6 (ValueId(0..5))
+    dom_query = O(1) sparse topo_position
+  }
+
+  object "blk_0 : IrBlock" as BLK_0 #EFF6FF {
+    location = RegionId(0) / BlockId(0)
+    n0 = NodeId(0): LoadParam(PathId(241)) -> ValueId(0)
+    n1 = NodeId(1): RmsNorm -> ValueId(1) [BF16]
+    n2 = NodeId(2): FusedQuantMatMul -> ValueId(2)
+    n3 = NodeId(3): SwiGLU -> ValueId(3)
+    n4 = NodeId(4): ResidualAdd -> ValueId(4)
+    n5 = NodeId(5): Return(ValueId(4)) -> ValueId(5)
+    OpFlags(u64) = PURE | QUANT_FUSIBLE [n2]
+    n3_flags = PURE | POINTWISE
+  }
+
+  CTX_SNAP --> IR_MOD7 : "immutable &CompileContext"
+  IR_MOD7 --> BLK_0 : "owns RegionId(0)/BlockId(0)"
+  CTX_SNAP -[hidden]right-> IR_MOD7
+  IR_MOD7 -[hidden]right-> BLK_0
+}
+
+package "L3a synop-nn::jit — Pure Rust SymEngine, Conservative Alias DB & 7-Layer GuardKey" #E0F2FE {
+  object "sym_eng : PureRustSymEngine" as SYM_ENG #FFFFFF {
+    scope = InstanceScoped (Zero SymPy)
+    s0 = 4096 [8B SymDim(i64) TBI/MTE safe]
+    u0 = UnbackedSym(u_k) [anti-time-travel ok]
+    u0_range = IntRange { min: 1, max: 8192 }
+    runtime_asserts = [u_k <= 8192]
+    dim_policy = DimPolicy::Dynamic
+  }
+
+  object "alias_db : PointsToAliasDb" as ALIAS_DB #FEF9C3 {
+    solver = TarjanSccFixedPoint + ExplicitWaw
+    n3 = InPlaceSafe (OverlapProof::Disjoint)
+    n3_binding = Reuse(ValueId(2) -> ValueId(3))
+    n4 = TooHard -> SafeCopy (fresh output slot)
+    n4_binding = AllocNew(ValueId(4))
+    probe_anchored = false (sig == 0)
+  }
+
+  object "gkey : GuardKey" as GKEY #DCFCE7 {
+    digest = blake2b_256(0x9A4F_81B2..E10C)
+    L1_ir_body = (IrModuleId(7), schema = 3)
+    L2_input_meta = (BufferId_overlap=false, s0=4096)
+    L3_mesh_shard = (CuTe(1x1), ShardingSpecId(0))
+    L4_probe_sig = 0x0000_0000_0000_0000
+    L5_precision = (BF16_F32Accum, SdpaAuto, Default)
+    L6_remat_quant = (None, GgufQ4_K)
+    L7_target_arch = (Sm90a, BackendCaps(v1.3))
+  }
+
+  SYM_ENG -[hidden]right-> ALIAS_DB
+  ALIAS_DB -[hidden]right-> GKEY
+}
+
+package "L3a/L1 Lock-Free Guard Cache, StaticBinaryLauncher<4> & Standalone AOT Container" #DCFCE7 {
+  object "gcache_slot : ArcSwap<GuardProgram>" as GCACHE #FFFFFF {
+    lookup = LockFree / ZeroAlloc / ZeroGIL
+    cache_hit = true (eval_gen = 512)
+    program = Arc<GuardProgram>(id=41, strong_ref=3)
+    eval_scratch = Stack(EvalScratch, 0B heap)
+    rank_consensus = all_reduce(MIN) verified
+  }
+
+  object "launcher : StaticBinaryLauncher<4>" as LAUNCHER #FFFFFF {
+    binary_kind = CUBIN (sm_90a, TMA align = 128B)
+    args = [u64; 4] on stack [p_w, p_act, 4096, 14336]
+    dim_zero_guard = checked (all axes > 0)
+    code_guard = RAII CUmodule + pal::JitCodeBuffer W^X
+    compile_pool = IsolatedWorkStealingPool (1-proc)
+  }
+
+  object "container : SynopModelContainer" as CONTAINER #F0FDF4 {
+    shared_lib = "libmlp_b24.so" (0 libtorch link)
+    sidecar = SHA-256 verified (1-Stage AOT)
+    pool_state = InFlight(HalEventToken(904), gen = 2)
+    weight_swap = WritePriorityRwLock (readers = 1)
+    output_policy = ZeroCloneCallerBuffer
+  }
+
+  GCACHE --> LAUNCHER : "hit -> JIT dispatch"
+  GCACHE ..> CONTAINER : "AOT parity emit"
+  GCACHE -[hidden]right-> LAUNCHER
+  LAUNCHER -[hidden]right-> CONTAINER
+}
+
+' Cross-Tier Instance Links
+IR_MOD7 --> SYM_ENG : "OpMeta::infer_meta\n(shared 04<->09)"
+BLK_0 --> ALIAS_DB : "analyze NodeId(0..5)\nWAW / alias"
+CTX_SNAP --> GKEY : "L4/L5/L7 hash layers"
+SYM_ENG --> GKEY : "L2 symbolic guards"
+ALIAS_DB --> GKEY : "L2 BufferId overlap"
+GKEY --> GCACHE : "7-layer blake2b\nlookup hit"
+
+' Vertical Compact Stacking Hints (Strict < 3600px Width)
+CTX_SNAP -[hidden]down-> SYM_ENG
+IR_MOD7 -[hidden]down-> ALIAS_DB
+BLK_0 -[hidden]down-> GKEY
+SYM_ENG -[hidden]down-> GCACHE
+ALIAS_DB -[hidden]down-> LAUNCHER
+GKEY -[hidden]down-> CONTAINER
+
+legend bottom
+  **Runtime Snapshot Invariants (eval_gen = 512 — INV-7 / ADR-008 / ADR-010 / ADR-017 / CA-01 / CA-07)**
+  • **Single Snapshot Context**: **ctx_snap : CompileContext** is frozen once at **EvalBoundaryTrigger** (0 TLS dispatch reads); **active_probe_sig = 0x0** guarantees **0.0%** probe cost.
+  • **Conservative Soundness**: **alias_db** permits in-place reuse only on **n3 (InPlaceSafe)** and falls back to **SafeCopy** on **n4 (TooHard)**; **sym_eng** enforces unbacked **u_k** SSA dominance.
+  • **Dual Native Execution**: 7-layer **blake2b GuardKey** hits lock-free **ArcSwap<GuardProgram>**, launching via stack **[u64; 4] StaticBinaryLauncher<4>** with AOT **SynopModelContainer** parity.
+endlegend
+
+@enduml

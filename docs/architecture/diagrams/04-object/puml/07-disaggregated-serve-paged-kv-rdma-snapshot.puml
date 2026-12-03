@@ -1,0 +1,119 @@
+@startuml SynOP_Object_07_Disaggregated_Serve_Paged_Kv_Rdma_Snapshot
+title SynOP Object 07 — Disaggregated Prefill->Decode Paged KV RDMA & Streaming SNN Snapshot (t = iter 512, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "1. Prefill Node 0 — Model Runtime, Paged KV & Read Lease (L4 13 / L5 14)" #F0FDF4 {
+  object "model_rt : NetRegistry & StateBank" as MODEL_RT #DCFCE7 {
+    net_roles = ["embed", "backbone", "lm_head"]
+    req_901_adapter = "sql-v3"
+    req_902_snn = SpikingStateSlot(V_t, I_t)
+    snn_V_t_va = 0x7F10_2000_0000
+    snn_I_t_va = 0x7F10_6000_0000
+    kv_mask = PagedBlockMaskView(device_res=true)
+    strong_ref = 3
+  }
+
+  object "kv_prefill : PagedKvBlockTable" as KV_PREFILL #E0F2FE {
+    node = "Prefill Node 0"
+    req_id = req_901
+    seq_len = 2048
+    total_pages = 128
+    prefix_radix_hit = 64_pages
+    mr_id = 0x01
+    rkey = 0x9A20
+    slab_va = 0x7F80_0000_0000
+    role = BufferRole::StateSlot
+  }
+
+  object "lease_r : PageLeaseGuard" as LEASE_R #FEF9C3 {
+    node = "Prefill Node 0"
+    mode = DMA_READ
+    page_span = [64..128]
+    ref_cnt = 1
+    eviction_sealed = true
+    release_fence = HalEventToken(6120)
+  }
+
+  MODEL_RT --> KV_PREFILL : "state_bank / PagedBlockMaskView"
+  KV_PREFILL --> LEASE_R : "active_lease / DMA_READ pin"
+}
+
+package "2. Disaggregated RDMA Data Plane (L5 15 -> L0 03)" #FEF2F2 {
+  object "rdma_batch : RdmaTransferBatch" as RDMA_BATCH #FEE2E2 {
+    req_id = req_901
+    slices = 4_coalesced_spans
+    grant = VerifiedRemoteSlabGrant(mTLS+HMAC)
+    peer_rkey = 0xB412
+    bytes_in_flight = 33_554_432
+    adapter_tag = "sql-v3"
+    arm64_release_fence = true
+  }
+
+  object "rdma_be : 03::IRdmaTransportBackend" as RDMA_BE #F1F5F9 {
+    plugin = RdmaTransportPlugin(NIXL)
+    loader = "02::pal::DynamicLib"
+    qp_state = RTS
+    endpoint_cached = true
+    device = DeviceHandle(Cuda, 0)
+    stream_role = StreamRole::DmaOffload
+    abort_policy = PeerIsolatedTransportAborted
+  }
+
+  RDMA_BATCH --> RDMA_BE : "submit_batch / 4 SG-WR"
+}
+
+package "3. Decode Node 2 — Write Lease, CQ Event & Admission (L5 14 / 15)" #EFF6FF {
+  object "lease_w : PageLeaseGuard" as LEASE_W #FEF9C3 {
+    node = "Decode Node 2"
+    mode = DMA_WRITE
+    page_span = [0..128]
+    ref_cnt = 1
+    eviction_sealed = true
+    dst_slab_va = 0x7FA0_1200_0000
+  }
+
+  object "cq_ev : SeqLayerReady" as CQ_EV #DBEAFE {
+    req_id = req_901
+    layer_idx = 31/31
+    cq_eventfd = 19
+    latency_ms = 0.0
+    token = HalEventToken(6124)
+    stream_role = StreamRole::Compute
+  }
+
+  object "cbs_decode : ContinuousBatchScheduler" as CBS_DECODE #E0F2FE {
+    node = "Decode Node 2"
+    req_901 = Admitted
+    req_901_lora = "sql-v3"
+    req_902 = StreamingSNN(slot=9)
+    spec_draft = Active
+    device = DeviceHandle(Cuda, 2)
+  }
+
+  LEASE_W --> CBS_DECODE : "rewind_seal / blocks early SpecDecode rewind"
+  CQ_EV --> CBS_DECODE : "eventfd_wake / 0.0 ms admission"
+}
+
+' Cross-Node Zero-Copy RDMA & Streaming SNN Links
+LEASE_R --> RDMA_BATCH : "src_pages / raw pinned ptr (mr_id=0x01)"
+RDMA_BE --> LEASE_W : "rdma_write / pinned dst slab"
+RDMA_BE --> CQ_EV : "cq_signal / eventfd=19 + HalEventToken(6124)"
+MODEL_RT --> CBS_DECODE : "req_902_snn / PagedStatePool slot borrow"
+
+' Compact Vertical Tier Stacking
+LEASE_R -[hidden]down-> RDMA_BATCH
+RDMA_BE -[hidden]down-> LEASE_W
+LEASE_W -[hidden]right-> CQ_EV
+
+legend bottom
+  **Snapshot Invariants — Disaggregated Prefill->Decode + Concurrent SNN (ADR-012, ADR-018, INV-2, INV-5)**
+  • **Zero Per-Request MR / Polling**: Boot-time 1x KV slab MR (**mr_id=0x01**), 4 coalesced SG-WR spans, CQ/**eventfd=19** 0.0 ms admission
+  • **Dual-Side Lease Seal**: **PageLeaseGuard(DMA_READ | DMA_WRITE)** pins pages against **PreemptionCoordinator**, **PrefixRadixCache** eviction & **SpeculativeDecode** rewind
+  • **Unified Serving & Security**: **VerifiedRemoteSlabGrant(mTLS+HMAC)**, peer-isolated **TransportAborted** (0 **os._exit**), concurrent SNN **SpikingStateSlot** in **PagedStatePool**
+endlegend
+
+@enduml
