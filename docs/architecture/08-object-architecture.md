@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–6 Complete (`01`–`18` Foundation + L0–L2 Compute Core Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–6: `01`–`18` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–7 Complete (`01`–`21` Foundation, L0–L2 Core & L3a Compiler Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–7: `01`–`21` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–6 (`01`–`18`, Complete: Foundation + L0–L2 Core)
+### 2.1 Completed Atomic Views — Waves 1–7 (`01`–`21`, Complete)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -41,12 +41,15 @@
 | **16** | **`CollectiveHandle` 30s `TimeoutLease`, 88B `CollectiveFlightRecord` Ring & SWAR Async NaN Check** | [puml](diagrams/04-object/puml/16-collective-handle-lease-and-swar-nan-flight-ring.puml) | [png](diagrams/04-object/rendered/16-collective-handle-lease-and-swar-nan-flight-ring.png) | `t = epoch 3, seq 1088` | `03::hal::coll` | `ADR-012` · `INV-5` · `CA-01` · `R-03-3` |
 | **17** | **L2 Standalone `ScaledBlas v2` (NVFP4/MXFP8 `ScalingRecipe`) & Bound `cublasLt` Workspace Pool** | [puml](diagrams/04-object/puml/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.puml) | [png](diagrams/04-object/rendered/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.png) | `t = gemm 314` | `03::hal` · `06::tensor` | `INV-3` · `ADR-005` · `GATE-01` · `R-06-2` |
 | **18** | **L2 Async GPU LAPACK/SVD (Zero-Stall Device `info`, +1 ULP Guard) & `RandomizedSpectralEngine`** | [puml](diagrams/04-object/puml/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml) | [png](diagrams/04-object/rendered/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.png) | `t = op 92` | `06::tensor::linalg` | `INV-3` · `ADR-017` · `R-06-2` |
+| **19** | **`EvalBoundaryTrigger`, 1-Shot `CompileContext` Snapshot & Dense Arena `IrModule`** | [puml](diagrams/04-object/puml/19-eval-boundary-trigger-compile-context-and-arena-ir.puml) | [png](diagrams/04-object/rendered/19-eval-boundary-trigger-compile-context-and-arena-ir.png) | `t = eval_gen 512` | `04::compute` · `09::nn::jit` | `ADR-008` · `ADR-010` · `CA-07` |
+| **20** | **`PureRustSymEngine` (8B TBI-Safe `SymDim`, Anti-Time-Travel `u_k`) & Conservative `PointsToAliasDb`** | [puml](diagrams/04-object/puml/20-pure-rust-symengine-and-points-to-alias-db.puml) | [png](diagrams/04-object/rendered/20-pure-rust-symengine-and-points-to-alias-db.png) | `t = opt 12` | `09::nn::jit` | `ADR-008` · `ADR-010` · `R-04-1` · `R-06-1` |
+| **21** | **7-Layer `GuardKey`, Lock-Free `ArcSwap<GuardProgram>`, Cross-Rank Consensus & `StaticBinaryLauncher<4>`** | [puml](diagrams/04-object/puml/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.puml) | [png](diagrams/04-object/rendered/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.png) | `t = launch 512` | `09::nn::jit` | `ADR-008` · `ADR-010` · `CA-01` |
 
-### 2.2 Waves 7–21 — Layer-Ordered Atomic Roadmap (`19`–`64`, Scheduled)
+### 2.2 Waves 8–21 — Layer-Ordered Atomic Roadmap (`22`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L3a NN / Compiler (`07`–`09`)** | `19`–`27` | 9 | `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
+| **L3a NN / Compiler Part 2 (`07`–`09`)** | `22`–`27` | 6 | `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
 | **L3b Inspect (`10`–`12`)** | `28`–`31` | 4 | `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable` |
 | **L4 Model (`13`)** | `32`–`33` | 2 | `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank` |
 | **L5 Serve (`14`–`15`)** | `34`–`39` | 6 | `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar` |
@@ -56,7 +59,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.18)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.21)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -147,3 +150,18 @@
 - **다이어그램**: [18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml](diagrams/04-object/puml/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml) ([PNG](diagrams/04-object/rendered/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.png))
 - **무스톨 디바이스 `info` & `+1 ULP` 쿼리 가드**: `exact_eng : ExactDecompositionEngine`은 `cusolverDn`/`rocsolver`(`pal::DynamicLib`)로 배치 SVD/Cholesky를 실행해 GPU 상주 `dev_info([16] I32)`를 0.0 ms 호스트 스톨로 반환한다(`linalg_eig_magma` GPU→CPU→GPU 왕복 금지). 워크스페이스 크기는 `f32::next_up()` `+1 ULP` 가드로 `> 2^24` 절단 과소 할당을 원천 차단한다.
 - **네이티브 L2 스펙트럴 우위**: PyTorch `aten/`에 네이티브 구현이 없는 HMT `randomized_svd`(`640 KiB` 스케치 vs 224 MiB 전체 SVD)·`Lanczos`·`Hutch++`·`GraphLaplacian`/`PageRank` 및 `MatrixGeometryMetrics`를 L2에 1급 내장하여 L3b `11`/`12` 포렌식이 0B NN 의존으로 직접 재사용한다.
+
+### 3.19 `EvalBoundaryTrigger`, 1-Shot `CompileContext` Snapshot & Dense Arena `IrModule` (`19`, `t = eval_gen 512`)
+- **다이어그램**: [19-eval-boundary-trigger-compile-context-and-arena-ir.puml](diagrams/04-object/puml/19-eval-boundary-trigger-compile-context-and-arena-ir.puml) ([PNG](diagrams/04-object/rendered/19-eval-boundary-trigger-compile-context-and-arena-ir.png))
+- **1회 `CompileContext` 스냅샷**: `eval_trig : EvalBoundaryTrigger`(`eval_gen = 512`)가 불변 `ctx_snap : CompileContext`(`32B ExecutionContext`, `active_probe_sig = 0x0` 0.0% 바이패스)를 단 1회 동결해 하위 전 패스에 배관함으로써 패스 내 TLS 읽기 0회와 정적 스코프 변이 격리(`scope == current_scope_id`)를 보장한다.
+- **Dense Arena 5-핸들 SSA**: `ir_mod7 : IrModule`(`ir_schema_version = 3`)은 56B(`<= 64B`) `OpNode`와 1:N `ValueMeta`(`PathId`/`AliasGroupId`/`StorageFormat`/`ShardingSpecId`)를 정준 5핸들(`IrModuleId`/`RegionId`/`BlockId`/`NodeId`/`ValueId`)로 평탄 보관하며, `O(1) topo_position` 지배와 1급 중첩 `RegionId(1)`(StableHLO 1:1 `While`/`Scan` 및 `Op::MeshCoord`)을 제공한다.
+
+### 3.20 `PureRustSymEngine` (8B TBI-Safe `SymDim`, Anti-Time-Travel `u_k`) & Conservative `PointsToAliasDb` (`20`, `t = opt 12`)
+- **다이어그램**: [20-pure-rust-symengine-and-points-to-alias-db.puml](diagrams/04-object/puml/20-pure-rust-symengine-and-points-to-alias-db.puml) ([PNG](diagrams/04-object/rendered/20-pure-rust-symengine-and-points-to-alias-db.png))
+- **무-SymPy 기호 추론 & ARM64 TBI 안전 `SymDim`**: `sym_eng`은 인스턴스 스코프 Hash-Cons 아레나에서 `AffineGCD`/`IntRange`를 해결하며, `s0_dim : SymDim(i64)`은 원시 포인터 상위 비트 태깅 대신 `bit63..62 == 0b10` 아레나 인덱스를 사용해 ARM64 TBI/MTE/HWASan을 보존한다. Unbacked 심볼 `u0(u_k)`는 SSA 지배(`use.topo > def.topo`) 검증과 사용 전 `RuntimeAssert`를 강제한다.
+- **보수적 에일리어스 증명**: `alias_db`는 `TarjanSccFixedPoint` + 명시적 WAW + 간접 인덱스 오염 전파를 통해 `Disjoint && !ProbeAnchored`일 때만 `verdict_ok` 제자리 재사용을 허가하고, 증명 불가한 `verdict_hard`는 `SafeCopy`(`AllocNewSlot`)로 안전 폴백한다(`MemoryOverlap.cpp:L99` 해소).
+
+### 3.21 7-Layer `GuardKey`, Lock-Free `ArcSwap<GuardProgram>`, Cross-Rank Consensus & `StaticBinaryLauncher<4>` (`21`, `t = launch 512`)
+- **다이어그램**: [21-seven-layer-guard-key-arcswap-and-static-binary-launcher.puml](diagrams/04-object/puml/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.puml) ([PNG](diagrams/04-object/rendered/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.png))
+- **무상태 락프리 가드 & 분산 만장일치 합의**: 32B `blake2b_256` 7계층 `gkey_7`이 `ArcSwap<GuardProgram>`(`Ordering::Acquire`, 0 힙·0 GIL)에 히트하면 스택 `EvalScratch`로 `(N_b, E_b)` 범위 가드를 평가한 뒤 8랭크 `all_reduce(MIN)` 합의로 단일 랭크 분기 데드락을 차단한다.
+- **결함 차단 네이티브 런처**: `launcher : StaticBinaryLauncher<4>`는 호출 스택 `[u64; 4]` 패킹(`I2`), 축별 `grid > 0` 검사(`I1`), `align(128)` `CUtensorMap` TMA 정렬(`I3/I9`) 및 결정론적 RAII `CUmodule` 회수를 강제한다.

@@ -1,0 +1,92 @@
+@startuml SynOP_Object_19_EvalBoundaryTrigger_CompileContext_And_Arena_IR
+title SynOP Object 19 — EvalBoundaryTrigger, 1-Shot CompileContext Snapshot & Dense Arena IrModule (t = eval_gen 512, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L1 04::EvalBoundaryTrigger — Single Snapshot & Zero Downstream TLS Reads" #FEF3C7 {
+  object "eval_trig : EvalBoundaryTrigger" as TRIG #FFFFFF {
+    eval_gen = 512
+    trigger_reason = HostReadOrStepBoundary
+    tls_reads_in_opt_passes = 0 (1-Shot Immutable Snapshot)
+    nested_scope_guard = (scope == current_scope_id) [Static Isolation]
+    implicit_graph_breaks_648 = Eliminated
+  }
+
+  object "ctx_snap : CompileContext" as CTX #DBEAFE {
+    exec = ExecutionContext(32B Copy, MixedBf16, probe_mask = 0x0)
+    mode = ExecutionMode::Lazy | stance = CompileStance::Default
+    recompile_limits = (frame: 8, accum: 64)
+    active_probe_sig = ActiveProbeSignature(0x0) [0.0% Probe Bypass]
+    caps = &'a DeviceCapabilitiesTable (sm_90a)
+  }
+
+  TRIG --> CTX : "freezes 1x snapshot\nfor all passes"
+  TRIG -[hidden]right-> CTX
+}
+
+package "L3a 09::CanonicalSsaIrStore — Dense Arena IrModule (<=64B/Node, 5-Handle Canonical IDs)" #E0F2FE {
+  object "ir_mod7 : IrModule" as MOD #FFFFFF {
+    module_id = IrModuleId(7) | ir_schema_version = 3 (u32)
+    nodes = Vec<OpNode> (len = 6, elem = 56B <= 64B, total = 336B)
+    values = Vec<ValueMeta> (len = 8, 1:N multi-out, 0 cycles)
+    blocks = Vec<BlockData> (len = 2) | regions = Vec<RegionData> (len = 2)
+  }
+
+  object "blk_0 : BlockData" as BLK #FFFFFF {
+    block_id = BlockId(0) | parent_region = RegionId(0) [Entry]
+    block_args = [ValueId(0): x, ValueId(1): w_q4k]
+    node_range = NodeId(0)..NodeId(6)
+    dom_query = O(1) sparse topo_position
+  }
+
+  object "n_qmm : OpNode" as NODE #DCFCE7 {
+    node_id = NodeId(2) | size_bytes = 56 (const_assert <= 64B)
+    op = OpCode(19) ("quant_matmul") | topo_position = 2
+    flags = OpFlags(0x0000_0201) [PURE | QUANT_FUSIBLE]
+    sharding = ShardingSpecId(14) (4B)
+    inputs = [ValueId(1), ValueId(2)] -> out = ValueId(3)
+  }
+
+  object "val_3 : ValueMeta" as VAL #FEF9C3 {
+    value_id = ValueId(3) | def_node = NodeId(2)
+    path_id = PathId(241) ("backbone::blocks.24.mlp.down_proj")
+    alias_group = AliasGroupId(0)
+    format = StorageFormat::Dense(BF16)
+    sharding = ShardingSpecId(14)
+  }
+
+  object "reg_1 : RegionData" as REG #FFF7ED {
+    region_id = RegionId(1) | owner_op = StructuredControlFlow (While/Scan)
+    blocks = [BlockId(1)]
+    stablehlo_1to1 = true
+    coor_op = Op::MeshCoord -> SymDim (1st-Class SPMD CooR)
+  }
+
+  MOD --> BLK : "RegionId(0) ->\nBlockId(0)"
+  MOD --> REG : "1st-class nested\nRegionId(1)"
+  BLK --> NODE : "nodes[2]"
+  NODE --> VAL : "defines 1:N\nValueId(3)"
+  BLK -[hidden]right-> REG
+  NODE -[hidden]right-> VAL
+}
+
+' Cross-Package Plumbing
+CTX --> MOD : "immutable &'a CompileContext\nplumbed into IR store"
+
+' Compact Vertical Stacking (< 3600px Width)
+TRIG -[hidden]down-> MOD
+MOD -[hidden]down-> BLK
+BLK -[hidden]down-> NODE
+REG -[hidden]down-> VAL
+
+legend bottom
+  **Atomic Snapshot 19 Invariants (L1 04 + L3a 09::CanonicalSsaIrStore — ADR-008 / ADR-010 / CA-07)**
+  • **1-Shot CompileContext**: **EvalBoundaryTrigger** freezes **ExecutionContext (32B)** + **ActiveProbeSignature (0x0)** once; **0** TLS lookups occur in downstream passes (**0.0%** probe bypass when sig == 0).
+  • **Dense Arena 5-Handle SSA**: **IrModule** packs **OpNode (56B <= 64B)** contiguously with canonical **IrModuleId / RegionId / BlockId / NodeId / ValueId** and O(1) **topo_position** dominance.
+  • **First-Class Metadata & Nesting**: **ValueMeta** preserves **PathId / AliasGroupId / StorageFormat / ShardingSpecId**; **RegionId(1)** models **Cond/While/Scan** 1:1 with StableHLO without 648 graph breaks.
+endlegend
+
+@enduml

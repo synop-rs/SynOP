@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–6 `01`–`18` Complete)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–7 `01`–`21` Complete)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -17,12 +17,12 @@ docs/architecture/
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
-├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–6 Complete)
+├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–7 Complete)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
-    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–6: 01–18 완료)
+    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–7: 01–21 완료)
     ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
@@ -91,7 +91,7 @@ docs/architecture/
 - [19-framework-control-and-transactions](diagrams/03-component/puml/19-framework-control-and-transactions.puml) ([PNG](diagrams/03-component/rendered/19-framework-control-and-transactions.png))
 - [20-framework-workflow-plugins](diagrams/03-component/puml/20-framework-workflow-plugins.puml) ([PNG](diagrams/03-component/rendered/20-framework-workflow-plugins.png))
 
-### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–6 `01`–`18` Complete)
+### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–7 `01`–`21` Complete)
 상세 명세: [08-object-architecture.md](08-object-architecture.md) · [diagrams/04-object/README.md](diagrams/04-object/README.md)
 - **Wave 1 — Foundation (`01`–`03`, Complete)**:
   - [01-tensor-meta-quant-layout-and-cow-clone](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png)) — `t = mb0`: `112B` `TensorMeta` · `88B` `InlineShapeStrides(<=5D)` · GGUF `Q4_K` 논리 `(4096, 14336)` `QuantLayoutDescriptor` · `G1-Q1` `BlockAlignmentGuard` · `10-Attr` 순수 정수 `FloatSpec` · O(1) 불변 `Arc` `cow_clone`
@@ -117,7 +117,11 @@ docs/architecture/
   - [16-collective-handle-lease-and-swar-nan-flight-ring](diagrams/04-object/puml/16-collective-handle-lease-and-swar-nan-flight-ring.puml) ([PNG](diagrams/04-object/rendered/16-collective-handle-lease-and-swar-nan-flight-ring.png)) — `t = epoch 3, seq 1088`: 무-`api_mutex_` `NcclCAbi` DI · 단일 `CollectiveHandle` 30s 리스 · 88B `CollectiveFlightRecord` 링 · 0.0 ms SWAR NaN
   - [17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool](diagrams/04-object/puml/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.puml) ([PNG](diagrams/04-object/rendered/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.png)) — `t = gemm 314`: L2 독립 `ScaledBlas v2` (NVFP4 2단계 `ScalingRecipe`) · `(dev, stream)`-바운드 `cublasLt` + 32 MiB 슬랩 + 정수 키 LRU
   - [18-l2-async-gpu-lapack-info-and-randomized-spectral-engine](diagrams/04-object/puml/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml) ([PNG](diagrams/04-object/rendered/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.png)) — `t = op 92`: 0.0 ms 디바이스 `info` · `+1 ULP` LAPACK 쿼리 가드 · 네이티브 L2 HMT `randomized_svd`(640 KiB) & `MatrixGeometryMetrics`
-- **Waves 7–21 (`19`–`64`, Scheduled)**: L3a NN/Compiler(`19`–`27`) · L3b Inspect(`28`–`31`) · L4 Model(`32`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
+- **Wave 7 — L3a Compiler IR & GuardCache Part 1 (`19`–`21`, Complete)**:
+  - [19-eval-boundary-trigger-compile-context-and-arena-ir](diagrams/04-object/puml/19-eval-boundary-trigger-compile-context-and-arena-ir.puml) ([PNG](diagrams/04-object/rendered/19-eval-boundary-trigger-compile-context-and-arena-ir.png)) — `t = eval_gen 512`: 1회 `CompileContext` 스냅샷(`sig=0x0`) · 56B Dense Arena 5-핸들 `IrModule` · 중첩 `RegionId` & `Op::MeshCoord`
+  - [20-pure-rust-symengine-and-points-to-alias-db](diagrams/04-object/puml/20-pure-rust-symengine-and-points-to-alias-db.puml) ([PNG](diagrams/04-object/rendered/20-pure-rust-symengine-and-points-to-alias-db.png)) — `t = opt 12`: 무-SymPy `PureRustSymEngine` · 8B TBI 안전 `SymDim` · `u_k` 지배 검증 · Tarjan SCC + `TooHard -> SafeCopy`
+  - [21-seven-layer-guard-key-arcswap-and-static-binary-launcher](diagrams/04-object/puml/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.puml) ([PNG](diagrams/04-object/rendered/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.png)) — `t = launch 512`: 7계층 `blake2b` `GuardKey` · 무상태 `ArcSwap` · 8랭크 `all_reduce(MIN)` · `StaticBinaryLauncher<4>`(I1/I2/I3)
+- **Waves 8–21 (`22`–`64`, Scheduled)**: L3a NN/Compiler Part 2(`22`–`27`) · L3b Inspect(`28`–`31`) · L4 Model(`32`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
 
 ### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
 - [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))

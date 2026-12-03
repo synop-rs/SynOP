@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–6 Complete (`01`–`18` Foundation + L0–L2 Compute Core Complete / 64 Atomic Views Planned)
+> **Status**: Waves 1–7 Complete (`01`–`21` Foundation, L0–L2 Core & L3a Compiler Part 1 / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`18` — Waves 1–6: Foundation + L0–L2 Complete)
+## Completed Atomic Views (`01`–`21` — Waves 1–7)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -27,9 +27,12 @@
 | **16** | L0 `03::coll` | **`CollectiveHandle` 30s `TimeoutLease`, 88B `CollectiveFlightRecord` Ring & SWAR Async NaN Check** | [puml](puml/16-collective-handle-lease-and-swar-nan-flight-ring.puml) | [png](rendered/16-collective-handle-lease-and-swar-nan-flight-ring.png) | `t = epoch 3, seq 1088` | 무-`api_mutex_` `NcclCAbi` DI, 단일 `CollectiveHandle` + GPU `start_event` 기준 30s `TimeoutLease`, 88B `repr(C)` `CollectiveFlightRecord` 링(L6 읽기 전용), 0.0 ms 호스트 스톨 16B SWAR NaN (`ADR-012`/`R-03-3`) |
 | **17** | L2 `06::blas` · L0 `03` | **L2 Standalone `ScaledBlas v2` (NVFP4/MXFP8 `ScalingRecipe`) & Bound `cublasLt` Workspace Pool** | [puml](puml/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.puml) | [png](rendered/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.png) | `t = gemm 314` | 6종 `ScalingType` 2단계 NVFP4(`BlockWise1x16 + TensorWise`), 무음 FP32 역양자화·184B `QTensorImpl` 금지, `(dev, stream)`-바운드 `cublasLt` + 32 MiB 재사용 슬랩 + 정수 키 LRU (`INV-3`/`R-06-2`) |
 | **18** | L2 `06::linalg` | **L2 Async GPU LAPACK/SVD (Zero-Stall Device `info`, +1 ULP Guard) & `RandomizedSpectralEngine`** | [puml](puml/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml) | [png](rendered/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.png) | `t = op 92` | `0.0 ms` 호스트 스톨 디바이스 `info` 텐서, `f32::next_up()` `+1 ULP` 워크스페이스 가드, L2 네이티브 HMT `randomized_svd`(640 KiB 스케치)·Lanczos·Hutch++·`GraphLaplacian` (`INV-3`/`R-06-2`) |
+| **19** | L1 `04` · L3a `09` | **`EvalBoundaryTrigger`, 1-Shot `CompileContext` Snapshot & Dense Arena `IrModule`** | [puml](puml/19-eval-boundary-trigger-compile-context-and-arena-ir.puml) | [png](rendered/19-eval-boundary-trigger-compile-context-and-arena-ir.png) | `t = eval_gen 512` | 패스 내 TLS 읽기 0회(1회 `CompileContext`, `sig=0x0` 0.0% 바이패스), ≤64B(56B) Dense Arena 5-핸들 SSA `IrModule`, `O(1) topo_position`, 중첩 `RegionId` & CooR `Op::MeshCoord` (`ADR-008`/`010`/`CA-07`) |
+| **20** | L3a `09::sym/alias` | **`PureRustSymEngine` (8B TBI-Safe `SymDim`, Anti-Time-Travel `u_k`) & Conservative `PointsToAliasDb`** | [puml](puml/20-pure-rust-symengine-and-points-to-alias-db.puml) | [png](rendered/20-pure-rust-symengine-and-points-to-alias-db.png) | `t = opt 12` | 무-SymPy 인스턴스 `SymEngine`, ARM64 TBI/MTE 안전 8B 아레나 태그 `SymDim`, `u_k` SSA 지배 + 선행 `RuntimeAssert`, Tarjan SCC + WAW + `TooHard -> SafeCopy` (`ADR-008`/`010`/`R-04-1`/`R-06-1`) |
+| **21** | L3a `09::guard/jit` | **7-Layer `GuardKey`, Lock-Free `ArcSwap<GuardProgram>`, Cross-Rank Consensus & `StaticBinaryLauncher<4>`** | [puml](puml/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.puml) | [png](rendered/21-seven-layer-guard-key-arcswap-and-static-binary-launcher.png) | `t = launch 512` | 32B `blake2b_256` 7계층 키, 무상태 `ArcSwap` + 스택 `EvalScratch`, 8랭크 `all_reduce(MIN)` 합의, `StaticBinaryLauncher<4>` 스택 `[u64;4]`(I2)·`grid>0`(I1)·128B TMA(I3/I9) (`ADR-008`/`010`/`CA-01`) |
 
-## Scheduled Atomic Waves (`19`–`64` — Waves 7–21)
-- **L3a NN / Autograd / Compiler (`19`–`27`)**: `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism
+## Scheduled Atomic Waves (`22`–`64` — Waves 8–21)
+- **L3a NN / Autograd / Compiler Part 2 (`22`–`27`)**: `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism
 - **L3b Inspect (`28`–`31`)**: `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable`
 - **L4 Model (`32`–`33`)**: `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank`
 - **L5 Serve (`34`–`39`)**: `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar`

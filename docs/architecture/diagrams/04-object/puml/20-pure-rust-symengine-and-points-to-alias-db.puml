@@ -1,0 +1,80 @@
+@startuml SynOP_Object_20_PureRust_SymEngine_And_PointsToAliasDb
+title SynOP Object 20 — PureRustSymEngine (8B TBI-Safe SymDim, Anti-Time-Travel u_k) & Conservative PointsToAliasDb (t = opt 12, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 09::PureRustSymEngine — Instance-Scoped Symbolic Reasoning (Zero SymPy)" #DBEAFE {
+  object "sym_eng : PureRustSymEngine" as SYM #FFFFFF {
+    scope = InstanceScoped(IrModuleId(7)) [0 Global SymPy ShapeEnv]
+    arena = HashConsArena<SymExpr> (len = 14)
+    solvers = [AffineGCD, IntRange, BoolRange]
+    predicates = [guard_or_true, guard_or_false, statically_known_true]
+    unsound_0_1_spec = Forbidden (R-09)
+  }
+
+  object "s0_dim : SymDim" as S0 #FEF9C3 {
+    repr = transparent i64 (8B, ARM64 TBI/MTE/HWASan safe)
+    raw_ptr_tagging = Forbidden (R-06-1, SymInt.h:L86 fixed)
+    bits = 0x8000_0000_0000_0004 (bit63..62 == 0b10 -> SymExprId(4))
+    expr = "s0" (DimPolicy::Dynamic) | range = IntRange [1..131_072]
+  }
+
+  object "u0_sym : UnbackedSym(u_k)" as U0 #FEE2E2 {
+    sym_id = SymExprId(7) [produced by nonzero / dynamic mask]
+    def_site = NodeId(1) (topo_position = 1)
+    anti_time_travel = SSA Dom Verified: use(topo=4) > def(topo=1)
+    runtime_assert = RuntimeAssert(1 <= u0 <= 8_192) [Emitted BEFORE Use]
+  }
+
+  SYM --> S0 : "arena[4]"
+  SYM --> U0 : "arena[7]\n(dom-checked)"
+  S0 -[hidden]right-> U0
+}
+
+package "L3a 09::PointsToAliasDb — Tarjan SCC Fixed-Point, Explicit WAW & Conservative TooHard -> SafeCopy" #FEF3C7 {
+  object "alias_db : PointsToAliasDb" as ADB #FFFFFF {
+    algorithm = TarjanSccFixedPoint (Loop-Carried Alias Convergence)
+    waw_check = ExplicitWawVerified (0 silent write-after-write)
+    indirect_taint = FixedPoint feeds_indirect_index (Gather/DynamicSlice)
+    probe_anchored = [ValueId(3)] (Blocked from In-Place Overwrite)
+  }
+
+  object "verdict_ok : AliasVerdict(InPlaceSafe)" as V_OK #DCFCE7 {
+    target_node = NodeId(3) ("swiglu_out")
+    proof = OverlapProof::Disjoint (size-1 normalized)
+    liveness = LastUse(ValueId(2)) && !ProbeAnchored
+    action = ReuseSlot(ValueId(2) -> ValueId(3)) [0B Extra Alloc]
+  }
+
+  object "verdict_hard : AliasVerdict(TooHard)" as V_HARD #FEE2E2 {
+    target_node = NodeId(4) ("strided_scatter_view")
+    proof = OverlapProof::TooHard (symbolic non-linear stride)
+    action = SafeCopy -> AllocNewSlot(ValueId(4))
+    silent_overwrite_bug = Blocked (MemoryOverlap.cpp:L99 fixed)
+  }
+
+  ADB --> V_OK : "proved Disjoint ->\nin-place reuse"
+  ADB --> V_HARD : "unprovable ->\nSafeCopy fallback"
+  V_OK -[hidden]right-> V_HARD
+}
+
+' Cross-Package Query Link
+ADB ..> SYM : "queries IntRange &\nAffineGCD stride proofs"
+
+' Compact Vertical Stacking (< 3600px Width)
+SYM -[hidden]down-> S0
+S0 -[hidden]down-> ADB
+U0 -[hidden]down-> ADB
+ADB -[hidden]down-> V_OK
+
+legend bottom
+  **Atomic Snapshot 20 Invariants (L3a 09::SymEngine & PointsToAliasDb — ADR-008 / ADR-010 / R-04-1 / R-06-1)**
+  • **Zero SymPy & ARM64 TBI-Safe 8B SymDim**: **PureRustSymEngine** resolves **AffineGCD / IntRange** in-process; **SymDim(i64)** uses arena tag bits (**0b10**) instead of raw pointer top-byte tagging.
+  • **Anti-Time-Travel Unbacked Symbols**: **u0 (u_k)** requires SSA dominance (**use.topo > def.topo**) and emits range-first **RuntimeAssert(1 <= u0 <= 8192)** before any consumer executes.
+  • **Conservative Sound Aliasing**: **TarjanSccFixedPoint** + explicit **WAW** permits in-place reuse only when **Disjoint && !ProbeAnchored**, routing **TooHard** strictly to **SafeCopy**.
+endlegend
+
+@enduml

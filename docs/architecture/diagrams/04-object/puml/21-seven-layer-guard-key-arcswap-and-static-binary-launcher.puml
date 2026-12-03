@@ -1,0 +1,71 @@
+@startuml SynOP_Object_21_Seven_Layer_GuardKey_ArcSwap_And_StaticBinaryLauncher
+title SynOP Object 21 — 7-Layer GuardKey, Lock-Free ArcSwap<GuardProgram>, Cross-Rank Consensus & StaticBinaryLauncher<4> (t = launch 512, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 09::SymbolicGuardCache — 7-Layer blake2b GuardKey & Lock-Free ArcSwap Lookup" #DCFCE7 {
+  object "gkey_7 : GuardKey7Layer" as GKEY #FFFFFF {
+    blake2b_256 = 0x7A4E_91C0...F312 (32B deterministic, 0 Pickle)
+    L1_ir_body = IrModuleId(7) | L2_meta = BufferId 3-tier + SymRanges
+    L3_mesh = CuTe MeshLayout + ShardingSpecId(14)
+    L4_probe = ActiveProbeSignature(0x0) | L5_prec = MixedBf16 + FlashAuto
+    L6_remat_quant = Mxfp4E2M1 + Revolve | L7_arch = TargetArchSpec(sm_90a)
+  }
+
+  object "gcache_slot : ArcSwap<GuardProgram>" as GSLOT #DBEAFE {
+    load_order = Ordering::Acquire (Lock-Free / Zero-Alloc / Zero-GIL)
+    arc_strong = 3 (cache root + 2 concurrent worker threads)
+    ptr_or_dict_guards = Forbidden (0 ID_MATCH / 0 DICT_VERSION / 0 .so)
+    recompile_counter = 1 / 8 (CompileStance::Default)
+  }
+
+  object "gprog : GuardProgram" as GPROG #FFFFFF {
+    ops = Box<[GuardOp]> (Stateless Flat Decision Tree, Fail-Fast)
+    sym_ragged_guard = "1 <= N_b <= 262_144 && 1 <= E_b <= 4_194_304"
+    eval_scratch = Stack SmallVec<[i64; 16]> (0B Heap Alloc)
+    kernel_pred = KernelConstraintPred(min_align = 128, max_rank = 4)
+  }
+
+  GKEY --> GSLOT : "O(1) 32B lookup"
+  GSLOT --> GPROG : "stateless Arc\n(strong = 3)"
+  GKEY -[hidden]right-> GSLOT
+  GSLOT -[hidden]right-> GPROG
+}
+
+package "Distributed 2-Phase Cross-Rank Consensus & Shared Native StaticBinaryLauncher<4>" #FEF3C7 {
+  object "consensus : CrossRankGuardConsensus" as CONS #FEF9C3 {
+    phase_1_local = gprog.eval(&inputs, &mut scratch) -> u8(1 = Hit)
+    phase_2_collective = all_reduce(ReduceOp::Min, 8 ranks) -> GlobalMin(1)
+    single_rank_drift_hang = Prevented (Any rank miss -> Unanimous Recompile)
+  }
+
+  object "launcher : StaticBinaryLauncher<4>" as LAUNCH #FFFFFF {
+    binary = CUBIN(sm_90a) | module = RAII CUmodule(0x55E0_2100)
+    args_packing = Stack [u64; 4] (I2 Heap/Ptr-Decay Bug Blocked)
+    axis_zero_guard = (grid_x=128 > 0 && grid_y=32 > 0 && grid_z=1 > 0) [I1]
+    tma_desc = repr(C, align(128)) CUtensorMap (I3/I9 Align Bug Blocked)
+    launch_token = HalEventToken(Cuda:0, s = 0, tl = 9712, slot = 11)
+  }
+
+  CONS --> LAUNCH : "GlobalMin == 1 ->\ndirect native launch"
+  CONS -[hidden]right-> LAUNCH
+}
+
+' Cross-Package Eval Link
+GPROG --> CONS : "eval() == true\n(0B heap, 0 GIL)"
+
+' Compact Vertical Stacking (< 3600px Width)
+GKEY -[hidden]down-> CONS
+GPROG -[hidden]down-> LAUNCH
+
+legend bottom
+  **Atomic Snapshot 21 Invariants (L3a 09::GuardCache & StaticBinaryLauncher — ADR-008 / ADR-010 / CA-01)**
+  • **Stateless Lock-Free Guard Evaluation**: **ArcSwap<GuardProgram>** + stack **EvalScratch** eliminates **RelationalGuard** GIL/Mutex serialization, **TensorCheck** UAF, and fragile **ID_MATCH** pointer guards.
+  • **7-Layer Hash & Cross-Rank Consensus**: 32B **blake2b_256** binds IR, CuTe mesh, probes, precision, quant, and target arch; **all_reduce(MIN)** guarantees 8 ranks never diverge into a collective hang.
+  • **Defect-Proof Native Launcher**: **StaticBinaryLauncher<4>** packs **[u64; 4]** on the call stack (I2), enforces per-axis **grid > 0** (I1), aligns TMA descriptors to **128B** (I3/I9), and drops **CUmodule** deterministically.
+endlegend
+
+@enduml
