@@ -1,18 +1,20 @@
-@startuml Gate2_Inspect_Platform_Class
-title Gate 2 — synop-inspect: Extensible Neural Introspection & Diagnostic Platform
+@startuml SynOP_Class_02_Inspect_Platform_Class
+title SynOP Class 02 — synop-inspect: Extensible Neural, Quant & SNN/GNN/Deform Forensics Platform (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
 
-interface AnalyzerPlugin <<trait>> {
+interface AnalyzerPlugin <<trait, repr(C) VTable>> {
+  +abi_version(): u64
   +id(): AnalyzerId
   +required_probes(): ProbeSpec
   +capture_policy(): CapturePolicy
-  +on_static_params(registry: &ParamRegistry, linalg: &LinalgCtx): ReportFragment
-  +on_forward_tap(path: &NodePath, val: &Tensor, ctx: &InspectCtx): ReportFragment
-  +on_backward_grad(path: &GradPath, grad: &Tensor, ctx: &InspectCtx): ReportFragment
-  +on_higher_order(oracle: &DiffOracle, ctx: &InspectCtx): ReportFragment
+  +on_static_params(reg: &PathRegistry, linalg: &ILinalgApi): ReportFragment
+  +on_forward_tap(path: PathId, val: &Tensor, ctx: &InspectCtx): ReportFragment
+  +on_backward_grad(path: PathId, mode: GradTapMode, grad: &Tensor): ReportFragment
+  +on_higher_order(oracle: &IDiffOracle, ctx: &InspectCtx): ReportFragment
   +finalize(): InspectionReport
 }
 
@@ -22,64 +24,84 @@ class ProbePlan {
   +grad_taps: Vec<GradTapSpec>
   +interventions: Vec<InterventionSpec>
   +capture_policy: CapturePolicy
-  +signature_hash(): ProbeSignature
+  +field_union_mask: u64
+  +active_probe_signature(): ProbeSignature
 }
 
 enum CapturePolicy {
   OnlineReduce(ReduceKernel)
   SampledWindow(step_interval: u64, layers: PathSelector)
-  AsyncOffload(cpu_partition: PartitionId, ring_bytes: usize)
+  AsyncOffload(partition: PartitionId, ticket: TransferTicketId, k_slots: u8)
+}
+
+enum BufferRole {
+  Param / ShardedParam / UnshardedSlot
+  Grad / Activation / StateSlot
+  CommStaging / OptState / Temp
 }
 
 enum InterventionSpec {
-  Patch(target: NodePath, replacement: Tensor)
-  Steer(target: NodePath, direction: Tensor, alpha: f32)
-  Clamp(target: NodePath, min: f32, max: f32)
-  GradMask(target: GradPath, mask: Tensor)
-  GradProjectOut(target: GradPath, subspace: Tensor)
+  Patch(target: PathId, replacement: Tensor)
+  Steer(target: PathId, direction: Tensor, alpha: f32)
+  Clamp(target: PathId, min: f32, max: f32)
+  GradMask(target: PathId, mask: Tensor)
+  GradProjectOut(target: PathId, subspace: Tensor)
+}
+
+class EventAndHwTelemetryCollector {
+  +thread_local_subqueue: EventBlock512
+  +early_hes_and_cuspy_buffers: LifoStack
+  +schedule_fsm: SixStateFsm
+  +dwarf_unwinder: ArcSwap<UnwindTable>
+  +alloc_tag(path: PathId, role: BufferRole, alloc_id: u64)
 }
 
 class ParamMatrixGeometryAnalyzer {
-  +svd_spectrum / top_k_singular_values
+  +svd_spectrum / randomized_top_k
   +effective_rank / stable_rank / condition_number
-  +row_col_norm_profile / sparsity / orthogonality
   +heavy_tail_esd / marchenko_pastur_deviation
   +checkpoint_delta_rank_and_subspace_angle
 }
 
 class GradientDynamicsAnalyzer {
-  +grad_matrix_svd_and_effective_rank
-  +grad_norm / update_to_weight_ratio
-  +microbatch_grad_snr
-  +cross_layer_or_task_grad_conflict_cosine
-  +vanishing_exploding_detector
+  +presync_postsync_grad_tap / barrier_reduce
+  +mta_non_finite_bitmask_reduce_max
+  +grad_svd / microbatch_snr / conflict_cosine
 }
 
 class HigherOrderGeometryAnalyzer {
-  +jacobian_spectrum_via_jvp_vjp
-  +hessian_top_eigenvalues_sharpness
-  +diagonal_and_kfac_fisher_approx
-  +layer_to_layer_sensitivity_map
+  +linearize_jvp_jacobian_spectrum
+  +compiled_hvp_hessian_sharpness
+  +chunk_vmap_vjp_fisher_online_reduce
 }
 
 class ActivationAndQuantAnalyzer {
-  +mean_var_kurtosis_outlier_channels
-  +dead_and_saturated_neuron_ratio
-  +representation_similarity_cka
-  +layer_quant_sqnr_and_mixed_precision_hint
+  +on_device_welford_histogram_calibration
+  +single_pass_n_shadow_sqnr_fp32_eps
+  +build_remat_cost_profile(): 08::RematCostProfile
 }
 
-class CustomUserAnalyzer {
-  +user_defined_metrics_and_hooks
+class SnnGnnDeformForensicsAnalyzer {
+  +snn_firing_sparsity_dead_ratio_isi
+  +gnn_dirichlet_oversmoothing_hub_grad
+  +gnn_oversquashing_node_jvp
+  +deform_oob_ratio_offset_entropy_erf_jvp
+}
+
+class "08::RematCostProfile" as REMAT_P <<value, DIP>> {
+  +layer_sqnr_sensitivity: Vec<f32>
+  +recommended_quant_codec: QuantScheme
 }
 
 ProbePlan *-- CapturePolicy
 ProbePlan *-- InterventionSpec
+EventAndHwTelemetryCollector ..> BufferRole
 AnalyzerPlugin <|.. ParamMatrixGeometryAnalyzer
 AnalyzerPlugin <|.. GradientDynamicsAnalyzer
 AnalyzerPlugin <|.. HigherOrderGeometryAnalyzer
 AnalyzerPlugin <|.. ActivationAndQuantAnalyzer
-AnalyzerPlugin <|.. CustomUserAnalyzer
-AnalyzerPlugin ..> ProbePlan : declares
+AnalyzerPlugin <|.. SnnGnnDeformForensicsAnalyzer
+AnalyzerPlugin ..> ProbePlan : declares (_field_union)
+ActivationAndQuantAnalyzer ..> REMAT_P : "unidirectional DIP (12 -> 08)"
 
 @enduml

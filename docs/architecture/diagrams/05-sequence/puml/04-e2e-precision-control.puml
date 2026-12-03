@@ -1,41 +1,44 @@
-@startuml Gate4_EndToEnd_Precision_Control_Sequence
-title SynOP Sequence — End-to-End Closed-Loop Control (Native FFI/JIT -> L6 Framework -> Forensics -> Rollback)
+@startuml SynOP_Seq_04_EndToEnd_Precision_Control
+title SynOP Sequence 04 — End-to-End Closed-Loop Control (4-Lang FFI -> L6 Framework -> Forensics -> Atomic Rollback) (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
 
-participant "Host App\n(Python / Java Panama / C++)" as HOST
-participant "synop-ffi\n(DLL / C-ABI IR / JIT Fn Ptr)" as FFI
-participant "synop-framework (L6)\n(ControlPlane + CheckpointMgr)" as FW
-participant "synop-model & serve\n(Pure Model + PrecisionMap)" as MOD
-participant "synop-nn (JIT) &\nsynop-inspect (Probe)" as NNIN
-participant "synop-compute & hal\n(UnifiedProcessor + Parallel-CPU/GPU)" as COMP
+participant "Host App (4 Languages:\nPython / Java / C++20 / TS)" as HOST
+participant "synop-ffi (17-18)\n(Pure C99 / JIT FnPtr / N-API)" as FFI
+participant "synop-framework (L6 19-20)\n(mTLS ControlPlane + CKPTM)" as FW
+participant "synop-model & serve (13-15)\n(NetRegistry + PrecisionMap)" as MOD
+participant "synop-nn (07-09) &\nsynop-inspect (10-12)" as NNIN
+participant "synop-compute & hal (02-05)\n(UnifiedProcessor + PinnedRing)" as COMP
 
-HOST -> FFI : build IR / ControlPolicy via native C-ABI handles\n& bind Zero-Copy buffers (DLPack / MemorySegment)
-FFI -> FW : configure ControlPlane, GuardRules & CheckpointPolicy
+HOST -> FFI : build IR via O(1) synop_ir_emit_op & bind Zero-Copy buffers\n(DLPack v1.3 / MemorySegment / ArrayBuffer -> 17::EDEL)
+FFI -> FW : configure ControlPlaneRuntime, PolicyGuardEngine & CheckpointLifecycle\n(via <<optional feature: framework>> — 0 L6 symbols in core libsynop DSO)
 
-loop Control Tick (L6 Training Step or Live Serving Window)
-    FW -> MOD : invoke JIT-compiled native step / serve batch
-    MOD -> NNIN : execute ExecutableProgram (with active ProbePlan)
-    NNIN -> COMP : dispatch fused kernels + OnlineReduce / AsyncOffload
-    COMP --> NNIN : outputs + compact Param/Grad matrix metrics
-    NNIN --> FW : repr(C) InspectionReport\n(e.g. blocks.24.mlp grad_effective_rank drop & quant_sqnr < 22dB)
+loop Control Tick (L6 StepAction Training Step or Live Serving Window)
+    FW -> NNIN : push StepBoundaryMarker (unidirectional L6 -> L3b)
+    FW -> MOD : invoke JIT/AOT native step (SplitVjpBundle / DynamicLossScaler) or serve batch
+    MOD -> NNIN : execute ExecutableProgram (ActiveProbeSignature woven in SSA IR)
+    NNIN -> COMP : dispatch fused kernels + OnlineReduce / K-in-flight AsyncOffload
+    COMP --> NNIN : outputs + compact Param/Grad/SQNR/SNN/GNN/Deform metrics
+    NNIN --> FW : repr(C) InspectionReport via mTLS/UDS\n(e.g. blocks.24.mlp grad_rank drop, SQNR < 22dB, SNN dead_rate or Deform OOB spike)
 
-    FW -> FW : PolicyEngine evaluates GuardRules
-    alt Anomaly Detected
-        FW -> FW : ControlTransaction::begin() + L6 snapshot weight views
-        FW -> MOD : PrecisionHandle::promote("blocks.24.mlp.*", Dense(BF16))
-        FW -> NNIN : PrecisionHandle::attach(GradProjectOut / ActivationClamp)
-        FW -> MOD : run verification micro-probe
+    FW -> FW : PolicyGuardEngine evaluates declarative GuardRules
+    alt Anomaly Detected (Closed-Loop Atomic Control Transaction)
+        FW -> COMP : BeginTx: Pre-Action lightweight snapshot via L1 PinnedStagingRing (K>=2 HalEventToken)
+        FW -> MOD : PrecisionHandleDispatcher::apply("blocks.24.mlp.*", PathPrecisionEntry::Dense(BF16))\nor SNN Homeostasis / Deform offset_proj FP32 pin
+        FW -> NNIN : attach InterventionSpec (GradProjectOut / ActivationClamp)
+        FW -> MOD : run Verification Micro-Probe (repr(C) SQNR / Rank / Loss-NaN)
         alt Verification Passed
-            FW -> FW : ControlTransaction::commit()
+            FW -> FW : ControlTransactionManager::commit() -> Zero-Pickle SHA-256\nSynopCheckpointManifestHeader + Atomic CAS CURRENT + AuditLog
         else Regression Detected
-            FW -> MOD : ControlTransaction::rollback(L6 snapshot)
+            FW -> MOD : ControlTransactionManager::rollback() -> Instant Restore\n(L4 WeightBufferBinder + L6 StateSlot & LossScaleState)
+            FW -> FW : DeterministicAuditLogger (Arrow/Parquet rollback record)
         end
     end
 end
 
 FW --> FFI : expose repr(C) Audit & InspectionReport Views (Zero-Copy)
-FFI --> HOST : direct native struct / MemorySegment / PyO3 access
+FFI --> HOST : direct PyO3 / Panama MemorySegment / 8B synop.hpp / N-API ArrayBuffer access
 
 @enduml

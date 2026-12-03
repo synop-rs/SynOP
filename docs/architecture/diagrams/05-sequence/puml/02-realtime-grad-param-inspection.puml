@@ -1,32 +1,36 @@
-@startuml Gate2_Realtime_Grad_And_Param_Inspection
-title SynOP Sequence — OOM-Safe Realtime Parameter/Gradient Matrix Inspection & Native ABI Delivery
+@startuml SynOP_Seq_02_Realtime_Grad_And_Param_Inspection
+title SynOP Sequence 02 — OOM-Safe Realtime Param/Grad/Domain Inspection & Zero-Copy ABI Delivery (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
 
-participant "Framework / Host (L6 / FFI)" as USR
-participant "ProbeSession (L3b)" as SESS
-participant "JitCompiler (L3a)" as JIT
-participant "UnifiedProcessor (L1)" as COMP
-participant "L2 linalg\n(GPU / Dedicated CPU Partition)" as LALG
+participant "Framework / Host\n(L6 19-20 / FFI 17-18)" as USR
+participant "ActiveSessionRegistry &\nEventAndHwTelemetryCollector (10)" as SESS
+participant "JitCompiler &\nProbeIrWeaver (09)" as JIT
+participant "UnifiedProcessor &\nPinnedStagingRing (04-05)" as COMP
+participant "L2 linalg & L3b Analyzers\n(06 / 11-12 via I_PSTR)" as LALG
 
-USR -> SESS : attach([ParamMatrixGeometry, GradientDynamics],\npolicy = OnlineReduce | AsyncOffload(CorePartition::Inspect))
-SESS -> JIT : compile_with_probe(module, probe_plan)
-JIT --> SESS : ExecutableProgram (with anchored ValueTap & GradTap)
+USR -> SESS : attach([ParamGeometry, GradDynamics, QuantSQNR, SnnGnnDeform],\npolicy = OnlineReduce | AsyncOffload(CorePartition::Inspect))
+SESS -> JIT : weave_probe_plan(IrModuleId, ProbePlan, ActiveProbeSignature)
+note right of JIT: ActiveProbeSignature == 0 -> 0.0% Bypass\nActive -> PROBE_TRANSPARENT Anchors (0 AOTAutograd)
+JIT --> SESS : ExecutableProgram (ValueTap + PreSync/PostSync GradTap)
 
-SESS -> COMP : execute_step(batch)
-COMP -> COMP : Forward pass (ValueTap / Intervene applied inline in JIT)
-COMP -> COMP : Backward pass (produce dL/dW for each ParamPath)
+USR -> SESS : push StepBoundaryMarker (unidirectional L6 -> L3b, zero L6 spy)
+SESS -> COMP : execute_step(batch, &CompileContext)
+COMP -> COMP : Forward pass (ValueTap / InterveneOp + Single-Pass N-Shadow SQNR)
+COMP -> COMP : Backward pass (PreSync/PostSync GradTap + BarrierReduce SSA Join\n+ Full-Precision MTA ReduceOp::Max 1-bit Non-Finite Bitmask)
+COMP -> SESS : record chunked TLS ThreadLocalSubqueue / Early HES / RCU DWARF
 
 alt CapturePolicy::OnlineReduce (Default for large tensors)
-    COMP -> LALG : compute top-k randomized_svd / norms / SNR on-device
-    LALG --> SESS : compact repr(C) SpectralMetrics (discard raw tensor)
-else CapturePolicy::AsyncOffload (Full matrix forensics)
-    COMP -> LALG : async D2H copy to pinned ring buffer\n-> dedicated CpuDevice CorePartition (e.g. cores 16..19)
-    note right: Main inference/training stream\ncontinues with zero stall
-    LALG --> SESS : full matrix SVD / delta / conflict report
+    COMP -> LALG : compute top-k RandomizedSpectralEngine / SQNR / Dirichlet / OOB on-device
+    LALG --> SESS : compact repr(C) ReportFragment via I_PSTR (discard raw tensor)
+else CapturePolicy::AsyncOffload (Full matrix forensics, K-in-flight DMA)
+    COMP -> COMP : issue TransferTicketId(u64) + HalEventToken -> PinnedStagingRing
+    COMP -> LALG : async D2H to CorePartition::Inspect (0% stall on Compute stream)
+    LALG --> SESS : full SVD / delta / conflict / IDiffOracle Over-Squash & ERF JVP
 end
 
-SESS --> USR : Zero-Copy Native InspectionReport\n(repr(C) struct + Arrow C Data / TensorDescriptor)
+SESS --> USR : Zero-Copy Native InspectionReport (SoA SynopCaptureChunkHeader\n+ Arrow C Data / 256B SynopTensorDesc + 08::RematCostProfile DIP)
 
 @enduml

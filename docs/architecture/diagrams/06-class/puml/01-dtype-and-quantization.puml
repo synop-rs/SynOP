@@ -1,36 +1,40 @@
-@startuml Gate1_DType_And_Quantization
-title Gate 1 — synop-dtype: Pure Rust Custom Floats & Block-Quantized Storage Model
+@startuml SynOP_Class_01_DType_And_Quantization
+title SynOP Class 01 — synop-dtype: Pure-Int FloatSpec, BlockQuantized, BitPacked1 & QuantCodecPair (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
 
 enum StorageFormat {
   Dense(ScalarDType)
+  CustomFloat(FloatSpec)
   BlockQuantized(QuantBlockSpec)
+  +abi_tag(): SynopStorageFormatTag
 }
 
 enum ScalarDType {
   Bool
   U8 / I8 / I16 / I32 / I64 / U32 / U64
-  F8E4M3FN
-  F8E5M2
-  F8E4M3FNUZ
-  F16
-  BF16
-  TF32
-  F32
-  F64
-  CustomFloat(FloatSpec)
+  F8E4M3FN / F8E5M2 / F8E4M3FNUZ / F8E5M2FNUZ
+  F8E8M0FNU / F8E5M3FNU / F8E3M4 / F8E4M3 / F8E4M3B11FNUZ
+  F16 / BF16 / TF32 / F32 / F64
+  C64 / C128
+  +abi_tag(): SynopDTypeTag
 }
 
-class FloatSpec <<value>> {
+class FloatSpec <<value, no_std>> {
   +exp_bits: u8
   +mantissa_bits: u8
   +bias: i32
   +has_inf: bool
   +has_nan: bool
   +supports_subnormal: bool
+  +is_signed: bool
+  +overflow_policy: OverflowPolicy
+  +zero_policy: ZeroPolicy
+  +nan_encoding: NanEncoding
+  +CANONICAL_QNAN_F32: u32 = 0x7FC0_0000
   +total_bits(): u8
   +encode_from_f32(val: f32, mode: RoundingMode): u32
   +decode_to_f32(bits: u32): f32
@@ -43,27 +47,28 @@ class QuantBlockSpec <<value>> {
   +scale_granularity: ScaleGranularity
   +scale_dtype: ScalarDType
   +alignment_bytes: usize
-  +byte_size_for_elements(n: usize): Result<usize>
+  +checked_byte_size(n: usize): Result<usize>
+}
+
+interface QuantCodecPair <<trait>> {
+  +encode_from_f32(src: &[f32], dst: &mut [u8], spec: &QuantBlockSpec)
+  +decode_to_f32(src: &[u8], dst: &mut [f32], spec: &QuantBlockSpec)
 }
 
 enum QuantScheme {
-  GgufQ4_0      ' 32 elems / 18B (f16 scale + 4b packed)
-  GgufQ4_K      ' 256 elems / 144B (super-block)
-  GgufQ5_K      ' 256 elems / 176B
-  GgufQ6_K      ' 256 elems / 210B
-  GgufQ8_0      ' 32 elems / 34B
-  GgufIq2Xxs    ' Importance-weighted 2-bit
-  Mxfp4E2M1     ' OCP Microscaling 32 elems + E8M0 scale
-  Mxfp8E4M3     ' OCP Microscaling 32 elems + E8M0 scale
-  Nf4           ' NormalFloat4 + double-quant scale
-  AwqInt4
-  GptqInt4
-  BitNet158     ' Ternary {-1, 0, +1} packed
+  GgufQ4_0 / GgufQ4_K / GgufQ5_K / GgufQ6_K / GgufQ8_0 / GgufIq*
+  Mxfp4E2M1 / Nvfp4TwoLevel
+  Mxfp6E2M3 / Mxfp6E3M2 / Mxfp8E4M3
+  PackedSubByte
+  BitPacked1
+  Nf4 / AwqInt4 / GptqInt4 / BitNet158
 }
 
 enum RoundingMode {
   NearestEven
   TowardZero
+  RoundToOdd
+  TiesAway
   Stochastic(u64)
 }
 
@@ -72,13 +77,25 @@ enum ScaleGranularity {
   PerChannel(usize)
   PerGroup(usize)
   MicroScaling(usize)
+  TwoLevelNvfp4(usize)
 }
 
-StorageFormat *-- ScalarDType
+enum SurrogateKind {
+  SteIdentity
+  SteClipped
+  ATan
+  FastSigmoid
+  SuperSpike
+  Triangular
+}
+
+StorageFormat *-- ScalarDType : ">=8-bit Byte-Addressable"
+StorageFormat *-- FloatSpec : "Custom / FP4 / FP6 SSOT"
 StorageFormat *-- QuantBlockSpec
-ScalarDType *-- FloatSpec
 QuantBlockSpec *-- QuantScheme
 QuantBlockSpec *-- ScaleGranularity
+QuantBlockSpec ..> QuantCodecPair : "Symmetric F32 Pair"
 FloatSpec ..> RoundingMode
+QuantCodecPair ..> SurrogateKind : "QAT STE / SNN Surrogate"
 
 @enduml

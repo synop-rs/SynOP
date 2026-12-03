@@ -1,33 +1,45 @@
-@startuml Gate1_UnifiedProcessor_Lifecycle
-title Gate 1 — synop-compute::UnifiedProcessor: MLX-Style Lazy Graph & Buffer Lifecycle
+@startuml SynOP_State_01_UnifiedProcessor_Lifecycle
+title SynOP State 01 — synop-compute::UnifiedProcessor: Lazy SSA Graph, Sparse/Deform Fusion & VMM Lifecycle (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 8
+skinparam defaultFontName "DejaVu Sans"
 
-[*] --> Recorded : tensor op called\n(record PrimitiveOp into LazyGraph)
+[*] --> Recorded : tensor / sparse / deform / scan op\n(record OpNode + ShardingSpecId(4B))
 
-Recorded : Zero kernel launch yet\nTracks symbolic shape & storage_format
+Recorded : Zero kernel launch yet\nTracks 8B SymDim, StorageFormat,\nSparseLayout / RaggedLayout
 
-Recorded --> Optimizing : eval() / host_read() /\nbranch() / graph_depth_limit
+Recorded --> Optimizing : EvalBoundaryTrigger\n(1x immutable &CompileContext snapshot — 0 TLS)
+
 state Optimizing {
-  state "1. Minimal Backward Slice\n(DCE unreachable nodes)" as S1
-  state "2. Pattern & Fusion Pass\n(Elementwise Chain / Fused Dequant-GEMM)" as S2
-  state "3. Sharding & Collective Pass\n(DeviceMesh -> Insert AllReduce/AllGather)" as S3
-  state "4. Buffer Reuse & In-Place Proof\n(Liveness + RefCount==1)" as S4
+  state "1. Slice & Geometry Norm\n(Shared 08 topo_depth DCE +\nMultiOperand collapse_dims)" as S1
+  state "2. OpFlags(u64) & Domain Fusion\n(Eltwise / FusedQuantMatMul /\ngSDDMM+gSpMM / Zero-im2col Deform /\nFP32_COORD_REQUIRED)" as S2
+  state "3. CuTe Mesh & Linear SSA Comm\n(Dijkstra Redistribute +\n(TensorVal, AsyncToken) +\nFixed ArenaSlotBinding)" as S3
+  state "4. Sound In-Place & 32b Index\n(Conservative TooHard -> SafeCopy +\nManagedTensorRanges 2D Strip-Pack +\nIntDivider<u32> / SplitUntil32Bit)" as S4
   [*] --> S1
   S1 --> S2
   S2 --> S3
   S3 --> S4
 }
 
-Optimizing --> Lowered : emit ExecutableProgram\n(reusable kernel schedule)
-Lowered --> Executing : dispatch to HAL Streams\n(with Cross-Stream Event deps)
-Executing --> Materialized : HAL Event complete\n(UnifiedBuffer owns valid data)
+Optimizing --> Lowered : emit ExecutableProgram\n(2-Stage Tuner + Arc<AtomicU64> Gen)
+Lowered --> Executing : dispatch on 7-Variant StreamRole\n(HalEventToken deps + AutoStreamUseTracker)
+Executing --> Materialized : HalEventToken complete\n(Immutable Arc<UnifiedBuffer> + BufferRole)
 
-Materialized --> Evicted : memory pressure > watermark\n(offload to host or drop rematerializable)
-Evicted --> Optimizing : accessed again\n(reload or rematerialize)
+Materialized --> OomRecovery : OomPressureGuard watermark exceeded\n(Out-of-Lock 4-Stage Recovery)
+state OomRecovery {
+  state "1. Drain DeferredFree +\nPendingHostFrees" as O1
+  state "2. Evict / Offload to\nPinnedStagingRing" as O2
+  state "3. Rematerialize via\n08::REMAT" as O3
+  state "4. UnmapUnusedVmmChunks\n& Retry" as O4
+  [*] --> O1
+  O1 --> O2
+  O2 --> O3
+  O3 --> O4
+}
+OomRecovery --> Optimizing : reload or rematerialize
 
-Materialized --> [*] : Arc refcount == 0\n(DeferredFree after stream event)
+Materialized --> [*] : Arc == 0\n(DeferredFreeQueue after HalEventToken)
 Recorded --> [*] : dropped before eval()\n(pruned with zero cost)
 
 @enduml

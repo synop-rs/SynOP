@@ -1,38 +1,39 @@
-@startuml Gate2_JIT_And_Probe_Weaving
-title Gate 2 — synop-nn::jit: SSA IR, Guard Cache & Zero-Cost Probe Weaving Pipeline
+@startuml SynOP_Activity_02_JIT_And_Probe_Weaving
+title SynOP Activity 02 — synop-nn::jit: Dense Arena SSA IR, 7-Layer Guard Cache & Dual Codegen (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
 
 start
-:Module::forward(Symbolic Inputs) OR\nsynop-translate External IR;
+:Module::forward(&ForwardHints) OR\nsynop-translate Verified IR / C-ABI synop_ir_emit_op;
 
-:Build GuardKey\n(SymbolicShape + StorageFormat +\nDeviceMesh + ActiveProbeSignature);
+:Build 7-Layer Deterministic blake2b GuardKey\n(IrBody | InputMeta(BufferId) | CuTe MeshLayout+ShardingSpec |\nActiveProbeSignature | Precision+Sdpa+Remat+Quant | TargetArchSpec | KernelConstraintPred);
 
-if (Compiled Cache Hit?) then (Yes)
-  :Reuse L1 ExecutableProgram\n(Zero Recompile Overhead);
+if (Stateless Arc<GuardProgram> Cache Hit?\n[Lock-Free ArcSwap + Stack EvalScratch]) then (Yes)
+  :Dispatch StaticBinaryLauncher<K> / ExecutableProgram\n(Zero Recompile, Zero GIL, Zero Symbolic Graph Break);
   stop
 else (No)
-  :Stage 1: Trace / Capture Canonical SSA IR\n(Preserve NodePath & ParamPath metadata);
+  :Stage 1: Capture Dense Arena IrModule (<=64B/Node)\n(IrModuleId/RegionId/BlockId + Pure Rust SymEngine\nSymbolic (N_b, E_b, H_l, W_l) + 3-Mode TemporalScanOps);
 
-  if (ActiveProbePlan is Empty?) then (Zero-Cost Path)
+  if (ActiveProbeSignature == 0?) then (Zero-Cost Path)
     note right
       Probe nodes = 0
       Runtime overhead = 0.0%
     end note
   else (Inspection / Intervention Active)
-    :Stage 2: Probe IR Weaving\nInsert ValueTap / GradTap / InterveneOp\nat matched NodePath & ParamPath;
+    :Stage 2: ProbeIrWeaver (Single Pass)\nInsert ValueTap / PreSync-PostSync GradTap / InterveneOp\nwith PROBE_TRANSPARENT Anchor (Zero AOTAutograd);
   endif
 
-  :Stage 3: Dual-Mode Autograd Transform\n(Optional VJP / JVP / QAT-STE / Checkpointing)\nBind GradTap nodes to exact dL/dW SSA values;
+  :Stage 3: Dual-Mode Autograd & Remat Transform\n(SplitVjpBundle [I/W] | NonSmoothDiffEngine STE+Surrogate/e-prop |\nImplicitAndOdeAdjoint | Dinic + Hirschberg + Binomial Revolve\nConsumes 08::RematCostProfile DIP from L3b 12);
 
-  :Stage 4: Target-Independent IR Optimization\n(Constant Folding / CSE / DCE preserving Taps);
+  :Stage 4: Target-Independent Opt & Loop-Level IR\n(Tarjan SCC/WAW PointsToAliasDb | FlexibleLayout |\nRoofline BackendCaps | Neutral Host ScheduleIR);
 
-  :Stage 5: Fusion & Quantization Lowering\n(Elementwise Chain / Fused Dequant-GEMM / FP8 ScaledMatMul);
+  :Stage 5: Fusion & Domain Lowering\n(OpFlags(u64) Eltwise / FusedQuantMatMul / ScaledBlas v2 /\ngSDDMM+gSpMM / Zero-im2col Deform [FP32_COORD_REQUIRED] / FFT);
 
-  :Stage 6: Lower to L1 UnifiedProcessor::ExecutableProgram\n(Buffer Reuse Proof + Sharding Collectives + HAL Kernels);
+  :Stage 6: Dual Native Codegen Emission\n(InMemoryJitEmitter [StaticBinaryLauncher<K> extern C FnPtr] OR\nStandalone AOT SynopModelContainer [HalEventToken 3-State Pool, 0 libtorch]);
 
-  :Store in Guard Cache[GuardKey];
+  :Publish GuardProgram via ArcSwap[GuardKey];
   stop
 endif
 
