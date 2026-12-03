@@ -11,6 +11,8 @@ package "External ML Ecosystems (Axis 1: IR & Binary Weight Formats)" #FEF3C7 {
   component "TensorFlow / Keras\n(StableHLO / SavedModel /\nGraphDef / TFLite)" as TF
   component "JAX / Flax / Orbax\n(StableHLO / jaxpr / PyTree)" as JAX
   component "HuggingFace / GGUF / ONNX\n(config.json / safetensors /\nGGUF v3 Q4_K..Q8_0 / ONNX IR)" as HF
+  PT -[hidden]down-> JAX
+  TF -[hidden]down-> HF
 }
 
 package "synop-translate (Canonical Compiler IR Hub-and-Spoke)" #FDE68A {
@@ -23,24 +25,31 @@ package "synop-translate (Canonical Compiler IR Hub-and-Spoke)" #FDE68A {
   component "EquivalenceVerifier\n(Cross-Framework atol/rtol + 0/1 Counterexample Suite)" as EQV
   GTR --> UPG
   UPG --> D_VER
+  WTR -[hidden]down-> ATR
+  TBR -[hidden]down-> EQV
 }
 
 component "SynOP Pure Rust Core & JIT/AOT Compiler\n(12 Crates: Foundation synop-dtype & synop-opschema + L0..L5\nCore libsynop DSO: 0 L6 Symbols; L6 via <<optional feature: framework>>)" as CORE #DCFCE7
 
 package "synop-ffi (Axis 2: Compiler-Level Pure C99 Binary ABI — Zero JSON RPC)" #F3E8FF {
-  component "AOT Native Shared-Lib Emitter\n(SynopModelContainer / Standalone SynopExtOpTable\nsynop_plugin_init / ucrt cdylib <=512 PE Ordinals\n0 L6 Symbols in Core libsynop DSO)" as AOT
-  component "In-Memory JIT Native Dispatch\n(JIT-Compiled extern C Function Pointers\nCallable Directly from C / Java / Python)" as JITFN
-  component "Pure C99 C-ABI SSA IR Builder (synop.h)\n(O(1) synop_ir_emit_op / 64b synop_abi_handshake\nBidirectional catch_unwind PanicFirewall / Trivial TLS\nclang -std=c99 -pedantic CI Gate)" as IRABI
-  component "Zero-Copy Binary Memory ABI\n(256B repr(C) SynopTensorDesc / 24B SynopScalar\nDLPack v1.3 + DLPackExchangeAPI + DlPackQuantPair\nArrow C Data Interface)" as ZCMEM
-  component "ExternalDeleterLifecycleGuard\n(Bidirectional Async Lifetime Fence:\nHalEventToken + DeferredFreeQueue + record_stream)" as EDEL
+  component "AOT Native Shared-Lib Emitter (INativeCodegenAbi)\n(SynopModelContainer / Standalone SynopExtOpTable\nsynop_plugin_init / ucrt cdylib <=512 PE Ordinals\n0 L6 Symbols in Core libsynop DSO)" as AOT
+  component "In-Memory JIT Native Dispatch (INativeCodegenAbi)\n(JIT-Compiled extern C Function Pointers\nCallable Directly from C / Java / Python / TypeScript)" as JITFN
+  component "Pure C99 C-ABI SSA IR Builder (ICAbiIrBuilder / synop.h)\n(O(1) synop_ir_emit_op / 64b synop_abi_handshake\nBidirectional catch_unwind PanicFirewall / Trivial TLS\nclang -std=c99 -pedantic CI Gate)" as IRABI
+  component "Zero-Copy Binary Memory ABI (IBinaryMemoryAbi)\n(256B repr(C) SynopTensorDesc / 24B SynopScalar\nDLPack v1.3 + DLPackExchangeAPI + DlPackQuantPair\nArrow C Data Interface & JS ArrayBuffer)" as ZCMEM
+  component "ExternalDeleterLifecycleGuard (IBinaryMemoryAbi)\n(Bidirectional Async Lifetime Fence:\nHalEventToken + DeferredFreeQueue + record_stream\nPyBuffer / JVM_ARENA_PINNED / JS_BUFFER_PINNED)" as EDEL
+  AOT -[hidden]down-> JITFN
   ZCMEM --> EDEL
 }
 
-package "Host Language Compiler Frontends & Native Consumers" #E0E7FF {
+package "Host Language Compiler Frontends & Native Consumers (4 First-Class Languages)" #E0E7FF {
   component "Python Frontend (synop-rs, CPython 3.11-3.14t)\n(PyO3 PEP 703 gil_used=false + ThreadId RAII\n@synop.jit PythonAstControlFlowRewriter Fail-Fast\nDLPack v1.3 Exchange API / PyBuffer Lock / ReadOnlyTensorView)" as PY
-  component "C / C++ Native Consumer\n(Direct Link .dll/.so + Pure C99 synop.h\nC++20 _MSVC_LANG 8B Move-Only -fno-rtti -fno-exceptions synop.hpp\nDesignated Init + Expr Templates)" as CPP
   component "Java / JVM Consumer (synop-java, JDK 22+)\n(Pure C99 PanamaFfmSymbolLinker -> JIT/AOT Fn Ptr\nArena.close() <-> ExternalDeleterLifecycleGuard Pinning\nMemorySegment Zero-Copy)" as JAVA
-  component "Future Native Languages\n(Go cgo / Swift / Zig / WASM)" as FUT
+  component "C / C++ Native Consumer\n(Direct Link .dll/.so + Pure C99 synop.h\nC++20 _MSVC_LANG 8B Move-Only -fno-rtti -fno-exceptions synop.hpp\nDesignated Init + Expr Templates)" as CPP
+  component "TypeScript / JS Frontend (@synop-rs/synop)\n(TypeScript: Node/Bun/Deno N-API v9 .node + Symbol.dispose\n+ ArrayBuffer Zero-Copy + JS_BUFFER_PINNED + Arrow JS\nTsTypedIrBuilder + IsolatedWorkStealingPool/tsfn | 0 V8 C++ ABI\nOpt Browser @synop-rs/synop-web: wasm32+WebGPU Inference-Only)" as TS
+  component "Future Native Languages\n(Go cgo / Swift / Zig)" as FUT
+  PY -[hidden]down-> CPP
+  JAVA -[hidden]down-> TS
+  CPP -[hidden]down-> FUT
 }
 
 PT <--> WTR
@@ -70,17 +79,22 @@ EDEL ..> CORE : "HalEventToken / DeferredFreeQueue"
 
 AOT --> CPP : "Link .dll/.so"
 AOT --> JAVA : "Panama SymbolLookup"
+AOT --> TS : "N-API v9 .node / AOT"
 AOT --> FUT
 JITFN --> PY : "Direct Native Fn Ptr"
 JITFN --> CPP : "Direct Native Fn Ptr"
 JITFN --> JAVA : "Panama MethodHandle"
+JITFN --> TS : "Direct Native Fn Ptr"
 IRABI <--> PY : "AST Rewriter -> SSA IR"
 IRABI <--> CPP : "O(1) C++ IR Builder"
 IRABI <--> JAVA : "Panama FFM -> SSA IR"
+IRABI <--> TS : "TsTypedIrBuilder -> SSA IR"
 IRABI <--> FUT
 ZCMEM <--> PY : "DLPack v1.3 / Arrow C"
 ZCMEM <--> CPP : "256B SynopTensorDesc"
 ZCMEM <--> JAVA : "MemorySegment + Arena Pin"
+ZCMEM <--> TS : "ArrayBuffer / Arrow JS"
 EDEL ..> JAVA : "Arena.close() Fence"
+EDEL ..> TS : "JS_BUFFER_PINNED Fence"
 
 @enduml

@@ -6,7 +6,7 @@ skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-package "Tier 1: Multi-Language Host Runtimes (Compiler / DLL / JIT Native ABI)" #E0E7FF {
+package "Tier 1: 4-Language Host Runtimes (Python · JVM · C/C++20 · TypeScript N-API v9 + Opt wasm32/WebGPU)" #E0E7FF {
   node "Python Host (CPython 3.11-3.14t PEP 703 No-GIL)" <<executionEnvironment>> as PY_HOST {
     artifact "synop-rs.whl (PyO3 gil_used=false +\nPythonAstControlFlowRewriter)" as PY_WHL
     artifact "DLPack v1.3 + Fast C Exchange API /\nArrow C Zero-Copy + PyBuffer Lock" as PY_DL
@@ -26,6 +26,17 @@ package "Tier 1: Multi-Language Host Runtimes (Compiler / DLL / JIT Native ABI)"
     artifact "Core libsynop.dll/.so (0 L6 Symbols, ucrt) +\nStandalone AOT SynopModelContainer" as CP_SO
     CP_H --> CP_SO
   }
+  node "TypeScript / JS Host (Node 20+ / Bun / Deno — N-API v9 + Opt wasm32/WebGPU)" <<executionEnvironment>> as TS_HOST {
+    artifact "@synop-rs/synop (.node Pure C N-API v9 +\nTsTypedIrBuilder + using Symbol.dispose)" as TS_NAPI
+    storage "ArrayBuffer / SharedArrayBuffer Zero-Copy\n(JS_BUFFER_PINNED + Arrow JS + HalEventToken)" as TS_MEM
+    artifact "Opt @synop-rs/synop-web\n(Browser wasm32 + WebGPU Inference-Only)" as TS_WEB
+    TS_NAPI --> TS_MEM
+    TS_NAPI -[hidden]down-> TS_WEB
+  }
+  PY_HOST -[hidden]down-> CPP_HOST
+  JVM_HOST -[hidden]down-> TS_HOST
+  PY_WHL -[hidden]down-> CP_H
+  JV_SO -[hidden]down-> TS_NAPI
 }
 
 package "Tier 2: L6 Framework Governance & L5 Serving Gateway" #DBEAFE {
@@ -71,6 +82,7 @@ package "Tier 4: Model Binary Storage & L6 Checkpoint / Forensics Vault" #DCFCE7
 PY_WHL --> GW_API : "In-Proc / gRPC"
 JV_SO --> GW_API : "Direct DLL / gRPC"
 CP_SO --> GW_API : "Direct DLL / gRPC"
+TS_NAPI --> GW_API : "N-API .node / gRPC"
 PY_WHL ..> GW_FW : "<<optional feature: framework>>\n(0 L6 symbols in core libsynop)"
 
 GW_SRV --> GPU_CLU : "Disaggregated Inference"

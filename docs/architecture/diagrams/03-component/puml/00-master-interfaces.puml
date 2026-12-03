@@ -18,7 +18,7 @@ interface "IModelRuntime & IWeightBufferView\n(NetRegistry / WeightBinder / Stat
 interface "IServingCore & IKvCacheControl\n(Continuous Batch / PagedKV / PageLeaseGuard /\nDisaggregated RDMA / Telemetry)" as I_SRV
 interface "IFrameworkControl & ICheckpointLifecycle\n(Train / Zero-Pickle DCP / Rollback /\nElastic / Watchdog / StepAction)" as I_FW
 interface "IMlTranslator & IDlPackV13Bridge\n(Zero-Pickle .pt2 / TF / JAX / HF / GGUF /\nDLPack v1.3 / DialectVerifier / IrVersionUpgrader)" as I_TR
-interface "ICompilerAbi\n(Pure C99 synop.h <=512 / SynopTensorDesc(256B) /\nO(1) IR Emit / AOT-JIT / Py-JVM-Cpp)" as I_FFI
+interface "ICompilerAbi\n(Pure C99 synop.h <=512 / SynopTensorDesc(256B) /\nO(1) IR Emit / AOT-JIT / Py-JVM-Cpp-TS)" as I_FFI
 
 package "Foundation (no_std)" #E2E8F0 {
   component "synop-dtype" as C_DTYPE

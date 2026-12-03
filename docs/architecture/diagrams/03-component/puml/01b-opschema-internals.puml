@@ -38,7 +38,7 @@ package "synop-opschema + synop-opschema-macros (Foundation Crate #2 — no_std,
   }
 
   package "4. Single-AST Multi-Surface Emission" #DCFCE7 {
-    component "CAbiAndBindingsAstFeed\n(Single Proc-Macro AST Consumer — Zero Drift:\nFeeds 17::synop.h Pure C99 OpCode/Tag Surface &\n18::cargo xtask codegen --check for Python .pyi / Java Panama / C++20)" as AST_FEED
+    component "CAbiAndBindingsAstFeed\n(Single Proc-Macro AST Consumer — Zero Drift:\nFeeds 17::synop.h Pure C99 OpCode/Tag Surface &\n18::cargo xtask codegen --check for 4 Languages:\nPython .pyi / Java Panama / C++20 / TypeScript .d.ts + napi-rs)" as AST_FEED
   }
 }
 

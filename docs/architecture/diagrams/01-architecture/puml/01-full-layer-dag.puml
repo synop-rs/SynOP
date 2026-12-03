@@ -8,7 +8,7 @@ skinparam linetype polyline
 skinparam defaultFontName "DejaVu Sans"
 
 package "Interop Axis 2: Compiler-Level Cross-Language ABI (Pure C99 cdylib / JIT / IR Builder)" as FFI_PKG #F3E8FF {
-  component "synop-ffi\n(Pure C99 synop.h <=512 Ordinals | 0 L6 Symbols in Core DSO\nAOT .dll/.so/.dylib | In-Memory JIT extern C Fn Ptr | O(1) IR Builder\n256B SynopTensorDesc / DLPack v1.3 + Exchange API / ExternalDeleterLifecycleGuard\nPyO3 PEP 703 No-GIL | C++20 8B RAII | Java Panama FFM)" as FFI
+  component "synop-ffi\n(Pure C99 synop.h <=512 Ordinals | 0 L6 Symbols in Core DSO\nAOT .dll/.so/.dylib | In-Memory JIT extern C Fn Ptr | O(1) IR Builder\n256B SynopTensorDesc / DLPack v1.3 + Exchange API / ExternalDeleterLifecycleGuard\nPyO3 PEP 703 No-GIL | Java Panama FFM | C++20 8B RAII\nTypeScript N-API v9 (+ opt wasm32/WebGPU))" as FFI
 }
 
 package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpointing — INV-5)" as L6 #DBEAFE {

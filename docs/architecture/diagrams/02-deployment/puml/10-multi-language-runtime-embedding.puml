@@ -1,5 +1,5 @@
 @startuml SynOP_Deploy_10_Multi_Language_Runtime_Embedding
-title SynOP Deployment 10 — Compiler-Level Multi-Language Runtime (Pure C99 cdylib / AOT / JIT FnPtr / Zero JSON) (v1.3)
+title SynOP Deployment 10 — Compiler-Level 4-Language Runtime (Pure C99 cdylib / AOT / JIT FnPtr / N-API v9 / Zero JSON) (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
@@ -7,7 +7,7 @@ skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
 node "Process A: Python ML Runtime (CPython 3.11-3.14t, PEP 703 Free-Threaded)" <<executionEnvironment>> as P_PY #E0E7FF {
-  component "Python Frontend (@synop.jit PythonAstControlFlowRewriter\nFail-Fast Standard ast | Explicit __enter__/__exit__ ThreadId RAII\nReadOnlyTensorView | PyTorch / JAX / NumPy Interop)" as PY_USR
+  component "Python Frontend (@synop.jit PythonAstControlFlowRewriter\nFail-Fast Standard ast | Explicit ~__enter~__/~__exit~__ ThreadId RAII\nReadOnlyTensorView | PyTorch / JAX / NumPy Interop)" as PY_USR
   storage "Zero-Copy Shared Memory & Lifetime Guard\n(DLPack v1.3 + DLPackExchangeAPI 5-Slot Priority\nPEP 3118 PyBuffer Lock | PINNED_IMMUTABLE Latch\nArrow C Data Interface + HalEventToken Sync)" as PY_MEM
   artifact "synop.cpython-*.so (PyO3 #[pymodule(gil_used = false)])\n- Bounded Singleton Immortalization & Py_IsInitialized() Guard\n- O(1) C-ABI synop_ir_emit_op & In-Memory JIT extern C FnPtrs\n- Loads Standalone AOT SynopModelContainer (.so / .dll / .dylib)\n- Core DSO: 0 L6 Symbols (L6 via <<optional feature: framework>>)" as PY_SO
   component "SynOP Native Core & JIT/AOT Compiler\n(12-Crate Static rlib Monolith: L0..L5 + synop-translate\nL6 synop-framework Isolated via <<optional feature: framework>>)" as PY_CORE
@@ -43,5 +43,26 @@ node "Process C: Native C / C++20 Runtime" <<executionEnvironment>> as P_CPP #DC
   CP_LIB <--> CP_MEM : "Zero-Copy Descriptor &\nLifecycle Guard"
   CP_LIB --> CP_CORE
 }
+
+node "Process D: TypeScript / JS Runtime (Node.js 20+ / Bun / Deno — N-API v9 + Opt Browser wasm32/WebGPU)" <<executionEnvironment>> as P_TS #F3E8FF {
+  component "TypeScript / JS Frontend (TsTypedIrBuilder)\n(Typed Tensor<DType, Shape> SSA IR + using Symbol.dispose / asyncDispose RAII\nOpt Build-Time TS AST/SWC Transformer | Forbids FinalizationRegistry/eval/JSON)" as TS_USR
+  storage "ArrayBuffer / SharedArrayBuffer Zero-Copy & Lifecycle Fence\n(Float32/Float16/BigInt64/Uint8Array <-> 256B SynopTensorDesc + Arrow JS\nnapi_ref JS_BUFFER_PINNED in ExternalDeleterLifecycleGuard + HalEventToken\n+ env_alive Shutdown Guard | PINNED_IMMUTABLE Latch on Export)" as TS_MEM
+  artifact "@synop-rs/synop (.node Pure C Node-API v9 via napi-rs)\n- 0 V8 C++ ABI / 0 node-gyp / 0 msvcp140.dll / 0 L6 Symbols\n- Offloads to 02::IsolatedWorkStealingPool + tsfn Promise\n- O(1) synop_ir_emit_op + JIT FnPtr + AOT SynopModelContainer" as TS_NODE
+  component "SynOP Native Core & JIT Machine Code\n(L0..L5 Static rlib Monolith | 0 L6 Symbols in Core DSO)" as TS_CORE
+  package "Browser / Edge Sandbox (Opt)" as TS_WEB_PKG #FFF7ED {
+    component "WasmWebGpuEdgeAdapter (@synop-rs/synop-web)\n(wasm32 + WebGPU/WGSL + WASM SIMD128\nInference-Only no_std Core: synop-dtype + ops-core\n0 L6 Training / 0 OS PAL / 0 .dll-.so)" as TS_WASM
+  }
+
+  TS_USR --> TS_NODE : "TsTypedIrBuilder\n-> C-ABI SSA IR"
+  TS_USR <--> TS_MEM
+  TS_NODE <--> TS_MEM : "napi_create_external_arraybuffer\n& JS_BUFFER_PINNED Fence"
+  TS_NODE --> TS_CORE : "IsolatedWorkStealingPool\n+ tsfn Promise (0 Loop Block)"
+  TS_USR ..> TS_WASM : "Opt Browser\nEdge Target"
+}
+
+P_PY -[hidden]down-> P_CPP
+P_JVM -[hidden]down-> P_TS
+PY_MEM -[hidden]down-> CP_USR
+JV_ARENA -[hidden]down-> TS_USR
 
 @enduml

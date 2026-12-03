@@ -12,7 +12,7 @@ docs/architecture/
 ├── 00-constitution.md               # 시스템 헌법 · 12-크레이트 의존성 DAG · 9대 불변식 · 17대 ADR · 10대 CI 게이트
 ├── 01-compute-core.md               # synop-dtype · synop-opschema · L0 hal · L1 compute · L2 tensor
 ├── 02-nn-jit-inspect.md             # L3a nn/JIT · L3b inspect
-├── 03-model-serve-translate.md      # L4 model · L5 serve · translate (DLPack v1.3) · ffi (Pure C99 ABI)
+├── 03-model-serve-translate.md      # L4 model · L5 serve · translate (DLPack v1.3) · ffi (Pure C99 ABI · 4-Language: Py/Java/C++20/TS)
 ├── 04-framework-and-roadmap.md      # L6 framework · 교차 감사 · 구현 로드맵
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
@@ -34,8 +34,8 @@ docs/architecture/
 ![SynOP Full Layer Architecture](diagrams/01-architecture/rendered/01-full-layer-dag.png)
 
 ### Baseline v1.3 Key Structural Pillars
-- **12-Crate Acyclic Workspace (+ `synop` Facade)**: Foundation #1 `synop-dtype` (의존성 0, `no_std`)와 Foundation #2 `synop-opschema` (`define_opset!` SSOT · 고정 비트 `OpFlags(u64)` · 5축 수치 안전 정책 · `const CORE_OP_TABLE`, `no_std`) 위에 L0–L6 및 Interop-1/2를 단방향 DAG로 배치한다.
-- **Pure C99 ABI & Modern Interop**: `synop-ffi` 코어 `cdylib` (`libsynop`, ≤512 오디널, 무-`msvcp140`, `Python.h` 0줄)은 `synop-framework`를 `<<optional feature: framework>>`로 격리하여 기본 코어 DSO 내 L6 심볼 0건을 보장하며, **DLPack v1.3 (+ `DLPackExchangeAPI`)** · **CPython 3.11–3.14t (PEP 703 No-GIL)** · 8B `-fno-rtti -fno-exceptions` `synop.hpp` · Java Panama FFM을 제공한다.
+- **12-Crate Acyclic Workspace (+ `synop` Facade)**: Foundation #1 `synop-dtype` (의존성 0, `no_std`)와 Foundation #2 `synop-opschema` (`define_opset!` SSOT · 고정 비트 `OpFlags(u64)` · 5축 수치 안전 정책 · `const CORE_OP_TABLE` · 단일 AST 4-언어 코드젠 Python/Java/C-C++20/TypeScript · `ops-core` 경량 추론 프루닝, `no_std`) 위에 L0–L6 및 Interop-1/2를 단방향 DAG로 배치한다.
+- **Pure C99 ABI & 4-Language Modern Interop**: `synop-ffi` 코어 `cdylib` (`libsynop`, ≤512 오디널, 무-`msvcp140`, `Python.h`·V8 C++ 헤더 0줄)은 `synop-framework`를 `<<optional feature: framework>>`로 격리하여 기본 코어 DSO 내 L6 심볼 0건을 보장하며, 단일 AST 4-언어 코드젠(`cargo xtask codegen --check` · `tsc --noEmit --strict`)으로 **Python** (`CPython 3.11–3.14t` PEP 703 No-GIL · **DLPack v1.3 + `DLPackExchangeAPI`**), **Java/Kotlin** (JDK 22+ Panama FFM · `synop-java.jar`), **C/C++20** (순수 C99 `synop.h` · 8B `-fno-rtti -fno-exceptions` `synop.hpp`), **TypeScript/JS** (네이티브 npm `@synop-rs/synop` Pure C Node-API v9 `napi-rs` `.node` Zero-Copy `ArrayBuffer`/`SharedArrayBuffer` + `Symbol.dispose` `using` RAII 및 선택적 브라우저/엣지 추론 전용 `@synop-rs/synop-web` `wasm32`+WebGPU)을 제공한다.
 - **13-Row Cross-Platform PAL & Zero-OpenMP**: Windows · Linux · macOS 커널 차이를 `synop-hal::pal` 13행 매트릭스(`pal::ForkGuard` 포함)에 완전 격리하고, PAL 외부 `#[cfg(target_os)]` 0줄 및 외부 OpenMP/벤더 SDK/정적 NUMA 라이브러리 링크 0건을 CI 게이트로 강제한다.
 
 ---
@@ -59,16 +59,16 @@ docs/architecture/
 - [07-framework-orchestration-and-checkpointing](diagrams/02-deployment/puml/07-framework-orchestration-and-checkpointing.puml) ([PNG](diagrams/02-deployment/rendered/07-framework-orchestration-and-checkpointing.png))
 - [08-serving-disaggregated-prefill-decode](diagrams/02-deployment/puml/08-serving-disaggregated-prefill-decode.puml) ([PNG](diagrams/02-deployment/rendered/08-serving-disaggregated-prefill-decode.png))
 - [09-forensics-introspection-pipeline](diagrams/02-deployment/puml/09-forensics-introspection-pipeline.puml) ([PNG](diagrams/02-deployment/rendered/09-forensics-introspection-pipeline.png))
-- [10-multi-language-runtime-embedding](diagrams/02-deployment/puml/10-multi-language-runtime-embedding.puml) ([PNG](diagrams/02-deployment/rendered/10-multi-language-runtime-embedding.png))
+- [10-multi-language-runtime-embedding](diagrams/02-deployment/puml/10-multi-language-runtime-embedding.puml) ([PNG](diagrams/02-deployment/rendered/10-multi-language-runtime-embedding.png)) — 4-언어 호스트 런타임 임베딩 (Python PEP 703 · JVM Panama FFM · C/C++20 · TypeScript Native N-API v9 `@synop-rs/synop` + 선택 Browser/Edge 추론 전용 `@synop-rs/synop-web` `wasm32`/WebGPU)
 - [11-quantization-storage-io-pipeline](diagrams/02-deployment/puml/11-quantization-storage-io-pipeline.puml) ([PNG](diagrams/02-deployment/rendered/11-quantization-storage-io-pipeline.png))
-- [12-cicd-registry-artifact-deployment](diagrams/02-deployment/puml/12-cicd-registry-artifact-deployment.puml) ([PNG](diagrams/02-deployment/rendered/12-cicd-registry-artifact-deployment.png))
+- [12-cicd-registry-artifact-deployment](diagrams/02-deployment/puml/12-cicd-registry-artifact-deployment.puml) ([PNG](diagrams/02-deployment/rendered/12-cicd-registry-artifact-deployment.png)) — 3-OS 크로스-컴파일 · 4-언어 코드젠/`tsc --noEmit --strict`/`napi-rs` CI 게이트 · PyPI/Maven/Crates/**npm**(`@synop-rs/synop` 플랫폼 `.node` + 선택 `@synop-rs/synop-web` `wasm32`/WebGPU) 아티팩트 배포
 - [13-cross-platform-os-pal-matrix](diagrams/02-deployment/puml/13-cross-platform-os-pal-matrix.puml) ([PNG](diagrams/02-deployment/rendered/13-cross-platform-os-pal-matrix.png))
 
 ### 03. Component Diagrams (`diagrams/03-component/`) — 22 Detailed Views (`00`, `01`, `01b`, `02` ~ `20`)
 상세 명세: [06-component-architecture.md](06-component-architecture.md)
 - [00-master-interfaces](diagrams/03-component/puml/00-master-interfaces.puml) ([PNG](diagrams/03-component/rendered/00-master-interfaces.png))
 - [01-dtype-internals](diagrams/03-component/puml/01-dtype-internals.puml) ([PNG](diagrams/03-component/rendered/01-dtype-internals.png))
-- [01b-opschema-internals](diagrams/03-component/puml/01b-opschema-internals.puml) ([PNG](diagrams/03-component/rendered/01b-opschema-internals.png))
+- [01b-opschema-internals](diagrams/03-component/puml/01b-opschema-internals.puml) ([PNG](diagrams/03-component/rendered/01b-opschema-internals.png)) — Foundation #2 `define_opset!` SSOT · `OpFlags(u64)` · 단일 AST 4-언어 코드젠 (Python · Java · C/C++20 · TypeScript `.d.ts`/`napi-rs`) · `ops-core` 경량 추론 프루닝
 - [02-hal-pal-and-parallel-cpu](diagrams/03-component/puml/02-hal-pal-and-parallel-cpu.puml) ([PNG](diagrams/03-component/rendered/02-hal-pal-and-parallel-cpu.png))
 - [03-hal-accelerators-and-collective](diagrams/03-component/puml/03-hal-accelerators-and-collective.puml) ([PNG](diagrams/03-component/rendered/03-hal-accelerators-and-collective.png))
 - [04-compute-lazy-graph-and-fusion](diagrams/03-component/puml/04-compute-lazy-graph-and-fusion.puml) ([PNG](diagrams/03-component/rendered/04-compute-lazy-graph-and-fusion.png))
@@ -84,8 +84,8 @@ docs/architecture/
 - [14-serve-scheduler-and-paged-kv](diagrams/03-component/puml/14-serve-scheduler-and-paged-kv.puml) ([PNG](diagrams/03-component/rendered/14-serve-scheduler-and-paged-kv.png))
 - [15-serve-speculative-lora-telemetry](diagrams/03-component/puml/15-serve-speculative-lora-telemetry.puml) ([PNG](diagrams/03-component/rendered/15-serve-speculative-lora-telemetry.png))
 - [16-translate-ml-ir-and-weights](diagrams/03-component/puml/16-translate-ml-ir-and-weights.puml) ([PNG](diagrams/03-component/rendered/16-translate-ml-ir-and-weights.png))
-- [17-ffi-compiler-abi-and-jit-dll](diagrams/03-component/puml/17-ffi-compiler-abi-and-jit-dll.puml) ([PNG](diagrams/03-component/rendered/17-ffi-compiler-abi-and-jit-dll.png))
-- [18-ffi-host-language-frontends](diagrams/03-component/puml/18-ffi-host-language-frontends.puml) ([PNG](diagrams/03-component/rendered/18-ffi-host-language-frontends.png))
+- [17-ffi-compiler-abi-and-jit-dll](diagrams/03-component/puml/17-ffi-compiler-abi-and-jit-dll.puml) ([PNG](diagrams/03-component/rendered/17-ffi-compiler-abi-and-jit-dll.png)) — 순수 C99 골든 `synop.h` (≤512 오디널, 무-`Python.h`/V8 C++/L6 심볼) · O(1) `synop_ir_emit_op` · 256B `SynopTensorDesc` · 양방향 `ExternalDeleterLifecycleGuard` (Host/JVM/JS/C)
+- [18-ffi-host-language-frontends](diagrams/03-component/puml/18-ffi-host-language-frontends.puml) ([PNG](diagrams/03-component/rendered/18-ffi-host-language-frontends.png)) — 4-언어 호스트 프런트엔드 (Python PyO3 · Java Panama FFM · C/C++20 `synop.hpp` · TypeScript `NapiNativeAddonBridge`/`ArrayBufferZeroCopyBridge`/`TsTypedIrBuilder` + 선택 `WasmWebGpuEdgeAdapter`)
 - [19-framework-control-and-transactions](diagrams/03-component/puml/19-framework-control-and-transactions.puml) ([PNG](diagrams/03-component/rendered/19-framework-control-and-transactions.png))
 - [20-framework-workflow-plugins](diagrams/03-component/puml/20-framework-workflow-plugins.puml) ([PNG](diagrams/03-component/rendered/20-framework-workflow-plugins.png))
 

@@ -37,8 +37,8 @@ package "synop-ffi::core (Single cdylib libsynop — Pure C99, Zero JSON, Zero P
 
   package "4. Zero-Copy Fixed-Width Memory ABI & Async Deleter" #FEF9C3 {
     component "TensorDescAndDlPackAbi\n(256B [4x64B] repr(C) SynopTensorDesc:\nstruct_size=256 / abi_version / Byte storage_offset /\nstorage_format_tag / stream_handle / quant_meta / reserved[7]\n24B Lossless repr(C) SynopScalar [Bool..C128] + Stack Optional<T>\nDLPack v1.3 + 5-Slot DLPackExchangeAPI + prev_api Chain)" as TDESC
-    component "ArrowCDataTelemetryBridge\n(Zero-Copy Export of Param/Grad Spectral Arrays\n& InspectionReport Tables to Python/Java/C++)" as ARROW
-    component "ExternalDeleterLifecycleGuard\n(Fixed repr(C) SynopExternalDeleter [0 Double-Heap Context]\nImport: 05::ExternalBufferRegistry 1st-Class record_stream\nExport: Atomic sync_event + record_stream(consumer_stream)\nArc==0 -> Record HalEventToken on used_streams -> DeferredFreeQueue\nRAII Recovery of Stolen src->deleter on Import Failure\nNEEDS_HOST_RUNTIME_ALIVE -> Py_IsInitialized() Shutdown Guard)" as EDEL
+    component "ArrowCDataTelemetryBridge\n(Zero-Copy Export of Param/Grad Spectral Arrays\n& InspectionReport Tables to Python/Java/C++/TypeScript)" as ARROW
+    component "ExternalDeleterLifecycleGuard\n(Fixed repr(C) SynopExternalDeleter [0 Double-Heap Context]\nImport: 05::ExternalBufferRegistry 1st-Class record_stream\nPin: Host/JVM/JS napi_ref JS_BUFFER_PINNED / C until HalEventToken\nExport: Atomic sync_event + record_stream(consumer_stream)\nArc==0 -> Record HalEventToken on used_streams -> DeferredFreeQueue\nRAII Recovery of Stolen src->deleter on Import Failure\nNEEDS_HOST_RUNTIME_ALIVE -> Py_IsInitialized() / N-API env_alive Shutdown Guard)" as EDEL
     TDESC -[hidden]-> ARROW
     TDESC --> EDEL
     ARROW --> EDEL

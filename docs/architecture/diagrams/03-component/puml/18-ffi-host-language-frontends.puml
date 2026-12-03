@@ -1,17 +1,17 @@
 @startuml SynOP_Component_18_FFI_Host_Language_Frontends
-title SynOP Component 18 — synop-ffi::frontends: Python (PEP 703), Java (Panama FFM) & C/C++20 Frontends (v1.3)
+title SynOP Component 18 — synop-ffi::frontends: Python (PEP 703), Java (Panama FFM), C/C++20 & TypeScript (N-API v9) Frontends (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IOpSchemaSpec\n(Single-AST 3-Language Codegen:\ncargo xtask codegen --check\nfrom synop-opschema)" as I_OPSCHEMA #E2E8F0
+interface "IOpSchemaSpec\n(Single-AST 4-Language Codegen:\nPython, Java, C/C++20 & TypeScript\ncargo xtask codegen --check\nfrom synop-opschema)" as I_OPSCHEMA #E2E8F0
 interface "ICAbiIrBuilder\n(O(1) synop_ir_emit_op\nfrom Component 17)" as I_IR #DBEAFE
 interface "INativeCodegenAbi\n(JIT FnPtr / AOT SynopModelContainer\nfrom Component 17)" as I_CG #DCFCE7
 interface "IBinaryMemoryAbi\n(256B SynopTensorDesc / DLPack v1.3 /\nArrow C / 17::EDEL from Component 17)" as I_BM #FEF9C3
 
-package "synop-ffi::frontends (Single-AST Multi-Language Frontends — Zero Language Slots in L2 TensorHandle)" #E0E7FF {
+package "synop-ffi::frontends (Single-AST 4-Language Frontends — Zero Language Slots in L2 TensorHandle)" #E0E7FF {
 
   package "1. Python Frontend (CPython 3.11-3.14t PEP 703)" #FFFFFF {
     component "PythonAstControlFlowRewriter\n(@synop.jit: Standard inspect/ast Rewrites\nif/for/while -> StructuredControlFlowOps +\nTracerTensor -> 17::ICAbiIrBuilder [Fail-Fast]\nForbids PEP 523 Bytecode Hooks & TorchScript)" as PY_AST
@@ -38,12 +38,29 @@ package "synop-ffi::frontends (Single-AST Multi-Language Frontends — Zero Lang
     CP_LLVM -[hidden]-> CP_ET
     CP_ET --> CP_INV
   }
+
+  package "4. TypeScript Frontend (@synop-rs/synop N-API v9 + Opt wasm32/WebGPU)" #FCE7F3 {
+    component "TsTypedIrBuilder\n(Compile-Time Typed Tensor<DType, Shape> SSA IR Builder\n-> 17::ICAbiIrBuilder [O(1) synop_ir_emit_op]\nTC39 Explicit [Symbol.dispose]() / [Symbol.asyncDispose]()\nusing RAII [TS 5.2+] | Opt Build-Time TS AST/SWC Transform\nZero Runtime eval() / Proxy / FinalizationRegistry GC Reliance)" as TS_IR
+    component "ArrayBufferZeroCopyBridge\n(Float32/16Array / BigInt64Array / Uint8Array / ArrayBuffer /\nSharedArrayBuffer <-> 256B SynopTensorDesc\nnapi_ref JS_BUFFER_PINNED in 17::EDEL Until HalEventToken\nPINNED_IMMUTABLE Export Latch | env_alive Shutdown Guard\nnapi_create_external_arraybuffer + Apache Arrow JS Interop)" as TS_MEM
+    component "NapiNativeAddonBridge\n(Pure C Node-API v9 [napi-rs] .node Addon:\nNode 20+ / Bun / Deno / Electron | Zero V8 C++ ABI /\nZero node-gyp / Zero msvcp140 / Zero L6 Core DSO Symbols\nOffloads Compute to 02::IsolatedWorkStealingPool + tsfn\nAuto .d.ts + Discriminated Unions + tsc --strict)" as TS_NAPI
+    component "WasmWebGpuEdgeAdapter\n(Opt Browser/Edge @synop-rs/synop-web:\nwasm32-unknown-unknown + WebGPU/WGSL + WASM SIMD128\nInference-Only on no_std synop-dtype + Pruned ops-core\nZero L6 Training / Zero Native OS PAL / Zero .dll/.so)" as TS_WASM
+    TS_IR -[hidden]-> TS_MEM
+    TS_IR --> TS_NAPI
+    TS_MEM --> TS_NAPI
+    TS_NAPI -[hidden]-> TS_WASM
+  }
+
+  ' 2x2 Grid Layout: Top row (1 Python, 2 Java) over Bottom row (3 C/C++20, 4 TypeScript)
+  PY_EXT -[hidden]down-> CP_LLVM
+  JV_FFM -[hidden]down-> TS_IR
+  CP_LLVM -[hidden]right-> TS_IR
 }
 
 ' Single-AST Schema Sync (cargo xtask codegen --check)
 PY_EXT ..> I_OPSCHEMA : "cargo xtask codegen --check\n(.pyi / PyO3 / NamedTuple)"
 JV_FFM ..> I_OPSCHEMA : "FunctionDescriptor / record"
 CP_ET ..> I_OPSCHEMA : "synop.hpp / enum class"
+TS_NAPI ..> I_OPSCHEMA : ".d.ts / napi-rs / tsc --strict"
 
 ' Bindings to Component 17 Core Compiler/Binary ABI
 PY_AST ..> I_IR
@@ -58,10 +75,15 @@ CP_ET ..> I_IR
 CP_INV ..> I_CG
 CP_INV ..> I_BM
 
+TS_IR ..> I_IR
+TS_NAPI ..> I_CG
+TS_MEM ..> I_BM : "napi_ref JS_BUFFER_PINNED -> 17::EDEL"
+
 legend bottom
-  **Note — ADR-008, ADR-015 & INV-3/5/6 Frontend Boundary Invariants**
-  • All 3 frontends are unidirectional outer wrappers (0 language slots in L2 **TensorHandle**), synced in 1-pass from **IOpSchemaSpec**
+  **Note — ADR-008, ADR-015 & INV-3/5/6/9 4-Language Frontend Boundary Invariants**
+  • All 4 frontends (Python, Java/Kotlin, C/C++20, TypeScript) are unidirectional outer wrappers (0 language slots in L2 **TensorHandle**), synced in 1-pass from **IOpSchemaSpec**
   • Forbids CPython PEP 523 / **Py_BUILD_CORE**, 648 implicit graph breaks, **pybind11**, GC **~__del~__** TLS guards, **~__cuda_array_interface~__**, LibTorch C++ mirror, and **torch/python.h** double-wrapping (data pipelines belong solely in L6 **20**)
+  • TypeScript forbids V8 C++ ABI headers, **node-gyp**, **msvcp140.dll**, runtime **eval()** / Proxy / JSON RPC, and **FinalizationRegistry** GC-timing reliance (enforces TC39 **using** / **[Symbol.dispose]()** RAII; optional **wasm32**/WebGPU is inference-only with 0 L6 / 0 native OS PAL)
 endlegend
 
 @enduml
