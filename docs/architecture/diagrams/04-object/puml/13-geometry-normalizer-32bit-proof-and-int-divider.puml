@@ -1,0 +1,88 @@
+@startuml SynOP_Object_13_Geometry_Normalizer_32Bit_Proof_And_IntDivider
+title SynOP Object 13 — MultiOperandGeometryNormalizer (collapse_dims), 32-Bit Indexing Proof & Granlund-Montgomery IntDivider<u32> (t = pass 77, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L1 04::MultiOperandGeometryNormalizer — Dimension Coalescing & Safe Guards" #FEF3C7 {
+  object "norm_in : MultiOperandGeometryNormalizer" as NORM #FFFFFF {
+    op = "fused_silu_mul_residual"
+    raw_shape = [8, 16, 32, 128] (4D, numel = 524_288)
+    raw_strides_bytes = [131_072, 8_192, 256, 2] (BF16)
+    flipped_view_stride = -2 (negative stride -> abs() required)
+    dims_zero_guard = Passed (0-size tensor safe)
+    nc11_perm_preserved = true
+  }
+
+  object "col_out : CollapsedGeometry" as COL #DCFCE7 {
+    transform = collapse_dims(exclude_dim = None)
+    rank_reduction = 4D -> 2D (coalesced)
+    coalesced_dims = [128, 4_096]
+    coalesced_strides_bytes = [8_192, 2]
+    lifted_scalars = [alpha = 1.0f32] (0B HBM alloc)
+    max_dims_25_604b_copy = Eliminated (R-04-1)
+  }
+
+  NORM --> COL : "reorder + coalesce\n(dims==0 & NC11 safe)"
+  NORM -[hidden]right-> COL
+}
+
+package "32-Bit Indexing Proof (Signed-Stride abs() Fix) & Granlund-Montgomery Divider" #DBEAFE {
+  object "proof_32 : Indexing32BitProof" as PROOF #FFFFFF {
+    formula = "1 + sum((sz - 1) * abs(st_bytes)) <= i32::MAX"
+    span_i128 = 1 + 127*8_192 + 4_095*2 = 1_048_575
+    limit_i32_max = 2_147_483_647 (span <= limit -> TRUE)
+    signed_stride_fix = abs() prevents negative-stride overflow
+    symdim_hard_block = Eliminated (SymDim compatible)
+  }
+
+  object "div_4096 : IntDividerU32" as DIV #FEF9C3 {
+    divisor = 4_096 (u32)
+    multiplier = 0x8000_0001 (Granlund-Montgomery magic)
+    shift = 12 (u8) | size_bytes = 12 (push-const / register)
+    divmod_latency = 3 cycles (vs 24 cycles hw idiv)
+  }
+
+  PROOF --> DIV : "proved <= i32::MAX ->\nemit IntDividerU32"
+  PROOF -[hidden]right-> DIV
+}
+
+package "Large-Tensor Counterexample (SplitUntil32Bit) & Coalesced Launch ABI" #DCFCE7 {
+  object "split_plan : SplitUntil32BitPlan" as SPLIT #FFF7ED {
+    large_input = [2_048, 2_048, 1_024] (numel = 4_294_967_296 > i32::MAX)
+    action = SplitOuterDim(4 sub-launches x 1_073_741_824 elems)
+    per_launch_span = <= i32::MAX (preserves 32-bit fast kernel)
+    forced_64b_fallback = Avoided
+  }
+
+  object "launch_abi : CoalescedLaunchAbi" as ABI #FFFFFF {
+    rank1_unit_fastpath = (coalesced_rank == 1 && unit_stride) -> 0 OffsetCalc
+    active_2d_path = Vec8 (128b aligned load + bool normalize)
+    dummy_zero_stride_flip = Forbidden (R-04-1)
+    backend_dispatch = BackendKernel::launch(&Precomputed)
+  }
+
+  SPLIT -[hidden]right-> ABI
+}
+
+' Cross-Package Lowering Links
+COL --> PROOF : "verifies 32-bit\nbyte span"
+PROOF ..> SPLIT : "if span > i32::MAX\n-> SplitUntil32Bit"
+DIV --> ABI : "binds 12B divider\nto Precomputed"
+
+' Compact Vertical Stacking (< 3600px Width)
+NORM -[hidden]down-> PROOF
+COL -[hidden]down-> DIV
+PROOF -[hidden]down-> SPLIT
+DIV -[hidden]down-> ABI
+
+legend bottom
+  **Atomic Snapshot 13 Invariants (L1 04::synop-compute::graph — ADR-008 / R-04-1)**
+  • **Safe Dimension Coalescing**: **collapse_dims** reduces 4D **[8,16,32,128]** -> 2D **[128,4096]** while guarding **dims==0** and preserving **NC11** layouts, eliminating 604B **MAX_DIMS=25** value copies.
+  • **Exact 32-Bit Span Proof**: **1 + sum((sz-1)*abs(st_bytes)) = 1,048,575 <= i32::MAX** fixes the negative-stride overflow bug (**TensorIterator.cpp:L1289**) and unlocks **IntDividerU32** (3 cycles).
+  • **Zero 64-Bit Cliff**: Oversized tensors (**4.29B** elems) split via **SplitUntil32Bit** into 4x 32-bit sub-launches; unit-stride **rank==1** tensors bypass offset calculation completely.
+endlegend
+
+@enduml

@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–4 `01`–`12` Complete)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–5 `01`–`15` Complete)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -17,12 +17,12 @@ docs/architecture/
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
-├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–4 Complete)
+├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–5 Complete)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
-    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–4: 01–12 완료)
+    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–5: 01–15 완료)
     ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
@@ -91,7 +91,7 @@ docs/architecture/
 - [19-framework-control-and-transactions](diagrams/03-component/puml/19-framework-control-and-transactions.puml) ([PNG](diagrams/03-component/rendered/19-framework-control-and-transactions.png))
 - [20-framework-workflow-plugins](diagrams/03-component/puml/20-framework-workflow-plugins.puml) ([PNG](diagrams/03-component/rendered/20-framework-workflow-plugins.png))
 
-### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–4 `01`–`12` Complete)
+### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–5 `01`–`15` Complete)
 상세 명세: [08-object-architecture.md](08-object-architecture.md) · [diagrams/04-object/README.md](diagrams/04-object/README.md)
 - **Wave 1 — Foundation (`01`–`03`, Complete)**:
   - [01-tensor-meta-quant-layout-and-cow-clone](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png)) — `t = mb0`: `112B` `TensorMeta` · `88B` `InlineShapeStrides(<=5D)` · GGUF `Q4_K` 논리 `(4096, 14336)` `QuantLayoutDescriptor` · `G1-Q1` `BlockAlignmentGuard` · `10-Attr` 순수 정수 `FloatSpec` · O(1) 불변 `Arc` `cow_clone`
@@ -109,7 +109,11 @@ docs/architecture/
   - [10-vmm-pool-autostream-tracker-and-deferred-free-queue](diagrams/04-object/puml/10-vmm-pool-autostream-tracker-and-deferred-free-queue.puml) ([PNG](diagrams/04-object/rendered/10-vmm-pool-autostream-tracker-and-deferred-free-queue.png)) — `t = tl 8812`: 67-샤드 비재귀 VMM 풀 · `AutoStreamUseTracker` · 스트림별 HoL-Free `DeviceDeferredFreeQueue` (`HalEventToken`)
   - [11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup](diagrams/04-object/puml/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.puml) ([PNG](diagrams/04-object/rendered/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.png)) — `t = comm_epoch 3`: `SymmetricSlabPool` (`128B [signal_pad|multimem|data]`, CSPRNG `alloc_id`) · `pal::HandleTransfer` 4단계 `MulticastSetup` · `SystemScope` 아토믹 · 락 밖 지연 해제
   - [12-oom-pressure-guard-out-of-lock-4stage-recovery](diagrams/04-object/puml/12-oom-pressure-guard-out-of-lock-4stage-recovery.puml) ([PNG](diagrams/04-object/rendered/12-oom-pressure-guard-out-of-lock-4stage-recovery.png)) — `t = retry 1`: 락 0개 진입 4단계 OOM 복구(`180→532 MiB`) · 순수 DMA `PinnedStagingRing(K=3)` · 락프리 `MemoryTraceRingBuffer`
-- **Waves 5–21 (`13`–`64`, Scheduled)**: L1 Compute Part 2(`13`–`16`) · L2 Tensor(`17`–`18`) · L3a NN/Compiler(`19`–`27`) · L3b Inspect(`28`–`31`) · L4 Model(`32`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
+- **Wave 5 — L1 Compute Geometry & Mesh Part 1 (`13`–`15`, Complete)**:
+  - [13-geometry-normalizer-32bit-proof-and-int-divider](diagrams/04-object/puml/13-geometry-normalizer-32bit-proof-and-int-divider.puml) ([PNG](diagrams/04-object/rendered/13-geometry-normalizer-32bit-proof-and-int-divider.png)) — `t = pass 77`: `collapse_dims` `4D→2D` · `abs()` 32-bit 인덱싱 증명 · Granlund-Montgomery `IntDividerU32` · `SplitUntil32Bit`
+  - [14-cute-devicemesh-strided-shard-and-linear-ssa-comm](diagrams/04-object/puml/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.puml) ([PNG](diagrams/04-object/rendered/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.png)) — `t = pass 18`: CuTe `DeviceMeshTopology` · 직교 `StridedShard`/`ShardOrder` · 1회 소비 선형 SSA `(%val_42, %tok_9)`
+  - [15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap](diagrams/04-object/puml/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.puml) ([PNG](diagrams/04-object/rendered/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.png)) — `t = mb 3`: 고정 64 MiB `ArenaSlotBinding`(`zero_resize=true`) · 7-variant `StreamRole` 3-레인 중첩 · `reserve_comm_sms(4)` · Cap-K=2 HSDP 방어
+- **Waves 6–21 (`16`–`64`, Scheduled)**: L1 Tail & L2 Tensor(`16`–`18`) · L3a NN/Compiler(`19`–`27`) · L3b Inspect(`28`–`31`) · L4 Model(`32`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
 
 ### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
 - [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))

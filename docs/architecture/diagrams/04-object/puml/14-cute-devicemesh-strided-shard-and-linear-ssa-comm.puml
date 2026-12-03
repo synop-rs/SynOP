@@ -1,0 +1,92 @@
+@startuml SynOP_Object_14_CuTe_DeviceMesh_StridedShard_And_Linear_SSA_Comm
+title SynOP Object 14 — CuTe DeviceMeshTopology, Orthogonal StridedShard/ShardOrder & Linear SSA (TensorVal, AsyncToken) (t = pass 18, Cuda:2, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L1 05::mesh — CuTe Row-Major DeviceMeshTopology & Orthogonal ShardingSpec" #E0F2FE {
+  object "mesh_2x4 : DeviceMeshTopology" as MESH #FFFFFF {
+    mesh_id = MeshId(1) | world_size = 8 GPUs
+    cute_layout = MeshLayout [FlatLayout(dp: 2, st=4), FlatLayout(tp: 4, st=1)]
+    local_device = DeviceHandle { kind: Cuda, id: DeviceId(2) }
+    local_coord = (dp = 0, tp = 2) [0*4 + 2*1 == rank 2]
+    root_comm_registry = BulkAbortCapable (single root)
+    l6_ro_geometry = local_hypercube_slice() -> ChunkBounds (INV-5)
+  }
+
+  object "spec_14 : ShardingSpec" as SPEC #FEF9C3 {
+    spec_id = ShardingSpecId(14) [4B InternedId, Bounded SIEVE]
+    path = PathId(241) ("backbone::blocks.24.mlp.down_proj")
+    placements = [StridedShard(dim=0, sf=SymDim(4)), Shard(dim=1)]
+    shard_order = [(dim=0, [axis_tp=1, axis_dp=0])] (Orthogonal)
+    legacy_sharded_tensor = Forbidden (R-05-3)
+  }
+
+  object "sprop : ShardingPropagator" as SPROP #FFFFFF {
+    rule_source = 1D SingleDimShardingRule (matmul)
+    nd_expansion = PriorityQueue 1D -> ND Expansion
+    redistribute = StatelessDijkstra (Cases 8/10/11 + Flatten)
+    topo_cost = Measured NVLink 900 GB/s -> AllGather(axis=dp, 28 MiB)
+  }
+
+  MESH --> SPEC : "binds mesh_id(1)"
+  SPEC --> SPROP : "propagates &\nplans redistribute"
+  MESH -[hidden]right-> SPEC
+  SPEC -[hidden]right-> SPROP
+}
+
+package "Linear SSA Collective IR — Exactly-Once AsyncToken Verification (Zero AsyncCollectiveTensor)" #DCFCE7 {
+  object "op_start : IrNode(comm.all_gather.start)" as OP_S #FFFFFF {
+    node_id = NodeId(401)
+    input_val = ValueId(41) [ShardedParam, BF16, [2048, 3584]]
+    outputs = (%val_42: TensorVal, %tok_9: AsyncToken)
+    async_coll_tensor_wrapper = Forbidden (R-05-3)
+  }
+
+  object "val_42 : TensorVal" as VAL_42 #FEF3C7 {
+    value_id = ValueId(42)
+    shape = [4096, 3584] | dtype = BF16 (29_360_128 B = 28 MiB)
+    role = BufferRole::UnshardedSlot
+    ssa_state = InFlightUntilWait (Direct Read Forbidden)
+  }
+
+  object "tok_9 : AsyncToken" as TOK_9 #FEE2E2 {
+    token_id = AsyncTokenId(9)
+    linearity = AffineExactlyOnce (IR Verifier Enforced)
+    use_count = 1 (Consumed strictly by NodeId(408))
+    dropped_or_double_wait = CompileTimeError
+  }
+
+  object "op_wait : IrNode(comm.wait)" as OP_W #FFFFFF {
+    node_id = NodeId(408)
+    consumes = (%val_42, %tok_9) -> %val_43 (Ready)
+    interleaved_ops = NodeId(402..407) [Block 23 MLP Overlap]
+    consumer = NodeId(409) [Block 24 MatMul]
+  }
+
+  OP_S --> VAL_42 : "emits in-flight\n%val_42"
+  OP_S --> TOK_9 : "emits linear\n%tok_9"
+  VAL_42 --> OP_W : "value handoff"
+  TOK_9 --> OP_W : "consumed\nExactlyOnce"
+  VAL_42 -[hidden]right-> TOK_9
+}
+
+' Cross-Package Lowering Link
+SPROP --> OP_S : "inserts linear SSA\nAllGather pair"
+
+' Compact Vertical Stacking (< 3600px Width)
+MESH -[hidden]down-> OP_S
+SPEC -[hidden]down-> VAL_42
+SPROP -[hidden]down-> TOK_9
+VAL_42 -[hidden]down-> OP_W
+
+legend bottom
+  **Atomic Snapshot 14 Invariants (L1 05::mesh — ADR-001 / ADR-012 / INV-5 / CA-05 / R-05-3)**
+  • **CuTe MeshLayout & Orthogonal ShardOrder**: **mesh_2x4** maps **(dp=0, tp=2) -> rank 2** via **FlatLayout** strides **[4,1]**; **ShardingSpecId(14)** compresses placements + **ShardOrder** into 4B.
+  • **Zero Dynamic Comm Wrappers**: Replaces **AsyncCollectiveTensor / WorkRegistry** with compile-time Linear SSA **(%val_42, %tok_9)**; **tok_9** MUST be consumed exactly once by **comm.wait**.
+  • **INV-5 Clean Boundary**: **local_hypercube_slice()** exports read-only **ChunkBounds** to L6 **19::CKPTM** with 0% checkpoint logic inside L1.
+endlegend
+
+@enduml

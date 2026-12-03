@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–4 Complete (`01`–`12` Foundation, L0 HAL & L1 Memory Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–4: `01`–`12` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–5 Complete (`01`–`15` Foundation, L0 HAL & L1 Compute Part 1–2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–5: `01`–`15` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–4 (`01`–`12`, Complete)
+### 2.1 Completed Atomic Views — Waves 1–5 (`01`–`15`, Complete)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -35,13 +35,15 @@
 | **10** | **VMM Expandable Pool, `AutoStreamUseTracker` & HoL-Free `DeviceDeferredFreeQueue`** | [puml](diagrams/04-object/puml/10-vmm-pool-autostream-tracker-and-deferred-free-queue.puml) | [png](diagrams/04-object/rendered/10-vmm-pool-autostream-tracker-and-deferred-free-queue.png) | `t = tl 8812` | `03::hal` · `05::memory` | `ADR-009` · `CA-01` · `CA-03` · `R-05-1` · `R-05-2` |
 | **11** | **NVLink/MNNVL `SymmetricSlabPool` (`128B [signal_pad\|multimem\|data]`) & 4-Stage `MulticastSetup`** | [puml](diagrams/04-object/puml/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.puml) | [png](diagrams/04-object/rendered/11-nvlink-mnnvl-symmetric-slab-pool-and-multicast-setup.png) | `t = comm_epoch 3` | `02::pal` · `03::symm` · `05::memory` | `ADR-012` · `R-03-3` · `R-05-1` |
 | **12** | **`OomPressureGuard` Out-of-Lock 4-Stage OOM Recovery Machine** | [puml](diagrams/04-object/puml/12-oom-pressure-guard-out-of-lock-4stage-recovery.puml) | [png](diagrams/04-object/rendered/12-oom-pressure-guard-out-of-lock-4stage-recovery.png) | `t = retry 1` | `05::memory` · `11::inspect` | `ADR-009` · `INV-5` · `CA-09` · `R-05-1` · `R-05-2` |
+| **13** | **`MultiOperandGeometryNormalizer` (`collapse_dims`), 32-Bit Indexing Proof & `IntDivider<u32>`** | [puml](diagrams/04-object/puml/13-geometry-normalizer-32bit-proof-and-int-divider.puml) | [png](diagrams/04-object/rendered/13-geometry-normalizer-32bit-proof-and-int-divider.png) | `t = pass 77` | `04::compute::graph` | `ADR-008` · `R-04-1` |
+| **14** | **CuTe `DeviceMeshTopology`, Orthogonal `StridedShard`/`ShardOrder` & Linear SSA `(TensorVal, AsyncToken)`** | [puml](diagrams/04-object/puml/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.puml) | [png](diagrams/04-object/rendered/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.png) | `t = pass 18` | `05::compute::mesh` | `ADR-001` · `ADR-012` · `INV-5` · `CA-05` · `R-05-3` |
+| **15** | **FSDP Fixed `ArenaSlotBinding` (`zero_resize=true`) & 7-Variant `StreamRole` 3-Lane Overlap** | [puml](diagrams/04-object/puml/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.puml) | [png](diagrams/04-object/rendered/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.png) | `t = mb 3` | `05::compute::mesh` | `ADR-012` · `CA-01` · `CA-08` · `R-05-3` |
 
-### 2.2 Waves 5–21 — Layer-Ordered Atomic Roadmap (`13`–`64`, Scheduled)
+### 2.2 Waves 6–21 — Layer-Ordered Atomic Roadmap (`16`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L1 Compute Part 2 (`04`–`05`)** | `13`–`16` | 4 | `13` `MultiOperandGeometryNormalizer` & `IntDivider<u32>` · `14` CuTe `DeviceMesh` & 선형 SSA · `15` FSDP 고정 `ArenaSlotBinding` & 3-레인 `StreamRole` · `16` `CollectiveHandle` 30s 리스 & SWAR NaN |
-| **L2 Tensor (`06`)** | `17`–`18` | 2 | `17` `ScaledBlas v2` (MXFP8/NVFP4) · `18` 비동기 GPU LAPACK/SVD & `RandomizedSpectralEngine` |
+| **L1 Tail & L2 Tensor (`03`/`05`/`06`)** | `16`–`18` | 3 | `16` `CollectiveHandle` 30s 리스 & SWAR NaN · `17` `ScaledBlas v2` (MXFP8/NVFP4) · `18` 비동기 GPU LAPACK/SVD & `RandomizedSpectralEngine` |
 | **L3a NN / Compiler (`07`–`09`)** | `19`–`27` | 9 | `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
 | **L3b Inspect (`10`–`12`)** | `28`–`31` | 4 | `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable` |
 | **L4 Model (`13`)** | `32`–`33` | 2 | `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank` |
@@ -52,7 +54,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.12)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.15)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -113,3 +115,18 @@
 - **다이어그램**: [12-oom-pressure-guard-out-of-lock-4stage-recovery.puml](diagrams/04-object/puml/12-oom-pressure-guard-out-of-lock-4stage-recovery.puml) ([PNG](diagrams/04-object/rendered/12-oom-pressure-guard-out-of-lock-4stage-recovery.png))
 - **락 0개 진입 불변식 & 조기 종료 4단계 복구**: 512 MiB 할당 요청 시 가용 HBM이 180 MiB에 불과하자 67개 샤드 락을 모두 해제(`shard_locks_held = 0`)한 상태에서 `oom_guard : OomPressureGuard`로 진입한다. Stage 1(`DeviceDeferredFreeQueue` + `PendingHostFrees` 드레인, +96 MiB → 276 MiB)과 Stage 2(비임대 캐시 축출 + 순수 DMA `PinnedStagingRing(K=3)` D2H 오프로드, +256 MiB → 532 MiB)만으로 요구량을 충족해 고비용 Stage 3(`08::REMAT`)·Stage 4(`unmap_chunk`)를 건너뛰고 재시도 1회에 성공한다.
 - **대칭 풀 면제 & 무잠금 텔레메트리**: `SymmetricSlabPool(use_on_oom=false)`은 건드리지 않으며, 복구 이벤트(`+352 MiB`)는 락프리 `MemoryTraceRingBuffer`(`05::IMemoryTelemetry`)로 `11::synop-inspect`에 무스톨 기록된다.
+
+### 3.13 `MultiOperandGeometryNormalizer` (`collapse_dims`), 32-Bit Indexing Proof & `IntDivider<u32>` (`13`, `t = pass 77`)
+- **다이어그램**: [13-geometry-normalizer-32bit-proof-and-int-divider.puml](diagrams/04-object/puml/13-geometry-normalizer-32bit-proof-and-int-divider.puml) ([PNG](diagrams/04-object/rendered/13-geometry-normalizer-32bit-proof-and-int-divider.png))
+- **차원 병합 & 32비트 증명**: `norm_in : MultiOperandGeometryNormalizer`가 4D `[8, 16, 32, 128]`을 `collapse_dims`로 2D `[128, 4096]`으로 축소하면서 `dims==0` 가드와 `NC11` 순열을 보존하고, 604B `MAX_DIMS=25` 복사 및 스칼라 HBM 할당을 제거한다. `proof_32`는 `1 + 127*8192 + 4095*2 = 1,048,575 <= i32::MAX` 계산에 `.abs()`를 적용해 음수 스트라이드 오버플로 결함(`TensorIterator.cpp:L1289`)을 교정하고 12B `IntDividerU32`(3사이클)을 생성한다.
+- **`SplitUntil32Bit` & 1D 경량 ABI**: `4.29B` 원소 대형 텐서 반례는 64비트 저속 폴백 대신 `SplitUntil32BitPlan`으로 4회 32비트 서브 런치로 분할되며, `coalesced_rank == 1 && unit_stride`는 오프셋 계산을 완전 생략한다.
+
+### 3.14 CuTe `DeviceMeshTopology`, Orthogonal `StridedShard`/`ShardOrder` & Linear SSA `(TensorVal, AsyncToken)` (`14`, `t = pass 18`)
+- **다이어그램**: [14-cute-devicemesh-strided-shard-and-linear-ssa-comm.puml](diagrams/04-object/puml/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.puml) ([PNG](diagrams/04-object/rendered/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.png))
+- **CuTe 메쉬 & 직교 샤딩**: `mesh_2x4 : DeviceMeshTopology`가 행-우선 `FlatLayout` 스트라이드 `[4, 1]`로 `(dp=0, tp=2) → Cuda:2`를 매핑하고, 4B `ShardingSpecId(14)`에 `StridedShard(dim=0, sf=4)` + 직교 `ShardOrder`를 인터닝한다(`local_hypercube_slice()`로 L6에 읽기 전용 `ChunkBounds`만 제공, `INV-5`).
+- **선형 SSA 통신 검증**: PQ 1D→ND 확장과 Stateless Dijkstra가 `AsyncCollectiveTensor` 동적 래퍼 대신 `comm.all_gather.start` → `(%val_42: 28 MiB, %tok_9: AffineExactlyOnce)` 쌍을 삽입한다. IR 검증기가 `NodeId(408) comm.wait`의 정확히 1회 소비를 컴파일 타임 강제하여 누락·이중 대기를 원천 봉쇄한다.
+
+### 3.15 FSDP Fixed `ArenaSlotBinding` (`zero_resize=true`) & 7-Variant `StreamRole` 3-Lane Overlap (`15`, `t = mb 3`)
+- **다이어그램**: [15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.puml](diagrams/04-object/puml/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.puml) ([PNG](diagrams/04-object/rendered/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.png))
+- **고정 아레나 슬롯 (`zero_resize = true`)**: `slot_23(+320 MiB)`과 `slot_24(+384 MiB)`가 컴파일 타임 고정 64 MiB 더블 버퍼로 바인딩되어 FSDP2 `storage.resize_(0 <-> N)` 힙 스래싱과 동적 클래스 믹스인을 영구 제거한다.
+- **3-레인 중첩 & HSDP 방어**: `mstr : MultiStreamEventDispatcher`가 결정론적 크로스-랭크 합의 하에 `StreamRole::Compute`(Block 23), `StreamRole::CommAllGather`(Block 24 프리페칭, `reserve_comm_sms(4)`), `StreamRole::CommReduceScatter`(Block 23 혼합정밀 패킹 그래디언트) 3개 스트림을 중첩 실행한다. 동일 스트림 대기는 생략하고 교차 스트림 핸드오프와 `Cap-K=2` 순환 회수만 24B `HalEventToken(tl=9404)`으로 게이팅한다.

@@ -1,0 +1,99 @@
+@startuml SynOP_Object_15_FSDP_Fixed_ArenaSlotBinding_And_3Lane_StreamRole_Overlap
+title SynOP Object 15 — FSDP Fixed ArenaSlotBinding (zero_resize=true) & 7-Variant StreamRole 3-Lane Overlap (t = mb 3, comm_epoch 3, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Compile-Time Fixed FSDP Unshard Arena (Zero storage.resize_ / Zero Dynamic Mixin)" #FEF3C7 {
+  object "slot_24 : ArenaSlotBinding" as SLOT_24 #FFFFFF {
+    slot_id = 24 | role = StreamRole::CommAllGather
+    slab_base = 0x7F00_8000_0000 | byte_offset = 0x1800_0000 (+384 MiB)
+    byte_len = 67_108_864 (64 MiB fixed double-buffer)
+    zero_resize = true (Forbids storage.resize_(0 <-> N), R-05-3)
+    dynamic_class_mixin = Forbidden (Zero FSDP<Orig> patch)
+    state = WritingUnsharded(Block 24)
+  }
+
+  object "slot_23 : ArenaSlotBinding" as SLOT_23 #DCFCE7 {
+    slot_id = 23 | role = StreamRole::Compute
+    slab_base = 0x7F00_8000_0000 | byte_offset = 0x1400_0000 (+320 MiB)
+    byte_len = 67_108_864 (64 MiB fixed double-buffer)
+    reclaim_policy = Cap-K=2 Ping-Pong (HSDP Aliasing Defense)
+    reclaim_gate = HalEventToken(tl = 9404, slot = 2)
+  }
+
+  SLOT_24 -[hidden]right-> SLOT_23
+}
+
+package "L1 05::MultiStreamEventDispatcher — 7-Variant StreamRole & Cross-Rank Consensus" #DBEAFE {
+  object "mstr : MultiStreamEventDispatcher" as MSTR #FFFFFF {
+    stream_roles_7 = [Compute, CommAllGather, CommReduceScatter, CommAllReduce, ParamCopyIn, DmaOffload, Inspect]
+    same_stream_elision = Enabled (0 redundant cuStreamWaitEvent)
+    leaf_to_caller_barrier = Inserted at Step Boundary
+    cap_k_reclaim = K = 2 Circular Slot Reuse
+  }
+
+  object "consensus : OverlapScheduleConsensus" as CONS #FEF9C3 {
+    comm_epoch = 3 | rank_order = DeterministicCrossRankOrder
+    nccl_order_deadlock = Prevented
+    mixed_prec_pack = SingleLaunchBucket (BF16 + FP32 packed)
+    sm_carveout_policy = reserve_comm_sms(4) from ExecutionContext
+  }
+
+  MSTR --> CONS : "verifies deterministic\n3-lane order"
+  MSTR -[hidden]right-> CONS
+}
+
+package "Concurrent 3-Lane Hardware Execution Streams (Cuda:2 — Compute + AllGather + ReduceScatter)" #DCFCE7 {
+  object "s_comp : ExecutionStream(Compute)" as S_COMP #FFFFFF {
+    stream_key = StreamKey(Cuda:2, s = 0, gen = 4)
+    role = StreamRole::Compute
+    active_op = "Block 23 MLP MatMul (reads slot_23)"
+    same_stream_wait = Elided (0 event overhead)
+    signals = HalEventToken(tl = 9404, slot = 2)
+  }
+
+  object "s_ag : ExecutionStream(CommAllGather)" as S_AG #FFF7ED {
+    stream_key = StreamKey(Cuda:2, s = 1, gen = 2)
+    role = StreamRole::CommAllGather
+    active_op = "Block 24 Unshard AllGather -> slot_24"
+    sm_carveout = reserve_comm_sms(4) (protects Compute SMs)
+    signals = HalEventToken(tl = 9405, slot = 4)
+  }
+
+  object "s_rs : ExecutionStream(CommReduceScatter)" as S_RS #E0F2FE {
+    stream_key = StreamKey(Cuda:2, s = 2, gen = 3)
+    role = StreamRole::CommReduceScatter
+    active_op = "Block 23 Grad ReduceScatter (Mixed-Prec Pack)"
+    waits_on = HalEventToken(tl = 9404, slot = 2)
+    signals = HalEventToken(tl = 9406, slot = 5)
+  }
+
+  S_COMP -[hidden]right-> S_AG
+  S_AG -[hidden]right-> S_RS
+  S_COMP ..> S_RS : "HalEventToken(tl=9404)\nunlocks Grad RS"
+}
+
+' Cross-Package Bindings
+MSTR --> S_COMP : "dispatches Compute"
+MSTR --> S_AG : "dispatches Prefetch AG"
+MSTR --> S_RS : "dispatches Grad RS"
+S_COMP --> SLOT_23 : "reads 64 MiB"
+S_AG --> SLOT_24 : "writes 64 MiB"
+
+' Compact Vertical Stacking (< 3600px Width — Top: Dispatcher -> Middle: 3-Lane Streams -> Bottom: Fixed Arena Slots)
+MSTR -[hidden]down-> S_AG
+CONS -[hidden]down-> S_COMP
+S_COMP -[hidden]down-> SLOT_23
+S_AG -[hidden]down-> SLOT_24
+
+legend bottom
+  **Atomic Snapshot 15 Invariants (L1 05::FSDP Arena & MultiStream — ADR-012 / CA-01 / CA-08 / R-05-3)**
+  • **Zero-Resize Fixed FSDP Arena**: **slot_23** and **slot_24** bind static 64 MiB slab offsets at compile time (**zero_resize = true**), eliminating **storage.resize_(0 <-> N)** churn and dynamic class mixins.
+  • **3-Lane Overlap & SM Carveout**: **Compute** (Block 23), **CommAllGather** (Block 24 prefetch, **reserve_comm_sms(4)**), and **CommReduceScatter** (Block 23 grad) run concurrently on 7-variant **StreamRole**.
+  • **Elision & HSDP Safety**: Same-stream waits are elided; cross-stream handoff uses 24B **HalEventToken(tl=9404)** with **Cap-K=2** circular slot gating to prevent HSDP aliasing races.
+endlegend
+
+@enduml
