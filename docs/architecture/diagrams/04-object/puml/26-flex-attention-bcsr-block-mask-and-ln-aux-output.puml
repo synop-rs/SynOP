@@ -1,0 +1,83 @@
+@startuml SynOP_Object_26_FlexAttention_BCSR_BlockMask_And_Ln_AuxOutput
+title SynOP Object 26 — FlexAttention BCSR BlockMaskSpec, First-Class RegionId Mods & Unified ln AuxOutput (t = attn 24, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 07::ImmutableForwardHints & FlexAttentionSpec (Zero TLS sdpa_kernel / Zero Closure Reflection)" #ECFCCB {
+  object "fhints : 07::ForwardHints" as FHINTS #FEF9C3 {
+    node_path_prefix = PathId(240) ("backbone::blocks.24.attn")
+    exec_mode = ExecutionMode::Lazy | precision = MixedBf16
+    sdpa_policy = &'a SdpaPolicy(FlashAuto, det = true, fp8_qk = true)
+    global_tls_sdpa_switch = Forbidden (CA-04 / R1..R5)
+  }
+
+  object "flex_spec : FlexAttentionSpec" as FLEX #FFFFFF {
+    seq_q = 4_096 | seq_kv = 4_096 | block = 128 x 128 (32 x 32 grid)
+    score_mod = Some(RegionId(4)) [ALiBi + Softcap(50.0) SSA Region]
+    mask_mod = Some(RegionId(5)) [Causal + DocBoundary SSA Region]
+    python_closure_reflection = 0 (1st-Class 09::RegionId)
+    aux_request = AttentionAuxRequest { lse: true, max_scores: false }
+  }
+
+  FHINTS --> FLEX : "immutable ForwardHints\n+ SdpaPolicy"
+  FHINTS -[hidden]right-> FLEX
+}
+
+package "BCSR BlockMaskSpec & Device-Resident PagedBlockMaskView (L5 Serve 0-Copy Compat)" #DBEAFE {
+  object "bmask : BlockMaskSpec" as BMASK #FFFFFF {
+    storage = BCSR (32 Q-block rows x 32 KV-block cols = 1_024 blocks)
+    full_kv_blocks = 496 (Skip mask_mod -> Fast Dense Path)
+    partial_kv_blocks = 32 (Eval mask_mod per elem on diagonal)
+    masked_out_skipped = 496 (0 Compute / 0 HBM Read)
+    dq_write_order = DeterministicRowMajor (0 Bwd atomicAdd race)
+  }
+
+  object "paged_view : PagedBlockMaskView" as PVIEW #DCFCE7 {
+    residency = DeviceResident (Cuda:0 @ 0x7F00_5800_0000)
+    page_table_ref = PagedKvBlockTable[0..256] (L5 Serve 0-Copy)
+    host_d2h_mask_sync_ms = 0.0
+  }
+
+  BMASK --> PVIEW : "optional paged\nblock indirection"
+  BMASK -[hidden]right-> PVIEW
+}
+
+package "Unified Natural-Log (ln) AuxOutput & Hardware Capability Dispatch" #FEF3C7 {
+  object "aux_out : AttentionAuxOutput" as AUX #FFFFFF {
+    lse_tensor = Tensor([8, 32, 4096], F32, 4_194_304 B = 4 MiB)
+    log_base_contract = NaturalLog (ln) Across ALL Backends
+    fa2_9tuple_dummy_tensors = Eliminated (R4)
+    causal_bias_torch_func = Forbidden (0 ~__torch_function~__)
+  }
+
+  object "sdpa_cap : 03::KernelCapabilitySpec" as CAP #DCFCE7 {
+    selected_kernel = FlashAttention3_Hopper_TMA (sm_90a)
+    gqa_broadcast = 0-Copy (32 Q-heads / 8 KV-heads, 0->i64::MAX dim)
+    launch_token = HalEventToken(Cuda:0, s = 0, tl = 9820, slot = 12)
+  }
+
+  AUX -[hidden]right-> CAP
+}
+
+' Cross-Package Execution Links
+FLEX --> BMASK : "binds BCSR mask"
+FLEX --> CAP : "lowers RegionId(4,5)\ninto fused kernel"
+CAP --> AUX : "emits ln lse\n(4 MiB F32)"
+
+' Compact Vertical Stacking (< 3600px Width)
+FHINTS -[hidden]down-> BMASK
+FLEX -[hidden]down-> PVIEW
+BMASK -[hidden]down-> AUX
+PVIEW -[hidden]down-> CAP
+
+legend bottom
+  **Atomic Snapshot 26 Invariants (L3a 07::FlexAttention + 09::RegionId — ADR-010 / ADR-017 / CA-04 / R4)**
+  • **First-Class RegionId Mods**: **score_mod (RegionId 4)** and **mask_mod (RegionId 5)** live in **09::IrModule** with 0 closure reflection, driven by immutable **ForwardHints<'a>** (**CA-04**).
+  • **Exact BCSR Block Sparsity**: **496 full + 32 partial + 496 skipped = 1,024 blocks**; **dq_write_order** guarantees deterministic backward accumulation and **PagedBlockMaskView** stays 100% on GPU.
+  • **Unified ln AuxOutput**: Every backend (Flash/Cutlass/Metal/CPU) outputs **lse** in natural log (**ln**), eliminating FA2 9-tuple dummy tensors and **log2/ln** silent numerical drift.
+endlegend
+
+@enduml

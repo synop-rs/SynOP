@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–8 Complete (`01`–`24` Foundation, L0–L2 Core & L3a Part 1–2 / 64 Atomic Views Planned)
+> **Status**: Waves 1–9 Complete (`01`–`27` Foundation + L0–L3a Complete / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`24` — Waves 1–8)
+## Completed Atomic Views (`01`–`27` — Waves 1–9: Foundation + L0–L3a Complete)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -33,9 +33,11 @@
 | **22** | L3a `09` · L1 `04` | **Backend `Loop-Level IR`, Roofline `BackendCaps`, Host `ScheduleIR` & `2D Strip-Packing` Slab Plan** | [puml](puml/22-loop-level-ir-schedule-ir-and-2d-strip-packing.puml) | [png](rendered/22-loop-level-ir-schedule-ir-and-2d-strip-packing.png) | `t = pass 29` | `IndexExprArena`↔`LoopSsaBlock`, 양방향 `FlexibleLayout` 동결(I4), Roofline `unsafe_leaves` 가드레일, 단일 패스 `ScheduleIR`(I8), `O(log N)` 세그먼트 트리 + 96 MiB 2D Strip-Packing (`ADR-008`/`010`) |
 | **23** | L3a `08::eager` | **Eager 40B Versionless `DynamicReverseTape`, Lock-Free `DualTensor` & `NonSmoothDiffEngine`** | [puml](puml/23-eager-40b-dynamic-reverse-tape-and-nonsmooth-diff.puml) | [png](rendered/23-eager-40b-dynamic-reverse-tape-and-nonsmooth-diff.png) | `t = bwd 84` | 40B `TapeNode`(0B `mutex_`/훅/버전 카운터), `topo_depth` O(1) 가지치기, 비재귀 힙 스택 `Drop`, `Arc==1` 리프 스틸링, `SavedSlot::take()`, 락프리 `DualTensor`, QAT STE/SNN Surrogate/`e-prop` (`ADR-011`/`018`) |
 | **24** | L3a `08::vjp` | **Graph-Mode 3-`IrModuleId` `SplitVjpBundle` (`F` / `I: dX` / `W: dW`) for ZeroBubble & DualPipeV** | [puml](puml/24-graph-split-vjp-bundle-i-w-schedule.puml) | [png](rendered/24-graph-split-vjp-bundle-i-w-schedule.png) | `t = mb 3` | 3-`IrModuleId`(`12`/`13`/`14`) SSA Split-Backward(100% JIT/AOT 동형, `P1/P2/P3/P6` 제거), 즉시 `dX` 전송 + 버블 슬롯 `dW` 지연, `F..W` `ActivationSlotMap` & 대수적 `Redistribute` Adjoint (`ADR-002`/`011`) |
+| **25** | L3a `08` · L3b `12` *(DIP)* | **`RematPlanner` 3-Tier Pure Rust Solver (Dinic + Hirschberg + Revolve), `StatelessPrng` & `12→08` DIP** | [puml](puml/25-remat-planner-3tier-solver-and-dip-cost-profile.puml) | [png](rendered/25-remat-planner-3tier-solver-and-dip-cost-profile.png) | `t = plan 4` | `12 → 08::RematCostProfile` 단방향 DIP(순환 0, `CA-06`/`GATE-01`), 평탄 Dinic(`edge^1`) + 무결함 Hirschberg(`right_cap = C - best_split`) + `BinomialRevolve`, `StatelessPrngSplitter` & 대칭 `QuantCodecPair` (`ADR-011`/`018`) |
+| **26** | L3a `07` · `09` | **`FlexAttention` BCSR `BlockMaskSpec`, First-Class `RegionId` Mods & Unified $\ln$ `AuxOutput`** | [puml](puml/26-flex-attention-bcsr-block-mask-and-ln-aux-output.puml) | [png](rendered/26-flex-attention-bcsr-block-mask-and-ln-aux-output.png) | `t = attn 24` | 불변 `ForwardHints<'a>`(`CA-04`), 1급 `score_mod`/`mask_mod` `RegionId(4,5)`, BCSR `496+32+496` 블록·`dq_write_order`·디바이스 상주 `PagedBlockMaskView`, 전 백엔드 $\ln$ `lse` (`ADR-010`/`017`/`R4`) |
+| **27** | L3a `07` · L1 `05` · L2 `06` | **`MoE` Expert Parallelism (`MoeRouter` 16B Pre-Validation, `RaggedOffsets`, `AllToAll` & `scaled_grouped_mm`)** | [puml](puml/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.puml) | [png](rendered/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.png) | `t = moe 24` | `ScanSortOps::radix_sort` + `GroupedMm16BPreValidator`(`Q3` 정렬 가드), 선형 SSA `AllToAll` 64 MiB(`AsyncTokenId(22)`), 단일 런치 `ScaledGroupedMmOp`(MXFP8/F32) & 대칭 `A2A↔A2A` (`ADR-012`/`019`) |
 
-## Scheduled Atomic Waves (`25`–`64` — Waves 9–21)
-- **L3a NN / Autograd / Frontier LLM Part 3 (`25`–`27`)**: `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism
+## Scheduled Atomic Waves (`28`–`64` — Waves 10–21)
 - **L3b Inspect (`28`–`31`)**: `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable`
 - **L4 Model (`32`–`33`)**: `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank`
 - **L5 Serve (`34`–`39`)**: `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar`

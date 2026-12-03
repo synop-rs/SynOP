@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–8 Complete (`01`–`24` Foundation, L0–L2 Core & L3a Part 1–2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–8: `01`–`24` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–9 Complete (`01`–`27` Foundation + L0–L3a Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–9: `01`–`27` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–8 (`01`–`24`, Complete)
+### 2.1 Completed Atomic Views — Waves 1–9 (`01`–`27`, Complete: Foundation + L0–L3a)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -47,12 +47,14 @@
 | **22** | **Backend `Loop-Level IR`, Roofline `BackendCaps`, Host `ScheduleIR` & `2D Strip-Packing` Slab Plan** | [puml](diagrams/04-object/puml/22-loop-level-ir-schedule-ir-and-2d-strip-packing.puml) | [png](diagrams/04-object/rendered/22-loop-level-ir-schedule-ir-and-2d-strip-packing.png) | `t = pass 29` | `04::compute` · `09::nn::jit` | `ADR-008` · `ADR-010` · `I4` · `I8` |
 | **23** | **Eager 40B Versionless `DynamicReverseTape`, Lock-Free `DualTensor` & `NonSmoothDiffEngine`** | [puml](diagrams/04-object/puml/23-eager-40b-dynamic-reverse-tape-and-nonsmooth-diff.puml) | [png](diagrams/04-object/rendered/23-eager-40b-dynamic-reverse-tape-and-nonsmooth-diff.png) | `t = bwd 84` | `08::nn::autograd` | `ADR-011` · `ADR-018` · `B5` · `B6` |
 | **24** | **Graph-Mode 3-`IrModuleId` `SplitVjpBundle` (`F` / `I: dX` / `W: dW`) for ZeroBubble & DualPipeV** | [puml](diagrams/04-object/puml/24-graph-split-vjp-bundle-i-w-schedule.puml) | [png](diagrams/04-object/rendered/24-graph-split-vjp-bundle-i-w-schedule.png) | `t = mb 3` | `08::nn::autograd` | `ADR-002` · `ADR-011` · `CA-07` |
+| **25** | **`RematPlanner` 3-Tier Pure Rust Solver (Dinic + Hirschberg + Revolve), `StatelessPrng` & `12→08` DIP** | [puml](diagrams/04-object/puml/25-remat-planner-3tier-solver-and-dip-cost-profile.puml) | [png](diagrams/04-object/rendered/25-remat-planner-3tier-solver-and-dip-cost-profile.png) | `t = plan 4` | `08::autograd` · `12::inspect` *(DIP)* | `ADR-011` · `ADR-018` · `CA-06` · `GATE-01` |
+| **26** | **`FlexAttention` BCSR `BlockMaskSpec`, First-Class `RegionId` Mods & Unified $\ln$ `AuxOutput`** | [puml](diagrams/04-object/puml/26-flex-attention-bcsr-block-mask-and-ln-aux-output.puml) | [png](diagrams/04-object/rendered/26-flex-attention-bcsr-block-mask-and-ln-aux-output.png) | `t = attn 24` | `07::nn` · `09::jit` | `ADR-010` · `ADR-017` · `CA-04` · `R4` |
+| **27** | **`MoE` Expert Parallelism (`MoeRouter` 16B Pre-Validation, `RaggedOffsets`, `AllToAll` & `scaled_grouped_mm`)** | [puml](diagrams/04-object/puml/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.puml) | [png](diagrams/04-object/rendered/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.png) | `t = moe 24` | `05::mesh` · `06::tensor` · `07::nn` | `ADR-012` · `ADR-019` · `Q3` |
 
-### 2.2 Waves 9–21 — Layer-Ordered Atomic Roadmap (`25`–`64`, Scheduled)
+### 2.2 Waves 10–21 — Layer-Ordered Atomic Roadmap (`28`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L3a NN / Frontier LLM Part 3 (`07`–`09`)** | `25`–`27` | 3 | `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
 | **L3b Inspect (`10`–`12`)** | `28`–`31` | 4 | `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable` |
 | **L4 Model (`13`)** | `32`–`33` | 2 | `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank` |
 | **L5 Serve (`14`–`15`)** | `34`–`39` | 6 | `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar` |
@@ -62,7 +64,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.24)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.27)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -183,3 +185,18 @@
 - **다이어그램**: [24-graph-split-vjp-bundle-i-w-schedule.puml](diagrams/04-object/puml/24-graph-split-vjp-bundle-i-w-schedule.puml) ([PNG](diagrams/04-object/rendered/24-graph-split-vjp-bundle-i-w-schedule.png))
 - **1급 3-`IrModuleId` SSA 분리 역전파**: `vjp_xform::split_vjp_ir()`가 `fwd_augmented_ir(12)` · `bwd_input_ir(13)[I]` · `bwd_weight_ir(14)[W]` 3개 독립 모듈을 JIT/AOT 100% 동형으로 방출해 `P1/P2/P3/P6` 파이프라인 결함을 종결한다.
 - **Zero-Bubble 스케줄 & `F..W` 수명**: `mod_bwd_i[I]`가 상류 Stage 0으로 `dX`를 즉시 송신하고 `mod_bwd_w[W]`는 파이프라인 버블 슬롯에 지연 실행된 뒤 `saved_acts(64 MiB)`를 해제한다. `ActivationSlotMap`이 `F..W` 포함 수명과 대수적 `Redistribute` Adjoint(`AG↔RS`, `AR↔Id`, `A2A↔A2A`)를 정확히 회계한다.
+
+### 3.25 `RematPlanner` 3-Tier Pure Rust Solver (Dinic + Hirschberg + Revolve), `StatelessPrng` & `12→08` DIP (`25`, `t = plan 4`)
+- **다이어그램**: [25-remat-planner-3tier-solver-and-dip-cost-profile.puml](diagrams/04-object/puml/25-remat-planner-3tier-solver-and-dip-cost-profile.puml) ([PNG](diagrams/04-object/rendered/25-remat-planner-3tier-solver-and-dip-cost-profile.png))
+- **단방향 DIP (`CA-06`) & 3단 순수 Rust 솔버**: `08`이 소유한 `08::RematCostProfile`에 L3b `12::QuantSensitivityForensics`가 `PathId(241)`(31.4 dB → MXFP4)과 `PathId(242)`(18.2 dB → BF16 유지)를 단방향 주입한다(`08 → 12` 순환 0건). 평탄 배열 `Dinic`(`edge ^ 1`, `MUST_SAVE`), 무결함 `Hirschberg`(`right_cap = C - best_split`, 8,064 ≤ 8,192 MiB), `BinomialRevolve`($O(\log T)$) 3단 솔버가 외부 `pulp`/`CBC`를 제거한다.
+- **비트-정확 재계산 & 대칭 압축**: `04::StatelessPrngSplitter`(`Philox4x32_10`)가 순전파와 재계산의 드롭아웃 마스크를 비트 단위로 일치시키며, `01::QuantCodecPair`가 `F32` 대칭 스케일 복원으로 비대칭 발산을 차단한다.
+
+### 3.26 `FlexAttention` BCSR `BlockMaskSpec`, First-Class `RegionId` Mods & Unified $\ln$ `AuxOutput` (`26`, `t = attn 24`)
+- **다이어그램**: [26-flex-attention-bcsr-block-mask-and-ln-aux-output.puml](diagrams/04-object/puml/26-flex-attention-bcsr-block-mask-and-ln-aux-output.puml) ([PNG](diagrams/04-object/rendered/26-flex-attention-bcsr-block-mask-and-ln-aux-output.png))
+- **불변 `ForwardHints<'a>` & 1급 `RegionId`**: 전역 TLS `sdpa_kernel`과 클로저 리플렉션 없이 `fhints`와 `score_mod(RegionId(4))` · `mask_mod(RegionId(5))`가 `FlashAttention3_Hopper_TMA`로 융합 하강한다.
+- **BCSR 희소성 & 통합 $\ln$ `lse`**: `32×32` 블록 격자(`496 full + 32 partial + 496 skipped = 1,024`)와 결정론적 `dq_write_order` 및 GPU 상주 `PagedBlockMaskView`(0.0 ms 호스트 동기화)가 L5 서빙과 0-복사 정합하며, 모든 백엔드가 자연로그($\ln$) 단일 규약 `lse`(4 MiB)를 출력한다.
+
+### 3.27 `MoE` Expert Parallelism (`MoeRouter` 16B Pre-Validation, `RaggedOffsets`, `AllToAll` & `scaled_grouped_mm`) (`27`, `t = moe 24`)
+- **다이어그램**: [27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.puml](diagrams/04-object/puml/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.puml) ([PNG](diagrams/04-object/rendered/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.png))
+- **16B 사전 정렬 검증(`Q3`) & 선형 SSA `AllToAll`**: `01b::ScanSortOps::radix_sort` + `exclusive_scan`이 8개 로컬 엑스퍼트 그룹을 16의 배수로 패딩하고 `GroupedMm16BPreValidator`가 커널 런치 전 `offset[e] % 16 == 0`을 검증한다. 64 MiB 토큰 배치는 선형 SSA `comm.all_to_all.start` → `comm.wait(%tok_22)`로 8개 EP 랭크 간 송수신된다.
+- **단일 런치 융합 GEMM**: `ScaledGroupedMmOp`가 `RaggedOffsets([1024..8192])`를 따라 8개 MXFP8 엑스퍼트를 단일 커널 런치(F32 누적)로 처리하고 대칭 `A2A ↔ A2A`로 역결합한다.

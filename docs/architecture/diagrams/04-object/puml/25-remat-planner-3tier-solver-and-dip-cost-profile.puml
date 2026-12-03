@@ -1,0 +1,89 @@
+@startuml SynOP_Object_25_RematPlanner_3Tier_Solver_And_DIP_Cost_Profile
+title SynOP Object 25 — RematPlanner 3-Tier Pure Rust Solver (Dinic + Hirschberg + Revolve), StatelessPrng & 12->08 DIP (t = plan 4, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Unidirectional DIP Value Injection (CA-06 / GATE-01 — 08 NEVER Imports 12)" #FEF9C3 {
+  object "q_forensics : 12::QuantSensitivityForensics" as Q_FOR #FFFFFF {
+    layer_crate = L3b synop-inspect (12)
+    observed_sqnr = { PathId(241): 31.4 dB, PathId(242): 18.2 dB }
+    dependency_dir = Unidirectional 12 -> 08 (Cargo Cycle = 0)
+  }
+
+  object "remat_prof : 08::RematCostProfile" as DIP_PROF #DCFCE7 {
+    owner_crate = L3a synop-nn (08::autograd) [Pure Value Type]
+    entry_241 = (PathId(241), Mxfp4E2M1, sqnr = 31.4 dB, ratio = 0.25)
+    entry_242 = (PathId(242), Dense(BF16), sqnr = 18.2 dB < 22 -> KeepBF16)
+    injected_as = Option<&08::RematCostProfile>
+  }
+
+  Q_FOR --> DIP_PROF : "constructs & passes\nby value/ref (12 -> 08)"
+  Q_FOR -[hidden]right-> DIP_PROF
+}
+
+package "L3a 08::RematerializationPlanner — 3-Tier Pure Rust Solver (Zero pulp / Zero CBC)" #DBEAFE {
+  object "dinic : FlatArrayDinicMinCut" as DINIC #FFFFFF {
+    tier = 1 (Activation Min-Cut Partitioner)
+    graph = FlatVec<Edge> (reverse_idx = edge ^ 1, 0 ptr chase)
+    cut_rule = SinkClosestCut | must_save = [AllGatherOut, ProbeAnchored]
+    cross_rank_tiebreak = Normalized NodePath Hash Consensus
+  }
+
+  object "hirsch : HirschbergKnapsackSolver" as HIRSCH #FFFFFF {
+    tier = 2 (Linear-Space Bug-Free 0-1 Knapsack)
+    budget_C = 8_192 MiB | left_split = 4_608 MiB
+    right_cap = C - best_split = 3_584 MiB (Fixes +1 Capacity Leak!)
+    chosen_weight = 8_064 MiB <= 8_192 MiB (Invariant Verified)
+    joint_inputs = PipelineActivationLiveness(F..W) + FSDP2 Peak (05)
+  }
+
+  object "revolve : BinomialRevolvePlanner" as REV #FFFFFF {
+    tier = 3 (Temporal Scan Remat)
+    target = TemporalScanOp(RegionId(3), T = 64 steps)
+    checkpoints_k = 6 (O(log T) Memory)
+    recompute_factor = <= 2.1x Fwd (SNN / RNN / SSM)
+  }
+
+  DINIC --> HIRSCH : "candidate cut\nactivations"
+  HIRSCH -[hidden]right-> REV
+}
+
+package "Bit-Exact Recompute PRNG & Symmetric Low-Precision Activation Codec" #DCFCE7 {
+  object "prng_split : 04::StatelessPrngSplitter" as PRNG #FFFFFF {
+    algo = Philox4x32_10 | key = 0x9E37_79B9 | counter = 42
+    recompute_parity = BitExactDropoutMask (Fwd == Recompute)
+    post_hoc_3_rng_branches = Eliminated
+  }
+
+  object "qcodec : 01::QuantCodecPair" as QCODEC #FEF3C7 {
+    spec = BlockQuantized(Mxfp4E2M1) | acc_dtype = ScalarDType::F32
+    encode = encode_from_f32(&f32, &mut u8, &mut scale_f32, RoundToOdd)
+    decode = decode_to_f32(&u8, &scale_f32, &mut f32)
+    asymmetric_use_scaling_drift = Impossible
+  }
+
+  PRNG -[hidden]right-> QCODEC
+}
+
+' Cross-Package Control Links
+DIP_PROF --> HIRSCH : "per-node quant cost &\nSQNR safety profile"
+HIRSCH --> PRNG : "binds stateless\nPhilox key/counter"
+HIRSCH --> QCODEC : "compresses PathId(241)\nsaved act (4x saving)"
+
+' Compact Vertical Stacking (< 3600px Width)
+Q_FOR -[hidden]down-> DINIC
+DIP_PROF -[hidden]down-> HIRSCH
+DINIC -[hidden]down-> PRNG
+HIRSCH -[hidden]down-> QCODEC
+
+legend bottom
+  **Atomic Snapshot 25 Invariants (L3a 08::RematPlanner + L3b 12 DIP — ADR-011 / ADR-018 / CA-06 / GATE-01)**
+  • **Strict Unidirectional DIP (CA-06)**: **08** owns **RematCostProfile**; L3b **12** constructs and injects it as **Option<&08::RematCostProfile>**, enforcing 0 Cargo cycles (**GATE-01**).
+  • **3-Tier Pure Rust Solver**: Flat-array **Dinic** (**edge^1**) + bug-free **Hirschberg** (**right_cap = C - best_split**, 8,064 <= 8,192 MiB) + **Binomial Revolve** (**O(log T)**) eliminate **pulp/CBC**.
+  • **Bit-Exact & Symmetric Recompute**: **StatelessPrngSplitter** guarantees identical dropout masks; **QuantCodecPair** enforces symmetric F32 scale encode/decode (**PathId(242)** kept BF16 due to SQNR 18.2 < 22 dB).
+endlegend
+
+@enduml

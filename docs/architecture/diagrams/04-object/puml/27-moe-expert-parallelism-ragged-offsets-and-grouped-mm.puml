@@ -1,0 +1,82 @@
+@startuml SynOP_Object_27_MoE_Expert_Parallelism_RaggedOffsets_And_GroupedMM
+title SynOP Object 27 — MoE Expert Parallelism (MoeRouter 16B Pre-Validation, RaggedOffsets, AllToAll & scaled_grouped_mm, t = moe 24, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 07::MoeRouterAndExperts & 01b::ScanSortOps Token Permutation" #ECFCCB {
+  object "router : MoeRouterAndExperts" as ROUTER #FFFFFF {
+    path = PathId(245) ("backbone::blocks.24.moe.router")
+    local_tokens = 4_096 | top_k = 2 -> 8_192 routed token-slots
+    experts = 64 total (EP = 8 ranks -> 8 local experts / rank)
+    ir_boundary_layout = ExpertMajor (Unified Flat | ExpertMajor)
+  }
+
+  object "perm_sort : 01b::ScanSortOps" as SORT #DBEAFE {
+    radix_sort = key(expert_id: u16), val(token_idx: i32)
+    exclusive_scan = builds RaggedOffsets[0..8] (i32)
+    alignment_padding = Pads Each Expert Group to Multiple of 16 Tokens
+    blocking_host_sync = Eliminated (Bounded Capacity)
+  }
+
+  object "align_guard : GroupedMm16BPreValidator" as ALIGN #FEE2E2 {
+    pre_check = "offset[e] % 16 == 0 && K % 16 == 0 && ptr % 16 == 0"
+    validated_experts = e = 16..23 (ep_rank = 2, 8 local groups)
+    q3_misaligned_crash = Blocked BEFORE Kernel Launch (Q3)
+  }
+
+  ROUTER --> SORT : "top-2 expert_ids"
+  SORT --> ALIGN : "verifies 16B\ngroup alignment"
+  ROUTER -[hidden]right-> SORT
+  SORT -[hidden]right-> ALIGN
+}
+
+package "L1 05::Linear SSA AllToAll Token Dispatch & RaggedOffsets (i32)" #E0F2FE {
+  object "a2a_disp : IrNode(comm.all_to_all.start)" as A2A #FFFFFF {
+    axis = ep_axis (8 ranks over NVLink / MNNVL)
+    send_splits = [1024, 1040, 1008, 1024, 1024, 1040, 1008, 1024] (sum = 8_192)
+    recv_local_buf = [8_192, 4_096] BF16 (67_108_864 B = 64 MiB)
+    linear_token = AsyncTokenId(22) [AffineExactlyOnce -> comm.wait]
+  }
+
+  object "ragged_off : RaggedOffsets" as RAGGED #FEF9C3 {
+    dtype = ScalarDType::I32 | len = 8 local experts (32 B device buf)
+    end_offsets = [1024, 2064, 3072, 4096, 5120, 6160, 7168, 8192]
+    all_16_aligned = true (1024%16 == 0 .. 8192%16 == 0)
+  }
+
+  A2A --> RAGGED : "pairs received 64 MiB\ntokens with i32 offsets"
+  A2A -[hidden]right-> RAGGED
+}
+
+package "L2 06::ScaledGroupedMmOp — Single-Launch Fused Expert GEMM & Reverse A2A Combine" #DCFCE7 {
+  object "gmm_op : ScaledGroupedMmOp" as GMM #FFFFFF {
+    expert_weights = [8, 4_096, 14_336] BlockQuantized(Mxfp8E4M3)
+    scaling_recipe = ScalingRecipe(BlockWise1x32, accum = ScalarDType::F32)
+    kernel_launches = 1 (vs 8 Serial Per-Expert GEMMs)
+    bwd_comm_adjoint = A2A <-> A2A (Symmetric Reverse Combine)
+    ready_token = HalEventToken(Cuda:2, s = 0, tl = 9904, slot = 14)
+  }
+}
+
+' Cross-Package Execution Links
+ALIGN --> A2A : "dispatches validated\n8,192 slots"
+RAGGED --> GMM : "drives 8 ragged\nexpert groups"
+A2A ..> GMM : "comm.wait(%tok_22)\nunlocks grouped GEMM"
+
+' Compact Vertical Stacking (< 3600px Width)
+ROUTER -[hidden]down-> A2A
+ALIGN -[hidden]down-> RAGGED
+A2A -[hidden]down-> GMM
+RAGGED -[hidden]down-> GMM
+
+legend bottom
+  **Atomic Snapshot 27 Invariants (L3a 07::MoE + L1 05::AllToAll + L2 06::grouped_mm — ADR-012 / ADR-019 / Q3)**
+  • **Host/Meta 16B Pre-Validation (Q3)**: **GroupedMm16BPreValidator** checks **offset[e] % 16 == 0** across all 8 local experts (**1024..8192**) before launch, eliminating silent **scaled_grouped_mm** UB.
+  • **Unified EP & Linear SSA AllToAll**: **ScanSortOps::radix_sort** + **exclusive_scan** feeds linear SSA **comm.all_to_all.start -> wait** (**64 MiB**, **AsyncTokenId(22)** consumed once).
+  • **Single-Launch Fused Expert GEMM**: **ScaledGroupedMmOp** executes all 8 MXFP8 experts in 1 kernel launch with F32 accumulation and symmetric **A2A <-> A2A** backward combine.
+endlegend
+
+@enduml
