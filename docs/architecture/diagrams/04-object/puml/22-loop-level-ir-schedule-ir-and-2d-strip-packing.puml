@@ -1,0 +1,76 @@
+@startuml SynOP_Object_22_Loop_Level_IR_ScheduleIR_And_2D_Strip_Packing
+title SynOP Object 22 — Backend Loop-Level IR, Roofline BackendCaps, Host ScheduleIR & 2D Strip-Packing Slab Plan (t = pass 29, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 09::Loop-Level IR & Roofline BackendCaps Cost Model (Zero SymPy / Zero patch.object)" #DBEAFE {
+  object "loop_ir : LoopLevelIr" as LOOP #FFFFFF {
+    index_arena = IndexExprArena (affine expr: i*4096 + j)
+    body_block = LoopSsaBlock (fused rmsnorm + swiglu, 14 SSA ops)
+    layout_freeze = BidirectionalFlexibleLayout (0 patch.object, I4)
+    bwd_stride_prop = AutoSymbolicStridePropagated
+  }
+
+  object "caps_cost : RooflineBackendCaps" as CAPS #FEF9C3 {
+    arch = TargetArchSpec(sm_90a) | warp_size = 32
+    max_shared_mem = 233_472 B (228 KiB) | max_args = 4_096 B
+    hw_features = [supports_pdl = true, supports_tma = true]
+    cost_terms = PeakMem + Bandwidth + RegPressure + DequantCost
+    unsafe_leaves_guard = ConservativeFallback (0 hardcoded sklearn tree)
+  }
+
+  LOOP --> CAPS : "evaluates fusion &\ntiling cost"
+  LOOP -[hidden]right-> CAPS
+}
+
+package "Neutral Host ScheduleIR (Single-Pass Emit — Zero 94K-LOC Jinja2 / 2-Pass DualIndentedBuffer)" #FEF3C7 {
+  object "sched_ir : HostScheduleIr" as SCHED #FFFFFF {
+    op_stream = [Alloc(b0), Launch(k0), Alloc(b1), Launch(k1), EventRecord(e0), Free(b0), Reuse(b1->b2), EventWait(e0)]
+    emit_passes = 1 (Single-Pass Rust Emitter, I8 fixed)
+    sync_token_type = HalEventToken (24B Copy)
+    target_independent = true (Shared by JIT & Standalone AOT)
+  }
+}
+
+package "L1 04::INPL — O(log N) Peak Estimate & 2D Strip-Packing Single-Slab Memory Plan" #DCFCE7 {
+  object "peak_tree : EfficientPeakEstimate" as PEAK #FFFFFF {
+    structure = O(log N) SegmentTree (24 tensor intervals)
+    managed_ranges = ReverseAliasLivenessExtension (views extend base)
+    peak_live_bytes = 94_371_840 (90 MiB)
+    watermark_decay = Enabled
+  }
+
+  object "strip_plan : SingleSlabStripPlan" as STRIP #F0FDF4 {
+    algorithm = 2D Strip-Packing (Lifetime x Bytes) Best-Fit
+    slab_total_bytes = 100_663_296 (96 MiB single VA slab)
+    slot_b0 = [t = 0..2, offset = 0x0000_0000, 32 MiB]
+    slot_b1 = [t = 1..4, offset = 0x0200_0000, 56 MiB]
+    slot_b2 = [t = 3..5, offset = 0x0000_0000, 32 MiB (Reuses b0!)]
+    per_op_allocator_calls = 0 (Static Offsets Bound)
+  }
+
+  PEAK --> STRIP : "feeds exact alias-extended\nlifetime intervals"
+  PEAK -[hidden]right-> STRIP
+}
+
+' Cross-Package Lowering Links
+CAPS --> SCHED : "emits neutral\nHost ScheduleIR"
+SCHED --> PEAK : "analyzes Alloc/Free\ninterval peaks"
+
+' Compact Vertical Stacking (< 3600px Width)
+LOOP -[hidden]down-> SCHED
+CAPS -[hidden]down-> SCHED
+SCHED -[hidden]down-> PEAK
+SCHED -[hidden]down-> STRIP
+
+legend bottom
+  **Atomic Snapshot 22 Invariants (L3a 09 + L1 04::INPL — ADR-008 / ADR-010 / I4 / I8)**
+  • **Index-Body Split Loop-IR**: Separates **IndexExprArena** from **LoopSsaBlock** with bidirectional **FlexibleLayout** freeze (eliminating **patch.object** monkey-patches, I4).
+  • **Roofline Guardrails & Neutral ScheduleIR**: **BackendCaps** models memory/bandwidth/register/dequant costs with conservative **unsafe_leaves** fallback, emitting single-pass **ScheduleIR** (eliminating 94K-LOC Jinja2, I8).
+  • **2D Strip-Packing Single Slab**: **O(log N) EfficientPeakEstimate** + **ManagedTensorRanges** packs **b0/b1/b2** into one **96 MiB** VA slab (**b2** reuses **b0** offset **0x0** at **t=3** with 0 runtime allocs).
+endlegend
+
+@enduml

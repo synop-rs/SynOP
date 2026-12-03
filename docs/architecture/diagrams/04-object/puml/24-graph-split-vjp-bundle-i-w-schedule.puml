@@ -1,0 +1,82 @@
+@startuml SynOP_Object_24_Graph_SplitVjpBundle_I_W_Schedule
+title SynOP Object 24 — Graph-Mode 3-IrModuleId SplitVjpBundle (F / I: dX / W: dW) for ZeroBubble & DualPipeV (t = mb 3, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 08::VjpGraphTransformer — First-Class SSA Split-Backward (100% JIT/AOT Parity)" #DBEAFE {
+  object "vjp_xform : VjpGraphTransformer" as XFORM #FFFFFF {
+    entry_call = split_vjp_ir(fwd = IrModuleId(7), SplitVjpOpts)
+    jit_aot_parity = 100% (StaticBinaryLauncher & SynopModelContainer)
+    eliminated_bugs = [P1_DoubleAccum, P2_ViewDetach, P3_Stage0Skip, P6_NoCompile]
+    explicit_ssa_emit = Fusible sum_to & CastOp (Zero Implicit Fixup)
+  }
+
+  object "bundle_mb3 : SplitVjpBundle" as BUNDLE #FEF9C3 {
+    fwd_augmented_ir = IrModuleId(12) [F: Forward + Save]
+    bwd_input_ir = IrModuleId(13) [I: dOut -> (dX, boundary_grads)]
+    bwd_weight_ir = IrModuleId(14) [W: (saved_acts, boundary_grads) -> dW]
+    liveness_slots = ActivationSlotMap (8 slots, F..W inclusive)
+  }
+
+  XFORM --> BUNDLE : "emits 3-module\nSplitVjpBundle"
+  XFORM -[hidden]right-> BUNDLE
+}
+
+package "3 Decoupled SSA IrModules (F / I / W) & Algebraic Redistribute Adjoints" #ECFCCB {
+  object "mod_fwd : IrModule(12) [F]" as MOD_F #FFFFFF {
+    outputs = (y_out -> Stage 2, saved_acts[0..4])
+    grad_anchors = PathId(241) [PROBE_TRANSPARENT]
+    saved_bytes = 67_108_864 (64 MiB pinned until W finishes)
+  }
+
+  object "mod_bwd_i : IrModule(13) [I: dX]" as MOD_I #FFF7ED {
+    inputs = (dOut from Stage 2, w_transposed)
+    outputs = (dX -> Stage 0 [Critical Path], boundary_grads[0..2])
+    pipeline_priority = Immediate (Unblocks Stage 0 -> Zero Bubble)
+    redist_adjoint = AllGather(Fwd) -> ReduceScatter(Bwd I)
+  }
+
+  object "mod_bwd_w : IrModule(14) [W: dW]" as MOD_W #DCFCE7 {
+    inputs = (saved_acts[0..4], boundary_grads[0..2])
+    outputs = dW_accum (GradPath -> PathId(241))
+    pipeline_priority = Deferred to Pipeline Bubble Slot (DualPipeV / ZB-H2)
+    on_complete = Releases saved_acts[0..4] (64 MiB freed)
+  }
+
+  MOD_F -[hidden]right-> MOD_I
+  MOD_I -[hidden]right-> MOD_W
+  MOD_F ..> MOD_W : "saved_acts[0..4]\n(64 MiB)"
+  MOD_I ..> MOD_W : "boundary_grads[0..2]"
+}
+
+package "Pipeline Activation Liveness Map (F..W Inclusive -> Feeds 08::RematPlanner)" #FEF3C7 {
+  object "slot_map : ActivationSlotMap" as SMAP #FFFFFF {
+    live_interval = "F(mb=3) -> I(mb=3) -> W(mb=3) [Inclusive]"
+    active_slots = 8 in-flight microbatches (512 MiB total)
+    consumer = 08::RematerializationPlanner (PipelineActivationLiveness)
+    comm_adjoints = [AG <-> RS, AR <-> Id, A2A <-> A2A]
+  }
+}
+
+' Ownership Links
+BUNDLE --> MOD_F : "fwd_augmented_ir"
+BUNDLE --> MOD_I : "bwd_input_ir [I]"
+BUNDLE --> MOD_W : "bwd_weight_ir [W]"
+BUNDLE --> SMAP : "liveness_slots"
+
+' Compact Vertical Stacking (< 3600px Width)
+XFORM -[hidden]down-> MOD_F
+BUNDLE -[hidden]down-> MOD_I
+MOD_I -[hidden]down-> SMAP
+
+legend bottom
+  **Atomic Snapshot 24 Invariants (L3a 08::SplitVjpBundle — ADR-002 / ADR-011 / CA-07 / P1..P6)**
+  • **First-Class 3-IrModule Split**: Decouples **F (12)**, **I: dX (13)**, and **W: dW (14)** directly in SSA IR with 100% JIT/AOT parity, eliminating eager-only pipeline hacks (**P1/P2/P3/P6**).
+  • **Zero-Bubble Critical Path**: **mod_bwd_i [I]** sends **dX** immediately to upstream Stage 0 while deferring **mod_bwd_w [W]** into pipeline bubble slots (**DualPipeV / ZB-H2**).
+  • **Exact F..W Liveness Accounting**: **ActivationSlotMap** tracks saved tensors strictly across **F..W** inclusive and supplies algebraic **Redistribute** adjoints (**AG<->RS**, **AR<->Id**, **A2A<->A2A**).
+endlegend
+
+@enduml

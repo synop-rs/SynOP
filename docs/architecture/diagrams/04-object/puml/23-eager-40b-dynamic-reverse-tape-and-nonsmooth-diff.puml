@@ -1,0 +1,80 @@
+@startuml SynOP_Object_23_Eager_40B_DynamicReverseTape_And_NonSmooth_Diff
+title SynOP Object 23 — Eager 40B Versionless DynamicReverseTape, Lock-Free DualTensor & NonSmoothDiffEngine (t = bwd 84, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 08::DynamicReverseTape — 40B Compact Arena Node (Zero 40B mutex_ / Zero 128B Hooks)" #ECFCCB {
+  object "tape_0 : DynamicReverseTape" as TAPE #FFFFFF {
+    arena = Vec<TapeNode> (len = 128, elem = 40B, total = 5_120 B)
+    per_node_mutex_bytes = 0 (vs 40B PyTorch Node)
+    per_node_hook_bytes = 0 (vs 128B PyTorch Node)
+    reentry_policy = LeakFreeScopedReentry (B6 MAX_DEPTH=60 fixed)
+    drop_policy = NonRecursiveHeapStackDrop (0 StackOverflow)
+  }
+
+  object "node_84 : TapeNode" as NODE #FEF9C3 {
+    repr = C | size_bytes = 40 (align = 8)
+    op = OpCode(53) ("heaviside_surrogate") | topo_depth = 84
+    edge_offset = 160 | edge_len = 2 | flags = 0x0003
+    saved_slot = 41 | path_id = PathId(241)
+    pruning = 2-Pass exec_info (unreachable -> Option<NodeId>::None, B5)
+  }
+
+  object "saved_41 : SavedSlot" as SAVED #FFFFFF {
+    version_counter_bytes = 0 (Versionless NodeId Ref — 0 312B ViewMeta)
+    consume_rule = SavedSlot::take() [Single-Use Immediate Free]
+    save_timing = Option2_PostCastQuant (Low-Prec BF16/FP8 Saved)
+    meta_hoisted = (SymShape, StorageFormat) | state_slot_separated = true
+  }
+
+  TAPE --> NODE : "arena[84]\n(40B compact)"
+  NODE --> SAVED : "saved_slot = 41"
+  NODE -[hidden]right-> SAVED
+}
+
+package "Unique-Owner Leaf Stealing, Scoped Lock-Free DualTensor & NonSmoothDiffEngine" #FEF3C7 {
+  object "leaf_acc : LeafGradAccumulator" as LEAF #DCFCE7 {
+    leaf_grad = Arc<UnifiedBuffer>(strong = 1 -> ZeroCopyMoveSteal)
+    disallow_implicit_accum = true (Explicit Accum Guard)
+    layout_contract = MatchesParamLayout
+  }
+
+  object "dual_t : DualTensor" as DUAL #DBEAFE {
+    primal = Tensor(BF16, [8, 512])
+    tangents = SmallVec<[(DiffLevelId(0), t0), (DiffLevelId(1), t1)]>
+    global_ad_levels_race = Eliminated (Scoped Lock-Free)
+    dispatch = NonVirtualRustEnum (has_same_meta 1-Pass View)
+  }
+
+  object "nsm_eng : NonSmoothDiffEngine" as NSM #FFFFFF {
+    qat_ste = DualAxisQuantizeOp (FakeQuant / ScaledFp8 + DelayedAmax)
+    snn_surrogate = SurrogateKind::ATan(alpha = 2.0) [SURROGATE_ADJOINT]
+    local_trace = LocalEligibilityTrace (e-prop / OTTT O(1)-Mem)
+    adjoint_core = Shared PrimitiveAdjointRegistry (Eager/Graph Parity)
+  }
+
+  LEAF -[hidden]right-> DUAL
+  DUAL -[hidden]right-> NSM
+}
+
+' Cross-Package Execution Links
+NODE --> NSM : "dispatches SURROGATE_ADJOINT\n(ATan alpha=2.0)"
+NODE --> LEAF : "Arc==1 move-steal\nto leaf grad"
+DUAL ..> NSM : "forward-mode JVP\nthrough surrogate"
+
+' Compact Vertical Stacking (< 3600px Width)
+TAPE -[hidden]down-> NODE
+NODE -[hidden]down-> LEAF
+SAVED -[hidden]down-> NSM
+
+legend bottom
+  **Atomic Snapshot 23 Invariants (L3a 08::DynamicReverseTape & NonSmoothDiff — ADR-011 / ADR-018 / B5 / B6)**
+  • **40B Compact Arena Tape**: Eliminates 464B PyTorch **Node** bloat (**0B** mutex, **0B** hook containers, **0B** version counters), using **topo_depth** O(1) pruning and non-recursive heap-stack **Drop**.
+  • **Zero-Copy Leaf Stealing & Post-Quant Save**: Unique-owner **Arc==1** moves directly into leaf gradients; **SavedSlot::take()** frees activations immediately after single use.
+  • **Unified Non-Smooth & Arbitrary-Depth Forward AD**: **NonSmoothDiffEngine** unifies QAT STE + SNN Surrogates + O(1) **e-prop**, while **DualTensor** nests **DiffLevelId(u32)** lock-free.
+endlegend
+
+@enduml
