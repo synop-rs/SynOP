@@ -1,0 +1,134 @@
+@startuml SynOP_Object_02_Static_Core_Op_Table_And_Monoid_Pruning
+title SynOP Object 02 — Static CORE_OP_TABLE Bootstrap, Fixed OpFlags(u64) & Monoid Feature Pruning (t = boot + 0.02 ms, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Foundation 01b synop-opschema — Explicit Bootstrap & Compile-Time Monoid Pruning (no_std)" #E2E8F0 {
+  object "init_gate : OnceLock<RuntimeInitStamp>" as INIT_GATE #FFFFFF {
+    entry_fn = synop_runtime_init() [explicit call]
+    state = Initialized (AtomicU8::Release)
+    init_elapsed_ns = 18_420
+    ctor_init_array_entries = 0 (Zero .init_array / Zero #[ctor])
+    whole_archive_required = false (ThinLTO --gc-sections safe)
+    table_ptr = &CORE_OP_TABLE (0x0048_1000 in .rodata)
+  }
+
+  object "prune_cfg : OrthogonalFeaturePruner" as PRUNER #FEF3C7 {
+    evaluation_phase = CompileTime (const ENABLED_OPS)
+    profile = EdgeAotInference
+    op_axis = [ops-core=on, ops-linalg=on, ops-sdpa=on]
+    dtype_axis = [dtype-fp8=on, dtype-gguf=on, dtype-mxfp4=on]
+    mode_axis = [train=false, inspect=false]
+    total_defined_ops = 112 (define_opset! proc-macro AST)
+    pruned_dead_ops = 48 (compile-time stripped)
+    enabled_ops = 64 | yaml_parsers = 0 | schema_kind_explosion = 0
+  }
+
+  object "core_tbl : CORE_OP_TABLE" as CORE_TBL #FFFFFF {
+    rust_type = &'static [OpDescriptor]
+    section = .rodata (immutable, heap_alloc = 0B)
+    base_addr = 0x0048_1000
+    len = 64 | elem_size_bytes = 64 | total_bytes = 4_096
+    opcode_range = OpCode(0x0000..0x7FFF) [Core Reserved]
+    lookup = O(1) direct index CORE_OP_TABLE[opcode as usize]
+  }
+
+  INIT_GATE --> CORE_TBL : "explicit reference\n(pins .rodata)"
+  PRUNER --> CORE_TBL : "emits const\nENABLED_OPS"
+  INIT_GATE -[hidden]right-> PRUNER
+}
+
+package "Frozen .rodata OpDescriptor Entries — Immutable Bit Positions OpFlags(u64)" #DCFCE7 {
+  object "op_19 : OpDescriptor" as OP_19 #FFFFFF {
+    slot = CORE_OP_TABLE[19] | size_bytes = 64
+    opcode = OpCode(19) | name = "quant_matmul"
+    flags = OpFlags(0x0000_0201)
+    bits = PURE(1<<0) | QUANT_FUSIBLE(1<<9)
+    layout = LayoutContract::BlockAligned(256)
+    adjoint = AdjointPolicy::AlgebraicVjp
+    infer_meta_fn = 0x0040_8A10
+  }
+
+  object "op_47 : OpDescriptor" as OP_47 #FFFFFF {
+    slot = CORE_OP_TABLE[47] | size_bytes = 64
+    opcode = OpCode(47) | name = "deform_sample_aggregate"
+    flags = OpFlags(0x0001_C001)
+    bits = PURE(1<<0) | IRREGULAR_GATHER(1<<14) | FP32_COORD_REQUIRED(1<<15) | CHANNEL_LAST_PREFERRED(1<<16)
+    layout = LayoutContract::Contiguous (NHWC / NDHWC)
+    adjoint = AdjointPolicy::AlgebraicVjp
+    infer_meta_fn = 0x0040_93C0
+  }
+
+  object "op_53 : OpDescriptor" as OP_53 #FFFFFF {
+    slot = CORE_OP_TABLE[53] | size_bytes = 64
+    opcode = OpCode(53) | name = "heaviside_surrogate"
+    flags = OpFlags(0x0000_1003)
+    bits = PURE(1<<0) | POINTWISE(1<<1) | SURROGATE_ADJOINT(1<<12)
+    layout = LayoutContract::AnyStrided
+    adjoint = AdjointPolicy::Surrogate(SurrogateKind::ATan)
+    infer_meta_fn = 0x0040_9710
+  }
+
+  OP_19 -[hidden]right-> OP_47
+  OP_47 -[hidden]right-> OP_53
+}
+
+package "5-Axis Numeric Safety SSOT, 32B ExecutionContext & Single-AST Multi-Surface Stamp" #FEF9C3 {
+  object "npol_deform : FiveAxisNumericPolicy" as NPOL #FFFFFF {
+    section = .rodata (backend-agnostic SSOT)
+    axis1_promote = KeepCoordF32
+    axis2_lower = AllowFeatures(BF16 | F8E4M3FN)
+    axis3_coord_quantize = Forbidden (FP32_COORD_REQUIRED)
+    axis4_accum = ScalarDType::F32
+    axis5_bwd_accum = ScalarDType::F32
+    tls_autocast_dep = 0
+  }
+
+  object "exec_ctx : ExecutionContext" as EXEC_CTX #FFFFFF {
+    repr = C, Copy | size_bytes = 32 | align = 8
+    precision = PrecisionPolicy::MixedBf16
+    denormal = DenormalMode::FlushToZero
+    deterministic = true | _pad = 0
+    sm_carveout = 4 | sdpa_pref = SdpaBackendPref::FlashAuto
+    probe_mask = 0x0000_0000_0000_0000 (0.0% Probe Bypass)
+    tls_global_reads = 0
+  }
+
+  object "ast_stamp : CAbiAndBindingsAstFeed" as AST_FEED #DBEAFE {
+    source = define_opset! proc-macro AST (Single Source)
+    synop_h_sha256_prefix = 0x91C4_E02B
+    py_pyi_sync = Verified (xtask codegen --check)
+    java_panama_sync = Verified
+    cpp20_hpp_sync = Verified
+    ts_dts_napi_sync = Verified (tsc ~--noEmit ~--strict)
+  }
+
+  NPOL -[hidden]right-> EXEC_CTX
+  EXEC_CTX -[hidden]right-> AST_FEED
+}
+
+' Ownership & Static Pointer Links
+CORE_TBL --> OP_19 : "[19]"
+CORE_TBL --> OP_47 : "[47]"
+CORE_TBL --> OP_53 : "[53]"
+OP_47 --> NPOL : "numeric_policy\n(&'static)"
+CORE_TBL ..> AST_FEED : "single-AST\nbuild parity"
+NPOL ..> EXEC_CTX : "evaluated with\nimmutable 32B ctx"
+
+' Compact Vertical Stacking (< 3600px Width)
+CORE_TBL -[hidden]down-> OP_47
+OP_19 -[hidden]down-> NPOL
+OP_47 -[hidden]down-> EXEC_CTX
+OP_53 -[hidden]down-> AST_FEED
+
+legend bottom
+  **Atomic Snapshot 02 Invariants (Foundation 01b synop-opschema — ADR-008 / ADR-018 / GATE-01 / R-00-1..R-00-3)**
+  • **Zero .init_array / Zero #[ctor]**: **synop_runtime_init()** (**OnceLock**) explicitly pins **.rodata CORE_OP_TABLE** (64 ops x 64B = 4,096B, 0B heap), surviving ThinLTO **--gc-sections** without whole-archive hacks.
+  • **Fixed-Bit OpFlags(u64)**: Non-reassigned bit positions (**0x0201**, **0x0001_C001**, **0x1003**) drive O(1) fusion, **FP32_COORD_REQUIRED** enforcement (**FiveAxisNumericPolicy**), and surrogate adjoint dispatch.
+  • **Zero TLS Drift**: Explicit **32B Copy ExecutionContext** replaces mutable TLS autocast/backend flags; **define_opset!** single AST guarantees zero drift across C99, Python, Java, C++20, and TypeScript.
+endlegend
+
+@enduml

@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 10 Detailed Object Views (`01`–`10`)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Wave 1 `01`–`03` Complete)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -17,12 +17,12 @@ docs/architecture/
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
-├── 08-object-architecture.md        # UML Object View (10 Concrete Runtime Instance Snapshots: 01..10)
+├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Wave 1 Complete)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
-    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 객체도 — 런타임 스냅샷 (10, 완료)
+    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Wave 1: 01–03 완료)
     ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
@@ -91,18 +91,13 @@ docs/architecture/
 - [19-framework-control-and-transactions](diagrams/03-component/puml/19-framework-control-and-transactions.puml) ([PNG](diagrams/03-component/rendered/19-framework-control-and-transactions.png))
 - [20-framework-workflow-plugins](diagrams/03-component/puml/20-framework-workflow-plugins.puml) ([PNG](diagrams/03-component/rendered/20-framework-workflow-plugins.png))
 
-### 04. Object Diagrams (`diagrams/04-object/`) — 10 Detailed Runtime Instance Snapshots (`01`–`10`)
+### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Wave 1 `01`–`03` Complete)
 상세 명세: [08-object-architecture.md](08-object-architecture.md) · [diagrams/04-object/README.md](diagrams/04-object/README.md)
-- [01-quantized-tensor-and-memory-pool-snapshot](diagrams/04-object/puml/01-quantized-tensor-and-memory-pool-snapshot.puml) ([PNG](diagrams/04-object/rendered/01-quantized-tensor-and-memory-pool-snapshot.png)) — `t = 8812`: GGUF `Q4_K` `QuantLayoutDescriptor` · `112B` `TensorMeta` · `InlineShapeStrides` · O(1) 불변 `Arc` `cow_clone` · `VmmExpandableSegment` · `AutoStreamUseTracker` · HoL-Free `DeviceDeferredFreeQueue` (`HalEventToken`)
-- [02-parallel-cpu-numa-and-pal-snapshot](diagrams/04-object/puml/02-parallel-cpu-numa-and-pal-snapshot.puml) ([PNG](diagrams/04-object/rendered/02-parallel-cpu-numa-and-pal-snapshot.png)) — `t = 402`: 32코어 2-NUMA 3-파티션(`Inference`/`Inspect`/`Io`) · 0B 힙 스택 `SyncBarrier` · First-Touch 2 MiB THP · 13-Row `synop-hal::pal` (`FutexWord`/`ForkGuard`/`DynamicLib`) 단일 OS 방화벽 · 무-OpenMP
-- [03-lazy-ssa-graph-and-arena-ir-snapshot](diagrams/04-object/puml/03-lazy-ssa-graph-and-arena-ir-snapshot.puml) ([PNG](diagrams/04-object/rendered/03-lazy-ssa-graph-and-arena-ir-snapshot.png)) — `eval_gen = 512`: `EvalBoundaryTrigger` 1회 `CompileContext`(`sig = 0x0`) · Dense Arena `IrModule` · Pure Rust `SymEngine` · 보수적 `PointsToAliasDb` (`TooHard -> SafeCopy`) · 7계층 `GuardKey` → `ArcSwap<GuardProgram>` · `StaticBinaryLauncher<4>` / AOT `SynopModelContainer`
-- [04-dual-autograd-split-vjp-and-remat-snapshot](diagrams/04-object/puml/04-dual-autograd-split-vjp-and-remat-snapshot.puml) ([PNG](diagrams/04-object/rendered/04-dual-autograd-split-vjp-and-remat-snapshot.png)) — `mb = 3`: 40B 버전리스 `DynamicReverseTape` · 3-`IrModuleId` `SplitVjpBundle` (`fwd`/`I`/`W`) · `NonSmoothDiffEngine` (`ATan`/`QAT`/`e-prop`) · Dinic+Hirschberg+`BinomialRevolve` · `StatelessPrngSplitter` · `12 → 08::RematCostProfile` 단방향 DIP
-- [05-spmd-devicemesh-fsdp-and-linear-comm-snapshot](diagrams/04-object/puml/05-spmd-devicemesh-fsdp-and-linear-comm-snapshot.puml) ([PNG](diagrams/04-object/rendered/05-spmd-devicemesh-fsdp-and-linear-comm-snapshot.png)) — `mb = 3, comm_epoch = 3`: 8-GPU CuTe `DeviceMeshTopology` · 직교 `StridedShard`+`ShardOrder` · 선형 SSA `(TensorVal, AsyncToken)` · 고정 `ArenaSlotBinding` (`zero_resize = true`) · 3-레인 `StreamRole` 중첩 · `CollectiveHandle` 30s 리스 & `CollectiveFlightRecord` SWAR NaN
-- [06-zero-cost-probe-and-forensics-snapshot](diagrams/04-object/puml/06-zero-cost-probe-and-forensics-snapshot.puml) ([PNG](diagrams/04-object/rendered/06-zero-cost-probe-and-forensics-snapshot.png)) — `t = step 1024`: `ActiveSessionRegistry` (`StepBoundaryMarker`, `l6_spy_hooks = 0`) · 락프리 `ThreadLocalSubqueue` · `PinnedStagingRing(K=3)` DMA 오프로드 · `GradTap(PreSync)` 1-bit MTA · N-Shadow `sqnr_db = 19.4` · SNN/GNN/Deformable 포렌식 · `08::RematCostProfile` DIP · Arrow SoA
-- [07-disaggregated-serve-paged-kv-rdma-snapshot](diagrams/04-object/puml/07-disaggregated-serve-paged-kv-rdma-snapshot.puml) ([PNG](diagrams/04-object/rendered/07-disaggregated-serve-paged-kv-rdma-snapshot.png)) — `t = iter 512`: 부팅 1회 KV 슬랩 MR (`mr_id = 0x01`) · 양측 `PageLeaseGuard(DMA_READ | DMA_WRITE)` · 4-스팬 병합 `VerifiedRemoteSlabGrant(mTLS+HMAC)` · CQ/`eventfd = 19` 0.0 ms 입장 · `PeerIsolatedTransportAborted` · `PagedStatePool` 동시 스트리밍 SNN
-- [08-l6-control-transaction-dcp-rollback-snapshot](diagrams/04-object/puml/08-l6-control-transaction-dcp-rollback-snapshot.puml) ([PNG](diagrams/04-object/rendered/08-l6-control-transaction-dcp-rollback-snapshot.png)) — `t = tx 409`: L6 전속(`<<optional feature: framework>>`) mTLS/UDS `ControlPlaneRuntime` · `PolicyGuardEngine` → `ControlTransaction` → `PathPrecisionEntry` 원자 승격 · Zero-Pickle `SynopCheckpointManifestHeader` CAS `CURRENT` · `ElasticRendezvousPlugin` · `02::pal::SharedMemIpc` 비자폭 `WorkerWatchdogPlugin`
-- [09-four-language-ffi-and-edel-lifetime-snapshot](diagrams/04-object/puml/09-four-language-ffi-and-edel-lifetime-snapshot.puml) ([PNG](diagrams/04-object/rendered/09-four-language-ffi-and-edel-lifetime-snapshot.png)) — `t = dl_tx 8812`: 4-언어 프런트엔드(Python 3.13t No-GIL `DLPack v1.3` · Java JDK 22 Panama · TypeScript Node 22 N-API v9 `Symbol.dispose` · C++20 8B `-fno-rtti -fno-exceptions`) · 순수 C99 `libsynop` (≤512 심볼, L6 0건) · 256B `SynopTensorDesc` · 양방향 `SynopExternalDeleter` → `HalEventToken(8812)` GPU UAF 봉쇄
-- [10-irregular-snn-gnn-deformable-runtime-snapshot](diagrams/04-object/puml/10-irregular-snn-gnn-deformable-runtime-snapshot.puml) ([PNG](diagrams/04-object/rendered/10-irregular-snn-gnn-deformable-runtime-snapshot.png)) — `IrModuleId(11)`: 단일 `UnifiedProcessor & SymEngine` 3-레인 공존 — SNN(`BitPacked1` 32× 절감 · 순수 `SpikingStateSlot` · `BinomialRevolve`) · GNN(`06::GraphTopology` 0B NN · Zero-edge-HBM `FusedGspmmOp` · L6 `GraphNeighborSampler`) · Deformable/FNO(Zero-`im2col` `NHWC` `FP32_COORD_REQUIRED` · 동적 `cuFFT` `rfft_nd`)
+- **Wave 1 — Foundation (`01`–`03`, Complete)**:
+  - [01-tensor-meta-quant-layout-and-cow-clone](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png)) — `t = mb0`: `112B` `TensorMeta` · `88B` `InlineShapeStrides(<=5D)` · GGUF `Q4_K` 논리 `(4096, 14336)` `QuantLayoutDescriptor` · `G1-Q1` `BlockAlignmentGuard` · `10-Attr` 순수 정수 `FloatSpec` · O(1) 불변 `Arc` `cow_clone`
+  - [02-static-core-op-table-and-monoid-pruning](diagrams/04-object/puml/02-static-core-op-table-and-monoid-pruning.puml) ([PNG](diagrams/04-object/rendered/02-static-core-op-table-and-monoid-pruning.png)) — `t = boot + 0.02 ms`: `synop_runtime_init()` (`OnceLock`, `.init_array`/`#[ctor]` 0건) · `.rodata CORE_OP_TABLE` (64×64B, 0B heap) · `OrthogonalFeaturePruner` · 고정 비트 `OpFlags(u64)` · `FiveAxisNumericPolicy` · `32B Copy ExecutionContext` · 단일 AST 4언어 코드젠
+  - [03-dynamic-oot-extension-arcswap-registry](diagrams/04-object/puml/03-dynamic-oot-extension-arcswap-registry.puml) ([PNG](diagrams/04-object/rendered/03-dynamic-oot-extension-arcswap-registry.png)) — `t = boot + 42.7 ms`: `02::pal::DynamicLib` `synop_plugin_init` · `OpCode(0x0000..0x7FFF)` 코어 불변(`OpNameCollision` 차단) · 콜드 `Mutex` + 핫패스 무잠금 `ArcSwap<ExtOpRegistry>` RCU 스왑 · `gen 1` 안전 회수
+- **Waves 2–21 (`04`–`64`, Scheduled)**: L0 HAL(`04`–`09`) · L1 Compute(`10`–`16`) · L2 Tensor(`17`–`18`) · L3a NN/Compiler(`19`–`27`) · L3b Inspect(`28`–`31`) · L4 Model(`32`–`33`) · L5 Serve(`34`–`39`) · Interop-1/2(`40`–`47`) · L6 Framework(`48`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
 
 ### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
 - [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))

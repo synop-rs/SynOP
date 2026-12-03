@@ -1,0 +1,155 @@
+@startuml SynOP_Object_01_TensorMeta_QuantLayout_And_CowClone
+title SynOP Object 01 — TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (t = mb0, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L2 synop-tensor — Quantized Weight Handle (0B Autograd / 0B PyObjectSlot)" #FFEDD5 {
+  object "w_down : Tensor" as W_DOWN #FFFFFF {
+    size_bytes = 128 (align = 8)
+    path_id = PathId(241)
+    path = "backbone::blocks.24.mlp.down_proj"
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    storage_ptr = Arc<UnifiedBuffer>(strong = 1, weak = 0)
+    autograd_meta_bytes = 0 (INV-3)
+    pyobject_slot_bytes = 0 (INV-3)
+  }
+
+  object "meta_w : TensorMeta" as META_W #FFFFFF {
+    size_bytes = 112 (const_assert <= 128B, align = 8)
+    storage_offset = 0
+    format = StorageFormat::BlockQuantized(GgufQ4K)
+    flags = LayoutFlags(CONTIGUOUS | NON_OVERLAPPING)
+    sharding = Some(ShardingSpecId(14))
+  }
+
+  object "shape_w : InlineShapeStrides" as SHAPE_W #FEF3C7 {
+    size_bytes = 88 (inline <= 5D, heap_alloc = 0B)
+    variant = Inline { rank: 2 }
+    dims = [4096, 14336, 0, 0, 0]
+    strides = [14336, 1, 0, 0, 0]
+    overflow_policy = Box<[i64]> only when rank > 5
+  }
+
+  object "qlay_w : QuantLayoutDescriptor" as QLAY_W #E2E8F0 {
+    logical_shape = (4096, 14336)
+    scheme = QuantBlockSpec::GgufQ4K
+    block_elems = 256
+    block_bytes = 144
+    total_blocks = 229_376 (4096 * 14336 / 256)
+    physical_bytes = 33_030_144 (229_376 * 144)
+    k_div_2_hack = false (Zero Physical Dim Mutation)
+  }
+
+  W_DOWN --> META_W : "meta (inline value)"
+  META_W --> SHAPE_W : "shape_strides (inline)"
+  META_W --> QLAY_W : "quant_layout / Some(...)"
+}
+
+package "Foundation 01 synop-dtype — BlockAlignmentGuard (G1-Q1) & 10-Attr Pure-Int FloatSpec (no_std)" #E2E8F0 {
+  object "align_guard : BlockAlignmentGuard" as ALIGN_G #FFFFFF {
+    rule = inner_offset % block_elems == 0 && inner_len % block_elems == 0
+    req_ok = slice([0..2048, 0..14336]) -> Ok(ZeroCopyView)
+    req_bad = slice([0..4096, 128..14336]) -> Err(UnalignedBlockSlice)
+    bad_remedy = RequireExplicit(lazy_dequant = true)
+    implicit_dequant_oom = blocked
+  }
+
+  object "fspec_fp4 : FloatSpec" as FSPEC #FEF9C3 {
+    spec_id = FP4_E2M1FN (Sub-Byte Isolated from Dense ScalarDType)
+    exp_bits = 2 | mantissa_bits = 1 | bias = 1
+    has_inf = false | has_nan = false | supports_subnormal = true
+    is_signed = true | overflow = OverflowPolicy::Saturate
+    zero = ZeroPolicy::SignedZero | nan_enc = NanEncoding::IeeePayload
+    pure_int_no_std = true (u32::leading_zeros, mxcsr_dep = 0)
+    canonical_qnan_f32 = 0x7FC0_0000
+  }
+
+  object "codec_mx : QuantCodecPair" as CODEC #FEF9C3 {
+    storage_format = BlockQuantized(Mxfp4E2M1)
+    rounding = RoundingMode::RoundToOdd (No Double-Round)
+    encode_from_f32 = symmetric scale_out: &mut [f32]
+    decode_to_f32 = symmetric f32 scale restore
+    fw_bw_asymmetric_drift = impossible
+  }
+
+  ALIGN_G -[hidden]down-> FSPEC
+  FSPEC --> CODEC : "SSOT spec"
+}
+
+package "L2 synop-tensor — O(1) Immutable Arc cow_clone (Dense FP8 Activation)" #FFEDD5 {
+  object "act_h : Tensor" as ACT_H #FFFFFF {
+    size_bytes = 128 (align = 8)
+    path_id = PathId(240)
+    path = "backbone::blocks.24.mlp.swiglu_out"
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    storage_ptr = Arc<UnifiedBuffer>(strong = 2, weak = 0)
+    autograd_meta_bytes = 0
+  }
+
+  object "act_h_clone : Tensor" as ACT_CLONE #FFFFFF {
+    origin = cow_clone(&act_h) [O(1) Arc::clone]
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    storage_ptr = Arc<UnifiedBuffer>(strong = 2, weak = 0)
+    eager_hbm_copy = false
+    inplace_write_rule = Forbidden(strong == 2 -> AllocNewOutput)
+  }
+
+  object "meta_act : TensorMeta" as META_ACT #FFFFFF {
+    size_bytes = 112 (const_assert <= 128B)
+    shape = Inline { rank: 3, dims: [8, 512, 14336] }
+    strides = [7_340_032, 14336, 1]
+    format = StorageFormat::Dense(ScalarDType::F8E4M3FN)
+    abi_tag = SynopDTypeTag(32) [u32, byte-addressable >= 8b]
+    quant_layout = None
+  }
+
+  ACT_H --> META_ACT : "meta (inline)"
+  ACT_CLONE --> META_ACT : "cloned meta (value copy)"
+  ACT_H -[hidden]down-> ACT_CLONE
+}
+
+package "L1 synop-compute::memory — Backing UnifiedBuffer Headers (Owned by Arc)" #FEF3C7 {
+  object "buf_w : UnifiedBuffer" as BUF_W #FFFFFF {
+    alloc_id = AllocationId(9011, gen = 1)
+    role = BufferRole::Param
+    strong_ref = 1 (AtomicUsize, unique owner)
+    weak_ref = 0
+    va_ptr = 0x7F00_4000_0000
+    byte_len = 33_030_144 (~31.5 MiB)
+  }
+
+  object "buf_act : UnifiedBuffer" as BUF_ACT #FFFFFF {
+    alloc_id = AllocationId(9048, gen = 3)
+    role = BufferRole::Activation
+    strong_ref = 2 (AtomicUsize, immutable CoW shared)
+    weak_ref = 0
+    va_ptr = 0x7F00_4200_0000
+    byte_len = 58_720_256 (56 MiB)
+  }
+
+  BUF_W -[hidden]right-> BUF_ACT
+}
+
+' Cross-Package Ownership & Validation Links
+QLAY_W ..> ALIGN_G : "validates view slice\n(block_elems = 256)"
+W_DOWN --> BUF_W : "Arc<UnifiedBuffer>\n(strong = 1)"
+ACT_H --> BUF_ACT : "Arc<UnifiedBuffer>\n(strong = 2)"
+ACT_CLONE --> BUF_ACT : "Arc<UnifiedBuffer>\n(O(1) cow_clone)"
+
+' Compact Layout Hints (< 3600px Width)
+W_DOWN -[hidden]right-> ALIGN_G
+ALIGN_G -[hidden]right-> ACT_H
+QLAY_W -[hidden]down-> BUF_W
+META_ACT -[hidden]down-> BUF_ACT
+
+legend bottom
+  **Atomic Snapshot 01 Invariants (Foundation 01 + L2 Tensor — ADR-005 / ADR-017 / G1-Q1 / CA-02 / CA-03)**
+  • **TensorMeta <= 128B (112B)** with **0B** Autograd/PyObject overhead and **InlineShapeStrides (<=5D, 88B, 0B heap)**; logical **(4096, 14336)** preserved without physical K/2 hack.
+  • **Sub-Byte Isolation**: **FP4_E2M1FN** lives strictly in 10-attr pure-int **FloatSpec** + **BlockQuantized(QuantBlockSpec)**, never in byte-addressable **Dense(ScalarDType)** (**CANONICAL_QNAN = 0x7FC0_0000**).
+  • **BlockAlignmentGuard (G1-Q1)** rejects unaligned inner slice (**128 % 256 != 0**) to block silent dequant OOM; **cow_clone** shares **buf_act (strong = 2)** in O(1) without eager HBM copy.
+endlegend
+
+@enduml

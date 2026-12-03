@@ -1,0 +1,125 @@
+@startuml SynOP_Object_03_Dynamic_OOT_Extension_ArcSwap_Registry
+title SynOP Object 03 — Dynamic OOT Extension Registration (synop_plugin_init -> ArcSwap<ExtOpRegistry> RCU & Collision Guard, t = boot + 42.7 ms, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L0 pal::DynamicLib & Interop-2 synop-ffi — OOT Plugin Entry & Spec Validation" #E2E8F0 {
+  object "plugin_lib : 02::pal::DynamicLib" as DLIB #FFFFFF {
+    path = "$ORIGIN/plugins/libloihi2_oot.so"
+    search_policy = LibSearchPolicy::SidecarBundle
+    abi_version = SynopPluginAbi(1, 3)
+    entry_sym = "synop_plugin_init"
+    l6_symbols_linked = 0 (INV-5)
+    static_ctor_registration = forbidden
+  }
+
+  object "spec_ok : SynopExtOpSpec" as SPEC_OK #DCFCE7 {
+    repr = C | size_bytes = 96 | align = 8
+    namespace = "loihi2"
+    op_name = "loihi2::async_spike_route"
+    assigned_opcode = ExtOpCode(0x8001) [OOT bit 15 = 1]
+    flags = OpFlags(0x0000_3801)
+    bits = PURE(1<<0) | SPARSE_INVARIANT(1<<11) | SURROGATE_ADJOINT(1<<12) | ADD_ONLY_ACCUM(1<<13)
+    infer_meta_cb = 0x7F44_1200 | dispatch_cb = 0x7F44_1880
+  }
+
+  object "spec_dup : SynopExtOpSpec" as SPEC_DUP #FEE2E2 {
+    repr = C | size_bytes = 96 | align = 8
+    namespace = "core" (RESERVED CORE NAMESPACE)
+    op_name = "core::quant_matmul"
+    collision_target = CORE_OP_TABLE[19] (OpCode 0x0013)
+    validation_result = Err(SynopStatus::OpNameCollision)
+    rcu_publish_performed = false (Core Table Immutable)
+  }
+
+  DLIB --> SPEC_OK : "synop_plugin_init()\nvalid register"
+  DLIB ..> SPEC_DUP : "rejected probe\n(core shadow blocked)"
+  SPEC_OK -[hidden]right-> SPEC_DUP
+}
+
+package "Cold Writer Serialization & Lock-Free RCU Swap Root (synop-opschema + synop-ffi)" #FEF3C7 {
+  object "write_gate : Mutex<ExtRegistryWriter>" as W_GATE #FFFFFF {
+    lock_state = Locked(writer_tid = 4102)
+    scope = ColdPluginRegistrationOnly
+    hot_path_readers_blocked = 0
+    next_ext_opcode = ExtOpCode(0x8002)
+    core_table_guard = CORE_OP_TABLE (0x0000..0x7FFF read-only)
+  }
+
+  object "rcu_root : ArcSwap<ExtOpRegistry>" as RCU_ROOT #DBEAFE {
+    current_ptr = 0x55C0_9200 (gen = 2, published via Ordering::Release)
+    previous_ptr = 0x55C0_8100 (gen = 1, swapped out atomically)
+    reader_load_order = Ordering::Acquire (wait-free, 0 mutexes)
+    aba_safe = true (Arc strong_ref prevents early reuse)
+  }
+
+  W_GATE --> RCU_ROOT : "rcu_root.store(Arc::new(gen2))\n[Ordering::Release]"
+  W_GATE -[hidden]right-> RCU_ROOT
+}
+
+package "Immutable RCU Snapshots (Copy-on-Register) & Concurrent Wait-Free Readers" #DCFCE7 {
+  object "reg_gen1 : ExtOpRegistry" as REG_G1 #FFF7ED {
+    addr = 0x55C0_8100 | gen = 1 (retired snapshot)
+    strong_ref = 1 (AtomicUsize — held by reader_a Guard)
+    weak_ref = 0
+    entry_count = 1
+    entries = [(0x8000, "custom::fused_rope_v2")]
+    drop_rule = AutoReclaim when strong_ref -> 0
+  }
+
+  object "reg_gen2 : ExtOpRegistry" as REG_G2 #FFFFFF {
+    addr = 0x55C0_9200 | gen = 2 (active published snapshot)
+    strong_ref = 2 (AtomicUsize — rcu_root + reader_b Guard)
+    weak_ref = 0
+    entry_count = 2
+    entries = [(0x8000, "custom::fused_rope_v2"), (0x8001, "loihi2::async_spike_route")]
+    lookup_map = FxHashMap<ExtOpCode, ExtOpEntry> (immutable)
+  }
+
+  object "reader_a : Guard<Arc<ExtOpRegistry>>" as RDR_A #FFF7ED {
+    thread_id = tid(4108) [in-flight pre-swap]
+    load_order = Ordering::Acquire
+    observed_gen = 1
+    mutex_waits = 0
+    lookup_result = Ok(0x8000 "custom::fused_rope_v2")
+  }
+
+  object "reader_b : Guard<Arc<ExtOpRegistry>>" as RDR_B #F0FDF4 {
+    thread_id = tid(4111) [post-swap dispatch]
+    load_order = Ordering::Acquire
+    observed_gen = 2
+    mutex_waits = 0
+    lookup_result = Ok(0x8001 "loihi2::async_spike_route")
+  }
+
+  REG_G1 -[hidden]right-> REG_G2
+  RDR_A --> REG_G1 : "Arc Guard\n(strong = 1)"
+  RDR_B --> REG_G2 : "Arc Guard\n(strong = 2)"
+  RDR_A -[hidden]right-> RDR_B
+}
+
+' Cross-Package Control & Pointer Links
+SPEC_OK --> W_GATE : "validated ->\nclone gen1 + append"
+SPEC_DUP ..> W_GATE : "rejected BEFORE\nArcSwap::store"
+RCU_ROOT --> REG_G2 : "active Arc\n(strong = 2)"
+RCU_ROOT ..> REG_G1 : "swapped out\n(retired, 0 stalls)"
+
+' Compact Vertical Stacking (< 3600px Width)
+SPEC_OK -[hidden]down-> W_GATE
+SPEC_DUP -[hidden]down-> RCU_ROOT
+W_GATE -[hidden]down-> REG_G1
+RCU_ROOT -[hidden]down-> REG_G2
+REG_G1 -[hidden]down-> RDR_A
+REG_G2 -[hidden]down-> RDR_B
+
+legend bottom
+  **Atomic Snapshot 03 Invariants (Foundation 01b + Interop-2 17 — ADR-008 / ADR-018 / GATE-04 / R-00-2)**
+  • **Zero Static Constructor Fiasco**: OOT plugins register explicitly via **synop_plugin_init** loaded through **02::pal::DynamicLib** (**$ORIGIN** / **SidecarBundle**), never via **.init_array** or **#[ctor]**.
+  • **Core Namespace Immutability**: **OpCode(0x0000..0x7FFF)** in **.rodata CORE_OP_TABLE** cannot be shadowed; **spec_dup ("core::quant_matmul")** fails with **OpNameCollision** before publish.
+  • **Wait-Free Hot Dispatch**: **Mutex<ExtRegistryWriter>** serializes only cold registration; hot readers load **ArcSwap<ExtOpRegistry>** with **Ordering::Acquire** (0 locks) while **reg_gen1** drains safely via **Arc** drop.
+endlegend
+
+@enduml
