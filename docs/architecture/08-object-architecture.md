@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–5 Complete (`01`–`15` Foundation, L0 HAL & L1 Compute Part 1–2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–5: `01`–`15` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–6 Complete (`01`–`18` Foundation + L0–L2 Compute Core Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–6: `01`–`18` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–5 (`01`–`15`, Complete)
+### 2.1 Completed Atomic Views — Waves 1–6 (`01`–`18`, Complete: Foundation + L0–L2 Core)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -38,12 +38,14 @@
 | **13** | **`MultiOperandGeometryNormalizer` (`collapse_dims`), 32-Bit Indexing Proof & `IntDivider<u32>`** | [puml](diagrams/04-object/puml/13-geometry-normalizer-32bit-proof-and-int-divider.puml) | [png](diagrams/04-object/rendered/13-geometry-normalizer-32bit-proof-and-int-divider.png) | `t = pass 77` | `04::compute::graph` | `ADR-008` · `R-04-1` |
 | **14** | **CuTe `DeviceMeshTopology`, Orthogonal `StridedShard`/`ShardOrder` & Linear SSA `(TensorVal, AsyncToken)`** | [puml](diagrams/04-object/puml/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.puml) | [png](diagrams/04-object/rendered/14-cute-devicemesh-strided-shard-and-linear-ssa-comm.png) | `t = pass 18` | `05::compute::mesh` | `ADR-001` · `ADR-012` · `INV-5` · `CA-05` · `R-05-3` |
 | **15** | **FSDP Fixed `ArenaSlotBinding` (`zero_resize=true`) & 7-Variant `StreamRole` 3-Lane Overlap** | [puml](diagrams/04-object/puml/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.puml) | [png](diagrams/04-object/rendered/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.png) | `t = mb 3` | `05::compute::mesh` | `ADR-012` · `CA-01` · `CA-08` · `R-05-3` |
+| **16** | **`CollectiveHandle` 30s `TimeoutLease`, 88B `CollectiveFlightRecord` Ring & SWAR Async NaN Check** | [puml](diagrams/04-object/puml/16-collective-handle-lease-and-swar-nan-flight-ring.puml) | [png](diagrams/04-object/rendered/16-collective-handle-lease-and-swar-nan-flight-ring.png) | `t = epoch 3, seq 1088` | `03::hal::coll` | `ADR-012` · `INV-5` · `CA-01` · `R-03-3` |
+| **17** | **L2 Standalone `ScaledBlas v2` (NVFP4/MXFP8 `ScalingRecipe`) & Bound `cublasLt` Workspace Pool** | [puml](diagrams/04-object/puml/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.puml) | [png](diagrams/04-object/rendered/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.png) | `t = gemm 314` | `03::hal` · `06::tensor` | `INV-3` · `ADR-005` · `GATE-01` · `R-06-2` |
+| **18** | **L2 Async GPU LAPACK/SVD (Zero-Stall Device `info`, +1 ULP Guard) & `RandomizedSpectralEngine`** | [puml](diagrams/04-object/puml/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml) | [png](diagrams/04-object/rendered/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.png) | `t = op 92` | `06::tensor::linalg` | `INV-3` · `ADR-017` · `R-06-2` |
 
-### 2.2 Waves 6–21 — Layer-Ordered Atomic Roadmap (`16`–`64`, Scheduled)
+### 2.2 Waves 7–21 — Layer-Ordered Atomic Roadmap (`19`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L1 Tail & L2 Tensor (`03`/`05`/`06`)** | `16`–`18` | 3 | `16` `CollectiveHandle` 30s 리스 & SWAR NaN · `17` `ScaledBlas v2` (MXFP8/NVFP4) · `18` 비동기 GPU LAPACK/SVD & `RandomizedSpectralEngine` |
 | **L3a NN / Compiler (`07`–`09`)** | `19`–`27` | 9 | `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
 | **L3b Inspect (`10`–`12`)** | `28`–`31` | 4 | `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable` |
 | **L4 Model (`13`)** | `32`–`33` | 2 | `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank` |
@@ -54,7 +56,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.15)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.18)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -130,3 +132,18 @@
 - **다이어그램**: [15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.puml](diagrams/04-object/puml/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.puml) ([PNG](diagrams/04-object/rendered/15-fsdp-fixed-arena-slot-and-3lane-stream-role-overlap.png))
 - **고정 아레나 슬롯 (`zero_resize = true`)**: `slot_23(+320 MiB)`과 `slot_24(+384 MiB)`가 컴파일 타임 고정 64 MiB 더블 버퍼로 바인딩되어 FSDP2 `storage.resize_(0 <-> N)` 힙 스래싱과 동적 클래스 믹스인을 영구 제거한다.
 - **3-레인 중첩 & HSDP 방어**: `mstr : MultiStreamEventDispatcher`가 결정론적 크로스-랭크 합의 하에 `StreamRole::Compute`(Block 23), `StreamRole::CommAllGather`(Block 24 프리페칭, `reserve_comm_sms(4)`), `StreamRole::CommReduceScatter`(Block 23 혼합정밀 패킹 그래디언트) 3개 스트림을 중첩 실행한다. 동일 스트림 대기는 생략하고 교차 스트림 핸드오프와 `Cap-K=2` 순환 회수만 24B `HalEventToken(tl=9404)`으로 게이팅한다.
+
+### 3.16 `CollectiveHandle` 30s `TimeoutLease`, 88B `CollectiveFlightRecord` Ring & SWAR Async NaN Check (`16`, `t = epoch 3, seq 1088`)
+- **다이어그램**: [16-collective-handle-lease-and-swar-nan-flight-ring.puml](diagrams/04-object/puml/16-collective-handle-lease-and-swar-nan-flight-ring.puml) ([PNG](diagrams/04-object/rendered/16-collective-handle-lease-and-swar-nan-flight-ring.png))
+- **단일 핸들 & GPU 앵커 타임아웃**: `nccl_drv : NcclRcclPlugin`은 `trait NcclCAbi` DI로 공유 `api_mutex_` 직렬화를 제거하고, `Work`/`Future` 삼중 래퍼 대신 단일 `coll_h : CollectiveHandle`(`start_event`/`done_event` 24B `HalEventToken`, `Arc<AtomicU8>`)과 GPU `start_event` 기준 30s RAII `TimeoutLease`를 반환해 호스트 큐 지연으로 인한 거짓 타임아웃을 차단한다.
+- **88B 고정폭 비행 링 & 무스톨 SWAR NaN**: `flight_ring`은 2,048슬롯(180,224B)에 패딩 0B인 `88B repr(C)` `CollectiveFlightRecord`를 기록해 L6 `19`에 읽기 전용 스냅샷을 제공하고(L0 복구 코드 0%, `INV-5`), 16B 와이드 SWAR GPU 커널이 0.0 ms 호스트 스톨로 BF16/FP8 NaN 플래그를 비동기 기록한다.
+
+### 3.17 L2 Standalone `ScaledBlas v2` (NVFP4/MXFP8 `ScalingRecipe`) & Bound `cublasLt` Workspace Pool (`17`, `t = gemm 314`)
+- **다이어그램**: [17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.puml](diagrams/04-object/puml/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.puml) ([PNG](diagrams/04-object/rendered/17-l2-scaled-blas-v2-mxfp8-nvfp4-and-workspace-pool.png))
+- **명시적 6종 `ScalingRecipe` & 무-NN L2 독립성**: `lhs_t`(`(4096, 14336)` 논리 형상, `BlockQuantized(Nvfp4E2M1)`, Autograd/NN 의존 0B)는 2단계 NVFP4(`BlockWise1x16 + TensorWise`) `ScalingRecipe`로 `F32` 누적 실행되며, 무음 FP32 전면 역양자화 및 184B 레거시 `QTensorImpl`을 금지한다.
+- **무경합 바운드 핸들 & 정수 키 LRU**: `04`/`03`에 하드웨어 `SwizzleType`을 위임하고, `(Cuda:0, StreamId(0))`-바운드 `cublasLt` 슬롯이 고정 32 MiB 재사용 슬랩(호출당 할당 0B)과 `u64 PackedIntKey` O(1) LRU 캐시(`algo_id = 47`)로 `out_t(32 MiB BF16)`을 직접 산출한다.
+
+### 3.18 L2 Async GPU LAPACK/SVD (Zero-Stall Device `info`, +1 ULP Guard) & `RandomizedSpectralEngine` (`18`, `t = op 92`)
+- **다이어그램**: [18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml](diagrams/04-object/puml/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.puml) ([PNG](diagrams/04-object/rendered/18-l2-async-gpu-lapack-info-and-randomized-spectral-engine.png))
+- **무스톨 디바이스 `info` & `+1 ULP` 쿼리 가드**: `exact_eng : ExactDecompositionEngine`은 `cusolverDn`/`rocsolver`(`pal::DynamicLib`)로 배치 SVD/Cholesky를 실행해 GPU 상주 `dev_info([16] I32)`를 0.0 ms 호스트 스톨로 반환한다(`linalg_eig_magma` GPU→CPU→GPU 왕복 금지). 워크스페이스 크기는 `f32::next_up()` `+1 ULP` 가드로 `> 2^24` 절단 과소 할당을 원천 차단한다.
+- **네이티브 L2 스펙트럴 우위**: PyTorch `aten/`에 네이티브 구현이 없는 HMT `randomized_svd`(`640 KiB` 스케치 vs 224 MiB 전체 SVD)·`Lanczos`·`Hutch++`·`GraphLaplacian`/`PageRank` 및 `MatrixGeometryMetrics`를 L2에 1급 내장하여 L3b `11`/`12` 포렌식이 0B NN 의존으로 직접 재사용한다.

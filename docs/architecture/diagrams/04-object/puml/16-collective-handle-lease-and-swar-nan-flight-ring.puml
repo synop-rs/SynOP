@@ -1,0 +1,87 @@
+@startuml SynOP_Object_16_CollectiveHandle_Lease_And_SWAR_NaN_Flight_Ring
+title SynOP Object 16 — CollectiveHandle 30s TimeoutLease, 88B CollectiveFlightRecord Ring & SWAR Async NaN Check (t = epoch 3, seq 1088, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L0 03::NcclRcclPlugin — Lock-Free NcclCAbi DI & Single CollectiveHandle (Zero Work/Future Bloat)" #FEF9C3 {
+  object "nccl_drv : NcclRcclPlugin" as DRV #FFFFFF {
+    loader = 02::pal::DynamicLib("libnccl.so.2")
+    api_di = trait NcclCAbi (0 shared api_mutex_, R-03-3)
+    caps = CollectiveCaps(0x003F) [AR|AG|RS|A2A|P2P|SplitShrink]
+    comm_epoch = 3 | group_uid_hash = 0x4E88_0003
+    l6_recovery_code_bytes = 0 (INV-5 Pure L0 Driver)
+  }
+
+  object "coll_h : CollectiveHandle" as COLL_H #DBEAFE {
+    op_seq = 1088 | comm_epoch = 3
+    start_event = HalEventToken(Cuda:2, s=2, tl=9405, slot=4)
+    done_event = HalEventToken(Cuda:2, s=2, tl=9406, slot=5)
+    completion = Arc<AtomicU8>(InFlight = 1, Ordering::Acquire)
+    triple_work_future_bloat = Eliminated (Single Handle)
+  }
+
+  object "lease_30s : TimeoutLease" as LEASE #FEE2E2 {
+    owner = coll_h.ephemeral_lease (Option<TimeoutLease>)
+    timeout_ms = 30_000
+    clock_source = GPU start_event elapsed_ms (Zero Host-Queue False Timeout)
+    raii_drop = AutoReturnToWatchdogTimer
+  }
+
+  DRV --> COLL_H : "all_reduce() returns\nsingle handle"
+  COLL_H --> LEASE : "owns RAII\n30s lease"
+  DRV -[hidden]right-> COLL_H
+  COLL_H -[hidden]right-> LEASE
+}
+
+package "Fixed-Width 88B CollectiveFlightRecord Ring (Read-Only Export to L6 19)" #DCFCE7 {
+  object "flight_ring : FlightRecorderRing" as RING #FFFFFF {
+    capacity = 2_048 fixed slots (180_224 B contiguous)
+    write_cursor = AtomicU64(1088, Ordering::Release)
+    export_api = snapshot_flight_ring(&mut Vec<CollectiveFlightRecord>)
+    consumer = L6 19::WorkerWatchdogPlugin (Read-Only Snapshot)
+  }
+
+  object "fr_1088 : CollectiveFlightRecord" as FR #F0FDF4 {
+    repr = C | size_bytes = 88 (0 padding bytes)
+    record_id = 1088 | comm_epoch = 3 | group_uid_hash = 0x4E88_0003
+    op_kind = AllReduce(1) | state = InFlight(1) | peer_rank = Some(3)
+    input_bytes = 33_554_432 | output_bytes = 33_554_432
+    created_ns = 9_910_100 | started_ns = 9_910_420 | completed_ns = 0
+    duration_us = 0 | timeout_ms = 30_000
+  }
+
+  RING --> FR : "slot[1088 % 2048]\n(88B repr C)"
+  RING -[hidden]right-> FR
+}
+
+package "Zero-Stall 16B/FP8 SWAR Async GPU NaN Forensics" #E0F2FE {
+  object "swar_nan : SwarAsyncNanChecker" as SWAR #FFFFFF {
+    stream = StreamKey(Cuda:2, s = 2, gen = 3)
+    input_slab = GradSlab (BF16 / F8E4M3FN, 32 MiB)
+    kernel = 16B-wide SWAR bitmask scan (exponent/mantissa NaN mask)
+    flag_out_dev = DeviceBuf(u32 @ 0x7F00_4800_0000 -> 0 [Clean])
+    host_sync_stall_ms = 0.0 (Checked lazily at StepBoundary)
+  }
+}
+
+' Cross-Package Forensics Links
+DRV --> RING : "appends 88B\nflight record"
+DRV --> SWAR : "enqueues async\nSWAR NaN check"
+COLL_H ..> FR : "record_id == op_seq\n(1088)"
+
+' Compact Vertical Stacking (< 3600px Width)
+DRV -[hidden]down-> RING
+COLL_H -[hidden]down-> FR
+RING -[hidden]down-> SWAR
+
+legend bottom
+  **Atomic Snapshot 16 Invariants (L0 03::CollectiveDriver — ADR-012 / INV-5 / CA-01 / R-03-3)**
+  • **Single Handle & GPU-Anchored Lease**: **CollectiveHandle** replaces triple **Work/Future** wrappers; **TimeoutLease (30s)** measures from GPU **start_event** to prevent false host-queue timeouts.
+  • **Zero Shared api_mutex_**: **trait NcclCAbi** DI eliminates cross-communicator serialization; **FlightRecorderRing** stores exact **88B repr(C)** records exported read-only to L6 (**0%** recovery logic in L0).
+  • **Zero-Stall SWAR NaN Audit**: 16B-wide GPU SWAR kernel inspects BF16/FP8 collectives asynchronously into a device **u32** flag with **0.0 ms** host synchronization.
+endlegend
+
+@enduml

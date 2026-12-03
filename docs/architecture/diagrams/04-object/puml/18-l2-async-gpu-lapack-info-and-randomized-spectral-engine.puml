@@ -1,0 +1,73 @@
+@startuml SynOP_Object_18_L2_Async_GPU_LAPACK_Info_And_Randomized_Spectral_Engine
+title SynOP Object 18 — L2 Async GPU LAPACK/SVD (Zero-Stall Device info, +1 ULP Guard) & RandomizedSpectralEngine (t = op 92, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Path A: ExactDecompositionEngine — Async Device info & LAPACK +1 ULP Query Guard" #DBEAFE {
+  object "exact_eng : ExactDecompositionEngine" as EXACT #FFFFFF {
+    op = "batched_cholesky_svd (B = 16, N = 1024)"
+    cpu_backend = 02::IsolatedWorkStealingPool Batch Parallel
+    gpu_backend = cusolverDn / rocsolver (02::pal::DynamicLib)
+    magma_gpu_cpu_gpu_roundtrip = Forbidden (R-06-2)
+    nn_dep_bytes = 0 (INV-3 Standalone L2)
+  }
+
+  object "ws_guard : LapackWorkspaceQueryGuard" as WS_G #FEF9C3 {
+    raw_f32_query = 16_777_217.0f32 (> 2^24 exact int boundary)
+    guarded_elems = f32::next_up(raw_f32_query) as usize (+1 ULP)
+    reusable_slab_va = 0x7F00_7400_0000 (64 MiB single slab)
+    f32_truncation_underalloc = Prevented
+  }
+
+  object "dev_info : Tensor" as INFO #DCFCE7 {
+    role = DeviceResidentLapackInfo
+    shape = [16] | format = Dense(ScalarDType::I32) [64B on Cuda:0]
+    va_ptr = 0x7F00_7800_0000
+    blocking_d2h_stall_ms = 0.0 (Async Return!)
+    ready_token = HalEventToken(Cuda:0, s=0, tl=9610, slot=10)
+  }
+
+  EXACT --> WS_G : "safe +1 ULP\nworkspace size"
+  EXACT --> INFO : "returns async\ndevice info"
+  WS_G -[hidden]right-> INFO
+}
+
+package "Path B: Native L2 RandomizedSpectralEngine & MatrixGeometryMetrics (Reused by L3b Forensics)" #DCFCE7 {
+  object "rand_eng : RandomizedSpectralEngine" as RAND #FFFFFF {
+    native_l2_first_class = true (Zero PyTorch aten/ counterpart)
+    input_w = Tensor([4096, 14336], BF16, 112 MiB)
+    hmt_config = { rank_k: 32, oversample_p: 8, power_iters_q: 2 }
+    sketch_q = Tensor([4096, 40], F32, 640 KiB vs 224 MiB full SVD)
+    extra_ops = [Lanczos top_k, Hutch++ Trace, GraphLaplacian, PageRank]
+  }
+
+  object "geom_metrics : MatrixGeometryMetrics" as GEOM #FEF3C7 {
+    spectral_norm = 4.821 | frobenius_norm = 61.34
+    effective_rank = 184.6 | stable_rank = 161.9
+    cond_number = 12.4 | subspace_principal_angle_deg = 6.8
+    reused_by = L3b 11/12 Forensics & Scientific AI (0B NN dep)
+  }
+
+  RAND --> GEOM : "computes spectral &\nrank geometry"
+  RAND -[hidden]right-> GEOM
+}
+
+' Cross-Path Reuse Link
+EXACT ..> GEOM : "exact small-N\ndecomposition feed"
+
+' Compact Vertical Stacking (< 3600px Width)
+EXACT -[hidden]down-> RAND
+WS_G -[hidden]down-> RAND
+INFO -[hidden]down-> GEOM
+
+legend bottom
+  **Atomic Snapshot 18 Invariants (L2 06::synop-tensor::linalg — INV-3 / ADR-017 / R-06-2)**
+  • **Zero Blocking D2H Stalls**: **dev_info ([16] I32)** stays on GPU (**0.0 ms** host sync) gated by **HalEventToken(tl=9610)**, eliminating **linalg_eig_magma** GPU->CPU->GPU roundtrips.
+  • **+1 ULP Workspace Guard**: **f32::next_up()** prevents LAPACK **> 2^24** float-query truncation under-allocation over a single reusable 64 MiB workspace slab.
+  • **Native L2 Spectral Advantage**: HMT **randomized_svd** (**640 KiB** sketch vs 224 MiB full SVD), **Lanczos**, **Hutch++**, and **GraphLaplacian/PageRank** live natively in L2 for direct L3b reuse.
+endlegend
+
+@enduml

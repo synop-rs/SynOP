@@ -1,0 +1,81 @@
+@startuml SynOP_Object_17_L2_ScaledBlas_v2_MXFP8_NVFP4_And_Workspace_Pool
+title SynOP Object 17 — L2 Standalone ScaledBlas v2 (NVFP4/MXFP8 ScalingRecipe) & Bound cublasLt Workspace Pool (t = gemm 314, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L2 06::synop-tensor — Explicit ScalingRecipe & Standalone Quantized Inputs (0B synop-nn Dep)" #FFEDD5 {
+  object "recipe_nvfp4 : ScalingRecipe" as RECIPE #FEF9C3 {
+    lhs_scales = SmallVec[BlockWise1x16(F8E4M3FN), TensorWise(F32)]
+    rhs_scales = SmallVec[BlockWise1x16(F8E4M3FN), TensorWise(F32)]
+    supported_6_types = [Tensor, Row, 1x16, 1x32, 1x128, 128x128]
+    accum_dtype = ScalarDType::F32
+    silent_fp32_dequant = Forbidden (R-06-2)
+  }
+
+  object "lhs_t : Tensor" as LHS #FFFFFF {
+    logical_shape = (4096, 14336) [Zero K/2 Physical Hack]
+    format = BlockQuantized(Nvfp4E2M1)
+    align_proof = PreValidated(14336 % 16 == 0 && ptr % 128 == 0)
+    nn_autograd_bytes = 0 (INV-3 / GATE-01)
+  }
+
+  object "swizzle_del : HardwareSwizzleDelegate" as SWIZ #DBEAFE {
+    owner = 04::synop-compute::graph + 03::HAL (Not L2)
+    scale_swizzle = SwizzleType::CublasLt_32x4_4x4
+    temp_out_copy_waste = Eliminated (0 _out + copy_, R-06-2)
+    einsum_dp_math = u128 / Saturating Arithmetic
+  }
+
+  LHS --> RECIPE : "binds 2-level\nNVFP4 recipe"
+  RECIPE --> SWIZ : "delegates hw\nscale swizzle"
+  LHS -[hidden]right-> RECIPE
+  RECIPE -[hidden]right-> SWIZ
+}
+
+package "L0 03::CudaDeviceDriver — (Device, Stream)-Bound Handle, Reusable Workspace & Int-Key Plan LRU" #DCFCE7 {
+  object "blas_slot : BoundBlasHandleSlot" as BLAS #FFFFFF {
+    binding_key = (DeviceHandle(Cuda, 0), StreamId(0))
+    cublas_lt_handle = 0x55B2_1400 (0 cross-stream mutex)
+    workspace_va = 0x7F00_7000_0000 (33_554_432 B = 32 MiB)
+    per_call_workspace_alloc = 0B (Reusable Slab)
+  }
+
+  object "plan_lru : BoundedIntKeyPlanCache" as LRU #FEF3C7 {
+    key_type = u64 PackedIntKey (M, N, K, dtypes, swizzle)
+    string_or_csv_key = Forbidden (R-04-2)
+    capacity = 256 | entries = 114 | lookup = Hit(algo_id = 47)
+    legacy_qtensor_184b = Forbidden (R-06-2)
+  }
+
+  object "out_t : Tensor" as OUT_T #FFFFFF {
+    shape = [4096, 4096] | format = Dense(BF16)
+    byte_len = 33_554_432 (32 MiB)
+    epilogue = F32 Accum -> BF16 Direct Store
+    ready_token = HalEventToken(Cuda:0, s=0, tl=9502, slot=9)
+  }
+
+  BLAS --> LRU : "O(1) algo\nlookup (hit 47)"
+  BLAS --> OUT_T : "launches scaled\nGEMM -> 32 MiB"
+  BLAS -[hidden]right-> LRU
+  LRU -[hidden]right-> OUT_T
+}
+
+' Cross-Layer Dispatch Link
+SWIZ --> BLAS : "submits pre-validated\nScaledBlas v2 op"
+
+' Compact Vertical Stacking (< 3600px Width)
+LHS -[hidden]down-> BLAS
+RECIPE -[hidden]down-> LRU
+SWIZ -[hidden]down-> OUT_T
+
+legend bottom
+  **Atomic Snapshot 17 Invariants (L2 06::ScaledBlas v2 + L0 03::BLAS Pool — INV-3 / ADR-005 / R-06-2)**
+  • **Explicit 6-Type ScalingRecipe**: NVFP4 2-level (**BlockWise1x16 + TensorWise**) executes natively with **F32** accumulation; forbids silent CPU/GPU FP32 full dequantization and 184B legacy **QTensorImpl**.
+  • **Zero Cross-Stream Contention**: **(DeviceHandle, StreamId)**-bound **cublasLt** slot reuses a fixed 32 MiB workspace slab (**0B** per-call alloc) and O(1) bounded integer-key LRU (**algo_id = 47**).
+  • **Strict L2 Independence (GATE-01)**: **synop-tensor** carries **0B** Autograd/NN dependencies while delegating hardware **SwizzleType** lowering cleanly to L1 **04** and L0 **03**.
+endlegend
+
+@enduml
