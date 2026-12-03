@@ -1,5 +1,5 @@
 @startuml SynOP_Component_00_Master_Interfaces
-title SynOP Component 00 — Master System Component & Provided/Required Interface Contracts (v1.1)
+title SynOP Component 00 — Master System Component & Provided/Required Interface Contracts (v1.3 — 12-Crate Acyclic DAG)
 
 skinparam shadowing false
 skinparam roundcorner 6
@@ -7,20 +7,22 @@ skinparam componentStyle uml2
 skinparam linetype ortho
 skinparam defaultFontName "DejaVu Sans"
 
-interface "INumericSpec\n(SoftFloat / QuantBlockSpec)" as I_NUM
-interface "IHalDevice & ICollective\n(Parallel-CPU / GPU / TPU / NPU)" as I_HAL
-interface "IUnifiedCompute\n(LazyGraph / eval / ExecutableProgram)" as I_COMP
-interface "ITensorLinalg\n(Tensor / GEMM / Dequant / SVD)" as I_TENS
-interface "INeuralJit\n(Module / VJP-JVP / JIT & AOT .dll/.so)" as I_NN
-interface "IProbeInspect\n(ProbePlan / Analyzers / Intervene)" as I_INSP
-interface "IModelRuntime\n(NetRegistry / StateBank / PrecisionMap)" as I_MOD
-interface "IServingEngine\n(Batching / PagedKV / Telemetry)" as I_SRV
-interface "IFrameworkControl\n(Train / RL / Checkpoint / Rollback / Policy)" as I_FW
-interface "IMlTranslator\n(PyTorch / TF / JAX / HF / GGUF / DLPack)" as I_TR
-interface "ICompilerAbi\n(AOT .dll/.so / JIT FnPtr / C-ABI IR Builder)" as I_FFI
+interface "INumericSpec\n(Pure-Int FloatSpec / QuantBlockSpec / QuantCodecPair)" as I_NUM
+interface "IOpSchemaSpec\n(define_opset! / OpFlags(u64) /\n5-Axis Policy / CORE_OP_TABLE)" as I_OPSCHEMA
+interface "IHardwareDevice & ICollectiveDriver\n(IVmm / IGraphCapture / ISymmMem / IRdma /\n13-Row PAL / Parallel-CPU / GPU / TPU / NPU)" as I_HAL
+interface "IUnifiedCompute & IUnifiedMemoryPool\n(LazyGraph / eval(&CompileContext) /\nVMM-PinnedRing / DeviceMesh / IMemoryTelemetry)" as I_COMP
+interface "ITensorApi & ILinalgApi\n(InlineShapeStrides / ScaledBlas v2 /\nExact & RandomizedSpectralEngine)" as I_TENS
+interface "INeuralJit & IAutogradEngine\n(PathRegistry / SplitVjpBundle /\nISsaIrStore / JIT & AOT Container)" as I_NN
+interface "IProbeInspect & IProbeSessionStream\n(ActiveSession / Telemetry / GradTap /\nN-Shadow SQNR / IQuantFeedback)" as I_INSP
+interface "IModelRuntime & IWeightBufferView\n(NetRegistry / WeightBinder / StateBank /\n4-Domain PrecisionMap / AdapterBank)" as I_MOD
+interface "IServingCore & IKvCacheControl\n(Continuous Batch / PagedKV / PageLeaseGuard /\nDisaggregated RDMA / Telemetry)" as I_SRV
+interface "IFrameworkControl & ICheckpointLifecycle\n(Train / Zero-Pickle DCP / Rollback /\nElastic / Watchdog / StepAction)" as I_FW
+interface "IMlTranslator & IDlPackV13Bridge\n(Zero-Pickle .pt2 / TF / JAX / HF / GGUF /\nDLPack v1.3 / DialectVerifier / IrVersionUpgrader)" as I_TR
+interface "ICompilerAbi\n(Pure C99 synop.h <=512 / SynopTensorDesc(256B) /\nO(1) IR Emit / AOT-JIT / Py-JVM-Cpp)" as I_FFI
 
-package "Foundation (Zero-Dep)" #E2E8F0 {
+package "Foundation (no_std)" #E2E8F0 {
   component "synop-dtype" as C_DTYPE
+  component "synop-opschema" as C_OPSCHEMA
 }
 
 package "Compute Core (L0 - L2)" #FEE2E2 {
@@ -45,7 +47,9 @@ package "Compiler-Level Dual-Axis Interop" #F3E8FF {
   component "synop-ffi" as C_FFI
 }
 
+' Provided Interfaces
 C_DTYPE -up- I_NUM
+C_OPSCHEMA -up- I_OPSCHEMA
 C_HAL -up- I_HAL
 C_COMP -up- I_COMP
 C_TENS -up- I_TENS
@@ -57,42 +61,74 @@ C_FW -up- I_FW
 C_TR -up- I_TR
 C_FFI -up- I_FFI
 
+' Foundation & Compute Core (L0 - L2)
+C_OPSCHEMA ..> I_NUM
 C_HAL ..> I_NUM
 C_COMP ..> I_HAL
+C_COMP ..> I_OPSCHEMA
 C_COMP ..> I_NUM
 C_TENS ..> I_COMP
+C_TENS ..> I_OPSCHEMA
 C_TENS ..> I_NUM
 
+' Neural & Introspection Core (L3 — Strictly Acyclic: C_INSP ..> I_NN only)
 C_NN ..> I_TENS
+C_NN ..> I_COMP
+C_NN ..> I_OPSCHEMA
+C_NN ..> I_HAL : "IPalJit / DynamicLib"
 C_NN ..> I_NUM
 C_INSP ..> I_NN
 C_INSP ..> I_TENS
+C_INSP ..> I_COMP
+C_INSP ..> I_HAL
 C_INSP ..> I_NUM
 
+' Model & Serving (L4 - L5)
 C_MOD ..> I_NN
 C_MOD ..> I_INSP
+C_MOD ..> I_TENS
 C_MOD ..> I_NUM
-
 C_SRV ..> I_MOD
 C_SRV ..> I_INSP
+C_SRV ..> I_COMP
+C_SRV ..> I_HAL : "IRdma"
 
+' Interop-1 ML Translator
 C_TR ..> I_MOD
 C_TR ..> I_NN
 C_TR ..> I_TENS
 C_TR ..> I_COMP
+C_TR ..> I_OPSCHEMA
+C_TR ..> I_HAL : "IPalMappedFile"
 C_TR ..> I_NUM
 
+' L6 Framework Control Plane (Sole Owner of Train / DCP / Rollback / Elastic)
 C_FW ..> I_SRV
 C_FW ..> I_MOD
 C_FW ..> I_INSP
 C_FW ..> I_TR
+C_FW ..> I_NN : "SplitVjpBundle"
+C_FW ..> I_COMP : "PinnedStagingRing / Mesh"
+C_FW ..> I_HAL : "ICollectiveControl / IPalIpc"
 
-C_FFI ..> I_FW
+' Interop-2 Compiler ABI & Frontends
+C_FFI ..> I_FW : "<<optional feature: framework>>\n(0 L6 symbols in core libsynop)"
 C_FFI ..> I_SRV
 C_FFI ..> I_TR
 C_FFI ..> I_MOD
 C_FFI ..> I_INSP
 C_FFI ..> I_NN
 C_FFI ..> I_TENS
+C_FFI ..> I_COMP : "ExternalBufferRegistry"
+C_FFI ..> I_OPSCHEMA
+C_FFI ..> I_HAL : "IPalJit / DynamicLib"
+
+legend bottom
+  **Note — SynOP v1.3 Build & Boundary Invariants (12 Workspace Crates + synop Facade, 22 Component Views)**
+  • Static **rlib** monolith -> single **synop-ffi** cdylib (<=512 Pure C99 symbols, 0 msvcp140 / 0 OpenMP / 0 vendor SDK static links)
+  • Zero **.init_array / #[ctor] / whole-archive**: **const CORE_OP_TABLE** initialized explicitly via **synop_runtime_init()**
+  • Strictly acyclic DAG (**GATE-01**): **C_INSP ..> I_NN** only (DIP: 12 supplies **08::RematCostProfile**); **C_FFI ..> I_FW** isolated via optional **framework** feature
+  • **INV-2** Facade Rule: all tensor compute/allocation stays in L1 **synop-compute**; downward **I_HAL** edges carry non-compute **IPal** / **IRdma** / **ICollectiveControl** only
+endlegend
 
 @enduml

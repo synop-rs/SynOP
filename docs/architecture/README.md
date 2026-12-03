@@ -1,25 +1,27 @@
-# SynOP Architecture Documentation (UML Layered Repository)
+# SynOP Architecture Documentation (UML Layered Repository — v1.3)
 
-이 디렉터리는 **SynOP** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 명세서와 **UML 계층별 다이어그램 저장소**입니다.
+이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
+
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 17대 동결 ADR (`ADR-001`..`ADR-017`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`)
 
 ## Directory Layout (UML Layer Separation)
 
 ```text
 docs/architecture/
 ├── README.md
-├── 00-constitution.md               # 시스템 헌법 · 의존성 DAG · 9대 불변식 · 7대 ADR
-├── 01-compute-core.md               # synop-dtype · L0 hal · L1 compute · L2 tensor
+├── 00-constitution.md               # 시스템 헌법 · 12-크레이트 의존성 DAG · 9대 불변식 · 17대 ADR · 10대 CI 게이트
+├── 01-compute-core.md               # synop-dtype · synop-opschema · L0 hal · L1 compute · L2 tensor
 ├── 02-nn-jit-inspect.md             # L3a nn/JIT · L3b inspect
-├── 03-model-serve-translate.md      # L4 model · L5 serve · translate · ffi
+├── 03-model-serve-translate.md      # L4 model · L5 serve · translate (DLPack v1.3) · ffi (Pure C99 ABI)
 ├── 04-framework-and-roadmap.md      # L6 framework · 교차 감사 · 구현 로드맵
-├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views)
-├── 06-component-architecture.md     # UML Component View (21 Detailed Views: 00..20)
-├── 07-cross-platform-pal.md         # Windows · Linux · macOS OS 격리 계층 (synop-hal::pal)
+├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
+├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
+├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
-    ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (21)
-    ├── 04-object/{puml,rendered}/          # UML 객체도 — 런타임 스냅샷 (다음 단계)
+    ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
+    ├── 04-object/{puml,rendered}/          # UML 객체도 — 런타임 스냅샷 (v1.3 동결 후 착수)
     ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
@@ -30,6 +32,13 @@ docs/architecture/
 ## Full Layer Architecture Overview
 
 ![SynOP Full Layer Architecture](diagrams/01-architecture/rendered/01-full-layer-dag.png)
+
+### Baseline v1.3 Key Structural Pillars
+- **12-Crate Acyclic Workspace (+ `synop` Facade)**: Foundation #1 `synop-dtype` (의존성 0, `no_std`)와 Foundation #2 `synop-opschema` (`define_opset!` SSOT · 고정 비트 `OpFlags(u64)` · 5축 수치 안전 정책 · `const CORE_OP_TABLE`, `no_std`) 위에 L0–L6 및 Interop-1/2를 단방향 DAG로 배치한다.
+- **Pure C99 ABI & Modern Interop**: `synop-ffi` 코어 `cdylib` (`libsynop`, ≤512 오디널, 무-`msvcp140`, `Python.h` 0줄)은 `synop-framework`를 `<<optional feature: framework>>`로 격리하여 기본 코어 DSO 내 L6 심볼 0건을 보장하며, **DLPack v1.3 (+ `DLPackExchangeAPI`)** · **CPython 3.11–3.14t (PEP 703 No-GIL)** · 8B `-fno-rtti -fno-exceptions` `synop.hpp` · Java Panama FFM을 제공한다.
+- **13-Row Cross-Platform PAL & Zero-OpenMP**: Windows · Linux · macOS 커널 차이를 `synop-hal::pal` 13행 매트릭스(`pal::ForkGuard` 포함)에 완전 격리하고, PAL 외부 `#[cfg(target_os)]` 0줄 및 외부 OpenMP/벤더 SDK/정적 NUMA 라이브러리 링크 0건을 CI 게이트로 강제한다.
+
+---
 
 ## Diagram Index by UML Layer
 
@@ -55,10 +64,11 @@ docs/architecture/
 - [12-cicd-registry-artifact-deployment](diagrams/02-deployment/puml/12-cicd-registry-artifact-deployment.puml) ([PNG](diagrams/02-deployment/rendered/12-cicd-registry-artifact-deployment.png))
 - [13-cross-platform-os-pal-matrix](diagrams/02-deployment/puml/13-cross-platform-os-pal-matrix.puml) ([PNG](diagrams/02-deployment/rendered/13-cross-platform-os-pal-matrix.png))
 
-### 03. Component Diagrams (`diagrams/03-component/`) — 21 Detailed Views (`00` ~ `20`)
+### 03. Component Diagrams (`diagrams/03-component/`) — 22 Detailed Views (`00`, `01`, `01b`, `02` ~ `20`)
 상세 명세: [06-component-architecture.md](06-component-architecture.md)
 - [00-master-interfaces](diagrams/03-component/puml/00-master-interfaces.puml) ([PNG](diagrams/03-component/rendered/00-master-interfaces.png))
 - [01-dtype-internals](diagrams/03-component/puml/01-dtype-internals.puml) ([PNG](diagrams/03-component/rendered/01-dtype-internals.png))
+- [01b-opschema-internals](diagrams/03-component/puml/01b-opschema-internals.puml) ([PNG](diagrams/03-component/rendered/01b-opschema-internals.png))
 - [02-hal-pal-and-parallel-cpu](diagrams/03-component/puml/02-hal-pal-and-parallel-cpu.puml) ([PNG](diagrams/03-component/rendered/02-hal-pal-and-parallel-cpu.png))
 - [03-hal-accelerators-and-collective](diagrams/03-component/puml/03-hal-accelerators-and-collective.puml) ([PNG](diagrams/03-component/rendered/03-hal-accelerators-and-collective.png))
 - [04-compute-lazy-graph-and-fusion](diagrams/03-component/puml/04-compute-lazy-graph-and-fusion.puml) ([PNG](diagrams/03-component/rendered/04-compute-lazy-graph-and-fusion.png))

@@ -1,5 +1,5 @@
 @startuml SynOP_Dual_Axis_Translator
-title SynOP — Compiler-Level Dual-Axis Interop (ML IR Hub & Native DLL / JIT / C-ABI Bridge)
+title SynOP — Compiler-Level Dual-Axis Interop (ML IR Hub & Pure C99 / JIT / AOT Binary ABI) (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -7,33 +7,39 @@ skinparam componentStyle rectangle
 skinparam defaultFontName "DejaVu Sans"
 
 package "External ML Ecosystems (Axis 1: IR & Binary Weight Formats)" #FEF3C7 {
-  component "PyTorch\n(ExportedProgram / ATen / FX /\nstate_dict / safetensors)" as PT
+  component "PyTorch\n(ExportedProgram / .pt2 Zero-Pickle Raw Storage\nExportGraphSignature 6/8 / ATen / FX / safetensors)" as PT
   component "TensorFlow / Keras\n(StableHLO / SavedModel /\nGraphDef / TFLite)" as TF
   component "JAX / Flax / Orbax\n(StableHLO / jaxpr / PyTree)" as JAX
-  component "HuggingFace / GGUF / ONNX\n(config.json / safetensors /\nGGUF Q4_K..Q8_0 / ONNX IR)" as HF
+  component "HuggingFace / GGUF / ONNX\n(config.json / safetensors /\nGGUF v3 Q4_K..Q8_0 / ONNX IR)" as HF
 }
 
 package "synop-translate (Canonical Compiler IR Hub-and-Spoke)" #FDE68A {
-  component "GraphTranslator\n(StableHLO / ATen / TF / ONNX\n<-> SynOP Canonical SSA IR)" as GTR
-  component "WeightTranslator\n(KeyMapper / Fused QKV Split /\nRoPE Layout / Safetensors & GGUF mmap)" as WTR
+  component "GraphTranslator\n(StableHLO / ATen / TF / ONNX / HOP->RegionId\n<-> SynOP Canonical Dense Arena SSA IR)" as GTR
+  component "IrVersionUpgrader\n(Pure-Rust Deterministic v -> v+1 Schema Migration)" as UPG
+  component "DialectVerifier\n(Structural Purity, SSA Dominance & OpFlags(u64) Gate)" as D_VER
+  component "WeightTranslator\n(Zero-Pickle .pt2 / ZIP-Slip Guard / checked_add\nKeyMapper / (device_id,storage_id,dtype) Dedup\nSafetensors & GGUF mmap)" as WTR
   component "ArchTranslator\n(HF & GGUF Metadata -> ModelSpec)" as ATR
-  component "TensorBridge\n(DLPack v1.0 Zero-Copy +\nQuant Scale Pair Binding)" as TBR
-  component "EquivalenceVerifier\n(Cross-Framework atol/rtol Check)" as EQV
+  component "DlPackV13TensorBridge\n(DLPack v1.3 + DLPackExchangeAPI 5-Slot Const CoW\n+ DlPackQuantPair Scale Binding)" as TBR
+  component "EquivalenceVerifier\n(Cross-Framework atol/rtol + 0/1 Counterexample Suite)" as EQV
+  GTR --> UPG
+  UPG --> D_VER
 }
 
-component "SynOP Pure Rust Core & JIT/AOT Compiler\n(L0 HAL ~ L6 Framework + synop-dtype)" as CORE #DCFCE7
+component "SynOP Pure Rust Core & JIT/AOT Compiler\n(12 Crates: Foundation synop-dtype & synop-opschema + L0..L5\nCore libsynop DSO: 0 L6 Symbols; L6 via <<optional feature: framework>>)" as CORE #DCFCE7
 
-package "synop-ffi (Axis 2: Compiler-Level Binary ABI — Zero JSON RPC)" #F3E8FF {
-  component "AOT Native Shared-Lib Emitter\n(Compiles SynOP IR -> model.dll / .so / .dylib\nDirect extern C Entrypoint Symbols)" as AOT
+package "synop-ffi (Axis 2: Compiler-Level Pure C99 Binary ABI — Zero JSON RPC)" #F3E8FF {
+  component "AOT Native Shared-Lib Emitter\n(SynopModelContainer / Standalone SynopExtOpTable\nsynop_plugin_init / ucrt cdylib <=512 PE Ordinals\n0 L6 Symbols in Core libsynop DSO)" as AOT
   component "In-Memory JIT Native Dispatch\n(JIT-Compiled extern C Function Pointers\nCallable Directly from C / Java / Python)" as JITFN
-  component "C-ABI SSA IR Builder (LLVM/MLIR-Style)\n(synop_ir_emit_* Native Builder API\n+ catch_unwind Panic Firewall + synop.h)" as IRABI
-  component "Zero-Copy Binary Memory ABI\n(repr(C) SynopTensorDesc / DLPack v1.0 /\nArrow C Data Interface / Off-Heap Deleter)" as ZCMEM
+  component "Pure C99 C-ABI SSA IR Builder (synop.h)\n(O(1) synop_ir_emit_op / 64b synop_abi_handshake\nBidirectional catch_unwind PanicFirewall / Trivial TLS\nclang -std=c99 -pedantic CI Gate)" as IRABI
+  component "Zero-Copy Binary Memory ABI\n(256B repr(C) SynopTensorDesc / 24B SynopScalar\nDLPack v1.3 + DLPackExchangeAPI + DlPackQuantPair\nArrow C Data Interface)" as ZCMEM
+  component "ExternalDeleterLifecycleGuard\n(Bidirectional Async Lifetime Fence:\nHalEventToken + DeferredFreeQueue + record_stream)" as EDEL
+  ZCMEM --> EDEL
 }
 
 package "Host Language Compiler Frontends & Native Consumers" #E0E7FF {
-  component "Python Frontend (synop-rs)\n(PyO3 No-GIL + @synop.jit AST/Bytecode\n-> C-ABI IR Builder + DLPack)" as PY
-  component "C / C++ Native Consumer\n(Direct Link .dll/.so + synop.h/.hpp\n+ Expression Templates / Clang-LLVM IR)" as CPP
-  component "Java / JVM Consumer (synop-java)\n(JDK 22+ Panama FFM SymbolLookup -> JIT/AOT Fn Ptr\n+ Code Reflection / MemorySegment Zero-Copy)" as JAVA
+  component "Python Frontend (synop-rs, CPython 3.11-3.14t)\n(PyO3 PEP 703 gil_used=false + ThreadId RAII\n@synop.jit PythonAstControlFlowRewriter Fail-Fast\nDLPack v1.3 Exchange API / PyBuffer Lock / ReadOnlyTensorView)" as PY
+  component "C / C++ Native Consumer\n(Direct Link .dll/.so + Pure C99 synop.h\nC++20 _MSVC_LANG 8B Move-Only -fno-rtti -fno-exceptions synop.hpp\nDesignated Init + Expr Templates)" as CPP
+  component "Java / JVM Consumer (synop-java, JDK 22+)\n(Pure C99 PanamaFfmSymbolLinker -> JIT/AOT Fn Ptr\nArena.close() <-> ExternalDeleterLifecycleGuard Pinning\nMemorySegment Zero-Copy)" as JAVA
   component "Future Native Languages\n(Go cgo / Swift / Zig / WASM)" as FUT
 }
 
@@ -51,7 +57,7 @@ HF <--> ATR
 HF <--> GTR
 
 WTR <--> CORE
-GTR <--> CORE
+D_VER <--> CORE
 ATR <--> CORE
 TBR <--> CORE
 EQV --> CORE
@@ -60,6 +66,7 @@ CORE <--> AOT
 CORE <--> JITFN
 CORE <--> IRABI
 CORE <--> ZCMEM
+EDEL ..> CORE : "HalEventToken / DeferredFreeQueue"
 
 AOT --> CPP : "Link .dll/.so"
 AOT --> JAVA : "Panama SymbolLookup"
@@ -67,12 +74,13 @@ AOT --> FUT
 JITFN --> PY : "Direct Native Fn Ptr"
 JITFN --> CPP : "Direct Native Fn Ptr"
 JITFN --> JAVA : "Panama MethodHandle"
-IRABI <--> PY : "AST/Tracer -> SSA IR"
-IRABI <--> CPP : "C++ IR Builder"
-IRABI <--> JAVA : "Bytecode/FFM -> SSA IR"
+IRABI <--> PY : "AST Rewriter -> SSA IR"
+IRABI <--> CPP : "O(1) C++ IR Builder"
+IRABI <--> JAVA : "Panama FFM -> SSA IR"
 IRABI <--> FUT
-ZCMEM <--> PY : "DLPack / Arrow C"
-ZCMEM <--> CPP : "repr(C) TensorDesc"
-ZCMEM <--> JAVA : "MemorySegment"
+ZCMEM <--> PY : "DLPack v1.3 / Arrow C"
+ZCMEM <--> CPP : "256B SynopTensorDesc"
+ZCMEM <--> JAVA : "MemorySegment + Arena Pin"
+EDEL ..> JAVA : "Arena.close() Fence"
 
 @enduml

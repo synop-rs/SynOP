@@ -1,60 +1,77 @@
 # 03. Model Organization, Serving Engine & Compiler-Level Dual-Axis Interop (`synop-model` · `synop-serve` · `synop-translate` · `synop-ffi`)
 
-> **Status**: Design Frozen (Baseline v1.1 — Strict Layer Purity & Compiler-Level ABI)
-> **Diagrams**: [13-model-composition-and-state.puml](diagrams/03-component/puml/13-model-composition-and-state.puml) · [14-serve-scheduler-and-paged-kv.puml](diagrams/03-component/puml/14-serve-scheduler-and-paged-kv.puml) · [16-translate-ml-ir-and-weights.puml](diagrams/03-component/puml/16-translate-ml-ir-and-weights.puml) · [17-ffi-compiler-abi-and-jit-dll.puml](diagrams/03-component/puml/17-ffi-compiler-abi-and-jit-dll.puml) · [03-ml-framework-translation.puml](diagrams/05-sequence/puml/03-ml-framework-translation.puml)
+> **Status**: Design Frozen (Baseline v1.3 — Strict Layer Purity, DLPack v1.3 & Pure C99 Compiler-Level ABI)
+> **Diagrams**: [13-model-composition-and-state.puml](diagrams/03-component/puml/13-model-composition-and-state.puml) · [14-serve-scheduler-and-paged-kv.puml](diagrams/03-component/puml/14-serve-scheduler-and-paged-kv.puml) · [15-serve-speculative-lora-telemetry.puml](diagrams/03-component/puml/15-serve-speculative-lora-telemetry.puml) · [16-translate-ml-ir-and-weights.puml](diagrams/03-component/puml/16-translate-ml-ir-and-weights.puml) · [17-ffi-compiler-abi-and-jit-dll.puml](diagrams/03-component/puml/17-ffi-compiler-abi-and-jit-dll.puml) · [18-ffi-host-language-frontends.puml](diagrams/03-component/puml/18-ffi-host-language-frontends.puml) · [04-dual-axis-translator.puml](diagrams/01-architecture/puml/04-dual-axis-translator.puml) · [03-ml-framework-translation.puml](diagrams/05-sequence/puml/03-ml-framework-translation.puml)
 
-## 1. Layer 4: `synop-model` (다중 뉴럴넷 조직 & 런타임 모델 단위)
+## 1. Layer 4: `synop-model` (다중 뉴럴넷 조직 & 런타임 모델 단위 — Component `13`)
 
-`NeuralNet`(순수 연산 그래프)을 조직해 **운영·추론 가능한 `Model` 단위**로 캡슐화한다. **학습 루프, 강화학습(RL) 정책, 체크포인트 버저닝·저장·롤백 관리는 L4의 책임이 아니며 오직 L6 `synop-framework`에 귀속된다.**
+`NeuralNet`(순수 연산 그래프)을 조직해 **운영·추론 가능한 `Model` 단위**로 캡슐화하며, 토폴로지(`NetRegistry`) ↔ 외부 가중치 버퍼(`WeightBufferBinder`) ↔ 런타임 상태(`StateBank`)를 엄격히 3분리한다. **학습 루프, 옵티마이저, `DynamicLossScaler`, 강화학습(RL) 정책, 체크포인트 저장·버저닝·롤백(`CheckpointLifecycleManager`), QAT/Pruning 스케줄은 L4의 책임이 아니며 오직 L6 `synop-framework`(`19`·`20`)에 전속 귀속된다(`INV-5` · `ADR-006`).**
 
-- **`NetRegistry`**: 하나 이상의 `NeuralNet`을 역할 키(`NetRole`)로 조직한다(예: `embed` + `backbone` + `head`, `encoder` + `decoder`, `vision_enc` + `projector` + `lm`, `draft` + `target`). 모든 파라미터는 `"{net_role}::{param_path}"`로 통합 주소화된다.
-- **`StateBank`**: KV-Cache, SSM Recurrent State, FP8 `amax_history`, Running Stats 등 런타임 실행 상태만 명시적 `StateSlot`으로 관리한다.
-- **`AdapterBank`**: 동결 Base Weight 복제 없이 LoRA/DoRA/Steering 슬롯을 런타임 핫스왑·배치 혼합 적용한다.
-- **`PrecisionMap` & `QuantPlan`**: `ParamSelector` 기반 레이어별 `StorageFormat` 정책을 관리한다.
-- **`ModalityContract` & `WeightBinding`**: 토크나이저/비전/오디오 전·후처리 플러그인과, 외부/상위 계층이 공급하는 가중치 버퍼를 파라미터 경로에 바인딩하는 순수 메모리 바인딩 계약만 제공한다.
-
----
-
-## 2. Layer 5: `synop-serve` (순수 추론 서빙 엔진)
-
-`ServeModel`(`GenerativeModel`, `EmbeddingModel`, `MultimodalModel`, `ScoringModel`)을 구현한 모든 `Model`을 고성능 추론 서빙 엔진으로 승격시킨다.
-
-- **`EngineCore` & Transport 분리**: 코어 비동기 추론 큐와 프로토콜 어댑터(HTTP/SSE, gRPC, 인프로세스 네이티브 DLL/FFI 호출)를 완전 분리한다.
-- **`BatchScheduler`**: Chunked Prefill + Decode 인터리빙, Priority Queue, 메모리 압박 시 Swap-out/Recompute Preemption 정책.
-- **`PagedStatePool`**: L1 `UnifiedProcessor`의 Paged Block Pool 위에서 Paged KV-Cache, Prefix Radix Tree 공유 캐시, 하이브리드 SSM 슬롯을 통합 관리한다.
-- **`SpeculativeCoordinator` & Multi-Adapter**: `NetRegistry`의 `draft`+`target` 연동 및 요청별 다중 LoRA 배치 디스패치.
-- **`LiveTelemetrySidecar`**: 샘플링된 요청에 `CapturePolicy::AsyncOffload(CorePartition::Inspect)`로 비침습적 `ProbePlan`을 연결해 메인 추론 지연 없이 실시간 활성화 드리프트·Outlier를 관측한다.
+- **`NetRegistry`**: 하나 이상의 `NeuralNet`을 역할 키(`NetRole`: `embed` + `backbone` + `head`, `encoder` + `decoder`, `vision_enc` + `projector` + `lm`, `draft` + `target`)로 조직하며, 모든 파라미터를 `"{net_role}::{param_path}"`로 통합 주소화한다.
+- **`WeightBufferBinder` (`IWeightBufferView`)**: 외부/상위 계층이 공급하는 가중치 버퍼를 `07::ParamDescriptorTable`의 **`AliasGroupId`**로 $O(1)$ 타이잉 정합 검증(불일치 시 즉시 에러)하고 해시/트라이 기반 **$O(K)$ 일괄 Zero-Copy 바인딩**한다. L6 `19::CheckpointLifecycleManager` 및 `16::synop-translate`용 불변 읽기 전용 `ParamPath` 순회 뷰만 노출하며, 인플레이스 `_parameters` 스왑·`state_dict`/`get_extra_state` 직렬화 훅·포인터 `id()` 키 계약을 금지한다.
+- **`StateBank`**: KV-Cache 참조(`14::PagedBlockMaskView` 직결), SSM 순환 상태, FP8 `AmaxHistory`, 온라인 블록 스케일, `RunningStats` 등 비학습 런타임 실행 상태만 명시적 `StateSlot`(ADR-003)으로 격리 관리한다.
+- **`PrecisionMapManager` (4대 도메인 `PathPrecisionEntry` SSOT)**: `{net_role}::{param_path}` Glob/Range 규칙으로 **가중치(`StorageFormat`) · 활성화(`PrecisionScope`) · KV-Cache/Quantized SDPA(`KvCachePrecisionSpec`) · 어댑터(`adapter_dtype`)** 4대 도메인을 단일 `PathPrecisionEntry` SSOT로 통합 관리한다. `NetRole`별 스코프를 완전 격리하고(`draft`+`target`·멀티모달 서브넷 간 간섭 0), `qat_ste == None` 추론 전용 포맷의 `requires_grad` 진입 시 **컴파일 타임 하드 에러**를 발생시키며, `12::IQuantFeedback` 원자 갱신 시 `09::INeuralJit` `GuardKey` 재컴파일을 트리거한다.
+- **`AdapterBank` & 선언적 `ParamTransform` · `ModalityContract`**: 동결 베이스 `StorageFormat`과 직교하는 불변 `(base_view, transforms: SmallVec<[ParamTransform; 2]>, adapter_slot)` 바인딩으로 선언적 `ParamTransform`(`WeightNorm`/`SpectralNorm`) 및 LoRA/DoRA/Steering 슬롯을 INT4/MXFP4/GGUF 위에서 무손실·무잠금 핫스왑한다(동적 `__class__` 변이·코어 Pruning 금지). `ModalityContract`는 토크나이저/비전/오디오 전·후처리 플러그인 경계만 제공한다.
 
 ---
 
-## 3. Interop Axis 1: `synop-translate` (컴파일러 IR 및 바이너리 모델 번역)
+## 2. Layer 5: `synop-serve` (순수 추론 서빙 엔진 — Components `14` · `15`)
 
-외부 ML 프레임워크와 **SynOP Canonical Compiler IR (`SynopIR`) · `ParamStore` · `DLPack`**을 허브로 양방향 번역한다.
+`ServeModel`(`GenerativeModel`, `EmbeddingModel`, `MultimodalModel`, `ScoringModel`)을 구현한 모든 `Model`을 고성능 추론 서빙 엔진으로 승격시킨다. L5는 순수 추론 계층이며 학습·체크포인트·가중치 동기화 로직을 포함하지 않는다(`INV-5`).
 
-| 대상 생태계 | 가중치 / 바이너리 포맷 | 컴파일러 IR 경로 | 핵심 변환 규칙 |
+- **`EngineCoreQueue` & Transport 분리 (`14` · `15`)**: 코어 비동기 추론 큐(`EngineCoreQueue`, `IServingCore`)와 프로토콜 어댑터(`HttpSseTransportAdapter`, `GrpcStreamingAdapter`, `InProcessNativeServePort`)를 완전 분리하며, `14`→`15` 제공 포트는 정준 **`I_SC_KVC`**(`IServingCore & IKvCacheControl`)로 단일화한다.
+- **`ContinuousBatchScheduler` & CQ/`eventfd` 즉시 입장 (`14`)**: Chunked Prefill + Decode 인터리빙, 우선순위 큐, `PreemptionCoordinator` Evict/Swap 정책을 수행하며, 원격 KV 도착 시 **CQ/`eventfd`/`io_uring` 기반 `SeqLayerReady(req_id, layer_idx, dma_fence: HalEventToken)`** 비동기 완료 알림으로 0 ms 폴링 지연 디코드 입장을 집행한다(1 ms 슬립 폴링·이벤트 루프 `synchronize()` 금지).
+- **`PagedKvBlockTable` · `PrefixRadixCache` · `HybridSsmStatePool` (`14`)**:
+  - L1 `05::PagedBlockPool` 위에서 Paged KV-Cache, Prefix Radix 공유 캐시, 하이브리드 SSM 슬롯을 통합 관리한다.
+  - **부팅 1회 `PagedBlockPool` KV 슬랩 RDMA MR 사전 등록**(`pre_register_kv_slab_mr`, 요청당 MR 등록 0건)과 디바이스 상주 **`PagedBlockMaskView`**(`page_table_dev_ptr`, `kv_lens_dev_ptr`, `page_size`, `max_logical_pages`)를 산출해 `07::AttentionAndSdpaBlock` FlexAttention에 직결한다(호스트 `.item()` 동기화·밀집 마스크 폭발 0).
+  - 통합 참조-카운트 **`PageLeaseGuard(DmaRead | DmaWrite)`**로 RDMA 전송 진행 중 페이지의 조기 축출(`PreemptionCoordinator`)·회수(`PrefixRadixCache`)·리와인드(`SpeculativeDecodeCoordinator`)를 정적 차단한다.
+- **`DisaggregatedKvTransferPort` (`15`, `03::IRdmaTransportBackend`)**:
+  - L0 선택적 역량 서브트레잇 **`03::IRdmaTransportBackend`**(`I_RDMA`)에 직결한다.
+  - ① 피어 연결 1회 **`cache_peer_endpoint(&VerifiedRemoteSlabGrant)`**(mTLS + HMAC 서명 검증으로 피어 신원·허용 슬랩 오프셋 강제), ② `(src_pages, dst_pages, layer_range)` **인접 물리 페이지 ID 병합 → 단일 `submit_batch` 스캐터-개더 WR**, ③ 양측 `PageLeaseGuard` 봉인 + `SeqLayerReady` 통지, ④ L0 QP ERR 리셋·WQE 플러시 후 **`HalError::TransportAborted(PeerHandle)` 피어-격리 복구**(영향 요청 집합만 `EngineCoreQueue`에서 원자 취소/재스케줄링 + 리스 즉시 해방, 생존 테넌트 무중단, 프로세스 강제 종료 금지)를 강제한다.
+- **`SpeculativeDecodeCoordinator` · `MultiLoraBatchDispatcher` · `LiveTelemetrySidecar` (`15`)**:
+  - `SpeculativeDecodeCoordinator`는 `PageLeaseGuard` 인식 원자 리와인드를 강제하고, `MultiLoraBatchDispatcher`는 SGMV 기반 다중 LoRA 배치를 실행한다.
+  - `LiveTelemetrySidecar`는 `CapturePolicy::AsyncOffload(CorePartition::Inspect)`로 메인 디코드 TTFT/TPOT 스톨 없이 활성화 드리프트·Outlier 및 **`DisaggregatedKvTransferPort`의 레이어별 KV 대역폭(GB/s)·페이지 병합률·CQ 도착 지연(µs)**을 샘플링한다.
+
+---
+
+## 3. Interop Axis 1: `synop-translate` (컴파일러 IR · Zero-Pickle 가중치 · DLPack v1.3 — Component `16`)
+
+외부 ML 프레임워크와 **SynOP Canonical SSA IR (`09::IrModule`) · `13::IWeightBufferView` · `DLPack v1.3`**을 허브로 양방향 번역하며, 코어 크레이트(L0–L4)는 `synop-translate`를 역참조하지 않는다(`INV-6`). Foundation `synop-opschema`(`IOpSchemaSpec`)를 소비하며 전 경로에 아래 공통 검증·업그레이드 관문을 강제한다.
+
+- **`IrVersionUpgrader`**: 순수 Rust 단조 구간 `[min_ver, max_ver]` $v \to v+1$ 인플레이스 IR 업그레이드 체인(`const IR_UPGRADE_CHAIN` 컴파일 타임 오름차순/연속성 단언, 추론 런타임 바이트코드 VM·DOM 전체 복사 0건).
+- **`DialectVerifier`**: 외부 IR 번역 직후 함수형 순수성, `StorageFormat`, 상태/상수 리프팅, Stateless PRNG 키 리프팅을 Rust exhaustive `match`로 강제 검증한다.
+- **`CrossFrameworkEquivalenceVerifier`**: 동적 차원 **`dim ∈ {0, 1, 2, N}` 0/1 특수화 반례 스위트**를 내장해 번역 등가성과 업그레이드 회귀를 자동 검증한다.
+
+| 대상 생태계 | 가중치 / 바이너리 포맷 | 컴파일러 IR 경로 | 핵심 변환 및 보안 규칙 |
 | :--- | :--- | :--- | :--- |
-| **PyTorch** | `safetensors`, 무-pickle PyTorch zip reader, `state_dict` | `torch.export` (`ExportedProgram`/ATen Core IR) ↔ `SynopIR` | Stateful RNG → Stateless PRNG, SDPA mask 정규화 |
-| **TensorFlow / Keras** | `SavedModel` variables, `.h5` | **`StableHLO`** / TF GraphDef ↔ `SynopIR` | `NHWC ↔ NCHW`, Dense kernel 전치, `SAME` 패딩 전개 |
-| **JAX / Flax / Orbax** | Orbax / PyTree 평탄화 ↔ `ParamPath` | **`StableHLO` ↔ `SynopIR`** (TPU PJRT 직결) | `cond`/`scan` 1:1 매핑, `NamedSharding` ↔ `DeviceMesh` |
-| **HuggingFace** | 샤딩 `safetensors` mmap, `config.json`, `tokenizer.json` | `ArchTranslator` 그래프 조립 | Fused QKV 분리/병합, RoPE 레이아웃 변환, tied weight |
-| **GGUF (llama.cpp)** | **`GGUF v3` Zero-Copy mmap 파서/라이터** | GGUF 메타데이터 → `ModelSpec` + 내장 토크나이저 | **사전 역양자화 없이 `BlockQuantized`로 직접 매핑** |
-| **ONNX** | External data / initializer | `ONNX IR` ↔ `SynopIR` | QDQ 패턴 → SynOP Quantized Op 매칭 |
-| **Runtime Tensor** | **DLPack v1.0** (`DLManagedTensorVersioned`) | 프로세스 내 Zero-Copy 텐서 교환 | 스트림 동기화 + 양자화 `(tensor, scale)` 쌍 |
+| **PyTorch** | `safetensors`, **Zero-Pickle `.pt2` 원시 바이트 `mmap` + `as_strided` 리더**(5대 Pickle 폴백 기본 거부) | `torch.export` (`ExportedProgram` / ATen `core` 193 op) ↔ `SynopIR` | **`ExportGraphSignature` 6-`InputKind` / 8-`OutputKind` 1:1 사상**, FX `higher_order.{cond,while_loop,scan}` → `09::RegionId`/`BlockArg`, `unbacked_bindings` → `09::SymEngine`, OS 무관 `/` **ZIP-Slip 방어**, `(device_id, storage_id, dtype)` 타이드 중복 제거, Stateful RNG → Stateless PRNG, `dim∈{0,1,2,N}` 검증 |
+| **TensorFlow / Keras** | `SavedModel` variables, `.h5` | **`StableHLO`** / TF GraphDef ↔ `SynopIR` | `NHWC ↔ NCHW`, Dense kernel 전치, `SAME` 패딩 전개, `DialectVerifier` 검증 |
+| **JAX / Flax / Orbax** | Orbax / PyTree 평탄화 ↔ `ParamPath` | **`StableHLO` ↔ `SynopIR`** (TPU PJRT 직결) | `cond`/`scan` → `RegionId` 1:1 매핑, `NamedSharding` ↔ `DeviceMesh`/`ShardingSpec` |
+| **HuggingFace** | 샤딩 `safetensors` 64-bit `pal::MappedFile` mmap, `config.json`, `tokenizer.json` | `ArchTranslator` 그래프 조립 | **`checked_add`/`checked_sub`** 바이트 범위 방어, `is_param`/`is_buffer`/`tied_alias` 역할 검증, Fused QKV 분리/병합, RoPE 변환, **Zero-JIT · Zero-Pickle C/C++ 순수 바이너리 가중치 I/O** |
+| **GGUF (llama.cpp)** | **`GGUF v3` Zero-Copy 64-bit mmap 파서/라이터** (`checked_add`/`checked_sub` 방어) | GGUF 메타데이터 → `ModelSpec` + 내장 토크나이저 | **사전 역양자화 없이 `BlockQuantized`로 직접 매핑** |
+| **ONNX** | External data / initializer | `ONNX IR` ↔ `SynopIR` | QDQ 패턴 → SynOP Quantized Op 매칭 + `DialectVerifier` 검증 |
+| **Runtime Tensor (`DlPackV13TensorBridge`)** | **DLPack v1.3 (`MAJOR=1, MINOR=3`, `DLManagedTensorVersioned`) + 5-슬롯 `DLPackExchangeAPI`** (`Const` `&[u8]` CoW 보존) + 0-힙 `to_dlpack_non_owning` | 프로세스 내 Zero-Copy 텐서 교환 | 전 백엔드 통일 `(base_data_ptr, byte_offset)`, exhaustive `SynopDeviceKind ↔ DLDeviceType`, 다중 가속기 `current_work_stream`, 엄격 `version.major == 1`(불일치 시 `src->deleter(src)` 호출) & 양방향 `flags`(`READ_ONLY`/`IS_SUBBYTE_TYPE_PADDED`/`IS_COPIED`), 표준 FP8(8종)/FP6(2종)/FP4(`code=17, bits=4, lanes=1`) vs 명시적 **`DlPackQuantPair`** 분리 |
 
 ---
 
-## 4. Interop Axis 2: `synop-ffi` (컴파일러·DLL·JIT 레벨 다중 언어 상호운용)
+## 4. Interop Axis 2: `synop-ffi` (순수 C99 안정 ABI · 양방향 Async 수명 관리 · 3-언어 프런트엔드 — Components `17` · `18`)
 
-Python · C/C++ · Java가 JSON/문자열을 주고받으며 간접 통신하는 방식은 배제한다. 모든 호스트 언어는 **컴파일러 IR, 네이티브 공유 라이브러리(`.dll`/`.so`/`.dylib`), In-Memory JIT 네이티브 함수 포인터(`extern "C"`), 그리고 고정 바이너리 메모리 ABI**로 SynOP 코어와 직접 소통한다.
+JSON/문자열 RPC를 전면 배제하고, 내부 12개 워크스페이스 크레이트는 정적 `rlib` 모놀리스로 링크해 내부 DLL 경계를 0개로 유지하며 외부 바이너리 경계를 단일 `cdylib`(`libsynop.{dll,so,dylib}`)로 집중한다. 기본 코어 `libsynop` DSO는 **`Python.h` 0줄**, **무-`msvcp140.dll` (`ucrt` + Win32 SRWLOCK)**, **L6 심볼 0건**을 CI 강제하며, L6 연결(`C_FFI ..> I_FW`)은 **`<<optional feature: framework>> (0 L6 symbols in core libsynop)`**로 엄격 격리한다(`CA-09`).
 
-1. **AOT 네이티브 공유 라이브러리 & In-Memory JIT 심볼 노출**:
-   - **AOT Compiler Output**: `synop-nn::jit`가 모델/그래프를 타깃 OS의 네이티브 공유 라이브러리(`model_compiled.dll` / `.so` / `.dylib`)와 `extern "C"` 심볼 테이블로 컴파일하면, C/C++·Java·Python이 SynOP 전체 런타임 없이도 해당 DLL/SO를 직접 링크·호출할 수 있다.
-   - **In-Memory JIT Native Entrypoint**: 런타임에 JIT 컴파일된 `ExecutableProgram`은 호스트 언어에서 직접 호출 가능한 `extern "C" fn(*const SynopTensorDesc, usize, *mut SynopTensorDesc, usize) -> SynopStatus` 네이티브 함수 포인터를 노출한다.
-2. **Compiler-Level Cross-Language IR Builder (`C-ABI IR Builder`)**:
-   - 타 언어가 JSON 문서를 조립하는 대신, **LLVM C-API / MLIR C-API 스타일의 네이티브 C-ABI IR Builder(`synop_ir_module_new`, `synop_ir_emit_matmul`, `synop_ir_emit_cond`, `synop_ir_attach_probe`, `synop_ir_compile_jit`, `synop_ir_emit_shared_lib`)**를 직접 호출해 SynOP SSA IR을 구성·컴파일한다.
-   - Python(`@synop.jit` AST/Bytecode 트레이서), Java(JDK Babylon Code Reflection / Panama FFM IR Builder), C++(Expression Template / Clang-LLVM IR 브리지)가 모두 동일한 SynOP 컴파일러 파이프라인으로 직결된다.
-3. **Zero-Copy Binary Memory & Panic Firewall**:
-   - 모든 `extern "C"` 경계에 `catch_unwind` 방화벽을 강제하고, `#[repr(C)]` Opaque Handle(`retain`/`release`)과 **`#[repr(C)] SynopTensorDesc` + DLPack v1.0 + `Arrow C Data Interface`**로 텐서·포렌식 스펙트럼 배열을 Zero-Copy 교환한다.
-   - **Python**: PyO3 + maturin 네이티브 확장(`.so`/`.pyd`) + `py.allow_threads` No-GIL + DLPack.
-   - **C / C++**: `libsynop.dll/.so/.dylib` + `cbindgen` 생성 `synop.h` + RAII `synop.hpp` + JIT 함수 포인터 직접 호출.
-   - **Java / Kotlin (JVM)**: **JDK 22+ Project Panama FFM (`SymbolLookup` + `Linker.downcallHandle`)**으로 `libsynop.dll/.so` 및 AOT/JIT 컴파일된 네이티브 함수 포인터를 직접 바인딩하고 `MemorySegment`로 Off-Heap Zero-Copy 텐서 접근(구버전 JVM은 선택 JNI 래퍼).
+1. **AOT 네이티브 공유 라이브러리 · Standalone `SynopModelContainer` · 무-`.init_array` 정적 레지스트리 (`17`)**:
+   - **Standalone AOT 컨테이너 C-ABI**: `synop_model_create_with_external_weights`(평탄 `SynopWeightBinding[]`, `validate_full_update=true`, `run`/`set_stream_affinity`/`swap_weights`, Borrow 규약) + 정적 **`SynopExtOpTable`** + 64-bit `pal::MappedFile`(무-`libtorch` · 무-`OSSProxyExecutor` · 무-`system()`).
+   - **In-Memory JIT Native Entrypoint**: 런타임 JIT `ExecutableProgram`이 `extern "C" fn(*const SynopTensorDesc, usize, *mut SynopTensorDesc, usize) -> SynopStatus` 네이티브 함수 포인터를 직접 노출한다.
+   - **결정론적 초기화 & 플러그인**: `const CORE_OP_TABLE`을 `synop_runtime_init()`(`OnceLock`)이 명시 참조(whole-archive·`.init_array` 0건)하고, 외부 확장은 `synop_plugin_init(const SynopHostApiVTable*)` → Lock-Free `ArcSwap<ExtOpRegistry>`로 RAII 등록한다.
+2. **O(1) C-ABI SSA IR Builder & 단일 AST 3-언어 무드리프트 코드젠 (`17` · `18`)**:
+   - 연산자 수 증가와 무관하게 ABI 심볼 표면을 $O(1)$ 동결하는 단일 엔트리포인트 **`synop_ir_emit_op(module, SynopOpCode, inputs, attrs, out_vals)`**와 `synop_ir_module_new` · `synop_ir_attach_probe` · `synop_ir_compile_jit` · `synop_ir_emit_shared_lib`을 제공한다.
+   - Foundation `IOpSchemaSpec` 단일 AST에서 **`cargo xtask codegen --check`** 1-pass로 Python(`.pyi`/PyO3/`NamedTuple`), Java(Panama `FunctionDescriptor`/`record`), C++20(`synop.hpp`)을 원자적 동시 생성한다.
+   - Python(`@synop.jit` **`PythonAstControlFlowRewriter`** — 표준 `inspect`/`ast` 제어흐름 리라이팅 + `TracerTensor` Fail-Fast, CPython PEP 523 바이트코드 훅·648종 그래프 브레이크·TorchScript 방언 전면 배제), Java(JDK Babylon `@Reflect`/Fluent Builder), C++20(Zero-Alloc Expression Templates)가 동일 C-ABI IR Builder 파이프라인으로 수렴한다.
+3. **순수 C99 골든 `synop.h` · 고정폭 바이너리 계약 · 양방향 `ExternalDeleterLifecycleGuard` (`17`)**:
+   - **골든 헤더 & Export 게이트**: Git 체크인 `include/synop.h`에 **`clang -std=c99 -Wall -Werror -pedantic -fsyntax-only`** & `clang++ -std=c++20` 비링크 CI 게이트, AST `#[synop_abi(since = "X.Y.Z")]` 3규칙 린터, **≤ 512 PE 오디널 상한** + 3-OS 화이트리스트 Export Map(`--version-script`/`-exported_symbols_list`/`/DEF:`), 64-bit **`synop_abi_version()`** / **`synop_abi_handshake()`**(`[MAJ:8][MIN:8][PATCH:8][FEATURE_BITS:40]`), 컴파일 타임 `#[repr(u32)]` 안정 태그를 강제한다.
+   - **양방향 `PanicFirewall` & 단일 `Arc<T>` 핸들**: 호스트→SynOP 역콜백 포함 100% 양방향 `catch_unwind`, 전 `*mut` 출력 포인터 무조건 NULL 방어(`SYNOP_ERR_NULL_PTR`), `dlclose()`/`FreeLibrary()` 안전 자명 소멸 `Copy` **`[u8; 1024]` `#[thread_local]` 에러 슬롯**(`synop_last_error_utf8()`), 단일 `Arc<T>` null-safe 비투척 `retain`/`release`를 강제한다.
+   - **고정폭 바이너리 메모리 계약**: **256B(4×64B) `#[repr(C)] SynopTensorDesc`**(`struct_size=256`, 전 `StorageFormat` 공통 바이트 `storage_offset`, `storage_format_tag`, `stream_handle`, `quant_meta_ptr`, `reserved: [u64; 7]`, `const_assert!`) + **24B 무손실 `#[repr(C)] SynopScalar`**(`Bool`..`C128`) + **DLPack v1.3 (`DLPackExchangeAPI`)** + `Arrow C Data Interface`.
+   - **양방향 Async GPU Deleter 봉쇄 (`ExternalDeleterLifecycleGuard`)**: 고정 `#[repr(C)] SynopExternalDeleter`로 L1 `05::ExternalBufferRegistry` 내부 풀 동등 `record_stream` + Export 원자적 `sync_event + record_stream` + `Arc` count==0 시 `used_streams` 전체 **`HalEventToken`** 기록 후 L0 `DeferredFreeQueue` 완료 시점에만 `free_fn(ctx)` 실행 + 임포트 실패 시 `src->deleter(src)` RAII 자동 회수 + `NEEDS_HOST_RUNTIME_ALIVE` `Py_IsInitialized()` 종료 가드를 강제한다.
+4. **3대 호스트 언어 프런트엔드 규약 (`18`)**:
+   - **Python (`CPython 3.11–3.14t`)**: PyO3 + `maturin` **PEP 703 `#[pymodule(gil_used = false)]`** · 유한 싱글톤 불멸화 · `py.allow_threads()` 가드/실행/해제 대칭 보호 · 명시적 `__enter__`/`__exit__` 전용 **`ThreadId` 검증 RAII** · Fail-Fast **`PythonAstControlFlowRewriter`** · `DLPackExchangeAPI` 최우선 + PEP 3118 `PyBuffer` `17::ExternalDeleterLifecycleGuard` 소유 잠금 + `PINNED_IMMUTABLE` 래치 + `@synop.jit` 호환 `ReadOnlyTensorView`(PEP 523/`__cuda_array_interface__`/강제 `import numpy` 금지).
+   - **C / C++20**: 순수 C99 `synop.h` + 크로스-컴파일러 `_MSVC_LANG`/`__cplusplus` 가드 + **8B 이동 전용 `-fno-rtti -fno-exceptions` `synop.hpp`**(로컬 `defined()`, `noexcept` 소멸자, Designated Initializers, `#[repr(u32)]` `enum class`, Zero-Alloc Expression Templates, `SynopModelContainer` 직호출). **LibTorch식 C++ `nn::Module`/`optim`/`DataLoader` 이중 미러 및 `torch/python.h` 이중 래핑은 영구 금지**한다(데이터 파이프라인 `OrderedSequencer`는 L6 `20`으로 전속 귀속).
+   - **Java / Kotlin (JVM)**: **JDK 22+ Project Panama FFM**(`SymbolLookup` + `Linker.downcallHandle`)으로 순수 C99 `synop.h` 및 AOT/JIT 함수 포인터를 직접 바인딩하고, **`Arena.close()` ↔ `17::ExternalDeleterLifecycleGuard`(`JVM_ARENA_PINNED` `HalEventToken` 핀닝)** 직결로 GPU 커널 진행 중 조기 `Arena.close()` UAF를 원천 차단한다(구버전 JVM은 선택 JNI 래퍼).

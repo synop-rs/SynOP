@@ -1,54 +1,56 @@
 @startuml SynOP_Full_Layer_Architecture
-title SynOP — Full Layered Architecture & Strict Dependency DAG (v1.1)
+title SynOP — Full Layered Architecture & Strict Acyclic DAG (v1.3, 12 Workspace Crates + synop Facade)
 
 skinparam shadowing false
 skinparam roundcorner 8
 skinparam componentStyle rectangle
-skinparam linetype ortho
+skinparam linetype polyline
 skinparam defaultFontName "DejaVu Sans"
 
-package "Interop Axis 2: Compiler-Level Cross-Language ABI (DLL / JIT / IR Builder)" as FFI_PKG #F3E8FF {
-  component "synop-ffi\n(AOT .dll/.so/.dylib | In-Memory JIT extern C Fn Ptr\nC-ABI IR Builder | repr(C) TensorDesc / DLPack\nPython PyO3 No-GIL | C/C++ | Java Panama FFM)" as FFI
+package "Interop Axis 2: Compiler-Level Cross-Language ABI (Pure C99 cdylib / JIT / IR Builder)" as FFI_PKG #F3E8FF {
+  component "synop-ffi\n(Pure C99 synop.h <=512 Ordinals | 0 L6 Symbols in Core DSO\nAOT .dll/.so/.dylib | In-Memory JIT extern C Fn Ptr | O(1) IR Builder\n256B SynopTensorDesc / DLPack v1.3 + Exchange API / ExternalDeleterLifecycleGuard\nPyO3 PEP 703 No-GIL | C++20 8B RAII | Java Panama FFM)" as FFI
 }
 
-package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpointing)" as L6 #DBEAFE {
-  component "synop-framework\n(Training / RL Plugins / Checkpoint Lifecycle &\nRollback / Observe-Analyze-Decide-Act Control)" as FW
+package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpointing — INV-5)" as L6 #DBEAFE {
+  component "synop-framework\n(mTLS/UDS ControlPlaneRuntime | Zero-Pickle Atomic CAS DCP\nStepAction Multi-Dim Orchestrator | DynamicLossScaler | OrderedSequencer\nElasticRendezvousPlugin | WorkerWatchdogPlugin | OptionalRlWorkflowPlugin)" as FW
 }
 
-package "Layer 5: Pure Inference Serving Engine" as L5 #E0F2FE {
-  component "synop-serve\n(Continuous Batching / Paged KV\nSpeculative / Multi-LoRA / Live Telemetry)" as SERVE
+package "Layer 5: Pure Inference Serving Engine (Zero Training Logic)" as L5 #E0F2FE {
+  component "synop-serve\n(Continuous Batching | Paged KV + PageLeaseGuard\nBatch Disaggregated KV RDMA | Speculative / Multi-LoRA | Live Telemetry)" as SERVE
 }
 
 package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #FEF3C7 {
-  component "synop-translate\n(PyTorch ATen-FX / TensorFlow / JAX-StableHLO\nHuggingFace / GGUF mmap / ONNX / DLPack)" as TR
+  component "synop-translate\n(DialectVerifier / IrVersionUpgrader / Zero-Pickle .pt2\nATen-FX / TensorFlow / JAX-StableHLO / ONNX\nSafetensors & GGUF mmap / DLPack v1.3 + DlPackQuantPair)" as TR
 }
 
 package "Layer 4: Model Organization & Runtime State" as L4 #DCFCE7 {
-  component "synop-model\n(Multi-Net Registry / Runtime StateBank\nAdapterBank / PrecisionMap / WeightBinding)" as MODEL
+  component "synop-model\n(NetRegistry / WeightBufferBinder AliasGroupId / StateBank\n4-Domain PrecisionMapManager SSOT / Orthogonal AdapterBank)" as MODEL
 }
 
-package "Layer 3: Neural Computation & Introspection" as L3 #ECFCCB {
-  component "synop-nn\n(Dual Autograd VJP+JVP / ParamPath Modules\nCanonical SSA IR / JIT & AOT Shared-Lib Emitter)" as NN
-  component "synop-inspect\n(Param Matrix Geometry / Grad Dynamics\nActivation & Quant Forensics / Probe IR)" as INSP
+package "Layer 3: Neural Computation & General Introspection" as L3 #ECFCCB {
+  component "synop-nn\n(Immutable PathRegistry / BlockMaskSpec / ForwardHints\nDual Autograd + SplitVjpBundle / Dense Arena Region SSA IR\nPure Rust SymEngine / GuardProgram / SynopModelContainer)" as NN
+  component "synop-inspect\n(ActiveSessionRegistry / Early HES & CuspyBuffers / RCU DWARF\nPreSync-PostSync GradTap / MTA ReduceOp::Max\nN-Shadow SQNR / 08::RematCostProfile DIP / Plugin VTable)" as INSP
 }
 
-package "Layer 2: Standalone Matrix & Linear Algebra" as L2 #FFEDD5 {
-  component "synop-tensor\n(Zero-NN-Dep Tensor & Matrix Engine\nGEMM / Einsum / Exact & Randomized SVD / QR / Eigh)" as TENSOR
+package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep)" as L2 #FFEDD5 {
+  component "synop-tensor\n(InlineShapeStrides <=5D / QuantLayoutDescriptor / TensorMeta <=128B\nScaledBlas v2 / Einsum / Async Linalg / RandomizedSpectralEngine)" as TENSOR
 }
 
 package "Layer 1: All-Processor Virtualization" as L1 #FEE2E2 {
-  component "synop-compute\n(UnifiedProcessor / MLX-style Lazy Graph\nUnified & Paged Memory / Fusion / DeviceMesh)" as COMPUTE
+  component "synop-compute\n(UnifiedProcessor / Lazy Graph & 2D Strip-Packing Fusion\nVMM ExpandableSegment / PinnedStagingRing / GraphPrivatePool\nCuTe MeshLayout / Linear AsyncToken / Fixed ArenaSlotBinding)" as COMPUTE
 }
 
-package "Layer 0: Independent Physical Processors" as L0 #F1F5F9 {
-  component "synop-hal\n(Isolated Parallel-CPU / CUDA / ROCm\nMetal / Vulkan / TPU-PJRT / NPU / Collective)" as HAL
+package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9 {
+  component "synop-hal\n(Parallel-CPU SyncBarrier & SVE-RVV VLA | CUDA / ROCm / Metal / Vulkan / TPU / NPU\nIVmm / IGraphCapture / ISymmetricMemoryBackend / IRdmaTransportBackend\n13-Row Cross-Platform PAL incl. ForkGuard — 0 #[cfg(target_os)] Outside PAL)" as HAL
 }
 
-package "Foundation Layer (Zero Dependencies, no_std-capable)" as FND #E2E8F0 {
-  component "synop-dtype\n(Pure Rust Float Engine: f16 / bf16 / fp8 / fp4 / Custom Float<E,M>\nBlock Quantization: GGUF Q4_K..Q8_0 / MXFP / NF4 / AWQ / GPTQ)" as DTYPE
+package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
+  component "synop-dtype\n(Zero-Dep 10-Attr Pure-Int FloatSpec | RoundToOdd & TiesAway\nDense >=8b vs BlockQuantized SSOT | QuantCodecPair)" as DTYPE
+  component "synop-opschema\n(define_opset! SSOT | IOpSchemaSpec | OpFlags(u64)\n5-Axis Numeric Safety | const CORE_OP_TABLE | Feature Pruning)" as OPSCHEMA
+  OPSCHEMA --> DTYPE
 }
 
-FFI --> FW
+FFI ..> FW : "<<optional feature: framework>>\n(0 L6 symbols in core libsynop)"
 FFI --> SERVE
 FFI --> TR
 FFI --> MODEL
@@ -56,36 +58,62 @@ FFI --> INSP
 FFI --> NN
 FFI --> TENSOR
 FFI --> COMPUTE
+FFI --> OPSCHEMA
+FFI ..> HAL : "IPalJit / IPalDynamicLib / IPalMappedFile"
 
 FW --> SERVE
 FW --> MODEL
 FW --> INSP
 FW --> TR
+FW --> NN : "SplitVjpBundle (I/W)"
+FW --> COMPUTE : "PinnedStagingRing / DeviceMesh"
+FW ..> HAL : "ICollectiveControl / CorePartition::Io / SharedMemIpc"
 
 SERVE --> MODEL
 SERVE --> INSP
+SERVE --> COMPUTE
+SERVE ..> HAL : "IRdmaTransportBackend"
 
 TR --> MODEL
 TR --> NN
 TR --> TENSOR
 TR --> COMPUTE
+TR --> OPSCHEMA
+TR --> DTYPE
+TR ..> HAL : "IPalMappedFile"
 
 MODEL --> NN
 MODEL --> INSP
+MODEL --> TENSOR
+MODEL --> DTYPE
 
 INSP --> NN
 INSP --> TENSOR
+INSP --> COMPUTE
+INSP --> HAL
+INSP --> DTYPE
+
 NN --> TENSOR
+NN --> COMPUTE
+NN --> OPSCHEMA
+NN --> DTYPE
+NN ..> HAL : "IPalJit / IPalDynamicLib"
 
 TENSOR --> COMPUTE
+TENSOR --> OPSCHEMA
+TENSOR --> DTYPE
+
 COMPUTE --> HAL
+COMPUTE --> OPSCHEMA
+COMPUTE --> DTYPE
 
 HAL --> DTYPE
-COMPUTE --> DTYPE
-TENSOR --> DTYPE
-NN --> DTYPE
-INSP --> DTYPE
-MODEL --> DTYPE
-TR --> DTYPE
+
+note bottom of FND
+  Strict Unidirectional Acyclic DAG (Zero Cycles — CI GATE-01):
+  - Solid (-->): Direct static Cargo rlib dependency (0 .init_array / #[ctor])
+  - Dashed (..>): Non-compute OS PAL / P2P RDMA / CollectiveControl facade (INV-2)
+    or <<optional feature: framework>> gate (0 L6 symbols in core libsynop, INV-5)
+end note
 
 @enduml

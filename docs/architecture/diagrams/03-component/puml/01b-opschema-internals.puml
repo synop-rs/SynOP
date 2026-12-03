@@ -1,0 +1,75 @@
+@startuml SynOP_Component_01b_OpSchema_Internals
+title SynOP Component 01b — synop-opschema Internals (v1.3 — Declarative OpSet SSOT, OpFlags & Static Registry)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam componentStyle uml2
+skinparam defaultFontName "DejaVu Sans"
+
+interface "IOpSchemaSpec\n(OpCode / OpFlags(u64) / OpMeta /\nLayoutContract / AdjointPolicy / KernelConstraintPred)" as I_OPSCHEMA
+interface "INumericPolicySsot\n(5-Axis Precision & Reduction Accum SSOT)" as I_NPOL
+interface "IBuildPruneTable\n(const CORE_OP_TABLE / ENABLED_OPS /\nSingle-AST Multi-Surface Feed)" as I_PRUNE
+interface "INumericSpec\n(from 01::synop-dtype — Sole Dependency)" as I_NUM #E2E8F0
+
+package "synop-opschema + synop-opschema-macros (Foundation Crate #2 — no_std, Only Dep: synop-dtype)" #E2E8F0 {
+
+  package "1. Declarative OpSet SSOT (define_opset!)" #FFFFFF {
+    component "CoreOpDomains\n(~60-120 Pure SSA Primitives via define_opset! Proc-Macro\nops::{eltwise, reduce, linalg, quant, control, view}\nNamed ReturnSpec & Static Doc — Zero YAML / 5-SchemaKind)" as OP_DOM
+    component "OpFlagsBitmask\n(#[repr(transparent)] OpFlags(u64) — Immutable Fixed Bits:\nPURE | POINTWISE | REDUCTION | VIEW_META_ONLY | PRNG_KEYED\nDATA_DEP_SHAPE/VALUE | LAYOUT_* | QUANT_FUSIBLE | PROBE_TRANSPARENT)" as OP_FLG
+    component "OpMetaAndLayoutContract\n(trait OpMeta { type Precomputed; const FLAGS; fn infer_meta }\nLayoutContract: AnyStrided | Contiguous | ColMajor | BlockAligned\nKernelConstraintPred Shared by 04::PCACHE & 09::GuardCache)" as OP_META
+
+    OP_DOM --> OP_FLG
+    OP_DOM --> OP_META
+    OP_META ..> OP_FLG
+  }
+
+  package "2. Differentiation & Numerical Safety SSOT" #FEF9C3 {
+    component "AdjointAndJvpPolicySpec\n(AdjointPolicy: Algebraic VJP/JVP Rules &\nWirtinger Elementwise/Linear Auto-Derivation\nSingle Source for 08::PrimitiveAdjointRegistry)" as ADJ_POL
+    component "FiveAxisNumericPolicy\n(Backend-Agnostic 5-Axis Precision & Reduction Accum SSOT:\nPromote / Lower / KeepFP32 / OutputDType / AccumDType\nEliminates TLS Autocast & Per-Backend Drift)" as NUM_POL
+
+    ADJ_POL -[hidden]-> NUM_POL
+  }
+
+  package "3. Compile-Time Pruning & Static Registry" #FEF3C7 {
+    component "OrthogonalFeaturePruner\n(Cargo Features x const ENABLED_OPS Monoid Pruning:\nops-{core,linalg,sdpa} x dtype-{fp8,gguf,mxfp4} x {train,inspect}\nCompile-Time Dead-Op Stripping for Edge / Standalone AOT)" as PRUNER
+    component "ConstCoreOpTable\n(pub static CORE_OP_TABLE: &[OpDescriptor]\nExplicit synop_runtime_init() OnceLock Reference\nZero .init_array / Zero #[ctor] / Zero Whole-Archive)" as OP_TBL
+
+    PRUNER --> OP_TBL
+  }
+
+  package "4. Single-AST Multi-Surface Emission" #DCFCE7 {
+    component "CAbiAndBindingsAstFeed\n(Single Proc-Macro AST Consumer — Zero Drift:\nFeeds 17::synop.h Pure C99 OpCode/Tag Surface &\n18::cargo xtask codegen --check for Python .pyi / Java Panama / C++20)" as AST_FEED
+  }
+}
+
+' Provided Interfaces
+OP_DOM -up- I_OPSCHEMA
+OP_FLG -up- I_OPSCHEMA
+OP_META -up- I_OPSCHEMA
+ADJ_POL -up- I_OPSCHEMA
+NUM_POL -up- I_NPOL
+OP_TBL -up- I_PRUNE
+AST_FEED -up- I_PRUNE
+
+' Internal Collaborations (Acyclic Top-Down AST Flow)
+OP_DOM --> ADJ_POL : "Proc-Macro AST"
+OP_DOM --> NUM_POL : "Proc-Macro AST"
+OP_DOM --> PRUNER
+OP_FLG ..> PRUNER
+OP_META ..> OP_TBL
+NUM_POL ..> OP_TBL
+OP_DOM ..> AST_FEED
+OP_TBL --> AST_FEED : "Single-AST Emit"
+
+' Required Interface (Sole Allowed Dependency — GATE-01)
+OP_META ..> I_NUM
+NUM_POL ..> I_NUM
+PRUNER ..> I_NUM
+
+legend bottom
+  **Note — ADR-008 & GATE-01 Foundation #2 Invariants**
+  • **no_std** crate + **synop-opschema-macros**; unidirectional dependency on **01::synop-dtype (INumericSpec)** only
+  • Strictly forbids runtime buffers, HAL drivers, YAML/Python multi-parsers, **.init_array / #[ctor]**, and whole-archive linker hacks
+endlegend
+
+@enduml
