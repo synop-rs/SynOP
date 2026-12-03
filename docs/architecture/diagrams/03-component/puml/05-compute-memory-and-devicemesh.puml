@@ -1,69 +1,98 @@
 @startuml SynOP_Component_05_Compute_Memory_And_DeviceMesh
-title SynOP Component 05 — synop-compute: Unified/Paged Memory Pool & DeviceMesh SPMD Scheduler
+title SynOP Component 05 — synop-compute: VMM/Graph/Pinned Memory Pools & CuTe/SSA DeviceMesh (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IUnifiedMemoryPool\n(alloc_buffer / cow_clone / register_external / pressure_hook)" as I_UMEM
-interface "IPagedBlockAllocator\n(alloc_page / retain_prefix / free_page / stats)" as I_PAGED
-interface "IDeviceMeshScheduler\n(propagate_sharding / insert_collectives / dispatch_streams)" as I_MESH
-interface "IHardwareDevice & ICollectiveDriver\n(from synop-hal)" as I_HAL #F1F5F9
+' Provided Interfaces
+interface "IUnifiedMemoryPool\n(alloc_buffer(PoolKind, BufferRole) / cow_clone[Arc] /\nrecord_stream / GraphPool / D2H Staging Slot / External)" as I_UMEM
+interface "IPagedBlockAllocator\n(alloc_page / retain_prefix / free_page /\nRaggedLayout & 1x Boot RDMA MR Compat)" as I_PAGED
+interface "IMemoryTelemetry\n(Out-of-Lock MemoryTraceRingBuffer / limbo_bytes /\nOomReport -> 11::synop-inspect)" as I_MTEL #DCFCE7
+interface "IDeviceMeshScheduler\n(propagate_sharding / insert_collectives / bind_unshard_arena /\ndispatch_streams / local_hypercube_slice [RO for L6])" as I_MESH
 
-package "synop-compute::memory (Unified, Paged & OOM-Safe Memory Subsystem)" #FEF3C7 {
+' Required Lower-Layer Interfaces
+interface "IHardwareDevice, IVmm, IGraphCapture, IUma,\nICollectiveDriver & ISymmetricMemoryBackend\n(from 03::synop-hal)" as I_HAL #F1F5F9
+interface "IPalCsprng\n(from 02::synop-hal::pal — 64b P2P alloc_id)" as I_PAL #FEF3C7
 
-  package "1. Unified Buffer Ownership & External Zero-Copy" #FFFFFF {
-    component "UnifiedBufferTable\n(Arc<UnifiedBuffer> Ownership + Copy-on-Write\nHost/Device Residency State Machine)" as UBT
-    component "ExternalBufferRegistry\n(DLPack v1.0 / C Ptr / JVM MemorySegment\nAttach ExternalBufferDeleter After Stream Event)" as EXTB
+package "synop-compute::memory (Non-Recursive Sharded, VMM, Graph & OOM-Safe Memory)" #FEF3C7 {
+
+  package "1. Immutable Ownership, AutoStreamUse & External Zero-Copy" #FFFFFF {
+    component "UnifiedBufferTable\n(Immutable Arc<UnifiedBuffer> cow_clone O(1) + 04 SSA In-Place Reuse\nAutoStreamUseTracker [SmallVec<[StreamKey;4]> recordStream + limbo_bytes]\n3-Pool Isolation: Regular | CommP2P [CSPRNG 64b alloc_id] | NeverReuseButFree\nUnified 9-Variant BufferRole: Param | ShardedParam | UnshardedSlot | Grad |\nActivation | StateSlot | CommStaging | OptState | Temp | Single-Bit Residency)" as UBT
+    component "ExternalBufferRegistry\n(DLPack v1.3 / C Ptr / JVM MemorySegment Zero-Copy\nGuaranteed data==null Context Free |\nSynopExternalDeleter Internal-Pool-Parity record_stream)" as EXTB
     UBT --> EXTB
   }
 
-  package "2. Hardware-Matched Backing Allocators" #DBEAFE {
-    component "UmaZeroCopyAllocator\n(Apple Silicon / SoC Shared Physical Pages\nZero H2D / D2H Copy)" as UMA
-    component "DiscreteSlabBuddyPool\n(CUDA/ROCm/TPU/NPU HBM Sub-Allocator\nLow-Fragmentation Bucketed Free Lists)" as SLAB
-    component "PagedBlockPool\n(Fixed-Size Page Blocks + Ref-Counted Sharing\nFoundation for L5 Paged KV & Radix Prefix Cache)" as PPOOL
-    component "PinnedStagingRing\n(Page-Locked Async H2D / D2H DMA Pipeline)" as PRING
+  package "2. Hardware-Matched Backing, VMM, Graph & Pinned Staging Pools" #DBEAFE {
+    component "UmaZeroCopyAllocator\n(4-Tier Placement Heap: 8 / 32 MiB / 1 GiB / 2 MiB Align\n32-Bucket Power-of-2 + currentAllocatedSize Low/High Watermark\nApple Silicon / SoC Shared Physical Pages — Zero H2D/D2H Copy)" as UMA
+    component "DiscreteSlabBuddyPool\n(67-Shard Sorted Ptr Map [0-Alloc Stack Key] + 16-Split Rounding + Sliver Guard\nVmmExpandableBacking [2/20 MiB Chunks, VaReserveClassCap, P2P set_peer_access]\nSymmetricSlabPool [no_split, use_on_oom=false, BTreeMap, SymmetricPoolScope]\n04::ManagedTensorRanges Single-Slab Pool & SSA Fixed ArenaSlotBinding)" as SLAB
+    component "GraphPrivatePoolManager\n(PrivatePool VA Isolation | Static DAG Predecessor Proof\nPoolCheckpointState Branch Snapshot/Restore | Pre-Capture Dev+Host Route\n2x RAII Rollback | Zero-Clone Caller Output Replay\n(StreamId, StreamGenId) ABA Guard | CaptureSessionId O(1) Pool)" as GPOOL
+    component "PagedBlockPool\n(Fixed-Size Page Blocks + Unique-Owner RMW Elision [load(Acquire)==1]\n04::RaggedLayout Integration | L5 1x Boot RDMA MR Registration Compat)" as PPOOL
+    component "PinnedStagingRing\n(IHardwareDevice-Bound | 5-Level Lock + Out-of-Lock RAII PendingHostFrees\nPer-Stream HoL-Free VecDeque<(HalEventToken, BlockId)> | 0% Idle CPU\n64 MiB H2D Weight Staging | K>=2 D2H Checkpoint HalEventToken Fence &\nL6 release_slot() Backpressure — Pure DMA, 0% Checkpoint Logic)" as PRING
+
     UMA -[hidden]-> SLAB
-    SLAB -[hidden]-> PPOOL
+    SLAB -[hidden]-> GPOOL
     PPOOL -[hidden]-> PRING
   }
 
-  package "3. Memory Pressure & OOM Recovery" #FEE2E2 {
-    component "OomPressureGuard\n(Watermark Monitor:\n1. Drain DeferredFree -> 2. Evict/Offload ->\n3. Mark Rematerializable -> 4. Retry Alloc)" as OOM
+  package "3. Out-of-Lock 4-Stage OOM Recovery & Telemetry" #FEE2E2 {
+    component "OomPressureGuard\n(Out-of-Lock 4-Stage Machine:\n1. Drain DeferredFree + PendingHostFrees -> 2. Evict/Offload ->\n3. Rematerialize -> 4. UnmapUnusedVmmChunks -> Retry\nOut-of-Lock MemoryTraceRingBuffer & OomReport)" as OOM
   }
 
   UBT --> UMA
   UBT --> SLAB
+  UBT --> GPOOL
   UBT --> PPOOL
   UBT --> PRING
+  GPOOL --> SLAB : "PrivatePool VA"
+  UMA --> OOM
   SLAB --> OOM
+  GPOOL --> OOM
   PPOOL --> OOM
+  PRING --> OOM
 }
 
-package "synop-compute::mesh (Multi-Device & SPMD Distribution)" #E0F2FE {
-  component "DeviceMeshTopology\n(N-D Processor Grid e.g. [dp=2, tp=4]\nHeterogeneous CPU + GPU + TPU + NPU Map)" as MTOP
-  component "ShardingPropagator\n(PartitionSpec: Replicated | Sharded(axis)\nAuto-Infer Output Sharding per Op)" as SPROP
-  component "CollectiveInsertionPass\n(Emit AllReduce / AllGather / ReduceScatter /\nAllToAll / P2P on Sharding Mismatch)" as CINS
-  component "MultiStreamEventDispatcher\n(Coordinate Compute / Comm / Telemetry Streams\nvia Cross-Stream EventHandle Barriers)" as MSTR
+package "synop-compute::mesh (1st-Class CuTe DeviceMesh & Linear SSA SPMD Scheduler)" #E0F2FE {
+  component "DeviceMeshTopology\n(Heterogeneous Multi-Accel Grid | CuTe Row-Major MeshLayout / FlatLayout\nArbitrary Perm slice | Root CommGroupRegistry Bulk abort\nCooR Op::MeshCoord | SimulatedMeshDriver |\nRead-Only local_hypercube_slice -> ChunkBounds for L6 19 [INV-5])" as MTOP
+  component "ShardingPropagator\n(Orthogonal Placement [Replicate | Shard(dim) | StridedShard(SymDimId) | Partial]\n+ ShardOrder | 1D SingleDimShardingRule -> Priority-Queue 1D->ND Expansion\nBounded 4B ShardingSpecId Interning | 07::NodePath ShardingPlan)" as SPROP
+  component "CollectiveInsertionPass\n(Stateless Dijkstra Redistribute [Cases 8/10/11 + Flatten, Measured Topo Cost]\nLinear SSA (TensorVal, AsyncToken) [start -> wait Exactly-Once]\nCompile-Time SSA Unshard/Reshard Fixed ArenaSlotBinding [0 resize_]\nUnified Comm-Compute Overlap | Mixed-Prec Pack | reserve_comm_sms | MoE EP)" as CINS
+  component "MultiStreamEventDispatcher\n(7-Variant StreamRole: Compute | CommAllGather | CommReduceScatter |\nCommAllReduce | ParamCopyIn | DmaOffload | Inspect\nStreamKey{DeviceHandle, StreamId, StreamGenId} | Same-Stream Event Elision\nleaf->caller Barrier | Cap-K Reclaim & HSDP Aliasing Defense | HalEventToken)" as MSTR
 
   MTOP --> SPROP
   SPROP --> CINS
   CINS --> MSTR
 }
 
+' Cross-Submodule Coordination (Memory <-> Mesh)
+CINS ..> SLAB : "Fixed ArenaSlotBinding"
+MSTR ..> UBT : "AutoStreamUseTracker\n(recordStream)"
+
 ' Provided Interfaces
 UBT -up- I_UMEM
+GPOOL -up- I_UMEM
+PRING -up- I_UMEM
 PPOOL -up- I_PAGED
-MSTR -up- I_MESH
+OOM -up- I_MTEL
+MTOP -up- I_MESH
 SPROP -up- I_MESH
+MSTR -up- I_MESH
 
-' Lower Dependencies
-UMA ..> I_HAL
-SLAB ..> I_HAL
+' Lower Layer Dependencies
+UBT ..> I_PAL : "CSPRNG alloc_id"
+UMA ..> I_HAL : "IUmaMemoryBackend"
+SLAB ..> I_HAL : "IVmm / ISymmMem"
+GPOOL ..> I_HAL : "IGraphCapture"
 PPOOL ..> I_HAL
-PRING ..> I_HAL
-MSTR ..> I_HAL
-CINS ..> I_HAL
+PRING ..> I_HAL : "Async DMA + HalEventToken"
+CINS ..> I_HAL : "ICollectiveDriver"
+MSTR ..> I_HAL : "Streams & HalEventToken"
+
+legend bottom
+  **Note — ADR-009 / ADR-012 & CA-01 / CA-03 / CA-05 / CA-08 Invariants**
+  • **Zero Eager 2x HBM Mutable COW**: **cow_clone** is immutable **Arc<UnifiedBuffer>** O(1) sharing; in-place reuse belongs solely to **04** SSA liveness proof
+  • **INV-5 Strict Boundary**: **PinnedStagingRing (K>=2)** and **local_hypercube_slice** are pure DMA / read-only geometry primitives — **0% checkpoint/optimizer logic in L1**
+  • **Canonical Types**: **HalEventToken(24B)**, **DeviceHandle{DeviceKind, DeviceId}**, 9-variant **BufferRole**, and 7-variant **StreamRole**
+endlegend
 
 @enduml

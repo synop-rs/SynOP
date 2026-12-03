@@ -1,61 +1,81 @@
 @startuml SynOP_Component_09_NN_SSA_IR_JIT_AOT_Compiler
-title SynOP Component 09 — synop-nn::jit: Hybrid Define-by-Run -> Define-and-Run SSA IR, Probe Weaving & JIT/AOT
+title SynOP Component 09 — synop-nn::jit: Dense Arena Region SSA IR, Pure Rust SymEngine & JIT/AOT Compiler (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "INeuralJit\n(compile_jit / emit_shared_lib / run_compiled)" as I_NJ
-interface "IProbeIrHook\n(weave_probe_plan / strip_probes for L3b)" as I_PH
-interface "IDirectIrBuilder\n(Pure Define-and-Run Port for C-ABI & Translate)" as I_IRB
-interface "IUnifiedCompute & IExecutableRunner\n(from synop-compute L1)" as I_COMP #FEE2E2
-interface "IPalJitCodeBuffer\n(W^X / MAP_JIT from synop-hal::pal)" as I_PAL #FEF3C7
+interface "ISsaIrStore\n(IrModuleId / RegionId / BlockId / NodeId / ValueId\nfor Components 07, 08 & 16)" as I_IR
+interface "INeuralJit\n(compile_jit / compile_split_vjp / CompileStance\nemit_shared_lib / run_compiled)" as I_NJ
+interface "IProbeIrHook\n(weave_probe_plan / strip_probes / PROBE_TRANSPARENT\nfor L3b synop-inspect)" as I_PH
+interface "IDirectIrBuilder\n(Pure Define-and-Run Port for C-ABI 17 & Translate 16)" as I_IRB
+interface "IOpSchemaSpec\n(OpFlags(u64) / PROBE_TRANSPARENT / KernelConstraintPred\nfrom 01b::synop-opschema)" as I_OPS #E2E8F0
+interface "IUnifiedCompute & IExecutableRunner\n(DeviceCapabilities / IDeviceMeshScheduler\nfrom 04/05::synop-compute L1)" as I_COMP #FEE2E2
+interface "IPalJitCodeBuffer & IPalDynamicLib\n(W^X / MAP_JIT / DynamicLib / MappedFile\nfrom 02::synop-hal::pal)" as I_PAL #FEF3C7
 
-package "synop-nn::jit (Canonical SSA Compiler & Dual JIT/AOT Backend)" #DBEAFE {
+package "synop-nn::jit (Dense Arena Region SSA Compiler & Standalone Dual JIT/AOT Backend)" #DBEAFE {
 
-  package "1. Hybrid Frontends (Dynamic Promotion & Direct Static IR)" #FFFFFF {
-    component "DynamicTracerCapture\n(Promotes Define-by-Run Module::forward\nvia TracerTensor -> Symbolic SSA IR + Guard Specs)" as TRACE
-    component "DirectIrImporter\n(Accepts Pure Define-and-Run Graphs from\nC-ABI IR Builder / StableHLO / PyTorch ATen / ONNX)" as DIMP
+  package "1. Hybrid Frontends (Single TLS Context — Zero Monkey-Patching)" #FFFFFF {
+    component "DynamicTracerCapture\n(Single TLS Immutable Context -> TracerTensor Promotion\nStatic Nested-Region Mutation Isolation: scope == current_scope_id\nEmits Symbolic SSA IR + Guard Specs — Zero Strict/Non-Strict Split)" as TRACE
+    component "DirectIrImporter\n(Accepts Pure Define-and-Run Graphs from\nC-ABI synop_ir_emit_op / StableHLO / PyTorch ATen / ONNX\nValidates OpSchema & ir_schema_version on Entry)" as DIMP
     TRACE -[hidden]-> DIMP
   }
 
-  package "2. Canonical SSA IR & Structured Control Flow" #E0F2FE {
-    component "CanonicalSsaIrStore\n(SSA ValueId / OpNode / SymDim / StorageFormat\nPreserves NodePath & ParamPath Metadata)" as SSA
-    component "StructuredControlFlowOps\n(First-Class Cond / Scan-Loop / DynamicSlice-Scatter\n1:1 Compatible with StableHLO & Decode Loops)" as SCF
+  package "2. Dense Arena Region SSA IR, Pure Rust SymEngine & Loop-Level IR" #E0F2FE {
+    component "CanonicalSsaIrStore\n(Dense Arena IrModule <=64B/Node:\nIrModuleId / RegionId / BlockId / NodeId / ValueId\n1:N Multi-Out | O(1) topo_position Dom | ir_schema_version: u32\nOpFlags(u64) | PROBE_TRANSPARENT | CooR Op::MeshCoord -> SymDim\nPreserves PathId / AliasGroupId / StorageFormat / ShardingSpecId)" as SSA
+    component "StructuredControlFlowOps\n(1st-Class Nested RegionId: Cond / While / Scan /\nFlexAttention score_mod & mask_mod\n1:1 StableHLO & Decode Loop Compatible)" as SCF
+    component "PureRustSymEngineAndLoopIr\n(Instance-Scoped Pure Rust SymEngine — Zero SymPy:\n8B SymDim(i64 | SymExprId) / Hash-Cons Arena / Affine-GCD / IntRange\nUnbacked u_k Anti-Time-Travel SSA Dom + RuntimeAssert + DimPolicy\nLoop-Level IR (IndexExprArena <-> LoopSsaBlock) &\nBidirectional FlexibleLayout Freeze + Stride Propagation)" as SYM_IR
     SSA --> SCF
+    SSA --> SYM_IR
   }
 
-  package "3. Zero-Cost Probe Weaving & Optimization Passes" #FEF9C3 {
-    component "ProbeIrWeaver\n(Empty ProbePlan -> Skipped = 0.0% Overhead;\nActive -> Insert ValueTap / GradTap / Patch / Steer /\nGradMask / GradProjectOut at Matched Paths)" as WEAVE
-    component "TargetIndependentOptPasses\n(ConstantFolding / CSE / AlgebraicSimplify /\nProbe-Preserving DCE Anchoring Active Taps)" as OPT
+  package "3. Zero-Cost Probe Weaving, Alias DB & ScheduleIR Passes" #FEF9C3 {
+    component "ProbeIrWeaver\n(ActiveProbeSignature == 0 -> Skipped = 0.0% Overhead\nActive -> Weave ValueTap / GradTap / Patch / Steer /\nGradMask / GradProjectOut with PROBE_TRANSPARENT Anchor\nBlocks DCE/Overwrite — Zero AOTAutograd / CompiledAutograd)" as WEAVE
+    component "TargetIndependentOptPasses\n(Tarjan SCC Fixed-Point PointsToAliasDb + Explicit WAW Check\nPure Rust Decomp & Pattern Passes + Probe-Preserving DCE\nRoofline BackendCaps Cost Model (TargetArchSpec + Fallback Guard)\nNeutral Host ScheduleIR: Alloc / Free / Reuse / Launch / Event)" as OPT
     WEAVE --> OPT
   }
 
-  package "4. Guard Cache & Dual Native Codegen (In-Memory JIT + AOT DLL/SO)" #DCFCE7 {
-    component "SymbolicGuardCache\n(GuardKey = SymShape + StorageFormat +\nDeviceMesh + ActiveProbeSignature)" as GCACHE
-    component "InMemoryJitEmitter\n(Lowers to L1 ExecutableProgram +\nDirect extern C Native JIT Function Pointer)" as JIT_EM
-    component "AotSharedLibEmitter\n(Compiles Frozen SSA IR -> Standalone\nmodel.dll / .so / .dylib + extern C Symbols)" as AOT_EM
+  package "4. Stateless Guard Cache & Dual Native Codegen (JIT + Standalone AOT)" #DCFCE7 {
+    component "SymbolicGuardCache\n(Stateless Arc<GuardProgram> + Stack EvalScratch + ArcSwap\nLock-Free / Zero-Alloc / Zero-GIL Lookup + CompileStance\n7-Layer Deterministic blake2b GuardKey:\nIrBody / InputMeta(BufferId) / CuTe MeshLayout+ShardingSpec /\nActiveProbeSignature / Precision+Sdpa / Remat+Quant / TargetArch\n2-Phase Cross-Rank all_reduce(MIN) Consensus + KernelConstraintPred)" as GCACHE
+    component "InMemoryJitEmitter\n(Shared StaticBinaryLauncher<K>: CUBIN/HSACO/SPIR-V/MSL\nStack [u64; MAX_ARGS] | Axis dim==0 Guard | 128B TMA | RAII W^X\nSingle-Proc IsolatedWorkStealingPool Parallel Compile\nSplitVjpBundle JIT Parity -> L1 ExecutableProgram + extern C Ptr)" as JIT_EM
+    component "AotSharedLibEmitter\n(1-Stage OS-Agnostic Emit | GPU-Less TargetArchSpec | SHA-256 Sidecar\nStandalone SynopModelContainer — Zero libtorch Static Link:\n3-State ModelPool (Available | Held | InFlight{HalEventToken, gen})\nWrite-Priority RwLock Dual-Weight Hot-Swap | Zero-Clone Output\nSplitVjpBundle AOT Parity -> Standalone .dll / .so / .dylib)" as AOT_EM
     GCACHE --> JIT_EM
     GCACHE --> AOT_EM
   }
 }
 
 ' Provided Interfaces
+SSA -up- I_IR
 GCACHE -up- I_NJ
 AOT_EM -up- I_NJ
 WEAVE -up- I_PH
 DIMP -up- I_IRB
 
-' Pipeline flow
+' Pipeline Flow
 TRACE --> SSA
 DIMP --> SSA
 SSA --> WEAVE
 OPT --> GCACHE
 
 ' Lower Dependencies
+TRACE ..> I_OPS
+DIMP ..> I_OPS
+SSA ..> I_OPS : "OpFlags /\nPROBE_TRANSPARENT"
+WEAVE ..> I_OPS : "PROBE_TRANSPARENT"
+OPT ..> I_OPS
+OPT ..> I_COMP : "DeviceCapabilities /\nRoofline"
+GCACHE ..> I_COMP : "CuTe MeshLayout /\nConsensus"
 JIT_EM ..> I_COMP : "Lower to ExecutableProgram"
 JIT_EM ..> I_PAL : "W^X Executable Code Pages"
 AOT_EM ..> I_COMP : "Backend Kernel Codegen"
+AOT_EM ..> I_PAL : "pal::DynamicLib /\nMappedFile"
+
+legend bottom
+  **Note — SynOP v1.3 Compiler Invariants (ADR-008, ADR-010, CA-01, CA-07)**
+  • Restored Provided **ISsaIrStore (I_IR)** using canonical 5-handle arena: **IrModuleId / RegionId / BlockId / NodeId / ValueId** (<=64B/node)
+  • Zero SymPy, zero Pickle cache, zero **exec()** codegen, zero **libtorch** link, zero 648 implicit graph breaks
+  • **SynopModelContainer** tracks in-flight leases with canonical **HalEventToken**; **SplitVjpBundle** maintains 100% JIT/AOT parity
+endlegend
 
 @enduml

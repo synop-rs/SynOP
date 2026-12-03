@@ -1,62 +1,81 @@
 @startuml SynOP_Component_02_HAL_PAL_And_Parallel_CPU
-title SynOP Component 02 — synop-hal::pal (OS Firewall) & synop-hal::cpu (1st-Class Parallel Processor)
+title SynOP Component 02 — synop-hal::pal (13-Row OS Firewall) & synop-hal::cpu (1st-Class Parallel Processor, v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IHardwareDevice\n(allocate / stream / event / compile / launch / sync)" as I_HDEV
+interface "IHardwareDevice\n(DeviceHandle{DeviceKind, DeviceId} / HalEventToken(24B) /\nExecutionContext / allocate / stream / event / launch / sync / shutdown)" as I_HDEV
 interface "ICpuPartitionControl\n(create_partition / rebalance_cores / query_topology)" as I_PART
-interface "INumericSpec\n(from synop-dtype)" as I_DTYPE #E2E8F0
+interface "INumericSpec\n(from 01::synop-dtype)" as I_DTYPE #E2E8F0
 
-package "synop-hal::cpu (100% OS-Agnostic Parallel Processor Engine)" #F1F5F9 {
+package "synop-hal::cpu (100% OS-Agnostic Parallel Processor Engine — Zero OpenMP / Zero Static NUMA)" #F1F5F9 {
 
   package "1. Queue & Adaptive Scheduling" #DBEAFE {
-    component "CpuStreamQueue\n(Lock-Free SPSC/MPSC Ring +\nEventHandle Dependency Gate)" as C_STR
-    component "AdaptiveCostDispatcher\n(FLOP/Byte Cost Model:\nInline < 4K | Subset k | Full Partition 2D Tile)" as C_COST
-    component "CorePartitionManager\n(Logical Isolation:\nInference Pool vs Inspect Pool vs IO Pool)" as C_PART
+    component "CpuStreamQueue\n(Lock-Free SPSC/MPSC Ring +\nHalEventToken Dependency Gate &\nPer-Stream FIFO Completion)" as C_STR
+    component "AdaptiveCostDispatcher\n(FLOP/Byte Cost Model:\nInline < 4K | wake_subset(k) |\nFull Partition 2D Tile)" as C_COST
+    component "CorePartitionManager\n(Logical Isolation: Inference |\nInspect | IO [L6 Async Uploader])" as C_PART
     C_STR --> C_COST
     C_COST --> C_PART
   }
 
-  package "2. Isolated Thread Execution Engine" #E0F2FE {
-    component "IsolatedWorkStealingPool\n(Dedicated Per-Device Pool, Zero Global Rayon\nChase-Lev Work-Stealing Deques)" as C_POOL
-    component "HybridSpinParkWaiter\n(50us Spin Loop -> Kernel Futex/WaitOnAddress/ulock\nSub-us Layer-to-Layer Wakeup, 0% Idle CPU)" as C_WAIT
-    component "CpuTopologyModel\n(Physical Cores / SMT Mask / L1d-L2-L3 Sizes /\nNUMA Nodes / Runtime CPUID SIMD Flags)" as C_TOP
+  package "2. Isolated Thread Execution Engine (Zero Global Pool / Zero OpenMP)" #E0F2FE {
+    component "IsolatedWorkStealingPool\n(Dedicated Per-Device Chase-Lev Pool, Zero Rayon/OpenMP\nOut-of-Lock Task Drop | O(1) TLS in_pool()\n0-Alloc Stack SyncBarrier [while remaining != 0] & wake_all)" as C_POOL
+    component "HybridSpinParkWaiter\n(50us Spin -> Futex/WaitOnAddress/ulock\nwake_subset(k) Selective Wake, 0% Idle CPU)" as C_WAIT
+    component "CpuTopologyModel\n(Physical Cores / SMT / L1d-L2-L3 / NUMA sysfs\nWrite-Once AtomicPtr CPUID + Downgrade SYNOP_CPU_ISA)" as C_TOP
     C_POOL --> C_WAIT
+    C_COST --> C_WAIT : "wake_subset(k)"
     C_PART --> C_POOL
     C_TOP --> C_PART
     C_TOP --> C_POOL
   }
 
-  package "3. Cache-Blocked SIMD & Quantized Compute Kernels" #FEE2E2 {
-    component "Blis3LevelTilerAndPacker\n(L1/L2/L3-Tuned MC x KC x NC Blocking\nFalse-Sharing-Free 2D Tile Ownership)" as C_BLIS
-    component "RuntimeSimdMicroKernels\n(CPUID Dispatch: AVX-512 F/BF16/VNNI |\nAVX2+FMA | ARM64 NEON+BF16 | Scalar Fallback)" as C_SIMD
+  package "3. Cache-Blocked SIMD, CPU Attention & Quantized Compute Kernels" #FEE2E2 {
+    component "Blis3LevelTilerAndAttention\n(L1/L2/L3 MCxKCxNC Blocking + Worker Arena Pack Reuse\n2D Tiled Online-Softmax CPU Attention\nFalse-Sharing-Free 2D Tile Ownership)" as C_BLIS
+    component "RuntimeSimdMicroKernels\n(#[target_feature]: AVX-512 F/BF16/VNNI | AVX2+FMA |\nNEON+BF16 | SVE/RVV VLA [svcntw/vsetvl] | Scalar\nRAII DenormalGuard [MXCSR / 64b FPCR+FZ16]\nPure-Int FP8 SIMD | Masked Tail [1.0 Pad] & 128B Tree Reduce)" as C_SIMD
     component "FusedDequantGemmKernels\n(In-Register GGUF Q4_K/Q8_0 & FP8 Dequant-FMA\nZero Intermediate Materialization)" as C_FUSED
     C_POOL --> C_BLIS
     C_BLIS --> C_SIMD
     C_BLIS --> C_FUSED
   }
 
-  package "4. NUMA-Aware Memory & Safe Lifetime" #DCFCE7 {
-    component "NumaSlabAllocator\n(64B Cache-Line Aligned + First-Touch Init)" as C_ALLOC
-    component "DeferredFreeQueue\n(Drop-Safe: Hold Buffer Until Stream Event Done)" as C_DFREE
+  package "4. NUMA-Aware Memory & Safe Async Lifetime" #DCFCE7 {
+    component "NumaSlabAllocator\n(2 MiB Aligned THP [MADV_HUGEPAGE] +\nCACHE_LINE_BYTES [Apple 128B / x86 64B] +\n64B Tail Pad [ctx==data] + First-Touch Init)" as C_ALLOC
+    component "DeferredFreeQueue\n(Drop-Safe Per-Stream HoL-Free FIFO:\nHold Buffer Until HalEventToken Done)" as C_DFREE
     C_ALLOC --> C_DFREE
   }
+
+  ' Direct CPU async stream -> deferred free event gate (1st-class IHardwareDevice parity)
+  C_STR --> C_DFREE : "HalEventToken FIFO Gate"
 }
 
-package "synop-hal::pal (Single OS Isolation Firewall — Only Place with cfg(target_os))" #FEF3C7 {
-  component "pal::FutexWord\n(Linux futex | Win WaitOnAddress | macOS ulock)" as P_FUT
-  component "pal::TopologyAndPin\n(Linux sched_setaffinity | Win SetThreadGroupAffinity >64c |\nmacOS pthread_set_qos_class P/E-Core)" as P_PIN
-  component "pal::MemoryAndMmap\n(posix_memalign/mmap | _aligned_malloc/MapViewOfFile | UMA)" as P_MEM
-  component "pal::JitCodeBuffer\n(W^X Safe: mprotect | VirtualProtect | macOS MAP_JIT + icache)" as P_JIT
-  component "pal::DynamicLib\n(dlopen/dlsym | LoadLibraryExW/GetProcAddress)" as P_LIB
-  component "pal::SharedMemIpc\n(shm_open | CreateFileMappingW | Mach VM)" as P_IPC
+package "synop-hal::pal (Single OS Firewall — 11 Modules = 13-Row Matrix, Only Place with cfg(target_os))" #FEF3C7 {
 
-  P_FUT -[hidden]-> P_MEM
-  P_PIN -[hidden]-> P_JIT
-  P_LIB -[hidden]-> P_IPC
+  package "Core Execution, Memory, Loader & IPC (Rows 1-8)" #FFFBEB {
+    component "pal::FutexWord\n(Linux futex | Win WaitOnAddress |\nmacOS ulock — SyncBarrier Backing)" as P_FUT
+    component "pal::TopologyAndPin\n(Linux sched_setaffinity + sysfs |\nWin SetThreadGroupAffinity >64c |\nmacOS pthread_set_qos_class P/E-Core)" as P_PIN
+    component "pal::MemoryAndMmap\n(2 MiB THP + Apple 128B / x86 64B Align |\nWin 64b LARGE_INTEGER + UTF-16 CreateFileW | UMA)" as P_MEM
+    component "pal::JitCodeBuffer\n(W^X RAII: mprotect | VirtualProtect |\nmacOS MAP_JIT + pthread_jit_write_protect_np + icache)" as P_JIT
+    component "pal::DynamicLib\n(Win SYSTEM32 Driver & DLL_LOAD_DIR Sidecar [Zero PATH] |\nLinux $ORIGIN | macOS @loader_path &\n-weak_framework Metal* + include_bytes! MSL)" as P_LIB
+    component "pal::SharedMemIpc & HandleTransfer\n(SHM + GPU VMM IPC: pidfd_open/getfd or SCM_RIGHTS |\nWin DuplicateHandle / NT Handle | MNNVL Fabric)" as P_IPC
+
+    P_FUT -[hidden]-> P_JIT
+    P_PIN -[hidden]-> P_LIB
+    P_MEM -[hidden]-> P_IPC
+  }
+
+  package "Entropy, Clock, Snapshot, Diagnostics & Fork Isolation (Rows 9-13)" #FEF9C3 {
+    component "pal::Csprng\n(Linux getrandom | Win BCryptGenRandom |\nmacOS CCRandomGenerateBytes)" as P_RNG
+    component "pal::Clock\n(CLOCK_MONOTONIC+rdtsc/cntvct_el0 |\nQPC+__rdtsc | mach_continuous_time)" as P_CLK
+    component "pal::EnvSnapshot & ThreadMeta\n(One-Shot Immutable Boot Env Snapshot |\npthread_setname_np / SetThreadDescription)" as P_ENV
+    component "pal::CrashDiag\n(Out-of-Proc Watchdog / sigaltstack+write(2) |\nWin SetUnhandledExceptionFilter+MiniDump)" as P_CRASH
+    component "pal::ForkGuard\n(POSIX pthread_atfork + AtomicU64 FORK_GENERATION |\nWin No-Op | Symmetric No-GIL Accel Guard)" as P_FORK
+
+    P_RNG -[hidden]-> P_CRASH
+    P_CLK -[hidden]-> P_FORK
+    P_ENV -[hidden]-> P_FORK
+  }
 }
 
 ' Provided interfaces
@@ -67,11 +86,21 @@ C_PART -up- I_PART
 C_SIMD ..> I_DTYPE
 C_FUSED ..> I_DTYPE
 
-' Dependencies to PAL (Strict Firewall)
+' Dependencies to PAL (Strict OS Firewall)
 C_WAIT ..> P_FUT
 C_TOP ..> P_PIN
 C_POOL ..> P_PIN
+C_POOL ..> P_ENV : "ThreadMeta"
+C_SIMD ..> P_ENV : "SYNOP_CPU_ISA"
 C_ALLOC ..> P_MEM
 C_SIMD ..> P_JIT : "Optional JIT Micro-Kernel"
+C_STR ..> P_CLK : "Monotonic TS"
+
+legend bottom
+  **Note — ADR-007 / ADR-016 / ADR-017 & GATE-02/03 Invariants**
+  • **11 PAL Modules = 13-Row OS Matrix**: Rows 1-7 + 9-13 inside **synop-hal::pal** (Row 8 fixed-width C-ABI + **ucrt** enforced in **17::synop-ffi**)
+  • **Zero cfg(target_os)** / **windows_sys** / **libc** outside **synop-hal::pal**; **100% CARGO_CFG_TARGET** pure cross-compile
+  • **Zero OpenMP**, **Zero Static NUMA Link**, and **Zero Vendor SDK Static Link** — single portable binary across Linux / Windows / macOS
+endlegend
 
 @enduml

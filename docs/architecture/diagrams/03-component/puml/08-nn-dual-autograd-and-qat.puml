@@ -1,39 +1,41 @@
 @startuml SynOP_Component_08_NN_Dual_Autograd_And_QAT
-title SynOP Component 08 — synop-nn::autograd: Hybrid Dynamic Tape + Graph Dual Autograd (VJP/JVP) & QAT-STE
+title SynOP Component 08 — synop-nn::autograd: Arena Dynamic Tape, SplitVjpBundle, Dual AD & Remat Planner (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IAutogradEngine\n(backward / vjp / jvp / no_grad / checkpoint)" as I_AG
-interface "IDiffOracle\n(jvp_fn / vjp_fn / hvp_fn for L3b synop-inspect)" as I_DO
-interface "ISsaIrStore\n(from Component 09)" as I_IR #DBEAFE
-interface "ITensorApi\n(from synop-tensor L2)" as I_TENS #FFEDD5
-interface "IRoundingAndScale\n(from synop-dtype)" as I_DT #E2E8F0
+interface "IAutogradEngine\n(backward / disallow_implicit_grad_accum / no_grad\nsplit_vjp_ir -> SplitVjpBundle\nplan_remat(..., Option<&08::RematCostProfile>))" as I_AG
+interface "IDiffOracle\n(jvp_fn / vjp_fn / hvp_fn [JVP(VJP)]\nlinearize_jvp / chunk_vmap_vjp\nfor L3b synop-inspect)" as I_DO
+interface "ISsaIrStore\n(IrModuleId / RegionId\nfrom Component 09)" as I_IR #DBEAFE
+interface "ITensorApi\n(from 06::synop-tensor L2)" as I_TENS #FFEDD5
+interface "INumericSpec & QuantCodecPair\n(from 01::synop-dtype)" as I_DT #E2E8F0
+interface "IOpSchemaSpec\n(AdjointPolicy / OpFlags\nfrom 01b::synop-opschema)" as I_OPS #E2E8F0
+interface "IUnifiedCompute & IUnifiedMemoryPool\n(StatelessPrngSplitter / FSDP2 Peak Telemetry\nfrom 04/05::synop-compute)" as I_COMP #FEE2E2
 
-package "synop-nn::autograd (Dual-Mode Differentiation: Define-by-Run & Define-and-Run)" #ECFCCB {
+package "synop-nn::autograd (Dual-Mode Differentiation — Acyclic: Zero Dependency on L3b synop-inspect)" #ECFCCB {
 
-  package "1. Define-by-Run Dynamic Differentiation (PyTorch/MLX UX)" #FFFFFF {
-    component "DynamicReverseTape\n(Runtime GradFn Chain for requires_grad Tensors\nScoped no_grad() & inference_mode() Zero-Track)" as D_TAPE
-    component "DynamicForwardDual\n(Live Dual Number (primal, tangent) Propagation\nSingle-Pass Runtime JVP)" as D_DUAL
-    component "SavedTensorPolicy\n(Avoid Stale Aliasing via Functional Core — ADR-003)" as D_SAVE
+  package "1. Define-by-Run Dynamic Differentiation (Compact Arena Tape & Lock-Free Dual)" #FFFFFF {
+    component "DynamicReverseTape\n(32-48B Compact Arena TapeNode — Zero 40B mutex_ / 128B Hooks\ntopo_depth: u32 O(1) Pruning & 2-Pass exec_info Partial Diff\nLeak-Free Scoped Re-Entry + Non-Recursive Heap-Stack Drop\nUnique-Owner Leaf Stealing (Arc==1 / Move) & Layout Contract\nScoped no_grad() / inference_mode() + Explicit Accum Guard)" as D_TAPE
+    component "DynamicForwardDual\n(Scoped Lock-Free Immutable DualTensor:\nSmallVec<[(DiffLevelId(u32), Tensor); 2]> Arbitrary Nesting\nhas_same_meta 1-Pass View + Non-Virtual Rust Enum Dispatch)" as D_DUAL
+    component "SavedTensorPolicy\n(Versionless NodeId Refs — Zero Version Counter / View Rebase\nLightweight SymShape/StorageFormat Meta Hoisting + Cond DCE\nSingle-Use SavedSlot::take() + StateSlot Separation\nPure scatter_slice Diff + Option 2 Post-Cast/Quant Low-Prec Save)" as D_SAVE
     D_TAPE --> D_SAVE
     D_TAPE -[hidden]-> D_DUAL
   }
 
-  package "2. Define-and-Run Graph-to-Graph Differentiation (JIT/AOT)" #DBEAFE {
-    component "VjpGraphTransformer\n(Forward SSA IR -> Augmented Forward + Backward IR\nBinds Exact dL/dW SSA Values to GradPath Anchors)" as G_VJP
-    component "JvpGraphTransformer\n(Forward SSA IR -> Primal + Tangent SSA IR\nLinear Memory Directional Derivatives)" as G_JVP
-    component "HigherOrderComposer\n(Compose JVP(VJP(f)) -> Hessian-Vector Product Hv\n& Layer-to-Layer Jacobian Oracle)" as G_HO
+  package "2. Define-and-Run Graph-to-Graph Differentiation & SplitVjpBundle (JIT/AOT)" #DBEAFE {
+    component "VjpGraphTransformer\n(Forward SSA IR -> Augmented Fwd + Bwd IR (GradPath Anchors)\n1st-Class split_vjp_ir() -> SplitVjpBundle:\nfwd_augmented_ir | bwd_input_ir [I: dX] | bwd_weight_ir [W: dW]\n+ liveness_slots — 100% JIT/AOT ZeroBubble/DualPipeV Parity\nExplicit Fusible SSA sum_to / Cast Emission)" as G_VJP
+    component "JvpGraphTransformer\n(linearize_jvp: 1-Pass SSA Split -> (primal_ir, tangent_ir)\nSingle Primal Eval + Algebraic JVP Auto-Derivation\nLinear-Memory Directional Derivatives, JIT/AOT Compatible)" as G_JVP
+    component "HigherOrderComposer\n(Canonical Forward-over-Reverse JVP(VJP(f)) Compiled SSA HVP\nSSA VmapBatchDimPass — Replaces 1,944 C++ Templates\nchunk_vmap_vjp via StatelessPrngSplitter Bit-Exact RngKey)" as G_HO
     G_HO --> G_VJP
     G_HO --> G_JVP
   }
 
-  package "3. Quantization-Aware Diff & Memory Rematerialization" #FEF9C3 {
-    component "QatSteDifferentiator\n(FakeQuantOp & CastWithSte Backward Rules:\nIdentity STE | Clipped STE + FP8 Amax StateSlot Update)" as Q_STE
-    component "RematerializationPlanner\n(CheckpointBoundary Analysis:\nTrade Extra Forward Recomputation for Peak HBM Savings)" as REMAT
-    component "PrimitiveAdjointRegistry\n(VJP/JVP Rules for MatMul, QuantMatMul, SDPA,\nRMSNorm, Softmax, Cond, Scan/Loop, Collectives)" as ADJ
+  package "3. Quantization-Aware Diff, 3-Tier Remat Solver & Functional Adjoints" #FEF9C3 {
+    component "QatSteDifferentiator\n(FakeQuantOp / ScaledFp8Op & DualAxisQuantizeOp 1st-Class STE\nIdentity | Clipped STE + Explicit FP8 Amax StateSlot Update)" as Q_STE
+    component "RematerializationPlanner\n(1. Flat-Array Dinic Min-Cut: edge^1, Sink-Closest, MUST_SAVE, Cross-Rank\n2. Bug-Free Hirschberg 0-1 Knapsack (right_cap = C - best_split)\n   + PipelineActivationLiveness (F..W) & FSDP2 Peak Pure Rust DP/MILP\n3. StatelessPrngSplitter (key, counter) + Symmetric QuantCodecPair (FP32)\nOwns Value Type 08::RematCostProfile — DIP Input from L3b 12)" as REMAT
+    component "PrimitiveAdjointRegistry\n(Shared Eager/Graph Stateless Functional Adjoint Core\nAdjointPolicy::{ElementwiseWirtinger, LinearSelf, Custom}\nMatMul / QuantMatMul / SDPA / RMSNorm / Cond / Scan\nAlgebraic Redistribute VJP: AG<->RS, AR<->Id, A2A<->A2A)" as ADJ
     Q_STE --> ADJ
     REMAT --> G_VJP
   }
@@ -42,7 +44,9 @@ package "synop-nn::autograd (Dual-Mode Differentiation: Define-by-Run & Define-a
 ' Provided Interfaces
 D_TAPE -up- I_AG
 G_VJP -up- I_AG
+REMAT -up- I_AG : "plan_remat\n(&RematCostProfile)"
 G_HO -up- I_DO
+G_JVP -up- I_DO : "linearize_jvp"
 D_DUAL -up- I_DO
 
 ' Internal Connections
@@ -51,12 +55,29 @@ D_DUAL ..> ADJ
 G_VJP ..> ADJ
 G_JVP ..> ADJ
 
-' External Dependencies
+' External Dependencies (Strictly Acyclic — Zero Dependency on 12::synop-inspect)
 G_VJP ..> I_IR
 G_JVP ..> I_IR
+G_HO ..> I_IR : "VmapBatchDimPass"
 REMAT ..> I_IR
 D_TAPE ..> I_TENS
 D_DUAL ..> I_TENS
+ADJ ..> I_OPS : "AdjointPolicy"
 Q_STE ..> I_DT
+REMAT ..> I_DT : "QuantCodecPair"
+REMAT ..> I_COMP : "StatelessPrngSplitter /\nFSDP2 Peak Telemetry"
+Q_STE ..> I_COMP : "StateSlot / PRNG"
+G_HO ..> I_COMP : "Bit-Exact RngKey"
+
+' Layout Balance Hints (Stack Package 3 Under Packages 1 & 2)
+D_SAVE -[hidden]down-> Q_STE
+G_JVP -[hidden]down-> REMAT
+
+legend bottom
+  **Note — SynOP v1.3 Autograd & DIP Invariants (ADR-011, CA-06, CA-07, GATE-01)**
+  • **DIP (CA-06)**: **08::RematCostProfile** is a pure value type owned by **08**; L3b **12::IQuantFeedback** supplies it unidirectionally (08 NEVER depends on 12)
+  • Zero version counters, zero view rebase, zero external **pulp**/CBC solvers, zero **VmapGeneratedPlumbing** C++ template bloat
+  • **SplitVjpBundle** (**fwd_augmented_ir**, **bwd_input_ir [I]**, **bwd_weight_ir [W]**) uses canonical **IrModuleId** handles with full JIT/AOT parity
+endlegend
 
 @enduml

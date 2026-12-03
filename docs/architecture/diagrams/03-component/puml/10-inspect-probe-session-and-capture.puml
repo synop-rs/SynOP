@@ -1,42 +1,46 @@
 @startuml SynOP_Component_10_Inspect_Probe_Session_And_Capture
-title SynOP Component 10 — synop-inspect::session: Zero-Cost Probe Session, OOM-Safe Capture & Interventions
+title SynOP Component 10 — synop-inspect::session: Zero-Cost Probe Session, Telemetry & OOM-Safe Capture (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IProbeInspect\n(attach / detach / run_static / collect_report)" as I_PI
+interface "IProbeInspect\n(attach / detach / run_static / collect_report\npush_step_boundary(StepBoundaryMarker) [L6 -> L3b])" as I_PI
 interface "IInterventionControl\n(attach_forward_op / attach_grad_op / clear)" as I_INT
-interface "IProbeIrHook & IPathRegistry\n(from synop-nn L3a)" as I_NN #ECFCCB
-interface "ICpuPartitionControl\n(CorePartition::Inspect from synop-hal)" as I_HAL #F1F5F9
+interface "IProbeSessionStream\n(merge_dedup_plan / register_online_sink\npoll_soa_chunks / push_step_boundary\nfor Components 11 & 12)" as I_PSTR
+interface "IProbeIrHook & IPathRegistry\n(ActiveProbeSignature / DynamicReverseTape Hook\nfrom 07/08/09::synop-nn L3a)" as I_NN #ECFCCB
+interface "ICpuPartitionControl\n(CorePartition::Inspect from 02::synop-hal)" as I_HAL #F1F5F9
+interface "IHalTelemetry, IMemoryTelemetry & IUnifiedMemoryPool\n(Early HES / StreamRole::DmaOffload & Inspect /\nMemoryTraceRingBuffer & limbo_bytes from 03::hal & 05::compute)" as I_MEM_HAL #FEE2E2
 
-package "synop-inspect::session (Zero-Cost When Detached, OOM-Safe When Active)" #FEF9C3 {
+package "synop-inspect::session (Zero-Cost When Detached, Zero-Stall & OOM-Safe When Active — Zero L6 Spy)" #FEF9C3 {
 
-  package "1. Session Lifecycle & Path Resolution" #FFFFFF {
-    component "ProbeSessionManager\n(Attach / Detach Lifecycle + ProbeSignature Hash\nEmpty Signature -> 0.0% JIT Runtime Overhead)" as SESS
-    component "PathSelectorResolver\n(Resolve Glob/Range e.g. blocks.16..24.mlp.*\ninto Exact ParamPath / GradPath / NodePath Sets)" as RES
-    component "ProbePlanCompiler\n(Merge Multi-Analyzer ProbeSpecs into Single\nDeduplicated IR Weaving Plan)" as PCOMP
+  package "1. Session Lifecycle, Registry & Path Resolution" #FFFFFF {
+    component "ProbeSessionManager & ActiveSessionRegistry\n(Single Atomic Global+TLS ActiveSessionRegistry — Zero P2 Split\nActiveProbeSignature(u64): 0 == 0.0% JIT/AOT Runtime Bypass\nRAII ProbeSession + Unified Cross-Host ProbeSpec IR\nSingle Post-Assembly Tape node_creation_hook (No Re-Entry)\nUnidirectional L6 -> L3b StepBoundaryMarker Slot — INV-5)" as SESS
+    component "PathSelectorResolver\n(Resolve Glob/Range e.g. blocks.16..24.mlp.*\ninto Immutable PathId Sets: ParamPath | GradPath | NodePath)" as RES
+    component "ProbePlanCompiler\n(Ingest 12::CompositeProbeDeduplicator _field_union Plans\nSingle-Pass PROBE_TRANSPARENT IR Weaving Plan\nPlace Offload Immediately After Last Valid View Consumer)" as PCOMP
     SESS --> RES
     RES --> PCOMP
   }
 
-  package "2. 3-Tier OOM-Safe Capture Engine" #DBEAFE {
-    component "OnlineReduceDispatcher\n(Default: Compute Top-k RandSVD / Norm / SNR\nIn-HBM and Immediately Discard Raw Tensor)" as ONL
-    component "SampledWindowGate\n(Step Interval / Probabilistic Token Sampling /\nConditional Anomaly Trigger Gate)" as SAMP
-    component "AsyncOffloadRingBridge\n(Event-Gated D2H -> Pinned Ring Buffer ->\nIsolated CorePartition::Inspect; Drop-on-Full Zero-Stall)" as OFFL
+  package "2. 3-Tier OOM-Safe Capture & Hardware Telemetry Engine" #DBEAFE {
+    component "OnlineReduceDispatcher\n(Default: Fused In-HBM Top-k RandSVD / Norm / SNR /\n1-Bit NaN-Inf Bitmask / Fisher / Welford / N-Shadow SQNR\nImmediately Discard Raw Tensor After Reduction)" as ONL
+    component "SampledWindowGate\n(Step Interval / Probabilistic Token / Anomaly Trigger\n6-State Schedule FSM: Wait -> Warmup -> Record ->\nRecordAndSave + DeviceStopped + PendingFinalize)" as SAMP
+    component "AsyncOffloadRingBridge\n(GPU<->Host Tensor DMA Offload Only:\nStreamRole::DmaOffload + Compute-Stream Pre-Alloc\n2-Node (offload/reload + wait) + TransferTicketId(u64)\nRAII StreamGuard + Bounded PinnedStagingRing (Drop-on-Full)\nK-In-Flight HBM/PCIe Sliding Window -> CorePartition::Inspect)" as OFFL
+    component "EventAndHwTelemetryCollector\n(1. Bounded Lock-Free Chunked TLS ThreadLocalSubqueue:\n    AppendOnlyList + 512-ID EventBlock + 16B SubQueueThreadCache\n2. GIL-Free Persistent Early HES (Min-Diff Bitmask, 0 cuptiFinalize)\n   + Bounded LIFO CuspyBuffers + Non-Forced SYNCHRONIZATION Mark\n   + Strict Lock Order: HostLock -> DeviceLock -> FreeQueue\n3. Async RCU ArcSwap<UnwindTable> DWARF Unwinder + FastSymbolizer)" as EVT_COL
     SAMP --> ONL
     SAMP --> OFFL
+    SAMP --> EVT_COL
   }
 
   package "3. Forward & Backward Intervention Executors" #FEE2E2 {
-    component "ForwardInterventionExecutor\n(Patch(tensor) / Steer(dir, alpha) / Clamp(min, max))" as F_INT
-    component "GradientInterventionExecutor\n(GradMask / GradProjectOut(subspace) / LayerGradClip)" as G_INT
+    component "ForwardInterventionExecutor\n(SSA-Woven Patch(tensor) / Steer(dir, alpha) / Clamp(min, max)\nIdentical Compiled & Eager Semantics + vmap/Higher-Order Safe)" as F_INT
+    component "GradientInterventionExecutor\n(SSA-Woven GradMask / GradProjectOut(subspace) / LayerGradClip\nIdentical Compiled & Eager Semantics + vmap/Higher-Order Safe)" as G_INT
     F_INT -[hidden]-> G_INT
   }
 
-  package "4. Zero-Copy Native Binary Report Assembly" #DCFCE7 {
-    component "NativeBinaryReportAssembler\n(Emit repr(C) Metric Structs + Arrow C Data /\nTensorDescriptor Spectrum Views — Zero JSON RPC)" as BREP
+  package "4. Zero-Copy SoA Native Binary Report Assembly" #DCFCE7 {
+    component "NativeBinaryReportAssembler\n(Columnar SoA Direct Stream + #[repr(C)] SynopCaptureChunkHeader\n(abi_version, PathId, BufferRole, dropped_count, timestamp_ns)\nArrow C Data / TensorDescriptor Zero-Copy Views\nOptional 64-Bit Streaming Perfetto .pftrace.gz — Zero JSON RPC)" as BREP
   }
 }
 
@@ -45,6 +49,10 @@ SESS -up- I_PI
 BREP -up- I_PI
 F_INT -up- I_INT
 G_INT -up- I_INT
+ONL -up- I_PSTR
+OFFL -up- I_PSTR
+EVT_COL -up- I_PSTR
+PCOMP -up- I_PSTR
 
 ' Internal Flow
 PCOMP --> SAMP
@@ -52,10 +60,23 @@ PCOMP --> F_INT
 PCOMP --> G_INT
 ONL --> BREP
 OFFL --> BREP
+EVT_COL --> BREP
 
 ' External Dependencies
 RES ..> I_NN : "PathRegistry Lookup"
 PCOMP ..> I_NN : "Weave / Strip IR Probes"
-OFFL ..> I_HAL : "Isolated Inspect Cores"
+SESS ..> I_NN : "ActiveProbeSignature &\nTape Creation Hook"
+OFFL ..> I_HAL : "CorePartition::Inspect"
+EVT_COL ..> I_HAL : "FastSymbolizer on\nInspect Cores"
+SESS ..> I_MEM_HAL : "AllocTag Subscription"
+OFFL ..> I_MEM_HAL : "DMA Stream &\nPinnedStagingRing"
+EVT_COL ..> I_MEM_HAL : "Early HES &\nCuspyBuffers"
+
+legend bottom
+  **Note — SynOP v1.3 Introspection Session Invariants (ADR-013, INV-4, INV-5, CA-03, CA-08)**
+  • **ActiveProbeSignature == 0** guarantees 0.0% runtime overhead; active sessions expose canonical Provided **IProbeSessionStream (I_PSTR)** to 11 & 12
+  • Strict **INV-5** isolation: L6 pushes unidirectional **StepBoundaryMarker** only — zero L6 optimizer/scaler spying or bytecode hooks in L3b
+  • Split telemetry architecture: **OFFL** owns GPU<->Host DMA **TransferTicketId(u64)**; **EVT_COL** owns TLS **EventBlock**, Early HES/**CuspyBuffers** & RCU DWARF
+endlegend
 
 @enduml

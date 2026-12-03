@@ -1,56 +1,76 @@
 @startuml SynOP_Component_03_HAL_Accelerators_And_Collective
-title SynOP Component 03 — synop-hal Independent Accelerator Drivers & Collective Plugins
+title SynOP Component 03 — synop-hal Independent Accelerator Drivers, Optional Capabilities & Collective Plugins (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IHardwareDevice\n(Uniform Independent Device Contract)" as I_HDEV
-interface "ICollectiveDriver\n(AllReduce / AllGather / ReduceScatter / AllToAll / P2P)" as I_COLL
-interface "IDeviceDiscovery\n(enumerate_available / probe_capabilities)" as I_DISC
-interface "INumericSpec\n(from synop-dtype)" as I_DTYPE #E2E8F0
-interface "IPalDynamicLib & IPalMemory\n(from synop-hal::pal)" as I_PAL #FEF3C7
+' Core Provided Interfaces
+interface "IHardwareDevice\n(DeviceHandle{DeviceKind, DeviceId(u32)} /\nHalEventToken(24B) / StreamLeaseKind /\nExecutionContext / shutdown())" as I_HDEV
+interface "IDeviceDiscovery\n(enumerate_available / probe_capabilities /\nHeterogeneous Coexistence + OOT)" as I_DISC
+interface "ICollectiveDriver\n(AllReduce / AllGather / ReduceScatter / AllToAll / P2P /\nsplit / shrink / reconfigure / FlightRing / SWAR NaN)" as I_COLL
 
-package "synop-hal::registry (Zero-Compile-Time-SDK Runtime Discovery)" #DBEAFE {
-  component "AcceleratorProbeRegistry\n(Runtime Driver Detection via pal::DynamicLib\nSingle Binary Works Without Vendor SDKs Installed)" as PROBE
-  component "DeviceCapabilitiesTable\n(Native BF16/FP8 TensorCore, MXU, UMA Flag,\nMax Shared Mem, Warp/Wavefront Size)" as CAPS
+' 6 Optional Capability Interfaces (God-Interface Decomposition)
+interface "IVmmMemoryBackend\n(reserve_va / map-unmap /\nset_peer_access / HandleTransfer)" as I_VMM #DCFCE7
+interface "IGraphCapture\n(begin_capture [2x RAII Rollback] /\ninstantiate_and_launch -> HalEventToken)" as I_GCAP #DCFCE7
+interface "IUmaMemoryBackend\n(Zero-Copy Shared Pages /\n4-Tier Placement Heap Backing)" as I_UMA #DCFCE7
+interface "ISymmetricMemoryBackend\n(128B [signal_pad|multimem|data] /\n4-Stage MulticastSetup / System Atomic)" as I_SYMM #FEF9C3
+interface "IRdmaTransportBackend\n(1x Boot MR / cache_peer_endpoint /\nBatch submit_batch / CQ+eventfd / ARM64 Release)" as I_RDMA #FEF9C3
+interface "IRendezvousStore\n(3-OS rustls + Handshake Offload /\ncompare_set Atomic Cancel)" as I_RZV #FEF9C3
+
+' Required Lower-Layer Interfaces
+interface "INumericSpec\n(from 01::synop-dtype)" as I_DTYPE #E2E8F0
+interface "IPalDynamicLib, IPalMemory & IPalForkGuard\n(from 02::synop-hal::pal — 13-Row Firewall)" as I_PAL #FEF3C7
+
+package "synop-hal::registry (Zero-Compile-Time-SDK Runtime Discovery & OOT)" #DBEAFE {
+  component "AcceleratorProbeRegistry\n(RwLock<Vec<Arc<dyn HardwareDevice>>> Heterogeneous Coexistence\nRuntime Probe via pal::DynamicLib | Unlimited OOT [E0046 / synop_plugin_init]\nNon-Permanent Stubs | Graceful device_count==0 Fallback)" as PROBE
+  component "DeviceCapabilitiesTable\n(Structured Capabilities: BF16/FP8 TensorCore, MXU, UMA,\nSDPA / ScaledGEMM / CoopMat, Warp Size — Zero 64b Saturation)" as CAPS
   PROBE --> CAPS
 }
 
 package "Independent Accelerator Drivers (Zero Cross-Driver Dependencies)" #FEE2E2 {
 
   package "GPU Backends" #FFFFFF {
-    component "CudaDeviceDriver\n(Runtime libcuda.so / nvcuda.dll\nPTX/CUBIN Loader | FP8/BF16 TensorCore | W4A16)" as D_CUDA
-    component "RocmHipDeviceDriver\n(Runtime libamdhip64.so / amdhip64.dll\nHSACO Loader | MFMA Matrix Core)" as D_ROCM
-    component "MetalUmaDeviceDriver\n(macOS Metal.framework | Zero-Copy UMA Buffer\nMSL Compute Pipeline | Fused GGUF Shaders)" as D_MTL
-    component "VulkanPortableDriver\n(libvulkan.so / vulkan-1.dll / MoltenVK\nSPIR-V Compute | Subgroup MMA)" as D_VULK
+    component "CudaDeviceDriver\n(VersionedDriverLoader: cuGetProcAddress_v2 [12000..12090] + Option<FnPtr>\n(device, stream)-Bound BLAS Handle + Reusable Workspace + Int-Key LRU\nPTX/CUBIN | FP8/BF16 TensorCore | VMM & GraphCapture | shutdown())" as D_CUDA
+    component "RocmHipDeviceDriver\n(VersionedDriverLoader: libamdhip64.so / amdhip64.dll [Zero HIPIFY]\n(device, stream)-Bound BLAS Handle + Workspace + Int-Key LRU\nHSACO Loader | MFMA Matrix Core | VMM & GraphCapture | shutdown())" as D_ROCM
+    component "MetalUmaDeviceDriver\n(3-Tier AOT Metallib [metal_41>40>basic] + 4-Gate Check | include_bytes! MSL\ncommitAndContinue(16) / In-Flight CB<=32 | 2 GiB Blit Chunk | @autoreleasepool\nMTLSharedEvent | #[repr(C, align(16))] Shader ABI const_assert! | shutdown())" as D_MTL
+    component "VulkanPortableDriver\n(Vulkan 1.2+ Timeline Semaphore + Push Constant 128B+ + Ring Pool\n1st-Class SSBO/BDA | VK_KHR_cooperative_matrix | SPIR-V\n~#[repr(C, align(16))] Shader ABI const_assert! | shutdown())" as D_VULK
     D_CUDA -[hidden]-> D_ROCM
     D_MTL -[hidden]-> D_VULK
   }
 
   package "TPU & NPU Backends" #FFFFFF {
-    component "TpuPjrtDriver\n(Runtime libtpu.so via PJRT C-API\nStableHLO Executable | MXU BF16/FP8)" as D_TPU
-    component "NpuDeviceDriver\n(DirectML.dll / Apple ANE-CoreML / Vendor NPU\nStatic INT8/FP8/INT4 Subgraph Offload)" as D_NPU
+    component "TpuPjrtDriver\n(Runtime libtpu.so via pal::DynamicLib PJRT C-API\nStableHLO Executable | MXU BF16/FP8 | shutdown())" as D_TPU
+    component "NpuDeviceDriver\n(DirectML.dll / Apple ANE-CoreML / Vendor NPU via pal::DynamicLib\nStatic INT8/FP8/INT4 Subgraph Offload | shutdown())" as D_NPU
     D_TPU -[hidden]-> D_NPU
   }
 
-  package "Shared Async Stream & Lifetime Primitives" #DCFCE7 {
-    component "StreamAndEventSync\n(Multi-Stream Compute / Comm / Telemetry D2H\nCross-Device EventHandle Barriers)" as S_SYNC
-    component "DeviceDeferredFreeQueue\n(Event-Gated Safe HBM Buffer Reclamation)" as S_DF
+  package "Shared Async Stream, EventPool & Lifetime Primitives" #DCFCE7 {
+    component "StreamAndEventSync & EventPool\n(Per-Device #[repr(align(CACHE_LINE))] EventPool [Hides Internal EventHandle]\nMonotonic HalEventToken(24B) { DeviceHandle, StreamId, timeline_value, pool_slot }\nNon-Blocking query_event + Immediate Sticky-Error Clear | Dedicated/Pooled Streams)" as S_SYNC
+    component "DeviceDeferredFreeQueue\n(Per-Stream HoL-Free FIFO VecDeque<(HalEventToken, DeferredBuf)>\nWatchdog-Non-Interfering Safe HBM Reclamation & Deterministic shutdown())" as S_DF
     S_SYNC --> S_DF
   }
 }
 
-package "Independent Collective Communication Plugins" #FEF9C3 {
-  component "NcclRcclPlugin\n(NVLink / NVSwitch / InfiniBand RDMA / RoCE)" as C_NCCL
-  component "PjrtIciCollectivePlugin\n(TPU 2D/3D ICI Torus + Multi-Slice DCN)" as C_ICI
-  component "GlooSharedMemPlugin\n(Cross-OS CPU/Hybrid Ring & TCP Fallback)" as C_GLOO
-  C_NCCL -[hidden]-> C_ICI
-  C_ICI -[hidden]-> C_GLOO
+package "Independent Collective, Symmetric Memory, RDMA & Rendezvous Plugins" #FEF9C3 {
+
+  package "Collective & Symmetric Memory Drivers" #FFFBEB {
+    component "NcclRcclPlugin\n(pal::DynamicLib + trait NcclCAbi DI [Zero Shared api_mutex_]\nCollectiveCaps(u64) | CollectiveHandle [GPU start_event + TimeoutLease]\nCollectiveFlightRecord Ring | 16B/FP8 SWAR Async NaN Check\nNVLink / MNNVL 4-Stage MulticastSetup & Symmetric Memory)" as C_NCCL
+    component "PjrtIciCollectivePlugin\n(pal::DynamicLib PJRT-ICI Runtime Loader\nTPU 2D/3D ICI Torus + Multi-Slice DCN\nCollectiveHandle + CollectiveFlightRecord Ring)" as C_ICI
+    component "GlooSharedMemPlugin\n(pal::DynamicLib Cross-OS CPU/Hybrid Ring & TCP Fallback\nCollectiveHandle + CollectiveFlightRecord Ring)" as C_GLOO
+    C_NCCL -[hidden]-> C_ICI
+    C_ICI -[hidden]-> C_GLOO
+  }
+
+  package "RDMA Transport & Rendezvous Bootstrap" #FFFFFF {
+    component "RdmaTransportPlugin\n(pal::DynamicLib NIXL / Mooncake / ibverbs\n1x Boot Slab MR | cache_peer_endpoint | Batch submit_batch\nCQ/eventfd Completion | ARM64 Release Bridge)" as C_RDMA
+    component "RendezvousStorePlugin\n(Decoupled Bootstrap Plugin: 3-OS rustls +\nOffloaded Handshake Worker | compare_set Atomic Cancel)" as C_RZV
+    C_RDMA -[hidden]-> C_RZV
+  }
 }
 
-' Provided Interfaces
+' Core Provided Interfaces
 PROBE -up- I_DISC
 D_CUDA -up- I_HDEV
 D_ROCM -up- I_HDEV
@@ -63,7 +83,18 @@ C_NCCL -up- I_COLL
 C_ICI -up- I_COLL
 C_GLOO -up- I_COLL
 
-' Internal & Lower Dependencies
+' 6 Optional Capability Interfaces
+D_CUDA -up- I_VMM
+D_ROCM -up- I_VMM
+D_CUDA -up- I_GCAP
+D_ROCM -up- I_GCAP
+D_MTL -up- I_UMA
+D_VULK -up- I_UMA
+C_NCCL -up- I_SYMM
+C_RDMA -up- I_RDMA
+C_RZV -up- I_RZV
+
+' Internal Discovery & Stream Sync
 PROBE ..> D_CUDA
 PROBE ..> D_ROCM
 PROBE ..> D_MTL
@@ -78,6 +109,11 @@ D_VULK --> S_SYNC
 D_TPU --> S_SYNC
 D_NPU --> S_SYNC
 
+C_NCCL ..> I_RZV : "Bootstrap"
+C_GLOO ..> I_RZV : "Bootstrap"
+
+' Strict PAL Runtime Dynamic Loading & ForkGuard (Zero Compile-Time Vendor SDKs)
+PROBE ..> I_PAL
 D_CUDA ..> I_PAL
 D_ROCM ..> I_PAL
 D_MTL ..> I_PAL
@@ -85,11 +121,31 @@ D_VULK ..> I_PAL
 D_TPU ..> I_PAL
 D_NPU ..> I_PAL
 C_NCCL ..> I_PAL
+C_ICI ..> I_PAL
 C_GLOO ..> I_PAL
+C_RDMA ..> I_PAL
+C_RZV ..> I_PAL
 
+' Foundation Numeric Spec Dependencies
 D_CUDA ..> I_DTYPE
+D_ROCM ..> I_DTYPE
 D_MTL ..> I_DTYPE
+D_VULK ..> I_DTYPE
 D_TPU ..> I_DTYPE
 D_NPU ..> I_DTYPE
+C_NCCL ..> I_DTYPE : "SWAR FP8 NaN"
+
+' Layout Balance Hints (2-Column Vertical Stacking Under 3400px Width)
+CAPS -[hidden]down-> D_CUDA
+D_ROCM -[hidden]down-> D_TPU
+D_VULK -[hidden]down-> S_SYNC
+C_GLOO -[hidden]down-> C_RDMA
+
+legend bottom
+  **Note — ADR-009 / ADR-012 / ADR-017 & CA-01 / CA-05 Invariants**
+  • **6 Optional Capability Ports**: **I_VMM / I_GCAP / I_UMA** (under **IHardwareDevice**) + **I_SYMM / I_RDMA / I_RZV** (Collective & Transport)
+  • **Unified Tokens**: **DeviceHandle { kind: DeviceKind, id: DeviceId(u32) }** & **HalEventToken(24B)** (raw **EventHandle** encapsulated strictly inside **EventPool**)
+  • **Zero Compile-Time SDK Links**: Every accelerator, collective (**C_ICI** included), and RDMA plugin loads at runtime via **02::pal::DynamicLib** with **pal::ForkGuard** protection
+endlegend
 
 @enduml

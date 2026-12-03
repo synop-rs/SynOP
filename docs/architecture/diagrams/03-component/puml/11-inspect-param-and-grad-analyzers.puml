@@ -1,30 +1,32 @@
 @startuml SynOP_Component_11_Inspect_Param_And_Grad_Analyzers
-title SynOP Component 11 — synop-inspect::analyzers: Parameter Matrix Geometry & Gradient Dynamics Analyzers
+title SynOP Component 11 — synop-inspect::param_and_grad: Matrix Geometry, Memory Attribution & MTA Grad Forensics (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IParamGeometryAnalyzer\n(analyze_static / analyze_delta_pair)" as I_PG
-interface "IGradDynamicsAnalyzer\n(analyze_grad_matrix / snr / conflict)" as I_GD
-interface "ILinalgApi & ITensorApi\n(SVD / RandSVD / Eigh / Norm from synop-tensor L2)" as I_L2 #FFEDD5
-interface "IProbeSessionStream\n(from Component 10)" as I_Z41 #FEF9C3
+interface "IParamGeometryAnalyzer\n(analyze_static / analyze_delta_pair /\nmemory_attribution)" as I_PG
+interface "IGradDynamicsAnalyzer\n(analyze_grad_matrix / mta_non_finite_scan /\nsnr / conflict)" as I_GD
+interface "ILinalgApi & ITensorApi\n(SVD / RandSVD / Eigh / Norm\nfrom 06::synop-tensor L2)" as I_L2 #FFEDD5
+interface "IProbeSessionStream\n(from Component 10)" as I_PSTR #FEF9C3
+interface "IDiffOracle\n(chunk_vmap_vjp\nfrom 08::synop-nn L3a)" as I_DO #ECFCCB
+interface "INumericSpec\n(All-Precision MTA Formats\nfrom 01::synop-dtype)" as I_DT #E2E8F0
 
-package "synop-inspect::param_and_grad (Core Matrix Shape & Gradient Forensics)" #FEF9C3 {
+package "synop-inspect::param_and_grad (Core Matrix Geometry, Static Memory & Gradient Forensics — Read-Only INV-5)" #FEF9C3 {
 
-  package "1. Parameter Matrix Geometry Subsystem (Static & Delta)" #DCFCE7 {
+  package "1. Parameter Matrix Geometry & Static Memory Attribution" #DCFCE7 {
     component "SpectralProfileAnalyzer\n(Singular Value Spectrum via Exact & Randomized SVD\nEffective Rank / Stable Rank / Condition Number\nSpectral Norm & Frobenius Norm)" as P_SPEC
-    component "StructureAndDistAnalyzer\n(Row/Col Norm Profile / Sparsity Ratio /\nOrthogonality Error ||W^T W - I|| /\nHeavy-Tail ESD & Marchenko-Pastur Deviation)" as P_DIST
+    component "StructureAndDistAnalyzer\n(Row/Col Norm Profile / Sparsity / Orthogonality ||W^T W - I||\nHeavy-Tail ESD & Marchenko-Pastur Deviation\n1st-Class (PathId, BufferRole) Static AllocTagRecord &\nValue-Based (AllocationId, Generation) Memory & Fragmentation Timeline\nvia 05::IMemoryTelemetry MemoryTraceRingBuffer & limbo_bytes)" as P_DIST
     component "SnapshotDeltaGeometryAnalyzer\n(Compare Any Two Param Snapshots W_A vs W_B:\nDelta-W Rank / Energy Concentration /\nCosine Alignment / Subspace Principal Angles)" as P_DELT
     P_SPEC -[hidden]-> P_DIST
     P_DIST -[hidden]-> P_DELT
   }
 
-  package "2. Gradient Matrix & Training Dynamics Subsystem" #DBEAFE {
-    component "GradMatrixSpectralAnalyzer\n(SVD / Effective Rank / Stable Rank of dL/dW Matrix\nDetect Low-Rank Gradient Collapse or Subspace Lock)" as G_SPEC
-    component "GradScaleAndSnrAnalyzer\n(Per-Layer ||dL/dW|| / Update Ratio ||eta*G|| / ||W||\nMicro-Batch Gradient SNR /\nVanishing, Exploding & NaN/Inf Origin Locator)" as G_SNR
-    component "GradConflictAnalyzer\n(Cross-Loss / Cross-Layer / Cross-Batch\nGradient Cosine Similarity & Conflict Matrix)" as G_CONF
+  package "2. Gradient Matrix, MTA Non-Finite & Training Dynamics" #DBEAFE {
+    component "GradMatrixSpectralAnalyzer\n(GradTap { path, stage: PreSync | PostSync } SSA Leaf Sink\nIn-HBM SVD / Effective & Stable Rank via 10::ONL -> Immediate Free\nZero-Residue Per-Sample Spectrum via chunk_vmap_vjp)" as G_SPEC
+    component "GradScaleAndSnrAnalyzer\n(Per-Layer ||dL/dW|| / Update Ratio ||eta*G|| / ||W|| / Per-Sample SNR\nAll-Precision (f16/bf16/fp8/fp32/f64) Fused MTA Non-Finite & Norm Kernel:\n1-Bit NaN/Inf Bitmask + Single Step-End Async D2H + PathId Origin\nCPU Thread-Local Bool OR + Distributed ReduceOp::Max {0, 1}\n100% Read-Only MtaGradScanOutput -> Consumed Only by L6)" as G_SNR
+    component "GradConflictAnalyzer\n(Compile-Time BarrierReduce SSA Join / Lock-Free GraphTaskId Counter\nCross-Loss / Cross-Layer / Cross-Batch Cosine & Conflict Matrix\nZero-Residue Per-Sample Conflict via chunk_vmap_vjp)" as G_CONF
     G_SPEC -[hidden]-> G_SNR
     G_SNR -[hidden]-> G_CONF
   }
@@ -38,13 +40,13 @@ G_SPEC -up- I_GD
 G_SNR -up- I_GD
 G_CONF -up- I_GD
 
-' Dependencies to Capture Stream & L2 Standalone Linalg
-P_SPEC ..> I_Z41
-P_DIST ..> I_Z41
-P_DELT ..> I_Z41
-G_SPEC ..> I_Z41
-G_SNR ..> I_Z41
-G_CONF ..> I_Z41
+' Dependencies to Capture Stream (I_PSTR), L2 Linalg, L3a IDiffOracle & Foundation DType
+P_SPEC ..> I_PSTR
+P_DIST ..> I_PSTR : "AllocTagRecord Ring"
+P_DELT ..> I_PSTR
+G_SPEC ..> I_PSTR : "GradTap\n(PreSync|PostSync)"
+G_SNR ..> I_PSTR : "Online Reduce &\nMTA Bitmask"
+G_CONF ..> I_PSTR : "BarrierReduce Stream"
 
 P_SPEC ..> I_L2 : "svd / randomized_svd"
 P_DIST ..> I_L2 : "norm / matmul"
@@ -52,5 +54,17 @@ P_DELT ..> I_L2 : "svd / principal_angles"
 G_SPEC ..> I_L2 : "randomized_svd / rank"
 G_SNR ..> I_L2 : "norm / reduce"
 G_CONF ..> I_L2 : "dot / cosine"
+
+G_SPEC ..> I_DO : "chunk_vmap_vjp"
+G_SNR ..> I_DO : "chunk_vmap_vjp"
+G_CONF ..> I_DO : "chunk_vmap_vjp"
+G_SNR ..> I_DT : "All-Precision MTA"
+
+legend bottom
+  **Note — SynOP v1.3 Param/Grad Forensics Invariants (ADR-013, INV-5, CA-03, CA-11)**
+  • Unified 9-variant **BufferRole**: **Param | ShardedParam | UnshardedSlot | Grad | Activation | StateSlot | CommStaging | OptState | Temp**
+  • **MtaGradScanOutput** is 100% read-only diagnostics (zero loss-scaler/optimizer mutation in L3b; L6 **20::DistributedStepOrchestrator** consumes it)
+  • Zero synchronous **.item()** GPU stalls, zero **ReduceOp.SUM** overflow on non-finite flags, zero post-hoc **SchemaMatcher** / **WeakTensor** heuristics
+endlegend
 
 @enduml

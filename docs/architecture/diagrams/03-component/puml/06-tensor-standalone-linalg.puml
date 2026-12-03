@@ -1,39 +1,43 @@
 @startuml SynOP_Component_06_Tensor_Standalone_Linalg
-title SynOP Component 06 — synop-tensor: Standalone Matrix & Linear Algebra Engine (Zero NN Dependency)
+title SynOP Component 06 — synop-tensor: Standalone Tensor, ScaledBlas v2 & Spectral Linalg (v1.3 — Zero NN Dep)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "ITensorApi\n(creation / views / elementwise / reduce / matmul / quant)" as I_TAPI
-interface "ILinalgApi\n(svd / randomized_svd / qr / eigh / cholesky / solve / rank)" as I_LAPI
-interface "IUnifiedCompute & IExecutableRunner\n(from synop-compute)" as I_COMP #FEE2E2
-interface "IScalarCodec & IStorageLayoutValidator\n(from synop-dtype)" as I_DT #E2E8F0
+' Provided Interfaces
+interface "ITensorApi\n(creation / zero-copy views / QuantLayoutDescriptor /\nelementwise / reduce / ScaledBlas v2 / quant)" as I_TAPI
+interface "ILinalgApi\n(svd / qr / eigh / cholesky / solve / inv /\nrandomized_svd / lanczos / hutch++ / spectral metrics)" as I_LAPI
 
-package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / model / serve)" #FFEDD5 {
+' Required Lower-Layer Interfaces (Only L1 & Foundation — Zero L3-L6!)
+interface "IUnifiedCompute & IExecutableRunner\n(from 04/05::synop-compute)" as I_COMP #FEE2E2
+interface "IOpSchemaSpec\n(from 01b::synop-opschema — OpCode / OpFlags / 5-Axis Policy)" as I_OPSCHEMA #E2E8F0
+interface "INumericSpec\n(from 01::synop-dtype — FloatSpec / QuantBlockSpec)" as I_DT #E2E8F0
 
-  package "1. Tensor Handle & Zero-Copy View Engine" #FFFFFF {
-    component "TensorHandleAndMeta\n(ComputeNodeHandle + Shape / Strides / Offset +\nStorageFormat + Optional ShardingSpec)" as TMETA
-    component "ZeroCopyViewEngine\n(transpose / permute / reshape / slice / narrow /\nbroadcast_to / contiguous — 0-Copy on Dense)" as TVIEW
-    component "QuantizedSlicePolicy\n(Allow Block-Aligned Slices Zero-Copy;\nReject Unaligned Unless Explicit lazy_dequant)" as QSLICE
+package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd / PyObjectSlot: 0B)" #FFEDD5 {
+
+  package "1. Concrete-Dim Tensor Handle, InlineShapeStrides & View Engine" #FFFFFF {
+    component "TensorHandleAndMeta\n(InlineShapeStrides [<=5D Inline [i64;10] | >5D Box<[i64]>, 0..rank Cmp]\n1B LayoutFlags(u8) | const_assert!(size_of::<TensorMeta>() <= 128B)\nConcrete i64 Dims Only [8B SymDim Isolated in 04/09 IR]\nFully-Initialized Invariant | Optional 4B ShardingSpecId\nZero synop-nn / AutogradMeta / VariableVersion / PyObjectSlot / ExtraMeta)" as TMETA
+    component "ZeroCopyViewEngine\n(transpose / permute / reshape / slice / narrow / broadcast_to\ncollapse_dims(exclude_dim) [dims==0 Guard] |\nSymmetric 0->i64::MAX Physical Dim Preservation | GQA 0-Copy Broadcast)" as TVIEW
+    component "QuantLayoutDescriptor & SlicePolicy\n(Logical Shape (M, K) Preserved — Zero K_multiplier=2 Physical Hack\nBlock-Aligned Zero-Copy Slices | Reject Unaligned Unless lazy_dequant\nHardware Swizzle Layout Binding Delegated to 04/HAL)" as QSLICE
     TMETA --> TVIEW
     TVIEW --> QSLICE
   }
 
-  package "2. Core Matrix Contraction & Elementwise Ops" #FEF3C7 {
-    component "DenseContractionOps\n(matmul / bmm / addmm / outer / batched_dot)" as DGEMM
-    component "QuantAndScaledMatMulOps\n(scaled_matmul FP8-INT8 |\nquantized_matmul GGUF Q4_K-Q8_0 / MXFP / W4A16)" as QGEMM
-    component "EinsumPathOptimizer\n(Contraction Order Planner -> GEMM / Transpose)" as EINS
-    component "ElementwiseAndReduceOps\n(broadcast arith / exp-log-rsqrt / softmax /\nlogsumexp / cast / quantize / dequantize)" as EWOP
+  package "2. Core Contraction, ScaledBlas v2 & Elementwise Ops" #FEF3C7 {
+    component "DenseContractionOps\n(matmul / bmm / addmm / outer / batched_dot\nZero Temporary _out + copy_ Waste)" as DGEMM
+    component "ScaledBlasV2AndQuantMatMulOps\n(ScaledBlas v2 Explicit ScalingRecipe: 6 ScalingTypes\n[TensorWise | RowWise | BlockWise 1x16 / 1x32 / 1x128 / 128x128]\nMulti-Level NVFP4 Scale List + Pre-Validated Align\nGGUF Q4_K..Q8_0 / MXFP / W4A16 — Zero Silent CPU FP32 Dequant)" as QGEMM
+    component "EinsumPathOptimizer\n(u128 / Saturating Arithmetic Contraction-Order DP\nOverflow-Safe Lowering -> GEMM / Transpose)" as EINS
+    component "ElementwiseAndReduceOps\n(broadcast arith / exp-log-rsqrt / softmax / logsumexp\ncast / quantize / dequantize — 5-Axis Numeric Policy)" as EWOP
     EINS --> DGEMM
     DGEMM -[hidden]-> QGEMM
     QGEMM -[hidden]-> EWOP
   }
 
-  package "3. Standalone Linear Algebra & Spectral Engine (Reused by L3b synop-inspect)" #DCFCE7 {
-    component "ExactDecompositionEngine\n(svd / qr / eigh / cholesky / lu / solve / inv)" as L_EXACT
-    component "RandomizedSpectralEngine\n(randomized_svd / power_iteration_top_k /\nhutchinson_trace — Fast Large-Matrix Analysis)" as L_RAND
+  package "3. Standalone Linear Algebra & Native Spectral Engine (Reused by L3b synop-inspect)" #DCFCE7 {
+    component "ExactDecompositionEngine\n(svd / qr / eigh / cholesky / lu / solve / inv\nParallel CPU Batch [02 Isolated Pool] | Async GPU Device info Tensor [0 D2H Stall]\nSingle Reusable Workspace Slab | LAPACK f32::next_up() +1 ULP Guard [>2^24])" as L_EXACT
+    component "RandomizedSpectralEngine (1st-Class Native L2)\n(HMT randomized_svd | Lanczos top_singular_values |\nHutch++ Trace — Fast Large-Matrix Spectral Analysis)" as L_RAND
     component "MatrixGeometryMetrics\n(spectral_norm / frobenius_norm / cond /\neffective_rank / stable_rank / orthogonality_err /\nsubspace_principal_angles)" as L_GEOM
     L_GEOM --> L_EXACT
     L_GEOM --> L_RAND
@@ -42,6 +46,7 @@ package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / model / 
 
 ' Provided Interfaces
 TMETA -up- I_TAPI
+QSLICE -up- I_TAPI
 DGEMM -up- I_TAPI
 QGEMM -up- I_TAPI
 EWOP -up- I_TAPI
@@ -52,19 +57,33 @@ L_GEOM -up- I_LAPI
 ' Internal Collaborations
 DGEMM ..> TVIEW
 QGEMM ..> TVIEW
+QGEMM ..> QSLICE
 EWOP ..> TVIEW
 L_EXACT ..> DGEMM
 L_RAND ..> DGEMM
 
-' Lower Layer Dependencies (Only L1 & Foundation!)
+' Lower Layer Dependencies (Strictly L1 & Foundation Only — GATE-01)
 TMETA ..> I_COMP
 DGEMM ..> I_COMP
 QGEMM ..> I_COMP
 EWOP ..> I_COMP
 L_EXACT ..> I_COMP
 L_RAND ..> I_COMP
+
+TMETA ..> I_OPSCHEMA
+DGEMM ..> I_OPSCHEMA
+QGEMM ..> I_OPSCHEMA
+EWOP ..> I_OPSCHEMA
+
 QSLICE ..> I_DT
 QGEMM ..> I_DT
 EWOP ..> I_DT
+
+legend bottom
+  **Note — INV-3 / ADR-005 / ADR-017 & CA-02 Invariants**
+  • **Strict Zero NN Coupling (GATE-01)**: **synop-tensor** depends ONLY on **synop-compute**, **synop-opschema**, and **synop-dtype** (**0B** Autograd / **PyObjectSlot**)
+  • **Concrete Hot-Path Budget**: **InlineShapeStrides (<=5D)** + **LayoutFlags(u8)** + **TensorMeta <= 128B** (**const_assert!**); 8B **SymDim** isolated in **04/09** IR
+  • **Native Spectral Advantage**: 1st-class **RandomizedSpectralEngine** (HMT / Lanczos / Hutch++) + parallel CPU / async GPU **info** / **+1 ULP** LAPACK
+endlegend
 
 @enduml

@@ -1,43 +1,47 @@
 @startuml SynOP_Component_04_Compute_Lazy_Graph_And_Fusion
-title SynOP Component 04 — synop-compute: UnifiedProcessor MLX-Style Lazy Graph, Fusion & ExecutableProgram
+title SynOP Component 04 — synop-compute: Lazy SSA Graph, Geometry Proof, Fusion & ExecutableProgram (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IUnifiedCompute\n(record / eval / set_mode / compile_program)" as I_UC
-interface "IExecutableRunner\n(run_program / bind_inputs / cache_lookup)" as I_EXEC
-interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
-interface "IMemoryAndMesh\n(from Component 05)" as I_MM #FEE2E2
-interface "IHardwareDevice\n(from synop-hal)" as I_HAL #F1F5F9
+' Provided Interfaces
+interface "IUnifiedCompute\n(record / eval(&CompileContext) /\nset_mode / compile_program)" as I_UC
+interface "IExecutableRunner\n(run_program / bind_inputs /\ncache_lookup / Arc<AtomicU64> gen)" as I_EXEC
+
+' Required Lower & Peer Interfaces
+interface "IOpSchemaSpec\n(from 01b::synop-opschema — OpFlags(u64) /\nOpMeta / LayoutContract / KernelConstraintPred)" as I_OPSCHEMA #E2E8F0
+interface "INumericSpec\n(from 01::synop-dtype)" as I_DT #E2E8F0
+interface "IMemoryAndMesh\n(from 05::synop-compute::memory & mesh)" as I_MM #FEF3C7
+interface "IHardwareDevice & IGraphCapture\n(from 03::synop-hal)" as I_HAL #F1F5F9
 
 package "synop-compute::graph (All-Processor Virtualization Core)" #FEE2E2 {
 
-  package "1. Recording & Execution Mode Control" #FFFFFF {
-    component "OpRecorderAndLazyDag\n(SSA OpNode Table / NodeId Arena\nSymbolic Shape & StorageFormat Inference)" as REC
+  package "1. Recording, Symbolic Meta & Execution Mode Control" #FFFFFF {
+    component "OpRecorderAndLazyDag\n(SSA OpNode Table [NodeId/ValueId Arena, ShardingSpecId(4B)]\nShared 04<->09 OpMeta::infer_meta -> (SmallVec, Precomputed)\n8B Arena-Tagged SymDim(i64) [ARM64 TBI/MTE Safe]\n1st-Class RaggedLayout { offsets_buf, max_seqlen } + Rev IR Idx\nO(1) DynamicSlice Multi-Output Views | Lazy thunkify | Explicit 08 sum_to)" as REC
     component "ExecutionModeSwitch\n(Lazy Default vs Eager Debug Mode)" as MODE
-    component "StatelessPrngSplitter\n(JAX/Philox Counter Key Split — ADR-002)" as PRNG
-    component "EvalBoundaryTrigger\n(Explicit eval() / Host Read / Branch /\nGraph Depth & Memory Watermark Guard)" as TRIG
+    component "StatelessPrngSplitter\n(JAX/Philox Counter Key Split — ADR-002\nUnconstrained if/while RNG Inside GraphCapture)" as PRNG
+    component "EvalBoundaryTrigger\n(1x Immutable &CompileContext Snapshot -> All Passes [0 TLS]\nExplicit eval() / Host Read / Branch / Depth & Watermark Guard)" as TRIG
     MODE --> REC
     PRNG --> REC
     REC --> TRIG
   }
 
-  package "2. Graph Optimization & Quantization Lowering Passes" #FEF9C3 {
-    component "MinimalBackwardSlicer\n(Target-Driven Reachability + Zero-Cost DCE\nPrune Dropped Unmaterialized Nodes)" as SLICE
-    component "ElementwiseFusionPass\n(Fuse Unary/Binary/Cast/Activation Chains\ninto Single Memory-Bound Kernel)" as EFUSE
-    component "QuantPatternFusionPass\n(Dequant(W_q) + MatMul -> FusedQuantMatMul\nFP8 -> ScaledMatMul + Accumulation Check)" as QFUSE
-    component "LayoutAndConstantFolder\n(Fold Transpose / Broadcast / Scalar Constants)" as LFOLD
+  package "2. Geometry Normalization, Fusion & Quantization Lowering" #FEF9C3 {
+    component "MinimalBackwardSlicer\n(Shared 08 topo_depth Target Reachability + Zero-Cost DCE\nStatic 3-Counter Mutation Promotion |\nUnified Pipeline with 05::ShardingPropagator -> CollectiveInsertion)" as SLICE
+    component "MultiOperandGeometryNormalizer\n(Multi-Operand reorder/coalesce | collapse_dims(exclude_dim) [dims==0 & NC11]\nMulti-Scalar Immediate Lift | Declarative LayoutContract Propagation\nHardware SwizzleType Pre-Prop | Symmetric 0->i64::MAX SDPA Match)" as LFOLD
+    component "ElementwiseFusionPass\n(O(1) OpFlags(u64) Bitmask Fusion Decision\nOn-Demand Observed-DType Fused JIT + Static In-Register Cast\nUnified Peak-Mem / BW / Reg / Dequant Cost Model)" as EFUSE
+    component "QuantPatternFusionPass\n(Dequant(W_q)+MatMul -> FusedQuantMatMul\nQDQ -> ScaledMatMul+Epilogue | Capability-Driven SDPA Lowering\n5-Axis Accumulation Safety Verification)" as QFUSE
     SLICE --> LFOLD
     LFOLD --> EFUSE
     EFUSE --> QFUSE
   }
 
-  package "3. Functional In-Place Proof & Program Emission" #DCFCE7 {
-    component "LivenessAndInPlaceProver\n(Verify RefCount==1 & No Alias Overlap\nSafe In-Place Buffer Reuse — ADR-003)" as INPL
-    component "KernelScheduleEmitter\n(Bind Lowered Ops -> HAL KernelSpecs +\nCross-Stream Event Dependency Plan)" as EMIT
-    component "ExecutableProgramCache\n(Guard-Keyed Reusable Program Bundles\nShared by Standalone L2 & L3a JIT)" as PCACHE
+  package "3. Conservative In-Place Proof, 32-Bit Indexing & Program Emission" #DCFCE7 {
+    component "LivenessAndInPlaceProver\n(Conservative OverlapProof: TooHard -> SafeCopy New Output Slot\nMulti-Output Pair Check & Size-1 Norm | 3-Tier MemoryDep/AliasDep/OrderDep\nManagedTensorRanges Rev-Alias Lifetime + O(log N) EfficientPeakEstimate\nIndirect-Index Fixed-Point Taint & ProbeAnchored Guard\nDevice-Agnostic Best-Fit / 2D Strip-Packing Single-Slab Planner)" as INPL
+    component "KernelScheduleEmitter\n(32b Index Proof [1+sum((sz-1)*|stride_bytes|)<=i32::MAX]\nGranlund-Montgomery IntDivider<u32> + SplitUntil32Bit\ncoalesced_rank Lightweight ABI | Verified 128b/256b Vec & Bool Norm\nBackendKernel::launch(&Precomputed) | Optional 03::IGraphCapture Lowering)" as EMIT
+    component "ExecutableProgramCache\n(Shared 04/09 KernelConstraintPred Router\nCompile-Miss-Only L2 Rotating 2-Stage Pruning Tuner\nArc<AtomicU64> Generation Token — Shared by L2 & L3a JIT)" as PCACHE
     INPL --> EMIT
     EMIT --> PCACHE
   }
@@ -48,16 +52,33 @@ REC -up- I_UC
 TRIG -up- I_UC
 PCACHE -up- I_EXEC
 
-' Internal pipeline
-TRIG --> SLICE : "Subgraph on eval()"
+' Internal Pipeline
+TRIG --> SLICE : "Subgraph +\n&CompileContext"
 QFUSE --> INPL
 
-' External Dependencies
+' Required Dependencies (OpSchema SSOT, Numeric, Memory/Mesh, HAL)
+REC ..> I_OPSCHEMA
+LFOLD ..> I_OPSCHEMA
+EFUSE ..> I_OPSCHEMA
+QFUSE ..> I_OPSCHEMA
+EMIT ..> I_OPSCHEMA
+PCACHE ..> I_OPSCHEMA : "KernelConstraintPred"
+
 REC ..> I_DT
 QFUSE ..> I_DT
-INPL ..> I_MM : "Buffer Slot Plan"
-EMIT ..> I_MM : "Mesh & Sharding Plan"
-EMIT ..> I_HAL : "compile_kernel / launch"
+
+SLICE ..> I_MM : "Sharding / Coll Pipeline"
+INPL ..> I_MM : "2D Strip-Packing &\nManagedTensorRanges"
+EMIT ..> I_MM : "Mesh & HalEventToken Plan"
+
+EMIT ..> I_HAL : "compile_kernel / launch /\nIGraphCapture"
 PCACHE ..> I_HAL
+
+legend bottom
+  **Note — ADR-008 / ADR-009 / ADR-017 & CA-07 Invariants**
+  • **Single Shared Meta/Schema Path**: **OpMeta::infer_meta** & **KernelConstraintPred** shared between **04** and **09** via **01b::IOpSchemaSpec** (zero duplicate FakeTensorMode)
+  • **Conservative Soundness**: **OverlapProof::TooHard -> SafeCopy** (never silent pass), **|stride_bytes|** 32-bit proof + **IntDivider<u32>** + **SplitUntil32Bit**
+  • **Zero TLS Dispatch Overhead**: **&CompileContext** snapshotted once at **EvalBoundaryTrigger**; **NodeId / ValueId** & **8B SymDim** arena-tagged for ARM64 TBI/MTE safety
+endlegend
 
 @enduml
