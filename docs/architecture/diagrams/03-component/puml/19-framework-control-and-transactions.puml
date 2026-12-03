@@ -1,36 +1,38 @@
 @startuml SynOP_Component_19_Framework_Control_And_Transactions
-title SynOP Component 19 — synop-framework::control: ControlPlane, CheckpointLifecycle & Atomic Rollback
+title SynOP Component 19 — synop-framework::control (v1.3 — mTLS ControlPlane, Zero-GIL Rust DCP & Closed-Loop Rollback)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IFrameworkControl\n(register_model / tick / apply_action / audit_log)" as I_FWC
-interface "ICheckpointLifecycle\n(save_sharded / load_version / snapshot / gc)" as I_CKPT
-interface "IModelRuntime & IWeightBufferView\n(from synop-model L4)" as I_MOD #DCFCE7
-interface "IServingGovernancePort\n(from synop-serve L5)" as I_SRV #E0F2FE
-interface "IProbeInspect & IInterventionControl\n(from synop-inspect L3b)" as I_INSP #FEF9C3
-interface "IMlTranslator\n(from synop-translate)" as I_TR #FEF3C7
+interface "IFrameworkControl\n(register_model / tick / apply_action /\nreconfigure_cluster / audit_log / query_health_fsm)" as I_FWC
+interface "ICheckpointLifecycle\n(plan_and_save_async / load_resharded / begin_snapshot /\ncommit_cas / rollback_to / gc_lineage)" as I_CKPT
+interface "IModelRuntime & IWeightBufferView\n(Weight Views / StateSlot / PrecisionMap / AdapterBank — L4 13)" as I_MOD #DCFCE7
+interface "IServingGovernancePort\n(Quota / AdapterRoute / Telemetry — L5 15)" as I_SRV #E0F2FE
+interface "IProbeInspect & IInterventionControl\n(repr(C) Micro-Probe / ProbeSpec IR — L3b 10-12)" as I_INSP #FEF9C3
+interface "IMlTranslator & IWeightStorageIo\n(Zero-Pickle Safetensors Offset pread/mmap — 16)" as I_TR #FEF3C7
+interface "IUnifiedMemoryPool & IDeviceMeshScheduler\n(PinnedStagingRing K>=2 D2H / local_hypercube_slice — L1 05)" as I_L1_MEM #FEE2E2
+interface "ICollectiveDriver & CorePartition::Io\n(snapshot_flight_ring / reconfigure / IO Cores — L0 02-03)" as I_L0_COLL #F1F5F9
 
-package "synop-framework::control (L6 Sole Owner of Governance, Checkpointing & Rollback)" #DBEAFE {
+package "synop-framework::control (L6 Sole Owner of Governance, Checkpointing & Rollback — INV-5 / ADR-006)" #DBEAFE {
 
-  package "1. Closed-Loop Control Runtime" #FFFFFF {
-    component "ControlPlaneRuntime\n(Observe -> Analyze -> Decide -> Act Cycle\nManages Multiple ModelHandles & ServingHandles)" as CPRT
-    component "PolicyGuardEngine\n(Declarative GuardRules over repr(C) InspectionReports:\nParam Rank Collapse / Grad Conflict / Quant SQNR Drop)" as PGENG
-    component "DeterministicAuditLogger\n(Immutable Step-Stamped Decision, Action & Outcome Log)" as ALOG
+  package "1. Closed-Loop Control Runtime & Forensics" #FFFFFF {
+    component "ControlPlaneRuntime\n(mTLS / Mode-0600 UDS Binary Control Plane — Zero Plaintext HTTP/py-spy\nObserve -> Analyze -> Decide -> Act Cycle Across Model & Serving Handles\nEpoch-Rearmable (comm_epoch, HealthState) FSM\nBlocking 1-Shot AbortHook w/ Finite-Timeout Stackless Fallback)" as CPRT
+    component "PolicyGuardEngine\n(Declarative GuardRules over repr(C) InspectionReports:\nParam Effective Rank Collapse / Grad Conflict / Outlier Spike / SQNR Drop)" as PGENG
+    component "DeterministicAuditLogger\n(Immutable Arrow/Parquet Audit & Offline Deadlock Analyzer\nConsumes L0 CollectiveFlightRecord Option<u32> Rank-0 Safe peer_rank\nDeterministic GroupUid + Step-Stamped Decisions, Commits & Rollbacks)" as ALOG
     CPRT --> PGENG
-    CPRT --> ALOG
+    CPRT --> ALOG : "FlightRing & Decisions"
   }
 
   package "2. Path-Addressed Precision Control" #DCFCE7 {
-    component "PrecisionHandleDispatcher\n(Glob PathSelector e.g. backbone::blocks.18..31.mlp.*\nActions: Freeze / LrScale / SetStorageFormat /\nGradMask / GradProjectOut / Steer / SwapAdapter /\nRebalanceCpuPartition)" as PHDSP
+    component "PrecisionHandleDispatcher\n(Glob PathSelector e.g. backbone::blocks.18..31.mlp.*\nSetStorageFormat -> 13::PathPrecisionEntry + INeuralJit Recompile\nSwapAdapter -> 13::AdapterBank Orthogonal ParamTransform\nGradMask / GradProjectOut / Steer -> 10::ProbeSpec IR Weaving\nFreeze / LrScale / RebalanceCpuPartition -> 02::CorePartitionManager)" as PHDSP
   }
 
   package "3. L6-Exclusive Checkpoint Lifecycle & Atomic Transactions" #FEF9C3 {
-    component "CheckpointLifecycleManager\n(Sole Owner of Persistence: Sharded Async Save/Load,\nLineage Versioning, Retention & GC — Zero Logic in L0-L5)" as CKPTM
-    component "ControlTransactionManager\n(BeginTx -> Pre-Action Snapshot -> Apply Action ->\nVerification Micro-Probe -> Commit or Atomic Rollback)" as TXM
-    TXM --> CKPTM : "Snapshot / Restore"
+    component "CheckpointLifecycleManager\n(DCP 2-Stage Planning + Sweep-Line ReadItem N->M Hypercube Resharding\nDeterministic O(K) Ownership via DeviceMeshTopology & chunk.nbytes()/StorageFormat\nZero-GIL Pure Rust Async Uploader on 02::CorePartition::Io via L1 PinnedStagingRing\nZero-Pickle Immutable ckpt_v{ver}/*.safetensors + SHA-256 SynopCheckpointManifestHeader\nSingle Atomic CAS CURRENT Rename + Lineage-Safe Retention GC\nCo-Persists L4 Weights, L6 ParamPath StateSlot & Atomic LossScaleState)" as CKPTM
+    component "ControlTransactionManager\n(Closed-Loop Atomic FSM: BeginTx -> Pre-Action Snapshot (PinnedStagingRing)\n-> Apply PrecisionAction / Reconfigure -> Verification Micro-Probe (repr(C) SQNR/Rank/NaN)\n-> Atomic Commit (Immutable Version) | Instant Rollback (L4 Weights + L6 StateSlot/LossScale)\nGeneration UUID compareSet Quorum Reconfigure: shrink+grow -> New comm_epoch)" as TXM
+    TXM --> CKPTM : "Snapshot / Commit CAS / Restore"
   }
 }
 
@@ -41,15 +43,28 @@ CKPTM -up- I_CKPT
 
 ' Internal Collaborations
 PGENG --> TXM : "Emit ControlAction(s)"
-TXM --> PHDSP : "Apply Atomically"
-TXM --> ALOG : "Record Commit/Rollback"
+TXM --> PHDSP : "Apply PrecisionAction Atomically"
+TXM --> ALOG : "Record Commit / Rollback / Reconfigure"
 
-' Lower Dependencies
-CPRT ..> I_INSP : "Observe repr(C) Reports"
-PHDSP ..> I_MOD : "PrecisionMap / Adapter / State"
+' Lower Dependencies (Strict Unidirectional DAG — Zero Persistence/Recovery Logic in L0-L5)
+CPRT ..> I_INSP : "Observe repr(C) / Arrow Reports"
+CPRT ..> I_L0_COLL : "snapshot_flight_ring (mTLS/UDS)"
+PHDSP ..> I_MOD : "PathPrecisionEntry / AdapterBank / State"
 PHDSP ..> I_SRV : "Quota / AdapterRoute / Telemetry"
-PHDSP ..> I_INSP : "Dynamic Probe / GradProjectOut"
-CKPTM ..> I_MOD : "Stream Raw Weight Views"
-CKPTM ..> I_TR : "Export/Import Formats"
+PHDSP ..> I_INSP : "Dynamic ProbeSpec / GradProjectOut"
+CKPTM ..> I_MOD : "Read/Restore Weight Views & StateSlot"
+CKPTM ..> I_TR : "Zero-Pickle Safetensors Offset pread/mmap"
+CKPTM ..> I_L1_MEM : "HalEventToken-Fenced PinnedStagingRing & local_hypercube_slice"
+CKPTM ..> I_L0_COLL : "CorePartition::Io Zero-GIL Uploader"
+TXM ..> I_L1_MEM : "Pre-Action Snapshot Ring"
+TXM ..> I_L0_COLL : "UUID compareSet Quorum Reconfigure"
+TXM ..> I_INSP : "Verification Micro-Probe (repr(C))"
+
+legend bottom
+  **Note — L6 Control, Checkpointing & Security Invariants (INV-5 / ADR-006 / ADR-014)**
+  • **Sole Owner (INV-5)**: Checkpointing, N->M resharding, rollback & cluster reconfigure live exclusively in L6 (**0% persistence/recovery logic in L0-L5**; **0 L6 symbols in core libsynop DSO**)
+  • **Canonical Contracts (CA-01)**: Uses **HalEventToken**-fenced **PinnedStagingRing** (K>=2 D2H) and read-only **local_hypercube_slice**; L0 provides raw flight ring & reconfigure primitives only
+  • **Permanent [REJECT] Bans**: Pickle (.metadata / weights_only=False RCE), in-place overwrite=True truncation, rm_file->rename non-atomic commit, CPU Gloo/dying subprocess executors, plaintext HTTP WorkerServer + popen(py-spy), and permanently latched dumped/HealthCheck flags
+endlegend
 
 @enduml

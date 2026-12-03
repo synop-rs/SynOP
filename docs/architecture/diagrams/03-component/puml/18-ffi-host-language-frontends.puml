@@ -1,53 +1,67 @@
 @startuml SynOP_Component_18_FFI_Host_Language_Frontends
-title SynOP Component 18 — synop-ffi::frontends: Python (PyO3), Java (Panama FFM) & C/C++ Compiler Frontends
+title SynOP Component 18 — synop-ffi::frontends: Python (PEP 703), Java (Panama FFM) & C/C++20 Frontends (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "ICAbiIrBuilder\n(from Component 17)" as I_IR #DBEAFE
-interface "INativeCodegenAbi\n(JIT FnPtr / AOT .dll-.so from Component 17)" as I_CG #DCFCE7
-interface "IBinaryMemoryAbi\n(TensorDesc / DLPack / Arrow C from Component 17)" as I_BM #FEF9C3
+interface "IOpSchemaSpec\n(Single-AST 3-Language Codegen:\ncargo xtask codegen --check\nfrom synop-opschema)" as I_OPSCHEMA #E2E8F0
+interface "ICAbiIrBuilder\n(O(1) synop_ir_emit_op\nfrom Component 17)" as I_IR #DBEAFE
+interface "INativeCodegenAbi\n(JIT FnPtr / AOT SynopModelContainer\nfrom Component 17)" as I_CG #DCFCE7
+interface "IBinaryMemoryAbi\n(256B SynopTensorDesc / DLPack v1.3 /\nArrow C / 17::EDEL from Component 17)" as I_BM #FEF9C3
 
-package "synop-ffi::frontends (Compiler-Level Multi-Language Frontends & Native Bindings)" #E0E7FF {
+package "synop-ffi::frontends (Single-AST Multi-Language Frontends — Zero Language Slots in L2 TensorHandle)" #E0E7FF {
 
-  package "1. Python Frontend (synop-rs PyPI Wheel)" #FFFFFF {
-    component "PyO3NoGilExtension\n(synop.cpython-*.so/.pyd | py.allow_threads() No-GIL\nDirect In-Memory JIT Function Pointer Dispatch)" as PY_EXT
-    component "PythonAstBytecodeTracer\n(@synop.jit Decorator: Captures Python AST/Bytecode\nDirectly into SynOP SSA IR via C-ABI IR Builder)" as PY_AST
-    component "PythonDlPackArrowPort\n(DLPack v1.0 & Arrow C Data Protocol\nZero-Copy Interop with PyTorch, JAX, NumPy, Polars)" as PY_MEM
+  package "1. Python Frontend (CPython 3.11-3.14t PEP 703)" #FFFFFF {
+    component "PythonAstControlFlowRewriter\n(@synop.jit: Standard inspect/ast Rewrites\nif/for/while -> StructuredControlFlowOps +\nTracerTensor -> 17::ICAbiIrBuilder [Fail-Fast]\nForbids PEP 523 Bytecode Hooks & TorchScript)" as PY_AST
+    component "PythonDlPackArrowPort\n(DLPack v1.3 Exchange-API First\n[~__dlpack_c_exchange_api~__] | PEP 3118 PyBuffer\nOwned & Locked in 17::EDEL Until HalEventToken\nPINNED_IMMUTABLE Latch | ReadOnlyTensorView\nNo ~__cuda_array_interface~__ / No Eager import numpy)" as PY_MEM
+    component "PyO3NoGilExtension\n(PEP 703 #[pymodule(gil_used = false)]\nImmortal Singletons | Py_IsInitialized() Guard\nSymmetric py.allow_threads() [Guard/Exec/Release]\nExplicit ~__enter~__/~__exit~__ ThreadId RAII [0 ~__del~__]\n1-Way OpaqueHandle | Auto .pyi + NamedTuple)" as PY_EXT
+    PY_AST -[hidden]-> PY_MEM
     PY_AST --> PY_EXT
     PY_MEM --> PY_EXT
   }
 
   package "2. Java / Kotlin JVM Frontend (synop-java.jar)" #FEF3C7 {
-    component "PanamaFfmSymbolLinker\n(JDK 22+ SymbolLookup + Linker.downcallHandle\nDirectly Binds libsynop.dll/.so & AOT/JIT FnPtrs\nZero JNI Overhead; Optional Legacy JNI Shim)" as JV_FFM
-    component "JvmCodeReflectionFrontend\n(Babylon Code Reflection & Fluent Native IR Builder\nEmits Directly into SynOP SSA IR)" as JV_IR
-    component "OffHeapMemorySegmentBridge\n(java.lang.foreign.Arena + MemorySegment <-> TensorDesc\nAutoCloseable Deterministic Free, Zero GC Pause)" as JV_MEM
+    component "JvmCodeReflectionFrontend\n(Babylon @Reflect Code Reflection &\nFluent Native IR Builder -> 17::ICAbiIrBuilder)" as JV_IR
+    component "OffHeapMemorySegmentBridge\n(java.lang.foreign.Arena + MemorySegment <->\n256B SynopTensorDesc | Arena.close() <-> 17::EDEL\n[JVM_ARENA_PINNED HalEventToken Pinning]\nBlocks Premature Arena.close() GPU UAF)" as JV_MEM
+    component "PanamaFfmSymbolLinker\n(JDK 22+ SymbolLookup + Linker.downcallHandle\nDirect Pure C99 synop.h & SynopModelContainer\nAuto-Gen FunctionDescriptor & record\nZero JNI Overhead; Optional Legacy JNI Shim)" as JV_FFM
+    JV_IR -[hidden]-> JV_MEM
     JV_IR --> JV_FFM
     JV_MEM --> JV_FFM
   }
 
   package "3. Native C / C++20 Frontend (synop.h / synop.hpp)" #DCFCE7 {
-    component "CppRaiiAndExprTemplates\n(Zero-Overhead RAII Handles + Expression Templates\nDirect Compile-Time / Runtime IR Construction)" as CP_ET
-    component "DirectDllAndJitInvoker\n(Static/Dynamic Link libsynop & AOT model.dll/.so\nDirect extern C JIT Function Pointer Invocation)" as CP_INV
-    component "ClangLlvmIrOptionalBridge\n(Optional LLVM/MLIR Dialect Bridge for C++ Kernels)" as CP_LLVM
-    CP_ET --> CP_INV
+    component "ClangLlvmIrOptionalBridge\n(Optional LLVM/MLIR Dialect Bridge\nfor Native C++ Kernels)" as CP_LLVM
+    component "CppRaiiAndExprTemplates\n(Cross-Compiler _MSVC_LANG & ~__cplusplus C++20 Guard\n8B Move-Only -fno-rtti -fno-exceptions synop.hpp:\nLocal defined() | noexcept ~TensorHandle |\nstd::source_location | Designated Init |\n~#[repr(u32)] enum class | Expression Templates\nBans LibTorch C++ nn::Module / optim / DataLoader Mirror)" as CP_ET
+    component "DirectDllAndJitInvoker\n(Direct Link Pure C99 libsynop &\nAOT SynopModelContainer External Weight Binding\nDirect extern C JIT FnPtr Invocation)" as CP_INV
     CP_LLVM -[hidden]-> CP_ET
+    CP_ET --> CP_INV
   }
 }
+
+' Single-AST Schema Sync (cargo xtask codegen --check)
+PY_EXT ..> I_OPSCHEMA : "cargo xtask codegen --check\n(.pyi / PyO3 / NamedTuple)"
+JV_FFM ..> I_OPSCHEMA : "FunctionDescriptor / record"
+CP_ET ..> I_OPSCHEMA : "synop.hpp / enum class"
 
 ' Bindings to Component 17 Core Compiler/Binary ABI
 PY_AST ..> I_IR
 PY_EXT ..> I_CG
-PY_MEM ..> I_BM
+PY_MEM ..> I_BM : "DLPack v1.3 /\nPyBuffer -> 17::EDEL"
 
 JV_IR ..> I_IR
 JV_FFM ..> I_CG
-JV_MEM ..> I_BM
+JV_MEM ..> I_BM : "Arena.close() <->\n17::EDEL"
 
 CP_ET ..> I_IR
 CP_INV ..> I_CG
 CP_INV ..> I_BM
+
+legend bottom
+  **Note — ADR-008, ADR-015 & INV-3/5/6 Frontend Boundary Invariants**
+  • All 3 frontends are unidirectional outer wrappers (0 language slots in L2 **TensorHandle**), synced in 1-pass from **IOpSchemaSpec**
+  • Forbids CPython PEP 523 / **Py_BUILD_CORE**, 648 implicit graph breaks, **pybind11**, GC **~__del~__** TLS guards, **~__cuda_array_interface~__**, LibTorch C++ mirror, and **torch/python.h** double-wrapping (data pipelines belong solely in L6 **20**)
+endlegend
 
 @enduml

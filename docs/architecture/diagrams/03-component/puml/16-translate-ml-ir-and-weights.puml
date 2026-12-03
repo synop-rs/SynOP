@@ -1,37 +1,44 @@
 @startuml SynOP_Component_16_Translate_ML_IR_And_Weights
-title SynOP Component 16 — synop-translate: ML Compiler IR Hub & Zero-Copy Binary Weight Translators
+title SynOP Component 16 — synop-translate: ML Compiler IR Hub, Zero-Pickle Weights & DLPack v1.3 (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IGraphDialectTranslator\n(to_synop_ir / from_synop_ir / verify_equiv)" as I_GTR
-interface "IWeightAndArchTranslator\n(import_weights / export_weights / assemble_model_spec)" as I_WTR
-interface "IDlPackBridge\n(from_dlpack / to_dlpack)" as I_DLP
-interface "IDirectIrBuilder\n(from synop-nn L3a)" as I_IRB #DBEAFE
+interface "IGraphDialectTranslator\n(to_synop_ir / from_synop_ir /\nupgrade_ir / verify_equiv)" as I_GTR
+interface "IWeightStorageIo & IArchTranslator\n(import_weights / export_weights /\nassemble_model_spec)" as I_WTR
+interface "IDlPackV13Bridge\n(from_dlpack_versioned / to_dlpack_versioned_readonly /\nto_dlpack_non_owning / current_work_stream)" as I_DLP
+interface "IDirectIrBuilder & ISsaIrStore\n(IrModuleId / RegionId / BlockId / SymEngine\nfrom synop-nn L3a)" as I_IRB #DBEAFE
 interface "IModelRuntime & IWeightBufferView\n(from synop-model L4)" as I_MOD #DCFCE7
-interface "IUnifiedMemoryPool\n(from synop-compute L1)" as I_L1 #FEE2E2
+interface "IUnifiedMemoryPool\n(ExternalBufferRegistry from synop-compute L1)" as I_L1 #FEE2E2
+interface "IOpSchemaSpec\n(define_opset! / OpFlags(u64)\nfrom synop-opschema)" as I_OPSCHEMA #E2E8F0
+interface "IPalMappedFile\n(64-bit LARGE_INTEGER / UTF-16 mmap\nfrom synop-hal::pal)" as I_PAL #FEF3C7
 interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
 
-package "synop-translate (Interop Axis 1 — Hub-and-Spoke Compiler IR & Weight Bridge)" #FEF3C7 {
+package "synop-translate (Interop Axis 1 — Hub-and-Spoke Compiler IR, Zero-Pickle Weights & DLPack v1.3)" #FEF3C7 {
 
-  package "1. Bidirectional Compiler IR Dialect Bridges" #FFFFFF {
-    component "StableHloDialectBridge\n(JAX jaxpr/StableHLO & TF StableHLO <-> SynOP SSA IR\n1:1 Cond/While/Scan + NamedSharding <-> DeviceMesh)" as D_SHLO
-    component "TorchAtenFxDialectBridge\n(PyTorch ExportedProgram / ATen / FX <-> SynOP SSA IR\nStateful RNG -> Stateless Philox Key Lifting)" as D_ATEN
+  package "1. Bidirectional Compiler IR Dialect Bridges, Upgrader & Structural Gate" #FFFFFF {
+    component "StableHloDialectBridge\n(JAX jaxpr/StableHLO & TF StableHLO <-> SynOP SSA IR\n1:1 Cond/While/Scan -> RegionId + NamedSharding <-> DeviceMesh)" as D_SHLO
+    component "TorchAtenFxDialectBridge\n(PyTorch ExportedProgram / ATen core[193] / FX <-> SynOP SSA IR\nExportGraphSignature 6-InputKind / 8-OutputKind 1:1 Mapping\nFX HOP {cond,while_loop,scan} -> RegionId / BlockArg\nunbacked_bindings -> 09::SymEngine | Stateful RNG -> Philox Key\nStreaming Monomorphic Rust serde Parser)" as D_ATEN
     component "OnnxDialectBridge\n(ONNX Opset Normalization + QDQ -> Quantized Ops)" as D_ONNX
     component "DialectRuleAndDecompTable\n(NHWC<->NCHW | Dense Transpose | SDPA Mask | RoPE)" as D_RULE
+    component "IrVersionUpgrader\n(Pure Rust Monotonic [min_ver, max_ver] v -> v+1 In-Place Rewrite\nconst IR_UPGRADE_CHAIN Compile-Time Order/Contiguity Assert\nZero Runtime Bytecode VM / Zero Full-DOM JSON Copy)" as UPG
+    component "DialectVerifier\n(Mandatory Structural Gate via Rust Exhaustive match:\nFunctional Purity / StorageFormat / State & Const Lifting /\nStateless PRNG Key Lifting — Zero Legacy verifier.py)" as D_VER
     D_SHLO -[hidden]-> D_ATEN
     D_ATEN -[hidden]-> D_ONNX
     D_SHLO --> D_RULE
     D_ATEN --> D_RULE
     D_ONNX --> D_RULE
+    D_RULE --> UPG : "Monotonic v -> v+1"
+    UPG --> D_VER : "Post-Upgrade Check"
+    D_RULE --> D_VER : "Verify Canonical IR"
   }
 
-  package "2. Zero-Copy Binary Weight & Blueprint Translators" #DCFCE7 {
-    component "GgufV3ZeroCopyMapper\n(GGUF v3 Header + Embedded Tokenizer +\nDirect mmap Q4_K..Q8_0 -> BlockQuantized, Zero Dequant)" as W_GGUF
-    component "SafetensorsAndMultiFormatIO\n(HF Sharded safetensors mmap | Pickle-Free PyTorch Zip |\nTF SavedModel Variables | JAX Orbax PyTree)" as W_ST
-    component "DeclarativeKeyAndLayoutMapper\n(Key Rename / Fused QKV Split-Merge / Tied Weights)" as W_KEY
+  package "2. Zero-Copy, Zero-Pickle Binary Weight & Blueprint Translators" #DCFCE7 {
+    component "GgufV3ZeroCopyMapper\n(GGUF v3 64b mmap + Embedded Tokenizer\nchecked_add / checked_sub Bounds Guard\nDirect Q4_K..Q8_0 -> BlockQuantized, Zero Dequant)" as W_GGUF
+    component "SafetensorsAndMultiFormatIO\n(HF Sharded safetensors | Zero-Pickle .pt2 Raw mmap + as_strided\nRefuses 5 Pickle Fallbacks | OS-Agnostic '/' ZIP-Slip Guard\n(device_id, storage_id, dtype) Tied Dedup | checked_add Bounds\nis_param / is_buffer / tied_alias Check | Zero-JIT C/C++ Weight I/O\nTF SavedModel Variables | JAX Orbax PyTree)" as W_ST
+    component "DeclarativeKeyAndLayoutMapper\n(Key Rename / Fused QKV Split-Merge / Tied AliasGroupId Check)" as W_KEY
     component "ArchBlueprintRegistry\n(HF config.json & GGUF meta -> ModelSpec + ModalityCodec)" as W_ARCH
     W_GGUF -[hidden]-> W_ST
     W_GGUF --> W_KEY
@@ -40,29 +47,43 @@ package "synop-translate (Interop Axis 1 — Hub-and-Spoke Compiler IR & Weight 
     W_ST --> W_ARCH
   }
 
-  package "3. Runtime Tensor Bridge & Numerical Verification" #DBEAFE {
-    component "DlPackV1TensorBridge\n(DLManagedTensorVersioned + Stream Sync +\nQuantized (tensor, scale) Pair Binding)" as T_DLP
-    component "CrossFrameworkEquivalenceVerifier\n(Compare Reference Outputs: max_abs_err / rel_err /\nCosine Similarity / Per-Layer Quant SQNR)" as VER
+  package "3. Runtime Tensor Bridge (DLPack v1.3) & Numerical Verification" #DBEAFE {
+    component "DlPackV13TensorBridge\n(DLPack v1.3 [MAJOR=1, MINOR=3] DLManagedTensorVersioned\n+ 5-Slot DLPackExchangeAPI [Const &[u8] CoW] + 0-Heap Non-Owning\nUnified (base_data_ptr, byte_offset) & Exhaustive DLDeviceType\nMulti-Accel current_work_stream | Strict major==1 -> src->deleter\nBidirectional flags | FP8(8)/FP6(2)/FP4(lanes=1) vs DlPackQuantPair)" as T_DLP
+    component "CrossFrameworkEquivalenceVerifier\n(Compare Reference Outputs: max_abs_err / rel_err / Cosine / SQNR\nBuilt-In Dynamic dim in {0, 1, 2, N} 0/1 Specialization Suite)" as VER
     T_DLP -[hidden]-> VER
   }
-  D_RULE -[hidden]-> T_DLP
+  D_VER -[hidden]-> T_DLP
 }
 
 ' Provided Interfaces
 D_SHLO -up- I_GTR
 D_ATEN -up- I_GTR
 D_ONNX -up- I_GTR
+UPG -up- I_GTR
 W_KEY -up- I_WTR
 W_ARCH -up- I_WTR
 T_DLP -up- I_DLP
 
-' Lower Dependencies (Core never depends on synop-translate)
-D_RULE ..> I_IRB : "Emit Canonical SSA IR"
+' Internal Verification & Lower Dependencies (Core never depends on synop-translate)
+UPG ..> VER : "Upgrade Regression CI"
+D_VER ..> I_IRB : "Emit Verified\nCanonical SSA IR"
+D_ATEN ..> I_OPSCHEMA : "ATen core(193) Norm"
+UPG ..> I_OPSCHEMA
+D_VER ..> I_OPSCHEMA
 W_KEY ..> I_MOD : "Bind Weight Views"
 W_ARCH ..> I_MOD : "Construct ModelSpec"
-T_DLP ..> I_L1 : "Register External Buffer"
+W_GGUF ..> I_PAL : "64-bit mmap"
+W_ST ..> I_PAL : "64-bit mmap"
 W_GGUF ..> I_DT : "Validate QuantBlockSpec"
 W_ST ..> I_DT
+T_DLP ..> I_L1 : "Register External Buffer"
+T_DLP ..> I_DT : "QuantBlockSpec /\nDlPackQuantPair"
 VER ..> I_IRB
+
+legend bottom
+  **Note — ADR-010, ADR-015 & INV-6 Translation Boundary Invariants**
+  • Core crates (L0..L4) never depend on **synop-translate**; every translated IR passes **IrVersionUpgrader** & **DialectVerifier**
+  • Rejects runtime bytecode upgrader VMs, Pickle RCE / **.pt2** 5 Pickle fallbacks, LibTorch **OutputArchive**/**InputArchive**, unversioned **DLManagedTensor**, NULL strides, CoW-breaking **mutable_data_ptr()**, and FP4 **lanes=2**
+endlegend
 
 @enduml

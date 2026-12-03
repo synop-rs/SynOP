@@ -1,5 +1,5 @@
 @startuml SynOP_Component_15_Serve_Speculative_LoRA_Telemetry
-title SynOP Component 15 — synop-serve::execution: Multi-LoRA, Speculative Decode, Telemetry & Transports
+title SynOP Component 15 — synop-serve::execution: Multi-LoRA, Speculative Decode, Batch RDMA KV & Telemetry (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
@@ -8,12 +8,13 @@ skinparam defaultFontName "DejaVu Sans"
 
 interface "IServingTransport\n(HTTP-SSE / gRPC / In-Process Native Entry)" as I_TRN
 interface "IServingGovernancePort\n(swap_adapter / set_quota / set_telemetry_rate for L6)" as I_GOV
-interface "IServingCore & IKvCacheControl\n(from Component 14)" as I_Z52 #E0F2FE
+interface "IDisaggregatedKvTransfer\n(connect_peer_once / transfer_kv_pages / handle_peer_abort)" as I_DKV
+interface "IServingCore & IKvCacheControl\n(from Component 14)" as I_SC_KVC #E0F2FE
 interface "IModelRuntime\n(from synop-model L4)" as I_MOD #DCFCE7
 interface "IProbeInspect\n(from synop-inspect L3b)" as I_INSP #FEF9C3
-interface "ICollectiveDriver\n(RDMA/NVLink from synop-hal L0)" as I_COL #F1F5F9
+interface "IRdmaTransportBackend\n(03::ICollectiveDriver::as_rdma_transport()\nfrom synop-hal L0 — Batch Scatter-Gather RDMA)" as I_RDMA #F1F5F9
 
-package "synop-serve::execution (Transports, Accelerators & Non-Invasive Telemetry)" #E0F2FE {
+package "synop-serve::execution (Layer 5 — Transports, Accelerators, Disaggregated RDMA KV & Telemetry)" #E0F2FE {
 
   package "1. Decoupled Transport & Invocation Adapters" #FFFFFF {
     component "OpenAiHttpSseAdapter\n(OpenAI-Compatible REST + SSE Token Streaming)" as T_HTTP
@@ -25,14 +26,14 @@ package "synop-serve::execution (Transports, Accelerators & Non-Invasive Telemet
 
   package "2. Multi-Adapter, Speculative & Disaggregated Execution" #DBEAFE {
     component "MultiLoraBatchDispatcher\n(Per-Request AdapterId Routing via\nSegmented Gather-MatMul / SGMV Batched Kernel)" as MLORA
-    component "SpeculativeDecodeCoordinator\n(Draft Net K-Token Proposal -> Single Target Verify\nAtomic KV BlockTable Rewind on Rejection)" as SPEC
-    component "DisaggregatedKvTransferPort\n(Direct Page-to-Page Prefill -> Decode KV Migration\nOver NVLink / RDMA Zero-Copy)" as DKV
+    component "SpeculativeDecodeCoordinator\n(Draft Net K-Token Proposal -> Single Target Verify\nPageLeaseGuard-Aware Atomic KV BlockTable Rewind\nBlocks Early Rewind While DMA_READ/WRITE Active)" as SPEC
+    component "DisaggregatedKvTransferPort\n(1x cache_peer_endpoint(&VerifiedRemoteSlabGrant) [mTLS + HMAC]\nContiguous Physical Page Coalescing -> Single submit_batch SG-WR\nDual-Side PageLeaseGuard + CQ SeqLayerReady(HalEventToken)\nQP ERR Reset -> HalError::TransportAborted Peer-Isolated Recovery)" as DKV
     MLORA -[hidden]-> SPEC
     SPEC -[hidden]-> DKV
   }
 
   package "3. Zero-Stall Live Observability Sidecar" #FEF9C3 {
-    component "LiveTelemetrySidecar\n(Probabilistic Sampling + Anomaly Trigger\nAttaches AsyncOffload(CorePartition::Inspect)\nZero TTFT/TPOT Stall on Main Decode Stream)" as LTEL
+    component "LiveTelemetrySidecar\n(Probabilistic Sampling + Anomaly Trigger\nAsyncOffload(CorePartition::Inspect)\nPer-Layer KV BW [GB/s] / Coalesce Ratio / CQ Latency [us]\nZero TTFT/TPOT Stall on Main Decode Stream)" as LTEL
     component "RuntimeQuotaAndAdapterCtrl\n(Applies L6 Dynamic Quota / Adapter Hot-Swap)" as QCTRL
     LTEL -[hidden]-> QCTRL
   }
@@ -42,20 +43,29 @@ package "synop-serve::execution (Transports, Accelerators & Non-Invasive Telemet
 T_HTTP -up- I_TRN
 T_GRPC -up- I_TRN
 T_INP -up- I_TRN
+DKV -up- I_DKV
 QCTRL -up- I_GOV
 LTEL -up- I_GOV
 
 ' Internal & External Dependencies
-T_HTTP ..> I_Z52
-T_GRPC ..> I_Z52
-T_INP ..> I_Z52
+T_HTTP ..> I_SC_KVC
+T_GRPC ..> I_SC_KVC
+T_INP ..> I_SC_KVC
 MLORA ..> I_MOD : "AdapterBank Lookup"
 SPEC ..> I_MOD : "draft + target NetRole"
-SPEC ..> I_Z52 : "Rewind KV Pages"
-DKV ..> I_Z52 : "Export/Import KV Pages"
-DKV ..> I_COL : "RDMA / NVLink P2P"
+SPEC ..> I_SC_KVC : "PageLeaseGuard-Aware\nAtomic KV Rewind"
+DKV ..> I_SC_KVC : "acquire_page_lease /\nnotify_seq_layer_ready /\npeer_abort_reschedule"
+DKV ..> I_RDMA : "cache_peer_endpoint /\nsubmit_batch (RDMA / NVLink P2P)"
+DKV --> LTEL : "Per-Layer KV BW / Latency\n(Zero-Stall Telemetry)"
 LTEL ..> I_INSP : "Attach Sampled ProbePlan"
-QCTRL ..> I_Z52
+QCTRL ..> I_SC_KVC
 QCTRL ..> I_MOD
+
+legend bottom
+  **Note — ADR-012 & INV-5 Disaggregated Serving Invariants**
+  • Uses canonical **I_SC_KVC** (**14::IKvCacheControl**) and promoted **03::IRdmaTransportBackend** (**I_RDMA**)
+  • Eliminates 6 RDMA antipatterns: per-page serial send, per-transfer MR/meta reload, sleep/sync poll, non-atomic flags & **os._exit(1)**, HBM leak on timeout, and unverified **peer_id**/**rkey**
+  • Pure inference execution layer: zero training, RL, checkpointing, or weight-sync orchestration (solely in L6 **19**/**20**)
+endlegend
 
 @enduml

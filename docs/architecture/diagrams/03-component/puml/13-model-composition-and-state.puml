@@ -1,39 +1,39 @@
 @startuml SynOP_Component_13_Model_Composition_And_State
-title SynOP Component 13 — synop-model: Pure Multi-Net Composition, Runtime State & PrecisionMap (Zero RL / Zero Checkpoint Mgr)
+title SynOP Component 13 — synop-model: Pure Multi-Net Composition, 3-Way Split & 4-Domain PrecisionMap (v1.3 — Zero Train / Zero Checkpoint)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IModelRuntime\n(forward_role / swap_adapter / update_precision / state_slots)" as I_MR
+interface "IModelRuntime & IPrecisionMapControl\n(forward_role / swap_adapter / update_precision / state_slots)" as I_MR
 interface "IInspectableModel\n(unified_paths / attach_probe / param_views)" as I_IM
-interface "IWeightBufferView\n(bind_weight_buffers / expose_raw_views for L6 & Translate)" as I_WB
-interface "INeuralJit & IPathRegistry\n(from synop-nn L3a)" as I_NN #ECFCCB
+interface "IWeightBufferView\n(bind_weight_buffers [AliasGroupId O(1)+O(K)] /\nexpose_raw_views [RO ParamPath for L6 & Translate])" as I_WB
+interface "INeuralJit & IPathRegistry\n(ParamDescriptorTable / AliasGroupId\nfrom synop-nn L3a)" as I_NN #ECFCCB
 interface "IProbeInspect & IQuantFeedback\n(from synop-inspect L3b)" as I_INSP #FEF9C3
-interface "IUnifiedMemoryPool\n(from synop-compute L1)" as I_L1 #FEE2E2
+interface "ITensorApi\n(RawBufferView / StateSlot Backing\nfrom synop-tensor L2)" as I_TENS #FFEDD5
 interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
 
-package "synop-model (Layer 4 — Pure Model Runtime Entity)" #DCFCE7 {
+package "synop-model (Layer 4 — Pure Model Runtime Entity; Strict 3-Way Split, INV-5 Zero Train/Checkpoint)" #DCFCE7 {
 
-  package "1. Multi-Net Topology & Role Contracts" #FFFFFF {
+  package "1. Multi-Net Topology & Role Contracts (Topology Owner)" #FFFFFF {
     component "ModelSpecAndTopology\n(Declarative Multi-Net Dataflow:\nembed->backbone->head | vision->proj->lm |\nencoder->decoder | draft+target)" as MSPEC
-    component "NetRegistry\n(Named NetRole Table + Unified Namespace\n'{net_role}::{param_path}' Across All Subnets)" as NREG
+    component "NetRegistry\n(Named NetRole Table + Immutable Namespace\n'{net_role}::{param_path}' Across All Subnets\nStrict Split: Topology <-> Weights <-> State)" as NREG
     component "RoleContractAdapters\n(GenerativeModel / EmbeddingModel /\nMultimodalModel / ScoringModel)" as ROLES
     MSPEC --> NREG
     ROLES --> NREG
   }
 
-  package "2. Runtime State & Dynamic Overlays" #DBEAFE {
-    component "StateBank\n(Explicit Runtime StateSlots — ADR-003:\nKV-Cache Ref / SSM Recurrent / FP8 Amax / RunningStats)" as SBANK
-    component "AdapterBank\n(Hot-Swap LoRA / DoRA / Steering Overlays\nZero Base-Weight Duplication)" as ABANK
-    component "PrecisionMapManager\n(Per-Path StorageFormat: BF16 / FP8 / GGUF / CustomFloat\nApplies L3b Quant Sensitivity Recommendations)" as PMAP
+  package "2. Runtime State, Orthogonal Overlays & 4-Domain Precision SSOT" #DBEAFE {
+    component "StateBank\n(Explicit Non-Trainable StateSlots — ADR-003:\nKV-Cache Ref [14::PagedBlockMaskView] | SSM Recurrent\nFP8 AmaxHistory | Online Block Scales | RunningStats)" as SBANK
+    component "AdapterBank\n(Declarative ParamTransform [WeightNorm / SpectralNorm]\n+ Orthogonal AdapterOverlayBinding [LoRA / DoRA / Steering]\nLock-Free Hot-Swap on INT4/MXFP4/GGUF; Zero ~__class~__ Mut\nHardware 2:4/Block Sparsity via synop-dtype StorageFormat::Sparse)" as ABANK
+    component "PrecisionMapManager\n(Unified 4-Domain PathPrecisionEntry SSOT:\nWeights | Activations | KV-Cache & Quantized SDPA | Adapters\nNetRole Scope Isolation [draft+target / Multimodal Zero Leakage]\nqat_ste==None + requires_grad -> Compile-Time Hard Error\nAtomic 12::IQuantFeedback Update -> GuardKey Recompile)" as PMAP
     SBANK -[hidden]-> ABANK
     ABANK -[hidden]-> PMAP
   }
 
   package "3. Pure Weight Binding & Modality Codecs" #FEF3C7 {
-    component "WeightBufferBinder\n(Bind Zero-Copy External/mmap Buffers to ParamPaths\nExposes Raw Views Only — L6 Owns Checkpoint Lifecycle)" as WBIND
+    component "WeightBufferBinder\n(07::AliasGroupId O(1) Tying Verification [Mismatch -> Hard Error]\n+ Hash/Trie O(K) Batch Zero-Copy External/mmap Binding\nExposes Immutable RO ParamPath Views Only — Zero id() Keys)" as WBIND
     component "ModalityCodecRegistry\n(Pluggable InputCodec / OutputCodec:\nBPE-Unigram Tokenizer / Vision / Audio Pre-Post)" as MCOD
     WBIND -[hidden]-> MCOD
   }
@@ -46,20 +46,29 @@ PMAP -up- I_MR
 NREG -up- I_IM
 WBIND -up- I_WB
 
-' Internal Collaborations
-NREG --> SBANK
-NREG --> ABANK
-NREG --> PMAP
-NREG --> WBIND
+' Internal Collaborations (Strict 3-Way Separation)
+NREG --> SBANK : "StateSlots Only"
+NREG --> ABANK : "ParamTransform +\nAdapterOverlay"
+NREG --> PMAP : "NetRole-Scoped\nPathPrecisionEntry"
+NREG --> WBIND : "AliasGroupId +\nParamPathId Batch"
 ROLES --> MCOD
 
-' Lower Layer Dependencies
+' Lower Layer Dependencies (Unidirectional Downward Only)
 NREG ..> I_NN
-PMAP ..> I_NN : "Trigger Guard Recompile"
+WBIND ..> I_NN : "Verify AliasGroupId"
+PMAP ..> I_NN : "Trigger GuardKey Recompile"
 NREG ..> I_INSP
 PMAP ..> I_INSP : "Consume IQuantFeedback"
-SBANK ..> I_L1
-WBIND ..> I_L1
+SBANK ..> I_TENS
+WBIND ..> I_TENS : "RawBufferView"
 PMAP ..> I_DT
+ABANK ..> I_DT : "StorageFormat::Sparse"
+
+legend bottom
+  **Note — INV-5 / ADR-006 / ADR-017 Purity Invariants**
+  • Strict 3-Way Split: **NetRegistry** (Topology) <-> **WeightBufferBinder** (External Weights) <-> **StateBank** (Runtime State)
+  • Zero training loops, optimizers, **DynamicLossScaler**, checkpointing/rollback, RL, or QAT/pruning schedules (solely owned by L6 **19**/**20**)
+  • Rejects **state_dict** hooks/Pickle, in-place **_parameters** swap, **assign=True** tying breaks, global TLS autocast, and silent **requires_grad** downgrade
+endlegend
 
 @enduml

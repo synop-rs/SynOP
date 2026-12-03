@@ -1,29 +1,29 @@
 @startuml SynOP_Component_14_Serve_Scheduler_And_Paged_KV
-title SynOP Component 14 — synop-serve::core: Continuous Batching, Paged KV Radix Cache & Sampling
+title SynOP Component 14 — synop-serve::core: Continuous Batching, Paged KV Radix Cache & Lease-Guarded DMA (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IServingCore\n(submit / cancel / step / stream_tokens / stats)" as I_SC
-interface "IKvCacheControl\n(allocate_seq / share_prefix / preempt / free_seq)" as I_KVC
-interface "IModelRuntime\n(from synop-model L4)" as I_MOD #DCFCE7
-interface "IPagedBlockAllocator & IUnifiedMemoryPool\n(from synop-compute L1)" as I_L1 #FEE2E2
+interface "IServingCore\n(submit / cancel / step / stream_tokens /\nstats / peer_abort_reschedule)" as I_SC
+interface "IKvCacheControl\n(allocate_seq / share_prefix / preempt / free_seq /\npre_register_kv_slab_mr / acquire_page_lease /\nnotify_seq_layer_ready / paged_block_mask_view)" as I_SC_KVC
+interface "IModelRuntime\n(StateBank PagedBlockMaskView\nfrom synop-model L4)" as I_MOD #DCFCE7
+interface "IPagedBlockAllocator & IUnifiedMemoryPool\n(PagedBlockPool Slab MR Hook & PinnedStagingRing\nfrom synop-compute L1)" as I_L1 #FEE2E2
 
-package "synop-serve::core (Pure High-Throughput Inference Core)" #E0F2FE {
+package "synop-serve::core (Layer 5 — Pure High-Throughput Inference Core, INV-5 Zero Training)" #E0F2FE {
 
   package "1. Admission, Continuous Batching & Preemption" #FFFFFF {
-    component "EngineCoreQueue\n(Async Request Admission / Cancellation /\nBackpressure / Tenant Quota Enforcement)" as ECQ
-    component "ContinuousBatchScheduler\n(Iteration-Level Batching: Chunked Prefill +\nDecode Interleaving / Priority Queue)" as CBS
-    component "PreemptionCoordinator\n(Memory-Pressure Recovery:\nSwap-Out to Pinned Host RAM or Recompute Policy)" as PREM
+    component "EngineCoreQueue\n(Async Request Admission / Cancellation /\nBackpressure / Tenant Quota Enforcement\nPeer-Isolated HalError::TransportAborted Reschedule:\nAtomic Affected-Req Cancel + Lease Release)" as ECQ
+    component "ContinuousBatchScheduler\n(Iteration-Level Batching: Chunked Prefill +\nDecode Interleaving / Priority Queue\nCQ / eventfd / io_uring SeqLayerReady(HalEventToken)\n0 ms Polling-Delay Decode Admission)" as CBS
+    component "PreemptionCoordinator\n(Memory-Pressure Recovery:\nSwap-Out to L1 PinnedStagingRing or Recompute Policy\nStatically Blocked While PageLeaseGuard Active)" as PREM
     ECQ --> CBS
     CBS --> PREM
   }
 
-  package "2. Paged KV-Cache, Prefix Sharing & Hybrid SSM" #DCFCE7 {
-    component "PagedKvBlockTable\n(Logical Token Pos -> L1 Fixed Physical Pages\nSub-4% Memory Fragmentation)" as PKVT
-    component "PrefixRadixCache\n(Radix Tree Ref-Counted Shared Prompt Blocks\nZero-Copy System Prompt Reuse)" as RADIX
+  package "2. Paged KV-Cache, Prefix Sharing, Lease Guard & Hybrid SSM" #DCFCE7 {
+    component "PagedKvBlockTable\n(Logical Token Pos -> L1 Fixed Physical Pages, Sub-4% Frag\nBoot-Time 1x PagedBlockPool KV Slab RDMA MR Pre-Reg Hook\nRef-Counted PageLeaseGuard(DMA_READ | DMA_WRITE) Seal\nDevice-Resident PagedBlockMaskView [FlexAttention, 0 .item()])" as PKVT
+    component "PrefixRadixCache\n(Radix Tree Ref-Counted Shared Prompt Blocks\nZero-Copy System Prompt Reuse\nPageLeaseGuard-Pinned Against Eviction During RDMA)" as RADIX
     component "HybridSsmStatePool\n(Unified Management of Attention KV Pages +\nFixed-Size SSM/Mamba Recurrent Slots)" as HSSM
     RADIX --> PKVT
     PKVT -[hidden]-> HSSM
@@ -39,19 +39,27 @@ package "synop-serve::core (Pure High-Throughput Inference Core)" #E0F2FE {
 ' Provided Interfaces
 ECQ -up- I_SC
 SAMP -up- I_SC
-PKVT -up- I_KVC
-RADIX -up- I_KVC
+CBS -up- I_SC_KVC
+PKVT -up- I_SC_KVC
+RADIX -up- I_SC_KVC
 
 ' Internal Flow
 CBS --> RADIX : "Lookup Shared Prefix"
-CBS --> PKVT : "Reserve Step Pages"
+CBS --> PKVT : "Reserve Step Pages /\nPagedBlockMaskView"
 CBS --> HSSM : "Bind SSM Slots"
 CBS --> LPROC : "Step Logits"
-PREM --> PKVT : "Evict / Swap Pages"
+PREM --> PKVT : "Evict / Swap (Sealed if\nPageLeaseGuard Active)"
 
-' External Dependencies
-CBS ..> I_MOD : "Execute Batched Forward"
-PKVT ..> I_L1 : "alloc_page / retain / free"
-PREM ..> I_L1 : "Pinned Staging Ring"
+' External Dependencies (INV-2: No Raw L0 Bypass)
+CBS ..> I_MOD : "Execute Batched Forward\n(PagedBlockMaskView via StateBank)"
+PKVT ..> I_L1 : "alloc_page / retain / free &\nBoot-Time 1x KV Slab RDMA MR Hook"
+PREM ..> I_L1 : "PinnedStagingRing"
+
+legend bottom
+  **Note — ADR-012 & INV-2 / INV-5 Serving Core Invariants**
+  • Boot-time 1x KV slab RDMA MR via L1 **PagedBlockPool** hook (0 per-request MR registrations; no raw L0 driver bypass)
+  • Ref-counted **PageLeaseGuard(DMA_READ | DMA_WRITE)** seals **PREM** / **RADIX** / **15::SPEC** until **HalEventToken** or peer ACK
+  • Event-driven CQ / **eventfd** **SeqLayerReady** 0 ms admission; forbids 1 ms sleep polling, event-loop **synchronize()**, host **.item()**, and dense **n_pages** masks
+endlegend
 
 @enduml
