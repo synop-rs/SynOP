@@ -1,0 +1,108 @@
+@startuml SynOP_Object_07_CUDA_Graph_Capture_VA_Isolation_And_2x_RAII_Rollback
+title SynOP Object 07 — CUDA/HIP Graph Capture, GraphPrivatePoolManager VA Isolation & 2x RAII Failure Rollback (t = session 17 fault @ node 14, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Fault Trigger & Unwind Stack (L0 03::IGraphCapture + L1 05::GraphPrivatePoolManager)" #FEE2E2 {
+  object "cap_sess : CaptureSession" as SESS #FFFFFF {
+    session_id = CaptureSessionId(17) [O(1) pool lookup]
+    device = DeviceHandle { kind: Cuda, id: DeviceId(0) }
+    stream_key = StreamKey(Cuda:0, s = 4, gen = 9) [ABA-safe]
+    pre_capture_route = DeviceAndHostRouted
+    state = AbortingOnFault(node = 14)
+    stale_stream_global_patch = Forbidden (R-05-2)
+  }
+
+  object "fault_14 : CaptureViolationTrap" as FAULT #FEE2E2 {
+    failed_op = "illegal_host_sync_in_capture"
+    node_index = 14
+    error = Err(HalError::IllegalSyncDuringCapture)
+    unwind_order = "1. Drop(pool_guard) -> 2. Drop(cap_guard)"
+    process_crash_or_stuck_stream = Prevented
+  }
+
+  SESS --> FAULT : "fault intercepted\nmid-capture"
+  SESS -[hidden]right-> FAULT
+}
+
+package "2x RAII Rollback Guards (Deterministic LIFO Drop on Error / Panic)" #FEF3C7 {
+  object "pool_guard : GraphPoolGuard" as P_GUARD #FFFFFF {
+    raii_layer = Inner (L1 05::GraphPrivatePoolManager, Drop #1)
+    pool_id = GraphPoolId(17)
+    drop_step_1 = restore_pool(pool_17, &ckpt_pre)
+    drop_step_2 = detach_capture_route(s = 4) -> PoolKind::Regular
+    leaked_private_bytes = 0
+  }
+
+  object "cap_guard : GraphCaptureGuard" as C_GUARD #FFFFFF {
+    raii_layer = Outer (L0 03::IGraphCapture, Drop #2)
+    capture_mode = CU_STREAM_CAPTURE_MODE_THREAD_LOCAL
+    drop_step_1 = cuStreamEndCapture(s = 4) -> discard partial CUgraph
+    drop_step_2 = restore_stream_normal(s = 4) + clear_sticky_error()
+    stream_stuck_in_capture = false
+  }
+
+  P_GUARD --> C_GUARD : "LIFO unwind\nDrop #1 -> Drop #2"
+  P_GUARD -[hidden]right-> C_GUARD
+}
+
+package "PrivatePool VA Isolation, PoolCheckpointState & Uncontaminated Regular Pool" #DBEAFE {
+  object "priv_pool : PrivatePool" as PRIV #FFFFFF {
+    pool_id = GraphPoolId(17)
+    va_range = [0x7F90_0000_0000..0x7F90_0800_0000] (128 MiB)
+    regular_pool_va_overlap = 0B (Strict VA Isolation)
+    dag_predecessor_proof = StaticDagVerified
+    allocs_before_fault = 3 blocks (48 MiB) -> rewinding to 0
+  }
+
+  object "ckpt_pre : PoolCheckpointState" as CKPT #DCFCE7 {
+    snapshot_point = CaptureEntry (node = 0)
+    free_list_cursor = [0x7F90_0000_0000..+128 MiB]
+    allocated_bytes = 0
+    restore_status = Rewinding3Blocks -> Clean
+  }
+
+  object "reg_pool : DiscreteSlabBuddyPool" as REG #FFFFFF {
+    pool_kind = PoolKind::Regular
+    va_range = [0x7F00_4000_0000..0x7F01_4000_0000] (4 GiB)
+    contaminated_by_abort = false
+    post_abort_route_target = Restored for Stream(s = 4, gen = 9)
+  }
+
+  object "replay_spec : CapturedGraph" as REPLAY #F1F5F9 {
+    instance_state = NotInstantiated (discarded on fault)
+    on_success_contract = ZeroCloneCallerOutputReplay
+    launch_return = HalEventToken (24B Copy)
+    rng_control_flow = StatelessPrngSplitter (if/while unconstrained)
+  }
+
+  PRIV --> CKPT : "restores state from\nentry checkpoint"
+  PRIV -[hidden]right-> CKPT
+  REG -[hidden]right-> REPLAY
+  PRIV -[hidden]down-> REG
+  CKPT -[hidden]down-> REPLAY
+}
+
+' Cross-Package Rollback Links
+FAULT --> P_GUARD : "triggers Drop #1"
+P_GUARD --> PRIV : "rewinds 48 MiB\nto ckpt_pre"
+P_GUARD ..> REG : "restores Regular\nalloc route"
+C_GUARD ..> REPLAY : "discards partial\nCUgraph cleanly"
+
+' Compact Vertical Stacking (< 3600px Width)
+SESS -[hidden]down-> P_GUARD
+FAULT -[hidden]down-> C_GUARD
+P_GUARD -[hidden]down-> PRIV
+C_GUARD -[hidden]down-> CKPT
+
+legend bottom
+  **Atomic Snapshot 07 Invariants (L0 03::IGraphCapture + L1 05::GraphPrivatePoolManager — ADR-009 / R-05-2)**
+  • **2x RAII Rollback**: Mid-capture failure at node 14 unwinds **GraphPoolGuard** first (rewinds **PrivatePool** via **PoolCheckpointState**, restores **Regular** route), then **GraphCaptureGuard** (ends capture & clears sticky error).
+  • **Strict VA & Stream ABA Isolation**: **priv_pool** occupies an isolated 128 MiB VA range (**0B** overlap with **reg_pool**); **(StreamId, StreamGenId)** prevents ABA collisions across recycled stream handles.
+  • **Zero Stale-Stream Hacks**: Forbids global **overrideStaleCaptureStream** patches; successful captures replay with **ZeroCloneCallerOutputReplay** and **StatelessPrngSplitter** (unconstrained **if/while** RNG).
+endlegend
+
+@enduml

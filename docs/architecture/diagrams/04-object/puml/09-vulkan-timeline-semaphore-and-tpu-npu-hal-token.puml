@@ -1,0 +1,109 @@
+@startuml SynOP_Object_09_Vulkan_Timeline_Semaphore_And_TPU_NPU_HalToken
+title SynOP Object 09 — Vulkan 1.2+ Timeline Semaphore & TPU/NPU (PJRT/DirectML) Unified 24B HalEventToken Sync (t = tl 2048, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Portable GPU: Vulkan 1.2+ Timeline Semaphore, PushConst & Cooperative Matrix" #DBEAFE {
+  object "dev_vk0 : VulkanPortableDriver" as DEV_VK #FFFFFF {
+    handle = DeviceHandle { kind: Vulkan, id: DeviceId(0) }
+    loader = 02::pal::DynamicLib("libvulkan.so.1" | "vulkan-1.dll")
+    vk_api = 1.2+ (Core Timeline Semaphore)
+    push_constants = 128B inline (0 UBO descriptor alloc)
+    descriptor_ring = RingPool(4 frames, 0 per-op alloc)
+    storage_model = 1st-Class SSBO + 64b BDA (BufferDeviceAddress)
+    coop_mat = VK_KHR_cooperative_matrix (SPIR-V, align(16))
+  }
+
+  object "vk_sem : VkTimelineSemaphoreSlot" as VK_SEM #DCFCE7 {
+    vk_semaphore = 0x7E00_01A0 (VK_SEMAPHORE_TYPE_TIMELINE)
+    completed_counter = 2047 | pending_signal = 2048
+    query_call = vkGetSemaphoreCounterValue() >= 2048 (non-blocking)
+    vk_queue_wait_idle = Forbidden (R-03-2)
+  }
+
+  DEV_VK --> VK_SEM : "vkQueueSubmit2\nsignal u64(2048)"
+}
+
+package "Domain Accelerators: TPU (PJRT C-API) & NPU (DirectML / ANE) Runtime Loaders" #FEF3C7 {
+  object "dev_tpu0 : TpuPjrtDriver" as DEV_TPU #FFFFFF {
+    handle = DeviceHandle { kind: Tpu, id: DeviceId(0) }
+    loader = 02::pal::DynamicLib("libtpu.so")
+    abi = PJRT C-API (StableHLO Executable)
+    mxu_dtypes = [BF16, F8E4M3FN]
+    native_event = PJRT_Event(0x7D10_4420, ready = false)
+    shutdown_mode = DeterministicDrain
+  }
+
+  object "dev_npu0 : NpuDeviceDriver" as DEV_NPU #FFFFFF {
+    handle = DeviceHandle { kind: Npu, id: DeviceId(0) }
+    loader = 02::pal::DynamicLib("DirectML.dll" | "CoreML/ANE")
+    offload_mode = StaticSubgraph (INT8 / FP8 / INT4)
+    native_fence = ID3D12Fence(target = 2048) | ANECompletion
+    poll_100us_forbidden = true (R-03-2)
+    shutdown_mode = DeterministicDrain
+  }
+
+  DEV_TPU -[hidden]right-> DEV_NPU
+}
+
+package "Unified 24B Copy HalEventToken Surface (Zero Native Handle Leakage to L1-L6 / FFI)" #DCFCE7 {
+  object "tok_vk : HalEventToken" as TOK_VK #FFFFFF {
+    size_bytes = 24 (Copy, C-ABI SynopEventToken)
+    device = DeviceHandle { kind: Vulkan, id: DeviceId(0) }
+    stream_id = StreamId(1)
+    timeline_value = 2048
+    pool_slot = 11
+  }
+
+  object "tok_tpu : HalEventToken" as TOK_TPU #FFFFFF {
+    size_bytes = 24 (Copy, C-ABI SynopEventToken)
+    device = DeviceHandle { kind: Tpu, id: DeviceId(0) }
+    stream_id = StreamId(0)
+    timeline_value = 2048
+    pool_slot = 4
+  }
+
+  object "tok_npu : HalEventToken" as TOK_NPU #FFFFFF {
+    size_bytes = 24 (Copy, C-ABI SynopEventToken)
+    device = DeviceHandle { kind: Npu, id: DeviceId(0) }
+    stream_id = StreamId(0)
+    timeline_value = 2048
+    pool_slot = 2
+  }
+
+  object "sync_facade : StreamAndEventSync" as SYNC_F #F0FDF4 {
+    trait_api = IHardwareDevice::{record_event, query_event, wait_event}
+    query_contract = NonBlocking + ImmediateStickyErrorClear
+    dfq_consumer = Per-Stream DeviceDeferredFreeQueue (HoL-Free)
+    leaked_vk_pjrt_d3d_handles = 0 (Encapsulated in EventPool)
+  }
+
+  TOK_VK -[hidden]right-> TOK_TPU
+  TOK_TPU -[hidden]right-> TOK_NPU
+  TOK_VK --> SYNC_F : "uniform token"
+  TOK_TPU --> SYNC_F : "uniform token"
+  TOK_NPU --> SYNC_F : "uniform token"
+}
+
+' Native-to-Unified Token Projection Links
+VK_SEM --> TOK_VK : "projects u64(2048)\n-> HalEventToken"
+DEV_TPU --> TOK_TPU : "wraps PJRT_Event\nin EventPool[4]"
+DEV_NPU --> TOK_NPU : "wraps Fence/ANE\nin EventPool[2]"
+
+' Compact Vertical Stacking (< 3600px Width)
+DEV_VK -[hidden]right-> DEV_TPU
+VK_SEM -[hidden]down-> TOK_VK
+DEV_TPU -[hidden]down-> TOK_TPU
+DEV_NPU -[hidden]down-> TOK_NPU
+
+legend bottom
+  **Atomic Snapshot 09 Invariants (L0 03::Vulkan/TPU/NPU — ADR-009 / ADR-017 / CA-01 / CA-05 / GATE-03 / R-03-2)**
+  • **Single 24B Copy Sync Currency**: **VkSemaphore (Timeline u64)**, **PJRT_Event**, and **ID3D12Fence/ANE** stay private inside each driver's **EventPool** and expose one uniform **HalEventToken(24B)** to L1-L6 and FFI.
+  • **Zero Full-Queue Drains or 100us Polling**: **vkQueueWaitIdle** and busy-poll loops are forbidden; Vulkan queries **vkGetSemaphoreCounterValue** non-blockingly while TPU/NPU complete via event callbacks.
+  • **Zero Static Vendor SDK Links**: **libvulkan.so.1**, **libtpu.so**, and **DirectML.dll** all load dynamically via **02::pal::DynamicLib** with deterministic **shutdown()** cleanup.
+endlegend
+
+@enduml

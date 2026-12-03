@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–2 Complete (`01`–`06` Foundation & L0 HAL Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–2: `01`–`06` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–3 Complete (`01`–`09` Foundation & L0 HAL Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–3: `01`–`09` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–2 (`01`–`06`, Complete)
+### 2.1 Completed Atomic Views — Waves 1–3 (`01`–`09`, Complete: Foundation + L0 HAL)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -29,12 +29,14 @@
 | **04** | **Parallel CPU 32-Core 2-NUMA 3-Partition, 0B-Heap Stack SyncBarrier & First-Touch 2 MiB THP** | [puml](diagrams/04-object/puml/04-parallel-cpu-numa-sync-barrier-and-thp.puml) | [png](diagrams/04-object/rendered/04-parallel-cpu-numa-sync-barrier-and-thp.png) | `t = gen 402` | `02::hal::cpu` | `INV-1` · `ADR-016` · `ADR-017` · `GATE-03` · `R-02-1` |
 | **05** | **13-Row `synop-hal::pal` OS Firewall & Post-Fork Symmetric Guard** | [puml](diagrams/04-object/puml/05-pal-13-row-os-firewall-and-fork-guard.puml) | [png](diagrams/04-object/rendered/05-pal-13-row-os-firewall-and-fork-guard.png) | `t = fork_gen 2` | `02::hal::pal` | `INV-9` · `ADR-016` · `GATE-02` · `GATE-03` · `GATE-06` |
 | **06** | **6-Backend Heterogeneous Coexistence, VersionedDriverLoader & Structured DeviceCapabilitiesTable** | [puml](diagrams/04-object/puml/06-heterogeneous-accelerators-and-versioned-driver-loader.puml) | [png](diagrams/04-object/rendered/06-heterogeneous-accelerators-and-versioned-driver-loader.png) | `t = boot + 6.4 ms` | `02::pal` · `03::hal::registry` | `ADR-009` · `ADR-017` · `ADR-018` · `CA-01` · `CA-05` · `GATE-03` |
+| **07** | **CUDA/HIP Graph Capture, `GraphPrivatePoolManager` VA Isolation & 2× RAII Failure Rollback** | [puml](diagrams/04-object/puml/07-cuda-graph-capture-va-isolation-and-2x-raii-rollback.puml) | [png](diagrams/04-object/rendered/07-cuda-graph-capture-va-isolation-and-2x-raii-rollback.png) | `t = sess 17 fault` | `03::hal::gcap` · `05::memory` | `ADR-009` · `R-05-2` |
+| **08** | **Apple Silicon 4-Tier `UmaZeroCopyAllocator` & Metal 3-Tier Metallib / `commitAndContinue(16)`** | [puml](diagrams/04-object/puml/08-apple-uma-4tier-and-metal-3tier-metallib.puml) | [png](diagrams/04-object/rendered/08-apple-uma-4tier-and-metal-3tier-metallib.png) | `t = cb 16` | `03::hal::metal` · `05::memory` | `ADR-009` · `ADR-016` · `GATE-03` · `R-03-2` |
+| **09** | **Vulkan 1.2+ Timeline Semaphore & TPU/NPU (`PJRT`/`DirectML`) Unified 24B `HalEventToken` Sync** | [puml](diagrams/04-object/puml/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.puml) | [png](diagrams/04-object/rendered/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.png) | `t = tl 2048` | `03::hal::{vk,tpu,npu}` | `ADR-009` · `ADR-017` · `CA-01` · `CA-05` · `GATE-03` |
 
-### 2.2 Waves 3–21 — Layer-Ordered Atomic Roadmap (`07`–`64`, Scheduled)
+### 2.2 Waves 4–21 — Layer-Ordered Atomic Roadmap (`10`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L0 HAL Part 2 (`03`)** | `07`–`09` | 3 | `07` CUDA/HIP Graph 캡처 예외 2× RAII 롤백 · `08` Apple UMA 4계층 & Metal 3계층 · `09` Vulkan Timeline Semaphore & TPU/NPU `HalEventToken` |
 | **L1 Compute (`04`–`05`)** | `10`–`16` | 7 | `10` VMM 풀·`AutoStreamUseTracker`·HoL-Free `DeviceDeferredFreeQueue` · `11` NVLink/MNNVL `SymmetricSlabPool` & `MulticastSetup` · `12` `OomPressureGuard` 락 바깥 4단계 OOM 복구 · `13` `MultiOperandGeometryNormalizer` & `IntDivider<u32>` · `14` CuTe `DeviceMesh` & 선형 SSA · `15` FSDP 고정 `ArenaSlotBinding` & 3-레인 `StreamRole` · `16` `CollectiveHandle` 30s 리스 & SWAR NaN |
 | **L2 Tensor (`06`)** | `17`–`18` | 2 | `17` `ScaledBlas v2` (MXFP8/NVFP4) · `18` 비동기 GPU LAPACK/SVD & `RandomizedSpectralEngine` |
 | **L3a NN / Compiler (`07`–`09`)** | `19`–`27` | 9 | `19` `EvalBoundaryTrigger` & Dense Arena `IrModule` · `20` `PureRustSymEngine` & `PointsToAliasDb` (`TooHard -> SafeCopy`) · `21` 7계층 `GuardKey` & `StaticBinaryLauncher<4>` · `22` `Loop-Level IR` & `2D Strip-Packing` · `23` Eager 40B `DynamicReverseTape` & `NonSmoothDiffEngine` · `24` 3-`IrModuleId` `SplitVjpBundle` · `25` `RematPlanner` & `12 → 08::RematCostProfile` DIP · `26` `FlexAttention` `BCSR` & `PagedBlockMaskView` · `27` `MoE` Expert Parallelism |
@@ -47,7 +49,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.6)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.9)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -78,3 +80,18 @@
 - **다이어그램**: [06-heterogeneous-accelerators-and-versioned-driver-loader.puml](diagrams/04-object/puml/06-heterogeneous-accelerators-and-versioned-driver-loader.puml) ([PNG](diagrams/04-object/rendered/06-heterogeneous-accelerators-and-versioned-driver-loader.png))
 - **이기종 동시 공존 & 우아 강등**: `probe_reg : AcceleratorProbeRegistry`(`RwLock<Vec<Arc<dyn HardwareDevice>>>`)가 `Cpu:0`, `Cuda:0`, `Vulkan:0`, Neuromorphic OOT `Oot(Loihi2):0` 4개 드라이버를 교차 의존성 0으로 동시 보유한다. `cuda_loader : VersionedDriverLoader`는 `cuGetProcAddress_v2`로 최소 ABI(`12000/12030/12080`)를 핀닝하고 선택 `12090` 심볼은 `Option<FnPtr>::None`으로 우아 폴백하며, 부재한 `rocm_loader("libamdhip64.so")`는 패닉 없이 `device_count = 0`으로 강등한다.
 - **구조화 역량 테이블 & 원시 이벤트 은닉**: `caps_cuda0 : DeviceCapabilitiesTable`은 64비트 비트마스크 포화 없이 구조화 필드로 `sm_90a`·Tensor Core·SDPA·VMM 2 MiB 단위를 노출하며, `ev_pool0 : EventPool`(`64B` 정렬, `256` 슬롯)은 원시 `CUevent` 핸들을 비공개 은닉하고 24B `Copy` `HalEventToken` 및 즉시 sticky-error 클리어 계약만 상위에 제공한다.
+
+### 3.7 CUDA/HIP Graph Capture, `GraphPrivatePoolManager` VA Isolation & 2× RAII Failure Rollback (`07`, `t = sess 17 fault`)
+- **다이어그램**: [07-cuda-graph-capture-va-isolation-and-2x-raii-rollback.puml](diagrams/04-object/puml/07-cuda-graph-capture-va-isolation-and-2x-raii-rollback.puml) ([PNG](diagrams/04-object/rendered/07-cuda-graph-capture-va-isolation-and-2x-raii-rollback.png))
+- **LIFO 2중 RAII 롤백**: `cap_sess : CaptureSession(17)`(`StreamKey(Cuda:0, s=4, gen=9)` ABA 방어)이 노드 14에서 `Err(HalError::IllegalSyncDuringCapture)`를 만나면, 내부 `pool_guard : GraphPoolGuard`(Drop #1)가 `ckpt_pre : PoolCheckpointState`로 `priv_pool`의 48 MiB(3블록)를 원상 복구하고 스트림 할당 경로를 `PoolKind::Regular`로 되돌린 뒤, 외부 `cap_guard : GraphCaptureGuard`(Drop #2)가 `cuStreamEndCapture`·부분 `CUgraph` 폐기·sticky-error 클리어를 완료한다.
+- **VA 격리 & 리플레이 규약**: `priv_pool`(`[0x7F90_0000_0000..+128 MiB]`)은 정규 풀 `reg_pool`(`0x7F00_4000_0000`)과 VA 겹침이 0B이므로 캡처 실패가 정규 풀을 오염시키지 않는다. 전역 `overrideStaleCaptureStream` 패치를 금지하며, 성공한 캡처는 `ZeroCloneCallerOutputReplay` 및 `StatelessPrngSplitter`(조건 분기 RNG 무제약)로 리플레이된다.
+
+### 3.8 Apple Silicon 4-Tier `UmaZeroCopyAllocator` & Metal 3-Tier Metallib / `commitAndContinue(16)` (`08`, `t = cb 16`)
+- **다이어그램**: [08-apple-uma-4tier-and-metal-3tier-metallib.puml](diagrams/04-object/puml/08-apple-uma-4tier-and-metal-3tier-metallib.puml) ([PNG](diagrams/04-object/rendered/08-apple-uma-4tier-and-metal-3tier-metallib.png))
+- **3단 AOT Metallib & 유계 커맨드 비행**: `dev_mtl0 : MetalUmaDeviceDriver`(`-weak_framework`, `include_bytes!` MSL, Apple Silicon `128B` 캐시라인, `align(16)` 셰이더 ABI)가 `lib_stack : MetallibShadowStack`(`metal_41 > 40 > basic`, 4/4 기능 게이트 통과)으로 런타임 JIT 스톨 0건을 달성한다. `mtl_stream0 : MetalCommandStream`은 16개 연산마다 `commitAndContinue(16)`을 발행하고 비행 중 CB를 `14/32` 이하로 제어하며(`COMMIT_AND_WAIT` 금지, 2 GiB 블릿 청킹, `@autoreleasepool`), `MTLSharedEvent`를 24B `HalEventToken(tl=512)`으로 투영한다.
+- **4티어 UMA 공유 페이지 & Rust `Arc` SSOT**: `uma_alloc : UmaZeroCopyAllocator`(`<=8 MiB / <=32 MiB / <=1 GiB / >1 GiB 2 MiB align`, 32버킷, Low 80 GiB / High 104 GiB → `OomPressureGuard`) 위의 `uma_buf : UnifiedBuffer`는 `MTLStorageModeShared`로 CPU/GPU가 동일 물리 주소 `0x0001_4000_0000`을 0B 복사 공유하며, ObjC `[buffer retainCount] > 1` 핵 없이 Rust `Arc`가 소유권 SSOT를 유지한다.
+
+### 3.9 Vulkan 1.2+ Timeline Semaphore & TPU/NPU (`PJRT`/`DirectML`) Unified 24B `HalEventToken` Sync (`09`, `t = tl 2048`)
+- **다이어그램**: [09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.puml](diagrams/04-object/puml/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.puml) ([PNG](diagrams/04-object/rendered/09-vulkan-timeline-semaphore-and-tpu-npu-hal-token.png))
+- **단일 24B 동기화 화폐 수렴**: `dev_vk0 : VulkanPortableDriver`(`VkSemaphore(TIMELINE u64)`, 128B Push Constant, 4-프레임 링 풀, SSBO/BDA, `VK_KHR_cooperative_matrix`), `dev_tpu0 : TpuPjrtDriver`(`libtpu.so` PJRT C-API, `PJRT_Event`), `dev_npu0 : NpuDeviceDriver`(`DirectML.dll`/ANE, `ID3D12Fence`)가 모두 `02::pal::DynamicLib`으로 로딩되며, 각자의 원시 동기화 객체를 내부 `EventPool`에 은닉한 채 동일한 24B `Copy` `HalEventToken(tl = 2048)`으로 `StreamAndEventSync`에 수렴한다.
+- **전면 드레인·폴링 금지**: `vkQueueWaitIdle`과 100 µs 폴링 루프를 영구 금지하고, 비차단 `vkGetSemaphoreCounterValue() >= 2048` 및 이벤트 콜백 기반 `query_event()`(+ 즉시 sticky-error 클리어)로 HoL-Free `DeviceDeferredFreeQueue`를 구동한다.

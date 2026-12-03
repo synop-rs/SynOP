@@ -1,0 +1,104 @@
+@startuml SynOP_Object_08_Apple_UMA_4Tier_And_Metal_3Tier_Metallib
+title SynOP Object 08 — Apple Silicon 4-Tier UmaZeroCopyAllocator & Metal 3-Tier Metallib / commitAndContinue(16) (t = cb 16, M3 Max 128 GiB, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L0 03::MetalUmaDeviceDriver — Weak-Linked Framework, 3-Tier AOT Metallib & 16B Shader ABI" #FEE2E2 {
+  object "dev_mtl0 : MetalUmaDeviceDriver" as DEV_MTL #FFFFFF {
+    handle = DeviceHandle { kind: DeviceKind::Metal, id: DeviceId(0) }
+    link_policy = -weak_framework Foundation/Metal/IOKit (GATE-03)
+    msl_embed = include_bytes! (Zero _dyld_image_count scan)
+    cache_line_bytes = 128B (Apple Silicon L2 CACHE_LINE_BYTES)
+    shader_abi = repr(C, align(16)) const_assert!
+    fork_gen_at_init = 1 (pal::ForkGuard synced)
+  }
+
+  object "lib_stack : MetallibShadowStack" as LIB_STK #FEF9C3 {
+    tier_1_selected = "metal_41.metallib" (Apple9 + BF16 + SIMDGroup)
+    tier_2_fallback = "metal_40.metallib"
+    tier_3_baseline = "basic.metallib"
+    feature_gates = 4/4 Passed (GPUFamily, OSVersion, BF16, Coop)
+    runtime_msl_jit_stalls = 0 (AOT shadowed)
+  }
+
+  DEV_MTL --> LIB_STK : "3-tier AOT\nshadow resolve"
+  DEV_MTL -[hidden]right-> LIB_STK
+}
+
+package "Metal Command Stream — commitAndContinue(16), In-Flight Cap <=32 & MTLSharedEvent" #DBEAFE {
+  object "mtl_stream0 : MetalCommandStream" as MTL_STR #FFFFFF {
+    stream_id = StreamId(0)
+    encoded_ops_in_cb = 16 -> flush commitAndContinue(16)
+    inflight_cbs = 14 / 32 (backpressure_cap = 32)
+    autoreleasepool_scoped = true (0 ObjC leak)
+    commit_and_wait_forbidden = true (R-03-2)
+    blit_chunk_max_bytes = 2_147_483_648 (2 GiB chunked copy)
+  }
+
+  object "mtl_ev_512 : MTLSharedEventBridge" as MTL_EV #DCFCE7 {
+    shared_event_ptr = 0x6000_0284_1100 (MTLSharedEvent)
+    completed_counter = AtomicU64(511)
+    signaled_value = 512
+    public_token = HalEventToken { Metal:0, s=0, tl=512, slot=3 }
+    token_size_bytes = 24 (Copy, C-ABI)
+    polling_100us_forbidden = true
+  }
+
+  MTL_STR --> MTL_EV : "encodeSignalEvent(512)\n-> 24B HalEventToken"
+  MTL_STR -[hidden]right-> MTL_EV
+}
+
+package "L1 05::UmaZeroCopyAllocator — 4-Tier Placement Heap & Zero-Copy Shared Physical Pages" #FEF3C7 {
+  object "uma_alloc : UmaZeroCopyAllocator" as UMA_ALL #FFFFFF {
+    backing_trait = 03::IUmaMemoryBackend
+    tier_0 = <= 8 MiB (small scratch heap)
+    tier_1 = <= 32 MiB (medium activation heap)
+    tier_2 = <= 1 GiB (large tensor heap)
+    tier_3 = > 1 GiB (2 MiB aligned mega heap)
+    buckets = 32 power-of-2 buckets
+    current_allocated_bytes = 68_719_476_736 (64 GiB)
+    watermarks = Low(80 GiB) / High(104 GiB) -> OomPressureGuard
+  }
+
+  object "uma_buf : UnifiedBuffer" as UMA_BUF #FFFFFF {
+    alloc_id = AllocationId(3012, gen = 1)
+    role = BufferRole::Param | strong_ref = 1 (Rust Arc)
+    storage_mode = MTLStorageModeShared (Zero H2D / D2H Copy)
+    cpu_va_ptr = 0x0001_4000_0000
+    gpu_va_ptr = 0x0001_4000_0000 (Identical Physical Pages)
+    objc_retain_count_hack = Forbidden (R-03-2, Rust Arc SSOT)
+  }
+
+  object "oom_link : OomPressureGuard" as OOM_L #FEE2E2 {
+    trigger_metric = currentAllocatedSize >= High(104 GiB)
+    stage_action = Out-of-Lock Drain -> Evict -> Remat
+    current_state = Idle (64 GiB < 80 GiB Low WM)
+  }
+
+  UMA_ALL --> UMA_BUF : "Tier 2 heap slice\n(128B aligned)"
+  UMA_ALL ..> OOM_L : "watermark watch"
+  UMA_BUF -[hidden]right-> OOM_L
+}
+
+' Cross-Package Execution & Residency Links
+DEV_MTL --> MTL_STR : "owns command queue"
+DEV_MTL --> UMA_ALL : "implements IUmaMemoryBackend"
+MTL_STR ..> UMA_BUF : "zero-copy shader bind\n(0B H2D transfer)"
+
+' Compact Vertical Stacking (< 3600px Width)
+DEV_MTL -[hidden]down-> MTL_STR
+LIB_STK -[hidden]down-> MTL_EV
+MTL_STR -[hidden]down-> UMA_ALL
+MTL_EV -[hidden]down-> UMA_BUF
+
+legend bottom
+  **Atomic Snapshot 08 Invariants (L0 03::Metal + L1 05::UMA — ADR-009 / ADR-016 / GATE-03 / R-03-2)**
+  • **Zero-Copy Apple Silicon UMA**: **uma_buf** binds **MTLStorageModeShared** so CPU and Metal GPU share **0x0001_4000_0000** physical pages with 0B H2D/D2H copy and **128B** L2 cacheline alignment.
+  • **3-Tier AOT Metallib & Bounded Flight**: **metal_41 > 40 > basic** eliminates runtime MSL JIT stutters; **commitAndContinue(16)** + **inflight_cbs <= 32** + **@autoreleasepool** avoids **COMMIT_AND_WAIT** drains.
+  • **Rust Arc Ownership SSOT**: Forbids **[buffer retainCount] > 1** ObjC hacks; **MTLSharedEvent** projects cleanly to 24B **HalEventToken** while **currentAllocatedSize** watermarks feed **OomPressureGuard**.
+endlegend
+
+@enduml
