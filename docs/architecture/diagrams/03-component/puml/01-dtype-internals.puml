@@ -6,10 +6,10 @@ skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IScalarCodec\n(encode / decode / cast / Pure-Int FloatSpec)" as I_SCAL
-interface "IBlockQuantCodec\n(quantize_block / dequant_block / QuantCodecPair / dot_f32)" as I_BQ
-interface "IStorageLayoutValidator\n(byte_size / block_align_check / SynopDTypeTag(u32))" as I_VAL
-interface "IRoundingAndScale\n(NearestEven / RoundToOdd / TiesAway / Stochastic / E8M0)" as I_RND
+interface "IScalarCodec\n(encode / decode / cast /\nPure-Int FloatSpec)" as I_SCAL
+interface "IBlockQuantCodec\n(quantize_block / dequant_block /\nQuantCodecPair / dot_f32)" as I_BQ
+interface "IStorageLayoutValidator\n(byte_size / block_align_check /\nSynopDTypeTag(u32))" as I_VAL
+interface "IRoundingAndScale\n(NearestEven / RoundToOdd / TiesAway /\nStochastic / E8M0 / SurrogateKind)" as I_RND
 
 package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std)" #E2E8F0 {
 
@@ -24,21 +24,23 @@ package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std
     INT_TYP -[hidden]-> ACC_POL
   }
 
-  package "2. Rounding & Microscaling Rules" #FEF9C3 {
+  package "2. Rounding, Microscaling & Surrogate Rules" #FEF9C3 {
     component "RoundingKernel\n(NearestEven / TowardZero /\nRoundToOdd [No Double-Round] / TiesAway [OCP E8M0])" as RND_IEEE
     component "StochasticRounder\n(Stateless Counter PRNG PhiloxKey Input)" as RND_STOC
     component "ScaleGranularityEngine\n(PerTensor / PerChannel / PerGroup /\nOCP MX E8M0 & NVFP4 2-Level 1x16 + TensorWise)" as SCL_ENG
     component "DelayedAmaxCalculator\n(FP8 History Window -> Scale Factor)" as AMAX_C
+    component "SurrogateKindEnum\n(Non-Smooth SNN/QAT Surrogate Metadata:\nATan / FastSigmoid / SuperSpike /\nTriangular / SteIdentity / SteClipped)" as SURR_K
 
     RND_IEEE -[hidden]-> RND_STOC
     RND_STOC -[hidden]-> SCL_ENG
     SCL_ENG -[hidden]-> AMAX_C
+    AMAX_C -[hidden]-> SURR_K
   }
 
   package "3. Block-Quantized & Sub-Byte Storage Subsystem" #FEF3C7 {
     component "GgufBlockCodecs\n(Q4_0: 32e/18B | Q4_K: 256e/144B\nQ5_K: 256e/176B | Q6_K: 256e/210B\nQ8_0: 32e/34B | IQ2_XXS..IQ4_NL)" as Q_GGUF
-    component "OcpMicroscalingAndSubByteCodecs\n(MXFP4 E2M1 | NVFP4 2-Level 1x16+TensorWise\nMXFP6 E2M3/E3M2 | MXFP8 E4M3 |\nPackedSubByte(FP4/FP6, lanes=1))" as Q_MX
-    component "WeightOnlyCodecs\n(NF4 Double-Quant | AWQ INT4 | GPTQ INT4 | BitNet 1.58b)" as Q_WO
+    component "OcpMicroscalingAndSubByteCodecs\n(MXFP4 E2M1 | NVFP4 2-Level 1x16+TensorWise\nMXFP6 E2M3/E3M2 | MXFP8 E4M3\nPackedSubByte(FP4/FP6, lanes=1)\nBitPacked1(u1 64b Spike/Mask, 32x HBM))" as Q_MX
+    component "WeightOnlyCodecs\n(NF4 Double-Quant | AWQ INT4\nGPTQ INT4 | BitNet 1.58b)" as Q_WO
     component "QuantBlockRegistry & QuantCodecPair\n(QuantBlockSpec Metadata Lookup +\nSymmetric encode_from_f32 / decode_to_f32 Trait)" as Q_REG
 
     Q_GGUF --> Q_REG
@@ -47,7 +49,7 @@ package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std
   }
 
   package "4. StorageFormat, Stable ABI Tags & View Boundary Validator" #DCFCE7 {
-    component "StorageFormatEnum & StableAbiTags\n(Dense(ScalarDType) | CustomFloat(FloatSpec) |\nBlockQuantized(QuantBlockSpec)\n~#[repr(u32)] SynopDTypeTag / SynopStorageFormatTag)" as SF_ENUM
+    component "StorageFormatEnum & StableAbiTags\n(Dense(ScalarDType) | CustomFloat(FloatSpec) |\nBlockQuantized(QuantBlockSpec) | BitPacked1(u1)\n~#[repr(u32)] SynopDTypeTag / SynopStorageFormatTag)" as SF_ENUM
     component "BlockAlignmentGuard\n(Verify Inner-Dim Multiple of block_elements\nReject Unaligned Slice -> Require lazy_dequant Opt-In)" as ALIGN_G
     component "ByteSizeAndStrideCalc\n(Checked Overflow-Safe Byte Calculation\nZero Physical K/2 Hack)" as BYTE_C
 

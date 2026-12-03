@@ -24,20 +24,20 @@ package "synop-nn::jit (Dense Arena Region SSA Compiler & Standalone Dual JIT/AO
 
   package "2. Dense Arena Region SSA IR, Pure Rust SymEngine & Loop-Level IR" #E0F2FE {
     component "CanonicalSsaIrStore\n(Dense Arena IrModule <=64B/Node:\nIrModuleId / RegionId / BlockId / NodeId / ValueId\n1:N Multi-Out | O(1) topo_position Dom | ir_schema_version: u32\nOpFlags(u64) | PROBE_TRANSPARENT | CooR Op::MeshCoord -> SymDim\nPreserves PathId / AliasGroupId / StorageFormat / ShardingSpecId)" as SSA
-    component "StructuredControlFlowOps\n(1st-Class Nested RegionId: Cond / While / Scan /\nFlexAttention score_mod & mask_mod\n1:1 StableHLO & Decode Loop Compatible)" as SCF
-    component "PureRustSymEngineAndLoopIr\n(Instance-Scoped Pure Rust SymEngine — Zero SymPy:\n8B SymDim(i64 | SymExprId) / Hash-Cons Arena / Affine-GCD / IntRange\nUnbacked u_k Anti-Time-Travel SSA Dom + RuntimeAssert + DimPolicy\nLoop-Level IR (IndexExprArena <-> LoopSsaBlock) &\nBidirectional FlexibleLayout Freeze + Stride Propagation)" as SYM_IR
+    component "StructuredControlFlowOps & 3-Mode TemporalScanOps\n(1st-Class Nested RegionId: Cond / While / FlexAttention\nscore_mod & mask_mod | 1:1 StableHLO & Decode Compatible\n3-Mode Scan: (a) fused_scan [SNN/RNN + Revolve O(log T)]\n(b) parallel_associative_scan / SSD [Mamba-2·DeltaNet·TTT]\n(c) Log-Semiring dp_scan [CTC / RNN-T Speech Losses])" as SCF
+    component "PureRustSymEngineAndLoopIr\n(Instance-Scoped Pure Rust SymEngine — Zero SymPy:\n8B SymDim(i64 | SymExprId) / Hash-Cons Arena / Affine-GCD / IntRange\nSymbolic Ragged Graph & Pyramid Dims: (N_b, E_b, H_l, W_l)\nUnbacked u_k Anti-Time-Travel SSA Dom + RuntimeAssert + DimPolicy\nLoop-Level IR (IndexExprArena <-> LoopSsaBlock) &\nBidirectional FlexibleLayout Freeze + Stride Propagation)" as SYM_IR
     SSA --> SCF
     SSA --> SYM_IR
   }
 
   package "3. Zero-Cost Probe Weaving, Alias DB & ScheduleIR Passes" #FEF9C3 {
     component "ProbeIrWeaver\n(ActiveProbeSignature == 0 -> Skipped = 0.0% Overhead\nActive -> Weave ValueTap / GradTap / Patch / Steer /\nGradMask / GradProjectOut with PROBE_TRANSPARENT Anchor\nBlocks DCE/Overwrite — Zero AOTAutograd / CompiledAutograd)" as WEAVE
-    component "TargetIndependentOptPasses\n(Tarjan SCC Fixed-Point PointsToAliasDb + Explicit WAW Check\nPure Rust Decomp & Pattern Passes + Probe-Preserving DCE\nRoofline BackendCaps Cost Model (TargetArchSpec + Fallback Guard)\nNeutral Host ScheduleIR: Alloc / Free / Reuse / Launch / Event)" as OPT
+    component "TargetIndependentOptPasses\n(Tarjan SCC Fixed-Point PointsToAliasDb + Explicit WAW Check\nPure Rust Decomp & Fusion (gSDDMM+gSpMM / Deform) + Probe-Safe DCE\nRoofline BackendCaps Cost Model (TargetArchSpec + Fallback Guard)\nNeutral Host ScheduleIR: Alloc / Free / Reuse / Launch / Event)" as OPT
     WEAVE --> OPT
   }
 
   package "4. Stateless Guard Cache & Dual Native Codegen (JIT + Standalone AOT)" #DCFCE7 {
-    component "SymbolicGuardCache\n(Stateless Arc<GuardProgram> + Stack EvalScratch + ArcSwap\nLock-Free / Zero-Alloc / Zero-GIL Lookup + CompileStance\n7-Layer Deterministic blake2b GuardKey:\nIrBody / InputMeta(BufferId) / CuTe MeshLayout+ShardingSpec /\nActiveProbeSignature / Precision+Sdpa / Remat+Quant / TargetArch\n2-Phase Cross-Rank all_reduce(MIN) Consensus + KernelConstraintPred)" as GCACHE
+    component "SymbolicGuardCache\n(Stateless Arc<GuardProgram> + Stack EvalScratch + ArcSwap\nLock-Free / Zero-Alloc / Zero-GIL Lookup + CompileStance\n7-Layer Deterministic blake2b GuardKey:\nIrBody / InputMeta(BufferId) / CuTe MeshLayout+ShardingSpec /\nActiveProbeSignature / Precision+Sdpa / Remat+Quant / TargetArch\nZero-Recompile Symbolic (N_b, E_b, H_l, W_l) Guards [Graphs/Pyramids]\n2-Phase Cross-Rank all_reduce(MIN) Consensus + KernelConstraintPred)" as GCACHE
     component "InMemoryJitEmitter\n(Shared StaticBinaryLauncher<K>: CUBIN/HSACO/SPIR-V/MSL\nStack [u64; MAX_ARGS] | Axis dim==0 Guard | 128B TMA | RAII W^X\nSingle-Proc IsolatedWorkStealingPool Parallel Compile\nSplitVjpBundle JIT Parity -> L1 ExecutableProgram + extern C Ptr)" as JIT_EM
     component "AotSharedLibEmitter\n(1-Stage OS-Agnostic Emit | GPU-Less TargetArchSpec | SHA-256 Sidecar\nStandalone SynopModelContainer — Zero libtorch Static Link:\n3-State ModelPool (Available | Held | InFlight{HalEventToken, gen})\nWrite-Priority RwLock Dual-Weight Hot-Swap | Zero-Clone Output\nSplitVjpBundle AOT Parity -> Standalone .dll / .so / .dylib)" as AOT_EM
     GCACHE --> JIT_EM
@@ -72,9 +72,10 @@ AOT_EM ..> I_COMP : "Backend Kernel Codegen"
 AOT_EM ..> I_PAL : "pal::DynamicLib /\nMappedFile"
 
 legend bottom
-  **Note — SynOP v1.3 Compiler Invariants (ADR-008, ADR-010, CA-01, CA-07)**
+  **Note — SynOP v1.3 Compiler Invariants (ADR-008, ADR-010, ADR-018, ADR-019, CA-01, CA-07)**
   • Restored Provided **ISsaIrStore (I_IR)** using canonical 5-handle arena: **IrModuleId / RegionId / BlockId / NodeId / ValueId** (<=64B/node)
   • Zero SymPy, zero Pickle cache, zero **exec()** codegen, zero **libtorch** link, zero 648 implicit graph breaks
+  • 3-mode **TemporalScanOps** (**fused_scan** / **parallel_associative_scan** SSD·DeltaNet·TTT / **dp_scan**) + symbolic **(N_b, E_b, H_l, W_l)** guards
   • **SynopModelContainer** tracks in-flight leases with canonical **HalEventToken**; **SplitVjpBundle** maintains 100% JIT/AOT parity
 endlegend
 

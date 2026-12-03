@@ -19,14 +19,14 @@ package "synop-framework::control (L6 Sole Owner of Governance, Checkpointing & 
 
   package "1. Closed-Loop Control Runtime & Forensics" #FFFFFF {
     component "ControlPlaneRuntime\n(mTLS / Mode-0600 UDS Binary Control Plane — Zero Plaintext HTTP/py-spy\nObserve -> Analyze -> Decide -> Act Cycle Across Model & Serving Handles\nEpoch-Rearmable (comm_epoch, HealthState) FSM\nBlocking 1-Shot AbortHook w/ Finite-Timeout Stackless Fallback)" as CPRT
-    component "PolicyGuardEngine\n(Declarative GuardRules over repr(C) InspectionReports:\nParam Effective Rank Collapse / Grad Conflict / Outlier Spike / SQNR Drop)" as PGENG
+    component "PolicyGuardEngine\n(Declarative GuardRules over repr(C) InspectionReports:\nParam Effective Rank Collapse / Grad Conflict / Outlier Spike / SQNR Drop\nADR-018 SNN Homeostasis: Firing-Rate / Dead-Neuron / Membrane Sat & ISI\nADR-018 Deformable OOB Ratio / Offset-Collapse & GNN Over-Smoothing Guard)" as PGENG
     component "DeterministicAuditLogger\n(Immutable Arrow/Parquet Audit & Offline Deadlock Analyzer\nConsumes L0 CollectiveFlightRecord Option<u32> Rank-0 Safe peer_rank\nDeterministic GroupUid + Step-Stamped Decisions, Commits & Rollbacks)" as ALOG
     CPRT --> PGENG
     CPRT --> ALOG : "FlightRing & Decisions"
   }
 
   package "2. Path-Addressed Precision Control" #DCFCE7 {
-    component "PrecisionHandleDispatcher\n(Glob PathSelector e.g. backbone::blocks.18..31.mlp.*\nSetStorageFormat -> 13::PathPrecisionEntry + INeuralJit Recompile\nSwapAdapter -> 13::AdapterBank Orthogonal ParamTransform\nGradMask / GradProjectOut / Steer -> 10::ProbeSpec IR Weaving\nFreeze / LrScale / RebalanceCpuPartition -> 02::CorePartitionManager)" as PHDSP
+    component "PrecisionHandleDispatcher\n(Glob PathSelector e.g. backbone::blocks.18..31.mlp.*\nSetStorageFormat -> 13::PathPrecisionEntry + INeuralJit Recompile\nPin offset_proj FP32 Coord via 13::PrecisionMapManager (ADR-018)\nSwapAdapter -> 13::AdapterBank Orthogonal ParamTransform\nGradMask / GradProjectOut / Steer -> 10::ProbeSpec IR Weaving\nSNN Homeostasis: Dynamic Threshold / Leak / Surrogate Width\nDeform OOB & Offset-LR Clamp | GNN Over-Smoothing Mitigation\nFreeze / LrScale / RebalanceCpuPartition -> 02::CorePartitionManager)" as PHDSP
   }
 
   package "3. L6-Exclusive Checkpoint Lifecycle & Atomic Transactions" #FEF9C3 {
@@ -61,9 +61,10 @@ TXM ..> I_L0_COLL : "UUID compareSet Quorum Reconfigure"
 TXM ..> I_INSP : "Verification Micro-Probe (repr(C))"
 
 legend bottom
-  **Note — L6 Control, Checkpointing & Security Invariants (INV-5 / ADR-006 / ADR-014)**
+  **Note — L6 Control, Checkpointing & Security Invariants (INV-5 / ADR-006 / ADR-014 / ADR-018)**
   • **Sole Owner (INV-5)**: Checkpointing, N->M resharding, rollback & cluster reconfigure live exclusively in L6 (**0% persistence/recovery logic in L0-L5**; **0 L6 symbols in core libsynop DSO**)
   • **Canonical Contracts (CA-01)**: Uses **HalEventToken**-fenced **PinnedStagingRing** (K>=2 D2H) and read-only **local_hypercube_slice**; L0 provides raw flight ring & reconfigure primitives only
+  • **ADR-018 Closed-Loop Guards**: **PolicyGuardEngine** consumes **12** SNN/GNN/Deform forensics and dispatches atomic SNN homeostasis, Deform OOB/offset-LR clamp & GNN over-smoothing rules via **PHDSP** / **TXM**
   • **Permanent [REJECT] Bans**: Pickle (.metadata / weights_only=False RCE), in-place overwrite=True truncation, rm_file->rename non-atomic commit, CPU Gloo/dying subprocess executors, plaintext HTTP WorkerServer + popen(py-spy), and permanently latched dumped/HealthCheck flags
 endlegend
 

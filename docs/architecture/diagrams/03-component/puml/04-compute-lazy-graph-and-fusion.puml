@@ -19,7 +19,7 @@ interface "IHardwareDevice & IGraphCapture\n(from 03::synop-hal)" as I_HAL #F1F5
 package "synop-compute::graph (All-Processor Virtualization Core)" #FEE2E2 {
 
   package "1. Recording, Symbolic Meta & Execution Mode Control" #FFFFFF {
-    component "OpRecorderAndLazyDag\n(SSA OpNode Table [NodeId/ValueId Arena, ShardingSpecId(4B)]\nShared 04<->09 OpMeta::infer_meta -> (SmallVec, Precomputed)\n8B Arena-Tagged SymDim(i64) [ARM64 TBI/MTE Safe]\n1st-Class RaggedLayout { offsets_buf, max_seqlen } + Rev IR Idx\nO(1) DynamicSlice Multi-Output Views | Lazy thunkify | Explicit 08 sum_to)" as REC
+    component "OpRecorderAndLazyDag\n(SSA OpNode Table [NodeId/ValueId Arena, ShardingSpecId(4B)]\nShared 04<->09 OpMeta::infer_meta -> (SmallVec, Precomputed)\n8B Arena-Tagged SymDim(i64) [ARM64 TBI/MTE Safe]\n1st-Class RaggedLayout { offsets_buf, max_seqlen } + Rev IR Idx\n1st-Class SparseLayout { CSR | CSC | COO | BCSR [07::BlockMaskSpec] |\nSparseVoxel3D | EventStreamAER } — Unified w/ RaggedLayout\nO(1) DynamicSlice Multi-Output Views | Lazy thunkify | Explicit 08 sum_to)" as REC
     component "ExecutionModeSwitch\n(Lazy Default vs Eager Debug Mode)" as MODE
     component "StatelessPrngSplitter\n(JAX/Philox Counter Key Split — ADR-002\nUnconstrained if/while RNG Inside GraphCapture)" as PRNG
     component "EvalBoundaryTrigger\n(1x Immutable &CompileContext Snapshot -> All Passes [0 TLS]\nExplicit eval() / Host Read / Branch / Depth & Watermark Guard)" as TRIG
@@ -31,8 +31,8 @@ package "synop-compute::graph (All-Processor Virtualization Core)" #FEE2E2 {
   package "2. Geometry Normalization, Fusion & Quantization Lowering" #FEF9C3 {
     component "MinimalBackwardSlicer\n(Shared 08 topo_depth Target Reachability + Zero-Cost DCE\nStatic 3-Counter Mutation Promotion |\nUnified Pipeline with 05::ShardingPropagator -> CollectiveInsertion)" as SLICE
     component "MultiOperandGeometryNormalizer\n(Multi-Operand reorder/coalesce | collapse_dims(exclude_dim) [dims==0 & NC11]\nMulti-Scalar Immediate Lift | Declarative LayoutContract Propagation\nHardware SwizzleType Pre-Prop | Symmetric 0->i64::MAX SDPA Match)" as LFOLD
-    component "ElementwiseFusionPass\n(O(1) OpFlags(u64) Bitmask Fusion Decision\nOn-Demand Observed-DType Fused JIT + Static In-Register Cast\nUnified Peak-Mem / BW / Reg / Dequant Cost Model)" as EFUSE
-    component "QuantPatternFusionPass\n(Dequant(W_q)+MatMul -> FusedQuantMatMul\nQDQ -> ScaledMatMul+Epilogue | Capability-Driven SDPA Lowering\n5-Axis Accumulation Safety Verification)" as QFUSE
+    component "ElementwiseFusionPass\n(O(1) OpFlags(u64) Bitmask Fusion [SPARSE_INVARIANT/ADD_ONLY]\nOn-Demand Observed-DType Fused JIT + Static In-Register Cast\nUnified Peak-Mem / BW / Reg / Dequant Cost Model)" as EFUSE
+    component "QuantPatternFusionPass\n(Dequant(W_q)+MatMul -> FusedQuantMatMul | QDQ -> ScaledMatMul\nAuto Gather->EdgeFn->Scatter (gSDDMM+gSpMM: Zero [|E|,d] HBM)\nZero-im2col offset/mask -> deform_sample_aggregate -> out_proj\nCapability-Driven SDPA, SpatialIndexOps (knn/ball_query/fps) &\nScanSortOps (radix_sort/exclusive_scan/unique_consec/topk/nms)\n5-Axis Accum & FP32_COORD_REQUIRED Safety Verification)" as QFUSE
     SLICE --> LFOLD
     LFOLD --> EFUSE
     EFUSE --> QFUSE
@@ -75,7 +75,7 @@ EMIT ..> I_HAL : "compile_kernel / launch /\nIGraphCapture"
 PCACHE ..> I_HAL
 
 legend bottom
-  **Note — ADR-008 / ADR-009 / ADR-017 & CA-07 Invariants**
+  **Note — ADR-008 / ADR-009 / ADR-017 / ADR-018 / ADR-019 & CA-07 Invariants**
   • **Single Shared Meta/Schema Path**: **OpMeta::infer_meta** & **KernelConstraintPred** shared between **04** and **09** via **01b::IOpSchemaSpec** (zero duplicate FakeTensorMode)
   • **Conservative Soundness**: **OverlapProof::TooHard -> SafeCopy** (never silent pass), **|stride_bytes|** 32-bit proof + **IntDivider<u32>** + **SplitUntil32Bit**
   • **Zero TLS Dispatch Overhead**: **&CompileContext** snapshotted once at **EvalBoundaryTrigger**; **NodeId / ValueId** & **8B SymDim** arena-tagged for ARM64 TBI/MTE safety

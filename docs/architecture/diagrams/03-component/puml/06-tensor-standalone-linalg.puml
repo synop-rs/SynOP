@@ -1,5 +1,5 @@
 @startuml SynOP_Component_06_Tensor_Standalone_Linalg
-title SynOP Component 06 — synop-tensor: Standalone Tensor, ScaledBlas v2 & Spectral Linalg (v1.3 — Zero NN Dep)
+title SynOP Component 06 — synop-tensor: Standalone Tensor, Sparse/Graph, FFT & Spectral Linalg (v1.3 — Zero NN Dep)
 
 skinparam shadowing false
 skinparam roundcorner 6
@@ -7,83 +7,100 @@ skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
 ' Provided Interfaces
-interface "ITensorApi\n(creation / zero-copy views / QuantLayoutDescriptor /\nelementwise / reduce / ScaledBlas v2 / quant)" as I_TAPI
-interface "ILinalgApi\n(svd / qr / eigh / cholesky / solve / inv /\nrandomized_svd / lanczos / hutch++ / spectral metrics)" as I_LAPI
+interface "ITensorApi\n(creation / zero-copy views / SparseTensor /\nGraphTopology / QuantLayout / ScaledBlas v2 /\nSegmentedTensorProduct / elementwise / reduce)" as I_TAPI
+interface "ILinalgApi\n(svd / qr / eigh / cholesky / solve / inv /\nrandomized_svd / lanczos / hutch++ / spectral /\ngraph_laplacian / pagerank / fft_nd / rfft_nd / stft)" as I_LAPI
 
 ' Required Lower-Layer Interfaces (Only L1 & Foundation — Zero L3-L6!)
 interface "IUnifiedCompute & IExecutableRunner\n(from 04/05::synop-compute)" as I_COMP #FEE2E2
 interface "IOpSchemaSpec\n(from 01b::synop-opschema — OpCode / OpFlags / 5-Axis Policy)" as I_OPSCHEMA #E2E8F0
-interface "INumericSpec\n(from 01::synop-dtype — FloatSpec / QuantBlockSpec)" as I_DT #E2E8F0
+interface "INumericSpec\n(from 01::synop-dtype — FloatSpec / QuantBlockSpec / c64-c128)" as I_DT #E2E8F0
 
 package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd / PyObjectSlot: 0B)" #FFEDD5 {
 
-  package "1. Concrete-Dim Tensor Handle, InlineShapeStrides & View Engine" #FFFFFF {
-    component "TensorHandleAndMeta\n(InlineShapeStrides [<=5D Inline [i64;10] | >5D Box<[i64]>, 0..rank Cmp]\n1B LayoutFlags(u8) | const_assert!(size_of::<TensorMeta>() <= 128B)\nConcrete i64 Dims Only [8B SymDim Isolated in 04/09 IR]\nFully-Initialized Invariant | Optional 4B ShardingSpecId\nZero synop-nn / AutogradMeta / VariableVersion / PyObjectSlot / ExtraMeta)" as TMETA
-    component "ZeroCopyViewEngine\n(transpose / permute / reshape / slice / narrow / broadcast_to\ncollapse_dims(exclude_dim) [dims==0 Guard] |\nSymmetric 0->i64::MAX Physical Dim Preservation | GQA 0-Copy Broadcast)" as TVIEW
-    component "QuantLayoutDescriptor & SlicePolicy\n(Logical Shape (M, K) Preserved — Zero K_multiplier=2 Physical Hack\nBlock-Aligned Zero-Copy Slices | Reject Unaligned Unless lazy_dequant\nHardware Swizzle Layout Binding Delegated to 04/HAL)" as QSLICE
+  package "1. Concrete Tensor Handle, Views & Sparse Graph Topology" #FFFFFF {
+    component "TensorHandleAndMeta\n(InlineShapeStrides [<=5D Inline | >5D Box<[i64]>]\n1B LayoutFlags(u8) | TensorMeta <= 128B (const_assert!)\nConcrete i64 Dims Only [8B SymDim in 04/09 IR]\nFully-Init Invariant | Optional 4B ShardingSpecId\nZero synop-nn / AutogradMeta / PyObjectSlot)" as TMETA
+    component "ZeroCopyViewEngine\n(transpose / permute / reshape / slice / narrow / broadcast\ncollapse_dims(exclude_dim) [dims==0 Guard] |\n0->i64::MAX Physical Dim Preservation | GQA Broadcast)" as TVIEW
+    component "QuantLayoutDescriptor & SlicePolicy\n(Logical Shape (M, K) — Zero K_multiplier=2 Hack\nBlock-Aligned 0-Copy Slices | Reject Unaligned (lazy_dequant)\nHardware Swizzle Layout Delegated to 04/HAL)" as QSLICE
+    component "SparseTensor & GraphTopology\n(1st-Class SparseLayout: CSR / CSC / COO / BCSR / Voxel3D\nImmutable Dual CSR/CSC Views — Zero-Copy Transpose\nDegree-Aware SpMM / SDDMM / edge_softmax / scatter_reduce)" as SPARSE
     TMETA --> TVIEW
     TVIEW --> QSLICE
+    QSLICE -[hidden]down-> SPARSE
   }
 
-  package "2. Core Contraction, ScaledBlas v2 & Elementwise Ops" #FEF3C7 {
+  package "2. Core Contraction, ScaledBlas v2, Equivariant & Elementwise" #FEF3C7 {
     component "DenseContractionOps\n(matmul / bmm / addmm / outer / batched_dot\nZero Temporary _out + copy_ Waste)" as DGEMM
-    component "ScaledBlasV2AndQuantMatMulOps\n(ScaledBlas v2 Explicit ScalingRecipe: 6 ScalingTypes\n[TensorWise | RowWise | BlockWise 1x16 / 1x32 / 1x128 / 128x128]\nMulti-Level NVFP4 Scale List + Pre-Validated Align\nGGUF Q4_K..Q8_0 / MXFP / W4A16 — Zero Silent CPU FP32 Dequant)" as QGEMM
+    component "ScaledBlasV2AndQuantMatMulOps\n(ScaledBlas v2 Explicit ScalingRecipe: 6 ScalingTypes\n[Tensor | Row | Block 1x16 / 1x32 / 1x128 / 128x128]\nMulti-Level NVFP4 Scale List + Pre-Validated Align\nGGUF Q4_K..Q8_0 / MXFP / W4A16 — Zero Silent FP32 Dequant)" as QGEMM
     component "EinsumPathOptimizer\n(u128 / Saturating Arithmetic Contraction-Order DP\nOverflow-Safe Lowering -> GEMM / Transpose)" as EINS
+    component "SegmentedTensorProduct (E(3)/SE(3))\n(Clebsch-Gordan Equivariant Tensor Contraction\nIrrep-Segmented Sparse/Dense — Zero synop-nn Dep)" as STP
     component "ElementwiseAndReduceOps\n(broadcast arith / exp-log-rsqrt / softmax / logsumexp\ncast / quantize / dequantize — 5-Axis Numeric Policy)" as EWOP
     EINS --> DGEMM
     DGEMM -[hidden]-> QGEMM
-    QGEMM -[hidden]-> EWOP
+    QGEMM -[hidden]-> STP
+    STP -[hidden]-> EWOP
   }
 
-  package "3. Standalone Linear Algebra & Native Spectral Engine (Reused by L3b synop-inspect)" #DCFCE7 {
-    component "ExactDecompositionEngine\n(svd / qr / eigh / cholesky / lu / solve / inv\nParallel CPU Batch [02 Isolated Pool] | Async GPU Device info Tensor [0 D2H Stall]\nSingle Reusable Workspace Slab | LAPACK f32::next_up() +1 ULP Guard [>2^24])" as L_EXACT
-    component "RandomizedSpectralEngine (1st-Class Native L2)\n(HMT randomized_svd | Lanczos top_singular_values |\nHutch++ Trace — Fast Large-Matrix Spectral Analysis)" as L_RAND
+  package "3. Standalone Linalg, FFT & Spectral Engine (Reused by L3b)" #DCFCE7 {
+    component "ExactDecompositionEngine\n(svd / qr / eigh / cholesky / lu / solve / inv\nParallel CPU [02 Pool] | Async GPU info [0 Stall]\nReusable Workspace | LAPACK f32::next_up() +1 ULP)" as L_EXACT
+    component "RandomizedSpectralEngine (Native L2)\n(HMT randomized_svd | Lanczos top_singular_values\nHutch++ Trace — Large-Matrix Spectral Analysis\nStandalone Graph Laplacian / PageRank / Spectral GNN)" as L_RAND
     component "MatrixGeometryMetrics\n(spectral_norm / frobenius_norm / cond /\neffective_rank / stable_rank / orthogonality_err /\nsubspace_principal_angles)" as L_GEOM
+    component "SpectralFftOps (synop-tensor::fft)\n(fft_nd / rfft_nd / irfft_nd / stft [c64/c128]\nCPU Stockham SIMD | cuFFT/hipFFT pal::DynamicLib\nNative Metal/Vulkan FFT — Zero synop-nn Dep)" as L_FFT
     L_GEOM --> L_EXACT
     L_GEOM --> L_RAND
+    L_EXACT -[hidden]down-> L_FFT
   }
 }
 
 ' Provided Interfaces
 TMETA -up- I_TAPI
 QSLICE -up- I_TAPI
+SPARSE -up- I_TAPI
 DGEMM -up- I_TAPI
 QGEMM -up- I_TAPI
+STP -up- I_TAPI
 EWOP -up- I_TAPI
 L_EXACT -up- I_LAPI
 L_RAND -up- I_LAPI
 L_GEOM -up- I_LAPI
+L_FFT -up- I_LAPI
 
 ' Internal Collaborations
 DGEMM ..> TVIEW
 QGEMM ..> TVIEW
 QGEMM ..> QSLICE
 EWOP ..> TVIEW
+SPARSE ..> TVIEW
 L_EXACT ..> DGEMM
 L_RAND ..> DGEMM
 
 ' Lower Layer Dependencies (Strictly L1 & Foundation Only — GATE-01)
 TMETA ..> I_COMP
+SPARSE ..> I_COMP
 DGEMM ..> I_COMP
 QGEMM ..> I_COMP
+STP ..> I_COMP
 EWOP ..> I_COMP
 L_EXACT ..> I_COMP
 L_RAND ..> I_COMP
+L_FFT ..> I_COMP
 
 TMETA ..> I_OPSCHEMA
+SPARSE ..> I_OPSCHEMA
 DGEMM ..> I_OPSCHEMA
 QGEMM ..> I_OPSCHEMA
+STP ..> I_OPSCHEMA
 EWOP ..> I_OPSCHEMA
+L_FFT ..> I_OPSCHEMA
 
 QSLICE ..> I_DT
 QGEMM ..> I_DT
 EWOP ..> I_DT
+L_FFT ..> I_DT
 
 legend bottom
-  **Note — INV-3 / ADR-005 / ADR-017 & CA-02 Invariants**
+  **Note — INV-3 / ADR-005 / ADR-017 / ADR-018 / ADR-019 & CA-02 Invariants**
   • **Strict Zero NN Coupling (GATE-01)**: **synop-tensor** depends ONLY on **synop-compute**, **synop-opschema**, and **synop-dtype** (**0B** Autograd / **PyObjectSlot**)
   • **Concrete Hot-Path Budget**: **InlineShapeStrides (<=5D)** + **LayoutFlags(u8)** + **TensorMeta <= 128B** (**const_assert!**); 8B **SymDim** isolated in **04/09** IR
-  • **Native Spectral Advantage**: 1st-class **RandomizedSpectralEngine** (HMT / Lanczos / Hutch++) + parallel CPU / async GPU **info** / **+1 ULP** LAPACK
+  • **Standalone Irregular & Spectral L2**: Dual **CSR/CSC SparseTensor & GraphTopology**, **E(3)/SE(3) SegmentedTensorProduct**, **synop-tensor::fft** & **Graph Laplacian / PageRank**
 endlegend
 
 @enduml

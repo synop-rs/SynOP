@@ -10,8 +10,8 @@ interface "IWorkflowRuntime & IWorkflowRunner\n(configure / run_epoch / run_step
 interface "IFrameworkControl & ICheckpointLifecycle\n(Control Tick / Reconfigure / CKPTM — Component 19)" as I_FWC #DBEAFE
 interface "IModelRuntime\n(from synop-model L4 — 13)" as I_MOD #DCFCE7
 interface "IServingCore & IServingGovernancePort\n(Batch RDMA Rollout / LiveTelemetrySidecar — L5 14-15)" as I_SRV #E0F2FE
-interface "IAutogradEngine & IDiffOracle\n(SplitVjpBundle I/W | linearize_jvp / chunk_vmap_vjp — L3a 08)" as I_AG #ECFCCB
-interface "IDeviceMeshScheduler\n(propagate / insert_collectives / bind_unshard_arena — L1 05)" as I_MESH #FEE2E2
+interface "IAutogradEngine & IDiffOracle\n(SplitVjpBundle I/W | linearize_jvp / chunk_vmap_vjp\nLocalEligibilityTrace & ImplicitAndOdeAdjoint — L3a 08)" as I_AG #ECFCCB
+interface "IDeviceMeshScheduler\n(propagate / insert_collectives / bind_unshard_arena\n05 UVA/RDMA Graph Feature Store — L1 05)" as I_MESH #FEE2E2
 interface "IProbeInspect & IParamGradAnalyzer\n(Unidirectional StepBoundaryMarker Push / 11 non_finite_flag RO — L3b 10-12)" as I_INSP_RO #FEF9C3
 interface "IPalSharedMemIpc\n(3-OS Monotonic Instant Heartbeat Ring — L0 02::pal)" as I_PAL_IPC #F1F5F9
 
@@ -26,13 +26,19 @@ package "synop-framework::workflows (L6 Sole Owner of Training, Data, Elastic & 
   package "2. Built-In Pluggable Workflows" #ECFCCB {
     component "SupervisedTrainWorkflow\n(Pretrain / Fine-Tune / Mixed-Precision + L6-Exclusive QAT & Gradual Pruning\nOrderedSequencer Data Loader + Continuous Param & Grad Diagnostics)" as WF_TR
     component "DistillationWorkflow\n(Teacher + Student Multi-Model Alignment:\nLogit KL + Intermediate Spectral/CKA Matching)" as WF_DS
+    component "BioPlasticityWorkflow\n(L6-Exclusive Neuromorphic / SNN Training — ADR-018:\nSTDP / 3-Factor Neuromodulated / Online e-prop [08 Trace] / TBPTT)" as WF_BIO
+    component "DiffusionFlowWorkflow\n(L6-Exclusive Generative Flow Matching & Diffusion — ADR-019:\nODE/SDE Samplers [08 Adjoint ODE] / CFG / EMA Weights)" as WF_DIFF
+    component "GraphNeighborSampler\n(L6-Exclusive Distributed GNN Sampler on OrderedSequencer — ADR-018:\nMETIS Partition / Halo-Node Exchange + 05 UVA/RDMA Feature Fetch)" as WF_GNS
     component "OptionalRlWorkflowPlugin\n(Composes Multi-Models + L5 14/15 Batch RDMA Disaggregated Rollouts\nAtomic Weight Sync via 19::CKPTM Under L6 Control Only)" as WF_RL
     component "InterpretabilityWorkflow\n(12 Single-Pass N-Shadow SQNR & 08::IDiffOracle linearize_jvp / chunk_vmap_vjp\nAutomated Param/Grad Geometry Sweep & Causal Steering)" as WF_IN
     component "ServeGovernanceWorkflow\n(15::LiveTelemetrySidecar-Driven Multi-LoRA Routing, SLA Quota,\nLive Precision Drift Detection & Auto-Recovery)" as WF_SV
 
-    WF_TR -[hidden]-> WF_DS
-    WF_DS -[hidden]-> WF_RL
-    WF_IN -[hidden]-> WF_SV
+    WF_TR -[hidden]down-> WF_DS
+    WF_DS -[hidden]down-> WF_BIO
+    WF_BIO -[hidden]down-> WF_DIFF
+    WF_GNS -[hidden]down-> WF_RL
+    WF_RL -[hidden]down-> WF_IN
+    WF_IN -[hidden]down-> WF_SV
   }
 
   package "3. Elastic Cluster & Supervision Plugins" #FEF9C3 {
@@ -49,6 +55,9 @@ WREG -up- I_WFR
 ' Internal Links
 WF_TR --> DORCH
 WF_DS --> DORCH
+WF_BIO --> DORCH
+WF_DIFF --> DORCH
+WF_GNS --> DORCH
 WF_RL --> DORCH
 WF_IN --> WREG
 WF_SV --> WREG
@@ -61,6 +70,9 @@ DORCH ..> I_AG : "SplitVjpBundle (I dX / W dW)"
 DORCH ..> I_MOD : "Multi-Model Forward"
 DORCH ..> I_MESH : "StepAction Lowering & Arena Bind"
 DORCH ..> I_INSP_RO : "StepBoundaryMarker Push / non_finite_flag RO"
+WF_BIO ..> I_AG : "LocalEligibilityTrace /\nSurrogate Adjoint"
+WF_DIFF ..> I_AG : "08::ImplicitAndOdeAdjoint"
+WF_GNS ..> I_MESH : "METIS / Halo &\nRDMA Feature Store"
 WF_RL ..> I_SRV : "Batch RDMA Rollout Pool"
 WF_RL ..> I_FWC : "Atomic Weight Sync (CKPTM)"
 WF_SV ..> I_SRV : "Serve Governance & Telemetry"
@@ -71,13 +83,13 @@ PLG_ELAST ..> I_FWC : "Epoch & Reconfigure Tx"
 PLG_WDOG ..> I_FWC : "Rollback Restart via 19::CKPTM"
 PLG_WDOG ..> I_PAL_IPC : "3-OS Monotonic Heartbeat Ring"
 
-' Layout Balance Hints (Stack Package 3 Under Package 1 & 2x3 Workflows)
+' Layout Balance Hints (Stack Package 3 Under Package 1 & 2-Column 4x2 Workflows)
 DORCH -[hidden]down-> PLG_ELAST
-WF_RL -[hidden]down-> WF_IN
 
 legend bottom
-  **Note — L6 Workflow Ownership, Unidirectional Inspection & Permanent Bans (INV-5 / INV-9 / ADR-014)**
-  • **Sole Owner (INV-5)**: Training loops, **StateSlot** sharded optimizers, **DynamicLossScaler**, QAT/Pruning schedules, **OrderedSequencer**, Elastic & Watchdog live exclusively in L6 (**0 L6 symbols in core libsynop DSO**)
+  **Note — L6 Workflow Ownership, Unidirectional Inspection & Permanent Bans (INV-5 / INV-9 / ADR-014 / ADR-018 / ADR-019)**
+  • **Sole Owner (INV-5)**: Training loops, **StateSlot** sharded optimizers, **DynamicLossScaler**, QAT/Pruning, **OrderedSequencer**, Elastic & Watchdog live exclusively in L6 (**0 L6 symbols in core libsynop DSO**)
+  • **ADR-018 / ADR-019 L6 Workflows**: **GraphNeighborSampler** (METIS/Halo + RDMA), **BioPlasticityWorkflow** (STDP / 3-Factor / online **e-prop** / TBPTT) & **DiffusionFlowWorkflow** (Flow Matching / ODE-SDE / CFG / EMA)
   • **Inspection Boundary (INV-4 / INV-9)**: L3b never spies on L6 Optimizer/Scaler state (unidirectional **StepBoundaryMarker** push + read-only **non_finite_flag** only); L6 contains **0 direct OS syscalls** (uses **02::pal::SharedMemIpc**)
   • **Permanent [REJECT] Bans**: Legacy **RPC / RRef / DistEngine** stack, **ZeroRedundancyOptimizer** (O(W) pickle broadcast), **FileTimerServer** os.mkfifo / agent **SIGKILL** suicide, EOL **etcd v2**, blocking **Future.then(.wait())**, live-exec pipeline probes, and **GradScaler** found_inf==1 / id(optimizer) ABA bugs
 endlegend

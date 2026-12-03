@@ -8,23 +8,23 @@ skinparam defaultFontName "DejaVu Sans"
 
 package "Foundation #1: synop-dtype (0-Dep Numeric & Quantization SSOT)" #E2E8F0 {
   component "ScalarDType (>=8b Dense) & 10-Attr FloatSpec\n(f64/f32/tf32/bf16/f16/c64/c128 + FP8 9 Variants\nPure-Int no_std FloatSpec: E, M, Bias, Inf, NaN, Subnormal,\nis_signed, OverflowPolicy, ZeroPolicy, NanEncoding\nCanonical qNaN 0x7FC0_0000 | Byte-Addressable Dense Only)" as FLOAT_SW
-  component "QuantBlockSpec, StorageFormat & QuantCodecPair\n(Dense(>=8b) | CustomFloat | BlockQuantized:\nFP4 E2M1 MXFP4/NVFP4, FP6 E2M3/E3M2, PackedSubByte,\nGGUF Q4_0..Q8_0/IQ*, NF4, AWQ, GPTQ, 1.58b\nSymmetric QuantCodecPair { encode, decode })" as QUANT_SPEC
-  component "Scaling & Rounding Rules\n(Per-Tensor / Per-Channel / Per-Group / Delayed Amax\nNearestEven / TowardZero / RoundToOdd / TiesAway\nStateless Philox Stochastic Rounding)" as ROUND
+  component "QuantBlockSpec, StorageFormat & QuantCodecPair\n(Dense(>=8b) | CustomFloat | BlockQuantized:\nFP4 E2M1 MXFP4/NVFP4, FP6 E2M3/E3M2, SubByte,\nGGUF Q4_0..Q8_0/IQ*, NF4, AWQ, GPTQ, 1.58b\nBitPacked1(u1 64b Spike/Mask) | QuantCodecPair)" as QUANT_SPEC
+  component "Scaling, Rounding & Surrogate Rules\n(Per-Tensor / Per-Channel / Per-Group / Amax\nNearestEven / TowardZero / RoundToOdd / TiesAway\nPhilox SR | SurrogateKind: ATan/SuperSpike/STE)" as ROUND
 }
 
 package "Foundation #2: synop-opschema (Op Schema SSOT)" #E2E8F0 {
-  component "define_opset! & IOpSchemaSpec\n(~60-120 SSA Primitives | Fixed-Bit OpFlags(u64)\nOpMeta / LayoutContract / AdjointPolicy\n5-Axis Numeric Safety | const CORE_OP_TABLE)" as OPSCHEMA
+  component "define_opset! & IOpSchemaSpec\n(~60-120 SSA Primitives | Fixed OpFlags(u64)\nSparseGraph / Deformable / EventDriven\nTemporalScan / Spectral / ScanSort\nOpMeta / LayoutContract / AdjointPolicy\n5-Axis Safety | const CORE_OP_TABLE)" as OPSCHEMA
 }
 
 package "Layer 2: synop-tensor (Standalone Matrix & Linalg Engine)" #FFEDD5 {
   component "TensorMeta (<=128B) & QuantLayoutDescriptor\n(InlineShapeStrides <=5D / LayoutFlags(u8)\nLogical (M,K) Preserved | Dense or BlockQuantized)" as T_VIEW
-  component "Matrix, ScaledBlas v2 & Linalg Ops\n(ScaledBlas v2 Explicit ScalingRecipe / Einsum\nParallel CPU & Async GPU Exact SVD / QR / Eigh\nNative RandomizedSpectralEngine)" as T_OPS
+  component "Matrix, Sparse, Spectral & Linalg Ops\n(ScaledBlas v2 ScalingRecipe / Einsum / fft\nSparseTensor / SegmentedTensorProduct\nCPU & GPU Exact SVD / QR / Eigh\nNative RandomizedSpectralEngine)" as T_OPS
 }
 
 package "Layer 1: synop-compute (UnifiedProcessor)" #FEE2E2 {
-  component "MLX-Style Lazy Graph & Geometry Normalizer\n(SSA OpNode Recording / &CompileContext eval()\nMultiOperandGeometryNormalizer / 32b IntDivider / RaggedLayout)" as LAZY
-  component "Fusion, In-Place & Quant Planner\n(OpFlags(u64) Elementwise & Dequant+GEMM Fusion\nTooHard->SafeCopy Prover / 2D Strip-Packing / HardwareSwizzleLayout)" as FUSE
-  component "Unified, VMM & Paged Memory Pool\n(VmmExpandableBacking / GraphPrivatePoolManager / 4-Tier UMA\nAutoStreamUseTracker / BufferRole(9) / PinnedStagingRing K>=2)" as UMEM
+  component "MLX-Style Lazy Graph & Geometry Normalizer\n(SSA OpNode Recording / &CompileContext eval()\nMultiOperandGeometryNormalizer / 32b IntDivider\n1st-Class RaggedLayout & SparseLayout [CSR/BCSR/Voxel/AER])" as LAZY
+  component "Fusion, In-Place & Quant Planner\n(OpFlags(u64) Elementwise / Dequant+GEMM / gSDDMM+gSpMM\nZero-im2col Deformable Fusion | TooHard->SafeCopy Prover\n2D Strip-Packing / HardwareSwizzleLayout)" as FUSE
+  component "Unified, VMM & Paged Memory Pool\n(VmmExpandableBacking / GraphPrivatePoolManager / 4-Tier UMA\nAutoStreamUseTracker / BufferRole(9) / PinnedStagingRing K>=2\nUVA Graph Feature Store & Tiered HBM/Host/NVMe Emb Cache)" as UMEM
   component "DeviceMesh & Linear SPMD Scheduler\n(CuTe MeshLayout / Orthogonal Placement & ShardOrder\nLinear SSA (TensorVal, AsyncToken) / Fixed ArenaSlotBinding\n7-Variant StreamRole / Dijkstra Redistribute)" as MESH
   component "ExecutableProgram & Kernel Cache\n(2-Stage Tuner / Arc<AtomicU64> Gen Token\nReusable Compiled Kernel Bundle)" as PROG
 }
@@ -36,7 +36,7 @@ package "Layer 0: synop-hal (Independent Physical Processors & 13-Row PAL)" #F1F
     component "Adaptive Cost Dispatcher\n(Inline vs wake_subset(k) vs Full Pool)" as C_COST
     component "Isolated Work-Stealing Pool\n(SyncBarrier / Out-of-Lock Drop / Zero OpenMP)" as C_POOL
     component "CorePartition & NUMA Affinity\n(2 MiB THP / 64B-128B Apple Cache-Line / 64B Tail\nFirst-Touch Slab + sysfs)" as C_NUMA
-    component "BLIS Tiling + Runtime SIMD & 2D CPU Attention\n(AVX-512 / AVX2 / NEON / SVE-RVV VLA\nRAII DenormalGuard / Pure-Int FP8 SIMD)" as C_SIMD
+    component "BLIS Tiling + Runtime SIMD & CPU Attention\n(AVX-512 / AVX2 / NEON / SVE-RVV VLA\nDenormalGuard / Pure-Int FP8 SIMD\nDegree-Aware gSpMM / NHWC Deform\nBitmask spike_matmul / Stockham FFT)" as C_SIMD
     C_STR --> C_COST
     C_STR --> C_DFREE
     C_COST --> C_POOL
@@ -44,9 +44,9 @@ package "Layer 0: synop-hal (Independent Physical Processors & 13-Row PAL)" #F1F
     C_NUMA --> C_SIMD
   }
 
-  component "GpuDevice Drivers (CUDA / ROCm / Metal / Vulkan)\n(DeviceHandle { kind: DeviceKind, id } / HalEventToken\nIVmmMemoryBackend / IGraphCapture / VersionedDriverLoader\nMetal 3-Tier & 2GiB / Vulkan 1.2+ CoopMat)" as GPU
+  component "GpuDevice Drivers (CUDA / ROCm / Metal / Vulkan)\n(DeviceHandle { kind: DeviceKind, id } / HalEventToken\nIVmmMemoryBackend / IGraphCapture / VersionedDriverLoader\nMetal 3-Tier & 2GiB / Vulkan 1.2+ CoopMat\nDegree-Aware gSpMM / Zero-im2col Deform\ncuFFT-hipFFT / Metal-Vulkan FFT / RadixSort)" as GPU
   component "TpuDevice Driver\n(PJRT / StableHLO / MXU BF16 / Vector & Scalar Units)" as TPU
-  component "NpuDevice Driver\n(IUmaMemoryBackend / Vendor Runtime / DirectML / ANE)" as NPU
+  component "NpuDevice & Neuromorphic OOT Drivers\n(IUmaMemoryBackend / DirectML / ANE / Vendor NPU\nNeuromorphic OOT: Loihi 2 / Akida / SpiNNaker2)" as NPU
   component "Collective & RDMA Backends\n(ICollectiveDriver / ISymmetricMemoryBackend\nIRdmaTransportBackend / IRendezvousStore / HalEventToken)" as COLL
   component "synop-hal::pal (13-Row OS Isolation Firewall)\n(Linux / Windows / macOS — 0 #[cfg(target_os)] Outside PAL:\nFutex / Affinity / 2MiB+64b mmap / MAP_JIT / DynamicLib / HandleTransfer\nCsprng / Clock / EnvSnapshot / CrashDiag / ForkGuard)" as PAL #DBEAFE
 

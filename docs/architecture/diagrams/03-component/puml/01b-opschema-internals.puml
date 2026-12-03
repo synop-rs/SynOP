@@ -14,8 +14,8 @@ interface "INumericSpec\n(from 01::synop-dtype — Sole Dependency)" as I_NUM #E
 package "synop-opschema + synop-opschema-macros (Foundation Crate #2 — no_std, Only Dep: synop-dtype)" #E2E8F0 {
 
   package "1. Declarative OpSet SSOT (define_opset!)" #FFFFFF {
-    component "CoreOpDomains\n(~60-120 Pure SSA Primitives via define_opset! Proc-Macro\nops::{eltwise, reduce, linalg, quant, control, view}\nNamed ReturnSpec & Static Doc — Zero YAML / 5-SchemaKind)" as OP_DOM
-    component "OpFlagsBitmask\n(#[repr(transparent)] OpFlags(u64) — Immutable Fixed Bits:\nPURE | POINTWISE | REDUCTION | VIEW_META_ONLY | PRNG_KEYED\nDATA_DEP_SHAPE/VALUE | LAYOUT_* | QUANT_FUSIBLE | PROBE_TRANSPARENT)" as OP_FLG
+    component "CoreOpDomains\n(~60-120 Pure SSA Primitives via define_opset! Proc-Macro\nCore: eltwise, reduce, linalg, quant, control, view\nSparseGraphOps (spmm/sddmm/edge_softmax/segment+scatter_reduce/\nimplicit_sparse_gemm/segmented_tp)\nSpatialIndexOps (knn/ball_query/fps)\nDeformableOps (deform_sample_aggregate/grid_sample_nd)\nEventDrivenOps (spike_matmul/heaviside_surrogate)\nTemporalScanOps (fused_scan/parallel_associative_scan/dp_scan)\nSpectralOps (fft_nd/rfft_nd/irfft_nd/stft)\nScanSortOps (radix_sort/exclusive_scan/unique_consec/topk/box_nms)\nNamed ReturnSpec & Static Doc — Zero YAML / 5-SchemaKind)" as OP_DOM
+    component "OpFlagsBitmask\n(#[repr(transparent)] OpFlags(u64) — Immutable Fixed Bits:\nPURE | POINTWISE | REDUCTION | VIEW_META_ONLY | PRNG_KEYED\nDATA_DEP_SHAPE/VALUE | LAYOUT_* | QUANT_FUSIBLE | PROBE_TRANSPARENT\nSPARSE_INVARIANT | SURROGATE_ADJOINT | ADD_ONLY_ACCUM\nIRREGULAR_GATHER | FP32_COORD_REQUIRED | CHANNEL_LAST_PREFERRED)" as OP_FLG
     component "OpMetaAndLayoutContract\n(trait OpMeta { type Precomputed; const FLAGS; fn infer_meta }\nLayoutContract: AnyStrided | Contiguous | ColMajor | BlockAligned\nKernelConstraintPred Shared by 04::PCACHE & 09::GuardCache)" as OP_META
 
     OP_DOM --> OP_FLG
@@ -24,8 +24,8 @@ package "synop-opschema + synop-opschema-macros (Foundation Crate #2 — no_std,
   }
 
   package "2. Differentiation & Numerical Safety SSOT" #FEF9C3 {
-    component "AdjointAndJvpPolicySpec\n(AdjointPolicy: Algebraic VJP/JVP Rules &\nWirtinger Elementwise/Linear Auto-Derivation\nSingle Source for 08::PrimitiveAdjointRegistry)" as ADJ_POL
-    component "FiveAxisNumericPolicy\n(Backend-Agnostic 5-Axis Precision & Reduction Accum SSOT:\nPromote / Lower / KeepFP32 / OutputDType / AccumDType\nEliminates TLS Autocast & Per-Backend Drift)" as NUM_POL
+    component "AdjointAndJvpPolicySpec\n(AdjointPolicy: Algebraic VJP/JVP, SURROGATE_ADJOINT &\nWirtinger Elementwise/Linear Auto-Derivation\nSingle Source for 08::PrimitiveAdjointRegistry)" as ADJ_POL
+    component "FiveAxisNumericPolicy\n(Backend-Agnostic 5-Axis Precision & Reduction Accum SSOT:\nPromote / Lower / KeepFP32 / OutputDType / AccumDType\nEnforces FP32_COORD_REQUIRED (BF16/FP8 Never Quantizes Coords)\nEliminates TLS Autocast & Per-Backend Drift)" as NUM_POL
 
     ADJ_POL -[hidden]-> NUM_POL
   }
@@ -67,7 +67,7 @@ NUM_POL ..> I_NUM
 PRUNER ..> I_NUM
 
 legend bottom
-  **Note — ADR-008 & GATE-01 Foundation #2 Invariants**
+  **Note — ADR-008 / ADR-018 / ADR-019 & GATE-01 Foundation #2 Invariants**
   • **no_std** crate + **synop-opschema-macros**; unidirectional dependency on **01::synop-dtype (INumericSpec)** only
   • Strictly forbids runtime buffers, HAL drivers, YAML/Python multi-parsers, **.init_array / #[ctor]**, and whole-archive linker hacks
 endlegend

@@ -17,74 +17,89 @@ interface "IDeviceMeshScheduler\n(Declarative ShardingPlan\nfrom 05::synop-compu
 package "synop-nn::module (Define-by-Run Neural Primitives — Zero Checkpoint / Zero Serving / Zero TLS Autocast)" #ECFCCB {
 
   package "1. Canonical Path & Parameter Metadata SSOT" #FFFFFF {
-    component "PathRegistry\n(2-Stage Build Freeze: Meta SymDim Infer -> Immutable Freeze\nTyped PathId(u32): ParamPath | GradPath | NodePath\nStatic Tying AliasGroupId: Option<u32> — O(1) Alias Graph\nGlob/Range Matcher e.g. blocks.8..16.attn.* | Zero __class__ Mut)" as PREG
+    component "PathRegistry\n(2-Stage Build Freeze: Meta SymDim Infer -> Immutable Freeze\nTyped PathId(u32): ParamPath | GradPath | NodePath\nStatic Tying AliasGroupId: Option<u32> — O(1) Alias Graph\nGlob/Range Matcher e.g. blocks.8..16.attn.* | Zero __class__ Mut\nSplits Deform offset_proj/mask_proj/value_proj for FP32 Pin)" as PREG
     component "ParamDescriptorTable\n(PathId / AliasGroupId / InlineShapeStrides\nStorageFormat(Dense | LogicalBlockQuantSpec) / MasterDType\nTrainable / Declarative ShardingSpecId)" as PDESC
-    component "RuntimeBufferSlotDecl\n(Physically Isolated Non-Trainable State Declarations:\nRoPE Cos-Sin / FP8 AmaxHistory / RunningStats\nZero Observer/Calibration Pollution in Weight State)" as BSLOT
+    component "RuntimeBufferSlotDecl\n(Physically Isolated Non-Trainable State Declarations:\nRoPE Cos-Sin / FP8 AmaxHistory / RunningStats\nSpikingStateSlot (V_t, I_t) — Zero Weight State Pollution)" as BSLOT
     PREG --> PDESC
     PREG --> BSLOT
   }
 
   package "2. Core Parameterized Layers (Define-by-Run)" #DCFCE7 {
     component "LinearAndQuantLinear\n(Single StorageFormat-Parameterized Impl — Zero 21-Class Clone\nEncapsulated LogicalBlockQuantSpec — Swizzle Isolated in 04/HAL\nChunked Fused LinearCrossEntropy O(B_chunk * V) + Checkpoint/vmap\nSingle-Pass DualAxisQuantizeOp: Fwd K-Axis + Bwd M-Axis)" as L_LIN
-    component "EmbeddingAndConv\n(Token/Pos Embedding + Conv1d/2d/3d\nUnified StorageFormat & Meta SymDim Inference)" as L_EMB
+    component "EmbeddingConvAndSpectral\n(Token/Pos + FusedRaggedEmbedding [RecSys/DLRM embedding_bag\n  + Sparse Row-Wise Update + HBM/Host/NVMe Tiered Cache]\nConv1d/2d/3d + SpectralConv [FNO/SFNO FFT-Domain Conv])" as L_EMB
+    component "DeformConvAndMsDeformAttn\n(DeformConv2d/3d [DCNv2-v4] & 2D/3D MSDeformAttn [Ragged Pyramids]\nZero-im2col NHWC/NDHWC | FP32_COORD_REQUIRED Mixed Precision\nPathRegistry Splits offset_proj / mask_proj / value_proj)" as L_DEFORM
     component "NormAndActivation\n(RMSNorm / LayerNorm / SiLU-SwiGLU / GeLU\nRoPE Interleaved & Split-Half — Zero reinterpret_cast UB)" as L_NORM
     L_LIN -[hidden]-> L_EMB
-    L_EMB -[hidden]-> L_NORM
+    L_EMB -[hidden]-> L_DEFORM
+    L_DEFORM -[hidden]-> L_NORM
   }
 
-  package "3. Sequence, Attention & Sparse Routing Blocks" #DBEAFE {
+  package "3. Sequence, Attention, Graph, Spiking & Sparse Routing Blocks" #DBEAFE {
     component "AttentionAndSdpaBlock\n(FlexAttention: 1st-Class BlockMaskSpec [Partial/Full KV&Q + dq_write_order]\nscore_mod / mask_mod: Option<RegionId> — Zero Closure Reflection\nUnified Natural-Log (ln) AttentionAuxRequest / AuxOutput (lse / max_scores)\nDevice-Resident PagedBlockMaskView + 03 KernelCapabilitySpec)" as L_ATTN
-    component "SsmRecurrentBlock\n(State-Space / Linear-Attention Recurrence\n1st-Class Scan/Loop RegionId & StateSlot Friendly)" as L_SSM
+    component "SsmRecurrentBlock\n(State-Space / Linear-Attention: Mamba-2 SSD / DeltaNet / TTT\n3-Mode TemporalScanOps RegionId & StateSlot Friendly)" as L_SSM
+    component "SpikingNeuronBlock\n(Pure Functional SpikingNeuron: LIF / ALIF / PLIF\nMembrane V_t & Current I_t Strictly in StateSlot —\nZero self.v Mutation / Zero reset_net() Bugs | BitPacked1)" as L_SPIKE
+    component "MessagePassingAndHeteroConv\n(Declarative MessagePassing / HeteroConv [Grouped SGMV]\nFused gSDDMM+gSpMM [0 [|E|,d] HBM] | E(3) STP & SparseConv3D)" as L_GNN
     component "MoeRouterAndExperts\n(RaggedOffsets(i32) grouped_mm / scaled_grouped_mm\nHost/Meta Pre-Validation: 16B Group Alignment Guard\nUnified EP (Flat | ExpertMajor) Routing IR Boundary)" as L_MOE
     L_ATTN -[hidden]-> L_SSM
-    L_SSM -[hidden]-> L_MOE
+    L_SSM -[hidden]-> L_SPIKE
+    L_SPIKE -[hidden]-> L_GNN
+    L_GNN -[hidden]-> L_MOE
   }
 
   package "4. Structural Combinators & Immutable ForwardHints" #FEF9C3 {
     component "ModuleContainers\n(Sequential / ModuleList / ResidualBlock\nImmutable Tree — Zero Dynamic Mixin Wrapping)" as L_CONT
-    component "ForwardContextAndHints\n(Immutable Value Payload: ForwardHints<'a>\nnode_path_prefix | exec_mode | PrecisionScope | SdpaPolicy\n5-Axis Numeric Safety SSOT: LowerPrecision / ForceFp32 /\nAccumulateFp32 / PromoteWidest / DisallowUnsafe\nDeclarative NodePath ShardingPlan & CheckpointBoundary)" as FCTX
-    L_CONT --> FCTX
+    component "ImmutableForwardHints\n(Immutable Value Payload: ForwardHints<'a>\nnode_path_prefix | exec_mode | PrecisionScope | SdpaPolicy\n5-Axis Numeric Safety SSOT: LowerPrecision / ForceFp32 /\nAccumulateFp32 / PromoteWidest / DisallowUnsafe\nDeclarative NodePath ShardingPlan & CheckpointBoundary)" as FHINTS
+    L_CONT --> FHINTS
   }
 }
 
 ' Provided Interfaces
 L_CONT -up- I_MOD
-FCTX -up- I_MOD
+FHINTS -up- I_MOD
 PREG -up- I_PATH
 PDESC -up- I_PATH
 
 ' Internal Links
 L_LIN --> PREG
 L_EMB --> PREG
+L_DEFORM --> PREG
 L_NORM --> PREG
 L_ATTN --> PREG
 L_SSM --> PREG
+L_SPIKE --> PREG
+L_GNN --> PREG
 L_MOE --> PREG
 L_ATTN --> L_LIN
 L_ATTN --> L_NORM
 L_MOE --> L_LIN
 L_CONT --> L_ATTN
 L_CONT --> L_SSM
+L_CONT --> L_SPIKE
+L_CONT --> L_GNN
 L_CONT --> L_MOE
 
 ' Lower & Cross-Component Dependencies
 L_LIN ..> I_TENS
 L_EMB ..> I_TENS
+L_DEFORM ..> I_TENS
 L_NORM ..> I_TENS
 L_ATTN ..> I_TENS
 L_SSM ..> I_TENS
+L_SPIKE ..> I_TENS
+L_GNN ..> I_TENS : "SparseTensor /\nGraphTopology"
 L_MOE ..> I_TENS : "grouped_mm /\nscaled_grouped_mm"
 PDESC ..> I_DT
 L_LIN ..> I_DT
+L_SPIKE ..> I_DT : "BitPacked1 /\nSurrogateKind"
 PDESC ..> I_OPS : "OpMeta::infer_meta"
-FCTX ..> I_OPS : "5-Axis Safety Policy"
+FHINTS ..> I_OPS : "5-Axis Safety Policy"
 L_ATTN ..> I_IR : "score_mod /\nmask_mod RegionId"
-FCTX ..> I_MESH : "Declarative\nShardingPlan"
+FHINTS ..> I_MESH : "Declarative\nShardingPlan"
 
 legend bottom
-  **Note — SynOP v1.3 Module Invariants (ADR-013, ADR-017, CA-02, CA-04, CA-07)**
+  **Note — SynOP v1.3 Module Invariants (ADR-013, ADR-017, ADR-018, ADR-019, CA-02, CA-04, CA-07)**
   • 3-Tier Immutable Context: L0/L1 **ExecutionContext** -> L1/L3a **CompileContext** -> L3a **ForwardHints<'a>** (0 TLS autocast / 0 global sdpa_kernel / 0 dynamic FSDP mixin)
-  • **LogicalBlockQuantSpec** encapsulated at L3a; physical **HardwareSwizzleLayout** derived internally in 04/HAL
+  • **LogicalBlockQuantSpec** encapsulated at L3a; **SpikingNeuron** keeps **(V_t, I_t)** strictly in **StateSlot** (zero **self.v** mutation); **PathRegistry** splits **offset_proj** for FP32 coords
   • 2-Stage frozen **PathRegistry** (**PathId** + **AliasGroupId** + **InlineShapeStrides**); non-trainable buffers physically isolated in **RuntimeBufferSlotDecl**
 endlegend
 

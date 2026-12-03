@@ -1,20 +1,20 @@
 @startuml SynOP_Component_12_Inspect_HigherOrder_Quant_And_Plugins
-title SynOP Component 12 — synop-inspect::extended: Matrix-Free 2nd-Order, N-Shadow SQNR & Versioned Plugins (v1.3)
+title SynOP Component 12 — synop-inspect::extended: 2nd-Order, N-Shadow SQNR, Domain Forensics & Plugins (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IHigherOrderAnalyzer\n(jacobian_spectrum / hessian_top_k / fisher)" as I_HO
-interface "IQuantFeedback\n(layer_sqnr_report / recommend_precision_map [-> L4 13]\nbuild_remat_cost_profile() -> 08::RematCostProfile [DIP])" as I_QF
+interface "IHigherOrderAnalyzer\n(jacobian_spectrum / hessian_top_k / fisher\ngnn_oversquash_jvp / deform_erf_jvp)" as I_HO
+interface "IQuantFeedback\n(layer_sqnr_report / recommend_precision_map [-> L4 13]\nbuild_remat_cost_profile() -> 08::RematCostProfile [DIP]\nemit_domain_forensics() [-> L6 19::PolicyGuardEngine])" as I_QF
 interface "ICustomPluginRegistry\n(register_rust_plugin /\nregister_c_abi_plugin [Versioned VTable])" as I_PLG
 interface "IDiffOracle\n(linearize_jvp / chunk_vmap_vjp / hvp_fn\nfrom 08::synop-nn L3a)" as I_DO #ECFCCB
 interface "IProbeSessionStream\n(OnlineReduceSink / _field_union Plan Merge\nfrom Component 10)" as I_PSTR #FEF9C3
 interface "ILinalgApi\n(from 06::synop-tensor L2)" as I_L2 #FFEDD5
 interface "INumericSpec\n(from 01::synop-dtype)" as I_DT #E2E8F0
 
-package "synop-inspect::extended (Matrix-Free 2nd-Order, N-Shadow Quant Forensics & Extensible Plugins)" #FEF9C3 {
+package "synop-inspect::extended (Matrix-Free 2nd-Order, N-Shadow Quant, Domain Forensics & Plugins)" #FEF9C3 {
 
   package "1. Matrix-Free Higher-Order Differential Geometry (Compiled SSA)" #DBEAFE {
     component "JacobianSpectrumProbe\n(Layer PathId_i -> PathId_j Top-k Singular Values\nlinearize_jvp(x) Single-Primal Reuse + Alternating Power/Block Lanczos\nZero Full N x N Basis Materialization)" as H_JAC
@@ -37,6 +37,14 @@ package "synop-inspect::extended (Matrix-Free 2nd-Order, N-Shadow Quant Forensic
     component "CompositeProbeDeduplicator\n(_field_union Single-Subscription Field & Stat Union Multiplexing\nFan-Out Multi-Plugin Requests via 1 HBM Read & 1 IR Weave Pass)" as C_DEDUP
     C_HOST --> C_DEDUP
   }
+
+  package "4. SNN, GNN & Deformable Domain Forensics (ADR-018)" #FFEDD5 {
+    component "SnnForensicsProbe\n(Firing-Rate Sparsity / Dead & Hyperactive Neuron Ratio\nMembrane Saturation / ISI Dist via 10::ONL BitPacked1\nRead-Only repr(C) Report -> 19::PolicyGuardEngine)" as D_SNN
+    component "GnnAndDeformForensicsProbe\n(GNN: Dirichlet Energy Over-Smoothing / Hub Grad Dominance\n& IDiffOracle Node-to-Node Jacobian Over-Squashing\nDeform: OOB Ratio / Offset-Collapse Entropy / ERF Spatial JVP\nRead-Only repr(C) Report -> 19::PolicyGuardEngine)" as D_GD
+  }
+
+  H_FIS -[hidden]down-> D_GD
+  C_DEDUP -[hidden]down-> D_SNN
 }
 
 ' Provided Interfaces
@@ -55,6 +63,10 @@ A_DIST ..> I_PSTR : "On-Device Welford/Hist"
 A_SIM ..> I_PSTR : "Captured Activations"
 A_QNT ..> I_PSTR : "Single-Pass N-Shadow"
 C_DEDUP ..> I_PSTR : "_field_union\nPlan Merge"
+D_SNN ..> I_PSTR : "Spike / ISI Reduce"
+D_GD ..> I_DO : "Node & ERF JVP"
+D_GD ..> I_PSTR : "Dirichlet / OOB / Entropy"
+D_GD ..> I_L2
 H_JAC ..> I_L2
 H_HES ..> I_L2
 A_SIM ..> I_L2
@@ -62,8 +74,10 @@ A_QNT ..> I_L2
 A_QNT ..> I_DT : "Simulate Candidate\nQuant Schemes"
 
 legend bottom
-  **Note — SynOP v1.3 Extended Forensics & DIP Invariants (ADR-011, ADR-013, CA-03, CA-06, INV-5)**
+  **Note — SynOP v1.3 Extended Forensics & DIP Invariants (ADR-011, ADR-013, ADR-018, CA-03, CA-06, INV-5)**
   • **DIP (CA-06)**: **IQuantFeedback** unidirectionally produces **08::RematCostProfile** (12 -> 08) & L4 **13::PrecisionMapManager** recommendations — zero Cargo cycle
+  • **ADR-018 Forensics**: SNN (firing sparsity / dead-hyperactive / membrane sat / ISI), GNN (Dirichlet Over-Smoothing / **IDiffOracle** Over-Squashing / hub grad)
+    & Deformable (OOB / offset entropy / ERF JVP) emit read-only **repr(C)** reports to L6 **19::PolicyGuardEngine** (strictly acyclic: zero 12 -> 19 edge)
   • Single-pass N-Shadow SQNR uses FP32 accumulation + eps-guard in O(1) memory; **ActivationDistributionProbe** never mutates model state
   • **AnalyzerPluginVTable** enforces versioned **#[repr(C)]** read-only contracts (**PathId**, **BufferRole**, Arrow-SoA) with zero L6 spying
 endlegend

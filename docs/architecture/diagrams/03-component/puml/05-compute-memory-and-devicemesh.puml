@@ -13,13 +13,13 @@ interface "IMemoryTelemetry\n(Out-of-Lock MemoryTraceRingBuffer / limbo_bytes /\
 interface "IDeviceMeshScheduler\n(propagate_sharding / insert_collectives / bind_unshard_arena /\ndispatch_streams / local_hypercube_slice [RO for L6])" as I_MESH
 
 ' Required Lower-Layer Interfaces
-interface "IHardwareDevice, IVmm, IGraphCapture, IUma,\nICollectiveDriver & ISymmetricMemoryBackend\n(from 03::synop-hal)" as I_HAL #F1F5F9
+interface "IHardwareDevice, IVmm, IGraphCapture, IUma,\nICollectiveDriver, ISymmetricMemoryBackend &\nIRdmaTransportBackend (from 03::synop-hal)" as I_HAL #F1F5F9
 interface "IPalCsprng\n(from 02::synop-hal::pal — 64b P2P alloc_id)" as I_PAL #FEF3C7
 
 package "synop-compute::memory (Non-Recursive Sharded, VMM, Graph & OOM-Safe Memory)" #FEF3C7 {
 
   package "1. Immutable Ownership, AutoStreamUse & External Zero-Copy" #FFFFFF {
-    component "UnifiedBufferTable\n(Immutable Arc<UnifiedBuffer> cow_clone O(1) + 04 SSA In-Place Reuse\nAutoStreamUseTracker [SmallVec<[StreamKey;4]> recordStream + limbo_bytes]\n3-Pool Isolation: Regular | CommP2P [CSPRNG 64b alloc_id] | NeverReuseButFree\nUnified 9-Variant BufferRole: Param | ShardedParam | UnshardedSlot | Grad |\nActivation | StateSlot | CommStaging | OptState | Temp | Single-Bit Residency)" as UBT
+    component "UnifiedBufferTable\n(Immutable Arc<UnifiedBuffer> cow_clone O(1) + 04 SSA In-Place Reuse\nAutoStreamUseTracker [SmallVec<[StreamKey;4]> recordStream + limbo_bytes]\n3-Pool Isolation: Regular | CommP2P [CSPRNG 64b alloc_id] | NeverReuseButFree\nUnified 9-Variant BufferRole: Param | ShardedParam | UnshardedSlot | Grad |\nActivation | StateSlot | CommStaging | OptState | Temp | Single-Bit Residency\nUVA Graph Feature Store & Tiered HBM<->Host<->NVMe Emb Cache Residency)" as UBT
     component "ExternalBufferRegistry\n(DLPack v1.3 / C Ptr / JVM MemorySegment Zero-Copy\nGuaranteed data==null Context Free |\nSynopExternalDeleter Internal-Pool-Parity record_stream)" as EXTB
     UBT --> EXTB
   }
@@ -29,7 +29,7 @@ package "synop-compute::memory (Non-Recursive Sharded, VMM, Graph & OOM-Safe Mem
     component "DiscreteSlabBuddyPool\n(67-Shard Sorted Ptr Map [0-Alloc Stack Key] + 16-Split Rounding + Sliver Guard\nVmmExpandableBacking [2/20 MiB Chunks, VaReserveClassCap, P2P set_peer_access]\nSymmetricSlabPool [no_split, use_on_oom=false, BTreeMap, SymmetricPoolScope]\n04::ManagedTensorRanges Single-Slab Pool & SSA Fixed ArenaSlotBinding)" as SLAB
     component "GraphPrivatePoolManager\n(PrivatePool VA Isolation | Static DAG Predecessor Proof\nPoolCheckpointState Branch Snapshot/Restore | Pre-Capture Dev+Host Route\n2x RAII Rollback | Zero-Clone Caller Output Replay\n(StreamId, StreamGenId) ABA Guard | CaptureSessionId O(1) Pool)" as GPOOL
     component "PagedBlockPool\n(Fixed-Size Page Blocks + Unique-Owner RMW Elision [load(Acquire)==1]\n04::RaggedLayout Integration | L5 1x Boot RDMA MR Registration Compat)" as PPOOL
-    component "PinnedStagingRing\n(IHardwareDevice-Bound | 5-Level Lock + Out-of-Lock RAII PendingHostFrees\nPer-Stream HoL-Free VecDeque<(HalEventToken, BlockId)> | 0% Idle CPU\n64 MiB H2D Weight Staging | K>=2 D2H Checkpoint HalEventToken Fence &\nL6 release_slot() Backpressure — Pure DMA, 0% Checkpoint Logic)" as PRING
+    component "PinnedStagingRing\n(IHardwareDevice-Bound | 5-Level Lock + Out-of-Lock RAII PendingHostFrees\nPer-Stream HoL-Free VecDeque<(HalEventToken, BlockId)> | 0% Idle CPU\n64 MiB H2D Weight Staging | K>=2 D2H Checkpoint HalEventToken Fence &\nL6 release_slot() Backpressure — Pure DMA, 0% Checkpoint Logic\nUVA/Pinned/RDMA Graph Feature Store (03::IRdmaTransportBackend) &\nTiered HBM<->Host<->NVMe FusedRaggedEmbedding Cache Paging)" as PRING
 
     UMA -[hidden]-> SLAB
     SLAB -[hidden]-> GPOOL
@@ -54,9 +54,9 @@ package "synop-compute::memory (Non-Recursive Sharded, VMM, Graph & OOM-Safe Mem
 }
 
 package "synop-compute::mesh (1st-Class CuTe DeviceMesh & Linear SSA SPMD Scheduler)" #E0F2FE {
-  component "DeviceMeshTopology\n(Heterogeneous Multi-Accel Grid | CuTe Row-Major MeshLayout / FlatLayout\nArbitrary Perm slice | Root CommGroupRegistry Bulk abort\nCooR Op::MeshCoord | SimulatedMeshDriver |\nRead-Only local_hypercube_slice -> ChunkBounds for L6 19 [INV-5])" as MTOP
-  component "ShardingPropagator\n(Orthogonal Placement [Replicate | Shard(dim) | StridedShard(SymDimId) | Partial]\n+ ShardOrder | 1D SingleDimShardingRule -> Priority-Queue 1D->ND Expansion\nBounded 4B ShardingSpecId Interning | 07::NodePath ShardingPlan)" as SPROP
-  component "CollectiveInsertionPass\n(Stateless Dijkstra Redistribute [Cases 8/10/11 + Flatten, Measured Topo Cost]\nLinear SSA (TensorVal, AsyncToken) [start -> wait Exactly-Once]\nCompile-Time SSA Unshard/Reshard Fixed ArenaSlotBinding [0 resize_]\nUnified Comm-Compute Overlap | Mixed-Prec Pack | reserve_comm_sms | MoE EP)" as CINS
+  component "DeviceMeshTopology\n(Heterogeneous Multi-Accel Grid | CuTe Row-Major MeshLayout / FlatLayout\nArbitrary Perm slice | Root CommGroupRegistry Bulk abort\nCooR Op::MeshCoord | SimulatedMeshDriver | Halo Partition Adjacency\nRead-Only local_hypercube_slice -> ChunkBounds for L6 19 [INV-5])" as MTOP
+  component "ShardingPropagator\n(Orthogonal Placement [Replicate | Shard(dim) | StridedShard(SymDimId) | Partial]\n+ ShardOrder | 1D SingleDimShardingRule -> Priority-Queue 1D->ND Expansion\nBounded 4B ShardingSpecId Interning | 07::NodePath & Table/Col/Row Emb Plan)" as SPROP
+  component "CollectiveInsertionPass\n(Stateless Dijkstra Redistribute [Cases 8/10/11 + Flatten, Measured Topo Cost]\nLinear SSA (TensorVal, AsyncToken) [start -> wait Exactly-Once]\nCompile-Time SSA Unshard/Reshard Fixed ArenaSlotBinding [0 resize_]\nUnified Comm-Compute Overlap | Mixed-Prec Pack | reserve_comm_sms | MoE EP\nGNN Halo-Node RDMA Exchange | RecSys Table/Col/Row Sharded AllToAll)" as CINS
   component "MultiStreamEventDispatcher\n(7-Variant StreamRole: Compute | CommAllGather | CommReduceScatter |\nCommAllReduce | ParamCopyIn | DmaOffload | Inspect\nStreamKey{DeviceHandle, StreamId, StreamGenId} | Same-Stream Event Elision\nleaf->caller Barrier | Cap-K Reclaim & HSDP Aliasing Defense | HalEventToken)" as MSTR
 
   MTOP --> SPROP
@@ -84,12 +84,12 @@ UMA ..> I_HAL : "IUmaMemoryBackend"
 SLAB ..> I_HAL : "IVmm / ISymmMem"
 GPOOL ..> I_HAL : "IGraphCapture"
 PPOOL ..> I_HAL
-PRING ..> I_HAL : "Async DMA + HalEventToken"
-CINS ..> I_HAL : "ICollectiveDriver"
+PRING ..> I_HAL : "Async DMA / RDMA +\nHalEventToken"
+CINS ..> I_HAL : "ICollectiveDriver &\nIRdmaTransportBackend"
 MSTR ..> I_HAL : "Streams & HalEventToken"
 
 legend bottom
-  **Note — ADR-009 / ADR-012 & CA-01 / CA-03 / CA-05 / CA-08 Invariants**
+  **Note — ADR-009 / ADR-012 / ADR-018 / ADR-019 & CA-01 / CA-03 / CA-05 / CA-08 Invariants**
   • **Zero Eager 2x HBM Mutable COW**: **cow_clone** is immutable **Arc<UnifiedBuffer>** O(1) sharing; in-place reuse belongs solely to **04** SSA liveness proof
   • **INV-5 Strict Boundary**: **PinnedStagingRing (K>=2)** and **local_hypercube_slice** are pure DMA / read-only geometry primitives — **0% checkpoint/optimizer logic in L1**
   • **Canonical Types**: **HalEventToken(24B)**, **DeviceHandle{DeviceKind, DeviceId}**, 9-variant **BufferRole**, and 7-variant **StreamRole**

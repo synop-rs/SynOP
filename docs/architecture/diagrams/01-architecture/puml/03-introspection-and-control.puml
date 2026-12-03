@@ -7,10 +7,10 @@ skinparam componentStyle rectangle
 skinparam defaultFontName "DejaVu Sans"
 
 package "Layer 6: synop-framework (Sole Owner of Training / RL / Checkpointing / Control — INV-5)" #DBEAFE {
-  component "ControlPlaneRuntime & PolicyGuardEngine\n(mTLS/UDS Binary Plane | (comm_epoch, HealthState) FSM\nObserve -> Analyze -> Decide -> Act | DeterministicAuditLogger)" as CP
+  component "ControlPlaneRuntime & PolicyGuardEngine\n(mTLS/UDS Binary Plane | (comm_epoch, HealthState) FSM\nObserve -> Analyze -> Decide -> Act | DeterministicAuditLogger\nSNN Homeostasis / Deform OOB Clamp / GNN Over-Smoothing)" as CP
   component "CheckpointLifecycleManager & ControlTransactionManager\n(Zero-GIL Rust DCP + Zero-Pickle Atomic CAS CURRENT\nClosed-Loop: Pre-Action Snapshot -> Micro-Probe -> Commit/Rollback\nUUID compareSet Quorum Reconfigure)" as CKPT
   component "PrecisionHandleDispatcher & ParamSelector\n(Glob Path: backbone::blocks.20..31.mlp.*\nSetStorageFormat / SwapAdapter / GradMask / Steer)" as PH
-  component "DistributedStepOrchestrator & WorkflowPluginRegistry\n(StepAction IR / DynamicLossScaler / OrderedSequencer\nSupervised Train / Distill / OptionalRlWorkflowPlugin\nServeGovernanceWorkflow / ElasticRendezvous & WorkerWatchdog)" as WF
+  component "DistributedStepOrchestrator & WorkflowPluginRegistry\n(StepAction IR / DynamicLossScaler / OrderedSequencer\nSupervised Train / Distill / OptionalRlWorkflowPlugin\nServeGovernanceWorkflow / ElasticRendezvous & WorkerWatchdog\nBioPlasticity / DiffusionFlow / GraphNeighborSampler)" as WF
 }
 
 package "Layer 5: synop-serve (Pure Inference Serving Engine)" #E0F2FE {
@@ -21,26 +21,26 @@ package "Layer 5: synop-serve (Pure Inference Serving Engine)" #E0F2FE {
 
 package "Layer 4: synop-model (Pure Multi-Net Organization & Runtime State)" #DCFCE7 {
   component "NetRegistry & WeightBufferBinder\n(Multi-Net Composition | AliasGroupId O(1)/O(K) Tying\nRaw Weight Views Only — Zero Training/Checkpointing)" as NETS
-  component "StateBank & AdapterBank\n(Runtime KV/SSM StateSlots / PagedBlockMaskView\nOrthogonal ParamTransform & LoRA Hot-Swap)" as STATE
-  component "PrecisionMapManager\n(4-Domain PathPrecisionEntry SSOT:\nPer-Layer BF16 / FP8 / BlockQuantized Policy)" as PMAP
+  component "StateBank & AdapterBank\n(Runtime KV/SSM/Spiking Slots / PagedBlockMaskView\nOrthogonal ParamTransform & LoRA Hot-Swap)" as STATE
+  component "PrecisionMapManager\n(4-Domain PathPrecisionEntry SSOT:\nPer-Layer BF16 / FP8 / BlockQuantized Policy\n+ Deform offset_proj FP32/BF16 Pinning)" as PMAP
 }
 
 package "Layer 3a: synop-nn (Neural Net, Autograd & JIT/AOT Compiler)" #ECFCCB {
-  component "Module Tree & Immutable PathRegistry\n(ParamPath / AliasGroupId / BlockMaskSpec + RegionId\nForwardHints / 5-Axis Numeric Safety SSOT)" as MOD
-  component "Dual-Mode Autograd & Remat Planner\n(32-48B Arena DynamicReverseTape / SplitVjpBundle I&W\nlinearize_jvp / chunk_vmap_vjp / Dinic + Hirschberg\nQuantCodecPair — Consumes 08::RematCostProfile)" as AG
-  component "Dense Arena SSA IR & JIT/AOT Compiler\n(IrModuleId/RegionId/BlockId / Pure Rust SymEngine\nLock-Free Arc<GuardProgram> / StaticBinaryLauncher\nStandalone SynopModelContainer)" as JIT
+  component "Module Tree & Immutable PathRegistry\n(ParamPath / AliasGroupId / BlockMaskSpec + RegionId\nForwardHints / 5-Axis Numeric Safety SSOT\nSpikingNeuron / MessagePassing / DeformConv\nMSDeformAttn / SpectralConv / FusedRaggedEmbedding)" as MOD
+  component "Dual-Mode Autograd & Remat Planner\n(32-48B Arena DynamicReverseTape / SplitVjpBundle I&W\nlinearize_jvp / chunk_vmap_vjp / Dinic + Hirschberg\nNonSmoothDiffEngine & LocalEligibilityTrace (e-prop)\nImplicitAndOdeAdjoint (IFT/ODE/PINN) + Revolve Scan\nQuantCodecPair — Consumes 08::RematCostProfile)" as AG
+  component "Dense Arena SSA IR & JIT/AOT Compiler\n(IrModuleId/RegionId/BlockId / Pure Rust SymEngine\n3-Mode TemporalScanOps / Symbolic Ragged Guards\nLock-Free Arc<GuardProgram> / StaticBinaryLauncher\nStandalone SynopModelContainer)" as JIT
 }
 
 package "Layer 3b: synop-inspect (Zero-Cost General Introspection Platform)" #FEF9C3 {
   component "ActiveSessionRegistry & ProbeSession IR Rewriter\n(0.0% Bypass when ActiveProbeSignature==0\nValueTap / GradTap / Intervene / IProbeSessionStream)" as PROBE
   component "EventAndHwTelemetryCollector\n(Chunked TLS ThreadLocalSubqueue / Early HES\nCuspyBuffers LIFO / K-In-Flight TransferTicketId\n6-State FSM / RCU ArcSwap<UnwindTable> DWARF)" as EVT
   component "Param Matrix Geometry Analyzer\n((PathId, BufferRole) Static Memory Attribution\nSVD Spectrum / Effective & Stable Rank / Delta Geometry)" as W_ANA
-  component "Gradient & Higher-Order Analyzer\n(PreSync/PostSync GradTap / BarrierReduce SSA Join\nFull-Precision MTA ReduceOp::Max Non-Finite Bitmask\nMatrix-Free JVP/HVP & Fisher via IDiffOracle)" as G_ANA
-  component "Activation & Quant Sensitivity Analyzer\n(Single-Pass N-Shadow SQNR FP32+eps\nOn-Device Welford/Histogram Calibration -> IQuantFeedback)" as A_ANA
+  component "Gradient & Higher-Order Analyzer\n(PreSync/PostSync GradTap / BarrierReduce SSA Join\nFull-Precision MTA ReduceOp::Max Non-Finite Bitmask\nMatrix-Free JVP/HVP & Fisher via IDiffOracle\nGNN Over-Squashing & Hub Grad | Deform ERF Jacobian)" as G_ANA
+  component "Activation & Quant Sensitivity Analyzer\n(Single-Pass N-Shadow SQNR FP32+eps\nOn-Device Welford/Histogram Calibration -> IQuantFeedback\nSNN Sparsity/ISI/Membrane | GNN Dirichlet Energy\nDeformable OOB Ratio & Offset Collapse Entropy)" as A_ANA
   component "Custom Analyzer Plugin API\n(Versioned repr(C) VTable + _field_union Multiplexing\nStrict Read-Only Boundary — Zero L6 State Spying)" as CUST
 }
 
-component "synop-tensor (L2)\nStandalone Exact & RandomizedSpectralEngine (SVD / Eigh / Norm)" as L2T #FFEDD5
+component "synop-tensor (L2)\nStandalone Exact & RandomizedSpectralEngine (SVD / Eigh / FFT)\nSparseTensor / GraphTopology (Laplacian / PageRank) & E(3) STP" as L2T #FFEDD5
 
 WF --> CP
 WF --> PROBE : "StepBoundaryMarker\n(Unidirectional L6->L3b Push)"

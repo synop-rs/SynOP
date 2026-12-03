@@ -9,8 +9,8 @@
 
 - **`NetRegistry`**: 하나 이상의 `NeuralNet`을 역할 키(`NetRole`: `embed` + `backbone` + `head`, `encoder` + `decoder`, `vision_enc` + `projector` + `lm`, `draft` + `target`)로 조직하며, 모든 파라미터를 `"{net_role}::{param_path}"`로 통합 주소화한다.
 - **`WeightBufferBinder` (`IWeightBufferView`)**: 외부/상위 계층이 공급하는 가중치 버퍼를 `07::ParamDescriptorTable`의 **`AliasGroupId`**로 $O(1)$ 타이잉 정합 검증(불일치 시 즉시 에러)하고 해시/트라이 기반 **$O(K)$ 일괄 Zero-Copy 바인딩**한다. L6 `19::CheckpointLifecycleManager` 및 `16::synop-translate`용 불변 읽기 전용 `ParamPath` 순회 뷰만 노출하며, 인플레이스 `_parameters` 스왑·`state_dict`/`get_extra_state` 직렬화 훅·포인터 `id()` 키 계약을 금지한다.
-- **`StateBank`**: KV-Cache 참조(`14::PagedBlockMaskView` 직결), SSM 순환 상태, FP8 `AmaxHistory`, 온라인 블록 스케일, `RunningStats` 등 비학습 런타임 실행 상태만 명시적 `StateSlot`(ADR-003)으로 격리 관리한다.
-- **`PrecisionMapManager` (4대 도메인 `PathPrecisionEntry` SSOT)**: `{net_role}::{param_path}` Glob/Range 규칙으로 **가중치(`StorageFormat`) · 활성화(`PrecisionScope`) · KV-Cache/Quantized SDPA(`KvCachePrecisionSpec`) · 어댑터(`adapter_dtype`)** 4대 도메인을 단일 `PathPrecisionEntry` SSOT로 통합 관리한다. `NetRole`별 스코프를 완전 격리하고(`draft`+`target`·멀티모달 서브넷 간 간섭 0), `qat_ste == None` 추론 전용 포맷의 `requires_grad` 진입 시 **컴파일 타임 하드 에러**를 발생시키며, `12::IQuantFeedback` 원자 갱신 시 `09::INeuralJit` `GuardKey` 재컴파일을 트리거한다.
+- **`StateBank`**: KV-Cache 참조(`14::PagedBlockMaskView` 직결), SSM 순환 상태, **`StateBank::SpikingStateSlot`**(SNN 막전위 $V_t$ · 시냅스 전류 $I_t$ 스트리밍 상태, `ADR-018`), FP8 `AmaxHistory`, 온라인 블록 스케일, `RunningStats` 등 비학습 런타임 실행 상태만 명시적 `StateSlot`(ADR-003)으로 격리 관리한다.
+- **`PrecisionMapManager` (4대 도메인 `PathPrecisionEntry` SSOT)**: `{net_role}::{param_path}` Glob/Range 규칙으로 **가중치(`StorageFormat`) · 활성화(`PrecisionScope`) · KV-Cache/Quantized SDPA(`KvCachePrecisionSpec`) · 어댑터(`adapter_dtype`)** 4대 도메인을 단일 `PathPrecisionEntry` SSOT로 통합 관리한다. `NetRole`별 스코프를 완전 격리하고(`draft`+`target`·멀티모달 서브넷 간 간섭 0), `07::PathRegistry`가 분리한 Deformable **`offset_proj` 경로에 FP32/BF16 정밀도 핀닝**(`01b` `FP32_COORD_REQUIRED` 정합)을 적용하며, `qat_ste == None` 추론 전용 포맷의 `requires_grad` 진입 시 **컴파일 타임 하드 에러**를 발생시키고, `12::IQuantFeedback` 원자 갱신 시 `09::INeuralJit` `GuardKey` 재컴파일을 트리거한다.
 - **`AdapterBank` & 선언적 `ParamTransform` · `ModalityContract`**: 동결 베이스 `StorageFormat`과 직교하는 불변 `(base_view, transforms: SmallVec<[ParamTransform; 2]>, adapter_slot)` 바인딩으로 선언적 `ParamTransform`(`WeightNorm`/`SpectralNorm`) 및 LoRA/DoRA/Steering 슬롯을 INT4/MXFP4/GGUF 위에서 무손실·무잠금 핫스왑한다(동적 `__class__` 변이·코어 Pruning 금지). `ModalityContract`는 토크나이저/비전/오디오 전·후처리 플러그인 경계만 제공한다.
 
 ---
@@ -21,8 +21,9 @@
 
 - **`EngineCoreQueue` & Transport 분리 (`14` · `15`)**: 코어 비동기 추론 큐(`EngineCoreQueue`, `IServingCore`)와 프로토콜 어댑터(`HttpSseTransportAdapter`, `GrpcStreamingAdapter`, `InProcessNativeServePort`)를 완전 분리하며, `14`→`15` 제공 포트는 정준 **`I_SC_KVC`**(`IServingCore & IKvCacheControl`)로 단일화한다.
 - **`ContinuousBatchScheduler` & CQ/`eventfd` 즉시 입장 (`14`)**: Chunked Prefill + Decode 인터리빙, 우선순위 큐, `PreemptionCoordinator` Evict/Swap 정책을 수행하며, 원격 KV 도착 시 **CQ/`eventfd`/`io_uring` 기반 `SeqLayerReady(req_id, layer_idx, dma_fence: HalEventToken)`** 비동기 완료 알림으로 0 ms 폴링 지연 디코드 입장을 집행한다(1 ms 슬립 폴링·이벤트 루프 `synchronize()` 금지).
-- **`PagedKvBlockTable` · `PrefixRadixCache` · `HybridSsmStatePool` (`14`)**:
-  - L1 `05::PagedBlockPool` 위에서 Paged KV-Cache, Prefix Radix 공유 캐시, 하이브리드 SSM 슬롯을 통합 관리한다.
+- **`PagedKvBlockTable` · `PrefixRadixCache` · `PagedStatePool` / `HybridSsmStatePool` (`14`)**:
+  - L1 `05::PagedBlockPool` 위에서 Paged KV-Cache, Prefix Radix 공유 캐시, 및 Hybrid SSM 순환 슬롯과 통합된 **`PagedStatePool` 스트리밍 SNN 슬롯**(`13::StateBank::SpikingStateSlot` 직결, `ADR-018`)을 단일 페이징 풀로 관리한다.
+  - **온라인 GNN 서브그래프 & 계층형 DLRM 임베딩 서빙 (`ADR-018` · `ADR-019`)**: `05` UVA/Pinned/RDMA Graph Feature Store 및 HBM↔Host↔NVMe 3계층 Ragged 임베딩 캐시(`07::FusedRaggedEmbedding`)와 직결해 저지연 온라인 GNN 서브그래프 서빙 및 대용량 RecSys/DLRM 추론을 실행한다.
   - **부팅 1회 `PagedBlockPool` KV 슬랩 RDMA MR 사전 등록**(`pre_register_kv_slab_mr`, 요청당 MR 등록 0건)과 디바이스 상주 **`PagedBlockMaskView`**(`page_table_dev_ptr`, `kv_lens_dev_ptr`, `page_size`, `max_logical_pages`)를 산출해 `07::AttentionAndSdpaBlock` FlexAttention에 직결한다(호스트 `.item()` 동기화·밀집 마스크 폭발 0).
   - 통합 참조-카운트 **`PageLeaseGuard(DmaRead | DmaWrite)`**로 RDMA 전송 진행 중 페이지의 조기 축출(`PreemptionCoordinator`)·회수(`PrefixRadixCache`)·리와인드(`SpeculativeDecodeCoordinator`)를 정적 차단한다.
 - **`DisaggregatedKvTransferPort` (`15`, `03::IRdmaTransportBackend`)**:
@@ -50,6 +51,7 @@
 | **HuggingFace** | 샤딩 `safetensors` 64-bit `pal::MappedFile` mmap, `config.json`, `tokenizer.json` | `ArchTranslator` 그래프 조립 | **`checked_add`/`checked_sub`** 바이트 범위 방어, `is_param`/`is_buffer`/`tied_alias` 역할 검증, Fused QKV 분리/병합, RoPE 변환, **Zero-JIT · Zero-Pickle C/C++ 순수 바이너리 가중치 I/O** |
 | **GGUF (llama.cpp)** | **`GGUF v3` Zero-Copy 64-bit mmap 파서/라이터** (`checked_add`/`checked_sub` 방어) | GGUF 메타데이터 → `ModelSpec` + 내장 토크나이저 | **사전 역양자화 없이 `BlockQuantized`로 직접 매핑** |
 | **ONNX** | External data / initializer | `ONNX IR` ↔ `SynopIR` | QDQ 패턴 → SynOP Quantized Op 매칭 + `DialectVerifier` 검증 |
+| **도메인 프레임워크 (PyG · DGL · SpikingJelly · DCNv4 · FNO)** | `safetensors` / `.pt2` 원시 바이트 | FX/도메인 OP 패턴 → SynOP 네이티브 프리미티브 하강 | PyG/DGL 메시지 패싱 → `SparseGraphOps`(`gSDDMM`+`gSpMM` 퓨전), SpikingJelly `self.v`/스파이크 → `EventDrivenOps` + 순수 함수형 `StateSlot` 리프팅, `DCNv4`/`MSDeformAttn` → `DeformableOps`(`FP32_COORD_REQUIRED`), FNO/SFNO → `SpectralOps` + `DialectVerifier` 검증 (`ADR-018` · `ADR-019`) |
 | **Runtime Tensor (`DlPackV13TensorBridge`)** | **DLPack v1.3 (`MAJOR=1, MINOR=3`, `DLManagedTensorVersioned`) + 5-슬롯 `DLPackExchangeAPI`** (`Const` `&[u8]` CoW 보존) + 0-힙 `to_dlpack_non_owning` | 프로세스 내 Zero-Copy 텐서 교환 | 전 백엔드 통일 `(base_data_ptr, byte_offset)`, exhaustive `SynopDeviceKind ↔ DLDeviceType`, 다중 가속기 `current_work_stream`, 엄격 `version.major == 1`(불일치 시 `src->deleter(src)` 호출) & 양방향 `flags`(`READ_ONLY`/`IS_SUBBYTE_TYPE_PADDED`/`IS_COPIED`), 표준 FP8(8종)/FP6(2종)/FP4(`code=17, bits=4, lanes=1`) vs 명시적 **`DlPackQuantPair`** 분리 |
 
 ---

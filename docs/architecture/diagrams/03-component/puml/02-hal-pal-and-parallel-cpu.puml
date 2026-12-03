@@ -32,8 +32,8 @@ package "synop-hal::cpu (100% OS-Agnostic Parallel Processor Engine — Zero Ope
   }
 
   package "3. Cache-Blocked SIMD, CPU Attention & Quantized Compute Kernels" #FEE2E2 {
-    component "Blis3LevelTilerAndAttention\n(L1/L2/L3 MCxKCxNC Blocking + Worker Arena Pack Reuse\n2D Tiled Online-Softmax CPU Attention\nFalse-Sharing-Free 2D Tile Ownership)" as C_BLIS
-    component "RuntimeSimdMicroKernels\n(#[target_feature]: AVX-512 F/BF16/VNNI | AVX2+FMA |\nNEON+BF16 | SVE/RVV VLA [svcntw/vsetvl] | Scalar\nRAII DenormalGuard [MXCSR / 64b FPCR+FZ16]\nPure-Int FP8 SIMD | Masked Tail [1.0 Pad] & 128B Tree Reduce)" as C_SIMD
+    component "Blis3LevelTilerAndAttention\n(L1/L2/L3 MCxKCxNC Blocking + Worker Arena Pack Reuse\n2D Tiled Online-Softmax CPU Attention | 2D Tile Ownership\nDegree-Aware gSpMM/gSDDMM (Merge-Path/SegRed) & RadixSort)" as C_BLIS
+    component "RuntimeSimdMicroKernels\n(#[target_feature]: AVX-512 F/BF16/VNNI | AVX2+FMA |\nNEON+BF16 | SVE/RVV VLA [svcntw/vsetvl] | Scalar\nRAII DenormalGuard [MXCSR / 64b FPCR+FZ16] | Pure-Int FP8 SIMD\nMasked Tail [1.0 Pad] & 128B Tree Reduce | Stockham SIMD FFT\nNHWC/NDHWC Deform 4/8-Pt FMA | Bitmask Add-Only spike_matmul)" as C_SIMD
     component "FusedDequantGemmKernels\n(In-Register GGUF Q4_K/Q8_0 & FP8 Dequant-FMA\nZero Intermediate Materialization)" as C_FUSED
     C_POOL --> C_BLIS
     C_BLIS --> C_SIMD
@@ -97,7 +97,7 @@ C_SIMD ..> P_JIT : "Optional JIT Micro-Kernel"
 C_STR ..> P_CLK : "Monotonic TS"
 
 legend bottom
-  **Note — ADR-007 / ADR-016 / ADR-017 & GATE-02/03 Invariants**
+  **Note — ADR-007 / ADR-016 / ADR-017 / ADR-018 / ADR-019 & GATE-02/03 Invariants**
   • **11 PAL Modules = 13-Row OS Matrix**: Rows 1-7 + 9-13 inside **synop-hal::pal** (Row 8 fixed-width C-ABI + **ucrt** enforced in **17::synop-ffi**)
   • **Zero cfg(target_os)** / **windows_sys** / **libc** outside **synop-hal::pal**; **100% CARGO_CFG_TARGET** pure cross-compile
   • **Zero OpenMP**, **Zero Static NUMA Link**, and **Zero Vendor SDK Static Link** — single portable binary across Linux / Windows / macOS

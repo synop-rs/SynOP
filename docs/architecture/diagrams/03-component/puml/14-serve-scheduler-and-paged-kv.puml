@@ -1,15 +1,15 @@
 @startuml SynOP_Component_14_Serve_Scheduler_And_Paged_KV
-title SynOP Component 14 — synop-serve::core: Continuous Batching, Paged KV Radix Cache & Lease-Guarded DMA (v1.3)
+title SynOP Component 14 — synop-serve::core: Continuous Batching, Paged KV/State Pool & Online Graph/RecSys (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IServingCore\n(submit / cancel / step / stream_tokens /\nstats / peer_abort_reschedule)" as I_SC
+interface "IServingCore\n(submit / cancel / step / stream_tokens /\nstats / peer_abort_reschedule / serve_subgraph_recsys)" as I_SC
 interface "IKvCacheControl\n(allocate_seq / share_prefix / preempt / free_seq /\npre_register_kv_slab_mr / acquire_page_lease /\nnotify_seq_layer_ready / paged_block_mask_view)" as I_SC_KVC
-interface "IModelRuntime\n(StateBank PagedBlockMaskView\nfrom synop-model L4)" as I_MOD #DCFCE7
-interface "IPagedBlockAllocator & IUnifiedMemoryPool\n(PagedBlockPool Slab MR Hook & PinnedStagingRing\nfrom synop-compute L1)" as I_L1 #FEE2E2
+interface "IModelRuntime\n(StateBank PagedBlockMaskView / SpikingStateSlot /\n07::FusedRaggedEmbedding from synop-model L4)" as I_MOD #DCFCE7
+interface "IPagedBlockAllocator & IUnifiedMemoryPool\n(PagedBlockPool Slab MR Hook / PinnedStagingRing /\n05 UVA-RDMA Graph Store & Tiered Emb Cache — L1)" as I_L1 #FEE2E2
 
 package "synop-serve::core (Layer 5 — Pure High-Throughput Inference Core, INV-5 Zero Training)" #E0F2FE {
 
@@ -21,18 +21,20 @@ package "synop-serve::core (Layer 5 — Pure High-Throughput Inference Core, INV
     CBS --> PREM
   }
 
-  package "2. Paged KV-Cache, Prefix Sharing, Lease Guard & Hybrid SSM" #DCFCE7 {
+  package "2. Paged KV-Cache, Prefix Sharing, Lease Guard & Paged State Pool" #DCFCE7 {
     component "PagedKvBlockTable\n(Logical Token Pos -> L1 Fixed Physical Pages, Sub-4% Frag\nBoot-Time 1x PagedBlockPool KV Slab RDMA MR Pre-Reg Hook\nRef-Counted PageLeaseGuard(DMA_READ | DMA_WRITE) Seal\nDevice-Resident PagedBlockMaskView [FlexAttention, 0 .item()])" as PKVT
     component "PrefixRadixCache\n(Radix Tree Ref-Counted Shared Prompt Blocks\nZero-Copy System Prompt Reuse\nPageLeaseGuard-Pinned Against Eviction During RDMA)" as RADIX
-    component "HybridSsmStatePool\n(Unified Management of Attention KV Pages +\nFixed-Size SSM/Mamba Recurrent Slots)" as HSSM
+    component "PagedStatePool\n(Unified Fixed-Size Recurrent & Event-Driven State Slots:\nAttention KV Pages + Hybrid SSM/Mamba/SSD Recurrent States\n+ Streaming SpikingStateSlot [SNN V_t/I_t, BitPacked1]\nPageLeaseGuard-Safe Swap via L1 PinnedStagingRing)" as PSTATE
     RADIX --> PKVT
-    PKVT -[hidden]-> HSSM
+    PKVT -[hidden]-> PSTATE
   }
 
-  package "3. Deterministic Sampling & Structured Decoding" #FEF9C3 {
+  package "3. Sampling, Structured Decode & Online Graph/RecSys Hooks" #FEF9C3 {
     component "LogitProcessorChain\n(Temperature / Top-k / Top-p / Min-p /\nRepetition Penalty / Guided Grammar FSM Mask)" as LPROC
     component "StatelessTokenSampler\n(Philox Counter-Based Reproducible Sampling — ADR-002)" as SAMP
+    component "OnlineSubgraphAndRecSysHook\n(Low-Latency Online GNN Subgraph Serving — ADR-018:\n05 UVA/Pinned/RDMA Graph Feature Store + CSR/Ragged Batch\nDLRM / RecSys Serving via 07::FusedRaggedEmbedding +\n05 HBM<->Host<->NVMe Tiered Emb Cache — ADR-019)" as GRS
     LPROC --> SAMP
+    SAMP -[hidden]down-> GRS
   }
 }
 
@@ -46,20 +48,25 @@ RADIX -up- I_SC_KVC
 ' Internal Flow
 CBS --> RADIX : "Lookup Shared Prefix"
 CBS --> PKVT : "Reserve Step Pages /\nPagedBlockMaskView"
-CBS --> HSSM : "Bind SSM Slots"
+CBS --> PSTATE : "Bind SSM &\nSpikingStateSlot"
 CBS --> LPROC : "Step Logits"
+CBS --> GRS : "Online Subgraph &\nRecSys Lookup"
 PREM --> PKVT : "Evict / Swap (Sealed if\nPageLeaseGuard Active)"
+PREM --> PSTATE : "Swap/Evict Slots"
 
 ' External Dependencies (INV-2: No Raw L0 Bypass)
 CBS ..> I_MOD : "Execute Batched Forward\n(PagedBlockMaskView via StateBank)"
+GRS ..> I_MOD : "FusedRaggedEmbedding /\nGNN Forward"
 PKVT ..> I_L1 : "alloc_page / retain / free &\nBoot-Time 1x KV Slab RDMA MR Hook"
 PREM ..> I_L1 : "PinnedStagingRing"
+GRS ..> I_L1 : "UVA/RDMA Graph Store &\nTiered Emb Cache"
 
 legend bottom
-  **Note — ADR-012 & INV-2 / INV-5 Serving Core Invariants**
+  **Note — ADR-012 / ADR-018 / ADR-019 & INV-2 / INV-5 Serving Core Invariants**
   • Boot-time 1x KV slab RDMA MR via L1 **PagedBlockPool** hook (0 per-request MR registrations; no raw L0 driver bypass)
   • Ref-counted **PageLeaseGuard(DMA_READ | DMA_WRITE)** seals **PREM** / **RADIX** / **15::SPEC** until **HalEventToken** or peer ACK
   • Event-driven CQ / **eventfd** **SeqLayerReady** 0 ms admission; forbids 1 ms sleep polling, event-loop **synchronize()**, host **.item()**, and dense **n_pages** masks
+  • **ADR-018 / ADR-019**: **PagedStatePool** co-hosts Hybrid SSM/SSD & streaming SNN **SpikingStateSlot**; **OnlineSubgraphAndRecSysHook** serves GNN subgraphs & DLRM **FusedRaggedEmbedding** via L1 **05** caches
 endlegend
 
 @enduml
