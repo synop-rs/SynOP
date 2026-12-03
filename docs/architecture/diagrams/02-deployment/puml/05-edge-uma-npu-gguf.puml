@@ -1,38 +1,39 @@
 @startuml SynOP_Deploy_05_Edge_UMA_NPU_GGUF
-title SynOP Deployment 05 — Edge / Apple Silicon UMA / Local NPU Device (Zero-Copy Unified Memory & GGUF mmap)
+title SynOP Deployment 05 — Edge / Apple Silicon UMA / Local NPU Device (4-Tier UMA, GGUF mmap & Standalone AOT) (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
 node "Edge / Desktop / Mobile SoC (e.g. Apple M-Series / Snapdragon / Edge AI Box)" {
 
-  storage "Local NVMe / UFS Flash Storage\n- model.gguf (Q4_K_M / Q6_K / Q8_0)\n- adapter_lora.safetensors\n- model_compiled.dylib / .so (AOT Native)" as FLASH #DCFCE7
+  storage "Local NVMe / UFS Flash Storage\n- model.gguf (Q4_K_M / Q6_K / Q8_0)\n- adapter_lora.safetensors (Orthogonal ParamTransform)\n- Standalone AOT SynopModelContainer (.dylib/.so) +\n  SynopExtOpTable | Cargo Feature Monoid Pruning |\n  include_bytes! MSL (-weak_framework Metal*)" as FLASH #DCFCE7
 
   frame "Unified Physical Memory (UMA — Zero-Copy Shared Address Space)" #FEF3C7 {
-    storage "OS Page Cache mmap Region\n(GGUF v3 BlockQuantized Weights Mapped Read-Only\nZero Upfront Dequantization)" as UMA_GGUF
-    storage "UnifiedBuffer Shared Pool\n(Shared CPU / GPU / NPU Physical Pages\nZero H2D / D2H Copy)" as UMA_POOL
-    storage "Compact Paged KV-Cache & LoRA Slots" as UMA_KV
+    storage "OS Page Cache 64-bit pal::MappedFile Region\n(GGUF v3 BlockQuantized Weights Mapped Read-Only\nZero Upfront Dequantization | QuantLayoutDescriptor)" as UMA_GGUF
+    storage "4-Tier UmaZeroCopyAllocator (Shared Physical Pages)\n(32 Buckets / Power-of-2 | currentAllocatedSize Watermark\n128B Apple Cache-Line Alignment | Zero H2D/D2H Copy)" as UMA_POOL
+    storage "Compact PagedBlockPool KV-Cache & AdapterBank LoRA Slots" as UMA_KV
   }
 
-  frame "SynOP Lightweight Local Process (Single Static Rust Binary or App Lib)" #DBEAFE {
-    component "synop-translate (GGUF v3 mmap Parser +\nEmbedded Tokenizer Codec)" as E_TR
-    component "synop-compute (UnifiedProcessor UMA Mode)\nMLX-Style Lazy Graph + Elementwise Fusion" as E_UP
-    component "synop-model & Lightweight synop-serve\n(Local OpenAI API / In-Proc Mobile SDK)" as E_SRV
-    component "synop-inspect (OnlineReduce Low-Memory Probe)" as E_INSP
+  frame "SynOP Lightweight Local Process (Static Rust Binary / App Lib — Pure L0-L5)" #DBEAFE {
+    component "synop-translate (GGUF v3 64-bit mmap Parser +\nchecked_add/checked_sub Offset Validation |\nis_param/is_buffer | QuantLayoutDescriptor | Tokenizer)" as E_TR
+    component "synop-compute (UnifiedProcessor UMA Mode)\nMLX-Style Lazy Graph + 2D Strip-Packing Fusion\nInlineShapeStrides <=5D + HalEventToken Sync" as E_UP
+    component "synop-model & Lightweight synop-serve\n(NetRegistry/WeightBufferBinder/StateBank |\nLocal OpenAI API / Standalone SynopModelContainer)" as E_SRV
+    component "synop-inspect (OnlineReduce Low-Memory Probe\n0.0% Bypass When ActiveProbeSignature == 0)" as E_INSP
     E_TR --> E_UP
     E_SRV --> E_UP
     E_INSP --> E_UP
   }
 
   node "On-Die Heterogeneous Compute Engines" <<device>> #FEE2E2 {
-    component "Performance CPU Cores (ARM64 NEON + AMX)\nsynop-hal::cpu (CorePartition::Inference)" as SOC_CPU
-    component "Efficiency CPU Cores\nsynop-hal::cpu (CorePartition::Inspect + IO)" as SOC_ECPU
-    component "Integrated GPU (Metal / Vulkan)\nsynop-hal::metal | vulkan\n(Fused GGUF Q4_K Dequant-GEMM Shaders)" as SOC_GPU
-    component "Dedicated NPU / Neural Engine\nsynop-hal::npu\n(Static INT8 / FP8 / INT4 Graph Offload)" as SOC_NPU
+    component "Performance CPU Cores (ARM64 NEON+I8MM + AMX)\nsynop-hal::cpu (CorePartition::Inference | SyncBarrier)" as SOC_CPU
+    component "Efficiency CPU Cores (pal::TopologyAndPin QoS)\nsynop-hal::cpu (CorePartition::Inspect + Io)" as SOC_ECPU
+    component "Integrated GPU (synop-hal::metal | vulkan)\nMetal: 3-Tier Metallib (41>40>basic) | CB<=32 | 2 GiB | MTLSharedEvent\nVulkan 1.2+: Timeline Sem | Push Const | SSBO | CoopMat\n(VK_KHR_cooperative_matrix | Fused GGUF Q4_K Dequant-GEMM)" as SOC_GPU
+    component "Dedicated NPU / Neural Engine\nsynop-hal::npu (DirectML / ANE-CoreML / Vendor NPU)\n(Static INT8 / FP8 / INT4 Subgraph Offload)" as SOC_NPU
   }
 
-  FLASH --> UMA_GGUF : "mmap(PROT_READ)"
+  FLASH --> UMA_GGUF : "64-bit mmap(PROT_READ)"
   E_TR --> UMA_GGUF : "Zero-Copy Block Slice"
 
   E_UP --> SOC_CPU : "Small Ops / Control Flow"

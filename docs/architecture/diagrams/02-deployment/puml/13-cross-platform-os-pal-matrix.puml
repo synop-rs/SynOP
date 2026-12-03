@@ -1,55 +1,63 @@
 @startuml SynOP_Deploy_13_Cross_Platform_OS_PAL_Matrix
-title SynOP Deployment 13 — Cross-Platform OS Isolation Matrix (Linux / Windows / macOS via synop-hal::pal)
+title SynOP Deployment 13 — Cross-Platform OS Isolation Matrix (13-Row synop-hal::pal Firewall: Linux / Windows / macOS) (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-package "100% OS-Agnostic SynOP Stack (Zero cfg(target_os) Branches Allowed)" #DCFCE7 {
-  artifact "synop-ffi (Fixed-Width stdint.h C-ABI — Immune to LP64 vs LLP64)" as FFI_C
-  artifact "L6 synop-framework | L5 synop-serve | L4 synop-model | L3 synop-nn & inspect" as UPPER
-  artifact "L2 synop-tensor | L1 synop-compute (UnifiedProcessor) | L0 CpuDevice & Accelerators" as LOWER
+package "100% OS-Agnostic SynOP Stack (Zero #[cfg(target_os)] Outside synop-hal::pal — CI GATE-02)" #DCFCE7 {
+  artifact "Row 8: synop-ffi (Fixed-Width stdint.h C-ABI — Immune to LP64 vs LLP64 | Pure ucrt)" as FFI_C
+  artifact "L6 synop-framework | L5 synop-serve | L4 synop-model | L3 synop-nn & inspect | synop-translate" as UPPER
+  artifact "L2 synop-tensor | L1 synop-compute | L0 CpuDevice & Accel | Foundation synop-dtype & synop-opschema" as LOWER
   FFI_C --> UPPER
   UPPER --> LOWER
 }
 
-package "Single OS Isolation Firewall: synop-hal::pal (Platform Abstraction Layer)" #DBEAFE {
-  component "pal::FutexWord & TopologyPin\n(32b Wait/Wake | HardPin or P/E QoS)" as P_THR
-  component "pal::Memory, Mmap & SharedMemIpc\n(64B Align | Zero-Copy mmap | Pinned)" as P_MEM
-  component "pal::JitCodeBuffer (W^X Safe)\n(RW -> RX Transition + I-Cache Flush)" as P_JIT
-  component "pal::DynamicLib & AccelProbe\n(Runtime Driver & AOT .so/.dll/.dylib)" as P_LIB
+package "Single OS Isolation Firewall: 13-Row synop-hal::pal (Platform Abstraction Layer)" #DBEAFE {
+  component "Rows 1-2, 10-11: pal::FutexWord, TopologyPin,\nClock, EnvSnapshot & ThreadMeta\n(32b Wait/Wake | HardPin or P/E QoS\nMonotonic Clock | Boot-Once Env Snapshot)" as P_THR
+  component "Rows 3, 7: pal::AlignedMem, 64b MappedFile,\nSharedMemIpc & HandleTransfer\n(2 MiB THP / 128B Apple / 64b mmap\nGPU VMM IPC Cross-Proc HandleTransfer)" as P_MEM
+  component "Row 4: pal::JitCodeBuffer (W^X Safe)\n(RAII RW -> RX Transition + I-Cache Flush)" as P_JIT
+  component "Rows 5-6: pal::DynamicLib & AccelProbe\n(SystemDriver vs SidecarBundle Policy\nVersionedDriverLoader cuGetProcAddress_v2\n$ORIGIN / SYSTEM32+DLL_LOAD_DIR / @loader_path)" as P_LIB
+  component "Rows 9, 12-13: pal::Csprng, CrashDiag & ForkGuard\n(CSPRNG Seed | Async-Signal-Safe CrashDiag\nfork_generation() AtomicU64 + No-GIL Mutex)" as P_SEC
 }
 
-package "Target Operating Systems (Only PAL Touches Kernel Syscalls)" #F1F5F9 {
+package "Target Operating Systems (Only PAL Touches Kernel Syscalls — All 13 Rows per OS)" #F1F5F9 {
 
-  node "Linux (x86_64 / aarch64)\nELF | SysV ABI | LP64" <<executionEnvironment>> as OS_LIN #FEE2E2 {
-    component "Threads / NUMA:\nfutex() + sched_setaffinity + libnuma" as L_THR
-    component "Memory / mmap:\nposix_memalign + mmap + madvise(HUGEPAGE) + mlock" as L_MEM
+  node "Linux (x86_64 / aarch64)\nELF | SysV ABI | LP64 | glibc" <<executionEnvironment>> as OS_LIN #FEE2E2 {
+    component "Threads / NUMA / Clock / Env:\nfutex() + sched_setaffinity + sysfs (/sys/devices/system/node)\nFirst-Touch Slab Init | CLOCK_MONOTONIC / rdtsc | pthread_setname_np" as L_THR
+    component "Memory / 64b mmap / VMM HandleTransfer:\nposix_memalign (2 MiB THP + MADV_HUGEPAGE + 64B Tail)\nmmap + mlock | shm_open / UDS | pidfd_getfd / SCM_RIGHTS / MNNVL" as L_MEM
     component "JIT W^X:\nmmap(RW) -> mprotect(RX) + icache flush" as L_JIT
-    component "Runtime Drivers (dlopen):\nlibcuda.so / libamdhip64.so / libvulkan.so / libtpu.so" as L_DRV
+    component "Runtime Drivers (dlopen + $ORIGIN RPATH):\nlibcuda.so / libamdhip64.so / libvulkan.so.1 / libtpu.so\nlibnccl.so.2 / libnixl.so (Zero OpenMP / Zero Static SDK)" as L_DRV
+    component "CSPRNG / CrashDiag / ForkGuard:\ngetrandom(2) | sigaltstack + async-signal-safe write(2)\npthread_atfork -> FORK_GENERATION (All Accelerators)" as L_SEC
     L_THR -[hidden]-> L_MEM
     L_MEM -[hidden]-> L_JIT
     L_JIT -[hidden]-> L_DRV
+    L_DRV -[hidden]-> L_SEC
   }
 
-  node "Windows (x86_64 / aarch64)\nPE-COFF | MSVC | LLP64" <<executionEnvironment>> as OS_WIN #FEF3C7 {
-    component "Threads / NUMA:\nWaitOnAddress + SetThreadGroupAffinity (>64 Cores)" as W_THR
-    component "Memory / mmap:\n_aligned_malloc + CreateFileMappingW + VirtualLock" as W_MEM
-    component "JIT W^X:\nVirtualAlloc(RW) -> VirtualProtect(RX) + FlushICache" as W_JIT
-    component "Runtime Drivers (LoadLibraryExW):\nnvcuda.dll / amdhip64.dll / vulkan-1.dll / DirectML.dll" as W_DRV
+  node "Windows (x86_64 / aarch64)\nPE-COFF | MSVC Pure ucrt | LLP64" <<executionEnvironment>> as OS_WIN #FEF3C7 {
+    component "Threads / NUMA / Clock / Env:\nWaitOnAddress + SetThreadGroupAffinity (>64 Cores)\nVirtualAllocExNuma | QueryPerformanceCounter | SetThreadDescription" as W_THR
+    component "Memory / 64b mmap / VMM HandleTransfer:\n_aligned_malloc + 64b LARGE_INTEGER CreateFileW / CreateFileMappingW\nVirtualLock | Named SharedMem | DuplicateHandle / CU_MEM_HANDLE_TYPE_WIN32" as W_MEM
+    component "JIT W^X:\nVirtualAlloc(RW) -> VirtualProtect(RX) + FlushInstructionCache" as W_JIT
+    component "Runtime Drivers (LoadLibraryExW — No PATH Mutation):\nLOAD_LIBRARY_SEARCH_SYSTEM32 (nvcuda / amdhip64 / vulkan-1 / DirectML)\nLOAD_LIBRARY_SEARCH_DLL_LOAD_DIR Sidecars | Pure ucrt + SRWLOCK (0 msvcp140)" as W_DRV
+    component "CSPRNG / CrashDiag / ForkGuard:\nBCryptGenRandom | SetUnhandledExceptionFilter + Out-of-Proc MiniDump\nForkGuard Static No-Op (No fork(2))" as W_SEC
     W_THR -[hidden]-> W_MEM
     W_MEM -[hidden]-> W_JIT
     W_JIT -[hidden]-> W_DRV
+    W_DRV -[hidden]-> W_SEC
   }
 
   node "macOS (Apple Silicon / x86_64)\nMach-O | LP64 | UMA" <<executionEnvironment>> as OS_MAC #E0E7FF {
-    component "Threads / P-E Core:\nulock + pthread_set_qos_class_self_np (P vs E Core)" as M_THR
-    component "Memory / UMA mmap:\nposix_memalign + mmap (Shared Pages with Metal)" as M_MEM
-    component "JIT W^X (Apple Silicon):\nmmap(MAP_JIT) + pthread_jit_write_protect_np + icache" as M_JIT
-    component "Runtime Drivers (dlopen):\nMetal.framework / CoreML-ANE / MoltenVK" as M_DRV
+    component "Threads / P-E QoS / Clock / Env:\nulock + pthread_set_qos_class_self_np (P-Core vs E-Core)\nsysctl hw.perflevel* | mach_continuous_time | pthread_setname_np" as M_THR
+    component "Memory / 128B UMA mmap / HandleTransfer:\nposix_memalign (128B Apple Cache-Line) + mmap (Metal Shared Pages)\nshm_open / Mach VM / IOSurface Handles" as M_MEM
+    component "JIT W^X (Apple Silicon):\nmmap(MAP_JIT) + pthread_jit_write_protect_np(0/1) + sys_icache_invalidate" as M_JIT
+    component "Runtime Drivers (@loader_path + Weak-Link):\n-weak_framework Foundation/Metal/IOKit + include_bytes! MSL\nCoreML-ANE / MoltenVK | Hardened Runtime + codesign (0 OpenMP)" as M_DRV
+    component "CSPRNG / CrashDiag / ForkGuard:\nCCRandomGenerateBytes | sigaltstack + write(2) / Mach Exception Port\npthread_atfork -> FORK_GENERATION (MPS / Metal Symmetric)" as M_SEC
     M_THR -[hidden]-> M_MEM
     M_MEM -[hidden]-> M_JIT
     M_JIT -[hidden]-> M_DRV
+    M_DRV -[hidden]-> M_SEC
   }
 }
 
@@ -57,12 +65,13 @@ LOWER --> P_THR
 LOWER --> P_MEM
 LOWER --> P_JIT
 LOWER --> P_LIB
+LOWER --> P_SEC
 
 P_THR --> OS_LIN : "linux.rs"
 P_MEM --> OS_LIN
 P_JIT --> OS_WIN : "windows.rs"
 P_LIB --> OS_WIN
-P_THR --> OS_MAC : "macos.rs"
+P_SEC --> OS_MAC : "macos.rs"
 P_LIB --> OS_MAC
 
 @enduml

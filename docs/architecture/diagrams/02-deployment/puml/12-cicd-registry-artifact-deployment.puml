@@ -1,48 +1,49 @@
 @startuml SynOP_Deploy_12_CICD_Registry_Artifact_Deployment
-title SynOP Deployment 12 — CI/CD Build Matrix, Native Compiler Artifacts (DLL/SO/Wheel) & Target Runtimes
+title SynOP Deployment 12 — CI/CD Build Matrix, Native Compiler Artifacts (DLL/SO/Wheel) & Target Runtimes (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-node "GitHub Actions CI/CD Runners (Linux / macOS / Windows)" <<server>> as CI #F1F5F9 {
-  artifact "Git Monorepo (synop-rs/SynOP)\nCargo Workspace (11 Crates + synop Facade)" as REPO
-  component "Native Compiler & Packaging Toolchain\n(rustc + maturin + cbindgen + jextract Panama FFM)" as BUILD
-  component "Architecture & ABI Verification Gate\n(DAG Purity / SoftFloat Bit-Exact / Parallel-CPU /\nC-ABI & JIT FnPtr Cross-Lang / DLPack Check)" as GATE
+node "GitHub Actions CI/CD Runners (Linux x64/arm64 | macOS arm64 | Windows x64/arm64)" <<server>> as CI #F1F5F9 {
+  artifact "Git Monorepo (synop-rs/SynOP)\nCargo Workspace (12 Crates incl. synop-opschema + synop Facade)" as REPO
+  component "Native Compiler & Packaging Toolchain\n- Cargo Workspace + Maturin + cbindgen + jextract Panama FFM\n- Single OUT_DIR build.rs + cargo xtask codegen --check (0 Tree Pollution)\n- const CORE_OP_TABLE & synop_runtime_init() (0 whole-archive / 0 .init_array)\n- 100% CARGO_CFG_TARGET_* Cross-Compile | Same-Commit cargo-pgo + llvm-bolt\n- AArch64: max-page-size=0x10000 (64 KiB) | --stub-group-size=0x2000000 (32 MiB)\n  + -C force-frame-pointers=yes" as BUILD
+  component "Architecture, Portability & ABI Verification Gates (GATE-01..GATE-10)\n- Strict 12-Crate Acyclic DAG | SoftFloat Bit-Exact | Parallel-CPU Zero-OpenMP\n- clang -std=c99 -pedantic / clang++ -std=c++20 Compile + Golden synop.h Diff\n- AST #[synop_abi(since)] Linter | <=512 Symbol 3-OS Export Map | DLPack v1.3\n- 3-OS RPATH & Sign Audit (readelf $ORIGIN / otool @loader_path & codesign / dumpbin)\n- Zero #[cfg(target_os)] Outside synop-hal::pal | 0 L6 Symbols in Core libsynop DSO\n- Zero msvcp140.dll (Pure ucrt) | Zero OpenMP | Zero Static Vendor SDK" as GATE
   REPO --> BUILD
   BUILD --> GATE
 }
 
 package "Artifact Registries (Versioned Native & Language Packages)" #FEF3C7 {
   database "crates.io (Rust)" as R_CRATE {
-    artifact "synop (Facade) + 11 Layer Crates" as A_CRATE
+    artifact "synop (Facade) + 12 Layer Crates\n(incl. Foundation synop-dtype & synop-opschema)" as A_CRATE
   }
   database "PyPI (OIDC Trusted Publishing)" as R_PYPI {
-    artifact "synop-rs wheels:\nmanylinux x86_64/arm64\nmacOS arm64 | Windows x64 | sdist" as A_PYPI
+    artifact "synop-rs wheels (PEP 703 No-GIL):\nmanylinux_2_28 x86_64/aarch64\nmacOS arm64 | Windows x64/arm64 (ucrt) | sdist" as A_PYPI
   }
   database "Maven Central & Native Releases" as R_NAT {
-    artifact "synop-java.jar (Panama FFM Bindings)\nlibsynop (.so / .dylib / .dll) + synop.h / .hpp\nAOT Compiled Model Shared Libraries" as A_NAT
+    artifact "synop-java.jar (Panama FFM Bindings)\nlibsynop (.so/.dylib/.dll, <=512 Symbols, 0 L6) + synop.h/.hpp\nStandalone AOT SynopModelContainer & SynopExtOpTable" as A_NAT
   }
   database "OCI Container Registry (GHCR)" as R_OCI {
-    artifact "synop-serve:cuda-12.8\nsynop-serve:rocm | tpu\nsynop-serve:cpu-avx512" as A_OCI
+    artifact "synop-serve:cuda-12.8 | rocm | tpu\nsynop-serve:cpu-avx512 | cpu-arm64-sve\n(Runtime pal::DynamicLib Driver Discovery)" as A_OCI
   }
 }
 
 package "Production & Developer Target Environments" #DCFCE7 {
   node "Pure Rust Native Binary / Embedded" <<executionEnvironment>> as E_RS {
-    component "Static Link (Tensor-Only or Full Stack)" as C_RS
+    component "Static rlib Link (Tensor-Only, Core L0..L5, or +feature:framework)" as C_RS
   }
   node "Python ML Workstation / Notebook (uv)" <<executionEnvironment>> as E_PY {
-    component "import synop (No-GIL + JIT FnPtr + DLPack)" as C_PY
+    component "import synop (CPython 3.11-3.14t PEP 703 + JIT FnPtr + DLPack v1.3)" as C_PY
   }
   node "JVM Production Service (JDK 22+)" <<executionEnvironment>> as E_JV {
-    component "synop-java + libsynop.dll/.so (Panama FFM)" as C_JV
+    component "synop-java + libsynop.dll/.so/.dylib (Panama FFM + Arena Pin)" as C_JV
   }
-  node "C / C++ Real-Time / Edge Binary" <<executionEnvironment>> as E_CP {
-    component "synop.hpp + libsynop.dll/.so + AOT model.dll/.so" as C_CP
+  node "C / C++20 Real-Time / Edge Binary" <<executionEnvironment>> as E_CP {
+    component "8B synop.hpp + Pure C99 libsynop + Standalone SynopModelContainer" as C_CP
   }
   node "Kubernetes / Bare-Metal AI Cluster" <<executionEnvironment>> as E_K8S {
-    component "synop-serve Pods + Device Plugin\n+ Mounted NVMe (GGUF / safetensors)\n+ L6 Framework Governance Controller" as C_K8S
+    component "synop-serve Pods + Device Plugin\n+ Mounted NVMe (GGUF / safetensors / .pt2)\n+ L6 synop-framework Governance Controller" as C_K8S
   }
 }
 

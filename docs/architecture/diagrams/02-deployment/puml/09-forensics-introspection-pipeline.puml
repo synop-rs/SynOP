@@ -1,49 +1,50 @@
 @startuml SynOP_Deploy_09_Forensics_Introspection_Pipeline
-title SynOP Deployment 09 — Dedicated Model Introspection & Param/Grad Matrix Forensics (Zero-Copy Binary ABI)
+title SynOP Deployment 09 — Dedicated Model Introspection & Param/Grad Matrix Forensics (Zero-Copy Binary ABI) (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
 node "Active Compute Node (Pure L0 - L5 Execution)" <<device>> as COMP #FEE2E2 {
-  artifact "synop-nn JIT ExecutableProgram\n(Anchored ValueTap / GradTap / InterveneOp)" as JIT_P
-  artifact "Fast Path: CapturePolicy::OnlineReduce\n(In-HBM Top-k Randomized SVD / Norm / SNR / Amax)" as ONL
-  storage "Pinned AsyncOffload Ring Buffer\n(Page-Locked Host RAM, Non-Blocking Drop-on-Full)" as RING
+  artifact "synop-nn JIT / AOT ExecutableProgram\n(ActiveSessionRegistry | ActiveProbeSignature == 0: 0.0% Bypass\nAnchored ValueTap / GradTap(PreSync|PostSync) / BarrierReduce)" as JIT_P
+  artifact "Fast Path: CapturePolicy::OnlineReduce\n(All-Precision MTA ReduceOp::Max 1-Bit NaN/Inf Mask\nSingle-Pass N-Shadow SQNR FP32+eps | Welford & Histograms\nIn-HBM Top-k Randomized SVD / Norm / Amax)" as ONL
+  storage "AsyncOffloadRingBridge & EventAndHwTelemetryCollector\n(Dedicated DMA Stream | K-in-Flight TransferTicketId(u64)\nChunked TLS ThreadLocalSubqueue (512-ID EventBlock)\nEarly HES + CuspyBuffers LIFO | 6-State FSM (DeviceStopped)\nRCU ArcSwap<UnwindTable> DWARF | Non-Blocking Drop-on-Full)" as RING
   component "CpuDevice::CorePartition::Inspect\n(Pinned Physical Cores — Strict Latency Isolation)" as LOC_CPU
 
   JIT_P --> ONL : "KB-Scale Inline Metrics"
-  JIT_P --> RING : "Event-Gated Async D2H\n(Selected Param/Grad Matrices)"
+  JIT_P --> RING : "HalEventToken-Gated Async D2H\n(K-in-Flight TransferTicketId)"
   RING --> LOC_CPU : "Zero-Stall Local SVD / Conflict / SQNR"
 }
 
 node "Dedicated Forensics & Analysis Cluster (Heavy Offline / Near-Real-Time)" <<server>> as FCLU #FEF9C3 {
-  artifact "synop-inspect Distributed Analyzer Workers\n- ParamMatrixGeometry (Exact SVD / MP-ESD / Subspace Angle)\n- GradientDynamics (Full Grad Matrix Rank / Task Conflict)\n- HigherOrderGeometry (JVP+VJP Jacobian & Hessian Top-k)\n- ActivationQuantForensics (Layer SQNR -> Mixed-Precision Plan)" as F_WORK
-  artifact "Standalone synop-tensor::linalg Engine\n(GPU / Parallel-CPU BLIS + SVD)" as F_LALG
-  artifact "Zero-Copy Binary Telemetry Emitter\n(repr(C) Structs / Arrow C Data / IPC Shared Mem)" as F_BIN
+  artifact "synop-inspect Distributed Analyzer Workers (IProbeSessionStream)\n- ParamMatrixGeometry ((PathId, BufferRole) Attribution / Exact SVD / MP-ESD)\n- GradientDynamics (PreSync/PostSync Grad Rank / Task Conflict / MTA Mask)\n- HigherOrderGeometry (08::IDiffOracle linearize_jvp / chunk_vmap_vjp)\n- ActivationQuantForensics (N-Shadow SQNR -> 08::RematCostProfile DIP / _field_union)\n- CollectiveFlightRecord Arrow/Parquet Offline Deadlock Analyzer" as F_WORK
+  artifact "Standalone synop-tensor::linalg Engine\n(GPU / Parallel-CPU BLIS + RandomizedSpectralEngine / SVD)" as F_LALG
+  artifact "Zero-Copy Binary Telemetry Emitter\n(repr(C) SynopCaptureChunkHeader SoA / Arrow C Data\nOptional Streaming Perfetto .pftrace.gz | IPC Shared Mem)" as F_BIN
 
   F_WORK --> F_LALG
   F_WORK --> F_BIN
 }
 
 package "L6 Governance, Storage & Native Multi-Language Clients" #DBEAFE {
-  database "Spectral & Forensics Archive\n(Columnar Arrow / Parquet Binary Store)" as F_DB
-  node "L6 synop-framework ControlPlane" <<server>> as F_CP {
-    artifact "PolicyEngine & ControlTransaction" as F_POL
+  database "Spectral & Forensics Archive\n(Columnar Arrow / Parquet Binary Store +\nCollectiveFlightRecord Deadlock Archive)" as F_DB
+  node "L6 synop-framework ControlPlaneRuntime" <<server>> as F_CP {
+    artifact "PolicyGuardEngine & ControlTransactionManager\n(mTLS / UDS Binary Control Plane)" as F_POL
   }
   node "Native Research Clients\n(Python PyO3 / Java Panama / C++)" <<executionEnvironment>> as F_UI {
-    artifact "synop-ffi Binary Reader\n(Direct repr(C) / Arrow C / DLPack View)" as F_DEC
+    artifact "synop-ffi Binary Reader\n(Direct repr(C) / Arrow C / DLPack v1.3 View)" as F_DEC
   }
 }
 
-ONL --> F_BIN : "Binary Metric Stream"
+ONL --> F_BIN : "Binary Metric Stream\n(MTA ReduceOp::Max / N-Shadow SQNR)"
 LOC_CPU --> F_BIN : "Local Forensic Fragments"
-RING ..> F_WORK : "RDMA / Shared-Mem Raw Matrix Stream"
+RING ..> F_WORK : "RDMA / Shared-Mem Raw Matrix Stream\n(IProbeSessionStream)"
 
-F_BIN --> F_DB : "Zero-Copy Arrow Columnar Write"
-F_BIN --> F_POL : "Real-Time Anomaly Signal"
+F_BIN --> F_DB : "Zero-Copy SoA Arrow Columnar Write"
+F_BIN --> F_POL : "Real-Time Anomaly Signal\n(mTLS / UDS repr(C))"
 F_BIN --> F_DEC : "Direct Native Memory / IPC Stream"
 F_DB --> F_DEC : "Historical Trajectory Query"
 
-F_POL --> JIT_P : "PrecisionHandle:\nPromote Dtype / GradProjectOut / Steer"
+F_POL --> JIT_P : "PrecisionHandle & StepBoundaryMarker\n(L6 -> L3b Push Only | No L3b L6-Spying)"
 
 @enduml

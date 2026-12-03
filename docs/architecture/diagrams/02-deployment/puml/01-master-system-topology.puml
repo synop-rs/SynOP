@@ -1,91 +1,92 @@
 @startuml SynOP_Deploy_01_Master_Topology
-title SynOP Deployment 01 — End-to-End 4-Tier System Master Topology (v1.1)
+title SynOP Deployment 01 — End-to-End 4-Tier System Master Topology (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
 package "Tier 1: Multi-Language Host Runtimes (Compiler / DLL / JIT Native ABI)" #E0E7FF {
-  node "Python Host (CPython 3.10-3.13)" <<executionEnvironment>> as PY_HOST {
-    artifact "synop-rs.whl (PyO3 No-GIL + AST->IR)" as PY_WHL
-    artifact "DLPack v1.0 / Arrow C Zero-Copy" as PY_DL
+  node "Python Host (CPython 3.11-3.14t PEP 703 No-GIL)" <<executionEnvironment>> as PY_HOST {
+    artifact "synop-rs.whl (PyO3 gil_used=false +\nPythonAstControlFlowRewriter)" as PY_WHL
+    artifact "DLPack v1.3 + Fast C Exchange API /\nArrow C Zero-Copy + PyBuffer Lock" as PY_DL
     component "PyTorch / JAX / TF / HF" as PY_ML
     PY_ML --> PY_DL
     PY_DL --> PY_WHL
   }
   node "JVM Host (JDK 22+ Panama FFM)" <<executionEnvironment>> as JVM_HOST {
-    artifact "synop-java.jar (SymbolLookup -> JIT/AOT FnPtr)" as JV_JAR
-    artifact "libsynop.dll / .so + AOT model.dll / .so" as JV_SO
-    storage "Off-Heap MemorySegment Arena" as JV_MEM
+    artifact "synop-java.jar (Pure C99 synop.h ->\nJIT/AOT FnPtr + synop_abi_handshake)" as JV_JAR
+    artifact "Core libsynop.dll/.so (0 L6 Symbols) +\nStandalone AOT SynopModelContainer" as JV_SO
+    storage "Off-Heap MemorySegment Arena\n(Pinned via ExternalDeleterLifecycleGuard)" as JV_MEM
     JV_JAR --> JV_MEM
     JV_JAR --> JV_SO
   }
-  node "Native C / C++ Host" <<executionEnvironment>> as CPP_HOST {
-    artifact "synop.h / synop.hpp (C-ABI IR Builder)" as CP_H
-    artifact "libsynop.dll / .so + AOT model.dll / .so" as CP_SO
+  node "Native C / C++20 Host" <<executionEnvironment>> as CPP_HOST {
+    artifact "Pure C99 synop.h (<=512 Ordinals) +\n8B -fno-rtti/-fno-exceptions synop.hpp" as CP_H
+    artifact "Core libsynop.dll/.so (0 L6 Symbols, ucrt) +\nStandalone AOT SynopModelContainer" as CP_SO
     CP_H --> CP_SO
   }
 }
 
 package "Tier 2: L6 Framework Governance & L5 Serving Gateway" #DBEAFE {
-  node "L6 synop-framework Governance Node\n(Sole Owner of Training / RL / Checkpointing / Rollback)" <<server>> as FW_NODE {
-    artifact "ControlPlane & Workflow Plugins\n(Supervised Train / Distill / Optional RL Plugin)" as GW_FW
-    artifact "CheckpointLifecycleManager & ControlTransaction\n(Sharded Persistence / Versioning / Atomic Rollback)" as GW_CKPT
+  node "L6 synop-framework Governance Node\n(Sole Owner of Training / RL / Checkpointing / Rollback — INV-5)" <<server>> as FW_NODE {
+    artifact "ControlPlaneRuntime (mTLS/UDS) & Workflows\n(StepAction | DynamicLossScaler | OrderedSequencer\nElasticRendezvousPlugin | WorkerWatchdogPlugin | OptionalRlWorkflowPlugin)" as GW_FW
+    artifact "CheckpointLifecycleManager & ControlTransactionManager\n(Zero-GIL Rust DCP | Zero-Pickle SHA-256 CAS | Atomic Rollback)" as GW_CKPT
     GW_FW --> GW_CKPT
   }
   node "L5 synop-serve Gateway Node (Pure Inference)" <<server>> as SRV_NODE {
     artifact "OpenAI HTTP-SSE / gRPC / In-Proc DLL Entry" as GW_API
-    artifact "Global BatchScheduler & Adapter Router" as GW_SRV
+    artifact "Global BatchScheduler, PageLeaseGuard & AdapterBank Router" as GW_SRV
     GW_API --> GW_SRV
   }
   GW_FW --> GW_SRV : "PrecisionHandle /\nAdapter & QuantPlan"
 }
 
 package "Tier 3: Heterogeneous Physical Compute Tier (L0 - L4 Pure Runtime)" #FEE2E2 {
-  node "Multi-GPU Server Nodes\n(Dual-Socket CPU + NVLink GPU 0..7)" <<device>> as GPU_CLU {
-    artifact "UnifiedProcessor + synop-hal::cuda/rocm" as G_RT
-    artifact "synop-hal::cpu (CorePartition: Infer / Inspect)" as G_CPU
+  node "Multi-GPU Server Nodes\n(Dual-Socket CPU + NVLink/NVSwitch GPU 0..7)" <<device>> as GPU_CLU {
+    artifact "UnifiedProcessor (VMM / CuTe MeshLayout) +\nsynop-hal::cuda/rocm (7-Variant StreamRole)" as G_RT
+    artifact "synop-hal::cpu (CorePartition: Infer / Inspect / Io)" as G_CPU
     G_RT --> G_CPU
   }
   node "Cloud TPU Pod Slices\n(Host VM + TPU Chips + ICI Torus)" <<device>> as TPU_CLU {
-    artifact "UnifiedProcessor + synop-hal::tpu (PJRT)" as T_RT
-    artifact "synop-translate (StableHLO Compiler Bridge)" as T_TR
+    artifact "UnifiedProcessor + synop-hal::tpu\n(pal::DynamicLib PJRT libtpu.so)" as T_RT
+    artifact "synop-translate (StableHLO +\nDialectVerifier / IrVersionUpgrader)" as T_TR
     T_TR --> T_RT
   }
   node "Edge / Desktop UMA & NPU Nodes\n(Apple Silicon / Mobile / AI NPU)" <<device>> as EDGE_CLU {
-    artifact "UnifiedProcessor (Zero-Copy UMA)" as E_RT
-    artifact "synop-hal::metal / vulkan / npu" as E_HAL
-    artifact "GGUF v3 Zero-Copy mmap" as E_GGUF
+    artifact "UnifiedProcessor (4-Tier UmaZeroCopyAllocator)" as E_RT
+    artifact "synop-hal::metal / vulkan 1.2+ / npu" as E_HAL
+    artifact "GGUF v3 64-bit mmap +\nStandalone SynopModelContainer" as E_GGUF
     E_GGUF --> E_RT
     E_RT --> E_HAL
   }
-  cloud "Collective & KV Transfer Fabric\n(NVLink / InfiniBand-RDMA / RoCE / ICI)" as FAB #FEF3C7
+  cloud "Collective & Disaggregated KV Fabric\n(ISymmetricMemoryBackend NVSwitch SHARP |\nIRdmaTransportBackend Batch Scatter-Gather | ICI)" as FAB #FEF3C7
 }
 
 package "Tier 4: Model Binary Storage & L6 Checkpoint / Forensics Vault" #DCFCE7 {
-  database "Weight & Compiled Artifact Store\n(NVMe-oF / S3 / HF Hub:\nsafetensors / GGUF v3 / SavedModel / Orbax / AOT .so-.dll)" as W_DB
-  database "L6 Checkpoint & Forensics Store\n(L6 Managed Checkpoints & Rollback Snapshots /\nArrow-Parquet Param & Grad Spectral Archive)" as F_DB
+  database "Weight & Compiled Artifact Store\n(NVMe-oF / S3 / HF Hub:\nsafetensors / Zero-Pickle .pt2 / GGUF v3 /\nOrbax / Standalone AOT .so-.dll-.dylib)" as W_DB
+  database "L6 Checkpoint & Forensics Vault\n(Immutable ckpt_v{ver} + SHA-256 SynopCheckpointManifestHeader CAS /\nArrow-Parquet Spectral & CollectiveFlightRecord Deadlock Archive)" as F_DB
 }
 
 PY_WHL --> GW_API : "In-Proc / gRPC"
 JV_SO --> GW_API : "Direct DLL / gRPC"
 CP_SO --> GW_API : "Direct DLL / gRPC"
-PY_WHL --> GW_FW : "Native C-ABI / PyO3"
+PY_WHL ..> GW_FW : "<<optional feature: framework>>\n(0 L6 symbols in core libsynop)"
 
 GW_SRV --> GPU_CLU : "Disaggregated Inference"
 GW_SRV --> TPU_CLU : "SPMD Inference"
-GW_FW --> GPU_CLU : "L6 Orchestration & Control"
-GW_FW --> TPU_CLU : "L6 Orchestration & Control"
+GW_FW --> GPU_CLU : "L6 Orchestration & mTLS Control"
+GW_FW --> TPU_CLU : "L6 Orchestration & mTLS Control"
 GW_FW --> EDGE_CLU : "QuantPlan / AOT Artifact"
 
-GPU_CLU <--> FAB : "NCCL / RDMA"
+GPU_CLU <--> FAB : "ISymmMem / Batch RDMA"
 TPU_CLU <--> FAB : "PJRT / ICI / DCN"
 
-W_DB --> GPU_CLU : "Zero-Copy mmap / Stream"
+W_DB --> GPU_CLU : "64-bit mmap / PinnedStagingRing"
 W_DB --> TPU_CLU : "Sharded Load"
-W_DB --> EDGE_CLU : "GGUF mmap"
+W_DB --> EDGE_CLU : "GGUF v3 mmap"
 
 GPU_CLU --> F_DB : "Binary Arrow/C Metrics"
-GW_CKPT <--> F_DB : "L6 Checkpoint & Rollback I/O"
+GW_CKPT <--> F_DB : "L6 Zero-Pickle CAS & Rollback I/O"
 
 @enduml

@@ -1,8 +1,9 @@
 @startuml SynOP_Deploy_08_Serving_Disaggregated_Prefill_Decode
-title SynOP Deployment 08 — Production Serving Cluster (Disaggregated Prefill / Decode + Multi-LoRA + Live Telemetry)
+title SynOP Deployment 08 — Production Serving Cluster (Disaggregated Prefill / Decode + Multi-LoRA + Live Telemetry) (v1.3)
 
 skinparam shadowing false
 skinparam roundcorner 6
+skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
 node "Edge Load Balancer & API Gateway Tier" <<server>> as LB #DBEAFE {
@@ -15,23 +16,23 @@ node "Edge Load Balancer & API Gateway Tier" <<server>> as LB #DBEAFE {
 
 package "Prefill Pool (Compute-Bound Nodes — TTFT Optimized)" #FEE2E2 {
   node "Prefill Node 1..P" <<device>> as PRE {
-    artifact "synop-serve EngineCore (Chunked Prefill Scheduler)" as P_SCH
+    artifact "synop-serve EngineCore\n(Chunked Prefill Scheduler | Pure L5 Inference)" as P_SCH
     artifact "Model Backbone (FP8 TensorCore / BF16 JIT)" as P_MOD
-    artifact "Local Prefix Radix KV Store" as P_KV
+    artifact "PagedBlockPool & Prefix Radix KV Store\n(Boot-Time 1x KV Slab RDMA MR Registration\nPageLeaseGuard(DMA_READ) — Eviction Sealed)" as P_KV
     P_SCH --> P_MOD
     P_MOD --> P_KV
   }
 }
 
-cloud "RDMA / NVLink KV-Cache Transfer Fabric\n(Direct Page-to-Page Block Migration)" as KV_FAB #FEF3C7
+cloud "03::IRdmaTransportBackend KV Fabric\n(pal::DynamicLib: libnixl / libmooncake / libibverbs\ncache_peer_endpoint 1x | mTLS/HMAC VerifiedRemoteSlabGrant\nContiguous submit_batch | Peer-Isolated TransportAborted)" as KV_FAB #FEF3C7
 
 package "Decode Pool (Bandwidth-Bound Nodes — TPOT Optimized)" #E0F2FE {
   node "Decode Node 1..D" <<device>> as DEC {
-    artifact "synop-serve EngineCore (Continuous Decode Batching)" as D_SCH
-    artifact "PagedStatePool\n(Paged KV BlockTable + Prefix Cache + Hybrid SSM Slots)" as D_KV
-    artifact "AdapterBank (Multi-LoRA Hot-Swap Batched GEMM)" as D_LORA
-    artifact "SpeculativeCoordinator (Draft + Target Net)" as D_SPEC
-    artifact "LiveTelemetrySidecar\n(Sampled 1% ProbePlan -> CorePartition::Inspect)" as D_TEL
+    artifact "synop-serve EngineCore\n(Continuous Decode Batching | CQ/eventfd SeqLayerReady\n0 ms Admission | Peer-Isolated Reschedule)" as D_SCH
+    artifact "PagedBlockPool & PagedStatePool\n(Boot-Time 1x KV Slab MR | PageLeaseGuard(DMA_WRITE)\nPagedBlockMaskView + Prefix Cache + Hybrid SSM Slots)" as D_KV
+    artifact "AdapterBank (Orthogonal ParamTransform\nLossless Multi-LoRA Hot-Swap Batched GEMM)" as D_LORA
+    artifact "SpeculativeDecodeCoordinator\n(Draft + Target Net | PageLeaseGuard-Aware Rewind)" as D_SPEC
+    artifact "LiveTelemetrySidecar\n(Sampled 1% ActiveProbeSignature -> CorePartition::Inspect)" as D_TEL
     D_SCH --> D_KV
     D_SCH --> D_LORA
     D_SCH --> D_SPEC
@@ -39,22 +40,23 @@ package "Decode Pool (Bandwidth-Bound Nodes — TPOT Optimized)" #E0F2FE {
   }
 }
 
-node "Serving Governance & Forensics Node" <<server>> as GOV #ECFCCB {
-  artifact "synop-framework (ServeGovernanceFramework)" as SGOV
-  artifact "PolicyEngine (Latency SLA / Drift / Outlier Guard)" as SPOL
+node "Serving Governance & Forensics Node (L6 Sole Owner)" <<server>> as GOV #ECFCCB {
+  artifact "synop-framework (ServeGovernanceWorkflow)" as SGOV
+  artifact "PolicyGuardEngine (Latency SLA / Drift / Outlier Guard)" as SPOL
   database "Adapter Store (LoRA safetensors) & Telemetry TSDB" as SDB
   SGOV --> SPOL
   SPOL --> SDB
 }
 
 CODEC --> P_SCH : "Tokenized Prompts"
-P_KV --> KV_FAB : "Zero-Copy KV Page Push"
-KV_FAB --> D_KV : "Mapped Remote KV Pages"
+P_KV --> KV_FAB : "Contiguous submit_batch\n(PageLeaseGuard DMA_READ)"
+KV_FAB --> D_KV : "mTLS VerifiedRemoteSlabGrant\n(PageLeaseGuard DMA_WRITE)"
+KV_FAB ..> D_SCH : "CQ / eventfd SeqLayerReady\n(0 ms Admission | TransportAborted)"
 D_SCH --> GW : "Token Stream (SSE / gRPC)"
 
-D_TEL --> SPOL : "Zero-Stall Activation/Logit Telemetry"
-SGOV --> D_LORA : "Hot-Swap / Evict LoRA Adapter"
-SGOV --> P_MOD : "Dynamic QuantPlan / Quota Update"
-SDB --> D_LORA : "Adapter Load"
+D_TEL --> SPOL : "Zero-Stall Activation / Logit Telemetry"
+SGOV --> D_LORA : "Orthogonal ParamTransform\nHot-Swap / Evict LoRA"
+SGOV --> P_MOD : "Dynamic PrecisionMap / Quota Update"
+SDB --> D_LORA : "Adapter Load (Zero-Copy mmap)"
 
 @enduml
