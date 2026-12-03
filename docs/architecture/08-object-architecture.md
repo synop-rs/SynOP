@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–9 Complete (`01`–`27` Foundation + L0–L3a Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–9: `01`–`27` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–10 Complete (`01`–`30` Foundation, L0–L3a & L3b Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–10: `01`–`30` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–9 (`01`–`27`, Complete: Foundation + L0–L3a)
+### 2.1 Completed Atomic Views — Waves 1–10 (`01`–`30`, Complete)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -50,13 +50,15 @@
 | **25** | **`RematPlanner` 3-Tier Pure Rust Solver (Dinic + Hirschberg + Revolve), `StatelessPrng` & `12→08` DIP** | [puml](diagrams/04-object/puml/25-remat-planner-3tier-solver-and-dip-cost-profile.puml) | [png](diagrams/04-object/rendered/25-remat-planner-3tier-solver-and-dip-cost-profile.png) | `t = plan 4` | `08::autograd` · `12::inspect` *(DIP)* | `ADR-011` · `ADR-018` · `CA-06` · `GATE-01` |
 | **26** | **`FlexAttention` BCSR `BlockMaskSpec`, First-Class `RegionId` Mods & Unified $\ln$ `AuxOutput`** | [puml](diagrams/04-object/puml/26-flex-attention-bcsr-block-mask-and-ln-aux-output.puml) | [png](diagrams/04-object/rendered/26-flex-attention-bcsr-block-mask-and-ln-aux-output.png) | `t = attn 24` | `07::nn` · `09::jit` | `ADR-010` · `ADR-017` · `CA-04` · `R4` |
 | **27** | **`MoE` Expert Parallelism (`MoeRouter` 16B Pre-Validation, `RaggedOffsets`, `AllToAll` & `scaled_grouped_mm`)** | [puml](diagrams/04-object/puml/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.puml) | [png](diagrams/04-object/rendered/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.png) | `t = moe 24` | `05::mesh` · `06::tensor` · `07::nn` | `ADR-012` · `ADR-019` · `Q3` |
+| **28** | **`ActiveSessionRegistry` (0 L6 Spy), Lock-Free `ThreadLocalSubqueue` & `PinnedStagingRing(K=3)` DMA Offload** | [puml](diagrams/04-object/puml/28-active-session-registry-lockfree-subqueue-and-dma-offload.puml) | [png](diagrams/04-object/rendered/28-active-session-registry-lockfree-subqueue-and-dma-offload.png) | `t = step 1024` | `05::memory` · `10::inspect` | `INV-4` · `INV-5` · `ADR-013` · `P2` · `P7a` |
+| **29** | **`GradTap(PreSync)` 1-Bit MTA, `AllocTagRecord`, Single-Pass N-Shadow SQNR & `Arrow-SoA` Chunk** | [puml](diagrams/04-object/puml/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.puml) | [png](diagrams/04-object/rendered/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.png) | `t = step 1024` | `10`–`12::inspect` | `INV-5` · `ADR-013` · `CA-03` · `G1` · `G5` · `F6` |
+| **30** | **Matrix-Free Higher-Order Differential Geometry (`linearize_jvp`, `hvp_fn`, `chunk_vmap_vjp` Fisher & Lanczos ESD)** | [puml](diagrams/04-object/puml/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml) | [png](diagrams/04-object/rendered/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.png) | `t = win 16` | `06::tensor` · `08::nn` · `10` · `12::inspect` | `ADR-011` · `ADR-013` |
 
-### 2.2 Waves 10–21 — Layer-Ordered Atomic Roadmap (`28`–`64`, Scheduled)
+### 2.2 Waves 11–21 — Layer-Ordered Atomic Roadmap (`31`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L3b Inspect (`10`–`12`)** | `28`–`31` | 4 | `28` `ActiveSessionRegistry`·락프리 큐·`PinnedStagingRing` DMA · `29` `GradTap` 1-bit MTA·N-Shadow SQNR·`Arrow-SoA` · `30` Matrix-Free 고차 기하(JVP/HVP/Fisher/Lanczos) · `31` C-ABI `AnalyzerPluginVTable` |
-| **L4 Model (`13`)** | `32`–`33` | 2 | `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank` |
+| **L3b Tail & L4 Model (`12`–`13`)** | `31`–`33` | 3 | `31` C-ABI `AnalyzerPluginVTable` (`_field_union` + `Arrow-SoA`) · `32` `NetRegistry`·`AliasGroupId`·`AdapterBank` · `33` 4도메인 `PrecisionMapManager` & 4종 `StateBank` |
 | **L5 Serve (`14`–`15`)** | `34`–`39` | 6 | `34` `PrefixRadixCache` & `ChunkedPrefill`/`Decode` · `35` Disaggregated Prefill→Decode RDMA KV 전송 · `36` `PeerIsolatedTransportAborted` 장애 회수 & `PagedStatePool` · `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar` |
 | **Interop-1/2 (`16`–`18`)** | `40`–`47` | 8 | `40` Zero-Pickle `.pt2` & GGUF v3 mmap · `41` `IrVersionUpgrader` & `EquivalenceVerifier` · `42` C99 `libsynop`·C++20 RAII·`EDEL` GPU UAF 봉쇄 · `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
 | **L6 Framework (`19`–`20`)** | `48`–`54` | 7 | `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
@@ -64,7 +66,7 @@
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.27)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.30)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -200,3 +202,17 @@
 - **다이어그램**: [27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.puml](diagrams/04-object/puml/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.puml) ([PNG](diagrams/04-object/rendered/27-moe-expert-parallelism-ragged-offsets-and-grouped-mm.png))
 - **16B 사전 정렬 검증(`Q3`) & 선형 SSA `AllToAll`**: `01b::ScanSortOps::radix_sort` + `exclusive_scan`이 8개 로컬 엑스퍼트 그룹을 16의 배수로 패딩하고 `GroupedMm16BPreValidator`가 커널 런치 전 `offset[e] % 16 == 0`을 검증한다. 64 MiB 토큰 배치는 선형 SSA `comm.all_to_all.start` → `comm.wait(%tok_22)`로 8개 EP 랭크 간 송수신된다.
 - **단일 런치 융합 GEMM**: `ScaledGroupedMmOp`가 `RaggedOffsets([1024..8192])`를 따라 8개 MXFP8 엑스퍼트를 단일 커널 런치(F32 누적)로 처리하고 대칭 `A2A ↔ A2A`로 역결합한다.
+
+### 3.28 `ActiveSessionRegistry` (0 L6 Spy), Lock-Free `ThreadLocalSubqueue` & `PinnedStagingRing(K=3)` DMA Offload (`28`, `t = step 1024`)
+- **다이어그램**: [28-active-session-registry-lockfree-subqueue-and-dma-offload.puml](diagrams/04-object/puml/28-active-session-registry-lockfree-subqueue-and-dma-offload.puml) ([PNG](diagrams/04-object/rendered/28-active-session-registry-lockfree-subqueue-and-dma-offload.png))
+- **0.0% 미부착 바이패스 & `INV-5` 단방향 경계**: `ActiveSessionRegistry`가 글로벌·TLS 분열(`P2`)을 단일 원자 `active_mask`로 통합하고 L6로부터 단방향 `StepBoundaryMarker(1024)`만 수용한다(`l6_spy_hooks = 0`).
+- **유한 락프리 텔레메트리 & 무스톨 DMA**: 512-ID `EventBlock` 기반 `ThreadLocalSubqueue`와 영속 `Early HES`/`CuspyBuffers` 및 `ArcSwap<UnwindTable>`은 `HostLock → DeviceLock → FreeQueue` 락 순서를 엄수한다. `AsyncOffloadRingBridge`는 단조 64b `TransferTicketId(88)`와 `PinnedStagingRing(K=3)`으로 `StreamRole::DmaOffload`를 통해 `CorePartition::Inspect`에 무스톨 전송한다.
+
+### 3.29 `GradTap(PreSync)` 1-Bit MTA, `AllocTagRecord`, Single-Pass N-Shadow SQNR & `Arrow-SoA` Chunk (`29`, `t = step 1024`)
+- **다이어그램**: [29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.puml](diagrams/04-object/puml/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.puml) ([PNG](diagrams/04-object/rendered/29-grad-tap-mta-nshadow-sqnr-and-arrow-soa-chunk.png))
+- **순수 읽기 전용 MTA & 정적 할당 태그**: `GradTap(PreSync)`과 단일 런치 MTA가 CPU 스레드 로컬 OR(`G5`) 및 분산 `ReduceOp::Max {0,1}`(`G1`)으로 비유한을 검출해 읽기 전용 `MtaGradScanOutput`만 L6에 제공한다. `AllocTagRecord`는 정준 `BufferRole::Grad`와 `(alloc_id, gen)`으로 사후 `SchemaMatcher`/`WeakTensor`(`P4`)를 제거한다.
+- **단일 패스 O(1) N-Shadow SQNR & `Arrow-SoA`**: IR 위빙 N-Shadow가 `FP32` 누적 + $\varepsilon$-가드 + 0-채널 가드(`F6`)로 `sqnr_db = 19.4`를 산출하며(`deepcopy`/FX 재컴파일 0), 모든 결과를 `SynopCaptureChunkHeader` 기반 Zero-Copy `Arrow-SoA` 컬럼 슬라이스로 직송한다.
+
+### 3.30 Matrix-Free Higher-Order Differential Geometry (`linearize_jvp`, `hvp_fn`, `chunk_vmap_vjp` Fisher & Lanczos ESD) (`30`, `t = win 16`)
+- **다이어그램**: [30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml](diagrams/04-object/puml/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.puml) ([PNG](diagrams/04-object/rendered/30-matrix-free-higher-order-jvp-hvp-fisher-and-lanczos.png))
+- **컴파일 SSA 행렬 비생성 2차 미분**: `08::IDiffOracle` 위에서 `JacobianSpectrumProbe`(`linearize_jvp` 1회 프라이멀 재사용, 0B $N \times N$ 행렬), `HessianSharpnessProbe`(퓨전 `hvp_fn [JVP(VJP)]` Lanczos + Marchenko-Pastur ESD 벌크 비교), `FisherApproximationProbe`(`chunk_vmap_vjp(chunk=16)` → `10::ONL` `I_PSTR` 인-HBM 즉시 축약, 0B `.grad_sample`)가 0 그래프 브레이크로 동작하며 L2 `06::RandomizedSpectralEngine`을 비순환 재사용한다.

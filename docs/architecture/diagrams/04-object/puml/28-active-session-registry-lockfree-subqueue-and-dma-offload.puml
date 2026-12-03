@@ -1,0 +1,85 @@
+@startuml SynOP_Object_28_ActiveSessionRegistry_LockFree_Subqueue_And_DMA_Offload
+title SynOP Object 28 — ActiveSessionRegistry (0 L6 Spy), Lock-Free ThreadLocalSubqueue & PinnedStagingRing(K=3) DMA Offload (t = step 1024, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3b 10::synop-inspect::session — Atomic Session Registry & 6-State Window Gate" #FEF9C3 {
+  object "sess_reg : ActiveSessionRegistry" as REG #FFFFFF {
+    active_mask = AtomicU64(0xA4F1_88C0) [0 == 0.0% Probe Bypass]
+    sessions = ArcSwap<SmallVec<[Arc<ProbeSessionState>; 4]>>
+    step_marker = StepBoundaryMarker(1024) [Unidirectional L6 -> L3b]
+    l6_spy_hooks = 0 (INV-5: Zero Optimizer / Module Bytecode Spy)
+    global_tls_split_P2 = Eliminated (Single Atomic Registry)
+  }
+
+  object "win_gate : SampledWindowGate" as GATE #DCFCE7 {
+    session_id = SessionId(7) | field_union_mask = 0x0000_003F
+    fsm_state = ScheduleFsmState::Record
+    all_6_states = [Wait, Warmup, Record, RecordAndSave, DeviceStopped, PendingFinalize]
+    ir_weave_anchor = PROBE_TRANSPARENT (Single-Pass IR Weave)
+  }
+
+  REG --> GATE : "active SessionId(7)\nstep 1024"
+  REG -[hidden]right-> GATE
+}
+
+package "Lock-Free Event & Hardware Telemetry Collector (Early HES + RCU DWARF)" #E0F2FE {
+  object "subq_t2 : ThreadLocalSubqueue" as SUBQ #FFFFFF {
+    thread_id = tid(2044) | cache = 16B SubQueueThreadCache(gen = 12)
+    event_block = EventBlock(512-ID atomic batch reserve, idx = 37)
+    budget = Bounded AppendOnlyList (Drop-on-Full, dropped = 0, P7a)
+    lock_order = Strict(HostLock -> DeviceLock -> FreeQueue)
+  }
+
+  object "hes_pool : EarlyHesAndCuspyBuffers" as HES #FFFFFF {
+    subscription = GIL-Free Persistent Early HES (0 cuptiFinalize)
+    lifo_pool = Bounded CuspyBuffers (depth = 3 / 8)
+    watermark = NonForced SYNCHRONIZATION (0 FLUSH_FORCED)
+    dwarf_rcu = ArcSwap<UnwindTable>(gen = 12) + FastSymbolizer
+    worker_partition = 02::CorePartition::Inspect (cores 24..27)
+  }
+
+  SUBQ --> HES : "flushes 512-ID\nEventBlocks"
+  SUBQ -[hidden]right-> HES
+}
+
+package "Async Tensor DMA Offload Bridge (TransferTicketId + PinnedStagingRing K=3)" #DBEAFE {
+  object "offload_88 : AsyncOffloadRingBridge" as OFFL #FFFFFF {
+    ticket_id = TransferTicketId(88) [Monotonic u64 — 0 raw data_ptr key]
+    dma_stream = StreamRole::DmaOffload (Dedicated + RAII StreamGuard)
+    sliding_window = K = 3 In-Flight (HBM / PCIe Joint Bound)
+    fence_token = HalEventToken(Cuda:0, s = 5, tl = 4410, slot = 8)
+  }
+
+  object "pring_k3 : 05::PinnedStagingRing" as PRING #FEF3C7 {
+    slots = K = 3 x 64 MiB (Drop-on-Full Zero-Stall)
+    slot_1_state = D2H_InFlight(ticket = 88, HalEventToken = 4410)
+    on_complete = Immediate Slot Return + Wake CorePartition::Inspect
+    idle_cpu_pct = 0.0% (0 polling thread)
+  }
+
+  OFFL --> PRING : "acquires slot 1\n(ticket 88)"
+  OFFL -[hidden]right-> PRING
+}
+
+' Cross-Package Capture Links
+GATE --> SUBQ : "enables lock-free\nevent capture"
+GATE --> OFFL : "schedules async\nDMA offload"
+
+' Compact Vertical Stacking (< 3600px Width)
+REG -[hidden]down-> SUBQ
+GATE -[hidden]down-> HES
+SUBQ -[hidden]down-> OFFL
+HES -[hidden]down-> PRING
+
+legend bottom
+  **Atomic Snapshot 28 Invariants (L3b 10::synop-inspect::session — INV-4 / INV-5 / ADR-013 / P2 / P7a)**
+  • **0.0% Unattached Overhead & INV-5**: **ActiveSessionRegistry** unifies global+TLS state (**active_mask == 0** skips all IR weaving) and accepts only unidirectional **StepBoundaryMarker** from L6 (**0** spy hooks).
+  • **Bounded Lock-Free Telemetry**: **ThreadLocalSubqueue** (512-ID **EventBlock**) + persistent **Early HES** (**0 cuptiFinalize**) + **ArcSwap<UnwindTable>** enforce **HostLock -> DeviceLock -> FreeQueue** with Drop-on-Full.
+  • **Zero-Stall DMA Offload**: **TransferTicketId(88)** replaces fragile **data_ptr()** keys; **PinnedStagingRing(K=3)** streams tensors on **StreamRole::DmaOffload** to **CorePartition::Inspect** via 24B **HalEventToken**.
+endlegend
+
+@enduml

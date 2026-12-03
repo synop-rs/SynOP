@@ -1,0 +1,76 @@
+@startuml SynOP_Object_29_GradTap_MTA_NShadow_SQNR_And_Arrow_SoA_Chunk
+title SynOP Object 29 — GradTap(PreSync) 1-Bit MTA, AllocTagRecord, Single-Pass N-Shadow SQNR & Arrow-SoA Chunk (t = step 1024, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3b 11::synop-inspect::param_and_grad — PreSync GradTap, Pure-RO MTA & Static Alloc Tag" #FEF9C3 {
+  object "grad_tap : 11::GradTap" as GTAP #FFFFFF {
+    path = PathId(241) ("backbone::blocks.24.mlp.down_proj")
+    stage = GradSyncStage::PreSync (Blocks DDP Order Inversion)
+    ir_anchor = NodeId(912) [PROBE_TRANSPARENT]
+    online_reduce = 10::ONL In-HBM Reduce -> Raw Grad Freed Immediately
+    effective_rank = 184.6
+  }
+
+  object "mta_out : MtaGradScanOutput" as MTA #DCFCE7 {
+    repr = C | pure_read_only = true (L6 DynamicLossScaler Consumes, INV-5)
+    non_finite_flag = 0 (Distributed ReduceOp::Max -> Strictly {0, 1}, G1)
+    cpu_combine = ThreadLocalBoolOr (Fixes G5 Race UB)
+    first_fault_path_id = PathId::None | global_l2_norm = 3.412f32
+    d2h_syncs_per_step = 1 Async At Step End (0 Per-Op .item() Stall)
+  }
+
+  object "alloc_tag : AllocTagRecord" as ATAG #FFFFFF {
+    repr = C | path_id = PathId(241) | role = BufferRole::Grad (CA-03)
+    alloc_id = 0x881F | generation = 19 | bytes = 67_108_864
+    timestamp_ns = 18_402_911_040
+    schema_matcher_weak_tensor = Eliminated (P4)
+  }
+
+  GTAP --> MTA : "1-launch multi-tensor\nfused NaN/norm scan"
+  GTAP -[hidden]right-> MTA
+  MTA -[hidden]right-> ATAG
+}
+
+package "L3b 12::QuantSensitivityForensics — Single-Pass Error-Isolated N-Shadow SQNR" #DCFCE7 {
+  object "nshadow : LayerQuantMetrics" as NSQNR #FFFFFF {
+    repr = C | path_id = PathId(241) | candidate = Mxfp4E2M1
+    sqnr_db = 19.4 (10*log10((||x||^2+eps)/(||x-x_hat||^2+eps)), FP32)
+    memory_order = O(1) Online Accum (0 GPU OutputLogger Growth, F2-F3)
+    outlier_ratio = 0.041 (0-Channel Guarded -> 0 1/0=inf F6)
+    deepcopy_or_fx_recompile = 0 (Single-Pass IR-Woven)
+    downstream_consumers = [L4 13::PrecisionMap, L3a 08::RematCostProfile DIP]
+  }
+}
+
+package "L3b 10::NativeBinaryReportAssembler — Zero-Copy Arrow-SoA Columnar Chunk" #DBEAFE {
+  object "soa_hdr : SynopCaptureChunkHeader" as SOA #FFFFFF {
+    repr = C | abi_version = 13 | session_gen = 7 | path_id = PathId(241)
+    role = BufferRole::Grad | capture_tier = 1 | dropped_count = 0
+    timestamp_ns = 18_402_911_040
+    payload_view = Zero-Copy Arrow C Data SoA Columnar Slice
+    pretty_json_or_6pass_copy = Eliminated (P3 / P7c)
+  }
+}
+
+' Cross-Package SoA Streaming Links
+MTA --> SOA : "streams RO\nMTA summary"
+ATAG --> SOA : "streams static\nalloc tag"
+NSQNR --> SOA : "streams 19.4 dB\nSQNR metrics"
+
+' Compact Vertical Stacking (< 3600px Width)
+GTAP -[hidden]down-> NSQNR
+MTA -[hidden]down-> SOA
+ATAG -[hidden]down-> SOA
+
+legend bottom
+  **Atomic Snapshot 29 Invariants (L3b 11/12/10 Forensics — INV-5 / ADR-013 / CA-03 / G1 / G5 / F6)**
+  • **Pure Read-Only MTA Non-Finite Scan**: **GradTap(PreSync)** + single-launch MTA uses CPU thread-local OR (**G5**) and distributed **ReduceOp::Max {0,1}** (**G1**) with **0** L6 scaler mutation in L3b.
+  • **Single-Pass O(1) N-Shadow SQNR**: IR-woven shadow comparison runs in FP32 with **eps-guard** and **0-channel outlier guard** (**F6**), eliminating **deepcopy** and **O(M*N)** FX recompiles (**F2-F3**).
+  • **Zero-Copy Arrow-SoA Output**: **AllocTagRecord(BufferRole)**, **MtaGradScanOutput**, and **LayerQuantMetrics** land directly into **SynopCaptureChunkHeader** SoA slices without JSON serialization.
+endlegend
+
+@enduml

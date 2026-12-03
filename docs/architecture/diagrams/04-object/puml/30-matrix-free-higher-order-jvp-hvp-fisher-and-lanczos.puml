@@ -1,0 +1,82 @@
+@startuml SynOP_Object_30_MatrixFree_HigherOrder_JVP_HVP_Fisher_And_Lanczos
+title SynOP Object 30 — Matrix-Free Higher-Order Differential Geometry (linearize_jvp, hvp_fn, chunk_vmap_vjp Fisher & Lanczos ESD, t = win 16, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 08::IDiffOracle — Compiled SSA Higher-Order Engine (Zero CompiledFunctionBackward Block)" #ECFCCB {
+  object "diff_oracle : 08::IDiffOracle" as ORACLE #FFFFFF {
+    mode = CompiledSSA (0 Graph Break, 0 CompiledFunctionBackward Error)
+    vmap_pass = 08::VmapBatchDimPass (Replaces 1,944 C++ Templates)
+    prng_splitter = 04::StatelessPrngSplitter (Bit-Exact RngKey = 0x51A0_22C1)
+    full_nxn_basis_materialization = Forbidden (Matrix-Free Only)
+  }
+}
+
+package "L3b 12::synop-inspect::extended — 3 Matrix-Free Differential Geometry Probes" #DBEAFE {
+  object "jac_probe : JacobianSpectrumProbe" as JAC #FFFFFF {
+    layer_slice = (PathId(120) -> PathId(241))
+    oracle_call = linearize_jvp(x, slice) -> (primals, LinearizedJvpHandle)
+    primal_eval_count = 1 (Reused Across 20 Block Lanczos Iters)
+    result = top_sigma_1 = 4.18 (k = 8 singular values)
+    full_jacobian_hbm_bytes = 0B
+  }
+
+  object "hes_probe : HessianSharpnessProbe" as HES #FEF9C3 {
+    oracle_call = Compiled Fused hvp_fn(v) [Canonical JVP(VJP(f))]
+    solver = Lanczos(k = 16, linear_memory = true)
+    sharpness_lambda_max = 142.7
+    mp_bulk_edge = 18.4 (Marchenko-Pastur ESD Bulk)
+    outlier_eigs_above_bulk = 4
+  }
+
+  object "fis_probe : FisherApproximationProbe" as FIS #DCFCE7 {
+    oracle_call = chunk_vmap_vjp(batch = 128, chunk = 16, RngKey)
+    reduction_sink = 10::OnlineReduceDispatcher (I_PSTR -> In-HBM K-FAC / Diag)
+    retained_per_sample_grad_bytes = 0B (Zero .grad_sample Pollution)
+    fisher_trace_est = 918.4 (via 06::Hutch++ Reuse)
+  }
+
+  JAC -[hidden]right-> HES
+  HES -[hidden]right-> FIS
+}
+
+package "Shared Standalone Lower-Layer Sinks (Zero Circular Coupling)" #FFEDD5 {
+  object "l2_spec : 06::RandomizedSpectralEngine" as L2_SPEC #FFFFFF {
+    reused_primitives = [Lanczos Tridiag Eig, Hutch++ Trace, EffectiveRank]
+    nn_dep_in_l2 = 0 (Clean L3b 12 -> L2 06 Reuse)
+  }
+
+  object "onl_sink : 10::OnlineReduceDispatcher" as ONL #FEF3C7 {
+    port = 10::IProbeSessionStream (I_PSTR)
+    mode = Immediate In-HBM Diag / K-FAC Accum + Free Chunk Grads
+    peak_extra_hbm = O(chunk_size = 16) Bounded
+  }
+
+  L2_SPEC -[hidden]right-> ONL
+}
+
+' Cross-Package Oracle & Sink Links
+ORACLE --> JAC : "linearize_jvp\n(1x primal)"
+ORACLE --> HES : "compiled hvp_fn\n[JVP(VJP)]"
+ORACLE --> FIS : "chunk_vmap_vjp\n(chunk = 16)"
+JAC ..> L2_SPEC : "Block Lanczos"
+HES ..> L2_SPEC : "Lanczos + MP ESD"
+FIS ..> L2_SPEC : "Hutch++ trace"
+FIS --> ONL : "I_PSTR immediate\nin-HBM reduce"
+
+' Compact Vertical Stacking (< 3600px Width)
+ORACLE -[hidden]down-> HES
+JAC -[hidden]down-> L2_SPEC
+FIS -[hidden]down-> ONL
+
+legend bottom
+  **Atomic Snapshot 30 Invariants (L3b 12::HigherOrder + L3a 08::IDiffOracle — ADR-011 / ADR-013)**
+  • **True Matrix-Free SSA 2nd-Order**: **linearize_jvp** evaluates primals once for 20 Jacobian Lanczos steps (**0B** full N x N matrix); compiled **hvp_fn [JVP(VJP)]** removes **CompiledFunctionBackward** failures.
+  • **Zero Retained Per-Sample Gradients**: **chunk_vmap_vjp(chunk=16)** streams directly into **10::OnlineReduceDispatcher (I_PSTR)** for in-HBM Diagonal/K-FAC Fisher reduction (**0B** **.grad_sample** residue).
+  • **Acyclic L2 Spectral Reuse**: Lanczos tridiagonal eigensolve, Marchenko-Pastur ESD bulk comparison, and **Hutch++** trace cleanly reuse standalone **06::RandomizedSpectralEngine**.
+endlegend
+
+@enduml
