@@ -1,0 +1,82 @@
+@startuml SynOP_Object_39_LiveTelemetrySidecar_SampledRing_And_DropCounter
+title SynOP Object 39 — LiveTelemetrySidecar (1% Sampled Ring, Zero-Stall DropCounter & DKV->LTEL, t = iter 524, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Main Decode / RDMA Path (15::DKV -> 15::LTEL — 0.0 ms TTFT/TPOT Stall)" #E0F2FE {
+  object "dkv_emit : 15::DKV(TelemetryEmitter)" as EMIT #FFFFFF {
+    sampling_gate = PhiloxHash(req_id) % 100 == 0 (1% Rate via 15::QCTRL I_GOV)
+    anomaly_trigger = cq_latency_us > 500 || coalesce_ratio < 0.50
+    push_semantic = Non-Blocking try_push(32B POD)
+    decode_stream_stall_us = 0.0 (Zero Mutex / Zero Heap Alloc)
+  }
+
+  object "tel_rec : KvLayerTelemetryRec(32B)" as REC #FFFFFF {
+    size_bytes = 32 (Copy, repr(C), 0B Heap)
+    req_id = ReqId(901) | layer_idx = 31
+    kv_bw_gbps = 46.8 (400GbE RoCEv2) | coalesce_ratio = 0.94 (64->4 SG-WR)
+    cq_latency_us = 41.2 (CQ eventfd Wakeup)
+  }
+
+  EMIT --> REC : "constructs 32B POD\n(1% or anomaly)"
+  EMIT -[hidden]right-> REC
+}
+
+package "Bounded Lock-Free Telemetry Ring & Overflow DropCounter (Backpressure Firewall)" #FEE2E2 {
+  object "tel_ring : BoundedTelemetryRing" as RING #FFFFFF {
+    capacity = 4_096 slots x 32B = 128 KiB (Static Pre-Allocated)
+    head_idx = 4_096 (Ordering::Acquire) | tail_idx = 8_192 (Burst Full)
+    overflow_policy = DropNewest + AtomicInc (NEVER Block Producer)
+    producer_wait_loops = 0
+  }
+
+  object "drop_cnt : TelemetryDropCounter" as DROP #FFF7ED {
+    dropped_records = 17 (AtomicU64 Relaxed, Burst Window)
+    last_drop_iter = 524
+    backpressure_to_decode = Forbidden (INV-4 Zero-Stall Guarantee)
+    exported_counter = synop_serve_telemetry_drops_total
+  }
+
+  RING --> DROP : "len == 4_096 (full)\nnon-blocking drop"
+  RING -[hidden]right-> DROP
+}
+
+package "Isolated Drain on CorePartition::Inspect & Sampled L3b ProbePlan" #FEF9C3 {
+  object "ltel_sidecar : 15::LiveTelemetrySidecar" as LTEL #FFFFFF {
+    cpu_partition = 02::CorePartition::Inspect (Cores 24..27, Isolated from Infer 0..23)
+    drain_batch = 256 records / 10 ms (Aggregates BW / Coalesce / CQ p99)
+    governance_port = 15::I_GOV (set_telemetry_rate + Read-Only Metrics)
+    training_or_rl_hooks = 0 (INV-5 Pure Inference Boundary)
+  }
+
+  object "probe_link : 10::IProbeInspect(SampledSession)" as PRB #DCFCE7 {
+    attach_scope = 1% Sampled / Anomaly ReqId(901) Only
+    offload_ring = 05::PinnedStagingRing (StreamRole::DmaOffload)
+    unattached_99pct_overhead = 0.0% (10::ActiveSessionRegistry mask == 0)
+  }
+
+  LTEL --> PRB : "attaches sampled ProbePlan\non anomaly (I_INSP)"
+  LTEL -[hidden]right-> PRB
+}
+
+' Cross-Package Flow (Strict Left-Spine, Zero Crossing Arrows)
+EMIT --> RING : "try_push(tel_rec)\n(0.0 ms wait)"
+RING --> LTEL : "async batch drain\n(CorePartition::Inspect)"
+
+' Compact Vertical Stacking (< 3600px Width)
+EMIT -[hidden]down-> RING
+REC -[hidden]down-> DROP
+RING -[hidden]down-> LTEL
+DROP -[hidden]down-> PRB
+
+legend bottom
+  **Atomic Snapshot 39 Invariants (L5 15::LTEL + L3b 10::IProbeInspect — INV-4 / INV-5 / ADR-013)**
+  • **Zero-Stall Serving Telemetry (DKV -> LTEL)**: **15::DKV** emits 32B POD records (**kv_bw_gbps**, **coalesce_ratio**, **cq_latency_us**) at 1% or on anomaly via non-blocking **try_push** with **0.0 us** decode stall.
+  • **Bounded Ring & DropCounter Firewall**: When a telemetry burst fills all **4,096 slots (128 KiB)**, **BoundedTelemetryRing** drops newest records and increments **TelemetryDropCounter (17)** without ever applying backpressure.
+  • **Isolated Inspect Partition & 0.0% Unsampled Cost**: **LiveTelemetrySidecar** drains strictly on **CorePartition::Inspect (Cores 24..27)** and attaches **10::IProbeInspect** only to sampled/anomalous requests (99% = 0.0% cost).
+endlegend
+
+@enduml

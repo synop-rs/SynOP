@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–12 Complete (`01`–`36` Foundation + L0–L4 + L5 Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–12: `01`–`36` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–13 Complete (`01`–`39` Foundation + L0–L5 Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–13: `01`–`39` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–12 (`01`–`36`, Complete: Foundation + L0–L4 + L5 Part 1)
+### 2.1 Completed Atomic Views — Waves 1–13 (`01`–`39`, Complete: Foundation + L0–L5)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -59,19 +59,21 @@
 | **34** | **`PrefixRadixCache` Tree (Shared Refcounts & DMA Pin) & `ContinuousBatchScheduler` ChunkedPrefill/Decode Mix** | [puml](diagrams/04-object/puml/34-prefix-radix-cache-and-continuous-batch-chunked-prefill.puml) | [png](diagrams/04-object/rendered/34-prefix-radix-cache-and-continuous-batch-chunked-prefill.png) | `t = iter 512` | `14::serve` · `05::memory` | `INV-2` · `INV-5` · `ADR-002` · `02 A5` |
 | **35** | **Disaggregated Prefill→Decode Paged KV RDMA Transfer (1× Boot MR, Dual Lease, 4-Span Batch & CQ `eventfd`)** | [puml](diagrams/04-object/puml/35-disaggregated-prefill-decode-paged-kv-rdma-transfer.puml) | [png](diagrams/04-object/rendered/35-disaggregated-prefill-decode-paged-kv-rdma-transfer.png) | `t = iter 512` | `03::hal` · `14`–`15::serve` | `ADR-012` · `I_SC_KVC` · `I_RDMA` · `T1..T4` · `T6` |
 | **36** | **RDMA Peer-Isolated `TransportAborted` Lease Recovery & Co-Hosted Heterogeneous `PagedStatePool` (KV/SSM/SNN)** | [puml](diagrams/04-object/puml/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.puml) | [png](diagrams/04-object/rendered/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.png) | `t = iter 519` | `14`–`15::serve` · `05::memory` | `ADR-012` · `ADR-018` · `T4` · `T5` |
+| **37** | **`SpeculativeDecodeCoordinator` Draft Verification & Active `PageLeaseGuard` Rewind Block** | [puml](diagrams/04-object/puml/37-speculative-decode-draft-verify-and-page-lease-rewind.puml) | [png](diagrams/04-object/rendered/37-speculative-decode-draft-verify-and-page-lease-rewind.png) | `t = iter 524` | `13::model` · `14`–`15::serve` | `ADR-002` · `ADR-012` · `I_SC_KVC` |
+| **38** | **`Multi-LoRA SGMV` Grouped Batch Descriptor (Heterogeneous Ranks `r={0,8,16,32}`, Zero Padding)** | [puml](diagrams/04-object/puml/38-multi-lora-sgmv-heterogeneous-rank-batch-descriptor.puml) | [png](diagrams/04-object/rendered/38-multi-lora-sgmv-heterogeneous-rank-batch-descriptor.png) | `t = iter 524` | `13::model` · `15::serve` | `INV-5` · `ADR-006` · `ADR-019` |
+| **39** | **`LiveTelemetrySidecar` (1% Sampled Ring, Zero-Stall `DropCounter` & `DKV → LTEL`)** | [puml](diagrams/04-object/puml/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.puml) | [png](diagrams/04-object/rendered/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.png) | `t = iter 524` | `15::serve` · `10::inspect` | `INV-4` · `INV-5` · `ADR-013` |
 
-### 2.2 Waves 13–21 — Layer-Ordered Atomic Roadmap (`37`–`64`, Scheduled)
+### 2.2 Waves 14–21 — Layer-Ordered Atomic Roadmap (`40`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L5 Serve Tail (`15`)** | `37`–`39` | 3 | `37` `SpeculativeDecode` Rewind 차단(`PageLeaseGuard`) · `38` `Multi-LoRA SGMV` · `39` `LiveTelemetrySidecar` |
 | **Interop-1/2 (`16`–`18`)** | `40`–`47` | 8 | `40` Zero-Pickle `.pt2` & GGUF v3 mmap · `41` `IrVersionUpgrader` & `EquivalenceVerifier` · `42` C99 `libsynop`·C++20 RAII·`EDEL` GPU UAF 봉쇄 · `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
 | **L6 Framework (`19`–`20`)** | `48`–`54` | 7 | `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
 | **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.36)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.39)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -249,3 +251,15 @@
 - **다이어그램**: [36-rdma-peer-abort-lease-recovery-and-paged-state-pool.puml](diagrams/04-object/puml/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.puml) ([PNG](diagrams/04-object/rendered/36-rdma-peer-abort-lease-recovery-and-paged-state-pool.png))
 - **피어 격리 장애 회수(`T4`/`T5`)**: `Decode Node 3`의 `IBV_QPS_ERR` 발생 시 L0가 해당 QP만 리셋·WQE 플러시하고 `os._exit(1)` 자살을 금지한다. `15::DKV::handle_peer_abort`는 `Node 3` 소속 `[ReqId(914), ReqId(919)]`만 `14::EngineCoreQueue`에서 취소·재스케줄하고 두 `PageLeaseGuard`를 즉시 `Drop`(`dma_pin_cnt: 1 → 0`, `Ordering::Release`)하여 128개 물리 페이지를 `0B` HBM 누수 없이 회수한다.
 - **이기종 무중단 `PagedStatePool`**: 동일 풀에 공존하는 정상 피어 Attention KV(`req_901`), Mamba-2/Gated DeltaNet 순환 상태 `H_t`(`req_905`), 스트리밍 SNN `SpikingStateSlot`(`req_902`, `BitPacked1`, `ADR-018`)은 0.0 ms 중단 없이 계속 실행된다.
+
+### 3.37 `SpeculativeDecodeCoordinator` Draft Verification & Active `PageLeaseGuard` Rewind Block (`37`, `t = iter 524`)
+- **다이어그램**: [37-speculative-decode-draft-verify-and-page-lease-rewind.puml](diagrams/04-object/puml/37-speculative-decode-draft-verify-and-page-lease-rewind.puml) ([PNG](diagrams/04-object/rendered/37-speculative-decode-draft-verify-and-page-lease-rewind.png))
+- **단일 패스 검증 & `PageLeaseGuard` 리와인드 봉쇄**: `13::NetRegistry`의 `NetRole::Draft(1B)`가 제안한 `K = 5` 토큰을 `NetRole::Target(70B)`이 1회 포워드로 검증해 3개 수락 + 1개 보너스 토큰을 확정(`Philox4x32_10`)한다. 거부된 테일 페이지 중 `dma_pin_cnt = 1`인 `PhysicalPageId(225)`(`ReqId(901)`)는 논리 길이만 즉시 절단하고 물리 해제는 `HalEventToken(tl = 6_201)` 리스 드롭 이후로 지연해 DMA UAF를 원천 봉쇄하며, `dma_pin_cnt = 0`인 `PhysicalPageId(310)`(`ReqId(908)`)은 즉시 `+512 KiB` 반환된다.
+
+### 3.38 `Multi-LoRA SGMV` Grouped Batch Descriptor (Heterogeneous Ranks `r={0,8,16,32}`, Zero Padding) (`38`, `t = iter 524`)
+- **다이어그램**: [38-multi-lora-sgmv-heterogeneous-rank-batch-descriptor.puml](diagrams/04-object/puml/38-multi-lora-sgmv-heterogeneous-rank-batch-descriptor.puml) ([PNG](diagrams/04-object/rendered/38-multi-lora-sgmv-heterogeneous-rank-batch-descriptor.png))
+- **이기종 랭크 Zero-Padding 단일 런치 SGMV**: `13::AdapterBank`(`ArcSwap` 무잠금 핫스왑, 동결 `GGUF Q4_K` 베이스 1벌 공유)와 `MultiLoraBatchDispatcher`가 `01b::ScanSortOps::radix_sort`로 2,048 토큰을 4개 세그먼트(`512 + 640 + 512 + 384`, 랭크 `r = {0, 8, 16, 32}`)로 그룹화해 GPU 상주 `SgmvBatchDescriptor`에 기록한다. `FusedSgmvShrinkExpandKernel`은 베이스 전용 Seg 0을 스킵하고 나머지 3개 어댑터를 최대 랭크 패딩 `0B`/`0 FLOPs` 낭비 없이 단일 커널 런치로 제자리 누적한다.
+
+### 3.39 `LiveTelemetrySidecar` (1% Sampled Ring, Zero-Stall `DropCounter` & `DKV → LTEL`) (`39`, `t = iter 524`)
+- **다이어그램**: [39-live-telemetry-sidecar-sampled-ring-and-drop-counter.puml](diagrams/04-object/puml/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.puml) ([PNG](diagrams/04-object/rendered/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.png))
+- **0.0 µs 디코드 스톨 & `DropCounter` 배압 방화벽**: `15::DKV`가 1% 결정론적 샘플링 또는 이상치(`cq_latency_us > 500 || coalesce_ratio < 0.50`) 시 32B POD `KvLayerTelemetryRec`를 128 KiB 유한 링(`4,096` 슬롯)에 비블로킹 `try_push`한다. 버스트 포화 시 생산자 대기 `0`으로 `DropNewest` 및 `TelemetryDropCounter(17)`만 원자 증가시키며(`INV-4`), `LiveTelemetrySidecar`가 `CorePartition::Inspect`(코어 24..27)에서 격리 드레인하고 필요 시 `10::IProbeInspect`를 부착한다(미샘플링 99% 오버헤드 `0.0%`).

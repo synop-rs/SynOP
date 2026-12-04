@@ -1,0 +1,76 @@
+@startuml SynOP_Object_38_MultiLora_Sgmv_Heterogeneous_Rank_Batch_Descriptor
+title SynOP Object 38 — Multi-LoRA SGMV Grouped Batch Descriptor (Heterogeneous Ranks r={0,8,16,32}, Zero Padding, t = iter 524, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L4 13::AdapterBank (ArcSwap) & L5 15::MultiLoraBatchDispatcher — Tenant Routing" #DCFCE7 {
+  object "adp_bank : 13::AdapterBank" as BANK #FFFFFF {
+    base_weight = Frozen GGUF Q4_K (1x Shared HBM Copy, Zero Duplication)
+    active_adapters = {101: r=8, 204: r=16, 309: r=32}
+    hot_swap_ctrl = Lock-Free ArcSwap (15::QCTRL via I_GOV)
+    base_weight_mutation = Forbidden (INV-5)
+  }
+
+  object "mlora_disp : 15::MultiLoraBatchDispatcher" as DISP #FFFFFF {
+    step_tokens = 2_048 (513 Active Seqs from 14::CBS)
+    token_grouping = 01b::ScanSortOps::radix_sort by AdapterId
+    segments = [BaseOnly: 512, A101: 640, A204: 512, A309: 384]
+    rank_padding_waste = 0 Bytes / 0 FLOPs (No Pad-to-Max-Rank=32)
+  }
+
+  BANK --> DISP : "ArcSwap::load(Acquire)\nadapter A/B ptrs + scales"
+  BANK -[hidden]right-> DISP
+}
+
+package "Device-Resident SgmvBatchDescriptor (0 Host Sync, Exact Segment Offsets)" #E0F2FE {
+  object "sgmv_desc : SgmvBatchDescriptor" as DESC #FFFFFF {
+    repr = C | device_resident = true | host_item_sync = 0
+    seg_indptr_dev = [0, 512, 1152, 1664, 2048] (Sum = 2_048 Exact)
+    seg_adapter_id = [None, AdapterId(101), AdapterId(204), AdapterId(309)]
+    seg_ranks = [0 (Skip), 8, 16, 32] (Heterogeneous Per-Segment Rank)
+    seg_scales = [0.0, 2.0, 1.0, 0.5]
+    a_b_ptrs_dev = [(0x0, 0x0), (0x7F10_0000, 0x7F10_4000), (0x7F11_0000, 0x7F11_8000), (0x7F12_0000, 0x7F13_0000)]
+  }
+}
+
+package "Single-Launch Fused Base GEMM + Segmented Gather-MatMul (SGMV) Execution" #FEF9C3 {
+  object "base_gemm : BaseQ4KGemmOp" as BASE #FFFFFF {
+    input_x = X [2048, 8192] (BF16)
+    weight_w = Frozen Base W_q [8192, 8192] (GGUF Q4_K)
+    output_y = Y_base [2048, 8192] (BF16)
+    kernel_launches = 1 (All 4 Tenants Batched)
+  }
+
+  object "sgmv_kern : FusedSgmvShrinkExpandKernel" as SGMV #DBEAFE {
+    stage_1_shrink = H_s = X[indptr[s]..indptr[s+1]] @ A_s (Skips Seg 0)
+    stage_2_expand = Y_out[seg] += scale_s * (H_s @ B_s)
+    kernel_launches = 1 (Replaces 3 Per-Adapter Serial Launches)
+    padded_rank_flops_wasted = 0
+  }
+
+  BASE --> SGMV : "in-place accumulate\nY_out += scale_s * (X @ A_s @ B_s)"
+  BASE -[hidden]right-> SGMV
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+DISP --> DESC : "writes sorted segment\noffsets & ptrs on GPU"
+DESC --> BASE : "full 2,048-tok batch"
+DESC --> SGMV : "heterogeneous r={0,8,16,32}\nSGMV descriptor"
+
+' Compact Vertical Stacking (< 3600px Width)
+BANK -[hidden]down-> DESC
+DISP -[hidden]down-> DESC
+DESC -[hidden]down-> BASE
+DESC -[hidden]down-> SGMV
+
+legend bottom
+  **Atomic Snapshot 38 Invariants (L5 15::MLORA + L4 13::AdapterBank — INV-5 / ADR-006 / ADR-019)**
+  • **Heterogeneous Multi-Tenant Zero Padding**: 4 segments (**512 + 640 + 512 + 384 = 2,048** tokens) with ranks **r = {0, 8, 16, 32}** execute with **0 padded slots** and **0 wasted FLOPs** (Seg 0 base-only skipped).
+  • **Single-Launch SGMV**: **FusedSgmvShrinkExpandKernel** processes all active adapters in **1 kernel launch** instead of serial per-adapter launches while sharing **1 frozen Q4_K base model** in HBM.
+  • **Lock-Free Adapter Hot-Swap**: **13::AdapterBank** publishes adapter updates via **ArcSwap** without mutating frozen weights or stalling in-flight serving iterations.
+endlegend
+
+@enduml

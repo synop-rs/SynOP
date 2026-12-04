@@ -1,0 +1,83 @@
+@startuml SynOP_Object_37_SpeculativeDecode_DraftVerify_And_PageLease_Rewind
+title SynOP Object 37 — SpeculativeDecodeCoordinator Draft Verification & Active PageLeaseGuard Rewind Block (t = iter 524, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L4 13::NetRegistry & L5 15::SpeculativeDecodeCoordinator — K=5 Draft Proposal & 1x Target Verify" #E0F2FE {
+  object "net_roles : 13::NetRegistry(Draft+Target)" as NREG #FFFFFF {
+    draft_net = NetRole::Draft (Llama-1B, F8E4M3FN)
+    target_net = NetRole::Target (Llama-70B, GGUF Q4_K)
+    verify_passes = 1 (Evaluates All K=5 Draft Tokens in Parallel)
+    sampler = 14::StatelessTokenSampler (Philox4x32_10, ADR-002)
+  }
+
+  object "spec_coord : 15::SpeculativeDecodeCoordinator" as SPEC #FFFFFF {
+    req_901_draft = [412, 88, 1903, 77, 514] (k_draft = 5)
+    req_901_verify = Accept 3 ([412, 88, 1903]) + Bonus(2049) | Reject 2 ([77, 514])
+    req_901_rewind_page = PhysicalPageId(225) (Speculative Tail Pages)
+    req_908_rewind_page = PhysicalPageId(310) (Rejected Draft Tail, Unpinned)
+  }
+
+  NREG --> SPEC : "draft logits + 1x\ntarget verify logits"
+  NREG -[hidden]right-> SPEC
+}
+
+package "L5 14::I_SC_KVC — PageLeaseGuard-Aware Atomic KV BlockTable Rewind Gate" #FEE2E2 {
+  object "rewind_blk : RewindDecision(BlockedByLease)" as RBLK #FFF7ED {
+    req_id = ReqId(901) | target_page = PhysicalPageId(225)
+    dma_pin_cnt = 1 (Active PageLeaseGuard::DmaRead / DmaWrite)
+    logical_kv_len = Truncated to 1_028 (Logical View Updated Atomically)
+    physical_reclaim = BLOCKED Until Lease Release Fence (Zero DMA UAF)
+  }
+
+  object "rewind_ok : RewindDecision(ImmediateReclaim)" as ROK #DCFCE7 {
+    req_id = ReqId(908) | target_page = PhysicalPageId(310)
+    dma_pin_cnt = 0 (No Active RDMA / Prefix Lease)
+    logical_kv_len = Truncated Atomically in 14::PagedKvBlockTable
+    physical_reclaim = Immediate Return (+512 KiB to FreeList)
+  }
+
+  RBLK -[hidden]right-> ROK
+}
+
+package "Async DMA Release Fence (24B HalEventToken) & L1 05::PagedBlockPool" #F1F5F9 {
+  object "fence_tok : HalEventToken" as FTOK #DBEAFE {
+    size_bytes = 24 (Copy) | dev = Cuda:0 | stream = 4 | tl = 6_201
+    lease_owner = PageLeaseGuard(DMA_WRITE, req_id = ReqId(901))
+    on_signal = Drop(PageLeaseGuard) -> dma_pin_cnt: 1 -> 0 (Release)
+    deferred_free_target = PhysicalPageId(225)
+  }
+
+  object "kv_pool : 05::PagedBlockPool" as POOL #FFFFFF {
+    page_225_state = PinnedDeferred (Protected While DMA In-Flight)
+    page_310_state = FreeListReady (+512 KiB Reclaimed Immediately)
+    zero_dma_uaf_corruption = Guaranteed (15::SPEC -> 14::I_SC_KVC)
+  }
+
+  FTOK ..> POOL : "post-fence safe reclaim\n(dma_pin_cnt == 0)"
+  FTOK -[hidden]right-> POOL
+}
+
+' Cross-Package Control Flow (Zero Crossing Arrows)
+SPEC --> RBLK : "rewind ReqId(901)\n(dma_pin_cnt == 1 -> defer)"
+SPEC --> ROK : "rewind ReqId(908)\n(dma_pin_cnt == 0 -> free)"
+RBLK --> FTOK : "enqueues deferred reclaim\non active lease fence"
+ROK --> POOL : "returns PhysicalPageId(310)\nimmediately (+512 KiB)"
+
+' Compact Vertical Stacking (< 3600px Width)
+NREG -[hidden]down-> RBLK
+SPEC -[hidden]down-> ROK
+RBLK -[hidden]down-> FTOK
+ROK -[hidden]down-> POOL
+
+legend bottom
+  **Atomic Snapshot 37 Invariants (L5 15::SPEC + 14::I_SC_KVC — ADR-002 / ADR-012 / 02 §4.3)**
+  • **Single-Pass Target Verification**: **Draft (1B)** proposes K=5 tokens verified in 1 **Target (70B)** pass, committing 3 accepted + 1 bonus token via **Philox4x32_10**.
+  • **PageLeaseGuard Rewind Seal**: Rejected **ReqId(901)** updates its logical KV length immediately, but **PhysicalPageId(225)** with **dma_pin_cnt = 1** cannot be reclaimed until **HalEventToken(tl=6201)** drops the lease.
+  • **Zero False Stall on Unpinned Pages**: Unpinned **ReqId(908)** (**dma_pin_cnt = 0**) returns **PhysicalPageId(310)** (+512 KiB) to **05::PagedBlockPool** without waiting on unrelated DMA leases.
+endlegend
+
+@enduml
