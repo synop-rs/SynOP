@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–20 Complete (`01`–`60` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2 / 64 Atomic Views Planned)
+> **Status**: **100% Complete (`01`–`64` / 64 Atomic Views — Waves 1–21 ALL Complete: Foundation + L0–L6 + Interop-1/2 + `ADR-018`/`ADR-019`)**
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`60` — Waves 1–20: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2)
+## Complete 64-View Atomic Object Suite (`01`–`64` — Waves 1–21, 100% Complete)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -69,6 +69,7 @@
 | **58** | `ADR-018/019` Spectral | **Spectral FFT/FNO (`pal::DynamicLib` `cuFFT`/Stockham, Plan Cache & Complex Mode Truncation)** | [puml](puml/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.puml) | [png](rendered/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.png) | `t = pde_step 32` | `pal::DynamicLib` 동적 `cuFFT`/`hipFFT` + Stockham SIMD(`GATE-03`), 정수 키 LRU `SpectralPlanCache`(32 MiB 슬랩), `k_max=32×32` 32.25× 복소 절단, `rfft_nd ↔ irfft_nd` 해석 에르미트 수반 (`ADR-018`/`019`) |
 | **59** | `ADR-018` Equivariant | **Equivariant `E(3)/SE(3)` (`SegmentedTensorProduct` Packed Irreps & Sparse Clebsch-Gordan Table)** | [puml](puml/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.puml) | [png](rendered/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.png) | `t = mol_step 16` | `"64x0e+32x1o+16x2e"` 240채널 Zero-Pad Irreps, `FP32_COORD_REQUIRED` 구면조화, 상수 캐시 희소 CG(41/729 = 94.4% 제거, 364.5 MiB 절감), 보존력 $F_i = -\partial E/\partial r_i$ 이중 역전파 (`ADR-018`) |
 | **60** | `ADR-019` Scan | **`TemporalScanOps` 3-Mode Unification (Sequential Revolve, Chunkwise SSD/DeltaNet/TTT & `dp_scan`)** | [puml](puml/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml) | [png](rendered/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.png) | `t = L 8192` | 단일 `09::RegionId(Scan)` 아래 3-모드 통합: Mode 1 Binomial Revolve(13 ckpt, 630× 절감), Mode 2 128×64 Tensor-Core SSD+7단계 Blelloch 스캔, Mode 3 FP32 Log-Semiring `dp_scan` + `14::PagedStatePool` (`ADR-019`) |
-
-## Scheduled Final Wave (`61`–`64` — Wave 21: Final 4 Views to 64/64 Completion)
-- **`ADR-018` / `ADR-019` Final 4 (`61`–`64`)**: `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding`
+| **61** | `ADR-019` Sort/3DGS | **Shared `ScanSortOps` (`radix_sort`/`exclusive_scan`/`box_nms`) & 3DGS `DiffTileRaster` Binning** | [puml](puml/61-scan-sort-ops-and-3dgs-diff-tile-raster-binning.puml) | [png](rendered/61-scan-sort-ops-and-3dgs-diff-tile-raster-binning.png) | `t = gs_frame 120` | 공용 Pure Rust/HAL `ScanSortOps`(0 CUB/Thrust), 6.4M `u64` 키 8,160타일 무동기 비닝(`05` 재사용 슬랩), 선택 `DiffTileRaster` 역순 $O(1)$ 픽셀 메모리 FP32 VJP + `box_nms` 재사용 (`ADR-019`) |
+| **62** | `ADR-019` SciAI | **`ImplicitAndOdeAdjoint` (Fixed-Point IFT/DEQ, $O(1)$ Continuous Adjoint ODE & $k$-th Order PINN)** | [puml](puml/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.puml) | [png](rendered/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.png) | `t = ode 1.0->0.0` | `08::IDiffOracle` 위 3대 과학 AI 미분 통합: Anderson DEQ IFT(`06::GMRES`), $O(1)$ 역방향 Adjoint ODE($t: 1 \to 0$), 무-그래프브레이크 컴파일 SSA $k$-차 PINN `JVP(VJP)`/`vmap(jvp)` (`ADR-019`) |
+| **63** | `ADR-019` GenAI | **L6 `DiffusionFlowWorkflow` (Flow-Matching / DDPM, Batched CFG & Async `EMA` Weights)** | [puml](puml/63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) | [png](rendered/63-l6-diffusion-flow-workflow-cfg-and-async-ema.png) | `t = diff_step 8192` | L6 전속 Flow-Matching·`Philox4x32_10` 10% CFG 드롭(`INV-5`), `HalEventToken(tl=18_240)` 비동기 L6 `StateSlot` `EMA`(L4 `0B`), `08::OdeAdjoint` `NFE=28` 2B CFG 샘플링 + `19::CKPTM` 원자 공존 저장 (`ADR-019`) |
+| **64** | `ADR-019` DLRM | **DLRM `FusedRaggedEmbedding` (3-Tier HBM↔Host↔NVMe Cache & Table/Col/Row `AllToAll`)** | [puml](puml/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) | [png](rendered/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png) | `t = rec_step 2048` | 1.2 TiB 128테이블 Zipfian 3계층 캐시(HBM 94.2% / Host 5.3% / NVMe 0.5%), Zero-Unpooled `FusedRaggedEmbedding` + 희소 행단위 갱신, Table/Col/Row 하이브리드 선형 SSA `AllToAll` 중첩 (`ADR-019`) |

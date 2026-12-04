@@ -1,0 +1,78 @@
+@startuml SynOP_Object_64_Dlrm_FusedRaggedEmbedding_3TierCache_And_AllToAll
+title SynOP Object 64 — DLRM FusedRaggedEmbedding (3-Tier HBM<->Host<->NVMe Cache & Table/Col/Row AllToAll, t = rec_step 2048, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "04::RaggedLayout Multi-Hot Lookup & L1 05::ThreeTierEmbeddingCache (1.2 TiB)" #E0F2FE {
+  object "rag_in : 04::RaggedLayout(Multi-Hot Lookup)" as RAG #FFFFFF {
+    batch = B_local = 16_384 Users | tables = 128 Tables (1.2 TiB Total, 10B Rows)
+    ragged_ids = offsets[16_385] + indices[393_216] (Variable Multi-Hot Lengths)
+    batch_dedup = 01b::ScanSortOps::radix_sort + unique_consecutive per Step
+  }
+
+  object "cache_3t : L1 05::ThreeTierEmbeddingCache(Zipfian)" as C3T #FEF9C3 {
+    tier1_hbm = 48 GiB/GPU HBM (94.2% Hot Hit Rate — 0 PCIe Traffic)
+    tier2_host = 512 GiB Pinned Host / UVA (5.3% Warm Misses via StagingRing)
+    tier3_nvme = 2 TiB NVMe Direct on 02::CorePartition::Io (0.5% Cold Tail)
+  }
+
+  RAG --> C3T : "resolves 393,216\nragged row IDs"
+  RAG -[hidden]right-> C3T
+}
+
+package "01b::FusedRaggedEmbedding & Hybrid Table / Column / Row Sharding Plan" #DCFCE7 {
+  object "fused_emb : 01b::FusedRaggedEmbedding(Single Launch)" as FEMB #FFFFFF {
+    fwd_fusion = Gather + Weighted Sum/Mean Pool -> [B_global=131_072, T_local=16, D=128]
+    scratch_saved = 0B Unpooled [393_216, 128] HBM Materialization (Saves 96 MiB)
+    bwd_fusion = Fused Sparse Row-Wise Adagrad/Adam Update (Zero Dense Grad Tensor)
+  }
+
+  object "shd_plan : 05::HybridEmbeddingSharding(128 Tables)" as SHDP #FFFFFF {
+    table_wise = Small Tables (<100M rows) Placed Whole on 1 Rank
+    col_wise = Wide Tables (D >= 256) Sharded Along Embedding Dim D
+    row_wise = Giant Tables (>500M rows) Sharded Across 8 Ranks + Partial Reduce
+  }
+
+  FEMB -[hidden]right-> SHDP
+}
+
+package "Linear SSA AllToAll (MP -> DP) & Overlapped DLRM Interaction / Top MLP" #F1F5F9 {
+  object "a2a_ssa : L1 05::LinearSsaAllToAll(MP -> DP)" as A2A #DBEAFE {
+    ssa_ir = (%emb_dp, %tok_64) = comm.all_to_all.start(%emb_mp, CommAllGather)
+    layout_flip = [B_global=131_072, T_local=16, D] -> [B_local=16_384, T_global=128, D]
+    compute_overlap = Overlaps Bottom Dense MLP on StreamRole::Compute (0 Stall)
+  }
+
+  object "dlrm_top : DLRM Feature Interaction & Top MLP" as TOP #FFFFFF {
+    interaction = Dot-Product / DCNv2 Cross-Net Over [16_384, 128, 128] (DP)
+    bwd_symmetry = Reverse AllToAll (DP -> MP) Feeds Fused Sparse Row-Wise Update
+  }
+
+  A2A --> TOP : "comm.wait(%tok_64)\n-> DP interaction"
+  A2A -[hidden]right-> TOP
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+RAG --> FEMB : "supplies ragged\noffsets & weights"
+C3T --> FEMB : "supplies HBM / UVA /\nNVMe row slices"
+C3T --> SHDP : "table/col/row\nplacement metadata"
+FEMB --> A2A : "emits MP pooled\n[131k, 16, 128]"
+SHDP --> A2A : "routes split sizes\nfor AllToAll"
+
+' Compact Vertical Stacking (< 3600px Width)
+RAG -[hidden]down-> FEMB
+C3T -[hidden]down-> SHDP
+FEMB -[hidden]down-> A2A
+SHDP -[hidden]down-> TOP
+
+legend bottom
+  **Atomic Snapshot 64 Invariants (ADR-019 DLRM — 01b::FusedRaggedEmbedding / 04::RaggedLayout / 05::ThreeTierCache & AllToAll)**
+  • **3-Tier Zipfian Caching (1.2 TiB Tables)**: Serves **94.2%** hot lookups from **48 GiB/GPU HBM**, **5.3%** warm misses from **512 GiB Pinned Host/UVA**, and **0.5%** cold tail via **02::CorePartition::Io NVMe**.
+  • **Zero-Unpooled Fused Gather+Pool+Update**: **FusedRaggedEmbedding** eliminates unpooled **[393_216, 128]** scratch and fuses sparse row-wise Adagrad/Adam updates in 1 launch.
+  • **Hybrid Table/Col/Row Sharding & Overlapped AllToAll**: Linear SSA **(%emb_dp, %tok_64)** flips **MP -> DP** overlapped with bottom dense MLP compute (**0.0 ms** stall).
+endlegend
+
+@enduml

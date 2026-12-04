@@ -1,0 +1,71 @@
+@startuml SynOP_Object_62_Implicit_Ode_Adjoint_Deq_Continuous_And_Kth_Pinn
+title SynOP Object 62 — ImplicitAndOdeAdjoint (Fixed-Point IFT/DEQ, O(1) Continuous Adjoint ODE & k-th Order PINN, t = ode 1.0->0.0, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L3a 08::ImplicitAndOdeAdjoint & 08::IDiffOracle — Unified Scientific AI Differentiation" #DBEAFE {
+  object "imp_ora : 08::ImplicitAndOdeAdjoint & 08::IDiffOracle" as ORA #FFFFFF {
+    diff_core = Compiled SSA linearize_jvp / vjp_fn / hvp_fn (0 Python Tape Explosion)
+    region_ir = 09::RegionId(While / FixedPoint / OdeStep) + FP32 / FP64 Coord Guard
+    zero_unroll = Never Stores Full Forward Solver Trajectory in HBM
+  }
+}
+
+package "3 Scientific AI & Continuous-Depth Differentiation Modes (ADR-019)" #FEF9C3 {
+  object "deq_ift : Mode 1: Fixed-Point IFT (DEQ)" as DEQ #FFFFFF {
+    fwd_solve = z* = f(z*, x) via Anderson Accel (K=32 Iters, 0 Iters Saved)
+    bwd_ift = Solves v^T(I - df/dz*) = dL/dz* via 06::GMRES VJP
+    hbm_cost = O(1) Independent of Forward Solver Iterations
+  }
+
+  object "ode_adj : Mode 2: Continuous Adjoint ODE" as ODE #DCFCE7 {
+    fwd_int = RK45 Adaptive t: 0.0 -> 1.0 (64 Steps, 0 Trajectory Stored)
+    bwd_adj = Reverse ODE t: 1.0 -> 0.0: da/dt = -a^T df/dz, dg/dt = -a^T df/dtheta
+    stiff_opt = Optional Revolve Checkpointed Adjoint for Stiff Systems
+  }
+
+  object "pinn_k : Mode 3: k-th Order PINN Operators" as PINN #FFF7ED {
+    pde_ops = Compiled JVP(VJP) & Nested vmap(jvp) -> du/dt, du/dx, d2u/dx2
+    residual = Burgers / Navier-Stokes PDE Residual Strictly in FP32 / FP64
+    graph_breaks = 0 (Fused Single 09::IrModule Kernel)
+  }
+
+  DEQ -[hidden]right-> ODE
+  ODE -[hidden]right-> PINN
+}
+
+package "Exact Parameter Gradients & Downstream L6 Scientific / Generative Workflows" #F1F5F9 {
+  object "sci_out : Exact dL/dtheta -> L6 20::DORCH" as SCO #FFFFFF {
+    grad_output = Exact Parameter Gradients dL/dtheta in O(1) Solver Memory
+    consumers = 20::DiffusionFlowWorkflow (ODE/SDE) | PDE Solvers | Deep Equilibrium Nets
+    l2_reuse = Reuses 06::RandomizedSpectralEngine / GMRES (Acyclic DAG)
+  }
+}
+
+' Cross-Package Diamond (Symmetrical 1 -> 3 -> 1, Zero Crossing Arrows)
+ORA --> DEQ : "implicit function\ntheorem (IFT)"
+ORA --> ODE : "reverse augmented\nadjoint ODE"
+ORA --> PINN : "k-th order JVP(VJP)\n& nested vmap(jvp)"
+DEQ --> SCO : "GMRES IFT grad"
+ODE --> SCO : "O(1) adjoint grad"
+PINN --> SCO : "PDE residual grad"
+
+' Compact Vertical Stacking (< 3600px Width)
+ORA -[hidden]down-> DEQ
+ORA -[hidden]down-> ODE
+ORA -[hidden]down-> PINN
+DEQ -[hidden]down-> SCO
+ODE -[hidden]down-> SCO
+PINN -[hidden]down-> SCO
+
+legend bottom
+  **Atomic Snapshot 62 Invariants (ADR-019 Implicit / ODE / PINN — 08::ImplicitAndOdeAdjoint / 08::IDiffOracle / 06::GMRES)**
+  • **O(1)-Memory DEQ & Continuous ODE**: Both **Anderson Fixed-Point IFT** (**GMRES** VJP) and **Continuous Adjoint ODE** (reverse integration **t: 1.0 -> 0.0**) avoid storing forward solver trajectories in HBM.
+  • **Zero-Graph-Break k-th Order PINNs**: Compiles **JVP(VJP)** and nested **vmap(jvp)** directly inside **09::IrModule** to evaluate **d2u/dx2** and PDE residuals strictly in **FP32/FP64**.
+  • **Acyclic L2 Solver Reuse**: Linear-system adjoints reuse L2 **06::RandomizedSpectralEngine** / GMRES without violating the 12-crate unidirectional DAG.
+endlegend
+
+@enduml

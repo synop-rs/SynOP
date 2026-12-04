@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–20 Complete (`01`–`60` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–20: `01`–`60` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: **100% Complete (`01`–`64` / 64 Atomic Views — Waves 1–21 ALL Complete across 12 Crates, 4 Host Languages & 19 ADRs)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — `01`–`64` 100% 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–20 (`01`–`60`, Complete: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2)
+### 2.1 Complete 64-View Atomic Object Suite — Waves 1–21 (`01`–`64`, 100% Complete)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -83,16 +83,14 @@
 | **58** | **Spectral FFT/FNO (`pal::DynamicLib` `cuFFT`/Stockham, Plan Cache & Complex Mode Truncation)** | [puml](diagrams/04-object/puml/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.puml) | [png](diagrams/04-object/rendered/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.png) | `t = pde_step 32` | `01b` · `02`–`03` · `05`–`06` · `08` | `ADR-018` · `ADR-019` · `GATE-03` |
 | **59** | **Equivariant `E(3)/SE(3)` (`SegmentedTensorProduct` Packed Irreps & Sparse Clebsch-Gordan Table)** | [puml](diagrams/04-object/puml/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.puml) | [png](diagrams/04-object/rendered/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.png) | `t = mol_step 16` | `01b` · `04` · `07`–`08` | `ADR-018` |
 | **60** | **`TemporalScanOps` 3-Mode Unification (Sequential Revolve, Chunkwise SSD/DeltaNet/TTT & `dp_scan`)** | [puml](diagrams/04-object/puml/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml) | [png](diagrams/04-object/rendered/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.png) | `t = L 8192` | `01b` · `08`–`09` · `13`–`14` | `ADR-019` |
-
-### 2.2 Final Wave 21 — `ADR-018` / `ADR-019` Final 4 Views (`61`–`64`, Scheduled)
-
-| 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
-| :--- | :---: | :---: | :--- |
-| **`ADR-018` / `ADR-019` Final (`61`–`64`)** | `61`–`64` | 4 | `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
+| **61** | **Shared `ScanSortOps` (`radix_sort`/`exclusive_scan`/`box_nms`) & 3DGS `DiffTileRaster` Binning** | [puml](diagrams/04-object/puml/61-scan-sort-ops-and-3dgs-diff-tile-raster-binning.puml) | [png](diagrams/04-object/rendered/61-scan-sort-ops-and-3dgs-diff-tile-raster-binning.png) | `t = gs_frame 120` | `01b` · `05` · `08` · `20` | `ADR-019` |
+| **62** | **`ImplicitAndOdeAdjoint` (Fixed-Point IFT/DEQ, $O(1)$ Continuous Adjoint ODE & $k$-th Order PINN)** | [puml](diagrams/04-object/puml/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.puml) | [png](diagrams/04-object/rendered/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.png) | `t = ode 1.0->0.0` | `06` · `08`–`09` · `20` | `ADR-019` |
+| **63** | **L6 `DiffusionFlowWorkflow` (Flow-Matching / DDPM, Batched CFG & Async `EMA` Weights)** | [puml](diagrams/04-object/puml/63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) | [png](diagrams/04-object/rendered/63-l6-diffusion-flow-workflow-cfg-and-async-ema.png) | `t = diff_step 8192` | `07`–`08` · `19`–`20` | `INV-5` · `ADR-002` · `ADR-019` |
+| **64** | **DLRM `FusedRaggedEmbedding` (3-Tier HBM↔Host↔NVMe Cache & Table/Col/Row `AllToAll`)** | [puml](diagrams/04-object/puml/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) | [png](diagrams/04-object/rendered/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png) | `t = rec_step 2048` | `01b` · `02` · `04`–`05` | `ADR-019` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.60)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.64 — 100% Complete)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -367,3 +365,19 @@
 ### 3.60 `TemporalScanOps` 3-Mode Unification (Sequential Revolve, Chunkwise SSD/DeltaNet/TTT & `dp_scan`) (`60`, `t = L 8192`)
 - **다이어그램**: [60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml](diagrams/04-object/puml/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml) ([PNG](diagrams/04-object/rendered/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.png))
 - **단일 `09::RegionId(Scan)` 3-모드 통합**: 비결합 순차 `fused_scan`(Binomial Revolve 13개 체크포인트, 630× 절감), Mamba-2 SSD/Gated DeltaNet/RWKV-7/TTT용 `128×64` Tensor-Core 청크 + 7단계 Blelloch 병렬 스캔, 음성 CTC/RNN-T용 FP32 Log-Semiring `dp_scan`을 단일 IR로 통합해 `08::SplitVjpBundle` 및 `14::PagedStatePool` $O(1)$ 디코드와 직결한다.
+
+### 3.61 Shared `ScanSortOps` (`radix_sort`/`exclusive_scan`/`box_nms`) & 3DGS `DiffTileRaster` Binning (`61`, `t = gs_frame 120`)
+- **다이어그램**: [61-scan-sort-ops-and-3dgs-diff-tile-raster-binning.puml](diagrams/04-object/puml/61-scan-sort-ops-and-3dgs-diff-tile-raster-binning.puml) ([PNG](diagrams/04-object/rendered/61-scan-sort-ops-and-3dgs-diff-tile-raster-binning.png))
+- **공용 `ScanSortOps` & 선택 3DGS `DiffTileRaster`**: CUB/Thrust C++ 의존 없이 단일 `01b::ScanSortOps`(`radix_sort`/`exclusive_scan`/`unique_consecutive`/`topk`/`box_nms`)를 MoE·Multi-LoRA·객체 검출 `box_nms`·3DGS가 공용한다. `6.4M` `(tile_id << 32 | depth_bits)` `u64` 키를 `05::UnifiedMemoryPool` 재사용 스크래치에서 8,160타일로 무동기 비닝하고, 선택적 `DiffTileRaster`는 역순 순회 `08::VJP`로 픽셀당 $O(1)$ 메모리에서 정확한 FP32 스플랫 그래디언트를 산출한다.
+
+### 3.62 `ImplicitAndOdeAdjoint` (Fixed-Point IFT/DEQ, $O(1)$ Continuous Adjoint ODE & $k$-th Order PINN) (`62`, `t = ode 1.0->0.0`)
+- **다이어그램**: [62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.puml](diagrams/04-object/puml/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.puml) ([PNG](diagrams/04-object/rendered/62-implicit-ode-adjoint-deq-continuous-and-kth-pinn.png))
+- **과학 AI 3대 미분 통합**: `08::IDiffOracle`과 `09::RegionId` 위에서 Anderson DEQ 고정점 IFT(`06::GMRES` VJP), $O(1)$ 연속시간 Adjoint ODE(역방향 $t: 1.0 \to 0.0$ 적분), 무-그래프브레이크 컴파일 SSA $k$-차 PINN(`JVP(VJP)`·중첩 `vmap(jvp)`, FP32/FP64 PDE 잔차)을 순전파 솔버 궤적 저장 없이 단일 인터페이스로 통합한다.
+
+### 3.63 L6 `DiffusionFlowWorkflow` (Flow-Matching / DDPM, Batched CFG & Async `EMA` Weights) (`63`, `t = diff_step 8192`)
+- **다이어그램**: [63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml](diagrams/04-object/puml/63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/04-object/rendered/63-l6-diffusion-flow-workflow-cfg-and-async-ema.png))
+- **L6 전속 생성 루프 · 비동기 `EMA` · 배치 CFG**: L6 `20::DiffusionFlowWorkflow`가 `Philox4x32_10` 기반 Rectified Flow-Matching과 10% CFG 드롭아웃을 구동하고, `step_conditional` 완료 `HalEventToken(tl=18_240)`을 받은 별도 스트림이 L6 `StateSlot` 전용 `theta_ema`를 다음 배치와 중첩 갱신한다(L4 `StateBank` 내 `EMA` `0B`, `INV-5`). 평가는 `08::ImplicitAndOdeAdjoint`(`NFE=28`, 1× 2B CFG)로 수행하며 `19::CKPTM`이 온라인+AdamW+`EMA`를 원자 공존 영속화한다.
+
+### 3.64 DLRM `FusedRaggedEmbedding` (3-Tier HBM↔Host↔NVMe Cache & Table/Col/Row `AllToAll`) (`64`, `t = rec_step 2048`)
+- **다이어그램**: [64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml](diagrams/04-object/puml/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/04-object/rendered/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png))
+- **3계층 1.2 TiB 임베딩 캐시 & 하이브리드 `AllToAll`**: `05::ThreeTierEmbeddingCache`가 Zipfian 조회의 94.2%를 HBM(48 GiB/GPU), 5.3%를 Pinned Host/UVA(512 GiB), 0.5%를 `02::CorePartition::Io` NVMe(2 TiB)로 해소한다. `01b::FusedRaggedEmbedding`이 비풀링 `[393_216, 128]` HBM 스크래치를 0B로 제거하고 희소 행단위 옵티마이저 갱신을 융합하며, Table/Col/Row 하이브리드 샤딩 선형 SSA `AllToAll`이 하단 밀집 MLP와 중첩되어 MP→DP 전환을 `0.0 ms` 스톨로 완결한다.

@@ -1,0 +1,75 @@
+@startuml SynOP_Object_61_ScanSortOps_And_3dgs_DiffTileRaster_Binning
+title SynOP Object 61 — Shared ScanSortOps (radix_sort / exclusive_scan / box_nms) & 3DGS DiffTileRaster Binning (t = gs_frame 120, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "3DGS Projection Input & Shared 01b::ScanSortOps (Zero CUB / Thrust C++ Deps)" #E0F2FE {
+  object "gs_proj : 3DGS Frustum Projection (N=2M Gaussians)" as PROJ #FFFFFF {
+    viewport = 1_920 x 1_080 -> 120 x 68 = 8_160 Tiles (16x16 px)
+    sort_keys = 6_400_000 Packed u64 (tile_id: u32 << 32 | depth_f32_bits)
+    coord_guard = 01b::OpFlags(FP32_COORD_REQUIRED) — 2D Means / Conics FP32
+  }
+
+  object "ss_ops : 01b::ScanSortOps(Pure Rust / HAL Kernels)" as SSOP #FEF9C3 {
+    primitives = [radix_sort, exclusive_scan, unique_consecutive, topk, box_nms]
+    reusers = MoE Router (27) | Multi-LoRA SGMV (38) | Detection | 3DGS
+    scratch = 05::UnifiedMemoryPool Reusable Scratch (102.4 MiB, 0 Raw cudaMalloc)
+  }
+
+  PROJ --> SSOP : "submits 6.4M u64\n(tile_id | depth) keys"
+  PROJ -[hidden]right-> SSOP
+}
+
+package "Device-Resident Tile Binning Ranges & Shared Detection box_nms Reuse" #DCFCE7 {
+  object "tile_rng : TileRangeTable(8_160 Tiles)" as TRNG #FFFFFF {
+    ranges = [tile_start, tile_end) u32x2 (65_280B = 63.75 KiB on GPU)
+    sorted_ids = 6_400_000 Depth-Ordered Gaussian IDs (25.6 MiB)
+    host_sync = 0 (100% Device-Resident Binning Pipeline)
+  }
+
+  object "det_nms : 2D/3D Object Detection box_nms(Reuse)" as NMS #FFFFFF {
+    pipeline = topk(scores) -> radix_sort -> Parallel Bitmask IoU Suppression
+    duplicate_kernels = 0 (Reuses Exact Same 01b::ScanSortOps HAL Kernels)
+  }
+
+  TRNG -[hidden]right-> NMS
+}
+
+package "Optional 3DGS DiffTileRaster (O(1) Reverse VJP) & Differentiable Scene Output" #F1F5F9 {
+  object "diff_ras : Optional 3DGS DiffTileRaster(16x16 Block)" as DRAS #DBEAFE {
+    fwd_pass = Shared-Mem Front-to-Back Alpha Blend (Early Exit T_i < 1e-4)
+    bwd_pass = Back-to-Front Exact VJP (08::VJP, O(1) Per-Pixel Memory, 0 Pixel Tape)
+    grad_out = Exact FP32 (dMean2D, dConic, dOpacity, dSH)
+  }
+
+  object "gs_out : Rendered RGB Frame & Scene Update" as GSO #FFFFFF {
+    rgb_frame = [1_080, 1_920, 3] FP32 (24.9 MiB) + Final Transmittance T_final
+    scene_opt = Feeds L6 20::DORCH AdamW + Adaptive Density Split / Prune
+  }
+
+  DRAS --> GSO : "24.9 MiB RGB +\nFP32 splat grads"
+  DRAS -[hidden]right-> GSO
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+SSOP --> TRNG : "radix_sort + exclusive_scan\n-> 8,160 tile ranges"
+SSOP --> NMS : "reuses topk + radix_sort\nfor 2D/3D box_nms"
+TRNG --> DRAS : "tile [start, end)\n& depth-sorted IDs"
+
+' Compact Vertical Stacking (< 3600px Width)
+PROJ -[hidden]down-> TRNG
+SSOP -[hidden]down-> NMS
+TRNG -[hidden]down-> DRAS
+NMS -[hidden]down-> GSO
+
+legend bottom
+  **Atomic Snapshot 61 Invariants (ADR-019 ScanSortOps & Optional 3DGS — 01b::ScanSortOps / 05::Pool / 08::VJP)**
+  • **Single Shared ScanSortOps Core**: One Pure Rust / HAL primitive set (**radix_sort**, **exclusive_scan**, **unique_consecutive**, **topk**, **box_nms**) powers MoE, Multi-LoRA, Detection, and 3DGS with **0** CUB/Thrust deps.
+  • **Zero-Sync 6.4M-Key Tile Binning**: Packs **(tile_id << 32 | depth_bits)** and bins **8,160** 16x16 tiles using reusable **05::UnifiedMemoryPool** scratch (**0** host syncs, **0** raw **cudaMalloc**).
+  • **O(1)-Memory Reverse DiffTileRaster VJP**: Optional **DiffTileRaster** traverses sorted tiles back-to-front in **08::VJP** to emit exact **FP32** splat gradients without storing per-pixel splat tapes.
+endlegend
+
+@enduml

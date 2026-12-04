@@ -1,0 +1,76 @@
+@startuml SynOP_Object_63_L6_DiffusionFlowWorkflow_Cfg_And_Async_Ema
+title SynOP Object 63 — L6 DiffusionFlowWorkflow (Flow-Matching / DDPM, Batched CFG & Async EMA Weights, t = diff_step 8192, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L6 20::DiffusionFlowWorkflow (Flow-Matching Schedule) & L3a DiT/UNet Backbone" #DBEAFE {
+  object "diff_wf : L6 20::DiffusionFlowWorkflow(INV-5)" as DWF #FFFFFF {
+    objective = Rectified Flow-Matching: x_t = (1-t)*x_0 + t*eps | u_t = eps - x_0
+    prng = Stateless Philox4x32_10 (t ~ LogitNormal, 10% CFG Drop, ADR-002)
+    inv5_owner = L6-Exclusive Generative Loop (0% Diffusion / EMA Logic in L4/L5)
+  }
+
+  object "dit_fwd : L3a 07::DiT / UNet Backbone(13::NetRegistry)" as DIT #FFFFFF {
+    input = Latent x_t [B=32, 4_096, 1_152] (BF16) + Timestep & Text Cond c
+    velocity = Predicts v_theta(x_t, t, c) -> MSE Loss vs Target u_t
+    backprop = 08::SplitVjpBundle (I / W) + 20::DynamicLossScaler
+  }
+
+  DWF --> DIT : "feeds (x_t, t, c)\n& 10% CFG mask"
+  DWF -[hidden]right-> DIT
+}
+
+package "Async Non-Stall L6 EMA Stream vs Online Weight Update (HalEventToken-Fenced)" #FEF9C3 {
+  object "ema_upd : L6 20::AsyncEmaStateSlot(theta_ema)" as EMA #DCFCE7 {
+    stream = StreamRole::Compute (s = 1, Waits tl=18_240 — Overlaps Next Batch)
+    formula = theta_ema = 0.9999 * theta_ema + 0.0001 * theta (Skips if skip_flag!=0)
+    l4_isolation = Stored Strictly in L6 StateSlot (0B EMA in L4 13::StateBank, INV-5)
+  }
+
+  object "opt_upd : L6 20::DORCH(Online Weights theta)" as OPT #FFFFFF {
+    stream = StreamRole::Compute (s = 0)
+    step_op = step_conditional(theta, inv_scale, skip_flag) (0 Host Sync)
+    fence_out = HalEventToken(Cuda:0, stream=0, tl=18_240, 24B Copy)
+  }
+
+  OPT --> EMA : "HalEventToken(tl=18_240)\nasync EMA update"
+  EMA -[hidden]right-> OPT
+}
+
+package "Batched CFG ODE/SDE Sampler (NFE=28) & 19::CKPTM Atomic Co-Persistence" #F1F5F9 {
+  object "cfg_smp : ODE/SDE Sampler + Batched CFG(w=7.5)" as CFG #FFFFFF {
+    solver = 08::ImplicitAndOdeAdjoint Heun / DPM-Solver++ (NFE = 28 Steps)
+    cfg_formula = v_cfg = v_uncond + 7.5 * (v_cond - v_uncond) (1x 2B Batched Pass)
+    eval_weights = Binds theta_ema Read-Only for High-Fidelity Generation
+  }
+
+  object "ckpt_ema : 19::CKPTM(Atomic Co-Persist)" as CKP #FFFFFF {
+    saved_set = [L4 Online theta] + [L6 AdamW StateSlot] + [L6 EMA theta_ema]
+    commit = Immutable ckpt_v + 96B SHA-256 Manifest + Single Atomic CAS CURRENT
+  }
+
+  CFG -[hidden]right-> CKP
+}
+
+' Cross-Package S-Flow (Zero Crossing Arrows)
+DIT --> OPT : "dW via SplitVjpBundle\n-> step_conditional"
+EMA --> CFG : "evaluates theta_ema\nw/ 28-step ODE + CFG"
+OPT --> CKP : "co-persists theta +\nAdamW + theta_ema"
+
+' Compact Vertical Stacking (< 3600px Width)
+DWF -[hidden]down-> EMA
+DIT -[hidden]down-> OPT
+EMA -[hidden]down-> CFG
+OPT -[hidden]down-> CKP
+
+legend bottom
+  **Atomic Snapshot 63 Invariants (ADR-019 L6 DiffusionFlowWorkflow — 20::WF_DIFF / 08::OdeAdjoint / 19::CKPTM — INV-5)**
+  • **L6-Exclusive Generative & EMA State (INV-5)**: Flow-Matching/DDPM loop, CFG dropout, and **theta_ema** live solely in L6 **20::WF_DIFF** / **StateSlot** (**0B** EMA or training state inside L4 **13::StateBank**).
+  • **Zero-Stall HalEventToken Async EMA**: Online **step_conditional** signals **HalEventToken(tl=18_240)** so Stream 1 updates **theta_ema** overlapped with next-batch compute (respecting **skip_flag**).
+  • **Batched CFG & Atomic Co-Persistence**: Evaluates **theta_ema** via **08::ImplicitAndOdeAdjoint** (**NFE=28**, 1x **2B** CFG pass) and co-persists **theta + AdamW + theta_ema** atomically in **19::CKPTM**.
+endlegend
+
+@enduml
