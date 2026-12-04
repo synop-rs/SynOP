@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–13 Complete (`01`–`39` Foundation + L0–L5 Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–13: `01`–`39` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–14 Complete (`01`–`42` Foundation + L0–L5 + Interop Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–14: `01`–`42` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–13 (`01`–`39`, Complete: Foundation + L0–L5)
+### 2.1 Completed Atomic Views — Waves 1–14 (`01`–`42`, Complete: Foundation + L0–L5 + Interop Part 1)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -62,18 +62,21 @@
 | **37** | **`SpeculativeDecodeCoordinator` Draft Verification & Active `PageLeaseGuard` Rewind Block** | [puml](diagrams/04-object/puml/37-speculative-decode-draft-verify-and-page-lease-rewind.puml) | [png](diagrams/04-object/rendered/37-speculative-decode-draft-verify-and-page-lease-rewind.png) | `t = iter 524` | `13::model` · `14`–`15::serve` | `ADR-002` · `ADR-012` · `I_SC_KVC` |
 | **38** | **`Multi-LoRA SGMV` Grouped Batch Descriptor (Heterogeneous Ranks `r={0,8,16,32}`, Zero Padding)** | [puml](diagrams/04-object/puml/38-multi-lora-sgmv-heterogeneous-rank-batch-descriptor.puml) | [png](diagrams/04-object/rendered/38-multi-lora-sgmv-heterogeneous-rank-batch-descriptor.png) | `t = iter 524` | `13::model` · `15::serve` | `INV-5` · `ADR-006` · `ADR-019` |
 | **39** | **`LiveTelemetrySidecar` (1% Sampled Ring, Zero-Stall `DropCounter` & `DKV → LTEL`)** | [puml](diagrams/04-object/puml/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.puml) | [png](diagrams/04-object/rendered/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.png) | `t = iter 524` | `15::serve` · `10::inspect` | `INV-4` · `INV-5` · `ADR-013` |
+| **40** | **Zero-Pickle `.pt2` (ZIP-Slip Guard) & 64-bit `pal::MappedFile` GGUF v3 Zero-Copy Mapping** | [puml](diagrams/04-object/puml/40-zero-pickle-pt2-zip-slip-and-gguf-v3-64b-mmap.puml) | [png](diagrams/04-object/rendered/40-zero-pickle-pt2-zip-slip-and-gguf-v3-64b-mmap.png) | `t = load 1` | `16::translate` · `02::pal` | `INV-6` · `INV-9` · `R2` · `R8` |
+| **41** | **`IrVersionUpgrader` ($v4 \to v6$), `DialectVerifier` & `EquivalenceVerifier` (`0/1` Counterexample)** | [puml](diagrams/04-object/puml/41-ir-version-upgrader-dialect-verifier-and-equiv-verifier.puml) | [png](diagrams/04-object/rendered/41-ir-version-upgrader-dialect-verifier-and-equiv-verifier.png) | `t = translate 7` | `16::translate` · `09::nn` | `ADR-010` · `ADR-015` · `INV-6` |
+| **42** | **Pure C99 `libsynop` (`256B` Desc), C++20 `8B` RAII & `EDEL` Async GPU UAF Seal** | [puml](diagrams/04-object/puml/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.puml) | [png](diagrams/04-object/rendered/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.png) | `t = ffi_free 44` | `17`–`18::ffi` · `05::memory` | `ADR-008` · `ADR-015` · `02 D2..D6` |
 
-### 2.2 Waves 14–21 — Layer-Ordered Atomic Roadmap (`40`–`64`, Scheduled)
+### 2.2 Waves 15–21 — Layer-Ordered Atomic Roadmap (`43`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **Interop-1/2 (`16`–`18`)** | `40`–`47` | 8 | `40` Zero-Pickle `.pt2` & GGUF v3 mmap · `41` `IrVersionUpgrader` & `EquivalenceVerifier` · `42` C99 `libsynop`·C++20 RAII·`EDEL` GPU UAF 봉쇄 · `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
+| **Interop-2 FFI Tail (`17`–`18`)** | `43`–`47` | 5 | `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
 | **L6 Framework (`19`–`20`)** | `48`–`54` | 7 | `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
 | **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.39)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.42)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -263,3 +266,16 @@
 ### 3.39 `LiveTelemetrySidecar` (1% Sampled Ring, Zero-Stall `DropCounter` & `DKV → LTEL`) (`39`, `t = iter 524`)
 - **다이어그램**: [39-live-telemetry-sidecar-sampled-ring-and-drop-counter.puml](diagrams/04-object/puml/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.puml) ([PNG](diagrams/04-object/rendered/39-live-telemetry-sidecar-sampled-ring-and-drop-counter.png))
 - **0.0 µs 디코드 스톨 & `DropCounter` 배압 방화벽**: `15::DKV`가 1% 결정론적 샘플링 또는 이상치(`cq_latency_us > 500 || coalesce_ratio < 0.50`) 시 32B POD `KvLayerTelemetryRec`를 128 KiB 유한 링(`4,096` 슬롯)에 비블로킹 `try_push`한다. 버스트 포화 시 생산자 대기 `0`으로 `DropNewest` 및 `TelemetryDropCounter(17)`만 원자 증가시키며(`INV-4`), `LiveTelemetrySidecar`가 `CorePartition::Inspect`(코어 24..27)에서 격리 드레인하고 필요 시 `10::IProbeInspect`를 부착한다(미샘플링 99% 오버헤드 `0.0%`).
+
+### 3.40 Zero-Pickle `.pt2` (ZIP-Slip Guard) & 64-bit `pal::MappedFile` GGUF v3 Zero-Copy Mapping (`40`, `t = load 1`)
+- **다이어그램**: [40-zero-pickle-pt2-zip-slip-and-gguf-v3-64b-mmap.puml](diagrams/04-object/puml/40-zero-pickle-pt2-zip-slip-and-gguf-v3-64b-mmap.puml) ([PNG](diagrams/04-object/rendered/40-zero-pickle-pt2-zip-slip-and-gguf-v3-64b-mmap.png))
+- **Zero-Pickle · ZIP-Slip 보안 & 64-bit PAL `mmap`**: `16::SafetensorsAndMultiFormatIO`가 5.2 GiB `.pt2` 아카이브에서 5대 Pickle 폴백을 전면 거부하고 OS 무관 `/` 파서로 `../../` 경로 순회·심볼릭 링크(`R2`)를 차단한다. `16::GgufV3ZeroCopyMapper`는 42.8 GiB 파일을 64b `02::pal::MappedFile`(`LARGE_INTEGER` + UTF-16 `CreateFileW`, `R8`)로 매핑하고 `checked_add` 범위 검증 후 `BlockQuantized(GgufQ4K)`를 0B 역양자화로 L4 `13::WeightBufferBinder`에 바인딩하며 `(dev, storage_id, dtype)` 중복 제거로 `07::AliasGroupId(1)` 타이잉을 보존한다.
+
+### 3.41 `IrVersionUpgrader` ($v4 \to v6$), `DialectVerifier` & `EquivalenceVerifier` (`0/1` Counterexample) (`41`, `t = translate 7`)
+- **다이어그램**: [41-ir-version-upgrader-dialect-verifier-and-equiv-verifier.puml](diagrams/04-object/puml/41-ir-version-upgrader-dialect-verifier-and-equiv-verifier.puml) ([PNG](diagrams/04-object/rendered/41-ir-version-upgrader-dialect-verifier-and-equiv-verifier.png))
+- **단조 $v \to v+1$ 업그레이더 · 구조 관문 · `0/1` 반례 스위트**: `16::TorchAtenFxDialectBridge`가 `ExportGraphSignature`(6-Input/8-Output) 및 FX HOP(`RegionId`)를 스트리밍 파싱하고, `const IR_UPGRADE_CHAIN` 기반 `IrVersionUpgrader`가 런타임 바이트코드 VM·DOM 전체 복사 없이 $v4 \to v6$ In-Place 승격한다. `DialectVerifier`(Rust exhaustive `match`)가 순수성·`StorageFormat`·상태/PRNG 리프팅을 검증해 `09::IrModuleId(19)`를 방출하고, `CrossFrameworkEquivalenceVerifier`가 `layer_sqnr = 48.7 dB` 및 `dim ∈ {0, 1, 2, 128}` 0/1 특수화 반례 스위트를 통과시킨다.
+
+### 3.42 Pure C99 `libsynop` (`256B` Desc), C++20 `8B` RAII & `EDEL` Async GPU UAF Seal (`42`, `t = ffi_free 44`)
+- **다이어그램**: [42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.puml](diagrams/04-object/puml/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.puml) ([PNG](diagrams/04-object/rendered/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.png))
+- **Pure C99 ≤512 ABI & 8B C++20 RAII**: 단일 `libsynop` DSO(`256B = 4×64B SynopTensorDesc`, `24B` 무손실 `SynopScalar`, 0 `Python.h`/0 `msvcp140`/0 L6 심볼) 위에서 `18::synop::TensorHandle`(8B 이동 전용 `-fno-rtti -fno-exceptions`, `_MSVC_LANG`+`__cplusplus` 이중 가드)이 `~TensorHandle() noexcept`에서 null-safe 비투척 `synop_tensor_release`를 호출한다.
+- **양방향 GPU UAF 봉쇄(`02 D2`~`D6`/`D12`)**: `Arc strong_ref: 1 → 0` 시에도 GPU Stream 3 실행 중이면 `17::ExternalDeleterLifecycleGuard(EDEL)`가 `05::ExternalBufferRegistry` 1급 `record_stream`으로 수집한 `HalEventToken(tl = 9_104)`과 함께 `05::DeviceDeferredFreeQueue`에 유예 등록해 커널 완료 후에만 `free_fn(ctx)`를 실행한다.

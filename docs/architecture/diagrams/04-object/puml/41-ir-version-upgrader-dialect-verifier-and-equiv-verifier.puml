@@ -1,0 +1,73 @@
+@startuml SynOP_Object_41_IrVersionUpgrader_DialectVerifier_And_EquivVerifier
+title SynOP Object 41 — IrVersionUpgrader (v4->v6), DialectVerifier & EquivalenceVerifier (0/1 Counterexample, t = translate 7, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Interop-1 16::TorchAtenFxDialectBridge & Pure Rust Monotonic IrVersionUpgrader" #FEF3C7 {
+  object "aten_br : 16::TorchAtenFxDialectBridge" as ATEN #FFFFFF {
+    source_ir = ExportedProgram (ATen core[193], schema_ver = 4)
+    graph_sig = ExportGraphSignature (6-InputKind / 8-OutputKind 1:1)
+    hop_lifting = higher_order.{cond, while_loop, scan} -> 09::RegionId / BlockArg
+    sym_and_rng = unbacked_bindings -> 09::SymEngine | Stateful RNG -> Philox Key
+  }
+
+  object "upg_v4_6 : 16::IrVersionUpgrader" as UPG #FFFFFF {
+    chain = const IR_UPGRADE_CHAIN ([v4->v5, v5->v6] Compile-Time Monotonic Assert)
+    rewrite_mode = In-Place SSA Rewrite (0 Full-DOM JSON Copy)
+    runtime_bytecode_vm = 0 (Eliminates mobile::Function Bytecode VM)
+    output_schema_ver = 6 (Canonical SynOP v1.3 OpSchema)
+  }
+
+  ATEN --> UPG : "streaming serde parse\n-> monotonic v4..v6"
+  ATEN -[hidden]right-> UPG
+}
+
+package "Mandatory Structural Gate (DialectVerifier) & Verified Canonical SSA IR" #DBEAFE {
+  object "d_ver : 16::DialectVerifier" as DVER #FFFFFF {
+    implementation = Rust Exhaustive match (Zero Legacy verifier.py V1..V3)
+    invariants = [FunctionalPurity: OK, StorageFormat: OK, State/ConstLifted: OK, StatelessPrng: OK]
+    opschema_check = 01b::IOpSchemaSpec (OpFlags & 5-Axis Numeric Policy)
+  }
+
+  object "ssa_out : 09::IrModule(Id=19)" as IRMOD #DCFCE7 {
+    ir_module_id = IrModuleId(19) | schema_ver = 6
+    regions = [RegionId(0): Root, RegionId(1): WhileBody]
+    side_effect_mut = 0 (100% Pure Functional SSA)
+    gate_stamp = DialectVerified(v6)
+  }
+
+  DVER --> IRMOD : "emits verified\ncanonical SSA IR"
+  DVER -[hidden]right-> IRMOD
+}
+
+package "Numerical & Dynamic 0/1 Specialization Counterexample Gate" #F1F5F9 {
+  object "eq_ver : 16::CrossFrameworkEquivalenceVerifier" as VER #FFFFFF {
+    numerical_metrics = max_abs_err: 3.1e-5 | rel_err: 1.4e-4 | cosine: 0.999998
+    layer_sqnr_db = 48.7 dB (Gate >= 40.0 dB -> PASS)
+    zero_one_counterexample = dim in {0, 1, 2, 128} [4/4 PASS — Catches 0/1 Specialization Bugs]
+    ci_scope = Upgrade Regression + Cross-Framework Parity (PyTorch / JAX / ONNX)
+  }
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+UPG --> DVER : "post-upgrade\nstructural check"
+DVER ..> VER : "upgrade regression\nCI contract"
+IRMOD --> VER : "executes & compares\nvs reference outputs"
+
+' Compact Vertical Stacking (< 3600px Width)
+ATEN -[hidden]down-> DVER
+UPG -[hidden]down-> IRMOD
+DVER -[hidden]down-> VER
+IRMOD -[hidden]down-> VER
+
+legend bottom
+  **Atomic Snapshot 41 Invariants (Interop-1 16::D_ATEN / 16::UPG / 16::D_VER / 16::VER — ADR-010 / ADR-015 / INV-6)**
+  • **Monotonic In-Place Upgrader**: **const IR_UPGRADE_CHAIN** asserts contiguous **v -> v+1** ordering at compile time with **0** runtime bytecode VMs and **0** full-DOM JSON copies.
+  • **Exhaustive Structural Gate**: **DialectVerifier** validates functional purity, **StorageFormat**, state/constant lifting, and stateless Philox PRNG before emitting **09::IrModuleId(19)**.
+  • **0/1 Dynamic Specialization Defense**: **CrossFrameworkEquivalenceVerifier** enforces **layer_sqnr >= 40 dB** across **dim in {0, 1, 2, N}** to catch silent 0/1 shape specialization bugs.
+endlegend
+
+@enduml

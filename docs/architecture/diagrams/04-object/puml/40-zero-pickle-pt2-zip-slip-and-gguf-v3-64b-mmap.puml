@@ -1,0 +1,70 @@
+@startuml SynOP_Object_40_ZeroPickle_Pt2_ZipSlip_And_GgufV3_64b_Mmap
+title SynOP Object 40 — Zero-Pickle .pt2 (ZIP-Slip Guard) & 64-bit pal::MappedFile GGUF v3 Zero-Copy Mapping (t = load 1, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Interop-1 16::synop-translate — Zero-Pickle .pt2 & 64-bit GGUF v3 Readers" #FEF3C7 {
+  object "pt2_io : 16::SafetensorsAndMultiFormatIO" as PT2 #FFFFFF {
+    archive = llama70b.pt2 (5.2 GiB | OS-Agnostic '/' ZIP Parser)
+    zip_slip_guard = Err(ZipSlip) on "../../etc/passwd" & Symlinks (R2)
+    pickle_policy = 5/5 Pickle Fallbacks Refused (0 exec() / 0 LibTorch Archive)
+    tied_dedup_key = (dev=0, storage_id=42, BF16) + is_param / tied_alias
+  }
+
+  object "gguf_map : 16::GgufV3ZeroCopyMapper" as GGUF #FFFFFF {
+    file = llama70b-q4k.gguf (42.8 GiB > 4 GiB DWORD Limit, R8)
+    pal_mmap = 02::pal::MappedFile (64b LARGE_INTEGER + UTF-16 CreateFileW)
+    bounds_guard = 0x1_2000_0000.checked_add(33_030_144) -> Ok (64B Aligned)
+    storage_format = Direct BlockQuantized(GgufQ4K) (0B Dequant Copy)
+  }
+
+  PT2 -[hidden]right-> GGUF
+}
+
+package "16::DeclarativeKeyAndLayoutMapper — Unified Key Normalization & AliasGroupId Verification" #FFFFFF {
+  object "key_map : 16::DeclarativeKeyAndLayoutMapper" as KMAP #DBEAFE {
+    key_rename = blk.0.attn_qkv.weight -> blocks.0.attn.qkv (Fused Split/Merge)
+    role_check = is_param = true | is_buffer = false | tied_alias = Some(AliasGroupId(1))
+    cpp_weight_io = Zero-JIT Pure Binary 64b Offsets (64B Align, 0 CompilationUnit)
+  }
+}
+
+package "L4 13::WeightBufferBinder — O(K) Zero-Copy Mapped Weight Views" #DCFCE7 {
+  object "tied_view : WeightBufferView(TiedEmbed)" as TVIEW #FFFFFF {
+    alias_group = 07::AliasGroupId(1) (O(1) Tied Pointer Equivalence)
+    base_va = 0x7F80_0000_0000 (Shared 1x Physical Mapping)
+    bound_paths = [embed_tokens.weight, lm_head.weight] (Deduped)
+  }
+
+  object "q4k_view : WeightBufferView(GgufQ4K)" as QVIEW #FFFFFF {
+    va_ptr = 0x7F91_2000_0000 (Direct Read-Only mmap Page)
+    size_bytes = 33_030_144 (229_376 blocks x 144B, 01::QuantBlockSpec)
+    host_dequant_copy_bytes = 0 (Bound Directly to 13::NetRegistry)
+  }
+
+  TVIEW -[hidden]right-> QVIEW
+}
+
+' Cross-Package Flow (Symmetrical 2 -> 1 -> 2 Diamond, Zero Crossings)
+PT2 --> KMAP : "validated raw .pt2\n(dev, storage_id, dtype)"
+GGUF --> KMAP : "64b checked_add\nQ4_K mmap slice"
+KMAP --> TVIEW : "binds deduped\nAliasGroupId(1)"
+KMAP --> QVIEW : "binds Zero-Copy\nBlockQuantized view"
+
+' Compact Vertical Stacking (< 3600px Width)
+PT2 -[hidden]down-> KMAP
+GGUF -[hidden]down-> KMAP
+KMAP -[hidden]down-> TVIEW
+KMAP -[hidden]down-> QVIEW
+
+legend bottom
+  **Atomic Snapshot 40 Invariants (Interop-1 16::W_ST / 16::W_GGUF + 02::pal — INV-6 / INV-9 / R2 / R8)**
+  • **Zero-Pickle & ZIP-Slip Security (R2)**: Refuses all 5 **.pt2** Pickle fallbacks and rejects path traversal (**../../**) or symlinks using an OS-agnostic **'/'** ZIP parser.
+  • **64-bit PAL mmap & Checked Arithmetic (R8)**: **42.8 GiB** GGUF v3 maps via 64-bit **02::pal::MappedFile** (**LARGE_INTEGER** + UTF-16) with **checked_add** / **checked_sub** bounds guards.
+  • **Zero-Copy Tied & BlockQuantized Binding**: **(device_id, storage_id, dtype)** dedup preserves **07::AliasGroupId(1)** tying while **Q4_K** binds with **0B** host dequantization.
+endlegend
+
+@enduml

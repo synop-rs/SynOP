@@ -1,0 +1,75 @@
+@startuml SynOP_Object_42_C99_Libsynop_256B_Desc_Cpp20_Raii_And_Edel_Uaf_Seal
+title SynOP Object 42 — Pure C99 libsynop (256B Desc), C++20 8B RAII & EDEL Async GPU UAF Seal (t = ffi_free 44, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Host C++20 (-fno-rtti -fno-exceptions) Caller & Pure C99 Golden libsynop ABI" #F3E8FF {
+  object "cpp_hdl : 18::synop::TensorHandle(C++20)" as CPP #FFFFFF {
+    size_bytes = 8 (Move-Only raw_, 0 shared_ptr / 0 vtable / 0 RTTI)
+    std_guard = _MSVC_LANG & __cplusplus >= 202002L (0 LibTorch Headers)
+    destructor = ~TensorHandle() noexcept -> synop_tensor_release(raw_)
+    handshake = synop_abi_handshake(0x0103_0000..) -> SynopStatus::Ok
+  }
+
+  object "c_abi : 17::SynopTensorDesc(256B) & SynopScalar(24B)" as CABI #FFFFFF {
+    desc_size = 256B = 4x64B (struct_size=256, Byte storage_offset, reserved[7]=0)
+    scalar_size = 24B Lossless repr(C) (tag:u8 + pad[7] + payload[2], Bool..C128)
+    dso_purity = <=512 PE Ordinals | 0 Python.h | 0 msvcp140.dll | 0 L6 Symbols
+    ir_surface = O(1) synop_ir_emit_op (clang -std=c99 -Wall -Werror -pedantic)
+  }
+
+  CPP --> CABI : "immutable borrow &\nO(1) ABI call"
+  CPP -[hidden]right-> CABI
+}
+
+package "Interop-2 17::OpaqueHandleRefCounter & ExternalDeleterLifecycleGuard (EDEL)" #FEE2E2 {
+  object "arc_rel : 17::OpaqueHandleRefCounter" as ARC #FFFFFF {
+    call = synop_tensor_release(0x7F04_1200) (Null-Safe, Non-Throwing void)
+    ref_transition = Arc strong_ref: 1 -> 0 (Last Host Handle Dropped)
+    immediate_free = BLOCKED (GPU Stream 3 Still Executing Kernel)
+  }
+
+  object "edel_grd : 17::ExternalDeleterLifecycleGuard" as EDEL #FFF7ED {
+    deleter = repr(C) SynopExternalDeleter (ctx=0x7F01_8800, free_fn, flags=0x03)
+    double_heap_ctx = 0B (Eliminates InefficientStdFunctionContext)
+    import_track = 05::ExternalBufferRegistry 1st-Class record_stream (02 D2)
+    export_sync = Atomic sync_event + record_stream(consumer_stream) (02 D3)
+    import_err_raii = Auto Calls src->deleter(src) on Failure (02 D6)
+  }
+
+  ARC --> EDEL : "Arc==0 captures\nused_streams fences"
+  ARC -[hidden]right-> EDEL
+}
+
+package "L1 05::DeviceDeferredFreeQueue — Async GPU Fence-Guarded External Free" #DCFCE7 {
+  object "dfq_entry : 05::DeferredFreeEntry" as DFQ #FFFFFF {
+    fences = SmallVec<[HalEventToken(Cuda:0, stream=3, tl=9_104)]> (24B Copy)
+    queue = 05::DeviceDeferredFreeQueue (Per-Stream HoL-Free Reclaim)
+    free_dispatch = Waits Until GPU tl >= 9_104 -> Then Invokes free_fn(ctx)
+    shutdown_guard = NEEDS_HOST_RUNTIME_ALIVE Check (Py_IsInitialized / env_alive, 02 D12)
+    gpu_uaf_window_ns = 0 (Seals Premature External Buffer Free)
+  }
+}
+
+' Cross-Package Flow (Strict Parallel Columns, Zero Crossings)
+CPP --> ARC : "dtor ~TensorHandle() noexcept\ncalls release"
+CABI --> EDEL : "binds repr(C)\nSynopExternalDeleter"
+EDEL --> DFQ : "enqueues DeferredFreeEntry\nwith HalEventToken(tl=9_104)"
+
+' Compact Vertical Stacking (< 3600px Width)
+CPP -[hidden]down-> ARC
+CABI -[hidden]down-> EDEL
+ARC -[hidden]down-> DFQ
+EDEL -[hidden]down-> DFQ
+
+legend bottom
+  **Atomic Snapshot 42 Invariants (Interop-2 17::CHDR / 17::HREF / 17::EDEL + 18::CP_ET — ADR-008 / ADR-015 / 02 D2..D6)**
+  • **Pure C99 & 8B C++20 RAII**: **libsynop** freezes **<=512** C99 symbols (**256B SynopTensorDesc**, **24B SynopScalar**, **0 Python.h / msvcp140 / L6**); **synop::TensorHandle** is an **8B** move-only **noexcept** handle.
+  • **1st-Class External record_stream (02 D2/D3)**: **EDEL** registers external buffers identically to native pools (no pointer-compare skip), capturing **HalEventToken(tl=9_104)** across all **used_streams**.
+  • **Zero GPU Use-After-Free**: When **Arc strong_ref** reaches **0**, **free_fn(ctx)** is deferred to **05::DeviceDeferredFreeQueue** until Stream 3 completes, guarded by **NEEDS_HOST_RUNTIME_ALIVE** on process exit.
+endlegend
+
+@enduml
