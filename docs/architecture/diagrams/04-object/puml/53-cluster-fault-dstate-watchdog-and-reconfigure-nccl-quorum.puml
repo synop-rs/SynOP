@@ -1,0 +1,72 @@
+@startuml SynOP_Object_53_Cluster_Fault_DState_Watchdog_And_ReconfigureNccl_Quorum
+title SynOP Object 53 — Cluster Fault Detection (Linux D-State Watchdog) & ReconfigureNCCL Quorum Recovery (comm_epoch 3->4, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L6 20::Elastic & Supervision Plugins — D-State Isolation & O(1) Rendezvous Fencing" #FEE2E2 {
+  object "wdog_7 : 20::WorkerWatchdogPlugin(Rank 7 Fault)" as WDOG #FFFFFF {
+    hb_ring = 02::pal::SharedMemIpc (3-OS Monotonic Instant Ring, 0 os.mkfifo)
+    dstate_detect = /proc/48192/stat == 'D' (Kernel D-State -> Node Replace Signal)
+    failure_tag = ProcessFailure::KernelDState + TerminatedBySupervisor (Fixes E5)
+    non_suicidal = Kills Rank 7 Only (0 Agent SIGKILL Suicide, Fixes E6)
+  }
+
+  object "elast_r4 : 20::ElasticRendezvousPlugin(Round 4)" as ELST #FEF9C3 {
+    lease_store = etcd v3 gRPC / Raft Server-Side Monotonic TTL (0 Wall-Clock E2 / 0 etcd v2 E4)
+    o1_fencing = Per-Node Key nodes/{id}/lease + rounds/epoch_4 O(1) CAS (Fixes E3)
+    bootstrap_inv = Unconditionally Invalidates Round-3 Bootstrap Addr (Fixes E1)
+    rank_assign = _natural_sort_key + 7-State WorkerState FSM (Admits Spare Node 8)
+  }
+
+  WDOG --> ELST : "isolates Rank 7 &\ntriggers Round 4"
+  WDOG -[hidden]right-> ELST
+}
+
+package "L6 19::ControlTransactionManager — 4-Stage UUID compareSet Quorum Reconfigure" #DBEAFE {
+  object "reconf_tx : 19::ControlTransactionManager(ReconfigureTx)" as RTX #FFFFFF {
+    protocol = 1. UUID compareSet Claim -> 2. Quorum Agree (7/8 >= 6) -> 3. L0 Reconfigure -> 4. Epoch Flip
+    l0_primitive = 03::ICollectiveDriver::reconfigure(shrink=[Rank 7], grow=[Spare 8])
+    epoch_transition = comm_epoch: 3 -> 4 (Atomic Cluster-Wide Epoch Advance)
+    l0_recovery_logic = 0% (L0 Provides Raw shrink+grow Only, INV-5)
+  }
+}
+
+package "Rearmed EpochHealthFsm (C12) & Verified 19::CKPTM Rollback Restart" #DCFCE7 {
+  object "hfsm_4 : 19::EpochHealthFsm(Rearmed, C12)" as HFSM #FFFFFF {
+    comm_epoch = 4 | state = Healthy | abort_dump_done = false (Rearmed per Epoch!)
+    forensic_log = 03::CollectiveFlightRecord via mTLS/UDS -> 19::ALOG Arrow/Parquet (C13/C14)
+    stale_latch = Eliminated (No Permanently Latched dumped=true / HealthCheck)
+  }
+
+  object "ckpt_rb : 19::CheckpointLifecycleManager(Restore v13)" as CRB #FFFFFF {
+    restore_target = Last Verified CAS CURRENT -> ckpt_v00013/ (step = 40_960)
+    restored_set = L4 Weights + L6 ParamPath StateSlot + LossScaleState (8->8 w/ Spare 8)
+    manual_intervention = 0 (Automated Quorum Rollback & Resume)
+  }
+
+  HFSM -[hidden]right-> CRB
+}
+
+' Cross-Package Diamond (Symmetrical 2 -> 1 -> 2, Zero Crossing Arrows)
+WDOG --> RTX : "reports Rank 7\nKernelDState"
+ELST --> RTX : "supplies Round-4\nquorum membership"
+RTX --> HFSM : "advances comm_epoch 3->4\n& rearms FSM"
+RTX --> CRB : "restarts cleanly\nfrom verified v13"
+
+' Compact Vertical Stacking (< 3600px Width)
+WDOG -[hidden]down-> RTX
+ELST -[hidden]down-> RTX
+RTX -[hidden]down-> HFSM
+RTX -[hidden]down-> CRB
+
+legend bottom
+  **Atomic Snapshot 53 Invariants (L6 20::PLG_WDOG / PLG_ELAST + 19::TXM / CKPTM + L0 02/03 — INV-5 / INV-9 / C12..C14 / E1..E6)**
+  • **Non-Suicidal D-State Isolation (E5/E6)**: **WorkerWatchdogPlugin** detects Rank 7 Linux D-state over **02::pal::SharedMemIpc** (**0** L6 syscalls, **0** **os.mkfifo**), kills only Rank 7 (never agent **SIGKILL**), and attributes **KernelDState**.
+  • **O(1) Fencing & Quorum Reconfigure (E1..E4)**: **ElasticRendezvousPlugin** uses monotonic server-side TTL + per-node keys + bootstrap invalidation; **19::TXM** drives UUID **compareSet** + L0 **shrink+grow** to advance **comm_epoch 3 -> 4**.
+  • **Epoch-Rearmable Health & Clean Resume (C12)**: **EpochHealthFsm** resets **abort_dump_done = false** on **epoch 4** while **19::CKPTM** restores verified **v13** automatically.
+endlegend
+
+@enduml

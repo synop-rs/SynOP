@@ -1,0 +1,70 @@
+@startuml SynOP_Object_54_Dcp_TwoStage_Planning_And_8to6_SweepLine_Resharding
+title SynOP Object 54 — Distributed Checkpoint 2-Stage Planning & Sweep-Line ReadItem 8->6 Rank N->M Resharding (t = load 8->6, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Saved 8-Rank Checkpoint Manifest & Stage 1 Local ChunkBounds Plan (Target 6 Ranks)" #DBEAFE {
+  object "saved_8 : SavedManifest(ckpt_v00013, S=8 Shards)" as SAV8 #FFFFFF {
+    global_tensor = blocks.24.mlp.w_down [8_192, 4_096] BF16 (64 MiB Total)
+    saved_chunks = 8 Shards x 1_024 rows (8 MiB each: [0..1024], [1024..2048], ...)
+    manifest_hdr = 96B SHA-256 Verified (0 Pickle .metadata / 0 CPU Gloo, C5..C6)
+  }
+
+  object "local_6 : Stage1LocalPlan(Target L=6 Ranks)" as LOC6 #FFFFFF {
+    mesh_query = 05::IDeviceMeshScheduler::local_hypercube_slice -> ChunkBounds
+    rank0_target = Global Rows [0..1365] (1_365 x 4_096 x 2B = 11_182_080B)
+    o_k_owner = Deterministic O(K) Dedup by chunk.nbytes() & StorageFormat (Fixes C1..C2)
+  }
+
+  SAV8 -[hidden]right-> LOC6
+}
+
+package "Stage 2 Sweep-Line ReadItem Hypercube Intersection (L6 19::CheckpointLifecycleManager)" #FEF9C3 {
+  object "sweep_pl : 19::SweepLineReshardPlanner(8 -> 6)" as SWP #FFFFFF {
+    algorithm = O((S + L) log(S + L) + overlaps) Exact Hypercube Sweep-Line
+    read_item_0 = shard_00000.safetensors rows [0..1024] -> dst [0..1024] (8_388_608B)
+    read_item_1 = shard_00001.safetensors rows [0..341]  -> dst [1024..1365] (2_793_472B)
+    total_rank0_read = 11_182_080B Exact (Eliminates O(M/N) Full-Shard Read Amplification)
+  }
+}
+
+package "Zero-GIL CorePartition::Io Partial pread & HalEventToken-Fenced H2D Restore" #DCFCE7 {
+  object "io_pread : 16::W_ST Partial pread & 02::CorePartition::Io" as IOPR #FFFFFF {
+    io_engine = Safetensors Header-Offset pread / 64b mmap on CorePartition::Io
+    bytes_fetched = 11_182_080B Only (Skips Unneeded 683 Rows of shard_00001)
+    zero_gil = Pure Rust Async Reader (0 Python GIL / 0 Dying Subprocess)
+  }
+
+  object "h2d_ring : 05::PinnedStagingRing -> L4/L6 Restore" as H2DR #FFFFFF {
+    staging = L1 PinnedStagingRing (K=3 H2D Slots) + HalEventToken(Cuda:0, s=6, tl=15_100)
+    target_restore = Populates L4 IWeightBufferView + L6 ParamPath StateSlot Simultaneously
+    reshard_integrity = 0B Loss (Bit-Exact 8->6 Rank Continuity)
+  }
+
+  IOPR --> H2DR : "streams 11.18 MB\ninto H2D ring"
+  IOPR -[hidden]right-> H2DR
+}
+
+' Cross-Package Diamond (Symmetrical 2 -> 1 -> 2, Zero Crossing Arrows)
+SAV8 --> SWP : "8 saved chunk\nintervals"
+LOC6 --> SWP : "6 target local\nChunkBounds"
+SWP --> IOPR : "dispatches 2 exact\nReadItems"
+SWP --> H2DR : "supplies dst offsets\n[0..1024], [1024..1365]"
+
+' Compact Vertical Stacking (< 3600px Width)
+SAV8 -[hidden]down-> SWP
+LOC6 -[hidden]down-> SWP
+SWP -[hidden]down-> IOPR
+SWP -[hidden]down-> H2DR
+
+legend bottom
+  **Atomic Snapshot 54 Invariants (L6 19::CKPTM + L1 05::Mesh/Ring + L0 02::CorePartition::Io + 16::W_ST — INV-5 / C1..C7)**
+  • **O(K) Deterministic Planning (C1/C2)**: Stage 1 queries L1 **local_hypercube_slice** (0% persistence in L1) and eliminates rank-0 **O(W*K)** dedup bottlenecks using **chunk.nbytes()** and **StorageFormat**.
+  • **Exact Sweep-Line 8->6 Intersection**: Stage 2 computes minimal **ReadItem** overlaps (**8,388,608B + 2,793,472B = 11,182,080B** for Rank 0) in **O((S+L) log(S+L) + overlaps)**.
+  • **Zero Read Amplification & Zero-GIL H2D**: **16::W_ST** header-offset **pread** on **CorePartition::Io** skips unneeded rows and restores L4 weights + L6 **StateSlot** via **HalEventToken**-fenced **PinnedStagingRing**.
+endlegend
+
+@enduml

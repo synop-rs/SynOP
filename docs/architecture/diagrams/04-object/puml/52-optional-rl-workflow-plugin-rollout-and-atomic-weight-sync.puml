@@ -1,0 +1,70 @@
+@startuml SynOP_Object_52_OptionalRlWorkflowPlugin_Rollout_And_Atomic_WeightSync
+title SynOP Object 52 — OptionalRlWorkflowPlugin (L5 Disaggregated Rollout -> L6 19::CKPTM Atomic Weight Sync, t = rl_iter 64, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L6 20::OptionalRlWorkflowPlugin — Sole RL Orchestrator (INV-5)" #DBEAFE {
+  object "rl_wf : 20::OptionalRlWorkflowPlugin" as RLWF #FFFFFF {
+    iteration = 64 | algorithm = GRPO / RLVR (G=8 rollouts x 512 prompts = 4_096 seqs)
+    multi_net = Composes 13::NetRegistry { Policy(Train), Ref(Frozen KL), Verifier }
+    inv5_boundary = 100% RL & Weight-Sync Control Owned by L6 (0% in L4 or L5)
+  }
+}
+
+package "Decoupled L5 Pure Inference Rollout Pool vs L6 Policy Training Step" #E0F2FE {
+  object "l5_roll : L5 14/15::synop-serve(RolloutPool)" as L5R #FFFFFF {
+    active_policy = Gen 63 (Pure Read-Only Inference Engine)
+    kv_engine = 14::ContinuousBatchScheduler + 15::DKV Coalesced RDMA KV
+    rl_or_train_code = 0B (Zero Training / Zero Optimizer / Zero Weight-Sync Code)
+  }
+
+  object "l6_upd : L6 20::DORCH(GRPO Policy Update)" as L6U #ECFCCB {
+    loss_path = Group Advantage + KL(Policy || Ref) -> 08::SplitVjpBundle (I / W)
+    optimizer = 20::DynamicLossScaler + ParamPath StateSlot AdamW -> Gen 64
+    safety_gate = 19::PolicyGuardEngine (KL Divergence & Grad Norm Floor)
+  }
+
+  L5R --> L6U : "4,096 trajectories +\nlogprobs (Zero-Copy)"
+  L5R -[hidden]right-> L6U
+}
+
+package "L6 Atomic Weight Sync (19::CKPTM / TXM) & L5 15::I_GOV Dual-Slot Cutover" #FEF9C3 {
+  object "gov_swap : L5 15::I_GOV(DualSlotCutover)" as GSWP #FFFFFF {
+    control_call = swap_weights(gen 63 -> gen 64) Under WritePriorityRwLock
+    drain_fence = In-Flight Gen-63 Rollouts Drain to HalEventToken(tl=22_400)
+    stale_mix_count = 0 (New Prompts Route Strictly to Gen 64)
+  }
+
+  object "ckpt_sync : L6 19::CKPTM & 19::TXM(AtomicSync)" as CSYN #DCFCE7 {
+    committed_ver = Immutable ckpt_v00064 (96B SHA-256 Manifest + CAS CURRENT)
+    broadcast = Direct RDMA / 05::PinnedStagingRing Sync to Rollout Pool
+    rollback_ready = Pre-Sync Gen 63 Retained Until Post-Sync Probe Passes
+  }
+
+  CSYN --> GSWP : "15::I_GOV atomic\nweight cutover (63->64)"
+  GSWP -[hidden]right-> CSYN
+}
+
+' Cross-Package Closed-Loop Flow (Zero Crossing Arrows)
+RLWF --> L5R : "dispatches 512 prompts\n(pure inference)"
+RLWF --> L6U : "runs GRPO update\n(Policy + Ref)"
+L6U --> CSYN : "commits Gen 64\n(19::CKPTM)"
+GSWP --> L5R : "activates Gen 64\non RolloutPool"
+
+' Compact Vertical Stacking (< 3600px Width)
+RLWF -[hidden]down-> L5R
+RLWF -[hidden]down-> L6U
+L5R -[hidden]down-> GSWP
+L6U -[hidden]down-> CSYN
+
+legend bottom
+  **Atomic Snapshot 52 Invariants (L6 20::WF_RL + 19::CKPTM + L5 14/15::synop-serve — INV-5 / ADR-006 / ADR-012)**
+  • **Strict INV-5 Layer Purity**: L5 **synop-serve** runs pure inference rollouts (**0B** RL, training, or weight-sync logic); all GRPO orchestration, KL reference composition, and sync control live exclusively in L6 **20::WF_RL**.
+  • **Immutable Atomic Weight Sync**: Policy **Gen 64** commits via **19::CKPTM** (**SHA-256** manifest + CAS **CURRENT**) and broadcasts over RDMA / **PinnedStagingRing** with rollback to **v63** preserved.
+  • **Zero Stale-Policy Mixing**: **15::I_GOV** flips the rollout pool **63 -> 64** under **WritePriorityRwLock**, letting in-flight **Gen 63** sequences finish cleanly to **HalEventToken(tl=22_400)**.
+endlegend
+
+@enduml

@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–17 `01`–`51` Complete)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, Waves 1–18 `01`–`54` Complete)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -17,12 +17,12 @@ docs/architecture/
 ├── 05-deployment-architecture.md    # UML Deployment View (13 Detailed Views: 01..13)
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
-├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–17 Complete)
+├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, Waves 1–18 Complete)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
-    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–17: 01–51 완료)
+    ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64 계획, Waves 1–18: 01–54 완료)
     ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
@@ -91,7 +91,7 @@ docs/architecture/
 - [19-framework-control-and-transactions](diagrams/03-component/puml/19-framework-control-and-transactions.puml) ([PNG](diagrams/03-component/rendered/19-framework-control-and-transactions.png))
 - [20-framework-workflow-plugins](diagrams/03-component/puml/20-framework-workflow-plugins.puml) ([PNG](diagrams/03-component/rendered/20-framework-workflow-plugins.png))
 
-### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–17 `01`–`51` Complete)
+### 04. Object Diagrams (`diagrams/04-object/`) — 64 Atomic Runtime Instance Snapshots (`01`–`64`, Waves 1–18 `01`–`54` Complete)
 상세 명세: [08-object-architecture.md](08-object-architecture.md) · [diagrams/04-object/README.md](diagrams/04-object/README.md)
 - **Wave 1 — Foundation (`01`–`03`, Complete)**:
   - [01-tensor-meta-quant-layout-and-cow-clone](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png)) — `t = mb0`: `112B` `TensorMeta` · `88B` `InlineShapeStrides(<=5D)` · GGUF `Q4_K` 논리 `(4096, 14336)` `QuantLayoutDescriptor` · `G1-Q1` `BlockAlignmentGuard` · `10-Attr` 순수 정수 `FloatSpec` · O(1) 불변 `Arc` `cow_clone`
@@ -161,7 +161,11 @@ docs/architecture/
   - [49-zero-pickle-sha256-checkpoint-manifest-and-cas-current](diagrams/04-object/puml/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.puml) ([PNG](diagrams/04-object/rendered/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.png)) — `t = ckpt v13`: Zero-Pickle `96B` SHA-256 `SynopCheckpointManifestHeader` · 단일 원자 CAS `CURRENT` · 리니지 GC
   - [50-distributed-step-orchestrator-step-action-and-overlap-fb](diagrams/04-object/puml/50-distributed-step-orchestrator-step-action-and-overlap-fb.puml) ([PNG](diagrams/04-object/rendered/50-distributed-step-orchestrator-step-action-and-overlap-fb.png)) — `t = pp_tick 14`: 정적 검증 `StepAction` · 2-스트림 실제 동시 `OverlapFB` · RAII `UnevenStepBarrier` · `OrderedSequencer`
   - [51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw](diagrams/04-object/puml/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml) ([PNG](diagrams/04-object/rendered/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.png)) — `t = opt_step 40960`: 호스트 동기화 0회 `step_conditional` · `ParamPath` `StateSlot` AdamW
-- **Waves 18–21 (`52`–`64`, Scheduled)**: L6 Framework Tail(`52`–`54`) · `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
+- **Wave 18 — L6 Framework Part 3 (`52`–`54`, Complete — Foundation + L0–L6 + Interop ALL Complete)**:
+  - [52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync](diagrams/04-object/puml/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.puml) ([PNG](diagrams/04-object/rendered/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.png)) — `t = rl_iter 64`: `OptionalRlWorkflowPlugin` (L5 순수 롤아웃 → L6 `19::CKPTM` 원자 가중치 동기화, `INV-5`)
+  - [53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum](diagrams/04-object/puml/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.puml) ([PNG](diagrams/04-object/rendered/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.png)) — `t = comm_epoch 3->4`: Linux D-state `WorkerWatchdog` → `ReconfigureNCCL` 쿼럼 복구 (`EpochHealthFsm` 재장전)
+  - [54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding](diagrams/04-object/puml/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml) ([PNG](diagrams/04-object/rendered/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.png)) — `t = load 8->6`: DCP 2단계 플래닝 · Sweep-Line `ReadItem` `8→6` 리샤딩 · `CorePartition::Io` 부분 `pread`
+- **Waves 19–21 (`55`–`64`, Scheduled)**: `ADR-018`/`ADR-019` 단일 패러다임 심층(`55`–`64`) — 전체 로드맵은 [08-object-architecture.md](08-object-architecture.md) 참조.
 
 ### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
 - [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))

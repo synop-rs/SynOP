@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–17 Complete (`01`–`51` Foundation + L0–L5 + Interop Complete + L6 Part 2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–17: `01`–`51` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–18 Complete (`01`–`54` Foundation + L0–L6 + Interop-1/2 ALL Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–18: `01`–`54` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–17 (`01`–`51`, Complete: Foundation + L0–L5 + Interop Complete + L6 Part 2)
+### 2.1 Completed Atomic Views — Waves 1–18 (`01`–`54`, Complete: Foundation + L0–L6 + Interop)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -74,17 +74,19 @@
 | **49** | **Zero-Pickle SHA-256 `SynopCheckpointManifestHeader` (`96B`) & Atomic CAS `CURRENT` Commit** | [puml](diagrams/04-object/puml/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.puml) | [png](diagrams/04-object/rendered/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.png) | `t = ckpt v13` | `19::framework` · `05` · `02` | `INV-5` · `C3..C9` |
 | **50** | **`DistributedStepOrchestrator` Static `StepAction` Table, True Multi-Stream `OverlapFB` & `OrderedSequencer`** | [puml](diagrams/04-object/puml/50-distributed-step-orchestrator-step-action-and-overlap-fb.puml) | [png](diagrams/04-object/rendered/50-distributed-step-orchestrator-step-action-and-overlap-fb.png) | `t = pp_tick 14` | `20::framework` · `08` · `05` | `INV-4` · `INV-5` · `P6..P7` · `A1..A3` |
 | **51** | **L6 Async `DynamicLossScaler` (Zero-Host-Sync `step_conditional`) & `ParamPath` `StateSlot` AdamW** | [puml](diagrams/04-object/puml/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml) | [png](diagrams/04-object/rendered/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.png) | `t = opt_step 40960` | `20::framework` · `11::inspect` | `INV-5` · `G1..G8` · `R5` |
+| **52** | **`OptionalRlWorkflowPlugin` (L5 Disaggregated Rollout → L6 `19::CKPTM` Atomic Weight Sync)** | [puml](diagrams/04-object/puml/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.puml) | [png](diagrams/04-object/rendered/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.png) | `t = rl_iter 64` | `20`·`19::framework` · `14`–`15::serve` | `INV-5` · `ADR-006` · `ADR-012` |
+| **53** | **Cluster Fault Detection (Linux D-State Watchdog) & `ReconfigureNCCL` Quorum Recovery (`comm_epoch 3→4`)** | [puml](diagrams/04-object/puml/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.puml) | [png](diagrams/04-object/rendered/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.png) | `t = comm_epoch 3->4` | `20`·`19::framework` · `02`–`03::hal` | `INV-5` · `INV-9` · `C12..C14` · `E1..E6` |
+| **54** | **Distributed Checkpoint 2-Stage Planning & Sweep-Line `ReadItem` `8→6` Rank N→M Resharding** | [puml](diagrams/04-object/puml/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml) | [png](diagrams/04-object/rendered/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.png) | `t = load 8->6` | `19::framework` · `16` · `05` · `02` | `INV-5` · `C1..C7` |
 
-### 2.2 Waves 18–21 — Layer-Ordered Atomic Roadmap (`52`–`64`, Scheduled)
+### 2.2 Waves 19–21 — `ADR-018` / `ADR-019` Single-Paradigm Deep Dives (`55`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L6 Framework Tail (`19`–`20`)** | `52`–`54` | 3 | `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
 | **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.51)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.54)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -323,3 +325,15 @@
 ### 3.51 L6 Async `DynamicLossScaler` (Zero-Host-Sync `step_conditional`) & `ParamPath` `StateSlot` AdamW (`51`, `t = opt_step 40960`)
 - **다이어그램**: [51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml](diagrams/04-object/puml/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml) ([PNG](diagrams/04-object/rendered/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.png))
 - **호스트 동기화 0회 `step_conditional` & `ParamPath` `StateSlot`**: L3b `11::non_finite_flag`(`ReduceOp::Max {0, 1}`, GPU 상주)와 불변 `LossScaleConfig`를 융합 커널 `step_conditional(params_by_path, inv_scale_dev, skip_flag_dev)`에 직결해 `*skip_flag != 0`일 때 커널 내부에서 업데이트·`step += 1`을 동시 스킵한다(`0.0 ms` 호스트 스톨, `G1..G8`). AdamW `m`/`v`/`step`은 `ParamPath` + `05::ShardingSpec` 기반 `StateSlot`으로 관리되어 `19::CKPTM` N→M 리샤딩에 직결된다(`R5`).
+
+### 3.52 `OptionalRlWorkflowPlugin` (L5 Disaggregated Rollout → L6 `19::CKPTM` Atomic Weight Sync) (`52`, `t = rl_iter 64`)
+- **다이어그램**: [52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.puml](diagrams/04-object/puml/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.puml) ([PNG](diagrams/04-object/rendered/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.png))
+- **`INV-5` 엄격 분리 RL 폐루프**: L5 `14`/`15::synop-serve` 롤아웃 풀은 `0B` RL/학습/동기화 코드 없이 순수 추론으로 4,096개 궤적을 생성하고, L6 `20::OptionalRlWorkflowPlugin`이 `13::NetRegistry`(`Policy+Ref+Verifier`)와 `20::DORCH`로 `Gen 64`를 갱신한다. `19::CKPTM`이 `ckpt_v00064`를 원자 커밋·브로드캐스트한 뒤 `15::I_GOV` `WritePriorityRwLock`으로 `63 → 64` 컷오버를 수행하며 진행 중 `Gen 63` 롤아웃은 `HalEventToken(tl=22_400)`까지 안전 드레인된다.
+
+### 3.53 Cluster Fault Detection (Linux D-State Watchdog) & `ReconfigureNCCL` Quorum Recovery (`comm_epoch 3→4`) (`53`, `t = comm_epoch 3->4`)
+- **다이어그램**: [53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.puml](diagrams/04-object/puml/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.puml) ([PNG](diagrams/04-object/rendered/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.png))
+- **비자폭 D-State 격리 & 쿼럼 `comm_epoch 3→4`**: `20::WorkerWatchdogPlugin`이 `02::pal::SharedMemIpc` 3-OS 링(`0` `os.mkfifo`/L6 시스콜)과 `/proc/48192/stat == 'D'` 감지로 Rank 7만 격리 종료(`0` 에이전트 `SIGKILL`, `E5/E6`)한다. `20::ElasticRendezvousPlugin`이 서버 단조 TTL + 노드별 키 $O(1)$ CAS + 부트스트랩 무효화(`E1..E4`)로 라운드 4를 확정하고, `19::TXM`이 UUID `compareSet` + L0 `shrink+grow`로 `comm_epoch 3→4` 승격·`EpochHealthFsm` 재장전(`C12`)·`v13` 자동 복원을 완결한다.
+
+### 3.54 Distributed Checkpoint 2-Stage Planning & Sweep-Line `ReadItem` `8→6` Rank N→M Resharding (`54`, `t = load 8->6`)
+- **다이어그램**: [54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml](diagrams/04-object/puml/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml) ([PNG](diagrams/04-object/rendered/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.png))
+- **2단계 플래닝 · Sweep-Line `8→6` · 무-증폭 부분 `pread`**: Stage 1이 L1 `05::IDeviceMeshScheduler::local_hypercube_slice`와 $O(K)$ 소유권 할당(`C1/C2`)으로 타깃 6랭크 `ChunkBounds`를 수집하고, Stage 2 Sweep-Line이 Rank 0에 필요한 정확한 2개 `ReadItem`(`8_388_608B + 2_793_472B = 11_182_080B`)을 $O((S+L)\log(S+L)+\text{overlaps})$로 산출한다. `16::W_ST`가 `02::CorePartition::Io`에서 헤더 오프셋 부분 `pread`로 불필요 행을 스킵하고 `HalEventToken` 펜스 `05::PinnedStagingRing` H2D로 L4 가중치+L6 `StateSlot`을 비트 정확하게 복원한다.
