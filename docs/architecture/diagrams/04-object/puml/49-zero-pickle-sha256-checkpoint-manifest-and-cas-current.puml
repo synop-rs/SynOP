@@ -1,0 +1,79 @@
+@startuml SynOP_Object_49_ZeroPickle_Sha256_Checkpoint_Manifest_And_Cas_Current
+title SynOP Object 49 — Zero-Pickle SHA-256 SynopCheckpointManifestHeader (96B) & Atomic CAS CURRENT Commit (t = ckpt v13, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Co-Persisted L4 + L6 State & Zero-GIL Pure Rust Async DMA Uploader" #DBEAFE {
+  object "src_state : CoPersistedStateSet(L4 + L6)" as SRC #FFFFFF {
+    l4_weights = 13::IWeightBufferView (291 Sharded Param Tensors, BF16)
+    l6_opt_state = 20::StateSlot (ParamPath-Keyed AdamW m/v, 0 id(param) ABA)
+    l6_loss_scale = 20::LossScaleState (scale=65536.0, tracker=412)
+    zero_pickle = 0 .metadata Pickle / 0 torch.load(weights_only=False) (C6)
+  }
+
+  object "io_ring : 05::PinnedStagingRing & 02::CorePartition::Io" as IOR #FFFFFF {
+    dma_ring = L1 PinnedStagingRing (K=3 Slots, HalEventToken-Fenced D2H)
+    uploader = Zero-GIL Rust io_uring / pwrite on 02::CorePartition::Io (C3..C5)
+    forbidden = 0 CPU Gloo / 0 Dying _CHECKPOINT_PROCESS Subprocess
+  }
+
+  SRC --> IOR : "HalEventToken-fenced\nD2H async staging"
+  SRC -[hidden]right-> IOR
+}
+
+package "L6 19::CheckpointLifecycleManager — Immutable Version Dir & 96B SHA-256 Manifest" #FEF9C3 {
+  object "v13_dir : ImmutableDir(ckpt_v00013/)" as VDIR #FFFFFF {
+    shards = shard_00000..00007.safetensors (8 Shards, 64B Aligned, fsynced)
+    in_place_trunc = Forbidden (0 overwrite=True .distcp Destruction, C7)
+    read_compat = Header-Offset pread / mmap Partial Slice (16::W_ST)
+  }
+
+  object "hdr_96 : 19::SynopCheckpointManifestHeader(96B)" as HDR #FFFFFF {
+    repr_layout = magic b"SYNOPCKP" | schema_ver=1 | size=96B (align=8)
+    lineage = version_id=13 | parent_version_id=12 | control_tx_id=12 | step=40_960
+    counts_flags = shards=8 | tensors=873 | flags=0x07 (VERIFIED|COMMITTED|LOSS_SCALE)
+    integrity = manifest_sha256: [u8; 32] Verified & fsynced Before CAS Rename
+  }
+
+  VDIR -[hidden]right-> HDR
+}
+
+package "Atomic CAS CURRENT Commit & Lineage-Safe Retention GC" #DCFCE7 {
+  object "cas_ptr : AtomicCasCommit(CURRENT)" as CAS #FFFFFF {
+    commit_op = Single Atomic rename(CURRENT.tmp -> CURRENT) + dir_fsync()
+    target = ckpt_v00013/ (Zero rm_file->rename Non-Atomic Window, C7)
+    crash_guarantee = Readers See Either Complete v12 OR Complete v13
+  }
+
+  object "gc_dag : 19::LineageSafeRetentionGc" as GC #FFF7ED {
+    retained = [Recent K=3: v11, v12, v13] + [Milestone v05] + [Active Lineage DAG]
+    pruned = [v09, v10] (Unreferenced Non-Milestone Versions Only, C9)
+  }
+
+  CAS -[hidden]right-> GC
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+SRC --> VDIR : "writes immutable\nsafetensors shards"
+IOR --> HDR : "fsyncs SHA-256\nmanifest_v00013.bin"
+VDIR --> CAS : "all 8 shards fsynced"
+HDR --> CAS : "manifest verified\n-> atomic rename"
+HDR --> GC : "updates lineage\nparent_id = 12"
+
+' Compact Vertical Stacking (< 3600px Width)
+SRC -[hidden]down-> VDIR
+IOR -[hidden]down-> HDR
+VDIR -[hidden]down-> CAS
+HDR -[hidden]down-> GC
+
+legend bottom
+  **Atomic Snapshot 49 Invariants (L6 19::CKPTM + L1 05::PinnedStagingRing + L0 02::CorePartition::Io — INV-5 / C3..C9)**
+  • **Zero-Pickle Immutable Versioning (C6/C7)**: Co-persists L4 weights + L6 **ParamPath** **StateSlot** + **LossScaleState** into immutable **ckpt_v00013/*.safetensors** with a **96B repr(C)** SHA-256 **SynopCheckpointManifestHeader** (**0** overwrite truncation).
+  • **Zero-GIL Async Uploader (C3..C5)**: Streams D2H snapshots through **HalEventToken**-fenced **05::PinnedStagingRing (K=3)** onto **02::CorePartition::Io** without CPU Gloo or dying Python subprocesses.
+  • **Single-Rename Atomic CAS & Lineage GC (C7/C9)**: Commits **CURRENT** via atomic **rename + dir_fsync()** (no **rm_file** gap) and protects active lineage DAG + milestones from GC.
+endlegend
+
+@enduml

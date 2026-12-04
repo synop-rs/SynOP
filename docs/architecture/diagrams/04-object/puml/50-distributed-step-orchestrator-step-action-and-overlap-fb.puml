@@ -1,0 +1,79 @@
+@startuml SynOP_Object_50_DistributedStepOrchestrator_StepAction_And_OverlapFB
+title SynOP Object 50 — DistributedStepOrchestrator Static StepAction Table, True Multi-Stream OverlapFB & OrderedSequencer (t = pp_tick 14, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L6 20::OrderedSequencer Data Feed & Static Verified StepAction Table (Zero Live Probes)" #DBEAFE {
+  object "ord_seq : 20::OrderedSequencer & FullDataLoaderOptions" as OSEQ #FFFFFF {
+    ring_buffer = max_jobs = 8 (>=1 Fixed O(1) Ring — Zero Copy / Zero SIGFPE)
+    config = Immutable FullDataLoaderOptions (L6 Owned, 04 L11 / INV-5)
+    shutdown = Bounded Timeout Drain (Eliminates drain() Permanent Hang)
+  }
+
+  object "act_tbl : 20::StepActionTable(DualPipeV)" as ATBL #FFFFFF {
+    static_gate = [KahnDAG: Acyclic | Send/Recv: 1:1 | RankParity: OK | MaxSends<=2]
+    live_exec_probes = 0 (Verified via L1 Mesh + L3a SSA Meta Only, P7)
+    actions_window = [14: OverlapFB(F5, I3), 15: BwdWeight(W2), 16: P2p, 17: Reshard]
+    mode_consensus = 1x DeviceMesh all_reduce(MIN) (Deterministic Across Ranks)
+  }
+
+  OSEQ --> ATBL : "feeds mb=5 batch\nto StepAction[14]"
+  OSEQ -[hidden]right-> ATBL
+}
+
+package "L1 05::MultiStreamEventDispatcher — True Concurrent OverlapFB, Fixed Arena & Disjoint P2P" #ECFCCB {
+  object "ovlp_exec : 05::MultiStreamEventDispatcher(OverlapFB)" as OVLP #FFFFFF {
+    stream_fwd = StreamRole::Compute (s=0) -> Forward(stage=1, mb=5)
+    stream_bwd = StreamRole::Compute (s=1) -> 08::SplitVjpBundle::BwdInput(I, mb=3)
+    concurrency = split_streams = true (True GPU Overlap — Fixes Serialized P6)
+    early_act_free = Frees mb=3 Activation Immediately on isend HalEventToken
+  }
+
+  object "sub_arena : SubmoduleUnshard & DisjointP2p" as ARNA #FFFFFF {
+    arena_bind = Unshard/Reshard(unit=7) -> 05::ArenaSlotBinding (Fixed 64 MiB)
+    p2p_edges = Directional Disjoint _physical_edge_matchings (Zero Deadlock)
+    grad_compress = Async Non-Stall PowerSGD (0 Future.then(.wait()) / 0/0 NaN, A1..A2)
+  }
+
+  OVLP -[hidden]right-> ARNA
+}
+
+package "RAII UnevenStepBarrier (A3) & Unidirectional L6->L3b StepBoundaryMarker" #FEF9C3 {
+  object "raii_join : RAII UnevenStepBarrier(A3)" as JOIN #FFFFFF {
+    raii_guard = Drop Restores Collective Hooks Automatically
+    orphan_all_reduce = 0 (Eliminates Join.~__exit~__ Orphan Collective Hang)
+    bubble_fill = Schedules 08::SplitVjpBundle::BwdWeight(W, mb=2) in Bubble Slot
+  }
+
+  object "step_mark : Unidirectional StepBoundaryMarker" as MARK #FFFFFF {
+    direction = L6 20::DORCH -> L3b 10::IProbeInspect (Unidirectional Push Only)
+    payload = StepBoundaryMarker { step: 40_960, mb: 5, phase: OverlapFB }
+    l3b_l6_spy = 0 (L3b Never Spies on Optimizer / LossScaler, INV-4 / INV-5)
+  }
+
+  JOIN -[hidden]right-> MARK
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+ATBL --> OVLP : "dispatches OverlapFB\n(F5 || I3 on 2 streams)"
+ATBL --> ARNA : "binds fixed ArenaSlot\n& disjoint P2P"
+OVLP --> JOIN : "fills bubble W2\nunder RAII guard"
+ARNA --> MARK : "pushes StepBoundaryMarker\n(L6 -> L3b RO)"
+
+' Compact Vertical Stacking (< 3600px Width)
+OSEQ -[hidden]down-> OVLP
+ATBL -[hidden]down-> ARNA
+OVLP -[hidden]down-> JOIN
+ARNA -[hidden]down-> MARK
+
+legend bottom
+  **Atomic Snapshot 50 Invariants (L6 20::DORCH + L3a 08::SplitVjpBundle + L1 05 — INV-4 / INV-5 / P6..P7 / A1..A3)**
+  • **Static Verified StepAction IR (P7)**: Passes Kahn DAG, Send/Recv 1:1, rank-parity & budget checks statically using L1 Mesh + L3a SSA metadata (**0** live-execution probes).
+  • **True Multi-Stream OverlapFB & Fixed Arena (P6)**: Runs **Forward(mb=5)** and **08::SplitVjpBundle::BwdInput(I, mb=3)** concurrently on separate streams, scheduling **BwdWeight(W, mb=2)** into bubble slots with **0** dynamic resize.
+  • **RAII Join & Unidirectional Boundary (A3 / INV-4)**: **UnevenStepBarrier** eliminates orphan **all_reduce** on exit; **StepBoundaryMarker** pushes step state one-way from L6 to L3b (**0** L3b spying).
+endlegend
+
+@enduml

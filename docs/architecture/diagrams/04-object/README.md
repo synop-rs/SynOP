@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–16 Complete (`01`–`48` Foundation + L0–L5 + Interop Complete + L6 Part 1 / 64 Atomic Views Planned)
+> **Status**: Waves 1–17 Complete (`01`–`51` Foundation + L0–L5 + Interop Complete + L6 Part 2 / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`48` — Waves 1–16: Foundation + L0–L5 + Interop Complete + L6 Part 1)
+## Completed Atomic Views (`01`–`51` — Waves 1–17: Foundation + L0–L5 + Interop Complete + L6 Part 2)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -57,7 +57,10 @@
 | **46** | Interop-2 `17::pfw` | **`PanicFirewall` C-ABI Error Trap (Bidirectional `catch_unwind` & `dlclose`-Safe `Copy` TLS)** | [puml](puml/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.puml) | [png](rendered/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.png) | `t = ffi_err 11` | 순방향·역콜백 100% 양방향 `catch_unwind` + 무조건 `*mut` NULL 방어(`ErrNullPtr`/`ErrPanic`/`ErrCallback`), 자명 소멸 `Copy [u8; 1024]` TLS(`needs_drop=false`, `dlclose()`/`FreeLibrary()` 안전, `03 L1..L2`) |
 | **47** | Interop-2 `18::wasm` · `01/01b` | **Browser/Edge `@synop-rs/synop-web` (`wasm32` + WebGPU/WGSL, `no_std ops-core`, 0 PAL / 0 L6)** | [puml](puml/47-browser-edge-synop-web-wasm32-webgpu-no-std.puml) | [png](rendered/47-browser-edge-synop-web-wasm32-webgpu-no-std.png) | `t = web_infer 1` | `wasm32-unknown-unknown` 순수 `no_std` 프루닝 64연산 `ops-core`, 네이티브 OS PAL `0/13`·L6 심볼 `0`·`.dll/.so/.node` `0`, TC39 `using`/`[Symbol.dispose]()`→`gpuBuffer.destroy()` 결정론 VRAM 해제 (`INV-5`/`9`) |
 | **48** | L6 `19::control` · L1 `05` | **L6 `ControlPlaneRuntime`, `PolicyGuardEngine` & `ControlTransaction` Atomic Commit / Rollback** | [puml](puml/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml) | [png](rendered/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.png) | `t = tx 12` | mTLS/모드-0600 UDS 바이너리 제어 평면(`C14`)·세대 재장전 `EpochHealthFsm`, `HalEventToken` 펜스 L1 `PinnedStagingRing` 사전 스냅샷→`19::PHDSP`→L3b 마이크로 프로브→원자 승격 `v13` / 즉시 롤백 `v12` + Arrow 감사 로그 (`INV-5`/`ADR-014`) |
+| **49** | L6 `19::ckptm` · L1 `05` | **Zero-Pickle SHA-256 `SynopCheckpointManifestHeader` (`96B`) & Atomic CAS `CURRENT` Commit** | [puml](puml/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.puml) | [png](rendered/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.png) | `t = ckpt v13` | L4 가중치+L6 `ParamPath` `StateSlot`+`LossScaleState` 불변 `ckpt_v00013/*.safetensors` 공존 영속화(`0` Pickle/`overwrite`), `96B repr(C)` SHA-256 매니페스트, `CorePartition::Io` 무-GIL 업로더, 단일 원자 `rename(CURRENT)` + 리니지 GC (`C3..C9`) |
+| **50** | L6 `20::dorch` · L3a `08` | **`DistributedStepOrchestrator` Static `StepAction` Table, True Multi-Stream `OverlapFB` & `OrderedSequencer`** | [puml](puml/50-distributed-step-orchestrator-step-action-and-overlap-fb.puml) | [png](rendered/50-distributed-step-orchestrator-step-action-and-overlap-fb.png) | `t = pp_tick 14` | Kahn/Send-Recv/Rank-Parity 정적 검증(`0` 실실행 프로브, `P7`), 2-스트림 실제 동시 `OverlapFB(F5 \|\| I3)` + 버블 `W2`(`P6`), 고정 `ArenaSlotBinding`·서로소 P2P·RAII `UnevenStepBarrier`(`A3`), `OrderedSequencer(max_jobs>=1)` (`INV-4`/`5`) |
+| **51** | L6 `20::scaler` · L3b `11` | **L6 Async `DynamicLossScaler` (Zero-Host-Sync `step_conditional`) & `ParamPath` `StateSlot` AdamW** | [puml](puml/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml) | [png](rendered/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.png) | `t = opt_step 40960` | L3b 읽기 전용 `non_finite_flag` (`ReduceOp::Max {0,1}`) GPU 직결 `step_conditional` (`*skip_flag!=0` 시 업데이트·`step+=1` 스킵, `0.0 ms` 호스트 스톨, `G1..G8`), `ParamPath`+`05::ShardingSpec` `StateSlot` (`R5`) |
 
-## Scheduled Atomic Waves (`49`–`64` — Waves 17–21)
-- **L6 Framework Tail (`49`–`54`)**: `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩
+## Scheduled Atomic Waves (`52`–`64` — Waves 18–21)
+- **L6 Framework Tail (`52`–`54`)**: `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩
 - **`ADR-018` / `ADR-019` 단일 패러다임 심층 (`55`–`64`)**: `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding`

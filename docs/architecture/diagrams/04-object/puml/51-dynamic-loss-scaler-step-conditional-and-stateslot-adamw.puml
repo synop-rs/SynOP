@@ -1,0 +1,69 @@
+@startuml SynOP_Object_51_DynamicLossScaler_StepConditional_And_StateSlot_AdamW
+title SynOP Object 51 — L6 Async DynamicLossScaler (Zero-Host-Sync step_conditional) & ParamPath StateSlot AdamW (t = opt_step 40960, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Read-Only L3b non_finite_flag & Immutable L6 DynamicLossScaler Config" #FEF9C3 {
+  object "ro_flag : L3b 11::non_finite_flag(DeviceScalar<u32>)" as RFLG #FFFFFF {
+    producer = 11::GradTap(PreSync) Single-Launch MTA (Pure Read-Only)
+    dist_reduce = ReduceOp::Max Across 8 Ranks -> Strictly {0, 1} (Fixes G1)
+    device_addr = 0x7F02_0010 (Zero Host .item() Sync — Stays on GPU)
+  }
+
+  object "ls_cfg : L6 20::DynamicLossScaler(ImmutableCfg)" as LSCF #DBEAFE {
+    invariants = growth_factor=2.0 (>1) | backoff=0.5 (0..1) | min_scale=1.0 (>0)
+    dev_state = scale=65536.0 | inv_scale=1.5259e-5 | growth_tracker=412
+    banned_patterns = 0 GradScaler Attr Injection (G2) / 0 id(optimizer) ABA (G7)
+  }
+
+  RFLG -[hidden]right-> LSCF
+}
+
+package "Zero-Host-Sync Fused Conditional Optimizer Kernel (L6 20::DORCH)" #FFFFFF {
+  object "cond_kern : 20::FusedConditionalAdamW(step_conditional)" as CKRN #DCFCE7 {
+    signature = step_conditional(params_by_path, inv_scale_dev, skip_flag_dev)
+    in_kernel_skip = If (*skip_flag != 0): Skip Weight Update AND Skip step += 1
+    in_kernel_apply = If (*skip_flag == 0): Unscale + Update m/v/W + step += 1
+    host_sync_stalls = 0 (0.0 ms GPU Pipeline Bubble — Fixes G1..G8)
+  }
+}
+
+package "ParamPath-Keyed Sharded StateSlot (N->M Reshard Ready) & Async Scale State" #DBEAFE {
+  object "opt_slot : 20::StateSlot(AdamW, ParamPath)" as OSLT #FFFFFF {
+    canonical_key = ParamPath("blocks.24.mlp.w_down") (Zero id(param) ABA)
+    sharding = 05::ShardingSpec(Shard(0)) -> Direct 19::CKPTM N->M Reshard (R5)
+    device_buffers = m_fp32 (64 MiB, 1-Step Zero-Init) | v_fp32 (64 MiB) | step=40_960
+  }
+
+  object "scale_upd : 20::LossScaleState(DeviceUpdated)" as SUPD #FFF7ED {
+    if_finite = growth_tracker: 412 -> 413 (Doubles Scale at >= growth_interval=2_000)
+    if_nonfinite = scale: 65536.0 -> max(32768.0, min_scale=1.0) & tracker = 0
+    persistence = Co-Persisted Atomically w/ Weights & StateSlot in 19::CKPTM v13
+  }
+
+  OSLT -[hidden]right-> SUPD
+}
+
+' Cross-Package Diamond (Symmetrical 2 -> 1 -> 2, Zero Crossing Arrows)
+RFLG --> CKRN : "passes skip_flag_dev\n(RO, 0 host sync)"
+LSCF --> CKRN : "passes inv_scale_dev\n(immutable config)"
+CKRN --> OSLT : "updates ParamPath\nStateSlot if skip==0"
+CKRN --> SUPD : "updates scale & tracker\non device (0 sync)"
+
+' Compact Vertical Stacking (< 3600px Width)
+RFLG -[hidden]down-> CKRN
+LSCF -[hidden]down-> CKRN
+CKRN -[hidden]down-> OSLT
+CKRN -[hidden]down-> SUPD
+
+legend bottom
+  **Atomic Snapshot 51 Invariants (L6 20::DynamicLossScaler & StateSlot + L3b 11::non_finite_flag — INV-5 / G1..G8 / R5)**
+  • **Zero-Host-Sync Conditional Step (G1..G8)**: Consumes L3b **11::non_finite_flag** (**ReduceOp::Max**, strictly **{0, 1}**) directly on GPU inside **step_conditional** (**if *skip_flag != 0**, skips both weight update and **step += 1** with **0.0 ms** host stall).
+  • **ParamPath-Keyed Distributed StateSlot (R5)**: Keys AdamW **m/v/step** buffers by stable **ParamPath** + **05::ShardingSpec** (eliminating **id(param)**/**id(optimizer)** ABA and **ZeroRedundancyOptimizer** O(W) pickle broadcast).
+  • **Atomic L6 Co-Persistence (INV-5)**: Both **StateSlot** and **LossScaleState** live strictly in L6 **20** and persist atomically with L4 weights inside **19::CKPTM**.
+endlegend
+
+@enduml

@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–16 Complete (`01`–`48` Foundation + L0–L5 + Interop Complete + L6 Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–16: `01`–`48` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–17 Complete (`01`–`51` Foundation + L0–L5 + Interop Complete + L6 Part 2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–17: `01`–`51` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–16 (`01`–`48`, Complete: Foundation + L0–L5 + Interop Complete + L6 Part 1)
+### 2.1 Completed Atomic Views — Waves 1–17 (`01`–`51`, Complete: Foundation + L0–L5 + Interop Complete + L6 Part 2)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -71,17 +71,20 @@
 | **46** | **`PanicFirewall` C-ABI Error Trap (Bidirectional `catch_unwind` & `dlclose`-Safe `Copy` TLS)** | [puml](diagrams/04-object/puml/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.puml) | [png](diagrams/04-object/rendered/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.png) | `t = ffi_err 11` | `17::ffi` | `ADR-008` · `ADR-015` · `03 L1..L2` |
 | **47** | **Browser/Edge `@synop-rs/synop-web` (`wasm32` + WebGPU/WGSL, `no_std ops-core`, 0 PAL / 0 L6)** | [puml](diagrams/04-object/puml/47-browser-edge-synop-web-wasm32-webgpu-no-std.puml) | [png](diagrams/04-object/rendered/47-browser-edge-synop-web-wasm32-webgpu-no-std.png) | `t = web_infer 1` | `18::ffi` · `01`·`01b` | `INV-5` · `INV-9` · `ADR-008` · `ADR-015` |
 | **48** | **L6 `ControlPlaneRuntime`, `PolicyGuardEngine` & `ControlTransaction` Atomic Commit / Rollback** | [puml](diagrams/04-object/puml/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml) | [png](diagrams/04-object/rendered/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.png) | `t = tx 12` | `19::framework` · `05::memory` | `INV-5` · `ADR-006` · `ADR-014` · `C9` · `C14` |
+| **49** | **Zero-Pickle SHA-256 `SynopCheckpointManifestHeader` (`96B`) & Atomic CAS `CURRENT` Commit** | [puml](diagrams/04-object/puml/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.puml) | [png](diagrams/04-object/rendered/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.png) | `t = ckpt v13` | `19::framework` · `05` · `02` | `INV-5` · `C3..C9` |
+| **50** | **`DistributedStepOrchestrator` Static `StepAction` Table, True Multi-Stream `OverlapFB` & `OrderedSequencer`** | [puml](diagrams/04-object/puml/50-distributed-step-orchestrator-step-action-and-overlap-fb.puml) | [png](diagrams/04-object/rendered/50-distributed-step-orchestrator-step-action-and-overlap-fb.png) | `t = pp_tick 14` | `20::framework` · `08` · `05` | `INV-4` · `INV-5` · `P6..P7` · `A1..A3` |
+| **51** | **L6 Async `DynamicLossScaler` (Zero-Host-Sync `step_conditional`) & `ParamPath` `StateSlot` AdamW** | [puml](diagrams/04-object/puml/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml) | [png](diagrams/04-object/rendered/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.png) | `t = opt_step 40960` | `20::framework` · `11::inspect` | `INV-5` · `G1..G8` · `R5` |
 
-### 2.2 Waves 17–21 — Layer-Ordered Atomic Roadmap (`49`–`64`, Scheduled)
+### 2.2 Waves 18–21 — Layer-Ordered Atomic Roadmap (`52`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **L6 Framework Tail (`19`–`20`)** | `49`–`54` | 6 | `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
+| **L6 Framework Tail (`19`–`20`)** | `52`–`54` | 3 | `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
 | **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.48)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.51)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -308,3 +311,15 @@
 ### 3.48 L6 `ControlPlaneRuntime`, `PolicyGuardEngine` & `ControlTransaction` Atomic Commit / Rollback (`48`, `t = tx 12`)
 - **다이어그램**: [48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml](diagrams/04-object/puml/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml) ([PNG](diagrams/04-object/rendered/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.png))
 - **폐루프 원자 승격 및 프리-스냅샷 롤백**: mTLS/모드-0600 UDS `ControlPlaneRuntime`(`0` 평문 HTTP/`py-spy`, `C14`)과 `PolicyGuardEngine`이 SQNR 저하(`16.2 dB < 20.0 dB`)를 감지해 `SetStorageFormat(F8E4M3FN -> BF16)` 액션을 발행한다. `ControlTransactionManager`가 `HalEventToken(tl=14_020)` 펜스 L1 `PinnedStagingRing` 사전 스냅샷 후 `19::PHDSP` 적용 → L3b `repr(C)` 마이크로 프로브 검증을 수행해, 실패 시 L4 가중치 + L6 `StateSlot` + `LossScaleState`를 `v12`로 즉시 롤백하고 통과 시 불변 `v13` 승격 및 Arrow/Parquet `DeterministicAuditLogger`에 기록한다.
+
+### 3.49 Zero-Pickle SHA-256 `SynopCheckpointManifestHeader` (`96B`) & Atomic CAS `CURRENT` Commit (`49`, `t = ckpt v13`)
+- **다이어그램**: [49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.puml](diagrams/04-object/puml/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.puml) ([PNG](diagrams/04-object/rendered/49-zero-pickle-sha256-checkpoint-manifest-and-cas-current.png))
+- **불변 버전 커밋 & 무-GIL 비동기 업로더**: L4 `IWeightBufferView` + L6 `ParamPath`-키 `StateSlot` + `LossScaleState`를 `HalEventToken` 펜스 L1 `PinnedStagingRing(K=3)` → `02::CorePartition::Io` Pure Rust 업로더로 불변 `ckpt_v00013/*.safetensors`에 기록(`0` Pickle/`overwrite=True`)한다. `96B repr(C)` SHA-256 `SynopCheckpointManifestHeader` `fsync` 후 단일 원자 `rename(CURRENT.tmp -> CURRENT) + dir_fsync()`로 커밋(`0` `rm_file` 간극)하고 리니지 DAG·이정표를 보호하는 GC를 실행한다.
+
+### 3.50 `DistributedStepOrchestrator` Static `StepAction` Table, True Multi-Stream `OverlapFB` & `OrderedSequencer` (`50`, `t = pp_tick 14`)
+- **다이어그램**: [50-distributed-step-orchestrator-step-action-and-overlap-fb.puml](diagrams/04-object/puml/50-distributed-step-orchestrator-step-action-and-overlap-fb.puml) ([PNG](diagrams/04-object/rendered/50-distributed-step-orchestrator-step-action-and-overlap-fb.png))
+- **정적 검증 `StepAction` IR & 실제 다중 스트림 `OverlapFB`**: `OrderedSequencer(max_jobs = 8 >= 1)`가 배치 입력을 공급하고, DualPipeV `StepAction` 테이블은 L1 Mesh + L3a SSA 정적 메타만으로 Kahn DAG·Send/Recv 1:1·Rank-Parity·예산 검증을 통과한다(`0` 실실행 프로브, `P7`). `05::MultiStreamEventDispatcher`가 `Forward(mb=5)`와 `08::SplitVjpBundle::BwdInput(I, mb=3)`을 2개 스트림에서 실제 동시 실행(`P6`)하고, 버블 슬롯에 `BwdWeight(W, mb=2)`를 배치하며, RAII `UnevenStepBarrier`(`A3`)와 단방향 L6→L3b `StepBoundaryMarker`를 강제한다.
+
+### 3.51 L6 Async `DynamicLossScaler` (Zero-Host-Sync `step_conditional`) & `ParamPath` `StateSlot` AdamW (`51`, `t = opt_step 40960`)
+- **다이어그램**: [51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml](diagrams/04-object/puml/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.puml) ([PNG](diagrams/04-object/rendered/51-dynamic-loss-scaler-step-conditional-and-stateslot-adamw.png))
+- **호스트 동기화 0회 `step_conditional` & `ParamPath` `StateSlot`**: L3b `11::non_finite_flag`(`ReduceOp::Max {0, 1}`, GPU 상주)와 불변 `LossScaleConfig`를 융합 커널 `step_conditional(params_by_path, inv_scale_dev, skip_flag_dev)`에 직결해 `*skip_flag != 0`일 때 커널 내부에서 업데이트·`step += 1`을 동시 스킵한다(`0.0 ms` 호스트 스톨, `G1..G8`). AdamW `m`/`v`/`step`은 `ParamPath` + `05::ShardingSpec` 기반 `StateSlot`으로 관리되어 `19::CKPTM` N→M 리샤딩에 직결된다(`R5`).
