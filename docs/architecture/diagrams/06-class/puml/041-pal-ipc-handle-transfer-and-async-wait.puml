@@ -1,0 +1,265 @@
+@startuml SynOP_Class_041_Pal_Ipc_Handle_Transfer_And_Async_Wait
+title SynOP Class 041 — crates/synop-hal/src/pal/ipc.rs (OsHandle, Secure Local IPC, VMM/MNNVL Handle Transfer & 0.0ms AsyncWaitSet, v1.3)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam classBorderColor #059669
+skinparam classBackgroundColor #DCFCE7
+skinparam packageBorderColor #059669
+skinparam noteBackgroundColor #E2E8F0
+skinparam noteBorderColor #475569
+skinparam arrowColor #334155
+skinparam nodesep 32
+skinparam ranksep 42
+
+package "crates/synop-hal/src/pal/ipc.rs (10 Concrete Types — 0 cfg(target_os), 0 libc, 0 windows_sys)" #ECFDF5 {
+
+  class LocalSecureIpcListener <<rust, struct, RAII, 40B, align(8)>> #DCFCE7;line:059669 {
+    -handle: OsHandle
+    -bound_endpoint: String
+    -require_same_user: bool
+    .. 0600 UDS in 0700 dir | Win32 Owner-Only DACL ..
+    --
+    +{static} bind(endpoint_name: &str): Result<Self, IpcError>
+    +accept(&self): Result<LocalSecureIpcStream, IpcError>
+    +accept_timeout(&self, timeout: Duration): Result<Option<LocalSecureIpcStream>, IpcError>
+    +endpoint(&self): &str
+    +as_pollable_raw(&self): u64
+    +drop(&mut self)
+  }
+
+  class LocalSecureIpcStream <<rust, struct, Send + !Sync, 32B, align(8)>> #DCFCE7;line:059669 {
+    -handle: OsHandle
+    -peer: PeerCredentials
+    -max_frame_bytes: u32
+    +{static} DEFAULT_MAX_FRAME_BYTES: u32 = 65_536
+    +{static} HARD_MAX_FRAME_BYTES: u32 = 4_194_304
+    .. 4B-LE bounded frames (OOM-DoS immune) + ancillary handle I/O ..
+    --
+    +{static} connect(endpoint_name: &str): Result<Self, IpcError>
+    +{static} connect_timeout(endpoint_name: &str, timeout: Duration): Result<Self, IpcError>
+    +peer_credentials(&self): PeerCredentials
+    +set_max_frame_bytes(&mut self, max_bytes: u32): Result<(), IpcError>
+    +set_io_timeout(&mut self, timeout: Option<Duration>): Result<(), IpcError>
+    +send_frame(&mut self, payload: &[u8]): Result<(), IpcError>
+    +recv_frame(&mut self, buf: &mut Vec<u8>): Result<usize, IpcError>
+    +send_with_handle(&mut self, payload: &[u8], h: &OsHandle, kind: IpcHandleKind): Result<(), IpcError>
+    +recv_with_handle(&mut self, buf: &mut [u8]): Result<(usize, OsHandle, IpcHandleKind), IpcError>
+    +as_pollable_raw(&self): u64
+    ~inner_handle(&self): &OsHandle
+  }
+
+  class HandleTransfer <<rust, ZST, Copy, 0B, VMM & MNNVL Exchange>> #DCFCE7;line:059669 {
+    +{static} FABRIC_HANDLE_BYTES: usize = 64
+    +{static} MAX_METADATA_BYTES: usize = 4096
+    .. SCM_RIGHTS (CLOEXEC) | DuplicateHandle | mach_msg | pidfd_getfd ..
+    --
+    +{static} send_handle(s: &mut LocalSecureIpcStream, h: &OsHandle, kind: IpcHandleKind, meta: &[u8]): Result<(), IpcError>
+    +{static} recv_handle(s: &mut LocalSecureIpcStream, meta_buf: &mut [u8]): Result<(OsHandle, IpcHandleKind, usize), IpcError>
+    +{static} steal_handle_via_pidfd(peer_pid: u32, remote_fd: u32): Result<OsHandle, IpcError>
+    +{static} send_fabric_handle(s: &mut LocalSecureIpcStream, fabric: &[u8; 64], meta: &[u8]): Result<(), IpcError>
+    +{static} recv_fabric_handle(s: &mut LocalSecureIpcStream, meta_buf: &mut [u8]): Result<([u8; 64], usize), IpcError>
+  }
+
+  class PeerCredentials <<rust, value, repr(C), Copy, 16B, align(4)>> #DCFCE7;line:059669 {
+    +pid: u32
+    +uid: u32
+    +gid: u32
+    +verified_same_user: bool
+    +_reserved: [u8; 3]
+    .. SO_PEERCRED | LOCAL_PEERPID+getpeereid | EqualSid ..
+    --
+    +is_authenticated_same_user(self): bool
+    +require_same_user(self): Result<Self, IpcError>
+  }
+
+  class OsHandle <<rust, struct, repr(transparent), RAII, Send + Sync, 8B>> #DCFCE7;line:059669 {
+    -0: u64
+    +{static} INVALID_RAW: u64 = u64::MAX
+    .. macOS bit-63 tag (0 = POSIX fd close, 1 = mach_port_deallocate) ..
+    --
+    +{static} unsafe from_raw(raw: u64): Result<Self, IpcError>
+    +as_raw(&self): u64
+    +into_raw(self): u64
+    +try_clone_dup(&self): Result<Self, IpcError>
+    +kind(&self): IpcHandleKind
+    ~raw_tagged(&self): u64
+    +drop(&mut self)
+  }
+
+  enum IpcHandleKind <<rust, enum, repr(u8), Copy, 1B>> #F0FDF4;line:16A34A {
+    {field} PosixFd = 0
+    {field} WinNtHandle = 1
+    {field} DmaBufFd = 2
+    {field} CuMemFabricHandle = 3
+    {field} MachPort = 4
+    --
+    +is_kernel_descriptor(self): bool
+    +is_cross_node_fabric(self): bool
+    +wire_tag(self): u8
+    +{static} from_wire_tag(tag: u8): Result<Self, IpcError>
+  }
+
+  class AsyncWaitSet <<rust, struct, 96B header, align(8)>> #DCFCE7;line:059669 {
+    -backend_fd: Option<OsHandle>
+    -registered_raws: Vec<u64>
+    -registered_tokens: Vec<u64>
+    -pinned_handles: Vec<Option<Arc<PalAsyncWaitHandle>>>
+    -max_capacity: usize
+    .. epoll | Win32 WaitForMultipleObjects (cap = 64, D5) | kqueue ..
+    --
+    +{static} new(): Result<Self, IpcError>
+    +register(&mut self, handle: Arc<PalAsyncWaitHandle>, token: u64): Result<(), IpcError>
+    +unsafe register_raw(&mut self, pollable_raw: u64, token: u64): Result<(), IpcError>
+    +unregister(&mut self, token: u64): Result<bool, IpcError>
+    +len(&self): usize
+    +is_empty(&self): bool
+    +max_capacity(&self): usize
+    +wait(&mut self, timeout: Option<Duration>, ready_out: &mut Vec<u64>): Result<WaitOutcome, IpcError>
+  }
+
+  class PalAsyncWaitHandle <<rust, struct, repr(transparent), Send + Sync, 8B>> #DCFCE7;line:059669 {
+    -handle: OsHandle
+    .. 0.0ms eventfd | Win32 Auto-Reset Event | kqueue EVFILT_USER ..
+    --
+    +{static} new(): Result<Self, IpcError>
+    +signal(&self): Result<(), IpcError>
+    +wait(&self): Result<WaitOutcome, IpcError>
+    +wait_timeout(&self, timeout: Duration): Result<WaitOutcome, IpcError>
+    +try_consume(&self): Result<bool, IpcError>
+    +as_pollable_raw(&self): u64
+  }
+
+  enum WaitOutcome <<rust, enum, repr(u8), Copy, 1B>> #F0FDF4;line:16A34A {
+    {field} Signaled = 0
+    {field} TimedOut = 1
+    {field} Interrupted = 2
+    --
+    +is_signaled(self): bool
+    +is_timed_out(self): bool
+    +is_interrupted(self): bool
+  }
+
+  enum IpcError <<rust, error, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} InvalidHandle { raw: u64, reason: &'static str }
+    {field} InvalidEndpoint { endpoint: String, reason: &'static str }
+    {field} PeerAuthFailed { expected_same_user: bool, peer: PeerCredentials }
+    {field} FrameTooLarge { len: u32, max_allowed: u32 }
+    {field} UnexpectedEof
+    {field} PermissionDenied { endpoint: String, os_code: i32 }
+    {field} AddressInUse { endpoint: String }
+    {field} ConnectionRefused { endpoint: String }
+    {field} TimedOut
+    {field} HandleTransferFailed { kind: IpcHandleKind, os_code: i32, detail: &'static str }
+    {field} DuplicateWaitToken { token: u64 }
+    {field} WaitSetFull { max_capacity: usize }
+    {field} UnsupportedOnPlatform { feature: &'static str }
+    {field} OsError { op: &'static str, os_code: i32, detail: String }
+    --
+    +{static} from_pal_error(err: PalError, op: &'static str): Self
+  }
+}
+
+package "037 OS Firewall Boundary (crates/synop-hal/src/pal/backend.rs)" #F1F5F9 {
+  interface "OsPal : PalIpcBackend\n(037)" as EXT_PAL <<external, trait, 0 cfg in 041>> #E2E8F0;line:475569 {
+    {method} +{static} validate_os_handle / unwrap_raw_handle_value / dup_os_handle / inspect_handle_kind
+    {method} +{static} unsafe close_os_handle(tagged_raw: u64)
+    {method} +{static} ipc_bind_secure / ipc_cleanup_listener / ipc_accept / ipc_connect_secure
+    {method} +{static} ipc_set_io_timeout / ipc_send_exact / ipc_recv_exact
+    {method} +{static} ipc_send_handle / ipc_recv_handle / ipc_steal_handle_via_pidfd
+    {method} +{static} async_wait_create / async_wait_signal / async_wait_block / async_wait_try_consume
+    {method} +{static} wait_set_max_capacity / wait_set_create / wait_set_register / wait_set_unregister / wait_set_poll
+    {method} +{static} shm_create / shm_open / unsafe shm_close
+  }
+
+  enum "PalError\n(037)" as EXT_PAL_ERR <<external, error, Copy, 24B>> #E2E8F0;line:475569 {
+    {field} TimedOut | Interrupted | PermissionDenied { raw: i32 }
+    {field} IpcPeerClosed { raw: i32 } | Unsupported { raw: i32 } | OsRaw { raw: i32 }
+  }
+
+  note as N_OS_IPC
+    **OS Firewall Highlights (R1 & D5)**
+    • **macOS Bit-63 Tag**: OsHandle(u64) stays exact 8B
+      repr(transparent) with 0 cfg(target_os); bit 63 = 0
+      calls close(), bit 63 = 1 calls mach_port_deallocate()
+      inside pal/macos.rs.
+    • **Linux pidfd >= 5.6**: pidfd_open + pidfd_getfd with
+      0 hardcoded syscall numbers; Win/macOS fallback via
+      IpcError::UnsupportedOnPlatform.
+    • **D5 Win32 AsyncWaitSet**: max_capacity = 64 fixed
+      (WaitForMultipleObjects); overflow returns WaitSetFull.
+  end note
+}
+
+' Internal Composition & Collaborations
+LocalSecureIpcListener ..> LocalSecureIpcStream : "accept()"
+LocalSecureIpcListener *-- OsHandle : "handle"
+
+LocalSecureIpcStream *-- PeerCredentials : "peer (16B)"
+LocalSecureIpcStream *-- OsHandle : "handle"
+LocalSecureIpcStream ..> IpcHandleKind : "send/recv_with_handle"
+
+HandleTransfer ..> LocalSecureIpcStream : "authenticated channel"
+HandleTransfer ..> OsHandle : "transfers fd"
+HandleTransfer ..> IpcHandleKind : "fd vs 64B fabric"
+
+OsHandle ..> IpcHandleKind : "kind()"
+PeerCredentials ..> IpcError : "PeerAuthFailed"
+
+AsyncWaitSet *-- OsHandle : "backend_fd"
+AsyncWaitSet o-- PalAsyncWaitHandle : "pins Arc per slot\n(0 dangling handle)"
+AsyncWaitSet ..> WaitOutcome : "wait()"
+AsyncWaitSet ..> IpcError : "WaitSetFull /\nDuplicateWaitToken"
+
+PalAsyncWaitHandle *-- OsHandle : "handle"
+PalAsyncWaitHandle ..> WaitOutcome : "wait()"
+
+' External Delegation strictly downward to 037 OS Firewall Boundary
+LocalSecureIpcListener ..> EXT_PAL : "ipc_bind / accept"
+LocalSecureIpcStream ..> EXT_PAL : "ipc_connect / io"
+HandleTransfer ..> EXT_PAL : "send/recv_handle\n& pidfd"
+OsHandle ..> EXT_PAL : "validate / dup / close"
+AsyncWaitSet ..> EXT_PAL : "wait_set_*"
+PalAsyncWaitHandle ..> EXT_PAL : "async_wait_*"
+IpcError ..> EXT_PAL_ERR : "from_pal_error()"
+
+' Compact 3-Column Vertical Grid
+LocalSecureIpcListener -[hidden]right-> LocalSecureIpcStream
+LocalSecureIpcStream -[hidden]right-> HandleTransfer
+
+LocalSecureIpcListener -[hidden]down-> PeerCredentials
+LocalSecureIpcStream -[hidden]down-> OsHandle
+HandleTransfer -[hidden]down-> IpcHandleKind
+
+PeerCredentials -[hidden]right-> OsHandle
+OsHandle -[hidden]right-> IpcHandleKind
+
+PeerCredentials -[hidden]down-> AsyncWaitSet
+OsHandle -[hidden]down-> PalAsyncWaitHandle
+IpcHandleKind -[hidden]down-> WaitOutcome
+
+AsyncWaitSet -[hidden]right-> PalAsyncWaitHandle
+PalAsyncWaitHandle -[hidden]right-> WaitOutcome
+
+AsyncWaitSet -[hidden]down-> IpcError
+IpcError -[hidden]down-> EXT_PAL_ERR
+PalAsyncWaitHandle -[hidden]down-> EXT_PAL
+
+EXT_PAL_ERR -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> N_OS_IPC
+
+legend bottom
+  **Class 041 Invariants (crates/synop-hal/src/pal/ipc.rs — 10 Concrete Types, Gate 0 §2.2 #3 / R1 / D5)**
+  • **Exact 8B OsHandle & Authenticated VMM/MNNVL Transfer**: macOS bit-63 Mach-port tagging preserves 8B repr(transparent) with 0 cfg(target_os);
+    HandleTransfer forbids unauthenticated sockets (R-03-3) and exchanges kernel fds (SCM_RIGHTS/DuplicateHandle/mach_msg/pidfd_getfd) and 64B CUmemFabricHandle bytes.
+  • **Owner-Only IPC & OOM-DoS Defense**: LocalSecureIpcListener enforces 0600 UDS or Owner-Only DACL Named Pipe + SO_PEERCRED/EqualSid checks;
+    LocalSecureIpcStream validates 4B-LE length prefix <= max_frame_bytes before resizing buffers and is Send + !Sync against interleaved handle corruption.
+  • **0.0 ms Event-Driven Admission & Arc Pinning (D5)**: PalAsyncWaitHandle drives L5 SeqLayerReady and RDMA CQ without sleep loops;
+    AsyncWaitSet pins Arc<PalAsyncWaitHandle> per slot (0 recycled-handle races) and enforces Windows max_capacity = 64 (WaitSetFull) with 0 L0 IOCP pools.
+endlegend
+
+@enduml

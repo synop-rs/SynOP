@@ -1,0 +1,242 @@
+@startuml SynOP_Class_038_Pal_Sync_Topology_Pinning_And_Env
+title SynOP Class 038 — crates/synop-hal/src/pal/sync_topo.rs (FutexWord, Hybrid CPU/NUMA Topology, 1024-Core AffinityMask, RAII PinGuard & Boot Env)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+skinparam class {
+  BackgroundColor #DCFCE7
+  BorderColor #059669
+}
+skinparam interface {
+  BackgroundColor #DCFCE7
+  BorderColor #059669
+}
+skinparam enum {
+  BackgroundColor #F0FDF4
+  BorderColor #16A34A
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-hal/src/pal/sync_topo.rs (ZERO cfg(target_os) — 10 Concrete Types)" #ECFDF5 {
+
+  enum PalEnvKey <<rust, enum, repr(u16), 2B, Copy>> {
+    CpuIsa = 0 (SYNOP_CPU_ISA)
+    CpuThreads = 1 (SYNOP_CPU_THREADS)
+    CpuSpinUs = 2 (SYNOP_CPU_SPIN_US)
+    CpuHugePages = 3 (SYNOP_CPU_HUGEPAGES)
+    CpuNumaPolicy = 4 (SYNOP_CPU_NUMA_POLICY)
+    DriverSearchDir = 5 (SYNOP_DRIVER_DIR)
+    DisableCuda = 6 | DisableRocm = 7
+    DisableMetal = 8 | DisableVulkan = 9
+    CrashLogPath = 10 | LogLevel = 11
+    Deterministic = 12 | JitDisabled = 13
+    --
+    +{static} COUNT: usize = 14
+    +{static} ALL: &'static [Self; 14]
+    +as_env_name(self): &'static str
+    +index(self): usize
+  }
+
+  class PalEnvReader <<rust, snapshot, OnceLock, 0 set_var UB>> {
+    -entries: [Option<Box<str>>; PalEnvKey::COUNT]
+    .. Boot-once immutable snapshot · O(1) array lookup ..
+    --
+    +{static} global(): &'static Self
+    -{static} capture_from_pal(): Self
+    +{static} from_pairs(pairs: &[(PalEnvKey, &str)]): Self
+    +get_str(&self, key: PalEnvKey): Option<&#38;str>
+    +get_bool(&self, key: PalEnvKey): Result<Option<bool>, PalError>
+    +get_u64(&self, key: PalEnvKey): Result<Option<u64>, PalError>
+    +get_usize(&self, key: PalEnvKey): Result<Option<usize>, PalError>
+    +is_set(&self, key: PalEnvKey): bool
+  }
+
+  class FutexWord <<rust, value, repr(transparent), 4B, align(4)>> {
+    -0: AtomicU32
+    --
+    +{static} new(val: u32): Self
+    +load(&self, order: Ordering): u32
+    +store(&self, val: u32, order: Ordering)
+    +fetch_add(&self, val: u32, order: Ordering): u32
+    +fetch_sub(&self, val: u32, order: Ordering): u32
+    +compare_exchange(&self, cur: u32, new: u32, ok: Ordering, err: Ordering): Result<u32, u32>
+    +wait(&self, expected: u32): Result<(), PalError>
+    +wait_timeout(&self, expected: u32, timeout_ns: u64): Result<bool, PalError>
+    +wake_one(&self): u32
+    +wake_n(&self, count: u32): u32
+    +wake_all(&self): u32
+    +as_atomic(&self): &AtomicU32
+  }
+
+  enum CoreKind <<rust, enum, repr(u8), 1B, Copy>> {
+    Performance = 0
+    Efficiency = 1
+    Uniform = 2
+    --
+    +is_compute_preferred(self): bool
+  }
+
+  class NumaNodeId <<rust, value, repr(transparent), 2B, Copy>> {
+    +0: u16
+    --
+    +{static} NODE_ZERO: Self = Self(0)
+    +{static} UNKNOWN: Self = Self(u16::MAX)
+    +as_u16(self): u16
+    +as_usize(self): usize
+    +is_known(self): bool
+  }
+
+  class LogicalCoreInfo <<rust, value, repr(C), 16B, align(4), Copy>> {
+    +os_id: u32
+    +physical_core_id: u32
+    +numa_node: NumaNodeId
+    +processor_group: u16
+    +group_bit: u8
+    +smt_sibling_index: u8
+    +kind: CoreKind
+    +_pad: u8
+    .. Exact 16B layout (0 implicit pad) ..
+    --
+    +is_primary_smt(&self): bool
+    +is_compute_preferred(&self): bool
+  }
+
+  class CpuTopology <<rust, snapshot, immutable>> {
+    +logical_cores: Box<[LogicalCoreInfo]>
+    +physical_core_count: u32
+    +logical_core_count: u32
+    +performance_core_count: u32
+    +efficiency_core_count: u32
+    +numa_node_count: u16
+    +processor_group_count: u16
+    +l1d_cache_bytes: u32
+    +l2_cache_bytes: u32
+    +l3_cache_bytes: u64
+    +cache_line_bytes: u16
+    +hard_pinning_supported: bool
+    +is_hybrid: bool
+    --
+    +{static} probe(): Result<Self, PalError>
+    +logical_cores(&self): &[LogicalCoreInfo]
+    +physical_cores(&self): impl Iterator<Item = &LogicalCoreInfo>
+    +cores_on_numa_node(&self, node: NumaNodeId): impl Iterator
+    +cores_of_kind(&self, kind: CoreKind): impl Iterator
+    +primary_compute_mask(&self): Result<AffinityMask, PalError>
+    +l1d_l2_l3_bytes(&self): (u32, u32, u64)
+  }
+
+  class AffinityMask <<rust, value, Copy, 136B, align(8), D2 SSOT>> {
+    -group_masks: [u64; 16]
+    -preferred_group: Option<u16>
+    -active_groups: u16
+    .. 16 Win Groups = 1,024 Logical Cores (0 heap alloc) ..
+    --
+    +{static} MAX_GROUPS: usize = 16
+    +{static} MAX_CORES: usize = 1024
+    +{static} empty(): Self
+    +{static} single_core(info: &LogicalCoreInfo): Result<Self, PalError>
+    +{static} from_group_mask(group: u16, mask: u64): Result<Self, PalError>
+    +{static} from_cores(cores: IntoIterator): Result<Self, PalError>
+    +set_group_bit(&mut self, group: u16, bit: u8): Result<(), PalError>
+    +clear_group_bit(&mut self, group: u16, bit: u8)
+    +contains(&self, group: u16, bit: u8): bool
+    +count_cores(&self): u32
+    +is_empty(&self): bool
+    +group_words(&self): &[u64; 16]
+    +single_group_affinity(&self): Result<(u16, u64), PalError>
+    +split_by_group(&self): impl Iterator<Item = (u16, u64)>
+  }
+
+  enum ThreadQosClass <<rust, enum, repr(u8), 1B, Copy, R5 SSOT>> {
+    Inference = 0 (default)
+    Inspect = 1
+    Io = 2
+    Background = 3
+    .. 1:1 OS-neutral mapping to 043::CorePartition ..
+    --
+    +prefers_performance_cores(self): bool
+    +affinity_tag_hint(self): u32
+  }
+
+  class ThreadPinGuard <<rust, RAII, !Send, !Sync>> {
+    -prev_state: Option<OsPal::RawPinState>
+    -applied_mask: Option<AffinityMask>
+    -applied_qos: ThreadQosClass
+    -hard_pinned: bool
+    -_not_send: PhantomData<*mut ()>
+    .. Drop restores OS affinity/QoS on the same thread ..
+    --
+    +{static} pin_current(mask: &AffinityMask, qos: ThreadQosClass): Result<Self, PalError>
+    +{static} pin_qos_only(qos: ThreadQosClass): Result<Self, PalError>
+    +is_hard_pinned(&self): bool
+    +applied_qos(&self): ThreadQosClass
+    +applied_mask(&self): Option<&#38;AffinityMask>
+    +keep_pinned(mut self)
+    +restore(mut self): Result<(), PalError>
+    +drop(&mut self)
+  }
+
+  note bottom of ThreadPinGuard
+    **!Send + !Sync Thread-Local Invariant & R6 Contract**
+    • PhantomData<*mut ()> blocks cross-thread Drop that would
+      corrupt another thread's OS affinity or QoS class.
+    • 043::PartitionSpec.affinity_mask: Option<AffinityMask>:
+      Some(m) ⇒ pin_current(m, qos) | None ⇒ pin_qos_only(qos).
+  end note
+}
+
+class "pal::OsPal\n(PalSyncBackend +\nPalTopologyBackend — 037)" as EXT_OSPAL <<external, ZST>> #F8FAFC;line:94A3B8
+enum "pal::PalError\n(037)" as EXT_PALERR <<external, Copy, 24B>> #F8FAFC;line:94A3B8
+
+' Composition & Structural Relationships
+PalEnvReader .left.> PalEnvKey : "14 allowlisted\nSYNOP_* keys"
+CpuTopology *-- "1..*" LogicalCoreInfo : "logical_cores"
+LogicalCoreInfo *-- CoreKind : "kind (1B)"
+LogicalCoreInfo *-- NumaNodeId : "numa_node (2B)"
+CpuTopology ..> AffinityMask : "primary_compute_mask()"
+AffinityMask ..> LogicalCoreInfo : "from_cores() /\nsingle_core()"
+
+ThreadPinGuard o-- "0..1" AffinityMask : "applied_mask"
+ThreadPinGuard *-- ThreadQosClass : "applied_qos"
+
+' Delegation to 037 OsPal & PalError
+PalEnvReader ..> EXT_OSPAL : "capture_boot_env()"
+CpuTopology ..> EXT_OSPAL : "probe_topology()"
+ThreadPinGuard ..> EXT_OSPAL : "pin / unpin_current_thread()"
+FutexWord ..> EXT_OSPAL : "PalSyncBackend::futex_*"
+FutexWord ..> EXT_PALERR : "TimedOut / Interrupted"
+
+' Balanced 3-row × 3-column grid (PalEnvKey adjacent to PalEnvReader, FutexWord above EXT_OSPAL)
+CpuTopology -[hidden]right-> PalEnvKey
+PalEnvKey -[hidden]right-> PalEnvReader
+CoreKind -[hidden]down-> NumaNodeId
+CoreKind -[hidden]right-> LogicalCoreInfo
+LogicalCoreInfo -[hidden]right-> FutexWord
+AffinityMask -[hidden]right-> ThreadQosClass
+ThreadQosClass -[hidden]right-> ThreadPinGuard
+
+CpuTopology -[hidden]down-> LogicalCoreInfo
+PalEnvKey -[hidden]down-> FutexWord
+PalEnvReader -[hidden]down-> FutexWord
+NumaNodeId -[hidden]down-> AffinityMask
+LogicalCoreInfo -[hidden]down-> ThreadQosClass
+FutexWord -[hidden]down-> ThreadPinGuard
+ThreadPinGuard -[hidden]down-> EXT_OSPAL
+EXT_OSPAL -[hidden]right-> EXT_PALERR
+
+legend bottom
+  **Class 038 Invariants (crates/synop-hal/src/pal/sync_topo.rs — 10 Concrete Types, 0 cfg(target_os))**
+  • **D2 1,024-Core Zero-Alloc AffinityMask**: [u64; 16] (136B Copy) covers 16 Windows processor groups (>64c SetThreadGroupAffinity) and Linux CPU_SETSIZE=1024 with 0 heap allocations.
+  • **R5/R6 OS-Neutral QoS & Pinning**: ThreadQosClass::{Inference, Inspect, Io, Background} maps 1:1 to 043::CorePartition; macOS QOS_CLASS_* mapping stays private inside pal/macos.rs.
+  • **R3 Immutable Boot Env (0 set_var UB)**: PalEnvReader::global() captures 14 allowlisted SYNOP_* keys once in OnceLock (consumed by 048::IsaCapabilityProbe::probe(&PalEnvReader)); from_pairs() enables race-free tests.
+endlegend
+
+@enduml

@@ -1,0 +1,195 @@
+@startuml SynOP_Class_050_Cpu_DomainKernels_Fft_Spike_SpMM_Deform_Sort
+title SynOP Class 050 — crates/synop-hal/src/cpu/kernels.rs (1st-Class CPU Domain Kernels: Stockham FFT, SpikeMatMul, gSpMM, Deformable, ScanSort, TemporalScan & RaggedEmbed)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam ClassFontSize 12
+skinparam ClassAttributeFontSize 11
+skinparam NoteBackgroundColor #FFFBEB
+skinparam NoteBorderColor #D97706
+
+package "crates/synop-hal/src/cpu/kernels.rs (9 Concrete Types, 0 FFTW / 0 MKL / 0 CUB / 0 Thrust, GATE-02 & GATE-03)" #FFFBEB {
+
+  ' Row 1: Spectral FFT Plan Cache, Stockham FFT Engine, Bitmask SpikeMatMul
+  class CpuFftPlanCache <<rust, struct, u64 Packed Key LRU, 0 FFTW>> #DBEAFE;line:2563EB {
+    -max_entries: usize
+    -max_twiddle_bytes: usize
+    -lru_clock: AtomicU64
+    -c64_entries: Mutex<Vec<(u64, u64, Arc<[Complex64]>)>>
+    -c128_entries: Mutex<Vec<(u64, u64, Arc<[Complex128]>)>>
+    .. Bounded Caps (Seq 56 Parity) ..
+    +{static} DEFAULT_MAX_ENTRIES: usize = 64
+    +{static} DEFAULT_MAX_BYTES: usize = 32 MiB
+    --
+    +{static} new(max_entries: usize, max_bytes: usize): Self
+    +{static} pack_key(n: u32, inverse: bool): u64
+    +get_or_build_c64(&self, n: u32, inv: bool): Result<Arc<[Complex64]>, CpuKernelError>
+    +get_or_build_c128(&self, n: u32, inv: bool): Result<Arc<[Complex128]>, CpuKernelError>
+    +{static} decompose_radices(n: usize, stages: &mut [u8; 32]): Result<usize, CpuKernelError>
+    +len(&self): usize
+    +clear(&self)
+  }
+
+  class CpuStockhamFftEngine <<rust, struct, Stockham Radix-2/4/8 + Bluestein>> #FEF3C7;line:D97706 {
+    -vtable: &'static SimdKernelVTable
+    -plan_cache: Arc<CpuFftPlanCache>
+    --
+    +{static} new(vt: &'static SimdKernelVTable, cache: Arc<CpuFftPlanCache>): Self
+    +plan_cache(&self): &Arc<CpuFftPlanCache>
+    +fft_1d_c64(&self, inp: &[Complex64], out: &mut [Complex64], inv: bool,\n    norm: FftNormMode, ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +fft_1d_c128(&self, inp: &[Complex128], out: &mut [Complex128], inv: bool,\n    norm: FftNormMode, ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +fft_nd_c64(&self, dims: &[usize], attrs: &FftNdAttrs, inv: bool,\n    inp: &[Complex64], out: &mut [Complex64], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +rfft_nd_f32(&self, dims: &[usize], attrs: &FftNdAttrs, inp: &[f32],\n    out: &mut [Complex64], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +irfft_nd_f32(&self, dims: &[usize], attrs: &FftNdAttrs, inp: &[Complex64],\n    out: &mut [f32], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +stft_f32(&self, sig: &[f32], win: Option<&[f32]>, attrs: &StftAttrs,\n    out: &mut [Complex64], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+  }
+
+  class CpuSpikeMatMulKernel <<rust, struct, Copy, ADR-018 Add-Only CTZ>> #FEF3C7;line:D97706 {
+    -vtable: &'static SimdKernelVTable
+    -col_tile_n: usize (L1d output tile)
+    .. Zero Weight Multiplications ..
+    +{static} DEFAULT_COL_TILE_N: usize = 256
+    --
+    +{static} new(vt: &'static SimdKernelVTable, col_tile_n: usize): Self
+    +spike_matmul_f32(&self, attrs: &SpikeMatMulAttrs, m: usize, n: usize, k: usize,\n    spikes: &[BitPackedWord], w_kn: &[f32], bias: Option<&[f32]>,\n    out: &mut [f32], ctx: &ExecutionContext): Result<u64, CpuKernelError>
+    +spike_matmul_bf16_accum_f32(&self, attrs: &SpikeMatMulAttrs, m: usize, n: usize, k: usize,\n    spikes: &[BitPackedWord], w_kn: &[BF16], bias: Option<&[f32]>,\n    out: &mut [f32], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<u64, CpuKernelError>
+    +{static} estimate_skip_ratio(spikes: &[BitPackedWord], total_bits: u64): f32
+  }
+
+  ' Row 2: Graph gSpMM/gSDDMM, Zero-im2col Deformable, ScanSort + 3DGS Ref
+  class CpuGraphSpmmKernel <<rust, struct, Copy, ADR-018 Degree-Aware>> #FEF3C7;line:D97706 {
+    -vtable: &'static SimdKernelVTable
+    -hub_degree_threshold: u32 (Split-K >= 1024)
+    -tail_degree_threshold: u32 (row-par < 32)
+    --
+    +{static} new(vt: &'static SimdKernelVTable): Self
+    +classify_degree(&self, deg: u32, hint: DegreeDispatchHint): DegreeDispatchHint
+    +gspmm_csr_f32(&self, attrs: &SpMmAttrs, dst_n: usize, d: usize,\n    row_ptr: &[u32], col_idx: &[u32], ew: Option<&[f32]>, src: &[f32],\n    out: &mut [f32], argmax: Option<&mut [i32]>, ctx: &ExecutionContext,\n    arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +fused_sddmm_gspmm_csr_f32(&self, sddmm: &SddmmAttrs, spmm: &SpMmAttrs,\n    dst_n: usize, d: usize, row_ptr: &[u32], col_idx: &[u32], q: &[f32],\n    k: &[f32], v: &[f32], out: &mut [f32], ctx: &ExecutionContext,\n    arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +gspmm_backward_csc_deterministic_f32(&self, attrs: &SpMmAttrs, src_n: usize,\n    d: usize, csc_ptr: &[u32], csc_row: &[u32], ew: Option<&[f32]>,\n    g_out: &[f32], g_src: &mut [f32], ctx: &ExecutionContext): Result<(), CpuKernelError>
+  }
+
+  class CpuDeformableKernel <<rust, struct, Copy, ADR-018 Zero-im2col FMA>> #FEF3C7;line:D97706 {
+    -vtable: &'static SimdKernelVTable
+    .. Enforces NHWC/NDHWC & FP32_COORD_REQUIRED ..
+    --
+    +{static} new(vt: &'static SimdKernelVTable): Self
+    +deform_sample_aggregate_2d_nhwc(&self, attrs: &DeformSampleAttrs, dims: [usize; 4],\n    dtype: ScalarDType, inp: &[u8], off_f32: &[f32], mask_f32: &[f32],\n    out: &mut [u8], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +deform_sample_aggregate_3d_ndhwc(&self, attrs: &DeformSampleAttrs, dims: [usize; 5],\n    dtype: ScalarDType, inp: &[u8], off_f32: &[f32], mask_f32: &[f32],\n    out: &mut [u8], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +ms_deform_attn_nhwc_f32(&self, attrs: &MsDeformAttnAttrs, shapes: &[(u32, u32)],\n    starts: &[u32], val: &[f32], locs_f32: &[f32], w_f32: &[f32],\n    out: &mut [f32], ctx: &ExecutionContext): Result<(), CpuKernelError>
+    +grid_sample_nd_f32(&self, attrs: &GridSampleAttrs, in_dims: &[usize],\n    inp: &[f32], grid_f32: &[f32], out: &mut [f32], ctx: &ExecutionContext): Result<(), CpuKernelError>
+    +deform_backward_2d_fp32_coords(&self, attrs: &DeformSampleAttrs, dims: [usize; 4],\n    inp: &[f32], off_f32: &[f32], mask_f32: &[f32], g_out: &[f32],\n    g_in: &mut [f32], g_off: &mut [f32], g_mask: &mut [f32], ctx: &ExecutionContext): Result<(), CpuKernelError>
+  }
+
+  class CpuScanSortKernel <<rust, struct, Copy, ADR-019 0 CUB/Thrust>> #FEF3C7;line:D97706 {
+    -vtable: &'static SimdKernelVTable
+    -radix_bits_per_pass: u8 (default 8 = 256 bins)
+    +{static} DEFAULT_RADIX_BITS: u8 = 8
+    --
+    +{static} new(vt: &'static SimdKernelVTable): Self
+    +radix_sort_u64_pairs(&self, attrs: &RadixSortAttrs, k_in: &[u64],\n    k_out: &mut [u64], idx_out: Option<&mut [u32]>, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +prefix_scan_f32(&self, attrs: &PrefixScanAttrs, inp: &[f32],\n    out: &mut [f32], arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +unique_consecutive_u64(&self, sorted: &[u64], uniq: &mut [u64],\n    cnt: Option<&mut [u32]>): Result<usize, CpuKernelError>
+    +topk_f32(&self, attrs: &TopKAttrs, rows: usize, len: usize, inp: &[f32],\n    vals: &mut [f32], idx: &mut [i64], arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +box_nms_f32(&self, attrs: &BoxNmsAttrs, boxes_f32: &[f32], scores: &[f32],\n    kept: &mut [i64], arena: &mut WorkerScratchArena): Result<usize, CpuKernelError>
+    +diff_tile_raster_forward_ref(&self, attrs: &DiffTileRasterAttrs, ranges: &[(u32, u32)],\n    ids: &[u32], m2d: &[f32], conics: &[f32], opa: &[f32], col: &[f32],\n    rgb: &mut [f32], tf: &mut [f32], nc: &mut [u32], ctx: &ExecutionContext): Result<(), CpuKernelError>
+  }
+
+  ' Row 3: 3-Mode Temporal Scan, Fused Ragged Embed, Unified Kernel Error
+  class CpuTemporalScanKernel <<rust, struct, ADR-019 3-Mode Seq 58>> #FEF3C7;line:D97706 {
+    -engine: Arc<BlisGemmEngine>
+    -vtable: &'static SimdKernelVTable
+    .. M1 Revolve | M2 BLIS SSD/TTT | M3 F32 DP Scan ..
+    --
+    +{static} new(engine: Arc<BlisGemmEngine>, vt: &'static SimdKernelVTable): Self
+    +fused_seq_scan_revolve_f32(&self, budget: &RevolveBudgetSpec, t: usize, d: usize,\n    x: &[f32], s0: &[f32], step: &dyn Fn(usize, &[f32], &mut [f32], &mut [f32]),\n    y: &mut [f32], sf: &mut [f32], ckpt: Option<&mut [f32]>, ctx: &ExecutionContext): Result<(), CpuKernelError>
+    +chunkwise_ssd_scan_f32(&self, attrs: &SsdChunkAttrs, b: usize, t: usize,\n    x: &[f32], dt: &[f32], a_log: &[f32], bp: &[f32], cp: &[f32], s0: Option<&[f32]>,\n    y: &mut [f32], sf: Option<&mut [f32]>, ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +ttt_inner_scan_f32(&self, attrs: &TttInnerAttrs, b: usize, t: usize, d: usize,\n    q: &[f32], k: &[f32], v: &[f32], eta: &[f32], w0: &[f32], y: &mut [f32],\n    wf: &mut [f32], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +log_semiring_dp_scan_f32(&self, attrs: &DpScanAttrs, t: usize, v: usize, tgt_len: usize,\n    logp_f32: &[f32], tgts: &[u32], alpha: Option<&mut [f32]>, ctx: &ExecutionContext,\n    arena: &mut WorkerScratchArena): Result<f32, CpuKernelError>
+  }
+
+  class CpuRaggedEmbedKernel <<rust, struct, Copy, ADR-019 & INV-5>> #FEF3C7;line:D97706 {
+    -vtable: &'static SimdKernelVTable
+    .. Fused Quant Bag Gather + Sorted Atomic-Free Update ..
+    --
+    +{static} new(vt: &'static SimdKernelVTable): Self
+    +{static} validate_ragged_offsets(offsets: &[i64], total: usize,\n    contract: &RaggedOffsetsContract): Result<(), CpuKernelError>
+    +fused_embedding_bag_f32(&self, attrs: &RaggedEmbeddingAttrs,\n    contract: &RaggedOffsetsContract, rows: usize, dim: usize, fmt: StorageFormat,\n    tbl: &[u8], scales: Option<&[f32]>, idx: &[i64], bag_off: &[i64],\n    psw: Option<&[f32]>, out: &mut [f32], argmax: Option<&mut [i64]>,\n    ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), CpuKernelError>
+    +sparse_row_update_f32(&self, attrs: &RaggedEmbeddingAttrs, rows: usize, dim: usize,\n    tbl: &mut [f32], uniq_ids: &[i64], grads: &[f32], scale: f32,\n    ctx: &ExecutionContext): Result<(), CpuKernelError>
+  }
+
+  enum CpuKernelError <<rust, error, Clone, PartialEq, Eq>> #FEE2E2;line:DC2626 {
+    {field} InvalidShape { op: &'static str, reason: &'static str }
+    {field} Fp32CoordRequired { op: &'static str, actual: ScalarDType }
+    {field} UnsupportedDType { op: &'static str, dtype: ScalarDType }
+    {field} UnsupportedFormat { op: &'static str, format: StorageFormat }
+    {field} InvalidSparseTopology { reason: &'static str, edge_or_node: usize }
+    {field} InvalidRaggedOffsets { bag_idx: usize, prev: i64, curr: i64 }
+    {field} IndexOutOfBounds { index: i64, limit: usize }
+    {field} NonAssociativeScanOp(ReduceOpKind)
+    {field} FftLengthOverflow { n: usize }
+    {field} BufferLenMismatch { name: &'static str, expected: usize, actual: usize }
+    {field} Blis(BlisError)
+    {field} Alloc(CpuAllocError)
+    {field} QuantCodec(QuantCodecError)
+  }
+}
+
+' External References
+class "cpu::simd::SimdKernelVTable\n(048, &'static .rodata)" as EXT_SIMD <<external>> #F8FAFC;line:94A3B8
+class "cpu::blis::{BlisGemmEngine,\nBlisError} (049)" as EXT_BLIS <<external>> #F8FAFC;line:94A3B8
+class "cpu::numa_alloc::{WorkerScratchArena,\nCpuAllocError} (047)" as EXT_ALLOC <<external>> #F8FAFC;line:94A3B8
+class "synop_dtype::{BitPackedWord,\nComplex64/128, StorageFormat,\nQuantCodecError} (001/003/005/009)" as EXT_DTYPE <<external, no_std>> #F8FAFC;line:94A3B8
+class "synop_opschema::{ExecutionContext,\nDegreeDispatchHint, RaggedOffsetsContract,\nDomain *Attrs} (013/020-027)" as EXT_OPS <<external, no_std>> #F8FAFC;line:94A3B8
+
+' Relationships
+CpuStockhamFftEngine o-- CpuFftPlanCache : "Arc<CpuFftPlanCache>"
+CpuTemporalScanKernel o-- EXT_BLIS : "Arc<BlisGemmEngine>\n(SSD / TTT chunks)"
+CpuStockhamFftEngine ..> EXT_SIMD : "radix4_c64"
+CpuSpikeMatMulKernel ..> EXT_SIMD : "spike_add_only"
+CpuSpikeMatMulKernel ..> EXT_DTYPE : "BitPackedWord CTZ"
+CpuGraphSpmmKernel ..> EXT_OPS : "DegreeDispatchHint"
+CpuDeformableKernel ..> EXT_OPS : "FP32_COORD_REQUIRED"
+CpuScanSortKernel ..> EXT_ALLOC : "radix/scan\narena"
+CpuRaggedEmbedKernel ..> EXT_OPS : "RaggedOffsetsContract"
+
+CpuKernelError *-- EXT_BLIS : "Blis(BlisError)"
+CpuKernelError *-- EXT_ALLOC : "Alloc(CpuAllocError)"
+CpuKernelError *-- EXT_DTYPE : "QuantCodec(QuantCodecError)"
+
+' Compact 3x3 Grid Enforcement (< 3200px wide & tall)
+CpuFftPlanCache -[hidden]right-> CpuStockhamFftEngine
+CpuStockhamFftEngine -[hidden]right-> CpuSpikeMatMulKernel
+
+CpuFftPlanCache -[hidden]down-> CpuGraphSpmmKernel
+CpuStockhamFftEngine -[hidden]down-> CpuDeformableKernel
+CpuSpikeMatMulKernel -[hidden]down-> CpuScanSortKernel
+CpuGraphSpmmKernel -[hidden]right-> CpuDeformableKernel
+CpuDeformableKernel -[hidden]right-> CpuScanSortKernel
+
+CpuGraphSpmmKernel -[hidden]down-> CpuTemporalScanKernel
+CpuDeformableKernel -[hidden]down-> CpuRaggedEmbedKernel
+CpuScanSortKernel -[hidden]down-> CpuKernelError
+CpuTemporalScanKernel -[hidden]right-> CpuRaggedEmbedKernel
+CpuRaggedEmbedKernel -[hidden]right-> CpuKernelError
+
+EXT_SIMD -[hidden]right-> EXT_BLIS
+EXT_BLIS -[hidden]right-> EXT_ALLOC
+EXT_ALLOC -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_OPS
+
+legend bottom
+  **Class 050 Invariants (crates/synop-hal/src/cpu/kernels.rs — 9 Concrete Types, 1st-Class Parallel CPU Parity)**
+  • **Spectral & Neuromorphic (ADR-018)**: CpuFftPlanCache (u64 packed key, 64 entries / 32 MiB) + CpuStockhamFftEngine (Stockham radix-2/4/8 + Bluestein, FP32_COORD_REQUIRED C64/C128); CpuSpikeMatMulKernel executes CTZ bitmask add-only rows with 0 multiplies.
+  • **Graph & Spatial Deformable (ADR-018)**: CpuGraphSpmmKernel dispatches hubs (>=1024) via Split-K + tree4, fuses gSDDMM+gSpMM (0 [|E|, d] HBM), and runs atomic-free CSC backward; CpuDeformableKernel fuses 4/8-corner NHWC/NDHWC FMA with zero im2col and strict F32 coords.
+  • **ScanSort, TemporalScan & RaggedEmbed (ADR-019)**: CpuScanSortKernel replaces CUB/Thrust (LSD RadixSort, Blelloch scan rejecting Mean, Unique, TopK, BoxNMS, 3DGS ref); CpuTemporalScanKernel covers Revolve, BLIS SSD/TTT, and F32 log-semiring dp_scan; CpuRaggedEmbedKernel fuses quantized gather and pure-SSA sorted row update (INV-5).
+endlegend
+
+@enduml

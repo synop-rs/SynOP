@@ -1,0 +1,213 @@
+@startuml SynOP_Class_044_Cpu_Isolated_Work_Stealing_Pool_And_Deque
+title SynOP Class 044 — crates/synop-hal/src/cpu/pool.rs (Isolated Work-Stealing Pool, Epoch Chase-Lev Deque & 64B Out-of-Lock PoolTask)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/cpu/pool.rs (9 Concrete Types · 0 Global State · D7 [AtomicU64; 8] TSan/Miri-Clean)" #EFF6FF;line:2563EB {
+
+  class PoolTask <<rust, struct, repr(C, align(8)), 64B SBO, Send>> #FEF3C7;line:D97706 {
+    {field} -run_fn: unsafe fn(*mut u8)  [0..8]
+    {field} -drop_fn: unsafe fn(*mut u8)  [8..16]
+    {field} -storage: [MaybeUninit<u64>; 6]  [16..64]
+    .. Compile-Time Proof: size_of::<PoolTask>() == 64 ..
+    +{static} INLINE_CAPACITY: usize = 48
+    --
+    +{static} new<F: FnOnce() + Send + 'static>(f: F): Self
+    +{static} unsafe new_scoped<'a, F: FnOnce() + Send + 'a>(f: F): Self
+    +run(self)
+    +drop(&mut self)
+  }
+
+  class "ChaseLevRing<T>" as ChaseLevRing <<rust, struct, Epoch-Tagged + D7 [AtomicU64; 8]>> #DBEAFE;line:2563EB {
+    -capacity: usize
+    -mask: usize
+    -retired_at_epoch: AtomicU64
+    -slots: Box<[ [AtomicU64; 8] ]>
+    .. D7 PoolTask(64B) Slot Specialization ..
+    8x AtomicU64 Relaxed word load/store
+    0 extra x86-64/ARM64 insns · 100% TSan & Miri clean
+    --
+    +{static} with_capacity(pow2_cap: usize): Box<Self>
+    +capacity(&self): usize
+    +unsafe write(&self, idx: isize, val: T)
+    +unsafe read_uninit(&self, idx: isize): MaybeUninit<T>
+    +unsafe write_task_atomic(&self, idx: isize, val: PoolTask)
+    +unsafe read_task_atomic(&self, idx: isize): MaybeUninit<PoolTask>
+  }
+
+  class "ChaseLevDeque<T>" as ChaseLevDeque <<rust, struct, Le et al. PPoPP 2013, Send+Sync>> #DBEAFE;line:2563EB {
+    -top: pal::CacheLinePadded<AtomicIsize>
+    -bottom: pal::CacheLinePadded<AtomicIsize>
+    -ring: pal::CacheLinePadded<AtomicPtr<ChaseLevRing<T>>>
+    -resize_epoch: AtomicU64
+    -retired_rings: UnsafeCell<Vec<NonNull<ChaseLevRing<T>>>>
+    --
+    +{static} new(initial_pow2_cap: usize): Self
+    +push(&self, item: T, worker_epochs: &[AtomicU64])
+    +pop(&self): Option<T>
+    +steal(&self): StealOutcome<T>
+    +steal_batch(&self, dst, max_batch, epochs): StealOutcome<usize>
+    +drain_into(&self, out: &mut Vec<T>)
+    +is_empty(&self): bool
+  }
+
+  class GlobalInjectQueue <<rust, struct, Vyukov Bounded MPMC, Lock-Free>> #DBEAFE;line:2563EB {
+    -head: pal::CacheLinePadded<AtomicUsize>
+    -tail: pal::CacheLinePadded<AtomicUsize>
+    -mask: usize
+    -capacity: usize
+    -sequences: Box<[AtomicUsize]>
+    -slots: Box<[UnsafeCell<MaybeUninit<PoolTask>>]>
+    --
+    +{static} with_capacity(pow2_cap: usize): Self
+    +try_push(&self, task: PoolTask): Result<(), PoolTask>
+    +pop(&self): Option<PoolTask>
+    +pop_batch(&self, dst, max, epochs): usize
+    +drain_out_of_lock(&self, out: &mut Vec<PoolTask>)
+    +len_approx(&self): usize
+  }
+
+  class IsolatedWorkStealingPool <<rust, struct, Per-Partition Pool, Drop>> #FEF3C7;line:D97706 {
+    -pool_id: u64
+    -partition: CorePartition
+    -workers: Box<[pal::CacheLinePadded<PoolWorkerState>]>
+    -worker_epochs: Box<[AtomicU64]>
+    -inject_queue: GlobalInjectQueue
+    -parker: WorkerParker
+    -shutdown: PoolShutdownLatch
+    -metrics: Arc<CpuDeviceMetrics>
+    -fork_epoch: pal::ForkEpochStamp
+    --
+    +{static} spawn(spec, topo, spin_budget_us, metrics): Result<Arc<Self>, CpuDriverError>
+    +pool_id(&self): u64
+    +partition(&self): CorePartition
+    +worker_count(&self): usize
+    +worker_numa_node(&self, idx: usize): pal::NumaNodeId
+    +parker(&self): &WorkerParker
+    +verify_fork_epoch(&self): Result<(), CpuDriverError>
+    +submit(&self, task: PoolTask): Result<(), CpuDriverError>
+    ~submit_batch_and_wake(&self, tasks, wake_k: usize): Result<(), CpuDriverError>
+    +shutdown(&self)
+    +drop(&mut self)
+  }
+
+  class PoolWorkerState <<rust, struct, Per-Worker CacheLinePadded>> #FEF3C7;line:D97706 {
+    +worker_idx: u32
+    +core_id: u32
+    +numa_node: pal::NumaNodeId
+    +qos: pal::ThreadQosClass
+    +affinity_mask: Option<pal::AffinityMask>
+    +deque: ChaseLevDeque<PoolTask>
+    +wake_slot: pal::CacheLinePadded<pal::FutexWord>
+    +steal_epoch: AtomicU64
+    +rng_seed: AtomicU64
+    .. Worker OS Thread Stack Bindings (run_worker_loop) ..
+    pal::SigAltStack (64 KiB) | pal::ThreadPinGuard
+    WorkerScratchArena (047) | WorkerTlsGuard
+    pal::ThreadMeta::set_current_thread_name
+    --
+    +{static} new(worker_idx, core_id, numa_node, qos, affinity_mask): Self
+    ~run_worker_loop(&self, pool: &IsolatedWorkStealingPool)
+  }
+
+  class PoolShutdownLatch <<rust, struct, Ordered Drain + Join>> #DBEAFE;line:2563EB {
+    -state: AtomicU8
+    -active_workers: AtomicUsize
+    -join_handles: Mutex<Vec<JoinHandle<()>>>
+    -done_futex: pal::FutexWord
+    --
+    +{static} RUNNING: u8 = 0
+    +{static} DRAINING: u8 = 1
+    +{static} STOPPED: u8 = 2
+    +{static} new(worker_count: usize): Self
+    +is_draining_or_stopped(&self): bool
+    +begin_drain(&self): bool
+    +mark_worker_exited(&self)
+    +join_all(&self)
+  }
+
+  class WorkerTlsGuard <<rust, struct, RAII, O(1) 1-Cycle TLS>> #DBEAFE;line:2563EB {
+    -prev_pool_id: u64
+    -prev_worker_idx: u32
+    .. thread_local! WORKER_TLS: Cell<(u64, u32)> ..
+    --
+    +{static} enter(pool_id: u64, worker_idx: u32): Self
+    +{static} in_pool(pool_id: u64): bool
+    +{static} in_any_pool(): bool
+    +{static} current_worker_idx(): Option<u32>
+    +drop(&mut self)
+  }
+
+  enum "StealOutcome<T>" as StealOutcome <<rust, enum, Tri-State Lock-Free Steal>> #F5F3FF;line:7C3AED {
+    {field} Success(T)
+    Empty
+    Retry
+  }
+
+  note bottom of PoolShutdownLatch
+    **Out-of-Lock PoolTask Execution & Drop Guarantee**
+    • ""PoolTask::run(self)"" uses ""ManuallyDrop"" and executes
+      + drops the closure with **0 pool or queue locks held**.
+    • On ""GlobalInjectQueue::try_push -> Err(task)"" or
+      ""PoolShutdownLatch"" drain, unexecuted tasks move into a
+      local ""Vec<PoolTask>"" and drop strictly **after** all locks
+      release (prevents re-entrant deadlock on ""Arc<CpuBuffer>"").
+  end note
+}
+
+class "043::driver Contracts\nCorePartition | PartitionSpec\nCpuDeviceMetrics | CpuDriverError" as EXT_043 <<external, 043>> #F8FAFC;line:64748B
+class "045::WorkerParker\n50us Spin -> FutexWord\nwake_subset(k) | wake_all()" as EXT_045 <<external, 045>> #F8FAFC;line:64748B
+class "PAL (038/039/042) & 047\nCacheLinePadded | FutexWord | AffinityMask\nThreadPinGuard | ThreadQosClass | ThreadMeta\nSigAltStack | Csprng | ForkEpochStamp\nWorkerScratchArena (047)" as EXT_PAL <<external, PAL + 047>> #F8FAFC;line:64748B
+
+' Composition & Structural Links
+ChaseLevRing ..> PoolTask : "64B [AtomicU64; 8] slots"
+ChaseLevDeque *-- "1..*" ChaseLevRing : "ring + epoch retired_rings"
+ChaseLevDeque ..> StealOutcome : "steal / steal_batch"
+
+PoolWorkerState *-- ChaseLevDeque : "deque<PoolTask>"
+PoolWorkerState ..> WorkerTlsGuard : "enters on worker stack"
+
+GlobalInjectQueue o-- PoolTask : "lock-free MPMC slots"
+GlobalInjectQueue ..> ChaseLevDeque : "pop_batch -> dst"
+
+IsolatedWorkStealingPool *-- "1..N" PoolWorkerState : "CacheLinePadded\nworkers"
+IsolatedWorkStealingPool *-- GlobalInjectQueue : "inject_queue"
+IsolatedWorkStealingPool *-- PoolShutdownLatch : "shutdown"
+IsolatedWorkStealingPool ..> PoolTask : "submit / batch"
+IsolatedWorkStealingPool ..> WorkerTlsGuard : "O(1) in_pool(pool_id)"
+
+' External Links
+IsolatedWorkStealingPool *-- EXT_045 : "parker"
+IsolatedWorkStealingPool ..> EXT_043 : "spawn(PartitionSpec) /\nmetrics / CpuDriverError"
+PoolWorkerState ..> EXT_PAL : "AffinityMask -> ThreadPinGuard\nSigAltStack / WorkerScratchArena"
+IsolatedWorkStealingPool ..> EXT_PAL : "ForkEpochStamp / Csprng"
+
+' Balanced 3x3 Hub-and-Spoke Grid Layout Hints
+PoolTask -[hidden]right-> ChaseLevRing
+ChaseLevRing -[hidden]right-> ChaseLevDeque
+PoolTask -[hidden]down-> GlobalInjectQueue
+GlobalInjectQueue -[hidden]right-> IsolatedWorkStealingPool
+IsolatedWorkStealingPool -[hidden]right-> PoolWorkerState
+GlobalInjectQueue -[hidden]down-> PoolShutdownLatch
+PoolShutdownLatch -[hidden]right-> WorkerTlsGuard
+WorkerTlsGuard -[hidden]right-> StealOutcome
+WorkerTlsGuard -[hidden]down-> EXT_045
+EXT_043 -[hidden]right-> EXT_045
+EXT_045 -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 044 Invariants (crates/synop-hal/src/cpu/pool.rs — 9 Concrete Types · Reconciled SSOT R6, D7 & D8)**
+  • **D7 TSan/Miri-Clean Work-Stealing**: ChaseLevRing specializes 64B PoolTask slots as [AtomicU64; 8] with Relaxed atomic word load/store (0 extra hardware instructions on x86-64/ARM64;
+    eliminates speculative-read data races under Miri/TSan); old rings carry retired_at_epoch and are freed only once all workers' steal_epoch == 0 or > retired_at_epoch.
+  • **R6 / D8 Worker Thread Stack Discipline**: PoolWorkerState carries affinity_mask: Option<pal::AffinityMask> (Some => ThreadPinGuard::pin_current, None => pin_qos_only fallback)
+    and binds SigAltStack (64 KiB), ThreadPinGuard, WorkerScratchArena (047), ThreadMeta::set_current_thread_name, and O(1) WorkerTlsGuard strictly on the worker thread's own stack frame.
+  • **Zero Global State & Xoshiro256++ Stealing**: Each CorePartition owns an independent IsolatedWorkStealingPool verified by ForkEpochStamp; victim selection uses pal::Csprng-seeded Xoshiro256++.
+endlegend
+
+@enduml

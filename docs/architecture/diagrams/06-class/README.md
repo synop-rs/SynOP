@@ -1,11 +1,11 @@
 # 06. Class Diagrams (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint — v1.3)
 
-> **Status**: **36 / 206 Complete (Part 1 `001`–`036` 100% Complete & Visually Verified · Legacy `01-dtype-and-quantization` Retired · Next: Part 2 `037`–`050`)**
+> **Status**: **50 / 206 Complete (Part 1 `001`–`036` & Part 2 `037`–`050` 100% Complete & Visually Verified · Legacy `01-dtype-and-quantization` Retired · Next: Part 3 `051`–`071`)**
 > **상세 명세**: [10-class-architecture.md](../../10-class-architecture.md)
 
 각 클래스 다이어그램은 **1장 = 1개 구체 소스 모듈(`crates/*/src/*.rs` · `bindings/*` · `xtask/src/*`, 6~11개 구체 타입)** 원칙으로 설계하며, 파트 단위 병렬 코드 수준 시그니처 검토·교차 충돌 해소 후 병렬 작성·Kroki PNG 렌더링(`< 4096px`)·전수 시각 검수로 완성한다.
 
-## Completed Atomic Class Diagrams (`36 / 206`)
+## Completed Atomic Class Diagrams (`50 / 206`)
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 | # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
@@ -47,6 +47,24 @@
 | **035** | `xtask/src/codegen/java.rs` | [puml](puml/035-xtask-codegen-java-panama.puml) | [png](rendered/035-xtask-codegen-java-panama.png) | 7 | JDK 22+ Panama FFM `FunctionDescriptor` · 바이트 오프셋 `static {}` 단언 `StructLayout` · `AutoCloseable record` · `@Reflect` |
 | **036** | `xtask/src/codegen/typescript.rs` | [puml](puml/036-xtask-codegen-typescript-napi-web.puml) | [png](rendered/036-xtask-codegen-typescript-napi-web.png) | 8 | Node-API v9 `napi-rs` `AsyncTask` · TS 5.2+ `Symbol.dispose` · `ops-core` 전용 `@synop-rs/synop-web`(0 L6/PAL 감사) |
 
+### Part 2 — L0 HAL Part 1: 3-OS PAL & Parallel CPU (`037`–`050`, 14장 · 131타입 — ✅ 100% Complete)
+| # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
+| :---: | :--- | :---: | :---: | :---: | :--- |
+| **037** | `crates/synop-hal/src/pal/{backend,linux,windows,macos}.rs` | [puml](puml/037-pal-backend-firewall-and-os-impls.puml) | [png](rendered/037-pal-backend-firewall-and-os-impls.png) | 11 | 단일 `OsPal` 셀렉터(`GATE-02`) · 6 서브-트레이트(`AtomicFs`→`PalSystemBackend`, `ThreadMeta`→`PalSyncBackend`) · 24B `Copy` `PalError` |
+| **038** | `crates/synop-hal/src/pal/sync_topo.rs` | [puml](puml/038-pal-sync-topology-pinning-and-env.puml) | [png](rendered/038-pal-sync-topology-pinning-and-env.png) | 10 | 4B `FutexWord` · 16B `LogicalCoreInfo` · 136B `Copy` 1,024c `AffinityMask` · `!Send+!Sync` `ThreadPinGuard` · `OnceLock` `PalEnvReader` |
+| **039** | `crates/synop-hal/src/pal/memory.rs` | [puml](puml/039-pal-memory-thp-mmap-and-jit-wx.puml) | [png](rendered/039-pal-memory-thp-mmap-and-jit-wx.png) | 10 | 0-`#[cfg]` `CacheLinePadded<T>`(`Align64`/`Align128`, `const fn new`) · 64B tail `AlignedMemoryBlock` · 64b `MappedFile` · 1-shot W^X `JitWxRegion` |
+| **040** | `crates/synop-hal/src/pal/loader.rs` | [puml](puml/040-pal-dynamic-loader-probe-and-path.puml) | [png](rendered/040-pal-dynamic-loader-probe-and-path.png) | 8 | RFC 1857 `DynamicLib` · 0-CWD `LibrarySearchPolicy` · 0-TOCTOU `DriverProbeResult` · ZIP-Slip/UNC/symlink 차단 `PathNormalizer` |
+| **041** | `crates/synop-hal/src/pal/ipc.rs` | [puml](puml/041-pal-ipc-handle-transfer-and-async-wait.puml) | [png](rendered/041-pal-ipc-handle-transfer-and-async-wait.png) | 10 | macOS bit-63 Mach 태깅 8B `OsHandle` · `HandleTransfer`(`pidfd`/64B MNNVL) · `LocalSecureIpc` · 0.0ms `PalAsyncWaitHandle`/`AsyncWaitSet`(Win≤64) |
+| **042** | `crates/synop-hal/src/pal/system.rs` | [puml](puml/042-pal-csprng-clock-crash-process-fork.puml) | [png](rendered/042-pal-csprng-clock-crash-process-fork.png) | 10 | `CCRandomGenerateBytes` `Csprng` · `MonotonicClock` · 락프리 `ForkGuard` · `rfind(')')` `ProcessInspector` · 64 KiB `SigAltStack` · 명시 `AtomicFs` |
+| **043** | `crates/synop-hal/src/cpu/driver.rs` | [puml](puml/043-cpu-driver-topology-and-core-partitions.puml) | [png](rendered/043-cpu-driver-topology-and-core-partitions.png) | 9 | Dyn-compatible `CpuDevice`(0 `E0191`) · 3-파티션 `CorePartition` · `Option<AffinityMask>`(`< 3`c QoS 폴백) · Drop-Safe `CpuBuffer` |
+| **044** | `crates/synop-hal/src/cpu/pool.rs` | [puml](puml/044-cpu-isolated-work-stealing-pool-and-deque.puml) | [png](rendered/044-cpu-isolated-work-stealing-pool-and-deque.png) | 9 | 64B SBO `PoolTask`(락 외부 `run`/`drop`) · `[AtomicU64; 8]` TSan/Miri 무경합 `ChaseLevRing` · `O(1)` `WorkerTlsGuard` · `IsolatedWorkStealingPool` |
+| **045** | `crates/synop-hal/src/cpu/dispatch.rs` | [puml](puml/045-cpu-cost-dispatcher-sync-barrier-and-waiter.puml) | [png](rendered/045-cpu-cost-dispatcher-sync-barrier-and-waiter.png) | 8 | 루프라인 `AdaptiveCostDispatcher` · 3-상태 스택 `SyncBarrier`(`wake_phase_done` + Dekker `SeqCst` + `Drop::wait()`) · 50μs `WorkerParker` |
+| **046** | `crates/synop-hal/src/cpu/stream.rs` | [puml](puml/046-cpu-async-stream-queue-and-compiled-kernel.puml) | [png](rendered/046-cpu-async-stream-queue-and-compiled-kernel.png) | 8 | 64b `CpuEventTimeline`(D6 `Pooled` 비블로킹 continuation) · Vyukov MPSC `CpuStreamQueue` · NT-store `CpuCopyEngine` · `CpuCompiledKernel` |
+| **047** | `crates/synop-hal/src/cpu/numa_alloc.rs` | [puml](puml/047-cpu-numa-slab-allocator-and-first-touch.puml) | [png](rendered/047-cpu-numa-slab-allocator-and-first-touch.png) | 7 | 32-클래스 `NumaSlabPool` · 2 MiB THP 병렬 `FirstTouchInitializer` · `WorkerScratchArena`/`ArenaLease<'a>` · `DeferredCpuBuf` 회수 |
+| **048** | `crates/synop-hal/src/cpu/simd.rs` | [puml](puml/048-cpu-simd-dispatch-denormal-and-isa-backends.puml) | [png](rendered/048-cpu-simd-dispatch-denormal-and-isa-backends.png) | 11 | 다운그레이드 전용 `IsaCapabilityProbe`(`PalEnvReader`) · 64b `FPCR`/`MXCSR` `DenormalGuard` · `&'static SimdKernelVTable` · 안정 `asm!` `VlaSveRvvBackend` |
+| **049** | `crates/synop-hal/src/cpu/blis.rs` | [puml](puml/049-cpu-blis-gemm-2d-attention-and-fused-dequant.puml) | [png](rendered/049-cpu-blis-gemm-2d-attention-and-fused-dequant.png) | 11 | 5-루프 `BlisGemmEngine` · L2 `B_pack` 온더플라이 `FusedDequantPacker` · `CpuScaledGemmRunner` · 128B `OnlineSoftmaxTileState` 2D `CpuTiledAttention2D` |
+| **050** | `crates/synop-hal/src/cpu/kernels.rs` | [puml](puml/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.puml) | [png](rendered/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.png) | 9 | 7종 1급 도메인 커널(Stockham FFT · Add-Only SpikeMatMul · Degree `gSpMM`/`gSDDMM` · Zero-`im2col` Deform · ScanSort · 3-모드 TemporalScan · RaggedEmbed) |
+
 ## Remaining Legacy Baseline View (1 View Pending Decomposition into Part 8)
 
 | 파일 | PlantUML | PNG | 승계 대상 |
@@ -56,8 +74,8 @@
 ## 10-Part Master Class Roadmap (`001`–`206`, 1,872 Concrete Types)
 
 - **Part 1 (`001`–`036`, 36장 · 305타입)**: Foundation (`synop-dtype`, `synop-opschema` 코어 + 14연산 도메인, `synop-opschema-macros`, `xtask/codegen` 4-언어 이미터) — **✅ `36/36` 완료 (100%)**
-- **Part 2 (`037`–`050`, 14장 · 131타입)**: L0 HAL Part 1 (`synop-hal::pal` 3-OS 방화벽 + `synop-hal::cpu` 1급 병렬 CPU) — *다음 예정*
-- **Part 3 (`051`–`071`, 21장 · 198타입)**: L0 HAL Part 2 (`synop-hal::{core, sync, registry}` + 7개 독립 드라이버 + `coll` 집합/Symmetric/RDMA/Rendezvous)
+- **Part 2 (`037`–`050`, 14장 · 131타입)**: L0 HAL Part 1 (`synop-hal::pal` 3-OS 방화벽 + `synop-hal::cpu` 1급 병렬 CPU) — **✅ `14/14` 완료 (100%)**
+- **Part 3 (`051`–`071`, 21장 · 198타입)**: L0 HAL Part 2 (`synop-hal::{core, sync, registry}` + 7개 독립 드라이버 + `coll` 집합/Symmetric/RDMA/Rendezvous) — *다음 예정*
 - **Part 4 (`072`–`091`, 20장 · 191타입)**: L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`)
 - **Part 5 (`092`–`105`, 14장 · 129타입)**: L2 Tensor (`synop-tensor` 독립 텐서·팩토리·인덱싱·BLAS·Linalg·Sparse·등변·FFT)
 - **Part 6 (`106`–`121`, 16장 · 166타입)**: L3a NN Modules & State (`synop-nn::{state, module}` 전 레이어군·손실함수)

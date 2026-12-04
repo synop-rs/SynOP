@@ -1,0 +1,221 @@
+@startuml SynOP_Class_049_Cpu_BlisGemm_2dAttention_And_FusedDequant
+title SynOP Class 049 — crates/synop-hal/src/cpu/blis.rs (3-Level BLIS GEMM, Fused Dequant-on-Pack, Scaled/MoE GEMM & 2D Tiled Online-Softmax FlashAttention)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam ClassFontSize 12
+skinparam ClassAttributeFontSize 11
+skinparam NoteBackgroundColor #FFFBEB
+skinparam NoteBorderColor #D97706
+
+package "crates/synop-hal/src/cpu/blis.rs (11 Concrete Types, 0 MKL/OpenBLAS, 0 O(S^2) Materialization)" #FFFBEB {
+
+  ' Row 1: BLIS Cache Schedule, Register MicroKernel, Contiguous Packer
+  class BlisTileSchedule <<rust, struct, repr(C), Copy, Analytical L1/L2/L3>> #DBEAFE;line:2563EB {
+    +mc: usize (L2 A_pack rows, mult of mr)
+    +kc: usize (L1d K depth, mult of quant_k_align)
+    +nc: usize (L3 B_pack cols, mult of nr)
+    +mr: usize (register micro-tile height)
+    +nr: usize (register width, dynamic on VLA)
+    +elem_bytes: u8 (4 = F32, 2 = BF16)
+    +quant_k_align: u16 (1|16|32|128|256)
+    --
+    +{static} derive_from_cache(l1: usize, l2: usize, l3: usize,\n    l3_workers: usize, probe: &IsaCapabilityProbe, eb: u8, qk: u16): Result<Self, BlisError>
+    +clamp_for_problem(&self, m: usize, n: usize, k: usize): Self
+    +pack_a_bytes(&self): Result<usize, BlisError>
+    +pack_b_bytes(&self): Result<usize, BlisError>
+    +total_worker_scratch_bytes(&self): Result<usize, BlisError>
+    +validate(&self): Result<(), BlisError>
+  }
+
+  class BlisMicroKernelFn <<rust, struct, repr(C), Copy, mr x nr Tile>> #DBEAFE;line:2563EB {
+    +func: unsafe fn(usize, f32, *const f32, *const f32, f32, *mut f32, usize)
+    +mr: u16
+    +nr: u16
+    +isa: CpuIsaLevel
+    --
+    +{static} from_vtable(vt: &'static SimdKernelVTable, mr: u16, nr: u16): Self
+    +unsafe invoke(&self, kc: usize, alpha: f32, ap: *const f32,\n    bp: *const f32, beta: f32, c: *mut f32, ldc: usize)
+    +unsafe invoke_edge_tile(&self, mr_rem: usize, nr_rem: usize,\n    kc: usize, alpha: f32, ap: *const f32, bp: *const f32,\n    beta: f32, c: *mut f32, ldc: usize, staging: &mut [f32])
+  }
+
+  class BlisPacker <<rust, ZST, Copy, 0-Alloc Panel Packer>> #DBEAFE;line:2563EB {
+    .. Packs arbitrary strided A/B into MR/NR panels ..
+    --
+    +{static} unsafe pack_a_mr_kc_f32(src: *const f32, rsa: isize, csa: isize,\n    mc: usize, kc: usize, mr: usize, dst: &mut [f32])
+    +{static} unsafe pack_b_kc_nr_f32(src: *const f32, rsb: isize, csb: isize,\n    kc: usize, nc: usize, nr: usize, dst: &mut [f32])
+    +{static} unsafe pack_a_bf16_to_f32(src: *const BF16, rsa: isize, csa: isize,\n    mc: usize, kc: usize, mr: usize, dst: &mut [f32], vt: &'static SimdKernelVTable)
+    +{static} unsafe pack_a_f16_to_f32(src: *const F16, rsa: isize, csa: isize,\n    mc: usize, kc: usize, mr: usize, dst: &mut [f32], vt: &'static SimdKernelVTable)
+    +{static} unsafe pack_b_bf16_to_f32(src: *const BF16, rsb: isize, csb: isize,\n    kc: usize, nc: usize, nr: usize, dst: &mut [f32], vt: &'static SimdKernelVTable)
+  }
+
+  ' Row 2: Fused Dequant Spec, On-The-Fly Dequant Packer, 5-Loop BLIS Engine
+  class DequantKernelSpec <<rust, struct, repr(C), Copy, G1-Q1 Guard>> #DBEAFE;line:2563EB {
+    +format: StorageFormat
+    +block_elements: u32
+    +block_bytes: u32
+    +scale_storage: ScaleStorageMode
+    +transpose_weights: bool
+    +scaling_type: Option<ScalingType>
+    +secondary_global_scale: Option<f32>
+    --
+    +{static} from_quant_scheme(scheme: QuantScheme, transpose: bool): Result<Self, BlisError>
+    +{static} from_fp8(dtype: ScalarDType, scaling: ScalingType, transpose: bool): Result<Self, BlisError>
+    +validate_k_dim(&self, k: usize): Result<(), BlisError>
+  }
+
+  class FusedDequantPacker <<rust, struct, Copy, 0 O(K*N) Temp>> #DBEAFE;line:2563EB {
+    -vtable: &'static SimdKernelVTable
+    --
+    +{static} new(vtable: &'static SimdKernelVTable): Self
+    +pack_dequant_b_panel_f32(&self, spec: &DequantKernelSpec, q: &[u8],\n    scales: Option<&[u8]>, k_tot: usize, n_tot: usize, k0: usize,\n    kc: usize, n0: usize, nc: usize, nr: usize, dst: &mut [f32]): Result<(), BlisError>
+    +pack_gguf_q4k_panel(&self, q: &[u8], k_tot: usize, n_tot: usize,\n    k0: usize, kc: usize, n0: usize, nc: usize, nr: usize, dst: &mut [f32]): Result<(), BlisError>
+    +pack_gguf_q8_0_panel(&self, q: &[u8], ..., dst: &mut [f32]): Result<(), BlisError>
+    +pack_gguf_q4_0_panel(&self, q: &[u8], ..., dst: &mut [f32]): Result<(), BlisError>
+    +pack_mxfp4_panel(&self, q: &[u8], e8m0: &[u8], ..., dst: &mut [f32]): Result<(), BlisError>
+    +pack_fp8_panel(&self, dtype: ScalarDType, q: &[u8], sc: Option<&[u8]>,\n    scaling: ScalingType, ..., dst: &mut [f32]): Result<(), BlisError>
+    +pack_bitnet158_panel(&self, q: &[u8], scales: &[f32], ..., dst: &mut [f32]): Result<(), BlisError>
+  }
+
+  class BlisGemmEngine <<rust, struct, 5-Loop jc-pc-ic-jr-ir, Acyclic D8>> #FEF3C7;line:D97706 {
+    -vtable: &'static SimdKernelVTable
+    -schedule: BlisTileSchedule
+    -microkernel_f32: BlisMicroKernelFn
+    -fused_packer: FusedDequantPacker
+    --
+    +{static} new(probe: &IsaCapabilityProbe, l1: usize, l2: usize,\n    l3: usize, l3_workers: usize): Result<Self, BlisError>
+    +schedule(&self): BlisTileSchedule
+    +vtable(&self): &'static SimdKernelVTable
+    +gemm_f32<P>(&self, m: usize, n: usize, k: usize, alpha: f32,\n    a: *const f32, rsa: isize, csa: isize, b: *const f32, rsb: isize, csb: isize,\n    beta: f32, c: *mut f32, rsc: isize, csc: isize, ctx: &ExecutionContext,\n    dispatch_tiles: P): Result<(), BlisError>
+    +gemm_fused_dequant_f32<P>(&self, m: usize, n: usize, k: usize, a: &[f32],\n    b_spec: &DequantKernelSpec, b_q: &[u8], b_sc: Option<&[u8]>, c: &mut [f32],\n    bias: Option<&[f32]>, epi: EpilogueKind, ctx: &ExecutionContext,\n    dispatch_tiles: P): Result<(), BlisError>
+    +{static} apply_epilogue_tile(c_tile: &mut [f32], ldc: usize, rows: usize,\n    cols: usize, bias: Option<&[f32]>, col0: usize, epi: EpilogueKind)
+  }
+
+  ' Row 3: Scaled/MoE GEMM Runner, Attention Tile Config, 128B Online-Softmax State
+  class CpuScaledGemmRunner <<rust, struct, 6x ScalingType + MoE GroupedMM>> #FEF3C7;line:D97706 {
+    -engine: Arc<BlisGemmEngine>
+    --
+    +{static} new(engine: Arc<BlisGemmEngine>): Self
+    +run_scaled_matmul(&self, attrs: &ScaledMatMulAttrs, m: usize, n: usize, k: usize,\n    lhs_fmt: StorageFormat, lhs: &[u8], lhs_sc: &[u8], rhs_fmt: StorageFormat,\n    rhs: &[u8], rhs_sc: &[u8], global_sc: Option<(f32, f32)>, bias: Option<&[f32]>,\n    out: &mut [u8], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), BlisError>
+    +run_grouped_mm(&self, attrs: &GroupedMmAttrs, offsets: &[i32],\n    lhs_fmt: StorageFormat, lhs: &[u8], lhs_sc: Option<&[u8]>,\n    rhs_fmt: StorageFormat, rhs: &[u8], rhs_sc: Option<&[u8]>,\n    out: &mut [u8], ctx: &ExecutionContext, arena: &mut WorkerScratchArena): Result<(), BlisError>
+    +{static} decode_scale_at(scaling: ScalingType, sc_dtype: ScalarDType,\n    sc_bytes: &[u8], row: usize, col: usize, num_cols: usize): Result<f32, BlisError>
+  }
+
+  class AttentionTileConfig <<rust, struct, repr(C), Copy, Br x Bc>> #FEF3C7;line:D97706 {
+    +br: usize (query tile rows, e.g. 32|64)
+    +bc: usize (key/value tile cols, e.g. 64|128)
+    +head_dim: usize
+    +gqa_group_ratio: u16
+    +is_causal: bool
+    +return_lse: bool
+    +sliding_window: u32 (0 = disabled)
+    +scale: f32
+    +softcap: Option<f32>
+    --
+    +{static} from_sdpa_attrs(attrs: &SdpaAttrs, head_dim: usize,\n    l1: usize, l2: usize): Result<Self, BlisError>
+    +scratch_bytes_per_worker(&self): Result<usize, BlisError>
+    +validate(&self): Result<(), BlisError>
+  }
+
+  class OnlineSoftmaxTileState <<rust, struct, repr(C, align(128)), 128B Exact>> #DBEAFE;line:2563EB {
+    +m_max: f32 (strict F32, init -inf)
+    +l_sum: f32 (strict F32, init 0.0)
+    +row_idx: u32
+    +valid_keys_seen: u32
+    -_pad: [u8; 112]
+    --
+    +{static} new(row_idx: u32): Self
+    +update_tile_row(&mut self, scores_bc: &mut [f32], v_tile: &[f32],\n    v_stride: usize, head_dim: usize, o_acc: &mut [f32], vt: &'static SimdKernelVTable)
+    +finalize_row(&self, o_acc_row: &mut [f32]): f32 (unified ln LSE)
+  }
+
+  ' Row 4: 2D Tiled CPU FlashAttention & Error Enum
+  class CpuTiledAttention2D <<rust, struct, 2D Online-Softmax, Acyclic D8>> #FEF3C7;line:D97706 {
+    -engine: Arc<BlisGemmEngine>
+    -vtable: &'static SimdKernelVTable
+    --
+    +{static} new(engine: Arc<BlisGemmEngine>, vt: &'static SimdKernelVTable): Self
+    +forward_f32<P>(&self, cfg: &AttentionTileConfig, b: usize, hq: usize, sq: usize,\n    skv: usize, q: &[f32], k: &[f32], v: &[f32], mask: Option<&[f32]>,\n    out: &mut [f32], lse: Option<&mut [f32]>, ctx: &ExecutionContext,\n    dispatch_tiles: P): Result<(), BlisError>
+    +forward_varlen_f32<P>(&self, cfg: &AttentionTileConfig, cu_q: &[i32],\n    cu_kv: &[i32], hq: usize, q: &[f32], k: &[f32], v: &[f32], out: &mut [f32],\n    lse: Option<&mut [f32]>, ctx: &ExecutionContext, dispatch_tiles: P): Result<(), BlisError>
+    +forward_head_tile(&self, cfg: &AttentionTileConfig, q_blk: &[f32], k_head: &[f32],\n    v_head: &[f32], q0: usize, br_eff: usize, skv: usize, mask_tile: Option<&[f32]>,\n    out_blk: &mut [f32], lse_blk: Option<&mut [f32]>, arena: &mut WorkerScratchArena): Result<(), BlisError>
+  }
+
+  enum BlisError <<rust, error, Clone, PartialEq, Eq>> #FEE2E2;line:DC2626 {
+    {field} InvalidDimensions { m: usize, n: usize, k: usize }
+    {field} InvalidTileSchedule { mc: usize, kc: usize, nc: usize, mr: usize, nr: usize }
+    {field} UnalignedQuantKDim { k: usize, required_align: u32 }
+    {field} UnsupportedQuantFormat(StorageFormat)
+    {field} UnsupportedScalingCombination { lhs: ScalingType, rhs: ScalingType }
+    {field} UnsupportedDType(ScalarDType)
+    {field} BufferTooSmall { name: &'static str, expected: usize, actual: usize }
+    {field} InvalidGqaRatio { heads_q: usize, gqa_ratio: u16 }
+    {field} InvalidAttentionConfig { reason: &'static str }
+    {field} Alloc(CpuAllocError)
+    {field} QuantCodec(QuantCodecError)
+  }
+}
+
+' External References
+class "cpu::simd::{SimdKernelVTable,\nIsaCapabilityProbe, DenormalGuard}\n(048)" as EXT_SIMD <<external, &'static>> #F8FAFC;line:94A3B8
+class "cpu::numa_alloc::{WorkerScratchArena,\nCpuAllocError} (047)" as EXT_ALLOC <<external, BlisPackArena>> #F8FAFC;line:94A3B8
+class "synop_dtype::{StorageFormat,\nQuantScheme, QuantCodecError} (001/006/009)" as EXT_DTYPE <<external, no_std>> #F8FAFC;line:94A3B8
+class "synop_opschema::{ExecutionContext,\nScalingType, ScaledMatMulAttrs,\nGroupedMmAttrs, SdpaAttrs} (013/016/017)" as EXT_OPS <<external, no_std>> #F8FAFC;line:94A3B8
+
+' Relationships
+BlisGemmEngine *-- BlisTileSchedule : "schedule"
+BlisGemmEngine *-- BlisMicroKernelFn : "microkernel_f32"
+BlisGemmEngine *-- FusedDequantPacker : "fused_packer"
+BlisGemmEngine ..> BlisPacker : "pack A/B"
+BlisGemmEngine ..> EXT_SIMD : "&'static vtable &\nDenormalGuard"
+
+FusedDequantPacker ..> DequantKernelSpec : "dispatch on format\n(17 QuantScheme + FP8)"
+CpuScaledGemmRunner o-- BlisGemmEngine : "Arc<BlisGemmEngine>"
+CpuScaledGemmRunner ..> EXT_OPS : "ScaledMatMulAttrs /\nGroupedMmAttrs"
+
+CpuTiledAttention2D o-- BlisGemmEngine : "Arc<BlisGemmEngine>"
+CpuTiledAttention2D ..> AttentionTileConfig : "Br x Bc, GQA, causal"
+CpuTiledAttention2D ..> OnlineSoftmaxTileState : "128B F32 row state"
+CpuTiledAttention2D ..> EXT_ALLOC : "per-worker arena\n(0 O(S^2) scratch)"
+AttentionTileConfig ..> EXT_OPS : "from_sdpa_attrs()"
+BlisError *-- EXT_ALLOC : "Alloc(CpuAllocError)"
+BlisError *-- EXT_DTYPE : "QuantCodec(QuantCodecError)"
+
+' Compact 4-Row x 3-Col Grid Layout (< 3200px wide & tall)
+BlisTileSchedule -[hidden]right-> BlisMicroKernelFn
+BlisMicroKernelFn -[hidden]right-> BlisPacker
+
+BlisTileSchedule -[hidden]down-> DequantKernelSpec
+BlisMicroKernelFn -[hidden]down-> FusedDequantPacker
+BlisPacker -[hidden]down-> BlisGemmEngine
+DequantKernelSpec -[hidden]right-> FusedDequantPacker
+FusedDequantPacker -[hidden]right-> BlisGemmEngine
+
+DequantKernelSpec -[hidden]down-> CpuScaledGemmRunner
+FusedDequantPacker -[hidden]down-> AttentionTileConfig
+BlisGemmEngine -[hidden]down-> OnlineSoftmaxTileState
+CpuScaledGemmRunner -[hidden]right-> AttentionTileConfig
+AttentionTileConfig -[hidden]right-> OnlineSoftmaxTileState
+
+CpuScaledGemmRunner -[hidden]down-> CpuTiledAttention2D
+OnlineSoftmaxTileState -[hidden]down-> BlisError
+CpuTiledAttention2D -[hidden]right-> BlisError
+
+EXT_SIMD -[hidden]right-> EXT_ALLOC
+EXT_ALLOC -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_OPS
+
+legend bottom
+  **Class 049 Invariants (crates/synop-hal/src/cpu/blis.rs — 11 Concrete Types, GATE-02 & GATE-03 Compliant)**
+  • **Fused Dequant-on-Pack**: FusedDequantPacker unpacks GGUF (Q4_K / Q8_0 / Q4_0), MXFP4, FP8, and BitNet158 I2_S directly into L2/L3 B_pack panels inside WorkerScratchArena (0 O(K*N) FP32 HBM materialization; enforces G1-Q1 validate_k_dim).
+  • **2D Tiled Online-Softmax FlashAttention**: CpuTiledAttention2D executes Br x Bc tiles inside O(Br*(Bc+D)) worker scratch (0 O(S^2) scores), using 128B-aligned strict-F32 OnlineSoftmaxTileState with 0-copy GQA, varlen, and unified natural-log (ln) LSE.
+  • **Acyclic Pool-Agnostic Dispatch (SSOT D8)**: BlisGemmEngine & CpuTiledAttention2D accept dispatch_tiles: P closure hooks (FnOnce(usize, &(dyn Fn(usize, &mut WorkerScratchArena) + Sync))), keeping 049 acyclic with 044::pool / 045::dispatch.
+endlegend
+
+@enduml

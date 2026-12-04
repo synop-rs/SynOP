@@ -1,0 +1,210 @@
+@startuml SynOP_Class_040_Pal_Dynamic_Loader_Probe_And_Path
+title SynOP Class 040 — crates/synop-hal/src/pal/loader.rs (Dynamic Loader, Non-Panicking Driver Probe & ZIP-Slip Path Firewall, v1.3)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam classBorderColor #059669
+skinparam classBackgroundColor #DCFCE7
+skinparam packageBorderColor #059669
+skinparam noteBackgroundColor #E2E8F0
+skinparam noteBorderColor #475569
+skinparam arrowColor #334155
+skinparam nodesep 35
+skinparam ranksep 45
+
+package "crates/synop-hal/src/pal/loader.rs (8 Concrete Types — 0 cfg(target_os), 0 libc, 0 windows_sys)" #ECFDF5 {
+
+  class DriverProbeSpec <<rust, struct, const, Copy, 96B, align(8)>> #DCFCE7;line:059669 {
+    {field} +driver_name: &'static str
+    {field} +linux_candidates: &'static [&'static str]
+    {field} +windows_candidates: &'static [&'static str]
+    {field} +macos_candidates: &'static [&'static str]
+    {field} +required_symbols: &'static [&'static CStr]
+    {field} +abi_probe_fn: Option<fn(&SymbolResolver) -> Result<u32, LoaderError>>
+    {field} +min_abi_version: u32
+    {field} +policy: LibrarySearchPolicy
+    --
+    +candidates_for_current_os(&self): &'static [&'static str]
+    +probe(&self): DriverProbeResult
+    +probe_explicit(&self, abs_path: &Path): DriverProbeResult
+  }
+
+  enum LibrarySearchPolicy <<rust, enum, repr(u8), Copy, 1B>> #F0FDF4;line:16A34A {
+    {field} SystemOnly = 0
+    {field} SystemAndBundled = 1
+    {field} ExplicitAbsPathOnly = 2
+    --
+    +allows_relative_name(self): bool
+    +allows_bundled_sidecar(self): bool
+    +requires_explicit_abs_path(self): bool
+  }
+
+  enum DriverProbeResult <<rust, enum, non-panicking probe>> #F0FDF4;line:16A34A {
+    {field} Found { lib: Arc<DynamicLib>, path: PathBuf, abi_version: u32 }
+    {field} NotInstalled { driver_name: &'static str, tried_candidates: &'static [&'static str] }
+    {field} IncompatibleAbi { driver_name: &'static str, path: PathBuf, found_abi_version: Option<u32>, min_required_abi: u32, missing_symbol: Option<&'static CStr> }
+    --
+    +is_found(&self): bool
+    +into_lib(self): Option<(Arc<DynamicLib>, u32)>
+    +abi_version(&self): Option<u32>
+    +path(&self): Option<&#38;Path>
+  }
+
+  class DynamicLib <<rust, struct, RAII, Send + Sync, 40B, align(8)>> #DCFCE7;line:059669 {
+    -handle: NonNull<c_void>
+    -resolved_path: PathBuf
+    -policy: LibrarySearchPolicy
+    -close_on_drop: bool
+    .. Drop Order: *ApiVTable puts _lib: Arc<DynamicLib> LAST (RFC 1857) ..
+    --
+    +{static} open(name_or_path: &str, policy: LibrarySearchPolicy): Result<Self, LoaderError>
+    +{static} open_arc(name_or_path: &str, policy: LibrarySearchPolicy): Result<Arc<Self>, LoaderError>
+    +{static} open_explicit(abs_path: &Path): Result<Self, LoaderError>
+    +get_symbol(&self, symbol: &CStr): Result<RawSymbolPtr, LoaderError>
+    +try_get_symbol(&self, symbol: &CStr): Option<RawSymbolPtr>
+    +resolver(self: &Arc<Self>): SymbolResolver
+    +resolved_path(&self): &Path
+    +policy(&self): LibrarySearchPolicy
+    +raw_handle(&self): NonNull<c_void>
+    +drop(&mut self)
+  }
+
+  class SymbolResolver <<rust, struct, Clone, 8B, align(8)>> #DCFCE7;line:059669 {
+    -lib: Arc<DynamicLib>
+    --
+    +{static} new(lib: Arc<DynamicLib>): Self
+    +library(&self): &Arc<DynamicLib>
+    +into_library(self): Arc<DynamicLib>
+    +resolve_raw(&self, symbol: &CStr): Result<RawSymbolPtr, LoaderError>
+    +resolve_optional_raw(&self, symbol: &CStr): Option<RawSymbolPtr>
+    +unsafe resolve_fn<F: Copy>(&self, symbol: &CStr): Result<F, LoaderError>
+    +unsafe resolve_optional_fn<F: Copy>(&self, symbol: &CStr): Option<F>
+    +verify_all_present(&self, symbols: &[&'static CStr]): Result<(), LoaderError>
+  }
+
+  class RawSymbolPtr <<rust, value, repr(transparent), Copy, !Send + !Sync, 8B>> #DCFCE7;line:059669 {
+    -0: NonNull<c_void>
+    .. Inline const assert: size_of::<F>() == size_of::<usize>() & align match ..
+    --
+    +{static} unsafe from_non_null(ptr: NonNull<c_void>): Self
+    +{static} from_raw(ptr: *mut c_void): Option<Self>
+    +as_ptr(self): *mut c_void
+    +as_non_null(self): NonNull<c_void>
+    +unsafe transmute_fn<F: Copy>(self): F
+    +unsafe cast_data<T>(self): Option<NonNull<T>>
+  }
+
+  class PathNormalizer <<rust, ZST, Copy, 0B, ZIP-Slip Firewall>> #DCFCE7;line:059669 {
+    +{static} MAX_SAFE_REL_PATH_BYTES: usize = 4096
+    .. Rejects empty, >4096B, NUL/ctrl, backslash, leading slash, empty segments, ..
+    .. dot/dot-dot, Win drive/colon/ADS, UNC prefix, trailing dot/space, Win CON..LPT9 ..
+    --
+    +{static} normalize_archive_entry(raw: &str): Result<String, LoaderError>
+    +{static} validate_archive_entry(raw: &str): Result<(), LoaderError>
+    +{static} join_confined(base_dir: &Path, archive_entry: &str): Result<PathBuf, LoaderError>
+    +{static} validate_explicit_library_path(path: &Path): Result<PathBuf, LoaderError>
+    +{static} is_windows_reserved_component(component: &str): bool
+  }
+
+  enum LoaderError <<rust, error, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} LibraryNotFound { name: String, policy: LibrarySearchPolicy, os_detail: String }
+    {field} LoadFailed { name: String, policy: LibrarySearchPolicy, os_code: i32, os_detail: String }
+    {field} SymbolNotFound { library: PathBuf, symbol: String }
+    {field} IncompatibleAbi { driver_name: &'static str, found_version: Option<u32>, min_required: u32 }
+    {field} PolicyViolation { path: String, policy: LibrarySearchPolicy, reason: &'static str }
+    {field} PathTraversal { raw_path: String, reason: &'static str }
+    {field} SymlinkEscape { path: PathBuf }
+    {field} InteriorNul { input: String }
+    {field} InvalidUtf8Path { detail: &'static str }
+    --
+    +{static} from_pal_error(err: PalError, ctx: &str): Self
+  }
+}
+
+package "037 OS Firewall Boundary (crates/synop-hal/src/pal/backend.rs)" #F1F5F9 {
+  interface "OsPal : PalLoaderBackend\n(037)" as EXT_PAL <<external, trait, 0 cfg in 040>> #E2E8F0;line:475569 {
+    {method} +{static} select_os_candidates<'a>(linux, win, mac): &'a [&'static str]
+    {method} +{static} open_library(name_or_path: &str, policy: LibrarySearchPolicy): Result<(RawLibHandle, PathBuf), PalError>
+    {method} +{static} unsafe resolve_symbol(handle: &RawLibHandle, symbol: &CStr): Result<NonNull<c_void>, PalError>
+    {method} +{static} unsafe close_library(handle: RawLibHandle)
+    {method} +{static} canonicalize_explicit_library_path(path: &Path): Result<PathBuf, PalError>
+    {method} +{static} is_symlink_or_reparse_point(path: &Path): Result<bool, PalError>
+  }
+
+  enum "PalError\n(037)" as EXT_PAL_ERR <<external, error, Copy, 24B>> #E2E8F0;line:475569 {
+    {field} NotFound { raw: i32 } | SymbolNotFound { raw: i32 }
+    {field} PermissionDenied { raw: i32 } | InvalidArgument { raw: i32 } | OsRaw { raw: i32 }
+  }
+
+  note as N_OS_LOADER
+    **OS Search & Path Firewall (Rows 5-7, R1)**
+    • Linux / macOS: dlopen(RTLD_NOW | RTLD_LOCAL),
+      $ORIGIN or @loader_path RPATH only
+    • Windows: LoadLibraryExW (UTF-16, 0 CWD search,
+      0 PATH mutation): SYSTEM32 | DEFAULT_DIRS (SystemOnly)
+      or DLL_LOAD_DIR | DEFAULT_DIRS (SystemAndBundled)
+    • Archive safety (synop-translate .pt2 ZIP):
+      blocks symlinks & NTFS reparse points via OsPal
+  end note
+}
+
+' Internal Relationships (Top -> Middle -> Bottom)
+DriverProbeSpec *-- LibrarySearchPolicy : "policy"
+DriverProbeSpec ..> DriverProbeResult : "probe()"
+DriverProbeSpec ..> DynamicLib : "open_arc() /\nopen_explicit()"
+DriverProbeSpec ..> SymbolResolver : "verify_all_present() &\nabi_probe_fn"
+DriverProbeResult o-- DynamicLib : "Found { Arc<DynamicLib> }\n(0 TOCTOU double-open)"
+
+DynamicLib *-- LibrarySearchPolicy : "policy"
+DynamicLib ..> PathNormalizer : "open_explicit()"
+DynamicLib ..> RawSymbolPtr : "get_symbol()"
+DynamicLib ..> SymbolResolver : "resolver()"
+DynamicLib ..> LoaderError : "Err"
+
+SymbolResolver o-- DynamicLib : "retains Arc"
+SymbolResolver ..> RawSymbolPtr : "resolve_raw()"
+SymbolResolver ..> LoaderError : "SymbolNotFound"
+PathNormalizer ..> LoaderError : "PathTraversal /\nSymlinkEscape"
+
+' External Delegation strictly downward to 037 OS Firewall Boundary
+DriverProbeSpec ..> EXT_PAL : "select_os_candidates()"
+DynamicLib ..> EXT_PAL : "open / resolve / close"
+PathNormalizer ..> EXT_PAL : "canonicalize / is_symlink"
+LoaderError ..> EXT_PAL_ERR : "from_pal_error()"
+
+' Compact 3-Row Internal Grid + Bottom Boundary Row
+DriverProbeSpec -[hidden]right-> LibrarySearchPolicy
+LibrarySearchPolicy -[hidden]right-> DriverProbeResult
+
+DriverProbeSpec -[hidden]down-> SymbolResolver
+LibrarySearchPolicy -[hidden]down-> DynamicLib
+DriverProbeResult -[hidden]down-> RawSymbolPtr
+
+SymbolResolver -[hidden]right-> DynamicLib
+DynamicLib -[hidden]right-> RawSymbolPtr
+
+SymbolResolver -[hidden]down-> LoaderError
+DynamicLib -[hidden]down-> PathNormalizer
+
+LoaderError -[hidden]right-> PathNormalizer
+LoaderError -[hidden]down-> EXT_PAL_ERR
+PathNormalizer -[hidden]down-> EXT_PAL
+
+EXT_PAL_ERR -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> N_OS_LOADER
+
+legend bottom
+  **Class 040 Invariants (crates/synop-hal/src/pal/loader.rs — 8 Concrete Types, GATE-02 / GATE-03 / R1)**
+  • **Single-Open TOCTOU Prevention**: DriverProbeSpec::probe() moves the opened Arc<DynamicLib> inside DriverProbeResult::Found
+    directly into driver *ApiVTable, preventing probe-then-reopen races and guaranteeing 0 panics on missing GPU drivers.
+  • **RFC 1857 Safe Drop Order & Compile-Time Check**: *ApiVTable places _lib: Arc<DynamicLib> LAST so GPU contexts drop before
+    dlclose/FreeLibrary; RawSymbolPtr::transmute_fn<F>() enforces pointer size and alignment equality via inline const block.
+  • **DLL-Hijacking & ZIP-Slip Immunity**: LibrarySearchPolicy forbids Windows CWD search and PATH mutation; PathNormalizer blocks
+    traversal, empty segments, UNC/drive/ADS, Windows reserved names, and symlink/reparse escapes across all 3 OSes.
+endlegend
+
+@enduml

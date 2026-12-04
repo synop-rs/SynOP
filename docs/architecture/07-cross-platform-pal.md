@@ -1,7 +1,7 @@
 # 07. Cross-Platform OS Abstraction Architecture (`synop-hal::pal`)
 
 > **Status**: Design Frozen — Baseline v1.3 (Windows · Linux · macOS 13-Row PAL & Zero-OpenMP Portability Baseline)
-> **Diagrams**: [13-cross-platform-os-pal-matrix.puml](diagrams/02-deployment/puml/13-cross-platform-os-pal-matrix.puml) ([PNG](diagrams/02-deployment/rendered/13-cross-platform-os-pal-matrix.png)) · [02-hal-pal-and-parallel-cpu.puml](diagrams/03-component/puml/02-hal-pal-and-parallel-cpu.puml) ([PNG](diagrams/03-component/rendered/02-hal-pal-and-parallel-cpu.png))
+> **Diagrams**: [13-cross-platform-os-pal-matrix.puml](diagrams/02-deployment/puml/13-cross-platform-os-pal-matrix.puml) ([PNG](diagrams/02-deployment/rendered/13-cross-platform-os-pal-matrix.png)) · [02-hal-pal-and-parallel-cpu.puml](diagrams/03-component/puml/02-hal-pal-and-parallel-cpu.puml) ([PNG](diagrams/03-component/rendered/02-hal-pal-and-parallel-cpu.png)) · Atomic Class Views: [037](diagrams/06-class/puml/037-pal-backend-firewall-and-os-impls.puml)–[042](diagrams/06-class/puml/042-pal-csprng-clock-crash-process-fork.puml) ([10-class-architecture.md](10-class-architecture.md))
 
 ---
 

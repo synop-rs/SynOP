@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`36/206` Complete: Part 1 `001`–`036` 100% · Next: Part 2 `037`–`050`)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`50/206` Complete: Part 1–2 `001`–`050` 100% · Next: Part 3 `051`–`071`)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -26,7 +26,7 @@ docs/architecture/
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (36/206 완료: Part 1 001–036 100% · 레거시 1종 잔여)
+    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (50/206 완료: Part 1–2 001–050 100% · 레거시 1종 잔여)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
 
@@ -250,7 +250,7 @@ docs/architecture/
   - [61-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — L6 `DiffusionFlowWorkflow` (Flow-Matching+CFG · `HalEventToken` 비동기 `EMA` · ODE 샘플링)
   - [62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — DLRM `FusedRaggedEmbedding` (1.2 TiB 3계층 캐시 · Zero-Unpooled 융합 갱신 · `AllToAll` 중첩)
 
-### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`36/206` Complete: Part 1 `001`–`036` 100% Complete)
+### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`50/206` Complete: Part 1–2 `001`–`050` 100% Complete)
 상세 명세 및 206장 전체 카탈로그·Gate 0 동결 규약: [10-class-architecture.md](10-class-architecture.md) · [diagrams/06-class/README.md](diagrams/06-class/README.md)
 - **Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete, 레거시 `01-dtype-and-quantization` 정식 교체 완료)**:
   - **`synop-dtype` (`001`–`009`, 9장 · 81타입)**:
@@ -265,9 +265,15 @@ docs/architecture/
   - **`synop-opschema-macros` & `xtask/codegen` 4-언어/WASM (`028`–`036`, 9장 · 71타입)**:
     - [028-macros-ast](diagrams/06-class/puml/028-opschema-macros-ast.puml) ([PNG](diagrams/06-class/rendered/028-opschema-macros-ast.png)) · [029-macros-validator](diagrams/06-class/puml/029-opschema-macros-validator.puml) ([PNG](diagrams/06-class/rendered/029-opschema-macros-validator.png)) · [030-macros-emitter](diagrams/06-class/puml/030-opschema-macros-emitter.puml) ([PNG](diagrams/06-class/rendered/030-opschema-macros-emitter.png))
     - [031-xtask-runner](diagrams/06-class/puml/031-xtask-codegen-runner.puml) ([PNG](diagrams/06-class/rendered/031-xtask-codegen-runner.png)) · [032-xtask-c99](diagrams/06-class/puml/032-xtask-codegen-c99-and-abi-linter.puml) ([PNG](diagrams/06-class/rendered/032-xtask-codegen-c99-and-abi-linter.png)) · [033-xtask-cpp20](diagrams/06-class/puml/033-xtask-codegen-cpp20.puml) ([PNG](diagrams/06-class/rendered/033-xtask-codegen-cpp20.png)) · [034-xtask-python](diagrams/06-class/puml/034-xtask-codegen-python.puml) ([PNG](diagrams/06-class/rendered/034-xtask-codegen-python.png)) · [035-xtask-java](diagrams/06-class/puml/035-xtask-codegen-java-panama.puml) ([PNG](diagrams/06-class/rendered/035-xtask-codegen-java-panama.png)) · [036-xtask-ts-web](diagrams/06-class/puml/036-xtask-codegen-typescript-napi-web.puml) ([PNG](diagrams/06-class/rendered/036-xtask-codegen-typescript-napi-web.png))
-- **Remaining Parts Roadmap (`037`–`206`)**:
-  - **Part 2** (`037`–`050`, 14장 · 131타입): L0 HAL `synop-hal::pal` 13행 OS 격리 & Parallel-CPU 엔진 — *다음 예정*
-  - **Part 3** (`051`–`071`, 21장 · 198타입): L0 HAL Core · 7개 독립 하드웨어 드라이버 (CUDA/ROCm/Metal/Vulkan/TPU/NPU/OOT) & `coll`
+- **Part 2 — L0 HAL Part 1: 3-OS PAL & 1st-Class Parallel CPU (`037`–`050`, 14장 · 131타입 — ✅ 100% Complete)**:
+  - **`synop-hal::pal` 3-OS 방화벽 (`037`–`042`, 6장 · 59타입)**:
+    - [037-pal-firewall](diagrams/06-class/puml/037-pal-backend-firewall-and-os-impls.puml) ([PNG](diagrams/06-class/rendered/037-pal-backend-firewall-and-os-impls.png)) · [038-pal-sync-topo](diagrams/06-class/puml/038-pal-sync-topology-pinning-and-env.puml) ([PNG](diagrams/06-class/rendered/038-pal-sync-topology-pinning-and-env.png)) · [039-pal-memory-jit](diagrams/06-class/puml/039-pal-memory-thp-mmap-and-jit-wx.puml) ([PNG](diagrams/06-class/rendered/039-pal-memory-thp-mmap-and-jit-wx.png))
+    - [040-pal-loader](diagrams/06-class/puml/040-pal-dynamic-loader-probe-and-path.puml) ([PNG](diagrams/06-class/rendered/040-pal-dynamic-loader-probe-and-path.png)) · [041-pal-ipc-wait](diagrams/06-class/puml/041-pal-ipc-handle-transfer-and-async-wait.puml) ([PNG](diagrams/06-class/rendered/041-pal-ipc-handle-transfer-and-async-wait.png)) · [042-pal-system](diagrams/06-class/puml/042-pal-csprng-clock-crash-process-fork.puml) ([PNG](diagrams/06-class/rendered/042-pal-csprng-clock-crash-process-fork.png))
+  - **`synop-hal::cpu` 1급 병렬 CPU (`043`–`050`, 8장 · 72타입)**:
+    - [043-cpu-driver](diagrams/06-class/puml/043-cpu-driver-topology-and-core-partitions.puml) ([PNG](diagrams/06-class/rendered/043-cpu-driver-topology-and-core-partitions.png)) · [044-cpu-pool](diagrams/06-class/puml/044-cpu-isolated-work-stealing-pool-and-deque.puml) ([PNG](diagrams/06-class/rendered/044-cpu-isolated-work-stealing-pool-and-deque.png)) · [045-cpu-dispatch](diagrams/06-class/puml/045-cpu-cost-dispatcher-sync-barrier-and-waiter.puml) ([PNG](diagrams/06-class/rendered/045-cpu-cost-dispatcher-sync-barrier-and-waiter.png)) · [046-cpu-stream](diagrams/06-class/puml/046-cpu-async-stream-queue-and-compiled-kernel.puml) ([PNG](diagrams/06-class/rendered/046-cpu-async-stream-queue-and-compiled-kernel.png))
+    - [047-cpu-numa-alloc](diagrams/06-class/puml/047-cpu-numa-slab-allocator-and-first-touch.puml) ([PNG](diagrams/06-class/rendered/047-cpu-numa-slab-allocator-and-first-touch.png)) · [048-cpu-simd](diagrams/06-class/puml/048-cpu-simd-dispatch-denormal-and-isa-backends.puml) ([PNG](diagrams/06-class/rendered/048-cpu-simd-dispatch-denormal-and-isa-backends.png)) · [049-cpu-blis-attn](diagrams/06-class/puml/049-cpu-blis-gemm-2d-attention-and-fused-dequant.puml) ([PNG](diagrams/06-class/rendered/049-cpu-blis-gemm-2d-attention-and-fused-dequant.png)) · [050-cpu-kernels](diagrams/06-class/puml/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.puml) ([PNG](diagrams/06-class/rendered/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.png))
+- **Remaining Parts Roadmap (`051`–`206`)**:
+  - **Part 3** (`051`–`071`, 21장 · 198타입): L0 HAL Core · 7개 독립 하드웨어 드라이버 (CUDA/ROCm/Metal/Vulkan/TPU/NPU/OOT) & `coll` — *다음 예정*
   - **Part 4** (`072`–`091`, 20장 · 191타입): L1 `synop-compute` (2-Tier 디스패치 · 12개 커널 패밀리 · `ADR-018`/`ADR-019` 전 연산자)
   - **Part 5** (`092`–`105`, 14장 · 129타입): L2 `synop-tensor` (120B `TensorMeta` · 67-샤드 VMM · SymmMem · AutoStream · `ShardedTensor`)
   - **Part 6** (`106`–`121`, 16장 · 166타입): L3a `synop-nn::{state, module}` (`ParamPath` · `StateSlot` · 모듈 패밀리 · SNN/GNN/Equivariant/DLRM/Loss)

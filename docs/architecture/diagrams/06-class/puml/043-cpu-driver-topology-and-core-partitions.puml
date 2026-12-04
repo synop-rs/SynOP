@@ -1,0 +1,265 @@
+@startuml SynOP_Class_043_Cpu_Driver_Topology_And_Core_Partitions
+title SynOP Class 043 — crates/synop-hal/src/cpu/driver.rs (1st-Class Parallel-CPU Driver, Core Partitions & Drop-Safe CpuBuffer)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+interface "HardwareDevice\n(052::core)" as EXT_HW_DEV <<external, dyn-compatible>> #F8FAFC;line:64748B
+interface "DeviceBuffer\n(052::core)" as EXT_DEV_BUF <<external, Any>> #F8FAFC;line:64748B
+
+package "crates/synop-hal/src/cpu/driver.rs (9 Concrete Types · 0 #[cfg(target_os)] · 0 OpenMP/rayon/libnuma)" #FFFBEB;line:D97706 {
+
+  class CpuDeviceConfig <<rust, struct, Clone, G1-Q2 Defaults>> #FEF3C7;line:D97706 {
+    +device_id: DeviceId
+    +worker_override: Option<usize>
+    +exclude_smt: bool = true
+    +spin_budget_us: u32 = 50
+    +inline_threshold: u64 = 4_096
+    +min_work_per_worker: u64 = 16_384
+    +huge_page_policy: pal::HugePagePolicy = BestEffort2MiB
+    +partition_ratios: [u8; 3] = [75, 12, 13]
+    +strict_disjoint_pins: bool = false
+    +stream_queue_capacity: usize = 1024
+    +event_pool_capacity: usize = 256
+    +nt_store_threshold_bytes: Option<usize>
+    --
+    +{static} default_for(device_id: DeviceId): Self
+    +validate(&self): Result<(), CpuDriverError>
+  }
+
+  class CorePartitionMap <<rust, struct, Clone, Disjoint Planner>> #FEF3C7;line:D97706 {
+    -specs: [PartitionSpec; CorePartition::COUNT]
+    -total_physical_cores: usize
+    -strictly_disjoint: bool
+    --
+    +{static} plan(topo: &pal::CpuTopology, cfg: &CpuDeviceConfig): Result<Self, CpuDriverError>
+    +{static} from_explicit(specs, topo, require_disjoint: bool): Result<Self, CpuDriverError>
+    +validate_disjoint(&self, topo: &pal::CpuTopology): Result<(), CpuDriverError>
+    +get(&self, part: CorePartition): &PartitionSpec
+    +partition_of_core(&self, core_id: u32): Option<CorePartition>
+    +is_strictly_disjoint(&self): bool
+  }
+
+  class PartitionSpec <<rust, struct, Clone, Immutable Binding>> #FEF3C7;line:D97706 {
+    +partition: CorePartition
+    +core_ids: Box<[u32]>
+    +numa_nodes: Box<[pal::NumaNodeId]>
+    +qos: pal::ThreadQosClass
+    +affinity_mask: Option<pal::AffinityMask>
+    +worker_count: usize
+    --
+    +worker_count(&self): usize
+    +core_for_worker(&self, worker_idx: usize): u32
+    +is_hard_pinned(&self): bool
+  }
+
+  class CpuDevice <<rust, struct, impl dyn HardwareDevice>> #FEF3C7;line:D97706 {
+    -handle: DeviceHandle
+    -config: CpuDeviceConfig
+    -topology: Arc<pal::CpuTopology>
+    -partition_map: CorePartitionMap
+    -pools: [Arc<IsolatedWorkStealingPool>; 3]
+    -dispatcher: Arc<AdaptiveCostDispatcher>
+    -allocator: Arc<CpuNumaAllocator>
+    -event_pool: Arc<EventPool<CpuEventSlot>>
+    -stream_timelines: RwLock<HashMap<StreamId, Arc<CpuEventTimeline>>>
+    {field} -deferred_queues: RwLock<HashMap<StreamId,\n    Arc<PerStreamDeferredQueue<DeferredCpuBuf>>>>
+    -isa_probe: IsaCapabilityProbe
+    -simd_vtable: &'static SimdKernelVTable
+    -capabilities: DeviceCapabilitiesTable
+    -default_streams: [Arc<CpuStream>; 3]
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -metrics: Arc<CpuDeviceMetrics>
+    -fork_epoch: pal::ForkEpochStamp
+    -is_shutdown: AtomicBool
+    --
+    +{static} new(config: CpuDeviceConfig): Result<Arc<Self>, CpuDriverError>
+    +verify_fork_epoch(&self): Result<(), CpuDriverError>
+    +pool_for(&self, part: CorePartition): &Arc<IsolatedWorkStealingPool>
+    +dispatcher(&self): &Arc<AdaptiveCostDispatcher>
+    +partition_map(&self): &CorePartitionMap
+    +topology(&self): &pal::CpuTopology
+    +isa_probe(&self): &IsaCapabilityProbe
+    +simd_vtable(&self): &'static SimdKernelVTable
+    +metrics(&self): &CpuDeviceMetrics
+    .. impl HardwareDevice (Dyn-Compatible, 0 E0191) ..
+    +handle(&self): DeviceHandle
+    +capabilities(&self): &DeviceCapabilitiesTable
+    +allocate(&self, bytes, align, hint): HalResult<Box<dyn DeviceBuffer>>
+    +create_stream(&self, prio, lease, part): HalResult<Arc<dyn ExecutionStream>>
+    +record_event(&self, stream, flags): HalResult<HalEventToken>
+    +query_event(&self, token: &HalEventToken): HalResult<bool>
+    +wait_event(&self, stream, token: &HalEventToken): HalResult<()>
+    +elapsed_ms(&self, start, end): HalResult<f32>
+    +compile_kernel(&self, spec): HalResult<Box<dyn CompiledKernel>>
+    +launch(&self, stream, k, args, ctx): HalResult<()>
+    +copy_async(&self, stream, src, dst, bytes): HalResult<()>
+    +synchronize(&self, stream): HalResult<()>
+    +shutdown(&self): HalResult<()>
+  }
+
+  class CpuCapabilitiesBuilder <<rust, struct, Lifetime 'a, 88B Summary>> #FEF3C7;line:D97706 {
+    -handle: DeviceHandle
+    -topology: &'a pal::CpuTopology
+    -partition_map: &'a CorePartitionMap
+    -isa_probe: &'a IsaCapabilityProbe
+    -simd_vtable: &'static SimdKernelVTable
+    -thp_enabled: bool
+    --
+    +{static} new(handle, topo, map, isa, vtable, thp): Self
+    +build_summary(&self): DeviceCapabilitiesSummary
+    +build_table(&self): DeviceCapabilitiesTable
+  }
+
+  enum CorePartition <<rust, enum, repr(u8), Copy, 1B>> #F5F3FF;line:7C3AED {
+    Inference = 0
+    Inspect = 1
+    Io = 2
+    --
+    +{static} COUNT: usize = 3
+    +{static} ALL: [Self; 3]
+    +index(self): usize
+    +to_partition_id(self): PartitionId
+    +{static} from_partition_id(id: PartitionId): Option<Self>
+    +default_qos(self): pal::ThreadQosClass
+    +thread_prefix(self): &'static str
+  }
+
+  class CpuBuffer <<rust, struct, impl DeviceBuffer + Drop-Safe>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -block: Option<pal::AlignedMemoryBlock>
+    -requested_bytes: usize
+    -numa_node: pal::NumaNodeId
+    -is_thp: bool
+    -allocator: Arc<CpuNumaAllocator>
+    {field} -deferred_stream: RwLock<Option<(HalEventToken,\n    Arc<PerStreamDeferredQueue<DeferredCpuBuf>>,\n    Arc<CpuEventTimeline>)>>
+    --
+    +{static} new(dev, block, req_bytes, node, thp, alloc): Self
+    +tail_padded_capacity(&self): usize
+    +tail_pad_bytes(&self): usize
+    +numa_node(&self): pal::NumaNodeId
+    +is_thp(&self): bool
+    +record_stream_use(&self, token: HalEventToken, dfq, tl)
+    .. impl DeviceBuffer (+ Any) ..
+    +device(&self): DeviceHandle
+    +byte_len(&self): usize
+    +align(&self): usize
+    +raw_ptr(&self): usize
+    +as_host_slice(&self): Option<&[u8]>
+    +as_host_slice_mut(&mut self): Option<&mut [u8]>
+    +as_any(&self): &dyn Any
+    .. impl Drop (Out-of-Lock Reclamation) ..
+    +drop(&mut self)
+  }
+
+  class CpuDeviceMetrics <<rust, struct, CacheLinePadded, Lock-Free>> #DBEAFE;line:2563EB {
+    +inline_dispatches: pal::CacheLinePadded<AtomicU64>
+    +parallel_dispatches: pal::CacheLinePadded<AtomicU64>
+    +steals: pal::CacheLinePadded<AtomicU64>
+    +parks: pal::CacheLinePadded<AtomicU64>
+    +wakes: pal::CacheLinePadded<AtomicU64>
+    +stream_commands_retired: pal::CacheLinePadded<AtomicU64>
+    +deferred_frees_reclaimed: pal::CacheLinePadded<AtomicU64>
+    +nt_copy_bytes: pal::CacheLinePadded<AtomicU64>
+    --
+    +{static} new(): Self
+    +record_inline(&self)
+    +record_parallel(&self)
+    +record_steals(&self, n: u64)
+    +record_park(&self)
+    +record_wakes(&self, n: u64)
+  }
+
+  enum CpuDriverError <<rust, error, Clone, Eq, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} InvalidConfig { reason: &'static str }
+    EmptyTopology
+    {field} CoreOutOfTopology { core_id: u32, max_core_id: u32 }
+    {field} OverlappingPartitionCores { core_id: u32,\n    first: CorePartition, second: CorePartition }
+    {field} InvalidPartitionId(PartitionId)
+    {field} ForkedChildPoolInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeviceShutDown(DeviceHandle)
+    {field} AllocationFailed { bytes: usize, align: usize, numa_node: pal::NumaNodeId }
+    {field} WorkerSpawnFailed { partition: CorePartition, worker_idx: u32 }
+    {field} EventPoolExhausted { capacity: usize }
+    {field} InvalidEventToken(HalEventToken)
+    {field} EventNotReady(HalEventToken)
+    {field} EventTimingDisabled(HalEventToken)
+    {field} StreamDeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} Pal(pal::PalError)
+  }
+
+  note bottom of CpuBuffer
+    **Out-of-Lock CpuBuffer::drop Safety**
+    1. Takes ""block"" out of ""Option<AlignedMemoryBlock>"".
+    2. Checks ""deferred_stream"" via lock-free ""tl.is_reached(tok.timeline_value)"".
+    3. Incomplete: pushes ""047::numa_alloc::DeferredCpuBuf""
+       ""(numa_node, block)"" into ""PerStreamDeferredQueue"" (0 blocking).
+    4. Complete/unused: returns via ""allocator.recycle((numa_node, block))""
+       strictly outside all locks. Delegates to ""AlignedMemoryBlock::{align_bytes, alloc_bytes, tail_pad_bytes}"".
+  end note
+}
+
+class "PAL Contracts (038 / 039 / 042)\nCpuTopology | HugePagePolicy | ThreadQosClass\nAffinityMask | AlignedMemoryBlock | MonotonicClock\nForkEpochStamp | CacheLinePadded<T>" as EXT_PAL <<external, 0 #[cfg]>> #F8FAFC;line:64748B
+class "CPU Subsystems (044–048)\nIsolatedWorkStealingPool | AdaptiveCostDispatcher\nCpuStream | CpuEventTimeline | CpuNumaAllocator\nDeferredCpuBuf | SimdKernelVTable | IsaCapabilityProbe" as EXT_CPU <<external, synop-hal::cpu>> #F8FAFC;line:64748B
+class "HAL Sync & OpSchema (013 / 051 / 053)\nDeviceCapabilitiesSummary (88B) | HalEventToken (24B)\nEventPool<CpuEventSlot> | PerStreamDeferredQueue" as EXT_SYNC <<external, Gate 0>> #F8FAFC;line:64748B
+
+' Realizations
+EXT_HW_DEV <|.. CpuDevice
+EXT_DEV_BUF <|.. CpuBuffer
+
+' Internal Composition & Dependencies
+PartitionSpec *-- CorePartition : "partition"
+CorePartitionMap *-- "3" PartitionSpec : "specs [Infer, Inspect, Io]"
+CorePartitionMap ..> CpuDeviceConfig : "plan(topo, cfg)"
+CorePartitionMap ..> CpuDriverError : "validate_disjoint()"
+
+CpuDeviceConfig ..> CpuDriverError : "validate()"
+CpuDevice *-- CpuDeviceConfig : "config"
+CpuDevice *-- CorePartitionMap : "partition_map"
+CpuDevice o-- CpuDeviceMetrics : "Arc<metrics>"
+CpuDevice ..> CpuCapabilitiesBuilder : "builds 88B"
+CpuDevice ..> CpuBuffer : "allocate()"
+CpuDevice ..> CpuDriverError : "Result -> HalError"
+
+CpuCapabilitiesBuilder ..> CorePartitionMap : "reads specs"
+
+' External Relationships
+CpuDevice ..> EXT_PAL : "topology / MonotonicClock /\nForkEpochStamp"
+CpuDevice ..> EXT_CPU : "3 pools / dispatcher / allocator /\nSimdKernelVTable::global()"
+CpuDevice ..> EXT_SYNC : "EventPool / DFQ /\nHalEventToken(24B)"
+CpuBuffer ..> EXT_PAL : "AlignedMemoryBlock"
+CpuBuffer ..> EXT_CPU : "CpuNumaAllocator::recycle\nDeferredCpuBuf"
+CpuCapabilitiesBuilder ..> EXT_SYNC : "88B summary"
+
+' Strict 3x3 Grid Layout Hints
+EXT_HW_DEV -[hidden]right-> EXT_DEV_BUF
+CpuDeviceConfig -[hidden]right-> CorePartitionMap
+CorePartitionMap -[hidden]right-> PartitionSpec
+CpuDeviceConfig -[hidden]down-> CpuDevice
+CpuDevice -[hidden]right-> CpuCapabilitiesBuilder
+CpuCapabilitiesBuilder -[hidden]right-> CorePartition
+CpuDevice -[hidden]down-> CpuBuffer
+CpuBuffer -[hidden]right-> CpuDeviceMetrics
+CpuDeviceMetrics -[hidden]right-> CpuDriverError
+CpuBuffer -[hidden]down-> EXT_PAL
+CpuDeviceMetrics -[hidden]down-> EXT_CPU
+CpuDriverError -[hidden]down-> EXT_SYNC
+EXT_PAL -[hidden]right-> EXT_CPU
+EXT_CPU -[hidden]right-> EXT_SYNC
+
+legend bottom
+  **Class 043 Invariants (crates/synop-hal/src/cpu/driver.rs — 9 Concrete Types · Reconciled SSOT R4–R9 & D8)**
+  • **R4 / R5 / R6 / D8**: CpuDeviceConfig uses pal::HugePagePolicy (default BestEffort2MiB); CorePartition::default_qos() maps 1:1 to pal::ThreadQosClass::{Inference, Inspect, Io};
+    PartitionSpec carries affinity_mask: Option<pal::AffinityMask> (Some => ThreadPinGuard::pin_current, None => pin_qos_only graceful <3-core / macOS QoS fallback when strict_disjoint_pins == false).
+  • **R7 / R8 / R9**: Timings use pal::MonotonicClock; SIMD dispatch stores &'static SimdKernelVTable (SimdKernelVTable::global(), 0 refcount) + IsaCapabilityProbe;
+    CpuBuffer delegates to AlignedMemoryBlock::{align_bytes, alloc_bytes, tail_pad_bytes} and recycles 047::numa_alloc::DeferredCpuBuf = (pal::NumaNodeId, pal::AlignedMemoryBlock).
+  • **Gate 0 & Row 13**: CpuDevice implements dyn-compatible HardwareDevice (0 E0191), guards every dispatch/stream call with lock-free ForkEpochStamp::verify, and links zero OpenMP/rayon/libnuma.
+endlegend
+
+@enduml

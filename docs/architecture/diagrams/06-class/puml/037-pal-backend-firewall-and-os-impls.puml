@@ -1,0 +1,264 @@
+@startuml SynOP_Class_037_Pal_Backend_Firewall_And_Os_Impls
+title SynOP Class 037 — crates/synop-hal/src/pal/{backend,linux,windows,macos}.rs (3-OS PAL Firewall, 6 Sub-Traits, 3 ZST Impls & 24B PalError)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+skinparam class {
+  BackgroundColor #DCFCE7
+  BorderColor #059669
+}
+skinparam interface {
+  BackgroundColor #DCFCE7
+  BorderColor #059669
+}
+skinparam enum {
+  BackgroundColor #F0FDF4
+  BorderColor #16A34A
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-hal/src/pal/backend.rs (GATE-02 OS Firewall — Sole cfg(target_os) Boundary)" #ECFDF5 {
+
+  interface PalBackend <<rust, super-trait, Sized + 'static>> {
+    +{static} OS_NAME: &'static str
+    +{static} IS_POSIX: bool
+    +{static} SUPPORTS_FORK: bool
+    .. Unified Super-Trait (All 6 Sub-Traits) ..
+    PalSyncBackend + PalTopologyBackend
+    + PalMemoryBackend + PalLoaderBackend
+    + PalIpcBackend + PalSystemBackend
+  }
+
+  enum PalError <<rust, error, Copy, 24B, align(8)>> #FEE2E2;line:DC2626 {
+    TimedOut
+    Interrupted
+    {field} InvalidArgument { raw: i32 }
+    {field} PermissionDenied { raw: i32 }
+    {field} OutOfMemory { raw: i32 }
+    {field} Unsupported { raw: i32 }
+    {field} NotFound { raw: i32 }
+    {field} SymbolNotFound { raw: i32 }
+    {field} AlreadyExists { raw: i32 }
+    BoundsOverflow
+    {field} AlignmentViolation { required: usize, actual: usize }
+    WxViolation
+    {field} ForkedChildInvalid { expected_gen: u64, actual_gen: u64 }
+    {field} IpcPeerClosed { raw: i32 }
+    {field} ProcessDead { pid: u32 }
+    EnvParseError
+    {field} OsRaw { raw: i32 }
+    --
+    +raw_os_error(self): Option<i32>
+    +is_retryable(self): bool
+    +is_not_found(self): bool
+    +to_io_error(self): std::io::Error
+  }
+
+  note left of PalBackend
+    **Single Compile-Time OS Selector (GATE-02)**
+    Only pal/backend.rs may branch on cfg(target_os):
+    • target_os = "linux" → mod os_impl ("linux.rs");
+      **pub type OsPal = LinuxPal;**
+    • target_os = "windows" → mod os_impl ("windows.rs");
+      **pub type OsPal = WindowsPal;**
+    • target_os = "macos" → mod os_impl ("macos.rs");
+      **pub type OsPal = MacOsPal;**
+    • other targets → compile_error! (wasm32 uses 0 PAL)
+    Outside pal/{backend,linux,windows,macos}.rs:
+    **0 cfg(target_os) · 0 libc · 0 windows_sys**
+  end note
+
+  interface PalSyncBackend <<rust, trait, Row 1 + Row 11b ThreadMeta>> {
+    .. Row 1: Futex / WaitOnAddress / ulock ..
+    +{static} futex_wait(atom: &AtomicU32, expected: u32): Result<(), PalError>
+    +{static} futex_wait_timeout(atom: &AtomicU32, expected: u32, timeout_ns: u64): Result<bool, PalError>
+    +{static} futex_wake_one(atom: &AtomicU32): u32
+    +{static} futex_wake_n(atom: &AtomicU32, count: u32): u32
+    +{static} futex_wake_all(atom: &AtomicU32): u32
+    .. Row 11b: ThreadMeta (kept for 038 & 044) ..
+    +{static} set_current_thread_name(name: &str): Result<(), PalError>
+    +{static} current_thread_id(): u64
+  }
+
+  interface PalTopologyBackend <<rust, trait, Row 2 + Row 11a Env>> {
+    +type RawPinState: Copy + Debug
+    --
+    +{static} probe_topology(): Result<CpuTopology, PalError>
+    +{static} supports_hard_pinning(): bool
+    +{static} pin_current_thread(mask: Option<&#38;AffinityMask>, qos: ThreadQosClass): Result<Self::RawPinState, PalError>
+    +{static} unpin_current_thread(prev: Self::RawPinState): Result<(), PalError>
+    .. Row 11a/12: Boot-Once Allowlisted Env ..
+    +{static} capture_boot_env(keys: &[PalEnvKey]): Vec<(PalEnvKey, Box<str>)>
+  }
+
+  interface PalMemoryBackend <<rust, trait, Rows 3–4, Gate 0 #6>> {
+    +type OsCacheLineAlign: Copy + Default
+    +{static} CACHE_LINE_BYTES: usize
+    +type RawAllocMeta: Copy + Debug
+    +type RawMappedHandle: Send + Sync
+    --
+    +{static} page_size(): usize
+    +{static} large_page_size(): Option<usize>
+    +{static} unsafe alloc_aligned(usable, align, tail_pad: usize, huge: HugePagePolicy, numa: NumaAllocHint): Result<(NonNull<u8>, usize, Self::RawAllocMeta), PalError>
+    +{static} unsafe free_aligned(ptr: NonNull<u8>, alloc_bytes: usize, meta: Self::RawAllocMeta)
+    +{static} unsafe lock_memory(ptr: NonNull<u8>, bytes: usize): Result<(), PalError>
+    +{static} unsafe unlock_memory(ptr: NonNull<u8>, bytes: usize): Result<(), PalError>
+    .. 64-bit Read-Only Mmap ..
+    +{static} map_file_readonly(path: &Path): Result<(NonNull<u8>, u64, Self::RawMappedHandle), PalError>
+    +{static} unsafe unmap_file(ptr: NonNull<u8>, byte_len: u64, handle: Self::RawMappedHandle)
+    +{static} unsafe advise_mmap(ptr: NonNull<u8>, byte_len: u64, advice: MmapAdvice): Result<(), PalError>
+    .. Strict 1-Shot W^X JIT ..
+    +{static} jit_alloc(min_bytes: usize): Result<(NonNull<u8>, usize), PalError>
+    +{static} unsafe jit_begin_write(ptr: NonNull<u8>, cap: usize): Result<(), PalError>
+    +{static} unsafe jit_end_write_and_seal_exec(ptr: NonNull<u8>, cap, written: usize): Result<(), PalError>
+    +{static} unsafe jit_abort_write(ptr: NonNull<u8>, cap: usize)
+    +{static} unsafe jit_free(ptr: NonNull<u8>, cap: usize)
+  }
+
+  interface PalLoaderBackend <<rust, trait, Rows 5–6, R1 ↔ 040>> {
+    +type RawLibHandle: Send + Sync
+    +{static} DYLIB_PREFIX: &'static str
+    +{static} DYLIB_EXT: &'static str
+    --
+    +{static} select_os_candidates<'a>(linux, win, mac: &'a [&'static str]): &'a [&'static str]
+    +{static} open_library(name_or_path: &str, policy: LibrarySearchPolicy): Result<(Self::RawLibHandle, PathBuf), PalError>
+    +{static} unsafe resolve_symbol(handle: &Self::RawLibHandle, symbol: &CStr): Option<NonNull<c_void>>
+    +{static} unsafe close_library(handle: Self::RawLibHandle)
+    .. Path Hygiene & Symlink Guard ..
+    +{static} canonicalize_explicit_library_path(path: &Path): Result<PathBuf, PalError>
+    +{static} is_symlink_or_reparse_point(path: &Path): Result<bool, PalError>
+    +{static} normalize_long_path(path: &Path): Result<PathBuf, PalError>
+    +{static} is_case_insensitive_fs(path: &Path): bool
+  }
+
+  interface PalIpcBackend <<rust, trait, Row 7 + Gate 0 §2.2 #3, R1 ↔ 041>> {
+    +type RawShmHandle: Send + Sync
+    .. OsHandle(u64) Lifecycle (macos.rs: bit-63 Mach port tag) ..
+    +{static} validate_os_handle(raw: u64): Result<u64, PalError>
+    +{static} unsafe close_os_handle(raw_tagged: u64)
+    +{static} dup_os_handle(raw_tagged: u64): Result<u64, PalError>
+    +{static} inspect_handle_kind(raw_tagged: u64): IpcHandleKind
+    .. Secure Local IPC & Handle Transfer ..
+    +{static} ipc_bind_secure(endpoint: &str): Result<(u64, String), PalError>
+    +{static} ipc_accept(listener_raw: u64): Result<(u64, PeerCredentials), PalError>
+    +{static} ipc_connect_secure(endpoint: &str): Result<(u64, PeerCredentials), PalError>
+    +{static} ipc_send_handle(stream_raw, handle_raw: u64, kind: IpcHandleKind, meta: &[u8]): Result<(), PalError>
+    +{static} ipc_recv_handle(stream_raw: u64, meta_buf: &mut [u8]): Result<(u64, IpcHandleKind, usize), PalError>
+    +{static} ipc_steal_handle_via_pidfd(peer_pid: u32, remote_fd: u32): Result<u64, PalError>
+    .. 0.0ms AsyncWait, WaitSet & SHM ..
+    +{static} async_wait_create / signal / block / try_consume(...)
+    +{static} wait_set_max_capacity / create / register / unregister / poll(...)
+    +{static} shm_create / shm_open / unsafe shm_close(...)
+  }
+
+  interface PalSystemBackend <<rust, trait, Rows 9–13 + AtomicFs, R1/R10 ↔ 042>> {
+    .. Entropy, Clock & Lock-Free ForkGuard ..
+    +{static} fill_csprng(dst: &mut [u8]): Result<(), PalError>
+    +{static} monotonic_now_ns(): u64
+    +{static} raw_cpu_cycles(): u64
+    +{static} register_atfork_child_hook(child_cb: extern "C" fn()): Result<(), PalError>
+    .. ProcessInspector (D-State) & Crash / SigAltStack ..
+    +{static} current_pid(): u32
+    +{static} inspect_process(pid: u32): Result<ProcessSnapshot, PalError>
+    +{static} is_process_alive(pid: u32): Result<bool, PalError>
+    +{static} unsafe install_sigaltstack / uninstall_sigaltstack(...)
+    +{static} unsafe install_crash_handlers / uninstall_crash_handlers(...)
+    +{static} async_signal_safe_write(raw_handle: u64, bytes: &[u8])
+    .. AtomicFs Hooks (R1 moved from IPC · R10 explicit sync, 0 rm_file window) ..
+    +{static} atomic_create_exclusive_temp(dir: &Path, nonce: u64): Result<(u64, PathBuf), PalError>
+    +{static} sync_file_handle_full(raw_handle: u64): Result<(), PalError>
+    +{static} sync_file_handle_data(raw_handle: u64): Result<(), PalError>
+    +{static} atomic_replace_rename(src_tmp: &Path, dst: &Path): Result<(), PalError>
+    +{static} dir_fsync_full(dir_path: &Path): Result<(), PalError>
+  }
+}
+
+package "OS-Private ZST Implementations (pal/{linux,windows,macos}.rs — 0B, align 1)" #F1F5F9 {
+
+  class LinuxPal <<rust, ZST, 0B, pal/linux.rs>> #E2E8F0;line:475569 {
+    +{static} OS_NAME = "linux" | IS_POSIX = true | SUPPORTS_FORK = true
+    +type OsCacheLineAlign = Align64 (CACHE_LINE_BYTES = 64)
+    +type RawPinState = [u64; 16] | RawMappedHandle = ()
+    .. OS Kernel Primitives ..
+    Sync: SYS_futex (WAIT_PRIVATE, BITSET+MONOTONIC), pthread_setname_np(15B)
+    Topo: sysfs /sys/devices/system/{cpu,node} (0 libnuma), sched_setaffinity
+    Mem: <2MiB posix_memalign | >=2MiB mmap + MADV_HUGEPAGE + SYS_mbind
+    JIT: mmap(RW) → mprotect(RX) + ARM64 I-cache clear
+    Loader/IPC: dlopen(RTLD_NOW|LOCAL), 0600 UDS, SCM_RIGHTS, pidfd_getfd, eventfd+epoll
+    Sys: getrandom(2), CLOCK_MONOTONIC_RAW, pthread_atfork, /proc/pid/stat, rename+fsync
+  }
+
+  class WindowsPal <<rust, ZST, 0B, pal/windows.rs>> #E2E8F0;line:475569 {
+    +{static} OS_NAME = "windows" | IS_POSIX = false | SUPPORTS_FORK = false
+    +type OsCacheLineAlign = Align64 (CACHE_LINE_BYTES = 64)
+    +type RawPinState = GROUP_AFFINITY(16B) | RawMappedHandle = {file, mapping}
+    .. OS Kernel Primitives ..
+    Sync: WaitOnAddress / WakeByAddress (pure ucrt, 0 msvcp140), SetThreadDescription
+    Topo: GetLogicalProcessorInformationEx (P/E, NUMA, Groups), SetThreadGroupAffinity
+    Mem: aligned_malloc | VirtualAllocExNuma (MEM_LARGE_PAGES), 64b LARGE_INTEGER mmap
+    JIT: VirtualAlloc(RW) → VirtualProtect(RX) + FlushInstructionCache
+    Loader/IPC: LoadLibraryExW (SYSTEM32|DEFAULT_DIRS, 0 CWD), Owner DACL Pipe, Event+WFMO(<=64)
+    Sys: BCryptGenRandom, QPC(u128), ForkGuard no-op, SEH+VEH, MoveFileExW(WRITE_THROUGH)
+  }
+
+  class MacOsPal <<rust, ZST, 0B, pal/macos.rs>> #E2E8F0;line:475569 {
+    +{static} OS_NAME = "macos" | IS_POSIX = true | SUPPORTS_FORK = true
+    +type OsCacheLineAlign = Align128 (CACHE_LINE_BYTES = 128)
+    +type RawPinState = (qos_class: u32, rel_prio: i32) | RawMappedHandle = ()
+    .. OS Kernel Primitives ..
+    Sync: os_sync_wait_on_address (14.4+) / ulock fallback, pthread_setname_np(63B)
+    Topo: sysctlbyname("hw.perflevel*"), pthread_set_qos_class_self_np (QoS only)
+    Mem: posix_memalign(128B) | VM_FLAGS_SUPERPAGE_SIZE_2MB + UMA mlock
+    JIT: mmap(RWX, MAP_JIT) + ARM64 pthread_jit_write_protect_np(0→1) + sys_icache_invalidate
+    Loader/IPC: dlopen(@loader_path), OsHandle bit-63 Mach tag, mach_msg, kqueue EVFILT_USER
+    Sys: CCRandomGenerateBytes (libSystem, 0 Security.fw), mach_continuous_time, F_FULLFSYNC
+  }
+}
+
+' Super-trait inheritance (PalBackend extends all 6 sub-traits)
+PalSyncBackend <|-- PalBackend
+PalTopologyBackend <|-- PalBackend
+PalMemoryBackend <|-- PalBackend
+PalLoaderBackend <|-- PalBackend
+PalIpcBackend <|-- PalBackend
+PalSystemBackend <|-- PalBackend
+
+' Error association
+PalBackend ..> PalError : "unified 24B Copy error\n(preserves raw errno / GetLastError)"
+
+' 3-OS ZST implementations realize PalBackend
+PalBackend <|.. LinuxPal : "Linux (x86_64 / aarch64)"
+PalBackend <|.. WindowsPal : "Windows (16 Groups / >64c)"
+PalBackend <|.. MacOsPal : "macOS (Apple Silicon 128B)"
+
+' Balanced 3-column × 4-tier grid layout
+PalBackend -[hidden]right-> PalError
+PalSyncBackend -[hidden]right-> PalTopologyBackend
+PalTopologyBackend -[hidden]right-> PalMemoryBackend
+PalLoaderBackend -[hidden]right-> PalIpcBackend
+PalIpcBackend -[hidden]right-> PalSystemBackend
+PalSyncBackend -[hidden]down-> PalLoaderBackend
+PalTopologyBackend -[hidden]down-> PalIpcBackend
+PalMemoryBackend -[hidden]down-> PalSystemBackend
+PalLoaderBackend -[hidden]down-> LinuxPal
+PalIpcBackend -[hidden]down-> WindowsPal
+PalSystemBackend -[hidden]down-> MacOsPal
+LinuxPal -[hidden]right-> WindowsPal
+WindowsPal -[hidden]right-> MacOsPal
+
+legend bottom
+  **Class 037 Invariants (crates/synop-hal/src/pal/{backend,linux,windows,macos}.rs — 11 Concrete Types + pub type OsPal)**
+  • **GATE-02 Zero-cfg(target_os) Firewall**: Only pal/backend.rs selects pub type OsPal (LinuxPal | WindowsPal | MacOsPal); 0 cfg(target_os), 0 libc, and 0 windows_sys lines exist outside pal/{backend,linux,windows,macos}.rs.
+  • **R1/R10 Cross-Shard SSOT Alignment**: AtomicFs hooks reside on PalSystemBackend (matches 042, explicit sync_file_handle_full/data with 0 bool traps); ThreadMeta remains on PalSyncBackend (038/044); PalLoaderBackend (040) and PalIpcBackend (041, macos.rs bit-63 Mach port tag) align 1:1 with upper facades.
+  • **Zero-Cost Static Dispatch & 24B Copy Error**: LinuxPal, WindowsPal, and MacOsPal are 0B ZSTs (static dispatch, 0 vtable overhead); PalError is exact 24B Copy (0 heap alloc) preserving raw OS errno / GetLastError codes losslessly.
+endlegend
+
+@enduml

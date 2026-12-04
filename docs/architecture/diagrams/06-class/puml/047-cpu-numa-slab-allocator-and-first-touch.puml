@@ -1,0 +1,212 @@
+@startuml SynOP_Class_047_Cpu_NumaSlabAllocator_And_FirstTouch
+title SynOP Class 047 — crates/synop-hal/src/cpu/numa_alloc.rs (NUMA Slab Pool, 2 MiB THP, Parallel First-Touch & Worker Scratch Arena)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam ClassFontSize 12
+skinparam ClassAttributeFontSize 11
+skinparam NoteBackgroundColor #FFFBEB
+skinparam NoteBorderColor #D97706
+
+package "crates/synop-hal/src/cpu/numa_alloc.rs (7 Concrete Types, 0 #[cfg(target_os)], 0 static libnuma)" #FFFBEB {
+
+  ' Row 1: Configuration, Top-Level NUMA Allocator, Parallel First-Touch
+  class ThpChunkConfig <<rust, struct, repr(C), Copy>> #FEF3C7;line:D97706 {
+    +min_thp_bytes: usize (default 2 MiB)
+    +thp_align_bytes: usize (default 2 MiB)
+    +base_align_bytes: usize (pal::memory::CACHE_LINE_BYTES)
+    +tail_pad_bytes: usize (default 64B, single-source in 039)
+    +first_touch_stride_bytes: usize (default 4096B)
+    +max_cached_bytes_per_node: usize (default 512 MiB)
+    +huge_page_policy: HugePagePolicy
+    .. Defaults ..
+    +{static} DEFAULT_MIN_THP_BYTES: usize = 2 MiB
+    +{static} DEFAULT_TAIL_PAD_BYTES: usize = 64
+    +{static} DEFAULT_FIRST_TOUCH_STRIDE: usize = 4096
+    +{static} DEFAULT_MAX_CACHED_PER_NODE: usize = 512 MiB
+    --
+    +{static} default_platform(): Self
+    +validate(&self): Result<(), CpuAllocError>
+    +effective_alignment(&self, usable: usize, req_align: usize): Result<usize, CpuAllocError>
+    +effective_huge_page_policy(&self, usable: usize): HugePagePolicy
+    +checked_total_alloc_bytes(&self, usable: usize): Result<usize, CpuAllocError>
+  }
+
+  class CpuNumaAllocator <<rust, struct, Send + Sync, Owned by CpuDevice (043)>> #FEF3C7;line:D97706 {
+    -node_pools: Box<[CacheLinePadded<NumaSlabPool>]>
+    -config: ThpChunkConfig
+    -first_touch: FirstTouchInitializer
+    -inline_arenas: Box<[CacheLinePadded<Mutex<Vec<WorkerScratchArena>>>]>
+    --
+    +{static} new(numa_nodes: usize, cfg: ThpChunkConfig): Result<Self, CpuAllocError>
+    +numa_node_count(&self): usize
+    +config(&self): ThpChunkConfig
+    +first_touch(&self): FirstTouchInitializer
+    +pool_for_node(&self, node: NumaNodeId): Result<&NumaSlabPool, CpuAllocError>
+    +allocate(&self, usable: usize, align: usize, node: Option<NumaNodeId>): Result<AlignedMemoryBlock, CpuAllocError>
+    +allocate_first_touch<F>(&self, usable: usize, align: usize, node: NumaNodeId,\n    shards: usize, parallel_for: F): Result<AlignedMemoryBlock, CpuAllocError>
+    +recycle(&self, buf: DeferredCpuBuf)
+    +create_worker_arena(&self, wid: u32, node: NumaNodeId, init_cap: usize): Result<WorkerScratchArena, CpuAllocError>
+    +checkout_inline_arena(&self, node: NumaNodeId, min_bytes: usize): Result<WorkerScratchArena, CpuAllocError>
+    +return_inline_arena(&self, arena: WorkerScratchArena)
+    +trim_all_nodes(&self): usize
+  }
+
+  class FirstTouchInitializer <<rust, struct, repr(C), Copy, Acyclic Hook>> #FEF3C7;line:D97706 {
+    +page_stride_bytes: usize
+    +thp_shard_align_bytes: usize
+    +zero_fill: bool
+    --
+    +{static} from_config(cfg: &ThpChunkConfig, zero_fill: bool): Self
+    +compute_shard_range(&self, total: usize, thp: bool, idx: usize, shards: usize): (usize, usize)
+    +unsafe touch_range_local(&self, base: NonNull<u8>, off: usize, len: usize)
+    +touch_parallel<F>(&self, blk: &mut AlignedMemoryBlock, usable: usize,\n    shards: usize, parallel_for: F): Result<(), CpuAllocError>
+    +touch_single_threaded(&self, blk: &mut AlignedMemoryBlock, usable: usize): Result<(), CpuAllocError>
+  }
+
+  ' Row 2: Per-Node Slab Pool, Per-Worker Scratch Arena, Scoped RAII Lease
+  class NumaSlabPool <<rust, struct, 32 Size Classes, CacheLinePadded>> #DBEAFE;line:2563EB {
+    -numa_node: NumaNodeId
+    -config: ThpChunkConfig
+    -free_lists: [CacheLinePadded<Mutex<Vec<AlignedMemoryBlock>>>; 32]
+    -cached_bytes: CacheLinePadded<AtomicUsize>
+    -live_bytes: CacheLinePadded<AtomicUsize>
+    -thp_alloc_count: CacheLinePadded<AtomicU64>
+    -slab_hits: CacheLinePadded<AtomicU64>
+    -slab_misses: CacheLinePadded<AtomicU64>
+    .. Segregated Classes (64B ..= 128 GiB) ..
+    +{static} MIN_CLASS_SHIFT: u32 = 6
+    +{static} NUM_SIZE_CLASSES: usize = 32
+    --
+    +{static} new(node: NumaNodeId, cfg: ThpChunkConfig): Result<Self, CpuAllocError>
+    +numa_node(&self): NumaNodeId
+    +{static} size_class_index(total_bytes: usize): Option<usize>
+    +acquire(&self, usable: usize, req_align: usize): Result<AlignedMemoryBlock, CpuAllocError>
+    +release(&self, block: AlignedMemoryBlock)
+    +drain_cached(&self): usize
+    +cached_bytes(&self): usize
+    +live_bytes(&self): usize
+    +hit_miss_counts(&self): (u64, u64, u64)
+  }
+
+  class WorkerScratchArena <<rust, struct, Send + !Sync, BlisPackArena>> #DBEAFE;line:2563EB {
+    -worker_id: u32
+    -numa_node: NumaNodeId
+    -cache_line_bytes: usize
+    -tail_pad_bytes: usize
+    -backing: Option<AlignedMemoryBlock>
+    -capacity_bytes: usize
+    -cursor: usize
+    -high_water_bytes: usize
+    -first_touched: bool
+    --
+    +{static} new(wid: u32, node: NumaNodeId, init_cap: usize, cfg: &ThpChunkConfig): Result<Self, CpuAllocError>
+    +worker_id(&self): u32
+    +numa_node(&self): NumaNodeId
+    +capacity_bytes(&self): usize
+    +high_water_bytes(&self): usize
+    +ensure_capacity(&mut self, min_bytes: usize, cfg: &ThpChunkConfig): Result<(), CpuAllocError>
+    +begin_scope(&mut self): ArenaLease<'_>
+    +begin_scope_with_capacity(&mut self, min_bytes: usize, cfg: &ThpChunkConfig): Result<ArenaLease<'_>, CpuAllocError>
+    +reset(&mut self)
+    +into_backing(self): Option<AlignedMemoryBlock>
+  }
+
+  class ArenaLease<'a> <<rust, RAII, !Send + !Sync, Drop>> #DBEAFE;line:2563EB {
+    -arena: &'a mut WorkerScratchArena
+    -base_ptr: NonNull<u8>
+    -capacity_bytes: usize
+    -tail_pad_bytes: usize
+    -default_align: usize
+    -saved_cursor: usize
+    -cursor: Cell<usize>
+    -_not_send_sync: PhantomData<*mut ()>
+    --
+    +remaining_bytes(&self): usize
+    +used_bytes(&self): usize
+    +alloc_bytes(&self, bytes: usize, align: usize): Result<&mut [u8], CpuAllocError>
+    +alloc_zeroed<T: Copy>(&self, len: usize, align: usize): Result<&mut [T], CpuAllocError>
+    +alloc_uninit_copy<T: Copy>(&self, len: usize, align: usize): Result<&mut [T], CpuAllocError>
+    +alloc_blis_panels_f32(&self, a_elems: usize, b_elems: usize): Result<(&mut [f32], &mut [f32]), CpuAllocError>
+    +drop(&mut self) (O(1) restore saved_cursor)
+  }
+
+  ' Row 3: Unified Error Enum & Non-Nominal Alias Note
+  enum CpuAllocError <<rust, error, Clone, PartialEq, Eq>> #FEE2E2;line:DC2626 {
+    {field} ZeroSizeAllocation
+    {field} InvalidAlignment { align: usize }
+    {field} SizeOverflow { usable_bytes: usize, tail_pad_bytes: usize, align: usize }
+    {field} InvalidNumaNode { requested: NumaNodeId, available: u16 }
+    {field} InvalidThpConfig { reason: &'static str }
+    {field} ArenaExhausted { requested_bytes: usize, remaining_bytes: usize, worker_id: u32 }
+    {field} FirstTouchFailed { shard_idx: usize, byte_offset: usize }
+    {field} Pal(pal::PalError)
+  }
+
+  note as N_ALIAS
+    **Non-Nominal Type Alias (SSOT R9 — Keeps 047 == 7 Types)**
+    pub type DeferredCpuBuf = (pal::NumaNodeId, pal::AlignedMemoryBlock);
+    Consumed by CpuNumaAllocator::recycle(&self, buf: DeferredCpuBuf)
+    and 043::CpuBuffer / 046::CpuStreamQueue deferred free queues.
+    **Single-Source 64B Tail Pad (SSOT R9)**: 039::AlignedMemoryBlock
+    owns tail_pad_bytes: usize (64B) via AlignedMemoryBlock::alloc(...);
+    NumaSlabPool delegates directly with zero double-padding.
+  end note
+}
+
+' External PAL References (037 / 038 / 039)
+class "pal::AlignedMemoryBlock\n(039: alloc(), tail_pad_bytes: 64B,\nparallel_init_base_ptr())" as EXT_MEM <<external, RAII>> #F8FAFC;line:94A3B8
+class "pal::memory::{HugePagePolicy,\nCacheLinePadded<T>, CACHE_LINE_BYTES}\n(039)" as EXT_PAL_MEM <<external, 64B/128B>> #F8FAFC;line:94A3B8
+class "pal::{NumaNodeId (038),\nPalError (037, 24B Copy)}" as EXT_PAL_CORE <<external, PAL>> #F8FAFC;line:94A3B8
+
+' Relationships
+CpuNumaAllocator *-- "1..N" NumaSlabPool : "node_pools\n(CacheLinePadded)"
+CpuNumaAllocator *-- ThpChunkConfig : "config"
+CpuNumaAllocator *-- FirstTouchInitializer : "first_touch"
+CpuNumaAllocator *-- "0..*" WorkerScratchArena : "inline_arenas &\ncreate_worker_arena()"
+
+NumaSlabPool *-- ThpChunkConfig : "config"
+NumaSlabPool o-- "0..*" EXT_MEM : "free_lists (32)\nalloc()"
+FirstTouchInitializer ..> EXT_MEM : "parallel_init_base_ptr()\n2 MiB THP shard align"
+WorkerScratchArena o-- "0..1" EXT_MEM : "backing\n(1st-touched L2/L3)"
+WorkerScratchArena <--> ArenaLease : "begin_scope() /\n&'a mut arena (Drop resets)"
+
+ThpChunkConfig ..> EXT_PAL_MEM : "CACHE_LINE_BYTES &\nHugePagePolicy"
+CpuAllocError *-- EXT_PAL_CORE : "Pal(pal::PalError)"
+CpuNumaAllocator ..> CpuAllocError : "Result<..., CpuAllocError>"
+ArenaLease ..> CpuAllocError : "ArenaExhausted"
+
+' Compact 3-Row Grid Enforcement
+ThpChunkConfig -[hidden]right-> CpuNumaAllocator
+CpuNumaAllocator -[hidden]right-> FirstTouchInitializer
+
+ThpChunkConfig -[hidden]down-> NumaSlabPool
+CpuNumaAllocator -[hidden]down-> WorkerScratchArena
+FirstTouchInitializer -[hidden]down-> ArenaLease
+NumaSlabPool -[hidden]right-> WorkerScratchArena
+WorkerScratchArena -[hidden]right-> ArenaLease
+
+NumaSlabPool -[hidden]down-> CpuAllocError
+WorkerScratchArena -[hidden]down-> N_ALIAS
+CpuAllocError -[hidden]right-> N_ALIAS
+
+EXT_MEM -[hidden]right-> EXT_PAL_MEM
+EXT_PAL_MEM -[hidden]right-> EXT_PAL_CORE
+
+legend bottom
+  **Class 047 Invariants (crates/synop-hal/src/cpu/numa_alloc.rs — 7 Concrete Types, GATE-02 & GATE-03 Compliant)**
+  • **SSOT R2 & R9 PAL Delegation**: NumaSlabPool & WorkerScratchArena invoke pal::AlignedMemoryBlock::alloc(...) directly,
+    CpuAllocError::Pal(pal::PalError) preserves raw OS errno (24B Copy), and 039::AlignedMemoryBlock solely owns tail_pad_bytes: usize (64B) with zero double-padding.
+  • **Acyclic Parallel First-Touch (SSOT D8)**: FirstTouchInitializer::touch_parallel<F> accepts a pool-agnostic parallel_for closure hook (0 circular dep with 044::pool / 045::dispatch)
+    and aligns shards to 2 MiB THP boundaries so neighboring NUMA workers never contend on the same huge page.
+  • **Zero-Alloc Kernel Scratch**: WorkerScratchArena (BlisPackArena) + !Send + !Sync ArenaLease<'a> (Cell<usize> bump) hands out simultaneous disjoint &mut [f32] panels (A_pack, B_pack) and resets in O(1) on Drop.
+endlegend
+
+@enduml

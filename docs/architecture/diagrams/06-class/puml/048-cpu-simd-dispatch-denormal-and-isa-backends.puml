@@ -1,0 +1,251 @@
+@startuml SynOP_Class_048_Cpu_SimdDispatch_Denormal_And_IsaBackends
+title SynOP Class 048 — crates/synop-hal/src/cpu/simd.rs (ISA Probe, Masked Tail, 64b FPCR/MXCSR DenormalGuard, AtomicPtr VTable & 5 ISA Backends)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam ClassFontSize 12
+skinparam ClassAttributeFontSize 11
+skinparam NoteBackgroundColor #FFFBEB
+skinparam NoteBorderColor #D97706
+
+package "crates/synop-hal/src/cpu/simd.rs (11 Concrete Types, 0 #[cfg(target_os)], #[cfg(target_arch)] Leaf-Isolated)" #EFF6FF {
+
+  ' Row 1: ISA Enum, Hardware Probe, Masked Tail Policy, Denormal Guard
+  enum CpuIsaLevel <<rust, enum, repr(u8), Copy, 1B>> #F5F3FF;line:7C3AED {
+    {field} Scalar = 0
+    {field} Neon = 1
+    {field} SveVla = 2
+    {field} RvvVla = 3
+    {field} Avx2Fma = 4
+    {field} Avx512F = 5
+    {field} Avx512Bf16Vnni = 6
+    --
+    +canonical_name(self): &'static str
+    +{static} parse_env_name(raw: &str): Option<Self>
+    +is_vla(self): bool
+    +static_f32_lanes(self): Option<usize>
+    +can_downgrade_from(self, detected: Self): bool
+  }
+
+  class IsaCapabilityProbe <<rust, struct, repr(C), Copy, Downgrade-Only>> #FEF3C7;line:D97706 {
+    +detected_isa: CpuIsaLevel
+    +active_isa: CpuIsaLevel
+    +runtime_vlen_bytes: u16 (svcntb / vlenb)
+    +env_override_applied: bool
+    +env_override_rejected_upgrade: bool
+    +has_bf16_hw: bool
+    +has_vnni_or_i8mm: bool
+    +has_f16c_or_fp16: bool
+    +has_amx_tile: bool
+    .. Env Override Key (PalEnvKey::CpuIsa) ..
+    +{static} ENV_VAR_ISA: &'static str = "SYNOP_CPU_ISA"
+    --
+    +{static} probe(env: &PalEnvReader): Self
+    +{static} probe_vla_bytes(isa: CpuIsaLevel): u16
+    +{static} resolve_downgrade(det: CpuIsaLevel, req: Option<CpuIsaLevel>): (CpuIsaLevel, bool, bool)
+    +f32_lanes(&self): usize
+  }
+
+  enum MaskedTailPolicy <<rust, enum, repr(u8), Copy, 1B>> #F5F3FF;line:7C3AED {
+    {field} ZeroPad = 0 (sum, dot, fma)
+    {field} OnePadSingular = 1 (div, rcp, log, rsqrt)
+    {field} NegInfPadMax = 2 (max, softmax)
+    {field} PosInfPadMin = 3 (min)
+    .. Batch-Invariant 128B Slot Tree Reduce ..
+    +{static} ACCUM_SLOT_ALIGN_BYTES: usize = 128
+    +{static} TREE_REDUCE_WAYS: usize = 4
+    --
+    +pad_value_f32(self): f32
+    +pad_value_f64(self): f64
+    +{static} for_reduce_op(op: ReduceOpKind): Self
+    +{static} aligned_slot_stride_f32(): usize (32)
+    +{static} reduce_tree4_f32(partials: &[f32], op: ReduceOpKind): f32
+  }
+
+  class DenormalGuard <<rust, RAII, !Send + !Sync, Drop>> #FEF3C7;line:D97706 {
+    -saved_state: u64 (full 64b FPCR / 32b MXCSR)
+    -applied_mode: DenormalMode
+    -modified: bool (skip restore if unchanged)
+    -_not_send_sync: PhantomData<*mut ()>
+    .. Architecture Register Bitmasks ..
+    +{static} X86_MXCSR_FTZ: u32 = 1 << 15
+    +{static} X86_MXCSR_DAZ: u32 = 1 << 6
+    +{static} AARCH64_FPCR_FZ: u64 = 1 << 24
+    +{static} AARCH64_FPCR_FZ16: u64 = 1 << 19
+    --
+    +{static} enter(mode: DenormalMode): Self
+    +{static} from_exec_ctx(ctx: &ExecutionContext): Self
+    +saved_register_bits(&self): u64
+    +applied_mode(&self): DenormalMode
+    +was_modified(&self): bool
+    +drop(&mut self) (exact MXCSR / 64b FPCR restore)
+  }
+
+  ' Row 2: Write-Once VTable Singleton & MicroKernel Trait
+  class SimdKernelVTable <<rust, struct, repr(C), .rodata, AtomicPtr(Relaxed)>> #FEF3C7;line:D97706 {
+    +isa: CpuIsaLevel
+    +preferred_mr: u16
+    +preferred_nr: u16
+    +vlen_f32_hint: u16
+    .. Pure-Int FP8 (0x7FC0_0000 qNaN) & FP16/BF16 Codecs ..
+    +fp8_e4m3fn_decode_f32: unsafe fn(*const u8, *mut f32, usize)
+    +fp8_e4m3fn_encode_f32: unsafe fn(*const f32, *mut u8, usize, RoundingMode)
+    +fp8_e5m2_decode_f32: unsafe fn(*const u8, *mut f32, usize)
+    +bf16_to_f32 / f32_to_bf16_rne / f16_to_f32 / f32_to_f16_rne: unsafe fn(...)
+    .. BLIS Microkernels, Tree4 Reductions & Domain Leaves ..
+    +gemm_ukernel_f32: unsafe fn(usize, f32, *const f32, *const f32, f32, *mut f32, usize)
+    +gemm_ukernel_bf16_f32: unsafe fn(usize, f32, *const u16, *const u16, f32, *mut f32, usize)
+    +reduce_sum_f32_tree4 / reduce_max_f32_tree4: unsafe fn(*const f32, usize, MaskedTailPolicy) -> f32
+    +online_softmax_row_f32: unsafe fn(*mut f32, usize, f32, f32, MaskedTailPolicy) -> (f32, f32)
+    +unary_singular_safe_f32: unsafe fn(u8, *const f32, *mut f32, usize, MaskedTailPolicy)
+    +dot_f32 / axpy_f32 / spike_add_only_row_f32: unsafe fn(...)
+    +stockham_radix4_c64: unsafe fn(*const Complex64, *mut Complex64, *const Complex64, usize, usize, bool)
+    --
+    +{static} init_once(probe: &IsaCapabilityProbe): &'static Self
+    +{static} global(): &'static Self (0-refcount Relaxed load)
+    +{static} active(): &'static Self (alias of global)
+    +{static} for_isa(isa: CpuIsaLevel): &'static Self
+  }
+
+  interface SimdMicroKernel <<rust, trait, Send + Sync + 'static>> #DBEAFE;line:2563EB {
+    +{static} ISA: CpuIsaLevel
+    +{static} PREFERRED_MR: usize
+    +{static} PREFERRED_NR: usize
+    +{static} IS_VLA: bool = false
+    --
+    +{static} runtime_f32_lanes(): usize
+    +{static} build_vtable(): SimdKernelVTable
+    +{static} unsafe gemm_microkernel_f32(kc: usize, a: f32, ap: *const f32, bp: *const f32,\n    b: f32, c: *mut f32, ldc: usize)
+    +{static} unsafe decode_fp8_e4m3fn_pure_int(src: *const u8, dst: *mut f32, len: usize)
+    +{static} unsafe encode_fp8_e4m3fn_pure_int(src: *const f32, dst: *mut u8, len: usize, mode: RoundingMode)
+    +{static} unsafe reduce_sum_tree4(src: *const f32, len: usize, tail: MaskedTailPolicy): f32
+    +{static} unsafe reduce_max_tree4(src: *const f32, len: usize, tail: MaskedTailPolicy): f32
+    +{static} unsafe spike_add_only_row(weight_row: *const f32, acc: *mut f32, cols: usize)
+  }
+
+  ' Row 3: Fixed-Width Backends (Scalar, AVX2, AVX-512)
+  class ScalarIsaBackend <<rust, ZST, Copy, Fallback Oracle>> #DBEAFE;line:2563EB {
+    +{static} VTABLE: SimdKernelVTable (.rodata)
+    .. Geometry: ISA = Scalar, MR = 4, NR = 4 ..
+    --
+    +impl SimdMicroKernel (bit-exact reference)
+  }
+
+  class Avx2FmaBackend <<rust, ZST, Copy, x86_64 256b YMM>> #DBEAFE;line:2563EB {
+    +{static} VTABLE: SimdKernelVTable (.rodata)
+    .. Geometry: ISA = Avx2Fma, MR = 6, NR = 16 ..
+    --
+    +{static} unsafe avx2_decode_fp8_e4m3fn(src: *const u8, dst: *mut f32, len: usize)
+    +impl SimdMicroKernel (#[target_feature(avx2,fma)])
+  }
+
+  class Avx512Backend <<rust, struct, Copy, x86_64 512b ZMM>> #DBEAFE;line:2563EB {
+    +bf16_vnni_enabled: bool
+    +{static} VTABLE_F: SimdKernelVTable (.rodata)
+    +{static} VTABLE_BF16_VNNI: SimdKernelVTable (.rodata)
+    .. Geometry: ISA = Avx512F, MR = 8, NR = 32, k-mask16 ..
+    --
+    +{static} new(bf16_vnni_enabled: bool): Self
+    +{static} unsafe avx512_gemm_bf16_f32(kc: usize, a: f32, ap: *const u16, bp: *const u16,\n    b: f32, c: *mut f32, ldc: usize)
+    +{static} unsafe avx512_unary_singular_safe(tag: u8, src: *const f32, dst: *mut f32,\n    len: usize, tail: MaskedTailPolicy)
+    +impl SimdMicroKernel (vdpbf16ps + opmask)
+  }
+
+  ' Row 4: ARM NEON, Stable-Rust VLA SVE/RVV Backends & SSOT Note
+  class ArmNeonBackend <<rust, struct, Copy, AArch64 128b Q-Regs>> #DBEAFE;line:2563EB {
+    +bf16_i8mm_enabled: bool
+    +{static} VTABLE: SimdKernelVTable (.rodata)
+    .. Geometry: ISA = Neon, MR = 8, NR = 12 ..
+    --
+    +{static} new(bf16_i8mm_enabled: bool): Self
+    +{static} unsafe neon_decode_fp8_e4m3fn(src: *const u8, dst: *mut f32, len: usize)
+    +impl SimdMicroKernel (vqtbl1q_u8 + bf16/i8mm)
+  }
+
+  class VlaSveRvvBackend <<rust, struct, repr(C), Copy, Stable asm!>> #DBEAFE;line:2563EB {
+    +isa: CpuIsaLevel (SveVla or RvvVla)
+    +runtime_vlen_bytes: u16
+    +{static} VTABLE_SVE: SimdKernelVTable (.rodata)
+    +{static} VTABLE_RVV: SimdKernelVTable (.rodata)
+    .. Dynamic VLA: MR = 6, NR = 2 * (vlen / 4), IS_VLA = true ..
+    --
+    +{static} probe_current(): Option<Self>
+    +{static} runtime_f32_lanes_for_vlen(vlen_bytes: u16): usize
+    +{static} dynamic_nr(vlen_bytes: u16): usize
+    +{static} unsafe sve_gemm_vla_f32(kc: usize, a: f32, ap: *const f32, bp: *const f32,\n    b: f32, c: *mut f32, ldc: usize)
+    +{static} unsafe rvv_gemm_vla_f32(kc: usize, a: f32, ap: *const f32, bp: *const f32,\n    b: f32, c: *mut f32, ldc: usize)
+    +impl SimdMicroKernel (stable core::arch::asm!)
+  }
+
+  note as N_D8
+    **SSOT R3, R8 & D8 Architecture Rules**
+    • **R3**: IsaCapabilityProbe::probe(env: &PalEnvReader) reads
+      PalEnvKey::CpuIsa (downgrade-only clamp; never upgrades past CPUID/auxval).
+    • **R8**: 043::CpuDevice & 046::CpuCopyEngine hold &'static SimdKernelVTable
+      via SimdKernelVTable::global() (0 refcount on hot loops).
+    • **D8**: VlaSveRvvBackend standardizes on stable Rust core::arch::asm!
+      leaf microkernels (SVE cntw/whilelt, RVV vsetvli), requiring 0 nightly deps.
+  end note
+}
+
+' External References
+class "pal::PalEnvReader &\nPalEnvKey::CpuIsa (038)" as EXT_ENV <<external, OnceLock>> #F8FAFC;line:94A3B8
+class "synop_opschema::{DenormalMode,\nExecutionContext, ReduceOpKind} (013/015)" as EXT_OPS <<external, no_std>> #F8FAFC;line:94A3B8
+class "synop_dtype::{Complex64,\nRoundingMode} (002/003)" as EXT_DTYPE <<external, no_std>> #F8FAFC;line:94A3B8
+
+' Relationships
+IsaCapabilityProbe *-- CpuIsaLevel : "detected_isa /\nactive_isa"
+IsaCapabilityProbe ..> EXT_ENV : "PalEnvKey::CpuIsa"
+DenormalGuard ..> EXT_OPS : "from_exec_ctx()\nDenormalMode"
+MaskedTailPolicy ..> EXT_OPS : "for_reduce_op()"
+
+SimdKernelVTable ..> IsaCapabilityProbe : "init_once(&probe)"
+SimdKernelVTable --> CpuIsaLevel : "isa"
+SimdKernelVTable ..> MaskedTailPolicy : "singular-safe &\ntree4 leaves"
+SimdKernelVTable ..> EXT_DTYPE : "Complex64 /\nRoundingMode"
+SimdMicroKernel ..> SimdKernelVTable : "build_vtable() ->\nstatic .rodata VTABLE"
+
+SimdMicroKernel <|.. ScalarIsaBackend
+SimdMicroKernel <|.. Avx2FmaBackend
+SimdMicroKernel <|.. Avx512Backend
+SimdMicroKernel <|.. ArmNeonBackend
+SimdMicroKernel <|.. VlaSveRvvBackend
+
+' Balanced 4-Row Grid Layout (< 3200px wide & tall)
+CpuIsaLevel -[hidden]right-> IsaCapabilityProbe
+IsaCapabilityProbe -[hidden]right-> MaskedTailPolicy
+MaskedTailPolicy -[hidden]right-> DenormalGuard
+
+CpuIsaLevel -[hidden]down-> SimdKernelVTable
+MaskedTailPolicy -[hidden]down-> SimdMicroKernel
+SimdKernelVTable -[hidden]right-> SimdMicroKernel
+
+SimdKernelVTable -[hidden]down-> ScalarIsaBackend
+SimdMicroKernel -[hidden]down-> Avx512Backend
+ScalarIsaBackend -[hidden]right-> Avx2FmaBackend
+Avx2FmaBackend -[hidden]right-> Avx512Backend
+
+ScalarIsaBackend -[hidden]down-> ArmNeonBackend
+Avx2FmaBackend -[hidden]down-> VlaSveRvvBackend
+Avx512Backend -[hidden]down-> N_D8
+ArmNeonBackend -[hidden]right-> VlaSveRvvBackend
+VlaSveRvvBackend -[hidden]right-> N_D8
+
+EXT_ENV -[hidden]right-> EXT_OPS
+EXT_OPS -[hidden]right-> EXT_DTYPE
+
+legend bottom
+  **Class 048 Invariants (crates/synop-hal/src/cpu/simd.rs — 11 Concrete Types, GATE-02 & D8 Compliant)**
+  • **Zero-Overhead Write-Once Dispatch**: SimdKernelVTable::init_once(&probe) installs an immutable .rodata pointer via Once + Release; steady-state global()/active() executes a single AtomicPtr::load(Relaxed).
+  • **Full 64-Bit AArch64 FPCR & x86 MXCSR Guard**: DenormalGuard (!Send + !Sync) saves/restores full 64-bit FPCR (FZ bit 24 + FZ16 bit 19, zero u32 truncation) or x86 MXCSR (FTZ|DAZ), skipping serializing restores when unchanged.
+  • **Batch-Invariant Masked Tails & Pure-Int FP8**: MaskedTailPolicy::OnePadSingular prevents div/rcp/log/rsqrt NaN poisoning; 128B-aligned 4-way tree reductions eliminate cross-ISA drift; pure-int FP8 codecs match 0x7FC0_0000 canonical qNaN bit-for-bit.
+endlegend
+
+@enduml

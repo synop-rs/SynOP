@@ -1,0 +1,161 @@
+@startuml SynOP_Class_045_Cpu_Cost_Dispatcher_Sync_Barrier_And_Waiter
+title SynOP Class 045 — crates/synop-hal/src/cpu/dispatch.rs (Adaptive Cost Dispatcher, 3-Phase Stack SyncBarrier & Hybrid WorkerParker)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/cpu/dispatch.rs (8 Concrete Types · 0B-Heap Stack Barrier · Anti-Spurious-Wakeup & Anti-Stack-UAF)" #FFFBEB;line:D97706 {
+
+  class ComputeCostEstimate <<rust, value, Copy, Roofline Cost>> #FEF3C7;line:D97706 {
+    +flops: u64
+    +bytes_moved: u64
+    +min_chunk_elems: usize
+    +numa_first_touch: bool
+    --
+    +{static} elementwise(elems, bytes_per_elem, flops_per_elem): Self
+    +{static} matmul(m, n, k, elem_bytes): Self
+    +{static} memcpy(bytes: usize): Self
+    +effective_cost_units(&self, bytes_to_flop_ratio: u32): u64
+  }
+
+  enum DispatchDecision <<rust, enum, Copy>> #F5F3FF;line:7C3AED {
+    InlineCaller
+    {field} ParallelSubset { workers: usize, grain_size: usize }
+  }
+
+  class AdaptiveCostDispatcher <<rust, service, Roofline + O(1) Nested Guard>> #FEF3C7;line:D97706 {
+    -inline_threshold: u64 = 4_096
+    -min_work_per_worker: u64 = 16_384
+    -bytes_to_flop_ratio: u32 = 4
+    -l1d_bytes: usize
+    -l2_bytes: usize
+    -dispatch_gen: AtomicU64
+    --
+    +{static} from_config(cfg: &CpuDeviceConfig, topo: &pal::CpuTopology): Self
+    +recommended_workers(&self, flops: u64, bytes: u64, partition_cap: usize): usize
+    +decide(&self, total_elems, cost, partition_cap, in_pool: bool): DispatchDecision
+    +dispatch_parallel_for<F>(&self, pool, range, cost, ctx: &ExecutionContext, f: F): Result<(), CpuDriverError>
+  }
+
+  class ParallelRangeChunk <<rust, value, repr(C), Copy, 24B>> #FEF3C7;line:D97706 {
+    +start: usize
+    +end: usize
+    +worker_rank: u32
+    +numa_node: pal::NumaNodeId
+    +_pad: u16
+    --
+    +len(&self): usize
+    +is_empty(&self): bool
+    +as_range(&self): Range<usize>
+  }
+
+  class "ParallelScope<'scope>" as ParallelScope <<rust, struct, Invariant Lifetime, Panic-Safe>> #DBEAFE;line:2563EB {
+    -pool: &'scope IsolatedWorkStealingPool
+    -barrier: &'scope SyncBarrier
+    -panic_captured: AtomicBool
+    -panic_slot: Mutex<Option<Box<dyn Any + Send + 'static>>>
+    -_invariant: PhantomData<&'scope mut &'scope ()>
+    --
+    +{static} run<'env, F, R>(pool, expected_spawns: u32, gen: u64, body: F): R
+    +spawn<F: FnOnce() + Send + 'scope>(&self, f: F): Result<(), CpuDriverError>
+  }
+
+  class WorkerParker <<rust, struct, 50us Hybrid Spin to FutexWord, 64c+>> #DBEAFE;line:2563EB {
+    -spin_budget_us: u32 = 50
+    -spin_iters_per_us: u32
+    -parked_count: pal::CacheLinePadded<AtomicU32>
+    -parked_bitmap: pal::CacheLinePadded<Box<[AtomicU64]>>
+    -shutdown_flag: AtomicBool
+    --
+    +{static} SLOT_AWAKE: u32 = 0
+    +{static} SLOT_PARKED: u32 = 1
+    +{static} SLOT_NOTIFIED: u32 = 2
+    +{static} new(worker_count: usize, spin_budget_us: u32): Self
+    +park_worker(&self, worker_idx, slot: &pal::FutexWord, has_work): bool
+    +wake_subset(&self, k: usize, workers): usize
+    +wake_all(&self, workers): usize
+    +signal_shutdown(&self, workers)
+    +parked_count(&self): u32
+  }
+
+  enum BarrierPhase <<rust, enum, repr(u32), Copy, 3-Phase Anti-UAF>> #F5F3FF;line:7C3AED {
+    Active = 0
+    Waking = 1
+    Released = 2
+  }
+
+  class SyncBarrier <<rust, struct, repr(C), 0B-Heap Stack Barrier, Drop>> #DBEAFE;line:2563EB {
+    -remaining: pal::CacheLinePadded<AtomicU32>
+    -phase: pal::CacheLinePadded<pal::FutexWord>
+    -waiter_parked: AtomicBool
+    -gen: u64
+    --
+    +{static} new(expected_workers: u32, gen: u64): Self
+    +gen(&self): u64
+    +wake_phase_done(&self): bool
+    +arrive(&self)
+    +wait(&self)
+    +drop(&mut self)
+  }
+
+  note right of SyncBarrier
+    **3-Phase SyncBarrier Formal Safety Proof (Gate 0 §2.2 #4)**
+    1. **Active(0) -> Waking(1) -> Released(2)**:
+       Sole last worker (""remaining.fetch_sub(1, AcqRel) == 1"")
+       stores ""Waking(SeqCst)"", checks ""waiter_parked.load(SeqCst)""
+       (Dekker wake elision), runs ""phase.wake_all()"" if parked,
+       then writes ""Released(Release)"" (""wake_phase_done"") AFTER
+       ""wake_all()"" returns and NEVER touches ""self"" again.
+    2. **Anti-Spurious-Wakeup & Anti-Stack-UAF**:
+       Caller ""wait()"" loops until ""remaining == 0 && wake_phase_done()"".
+       On ""Waking(1)"": spins 64x then ""thread::yield_now()"" (0 livelock);
+       stack frame NEVER pops until ""phase.load(Acquire) == Released(2)"".
+    3. **Unwind Safety Net**: ""Drop::drop()"" invokes ""self.wait()""
+       if ""!wake_phase_done()"", guaranteeing all ""&'scope"" borrows
+       and worker writes happen-before frame pop (fixes PyTorch
+       ""ParallelNative.cpp"" spurious-wakeup & stack-pop UAF).
+  end note
+}
+
+class "044::pool Contracts\nIsolatedWorkStealingPool | PoolTask (64B SBO)\nWorkerTlsGuard::in_pool(pool_id) | PoolWorkerState" as EXT_044 <<external, 044>> #F8FAFC;line:64748B
+class "PAL (038/039/042) & 013/043\nCacheLinePadded<T> | FutexWord | CpuTopology\nMonotonicClock | CpuDeviceConfig | ExecutionContext(32B)" as EXT_PAL <<external, PAL + 013/043>> #F8FAFC;line:64748B
+
+' Internal Relationships
+AdaptiveCostDispatcher ..> ComputeCostEstimate : "effective_cost_units()"
+AdaptiveCostDispatcher ..> DispatchDecision : "decide(in_pool)"
+AdaptiveCostDispatcher ..> ParallelRangeChunk : "chunks [0..workers]"
+AdaptiveCostDispatcher ..> ParallelScope : "forks workers-1;\nruns chunk 0 inline"
+
+ParallelScope o-- SyncBarrier : "stack-pinned &barrier\n(0B heap alloc)"
+SyncBarrier *-- BarrierPhase : "phase (FutexWord)"
+
+' External Relationships
+ParallelScope ..> EXT_044 : "submit_batch_and_wake\n64B new_scoped PoolTask"
+AdaptiveCostDispatcher ..> EXT_044 : "WorkerTlsGuard::in_pool\n(O(1) nested inline)"
+AdaptiveCostDispatcher ..> EXT_PAL : "CpuDeviceConfig /\nExecutionContext(32B)"
+WorkerParker ..> EXT_PAL : "MonotonicClock calibration\nFutexWord (0% idle CPU)"
+WorkerParker ..> EXT_044 : "wake_subset(k) on\nPoolWorkerState.wake_slot"
+
+' Balanced 3-Row Grid Layout Hints
+ComputeCostEstimate -[hidden]right-> DispatchDecision
+DispatchDecision -[hidden]right-> AdaptiveCostDispatcher
+ComputeCostEstimate -[hidden]down-> ParallelRangeChunk
+ParallelRangeChunk -[hidden]right-> ParallelScope
+ParallelScope -[hidden]right-> WorkerParker
+ParallelRangeChunk -[hidden]down-> BarrierPhase
+BarrierPhase -[hidden]right-> SyncBarrier
+EXT_044 -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 045 Invariants (crates/synop-hal/src/cpu/dispatch.rs — 8 Concrete Types · Reconciled SSOT R7)**
+  • **Roofline Cost & Nested Deadlock Guard**: AdaptiveCostDispatcher replaces static GRAIN_SIZE=32768 with integer flops + bytes_moved * ratio (default 4); calls below inline_threshold (4_096) or with WorkerTlsGuard::in_pool(pool_id) == true execute inline on the caller thread with 0 deadlock and 0 barrier cost.
+  • **Zero-Heap Fork-Join & Selective Wake**: ParallelScope::run allocates SyncBarrier on the caller stack (CacheLinePadded: 64B x86 / 128B Apple), packs workers-1 borrowed closures into 64B SBO PoolTasks, executes chunk 0 inline, and calls WorkerParker::wake_subset(workers-1) in NUMA-ascending order (0 thundering herd, >64 cores bitmap).
+  • **R7 Clock Calibration & 0% Idle CPU**: WorkerParker boot-calibrates spin_iters_per_us via pal::MonotonicClock (50us hybrid spin -> pal::FutexWord park = 0.0% idle CPU); captured worker panics resume in ParallelScope::run strictly after SyncBarrier reaches BarrierPhase::Released.
+endlegend
+
+@enduml

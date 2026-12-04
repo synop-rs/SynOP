@@ -1,0 +1,225 @@
+@startuml SynOP_Class_039_Pal_Memory_Thp_Mmap_And_Jit_Wx
+title SynOP Class 039 — crates/synop-hal/src/pal/memory.rs (Zero-cfg CacheLinePadded, 2MiB THP + 64B TailPad, 64-bit Mmap & Strict 1-Shot W^X JIT)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+skinparam class {
+  BackgroundColor #DCFCE7
+  BorderColor #059669
+}
+skinparam interface {
+  BackgroundColor #DCFCE7
+  BorderColor #059669
+}
+skinparam enum {
+  BackgroundColor #F0FDF4
+  BorderColor #16A34A
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-hal/src/pal/memory.rs (ZERO cfg(target_os) — 10 Concrete Types)" #ECFDF5 {
+
+  class Align64 <<rust, ZST, repr(align(64)), 0B, Copy>> {
+    .. Linux & Windows cache-line marker ..
+    size_of == 0 | align_of == 64
+  }
+
+  class Align128 <<rust, ZST, repr(align(128)), 0B, Copy>> {
+    .. macOS / Apple Silicon L2 128B marker ..
+    size_of == 0 | align_of == 128
+  }
+
+  class "CacheLinePadded<T>" as CacheLinePadded <<rust, wrapper, repr(C), Gate 0 #6>> {
+    -_align: [OsPal::OsCacheLineAlign; 0]
+    -value: T
+    .. 0 cfg(target_os) · offset(value) == 0 · const fn new ..
+    --
+    +{static} new(value: T): Self
+    +into_inner(self): T
+    +get_ref(&self): &T
+    +get_mut(&mut self): &mut T
+    +deref(&self): &T
+    +deref_mut(&mut self): &mut T
+  }
+
+  note right of CacheLinePadded
+    **R2 Re-Export & Gate 0 §2.1 #6 Proof**
+    • **pub const CACHE_LINE_BYTES: usize =**
+      **<OsPal as PalMemoryBackend>::CACHE_LINE_BYTES;**
+      (Linux/Win = 64B, macOS = 128B; consumed by 047 · 044 · 045)
+    • Zero-length array [A; 0] inherits align_of::<A>() with
+      size == 0 AND compiles as stable Rust pub const fn new(v).
+  end note
+
+  enum HugePagePolicy <<rust, enum, repr(u8), 1B, Copy, R4 SSOT>> {
+    Never = 0
+    BestEffort2MiB = 1 (default)
+    Required2MiB = 2
+    --
+    +{static} THP_THRESHOLD_BYTES: usize = 2 MiB
+    +{static} TAIL_PAD_BYTES: usize = 64
+  }
+
+  enum NumaAllocHint <<rust, enum, repr(u8), 4B, align(2), Copy>> {
+    {field} LocalFirstTouch = 0 (default)
+    {field} BindNode(NumaNodeId) = 1
+    Interleaved = 2
+  }
+
+  class AlignedMemoryBlock <<rust, RAII, Send + Sync, R2/R9 SSOT>> {
+    -ptr: NonNull<u8>
+    -len: usize
+    -alloc_bytes: usize
+    -align_bytes: usize
+    -tail_pad_bytes: usize
+    -huge_page_backed: bool
+    -is_locked: bool
+    -meta: OsPal::RawAllocMeta
+    .. tail_pad_bytes == 64B (single SSOT for 047::NumaSlabPool) ..
+    --
+    +{static} alloc(len, align: usize, huge: HugePagePolicy, numa: NumaAllocHint): Result<Self, PalError>
+    +{static} alloc_zeroed(len, align: usize, huge: HugePagePolicy, numa: NumaAllocHint): Result<Self, PalError>
+    +lock_pages(&mut self): Result<(), PalError>
+    +unlock_pages(&mut self): Result<(), PalError>
+    +as_ptr(&self): *const u8 | as_mut_ptr(&mut self): *mut u8
+    +unsafe parallel_init_base_ptr(&self): *mut u8
+    +len(&self): usize | is_empty(&self): bool
+    +alloc_bytes(&self): usize | align_bytes(&self): usize
+    +tail_pad_bytes(&self): usize
+    +is_huge_page_backed(&self): bool | is_locked(&self): bool
+    +as_uninit_slice(&self): &[MaybeUninit<u8>]
+    +as_uninit_slice_mut(&mut self): &mut [MaybeUninit<u8>]
+    +as_uninit_with_tail_mut(&mut self): &mut [MaybeUninit<u8>]
+    +unsafe assume_init_slice(&self): &[u8]
+    +unsafe assume_init_slice_mut(&mut self): &mut [u8]
+    +drop(&mut self)
+  }
+
+  class MappedFile <<rust, RAII, Send + Sync, 64-bit Mmap>> {
+    -ptr: NonNull<u8>
+    -byte_len: u64
+    -handle: Option<OsPal::RawMappedHandle>
+    .. >4 GiB GGUF / Safetensors · 0 DWORD truncation ..
+    --
+    +{static} unsafe open_readonly(path: &Path): Result<Self, PalError>
+    +byte_len(&self): u64 | is_empty(&self): bool
+    +base_ptr(&self): *const u8
+    +as_bytes(&self): Result<&[u8], PalError>
+    +checked_slice(&self, offset: u64, len: u64): Result<&[u8], PalError>
+    +checked_aligned_slice(&self, offset, len: u64, req_align: usize): Result<&[u8], PalError>
+    +advise(&self, advice: MmapAdvice): Result<(), PalError>
+    +advise_range(&self, offset, len: u64, advice: MmapAdvice): Result<(), PalError>
+    +drop(&mut self)
+  }
+
+  enum MmapAdvice <<rust, enum, repr(u8), 1B, Copy>> {
+    Sequential = 0
+    Random = 1
+    WillNeed = 2
+    DontNeed = 3
+  }
+
+  class JitWxRegion <<rust, RAII, Send + Sync, 32B, align(8), D1 SSOT>> {
+    -ptr: NonNull<u8>
+    -cap_bytes: usize
+    -code_len: usize
+    -sealed: bool
+    .. Strict 1-Shot W^X (sealed begin_write ⇒ WxViolation) ..
+    --
+    +{static} allocate(min_bytes: usize): Result<Self, PalError>
+    +begin_write(&mut self): Result<JitWriteGuard<'_>, PalError>
+    +write_scoped<F>(&mut self, f: F): Result<(), PalError>
+    +write_and_seal(&mut self, machine_code: &[u8]): Result<(), PalError>
+    +is_executable(&self): bool
+    +code_len(&self): usize | capacity_bytes(&self): usize
+    +entry_ptr(&self): Result<NonNull<u8>, PalError>
+    +entry_ptr_at(&self, byte_offset: usize): Result<NonNull<u8>, PalError>
+    +as_executable_bytes(&self): Result<&[u8], PalError>
+    +unsafe as_fn_ptr<F: Copy>(&self): Result<F, PalError>
+    +drop(&mut self)
+  }
+
+  class "JitWriteGuard<'a>" as JitWriteGuard <<rust, RAII, !Send, !Sync, 24B, align(8)>> {
+    -region: &'a mut JitWxRegion
+    -cursor: usize
+    -disarmed: bool
+    -_not_send: PhantomData<*mut ()>
+    .. Apple Silicon APRR thread-local write guard ..
+    --
+    +write_bytes(&mut self, bytes: &[u8]): Result<usize, PalError>
+    +as_writable_slice_mut(&mut self): &mut [u8]
+    +set_written_len(&mut self, len: usize): Result<(), PalError>
+    +written_len(&self): usize
+    +remaining_bytes(&self): usize
+    +seal_executable(mut self): Result<(), PalError>
+    +drop(&mut self)
+  }
+
+  note right of JitWriteGuard
+    **D1 Strict 1-Shot W^X & Panic-Safe APRR**
+    • seal_executable() flushes I-cache and seals permanent RX;
+      re-calling begin_write() returns Err(PalError::WxViolation).
+    • Dropping without seal_executable() triggers jit_abort_write()
+      (restores macOS APRR RX; keeps Linux/Win non-executable).
+  end note
+}
+
+class "sync_topo::NumaNodeId\n(038)" as EXT_NUMA <<external, Copy, 2B>> #F8FAFC;line:94A3B8
+class "pal::OsPal\n(PalMemoryBackend — 037)" as EXT_OSPAL <<external, ZST>> #F8FAFC;line:94A3B8
+enum "pal::PalError\n(037)" as EXT_PALERR <<external, Copy, 24B>> #F8FAFC;line:94A3B8
+
+' Relationships (clean short arrows, zero crossing over package borders)
+Align64 <.. CacheLinePadded : "Linux / Win (64B)"
+Align128 <.. CacheLinePadded : "macOS (128B)"
+
+HugePagePolicy <.. AlignedMemoryBlock : "alloc() >=2MiB THP"
+NumaAllocHint <.. AlignedMemoryBlock : "FirstTouch / Bind / Interleave"
+NumaAllocHint *-- EXT_NUMA : "BindNode"
+MappedFile ..> MmapAdvice : "advise() / advise_range()"
+
+JitWxRegion "1" <-- "0..1" JitWriteGuard : "begin_write() yields &'a mut guard\n(seal_executable() → RX | Drop → abort)"
+
+' Backend delegation to 037
+AlignedMemoryBlock ..> EXT_OSPAL : "alloc / free / lock_memory"
+MappedFile ..> EXT_OSPAL : "map / unmap / advise_mmap"
+JitWxRegion ..> EXT_OSPAL : "jit_alloc / jit_free"
+JitWriteGuard ..> EXT_OSPAL : "jit_begin / seal / abort"
+JitWxRegion ..> EXT_PALERR : "WxViolation / BoundsOverflow"
+
+' Balanced 3-row × 3-column layout
+Align64 -[hidden]down-> Align128
+Align64 -[hidden]right-> CacheLinePadded
+
+HugePagePolicy -[hidden]down-> NumaAllocHint
+HugePagePolicy -[hidden]right-> AlignedMemoryBlock
+AlignedMemoryBlock -[hidden]right-> MappedFile
+MappedFile -[hidden]down-> MmapAdvice
+
+Align128 -[hidden]down-> HugePagePolicy
+CacheLinePadded -[hidden]down-> AlignedMemoryBlock
+AlignedMemoryBlock -[hidden]down-> JitWxRegion
+MmapAdvice -[hidden]down-> JitWriteGuard
+JitWxRegion -[hidden]right-> JitWriteGuard
+
+NumaAllocHint -[hidden]down-> EXT_NUMA
+JitWxRegion -[hidden]down-> EXT_OSPAL
+JitWriteGuard -[hidden]down-> EXT_PALERR
+EXT_NUMA -[hidden]right-> EXT_OSPAL
+EXT_OSPAL -[hidden]right-> EXT_PALERR
+
+legend bottom
+  **Class 039 Invariants (crates/synop-hal/src/pal/memory.rs — 10 Concrete Types + CACHE_LINE_BYTES Re-Export, 0 cfg(target_os))**
+  • **R2 Cache-Line Re-Export & Single 64B Tail-Pad SSOT**: Re-exports pub const CACHE_LINE_BYTES = <OsPal as PalMemoryBackend>::CACHE_LINE_BYTES; AlignedMemoryBlock.tail_pad_bytes (64B SIMD overrun guard) is the single SSOT for 047::NumaSlabPool (0 double padding), with MaybeUninit views & parallel_init_base_ptr() preventing NUMA First-Touch UB.
+  • **64-bit Checked Mmap (R8)**: MappedFile enforces u64 checked_add/checked_sub and checked_aligned_slice() for >4 GiB GGUF / Safetensors weights with zero 32-bit DWORD truncation or alignment violation.
+  • **D1 Strict 1-Shot W^X JIT**: JitWxRegion (32B) and !Send+!Sync JitWriteGuard (24B) enforce permanent RX after sealing (begin_write ⇒ Err(WxViolation)), blocking JIT-spray and matching 139's immutable Arc<JitWxRegion> cache.
+endlegend
+
+@enduml

@@ -1,0 +1,210 @@
+@startuml SynOP_Class_046_Cpu_Async_Stream_Queue_And_Compiled_Kernel
+title SynOP Class 046 — crates/synop-hal/src/cpu/stream.rs (Async CPU Stream Queue, Non-Blocking Timeline Continuation & Compiled Kernel)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+interface "CompiledKernel\n(052::core)" as EXT_COMP_KERN <<external, Any>> #F8FAFC;line:64748B
+interface "ExecutionStream\n(052::core)" as EXT_EXEC_STREAM <<external, Any>> #F8FAFC;line:64748B
+
+package "crates/synop-hal/src/cpu/stream.rs (8 Concrete Types · Lock-Free Vyukov MPSC · D6 Non-Blocking Pooled WaitEvent)" #EFF6FF;line:2563EB {
+
+  class CpuCompiledKernel <<rust, struct, impl CompiledKernel + Any>> #FEF3C7;line:D97706 {
+    -name: Arc<str>
+    -entry: CpuKernelEntry
+    -required_isa: CpuIsaLevel
+    -default_cost: ComputeCostEstimate
+    -denormal_mode: DenormalMode
+    -max_args: u8
+    --
+    +{static} new_static(name, entry, isa, cost, denormal, max_args): Self
+    +entry(&self): &CpuKernelEntry
+    +required_isa(&self): CpuIsaLevel
+    +default_cost(&self): ComputeCostEstimate
+    +denormal_mode(&self): DenormalMode
+    +max_args(&self): u8
+    .. impl CompiledKernel (+ Any) ..
+    +name(&self): &str
+    +as_any(&self): &dyn Any
+  }
+
+  enum CpuKernelEntry <<rust, enum, Clone, AOT or W^X JIT>> #F5F3FF;line:7C3AED {
+    {field} StaticFn { func: unsafe extern "C" fn(*const u64,\n    usize, usize, usize, u32, *const ExecutionContext) }
+    {field} JitWxFn { code_region: Arc<pal::JitWxRegion>,\n    entry_offset: usize }
+    --
+    +is_jit(&self): bool
+    +unsafe as_fn_ptr(&self): unsafe extern "C" fn(...)
+  }
+
+  class CpuStream <<rust, struct, impl ExecutionStream + Any>> #FEF3C7;line:D97706 {
+    -key: StreamKey
+    -partition: CorePartition
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -queue: Arc<CpuStreamQueue>
+    -fork_epoch: pal::ForkEpochStamp
+    --
+    +{static} new(key, partition, prio, lease, queue): Self
+    +stream_key(&self): StreamKey
+    +partition(&self): CorePartition
+    +priority(&self): StreamPriority
+    +lease_kind(&self): StreamLeaseKind
+    +queue(&self): &Arc<CpuStreamQueue>
+    +verify_fork_epoch(&self): Result<(), CpuStreamError>
+    .. impl ExecutionStream (+ Any) ..
+    +key(&self): StreamKey
+    +device(&self): DeviceHandle
+    +priority(&self): StreamPriority
+    +as_any(&self): &dyn Any
+  }
+
+  enum CpuCommand <<rust, enum, 5-Variant FIFO Payload>> #F5F3FF;line:7C3AED {
+    {field} LaunchKernel { entry: CpuKernelEntry, args: SmallVec<[u64; 12]>,\n    total_elems: usize, cost: ComputeCostEstimate,\n    denormal_mode: DenormalMode, ctx: ExecutionContext, timeline_ticket: u64 }
+    {field} CopyMem { src_ptr: usize, dst_ptr: usize, bytes: usize,\n    nt_hint: bool, ctx: ExecutionContext, timeline_ticket: u64 }
+    {field} RecordEvent { timeline_value: u64, pool_slot: u32,\n    record_timestamp: bool }
+    {field} WaitEvent { dep_timeline: Option<Arc<CpuEventTimeline>>,\n    token: HalEventToken }
+    {field} DeferredFreeDrain { up_to_timeline: u64 }
+  }
+
+  class CpuStreamQueue <<rust, struct, Lock-Free Vyukov MPSC FIFO>> #DBEAFE;line:2563EB {
+    -stream_key: StreamKey
+    -partition: CorePartition
+    -lease_kind: StreamLeaseKind
+    -pool: Arc<IsolatedWorkStealingPool>
+    -dispatcher: Arc<AdaptiveCostDispatcher>
+    -event_pool: Arc<CpuEventPool>
+    -timeline: Arc<CpuEventTimeline>
+    -deferred_frees: Arc<PerStreamDeferredQueue<DeferredCpuBuf>>
+    -copy_engine: CpuCopyEngine
+    -metrics: Arc<CpuDeviceMetrics>
+    -head: pal::CacheLinePadded<AtomicUsize>
+    -tail: pal::CacheLinePadded<AtomicUsize>
+    -mask: usize
+    -sequences: Box<[AtomicUsize]>
+    -slots: Box<[UnsafeCell<MaybeUninit<CpuCommand>>]>
+    -drainer_active: AtomicBool
+    -wake_futex: pal::FutexWord
+    -closed: AtomicBool
+    --
+    +{static} new(...): Result<Arc<Self>, CpuStreamError>
+    +timeline(&self): &Arc<CpuEventTimeline>
+    +deferred_frees(&self): &Arc<PerStreamDeferredQueue<DeferredCpuBuf>>
+    +enqueue(self: &Arc<Self>, cmd: CpuCommand): Result<(), CpuStreamError>
+    ~drain_fifo(self: &Arc<Self>)
+    +close_and_drain(&self)
+  }
+
+  class CpuCopyEngine <<rust, struct, Clone, NT-Store + Parallel Copy>> #FEF3C7;line:D97706 {
+    -nt_store_threshold_bytes: usize
+    -parallel_copy_threshold_bytes: usize
+    -cache_line_bytes: usize
+    -simd_vtable: &'static SimdKernelVTable
+    --
+    +{static} new(topo, simd_vtable, nt_override): Self
+    +should_use_nt_store(&self, bytes: usize, nt_hint: bool): bool
+    +unsafe copy_sync(&self, src, dst, bytes, nt_hint, pool, disp, ctx): Result<(), CpuStreamError>
+  }
+
+  enum CpuStreamError <<rust, error, Clone, Eq, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} QueueFull { stream_id: StreamId, capacity: usize }
+    {field} StreamClosed { stream_id: StreamId }
+    {field} ForkedChildStreamInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} WaitTimeout { token: HalEventToken, timeout_ns: u64 }
+    {field} CrossDeviceWaitUnsupported { expected: DeviceHandle, actual: DeviceHandle }
+    {field} InvalidKernelArgs { expected_max: u8, provided: usize }
+    {field} IsaUnsupported { required: CpuIsaLevel, active: CpuIsaLevel }
+    {field} NullCopyPointer { bytes: usize }
+    {field} WorkerPanicked { stream_id: StreamId }
+    {field} Driver(CpuDriverError)
+  }
+
+  class CpuEventTimeline <<rust, struct, 64b Timeline + D6 Continuation>> #DBEAFE;line:2563EB {
+    -next_seq: pal::CacheLinePadded<AtomicU64>
+    -completed: pal::CacheLinePadded<AtomicU64>
+    -wait_futex: pal::CacheLinePadded<pal::FutexWord>
+    -waiter_count: AtomicU32
+    -sticky_error: AtomicU32
+    {field} -waiters: Mutex<SmallVec<[(u64, Arc<CpuStreamQueue>); 2]>>
+    --
+    +{static} new(): Self
+    +allocate_ticket(&self): u64
+    +completed_value(&self): u64
+    +is_reached(&self, target: u64): bool
+    +advance(&self, value: u64)
+    +wait_until(&self, target: u64, timeout_ns: Option<u64>): Result<(), CpuStreamError>
+    +register_continuation(&self, target: u64, queue: Arc<CpuStreamQueue>): bool
+    +take_sticky_error(&self): u32
+  }
+
+  note bottom of CpuEventTimeline
+    **D6 Non-Blocking Pooled WaitEvent Continuation**
+    • When a ""StreamLeaseKind::Pooled"" ""CpuStreamQueue""
+      hits an unsatisfied ""WaitEvent(dep_timeline, token)"",
+      it calls ""dep_timeline.register_continuation(target, queue)"".
+    • If ""true"", the queue parks itself and **releases the pool**
+      **worker immediately** (0 deadlock on 1-worker ""Inspect""/""Io"").
+    • On ""dep_timeline.advance(val)"", ready continuations pop
+      outside the lock and re-submit onto their owning pool.
+    • 64-bit monotonic ""completed"" + 32-bit ""FutexWord"" epoch
+      guarantees **0 wraparound** and 0 syscalls when ""waiter_count == 0"".
+  end note
+}
+
+class "043–045 & 047–048 Contracts\nIsolatedWorkStealingPool | AdaptiveCostDispatcher\nSimdKernelVTable | CpuIsaLevel | DenormalGuard\n047::numa_alloc::DeferredCpuBuf" as EXT_CPU <<external, synop-hal::cpu>> #F8FAFC;line:64748B
+class "PAL (039 / 042) & 053::sync\nJitWxRegion | FutexWord | MonotonicClock\nForkEpochStamp | PerStreamDeferredQueue\nEventPool | HalEventToken (24B)" as EXT_PAL <<external, PAL + 053>> #F8FAFC;line:64748B
+
+' Realizations
+EXT_COMP_KERN <|.. CpuCompiledKernel
+EXT_EXEC_STREAM <|.. CpuStream
+
+' Internal Composition & Structural Links
+CpuCompiledKernel *-- CpuKernelEntry : "entry"
+CpuCommand *-- CpuKernelEntry : "LaunchKernel"
+CpuCommand ..> CpuEventTimeline : "WaitEvent\ndep_timeline"
+
+CpuStream *-- CpuStreamQueue : "Arc<queue>"
+CpuStream ..> CpuStreamError : "verify_fork_epoch()"
+
+CpuStreamQueue *-- CpuCopyEngine : "copy_engine"
+CpuStreamQueue o-- CpuEventTimeline : "Arc<timeline>"
+CpuStreamQueue o-- CpuCommand : "MPSC ring slots"
+CpuStreamQueue ..> CpuStreamError : "QueueFull /\nStreamClosed"
+CpuEventTimeline o-- CpuStreamQueue : "D6 cold-path\nwaiters"
+CpuEventTimeline ..> CpuStreamError : "WaitTimeout"
+CpuCopyEngine ..> CpuStreamError : "NullCopyPointer"
+
+' External Links
+CpuKernelEntry ..> EXT_PAL : "Arc<JitWxRegion>"
+CpuCompiledKernel ..> EXT_CPU : "CpuIsaLevel /\nDenormalGuard"
+CpuCopyEngine ..> EXT_CPU : "&'static SimdKernelVTable\n(SimdKernelVTable::global())"
+CpuStreamQueue ..> EXT_CPU : "pool / dispatcher /\nDeferredCpuBuf"
+CpuStreamQueue ..> EXT_PAL : "PerStreamDeferredQueue\nMonotonicClock::now_ns()"
+CpuStream ..> EXT_PAL : "ForkEpochStamp"
+
+' Balanced 3-Row Grid Layout Hints
+EXT_COMP_KERN -[hidden]right-> EXT_EXEC_STREAM
+CpuCompiledKernel -[hidden]right-> CpuKernelEntry
+CpuKernelEntry -[hidden]right-> CpuStream
+CpuCompiledKernel -[hidden]down-> CpuCommand
+CpuCommand -[hidden]right-> CpuStreamQueue
+CpuStreamQueue -[hidden]right-> CpuCopyEngine
+CpuCommand -[hidden]down-> CpuStreamError
+CpuStreamError -[hidden]right-> CpuEventTimeline
+CpuEventTimeline -[hidden]down-> EXT_PAL
+EXT_CPU -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 046 Invariants (crates/synop-hal/src/cpu/stream.rs — 8 Concrete Types · Reconciled SSOT R7, R8, R9 & D6)**
+  • **D6 Zero-Deadlock Cross-Stream Wait**: CpuEventTimeline::waiters (Mutex<SmallVec<[(u64, Arc<CpuStreamQueue>); 2]>>) + register_continuation(target, queue)
+    parks Pooled streams without blocking pool workers, preventing producer starvation even on 1-worker Inspect/Io partitions.
+  • **R7 / R8 / R9**: RecordEvent timestamps use pal::MonotonicClock::now_ns(); CpuCopyEngine holds &'static SimdKernelVTable (SimdKernelVTable::global(), 0 refcount)
+    for L3/2 NT-store + sfence parallel copies; CpuStreamQueue drains 047::numa_alloc::DeferredCpuBuf from PerStreamDeferredQueue outside all locks upon timeline retirement.
+  • **JIT W^X & Denormal Discipline**: CpuKernelEntry::JitWxFn retains Arc<pal::JitWxRegion> across async launches; each LaunchKernel worker enters 048::DenormalGuard (x86 MXCSR / AArch64 64-bit FPCR) and verifies ForkEpochStamp.
+endlegend
+
+@enduml

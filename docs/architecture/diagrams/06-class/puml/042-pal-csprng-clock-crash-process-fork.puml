@@ -1,0 +1,233 @@
+@startuml SynOP_Class_042_Pal_Csprng_Clock_Crash_Process_Fork
+title SynOP Class 042 — crates/synop-hal/src/pal/system.rs (CSPRNG, Monotonic Clock, Lock-Free ForkGuard, D-State Inspector, Crash Guard & AtomicFs, v1.3)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam classBorderColor #059669
+skinparam classBackgroundColor #DCFCE7
+skinparam packageBorderColor #059669
+skinparam noteBackgroundColor #E2E8F0
+skinparam noteBorderColor #475569
+skinparam arrowColor #334155
+skinparam nodesep 35
+skinparam ranksep 45
+
+package "crates/synop-hal/src/pal/system.rs (10 Concrete Types — 0 cfg(target_os), 0 libc, 0 windows_sys)" #ECFDF5 {
+
+  class ForkEpochStamp <<rust, value, repr(transparent), Copy, 8B>> #DCFCE7;line:059669 {
+    +0: u64
+    .. Embedded in CPU pools & 6 accel contexts ..
+    --
+    +{static} capture(): Self
+    +raw(self): u64
+    +verify_current(self): Result<(), PalError>
+    +is_valid_in_current_process(self): bool
+  }
+
+  class ForkGuard <<rust, ZST, Copy, 0B, Row 13 Lock-Free>> #DCFCE7;line:059669 {
+    {field} -{static} FORK_GENERATION: AtomicU64 (init = 1)
+    {field} -{static} ATFORK_REGISTERED: OnceLock<()>
+    .. 0 Mutex in pre/post-fork hooks (Win32 static no-op) ..
+    --
+    +{static} register_atfork_once()
+    +{static} current_generation(): u64
+    +{static} stamp(): ForkEpochStamp
+    +{static} assert_not_forked(recorded_gen: ForkEpochStamp): Result<(), PalError>
+    +{static} is_stale(recorded_gen: ForkEpochStamp): bool
+    -{static} on_child_post_fork() [extern "C", fetch_add(1, AcqRel)]
+  }
+
+  class ProcessInspector <<rust, ZST, Copy, 0B, Gate 0 §2.2 #3>> #DCFCE7;line:059669 {
+    .. Linux /proc/<pid>/stat parsed via rfind(')') ..
+    .. Safe against spaces & ')' in comm field ..
+    --
+    +{static} current_pid(): u32
+    +{static} inspect_pid(pid: u32): Result<ProcessSnapshot, PalError>
+    +{static} is_alive(pid: u32): Result<bool, PalError>
+    +{static} parse_linux_proc_stat(stat: &str, page_size: u64): Result<(u32, ProcessState, u64), PalError>
+    +{static} parse_linux_voluntary_ctx_switches(status: &str): Option<u64>
+  }
+
+  class ProcessSnapshot <<rust, value, repr(C), Copy, 24B, align(8)>> #DCFCE7;line:059669 {
+    +pid: u32
+    +state: ProcessState
+    +_reserved: [u8; 3]
+    +rss_bytes: u64
+    +voluntary_ctx_switches: u64
+    --
+    +is_kernel_d_state(self): bool
+    +is_zombie(self): bool
+  }
+
+  enum ProcessState <<rust, enum, repr(u8), Copy, 1B>> #F0FDF4;line:16A34A {
+    {field} Running = 0
+    {field} Sleeping = 1
+    {field} UninterruptibleDState = 2
+    {field} Zombie = 3
+    {field} Stopped = 4
+    {field} Unknown = 5
+    --
+    +{static} from_linux_stat_char(state_byte: u8): Self
+    +is_uninterruptible_d_state(self): bool
+    +is_terminal_or_wedged(self): bool
+  }
+
+  class AtomicFs <<rust, ZST, Copy, 0B, Crash-Consistent Commit>> #DCFCE7;line:059669 {
+    .. Csprng nonce + O_EXCL|O_NOFOLLOW + sync + atomic rename + dir_fsync ..
+    .. 0 rm_file window | Explicit boolean-trap-free API (R10 & D3) ..
+    --
+    +{static} write_atomic_full_fsync(target_path: &Path, data: &[u8]): Result<(), PalError>
+    +{static} write_atomic_data_only(target_path: &Path, data: &[u8]): Result<(), PalError>
+    +{static} atomic_rename_full_fsync(src_tmp: &Path, dst_target: &Path): Result<(), PalError>
+    +{static} atomic_rename_data_only(src_tmp: &Path, dst_target: &Path): Result<(), PalError>
+    +{static} dir_fsync_full(dir_path: &Path): Result<(), PalError>
+    +{static} sync_file_handle_full(handle: &OsHandle): Result<(), PalError>
+    +{static} sync_file_handle_data(handle: &OsHandle): Result<(), PalError>
+  }
+
+  class Csprng <<rust, ZST, Copy, 0B, Row 9 Entropy>> #DCFCE7;line:059669 {
+    .. Linux getrandom(2) | Win BCryptGenRandom ..
+    .. macOS CCRandomGenerateBytes (libSystem, 0 Security.framework — D4) ..
+    --
+    +{static} fill_bytes(dst: &mut [u8]): Result<(), PalError>
+    +{static} next_u64(): Result<u64, PalError>
+    +{static} next_nonzero_u64(): Result<NonZeroU64, PalError>
+    +{static} next_u128(): Result<u128, PalError>
+    +{static} next_philox_key(): Result<[u32; 2], PalError>
+  }
+
+  class MonotonicClock <<rust, ZST, Copy, 0B, Row 10 Clock>> #DCFCE7;line:059669 {
+    .. CLOCK_MONOTONIC_RAW | QPC (u128) | mach_continuous_time ..
+    .. rdtsc / cntvct_el0 hardware cycle counter ..
+    --
+    +{static} now_ns(): u64
+    +{static} elapsed_ns(since: InstantNs): u64
+    +{static} deadline_after(timeout: Duration): InstantNs
+    +{static} raw_cpu_cycles(): u64
+  }
+
+  note top of MonotonicClock
+    **R10 / D3 Type Alias (0 Extra Types)**
+    pub type InstantNs = u64;
+    (Non-nominal ns alias; preserves
+    exact 10 concrete types in 042)
+  end note
+
+  class CrashSignalGuard <<rust, struct, RAII, 40B, align(8)>> #DCFCE7;line:059669 {
+    +{static} DEFAULT_SCRATCH_BYTES: usize = 4096
+    -scratch_buf: Box<[u8]>
+    -crash_log_handle: Option<OsHandle>
+    -installed: bool
+    .. SA_ONSTACK|SA_SIGINFO|SA_RESETHAND | Win SEH+VEH ..
+    .. 0 malloc, 0 Mutex, 0 open() in signal handler ..
+    --
+    +{static} install(crash_log_handle: Option<OsHandle>): Result<Self, PalError>
+    +{static} install_with_scratch_size(scratch_bytes: usize, log: Option<OsHandle>): Result<Self, PalError>
+    +{static} is_installed(): bool
+    +{static} crash_recorded(): bool
+    +scratch_capacity_bytes(&self): usize
+    +{static} write_async_signal_safe(raw_handle: u64, bytes: &[u8])
+    +drop(&mut self)
+  }
+
+  class SigAltStack <<rust, struct, RAII, !Send + !Sync, 48B, align(8)>> #DCFCE7;line:059669 {
+    +{static} DEFAULT_STACK_BYTES: usize = 65_536
+    -base_ptr: *mut u8
+    -byte_len: usize
+    -prev_state: [u64; 3]
+    -active: bool
+    -_not_send_sync: PhantomData<*mut u8>
+    .. Per-worker 64 KiB sigaltstack | Win SetThreadStackGuarantee ..
+    --
+    +{static} install_for_current_thread(): Result<Self, PalError>
+    +{static} install_with_size(min_bytes: usize): Result<Self, PalError>
+    +size_bytes(&self): usize
+    +is_active(&self): bool
+    +drop(&mut self)
+  }
+}
+
+package "037 & 041 PAL Boundaries (External References)" #F1F5F9 {
+  class "OsHandle\n(041)" as EXT_HANDLE <<external, repr(transparent), 8B>> #E2E8F0;line:475569 {
+    -0: u64
+  }
+
+  interface "OsPal : PalSystemBackend\n(037 pal/backend.rs)" as EXT_PAL <<external, trait, 0 cfg in 042>> #E2E8F0;line:475569 {
+    {method} +{static} csprng_fill_bytes(dst: &mut [u8]): Result<(), PalError>
+    {method} +{static} monotonic_now_ns(): u64  |  raw_cpu_cycles(): u64
+    {method} +{static} register_atfork_child_hook(child_cb: extern "C" fn())
+    {method} +{static} current_pid(): u32  |  inspect_process(pid: u32)  |  is_process_alive(pid: u32)
+    {method} +{static} install/uninstall_sigaltstack  |  install/uninstall_crash_handlers  |  async_signal_safe_write
+    {method} +{static} atomic_create_exclusive_temp / write_all_handle / sync_file_handle_{full,data}
+    {method} +{static} atomic_replace_rename_{full,data} / dir_fsync_full / best_effort_remove_file
+  }
+
+  enum "PalError\n(037)" as EXT_ERR <<external, error, Copy, 24B>> #E2E8F0;line:475569 {
+    {field} ForkedChildInvalid { expected_gen: u64, actual_gen: u64 }
+    {field} ProcessDead { pid: u32 } | AlreadyExists { raw: i32 } | OsRaw { raw: i32 }
+  }
+}
+
+' Internal Collaborations
+ForkGuard <..> ForkEpochStamp : "stamp() /\nverify_current()"
+ProcessInspector ..> ProcessSnapshot : "inspect_pid()"
+ProcessInspector ..> ProcessState : "parse_linux_proc_stat()"
+ProcessSnapshot *-- ProcessState : "state (1B)"
+AtomicFs ..> Csprng : "next_u128()\ntemp nonce"
+CrashSignalGuard ..> SigAltStack : "runs SA_ONSTACK"
+
+' Downward External Delegation (R1: AtomicFs lives on PalSystemBackend)
+CrashSignalGuard o-- EXT_HANDLE : "crash_log_handle"
+CrashSignalGuard ..> EXT_PAL : "crash_handler hooks"
+SigAltStack ..> EXT_PAL : "sigaltstack hooks"
+AtomicFs ..> EXT_HANDLE : "sync_file_handle_{full,data}"
+AtomicFs ..> EXT_PAL : "atomic_* / dir_fsync_full"
+Csprng ..> EXT_PAL : "csprng_fill_bytes"
+MonotonicClock ..> EXT_PAL : "monotonic_now_ns /\ncycles"
+ForkGuard ..> EXT_PAL : "atfork hook"
+ForkGuard ..> EXT_ERR : "ForkedChildInvalid"
+ProcessInspector ..> EXT_PAL : "inspect_process"
+ProcessInspector ..> EXT_ERR : "ProcessDead"
+
+' Strict 3-Column Stacked Grid forcing 037/041 Boundary Directly Underneath
+ForkEpochStamp -[hidden]right-> ForkGuard
+ForkGuard -[hidden]right-> ProcessInspector
+
+ForkEpochStamp -[hidden]down-> AtomicFs
+ForkGuard -[hidden]down-> Csprng
+ProcessInspector -[hidden]down-> ProcessSnapshot
+
+AtomicFs -[hidden]right-> Csprng
+Csprng -[hidden]right-> ProcessSnapshot
+
+AtomicFs -[hidden]down-> CrashSignalGuard
+Csprng -[hidden]down-> SigAltStack
+ProcessSnapshot -[hidden]down-> ProcessState
+ProcessState -[hidden]right-> MonotonicClock
+
+CrashSignalGuard -[hidden]right-> SigAltStack
+SigAltStack -[hidden]right-> ProcessState
+
+CrashSignalGuard -[hidden]down-> EXT_HANDLE
+SigAltStack -[hidden]down-> EXT_PAL
+ProcessState -[hidden]down-> EXT_PAL
+MonotonicClock -[hidden]down-> EXT_ERR
+
+EXT_HANDLE -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> EXT_ERR
+
+legend bottom
+  **Class 042 Invariants (crates/synop-hal/src/pal/system.rs — 10 Concrete Types, R1 / R10 / D3 / D4)**
+  • **Zero-Link Entropy & Alias-Clean Clock (D3 & D4)**: Csprng calls Linux getrandom(2), Windows BCryptGenRandom, and macOS CCRandomGenerateBytes
+    (libSystem, 0 Security.framework link under GATE-03/06); MonotonicClock exports pub type InstantNs = u64 preserving exact 10 concrete types.
+  • **Lock-Free Post-Fork & D-State Watchdog**: ForkGuard bumps AtomicU64 FORK_GENERATION via pthread_atfork (0 mutexes, Win32 static no-op)
+    guarding CPU pools and all 6 accel drivers; ProcessInspector parses /proc/<pid>/stat via rfind(')') so spaces or ')' never break UninterruptibleDState detection.
+  • **Async-Signal-Safe Crash & Crash-Consistent AtomicFs (R1 & D3)**: SigAltStack (!Send+!Sync, 64 KiB) restores stack_t before unmap; CrashSignalGuard uses
+    pre-allocated 4 KiB scratch with 0 malloc/Mutex; AtomicFs delegates to PalSystemBackend with explicit full_fsync vs data_only methods (0 bool flags, 0 rm_file window).
+endlegend
+
+@enduml

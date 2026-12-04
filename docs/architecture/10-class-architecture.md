@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **36 / 206 Complete (Part 1 `001`–`036` 100% Complete & Visually Verified · Legacy `01-dtype-and-quantization` Retired · Next: Part 2 `037`–`050`)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Part 1 `001`–`036` Complete)** → State/Activity (2)
+> **Status**: **50 / 206 Complete (Part 1 `001`–`036` & Part 2 `037`–`050` 100% Complete & Visually Verified · Legacy `01-dtype-and-quantization` Retired · Next: Part 3 `051`–`071`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Part 1–2 `001`–`050` Complete)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -60,8 +60,8 @@
 | Part | 크레이트 / 영역 | 번호 범위 | 총 장수 | 총 타입 | 상태 |
 | :---: | :--- | :---: | :---: | :---: | :---: |
 | **Part 1** | Foundation (`synop-dtype` · `synop-opschema` · `macros` · `xtask`) | `001`–`036` | 36 | 305 | ✅ `36/36` 완료 (100%) |
-| **Part 2** | L0 HAL Part 1 (`synop-hal::{pal, cpu}`) | `037`–`050` | 14 | 131 | 다음 예정 |
-| **Part 3** | L0 HAL Part 2 (`synop-hal::{core, sync, registry, accel, coll}`) | `051`–`071` | 21 | 198 | 대기 |
+| **Part 2** | L0 HAL Part 1 (`synop-hal::{pal, cpu}`) | `037`–`050` | 14 | 131 | ✅ `14/14` 완료 (100%) |
+| **Part 3** | L0 HAL Part 2 (`synop-hal::{core, sync, registry, accel, coll}`) | `051`–`071` | 21 | 198 | 다음 예정 |
 | **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 191 | 대기 |
 | **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | 대기 |
 | **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | 대기 |
@@ -69,7 +69,7 @@
 | **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 대기 |
 | **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 대기 |
 | **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,872** | **`36/206` 완료 (Part 1 100%)** |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,872** | **`50/206` 완료 (Part 1–2 100%)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -112,24 +112,24 @@
 | **035** | [`035-xtask-codegen-java-panama`](diagrams/06-class/puml/035-xtask-codegen-java-panama.puml) ([PNG](diagrams/06-class/rendered/035-xtask-codegen-java-panama.png)) | `xtask/src/codegen/java.rs` | 7 | ✅ 완료 |
 | **036** | [`036-xtask-codegen-typescript-napi-web`](diagrams/06-class/puml/036-xtask-codegen-typescript-napi-web.puml) ([PNG](diagrams/06-class/rendered/036-xtask-codegen-typescript-napi-web.png)) | `xtask/src/codegen/typescript.rs` | 8 | ✅ 완료 |
 
-### Part 2 — L0 HAL Part 1: 3-OS PAL & Parallel CPU (`037`–`050`, 14장)
+### Part 2 — L0 HAL Part 1: 3-OS PAL & Parallel CPU (`037`–`050`, 14장 · 131타입 — ✅ 100% Complete)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **037** | `037-pal-backend-firewall-and-os-impls` | `crates/synop-hal/src/pal/{backend,linux,windows,macos}.rs` | 11 | 예정 |
-| **038** | `038-pal-sync-topology-pinning-and-env` | `crates/synop-hal/src/pal/sync_topo.rs` | 10 | 예정 |
-| **039** | `039-pal-memory-thp-mmap-and-jit-wx` | `crates/synop-hal/src/pal/memory.rs` | 10 | 예정 |
-| **040** | `040-pal-dynamic-loader-probe-and-path` | `crates/synop-hal/src/pal/loader.rs` | 8 | 예정 |
-| **041** | `041-pal-ipc-handle-transfer-and-async-wait` | `crates/synop-hal/src/pal/ipc.rs` | 10 | 예정 |
-| **042** | `042-pal-csprng-clock-crash-process-fork` | `crates/synop-hal/src/pal/system.rs` | 10 | 예정 |
-| **043** | `043-cpu-driver-topology-and-core-partitions` | `crates/synop-hal/src/cpu/driver.rs` | 9 | 예정 |
-| **044** | `044-cpu-isolated-work-stealing-pool-and-deque` | `crates/synop-hal/src/cpu/pool.rs` | 9 | 예정 |
-| **045** | `045-cpu-cost-dispatcher-sync-barrier-and-waiter` | `crates/synop-hal/src/cpu/dispatch.rs` | 8 | 예정 |
-| **046** | `046-cpu-async-stream-queue-and-compiled-kernel` | `crates/synop-hal/src/cpu/stream.rs` | 8 | 예정 |
-| **047** | `047-cpu-numa-slab-allocator-and-first-touch` | `crates/synop-hal/src/cpu/numa_alloc.rs` | 7 | 예정 |
-| **048** | `048-cpu-simd-dispatch-denormal-and-isa-backends` | `crates/synop-hal/src/cpu/simd.rs` | 11 | 예정 |
-| **049** | `049-cpu-blis-gemm-2d-attention-and-fused-dequant` | `crates/synop-hal/src/cpu/blis.rs` | 11 | 예정 |
-| **050** | `050-cpu-domain-kernels-fft-spike-spmm-deform-sort` | `crates/synop-hal/src/cpu/kernels.rs` | 9 | 예정 |
+| **037** | [`037-pal-backend-firewall-and-os-impls`](diagrams/06-class/puml/037-pal-backend-firewall-and-os-impls.puml) ([PNG](diagrams/06-class/rendered/037-pal-backend-firewall-and-os-impls.png)) | `crates/synop-hal/src/pal/{backend,linux,windows,macos}.rs` | 11 | ✅ 완료 |
+| **038** | [`038-pal-sync-topology-pinning-and-env`](diagrams/06-class/puml/038-pal-sync-topology-pinning-and-env.puml) ([PNG](diagrams/06-class/rendered/038-pal-sync-topology-pinning-and-env.png)) | `crates/synop-hal/src/pal/sync_topo.rs` | 10 | ✅ 완료 |
+| **039** | [`039-pal-memory-thp-mmap-and-jit-wx`](diagrams/06-class/puml/039-pal-memory-thp-mmap-and-jit-wx.puml) ([PNG](diagrams/06-class/rendered/039-pal-memory-thp-mmap-and-jit-wx.png)) | `crates/synop-hal/src/pal/memory.rs` | 10 | ✅ 완료 |
+| **040** | [`040-pal-dynamic-loader-probe-and-path`](diagrams/06-class/puml/040-pal-dynamic-loader-probe-and-path.puml) ([PNG](diagrams/06-class/rendered/040-pal-dynamic-loader-probe-and-path.png)) | `crates/synop-hal/src/pal/loader.rs` | 8 | ✅ 완료 |
+| **041** | [`041-pal-ipc-handle-transfer-and-async-wait`](diagrams/06-class/puml/041-pal-ipc-handle-transfer-and-async-wait.puml) ([PNG](diagrams/06-class/rendered/041-pal-ipc-handle-transfer-and-async-wait.png)) | `crates/synop-hal/src/pal/ipc.rs` | 10 | ✅ 완료 |
+| **042** | [`042-pal-csprng-clock-crash-process-fork`](diagrams/06-class/puml/042-pal-csprng-clock-crash-process-fork.puml) ([PNG](diagrams/06-class/rendered/042-pal-csprng-clock-crash-process-fork.png)) | `crates/synop-hal/src/pal/system.rs` | 10 | ✅ 완료 |
+| **043** | [`043-cpu-driver-topology-and-core-partitions`](diagrams/06-class/puml/043-cpu-driver-topology-and-core-partitions.puml) ([PNG](diagrams/06-class/rendered/043-cpu-driver-topology-and-core-partitions.png)) | `crates/synop-hal/src/cpu/driver.rs` | 9 | ✅ 완료 |
+| **044** | [`044-cpu-isolated-work-stealing-pool-and-deque`](diagrams/06-class/puml/044-cpu-isolated-work-stealing-pool-and-deque.puml) ([PNG](diagrams/06-class/rendered/044-cpu-isolated-work-stealing-pool-and-deque.png)) | `crates/synop-hal/src/cpu/pool.rs` | 9 | ✅ 완료 |
+| **045** | [`045-cpu-cost-dispatcher-sync-barrier-and-waiter`](diagrams/06-class/puml/045-cpu-cost-dispatcher-sync-barrier-and-waiter.puml) ([PNG](diagrams/06-class/rendered/045-cpu-cost-dispatcher-sync-barrier-and-waiter.png)) | `crates/synop-hal/src/cpu/dispatch.rs` | 8 | ✅ 완료 |
+| **046** | [`046-cpu-async-stream-queue-and-compiled-kernel`](diagrams/06-class/puml/046-cpu-async-stream-queue-and-compiled-kernel.puml) ([PNG](diagrams/06-class/rendered/046-cpu-async-stream-queue-and-compiled-kernel.png)) | `crates/synop-hal/src/cpu/stream.rs` | 8 | ✅ 완료 |
+| **047** | [`047-cpu-numa-slab-allocator-and-first-touch`](diagrams/06-class/puml/047-cpu-numa-slab-allocator-and-first-touch.puml) ([PNG](diagrams/06-class/rendered/047-cpu-numa-slab-allocator-and-first-touch.png)) | `crates/synop-hal/src/cpu/numa_alloc.rs` | 7 | ✅ 완료 |
+| **048** | [`048-cpu-simd-dispatch-denormal-and-isa-backends`](diagrams/06-class/puml/048-cpu-simd-dispatch-denormal-and-isa-backends.puml) ([PNG](diagrams/06-class/rendered/048-cpu-simd-dispatch-denormal-and-isa-backends.png)) | `crates/synop-hal/src/cpu/simd.rs` | 11 | ✅ 완료 |
+| **049** | [`049-cpu-blis-gemm-2d-attention-and-fused-dequant`](diagrams/06-class/puml/049-cpu-blis-gemm-2d-attention-and-fused-dequant.puml) ([PNG](diagrams/06-class/rendered/049-cpu-blis-gemm-2d-attention-and-fused-dequant.png)) | `crates/synop-hal/src/cpu/blis.rs` | 11 | ✅ 완료 |
+| **050** | [`050-cpu-domain-kernels-fft-spike-spmm-deform-sort`](diagrams/06-class/puml/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.puml) ([PNG](diagrams/06-class/rendered/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.png)) | `crates/synop-hal/src/cpu/kernels.rs` | 9 | ✅ 완료 |
 
 ### Part 3 — L0 HAL Part 2: Core, 7 Independent Drivers & Collective (`051`–`071`, 21장)
 
@@ -347,3 +347,12 @@
   - 정확 `64B align(64)` `OpDescriptor`, 14×256 16진수 `OpCode(u32)` 대역(`0x0001..=0x0DFF`, `OOT_BASE=0x8000`), `CoreOpTableView::pin_core_op_table()`, ARM64 TBI/MTE 안전 8B `SymDim`, `NonZeroU32` 핸들(`ShardingSpecId`/`PathId`/`AliasGroupId`) 및 공용 `RegionId`, `OpMeta`/`SymDimResolver` DIP, 피연산자별 `fp32_coord_operand_mask: u16`을 내장한 12B `FiveAxisNumericPolicy`, Rust↔C99 1:1 32B `ExecutionContext`(`scope_id`+`max_workspace_mib`), 88B `DeviceCapabilitiesSummary`, 6개 핵심 SSA 도메인(`014`–`019`)과 8개 `ADR-018`/`ADR-019` 도메인(`020`–`027`, `DegreeDispatchHint` 정식 enum, `[Option<NonZeroU32>; 4]`, non-`repr(C)` `Option<T>` 속성)을 완결하였다.
 - **`crates/synop-opschema-macros` & `xtask/src/codegen/` (`028`–`036`, 9장 · 71타입)**:
   - 무상태 증분 안전 `define_opset!` 파서·검증기(`OpCodeRangePolicy`·`FlagCoherenceRule`·`SsaPurityRule`·`AbiStabilityRule`)·이미터(`E0084` 안전 `OpCodeEnumEmitter` + 전수 `SCHEMA_AST_RECORDS`)와 단일 AST 4-언어 + WASM 코드젠(`include/synop.{h,hpp}`, LP64+LLP64 이중 `clang -std=c99 -pedantic`, 무-raw-C99-`enum`, `≤512` 3-OS Export Map, `-fno-rtti -fno-exceptions` 8B C++20, PEP 703 `gil_used=false` Python, JDK 22 Panama FFM, Node-API v9 `napi-rs` + `ops-core` 전용 `@synop-rs/synop-web`)을 완결하였다.
+
+### §5.2 Part 2 — L0 HAL Part 1: 3-OS PAL & 1st-Class Parallel CPU (`037`–`050`, 14장 · 131타입 — ✅ 100% Complete)
+- **`crates/synop-hal/src/pal/` (`037`–`042`, 6장 · 59타입, `GATE-02` 외부 `#[cfg(target_os)]` 0줄)**:
+  - 단일 OS 셀렉터 `pub type OsPal = LinuxPal | WindowsPal | MacOsPal` 아래 6개 서브-트레이트(`PalSyncBackend`[+`ThreadMeta`] · `PalTopologyBackend` · `PalMemoryBackend` · `PalLoaderBackend` · `PalIpcBackend` · `PalSystemBackend`[+`AtomicFs`])와 24B `Copy` `PalError`를 고정하였다.
+  - `CacheLinePadded<T>`는 `[<OsPal as PalMemoryBackend>::OsCacheLineAlign; 0]` 제로-길이 배열로 0-`#[cfg]` Apple Silicon 128B / Linux·Windows 64B 정렬과 `const fn new`를 동시 달성하며, `CACHE_LINE_BYTES` 재수출 및 `AlignedMemoryBlock.tail_pad_bytes`(64B SIMD 가드) 단일 소유, 엄격 1-shot W^X `JitWxRegion`(32B) + `!Send+!Sync` `JitWriteGuard`(24B), 136B `Copy` 1,024코어 `AffinityMask`, `OnceLock` 불변 `PalEnvReader`, TOCTOU 차단 `DriverProbeResult`, ZIP-Slip/UNC/symlink 방어 `PathNormalizer`, macOS bit-63 Mach 포트 태깅 8B `OsHandle` · `LocalSecureIpc` · Windows 64-핸들 `AsyncWaitSet`, `CCRandomGenerateBytes` `Csprng` · 락프리 `ForkGuard` · `rfind(')')` `ProcessInspector` · 64 KiB `SigAltStack` · 명시적 full/data `AtomicFs`를 완결하였다.
+- **`crates/synop-hal/src/cpu/` (`043`–`050`, 8장 · 72타입, `GATE-03` OpenMP/전역 `rayon`/정적 `libnuma`/FFTW/MKL/CUB/Thrust 0건)**:
+  - Dyn-compatible `CpuDevice`(`HardwareDevice` 0 `E0191`) + 3-파티션 `CorePartition::{Inference, Inspect, Io}` + `Option<AffinityMask>`(`< 3`-코어 QoS 폴백) + Drop-Safe `CpuBuffer`(`PerStreamDeferredQueue<DeferredCpuBuf>` 연계)를 고정하였다.
+  - `IsolatedWorkStealingPool` + 64B SBO `PoolTask`(락 외부 `run`/`drop`) + Miri/TSan 무경합 `[AtomicU64; 8]` 에폭 `ChaseLevRing` + 3-상태 `SyncBarrier`(`Active→Waking→Released` + Dekker `SeqCst` + `wake_phase_done` + `Drop::wait()`) + 50μs 어댑티브 `WorkerParker` + 1-워커 파티션 데드락 방지 콜드패스 continuation 내장 `CpuEventTimeline` + Vyukov MPSC `CpuStreamQueue`를 완결하였다.
+  - 32-클래스 `NumaSlabPool` · 2 MiB THP 병렬 `FirstTouchInitializer` · `WorkerScratchArena`/`ArenaLease<'a>`, 다운그레이드 전용 `IsaCapabilityProbe` · 전체 64-bit `FPCR`/`MXCSR` `DenormalGuard` · `&'static SimdKernelVTable` · 안정 Rust `asm!` `VlaSveRvvBackend`, 5-루프 `BlisGemmEngine` · L2 `B_pack` 온더플라이 `FusedDequantPacker`(0B `O(K·N)` 중간 버퍼) · 128B `OnlineSoftmaxTileState` 2D `CpuTiledAttention2D`(0 `O(S²)`), 그리고 7개 1급 도메인 커널(`CpuStockhamFftEngine` · `CpuSpikeMatMulKernel` · `CpuGraphSpmmKernel` · `CpuDeformableKernel` · `CpuScanSortKernel` · `CpuTemporalScanKernel` · `CpuRaggedEmbedKernel`)을 완결하였다.
