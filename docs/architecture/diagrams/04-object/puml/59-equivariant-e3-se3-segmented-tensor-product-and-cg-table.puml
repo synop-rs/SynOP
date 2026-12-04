@@ -1,0 +1,68 @@
+@startuml SynOP_Object_59_Equivariant_E3_Se3_SegmentedTensorProduct_And_CgTable
+title SynOP Object 59 — Equivariant E(3)/SE(3) (SegmentedTensorProduct Packed Irreps & Sparse Clebsch-Gordan Table, t = mol_step 16, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Packed Irreps Node Features & FP32 3D Spherical Harmonics (r_ij)" #E0F2FE {
+  object "irreps_x : PackedIrrepsTensor(Node Features)" as IRRX #FFFFFF {
+    irreps_spec = "64x0e + 32x1o + 16x2e" (l_max = 2)
+    channel_math = 64*(2*0+1) + 32*(2*1+1) + 16*(2*2+1) = 240 Contiguous (0 Pad)
+    storage = [|V|=8_192, 240] FP32 (7.5 MiB)
+  }
+
+  object "sph_harm : SphericalHarmonics(r_ij, FP32)" as SPH #FFFFFF {
+    radius_graph = |E| = 131_072 Atomic Pairs (Built via 01b::SpatialIndexOps)
+    y_lm_tensor = [131_072, 1 + 3 + 5 = 9] FP32 (l = 0, 1, 2)
+    coord_guard = 01b::OpFlags(FP32_COORD_REQUIRED) — Zero BF16 Rotation Drift
+  }
+
+  IRRX -[hidden]right-> SPH
+}
+
+package "Precomputed Sparse Clebsch-Gordan Table & Fused 07::SegmentedTensorProduct" #DCFCE7 {
+  object "cg_tbl : ConstSparseClebschGordanTable(l_max=2)" as CGT #FEF9C3 {
+    selection_rules = |l1-l2| <= l3 <= l1+l2 | m1+m2 == m3 | p1*p2 == p3
+    sparsity = 41 Non-Zero Triples vs 729 Dense (94.4% Zero Entries Eliminated)
+    residency = Static .rodata / GPU Constant Cache (0B Runtime Rebuild)
+  }
+
+  object "seg_tp : 07::SegmentedTensorProduct(01b::segmented_tp)" as STP #FFFFFF {
+    fused_kernel = Sparse CG + Radial MLP W(r_ij) + 04::gSpMM Neighbor Scatter
+    dense_cg_hbm = 0B (Eliminates [131_072, 9, 9, 9] = 364.5 MiB Dense Scratch)
+    double_bwd = Analytical Equivariant Double-Backward (Forces = -dE/dr_i, 08::VJP)
+  }
+
+  CGT --> STP : "41 sparse CG triples\nin constant cache"
+  CGT -[hidden]right-> STP
+}
+
+package "Equivariant Node Output & Conservative Force-Field Invariant" #F1F5F9 {
+  object "eq_out : EquivariantOutput & ConservativeForces" as EQO #FFFFFF {
+    out_irreps = [8_192, 240] ("64x0e + 32x1o + 16x2e")
+    equivariance_err = ||f(R*x) - D(R)*f(x)||_inf < 1e-6 (Exact E(3)/SE(3) Conservation)
+    physics_output = Invariant Energy E (0e Scalar) -> Conservative Forces F_i = -dE/dr_i (1o)
+  }
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+IRRX --> CGT : "resolves allowed\n(l1, l2 -> l3) paths"
+SPH --> STP : "supplies Y_lm [|E|, 9]\n& radial W(r_ij)"
+STP --> EQO : "accumulates [8_192, 240]\nnode irreps"
+
+' Compact Vertical Stacking (< 3600px Width)
+IRRX -[hidden]down-> CGT
+SPH -[hidden]down-> STP
+CGT -[hidden]down-> EQO
+STP -[hidden]down-> EQO
+
+legend bottom
+  **Atomic Snapshot 59 Invariants (ADR-018 Equivariant E(3)/SE(3) — 01b::SpatialIndexOps / 07::SegmentedTensorProduct / 08::VJP)**
+  • **Zero-Pad Packed Irreps**: **"64x0e + 32x1o + 16x2e"** packs **64 + 96 + 80 = 240** contiguous channels with **0B** padding while **FP32_COORD_REQUIRED** shields **r_ij** and **Y_lm** from BF16 rotation drift.
+  • **94.4% Sparse CG Contraction**: Static constant-cache Clebsch-Gordan table retains only **41/729** selection-rule entries, eliminating **364.5 MiB** of dense **[|E|, 9, 9, 9]** scratch HBM.
+  • **Conservative Force-Field Double-Backward**: Fused **segmented_tp + gSpMM** supports analytical double-backward inside **08::VJP** to compute exact **F_i = -dE/dr_i** forces with **< 1e-6** equivariance error.
+endlegend
+
+@enduml

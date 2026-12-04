@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–19 Complete (`01`–`57` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–19: `01`–`57` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–20 Complete (`01`–`60` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–20: `01`–`60` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–19 (`01`–`57`, Complete: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1)
+### 2.1 Completed Atomic Views — Waves 1–20 (`01`–`60`, Complete: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -80,16 +80,19 @@
 | **55** | **SNN (`BitPacked1` 32×, Pure Functional `SpikingStateSlot`, `SurrogateGrad` & Online `e-prop`)** | [puml](diagrams/04-object/puml/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.puml) | [png](diagrams/04-object/rendered/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.png) | `t = snn_t 64` | `01` · `07`–`08` · `13` · `19`–`20` | `ADR-018` · `INV-5` |
 | **56** | **GNN (Immutable Dual `CSR/CSC` `GraphTopology`, METIS `GraphNeighborSampler` & Fused `gSDDMM+gSpMM`)** | [puml](diagrams/04-object/puml/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.puml) | [png](diagrams/04-object/rendered/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.png) | `t = gnn_mb 42` | `03`–`06` · `19`–`20` | `ADR-018` · `INV-5` |
 | **57** | **Deformable CNN/Attention (`DCNv4` `NHWC` + `FP32_COORD_REQUIRED`) & 3D `SparseVoxelGrid`** | [puml](diagrams/04-object/puml/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml) | [png](diagrams/04-object/rendered/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.png) | `t = vis_step 88` | `01b` · `04` · `07`–`08` · `13` · `19` | `ADR-018` |
+| **58** | **Spectral FFT/FNO (`pal::DynamicLib` `cuFFT`/Stockham, Plan Cache & Complex Mode Truncation)** | [puml](diagrams/04-object/puml/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.puml) | [png](diagrams/04-object/rendered/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.png) | `t = pde_step 32` | `01b` · `02`–`03` · `05`–`06` · `08` | `ADR-018` · `ADR-019` · `GATE-03` |
+| **59** | **Equivariant `E(3)/SE(3)` (`SegmentedTensorProduct` Packed Irreps & Sparse Clebsch-Gordan Table)** | [puml](diagrams/04-object/puml/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.puml) | [png](diagrams/04-object/rendered/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.png) | `t = mol_step 16` | `01b` · `04` · `07`–`08` | `ADR-018` |
+| **60** | **`TemporalScanOps` 3-Mode Unification (Sequential Revolve, Chunkwise SSD/DeltaNet/TTT & `dp_scan`)** | [puml](diagrams/04-object/puml/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml) | [png](diagrams/04-object/rendered/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.png) | `t = L 8192` | `01b` · `08`–`09` · `13`–`14` | `ADR-019` |
 
-### 2.2 Waves 20–21 — `ADR-018` / `ADR-019` Final 7 Views (`58`–`64`, Scheduled)
+### 2.2 Final Wave 21 — `ADR-018` / `ADR-019` Final 4 Views (`61`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **`ADR-018` / `ADR-019` Tail (`58`–`64`)** | `58`–`64` | 7 | `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
+| **`ADR-018` / `ADR-019` Final (`61`–`64`)** | `61`–`64` | 4 | `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.57)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.60)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -352,3 +355,15 @@
 ### 3.57 Deformable CNN/Attention (`DCNv4` `NHWC` + `FP32_COORD_REQUIRED`) & 3D `SparseVoxelGrid` (`57`, `t = vis_step 88`)
 - **다이어그램**: [57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml](diagrams/04-object/puml/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml) ([PNG](diagrams/04-object/rendered/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.png))
 - **FP32 좌표 핀닝 · Zero-`im2col` · 3D Submanifold Conv**: `07::PathRegistry`가 `offset_proj`를 분리 등록하고 `FP32_COORD_REQUIRED`로 BF16/FP8 좌표 드리프트를 차단하며 `NHWC` 퓨전으로 288 MiB `im2col` 스크래치를 제거한다. 우측 3D 경로는 0.19% 점유 `SparseVoxel3D`(128k 활성 복셀)에 GPU 평탄 해시 27-오프셋 Rulebook `implicit_sparse_gemm`을 적용해 16.0 GiB 밀집 할당과 공간 팽창을 0으로 유지한다.
+
+### 3.58 Spectral FFT/FNO (`pal::DynamicLib` `cuFFT`/Stockham, Plan Cache & Complex Mode Truncation) (`58`, `t = pde_step 32`)
+- **다이어그램**: [58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.puml](diagrams/04-object/puml/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.puml) ([PNG](diagrams/04-object/rendered/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.png))
+- **무-컴파일링크 동적 FFT & FNO 복소 절단**: L0가 `02::pal::DynamicLib`으로 `libcufft`/`libhipfft`를 동적 로딩하고 Stockham SIMD CPU/Metal/Vulkan 폴백을 제공한다(`GATE-03`). 정수 키 LRU `06::SpectralPlanCache`가 32 MiB 풀 슬랩을 재사용하며, FNO가 `256×129 → 32×32` 저주파 모드(4 MiB `C64`, 32.25× 압축)만 축약한 뒤 `rfft_nd ↔ irfft_nd` 해석 에르미트 수반으로 미분한다.
+
+### 3.59 Equivariant `E(3)/SE(3)` (`SegmentedTensorProduct` Packed Irreps & Sparse Clebsch-Gordan Table) (`59`, `t = mol_step 16`)
+- **다이어그램**: [59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.puml](diagrams/04-object/puml/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.puml) ([PNG](diagrams/04-object/rendered/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.png))
+- **Zero-Pad Irreps & 94.4% 희소 CG 수축**: `"64x0e + 32x1o + 16x2e"`(240채널 무패딩)와 `FP32_COORD_REQUIRED` 구면조화 $Y_l^m$ 위에서 `.rodata`/상수 캐시 희소 Clebsch-Gordan 테이블(41/729 비영 엔트리)을 `segmented_tp + gSpMM`으로 융합해 364.5 MiB 밀집 스크래치를 제거하고 이중 역전파로 보존력 $F_i = -\partial E/\partial r_i$를 산출한다.
+
+### 3.60 `TemporalScanOps` 3-Mode Unification (Sequential Revolve, Chunkwise SSD/DeltaNet/TTT & `dp_scan`) (`60`, `t = L 8192`)
+- **다이어그램**: [60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml](diagrams/04-object/puml/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml) ([PNG](diagrams/04-object/rendered/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.png))
+- **단일 `09::RegionId(Scan)` 3-모드 통합**: 비결합 순차 `fused_scan`(Binomial Revolve 13개 체크포인트, 630× 절감), Mamba-2 SSD/Gated DeltaNet/RWKV-7/TTT용 `128×64` Tensor-Core 청크 + 7단계 Blelloch 병렬 스캔, 음성 CTC/RNN-T용 FP32 Log-Semiring `dp_scan`을 단일 IR로 통합해 `08::SplitVjpBundle` 및 `14::PagedStatePool` $O(1)$ 디코드와 직결한다.

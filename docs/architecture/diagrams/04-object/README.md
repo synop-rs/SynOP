@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–19 Complete (`01`–`57` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1 / 64 Atomic Views Planned)
+> **Status**: Waves 1–20 Complete (`01`–`60` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2 / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`57` — Waves 1–19: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1)
+## Completed Atomic Views (`01`–`60` — Waves 1–20: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 2)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -66,6 +66,9 @@
 | **55** | `ADR-018` SNN | **SNN (`BitPacked1` 32×, Pure Functional `SpikingStateSlot`, `SurrogateGrad` & Online `e-prop`)** | [puml](puml/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.puml) | [png](rendered/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.png) | `t = snn_t 64` | 순수 함수형 `SpikingNeuron`(`0 self.v`), 64 KiB `BitPacked1` 32× 절감, Add-Only `spike_matmul`(95.8% 제로 스킵), `ATan` Surrogate+Revolve & $O(1)$ `LocalEligibilityTrace`(`e-prop`/`20::WF_BIO`) + `19` 항상성 가드 (`ADR-018`) |
 | **56** | `ADR-018` GNN | **GNN (Immutable Dual `CSR/CSC` `GraphTopology`, METIS `GraphNeighborSampler` & Fused `gSDDMM+gSpMM`)** | [puml](puml/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.puml) | [png](rendered/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.png) | `t = gnn_mb 42` | METIS/Halo `20::WF_GNS` + `05` UVA/RDMA 피처 스토어, 불변 이중 `CSR/CSC` `GraphTopology`(0B 복사), `gSDDMM+gSpMM` 퓨전(256 MiB `[|E|,d]` 제거), 차수 인식 워프 로드밸런싱 + 과평활 가드 (`ADR-018`) |
 | **57** | `ADR-018` Vision/3D | **Deformable CNN/Attention (`DCNv4` `NHWC` + `FP32_COORD_REQUIRED`) & 3D `SparseVoxelGrid`** | [puml](puml/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml) | [png](rendered/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.png) | `t = vis_step 88` | `PathRegistry` `offset_proj` FP32 고정(`FP32_COORD_REQUIRED`) + Zero-`im2col` `NHWC`(288 MiB 절감) + 단일 패스 FP32 역전파/OOB 가드, 0.19% 점유 3D `SparseVoxel3D` 27-오프셋 Rulebook `implicit_sparse_gemm` (`ADR-018`) |
+| **58** | `ADR-018/019` Spectral | **Spectral FFT/FNO (`pal::DynamicLib` `cuFFT`/Stockham, Plan Cache & Complex Mode Truncation)** | [puml](puml/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.puml) | [png](rendered/58-spectral-fft-fno-plan-cache-and-complex-mode-truncation.png) | `t = pde_step 32` | `pal::DynamicLib` 동적 `cuFFT`/`hipFFT` + Stockham SIMD(`GATE-03`), 정수 키 LRU `SpectralPlanCache`(32 MiB 슬랩), `k_max=32×32` 32.25× 복소 절단, `rfft_nd ↔ irfft_nd` 해석 에르미트 수반 (`ADR-018`/`019`) |
+| **59** | `ADR-018` Equivariant | **Equivariant `E(3)/SE(3)` (`SegmentedTensorProduct` Packed Irreps & Sparse Clebsch-Gordan Table)** | [puml](puml/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.puml) | [png](rendered/59-equivariant-e3-se3-segmented-tensor-product-and-cg-table.png) | `t = mol_step 16` | `"64x0e+32x1o+16x2e"` 240채널 Zero-Pad Irreps, `FP32_COORD_REQUIRED` 구면조화, 상수 캐시 희소 CG(41/729 = 94.4% 제거, 364.5 MiB 절감), 보존력 $F_i = -\partial E/\partial r_i$ 이중 역전파 (`ADR-018`) |
+| **60** | `ADR-019` Scan | **`TemporalScanOps` 3-Mode Unification (Sequential Revolve, Chunkwise SSD/DeltaNet/TTT & `dp_scan`)** | [puml](puml/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.puml) | [png](rendered/60-temporal-scan-ops-3mode-ssd-deltanet-ttt-and-dp-scan.png) | `t = L 8192` | 단일 `09::RegionId(Scan)` 아래 3-모드 통합: Mode 1 Binomial Revolve(13 ckpt, 630× 절감), Mode 2 128×64 Tensor-Core SSD+7단계 Blelloch 스캔, Mode 3 FP32 Log-Semiring `dp_scan` + `14::PagedStatePool` (`ADR-019`) |
 
-## Scheduled Atomic Waves (`58`–`64` — Waves 20–21: `ADR-018` / `ADR-019` Final 7 Views)
-- **`ADR-018` / `ADR-019` Tail (`58`–`64`)**: `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding`
+## Scheduled Final Wave (`61`–`64` — Wave 21: Final 4 Views to 64/64 Completion)
+- **`ADR-018` / `ADR-019` Final 4 (`61`–`64`)**: `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding`

@@ -1,0 +1,71 @@
+@startuml SynOP_Object_60_TemporalScanOps_3Mode_Ssd_DeltaNet_Ttt_And_DpScan
+title SynOP Object 60 — TemporalScanOps 3-Mode Unification (Sequential Revolve, Chunkwise SSD/DeltaNet/TTT & Log-Semiring dp_scan, t = L 8192, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Foundation 01b::TemporalScanOps & L3a 09::RegionId(Scan) — Single Structured SSA Primitive" #DBEAFE {
+  object "tscan_ir : 01b::TemporalScanOps & 09::RegionId(Scan)" as TSIR #FFFFFF {
+    sequence = L = 8_192 Tokens | chunk_size = 64 (128 Chunks) | batch = 16
+    state_contract = Explicit Functional StateSlot in 13::StateBank (Zero Mutable Self-State)
+    ir_lowering = 1 First-Class Structured Scan Region (0 Python Loop Unroll Explosion)
+  }
+}
+
+package "3 Specialized Hardware Lowerings Under One SSA Region (ADR-019)" #FEF9C3 {
+  object "mode_seq : Mode 1: Sequential fused_scan" as MSEQ #FFFFFF {
+    workloads = Nonlinear ALIF SNN / GRU / LSTM
+    memory_opt = 08::REMAT Binomial Revolve (13 Ckpts vs 8_192 = 630x Savings)
+    execution = Register-Resident Fused Loop (0 Per-Step Kernel Launch)
+  }
+
+  object "mode_ssd : Mode 2: Chunkwise SSD / AssocScan" as MSSD #DCFCE7 {
+    workloads = Mamba-2 SSD / Gated DeltaNet / RWKV-7 / TTT
+    intra_chunk = 128 Chunks x 64 -> Tensor-Core BF16 MatMul (100% TC Util)
+    inter_chunk = Blelloch Parallel Scan Over 128 Chunk States (7 Steps, O(log C))
+  }
+
+  object "mode_dp : Mode 3: Log-Semiring dp_scan" as MDP #FFF7ED {
+    workloads = Speech Alignment CTC / RNN-Transducer Loss
+    semiring = (logsumexp, +) Strictly FP32 (0 BF16 Underflow / NaN)
+    adjoint = Analytical Forward-Backward Log-Space VJP (08::VJP)
+  }
+
+  MSEQ -[hidden]right-> MSSD
+  MSSD -[hidden]right-> MDP
+}
+
+package "Unified Autograd & Streaming Serving Convergence (L3a 08 + L5 14)" #F1F5F9 {
+  object "scan_out : Unified Output & Streaming StateSlot" as SOUT #FFFFFF {
+    train_compat = 08::SplitVjpBundle (I / W) Compatible Across All 3 Scan Modes
+    serve_cohost = L5 14::PagedStatePool Co-Hosts Fixed-Size H_t With Attention KV (0 Recompute)
+    step_decode = O(1) Per-Token Recurrent Step Without Sequence Re-Scan
+  }
+}
+
+' Cross-Package Diamond (Symmetrical 1 -> 3 -> 1, Zero Crossing Arrows)
+TSIR --> MSEQ : "non-associative\n+ Binomial Revolve"
+TSIR --> MSSD : "associative / chunked\n128x64 Tensor-Core"
+TSIR --> MDP : "log-semiring DP\nFP32 forward-backward"
+MSEQ --> SOUT : "revolve VJP"
+MSSD --> SOUT : "chunked H_t + VJP"
+MDP --> SOUT : "log-space loss + VJP"
+
+' Compact Vertical Stacking (< 3600px Width)
+TSIR -[hidden]down-> MSEQ
+TSIR -[hidden]down-> MSSD
+TSIR -[hidden]down-> MDP
+MSEQ -[hidden]down-> SOUT
+MSSD -[hidden]down-> SOUT
+MDP -[hidden]down-> SOUT
+
+legend bottom
+  **Atomic Snapshot 60 Invariants (ADR-019 TemporalScanOps — 01b::TemporalScanOps / 08::REMAT / 09::RegionId / 14::PagedStatePool)**
+  • **Single Structured Scan IR**: Unifies sequential **fused_scan**, **parallel_associative_scan / SSD**, and log-semiring **dp_scan** under one **09::RegionId** with **0** Python loop unrolling.
+  • **Hardware-Optimal 3-Mode Lowering**: **Mode 1** saves **630x** activation HBM via Binomial Revolve (**13** ckpts for **L=8,192**); **Mode 2** hits **100%** Tensor-Core utilization via **128x64** chunk MatMul + 7-step Blelloch scan; **Mode 3** enforces **FP32** log-semiring precision.
+  • **Seamless Train <-> Serve Continuity**: All 3 modes integrate with **08::SplitVjpBundle** for training and **14::PagedStatePool** for **O(1)** recurrent streaming decode.
+endlegend
+
+@enduml
