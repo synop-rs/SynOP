@@ -1,0 +1,77 @@
+@startuml SynOP_Object_48_L6_ControlPlane_PolicyGuard_And_Atomic_Tx_Rollback
+title SynOP Object 48 — L6 ControlPlaneRuntime, PolicyGuardEngine & ControlTransaction Atomic Commit / Rollback (t = tx 12, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L6 19::ControlPlaneRuntime (mTLS/UDS) & PolicyGuardEngine — Observe -> Decide" #DBEAFE {
+  object "cprt_12 : 19::ControlPlaneRuntime" as CPRT #FFFFFF {
+    rpc_plane = mTLS / Mode-0600 UDS Binary RPC (0 Plaintext HTTP / 0 py-spy, C14)
+    health_fsm = EpochHealthFsm { comm_epoch: 3, state: Healthy, abort_dump_done: false }
+    observed = L3b 12::repr(C) Report (SQNR = 16.2 dB, EffRank Drop)
+  }
+
+  object "pg_eng : 19::PolicyGuardEngine" as PG #FFFFFF {
+    matched_rule = SqnrFloorGuard (16.2 dB < 20.0 dB on blocks.18..31.mlp.*)
+    emitted_action = ControlAction::SetStorageFormat(F8E4M3FN -> BF16)
+    domain_guards = Param Rank / Grad Conflict / SNN Homeostasis / Deform OOB (ADR-018)
+  }
+
+  CPRT --> PG : "evaluates repr(C)\nGuardRules"
+  CPRT -[hidden]right-> PG
+}
+
+package "L1 Pre-Action DMA Snapshot Ring & L6 19::ControlTransactionManager Atomic FSM" #FEF9C3 {
+  object "snap_ring : 05::PinnedStagingRing(PreAction)" as SNAP #FFFFFF {
+    owner_boundary = L1 Pure DMA Ring (K=3 Slots, 0% Persistence Logic in L1, INV-5)
+    dma_fence = HalEventToken(Cuda:0, stream=6, tl=14_020, 24B Copy)
+    snapshot_payload = L4 IWeightBufferView + L6 ParamPath StateSlot + LossScaleState
+  }
+
+  object "txm_12 : 19::ControlTransactionManager" as TXM #FFFFFF {
+    tx_id = ControlTxId(12) | phase = Begin -> Snapshot -> Applied -> MicroProbeVerified
+    apply_path = 19::PHDSP -> 13::PathPrecisionEntry + 09::INeuralJit Recompile
+    micro_probe = L3b 12::repr(C) Verification Probe (Post-Action SQNR / Rank / NaN)
+  }
+
+  TXM --> SNAP : "1. Pre-Action Snapshot\n(before apply)"
+  SNAP -[hidden]right-> TXM
+}
+
+package "Atomic Resolution — Instant Rollback Path vs Committed Version + Immutable Audit" #DCFCE7 {
+  object "rb_branch : InstantRollback(If Probe Fails)" as RB #FEE2E2 {
+    trigger = Post-Action SQNR < 20.0 dB || NaN Detected
+    restore_action = Restores L4 Weights + L6 StateSlot + LossScaleState from v12
+    tx_phase = ControlTxPhase::RolledBack(12) (Zero Silent Divergence)
+  }
+
+  object "cm_audit : AtomicCommit(v13) & 19::DeterministicAuditLogger" as CM #FFFFFF {
+    trigger = Verification Micro-Probe Passed (SQNR = 31.8 dB, NaN = 0)
+    commit_action = 19::CKPTM Promotes Immutable v13 (parent_version_id = 12)
+    audit_sink = Immutable Arrow / Parquet (Step-Stamped Decision + GroupUid, C13)
+  }
+
+  RB -[hidden]right-> CM
+}
+
+' Cross-Package Flow (Strict Vertical Lanes, Zero Crossing Arrows)
+PG --> TXM : "emits ControlAction\n(tx_id = 12)"
+SNAP --> RB : "fail branch:\ninstant restore v12"
+TXM --> CM : "pass branch:\natomic commit v13 + audit"
+
+' Compact Vertical Stacking (< 3600px Width)
+CPRT -[hidden]down-> SNAP
+PG -[hidden]down-> TXM
+SNAP -[hidden]down-> RB
+TXM -[hidden]down-> CM
+
+legend bottom
+  **Atomic Snapshot 48 Invariants (L6 19::CPRT / PGENG / TXM / ALOG + L1 05::PinnedStagingRing — INV-5 / ADR-006 / ADR-014)**
+  • **Hardened Binary Control Plane (C14)**: **ControlPlaneRuntime** uses mTLS / mode-0600 UDS binary RPC with epoch-rearmable **EpochHealthFsm** (**0** plaintext HTTP, **0** **popen(py-spy)**).
+  • **Closed-Loop Atomic Transaction (C9)**: **ControlTransactionManager** captures a **HalEventToken**-fenced **PinnedStagingRing** pre-snapshot before **19::PHDSP** mutates **13::PathPrecisionEntry**, then verifies via L3b **repr(C)** micro-probe.
+  • **Instant Rollback or Immutable Promotion**: Failing probes restore L4 weights + L6 **StateSlot** + **LossScaleState** atomically (**v12**); passing probes promote immutable **v13** and log to Arrow/Parquet **DeterministicAuditLogger**.
+endlegend
+
+@enduml

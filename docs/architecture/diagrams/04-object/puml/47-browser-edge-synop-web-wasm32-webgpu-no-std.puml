@@ -1,0 +1,71 @@
+@startuml SynOP_Object_47_Browser_Edge_SynopWeb_Wasm32_WebGpu_NoStd
+title SynOP Object 47 — Browser/Edge @synop-rs/synop-web (wasm32 + WebGPU/WGSL, no_std ops-core, 0 PAL / 0 L6, t = web_infer 1, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Browser / Edge Sandbox — TypeScript Caller & Optional @synop-rs/synop-web Adapter" #FCE7F3 {
+  object "web_ts : BrowserTsCaller(@synop-rs/synop-web)" as WTS #FFFFFF {
+    runtime = Chromium / Deno Edge / Cloudflare Worker (wasm32-unknown-unknown)
+    typed_api = Tensor<F16, [1, 512]> (Auto .d.ts, tsc ~--noEmit ~--strict)
+    raii_scope = TC39 using / [Symbol.dispose]() (0 FinalizationRegistry GC Reliance)
+    native_deps = 0 .node / 0 .dll / 0 .so / 0 node-gyp / 0 eval()
+  }
+
+  object "wasm_adp : 18::WasmWebGpuEdgeAdapter" as WADP #FFFFFF {
+    binary = synop_web_bg.wasm (ThinLTO Monoid-Pruned Inference Bundle)
+    backend = WebGPU Compute Shaders (WGSL) + Fallback WASM SIMD128
+    scope = Pure Inference Only (0 Autograd / 0 Training / 0 DCP / 0 RL)
+  }
+
+  WTS --> WADP : "typed inference call\n+ [Symbol.dispose]()"
+  WTS -[hidden]right-> WADP
+}
+
+package "no_std Pruned Foundation & WebGPU WGSL Compute Execution" #E0F2FE {
+  object "core_nostd : 01::synop-dtype & 01b::ops-core(no_std)" as NOSTD #FFFFFF {
+    cargo_cfg = default-features = false (no_std + alloc Only)
+    active_ops = 64 Pruned Inference Ops (48 Training / L6 Ops Stripped)
+    numeric_spec = Pure Integer FloatSpec (F16 / BF16 / GGUF Q4_K, 0 MXCSR)
+  }
+
+  object "wgpu_pass : WebGpuComputePass(WGSL)" as WGPU #DCFCE7 {
+    pipeline = Generated WGSL Q4_K Dequant-GEMM + Attention Compute Shader
+    buffers = GPUBuffer (STORAGE | COPY_DST, Zero Mid-Graph Host Readback)
+    explicit_free = [Symbol.dispose]() -> gpuBuffer.destroy() (Deterministic VRAM Free)
+  }
+
+  NOSTD --> WGPU : "emits WGSL ops\n(64 ops-core)"
+  NOSTD -[hidden]right-> WGPU
+}
+
+package "Compile-Time Isolation Proof — Zero Native OS PAL & Zero L6 Framework Symbols" #F1F5F9 {
+  object "iso_proof : WasmSandboxBoundaryAudit" as ISO #FFFFFF {
+    native_os_pal_modules = 0 / 13 (No mmap / futex / dlopen / VirtualAlloc / ForkGuard)
+    l6_framework_symbols = 0 (synop-framework Excluded from wasm32 Cargo Graph)
+    memory_backing = WebAssembly Linear Memory + Browser WebGPU GPUBuffer Only
+  }
+}
+
+' Cross-Package Flow (Strict Parallel Columns + Bottom Convergence, Zero Crossings)
+WTS --> NOSTD : "validates TensorMeta\n(no_std FloatSpec)"
+WADP --> WGPU : "submits GPUCommandBuffer\n& destroy() on dispose"
+NOSTD ..> ISO : "0 native OS PAL\n(no_std verified)"
+WGPU ..> ISO : "0 L6 / 0 .dll/.so\n(sandbox pure)"
+
+' Compact Vertical Stacking (< 3600px Width)
+WTS -[hidden]down-> NOSTD
+WADP -[hidden]down-> WGPU
+NOSTD -[hidden]down-> ISO
+WGPU -[hidden]down-> ISO
+
+legend bottom
+  **Atomic Snapshot 47 Invariants (Interop-2 18::TS_WASM + Foundation 01/01b — ADR-008 / ADR-015 / INV-5 / INV-9)**
+  • **Pure no_std Pruned Inference Bundle**: **@synop-rs/synop-web** compiles **synop-dtype** + pruned **ops-core (64 ops)** to **wasm32-unknown-unknown** with **0** training, **0** autograd, and **0** L6 symbols.
+  • **Zero Native OS PAL**: Contains **0/13** native OS PAL modules (**mmap**/**futex**/**dlopen**/**ForkGuard**) and **0** **.dll/.so/.node** binaries, running exclusively on WASM Linear Memory + **WebGPU/WGSL**.
+  • **Deterministic Browser VRAM Lifecycle**: Enforces TC39 **using** / **[Symbol.dispose]()** to invoke **gpuBuffer.destroy()** deterministically without relying on **FinalizationRegistry** GC timing.
+endlegend
+
+@enduml

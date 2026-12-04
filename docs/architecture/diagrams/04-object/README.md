@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–15 Complete (`01`–`45` Foundation + L0–L5 + Interop Part 2 / 64 Atomic Views Planned)
+> **Status**: Waves 1–16 Complete (`01`–`48` Foundation + L0–L5 + Interop Complete + L6 Part 1 / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`45` — Waves 1–15: Foundation + L0–L5 + Interop Part 2)
+## Completed Atomic Views (`01`–`48` — Waves 1–16: Foundation + L0–L5 + Interop Complete + L6 Part 1)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -54,8 +54,10 @@
 | **43** | Interop-2 `18`/`17` · L1 `05` | **Python `DLPack v1.3`, Java Panama `MemorySegment` & TypeScript N-API v9 Zero-Copy Sharing** | [puml](puml/43-three-managed-languages-zero-copy-dlpack-panama-napi.puml) | [png](rendered/43-three-managed-languages-zero-copy-dlpack-panama-napi.png) | `t = share 19` | 단일 64 MiB `UnifiedBuffer`(`PINNED_IMMUTABLE`)를 Python(`DLPack v1.3` Exchange-API · `FP4 lanes=1`)·Java(JDK 22+ Panama)·TS(Pure C N-API v9 `ArrayBuffer` · `using`) 3대 관리 언어가 `256B Desc`로 0B 복사 공유 (`ADR-008`/`015`) |
 | **44** | Interop-2 `18`/`17` | **4-Language FFI Abnormal Lifetime & Cross-Thread Race Boundary (PEP 703 / Panama / N-API)** | [puml](puml/44-four-language-ffi-abnormal-lifetime-and-thread-race.puml) | [png](rendered/44-four-language-ffi-abnormal-lifetime-and-thread-race.png) | `t = race_guard 8` | PEP 703 No-GIL `ThreadId` `__enter__`/`__exit__` + `Py_IsInitialized()`(`01 B10`/`02 D12`), Panama 조기 `Arena.close()` 차단(`JVM_ARENA_PINNED`), TS GC 스윕 `napi_ref(JS_BUFFER_PINNED)` → 단일 `17::EDEL` `HalEventToken(tl=7_420)` 봉쇄 (`ADR-015`) |
 | **45** | Interop-2 `17::aot` · L1 `05` | **Standalone AOT `SynopModelContainer` Dual-Weight Hot-Swap (`WritePriorityRwLock` `gen 2→3`)** | [puml](puml/45-aot-synop-model-container-dual-weight-hotswap.puml) | [png](rendered/45-aot-synop-model-container-dual-weight-hotswap.png) | `t = swap 3` | 무-`libtorch`/무-`OSSProxyExecutor`/무-L6 Standalone AOT, `WritePriorityRwLock` 기아 방지 + `291/291` `validate_full_update`, 진행 중 `gen 2`는 `HalEventToken(tl=5_880)`까지 유지 후 `DFQ` 언맵 (`0.0 ms` 다운타임, `R1`/`R8`) |
+| **46** | Interop-2 `17::pfw` | **`PanicFirewall` C-ABI Error Trap (Bidirectional `catch_unwind` & `dlclose`-Safe `Copy` TLS)** | [puml](puml/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.puml) | [png](rendered/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.png) | `t = ffi_err 11` | 순방향·역콜백 100% 양방향 `catch_unwind` + 무조건 `*mut` NULL 방어(`ErrNullPtr`/`ErrPanic`/`ErrCallback`), 자명 소멸 `Copy [u8; 1024]` TLS(`needs_drop=false`, `dlclose()`/`FreeLibrary()` 안전, `03 L1..L2`) |
+| **47** | Interop-2 `18::wasm` · `01/01b` | **Browser/Edge `@synop-rs/synop-web` (`wasm32` + WebGPU/WGSL, `no_std ops-core`, 0 PAL / 0 L6)** | [puml](puml/47-browser-edge-synop-web-wasm32-webgpu-no-std.puml) | [png](rendered/47-browser-edge-synop-web-wasm32-webgpu-no-std.png) | `t = web_infer 1` | `wasm32-unknown-unknown` 순수 `no_std` 프루닝 64연산 `ops-core`, 네이티브 OS PAL `0/13`·L6 심볼 `0`·`.dll/.so/.node` `0`, TC39 `using`/`[Symbol.dispose]()`→`gpuBuffer.destroy()` 결정론 VRAM 해제 (`INV-5`/`9`) |
+| **48** | L6 `19::control` · L1 `05` | **L6 `ControlPlaneRuntime`, `PolicyGuardEngine` & `ControlTransaction` Atomic Commit / Rollback** | [puml](puml/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml) | [png](rendered/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.png) | `t = tx 12` | mTLS/모드-0600 UDS 바이너리 제어 평면(`C14`)·세대 재장전 `EpochHealthFsm`, `HalEventToken` 펜스 L1 `PinnedStagingRing` 사전 스냅샷→`19::PHDSP`→L3b 마이크로 프로브→원자 승격 `v13` / 즉시 롤백 `v12` + Arrow 감사 로그 (`INV-5`/`ADR-014`) |
 
-## Scheduled Atomic Waves (`46`–`64` — Waves 16–21)
-- **Interop-2 FFI Tail (`46`–`47`)**: `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU)
-- **L6 Framework (`48`–`54`)**: `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩
+## Scheduled Atomic Waves (`49`–`64` — Waves 17–21)
+- **L6 Framework Tail (`49`–`54`)**: `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩
 - **`ADR-018` / `ADR-019` 단일 패러다임 심층 (`55`–`64`)**: `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding`

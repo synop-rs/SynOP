@@ -1,0 +1,71 @@
+@startuml SynOP_Object_46_PanicFirewall_CAbi_ErrorTrap_And_Dlclose_Safe_Tls
+title SynOP Object 46 — PanicFirewall C-ABI Error Trap (Bidirectional catch_unwind & dlclose-Safe Copy TLS, t = ffi_err 11, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "3 Concurrent C-ABI Fault Boundaries Entering libsynop (Zero UB Stack Unwind)" #FEE2E2 {
+  object "null_in : HostCall(NullOutPtr)" as NULLP #FFFFFF {
+    call_site = synop_ir_emit_op(mod, op, ins, 2, attrs, out_vals = 0x0, 1)
+    null_guard = Unconditional *mut NULL Check on All Outputs (0 Manual Blacklist)
+    mapped_status = SynopStatus::ErrNullPtr (1)
+  }
+
+  object "rust_panic : RustInternalPanic(Forward)" as RPAN #FFF7ED {
+    fault_origin = Internal Rust Assert / Slice Panic Inside cdylib
+    firewall = std::panic::catch_unwind(AssertUnwindSafe)
+    mapped_status = SynopStatus::ErrPanic (99)
+    abi_unwind_ub = 0 (Never Unwinds Across extern C Boundary)
+  }
+
+  object "rev_cb : ReverseHostCallback(03 L1)" as REVCB #FEF9C3 {
+    callback_sig = extern C fn(*mut c_void) -> SynopStatus
+    firewall = Bidirectional catch_unwind Around Reverse Boundary
+    mapped_status = SynopStatus::ErrCallback (7)
+    unsafe_libc_calls = 0 (Zero std::localtime / Non-Reentrant State)
+  }
+
+  NULLP -[hidden]right-> RPAN
+  RPAN -[hidden]right-> REVCB
+}
+
+package "Interop-2 17::PanicFirewallAndErrorTls — Trivially-Destructible Copy TLS Slot (dlclose Safe)" #F3E8FF {
+  object "err_tls : #[thread_local] ErrorSlot(Copy)" as ETLS #FFFFFF {
+    repr_layout = { len: u16, status: i32, utf8_buf: [u8; 1024] } (1_032B Fixed)
+    needs_drop = false (Trivially Destructible Copy — 0 Heap String / 0 thread_atexit)
+    determinism = Overwritten Unconditionally on Every Failure (SetError <-> SynopStatus)
+    dso_unload_safety = 100% Safe for Linux dlclose() & Windows FreeLibrary()
+  }
+}
+
+package "Host Error Retrieval Surface (Pure C99 / Python / Java / C++20 / TypeScript)" #DCFCE7 {
+  object "err_query : HostErrorQuery(synop_last_error_utf8)" as EREAD #FFFFFF {
+    c99_api = synop_last_error_utf8(out_len: *mut usize) -> *const c_char
+    returned_utf8 = "SYNOP_ERR_PANIC: index out of bounds (tid=14)"
+    lifetime = Valid Until Next C-ABI Call on Same OS Thread
+    cpp_exceptions_across_dso = 0 (Pure Integer SynopStatus Code Only)
+  }
+}
+
+' Cross-Package Funnel (Symmetrical 3 -> 1 -> 1, Zero Crossing Arrows)
+NULLP --> ETLS : "records ErrNullPtr (1)"
+RPAN --> ETLS : "catches panic -> ErrPanic (99)"
+REVCB --> ETLS : "traps callback -> ErrCallback (7)"
+ETLS --> EREAD : "reads Copy [u8; 1024]\nUTF-8 slice"
+
+' Compact Vertical Stacking (< 3600px Width)
+NULLP -[hidden]down-> ETLS
+RPAN -[hidden]down-> ETLS
+REVCB -[hidden]down-> ETLS
+ETLS -[hidden]down-> EREAD
+
+legend bottom
+  **Atomic Snapshot 46 Invariants (Interop-2 17::PFW — ADR-008 / ADR-015 / 03 L1..L2)**
+  • **100% Bidirectional Panic & NULL Firewall**: Every forward **extern C** entrypoint and reverse host callback runs inside **catch_unwind** with unconditional ***mut** NULL pointer checks (**0** C-ABI unwind UB).
+  • **dlclose() / FreeLibrary() Safe TLS**: **ErrorSlot** is a trivially-destructible **Copy** **[u8; 1024]** **#[thread_local]** (**needs_drop = false**, **0** heap **String** / **__cxa_thread_atexit**), preventing DSO unload crashes.
+  • **Deterministic Status Mapping**: Every failure atomically refreshes the thread's UTF-8 message and returns a fixed **#[repr(i32)] SynopStatus** readable by all 4 host languages via **synop_last_error_utf8()**.
+endlegend
+
+@enduml

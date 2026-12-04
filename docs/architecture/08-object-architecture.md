@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–15 Complete (`01`–`45` Foundation + L0–L5 + Interop Part 2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–15: `01`–`45` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–16 Complete (`01`–`48` Foundation + L0–L5 + Interop Complete + L6 Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–16: `01`–`48` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–15 (`01`–`45`, Complete: Foundation + L0–L5 + Interop Part 2)
+### 2.1 Completed Atomic Views — Waves 1–16 (`01`–`48`, Complete: Foundation + L0–L5 + Interop Complete + L6 Part 1)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -68,18 +68,20 @@
 | **43** | **Python `DLPack v1.3`, Java Panama `MemorySegment` & TypeScript N-API v9 Zero-Copy Sharing** | [puml](diagrams/04-object/puml/43-three-managed-languages-zero-copy-dlpack-panama-napi.puml) | [png](diagrams/04-object/rendered/43-three-managed-languages-zero-copy-dlpack-panama-napi.png) | `t = share 19` | `18`·`17::ffi` · `05::memory` | `ADR-008` · `ADR-015` · `02 D7..D12` |
 | **44** | **4-Language FFI Abnormal Lifetime & Cross-Thread Race Boundary (PEP 703 / Panama / N-API)** | [puml](diagrams/04-object/puml/44-four-language-ffi-abnormal-lifetime-and-thread-race.puml) | [png](diagrams/04-object/rendered/44-four-language-ffi-abnormal-lifetime-and-thread-race.png) | `t = race_guard 8` | `18`·`17::ffi` · `05::memory` | `ADR-015` · `01 B10` · `02 D4..D12` |
 | **45** | **Standalone AOT `SynopModelContainer` Dual-Weight Hot-Swap (`WritePriorityRwLock` `gen 2→3`)** | [puml](diagrams/04-object/puml/45-aot-synop-model-container-dual-weight-hotswap.puml) | [png](diagrams/04-object/rendered/45-aot-synop-model-container-dual-weight-hotswap.png) | `t = swap 3` | `17::ffi` · `02::pal` · `05::memory` | `ADR-008` · `ADR-015` · `R1` · `R8` |
+| **46** | **`PanicFirewall` C-ABI Error Trap (Bidirectional `catch_unwind` & `dlclose`-Safe `Copy` TLS)** | [puml](diagrams/04-object/puml/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.puml) | [png](diagrams/04-object/rendered/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.png) | `t = ffi_err 11` | `17::ffi` | `ADR-008` · `ADR-015` · `03 L1..L2` |
+| **47** | **Browser/Edge `@synop-rs/synop-web` (`wasm32` + WebGPU/WGSL, `no_std ops-core`, 0 PAL / 0 L6)** | [puml](diagrams/04-object/puml/47-browser-edge-synop-web-wasm32-webgpu-no-std.puml) | [png](diagrams/04-object/rendered/47-browser-edge-synop-web-wasm32-webgpu-no-std.png) | `t = web_infer 1` | `18::ffi` · `01`·`01b` | `INV-5` · `INV-9` · `ADR-008` · `ADR-015` |
+| **48** | **L6 `ControlPlaneRuntime`, `PolicyGuardEngine` & `ControlTransaction` Atomic Commit / Rollback** | [puml](diagrams/04-object/puml/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml) | [png](diagrams/04-object/rendered/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.png) | `t = tx 12` | `19::framework` · `05::memory` | `INV-5` · `ADR-006` · `ADR-014` · `C9` · `C14` |
 
-### 2.2 Waves 16–21 — Layer-Ordered Atomic Roadmap (`46`–`64`, Scheduled)
+### 2.2 Waves 17–21 — Layer-Ordered Atomic Roadmap (`49`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **Interop-2 FFI Tail (`17`–`18`)** | `46`–`47` | 2 | `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
-| **L6 Framework (`19`–`20`)** | `48`–`54` | 7 | `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
+| **L6 Framework Tail (`19`–`20`)** | `49`–`54` | 6 | `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
 | **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.45)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.48)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -294,3 +296,15 @@
 ### 3.45 Standalone AOT `SynopModelContainer` Dual-Weight Hot-Swap (`WritePriorityRwLock` `gen 2→3`) (`45`, `t = swap 3`)
 - **다이어그램**: [45-aot-synop-model-container-dual-weight-hotswap.puml](diagrams/04-object/puml/45-aot-synop-model-container-dual-weight-hotswap.puml) ([PNG](diagrams/04-object/rendered/45-aot-synop-model-container-dual-weight-hotswap.png))
 - **무-다운타임 이중 가중치 핫 스왑**: `0 libtorch`/`0 OSSProxyExecutor`/`0 system()`/`0 L6` 순수 Standalone AOT `SynopModelContainer`가 `WritePriorityRwLock`으로 쓰기 기아를 방지하며 `291/291` `SynopWeightBinding[]`(`validate_full_update = true`)을 검증한 뒤 `slot_0(gen=2) → slot_1(gen=3)`을 원자 전환한다. 진행 중이던 `gen 2` 호출은 `HalEventToken(tl = 5_880)` 완료까지 보호된 뒤 `05::DeviceDeferredFreeQueue`에서 안전 언맵된다(`0.0 ms` 다운타임).
+
+### 3.46 `PanicFirewall` C-ABI Error Trap (Bidirectional `catch_unwind` & `dlclose`-Safe `Copy` TLS) (`46`, `t = ffi_err 11`)
+- **다이어그램**: [46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.puml](diagrams/04-object/puml/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.puml) ([PNG](diagrams/04-object/rendered/46-panic-firewall-c-abi-error-trap-and-dlclose-safe-tls.png))
+- **양방향 패닉·NULL 방화벽 & `dlclose()` 안전 TLS**: 순방향 `extern "C"` 진입점과 호스트 역콜백 모두 100% `catch_unwind` + 무조건 `*mut` NULL 포인터 검사로 보호해 C-ABI 스택 언와인드 UB를 `0`건으로 차단한다. 에러 메시지는 `needs_drop == false`인 자명 소멸 `Copy [u8; 1024] #[thread_local]` 슬롯(`0` 힙 `String`/`__cxa_thread_atexit`)에 무조건 덮어써져 `dlclose()`/`FreeLibrary()` 언로드 시에도 크래시 없이 안전하며 `synop_last_error_utf8()`로 4개 언어에서 조회된다.
+
+### 3.47 Browser/Edge `@synop-rs/synop-web` (`wasm32` + WebGPU/WGSL, `no_std ops-core`, 0 PAL / 0 L6) (`47`, `t = web_infer 1`)
+- **다이어그램**: [47-browser-edge-synop-web-wasm32-webgpu-no-std.puml](diagrams/04-object/puml/47-browser-edge-synop-web-wasm32-webgpu-no-std.puml) ([PNG](diagrams/04-object/rendered/47-browser-edge-synop-web-wasm32-webgpu-no-std.png))
+- **순수 `no_std` 추론 샌드박스**: 선택적 `@synop-rs/synop-web`은 `wasm32-unknown-unknown` 위에서 `01::synop-dtype` + 64연산 프루닝 `01b::ops-core`(`no_std`)만 링크해 네이티브 OS PAL `0/13`, L6 학습 심볼 `0`, `.dll/.so/.node` `0`을 달성한다. WebGPU/WGSL `GPUBuffer`는 `FinalizationRegistry` GC 대신 TC39 `using` / `[Symbol.dispose]()`로 결정론적 `gpuBuffer.destroy()`를 강제한다.
+
+### 3.48 L6 `ControlPlaneRuntime`, `PolicyGuardEngine` & `ControlTransaction` Atomic Commit / Rollback (`48`, `t = tx 12`)
+- **다이어그램**: [48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml](diagrams/04-object/puml/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.puml) ([PNG](diagrams/04-object/rendered/48-l6-control-plane-policy-guard-and-atomic-transaction-rollback.png))
+- **폐루프 원자 승격 및 프리-스냅샷 롤백**: mTLS/모드-0600 UDS `ControlPlaneRuntime`(`0` 평문 HTTP/`py-spy`, `C14`)과 `PolicyGuardEngine`이 SQNR 저하(`16.2 dB < 20.0 dB`)를 감지해 `SetStorageFormat(F8E4M3FN -> BF16)` 액션을 발행한다. `ControlTransactionManager`가 `HalEventToken(tl=14_020)` 펜스 L1 `PinnedStagingRing` 사전 스냅샷 후 `19::PHDSP` 적용 → L3b `repr(C)` 마이크로 프로브 검증을 수행해, 실패 시 L4 가중치 + L6 `StateSlot` + `LossScaleState`를 `v12`로 즉시 롤백하고 통과 시 불변 `v13` 승격 및 Arrow/Parquet `DeterministicAuditLogger`에 기록한다.
