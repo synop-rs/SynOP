@@ -18,12 +18,13 @@ docs/architecture/
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
 ├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, 100% Complete)
+├── 09-sequence-architecture.md      # UML Sequence View (62 Atomic Interaction Protocols: 01..62, 4-Part Catalog Frozen)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
-    ├── 05-sequence/{puml,rendered}/        # UML 시퀀스도 (4, 확장 예정)
+    ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62 계획 — 4-파트 카탈로그 동결, 기존 4종 승계 대기)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
@@ -179,7 +180,8 @@ docs/architecture/
   - [63-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/04-object/puml/63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/04-object/rendered/63-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — `t = diff_step 8192`: L6 `DiffusionFlowWorkflow` (Flow-Matching · CFG · `HalEventToken` 비동기 `EMA`)
   - [64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/04-object/puml/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/04-object/rendered/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — `t = rec_step 2048`: DLRM `FusedRaggedEmbedding` (3계층 1.2 TiB 캐시 · Table/Col/Row `AllToAll`)
 
-### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 4 Views (Expansion Scheduled)
+### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 62 Atomic Interaction Protocols (4-Part Catalog Frozen; 4 Baseline Views Pending Wave 1 Refactor)
+상세 명세: [09-sequence-architecture.md](09-sequence-architecture.md) · [diagrams/05-sequence/README.md](diagrams/05-sequence/README.md)
 - [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))
 - [02-realtime-grad-param-inspection](diagrams/05-sequence/puml/02-realtime-grad-param-inspection.puml) ([PNG](diagrams/05-sequence/rendered/02-realtime-grad-param-inspection.png))
 - [03-ml-framework-translation](diagrams/05-sequence/puml/03-ml-framework-translation.puml) ([PNG](diagrams/05-sequence/rendered/03-ml-framework-translation.png))
