@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, Wave 1 `01`–`03` Complete)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -18,13 +18,13 @@ docs/architecture/
 ├── 06-component-architecture.md     # UML Component View (22 Detailed Views: 00, 01, 01b, 02..20)
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
 ├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, 100% Complete)
-├── 09-sequence-architecture.md      # UML Sequence View (62 Atomic Interaction Protocols: 01..62, 4-Part Catalog Frozen)
+├── 09-sequence-architecture.md      # UML Sequence View (62 Atomic Interaction Protocols: 01..62, Wave 1 Complete)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
-    ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62 계획 — 4-파트 카탈로그 동결, 기존 4종 승계 대기)
+    ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62 계획, Wave 1: 01–03 완료)
     ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
@@ -180,12 +180,13 @@ docs/architecture/
   - [63-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/04-object/puml/63-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/04-object/rendered/63-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — `t = diff_step 8192`: L6 `DiffusionFlowWorkflow` (Flow-Matching · CFG · `HalEventToken` 비동기 `EMA`)
   - [64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/04-object/puml/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/04-object/rendered/64-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — `t = rec_step 2048`: DLRM `FusedRaggedEmbedding` (3계층 1.2 TiB 캐시 · Table/Col/Row `AllToAll`)
 
-### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 62 Atomic Interaction Protocols (4-Part Catalog Frozen; 4 Baseline Views Pending Wave 1 Refactor)
+### 05. Sequence Diagrams (`diagrams/05-sequence/`) — 62 Atomic Interaction Protocols (`01`–`62`, Wave 1 `01`–`03` Complete)
 상세 명세: [09-sequence-architecture.md](09-sequence-architecture.md) · [diagrams/05-sequence/README.md](diagrams/05-sequence/README.md)
-- [01-parallel-cpu-dispatch](diagrams/05-sequence/puml/01-parallel-cpu-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/01-parallel-cpu-dispatch.png))
-- [02-realtime-grad-param-inspection](diagrams/05-sequence/puml/02-realtime-grad-param-inspection.puml) ([PNG](diagrams/05-sequence/rendered/02-realtime-grad-param-inspection.png))
-- [03-ml-framework-translation](diagrams/05-sequence/puml/03-ml-framework-translation.puml) ([PNG](diagrams/05-sequence/rendered/03-ml-framework-translation.png))
-- [04-e2e-precision-control](diagrams/05-sequence/puml/04-e2e-precision-control.puml) ([PNG](diagrams/05-sequence/rendered/04-e2e-precision-control.png))
+- **Wave 1 — Foundation & L0 Parallel CPU (`01`–`03`, Complete)**:
+  - [01-static-core-op-table-bootstrap-and-arcswap-oot-registration](diagrams/05-sequence/puml/01-static-core-op-table-bootstrap-and-arcswap-oot-registration.puml) ([PNG](diagrams/05-sequence/rendered/01-static-core-op-table-bootstrap-and-arcswap-oot-registration.png)) — `OnceLock` `.rodata CORE_OP_TABLE` 부트스트랩 · 콜드 `Mutex` 충돌 거부 · 무잠금 `ArcSwap` RCU 등록
+  - [02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork](diagrams/05-sequence/puml/02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork.puml) ([PNG](diagrams/05-sequence/rendered/02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork.png)) — `G1-Q1 BlockAlignmentGuard` 비정렬 거부 vs 정렬 Zero-Copy · `O(1) Arc` CoW 쓰기 분기
+  - [03-parallel-cpu-numa-sync-barrier-dispatch](diagrams/05-sequence/puml/03-parallel-cpu-numa-sync-barrier-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/03-parallel-cpu-numa-sync-barrier-dispatch.png)) — 무-OpenMP `wake_subset` · NUMA First-Touch THP · `DenormalGuard` · 0B 스택 `SyncBarrier`
+- **Waves 2–21 (`04`–`62`, Scheduled)**: Part A Tail(`04`–`16`) · Part B(`17`–`31`) · Part C(`32`–`45`) · Part D(`46`–`62`) — 전체 카탈로그는 [09-sequence-architecture.md](09-sequence-architecture.md) 참조.
 
 ### 06. Class Diagrams (`diagrams/06-class/`) — 2 Views (Expansion Scheduled)
 - [01-dtype-and-quantization](diagrams/06-class/puml/01-dtype-and-quantization.puml) ([PNG](diagrams/06-class/rendered/01-dtype-and-quantization.png))

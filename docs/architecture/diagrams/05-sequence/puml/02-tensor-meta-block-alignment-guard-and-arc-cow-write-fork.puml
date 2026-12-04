@@ -1,0 +1,68 @@
+@startuml SynOP_Sequence_02_TensorMeta_BlockAlignmentGuard_And_Arc_Cow_WriteFork
+title SynOP Sequence 02 — TensorMeta View Slicing (BlockAlignmentGuard G1-Q1) & O(1) Arc CoW Write-Fork Protocol (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L2 Tensor API /\n4-Lang Caller" as CALL #F3E8FF
+participant "TensorMeta (112B)\n& InlineShapeStrides" as META #E2E8F0
+participant "01::BlockAlignmentGuard\n(G1-Q1)" as GRD #FEE2E2
+participant "05::UnifiedBuffer\n(Arc<Storage>)" as BUF #DCFCE7
+participant "05::UnifiedMemoryPool\n(67-Shard)" as POOL #DBEAFE
+
+== Phase 1: Quantized Block View Slicing (GGUF Q4_K: Logical 4096x14336, 256 el / 144B) ==
+
+CALL -> META : slice(w_down, rows_range, cols = 0..14336)
+activate META
+META -> GRD : validate_block_slice(offset_el, block_size = 256)
+activate GRD
+
+alt Unaligned Slice (offset_el = 128 -> 128 % 256 != 0)
+  GRD --> META : Err(UnalignedBlockSlice)
+  META --> CALL : Err(UnalignedBlockSlice) [Blocks Implicit Dequant OOM]
+else Block-Aligned Slice (offset_el = 0 -> 0 % 256 == 0)
+  GRD --> META : Ok (byte_offset = 0, 114_688 blocks x 144B)
+  deactivate GRD
+  META -> BUF : Arc::clone (strong_ref: 1 -> 2, O(1))
+  BUF --> META : Shared Storage Handle (0B Copy)
+  META --> CALL : TensorView (112B Meta, 0B Heap, Logical (2048, 14336))
+end
+deactivate META
+
+== Phase 2: O(1) Arc cow_clone & Copy-on-Write Mutation Fork (Dense F8E4M3FN, 56 MiB) ==
+
+CALL -> META : act_h_clone = act_h.cow_clone()
+activate META
+META -> BUF : Arc::clone(buf_act: strong_ref 1 -> 2, 0B Data Copy)
+BUF --> META : Shared UnifiedBuffer (56 MiB)
+META --> CALL : act_h_clone (O(1) Handle)
+deactivate META
+
+CALL -> META : write_in_place_req(act_h_clone)
+activate META
+META -> BUF : Arc::strong_count(&buf_act)
+
+alt Shared Storage (strong_ref == 2 > 1 -> In-Place Write Forbidden)
+  BUF --> META : Shared (strong == 2 -> AllocNewOutput)
+  META -> POOL : alloc_aligned(56 MiB, BufferRole::Activation)
+  POOL --> META : new_buf (strong_ref = 1, 64B Aligned)
+  META -> BUF : drop_ref(buf_act: strong_ref 2 -> 1)
+  META --> CALL : Ok (Mutates new_buf; Original act_h Preserved Intact)
+else Unique Owner (strong_ref == 1 -> Safe Zero-Copy Reuse)
+  BUF --> META : Unique (strong == 1)
+  META --> CALL : Ok (Reuses buf_act In-Place, 0B Alloc)
+end
+deactivate META
+
+legend bottom
+  **Sequence 02 Invariants (Foundation 01 + L1 05 + L2 06 — INV-3 / INV-8 / ADR-005 / G1-Q1 / CA-02..03)**
+  • **Zero Silent Dequant OOM (G1-Q1)**: **BlockAlignmentGuard** allows only block-aligned Zero-Copy views and rejects unaligned **Q4_K** slices immediately with **Err(UnalignedBlockSlice)**.
+  • **Pure Functional CoW (0B Metadata Heap)**: **112B TensorMeta** (**<=5D InlineShapeStrides**) performs **O(1) Arc cow_clone** and forks a new **BufferRole::Activation** slab whenever **strong_ref > 1**.
+endlegend
+
+@enduml

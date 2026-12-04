@@ -1,0 +1,64 @@
+@startuml SynOP_Sequence_03_Parallel_Cpu_Numa_SyncBarrier_Dispatch
+title SynOP Sequence 03 — Parallel CPU 32-Core 2-NUMA Dispatch (wake_subset, Stack SyncBarrier, DenormalGuard & 2 MiB THP, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "02::CpuDispatcher\n(CorePartition::Infer)" as DISP #DBEAFE
+participant "Stack SyncBarrier\n(0B Heap, 64B Pad)" as BARR #FEE2E2
+participant "02::IsolatedWorkStealingPool\n(32-Core, 2-NUMA)" as POOL #FEF3C7
+participant "NUMA-0 Workers\n(Cores 0..11)" as W0 #DCFCE7
+participant "NUMA-1 Workers\n(Cores 12..15)" as W1 #DCFCE7
+
+== Phase 1: Partitioned Wakeup (Zero OpenMP / Zero Rayon) & Stack Barrier Init ==
+
+DISP -> BARR : init_on_stack(remaining = 16, gen = 402) [0B Heap]
+DISP -> POOL : submit_parallel_for(tiles = 16, CorePartition::Infer)
+note right of POOL
+  Cores 24..27 (Inspect) & 28..31 (Io)
+  remain strictly isolated from Infer
+end note
+POOL -> W0 : wake_subset(12) via 02::pal::FutexWaitWake (NUMA-0)
+POOL -> W1 : wake_subset(4) via 02::pal::FutexWaitWake (NUMA-1)
+
+== Phase 2: Parallel NUMA First-Touch 2 MiB THP, DenormalGuard RAII & VLA SIMD ==
+
+par NUMA-0 Local Execution (12 Workers)
+  activate W0
+  W0 -> W0 : DenormalGuard::enter() [64b FPCR / MXCSR FTZ+DAZ]
+  W0 -> W0 : First-Touch 2 MiB THP (MADV_HUGEPAGE) + 64B Tail Pad
+  W0 -> W0 : AVX-512 / SVE / RVV VLA 2D Tiled Kernel
+  W0 -> W0 : DenormalGuard::drop() [Exact FPCR / MXCSR Restore]
+  W0 -> BARR : remaining.fetch_sub(1, Ordering::AcqRel)
+  deactivate W0
+else NUMA-1 Local Execution (4 Workers)
+  activate W1
+  W1 -> W1 : DenormalGuard::enter() [64b FPCR / MXCSR FTZ+DAZ]
+  W1 -> W1 : First-Touch 2 MiB THP on NUMA-1 Local DRAM
+  W1 -> W1 : AVX-512 / SVE / RVV VLA 2D Tiled Kernel
+  W1 -> W1 : DenormalGuard::drop() [Exact FPCR / MXCSR Restore]
+  W1 -> BARR : remaining.fetch_sub(1, Ordering::AcqRel)
+  deactivate W1
+end
+
+== Phase 3: Spurious-Wakeup-Safe Stack Barrier Join ==
+
+critical Caller Wait Loop (Spurious-Wakeup Safe)
+  DISP -> BARR : while remaining.load(Ordering::Acquire) != 0 { futex_wait(&remaining) }
+  BARR --> DISP : remaining == 0 -> futex_wake(1) [Last Worker Signals]
+end
+DISP -> DISP : stack_pop(SyncBarrier) -> return Ok (0B Heap Freed)
+
+legend bottom
+  **Sequence 03 Invariants (L0 02::synop-hal::cpu — INV-1 / ADR-016 / ADR-017 / GATE-03 / R-02-1)**
+  • **Zero OpenMP / Zero Rayon**: **IsolatedWorkStealingPool** wakes only **CorePartition::Infer** workers via **wake_subset(k)** (**0** external OpenMP/NUMA links).
+  • **0B-Heap Stack SyncBarrier**: Caller waits in **while remaining != 0** loop (spurious-wakeup safe) with **64B** cacheline padding and **AcqRel** memory ordering.
+  • **NUMA First-Touch & Subnormal Safety**: Each worker enters RAII **DenormalGuard** (64b FPCR/MXCSR) and first-touches local **2 MiB THP** pages before SIMD VLA execution.
+endlegend
+
+@enduml

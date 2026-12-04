@@ -1,7 +1,7 @@
 # 09. Sequence Architecture Specification (62-View Atomic Interaction Protocol Suite)
 
-> **Status**: **Catalog Frozen & Ready for Wave 1 (`01`–`62` / 62 Atomic Sequence Views Planned across 4 Domain Parts · 21 Waves; Baseline 4 Legacy Views Pending Atomic Replacement)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64 Atomic Views, 100% Complete) → **Sequence (62 Atomic Views — Catalog Frozen, Ready for Wave 1)** → Class (2) → State/Activity (2)
+> **Status**: **Wave 1 Complete (`01`–`03` / 62 Atomic Sequence Views — Part A Foundation & L0 CPU Started; 4 Legacy Views Decomposed)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64 Atomic Views, 100% Complete) → **Sequence (62 Atomic Views — Wave 1: `01`–`03` 완료)** → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/05-sequence/{puml,rendered}/`
 
 ---
@@ -27,9 +27,9 @@
 
 | # | 계층 | 원자 시퀀스 프로토콜 | 대응 `04-object` | 핵심 동적 검증 (`par` / `alt` / `critical`) | Wave |
 | :---: | :--- | :--- | :---: | :--- | :---: |
-| **01** | Foundation `01b` | **Static `CORE_OP_TABLE` 부트스트랩(`OnceLock`) & `synop_plugin_init()` `ArcSwap` RCU 등록** | `02`, `03` | `OnceLock` 1회 초기화 → `alt` `OpCode(0..0x7FFF)` 충돌 거부 vs `ArcSwap` RCU 교체·`gen 1` 회수 | W1 |
-| **02** | Foundation `01` | **`TensorMeta` 뷰 슬라이싱(`BlockAlignmentGuard`) & `O(1)` `Arc` CoW 쓰기 분기** | `01` | 정렬 Zero-Copy vs `alt` 비정렬 `Err(UnalignedBlockSlice)` 거부; `strong==2` CoW 신규 할당 | W1 |
-| **03** | L0 `02::cpu` | **Parallel CPU 32-Core 2-NUMA 디스패치 (`wake_subset`, 스택 `SyncBarrier`, `DenormalGuard`, THP)** | `04` | `CorePartition` 기상 → `DenormalGuard` RAII → `par` First-Touch 2 MiB THP → 0B 스택 `SyncBarrier` | W1 |
+| **01** | Foundation `01b` | **Static `CORE_OP_TABLE` 부트스트랩(`OnceLock`) & `synop_plugin_init()` `ArcSwap` RCU 등록** ([puml](diagrams/05-sequence/puml/01-static-core-op-table-bootstrap-and-arcswap-oot-registration.puml) · [png](diagrams/05-sequence/rendered/01-static-core-op-table-bootstrap-and-arcswap-oot-registration.png)) | `02`, `03` | `OnceLock` 1회 초기화 → `alt` `OpCode(0..0x7FFF)` 충돌 거부 vs `ArcSwap` RCU 교체·`gen 1` 회수 | W1 ✅ |
+| **02** | Foundation `01` | **`TensorMeta` 뷰 슬라이싱(`BlockAlignmentGuard`) & `O(1)` `Arc` CoW 쓰기 분기** ([puml](diagrams/05-sequence/puml/02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork.puml) · [png](diagrams/05-sequence/rendered/02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork.png)) | `01` | 정렬 Zero-Copy vs `alt` 비정렬 `Err(UnalignedBlockSlice)` 거부; `strong==2` CoW 신규 할당 | W1 ✅ |
+| **03** | L0 `02::cpu` | **Parallel CPU 32-Core 2-NUMA 디스패치 (`wake_subset`, 스택 `SyncBarrier`, `DenormalGuard`, THP)** ([puml](diagrams/05-sequence/puml/03-parallel-cpu-numa-sync-barrier-dispatch.puml) · [png](diagrams/05-sequence/rendered/03-parallel-cpu-numa-sync-barrier-dispatch.png)) | `04` | `CorePartition` 기상 → `DenormalGuard` RAII → `par` First-Touch 2 MiB THP → 0B 스택 `SyncBarrier` | W1 ✅ |
 | **04** | L0 `02`–`03` | **`13-Row PAL` 동적 드라이버 로딩(`cuGetProcAddress_v2`) & Post-Fork `FORK_GENERATION` 가드** | `05`, `06` | 부재 드라이버 우아 강등(`device_count=0`) → `fork()` 후 `FORK_GENERATION` 불일치 전 가속기 차단 | W2 |
 | **05** | L0 `03::gcap` | **CUDA/HIP Graph 캡처, `PrivatePool` VA 격리 & 노드 14 실패 시 2× LIFO RAII 롤백** | `07` | 정상 캡처→리플레이 vs `alt` 노드 14 실패 시 `GraphPoolGuard`→`GraphCaptureGuard` LIFO 롤백 | W2 |
 | **06** | L0 `03::metal` | **Apple Silicon 3단 AOT Metallib 선택, `commitAndContinue(16)` & 4티어 UMA Zero-Copy** | `08` | `-weak_framework` 로딩 → `CB<=32` 커밋 → `MTLSharedEvent`→`HalEventToken` → `Arc` 공유 해제 | W2 |
@@ -118,6 +118,16 @@
 
 ---
 
-## 4. 완료된 원자 시퀀스 엔지니어링 상세 (§4.1 ~ §4.62)
+## 4. 완료된 원자 시퀀스 엔지니어링 상세 (§4.1 ~ §4.3)
 
-> **Wave 1 (`01`, `02`, `03`) 착수 승인 대기 중** — Wave 1부터 웨이브당 3장씩 Kroki 렌더링·시각 검수·문서 동기화·전수 게이트 검증을 거쳐 본 섹션에 순차 등재한다.
+### 4.1 Static `CORE_OP_TABLE` 부트스트랩(`OnceLock`) & `synop_plugin_init()` `ArcSwap` RCU 등록 (`01`)
+- **다이어그램**: [01-static-core-op-table-bootstrap-and-arcswap-oot-registration.puml](diagrams/05-sequence/puml/01-static-core-op-table-bootstrap-and-arcswap-oot-registration.puml) ([PNG](diagrams/05-sequence/rendered/01-static-core-op-table-bootstrap-and-arcswap-oot-registration.png))
+- **무-`.init_array` 부트스트랩 & 콜드-핫 락 분리**: `synop_runtime_init()`(`OnceLock`)이 `.rodata CORE_OP_TABLE`(64×64B, 0B heap)을 명시 참조해 ThinLTO `--gc-sections`에서 whole-archive 핵 없이 고정한다. 동적 OOT 플러그인은 콜드 `ExtOpRegistrationMutex` 내부에서 `OpCode(0..0x7FFF)` 충돌 시 즉시 `Err(OpNameCollision)`으로 거부되고, 정상 OOT 연산(`0x8001`)은 `ArcSwap::swap(Release)`로 게시되며 핫패스 리더들은 무잠금 `Acquire`로 `gen 1` 안전 회수와 동시 실행된다.
+
+### 4.2 `TensorMeta` 뷰 슬라이싱(`BlockAlignmentGuard`) & `O(1)` `Arc` CoW 쓰기 분기 (`02`)
+- **다이어그램**: [02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork.puml](diagrams/05-sequence/puml/02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork.puml) ([PNG](diagrams/05-sequence/rendered/02-tensor-meta-block-alignment-guard-and-arc-cow-write-fork.png))
+- **블록 경계 보호 & 순수 함수형 CoW**: `01::BlockAlignmentGuard(G1-Q1)`가 비정렬 `Q4_K` 슬라이스(`128 % 256 != 0`)를 즉시 `Err(UnalignedBlockSlice)`로 차단해 암묵적 역양자화 OOM을 봉쇄한다. `cow_clone()`은 `O(1)` `Arc::clone`으로 56 MiB 버퍼를 공유하며, 쓰기 요청 시 `strong_ref == 2`이면 `BufferRole::Activation` 신규 버퍼를 분기 할당하고 `strong_ref == 1`일 때만 제자리 재사용한다.
+
+### 4.3 Parallel CPU 32-Core 2-NUMA 디스패치 (`wake_subset`, 스택 `SyncBarrier`, `DenormalGuard`, THP) (`03`)
+- **다이어그램**: [03-parallel-cpu-numa-sync-barrier-dispatch.puml](diagrams/05-sequence/puml/03-parallel-cpu-numa-sync-barrier-dispatch.puml) ([PNG](diagrams/05-sequence/rendered/03-parallel-cpu-numa-sync-barrier-dispatch.png))
+- **무-OpenMP 파티션 격리 & Spurious-Wakeup 안전 조인**: 호출자 스택에 0B 힙 `SyncBarrier(remaining=16)`를 배치하고 `CorePartition::Infer` 워커만 `wake_subset`으로 기상(`Inspect`/`Io` 코어 완전 격리)한다. NUMA-0/1 워커는 병렬(`par`)로 `DenormalGuard` RAII 진입 → 로컬 2 MiB THP First-Touch → VLA SIMD 실행 후 `fetch_sub(AcqRel)`을 수행하며, 호출자는 `while remaining.load(Acquire) != 0` 루프로 Spurious Wakeup을 안전하게 차단한다.

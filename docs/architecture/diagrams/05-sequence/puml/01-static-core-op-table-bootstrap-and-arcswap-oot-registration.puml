@@ -1,0 +1,68 @@
+@startuml SynOP_Sequence_01_Static_CoreOpTable_Bootstrap_And_ArcSwap_Oot_Registration
+title SynOP Sequence 01 — Static CORE_OP_TABLE Bootstrap (OnceLock) & synop_plugin_init() ArcSwap RCU Registration (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Host App /\n4-Lang FFI" as HOST #F3E8FF
+participant "01b::OnceLock\nsynop_runtime_init()" as INIT #E2E8F0
+participant ".rodata\nCORE_OP_TABLE" as CORE #DCFCE7
+participant "02::pal::DynamicLib\n& Cold ExtOpMutex" as PAL #FEF3C7
+participant "ArcSwap<ExtOpRegistry>\n(Hot-Path Readers)" as RCU #DBEAFE
+
+== Phase 1: Zero-.init_array Static Bootstrap (t = boot + 0.02 ms) ==
+
+HOST -> INIT : synop_runtime_init()
+activate INIT
+INIT -> CORE : explicit const ref (&CORE_OP_TABLE: 64 x 64B = 4_096B, 0B heap)
+note right of CORE
+  Survives ThinLTO ~--gc-sections
+  0 .init_array / 0 #[ctor] / 0 whole-archive
+end note
+CORE --> INIT : StaticTableReady (OpCode 0x0000..0x7FFF sealed)
+INIT --> HOST : SynopStatus::Ok (AtomicU8::Release)
+deactivate INIT
+
+== Phase 2: Dynamic OOT Extension Registration (t = boot + 42.7 ms) ==
+
+HOST -> PAL : load_plugin("$ORIGIN/libsynop_loihi2.so") [SidecarBundle]
+activate PAL
+PAL -> PAL : dlsym("synop_plugin_init") -> invoke(&SynopHostApiVTable)
+
+critical Cold ExtOpRegistrationMutex (Writers Only — 0 Hot-Path Locks)
+  PAL -> CORE : verify_no_collision(op_code, op_name)
+  alt Core Range / Name Collision (op_code <= 0x7FFF or name in CORE_OP_TABLE)
+    CORE --> PAL : Err(OpNameCollision) — Core Table Immutable
+    PAL --> HOST : SynopStatus::ErrInvalidArg (Unload Plugin DSO)
+  else Valid OOT Op (op_code = 0x8001, "loihi2.spike_mm")
+    CORE --> PAL : Ok (Disjoint OOT Range 0x8000..0xFFFF)
+    PAL -> RCU : clone gen 1 -> insert(0x8001) -> Arc::new(gen 2)
+    PAL -> RCU : swap(Arc(gen 2), Ordering::Release)
+    RCU --> PAL : Published (gen 2 live)
+    PAL --> HOST : SynopStatus::Ok (SynopExtOpRegHandle RAII)
+  end
+end
+deactivate PAL
+
+== Phase 3: Lock-Free Hot-Path Dispatch & Safe gen 1 Reclamation ==
+
+par In-Flight Reader on gen 1 (Zero Mutex)
+  HOST -> RCU : load(Ordering::Acquire) -> Guard(gen 1) completes op
+else New Reader Sees gen 2 Immediately
+  HOST -> RCU : load(Ordering::Acquire) -> dispatch 0x8001 ("loihi2.spike_mm")
+end
+
+RCU -> RCU : last Guard(gen 1) drops -> Arc::drop(gen 1) safely (Zero UAF)
+
+legend bottom
+  **Sequence 01 Invariants (Foundation 01b + L0 02::pal + Interop 17 — ADR-008 / ADR-018 / GATE-01 / GATE-04)**
+  • **Zero Static Constructors**: **synop_runtime_init()** (**OnceLock**) explicitly anchors **.rodata CORE_OP_TABLE** (**0B** heap, **0 .init_array**, **0 whole-archive**).
+  • **Core Immutability & RCU Separation**: Core **OpCode(0..0x7FFF)** collisions are rejected under cold **Mutex**; hot-path readers use lock-free **ArcSwap::load(Acquire)** with safe **gen 1** drop.
+endlegend
+
+@enduml

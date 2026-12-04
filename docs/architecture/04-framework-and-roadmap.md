@@ -1,7 +1,7 @@
 # 04. Framework Control Plane & Waterfall Implementation Roadmap (`synop-framework`)
 
 > **Status**: Design Frozen (Baseline v1.3 — L6 Sole Ownership of Zero-Pickle Checkpointing, Multi-Dim StepAction, Elastic/Watchdog & Precision Control)
-> **Diagrams**: [19-framework-control-and-transactions.puml](diagrams/03-component/puml/19-framework-control-and-transactions.puml) · [20-framework-workflow-plugins.puml](diagrams/03-component/puml/20-framework-workflow-plugins.puml) · [07-framework-orchestration-and-checkpointing.puml](diagrams/02-deployment/puml/07-framework-orchestration-and-checkpointing.puml) · [04-e2e-precision-control.puml](diagrams/05-sequence/puml/04-e2e-precision-control.puml)
+> **Diagrams**: [19-framework-control-and-transactions.puml](diagrams/03-component/puml/19-framework-control-and-transactions.puml) · [20-framework-workflow-plugins.puml](diagrams/03-component/puml/20-framework-workflow-plugins.puml) · [07-framework-orchestration-and-checkpointing.puml](diagrams/02-deployment/puml/07-framework-orchestration-and-checkpointing.puml) · [09-sequence-architecture.md](09-sequence-architecture.md) (Part D `46`–`62`)
 
 ## 1. Layer 6: `synop-framework` (상위 워크플로 · Zero-Pickle 체크포인트 · 정밀 제어 평면)
 
