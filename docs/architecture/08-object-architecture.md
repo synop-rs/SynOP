@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–18 Complete (`01`–`54` Foundation + L0–L6 + Interop-1/2 ALL Complete / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–18: `01`–`54` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–19 Complete (`01`–`57` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–19: `01`–`57` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–18 (`01`–`54`, Complete: Foundation + L0–L6 + Interop)
+### 2.1 Completed Atomic Views — Waves 1–19 (`01`–`57`, Complete: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -77,16 +77,19 @@
 | **52** | **`OptionalRlWorkflowPlugin` (L5 Disaggregated Rollout → L6 `19::CKPTM` Atomic Weight Sync)** | [puml](diagrams/04-object/puml/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.puml) | [png](diagrams/04-object/rendered/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.png) | `t = rl_iter 64` | `20`·`19::framework` · `14`–`15::serve` | `INV-5` · `ADR-006` · `ADR-012` |
 | **53** | **Cluster Fault Detection (Linux D-State Watchdog) & `ReconfigureNCCL` Quorum Recovery (`comm_epoch 3→4`)** | [puml](diagrams/04-object/puml/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.puml) | [png](diagrams/04-object/rendered/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.png) | `t = comm_epoch 3->4` | `20`·`19::framework` · `02`–`03::hal` | `INV-5` · `INV-9` · `C12..C14` · `E1..E6` |
 | **54** | **Distributed Checkpoint 2-Stage Planning & Sweep-Line `ReadItem` `8→6` Rank N→M Resharding** | [puml](diagrams/04-object/puml/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml) | [png](diagrams/04-object/rendered/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.png) | `t = load 8->6` | `19::framework` · `16` · `05` · `02` | `INV-5` · `C1..C7` |
+| **55** | **SNN (`BitPacked1` 32×, Pure Functional `SpikingStateSlot`, `SurrogateGrad` & Online `e-prop`)** | [puml](diagrams/04-object/puml/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.puml) | [png](diagrams/04-object/rendered/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.png) | `t = snn_t 64` | `01` · `07`–`08` · `13` · `19`–`20` | `ADR-018` · `INV-5` |
+| **56** | **GNN (Immutable Dual `CSR/CSC` `GraphTopology`, METIS `GraphNeighborSampler` & Fused `gSDDMM+gSpMM`)** | [puml](diagrams/04-object/puml/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.puml) | [png](diagrams/04-object/rendered/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.png) | `t = gnn_mb 42` | `03`–`06` · `19`–`20` | `ADR-018` · `INV-5` |
+| **57** | **Deformable CNN/Attention (`DCNv4` `NHWC` + `FP32_COORD_REQUIRED`) & 3D `SparseVoxelGrid`** | [puml](diagrams/04-object/puml/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml) | [png](diagrams/04-object/rendered/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.png) | `t = vis_step 88` | `01b` · `04` · `07`–`08` · `13` · `19` | `ADR-018` |
 
-### 2.2 Waves 19–21 — `ADR-018` / `ADR-019` Single-Paradigm Deep Dives (`55`–`64`, Scheduled)
+### 2.2 Waves 20–21 — `ADR-018` / `ADR-019` Final 7 Views (`58`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
+| **`ADR-018` / `ADR-019` Tail (`58`–`64`)** | `58`–`64` | 7 | `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.54)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.57)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -337,3 +340,15 @@
 ### 3.54 Distributed Checkpoint 2-Stage Planning & Sweep-Line `ReadItem` `8→6` Rank N→M Resharding (`54`, `t = load 8->6`)
 - **다이어그램**: [54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml](diagrams/04-object/puml/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml) ([PNG](diagrams/04-object/rendered/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.png))
 - **2단계 플래닝 · Sweep-Line `8→6` · 무-증폭 부분 `pread`**: Stage 1이 L1 `05::IDeviceMeshScheduler::local_hypercube_slice`와 $O(K)$ 소유권 할당(`C1/C2`)으로 타깃 6랭크 `ChunkBounds`를 수집하고, Stage 2 Sweep-Line이 Rank 0에 필요한 정확한 2개 `ReadItem`(`8_388_608B + 2_793_472B = 11_182_080B`)을 $O((S+L)\log(S+L)+\text{overlaps})$로 산출한다. `16::W_ST`가 `02::CorePartition::Io`에서 헤더 오프셋 부분 `pread`로 불필요 행을 스킵하고 `HalEventToken` 펜스 `05::PinnedStagingRing` H2D로 L4 가중치+L6 `StateSlot`을 비트 정확하게 복원한다.
+
+### 3.55 SNN (`BitPacked1` 32×, Pure Functional `SpikingStateSlot`, `SurrogateGrad` & Online `e-prop`) (`55`, `t = snn_t 64`)
+- **다이어그램**: [55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.puml](diagrams/04-object/puml/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.puml) ([PNG](diagrams/04-object/rendered/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.png))
+- **순수 함수형 SNN · 32× `BitPacked1` · `e-prop`**: `07::SpikingNeuron(ALIF)`이 $V_t$/$I_t$ 상태를 `13::StateBank` `SpikingStateSlot`에만 보관(`self.v` 변이 원천 제거)하고 스파이크를 `64 KiB` `u64` `BitPacked1`로 패킹(FP32 대비 32× HBM 절감)한다. `EventDrivenOps::spike_matmul`(`ADD_ONLY_ACCUM`)이 95.8% 영 스파이크를 스킵하며, `08::NonSmoothDiffEngine`(`ATan` Surrogate + Binomial Revolve)과 $O(1)$-시간 `LocalEligibilityTrace`(`20::BioPlasticityWorkflow`)를 `19::PolicyGuardEngine` SNN 항상성 규칙으로 보호한다.
+
+### 3.56 GNN (Immutable Dual `CSR/CSC` `GraphTopology`, METIS `GraphNeighborSampler` & Fused `gSDDMM+gSpMM`) (`56`, `t = gnn_mb 42`)
+- **다이어그램**: [56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.puml](diagrams/04-object/puml/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.puml) ([PNG](diagrams/04-object/rendered/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.png))
+- **Zero-`[|E|, d]` 퓨전 & 불변 `CSR/CSC`**: L6 `20::GraphNeighborSampler`(METIS+Halo)가 `05` UVA/RDMA 피처 스토어에서 32 MiB 서브그래프를 수집하고, `06::GraphTopology`가 불변 `CSR`(순전파)·`CSC`(원자 연산 없는 결정론 역전파)를 0B 복사로 공유한다. `gSDDMM+gSpMM` 퓨전이 레이어당 256 MiB `[524_288, 256]` 엣지 HBM 실체화를 제거하며, L0 차수 인식 워프 로드밸런싱과 `19` 과평활 가드가 결합된다.
+
+### 3.57 Deformable CNN/Attention (`DCNv4` `NHWC` + `FP32_COORD_REQUIRED`) & 3D `SparseVoxelGrid` (`57`, `t = vis_step 88`)
+- **다이어그램**: [57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml](diagrams/04-object/puml/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml) ([PNG](diagrams/04-object/rendered/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.png))
+- **FP32 좌표 핀닝 · Zero-`im2col` · 3D Submanifold Conv**: `07::PathRegistry`가 `offset_proj`를 분리 등록하고 `FP32_COORD_REQUIRED`로 BF16/FP8 좌표 드리프트를 차단하며 `NHWC` 퓨전으로 288 MiB `im2col` 스크래치를 제거한다. 우측 3D 경로는 0.19% 점유 `SparseVoxel3D`(128k 활성 복셀)에 GPU 평탄 해시 27-오프셋 Rulebook `implicit_sparse_gemm`을 적용해 16.0 GiB 밀집 할당과 공간 팽창을 0으로 유지한다.

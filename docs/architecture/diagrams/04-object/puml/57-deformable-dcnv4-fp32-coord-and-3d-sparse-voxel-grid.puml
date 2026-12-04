@@ -1,0 +1,75 @@
+@startuml SynOP_Object_57_Deformable_Dcnv4_Fp32Coord_And_3d_SparseVoxelGrid
+title SynOP Object 57 — Deformable CNN/Attention (DCNv4 NHWC + FP32_COORD_REQUIRED) & 3D SparseVoxelGrid (t = vis_step 88, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Path A: 07::DeformConv2d (DCNv4) FP32 Coord Pinning vs Path B: 04::SparseVoxel3D Hash Grid" #E0F2FE {
+  object "dcn_path : 07::DeformConv2d(DCNv4) & PathRegistry" as DCNP #FFFFFF {
+    split_paths = [offset_proj (Pinned FP32), mask_proj (BF16), value_proj (BF16)]
+    op_flags = 01b::OpFlags(FP32_COORD_REQUIRED | CHANNEL_LAST_PREFERRED)
+    quant_block = 13::PrecisionMapManager Blocks BF16/FP8 on offset_proj Coords
+  }
+
+  object "vox_grid : 04::SparseLayout::SparseVoxel3D" as VOXG #DCFCE7 {
+    grid_dims = [1_024, 1_024, 64] (67.1M Voxels) | active = 128_000 (0.19% Occupancy)
+    spatial_idx = 01b::SpatialIndexOps GPU Flat Hash Table (3x3x3 = 27-Offset Rulebook)
+    dense_3d_hbm = 0B (Avoids 16.0 GiB Dense 3D Voxel Tensor Materialization)
+  }
+
+  DCNP -[hidden]right-> VOXG
+}
+
+package "Zero-im2col NHWC deform_sample_aggregate vs Submanifold 3D implicit_sparse_gemm" #FEF9C3 {
+  object "dcn_kern : L1/L0 Fused deform_sample_aggregate(NHWC)" as DCNK #FFFFFF {
+    layout = NHWC [B=16, H=64, W=64, C=256] (Coalesced Vectorized Channel Loads)
+    bilinear_math = Sub-Pixel Coords & Bilinear Weights Strictly FP32 -> BF16 Accum
+    im2col_saved = 288 MiB Avoided (0B im2col [16, 64, 64, 9, 256] Scratch Tensor)
+  }
+
+  object "sp_gemm : 07::SubmanifoldSparseConv3d(implicit_sparse_gemm)" as SPGM #FFFFFF {
+    kernel_path = 27-Offset Gather-GEMM-Scatter Direct on 128_000 Active Voxels
+    submanifold_inv = Output Active Coords == Input Active Coords (Zero Dilation)
+    empty_voxels_skipped = 99.81% Empty Space Never Computed
+  }
+
+  DCNK -[hidden]right-> SPGM
+}
+
+package "Single-Pass FP32-Coord Adjoint + OOB Guard vs Zero-Copy Rulebook 3D Output" #F1F5F9 {
+  object "dcn_bwd : 08::DeformAdjoint & 19::PolicyGuardEngine" as DCNB #FFFFFF {
+    adjoint_pass = Single-Pass FP32-Coord (dX, dOffset, dMask) VJP + JVP
+    oob_forensics = L3b 12::DeformForensics (OOB Ratio=0.4%, OffsetCollapse=OK)
+    control_rule = 19::PHDSP Offset-LR Clamp & FP32 Coord Pin Verification
+  }
+
+  object "vox_out : Submanifold 3D Output(Rulebook Reuse)" as VOXO #FFFFFF {
+    output_feats = [128_000, 128] BF16 (32 MiB Active Voxels Only)
+    rulebook_reuse = Same 27-Offset Rulebook Shared Across Same-Stride Layers & Bwd
+  }
+
+  DCNB -[hidden]right-> VOXO
+}
+
+' Cross-Package Flow (Strict Parallel Columns, Zero Crossing Arrows)
+DCNP --> DCNK : "NHWC + pinned FP32\noffset_proj coords"
+DCNK --> DCNB : "single-pass FP32-coord\n(dX, dOffset, dMask)"
+VOXG --> SPGM : "27-offset rulebook\n(128k active voxels)"
+SPGM --> VOXO : "32 MiB active output\n(0 dense dilation)"
+
+' Compact Vertical Stacking (< 3600px Width)
+DCNP -[hidden]down-> DCNK
+VOXG -[hidden]down-> SPGM
+DCNK -[hidden]down-> DCNB
+SPGM -[hidden]down-> VOXO
+
+legend bottom
+  **Atomic Snapshot 57 Invariants (ADR-018 Deformable & 3D Sparse — 01b::FiveAxisNumericPolicy / 07::DCNv4 / 04::SparseVoxel3D)**
+  • **FP32 Coordinate Pinning & Zero-im2col**: **PathRegistry** splits **offset_proj** under **FP32_COORD_REQUIRED** (blocking BF16/FP8 coordinate drift) while **NHWC** fusion eliminates **288 MiB** of **im2col** scratch.
+  • **Single-Pass FP32 Adjoint & OOB Guard**: Computes **(dX, dOffset, dMask)** in 1 FP32-coord pass; **19::PolicyGuardEngine** guards OOB ratio and offset collapse via **19::PHDSP**.
+  • **0.19%-Occupancy 3D Submanifold Conv**: **SparseVoxel3D** + GPU flat hash **27-offset Rulebook** runs **implicit_sparse_gemm** on **128k** active voxels only (**0B** dense 16 GiB allocation, **0** spatial dilation).
+endlegend
+
+@enduml

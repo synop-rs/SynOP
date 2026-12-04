@@ -1,0 +1,77 @@
+@startuml SynOP_Object_56_Gnn_CsrCsc_Topology_NeighborSampler_And_GspmmSddmm
+title SynOP Object 56 — GNN (Immutable Dual CSR/CSC GraphTopology, METIS GraphNeighborSampler & Fused gSDDMM+gSpMM, t = gnn_mb 42, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "L6 20::GraphNeighborSampler & L1 05::UVA/RDMA Graph Feature Store" #DBEAFE {
+  object "gnn_smp : L6 20::GraphNeighborSampler" as GSMP #FFFFFF {
+    partition = METIS 8-Way Partition + Halo-Node Exchange (OrderedSequencer, INV-5)
+    subgraph_mb = |V_sub| = 65_536 nodes | |E_sub| = 524_288 edges | fanout = [15, 10]
+    inv5_boundary = L6-Exclusive Distributed Sampler (0% Sampling Logic in L0..L5)
+  }
+
+  object "feat_st : L1 05::GraphFeatureStore(UVA / RDMA)" as FST #FFFFFF {
+    global_table = 100M Nodes x 256 BF16 (47.7 GiB Tiered Pinned Host + RDMA)
+    halo_gather = Async UVA / RDMA Fetch -> Local Subgraph X [65_536, 256] (32 MiB)
+  }
+
+  GSMP --> FST : "fetches local + halo\nnode features (32 MiB)"
+  GSMP -[hidden]right-> FST
+}
+
+package "L2 06::GraphTopology (Dual CSR/CSC) & L1 04::Fused gSDDMM+gSpMM (0B [|E|, d])" #DCFCE7 {
+  object "topo_dual : L2 06::GraphTopology(Immutable Dual View)" as TOPO #FFFFFF {
+    fwd_csr = CSR (row_ptr[65_537], col_idx[524_288]) — Row-Major Forward
+    bwd_csc = CSC (col_ptr[65_537], row_idx[524_288]) — Deterministic Backward
+    meta_copy_bytes = 0 (Shared Immutable Dual Topology Fwd <-> Bwd)
+  }
+
+  object "fused_mp : L1 04::FusedMessagePassing(gSDDMM+gSpMM)" as FMP #FEF9C3 {
+    op_flags = SPARSE_INVARIANT | IRREGULAR_GATHER (01b::SparseGraphOps)
+    fused_chain = Gather -> GAT EdgeFn -> Scatter (Single Fused Kernel Launch)
+    edge_hbm_saved = 256 MiB Avoided (0B [|E|, d] = [524_288, 256] Materialization)
+  }
+
+  TOPO --> FMP : "CSR fwd / CSC bwd\nzero-copy topology"
+  TOPO -[hidden]right-> FMP
+}
+
+package "L0 03::Degree-Aware Warp Load-Balancing & L6 19::Over-Smoothing Guard" #FEF3C7 {
+  object "warp_lb : L0 03::DegreeAwareWarpLoadBalancer" as WLB #FFFFFF {
+    hub_bucket = Power-Law Hubs (deg >= 1_024): Cooperative Multi-Warp Split-K
+    tail_bucket = Sparse Tail (deg < 32): 1 Thread / Row Vectorized Gather
+    bwd_determinism = CSC Column-Parallel Atomic-Free Reduction (Bitwise Reproducible)
+  }
+
+  object "os_grd : L6 19::PolicyGuardEngine(OverSmoothingGuard)" as OSG #FFFFFF {
+    forensics = L3b 12::GnnForensics (Dirichlet Energy & Layer Cosine Similarity)
+    mitigation = 19::PHDSP Dynamic DropEdge / Residual Alpha Scaling
+  }
+
+  WLB -[hidden]right-> OSG
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+GSMP --> TOPO : "emits subgraph\nCSR/CSC indices"
+FST --> FMP : "supplies X [65_536, 256]\n(BF16, 32 MiB)"
+TOPO --> WLB : "buckets degrees\n(hub vs tail)"
+FMP --> WLB : "dispatches fused\ngSDDMM+gSpMM"
+FMP --> OSG : "emits Dirichlet\nenergy probe"
+
+' Compact Vertical Stacking (< 3600px Width)
+GSMP -[hidden]down-> TOPO
+FST -[hidden]down-> FMP
+TOPO -[hidden]down-> WLB
+FMP -[hidden]down-> OSG
+
+legend bottom
+  **Atomic Snapshot 56 Invariants (ADR-018 GNN — 20::WF_GNS / 05::FeatureStore / 06::GraphTopology / 04::gSDDMM+gSpMM)**
+  • **Zero-[|E|, d] HBM Fusion**: Fusing **Gather -> EdgeFn -> Scatter** (**gSDDMM + gSpMM**) eliminates **256 MiB** of intermediate **[524_288, 256]** edge tensor HBM materialization per layer.
+  • **Deterministic Dual CSR/CSC Topology**: **06::GraphTopology** shares immutable **CSR** (forward) and **CSC** (column-parallel atomic-free backward) views with **0B** metadata copy.
+  • **Degree-Aware Load-Balancing & Over-Smoothing Guard**: Splits power-law hubs (multi-warp Split-K) from tail nodes (1 thread/row) while **19::PolicyGuardEngine** guards Dirichlet energy collapse.
+endlegend
+
+@enduml

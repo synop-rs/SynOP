@@ -1,11 +1,11 @@
 # 04. Object Diagrams (64-View Atomic Runtime Instance Suite — v1.3)
 
-> **Status**: Waves 1–18 Complete (`01`–`54` Foundation + L0–L6 + Interop-1/2 ALL Complete / 64 Atomic Views Planned)
+> **Status**: Waves 1–19 Complete (`01`–`57` Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1 / 64 Atomic Views Planned)
 > **상세 명세**: [08-object-architecture.md](../../08-object-architecture.md)
 
 각 다이어그램은 **1장 = 1개 동결 런타임 시나리오(정상 경로 · 경계 조건 · 실패/롤백 상태)** 원칙에 따라 Foundation(`01`–`03`) → L0(`04`–`09`) → L1(`10`–`16`) → L2(`17`–`18`) → L3a(`19`–`27`) → L3b(`28`–`31`) → L4(`32`–`33`) → L5(`34`–`39`) → Interop(`40`–`47`) → L6(`48`–`54`) → `ADR-018`/`ADR-019` 단일 패러다임(`55`–`64`) 순으로 바이트 크기·정렬·참조 카운트·락 순서·Atomic 메모리 오더링·비동기 펜스를 구체 인스턴스로 증명한다.
 
-## Completed Atomic Views (`01`–`54` — Waves 1–18: Foundation + L0–L6 + Interop Complete)
+## Completed Atomic Views (`01`–`57` — Waves 1–19: Foundation + L0–L6 + Interop + `ADR-018`/`019` Part 1)
 
 | # | 계층 | 원자 런타임 스냅샷 | PlantUML | PNG | 동결 시점 (`t`) | 핵심 증명 불변식 |
 | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -63,6 +63,9 @@
 | **52** | L6 `20::rl` · `19` · L5 `14/15` | **`OptionalRlWorkflowPlugin` (L5 Disaggregated Rollout → L6 `19::CKPTM` Atomic Weight Sync)** | [puml](puml/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.puml) | [png](rendered/52-optional-rl-workflow-plugin-rollout-and-atomic-weight-sync.png) | `t = rl_iter 64` | L5 순수 추론 롤아웃(`0B` RL/학습/동기화 코드, `INV-5`), L6 GRPO 업데이트(`Policy+Ref`), `19::CKPTM v64` 원자 커밋→`15::I_GOV` `WritePriorityRwLock` 무중단 컷오버(`HalEventToken(tl=22_400)`) (`ADR-006`/`012`) |
 | **53** | L6 `20::elastic` · `19` · L0 `02/03` | **Cluster Fault Detection (Linux D-State Watchdog) & `ReconfigureNCCL` Quorum Recovery (`comm_epoch 3→4`)** | [puml](puml/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.puml) | [png](rendered/53-cluster-fault-dstate-watchdog-and-reconfigure-nccl-quorum.png) | `t = comm_epoch 3->4` | `02::pal::SharedMemIpc` 3-OS 링 & D-state Rank 7 격리(`0` 에이전트 `SIGKILL`, `E5/E6`), `O(1)` CAS 리랑데부(`E1..E4`), UUID `compareSet` + L0 `shrink+grow`, `EpochHealthFsm` 재장전(`C12`) + `v13` 자동 복구 (`INV-5`/`9`) |
 | **54** | L6 `19::ckptm` · `16` · L1 `05` | **Distributed Checkpoint 2-Stage Planning & Sweep-Line `ReadItem` `8→6` Rank N→M Resharding** | [puml](puml/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.puml) | [png](rendered/54-dcp-two-stage-planning-and-8-to-6-sweepline-resharding.png) | `t = load 8->6` | Stage 1 L1 `local_hypercube_slice` + $O(K)$ 소유권(`C1/C2`), Stage 2 Sweep-Line `8→6` 교차(`11_182_080B` 정확 산출), `16::W_ST` 부분 `pread` (`CorePartition::Io`) → `HalEventToken` 펜스 `PinnedStagingRing` H2D 복원 (`INV-5`) |
+| **55** | `ADR-018` SNN | **SNN (`BitPacked1` 32×, Pure Functional `SpikingStateSlot`, `SurrogateGrad` & Online `e-prop`)** | [puml](puml/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.puml) | [png](rendered/55-snn-bitpacked1-spiking-state-slot-surrogate-and-eprop.png) | `t = snn_t 64` | 순수 함수형 `SpikingNeuron`(`0 self.v`), 64 KiB `BitPacked1` 32× 절감, Add-Only `spike_matmul`(95.8% 제로 스킵), `ATan` Surrogate+Revolve & $O(1)$ `LocalEligibilityTrace`(`e-prop`/`20::WF_BIO`) + `19` 항상성 가드 (`ADR-018`) |
+| **56** | `ADR-018` GNN | **GNN (Immutable Dual `CSR/CSC` `GraphTopology`, METIS `GraphNeighborSampler` & Fused `gSDDMM+gSpMM`)** | [puml](puml/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.puml) | [png](rendered/56-gnn-csr-csc-topology-neighbor-sampler-and-gspmm-sddmm.png) | `t = gnn_mb 42` | METIS/Halo `20::WF_GNS` + `05` UVA/RDMA 피처 스토어, 불변 이중 `CSR/CSC` `GraphTopology`(0B 복사), `gSDDMM+gSpMM` 퓨전(256 MiB `[|E|,d]` 제거), 차수 인식 워프 로드밸런싱 + 과평활 가드 (`ADR-018`) |
+| **57** | `ADR-018` Vision/3D | **Deformable CNN/Attention (`DCNv4` `NHWC` + `FP32_COORD_REQUIRED`) & 3D `SparseVoxelGrid`** | [puml](puml/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.puml) | [png](rendered/57-deformable-dcnv4-fp32-coord-and-3d-sparse-voxel-grid.png) | `t = vis_step 88` | `PathRegistry` `offset_proj` FP32 고정(`FP32_COORD_REQUIRED`) + Zero-`im2col` `NHWC`(288 MiB 절감) + 단일 패스 FP32 역전파/OOB 가드, 0.19% 점유 3D `SparseVoxel3D` 27-오프셋 Rulebook `implicit_sparse_gemm` (`ADR-018`) |
 
-## Scheduled Atomic Waves (`55`–`64` — Waves 19–21: `ADR-018` / `ADR-019` Single-Paradigm Deep Dives)
-- **`ADR-018` / `ADR-019` 단일 패러다임 심층 (`55`–`64`)**: `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding`
+## Scheduled Atomic Waves (`58`–`64` — Waves 20–21: `ADR-018` / `ADR-019` Final 7 Views)
+- **`ADR-018` / `ADR-019` Tail (`58`–`64`)**: `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding`
