@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
-> **Status**: Waves 1–14 Complete (`01`–`42` Foundation + L0–L5 + Interop Part 1 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–14: `01`–`42` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **Status**: Waves 1–15 Complete (`01`–`45` Foundation + L0–L5 + Interop Part 2 / 64 Atomic Views Planned across 12 Crates, 4 Host Languages & 19 ADRs)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — Waves 1–15: `01`–`45` 완료)** → Sequence (4) → Class (2) → State/Activity (2)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---
@@ -19,7 +19,7 @@
 
 ## 2. 전체 64종 원자 객체 다이어그램 마스터 카탈로그 (`01`–`64`)
 
-### 2.1 Completed Atomic Views — Waves 1–14 (`01`–`42`, Complete: Foundation + L0–L5 + Interop Part 1)
+### 2.1 Completed Atomic Views — Waves 1–15 (`01`–`45`, Complete: Foundation + L0–L5 + Interop Part 2)
 
 | # | 원자 런타임 스냅샷 뷰 | PlantUML | PNG | 동결 시점 (`t`) | 대상 크레이트 | 증명되는 핵심 ADR · 불변식 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -65,18 +65,21 @@
 | **40** | **Zero-Pickle `.pt2` (ZIP-Slip Guard) & 64-bit `pal::MappedFile` GGUF v3 Zero-Copy Mapping** | [puml](diagrams/04-object/puml/40-zero-pickle-pt2-zip-slip-and-gguf-v3-64b-mmap.puml) | [png](diagrams/04-object/rendered/40-zero-pickle-pt2-zip-slip-and-gguf-v3-64b-mmap.png) | `t = load 1` | `16::translate` · `02::pal` | `INV-6` · `INV-9` · `R2` · `R8` |
 | **41** | **`IrVersionUpgrader` ($v4 \to v6$), `DialectVerifier` & `EquivalenceVerifier` (`0/1` Counterexample)** | [puml](diagrams/04-object/puml/41-ir-version-upgrader-dialect-verifier-and-equiv-verifier.puml) | [png](diagrams/04-object/rendered/41-ir-version-upgrader-dialect-verifier-and-equiv-verifier.png) | `t = translate 7` | `16::translate` · `09::nn` | `ADR-010` · `ADR-015` · `INV-6` |
 | **42** | **Pure C99 `libsynop` (`256B` Desc), C++20 `8B` RAII & `EDEL` Async GPU UAF Seal** | [puml](diagrams/04-object/puml/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.puml) | [png](diagrams/04-object/rendered/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.png) | `t = ffi_free 44` | `17`–`18::ffi` · `05::memory` | `ADR-008` · `ADR-015` · `02 D2..D6` |
+| **43** | **Python `DLPack v1.3`, Java Panama `MemorySegment` & TypeScript N-API v9 Zero-Copy Sharing** | [puml](diagrams/04-object/puml/43-three-managed-languages-zero-copy-dlpack-panama-napi.puml) | [png](diagrams/04-object/rendered/43-three-managed-languages-zero-copy-dlpack-panama-napi.png) | `t = share 19` | `18`·`17::ffi` · `05::memory` | `ADR-008` · `ADR-015` · `02 D7..D12` |
+| **44** | **4-Language FFI Abnormal Lifetime & Cross-Thread Race Boundary (PEP 703 / Panama / N-API)** | [puml](diagrams/04-object/puml/44-four-language-ffi-abnormal-lifetime-and-thread-race.puml) | [png](diagrams/04-object/rendered/44-four-language-ffi-abnormal-lifetime-and-thread-race.png) | `t = race_guard 8` | `18`·`17::ffi` · `05::memory` | `ADR-015` · `01 B10` · `02 D4..D12` |
+| **45** | **Standalone AOT `SynopModelContainer` Dual-Weight Hot-Swap (`WritePriorityRwLock` `gen 2→3`)** | [puml](diagrams/04-object/puml/45-aot-synop-model-container-dual-weight-hotswap.puml) | [png](diagrams/04-object/rendered/45-aot-synop-model-container-dual-weight-hotswap.png) | `t = swap 3` | `17::ffi` · `02::pal` · `05::memory` | `ADR-008` · `ADR-015` · `R1` · `R8` |
 
-### 2.2 Waves 15–21 — Layer-Ordered Atomic Roadmap (`43`–`64`, Scheduled)
+### 2.2 Waves 16–21 — Layer-Ordered Atomic Roadmap (`46`–`64`, Scheduled)
 
 | 계층 그룹 | 번호 범위 | 장수 | 포함되는 원자 런타임 시나리오 |
 | :--- | :---: | :---: | :--- |
-| **Interop-2 FFI Tail (`17`–`18`)** | `43`–`47` | 5 | `43` Python/Java/TS 3대 관리 언어 Zero-Copy 공유 · `44` 4언어 비정상 수명·교차 스레드 경합 경계 · `45` AOT `SynopModelContainer` 이중 가중치 핫 스왑 · `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
+| **Interop-2 FFI Tail (`17`–`18`)** | `46`–`47` | 2 | `46` `PanicFirewall` C-ABI 에러 트랩 · `47` 브라우저 `@synop-rs/synop-web` (`wasm32`/WebGPU) |
 | **L6 Framework (`19`–`20`)** | `48`–`54` | 7 | `48` `ControlTransaction` 원자 승격 & 프리-스냅샷 롤백 · `49` SHA-256 `SynopCheckpointManifestHeader` CAS `CURRENT` · `50` `DistributedStepOrchestrator` `StepAction` & `OverlapFB` · `51` `DynamicLossScaler` & `StateSlot` AdamW · `52` `OptionalRlWorkflowPlugin` · `53` 클러스터 장애 감지 & `ReconfigureNCCL` 쿼럼 복구 · `54` 분산 체크포인트 2단계 플래닝 & `8→6` Sweep-Line 리샤딩 |
 | **`ADR-018` / `ADR-019` (`55`–`64`)** | `55`–`64` | 10 | `55` SNN · `56` GNN · `57` Deformable CNN/Attention & 3D `SparseVoxelGrid` · `58` Spectral FFT/FNO · `59` Equivariant `E(3)/SE(3)` · `60` `TemporalScanOps` (SSD/DeltaNet/TTT/CTC) · `61` `ScanSortOps` & 3DGS `DiffTileRaster` · `62` `ImplicitAndOdeAdjoint` (DEQ/ODE/PINN) · `63` `DiffusionFlowWorkflow` · `64` DLRM `FusedRaggedEmbedding` |
 
 ---
 
-## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.42)
+## 3. 완료된 원자 뷰 엔지니어링 상세 (§3.1 ~ §3.45)
 
 ### 3.1 TensorMeta (<=128B), GGUF Q4_K QuantLayoutDescriptor, BlockAlignmentGuard & O(1) Arc cow_clone (`01`, `t = mb0`)
 - **다이어그램**: [01-tensor-meta-quant-layout-and-cow-clone.puml](diagrams/04-object/puml/01-tensor-meta-quant-layout-and-cow-clone.puml) ([PNG](diagrams/04-object/rendered/01-tensor-meta-quant-layout-and-cow-clone.png))
@@ -279,3 +282,15 @@
 - **다이어그램**: [42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.puml](diagrams/04-object/puml/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.puml) ([PNG](diagrams/04-object/rendered/42-c99-libsynop-256b-desc-cpp20-raii-and-edel-gpu-uaf-seal.png))
 - **Pure C99 ≤512 ABI & 8B C++20 RAII**: 단일 `libsynop` DSO(`256B = 4×64B SynopTensorDesc`, `24B` 무손실 `SynopScalar`, 0 `Python.h`/0 `msvcp140`/0 L6 심볼) 위에서 `18::synop::TensorHandle`(8B 이동 전용 `-fno-rtti -fno-exceptions`, `_MSVC_LANG`+`__cplusplus` 이중 가드)이 `~TensorHandle() noexcept`에서 null-safe 비투척 `synop_tensor_release`를 호출한다.
 - **양방향 GPU UAF 봉쇄(`02 D2`~`D6`/`D12`)**: `Arc strong_ref: 1 → 0` 시에도 GPU Stream 3 실행 중이면 `17::ExternalDeleterLifecycleGuard(EDEL)`가 `05::ExternalBufferRegistry` 1급 `record_stream`으로 수집한 `HalEventToken(tl = 9_104)`과 함께 `05::DeviceDeferredFreeQueue`에 유예 등록해 커널 완료 후에만 `free_fn(ctx)`를 실행한다.
+
+### 3.43 Python `DLPack v1.3`, Java Panama `MemorySegment` & TypeScript N-API v9 Zero-Copy Sharing (`43`, `t = share 19`)
+- **다이어그램**: [43-three-managed-languages-zero-copy-dlpack-panama-napi.puml](diagrams/04-object/puml/43-three-managed-languages-zero-copy-dlpack-panama-napi.puml) ([PNG](diagrams/04-object/rendered/43-three-managed-languages-zero-copy-dlpack-panama-napi.png))
+- **3대 관리 언어 0B 복사 공유**: Python(`DLPack v1.3` + 5-슬롯 `DLPackExchangeAPI` · `Const &[u8]` `READ_ONLY` · `FP4 lanes=1`/`DlPackQuantPair`), Java(JDK 22+ Panama `MemorySegment`, JNI 0), TypeScript(Pure C Node-API v9 `napi_create_external_arraybuffer` · TC39 `using` `[Symbol.dispose]()`, V8 C++ 헤더/`node-gyp` 0)가 모두 `256B SynopTensorDesc`를 통해 단일 `64 MiB UnifiedBuffer`(`strong_ref = 3`, `PINNED_IMMUTABLE` 래치)를 `0B` 복사로 공유한다. L2 `TensorHandle` 내 언어 슬롯은 `0B`다.
+
+### 3.44 4-Language FFI Abnormal Lifetime & Cross-Thread Race Boundary (PEP 703 / Panama / N-API) (`44`, `t = race_guard 8`)
+- **다이어그램**: [44-four-language-ffi-abnormal-lifetime-and-thread-race.puml](diagrams/04-object/puml/44-four-language-ffi-abnormal-lifetime-and-thread-race.puml) ([PNG](diagrams/04-object/rendered/44-four-language-ffi-abnormal-lifetime-and-thread-race.png))
+- **이기종 호스트 비정상 수명 통합 봉쇄**: GPU Stream 2(`tl = 7_420`) 실행 중 발생하는 3대 사고 — Python PEP 703 No-GIL 교차 스레드 컨텍스트/종료(`ThreadId` 검증 `__enter__`/`__exit__`, `Py_IsInitialized()`), Java Panama 조기 `Arena.close()`(`JVM_ARENA_PINNED`), TypeScript V8/JSC GC 스윕(`napi_ref JS_BUFFER_PINNED` + `env_alive` `tsfn`) — 를 단일 `17::EDEL`이 `HalEventToken(tl = 7_420)` 완료 이후 `05::DeviceDeferredFreeQueue`로 일괄 유예 해제해 UAF와 데드락을 `0`건으로 봉쇄한다.
+
+### 3.45 Standalone AOT `SynopModelContainer` Dual-Weight Hot-Swap (`WritePriorityRwLock` `gen 2→3`) (`45`, `t = swap 3`)
+- **다이어그램**: [45-aot-synop-model-container-dual-weight-hotswap.puml](diagrams/04-object/puml/45-aot-synop-model-container-dual-weight-hotswap.puml) ([PNG](diagrams/04-object/rendered/45-aot-synop-model-container-dual-weight-hotswap.png))
+- **무-다운타임 이중 가중치 핫 스왑**: `0 libtorch`/`0 OSSProxyExecutor`/`0 system()`/`0 L6` 순수 Standalone AOT `SynopModelContainer`가 `WritePriorityRwLock`으로 쓰기 기아를 방지하며 `291/291` `SynopWeightBinding[]`(`validate_full_update = true`)을 검증한 뒤 `slot_0(gen=2) → slot_1(gen=3)`을 원자 전환한다. 진행 중이던 `gen 2` 호출은 `HalEventToken(tl = 5_880)` 완료까지 보호된 뒤 `05::DeviceDeferredFreeQueue`에서 안전 언맵된다(`0.0 ms` 다운타임).

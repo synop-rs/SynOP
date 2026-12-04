@@ -1,0 +1,72 @@
+@startuml SynOP_Object_43_Three_Managed_Languages_ZeroCopy_DlPack_Panama_Napi
+title SynOP Object 43 — Python DLPack v1.3, Java Panama MemorySegment & TypeScript N-API v9 Zero-Copy Sharing (t = share 19, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Interop-2 18::synop-ffi::frontends — 3 Managed Languages Viewing 1 Physical Tensor (0B Copy)" #E0E7FF {
+  object "py_view : 18::PythonDlPackArrowPort" as PY #FFFFFF {
+    protocol = DLPack v1.3 (MAJOR=1, MINOR=3) + 5-Slot DLPackExchangeAPI
+    exchange_attr = type(obj).~__dlpack_c_exchange_api~__ (1-Shot Capsule Check)
+    cow_safety = Const &[u8] (flags = READ_ONLY, 0 mutable_data_ptr)
+    subbyte_abi = FP4(code=17, bits=4, lanes=1) vs DlPackQuantPair
+  }
+
+  object "jv_seg : 18::OffHeapMemorySegmentBridge" as JV #FEF3C7 {
+    api = JDK 22+ Panama FFM (SymbolLookup + Linker.downcallHandle)
+    segment = MemorySegment (base=0x7F60_0000_0000, len=67_108_864B)
+    jni_overhead = 0 (Direct Pure C99 synop.h Downcall)
+    arena_guard = Arena.ofShared() + JVM_ARENA_PINNED -> 17::EDEL
+  }
+
+  object "ts_ab : 18::ArrayBufferZeroCopyBridge" as TS #FCE7F3 {
+    runtime = Pure C Node-API v9 (napi-rs .node: Node 20+ / Bun / Deno)
+    view = napi_create_external_arraybuffer (Uint16Array / SharedArrayBuffer)
+    raii_scope = TC39 using / [Symbol.dispose]() (0 FinalizationRegistry)
+    v8_cpp_abi = 0 V8 Headers / 0 node-gyp / 0 JSON RPC
+  }
+
+  PY -[hidden]right-> JV
+  JV -[hidden]right-> TS
+}
+
+package "Interop-2 17::TensorDescAndDlPackAbi — Canonical 256B Fixed-Width Binary Bridge" #FEF9C3 {
+  object "desc_256 : 17::SynopTensorDesc(256B)" as DESC #FFFFFF {
+    struct_size = 256 (4x64B) | data_ptr = 0x7F60_0000_0000 | storage_offset = 0B
+    shape_strides = sizes [4096, 8192, 0..] | strides [8192, 1, 0..] | dtype_tag = BF16
+    flags = READ_ONLY | PINNED_IMMUTABLE | EXTERNAL (Uniform Across All 3 Hosts)
+    l2_lang_slots = 0B (Unidirectional Outer Wrappers — Zero PyObject/JVM/JS Slots in L2)
+  }
+}
+
+package "L1 05::UnifiedBuffer — Single Shared Physical Backing Storage (0B Host Copy)" #DCFCE7 {
+  object "ubuf_64m : 05::UnifiedBuffer" as UBUF #FFFFFF {
+    va_ptr = 0x7F60_0000_0000 | size_bytes = 67_108_864 (64 MiB, BF16)
+    strong_ref = 3 (Python + JVM + TypeScript Concurrent Views)
+    pinned_immutable = true (Latched on Export — Blocks set_() UAF, 02 D12)
+    host_bytes_copied = 0 (100% Zero-Copy Sharing Across 3 Managed Runtimes)
+  }
+}
+
+' Cross-Package Funnel (Symmetrical 3 -> 1 -> 1, Zero Crossing Arrows)
+PY --> DESC : "DLPack v1.3\n(to_dlpack_non_owning)"
+JV --> DESC : "Panama FFM\n256B MemorySegment"
+TS --> DESC : "N-API v9 External\nArrayBuffer"
+DESC --> UBUF : "borrows 0x7F60_0000_0000\n(PINNED_IMMUTABLE)"
+
+' Compact Vertical Stacking (< 3600px Width)
+PY -[hidden]down-> DESC
+JV -[hidden]down-> DESC
+TS -[hidden]down-> DESC
+DESC -[hidden]down-> UBUF
+
+legend bottom
+  **Atomic Snapshot 43 Invariants (Interop-2 18::PY_MEM / JV_MEM / TS_MEM + 17::TDESC — ADR-008 / ADR-015 / 02 D7..D12)**
+  • **Single-Buffer 3-Language Zero-Copy**: Python (**DLPack v1.3 Exchange-API**), Java (**JDK 22+ Panama MemorySegment**), and TypeScript (**Node-API v9 External ArrayBuffer**) view the same **64 MiB UnifiedBuffer** with **0B** copied.
+  • **Zero Language Contamination in L2**: All 3 managed wrappers converge on the fixed **256B SynopTensorDesc** with **0B** Python/JVM/V8 slots inside L2 **TensorHandle**.
+  • **Export CoW & Sub-Byte Discipline**: **PINNED_IMMUTABLE** blocks destructive **set_()** UAF (**02 D12**), **READ_ONLY** preserves **Const &[u8]** CoW, and **FP4** strictly uses **lanes=1** (or explicit **DlPackQuantPair**).
+endlegend
+
+@enduml

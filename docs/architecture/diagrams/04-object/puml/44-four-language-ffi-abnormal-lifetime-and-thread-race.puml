@@ -1,0 +1,63 @@
+@startuml SynOP_Object_44_Four_Language_Ffi_Abnormal_Lifetime_And_Thread_Race
+title SynOP Object 44 — 4-Language FFI Abnormal Lifetime & Cross-Thread Race Boundary (PEP 703 / Panama / N-API, t = race_guard 8, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Concurrent Abnormal Host Events Across 3 Managed Runtimes (While GPU Stream 2 Active)" #FEE2E2 {
+  object "py_race : 18::PyO3NoGilExtension(PEP 703)" as PYR #FFFFFF {
+    nogil_mode = #[pymodule(gil_used = false)] (CPython 3.14t Free-Threaded)
+    singletons = Immortal Dtype / DeviceType / Layout (0 Refcount Contention)
+    ctx_raii = Explicit ~__enter~__/~__exit~__ ThreadId Check (0 ~__del~__ TLS, 01 B10)
+    sym_release = py.allow_threads() on Guard + Exec + Large Release
+    exit_guard = Py_IsInitialized() == false -> Skip PyBuffer_Release (02 D12)
+  }
+
+  object "jv_close : 18::OffHeapMemorySegmentBridge(EarlyClose)" as JVC #FEF3C7 {
+    abnormal_event = App Thread Invokes arena.close() While GPU Stream 2 Active
+    active_fence = Cuda:0 Stream 2 (tl = 7_420 Still Reading MemorySegment)
+    pin_flag = JVM_ARENA_PINNED Registered in 17::EDEL
+    action = Blocks Premature Unmap Until HalEventToken(tl=7_420) Signals
+  }
+
+  object "ts_gc : 18::ArrayBufferZeroCopyBridge(AsyncGC)" as TSG #FCE7F3 {
+    abnormal_event = V8 / JSC GC Sweeps Unreferenced JS Wrapper Mid-Kernel
+    pin_handle = napi_ref (JS_BUFFER_PINNED) Owned by 17::EDEL
+    compute_offload = 02::IsolatedWorkStealingPool + GPU Stream 2 (Zero Event-Loop Block)
+    release_path = Post-Fence tsfn -> napi_delete_reference (If env_alive == true)
+  }
+
+  PYR -[hidden]right-> JVC
+  JVC -[hidden]right-> TSG
+}
+
+package "Interop-2 17::ExternalDeleterLifecycleGuard — Unified Cross-Language Async Fence Firewall" #DCFCE7 {
+  object "edel_fw : 17::ExternalDeleterLifecycleGuard(UnifiedFirewall)" as EDEL #FFFFFF {
+    pinned_hosts = [PyBuffer(NEEDS_HOST_RUNTIME_ALIVE), JvmArenaPin(JVM_ARENA_PINNED), NapiRef(JS_BUFFER_PINNED)]
+    gpu_fence = HalEventToken(Cuda:0, stream=2, tl=7_420, size=24B Copy)
+    release_queue = 05::DeviceDeferredFreeQueue (Releases Each Host Pin ONLY After tl >= 7_420)
+    import_fail_raii = Auto Calls src->deleter(src) on Any Validation Error (02 D6)
+    uaf_deadlock_count = 0 (Guaranteed Across Python / Java / C++20 / TypeScript)
+  }
+}
+
+' Cross-Package Funnel (Symmetrical 3 -> 1, Zero Crossing Arrows)
+PYR --> EDEL : "PyBuffer + Py_IsInitialized()\nshutdown guard"
+JVC --> EDEL : "JVM_ARENA_PINNED\nblocks early Arena.close()"
+TSG --> EDEL : "napi_ref JS_BUFFER_PINNED\nblocks GC sweep UAF"
+
+' Compact Vertical Stacking (< 3600px Width)
+PYR -[hidden]down-> EDEL
+JVC -[hidden]down-> EDEL
+TSG -[hidden]down-> EDEL
+
+legend bottom
+  **Atomic Snapshot 44 Invariants (Interop-2 18::PY/JV/TS + 17::EDEL — ADR-015 / 01 B10 / 02 D4..D12)**
+  • **PEP 703 Free-Threaded Safety (01 B10)**: Immortal singletons, symmetric **py.allow_threads()**, **ThreadId**-checked **~__enter~__/~__exit~__** RAII (0 **~__del~__** TLS), and **Py_IsInitialized()** shutdown guard seal free-threaded races.
+  • **Java Panama Early close() Seal**: **JVM_ARENA_PINNED** in **17::EDEL** prevents **Arena.close()** from unmapping off-heap memory while GPU Stream 2 (**tl = 7_420**) is still executing.
+  • **TypeScript GC Sweep & Shutdown Seal**: **napi_ref (JS_BUFFER_PINNED)** pins the **ArrayBuffer** until **HalEventToken(tl=7_420)** signals, releasing via **tsfn** only when **env_alive == true**.
+endlegend
+
+@enduml

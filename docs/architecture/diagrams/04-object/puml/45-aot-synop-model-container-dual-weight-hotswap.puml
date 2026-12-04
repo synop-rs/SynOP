@@ -1,0 +1,81 @@
+@startuml SynOP_Object_45_Aot_SynopModelContainer_DualWeight_HotSwap
+title SynOP Object 45 — Standalone AOT SynopModelContainer Dual-Weight Hot-Swap (WritePriorityRwLock gen 2->3, t = swap 3, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+set separator none
+
+package "Interop-2 17::AotSharedLibExporter — Standalone Container & WritePriorityRwLock Gate" #F3E8FF {
+  object "aot_cnt : 17::SynopModelContainer" as CNT #FFFFFF {
+    c_abi = synop_model_create_with_external_weights / swap_weights / run
+    ext_ops = Static SynopExtOpTable (0 libtorch / 0 OSSProxyExecutor / 0 system())
+    bootstrap = OnceLock synop_runtime_init() -> const CORE_OP_TABLE (0 .init_array)
+    dso_purity = 0 L6 Symbols | 0 Python.h | 0 msvcp140.dll
+  }
+
+  object "swap_lock : WritePriorityRwLock(SwapCoordinator)" as LOCK #FEF9C3 {
+    generation = gen 2 -> gen 3 (Atomic Active Slot Flip: slot_0 -> slot_1)
+    starvation_guard = Write-Priority Queue Holds New Readers Briefly During Flip
+    full_validation = validate_full_update = true (291 / 291 Bindings Verified)
+    ownership_rule = Immutable Borrow (Zero Ownership Theft from Caller)
+  }
+
+  CNT --> LOCK : "synop_model_swap_weights\n(gen 2 -> gen 3)"
+  CNT -[hidden]right-> LOCK
+}
+
+package "Dual External-Weight Slots — In-Flight Gen-2 Drain vs Live Gen-3 Cutover" #E0F2FE {
+  object "slot_old : WeightSlot[0](gen = 2, Draining)" as OLD #FFF7ED {
+    state = DrainingInFlight (active_readers = 2 In-Flight run() Calls)
+    va_base = 0x7FA0_0000_0000 (64b 02::pal::MappedFile, 64B Aligned)
+    inflight_fence = HalEventToken(Cuda:0, stream=1, tl=5_880)
+    early_unmap = BLOCKED Until tl >= 5_880
+  }
+
+  object "slot_new : WeightSlot[1](gen = 3, Active)" as NEW #DCFCE7 {
+    state = PublishedActive (Receives All Post-Swap run() Calls)
+    va_base = 0x7FB0_0000_0000 (64b 02::pal::MappedFile, 64B Aligned)
+    verified_bindings = 291 / 291 SynopWeightBinding[] (Shape + DType + Format OK)
+    host_copy_bytes = 0 (Zero-Copy External Weights)
+  }
+
+  OLD -[hidden]right-> NEW
+}
+
+package "Fence-Guarded Reclaim (L1 05) & Zero-Downtime Gen-3 Inference" #F1F5F9 {
+  object "dfq_slot0 : 05::DeviceDeferredFreeQueue(Slot0)" as DFQ #FFFFFF {
+    waits_for = HalEventToken(Cuda:0, stream=1, tl=5_880, 24B Copy)
+    on_signal = Unmap(0x7FA0_0000_0000) & Recycle WeightSlot[0]
+    inflight_corruption = 0 (All Gen-2 Requests Complete Intact)
+  }
+
+  object "run_gen3 : ConcurrentInference(gen = 3)" as RUN #FFFFFF {
+    stream_affinity = set_stream_affinity(Cuda:0, stream=2)
+    weight_ref = WeightSlot[1] (gen = 3, Concurrent Read Guard)
+    service_downtime_ms = 0.0 (Seamless Dual-Buffer Cutover)
+  }
+
+  DFQ -[hidden]right-> RUN
+}
+
+' Cross-Package Flow (Zero Crossing Arrows)
+LOCK --> OLD : "marks Draining\n(captures tl=5_880)"
+LOCK --> NEW : "flips active_slot = 1\n(gen 3 published)"
+OLD --> DFQ : "defers unmap until\nHalEventToken signals"
+NEW --> RUN : "serves new\nrun() invocations"
+
+' Compact Vertical Stacking (< 3600px Width)
+CNT -[hidden]down-> OLD
+LOCK -[hidden]down-> NEW
+OLD -[hidden]down-> DFQ
+NEW -[hidden]down-> RUN
+
+legend bottom
+  **Atomic Snapshot 45 Invariants (Interop-2 17::AOT_EX + L0 02::pal + L1 05::DFQ — ADR-008 / ADR-015 / R1 / R8)**
+  • **Pure Standalone AOT Binary**: **SynopModelContainer** runs via static **SynopExtOpTable** and **const CORE_OP_TABLE** with **0 libtorch**, **0 OSSProxyExecutor**, **0 system()**, and **0 L6 symbols**.
+  • **Write-Priority Atomic Cutover**: **WritePriorityRwLock** prevents writer starvation under heavy read load, validating **291/291** **SynopWeightBinding[]** entries (**validate_full_update = true**) before flipping **gen 2 -> 3**.
+  • **Zero-Downtime Fence-Guarded Reclaim**: In-flight **gen 2** calls finish on **WeightSlot[0]** while **05::DeviceDeferredFreeQueue** defers unmap until **HalEventToken(tl=5_880)** signals (**0.0 ms** downtime).
+endlegend
+
+@enduml
