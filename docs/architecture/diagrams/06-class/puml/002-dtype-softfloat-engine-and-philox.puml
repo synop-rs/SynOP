@@ -1,0 +1,173 @@
+@startuml SynOP_Class_002_DType_SoftFloat_Engine_And_Philox
+title SynOP Class 002 — crates/synop-dtype/src/softfloat.rs (10-Attr Pure-Int FloatSpec, GenericSoftFloatEngine & Philox4x32_10)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-dtype/src/softfloat.rs (#![no_std], 0 external deps, 0 MXCSR/FPCR dep)" #E2E8F0 {
+
+  class FloatSpec <<rust, value, Copy, 16B, align(4)>> #FFFFFF {
+    +exp_bits: u8
+    +mantissa_bits: u8
+    +bias: i32
+    +has_inf: bool
+    +has_nan: bool
+    +supports_subnormal: bool
+    +is_signed: bool
+    +overflow: OverflowPolicy
+    +zero: ZeroPolicy
+    +nan_enc: NanEncoding
+    .. Pre-Validated Const Presets (17x) ..
+    +{static} FP4_E2M1FN | FP6_E2M3FN | FP6_E3M2FN
+    +{static} F8_E4M3FN | F8_E5M2 | F8_E4M3FNUZ | F8_E5M2FNUZ
+    +{static} F8_E8M0FNU | F8_E5M3FNU | F8_E3M4 | F8_E4M3 | F8_E4M3B11FNUZ
+    +{static} F16 | BF16 | TF32 | F32 | F64
+    --
+    +total_bits(&self): u8
+    +is_sub_byte(&self): bool
+    +validate(&self): Result<(), SoftFloatError>
+    +to_compact(&self): Result<CompactFloatSpec, SoftFloatError>
+    +{static} from_compact(c: CompactFloatSpec): Self
+    +limits(&self): Result<FloatSpecLimits, SoftFloatError>
+    +canonical_nan_bits(&self): Option<u32>
+    +pos_inf_bits(&self): Option<u32>
+    +neg_inf_bits(&self): Option<u32>
+    +max_finite_bits(&self): u32
+    +default_rounding(&self): RoundingMode
+  }
+
+  enum OverflowPolicy <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Saturate = 0
+    ToInf = 1
+    ToNan = 2
+  }
+
+  enum ZeroPolicy <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    SignedZero = 0
+    UnsignedZeroOnly = 1
+    NoZero = 2
+  }
+
+  enum NanEncoding <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    IeeePayload = 0
+    AllOnesMantissa = 1
+    NegativeZeroSlot = 2
+    MaxExponentAllOnes = 3
+  }
+
+  class GenericSoftFloatEngine <<rust, const, ZST, Pure Integer SSOT>> #ECFDF5 {
+    +{static} CANONICAL_QNAN_F32_BITS: u32 = 0x7FC0_0000
+    +{static} CANONICAL_QNAN_F64_BITS: u64 = 0x7FF8_0000_0000_0000
+    --
+    +{static} round_to_odd_f64_to_f32_bits(f64_bits: u64): u32
+    +{static} encode_from_f32_bits(spec: FloatSpec, bits: u32, mode: RoundingMode, idx: u64): Result<u32, SoftFloatError>
+    +{static} decode_to_f32_bits(spec: FloatSpec, raw: u32): Result<u32, SoftFloatError>
+    +{static} encode_from_f32(spec: FloatSpec, val: f32, mode: RoundingMode, idx: u64): Result<u32, SoftFloatError>
+    +{static} decode_to_f32(spec: FloatSpec, raw: u32): Result<f32, SoftFloatError>
+    +{static} encode_from_f64(spec: FloatSpec, val: f64, mode: RoundingMode, idx: u64): Result<u32, SoftFloatError>
+    +{static} is_nan_bits(spec: FloatSpec, raw: u32): bool
+    +{static} is_inf_bits(spec: FloatSpec, raw: u32): bool
+    +{static} is_zero_bits(spec: FloatSpec, raw: u32): bool
+    +{static} encode_slice_f32(spec: FloatSpec, src: &[f32], dst: &mut [u32], mode: RoundingMode): Result<(), SoftFloatError>
+    +{static} decode_slice_to_f32(spec: FloatSpec, src: &[u32], dst: &mut [f32]): Result<(), SoftFloatError>
+    ~{static} encode_validated_f32_bits(spec: FloatSpec, bits: u32, mode: RoundingMode, idx: u64): u32
+    ~{static} decode_validated_to_f32_bits(spec: FloatSpec, raw: u32): u32
+  }
+
+  enum RoundingMode <<rust, enum, Copy, 20B, align(4)>> #FEF9C3 {
+    {field} NearestEven
+    {field} TowardZero
+    {field} RoundToOdd
+    {field} TiesAway
+    {field} Stochastic(PhiloxKey)
+  }
+
+  class PhiloxKey <<rust, value, repr(C), 16B, align(4)>> #FEF9C3 {
+    +key: [u32; 2]
+    +nonce: [u32; 2]
+    --
+    +{static} new(key: [u32; 2], nonce: [u32; 2]): Self
+    +{static} from_u64(seed: u64, nonce: u64): Self
+    +with_nonce(self, nonce: u64): Self
+    +fold_in(self, tag: u64): Self
+  }
+
+  class Philox4x32 <<rust, const, ZST, SC11 10-Round>> #ECFDF5 {
+    +{static} ROUNDS: u32 = 10
+    +{static} M0: u32 = 0xD251_1F53
+    +{static} M1: u32 = 0xCD9E_8D57
+    +{static} W0: u32 = 0x9E37_79B9
+    +{static} W1: u32 = 0xBB67_AE85
+    --
+    +{static} round(ctr: [u32; 4], key: [u32; 2]): [u32; 4]
+    +{static} eval_10(key: [u32; 2], ctr: [u32; 4]): [u32; 4]
+    +{static} sample_4(pk: PhiloxKey, block_idx: u64): [u32; 4]
+    +{static} sample_u32(pk: PhiloxKey, elem_idx: u64): u32
+    +{static} sample_unit_f32(pk: PhiloxKey, elem_idx: u64): f32
+  }
+
+  class FloatSpecLimits <<rust, value, Copy>> #FFFFFF {
+    +total_bits: u8
+    +min_exponent: i32
+    +max_exponent: i32
+    +min_normal_bits: u32
+    +max_finite_bits: u32
+    +lowest_finite_bits: u32
+    +min_subnormal_bits: Option<u32>
+    +pos_inf_bits: Option<u32>
+    +neg_inf_bits: Option<u32>
+    +canonical_nan_bits: Option<u32>
+    +max_finite_f32: f32
+    +min_normal_f32: f32
+    +default_rounding: RoundingMode
+  }
+
+  enum SoftFloatError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} InvalidExpBits(u8)
+    {field} InvalidMantissaBits(u8)
+    {field} BiasOutOfRange(i32)
+    {field} UnsupportedBitWidth(u8)
+    {field} IncompatibleOverflowPolicy { overflow, has_inf, has_nan }
+    {field} IncompatibleNanEncoding { nan_enc, has_inf, has_nan, is_signed, zero, mantissa_bits }
+    {field} InvalidCompactEncoding(u32)
+    {field} SliceLengthMismatch { src_len: usize, dst_len: usize }
+  }
+}
+
+class "format::CompactFloatSpec\n(001)" as EXT_COMPACT <<external, 4B>> #F8FAFC
+
+' Relationships
+FloatSpec *-- OverflowPolicy : "overflow"
+FloatSpec *-- ZeroPolicy : "zero"
+FloatSpec *-- NanEncoding : "nan_enc"
+FloatSpec ..> FloatSpecLimits : "limits()"
+FloatSpec <..> EXT_COMPACT : "to_compact / from_compact"
+FloatSpec ..> SoftFloatError : "validate()"
+
+RoundingMode *-- PhiloxKey : "Stochastic(16B)"
+Philox4x32 ..> PhiloxKey : "sample_4 / sample_u32"
+
+GenericSoftFloatEngine ..> FloatSpec : "parameterized by"
+GenericSoftFloatEngine ..> RoundingMode : "encode_from_f32/f64"
+GenericSoftFloatEngine ..> Philox4x32 : "batched 4-elem stochastic"
+GenericSoftFloatEngine ..> SoftFloatError : "validates spec & slices"
+FloatSpecLimits ..> RoundingMode : "default_rounding"
+
+' Layout hints
+OverflowPolicy -[hidden]right-> ZeroPolicy
+ZeroPolicy -[hidden]right-> NanEncoding
+RoundingMode -[hidden]right-> PhiloxKey
+PhiloxKey -[hidden]right-> Philox4x32
+
+legend bottom
+  **Class 002 Invariants (crates/synop-dtype/src/softfloat.rs — 10 Concrete Types, #![no_std], 0 Deps)**
+  • **100% Pure-Integer Bit Arithmetic**: Uses Rust u32::leading_zeros() (0 UB on zero) and integer mantissa shifting; 0 dependency on hardware FPU rounding / MXCSR / FPCR (eliminates PyTorch denorm_mask & AVX10.2 double-rounding bugs).
+  • **Single Canonical qNaN**: Every NaN decode across all 17 presets & custom specs yields CANONICAL_QNAN_F32_BITS (0x7FC0_0000); pure-int round_to_odd_f64_to_f32_bits prevents f64->f32->narrow double rounding.
+  • **Stateless Counter PRNG (ADR-002)**: PhiloxKey (16B #[repr(C)]) + Philox4x32_10 guarantees bit-identical stochastic rounding independent of CPU thread chunking, GPU warp partitioning, or rematerialization.
+endlegend
+
+@enduml

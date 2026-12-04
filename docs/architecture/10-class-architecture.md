@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **Gate 0 Frozen & 206-View Master Catalog Established (`001`–`206` / 1,870 Concrete Types — Part 1 Batch 1 `001`–`003` In Deep Review; 2 Legacy Views Scheduled for Decomposition)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Catalog & Gate 0 Frozen)** → State/Activity (2)
+> **Status**: **3 / 206 Complete (`001`–`003` Done & Visually Verified · Part 1 Batch 2 `004`–`006` In Deep Review; Gate 0 Frozen)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — `001`–`003` Complete)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -24,7 +24,7 @@
 
 ### 2.1 바이트 레이아웃 & `rustc` 컴파일 보장 규칙 (6건)
 1. **`StorageFormat(8B)` + `InlineShapeStrides(88B)` → `TensorMeta(120B <= 128B)` (`GATE-07`, `INV-3`)**:
-   - `StorageFormat`은 `Dense(ScalarDType)` · `BlockQuantized(QuantScheme)` · `BitPacked1` · `CustomFloat(CompactFloatSpec(u32))`로 4B 비트패킹해 **`size_of::<StorageFormat>() == 8`**을 엄수한다 (`QuantBlockSpec`은 `const fn QuantScheme::block_spec()` 조회).
+   - `StorageFormat`은 5-variant(`Dense(ScalarDType)` · `BlockQuantized(QuantScheme)` · `PackedSubByte(CompactFloatSpec)` · `BitPacked1` · `CustomFloat(CompactFloatSpec)`)로 4B 무손실 비트패킹(`4+6+12+4+6=32b`)하여 **`size_of::<StorageFormat>() == 8, align == 4`**을 엄수한다 (`ScalarDType`은 `U16` 포함 25종 `1B` NonZero-niche enum, `SynopDTypeTag::F8E4M3FN == 32`; `QuantBlockSpec`은 `const fn QuantScheme::block_spec()` 조회).
    - `InlineShapeStrides`는 Rust `enum` 패딩(96B)을 피하기 위해 `#[repr(C)]` `rank: u8 + _pad: [u8; 7] + ManuallyDrop union (80B)` = **정확 88B**로 고정한다.
    - `TensorMeta`는 `InlineShapeStrides(88B) + storage_offset(8B) + StorageFormat(8B) + Option<Box<QuantLayoutDescriptor>>(8B) + Option<ShardingSpecId>(4B) + LayoutFlags(1B, bit4=CONJUGATE, bit5=NEGATED) + _reserved(3B)` = **정확 120B <= 128B**. L2 `Tensor`에는 `PathId` 필드 **0B**를 강제한다.
 2. **`HalEventToken` / `SynopEventToken` 정확 24B 무패딩 (`CA-01`, `CA-05`)**:
@@ -59,7 +59,7 @@
 
 | Part | 크레이트 / 영역 | 번호 범위 | 총 장수 | 총 타입 | 상태 |
 | :---: | :--- | :---: | :---: | :---: | :---: |
-| **Part 1** | Foundation (`synop-dtype` · `synop-opschema` · `macros` · `xtask`) | `001`–`036` | 36 | 303 | Batch 1 (`001`–`003`) 검토 중 |
+| **Part 1** | Foundation (`synop-dtype` · `synop-opschema` · `macros` · `xtask`) | `001`–`036` | 36 | 303 | `3/36` 완료 (`001`–`003`) · Batch 2 (`004`–`006`) 검토 중 |
 | **Part 2** | L0 HAL Part 1 (`synop-hal::{pal, cpu}`) | `037`–`050` | 14 | 131 | 대기 |
 | **Part 3** | L0 HAL Part 2 (`synop-hal::{core, sync, registry, accel, coll}`) | `051`–`071` | 21 | 198 | 대기 |
 | **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 191 | 대기 |
@@ -75,12 +75,12 @@
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **001** | `001-dtype-storage-format-and-abi-tags` | `crates/synop-dtype/src/format.rs` | 9 | 🔍 검토 중 |
-| **002** | `002-dtype-softfloat-engine-and-philox` | `crates/synop-dtype/src/softfloat.rs` | 10 | 🔍 검토 중 |
-| **003** | `003-dtype-standard-floats-and-complex` | `crates/synop-dtype/src/scalar.rs` | 8 | 🔍 검토 중 |
-| **004** | `004-dtype-fp8-nine-variant-wrappers` | `crates/synop-dtype/src/fp8.rs` | 10 | 예정 |
-| **005** | `005-dtype-bitpacked1-and-surrogate` | `crates/synop-dtype/src/bitpacked.rs` | 7 | 예정 |
-| **006** | `006-dtype-quant-spec-alignment-and-amax` | `crates/synop-dtype/src/quant/spec.rs` | 10 | 예정 |
+| **001** | [`001-dtype-storage-format-and-abi-tags`](diagrams/06-class/puml/001-dtype-storage-format-and-abi-tags.puml) ([PNG](diagrams/06-class/rendered/001-dtype-storage-format-and-abi-tags.png)) | `crates/synop-dtype/src/format.rs` | 9 | ✅ 완료 |
+| **002** | [`002-dtype-softfloat-engine-and-philox`](diagrams/06-class/puml/002-dtype-softfloat-engine-and-philox.puml) ([PNG](diagrams/06-class/rendered/002-dtype-softfloat-engine-and-philox.png)) | `crates/synop-dtype/src/softfloat.rs` | 10 | ✅ 완료 |
+| **003** | [`003-dtype-standard-floats-and-complex`](diagrams/06-class/puml/003-dtype-standard-floats-and-complex.puml) ([PNG](diagrams/06-class/rendered/003-dtype-standard-floats-and-complex.png)) | `crates/synop-dtype/src/scalar.rs` | 8 | ✅ 완료 |
+| **004** | `004-dtype-fp8-nine-variant-wrappers` | `crates/synop-dtype/src/fp8.rs` | 10 | 🔍 검토 중 |
+| **005** | `005-dtype-bitpacked1-and-surrogate` | `crates/synop-dtype/src/bitpacked.rs` | 7 | 🔍 검토 중 |
+| **006** | `006-dtype-quant-spec-alignment-and-amax` | `crates/synop-dtype/src/quant/spec.rs` | 10 | 🔍 검토 중 |
 | **007** | `007-dtype-gguf-block-codecs` | `crates/synop-dtype/src/quant/gguf.rs` | 10 | 예정 |
 | **008** | `008-dtype-ocp-mx-nvfp4-and-subbyte-codecs` | `crates/synop-dtype/src/quant/microscaling.rs` | 9 | 예정 |
 | **009** | `009-dtype-weight-only-and-codec-pair` | `crates/synop-dtype/src/quant/weight_only.rs` | 8 | 예정 |

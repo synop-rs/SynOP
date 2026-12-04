@@ -10,12 +10,12 @@
 
 외부·내부 의존성 0(`no_std` 호환)의 단일 진실 원천(SSOT)으로서, 표준 Rust가 제공하지 않는 모든 저비트 부동소수점과 블록 양자화 스토리지를 정의한다.
 
-- **직교 `StorageFormat` 및 바이트/서브바이트 엄격 분리**:
-  - `Dense(ScalarDType)` (**`>= 8-bit` 바이트 주소 지정 전용**, `#[repr(u32)] SynopDTypeTag` 영구 고정): `Bool`, `U8/I8/I16/I32/I64/U32/U64`, `F16`, `BF16`, `TF32`, `F32`, `F64`, `C64`, `C128` + **FP8 9종**(`F8E4M3FN`, `F8E5M2`, `F8E4M3FNUZ`, `F8E5M2FNUZ`, `F8E8M0FNU`, `F8E5M3FNU`, `F8E3M4`, `F8E4M3`, `F8E4M3B11FNUZ` — DLPack v1.3 FP8 8종 완비 + `F8E5M3FNU`).
-  - **서브바이트 `fp4`/`fp6` 영구 격리**: `FP4_E2M1FN`, `FP6_E2M3FN`, `FP6_E3M2FN`은 `Dense(ScalarDType)`에 편입하지 않으며, 오직 `FloatSpec` 코덱 SSOT와 **`StorageFormat::BlockQuantized(QuantBlockSpec)`** 전용으로만 표현한다(`K_multiplier=2` 물리 차원 핵 원천 차단).
-  - `BlockQuantized(QuantBlockSpec)`: `GgufQ4_0`, `GgufQ4_K`, `GgufQ5_K`, `GgufQ6_K`, `GgufQ8_0`, `GgufIq2Xxs`, `Mxfp4E2M1`, `Nvfp4E2M1`(2단 1×16 + TensorWise), `Mxfp6E2M3`, `Mxfp6E3M2`, `Mxfp8E4M3`, `PackedSubByte { elem: FloatSpec, lanes: u8 /* == 1 */ }`, `Nf4`, `AwqInt4`, `GptqInt4`, `BitNet158`.
+- **직교 `StorageFormat` (정확 8B) 및 바이트/서브바이트 엄격 분리**:
+  - `Dense(ScalarDType)` (**`>= 8-bit` 바이트 주소 지정 전용 25종**, `#[repr(u32)] SynopDTypeTag` 영구 고정, `0 = INVALID`, `F8E4M3FN = 32`): `Bool`, `U8/I8/U16/I16/U32/I32/U64/I64`, `F16`, `BF16`, `TF32`, `F32`, `F64`, `C64`, `C128` + **FP8 9종**(`F8E4M3FN`, `F8E5M2`, `F8E4M3FNUZ`, `F8E5M2FNUZ`, `F8E8M0FNU`, `F8E5M3FNU`, `F8E3M4`, `F8E4M3`, `F8E4M3B11FNUZ` — DLPack v1.3 FP8 8종 완비 + `F8E5M3FNU`).
+  - **서브바이트 `fp4`/`fp6` 영구 격리**: `FP4_E2M1FN`, `FP6_E2M3FN`, `FP6_E3M2FN`은 `Dense(ScalarDType)`에 편입하지 않으며, 오직 `FloatSpec` 코덱 SSOT와 **`StorageFormat::BlockQuantized(QuantScheme)`** 및 **`StorageFormat::PackedSubByte(CompactFloatSpec)`**(`lanes == 1`, `StorageFormat` 8B 유지) 전용으로만 표현한다(`K_multiplier=2` 물리 차원 핵 원천 차단).
+  - `BlockQuantized(QuantScheme)` (`const fn QuantScheme::block_spec() -> QuantBlockSpec`): `GgufQ4_0`, `GgufQ4_K`, `GgufQ5_K`, `GgufQ6_K`, `GgufQ8_0`, `GgufIq2Xxs`, `Mxfp4E2M1`, `Nvfp4E2M1`(2단 1×16 + TensorWise), `Mxfp6E2M3`, `Mxfp6E3M2`, `Mxfp8E4M3`, `Nf4`, `AwqInt4`, `GptqInt4`, `BitNet158`.
   - **`BitPacked1` (`u1` 64-bit 워드 패킹) & `SurrogateKind` (`ADR-018`)**: 바이너리 스파이크·마스크 스토리지 전용 **`BitPacked1`**(`u64` 워드당 64비트 패킹 — FP32 대비 **32× HBM 절감**)을 1급 스토리지 포맷으로 제공하고, SNN 및 양자화 비매끄러운 미분을 위한 **`SurrogateKind`** 열거형(`ATan`, `FastSigmoid`, `SuperSpike`, `Triangular`, `SteIdentity`, `SteClipped`)을 Foundation SSOT에 동결한다.
-  - `CustomFloat(FloatSpec)`: 비표준 실험용 비트폭의 비트-정확 `SoftFloat` 연산.
+  - `CustomFloat(CompactFloatSpec)`: 비표준 실험용 `>= 8-bit` 비트폭의 비트-정확 `SoftFloat` 연산 (`CompactFloatSpec(u32)` 무손실 32-bit 패킹).
 - **10속성 순수 정수 `FloatSpec` (`no_std`) & 정규 `qNaN`**:
   - 기존 6필드(`exp_bits`, `mantissa_bits`, `bias`, `has_inf`, `has_nan`, `supports_subnormal`)에 4대 직교 속성(**`is_signed`**, **`overflow: OverflowPolicy::{Saturate, ToInf, ToNan}`**, **`zero: ZeroPolicy::{SignedZero, UnsignedZeroOnly, NoZero}`**, **`nan_enc: NanEncoding::{IeeePayload, AllOnesMantissa, NegativeZeroSlot, MaxExponentAllOnes}`**)을 추가한 10속성 스펙이다.
   - 모든 변환은 **100% 순수 정수 비트 연산**(`u32::leading_zeros()`, MXCSR/FPCR 하드웨어 상태 완전 무의존)으로 구현하며, 스칼라·CPU SIMD·GPU 셰이더 전 구간에서 단일 정규 **`CANONICAL_QNAN_F32_BITS = 0x7FC0_0000`** 비트 일치를 강제한다.

@@ -1,9 +1,18 @@
 # 06. Class Diagrams (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint — v1.3)
 
-> **Status**: **Gate 0 & 206-View Master Catalog Frozen (`001`–`206` / 1,870 Concrete Types — Part 1 Batch 1 `001`–`003` In Deep Class-by-Class Review)**
+> **Status**: **3 / 206 Complete (Part 1 Batch 1 `001`–`003` Done & Visually Verified · Batch 2 `004`–`006` In Deep Review)**
 > **상세 명세**: [10-class-architecture.md](../../10-class-architecture.md)
 
 각 클래스 다이어그램은 **1장 = 1개 구체 소스 모듈(`crates/*/src/*.rs` · `bindings/*` · `xtask/src/*`, 6~11개 구체 타입)** 원칙으로 설계하며, 소배치(2~3장) 단위로 모든 타입의 필드·레이아웃·`#[repr]`·메서드·에러 시그니처를 사전 검토한 뒤 순차 작성한다.
+
+## Completed Atomic Class Diagrams (`3 / 206`)
+
+### Part 1 — Foundation (`synop-dtype` · `001`–`003` Complete)
+| # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
+| :---: | :--- | :---: | :---: | :---: | :--- |
+| **001** | `crates/synop-dtype/src/format.rs` | [puml](puml/001-dtype-storage-format-and-abi-tags.puml) | [png](rendered/001-dtype-storage-format-and-abi-tags.png) | 9 | 8B `StorageFormat`(5-variant) · 25종 `ScalarDType`(`U16` 포함) · 32b `CompactFloatSpec` · `F8E4M3FN=32` · `const fn` 승격 |
+| **002** | `crates/synop-dtype/src/softfloat.rs` | [puml](puml/002-dtype-softfloat-engine-and-philox.puml) | [png](rendered/002-dtype-softfloat-engine-and-philox.png) | 10 | 10속성 순수 정수 `FloatSpec` · `GenericSoftFloatEngine`(`qNaN=0x7FC0_0000`, `round_to_odd`) · 16B `PhiloxKey` & `Philox4x32_10` |
+| **003** | `crates/synop-dtype/src/scalar.rs` | [puml](puml/003-dtype-standard-floats-and-complex.puml) | [png](rendered/003-dtype-standard-floats-and-complex.png) | 8 | `ScalarCodec` ↔ `ComplexScalar` 분리 · `F16`/`BF16`/`TF32`(bits[12:0]==0) · Zero-Copy `Complex64`(align 4)/`Complex128`(align 8) |
 
 ## Legacy Baseline Views (Scheduled for Decomposition into Parts 1 & 8)
 
@@ -14,7 +23,7 @@
 
 ## 10-Part Master Class Roadmap (`001`–`206`, 1,870 Concrete Types)
 
-- **Part 1 (`001`–`036`, 36장 · 303타입)**: Foundation (`synop-dtype`, `synop-opschema` 코어 + 14연산 도메인, `synop-opschema-macros`, `xtask/codegen` 4-언어 이미터) — *Batch 1 (`001`–`003`) 검토 중*
+- **Part 1 (`001`–`036`, 36장 · 303타입)**: Foundation (`synop-dtype`, `synop-opschema` 코어 + 14연산 도메인, `synop-opschema-macros`, `xtask/codegen` 4-언어 이미터) — *`3/36` 완료 (`001`–`003`) · Batch 2 (`004`–`006`) 검토 중*
 - **Part 2 (`037`–`050`, 14장 · 131타입)**: L0 HAL Part 1 (`synop-hal::pal` 3-OS 방화벽 + `synop-hal::cpu` 1급 병렬 CPU)
 - **Part 3 (`051`–`071`, 21장 · 198타입)**: L0 HAL Part 2 (`synop-hal::{core, sync, registry}` + 7개 독립 드라이버 + `coll` 집합/Symmetric/RDMA/Rendezvous)
 - **Part 4 (`072`–`091`, 20장 · 191타입)**: L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`)

@@ -1,0 +1,172 @@
+@startuml SynOP_Class_001_DType_StorageFormat_And_AbiTags
+title SynOP Class 001 — crates/synop-dtype/src/format.rs (8B StorageFormat, 25x ScalarDType, Fixed ABI Tags & const fn Policy)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-dtype/src/format.rs (#![no_std], 0 external deps)" #E2E8F0 {
+
+  enum StorageFormat <<rust, enum, Copy, 8B, align(4)>> #FFFFFF {
+    {field} Dense(ScalarDType)
+    {field} BlockQuantized(QuantScheme)
+    {field} PackedSubByte(CompactFloatSpec)
+    {field} BitPacked1
+    {field} CustomFloat(CompactFloatSpec)
+    --
+    +abi_tag(self): SynopStorageFormatTag
+    +as_dense(self): Option<ScalarDType>
+    +as_quant_scheme(self): Option<QuantScheme>
+    +quant_block_spec(self): Option<QuantBlockSpec>
+    +is_byte_addressable(self): bool
+    +is_sub_byte_or_packed(self): bool
+    +logical_elem_bits(self): Option<u8>
+    +checked_byte_size(self, numel: u64): Result<u64, DTypeFormatError>
+  }
+
+  enum ScalarDType <<rust, enum, repr(u8), 1B, NonZero niche>> #FFFFFF {
+    Bool = 1
+    U8 = 2 | I8 = 3 | U16 = 4 | I16 = 5
+    U32 = 6 | I32 = 7 | U64 = 8 | I64 = 9
+    F16 = 16 | BF16 = 17 | TF32 = 18 | F32 = 19 | F64 = 20
+    F8E4M3FN = 32 | F8E5M2 = 33 | F8E4M3FNUZ = 34
+    F8E5M2FNUZ = 35 | F8E8M0FNU = 36 | F8E5M3FNU = 37
+    F8E3M4 = 38 | F8E4M3 = 39 | F8E4M3B11FNUZ = 40
+    C64 = 48 | C128 = 49
+    --
+    +{static} ALL: &'static [ScalarDType] (25 variants)
+    +abi_tag(self): SynopDTypeTag
+    +byte_size(self): usize
+    +align_bytes(self): usize
+    +category(self): DTypeCategory
+    +is_signed(self): bool
+    +is_floating(self): bool
+    +is_float8(self): bool
+    +is_integer(self): bool
+    +is_complex(self): bool
+    +is_scale_only(self): bool
+    +real_component_dtype(self): ScalarDType
+    +float_spec(self): Option<FloatSpec>
+    +canonical_name(self): &'static str
+  }
+
+  class CompactFloatSpec <<rust, value, repr(transparent), 4B>> #FEF9C3 {
+    -raw: u32
+    .. 32-bit Lossless Packing (0 wasted bits) ..
+    [3:0] exp_bits (u4, 1..=15)
+    [9:4] mantissa_bits (u6, 0..=63)
+    [21:10] bias (i12, -2048..=+2047)
+    [25:22] inf | nan | subn | signed (4x1b)
+    [31:26] ovf(2b) | zero(2b) | nan_enc(2b)
+    --
+    +{static} from_spec(spec: FloatSpec): Result<Self, SoftFloatError>
+    +{static} try_from_raw(raw: u32): Result<Self, SoftFloatError>
+    +raw(self): u32
+    +unpack(self): FloatSpec
+    +total_bits(self): u8
+    +is_sub_byte(self): bool
+  }
+
+  class SynopDTypeTag <<c99, typedef u32, repr(transparent), 4B>> #FEF9C3 {
+    +0: u32
+    .. Frozen C99 #define Ranges (0 = INVALID) ..
+    +{static} INVALID = 0 | BOOL = 1
+    +{static} U8..I64 = 2..9 (10..15 reserved)
+    +{static} F16..F64 = 16..20 (21..31 reserved)
+    +{static} F8E4M3FN..F8E4M3B11FNUZ = 32..40 (41..47 reserved)
+    +{static} C64..C128 = 48..49 (50..63 reserved)
+    --
+    +raw(self): u32
+    +is_valid(self): bool
+    +into_scalar_dtype(self): Result<ScalarDType, DTypeFormatError>
+  }
+
+  class SynopStorageFormatTag <<c99, typedef u32, repr(transparent), 4B>> #FEF9C3 {
+    +0: u32
+    .. Frozen C99 #define Discriminants ..
+    +{static} INVALID = 0
+    +{static} DENSE = 1
+    +{static} BLOCK_QUANTIZED = 2
+    +{static} BIT_PACKED1 = 3
+    +{static} CUSTOM_FLOAT = 4
+    +{static} PACKED_SUBBYTE = 5
+    --
+    +raw(self): u32
+  }
+
+  enum DTypeCategory <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Bool = 0
+    UnsignedInt = 1
+    SignedInt = 2
+    StandardFloat = 3
+    Float8 = 4
+    Complex = 5
+  }
+
+  enum CastKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Identity = 0
+    Lossless = 1
+    Narrowing = 2
+    SignChange = 3
+    FloatIntBridge = 4
+    ComplexToReal = 5
+    RequiresExplicitScale = 6
+  }
+
+  class AccumulationPolicyTable <<rust, const, ZST, 0 mutex>> #ECFDF5 {
+    +{static} default_gemm_accum(input: ScalarDType): ScalarDType
+    +{static} default_reduce_accum(input: ScalarDType): ScalarDType
+    +{static} promote_dense(lhs: ScalarDType, rhs: ScalarDType): Result<ScalarDType, DTypeFormatError>
+    +{static} classify_cast(from: ScalarDType, to: ScalarDType): CastKind
+    +{static} from_name(name: &str): Option<ScalarDType>
+    +{static} canonical_name(dtype: ScalarDType): &'static str
+  }
+
+  enum DTypeFormatError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} UnknownDTypeTag(u32)
+    {field} UnknownStorageFormatTag(u32)
+    {field} InvalidCompactFloatSpec(u32)
+    {field} UnsupportedPromotion { lhs: ScalarDType, rhs: ScalarDType }
+    {field} SubByteNotByteAddressable(CompactFloatSpec)
+    {field} NonDenseFormat(SynopStorageFormatTag)
+    {field} ByteSizeOverflow { numel: u64 }
+    {field} UnalignedSubByteCount { numel: u64, align_elems: u64 }
+  }
+}
+
+' External same-crate references (002 softfloat.rs & 006 quant/spec.rs)
+class "softfloat::FloatSpec\n(002)" as EXT_FSPEC <<external, 16B>> #F8FAFC
+class "quant::QuantScheme\n(006)" as EXT_QSCHEME <<external, repr(u16), 2B>> #F8FAFC
+
+' Ownership & Structural Relationships
+StorageFormat *-- ScalarDType : "Dense (1B)"
+StorageFormat *-- CompactFloatSpec : "PackedSubByte /\nCustomFloat (4B)"
+StorageFormat *-- EXT_QSCHEME : "BlockQuantized (2B)"
+StorageFormat ..> SynopStorageFormatTag : "abi_tag()"
+StorageFormat ..> DTypeFormatError : "checked_byte_size()"
+
+ScalarDType ..> SynopDTypeTag : "1:1 ABI tag\n(F8E4M3FN == 32)"
+ScalarDType ..> DTypeCategory : "category()"
+CompactFloatSpec <..> EXT_FSPEC : "lossless pack/unpack"
+
+AccumulationPolicyTable ..> ScalarDType : "const fn match"
+AccumulationPolicyTable ..> CastKind : "classify_cast()"
+AccumulationPolicyTable ..> DTypeFormatError : "I64+U64 / cross-FP8 Err"
+SynopDTypeTag ..> DTypeFormatError : "UnknownDTypeTag"
+
+' Layout balance
+StorageFormat -[hidden]left-> AccumulationPolicyTable
+DTypeCategory -[hidden]right-> SynopDTypeTag
+SynopDTypeTag -[hidden]right-> SynopStorageFormatTag
+
+legend bottom
+  **Class 001 Invariants (crates/synop-dtype/src/format.rs — 9 Concrete Types, #![no_std], 0 Deps)**
+  • **Gate 0 Layout Proof**: const_assert!(size_of::<StorageFormat>() == 8 && align_of::<StorageFormat>() == 4); ScalarDType is 1B NonZero-niche enum (25 >=8-bit byte-addressable variants incl. U16; sub-byte FP4/FP6 permanently excluded).
+  • **C99 ABI Stability**: SynopDTypeTag(u32) & SynopStorageFormatTag(u32) emit typedef uint32_t + #define (0 raw C99 enum); 0 = INVALID catches zero-init structs; F8E4M3FN = 32 matches Object Diagram 01.
+  • **Zero-Race Policy**: AccumulationPolicyTable uses pure const fn exhaustive match (replaces PyTorch getStringToDtypeMap data race & promoteTypes internal panics; rejects I64+U64 and cross-FP8 implicit promotion).
+endlegend
+
+@enduml

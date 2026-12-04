@@ -1,0 +1,185 @@
+@startuml SynOP_Class_003_DType_StandardFloats_And_Complex
+title SynOP Class 003 — crates/synop-dtype/src/scalar.rs (ScalarCodec, ComplexScalar, F16/BF16/TF32 & C64/C128)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-dtype/src/scalar.rs (#![no_std], 0 external deps, 0 libm)" #E2E8F0 {
+
+  interface ScalarCodec <<rust, trait, Real & Int Scalars Only>> #F0F9FF {
+    +type Bits: Copy + Eq + Hash + 'static
+    +{static} DTYPE: ScalarDType
+    +{static} BYTE_SIZE: usize
+    +{static} SPEC: Option<FloatSpec>
+    +{static} ROUNDS_THROUGH_F32: bool
+    --
+    +to_bits(self): Self::Bits
+    +{static} from_bits(bits: Self::Bits): Self
+    +to_f32(self): f32
+    +to_f64(self): f64
+    +{static} from_f32(val: f32): Self
+    +{static} from_f32_rounded(val: f32, mode: RoundingMode, elem_idx: u64): Self
+    +{static} from_f64_rounded(val: f64, mode: RoundingMode, elem_idx: u64): Self
+    +{static} try_from_f64_checked(val: f64): Result<Self, ScalarCastError>
+    +is_nan(self): bool
+    +is_infinite(self): bool
+    +is_finite(self): bool
+    +to_le_bytes_into(self, dst: &mut [u8]): Result<(), ScalarCastError>
+    +{static} from_le_bytes_slice(src: &[u8]): Result<Self, ScalarCastError>
+  }
+
+  interface ComplexScalar <<rust, trait, Zero-libm Complex>> #F0F9FF {
+    +type Real: ScalarCodec
+    +type Bits: Copy + Eq + Hash + 'static
+    +{static} DTYPE: ScalarDType
+    +{static} BYTE_SIZE: usize
+    --
+    +{static} new(re: Self::Real, im: Self::Real): Self
+    +{static} from_real(re: Self::Real): Self
+    +re(self): Self::Real
+    +im(self): Self::Real
+    +conj(self): Self
+    +neg(self): Self
+    +norm_sq(self): Self::Real
+    +add(self, rhs: Self): Self
+    +sub(self, rhs: Self): Self
+    +mul(self, rhs: Self): Self
+    +div_smith(self, rhs: Self): Self
+    +is_nan(self): bool
+    +is_finite(self): bool
+    +try_into_real(self): Result<Self::Real, ScalarCastError>
+    +to_bits(self): Self::Bits
+    +{static} from_bits(bits: Self::Bits): Self
+  }
+
+  class F16 <<rust, value, repr(transparent), 2B, align(2)>> #FFFFFF {
+    -0: u16
+    .. IEEE 754 binary16 (1:5:10, bias 15) ..
+    +{static} ZERO | NEG_ZERO | ONE | MAX (65504) | MIN
+    +{static} MIN_POSITIVE | MIN_SUBNORMAL | INFINITY | NEG_INFINITY | NAN (0x7E00)
+    --
+    +{static} from_bits(bits: u16): Self
+    +to_bits(self): u16
+    +{static} from_f32_const(val: f32): Self
+    +{static} from_f32_rounded(val: f32, mode: RoundingMode, idx: u64): Self
+    +to_f32_const(self): f32
+    +abs(self): Self
+    +is_nan(self): bool
+    +is_infinite(self): bool
+    +is_sign_negative(self): bool
+    +to_le_bytes(self): [u8; 2]
+    +{static} from_le_bytes(b: [u8; 2]): Self
+    +total_cmp(&self, other: &Self): Ordering
+  }
+
+  class BF16 <<rust, value, repr(transparent), 2B, align(2)>> #FFFFFF {
+    -0: u16
+    .. Brain Float 16 (1:8:7, bias 127) ..
+    +{static} ZERO | NEG_ZERO | ONE | MAX (0x7F7F) | MIN
+    +{static} MIN_POSITIVE | MIN_SUBNORMAL | INFINITY | NEG_INFINITY | NAN (0x7FC0)
+    --
+    +{static} from_bits(bits: u16): Self
+    +to_bits(self): u16
+    +{static} from_f32_const(val: f32): Self
+    +{static} from_f32_rounded(val: f32, mode: RoundingMode, idx: u64): Self
+    +to_f32_const(self): f32
+    +abs(self): Self
+    +is_nan(self): bool
+    +is_infinite(self): bool
+    +is_sign_negative(self): bool
+    +to_le_bytes(self): [u8; 2]
+    +{static} from_le_bytes(b: [u8; 2]): Self
+    +total_cmp(&self, other: &Self): Ordering
+  }
+
+  class TF32 <<rust, value, repr(transparent), 4B, align(4)>> #FFFFFF {
+    -0: u32
+    .. 19-bit TensorFloat-32 (1:8:10 in u32; bits [12:0] == 0) ..
+    +{static} LOW_MASK = 0x0000_1FFF | CANONICAL_MASK = 0xFFFF_E000
+    +{static} ZERO | ONE | MAX (0x7F7F_E000) | INFINITY | NEG_INFINITY | NAN
+    --
+    +{static} try_from_bits(raw: u32): Result<Self, ScalarCastError>
+    +{static} from_bits_canonicalized(raw: u32): Self
+    +to_bits(self): u32
+    +{static} from_f32_const(val: f32): Self
+    +{static} from_f32_rounded(val: f32, mode: RoundingMode, idx: u64): Self
+    +to_f32_const(self): f32
+    +abs(self): Self
+    +is_nan(self): bool
+    +is_infinite(self): bool
+    +to_le_bytes(self): [u8; 4]
+    +{static} from_le_bytes_canonicalized(b: [u8; 4]): Self
+    +total_cmp(&self, other: &Self): Ordering
+  }
+
+  class Complex64 <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +re: f32
+    +im: f32
+    .. C99 _Complex float / NumPy complex64 ABI ..
+    +{static} ZERO | ONE | I
+    --
+    +to_c128(self): Complex128
+    +to_le_bytes(self): [u8; 8]
+    +{static} from_le_bytes(b: [u8; 8]): Self
+  }
+
+  class Complex128 <<rust, value, repr(C), 16B, align(8)>> #FEF9C3 {
+    +re: f64
+    +im: f64
+    .. C99 _Complex double / NumPy complex128 ABI ..
+    +{static} ZERO | ONE | I
+    --
+    +to_c64_rounded(self, mode: RoundingMode): Complex64
+    +to_le_bytes(self): [u8; 16]
+    +{static} from_le_bytes(b: [u8; 16]): Self
+  }
+
+  enum ScalarCastError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} Overflow { src_dtype: ScalarDType, dst_dtype: ScalarDType }
+    {field} UnderflowToZero { src_dtype: ScalarDType, dst_dtype: ScalarDType }
+    {field} NanNotRepresentable { dst_dtype: ScalarDType }
+    {field} InfinityNotRepresentable { dst_dtype: ScalarDType }
+    {field} NegativeToUnsigned { dst_dtype: ScalarDType }
+    {field} ComplexImaginaryNonZero { im_bits: u64 }
+    {field} NonCanonicalTf32Bits(u32)
+    {field} InvalidByteSliceLen { expected: usize, actual: usize }
+  }
+}
+
+class "softfloat::GenericSoftFloatEngine\n(002)" as EXT_ENG <<external, Pure Int>> #ECFDF5
+class "format::ScalarDType\n(001)" as EXT_DTYPE <<external, 1B>> #F8FAFC
+
+' Standard UML 2.5 Top-Down Trait Realization (Traits on Top, Concrete Impls Below)
+ScalarCodec <|.. F16
+ScalarCodec <|.. BF16
+ScalarCodec <|.. TF32
+
+ComplexScalar <|.. Complex64
+ComplexScalar <|.. Complex128
+
+' Trait & External Collaborations
+ComplexScalar ..> ScalarCodec : "type Real"
+ScalarCodec ..> EXT_DTYPE : "const DTYPE"
+ScalarCodec ..> EXT_ENG : "F16/BF16/TF32 pure-int\n& round_to_odd (f64)"
+
+F16 -[hidden]right-> BF16
+BF16 -[hidden]right-> TF32
+TF32 -[hidden]right-> Complex64
+Complex64 <..> Complex128 : "to_c128 / to_c64_rounded"
+
+TF32 ..> ScalarCastError : "try_from_bits()"
+ScalarCodec ..> ScalarCastError : "checked cast / bytes"
+ComplexScalar ..> ScalarCastError : "try_into_real()"
+
+legend bottom
+  **Class 003 Invariants (crates/synop-dtype/src/scalar.rs — 8 Concrete Types, #![no_std], 0 Deps)**
+  • **Orthogonal Real vs Complex Traits**: Complex64/Complex128 never implement ScalarCodec (blocks silent imaginary truncation); try_into_real() errors with ComplexImaginaryNonZero if im != 0.
+  • **Zero-Copy C99/NumPy Alignment**: Complex64 is align(4) (8B) & Complex128 is align(8) (16B) so zero-copy DLPack/NumPy slices never trigger Rust UB (GPU float2/double2 alignment guaranteed by HAL >=64B buffers).
+  • **Pure no_std & Canonical Bits**: ComplexScalar uses norm_sq() + Smith scaled division (0 libm/std sqrt); TF32 enforces bits[12:0]==0 canonical mask; F16/BF16/TF32 route f64 through round_to_odd & emit qNaN 0x7FC0_0000.
+endlegend
+
+@enduml
