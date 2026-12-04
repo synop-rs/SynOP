@@ -1,0 +1,140 @@
+@startuml SynOP_Class_036_Xtask_Codegen_TypeScript_Napi_Web
+title SynOP Class 036 — xtask/src/codegen/typescript.rs (Dual-Target TS 5.2+ .d.ts, Node-API v9 Bridge & WebGPU/WASM Pruner)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+interface "runner::CodegenEmitter\n(031)" as EXT_EMITTER <<external, trait, Send + Sync>> #F0F9FF
+
+package "xtask/src/codegen/typescript.rs (bindings/synop-node/ N-API v9 & bindings/synop-web/ ops-core Pruned .d.ts)" #F3E8FF {
+
+  class TypeScriptEmitter <<rust, emitter, target="typescript">> #FFFFFF {
+    +node_dts_rel_path: PathBuf     // "bindings/synop-node/index.d.ts"
+    +napi_bridge_rel_path: PathBuf  // "bindings/synop-node/src/generated_ops.rs"
+    +web_dts_rel_path: PathBuf      // "bindings/synop-web/index.d.ts"
+    +dts_emitter: TsDtsEmitter
+    +typed_op_emitter: TsTypedTensorOpEmitter
+    +napi_emitter: NapiOpBridgeEmitter
+    +web_pruned_emitter: TsWebEdgePrunedEmitter
+    +union_emitter: TsUnionTagEmitter
+    +type_mapper: TsTypeMapper
+    --
+    +{static} new_default(): Self
+    +target_name(&self): &'static str
+    +emit(&self, catalog: &SchemaCatalogView): Result<Vec<GeneratedFile>, CodegenError>
+    +managed_rel_paths(&self, _catalog: &SchemaCatalogView): Vec<PathBuf>
+  }
+
+  class TsDtsEmitter <<rust, emitter, TC39 Disposable & Zero-Copy>> #FFFFFF {
+    +emit_symbol_dispose: bool
+    +emit_symbol_async_dispose: bool
+    +emit_zero_copy_arraybuffer_api: bool
+    .. [Symbol.dispose] / [Symbol.asyncDispose] (0 FinalizationRegistry), ArrayBuffer/Arrow JS ..
+    --
+    +emit_core_declarations(&self, catalog: &SchemaCatalogView, out: &mut String): Result<(), CodegenError>
+  }
+
+  class TsTypedTensorOpEmitter <<rust, emitter, Typed Tensor Ops>> #FFFFFF {
+    +emit_shape_type_helpers: bool
+    +emit_swc_transform_hints: bool
+    .. Tensor<DType, Shape>, Dim = number | SymDim, @synopOp JSDoc ..
+    --
+    +emit_op_declaration(&self, op: &OpSchemaAstRecord, mapper: &TsTypeMapper, out: &mut String): Result<(), CodegenError>
+    +emit_all_ops(&self, ops: &[&'static OpSchemaAstRecord], mapper: &TsTypeMapper, out: &mut String): Result<(), CodegenError>
+  }
+
+  class NapiOpBridgeEmitter <<rust, emitter, Pure C Node-API v9>> #FEF9C3 {
+    +napi_min_version: u8  // 9
+    +offload_compute_via_async_task: bool
+    +pin_js_buffers_in_edel: bool
+    .. 0 V8 C++ / 0 node-gyp / 0 msvcp140.dll; AsyncTask + napi_ref (JS_BUFFER_PINNED) ..
+    --
+    +emit_napi_op_fn(&self, op: &OpSchemaAstRecord, mapper: &TsTypeMapper, out: &mut String): Result<(), CodegenError>
+    +emit_bridge_module(&self, catalog: &SchemaCatalogView, mapper: &TsTypeMapper): Result<String, CodegenError>
+  }
+
+  class TsWebEdgePrunedEmitter <<rust, emitter, wasm32 + WebGPU Pruner>> #FEF9C3 {
+    +allowed_feature_mask: OpFeatureGate  // OPS_CORE only
+    +forbidden_symbol_substrings: BTreeSet<String>
+    .. Hard Gate (INV-5 & INV-9): 0 autograd/backward/optimizer/dlopen/mmap/napi ..
+    --
+    +{static} new_ops_core_only(): Self
+    +emit_pruned_web_dts(&self, catalog: &SchemaCatalogView, union_emitter: &TsUnionTagEmitter, typed_op_emitter: &TsTypedTensorOpEmitter, mapper: &TsTypeMapper): Result<String, CodegenError>
+    +audit_zero_l6_and_pal_symbols(&self, web_dts: &str): Result<(), CodegenError>
+  }
+
+  class TsUnionTagEmitter <<rust, emitter, as const Tag Tables>> #FFFFFF {
+    +emit_const_tag_tables: bool
+    .. String-literal unions + as const (0 TS const enum → SWC/esbuild/Bun/Deno safe) ..
+    --
+    +emit_unions(&self, catalog: &SchemaCatalogView, web_only: bool, out: &mut String): Result<(), CodegenError>
+  }
+
+  class TscStrictVerifier <<rust, validator, tsc ~--noEmit ~--strict>> #ECFDF5 {
+    +tsc_bin: PathBuf
+    +node_tsconfig: PathBuf  // "bindings/synop-node/tsconfig.json"
+    +web_tsconfig: PathBuf   // "bindings/synop-web/tsconfig.json"
+    +extra_flags: Vec<String>
+    --
+    +{static} new_default(workspace_root: &Path): Self
+    +verify_project(&self, tsconfig_path: &Path): Result<(), CodegenError>
+    +verify_both_targets(&self): Result<(), CodegenError>
+  }
+
+  class TsTypeMapper <<rust, service, Schema → TS / napi-rs>> #ECFDF5 {
+    +i64_as_bigint: bool
+    .. bigint & napi::BigInt (0 IEEE-754 53-bit truncation) ..
+    --
+    +ts_attr_type(&self, attr_ty: &SchemaAttrType): String
+    +ts_return_type(&self, returns: &[ReturnSpec], iface_name: Option<&str>): String
+    +ts_typed_array_for_dtype(&self, dtype: ScalarDType): &'static str
+    +napi_rust_attr_type(&self, attr_ty: &SchemaAttrType): &'static str
+    +{static} to_camel_case(snake: &str): String
+    +{static} sanitize_ts_ident(name: &str): String
+  }
+}
+
+class "runner::SchemaCatalogView\n(031)" as EXT_CAT <<external, AST SSOT>> #F8FAFC
+class "synop-dtype::ScalarDType\n(25 variants — 001)" as EXT_DTYPE <<external, 1B>> #F8FAFC
+
+' Top-down realization
+EXT_EMITTER <|.. TypeScriptEmitter
+
+' Composition & collaborations
+TypeScriptEmitter *-- TsDtsEmitter : "dts_emitter"
+TypeScriptEmitter *-- TsTypedTensorOpEmitter : "typed_op_emitter"
+TypeScriptEmitter *-- NapiOpBridgeEmitter : "napi_emitter"
+TypeScriptEmitter *-- TsWebEdgePrunedEmitter : "web_pruned_emitter"
+TypeScriptEmitter *-- TsUnionTagEmitter : "union_emitter"
+TypeScriptEmitter *-- TsTypeMapper : "type_mapper"
+
+TypeScriptEmitter ..> EXT_CAT : "dual-target emit"
+TsTypedTensorOpEmitter ..> TsTypeMapper : "maps attrs/returns"
+NapiOpBridgeEmitter ..> TsTypeMapper : "napi_rust_attr_type()"
+TsWebEdgePrunedEmitter ..> TsUnionTagEmitter : "web_only = true"
+TsWebEdgePrunedEmitter ..> TsTypedTensorOpEmitter : "ops-core subset"
+TsWebEdgePrunedEmitter ..> TsTypeMapper : "maps web ops"
+TsTypeMapper ..> EXT_DTYPE : "ts_typed_array_for_dtype()"
+TypeScriptEmitter ..> TscStrictVerifier : "verified by tsc"
+
+' Layout balance
+TypeScriptEmitter -[hidden]right-> EXT_CAT
+TsDtsEmitter -[hidden]right-> TsTypedTensorOpEmitter
+TsTypedTensorOpEmitter -[hidden]right-> NapiOpBridgeEmitter
+NapiOpBridgeEmitter -[hidden]right-> TsWebEdgePrunedEmitter
+TsUnionTagEmitter -[hidden]right-> TsTypeMapper
+TsTypeMapper -[hidden]right-> TscStrictVerifier
+TsDtsEmitter -[hidden]down-> TsUnionTagEmitter
+
+legend bottom
+  **Class 036 Invariants (xtask/src/codegen/typescript.rs — 8 Concrete Types, bindings/synop-node/ & bindings/synop-web/)**
+  • **Pure C Node-API v9 & Zero Event-Loop Blocking**: NapiOpBridgeEmitter emits bindings/synop-node/src/generated_ops.rs offloading compute via AsyncTask to 02::IsolatedWorkStealingPool + napi_ref (JS_BUFFER_PINNED) with 0 V8 C++ headers, 0 node-gyp, and 0 L6 symbols.
+  • **Hard WebGPU/WASM Pruning Gate (INV-5 & INV-9)**: TsWebEdgePrunedEmitter filters SchemaCatalogView to ops-core inference-only ops (bindings/synop-web/index.d.ts, gpuBuffer.destroy() on Symbol.dispose) and fails with CodegenError::WebPruneLeak if any training/PAL/N-API symbol leaks.
+  • **Strict TS 5.2+ Ergonomics**: TC39 Disposable/AsyncDisposable (0 FinalizationRegistry), bigint for 64-bit ABI fields (0 53-bit truncation), as const tag tables (0 const enum for isolatedModules/SWC/esbuild/Bun/Deno), verified via tsc ~--noEmit ~--strict.
+endlegend
+
+@enduml

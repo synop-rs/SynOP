@@ -1,0 +1,216 @@
+@startuml SynOP_Class_012_OpSchema_OpMeta_Layout_And_Specs
+title SynOP Class 012 — crates/synop-opschema/src/meta.rs (SymDimResolver DIP, OpMeta, 72B Shape, 88B TensorMetaSpec & Arg/Return Specs)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/meta.rs (#![no_std], 0 alloc, 0 TLS)" #DBEAFE {
+
+  interface OpMeta <<rust, trait, 'static, L1<->L3a SSOT>> #F0F9FF {
+    +type Precomputed: Copy + 'static
+    +{static} OPCODE: OpCode
+    +{static} FLAGS: OpFlags
+    +{static} LAYOUT: LayoutContract
+    +{static} ADJOINT: AdjointPolicy
+    +{static} NUMERIC_POLICY: &'static FiveAxisNumericPolicy
+    +{static} FEATURE_GATES: FeatureGateMask
+    --
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+    +{static} infer_meta_erased(ctx: &mut MetaInferenceContext<'_>): Result<(), OpSchemaError>
+  }
+
+  interface SymDimResolver <<rust, trait, dyn-compatible DIP>> #F0F9FF {
+    +try_eval_concrete(&self, dim: SymDim): Option<i64>
+    +statically_equal(&self, a: SymDim, b: SymDim): Option<bool>
+    +guard_equal(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +guard_ge(&mut self, dim: SymDim, min_inclusive: i64): Result<(), OpSchemaError>
+    +broadcast_dim(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +add(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +sub(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +mul(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +floor_div(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +ceil_div(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +fresh_unbacked(&mut self, min_inclusive: i64, max_inclusive: Option<i64>): SymDim
+  }
+
+  enum ArgSpec <<rust, enum, .rodata, Copy>> #FFFFFF {
+    {field} Tensor { name: &'static str, layout: LayoutContract, fp32_coord_pinned: bool, may_alias_output: bool }
+    {field} OptionalTensor { name: &'static str, layout: LayoutContract, fp32_coord_pinned: bool }
+    {field} TensorList { name: &'static str, min_len: u8, max_len: u8, layout: LayoutContract }
+    {field} Scalar { name: &'static str, default: Option<AttrValueSpec<'static>> }
+    {field} Attr { name: &'static str, required: bool, default: Option<AttrValueSpec<'static>> }
+    --
+    +name(&self): &'static str
+    +is_fp32_coord_pinned(&self): bool
+  }
+
+  class MetaInferenceContext <<rust, stack scratch, <'a>, 0 alloc, 0 TLS>> #ECFDF5 {
+    +opcode: OpCode
+    +inputs: &'a [TensorMetaSpec]
+    +attrs: &'a [(&'static str, AttrValueSpec<'a>)]
+    +resolver: &'a mut dyn SymDimResolver
+    +exec: ExecutionContext  // 32B Copy
+    +outputs: &'a mut [TensorMetaSpec]
+    +output_count: usize
+    --
+    +input(&self, idx: usize): Result<&TensorMetaSpec, OpSchemaError>
+    +attr(&self, name: &str): Option<AttrValueSpec<'a>>
+    +attr_i64(&self, name: &'static str): Result<i64, OpSchemaError>
+    +attr_bool(&self, name: &'static str): Result<bool, OpSchemaError>
+    +attr_int_list(&self, name: &'static str): Result<&'a [i64], OpSchemaError>
+    +push_output(&mut self, meta: TensorMetaSpec): Result<(), OpSchemaError>
+    +inferred_outputs(&self): &[TensorMetaSpec]
+  }
+
+  class ReturnSpec <<rust, .rodata, repr(C), 32B (24B wasm32)>> #FFFFFF {
+    +name: &'static str  // [0..16]
+    +aliasing: u8  // [16..17] (ALIAS_*)
+    +alias_input_idx: u8  // [17..18] (u8::MAX = fresh)
+    +meta_rule: u8  // [18..19] (META_*)
+    +is_aux: bool  // [19..20]
+    +layout: LayoutContract  // [20..28] 8B
+    +_pad: [u8; 4]  // [28..32] zeroed
+    .. Aliasing & Meta Rule Tags ..
+    +{static} ALIAS_FRESH = 0 | VIEW_OF_INPUT = 1 | MAY_INPLACE = 2
+    +{static} META_SAME_AS_INPUT = 0 | BROADCAST = 1 | REDUCE_AXES = 2
+    +{static} META_CUSTOM_INFER = 3 | DATA_DEPENDENT = 4 | FIXED_SCALAR = 5
+    --
+    +is_fresh(&self): bool
+    +aliased_input(&self): Option<u8>
+  }
+
+  enum AdjointPolicy <<rust, enum, repr(C, u8), 8B, align(4)>> #FFFFFF {
+    {field} NonDifferentiable = 0
+    {field} AlgebraicVjp = 1
+    {field} ElementwiseWirtinger = 2
+    {field} LinearSelf = 3
+    {field} Surrogate(SurrogateKind) = 4
+    {field} Custom = 5
+    --
+    +is_differentiable(self): bool
+    +supports_auto_jvp(self): bool
+    +surrogate_kind(self): Option<SurrogateKind>
+  }
+
+  enum AttrValueSpec <<rust, enum, <'a>, Copy, 24B, Opt=24B>> #FFFFFF {
+    {field} Bool(bool)
+    {field} I64(i64)
+    {field} F64(f64)
+    {field} DType(ScalarDType)
+    {field} StorageFormat(StorageFormat)
+    {field} SurrogateKind(SurrogateKind)
+    {field} RoundingMode(RoundingMode)
+    {field} IntList(&'a [i64])
+  }
+
+  class TensorMetaSpec <<rust, value, repr(C), EXACT 88B, align(8)>> #FEF9C3 {
+    +shape: TensorShapeSpec  // [0..72] 72B
+    +format: StorageFormat  // [72..80] 8B
+    +layout: LayoutContract  // [80..88] 8B
+    --
+    +{static} new(shape: TensorShapeSpec, format: StorageFormat, layout: LayoutContract): Self
+    +{static} dense(shape: TensorShapeSpec, dtype: ScalarDType, layout: LayoutContract): Self
+    +{static} scalar(dtype: ScalarDType): Self
+    +as_dense_dtype(&self): Option<ScalarDType>
+  }
+
+  enum LayoutContract <<rust, enum, repr(C, u8), 8B, align(4)>> #FFFFFF {
+    {field} AnyStrided = 0
+    {field} Contiguous = 1
+    {field} ColMajor = 2
+    {field} ChannelLast = 3
+    {field} BlockAligned(u32) = 4
+    --
+    +is_strided_allowed(self): bool
+    +block_align(self): Option<u32>
+    +is_satisfied_by(self, actual: Self): bool
+  }
+
+  class TensorShapeSpec <<rust, value, repr(C), EXACT 72B, align(8)>> #FEF9C3 {
+    +dims: [SymDim; 8]  // [0..64] unused tail == ZERO
+    +rank: u8  // [64..65] 0..=8 (0 = scalar)
+    +_pad: [u8; 7]  // [65..72] zeroed
+    .. Inline <=8D Shape (0 Heap) ..
+    +{static} MAX_RANK: u8 = 8
+    +{static} SCALAR: Self
+    --
+    +{static} from_slice(src: &[SymDim]): Result<Self, OpSchemaError>
+    +{static} from_concrete(src: &[i64]): Result<Self, OpSchemaError>
+    +rank(&self): u8
+    +as_slice(&self): &[SymDim]
+    +normalize_axis(&self, axis: i32): Result<usize, OpSchemaError>
+    +is_fully_concrete(&self): bool
+    +checked_concrete_numel(&self): Option<u64>
+    +broadcast_with(&self, other: &Self, r: &mut dyn SymDimResolver): Result<Self, OpSchemaError>
+  }
+}
+
+' External references & top-down trait realizations
+class "ops::*MetaRule\n(014-027)" as EXT_DOMAIN_RULES <<external, 14 Domain Rules>> #F8FAFC
+class "synop_dtype::StorageFormat,\nRoundingMode & SurrogateKind" as EXT_DTYPE <<external, 001 / 002 / 005>> #F8FAFC
+class "handles::SymDim (011) &\npolicy::ExecutionContext (013)" as EXT_HANDLES_EXEC <<external, 8B / 32B>> #F8FAFC
+class "synop_nn::PureRustSymEngine\n(L3a 09)" as EXT_SYM_ENGINE <<external, DIP Impl>> #F8FAFC
+
+' Top-down Trait Realization & Strict Top-Tier Trait Placement
+OpMeta <|.. EXT_DOMAIN_RULES : "14 domain impls"
+SymDimResolver <|.. EXT_SYM_ENGINE : "implements (L3a)"
+
+OpMeta ..> MetaInferenceContext : "infer_meta(&mut ctx)"
+OpMeta ..> AdjointPolicy : "const ADJOINT"
+OpMeta ..> LayoutContract : "const LAYOUT"
+
+' Pointing UP to SymDimResolver so both Traits remain strictly on Row 1
+SymDimResolver <-- MetaInferenceContext : "resolver: &'a mut dyn"
+SymDimResolver <.. TensorShapeSpec : "broadcast_with()"
+
+' Structural & Behavioral Relationships (Balanced 4-Tier Top-Down)
+MetaInferenceContext o-- "0..*" TensorMetaSpec : "inputs / outputs"
+MetaInferenceContext o-- "0..*" AttrValueSpec : "attrs: &'a []"
+MetaInferenceContext *-- EXT_HANDLES_EXEC : "exec: ExecutionContext"
+
+ArgSpec o-- "0..1" AttrValueSpec : "default"
+ArgSpec *-- LayoutContract : "layout"
+ReturnSpec *-- LayoutContract : "layout [20..28]"
+
+TensorMetaSpec *-- TensorShapeSpec : "shape [0..72]"
+TensorMetaSpec *-- LayoutContract : "layout [80..88]"
+TensorMetaSpec *-- EXT_DTYPE : "format [72..80]"
+
+TensorShapeSpec *-- "0..8" EXT_HANDLES_EXEC : "dims: [SymDim; 8]"
+AdjointPolicy *-- EXT_DTYPE : "Surrogate(SurrogateKind)"
+AttrValueSpec *-- EXT_DTYPE : "DType / Format /\nRounding / Surrogate"
+
+' Strict Balanced Grid (Row 1: 2 Traits; Row 2: 3; Row 3: 3; Row 4: 2)
+OpMeta -[hidden]right-> SymDimResolver
+OpMeta -[hidden]down-> ArgSpec
+SymDimResolver -[hidden]down-> ReturnSpec
+
+ArgSpec -[hidden]right-> MetaInferenceContext
+MetaInferenceContext -[hidden]right-> ReturnSpec
+
+ArgSpec -[hidden]down-> AdjointPolicy
+MetaInferenceContext -[hidden]down-> AttrValueSpec
+ReturnSpec -[hidden]down-> TensorMetaSpec
+AdjointPolicy -[hidden]right-> AttrValueSpec
+AttrValueSpec -[hidden]right-> TensorMetaSpec
+
+AttrValueSpec -[hidden]down-> LayoutContract
+TensorMetaSpec -[hidden]down-> TensorShapeSpec
+LayoutContract -[hidden]right-> TensorShapeSpec
+
+EXT_DOMAIN_RULES -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_HANDLES_EXEC
+EXT_HANDLES_EXEC -[hidden]right-> EXT_SYM_ENGINE
+
+legend bottom
+  **Class 012 Invariants (crates/synop-opschema/src/meta.rs — 10 Concrete Types, #![no_std], 0 alloc, 0 TLS)**
+  • **Acyclic DIP Boundary (GATE-01)**: SymDimResolver is a dyn-compatible trait decoupling synop-opschema from L3a PureRustSymEngine; fresh_unbacked() allocates symbolic dims u_k for DATA_DEP_SHAPE ops.
+  • **Exact Zero-Heap Metadata Layouts**: TensorShapeSpec == 72B (align 8, <=8D inline, tail canonicalized to SymDim::ZERO), TensorMetaSpec == 88B (0 padding), LayoutContract == 8B, AdjointPolicy == 8B, AttrValueSpec<'a> == Option<AttrValueSpec<'a>> == 24B, ReturnSpec == 32B (24B wasm32).
+  • **Single Trampoline & Unified Error**: OpMeta::infer_meta(&mut MetaInferenceContext<'_>) -> Result<Self::Precomputed, OpSchemaError> auto-monomorphizes infer_meta_erased into OpDescriptor::infer_meta_fn (keeping OpDescriptor exact 64B).
+endlegend
+
+@enduml

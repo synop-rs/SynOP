@@ -1,0 +1,162 @@
+@startuml SynOP_Class_026_OpSchema_Ops_ScanSort
+title SynOP Class 026 — crates/synop-opschema/src/ops/scan_sort.rs (Zero-CUB RadixSort, PrefixScan, TopK, BoxNms & 3DGS DiffTileRaster)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/scan_sort.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum ScanSortOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    RadixSort = 0
+    ExclusiveScan = 1
+    InclusiveScan = 2
+    UniqueConsecutive = 3
+    TopK = 4
+    BoxNms = 5
+    DiffTileRasterBin = 6
+    DiffTileRasterForward = 7
+    --
+    +canonical_name(self): &'static str
+    +has_data_dep_shape(self): bool
+    +is_optional_3dgs(self): bool
+  }
+
+  enum SortOrder <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Ascending = 0
+    Descending = 1
+  }
+
+  class RadixSortAttrs <<rust, value, repr(C), 8B, align(1)>> #FEF9C3 {
+    +order: SortOrder
+    +stable: bool
+    +begin_bit: u8
+    +end_bit: u8
+    +return_indices: bool
+    +index_dtype: ScalarDType
+    +_pad: [u8; 2]
+    --
+    +{static} full_stable(order: SortOrder): Self
+    +validate(&self, key_bits: u8): Result<(), OpSchemaError>
+  }
+
+  class PrefixScanAttrs <<rust, value, repr(C), 4B, align(1)>> #FEF9C3 {
+    +axis: i8
+    +exclusive: bool
+    +reverse: bool
+    +op: ReduceOpKind
+    --
+    +{static} exclusive_sum(axis: i8): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class TopKAttrs <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +k: u32
+    +axis: i8
+    +largest: bool
+    +sorted: bool
+    +deterministic_tie_break: bool
+    --
+    +{static} new(k: u32, axis: i8): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class BoxNmsAttrs <<rust, value, repr(C), 16B, align(4), f32-canon>> #FEF9C3 {
+    +iou_threshold: f32
+    +score_threshold: f32
+    +max_output_boxes: u32
+    +box_dim: u8
+    +class_agnostic: bool
+    +index_dtype: ScalarDType
+    +_pad: u8
+    --
+    +{static} nms_2d(iou: f32, score: f32, max_boxes: u32): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class DiffTileRasterAttrs <<rust, value, repr(C), 24B, align(4), f32-canon>> #FEF9C3 {
+    +tile_size: u8
+    +sh_degree: u8
+    +back_to_front_o1_vjp: bool
+    +antialias_mip: bool
+    +img_width: u32
+    +img_height: u32
+    +alpha_cutoff: f32
+    +transmittance_min: f32
+    +num_channels: u16
+    +_pad: [u8; 2]
+    --
+    +{static} new(img_width: u32, img_height: u32): Self
+    +grid_tiles(&self): (u32, u32)
+    +total_tiles(&self): u32
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class ScanSortMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: ScanSortOpKind
+    .. OpMeta Baseline (012, Seq 59 / Obj 61) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0000_0001
+    +type Precomputed = SymDim
+    --
+    +{static} flags_for(kind: ScanSortOpKind): OpFlags
+    +{static} layout_contract_for(kind: ScanSortOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: ScanSortOpKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: ScanSortOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: ScanSortOpKind): &'static [ReturnSpec]
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<SymDim, OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "ops::reduce::ReduceOpKind\n(015, 1B)" as EXT_REDUCE <<external, enum>> #F8FAFC
+class "synop_dtype::ScalarDType\n(001, 1B)" as EXT_DTYPE <<external, enum>> #F8FAFC
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Relationships
+EXT_OPMETA <|.. ScanSortMetaRule
+ScanSortMetaRule *-- ScanSortOpKind : "kind"
+ScanSortMetaRule ..> EXT_POLICY : "BoxNms: mask(0b0001)\n3DGS: FORCE_FP32_ALL_AXES"
+ScanSortMetaRule ..> EXT_ERR : "infer_meta()"
+
+RadixSortAttrs *-- SortOrder : "order"
+RadixSortAttrs *-- EXT_DTYPE : "index_dtype (I32|I64)"
+PrefixScanAttrs *-- EXT_REDUCE : "associative op (!Mean)"
+BoxNmsAttrs *-- EXT_DTYPE : "index_dtype (I32|I64)"
+
+RadixSortAttrs ..> EXT_ERR : "validate()"
+PrefixScanAttrs ..> EXT_ERR : "validate()"
+TopKAttrs ..> EXT_ERR : "validate()"
+BoxNmsAttrs ..> EXT_ERR : "validate()"
+DiffTileRasterAttrs ..> EXT_ERR : "validate()"
+
+' Layout balance (compact 2D grid, zero sweeping arcs)
+ScanSortOpKind -[hidden]right-> ScanSortMetaRule
+
+ScanSortOpKind -[hidden]down-> RadixSortAttrs
+ScanSortMetaRule -[hidden]down-> PrefixScanAttrs
+RadixSortAttrs -[hidden]right-> PrefixScanAttrs
+PrefixScanAttrs -[hidden]right-> TopKAttrs
+
+RadixSortAttrs -[hidden]down-> SortOrder
+PrefixScanAttrs -[hidden]down-> BoxNmsAttrs
+TopKAttrs -[hidden]down-> DiffTileRasterAttrs
+SortOrder -[hidden]right-> BoxNmsAttrs
+BoxNmsAttrs -[hidden]right-> DiffTileRasterAttrs
+
+EXT_DTYPE -[hidden]right-> EXT_REDUCE
+EXT_REDUCE -[hidden]right-> EXT_ERR
+EXT_POLICY -[hidden]down-> EXT_ERR
+
+legend bottom
+  **Class 026 Invariants (crates/synop-opschema/src/ops/scan_sort.rs — 8 Concrete Types, #![no_std], ADR-019)**
+  • **Zero CUB/Thrust & Data-Dependent Unbacked Shapes**: UniqueConsecutive (0x0091), BoxNms (0x8011) & DiffTileRasterBin (0x8091) set DATA_DEP_SHAPE allocating fresh unbacked SymDim; PrefixScanAttrs rejects non-associative ReduceOpKind::Mean.
+  • **FP32 Coordinate & 3DGS Rasterization Safety**: BoxNms pins boxes via FiveAxisNumericPolicy::FP32_COORD_PINNED.with_coord_operand_mask(0b0001); optional 3DGS DiffTileRasterForward (0x0001_C001, tile_size in {8,16,32}, sh_degree <= 3) enforces FORCE_FP32_ALL_AXES + O(1) back-to-front VJP.
+  • **Deterministic GuardKey Hashing**: BoxNmsAttrs (16B) and DiffTileRasterAttrs (24B) canonicalize f32 threshold bits (-0.0 -> +0.0, NaN -> CANONICAL_QNAN_F32_BITS); RadixSortAttrs supports partial [begin_bit, end_bit) u64 composite keys (tile_id<<32 | depth_bits).
+endlegend
+
+@enduml

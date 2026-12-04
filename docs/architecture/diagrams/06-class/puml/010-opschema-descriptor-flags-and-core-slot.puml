@@ -1,0 +1,223 @@
+@startuml SynOP_Class_010_OpSchema_Descriptor_Flags_And_CoreSlot
+title SynOP Class 010 — crates/synop-opschema/src/descriptor.rs (64B OpDescriptor, OpCode 14x256 Bands, OpFlags & CoreOpTableView)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/descriptor.rs (#![no_std], 0 alloc, sole dep: synop-dtype)" #DBEAFE {
+
+  class CoreOpTableView <<rust, .rodata view, repr(C), 48B (32B wasm32)>> #ECFDF5 {
+    +ops: &'static [OpDescriptor]  // [0..16] dense enabled ops
+    +slots: &'static [CoreOpSlot]  // [16..32] 3,584x2B = 7 KiB LUT
+    +active_gates: FeatureGateMask  // [32..40] 8B
+    +total_defined_ops: u16  // [40..42] 2B
+    +pruned_ops: u16  // [42..44] 2B
+    +schema_abi_version: u32  // [44..48] 4B
+    --
+    +{static} pin_core_op_table(): Self
+    +len(&self): usize
+    +is_empty(&self): bool
+    +get_by_opcode(&self, opcode: OpCode): Result<&'static OpDescriptor, OpSchemaError>
+    +get_by_slot(&self, slot: CoreOpSlot): Option<&'static OpDescriptor>
+    +find_by_qualified_name(&self, qualified_name: &str): Option<&'static OpDescriptor>
+  }
+
+  class OpDescriptor <<rust, hot .rodata, repr(C, align(64)), EXACT 64B>> #FEF9C3 {
+    +opcode: OpCode  // [0..4] 4B
+    +domain: OpDomainTag  // [4..6] 2B
+    +arity_in: u8  // [6..7] 1B (0xFF = variadic)
+    +arity_out: u8  // [7..8] 1B (0xFF = variadic)
+    +flags: OpFlags  // [8..16] 8B
+    +feature_gates: FeatureGateMask  // [16..24] 8B
+    +layout: LayoutContract  // [24..32] 8B
+    +adjoint: AdjointPolicy  // [32..40] 8B
+    +infer_meta_fn: fn(&mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError>  // [40..48] 8B
+    +numeric_policy: &'static FiveAxisNumericPolicy  // [48..56] 8B
+    +cold: &'static OpColdMeta  // [56..64] 8B
+    .. Static Arity Sentinel ..
+    +{static} VARIADIC_ARITY: u8 = u8::MAX
+    --
+    +name(&self): &'static str
+    +qualified_name(&self): &'static str
+    +has_flag(&self, flag: OpFlags): bool
+    +infer_meta(&self, ctx: &mut MetaInferenceContext<'_>): Result<(), OpSchemaError>
+  }
+
+  class OpColdMeta <<rust, cold .rodata, Copy, 104B>> #FFFFFF {
+    +name: &'static str
+    +qualified_name: &'static str
+    +namespace: &'static str
+    +doc: &'static str
+    +args: &'static [ArgSpec]
+    +returns: &'static [ReturnSpec]
+    +since_abi: u32
+    +deprecated_abi: u32
+  }
+
+  class CoreOpSlot <<rust, value, repr(transparent), 2B>> #FFFFFF {
+    +0: u16
+    .. Dense .rodata Index (Decoupled From OpCode) ..
+    +{static} PRUNED: Self = Self(u16::MAX)
+    --
+    +{static} new(dense_index: u16): Option<Self>
+    +is_enabled(self): bool
+    +as_index(self): Option<usize>
+  }
+
+  class FeatureGateMask <<rust, monoid, repr(transparent), 8B>> #FFFFFF {
+    +0: u64
+    .. Orthogonal Pruning Monoid (Op x DType x Mode) ..
+    +{static} EMPTY = 0 (identity)
+    +{static} [0..11] OPS_CORE | OPS_LINALG | OPS_SDPA | OPS_SPARSE_GRAPH
+    +{static}         OPS_SPATIAL_INDEX | OPS_DEFORMABLE | OPS_EVENT_DRIVEN
+    +{static}         OPS_SPECTRAL | OPS_TEMPORAL_SCAN | OPS_SCAN_SORT
+    +{static}         OPS_RAGGED_EMBED | OPS_COMM
+    +{static} [16..20] DTYPE_FP8 | DTYPE_QUANT_GGUF | DTYPE_QUANT_MXFP4
+    +{static}          DTYPE_BITPACKED1 | DTYPE_COMPLEX
+    +{static} [32..35] MODE_TRAIN | MODE_INSPECT
+    +{static}          MODE_AOT_EXPORT | MODE_SCHEMA_EXPORT
+    --
+    +raw(self): u64
+    +union(self, rhs: Self): Self
+    +intersect(self, rhs: Self): Self
+    +is_satisfied_by(self, enabled: Self): bool
+    +{static} current_build(): Self
+  }
+
+  class OpCode <<rust, value, repr(transparent), 4B>> #FEF9C3 {
+    +0: u32
+    .. ABI-Frozen u32 Space (0 = INVALID; 14x256 Core Bands) ..
+    +{static} INVALID = 0
+    +{static} CORE_MIN = 0x0001 | CORE_MAX = 0x7FFF
+    +{static} CORE_BANDS = 0x0001..=0x0DFF (14 domains x 256)
+    +{static} OOT_BASE = 0x8000 (dynamic OOT: 0x8000..=0xFFFF_FFFF)
+    --
+    +raw(self): u32
+    +is_valid(self): bool
+    +is_core(self): bool
+    +is_oot(self): bool
+    +{static} from_core_raw(raw: u16): Result<Self, OpSchemaError>
+  }
+
+  class OpDomainTag <<rust, value, repr(transparent), 2B>> #FFFFFF {
+    +0: u16
+    .. 14 Core Domains (014-027, 256-Op Hex Bands) + OOT ..
+    +{static} INVALID = 0
+    +{static} ELTWISE = 1 (0x00xx) | REDUCE = 2 (0x01xx)
+    +{static} LINALG = 3 (0x02xx) | QUANT = 4 (0x03xx)
+    +{static} CONTROL_COMM = 5 (0x04xx) | VIEW = 6 (0x05xx)
+    +{static} SPARSE_GRAPH = 7 (0x06xx) | SPATIAL_INDEX = 8 (0x07xx)
+    +{static} DEFORMABLE = 9 (0x08xx) | EVENT_DRIVEN = 10 (0x09xx)
+    +{static} SPECTRAL = 11 (0x0Axx) | TEMPORAL_SCAN = 12 (0x0Bxx)
+    +{static} SCAN_SORT = 13 (0x0Cxx) | RAGGED_EMBED = 14 (0x0Dxx)
+    +{static} OOT_BASE = 0x8000
+    --
+    +raw(self): u16
+    +is_core(self): bool
+    +is_oot(self): bool
+  }
+
+  class OpFlags <<rust, bitmask, repr(transparent), 8B>> #FEF9C3 {
+    +0: u64
+    .. Core Semantics Fixed Bits [0..10] (Never Reordered) ..
+    +{static} NONE = 0 | PURE = 1<<0 | POINTWISE = 1<<1
+    +{static} REDUCTION = 1<<2 | VIEW_META_ONLY = 1<<3
+    +{static} DATA_DEP_SHAPE = 1<<4 | DATA_DEP_VALUE = 1<<5
+    +{static} PRNG_KEYED = 1<<6 | LAYOUT_CONTIGUOUS = 1<<7
+    +{static} LAYOUT_EXACT_STRIDE = 1<<8 | QUANT_FUSIBLE = 1<<9
+    +{static} PROBE_TRANSPARENT = 1<<10
+    .. ADR-018 Domain Fixed Bits [11..16] ..
+    +{static} SPARSE_INVARIANT = 1<<11 | SURROGATE_ADJOINT = 1<<12
+    +{static} ADD_ONLY_ACCUM = 1<<13 | IRREGULAR_GATHER = 1<<14
+    +{static} FP32_COORD_REQUIRED = 1<<15 | CHANNEL_LAST_PREFERRED = 1<<16
+    +{static} DEFINED_MASK = (1<<17) - 1
+    --
+    +raw(self): u64
+    +contains(self, other: Self): bool
+    +intersects(self, other: Self): bool
+    +union(self, other: Self): Self
+    +without(self, other: Self): Self
+    +has_unknown_bits(self): bool
+    +validate(self): Result<Self, OpSchemaError>
+    +is_pure_pointwise_fusible(self): bool
+    +requires_fp32_coords(self): bool
+  }
+
+  enum OpSchemaError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} InvalidOpCode(OpCode)
+    {field} UnknownCoreOpCode(OpCode)
+    {field} OotOpNotInCoreTable(OpCode)
+    {field} OpPrunedByFeature { opcode: OpCode }
+    {field} ReservedCoreNamespace
+    {field} UnknownFlagsBits(u64)
+    {field} InvalidHandleZero(&'static str)
+    {field} InvalidDeviceKind(u32)
+    {field} NegativeConcreteDim(i64)
+    {field} InvalidSymDimTag(i64)
+    {field} SymDimOverflow
+    {field} RankExceeded { rank: usize, max_rank: u8 }
+    {field} ArityMismatch { opcode: OpCode, expected: u8, actual: u8 }
+    {field} InvalidAxis { axis: i32, rank: u8 }
+    {field} ShapeRankMismatch { expected: u8, actual: u8 }
+    {field} DimMismatch { axis: u8, lhs: SymDim, rhs: SymDim }
+    {field} MissingAttribute(&'static str)
+    {field} AttrTypeMismatch(&'static str)
+    {field} UnsupportedDType { opcode: OpCode, format: StorageFormat }
+    {field} Fp32CoordViolation { opcode: OpCode, arg_index: u8, actual: ScalarDType }
+    {field} LayoutContractViolation { expected: LayoutContract, actual: LayoutContract }
+    {field} OutputBufferTooSmall { required: usize, capacity: usize }
+    {field} NumericPolicyConflict { opcode: OpCode }
+    {field} DType(DTypeFormatError)
+  }
+}
+
+' External same-crate & synop-dtype references (aligned cleanly along bottom)
+class "synop_dtype::DTypeFormatError\n(001)" as EXT_DTYPE_ERR <<external, Copy>> #F8FAFC
+class "policy::FiveAxisNumericPolicy\n(013)" as EXT_NPOL <<external, 12B repr(C)>> #F8FAFC
+class "meta::LayoutContract &\nAdjointPolicy (012)" as EXT_META_CONTRACTS <<external, 8B each>> #F8FAFC
+class "meta::MetaInferenceContext,\nArgSpec & ReturnSpec (012)" as EXT_META_SPECS <<external>> #F8FAFC
+
+' Ownership & Structural Relationships
+CoreOpTableView o-right- "0..*" OpDescriptor : "ops: &'static []"
+CoreOpTableView o-- "0..*" CoreOpSlot : "slots: &'static []\nO(1) opcode->slot"
+CoreOpTableView *-- FeatureGateMask : "active_gates"
+CoreOpTableView ..> OpCode : "get_by_opcode()"
+CoreOpTableView ..> OpSchemaError : "pruned / invalid Err"
+
+OpDescriptor *-- OpCode : "opcode [0..4]"
+OpDescriptor *-- OpDomainTag : "domain [4..6]"
+OpDescriptor *-- OpFlags : "flags [8..16]"
+OpDescriptor *-- FeatureGateMask : "feature_gates [16..24]"
+OpDescriptor -right-> "1" OpColdMeta : "cold [56..64]"
+
+OpDescriptor --> "1" EXT_NPOL : "numeric_policy\n[48..56] (8B ptr)"
+OpDescriptor *-- EXT_META_CONTRACTS : "layout [24..32]\nadjoint [32..40]"
+OpDescriptor ..> EXT_META_SPECS : "infer_meta_fn\n[40..48]"
+OpColdMeta o-- EXT_META_SPECS : "args / returns"
+
+OpCode ..> OpSchemaError : "from_core_raw()"
+OpFlags ..> OpSchemaError : "validate()"
+OpSchemaError *-- EXT_DTYPE_ERR : "DType(...)"
+
+' Layout balance (compact 3-tier layout)
+OpCode -[hidden]right-> FeatureGateMask
+FeatureGateMask -[hidden]right-> OpDomainTag
+OpDomainTag -[hidden]right-> OpFlags
+OpCode -[hidden]down-> CoreOpSlot
+CoreOpSlot -[hidden]right-> OpSchemaError
+EXT_DTYPE_ERR -[hidden]right-> EXT_NPOL
+EXT_NPOL -[hidden]right-> EXT_META_CONTRACTS
+EXT_META_CONTRACTS -[hidden]right-> EXT_META_SPECS
+
+legend bottom
+  **Class 010 Invariants (crates/synop-opschema/src/descriptor.rs — 9 Concrete Types, #![no_std], 0 alloc)**
+  • **Exact 1-Cache-Line Hot Layout**: const_assert!(size_of::<OpDescriptor>() == 64 && align_of::<OpDescriptor>() == 64); cold strings/ArgSpec/ReturnSpec live behind cold: &'static OpColdMeta; numeric_policy stores an 8B &'static pointer to 12B FiveAxisNumericPolicy.
+  • **14x256 Hex OpCode Bands & OOT Partition**: 0 = INVALID, 0x0001..=0x7FFF = core .rodata (14 domains x 256 slots: 0x0001..=0x0DFF, 3,584x2B = 7 KiB CORE_OP_SLOTS LUT), OOT_BASE = 0x8000 (dynamic OOT 0x8000..=0xFFFF_FFFF, zero orphan gap).
+  • **Zero .init_array / Zero OnceLock in no_std**: CoreOpTableView::pin_core_op_table() uses #[inline(never)] + core::hint::black_box to defeat ThinLTO --gc-sections; L1 synop-compute::op_registry invokes it explicitly inside OnceLock.
+endlegend
+
+@enduml

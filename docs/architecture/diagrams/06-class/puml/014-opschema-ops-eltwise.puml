@@ -1,0 +1,215 @@
+@startuml SynOP_Class_014_OpSchema_Ops_Eltwise
+title SynOP Class 014 — crates/synop-opschema/src/ops/eltwise.rs (Pure SSA Elementwise, Cast, Clamp, Fused Activations & Stateless Philox PRNG)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External trait at TOP for standard UML 2.5 top-down realization
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF {
+  +type Precomputed: Copy + 'static
+  +{static} OPCODE / FLAGS / LAYOUT / ADJOINT / NUMERIC_POLICY
+  --
+  +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  +{static} infer_meta_erased(ctx: &mut MetaInferenceContext<'_>): Result<(), OpSchemaError>
+}
+
+package "crates/synop-opschema/src/ops/eltwise.rs (#![no_std], sole dep: synop-dtype, feature: ops-core)" #DBEAFE {
+
+  class "EltwiseMetaRule<A = UnaryOpKind>" as EltwiseMetaRule <<rust, ZST, Copy, OpMeta>> #ECFDF5 {
+    -0: PhantomData<A>
+    .. Static .rodata Catalog ..
+    +{static} DOMAIN_OPS: &'static [OpDescriptor]
+    .. OpMeta Specializations (8 Attr Families, Precomputed = TensorShapeSpec) ..
+    • Unary/Binary/Ternary/Compare: AnyStrided, right-aligned broadcast, AccumulationPolicyTable::promote_dense
+    • CastAttrs: QUANT_FUSIBLE (+PRNG_KEYED if Stochastic); blocks silent ComplexToReal
+    • ClampAttrs: rejects Complex; broadcasts tensor bounds; validates scalar/tensor mutual exclusion
+    • ActivationAttrs: SwiGlu/GeGlu proves shape[split_dim] % 2 == 0 & drops POINTWISE flag
+    • PrngOpAttrs: PRNG_KEYED; Dropout emits (Dense(T), StorageFormat::BitPacked1)
+    --
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<TensorShapeSpec, OpSchemaError>
+  }
+
+  enum UnaryOpKind <<rust, enum, repr(u16), 2B>> #FFFFFF {
+    .. Fixed Immutable Discriminants (43 variants) ..
+    Neg = 0 | Abs = 1 | Sign = 2 | Reciprocal = 3 | Square = 4
+    Sqrt = 10 | Rsqrt = 11 | Exp = 12 | Exp2 = 13 | Expm1 = 14
+    Log = 15 | Log2 = 16 | Log10 = 17 | Log1p = 18
+    Sin = 20 | Cos = 21 | Tan = 22 | Asin = 23 | Acos = 24 | Atan = 25
+    Sinh = 30 | Cosh = 31 | Tanh = 32 | Asinh = 33 | Acosh = 34 | Atanh = 35
+    Erf = 40 | Erfc = 41 | Erfinv = 42 | Lgamma = 43 | Digamma = 44 | Sigmoid = 45
+    Floor = 50 | Ceil = 51 | Round = 52 | Trunc = 53 | Frac = 54
+    IsNan = 60 | IsInf = 61 | IsFinite = 62 | LogicalNot = 63
+    BitNot = 70 | PopCount = 71 | Conj = 80 | Real = 81 | Imag = 82 | Angle = 83
+    --
+    +returns_bool(self): bool
+    +is_bitwise(self): bool
+    +allows_bitpacked1(self): bool
+    +requires_float_or_complex(self): bool
+    +supports_complex(self): bool
+    +returns_real_component_on_complex(self): bool
+    +requires_fp32_transcendental_math(self): bool
+    +adjoint_policy(self, is_complex: bool): AdjointPolicy
+    +numeric_policy(self): FiveAxisNumericPolicy
+  }
+
+  enum BinaryOpKind <<rust, enum, repr(u16), 2B>> #FFFFFF {
+    .. Fixed Immutable Discriminants (29 variants) ..
+    Add = 0 | Sub = 1 | Mul = 2 | Div = 3 | FloorDiv = 4
+    TruncDiv = 5 | Rem = 6 | Fmod = 7 | Pow = 8
+    Maximum = 10 | Minimum = 11 | FMax = 12 | FMin = 13 | Atan2 = 14
+    Hypot = 15 | Copysign = 16 | Nextafter = 17 | Xlogy = 18
+    LogAddExp = 19 | LogAddExp2 = 20
+    BitAnd = 30 | BitOr = 31 | BitXor = 32 | BitShl = 33
+    BitShrLogical = 34 | BitShrArith = 35
+    LogicalAnd = 40 | LogicalOr = 41 | LogicalXor = 42
+    --
+    +is_commutative(self): bool
+    +is_bitwise(self): bool
+    +is_logical(self): bool
+    +allows_bitpacked1(self): bool
+    +promotes_int_to_float(self): bool
+    +supports_complex(self): bool
+    +adjoint_policy(self, is_complex: bool): AdjointPolicy
+    +numeric_policy(self): FiveAxisNumericPolicy
+  }
+
+  enum TernaryOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Where = 0
+    Lerp = 1
+    Fma = 2
+    AddcMul = 3
+    AddcDiv = 4
+    --
+    +first_input_is_bool_cond(self): bool
+    +adjoint_policy(self, is_complex: bool): AdjointPolicy
+  }
+
+  enum CompareOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Eq = 0 | Ne = 1
+    Lt = 2 | Le = 3
+    Gt = 4 | Ge = 5
+    --
+    +allows_complex(self): bool
+    +negate(self): Self
+    +flip_operands(self): Self
+  }
+
+  class CastAttrs <<rust, value, repr(C), 24B, align(4)>> #FEF9C3 {
+    +rounding: RoundingMode
+    +target_dtype: ScalarDType
+    +strict_finite_check: bool
+    +allow_complex_to_real: bool
+    +_pad: u8
+    --
+    +{static} new(target_dtype: ScalarDType, rounding: RoundingMode): Self
+    +is_stochastic(&self): bool
+    +effective_flags(&self): OpFlags
+  }
+
+  class ClampAttrs <<rust, value, Copy>> #FFFFFF {
+    .. Non-repr(C) Rust Value (C99 projects has_x, x in 032) ..
+    +min_val: Option<f32>
+    +max_val: Option<f32>
+    +has_min_tensor: bool
+    +has_max_tensor: bool
+    +nan_propagate: bool
+    .. Manual Eq + Hash: canon qNaN & -0.0 == +0.0 ..
+    --
+    +validate(&self): Result<(), OpSchemaError>
+    +expected_input_arity(&self): usize
+  }
+
+  enum ActivationAttrs <<rust, enum, repr(C, u8), Copy>> #FFFFFF {
+    {field} Relu = 0 | Relu6 = 1 | GeluExact = 4 | GeluTanh = 5
+    {field} Silu = 6 | Mish = 9 | HardSwish = 10 | HardSigmoid = 11
+    {field} Sigmoid = 13 | Tanh = 14
+    {field} LeakyRelu { negative_slope: f32 } = 2
+    {field} Elu { alpha: f32 } = 3
+    {field} SwiGlu { split_dim: i8 } = 7
+    {field} GeGlu { split_dim: i8, tanh_approx: bool } = 8
+    {field} Softplus { beta: f32, threshold: f32 } = 12
+    .. Manual Eq + Hash: canon qNaN & -0.0 == +0.0 ..
+    --
+    +halves_split_dim(&self): Option<i8>
+    +effective_flags(&self): OpFlags
+    +numeric_policy(&self): FiveAxisNumericPolicy
+  }
+
+  enum PrngOpAttrs <<rust, enum, repr(C, u8), Copy>> #FFFFFF {
+    {field} Uniform { key: PhiloxKey, low: f32, high: f32, out_dtype: ScalarDType } = 0
+    {field} Normal { key: PhiloxKey, mean: f32, std: f32, out_dtype: ScalarDType } = 1
+    {field} Bernoulli { key: PhiloxKey, p: f32, out_dtype: ScalarDType } = 2
+    {field} RandInt { key: PhiloxKey, low: i64, high: i64, out_dtype: ScalarDType } = 3
+    {field} Dropout { key: PhiloxKey, p: f32, training: bool } = 4
+    {field} Gumbel { key: PhiloxKey, out_dtype: ScalarDType } = 5
+    .. Manual Eq + Hash: canon qNaN & -0.0 == +0.0 ..
+    --
+    +key(&self): PhiloxKey
+    +flags(&self): OpFlags
+    +adjoint_policy(&self): AdjointPolicy
+    +validate(&self): Result<(), OpSchemaError>
+  }
+}
+
+' Bottom external references (001-002 synop-dtype & 010/013 synop-opschema)
+class "policy::FiveAxisNumericPolicy\n(013)" as EXT_POLICY <<external, 12B>> #F8FAFC
+class "descriptor::OpFlags\n(010)" as EXT_FLAGS <<external, 8B, bits 0..=16>> #F8FAFC
+class "synop_dtype::format\n(001: ScalarDType,\nAccumulationPolicyTable)" as EXT_DTYPE <<external, 1B / ZST>> #F8FAFC
+class "synop_dtype::softfloat\n(002: RoundingMode, PhiloxKey,\nCANONICAL_QNAN_F32_BITS)" as EXT_PRNG <<external, 20B / 16B>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error, Copy>> #FEF2F2
+
+' Top-Down Trait Realization & Rule Binding
+EXT_OPMETA <|.down. EltwiseMetaRule : "8x impl OpMeta"
+EltwiseMetaRule ..> UnaryOpKind : "A = UnaryOpKind"
+EltwiseMetaRule ..> BinaryOpKind : "A = BinaryOpKind"
+EltwiseMetaRule ..> TernaryOpKind : "A = TernaryOpKind"
+EltwiseMetaRule ..> CompareOpKind : "A = CompareOpKind"
+EltwiseMetaRule ..> CastAttrs : "A = CastAttrs"
+EltwiseMetaRule ..> ClampAttrs : "A = ClampAttrs"
+EltwiseMetaRule ..> ActivationAttrs : "A = ActivationAttrs"
+EltwiseMetaRule ..> PrngOpAttrs : "A = PrngOpAttrs"
+
+' External Collaborations
+EltwiseMetaRule ..> EXT_ERR : "Result<..., OpSchemaError>"
+ClampAttrs ..> EXT_ERR : "validate()"
+PrngOpAttrs ..> EXT_ERR : "validate()"
+CastAttrs ..> EXT_FLAGS : "effective_flags()"
+ActivationAttrs ..> EXT_FLAGS : "drops POINTWISE on SwiGlu/GeGlu"
+UnaryOpKind ..> EXT_POLICY : "POINTWISE_FP32_MATH / NATIVE"
+BinaryOpKind ..> EXT_POLICY : "POINTWISE_FP32_MATH / NATIVE"
+CastAttrs *-- EXT_PRNG : "rounding (20B)"
+CastAttrs ..> EXT_DTYPE : "target_dtype / classify_cast"
+PrngOpAttrs *-- EXT_PRNG : "key: PhiloxKey (16B)"
+PrngOpAttrs ..> EXT_DTYPE : "out_dtype"
+
+' Balanced Grid Layout
+UnaryOpKind -[hidden]right-> BinaryOpKind
+BinaryOpKind -[hidden]right-> TernaryOpKind
+TernaryOpKind -[hidden]right-> CompareOpKind
+
+UnaryOpKind -[hidden]down-> CastAttrs
+BinaryOpKind -[hidden]down-> ClampAttrs
+TernaryOpKind -[hidden]down-> ActivationAttrs
+CompareOpKind -[hidden]down-> PrngOpAttrs
+
+CastAttrs -[hidden]right-> ClampAttrs
+ClampAttrs -[hidden]right-> ActivationAttrs
+ActivationAttrs -[hidden]right-> PrngOpAttrs
+
+EXT_POLICY -[hidden]right-> EXT_FLAGS
+EXT_FLAGS -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_PRNG
+EXT_PRNG -[hidden]right-> EXT_ERR
+
+legend bottom
+  **Class 014 Invariants (crates/synop-opschema/src/ops/eltwise.rs — 9 Concrete Types, #![no_std], Sole Dep: synop-dtype)**
+  • **Zero PyTorch Schema Multiplication**: Pure functional SSA primitives only — 0 inplace (*_), 0 .out, 0 Scalar-overload duplication; unified ClampAttrs replaces 18 PyTorch clamp variants; Dropout outputs (Dense(T), BitPacked1) for 32x HBM savings.
+  • **Approved ABI & C99 Projection**: CastAttrs is repr(C) exact 24B (align 4); ClampAttrs holds Option<f32> so it stays pure Rust <<rust, value, Copy>> (non-repr(C)) and 032::C99HeaderEmitter projects (has_min, min_val) / (has_max, max_val).
+  • **Deterministic Hashing & Unified Errors**: ClampAttrs, ActivationAttrs, and PrngOpAttrs canonicalize f32 (CANONICAL_QNAN_F32_BITS = 0x7FC0_0000 & -0.0 == +0.0) for 04 CSE & 09 GuardKey; all validation returns unified descriptor::OpSchemaError (010).
+endlegend
+
+@enduml

@@ -1,0 +1,128 @@
+@startuml SynOP_Class_005_DType_BitPacked1_And_Surrogate
+title SynOP Class 005 — crates/synop-dtype/src/bitpacked.rs (64b BitPackedWord, O(popcount) CTZ Iter & Zero-libm Surrogate Gradients)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+class "format::StorageFormat::BitPacked1\n(001)" as EXT_FMT <<external, 8B>> #F8FAFC
+
+package "crates/synop-dtype/src/bitpacked.rs (#![no_std], 0 external deps, 0 libm)" #E2E8F0 {
+
+  class BitPackedWord <<rust, value, repr(transparent), 8B, align(8)>> #FFFFFF {
+    +0: u64
+    .. 64x 1-bit LSB-first (32x HBM saving vs F32) ..
+    +{static} BITS: usize = 64
+    +{static} ZERO: Self = Self(0)
+    +{static} ALL_ONES: Self = Self(u64::MAX)
+    --
+    +{static} from_u64(raw: u64): Self
+    +raw(self): u64
+    +get(self, bit: usize): Result<bool, BitPackError>
+    +with_bit(self, bit: usize, val: bool): Result<Self, BitPackError>
+    +popcount(self): u32
+    +is_empty(self): bool
+    +active_bits(self): ActiveBitIter
+    +{static} from_bools_64(src: &[bool; 64]): Self
+    +{static} from_f32_threshold(src: &[f32; 64], threshold: f32): Self
+    +to_le_bytes(self): [u8; 8]
+    +{static} from_le_bytes(b: [u8; 8]): Self
+  }
+
+  class ActiveBitIter <<rust, iter, Copy, 8B, align(8)>> #FFFFFF {
+    -rem: u64
+    .. O(popcount) Add-Only CTZ Iterator (0 heap) ..
+    .. impl Iterator<Item = u8> + ExactSizeIterator ..
+    --
+    +next(&mut self): Option<u8> // trailing_zeros(); rem &= rem - 1
+    +len(&self): usize // rem.count_ones() as usize
+  }
+
+  class BitPackedSliceCodec <<rust, const, ZST, Tail-Zero Codec>> #ECFDF5 {
+    +{static} required_words(num_bits: u64): Result<u64, BitPackError>
+    +{static} required_bytes(num_bits: u64): Result<u64, BitPackError>
+    +{static} tail_mask(num_bits: u64): u64
+    +{static} pack_f32_heaviside(src: &[f32], threshold: f32, dst: &mut [BitPackedWord]): Result<u64, BitPackError>
+    +{static} pack_bools(src: &[bool], dst: &mut [BitPackedWord]): Result<u64, BitPackError>
+    +{static} unpack_to_f32(src: &[BitPackedWord], num_bits: usize, dst: &mut [f32]): Result<(), BitPackError>
+    +{static} count_active_spikes(words: &[BitPackedWord], num_bits: u64): Result<u64, BitPackError>
+    +{static} firing_rate(words: &[BitPackedWord], num_bits: u64): Result<f32, BitPackError>
+  }
+
+  enum SurrogateKind <<rust, enum, repr(u32), 4B, NonZero niche>> #FEF9C3 {
+    {field} ATan = 1  // alpha / (2*(1 + (pi/2 * alpha * u)^2))
+    {field} FastSigmoid = 2  // 1 / (1 + alpha * |u|)^2
+    {field} SuperSpike = 3  // 1 / (beta * |u| + 1)^2
+    {field} Triangular = 4  // (1/gamma^2) * max(0, gamma - |u|)
+    {field} SteIdentity = 5  // 1.0
+    {field} SteClipped = 6  // 1.0 if min_clip <= u <= max_clip
+    --
+    +{static} from_abi_u32(raw: u32): Result<Self, BitPackError>
+    +abi_u32(self): u32
+    +default_params(self): SurrogateParams
+  }
+
+  class SurrogateParams <<rust, value, repr(C), 16B, align(4)>> #FEF9C3 {
+    +alpha: f32  // ATan=2, FastSig=25, SuperSpike=10, Tri=1
+    +min_clip: f32  // SteClipped lower (default -1.0)
+    +max_clip: f32  // SteClipped upper (default +1.0)
+    +threshold: f32  // Heaviside firing threshold (default 0.0)
+    .. C99 ABI & OpAttrs Direct Pass-Through ..
+    --
+    +validate(&self, kind: SurrogateKind): Result<(), BitPackError>
+  }
+
+  class SurrogateEvaluator <<rust, const, ZST, Pure Rational 0 libm>> #ECFDF5 {
+    +{static} heaviside(u: f32, threshold: f32): f32
+    +{static} derivative(kind: SurrogateKind, params: SurrogateParams, u: f32): f32
+    +{static} vjp_slice(kind: SurrogateKind, params: SurrogateParams, u: &[f32], grad_out: &[f32], grad_in: &mut [f32]): Result<(), BitPackError>
+  }
+
+  enum BitPackError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} WordCountOverflow { num_bits: u64 }
+    {field} InsufficientWordBuffer { required_words: usize, provided_words: usize }
+    {field} OutputSliceLenMismatch { expected: usize, actual: usize }
+    {field} BitIndexOutOfBounds { bit: usize }
+    {field} UnknownSurrogateKind(u32)
+    {field} InvalidSurrogateParams { alpha: f32, min_clip: f32, max_clip: f32 }
+  }
+}
+
+' BitPacked1 Subsystem Relationships (Left half)
+EXT_FMT <.. BitPackedSliceCodec : "BitPacked1"
+BitPackedWord ..> ActiveBitIter : "active_bits()"
+BitPackedSliceCodec ..> BitPackedWord : "pack/unpack &\ntail_mask zeroing"
+BitPackedWord ..> BitPackError : "bit >= 64"
+BitPackedSliceCodec ..> BitPackError : "overflow / len check"
+
+' Surrogate Gradient Subsystem Relationships (Right half)
+SurrogateKind <..> SurrogateParams : "default_params() /\nvalidate(kind)"
+SurrogateEvaluator ..> SurrogateKind : "6-arm const fn"
+SurrogateEvaluator ..> SurrogateParams : "alpha / clip / threshold"
+SurrogateKind ..> BitPackError : "0 = INVALID"
+SurrogateParams ..> BitPackError : "validate()"
+SurrogateEvaluator ..> BitPackError : "vjp_slice()"
+
+' Clean Left/Right Separation (Zero Cross-Over)
+EXT_FMT -[hidden]down-> BitPackedWord
+BitPackedWord -[hidden]right-> ActiveBitIter
+ActiveBitIter -[hidden]right-> SurrogateKind
+SurrogateKind -[hidden]right-> SurrogateParams
+
+BitPackedWord -[hidden]down-> BitPackedSliceCodec
+SurrogateKind -[hidden]down-> SurrogateEvaluator
+BitPackedSliceCodec -[hidden]right-> SurrogateEvaluator
+BitPackedSliceCodec -[hidden]down-> BitPackError
+SurrogateEvaluator -[hidden]down-> BitPackError
+
+legend bottom
+  **Class 005 Invariants (crates/synop-dtype/src/bitpacked.rs — 7 Concrete Types, #![no_std], 0 Deps, 0 libm)**
+  • **First-Class 1-Bit Storage (ADR-018)**: BitPackedWord (8B repr(transparent) u64, LSB-first) cuts spike/mask HBM traffic 32x vs FP32; BitPackedSliceCodec::tail_mask enforces zero upper padding bits on the final word for deterministic popcount/firing_rate.
+  • **Zero-Skip Event Iteration**: ActiveBitIter (8B Copy) iterates only firing lanes in O(popcount) via trailing_zeros() + rem &= rem - 1 (feeds Add-Only spike_matmul kernels with 0 heap allocation).
+  • **Zero-libm Rational Surrogates**: SurrogateKind (repr(u32) 1..=6, 0=INVALID NonZero niche) + SurrogateParams (16B repr(C)) evaluate all 6 SNN/QAT derivatives purely in rational arithmetic (0 exp/tanh/libm).
+endlegend
+
+@enduml

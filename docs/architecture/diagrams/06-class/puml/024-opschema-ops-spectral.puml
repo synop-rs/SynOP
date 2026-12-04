@@ -1,0 +1,149 @@
+@startuml SynOP_Class_024_OpSchema_Ops_Spectral
+title SynOP Class 024 — crates/synop-opschema/src/ops/spectral.rs (FFT/RFFT/STFT, FNO Mode Truncation, Wirtinger VJP & C64/C128 Pairing)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/spectral.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum SpectralOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    FftNd = 0
+    IfftNd = 1
+    RfftNd = 2
+    IrfftNd = 3
+    Stft = 4
+    Istft = 5
+    FnoSpectralConvNd = 6
+    --
+    +canonical_name(self): &'static str
+    +wirtinger_adjoint_kind(self): WirtingerAdjointKind
+  }
+
+  enum FftNormMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Backward = 0
+    Forward = 1
+    Ortho = 2
+    --
+    +adjoint_dual(self): Self
+  }
+
+  enum WirtingerAdjointKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Holomorphic = 0
+    HermitianConjugate = 1
+    RealInputSymmetric = 2
+    --
+    +requires_hermitian_bin_doubling(self): bool
+  }
+
+  class FftAxes <<rust, value, repr(C), 8B, align(1)>> #FEF9C3 {
+    +axes: [i8; 4]
+    +ndims: u8
+    +_pad: [u8; 3]
+    --
+    +{static} last_1d(): Self
+    +{static} last_2d(): Self
+    +{static} last_3d(): Self
+    +resolve_normalized(&self, input_rank: u8): Result<([u8; 4], u8), OpSchemaError>
+  }
+
+  class FftNdAttrs <<rust, value, Copy>> #FFFFFF {
+    +axes: FftAxes
+    +norm: FftNormMode
+    +signal_sizes: [Option<NonZeroU32>; 4]
+    +plan_cache_hint: bool
+    .. Non-repr(C) Rust Value (032 C99-projected) ..
+    .. signal_sizes: 16B niche-packed, 0 rejected at compile time ..
+    --
+    +{static} new(axes: FftAxes, norm: FftNormMode): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class StftAttrs <<rust, value, repr(C), 16B, align(4)>> #FEF9C3 {
+    +n_fft: u32
+    +hop_length: u32
+    +win_length: u32
+    +center: bool
+    +onesided: bool
+    +normalized: bool
+    +return_complex: bool
+    --
+    +{static} new(n_fft: u32, hop_length: u32, win_length: u32): Self
+    +freq_bins(&self): u32
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class FnoModeTruncation <<rust, value, repr(C), 8B, align(2)>> #FEF9C3 {
+    +max_modes: [u16; 3]
+    +spatial_dims: u8
+    +hermitian_last_axis: bool
+    --
+    +{static} modes_2d(kx: u16, ky: u16): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class SpectralMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: SpectralOpKind
+    .. OpMeta Baseline (012, Seq 56 / Obj 58) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0000_8001
+    +type Precomputed = (ScalarDType, WirtingerAdjointKind)
+    --
+    +{static} flags_for(kind: SpectralOpKind): OpFlags
+    +{static} layout_contract_for(kind: SpectralOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: SpectralOpKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: SpectralOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: SpectralOpKind): &'static [ReturnSpec]
+    +{static} infer_output_dtype(kind: SpectralOpKind, in_dt: ScalarDType): Result<ScalarDType, OpSchemaError>
+    +{static} verify_fno_weight_pair(field_dt: ScalarDType, weight_dt: ScalarDType): Result<(), OpSchemaError>
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<(ScalarDType, WirtingerAdjointKind), OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "synop_dtype::ScalarDType\n(001, 1B)" as EXT_DTYPE <<external, enum>> #F8FAFC
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Relationships
+EXT_OPMETA <|.. SpectralMetaRule
+SpectralMetaRule *-- SpectralOpKind : "kind"
+SpectralMetaRule ..> WirtingerAdjointKind : "adjoint_policy_for()"
+SpectralMetaRule ..> EXT_DTYPE : "strict F32<->C64 /\nF64<->C128 pairing"
+SpectralMetaRule ..> EXT_POLICY : "SPECTRAL_REAL_COMPLEX_STRICT"
+SpectralMetaRule ..> EXT_ERR : "Fp32CoordViolation"
+
+SpectralOpKind ..> WirtingerAdjointKind : "wirtinger_adjoint_kind()"
+FftNdAttrs *-- FftAxes : "axes"
+FftNdAttrs *-- FftNormMode : "norm"
+
+FftAxes ..> EXT_ERR : "resolve_normalized()"
+FftNdAttrs ..> EXT_ERR : "validate()"
+StftAttrs ..> EXT_ERR : "validate()"
+FnoModeTruncation ..> EXT_ERR : "validate()"
+
+' Layout balance (balanced 3-tier grid)
+SpectralOpKind -[hidden]right-> SpectralMetaRule
+SpectralOpKind -[hidden]down-> WirtingerAdjointKind
+SpectralMetaRule -[hidden]down-> FftNormMode
+WirtingerAdjointKind -[hidden]right-> FftNormMode
+
+WirtingerAdjointKind -[hidden]down-> StftAttrs
+StftAttrs -[hidden]right-> FnoModeTruncation
+FnoModeTruncation -[hidden]right-> FftNdAttrs
+FftNdAttrs -[hidden]right-> FftAxes
+
+EXT_DTYPE -[hidden]right-> EXT_POLICY
+EXT_POLICY -[hidden]down-> EXT_ERR
+
+legend bottom
+  **Class 024 Invariants (crates/synop-opschema/src/ops/spectral.rs — 8 Concrete Types, #![no_std], ADR-018)**
+  • **Reconciliation #4 (Niche-Packed Rust Value)**: FftNdAttrs::signal_sizes uses [Option<NonZeroU32>; 4] (16B niche-packed, statically rejects 0); non-repr(C) Rust value struct projected by 032::C99HeaderEmitter into C99 (uint8_t has_x, uint32_t x) pairs.
+  • **Strict Real <-> Complex Pairing**: BASE_FLAGS = PURE | FP32_COORD_REQUIRED (0x0000_8001) enforces F32<->C64 & F64<->C128 (and FNO spatial field <-> complex spectral weight R), rejecting BF16/F16/FP8 twiddle phase drift with Fp32CoordViolation.
+  • **Wirtinger & Hermitian Adjoint Symmetry**: FftNormMode::adjoint_dual() swaps Backward<->Forward (Ortho self-dual); RealInputSymmetric enables Hermitian bin doubling for RfftNd/IrfftNd/Stft/Istft; FnoModeTruncation bounds low-freq modes (1..=3D).
+endlegend
+
+@enduml

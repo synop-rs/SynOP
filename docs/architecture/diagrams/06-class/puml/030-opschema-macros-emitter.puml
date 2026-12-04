@@ -1,0 +1,159 @@
+@startuml SynOP_Class_030_OpSchemaMacros_Emitter
+title SynOP Class 030 — crates/synop-opschema-macros/src/emit.rs (no_std ::core .rodata Codegen, 64B const_assert!, E0084-Safe OpCode Enum & Schema Export)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema-macros/src/emit.rs (Host proc-macro crate, emits 100% no_std ::core-only .rodata)" #FEF3C7 {
+
+  class OpsetEmitter <<rust, struct, Top-Level Codegen Orchestrator>> #ECFDF5 {
+    +config: EmitConfig
+    +descriptor_emitter: DescriptorConstEmitter
+    +cold_meta_emitter: ColdMetaEmitter
+    +pruning_emitter: FeaturePruningEmitter
+    +schema_export_emitter: SchemaExportEmitter
+    +opcode_enum_emitter: OpCodeEnumEmitter
+    --
+    +{static} new(config: EmitConfig): Self
+    +emit(&self, block: &OpsetBlockAst): Result<TokenStream, EmitError>
+  }
+
+  class EmitConfig <<rust, struct, Immutable Pipeline Config>> #FEF9C3 {
+    +emit_layout_const_asserts: bool = true
+    +emit_opmeta_flag_parity_asserts: bool = true
+    +emit_schema_export: bool = true
+    +gate_schema_export_entries: bool = false
+    +emit_opcode_enum: bool = true
+    +gate_opcode_enum_variants: bool = false
+    +schema_export_feature: &'static str = "schema-export"
+    +descriptor_size_bytes: usize = 64
+    +descriptor_align_bytes: usize = 64
+    --
+    +{static} default(): Self
+  }
+
+  class DescriptorConstEmitter <<rust, struct, 64B Hot .rodata Emitter>> #FFFFFF {
+    +emit_layout_const_asserts: bool
+    +emit_opmeta_flag_parity_asserts: bool
+    +expected_size_bytes: usize
+    +expected_align_bytes: usize
+    .. Emitted Hot .rodata & Compile-Time Proofs ..
+    OP_DESC_<NAME>: OpDescriptor (repr(C, align(64)), 64B)
+    DOMAIN_OPS: &[OpDescriptor] (cfg-pruned, 0 pruned bytes)
+    const_assert!: size==64, align==64, OpMeta::FLAGS parity, len parity
+    --
+    +emit_domain_descriptors(&self, block: &OpsetBlockAst, pruner: &FeaturePruningEmitter): Result<TokenStream, EmitError>
+    +emit_single_descriptor(&self, block: &OpsetBlockAst, op: &OpDefAst, pruner: &FeaturePruningEmitter): Result<TokenStream, EmitError>
+    +emit_const_asserts(&self, block: &OpsetBlockAst, pruner: &FeaturePruningEmitter): TokenStream
+  }
+
+  class ColdMetaEmitter <<rust, struct, Cold .rodata Metadata Emitter>> #FFFFFF {
+    +emit_param_docs: bool
+    .. Emitted Cold .rodata Tables ..
+    OP_PARAMS_<NAME>: &[ArgSpec] | OP_RETURNS_<NAME>: &[ReturnSpec]
+    OP_NPOL_<NAME>: FiveAxisNumericPolicy (12B, fp32_coord_operand_mask)
+    OP_COLD_<NAME>: OpColdMeta | DOMAIN_COLD_META: &[OpColdMeta] (cfg-pruned)
+    --
+    +emit_domain_cold_meta(&self, block: &OpsetBlockAst, pruner: &FeaturePruningEmitter): Result<TokenStream, EmitError>
+    +emit_op_cold_items(&self, block: &OpsetBlockAst, op: &OpDefAst, pruner: &FeaturePruningEmitter): Result<TokenStream, EmitError>
+    +emit_five_axis_policy(&self, block: &OpsetBlockAst, op: &OpDefAst): Result<TokenStream, EmitError>
+  }
+
+  class FeaturePruningEmitter <<rust, struct, Monoid cfg Lowering>> #FEF9C3 {
+    +strict_cfg_normalization: bool
+    .. Emitted Pruning Gates & Counters ..
+    cfg(...) attributes (Always -> empty TokenStream)
+    const cfg!(...) bool predicates (Always -> true)
+    DOMAIN_ENABLED_COUNT: usize | DOMAIN_TOTAL_DEFINED_COUNT: usize
+    --
+    +emit_cfg_attr(&self, gate: &FeatureGateAst): TokenStream
+    +emit_cfg_bool_expr(&self, gate: &FeatureGateAst): TokenStream
+    +emit_predicate_tokens(&self, gate: &FeatureGateAst): Option<TokenStream>
+    +emit_pruning_counters(&self, block: &OpsetBlockAst): TokenStream
+  }
+
+  class SchemaExportEmitter <<rust, struct, Single-AST xtask Feed>> #FFFFFF {
+    +export_feature_name: &'static str
+    +gate_individual_records: bool = false
+    .. Emitted Reflection Slice (Decision #9) ..
+    cfg(feature = "schema-export") SCHEMA_AST_RECORDS
+    Emits ALL ops with feature_gate string metadata (0 drops under partial features)
+    --
+    +emit_schema_records(&self, block: &OpsetBlockAst, pruner: &FeaturePruningEmitter): Result<TokenStream, EmitError>
+    +emit_single_record(&self, block: &OpsetBlockAst, op: &OpDefAst, pruner: &FeaturePruningEmitter): Result<TokenStream, EmitError>
+    +{static} derive_c_macro_name(op: &OpDefAst): String
+  }
+
+  class OpCodeEnumEmitter <<rust, struct, E0084-Safe Domain Enum>> #FFFFFF {
+    +gate_enum_variants: bool = false
+    .. Emitted Domain Enum & Lookup Helpers (Decisions #5 & #9) ..
+    repr(u16) <Domain>OpCode (variants kept -> 0 rustc E0084 under pruning)
+    const fn as_opcode(self) -> OpCode(u32) | from_u16(u16) -> Option<Self>
+    const fn is_enabled(self) -> bool (via cfg!) | DOMAIN_OPCODE_RANGE
+    --
+    +emit_domain_enum(&self, block: &OpsetBlockAst, pruner: &FeaturePruningEmitter): Result<TokenStream, EmitError>
+    +{static} to_pascal_ident(snake: &syn::Ident): syn::Ident
+  }
+
+  enum EmitError <<rust, enum, std::error::Error, Span-Pinned>> #FEF2F2 {
+    {field} EmptyOpsetBlock { span: Span }
+    {field} InvalidOpCodeLiteral { op_name: String, span: Span }
+    {field} UnknownDomainPolicy { domain: String, span: Span }
+    {field} UnsupportedLayoutContract { expr: String, span: Span }
+    {field} UnsupportedAdjointPolicy { expr: String, span: Span }
+    {field} InvalidAbiVersion { op_name: String, span: Span }
+    {field} SynError(syn::Error)
+    --
+    +span(&self): Span
+    +into_syn_error(self): syn::Error
+    +fmt(&self, f: &mut fmt::Formatter<'_>): fmt::Result
+  }
+}
+
+' Same-crate AST input & emitted downstream targets
+class "ast::OpsetBlockAst\n(028)" as EXT_AST <<external, same-crate>> #F8FAFC
+class "synop_opschema::OpDescriptor\n& OpColdMeta & OpCode(u32)\n(010, 64B align 64)" as EXT_DESC <<external, no_std .rodata>> #F8FAFC
+class "synop_opschema::FiveAxisNumericPolicy\n(013, 12B .rodata)" as EXT_NPOL <<external, no_std .rodata>> #F8FAFC
+class "xtask::SchemaCatalogView\n(031, SCHEMA_AST_RECORDS)" as EXT_XTASK <<external, codegen consumer>> #F8FAFC
+
+' Ownership & Structural Relationships (Balanced 2-Column Emitter Grid)
+OpsetEmitter *-left- EmitConfig : "config"
+OpsetEmitter ..right.> EmitError : "emit() Err"
+OpsetEmitter ..up.> EXT_AST : "reads &OpsetBlockAst"
+
+OpsetEmitter *-down- DescriptorConstEmitter : "descriptor_emitter"
+OpsetEmitter *-down- ColdMetaEmitter : "cold_meta_emitter"
+OpsetEmitter *-down- FeaturePruningEmitter : "pruning_emitter"
+OpsetEmitter *-down- OpCodeEnumEmitter : "opcode_enum_emitter"
+OpsetEmitter *-down- SchemaExportEmitter : "schema_export_emitter"
+
+DescriptorConstEmitter ..down.> FeaturePruningEmitter : "cfg pruning"
+ColdMetaEmitter ..down.> FeaturePruningEmitter : "cfg pruning"
+OpCodeEnumEmitter ..up.> FeaturePruningEmitter : "const cfg! is_enabled()"
+SchemaExportEmitter ..up.> FeaturePruningEmitter : "feature_gate metadata"
+
+DescriptorConstEmitter ..down.> EXT_DESC : "emits 64B DOMAIN_OPS\n+ const_assert!"
+ColdMetaEmitter ..down.> EXT_NPOL : "emits 12B policy\n+ DOMAIN_COLD_META"
+OpCodeEnumEmitter ..down.> EXT_DESC : "emits <Domain>OpCode\n-> OpCode(u32)"
+SchemaExportEmitter ..down.> EXT_XTASK : "emits SCHEMA_AST_RECORDS"
+
+' Layout balance: Row 1 (Config | OpsetEmitter | Error), Row 2 (Descriptor | ColdMeta), Row 3 (FeaturePruning), Row 4 (OpCodeEnum | SchemaExport)
+DescriptorConstEmitter -[hidden]right-> ColdMetaEmitter
+DescriptorConstEmitter -[hidden]down-> FeaturePruningEmitter
+FeaturePruningEmitter -[hidden]down-> OpCodeEnumEmitter
+OpCodeEnumEmitter -[hidden]right-> SchemaExportEmitter
+EXT_DESC -[hidden]right-> EXT_XTASK
+EXT_XTASK -[hidden]right-> EXT_NPOL
+
+legend bottom
+  **Class 030 Invariants (crates/synop-opschema-macros/src/emit.rs — 8 Concrete Types, ::core-Only Emitted Tokens)**
+  • **Zero-Runtime-Init .rodata & 64B Proof**: All emitted tokens reference ::core exclusively (0 ::std, 0 .init_array, 0 #[ctor], wasm32-clean); DescriptorConstEmitter emits compile-time const_assert!s verifying size_of == 64, align_of == 64, OpMeta::FLAGS parity, and DOMAIN_OPS.len() == DOMAIN_COLD_META.len().
+  • **rustc E0084-Safe Pruning (Decision #9)**: OpCodeEnumEmitter keeps gate_enum_variants = false so repr(u16) <Domain>OpCode never triggers zero-variant E0084 under aggressive Cargo pruning, exposing const fn is_enabled(self) -> bool while stripping 100% of pruned entries from DOMAIN_OPS and DOMAIN_COLD_META.
+  • **Complete Single-AST Export (Decision #9)**: SchemaExportEmitter defaults gate_individual_records = false, emitting every op in SCHEMA_AST_RECORDS with its normalized feature_gate string so cargo xtask codegen --check never drops ops from C99/C++20/Py/Java/TS bindings under partial features.
+endlegend
+
+@enduml

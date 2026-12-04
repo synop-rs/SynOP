@@ -2,7 +2,7 @@
 
 > **Status**: Design Frozen — Baseline v1.3 (Foundation 2-Crate & L0–L2 Compute Core)
 > **Component Diagrams**: [00-master-interfaces.puml](diagrams/03-component/puml/00-master-interfaces.puml) · [01-dtype-internals.puml](diagrams/03-component/puml/01-dtype-internals.puml) · [01b-opschema-internals.puml](diagrams/03-component/puml/01b-opschema-internals.puml) · [02-hal-pal-and-parallel-cpu.puml](diagrams/03-component/puml/02-hal-pal-and-parallel-cpu.puml) · [03-hal-accelerators-and-collective.puml](diagrams/03-component/puml/03-hal-accelerators-and-collective.puml) · [04-compute-lazy-graph-and-fusion.puml](diagrams/03-component/puml/04-compute-lazy-graph-and-fusion.puml) · [05-compute-memory-and-devicemesh.puml](diagrams/03-component/puml/05-compute-memory-and-devicemesh.puml) · [06-tensor-standalone-linalg.puml](diagrams/03-component/puml/06-tensor-standalone-linalg.puml)
-> **Behavior & Class Views**: [01-dtype-and-quantization.puml](diagrams/06-class/puml/01-dtype-and-quantization.puml) · [03-parallel-cpu-numa-sync-barrier-dispatch.puml](diagrams/05-sequence/puml/03-parallel-cpu-numa-sync-barrier-dispatch.puml) · [01-unified-processor-lifecycle.puml](diagrams/07-state-activity/puml/01-unified-processor-lifecycle.puml)
+> **Behavior & Class Views**: [10-class-architecture.md](10-class-architecture.md) (Part 1 `001`–`036` Complete: `synop-dtype` `001`–`009` · `synop-opschema` `010`–`027` · `macros`/`xtask` `028`–`036`) · [03-parallel-cpu-numa-sync-barrier-dispatch.puml](diagrams/05-sequence/puml/03-parallel-cpu-numa-sync-barrier-dispatch.puml) · [01-unified-processor-lifecycle.puml](diagrams/07-state-activity/puml/01-unified-processor-lifecycle.puml)
 
 ## 1. Foundation: `synop-dtype` & `synop-opschema` (`no_std` 이중 기초 계층)
 

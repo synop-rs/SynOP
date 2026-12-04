@@ -1,0 +1,176 @@
+@startuml SynOP_Class_015_OpSchema_Ops_Reduce
+title SynOP Class 015 — crates/synop-opschema/src/ops/reduce.rs (Pure SSA Reductions, Online FP32 Softmax, Pure Norms & Parallel Welford)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External trait at TOP for standard UML 2.5 top-down realization
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF {
+  +type Precomputed: Copy + 'static
+  +{static} OPCODE / FLAGS / LAYOUT / ADJOINT / NUMERIC_POLICY
+  --
+  +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  +{static} infer_meta_erased(ctx: &mut MetaInferenceContext<'_>): Result<(), OpSchemaError>
+}
+
+package "crates/synop-opschema/src/ops/reduce.rs (#![no_std], sole dep: synop-dtype, feature: ops-core)" #DBEAFE {
+
+  class "ReduceMetaRule<A = ReduceAttrs>" as ReduceMetaRule <<rust, ZST, Copy, OpMeta>> #ECFDF5 {
+    -0: PhantomData<A>
+    .. Static .rodata Catalog ..
+    +{static} DOMAIN_OPS: &'static [OpDescriptor]
+    .. OpMeta Specializations (3 Attr Families) ..
+    • ReduceAttrs: PURE | REDUCTION | PROBE_TRANSPARENT, AnyStrided, REDUCTION_FP32_ACCUM,
+      Precomputed = Option<WelfordSpec>; ArgMax/ArgMin → Dense(I64); Any/All → Dense(Bool)
+    • SoftmaxAttrs: PURE | REDUCTION | PROBE_TRANSPARENT, SOFTMAX_FP32_ONLINE, AlgebraicVjp; rejects non-float
+    • NormAttrs: PURE | REDUCTION | PROBE_TRANSPARENT, NORM_FP32_WELFORD, Precomputed = WelfordSpec;
+      proves C % num_groups == 0 (GroupNorm); BatchNormPure emits pure 5-tuple with 0 in-place mutation
+    --
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  }
+
+  class SoftmaxAttrs <<rust, value, repr(C), 4B, align(1)>> #FEF9C3 {
+    +dim: i8
+    +log_softmax: bool
+    +safe_fp32_accum: bool
+    +out_dtype: Option<ScalarDType>
+    .. Default F32 Max-Shift & Exp-Sum ..
+    --
+    +{static} new(dim: i8, log_softmax: bool): Self
+  }
+
+  class ReduceAttrs <<rust, value, repr(C), 16B, align(1)>> #FEF9C3 {
+    +axes: ReduceAxes
+    +kind: ReduceOpKind
+    +accum_dtype: Option<ScalarDType>
+    +out_dtype: Option<ScalarDType>
+    +correction: u8
+    .. NonZero Niche: Option<ScalarDType> == 1B ..
+    --
+    +resolved_accum(&self, input: ScalarDType): ScalarDType
+  }
+
+  class NormAttrs <<rust, value, repr(C), 20B, align(4)>> #FEF9C3 {
+    +eps: f32
+    +momentum: f32
+    +num_groups: u32
+    +kind: NormOpKind
+    +normalized_dims: u8
+    +has_weight: bool
+    +has_bias: bool
+    +training: bool
+    +accum_dtype: Option<ScalarDType>
+    +_pad: [u8; 2]
+    .. Manual Eq + Hash: canon qNaN & -0.0 == +0.0 ..
+    --
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  enum ReduceOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Sum = 0 | Prod = 1 | Mean = 2
+    Max = 3 | Min = 4 | ArgMax = 5 | ArgMin = 6
+    Any = 7 | All = 8 | Var = 9 | Std = 10
+    LogSumExp = 11
+    --
+    +returns_index_i64(self): bool
+    +returns_bool(self): bool
+    +requires_float(self): bool
+    +uses_welford(self): bool
+    +supports_complex(self): bool
+    +default_accum_dtype(self, input: ScalarDType): ScalarDType
+    +adjoint_policy(self, is_complex: bool): AdjointPolicy
+  }
+
+  class ReduceAxes <<rust, value, repr(C), 12B, align(1)>> #FEF9C3 {
+    +axes: [i8; 8]
+    +len: u8
+    +keepdim: bool
+    +reduce_all: bool
+    +_pad: u8
+    .. Inline <=8D Axes (0 Heap Alloc) ..
+    --
+    +{static} all(keepdim: bool): Self
+    +{static} single(axis: i8, keepdim: bool): Self
+    +normalize_mask(&self, rank: u8): Result<u8, OpSchemaError>
+  }
+
+  class WelfordSpec <<rust, value, repr(C), 16B, align(8)>> #FEF9C3 {
+    .. OpMeta::Precomputed (Chan Parallel Merge) ..
+    +reduce_count: SymDim
+    +accum_dtype: ScalarDType
+    +correction: u8
+    +compute_mean: bool
+    +compute_inv_std: bool
+    +parallel_combine: bool
+    +_pad: [u8; 3]
+  }
+
+  enum NormOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    LayerNorm = 0
+    RmsNorm = 1
+    GroupNorm = 2
+    BatchNormPure = 3
+    .. InstanceNorm lowers to GroupNorm(C) ..
+    --
+    +computes_mean(self): bool
+    +output_count(self, training: bool): u8
+  }
+}
+
+' Bottom external references
+class "synop_dtype::format\n(001: ScalarDType,\nAccumulationPolicyTable)" as EXT_DTYPE <<external, 1B / ZST>> #F8FAFC
+class "handles::SymDim\n(011)" as EXT_SYMDIM <<external, 8B, TBI-safe>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error, Copy>> #FEF2F2
+class "policy::FiveAxisNumericPolicy\n(013)" as EXT_POLICY <<external, 12B>> #F8FAFC
+
+' Top-Down Trait Realization & Rule Bindings
+EXT_OPMETA <|.down. ReduceMetaRule : "3x impl OpMeta"
+ReduceMetaRule ..> SoftmaxAttrs : "A = SoftmaxAttrs"
+ReduceMetaRule ..> ReduceAttrs : "A = ReduceAttrs"
+ReduceMetaRule ..> NormAttrs : "A = NormAttrs"
+ReduceMetaRule ..> WelfordSpec : "Precomputed"
+
+' Direct Top-Down Internal Compositions (0 Crossings)
+ReduceAttrs *-- ReduceOpKind : "kind (1B)"
+ReduceAttrs *-- ReduceAxes : "axes (12B)"
+NormAttrs *-- NormOpKind : "kind (1B)"
+
+' External Dependencies
+SoftmaxAttrs ..> EXT_DTYPE : "Option<ScalarDType>"
+ReduceOpKind ..> EXT_DTYPE : "default_reduce_accum()"
+ReduceAttrs ..> EXT_DTYPE : "Option<ScalarDType>"
+NormAttrs ..> EXT_DTYPE : "Option<ScalarDType>"
+WelfordSpec *-- EXT_SYMDIM : "reduce_count (8B)"
+ReduceAxes ..> EXT_ERR : "normalize_mask()"
+NormAttrs ..> EXT_ERR : "validate()"
+ReduceMetaRule ..> EXT_ERR : "Result<..., OpSchemaError>"
+ReduceMetaRule ..> EXT_POLICY : "REDUCTION / SOFTMAX / NORM"
+
+' Clean 2-Row Grid Layout inside Package
+SoftmaxAttrs -[hidden]right-> ReduceAttrs
+ReduceAttrs -[hidden]right-> NormAttrs
+
+ReduceOpKind -[hidden]right-> ReduceAxes
+ReduceAxes -[hidden]right-> WelfordSpec
+WelfordSpec -[hidden]right-> NormOpKind
+
+SoftmaxAttrs -[hidden]down-> ReduceOpKind
+ReduceAttrs -[hidden]down-> ReduceAxes
+NormAttrs -[hidden]down-> NormOpKind
+
+EXT_DTYPE -[hidden]right-> EXT_SYMDIM
+EXT_SYMDIM -[hidden]right-> EXT_ERR
+EXT_ERR -[hidden]right-> EXT_POLICY
+
+legend bottom
+  **Class 015 Invariants (crates/synop-opschema/src/ops/reduce.rs — 8 Concrete Types, #![no_std], Sole Dep: synop-dtype)**
+  • **Exact repr(C) Inline Layouts (0 Heap)**: ReduceAxes (12B), ReduceAttrs (16B), SoftmaxAttrs (4B), NormAttrs (20B, align 4), and WelfordSpec (16B, align 8) pack Option<ScalarDType> into 1B via NonZero niche (1..=49).
+  • **Zero In-Place Mutation (BatchNormPure)**: Pure SSA BatchNormPure takes (x, weight?, bias?, run_mean, run_var) and returns (y, save_mean, save_rstd, next_run_mean, next_run_var) in training (output_count = 5), eliminating PyTorch mutable batch_norm_with_update.
+  • **Fused Online FP32 Numerics**: WelfordSpec carries symbolic reduce_count: SymDim (011) + parallel_combine (Chan parallel merge across SIMD/GPU warps); SoftmaxAttrs defaults safe_fp32_accum = true; NormAttrs canonicalizes f32 (qNaN & -0.0 == +0.0) for Eq + Hash.
+endlegend
+
+@enduml

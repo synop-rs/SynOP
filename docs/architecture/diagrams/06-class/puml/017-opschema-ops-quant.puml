@@ -1,0 +1,187 @@
+@startuml SynOP_Class_017_OpSchema_Ops_Quant
+title SynOP Class 017 — crates/synop-opschema/src/ops/quant.rs (Canonical 6-Mode ScalingType SSOT, Explicit-Scale GEMM, MoE GroupedMm & QAT STE)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External trait at TOP for standard UML 2.5 top-down realization
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF {
+  +type Precomputed: Copy + 'static
+  +{static} OPCODE / FLAGS / LAYOUT / ADJOINT / NUMERIC_POLICY
+  --
+  +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  +{static} infer_meta_erased(ctx: &mut MetaInferenceContext<'_>): Result<(), OpSchemaError>
+}
+
+package "crates/synop-opschema/src/ops/quant.rs (#![no_std], sole dep: synop-dtype, features: ops-core / dtype-quant-*)" #DBEAFE {
+
+  class "QuantOpMetaRule<A = ScaledMatMulAttrs>" as QuantOpMetaRule <<rust, ZST, Copy, OpMeta>> #ECFDF5 {
+    -0: PhantomData<A>
+    .. Static .rodata Catalog ..
+    +{static} DOMAIN_OPS: &'static [OpDescriptor]
+    .. OpMeta Specializations (5 Attr Families) ..
+    • QuantizeBlockAttrs: PURE | QUANT_FUSIBLE, BlockAligned(B), QUANT_FP32_SCALE; invokes BlockAlignmentGuard
+    • DequantizeAttrs: PURE | QUANT_FUSIBLE | PROBE_TRANSPARENT; preserves logical (M, K) shape (0 K/2 leak)
+    • ScaledMatMulAttrs: BlockAligned(required_k_align), SCALED_GEMM_FP32_ACCUM; forbids silent FP32 dequant
+    • GroupedMmAttrs: BlockAligned(16); validates 1D I32 offsets & K % max(16, scale_align) == 0 before launch
+    • FakeQuantSteAttrs: PURE | POINTWISE | QUANT_FUSIBLE | SURROGATE_ADJOINT; AdjointPolicy::Surrogate(kind)
+    --
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  }
+
+  class ScaledMatMulAttrs <<rust, value, repr(C), 12B, align(1)>> #FEF9C3 {
+    +lhs_scaling: ScalingType
+    +rhs_scaling: ScalingType
+    +lhs_scale_dtype: ScalarDType
+    +rhs_scale_dtype: ScalarDType
+    +accum_dtype: ScalarDType
+    +out_dtype: ScalarDType
+    +epilogue: EpilogueKind
+    +two_level_tensor_scale: bool
+    +transpose_a: bool
+    +transpose_b: bool
+    +use_fast_accum: bool
+    +_pad: u8
+    --
+    +required_k_alignment(&self): u32
+  }
+
+  class GroupedMmAttrs <<rust, value, repr(C), 8B, align(1)>> #FEF9C3 {
+    +ragged_offsets_mode: u8
+    +lhs_scaling: Option<ScalingType>
+    +rhs_scaling: Option<ScalingType>
+    +accum_dtype: ScalarDType
+    +out_dtype: ScalarDType
+    +epilogue: EpilogueKind
+    +group_align_elems: u8
+    +two_level_tensor_scale: bool
+    .. Ragged Offset Modes ..
+    +{static} OFFSETS_2D_3D_RAGGED_M: u8 = 0
+    +{static} OFFSETS_2D_2D_RAGGED_K: u8 = 1
+    +{static} OFFSETS_3D_3D_FIXED: u8 = 2
+    --
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class FakeQuantSteAttrs <<rust, value, repr(C), Copy>> #FEF9C3 {
+    +rounding: RoundingMode
+    +granularity: ScaleGranularity
+    +params: SurrogateParams
+    +float_spec: CompactFloatSpec
+    +surrogate: SurrogateKind
+    +clamp_grad_outside_range: bool
+    +_pad: [u8; 3]
+    .. Manual Eq + Hash via canon-NaN SurrogateParams ..
+    --
+    +effective_flags(&self): OpFlags
+    +adjoint_policy(&self): AdjointPolicy
+  }
+
+  class QuantizeBlockAttrs <<rust, value, repr(C), Copy>> #FEF9C3 {
+    +rounding: RoundingMode
+    +target_format: StorageFormat
+    +granularity: ScaleGranularity
+    +scale_dtype: ScalarDType
+    +symmetric: bool
+    +emit_scale_tensor: bool
+    +_pad: u8
+    --
+    +effective_flags(&self): OpFlags
+  }
+
+  class DequantizeAttrs <<rust, value, repr(C), 4B, align(1)>> #FEF9C3 {
+    .. Preserves Logical (M, K) Shape ..
+    +out_dtype: ScalarDType
+    +lazy_slice_opt_in: SliceFallbackPolicy
+    +preserve_logical_shape: bool
+    +fuse_into_consumer: bool
+  }
+
+  enum ScalingType <<rust, enum, repr(u8), 1B, NonZero niche, SSOT>> #FEF9C3 {
+    .. Canonical 6-Variant SSOT (Re-exported by L2 synop-tensor; Option == 1B) ..
+    TensorWise = 1
+    RowWise = 2
+    BlockWise1x16 = 3
+    BlockWise1x32 = 4
+    BlockWise1x128 = 5
+    BlockWise128x128 = 6
+    --
+    +block_shape(self): (u32, u32)
+    +required_k_alignment(self): u32
+    +default_scale_dtype(self): ScalarDType
+    +supports_two_level_tensor_scale(self): bool
+  }
+
+  enum EpilogueKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    None = 0
+    Bias = 1
+    BiasRelu = 2
+    BiasGelu = 3
+    BiasSilu = 4
+    DequantRequant = 5
+    --
+    +expects_bias_input(self): bool
+    +emits_requantized_output(self): bool
+  }
+}
+
+' Bottom external references
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error, Copy>> #FEF2F2
+class "synop_dtype::bitpacked\n(005: SurrogateKind,\nSurrogateParams)" as EXT_SURR <<external, 4B / 16B>> #F8FAFC
+class "synop_dtype::format & softfloat\n(001-002: StorageFormat,\nCompactFloatSpec, RoundingMode)" as EXT_DTYPE <<external>> #F8FAFC
+class "descriptor::OpFlags &\npolicy::FiveAxisNumericPolicy\n(010 / 013)" as EXT_FLAGS <<external, 8B / 12B>> #F8FAFC
+class "synop_dtype::quant::spec\n(006: ScaleGranularity,\nBlockAlignmentGuard,\nSliceFallbackPolicy)" as EXT_QSPEC <<external, G1-Q1>> #F8FAFC
+
+' Top-Down Trait Realization & Rule Bindings
+EXT_OPMETA <|.down. QuantOpMetaRule : "5x impl OpMeta"
+QuantOpMetaRule ..> ScaledMatMulAttrs : "A = ScaledMatMulAttrs"
+QuantOpMetaRule ..> GroupedMmAttrs : "A = GroupedMmAttrs"
+QuantOpMetaRule ..> FakeQuantSteAttrs : "A = FakeQuantSteAttrs"
+QuantOpMetaRule ..> QuantizeBlockAttrs : "A = QuantizeBlockAttrs"
+QuantOpMetaRule ..> DequantizeAttrs : "A = DequantizeAttrs"
+
+' Internal Compositions
+ScaledMatMulAttrs *-- ScalingType : "lhs/rhs\n(2x1B)"
+ScaledMatMulAttrs *-- EpilogueKind : "epilogue"
+GroupedMmAttrs *-- ScalingType : "Option\n(2x1B)"
+GroupedMmAttrs *-- EpilogueKind : "epilogue"
+
+' External Dependencies (aligned cleanly downward)
+GroupedMmAttrs ..> EXT_ERR : "validate()"
+QuantOpMetaRule ..> EXT_ERR : "Result<..., OpSchemaError>"
+FakeQuantSteAttrs *-- EXT_SURR : "surrogate / params"
+FakeQuantSteAttrs *-- EXT_DTYPE : "rounding / float_spec"
+QuantizeBlockAttrs *-- EXT_DTYPE : "rounding / target_format"
+FakeQuantSteAttrs ..> EXT_FLAGS : "SURROGATE_ADJOINT"
+QuantizeBlockAttrs ..> EXT_FLAGS : "effective_flags()"
+QuantizeBlockAttrs *-- EXT_QSPEC : "granularity"
+DequantizeAttrs *-- EXT_QSPEC : "lazy_slice_opt_in"
+QuantOpMetaRule ..> EXT_QSPEC : "BlockAlignmentGuard"
+
+' Balanced 2-Row Grid Layout inside Package
+ScaledMatMulAttrs -[hidden]right-> GroupedMmAttrs
+GroupedMmAttrs -[hidden]right-> FakeQuantSteAttrs
+FakeQuantSteAttrs -[hidden]right-> QuantizeBlockAttrs
+QuantizeBlockAttrs -[hidden]right-> DequantizeAttrs
+
+ScaledMatMulAttrs -[hidden]down-> ScalingType
+GroupedMmAttrs -[hidden]down-> EpilogueKind
+ScalingType -[hidden]right-> EpilogueKind
+
+EXT_ERR -[hidden]right-> EXT_SURR
+EXT_SURR -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_FLAGS
+EXT_FLAGS -[hidden]right-> EXT_QSPEC
+
+legend bottom
+  **Class 017 Invariants (crates/synop-opschema/src/ops/quant.rs — 8 Concrete Types, #![no_std], Sole Dep: synop-dtype)**
+  • **Canonical ScalingType SSOT (Decision #8)**: 6-variant repr(u8) NonZero-niche enum (1..=6: TensorWise, RowWise, BlockWise1x16 NVFP4, BlockWise1x32 MXFP, BlockWise1x128, BlockWise128x128) owned here & publicly re-exported by L2 synop-tensor.
+  • **Zero Silent FP32 Dequant & Pre-Launch Alignment**: ScaledMatMulAttrs (12B) requires explicit scale tensors & K % required_k_alignment == 0 (incl. NVFP4 L2 TensorWise F32 scale); GroupedMmAttrs (8B) enforces 16-elem group & K alignment pre-launch; DequantizeAttrs (4B) preserves logical (M, K) shape.
+  • **QAT Surrogate Integration (ADR-018)**: FakeQuantSteAttrs binds SurrogateKind (1..=6) & SurrogateParams (005) with OpFlags::SURROGATE_ADJOINT and AdjointPolicy::Surrogate(kind) for 08::NonSmoothDiffEngine.
+endlegend
+
+@enduml

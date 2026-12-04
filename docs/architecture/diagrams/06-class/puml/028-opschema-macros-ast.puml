@@ -1,0 +1,220 @@
+@startuml SynOP_Class_028_OpSchemaMacros_Ast
+title SynOP Class 028 — crates/synop-opschema-macros/src/ast.rs (Single-AST define_opset! DSL, Span-Pinned Parse & Boolean Feature Monoid)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema-macros/src/ast.rs (Host proc-macro crate, syn + quote + proc-macro2 only)" #FEF3C7 {
+
+  class OpsetBlockAst <<rust, struct, syn::Parse, Root AST>> #ECFDF5 {
+    +domain_ident: Ident
+    +domain_enum_variant: Ident
+    +namespace: LitStr
+    +domain_gate: FeatureGateAst
+    +crate_path: Path
+    +ops: Vec<OpDefAst>
+    +span: Span
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +op_count(&self): usize
+    +domain_const_prefix(&self): String
+    +effective_gate_for(&self, op: &OpDefAst): FeatureGateAst
+  }
+
+  class OpDefAst <<rust, struct, syn::Parse, Pure SSA Op>> #FFFFFF {
+    +docs: Vec<LitStr>
+    +abi_since: Option<AbiSinceAttrAst>
+    +feature_gate: FeatureGateAst
+    +ident: Ident
+    +opcode_lit: LitInt
+    +canonical_name: LitStr
+    +params: Vec<ParamDeclAst>
+    +returns: Vec<ReturnDeclAst>
+    +flags: FlagsExprAst
+    +layout_contract: Path
+    +layout_align: Option<LitInt>
+    +layout_span: Span
+    +adjoint_policy: Path
+    +adjoint_surrogate: Option<Path>
+    +adjoint_span: Span
+    +numeric_policy: FiveAxisPolicyAst
+    +infer_meta_ty: Path
+    +span: Span
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +opcode_u16(&self): syn::Result<u16>
+    +joined_doc(&self): String
+    +has_coord_param(&self): bool
+    +has_prng_param(&self): bool
+    +has_async_token_io(&self): bool
+  }
+
+  class ParamDeclAst <<rust, struct, syn::Parse, Input Param>> #FFFFFF {
+    +docs: Vec<LitStr>
+    +ident: Ident
+    +mut_span: Option<Span>
+    +ty: ParamTypeAst
+    +optional: bool
+    +default_expr: Option<Expr>
+    +span: Span
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +is_tensor_like(&self): bool
+    +is_coord_tensor(&self): bool
+    +mutable_violation_span(&self): Option<Span>
+    +joined_doc(&self): String
+  }
+
+  enum ParamTypeAst <<rust, enum, syn::Parse, Closed 16-Variant Type>> #FEF9C3 {
+    {field} Tensor { role: Option<Ident>, dtype_bound: Option<Ident>, rank_hint: Option<u8>, span: Span }
+    {field} SparseTensor { layout_kind: Option<Ident>, span: Span }
+    {field} RaggedTensor { span: Span }
+    {field} Scalar { dtype: Option<Ident>, span: Span }
+    {field} Bool { span: Span }
+    {field} Int { bits: u8, signed: bool, span: Span }
+    {field} Float { bits: u8, span: Span }
+    {field} IntList { fixed_len: Option<usize>, span: Span }
+    {field} FloatList { fixed_len: Option<usize>, span: Span }
+    {field} DTypeTag { span: Span }
+    {field} StorageFormat { span: Span }
+    {field} SurrogateKind { span: Span }
+    {field} PhiloxKey { span: Span }
+    {field} AsyncToken { span: Span }
+    {field} EnumAttr { path: Path, span: Span }
+    {field} MutRef { inner: Box<ParamTypeAst>, mut_span: Span }
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +span(&self): Span
+    +is_coord_role(&self): bool
+    +is_tensor_like(&self): bool
+    +is_mut_ref(&self): Option<Span>
+    +schema_type_tag(&self): &'static str
+  }
+
+  class ReturnDeclAst <<rust, struct, syn::Parse, Named ReturnSpec>> #FFFFFF {
+    +docs: Vec<LitStr>
+    +ident: Ident
+    +ty: ParamTypeAst
+    +aliases_param: Option<Ident>
+    +optional: bool
+    +span: Span
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +joined_doc(&self): String
+  }
+
+  class FlagsExprAst <<rust, struct, syn::Parse, Fixed Bits 0..=16>> #FEF9C3 {
+    +entries: Vec<(Ident, Span)>
+    +raw_literals: Vec<(LitInt, Span)>
+    +span: Span
+    .. Immutable Fixed Bit Positions (ADR-018) ..
+    +{static} KNOWN_BITS_MASK: u64 = 0x0001_FFFF
+    +{static} KNOWN_FLAGS: &'static [(&'static str, u64)] (17 fixed bits)
+    [0..5] PURE | POINTWISE | REDUCTION | VIEW_META_ONLY
+           DATA_DEP_SHAPE | DATA_DEP_VALUE
+    [6..10] PRNG_KEYED | LAYOUT_CONTIGUOUS | LAYOUT_EXACT_STRIDE
+            QUANT_FUSIBLE | PROBE_TRANSPARENT
+    [11..16] SPARSE_INVARIANT | SURROGATE_ADJOINT | ADD_ONLY_ACCUM
+             IRREGULAR_GATHER | FP32_COORD_REQUIRED | CHANNEL_LAST_PREFERRED
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +{static} lookup_bit(name: &str): Option<u64>
+    +resolve_known_bits(&self): u64
+    +unknown_entries(&self): Vec<(&Ident, Span)>
+    +find_flag_span(&self, name: &str): Option<Span>
+    +has_flag(&self, name: &str): bool
+  }
+
+  class FiveAxisPolicyAst <<rust, struct, syn::Parse, 5-Axis Safety SSOT>> #FFFFFF {
+    +input_promote: Ident
+    +promote_span: Span
+    +accum_dtype: Ident
+    +accum_span: Span
+    +low_precision_mode: Ident
+    +low_precision_dtypes: Vec<Ident>
+    +low_precision_span: Span
+    +reduce_accum: Ident
+    +reduce_span: Span
+    +backward_accum: Ident
+    +backward_span: Span
+    +span: Span
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +allows_coord_low_precision(&self): bool
+    +allows_fp8_on_coords(&self): bool
+    +pins_coords_to_fp32(&self): bool
+    +{static} is_known_promote(name: &str): bool
+    +{static} is_known_accum(name: &str): bool
+    +{static} is_known_low_prec_mode(name: &str): bool
+    +{static} is_known_low_prec_dtype(name: &str): bool
+  }
+
+  enum FeatureGateAst <<rust, enum, syn::Parse, Boolean Monoid>> #FEF9C3 {
+    {field} Always { span: Span }
+    {field} Feature { name: LitStr, span: Span }
+    {field} All { preds: Vec<FeatureGateAst>, span: Span }
+    {field} Any { preds: Vec<FeatureGateAst>, span: Span }
+    {field} Not { pred: Box<FeatureGateAst>, span: Span }
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +span(&self): Span
+    +is_always(&self): bool
+    +and(self, other: Self): Self
+    +collect_feature_names<'a>(&'a self, out: &mut Vec<(String, Span)>)
+    +to_canonical_expr_string(&self): String
+  }
+
+  class AbiSinceAttrAst <<rust, struct, syn::Parse, synop_abi Attr>> #FFFFFF {
+    +since_lit: LitStr
+    +deprecated_since: Option<LitStr>
+    +c_symbol_override: Option<LitStr>
+    +experimental: bool
+    +attr_span: Span
+    --
+    +{static} parse(input: ParseStream<'_>): syn::Result<Self>
+    +with_attr_span(mut self, span: Span): Self
+    +{static} parse_semver_u8(lit: &LitStr): core::result::Result<(u8, u8, u8), Span>
+  }
+}
+
+' Same-crate downstream consumers (029 validate.rs & 030 emit.rs)
+class "validate::OpsetValidator\n(029)" as EXT_VALIDATOR <<external, same-crate>> #F8FAFC
+class "emit::OpsetEmitter\n(030)" as EXT_EMITTER <<external, same-crate>> #F8FAFC
+
+' Ownership & Structural Relationships (Balanced 3-Column Grid)
+OpsetBlockAst *-down- "0..*" OpDefAst : "ops"
+OpsetBlockAst *-right- FeatureGateAst : "domain_gate"
+
+OpDefAst *-right- "0..1" AbiSinceAttrAst : "abi_since"
+OpDefAst *-up- FeatureGateAst : "feature_gate"
+OpDefAst *-left- FlagsExprAst : "flags"
+OpDefAst *-down- "0..*" ParamDeclAst : "params"
+OpDefAst *-down- "0..*" ReturnDeclAst : "returns"
+OpDefAst *-down- FiveAxisPolicyAst : "numeric_policy"
+
+ParamDeclAst *-down- ParamTypeAst : "ty"
+ReturnDeclAst *-down- ParamTypeAst : "ty"
+FeatureGateAst o-- "0..*" FeatureGateAst : "All / Any / Not"
+ParamTypeAst o-- "0..1" ParamTypeAst : "MutRef::inner"
+
+EXT_VALIDATOR ..down.> OpsetBlockAst : "validate_block()"
+EXT_EMITTER ..down.> OpsetBlockAst : "emit()"
+
+' Layout balance
+EXT_VALIDATOR -[hidden]right-> EXT_EMITTER
+ParamDeclAst -[hidden]right-> ReturnDeclAst
+ReturnDeclAst -[hidden]right-> FiveAxisPolicyAst
+FeatureGateAst -[hidden]down-> AbiSinceAttrAst
+
+legend bottom
+  **Class 028 Invariants (crates/synop-opschema-macros/src/ast.rs — 9 Concrete Types, Host proc-macro, Zero Target Linkage)**
+  • **Single-AST Zero-Double-Parser Contract**: All 9 types implement syn::parse::Parse and preserve exact proc_macro2::Span values so one Parse -> Validate (029) -> Emit (030) pass drives .rodata tables & xtask 4-lang bindings with 0 YAML/regex parsers.
+  • **Pure SSA & Mutability Capture**: ParamDeclAst::mut_span and ParamTypeAst::MutRef intentionally parse mut/&mut syntax solely to pin crisp compile-time SsaPurityRule errors to exact source spans; ReturnDeclAst tracks named returns and view-only aliases.
+  • **Monoid & ABI Precision**: FeatureGateAst forms a conjunction monoid (Always /\ x == x, nested All flattening) for orthogonal Cargo pruning; AbiSinceAttrAst parses strict ASCII u8 SemVer ("MAJOR.MINOR.PATCH") matching [MAJ:8][MIN:8][PATCH:8] ABI handshake bits.
+endlegend
+
+@enduml

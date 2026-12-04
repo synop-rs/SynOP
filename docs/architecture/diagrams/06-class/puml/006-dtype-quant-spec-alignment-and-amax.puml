@@ -1,0 +1,150 @@
+@startuml SynOP_Class_006_DType_QuantSpec_Alignment_And_Amax
+title SynOP Class 006 — crates/synop-dtype/src/quant/spec.rs (17x QuantScheme, QuantBlockSpec, G1-Q1 BlockAlignmentGuard & DelayedAmaxCalculator)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-dtype/src/quant/spec.rs (#![no_std], 0 external deps, 0 libm)" #E2E8F0 {
+
+  enum QuantScheme <<rust, enum, repr(u16), 2B, NonZero niche>> #FFFFFF {
+    .. [1..=31] GGUF Inline Super-Block Family (007) ..
+    {field} GgufQ4_0 = 1 | GgufQ8_0 = 2 | GgufQ4_K = 3 | GgufQ5_K = 4
+    {field} GgufQ6_K = 5 | GgufIq2Xxs = 6 | GgufIq4Nl = 7
+    .. [32..=63] OCP MX & NVIDIA FP4 Split-Scale Family (008) ..
+    {field} Mxfp4E2M1 = 32 | Nvfp4E2M1 = 33 | Mxfp6E2M3 = 34
+    {field} Mxfp6E3M2 = 35 | Mxfp8E4M3 = 36 | Mxfp8E5M2 = 37
+    .. [64..=95] Weight-Only & Ternary Quant Family (009) ..
+    {field} Nf4 = 64 | AwqInt4 = 65 | GptqInt4 = 66 | BitNet158 = 67
+    --
+    +{static} ALL: &'static [Self] (17 variants)
+    +{static} from_abi_u16(raw: u16): Result<Self, QuantSpecError>
+    +abi_u16(self): u16
+    +block_spec(self): QuantBlockSpec
+  }
+
+  enum ScaleStorageMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Unscaled = 0  // PackedSubByte
+    InlineInBlock = 1  // GGUF all 7
+    SplitScaleBuffer = 2  // OCP MX / AWQ / GPTQ / BitNet158
+    SplitTwoLevel = 3  // NVFP4 (1x16 E4M3 + F32) / NF4 DQ
+  }
+
+  enum ScaleGranularity <<rust, enum, Copy, 8B, align(4)>> #FFFFFF {
+    {field} None
+    {field} PerTensor
+    {field} PerChannel { axis: u8 }
+    {field} PerGroup { group_size: u32 }
+    {field} MicroScaling { block_size: u16 }
+    {field} TwoLevelNvfp4 { local_block_size: u16 }
+    {field} Block2D { rows: u16, cols: u16 }
+  }
+
+  class QuantBlockSpec <<rust, value, Copy, 32B, align(4)>> #FEF9C3 {
+    +scheme: Option<QuantScheme>
+    +elem_spec: Option<CompactFloatSpec>
+    +block_elements: u32
+    +data_block_bytes: u32
+    +alignment_bytes: u16
+    +scale_granularity: ScaleGranularity
+    +scale_storage: ScaleStorageMode
+    +scale_dtype: Option<ScalarDType>
+    +secondary_scale_dtype: Option<ScalarDType>
+    +has_zero_point: bool
+    +supports_qat_ste: bool
+    --
+    +{static} from_scheme(scheme: QuantScheme): Self
+    +{static} for_packed_subbyte(spec: CompactFloatSpec): Self
+    +checked_block_count(&self, numel: u64): Result<u64, QuantSpecError>
+    +checked_data_byte_size(&self, numel: u64): Result<u64, QuantSpecError>
+    +checked_scale_count(&self, numel: u64): Result<u64, QuantSpecError>
+    +checked_scale_byte_size(&self, numel: u64): Result<u64, QuantSpecError>
+  }
+
+  enum SliceFallbackPolicy <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    RequireZeroCopy = 0
+    ExplicitLazyDequant = 1
+  }
+
+  enum SliceAlignmentVerdict <<rust, enum, Copy>> #FFFFFF {
+    {field} ZeroCopyAligned { start_block: u64, num_blocks: u64, data_byte_offset: u64 }
+    {field} RequiresLazyDequant { covering_start_block: u64, covering_blocks: u64, elem_trim_left: u32, elem_trim_right: u32 }
+  }
+
+  class BlockAlignmentGuard <<rust, const, ZST, Frozen G1-Q1>> #ECFDF5 {
+    +{static} validate_inner_dim(spec: &QuantBlockSpec, inner_dim: u64): Result<(), QuantSpecError>
+    +{static} validate_slice(spec: &QuantBlockSpec, inner_offset: u64, inner_len: u64, policy: SliceFallbackPolicy): Result<SliceAlignmentVerdict, QuantSpecError>
+    +{static} validate_buffer_len(spec: &QuantBlockSpec, numel: u64, data_bytes: usize, scale_bytes: usize): Result<(), QuantSpecError>
+  }
+
+  enum AmaxComputeAlgo <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Max = 0
+    MostRecent = 1
+    ExponentialMovingAvg = 2
+  }
+
+  class DelayedAmaxCalculator <<rust, const, ZST, Stateless Scale Calc>> #ECFDF5 {
+    +{static} reduce_amax_history(history: &[f32], algo: AmaxComputeAlgo, ema_decay: f32): Result<f32, QuantSpecError>
+    +{static} compute_fp8_scale(amax: f32, target_dtype: ScalarDType, margin_exp2: i32): Result<f32, QuantSpecError>
+    +{static} compute_e8m0_block_scale(block_amax: f32, elem_spec: FloatSpec): Result<F8E8M0FNU, QuantSpecError>
+    +{static} compute_nvfp4_two_level_scales(tensor_amax: f32, block_amax: f32): Result<(f32, F8E4M3FN), QuantSpecError>
+  }
+
+  enum QuantSpecError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} UnknownQuantScheme(u16)
+    {field} UnalignedInnerDim { inner_dim: u64, block_elements: u32 }
+    {field} UnalignedBlockSlice { inner_offset: u64, inner_len: u64, block_elements: u32 }
+    {field} ByteSizeOverflow { numel: u64 }
+    {field} BufferTooSmall { kind: &'static str, required: usize, actual: usize }
+    {field} NonFiniteAmax
+    {field} UnsupportedScaleTarget(ScalarDType)
+    {field} EmptyAmaxHistory
+  }
+}
+
+' External same-crate references
+class "format::ScalarDType / CompactFloatSpec\n(001)" as EXT_FMT <<external, 1B / 4B>> #F8FAFC
+class "fp8::F8E8M0FNU / F8E4M3FN\n(004)" as EXT_FP8 <<external, 1B>> #F8FAFC
+
+' Ownership & Structural Relationships
+QuantBlockSpec *-- QuantScheme : "scheme"
+QuantBlockSpec *-- ScaleStorageMode : "scale_storage (1B)"
+QuantBlockSpec *-- ScaleGranularity : "scale_granularity (8B)"
+QuantBlockSpec ..> EXT_FMT : "elem_spec / scale_dtype"
+QuantScheme ..> QuantBlockSpec : "block_spec()"
+QuantBlockSpec ..> QuantSpecError : "checked_*_byte_size()"
+QuantScheme ..> QuantSpecError : "0 = INVALID"
+
+BlockAlignmentGuard ..> QuantBlockSpec : "validates against"
+BlockAlignmentGuard ..> SliceFallbackPolicy : "policy (G1-Q1)"
+BlockAlignmentGuard ..> SliceAlignmentVerdict : "verdict"
+BlockAlignmentGuard ..> QuantSpecError : "Unaligned* / BufferTooSmall"
+
+DelayedAmaxCalculator ..> AmaxComputeAlgo : "reduce_amax_history()"
+DelayedAmaxCalculator ..> EXT_FP8 : "E8M0 / E4M3FN"
+DelayedAmaxCalculator ..> QuantSpecError : "NonFiniteAmax / Empty"
+
+' Balanced Multi-Row Layout (zero cross-lane arrows)
+QuantScheme -[hidden]right-> QuantBlockSpec
+QuantBlockSpec -[hidden]right-> BlockAlignmentGuard
+ScaleGranularity -[hidden]right-> ScaleStorageMode
+ScaleStorageMode -[hidden]right-> SliceAlignmentVerdict
+SliceAlignmentVerdict -[hidden]right-> SliceFallbackPolicy
+
+ScaleGranularity -[hidden]down-> QuantSpecError
+ScaleStorageMode -[hidden]down-> DelayedAmaxCalculator
+SliceFallbackPolicy -[hidden]down-> AmaxComputeAlgo
+QuantSpecError -[hidden]right-> DelayedAmaxCalculator
+DelayedAmaxCalculator -[hidden]right-> AmaxComputeAlgo
+
+legend bottom
+  **Class 006 Invariants (crates/synop-dtype/src/quant/spec.rs — 10 Concrete Types, #![no_std], 0 Deps)**
+  • **2B Fieldless Scheme ID**: QuantScheme (repr(u16) 1..=67, 17 variants across GGUF 1..31, OCP MX/NVFP4 32..63, Weight-Only/BitNet 64..95; 0=INVALID) preserves 8B StorageFormat (001).
+  • **Explicit Scale Storage Separation**: ScaleStorageMode separates InlineInBlock (GGUF), SplitScaleBuffer (OCP MX/AWQ/GPTQ/BitNet), SplitTwoLevel (NVFP4/NF4 DQ), and Unscaled (PackedSubByte) so data vs scale buffer sizing is exact.
+  • **Frozen Decision G1-Q1 & Stateless Amax**: BlockAlignmentGuard blocks silent dequant-OOM on unaligned block slices unless ExplicitLazyDequant is requested; DelayedAmaxCalculator is stateless ZST (history ring owned by L3a/L4 StateBank).
+endlegend
+
+@enduml

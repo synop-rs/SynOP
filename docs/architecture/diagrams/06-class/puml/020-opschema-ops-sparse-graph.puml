@@ -1,0 +1,218 @@
+@startuml SynOP_Class_020_OpSchema_Ops_SparseGraph
+title SynOP Class 020 — crates/synop-opschema/src/ops/sparse_graph.rs (SpMM, SDDMM, ImplicitSparseGemm, E(3) SegmentedTp & Dual CSR/CSC)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/sparse_graph.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum SparseGraphOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    SpMm = 0
+    Sddmm = 1
+    EdgeSoftmax = 2
+    SegmentReduce = 3
+    DeterministicScatterReduce = 4
+    ImplicitSparseGemm = 5
+    SegmentedTp = 6
+    --
+    +canonical_name(self): &'static str
+    +requires_dual_csc_for_bwd(self): bool
+    +supports_zero_edge_fusion(self): bool
+  }
+
+  enum SparseFormatKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Csr = 0
+    Csc = 1
+    Coo = 2
+    Bcsr = 3
+    SparseVoxel3D = 4
+    EventStreamAer = 5
+    --
+    +is_graph_adjacency(self): bool
+    +transpose_dual(self): Option<Self>
+    +has_compressed_pointers(self): bool
+  }
+
+  enum GraphReduceOp <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Sum = 0
+    Mean = 1
+    Max = 2
+    Min = 3
+    --
+    +is_linear(self): bool
+    +requires_argmax_for_bwd(self): bool
+  }
+
+  enum EdgeCombineFn <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Dot = 0
+    Add = 1
+    Sub = 2
+    Mul = 3
+    ConcatProj = 4
+    --
+    +reduces_feature_dim(self): bool
+    +preserves_feature_dim(self): bool
+  }
+
+  enum DegreeDispatchHint <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Auto = 0
+    ThreadPerRow = 1
+    WarpPerRow = 2
+    MergePathSplitK = 3
+    DeterministicCscCol = 4
+    --
+    +{static} DEFAULT_HUB_THRESHOLD: u32 = 1024
+    +{static} DEFAULT_TAIL_THRESHOLD: u32 = 32
+    +is_atomic_free_deterministic(self): bool
+  }
+
+  class SpMmAttrs <<rust, value, repr(C), 16B, align(4)>> #FEF9C3 {
+    +format: SparseFormatKind
+    +reduce: GraphReduceOp
+    +degree_dispatch: DegreeDispatchHint
+    +has_edge_weights: bool
+    +deterministic_bwd_csc: bool
+    +fuse_with_sddmm: bool
+    +_pad: [u8; 2]
+    +hub_degree_threshold: u32
+    +tail_degree_threshold: u32
+    --
+    +{static} new(format: SparseFormatKind, reduce: GraphReduceOp): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class SddmmAttrs <<rust, value, repr(C), 8B, align(2)>> #FEF9C3 {
+    +format: SparseFormatKind
+    +edge_fn: EdgeCombineFn
+    +num_heads: u16
+    +scale_inv_sqrt_d: bool
+    +fuse_into_spmm: bool
+    +_pad: [u8; 2]
+    --
+    +{static} new(format: SparseFormatKind, edge_fn: EdgeCombineFn): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class ImplicitSparseConvAttrs <<rust, value, repr(C), 16B, align(1)>> #FEF9C3 {
+    +kernel_size: [u8; 3]
+    +submanifold: bool
+    +stride: [u8; 3]
+    +reuse_rulebook: bool
+    +dilation: [u8; 3]
+    +groups: u8
+    +padding: [u8; 3]
+    +_pad: u8
+    --
+    +{static} submanifold_3x3x3(): Self
+    +kernel_volume(&self): u32
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class IrrepLSpec <<rust, value, repr(C), 4B, align(2)>> #FEF9C3 {
+    +l: u8
+    +parity: i8
+    +mul: u16
+    .. O(3)/E(3) Irrep (l <= 8, parity in {-1, +1}) ..
+    +{static} MAX_L: u8 = 8
+    --
+    +{static} even(l: u8, mul: u16): Self
+    +{static} odd(l: u8, mul: u16): Self
+    +irrep_dim(self): u32
+    +channel_width(self): u32
+    +{static} satisfies_selection_rule(lhs: Self, rhs: Self, out: Self): bool
+    +validate(self): Result<(), OpSchemaError>
+  }
+
+  class SegmentedTpAttrs <<rust, value, repr(C), 104B, align(2)>> #FEF9C3 {
+    +max_l: u8
+    +sparse_cg_mode: u8
+    +normalization: u8
+    +fuse_neighbor_gspmm: bool
+    +lhs_len: u8
+    +rhs_len: u8
+    +out_len: u8
+    +double_backward_forces: bool
+    +lhs_irreps: [IrrepLSpec; 8]
+    +rhs_irreps: [IrrepLSpec; 8]
+    +out_irreps: [IrrepLSpec; 8]
+    .. CG Mode & Norm Tags ..
+    +{static} MAX_IRREP_SEGMENTS: usize = 8
+    +{static} CG_SPARSE_RODATA_TABLE = 0 | CG_DENSE_REFERENCE = 1 | CG_GAUNT_SYMMETRIC = 2
+    +{static} NORM_COMPONENT = 0 | NORM_NORM = 1 | NORM_NONE = 2
+    --
+    +lhs_slice(&self): &[IrrepLSpec]
+    +rhs_slice(&self): &[IrrepLSpec]
+    +out_slice(&self): &[IrrepLSpec]
+    +{static} total_channels(specs: &[IrrepLSpec]): u32
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class SparseGraphMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: SparseGraphOpKind
+    .. OpMeta Baseline (012) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0000_4801
+    +type Precomputed = (SymDim, SymDim)
+    --
+    +{static} flags_for(kind: SparseGraphOpKind): OpFlags
+    +{static} layout_contract_for(kind: SparseGraphOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: SparseGraphOpKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: SparseGraphOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: SparseGraphOpKind): &'static [ReturnSpec]
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<(SymDim, SymDim), OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "descriptor::OpFlags\n(010, bits 0..=16)" as EXT_FLAGS <<external, 8B>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Realization & Structural Composition
+EXT_OPMETA <|.. SparseGraphMetaRule
+SparseGraphMetaRule *-- SparseGraphOpKind : "kind"
+SparseGraphMetaRule ..> EXT_FLAGS : "SPARSE_INVARIANT |\nIRREGULAR_GATHER"
+SparseGraphMetaRule ..> EXT_POLICY : "SegmentedTp:\nwith_coord_operand_mask(0b0011)"
+SparseGraphMetaRule ..> EXT_ERR : "infer_meta()"
+
+SpMmAttrs *-- SparseFormatKind : "format"
+SpMmAttrs *-- GraphReduceOp : "reduce"
+SpMmAttrs *-- DegreeDispatchHint : "degree_dispatch"
+SddmmAttrs *-- SparseFormatKind : "format"
+SddmmAttrs *-- EdgeCombineFn : "edge_fn"
+SegmentedTpAttrs *-- "3x8" IrrepLSpec : "lhs/rhs/out_irreps"
+
+SpMmAttrs ..> EXT_ERR : "validate()"
+SddmmAttrs ..> EXT_ERR : "validate()"
+ImplicitSparseConvAttrs ..> EXT_ERR : "validate()"
+SegmentedTpAttrs ..> EXT_ERR : "validate()"
+
+' Layout balance (compact 2D grid, zero top-right void)
+SparseGraphMetaRule -[hidden]right-> SparseGraphOpKind
+SparseGraphOpKind -[hidden]right-> SegmentedTpAttrs
+SegmentedTpAttrs -[hidden]right-> IrrepLSpec
+
+SparseGraphMetaRule -[hidden]down-> SpMmAttrs
+SpMmAttrs -[hidden]right-> SddmmAttrs
+SddmmAttrs -[hidden]right-> ImplicitSparseConvAttrs
+
+SpMmAttrs -[hidden]down-> SparseFormatKind
+SparseFormatKind -[hidden]right-> GraphReduceOp
+GraphReduceOp -[hidden]right-> DegreeDispatchHint
+DegreeDispatchHint -[hidden]right-> EdgeCombineFn
+
+EXT_FLAGS -[hidden]down-> EXT_POLICY
+EXT_POLICY -[hidden]down-> EXT_ERR
+
+legend bottom
+  **Class 020 Invariants (crates/synop-opschema/src/ops/sparse_graph.rs — 11 Concrete Types, #![no_std], ADR-018)**
+  • **Reconciliation #5/#7**: DegreeDispatchHint is a formal #[repr(u8)] enum (hub >= 1024 Split-K vs tail < 32); SpMmAttrs (16B) & SddmmAttrs (8B) enforce graph adjacency formats and dual CSR<->CSC atomic-free deterministic VJP.
+  • **Equivariant E(3)/SE(3) Precision**: SegmentedTp (0x0000_C801) sets FP32_COORD_REQUIRED and pins operands 0..1 (node_irreps & Y_lm) via FiveAxisNumericPolicy::with_coord_operand_mask(0b0011) (<1e-6 rotation error); IrrepLSpec enforces |l1-l2| <= l3 <= l1+l2 and p1*p2 == p3.
+  • **Zero-[|E|, d] & Shared Rulebook**: SddmmAttrs::fuse_into_spmm + SpMmAttrs::fuse_with_sddmm fuse edge scoring with neighbor reduction; ImplicitSparseConvAttrs (0x0001_4801) enforces odd kernel & stride=1 for submanifold active-count invariance.
+endlegend
+
+@enduml

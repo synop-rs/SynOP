@@ -1,0 +1,207 @@
+@startuml SynOP_Class_016_OpSchema_Ops_Linalg
+title SynOP Class 016 — crates/synop-opschema/src/ops/linalg.rs (MatMul, ConvNd, FlexAttention SDPA, Async LAPACK, Einsum & Spectral Linalg)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External trait at TOP for standard UML 2.5 top-down realization
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF {
+  +type Precomputed: Copy + 'static
+  +{static} OPCODE / FLAGS / LAYOUT / ADJOINT / NUMERIC_POLICY
+  --
+  +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  +{static} infer_meta_erased(ctx: &mut MetaInferenceContext<'_>): Result<(), OpSchemaError>
+}
+
+package "crates/synop-opschema/src/ops/linalg.rs (#![no_std], sole dep: synop-dtype, features: ops-linalg / ops-sdpa)" #DBEAFE {
+
+  class "LinalgMetaRule<A = MatMulAttrs>" as LinalgMetaRule <<rust, ZST, Copy, OpMeta>> #ECFDF5 {
+    -0: PhantomData<A>
+    .. Static .rodata Catalog ..
+    +{static} DOMAIN_OPS: &'static [OpDescriptor]
+    .. OpMeta Specializations (6 Attr Families) ..
+    • MatMulAttrs / EinsumSpec: PURE | QUANT_FUSIBLE | PROBE_TRANSPARENT, AnyStrided, GEMM_FP32_ACCUM
+    • ConvNdAttrs: +CHANNEL_LAST_PREFERRED, LayoutContract::ChannelLast; proves C_in/C_out % groups == 0
+    • SdpaAttrs: SDPA_FP32_SOFTMAX; proves H_q == H_kv * gqa_group_ratio; emits (out, ln_lse: F32)
+    • DecompAttrs: PURE | LAYOUT_CONTIGUOUS, ColMajor, LAPACK_FP32_MIN (F32/F64/C64/C128) + async I32 info
+    • SpectralLinalgAttrs: SPECTRAL_FP32_SKETCH (+PRNG_KEYED except SubspacePrincipalAngles)
+    --
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  }
+
+  class MatMulAttrs <<rust, value, repr(C), 8B, align(1)>> #FEF9C3 {
+    +transpose_a: bool
+    +transpose_b: bool
+    +accum_dtype: Option<ScalarDType>
+    +out_dtype: Option<ScalarDType>
+    +precision: PrecisionPolicy
+    +allow_zero_copy_transpose: bool
+    +_pad: [u8; 2]
+  }
+
+  class ConvNdAttrs <<rust, value, repr(C), 60B, align(4)>> #FEF9C3 {
+    +stride: [u32; 3]
+    +padding: [u32; 3]
+    +dilation: [u32; 3]
+    +output_padding: [u32; 3]
+    +groups: u32
+    +spatial_dims: u8
+    +layout: ConvLayout
+    +transposed: bool
+    +has_bias: bool
+    +accum_dtype: Option<ScalarDType>
+    +precision: PrecisionPolicy
+    +_pad: [u8; 2]
+    --
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class EinsumSpec <<rust, value, repr(C), 64B, align(8)>> #FEF9C3 {
+    +operand_labels: [[u8; 8]; 4]
+    +operand_ranks: [u8; 4]
+    +output_labels: [u8; 8]
+    +output_rank: u8
+    +num_operands: u8
+    +accum_dtype: Option<ScalarDType>
+    +precision: PrecisionPolicy
+    +path_cost_lo: u64
+    +path_cost_hi: u64
+    +{static} UNUSED_LABEL: u8 = 0xFF
+    --
+    +path_cost_u128(&self): u128
+    +with_path_cost_u128(self, cost: u128): Self
+    +{static} parse_ascii(eq: &str): Result<Self, OpSchemaError>
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class SdpaAttrs <<rust, value, Copy>> #FFFFFF {
+    .. Non-repr(C) Rust Value (C99 projects has_x, x in 032) ..
+    +dropout_key: PhiloxKey
+    +scale: Option<f32>
+    +softcap: Option<f32>
+    +score_mod_region: Option<RegionId>
+    +mask_mod_region: Option<RegionId>
+    +dropout_p: f32
+    +sliding_window: u32
+    +gqa_group_ratio: u16
+    +is_causal: bool
+    +has_attn_mask: bool
+    +has_block_mask: bool
+    +return_lse: bool
+    +is_ragged_varlen: bool
+    .. Manual Eq + Hash: canon qNaN & -0.0 == +0.0 ..
+    --
+    +effective_flags(&self): OpFlags
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class DecompAttrs <<rust, value, repr(C), 8B, align(1)>> #FEF9C3 {
+    .. Default async_info_tensor = true (0ms D2H stall) ..
+    +kind: ExactDecompOpKind
+    +full_matrices: bool
+    +upper: bool
+    +compute_uv: bool
+    +async_info_tensor: bool
+    +unit_diagonal: bool
+    +left_side: bool
+    +transpose_a: bool
+  }
+
+  enum ExactDecompOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Svd = 0 | Qr = 1 | Eigh = 2 | Cholesky = 3
+    Lu = 4 | TriangularSolve = 5 | Inv = 6 | Solve = 7
+    --
+    +requires_square_matrix(self): bool
+    +is_binary_lhs_rhs(self): bool
+    +supports_complex(self): bool
+    +{static} allowed_dtype(dtype: ScalarDType): bool
+  }
+
+  enum ConvLayout <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Ncw = 0 | Nwc = 1
+    Nchw = 2 | Nhwc = 3
+    Ncdhw = 4 | Ndhwc = 5
+    --
+    +spatial_dims(self): u8
+    +is_channels_last(self): bool
+    +channel_axis(self): u8
+  }
+
+  enum SpectralLinalgAttrs <<rust, enum, repr(C, u8), Copy>> #FFFFFF {
+    {field} RandomizedSvd { rank_k: u32, oversample_p: u16, power_iters_q: u8, compute_uv: bool, key: PhiloxKey } = 0
+    {field} Lanczos { top_k: u32, max_iters: u32, tol: f32, reorthogonalize: bool, key: PhiloxKey } = 1
+    {field} HutchPlusPlus { num_probes: u32, key: PhiloxKey } = 2
+    {field} EffectiveStableRank { rank_k: u32, oversample_p: u16, power_iters_q: u8, key: PhiloxKey } = 3
+    {field} SubspacePrincipalAngles { k: u32 } = 4
+    .. Manual Eq + Hash: canon qNaN & -0.0 == +0.0 ..
+    --
+    +effective_flags(&self): OpFlags
+    +numeric_policy(&self): FiveAxisNumericPolicy
+  }
+}
+
+' Bottom external references (zero horizontal dep on 018)
+class "synop_dtype::ScalarDType\n(001)" as EXT_DTYPE <<external, 1B>> #F8FAFC
+class "policy::PrecisionPolicy &\nFiveAxisNumericPolicy (013)" as EXT_POLICY <<external, 1B / 12B>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error, Copy>> #FEF2F2
+class "synop_dtype::PhiloxKey\n(002)" as EXT_PHILOX <<external, 16B>> #F8FAFC
+class "handles::RegionId\n(011 — 0 dep on 018)" as EXT_REGION <<external, 4B, 0=root>> #F8FAFC
+
+' Top-Down Trait Realization & Rule Bindings
+EXT_OPMETA <|.down. LinalgMetaRule : "6x impl OpMeta"
+LinalgMetaRule ..> MatMulAttrs : "A = MatMulAttrs"
+LinalgMetaRule ..> ConvNdAttrs : "A = ConvNdAttrs"
+LinalgMetaRule ..> EinsumSpec : "A = EinsumSpec"
+LinalgMetaRule ..> SdpaAttrs : "A = SdpaAttrs"
+LinalgMetaRule ..> DecompAttrs : "A = DecompAttrs"
+LinalgMetaRule ..> SpectralLinalgAttrs : "A = SpectralLinalgAttrs"
+
+' Internal Compositions
+ConvNdAttrs *-- ConvLayout : "layout (1B)"
+DecompAttrs *-- ExactDecompOpKind : "kind (1B)"
+
+' External Dependencies (aligned vertically to prevent crossings/collisions)
+MatMulAttrs ..> EXT_DTYPE : "accum / out"
+ExactDecompOpKind ..> EXT_DTYPE : "F32/F64/C64/C128"
+MatMulAttrs ..> EXT_POLICY : "precision"
+ConvNdAttrs ..> EXT_POLICY : "precision"
+EinsumSpec ..> EXT_POLICY : "precision"
+SpectralLinalgAttrs ..> EXT_POLICY : "SPECTRAL_FP32"
+ConvNdAttrs ..> EXT_ERR : "validate()"
+EinsumSpec ..> EXT_ERR : "parse_ascii / validate"
+SdpaAttrs ..> EXT_ERR : "validate()"
+LinalgMetaRule ..> EXT_ERR : "Result<..., OpSchemaError>"
+SpectralLinalgAttrs *-- EXT_PHILOX : "key (16B)"
+SdpaAttrs *-- EXT_PHILOX : "dropout_key (16B)"
+SdpaAttrs *-- EXT_REGION : "score_mod / mask_mod\n(from 011 handles)"
+
+' Clean 2-Row Grid Layout inside Package
+MatMulAttrs -[hidden]right-> ConvNdAttrs
+ConvNdAttrs -[hidden]right-> EinsumSpec
+EinsumSpec -[hidden]right-> SdpaAttrs
+
+DecompAttrs -[hidden]right-> ExactDecompOpKind
+ExactDecompOpKind -[hidden]right-> ConvLayout
+ConvLayout -[hidden]right-> SpectralLinalgAttrs
+
+MatMulAttrs -[hidden]down-> DecompAttrs
+ConvNdAttrs -[hidden]down-> ConvLayout
+SdpaAttrs -[hidden]down-> SpectralLinalgAttrs
+
+EXT_DTYPE -[hidden]right-> EXT_POLICY
+EXT_POLICY -[hidden]right-> EXT_ERR
+EXT_ERR -[hidden]right-> EXT_PHILOX
+EXT_PHILOX -[hidden]right-> EXT_REGION
+
+legend bottom
+  **Class 016 Invariants (crates/synop-opschema/src/ops/linalg.rs — 9 Concrete Types, #![no_std], Sole Dep: synop-dtype)**
+  • **Zero Horizontal Dep on 018**: SdpaAttrs imports RegionId(u32) directly from handles (011) for FlexAttention score_mod_region / mask_mod_region (0 closure reflection); enforces 0-copy GQA (gqa_group_ratio) & unified natural-log (ln) F32 LSE across all backends.
+  • **Approved ABI & C99 Projection**: Pure primitive structs (MatMulAttrs 8B, ConvNdAttrs 60B, DecompAttrs 8B, EinsumSpec 64B with split u64 lo/hi for u128 path cost) keep repr(C); SdpaAttrs (Option<f32>, Option<RegionId>) is <<rust, value, Copy>> projected to (has_x, x) in 032.
+  • **Async LAPACK & Standalone Spectral Engine**: DecompAttrs::async_info_tensor = true eliminates blocking GPU D2H stalls; SpectralLinalgAttrs (RandomizedSvd / Lanczos / HutchPlusPlus / EffectiveStableRank / SubspacePrincipalAngles) runs sketches in F32/F64 with 0 synop-nn dep.
+endlegend
+
+@enduml

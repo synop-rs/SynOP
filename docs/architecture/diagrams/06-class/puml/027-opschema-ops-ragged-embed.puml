@@ -1,0 +1,136 @@
+@startuml SynOP_Class_027_OpSchema_Ops_RaggedEmbed
+title SynOP Class 027 — crates/synop-opschema/src/ops/ragged_embed.rs (Fused Ragged Embedding, 3-Tier Cache, Sharding & INV-5 Pure SSA)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/ragged_embed.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum RaggedEmbedOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    FusedRaggedEmbedding = 0
+    FusedRaggedEmbeddingUpdate = 1
+    RaggedOffsetsValidate = 2
+    RaggedPack = 3
+    RaggedUnpack = 4
+    TieredCacheLookup = 5
+    --
+    +canonical_name(self): &'static str
+    +has_data_dep_shape(self): bool
+  }
+
+  enum EmbeddingCombineMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Sum = 0
+    Mean = 1
+    Max = 2
+    WeightedSum = 3
+    --
+    +requires_per_sample_weights(self): bool
+    +requires_argmax_for_bwd(self): bool
+  }
+
+  enum EmbeddingTierHint <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    HbmHot = 0
+    HostPinnedWarm = 1
+    NvmeCold = 2
+    AutoThreeTier = 3
+  }
+
+  enum EmbeddingShardStrategy <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    TableWise = 0
+    ColumnWise = 1
+    RowWise = 2
+    HybridDataTable = 3
+    --
+    +requires_partial_reduce_on_all_to_all(self): bool
+  }
+
+  class RaggedEmbeddingAttrs <<rust, value, Copy, f32-canon>> #FFFFFF {
+    +combine: EmbeddingCombineMode
+    +padding_idx: Option<i64>
+    +scale_grad_by_freq: bool
+    +sparse_row_update: bool
+    +max_norm: Option<f32>
+    +norm_type_p: f32
+    +tier_hint: EmbeddingTierHint
+    +shard_strategy: EmbeddingShardStrategy
+    +num_tables: u16
+    .. Non-repr(C) Rust Value (032 C99-projected) ..
+    --
+    +{static} new(combine: EmbeddingCombineMode, num_tables: u16): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class RaggedOffsetsContract <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +index_dtype: ScalarDType
+    +monotonic_non_decreasing: bool
+    +allow_empty_bags: bool
+    +deduplicated_sorted_ids: bool
+    +max_bag_len_hint: u32
+    --
+    +{static} i32_strict(): Self
+    +{static} i64_strict(): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class RaggedEmbedMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: RaggedEmbedOpKind
+    .. OpMeta Baseline (012, Seq 62 / Obj 64) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0000_4001
+    +type Precomputed = (SymDim, SymDim)
+    --
+    +{static} flags_for(kind: RaggedEmbedOpKind): OpFlags
+    +{static} layout_contract_for(kind: RaggedEmbedOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: RaggedEmbedOpKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: RaggedEmbedOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: RaggedEmbedOpKind): &'static [ReturnSpec]
+    +{static} verify_index_and_offsets_dtype(idx: &TensorMetaSpec, off: &TensorMetaSpec, c: &RaggedOffsetsContract): Result<(), OpSchemaError>
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<(SymDim, SymDim), OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "synop_dtype::ScalarDType\n(001, 1B)" as EXT_DTYPE <<external, enum>> #F8FAFC
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Relationships
+EXT_OPMETA <|.. RaggedEmbedMetaRule
+RaggedEmbedMetaRule *-- RaggedEmbedOpKind : "kind"
+RaggedEmbedMetaRule ..> RaggedOffsetsContract : "verify_index_and_offsets_dtype()"
+RaggedEmbedMetaRule ..> EXT_POLICY : "ACCUMULATE_FP32\n(BF16/FP8/Quant -> FP32)"
+RaggedEmbedMetaRule ..> EXT_ERR : "DTypeMismatch /\nInvalidAttr"
+
+RaggedEmbeddingAttrs *-- EmbeddingCombineMode : "combine"
+RaggedEmbeddingAttrs *-- EmbeddingTierHint : "tier_hint"
+RaggedEmbeddingAttrs *-- EmbeddingShardStrategy : "shard_strategy"
+RaggedOffsetsContract *-- EXT_DTYPE : "index_dtype (I32|I64)"
+
+RaggedEmbeddingAttrs ..> EXT_ERR : "validate()"
+RaggedOffsetsContract ..> EXT_ERR : "validate()"
+
+' Layout balance
+RaggedEmbedOpKind -[hidden]right-> RaggedEmbedMetaRule
+RaggedEmbedOpKind -[hidden]down-> RaggedEmbeddingAttrs
+RaggedEmbedMetaRule -[hidden]down-> RaggedOffsetsContract
+RaggedEmbeddingAttrs -[hidden]right-> RaggedOffsetsContract
+
+RaggedEmbeddingAttrs -[hidden]down-> EmbeddingCombineMode
+EmbeddingCombineMode -[hidden]right-> EmbeddingTierHint
+EmbeddingTierHint -[hidden]right-> EmbeddingShardStrategy
+
+EXT_DTYPE -[hidden]right-> EXT_ERR
+EXT_ERR -[hidden]right-> EXT_POLICY
+
+legend bottom
+  **Class 027 Invariants (crates/synop-opschema/src/ops/ragged_embed.rs — 7 Concrete Types, #![no_std], ADR-019 / INV-5)**
+  • **Reconciliation #4 (Non-repr(C) Rust Value)**: RaggedEmbeddingAttrs holds Option<i64> & Option<f32> (non-repr(C), projected by 032::C99HeaderEmitter into C99 (uint8_t has_x, T x) pairs) with canonical f32 bit hashing (-0.0 -> +0.0, NaN -> CANONICAL_QNAN_F32_BITS).
+  • **Zero-Unpooled HBM & INV-5 Pure SSA**: FusedRaggedEmbedding (0x4205, QUANT_FUSIBLE | IRREGULAR_GATHER) fuses quantized table gather + FP32 bag pooling; FusedRaggedEmbeddingUpdate (0x4804, omits PURE) performs explicit SSA sparse row updates with 0 L6 optimizer ownership.
+  • **3-Tier Zipfian Cache & Offset Safety**: RaggedOffsetsContract (8B repr(C)) enforces monotonic I32/I64 offsets & deduplicated sorted IDs (paired with 026::ScanSortOps); EmbeddingTierHint (HBM/HostPinned/NVMe) & EmbeddingShardStrategy pair with Linear SSA AllToAll.
+endlegend
+
+@enduml

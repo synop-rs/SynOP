@@ -1,0 +1,152 @@
+@startuml SynOP_Class_023_OpSchema_Ops_EventDriven
+title SynOP Class 023 — crates/synop-opschema/src/ops/event_driven.rs (Add-Only SpikeMatMul, Surrogate Heaviside, Pure LIF/ALIF & e-prop)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/event_driven.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum EventDrivenOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    SpikeMatMul = 0
+    HeavisideSurrogate = 1
+    LifStepPure = 2
+    AlifStepPure = 3
+    EligibilityTraceUpdate = 4
+    BitPackSpikes = 5
+    AerEventBinning = 6
+    --
+    +canonical_name(self): &'static str
+    +is_pure_functional_neuron_step(self): bool
+  }
+
+  enum SpikeResetMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    SubtractThreshold = 0
+    ZeroHard = 1
+    NoReset = 2
+  }
+
+  class SpikeMatMulAttrs <<rust, value, repr(C), 8B, align(1)>> #FEF9C3 {
+    +accum_dtype: ScalarDType
+    +ctz_skip_enabled: bool
+    +transpose_weight: bool
+    +bitpacked_lhs: bool
+    +has_bias: bool
+    +_pad: [u8; 3]
+    --
+    +{static} new(accum_dtype: ScalarDType): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class HeavisideSurrogateAttrs <<rust, value, repr(C), 28B, align(4), f32-canon>> #FEF9C3 {
+    +kind: SurrogateKind
+    +params: SurrogateParams
+    +threshold: f32
+    +emit_bitpacked1: bool
+    +_pad: [u8; 3]
+    --
+    +{static} new(kind: SurrogateKind, params: SurrogateParams, emit_bitpacked1: bool): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class LifStepAttrs <<rust, value, repr(C), 44B, align(4), f32-canon>> #FEF9C3 {
+    +beta_decay: f32
+    +alpha_syn_decay: f32
+    +threshold: f32
+    +adapt_decay_rho: f32
+    +adapt_beta: f32
+    +reset_mode: SpikeResetMode
+    +emit_bitpacked1: bool
+    +detach_reset_grad: bool
+    +_pad: u8
+    +surrogate: SurrogateKind
+    +surrogate_params: SurrogateParams
+    --
+    +{static} lif(beta_decay: f32, reset_mode: SpikeResetMode, surrogate: SurrogateKind): Self
+    +validate(&self, is_alif: bool): Result<(), OpSchemaError>
+  }
+
+  class EligibilityTraceAttrs <<rust, value, repr(C), 16B, align(4), f32-canon>> #FEF9C3 {
+    +decay_alpha: f32
+    +decay_kappa: f32
+    +online_eprop: bool
+    +ottt_mode: bool
+    +three_factor_modulate: bool
+    +_pad: u8
+    +surrogate: SurrogateKind
+    --
+    +{static} eprop(decay_alpha: f32, decay_kappa: f32, surrogate: SurrogateKind): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class EventDrivenMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: EventDrivenOpKind
+    .. OpMeta Baseline (012, Seq 53 / Obj 02 op_53) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0000_3801
+    +type Precomputed = SymDim
+    --
+    +{static} flags_for(kind: EventDrivenOpKind): OpFlags
+    +{static} layout_contract_for(kind: EventDrivenOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: EventDrivenOpKind, surrogate: SurrogateKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: EventDrivenOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: EventDrivenOpKind): &'static [ReturnSpec]
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<SymDim, OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "synop_dtype::ScalarDType\n(001, 1B)" as EXT_DTYPE <<external, enum>> #F8FAFC
+class "synop_dtype::SurrogateKind\n(005, 4B)" as EXT_SURR_K <<external, repr(u32)>> #F8FAFC
+class "synop_dtype::SurrogateParams\n(005, 16B)" as EXT_SURR_P <<external, repr(C)>> #F8FAFC
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Relationships
+EXT_OPMETA <|.. EventDrivenMetaRule
+EventDrivenMetaRule *-- EventDrivenOpKind : "kind"
+EventDrivenMetaRule ..> EXT_POLICY : "EVENT_ADD_ONLY /\nSTATE_ACCUM_FP32"
+EventDrivenMetaRule ..> EXT_SURR_K : "AdjointPolicy::Surrogate"
+EventDrivenMetaRule ..> EXT_ERR : "infer_meta()"
+
+SpikeMatMulAttrs *-- EXT_DTYPE : "accum_dtype"
+HeavisideSurrogateAttrs *-- EXT_SURR_K : "kind"
+HeavisideSurrogateAttrs *-- EXT_SURR_P : "params"
+LifStepAttrs *-- SpikeResetMode : "reset_mode"
+LifStepAttrs *-- EXT_SURR_K : "surrogate"
+LifStepAttrs *-- EXT_SURR_P : "surrogate_params"
+EligibilityTraceAttrs *-- EXT_SURR_K : "surrogate"
+
+SpikeMatMulAttrs ..> EXT_ERR : "validate()"
+HeavisideSurrogateAttrs ..> EXT_ERR : "validate()"
+LifStepAttrs ..> EXT_ERR : "validate()"
+EligibilityTraceAttrs ..> EXT_ERR : "validate()"
+
+' Layout balance (compact 2x2 Attr grid, ~2100x1600)
+EventDrivenOpKind -[hidden]right-> EventDrivenMetaRule
+EventDrivenMetaRule -[hidden]right-> SpikeResetMode
+
+EventDrivenOpKind -[hidden]down-> SpikeMatMulAttrs
+EventDrivenMetaRule -[hidden]down-> LifStepAttrs
+SpikeMatMulAttrs -[hidden]right-> LifStepAttrs
+
+SpikeMatMulAttrs -[hidden]down-> HeavisideSurrogateAttrs
+LifStepAttrs -[hidden]down-> EligibilityTraceAttrs
+HeavisideSurrogateAttrs -[hidden]right-> EligibilityTraceAttrs
+
+EXT_DTYPE -[hidden]right-> EXT_SURR_K
+EXT_SURR_K -[hidden]right-> EXT_SURR_P
+EXT_SURR_P -[hidden]right-> EXT_ERR
+EXT_ERR -[hidden]right-> EXT_POLICY
+
+legend bottom
+  **Class 023 Invariants (crates/synop-opschema/src/ops/event_driven.rs — 7 Concrete Types, #![no_std], ADR-018)**
+  • **Exact Flag Parity (Seq 53 / Obj 02 op_53)**: SpikeMatMul = PURE | SPARSE_INVARIANT | SURROGATE_ADJOINT | ADD_ONLY_ACCUM (0x0000_3801, LayoutContract::BlockAligned(64) BitPacked1 CTZ-skip zero-multiply); HeavisideSurrogate = PURE | POINTWISE | SURROGATE_ADJOINT (0x0000_1003).
+  • **Pure Functional Neuron State (Zero Mutable self.v)**: LifStepPure (3-out: spikes, v_mem_next, i_syn_next) and AlifStepPure (4-out: +adapt_a_next) thread explicit SSA SpikingStateSlot values; EligibilityTraceUpdate enables O(1)-memory online e-prop / OTTT / 3-factor learning.
+  • **Numeric Safety & Canonical Hashing**: Membrane state, eligibility traces & surrogate VJP accumulate strictly in FP32; HeavisideSurrogateAttrs, LifStepAttrs & EligibilityTraceAttrs canonicalize f32 bits (-0.0 -> +0.0, NaN -> CANONICAL_QNAN_F32_BITS) for GuardKey.
+endlegend
+
+@enduml

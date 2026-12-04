@@ -1,0 +1,167 @@
+@startuml SynOP_Class_022_OpSchema_Ops_Deformable
+title SynOP Class 022 — crates/synop-opschema/src/ops/deformable.rs (DCNv2-v4, MSDeformAttn, GridSampleNd, RoIAlign2D & 0x0001_C001)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/deformable.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum DeformableOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    DeformSampleAggregate2D = 0
+    DeformSampleAggregate3D = 1
+    MsDeformAttn = 2
+    GridSampleNd = 3
+    RoiAlign2D = 4
+    --
+    +canonical_name(self): &'static str
+    +spatial_dims(self): u8
+    +coord_operand_mask(self): u16
+  }
+
+  enum DeformVersion <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    DcnV2 = 0
+    DcnV3 = 1
+    DcnV4 = 2
+    MsDeform = 3
+    --
+    +uses_softmax_mask_default(self): bool
+    +is_depthwise_grouped(self): bool
+  }
+
+  enum InterpMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Bilinear = 0
+    Trilinear = 1
+    Nearest = 2
+    Bicubic = 3
+    --
+    +corner_taps(self): u8
+    +differentiable_wrt_coords(self): bool
+  }
+
+  enum BorderPaddingMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Zeros = 0
+    Border = 1
+    Reflection = 2
+  }
+
+  class DeformSampleAttrs <<rust, value, repr(C), 24B, align(4)>> #FEF9C3 {
+    +version: DeformVersion
+    +interp: InterpMode
+    +padding_mode: BorderPaddingMode
+    +remove_center: bool
+    +groups: u32
+    +kernel_size: [u8; 3]
+    +softmax_mask: bool
+    +stride: [u8; 3]
+    +_pad0: u8
+    +pad: [u8; 3]
+    +_pad1: u8
+    +dilation: [u8; 3]
+    +_pad2: u8
+    --
+    +{static} dcnv4_2d(groups: u32, k: u8, pad: u8): Self
+    +active_sample_points(&self, spatial_dims: u8): u32
+    +validate(&self, spatial_dims: u8): Result<(), OpSchemaError>
+  }
+
+  class MsDeformAttnAttrs <<rust, value, repr(C), 12B, align(2)>> #FEF9C3 {
+    +num_levels: u8
+    +ragged_pyramid: bool
+    +num_heads: u16
+    +num_points: u16
+    +interp: InterpMode
+    +padding_mode: BorderPaddingMode
+    +align_corners: bool
+    +_pad: [u8; 3]
+    --
+    +{static} new(num_levels: u8, num_heads: u16, num_points: u16): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class GridSampleAttrs <<rust, value, repr(C), 16B, align(4), f32-canon>> #FEF9C3 {
+    +spatial_dims: u8
+    +interp: InterpMode
+    +padding: BorderPaddingMode
+    +align_corners: bool
+    +roi_aligned_half_pixel: bool
+    +_pad: u8
+    +roi_sampling_ratio: u16
+    +roi_output_hw: [u16; 2]
+    +roi_spatial_scale: f32
+    --
+    +{static} grid_nd(dims: u8, interp: InterpMode, pad: BorderPaddingMode, align_corners: bool): Self
+    +{static} roi_align_2d(out_hw: [u16; 2], scale: f32, ratio: u16, aligned: bool): Self
+    +validate(&self, kind: DeformableOpKind): Result<(), OpSchemaError>
+  }
+
+  class DeformableMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: DeformableOpKind
+    .. OpMeta Baseline (012, Obj 02 op_47) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0001_C001
+    +type Precomputed = [SymDim; 3]
+    --
+    +{static} flags_for(kind: DeformableOpKind): OpFlags
+    +{static} layout_contract_for(kind: DeformableOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: DeformableOpKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: DeformableOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: DeformableOpKind): &'static [ReturnSpec]
+    +{static} enforce_fp32_coords(kind: DeformableOpKind, inputs: &[TensorMetaSpec]): Result<(), OpSchemaError>
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<[SymDim; 3], OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "descriptor::OpFlags\n(010, bits 0..=16)" as EXT_FLAGS <<external, 8B>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Relationships
+EXT_OPMETA <|.. DeformableMetaRule
+DeformableMetaRule *-- DeformableOpKind : "kind"
+DeformableMetaRule ..> EXT_FLAGS : "0x0001_C001\n(exact Obj 02 op_47)"
+DeformableMetaRule ..> EXT_POLICY : "DEFORMABLE_FP32_COORD\n.with_coord_operand_mask(...)"
+DeformableMetaRule ..> EXT_ERR : "Fp32CoordViolation"
+
+DeformSampleAttrs *-- DeformVersion : "version"
+DeformSampleAttrs *-- InterpMode : "interp"
+DeformSampleAttrs *-- BorderPaddingMode : "padding_mode"
+
+MsDeformAttnAttrs *-- InterpMode : "interp"
+MsDeformAttnAttrs *-- BorderPaddingMode : "padding_mode"
+
+GridSampleAttrs *-- InterpMode : "interp"
+GridSampleAttrs *-- BorderPaddingMode : "padding"
+
+DeformSampleAttrs ..> EXT_ERR : "validate()"
+MsDeformAttnAttrs ..> EXT_ERR : "validate()"
+GridSampleAttrs ..> EXT_ERR : "validate()"
+
+' Layout balance (clean 3-tier hierarchy, zero box crossings)
+DeformableOpKind -[hidden]right-> DeformableMetaRule
+DeformableOpKind -[hidden]down-> DeformSampleAttrs
+DeformableMetaRule -[hidden]down-> MsDeformAttnAttrs
+DeformSampleAttrs -[hidden]right-> MsDeformAttnAttrs
+MsDeformAttnAttrs -[hidden]right-> GridSampleAttrs
+
+DeformSampleAttrs -[hidden]down-> DeformVersion
+MsDeformAttnAttrs -[hidden]down-> InterpMode
+GridSampleAttrs -[hidden]down-> BorderPaddingMode
+DeformVersion -[hidden]right-> InterpMode
+InterpMode -[hidden]right-> BorderPaddingMode
+
+EXT_FLAGS -[hidden]right-> EXT_POLICY
+EXT_POLICY -[hidden]down-> EXT_ERR
+
+legend bottom
+  **Class 022 Invariants (crates/synop-opschema/src/ops/deformable.rs — 8 Concrete Types, #![no_std], ADR-018)**
+  • **Exact Object 02 op_47 Parity**: BASE_FLAGS = PURE | IRREGULAR_GATHER | FP32_COORD_REQUIRED | CHANNEL_LAST_PREFERRED (0x0001_C001) with zero-im2col NHWC/NDHWC LayoutContract::Contiguous channels-last coalescing.
+  • **Per-Operand FP32 Coordinate Pinning**: Features stay BF16/F16/F8E4M3FN while coord_operand_mask() pins slot 1 (offset / grid / rois) or slot 3 (sampling_locations) strictly to F32/F64; bilinear weights, mask softmax & single-pass (dX, dOffset, dMask) VJP stay FP32.
+  • **Deterministic GuardKey Hashing**: GridSampleAttrs (16B) canonicalizes roi_spatial_scale f32 bits (-0.0 -> +0.0, NaN -> CANONICAL_QNAN_F32_BITS); DeformSampleAttrs restricts remove_center strictly to DeformVersion::DcnV4.
+endlegend
+
+@enduml

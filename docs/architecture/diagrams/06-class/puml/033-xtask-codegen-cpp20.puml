@@ -1,0 +1,130 @@
+@startuml SynOP_Class_033_Xtask_Codegen_Cpp20
+title SynOP Class 033 — xtask/src/codegen/cpp20.rs (Zero-Overhead C++20 Header include/synop.hpp, 8B RAII & Expr Templates)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+interface "runner::CodegenEmitter\n(031)" as EXT_EMITTER <<external, trait, Send + Sync>> #F0F9FF
+
+package "xtask/src/codegen/cpp20.rs (Header-Only C++20 include/synop.hpp, -fno-rtti -fno-exceptions)" #F3E8FF {
+
+  class Cpp20HeaderEmitter <<rust, emitter, target="cpp20">> #FFFFFF {
+    +header_rel_path: PathBuf      // "include/synop.hpp"
+    +c99_include_spelling: String  // "synop.h"
+    +guard_emitter: Cpp20GuardMacroEmitter
+    +enum_emitter: Cpp20EnumClassEmitter
+    +raii_emitter: Cpp20RaiiHandleEmitter
+    +expr_emitter: Cpp20ExprTemplateEmitter
+    +config_emitter: Cpp20ConfigSpecEmitter
+    +dialect_rules: Cpp20DialectRules
+    --
+    +{static} new(header_rel_path: PathBuf): Self
+    +emit_header_body(&self, catalog: &SchemaCatalogView): Result<String, CodegenError>
+    +target_name(&self): &'static str
+    +emit(&self, catalog: &SchemaCatalogView): Result<Vec<GeneratedFile>, CodegenError>
+    +managed_rel_paths(&self, _catalog: &SchemaCatalogView): Vec<PathBuf>
+  }
+
+  class Cpp20GuardMacroEmitter <<rust, emitter, C++20 Guard & Handshake>> #FEF9C3 {
+    +include_guard_macro: String  // "SYNOP_HPP_INCLUDED"
+    +min_cpp_standard: u64        // 202002L
+    .. Checks _MSVC_LANG & __cplusplus >= 202002L ..
+    --
+    +emit_prologue(&self, c99_include: &str, abi_version_u64: u64, out: &mut String)
+    +emit_epilogue(&self, out: &mut String)
+  }
+
+  class Cpp20EnumClassEmitter <<rust, emitter, Strongly-Typed Enums>> #FFFFFF {
+    +emit_bitflag_operators: bool
+    +emit_c99_parity_static_asserts: bool
+    .. Emits enum class : uint32_t / uint64_t + constexpr | & ..
+    --
+    +emit_enum_class(&self, tag_enum: &AbiTagEnumSpec, out: &mut String): Result<(), CodegenError>
+    +emit_all_enums(&self, catalog: &SchemaCatalogView, out: &mut String): Result<(), CodegenError>
+  }
+
+  class Cpp20RaiiHandleEmitter <<rust, emitter, 8B Move-Only RAII>> #FEF9C3 {
+    +emit_size_and_trait_asserts: bool
+    +emit_expected_result_type: bool
+    .. 8B Move-Only noexcept Handles (0 std::shared_ptr) ..
+    {field} TensorHandle | IrModuleHandle | ModelContainerHandle | StreamHandle | ContextHandle
+    {field} synop::Expected<T, Status> (0 std::exception)
+    --
+    +emit_expected_type(&self, out: &mut String)
+    +emit_handle_class(&self, cpp_name: &str, c_opaque_type: &str, retain_fn: &str, release_fn: &str, out: &mut String)
+    +emit_all_handles(&self, out: &mut String)
+  }
+
+  class Cpp20ExprTemplateEmitter <<rust, emitter, Zero-Alloc Lazy IR>> #FFFFFF {
+    +capture_source_location: bool
+    {field} +max_inline_inputs: usize  // 8 (stack SynopValueId[8])
+    .. Emits OpExpr<OpCode, Args...>, IrBuilder -> O(1) synop_ir_emit_op & JitInvoker ..
+    --
+    +emit_expr_framework(&self, out: &mut String)
+    +emit_op_expr_builder(&self, op: &OpSchemaAstRecord, out: &mut String): Result<(), CodegenError>
+    +emit_all_op_builders(&self, catalog: &SchemaCatalogView, out: &mut String): Result<(), CodegenError>
+  }
+
+  class Cpp20ConfigSpecEmitter <<rust, emitter, Designated Initializers>> #FFFFFF {
+    +emit_constexpr_to_c_abi: bool
+    .. Aggregate Specs + constexpr to_c_abi() const noexcept ..
+    {field} ExecutionContextSpec (32B SynopExecutionContext) | CompileContextSpec
+    {field} ModelLoadSpec | ExternalWeightSpec
+    --
+    +emit_all_config_specs(&self, catalog: &SchemaCatalogView, out: &mut String): Result<(), CodegenError>
+  }
+
+  class Cpp20DialectRules <<rust, validator, -fno-rtti -fno-exceptions>> #ECFDF5 {
+    +clangxx_bin: PathBuf
+    +forbid_exceptions: bool
+    +forbid_rtti: bool
+    +forbid_libtorch_mirrors: bool
+    +compiler_flags: Vec<String>
+    .. Rejects throw/try/dynamic_cast/typeid/Python.h/std::shared_ptr/nn::Module ..
+    --
+    +{static} default_strict(): Self
+    +audit_generated_header(&self, header_src: &str): Result<(), CodegenError>
+    +build_command_args(&self, header_path: &Path, include_dir: &Path): Vec<String>
+  }
+}
+
+class "runner::SchemaCatalogView\n(031)" as EXT_CAT <<external, AST SSOT>> #F8FAFC
+class "include/synop.h\n(032 C99 Golden Header)" as EXT_C99 <<external, C99 ABI>> #F8FAFC
+
+' Top-down realization
+EXT_EMITTER <|.. Cpp20HeaderEmitter
+
+' Composition & dependencies
+Cpp20HeaderEmitter *-- Cpp20GuardMacroEmitter : "guard_emitter"
+Cpp20HeaderEmitter *-- Cpp20EnumClassEmitter : "enum_emitter"
+Cpp20HeaderEmitter *-- Cpp20RaiiHandleEmitter : "raii_emitter"
+Cpp20HeaderEmitter *-- Cpp20ExprTemplateEmitter : "expr_emitter"
+Cpp20HeaderEmitter *-- Cpp20ConfigSpecEmitter : "config_emitter"
+Cpp20HeaderEmitter *-- Cpp20DialectRules : "dialect_rules"
+
+Cpp20HeaderEmitter ..> EXT_CAT : "reads ops & tags"
+Cpp20GuardMacroEmitter ..> EXT_C99 : "includes synop.h &\nsynop::abi_handshake()"
+Cpp20DialectRules ..> EXT_C99 : "-I include/"
+
+' Layout hints for crisp 2-row sub-emitter arrangement without crossing arrows
+EXT_EMITTER -[hidden]right-> EXT_CAT
+Cpp20EnumClassEmitter -[hidden]right-> Cpp20RaiiHandleEmitter
+Cpp20RaiiHandleEmitter -[hidden]right-> Cpp20ExprTemplateEmitter
+Cpp20ConfigSpecEmitter -[hidden]right-> Cpp20GuardMacroEmitter
+Cpp20GuardMacroEmitter -[hidden]right-> Cpp20DialectRules
+Cpp20EnumClassEmitter -[hidden]down-> Cpp20ConfigSpecEmitter
+Cpp20RaiiHandleEmitter -[hidden]down-> Cpp20GuardMacroEmitter
+Cpp20ExprTemplateEmitter -[hidden]down-> Cpp20DialectRules
+
+legend bottom
+  **Class 033 Invariants (xtask/src/codegen/cpp20.rs — 7 Concrete Types, Canonical include/synop.hpp for bindings/synop-cpp/)**
+  • **Zero-Overhead 8B Move-Only RAII**: Every handle (TensorHandle..ContextHandle) enforces static_assert(sizeof==8 && !is_copy_constructible && is_nothrow_move_constructible); errors return synop::Expected<T, Status> (0 exceptions, 0 std::shared_ptr).
+  • **Strict -fno-rtti -fno-exceptions Discipline**: Cpp20DialectRules audits generated include/synop.hpp for 0 forbidden tokens (throw, dynamic_cast, typeid, Python.h, nn::Module) and verifies via clang++ -std=c++20 -fno-rtti -fno-exceptions -Wall -Wextra -Werror -fsyntax-only.
+  • **Zero-Alloc Expr Templates & 32B ABI Parity**: Stack-allocated SynopValueId[8] OpExpr builders lower directly to O(1) synop_ir_emit_op; ExecutionContextSpec::to_c_abi() is constexpr noexcept matching 32B SynopExecutionContext (013/032).
+endlegend
+
+@enduml

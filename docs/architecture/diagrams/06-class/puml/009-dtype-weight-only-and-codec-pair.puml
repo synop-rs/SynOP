@@ -1,0 +1,184 @@
+@startuml SynOP_Class_009_DType_WeightOnly_And_CodecPair
+title SynOP Class 009 — crates/synop-dtype/src/quant/weight_only.rs (QuantCodecPair, 17-Arm Registry, NF4/AWQ/GPTQ/BitNet158 & QuantizedDotF32)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-dtype/src/quant/weight_only.rs (#![no_std], 0 external deps, 0 libm)" #E2E8F0 {
+
+  ' Row 1: Core Dyn Trait & 17-Arm Registry
+  interface QuantCodecPair <<rust, trait, dyn-compatible, Send + Sync>> #F0F9FF {
+    +storage_format(&self): StorageFormat
+    +block_elements(&self): usize
+    +block_bytes(&self): usize
+    +scale_storage_mode(&self): ScaleStorageMode
+    +required_dst_bytes(&self, numel: usize): Result<usize, QuantCodecError>
+    +required_scale_f32s(&self, numel: usize): Result<usize, QuantCodecError>
+    +encode_from_f32(&self, src: &[f32], dst: &mut [u8], s_out: &mut [f32], rnd: RoundingMode): Result<(), QuantCodecError>
+    +decode_to_f32(&self, src: &[u8], scale: &[f32], dst: &mut [f32]): Result<(), QuantCodecError>
+    +dot_f32(&self, q_lhs: &[u8], lhs_scale: &[f32], rhs_f32: &[f32]): Result<f32, QuantCodecError>
+  }
+
+  class QuantBlockRegistry <<rust, const, ZST, 17-Arm Static Dispatch>> #ECFDF5 {
+    +{static} ALL_SCHEMES: &'static [QuantScheme] (17 variants)
+    --
+    +{static} block_spec(scheme: QuantScheme): QuantBlockSpec
+    +{static} codec(scheme: QuantScheme): &'static dyn QuantCodecPair
+    +{static} checked_byte_size(scheme: QuantScheme, numel: u64): Result<u64, QuantCodecError>
+    +{static} checked_scale_buffer_bytes(scheme: QuantScheme, numel: u64): Result<u64, QuantCodecError>
+    +{static} supports_symmetric_activation_codec(scheme: QuantScheme): bool
+    +{static} from_name(name: &str): Option<QuantScheme>
+    +{static} canonical_name(scheme: QuantScheme): &'static str
+  }
+
+  ' Row 2 (2x2 Grid Top): NF4 & AWQ
+  class Nf4DoubleQuantCodec <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +block_size: u32  // default 64 (even >= 2)
+    +dq_group_size: u16  // default 256
+    +msb_first_nibbles: bool  // default true (bnb wire parity)
+    +_pad: u8
+    .. Secondary Scale: F8E4M3FN default + bnb 256-LUT opt-in ..
+    +{static} DEFAULT | NF4_LUT: [f32; 16] | NF4_MIDPOINTS: [f32; 15]
+    +{static} BNB_DYNAMIC_FP8_LUT: [f32; 256] (opt-in)
+    --
+    +{static} new(blk: u32, dq_grp: u16, msb_first: bool): Result<Self, QuantCodecError>
+    +{static} quantize_unit_f32(val: f32): u8
+    +{static} dequantize_code(code: u8): f32
+    +encode_double_quant(&self, src: &[f32], pkt: &mut [u8], qa: &mut [F8E4M3FN], dqs: &mut [f32], off: &mut f32, rnd: RoundingMode): Result<(), QuantCodecError>
+    +decode_double_quant(&self, pkt: &[u8], qa: &[F8E4M3FN], dqs: &[f32], off: f32, dst: &mut [f32]): Result<(), QuantCodecError>
+    +encode_double_quant_bnb_lut(&self, src: &[f32], pkt: &mut [u8], qa: &mut [u8], dqs: &mut [f32], off: &mut f32, rnd: RoundingMode): Result<(), QuantCodecError>
+    +decode_double_quant_bnb_lut(&self, pkt: &[u8], qa: &[u8], dqs: &[f32], off: f32, dst: &mut [f32]): Result<(), QuantCodecError>
+  }
+
+  class AwqInt4Codec <<rust, value, repr(C), 4B, align(4)>> #FEF9C3 {
+    +group_size: u32  // default 128 (>= 8 && % 8 == 0)
+    .. Non-Self-Inverse Perm (qweight & qzeros) ..
+    +{static} DEFAULT | ELEMS_PER_WORD = 8
+    +{static} PACK_ORDER: [u8; 8] = [0,2,4,6,1,3,5,7]
+    +{static} UNPACK_ORDER: [u8; 8] = [0,4,1,5,2,6,3,7]
+    --
+    +{static} new(group_size: u32): Result<Self, QuantCodecError>
+    +{static} pack_word(nibbles: [u8; 8]): u32
+    +{static} unpack_word(word: u32): [u8; 8]
+    +encode_grouped(&self, src: &[f32], qw: &mut [u8], s: &mut [F16], z: &mut [u8], rnd: RoundingMode): Result<(), QuantCodecError>
+    +decode_grouped(&self, qw: &[u8], s: &[F16], z: &[u8], dst: &mut [f32]): Result<(), QuantCodecError>
+    +{static} pack_qzeros_words(z: &[u8], qz_le: &mut [u8]): Result<(), QuantCodecError>
+    +{static} unpack_qzeros_words(qz_le: &[u8], z: &mut [u8]): Result<(), QuantCodecError>
+  }
+
+  ' Row 3 (2x2 Grid Bottom): GPTQ & BitNet158
+  class GptqInt4Codec <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +group_size: u32  // default 128 (>= 8 && % 8 == 0)
+    +qzeros_v1_plus_one: bool  // true=v1(z-1), false=v2(z)
+    +_pad: [u8; 3]
+    .. Orthogonal Packing: qweight along K, qzeros along N ..
+    +{static} DEFAULT_V2 | DEFAULT_V1 | ELEMS_PER_WORD = 8
+    --
+    +{static} new(group_size: u32, v1_plus_one: bool): Result<Self, QuantCodecError>
+    +{static} pack_word_seq(nibbles: [u8; 8]): u32
+    +{static} unpack_word_seq(word: u32): [u8; 8]
+    +decode_zero_nibble(&self, stored: u8): u8
+    +encode_zero_nibble(&self, zero: u8): u8
+    +decode_matrix_with_g_idx(&self, qw: &[u8], s: &[F16], qz: &[u8], g_idx: Option<&[u32]>, in_f: usize, out_f: usize, dst: &mut [f32]): Result<(), QuantCodecError>
+    +encode_grouped_1d(&self, src: &[f32], qw: &mut [u8], s: &mut [F16], z: &mut [u8], rnd: RoundingMode): Result<(), QuantCodecError>
+  }
+
+  class BitNet158Codec <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +block_size: u32  // default 128 (I2_S 128*k; contiguous 4*k)
+    +interleaved_i2s: bool  // default true (bitnet.cpp I2_S)
+    +_pad: [u8; 3]
+    .. 2b/trit (4/B): 00=-1, 01=0, 10=+1, 11=Err; 0x55 = all-zero ..
+    +{static} DEFAULT_I2S | CONTIGUOUS_4B | ALL_ZERO_BYTE = 0x55
+    +{static} CODE_NEG_ONE = 0b00 | CODE_ZERO = 0b01 | CODE_POS_ONE = 0b10
+    +{static} CODE_RESERVED = 0b11 | ABSMEAN_EPS: f32 = 1e-5
+    --
+    +{static} new(block_size: u32, interleaved_i2s: bool): Result<Self, QuantCodecError>
+    +{static} encode_trit(trit: i8): Result<u8, QuantCodecError>
+    +{static} decode_trit(code: u8): Result<i8, QuantCodecError>
+    +{static} compute_absmean_scale(src: &[f32]): f32
+    +dot_f32_add_only(&self, packed: &[u8], scales: &[f32], rhs: &[f32]): Result<f32, QuantCodecError>
+  }
+
+  ' Row 4: Golden Reference Oracle & Unified Error
+  class QuantizedDotF32 <<rust, const, ZST, Golden Oracle 0 Heap>> #ECFDF5 {
+    .. [f32; 256] stack scratch | 0 libm (returns sig/noise energy) ..
+    --
+    +{static} dot_quant_f32(c: &dyn QuantCodecPair, ql: &[u8], sl: &[f32], rhs: &[f32]): Result<f32, QuantCodecError>
+    +{static} dot_quant_f32_accum_f64(c: &dyn QuantCodecPair, ql: &[u8], sl: &[f32], rhs: &[f32]): Result<f64, QuantCodecError>
+    +{static} dot_quant_quant_f32(lc: &dyn QuantCodecPair, ql: &[u8], sl: &[f32], rc: &dyn QuantCodecPair, qr: &[u8], sr: &[f32]): Result<f32, QuantCodecError>
+    +{static} dot_gguf_q8_0_pair(lhs: &[GgufQ8_0Block], rhs: &[GgufQ8_0Block]): Result<f32, QuantCodecError>
+    +{static} dot_mx_view_f32(view: MicroscalingBlockView<'_>, rhs: &[f32]): Result<f32, QuantCodecError>
+    +{static} dot_mx_view_pair(lhs: MicroscalingBlockView<'_>, rhs: MicroscalingBlockView<'_>): Result<f32, QuantCodecError>
+    +{static} signal_noise_energy(ref_v: &[f32], rec_v: &[f32]): Result<(f64, f64), QuantCodecError>
+  }
+
+  enum QuantCodecError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} Spec(QuantSpecError)
+    {field} Gguf(GgufCodecError)
+    {field} Microscaling(MicroscalingError)
+    {field} SoftFloat(SoftFloatError)
+    {field} UnalignedElementCount { scheme: Option<QuantScheme>, block_elems: usize, actual: usize }
+    {field} DataBufferLenMismatch { expected: usize, actual: usize }
+    {field} ScaleBufferLenMismatch { expected: usize, actual: usize }
+    {field} OutputBufferLenMismatch { expected: usize, actual: usize }
+    {field} InvalidGroupSize { scheme: QuantScheme, group_size: u32, align_required: u32 }
+    {field} InvalidGroupIndex { row: usize, group_idx: u32, num_groups: usize }
+    {field} InvalidTernaryCode { byte_idx: usize, lane: u8 }
+    {field} ByteSizeOverflow { numel: u64 }
+    {field} EncodeUnsupported(QuantScheme)
+  }
+}
+
+' External Same-Crate Family Implementations
+class "spec::QuantScheme / QuantBlockSpec\n(006)" as EXT_SPEC <<external, 17 schemes>> #F8FAFC
+class "gguf::Gguf*Block (7x)\n(007)" as EXT_GGUF <<external, ZEROED singletons>> #F8FAFC
+class "microscaling::Mxfp*/Nvfp4/SubByte (7x)\n(008)" as EXT_MX <<external, ZST / 4B>> #F8FAFC
+
+' Top-Down Trait Realization
+QuantCodecPair <|.. Nf4DoubleQuantCodec
+QuantCodecPair <|.. AwqInt4Codec
+QuantCodecPair <|.. GptqInt4Codec
+QuantCodecPair <|.. BitNet158Codec
+QuantCodecPair <|.. EXT_GGUF
+QuantCodecPair <|.. EXT_MX
+
+' Registry & Oracle Collaborations
+QuantBlockRegistry ..> QuantCodecPair : "const fn codec()\n17-arm static dispatch"
+QuantBlockRegistry ..> EXT_SPEC : "17x QuantScheme"
+QuantizedDotF32 ..> QuantCodecPair : "stack-scratch oracle"
+QuantizedDotF32 ..> EXT_GGUF : "dot_gguf_q8_0_pair()"
+QuantizedDotF32 ..> EXT_MX : "dot_mx_view_*()"
+QuantCodecPair ..> QuantCodecError : "fallible (0 panics)"
+QuantizedDotF32 ..> QuantCodecError : "len / scheme check"
+
+' Balanced 2-Column Grid Layout (keeps width ~2400px << 4096px)
+QuantCodecPair -[hidden]right-> QuantBlockRegistry
+
+QuantCodecPair -[hidden]down-> Nf4DoubleQuantCodec
+QuantBlockRegistry -[hidden]down-> AwqInt4Codec
+Nf4DoubleQuantCodec -[hidden]right-> AwqInt4Codec
+
+Nf4DoubleQuantCodec -[hidden]down-> GptqInt4Codec
+AwqInt4Codec -[hidden]down-> BitNet158Codec
+GptqInt4Codec -[hidden]right-> BitNet158Codec
+
+GptqInt4Codec -[hidden]down-> QuantizedDotF32
+BitNet158Codec -[hidden]down-> QuantCodecError
+QuantizedDotF32 -[hidden]right-> QuantCodecError
+
+EXT_GGUF -[hidden]right-> EXT_MX
+
+legend bottom
+  **Class 009 Invariants (crates/synop-dtype/src/quant/weight_only.rs — 8 Concrete Types, #![no_std], 0 Deps)**
+  • **Fallible Dyn-Compatible Codec Pair**: QuantCodecPair returns Result<..., QuantCodecError> across encode/decode/dot (0 no_std/FFI panics);
+    QuantBlockRegistry provides pure const fn 17-arm &'static dyn dispatch (0 mutex, 0 .init_array).
+  • **Exact Format & Bit-Layout Guards**: Nf4DoubleQuantCodec defaults to F8E4M3FN secondary scales (0 extra .rodata) + opt-in bnb 256-LUT methods;
+    AWQ uses asymmetric PACK/UNPACK_ORDER; GPTQ tracks v1 (z-1) vs v2 (z) + K/N axes; BitNet158 defaults to bitnet.cpp I2_S (128e, ALL_ZERO_BYTE=0x55, rejects 0b11, add-only dot).
+  • **Zero-Heap Zero-libm Golden Oracle**: QuantizedDotF32 uses [f32; 256] stack scratch and returns (sig_energy, noise_energy) f64 pairs (0 libm::log10 dep).
+endlegend
+
+@enduml

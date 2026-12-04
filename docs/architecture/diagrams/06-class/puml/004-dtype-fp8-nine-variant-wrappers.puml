@@ -1,0 +1,190 @@
+@startuml SynOP_Class_004_DType_Fp8_NineVariant_Wrappers
+title SynOP Class 004 — crates/synop-dtype/src/fp8.rs (Fp8Codec Trait, 8-Lane SWAR NaN Check & 9x 1B FP8 Wrappers)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External same-crate dependencies (clean top row)
+interface "scalar::ScalarCodec<Bits = u8>\n(003)" as EXT_SCALAR <<external, trait>> #F0F9FF
+class "softfloat::GenericSoftFloatEngine\n(002)" as EXT_ENG <<external, Pure Int SSOT>> #ECFDF5
+class "format::ScalarDType\n(001)" as EXT_DTYPE <<external, 1B, tags 32..40>> #F8FAFC
+
+package "crates/synop-dtype/src/fp8.rs (#![no_std], 0 external deps, 0 libm)" #E2E8F0 {
+
+  interface Fp8Codec <<rust, trait, Bits = u8>> #F0F9FF {
+    +{static} FLOAT_SPEC: FloatSpec
+    +{static} MAX_FINITE: Self
+    +{static} MIN_POSITIVE_NORMAL: Self
+    +{static} CANONICAL_NAN: Self
+    +{static} POS_INF: Option<Self>
+    +{static} HAS_NEGATIVE_ZERO: bool
+    +{static} IS_SCALE_EXPONENT_ONLY: bool
+    --
+    +{static} encode_f32(val: f32, mode: RoundingMode, elem_idx: u64): Self
+    +decode_f32(self): f32
+    +{static} encode_slice(src: &[f32], dst: &mut [Self], mode: RoundingMode): Result<(), SoftFloatError>
+    +{static} decode_slice(src: &[Self], dst: &mut [f32]): Result<(), SoftFloatError>
+    +{static} swar_has_nan_u64(packed_8x: u64): bool
+  }
+
+  ' Tier 1: Signed Standard / IEEE-like FP8 (impl Neg via self.0 ^ 0x80)
+  class F8E4M3FN <<rust, value, repr(transparent), 1B, align(1)>> #FFFFFF {
+    -0: u8
+    .. Tag 32 | 1:4:3 (bias 7) | NearestEven ..
+    +{static} MAX = 0x7E (448) | NAN = 0x7F/0xFF
+    +{static} POS_INF = None (Saturate)
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +neg(self): Self // self.0 ^ 0x80
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  class F8E5M2 <<rust, value, repr(transparent), 1B, align(1)>> #FFFFFF {
+    -0: u8
+    .. Tag 33 | 1:5:2 (bias 15) | NearestEven ..
+    +{static} MAX = 0x7B (57344) | INF = 0x7C/0xFC
+    +{static} NAN = 0x7E (0x7D..0x7F)
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +neg(self): Self // self.0 ^ 0x80
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  class F8E3M4 <<rust, value, repr(transparent), 1B, align(1)>> #FFFFFF {
+    -0: u8
+    .. Tag 38 | 1:3:4 (bias 3) | NearestEven ..
+    +{static} MAX = 0x6F (15.5) | INF = 0x70/0xF0
+    +{static} NAN = 0x78 (0x71..0x7F)
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +neg(self): Self // self.0 ^ 0x80
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  class F8E4M3 <<rust, value, repr(transparent), 1B, align(1)>> #FFFFFF {
+    -0: u8
+    .. Tag 39 | 1:4:3 (bias 7) | NearestEven ..
+    +{static} MAX = 0x77 (240) | INF = 0x78/0xF8
+    +{static} NAN = 0x7C (0x79..0x7F)
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +neg(self): Self // self.0 ^ 0x80
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  ' Tier 2: Signed FNUZ FP8 (NO -0; Neg MUST guard 0x00 & 0x80)
+  class F8E4M3FNUZ <<rust, value, repr(transparent), 1B, align(1)>> #FEF9C3 {
+    -0: u8
+    .. Tag 34 | 1:4:3 (bias 8) | No -0 | ToNan ..
+    +{static} MAX = 0x7F (240) | NAN = 0x80 only
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +neg(self): Self // if (b & 0x7F)==0 { self } else { b^0x80 }
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  class F8E5M2FNUZ <<rust, value, repr(transparent), 1B, align(1)>> #FEF9C3 {
+    -0: u8
+    .. Tag 35 | 1:5:2 (bias 16) | No -0 | ToNan ..
+    +{static} MAX = 0x7F (57344) | NAN = 0x80 only
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +neg(self): Self // if (b & 0x7F)==0 { self } else { b^0x80 }
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  class F8E4M3B11FNUZ <<rust, value, repr(transparent), 1B, align(1)>> #FEF9C3 {
+    -0: u8
+    .. Tag 40 | 1:4:3 (bias 11) | No -0 | ToNan ..
+    +{static} MAX = 0x7F (30) | NAN = 0x80 only
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +neg(self): Self // if (b & 0x7F)==0 { self } else { b^0x80 }
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  ' Tier 3: Unsigned FNU FP8 (NO impl Neg!)
+  class F8E8M0FNU <<rust, value, repr(transparent), 1B, Scale-Only>> #ECFDF5 {
+    -0: u8
+    .. Tag 36 | 0:8:0 (bias 127) | TiesAway | No Neg ..
+    +{static} ZERO_EXPONENT_MIN = Self(0x00) // 2^-127 (not 0!)
+    +{static} ONE = Self(127) // 2^0 = 1.0
+    +{static} MAX = 0xFE (2^127) | NAN = 0xFF only
+    +{static} IS_SCALE_EXPONENT_ONLY = true
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +{static} from_unbiased_exp(exp: i16): Self
+    +unbiased_exp(self): Option<i16>
+    +to_f32_pow2(self): f32
+    +{static} from_f32_ceil_pow2(amax: f32): Self
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+
+  class F8E5M3FNU <<rust, value, repr(transparent), 1B, Unsigned>> #FEF9C3 {
+    -0: u8
+    .. Tag 37 | 0:5:3 (bias 15) | Saturate | No Neg ..
+    +{static} MAX = 0xFE (114688) | NAN = 0xFF only
+    +{static} POS_INF = None | HAS_NEGATIVE_ZERO = false
+    --
+    +{static} from_bits(b: u8): Self
+    +to_bits(self): u8
+    +{static} swar_has_nan_u64(w: u64): bool
+  }
+}
+
+' Top Row External Positioning & Trait Collaborations
+EXT_ENG -[hidden]right-> EXT_SCALAR
+EXT_SCALAR -[hidden]right-> EXT_DTYPE
+
+EXT_SCALAR <|-- Fp8Codec
+EXT_ENG <.. Fp8Codec : "encode/decode SSOT"
+EXT_DTYPE <.. Fp8Codec : "DTYPE tag (32..40)"
+
+' Top-Down Trait Realization (3-Row Balanced Layout)
+Fp8Codec <|.. F8E4M3FN
+Fp8Codec <|.. F8E5M2
+Fp8Codec <|.. F8E3M4
+Fp8Codec <|.. F8E4M3
+
+Fp8Codec <|.. F8E4M3FNUZ
+Fp8Codec <|.. F8E5M2FNUZ
+Fp8Codec <|.. F8E4M3B11FNUZ
+
+Fp8Codec <|.. F8E8M0FNU
+Fp8Codec <|.. F8E5M3FNU
+
+' 3-Tier Layout Guidance (keeps width << 4096px)
+F8E4M3FN -[hidden]right-> F8E5M2
+F8E5M2 -[hidden]right-> F8E3M4
+F8E3M4 -[hidden]right-> F8E4M3
+
+F8E4M3FN -[hidden]down-> F8E4M3FNUZ
+F8E5M2 -[hidden]down-> F8E5M2FNUZ
+F8E3M4 -[hidden]down-> F8E4M3B11FNUZ
+F8E4M3FNUZ -[hidden]right-> F8E5M2FNUZ
+F8E5M2FNUZ -[hidden]right-> F8E4M3B11FNUZ
+
+F8E4M3FNUZ -[hidden]down-> F8E8M0FNU
+F8E5M2FNUZ -[hidden]down-> F8E5M3FNU
+F8E8M0FNU -[hidden]right-> F8E5M3FNU
+
+legend bottom
+  **Class 004 Invariants (crates/synop-dtype/src/fp8.rs — 10 Concrete Types, #![no_std], 0 Deps)**
+  • **Single SoftFloat SSOT + O(1) SWAR NaN**: All 9 FP8 types (DLPack 1.3 8x + NVIDIA F8E5M3FNU) delegate bit math to GenericSoftFloatEngine (002) and share branchless 8-lane swar_has_nan_u64 (L0 swar_nan_check_async & L3b inspect SSOT).
+  • **FNUZ Negation Guard & Unsigned Exclusion**: F8E4M3FNUZ / F8E5M2FNUZ / F8E4M3B11FNUZ guard 0x00 (+0.0) and 0x80 (NaN) in impl Neg so -0.0 never flips to NaN; unsigned F8E8M0FNU & F8E5M3FNU deliberately omit impl Neg.
+  • **OCP MX Pure-Exponent Scale**: F8E8M0FNU (IS_SCALE_EXPONENT_ONLY = true) defaults to TiesAway rounding, maps 0x00 to 2^-127 (no zero), 0xFF to canonical qNaN (0x7FC0_0000), and exposes from_f32_ceil_pow2 / to_f32_pow2 helpers.
+endlegend
+
+@enduml

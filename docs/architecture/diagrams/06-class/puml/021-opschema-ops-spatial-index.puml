@@ -1,0 +1,152 @@
+@startuml SynOP_Class_021_OpSchema_Ops_SpatialIndex
+title SynOP Class 021 — crates/synop-opschema/src/ops/spatial_index.rs (kNN, BallQuery, Philox FPS, SparseVoxel3D Hash & RadiusGraph)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/spatial_index.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum SpatialIndexOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Knn = 0
+    BallQuery = 1
+    FarthestPointSample = 2
+    VoxelHashBuild = 3
+    RadiusGraph = 4
+    --
+    +canonical_name(self): &'static str
+    +has_data_dep_shape(self): bool
+    +coord_operand_mask(self): u16
+  }
+
+  enum DistanceMetric <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    L2Squared = 0
+    L2 = 1
+    L1 = 2
+    Cosine = 3
+    Chebyshev = 4
+    --
+    +requires_sqrt(self): bool
+    +is_euclidean(self): bool
+  }
+
+  class KnnAttrs <<rust, value, repr(C), 12B, align(4)>> #FEF9C3 {
+    +k: u32
+    +metric: DistanceMetric
+    +deterministic_tie_break: bool
+    +return_distances: bool
+    +exclude_self: bool
+    +index_dtype: ScalarDType
+    +_pad: [u8; 3]
+    --
+    +{static} new(k: u32, metric: DistanceMetric): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class BallQueryAttrs <<rust, value, repr(C), 16B, align(4), f32-canon>> #FEF9C3 {
+    +radius: f32
+    +max_neighbors: u32
+    +metric: DistanceMetric
+    +fp32_coord_required: bool
+    +deterministic_order: bool
+    +index_dtype: ScalarDType
+    +periodic_boundary: bool
+    +_pad: [u8; 3]
+    --
+    +{static} new(radius: f32, max_neighbors: u32, metric: DistanceMetric): Self
+    +validate(&self, allow_unbounded: bool): Result<(), OpSchemaError>
+  }
+
+  class FpsAttrs <<rust, value, repr(C), 24B, align(4)>> #FEF9C3 {
+    +num_samples: u32
+    +metric: DistanceMetric
+    +random_start: bool
+    +index_dtype: ScalarDType
+    +_pad: u8
+    +seed_key: PhiloxKey
+    --
+    +{static} new(num_samples: u32, seed_key: PhiloxKey): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class VoxelHashAttrs <<rust, value, repr(C), 32B, align(4), f32-canon>> #FEF9C3 {
+    +voxel_size: [f32; 3]
+    +hash_table_load_factor: f32
+    +grid_dims: [u32; 3]
+    +rulebook_kernel_size: [u8; 3]
+    +submanifold: bool
+    --
+    +{static} submanifold_default(voxel_size: [f32; 3], grid_dims: [u32; 3]): Self
+    +rulebook_offsets(&self): u32
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class SpatialIndexMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: SpatialIndexOpKind
+    .. OpMeta Baseline (012) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0000_C001
+    +type Precomputed = SymDim
+    --
+    +{static} flags_for(kind: SpatialIndexOpKind): OpFlags
+    +{static} layout_contract_for(kind: SpatialIndexOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: SpatialIndexOpKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: SpatialIndexOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: SpatialIndexOpKind): &'static [ReturnSpec]
+    +{static} verify_coord_dtype(meta: &TensorMetaSpec, operand_idx: u8): Result<ScalarDType, OpSchemaError>
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<SymDim, OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "synop_dtype::ScalarDType\n(001, 1B)" as EXT_DTYPE <<external, enum>> #F8FAFC
+class "synop_dtype::PhiloxKey\n(002, 16B)" as EXT_PHILOX <<external, repr(C)>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Relationships
+EXT_OPMETA <|.. SpatialIndexMetaRule
+SpatialIndexMetaRule *-- SpatialIndexOpKind : "kind"
+SpatialIndexMetaRule ..> EXT_POLICY : "FP32_COORD_PINNED\n.with_coord_operand_mask(...)"
+SpatialIndexMetaRule ..> EXT_DTYPE : "verify F32/F64 coords"
+SpatialIndexMetaRule ..> EXT_ERR : "Fp32CoordViolation"
+
+KnnAttrs *-- DistanceMetric : "metric"
+KnnAttrs *-- EXT_DTYPE : "index_dtype (I32|I64)"
+BallQueryAttrs *-- DistanceMetric : "metric"
+BallQueryAttrs *-- EXT_DTYPE : "index_dtype (I32|I64)"
+FpsAttrs *-- DistanceMetric : "metric"
+FpsAttrs *-- EXT_PHILOX : "stateless PRNG (ADR-002)"
+FpsAttrs *-- EXT_DTYPE : "index_dtype (I32|I64)"
+
+KnnAttrs ..> EXT_ERR : "validate()"
+BallQueryAttrs ..> EXT_ERR : "validate()"
+FpsAttrs ..> EXT_ERR : "validate()"
+VoxelHashAttrs ..> EXT_ERR : "validate()"
+
+' Layout balance (compact 2x2 Attr grid)
+SpatialIndexOpKind -[hidden]right-> SpatialIndexMetaRule
+SpatialIndexOpKind -[hidden]down-> KnnAttrs
+SpatialIndexMetaRule -[hidden]down-> BallQueryAttrs
+KnnAttrs -[hidden]right-> BallQueryAttrs
+
+KnnAttrs -[hidden]down-> FpsAttrs
+BallQueryAttrs -[hidden]down-> VoxelHashAttrs
+FpsAttrs -[hidden]right-> DistanceMetric
+DistanceMetric -[hidden]right-> VoxelHashAttrs
+
+EXT_PHILOX -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_ERR
+EXT_ERR -[hidden]right-> EXT_POLICY
+
+legend bottom
+  **Class 021 Invariants (crates/synop-opschema/src/ops/spatial_index.rs — 7 Concrete Types, #![no_std], ADR-018)**
+  • **Compile-Time FP32 Coordinate Pinning (GATE-07)**: BASE_FLAGS = PURE | IRREGULAR_GATHER | FP32_COORD_REQUIRED (0x0000_C001); numeric_policy_for() binds coord_operand_mask() (0b0011 for Knn/BallQuery, 0b0001 for Fps/VoxelHashBuild/RadiusGraph) rejecting BF16/F16/FP8 with OpSchemaError::Fp32CoordViolation.
+  • **Data-Dependent Unbacked Shapes & Stateless PRNG**: VoxelHashBuild & RadiusGraph set DATA_DEP_SHAPE | SPARSE_INVARIANT (0x0000_C811) emitting fresh unbacked SymDim (N_active / E_b); FarthestPointSample sets PRNG_KEYED (0x0000_C041) with 16B PhiloxKey.
+  • **Deterministic GuardKey Hashing**: BallQueryAttrs (16B) and VoxelHashAttrs (32B) canonicalize f32 bits (-0.0 -> +0.0, NaN -> CANONICAL_QNAN_F32_BITS) for deterministic CSE & GuardKey hashing.
+endlegend
+
+@enduml

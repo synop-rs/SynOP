@@ -1,0 +1,163 @@
+@startuml SynOP_Class_011_OpSchema_Canonical_Handles_And_SymDim
+title SynOP Class 011 — crates/synop-opschema/src/handles.rs (ARM64 TBI/MTE-Safe SymDim, NonZero Handles, RegionId & DeviceHandle)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/handles.rs (#![no_std], 0 alloc, 0 synop-hal dep)" #DBEAFE {
+
+  class SymDim <<rust, value, repr(transparent), 8B, align(8)>> #FEF9C3 {
+    -0: i64
+    .. ARM64 TBI / MTE / HWASan-Safe Encoding (0 Raw Ptrs) ..
+    bit[63] == 0 (raw >= 0): concrete dim 0..=i64::MAX (0 shifts)
+    bits[63:32] == 0x8000_0000: symbolic SymDimId(bits[31:0])
+    bits[63:62] == 0b11 (incl. -1): permanently INVALID
+    .. Constants ..
+    +{static} ZERO: Self = Self(0) | ONE: Self = Self(1)
+    +{static} SYM_TAG_MASK: u64 = 0xFFFF_FFFF_0000_0000
+    +{static} SYM_TAG_PREFIX: u64 = 0x8000_0000_0000_0000
+    --
+    +{static} concrete(val: i64): Result<Self, OpSchemaError>
+    +{static} concrete_const(val: i64): Self
+    +{static} from_sym_id(id: SymDimId): Self
+    +{static} try_from_raw(raw: i64): Result<Self, OpSchemaError>
+    +raw_bits(self): i64
+    +is_concrete(self): bool
+    +is_symbolic(self): bool
+    +as_concrete(self): Option<i64>
+    +as_sym_id(self): Option<SymDimId>
+  }
+
+  class SymDimId <<rust, handle, repr(transparent), 4B>> #FFFFFF {
+    +0: u32
+    .. Dense 0-Based HashConsArena<SymExpr> Index ..
+    --
+    +raw(self): u32
+    +to_sym_dim(self): SymDim
+  }
+
+  class ShardingSpecId <<rust, handle, repr(transparent), 4B, Opt=4B>> #FFFFFF {
+    -0: NonZeroU32
+    .. Interned Sharding Spec (Niche-Packed Option == 4B) ..
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} try_new(raw: u32): Result<Self, OpSchemaError>
+    +{static} from_nonzero(v: NonZeroU32): Self
+    +get(self): u32
+  }
+
+  class PathId <<rust, handle, repr(transparent), 4B, Opt=4B>> #FFFFFF {
+    -0: NonZeroU32
+    .. Canonical Module-Tree Path (07::PathRegistry) ..
+    +{static} ROOT: Self = Self(NonZeroU32::MIN)
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} try_new(raw: u32): Result<Self, OpSchemaError>
+    +get(self): u32
+  }
+
+  class AliasGroupId <<rust, handle, repr(transparent), 4B, Opt=4B>> #FFFFFF {
+    -0: NonZeroU32
+    .. Weight-Tying / Alias Group (None == raw 0u32) ..
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} try_new(raw: u32): Result<Self, OpSchemaError>
+    +get(self): u32
+  }
+
+  class RegionId <<rust, handle, repr(transparent), 4B, 0 = ROOT>> #FFFFFF {
+    +0: u32
+    .. Shared SSA Region Handle (016::SdpaAttrs & 018::Cond/While) ..
+    +{static} ROOT: Self = Self(0)
+    --
+    +{static} new(raw: u32): Self
+    +raw(self): u32
+    +is_root(self): bool
+    +is_nested(self): bool
+  }
+
+  class DeviceHandle <<c99, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +kind: DeviceKind  // [0..4] 4B
+    +id: DeviceId  // [4..8] 4B
+    .. Canonical C99 ABI Device Pair ..
+    +{static} INVALID: Self
+    --
+    +{static} new(kind: DeviceKind, id: DeviceId): Self
+    +{static} cpu(id: u32): Self
+    +{static} cuda(id: u32): Self
+    +is_valid(self): bool
+    +is_host_cpu(self): bool
+    +to_u64_key(self): u64
+  }
+
+  class DeviceKind <<c99, typedef u32, repr(transparent), 4B>> #FEF9C3 {
+    +0: u32
+    .. Frozen C99 SynopDeviceKind (0 = INVALID; 1..=8 Built-in + OOT) ..
+    +{static} INVALID = 0
+    +{static} CPU = 1 | CUDA = 2 | ROCM = 3 | METAL = 4
+    +{static} VULKAN = 5 | TPU = 6 | NPU = 7 | WEBGPU = 8
+    +{static} OOT_BASE = 0x8000_0000
+    --
+    +raw(self): u32
+    +is_valid(self): bool
+    +is_builtin(self): bool
+    +is_oot(self): bool
+    +{static} oot(vendor_id: u32): Result<Self, OpSchemaError>
+    +oot_vendor_id(self): Option<u32>
+    +canonical_name(self): &'static str
+  }
+
+  class DeviceId <<rust, value, repr(transparent), 4B>> #FFFFFF {
+    +0: u32
+    .. Per-Kind Physical / Logical Device Ordinal ..
+    +{static} ZERO: Self = Self(0)
+    --
+    +raw(self): u32
+  }
+}
+
+' External same-crate error & downstream consumers
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, Copy>> #FEF2F2
+class "ops::linalg::SdpaAttrs (016)\n& ops::control::Cond/While (018)" as EXT_REGIONS <<external, Region Consumers>> #F8FAFC
+class "policy::DeviceCapabilitiesSummary (013)\n& synop_hal::HalEventToken (051)" as EXT_DEV_CONS <<external, Device Consumers>> #F8FAFC
+
+' Relationships
+SymDim <..> SymDimId : "from_sym_id() / as_sym_id()\n(tag 0x8000_0000)"
+SymDim ..> EXT_ERR : "NegativeConcreteDim /\nInvalidSymDimTag"
+
+ShardingSpecId ..> EXT_ERR : "InvalidHandleZero"
+PathId ..> EXT_ERR : "InvalidHandleZero"
+AliasGroupId ..> EXT_ERR : "InvalidHandleZero"
+
+DeviceHandle *-- DeviceKind : "kind [0..4]"
+DeviceHandle *-- DeviceId : "id [4..8]"
+DeviceKind ..> EXT_ERR : "InvalidDeviceKind"
+
+RegionId <.. EXT_REGIONS : "score_mod / mask_mod /\nbody / cond regions"
+EXT_DEV_CONS ..> DeviceHandle : "owner (8B prefix)"
+
+' Clean 2-tier x 4-column balanced layout
+SymDim -[hidden]right-> ShardingSpecId
+ShardingSpecId -[hidden]right-> RegionId
+RegionId -[hidden]right-> DeviceHandle
+
+SymDim -[hidden]down-> SymDimId
+ShardingSpecId -[hidden]down-> PathId
+RegionId -[hidden]down-> AliasGroupId
+SymDimId -[hidden]right-> PathId
+PathId -[hidden]right-> AliasGroupId
+AliasGroupId -[hidden]right-> DeviceKind
+DeviceKind -[hidden]right-> DeviceId
+
+legend bottom
+  **Class 011 Invariants (crates/synop-opschema/src/handles.rs — 9 Concrete Types, #![no_std], 0 alloc)**
+  • **ARM64 TBI / MTE / HWASan Safety**: SymDim(i64) is exact 8B and NEVER tags heap pointers (eliminates top-byte pointer tagging UB); concrete dims >= 0 need 0 bit-shifts on fast path; bits[63:62]==0b11 is permanently rejected.
+  • **NonZeroU32 Niche Packing & RegionId Promotion**: Option<ShardingSpecId>, Option<PathId>, and Option<AliasGroupId> are exact 4B (meets Gate 0 TensorMeta <= 128B); RegionId(pub u32) (0 = ROOT) lives here to eliminate 016 <-> 018 horizontal coupling.
+  • **Acyclic GATE-01 Device Ownership**: DeviceKind (CPU=1..WEBGPU=8, OOT_BASE=0x8000_0000), DeviceId(u32), and DeviceHandle(8B repr(C)) are owned here and re-exported by L0 synop-hal (StreamId remains in L0 synop-hal::core::types).
+endlegend
+
+@enduml

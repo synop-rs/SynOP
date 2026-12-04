@@ -1,0 +1,174 @@
+@startuml SynOP_Class_029_OpSchemaMacros_Validator
+title SynOP Class 029 — crates/synop-opschema-macros/src/validate.rs (Stateless Incremental Validator, 14x256 Hex OpCode Bands, SSA & ABI Rules)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema-macros/src/validate.rs (Host proc-macro crate, stateless per-invocation validation)" #FEF3C7 {
+
+  class OpsetValidator <<rust, struct, Semantic Orchestrator>> #ECFDF5 {
+    +flag_rule: FlagCoherenceRule
+    +ssa_rule: SsaPurityRule
+    +abi_rule: AbiStabilityRule
+    +max_abi_version: (u8, u8, u8)
+    --
+    +{static} new(max_abi_version: (u8, u8, u8)): Self
+    +{static} default_v1(): Self
+    +validate_block(&self, block: &OpsetBlockAst): syn::Result<()>
+    +collect_diagnostics(&self, block: &OpsetBlockAst): Vec<ValidationDiagnostic>
+    +{static} combine_errors(diags: Vec<ValidationDiagnostic>): syn::Result<()>
+  }
+
+  class ValidationContext <<rust, struct, Per-Invocation State, 0 Global Statics>> #FFFFFF {
+    +domain_name: String
+    +expected_namespace: String
+    +range_policy: Option<OpCodeRangePolicy>
+    +max_abi_version: (u8, u8, u8)
+    +seen_opcodes: HashMap<u16, (String, Span)>
+    +seen_canonical_names: HashMap<String, Span>
+    +seen_idents: HashMap<String, Span>
+    +diagnostics: Vec<ValidationDiagnostic>
+    --
+    +{static} new(domain: String, ns: String, range: Option<OpCodeRangePolicy>, max_abi: (u8, u8, u8)): Self
+    +register_op(&mut self, opcode: u16, ident: &Ident, canonical: &LitStr, opcode_span: Span)
+    +push(&mut self, diag: ValidationDiagnostic)
+    +has_errors(&self): bool
+    +into_diagnostics(self): Vec<ValidationDiagnostic>
+  }
+
+  class OpCodeRangePolicy <<rust, struct, Copy, 14x256 Disjoint Hex Bands>> #FEF9C3 {
+    +domain_name: &'static str
+    +domain_id: u8
+    +min_opcode: u16
+    +max_opcode: u16
+    .. Canonical OpCode(u32) Partition (0x0000 INVALID, OOT >= 0x8000) ..
+    +{static} INVALID_OPCODE: u16 = 0x0000
+    +{static} CORE_MAX_OPCODE: u16 = 0x7FFF
+    +{static} OOT_BASE_OPCODE: u16 = 0x8000
+    +{static} DOMAIN_BANDS: &'static [Self] (14 bands, 3,584 slots, 7 KiB LUT)
+    0x0001..=0x00FF eltwise | 0x0100..=0x01FF reduce | 0x0200..=0x02FF linalg
+    0x0300..=0x03FF quant | 0x0400..=0x04FF control | 0x0500..=0x05FF view
+    0x0600..=0x06FF sparse_graph | 0x0700..=0x07FF spatial_index | 0x0800..=0x08FF deformable
+    0x0900..=0x09FF event_driven | 0x0A00..=0x0AFF spectral | 0x0B00..=0x0BFF temporal_scan
+    0x0C00..=0x0CFF scan_sort | 0x0D00..=0x0DFF ragged_embed
+    --
+    +{static} for_domain(domain: &str): Option<Self>
+    +contains(&self, opcode: u16): bool
+    +{static} is_oot_range(opcode: u16): bool
+    +check_opcode(&self, opcode: u16, span: Span, op_name: &str): Option<ValidationDiagnostic>
+  }
+
+  class FlagCoherenceRule <<rust, struct, Bitmask & 5-Axis Safety Rule>> #FFFFFF {
+    +forbid_raw_bit_literals: bool
+    +enforce_coord_param_coherence: bool
+    .. Statically Forbidden Flag Pairs (10 Pairs) ..
+    +{static} CONFLICTING_PAIRS: &'static [(&'static str, &'static str, &'static str)]
+    VIEW_META_ONLY x {DATA_DEP_SHAPE, DATA_DEP_VALUE, REDUCTION, POINTWISE}
+    VIEW_META_ONLY x {LAYOUT_CONTIGUOUS, IRREGULAR_GATHER, ADD_ONLY_ACCUM, QUANT_FUSIBLE}
+    POINTWISE x REDUCTION | LAYOUT_CONTIGUOUS x LAYOUT_EXACT_STRIDE
+    --
+    +check(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_known_and_unique_flags(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_conflicting_pairs(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_fp32_coord_policy(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_adjoint_and_layout_coherence(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_prng_and_policy_axes(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+  }
+
+  class SsaPurityRule <<rust, struct, Pure SSA Enforcer>> #FFFFFF {
+    +require_non_empty_returns_for_pure: bool
+    --
+    +check(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_no_inplace_naming(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_no_mutable_params(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_alias_invariants(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_unique_param_return_names(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+  }
+
+  class AbiStabilityRule <<rust, struct, SemVer & Feature Lattice Rule>> #FFFFFF {
+    +require_member_docs: bool
+    +allowed_feature_atoms: &'static [&'static str]
+    .. Approved Cargo Feature Lattice (19 Atoms) ..
+    +{static} DEFAULT_FEATURE_LATTICE: &'static [&'static str]
+    ops-{core,linalg,sdpa,quant,sparse-graph,spatial-index,deformable}
+    ops-{event-driven,spectral,temporal-scan,scan-sort,ragged-embed}
+    dtype-{fp8,quant-gguf,quant-mxfp4} | train | inspect | schema-export | wasm-edge
+    --
+    +check(&self, block: &OpsetBlockAst, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_abi_since_attr(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_doc_strings(&self, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_canonical_name_format(&self, block: &OpsetBlockAst, op: &OpDefAst, ctx: &mut ValidationContext)
+    -check_feature_gate_atoms(&self, gate: &FeatureGateAst, op_name: &str, ctx: &mut ValidationContext)
+  }
+
+  class ValidationDiagnostic <<rust, struct, Multi-Span syn::Error>> #FEF2F2 {
+    +kind: ValidationErrorKind
+    +span: Span
+    +secondary_span: Option<Span>
+    +op_name: Option<String>
+    +message: String
+    +help: Option<String>
+    --
+    +{static} new(kind: ValidationErrorKind, span: Span, msg: impl Into<String>): Self
+    +with_op(mut self, op_name: impl Into<String>): Self
+    +with_secondary_span(mut self, span: Span): Self
+    +with_help(mut self, help: impl Into<String>): Self
+    +to_syn_error(&self): syn::Error
+  }
+
+  enum ValidationErrorKind <<rust, enum, Copy, 29-Variant Taxonomy>> #FEF2F2 {
+    .. OpCode & Uniqueness (7) ..
+    UnknownDomain | ReservedInvalidOpCode | OotOpCodeInCoreOpset
+    OpCodeOutOfDomainBand | DuplicateOpCode | DuplicateCanonicalName | DuplicateOpIdent
+    .. Flags & Numeric Policy (9) ..
+    UnknownOpFlag | UnassignedFlagBit | DuplicateOpFlag | ConflictingOpFlags
+    Fp32CoordPolicyViolation | SurrogateAdjointMismatch | LayoutContractFlagMismatch
+    PrngFlagMissingKeyParam | InvalidNumericPolicyAxis
+    .. Pure SSA Purity (6) ..
+    InplaceOpNameForbidden | MutableParamForbidden | IllegalAliasOnMaterializingOp
+    UnknownAliasTarget | EmptyReturnsOnPureSsaOp | DuplicateParamOrReturnName
+    .. ABI Stability & Lattice (7) ..
+    MissingAbiSinceAttr | InvalidAbiSemVer | AbiVersionExceedsMax
+    InvalidDeprecationVersion | EmptyDocString | InvalidCanonicalNameFormat | UnknownFeatureGateAtom
+  }
+}
+
+' Same-crate AST & target OpCode references
+class "ast::OpsetBlockAst\n& OpDefAst (028)" as EXT_AST <<external, same-crate>> #F8FAFC
+class "synop_opschema::OpCode\n(010, u32 canonical)" as EXT_OPCODE <<external, repr(transparent), 4B>> #F8FAFC
+
+' Ownership & Structural Relationships
+OpsetValidator *-- FlagCoherenceRule : "flag_rule"
+OpsetValidator *-- SsaPurityRule : "ssa_rule"
+OpsetValidator *-- AbiStabilityRule : "abi_rule"
+OpsetValidator ..> ValidationContext : "creates per block"
+OpsetValidator ..> EXT_AST : "validate_block()"
+
+ValidationContext *-- "0..1" OpCodeRangePolicy : "range_policy"
+ValidationContext *-- "0..*" ValidationDiagnostic : "diagnostics"
+ValidationDiagnostic *-- ValidationErrorKind : "kind"
+
+FlagCoherenceRule ..> ValidationContext : "push()"
+SsaPurityRule ..> ValidationContext : "push()"
+AbiStabilityRule ..> ValidationContext : "push()"
+OpCodeRangePolicy ..> ValidationDiagnostic : "check_opcode()"
+OpCodeRangePolicy ..> EXT_OPCODE : "disjoint core bands\nin OpCode(u32)"
+
+' Layout balance
+FlagCoherenceRule -[hidden]right-> SsaPurityRule
+SsaPurityRule -[hidden]right-> AbiStabilityRule
+ValidationContext -[hidden]right-> OpCodeRangePolicy
+ValidationDiagnostic -[hidden]right-> ValidationErrorKind
+
+legend bottom
+  **Class 029 Invariants (crates/synop-opschema-macros/src/validate.rs — 8 Concrete Types, Incremental-Safe, 0 Global State)**
+  • **Disjoint 14x256 Hex OpCode Bands**: OpCodeRangePolicy partitions canonical OpCode(u32) core space (0x0001..=0x7FFF, 0x0000 INVALID, OOT >= 0x8000) into 14 disjoint 256-op bands (0x0001..=0x00FF .. 0x0D00..=0x0DFF, CORE_OP_SLOTS = 7 KiB) guaranteeing stateless cross-domain uniqueness.
+  • **Compile-Time Safety Guards**: FlagCoherenceRule enforces 10 forbidden flag pairs, bidirectional FP32_COORD_REQUIRED <=> Tensor[coord] & FiveAxisPolicyAst pinning, and PRNG/surrogate/layout parity; SsaPurityRule blocks trailing _ inplace names, mut/&mut params, and non-view aliasing.
+  • **Multi-Span Batch Diagnostics**: OpsetValidator accumulates all ValidationDiagnostic records across the entire OpsetBlockAst and merges them with syn::Error::combine (preserving primary + duplicate secondary spans) in a single cargo check pass.
+endlegend
+
+@enduml

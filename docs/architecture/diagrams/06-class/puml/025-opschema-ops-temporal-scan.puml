@@ -1,0 +1,155 @@
+@startuml SynOP_Class_025_OpSchema_Ops_TemporalScan
+title SynOP Class 025 — crates/synop-opschema/src/ops/temporal_scan.rs (3-Mode Temporal Scan, Revolve O(log T), SSD/TTT & Log-Semiring DP)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/ops/temporal_scan.rs (#![no_std], dep: synop-dtype)" #DBEAFE {
+
+  enum TemporalScanOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    FusedSeqScan = 0
+    ParallelAssocScan = 1
+    ChunkwiseSsdScan = 2
+    GatedDeltaNetScan = 3
+    Rwkv7WkvScan = 4
+    TttInnerUpdateScan = 5
+    LogSemiringDpScan = 6
+    --
+    +canonical_name(self): &'static str
+    +scan_mode(self): ScanMode
+    +supports_streaming_paged_state(self): bool
+  }
+
+  enum ScanMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    SequentialRevolve = 0
+    ParallelAssociative = 1
+    LogSemiringDp = 2
+  }
+
+  enum DpSemiringKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    CtcLogSumExp = 0
+    RnnTransducer = 1
+    ViterbiMaxPlus = 2
+    --
+    +uses_logsumexp(self): bool
+    +is_2d_lattice(self): bool
+  }
+
+  class RevolveBudgetSpec <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +num_checkpoints: u16
+    +allow_quant_codec_compress: bool
+    +_pad: u8
+    +horizon_hint: u32
+    --
+    +{static} auto_log2(horizon_hint: u32): Self
+    +effective_checkpoints(&self): u16
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class SsdChunkAttrs <<rust, value, repr(C), 12B, align(2)>> #FEF9C3 {
+    +chunk_size: u16
+    +d_state: u16
+    +head_dim: u16
+    +num_groups: u16
+    +has_initial_state: bool
+    +return_final_state: bool
+    +blelloch_inter_chunk: bool
+    +_pad: u8
+    --
+    +{static} new(chunk_size: u16, d_state: u16, head_dim: u16): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class TttInnerAttrs <<rust, value, repr(C), 12B, align(4), f32-canon>> #FEF9C3 {
+    +inner_lr_mode: u8
+    +use_dual_form: bool
+    +mini_batch_size: u16
+    +layer_norm_eps: f32
+    +inner_mlp_hidden: u16
+    +has_initial_state: bool
+    +return_final_state: bool
+    .. inner_lr_mode Tags ..
+    +{static} LR_TOKEN_GATED = 0 | LR_FIXED_SCALAR = 1
+    +{static} LR_PER_HEAD_LEARNED = 2 | LR_MOMENTUM_DUAL = 3
+    --
+    +{static} ttt_linear(mini_batch_size: u16): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class DpScanAttrs <<rust, value, repr(C), 8B, align(4)>> #FEF9C3 {
+    +semiring: DpSemiringKind
+    +force_fp32_accum: bool
+    +zero_infinity: bool
+    +return_alpha_table: bool
+    +blank_id: u32
+    --
+    +{static} new(semiring: DpSemiringKind, blank_id: u32): Self
+    +validate(&self): Result<(), OpSchemaError>
+  }
+
+  class TemporalScanMetaRule <<rust, meta_rule, repr(C), 1B>> #ECFDF5 {
+    +kind: TemporalScanOpKind
+    .. OpMeta Baseline (012, Seq 58 / Obj 60) ..
+    +{static} BASE_FLAGS: OpFlags = 0x0000_0081
+    +type Precomputed = (ScanMode, SymDim)
+    --
+    +{static} flags_for(kind: TemporalScanOpKind): OpFlags
+    +{static} layout_contract_for(kind: TemporalScanOpKind): LayoutContract
+    +{static} adjoint_policy_for(kind: TemporalScanOpKind): AdjointPolicy
+    +{static} numeric_policy_for(kind: TemporalScanOpKind): FiveAxisNumericPolicy
+    +{static} return_specs_for(kind: TemporalScanOpKind): &'static [ReturnSpec]
+    +{static} verify_dp_scan_fp32(inputs: &[TensorMetaSpec]): Result<ScalarDType, OpSchemaError>
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<(ScanMode, SymDim), OpSchemaError>
+  }
+}
+
+' External cross-module contracts
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF
+class "descriptor::OpFlags\n(010, bits 0..=16)" as EXT_FLAGS <<external, 8B>> #F8FAFC
+class "policy::FiveAxisNumericPolicy\n(013, 12B)" as EXT_POLICY <<external, repr(C)>> #F8FAFC
+class "descriptor::OpSchemaError\n(010)" as EXT_ERR <<external, error>> #F8FAFC
+
+' Relationships
+EXT_OPMETA <|.. TemporalScanMetaRule
+TemporalScanMetaRule *-- TemporalScanOpKind : "kind"
+TemporalScanMetaRule ..> ScanMode : "Precomputed.0 /\nadjoint_policy_for()"
+TemporalScanMetaRule ..> EXT_FLAGS : "PURE | LAYOUT_CONTIGUOUS\n(+REDUCTION for DP)"
+TemporalScanMetaRule ..> EXT_POLICY : "FORCE_FP32_ALL_AXES (DP)\nSTATE_ACCUM_FP32 (Modes 1/2)"
+TemporalScanMetaRule ..> EXT_ERR : "Fp32CoordViolation"
+
+TemporalScanOpKind ..> ScanMode : "scan_mode()"
+DpScanAttrs *-- DpSemiringKind : "semiring"
+
+RevolveBudgetSpec ..> EXT_ERR : "validate()"
+SsdChunkAttrs ..> EXT_ERR : "validate()"
+TttInnerAttrs ..> EXT_ERR : "validate()"
+DpScanAttrs ..> EXT_ERR : "validate()"
+
+' Layout balance (compact 2x2 Attr grid, zero 6-wide sprawl)
+TemporalScanOpKind -[hidden]right-> ScanMode
+ScanMode -[hidden]right-> TemporalScanMetaRule
+
+TemporalScanOpKind -[hidden]down-> RevolveBudgetSpec
+TemporalScanMetaRule -[hidden]down-> SsdChunkAttrs
+RevolveBudgetSpec -[hidden]right-> SsdChunkAttrs
+
+RevolveBudgetSpec -[hidden]down-> TttInnerAttrs
+SsdChunkAttrs -[hidden]down-> DpScanAttrs
+TttInnerAttrs -[hidden]right-> DpScanAttrs
+DpScanAttrs -[hidden]right-> DpSemiringKind
+
+EXT_FLAGS -[hidden]right-> EXT_POLICY
+EXT_POLICY -[hidden]down-> EXT_ERR
+
+legend bottom
+  **Class 025 Invariants (crates/synop-opschema/src/ops/temporal_scan.rs — 8 Concrete Types, #![no_std], ADR-019)**
+  • **Three Lowering Modes Under One Scan Region**: Mode 1 SequentialRevolve (O(log T) Binomial Revolve checkpoint budget), Mode 2 ParallelAssociative (power-of-2 chunk_size in 16..=512 Tensor-Core intra-chunk + Blelloch inter-chunk / TTT dual form), Mode 3 LogSemiringDp (CTC/RNN-T/Viterbi).
+  • **Strict FP32 Numerical Safety**: LogSemiringDpScan (0x0000_0085) mandates force_fp32_accum == true and FiveAxisNumericPolicy::FORCE_FP32_ALL_AXES (0 BF16 logsumexp underflow); Modes 1 & 2 accumulate recurrent StateSlot H_t strictly in FP32.
+  • **Deterministic GuardKey Hashing**: TttInnerAttrs (12B) canonicalizes layer_norm_eps f32 bits (-0.0 -> +0.0, NaN -> CANONICAL_QNAN_F32_BITS); inner_mlp_hidden == 0 selects TTT-Linear, > 0 selects TTT-MLP.
+endlegend
+
+@enduml

@@ -1,0 +1,176 @@
+@startuml SynOP_Class_019_OpSchema_Ops_View
+title SynOP Class 019 — crates/synop-opschema/src/ops/view.rs (Zero-Copy SSA Views, BlockAlignmentGuard Slices, Symbolic Pad & Data-Dep Indexing)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External trait at TOP for standard UML 2.5 top-down realization
+interface "meta::OpMeta\n(012)" as EXT_OPMETA <<external, trait>> #F0F9FF {
+  +type Precomputed: Copy + 'static
+  +{static} OPCODE / FLAGS / LAYOUT / ADJOINT / NUMERIC_POLICY
+  --
+  +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  +{static} infer_meta_erased(ctx: &mut MetaInferenceContext<'_>): Result<(), OpSchemaError>
+}
+
+package "crates/synop-opschema/src/ops/view.rs (#![no_std], sole dep: synop-dtype, feature: ops-core)" #DBEAFE {
+
+  class "ViewMetaRule<A = ViewOpKind>" as ViewMetaRule <<rust, ZST, Copy, OpMeta>> #ECFDF5 {
+    -0: PhantomData<A>
+    .. Static .rodata Catalog ..
+    +{static} DOMAIN_OPS: &'static [OpDescriptor]
+    .. OpMeta Specializations (5 Attr Families) ..
+    • SliceAttrs: PURE | VIEW_META_ONLY | PROBE_TRANSPARENT; invokes BlockAlignmentGuard on quant innermost axis
+      (ErrorOnUnaligned blocks OOM; ExplicitLazyDequant emits Dense(F32) & clears VIEW_META_ONLY)
+    • PermuteAttrs: validates O(rank) bijection; on BlockQuantized/PackedSubByte enforces preserves_innermost_axis()
+    • PadAttrs: NOT VIEW_META_ONLY; proves Reflect pad < dim via SymDimResolver
+    • IndexOpKind: MaskedSelect & NonZero set DATA_DEP_SHAPE & mint bounded unbacked u_k = resolver.fresh_unbacked(0, numel)
+    • ViewOpKind: Reshape/Expand/Squeeze/Unsqueeze/AsStrided(LAYOUT_EXACT_STRIDE)/Split/Contiguous/Cat/Stack
+    --
+    +{static} infer_meta(ctx: &mut MetaInferenceContext<'_>): Result<Self::Precomputed, OpSchemaError>
+  }
+
+  class PermuteAttrs <<rust, value, repr(C), 12B, align(1)>> #FEF9C3 {
+    .. O(rank) const Bijection Proof (<=8D) ..
+    +order: [u8; 8]
+    +rank: u8
+    +is_transpose_pair: bool
+    +_pad: [u8; 2]
+    --
+    +validate(&self): Result<(), OpSchemaError>
+    +inverse(&self): Self
+    +preserves_innermost_axis(&self): bool
+  }
+
+  enum ViewOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    .. Metadata-Only Zero-Copy Views (0 to 10: VIEW_META_ONLY) ..
+    Reshape = 0 | Permute = 1 | Transpose = 2 | Slice = 3
+    Narrow = 4 | Expand = 5 | Squeeze = 6 | Unsqueeze = 7
+    AsStrided = 8 | BroadcastTo = 9 | Split = 10
+    .. Materializing Structural Ops (11 to 14: Alloc Storage) ..
+    Contiguous = 11 | Cat = 12 | Stack = 13 | Pad = 14
+    --
+    +is_meta_only(self): bool
+    +requires_exact_stride(self): bool
+    +requires_block_align_on_quant(self): bool
+    +effective_flags(self): OpFlags
+  }
+
+  class SliceAttrs <<rust, value, repr(C), 40B, align(8)>> #FEF9C3 {
+    .. G1-Q1 BlockAlignmentGuard Policy ..
+    +range: SliceRangeSpec
+    +axis: i8
+    +quant_fallback: SliceFallbackPolicy
+    +_pad: [u8; 6]
+  }
+
+  class PadAttrs <<rust, value, repr(C), 144B, align(8)>> #FEF9C3 {
+    .. Symbolic >= 0 Pad (Dynamic Pad-to-128) ..
+    +pad_before: [SymDim; 8]
+    +pad_after: [SymDim; 8]
+    +constant_bits: u64
+    +mode: PadMode
+    +rank: u8
+    +constant_is_float: bool
+    +_pad: [u8; 5]
+    --
+    +{static} from_constant_f32(rank: u8, pad_before: [SymDim; 8], pad_after: [SymDim; 8], val: f32): Self
+  }
+
+  enum IndexOpKind <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    .. DATA_DEP_SHAPE on MaskedSelect & NonZero ..
+    Gather = 0
+    Scatter = 1
+    ScatterReduce = 2
+    IndexSelect = 3
+    MaskedSelect = 4
+    NonZero = 5
+    --
+    +has_data_dep_shape(self): bool
+    +is_scatter(self): bool
+    +effective_flags(self): OpFlags
+    +adjoint_policy(self): AdjointPolicy
+  }
+
+  class SliceRangeSpec <<rust, value, repr(C), 32B, align(8)>> #FEF9C3 {
+    .. [0]=start, [1]=end, [2]=step (step > 0 strictly) ..
+    +bounds: [SymDim; 3]
+    +has_start: bool
+    +has_end: bool
+    +_pad: [u8; 6]
+    --
+    +start(&self): SymDim
+    +end(&self): SymDim
+    +step(&self): SymDim
+    +{static} new(start: SymDim, end: SymDim, step: SymDim): Self
+    +{static} full(): Self
+  }
+
+  enum PadMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Constant = 0
+    Reflect = 1
+    Replicate = 2
+    Circular = 3
+    --
+    +requires_non_empty_dim(self): bool
+    +requires_pad_strictly_lt_dim(self): bool
+  }
+}
+
+' Bottom external references
+class "descriptor::OpSchemaError\n& OpFlags (010)" as EXT_ERR <<external, error / 8B>> #FEF2F2
+class "handles::SymDim\n(011)" as EXT_SYMDIM <<external, 8B, TBI-safe>> #F8FAFC
+class "synop_dtype::quant::spec\n(006: BlockAlignmentGuard,\nSliceFallbackPolicy)" as EXT_QSPEC <<external, G1-Q1>> #F8FAFC
+class "synop_dtype::GenericSoftFloatEngine\n(002: CANONICAL_QNAN_F64_BITS)" as EXT_SF <<external, ZST>> #F8FAFC
+
+' Top-Down Trait Realization & Rule Bindings
+EXT_OPMETA <|.down. ViewMetaRule : "5x impl OpMeta"
+ViewMetaRule ..> PermuteAttrs : "A = PermuteAttrs"
+ViewMetaRule ..> ViewOpKind : "A = ViewOpKind"
+ViewMetaRule ..> SliceAttrs : "A = SliceAttrs"
+ViewMetaRule ..> PadAttrs : "A = PadAttrs"
+ViewMetaRule ..> IndexOpKind : "A = IndexOpKind"
+
+' Internal Compositions
+SliceAttrs *-- SliceRangeSpec : "range (32B)"
+PadAttrs *-- PadMode : "mode (1B)"
+
+' External Dependencies
+ViewMetaRule ..> EXT_ERR : "Result<..., OpSchemaError>"
+PermuteAttrs ..> EXT_ERR : "validate()"
+ViewOpKind ..> EXT_ERR : "effective_flags() → OpFlags"
+IndexOpKind ..> EXT_ERR : "effective_flags() → OpFlags"
+SliceRangeSpec *-- EXT_SYMDIM : "bounds: [SymDim; 3]"
+PadAttrs *-- EXT_SYMDIM : "pad_before / pad_after"
+SliceAttrs *-- EXT_QSPEC : "quant_fallback (1B)"
+ViewMetaRule ..> EXT_QSPEC : "BlockAlignmentGuard"
+PadAttrs ..> EXT_SF : "canonical qNaN f64 bits"
+
+' Balanced Grid Layout
+PermuteAttrs -[hidden]right-> ViewOpKind
+ViewOpKind -[hidden]right-> SliceAttrs
+SliceAttrs -[hidden]right-> PadAttrs
+
+ViewOpKind -[hidden]down-> IndexOpKind
+SliceAttrs -[hidden]down-> SliceRangeSpec
+PadAttrs -[hidden]down-> PadMode
+
+IndexOpKind -[hidden]right-> SliceRangeSpec
+SliceRangeSpec -[hidden]right-> PadMode
+
+EXT_ERR -[hidden]right-> EXT_SYMDIM
+EXT_SYMDIM -[hidden]right-> EXT_QSPEC
+EXT_QSPEC -[hidden]right-> EXT_SF
+
+legend bottom
+  **Class 019 Invariants (crates/synop-opschema/src/ops/view.rs — 8 Concrete Types, #![no_std], Sole Dep: synop-dtype)**
+  • **Zero inplace_view / view_copy Duplication**: Pure functional SSA views (0..=10) set VIEW_META_ONLY; AsStrided pins LAYOUT_EXACT_STRIDE; materializing ops (Contiguous / Cat / Stack / Pad) never claim VIEW_META_ONLY; SliceRangeSpec forbids negative-stride flip hacks (step > 0).
+  • **G1-Q1 BlockAlignmentGuard & Zero Silent OOM**: SliceAttrs (40B) defaults to SliceFallbackPolicy::ErrorOnUnaligned (006) on BlockQuantized / PackedSubByte innermost axes; PermuteAttrs (12B) proves O(rank) bijection & enforces preserves_innermost_axis() on block-quantized tensors.
+  • **Symbolic Pad & Anti-Time-Travel Unbacked u_k**: PadAttrs (144B) holds [SymDim; 8] for dynamic pad-to-128 & lossless canonical constant_bits: u64; MaskedSelect & NonZero set OpFlags::DATA_DEP_SHAPE and mint bounded unbacked u_k via SymDimResolver::fresh_unbacked.
+endlegend
+
+@enduml

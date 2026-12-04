@@ -1,0 +1,223 @@
+@startuml SynOP_Class_007_DType_Gguf_Block_Codecs
+title SynOP Class 007 — crates/synop-dtype/src/quant/gguf.rs (GgufBlockCodec, 7x Anti-E0793 Align-1 Wire Blocks & GgufScaleUnpacker)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External same-crate references (clean top row)
+interface "weight_only::QuantCodecPair\n(009)" as EXT_QPAIR <<external, dyn trait>> #F0F9FF
+class "scalar::F16\n(003)" as EXT_F16 <<external, 2B LE>> #F8FAFC
+class "spec::QuantScheme\n(006)" as EXT_SCHEME <<external, 2B, 1..=7>> #F8FAFC
+
+package "crates/synop-dtype/src/quant/gguf.rs (#![no_std], 0 external deps, 0 repr(packed) / 0 E0793)" #E2E8F0 {
+
+  interface GgufBlockCodec <<rust, trait, Copy + Send + Sync + 'static>> #F0F9FF {
+    +{static} SCHEME: QuantScheme
+    +{static} BLOCK_ELEMS: usize
+    +{static} BLOCK_BYTES: usize
+    +{static} SUPPORTS_ENCODE: bool = true
+    --
+    +as_bytes(&self): &[u8]
+    +as_bytes_mut(&mut self): &mut [u8]
+    +{static} from_bytes_slice(raw: &[u8]): Result<Self, GgufCodecError>
+    +{static} encode_block(src: &[f32], rnd: RoundingMode, block_idx: u64): Result<Self, GgufCodecError>
+    +decode_block(&self, dst: &mut [f32]): Result<(), GgufCodecError>
+    +dot_f32_block(&self, rhs: &[f32]): Result<f32, GgufCodecError>
+    +{static} encode_slice(src: &[f32], dst: &mut [u8], rnd: RoundingMode): Result<(), GgufCodecError>
+    +{static} decode_slice(src: &[u8], dst: &mut [f32]): Result<(), GgufCodecError>
+  }
+
+  ' Row 1: 32-Element Legacy / Non-Linear Inline Blocks
+  class GgufQ4_0Block <<rust, value, repr(transparent), 18B, align(1)>> #FFFFFF {
+    +0: [u8; 18]
+    .. QK4_0=32 | 4.50 bpw | Split-half nibbles ..
+    .. [0..2] d: F16 (LE) | [2..18] qs[16] ..
+    +{static} ZEROED | BLOCK_ELEMS = 32 | BLOCK_BYTES = 18
+    --
+    +{static} from_raw(b: [u8; 18]): Self
+    +to_raw(self): [u8; 18]
+    +d(&self): F16
+    +set_d(&mut self, d: F16)
+    +qs(&self): &[u8; 16]
+    +quant_at(&self, idx: usize): i8
+    +{static} encode_array(src: &[f32; 32], rnd: RoundingMode, idx: u64): Self
+    +decode_array(&self, dst: &mut [f32; 32])
+    +dot_f32_array(&self, rhs: &[f32; 32]): f32
+  }
+
+  class GgufQ8_0Block <<rust, value, repr(transparent), 34B, align(1)>> #FFFFFF {
+    +0: [u8; 34]
+    .. QK8_0=32 | 8.50 bpw | Symmetric [-127, 127] ..
+    .. [0..2] d: F16 (LE) | [2..34] qs: [i8; 32] ..
+    +{static} ZEROED | BLOCK_ELEMS = 32 | BLOCK_BYTES = 34
+    --
+    +{static} from_raw(b: [u8; 34]): Self
+    +to_raw(self): [u8; 34]
+    +d(&self): F16
+    +set_d(&mut self, d: F16)
+    +quant_at(&self, idx: usize): i8
+    +set_quant_at(&mut self, idx: usize, q: i8)
+    +{static} encode_array(src: &[f32; 32], rnd: RoundingMode, idx: u64): Self
+    +decode_array(&self, dst: &mut [f32; 32])
+    +dot_f32_array(&self, rhs: &[f32; 32]): f32
+    +dot_q8_0_i32(&self, rhs: &Self): f32
+  }
+
+  class GgufIq4NlBlock <<rust, value, repr(transparent), 18B, align(1)>> #FFFFFF {
+    +0: [u8; 18]
+    .. QK4_NL=32 | 4.50 bpw | Split-half -> KVALUES_IQ4NL ..
+    .. [0..2] d: F16 (LE) | [2..18] qs[16] ..
+    +{static} ZEROED | BLOCK_ELEMS = 32 | BLOCK_BYTES = 18
+    --
+    +d(&self): F16
+    +set_d(&mut self, d: F16)
+    +qs(&self): &[u8; 16]
+    +lut_value_at(&self, idx: usize): i8
+    +{static} encode_array(src: &[f32; 32], rnd: RoundingMode, idx: u64): Self
+    +decode_array(&self, dst: &mut [f32; 32])
+    +dot_f32_array(&self, rhs: &[f32; 32]): f32
+  }
+
+  ' Row 2: 256-Element K-Quant & Importance Super-Blocks
+  class GgufQ4KBlock <<rust, value, repr(transparent), 144B, align(1)>> #FEF9C3 {
+    +0: [u8; 144]
+    .. QK_K=256 | 4.50 bpw | 6b packed scales ..
+    .. [0..2] d | [2..4] dmin | [4..16] scales | [16..144] qs ..
+    +{static} ZEROED | BLOCK_ELEMS = 256 | BLOCK_BYTES = 144
+    --
+    +d(&self): F16
+    +dmin(&self): F16
+    +set_dm(&mut self, d: F16, dmin: F16)
+    +packed_scales(&self): &[u8; 12]
+    +subblock_scale_min(&self, sub: usize): Result<(u8, u8), GgufCodecError>
+    +qs(&self): &[u8; 128]
+    +{static} encode_array(src: &[f32; 256], rnd: RoundingMode, idx: u64): Self
+    +decode_array(&self, dst: &mut [f32; 256])
+    +dot_f32_array(&self, rhs: &[f32; 256]): f32
+  }
+
+  class GgufQ5KBlock <<rust, value, repr(transparent), 176B, align(1)>> #FEF9C3 {
+    +0: [u8; 176]
+    .. QK_K=256 | 5.50 bpw | qh BEFORE qs ..
+    .. [0..4] d,dmin | [4..16] scales | [16..48] qh | [48..176] qs ..
+    +{static} ZEROED | BLOCK_ELEMS = 256 | BLOCK_BYTES = 176
+    --
+    +d(&self): F16
+    +dmin(&self): F16
+    +set_dm(&mut self, d: F16, dmin: F16)
+    +packed_scales(&self): &[u8; 12]
+    +qh(&self): &[u8; 32]
+    +qs(&self): &[u8; 128]
+    +{static} encode_array(src: &[f32; 256], rnd: RoundingMode, idx: u64): Self
+    +decode_array(&self, dst: &mut [f32; 256])
+    +dot_f32_array(&self, rhs: &[f32; 256]): f32
+  }
+
+  class GgufQ6KBlock <<rust, value, repr(transparent), 210B, align(1)>> #FEF9C3 {
+    +0: [u8; 210]
+    .. QK_K=256 | 6.5625 bpw | TRAILING d: F16 ..
+    .. [0..128] ql | [128..192] qh | [192..208] scales | [208..210] d ..
+    +{static} ZEROED | BLOCK_ELEMS = 256 | BLOCK_BYTES = 210
+    --
+    +d(&self): F16
+    +set_d(&mut self, d: F16)
+    +ql(&self): &[u8; 128]
+    +qh(&self): &[u8; 64]
+    +scale_at(&self, sub: usize): Result<i8, GgufCodecError>
+    +{static} encode_array(src: &[f32; 256], rnd: RoundingMode, idx: u64): Self
+    +decode_array(&self, dst: &mut [f32; 256])
+    +dot_f32_array(&self, rhs: &[f32; 256]): f32
+  }
+
+  class GgufIq2XxsBlock <<rust, value, repr(transparent), 66B, align(1)>> #FEF9C3 {
+    +0: [u8; 66]
+    .. QK_K=256 | 2.0625 bpw | Greedy Encode Included ..
+    .. [0..2] d | [2..66] 8x([u8;4] grid + u32 LE {28b signs, 4b scale}) ..
+    +{static} ZEROED | BLOCK_ELEMS = 256 | BLOCK_BYTES = 66
+    --
+    +d(&self): F16
+    +set_d(&mut self, d: F16)
+    +subblock_raw(&self, ib32: usize): Result<([u8; 4], u32), GgufCodecError>
+    +{static} encode_array_greedy(src: &[f32; 256], rnd: RoundingMode, idx: u64): Self
+    +decode_array(&self, dst: &mut [f32; 256])
+    +dot_f32_array(&self, rhs: &[f32; 256]): f32
+  }
+
+  ' Row 3: Shared Pure-Const Unpacker & Error
+  class GgufScaleUnpacker <<rust, const, ZST, LUTs & 6b Scale Codec>> #ECFDF5 {
+    +{static} KVALUES_IQ4NL: [i8; 16]
+    +{static} KSIGNS_IQ2XS: [u8; 128]
+    +{static} IQ2XXS_GRID: [u64; 256]
+    --
+    +{static} unpack_k4(sub_idx: usize, scales: &[u8; 12]): (u8, u8)
+    +{static} pack_k4(scales_6b: &[u8; 8], mins_6b: &[u8; 8]): [u8; 12]
+    +{static} unpack_k4_all(scales: &[u8; 12]): ([u8; 8], [u8; 8])
+    +{static} iq4nl_value(nibble: u8): i8
+    +{static} iq4nl_nearest_code(scaled_val: f32): u8
+    +{static} iq2xs_sign_mask(code7: u8): u8
+    +{static} iq2xxs_grid_entry(idx: u8): [u8; 8]
+  }
+
+  enum GgufCodecError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} InvalidBlockByteLen { scheme: QuantScheme, expected: usize, actual: usize }
+    {field} UnalignedElementCount { scheme: QuantScheme, block_elems: usize, actual: usize }
+    {field} BufferLenMismatch { scheme: QuantScheme, expected_bytes: usize, actual_bytes: usize }
+    {field} OutputLenMismatch { scheme: QuantScheme, expected_elems: usize, actual_elems: usize }
+    {field} SubBlockIndexOutOfRange { index: usize, max_exclusive: usize }
+    {field} EncodeUnsupported(QuantScheme)
+    {field} NonFiniteScale { scheme: QuantScheme, block_idx: usize }
+  }
+}
+
+' Top External Layout & Collaborations
+EXT_F16 -[hidden]right-> EXT_QPAIR
+EXT_QPAIR -[hidden]right-> EXT_SCHEME
+
+EXT_F16 <.. GgufBlockCodec : "LE inline d/dmin"
+EXT_QPAIR <.. GgufBlockCodec : "7x ZEROED singletons (666B)"
+EXT_SCHEME <.. GgufBlockCodec : "SCHEME (1..=7)"
+
+' Top-Down Trait Realization
+GgufBlockCodec <|.. GgufQ4_0Block
+GgufBlockCodec <|.. GgufQ8_0Block
+GgufBlockCodec <|.. GgufIq4NlBlock
+GgufBlockCodec <|.. GgufQ4KBlock
+GgufBlockCodec <|.. GgufQ5KBlock
+GgufBlockCodec <|.. GgufQ6KBlock
+GgufBlockCodec <|.. GgufIq2XxsBlock
+
+GgufBlockCodec ..> GgufCodecError : "slice / len / bounds"
+
+' Unpacker Dependencies
+GgufQ4KBlock ..> GgufScaleUnpacker : "unpack_k4 / pack_k4"
+GgufQ5KBlock ..> GgufScaleUnpacker : "unpack_k4 / pack_k4"
+GgufIq4NlBlock ..> GgufScaleUnpacker : "KVALUES_IQ4NL"
+GgufIq2XxsBlock ..> GgufScaleUnpacker : "IQ2XXS_GRID / KSIGNS"
+
+' Balanced Tiered Layout
+GgufQ4_0Block -[hidden]right-> GgufQ8_0Block
+GgufQ8_0Block -[hidden]right-> GgufIq4NlBlock
+
+GgufQ4_0Block -[hidden]down-> GgufQ4KBlock
+GgufQ8_0Block -[hidden]down-> GgufQ5KBlock
+GgufIq4NlBlock -[hidden]down-> GgufQ6KBlock
+GgufQ4KBlock -[hidden]right-> GgufQ5KBlock
+GgufQ5KBlock -[hidden]right-> GgufQ6KBlock
+GgufQ6KBlock -[hidden]right-> GgufIq2XxsBlock
+
+GgufQ4KBlock -[hidden]down-> GgufScaleUnpacker
+GgufQ6KBlock -[hidden]down-> GgufCodecError
+GgufScaleUnpacker -[hidden]right-> GgufCodecError
+
+legend bottom
+  **Class 007 Invariants (crates/synop-dtype/src/quant/gguf.rs — 10 Concrete Types, #![no_std], 0 Deps)**
+  • **Gate 0 Anti-E0793 Pattern**: All 7 GGUF wire blocks are repr(transparent) [u8; N] (align = 1, 0 repr(packed), 0 unsafe), using explicit from_le_bytes/to_le_bytes for mmap & big-endian safety.
+  • **Exact GGML Wire Fidelity**: Q4_0/IQ4_NL use split-half nibbles (low->0..16, high->16..32); Q5_K places qh[32] before qs[128]; Q6_K places d: F16 at trailing [208..210]; IQ2_XXS uses d*(0.5+(aux>>28))*0.25 & provides greedy encode_array_greedy (all 17 codecs symmetric).
+  • **Zero-Adapter Registry Parity**: Each block defines a const ZEROED singleton (666B .rodata total) implementing QuantCodecPair (009) directly with zero wrapper types.
+endlegend
+
+@enduml

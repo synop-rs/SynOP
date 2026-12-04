@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **3 / 206 Complete (`001`–`003` Done & Visually Verified · Part 1 Batch 2 `004`–`006` In Deep Review; Gate 0 Frozen)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — `001`–`003` Complete)** → State/Activity (2)
+> **Status**: **36 / 206 Complete (Part 1 `001`–`036` 100% Complete & Visually Verified · Legacy `01-dtype-and-quantization` Retired · Next: Part 2 `037`–`050`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Part 1 `001`–`036` Complete)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -59,8 +59,8 @@
 
 | Part | 크레이트 / 영역 | 번호 범위 | 총 장수 | 총 타입 | 상태 |
 | :---: | :--- | :---: | :---: | :---: | :---: |
-| **Part 1** | Foundation (`synop-dtype` · `synop-opschema` · `macros` · `xtask`) | `001`–`036` | 36 | 303 | `3/36` 완료 (`001`–`003`) · Batch 2 (`004`–`006`) 검토 중 |
-| **Part 2** | L0 HAL Part 1 (`synop-hal::{pal, cpu}`) | `037`–`050` | 14 | 131 | 대기 |
+| **Part 1** | Foundation (`synop-dtype` · `synop-opschema` · `macros` · `xtask`) | `001`–`036` | 36 | 305 | ✅ `36/36` 완료 (100%) |
+| **Part 2** | L0 HAL Part 1 (`synop-hal::{pal, cpu}`) | `037`–`050` | 14 | 131 | 다음 예정 |
 | **Part 3** | L0 HAL Part 2 (`synop-hal::{core, sync, registry, accel, coll}`) | `051`–`071` | 21 | 198 | 대기 |
 | **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 191 | 대기 |
 | **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | 대기 |
@@ -69,48 +69,48 @@
 | **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 대기 |
 | **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 대기 |
 | **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,870** | **Catalog Frozen** |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,872** | **`36/206` 완료 (Part 1 100%)** |
 
-### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장)
+### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
 | **001** | [`001-dtype-storage-format-and-abi-tags`](diagrams/06-class/puml/001-dtype-storage-format-and-abi-tags.puml) ([PNG](diagrams/06-class/rendered/001-dtype-storage-format-and-abi-tags.png)) | `crates/synop-dtype/src/format.rs` | 9 | ✅ 완료 |
 | **002** | [`002-dtype-softfloat-engine-and-philox`](diagrams/06-class/puml/002-dtype-softfloat-engine-and-philox.puml) ([PNG](diagrams/06-class/rendered/002-dtype-softfloat-engine-and-philox.png)) | `crates/synop-dtype/src/softfloat.rs` | 10 | ✅ 완료 |
 | **003** | [`003-dtype-standard-floats-and-complex`](diagrams/06-class/puml/003-dtype-standard-floats-and-complex.puml) ([PNG](diagrams/06-class/rendered/003-dtype-standard-floats-and-complex.png)) | `crates/synop-dtype/src/scalar.rs` | 8 | ✅ 완료 |
-| **004** | `004-dtype-fp8-nine-variant-wrappers` | `crates/synop-dtype/src/fp8.rs` | 10 | 🔍 검토 중 |
-| **005** | `005-dtype-bitpacked1-and-surrogate` | `crates/synop-dtype/src/bitpacked.rs` | 7 | 🔍 검토 중 |
-| **006** | `006-dtype-quant-spec-alignment-and-amax` | `crates/synop-dtype/src/quant/spec.rs` | 10 | 🔍 검토 중 |
-| **007** | `007-dtype-gguf-block-codecs` | `crates/synop-dtype/src/quant/gguf.rs` | 10 | 예정 |
-| **008** | `008-dtype-ocp-mx-nvfp4-and-subbyte-codecs` | `crates/synop-dtype/src/quant/microscaling.rs` | 9 | 예정 |
-| **009** | `009-dtype-weight-only-and-codec-pair` | `crates/synop-dtype/src/quant/weight_only.rs` | 8 | 예정 |
-| **010** | `010-opschema-descriptor-flags-and-core-slot` | `crates/synop-opschema/src/descriptor.rs` | 9 | 예정 |
-| **011** | `011-opschema-canonical-handles-and-symdim` | `crates/synop-opschema/src/handles.rs` | 8 | 예정 |
-| **012** | `012-opschema-opmeta-layout-and-specs` | `crates/synop-opschema/src/meta.rs` | 10 | 예정 |
-| **013** | `013-opschema-five-axis-policy-and-exec-ctx` | `crates/synop-opschema/src/policy.rs` | 9 | 예정 |
-| **014** | `014-opschema-ops-eltwise` | `crates/synop-opschema/src/ops/eltwise.rs` | 9 | 예정 |
-| **015** | `015-opschema-ops-reduce` | `crates/synop-opschema/src/ops/reduce.rs` | 8 | 예정 |
-| **016** | `016-opschema-ops-linalg` | `crates/synop-opschema/src/ops/linalg.rs` | 9 | 예정 |
-| **017** | `017-opschema-ops-quant` | `crates/synop-opschema/src/ops/quant.rs` | 8 | 예정 |
-| **018** | `018-opschema-ops-control-and-comm` | `crates/synop-opschema/src/ops/control.rs` | 10 | 예정 |
-| **019** | `019-opschema-ops-view` | `crates/synop-opschema/src/ops/view.rs` | 8 | 예정 |
-| **020** | `020-opschema-ops-sparse-graph` | `crates/synop-opschema/src/ops/sparse_graph.rs` | 10 | 예정 |
-| **021** | `021-opschema-ops-spatial-index` | `crates/synop-opschema/src/ops/spatial_index.rs` | 7 | 예정 |
-| **022** | `022-opschema-ops-deformable` | `crates/synop-opschema/src/ops/deformable.rs` | 8 | 예정 |
-| **023** | `023-opschema-ops-event-driven` | `crates/synop-opschema/src/ops/event_driven.rs` | 7 | 예정 |
-| **024** | `024-opschema-ops-spectral` | `crates/synop-opschema/src/ops/spectral.rs` | 8 | 예정 |
-| **025** | `025-opschema-ops-temporal-scan` | `crates/synop-opschema/src/ops/temporal_scan.rs` | 8 | 예정 |
-| **026** | `026-opschema-ops-scan-sort` | `crates/synop-opschema/src/ops/scan_sort.rs` | 8 | 예정 |
-| **027** | `027-opschema-ops-ragged-embed` | `crates/synop-opschema/src/ops/ragged_embed.rs` | 7 | 예정 |
-| **028** | `028-opschema-macros-ast` | `crates/synop-opschema-macros/src/ast.rs` | 9 | 예정 |
-| **029** | `029-opschema-macros-validator` | `crates/synop-opschema-macros/src/validate.rs` | 8 | 예정 |
-| **030** | `030-opschema-macros-emitter` | `crates/synop-opschema-macros/src/emit.rs` | 8 | 예정 |
-| **031** | `031-xtask-codegen-runner` | `xtask/src/codegen/runner.rs` | 8 | 예정 |
-| **032** | `032-xtask-codegen-c99-and-abi-linter` | `xtask/src/codegen/c99.rs` | 8 | 예정 |
-| **033** | `033-xtask-codegen-cpp20` | `xtask/src/codegen/cpp20.rs` | 7 | 예정 |
-| **034** | `034-xtask-codegen-python` | `xtask/src/codegen/python.rs` | 8 | 예정 |
-| **035** | `035-xtask-codegen-java-panama` | `xtask/src/codegen/java.rs` | 7 | 예정 |
-| **036** | `036-xtask-codegen-typescript-napi-web` | `xtask/src/codegen/typescript.rs` | 8 | 예정 |
+| **004** | [`004-dtype-fp8-nine-variant-wrappers`](diagrams/06-class/puml/004-dtype-fp8-nine-variant-wrappers.puml) ([PNG](diagrams/06-class/rendered/004-dtype-fp8-nine-variant-wrappers.png)) | `crates/synop-dtype/src/fp8.rs` | 10 | ✅ 완료 |
+| **005** | [`005-dtype-bitpacked1-and-surrogate`](diagrams/06-class/puml/005-dtype-bitpacked1-and-surrogate.puml) ([PNG](diagrams/06-class/rendered/005-dtype-bitpacked1-and-surrogate.png)) | `crates/synop-dtype/src/bitpacked.rs` | 7 | ✅ 완료 |
+| **006** | [`006-dtype-quant-spec-alignment-and-amax`](diagrams/06-class/puml/006-dtype-quant-spec-alignment-and-amax.puml) ([PNG](diagrams/06-class/rendered/006-dtype-quant-spec-alignment-and-amax.png)) | `crates/synop-dtype/src/quant/spec.rs` | 10 | ✅ 완료 |
+| **007** | [`007-dtype-gguf-block-codecs`](diagrams/06-class/puml/007-dtype-gguf-block-codecs.puml) ([PNG](diagrams/06-class/rendered/007-dtype-gguf-block-codecs.png)) | `crates/synop-dtype/src/quant/gguf.rs` | 10 | ✅ 완료 |
+| **008** | [`008-dtype-ocp-mx-nvfp4-and-subbyte-codecs`](diagrams/06-class/puml/008-dtype-ocp-mx-nvfp4-and-subbyte-codecs.puml) ([PNG](diagrams/06-class/rendered/008-dtype-ocp-mx-nvfp4-and-subbyte-codecs.png)) | `crates/synop-dtype/src/quant/microscaling.rs` | 9 | ✅ 완료 |
+| **009** | [`009-dtype-weight-only-and-codec-pair`](diagrams/06-class/puml/009-dtype-weight-only-and-codec-pair.puml) ([PNG](diagrams/06-class/rendered/009-dtype-weight-only-and-codec-pair.png)) | `crates/synop-dtype/src/quant/weight_only.rs` | 8 | ✅ 완료 |
+| **010** | [`010-opschema-descriptor-flags-and-core-slot`](diagrams/06-class/puml/010-opschema-descriptor-flags-and-core-slot.puml) ([PNG](diagrams/06-class/rendered/010-opschema-descriptor-flags-and-core-slot.png)) | `crates/synop-opschema/src/descriptor.rs` | 9 | ✅ 완료 |
+| **011** | [`011-opschema-canonical-handles-and-symdim`](diagrams/06-class/puml/011-opschema-canonical-handles-and-symdim.puml) ([PNG](diagrams/06-class/rendered/011-opschema-canonical-handles-and-symdim.png)) | `crates/synop-opschema/src/handles.rs` | 9 | ✅ 완료 |
+| **012** | [`012-opschema-opmeta-layout-and-specs`](diagrams/06-class/puml/012-opschema-opmeta-layout-and-specs.puml) ([PNG](diagrams/06-class/rendered/012-opschema-opmeta-layout-and-specs.png)) | `crates/synop-opschema/src/meta.rs` | 10 | ✅ 완료 |
+| **013** | [`013-opschema-five-axis-policy-and-exec-ctx`](diagrams/06-class/puml/013-opschema-five-axis-policy-and-exec-ctx.puml) ([PNG](diagrams/06-class/rendered/013-opschema-five-axis-policy-and-exec-ctx.png)) | `crates/synop-opschema/src/policy.rs` | 9 | ✅ 완료 |
+| **014** | [`014-opschema-ops-eltwise`](diagrams/06-class/puml/014-opschema-ops-eltwise.puml) ([PNG](diagrams/06-class/rendered/014-opschema-ops-eltwise.png)) | `crates/synop-opschema/src/ops/eltwise.rs` | 9 | ✅ 완료 |
+| **015** | [`015-opschema-ops-reduce`](diagrams/06-class/puml/015-opschema-ops-reduce.puml) ([PNG](diagrams/06-class/rendered/015-opschema-ops-reduce.png)) | `crates/synop-opschema/src/ops/reduce.rs` | 8 | ✅ 완료 |
+| **016** | [`016-opschema-ops-linalg`](diagrams/06-class/puml/016-opschema-ops-linalg.puml) ([PNG](diagrams/06-class/rendered/016-opschema-ops-linalg.png)) | `crates/synop-opschema/src/ops/linalg.rs` | 9 | ✅ 완료 |
+| **017** | [`017-opschema-ops-quant`](diagrams/06-class/puml/017-opschema-ops-quant.puml) ([PNG](diagrams/06-class/rendered/017-opschema-ops-quant.png)) | `crates/synop-opschema/src/ops/quant.rs` | 8 | ✅ 완료 |
+| **018** | [`018-opschema-ops-control-and-comm`](diagrams/06-class/puml/018-opschema-ops-control-and-comm.puml) ([PNG](diagrams/06-class/rendered/018-opschema-ops-control-and-comm.png)) | `crates/synop-opschema/src/ops/control.rs` | 10 | ✅ 완료 |
+| **019** | [`019-opschema-ops-view`](diagrams/06-class/puml/019-opschema-ops-view.puml) ([PNG](diagrams/06-class/rendered/019-opschema-ops-view.png)) | `crates/synop-opschema/src/ops/view.rs` | 8 | ✅ 완료 |
+| **020** | [`020-opschema-ops-sparse-graph`](diagrams/06-class/puml/020-opschema-ops-sparse-graph.puml) ([PNG](diagrams/06-class/rendered/020-opschema-ops-sparse-graph.png)) | `crates/synop-opschema/src/ops/sparse_graph.rs` | 11 | ✅ 완료 |
+| **021** | [`021-opschema-ops-spatial-index`](diagrams/06-class/puml/021-opschema-ops-spatial-index.puml) ([PNG](diagrams/06-class/rendered/021-opschema-ops-spatial-index.png)) | `crates/synop-opschema/src/ops/spatial_index.rs` | 7 | ✅ 완료 |
+| **022** | [`022-opschema-ops-deformable`](diagrams/06-class/puml/022-opschema-ops-deformable.puml) ([PNG](diagrams/06-class/rendered/022-opschema-ops-deformable.png)) | `crates/synop-opschema/src/ops/deformable.rs` | 8 | ✅ 완료 |
+| **023** | [`023-opschema-ops-event-driven`](diagrams/06-class/puml/023-opschema-ops-event-driven.puml) ([PNG](diagrams/06-class/rendered/023-opschema-ops-event-driven.png)) | `crates/synop-opschema/src/ops/event_driven.rs` | 7 | ✅ 완료 |
+| **024** | [`024-opschema-ops-spectral`](diagrams/06-class/puml/024-opschema-ops-spectral.puml) ([PNG](diagrams/06-class/rendered/024-opschema-ops-spectral.png)) | `crates/synop-opschema/src/ops/spectral.rs` | 8 | ✅ 완료 |
+| **025** | [`025-opschema-ops-temporal-scan`](diagrams/06-class/puml/025-opschema-ops-temporal-scan.puml) ([PNG](diagrams/06-class/rendered/025-opschema-ops-temporal-scan.png)) | `crates/synop-opschema/src/ops/temporal_scan.rs` | 8 | ✅ 완료 |
+| **026** | [`026-opschema-ops-scan-sort`](diagrams/06-class/puml/026-opschema-ops-scan-sort.puml) ([PNG](diagrams/06-class/rendered/026-opschema-ops-scan-sort.png)) | `crates/synop-opschema/src/ops/scan_sort.rs` | 8 | ✅ 완료 |
+| **027** | [`027-opschema-ops-ragged-embed`](diagrams/06-class/puml/027-opschema-ops-ragged-embed.puml) ([PNG](diagrams/06-class/rendered/027-opschema-ops-ragged-embed.png)) | `crates/synop-opschema/src/ops/ragged_embed.rs` | 7 | ✅ 완료 |
+| **028** | [`028-opschema-macros-ast`](diagrams/06-class/puml/028-opschema-macros-ast.puml) ([PNG](diagrams/06-class/rendered/028-opschema-macros-ast.png)) | `crates/synop-opschema-macros/src/ast.rs` | 9 | ✅ 완료 |
+| **029** | [`029-opschema-macros-validator`](diagrams/06-class/puml/029-opschema-macros-validator.puml) ([PNG](diagrams/06-class/rendered/029-opschema-macros-validator.png)) | `crates/synop-opschema-macros/src/validate.rs` | 8 | ✅ 완료 |
+| **030** | [`030-opschema-macros-emitter`](diagrams/06-class/puml/030-opschema-macros-emitter.puml) ([PNG](diagrams/06-class/rendered/030-opschema-macros-emitter.png)) | `crates/synop-opschema-macros/src/emit.rs` | 8 | ✅ 완료 |
+| **031** | [`031-xtask-codegen-runner`](diagrams/06-class/puml/031-xtask-codegen-runner.puml) ([PNG](diagrams/06-class/rendered/031-xtask-codegen-runner.png)) | `xtask/src/codegen/runner.rs` | 8 | ✅ 완료 |
+| **032** | [`032-xtask-codegen-c99-and-abi-linter`](diagrams/06-class/puml/032-xtask-codegen-c99-and-abi-linter.puml) ([PNG](diagrams/06-class/rendered/032-xtask-codegen-c99-and-abi-linter.png)) | `xtask/src/codegen/c99.rs` | 8 | ✅ 완료 |
+| **033** | [`033-xtask-codegen-cpp20`](diagrams/06-class/puml/033-xtask-codegen-cpp20.puml) ([PNG](diagrams/06-class/rendered/033-xtask-codegen-cpp20.png)) | `xtask/src/codegen/cpp20.rs` | 7 | ✅ 완료 |
+| **034** | [`034-xtask-codegen-python`](diagrams/06-class/puml/034-xtask-codegen-python.puml) ([PNG](diagrams/06-class/rendered/034-xtask-codegen-python.png)) | `xtask/src/codegen/python.rs` | 8 | ✅ 완료 |
+| **035** | [`035-xtask-codegen-java-panama`](diagrams/06-class/puml/035-xtask-codegen-java-panama.puml) ([PNG](diagrams/06-class/rendered/035-xtask-codegen-java-panama.png)) | `xtask/src/codegen/java.rs` | 7 | ✅ 완료 |
+| **036** | [`036-xtask-codegen-typescript-napi-web`](diagrams/06-class/puml/036-xtask-codegen-typescript-napi-web.puml) ([PNG](diagrams/06-class/rendered/036-xtask-codegen-typescript-napi-web.png)) | `xtask/src/codegen/typescript.rs` | 8 | ✅ 완료 |
 
 ### Part 2 — L0 HAL Part 1: 3-OS PAL & Parallel CPU (`037`–`050`, 14장)
 
@@ -333,11 +333,17 @@
 
 | 기존 레거시 파일 (`diagrams/06-class/puml/`) | 승계·분해 대상 (`06-class` 신규 번호) |
 | :--- | :--- |
-| [01-dtype-and-quantization.puml](diagrams/06-class/puml/01-dtype-and-quantization.puml) | **Part 1 `001`–`009`** (`synop-dtype` 9종: `CompactFloatSpec` 8B `StorageFormat`, `BitPacked1` 1급화, 9종 FP8, GGUF/MXFP/NVFP4/WeightOnly 코덱 분리, `BlockAlignmentGuard`)로 승격 교체 예정 |
+| `01-dtype-and-quantization.puml` *(✅ 승계 완료·제거됨)* | **Part 1 `001`–`009`** (`synop-dtype` 9종 · 81타입: 8B 5-variant `StorageFormat`, 25종 `ScalarDType`, 9종 FP8+SWAR, 32× `BitPacked1`+`SurrogateEvaluator`, 17종 `QuantScheme`+`BlockAlignmentGuard`, 무-`E0793` GGUF/OCP MX/NVFP4/Weight-Only 코덱)로 정식 교체 완료 |
 | [02-inspect-platform-class.puml](diagrams/06-class/puml/02-inspect-platform-class.puml) | **Part 8 `142`–`154`** (`synop-inspect` 13종: Rust `AnalyzerPlugin` vs 56B `#[repr(C)] AnalyzerPluginVTable` 분리, `ActiveProbeSignature`, `GradSyncStage`, per-`PathId` `08::RematCostProfile`, `AllocTagRecord`)로 승격 교체 예정 |
 
 ---
 
 ## 5. 완료된 원자 클래스 엔지니어링 상세 (§5.1 ~)
 
-*(초저속 소배치 사전 검토 및 승인 완료 순서대로 `§5.1`부터 누적 기록한다. 현재 Part 1 Batch 1 `001`–`003` 코드 수준 시그니처 검토 진행 중.)*
+### §5.1 Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
+- **`crates/synop-dtype` (`001`–`009`, 9장 · 81타입, `#![no_std]`, 외부 의존성 0, `libm` 0)**:
+  - **8B `StorageFormat`(5-variant)**(`Dense(ScalarDType)` · `BlockQuantized(QuantScheme)` · `PackedSubByte(CompactFloatSpec)` · `BitPacked1` · `CustomFloat(CompactFloatSpec)`), 25종 `ScalarDType`(`U16` 포함, `0=INVALID`, `F8E4M3FN=32`), 32-bit 무손실 `CompactFloatSpec`(`4+6+12+4+6=32b`), 10속성 순수 정수 `FloatSpec` & `GenericSoftFloatEngine`(`qNaN=0x7FC0_0000`, `round_to_odd`), `Philox4x32_10`, `ScalarCodec`↔`ComplexScalar`(Zero-Copy `align(4)`/`align(8)`), 9종 FP8(`swar_has_nan_u64` + FNUZ `0x00`/`0x80` `Neg` 가드 + `E8M0FNU` `TiesAway`), 32× `BitPacked1` + 0-`libm` `SurrogateEvaluator`, 17종 `QuantScheme` + 4-variant `ScaleStorageMode` + `G1-Q1 BlockAlignmentGuard`, 무-`E0793` `[u8; N]` GGUF 7종, OCP MX/NVFP4/`PackedSubByte`, Fallible `QuantCodecPair` + `Nf4`/`Awq`/`Gptq`/`BitNet158`(`0x55` zero)를 완결하였다.
+- **`crates/synop-opschema` (`010`–`027`, 18장 · 153타입, `#![no_std]`, 유일 의존 `synop-dtype`)**:
+  - 정확 `64B align(64)` `OpDescriptor`, 14×256 16진수 `OpCode(u32)` 대역(`0x0001..=0x0DFF`, `OOT_BASE=0x8000`), `CoreOpTableView::pin_core_op_table()`, ARM64 TBI/MTE 안전 8B `SymDim`, `NonZeroU32` 핸들(`ShardingSpecId`/`PathId`/`AliasGroupId`) 및 공용 `RegionId`, `OpMeta`/`SymDimResolver` DIP, 피연산자별 `fp32_coord_operand_mask: u16`을 내장한 12B `FiveAxisNumericPolicy`, Rust↔C99 1:1 32B `ExecutionContext`(`scope_id`+`max_workspace_mib`), 88B `DeviceCapabilitiesSummary`, 6개 핵심 SSA 도메인(`014`–`019`)과 8개 `ADR-018`/`ADR-019` 도메인(`020`–`027`, `DegreeDispatchHint` 정식 enum, `[Option<NonZeroU32>; 4]`, non-`repr(C)` `Option<T>` 속성)을 완결하였다.
+- **`crates/synop-opschema-macros` & `xtask/src/codegen/` (`028`–`036`, 9장 · 71타입)**:
+  - 무상태 증분 안전 `define_opset!` 파서·검증기(`OpCodeRangePolicy`·`FlagCoherenceRule`·`SsaPurityRule`·`AbiStabilityRule`)·이미터(`E0084` 안전 `OpCodeEnumEmitter` + 전수 `SCHEMA_AST_RECORDS`)와 단일 AST 4-언어 + WASM 코드젠(`include/synop.{h,hpp}`, LP64+LLP64 이중 `clang -std=c99 -pedantic`, 무-raw-C99-`enum`, `≤512` 3-OS Export Map, `-fno-rtti -fno-exceptions` 8B C++20, PEP 703 `gil_used=false` Python, JDK 22 Panama FFM, Node-API v9 `napi-rs` + `ops-core` 전용 `@synop-rs/synop-web`)을 완결하였다.

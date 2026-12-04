@@ -1,0 +1,189 @@
+@startuml SynOP_Class_008_DType_OcpMx_Nvfp4_And_SubByte_Codecs
+title SynOP Class 008 — crates/synop-dtype/src/quant/microscaling.rs (6x OCP MX / NVFP4 ZST Codecs, PackedSubByteCodec & Split-Buffer View)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+' External Trait & Helpers Centered on Top
+class "softfloat::GenericSoftFloatEngine\n(002)" as EXT_ENG <<external, Pure Int SSOT>> #ECFDF5
+interface "weight_only::QuantCodecPair\n(009)" as EXT_QPAIR <<external, dyn trait>> #F0F9FF
+class "fp8::F8E8M0FNU / F8E4M3FN\n(004)" as EXT_FP8 <<external, 1B Scales>> #F8FAFC
+
+package "crates/synop-dtype/src/quant/microscaling.rs (#![no_std], 0 external deps, 0 libm)" #E2E8F0 {
+
+  ' Row 1: FP4 Family + Arbitrary Sub-Byte Generic Codec (3 cols)
+  class Mxfp4Codec <<rust, const, ZST, 0B, align(1)>> #ECFDF5 {
+    +{static} SCHEME = Mxfp4E2M1 | ELEM_SPEC = FP4_E2M1FN
+    +{static} BLOCK_ELEMS = 32 | BLOCK_DATA_BYTES = 16
+    +{static} EMAX_ELEM = 2 | MAX_ELEM_F32 = 6.0
+    .. LE adjacent nibbles: (q_2i & 0xF) | (q_2i+1 << 4) ..
+    --
+    +{static} compute_e8m0_scale(blk: &[f32; 32], ties_away: bool): F8E8M0FNU
+    +{static} encode_block(src: &[f32; 32], dst: &mut [u8; 16], rnd: RoundingMode, idx: u64): F8E8M0FNU
+    +{static} decode_block(src: &[u8; 16], s: F8E8M0FNU, dst: &mut [f32; 32])
+    +{static} encode_blocks(src: &[f32], d: &mut [u8], s: &mut [F8E8M0FNU], rnd: RoundingMode): Result<(), MicroscalingError>
+    +{static} decode_blocks(view: MicroscalingBlockView<'_>, dst: &mut [f32]): Result<(), MicroscalingError>
+    +{static} dot_f32_block(src: &[u8; 16], s: F8E8M0FNU, rhs: &[f32; 32]): f32
+  }
+
+  class Nvfp4TwoLevelCodec <<rust, const, ZST, 0B, align(1)>> #FEF9C3 {
+    +{static} SCHEME = Nvfp4E2M1 | ELEM_SPEC = FP4_E2M1FN
+    +{static} BLOCK_ELEMS = 16 | BLOCK_DATA_BYTES = 8
+    +{static} FP4_MAX = 6.0 | E4M3_MAX = 448.0 | RANGE = 2688.0
+    .. 2-level: F8E4M3FN/16e + F32 global (s_eff==0 guard) ..
+    --
+    +{static} compute_tensor_scale(src: &[f32]): Result<f32, MicroscalingError>
+    +{static} encode_blocks(src: &[f32], s_g: Option<f32>, d: &mut [u8], s: &mut [F8E4M3FN], rnd: RoundingMode): Result<f32, MicroscalingError>
+    +{static} decode_blocks(view: MicroscalingBlockView<'_>, dst: &mut [f32]): Result<(), MicroscalingError>
+    +{static} decode_block(src: &[u8; 8], s_blk: F8E4M3FN, s_g: f32, dst: &mut [f32; 16])
+    +{static} dot_f32_block(src: &[u8; 8], s_blk: F8E4M3FN, s_g: f32, rhs: &[f32; 16]): f32
+  }
+
+  class PackedSubByteCodec <<rust, value, repr(transparent), 4B, align(4)>> #FFFFFF {
+    -spec: CompactFloatSpec // validated 1 <= total_bits <= 7
+    .. gcd(w, 8) LSB-first bitstream (4b:2e/1B, 6b:4e/3B) ..
+    --
+    +{static} new(spec: CompactFloatSpec): Result<Self, MicroscalingError>
+    +{static} from_float_spec(spec: FloatSpec): Result<Self, MicroscalingError>
+    +compact_spec(self): CompactFloatSpec
+    +float_spec(self): FloatSpec
+    +bit_width(self): u8 | group_elements(self): usize | group_bytes(self): usize
+    +checked_packed_bytes(self, numel: usize): Result<usize, MicroscalingError>
+    +encode_slice(self, src: &[f32], dst: &mut [u8], rnd: RoundingMode): Result<(), MicroscalingError>
+    +decode_slice(self, src: &[u8], dst: &mut [f32]): Result<(), MicroscalingError>
+    +read_raw_bits_at(self, src: &[u8], idx: usize): Result<u8, MicroscalingError>
+    +write_raw_bits_at(self, dst: &mut [u8], idx: usize, raw: u8): Result<(), MicroscalingError>
+  }
+
+  ' Row 2: FP6 OCP MX Pair (2 cols)
+  class Mxfp6E2M3Codec <<rust, const, ZST, 0B, align(1)>> #ECFDF5 {
+    +{static} SCHEME = Mxfp6E2M3 | ELEM_SPEC = FP6_E2M3FN
+    +{static} BLOCK_ELEMS = 32 | BLOCK_DATA_BYTES = 24 | EMAX = 2 | MAX = 7.5
+    .. LSB-first 4 elems -> 3 bytes (8 groups/block) ..
+    --
+    +{static} pack_4_to_3(vals: [u8; 4]): [u8; 3]
+    +{static} unpack_3_to_4(bytes: [u8; 3]): [u8; 4]
+    +{static} compute_e8m0_scale(blk: &[f32; 32], ties_away: bool): F8E8M0FNU
+    +{static} encode_block(src: &[f32; 32], dst: &mut [u8; 24], rnd: RoundingMode, idx: u64): F8E8M0FNU
+    +{static} decode_block / encode_blocks / decode_blocks / dot_f32_block
+  }
+
+  class Mxfp6E3M2Codec <<rust, const, ZST, 0B, align(1)>> #ECFDF5 {
+    +{static} SCHEME = Mxfp6E3M2 | ELEM_SPEC = FP6_E3M2FN
+    +{static} BLOCK_ELEMS = 32 | BLOCK_DATA_BYTES = 24 | EMAX = 4 | MAX = 28.0
+    .. LSB-first 4 elems -> 3 bytes (8 groups/block) ..
+    --
+    +{static} pack_4_to_3(vals: [u8; 4]): [u8; 3]
+    +{static} unpack_3_to_4(bytes: [u8; 3]): [u8; 4]
+    +{static} compute_e8m0_scale(blk: &[f32; 32], ties_away: bool): F8E8M0FNU
+    +{static} encode_block(src: &[f32; 32], dst: &mut [u8; 24], rnd: RoundingMode, idx: u64): F8E8M0FNU
+    +{static} decode_block / encode_blocks / decode_blocks / dot_f32_block
+  }
+
+  ' Row 3: FP8 OCP MX Pair (2 cols)
+  class Mxfp8E4M3Codec <<rust, const, ZST, 0B, align(1)>> #ECFDF5 {
+    +{static} SCHEME = Mxfp8E4M3 | ELEM_SPEC = F8_E4M3FN
+    +{static} BLOCK_ELEMS = 32 | BLOCK_DATA_BYTES = 32 | EMAX = 8 | MAX = 448.0
+    --
+    +{static} compute_e8m0_scale(blk: &[f32; 32], ties_away: bool): F8E8M0FNU
+    +{static} encode_block(src: &[f32; 32], dst: &mut [u8; 32], rnd: RoundingMode, idx: u64): F8E8M0FNU
+    +{static} decode_block / encode_blocks / decode_blocks / dot_f32_block
+  }
+
+  class Mxfp8E5M2Codec <<rust, const, ZST, 0B, align(1)>> #ECFDF5 {
+    +{static} SCHEME = Mxfp8E5M2 | ELEM_SPEC = F8_E5M2
+    +{static} BLOCK_ELEMS = 32 | BLOCK_DATA_BYTES = 32 | EMAX = 15 | MAX = 57344.0
+    .. Preserves +-Inf at E8M0 = 0xFE (2^127) ..
+    --
+    +{static} compute_e8m0_scale(blk: &[f32; 32], ties_away: bool): F8E8M0FNU
+    +{static} encode_block(src: &[f32; 32], dst: &mut [u8; 32], rnd: RoundingMode, idx: u64): F8E8M0FNU
+    +{static} decode_block / encode_blocks / decode_blocks / dot_f32_block
+  }
+
+  ' Row 4: Zero-Copy Split-Buffer View & Error (2 cols)
+  class MicroscalingBlockView<'a> <<rust, view, Copy, <=7*usize>> #FEF9C3 {
+    +scheme: QuantScheme
+    +data: &'a [u8]
+    +primary_scales: &'a [u8]  // raw E8M0 or E4M3 (align 1)
+    +secondary_scale: Option<f32>  // Some(s_global) for Nvfp4
+    +num_blocks: usize
+    --
+    +{static} new_mx(scheme: QuantScheme, data: &'a [u8], scales: &'a [u8]): Result<Self, MicroscalingError>
+    +{static} new_nvfp4(data: &'a [u8], scales: &'a [u8], s_global: f32): Result<Self, MicroscalingError>
+    +num_elements(&self): usize
+    +block_data(&self, block_idx: usize): Result<&'a [u8], MicroscalingError>
+    +e8m0_scale(&self, block_idx: usize): Result<F8E8M0FNU, MicroscalingError>
+    +e4m3_scale(&self, block_idx: usize): Result<F8E4M3FN, MicroscalingError>
+    +slice_blocks(&self, start: usize, count: usize): Result<Self, MicroscalingError>
+  }
+
+  enum MicroscalingError <<rust, error, Copy, no_std>> #FEF2F2 {
+    {field} UnsupportedScheme(QuantScheme)
+    {field} NotSubByteSpec { total_bits: u8 }
+    {field} InvalidFloatSpec(SoftFloatError)
+    {field} UnalignedElementCount { align_elems: usize, actual: usize }
+    {field} DataBufferLenMismatch { expected: usize, actual: usize }
+    {field} ScaleBufferLenMismatch { expected: usize, actual: usize }
+    {field} MissingSecondaryScale { scheme: QuantScheme }
+    {field} UnexpectedSecondaryScale { scheme: QuantScheme }
+    {field} InvalidTensorScale { scale_bits: u32 }
+    {field} BlockIndexOutOfBounds { index: usize, num_blocks: usize }
+    {field} ByteSizeOverflow { numel: usize }
+  }
+}
+
+' Top External Positioning
+EXT_ENG -[hidden]right-> EXT_QPAIR
+EXT_QPAIR -[hidden]right-> EXT_FP8
+
+' Top-Down Trait Realization (External QuantCodecPair)
+EXT_QPAIR <|.. Mxfp4Codec
+EXT_QPAIR <|.. Nvfp4TwoLevelCodec
+EXT_QPAIR <|.. PackedSubByteCodec
+EXT_QPAIR <|.. Mxfp6E2M3Codec
+EXT_QPAIR <|.. Mxfp6E3M2Codec
+EXT_QPAIR <|.. Mxfp8E4M3Codec
+EXT_QPAIR <|.. Mxfp8E5M2Codec
+
+' External Collaborations (short clean top/side paths)
+EXT_ENG <.. Mxfp4Codec : "FP4 bit math"
+EXT_ENG <.. PackedSubByteCodec : "1..7b bit math"
+EXT_FP8 <.. Nvfp4TwoLevelCodec : "F8E4M3FN local"
+EXT_FP8 <.. Mxfp8E5M2Codec : "F8E8M0FNU"
+
+' Internal View & Error Relationships
+Mxfp4Codec ..> MicroscalingBlockView : "decode_blocks()"
+Nvfp4TwoLevelCodec ..> MicroscalingBlockView : "2-level view"
+Mxfp6E2M3Codec ..> MicroscalingBlockView : "decode_blocks()"
+Mxfp8E4M3Codec ..> MicroscalingBlockView : "decode_blocks()"
+MicroscalingBlockView ..> MicroscalingError : "len / bounds / G1-Q1"
+PackedSubByteCodec ..> MicroscalingError : "NotSubByte / align"
+
+' Compact 3x3 / 4-Row Layout (keeps width ~2400px << 4096px)
+Mxfp4Codec -[hidden]right-> Nvfp4TwoLevelCodec
+Nvfp4TwoLevelCodec -[hidden]right-> PackedSubByteCodec
+
+Mxfp4Codec -[hidden]down-> Mxfp6E2M3Codec
+Nvfp4TwoLevelCodec -[hidden]down-> Mxfp6E3M2Codec
+Mxfp6E2M3Codec -[hidden]right-> Mxfp6E3M2Codec
+
+Mxfp6E2M3Codec -[hidden]down-> Mxfp8E4M3Codec
+Mxfp6E3M2Codec -[hidden]down-> Mxfp8E5M2Codec
+Mxfp8E4M3Codec -[hidden]right-> Mxfp8E5M2Codec
+
+Mxfp8E4M3Codec -[hidden]down-> MicroscalingBlockView
+Mxfp8E5M2Codec -[hidden]down-> MicroscalingError
+MicroscalingBlockView -[hidden]right-> MicroscalingError
+
+legend bottom
+  **Class 008 Invariants (crates/synop-dtype/src/quant/microscaling.rs — 9 Concrete Types, #![no_std], 0 Deps)**
+  • **Canonical Unswizzled Split-Scale Buffers**: All 6 OCP MX / NVFP4 codecs are 0B ZSTs storing canonical unswizzled scales (cuBLASLt 32x4_4x4 scale swizzling lives in L1/L0 HAL); MicroscalingBlockView<'a>::slice_blocks provides G1-Q1 zero-copy sub-views.
+  • **E8M0 & NVFP4 Edge Guarantees**: All-zero MX block uses E8M0=0x00 (2^-127); any NaN sets E8M0=0xFF poisoning all 32 lanes to 0x7FC0_0000; Mxfp8E5M2 preserves +-Inf at 0xFE; Nvfp4 guards s_eff==0.0 against 0/0 NaN.
+  • **Arbitrary <8-Bit Packing**: PackedSubByteCodec (4B repr(transparent) CompactFloatSpec) computes exact gcd(bit_width, 8) packing periods (2b: 4e/1B, 4b: 2e/1B, 6b: 4e/3B, 3/5/7b: 8e/{3,5,7}B) with 0 libm.
+endlegend
+
+@enduml

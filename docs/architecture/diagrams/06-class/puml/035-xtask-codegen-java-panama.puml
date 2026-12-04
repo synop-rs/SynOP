@@ -1,0 +1,130 @@
+@startuml SynOP_Class_035_Xtask_Codegen_Java_Panama
+title SynOP Class 035 — xtask/src/codegen/java.rs (JDK 22+ Project Panama FFM Descriptors, StructLayouts & Fluent IR Builder)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+interface "runner::CodegenEmitter\n(031)" as EXT_EMITTER <<external, trait, Send + Sync>> #F0F9FF
+
+package "xtask/src/codegen/java.rs (bindings/synop-java/ JDK 22+ Project Panama FFM Codegen, 0 JNI)" #F3E8FF {
+
+  class JavaPanamaEmitter <<rust, emitter, target="java">> #FFFFFF {
+    +java_out_dir: PathBuf  // "bindings/synop-java/src/main/java/io/synop/ffm/generated"
+    +base_package: String   // "io.synop.ffm.generated"
+    +min_jdk_release: u16   // 22
+    +descriptor_emitter: PanamaDescriptorEmitter
+    +layout_emitter: PanamaMemoryLayoutEmitter
+    +record_emitter: JavaRecordReturnEmitter
+    +enum_emitter: JavaEnumEmitter
+    +ir_builder_emitter: JavaFluentIrBuilderEmitter
+    +type_mapper: JavaTypeMapper
+    --
+    +{static} new_default(): Self
+    +target_name(&self): &'static str
+    +emit(&self, catalog: &SchemaCatalogView): Result<Vec<GeneratedFile>, CodegenError>
+    +managed_rel_paths(&self, _catalog: &SchemaCatalogView): Vec<PathBuf>
+  }
+
+  class PanamaDescriptorEmitter <<rust, emitter, FunctionDescriptor & MethodHandle>> #FFFFFF {
+    +use_critical_for_trivial_queries: bool
+    .. Emits SynopFfmDescriptors.java (Linker.downcallHandle + SymbolLookup.findOrThrow) ..
+    --
+    +emit_symbol_descriptor(&self, sym: &AbiSymbolSpec, mapper, out: &mut String): Result<(), CodegenError>
+    +emit_descriptors_class(&self, package: &str, catalog, mapper): Result<String, CodegenError>
+  }
+
+  class PanamaMemoryLayoutEmitter <<rust, emitter, StructLayout & VarHandle>> #FEF9C3 {
+    +emit_static_offset_assertions: bool
+    +emit_arena_pin_helpers: bool
+    .. 1:1 C99 Byte-Offset Parity in SynopLayouts.java (static {} Assertions) ..
+    {field} SynopTensorDesc (256B) | SynopQuantBlockMeta (64B)
+    {field} SynopExternalDeleter (32B) | SynopExecutionContext (32B == 013 layout)
+    {field} SynopScalar (24B) | SynopEventToken (24B)
+    {field} MemoryLayout.paddingLayout(N) + Arena JVM_ARENA_PINNED (17::EDEL)
+    --
+    +emit_struct_layout(&self, spec: &AbiStructSpec, mapper, out: &mut String): Result<(), CodegenError>
+    +emit_layouts_class(&self, package: &str, catalog, mapper): Result<String, CodegenError>
+  }
+
+  class JavaRecordReturnEmitter <<rust, emitter, JDK 22 AutoCloseable record>> #FFFFFF {
+    +implement_auto_closeable: bool
+    .. Emits SynopOpOutputs.java (try-with-resources deterministic TensorHandle close) ..
+    --
+    +emit_record_for_op(&self, op: &OpSchemaAstRecord, mapper, out: &mut String): Option<String>
+    +emit_outputs_class(&self, package: &str, catalog, mapper): Result<String, CodegenError>
+  }
+
+  class JavaEnumEmitter <<rust, emitter, int abiTag() & O(1) Switch>> #FFFFFF {
+    +emit_fast_lookup_switch: bool
+    .. Emits SynopAbiEnums.java matching C99 typedef uint32_t constants ..
+    --
+    +emit_enum(&self, tag_enum: &AbiTagEnumSpec, out: &mut String): Result<(), CodegenError>
+    +emit_enums_class(&self, package: &str, catalog: &SchemaCatalogView): Result<String, CodegenError>
+  }
+
+  class JavaFluentIrBuilderEmitter <<rust, emitter, Fluent IR & @Reflect>> #FFFFFF {
+    +emit_babylon_reflect_hooks: bool
+    +emit_arena_scoped_overloads: bool
+    .. Emits SynopIrOps.java targeting O(1) synop_ir_emit_op + optional JDK Babylon @Reflect ..
+    --
+    +emit_ir_op_method(&self, op: &OpSchemaAstRecord, mapper, out: &mut String): Result<(), CodegenError>
+    +emit_ir_ops_class(&self, package: &str, catalog, mapper): Result<String, CodegenError>
+  }
+
+  class JavaTypeMapper <<rust, service, C99 / Schema → ValueLayout & Java>> #ECFDF5 {
+    +unsigned_u32_as_int: bool
+    --
+    +value_layout_expr(&self, c_type: &str): Result<String, CodegenError>
+    +java_carrier_type(&self, c_type: &str): Result<String, CodegenError>
+    +java_attr_type(&self, attr_ty: &SchemaAttrType): String
+    +java_return_type(&self, returns: &[ReturnSpec], record_name: Option<&str>): String
+    +{static} to_camel_case(snake: &str): String
+    +{static} to_pascal_case(snake: &str): String
+    +{static} sanitize_java_ident(name: &str): String
+  }
+}
+
+class "runner::SchemaCatalogView\n(ABI_STRUCT_SPECS & ABI_SYMBOL_SPECS — 031)" as EXT_CAT <<external, AST SSOT>> #F8FAFC
+class "c99::C99StructLayoutEmitter\n(1:1 C99 byte/offset parity — 032)" as EXT_C99 <<external, layout SSOT>> #F8FAFC
+
+' Top-down realization
+EXT_EMITTER <|.. JavaPanamaEmitter
+
+' Composition & collaborations
+JavaPanamaEmitter *-- PanamaDescriptorEmitter : "descriptor_emitter"
+JavaPanamaEmitter *-- PanamaMemoryLayoutEmitter : "layout_emitter"
+JavaPanamaEmitter *-- JavaRecordReturnEmitter : "record_emitter"
+JavaPanamaEmitter *-- JavaEnumEmitter : "enum_emitter"
+JavaPanamaEmitter *-- JavaFluentIrBuilderEmitter : "ir_builder_emitter"
+JavaPanamaEmitter *-- JavaTypeMapper : "type_mapper"
+
+JavaPanamaEmitter ..> EXT_CAT : "reads ABI & ops"
+PanamaDescriptorEmitter ..> JavaTypeMapper : "ValueLayout / carrier"
+PanamaMemoryLayoutEmitter ..> JavaTypeMapper : "field layouts"
+PanamaMemoryLayoutEmitter ..> EXT_C99 : "1:1 struct layout parity"
+JavaRecordReturnEmitter ..> JavaTypeMapper : "record fields"
+JavaFluentIrBuilderEmitter ..> JavaTypeMapper : "method params/returns"
+
+' Balanced 3-row layout (2-3 boxes wide -> crisp ~2500px width)
+EXT_EMITTER -[hidden]right-> EXT_CAT
+PanamaDescriptorEmitter -[hidden]right-> PanamaMemoryLayoutEmitter
+JavaRecordReturnEmitter -[hidden]right-> JavaFluentIrBuilderEmitter
+JavaEnumEmitter -[hidden]right-> JavaTypeMapper
+PanamaDescriptorEmitter -[hidden]down-> JavaRecordReturnEmitter
+PanamaMemoryLayoutEmitter -[hidden]down-> JavaFluentIrBuilderEmitter
+JavaRecordReturnEmitter -[hidden]down-> JavaEnumEmitter
+JavaFluentIrBuilderEmitter -[hidden]down-> JavaTypeMapper
+JavaTypeMapper -[hidden]right-> EXT_C99
+
+legend bottom
+  **Class 035 Invariants (xtask/src/codegen/java.rs — 7 Concrete Types, bindings/synop-java/ JDK 22+ Panama FFM)**
+  • **Zero JNI / Zero sun.misc.Unsafe**: Emits 5 files under bindings/synop-java/src/main/java/io/synop/ffm/generated/ (SynopFfmDescriptors, SynopLayouts, SynopAbiEnums, SynopOpOutputs, SynopIrOps), verified by javac ~--release 22 -Xlint:all -Werror.
+  • **Exact C99 Byte-Offset Parity**: PanamaMemoryLayoutEmitter emits static {} assertions (throwing ExceptionInInitializerError on mismatch) matching 032 & 013::ExecutionContext 32B layout (precision@0.._reserved@28) + Arena JVM_ARENA_PINNED (17::EDEL).
+  • **Deterministic Ownership & IR Capture**: Multi-return ops emit immutable JDK 22 record types implementing AutoCloseable (try-with-resources); JavaFluentIrBuilderEmitter targets O(1) synop_ir_emit_op with optional JDK Babylon @Reflect metadata.
+endlegend
+
+@enduml

@@ -1,0 +1,137 @@
+@startuml SynOP_Class_034_Xtask_Codegen_Python
+title SynOP Class 034 — xtask/src/codegen/python.rs (Python PEP 703 Free-Threaded Stubs, PyO3 Dispatch & TracerTensor)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+interface "runner::CodegenEmitter\n(031)" as EXT_EMITTER <<external, trait, Send + Sync>> #F0F9FF
+
+package "xtask/src/codegen/python.rs (bindings/synop-py/ PEP 703 gil_used=false, .pyi Stubs & PyO3 Dispatch)" #F3E8FF {
+
+  class PythonStubEmitter <<rust, emitter, target="python">> #FFFFFF {
+    +ops_pyi_rel_path: PathBuf        // "bindings/synop-py/python/synop/_ops.pyi"
+    +dtypes_pyi_rel_path: PathBuf     // "bindings/synop-py/python/synop/_dtypes.pyi"
+    +pyo3_dispatch_rel_path: PathBuf  // "bindings/synop-py/src/generated_ops.rs"
+    +sig_builder: PyiSignatureBuilder
+    +pyo3_emitter: PyO3OpDispatchEmitter
+    +dtype_emitter: PyDTypeLiteralEmitter
+    +tracer_emitter: PyTracerOpEmitter
+    +doc_emitter: PyDocstringEmitter
+    +export_list: PyModuleExportList
+    +type_mapper: PythonTypeMapper
+    --
+    +{static} new_default(): Self
+    +target_name(&self): &'static str
+    +emit(&self, catalog: &SchemaCatalogView): Result<Vec<GeneratedFile>, CodegenError>
+    +managed_rel_paths(&self, _catalog: &SchemaCatalogView): Vec<PathBuf>
+  }
+
+  class PyiSignatureBuilder <<rust, emitter, PEP 484 & NamedTuple>> #FFFFFF {
+    +emit_tracer_overloads: bool
+    .. Emits @overload (Tensor / TracerTensor) & multi-return NamedTuple ..
+    --
+    +emit_named_tuple_return(&self, op, mapper, out: &mut String): Option<String>
+    +emit_op_stub(&self, op, mapper, doc_emitter, out: &mut String): Result<(), CodegenError>
+  }
+
+  class PyO3OpDispatchEmitter <<rust, emitter, PEP 703 allow_threads>> #FEF9C3 {
+    +gil_used: bool
+    +wrap_in_allow_threads: bool
+    .. PEP 703 #[pymodule(gil_used = false)] + symmetric py.allow_threads() ..
+    --
+    +emit_pyfunction(&self, op, mapper, out: &mut String): Result<(), CodegenError>
+    +emit_module_registration(&self, ops: &[&'static OpSchemaAstRecord], out: &mut String): Result<(), CodegenError>
+  }
+
+  class PyDTypeLiteralEmitter <<rust, emitter, 25x DType Literals>> #FFFFFF {
+    +emit_immortal_singleton_stubs: bool
+    .. DTypeName = Literal[25x], DTypeLike, StorageFormatName, DeviceKindName ..
+    --
+    +emit_dtype_literals(&self, catalog: &SchemaCatalogView, out: &mut String): Result<(), CodegenError>
+  }
+
+  class PyTracerOpEmitter <<rust, emitter, @synop.jit TracerTensor>> #FFFFFF {
+    +emit_readonly_view_overloads: bool
+    .. Binds to O(1) synop_ir_emit_op (0 PEP 523 frame hooks, 0 eager import numpy) ..
+    --
+    +emit_tracer_methods(&self, ops: &[&'static OpSchemaAstRecord], mapper, out: &mut String): Result<(), CodegenError>
+  }
+
+  class PyDocstringEmitter <<rust, emitter, PEP 257 & 5-Axis Notes>> #FFFFFF {
+    +max_line_width: usize
+    +include_numeric_policy_note: bool
+    .. Formats OpSchemaAstRecord::doc, ReturnSpec & FP32_COORD_REQUIRED / SURROGATE_ADJOINT ..
+    --
+    +format_op_docstring(&self, op: &OpSchemaAstRecord, indent: usize): String
+  }
+
+  class PyModuleExportList <<rust, value, ~__all~__ & Immortal Table>> #FEF9C3 {
+    {field} +gil_used: bool  // false (PEP 703)
+    +exported_symbols: Vec<String>
+    +named_tuple_types: Vec<String>
+    +immortal_singletons: Vec<String>
+    --
+    +{static} from_catalog(catalog: &SchemaCatalogView): Self
+    +emit_pyi_exports(&self, out: &mut String)
+    +emit_pyo3_immortal_table(&self, out: &mut String)
+  }
+
+  class PythonTypeMapper <<rust, service, Schema → .pyi / PyO3>> #ECFDF5 {
+    +support_sym_int_union: bool  // int | SymInt
+    --
+    +pyi_param_type(&self, param: &SchemaParamSpec, is_tracer: bool): String
+    +pyi_attr_type(&self, attr_ty: &SchemaAttrType): String
+    +pyi_return_type(&self, returns: &[ReturnSpec], named_tuple: Option<&str>, is_tracer: bool): String
+    +pyo3_extract_rust_type(&self, attr_ty: &SchemaAttrType): &'static str
+    +pyi_dtype_literal_name(&self, dtype: ScalarDType): &'static str
+    +{static} sanitize_python_ident(name: &str): String
+  }
+}
+
+class "runner::SchemaCatalogView\n(031)" as EXT_CAT <<external, AST SSOT>> #F8FAFC
+class "synop-dtype::ScalarDType\n(25 variants — 001)" as EXT_DTYPE <<external, 1B>> #F8FAFC
+
+' Top-down realization
+EXT_EMITTER <|.. PythonStubEmitter
+
+' Composition & dependencies
+PythonStubEmitter *-- PyiSignatureBuilder : "sig_builder"
+PythonStubEmitter *-- PyO3OpDispatchEmitter : "pyo3_emitter"
+PythonStubEmitter *-- PyDTypeLiteralEmitter : "dtype_emitter"
+PythonStubEmitter *-- PyTracerOpEmitter : "tracer_emitter"
+PythonStubEmitter *-- PyDocstringEmitter : "doc_emitter"
+PythonStubEmitter *-- PyModuleExportList : "export_list"
+PythonStubEmitter *-- PythonTypeMapper : "type_mapper"
+
+PythonStubEmitter ..> EXT_CAT : "1-pass emit"
+PyiSignatureBuilder ..> PythonTypeMapper : "maps params/returns"
+PyiSignatureBuilder ..> PyDocstringEmitter : "PEP 257 docstrings"
+PyO3OpDispatchEmitter ..> PythonTypeMapper : "pyo3_extract_rust_type()"
+PyTracerOpEmitter ..> PythonTypeMapper : "is_tracer = true"
+PythonTypeMapper ..> EXT_DTYPE : "pyi_dtype_literal_name()"
+PyDTypeLiteralEmitter ..> EXT_DTYPE : "25x Literal & singletons"
+
+' Balanced 3-row layout (max 3 boxes wide -> crisp & well below 4096px)
+EXT_EMITTER -[hidden]right-> EXT_CAT
+PyiSignatureBuilder -[hidden]right-> PyO3OpDispatchEmitter
+PyO3OpDispatchEmitter -[hidden]right-> PyTracerOpEmitter
+PyDocstringEmitter -[hidden]right-> PythonTypeMapper
+PythonTypeMapper -[hidden]right-> PyDTypeLiteralEmitter
+PyiSignatureBuilder -[hidden]down-> PyDocstringEmitter
+PyO3OpDispatchEmitter -[hidden]down-> PythonTypeMapper
+PyTracerOpEmitter -[hidden]down-> PyDTypeLiteralEmitter
+PyDocstringEmitter -[hidden]down-> PyModuleExportList
+PyModuleExportList -[hidden]right-> EXT_DTYPE
+
+legend bottom
+  **Class 034 Invariants (xtask/src/codegen/python.rs — 8 Concrete Types, bindings/synop-py/ Free-Threaded Python)**
+  • **PEP 703 Free-Threaded Native Support**: PyO3OpDispatchEmitter enforces #[pymodule(gil_used = false)] with symmetric py.allow_threads() around native compute & drop; PyModuleExportList emits IMMORTAL_DTYPE_NAMES for CPython 3.13t/3.14t immortalization.
+  • **Single-Pass .pyi + PyO3 Parity**: Emits bindings/synop-py/python/synop/{_ops.pyi,_dtypes.pyi} and bindings/synop-py/src/generated_ops.rs from SchemaCatalogView with PEP 484 @overload, NamedTuple multi-returns, int | SymInt shapes, and 5-axis numeric doc notes.
+  • **AST-Only @synop.jit Tracing**: PyTracerOpEmitter generates TracerTensor & ReadOnlyTensorView stubs lowering directly to O(1) synop_ir_emit_op (compatible with PythonAstControlFlowRewriter; 0 PEP 523 frame hooks, 0 eager import numpy).
+endlegend
+
+@enduml

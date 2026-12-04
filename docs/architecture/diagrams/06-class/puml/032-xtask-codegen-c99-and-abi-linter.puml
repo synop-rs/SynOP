@@ -1,0 +1,166 @@
+@startuml SynOP_Class_032_Xtask_Codegen_C99_And_Abi_Linter
+title SynOP Class 032 — xtask/src/codegen/c99.rs (C99 Golden Header, Zero-Enum Tags, 3-OS Export Maps & ABI Linter)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+interface "runner::CodegenEmitter\n(031)" as EXT_EMITTER <<external, trait, Send + Sync>> #F0F9FF
+
+package "xtask/src/codegen/c99.rs (Pure C99 include/synop.h, 3-OS Export Maps & 3-Rule ABI Linter)" #F3E8FF {
+
+  class C99HeaderEmitter <<rust, emitter, target="c99">> #FFFFFF {
+    +header_rel_path: PathBuf  // "include/synop.h"
+    +export_map_dir: PathBuf   // "crates/synop-ffi/abi"
+    +baseline_path: PathBuf    // "crates/synop-ffi/abi/synop_abi_baseline.json"
+    +typedef_emitter: C99TypedefEmitter
+    +struct_emitter: C99StructLayoutEmitter
+    +export_emitter: ExportMapEmitter
+    +linter: AbiLinter
+    --
+    +{static} new(baseline_path: PathBuf): Self
+    +emit_header_body(&self, catalog: &SchemaCatalogView): Result<String, CodegenError>
+    +target_name(&self): &'static str
+    +emit(&self, catalog: &SchemaCatalogView): Result<Vec<GeneratedFile>, CodegenError>
+    +managed_rel_paths(&self, catalog: &SchemaCatalogView): Vec<PathBuf>
+  }
+
+  class C99TypedefEmitter <<rust, emitter, Zero Raw C99 enum>> #FFFFFF {
+    +emit_hex_for_bitflags: bool
+    .. Emits typedef uint32_t/uint64_t + #define ONLY ..
+    --
+    +emit_tag_typedef(&self, tag_enum: &AbiTagEnumSpec, out: &mut String): Result<(), CodegenError>
+    +emit_all_typedefs(&self, catalog: &SchemaCatalogView, out: &mut String): Result<(), CodegenError>
+    +emit_opaque_handles(&self, out: &mut String)
+    +{static} assert_zero_raw_c_enums(header_src: &str): Result<(), CodegenError>
+  }
+
+  class C99StructLayoutEmitter <<rust, emitter, Fixed-Width repr(C)>> #FEF9C3 {
+    +emit_field_offset_asserts: bool
+    +require_64bit_pointer_assert: bool
+    .. Frozen Gate 0 Struct Byte Sizes (align 8, 0 pad) ..
+    +{static} TENSOR_DESC_BYTES: usize = 256
+    +{static} QUANT_BLOCK_META_BYTES: usize = 64
+    +{static} EXTERNAL_DELETER_BYTES: usize = 32
+    +{static} EXECUTION_CONTEXT_BYTES: usize = 32
+    +{static} SCALAR_BYTES: usize = 24
+    +{static} EVENT_TOKEN_BYTES: usize = 24
+    .. SynopExecutionContext (32B == 013::ExecutionContext 1:1) ..
+    {field} @0 precision:u8 | @1 denormal:u8 | @2 deterministic:u8 | @3 flags:u8
+    {field} @4 sm_carveout:u16 | @6 sdpa_pref:u8 | @7 _pad0:u8 | @8 probe_mask:u64
+    {field} @16 scope_id:u64 | @24 max_workspace_mib:u32 | @28 _reserved:[u8;4]
+    .. Projects Rust Option<T> IR attrs as (uint8_t has_x, T x) ..
+    --
+    +emit_static_assert_macro(&self, out: &mut String)
+    +emit_struct(&self, spec: &AbiStructSpec, out: &mut String): Result<(), CodegenError>
+    +emit_all_structs(&self, catalog: &SchemaCatalogView, out: &mut String): Result<(), CodegenError>
+  }
+
+  class ExportMapEmitter <<rust, emitter, 3-OS Parity ≤512>> #FFFFFF {
+    +library_name: String  // "libsynop"
+    +max_pe_ordinals: u16  // 512 hard cap
+    +{static} MAX_PE_ORDINALS: u16 = 512
+    --
+    +resolve_ordinals(&self, symbols, baseline: &AbiBaselineSnapshot): Result<BTreeMap<String, u16>, CodegenError>
+    +emit_linux_version_script(&self, symbols, rel_path: PathBuf): Result<GeneratedFile, CodegenError>
+    +emit_macos_exported_list(&self, symbols, rel_path: PathBuf): Result<GeneratedFile, CodegenError>
+    +emit_windows_def(&self, ordinals: &BTreeMap<String, u16>, rel_path: PathBuf): Result<GeneratedFile, CodegenError>
+  }
+
+  class AbiBaselineSnapshot <<rust, value, Frozen Git Lockfile>> #FEF9C3 {
+    +abi_major: u8
+    +abi_minor: u8
+    +abi_patch: u8
+    {field} +symbols: BTreeMap<String, (u16, String, String)>
+    +tag_discriminants: BTreeMap<String, BTreeMap<String, u64>>
+    {field} +struct_layouts: BTreeMap<String, (usize, usize, Vec<(String, usize, usize, String)>)>
+    --
+    +{static} load_from_file(path: &Path): Result<Self, CodegenError>
+    +{static} from_catalog(catalog: &SchemaCatalogView, ordinals): Self
+    +to_canonical_json(&self): String
+    +max_assigned_ordinal(&self): u16
+  }
+
+  class AbiLinter <<rust, validator, 3-Rule ABI Gate>> #ECFDF5 {
+    +max_pe_ordinals: u16  // 512
+    +forbid_l6_symbols_in_core: bool
+    +require_since_annotation: bool
+    --
+    +lint(&self, catalog, baseline, ordinals): Result<(), CodegenError>
+    +check_rule1_symbols_and_discriminants(&self, catalog, baseline, ordinals, violations)
+    +check_rule2_struct_layouts(&self, catalog, baseline, violations)
+    +check_rule3_ordinals_and_export_parity(&self, catalog, ordinals, violations)
+  }
+
+  enum AbiViolation <<rust, diagnostic, Eq>> #FEF2F2 {
+    {field} RemovedExportedSymbol { symbol, baseline_ordinal: u16, since }
+    {field} RenumberedPeOrdinal { symbol, expected: u16, actual: u16 }
+    {field} ChangedSymbolSignature { symbol, expected, actual }
+    {field} InvalidOrMissingSinceTag { symbol, raw_since }
+    {field} RemovedOrRenumberedDiscriminant { enum_name, constant, expected: u64, actual }
+    {field} StructSizeOrAlignRegression { struct_name, expected_size, actual_size, expected_align, actual_align }
+    {field} StructFieldOffsetRegression { struct_name, field_name, expected_offset, actual_offset }
+    {field} PeOrdinalCapExceeded { count: usize, cap: u16 }
+    {field} ExportMapParityMismatch { os_map: &'static str, missing, extra }
+    {field} ForbiddenL6SymbolInCoreDso { symbol: String }
+    {field} RawC99EnumForbidden { offending_line: String }
+  }
+
+  class C99VerifyConfig <<rust, config, Dual LP64 + LLP64 clang>> #ECFDF5 {
+    +clang_bin: PathBuf
+    +extra_include_dirs: Vec<PathBuf>
+    +target_triples: Vec<String>
+    +strict_pedantic_flags: Vec<String>
+    .. Default Dual Data-Model Triples ..
+    {field} LP64:  x86_64-unknown-linux-gnu
+    {field} LLP64: x86_64-pc-windows-msvc
+    {field} Flags: -std=c99 -Wall -Wextra -Werror -pedantic -fsyntax-only
+    --
+    +{static} default_strict(): Self
+    +build_command_args(&self, header_path: &Path, target: Option<&str>): Vec<String>
+  }
+}
+
+class "runner::SchemaCatalogView\n(ABI_STRUCT_SPECS & ABI_SYMBOL_SPECS\nin synop-opschema::schema_export — 031)" as EXT_CAT <<external, AST SSOT>> #F8FAFC
+class "synop-ffi::abi_types\n(const_assert! size/offset parity — 193)" as EXT_FFI <<external, cross-assert>> #F8FAFC
+
+' Top-down realization
+EXT_EMITTER <|.. C99HeaderEmitter
+
+' Composition & collaboration
+C99HeaderEmitter *-- C99TypedefEmitter : "typedef_emitter"
+C99HeaderEmitter *-- C99StructLayoutEmitter : "struct_emitter"
+C99HeaderEmitter *-- ExportMapEmitter : "export_emitter"
+C99HeaderEmitter *-- AbiLinter : "linter"
+C99HeaderEmitter ..> AbiBaselineSnapshot : "loads baseline"
+C99HeaderEmitter ..> EXT_CAT : "reads AST specs"
+
+ExportMapEmitter ..> AbiBaselineSnapshot : "preserves ordinals"
+AbiLinter ..> AbiBaselineSnapshot : "diffs against"
+AbiLinter ..> AbiViolation : "accumulates all"
+C99StructLayoutEmitter ..> EXT_FFI : "1:1 const_assert! parity"
+C99HeaderEmitter ..> C99VerifyConfig : "verified by clang"
+
+' Balanced 3-row layout (max 3 boxes wide -> well below 4096px)
+EXT_EMITTER -[hidden]right-> EXT_CAT
+C99TypedefEmitter -[hidden]right-> C99StructLayoutEmitter
+C99StructLayoutEmitter -[hidden]right-> ExportMapEmitter
+C99TypedefEmitter -[hidden]down-> AbiLinter
+C99StructLayoutEmitter -[hidden]down-> AbiBaselineSnapshot
+ExportMapEmitter -[hidden]down-> C99VerifyConfig
+AbiLinter -[hidden]right-> AbiBaselineSnapshot
+AbiBaselineSnapshot -[hidden]right-> C99VerifyConfig
+AbiLinter -[hidden]down-> AbiViolation
+AbiViolation -[hidden]right-> EXT_FFI
+
+legend bottom
+  **Class 032 Invariants (xtask/src/codegen/c99.rs — 8 Concrete Types, Canonical include/synop.h & 3-OS ABI Gatekeeper)**
+  • **Zero Raw C99 enum & Exact Fixed Layouts**: Emits typedef uint32_t/uint64_t + #define only; SynopTensorDesc(256B), SynopQuantBlockMeta(64B), SynopExternalDeleter(32B), SynopExecutionContext(32B — 1:1 with 013::ExecutionContext), SynopScalar(24B), SynopEventToken(24B) verified via SYNOP_STATIC_ASSERT & 193::synop-ffi const_assert!.
+  • **Option<T> Projection & 3-OS Export Parity**: Non-#[repr(C)] Rust Option<T> IR attr structs project to C99 (uint8_t has_x, T x) pairs; ExportMapEmitter enforces ≤ 512 PE ordinals & 1:1 parity across libsynop.map (Linux), libsynop.exp (macOS _), and libsynop.def (Windows @N) with 0 L6 symbols in core DSO.
+  • **Dual Data-Model Verification**: C99VerifyConfig compiles include/synop.h under BOTH LP64 (x86_64-unknown-linux-gnu) and LLP64 (x86_64-pc-windows-msvc) with clang -std=c99 -Wall -Wextra -Werror -pedantic -fsyntax-only.
+endlegend
+
+@enduml

@@ -1,0 +1,183 @@
+@startuml SynOP_Class_013_OpSchema_FiveAxis_Policy_And_ExecCtx
+title SynOP Class 013 — crates/synop-opschema/src/policy.rs (12B FiveAxisNumericPolicy, 32B ExecutionContext, 88B DeviceCapabilitiesSummary & 64B CompileContext)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+
+package "crates/synop-opschema/src/policy.rs (#![no_std], 0 alloc, 0 TLS, 0 synop-hal dep)" #DBEAFE {
+
+  class CompileContext <<rust, snapshot, <'a>, Copy, 64B, align(8)>> #ECFDF5 {
+    +exec: ExecutionContext  // 32B
+    +active_probe_sig: u64  // 8B (0 == 0.0% bypass)
+    +caps: &'a DeviceCapabilitiesSummary  // 8B (4B wasm32)
+    +eval_gen: u64  // 8B (EvalBoundaryTrigger gen)
+    +recompile_limits: (u16, u16)  // 4B (per_frame, accum)
+    +mode: ExecutionMode  // 1B
+    +stance: CompileStance  // 1B
+    --
+    +is_probe_bypass_armed(&self): bool
+    +is_lazy(&self): bool
+    +allows_recompile(&self, frame_count: u16, accum_count: u16): bool
+  }
+
+  class ExecutionContext <<c99, value, repr(C), EXACT 32B, align(8)>> #FEF9C3 {
+    +precision: PrecisionPolicy  // [0..1] 1B
+    +denormal: DenormalMode  // [1..2] 1B
+    +deterministic: bool  // [2..3] 1B (u8 ABI)
+    +flags: u8  // [3..4] 1B (FLAG_*)
+    +sm_carveout: u16  // [4..6] 2B
+    +sdpa_pref: SdpaBackendPref  // [6..7] 1B
+    +_pad0: u8  // [7..8] 1B zeroed
+    +probe_mask: u64  // [8..16] 8B (0 == 0.0% Probe bypass)
+    +scope_id: u64  // [16..24] 8B (nested scope guard)
+    +max_workspace_mib: u32  // [24..28] 4B (0 = default cap)
+    +_reserved: [u8; 4]  // [28..32] 4B zeroed
+    .. Flags & Default Preset ..
+    +{static} FLAG_ALLOW_TF32 = 1<<0 | ALLOW_REDUCED_PREC_RED = 1<<1
+    +{static} FLAG_STRICT_NAN_CHECK = 1<<2 | DEFAULT: Self
+    --
+    +is_probe_disabled(&self): bool
+    +with_precision(self, p: PrecisionPolicy): Self
+    +with_deterministic(self, d: bool): Self
+    +with_probe_mask(self, mask: u64): Self
+  }
+
+  class FiveAxisNumericPolicy <<rust, .rodata, repr(C), EXACT 12B, align(2)>> #FEF9C3 {
+    +input_promote_rule: u8  // [0..1] Axis 1 (PROMOTE_*)
+    +coord_and_aux_guard: u8  // [1..2] Axis 3 (GUARD_*)
+    +low_prec_allow_mask: u16  // [2..4] Axis 2 (ALLOW_*)
+    +fwd_accum_dtype: ScalarDType  // [4..5] Axis 4
+    +bwd_accum_dtype: ScalarDType  // [5..6] Axis 5
+    +min_reduce_dtype: ScalarDType  // [6..7] Axis 4 floor
+    +_pad: u8  // [7..8] zeroed
+    +fp32_coord_operand_mask: u16  // [8..10] operand bitmask >= FP32
+    +_pad2: [u8; 2]  // [10..12] zeroed
+    .. Axis Constants & Canonical .rodata Presets ..
+    +{static} PROMOTE_STANDARD = 0 | KEEP_FP32 = 1 | KEEP_COORD_FP32 = 2 | PRESERVE_EXACT = 3
+    +{static} ALLOW_NONE = 0 | ALLOW_F16..ALLOW_BITPACKED1 (bits 0..7)
+    +{static} GUARD_NONE = 0 | GUARD_FP32_COORD_REQUIRED = 1<<0
+    +{static} GUARD_NO_COMPLEX_DOWNCAST = 1<<1 | PRESERVE_EXACT_INT = 1<<2
+    +{static} STRICT_FP32 | DEFORMABLE_FP32_COORD | FP32_COORD_PINNED
+    --
+    +with_coord_operand_mask(self, mask: u16): Self
+    +is_coord_operand(&self, arg_index: u8): bool
+    +forbids_coord_quantization(&self): bool
+    +assert_valid_for_flags(&self, flags: OpFlags)
+    +validate_coord_dtype(&self, opcode: OpCode, arg_index: u8, actual: ScalarDType): Result<(), OpSchemaError>
+    +resolve_compute_dtype(&self, input: ScalarDType, exec: &ExecutionContext, is_coord_arg: bool): ScalarDType
+  }
+
+  class DeviceCapabilitiesSummary <<rust, value, repr(C), EXACT 88B, align(8), no_std>> #FEF9C3 {
+    +owner: DeviceHandle  // [0..8] 8B
+    +arch_code: u32  // [8..12] 4B (sm_90a / gfx942 / Apple9)
+    +arch_revision: u16  // [12..14] 2B
+    +warp_size: u16  // [14..16] 2B
+    +compute_unit_count: u32  // [16..20] 4B
+    +shared_mem_per_block_bytes: u32  // [20..24] 4B
+    +max_threads_per_block: u32  // [24..28] 4B
+    +l2_cache_bytes: u32  // [28..32] 4B
+    +vmm_granularity_bytes: u64  // [32..40] 8B
+    +total_memory_bytes: u64  // [40..48] 8B
+    +peak_mem_bandwidth_gbps: u32  // [48..52] 4B
+    +max_alignment_bytes: u16  // [52..54] 2B
+    +cache_line_bytes: u16  // [54..56] 2B
+    +native_dtypes_mask: u64  // [56..64] 8B
+    +tensor_core_dtypes_mask: u64  // [64..72] 8B
+    +quant_hw_mask: u32  // [72..76] 4B (QHW_*)
+    +compute_features: u32  // [76..80] 4B (CFEAT_*)
+    +memory_features: u32  // [80..84] 4B (MFEAT_*)
+    +collective_features: u32  // [84..88] 4B (COLL_*)
+    .. Feature Bit Constants ..
+    +{static} CFEAT_SDPA_FLASH | SCALED_GEMM | COOP_MATRIX | TMA | FP64_NATIVE
+    +{static} MFEAT_VMM | UMA | GRAPH_CAP | SYMM_MEM | RDMA
+    --
+    +supports_native_dtype(&self, dt: ScalarDType): bool
+    +supports_tensor_core(&self, dt: ScalarDType): bool
+    +has_sdpa_flash(&self): bool
+    +has_tma(&self): bool
+  }
+
+  enum CompileStance <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Default = 0  // default
+    StaticOnly = 1
+    NoRecompile = 2
+    ForceEager = 3
+  }
+
+  enum ExecutionMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Lazy = 0  // default
+    Eager = 1
+  }
+
+  enum DenormalMode <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Preserve = 0  // default
+    FlushToZero = 1
+  }
+
+  enum SdpaBackendPref <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    FlashAuto = 0  // default
+    FlashOnly = 1
+    MemEfficient = 2
+    MathExact = 3
+    FlexBlockSparse = 4
+  }
+
+  enum PrecisionPolicy <<rust, enum, repr(u8), 1B>> #FFFFFF {
+    Fp32Strict = 0  // default
+    Fp32Tf32 = 1
+    MixedFp16 = 2
+    MixedBf16 = 3
+    MixedFp8E4M3 = 4
+    MixedFp8Hybrid = 5
+    Fp64Strict = 6
+  }
+}
+
+' External references (aligned cleanly along bottom)
+class "handles::DeviceHandle\n(011)" as EXT_DEV <<external, 8B repr(C)>> #F8FAFC
+class "synop.h::SynopExecutionContext\n(032 C99 ABI)" as EXT_C99_CTX <<external, 1:1 32B Binary Match>> #F8FAFC
+class "synop_dtype::ScalarDType\n(001)" as EXT_DTYPE <<external, 1B>> #F8FAFC
+class "descriptor::OpCode, OpFlags &\nOpSchemaError (010)" as EXT_DESC <<external>> #F8FAFC
+
+' Ownership & Structural Relationships
+CompileContext *-right- ExecutionContext : "exec (32B)"
+CompileContext --> "1" DeviceCapabilitiesSummary : "caps: &'a"
+CompileContext *-- CompileStance : "stance (1B)"
+CompileContext *-- ExecutionMode : "mode (1B)"
+
+ExecutionContext *-- DenormalMode : "denormal [1..2]"
+ExecutionContext *-- SdpaBackendPref : "sdpa_pref [6..7]"
+ExecutionContext *-- PrecisionPolicy : "precision [0..1]"
+ExecutionContext <..> EXT_C99_CTX : "0-cost\nFFI layout"
+
+FiveAxisNumericPolicy .-left.> ExecutionContext : "resolve_compute_dtype()"
+FiveAxisNumericPolicy ..> PrecisionPolicy : "matches exec.precision"
+FiveAxisNumericPolicy *-- EXT_DTYPE : "fwd / bwd /\nmin_reduce"
+FiveAxisNumericPolicy ..> EXT_DESC : "assert_valid_for_flags() /\nvalidate_coord_dtype()"
+
+DeviceCapabilitiesSummary *-- EXT_DEV : "owner [0..8]"
+DeviceCapabilitiesSummary ..> EXT_DTYPE : "supports_native_dtype() /\nsupports_tensor_core()"
+
+' Layout balance
+CompileStance -[hidden]right-> DeviceCapabilitiesSummary
+DeviceCapabilitiesSummary -[hidden]right-> ExecutionMode
+ExecutionMode -[hidden]right-> DenormalMode
+DenormalMode -[hidden]right-> SdpaBackendPref
+SdpaBackendPref -[hidden]right-> PrecisionPolicy
+
+EXT_DEV -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_C99_CTX
+EXT_C99_CTX -[hidden]right-> EXT_DESC
+
+legend bottom
+  **Class 013 Invariants (crates/synop-opschema/src/policy.rs — 9 Concrete Types, #![no_std], 0 alloc, 0 TLS)**
+  • **Per-Operand FP32 Coord Pinning (12B Policy)**: FiveAxisNumericPolicy adds fp32_coord_operand_mask: u16 + _pad2: [u8; 2] (12B repr(C), align 2) with with_coord_operand_mask(u16) so DCNv4/MSDeformAttn/SpatialIndex pin coordinate slots >= FP32 while features stay BF16/FP8 (OpDescriptor holds an 8B &'static ptr -> 64B invariant).
+  • **Exact 32B C99 Binary Parity**: ExecutionContext (repr(C), 32B, align 8, 0 implicit pad) matches C99 SynopExecutionContext (032) byte-for-byte including scope_id(u64 @16) + max_workspace_mib(u32 @24) + _reserved([u8;4] @28); probe_mask == 0 guarantees 0.0% Probe overhead.
+  • **Acyclic 88B Capabilities & 1-Cache-Line CompileContext**: DeviceCapabilitiesSummary (88B no_std) lives here so CompileContext<'a> (64B, align 8) has 0 synop-hal dependency (GATE-01); L0 051::DeviceCapabilitiesTable embeds it alongside heap strings.
+endlegend
+
+@enduml
