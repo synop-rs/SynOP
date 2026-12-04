@@ -1,0 +1,73 @@
+@startuml SynOP_Sequence_42_Four_Language_Ffi_Abnormal_Lifetime_And_Thread_Race
+title SynOP Sequence 42 — 4-Language FFI Abnormal Lifetime & Cross-Thread Race Boundary (PEP 703 / Panama / N-API, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Python 3.14t No-GIL\n18::PyO3NoGilExt\n(PEP 703)" as PY #F3E8FF
+participant "Java Panama Host\n18::PanamaBridge\n(Early Arena.close)" as JV #FEF3C7
+participant "TypeScript / V8 GC\n18::NapiV9Bridge\n(Mid-Kernel Sweep)" as TS #FCE7F3
+participant "17::EDEL Unified\nFence Firewall" as EDEL #FEE2E2
+participant "05::DeviceDeferred\nFreeQueue (Stream 2)" as DFQ #DCFCE7
+
+== Phase 1: Host Pin Registration While GPU Stream 2 Active (tl = 7_420) ==
+
+EDEL -> DFQ : bind HalEventToken(Cuda:0, stream=2, tl=7_420, 24B Copy)
+note right of EDEL
+  Unified Pinned Guards Registered in 17::EDEL:
+  • PyBuffer (NEEDS_HOST_RUNTIME_ALIVE)
+  • JvmArenaPin (JVM_ARENA_PINNED)
+  • NapiRef (JS_BUFFER_PINNED)
+  Import err RAII auto-calls src->deleter(src) (02 D6)
+end note
+
+== Phase 2: Concurrent Abnormal Host Events Mid-Kernel (GPU Stream 2 Active) ==
+
+par PEP 703 Free-Threaded Cross-Thread Context & Exit Race (01 B10 / 02 D12)
+  PY -> PY : attr #[pymodule(gil_used = false)] +\nImmortal Dtype / DeviceType / Layout (0 refcount race)
+  PY -> PY : symmetric py.allow_threads() on Guard + Exec + Large Release
+  alt Cross-Thread ~__exit~__ Mismatch (ThreadId != ~__enter~__ ThreadId)
+    PY -> PY : reject TLS corruption (Explicit ~__enter~__/~__exit~__ RAII, 0 ~__del~__ TLS)
+  else Interpreter Shutdown While Stream 2 Active
+    PY -> EDEL : Py_IsInitialized() transitions to false
+  end
+else Java App Thread Calls Early Arena.close() Mid-Kernel
+  JV -> EDEL : arena.close() while Cuda:0 Stream 2 (tl = 7_420) reads MemorySegment
+  EDEL --> JV : JVM_ARENA_PINNED active -> BLOCK premature off-heap unmap
+else V8 / JSC GC Sweeps Unreferenced JS Wrapper Mid-Kernel
+  TS -> EDEL : GC sweeps JS ArrayBuffer wrapper (compute on 02::IsolatedWorkStealingPool + Stream 2)
+  EDEL --> TS : napi_ref (JS_BUFFER_PINNED) pins backing (0 event-loop block, 0 UAF)
+end
+
+== Phase 3: Post-Fence Unified Release via 05::DeviceDeferredFreeQueue (0 UAF / 0 Deadlock) ==
+
+DFQ -> DFQ : GPU Stream 2 completes ->\nHalEventToken(tl >= 7_420) signaled
+DFQ -> EDEL : release pinned host guards batch (uaf_deadlock_count = 0)
+
+critical Shutdown-Safe Post-Fence Host Pin Teardown
+  alt Python Runtime Alive (Py_IsInitialized() == true)
+    EDEL -> PY : invoke PyBuffer_Release safely
+  else Python Shutting Down (Py_IsInitialized() == false, 02 D12)
+    EDEL -> EDEL : skip PyBuffer_Release (0 Exit Crash)
+  end
+  EDEL -> JV : release JVM_ARENA_PINNED -> Arena unmap completes safely
+  alt JS Environment Alive (env_alive == true)
+    EDEL -> TS : post-fence tsfn -> napi_delete_reference(napi_ref)
+  else JS Worker / Process Terminated (env_alive == false)
+    EDEL -> EDEL : skip napi_delete_reference safely
+  end
+end
+
+legend bottom
+  **Sequence 42 Invariants (Interop-2 18::PY/JV/TS + 17::EDEL + L1 05::DFQ — ADR-015 / 01 B10 / 02 D4..D12)**
+  • **PEP 703 Free-Threaded Safety (01 B10)**: Immortal singletons, symmetric **py.allow_threads()**, **ThreadId**-checked **~__enter~__/~__exit~__** RAII (**0 ~__del~__** TLS), and **Py_IsInitialized()** guard seal races.
+  • **Java Panama Early close() Seal**: **JVM_ARENA_PINNED** in **17::EDEL** blocks premature off-heap unmap until **HalEventToken(Cuda:0, stream=2, tl=7_420)** signals.
+  • **TypeScript GC Sweep & Exit Seal**: **napi_ref (JS_BUFFER_PINNED)** pins the **ArrayBuffer** during async execution and releases via post-fence **tsfn** only when **env_alive == true**.
+endlegend
+
+@enduml

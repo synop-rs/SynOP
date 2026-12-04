@@ -1,0 +1,74 @@
+@startuml SynOP_Sequence_60_Implicit_Ode_Adjoint_Deq_Continuous_And_Kth_Pinn
+title SynOP Sequence 60 — ImplicitAndOdeAdjoint 3-Mode (Anderson DEQ IFT GMRES, O(1) Reverse Adjoint ODE & Zero-Break k-th Order PINN, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "SciAI / GenAI Caller\n(DEQ / ODE / PINN)" as CALL #F3E8FF
+participant "08::ImplicitAndOdeAdjoint\n& 08::IDiffOracle" as ORA #DBEAFE
+participant "L3a 09::IrModule &\nRegionId(While/Ode)" as IR #FEF3C7
+participant "L2 06::GMRES &\n08::REMAT Revolve" as SOLV #DCFCE7
+participant "L6 20::DORCH\n(Exact dL/dtheta)" as OPT #FEE2E2
+
+== Phase 1: Compiled SSA 08::IDiffOracle Registration (Zero Trajectory Tape) ==
+
+CALL -> ORA : register_implicit_or_pde(f_theta, FP32 / FP64 Coord Guard)
+activate ORA
+ORA -> IR : compile_ssa_oracles(linearize_jvp, vjp_fn, hvp_fn) [09::RegionId(While/FixedPoint/OdeStep)]
+activate IR
+IR --> ORA : Compiled Single-Module Oracle (0 Python Tape Explosion, 0 Trajectory Stored)
+deactivate IR
+deactivate ORA
+
+== Phase 2: 3-Mode Scientific AI & Continuous-Depth Differentiation (ADR-019) ==
+
+alt Mode 1: Fixed-Point IFT (Deep Equilibrium Network — DEQ)
+  ORA -> IR : fwd_anderson_accel(z* = f(z*, x), K=32 Iters) [0 Forward Iters Saved]
+  activate IR
+  IR --> ORA : Converged Fixed Point z*
+  deactivate IR
+  ORA -> SOLV : solve_ift_vjp(v^T(I - df/dz*) = dL/dz*) [Acyclic L2 06::GMRES]
+  activate SOLV
+  SOLV --> ORA : Adjoint v* -> dL/dtheta (O(1) HBM Independent of K=32 Iters)
+  deactivate SOLV
+else Mode 2: Continuous Adjoint ODE (RK45 Adaptive t: 0.0 -> 1.0)
+  ORA -> IR : fwd_rk45_integrate(t: 0.0 -> 1.0, 64 Steps) [0 Trajectory Stored]
+  activate IR
+  IR --> ORA : Terminal State z(1.0)
+  deactivate IR
+  ORA -> SOLV : reverse_augmented_ode(t: 1.0 -> 0.0: da/dt = -a^T df/dz, dg/dt = -a^T df/dtheta)
+  activate SOLV
+  note right of SOLV
+    Stiff ODE systems optionally enable
+    08::REMAT Revolve checkpointed adjoint
+  end note
+  SOLV --> ORA : O(1) Adjoint Gradients (dL/dz(0), dL/dtheta)
+  deactivate SOLV
+else Mode 3: Zero-Graph-Break k-th Order PINN (Burgers / Navier-Stokes)
+  ORA -> IR : lower_kth_ops(Compiled JVP(VJP) & Nested vmap(jvp) -> du/dt, du/dx, d2u/dx2)
+  activate IR
+  IR -> IR : eval_fused_pde_residual(Strictly FP32 / FP64, 0 Graph Breaks)
+  IR --> ORA : Exact Higher-Order PDE Residual Loss & dL/dtheta
+  deactivate IR
+end
+
+== Phase 3: Exact Parameter Gradient Emission to L6 20::DORCH ==
+
+ORA -> OPT : commit_exact_grad(dL/dtheta, O(1) Solver HBM)
+activate OPT
+OPT --> CALL : Gradient Ready (20::DiffusionFlowWorkflow / PDE Solvers / DEQ Nets)
+deactivate OPT
+
+legend bottom
+  **Sequence 60 Invariants (ADR-019 Implicit / ODE / PINN — 08::ImplicitAndOdeAdjoint / 08::IDiffOracle / 06::GMRES / 09::IrModule)**
+  • **O(1)-Memory DEQ & Continuous ODE**: **Anderson IFT** (**06::GMRES** VJP, **K=32** iters) and **Reverse Adjoint ODE** (**t: 1.0 -> 0.0**, **64** RK45 steps) avoid storing forward solver trajectories in HBM.
+  • **Zero-Graph-Break k-th Order PINNs**: Compiles **JVP(VJP)** and nested **vmap(jvp)** inside a single **09::IrModule** kernel to compute **d2u/dx2** and PDE residuals strictly in **FP32/FP64**.
+  • **Acyclic L2 Solver Reuse**: Linear-system adjoints reuse L2 **06::RandomizedSpectralEngine** / **GMRES** without violating the 12-crate unidirectional dependency DAG.
+endlegend
+
+@enduml

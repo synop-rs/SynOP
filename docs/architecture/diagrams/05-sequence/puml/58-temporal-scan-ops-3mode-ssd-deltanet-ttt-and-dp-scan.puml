@@ -1,0 +1,71 @@
+@startuml SynOP_Sequence_58_TemporalScanOps_3Mode_Ssd_DeltaNet_Ttt_And_DpScan
+title SynOP Sequence 58 — TemporalScanOps 3-Mode Dispatch (Mode 1 Revolve Sequential, Mode 2 128x64 SSD/DeltaNet/TTT & Mode 3 FP32 dp_scan, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "01b::TemporalScanOps &\n13::StateBank (StateSlot)" as CALL #F3E8FF
+participant "L3a 09::RegionId(Scan)\n3-Mode Lowering" as REG #DBEAFE
+participant "Hardware Scan Engines\n(Revolve / SSD / dp_scan)" as ENG #FEF3C7
+participant "L3a 08::SplitVjpBundle\n& 08::REMAT" as VJP #FEE2E2
+participant "L5 14::PagedStatePool\n(Streaming H_t + KV)" as SERVE #DCFCE7
+
+== Phase 1: Single Structured 09::RegionId(Scan) Capture (Zero Python Unroll) ==
+
+CALL -> REG : capture_scan(L=8_192, B=16, chunk_size=64, explicit StateSlot H_0)
+activate REG
+REG -> REG : build_single_region(09::RegionId(Scan)) [0 Python Loop Unroll, 0 Mutable Self-State]
+note right of REG
+  Explicit functional StateSlot in 13::StateBank
+  Classifies recurrence associativity & semiring
+end note
+deactivate REG
+
+== Phase 2: 3-Mode Hardware-Optimal Execution Dispatch (ADR-019) ==
+
+alt Mode 1: Non-Associative Sequential fused_scan (ALIF SNN / GRU / LSTM)
+  REG -> ENG : launch_register_resident_fused_scan(L=8_192) [0 Per-Step Kernel Launch]
+  activate ENG
+  ENG -> VJP : 08::REMAT Binomial Revolve (13 Ckpts vs 8_192 = 630x HBM Savings)
+  ENG --> REG : Y_seq + H_final
+  deactivate ENG
+else Mode 2: Chunkwise SSD / AssocScan (Mamba-2 SSD / Gated DeltaNet / RWKV-7 / TTT)
+  REG -> ENG : intra_chunk_matmul(128 Chunks x 64, BF16) [100% Tensor-Core Util]
+  activate ENG
+  ENG -> ENG : inter_chunk_blelloch_scan(128 Chunk States -> 7 Steps, O(log C))
+  ENG --> REG : Y_ssd + Chunked H_t
+  deactivate ENG
+else Mode 3: Log-Semiring dp_scan (Speech Alignment CTC / RNN-Transducer)
+  REG -> ENG : launch_dp_scan(semiring=(logsumexp, +), Strictly FP32) [0 BF16 Underflow/NaN]
+  activate ENG
+  ENG --> REG : Log-Space Alignment Loss + Forward Alpha Table
+  deactivate ENG
+end
+
+== Phase 3: Unified SplitVjpBundle Training & O(1) Streaming Serving Convergence ==
+
+par Training Backward (08::SplitVjpBundle I / W Across All 3 Modes)
+  REG -> VJP : dispatch_mode_vjp(Revolve / SSD-Chunk / Analytical Log-Space Fwd-Bwd)
+  activate VJP
+  VJP --> CALL : Exact (dX, dH_0, dW) [I: dX / W: dW Split Compatible]
+  deactivate VJP
+else Streaming Decode Co-Hosting (L5 14::PagedStatePool)
+  REG -> SERVE : commit_state_slot(Fixed-Size H_t Co-Hosted With Attention KV)
+  activate SERVE
+  SERVE --> CALL : O(1) Per-Token Recurrent Step Decode (0 Sequence Re-Scan)
+  deactivate SERVE
+end
+
+legend bottom
+  **Sequence 58 Invariants (ADR-019 TemporalScanOps — 01b::TemporalScanOps / 08::REMAT / 09::RegionId / 14::PagedStatePool)**
+  • **Single Structured Scan IR**: Unifies sequential **fused_scan**, chunkwise **SSD / AssocScan**, and log-semiring **dp_scan** under one **09::RegionId** with **0** Python loop unrolling.
+  • **Hardware-Optimal 3-Mode Lowering**: **Mode 1** saves **630x** HBM via Binomial Revolve (**13** ckpts for **L=8,192**); **Mode 2** hits **100%** TC util via **128x64** MatMul + **7-step** Blelloch; **Mode 3** enforces **FP32**.
+  • **Train <-> Serve Continuity**: All 3 modes integrate with **08::SplitVjpBundle** for training and **14::PagedStatePool** for **O(1)** recurrent streaming decode without re-scan.
+endlegend
+
+@enduml

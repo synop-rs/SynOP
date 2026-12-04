@@ -1,0 +1,74 @@
+@startuml SynOP_Sequence_05_CUDA_Graph_Capture_VA_Isolation_And_2x_RAII_Rollback
+title SynOP Sequence 05 — CUDA/HIP Graph Capture, PrivatePool VA Isolation & Node 14 Failure 2x LIFO RAII Rollback (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L1/L3 Caller\n(CaptureSessionId 17)" as CALL #F3E8FF
+participant "03::GraphCaptureGuard\n(Outer RAII, Drop #2)" as CG #FEE2E2
+participant "05::GraphPoolGuard\n(Inner RAII, Drop #1)" as PG #FEF3C7
+participant "05::PrivatePool (128 MiB)\n& PoolCheckpointState" as PRIV #DBEAFE
+participant "05::DiscreteSlabBuddyPool\n(Regular 4 GiB, 0B Overlap)" as REG #DCFCE7
+
+== Phase 1: Capture Entry, Strict VA Isolation & Entry Checkpoint Snapshot ==
+
+CALL -> CG : begin_capture(StreamKey(Cuda:0, s = 4, gen = 9))
+activate CG
+CG -> CG : cuStreamBeginCapture(s = 4, CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
+CG --> CALL : Ok(cap_guard) [Outer RAII Armed]
+deactivate CG
+
+CALL -> PG : enter_private_pool(CaptureSessionId(17), StreamKey(Cuda:0, s = 4, gen = 9))
+activate PG
+PG -> PRIV : snapshot PoolCheckpointState(node = 0, allocated_bytes = 0)
+note over PRIV, REG
+  PrivatePool VA [0x7F90_0000_0000..+128 MiB] — 0B overlap with Regular [0x7F00_4000_0000..+4 GiB]
+  ABA-safe StreamKey(s = 4, gen = 9); forbids global overrideStaleCaptureStream patch
+end note
+PG -> REG : reroute_alloc(s = 4, gen = 9) -> GraphPoolId(17) [DeviceAndHostRouted]
+REG --> PG : Ok (Regular Pool Isolated)
+PG --> CALL : Ok(pool_guard) [Inner RAII Armed]
+deactivate PG
+
+CALL -> PRIV : capture nodes 0..13 -> alloc 3 blocks (48 MiB) [StaticDagVerified]
+PRIV --> CALL : Ok (48 MiB / 128 MiB PrivatePool)
+
+== Phase 2: Mid-Capture Fault @ Node 14 (2x LIFO RAII Rollback) vs Clean Zero-Clone Replay ==
+
+alt Mid-Capture Fault @ Node 14 (illegal_host_sync_in_capture)
+  CALL -> CALL : trap Err(HalError::IllegalSyncDuringCapture) -> unwind scope
+  critical Deterministic 2x LIFO RAII Rollback (Drop #1 Inner -> Drop #2 Outer)
+    CALL -> PG : dtor GraphPoolGuard::drop() [Drop #1 — L1 05::GraphPrivatePoolManager]
+    activate PG
+    PG -> PRIV : restore_pool(pool_17, &ckpt_pre) [rewind 3 blocks / 48 MiB -> 0B leaked]
+    PRIV --> PG : Clean (free_list_cursor reset to 0x7F90_0000_0000)
+    PG -> REG : detach_capture_route(s = 4, gen = 9) -> PoolKind::Regular
+    REG --> PG : Regular Route Restored (contaminated_by_abort = false)
+    deactivate PG
+
+    CALL -> CG : dtor GraphCaptureGuard::drop() [Drop #2 — L0 03::IGraphCapture]
+    activate CG
+    CG -> CG : cuStreamEndCapture(s = 4) -> discard partial CUgraph
+    CG -> CG : restore_stream_normal(s = 4) + clear_sticky_error() [stream_stuck = false]
+    CG --> CALL : Err(HalError::IllegalSyncDuringCapture) [Clean Regular Pool & Live Stream]
+    deactivate CG
+  end
+else Clean Capture Completion & Zero-Clone Replay
+  CALL -> PG : commit_private_pool(pool_17) + detach_capture_route(s = 4)
+  CALL -> CG : end_capture_and_instantiate() -> CapturedGraph
+  CALL -> CG : launch_replay(ZeroCloneCallerOutputReplay, StatelessPrngSplitter)
+  CG --> CALL : Ok(HalEventToken) [24B Copy, if/while RNG Unconstrained]
+end
+
+legend bottom
+  **Sequence 05 Invariants (L0 03::IGraphCapture + L1 05::GraphPrivatePoolManager — ADR-009 / R-05-2)**
+  • **Deterministic 2x LIFO RAII Rollback**: Node 14 fault drops **GraphPoolGuard** first (rewinds 48 MiB via **PoolCheckpointState**, restores **Regular** route), then **GraphCaptureGuard** (discards partial **CUgraph** & clears sticky error).
+  • **Strict VA & Stream ABA Isolation**: **PrivatePool (128 MiB)** maintains **0B** VA overlap with **Regular (4 GiB)**; **StreamKey(s = 4, gen = 9)** prevents ABA reuse and forbids global **overrideStaleCaptureStream** patches.
+endlegend
+
+@enduml

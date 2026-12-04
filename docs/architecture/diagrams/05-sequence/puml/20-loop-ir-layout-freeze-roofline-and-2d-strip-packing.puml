@@ -1,0 +1,72 @@
+@startuml SynOP_Sequence_20_Loop_IR_Layout_Freeze_Roofline_And_2D_Strip_Packing
+title SynOP Sequence 20 — Loop-Level IR Bidirectional Layout Freeze, Roofline BackendCaps, ScheduleIR & 2D Strip-Packing (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "09::LoopLevelIr\n(IndexExpr & LoopSsa)" as LOOP #DBEAFE
+participant "09::RooflineBackendCaps\n(Target sm_90a)" as CAPS #FEF9C3
+participant "09::HostScheduleIr\n(1-Pass Rust Emitter)" as SCHED #FEF3C7
+participant "04::EfficientPeakEstimate\n(O(log N) SegTree)" as PEAK #DCFCE7
+participant "04::SingleSlabStripPlan\n(2D Strip-Packing)" as STRIP #E0F2FE
+
+== Phase 1: Index-Body Split Loop-IR & Bidirectional FlexibleLayout Freeze (t = pass 29, I4) ==
+
+LOOP -> LOOP : lower IrModule -> IndexExprArena (affine: i*4096 + j)\n+ LoopSsaBlock (fused rmsnorm + swiglu, 14 SSA ops)
+LOOP -> LOOP : BidirectionalFlexibleLayout::freeze()\n+ AutoSymbolicStridePropagated (0 patch.object, I4)
+LOOP -> CAPS : evaluate_fusion_and_tiling(\nLoopLevelIr, TargetArchSpec(sm_90a))
+
+== Phase 2: Roofline BackendCaps Cost Guardrail & Single-Pass ScheduleIR Emit (I8) ==
+
+activate CAPS
+CAPS -> CAPS : score(PeakMem + Bandwidth + RegPressure + DequantCost)\nwarp=32 | smem<=233_472B (228 KiB) | max_args=4_096B | PDL+TMA=true
+
+alt unsafe_leaves Exceeds RegPressure or 228 KiB SharedMem Limit
+  CAPS --> LOOP : ConservativeFallback\n(Unfuse Tile — 0 Hardcoded sklearn Tree)
+  LOOP -> CAPS : re_evaluate(safe_split_tile)
+  CAPS -> SCHED : emit_neutral_schedule_ir(safe_k0, safe_k1)\n[1-Pass Rust Emitter, I8]
+else Roofline Guardrail Passed (Optimal Fused sm_90a Tile)
+  CAPS -> SCHED : emit_neutral_schedule_ir(fused_k0, fused_k1)\n[1-Pass Rust Emitter, 0 Jinja2, I8]
+end
+deactivate CAPS
+
+activate SCHED
+SCHED -> SCHED : build op_stream: [Alloc(b0), Launch(k0), Alloc(b1), Launch(k1),\nEventRecord(e0), Free(b0), Reuse(b1->b2), EventWait(e0)]
+note right of SCHED
+  Target-independent (JIT & Standalone AOT)
+  Sync token: 24B Copy HalEventToken
+end note
+
+== Phase 3: O(log N) Alias-Extended Peak Estimate & 96 MiB 2D Strip-Packing ==
+
+SCHED -> PEAK : analyze_alloc_free_intervals(\n24 tensor intervals, BufferRole::Activation)
+activate PEAK
+PEAK -> PEAK : ReverseAliasLivenessExtension (views extend base)\n+ O(log N) SegmentTree (watermark_decay = Enabled)
+PEAK --> STRIP : peak_live_bytes = 94_371_840 (90 MiB)\n+ exact alias-extended intervals
+deactivate PEAK
+
+activate STRIP
+STRIP -> STRIP : 2D Strip-Packing (Lifetime x Bytes) Best-Fit\n-> slab_total_bytes = 100_663_296 (96 MiB Single VA Slab)
+
+par Active Allocation Window (t = 0..4)
+  STRIP -> STRIP : bind slot_b0 [t=0..2, offset=0x0000_0000, 32 MiB]\n+ slot_b1 [t=1..4, offset=0x0200_0000, 56 MiB]
+else Zero-Alloc Offset Reuse Window (t = 3..5)
+  STRIP -> STRIP : bind slot_b2 [t=3..5, offset=0x0000_0000, 32 MiB]\n(Reuses freed b0 offset 0x0!)
+end
+
+STRIP --> SCHED : SingleSlabStripPlan Bound (per_op_allocator_calls = 0)
+deactivate STRIP
+deactivate SCHED
+
+legend bottom
+  **Sequence 20 Invariants (L3a 09 + L1 04::INPL — ADR-008 / ADR-010 / I4 / I8)**
+  • **Index-Body Loop-IR & Roofline Guard**: **IndexExprArena** + **LoopSsaBlock** freeze layouts bidirectionally (**0 patch.object**, I4); **BackendCaps** enforces **228 KiB** smem/reg guardrails with **ConservativeFallback** into 1-pass **HostScheduleIR** (I8).
+  • **O(log N) Peak & 96 MiB Strip-Packing**: **EfficientPeakEstimate** (**90 MiB** peak with alias liveness extension) feeds **2D Strip-Packing** into one **96 MiB** VA slab where **b2** reuses **b0** at **0x0** (**0** runtime alloc calls).
+endlegend
+
+@enduml

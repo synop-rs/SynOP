@@ -1,0 +1,81 @@
+@startuml SynOP_Sequence_55_Deformable_Dcnv4_Fp32Coord_And_3d_SparseVoxelGrid
+title SynOP Sequence 55 — Deformable DCNv4 (FP32_COORD_REQUIRED + Zero-im2col NHWC) & 3D SparseVoxel3D 27-Offset implicit_sparse_gemm (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L4 13::PrecisionMapManager\n& PathRegistry" as PMAP #F3E8FF
+participant "07::DeformConv2d (DCNv4)\nFused NHWC Kernel" as DCN #DBEAFE
+participant "08::DeformAdjoint &\n12/19::OOB PolicyGuard" as BWD #FEE2E2
+participant "01b::SpatialIndexOps\n(GPU Flat Hash Grid)" as SIND #FEF3C7
+participant "07::SubmanifoldSparseConv3d\n(implicit_sparse_gemm)" as SP3D #DCFCE7
+
+== Phase 1: PathRegistry FP32 Coordinate Pinning & Quantization Policy Guard ==
+
+PMAP -> PMAP : split_paths(offset_proj, mask_proj, value_proj)\n+ OpFlags(FP32_COORD_REQUIRED | CHANNEL_LAST_PREFERRED)
+
+alt BF16 / FP8 Quantization Attempted on offset_proj Coordinates
+  PMAP -> PMAP : 13::PrecisionMapManager blocks BF16/FP8 -> pin offset_proj strictly FP32
+  note right of PMAP
+    Prevents sub-pixel bilinear
+    coordinate drift under low precision
+  end note
+else Valid Policy (offset_proj=FP32, mask_proj=BF16, value_proj=BF16)
+  PMAP -> DCN : dispatch_nhwc(NHWC [B=16, H=64, W=64, C=256], pinned FP32 coords)
+end
+
+== Phase 2: Parallel Vision/3D Execution — Zero-im2col DCNv4 & 0.19%-Occupancy SparseVoxel3D ==
+
+par Path A: Deformable DCNv4 Zero-im2col NHWC Sample-Aggregate
+  activate DCN
+  DCN -> DCN : deform_sample_aggregate(NHWC [16, 64, 64, 256])\n[Coalesced Vectorized Channel Loads]
+  note right of DCN
+    0B im2col [16, 64, 64, 9, 256] scratch
+    Saves 288 MiB HBM; FP32 bilinear -> BF16 accum
+  end note
+  DCN -> BWD : emit_forward(Y_nhwc, pinned FP32 sub-pixel offsets)
+  deactivate DCN
+else Path B: 04::SparseVoxel3D (128_000 / 67.1M Active = 0.19% Occupancy)
+  activate SIND
+  SIND -> SIND : build_gpu_flat_hash([1_024, 1_024, 64])\n-> 3x3x3 = 27-Offset Rulebook
+  SIND -> SP3D : bind_rulebook(128_000 active voxels, 0B of 16.0 GiB dense 3D HBM)
+  activate SP3D
+  SP3D -> SP3D : implicit_sparse_gemm\n(27-Offset Gather-GEMM-Scatter; 99.81% Empty Skipped)
+  SP3D --> SIND : active_feats [128_000, 128] BF16 (32 MiB; Zero Dilation, Same Coords)
+  deactivate SP3D
+  note right of SIND
+    27-Offset Rulebook shared across
+    same-stride layers & backward pass
+  end note
+  deactivate SIND
+end
+
+== Phase 3: Single-Pass FP32-Coord Adjoint & L3b/L6 OOB Forensics Guard ==
+
+activate BWD
+BWD -> DCN : single_pass_fp32_adjoint(dY) [08::DeformAdjoint VJP + JVP]
+activate DCN
+DCN --> BWD : (dX, dOffset, dMask) computed in 1 FP32-coord pass
+deactivate DCN
+
+alt L3b 12::DeformForensics Detects OOB Spike or OffsetCollapse
+  BWD -> PMAP : 19::PolicyGuardEngine -> 19::PHDSP offset-LR clamp & FP32 pin verify
+  PMAP --> BWD : OffsetLRClamped (Coords Safe)
+else Healthy Forensics (OOB Ratio = 0.4%, OffsetCollapse = OK)
+  BWD --> PMAP : StepVerified (Zero Drift; SparseVoxel3D Rulebook Reused for Bwd)
+end
+deactivate BWD
+
+legend bottom
+  **Sequence 55 Invariants (ADR-018 Deformable & 3D Sparse — 01b::OpFlags / 07::DCNv4 / 04::SparseVoxel3D / 19::PHDSP)**
+  • **FP32 Coordinate Pinning & Zero-im2col**: **13::PrecisionMapManager** enforces **FP32_COORD_REQUIRED** on **offset_proj** while **NHWC** fusion eliminates **288 MiB** of **im2col** scratch.
+  • **Single-Pass Adjoint & OOB Control**: **08::DeformAdjoint** emits **(dX, dOffset, dMask)** in one FP32-coord pass guarded by **12::DeformForensics** (**0.4%** OOB) and **19::PHDSP**.
+  • **0.19%-Occupancy 3D Submanifold Conv**: GPU flat-hash **27-offset Rulebook** drives **implicit_sparse_gemm** on **128k** active voxels (**32 MiB** output, **0B** of **16.0 GiB** dense HBM, **0** dilation).
+endlegend
+
+@enduml

@@ -1,0 +1,65 @@
+@startuml SynOP_Sequence_16_L2_Async_GPU_LAPACK_Info_And_HMT_Randomized_SVD
+title SynOP Sequence 16 — L2 Async GPU LAPACK/SVD (+1 ULP Guard, Zero-Stall Device info) & HMT RandomizedSpectralEngine (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L2 Caller / L3b 11..12\nForensics (0B NN Dep)" as CALL #F3E8FF
+participant "06::ExactDecomposition\nEngine (cusolverDn)" as EXACT #DBEAFE
+participant "LapackWorkspace\nQueryGuard (+1 ULP)" as WSG #FEF9C3
+participant "GPU Stream (Cuda:0, s=0)\n& Device dev_info" as GPU #DCFCE7
+participant "06::RandomizedSpectral\nEngine (HMT) & Metrics" as RAND #FEF3C7
+
+== Phase 1: Path A — +1 ULP Workspace Guard & Zero-Stall GPU LAPACK/SVD (t = op 92) ==
+
+CALL -> EXACT : batched_cholesky_svd(B = 16, N = 1024)\n[0 MAGMA GPU->CPU->GPU Roundtrip, R-06-2]
+activate EXACT
+EXACT -> WSG : query_workspace_f32() -> raw = 16_777_217.0f32\n(> 2^24 exact int boundary)
+activate WSG
+WSG -> WSG : guarded_elems = f32::next_up(raw) as usize (+1 ULP)\n[Prevents f32 Truncation Under-Allocation]
+WSG --> EXACT : bind reusable 64 MiB slab (0x7F00_7400_0000)
+deactivate WSG
+
+alt Async GPU (cusolverDn / rocsolver)
+  EXACT -> GPU : launch via 02::pal::DynamicLib -> write dev_info [16] I32\n(64B DeviceResidentLapackInfo @ 0x7F00_7800_0000)
+  activate GPU
+  GPU --> EXACT : dev_info (On-GPU) + HalEventToken(Cuda:0, s=0, tl=9610, slot=10)
+  deactivate GPU
+  EXACT --> CALL : Ok(Factors, dev_info, HalEventToken(tl=9610))\n[blocking_d2h_stall_ms = 0.0]
+else CPU Batch Backend (Host Tensor / Small-N)
+  EXACT -> EXACT : 02::IsolatedWorkStealingPool Batch-Parallel LAPACK
+  EXACT --> CALL : Ok(Factors, host_info)
+end
+deactivate EXACT
+
+== Phase 2: Path B — Native L2 HMT randomized_svd (640 KiB Sketch) & MatrixGeometryMetrics ==
+
+CALL -> RAND : randomized_svd(W [4096,14336] BF16 112 MiB,\nrank_k = 32, oversample_p = 8, power_iters_q = 2)
+activate RAND
+RAND -> GPU : Gaussian sketch + q=2 power iters -> Q [4096,40] F32\n(640 KiB Sketch vs 224 MiB Full SVD)
+activate GPU
+GPU --> RAND : Q + B = Q^T W ([40, 14336] F32)
+deactivate GPU
+
+RAND -> EXACT : exact_small_svd(B [40, 14336]) [Reuses Exact Engine]
+activate EXACT
+EXACT --> RAND : U_hat, S_32, Vh_32 (Async HalEventToken)
+deactivate EXACT
+
+RAND -> RAND : compute MatrixGeometryMetrics\n(spectral=4.821, frob=61.34, eff_rank=184.6,\nstable_rank=161.9, cond=12.4, angle=6.8 deg)
+RAND --> CALL : Ok(MatrixGeometryMetrics)\n[Native L2 Reuse: Lanczos, Hutch++, GraphLaplacian, PageRank]
+deactivate RAND
+
+legend bottom
+  **Sequence 16 Invariants (L2 06::synop-tensor::linalg — INV-3 / ADR-017 / R-06-2)**
+  • **Zero-Stall Device info**: **dev_info ([16] I32, 64B)** stays on GPU (**0.0 ms** host sync) gated by **HalEventToken(tl = 9610)**, eliminating **MAGMA** GPU->CPU->GPU roundtrips.
+  • **+1 ULP Workspace Guard**: **f32::next_up()** prevents LAPACK **> 2^24** float-query truncation under-allocation over a single reusable **64 MiB** workspace slab.
+  • **Native L2 Spectral Advantage**: HMT **randomized_svd** (**640 KiB** sketch vs 224 MiB full SVD) and **MatrixGeometryMetrics** live natively in L2 (**0B** NN dep) for L3b Forensics & SciAI reuse.
+endlegend
+
+@enduml

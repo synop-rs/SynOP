@@ -1,0 +1,55 @@
+@startuml SynOP_Sequence_37_LiveTelemetrySidecar_SampledRing_And_DropCounter
+title SynOP Sequence 37 — LiveTelemetrySidecar (1%/Anomaly try_push, Bounded Ring DropCounter & Inspect Drain, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "15::DKV Main Path\n(Decode / RDMA Hot Path)" as DKV #E0F2FE
+participant "BoundedTelemetryRing\n(4_096 x 32B = 128 KiB)" as RING #FEE2E2
+participant "TelemetryDropCounter\n(AtomicU64 Relaxed)" as DROP #FFF7ED
+participant "15::LiveTelemetrySidecar\n(CorePartition::Inspect)" as LTEL #FEF9C3
+participant "10::IProbeInspect &\n05::PinnedStagingRing" as PRB #DCFCE7
+
+== Phase 1: 1% Philox Sampling / Anomaly Gate & Non-Blocking try_push (t = iter 524) ==
+
+DKV -> DKV : check (PhiloxHash(req_id) % 100 == 0) OR (cq_latency_us > 500) OR (coalesce_ratio < 0.50)
+
+alt Unsampled Normal Request (99% Traffic)
+  DKV -> DKV : Fast-Path Skip (10::ActiveSessionRegistry mask == 0 -> 0.0% Overhead)
+else 1% Sampled or Anomaly (ReqId(901), layer=31: 46.8 Gbps, coal=0.94, cq=41.2 us)
+  DKV -> RING : try_push(KvLayerTelemetryRec 32B Copy POD, 0B Heap, 0 Mutex)
+  alt Ring Has Free Slot (len < 4_096)
+    RING --> DKV : Ok (Enqueued in Static 128 KiB Ring, 0.0 us Stall)
+  else Burst Full (head = 4_096, tail = 8_192 -> 4_096 / 4_096 Saturated)
+    RING -> DROP : fetch_add(1, Ordering::Relaxed) [dropped_records = 17, iter = 524]
+    RING --> DKV : DropNewest (0 Producer Wait Loops — INV-4 Backpressure Firewall)
+  end
+end
+
+== Phase 2: Isolated CorePartition::Inspect Drain & Scoped Anomaly Probe ==
+
+par Isolated Drain on CorePartition::Inspect (Cores 24..27, Isolated from Infer 0..23)
+  LTEL -> RING : async_drain_batch(256 records / 10 ms, head Ordering::Acquire)
+  RING --> LTEL : Aggregated BW / Coalesce / CQ p99 + synop_serve_telemetry_drops_total
+  LTEL -> LTEL : expose Read-Only Metrics via 15::I_GOV (0 Training/RL Hooks, INV-5)
+else Anomaly Trigger -> Scoped L3b ProbePlan Attachment
+  LTEL -> PRB : attach_probe_plan(I_INSP, ReqId(901) Only)
+  activate PRB
+  PRB -> PRB : offload sampled activations via\n05::PinnedStagingRing (StreamRole::DmaOffload)
+  PRB --> LTEL : Anomaly Trace Captured (99% Unattached Traffic = 0.0% Cost)
+  deactivate PRB
+end
+
+legend bottom
+  **Sequence 37 Invariants (L5 15::LTEL + L3b 10::IProbeInspect — INV-4 / INV-5 / ADR-013)**
+  • **Zero-Stall Serving Telemetry (DKV -> LTEL)**: **15::DKV** pushes 32B POD records at 1% or on anomaly via non-blocking **try_push** with **0.0 us** decode stall and **0B** heap alloc.
+  • **Bounded Ring & DropCounter Firewall**: When burst load fills all **4,096 slots (128 KiB)**, **BoundedTelemetryRing** drops newest entries and increments **TelemetryDropCounter (17)** without blocking.
+  • **Isolated Inspect Partition & Pure Inference Boundary**: **LiveTelemetrySidecar** drains strictly on **CorePartition::Inspect (Cores 24..27)** and scopes **10::IProbeInspect** to sampled/anomalous requests only.
+endlegend
+
+@enduml

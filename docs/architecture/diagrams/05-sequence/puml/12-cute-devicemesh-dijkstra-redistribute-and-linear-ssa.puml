@@ -1,0 +1,70 @@
+@startuml SynOP_Sequence_12_CuTe_DeviceMesh_Dijkstra_Redistribute_And_Linear_SSA
+title SynOP Sequence 12 — CuTe DeviceMesh Stateless Dijkstra Redistribute & Linear SSA (TensorVal, AsyncToken) (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "05::DeviceMeshTopology\n(mesh_2x4, Cuda:2)" as MESH #E0F2FE
+participant "05::ShardingPropagator\n(PQ + StatelessDijkstra)" as SPROP #FEF9C3
+participant "09::LinearSsaVerifier\n(AffineExactlyOnce)" as VER #FEE2E2
+participant "Comm Lane\n(NVLink 900 GB/s)" as COMM #FEF3C7
+participant "Compute Lane\n(Block 23 / 24 MatMul)" as COMP #DCFCE7
+
+== Phase 1: CuTe MeshLayout Resolution & Stateless Dijkstra Redistribute (t = pass 18) ==
+
+MESH -> SPROP : resolve(MeshId(1), FlatLayout[dp:2 st=4, tp:4 st=1]\n-> DeviceHandle{Cuda, 2}, coord=(dp=0, tp=2) == rank 2)
+activate SPROP
+note left of MESH
+  local_hypercube_slice() exports
+  RO ChunkBounds to L6 19::CKPTM (INV-5)
+end note
+MESH -> SPROP : propagate(ShardingSpecId(14) 4B, PathId(241),\n[StridedShard(dim=0, sf=SymDim(4)), Shard(dim=1)],\nShardOrder[(dim=0, [axis_tp=1, axis_dp=0])])
+SPROP -> SPROP : PriorityQueue 1D -> ND Expansion\n(SingleDimShardingRule: matmul)
+SPROP -> SPROP : StatelessDijkstra(Cases 8/10/11 + Flatten,\nNVLink 900 GB/s) -> AllGather(axis=dp, 28 MiB)
+
+== Phase 2: Linear SSA (TensorVal, AsyncToken) Emission & Exactly-Once Verification ==
+
+SPROP -> VER : emit NodeId(401): comm.all_gather.start(ValueId(41))\n-> (%val_42: TensorVal [4096,3584] BF16, %tok_9: AsyncToken)
+activate VER
+
+alt Token Misuse (use != 1 | Unwaited Read)
+  VER --> SPROP : Err(CompileTimeError: LinearAsyncTokenViolation)\n[Dropped / Double-Wait / Direct Read of InFlight %val_42]
+else AffineExactlyOnce (use_count == 1)
+  VER --> SPROP : Ok (Consumed Strictly at NodeId(408); 0 AsyncCollectiveTensor, R-05-3)
+end
+deactivate VER
+
+== Phase 3: Lowered Execution — Async AllGather Overlapped with Block 23 Compute ==
+
+SPROP -> COMM : NodeId(401) comm.all_gather.start(ValueId(41) [2048,3584] BF16)
+deactivate SPROP
+
+par Async DP AllGather (28 MiB over NVLink 900 GB/s)
+  activate COMM
+  COMM -> COMM : gather into BufferRole::UnshardedSlot\n(%val_42 = 29_360_128 B = 28 MiB, InFlightUntilWait)
+  COMM --> COMP : signal HalEventToken (%tok_9 ready)
+  deactivate COMM
+else Interleaved Compute Overlap (Zero Stall)
+  activate COMP
+  COMP -> COMP : execute NodeId(402..407) [Block 23 MLP Overlap]
+  deactivate COMP
+end
+
+COMP -> COMM : NodeId(408) comm.wait(%val_42, %tok_9) [Consumes %tok_9 ExactlyOnce]
+activate COMP
+COMM --> COMP : %val_43 (Ready, [4096,3584] BF16) -> NodeId(409) [Block 24 MatMul]
+deactivate COMP
+
+legend bottom
+  **Sequence 12 Invariants (L1 05::mesh + L3a 09::IR — ADR-001 / ADR-012 / INV-5 / CA-05 / R-05-3)**
+  • **CuTe Layout & Stateless Dijkstra**: **mesh_2x4** maps **(dp=0, tp=2) -> rank 2** via **FlatLayout[4,1]**; **ShardingSpecId(14)** packs orthogonal **ShardOrder** into 4B and plans **28 MiB AllGather** via **StatelessDijkstra**.
+  • **AffineExactlyOnce Linear SSA**: Replaces dynamic **AsyncCollectiveTensor / WorkRegistry** with compile-time **(%val_42, %tok_9)**; dropped or double-waited **%tok_9** is a compile-time error.
+  • **Clean Compute Overlap & INV-5**: **NodeId(402..407)** overlaps with NVLink **AllGather** before single **comm.wait** at **NodeId(408)**; **local_hypercube_slice()** stays read-only for L6.
+endlegend
+
+@enduml

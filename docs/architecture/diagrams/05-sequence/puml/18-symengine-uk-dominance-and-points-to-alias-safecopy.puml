@@ -1,0 +1,73 @@
+@startuml SynOP_Sequence_18_SymEngine_Uk_Dominance_And_PointsTo_Alias_SafeCopy
+title SynOP Sequence 18 — PureRustSymEngine u_k Dominance (Pre-Use RuntimeAssert) & Conservative PointsToAliasDb (TooHard -> SafeCopy, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "09::OptPassDriver\n(IrModuleId 7)" as DRV #F3E8FF
+participant "09::PureRustSymEngine\n(HashConsArena, 0 SymPy)" as SYM #DBEAFE
+participant "09::CanonicalSsaIrStore\n(Nodes / RuntimeAssert)" as IR #E0F2FE
+participant "09::PointsToAliasDb\n(Tarjan SCC + WAW)" as ADB #FEF3C7
+participant "Buffer Slot Planner\n(InPlace vs SafeCopy)" as SLOT #DCFCE7
+
+== Phase 1: 8B TBI-Safe SymDim Propagation & Anti-Time-Travel u_k Dominance (t = opt 12) ==
+
+DRV -> SYM : intern_sym_dim("s0", DimPolicy::Dynamic, IntRange[1..131_072])
+activate SYM
+SYM --> DRV : SymDim(0x8000_0000_0000_0004: 8B i64, bit63..62=0b10 -> SymExprId(4))
+note right of SYM
+  ARM64 TBI / MTE / HWASan safe
+  Raw pointer tagging forbidden (R-06-1)
+  0 Global SymPy ShapeEnv / 0 unsound 0/1 spec
+end note
+
+DRV -> SYM : verify_unbacked_sym(u0 = SymExprId(7) [nonzero/mask],\ndef = NodeId(1) topo=1, use = NodeId(4) topo=4)
+alt Time-Travel Violation (use.topo <= def.topo)
+  SYM --> DRV : Err(UnbackedSymDominanceViolation) [Rejects Time-Travel Guard]
+else SSA Dominance Verified (use topo=4 > def topo=1)
+  SYM -> IR : emit_before_use(RuntimeAssert(1 <= u0 <= 8_192))
+  activate IR
+  IR --> SYM : RuntimeAssert Inserted Strictly Prior to NodeId(4)
+  deactivate IR
+  SYM --> DRV : Ok(u0 Dominated & Range-Guarded)
+end
+deactivate SYM
+
+== Phase 2: Tarjan SCC Fixed-Point, Explicit WAW & Indirect-Index Taint ==
+
+DRV -> ADB : analyze_aliases(IrModuleId(7), probe_anchored = [ValueId(3)])
+activate ADB
+ADB -> ADB : TarjanSccFixedPoint (Loop-Carried Convergence)\n+ ExplicitWawCheck + feeds_indirect_index (Gather/DynamicSlice)
+ADB -> SYM : query_stride_overlap(AffineGCD, IntRange, size-1 normalized)
+activate SYM
+SYM --> ADB : OverlapProof(NodeId(3) = Disjoint, NodeId(4) = TooHard)
+deactivate SYM
+
+== Phase 3: Conservative In-Place Reuse vs TooHard -> SafeCopy Fallback ==
+
+alt NodeId(3) "swiglu_out": Disjoint && LastUse(ValueId(2)) && !ProbeAnchored(ValueId(2))
+  ADB -> SLOT : AliasVerdict::InPlaceSafe -> ReuseSlot(ValueId(2) -> ValueId(3))
+  activate SLOT
+  SLOT --> DRV : Reused In-Place (0B Extra Alloc; Probe-Anchored ValueId(3) Protected)
+  deactivate SLOT
+else NodeId(4) "strided_scatter_view": OverlapProof::TooHard (Non-Linear Stride) OR ProbeAnchored
+  ADB -> SLOT : AliasVerdict::TooHard -> SafeCopy -> AllocNewSlot(ValueId(4))
+  activate SLOT
+  SLOT --> DRV : SafeCopy Allocated (Silent Overwrite Blocked, MemoryOverlap.cpp:L99)
+  deactivate SLOT
+end
+deactivate ADB
+
+legend bottom
+  **Sequence 18 Invariants (L3a 09::SymEngine & PointsToAliasDb — ADR-008 / ADR-010 / R-04-1 / R-06-1 / R-09)**
+  • **Zero SymPy & ARM64 TBI-Safe 8B SymDim**: Instance-scoped **PureRustSymEngine** resolves **AffineGCD / IntRange** in-process; **SymDim(i64)** uses arena tag **0b10** (0 raw pointer tagging).
+  • **Anti-Time-Travel u_k Dominance**: Unbacked **u0 (SymExprId(7))** enforces SSA dominance (**use.topo > def.topo**) and emits **RuntimeAssert(1 <= u0 <= 8_192)** strictly before any consumer.
+  • **Conservative Sound Aliasing**: **TarjanSccFixedPoint** + explicit **WAW** reuses slots only when **Disjoint && !ProbeAnchored**, routing **TooHard** non-linear strides unconditionally to **SafeCopy**.
+endlegend
+
+@enduml

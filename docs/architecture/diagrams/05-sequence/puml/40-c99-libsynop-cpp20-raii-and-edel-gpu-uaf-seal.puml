@@ -1,0 +1,85 @@
+@startuml SynOP_Sequence_40_C99_Libsynop_Cpp20_Raii_And_Edel_Gpu_Uaf_Seal
+title SynOP Sequence 40 — Pure C99 libsynop (256B Desc), C++20 8B noexcept RAII & EDEL HalEventToken GPU UAF Seal (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "C++20 Caller\n18::synop::TensorHandle\n(8B, -fno-rtti)" as CPP #F3E8FF
+participant "17::C99 libsynop ABI\n256B Desc / 24B Scalar" as CABI #E2E8F0
+participant "17::OpaqueHandle\nRefCounter (Arc)" as ARC #FEF3C7
+participant "17::EDEL Guard &\n05::ExtBufferRegistry" as EDEL #FEE2E2
+participant "05::DeviceDeferred\nFreeQueue (Stream 3)" as DFQ #DCFCE7
+
+== Phase 1: Pure C99 ABI Handshake & External Tensor Import (02 D2 / D6) ==
+
+CPP -> CABI : synop_abi_handshake(0x0103_0000)
+activate CABI
+note right of CABI
+  Pure C99 (clang -std=c99 -Wall -Werror -pedantic)
+  <=512 PE ordinals | 0 Python.h | 0 msvcp140.dll | 0 L6
+  C++20 guard: _MSVC_LANG & ~__cplusplus >= 202002L
+end note
+CABI --> CPP : SynopStatus::Ok (256B SynopTensorDesc = 4x64B, 24B SynopScalar)
+deactivate CABI
+
+CPP -> CABI : synop_tensor_from_external(desc_256,\nSynopExternalDeleter{ctx=0x7F01_8800, free_fn, flags=0x03})
+activate CABI
+CABI -> EDEL : validate_import(desc_256, flags=0x03) [0B double-heap ctx]
+activate EDEL
+
+alt Import Validation Failure (02 D6 Auto-Cleanup RAII)
+  EDEL -> EDEL : auto invoke src->deleter(src) [0 Leak on Error]
+  EDEL --> CABI : Err(InvalidArg)
+  CABI --> CPP : SynopStatus::ErrInvalidArg
+else Valid External Buffer (02 D2 1st-Class External Registry)
+  EDEL -> EDEL : register in 05::ExternalBufferRegistry (no ptr-compare skip)
+  EDEL --> CABI : OpaqueHandle(0x7F04_1200, Arc strong_ref = 1)
+  deactivate EDEL
+  CABI --> CPP : Ok -> move-only TensorHandle (8B raw_, 0 shared_ptr / 0 vtable)
+end
+deactivate CABI
+
+== Phase 2: O(1) C99 Dispatch & 1st-Class External record_stream (02 D2 / D3) ==
+
+CPP -> CABI : synop_ir_emit_op(raw_, Cuda:0 Stream 3)
+activate CABI
+CABI -> EDEL : record_stream(0x7F04_1200, Cuda:0, stream=3, tl=9_104)
+EDEL --> CABI : Atomic sync_event + used_streams recorded
+CABI --> CPP : SynopStatus::Ok (Stream 3 Kernel In-Flight)
+deactivate CABI
+
+== Phase 3: C++20 noexcept RAII Drop & Fence-Guarded External Free (0 ns UAF) ==
+
+CPP -> ARC : dtor ~TensorHandle() noexcept -> synop_tensor_release(0x7F04_1200)
+activate ARC
+ARC -> ARC : Arc strong_ref: 1 -> 0 (Last Host Handle Dropped)
+
+critical EDEL Fence Capture (Blocks Immediate Free While Stream 3 Active)
+  ARC -> EDEL : capture_used_streams(0x7F04_1200)
+  EDEL -> DFQ : enqueue DeferredFreeEntry(free_fn, ctx,\nSmallVec<[HalEventToken(Cuda:0, stream=3, tl=9_104)]>)
+  DFQ --> ARC : Deferred (Immediate Free BLOCKED, gpu_uaf_window_ns = 0)
+end
+
+ARC --> CPP : void return (Null-Safe, Non-Throwing)
+deactivate ARC
+
+DFQ -> DFQ : Per-Stream HoL-Free reclaim ->\nGPU Stream 3 signals tl >= 9_104
+alt NEEDS_HOST_RUNTIME_ALIVE == true (02 D12)
+  DFQ -> DFQ : invoke free_fn(ctx = 0x7F01_8800) safely
+else Host Runtime Shutting Down (Py_IsInitialized / env_alive == false)
+  DFQ -> DFQ : skip free_fn(ctx) [Seals Process-Exit Crash]
+end
+
+legend bottom
+  **Sequence 40 Invariants (Interop-2 17::CHDR / 17::HREF / 17::EDEL + 18::CP_ET + L1 05::DFQ — ADR-008 / ADR-015 / 02 D2..D6 / D12)**
+  • **Pure C99 & 8B C++20 RAII**: **libsynop** freezes **<=512** C99 symbols (**256B SynopTensorDesc**, **24B SynopScalar**, **0 Python.h / msvcp140 / L6**); **synop::TensorHandle** is an **8B** move-only **noexcept** handle.
+  • **1st-Class External record_stream (02 D2/D3)**: **EDEL** registers external buffers identically to native pools and captures **24B Copy HalEventToken(tl=9_104)** across all **used_streams** on **Arc 1->0**.
+  • **Zero GPU Use-After-Free**: **05::DeviceDeferredFreeQueue** holds **free_fn(ctx)** until Stream 3 completes (**0 ns** UAF window), guarded by **NEEDS_HOST_RUNTIME_ALIVE** on process exit.
+endlegend
+
+@enduml

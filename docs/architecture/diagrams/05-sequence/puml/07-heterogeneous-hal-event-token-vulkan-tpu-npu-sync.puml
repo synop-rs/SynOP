@@ -1,0 +1,67 @@
+@startuml SynOP_Sequence_07_Heterogeneous_HalEventToken_Vulkan_TPU_NPU_Sync
+title SynOP Sequence 07 — Heterogeneous Unified 24B HalEventToken Zero-Polling Sync (Vulkan 1.2+ · TPU PJRT · NPU Fence, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L1/L5 Caller &\nStreamAndEventSync" as SYNC #F3E8FF
+participant "03::VulkanPortableDriver\n(libvulkan.so.1, VK 1.2+)" as VK #DBEAFE
+participant "03::TpuPjrtDriver\n(libtpu.so, PJRT C-API)" as TPU #FEF3C7
+participant "03::NpuDeviceDriver\n(DirectML.dll / ANE)" as NPU #FFEDD5
+participant "Per-Device EventPool\n(Encapsulated Handles)" as POOL #DCFCE7
+participant "03::DeviceDeferredFreeQueue\n(Per-Stream HoL-Free)" as DFQ #E2E8F0
+
+== Phase 1: Parallel Heterogeneous Submit & Native-to-24B HalEventToken Projection (t = tl 2048) ==
+
+par Vulkan 1.2+ Portable GPU (128B PushConst, 4-Frame RingPool, SSBO + 64b BDA, CoopMat)
+  SYNC -> VK : dispatch SPIR-V (VK_KHR_cooperative_matrix, align(16))
+  VK -> POOL : vkQueueSubmit2(signal VkSemaphore TIMELINE 0x7E00_01A0 -> 2048)
+  POOL --> SYNC : HalEventToken { Vulkan:0, s = 1, tl = 2048, slot = 11 } (24B Copy)
+else TPU Domain Accelerator (StableHLO Executable, MXU BF16 / F8E4M3FN)
+  SYNC -> TPU : PJRT_LoadedExecutable_Execute(StableHLO)
+  TPU -> POOL : wrap native PJRT_Event(0x7D10_4420) in EventPool[4]
+  POOL --> SYNC : HalEventToken { Tpu:0, s = 0, tl = 2048, slot = 4 } (24B Copy)
+else NPU Static Subgraph Offload (INT8 / FP8 / INT4)
+  SYNC -> NPU : execute_static_subgraph(DirectML / CoreML ANE)
+  NPU -> POOL : wrap ID3D12Fence(target = 2048) | ANECompletion in EventPool[2]
+  POOL --> SYNC : HalEventToken { Npu:0, s = 0, tl = 2048, slot = 2 } (24B Copy)
+end
+
+note right of POOL
+  0 raw VkSemaphore / PJRT_Event / ID3D12Fence
+  handles leaked to L1-L6 or C-ABI FFI
+end note
+
+== Phase 2: Non-Blocking Query, Callback Completion & Zero-Polling DFQ Reclamation ==
+
+SYNC -> POOL : query_event(tok_vk) -> vkGetSemaphoreCounterValue() >= 2048
+
+alt Vulkan Timeline Pending (completed = 2047 < 2048)
+  POOL --> SYNC : Ok(false) [Non-Blocking + ImmediateStickyErrorClear]
+  SYNC -> DFQ : defer_free(buf_vk, tok_vk) [Zero vkQueueWaitIdle, Zero Stream HoL]
+else Timeline Reached (2048 >= 2048) & Callback-Driven Completions Ready
+  VK -> POOL : timeline counter == 2048 (Zero vkQueueWaitIdle)
+  TPU -> POOL : PJRT_Event_OnReady callback (Zero 100us Busy-Poll)
+  NPU -> POOL : ID3D12Fence / ANE completion callback (0 100us Poll)
+  POOL --> SYNC : Ok(true) [All 3 Uniform 24B HalEventTokens Ready]
+  SYNC -> DFQ : drain_ready(tok_vk, tok_tpu, tok_npu) -> reclaim buffers & EventPool slots
+end
+
+== Phase 3: Deterministic Shutdown (0 Static Vendor SDK Links, 0 Persistent Stub Leaks) ==
+
+SYNC -> VK : shutdown() -> DeterministicDrain
+SYNC -> TPU : shutdown() -> DeterministicDrain
+SYNC -> NPU : shutdown() -> DeterministicDrain
+
+legend bottom
+  **Sequence 07 Invariants (L0 03::Vulkan/TPU/NPU — ADR-009 / ADR-017 / CA-01 / CA-05 / GATE-03 / R-03-2)**
+  • **Single 24B Copy Sync Currency**: **VkSemaphore(TIMELINE u64)**, **PJRT_Event**, and **ID3D12Fence/ANE** stay private in per-device **EventPool** and project to uniform 24B **HalEventToken** across L1-L6 and FFI.
+  • **Zero Full-Queue Drains or 100us Polling**: **vkQueueWaitIdle** and busy-poll loops are forbidden; Vulkan queries **vkGetSemaphoreCounterValue** non-blockingly while TPU/NPU complete via callbacks with **DeterministicDrain** shutdown.
+endlegend
+
+@enduml

@@ -1,0 +1,77 @@
+@startuml SynOP_Sequence_62_Dlrm_FusedRaggedEmbedding_3TierCache_And_AllToAll
+title SynOP Sequence 62 — DLRM FusedRaggedEmbedding (3-Tier HBM<->Host<->NVMe Cache, Zero-Unpooled Fusion & Overlapped AllToAll, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "04::RaggedLayout &\n01b::ScanSortOps" as RAG #F3E8FF
+participant "L1 05::ThreeTierCache\n(HBM / Host / NVMe)" as C3T #FEF3C7
+participant "01b::FusedRaggedEmbedding\n(Single-Launch Pool/Opt)" as FEMB #DCFCE7
+participant "L1 05::LinearSsaAllToAll\n& HybridSharding (MP->DP)" as A2A #DBEAFE
+participant "DLRM Bottom MLP &\nTop Interaction (DP)" as DLRM #E2E8F0
+
+== Phase 1: Multi-Hot Ragged Dedup & 3-Tier Zipfian Cache Resolution (1.2 TiB, 10B Rows) ==
+
+activate RAG
+RAG -> RAG : dedup(offsets[16_385], indices[393_216])\nvia radix_sort + unique_consecutive
+RAG -> C3T : resolve_393k_rows(B_local=16_384 Users, 128 Tables)
+deactivate RAG
+
+alt Tier 1 HBM Hit (94.2% Hot — 48 GiB/GPU HBM)
+  C3T --> FEMB : Direct HBM Row Slices (0 PCIe Traffic)
+else Tier 2 Pinned Host / UVA Miss (5.3% Warm — 512 GiB)
+  C3T --> FEMB : Async DMA Prefetch via PinnedStagingRing
+else Tier 3 NVMe Direct Cold Tail (0.5% — 2 TiB on 02::CorePartition::Io)
+  C3T --> FEMB : CorePartition::Io Direct NVMe Read -> PinnedStagingRing -> HBM
+end
+
+== Phase 2: Zero-Unpooled Fused Gather+Pool & Overlapped Linear SSA AllToAll || Bottom MLP ==
+
+activate FEMB
+FEMB -> FEMB : fused_gather_weighted_pool()\n-> [B_global=131_072, T_local=16, D=128]
+note right of FEMB
+  0B Unpooled [393_216, 128] HBM scratch
+  Saves 96 MiB HBM in single kernel launch
+end note
+FEMB -> A2A : (%emb_dp, %tok_64) = comm.all_to_all.start(%emb_mp, CommAllGather)
+deactivate FEMB
+
+par Linear SSA AllToAll MP -> DP (Hybrid Table <100M / Col D>=256 / Row >500M Sharding)
+  activate A2A
+  A2A -> A2A : flip [131_072, 16, D] -> [16_384, 128, D]\nacross 8 Ranks (Partial Reduce on Row-Wise)
+  deactivate A2A
+else Overlapped Bottom Dense MLP (StreamRole::Compute — 0.0 ms Stall)
+  activate DLRM
+  DLRM -> DLRM : compute_bottom_dense_mlp(\ndense_feats [16_384, D])
+  deactivate DLRM
+end
+
+A2A -> DLRM : comm.wait(%tok_64) -> Dot-Product / DCNv2 Cross-Net [16_384, 128, 128] + Top MLP
+
+== Phase 3: Symmetric Reverse AllToAll (DP -> MP) & Fused Sparse Row-Wise Update ==
+
+activate DLRM
+DLRM -> A2A : reverse_all_to_all(dEmb_dp -> dEmb_mp)
+deactivate DLRM
+activate A2A
+A2A -> FEMB : route_sparse_grads(Table / Col / Row Splits)
+deactivate A2A
+
+activate FEMB
+FEMB -> FEMB : fused_sparse_rowwise_adagrad_adam() [Single Launch, 0B Dense Grad Tensor]
+FEMB --> C3T : write_back_dirty_rows() [3-Tier Cache Coherent]
+deactivate FEMB
+
+legend bottom
+  **Sequence 62 Invariants (ADR-019 DLRM — 01b::FusedRaggedEmbedding / 04::RaggedLayout / 05::ThreeTierCache & LinearSsaAllToAll)**
+  • **3-Tier Zipfian Caching (1.2 TiB, 10B Rows)**: Serves **94.2%** hot hits from **48 GiB/GPU HBM**, **5.3%** warm misses from **512 GiB Host/UVA** (**PinnedStagingRing**), and **0.5%** cold tail via **02::CorePartition::Io NVMe**.
+  • **Zero-Unpooled Fused Gather+Pool+Update**: Eliminates **96 MiB** of unpooled **[393_216, 128]** scratch and fuses sparse row-wise Adagrad/Adam updates in **1** launch (**0B** dense grad tensor).
+  • **Hybrid Sharding & Overlapped AllToAll**: Linear SSA **(%emb_dp, %tok_64)** flips **MP -> DP** across Table/Col/Row splits overlapped with Bottom Dense MLP (**0.0 ms** stall).
+endlegend
+
+@enduml

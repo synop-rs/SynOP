@@ -1,0 +1,83 @@
+@startuml SynOP_Sequence_27_GradTap_MTA_AllocTag_NShadow_SQNR_And_Arrow_SoA
+title SynOP Sequence 27 — GradTap(PreSync) 1-Bit MTA (ReduceOp::Max), AllocTagRecord, Single-Pass N-Shadow SQNR & Arrow-SoA (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3a 08::Backward &\n05::Alloc Hooks" as BWD #F3E8FF
+participant "11::GradTap(PreSync)\n& 10::ONL Reduce" as GTAP #FEF9C3
+participant "11::MtaGradScan &\nAllocTagRecord" as MTA #DCFCE7
+participant "12::QuantSensitivity\n(N-Shadow SQNR)" as NSQNR #E0F2FE
+participant "10::ReportAssembler\n(Arrow-SoA Chunk)" as SOA #DBEAFE
+
+== Phase 1: Static AllocTagRecord & PreSync GradTap In-HBM Online Reduce (step 1024) ==
+
+BWD -> MTA : emit_alloc_tag(PathId(241), BufferRole::Grad,\nalloc = 0x881F, gen = 19, 67_108_864B)
+note right of MTA
+  repr(C) Static AllocTagRecord (CA-03)
+  0 SchemaMatcher / WeakTensor (P4)
+end note
+BWD -> GTAP : intercept(NodeId(912), GradSyncStage::PreSync)\n[Blocks DDP Order Inversion]
+activate GTAP
+GTAP -> GTAP : 10::ONL In-HBM Reduce (effective_rank = 184.6)\n-> Free Raw Grad Immediately
+GTAP -> MTA : enqueue_mta_bucket(PathId(241), grad_view)
+deactivate GTAP
+
+== Phase 2: Single-Launch Pure-RO MTA Non-Finite Scan & Distributed ReduceOp::Max ==
+
+activate MTA
+par GPU Single-Launch Fused MTA Kernel
+  MTA -> MTA : fused_mta_scan(all_grads)\n-> (non_finite_bit, global_l2_norm = 3.412f32)
+  MTA -> MTA : Distributed AllReduce(ReduceOp::Max) -> Strictly {0, 1} (G1)
+else CPU Worker Local Flag Combine (Race-Free G5)
+  MTA -> MTA : ThreadLocalBoolOr(worker_flags) [Eliminates G5 Race UB]
+end
+
+alt non_finite_flag == 1 (NaN / Inf Detected)
+  MTA -> SOA : record_fault(first_fault_path_id = PathId(241), pure_read_only = true)
+  note left of MTA
+    INV-5: 0 L6 Scaler Mutation in L3b
+    L6 DynamicLossScaler Consumes RO Flag
+  end note
+else non_finite_flag == 0 (Finite Step — 1 Async D2H At Step End)
+  MTA -> SOA : stream_mta_summary(flag = 0, first_fault = None,\nl2 = 3.412f32) [0 .item() Stall]
+end
+deactivate MTA
+
+== Phase 3: Single-Pass IR-Woven N-Shadow SQNR (FP32, F6 Guard) & Arrow-SoA Streaming ==
+
+BWD -> NSQNR : shadow_quant_probe(PathId(241), Mxfp4E2M1)\n[0 deepcopy, 0 FX Recompile]
+activate NSQNR
+NSQNR -> NSQNR : O(1) Online FP32 Accum:\nsqnr_db = 10*log10((||x||^2+eps)/(||x-x_hat||^2+eps)) = 19.4 dB
+
+alt Active Channels == 0 (Empty Channel Slice — F6 Guard)
+  NSQNR -> NSQNR : outlier_ratio = 0.0\n(Blocks 1/0 = inf NaN Contamination)
+else Active Channels > 0 (Valid Slice)
+  NSQNR -> NSQNR : outlier_ratio = 0.041\n(F2-F3: 0 GPU OutputLogger Growth)
+end
+
+par Zero-Copy Arrow-SoA Metrics Stream (P3 / P7c)
+  NSQNR -> SOA : stream_metrics(LayerQuantMetrics: 19.4 dB, outlier = 0.041)
+  deactivate NSQNR
+else Static AllocTag Column Append
+  MTA -> SOA : stream_alloc_tag(alloc = 0x881F, ts = 18_402_911_040 ns)
+end
+
+activate SOA
+SOA -> SOA : seal_chunk(SynopCaptureChunkHeader:\nabi = 13, gen = 7, tier = 1, dropped = 0)
+SOA --> BWD : Arrow C Data SoA Slice [0 Pretty-JSON / 0 6-Pass Copy] -> L4 PrecisionMap & 08 DIP
+deactivate SOA
+
+legend bottom
+  **Sequence 27 Invariants (L3b 11/12/10 Forensics — INV-5 / ADR-013 / CA-03 / G1 / G5 / F6 / P3 / P4)**
+  • **Pure Read-Only MTA Non-Finite Scan**: **GradTap(PreSync)** + single-launch MTA uses **ThreadLocalBoolOr** (**G5**) and distributed **ReduceOp::Max {0,1}** (**G1**) with **0** L6 scaler mutation.
+  • **Single-Pass O(1) N-Shadow SQNR**: IR-woven shadow metrics run in FP32 with **eps-guard** and **0-channel guard** (**F6**), eliminating **deepcopy** and **O(M*N)** FX recompiles (**F2-F3**).
+  • **Zero-Copy Arrow-SoA Output**: **AllocTagRecord(BufferRole::Grad)**, **MtaGradScanOutput**, and **LayerQuantMetrics** stream into **SynopCaptureChunkHeader** SoA slices without JSON serialization.
+endlegend
+
+@enduml

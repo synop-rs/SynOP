@@ -1,0 +1,75 @@
+@startuml SynOP_Sequence_11_Geometry_Normalizer_32Bit_Proof_And_Split_Fallback
+title SynOP Sequence 11 — MultiOperandGeometryNormalizer (collapse_dims), 32-Bit Proof, SplitUntil32Bit & IntDividerU32 (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L1 04::OpDispatcher" as DISP #F3E8FF
+participant "04::MultiOperand\nGeometryNormalizer" as NORM #FEF3C7
+participant "Indexing32BitProof &\nSplitUntil32Bit" as PROOF #DBEAFE
+participant "Granlund-Montgomery\nIntDividerU32 (12B)" as DIV #FEF9C3
+participant "CoalescedLaunchAbi &\nBackendKernel" as ABI #DCFCE7
+
+== Phase 1: Safe Dimension Coalescing (collapse_dims & Scalar Lifting, t = pass 77) ==
+
+DISP -> NORM : normalize("fused_silu_mul_residual", [8,16,32,128], BF16,\nstrides=[131_072, 8_192, 256, 2], flipped_st=-2)
+activate NORM
+alt Zero-Size Tensor (dims == 0 Guard)
+  NORM --> DISP : Ok(NoOpLaunch) [0-Size Tensor Safe]
+else Non-Empty Tensor (numel = 524_288, NC11 Perm Preserved)
+  NORM -> NORM : collapse_dims(exclude_dim = None) -> 4D to 2D [128, 4_096]\ncoalesced_strides = [8_192, 2], lift [alpha = 1.0f32] (0B HBM)
+  note right of NORM
+    Eliminates 604B MAX_DIMS=25 value copy (R-04-1)
+    Preserves NC11 layout & SymDim compatibility
+  end note
+end
+
+== Phase 2: Exact Signed-Stride 32-Bit Proof & SplitUntil32Bit Recursive Fallback ==
+
+NORM -> PROOF : prove_32bit_span(dims, strides_bytes) [i128 + abs(st_bytes)]
+activate PROOF
+
+alt 32-Bit Safe (span = 1_048_575 <= i32::MAX)
+  PROOF -> DIV : precompute(divisor = 4_096u32)\n[1 + 127*8_192 + 4_095*2 = 1_048_575 <= 2_147_483_647]
+  activate DIV
+  DIV --> PROOF : IntDividerU32(magic = 0x8000_0001, shift = 12, 12B reg)
+  deactivate DIV
+  PROOF --> NORM : ProofOk(1x 32-bit Launch, 3 cycles vs 24 cycles hw idiv)
+else Oversized Input (4.29B > i32::MAX)
+  PROOF -> PROOF : SplitUntil32Bit::split_outer_dim([2_048, 2_048, 1_024])\n-> 4 sub-launches x 1_073_741_824 elems (each <= i32::MAX)
+  PROOF -> DIV : precompute(sub_launch_divisors)
+  activate DIV
+  DIV --> PROOF : 4x IntDividerU32 (Preserves 32-bit Fast Kernel)
+  deactivate DIV
+  PROOF --> NORM : SplitUntil32BitPlan(4 Sub-Launches, 0 64-Bit Cliff)
+end
+deactivate PROOF
+
+== Phase 3: Coalesced Launch ABI Dispatch ==
+
+alt Fast Path (coalesced_rank == 1 && unit_stride)
+  NORM -> ABI : launch_unit_fastpath() [0 OffsetCalc, 0 Dummy Zero-Stride Flip]
+  activate ABI
+  ABI --> DISP : Launched(UnitStrideFastPath)
+  deactivate ABI
+else Active 2D Path ([128, 4_096] + 12B IntDividerU32)
+  NORM -> ABI : BackendKernel::launch(&Precomputed)\n[Vec8 128b Aligned Load + Bool Normalize]
+  activate ABI
+  ABI --> DISP : Launched(32-Bit Fast Kernel, 0B Scalar HBM)
+  deactivate ABI
+end
+deactivate NORM
+
+legend bottom
+  **Sequence 11 Invariants (L1 04::synop-compute::graph — ADR-008 / R-04-1)**
+  • **Safe Coalescing & Zero 604B Copy**: **collapse_dims** reduces 4D **[8,16,32,128]** to 2D **[128,4_096]** with **dims==0** and **NC11** guards, lifting scalars (**0B** HBM) without **MAX_DIMS=25** copies.
+  • **Exact Signed-Stride 32-Bit Proof**: **1 + sum((sz-1)*abs(st_bytes)) = 1_048_575 <= i32::MAX** prevents negative-stride overflow and unlocks **12B IntDividerU32** (**3 cycles**).
+  • **Zero 64-Bit Kernel Cliff**: Oversized **4.29B**-elem inputs split recursively via **SplitUntil32Bit** into 4x 32-bit sub-launches; unit-stride **rank==1** bypasses offset calculation.
+endlegend
+
+@enduml

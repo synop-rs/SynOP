@@ -1,0 +1,65 @@
+@startuml SynOP_Sequence_15_L2_ScaledBlas_v2_NVFP4_And_CublasLt_Workspace_Pool
+title SynOP Sequence 15 — L2 Standalone ScaledBlas v2 (NVFP4 2-Level ScalingRecipe) & Bound cublasLt Workspace Pool (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L2 06::ScaledBlas v2\n(0B synop-nn Dep)" as L2 #FFEDD5
+participant "04/03::HardwareSwizzle\nDelegate" as SWIZ #DBEAFE
+participant "03::BoundBlasHandleSlot\n(Cuda:0, StreamId 0)" as BLAS #DCFCE7
+participant "BoundedIntKeyPlanCache\n(u64 LRU, cap=256)" as LRU #FEF3C7
+participant "Tensor-Core GPU\n(32 MiB Reusable Slab)" as GPU #E2E8F0
+
+== Phase 1: NVFP4 2-Level ScalingRecipe & Alignment Validation (t = gemm 314) ==
+
+L2 -> L2 : validate(lhs (4096,14336) Nvfp4E2M1 [0 K/2 Hack],\nScalingRecipe[BlockWise1x16(F8E4M3FN), TensorWise(F32)], accum=F32)
+activate L2
+
+alt Misaligned K/Ptr OR Unsupported Scale Format (R-06-2)
+  L2 --> L2 : Err(InvalidScaledBlasLayout)\n[Silent FP32 Dequant & 184B QTensorImpl Forbidden]
+else Pre-Validated (14336 % 16 == 0 && ptr % 128 == 0)
+  L2 -> SWIZ : delegate_scale_swizzle(recipe_nvfp4, SwizzleType::CublasLt_32x4_4x4)
+  activate SWIZ
+  SWIZ --> L2 : SwizzledScaleDesc (0 temp out+copy, u128 saturating DP)
+  deactivate SWIZ
+end
+
+== Phase 2: (DeviceHandle, StreamId)-Bound Slot & O(1) PackedIntKey LRU Lookup ==
+
+L2 -> BLAS : acquire_slot(DeviceHandle{Cuda, 0}, StreamId(0))\n[cublas_lt_handle = 0x55B2_1400, 0 Cross-Stream Mutex]
+activate BLAS
+BLAS -> LRU : lookup(u64 PackedIntKey(4096, 4096, 14336, Nvfp4, 32x4_4x4))\n[Zero String / CSV Key, R-04-2]
+activate LRU
+
+alt LRU Cache Hit (entries = 114 / 256)
+  LRU --> BLAS : Hit(algo_id = 47) [O(1)]
+else LRU Cache Miss
+  LRU -> LRU : cublasLtMatmulAlgoGetHeuristic()\n-> insert(u64 key, algo_id = 47)
+  LRU --> BLAS : Cached(algo_id = 47)
+end
+deactivate LRU
+
+== Phase 3: Reusable 32 MiB Workspace Binding & Native Tensor-Core GEMM ==
+
+BLAS -> GPU : bind_workspace(0x7F00_7000_0000, 33_554_432 B = 32 MiB)\n[0B Per-Call Workspace Alloc]
+activate GPU
+BLAS -> GPU : cublasLtMatmul(handle=0x55B2_1400, algo_id=47,\nF32 Accum -> BF16 Direct Store, out_t [4096,4096])
+GPU --> BLAS : out_t (32 MiB BF16) + HalEventToken(Cuda:0, s=0, tl=9502, slot=9)
+deactivate GPU
+BLAS --> L2 : Ok(out_t, HalEventToken(tl=9502))
+deactivate BLAS
+deactivate L2
+
+legend bottom
+  **Sequence 15 Invariants (L2 06::ScaledBlas v2 + L0 03::BLAS Pool — INV-3 / ADR-005 / GATE-01 / R-06-2)**
+  • **Explicit 6-Type ScalingRecipe**: NVFP4 2-level (**BlockWise1x16 + TensorWise**) executes natively with **F32** accumulation; forbids silent FP32 dequantization, **K/2** shape hacks, and 184B **QTensorImpl**.
+  • **Zero Contention & 0B Workspace Alloc**: **(DeviceHandle, StreamId)**-bound **cublasLt** slot reuses a fixed **32 MiB** slab with **O(1) u64 PackedIntKey** LRU (**algo_id = 47**).
+  • **Strict L2 Independence (GATE-01)**: **synop-tensor** keeps **0B** Autograd/NN deps while delegating hardware **SwizzleType** lowering cleanly to L1 **04** and L0 **03**.
+endlegend
+
+@enduml

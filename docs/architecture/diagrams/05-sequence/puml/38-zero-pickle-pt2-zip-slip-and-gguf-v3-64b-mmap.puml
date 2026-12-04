@@ -1,0 +1,50 @@
+@startuml SynOP_Sequence_38_ZeroPickle_Pt2_ZipSlip_And_GgufV3_64b_Mmap
+title SynOP Sequence 38 — Zero-Pickle .pt2 (ZIP-Slip Guard) & 64-bit pal::MappedFile GGUF v3 Zero-Copy Binding (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L4 13::NetRegistry /\nLoader Caller" as CALL #F3E8FF
+participant "16::SafetensorsAndMultiFormatIO\n(.pt2 OS-Agnostic '/' ZIP)" as PT2 #FEF3C7
+participant "16::GgufV3ZeroCopyMapper\n& 02::pal::MappedFile (64b)" as GGUF #E0F2FE
+participant "16::DeclarativeKeyAnd\nLayoutMapper" as KMAP #DBEAFE
+participant "L4 13::WeightBufferBinder\n(07::AliasGroupId / Q4_K)" as BIND #DCFCE7
+
+== Phase 1: Zero-Pickle .pt2 Security Gate & Tied Storage Deduplication (R2) ==
+
+CALL -> PT2 : load_pt2("llama70b.pt2", 5.2 GiB)
+
+alt Path Traversal ("../../etc/passwd" / Symlink) OR Any of 5 Pickle Fallbacks
+  PT2 --> CALL : Err(ZipSlip) / Err(PickleForbidden)\n[5/5 Pickle Refused; 0 exec() / 0 LibTorch Archive, R2]
+else Validated Raw .pt2 Tensor Entries (OS-Agnostic '/' ZIP Parser)
+  PT2 -> KMAP : emit_storage_key(dev = 0, storage_id = 42, BF16,\nis_param = true, is_buffer = false, tied_alias = Some(AliasGroupId(1)))
+  KMAP -> BIND : bind_deduped_view(AliasGroupId(1), base_va = 0x7F80_0000_0000)
+  BIND --> CALL : WeightBufferView(TiedEmbed)\n[embed_tokens.weight, lm_head.weight] (1x Shared Mapping)
+end
+
+== Phase 2: 64-bit PAL mmap GGUF v3 (>4 GiB) & Zero-Copy BlockQuantized Binding (R8) ==
+
+CALL -> GGUF : map_gguf_v3("llama70b-q4k.gguf", 42.8 GiB > 4 GiB DWORD Limit)
+GGUF -> GGUF : 02::pal::MappedFile(64b LARGE_INTEGER + UTF-16 CreateFileW)
+
+critical Checked 64-bit Arithmetic Bounds Guard (R8)
+  GGUF -> GGUF : 0x1_2000_0000.checked_add(33_030_144) -> Ok (64B Aligned)
+end
+
+GGUF -> KMAP : normalize_key("blk.0.attn_qkv.weight" -> "blocks.0.attn.qkv",\nBlockQuantized(GgufQ4K), 229_376 blocks x 144B, 0 CompilationUnit)
+KMAP -> BIND : bind_zero_copy(va_ptr = 0x7F91_2000_0000, size_bytes = 33_030_144)
+BIND --> CALL : WeightBufferView(GgufQ4K) [0B Host Dequant Copy -> 13::NetRegistry]
+
+legend bottom
+  **Sequence 38 Invariants (Interop-1 16::W_ST / 16::W_GGUF + L0 02::pal + L4 13 — INV-6 / INV-9 / R2 / R8)**
+  • **Zero-Pickle & ZIP-Slip Defense (R2)**: Refuses all **5/5** **.pt2** Pickle fallbacks and blocks **../../** traversal or symlinks using an OS-agnostic **'/'** ZIP parser.
+  • **64-bit PAL mmap & Checked Bounds (R8)**: Maps **42.8 GiB** GGUF v3 via 64-bit **02::pal::MappedFile** (**LARGE_INTEGER** + UTF-16) with **checked_add** / **checked_sub** guards.
+  • **Zero-Copy Tied & Q4_K Binding**: Deduplicates **(dev, storage_id, dtype)** to preserve **07::AliasGroupId(1)** and binds **Q4_K** (**229,376 x 144B**) with **0B** host dequantization.
+endlegend
+
+@enduml

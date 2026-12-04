@@ -1,0 +1,69 @@
+@startuml SynOP_Sequence_54_Gnn_CsrCsc_Topology_NeighborSampler_And_GspmmSddmm
+title SynOP Sequence 54 — GNN METIS/Halo GraphNeighborSampler, UVA/RDMA Fetch, Dual CSR/CSC Fused gSDDMM+gSpMM & Warp Load-Balancing (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L6 20::GraphNeighbor\nSampler (METIS 8-Way)" as GSMP #DBEAFE
+participant "L1 05::GraphFeatureStore\n(47.7 GiB UVA / RDMA)" as FST #E2E8F0
+participant "06::GraphTopology (CSR/CSC)\n& 04::Fused gSDDMM+gSpMM" as FMP #DCFCE7
+participant "L0 03::DegreeAware\nWarpLoadBalancer" as WLB #FEF3C7
+participant "L3b 12::GnnForensics &\n19::OverSmoothingGuard" as OSG #FEE2E2
+
+== Phase 1: L6 METIS/Halo Subgraph Sampling & Async UVA/RDMA Feature Fetch (t = gnn_mb 42, INV-5) ==
+
+GSMP -> GSMP : METIS 8-Way partition + Halo-Node exchange (fanout=[15, 10], OrderedSequencer)
+par Async Feature Gather (100M Nodes x 256 BF16 = 47.7 GiB Tiered Host + RDMA)
+  GSMP -> FST : fetch local + halo node features (|V_sub| = 65_536)
+  FST --> FMP : deliver subgraph X [65_536, 256] BF16 (32 MiB) via HalEventToken
+else Immutable Dual CSR / CSC Topology View (0B Copy Fwd <-> Bwd)
+  GSMP -> FMP : bind CSR(row_ptr[65_537], col_idx[524_288]) + CSC(col_ptr[65_537], row_idx[524_288])
+end
+
+== Phase 2: Fused CSR Forward (Zero [|E|, d] HBM) & Degree-Aware Warp Load-Balancing ==
+
+activate FMP
+FMP -> WLB : launch single fused Gather -> GAT EdgeFn -> Scatter [SPARSE_INVARIANT | IRREGULAR_GATHER]
+note right of FMP
+  0B [524_288, 256] edge tensor materialization
+  (256 MiB HBM avoided per GNN layer)
+end note
+activate WLB
+par Power-Law Hub Bucket (deg >= 1_024)
+  WLB -> WLB : Cooperative Multi-Warp Split-K CSR Reduction
+else Sparse Tail Bucket (deg < 32)
+  WLB -> WLB : 1 Thread / Row Vectorized Gather-Scatter
+end
+WLB --> FMP : Forward Node Embeddings H_out [65_536, 256]
+deactivate WLB
+
+== Phase 3: Deterministic Atomic-Free CSC Backward & Over-Smoothing Guard ==
+
+FMP -> WLB : launch backward on immutable CSC view (0B Metadata Copy from CSR)
+activate WLB
+WLB -> WLB : CSC Column-Parallel Atomic-Free Reduction\n(Bitwise Reproducible dX / dW)
+WLB --> FMP : Deterministic Backward Gradients Ready
+deactivate WLB
+
+FMP -> OSG : emit L3b 12::GnnForensics (Dirichlet Energy & Layer Cosine Similarity)
+deactivate FMP
+
+alt Dirichlet Energy Collapse (Over-Smoothing Detected)
+  OSG -> GSMP : 19::PHDSP Dynamic DropEdge / Residual Alpha Scaling
+else Healthy Spectral Separation
+  OSG --> GSMP : Nominal (Proceed to gnn_mb 43)
+end
+
+legend bottom
+  **Sequence 54 Invariants (ADR-018 GNN — 20::WF_GNS / 05::FeatureStore / 06::GraphTopology / 04::gSDDMM+gSpMM — INV-5)**
+  • **L6-Exclusive Sampling & UVA/RDMA Gather**: **20::GraphNeighborSampler** (METIS 8-Way + Halo, **0%** sampling in L0..L5) fetches **32 MiB** subgraph features from **47.7 GiB** tiered **05::GraphFeatureStore**.
+  • **Zero-[|E|, d] Fusion & Immutable Dual CSR/CSC**: Single-launch **gSDDMM + gSpMM** eliminates **256 MiB** intermediate **[524_288, 256]** HBM per layer while **06::GraphTopology** shares **CSR/CSC** views with **0B** metadata copy.
+  • **Degree-Aware Determinism & Over-Smoothing Guard**: Splits hubs (**deg >= 1_024** Split-K) from tail (**deg < 32** 1-thread/row), executes atomic-free **CSC** backward, and guards Dirichlet energy via **19::PolicyGuardEngine**.
+endlegend
+
+@enduml

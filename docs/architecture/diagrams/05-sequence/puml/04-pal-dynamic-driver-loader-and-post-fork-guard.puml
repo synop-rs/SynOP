@@ -1,0 +1,79 @@
+@startuml SynOP_Sequence_04_PAL_Dynamic_Driver_Loader_And_PostFork_Guard
+title SynOP Sequence 04 — 13-Row PAL Dynamic Driver Loading (cuGetProcAddress_v2) & Post-Fork FORK_GENERATION Guard (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "03::AcceleratorProbeRegistry\n(RwLock<Vec<Arc<dyn HardwareDevice>>>)" as REG #DBEAFE
+participant "02::pal::DynamicLib\n(13-Row OS Firewall)" as PAL #FEF3C7
+participant "03::VersionedDriverLoader\n(cuGetProcAddress_v2)" as LOAD #DCFCE7
+participant "03::HardwareDevice\n(Cuda:0 / Vulkan:0 / Oot)" as DEV #F3E8FF
+participant "02::pal::ForkGuard\n(Row 13, FORK_GENERATION)" as FORK #FEE2E2
+
+== Phase 1: Runtime Driver Probe, Versioned ABI Pinning & Graceful Degradation (t = boot + 6.4 ms) ==
+
+REG -> PAL : open_system_driver("libcuda.so.1" | "nvcuda.dll") [Row 5-6, 0 Static SDK Link]
+activate PAL
+note right of PAL
+  13-Row OS Firewall (GATE-02 / GATE-03):
+  0 cfg(target_os), 0 libc, 0 windows_sys outside pal/
+end note
+PAL --> REG : Ok(DynamicLib) [SystemDriver Policy]
+deactivate PAL
+
+REG -> LOAD : resolve_symbols(cuGetProcAddress_v2)
+activate LOAD
+LOAD -> LOAD : pin ABI 12000(cuMemCreate), 12030(cuGraphLaunch), 12080(cuTensorMapEncodeTiled)
+LOAD -> LOAD : probe opt_12090 -> None (GracefulFallback, No Crash)
+LOAD -> DEV : init CudaDeviceDriver (DeviceHandle { kind: Cuda, id: DeviceId(0) }, sm_90a, 132 SMs)
+activate DEV
+DEV -> FORK : pal::fork_generation() [Ordering::Acquire]
+FORK --> DEV : captured_fork_gen = 1 (parent pid 19400)
+DEV --> LOAD : Arc<CudaDeviceDriver> + DeviceCapabilitiesTable + EventPool(256)
+deactivate DEV
+LOAD --> REG : Ok(device_count = 2)
+deactivate LOAD
+
+alt Absent Driver Probe (ROCm: "libamdhip64.so" | "amdhip64.dll")
+  REG -> PAL : open_system_driver("libamdhip64.so")
+  PAL --> REG : Err(LibraryNotFound)
+  REG -> REG : GracefulDegrade -> ReturnEmpty(device_count = 0, 0 panic, 0 stub leak)
+else Active Heterogeneous Coexistence (Zero Cross-Driver Deps)
+  REG -> DEV : register [Cpu:0, Cuda:0, Vulkan:0, Oot(Loihi2):0] concurrently
+  DEV --> REG : Active 4 Devices (Structured DeviceCapabilitiesTable, 0 64b Flag Saturation)
+end
+
+== Phase 2: OS fork(2) Symmetric pthread_atfork & Post-Fork Accelerator Trap (Row 13) ==
+
+critical Post-Fork Symmetric Guard (Parent pid 19400 -> Child pid 19422)
+  FORK -> FORK : pthread_atfork child hook -> FORK_GENERATION.fetch_add(1) [1 -> 2]
+  note right of FORK
+    No-GIL Mutex / OnceLock Symmetric Guard
+    Windows: compile-time no-op inside pal/
+  end note
+end
+
+REG -> DEV : dispatch_op(DeviceHandle { kind: Cuda, id: DeviceId(0) }) [in child pid 19422]
+activate DEV
+DEV -> FORK : pal::fork_generation() [Ordering::Acquire]
+FORK --> DEV : current_gen = 2
+
+alt Stale Parent Context (current_gen == 2 != captured_fork_gen == 1)
+  DEV --> REG : Err(HalError::ForkedChildContextInvalid) [Blocks CUDA/ROCm/Metal/Vulkan/NPU Deadlock]
+else Matching Generation (current_gen == captured_fork_gen)
+  DEV --> REG : Ok(HalEventToken) [Safe Driver Dispatch]
+end
+deactivate DEV
+
+legend bottom
+  **Sequence 04 Invariants (L0 02::pal + 03::registry — INV-9 / ADR-009 / ADR-016 / ADR-017 / GATE-02 / GATE-03 / R-02-3)**
+  • **13-Row OS Firewall & Versioned Loading**: All 3-OS divergences terminate in **02::pal** (**0** static SDK links); **cuGetProcAddress_v2** pins ABI (**12000/12030/12080**) with **Option** fallback while absent **libamdhip64.so** degrades to **device_count = 0**.
+  • **Heterogeneous Coexistence & Post-Fork Trap**: **Cpu:0 / Cuda:0 / Vulkan:0 / Oot(Loihi2):0** coexist in **RwLock<Vec<Arc<dyn HardwareDevice>>>**; **pthread_atfork** bumps **FORK_GENERATION (1 -> 2)** so stale child contexts fail fast with **Err(HalError::ForkedChildContextInvalid)**.
+endlegend
+
+@enduml

@@ -1,0 +1,82 @@
+@startuml SynOP_Sequence_28_MatrixFree_HigherOrder_JVP_HVP_Lanczos_And_Fisher
+title SynOP Sequence 28 — Matrix-Free Higher-Order Geometry (linearize_jvp, hvp_fn Lanczos ESD & chunk_vmap_vjp -> I_PSTR Fisher, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "12::HigherOrderProbes\n(Jac / Hes / Fisher)" as PROBES #DBEAFE
+participant "L3a 08::IDiffOracle\n(CompiledSSA + Vmap)" as ORACLE #ECFCCB
+participant "04::StatelessPrng\nSplitter" as PRNG #FEF9C3
+participant "L2 06::Randomized\nSpectralEngine" as L2_SPEC #FFEDD5
+participant "10::OnlineReduce\nDispatcher (I_PSTR)" as ONL #FEF3C7
+
+== Phase 1: Matrix-Free Jacobian Spectrum via linearize_jvp (1x Primal Reuse, 0B N x N Matrix) ==
+
+PROBES -> ORACLE : linearize_jvp(x, slice = PathId(120) -> PathId(241))
+activate ORACLE
+ORACLE --> PROBES : (primals, LinearizedJvpHandle) [primal_eval_count = 1]
+
+loop 20 Block Lanczos Iters (1x Primal, 0B Full J)
+  PROBES -> ORACLE : eval_jvp(LinearizedJvpHandle, v_i)\n[CompiledSSA, 0 Graph Break]
+  ORACLE --> PROBES : J * v_i
+end
+deactivate ORACLE
+
+PROBES -> L2_SPEC : block_lanczos_svd(tridiag_k = 8) [Clean Acyclic L3b 12 -> L2 06]
+activate L2_SPEC
+L2_SPEC --> PROBES : top_sigma_1 = 4.18 (k = 8 singular values, 0 nn Dep in L2)
+deactivate L2_SPEC
+
+== Phase 2: Hessian Sharpness & Marchenko-Pastur ESD via Compiled hvp_fn [JVP(VJP)] ==
+
+PROBES -> ORACLE : compile_hvp_fn(loss_ir)\n[Canonical JVP(VJP(f)) — 0 CompiledFunctionBackward Err]
+activate ORACLE
+loop Lanczos k = 16 (Linear-Memory Krylov Basis)
+  PROBES -> ORACLE : hvp_fn(q_j)
+  ORACLE --> PROBES : H * q_j (Matrix-Free, 0B Full Hessian HBM)
+end
+deactivate ORACLE
+
+PROBES -> L2_SPEC : lanczos_tridiag_eig_and_mp_esd(T_16)
+activate L2_SPEC
+L2_SPEC --> PROBES : lambda_max = 142.7 | mp_bulk_edge = 18.4 | outlier_eigs_above_bulk = 4
+deactivate L2_SPEC
+
+== Phase 3: Chunked Vmap Fisher -> I_PSTR In-HBM Reduce & Matrix-Free Guard ==
+
+PROBES -> PRNG : split_chunk_keys(RngKey = 0x51A0_22C1, chunks = 8)
+PRNG --> PROBES : Bit-Exact SubKeys[0..7]
+
+par Chunked Vmap-VJP Stream (batch = 128, chunk = 16)
+  loop c = 0..7 (8 Chunks x 16 Samples)
+    PROBES -> ORACLE : chunk_vmap_vjp(chunk_c, SubKey[c])\n[08::VmapBatchDimPass — 0 1,944 C++ Templates]
+    ORACLE -> ONL : stream_chunk_grads(I_PSTR,\nO(chunk = 16) Bounded)
+    activate ONL
+    ONL -> ONL : Immediate In-HBM Diag / K-FAC Accum\n+ Free Chunk Grads (0B .grad_sample)
+    deactivate ONL
+  end
+else Hutch++ Fisher Trace Estimation (L2 Spectral Reuse)
+  PROBES -> L2_SPEC : hutchpp_trace(fisher_mvp, SubKey)
+  L2_SPEC --> PROBES : fisher_trace_est = 918.4
+end
+
+alt Full N x N Basis Materialization Requested (Safety Guard)
+  PROBES -> ORACLE : request_full_nxn_basis()
+  ORACLE --> PROBES : Err(MatrixFreeOnlyPolicy) [Blocks O(N^2) HBM OOM]
+else Matrix-Free Summary Sealed
+  ONL --> PROBES : In-HBM K-FAC / Diag Ready (0B Per-Sample Grad Residue)
+end
+
+legend bottom
+  **Sequence 28 Invariants (L3b 12::HigherOrder + L3a 08::IDiffOracle + L2 06 — ADR-011 / ADR-013)**
+  • **True Matrix-Free SSA 2nd-Order**: **linearize_jvp** evaluates primals once across 20 Jacobian Lanczos iters (**0B** full N x N matrix); compiled **hvp_fn [JVP(VJP)]** eliminates **CompiledFunctionBackward** failures.
+  • **Zero Retained Per-Sample Gradients**: **chunk_vmap_vjp(chunk=16)** streams directly into **10::OnlineReduceDispatcher (I_PSTR)** for in-HBM Diag/K-FAC reduction (**0B** **.grad_sample** residue).
+  • **Acyclic L2 Spectral Reuse**: Block Lanczos, Marchenko-Pastur ESD bulk comparison, and **Hutch++** trace cleanly reuse standalone **06::RandomizedSpectralEngine** (**0** nn dependency).
+endlegend
+
+@enduml

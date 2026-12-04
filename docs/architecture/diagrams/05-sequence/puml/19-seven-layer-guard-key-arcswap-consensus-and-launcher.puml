@@ -1,0 +1,73 @@
+@startuml SynOP_Sequence_19_SevenLayer_GuardKey_ArcSwap_Consensus_And_Launcher
+title SynOP Sequence 19 — 7-Layer GuardKey, Lock-Free ArcSwap<GuardProgram>, 8-Rank all_reduce(MIN) Consensus & StaticBinaryLauncher<4> (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3a 09::JitEntry\n(Ranks 0..7)" as CALL #F3E8FF
+participant "GuardKey7Layer\n(32B blake2b_256)" as GKEY #DCFCE7
+participant "ArcSwap<GuardProgram>\n(Lock-Free Cache)" as GSLOT #DBEAFE
+participant "CrossRankGuardConsensus\n(8-Rank all_reduce)" as CONS #FEF3C7
+participant "StaticBinaryLauncher<4>\n(CUBIN sm_90a)" as LAUNCH #E2E8F0
+
+== Phase 1: 7-Layer Deterministic GuardKey Hash & Lock-Free ArcSwap Lookup (t = launch 512) ==
+
+CALL -> GKEY : hash_7_layers(IrModuleId(7), BufferId 3-tier + SymRanges, ShardingSpecId(14),\nProbeSig(0x0), MixedBf16 + FlashAuto, Mxfp4E2M1 + Revolve, TargetArchSpec(sm_90a))
+activate GKEY
+GKEY --> CALL : gkey_7 (blake2b_256 = 0x7A4E_91C0...F312, 32B deterministic, 0 Pickle)
+deactivate GKEY
+
+CALL -> GSLOT : lookup_load(gkey_7, Ordering::Acquire) [Lock-Free / 0-Alloc / 0-GIL]
+activate GSLOT
+GSLOT --> CALL : Guard<Arc<GuardProgram>> (arc_strong = 3, 0 ID_MATCH / 0 DICT_VERSION / 0 .so)
+deactivate GSLOT
+
+CALL -> CALL : gprog.eval(&inputs, Stack SmallVec<[i64; 16]>) [0B Heap]\ncheck: 1 <= N_b <= 262_144 && 1 <= E_b <= 4_194_304 && min_align=128, max_rank=4
+
+== Phase 2: 2-Phase Cross-Rank Guard Consensus (Zero Single-Rank Drift Hang) ==
+
+critical 8-Rank Unanimous Guard Consensus (Phase 1 Local -> Phase 2 Collective)
+  par Ranks 0..6 Local Eval
+    CALL -> CONS : rank[0..6] local_hit = u8(1)
+  else Rank 7 Local Eval
+    CALL -> CONS : rank[7] local_hit = u8(1 = Hit | 0 = Miss)
+  end
+  activate CONS
+  CONS -> CONS : all_reduce(ReduceOp::Min, 8 ranks) -> GlobalMin
+
+  alt GlobalMin == 1 (Unanimous Hit Across All 8 Ranks)
+    CONS --> CALL : ConsensusHit (recompile_counter = 1 / 8, CompileStance::Default)
+  else GlobalMin == 0 (Any Rank Miss -> Unanimous Recompile)
+    CONS --> CALL : ConsensusMiss (Prevents Single-Rank Collective Hang)
+    CALL -> GSLOT : recompile(IrModuleId(7)) -> ArcSwap::swap(Arc(new_prog), Ordering::Release)
+    GSLOT --> CALL : Published(new_prog, recompile_counter += 1 <= 8)
+  end
+  deactivate CONS
+end
+
+== Phase 3: Defect-Proof Native Kernel Launch (I1 / I2 / I3 / I9) ==
+
+CALL -> LAUNCH : prepare_launch(CUBIN(sm_90a), RAII CUmodule(0x55E0_2100))
+activate LAUNCH
+
+alt Axis-Zero Guard Violation (grid_x == 0 || grid_y == 0 || grid_z == 0) [I1]
+  LAUNCH --> CALL : Err(InvalidGridDim) [Blocked Before cuLaunchKernel]
+else Valid Grid (grid_x=128 > 0 && grid_y=32 > 0 && grid_z=1 > 0) [I1]
+  LAUNCH -> LAUNCH : pack Stack [u64; 4] (I2 No Heap/Ptr-Decay)\n+ repr(C, align(128)) CUtensorMap TMA (I3/I9)
+  LAUNCH -> LAUNCH : cuLaunchKernelEx(StreamRole::Compute, s = 0)
+  LAUNCH --> CALL : HalEventToken(Cuda:0, s = 0, tl = 9712, slot = 11)
+end
+deactivate LAUNCH
+
+legend bottom
+  **Sequence 19 Invariants (L3a 09::GuardCache & StaticBinaryLauncher — ADR-008 / ADR-010 / CA-01 / I1-I3-I9)**
+  • **Stateless Lock-Free Guard Eval**: 32B blake2b_256 **GuardKey7Layer** + **ArcSwap<GuardProgram>::load(Acquire)** + stack **SmallVec<[i64; 16]>** eliminate GIL locks, pointer ID_MATCH guards, and UAF.
+  • **8-Rank Consensus & Defect-Proof Launch**: **all_reduce(ReduceOp::Min)** guarantees unanimous recompile on any single-rank miss; **StaticBinaryLauncher<4>** enforces **grid > 0** (I1), stack **[u64; 4]** (I2), and **128B** TMA alignment (I3/I9).
+endlegend
+
+@enduml

@@ -1,0 +1,74 @@
+@startuml SynOP_Sequence_57_Equivariant_E3_Se3_SegmentedTensorProduct_And_CgTable
+title SynOP Sequence 57 — Equivariant E(3)/SE(3) (240-Ch Packed Irreps, FP32 Y_lm, 41/729 Sparse CG segmented_tp & Conservative Force Double-Bwd, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "PackedIrrepsTensor &\n01b::SpatialIndexOps" as IRRX #DBEAFE
+participant "SphericalHarmonics\n(FP32 Y_lm & W(r_ij))" as SPH #E0F2FE
+participant ".rodata / Const Cache\nSparse CG Table (41/729)" as CGT #FEF3C7
+participant "07::SegmentedTensorProduct\n(segmented_tp + gSpMM)" as STP #DCFCE7
+participant "L3a 08::VJP\n(Double-Backward Forces)" as VJP #FEE2E2
+
+== Phase 1: Zero-Pad 240-Ch Packed Irreps, FP32 Y_lm & Static 41/729 CG Resolution ==
+
+IRRX -> IRRX : pack_irreps("64x0e + 32x1o + 16x2e", l_max=2) -> [|V|=8_192, 240] FP32 (7.5 MiB, 0 Pad)
+note right of IRRX
+  64*(2*0+1) + 32*(2*1+1) + 16*(2*2+1) = 240
+  Zero padding; 01b::OpFlags(FP32_COORD_REQUIRED)
+end note
+
+par Radius Graph & FP32 Spherical Harmonics (Zero BF16 Rotation Drift)
+  IRRX -> SPH : build_radius_graph(r_i) -> |E| = 131_072 atomic pairs (01b::SpatialIndexOps)
+  activate SPH
+  SPH -> SPH : eval Y_lm(r_ij) [131_072, 1+3+5=9] FP32 (l=0,1,2) & radial MLP W(r_ij)
+  deactivate SPH
+else Static Selection-Rule Clebsch-Gordan Lookup (0B Runtime Rebuild)
+  IRRX -> CGT : resolve_paths(|l1-l2| <= l3 <= l1+l2, m1+m2 == m3, p1*p2 == p3)
+  activate CGT
+  CGT --> STP : Load 41 Non-Zero Triples vs 729 Dense (94.4% Zeros Eliminated)
+  deactivate CGT
+end
+
+== Phase 2: Fused Sparse CG segmented_tp + 04::gSpMM Neighbor Scatter ==
+
+IRRX -> STP : node_irreps [8_192, 240] FP32
+activate STP
+SPH -> STP : Y_lm [131_072, 9] FP32 + radial weights W(r_ij)
+STP -> STP : fused_segmented_tp_gspmm() [0B of 364.5 MiB [131_072, 9, 9, 9] Dense Scratch]
+STP --> IRRX : out_irreps [8_192, 240] -> Invariant Energy E (0e Scalar)
+deactivate STP
+note right of IRRX
+  Equivariance error: norm_inf(f(R*x) - D(R)*f(x)) < 1e-6
+  Exact E(3)/SE(3) rotational & parity conservation
+end note
+
+== Phase 3: Analytical Equivariant Double-Backward (Conservative Force Field) ==
+
+VJP -> STP : 1st_bwd_vjp(dE/dE = 1.0) -> F_i = -dE/dr_i [8_192, 3] (1o Conservative Forces)
+activate VJP
+activate STP
+STP --> VJP : Conservative Forces F_i (Exact Energy-Force Consistency)
+
+alt Force-Matching Training Loss L(E, F_i)
+  VJP -> STP : 2nd_bwd_equi_vjp(dL/dF_i) [Analytical Double-Backward Using 41/729 Const CG]
+  STP --> VJP : Exact dL/dW_radial & dL/dTheta (0B Dense CG Scratch, 0 Tape Explosion)
+else Molecular Dynamics Inference
+  VJP --> IRRX : Emit (E, F_i) Directly to Velocity-Verlet Integrator
+end
+deactivate STP
+deactivate VJP
+
+legend bottom
+  **Sequence 57 Invariants (ADR-018 Equivariant E(3)/SE(3) — 01b::SpatialIndexOps / 07::SegmentedTensorProduct / 08::VJP)**
+  • **Zero-Pad Packed Irreps & FP32 Rotation Safety**: **"64x0e + 32x1o + 16x2e"** packs **240** contiguous channels (**0B** pad) while **FP32_COORD_REQUIRED** shields **r_ij** and **Y_lm** from BF16 drift.
+  • **94.4% Sparse CG Contraction**: Static **.rodata** / constant-cache CG table keeps only **41/729** triples, fusing **segmented_tp + gSpMM** to eliminate **364.5 MiB** of dense **[|E|, 9, 9, 9]** scratch.
+  • **Conservative Force-Field Double-Backward**: Analytical **08::VJP** double-backward yields **F_i = -dE/dr_i** and exact force-matching gradients with **< 1e-6** equivariance error.
+endlegend
+
+@enduml

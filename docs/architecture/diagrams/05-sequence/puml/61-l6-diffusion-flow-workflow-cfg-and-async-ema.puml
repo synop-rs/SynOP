@@ -1,0 +1,67 @@
+@startuml SynOP_Sequence_61_L6_DiffusionFlowWorkflow_Cfg_And_Async_Ema
+title SynOP Sequence 61 — L6 DiffusionFlowWorkflow (Rectified Flow-Matching + CFG, step_conditional, HalEventToken Async EMA & NFE=28 ODE, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L6 20::DiffusionFlowWorkflow\n(Philox + CFG, INV-5)" as DWF #F3E8FF
+participant "L3a 07::DiT / UNet &\n08::SplitVjpBundle" as DIT #DBEAFE
+participant "L6 20::DORCH (s=0)\nstep_conditional" as OPT #FEF3C7
+participant "L6 20::AsyncEmaStateSlot\n(s=1, theta_ema)" as EMA #DCFCE7
+participant "08::OdeAdjoint Sampler\n& 19::CKPTM" as CKPT #E2E8F0
+
+== Phase 1: Rectified Flow-Matching Step, 10% CFG Drop & Conditional Online Update ==
+
+DWF -> DWF : Philox4x32_10 (LogitNormal t, eps, 10% CFG drop)\n-> x_t=(1-t)*x_0+t*eps, u_t=eps-x_0
+DWF -> DIT : forward(x_t [B=32, 4_096, 1_152] BF16, t, cond c)\n-> v_theta & MSE(v_theta, u_t)
+activate DIT
+DIT -> OPT : 08::SplitVjpBundle (I / W) + 20::DynamicLossScaler -> dW + skip_flag
+deactivate DIT
+
+activate OPT
+OPT -> OPT : StreamRole::Compute(s=0):\nstep_conditional(theta, inv_scale, skip_flag) [0 Host Sync]
+OPT -> EMA : signal HalEventToken(Cuda:0, stream=0, tl=18_240, 24B Copy)
+deactivate OPT
+
+== Phase 2: HalEventToken-Fenced Async EMA (Stream 1) & Next-Batch Compute Overlap ==
+
+par Next-Batch Compute (StreamRole::Compute s=0 — Zero EMA Stall)
+  DWF -> DIT : launch diff_step 8193 forward / backward on s=0
+else Async EMA Update on StreamRole::Compute s=1 (L6 StateSlot — 0B in L4 13::StateBank)
+  EMA -> EMA : wait_event(HalEventToken tl=18_240)
+  alt skip_flag == 0 (Finite Step)
+    EMA -> EMA : theta_ema = 0.9999 * theta_ema + 0.0001 * theta
+  else skip_flag != 0 (Non-Finite Overflow Skipped)
+    EMA -> EMA : skip_ema_update() [Stays Consistent With step_conditional]
+  end
+end
+
+== Phase 3: Batched CFG ODE Sampling (NFE=28) & 19::CKPTM Atomic Co-Persistence ==
+
+EMA -> CKPT : bind theta_ema (Read-Only)\n-> 08::ImplicitAndOdeAdjoint Heun / DPM-Solver++ (NFE=28)
+activate CKPT
+CKPT -> DIT : 1x 2B batched pass -> v_cfg = v_uncond + 7.5 * (v_cond - v_uncond)
+activate DIT
+DIT --> CKPT : Generated Samples (Using theta_ema)
+deactivate DIT
+
+critical 19::CKPTM Atomic Co-Persistence (Online theta + AdamW + EMA theta_ema)
+  OPT -> CKPT : co_snapshot([L4 Online theta] + [L6 AdamW StateSlot] + [L6 EMA theta_ema])
+  CKPT -> CKPT : write immutable ckpt_v + 96B SHA-256 Manifest\n-> single atomic CAS CURRENT
+  CKPT --> DWF : Co-Persist Committed (0B Diffusion / EMA State in L4/L5, INV-5)
+end
+deactivate CKPT
+
+legend bottom
+  **Sequence 61 Invariants (ADR-019 L6 DiffusionFlowWorkflow — 20::WF_DIFF / 08::OdeAdjoint / 19::CKPTM — INV-5 / ADR-002)**
+  • **L6-Exclusive Generative & EMA State (INV-5)**: Flow-Matching/DDPM schedule, stateless **Philox4x32_10** CFG dropout, and **theta_ema** reside solely in L6 (**0B** in L4 **13::StateBank** or L5).
+  • **Zero-Stall HalEventToken Async EMA**: Online **step_conditional** emits **HalEventToken(tl=18_240)** so Stream 1 overlaps **theta_ema** update with next-batch compute while honoring **skip_flag**.
+  • **Batched CFG & Atomic Co-Persistence**: Evaluates **theta_ema** via **08::ImplicitAndOdeAdjoint** (**NFE=28**, **1x 2B** CFG **w=7.5**) and co-persists **theta + AdamW + theta_ema** via **19::CKPTM** CAS.
+endlegend
+
+@enduml

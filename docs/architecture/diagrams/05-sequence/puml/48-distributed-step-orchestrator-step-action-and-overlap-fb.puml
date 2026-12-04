@@ -1,0 +1,67 @@
+@startuml SynOP_Sequence_48_DistributedStepOrchestrator_StepAction_And_OverlapFB
+title SynOP Sequence 48 — DistributedStepOrchestrator Static StepAction, 2-Stream OverlapFB (F || I), Bubble W & RAII Join (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "20::OrderedSequencer\n(max_jobs=8 Ring)" as OSEQ #E2E8F0
+participant "20::DORCH &\nStepActionTable" as DORCH #DBEAFE
+participant "05::MultiStream\nDispatcher (s=0,1)" as DISP #DCFCE7
+participant "08::SplitVjpBundle\n& ArenaSlot(64 MiB)" as VJP #FEF3C7
+participant "RAII UnevenStepBarrier\n(A3 Join Guard)" as JOIN #FEE2E2
+participant "L3b 10::IProbeInspect\n(RO Sink, INV-4)" as INSP #F3E8FF
+
+== Phase 1: Static StepAction Verification (0 Live Probes, P7) & OrderedSequencer Feed (t = pp_tick 14) ==
+
+DORCH -> DORCH : static_verify(KahnDAG, Send/Recv 1:1, RankParity, MaxSends<=2) [L1 Mesh + L3a SSA]
+alt Static Schedule Violation (Cycle / Parity / Budget Exceeded)
+  DORCH -> DORCH : Err(InvalidStepAction) [Aborts Before Launch — 0 Live Exec Probes]
+else Valid DualPipeV Table (actions_window: [14: OverlapFB, 15: BwdWeight, 16: P2p, 17: Reshard])
+  DORCH -> DISP : 1x DeviceMesh all_reduce(MIN) mode_consensus (Deterministic Ranks)
+  OSEQ -> DORCH : pop_batch(mb=5) [Fixed O(1) Ring max_jobs=8, Bounded Timeout Drain, 0 SIGFPE]
+  DORCH -> VJP : bind Unshard(unit=7) -> 05::ArenaSlotBinding (Fixed 64 MiB, 0 Dynamic Resize)
+end
+
+== Phase 2: True Concurrent 2-Stream OverlapFB (F5 || I3) & Disjoint P2P (P6 / A1..A2) ==
+
+activate DISP
+par StreamRole::Compute (s=0) — Forward(stage=1, mb=5)
+  DORCH -> DISP : dispatch StepAction[14].Forward(stage=1, mb=5) on s=0
+  DISP -> VJP : run Forward(F, mb=5) + Disjoint _physical_edge_matchings P2P (Zero Deadlock)
+else StreamRole::Compute (s=1) — BwdInput(I, mb=3) + Early Activation Free
+  DORCH -> DISP : dispatch StepAction[14].BwdInput(I, mb=3) on s=1 [split_streams=true]
+  DISP -> VJP : run SplitVjpBundle::BwdInput(I, mb=3) + Async PowerSGD (0 .wait() / 0/0 NaN)
+  VJP --> DISP : isend HalEventToken -> early_free(mb=3 Activation Immediately)
+end
+deactivate DISP
+
+== Phase 3: Bubble BwdWeight(W2), RAII UnevenStepBarrier & Unidirectional StepBoundaryMarker ==
+
+critical RAII UnevenStepBarrier Scope (A3 — 0 Orphan all_reduce on Exit)
+  DORCH -> JOIN : enter UnevenStepBarrier (installs uneven-input collective hooks)
+  activate JOIN
+  DORCH -> VJP : schedule StepAction[15] SplitVjpBundle::BwdWeight(W, mb=2) in Bubble Slot
+  VJP --> DORCH : W2 Gradients Ready (Reshard unit=7 on Fixed 64 MiB ArenaSlot)
+  DORCH -> JOIN : Drop(UnevenStepBarrier) -> auto-restore hooks (0 Join.~__exit~__ Orphan Hang)
+  deactivate JOIN
+end
+
+DORCH -> INSP : push StepBoundaryMarker { step: 40_960, mb: 5, phase: OverlapFB } [L6 -> L3b One-Way]
+note right of INSP
+  Unidirectional push only (INV-4 / INV-5)
+  L3b never spies on L6 Optimizer or LossScaler
+end note
+
+legend bottom
+  **Sequence 48 Invariants (L6 20::DORCH + L3a 08::SplitVjpBundle + L1 05 — INV-4 / INV-5 / P6..P7 / A1..A3)**
+  • **Static Verified StepAction IR (P7)**: Validates Kahn DAG, Send/Recv 1:1, rank-parity & budget from L1 Mesh + L3a SSA metadata (**0** live-execution probes) with **1x all_reduce(MIN)** mode consensus.
+  • **True 2-Stream OverlapFB & Fixed Arena (P6 / A1..A2)**: Executes **Forward(mb=5)** on **s=0** concurrently with **BwdInput(I, mb=3)** on **s=1**, frees **mb=3** activations on **isend HalEventToken**, and schedules **BwdWeight(W, mb=2)** into bubble slots on fixed **64 MiB ArenaSlotBinding**.
+  • **RAII Join & Unidirectional Boundary (A3 / INV-4)**: **UnevenStepBarrier** eliminates **Join.~__exit~__** orphan **all_reduce** hangs; **StepBoundaryMarker** pushes one-way **L6 -> L3b** (**0** L3b spying).
+endlegend
+
+@enduml

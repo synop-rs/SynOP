@@ -1,0 +1,66 @@
+@startuml SynOP_Sequence_14_CollectiveHandle_TimeoutLease_FlightRing_And_SWAR_NaN
+title SynOP Sequence 14 — CollectiveHandle NcclCAbi Dispatch, 30s TimeoutLease, 88B Flight Ring & SWAR NaN Check (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L1 05::Comm\nDispatcher" as CALL #F3E8FF
+participant "03::NcclRcclPlugin\n(NcclCAbi, 0 api_mutex_)" as DRV #FEF9C3
+participant "CollectiveHandle &\nTimeoutLease (30s)" as COLL #DBEAFE
+participant "FlightRecorderRing\n(2048 x 88B repr C)" as RING #DCFCE7
+participant "GPU Stream (Cuda:2, s=2)\n& SwarAsyncNanChecker" as GPU #E0F2FE
+
+== Phase 1: Lock-Free NcclCAbi Dispatch & 88B Flight Ring Recording (t = epoch 3, seq 1088) ==
+
+CALL -> DRV : all_reduce(GradSlab 32 MiB BF16/F8E4M3FN,\ngroup_uid_hash = 0x4E88_0003, comm_epoch = 3)
+activate DRV
+DRV -> GPU : record start_event HalEventToken(Cuda:2, s=2, tl=9405, slot=4)
+DRV -> GPU : ncclAllReduce() via trait NcclCAbi\n[02::pal::DynamicLib("libnccl.so.2"), 0 shared api_mutex_]
+DRV -> GPU : record done_event HalEventToken(Cuda:2, s=2, tl=9406, slot=5)
+
+DRV -> RING : write slot[1088 % 2048] (88B repr C, 0 pad:\nop_seq=1088, AllReduce, peer_rank=Some(3), started_ns=9_910_420)
+RING -> RING : write_cursor.store(1088, Ordering::Release)\n[RO snapshot_flight_ring() for L6 19::WorkerWatchdogPlugin]
+
+DRV -> COLL : create CollectiveHandle(op_seq=1088, AtomicU8=InFlight)\n+ RAII TimeoutLease(30_000 ms, GPU start_event clock)
+DRV --> CALL : CollectiveHandle (Single Handle — Zero Work/Future Bloat)
+deactivate DRV
+
+== Phase 2: Zero-Stall 16B SWAR GPU NaN Check & GPU-Anchored TimeoutLease ==
+
+par Zero-Stall 16B SWAR Async NaN Audit (0.0 ms Host Sync)
+  DRV -> GPU : enqueue SwarAsyncNanChecker(GradSlab 32 MiB, s=2)
+  activate GPU
+  GPU -> GPU : 16B-wide SWAR bitmask scan (BF16/FP8 exp+mantissa)\n-> DeviceBuf(u32 @ 0x7F00_4800_0000 = 0 [Clean])
+  note right of GPU
+    host_sync_stall_ms = 0.0
+    Checked lazily at StepBoundary
+  end note
+  deactivate GPU
+else GPU start_event-Anchored 30s TimeoutLease (Zero Host-Queue False Timeout)
+  activate COLL
+  COLL -> GPU : monitor elapsed_ms since start_event (tl=9405)\n[Ignores Host Enqueue Backpressure]
+  alt Normal Completion (done_event tl=9406 Signaled < 30_000 ms)
+    GPU --> COLL : done_event Signaled -> completion.store(Done, Release)
+    COLL -> RING : update slot[1088]: state = Completed, duration_us
+    COLL -> COLL : TimeoutLease::drop() [RAII Auto-Return to Watchdog]
+    COLL --> CALL : Ok(CollectiveDone)
+  else GPU Stall Exceeds 30_000 ms After start_event
+    COLL -> RING : mark slot[1088]: state = TimedOut (RO Export to L6 19)
+    COLL --> CALL : Err(CollectiveTimeout) [0B L6 Recovery Code in L0, INV-5]
+  end
+  deactivate COLL
+end
+
+legend bottom
+  **Sequence 14 Invariants (L0 03::CollectiveDriver — ADR-012 / INV-5 / CA-01 / R-03-3)**
+  • **Lock-Free NcclCAbi & Single Handle**: **trait NcclCAbi** eliminates shared **api_mutex_** serialization; single **CollectiveHandle** replaces triple **Work/Future** bloat with **0B** L6 recovery logic in L0.
+  • **GPU-Anchored 30s Lease & 88B Ring**: **TimeoutLease** measures strictly from GPU **start_event** (**HalEventToken tl=9405**) to prevent host-queue false timeouts; **2_048 x 88B repr(C)** ring exports read-only to L6.
+  • **Zero-Stall SWAR NaN Audit**: 16B-wide GPU SWAR kernel scans **32 MiB** BF16/FP8 grads into a device **u32** flag with **0.0 ms** host synchronization.
+endlegend
+
+@enduml

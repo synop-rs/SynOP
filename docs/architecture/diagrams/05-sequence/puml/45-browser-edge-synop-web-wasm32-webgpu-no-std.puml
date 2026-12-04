@@ -1,0 +1,62 @@
+@startuml SynOP_Sequence_45_Browser_Edge_SynopWeb_Wasm32_WebGpu_NoStd
+title SynOP Sequence 45 — Browser/Edge @synop-rs/synop-web (wasm32 no_std 64-Op ops-core -> WebGPU/WGSL -> [Symbol.dispose](), v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Browser / Edge TS\n(TC39 using Scope,\ntsc ~--noEmit ~--strict)" as TS #FCE7F3
+participant "18::WasmWebGpuAdapter\nsynop_web_bg.wasm\n(wasm32-unknown)" as WASM #F3E8FF
+participant "01::synop-dtype &\n01b::ops-core\n(no_std, 64 Ops)" as CORE #DBEAFE
+participant "WebGPU / WGSL\nGPUComputePass\n(or WASM SIMD128)" as WGPU #DCFCE7
+participant "WasmSandboxAudit\n(0/13 OS PAL,\n0 L6 Symbols)" as AUDIT #E2E8F0
+
+== Phase 1: Sandbox Isolation Proof & no_std Tensor Validation ==
+
+TS -> WASM : load @synop-rs/synop-web (Chromium / Deno Edge / Cloudflare Worker)
+activate WASM
+WASM -> AUDIT : verify wasm32 Cargo graph (default-features = false, ThinLTO pruned)
+AUDIT --> WASM : Verified: 0/13 OS PAL (0 mmap/futex/dlopen/VirtualAlloc/ForkGuard), 0 L6, 0 .so/.dll/.node
+
+TS -> WASM : using x = Tensor<F16, [1, 512]> (Auto .d.ts, 0 eval(), 0 node-gyp)
+WASM -> CORE : validate TensorMeta via pure-integer FloatSpec (F16 / BF16 / Q4_K, 0 MXCSR)
+CORE --> WASM : Ok (64 pruned inference ops; 48 training / autograd / DCP / RL ops stripped)
+deactivate WASM
+
+== Phase 2: Pure Inference Dispatch (WebGPU WGSL vs WASM SIMD128 Fallback) ==
+
+TS -> WASM : run_inference(x, weights_q4k)
+WASM -> CORE : lower 64 ops-core graph -> Q4_K Dequant-GEMM + Attention
+
+alt WebGPU Adapter Available (Primary Browser GPU Path)
+  CORE -> WGPU : allocate GPUBuffer(STORAGE | COPY_DST) & submit GPUCommandBuffer
+  WGPU -> WGPU : execute WGSL Compute Shader (0 mid-graph host readback)
+  WGPU --> WASM : Output GPUBuffer Ready
+else WebGPU Unavailable (Fallback CPU Path)
+  CORE -> WGPU : execute WASM SIMD128 kernel in WebAssembly Linear Memory
+  WGPU --> WASM : Output Linear Memory Buffer Ready
+end
+
+WASM --> TS : Typed Result View
+
+== Phase 3: Deterministic TC39 using / [Symbol.dispose]() VRAM Reclamation ==
+
+critical Deterministic Scope Exit (0 FinalizationRegistry GC Reliance)
+  TS -> WASM : exit TC39 using block -> invoke x[Symbol.dispose]()
+  WASM -> WGPU : gpuBuffer.destroy() (Immediate Deterministic VRAM Free)
+  WGPU --> WASM : GPUBuffer Destroyed
+  WASM --> TS : Disposed (0 Leaked VRAM / 0 Non-Deterministic GC Wait)
+end
+
+legend bottom
+  **Sequence 45 Invariants (Interop-2 18::TS_WASM + Foundation 01/01b — ADR-008 / ADR-015 / INV-5 / INV-9)**
+  • **Pure no_std Pruned Inference Bundle**: **@synop-rs/synop-web** compiles **synop-dtype** + pruned **ops-core (64 ops)** to **wasm32-unknown-unknown** with **0** training, **0** autograd, and **0** L6 symbols.
+  • **Zero Native OS PAL**: Contains **0/13** native OS PAL modules (**mmap**/**futex**/**dlopen**/**ForkGuard**) and **0** **.dll/.so/.node** binaries, running solely on WASM Linear Memory + **WebGPU/WGSL**.
+  • **Deterministic Browser VRAM Lifecycle**: Enforces TC39 **using** / **[Symbol.dispose]()** to call **gpuBuffer.destroy()** deterministically without relying on **FinalizationRegistry** GC timing.
+endlegend
+
+@enduml

@@ -1,0 +1,70 @@
+@startuml SynOP_Sequence_31_L4_4Domain_PrecisionMap_Hard_Grad_Guard_And_StateBank
+title SynOP Sequence 31 — L4 4-Domain PrecisionMapManager (NetRole Isolation, R6 Hard Grad Guard) & 4-Kind StateBank Lifecycle (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "12::IQuantFeedback &\nL3a 09::Compiler" as COMP #F3E8FF
+participant "13::PrecisionMapManager\n(4-Domain SSOT, NetRole)" as PMAP #DBEAFE
+participant "09::GuardKey &\nGrad-Guard (R6)" as GUARD #FEE2E2
+participant "13::StateBank\n(4 Non-Trainable Slots)" as SBANK #FEF3C7
+participant "L3a 07::FlexAttention /\nMamba2 / SNN Kernel" as KERN #DCFCE7
+
+== Phase 1: Atomic IQuantFeedback Update & NetRole-Isolated 4-Domain Lookup (tx 12) ==
+
+COMP -> PMAP : apply_quant_feedback(12::IQuantFeedback,\nNetRole::Target, target::blocks.24)
+activate PMAP
+PMAP -> GUARD : mark_guard_key_dirty(tx = 12)\n[Atomic Recompile Trigger — 0 Global TLS Autocast M4]
+GUARD --> PMAP : GuardKey Invalidated (0 QConfigMapping / 0 sdpa_kernel)
+
+COMP -> PMAP : resolve_4domain(NetRole, PathId)\n[Strict Isolation: draft != target | vision != lm]
+PMAP --> COMP : PathPrecisionEntry { Weights | Activations | KV-Cache/SDPA | Adapters }
+deactivate PMAP
+
+== Phase 2: Compile-Time R6 Hard Grad-Disconnect Guard ==
+
+COMP -> GUARD : validate_grad_contract(entry, requires_grad = true)
+activate GUARD
+
+alt vision_enc::patch (GgufQ4K, qat_ste == None && requires_grad == true)
+  GUARD --> COMP : CompileTimeHardError(R6_UnsteQuantGrad) [Blocks Silent Grad Disconnect!]
+else target::blocks.24 (Mxfp4E2M1, qat_ste == Some(DualAxisSte), BF16 Adapter, F8E4M3FN PerHead KV)
+  GUARD --> COMP : Ok(DifferentiableContractVerified)
+end
+deactivate GUARD
+
+== Phase 3: Pure-Functional 4-Kind Non-Trainable StateBank Lifecycle (ADR-003 / INV-5) ==
+
+note right of SBANK
+  Explicit Non-Trainable StateSlots Only (ADR-003)
+  0B nn.Module state_dict Bloat | 0B L6 OptState/EMA (Owned by L6 20)
+end note
+
+activate SBANK
+par Slot 0: KV-Cache Ref (0 Host .item() Sync)
+  SBANK -> KERN : pass 14::PagedBlockMaskView(page_table_dev_ptr, kv_lens_dev_ptr)\n[F8E4M3FN PerHead]
+else Slot 1: SSM Recurrent (Pure Functional State In -> Out)
+  SBANK -> KERN : Mamba2_RecurrentState H_t ([B, 32, 64, 128], BF16)
+  KERN --> SBANK : H_next (Explicit State Out)
+else Slot 2: SpikingStateSlot (Zero self.v Mutation — ADR-018)
+  SBANK -> KERN : LIF Membrane (V_t, I_t) + BitPacked1 History (0 reset_net() Bug)
+  KERN --> SBANK : (V_next, I_next, BitPacked1)
+else Slot 3: FP8 Amax & Running Stats
+  SBANK -> KERN : DelayedAmaxHistory(window = 16, F32) + BlockScaleBuf
+  KERN --> SBANK : update DelayedAmaxHistory + NormRunningStats
+end
+deactivate SBANK
+
+legend bottom
+  **Sequence 31 Invariants (L4 13::PrecisionMap & StateBank — INV-5 / ADR-003 / ADR-018 / R6 / M4)**
+  • **4-Domain PrecisionMap SSOT**: Unifies Weights, Activations, KV-Cache/SDPA, and Adapters under **NetRole**-isolated **PathPrecisionEntry**; triggers atomic **09::GuardKey** invalidation on **12::IQuantFeedback**.
+  • **Hard Compile-Time Grad Guard (R6)**: Requesting **requires_grad = true** on **GgufQ4K** with **qat_ste == None** raises **CompileTimeHardError** instead of silently disconnecting gradients.
+  • **Explicit 4-Kind StateBank**: Physically separates KV (**PagedBlockMaskView**), SSM (**H_t**), SNN (**V_t, I_t**), and FP8 **AmaxHistory** from weights while keeping Optimizer/EMA strictly in L6 (**INV-5**).
+endlegend
+
+@enduml

@@ -1,0 +1,65 @@
+@startuml SynOP_Sequence_44_PanicFirewall_CAbi_ErrorTrap_And_Dlclose_Safe_Tls
+title SynOP Sequence 44 — PanicFirewall C-ABI Error Trap (Bidirectional catch_unwind, *mut NULL Guard & dlclose-Safe Copy TLS, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "4-Lang Host Caller\n(C99 / Py / JVM /\nC++20 / TS)" as HOST #F3E8FF
+participant "17::PanicFirewall\nextern C Entry\n(NULL + catch_unwind)" as PFW #FEE2E2
+participant "Rust cdylib Core /\nReverse Callback" as CORE #FEF3C7
+participant "TLS ErrorSlot\n(1_032B Copy,\nneeds_drop=false)" as TLS #DBEAFE
+participant "OS Dynamic Loader\n(dlclose / FreeLibrary)" as DSO #DCFCE7
+
+== Phase 1: Bidirectional C-ABI Fault Boundaries (Zero Stack-Unwind UB, 03 L1..L2) ==
+
+HOST -> PFW : extern "C" call (e.g., synop_ir_emit_op(mod, op, ins, 2, attrs, out_vals, 1))
+
+alt Boundary A: *mut NULL Guard (0 Manual Blacklist)
+  PFW -> PFW : detect out_vals == 0x0 before entering Rust core
+  PFW -> TLS : overwrite ErrorSlot { status=1, len, utf8_buf[1024] }
+  PFW --> HOST : SynopStatus::ErrNullPtr (1)
+else Boundary B: Forward Internal Rust Panic Trapped
+  PFW -> CORE : std::panic::catch_unwind(AssertUnwindSafe(|| ...))
+  CORE --> PFW : Err(Panic: "index out of bounds (tid=14)") [0 ABI Unwind UB]
+  PFW -> TLS : overwrite ErrorSlot { status=99, len, "SYNOP_ERR_PANIC: ..." }
+  PFW --> HOST : SynopStatus::ErrPanic (99)
+else Boundary C: Reverse Host Callback Trap (Bidirectional catch_unwind, 03 L1)
+  PFW -> CORE : call reverse extern "C" fn(*mut c_void) -> SynopStatus inside catch_unwind
+  CORE --> PFW : Err / callback trap [0 std::localtime / 0 non-reentrant libc]
+  PFW -> TLS : overwrite ErrorSlot { status=7, len, utf8_buf[1024] }
+  PFW --> HOST : SynopStatus::ErrCallback (7)
+end
+
+== Phase 2: Deterministic Same-Thread Error Retrieval (0 Cross-DSO Exceptions) ==
+
+HOST -> PFW : synop_last_error_utf8(out_len: *mut usize)
+activate PFW
+PFW -> TLS : borrow fixed Copy [u8; 1024] UTF-8 slice
+TLS --> PFW : ("SYNOP_ERR_PANIC: index out of bounds (tid=14)", len)
+PFW --> HOST : return *const c_char (Valid Until Next C-ABI Call on Same OS Thread)
+deactivate PFW
+
+== Phase 3: Safe Dynamic Library Unload (dlclose / FreeLibrary) ==
+
+note right of TLS
+  attr #[thread_local] ErrorSlot { len: u16, status: i32, utf8_buf: [u8; 1024] }
+  1_032B Copy, needs_drop = false (0 heap String / 0 ~__cxa_thread_atexit)
+end note
+
+HOST -> DSO : dlclose(libsynop.so) / FreeLibrary(synop.dll)
+DSO -> TLS : verify 0 registered thread-exit destructors
+DSO --> HOST : Unloaded Cleanly (0 Dangling Destructor Crash)
+
+legend bottom
+  **Sequence 44 Invariants (Interop-2 17::PFW — ADR-008 / ADR-015 / 03 L1..L2)**
+  • **100% Bidirectional Panic & NULL Firewall**: Every forward **extern C** entrypoint and reverse callback executes inside **catch_unwind** with unconditional **(*mut) NULL** checks (**0** C-ABI unwind UB).
+  • **dlclose() / FreeLibrary() Safe Copy TLS**: **ErrorSlot** is a trivially-destructible **1_032B Copy [u8; 1024]** thread-local (**needs_drop = false**, **0** heap **String** / **~__cxa_thread_atexit**).
+  • **Deterministic Status Mapping**: Every failure atomically refreshes the thread's UTF-8 message and returns a fixed **repr(i32) SynopStatus** readable via **synop_last_error_utf8()**.
+endlegend
+
+@enduml

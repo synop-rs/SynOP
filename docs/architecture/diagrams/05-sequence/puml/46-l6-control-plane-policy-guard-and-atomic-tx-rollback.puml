@@ -1,0 +1,64 @@
+@startuml SynOP_Sequence_46_L6_ControlPlane_PolicyGuard_And_Atomic_Tx_Rollback
+title SynOP Sequence 46 — L6 ControlPlaneRuntime (mTLS/UDS), PolicyGuardEngine & ControlTransaction Atomic Commit / Rollback (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3b 12::Inspect\n(repr(C) Metrics &\nMicro-Probe)" as L3B #E2E8F0
+participant "19::ControlPlane &\nPolicyGuardEngine\n(mTLS / UDS 0600)" as CPRT #DBEAFE
+participant "19::ControlTxMgr\n(ControlTxId=12)" as TXM #FEF3C7
+participant "05::PinnedStaging\nRing (K=3 DMA)" as SNAP #DCFCE7
+participant "19::PHDSP -> 13::PMap\n& 09::INeuralJit" as APPLY #F3E8FF
+participant "19::CKPTM &\n19::AuditLogger\n(Arrow/Parquet)" as COMMIT #FFF7ED
+
+== Phase 1: Hardened Binary Observation & Policy Guard Decision (C14) ==
+
+L3B -> CPRT : mTLS / mode-0600 UDS binary RPC:\nrepr(C) Report (SQNR=16.2 dB, EffRank Drop)
+activate CPRT
+note right of CPRT
+  0 plaintext HTTP / 0 popen(py-spy) (C14)
+  EpochHealthFsm { comm_epoch=3, Healthy, abort_dump_done=false }
+end note
+CPRT -> CPRT : PolicyGuardEngine matches SqnrFloorGuard\n(16.2 dB < 20.0 dB on blocks.18..31.mlp.*)
+CPRT -> TXM : begin_tx(tx_id=12, ControlAction::SetStorageFormat(F8E4M3FN -> BF16))
+deactivate CPRT
+
+== Phase 2: Pre-Action DMA Snapshot, Apply & Verification Micro-Probe (C9) ==
+
+activate TXM
+critical ControlTransaction(12): Begin -> Snapshot -> Applied -> MicroProbe
+  TXM -> SNAP : pre-action D2H snapshot (L4 IWeightBufferView +\nL6 StateSlot + LossScaleState)
+  SNAP --> TXM : HalEventToken(Cuda:0, stream=6, tl=14_020, 24B Copy)\nSealed [0% Persistence in L1, INV-5]
+  TXM -> APPLY : 19::PHDSP mutates 13::PathPrecisionEntry ->\n09::INeuralJit recompile
+  APPLY --> TXM : Phase = Applied (F8E4M3FN -> BF16 Live)
+  TXM -> L3B : run verification micro-probe (Post-Action SQNR / EffRank / NaN)
+  L3B --> TXM : repr(C) MicroProbeResult
+end
+
+== Phase 3: Atomic Resolution — Promotion (v13) vs Instant Rollback (v12) ==
+
+alt Micro-Probe Passed (SQNR = 31.8 dB >= 20.0 dB, NaN = 0)
+  TXM -> COMMIT : 19::CKPTM promote immutable v13 (parent_version_id=12, tx_id=12)
+  TXM -> COMMIT : 19::DeterministicAuditLogger write Arrow/Parquet (Step + GroupUid, C13)
+  COMMIT --> CPRT : ControlTxPhase::Committed(v13)
+else Micro-Probe Failed (Post-Action SQNR < 20.0 dB || NaN Detected)
+  TXM -> SNAP : instant rollback from PreAction PinnedStagingRing (v12)
+  SNAP -> APPLY : restore L4 Weights + L6 ParamPath StateSlot + LossScaleState (v12)
+  TXM -> COMMIT : log ControlTxPhase::RolledBack(12) to Arrow/Parquet Audit Sink
+  COMMIT --> CPRT : ControlTxPhase::RolledBack(12) [Zero Silent Divergence]
+end
+deactivate TXM
+
+legend bottom
+  **Sequence 46 Invariants (L6 19::CPRT / PGENG / TXM / ALOG + L1 05::PinnedStagingRing — INV-5 / ADR-006 / ADR-014 / C9 / C13 / C14)**
+  • **Hardened Binary Control Plane (C14)**: **ControlPlaneRuntime** runs mTLS / mode-0600 UDS binary RPC with epoch-rearmable **EpochHealthFsm** (**0** plaintext HTTP, **0** **popen(py-spy)**).
+  • **Closed-Loop Atomic Transaction (C9)**: Captures a **HalEventToken**-fenced **PinnedStagingRing** pre-snapshot before **19::PHDSP** mutates **13::PathPrecisionEntry**, then verifies via L3b **repr(C)** micro-probe.
+  • **Instant Rollback or Immutable Promotion**: Failing probes restore L4 weights + L6 **StateSlot** + **LossScaleState** (**v12**); passing probes promote immutable **v13** and log to Arrow/Parquet **DeterministicAuditLogger**.
+endlegend
+
+@enduml

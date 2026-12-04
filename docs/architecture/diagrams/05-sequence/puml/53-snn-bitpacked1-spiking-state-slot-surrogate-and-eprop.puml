@@ -1,0 +1,72 @@
+@startuml SynOP_Sequence_53_Snn_BitPacked1_SpikingStateSlot_Surrogate_And_Eprop
+title SynOP Sequence 53 — SNN Pure Functional SpikingStateSlot, 32x BitPacked1, Add-Only spike_matmul, Surrogate / Online e-prop & Homeostasis (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L6 20::BioPlasticity\nWorkflow (T=128..10k)" as BIO #FEF3C7
+participant "07::SpikingNeuron(ALIF)\n& 13::StateBank" as LIF #DCFCE7
+participant "01::BitPacked1 &\n01b::spike_matmul" as SMM #DBEAFE
+participant "08::NonSmoothDiff &\nEligibilityTrace" as DIFF #F3E8FF
+participant "L3b 12::SnnForensics &\n19::PolicyGuardEngine" as HGRD #FEE2E2
+
+== Phase 1: Pure Functional SpikingStateSlot Update & 32x BitPacked1 Add-Only Compute (t = snn_t 64) ==
+
+BIO -> LIF : step(x_t, state_in: SpikingStateSlot) [0 Mutable self.v / 0 Forgotten reset_net()]
+activate LIF
+LIF -> LIF : update 13::StateBank { v_mem: 2 MiB, i_syn: 2 MiB, adapt_a: 2 MiB } -> state_out
+LIF -> SMM : emit s_t: BitPacked1 [64, 128] u64 = 65_536B (64 KiB vs 2 MiB FP32 = 32x Savings)
+deactivate LIF
+
+activate SMM
+SMM -> SMM : EventDrivenOps::spike_matmul [ADD_ONLY_ACCUM | SURROGATE_ADJOINT | SPARSE_INVARIANT]
+note right of SMM
+  u64 bitmask CTZ skips 95.8% zero spikes
+  (22_020 / 524_288 active — Add-Only, 0 Multiply)
+  Targets: GPU Warp / AVX-512 / 03::Oot(Loihi 2)
+end note
+SMM --> BIO : postsynaptic I_syn[t+1] (Logical [B=64, N=8_192])
+deactivate SMM
+
+== Phase 2: Dual SNN Plasticity — Surrogate BPTT (O(log T)) vs Online e-prop (O(1) Memory) ==
+
+alt Surrogate BPTT Mode (Exact Temporal Credit)
+  BIO -> DIFF : backward via heaviside_surrogate(SurrogateKind::ATan)
+  activate DIFF
+  DIFF -> DIFF : 08::REMAT Binomial Revolve O(log T) activation recompute
+  DIFF --> BIO : temporal gradient dW (L6-Owned Optimizer Update)
+  deactivate DIFF
+else Online e-prop / OTTT / 3-Factor Mode (O(1) Horizon Memory over T=10_000)
+  BIO -> DIFF : update LocalEligibilityTrace: e_ji[t] = decay * e_ji[t-1] + psi_j * z_i
+  activate DIFF
+  DIFF --> BIO : 3-Factor DeltaW = eta * sum_t(LearningSignal_j[t] * e_ji[t]) [No T-Length Tape]
+  deactivate DIFF
+end
+
+== Phase 3: Parallel SNN Homeostasis Telemetry & 19::PHDSP Dynamic Clamp (INV-5) ==
+
+par L3b Read-Only SnnForensics Probe
+  SMM -> HGRD : stream firing telemetry (FiringRate=4.2%, DeadNeurons=0.3%, MembraneSat, ISI)
+else L6 Bio-Plasticity State & Weight Commit
+  BIO -> LIF : advance state_out in 13::StateBank & apply L6 weight update (0% Training in L3a/L4)
+end
+
+alt Firing-Rate Collapse or Membrane Saturation
+  HGRD -> BIO : 19::PHDSP clamp(threshold, leak, surrogate_width) [SNN Homeostasis Guard]
+else Homeostasis Nominal (FiringRate=4.2%, DeadNeurons=0.3%)
+  HGRD --> BIO : Nominal (Continue to t = snn_t 65)
+end
+
+legend bottom
+  **Sequence 53 Invariants (ADR-018 SNN — 01::BitPacked1 / 07::SpikingNeuron / 08::e-prop / 20::WF_BIO — INV-5)**
+  • **Pure Functional StateSlot & 32x BitPacked1**: **SpikingNeuron(ALIF)** holds **v_mem / i_syn / adapt_a** exclusively in **13::StateBank** (**0** mutable **self.v** bugs) and packs spikes into **64 KiB u64** words (**32x** HBM savings vs FP32).
+  • **Add-Only Event-Driven Compute**: **01b::spike_matmul** (**ADD_ONLY_ACCUM**) skips **95.8%** zero spikes via **u64** CTZ bitmasks across GPU Warp, AVX-512 CPU, and **03::Oot(Loihi 2 / Akida / SpiNNaker2)**.
+  • **Dual Plasticity & Homeostasis**: Branches cleanly between **ATan** Surrogate BPTT (**Binomial Revolve O(log T)**) and **O(1)**-memory **LocalEligibilityTrace** (**e-prop** / **20::WF_BIO**), guarded by **19::PolicyGuardEngine** SNN homeostasis.
+endlegend
+
+@enduml

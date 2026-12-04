@@ -1,0 +1,70 @@
+@startuml SynOP_Sequence_13_FSDP_Fixed_Arena_Slot_3Lane_Stream_Overlap
+title SynOP Sequence 13 — FSDP Fixed ArenaSlotBinding (zero_resize=true) & 3-Lane StreamRole Overlap (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "05::MultiStreamEventDispatcher\n& OverlapScheduleConsensus" as MSTR #DBEAFE
+participant "Fixed FSDP Arena\n(slot_23 / slot_24, 64 MiB)" as ARENA #FEF3C7
+participant "StreamRole::Compute\n(Cuda:2, s=0, gen=4)" as S_COMP #DCFCE7
+participant "StreamRole::CommAllGather\n(Cuda:2, s=1, gen=2)" as S_AG #FFF7ED
+participant "StreamRole::CommReduceScatter\n(Cuda:2, s=2, gen=3)" as S_RS #E0F2FE
+
+== Phase 1: Cross-Rank Consensus & Static Arena Slot Binding (t = mb 3, comm_epoch = 3) ==
+
+critical OverlapScheduleConsensus (DeterministicCrossRankOrder — Zero NCCL Deadlock)
+  MSTR -> MSTR : verify_order(comm_epoch = 3) & reserve_comm_sms(4)
+  MSTR -> ARENA : bind_compile_time_slots(slab = 0x7F00_8000_0000,\nslot_23 @ +320 MiB, slot_24 @ +384 MiB, 64 MiB each)
+  note right of ARENA
+    zero_resize = true (Forbids storage.resize_ 0 <-> N)
+    Zero dynamic FSDP<Orig> class mixin (R-05-3)
+  end note
+  ARENA --> MSTR : Bound (2x 64 MiB Static Ping-Pong, Cap-K=2)
+end
+
+== Phase 2: 3-Lane Hardware Execution Overlap (7-Variant StreamRole on DeviceHandle{Cuda, 2}) ==
+
+par Lane 0: StreamRole::Compute (Block 23 MLP)
+  MSTR -> S_COMP : dispatch(Block 23 MatMul, slot_23)\n[Same-Stream Elision: 0 cuStreamWaitEvent]
+  activate S_COMP
+  S_COMP -> ARENA : read_unsharded(slot_23, 64 MiB)
+  S_COMP --> S_RS : signal HalEventToken(tl = 9404, slot = 2)
+  deactivate S_COMP
+else Lane 1: StreamRole::CommAllGather (Block 24 Prefetch)
+  MSTR -> S_AG : dispatch(Block 24 Unshard AG, slot_24, reserve_comm_sms(4))
+  activate S_AG
+  S_AG -> ARENA : write_unsharded(slot_24, 64 MiB)
+  S_AG --> MSTR : signal HalEventToken(tl = 9405, slot = 4)
+  deactivate S_AG
+else Lane 2: StreamRole::CommReduceScatter (Block 23 Grad)
+  MSTR -> S_RS : enqueue(Block 23 Grad RS, SingleLaunchBucket BF16+FP32)
+  activate S_RS
+  S_RS -> S_RS : wait(HalEventToken(tl = 9404, slot = 2)) -> execute Grad RS
+  S_RS --> MSTR : signal HalEventToken(tl = 9406, slot = 5)
+  deactivate S_RS
+end
+
+== Phase 3: Cap-K=2 HSDP Aliasing Defense & Step Boundary Join ==
+
+S_AG -> ARENA : request_reclaim(slot_23 for Block 25 prefetch)
+alt Cap-K=2 Reclaim Gate Pending (HalEventToken tl = 9404 Still InFlight — HSDP Race)
+  ARENA --> S_AG : WaitEvent(HalEventToken(tl = 9404, slot = 2)) [Blocks Aliasing]
+else Cap-K=2 Gate Cleared (slot_23 Safe for Ping-Pong Reuse)
+  ARENA --> S_AG : Granted(slot_23 @ +320 MiB, 0B Alloc / 0 resize)
+end
+
+MSTR -> S_COMP : insert_leaf_to_caller_barrier(HalEventToken(tl=9405, tl=9406))
+
+legend bottom
+  **Sequence 13 Invariants (L1 05::FSDP Arena & MultiStream — ADR-012 / CA-01 / CA-08 / R-05-3)**
+  • **Zero-Resize Static Arena**: **slot_23** (+320 MiB) and **slot_24** (+384 MiB) bind fixed **64 MiB** offsets at compile time (**zero_resize = true**), eliminating **storage.resize_** churn and dynamic mixins.
+  • **3-Lane Overlap & SM Carveout**: **Compute**, **CommAllGather** (**reserve_comm_sms(4)**), and **CommReduceScatter** (**SingleLaunchBucket**) execute concurrently under deterministic cross-rank consensus.
+  • **Same-Stream Elision & Cap-K=2 Defense**: Same-stream waits are elided (**0** events); cross-stream handoff and HSDP ping-pong reclaim are gated strictly by **24B HalEventToken(tl = 9404)**.
+endlegend
+
+@enduml

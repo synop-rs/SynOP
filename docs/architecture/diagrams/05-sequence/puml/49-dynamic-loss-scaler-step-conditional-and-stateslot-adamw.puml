@@ -1,0 +1,61 @@
+@startuml SynOP_Sequence_49_DynamicLossScaler_StepConditional_And_StateSlot_AdamW
+title SynOP Sequence 49 — L6 Async DynamicLossScaler (GPU step_conditional) & ParamPath StateSlot AdamW (t = opt_step 40960, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3b 11::GradTap(PreSync)\n& non_finite_flag" as GTAP #FEF3C7
+participant "L6 20::DynamicLossScaler\n(ImmutableCfg)" as LSCL #DBEAFE
+participant "20::FusedConditionalAdamW\n(GPU step_conditional)" as KERN #DCFCE7
+participant "20::StateSlot (AdamW)\nParamPath + Shard(0)" as SLOT #F3E8FF
+participant "20::LossScaleState &\n19::CKPTM v13" as SCST #FEE2E2
+
+== Phase 1: Read-Only Single-Launch Non-Finite Detection (0 Host .item() Sync, G1..G2) ==
+
+GTAP -> GTAP : single-launch MTA grad scan (Pure RO — 0 GradScaler Attr Injection, G2)
+GTAP -> GTAP : 8-Rank all_reduce(ReduceOp::Max) -> DeviceScalar<u32> strictly {0, 1} (Fixes G1)
+GTAP -> KERN : pass skip_flag_dev @ 0x7F02_0010 (Stays on GPU — 0.0 ms Host Stall)
+
+LSCL -> KERN : enqueue step_conditional(params_by_path, inv_scale_dev=1.5259e-5, skip_flag_dev)
+note right of LSCL
+  growth_factor=2.0 (>1) | backoff=0.5 (0..1)
+  min_scale=1.0 (>0) | scale=65536.0 | tracker=412
+  0 id(optimizer) ABA (G7)
+end note
+
+== Phase 2: Zero-Host-Sync In-Kernel Conditional AdamW & Scale State Update (G1..G8) ==
+
+activate KERN
+alt Non-Finite Gradient Overflow (*skip_flag != 0 on GPU)
+  KERN -> SLOT : NO-OP (Skip m/v/W Update AND Skip step += 1; step stays 40_960)
+  KERN -> SCST : scale = max(65536.0 * 0.5, min_scale=1.0) -> 32768.0; growth_tracker = 0
+  SCST --> LSCL : Device Backoff Recorded (0.0 ms GPU Pipeline Bubble)
+else All Gradients Finite (*skip_flag == 0 on GPU)
+  KERN -> SLOT : resolve ParamPath("blocks.24.mlp.w_down") [05::ShardingSpec(Shard(0)), 0 id(param) ABA]
+  KERN -> SLOT : unscale(1.5259e-5) -> update m_fp32 (64 MiB), v_fp32 (64 MiB), W; step 40_960 -> 40_961
+  KERN -> SCST : growth_tracker: 412 -> 413 (doubles scale when tracker >= growth_interval=2_000)
+  SCST --> LSCL : Device Step Committed (0 Host Sync Stalls)
+end
+deactivate KERN
+
+== Phase 3: Atomic L6 Co-Persistence & N->M Reshard Readiness (INV-5 / R5) ==
+
+par Co-Persist ParamPath StateSlot (Direct N->M Reshard Ready)
+  SLOT -> SCST : persist ParamPath + Shard(0) (m_fp32, v_fp32, step) -> 19::CKPTM v13
+else Co-Persist LossScaleState & L4 Weights Atomically
+  LSCL -> SCST : persist scale / inv_scale / growth_tracker w/ L4 Weights (0 O(W) Pickle Broadcast)
+end
+
+legend bottom
+  **Sequence 49 Invariants (L6 20::DynamicLossScaler & StateSlot + L3b 11::non_finite_flag — INV-5 / G1..G8 / R5)**
+  • **Zero-Host-Sync Conditional Step (G1..G8)**: Consumes L3b **11::non_finite_flag** (**ReduceOp::Max**, strictly **{0, 1}** @ **0x7F02_0010**) directly inside GPU **step_conditional** (**if *skip_flag != 0**, skips both weight update and **step += 1** with **0.0 ms** host stall).
+  • **ParamPath-Keyed StateSlot (R5)**: Keys AdamW **m_fp32 (64 MiB) / v_fp32 (64 MiB) / step** by canonical **ParamPath** + **05::ShardingSpec(Shard(0))** (eliminating **id(param)** / **id(optimizer)** ABA and **O(W)** pickle broadcast).
+  • **Atomic L6 Co-Persistence (INV-5)**: Both **StateSlot** and **LossScaleState** live exclusively in L6 **20** and commit atomically with L4 weights in **19::CKPTM v13**.
+endlegend
+
+@enduml

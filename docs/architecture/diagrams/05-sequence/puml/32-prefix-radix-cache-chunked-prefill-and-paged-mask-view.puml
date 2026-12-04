@@ -1,0 +1,68 @@
+@startuml SynOP_Sequence_32_PrefixRadixCache_ChunkedPrefill_And_PagedMaskView
+title SynOP Sequence 32 — PrefixRadixCache Zero-Copy Sharing (dma_pin_cnt), ChunkedPrefill/Decode Mix & PagedBlockMaskView (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "14::ContinuousBatchScheduler\n(iter = 512, budget = 2_048)" as CBS #DBEAFE
+participant "14::PrefixRadixCache\n(SystemPrompt / Tail)" as RADIX #DCFCE7
+participant "14::PagedKvBlockTable &\n05::PagedBlockPool" as PKVT #FEF3C7
+participant "GPU PagedBlockMaskView\n& 07::FlexAttention" as MVIEW #F3E8FF
+participant "14::StatelessTokenSampler\n(Philox4x32_10)" as SAMP #E2E8F0
+
+== Phase 1: Zero-Copy Prefix Sharing & DMA Lease-Guarded Eviction Check ==
+
+CBS -> RADIX : lookup_prefix(req_901, 1_024 SystemPrompt tokens)
+RADIX --> CBS : Hit radix_sys (pages [0..64], page_size = 16,\nref_count: 2 -> 3, recompute_saved = 2_048 tok)
+
+CBS -> RADIX : request_eviction_headroom(16 pages)
+alt Sealed: radix_sys (ref = 3, dma_pin_cnt == 1)
+  RADIX --> CBS : Eviction BLOCKED (Active PageLeaseGuard Seals radix_sys)
+else Evictable: radix_idle (pages [64..80], ref = 0, pin = 0)
+  RADIX -> PKVT : release_pages([64..80], 16 pages)
+  PKVT --> RADIX : Reclaimed to 05::PagedBlockPool (Sub-4% Frag)
+  RADIX --> CBS : Evicted radix_idle (LruEvictable -> 16 Free Pages)
+end
+
+== Phase 2: ChunkedPrefill + Decode Budget Fill (1_536 + 512 = 2_048 Tokens) ==
+
+CBS -> PKVT : reserve_pages(req_901 chunk 2/4: tok 1024..2560 -> 1_536 tok, 96 pages)
+activate PKVT
+PKVT --> CBS : req_901_map = [shared 0..64] + [private 128..224] (160 pages total)
+note right of CBS
+  100% Budget Fill (513 active seqs):
+  1 ChunkedPrefill (1_536 tok) + 512 Decode (512 tok) = 2_048 tok
+end note
+PKVT -> MVIEW : export_device_view(page_table_dev_ptr = 0x7F00_5800_0000,\nkv_lens_dev_ptr = 0x7F00_5804_0000, max_logical_pages = 512, num_seqs = 513)
+deactivate PKVT
+note over MVIEW
+  0 host .item() sync (02 A5)
+  Dense N*pages mask forbidden
+end note
+
+== Phase 3: Direct GPU FlexAttention & Stateless Philox Token Sampling ==
+
+CBS -> MVIEW : execute_step(513 seqs via 13::StateBank -> 07::FlexAttention)
+activate MVIEW
+MVIEW --> CBS : step_logits (Zero Host Sync, Unique-Owner RMW Elision)
+deactivate MVIEW
+
+CBS -> SAMP : sample_decode(512 active seqs, [Temp(0.7) -> TopP(0.9) -> GuidedGrammarFsm])
+activate SAMP
+SAMP -> SAMP : Philox4x32_10 counter-based reproducible draw (ADR-002)
+SAMP --> CBS : sampled_tokens[512] (Advance to iter 513)
+deactivate SAMP
+
+legend bottom
+  **Sequence 32 Invariants (L5 14::synop-serve::core — INV-2 / INV-5 / ADR-002 / 02 A5)**
+  • **Zero-Copy Prefix & DMA Pin Seal**: **radix_sys** shares 64 KV pages across 3 requests with **dma_pin_cnt = 1** blocking eviction, while **radix_idle (ref=0, pin=0)** is safely LRU-evicted.
+  • **100% Token-Budget Interleaving**: **ContinuousBatchScheduler** mixes 1 **ChunkedPrefill** (1,536 tok) + 512 **Decode** seqs (512 tok) = **2,048 tokens** in one iteration.
+  • **Zero Host .item() Stalls (02 A5)**: **PagedBlockMaskView** exposes GPU-resident **page_table_dev_ptr** & **kv_lens_dev_ptr** directly to **07::FlexAttention**, paired with **Philox4x32_10** sampling.
+endlegend
+
+@enduml

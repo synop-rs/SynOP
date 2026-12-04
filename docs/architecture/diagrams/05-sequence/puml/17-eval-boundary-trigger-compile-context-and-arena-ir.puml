@@ -1,0 +1,66 @@
+@startuml SynOP_Sequence_17_EvalBoundaryTrigger_CompileContext_And_Arena_IR
+title SynOP Sequence 17 — EvalBoundaryTrigger 1-Shot CompileContext Snapshot & Dense Arena IrModule Construction (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Host / Step Caller\n(eval_gen = 512)" as CALL #F3E8FF
+participant "04::EvalBoundaryTrigger\n& ScopeGuard" as TRIG #FEF3C7
+participant "CompileContext\n(Immutable &'a Snapshot)" as CTX #DBEAFE
+participant "09::CanonicalSsaIrStore\n(IrModuleId 7, 56B/Node)" as IR #E0F2FE
+participant "Downstream Opt Passes\n(0 TLS Reads)" as OPT #DCFCE7
+
+== Phase 1: 1-Shot CompileContext Snapshot & Scope Isolation (t = eval_gen 512) ==
+
+CALL -> TRIG : eval() [trigger = HostReadOrStepBoundary]
+activate TRIG
+
+critical Single TLS Read & Nested Scope Guard (scope == current_scope_id)
+  TRIG -> CTX : freeze_snapshot(ExecutionContext 32B Copy [MixedBf16],\nLazy, Default, recompile_limits=(8, 64), sm_90a)
+  activate CTX
+  alt ActiveProbeSignature == 0x0
+    CTX --> TRIG : &'a CompileContext [0.0% Probe Bypass Armed]
+  else ActiveProbeSignature != 0x0
+    CTX --> TRIG : &'a CompileContext [Pin Active Probe Values in IR]
+  end
+  deactivate CTX
+end
+
+== Phase 2: Dense Arena IrModule Construction (5-Handle Canonical IDs, <= 64B/Node) ==
+
+TRIG -> IR : create_module(IrModuleId(7), ir_schema_version = 3, &'a CompileContext)
+activate IR
+IR -> IR : alloc RegionId(0) -> BlockId(0)\n[block_args: ValueId(0): x, ValueId(1): w_q4k]
+IR -> IR : push NodeId(2) (56B <= 64B): OpCode(19) "quant_matmul",\ntopo_position = 2, OpFlags(PURE | QUANT_FUSIBLE)
+IR -> IR : define ValueId(3): def = NodeId(2), PathId(241),\nAliasGroupId(0), Dense(BF16), ShardingSpecId(14)
+IR -> IR : nest RegionId(1) -> BlockId(1) [StructuredControlFlow While/Scan,\nStableHLO 1:1, Op::MeshCoord -> SymDim]
+note right of IR
+  nodes = 6 x 56B = 336B contiguous Vec
+  values = 8 (1:N multi-out, 0 cycles)
+  Eliminates 648 implicit graph breaks
+end note
+
+== Phase 3: Zero-TLS Plumb into Downstream Optimization Passes ==
+
+IR -> OPT : run_pipeline(IrModuleId(7), &'a CompileContext)\n[tls_reads_in_opt_passes = 0]
+activate OPT
+OPT -> IR : O(1) sparse topo_position dominance queries\n(NodeId(0)..NodeId(6))
+IR --> OPT : Dominance & First-Class Metadata Verified
+OPT --> CALL : CompiledArtifactReady(IrModuleId(7), eval_gen = 512)
+deactivate OPT
+deactivate IR
+deactivate TRIG
+
+legend bottom
+  **Sequence 17 Invariants (L1 04 + L3a 09::CanonicalSsaIrStore — ADR-008 / ADR-010 / CA-07)**
+  • **1-Shot CompileContext**: **EvalBoundaryTrigger** freezes **ExecutionContext (32B)** + **ActiveProbeSignature (0x0)** once under static scope guard (**0** downstream TLS reads; **0.0%** probe bypass when **sig == 0**).
+  • **Dense Arena 5-Handle SSA**: **IrModuleId(7)** packs **56B OpNodes (<= 64B)** contiguously with **RegionId / BlockId / NodeId / ValueId** and O(1) **topo_position** dominance.
+  • **First-Class Metadata & Nesting**: **ValueMeta** preserves **PathId / AliasGroupId / ShardingSpecId**; **RegionId(1)** models **While/Scan** and **Op::MeshCoord** 1:1 with StableHLO without 648 graph breaks.
+endlegend
+
+@enduml

@@ -1,0 +1,74 @@
+@startuml SynOP_Sequence_30_L4_NetRegistry_3Way_Split_AliasGroup_And_Adapter_Swap
+title SynOP Sequence 30 — L4 NetRegistry 3-Way Split, O(K) WeightBufferBinder, O(1) AliasGroupId Proof & ArcSwap Adapter Hot-Swap (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L4 Caller /\n16::Translate" as CALL #F3E8FF
+participant "13::NetRegistry\n(TopologyOnly, 0B Train)" as NREG #DCFCE7
+participant "13::WeightBufferBinder\n(64b pal::MappedFile)" as WBIND #FEF3C7
+participant "AliasGroupVerifier\n(07::AliasGroupId(1))" as TIE #FEE2E2
+participant "13::AdapterBank\n(ArcSwap + Overlay)" as ABANK #DBEAFE
+
+== Phase 1: 3-Way Split VLM Registration & O(K) Zero-Copy Weight Binding (bind 1) ==
+
+CALL -> NREG : register_multinet("vision_enc -> proj -> lm_backbone")
+activate NREG
+note right of NREG
+  Strict 3-Way Split (INV-5, 0B Train/Ckpt):
+  Topology in NetRegistry | Weights in Binder | State in StateBank
+end note
+NREG -> WBIND : bind_batch_mmap(ParamPathId[0..K-1], 64b 02::pal::MappedFile)
+activate WBIND
+WBIND -> WBIND : O(K) Hash/Trie Batch Bind\n(0 O(M*K) Scan, 0 Pointer id() Keys #2, 0B Copy)
+
+== Phase 2: O(1) AliasGroupId(1) Base-VA + Offset Weight-Tying Proof ==
+
+WBIND -> TIE : verify_alias_group(07::AliasGroupId(1),\nlm_backbone::embed.w, lm_head.w)
+activate TIE
+
+alt Mismatched VA (Silent assign=True Tying Break)
+  TIE --> WBIND : Err(AliasGroupMismatch) [VA_embed != VA_lm_head]
+  WBIND --> NREG : Abort Bind (Zero Partial Commit)
+  NREG --> CALL : Err(AliasGroupMismatch) [Blocks Silent Tying Cut]
+else Same Base-VA + Offset (0x7F00_1000_0000)
+  TIE --> WBIND : Ok(Tied) [O(1) Equality Proof Passed]
+  WBIND --> NREG : Bound Frozen RawBufferView(GgufQ4K)\n[expose_raw_views() -> 19::CKPTM & 16::Translate]
+  NREG --> CALL : BindCommitted (vision_enc::patch.w, embed.w, lm_head.w)
+end
+deactivate TIE
+deactivate WBIND
+deactivate NREG
+
+== Phase 3: Lock-Free ArcSwap Adapter Hot-Swap & Orthogonal ParamTransform Overlay ==
+
+CALL -> ABANK : swap_adapter(AdapterSlotId(3), "sql-v3", LoRA rank = 16, BF16)
+activate ABANK
+ABANK -> ABANK : compose AdapterOverlayBinding\n(SmallVec[WeightNorm{dim:0}] + Slot(3) + 01::StorageFormat::Sparse)
+note left of ABANK
+  0 parametrize ~__class~__ Patch (#9)
+  0 _parameters In-Place Overwrite (#11)
+  0 BaseSparsifier / 0B Q4_K Base Copy
+end note
+
+par In-Flight Forward Reader (Lock-Free Acquire)
+  CALL -> ABANK : load_active_overlay(Ordering::Acquire) -> Frozen Q4_K Base + Previous Slot
+else Atomic Writer Publication (Ordering::Release)
+  ABANK -> ABANK : ArcSwap::swap(Arc(AdapterSlotId(3)),\nOrdering::Release)
+  ABANK --> CALL : HotSwapPublished (Zero Lock, Zero Base Weight Clone)
+end
+deactivate ABANK
+
+legend bottom
+  **Sequence 30 Invariants (L4 13::synop-model — INV-5 / ADR-006 / #2 / #9 / #11)**
+  • **Strict 3-Way Split & O(K) Binding**: **NetRegistry** owns topology only (**0B** training/ckpt); **WeightBufferBinder** binds 64b **pal::MappedFile** in **O(K)** by immutable **ParamPathId**.
+  • **O(1) Weight-Tying Proof**: **AliasGroupVerifier** validates **07::AliasGroupId(1)** on bind, converting silent **assign=True** cuts into immediate **Err(AliasGroupMismatch)**.
+  • **Lock-Free Orthogonal Overlays**: **AdapterBank** hot-swaps **AdapterSlotId(3)** via **ArcSwap** over frozen **GgufQ4K** with declarative **ParamTransform** (**0** **~__class~__** or **_parameters** mutation).
+endlegend
+
+@enduml

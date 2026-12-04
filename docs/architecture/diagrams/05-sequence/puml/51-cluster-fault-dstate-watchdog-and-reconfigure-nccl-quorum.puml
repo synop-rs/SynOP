@@ -1,0 +1,65 @@
+@startuml SynOP_Sequence_51_Cluster_Fault_DState_Watchdog_And_ReconfigureNccl_Quorum
+title SynOP Sequence 51 — Cluster Fault Detection (Linux D-State Watchdog), O(1) CAS Rendezvous & ReconfigureNCCL (comm_epoch 3->4, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "02::pal::SharedMemIpc\n& Rank 7 Worker" as R7 #FEE2E2
+participant "20::WorkerWatchdog\nPlugin (E5/E6)" as WDOG #FEF3C7
+participant "20::ElasticRendezvous\n& etcd v3 (O(1) CAS)" as ELST #E2E8F0
+participant "19::ControlTransaction\nManager (TXM)" as TXM #DBEAFE
+participant "L0 03::ICollective\nDriver (Raw Primitives)" as COLL #DCFCE7
+participant "19::EpochHealthFsm &\n19::CKPTM (Restore v13)" as REC #F3E8FF
+
+== Phase 1: Non-Suicidal Linux D-State Detection & Rank 7 Isolation (E5 / E6 / C13..C14) ==
+
+R7 -> WDOG : heartbeat missed on 02::pal::SharedMemIpc\n(3-OS Monotonic Ring, 0 os.mkfifo)
+activate WDOG
+WDOG -> R7 : inspect /proc/48192/stat -> State == 'D'\n(Kernel D-State -> Node Replace Signal)
+WDOG -> R7 : isolate & terminate Rank 7 ONLY\n(0 Agent SIGKILL Suicide — Fixes E6)
+WDOG -> REC : log ProcessFailure::KernelDState + 03::CollectiveFlightRecord -> 19::ALOG (mTLS/UDS)
+WDOG -> ELST : trigger Round-4 Membership\n(TerminatedBySupervisor, Fixes E5)
+deactivate WDOG
+
+== Phase 2: O(1) Rendezvous Fencing & 4-Stage UUID compareSet Quorum Reconfigure (E1..E4) ==
+
+activate ELST
+ELST -> ELST : invalidate Round-3 bootstrap addr (E1)\n+ per-node nodes/{id}/lease (Server TTL, E2/E4)
+ELST -> ELST : rounds/epoch_4 O(1) CAS (E3)\n+ _natural_sort_key + 7-State FSM (Admit Spare 8)
+ELST -> TXM : deliver Round-4 membership\n(Survivors 0..6 + Spare Node 8)
+deactivate ELST
+
+critical 4-Stage Quorum Reconfigure Protocol (INV-5: 0% Recovery Policy in L0)
+  activate TXM
+  TXM -> ELST : Stage 1: UUID compareSet Claim\n(Elect Single Reconfigure Coordinator)
+  alt Quorum Lost (< 6/8 Healthy Survivors)
+    TXM --> ELST : Abort ReconfigureTx (Fence Stale Epoch 3; Await Spare Nodes)
+  else Stage 2: Quorum Agreed (7/8 >= 6 Survivors)
+    TXM -> COLL : Stage 3: 03::ICollectiveDriver::reconfigure\n(shrink=[Rank 7], grow=[Spare 8])
+    COLL --> TXM : New Communicator Ready (Raw shrink+grow Primitive Only)
+    TXM -> REC : Stage 4: Atomic Cluster-Wide Epoch Flip (comm_epoch: 3 -> 4)
+  end
+  deactivate TXM
+end
+
+== Phase 3: EpochHealthFsm Rearm (C12) & Automated Verified Checkpoint v13 Resume ==
+
+par Rearm EpochHealthFsm (Eliminates Permanently Latched dumped=true)
+  REC -> REC : comm_epoch = 4 | state = Healthy\nabort_dump_done = false (Rearmed per Epoch!)
+else Automated CAS CURRENT Restore (0 Manual Intervention)
+  REC -> COLL : restore ckpt_v00013/ (step=40_960)\nL4 Weights + StateSlot + LossScaleState (8->8 w/ Spare 8)
+end
+
+legend bottom
+  **Sequence 51 Invariants (L6 20::PLG_WDOG / PLG_ELAST + 19::TXM / CKPTM + L0 02/03 — INV-5 / INV-9 / C12..C14 / E1..E6)**
+  • **Non-Suicidal D-State Isolation (E5/E6)**: **WorkerWatchdogPlugin** detects Rank 7 **/proc/48192/stat == 'D'** via **02::pal::SharedMemIpc** (**0 os.mkfifo**), terminates Rank 7 alone (**0** agent suicide), and logs **03::CollectiveFlightRecord** to **19::ALOG**.
+  • **O(1) Fencing & Quorum Reconfigure (E1..E4)**: **ElasticRendezvousPlugin** enforces server-side monotonic TTL, bootstrap invalidation, and **rounds/epoch_4 O(1) CAS**; **19::TXM** executes UUID **compareSet** + L0 raw **shrink+grow** (**comm_epoch 3 -> 4**).
+  • **Rearmed EpochHealthFsm & Clean Resume (C12)**: **EpochHealthFsm** resets **abort_dump_done = false** on **epoch 4** while **19::CKPTM** auto-restores verified **ckpt_v00013** with Spare Node 8.
+endlegend
+
+@enduml

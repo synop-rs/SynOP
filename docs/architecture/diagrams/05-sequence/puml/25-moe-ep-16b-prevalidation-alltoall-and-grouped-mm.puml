@@ -1,0 +1,65 @@
+@startuml SynOP_Sequence_25_MoE_EP_16B_PreValidation_AllToAll_And_GroupedMM
+title SynOP Sequence 25 — MoE Expert Parallelism (16B Pre-Validation, Linear SSA AllToAll, RaggedOffsets & scaled_grouped_mm, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "07::MoeRouterAndExperts\n(PathId 245, EP=8)" as ROUTER #ECFCCB
+participant "01b::ScanSortOps\n(radix_sort & scan)" as SORT #DBEAFE
+participant "GroupedMm16BPreValidator\n(Q3 Guard)" as ALIGN #FEE2E2
+participant "05::Linear SSA AllToAll\n(ep_axis, NVLink/MNNVL)" as A2A #E0F2FE
+participant "06::ScaledGroupedMmOp\n(8 MXFP8 Experts)" as GMM #DCFCE7
+
+== Phase 1: Top-2 Token Routing, Zero-Sync Radix Permutation & 16B Pre-Validation (t = moe 24, Q3) ==
+
+ROUTER -> SORT : route(4_096 local tokens, top_k=2 -> 8_192 slots)\n64 experts -> 8 local/rank, ExpertMajor
+activate SORT
+SORT -> SORT : radix_sort(key: u16 expert_id, val: i32 token_idx)\n+ exclusive_scan -> pad to 16-token multiple (0 host sync)
+SORT -> ALIGN : pre_validate(RaggedOffsets[0..8] i32,\nK = 4_096, ptr_align)
+deactivate SORT
+
+activate ALIGN
+alt Misaligned Group (offset[e] % 16 != 0 || K % 16 != 0 || ptr % 16 != 0) [Q3]
+  ALIGN --> ROUTER : Err(MisalignedGroupedMm) [Blocked BEFORE Kernel Launch — 0 Silent UB]
+else Validated (ep_rank=2, e=16..23: end_offsets = [1024, 2064, 3072, 4096, 5120, 6160, 7168, 8192])
+  ALIGN -> A2A : dispatch_validated(8_192 slots,\n32B RaggedOffsets i32, all_16_aligned = true)
+end
+deactivate ALIGN
+
+== Phase 2: Linear SSA AllToAll Token Dispatch (AffineExactlyOnce AsyncTokenId) ==
+
+activate A2A
+A2A -> A2A : comm.all_to_all.start(ep_axis, 8 ranks)\nsend_splits = [1024, 1040, 1008, 1024, 1024, 1040, 1008, 1024] (sum = 8_192)
+
+par StreamRole::Comm — NVLink / MNNVL 64 MiB Recv
+  A2A -> A2A : transfer recv_local_buf [8_192, 4_096] BF16\n(67_108_864 B = 64 MiB)
+else StreamRole::Compute — Independent Weight & Offset Prep
+  GMM -> GMM : bind 32B RaggedOffsets(i32)\n+ expert_weights [8, 4_096, 14_336] Mxfp8E4M3
+end
+
+A2A -> GMM : comm.wait(AsyncTokenId(22))\n[AffineExactlyOnce Consumed -> Unlocks GEMM]
+deactivate A2A
+
+== Phase 3: Single-Launch Fused ScaledGroupedMmOp & Symmetric Reverse A2A Combine ==
+
+activate GMM
+GMM -> GMM : 1x launch ScaledGroupedMmOp (8 MXFP8 experts vs 8 serial)\nScalingRecipe(BlockWise1x32, accum = ScalarDType::F32)
+GMM -> A2A : reverse_combine(comm.all_to_all.start,\nSymmetric A2A <-> A2A Adjoint)
+deactivate GMM
+
+activate A2A
+A2A --> ROUTER : Combined Local Tokens + HalEventToken(Cuda:2, s = 0, tl = 9904, slot = 14)
+deactivate A2A
+
+legend bottom
+  **Sequence 25 Invariants (L3a 07::MoE + L1 05::AllToAll + L2 06::grouped_mm — ADR-012 / ADR-019 / Q3)**
+  • **Host/Meta 16B Pre-Validation (Q3)**: **GroupedMm16BPreValidator** verifies **offset[e] % 16 == 0** across all 8 local experts (**1024..8192**) before launch, eliminating silent scaled_grouped_mm UB.
+  • **Linear SSA AllToAll & 1-Launch GEMM**: **ScanSortOps** feeds **comm.all_to_all.start -> wait(AsyncTokenId(22))** (**64 MiB**, consumed once) into 1-launch **MXFP8** **ScaledGroupedMmOp** (F32 accum) + symmetric **A2A <-> A2A** combine.
+endlegend
+
+@enduml

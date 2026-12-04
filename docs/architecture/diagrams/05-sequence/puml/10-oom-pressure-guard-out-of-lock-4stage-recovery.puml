@@ -1,0 +1,72 @@
+@startuml SynOP_Sequence_10_OOM_Pressure_Guard_Out_Of_Lock_4Stage_Recovery
+title SynOP Sequence 10 — OomPressureGuard Zero-Lock Entry & Out-of-Lock 4-Stage OOM Recovery Pipeline (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L2/L3 Caller\n(Req 512 MiB, Act)" as CALL #F3E8FF
+participant "05::DiscreteSlabBuddyPool\n(67 Non-Recursive Shards)" as SLAB #FEF3C7
+participant "05::OomPressureGuard\n(Out-of-Lock 4-Stage FSM)" as OOM #FEE2E2
+participant "03::DFQ & PinnedStagingRing\n(K = 3 x 64 MiB Pure DMA)" as DMA #DBEAFE
+participant "08::RematPlanner &\n03::IVmmMemoryBackend" as ESC #E2E8F0
+participant "11::MemoryTraceRingBuffer\n(LockFreeSPSC Telemetry)" as TEL #DCFCE7
+
+== Phase 1: Allocation Miss & Strict Zero-Lock Drop Invariant (Free 180 MiB < 512 MiB) ==
+
+CALL -> SLAB : alloc(512 MiB, BufferRole::Activation, DeviceHandle { Cuda, 0 })
+activate SLAB
+SLAB -> SLAB : lock Shard[k] -> free_hbm_initial = 180 MiB < 512 MiB (Alloc Miss)
+
+critical Strict Zero-Lock Drop Before OOM Guard (0 std::recursive_mutex, R-05-1)
+  SLAB -> SLAB : drop ALL 67 shard mutexes (shard_locks_held == 0)
+  note right of SLAB
+    SymmetricSlabPool (use_on_oom = false)
+    is strictly exempt from OOM eviction
+  end note
+end
+
+SLAB -> OOM : enter_recovery(req = 512 MiB, free = 180 MiB, retry_budget = 1)
+deactivate SLAB
+activate OOM
+
+== Phase 2: Sequential Out-of-Lock 4-Stage Recovery (Early Stop on Satisfaction) ==
+
+OOM -> DMA : Stage 1: drain ready DeviceDeferredFreeQueue + PendingHostFrees (RAII)
+DMA --> OOM : +96 MiB reclaimed -> free = 276 MiB (< 512 MiB -> Escalate)
+
+OOM -> DMA : Stage 2: evict unleased PrefixRadixCache\n+ D2H offload via PinnedStagingRing(K = 3)
+note right of DMA
+  Slot(1) HalEventToken { Cuda:0, s = 3, tl = 9204 }
+  0.0% idle CPU (no 100us poll) | 0B L6 logic (INV-5)
+end note
+DMA --> OOM : +256 MiB reclaimed -> free = 532 MiB (>= 512 MiB -> STOP EARLY)
+
+alt Early Satisfaction at Stage 2 (532 MiB >= 512 MiB — Stage 3 & Stage 4 Skipped)
+  OOM -> TEL : lock-free SPSC record(seq = 4091, OomRecovered(stage = 2, +352 MiB))
+  OOM --> SLAB : Ok(RetryAlloc #1) [Stage 3 Remat & Stage 4 VMM Unmap Skipped]
+  activate SLAB
+  SLAB -> SLAB : re-acquire Shard[k] -> alloc 512 MiB Ok (RetrySucceeded)
+  SLAB --> CALL : Ok(UnifiedBuffer 512 MiB) [Zero Fatal OOM Crash]
+  deactivate SLAB
+else Still Insufficient (< 512 MiB — Escalate Stage 3 & Stage 4 Last Resort)
+  OOM -> ESC : Stage 3: 08::RematPlanner checkpointed recompute (~2 GiB available est)
+  OOM -> ESC : Stage 4: 03::IVmmMemoryBackend::unmap_chunk(20 MiB VMM physical chunks)
+  ESC --> OOM : Reclaimed (Retry #1) or Exhausted -> Err(OomReport)
+  OOM -> TEL : lock-free SPSC record(Stage 3-4 Recovery / Err(OomReport))
+  OOM --> SLAB : RetryAlloc #1 or Err(OomReport)
+  SLAB --> CALL : Ok(UnifiedBuffer) or Err(OomReport)
+end
+deactivate OOM
+
+legend bottom
+  **Sequence 10 Invariants (L1 05::OomPressureGuard + PinnedStagingRing — ADR-009 / INV-5 / CA-09 / R-05-1 / R-05-2)**
+  • **Strict Out-of-Lock Entry**: All 67 shard locks drop (**shard_locks_held = 0**) before entering **OomPressureGuard**, eliminating **std::recursive_mutex** and callback-in-lock deadlocks; **SymmetricSlabPool (use_on_oom = false)** stays exempt.
+  • **Early-Stop 4-Stage Escalation & Pure DMA**: Stage 1 (+96 MiB) + Stage 2 (+256 MiB) lifts free HBM **180 -> 532 MiB (>= 512 MiB)**, skipping Stage 3/4; **PinnedStagingRing(K = 3)** carries 0B L6 logic and **MemoryTraceRingBuffer** logs out-of-lock.
+endlegend
+
+@enduml

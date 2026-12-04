@@ -1,0 +1,69 @@
+@startuml SynOP_Sequence_50_OptionalRlWorkflowPlugin_Rollout_And_Atomic_WeightSync
+title SynOP Sequence 50 — OptionalRlWorkflowPlugin GRPO Closed Loop (L5 Pure Rollout -> L6 Update -> 19::CKPTM -> 15::I_GOV Cutover, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L6 20::OptionalRl\nWorkflowPlugin (iter 64)" as RLWF #DBEAFE
+participant "L5 14/15::synop-serve\nRolloutPool (0B RL)" as L5R #E0F2FE
+participant "L6 20::DORCH &\n19::PolicyGuardEngine" as L6U #DCFCE7
+participant "L6 19::CKPTM &\n19::TXM (AtomicSync)" as CKPT #FEF3C7
+participant "L5 15::I_GOV\nDualSlotCutover" as IGOV #F3E8FF
+
+== Phase 1: Decoupled L5 Pure Inference Rollout (0B RL / Training Code in L5, INV-5) ==
+
+RLWF -> L5R : dispatch 512 prompts (G=8 -> 4_096 rollouts) on active Policy Gen 63
+activate L5R
+L5R -> L5R : 14::ContinuousBatchScheduler + 15::DKV Coalesced RDMA KV (Pure RO Inference)
+L5R --> RLWF : return 4_096 trajectories + logprobs (Zero-Copy Buffer)
+deactivate L5R
+
+== Phase 2: L6 GRPO Policy Update & PolicyGuardEngine Verification (13::NetRegistry) ==
+
+RLWF -> L6U : run GRPO step on 13::NetRegistry { Policy(Train), Ref(Frozen KL), Verifier }
+activate L6U
+L6U -> L6U : Group Advantage + KL(Policy || Ref) -> 08::SplitVjpBundle (I / W)
+L6U -> L6U : 20::DynamicLossScaler + ParamPath StateSlot AdamW -> Candidate Gen 64
+L6U -> L6U : 19::PolicyGuardEngine verify(KL Divergence & Grad Norm Floor)
+L6U --> RLWF : Policy Gen 64 Approved for Sync
+deactivate L6U
+
+== Phase 3: Immutable 19::CKPTM Commit, RDMA Sync & 15::I_GOV WritePriorityRwLock Cutover ==
+
+RLWF -> CKPT : commit Gen 64 -> immutable ckpt_v00064 (96B SHA-256 Manifest + CAS CURRENT)
+activate CKPT
+CKPT -> IGOV : broadcast Gen 64 via RDMA / 05::PinnedStagingRing (Pre-Sync Gen 63 Retained)
+
+critical WritePriorityRwLock Dual-Slot Cutover (Zero Stale-Policy Mixing)
+  IGOV -> IGOV : acquire WritePriorityRwLock -> flip active policy Gen 63 -> Gen 64
+  IGOV -> L5R : route all new prompts strictly to Gen 64 (stale_mix_count = 0)
+end
+
+par Post-Sync Probe on Gen 64
+  IGOV -> CKPT : run post-sync health & logprob probe on Gen 64
+else Clean Drain of In-Flight Gen-63 Rollouts
+  L5R -> IGOV : in-flight Gen-63 seqs finish to HalEventToken(tl=22_400)
+end
+
+alt Post-Sync Probe Fails
+  CKPT -> IGOV : atomic rollback active slot Gen 64 -> Retained Gen 63 (ckpt_v00063)
+  IGOV --> RLWF : Err(SyncProbeFailed) [Gen 63 Restored Cleanly]
+else Post-Sync Probe Passes & Gen-63 Drained
+  CKPT -> IGOV : release old Gen-63 slot after HalEventToken(tl=22_400)
+  CKPT --> RLWF : Sync Committed (iter 64 Complete -> Ready for iter 65)
+end
+deactivate CKPT
+
+legend bottom
+  **Sequence 50 Invariants (L6 20::WF_RL + 19::CKPTM/TXM + L5 14/15::synop-serve — INV-5 / ADR-006 / ADR-012)**
+  • **Strict INV-5 Layer Purity**: L5 **synop-serve** executes pure read-only inference (**0B** RL, optimizer, or weight-sync code); **20::WF_RL** exclusively orchestrates GRPO, **13::NetRegistry** composition, and weight sync.
+  • **Immutable Atomic Weight Sync**: **Gen 64** commits via **19::CKPTM** (**96B SHA-256** manifest + CAS **CURRENT**) and syncs over RDMA / **PinnedStagingRing** while retaining **Gen 63** until post-sync probe passes.
+  • **Zero Stale-Policy Mixing**: **15::I_GOV** flips **Gen 63 -> Gen 64** under **WritePriorityRwLock** (**stale_mix_count = 0**) and drains in-flight **Gen 63** sequences cleanly to **HalEventToken(tl=22_400)**.
+endlegend
+
+@enduml

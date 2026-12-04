@@ -1,0 +1,70 @@
+@startuml SynOP_Sequence_06_Apple_Silicon_Metal_3Tier_Metallib_And_UMA_ZeroCopy
+title SynOP Sequence 06 — Apple Silicon 3-Tier AOT Metallib, commitAndContinue(16) & 4-Tier UMA Zero-Copy (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L1/L2 Caller\n(M3 Max 128 GiB)" as CALL #F3E8FF
+participant "03::MetalUmaDeviceDriver\n& MetallibShadowStack" as MTL #FEE2E2
+participant "05::UmaZeroCopyAllocator\n(4-Tier, 32 Pow2 Buckets)" as UMA #FEF3C7
+participant "03::MetalCommandStream\n(CB <= 32, @autoreleasepool)" as STR #DBEAFE
+participant "03::MTLSharedEventBridge\n& 05::OomPressureGuard" as EV #DCFCE7
+
+== Phase 1: Weak-Linked Framework Init & 3-Tier AOT Metallib Shadow Selection ==
+
+CALL -> MTL : init_metal_driver() [-weak_framework Foundation/Metal/IOKit]
+MTL -> MTL : load include_bytes! AOT Metallib (0 _dyld_image_count scan, GATE-03)
+
+alt Feature Gates 4/4 Passed (GPUFamily Apple9, OSVersion, BF16, SIMDGroup)
+  MTL -> MTL : select Tier 1 "metal_41.metallib" (0 runtime MSL JIT stalls)
+else Lower Apple GPU Family / Feature Gate Fallback
+  MTL -> MTL : fallback Tier 2 "metal_40.metallib" -> Tier 3 "basic.metallib"
+end
+
+MTL --> CALL : DeviceHandle { kind: Metal, id: DeviceId(0) } [128B L2, repr(C, align(16))]
+
+== Phase 2: 4-Tier UMA Zero-Copy Allocation & Watermark Check ==
+
+CALL -> UMA : alloc_shared(BufferRole::Param, Tier 2 <= 1 GiB, 128B align)
+UMA -> EV : check currentAllocatedSize (64 GiB) vs Low(80 GiB) / High(104 GiB)
+
+alt Normal Pressure (64 GiB < 80 GiB Low WM)
+  EV --> UMA : Idle (Allow Allocation)
+else High Watermark Breached (>= 104 GiB)
+  EV -> EV : OomPressureGuard\nOut-of-Lock Drain\n-> Evict -> Remat
+  EV --> UMA : Reclaimed -> Proceed Tier 2 Alloc
+end
+
+UMA --> CALL : UnifiedBuffer(AllocationId(3012, gen = 1), MTLStorageModeShared, strong_ref = 1)
+note right of UMA
+  cpu_va == gpu_va == 0x0001_4000_0000 (0B H2D / D2H Copy)
+  Tiers: T0 <= 8 MiB | T1 <= 32 MiB | T2 <= 1 GiB | T3 > 1 GiB (2 MiB align)
+end note
+
+== Phase 3: commitAndContinue(16), MTLSharedEvent -> HalEventToken & Rust Arc SSOT ==
+
+critical @autoreleasepool Scoped Command Submission (0 ObjC Leak, Zero COMMIT_AND_WAIT)
+  CALL -> STR : encode ops 1..16 (bind 0x0001_4000_0000 zero-copy, blit <= 2 GiB chunk)
+  activate STR
+  STR -> STR : verify inflight_cbs (14 / 32 <= 32) -> flush commitAndContinue(16)
+  STR -> EV : encodeSignalEvent(MTLSharedEvent 0x6000_0284_1100, val = 512)
+  EV --> STR : HalEventToken { Metal:0, s = 0, tl = 512, slot = 3 } (24B Copy)
+  STR --> CALL : Ok(HalEventToken(tl = 512)) [0 100us Polling]
+  deactivate STR
+end
+
+CALL -> UMA : Arc::drop(uma_buf) -> strong_ref 1 -> 0 [Rust Arc SSOT, 0 retainCount Hack]
+UMA -> EV : defer page reclamation until HalEventToken(tl = 512) completes
+
+legend bottom
+  **Sequence 06 Invariants (L0 03::Metal + L1 05::UMA — ADR-009 / ADR-016 / GATE-03 / R-03-2)**
+  • **3-Tier AOT Metallib & Bounded Flight**: **-weak_framework** + **metal_41 > 40 > basic** removes MSL JIT stalls; **commitAndContinue(16)** + **inflight_cbs <= 32** + **@autoreleasepool** forbids **COMMIT_AND_WAIT**.
+  • **4-Tier UMA Zero-Copy & Rust Arc SSOT**: **MTLStorageModeShared** shares **0x0001_4000_0000** (0B copy, **128B** L2 align); Rust **Arc** owns lifecycle (forbids **[buffer retainCount] > 1**) and **MTLSharedEvent** projects to 24B **HalEventToken**.
+endlegend
+
+@enduml

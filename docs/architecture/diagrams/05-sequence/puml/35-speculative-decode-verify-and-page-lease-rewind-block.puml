@@ -1,0 +1,58 @@
+@startuml SynOP_Sequence_35_SpeculativeDecode_Verify_And_PageLease_Rewind_Block
+title SynOP Sequence 35 — SpeculativeDecodeCoordinator K=5 Draft -> 1x Target Verify & Active PageLeaseGuard Rewind Block (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L5 15::SpeculativeDecode\nCoordinator (iter = 524)" as SPEC #E0F2FE
+participant "L4 13::NetRegistry\nDraft(1B) & Target(70B)" as NREG #F3E8FF
+participant "14::StatelessTokenSampler\n(Philox4x32_10)" as SAMP #FEF3C7
+participant "L5 14::I_SC_KVC &\nPagedKvBlockTable" as KVC #FEE2E2
+participant "24B HalEventToken &\n05::PagedBlockPool" as POOL #DCFCE7
+
+== Phase 1: K=5 Draft Proposal & Single-Pass Target Verification ==
+
+SPEC -> NREG : propose_draft(NetRole::Draft, Llama-1B F8E4M3FN, k_draft = 5)
+NREG --> SPEC : req_901_draft = [412, 88, 1903, 77, 514] + draft_logits
+
+SPEC -> NREG : verify_parallel(NetRole::Target, Llama-70B GGUF Q4_K, verify_passes = 1)
+NREG --> SPEC : target_verify_logits (All K=5 Draft Tokens Evaluated in 1 Pass)
+
+SPEC -> SAMP : accept_or_reject(draft_logits, target_verify_logits, Philox4x32_10)
+SAMP --> SPEC : ReqId(901): Accept 3 [412, 88, 1903] + Bonus(2049) | Reject 2 [77, 514]
+
+== Phase 2: PageLeaseGuard-Aware Atomic KV Rewind Gate (15::SPEC -> 14::I_SC_KVC) ==
+
+SPEC -> KVC : rewind_rejected_pages(ReqId(901) -> Page(225), ReqId(908) -> Page(310))
+
+alt Pinned Tail: ReqId(901) PhysicalPageId(225) [dma_pin_cnt == 1, Active DMA_WRITE Lease]
+  KVC -> KVC : truncate logical_kv_len -> 1_028 Atomically in PagedKvBlockTable
+  KVC -> POOL : defer_reclaim(Page(225), fence = HalEventToken(Cuda:0, s=4, tl=6_201))
+  POOL --> KVC : PinnedDeferred (Physical Reclaim BLOCKED — Zero DMA UAF)
+else Unpinned Tail: ReqId(908) PhysicalPageId(310) [dma_pin_cnt == 0, No Active Lease]
+  KVC -> KVC : truncate logical_kv_len Atomically in PagedKvBlockTable
+  KVC -> POOL : free_page_immediate(PhysicalPageId(310))
+  POOL --> KVC : FreeListReady (+512 KiB Reclaimed Immediately, Zero False Stall)
+end
+
+KVC --> SPEC : RewindCommitted (Logical Lengths Updated; DMA In-Flight Protected)
+
+== Phase 3: Async HalEventToken Fence Signal & Post-Lease Safe Reclamation ==
+
+POOL -> POOL : HalEventToken(24B Copy, Cuda:0, s=4, tl=6_201) signals DMA complete
+POOL -> POOL : Drop(PageLeaseGuard(DMA_WRITE, ReqId(901))) -> dma_pin_cnt: 1 -> 0 (Release)
+POOL -> POOL : reclaim PhysicalPageId(225) -> 05::PagedBlockPool FreeList (0 DMA UAF)
+
+legend bottom
+  **Sequence 35 Invariants (L5 15::SPEC + 14::I_SC_KVC + L4 13::NetRegistry — ADR-002 / ADR-012 / 02 §4.3)**
+  • **Single-Pass Target Verification**: **Draft (1B, F8E4M3FN)** proposes K=5 tokens verified in **1 Target (70B, Q4_K)** pass, committing 3 accepted + 1 bonus token via **Philox4x32_10**.
+  • **PageLeaseGuard Rewind Seal**: Rejected **ReqId(901)** updates **logical_kv_len = 1,028** atomically, while **PhysicalPageId(225)** (**dma_pin_cnt = 1**) waits for **HalEventToken(tl=6,201)** before reclaim.
+  • **Zero False Stall on Unpinned Pages**: Unpinned **ReqId(908)** (**dma_pin_cnt = 0**) returns **PhysicalPageId(310)** (**+512 KiB**) to **05::PagedBlockPool** immediately.
+endlegend
+
+@enduml

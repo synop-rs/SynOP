@@ -1,0 +1,82 @@
+@startuml SynOP_Sequence_26_ActiveSessionRegistry_LockFree_Subqueue_And_DMA_Offload
+title SynOP Sequence 26 — ActiveSessionRegistry (0.0% Bypass), 512-ID ThreadLocalSubqueue, 3-Stage Lock Order & PinnedStagingRing(K=3) DMA (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L6 Runtime /\nCompile Hot-Path" as HOT #F3E8FF
+participant "10::ActiveSessionRegistry\n& SampledWindowGate" as REG #FEF9C3
+participant "ThreadLocalSubqueue\n(512-ID EventBlock)" as SUBQ #E0F2FE
+participant "EarlyHes & CuspyBuffers\n(ArcSwap<UnwindTable>)" as HES #DCFCE7
+participant "AsyncOffloadRingBridge\n(StreamRole::DmaOffload)" as OFFL #DBEAFE
+participant "05::PinnedStagingRing(K=3)\n& CorePartition::Inspect" as PRING #FEF3C7
+
+== Phase 1: Unidirectional StepBoundaryMarker & 0.0% Active-Mask Bypass (step 1024) ==
+
+HOT -> REG : emit_step_boundary(StepBoundaryMarker(1024))\n[Unidirectional L6 -> L3b, 0 Spy Hooks]
+HOT -> REG : active_mask.load(Ordering::Acquire)
+activate REG
+
+alt active_mask == 0 (Unattached — 0.0% Probe Overhead)
+  REG --> HOT : Bypass (0 IR Weave, 0 Global/TLS Split P2, 0 Alloc)
+else active_mask == 0xA4F1_88C0 (SessionId(7), ScheduleFsmState::Record)
+  REG --> HOT : Active (field_union = 0x0000_003F,\nPROBE_TRANSPARENT Anchor)
+end
+deactivate REG
+
+== Phase 2: Lock-Free 512-ID EventBlock Capture & Strict 3-Stage Lock Order ==
+
+HOT -> SUBQ : reserve_slot(tid = 2044,\n16B SubQueueThreadCache gen = 12)
+activate SUBQ
+
+alt Bounded AppendOnlyList Full (P7a Drop-on-Full)
+  SUBQ --> HOT : DropNewest (dropped += 1, Zero Stall / Zero OOM)
+else EventBlock Slot Acquired (512-ID Atomic Batch, idx = 37)
+  SUBQ -> SUBQ : write_event(idx = 37, dropped = 0)
+  critical Strict Lock Order: HostLock -> DeviceLock -> FreeQueue (Deadlock-Free)
+    SUBQ -> HES : flush_block(512-ID EventBlock)\n-> CuspyBuffers (depth = 3 / 8)
+    activate HES
+    HES -> HES : Persistent Early HES NonForced SYNCHRONIZATION\n(0 cuptiFinalize, 0 FLUSH_FORCED)
+    HES -> HES : ArcSwap<UnwindTable>::load(gen = 12)\n-> FastSymbolizer
+    HES --> SUBQ : FreeQueue Recycle Ok
+    deactivate HES
+  end
+end
+deactivate SUBQ
+
+== Phase 3: Zero-Stall PinnedStagingRing(K=3) Async DMA Offload (TransferTicketId 88) ==
+
+HOT -> OFFL : schedule_offload(TransferTicketId(88), StreamRole::DmaOffload)\n[Monotonic u64 — 0 raw data_ptr key]
+activate OFFL
+OFFL -> PRING : try_acquire_slot(K = 3 x 64 MiB)
+activate PRING
+
+alt All 3 Staging Slots Busy (HBM / PCIe Joint Bound)
+  PRING --> OFFL : DropOnFull (Zero Compute-Stream Stall)
+  OFFL --> HOT : OffloadDropped (Compute Continues Unblocked)
+else Slot 1 Acquired (D2H_InFlight, ticket = 88)
+  PRING --> OFFL : SlotGuard(slot = 1, 64 MiB Pinned)
+  OFFL -> OFFL : RAII StreamGuard(DmaOffload) -> Async D2H\n+ HalEventToken(Cuda:0, s=5, tl=4410, slot=8)
+  OFFL -> PRING : bind_fence(slot = 1, ticket = 88,\nHalEventToken = 4410)
+  deactivate OFFL
+  PRING -> PRING : Fence Complete -> Immediate Slot 1 Return\n+ Wake CorePartition::Inspect (cores 24..27)
+  note left of PRING
+    0.0% Idle CPU (0 Polling Thread)
+    Inspect Cores Isolated from Compute
+  end note
+end
+deactivate PRING
+
+legend bottom
+  **Sequence 26 Invariants (L3b 10::synop-inspect::session — INV-4 / INV-5 / ADR-013 / P2 / P7a)**
+  • **0.0% Unattached Overhead & INV-5**: **ActiveSessionRegistry** unifies global+TLS state (**active_mask == 0** bypasses all weaving) and accepts only unidirectional **StepBoundaryMarker** from L6 (**0** spy hooks).
+  • **Bounded Lock-Free Telemetry**: **ThreadLocalSubqueue** (512-ID **EventBlock**) + persistent **Early HES** (**0 cuptiFinalize**) enforce **HostLock -> DeviceLock -> FreeQueue** with **P7a** Drop-on-Full.
+  • **Zero-Stall DMA Offload**: Monotonic **TransferTicketId(88)** replaces raw **data_ptr()** keys; **PinnedStagingRing(K=3)** streams on **StreamRole::DmaOffload** via 24B **HalEventToken** to **CorePartition::Inspect**.
+endlegend
+
+@enduml

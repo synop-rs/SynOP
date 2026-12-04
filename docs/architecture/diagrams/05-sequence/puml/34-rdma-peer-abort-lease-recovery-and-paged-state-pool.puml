@@ -1,0 +1,60 @@
+@startuml SynOP_Sequence_34_Rdma_Peer_Abort_Lease_Recovery_And_PagedStatePool
+title SynOP Sequence 34 — RDMA Peer-Isolated TransportAborted Recovery & Co-Hosted PagedStatePool (KV/SSM/SNN, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L0 03::IRdmaTransportBackend\n(PeerHandle(3) NIC QP)" as L0 #FEE2E2
+participant "L5 15::DKV\nhandle_peer_abort()" as DKV #FEF3C7
+participant "L5 14::I_SC_KVC &\nEngineCoreQueue" as ECQ #E0F2FE
+participant "L1 05::PagedBlockPool &\nPinnedStagingRing" as POOL #DBEAFE
+participant "L5 14::PagedStatePool\n(KV 901 / SSM 905 / SNN 902)" as PSP #DCFCE7
+
+== Phase 1: L0 QP Error Containment Without Process Suicide (t = iter 519, T4) ==
+
+L0 -> L0 : NIC Link Drop / Timeout -> IBV_QPS_ERR on PeerHandle(Decode Node 3)
+critical L0 Peer-Scoped QP Isolation (Suicidal os._exit(1) Strictly Forbidden)
+  L0 -> L0 : ResetQP(PeerHandle(3)) + FlushAllPendingWQEs
+  L0 -> DKV : HalError::TransportAborted(PeerHandle(3))
+end
+
+== Phase 2: Peer-Isolated Lease Recovery & Uninterrupted Co-Hosted Serving (T5) ==
+
+par Fault Isolation & Atomic Lease Drop (Node 3 Requests Only)
+  activate DKV
+  DKV -> DKV : scope fault strictly to affected_reqs = [ReqId(914), ReqId(919)]
+  DKV -> ECQ : 14::I_SC_KVC::peer_abort_reschedule(PeerHandle(3))
+  activate ECQ
+  ECQ -> ECQ : cancel [ReqId(914), ReqId(919)] -> re-queue to Healthy Node 2
+  ECQ -> POOL : Drop(lease_914), Drop(lease_919)\n[dma_pin_cnt: 1 -> 0 (Ordering::Release)]
+  POOL --> ECQ : Reclaimed 128 Physical Pages (0B Permanent HBM Leak, T5)
+  ECQ --> DKV : PeerAbortRecovered (Zero Global Cluster Restart)
+  deactivate ECQ
+  deactivate DKV
+else Surviving Tenants on 14::PagedStatePool Continue (0.0 ms Stall)
+  PSP -> PSP : ReqId(901) PagedStateSlot(KV)\n-> ActiveDecode on Healthy Node 2
+  PSP -> PSP : ReqId(905) PagedStateSlot(SSM/SSD)\n-> Mamba2 / DeltaNet H_t Decode
+  PSP -> POOL : ReqId(902) SpikingStateSlot (V_t, I_t + BitPacked1, ADR-018)\nLease-Safe Swap via 05::PinnedStagingRing (0.0 ms Impact)
+end
+
+== Phase 3: Rescheduled Request Re-Admission Gate ==
+
+alt Healthy PeerHandle(2) Accepts Re-Queued Batch [914, 919]
+  ECQ -> PSP : allocate fresh KV slots on Healthy Node 2 -> resume Prefill/Decode
+else PeerHandle(2) At Capacity (Backpressure)
+  ECQ -> ECQ : hold [ReqId(914), ReqId(919)] in EngineCoreQueue without stalling survivors
+end
+
+legend bottom
+  **Sequence 34 Invariants (L5 14/15 Fault Isolation + PagedStatePool — ADR-012 / ADR-018 / T4 / T5)**
+  • **Peer-Isolated Recovery (T4/T5)**: **IBV_QPS_ERR** resets only Node 3's QP without **os._exit(1)**; only **[914, 919]** cancel and drop **PageLeaseGuard**, reclaiming **128 pages** with **0B** HBM leak.
+  • **Zero Blast Radius**: Surviving requests **[901, 902, 905]** continue with **0.0 ms** stall and zero global cluster restart.
+  • **Heterogeneous PagedStatePool**: Co-hosts Attention KV (**901**), Mamba-2/SSD **H_t** (**905**), and streaming SNN **SpikingStateSlot** (**902**, **BitPacked1**) via lease-safe **PinnedStagingRing**.
+endlegend
+
+@enduml

@@ -1,0 +1,73 @@
+@startuml SynOP_Sequence_24_FlexAttention_BCSR_RegionMods_And_Ln_AuxOutput
+title SynOP Sequence 24 — FlexAttention Immutable ForwardHints<'a>, 1st-Class RegionId Mods, BCSR & Unified ln AuxOutput (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "07::ForwardHints<'a>\n(SdpaPolicy, CA-04)" as FHINTS #FEF9C3
+participant "07::FlexAttentionSpec\n(09::RegionId 4, 5)" as FLEX #ECFCCB
+participant "BlockMaskSpec (BCSR)\n& PagedBlockMaskView" as BMASK #DBEAFE
+participant "03::KernelCapabilitySpec\n(FA3 Hopper TMA)" as CAP #DCFCE7
+participant "AttentionAuxOutput\n(Unified ln lse)" as AUX #FEF3C7
+
+== Phase 1: Immutable ForwardHints<'a> & First-Class RegionId Lowering (t = attn 24) ==
+
+FHINTS -> FLEX : bind_hints(PathId(240) "backbone::blocks.24.attn",\nLazy, MixedBf16, &'a SdpaPolicy(FlashAuto, det=true, fp8_qk=true))
+note right of FHINTS
+  Global TLS sdpa_kernel switch forbidden (CA-04 / R1..R5)
+  0 Python closure reflection
+end note
+
+activate FLEX
+FLEX -> FLEX : attach 1st-Class 09::RegionId(4) [ALiBi + Softcap(50.0)]\n& 09::RegionId(5) [Causal + DocBoundary] + AuxRequest { lse: true }
+FLEX -> BMASK : build_bcsr_mask(seq_q = 4_096, seq_kv = 4_096,\nblock = 128x128 -> 32x32 grid = 1_024 blocks)
+
+== Phase 2: BCSR Sparsity Classification & Zero-Copy Device PagedBlockMaskView ==
+
+activate BMASK
+BMASK -> BMASK : partition 1_024 blocks: 496 full + 32 partial + 496 skipped\ndq_write_order = DeterministicRowMajor (0 Bwd atomicAdd race)
+
+alt L5 Serving Paged KV Mode
+  BMASK -> BMASK : bind PagedBlockMaskView (Cuda:0 @ 0x7F00_5800_0000,\nPagedKvBlockTable[0..256], host_d2h_mask_sync_ms = 0.0)
+else Contiguous Training KV Mode
+  BMASK -> BMASK : bind Contiguous Device BCSR Row/Col Pointers (0.0 ms D2H)
+end
+BMASK --> CAP : Device-Resident BCSR + PagedBlockMaskView Ready
+deactivate BMASK
+
+== Phase 3: Fused Capability Dispatch & Unified Natural-Log (ln) AuxOutput ==
+
+FLEX -> CAP : lower_fused_attention(RegionId(4, 5),\nGQA 0-Copy 32 Q-heads / 8 KV-heads [0->i64::MAX])
+activate CAP
+CAP -> CAP : select FlashAttention3_Hopper_TMA (sm_90a, 0 ~__torch_function~__)
+
+alt 496 Full KV Blocks
+  CAP -> CAP : Skip mask_mod -> Fast Dense TMA Tensor-Core Path + score_mod(RegionId 4)
+else 32 Partial Diagonal Blocks
+  CAP -> CAP : Eval mask_mod(RegionId 5) + score_mod(RegionId 4) Per Element
+else 496 Masked-Out Blocks
+  CAP -> CAP : Skip Block Completely (0 Compute / 0 HBM Read)
+end
+
+CAP -> AUX : write unified NaturalLog (ln) lse\n([8, 32, 4096] F32 = 4_194_304 B = 4 MiB)
+activate AUX
+AUX --> CAP : AuxOutput Sealed (0 FA2 9-Tuple Dummy Tensors, R4)
+deactivate AUX
+
+CAP --> FLEX : (attn_out, aux_out, HalEventToken(Cuda:0, s = 0, tl = 9820, slot = 12))
+deactivate CAP
+FLEX --> FHINTS : Return (attn_out, ln lse, HalEventToken)
+deactivate FLEX
+
+legend bottom
+  **Sequence 24 Invariants (L3a 07::FlexAttention + 09::RegionId — ADR-010 / ADR-017 / CA-04 / R4)**
+  • **First-Class RegionId & Immutable Hints**: **RegionId(4)** (score_mod) and **RegionId(5)** (mask_mod) live in **09::IrModule** with 0 closure reflection, driven by immutable **ForwardHints<'a>** (**CA-04**).
+  • **BCSR Sparsity & Unified ln AuxOutput**: **496 full + 32 partial + 496 skipped** blocks execute deterministically with **0.0 ms** D2H **PagedBlockMaskView**; all backends emit **NaturalLog (ln) lse** (**4 MiB** F32, 0 FA2 9-tuple dummy).
+endlegend
+
+@enduml

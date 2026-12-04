@@ -1,0 +1,60 @@
+@startuml SynOP_Sequence_39_IrVersionUpgrader_DialectVerifier_And_EquivVerifier
+title SynOP Sequence 39 — TorchAtenFxDialectBridge -> Monotonic IrVersionUpgrader (v4->v6) -> DialectVerifier & EquivalenceVerifier (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "16::TorchAtenFxDialectBridge\n(ExportedProgram v4)" as ATEN #FEF3C7
+participant "16::IrVersionUpgrader\n(const IR_UPGRADE_CHAIN)" as UPG #E0F2FE
+participant "16::DialectVerifier\n(Rust Exhaustive Match)" as DVER #FEE2E2
+participant "09::IrModule (IrModuleId 19)\nCanonical Pure SSA v6" as IRMOD #DCFCE7
+participant "16::CrossFramework\nEquivalenceVerifier" as VER #F3E8FF
+
+== Phase 1: Streaming ATen/FX Import & Monotonic In-Place Upgrade (v4 -> v6) ==
+
+ATEN -> ATEN : streaming serde parse ATen core[193] + ExportGraphSignature (6-In / 8-Out)
+ATEN -> ATEN : lift higher_order.{cond, while_loop, scan} -> 09::RegionId / BlockArg\n+ unbacked_bindings -> 09::SymEngine + Stateful RNG -> Philox Key
+ATEN -> UPG : upgrade_in_place(schema_ver = 4 -> 6, 0 Full-DOM JSON Copy)
+activate UPG
+UPG -> UPG : const IR_UPGRADE_CHAIN ([v4->v5, v5->v6] Compile-Time Monotonic Assert)\n0 mobile::Function runtime bytecode VM
+UPG -> DVER : submit_canonical_candidate(schema_ver = 6)
+deactivate UPG
+
+== Phase 2: Mandatory Structural Gate (DialectVerifier) ==
+
+activate DVER
+DVER -> DVER : Rust exhaustive match: FunctionalPurity, StorageFormat, State/ConstLifted,\nStatelessPrng & 01b::IOpSchemaSpec (OpFlags + 5-Axis Numeric Policy)
+
+alt Structural Violation (Impure Mut / Unlifted RNG / Invalid StorageFormat)
+  DVER --> ATEN : Err(DialectVerificationFailed) [Hard Gate Reject]
+else All Structural Invariants Verified (Zero Legacy verifier.py V1..V3)
+  DVER -> IRMOD : emit_verified(IrModuleId(19), schema_ver = 6,\nregions = [RegionId(0): Root, RegionId(1): WhileBody], 0 mut, DialectVerified(v6))
+  IRMOD --> DVER : IrModuleId(19) Sealed (100% Pure Functional SSA)
+end
+deactivate DVER
+
+== Phase 3: Numerical Parity & Dynamic 0/1 Specialization Counterexample Gate ==
+
+IRMOD -> VER : execute_and_compare(PyTorch / JAX / ONNX Reference)
+
+par Numerical Fidelity Gate
+  VER -> VER : max_abs_err = 3.1e-5 | rel_err = 1.4e-4 | cosine = 0.999998\nlayer_sqnr = 48.7 dB (Gate >= 40.0 dB -> PASS)
+else Dynamic 0/1 Counterexample Sweep
+  VER -> VER : sweep dim in {0, 1, 2, 128}\n[4/4 PASS — Catches 0/1 Specialization Bugs]
+end
+
+VER --> IRMOD : Upgrade Regression & Cross-Framework Parity PASS
+
+legend bottom
+  **Sequence 39 Invariants (Interop-1 16::D_ATEN / 16::UPG / 16::D_VER / 16::VER — ADR-010 / ADR-015 / INV-6)**
+  • **Monotonic In-Place Upgrader**: **const IR_UPGRADE_CHAIN** enforces contiguous **v -> v+1** steps at compile time with **0** runtime bytecode VMs and **0** full-DOM JSON copies.
+  • **Mandatory Exhaustive Structural Gate**: **DialectVerifier** validates functional purity, **StorageFormat**, lifted state/consts, and stateless Philox PRNG before sealing **09::IrModuleId(19)**.
+  • **0/1 Dynamic Specialization Defense**: **CrossFrameworkEquivalenceVerifier** enforces **layer_sqnr >= 40 dB** across **dim in {0, 1, 2, 128}** for PyTorch / JAX / ONNX parity.
+endlegend
+
+@enduml

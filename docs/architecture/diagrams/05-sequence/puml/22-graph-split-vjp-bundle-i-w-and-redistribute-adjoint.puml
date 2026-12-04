@@ -1,0 +1,67 @@
+@startuml SynOP_Sequence_22_Graph_SplitVjpBundle_I_W_And_Redistribute_Adjoint
+title SynOP Sequence 22 — Graph-Mode 3-IrModuleId SplitVjpBundle (F / I: dX / W: dW) & Algebraic Redistribute Adjoint (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "08::VjpGraphTransformer\n(SSA Split-VJP)" as XFORM #DBEAFE
+participant "ActivationSlotMap\n(F..W, 8 Slots / 512 MiB)" as SMAP #FEF3C7
+participant "IrModuleId(12) [F]\n(Fwd + Save, Stage 1)" as MOD_F #ECFCCB
+participant "IrModuleId(13) [I: dX]\n(Critical Path Bwd)" as MOD_I #FFF7ED
+participant "IrModuleId(14) [W: dW]\n(Bubble-Slot Bwd)" as MOD_W #DCFCE7
+
+== Phase 1: First-Class SSA 3-IrModule Split & Algebraic Redistribute Adjoint Lowering ==
+
+XFORM -> XFORM : split_vjp_ir(fwd = IrModuleId(7), SplitVjpOpts)\n100% JIT/AOT Parity (P1/P2/P3/P6 Eliminated)\nExplicit Fusible sum_to & CastOp
+
+alt Fwd Comm == AllGather (FSDP / TP)
+  XFORM -> MOD_I : lower algebraic adjoint -> ReduceScatter (Bwd I) [AG <-> RS]
+else Fwd Comm == AllReduce
+  XFORM -> MOD_I : lower algebraic adjoint -> Identity [AR <-> Id]
+else Fwd Comm == AllToAll (MoE EP)
+  XFORM -> MOD_I : lower algebraic adjoint -> AllToAll [A2A <-> A2A]
+end
+
+XFORM -> SMAP : bind SplitVjpBundle\n{ F: IrModuleId(12), I: IrModuleId(13), W: IrModuleId(14) }
+activate SMAP
+SMAP --> XFORM : ActivationSlotMap (F..W inclusive)\n-> feeds 08::RematerializationPlanner
+deactivate SMAP
+
+== Phase 2: Forward Augmented [F] Execution (t = mb 3) & Liveness Pinning ==
+
+activate MOD_F
+MOD_F -> MOD_F : execute F(mb=3) with PathId(241)\n[PROBE_TRANSPARENT] + AllGather(Fwd)
+MOD_F -> SMAP : pin saved_acts[0..4] (67_108_864 B = 64 MiB)\n[live F(mb=3)..W(mb=3) inclusive]
+MOD_F --> XFORM : y_out -> Stage 2 (64 MiB Pinned in Active Slot)
+deactivate MOD_F
+
+== Phase 3: Critical-Path [I: dX] Immediate Dispatch & Pipeline-Bubble [W: dW] Overlap ==
+
+activate MOD_I
+MOD_I -> MOD_I : recv dOut (Stage 2) + w_transposed\n-> (dX, boundary_grads[0..2]) + ReduceScatter (Adjoint of AG)
+
+par Critical Path: Immediate dX Handoff (Zero Bubble)
+  MOD_I --> XFORM : send dX -> Stage 0 [Unblocks Upstream Stage Immediately]
+  MOD_I -> MOD_W : pass boundary_grads[0..2]
+else Pipeline Bubble Slot (DualPipeV / ZB-H2): Deferred W(mb=3)
+  activate MOD_W
+  SMAP -> MOD_W : supply saved_acts[0..4] (64 MiB)
+  MOD_W -> MOD_W : compute dW_accum\n(GradPath -> PathId(241))
+  MOD_W -> SMAP : release saved_acts[0..4] -> Free 64 MiB (F..W Liveness Closed)
+  MOD_W --> XFORM : dW_accum Ready (Slot Reclaimed)
+  deactivate MOD_W
+end
+deactivate MOD_I
+
+legend bottom
+  **Sequence 22 Invariants (L3a 08::SplitVjpBundle — ADR-002 / ADR-011 / CA-07 / P1..P6)**
+  • **First-Class 3-IrModule Split**: Decouples **F (12)**, **I: dX (13)**, and **W: dW (14)** in SSA IR with **100%** JIT/AOT parity (**StaticBinaryLauncher** & **SynopModelContainer**), eliminating eager pipeline hacks (**P1/P2/P3/P6**).
+  • **Zero-Bubble Overlap & Algebraic Adjoints**: **[I]** sends **dX** to Stage 0 immediately with exact **Redistribute** adjoints (**AG<->RS**, **AR<->Id**, **A2A<->A2A**), while **[W]** drains in bubble slots and frees **64 MiB** across **F..W** inclusive.
+endlegend
+
+@enduml

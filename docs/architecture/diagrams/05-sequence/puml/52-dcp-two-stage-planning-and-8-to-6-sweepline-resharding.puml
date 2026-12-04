@@ -1,0 +1,64 @@
+@startuml SynOP_Sequence_52_Dcp_TwoStage_Planning_And_8to6_SweepLine_Resharding
+title SynOP Sequence 52 — Distributed Checkpoint 2-Stage Planning, Sweep-Line 8->6 Resharding & CorePartition::Io Partial pread H2D (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "19::CKPTM &\n96B Manifest (S=8)" as CKPT #DBEAFE
+participant "L1 05::DeviceMesh\nScheduler (Target L=6)" as MESH #E2E8F0
+participant "19::SweepLine\nReshardPlanner" as SWP #FEF3C7
+participant "16::W_ST Partial pread\n(02::CorePartition::Io)" as IO #DCFCE7
+participant "05::PinnedStagingRing\n-> L4 Weights & L6 Slot" as H2D #F3E8FF
+
+== Phase 1: 96B SHA-256 Manifest Verification & Stage 1 Local ChunkBounds Plan (O(K), C1..C2 / C5..C6) ==
+
+CKPT -> CKPT : verify 96B SHA-256 Header (ckpt_v00013: 8 shards x 1_024 rows = 64 MiB BF16)
+alt Checksum Mismatch or Pickle Artifact Detected
+  CKPT -> CKPT : Err(InvalidManifest) [0 Pickle .metadata / 0 CPU Gloo]
+else SHA-256 Verified (blocks.24.mlp.w_down [8_192, 4_096] BF16)
+  CKPT -> MESH : local_hypercube_slice(target L=6 ranks) [0% Persistence Logic in L1]
+  MESH --> CKPT : Rank 0 ChunkBounds: Global Rows [0..1365] (1_365 x 4_096 x 2B = 11_182_080B)
+  CKPT -> SWP : Stage 1 O(K) deterministic dedup by chunk.nbytes() & StorageFormat (Fixes O(W*K) C1..C2)
+end
+
+== Phase 2: Stage 2 Exact Sweep-Line 8->6 Hypercube Intersection (Zero Read Amplification) ==
+
+activate SWP
+SWP -> SWP : sweep-line intersect S=8 saved vs L=6 target\nin O((S + L) log(S + L) + overlaps)
+note right of SWP
+  ReadItem 0: shard_00000.safetensors [0..1024] -> dst [0..1024] (8_388_608B)
+  ReadItem 1: shard_00001.safetensors [0..341]  -> dst [1024..1365] (2_793_472B)
+  Rank 0 Exact Total = 11_182_080B (Skips 683 Unused Rows of shard_00001)
+end note
+SWP -> IO : dispatch 2 exact ReadItems (Eliminates O(M/N) Full-Shard Read Amplification)
+SWP -> H2D : supply dst slice offsets [0..1024] & [1024..1365]
+deactivate SWP
+
+== Phase 3: Zero-GIL CorePartition::Io Partial pread & HalEventToken-Fenced H2D Restore ==
+
+activate IO
+par ReadItem 0 on CorePartition::Io (0 Python GIL / 0 Dying Subprocess)
+  IO -> H2D : header-offset pread(shard_00000, 8_388_608B) -> PinnedStagingRing Slot 0
+else ReadItem 1 on CorePartition::Io (Skips 683 Unneeded Rows)
+  IO -> H2D : header-offset pread(shard_00001, 2_793_472B) -> PinnedStagingRing Slot 1
+end
+deactivate IO
+
+activate H2D
+H2D -> H2D : async H2D DMA (K=3 Ring Slots)\n+ fence HalEventToken(Cuda:0, s=6, tl=15_100)
+H2D --> CKPT : L4 IWeightBufferView + L6 ParamPath StateSlot Restored (0B Loss, Bit-Exact 8->6)
+deactivate H2D
+
+legend bottom
+  **Sequence 52 Invariants (L6 19::CKPTM + L1 05::Mesh/Ring + L0 02::CorePartition::Io + 16::W_ST — INV-5 / C1..C7)**
+  • **O(K) Stage-1 Planning (C1..C2 / C5..C6)**: Verifies **96B SHA-256** manifest (**0** Pickle / **0** CPU Gloo), queries L1 **local_hypercube_slice** (**0%** persistence in L1), and deduplicates ownership in **O(K)** by **chunk.nbytes()** & **StorageFormat**.
+  • **Exact Sweep-Line 8->6 Intersection**: Stage 2 computes minimal **ReadItem** overlaps (**8,388,608B + 2,793,472B = 11,182,080B** for Rank 0) in **O((S+L) log(S+L) + overlaps)**.
+  • **Zero-GIL Partial pread & Fenced H2D**: **16::W_ST** on **CorePartition::Io** skips **683** unused rows and restores L4 weights + L6 **StateSlot** via **PinnedStagingRing(K=3)** fenced by **HalEventToken(Cuda:0, s=6, tl=15_100)**.
+endlegend
+
+@enduml

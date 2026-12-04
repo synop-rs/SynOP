@@ -1,0 +1,65 @@
+@startuml SynOP_Sequence_33_Disaggregated_Prefill_Decode_Paged_Kv_Rdma_Transfer
+title SynOP Sequence 33 — Disaggregated Prefill->Decode Paged KV RDMA Transfer (1x Boot MR, Dual Lease, 4-Span Batch & CQ eventfd, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Prefill Node 0\n15::DKV & PagedBlockPool" as PREF #E0F2FE
+participant "mTLS/HMAC Grant &\nPageLeaseGuard(Read)" as AUTH #FEF3C7
+participant "L0 03::IRdmaTransportBackend\n(I_RDMA, mr_id=0x01)" as RDMA #DCFCE7
+participant "Decode Node 2\nPageLeaseGuard(Write) & CQ" as DEC #DBEAFE
+participant "Decode Node 2\n14::I_SC_KVC -> 14::CBS" as CBS #F3E8FF
+
+== Phase 1: Boot-Time 1x Slab MR & Authenticated Remote Slab Grant (T2 / T6) ==
+
+PREF -> RDMA : register_kv_slab_once(slab_va = 0x7F80_0000_0000, 32 GiB)
+RDMA --> PREF : BootTimeKvSlabMr(mr_id = 0x01) [0 Per-Request MR Reg, T2]
+
+PREF -> AUTH : cache_peer_endpoint("decode-node-2", mTLS + 32B HMAC)
+alt HMAC Mismatch or Offset Outside 0..32 GiB KV Slab
+  AUTH --> PREF : Err(GrantRejected) [RDMA Write Blocked, T6]
+else VerifiedRemoteSlabGrant (rkey = 0x9A20, 0..32 GiB)
+  AUTH --> PREF : Ok(remote_base = 0x7FA0_0000_0000) [Cached Once per Peer, T2]
+end
+
+== Phase 2: Dual-End PageLeaseGuard Pinning & 4-Span Coalesced RDMA Batch (T1 / T4) ==
+
+par Prefill Source Pin (PageLeaseKind::DmaRead)
+  PREF -> AUTH : acquire_lease(ReqId(901), DmaRead, src [64..128], 32 MiB)
+  AUTH --> PREF : lease_r (dma_pin_ref = 1; seals 14::PREM & 14::RADIX)
+else Decode Dest Pin (PageLeaseKind::DmaWrite)
+  CBS -> DEC : acquire_lease(ReqId(901), DmaWrite, dst [0..64], 32 MiB)
+  DEC --> CBS : lease_w (dma_pin_ref = 1; seals 14::PREM & 15::SPEC Rewind)
+end
+
+PREF -> RDMA : arm64_release_fence() [Explicit Release Memory Bridge, T4]
+activate RDMA
+PREF -> RDMA : submit_batch(PeerHandle(2), RdmaOpKind::WriteWithImm,\n4 CoalescedPageRun spans = 64 pages / 32 MiB, Layer 31/31)
+RDMA -> DEC : RDMA WRITE_WITH_IMM (4 SG-WRs, rkey = 0x9A20 -> dst [0..64])
+deactivate RDMA
+
+== Phase 3: 0.0 ms CQ eventfd Wakeup, Dual Lease Release & Immediate Admission (T3) ==
+
+DEC -> DEC : CQE arrival -> cq_eventfd(19) wakeup [0.0 ms polling, 0 sleep]
+DEC -> CBS : 14::I_SC_KVC::notify_seq_layer_ready(ReqId(901), layer = 31/31,\nHalEventToken(Cuda:2, s = 5, tl = 6124, slot = 9))
+
+par Prefill Source Lease Release
+  RDMA --> PREF : TransferFuture Ready -> Drop(lease_r, dma_pin_ref: 1 -> 0)
+else Decode Dest Lease Release & Admission
+  DEC -> DEC : Drop(lease_w, dma_pin_ref: 1 -> 0)
+  CBS -> CBS : 14::CBS Immediate Admit(ReqId(901)) [0 cuda.synchronize()]
+end
+
+legend bottom
+  **Sequence 33 Invariants (L5 14/15::DKV + L0 03::I_RDMA — ADR-012 / I_SC_KVC / T1..T4 / T6)**
+  • **1x Boot MR & 4-Span Coalesced Batch (T1/T2)**: Boot-time **mr_id = 0x01** and cached peer endpoints merge 64 pages (**32 MiB**) into **4 SG-WRs** in one **submit_batch** call.
+  • **mTLS+HMAC Grant & Dual Lease Seal (T6)**: **rkey = 0x9A20** is scoped strictly to the remote 32 GiB KV slab; **DMA_READ** and **DMA_WRITE** leases block eviction and early rewind.
+  • **0.0 ms CQ eventfd Admission (T3/T4)**: ARM64 Release bridge + **cq_eventfd(19)** delivers **SeqLayerReady(HalEventToken)** into **14::I_SC_KVC** with **0** sleep polling.
+endlegend
+
+@enduml

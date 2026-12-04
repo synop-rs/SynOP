@@ -1,0 +1,59 @@
+@startuml SynOP_Sequence_36_MultiLora_Sgmv_Heterogeneous_Rank_Single_Launch
+title SynOP Sequence 36 — Multi-LoRA SGMV Heterogeneous Rank r={0,8,16,32} Zero-Padding Grouping & Single-Launch Execution (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L4 13::AdapterBank\n(ArcSwap, Frozen Q4_K)" as BANK #DCFCE7
+participant "L5 15::MultiLoraBatch\nDispatcher (2_048 tok)" as DISP #E0F2FE
+participant "01b::ScanSortOps &\nSgmvBatchDescriptor" as DESC #FEF3C7
+participant "L2 BaseQ4KGemmOp\n(Frozen Base W_q)" as BASE #F3E8FF
+participant "FusedSgmvShrinkExpand\nKernel (1x Launch)" as SGMV #DBEAFE
+
+== Phase 1: Lock-Free Adapter Snapshot & Zero-Padding Tenant Grouping (t = iter 524) ==
+
+DISP -> BANK : ArcSwap::load(Ordering::Acquire) [15::QCTRL I_GOV Hot-Swap Safe]
+BANK --> DISP : active_adapters = {101: r=8, 204: r=16, 309: r=32}\n+ 1x Frozen GGUF Q4_K Base Weight (0 Duplication, INV-5)
+
+DISP -> DESC : 01b::ScanSortOps::radix_sort(2_048 tokens / 513 seqs by AdapterId)
+activate DESC
+DESC -> DESC : write GPU SgmvBatchDescriptor (repr(C), 0 host .item() sync)\nseg_indptr = [0, 512, 1152, 1664, 2048] | seg_ranks = [0, 8, 16, 32]\nseg_scales = [0.0, 2.0, 1.0, 0.5] | 0B / 0 FLOPs pad-to-max-rank waste
+DESC --> DISP : Device-Resident Descriptor Ready (4 Exact Segments)
+deactivate DESC
+
+== Phase 2: Shared Base GEMM & Single-Launch Heterogeneous SGMV ==
+
+DISP -> BASE : launch BaseQ4KGemmOp(X [2048, 8192] BF16, W_q [8192, 8192] Q4_K)
+activate BASE
+BASE --> DISP : Y_base [2048, 8192] BF16 (1 Kernel Launch for All 4 Tenants)
+deactivate BASE
+
+DISP -> SGMV : launch FusedSgmvShrinkExpandKernel(X, Y_base, SgmvBatchDescriptor)
+
+alt Segment 0: BaseOnly (tokens 0..512, rank = 0, scale = 0.0)
+  SGMV -> SGMV : Early Skip (0 LoRA FLOPs; Y_base Preserved Unmodified)
+else Segments 1..3: Heterogeneous Ranks r = {8, 16, 32} in Single Launch
+  par Seg 1: AdapterId(101) (640 tok, r=8, scale=2.0)
+    SGMV -> SGMV : H_1 = X[512..1152] @ A_101 -> Y_out += 2.0 * (H_1 @ B_101)
+  else Seg 2: AdapterId(204) (512 tok, r=16, scale=1.0)
+    SGMV -> SGMV : H_2 = X[1152..1664] @ A_204 -> Y_out += 1.0 * (H_2 @ B_204)
+  else Seg 3: AdapterId(309) (384 tok, r=32, scale=0.5)
+    SGMV -> SGMV : H_3 = X[1664..2048] @ A_309 -> Y_out += 0.5 * (H_3 @ B_309)
+  end
+end
+
+SGMV --> DISP : Y_out [2048, 8192] BF16 (1 Launch Replaces 3 Serial Launches)
+
+legend bottom
+  **Sequence 36 Invariants (L5 15::MLORA + L4 13::AdapterBank + 01b::ScanSortOps — INV-5 / ADR-006 / ADR-019)**
+  • **Heterogeneous Zero-Padding Grouping**: **radix_sort** groups 4 segments (**512 + 640 + 512 + 384 = 2,048** tokens) with ranks **r = {0, 8, 16, 32}** and **0** padded FLOPs.
+  • **Single-Launch SGMV**: **BaseQ4KGemmOp** + **1x FusedSgmvShrinkExpandKernel** accumulate all active adapters onto **1 frozen Q4_K base model** while skipping Seg 0.
+  • **Lock-Free Adapter Hot-Swap**: **13::AdapterBank** publishes adapter updates via **ArcSwap** without mutating frozen base weights or stalling serving iterations.
+endlegend
+
+@enduml

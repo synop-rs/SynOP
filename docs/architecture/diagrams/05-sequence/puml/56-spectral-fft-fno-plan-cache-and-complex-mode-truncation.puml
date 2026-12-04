@@ -1,0 +1,81 @@
+@startuml SynOP_Sequence_56_Spectral_Fft_Fno_PlanCache_And_ModeTruncation
+title SynOP Sequence 56 — Spectral FFT/FNO (pal::DynamicLib cuFFT/Stockham, SpectralPlanCache, 32x32 Mode Truncation & Hermitian VJP, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3a FnoSpectralConv2d\n(PDE Grid Caller)" as FNO #F3E8FF
+participant "L0 02::pal::DynamicLib\n& FFT Backends" as PAL #FEF3C7
+participant "L2 06::SpectralPlanCache\n& 05::Pool (32 MiB)" as CACHE #DBEAFE
+participant "01b::SpectralOps\n(rfft_nd / irfft_nd)" as SPEC #DCFCE7
+participant "L3a 08::VJP\n(Hermitian Adjoint)" as VJP #FEE2E2
+
+== Phase 1: GATE-03 Dynamic FFT Loading & IntKey LRU Plan Cache ==
+
+FNO -> PAL : resolve_fft_backend(dev=Cuda:0) [0 Compile-Time SDK Link]
+activate PAL
+alt GPU Dynamic FFT Library Present (libcufft / libhipfft)
+  PAL --> FNO : Bound Dynamic GPU FFT VTable (GATE-03 Compliant)
+else Portable Fallback (CPU / Metal / Vulkan — 0 GPL FFTW Link)
+  PAL --> FNO : Bound 02::StockhamSimdFft (AVX-512/SVE/RVV) or Metal/Vulkan Shader
+end
+deactivate PAL
+
+FNO -> CACHE : lookup_plan(dev=Cuda:0, dims=[256, 256], batch=512, C64, Rfft2d)
+activate CACHE
+alt IntKey LRU Cache Hit (plan_rebuild_ms = 0.0)
+  CACHE --> FNO : Cached PlanHandle + 32 MiB 05::UnifiedMemoryPool Slab (0 Raw cudaMalloc)
+else Cache Miss (First Static Shape)
+  CACHE -> CACHE : create_fft_plan() & bind 32 MiB Reusable Pool Slab -> insert LRU
+  CACHE --> FNO : Amortized PlanHandle + 32 MiB Slab
+end
+deactivate CACHE
+
+== Phase 2: rfft_nd, 32.25x Complex Mode Truncation & Zero-Padded irfft_nd ==
+
+FNO -> SPEC : rfft_nd(u(x,y) [B=8, C=64, 256, 256] FP32 = 128 MiB) [FP32_COORD_REQUIRED]
+activate SPEC
+SPEC --> FNO : U(kx,ky) [8, 64, 256, 129] C64 (Hermitian Half-Spectrum, 0 BF16 Phase Drift)
+deactivate SPEC
+
+activate FNO
+FNO -> FNO : truncate_modes(k_max=[32, 32]) -> 4 MiB C64 (32.25x Compression)
+FNO -> FNO : batched_c64_einsum(U_trunc, R [64, 64, 32, 32] = 32 MiB C64)
+note right of FNO
+  Native 01::Complex64 / Complex128
+  24B SynopScalar lossless complex ABI
+end note
+FNO -> SPEC : zero_pad_irfft_nd(Y_trunc -> [8, 64, 256, 129] C64)
+activate SPEC
+SPEC --> FNO : v(x,y) [8, 64, 256, 256] FP32 (128 MiB Spatial PDE Field)
+deactivate SPEC
+deactivate FNO
+
+== Phase 3: Exact Analytical Hermitian Adjoint (08::VJP) ==
+
+VJP -> SPEC : bwd_rfft_nd(dL/dv [8, 64, 256, 256] FP32) [Hermitian Dual of irfft_nd]
+activate VJP
+activate SPEC
+SPEC --> VJP : dY_freq [8, 64, 256, 129] C64
+deactivate SPEC
+
+VJP -> VJP : slice k_max=[32, 32]\n-> grad(R) & dU_trunc = conj(R)^T * dY_trunc
+VJP -> SPEC : bwd_irfft_nd(zero_pad(dU_trunc), norm = 1/N) [Hermitian Dual of rfft_nd]
+activate SPEC
+SPEC --> VJP : Exact dL/du [8, 64, 256, 256] FP32 (Zero Finite-Diff Approx)
+deactivate SPEC
+deactivate VJP
+
+legend bottom
+  **Sequence 56 Invariants (ADR-018/019 Spectral FFT & FNO — 01b::SpectralOps / 02::pal::DynamicLib / 06::SpectralPlanCache / 08::VJP)**
+  • **Zero Compile-Time SDK Link (GATE-03)**: Dynamically loads **libcufft** / **libhipfft** via **02::pal::DynamicLib** with native **StockhamSimdFft** (CPU) and Metal/Vulkan fallbacks (**0** GPL FFTW).
+  • **Amortized Plan Cache & 32.25x Compression**: Integer-keyed LRU reuses a **32 MiB** **05::UnifiedMemoryPool** slab (**0.0 ms** rebuild); FNO truncates **256x129 -> 32x32** modes (**4 MiB C64**).
+  • **Phase Precision & Analytical Hermitian VJP**: **FP32_COORD_REQUIRED** blocks BF16 phase drift while **08::VJP** differentiates **rfft_nd <-> irfft_nd** analytically with **1/N** normalization.
+endlegend
+
+@enduml

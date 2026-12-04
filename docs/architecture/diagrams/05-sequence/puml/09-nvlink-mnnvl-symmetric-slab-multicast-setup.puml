@@ -1,0 +1,66 @@
+@startuml SynOP_Sequence_09_NVLink_MNNVL_Symmetric_Slab_Multicast_Setup
+title SynOP Sequence 09 — NVLink/MNNVL SymmetricSlabPool 4-Stage MulticastSetup (pal::HandleTransfer) & Out-of-Lock Teardown (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L1/L2 Collective\n(comm_epoch = 3, 8 Ranks)" as COLL #F3E8FF
+participant "05::SymmetricSlabPool\n(CommP2P, no_split, !OOM)" as POOL #FEF3C7
+participant "02::pal::Csprng &\n02::pal::HandleTransfer" as PAL #E2E8F0
+participant "03::ISymmetricMemoryBackend\n(MulticastSetupFsm)" as MC #DBEAFE
+participant "OneSidedWindow &\nDeferredSymmTeardown" as WIN #DCFCE7
+
+== Phase 1: CSPRNG CommP2P Allocation & 128B Leading SignalPad Layout ==
+
+COLL -> POOL : alloc_symmetric(64 MiB, group_uid = 0x4E88_0003)
+activate POOL
+POOL -> PAL : pal::Csprng::next_u64() [0 Deterministic Seed Collision]
+PAL --> POOL : alloc_id = 0xA91F_88C2_104E_7B3D
+POOL -> POOL : insert BTreeMap<u64, SymmBlock> (no_split = true, use_on_oom = false)
+note right of POOL
+  base_va = 0x7FA0_0000_0000 (128B aligned)
+  [+0..+128B] SignalPad128B ([AtomicU32; 32], 16 ch)
+  [+128B..+64 MiB] payload (offset 0 hardcode forbidden)
+end note
+POOL --> COLL : SymmAllocation(arc_strong = 2, base_va = 0x7FA0_0000_0000)
+deactivate POOL
+
+== Phase 2: Authenticated 4-Stage MulticastSetup (Zero Unauthenticated /tmp/symm_mem) ==
+
+COLL -> MC : multicast_setup(SymmAllocation, ranks = 8, gran = 2 MiB)
+activate MC
+MC -> MC : Stage 1: cuMulticastCreate(ranks = 8, gran = 2 MiB) -> MulticastHandle(0x410)
+MC -> PAL : Stage 2: pal::HandleTransfer(CUmemFabricHandle | pidfd_getfd) [0 /tmp/symm_mem]
+PAL --> MC : Verified Peer Handles (Ranks 0..7)
+MC -> MC : Stage 3: cuMulticastAddDevice(ranks 0..7)
+MC -> MC : Stage 4: cuMulticastBindMem(multimem_va = 0x7FB0_0000_0000)
+MC --> WIN : bind ReadWriteMultimem window (base_va + multimem_va)
+deactivate MC
+
+== Phase 3: SystemScope One-Sided Put/NVLS Reduce & Out-of-Lock Deferred Teardown ==
+
+COLL -> WIN : put_signal_system_atomic(dst_rank = 3, ch = 2, offset = 0x0040_0000)
+activate WIN
+WIN -> WIN : multimem.ld_reduce.bf16x2 (NVLS)\n+ red.release.sys / ld.acquire.sys on SignalPad128B
+WIN --> COLL : HalEventToken { Cuda:0, s = 1, tl = 9102, slot = 6 } (24B Copy)
+
+COLL -> POOL : drop(OneSidedWindow) -> enqueue DeferredSymmTeardown(tl = 9102)
+critical Out-of-Lock Teardown Gate (allocator_lock_held = false, 0 cudaDeviceSynchronize Storm)
+  WIN -> WIN : wait_event(HalEventToken(tl = 9102)) [Explicit Sync Outside Allocator Lock]
+  WIN -> MC : cuMulticastUnbind(0x7FB0_0000_0000) + ncclCommWindowDeregister()
+  MC --> POOL : Ok -> release SymmBlock(0xA91F_88C2_104E_7B3D)
+end
+deactivate WIN
+
+legend bottom
+  **Sequence 09 Invariants (L1 05::SymmetricSlabPool + L0 03::ISymmetricMemoryBackend — ADR-012 / R-03-3 / R-05-1)**
+  • **128B SignalPad & Exempt CommP2P Pool**: **pal::Csprng** issues 64b **alloc_id** (**no_split**, **use_on_oom = false**); **SignalPad128B** isolates **SystemScope** atomics (+0..128B) from payload (+128B, zero offset-0 hardcode).
+  • **Authenticated 4-Stage Multicast & Out-of-Lock Teardown**: **CUmemFabricHandle / pidfd** transfers strictly via **02::pal::HandleTransfer** (forbids **/tmp/symm_mem**); **cuMulticastUnbind / deregister** runs out-of-lock after **HalEventToken(tl = 9102)** (forbids **cudaDeviceSynchronize** storms).
+endlegend
+
+@enduml

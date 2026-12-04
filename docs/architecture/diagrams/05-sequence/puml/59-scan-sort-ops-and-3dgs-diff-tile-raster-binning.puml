@@ -1,0 +1,65 @@
+@startuml SynOP_Sequence_59_ScanSortOps_And_3dgs_DiffTileRaster_Binning
+title SynOP Sequence 59 — Shared ScanSortOps (radix_sort / exclusive_scan / box_nms) & Optional 3DGS DiffTileRaster 6.4M-Key Binning + O(1) VJP (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "3DGS Projection &\n2D/3D Detection Callers" as CALL #F3E8FF
+participant "01b::ScanSortOps\n(Pure Rust / HAL)" as SSOP #FEF3C7
+participant "05::UnifiedMemoryPool\n& TileRangeTable (GPU)" as GPU #DBEAFE
+participant "Optional 3DGS\nDiffTileRaster (16x16)" as RAST #DCFCE7
+participant "08::VJP & L6 20::DORCH\n(Splat AdamW / Densify)" as OPT #FEE2E2
+
+== Phase 1: Zero-Sync 6.4M-Key Tile Binning & Shared Detection box_nms Reuse ==
+
+par 3DGS 6.4M-Key Device-Resident Tile Binning (N=2M Gaussians, 1920x1080 -> 8_160 Tiles)
+  CALL -> SSOP : submit_keys(6_400_000 u64: tile_id<<32 | depth_f32_bits) [FP32_COORD_REQUIRED]
+  activate SSOP
+  SSOP -> GPU : borrow_scratch(102.4 MiB Reusable Slab, 0 Raw cudaMalloc)
+  activate GPU
+  SSOP -> SSOP : radix_sort(6.4M u64) -> exclusive_scan -> unique_consecutive [0 CUB/Thrust]
+  SSOP -> GPU : write TileRangeTable (8_160 x u32x2 = 63.75 KiB) & sorted_ids (25.6 MiB)
+  GPU --> SSOP : Device-Resident Binning Ready (0 Host Sync; 102.4 MiB Scratch Returned)
+  deactivate GPU
+  deactivate SSOP
+else Shared 2D/3D Object Detection box_nms (Zero Duplicate Kernels)
+  CALL -> SSOP : box_nms(scores, boxes) -> topk -> radix_sort -> Parallel Bitmask IoU Suppress
+  SSOP --> CALL : Kept Indices (Exact Same 01b::ScanSortOps Used by MoE & Multi-LoRA SGMV)
+end
+
+== Phase 2: Optional 3DGS DiffTileRaster Forward (Shared-Mem Alpha Blend & Early Exit) ==
+
+GPU -> RAST : bind TileRangeTable [tile_start, tile_end) & 6.4M depth-sorted IDs
+RAST -> RAST : front_to_back_alpha_blend(16x16 block, shared-mem Gaussian batches)
+alt Pixel Transmittance Saturated (T_i < 1e-4)
+  RAST -> RAST : early_exit_pixel() -> record n_contrib & T_final (Zero Wasted Blending)
+else Transmittance Active (T_i >= 1e-4)
+  RAST -> RAST : accumulate RGB color & update transmittance T_i
+end
+RAST --> OPT : rgb_frame [1_080, 1_920, 3] FP32 (24.9 MiB) + Final Transmittance T_final
+
+== Phase 3: Back-to-Front O(1)-Memory Reverse VJP & Scene Optimization ==
+
+OPT -> RAST : bwd_diff_tile_raster(dL/dRGB, T_final, n_contrib) [08::VJP]
+activate OPT
+activate RAST
+RAST -> RAST : back_to_front_exact_vjp()\n[O(1) Per-Pixel Mem, 0 Per-Pixel Splat Tape]
+RAST --> OPT : Exact FP32 (dMean2D, dConic, dOpacity, dSH)
+deactivate RAST
+OPT -> OPT : L6 20::DORCH AdamW Step\n+ Adaptive Density Split / Prune
+OPT --> CALL : Scene Updated (Frame 120 Complete)
+deactivate OPT
+
+legend bottom
+  **Sequence 59 Invariants (ADR-019 ScanSortOps & Optional 3DGS — 01b::ScanSortOps / 05::Pool / 08::VJP)**
+  • **Single Shared ScanSortOps Core**: Pure Rust / HAL **radix_sort**, **exclusive_scan**, **unique_consecutive**, **topk**, and **box_nms** serve MoE, Multi-LoRA, Detection, and 3DGS with **0** CUB/Thrust deps.
+  • **Zero-Sync 6.4M-Key Binning**: Bins **8,160** 16x16 tiles (**63.75 KiB** ranges + **25.6 MiB** sorted IDs) using a reusable **102.4 MiB** **05::UnifiedMemoryPool** slab (**0** host syncs, **0** raw **cudaMalloc**).
+  • **O(1)-Memory Reverse VJP**: Optional **DiffTileRaster** uses front-to-back early exit (**T_i < 1e-4**) and back-to-front **08::VJP** to emit exact **FP32** splat gradients with **0** per-pixel tape.
+endlegend
+
+@enduml

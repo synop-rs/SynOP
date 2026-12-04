@@ -1,0 +1,72 @@
+@startuml SynOP_Sequence_43_Aot_SynopModelContainer_DualWeight_HotSwap
+title SynOP Sequence 43 — Standalone AOT SynopModelContainer Dual-Weight Hot-Swap (WritePriorityRwLock gen 2->3, v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "Host App / C99\n(Swap & Inference\nCallers)" as HOST #F3E8FF
+participant "17::SynopModelContainer\n(Static ExtOpTable,\n0 libtorch / 0 L6)" as CNT #E2E8F0
+participant "WritePriorityRwLock\n(SwapCoordinator)" as LOCK #FEF3C7
+participant "Dual WeightSlots\nSlot[0](gen 2) /\nSlot[1](gen 3)" as SLOTS #DBEAFE
+participant "05::DeviceDeferred\nFreeQueue (Slot[0])" as DFQ #DCFCE7
+
+== Phase 1: Standalone Bootstrap & Pre-Swap Full Validation (291 / 291 Bindings) ==
+
+HOST -> CNT : synop_runtime_init() [OnceLock -> const CORE_OP_TABLE, 0 .init_array]
+HOST -> CNT : synop_model_swap_weights(bindings[291], va=0x7FB0_0000_0000)
+activate CNT
+note right of CNT
+  64b 02::pal::MappedFile (64B aligned, 0B host copy)
+  Immutable borrow (0 ownership theft); 0 OSSProxyExecutor / 0 system()
+end note
+
+CNT -> CNT : validate_full_update(291/291 SynopWeightBinding[]:\nShape + DType + Format)
+alt Partial or Mismatched Weight Binding (< 291 Valid)
+  CNT --> HOST : SynopStatus::ErrInvalidArg (WeightSlot[0] gen 2 Untouched)
+else Full 291/291 Validation Passed
+  CNT -> SLOTS : stage WeightSlot[1] (va=0x7FB0_0000_0000, gen = 3)
+end
+
+== Phase 2: WritePriorityRwLock Atomic Cutover (gen 2 -> gen 3, Zero Starvation) ==
+
+critical WritePriorityRwLock::write() (Holds New Readers Briefly — Prevents Starvation)
+  CNT -> LOCK : acquire_write_priority()
+  activate LOCK
+  LOCK -> SLOTS : mark WeightSlot[0](gen=2) = DrainingInFlight (active_readers = 2)
+  LOCK -> SLOTS : capture HalEventToken(Cuda:0, stream=1, tl=5_880, 24B Copy)
+  LOCK -> SLOTS : atomic flip active_slot: 0 -> 1 (WeightSlot[1] PublishedActive, gen = 3)
+  LOCK --> CNT : WriteGuard Released (gen 3 Live, service_downtime_ms = 0.0)
+  deactivate LOCK
+end
+CNT --> HOST : SynopStatus::Ok (gen 3 Published)
+deactivate CNT
+
+== Phase 3: Parallel Gen-3 Inference Cutover & Fence-Guarded Gen-2 Reclaim ==
+
+par New run() Invocations Served on WeightSlot[1] (gen = 3)
+  HOST -> CNT : synop_model_run() [set_stream_affinity(Cuda:0, stream=2)]
+  CNT -> SLOTS : acquire_read() -> WeightSlot[1] (va=0x7FB0_0000_0000, gen = 3)
+  SLOTS --> HOST : Ok (Concurrent Gen-3 Execution, 0.0 ms Downtime)
+else In-Flight Gen-2 Drain & Post-Fence Unmap of WeightSlot[0]
+  SLOTS -> DFQ : enqueue DeferredUnmap(WeightSlot[0],\n0x7FA0_0000_0000, HalEventToken(tl=5_880))
+  note over DFQ
+    Early unmap BLOCKED until 2 in-flight
+    gen-2 run() calls finish on Stream 1
+  end note
+  DFQ -> DFQ : GPU Stream 1 signals tl >= 5_880 ->\nUnmap(0x7FA0_0000_0000) & Recycle Slot[0]
+  DFQ --> SLOTS : WeightSlot[0] Recycled (inflight_corruption = 0)
+end
+
+legend bottom
+  **Sequence 43 Invariants (Interop-2 17::AOT_EX + L0 02::pal + L1 05::DFQ — ADR-008 / ADR-015 / R1 / R8)**
+  • **Pure Standalone AOT Binary**: **SynopModelContainer** runs via static **SynopExtOpTable** and **const CORE_OP_TABLE** with **0 libtorch**, **0 OSSProxyExecutor**, **0 system()**, and **0 L6 symbols**.
+  • **Write-Priority Atomic Cutover**: **WritePriorityRwLock** prevents writer starvation under heavy read traffic and enforces **validate_full_update = true (291/291)** before flipping **gen 2 -> 3**.
+  • **Zero-Downtime Fence-Guarded Reclaim**: In-flight **gen 2** calls finish on **WeightSlot[0]** while **05::DeviceDeferredFreeQueue** defers unmap until **HalEventToken(tl=5_880)** signals (**0.0 ms** downtime).
+endlegend
+
+@enduml

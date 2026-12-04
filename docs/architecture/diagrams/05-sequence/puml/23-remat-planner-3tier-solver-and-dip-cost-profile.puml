@@ -1,0 +1,67 @@
+@startuml SynOP_Sequence_23_RematPlanner_3Tier_Solver_And_DIP_Cost_Profile
+title SynOP Sequence 23 — 12->08::RematCostProfile Unidirectional DIP Injection & 3-Tier Pure Rust RematPlanner (v1.3)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+set separator none
+autonumber
+
+participant "L3b 12::QuantSensitivity\n(Forensics Producer)" as QFOR #FEF9C3
+participant "L3a 08::RematCostProfile\n(Pure Value Type DIP)" as PROF #DCFCE7
+participant "08::RematPlanner\n(Dinic / Hirsch / Revolve)" as PLAN #DBEAFE
+participant "04::StatelessPrngSplitter\n(Philox4x32_10)" as PRNG #F3E8FF
+participant "01::QuantCodecPair\n(Mxfp4E2M1 / F32)" as QCODEC #FEF3C7
+
+== Phase 1: Unidirectional 12 -> 08 DIP Profile Injection (CA-06 / GATE-01, t = plan 4) ==
+
+QFOR -> PROF : construct 08::RematCostProfile:\nPathId(241): Mxfp4E2M1 (31.4 dB, ratio=0.25)\nPathId(242): Dense BF16 (18.2 dB < 22 -> KeepBF16)
+note right of PROF
+  08::autograd owns RematCostProfile
+  08 NEVER imports 12 (0 Cargo Cycles)
+end note
+QFOR -> PLAN : plan_remat(ir, PipelineActivationLiveness(F..W),\nFsdp2Peak(05), Some(&08::RematCostProfile))
+activate PLAN
+
+== Phase 2: 3-Tier Pure Rust Solver Execution (Zero pulp / Zero CBC) ==
+
+PLAN -> PLAN : [Tier 1] FlatArrayDinicMinCut (FlatVec<Edge>, edge ^ 1, 0 ptr chase)\nSinkClosestCut | must_save = [AllGatherOut, ProbeAnchored] | NodePath Tiebreak
+PLAN -> PLAN : [Tier 2] HirschbergKnapsackSolver (C = 8_192 MiB: left = 4_608 MiB,\nright_cap = C - best_split = 3_584 MiB [No +1 Leak] -> 8_064 <= 8_192 MiB)
+
+alt Contains TemporalScanOp(RegionId(3), T = 64 steps)
+  PLAN -> PLAN : [Tier 3] BinomialRevolvePlanner\n(checkpoints k = 6, O(log T) mem, <= 2.1x Fwd; SNN/RNN/SSM)
+else Pure Feed-Forward / DAG Subgraph
+  PLAN -> PLAN : Commit Tier 1 Min-Cut + Tier 2 Hirschberg Checkpoints Directly
+end
+
+== Phase 3: Bit-Exact Recompute PRNG & SQNR-Gated Symmetric Activation Codec ==
+
+par Bit-Exact Recompute Dropout Parity
+  PLAN -> PRNG : bind(Philox4x32_10, key = 0x9E37_79B9, counter = 42)
+  activate PRNG
+  PRNG --> PLAN : BitExactDropoutMask (Fwd == Recompute, 0 Post-Hoc 3-RNG Branches)
+  deactivate PRNG
+else SQNR-Gated Symmetric Low-Precision Compression
+  alt PathId(241): SQNR 31.4 dB >= 22.0 dB Safe Threshold
+    PLAN -> QCODEC : encode_from_f32(&f32, &mut u8, &mut scale_f32,\nRoundToOdd) [4x Memory Save]
+    activate QCODEC
+    QCODEC -> QCODEC : symmetric decode_to_f32(&u8, &scale_f32, &mut f32)\n[0 Asymmetric Scaling Drift]
+    QCODEC --> PLAN : Compressed Mxfp4E2M1 Saved Slot Ready
+    deactivate QCODEC
+  else PathId(242): SQNR 18.2 dB < 22.0 dB Unsafe Threshold
+    PLAN -> PLAN : Bypass QuantCodec -> Retain Uncompressed Dense(BF16)
+  end
+end
+
+PLAN --> QFOR : RematSchedule Sealed (8_064 <= 8_192 MiB Verified)
+deactivate PLAN
+
+legend bottom
+  **Sequence 23 Invariants (L3a 08::RematPlanner + L3b 12 DIP — ADR-011 / ADR-018 / CA-06 / GATE-01)**
+  • **Strict Unidirectional DIP (CA-06)**: L3a **08** owns **08::RematCostProfile**; L3b **12** constructs and passes **Option<&08::RematCostProfile>** with **0** Cargo cycles (**GATE-01**).
+  • **3-Tier Pure Rust Solver & Bit-Exact Codec**: Flat **Dinic** (**edge^1**) + bug-free **Hirschberg** (right_cap = C - best_split, **8,064 <= 8,192 MiB**) + **Revolve** (**O(log T)**) pair with **Philox4x32_10** and symmetric **QuantCodecPair**.
+endlegend
+
+@enduml
