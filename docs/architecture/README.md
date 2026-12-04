@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`001`–`206`, Catalog & Gate 0 Frozen)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -19,13 +19,14 @@ docs/architecture/
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
 ├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, 100% Complete)
 ├── 09-sequence-architecture.md      # UML Sequence View (62 Atomic Interaction Protocols: 01..62, 100% Complete)
+├── 10-class-architecture.md         # UML Class View (10-Part · 206 Atomic Source-Module Views: 001..206, Catalog & Gate 0 Frozen)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # UML 클래스도 (2, 확장 예정)
+    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (206 계획, Catalog & Gate 0 동결 · 레거시 2종 승계 예정)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
 
@@ -249,9 +250,22 @@ docs/architecture/
   - [61-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — L6 `DiffusionFlowWorkflow` (Flow-Matching+CFG · `HalEventToken` 비동기 `EMA` · ODE 샘플링)
   - [62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — DLRM `FusedRaggedEmbedding` (1.2 TiB 3계층 캐시 · Zero-Unpooled 융합 갱신 · `AllToAll` 중첩)
 
-### 06. Class Diagrams (`diagrams/06-class/`) — 2 Views (Expansion Scheduled)
-- [01-dtype-and-quantization](diagrams/06-class/puml/01-dtype-and-quantization.puml) ([PNG](diagrams/06-class/rendered/01-dtype-and-quantization.png))
-- [02-inspect-platform-class](diagrams/06-class/puml/02-inspect-platform-class.puml) ([PNG](diagrams/06-class/rendered/02-inspect-platform-class.png))
+### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`001`–`206`, Catalog & Gate 0 Frozen · Slow Class-by-Class Authoring)
+상세 명세 및 206장 전체 카탈로그·Gate 0 동결 규약: [10-class-architecture.md](10-class-architecture.md) · [diagrams/06-class/README.md](diagrams/06-class/README.md)
+- **10-Part · 206-View Master Roadmap (`1,870` Concrete Rust / C99 / 4-Lang Types — 1 Diagram = 1 Source Module, 6–11 Types/Diagram)**:
+  - **Part 1** (`001`–`036`, 36장 · 303타입): Foundation `synop-dtype` · `synop-opschema` · `xtask` 4-언어 코드젠 — `Next: Batch 1 (001–003)`
+  - **Part 2** (`037`–`050`, 14장 · 131타입): L0 HAL `synop-hal::pal` 13행 OS 격리 & Parallel-CPU 엔진
+  - **Part 3** (`051`–`071`, 21장 · 198타입): L0 HAL Core · 7개 독립 하드웨어 드라이버 (CUDA/ROCm/Metal/Vulkan/TPU/NPU/OOT) & `coll`
+  - **Part 4** (`072`–`091`, 20장 · 191타입): L1 `synop-compute` (2-Tier 디스패치 · 12개 커널 패밀리 · `ADR-018`/`ADR-019` 전 연산자)
+  - **Part 5** (`092`–`105`, 14장 · 129타입): L2 `synop-tensor` (120B `TensorMeta` · 67-샤드 VMM · SymmMem · AutoStream · `ShardedTensor`)
+  - **Part 6** (`106`–`121`, 16장 · 166타입): L3a `synop-nn::{state, module}` (`ParamPath` · `StateSlot` · 모듈 패밀리 · SNN/GNN/Equivariant/DLRM/Loss)
+  - **Part 7** (`122`–`141`, 20장 · 188타입): L3a `synop-nn::{autograd, jit}` (Dual/JVP/VJP/Implicit-ODE · SSA IR · 7개 타깃 코드젠 이미터 · AOT)
+  - **Part 8** (`142`–`154`, 13장 · 120타입): L3b `synop-inspect` (`ProbeSession` · 4종 분석기 · `StepBoundaryMarker` · OOT 플러그인)
+  - **Part 9** (`155`–`186`, 32장 · 273타입): L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade
+  - **Part 10** (`187`–`206`, 20장 · 171타입): Interop-1 `synop-translate` · Interop-2 `synop-ffi` Pure C99 ABI & 4-언어/WASM 바인딩
+- **Legacy Baseline Views (교체 완료 전까지 유지)**:
+  - [01-dtype-and-quantization](diagrams/06-class/puml/01-dtype-and-quantization.puml) ([PNG](diagrams/06-class/rendered/01-dtype-and-quantization.png)) — Part 1 `001`–`009` (`synop-dtype`) 완료 시 정식 교체 예정
+  - [02-inspect-platform-class](diagrams/06-class/puml/02-inspect-platform-class.puml) ([PNG](diagrams/06-class/rendered/02-inspect-platform-class.png)) — Part 8 `142`–`154` (`synop-inspect`) 완료 시 정식 교체 예정
 
 ### 07. State & Activity Diagrams (`diagrams/07-state-activity/`) — 2 Views
 - [01-unified-processor-lifecycle](diagrams/07-state-activity/puml/01-unified-processor-lifecycle.puml) ([PNG](diagrams/07-state-activity/rendered/01-unified-processor-lifecycle.png))
