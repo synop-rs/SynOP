@@ -1,0 +1,269 @@
+@startuml SynOP_Class_118_Nn_Gnn_And_3d
+title SynOP Class 118 — crates/synop-nn/src/module/gnn_and_3d.rs (0-E0191 MessagePassing, Zero-[|E|,d] gSDDMM+gSpMM, Grouped SGMV, 3D VoxelRulebook & Hard FP32_COORD PointNet)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/gnn_and_3d.rs (11 Concrete Types · 0 E0191 dyn MessagePassing · Zero-[|E|,d] HBM · VoxelRulebook · Hard FP32_COORD · P6-R1/R2/R3/R6/R11)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: Aggregation Enum, Core Dyn-Compatible Trait, Hetero Schema
+  enum AggregateOp <<rust, enum, repr(u8), Copy, EXACT 1B, Default, Eq, Hash>> #EDE9FE;line:7C3AED {
+    Sum = 0
+    Mean = 1
+    Max = 2
+    Min = 3
+    Softmax = 4
+    --
+    +const to_graph_reduce_op(self): Option<GraphReduceOp>  [None for Softmax]
+    +const requires_edge_softmax(self): bool
+    +const is_linear(self): bool  [Sum | Mean]
+    +const requires_argmax_for_bwd(self): bool  [Max | Min]
+    +const supports_zero_edge_fusion(self): bool  [always true]
+  }
+
+  interface MessagePassing <<rust, trait, Module + Send + Sync, 0 E0191 Dyn-Compatible, Zero-[|E|,d] HBM>> #CCFBF1;line:0D9488 {
+    .. Supertrait: 106::Module (0 assoc types, P6-R1) -> Box<dyn MessagePassing> ..
+    --
+    +aggregate_op(&self): AggregateOp
+    +degree_dispatch_hint(&self): DegreeDispatchHint  [def Auto]
+    +deterministic_bwd(&self): bool  [def true -> dual CSC verify]
+    +fused_edge_combine_fn(&self): Option<EdgeCombineFn>  [def None]
+    +num_attention_heads(&self): u16  [def 1 -> SddmmAttrs]
+    +prepare_node_messages(&self, x_src: &Tensor, x_dst: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Option<Tensor>, Option<Tensor>), NnError>
+    +edge_message(&self, x_j: &Tensor, x_i: &Tensor, edge_attr: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +update(&self, aggr_out: &Tensor, x_dst: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +propagate(&self, topo: &GraphTopology, x_src: &Tensor, x_dst: Option<&#38;Tensor>,\n    edge_weight: Option<&#38;Tensor>, edge_attr: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class RelationSchema <<rust, struct, Clone, Eq, Canonical Heterogeneous Graph Schema>> #DBEAFE;line:2563EB {
+    -node_types: Box<[Box<str>]>
+    -relations: Box<[(u16, Box<str>, u16)]>  [rel_id -> (src_id, name, dst_id)]
+    -node_in_dims: Box<[usize]> | -node_out_dims: Box<[usize]>
+    -homogeneous_dim_group_eligible: bool  [enables 1-launch grouped SGMV]
+    --
+    +{static} new(node_types: Vec<(String, usize, usize)>,\n    relations: Vec<(String, String, String)>): Result<Self, NnError>
+    +num_node_types(&self): usize | +num_relations(&self): usize
+    +node_type_id(&self, name: &str): Option<u16>
+    +relation_id(&self, src: &str, rel: &str, dst: &str): Option<u16>
+    +relation_triple(&self, rel_id: u16): Option<(&str, &str, &str)>
+    +relation_dims(&self, rel_id: u16): Option<(usize, usize)>
+    +relations_targeting(&self, dst_type_id: u16): SmallVec<[u16; 8]>
+    +const is_grouped_sgmv_eligible(&self): bool
+  }
+
+  ' Row 2: Homogeneous GNN Layers (GCN, GraphSAGE, GATv2)
+  class GcnConv <<rust, struct, impl Module + MessagePassing, Zero Mutable Edge Cache>> #DCFCE7;line:16A34A {
+    -lin: Linear  [in_channels -> out_channels, bias=false]
+    -bias: Option<Parameter>  [out_channels]
+    -in_channels: usize | -out_channels: usize
+    -add_self_loops: bool | -normalize: bool  [FP32 D^(-1/2) A_hat D^(-1/2)]
+    -degree_dispatch: DegreeDispatchHint | -deterministic_bwd: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch, out_ch, bias, self_loops, norm, fmt, dev,\n    init_key: PrngKeyHandle): Result<Self, NnError>
+    +const with_degree_dispatch(self, hint: DegreeDispatchHint): Self
+    +const with_deterministic_bwd(self, det: bool): Self
+    +lin(&self): &Linear | +bias(&self): Option<&#38;Parameter>
+    +{static} compute_symmetric_norm(topo: &GraphTopology,\n    edge_weight: Option<&#38;Tensor>, add_self_loops: bool,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward(&self, topo: &GraphTopology, x: &Tensor,\n    edge_weight: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module (register_paths &self) + impl MessagePassing (Sum -> gspmm_csr) ..
+  }
+
+  class GraphSageConv <<rust, struct, impl Module + MessagePassing, Inductive Bipartite>> #DCFCE7;line:16A34A {
+    -lin_neigh: Linear  [in_src_channels -> out_channels]
+    -lin_root: Option<Linear>  [in_dst_channels -> out_channels]
+    -in_src_channels: usize | -in_dst_channels: usize | -out_channels: usize
+    -aggr: AggregateOp  [Sum | Mean | Max | Min; rejects Softmax]
+    -l2_normalize_out: bool | -project_before_aggr: bool
+    -degree_dispatch: DegreeDispatchHint | -deterministic_bwd: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch: (usize, usize), out_ch, aggr, root_w, bias,\n    l2_norm, fmt, dev, init_key: PrngKeyHandle): Result<Self, NnError>
+    +const with_project_before_aggr(self, project_first: bool): Self
+    +const with_degree_dispatch(self, hint: DegreeDispatchHint): Self
+    +forward(&self, topo: &GraphTopology, x_src: &Tensor,\n    x_dst: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module (lin_neigh, lin_root?) + impl MessagePassing (gspmm_csr) ..
+  }
+
+  class GatV2Conv <<rust, struct, impl Module + MessagePassing, Fused SDDMM + Online Softmax + SpMM>> #DCFCE7;line:16A34A {
+    -lin_src: Linear | -lin_dst: Option<Linear> | -lin_edge: Option<Linear>
+    -att: Parameter (heads, head_dim) | -bias: Option<Parameter>
+    -in_src_channels: usize | -in_dst_channels: usize
+    -heads: u16 [020 SddmmAttrs] | -head_dim: usize | -concat_heads: bool
+    -negative_slope: f32 | -edge_dropout_p: f32  [hints.derive_op_prng]
+    -share_weights: bool | -add_self_loops: bool
+    -degree_dispatch: DegreeDispatchHint | -deterministic_bwd: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch: (usize, usize), head_dim, heads, concat, neg_slope,\n    drop_p, edge_dim, share_w, bias, fmt, dev, init_key): Result<Self, NnError>
+    +const out_channels(&self): usize | +const heads(&self): u16
+    +forward(&self, topo: &GraphTopology, x_src: &Tensor, x_dst: Option<&#38;Tensor>,\n    edge_attr: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_with_attention_weights(&self, topo, x_src, x_dst, edge_attr,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. impl MessagePassing (Softmax, EdgeCombineFn::Add -> fused_sddmm_gspmm_csr) ..
+  }
+
+  ' Row 3: GIN, HeteroConv (dyn MessagePassing + SGMV), Contracts Note
+  class GinConv <<rust, struct, impl Module + MessagePassing, Isomorphism MLP + Eps>> #DCFCE7;line:16A34A {
+    -mlp_layers: Vec<Linear>  [len >= 1]
+    -mlp_norms: Vec<Option<RmsNorm>>  [111::RmsNorm per hidden]
+    -eps_param: Option<Parameter>  [scalar F32 when train_eps == true]
+    -initial_eps: f32 | -train_eps: bool
+    -in_channels: usize | -out_channels: usize
+    -degree_dispatch: DegreeDispatchHint | -deterministic_bwd: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch, hidden_ch, out_ch, num_layers, use_rms_norm,\n    init_eps, train_eps, fmt, dev, init_key): Result<Self, NnError>
+    +const is_eps_trainable(&self): bool | +eps_param(&self): Option<&#38;Parameter>
+    +forward(&self, topo: &GraphTopology, x_src: &Tensor, x_dst: Option<&#38;Tensor>,\n    edge_weight: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module (mlp.i, mlp_norm.i, eps?) + impl MessagePassing (Sum) ..
+  }
+
+  class HeteroConv <<rust, struct, impl Module, dyn MessagePassing + Q3 Grouped SGMV>> #E0E7FF;line:4F46E5 {
+    -schema: Arc<RelationSchema>
+    -relation_convs: Box<[Box<dyn MessagePassing>]>  [1:1 rel_id, 0 E0191]
+    -grouped_rel_weights: Option<Parameter>  [shape (R, out_dim, in_dim) SGMV]
+    -cross_relation_aggr: AggregateOp  [Sum | Mean | Max | Min]
+    -use_grouped_sgmv: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(schema: Arc<RelationSchema>,\n    relation_convs: Vec<Box<dyn MessagePassing>>,\n    cross_relation_aggr: AggregateOp): Result<Self, NnError>
+    +{static} with_grouped_sgmv(schema, relation_convs, grouped_rel_weights,\n    cross_relation_aggr): Result<Self, NnError>
+    +schema(&self): &RelationSchema
+    +relation_conv(&self, rel_id: u16): Option<&#38;dyn MessagePassing>
+    +forward(&self, topologies: &[&#38;GraphTopology], node_features: &[&#38;Tensor],\n    edge_weights: Option<&#38;[Option<&#38;Tensor>]>,\n    hints: &ForwardHints<'_>): Result<Vec<Tensor>, NnError>
+    +forward_grouped_sgmv(&self, topologies: &[&#38;GraphTopology], packed_src: &Tensor,\n    rel_ragged: &RaggedLayoutMeta, blas: &ScaledBlasEngine,\n    hints: &ForwardHints<'_>): Result<Vec<Tensor>, NnError>
+  }
+
+  note as N118_CONTRACTS
+    **Reconciled Contracts (P6-R1 / P6-R2 / P6-R3 / P6-R6 / P6-R11)**
+    • **0-E0191 Dyn-Compatible MessagePassing**: 106::Module has 0 assoc types;
+      HeteroConv stores Box<[Box<dyn MessagePassing>]> (0 HashMap hot-path)
+      and runs 1-launch Q3 16B-validated 100::ScaledBlasEngine::grouped_mm SGMV.
+    • **Zero-[|E|, d] HBM Fusion**: GatV2Conv fuses prepare_node_messages ->
+      103::SparseMatMulOps::fused_sddmm_gspmm_csr; GcnConv/GraphSageConv/GinConv
+      run gspmm_csr with atomic-free dual-CSC backward and 0 mutable caches.
+    • **3D VoxelRulebook & Hard FP32_COORD**: SubmanifoldSparseConv3d and
+      SparseConv3d share Arc<VoxelRulebook> (0B dense 3D grid); PointNet
+      rejects BF16/F16/FP8 coords via 106::NnError::Fp32CoordPinViolation.
+  end note
+
+  ' Row 4: 3D Sparse Voxel Convolutions & PointNet (directly above bottom external tier)
+  class PointNetSetAbstraction <<rust, struct, impl Module, Hard FP32_COORD_REQUIRED>> #E0E7FF;line:4F46E5 {
+    -num_centroids: u32  [0 = global set abstraction]
+    -radius: Option<f32>  [Some -> BallQueryAttrs; None -> KnnAttrs]
+    -max_neighbors: u32 | -distance_metric: DistanceMetric  [021]
+    -use_relative_xyz: bool  [appends FP32 (p_j - p_i)]
+    -pool_op: AggregateOp  [Max | Mean | Sum; def Max]
+    -mlp_layers: Vec<Linear> | -mlp_norms: Vec<Option<RmsNorm>>
+    -coord_dim: u8 [def 3] | -node_path_id: Option<NodePathId>
+    --
+    +{static} new_ball_query(num_centroids, radius, max_nb, in_feat,\n    mlp_ch: &[usize], rms_norm, rel_xyz, pool, fmt, dev, init_key): Result<Self, NnError>
+    +{static} new_knn(num_centroids, k, in_feat, mlp_ch: &[usize],\n    rms_norm, rel_xyz, pool, fmt, dev, init_key): Result<Self, NnError>
+    +forward(&self, xyz_fp32: &Tensor, features: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. Enforces SpatialIndexOps::verify_fp32_coord_tensor + Fp32CoordPinViolation ..
+    .. Stateless FPS via hints.derive_op_prng(DOMAIN_SAMPLING) ..
+  }
+
+  class SubmanifoldSparseConv3d <<rust, struct, impl Module, Zero-Dilation implicit_sparse_gemm>> #E0E7FF;line:4F46E5 {
+    -weight: Parameter  [shape (kernel_vol, in_channels, out_channels)]
+    -bias: Option<Parameter>  [shape (out_channels)]
+    -attrs: ImplicitSparseConvAttrs  [020 16B: submanifold=true, stride=(1,1,1)]
+    -in_channels: usize | -out_channels: usize
+    -stride_tag: u8  [0B Arc<VoxelRulebook> sharing key]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch, out_ch, kernel: [u8; 3], dilation: [u8; 3], groups: u8,\n    bias, stride_tag: u8, fmt, dev, init_key): Result<Self, NnError>
+    +const attrs(&self): ImplicitSparseConvAttrs | +const stride_tag(&self): u8
+    +forward(&self, input: &SparseVoxelGrid,\n    hints: &ForwardHints<'_>): Result<SparseVoxelGrid, NnError>
+    +forward_with_rulebook(&self, input: &SparseVoxelGrid,\n    rulebook: &VoxelRulebook, hints: &ForwardHints<'_>): Result<SparseVoxelGrid, NnError>
+  }
+
+  class SparseConv3d <<rust, struct, impl Module, Strided Downsample & Inverse Upsample>> #E0E7FF;line:4F46E5 {
+    -weight: Parameter  [shape (kernel_vol, in_channels, out_channels)]
+    -bias: Option<Parameter>  [shape (out_channels)]
+    -attrs: ImplicitSparseConvAttrs  [020 16B: submanifold=false]
+    -in_channels: usize | -out_channels: usize
+    -in_stride_tag: u8 | -out_stride_tag: u8 | -transposed: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch, out_ch, kernel, stride, pad, dilation, groups,\n    bias, in_tag, out_tag, transposed, fmt, dev, init_key): Result<Self, NnError>
+    +const attrs(&self): ImplicitSparseConvAttrs
+    +const is_transposed(&self): bool | +const stride_tags(&self): (u8, u8)
+    +forward(&self, input: &SparseVoxelGrid,\n    hints: &ForwardHints<'_>): Result<(SparseVoxelGrid, Arc<VoxelRulebook>), NnError>
+    +forward_transposed(&self, input: &SparseVoxelGrid,\n    inverse_rulebook: &VoxelRulebook,\n    hints: &ForwardHints<'_>): Result<SparseVoxelGrid, NnError>
+  }
+}
+
+class "synop-nn Intra-Crate (106 / 107 / 108 / 110 / 111 · P6-R1/R2/R3/R6)\n106::{Module (0 E0191), Parameter (48B), NnError::Fp32CoordPinViolation}\n107::{NodePathId (4B niche), PathRegistryBuilder (register_paths &self)}\n108::ForwardHints (128B Copy, derive_op_prng) | 110::Linear | 111::RmsNorm" as EXT_NN_CORE <<external, synop-nn core>> #F8FAFC;line:64748B
+class "synop-tensor L2 (092 / 100 / 103 · P6-R11 SSOT)\n092::Tensor (8B CoW)\n100::{ScaledBlasEngine::grouped_mm, GroupedMm16BPreValidator (Q3 16B)}\n103::{GraphTopology, SparseMatMulOps, SpatialIndexOps, SparseVoxelGrid, VoxelRulebook}" as EXT_TENSOR_SPARSE <<external, synop-tensor L2>> #F8FAFC;line:64748B
+class "synop-dtype / synop-opschema / synop-compute (001 / 020 / 021 / 074 / 075)\n001::{ScalarDType, StorageFormat} | 011::DeviceHandle | 013::FiveAxisNumericPolicy\n020::{DegreeDispatchHint, EdgeCombineFn, GraphReduceOp, ImplicitSparseConvAttrs, SddmmAttrs, SpMmAttrs}\n021::{BallQueryAttrs, DistanceMetric, KnnAttrs} | 074::PrngKeyHandle | 075::RaggedLayoutMeta" as EXT_SCHEMA_COMPUTE <<external, dtype / opschema / compute>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-down DAG so 3x4 grid stays rock-solid)
+MessagePassing .left.> AggregateOp : "aggregate_op()"
+MessagePassing <|.. GcnConv
+MessagePassing <|.. GraphSageConv
+MessagePassing <|.. GatV2Conv
+MessagePassing <|.. GinConv
+AggregateOp <--* GraphSageConv : "aggr"
+RelationSchema <--o HeteroConv : "Arc<RelationSchema>"
+MessagePassing <--o HeteroConv : "Box<[Box<dyn MessagePassing>]>"
+
+' Strict 3-Column x 4-Row Grid Matrix
+AggregateOp -[hidden]right-> MessagePassing
+MessagePassing -[hidden]right-> RelationSchema
+
+AggregateOp -[hidden]down-> GcnConv
+MessagePassing -[hidden]down-> GraphSageConv
+RelationSchema -[hidden]down-> GatV2Conv
+GcnConv -[hidden]right-> GraphSageConv
+GraphSageConv -[hidden]right-> GatV2Conv
+
+GcnConv -[hidden]down-> GinConv
+GraphSageConv -[hidden]down-> HeteroConv
+GatV2Conv -[hidden]down-> N118_CONTRACTS
+GinConv -[hidden]right-> HeteroConv
+HeteroConv -[hidden]right-> N118_CONTRACTS
+
+GinConv -[hidden]down-> PointNetSetAbstraction
+HeteroConv -[hidden]down-> SubmanifoldSparseConv3d
+N118_CONTRACTS -[hidden]down-> SparseConv3d
+PointNetSetAbstraction -[hidden]right-> SubmanifoldSparseConv3d
+SubmanifoldSparseConv3d -[hidden]right-> SparseConv3d
+
+' External Tier Strictly Below Row 4 (zero right-pulling upward/top arrows)
+PointNetSetAbstraction -[hidden]down-> EXT_NN_CORE
+SubmanifoldSparseConv3d -[hidden]down-> EXT_TENSOR_SPARSE
+SparseConv3d -[hidden]down-> EXT_SCHEMA_COMPUTE
+EXT_NN_CORE -[hidden]right-> EXT_TENSOR_SPARSE
+EXT_TENSOR_SPARSE -[hidden]right-> EXT_SCHEMA_COMPUTE
+
+PointNetSetAbstraction ..> EXT_NN_CORE : "Module / Linear / RmsNorm\nFp32CoordPinViolation"
+PointNetSetAbstraction ..> EXT_TENSOR_SPARSE : "SpatialIndexOps\n(FPS / Ball / KNN)"
+SubmanifoldSparseConv3d ..> EXT_TENSOR_SPARSE : "SparseVoxelGrid /\nVoxelRulebook"
+SparseConv3d ..> EXT_TENSOR_SPARSE : "SparseVoxelGrid /\nArc<VoxelRulebook>"
+SparseConv3d *-- EXT_SCHEMA_COMPUTE : "ImplicitSparseConvAttrs\n(020 16B)"
+
+legend bottom
+  **Class 118 Invariants (crates/synop-nn/src/module/gnn_and_3d.rs — 11 Concrete Types · P6-R1 / P6-R2 / P6-R3 / P6-R6 / P6-R11 · GATE-01 / INV-5)**
+  • **Zero-[|E|, d] HBM MessagePassing & 0-E0191 HeteroConv**: Declarative MessagePassing (supertrait 106::Module with 0 assoc types) lowers GatV2Conv directly
+    into 103::SparseMatMulOps::fused_sddmm_gspmm_csr and GcnConv/GraphSageConv/GinConv into gspmm_csr with atomic-free dual-CSC backward; HeteroConv dispatches
+    heterogeneous Box<[Box<dyn MessagePassing>]> or 1-launch Q3 16B-validated 100::ScaledBlasEngine::grouped_mm SGMV (0B METIS/dataloader code, INV-5).
+  • **3D VoxelRulebook Reuse & Hard FP32_COORD PointNet**: SubmanifoldSparseConv3d (stride=(1,1,1) active-site) and SparseConv3d (strided downsample / inverse
+    transposed upsample) share Arc<103::VoxelRulebook> across layers and backward passes (0B dense 3D grid); PointNetSetAbstraction hard-pins FP32/FP64 coords
+    (106::NnError::Fp32CoordPinViolation) and derives stateless FPS keys strictly via ForwardHints::derive_op_prng (0 global RNG, 0 mutable interior caches).
+endlegend
+
+@enduml

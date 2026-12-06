@@ -1,0 +1,246 @@
+@startuml SynOP_Class_116_Nn_Ssm_And_Rnn
+title SynOP Class 116 — crates/synop-nn/src/module/ssm_and_rnn.rs (48B SsmBlockConfig, 0 E0191 SequenceRecurrence, Mamba-2 SSD, DeltaNet, RWKV-7, TTT, Revolve RNNs & BidirectionalWrapper)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/ssm_and_rnn.rs (EXACT 10 Concrete Types · L3a synop-nn · P6-R1/R2/R3/R4/R10 · 0 E0191 · Pure Functional State)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: Config, Trait & Generic Combinator (3)
+  class SsmBlockConfig <<rust, value, repr(C), EXACT 48B, align(4), 0-Pad, Copy, Canon Eq + Hash>> #DBEAFE;line:2563EB {
+    +d_model: u32 [0..4] | d_inner: u32 [4..8] | horizon_hint: u32 [8..12]
+    +norm_eps: f32 [12..16] | dt_min: f32 [16..20] | dt_max: f32 [20..24]
+    +num_heads: u16 [24..26] | head_dim: u16 [26..28] | d_state: u16 [28..30] | num_groups: u16 [30..32]
+    +chunk_size: u16 [32..34] | ttt_mini_batch_size: u16 [34..36]
+    +ttt_inner_mlp_hidden: u16 [36..38] | revolve_checkpoints: u16 [38..40]
+    +op_kind: TemporalScanOpKind [40..41] | conv_kernel_size: u8 [41..42] | ttt_inner_lr_mode: u8 [42..43]
+    +use_dual_form [43] | has_conv_bias [44] | use_gate_rmsnorm [45]: bool
+    +blelloch_inter_chunk [46] | allow_quant_revolve_compress [47]: bool
+    --
+    +{static} const mamba2_ssd(d_model: u32, d_inner: u32, num_heads: u16,\n    head_dim: u16, d_state: u16, chunk_size: u16): Self
+    +{static} const gated_deltanet(d_model: u32, num_heads: u16, head_dim: u16, chunk_size: u16): Self
+    +{static} const rwkv7(d_model: u32, num_heads: u16, head_dim: u16, chunk_size: u16): Self
+    +{static} const ttt_linear(d_model: u32, num_heads: u16, head_dim: u16, mini_batch: u16): Self
+    +{static} const ttt_mlp(d_model: u32, num_heads: u16, head_dim: u16,\n    mini_batch: u16, inner_mlp_hidden: u16): Self
+    +to_ssd_chunk_attrs(&self, has_init: bool, return_final: bool): Result<SsdChunkAttrs, NnError>
+    +to_ttt_inner_attrs(&self, has_init: bool, return_final: bool): Result<TttInnerAttrs, NnError>
+    +to_revolve_budget(&self): Result<RevolveBudgetSpec, NnError>
+    +validate(&self): Result<(), NnError>
+  }
+
+  interface SequenceRecurrence <<rust, trait, Module + Send + Sync, dyn-compatible, 0 E0191 (P6-R1)>> #E0E7FF;line:4F46E5 {
+    +scan_op_kind(&self): TemporalScanOpKind
+    +scan_mode(&self): ScanMode  [default: self.scan_op_kind().scan_mode()]
+    +initial_state(&self, batch_size: usize, device: DeviceHandle,\n    dtype: ScalarDType, hints: &ForwardHints<'_>): Result<SsmRecurrentState, NnError>
+    +forward_sequence(&self, input: &Tensor, state: Option<&#38;SsmRecurrentState>,\n    hints: &ForwardHints<'_>): Result<(Tensor, SsmRecurrentState), NnError>
+    +step_decode(&self, token_x: &Tensor, state: &SsmRecurrentState,\n    hints: &ForwardHints<'_>): Result<(Tensor, SsmRecurrentState), NnError>
+    .. Zero Hidden Mutation · 0 Associated Types · 0 proc/resolver (P6-R3) ..
+  }
+
+  class "BidirectionalWrapper<M: SequenceRecurrence>" as BidirectionalWrapper <<rust, module, Clone, impl 106::Module, Non-Causal Combinator>> #DCFCE7;line:16A34A {
+    +{static} MERGE_CONCAT: u8 = 0 | MERGE_SUM: u8 = 1 | MERGE_MEAN: u8 = 2
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -forward_branch: M
+    -backward_branch: M
+    -merge_mode: u8 | time_axis: i32
+    --
+    +{static} new(node_path_id: Option<NodePathId>, forward_branch: M,\n    backward_branch: M, merge_mode: u8, time_axis: i32): Result<Self, NnError>
+    +forward_bidirectional(&self, input: &Tensor, init_fwd: Option<&#38;SsmRecurrentState>,\n    init_bwd: Option<&#38;SsmRecurrentState>, hints: &ForwardHints<'_>)\n    : Result<(Tensor, SsmRecurrentState, SsmRecurrentState), NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const forward_branch(&self): &M | const backward_branch(&self): &M
+    .. Intentionally omits causal step_decode at compile time ..
+  }
+
+  ' Row 2: Mode 2 SSM / Linear-Attention Blocks (3)
+  class Mamba2SsdBlock <<rust, module, Clone, impl Module + SequenceRecurrence, Mode 2 128x64 SSD>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: SsmBlockConfig  [48B repr(C)]
+    -in_proj: Linear | out_proj: Linear  [110]
+    -conv1d: Conv1d  [113::forward_causal_stateful, P6-R10]
+    -a_log: Parameter | d_skip: Parameter | dt_bias: Parameter  [F32]
+    -norm: RmsNorm  [111]
+    -state_slot_decl: RuntimeBufferSlotDecl  [109::SsmRecurrent]
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: SsmBlockConfig,\n    in_proj: Linear, conv1d: Conv1d, a_log: Parameter, d_skip: Parameter,\n    dt_bias: Parameter, norm: RmsNorm, out_proj: Linear): Result<Self, NnError>
+    +const config(&self): &SsmBlockConfig
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Lowers via 098::TemporalScanOps::chunkwise_ssd_scan + 113::Conv1d ..
+  }
+
+  class GatedDeltaNetBlock <<rust, module, Clone, impl Module + SequenceRecurrence, Mode 2 Delta Rule>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: SsmBlockConfig
+    -q_proj: Linear | k_proj: Linear | v_proj: Linear | out_proj: Linear  [110]
+    -beta_proj: Linear | alpha_proj: Linear | g_proj: Linear  [gates]
+    -qkv_conv1d: Option<Conv1d>  [113::forward_causal_stateful, P6-R10]
+    -a_log: Parameter | dt_bias: Parameter  [F32]
+    -out_norm: RmsNorm  [111]
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: SsmBlockConfig,\n    q/k/v/beta/alpha/g_proj: Linear, qkv_conv1d: Option<Conv1d>,\n    a_log: Parameter, dt_bias: Parameter, out_norm: RmsNorm,\n    out_proj: Linear): Result<Self, NnError>
+    +const config(&self): &SsmBlockConfig
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Lowers via 098::TemporalScanOps::gated_deltanet_scan + 113::Conv1d ..
+  }
+
+  class Rwkv7Block <<rust, module, Clone, impl Module + SequenceRecurrence, Mode 2 Vector Decay>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: SsmBlockConfig
+    -receptance_proj / key_proj / value_proj / out_proj: Linear  [110]
+    -decay_lora_a / decay_lora_b / iclr_lora_a / iclr_lora_b: Linear
+    -gate_lora_a / gate_lora_b: Linear
+    -decay_base / iclr_base / time_mix_x / r_k_bonus: Parameter  [F32]
+    -head_norm: RmsNorm  [111]
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: SsmBlockConfig,\n    proj_and_lora_linears, decay_base, iclr_base, time_mix_x,\n    r_k_bonus, head_norm: RmsNorm): Result<Self, NnError>
+    +const config(&self): &SsmBlockConfig
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Lowers via 098::TemporalScanOps::rwkv7_wkv_scan; shift in conv_state ..
+  }
+
+  ' Row 3: TTT & Mode 1 Revolve RNNs (3)
+  class TttLayer <<rust, module, Clone, impl Module + SequenceRecurrence, Fast-Weight Inner Scan>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: SsmBlockConfig
+    -q_proj / k_proj / v_proj / out_proj / eta_proj: Linear  [110]
+    -eta_base / w0_init / b0_init: Parameter  [immutable learned init]
+    -w1_init: Option<Parameter> | b1_init: Option<Parameter>  [TTT-MLP]
+    -ttt_norm: RmsNorm | post_norm: RmsNorm  [111]
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: SsmBlockConfig,\n    q/k/v/out/eta_proj: Linear, eta_base, w0_init, b0_init,\n    w1_init, b1_init, ttt_norm, post_norm): Result<Self, NnError>
+    +const config(&self): &SsmBlockConfig | const is_ttt_mlp(&self): bool
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Fast weights strictly in SsmRecurrentState::{fast_weight_w, fast_weight_aux} ..
+  }
+
+  class Lstm <<rust, module, Clone, impl Module + SequenceRecurrence, Mode 1 Revolve>> #CCFBF1;line:0D9488 {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -input_size: u32 | hidden_size: u32 | num_layers: u16
+    -dropout_p: f32 | has_bias: bool | batch_first: bool
+    -revolve_budget: RevolveBudgetSpec  [025 8B repr(C)]
+    -scan_body_region: RegionId  [011 compiled step region]
+    -weights_ih: Vec<Parameter> | weights_hh: Vec<Parameter>  [shape (4*H, in/H)]
+    -biases_ih: Vec<Option<Parameter>> | biases_hh: Vec<Option<Parameter>>
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, input_size: u32, hidden_size: u32,\n    num_layers: u16, dropout_p: f32, batch_first: bool, revolve_budget: RevolveBudgetSpec,\n    scan_body_region: RegionId, weights_ih/hh, biases_ih/hh): Result<Self, NnError>
+    +step_layer_cell(&self, layer_idx: usize, x_t: &Tensor, h_prev: &Tensor,\n    c_prev: &Tensor, hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    +const revolve_budget(&self): RevolveBudgetSpec | const num_layers(&self): u16
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Carries (h_t, c_t) in SsmRecurrentState::{ssm_h, cell_state} ..
+  }
+
+  class Gru <<rust, module, Clone, impl Module + SequenceRecurrence, Mode 1 Revolve>> #CCFBF1;line:0D9488 {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -input_size: u32 | hidden_size: u32 | num_layers: u16
+    -dropout_p: f32 | has_bias: bool | batch_first: bool
+    -revolve_budget: RevolveBudgetSpec  [025 8B repr(C)]
+    -scan_body_region: RegionId  [011 compiled step region]
+    -weights_ih: Vec<Parameter> | weights_hh: Vec<Parameter>  [shape (3*H, in/H)]
+    -biases_ih: Vec<Option<Parameter>> | biases_hh: Vec<Option<Parameter>>
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, input_size: u32, hidden_size: u32,\n    num_layers: u16, dropout_p: f32, batch_first: bool, revolve_budget: RevolveBudgetSpec,\n    scan_body_region: RegionId, weights_ih/hh, biases_ih/hh): Result<Self, NnError>
+    +step_layer_cell(&self, layer_idx: usize, x_t: &Tensor, h_prev: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +const revolve_budget(&self): RevolveBudgetSpec | const num_layers(&self): u16
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+  }
+
+  ' Row 4: RnnCell & Reconciled Note (1 + note)
+  class RnnCell <<rust, module, Clone, impl Module + SequenceRecurrence, Mode 1 Revolve>> #CCFBF1;line:0D9488 {
+    +{static} NONLINEARITY_TANH: u8 = 0 | NONLINEARITY_RELU: u8 = 1
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -input_size: u32 | hidden_size: u32 | nonlinearity: u8 | has_bias: bool
+    -revolve_budget: RevolveBudgetSpec  [025 8B repr(C)]
+    -scan_body_region: RegionId  [011]
+    -weight_ih: Parameter | weight_hh: Parameter
+    -bias_ih: Option<Parameter> | bias_hh: Option<Parameter>
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, input_size: u32, hidden_size: u32,\n    nonlinearity: u8, revolve_budget: RevolveBudgetSpec, scan_body_region: RegionId,\n    weight_ih: Parameter, weight_hh: Parameter,\n    bias_ih/hh: Option<Parameter>): Result<Self, NnError>
+    +const revolve_budget(&self): RevolveBudgetSpec
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+  }
+
+  note as N_SSM
+    **Reconciled Contracts (P6-R1 / P6-R3 / P6-R4 / P6-R10)**
+    • **109::SsmRecurrentState Canonical Fields (P6-R4)**: All 7 recurrent blocks read/write
+      strictly immutable (ssm_h, conv_state, cell_state, fast_weight_w, fast_weight_aux, seq_pos)
+      slots with 0 hidden self-state mutation and 100% L5 PagedStatePool compatibility.
+    • **Functional Short Conv1d (P6-R10)**: Mamba2SsdBlock and GatedDeltaNetBlock invoke
+      113::Conv1d::forward_causal_stateful(x, conv_state, hints) for zero-duplication ring state.
+    • **Dyn-Compatibility (P6-R1)**: 106::Module and SequenceRecurrence have 0 associated types
+      (0 E0191), enabling Box<dyn SequenceRecurrence> and generic BidirectionalWrapper<M>.
+  end note
+}
+
+class "Intra-Crate L3a Imports (106..113 · Acyclic DAG)\n106::{Module (0 E0191), Parameter (48B), NnError}\n107::{NodePathId (4B NPO), PathRegistryBuilder, RuntimeBufferSlotDecl (128B)}\n108::ForwardHints (128B Copy)\n109::SsmRecurrentState {ssm_h, conv_state, cell_state,\n  fast_weight_w, fast_weight_aux, seq_pos}\n110::Linear | 111::RmsNorm | 113::Conv1d::forward_causal_stateful" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+
+class "Upstream 4 Direct Cargo Deps (GATE-01 · Mode 1 Revolve + Mode 2 SSD/TTT)\nsynop-dtype: 001::ScalarDType | 002::CANONICAL_QNAN_F32_BITS\nsynop-opschema: 011::{DeviceHandle, RegionId}\n  025::{TemporalScanOpKind (1B), ScanMode (1B), SsdChunkAttrs (12B),\n    TttInnerAttrs (12B), RevolveBudgetSpec (8B)}\nsynop-tensor: 092::Tensor | 097::ElementwiseOps\n  098::TemporalScanOps::{chunkwise_ssd_scan, gated_deltanet_scan,\n    rwkv7_wkv_scan, ttt_inner_update_scan, fused_seq_scan_region}" as EXT_UP <<external, 4 direct deps>> #F8FAFC;line:64748B
+
+' Top-to-Bottom Internal Relationships (keep Trait & Config on Row 1!)
+SequenceRecurrence <|.. Mamba2SsdBlock : "impl"
+SequenceRecurrence <|.. GatedDeltaNetBlock : "impl"
+SequenceRecurrence <|.. Rwkv7Block : "impl"
+SequenceRecurrence <|.. TttLayer : "impl"
+SequenceRecurrence <|.. Lstm : "impl"
+SequenceRecurrence <|.. Gru : "impl"
+SequenceRecurrence <|.. RnnCell : "impl"
+
+SsmBlockConfig <--* Mamba2SsdBlock : "config (48B)"
+SsmBlockConfig <--* GatedDeltaNetBlock : "config (48B)"
+SsmBlockConfig <--* Rwkv7Block : "config (48B)"
+SsmBlockConfig <--* TttLayer : "config (48B)"
+BidirectionalWrapper o-left- SequenceRecurrence : "fwd + bwd M"
+
+' Compact 3-Column Grid Layout Hints
+SsmBlockConfig -[hidden]right-> SequenceRecurrence
+SequenceRecurrence -[hidden]right-> BidirectionalWrapper
+
+SsmBlockConfig -[hidden]down-> Mamba2SsdBlock
+Mamba2SsdBlock -[hidden]right-> GatedDeltaNetBlock
+GatedDeltaNetBlock -[hidden]right-> Rwkv7Block
+
+Mamba2SsdBlock -[hidden]down-> TttLayer
+TttLayer -[hidden]right-> Lstm
+Lstm -[hidden]right-> Gru
+
+TttLayer -[hidden]down-> RnnCell
+RnnCell -[hidden]right-> N_SSM
+
+' Bottom External Tier (strictly below Row 4, zero sideways pull!)
+RnnCell -[hidden]down-> EXT_L3A
+N_SSM -[hidden]down-> EXT_UP
+EXT_L3A -[hidden]right-> EXT_UP
+
+TttLayer ..> EXT_L3A : "109::SsmRecurrentState\n113::Conv1d::forward_causal_stateful"
+RnnCell ..> EXT_L3A : "impl 106::Module"
+Lstm ..> EXT_UP : "098::TemporalScanOps\n025::RevolveBudgetSpec"
+Gru ..> EXT_UP : "025::{SsdChunk, TttInner, Revolve}"
+
+legend bottom
+  **Class 116 Invariants (crates/synop-nn/src/module/ssm_and_rnn.rs — EXACT 10 Concrete Types · P6-R1/R2/R3/R4/R10 · Obj 60 / Seq 58)**
+  • **Exact Fixed Layout & Dyn-Compatibility**: SsmBlockConfig == 48B repr(C) align(4) (0 implicit pad, canonical f32 Eq+Hash);
+    SequenceRecurrence: Module + Send + Sync has 0 associated types (0 E0191), supporting Box<dyn SequenceRecurrence> and BidirectionalWrapper<M>.
+  • **Mode 1 Revolve & Mode 2 Chunkwise Tensor-Core Scans**: Mamba2SsdBlock, GatedDeltaNetBlock, Rwkv7Block, and TttLayer lower via
+    098::TemporalScanOps Mode 2 (128x64 SSD + Blelloch / TTT fast-weights); Lstm, Gru, RnnCell lower via Mode 1 Revolve O(log T) checkpoints.
+  • **Pure Functional State & Zero Duplication**: Every recurrent block maps Option<SsmRecurrentState> to (Tensor, SsmRecurrentState) with
+    O(1) step_decode; short causal convs reuse 113::Conv1d::forward_causal_stateful (P6-R10) and TTT never mutates learned w0_init/w1_init.
+endlegend
+
+@enduml

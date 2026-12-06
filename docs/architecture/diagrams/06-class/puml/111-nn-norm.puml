@@ -1,0 +1,245 @@
+@startuml SynOP_Class_111_Nn_Norm
+title SynOP Class 111 — crates/synop-nn/src/module/norm.rs (20B NormConfig, Pure Functional BatchNorm/SyncBN, QkNorm & DiT AdaLayerNormZero)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/norm.rs (EXACT 9 Concrete Types · 20B NormConfig · Pure Functional ADR-003 · P6-R1/R2/R3/R4/R7/R11)" #ECFDF5;line:059669 {
+
+  ' Row 1: RmsNorm, AdaLayerNormZero & SyncBatchNorm (top-level composite & unary norms)
+  class RmsNorm <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +normalized_dim: usize
+    +weight: Option<Parameter>  [normalized_dim]
+    +config: NormConfig  [20B repr(C), norm_kind == RmsNorm]
+    +zero_centered_gamma: bool  [true => (1 + weight) Gemma/Qwen3-Next]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(normalized_dim: usize, eps: f32, elementwise_affine: bool,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +with_fused_residual_add(self, enabled: bool): Self
+    +with_zero_centered_gamma(self, enabled: bool): Self
+    +forward_with_residual(&self, x: &Tensor, residual: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.RmsNorm]
+  }
+
+  class AdaLayerNormZero <<rust, struct, Clone, impl 106::Module, DiT / MMDiT>> #CCFBF1;line:0D9488 {
+    +hidden_dim: usize | +cond_dim: usize
+    +num_chunks: u8  [6 = standard DiT shift/scale/gate x2; 2/3/9 MMDiT]
+    +norm: LayerNorm  [elementwise_affine == false]
+    +modulation_proj: Linear  [110::Linear zero-init; cond -> chunks*H]
+    +use_silu_pre_act: bool  [uses 014::ActivationAttrs::Silu; 0 dep on 112]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(hidden_dim: usize, cond_dim: usize, num_chunks: u8,\n    eps: f32, dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +forward_modulate(&self, x: &Tensor, cond: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, SmallVec<[Tensor; 6]>), NnError>
+    +{static} apply_shift_scale(normed: &Tensor, shift: &Tensor,\n    scale: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module (Adaptive DiT Modulation, P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.AdaLayerNormZero]
+  }
+
+  class SyncBatchNorm <<rust, struct, Clone, impl 106::Module, Explicit Collective>> #CCFBF1;line:0D9488 {
+    +inner: BatchNorm
+    +collective_group: CollectiveGroupId  [065 via synop_compute::hal::coll]
+    +subgroup_key: Option<MeshSubgroupKey>  [088 12B repr(C)]
+    +world_size_hint: u32  [validated ge 1]
+    +allow_symmetric_fast_path: bool  [090::SymmetricCommFastPath]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} from_batch_norm(bn: BatchNorm, group: CollectiveGroupId,\n    subgroup_key: Option<MeshSubgroupKey>, world_size: u32): Result<Self, NnError>
+    +collective_group(&self): CollectiveGroupId
+    +forward_pure(&self, x: &Tensor, running_stats: Option<&#38;RunningNormStats>,\n    coll_rt: &CollectiveSsaRuntime, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<RunningNormStats>), NnError>
+    +forward_with_state_map(&self, x: &Tensor, slot_id: StateSlotId,\n    states: &mut StateSlotMap, coll_rt: &CollectiveSsaRuntime,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module (Explicit &CollectiveSsaRuntime, P6-R1 / P6-R3) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.SyncBatchNorm]
+  }
+
+  ' Row 2: GroupNorm, LayerNorm & BatchNorm (3 types)
+  class GroupNorm <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +num_groups: u32  [C % num_groups == 0 validated]
+    +num_channels: usize
+    +weight: Option<Parameter>  [num_channels]
+    +bias: Option<Parameter>  [num_channels]
+    +config: NormConfig  [20B repr(C), norm_kind == GroupNorm]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(num_groups: u32, num_channels: usize, eps: f32,\n    affine: bool, dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.GroupNorm]
+  }
+
+  class LayerNorm <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +normalized_shape: SmallVec<[usize; 4]>
+    +weight: Option<Parameter> | +bias: Option<Parameter>
+    +config: NormConfig  [20B repr(C), norm_kind == LayerNorm]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(normalized_shape: &[usize], eps: f32, affine: bool,\n    bias: bool, dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +with_fused_residual_add(self, enabled: bool): Self
+    +forward_with_residual(&self, x: &Tensor, residual: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.LayerNorm]
+  }
+
+  class BatchNorm <<rust, struct, Clone, impl 106::Module, 015::BatchNormPure>> #CCFBF1;line:0D9488 {
+    +spatial_dims: u8  [1 | 2 | 3]
+    +num_features: usize
+    +weight: Option<Parameter> | +bias: Option<Parameter>
+    +config: NormConfig  [20B repr(C), norm_kind == BatchNormPure]
+    +stats_slot_decl: Option<RuntimeBufferSlotDecl>  [109::RunningNormStats]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(spatial_dims: u8, num_features: usize, eps: f32,\n    momentum: f32, affine: bool, track_stats: bool,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +{static} new_1d / new_2d / new_3d(num_f: usize,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +forward_pure(&self, x: &Tensor, running_stats: Option<&#38;RunningNormStats>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Option<RunningNormStats>), NnError>
+    +forward_with_state_map(&self, x: &Tensor, slot_id: StateSlotId,\n    states: &mut StateSlotMap, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +compute_local_welford_spec(&self, input_shape: &[i64]): Result<WelfordSpec, NnError>
+    .. impl 106::Module (0 Mutable self.running_mean, ADR-003 / P6-R1) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.BatchNorm]
+  }
+
+  ' Row 3: InstanceNorm, 20B NormConfig Sink Hub & QkNorm (3 types)
+  class InstanceNorm <<rust, struct, Clone, impl 106::Module, 1D/2D/3D Pure>> #CCFBF1;line:0D9488 {
+    +spatial_dims: u8  [1 | 2 | 3]
+    +num_features: usize
+    +weight: Option<Parameter> | +bias: Option<Parameter>
+    +config: NormConfig  [20B repr(C)]
+    +stats_slot_decl: Option<RuntimeBufferSlotDecl>  [iff track_running_stats]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(spatial_dims: u8, num_features: usize, eps: f32,\n    momentum: f32, affine: bool, track_stats: bool,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +{static} new_1d / new_2d / new_3d(num_f: usize, eps: f32, affine: bool,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +forward_pure(&self, x: &Tensor, running_stats: Option<&#38;RunningNormStats>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Option<RunningNormStats>), NnError>
+    .. impl 106::Module (Lowers to GroupNorm(C) when Stateless, P6-R1) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.InstanceNorm]
+  }
+
+  class NormConfig <<rust, value, repr(C), Copy, EXACT 20B, align(4), 0-Pad>> #DBEAFE;line:2563EB {
+    +eps: f32  [0..4: canonicalized in manual Eq/Hash]
+    +momentum: f32  [4..8: canonicalized in manual Eq/Hash]
+    +num_groups: u32  [8..12: GroupNorm groups, 1 otherwise]
+    +norm_kind: NormOpKind  [12..13: 015 repr(u8)]
+    +normalized_dims: u8  [13..14: trailing dims or spatial rank]
+    +accum_dtype: ScalarDType  [14..15: 001 repr(u8), default F32]
+    +elementwise_affine: bool  [15..16] | +has_bias: bool  [16..17]
+    +track_running_stats: bool  [17..18: 109::RunningNormStats slot]
+    +fused_residual_add: bool  [18..19: single-pass x + residual -> norm]
+    +accumulate_fp32: bool  [19..20: AccumulateFp32 default true]
+    --
+    +{static} const rms_norm(eps: f32, affine: bool, fused_res: bool): Self
+    +{static} const layer_norm(dims: u8, eps: f32, affine: bool, bias: bool): Self
+    +{static} const group_norm(groups: u32, eps: f32, affine: bool): Self
+    +{static} const batch_norm(spatial: u8, eps: f32, mom: f32,\n    affine: bool, track_stats: bool): Self
+    +{static} const instance_norm(spatial: u8, eps: f32, mom: f32,\n    affine: bool, track_stats: bool): Self
+    +validate(&self): Result<(), NnError>
+    +to_opschema_attrs(&self, training: bool): NormAttrs  [1:1 015 20B]
+  }
+
+  class QkNorm <<rust, struct, Clone, impl 106::Module>> #CCFBF1;line:0D9488 {
+    +num_q_heads: usize | +num_kv_heads: usize  [GQA compatible]
+    +head_dim: usize
+    +use_rms: bool  [true = RmsNorm | false = LayerNorm]
+    +shared_across_heads: bool  [head_dim vs num_heads x head_dim]
+    +q_weight: Option<Parameter> | +q_bias: Option<Parameter>
+    +k_weight: Option<Parameter> | +k_bias: Option<Parameter>
+    +config: NormConfig  [20B repr(C), AccumulateFp32]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new_rms(q_heads: usize, kv_heads: usize, head_dim: usize,\n    eps: f32, shared: bool, dtype: ScalarDType, device: DeviceHandle)\n    : Result<Self, NnError>
+    +{static} new_layer_norm(q_heads: usize, kv_heads: usize, head_dim: usize,\n    eps: f32, shared: bool, bias: bool, dtype: ScalarDType,\n    device: DeviceHandle): Result<Self, NnError>
+    +forward_qk(&self, q: &Tensor, k: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. impl 106::Module (Per-Head Q/K Forward for 114, P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.QkNorm]
+  }
+
+  note as N_NORM
+    **Exact 20B repr(C) & Pure Functional Norm Contracts**
+    • **NormConfig == 20B (align 4, 0B pad)**: 2x f32 (8B) + u32 (4B) + 8x 1B (8B);
+      manual canonical f32 Eq/Hash (-0.0 -> +0.0, NaN -> 0x7FC0_0000).
+    • **Zero Hidden Mutation (ADR-003)**: InstanceNorm, BatchNorm & SyncBatchNorm
+      thread 109::RunningNormStats functionally via 015::BatchNormPure + Chan Welford.
+    • **Acyclic Sibling Boundary**: AdaLayerNormZero imports 110::Linear and calls
+      014::ActivationAttrs::Silu via 097::ElementwiseOps (0 dep on 112 / 113).
+  end note
+}
+
+' External Reference Boxes (strictly <<external, ...>>)
+class "L3a Core, State & 110 (Acyclic 111 -> 106..110)\n106::{Module, UnaryModule, Parameter::{tensor, resolve_with, format},\n  ParamOverlayResolver::resolve_param, NnError}\n107::{NodePathId, PathRegistryBuilder, RuntimeBufferSlotDecl}\n108::ForwardHints (128B Copy) | 109::{RunningNormStats, StateSlotId,\n  StateSlotMap::{insert_slot, with_slot}}\n110::Linear (composed by AdaLayerNormZero)" as EXT_NN <<external, synop-nn 106..110>> #F8FAFC;line:64748B
+
+class "Foundation & L1 (0 Direct synop-hal Cargo Dep · GATE-01)\n001::ScalarDType | 011::DeviceHandle | 013::FiveAxisNumericPolicy\n014::ActivationAttrs::Silu | 015::{NormOpKind, NormAttrs (20B),\n  WelfordSpec, NORM_FP32_WELFORD}\nsynop_compute::hal::coll::CollectiveGroupId (065 re-export)\n088::MeshSubgroupKey (12B) | 090::{CollectiveSsaRuntime, SymmetricCommFastPath}" as EXT_UP <<external, dtype + opschema + compute>> #F8FAFC;line:64748B
+
+class "L2 synop-tensor (Verified Part 5 Symbols · P6-R11)\n092::Tensor | 097::ElementwiseOps (Silu / shift-scale)\n098::ReduceScanOps (Chan parallel Welford FP32)\n[Downstream: 114::Attention (QkNorm), 116::SSM,\n  Part 7 127::SplitVjpBundle]" as EXT_L2 <<external, synop-tensor & consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships (Strictly Top-Down or Same-Row Horizontal — 0 Rank Conflicts)
+AdaLayerNormZero *-- LayerNorm : "norm (affine=false)"
+SyncBatchNorm *-- BatchNorm : "inner"
+
+RmsNorm *-- NormConfig : "config (20B)"
+GroupNorm *-- NormConfig : "config (20B)"
+LayerNorm *-- NormConfig : "config (20B)"
+BatchNorm *-- NormConfig : "config (20B)"
+InstanceNorm *-right- NormConfig : "config (20B)"
+QkNorm *-left- NormConfig : "config (20B)"
+
+' External Relationships (Clean Downward Routing)
+InstanceNorm ..> EXT_NN : "impl Module\nRunningNormStats"
+NormConfig ..> EXT_UP : "015::NormAttrs (20B)\nNORM_FP32_WELFORD"
+QkNorm ..> EXT_L2 : "098::ReduceScanOps\n114::Attention Q/K"
+SyncBatchNorm ..> EXT_UP : "065 CollectiveGroupId\n088 / 090 CollectiveSsa"
+AdaLayerNormZero ..> EXT_NN : "110::Linear\nimpl Module"
+
+' Strict 3x3 + Centered Note + 3-Col External Grid Layout (0 Conflicts)
+RmsNorm -[hidden]right-> AdaLayerNormZero
+AdaLayerNormZero -[hidden]right-> SyncBatchNorm
+
+RmsNorm -[hidden]down-> GroupNorm
+AdaLayerNormZero -[hidden]down-> LayerNorm
+SyncBatchNorm -[hidden]down-> BatchNorm
+GroupNorm -[hidden]right-> LayerNorm
+LayerNorm -[hidden]right-> BatchNorm
+
+GroupNorm -[hidden]down-> InstanceNorm
+LayerNorm -[hidden]down-> NormConfig
+BatchNorm -[hidden]down-> QkNorm
+
+NormConfig -[hidden]down-> N_NORM
+N_NORM -[hidden]down-> EXT_UP
+InstanceNorm -[hidden]down-> EXT_NN
+QkNorm -[hidden]down-> EXT_L2
+EXT_NN -[hidden]right-> EXT_UP
+EXT_UP -[hidden]right-> EXT_L2
+
+legend bottom
+  **Class 111 Invariants (crates/synop-nn/src/module/norm.rs — 9 Concrete Types · Reconciled SSOT P6-R1/R2/R3/R4/R7/R11)**
+  • **Trait Split (P6-R1 / P6-R2)**: RmsNorm, LayerNorm, and GroupNorm implement 106::UnaryModule; InstanceNorm, BatchNorm, SyncBatchNorm,
+    QkNorm, and AdaLayerNormZero implement 106::Module with typed domain forwards (forward_pure, forward_qk, forward_modulate) and 4B node_path_id.
+  • **Pure Functional Running Stats & Explicit Collectives (ADR-003 / P6-R3 / GATE-01)**: Zero hidden self.running_mean mutation; BatchNorm and
+    SyncBatchNorm emit 015::BatchNormPure + Chan parallel WelfordSpec in FP32; SyncBatchNorm binds explicit CollectiveGroupId & CollectiveSsaRuntime.
+  • **Exact Layout & Acyclicity**: NormConfig is compile-time asserted EXACT 20B repr(C) align(4) with 0B pad; 111 depends strictly on 106..110
+    (AdaLayerNormZero composes 110::Linear and calls 014::ActivationAttrs::Silu directly with 0 sibling dep on 112 or 113).
+endlegend
+
+@enduml

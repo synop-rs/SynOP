@@ -1,0 +1,266 @@
+@startuml SynOP_Class_112_Nn_Activation_And_Dropout
+title SynOP Class 112 — crates/synop-nn/src/module/activation_and_dropout.rs (014 Activations, GatedMlp, Online FP32 Softmax & Stateless Philox Dropout)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/activation_and_dropout.rs (EXACT 11 Concrete Types · All 9 Layers impl 106::UnaryModule · ADR-002 Philox 074)" #F5F3FF;line:7C3AED {
+
+  ' Row 1: GatedMlp, Activation & PReLU (top-level activation modules)
+  class GatedMlp <<rust, struct, Clone, impl 106::UnaryModule, Fused or Unfused FFN>> #CCFBF1;line:0D9488 {
+    +hidden_dim: usize | +intermediate_dim: usize
+    +gate_act: ActivationKind  [Silu | Gelu(_) | Relu | Relu2]
+    +gate_up_proj: Option<Linear>  [fused 2*intermediate x hidden]
+    +gate_proj: Option<Linear>  [unfused; mutually exclusive with gate_up_proj]
+    +up_proj: Option<Linear> | +down_proj: Linear  [hidden x intermediate]
+    +fused_gate_up: bool
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(hidden: usize, inter: usize, gate_act: ActivationKind,\n    fused_gate_up: bool, bias: bool, dtype: ScalarDType,\n    quant_spec: Option<LogicalBlockQuantSpec>, device: DeviceHandle)\n    : Result<Self, NnError>
+    +{static} swiglu(hidden: usize, inter: usize, fused_gate_up: bool,\n    bias: bool, dtype: ScalarDType, quant_spec: Option<LogicalBlockQuantSpec>,\n    device: DeviceHandle): Result<Self, NnError>
+    +{static} geglu(hidden: usize, inter: usize, approx: GeluApprox,\n    fused_gate_up: bool, bias: bool, dtype: ScalarDType,\n    quant_spec: Option<LogicalBlockQuantSpec>, device: DeviceHandle)\n    : Result<Self, NnError>
+    +is_fused_gate_up(&self): bool
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.GatedMlp]
+  }
+
+  class Activation <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +kind: ActivationKind
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(kind: ActivationKind): Result<Self, NnError>  [rejects Prelu]
+    +{static} relu(): Self | +{static} relu2(): Self
+    +{static} gelu(approx: GeluApprox): Self | +{static} silu(): Self
+    +{static} swiglu(split_dim: i8): Self
+    +{static} geglu(split_dim: i8, approx: GeluApprox): Self
+    +apply(&self, x: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Activation]
+  }
+
+  class PReLU <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +num_parameters: usize  [1 = shared scalar | C = per-channel]
+    +weight: Parameter  [num_parameters, default init 0.25]
+    +channel_axis: i8  [default 1 NCHW | -1 NHWC]
+    +init_slope: f32
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(num_params: usize, init_slope: f32, channel_axis: i8,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.PReLU]
+  }
+
+  ' Row 2: GeluApprox, ActivationKind Sink & Softmax (3 types)
+  enum GeluApprox <<rust, enum, repr(u8), Copy, Eq, Hash, EXACT 1B>> #EDE9FE;line:7C3AED {
+    Exact = 0  [erf-based exact GeLU, default]
+    Tanh = 1  [Hendrycks-Gimpel tanh approx]
+  }
+
+  enum ActivationKind <<rust, enum, Copy, EXACT 12B, align(4), Canonical f32 Eq+Hash>> #EDE9FE;line:7C3AED {
+    Relu | Relu2 | Relu6
+    {field} Gelu(GeluApprox)
+    Silu | Sigmoid | Tanh | Mish
+    {field} Softplus { beta: f32, threshold: f32 }
+    {field} Elu { alpha: f32 }
+    {field} LeakyRelu { negative_slope: f32 }
+    HardSwish | HardSigmoid | QuickGelu
+    Prelu  [marker -> directs to PReLU module]
+    {field} SwiGlu { split_dim: i8 }  [014 halves split_dim]
+    {field} GeGlu { split_dim: i8, approx: GeluApprox }  [014 halves split_dim]
+    --
+    +validate(&self): Result<(), NnError>
+    +halves_split_dim(&self): Option<i8>
+    +requires_learnable_parameter(&self): bool  [true iff Prelu]
+    +to_opschema_attrs(&self): Option<ActivationAttrs>  [014 1:1]
+    +canonical_name(&self): &'static str
+  }
+
+  class Softmax <<rust, struct, Clone, impl 106::UnaryModule, Online FP32>> #DBEAFE;line:2563EB {
+    +dim: i8
+    +out_dtype: Option<ScalarDType>
+    +safe_fp32_accum: bool  [default true SOFTMAX_FP32_ONLINE]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(dim: i8): Self
+    +with_out_dtype(self, out_dtype: ScalarDType): Self
+    +to_opschema_attrs(&self): SoftmaxAttrs  [015]
+    +plan_spec(&self, input: &Tensor, hints: &ForwardHints<'_>): Result<SoftmaxSpec, NnError>
+    .. impl 106::Module & 106::UnaryModule (098::ReduceScanOps) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Softmax]
+  }
+
+  ' Row 3: Stateless Dropout, DropoutNd & LogSoftmax (3 types)
+  class Dropout <<rust, struct, Clone, impl 106::UnaryModule, 32x BitPacked1>> #E0E7FF;line:4F46E5 {
+    +p: f32  [drop prob in 0.0..1.0]
+    +prefer_remat_seed_only: bool  [0B HBM seed-only remat mode]
+    +inverted_scale: bool  [default true: scale by 1 / (1 - p)]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(p: f32): Result<Self, NnError>
+    +with_remat_seed_only(self, seed_only: bool): Self
+    +keep_prob(&self): f32
+    +derive_op_key(&self, hints: &ForwardHints<'_>): Result<PrngKeyHandle, NnError>
+    +plan_mask(&self, numel: u64, key: PrngKeyHandle,\n    hints: &ForwardHints<'_>): Result<DropoutMaskPlan, NnError>
+    +forward_with_plan(&self, x: &Tensor, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<Tensor>, Option<DropoutMaskPlan>), NnError>
+    .. impl 106::Module & 106::UnaryModule (ADR-002 / P6-R3) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Dropout]
+  }
+
+  class DropoutNd <<rust, struct, Clone, impl 106::UnaryModule, Spatial 1D/2D/3D>> #E0E7FF;line:4F46E5 {
+    +spatial_dims: u8  [1 | 2 | 3]
+    +p: f32  [drop prob in 0.0..1.0]
+    +layout: ConvLayout  [016: Ncw/Nwc/Nchw/Nhwc/Ncdhw/Ndhwc]
+    +prefer_remat_seed_only: bool
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(spatial_dims: u8, p: f32, layout: ConvLayout): Result<Self, NnError>
+    +{static} new_1d(p: f32) / new_2d(p: f32) / new_3d(p: f32): Result<Self, NnError>
+    +forward_with_plan(&self, x: &Tensor, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<Tensor>, Option<DropoutMaskPlan>), NnError>
+    .. impl 106::Module & 106::UnaryModule (Channel BitPacked1 Mask) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.DropoutNd]
+  }
+
+  class LogSoftmax <<rust, struct, Clone, impl 106::UnaryModule, Online FP32>> #DBEAFE;line:2563EB {
+    +dim: i8
+    +out_dtype: Option<ScalarDType>
+    +safe_fp32_accum: bool  [default true SOFTMAX_FP32_ONLINE]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(dim: i8): Self
+    +with_out_dtype(self, out_dtype: ScalarDType): Self
+    +to_opschema_attrs(&self): SoftmaxAttrs  [015]
+    +plan_spec(&self, input: &Tensor, hints: &ForwardHints<'_>): Result<SoftmaxSpec, NnError>
+    .. impl 106::Module & 106::UnaryModule (098::ReduceScanOps) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.LogSoftmax]
+  }
+
+  ' Row 4: DropPath, AlphaDropout & SSOT Note (2 types + note)
+  class DropPath <<rust, struct, Clone, impl 106::UnaryModule, Stochastic Depth>> #E0E7FF;line:4F46E5 {
+    +drop_prob: f32  [sample drop prob in 0.0..1.0]
+    +scale_by_keep: bool  [default true: scale by 1 / (1 - drop_prob)]
+    +batch_axis: u8  [default 0]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(drop_prob: f32, scale_by_keep: bool): Result<Self, NnError>
+    +keep_prob(&self): f32
+    +forward_with_plan(&self, x: &Tensor, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<DropoutMaskPlan>), NnError>
+    .. impl 106::Module & 106::UnaryModule (Per-Sample Survival Mask) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.DropPath]
+  }
+
+  class AlphaDropout <<rust, struct, Clone, impl 106::UnaryModule, SELU Affine>> #E0E7FF;line:4F46E5 {
+    +{static} SELU_ALPHA_PRIME: f32 = -1.758_099_3
+    +p: f32  [drop prob in 0.0..1.0] | +alpha_prime: f32
+    +affine_a: f32  [mean/var preserving gain]
+    +affine_b: f32  [mean/var preserving shift]
+    +prefer_remat_seed_only: bool
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(p: f32): Result<Self, NnError>
+    +{static} with_alpha_prime(p: f32, alpha_prime: f32): Result<Self, NnError>
+    +affine_params(&self): (f32, f32)
+    +forward_with_plan(&self, x: &Tensor, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<DropoutMaskPlan>), NnError>
+    .. impl 106::Module & 106::UnaryModule (Mean/Var Preserving) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.AlphaDropout]
+  }
+
+  note as N_ACT
+    **Stateless Philox (ADR-002 / P6-R3) & 014 Parity**
+    • **Unified PRNG Derivation**: Dropout, DropoutNd, DropPath & AlphaDropout call
+      hints.derive_op_prng(DOMAIN_DROPOUT, salt)? (0 global mutable RNG); missing key
+      in Train mode with p > 0 fails deterministically with NnError::MissingPrngKey.
+    • **32x HBM Savings**: Emits 074::DropoutMaskPlan (56B repr(C)) selecting 005/097
+      BitPacked1 masks (32x smaller than F32) or 0B seed-only remat for Part 7 130.
+    • **Zero Redundancy**: Parameter-free SwiGlu/GeGlu live in ActivationKind (1:1 with
+      014::ActivationAttrs); parameterized FFN blocks unify in GatedMlp (112 -> 110 only).
+  end note
+}
+
+' External Reference Boxes (strictly <<external, ...>>)
+class "Foundation & L1 (Direct Deps: dtype, opschema, compute)\n001::ScalarDType | 011::DeviceHandle\n014::ActivationAttrs (15 SSA variants incl. SwiGlu/GeGlu)\n015::SoftmaxAttrs | 016::ConvLayout (Ncw..Ndhwc)\n074::{PrngKeyHandle (24B, DOMAIN_DROPOUT), PrngSplitPath,\n  DropoutMaskPlan (56B repr(C), MODE_BITPACKED1 / MODE_SEED_ONLY_REMAT)}" as EXT_UP <<external, dtype + opschema + compute>> #F8FAFC;line:64748B
+
+class "L3a Core & 110 (Acyclic 112 -> 106..108, 110)\n106::{Module, UnaryModule, Parameter::{tensor, resolve_with, format},\n  NnError::MissingPrngKey}\n107::{NodePathId, PathRegistryBuilder}\n108::ForwardHints (128B Copy, derive_op_prng)\n110::{Linear, LogicalBlockQuantSpec} (composed by GatedMlp)" as EXT_NN <<external, synop-nn 106..110>> #F8FAFC;line:64748B
+
+class "L2 synop-tensor (Verified Part 5 Symbols · P6-R11)\n092::Tensor | 097::{ElementwiseOps::activation, BitPackedOps}\n098::{ReduceScanOps::{softmax, log_softmax}, SoftmaxSpec (16B repr(C))}\n[Downstream: 115::MoE, 116::SSM, 117::SNN, 120::Losses,\n  Part 7 124/130::RematerializationPlanner]" as EXT_L2 <<external, synop-tensor & consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships (Strictly Top-Down or Same-Row Horizontal — 0 Rank Conflicts)
+GatedMlp *-- ActivationKind : "gate_act"
+Activation *-- ActivationKind : "kind"
+PReLU ..> ActivationKind : "owns Prelu slope"
+ActivationKind *-left- GeluApprox : "Gelu / GeGlu"
+
+' External Relationships (Clean Downward Routing, Zero Crossings)
+DropPath ..> EXT_UP : "074::DropoutMaskPlan\nPrngKeyHandle"
+DropoutNd ..> EXT_UP : "016::ConvLayout"
+AlphaDropout ..> EXT_NN : "hints.derive_op_prng\nimpl UnaryModule"
+AlphaDropout ..> EXT_L2 : "097::BitPackedOps"
+LogSoftmax ..> EXT_L2 : "098::ReduceScanOps\nSoftmaxSpec (16B)"
+ActivationKind ..> EXT_UP : "014::ActivationAttrs"
+
+' Strict 3x4 Grid Layout Hints (0 Conflicts; GeluApprox strictly adjacent left of ActivationKind)
+GatedMlp -[hidden]right-> Activation
+Activation -[hidden]right-> PReLU
+
+GatedMlp -[hidden]down-> GeluApprox
+Activation -[hidden]down-> ActivationKind
+PReLU -[hidden]down-> Softmax
+GeluApprox -[hidden]right-> ActivationKind
+ActivationKind -[hidden]right-> Softmax
+
+GeluApprox -[hidden]down-> DropoutNd
+ActivationKind -[hidden]down-> Dropout
+Softmax -[hidden]down-> LogSoftmax
+DropoutNd -[hidden]right-> Dropout
+Dropout -[hidden]right-> LogSoftmax
+
+DropoutNd -[hidden]down-> DropPath
+Dropout -[hidden]down-> AlphaDropout
+LogSoftmax -[hidden]down-> N_ACT
+DropPath -[hidden]right-> AlphaDropout
+AlphaDropout -[hidden]right-> N_ACT
+
+DropPath -[hidden]down-> EXT_UP
+AlphaDropout -[hidden]down-> EXT_NN
+N_ACT -[hidden]down-> EXT_L2
+EXT_UP -[hidden]right-> EXT_NN
+EXT_NN -[hidden]right-> EXT_L2
+
+legend bottom
+  **Class 112 Invariants (crates/synop-nn/src/module/activation_and_dropout.rs — 11 Concrete Types · Reconciled SSOT P6-R1/R2/R3/R11)**
+  • **Universal UnaryModule & 4B NodePathId (P6-R1 / P6-R2)**: All 9 layer structs (Activation, GatedMlp, PReLU, Softmax, LogSoftmax, Dropout, DropoutNd, DropPath, AlphaDropout) implement 106::UnaryModule (0 E0191), store node_path_id: Option<NodePathId>, and register via register_paths(&self, prefix, builder).
+  • **Exact Layouts & Online FP32 Softmax**: GeluApprox == 1B repr(u8); ActivationKind == 12B align(4) Copy with canonical f32 Eq/Hash; Softmax and LogSoftmax project to 015::SoftmaxAttrs and 098::SoftmaxSpec (16B repr(C)) for online FP32 max-shift & log-sum-exp.
+  • **Stateless Philox & Acyclicity (ADR-002 / P6-R3)**: All 4 dropout modules derive per-op 074::PrngKeyHandle strictly via ForwardHints::derive_op_prng (0 global RNG) and emit 074::DropoutMaskPlan (32x BitPacked1 or 0B seed-only remat); 112 depends only on 106..108 and 110 (0 sibling dep on 111 / 113).
+endlegend
+
+@enduml

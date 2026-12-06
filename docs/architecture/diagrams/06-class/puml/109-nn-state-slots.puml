@@ -1,0 +1,232 @@
+@startuml SynOP_Class_109_Nn_State_Slots
+title SynOP Class 109 — crates/synop-nn/src/state/slots.rs (Canonical L3a Primitive State Slots, 8-Variant AuxBuffer, Safe Tensor PagedBlockMaskView & CoW StateSlotMap)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/state/slots.rs (11 Concrete Types · Canonical L3a Primitive State · 8-Variant StateSlotKind · 0 Host .item() Sync · CoW StateSlotMap · P6-R4/R5 / D4)" #EFF6FF;line:1D4ED8 {
+
+  enum StateSlotKind <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B, 8 Variants (P6-R4 / D4)>> #EDE9FE;line:7C3AED {
+    Spiking = 0
+    SsmRecurrent = 1
+    Fp8Amax = 2
+    PagedBlockMask = 3
+    RunningNorm = 4
+    RopeCache = 5
+    KvCacheSlice = 6
+    AuxBuffer = 7  [P6-R4: MoE router_bias / loss class_weights]
+    --
+    +canonical_name(self): &'static str
+    +is_recurrent_sequence_state(self): bool  [Spiking | SsmRecurrent | KvCacheSlice]
+    +is_calibration_or_cache(self): bool  [Fp8Amax | RunningNorm | RopeCache | AuxBuffer]
+  }
+
+  class StateSlotId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B (D2)>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [1:1 with 107::RuntimeBufferSlotDecl::slot_id]
+    +{static} PATH_TAG_BITS: u32 = 0xC000_0000 | MAX_ORDINAL: u32 = 0x3FFF_FFFF
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_dense_index(index: usize): Result<Self, NnError>
+    +raw(self): u32 | dense_index(self): usize
+    +to_path_id(self): Option<PathId>  [projects to 011::PathId 0b11 band]
+  }
+
+  enum RopeLayout <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B (P6-R4)>> #EDE9FE;line:7C3AED {
+    {field} Interleaved = 0  [(x_2k, x_2k+1) GPT-J / RoFormer; 0 reinterpret UB]
+    {field} SplitHalf = 1  [(x_0..d/2, x_d/2..d) LLaMA / Qwen / Mistral]
+    --
+    +is_interleaved(self): bool | is_split_half(self): bool
+  }
+
+  class SpikingStateSlot <<rust, struct, Clone + Send + Sync, Pure Detached SNN State (P6-R4)>> #DBEAFE;line:2563EB {
+    +membrane_v: Tensor  [shape [B, ..., N] dense float V_t; 0 self.v]
+    +synaptic_i: Option<Tensor>  [optional synaptic current I_t]
+    +adaptive_thresh: Option<Tensor>  [optional ALIF threshold a_t]
+    +refractory_cnt: Option<Tensor>  [optional refractory counter]
+    +last_spikes: Option<Tensor>  [P6-R4: optional BitPacked1 S_t-1]
+    +step_idx: u64  [discrete SNN simulation step t]
+    --
+    +{static} new_lif(membrane_v: Tensor): Result<Self, NnError>
+    +{static} new_alif(membrane_v: Tensor, synaptic_i: Option<Tensor>,\n    adaptive_thresh: Tensor, refractory_cnt: Option<Tensor>,\n    last_spikes: Option<Tensor>): Result<Self, NnError>
+    +advance(&self, next_v: Tensor, next_i: Option<Tensor>,\n    next_thresh: Option<Tensor>, next_refrac: Option<Tensor>,\n    next_spikes: Option<Tensor>): Result<Self, NnError>
+    +device(&self): DeviceHandle | shape(&self): &[i64] | validate(&self): Result<(), NnError>
+  }
+
+  class SsmRecurrentState <<rust, struct, Clone + Send + Sync, Mamba-2 / DeltaNet / RWKV-7 / TTT / LSTM (P6-R4)>> #DBEAFE;line:2563EB {
+    +ssm_h: Tensor  [shape [B, H, N, P] recurrent hidden state H_t]
+    +conv_state: Option<Tensor>  [shape [B, D_conv, K-1] causal conv ring]
+    +cell_state: Option<Tensor>  [P6-R4: LSTM cell state c_t]
+    +fast_weight_w: Option<Tensor>  [shape [B, H, D_k, D_v] TTT / DeltaNet W_0]
+    +fast_weight_aux: Option<Tensor>  [P6-R4: TTT-MLP W_1 / bias aux weight]
+    +seq_pos: u64  [token position offset]
+    --
+    +{static} new(ssm_h: Tensor, conv_state: Option<Tensor>,\n    cell_state: Option<Tensor>, fast_weight_w: Option<Tensor>,\n    fast_weight_aux: Option<Tensor>, seq_pos: u64): Result<Self, NnError>
+    +advance(&self, next_h: Tensor, next_conv: Option<Tensor>,\n    next_cell: Option<Tensor>, next_fast_w: Option<Tensor>,\n    next_fast_aux: Option<Tensor>, delta_tokens: u64): Result<Self, NnError>
+    +device(&self): DeviceHandle | batch_size(&self): Option<i64> | validate(&self): Result<(), NnError>
+  }
+
+  class Fp8AmaxHistory <<rust, struct, Clone + Send + Sync, 006::DelayedAmaxCalculator, 0 Host Sync>> #DBEAFE;line:2563EB {
+    +amax_buf: Tensor  [device-resident F32 ring]
+    +scale: Tensor  [device-resident F32 / F8E8M0FNU active scale]
+    +target_dtype: ScalarDType  [validated is_float8() (001)]
+    +algo: AmaxComputeAlgo  [006: Max | MostRecent | ExponentialMovingAvg]
+    +ema_decay: f32 | history_len: u16 | cursor: u16 | margin: i8
+    --
+    +{static} new(amax_buf: Tensor, scale: Tensor, target_dtype: ScalarDType,\n    algo: AmaxComputeAlgo, ema_decay: f32, history_len: u16, margin: i8): Result<Self, NnError>
+    +advance_cursor(&self, updated_amax: Tensor, updated_scale: Tensor): Result<Self, NnError>
+    +compute_host_reference_scale(&self, host_history: &[f32]): Result<f32, NnError>
+    +device(&self): DeviceHandle | validate(&self): Result<(), NnError>
+  }
+
+  class PagedBlockMaskView <<rust, struct, Clone + Send + Sync, Safe Tensor Owner, 0 Host Sync (P6-R5 / D4)>> #DBEAFE;line:2563EB {
+    +block_table: Tensor  [device I32 [num_seqs, max_logical_pages]; 0 dangling VA]
+    +seq_lens: Tensor  [device I32 [num_seqs]; 0 host .item() sync]
+    +bcsr_meta: Option<BlockSparseMaskBcsr>  [075 128B Copy, FLAG_PAGED_KV_COMPAT]
+    +page_size: u32 | max_logical_pages: u32 | num_seqs: u32
+    --
+    +{static} new(block_table: Tensor, seq_lens: Tensor, page_size: u32,\n    bcsr_meta: Option<BlockSparseMaskBcsr>): Result<Self, NnError>
+    +with_bcsr(self, bcsr: BlockSparseMaskBcsr): Result<Self, NnError>
+    +raw_device_addrs(&self): Result<(u64, u64), NnError>  [zero-copy VA handoff]
+    +device(&self): DeviceHandle | validate(&self): Result<(), NnError>
+  }
+
+  class RunningNormStats <<rust, struct, Clone + Send + Sync, Pure Detached BatchNorm / SyncBN State>> #DBEAFE;line:2563EB {
+    +running_mean: Tensor | running_var: Tensor  [shape [C] dense F32/F64; 0 self mut]
+    +num_batches_tracked: u64 | momentum: f32 | use_cumulative_moving_avg: bool
+    --
+    +{static} new(running_mean: Tensor, running_var: Tensor,\n    momentum: f32, use_cumulative_moving_avg: bool): Result<Self, NnError>
+    +effective_momentum(&self): f64
+    +advance(&self, next_mean: Tensor, next_var: Tensor): Result<Self, NnError>
+    +num_features(&self): i64 | device(&self): DeviceHandle | validate(&self): Result<(), NnError>
+  }
+
+  class RopeCacheSlot <<rust, struct, Clone + Send + Sync, Isolated RoPE Cos/Sin + YaRN mscale (P6-R4)>> #DBEAFE;line:2563EB {
+    +cos: Tensor | sin: Tensor  [shape [max_seq_len, head_dim or head_dim/2] float]
+    +max_seq_len: u32 | head_dim: u16  [even >= 2]
+    +layout: RopeLayout  [1B; directly consumed by 110::RotaryEmbedding]
+    +base_theta: f64  [P6-R4: f64 finite > 0.0 for long-context precision]
+    +mscale: f32  [P6-R4: YaRN attention scaling factor, def 1.0]
+    --
+    +{static} new(cos: Tensor, sin: Tensor, max_seq_len: u32, head_dim: u16,\n    layout: RopeLayout, base_theta: f64, mscale: f32): Result<Self, NnError>
+    +covers_seq_len(&self, seq_len: u32): bool
+    +matches_config(&self, max_seq: u32, hd: u16, layout: RopeLayout,\n    base_theta: f64, mscale: f32): bool
+    +device(&self): DeviceHandle | validate(&self): Result<(), NnError>
+  }
+
+  enum StateSlot <<rust, enum, Clone + Send + Sync, 8-Variant Tagged Runtime State Container (P6-R4 / D4)>> #EDE9FE;line:7C3AED {
+    {field} Spiking(SpikingStateSlot)
+    {field} SsmRecurrent(SsmRecurrentState)
+    {field} Fp8Amax(Fp8AmaxHistory)
+    {field} PagedBlockMask(PagedBlockMaskView)
+    {field} RunningNorm(RunningNormStats)
+    {field} RopeCache(RopeCacheSlot)
+    {field} KvCacheSlice { k_cache: Tensor, v_cache: Tensor, layer_idx: u16,\n    num_kv_heads: u16, head_dim: u16, page_size: u32,\n    block_table: Option<Tensor>, seq_len_tokens: Option<Tensor> }
+    {field} AuxBuffer(Tensor)  [P6-R4: MoE router_bias / loss class_weights]
+    --
+    +kind(&self): StateSlotKind | device(&self): DeviceHandle | validate(&self): Result<(), NnError>
+    +as_spiking(&self): Result<&#38;SpikingStateSlot, NnError> | as_ssm(&self): Result<&#38;SsmRecurrentState, NnError>
+    +as_fp8_amax(&self): Result<&#38;Fp8AmaxHistory, NnError> | as_paged_block_mask(&self): Result<&#38;PagedBlockMaskView, NnError>
+    +as_running_norm(&self): Result<&#38;RunningNormStats, NnError> | as_rope_cache(&self): Result<&#38;RopeCacheSlot, NnError>
+    +as_aux_buffer(&self): Result<&#38;Tensor, NnError>
+  }
+
+  class StateSlotMap <<rust, struct, Clone + Send + Sync, Pure Functional CoW + Mut Convenience (P6-R4)>> #CCFBF1;line:0D9488 {
+    -slots: Arc<BTreeMap<StateSlotId, StateSlot>>  [O(1) Clone; ordered; Arc::make_mut CoW]
+    -generation: u64  [monotonic bump on update]
+    --
+    +{static} empty(): Self
+    +{static} from_entries(entries: impl IntoIterator<Item = (StateSlotId, StateSlot)>): Result<Self, NnError>
+    +get(&self, id: StateSlotId): Option<&#38;StateSlot>
+    +require_spiking(&self, id: StateSlotId): Result<&#38;SpikingStateSlot, NnError>
+    +require_ssm(&self, id: StateSlotId): Result<&#38;SsmRecurrentState, NnError>
+    +require_fp8_amax(&self, id: StateSlotId): Result<&#38;Fp8AmaxHistory, NnError>
+    +require_paged_block_mask(&self, id: StateSlotId): Result<&#38;PagedBlockMaskView, NnError>
+    +require_running_norm(&self, id: StateSlotId): Result<&#38;RunningNormStats, NnError>
+    +require_rope_cache(&self, id: StateSlotId): Result<&#38;RopeCacheSlot, NnError>
+    +require_aux_buffer(&self, id: StateSlotId): Result<&#38;Tensor, NnError>  [P6-R4]
+    +with_slot(&self, id: StateSlotId, slot: StateSlot): Result<Self, NnError>  [persistent CoW]
+    +into_with_slot(self, id: StateSlotId, slot: StateSlot): Result<Self, NnError>  [0-clone if unique]
+    +insert_slot(&mut self, id: StateSlotId, slot: StateSlot): Result<Option<StateSlot>, NnError>  [P6-R4]
+    +without_slot(&self, id: StateSlotId): Self | merge(&self, overlay: &Self): Self
+    +len(&self): usize | is_empty(&self): bool | generation(&self): u64
+    +iter(&self): impl Iterator<Item = (StateSlotId, &StateSlot)>
+  }
+
+  note bottom of RopeLayout
+    **Strict L3a Primitive State Boundary (INV-5 / Gate 0 §2.2 #2)**
+    • Owns ONLY primitive non-trainable runtime state slots (0 optimizer,
+      0 ModelStateSlot (157), 0 OptimizerStateSlot / AsyncEmaStateSlot (177)).
+    • Intra-crate leaf: imports ONLY 106::NnError (0 dep on 107 / 108).
+    • P6-R5: PagedBlockMaskView retains Arc-backed Tensor handles to
+      prevent dangling VAs while exposing raw_device_addrs() with 0 sync.
+  end note
+}
+
+class "synop-nn Leaf Error (106)\n106::NnError (MissingStateSlot,\n  StateSlotKindMismatch,\n  StateSlotValidationFailed,\n  HostSyncForbidden)" as EXT_NN <<external, synop-nn 106>> #F8FAFC;line:64748B
+class "synop-dtype + opschema (001 / 006 / 011)\n001::ScalarDType (is_float8)\n006::{AmaxComputeAlgo, DelayedAmaxCalculator}\n011::{PathId (4B, 0b11 band), DeviceHandle (8B)}" as EXT_DTYPE_SCHEMA <<external, dtype + opschema>> #F8FAFC;line:64748B
+class "synop-compute + synop-tensor (075 / 092)\n075::{BlockSparseMaskBcsr (128B Copy,\n  FLAG_PAGED_KV_COMPAT), SparseLayoutValidator}\n092::Tensor (8B Arc-backed CoW handle,\n  raw_va(), device(), shape())" as EXT_COMPUTE_TENSOR <<external, compute + tensor>> #F8FAFC;line:64748B
+
+' Internal Relationships
+RopeCacheSlot *-- RopeLayout : "layout (1B)"
+StateSlot *-- SpikingStateSlot : "Spiking"
+StateSlot *-- SsmRecurrentState : "SsmRecurrent"
+StateSlot *-- Fp8AmaxHistory : "Fp8Amax"
+StateSlot *-- PagedBlockMaskView : "PagedBlockMask"
+StateSlot *-- RunningNormStats : "RunningNorm"
+StateSlot *-- RopeCacheSlot : "RopeCache"
+StateSlot ..> StateSlotKind : "kind()"
+
+StateSlotMap *-- StateSlotId : "BTreeMap key (4B)"
+StateSlotMap *-- StateSlot : "Arc<BTreeMap<...>> CoW"
+
+' Compact 3-Column Grid Layout (< 3600px wide)
+StateSlotKind -[hidden]right-> StateSlotId
+StateSlotId -[hidden]right-> RopeLayout
+
+StateSlotKind -[hidden]down-> SpikingStateSlot
+SpikingStateSlot -[hidden]right-> SsmRecurrentState
+SsmRecurrentState -[hidden]right-> Fp8AmaxHistory
+
+SpikingStateSlot -[hidden]down-> PagedBlockMaskView
+PagedBlockMaskView -[hidden]right-> RunningNormStats
+RunningNormStats -[hidden]right-> RopeCacheSlot
+
+PagedBlockMaskView -[hidden]down-> StateSlot
+StateSlot -[hidden]right-> StateSlotMap
+
+' External Tier cleanly below package
+RunningNormStats -[hidden]down-> EXT_NN
+RopeCacheSlot -[hidden]down-> EXT_DTYPE_SCHEMA
+RopeLayout -[hidden]down-> EXT_COMPUTE_TENSOR
+EXT_NN -[hidden]right-> EXT_DTYPE_SCHEMA
+EXT_DTYPE_SCHEMA -[hidden]right-> EXT_COMPUTE_TENSOR
+
+StateSlotMap ..> EXT_NN : "Err(NnError)"
+Fp8AmaxHistory ..> EXT_DTYPE_SCHEMA : "006::DelayedAmaxCalculator\nAmaxComputeAlgo"
+StateSlotId ..> EXT_DTYPE_SCHEMA : "011::PathId\n(0b11 band)"
+PagedBlockMaskView o-- EXT_COMPUTE_TENSOR : "Tensor (block_table,\nseq_lens) + 075::BCSR"
+StateSlot o-- EXT_COMPUTE_TENSOR : "092::Tensor\n(KvCacheSlice / AuxBuffer)"
+
+legend bottom
+  **Class 109 Invariants (crates/synop-nn/src/state/slots.rs — 11 Concrete Types · P6-R4 / P6-R5 / D4 · ADR-003 / INV-5)**
+  • **Canonical 8-Variant Primitive State (P6-R4)**: Covers Spiking (+last_spikes), SsmRecurrent (+cell_state, +fast_weight_aux), Fp8Amax,
+    PagedBlockMask, RunningNorm, RopeCache (f64 base_theta + f32 mscale + RopeLayout), KvCacheSlice, and AuxBuffer (MoE router_bias / loss weights).
+  • **Zero Host .item() Sync & Safe Tensor Lifetimes (P6-R5)**: PagedBlockMaskView and Fp8AmaxHistory hold Arc-backed 092::Tensor handles (eliminating
+    dangling raw-VA bugs) and expose raw_device_addrs() / device-resident cursor updates with strictly 0 blocking D2H synchronization.
+  • **Functional CoW + Mut Convenience**: StateSlotMap is keyed by 4B StateSlotId (0b11 PathId band), offering persistent with_slot, zero-clone
+    into_with_slot, and Arc::make_mut insert_slot plus typed require_* accessors (including require_aux_buffer) with zero hidden module mutation.
+endlegend
+
+@enduml

@@ -1,0 +1,269 @@
+@startuml SynOP_Class_114_Nn_Attention
+title SynOP Class 114 — crates/synop-nn/src/module/attention.rs (64B AttentionConfig, FlexAttention RegionId/BCSR, Unified ln LSE, MHA/GQA/MLA & CrossAttention)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/attention.rs (EXACT 11 Concrete Types · L3a synop-nn · P6-R1/R2/R3/R5 · 0 TLS sdpa_kernel · 0 L5 Dep)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Top-Level Composed Attention Modules (3)
+  class MultiHeadAttention <<rust, module, Clone, impl 106::Module, Unified MHA / GQA / MQA>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: AttentionConfig
+    -q_proj: Linear | k_proj: Linear | v_proj: Linear | o_proj: Linear  [110]
+    -qk_norm: Option<QkNorm>  [111]
+    -rope: Option<RotaryEmbedding>  [110 via 109::RopeCacheSlot]
+    -core_attn: FlexAttention
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: AttentionConfig,\n    q_proj: Linear, k_proj: Linear, v_proj: Linear, o_proj: Linear,\n    qk_norm: Option<QkNorm>, rope: Option<RotaryEmbedding>,\n    mods: FlexAttentionMod): Result<Self, NnError>
+    +project_qkv(&self, x: &Tensor, rope_slot: Option<&#38;RopeCacheSlot>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor, Tensor), NnError>
+    +forward_self(&self, x: &Tensor, kv_view: Option<KvCacheInputView<'_>>,\n    block_mask: Option<&#38;BlockMaskSpec>, aux_req: Option<AttentionAuxRequest>,\n    state: &StateSlotMap, hints: &ForwardHints<'_>,\n    caps: &DeviceCapabilitiesSummary): Result<(Tensor, AttentionAuxOutput), NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const config(&self): &AttentionConfig | const core_attn(&self): &FlexAttention
+  }
+
+  class MultiHeadLatentAttention <<rust, module, Clone, impl 106::Module, DeepSeek MLA + Decoupled RoPE>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: AttentionConfig  [kv_lora_rank > 0]
+    -q_proj: Option<Linear> | q_a_proj: Option<Linear> | q_b_proj: Option<Linear>
+    -q_a_norm: Option<RmsNorm> | kv_a_norm: RmsNorm  [111]
+    -kv_a_proj_with_mqa: Linear | kv_b_proj: Linear | o_proj: Linear  [110]
+    -rope: RotaryEmbedding  [decoupled q_pe / k_pe only]
+    -core_attn: FlexAttention
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: AttentionConfig,\n    q_proj: Option<Linear>, q_a_proj: Option<Linear>, q_a_norm: Option<RmsNorm>,\n    q_b_proj: Option<Linear>, kv_a_proj_with_mqa: Linear, kv_a_norm: RmsNorm,\n    kv_b_proj: Linear, o_proj: Linear, rope: RotaryEmbedding,\n    mods: FlexAttentionMod): Result<Self, NnError>
+    +compress_kv_latent(&self, x: &Tensor, rope_slot: Option<&#38;RopeCacheSlot>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    +forward_mla(&self, x: &Tensor, kv_view: Option<KvCacheInputView<'_>>,\n    block_mask: Option<&#38;BlockMaskSpec>, absorb_kv_b: bool,\n    aux_req: Option<AttentionAuxRequest>, state: &StateSlotMap,\n    hints: &ForwardHints<'_>, caps: &DeviceCapabilitiesSummary)\n    : Result<(Tensor, AttentionAuxOutput), NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const config(&self): &AttentionConfig
+  }
+
+  class CrossAttention <<rust, module, Clone, impl 106::Module, Encoder-Decoder / Multimodal>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: AttentionConfig
+    -q_proj: Linear | k_proj: Linear | v_proj: Linear | o_proj: Linear  [110]
+    -qk_norm: Option<QkNorm>  [111]
+    -core_attn: FlexAttention
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: AttentionConfig,\n    q_proj: Linear, k_proj: Linear, v_proj: Linear, o_proj: Linear,\n    qk_norm: Option<QkNorm>, mods: FlexAttentionMod): Result<Self, NnError>
+    +project_context_kv(&self, context_kv: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    +forward_cross(&self, query_x: &Tensor, context_kv: Option<&#38;Tensor>,\n    kv_view: Option<KvCacheInputView<'_>>, block_mask: Option<&#38;BlockMaskSpec>,\n    aux_req: Option<AttentionAuxRequest>, hints: &ForwardHints<'_>,\n    caps: &DeviceCapabilitiesSummary): Result<(Tensor, AttentionAuxOutput), NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const config(&self): &AttentionConfig
+  }
+
+  ' Row 2: Core FlexAttention, Stateless Backend Dispatcher & Reconciled Note (2 + note)
+  class FlexAttention <<rust, module, Clone, impl 106::Module, Parameter-Free Core>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: AttentionConfig  [64B repr(C)]
+    -default_mods: FlexAttentionMod
+    -default_aux: AttentionAuxRequest  [4B repr(C)]
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: AttentionConfig,\n    default_mods: FlexAttentionMod, default_aux: AttentionAuxRequest): Result<Self, NnError>
+    +forward_flex(&self, q: &Tensor, k: &Tensor, v: &Tensor,\n    block_mask: Option<&#38;BlockMaskSpec>, paged_view: Option<&#38;PagedBlockMaskView>,\n    mods_override: Option<&#38;FlexAttentionMod>, aux_override: Option<AttentionAuxRequest>,\n    varlen_q: Option<&#38;RaggedLayoutMeta>, varlen_kv: Option<&#38;RaggedLayoutMeta>,\n    hints: &ForwardHints<'_>, caps: &DeviceCapabilitiesSummary)\n    : Result<(Tensor, AttentionAuxOutput), NnError>
+    +forward_with_kv_view(&self, q: &Tensor, kv: KvCacheInputView<'_>,\n    block_mask: Option<&#38;BlockMaskSpec>, mods_override: Option<&#38;FlexAttentionMod>,\n    aux_override: Option<AttentionAuxRequest>, hints: &ForwardHints<'_>,\n    caps: &DeviceCapabilitiesSummary): Result<(Tensor, AttentionAuxOutput), NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const config(&self): &AttentionConfig | const default_mods(&self): &FlexAttentionMod
+    +const default_aux(&self): AttentionAuxRequest
+  }
+
+  class SdpaBackendDispatch <<rust, service, ZST 0B, Copy, Default, 0 TLS sdpa_kernel, 095 GQA 0-Copy>> #CCFBF1;line:0D9488 {
+    .. Pure Policy + Capability Dispatch (P6-R3: 0 proc/resolver params) ..
+    +{static} select_backend(attrs: &SdpaAttrs, q: &Tensor, k: &Tensor, v: &Tensor,\n    aux: AttentionAuxRequest, block_mask: Option<&#38;BlockMaskSpec>,\n    paged: Option<&#38;PagedBlockMaskView>, hints: &ForwardHints<'_>,\n    caps: &DeviceCapabilitiesSummary): Result<SdpaBackendPref, NnError>
+    +{static} verify_gqa_zero_copy(q: &Tensor, k: &Tensor, v: &Tensor,\n    expected_ratio: u16): Result<(), NnError>  [095::ContiguousGuard 0 to i64::MAX]
+    +{static} execute_sdpa(q: &Tensor, k: &Tensor, v: &Tensor, attrs: &SdpaAttrs,\n    mods: &FlexAttentionMod, block_mask: Option<&#38;BlockMaskSpec>,\n    paged: Option<&#38;PagedBlockMaskView>, attn_mask: Option<&#38;Tensor>,\n    varlen_q: Option<&#38;RaggedLayoutMeta>, varlen_kv: Option<&#38;RaggedLayoutMeta>,\n    aux_req: AttentionAuxRequest, hints: &ForwardHints<'_>,\n    caps: &DeviceCapabilitiesSummary): Result<(Tensor, AttentionAuxOutput), NnError>
+    .. Unified PRNG (P6-R3) ..
+    Derives dropout key via hints.derive_op_prng(DOMAIN_DROPOUT, salt)
+  }
+
+  note as N_ATTN
+    **Reconciled Contracts (P6-R1 / P6-R2 / P6-R3 / P6-R5)**
+    • **Safe Paged View (P6-R5)**: KvCacheInputView borrows
+      109::PagedBlockMaskView holding Arc-safe Tensors
+      (block_table, seq_lens) + raw_device_addrs() with 0
+      dangling VA, 0 .item() sync, and 0 L5 synop-serve dep.
+    • **Clean Signatures & Unified PRNG (P6-R3)**: Zero
+      proc/resolver params; dropout derives 074::PrngKeyHandle
+      via hints.derive_op_prng() and projects PhiloxKey into
+      016::SdpaAttrs.
+    • **Zero Closure Reflection & Unified ln LSE**: score_mod
+      and mask_mod are nested 011::RegionId SSA regions; LSE
+      is strictly natural log (ln) F32 across all backends.
+  end note
+
+  ' Row 3: Config, BlockMask & KV View (3)
+  class AttentionConfig <<rust, value, repr(C), EXACT 64B (1 CL), align(4), 0-Pad, Copy, Canon Eq + Hash>> #DBEAFE;line:2563EB {
+    +d_model: u32 [0..4] | num_q_heads: u32 [4..8] | num_kv_heads: u32 [8..12]
+    +head_dim: u32 [12..16] | v_head_dim: u32 [16..20] | cross_kv_dim: u32 [20..24]
+    +sliding_window: u32 [24..28] | scale_override: f32 [28..32] | logit_softcap: f32 [32..36]
+    +dropout_p: f32 [36..40] | qk_norm_eps: f32 [40..44]
+    +kv_lora_rank: u16 [44..46] | q_lora_rank: u16 [46..48] | qk_rope_head_dim: u16 [48..50]
+    +qk_nope_head_dim: u16 [50..52] | block_m: u16 [52..54] | block_n: u16 [54..56]
+    +is_causal [56] | use_qkv_bias [57] | use_out_bias [58] | use_qk_norm [59]: bool
+    +use_rope [60] | has_scale_override [61] | has_logit_softcap [62] | allow_fp8_qk [63]: bool
+    --
+    +{static} const mha(d_model: u32, num_heads: u32, is_causal: bool): Self
+    +{static} const gqa(d_model: u32, num_q_heads: u32, num_kv_heads: u32,\n    head_dim: u32, is_causal: bool): Self
+    +{static} const mla(d_model: u32, num_heads: u32, kv_lora_rank: u16, q_lora_rank: u16,\n    qk_nope_head_dim: u16, qk_rope_head_dim: u16, v_head_dim: u32, is_causal: bool): Self
+    +{static} const cross(d_model: u32, cross_kv_dim: u32, num_q_heads: u32,\n    num_kv_heads: u32, head_dim: u32): Self
+    +const effective_v_head_dim(&self): u32 | const effective_cross_kv_dim(&self): u32
+    +effective_scale(&self): f32 | gqa_group_ratio(&self): Result<u16, NnError>
+    +validate(&self): Result<(), NnError>
+    +to_sdpa_attrs(&self, mods: &FlexAttentionMod, aux: AttentionAuxRequest,\n    has_attn_mask: bool, has_block_mask: bool, is_ragged_varlen: bool,\n    dropout_key: PrngKeyHandle): Result<SdpaAttrs, NnError>
+  }
+
+  class BlockMaskSpec <<rust, struct, Clone, Eq, 075::BlockSparseMaskBcsr + Bwd Q-Transpose>> #DBEAFE;line:2563EB {
+    +{static} DQ_WRITE_DETERMINISTIC_ROW_MAJOR: u8 = 0  [0 atomicAdd race]
+    +{static} DQ_WRITE_BLOCK_SCAN_ORDERED: u8 = 1 | DQ_WRITE_ATOMIC_RELAXED: u8 = 2
+    +fwd_kv_bcsr: BlockSparseMaskBcsr  [075 128B: Q-row to partial/full KV]
+    +bwd_q_bcsr: Option<Box<BlockSparseMaskBcsr>>  [Q-transpose for dK/dV]
+    +seq_q: u32 | seq_kv: u32 | masked_out_blocks: u64  [0 compute / 0 HBM]
+    +dq_write_order: u8 | has_paged_indirection: bool
+    --
+    +{static} new(fwd_kv_bcsr: BlockSparseMaskBcsr,\n    bwd_q_bcsr: Option<Box<BlockSparseMaskBcsr>>, seq_q: u32,\n    seq_kv: u32, dq_write_order: u8): Result<Self, NnError>
+    +with_bwd_q_transpose(self, bwd_q_bcsr: BlockSparseMaskBcsr): Result<Self, NnError>
+    +with_paged_indirection(self, enabled: bool): Self
+    +validate_for_hints(&self, hints: &ForwardHints<'_>): Result<(), NnError>
+    +sparsity_ratio(&self): f32
+    +const full_block_count(&self): u32 | const partial_block_count(&self): u32
+    +const masked_out_block_count(&self): u64
+    +const is_deterministic_dq(&self): bool | const has_bwd_q_transpose(&self): bool
+  }
+
+  class "KvCacheInputView<'a>" as KvCacheInputView <<rust, view, Copy, Clone, Borrowed Read-Only, 0 L5 Dep>> #DBEAFE;line:2563EB {
+    +k_cache: &'a Tensor  [contiguous K, paged pool, or MLA c_kv]
+    +v_cache: Option<&#38;'a Tensor>  [None for weight-absorbed MLA]
+    +k_pe_cache: Option<&#38;'a Tensor>  [DeepSeek MLA decoupled RoPE K]
+    +paged_mask_view: Option<&#38;'a PagedBlockMaskView>  [109 safe Tensor]
+    +varlen_q_ragged: Option<&#38;'a RaggedLayoutMeta>  [075 varlen Q]
+    +varlen_kv_ragged: Option<&#38;'a RaggedLayoutMeta>  [075 varlen KV]
+    +kv_scale_desc: Option<&#38;'a Tensor>  [FP8 KV descale tensor]
+    +cache_position_offset: u32  [ignored when paged]
+    --
+    +{static} const contiguous(k: &'a Tensor, v: &'a Tensor, pos_offset: u32): Self
+    +{static} const paged(k_pool: &'a Tensor, v_pool: &'a Tensor,\n    view: &'a PagedBlockMaskView): Self
+    +{static} const mla_latent(c_kv: &'a Tensor, k_pe: &'a Tensor,\n    paged_view: Option<&#38;'a PagedBlockMaskView>): Self
+    +const with_varlen_ragged(self, q_r: &'a RaggedLayoutMeta,\n    kv_r: &'a RaggedLayoutMeta): Self
+    +const with_fp8_kv_scales(self, kv_scale_desc: &'a Tensor): Self
+    +const is_paged(&self): bool | const is_varlen(&self): bool
+    +const is_mla_compressed(&self): bool
+    +validate_device_coherence(&self, expected: DeviceHandle): Result<(), NnError>
+  }
+
+  ' Row 4: FlexAttentionMod, AuxRequest & AuxOutput (3)
+  class FlexAttentionMod <<rust, struct, Clone, 1st-Class 011::RegionId, Pure SSA Mod>> #DBEAFE;line:2563EB {
+    +score_mod: Option<RegionId>  [011 nested RegionId != ROOT]
+    +mask_mod: Option<RegionId>  [011 partial BCSR blocks only]
+    +score_captures: SmallVec<[Tensor; 2]>  [explicit SSA captures]
+    +mask_captures: SmallVec<[Tensor; 2]>  [e.g. document_id tensor]
+    +region_fingerprint: u64  [7-layer GuardKey hash]
+    +is_pure_causal_hint: bool
+    --
+    +{static} none(): Self
+    +with_score_mod(self, region: RegionId,\n    captures: SmallVec<[Tensor; 2]>, fp: u64): Result<Self, NnError>
+    +with_mask_mod(self, region: RegionId,\n    captures: SmallVec<[Tensor; 2]>, fp: u64): Result<Self, NnError>
+    +const has_custom_mods(&self): bool
+    +validate(&self): Result<(), NnError>  [rejects RegionId::ROOT]
+    +structural_guard_key(&self): (Option<RegionId>, Option<RegionId>, u64)
+  }
+
+  class AttentionAuxRequest <<rust, value, repr(C), EXACT 4B, align(1), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +lse: bool  [0..1: unified natural-log (ln) F32 LSE]
+    +max_scores: bool  [1..2: per-row F32 max logits]
+    +return_attn_probs_debug: bool  [2..3: debug only; rejected by FlashOnly]
+    -_pad: u8  [3..4: zeroed]
+    --
+    +{static} NONE: Self | LSE_ONLY: Self | LSE_AND_MAX: Self
+    +const requests_any(self): bool
+    +const requires_materialized_probs(self): bool
+  }
+
+  class AttentionAuxOutput <<rust, struct, Clone, Unified Natural-Log (ln) F32 LSE, 0 FA2 9-Tuple>> #EDE9FE;line:7C3AED {
+    +lse: Option<Tensor>  [shape (B, H_q, S_q), Dense F32 ln]
+    +max_scores: Option<Tensor>  [shape (B, H_q, S_q), Dense F32]
+    +attn_probs: Option<Tensor>  [Some iff return_attn_probs_debug]
+    +selected_backend: SdpaBackendPref  [resolved backend]
+    +is_natural_log_lse: bool  [always true when lse.is_some()]
+    --
+    +{static} const empty(selected_backend: SdpaBackendPref): Self
+    +{static} new_verified(lse: Option<Tensor>, max_scores: Option<Tensor>,\n    attn_probs: Option<Tensor>,\n    selected_backend: SdpaBackendPref): Result<Self, NnError>
+    +lse_ln(&self): Option<&#38;Tensor>
+    +max_scores(&self): Option<&#38;Tensor>
+  }
+}
+
+class "Intra-Crate L3a Imports (106..111 · Acyclic DAG)\n106::{Module (0 E0191), NnError}\n107::{NodePathId (4B NPO), PathRegistryBuilder}\n108::{ForwardHints (128B Copy + derive_op_prng), SdpaPolicy}\n109::{PagedBlockMaskView (safe Tensor), RopeCacheSlot, StateSlotMap}\n110::{Linear, RotaryEmbedding} | 111::{QkNorm, RmsNorm}" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+
+class "Upstream 4 Direct Cargo Deps (GATE-01 · 0 L5 / 0 inspect)\nsynop-dtype: 001::StorageFormat | 002::CANONICAL_QNAN_F32_BITS\nsynop-opschema: 011::{RegionId, DeviceHandle}\n  013::{SdpaBackendPref, DeviceCapabilitiesSummary} | 016::SdpaAttrs\nsynop-compute: 074::PrngKeyHandle (24B)\n  075::{BlockSparseMaskBcsr (128B), RaggedLayoutMeta (96B), SparseLayoutValidator}\nsynop-tensor: 092::Tensor | 095::{ContiguousGuard, BroadcastSpec} | 097::ElementwiseOps" as EXT_UP <<external, 4 direct deps>> #F8FAFC;line:64748B
+
+' Top-to-Bottom Internal Relationships
+MultiHeadAttention *-- FlexAttention : "core_attn"
+MultiHeadLatentAttention *-- FlexAttention : "core_attn"
+CrossAttention *-- FlexAttention : "core_attn"
+MultiHeadAttention ..> KvCacheInputView : "kv_view"
+MultiHeadLatentAttention ..> KvCacheInputView : "mla_latent"
+CrossAttention ..> KvCacheInputView : "context KV"
+
+FlexAttention .right.> SdpaBackendDispatch : "select + execute"
+FlexAttention *-- AttentionConfig : "config (64B)"
+FlexAttention ..> BlockMaskSpec : "BCSR + bwd Q-T"
+FlexAttention ..> KvCacheInputView : "forward_with_kv_view"
+FlexAttention *-- FlexAttentionMod : "default_mods"
+FlexAttention *-- AttentionAuxRequest : "default_aux"
+
+SdpaBackendDispatch ..> BlockMaskSpec : "dq_write_order"
+SdpaBackendDispatch .right.> AttentionAuxOutput : "ln F32 LSE"
+
+AttentionConfig ..> FlexAttentionMod : "to_sdpa_attrs"
+AttentionConfig ..> AttentionAuxRequest : "aux mask"
+
+' Clean 3-Column Grid Layout Hints
+MultiHeadAttention -[hidden]right-> MultiHeadLatentAttention
+MultiHeadLatentAttention -[hidden]right-> CrossAttention
+
+MultiHeadAttention -[hidden]down-> FlexAttention
+FlexAttention -[hidden]right-> SdpaBackendDispatch
+SdpaBackendDispatch -[hidden]right-> AttentionAuxOutput
+
+FlexAttention -[hidden]down-> KvCacheInputView
+KvCacheInputView -[hidden]right-> AttentionConfig
+AttentionConfig -[hidden]right-> BlockMaskSpec
+
+KvCacheInputView -[hidden]down-> AttentionAuxRequest
+AttentionAuxRequest -[hidden]right-> FlexAttentionMod
+FlexAttentionMod -[hidden]right-> N_ATTN
+
+' Bottom External Tier (strictly below Row 4)
+AttentionAuxRequest -[hidden]down-> EXT_L3A
+N_ATTN -[hidden]down-> EXT_UP
+EXT_L3A -[hidden]right-> EXT_UP
+
+FlexAttentionMod ..> EXT_UP : "011::RegionId"
+KvCacheInputView ..> EXT_L3A : "109::PagedBlockMaskView"
+BlockMaskSpec ..> EXT_UP : "075::BlockSparseMaskBcsr"
+AttentionAuxRequest ..> EXT_L3A : "impl 106::Module\n108::ForwardHints"
+
+legend bottom
+  **Class 114 Invariants (crates/synop-nn/src/module/attention.rs — EXACT 11 Concrete Types · P6-R1/R2/R3/R5 · Obj 26 / Seq 24)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: AttentionConfig == 64B repr(C) align(4) (1 CL covering MHA/GQA/MQA/MLA/Cross/Flex,
+    canonical f32 Eq+Hash); AttentionAuxRequest == 4B repr(C) align(1); SdpaBackendDispatch == 0B ZST.
+  • **First-Class Block-Sparse & Deterministic Backward**: FlexAttentionMod binds nested 011::RegionId (0 closure reflection);
+    BlockMaskSpec splits full/partial/skipped 075::BlockSparseMaskBcsr tiles with Q-transpose bwd_q_bcsr and deterministic dQ order.
+  • **Unified Natural-Log LSE & Zero-Leakage Boundaries**: AttentionAuxOutput enforces Dense F32 natural-log (ln) LSE across all
+    backends (0 FA2 9-tuple); SdpaBackendDispatch uses ForwardHints + DeviceCapabilitiesSummary + 095::ContiguousGuard (0 TLS, 0 L5 dep).
+endlegend
+
+@enduml

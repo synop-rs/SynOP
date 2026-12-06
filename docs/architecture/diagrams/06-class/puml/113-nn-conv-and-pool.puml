@@ -1,0 +1,289 @@
+@startuml SynOP_Class_113_Nn_Conv_And_Pool
+title SynOP Class 113 — crates/synop-nn/src/module/conv_and_pool.rs (72B ConvConfigNd, Causal Stateful Conv1d, Conv2d/3d/Transpose, Pooling & PixelShuffle)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/conv_and_pool.rs (EXACT 11 Concrete Types · pub type ConvPaddingMode = 019::PadMode · P6-R1/R2/R10/R11)" #ECFEFF;line:0891B2 {
+
+  ' Row 1: Conv1d (Causal Stateful), Conv3d & DepthwiseSeparableConv2d (3 types)
+  class Conv1d <<rust, struct, Clone, impl 106::UnaryModule, Causal SSM Hook>> #CCFBF1;line:0D9488 {
+    +in_channels: usize | +out_channels: usize
+    +config: ConvConfigNd  [spatial_dims == 1, transposed == false]
+    +weight: Parameter  [out_ch x (in_ch / groups) x kW]
+    +bias: Option<Parameter>  [out_ch]
+    +weight_format: StorageFormat
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch: usize, out_ch: usize, config: ConvConfigNd,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +{static} new_quantized(in_ch: usize, out_ch: usize, config: ConvConfigNd,\n    quant_spec: LogicalBlockQuantSpec, device: DeviceHandle): Result<Self, NnError>
+    +config(&self): &ConvConfigNd
+    +forward_causal_stateful(&self, x: &Tensor, conv_state: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R10) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Conv1d]
+  }
+
+  class Conv3d <<rust, struct, Clone, impl 106::UnaryModule, Volumetric 3D>> #CCFBF1;line:0D9488 {
+    +in_channels: usize | +out_channels: usize
+    +config: ConvConfigNd  [spatial_dims == 3, transposed == false]
+    +weight: Parameter  [out_ch x (in_ch / groups) x kD x kH x kW]
+    +bias: Option<Parameter>  [out_ch]
+    +weight_format: StorageFormat
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch: usize, out_ch: usize, config: ConvConfigNd,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +{static} new_quantized(in_ch: usize, out_ch: usize, config: ConvConfigNd,\n    quant_spec: LogicalBlockQuantSpec, device: DeviceHandle): Result<Self, NnError>
+    +config(&self): &ConvConfigNd
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Conv3d]
+  }
+
+  class DepthwiseSeparableConv2d <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +depthwise: Conv2d  [groups == in_ch, out == in_ch * depth_multiplier]
+    +pointwise: Conv2d  [kernel == 1x1, groups == 1]
+    +depth_multiplier: usize  [default 1]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch: usize, out_ch: usize, kernel: [u32; 2], stride: [u32; 2],\n    padding: [u32; 2], dilation: [u32; 2], depth_mult: usize, bias_pw: bool,\n    layout: ConvLayout, dtype: ScalarDType, device: DeviceHandle)\n    : Result<Self, NnError>
+    +with_pointwise_quant(self, quant_spec: LogicalBlockQuantSpec): Result<Self, NnError>
+    .. impl 106::Module & 106::UnaryModule (Scoped depthwise/pointwise) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.DepthwiseSeparableConv2d]
+  }
+
+  ' Row 2: ConvTransposeNd, 72B ConvConfigNd Hub & Conv2d (3 types)
+  class ConvTransposeNd <<rust, struct, Clone, impl 106::UnaryModule, 1D/2D/3D>> #CCFBF1;line:0D9488 {
+    +in_channels: usize | +out_channels: usize
+    +config: ConvConfigNd  [transposed == true]
+    +weight: Parameter  [in_ch x (out_ch / groups) x k...]
+    +bias: Option<Parameter>  [out_ch]
+    +weight_format: StorageFormat
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch: usize, out_ch: usize, config: ConvConfigNd,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +{static} new_1d / new_2d / new_3d(..., output_padding,\n    bias: bool, dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +forward_with_output_size(&self, x: &Tensor, output_size: Option<&#38;[i64]>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.ConvTransposeNd]
+  }
+
+  class ConvConfigNd <<rust, value, repr(C), Copy, Eq, Hash, EXACT 72B, align(4), 0-Pad>> #DBEAFE;line:2563EB {
+    +kernel_size: [u32; 3]  [0..12: unused trailing = 1]
+    +stride: [u32; 3]  [12..24: unused trailing = 1]
+    +padding: [u32; 3]  [24..36: unused trailing = 0]
+    +dilation: [u32; 3]  [36..48: unused trailing = 1]
+    +output_padding: [u32; 3]  [48..60: ConvTransposeNd only]
+    +groups: u32  [60..64: divides in_ch & out_ch]
+    +spatial_dims: u8  [64..65: 1 | 2 | 3]
+    +layout: ConvLayout  [65..66: 016 repr(u8)]
+    +padding_mode: ConvPaddingMode  [66..67: alias 019::PadMode]
+    +transposed: bool  [67..68] | +has_bias: bool  [68..69]
+    +accum_dtype: ScalarDType  [69..70: default F32]
+    +precision: PrecisionPolicy  [70..71: default Fp32Strict]
+    +same_padding: bool  [71..72: asymmetric same when stride==1]
+    --
+    +{static} const new_1d(k: u32, s: u32, p: u32, d: u32, g: u32, bias: bool): Self
+    +{static} const new_2d(k: [u32; 2], s: [u32; 2], p: [u32; 2], d: [u32; 2], g: u32, bias: bool): Self
+    +{static} const new_3d(k: [u32; 3], s: [u32; 3], p: [u32; 3], d: [u32; 3], g: u32, bias: bool): Self
+    +const with_layout / with_padding_mode / with_output_padding / with_transposed(...): Self
+    +validate(&self, in_ch: usize, out_ch: usize): Result<(), NnError>
+    +to_opschema_attrs(&self): Result<ConvNdAttrs, NnError>  [016 60B]
+    +output_spatial_shape(&self, in_spatial: &[i64]): Result<SmallVec<[i64; 3]>, NnError>
+  }
+
+  class Conv2d <<rust, struct, Clone, impl 106::UnaryModule, NHWC Preferred>> #CCFBF1;line:0D9488 {
+    +in_channels: usize | +out_channels: usize
+    +config: ConvConfigNd  [spatial_dims == 2, transposed == false]
+    +weight: Parameter  [out_ch x (in_ch / groups) x kH x kW]
+    +bias: Option<Parameter>  [out_ch]
+    +weight_format: StorageFormat
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch: usize, out_ch: usize, config: ConvConfigNd,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +{static} new_quantized(in_ch: usize, out_ch: usize, config: ConvConfigNd,\n    quant_spec: LogicalBlockQuantSpec, device: DeviceHandle): Result<Self, NnError>
+    +config(&self): &ConvConfigNd
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Conv2d]
+  }
+
+  ' Row 3: Pooling Family (3 types)
+  class MaxPoolNd <<rust, struct, Clone, impl 106::UnaryModule, I64 Argmax>> #E0E7FF;line:4F46E5 {
+    +spatial_dims: u8  [1 | 2 | 3]
+    +kernel_size: [u32; 3] | +stride: [u32; 3]
+    +padding: [u32; 3] | +dilation: [u32; 3]
+    +ceil_mode: bool | +return_indices: bool
+    +layout: ConvLayout
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(spatial_dims: u8, k: [u32; 3], s: [u32; 3], p: [u32; 3],\n    d: [u32; 3], ceil: bool, ret_idx: bool, layout: ConvLayout): Result<Self, NnError>
+    +{static} new_1d / new_2d / new_3d(kernel, stride, padding): Result<Self, NnError>
+    +forward_with_indices(&self, x: &Tensor, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Tensor), NnError>  [Dense I64]
+    +forward_maybe_indices(&self, x: &Tensor, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<Tensor>), NnError>
+    +output_spatial_shape(&self, in_spatial: &[i64]): Result<SmallVec<[i64; 3]>, NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.MaxPoolNd]
+  }
+
+  class AvgPoolNd <<rust, struct, Clone, impl 106::UnaryModule, AccumulateFp32>> #E0E7FF;line:4F46E5 {
+    +spatial_dims: u8  [1 | 2 | 3]
+    +kernel_size: [u32; 3] | +stride: [u32; 3] | +padding: [u32; 3]
+    +ceil_mode: bool | +count_include_pad: bool
+    +divisor_override: Option<u32>
+    +layout: ConvLayout | +accum_dtype: ScalarDType  [default F32]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(spatial_dims: u8, k: [u32; 3], s: [u32; 3], p: [u32; 3],\n    ceil: bool, count_pad: bool, div_ovr: Option<u32>, layout: ConvLayout)\n    : Result<Self, NnError>
+    +{static} new_1d / new_2d / new_3d(kernel, stride, padding): Result<Self, NnError>
+    +output_spatial_shape(&self, in_spatial: &[i64]): Result<SmallVec<[i64; 3]>, NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.AvgPoolNd]
+  }
+
+  class AdaptivePoolNd <<rust, struct, Clone, impl 106::UnaryModule, Avg or Max>> #E0E7FF;line:4F46E5 {
+    +{static} MODE_AVG: bool = false | +{static} MODE_MAX: bool = true
+    +spatial_dims: u8  [1 | 2 | 3]
+    +output_size: [Option<u32>; 3]  [None preserves input extent]
+    +is_max: bool  [false = AdaptiveAvg | true = AdaptiveMax]
+    +return_indices: bool  [valid only when is_max == true]
+    +layout: ConvLayout | +accum_dtype: ScalarDType  [default F32 for Avg]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} avg_1d / avg_2d / avg_3d(output_size, layout: ConvLayout): Result<Self, NnError>
+    +{static} max_1d / max_2d / max_3d(output_size, ret_idx: bool,\n    layout: ConvLayout): Result<Self, NnError>
+    +forward_with_indices(&self, x: &Tensor, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Tensor), NnError>  [Dense I64]
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.AdaptivePoolNd]
+  }
+
+  ' Row 4: UnfoldFoldOps (ZST 0B), PixelShuffle & SSOT Note (2 types + note)
+  class UnfoldFoldOps <<rust, service, ZST 0B, Copy, Default, Explicit im2col/col2im>> #E2E8F0;line:475569 {
+    --
+    +{static} unfold_2d(input: &Tensor, kernel: [u32; 2], dilation: [u32; 2],\n    padding: [u32; 2], stride: [u32; 2], layout: ConvLayout,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +{static} fold_2d(input: &Tensor, out_size: [u32; 2], kernel: [u32; 2],\n    dilation: [u32; 2], padding: [u32; 2], stride: [u32; 2],\n    layout: ConvLayout, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +{static} unfold_nd(input: &Tensor, spatial_dims: u8, kernel: [u32; 3],\n    dilation: [u32; 3], padding: [u32; 3], stride: [u32; 3],\n    layout: ConvLayout, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +{static} fold_nd(input: &Tensor, spatial_dims: u8, out_size: [u32; 3],\n    kernel: [u32; 3], dilation: [u32; 3], padding: [u32; 3], stride: [u32; 3],\n    layout: ConvLayout, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +{static} compute_num_blocks(spatial: &[i64], kernel: &[u32],\n    dilation: &[u32], padding: &[u32], stride: &[u32]): Result<SmallVec<[i64; 3]>, NnError>
+  }
+
+  class PixelShuffle <<rust, struct, Clone, impl 106::UnaryModule, 2D/3D Sub-Pixel>> #E0E7FF;line:4F46E5 {
+    +spatial_dims: u8  [2 = 2D | 3 = 3D video/volumetric]
+    +upscale_factors: [u32; 3]  [isotropic r or anisotropic rD,rH,rW]
+    +inverse_unshuffle: bool  [false = Shuffle | true = Unshuffle]
+    +layout: ConvLayout  [Nchw/Nhwc 2D | Ncdhw/Ndhwc 3D]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} shuffle_2d(r: u32, layout: ConvLayout): Result<Self, NnError>
+    +{static} unshuffle_2d(r: u32, layout: ConvLayout): Result<Self, NnError>
+    +{static} shuffle_3d(factors: [u32; 3], layout: ConvLayout): Result<Self, NnError>
+    +{static} unshuffle_3d(factors: [u32; 3], layout: ConvLayout): Result<Self, NnError>
+    +channel_factor(&self): Result<u64, NnError>
+    +output_shape(&self, in_shape: &[i64]): Result<SmallVec<[i64; 6]>, NnError>
+    .. impl 106::Module & 106::UnaryModule (095::ViewEngine Zero-Copy) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, x: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.PixelShuffle]
+  }
+
+  note as N_CONV
+    **Reconciled SSOT Contracts (P6-R1 / P6-R10 / P6-R11)**
+    • **Zero-Cost Padding Alias**: pub type ConvPaddingMode = 019::PadMode
+      (Constant/Zeros | Reflect | Replicate | Circular; 0 duplicate enum).
+    • **Pure Functional SSM Causal Conv (P6-R10)**: Conv1d::forward_causal_stateful
+      (x, Option<conv_state>, hints) -> (y, next_conv_state) powers 116 Mamba-2
+      and Gated DeltaNet short causal conv without adding extra types or hidden state.
+    • **Zero-im2col Conv vs Opt-In UnfoldFoldOps**: Conv1d..3d & ConvTransposeNd
+      lower to 016::ConvNdAttrs (CHANNEL_LAST_PREFERRED); UnfoldFoldOps (ZST 0B)
+      provides opt-in im2col/col2im with deterministic FP32 scatter-add.
+  end note
+}
+
+' External Reference Boxes (strictly <<external, ...>>)
+class "L3a Core, 110 & Downstream Consumers (113 -> 106..108, 110)\n106::{Module, UnaryModule, Parameter::{tensor, resolve_with, format},\n  ParamOverlayResolver::resolve_param, NnError}\n107::{NodePathId, PathRegistryBuilder} | 108::ForwardHints (128B Copy)\n110::LogicalBlockQuantSpec (quantized conv weights)\n[Downstream: 116::Mamba2/DeltaNet (Conv1d::forward_causal_stateful),\n  119::DeformConv (shares ConvConfigNd/ConvLayout), 126::AdjointRegistry]" as EXT_NN <<external, synop-nn 106..110 & consumers>> #F8FAFC;line:64748B
+
+class "L2 synop-tensor (Verified Part 5 Symbols · P6-R11)\n092::Tensor | 095::{ViewEngine, ContiguousGuard} (PixelShuffle / Unfold view)\n096::TensorIndexingOps (pad, deterministic scatter_add for fold_nd)\n097::ElementwiseOps | 098::ReduceScanOps (FP32 pooling)\n099::DenseBlasOps | 100::ScaledBlasEngine (quantized conv lowering)" as EXT_L2 <<external, synop-tensor>> #F8FAFC;line:64748B
+
+class "Foundation & OpSchema (Direct Deps: dtype, opschema)\n001::{ScalarDType, StorageFormat} | 011::DeviceHandle\n013::PrecisionPolicy | 016::{ConvLayout (Ncw..Ndhwc), ConvNdAttrs (60B repr(C))}\n019::PadMode (re-exported via pub type ConvPaddingMode = PadMode)" as EXT_UP <<external, dtype + opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships (Strictly Top-Down or Same-Row Horizontal — 0 Rank Conflicts)
+Conv1d *-- ConvConfigNd : "config (72B)"
+Conv3d *-- ConvConfigNd : "config (72B)"
+ConvTransposeNd *-right- ConvConfigNd : "config (72B)"
+Conv2d *-left- ConvConfigNd : "config (72B)"
+DepthwiseSeparableConv2d *-- Conv2d : "depthwise &\npointwise"
+
+' External Relationships (Clean Downward Routing)
+UnfoldFoldOps ..> EXT_NN : "108::ForwardHints"
+UnfoldFoldOps ..> EXT_L2 : "095::ViewEngine\n096::TensorIndexingOps"
+PixelShuffle ..> EXT_NN : "impl UnaryModule"
+PixelShuffle ..> EXT_L2 : "095::ViewEngine\n0-copy view/permute"
+MaxPoolNd ..> EXT_NN : "impl UnaryModule\nDense I64 argmax"
+AvgPoolNd ..> EXT_L2 : "098::ReduceScanOps"
+ConvConfigNd ..> EXT_UP : "016::{ConvLayout, ConvNdAttrs}\n019::PadMode"
+AdaptivePoolNd ..> EXT_UP : "016::ConvLayout"
+
+' Strict 3x4 Grid Layout Hints (0 Conflicts)
+Conv1d -[hidden]right-> Conv3d
+Conv3d -[hidden]right-> DepthwiseSeparableConv2d
+
+Conv1d -[hidden]down-> ConvTransposeNd
+Conv3d -[hidden]down-> ConvConfigNd
+DepthwiseSeparableConv2d -[hidden]down-> Conv2d
+
+ConvTransposeNd -[hidden]down-> MaxPoolNd
+ConvConfigNd -[hidden]down-> AvgPoolNd
+Conv2d -[hidden]down-> AdaptivePoolNd
+MaxPoolNd -[hidden]right-> AvgPoolNd
+AvgPoolNd -[hidden]right-> AdaptivePoolNd
+
+MaxPoolNd -[hidden]down-> UnfoldFoldOps
+AvgPoolNd -[hidden]down-> PixelShuffle
+AdaptivePoolNd -[hidden]down-> N_CONV
+UnfoldFoldOps -[hidden]right-> PixelShuffle
+PixelShuffle -[hidden]right-> N_CONV
+
+UnfoldFoldOps -[hidden]down-> EXT_NN
+PixelShuffle -[hidden]down-> EXT_L2
+N_CONV -[hidden]down-> EXT_UP
+EXT_NN -[hidden]right-> EXT_L2
+EXT_L2 -[hidden]right-> EXT_UP
+
+legend bottom
+  **Class 113 Invariants (crates/synop-nn/src/module/conv_and_pool.rs — 11 Concrete Types · Reconciled SSOT P6-R1/R2/R10/R11)**
+  • **Exact 72B ConvConfigNd & Zero Duplicate Enums**: ConvConfigNd is compile-time asserted EXACT 72B repr(C) align(4) with 0B pad; reuses 016::ConvLayout and zero-cost alias pub type ConvPaddingMode = 019::PadMode; projects 1:1 to 016::ConvNdAttrs (60B repr(C)).
+  • **Universal UnaryModule & SSM Causal State (P6-R1 / P6-R2 / P6-R10)**: All 9 layer structs implement 106::UnaryModule (0 E0191) with node_path_id: Option<NodePathId> (4B niche); Conv1d adds pure functional forward_causal_stateful for 116 Mamba-2/DeltaNet short causal conv state transitions (0 extra types, 0 hidden state).
+  • **Deterministic Pooling, Unfold/Fold & Sub-Pixel Views**: MaxPoolNd and AdaptivePoolNd emit optional Dense(I64) argmax indices; AvgPoolNd and AdaptivePoolNd(Avg) accumulate in FP32; UnfoldFoldOps (ZST 0B) offers opt-in im2col/col2im with deterministic scatter_add; PixelShuffle lowers via 095::ViewEngine (0 dep on 111 / 112).
+endlegend
+
+@enduml

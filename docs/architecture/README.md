@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`105/206` Complete: Parts 1–5 `001`–`105` 100% · Next: Part 6 `106`–`121`)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`121/206` Complete: Parts 1–6 `001`–`121` 100% · Next: Part 7 `122`–`141`)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -26,7 +26,7 @@ docs/architecture/
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (105/206 완료: Parts 1–5 001–105 100% · 레거시 1종 잔여)
+    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (121/206 완료: Parts 1–6 001–121 100% · 레거시 1종 잔여)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
 
@@ -250,7 +250,7 @@ docs/architecture/
   - [61-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — L6 `DiffusionFlowWorkflow` (Flow-Matching+CFG · `HalEventToken` 비동기 `EMA` · ODE 샘플링)
   - [62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — DLRM `FusedRaggedEmbedding` (1.2 TiB 3계층 캐시 · Zero-Unpooled 융합 갱신 · `AllToAll` 중첩)
 
-### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`105/206` Complete: Parts 1–5 `001`–`105` 100% Complete)
+### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`121/206` Complete: Parts 1–6 `001`–`121` 100% Complete)
 상세 명세 및 206장 전체 카탈로그·Gate 0 동결 규약: [10-class-architecture.md](10-class-architecture.md) · [diagrams/06-class/README.md](diagrams/06-class/README.md)
 - **Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete, 레거시 `01-dtype-and-quantization` 정식 교체 완료)**:
   - **`synop-dtype` (`001`–`009`, 9장 · 81타입)**:
@@ -300,9 +300,17 @@ docs/architecture/
     - [099-blas-dense](diagrams/06-class/puml/099-tensor-blas-dense-and-einsum.puml) ([PNG](diagrams/06-class/rendered/099-tensor-blas-dense-and-einsum.png)) · [100-blas-scaled-v2](diagrams/06-class/puml/100-tensor-blas-scaled-v2-and-grouped-mm.puml) ([PNG](diagrams/06-class/rendered/100-tensor-blas-scaled-v2-and-grouped-mm.png)) · [101-linalg-exact](diagrams/06-class/puml/101-tensor-linalg-exact-and-iterative.puml) ([PNG](diagrams/06-class/rendered/101-tensor-linalg-exact-and-iterative.png)) · [102-linalg-spectral](diagrams/06-class/puml/102-tensor-linalg-randomized-spectral.puml) ([PNG](diagrams/06-class/rendered/102-tensor-linalg-randomized-spectral.png))
   - **`sparse` · `equivariant` · `spectral` (`103`–`105`, 3장 · 29타입)**:
     - [103-sparse-graph-spatial](diagrams/06-class/puml/103-tensor-sparse-graph-and-spatial.puml) ([PNG](diagrams/06-class/rendered/103-tensor-sparse-graph-and-spatial.png)) · [104-equivariant-e3](diagrams/06-class/puml/104-tensor-equivariant-e3-se3.puml) ([PNG](diagrams/06-class/rendered/104-tensor-equivariant-e3-se3.png)) · [105-spectral-fft](diagrams/06-class/puml/105-tensor-spectral-fft-and-plan-cache.puml) ([PNG](diagrams/06-class/rendered/105-tensor-spectral-fft-and-plan-cache.png))
-- **Remaining Parts Roadmap (`106`–`206`)**:
-  - **Part 6** (`106`–`121`, 16장 · 166타입): L3a `synop-nn::{state, module}` (`ParamPath` · `StateSlot` · 모듈 패밀리 · SNN/GNN/Equivariant/DLRM/Loss) — *다음 예정*
-  - **Part 7** (`122`–`141`, 20장 · 188타입): L3a `synop-nn::{autograd, jit}` (Dual/JVP/VJP/Implicit-ODE · SSA IR · 7개 타깃 코드젠 이미터 · AOT)
+- **Part 6 — L3a `synop-nn::{state, module}` (`106`–`121`, 16장 · 166타입 — ✅ 100% Complete)**:
+  - **`core` · `path_registry` · `hints_and_init` · `state/slots` (`106`–`109`, 4장 · 43타입)**:
+    - [106-nn-module-core](diagrams/06-class/puml/106-nn-module-core.puml) ([PNG](diagrams/06-class/rendered/106-nn-module-core.png)) · [107-nn-path-registry](diagrams/06-class/puml/107-nn-path-registry.puml) ([PNG](diagrams/06-class/rendered/107-nn-path-registry.png)) · [108-nn-hints-init](diagrams/06-class/puml/108-nn-hints-and-init.puml) ([PNG](diagrams/06-class/rendered/108-nn-hints-and-init.png)) · [109-nn-state-slots](diagrams/06-class/puml/109-nn-state-slots.puml) ([PNG](diagrams/06-class/rendered/109-nn-state-slots.png))
+  - **`linear` · `norm` · `activation` · `conv` (`110`–`113`, 4장 · 42타입)**:
+    - [110-nn-linear-embed](diagrams/06-class/puml/110-nn-linear-and-embed.puml) ([PNG](diagrams/06-class/rendered/110-nn-linear-and-embed.png)) · [111-nn-norm](diagrams/06-class/puml/111-nn-norm.puml) ([PNG](diagrams/06-class/rendered/111-nn-norm.png)) · [112-nn-act-dropout](diagrams/06-class/puml/112-nn-activation-and-dropout.puml) ([PNG](diagrams/06-class/rendered/112-nn-activation-and-dropout.png)) · [113-nn-conv-pool](diagrams/06-class/puml/113-nn-conv-and-pool.puml) ([PNG](diagrams/06-class/rendered/113-nn-conv-and-pool.png))
+  - **`attention` · `moe` · `ssm/rnn` · `snn` (`114`–`117`, 4장 · 41타입)**:
+    - [114-nn-attention](diagrams/06-class/puml/114-nn-attention.puml) ([PNG](diagrams/06-class/rendered/114-nn-attention.png)) · [115-nn-moe](diagrams/06-class/puml/115-nn-moe.puml) ([PNG](diagrams/06-class/rendered/115-nn-moe.png)) · [116-nn-ssm-rnn](diagrams/06-class/puml/116-nn-ssm-and-rnn.puml) ([PNG](diagrams/06-class/rendered/116-nn-ssm-and-rnn.png)) · [117-nn-snn](diagrams/06-class/puml/117-nn-snn.puml) ([PNG](diagrams/06-class/rendered/117-nn-snn.png))
+  - **`gnn/3d` · `deform/e3/spectral` · `losses` (`118`–`121`, 4장 · 40타입)**:
+    - [118-nn-gnn-3d](diagrams/06-class/puml/118-nn-gnn-and-3d.puml) ([PNG](diagrams/06-class/rendered/118-nn-gnn-and-3d.png)) · [119-nn-deform-e3-spectral](diagrams/06-class/puml/119-nn-deform-equivariant-spectral.puml) ([PNG](diagrams/06-class/rendered/119-nn-deform-equivariant-spectral.png)) · [120-nn-losses-prob](diagrams/06-class/puml/120-nn-losses-probabilistic.puml) ([PNG](diagrams/06-class/rendered/120-nn-losses-probabilistic.png)) · [121-nn-losses-metric-seq](diagrams/06-class/puml/121-nn-losses-metric-and-seq.puml) ([PNG](diagrams/06-class/rendered/121-nn-losses-metric-and-seq.png))
+- **Remaining Parts Roadmap (`122`–`206`)**:
+  - **Part 7** (`122`–`141`, 20장 · 188타입): L3a `synop-nn::{autograd, jit}` (Dual/JVP/VJP/Implicit-ODE · SSA IR · 7개 타깃 코드젠 이미터 · AOT) — *다음 예정*
   - **Part 8** (`142`–`154`, 13장 · 120타입): L3b `synop-inspect` (`ProbeSession` · 4종 분석기 · `StepBoundaryMarker` · OOT 플러그인)
   - **Part 9** (`155`–`186`, 32장 · 273타입): L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade
   - **Part 10** (`187`–`206`, 20장 · 171타입): Interop-1 `synop-translate` · Interop-2 `synop-ffi` Pure C99 ABI & 4-언어/WASM 바인딩

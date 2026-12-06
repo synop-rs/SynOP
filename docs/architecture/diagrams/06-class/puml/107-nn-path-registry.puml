@@ -1,0 +1,259 @@
+@startuml SynOP_Class_107_Nn_Path_Registry
+title SynOP Class 107 — crates/synop-nn/src/module/path_registry.rs (Bit-Partitioned PathIds, 2-Stage Immutable Registry, 120B/128B Layout Locks & CSR AliasGroupTable)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/path_registry.rs (11 Concrete Types · Top-2-Bit PathId Bands · 2-Stage Freeze · 120B/128B Rust Layout Lock · Zero-Regex Glob · P6-R2/R8 / D2)" #EFF6FF;line:1D4ED8 {
+
+  class ParamPathId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B (D2)>> #DBEAFE;line:2563EB {
+    -0: PathId  [011 NonZeroU32; bits 31..30 == 0b01]
+    +{static} TAG_BITS: u32 = 0x4000_0000
+    +{static} ORDINAL_MASK: u32 = 0x3FFF_FFFF | MAX_ORDINAL: u32 = 0x3FFF_FFFF
+    --
+    +{static} from_dense_index(index: usize): Result<Self, NnError>
+    +{static} try_from_path_id(id: PathId): Result<Self, NnError>
+    +as_path_id(self): PathId | raw(self): u32 | dense_index(self): usize
+    +grad_id(self): GradPathId  [const O(1) 0b01 to 0b10 bijection]
+  }
+
+  class GradPathId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B (D2)>> #DBEAFE;line:2563EB {
+    -0: PathId  [011 NonZeroU32; bits 31..30 == 0b10]
+    +{static} TAG_BITS: u32 = 0x8000_0000 | ORDINAL_MASK: u32 = 0x3FFF_FFFF
+    --
+    +{static} from_param(param: ParamPathId): Self
+    +{static} try_from_path_id(id: PathId): Result<Self, NnError>
+    +param_id(self): ParamPathId  [const O(1) 0b10 to 0b01 inverse]
+    +as_path_id(self): PathId | raw(self): u32 | dense_index(self): usize
+  }
+
+  class NodePathId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B (D2)>> #DBEAFE;line:2563EB {
+    -0: PathId  [011 NonZeroU32; bits 31..30 == 0b00]
+    +{static} ROOT: Self = Self(PathId::ROOT)  [raw == 1, dense_index == 0]
+    +{static} TAG_BITS: u32 = 0x0000_0000 | ORDINAL_MASK: u32 = 0x3FFF_FFFF
+    --
+    +{static} from_dense_index(index: usize): Result<Self, NnError>
+    +{static} try_from_path_id(id: PathId): Result<Self, NnError>
+    +as_path_id(self): PathId | raw(self): u32
+    +dense_index(self): usize | is_root(self): bool
+  }
+
+  enum CanonicalPath <<rust, enum, Clone + Eq + Hash, Immutable Structured Path>> #EDE9FE;line:7C3AED {
+    {field} Param { raw: Arc<str>, namespace_end: u16, seg_bounds: Box<[(u16, u16)]>, hash64: u64 }
+    {field} Grad { raw: Arc<str>, namespace_end: u16, seg_bounds: Box<[(u16, u16)]>, hash64: u64 }
+    {field} Node { raw: Arc<str>, namespace_end: u16, seg_bounds: Box<[(u16, u16)]>, hash64: u64 }
+    --
+    +{static} parse_param(s: &str): Result<Self, NnError>
+    +{static} parse_grad(s: &str): Result<Self, NnError>
+    +{static} parse_node(s: &str): Result<Self, NnError>
+    +as_str(&self): &str | namespace(&self): Option<&#38;str> | local_path(&self): &str
+    +segment_count(&self): usize | segment(&self, idx: usize): Option<&#38;str>
+    +segment_u32(&self, idx: usize): Option<u32>  [numeric range matching]
+    +leaf_segment(&self): &str | parent_segment(&self): Option<&#38;str> | hash64(&self): u64
+    +is_param(&self): bool | is_grad(&self): bool | is_node(&self): bool
+    +to_grad_path(&self): Result<Self, NnError>  [Param to "grad::..."]
+  }
+
+  class PathGlobMatcher <<rust, struct, Clone + Eq, Zero-Regex Compiled Glob + Range Matcher>> #E0E7FF;line:4F46E5 {
+    +{static} KIND_PARAM = 1 | KIND_GRAD = 2 | KIND_NODE = 4 | KIND_ALL = 7
+    +{static} OP_EXACT = 0 | OP_STAR = 1 | OP_GLOBSTAR = 2
+    +{static} OP_RANGE_EXCL = 3 | OP_RANGE_INCL = 4 | OP_AFFIX = 5
+    -pattern: Arc<str>  [e.g. blocks.8..16.attn.* or ns::globstar.offset_proj.*]
+    -namespace_filter: Option<Arc<str>> | kind_mask: u8
+    -op_tags: Box<[u8]> | lit_bounds: Box<[(u16, u16)]> | range_bounds: Box<[(u32, u32)]>
+    --
+    +{static} compile(pattern: &str): Result<Self, NnError>  [0 regex crate; DoS-free]
+    +pattern(&self): &str | matches_path(&self, path: &CanonicalPath): bool
+    +match_params(&self, reg: &PathRegistry, out: &mut Vec<ParamPathId>)
+    +match_params_bitset(&self, reg: &PathRegistry): Box<[u64]>
+    +match_nodes(&self, reg: &PathRegistry, out: &mut Vec<NodePathId>)
+  }
+
+  class ParamDescriptor <<rust, struct, repr(C) Rust Layout Lock (NOT FFI), Clone + Eq, EXACT 120B, align(8) (P6-R8)>> #DBEAFE;line:2563EB {
+    +shape: InlineShapeStrides  [0..88: 88B, align 8 (092)]
+    +storage_format: StorageFormat  [88..96: 8B, align 4 (001)]
+    +path_id: ParamPathId  [96..100: 4B, align 4]
+    +alias_group: Option<AliasGroupId>  [100..104: 4B, 011 NPO]
+    +sharding: Option<ShardingSpecId>  [104..108: 4B, 011 NPO]
+    +owner_node: NodePathId  [108..112: 4B, align 4]
+    +master_dtype: ScalarDType  [112..113: 1B (001)]
+    +trainable: bool | fp32_coord_pinned: bool | qat_ste_enabled: bool  [113..116: 3B]
+    -_reserved: [u8; 4]  [116..120: zeroed; 0B implicit pad]
+    --
+    +validate(&self): Result<(), NnError>  [R6 STE + FP32 coord guard]
+    +numel(&self): Result<u64, NnError> | physical_bytes(&self): Result<u64, NnError>
+    +grad_id(&self): GradPathId | is_tied(&self): bool
+  }
+
+  class ParamDescriptorTable <<rust, struct, Clone, Immutable Contiguous Dense SoA Table>> #CCFBF1;line:0D9488 {
+    -descriptors: Box<[ParamDescriptor]>  [hot 120B/entry by ParamPathId::dense_index()]
+    -sym_shapes: Box<[Option<TensorShapeSpec>]>  [cold Stage-1 012::OpMeta shapes]
+    -trainable_bitset: Box<[u64]> | fp32_pinned_bitset: Box<[u64]>  [O(1) scans]
+    -total_numel: u64 | total_trainable_numel: u64
+    --
+    +get(&self, id: ParamPathId): Result<&#38;ParamDescriptor, NnError>
+    +sym_shape(&self, id: ParamPathId): Result<Option<&#38;TensorShapeSpec>, NnError>
+    +as_slice(&self): &[ParamDescriptor] | len(&self): usize | is_empty(&self): bool
+    +trainable_bitset(&self): &[u64] | fp32_pinned_bitset(&self): &[u64]
+    +total_numel(&self): u64 | total_trainable_numel(&self): u64
+    +iter(&self): slice::Iter<'_, ParamDescriptor>
+  }
+
+  class RuntimeBufferSlotDecl <<rust, struct, repr(C) Rust Layout Lock (NOT FFI), Clone + Eq, EXACT 128B (64b), align(8) (P6-R8)>> #DBEAFE;line:2563EB {
+    +shape: InlineShapeStrides  [0..88: 88B, align 8 (092)]
+    +storage_format: StorageFormat  [88..96: 8B, align 4 (001)]
+    +slot_id: StateSlotId  [96..100: 4B (109 NonZeroU32)]
+    +owner_node: NodePathId  [100..104: 4B]
+    +sharding: Option<ShardingSpecId>  [104..108: 4B (011 NPO)]
+    +slot_kind: StateSlotKind  [108..109: 1B (109 repr(u8))]
+    +persistent_across_steps: bool | zero_init_on_reset: bool  [109..111: 2B]
+    -_reserved: u8  [111..112: zeroed; 0B implicit pad]
+    +slot_name: Arc<str>  [112..128: 16B on 64b / 8B on wasm32 = 120B]
+    --
+    +validate_slot(&self, slot: &StateSlot): Result<(), NnError>
+    +physical_bytes(&self): Result<u64, NnError>
+    .. Physically Isolated from ParamDescriptorTable (0B Weight Pollution) ..
+  }
+
+  class AliasGroupTable <<rust, struct, Clone, O(1) CSR Weight-Tying Graph & Verifier>> #CCFBF1;line:0D9488 {
+    -param_to_group: Box<[Option<AliasGroupId>]>  [dense num_params -> O(1)]
+    -group_canonical: Box<[ParamPathId]>  [dense num_groups -> O(1) owner]
+    -group_member_offsets: Box<[u32]>  [CSR offsets num_groups + 1]
+    -group_members: Box<[ParamPathId]>  [flat CSR member list]
+    --
+    +group_of(&self, param: ParamPathId): Option<AliasGroupId>
+    +canonical_of(&self, group: AliasGroupId): Result<ParamPathId, NnError>
+    +members(&self, group: AliasGroupId): Result<&#38;[ParamPathId], NnError>
+    +are_tied(&self, a: ParamPathId, b: ParamPathId): bool
+    +num_groups(&self): usize | is_empty(&self): bool
+    +verify_tied_va_and_offset(&self, group: AliasGroupId,\n    bound_va_offsets: &[(ParamPathId, u64, i64)]): Result<(), NnError>
+  }
+
+  class PathRegistryBuilder <<rust, struct, Stage-1 Mutable Builder, !Clone, Consumed by freeze(self) (P6-R2)>> #FEF3C7;line:D97706 {
+    -param_descriptors: Vec<ParamDescriptor> | param_sym_shapes: Vec<Option<TensorShapeSpec>>
+    -param_paths: Vec<CanonicalPath> | param_str_index: HashMap<Arc<str>, ParamPathId>
+    -node_paths: Vec<CanonicalPath> | node_str_index: HashMap<Arc<str>, NodePathId>
+    -runtime_slots: Vec<RuntimeBufferSlotDecl> | slot_str_index: HashMap<Arc<str>, StateSlotId>
+    -alias_members: Vec<Vec<ParamPathId>> | scope_stack: Vec<String> | frozen_guard: bool
+    --
+    +{static} new(): Self  [pre-registers NodePathId::ROOT = "root"]
+    +with_scope<F, R>(&mut self, seg: &str, f: F): Result<R, NnError>  [P6-R2 scoped prefix]
+    +register_node(&mut self, path: &str): Result<NodePathId, NnError>
+    +register_param(&mut self, path: &str, owner: NodePathId, shape: InlineShapeStrides,\n    format: StorageFormat, master_dtype: ScalarDType, trainable: bool, sharding: Option<ShardingSpecId>,\n    fp32_pin: bool, qat_ste: bool, alias: Option<AliasGroupId>): Result<ParamPathId, NnError>
+    +attach_sym_shape(&mut self, param_id: ParamPathId, sym_shape: TensorShapeSpec): Result<(), NnError>
+    +infer_node_op_meta(&mut self, node_id: NodePathId, op: &OpDescriptor, inputs: &[TensorMetaSpec],\n    attrs: &[(&'static str, AttrValueSpec<'_>)], resolver: &mut dyn SymDimResolver,\n    exec: ExecutionContext): Result<SmallVec<[TensorMetaSpec; 4]>, NnError>
+    +create_alias_group(&mut self): Result<AliasGroupId, NnError>
+    +tie_params(&mut self, a: ParamPathId, b: ParamPathId): Result<AliasGroupId, NnError>
+    +register_runtime_slot(&mut self, slot_name: &str, owner: NodePathId, kind: StateSlotKind,\n    shape: InlineShapeStrides, format: StorageFormat, sharding: Option<ShardingSpecId>,\n    persistent: bool, zero_init: bool): Result<StateSlotId, NnError>
+    +freeze(self): Result<Arc<PathRegistry>, NnError>  [Stage-2 move; CSR + fingerprint]
+  }
+
+  class PathRegistry <<rust, struct, Stage-2 Frozen Send + Sync, 0 Locks / 0 Interior Mutability>> #CCFBF1;line:0D9488 {
+    -param_table: ParamDescriptorTable
+    -alias_table: AliasGroupTable
+    -param_paths: Box<[CanonicalPath]> | node_paths: Box<[CanonicalPath]>
+    -runtime_slots: Box<[RuntimeBufferSlotDecl]>
+    -param_by_str: HashMap<Arc<str>, ParamPathId> | node_by_str: HashMap<Arc<str>, NodePathId>
+    -slot_by_str: HashMap<Arc<str>, StateSlotId>
+    -registry_fingerprint: u64  [feeds 136::GuardKey]
+    --
+    +param_desc(&self, id: ParamPathId): Result<&#38;ParamDescriptor, NnError>
+    +param_path(&self, id: ParamPathId): Result<&#38;CanonicalPath, NnError>
+    +grad_path(&self, id: GradPathId): Result<CanonicalPath, NnError>
+    +node_path(&self, id: NodePathId): Result<&#38;CanonicalPath, NnError>
+    +runtime_slot_decl(&self, id: StateSlotId): Result<&#38;RuntimeBufferSlotDecl, NnError>
+    +lookup_param(&self, path: &str): Option<ParamPathId> | lookup_node(&self, path: &str): Option<NodePathId>
+    +lookup_runtime_slot(&self, path: &str): Option<StateSlotId>
+    +lookup_child_node(&self, parent: NodePathId, child_seg: &str): Option<NodePathId>
+    +param_table(&self): &ParamDescriptorTable | alias_table(&self): &AliasGroupTable
+    +runtime_slots(&self): &[RuntimeBufferSlotDecl] | fingerprint(&self): u64
+    +resolve_glob_params(&self, m: &PathGlobMatcher): Vec<ParamPathId>
+    +resolve_glob_nodes(&self, m: &PathGlobMatcher): Vec<NodePathId>
+    +num_params(&self): usize | num_nodes(&self): usize | num_runtime_slots(&self): usize
+  }
+
+  note bottom of AliasGroupTable
+    **Bit-Partitioned 011::PathId Top-2-Bit Bands (D2)**
+    • 0b00: NodePathId (0x0000_0001..0x3FFF_FFFF; ROOT == 1)
+    • 0b01: ParamPathId (0x4000_0001..0x7FFF_FFFF)
+    • 0b10: GradPathId (0x8000_0001..0xBFFF_FFFF; const bit-swap)
+    • 0b11: 109::StateSlotId::to_path_id() (0xC000_0001..0xFFFF_FFFF)
+    • Capacity: 1,073,741,823 dense entries/domain in 4B NonZeroU32.
+  end note
+}
+
+class "synop-nn Siblings (106 / 109)\n106::NnError (PathRegistry / AliasGroup)\n109::{StateSlotId (4B, 0b11 band),\n  StateSlotKind (1B, 8 variants), StateSlot}" as EXT_NN <<external, synop-nn 106 / 109>> #F8FAFC;line:64748B
+class "synop-dtype + synop-tensor (001 / 092)\n001::{StorageFormat (8B), ScalarDType (1B)}\n092::InlineShapeStrides (88B repr(C))" as EXT_DTYPE_TENSOR <<external, synop-dtype + synop-tensor>> #F8FAFC;line:64748B
+class "synop-opschema (010..013)\n010::OpDescriptor (64B)\n011::{PathId (4B ROOT=1), AliasGroupId (4B),\n  ShardingSpecId (4B)}\n012::{SymDimResolver, TensorShapeSpec (72B),\n  TensorMetaSpec (88B), AttrValueSpec<'a>}\n013::ExecutionContext (32B)" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ParamPathId <--> GradPathId : "grad_id() / param_id()\nO(1) bit-swap"
+ParamDescriptor *-- ParamPathId : "path_id (4B)"
+ParamDescriptor *-- NodePathId : "owner_node (4B)"
+RuntimeBufferSlotDecl *-- NodePathId : "owner_node (4B)"
+ParamDescriptorTable *-- ParamDescriptor : "Box<[ParamDescriptor]>"
+AliasGroupTable ..> ParamPathId : "canonical / CSR members"
+PathGlobMatcher ..> CanonicalPath : "matches_path()"
+PathGlobMatcher ..> PathRegistry : "match_params / nodes"
+
+PathRegistryBuilder ..> PathRegistry : "freeze(self)\nStage-1 to Stage-2"
+PathRegistryBuilder o-- ParamDescriptor : "builds"
+PathRegistryBuilder o-- RuntimeBufferSlotDecl : "builds"
+PathRegistryBuilder o-- CanonicalPath : "parses & indexes"
+
+PathRegistry *-- ParamDescriptorTable : "param_table"
+PathRegistry *-- AliasGroupTable : "alias_table"
+PathRegistry *-- CanonicalPath : "param_paths / node_paths"
+PathRegistry *-- RuntimeBufferSlotDecl : "runtime_slots (isolated)"
+
+' Compact 3-Column Grid Layout (< 3600px wide)
+ParamPathId -[hidden]right-> GradPathId
+GradPathId -[hidden]right-> NodePathId
+
+ParamPathId -[hidden]down-> CanonicalPath
+CanonicalPath -[hidden]right-> PathGlobMatcher
+PathGlobMatcher -[hidden]right-> ParamDescriptor
+
+CanonicalPath -[hidden]down-> ParamDescriptorTable
+ParamDescriptorTable -[hidden]right-> RuntimeBufferSlotDecl
+RuntimeBufferSlotDecl -[hidden]right-> AliasGroupTable
+
+ParamDescriptorTable -[hidden]down-> PathRegistryBuilder
+PathRegistryBuilder -[hidden]right-> PathRegistry
+
+' External Tier cleanly below package
+PathRegistryBuilder -[hidden]down-> EXT_NN
+PathRegistry -[hidden]down-> EXT_DTYPE_TENSOR
+PathRegistry -[hidden]down-> EXT_SCHEMA
+EXT_NN -[hidden]right-> EXT_DTYPE_TENSOR
+EXT_DTYPE_TENSOR -[hidden]right-> EXT_SCHEMA
+
+RuntimeBufferSlotDecl ..> EXT_NN : "StateSlotId / StateSlotKind\nvalidate_slot()"
+ParamDescriptor ..> EXT_DTYPE_TENSOR : "InlineShapeStrides (88B)\nStorageFormat (8B)"
+RuntimeBufferSlotDecl ..> EXT_DTYPE_TENSOR : "InlineShapeStrides (88B)\nStorageFormat (8B)"
+ParamPathId ..> EXT_SCHEMA : "011::PathId"
+PathRegistryBuilder ..> EXT_SCHEMA : "012::OpMeta::infer_meta\nSymDimResolver"
+
+legend bottom
+  **Class 107 Invariants (crates/synop-nn/src/module/path_registry.rs — 11 Concrete Types · P6-R2 / P6-R8 / D2 · GATE-01)**
+  • **2-Stage Construction & Freeze**: PathRegistryBuilder collects paths (with_scope + register_node/param/runtime_slot), validates R6 STE &
+    FP32 coord pins, bridges Stage-1 012::OpMeta::infer_meta, and is consumed by freeze(self) -> Arc<PathRegistry> (0 locks / 0 interior mutability).
+  • **Physical Parameter vs Runtime-Slot Isolation (P6-R8)**: ParamDescriptor (EXACT 120B align 8) and RuntimeBufferSlotDecl (EXACT 128B 64b align 8)
+    use repr(C) strictly as Rust layout locks (NOT extern "C" FFI); runtime slots never contaminate weight checkpoints.
+  • **Zero-Regex Glob & O(1) Alias Verification**: PathGlobMatcher compiles wildcards & numeric ranges without any regex crate (DoS-free iterative match);
+    AliasGroupTable verifies tied VA + offset equality in O(1) to catch silent weight-tying breaks.
+endlegend
+
+@enduml

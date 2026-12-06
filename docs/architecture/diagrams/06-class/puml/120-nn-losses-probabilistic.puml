@@ -1,0 +1,211 @@
+@startuml SynOP_Class_120_Nn_Losses_Probabilistic
+title SynOP Class 120 — crates/synop-nn/src/module/losses/probabilistic.rs (Single-Owner O(B_chunk*V) ChunkedLinearCrossEntropy, Online FP32 LSE & AuxBuffer Isolation)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/losses/probabilistic.rs (9 Concrete Types · 1B LossReduction · Single-Owner ChunkedLinearCrossEntropy P6-R12 · AuxBuffer P6-R4 · FP32 Accum)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: CrossEntropy, BCE With Logits, KL Divergence
+  class CrossEntropyLoss <<rust, struct, Clone, impl Module, Online FP32 LSE + AuxBuffer>> #DCFCE7;line:16A34A {
+    -reduction: LossReduction  [1B]
+    -label_smoothing: f32  [range 0.0..1.0]
+    -z_loss_weight: f32  [>= 0.0, optional log^2(Z) stabilizer]
+    -ignore_index: Option<i64>  [def Some(-100)]
+    -class_weights: Option<Tensor>  [AuxBuffer RuntimeBufferSlotDecl, P6-R4]
+    -accum_dtype: ScalarDType  [strictly F32 | F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(reduction: LossReduction, label_smoothing: f32,\n    ignore_index: Option<i64>, class_weights: Option<Tensor>): Result<Self, NnError>
+    +with_z_loss(self, z_loss_weight: f32): Result<Self, NnError>
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, logits: &Tensor, targets: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_with_lse(&self, logits: &Tensor, targets: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. Hard I32|I64 or soft (..., C) targets; 0 trainable params ..
+  }
+
+  class BceWithLogitsLoss <<rust, struct, Clone, impl Module, Numerically Stable LSE + AuxBuffer>> #DCFCE7;line:16A34A {
+    -reduction: LossReduction
+    -pos_weight: Option<Tensor>  [AuxBuffer RuntimeBufferSlotDecl, P6-R4]
+    -sample_weight: Option<Tensor>  [AuxBuffer RuntimeBufferSlotDecl, P6-R4]
+    -accum_dtype: ScalarDType  [strictly F32 | F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(reduction: LossReduction, pos_weight: Option<Tensor>,\n    sample_weight: Option<Tensor>): Result<Self, NnError>
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, logits: &Tensor, targets: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class KlDivLoss <<rust, struct, Copy, Eq, Hash, impl Module, Forward & Reverse KL>> #E0E7FF;line:4F46E5 {
+    -reduction: LossReduction
+    -log_target: bool  [avoids exp->log precision loss]
+    -reverse_kl: bool  [false: KL(target, input); true: KL(input, target)]
+    -batch_mean: bool  [divides sum strictly by shape(0)]
+    -accum_dtype: ScalarDType  [strictly F32 | F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(reduction: LossReduction, log_target: bool,\n    reverse_kl: bool, batch_mean: bool): Result<Self, NnError>
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, log_probs: &Tensor, targets: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  ' Row 2: NLL Loss, Center Hub LossReduction, GaussianNllLoss
+  class NllLoss <<rust, struct, Clone, impl Module, Pre-Computed Log-Probs + AuxBuffer>> #DCFCE7;line:16A34A {
+    -reduction: LossReduction
+    -ignore_index: Option<i64>
+    -class_weights: Option<Tensor>  [AuxBuffer RuntimeBufferSlotDecl, P6-R4]
+    -accum_dtype: ScalarDType  [strictly F32 | F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(reduction: LossReduction, ignore_index: Option<i64>,\n    class_weights: Option<Tensor>): Result<Self, NnError>
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, log_probs: &Tensor, targets: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  enum LossReduction <<rust, enum, repr(u8), Copy, EXACT 1B, Default, Eq, Hash>> #EDE9FE;line:7C3AED {
+    None = 0
+    Mean = 1
+    Sum = 2
+    ValidTokenMean = 3
+    --
+    +const is_reduced(self): bool  [!matches!(None)]
+    +const uses_valid_token_count(self): bool  [ValidTokenMean]
+    +reduce_tensor(self, elem_loss: &Tensor, valid_mask: Option<&#38;Tensor>,\n    accum_dtype: ScalarDType, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. Shared 098::ReduceScanOps FP32/FP64 reducer; max(valid_count, 1) guard ..
+  }
+
+  class GaussianNllLoss <<rust, struct, Copy, Eq, Hash, impl Module, Heteroscedastic Clamped Var>> #E0E7FF;line:4F46E5 {
+    -eps_bits: u32  [canon f32 bits > 0.0, def 1e-6]
+    -full_constant: bool  [adds 0.5 * ln(2*pi)]
+    -log_var_input: bool  [false: var >= 0; true: log_var >= ln(eps)]
+    -reduction: LossReduction
+    -accum_dtype: ScalarDType  [strictly F32 | F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(eps: f32, full_constant: bool, log_var_input: bool,\n    reduction: LossReduction): Result<Self, NnError>
+    +eps(&self): f32
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, mean: &Tensor, target: &Tensor, var_or_log_var: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  ' Row 3: FocalLoss, ChunkedLinearCrossEntropy (right above 110 & BLAS!), PoissonNllLoss
+  class FocalLoss <<rust, struct, Clone, impl Module, Binary & Multiclass Alpha/Gamma>> #DCFCE7;line:16A34A {
+    -alpha: Option<f32>  [binary balance in (0.0, 1.0)]
+    -alpha_weights: Option<Tensor>  [AuxBuffer (C) for multiclass, P6-R4]
+    -gamma: f32  [focusing exponent >= 0.0, def 2.0]
+    -reduction: LossReduction | -ignore_index: Option<i64>
+    -binary_mode: bool | -accum_dtype: ScalarDType  [F32 | F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} binary(alpha: Option<f32>, gamma: f32,\n    reduction: LossReduction): Result<Self, NnError>
+    +{static} multiclass(alpha_weights: Option<Tensor>, gamma: f32,\n    ignore_index: Option<i64>, reduction: LossReduction): Result<Self, NnError>
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, logits: &Tensor, targets: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class ChunkedLinearCrossEntropy <<rust, struct, Clone, impl Module, Single-Owner SSOT P6-R12, O(B_chunk*V)>> #CCFBF1;line:0D9488 {
+    -chunk_size: u32  [def 4096, multiple of 16 recommended]
+    -reduction: LossReduction  [def ValidTokenMean]
+    -label_smoothing: f32 | -logit_softcap: Option<f32>  [cap*tanh(x/cap)]
+    -z_loss_weight: f32 | -ignore_index: Option<i64>  [def Some(-100)]
+    -shift_labels: bool  [0-copy causal next-token shift on (B, S, D)]
+    -recompute_chunk_logits_in_bwd: bool  [108::CheckpointBoundary]
+    -quant_spec: Option<LogicalBlockQuantSpec>  [110, 0 silent FP32 dequant]
+    -accum_dtype: ScalarDType [F32|F64] | -node_path_id: Option<NodePathId>
+    --
+    +{static} new(chunk_size: u32, reduction: LossReduction,\n    label_smoothing: f32, ignore_index: Option<i64>): Result<Self, NnError>
+    +with_quant_spec(self, spec: LogicalBlockQuantSpec): Self
+    +with_logit_softcap(self, cap: f32): Result<Self, NnError>
+    +with_z_loss(self, w: f32): Result<Self, NnError>
+    +const with_shift_labels(self, shift: bool): Self
+    +const with_recompute_in_bwd(self, recompute: bool): Self
+    +with_accum_dtype(self, dt: ScalarDType): Result<Self, NnError>
+    +const chunk_size(&self): u32 | +quant_spec(&self): Option<&#38;LogicalBlockQuantSpec>
+    +peak_logits_scratch_bytes(&self, vocab_size: usize): Result<u64, NnError>
+    +forward(&self, hidden: &Tensor, weight: &Tensor, bias: Option<&#38;Tensor>,\n    targets: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_with_linear(&self, hidden: &Tensor, lm_head: &Linear,\n    targets: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. Calls 110::Linear::{resolve_effective_weight, forward_chunk}; vmap safe ..
+  }
+
+  class PoissonNllLoss <<rust, struct, Copy, Eq, Hash, impl Module, Log-Input & Stirling Approx>> #E0E7FF;line:4F46E5 {
+    -eps_bits: u32  [canon f32 bits > 0.0, def 1e-8]
+    -log_input: bool  [true: exp(x)-y*x; false: x-y*ln(x+eps)]
+    -full_stirling: bool  [adds y*ln(y)-y+0.5*ln(2*pi*y) for y > 1]
+    -reduction: LossReduction
+    -accum_dtype: ScalarDType  [strictly F32 | F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(log_input: bool, full_stirling: bool, eps: f32,\n    reduction: LossReduction): Result<Self, NnError>
+    +eps(&self): f32
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, input: &Tensor, target: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+}
+
+class "synop-nn Core & State (106 / 107 / 108 / 109 · P6-R2/R4)\n106::{Module (0 E0191), NnError}\n107::{NodePathId (4B niche), PathRegistryBuilder, RuntimeBufferSlotDecl (128B)}\n108::{ForwardHints (128B Copy), CheckpointBoundary (8B)}\n109::StateSlotKind::AuxBuffer (0B trainable weight serialization pollution)" as EXT_NN_CORE_109 <<external, synop-nn core / state>> #F8FAFC;line:64748B
+class "110::module::linear_and_embed (P6-R9 / P6-R12 SSOT Reuse)\n110::Linear::{resolve_effective_weight, forward_chunk}\n  [1-shot ParamOverlayResolver outside chunk loop]\n110::LogicalBlockQuantSpec::to_scaling_recipe(out_dtype, epilogue, transpose_b)" as EXT_NN_110 <<external, 110::linear_and_embed>> #F8FAFC;line:64748B
+class "synop-tensor L2 & synop-opschema (001 / 013 / 015 / 092 / 097..100 · P6-R11)\n001::ScalarDType | 013::FiveAxisNumericPolicy | 015::{ReduceAxes, ReduceOpKind, SoftmaxAttrs}\n092::Tensor | 097::ElementwiseOps | 098::ReduceScanOps\n099::DenseBlasOps | 100::ScaledBlasEngine (0 silent FP32 dequant)" as EXT_TENSOR_SCHEMA <<external, synop-tensor / opschema>> #F8FAFC;line:64748B
+
+' Symmetric 3x3 Star Around Center Hub LossReduction
+CrossEntropyLoss *-down- LossReduction : "reduction"
+BceWithLogitsLoss *-down- LossReduction : "reduction"
+KlDivLoss *-down- LossReduction : "reduction"
+NllLoss *-right- LossReduction : "reduction"
+GaussianNllLoss *-left- LossReduction : "reduction"
+FocalLoss *-up- LossReduction : "reduction"
+ChunkedLinearCrossEntropy *-up- LossReduction : "reduction"
+PoissonNllLoss *-up- LossReduction : "reduction"
+
+' Strict 3-Column x 3-Row Grid Matrix
+CrossEntropyLoss -[hidden]right-> BceWithLogitsLoss
+BceWithLogitsLoss -[hidden]right-> KlDivLoss
+
+CrossEntropyLoss -[hidden]down-> NllLoss
+BceWithLogitsLoss -[hidden]down-> LossReduction
+KlDivLoss -[hidden]down-> GaussianNllLoss
+NllLoss -[hidden]right-> LossReduction
+LossReduction -[hidden]right-> GaussianNllLoss
+
+NllLoss -[hidden]down-> FocalLoss
+LossReduction -[hidden]down-> ChunkedLinearCrossEntropy
+GaussianNllLoss -[hidden]down-> PoissonNllLoss
+FocalLoss -[hidden]right-> ChunkedLinearCrossEntropy
+ChunkedLinearCrossEntropy -[hidden]right-> PoissonNllLoss
+
+' External Tier Strictly Below Row 3 (short, vertical, zero long sweeping edges!)
+FocalLoss -[hidden]down-> EXT_NN_CORE_109
+ChunkedLinearCrossEntropy -[hidden]down-> EXT_NN_110
+PoissonNllLoss -[hidden]down-> EXT_TENSOR_SCHEMA
+EXT_NN_CORE_109 -[hidden]right-> EXT_NN_110
+EXT_NN_110 -[hidden]right-> EXT_TENSOR_SCHEMA
+
+FocalLoss ..> EXT_NN_CORE_109 : "AuxBuffer\nRuntimeBufferSlotDecl"
+ChunkedLinearCrossEntropy ..> EXT_NN_CORE_109 : "CheckpointBoundary"
+ChunkedLinearCrossEntropy ..> EXT_NN_110 : "Linear::resolve_effective_weight\nLinear::forward_chunk\nLogicalBlockQuantSpec"
+ChunkedLinearCrossEntropy ..> EXT_TENSOR_SCHEMA : "DenseBlasOps /\nScaledBlasEngine"
+PoissonNllLoss ..> EXT_TENSOR_SCHEMA : "097::ElementwiseOps\n098::ReduceScanOps"
+
+legend bottom
+  **Class 120 Invariants (crates/synop-nn/src/module/losses/probabilistic.rs — 9 Concrete Types · P6-R2 / P6-R4 / P6-R9 / P6-R11 / P6-R12 · INV-5)**
+  • **Single-Owner O(B_chunk * V) ChunkedLinearCrossEntropy (P6-R12)**: Eliminates multi-GB [B*S, V] logits HBM materialization by reusing a single chunk scratch
+    buffer via 110::Linear::{resolve_effective_weight, forward_chunk} (1-shot ParamOverlayResolver + 3-arg to_scaling_recipe for quantized LM heads, 0 silent FP32
+    dequant); composes natively with vmap and 108::CheckpointBoundary (recompute_chunk_logits_in_bwd=true) with 0 mutable state on Self.
+  • **AuxBuffer Serialization Isolation (P6-R4) & Online FP32 LSE**: Non-trainable loss weight tensors (CrossEntropyLoss::class_weights, NllLoss::class_weights,
+    BceWithLogitsLoss::{pos_weight, sample_weight}, FocalLoss::alpha_weights) declare 107::RuntimeBufferSlotDecl with 109::StateSlotKind::AuxBuffer (0B weight
+    pollution); all 8 losses enforce F32|F64 accumulation, ValidTokenMean max(count, 1) zero-div guard, and 0 optimizer/DynamicLossScaler state (INV-5).
+endlegend
+
+@enduml

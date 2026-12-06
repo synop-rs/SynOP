@@ -1,0 +1,230 @@
+@startuml SynOP_Class_108_Nn_Hints_And_Init
+title SynOP Class 108 — crates/synop-nn/src/module/hints_and_init.rs (EXACT 128B Copy ForwardHints, 013 Numeric SSOT & Stateless Domain-Separated Init)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/hints_and_init.rs (11 Concrete Types · EXACT 128B Copy ForwardHints · 0 TLS / 0 &mut GraphProcessor · 013 SSOT · 074 Init · P6-R3 / D3)" #EFF6FF;line:1D4ED8 {
+
+  class "ForwardHints&#60;'a&#62;" as ForwardHints <<rust, value, Copy + Clone, EXACT 128B (64b) / 112B (wasm32), align(8), 0 TLS (P6-R3 / D3)>> #CCFBF1;line:0D9488 {
+    +exec_ctx: ExecutionContext  [32B, align 8 (013)]
+    +overlay: Option<&#38;'a dyn ParamOverlayResolver>  [16B, align 8 (106 DIP fat-ptr NPO)]
+    +precision: &'a PrecisionScope  [8B, align 8 (108 -> 013 SSOT)]
+    +sharding: Option<&#38;'a DeclarativeShardingPlan>  [8B, align 8 (108 ref NPO)]
+    +registry: Option<&#38;'a PathRegistry>  [8B, align 8 (107 ref NPO)]
+    +prng: Option<PrngKeyHandle>  [28B, align 4 (074 24B + 4B tag)]
+    +checkpoint_boundary: CheckpointBoundary  [8B, align 4 (108)]
+    +node_path_prefix: NodePathId  [4B, align 4 (107)]
+    +sdpa: SdpaPolicy  [12B, align 2 (108)]
+    +exec_mode: ExecMode  [1B (Train | Eval | Trace)]
+    +graph_mode: ExecutionMode  [1B (013 Lazy | Eager)]
+    +record_aux_outputs: bool | deterministic_ops: bool  [2B; 0B wasted pad = 128B]
+    --
+    +{static} new(prefix: NodePathId, exec_mode: ExecMode,\n    precision: &'a PrecisionScope, exec_ctx: ExecutionContext): Self
+    +{static} eval_default(precision: &'a PrecisionScope): Self
+    +with_node_prefix(self, p: NodePathId): Self | child_node_prefix(&self, seg: &str): Self
+    +with_exec_mode(self, m: ExecMode): Self | with_graph_mode(self, m: ExecutionMode): Self
+    +with_precision(self, p: &'a PrecisionScope): Self | with_sdpa(self, s: SdpaPolicy): Self
+    +with_sharding(self, p: Option<&#38;'a DeclarativeShardingPlan>): Self
+    +with_registry(self, r: Option<&#38;'a PathRegistry>): Self
+    +with_checkpoint_boundary(self, b: CheckpointBoundary): Self
+    +with_overlay(self, o: Option<&#38;'a dyn ParamOverlayResolver>): Self
+    +with_prng(self, k: Option<PrngKeyHandle>): Self
+    +with_record_aux(self, on: bool): Self | with_deterministic(self, det: bool): Self
+    +derive_op_prng(&self, domain_tag: u32, salt: u64): Result<PrngKeyHandle, NnError>  [P6-R3]
+    +sharding_for_current_node(&self): Option<ShardingSpecId>
+    +is_training(&self): bool | is_tracing(&self): bool
+  }
+
+  enum ExecMode <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B>> #EDE9FE;line:7C3AED {
+    Train = 0
+    Eval = 1
+    Trace = 2
+    --
+    +is_train(self): bool | is_eval(self): bool | is_trace(self): bool
+    +updates_running_stats(self): bool  [true iff Train]
+  }
+
+  class PrecisionScope <<rust, value, repr(C), Copy + Eq + Hash, EXACT 20B, align(2), 0 Implicit Pad>> #DBEAFE;line:2563EB {
+    +{static} FP32_STRICT | FP32_TF32 | MIXED_FP16 | MIXED_BF16: Self
+    +{static} MIXED_FP8_E4M3 | MIXED_FP8_HYBRID | FP64_STRICT | DEFORMABLE_FP32_COORD: Self
+    +five_axis: FiveAxisNumericPolicy  [0..12: 12B, align 2 (013 SSOT)]
+    +policy: PrecisionPolicy  [12..13: 1B (013)]
+    +activation_dtype: ScalarDType | param_compute_dtype: ScalarDType  [13..15: 2B (001)]
+    +allow_tf32: bool | enforce_fp32_coords: bool | allow_reduced_prec_reduction: bool  [15..18: 3B]
+    -_pad: [u8; 2]  [18..20: zeroed]
+    --
+    +{static} new(policy: PrecisionPolicy, five_axis: FiveAxisNumericPolicy,\n    act_dtype: ScalarDType, param_compute_dtype: ScalarDType): Self
+    +validate(&self): Result<(), NnError>
+    +resolve_op_compute_dtype(&self, op_policy: &FiveAxisNumericPolicy,\n    input: ScalarDType, exec: &ExecutionContext, arg_index: u8): Result<ScalarDType, NnError>
+    +is_mixed_precision(&self): bool
+    +apply_to_exec_ctx(&self, base: ExecutionContext): ExecutionContext
+  }
+
+  class SdpaPolicy <<rust, value, repr(C), Copy + Eq + Hash, EXACT 12B, align(2), 0 Implicit Pad>> #DBEAFE;line:2563EB {
+    +{static} DEFAULT: Self | FLEX_DETERMINISTIC: Self
+    +backend_pref: SdpaBackendPref  [0..1: 1B (013)]
+    +deterministic: bool | allow_fp8_qk: bool | allow_gqa_zero_copy: bool  [1..4: 3B]
+    +prefer_math_fallback: bool | force_fp32_softmax: bool  [4..6: 2B; unified ln F32 LSE]
+    +min_block_m: u16 | min_block_n: u16  [6..10: 4B; 0=auto or pow2 >= 16]
+    -_pad: [u8; 2]  [10..12: zeroed]
+    --
+    +validate(&self): Result<(), NnError>
+    +with_deterministic(self, det: bool): Self | with_fp8_qk(self, allow: bool): Self
+  }
+
+  class DeclarativeShardingPlan <<rust, struct, Clone + Eq, Immutable Sorted Map, 0 Runtime Hooks>> #DBEAFE;line:2563EB {
+    -node_specs: Box<[(NodePathId, ShardingSpecId)]>  [sorted asc; O(log K)]
+    -param_specs: Box<[(ParamPathId, ShardingSpecId)]>  [sorted asc; O(log K)]
+    -default_replicated: Option<ShardingSpecId>  [4B NPO]
+    -plan_fingerprint: u64  [feeds 136::GuardKey layer 3]
+    --
+    +{static} from_entries(node_specs: Vec<(NodePathId, ShardingSpecId)>,\n    param_specs: Vec<(ParamPathId, ShardingSpecId)>,\n    default_replicated: Option<ShardingSpecId>): Result<Self, NnError>
+    +sharding_for_node(&self, node: NodePathId): Option<ShardingSpecId>
+    +sharding_for_param(&self, param: ParamPathId): Option<ShardingSpecId>
+    +default_replicated(&self): Option<ShardingSpecId>
+    +plan_fingerprint(&self): u64 | is_empty(&self): bool
+  }
+
+  enum CheckpointBoundary <<rust, enum, repr(C, u8), Copy + Eq + Hash, EXACT 8B, align(4)>> #EDE9FE;line:7C3AED {
+    None = 0
+    LayerBoundary = 1
+    GranularOp = 2
+    {field} CustomTag(u32) = 3
+    --
+    +is_active(self): bool | custom_tag(self): Option<u32>
+  }
+
+  enum FanMode <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B>> #EDE9FE;line:7C3AED {
+    FanIn = 0
+    FanOut = 1
+    FanAvg = 2
+    --
+    +select_fan(self, fan_in: usize, fan_out: usize): Result<f64, NnError>
+  }
+
+  enum NonLinearity <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B>> #EDE9FE;line:7C3AED {
+    Linear = 0 | Conv = 1 | Sigmoid = 2 | Tanh = 3
+    Relu = 4 | LeakyRelu = 5 | Selu = 6 | Gelu = 7 | Silu = 8
+    --
+    +recommended_gain(self, negative_slope: Option<f64>): Result<f64, NnError>
+  }
+
+  enum InitScheme <<rust, enum, repr(C, u8), Copy + Canon Eq + Hash, EXACT 24B, align(8)>> #EDE9FE;line:7C3AED {
+    {field} KaimingUniform { negative_slope: f64, mode: FanMode, nonlinearity: NonLinearity } = 0
+    {field} KaimingNormal { negative_slope: f64, mode: FanMode, nonlinearity: NonLinearity } = 1
+    {field} XavierUniform { gain: f64 } = 2 | XavierNormal { gain: f64 } = 3
+    {field} Normal { mean: f64, std: f64 } = 4 | Uniform { low: f64, high: f64 } = 5
+    {field} Orthogonal { gain: f64 } = 6 | Constant { value: f64 } = 7
+    Zeros = 8 | Ones = 9
+    {field} TruncNormal { mean: f32, std: f32, lower: f32, upper: f32 } = 10
+    --
+    +validate(&self): Result<(), NnError> | requires_prng(&self): bool
+    +{static} compute_fan_in_out(shape: &[i64]): Result<(usize, usize), NnError>
+    .. Manual Eq / Hash normalizes -0.0 and qNaN (matches 074::PrngDistributionSpec) ..
+  }
+
+  class InitRuleSet <<rust, struct, Clone, Declarative PathGlobMatcher to InitScheme Table>> #E0E7FF;line:4F46E5 {
+    -rules: Box<[(PathGlobMatcher, InitScheme)]>  [last-match-wins]
+    -default_scheme: InitScheme
+    -fp32_coord_override: Option<InitScheme>  [e.g. Zeros for Deform offset_proj]
+    --
+    +{static} new(default_scheme: InitScheme): Result<Self, NnError>
+    +{static} from_rules(rules: Vec<(PathGlobMatcher, InitScheme)>,\n    default_scheme: InitScheme, fp32_coord_override: Option<InitScheme>): Result<Self, NnError>
+    +resolve_scheme(&self, path: &CanonicalPath, desc: &ParamDescriptor): InitScheme
+  }
+
+  class StatelessParamInitializer <<rust, service, Clone + Send + Sync, Pure Functional Deterministic Init>> #DCFCE7;line:16A34A {
+    -rng_factory: StatelessRngFactory  [094 Philox4x32-10; 0 global RNG]
+    -tensor_factory: TensorFactory  [094 zeros/ones/full]
+    -linalg_engine: Option<Arc<ExactDecompositionEngine>>  [101 optional QR for Orthogonal]
+    --
+    +{static} new(rng_factory: StatelessRngFactory, tensor_factory: TensorFactory,\n    linalg_engine: Option<Arc<ExactDecompositionEngine>>): Self
+    +derive_param_key(&self, root_key: PrngKeyHandle, canonical_path_hash: u64): PrngKeyHandle
+    +init_tensor(&self, root_key: PrngKeyHandle, canonical_path_hash: u64,\n    spec: &TensorInitSpec, scheme: InitScheme, ctx: ExecutionContext): Result<Tensor, NnError>
+    +init_from_descriptor(&self, root_key: PrngKeyHandle, desc: &ParamDescriptor,\n    path: &CanonicalPath, scheme: InitScheme, dev: DeviceHandle,\n    ctx: ExecutionContext): Result<Parameter, NnError>
+    +init_registry(&self, root_key: PrngKeyHandle, registry: &PathRegistry,\n    rules: &InitRuleSet, dev: DeviceHandle,\n    ctx: ExecutionContext): Result<Vec<(ParamPathId, Tensor)>, NnError>
+  }
+
+  note bottom of CheckpointBoundary
+    **EXACT 128B ForwardHints Layout Proof (64b / P6-R3 / D3)**
+    • ExecCtx(32) + Opt<&#38;dyn Overlay>(16) + 3xRef(24) + Opt<Prng>(28) +
+      Ckpt(8) + NodeId(4) + Sdpa(12) + 4x1B(4) = 128B (2 cache lines, 0B pad).
+    • Zero &mut GraphProcessor inside ForwardHints (remains pure Copy).
+    • Carries BOTH exec_mode: ExecMode (Train|Eval|Trace) AND
+      graph_mode: 013::ExecutionMode (Lazy|Eager).
+  end note
+}
+
+class "synop-nn Siblings (106 / 107)\n106::{ParamOverlayResolver, Parameter, NnError}\n107::{PathRegistry, PathGlobMatcher, CanonicalPath,\n  ParamDescriptor, ParamPathId, NodePathId}" as EXT_NN <<external, synop-nn 106 / 107>> #F8FAFC;line:64748B
+class "synop-dtype + opschema (001 / 011 / 013)\n001::ScalarDType (1B)\n011::{DeviceHandle (8B), ShardingSpecId (4B)}\n013::{ExecutionContext (32B), FiveAxisNumericPolicy (12B),\n  PrecisionPolicy (1B), SdpaBackendPref (1B), ExecutionMode (1B)}" as EXT_SCHEMA <<external, dtype + opschema>> #F8FAFC;line:64748B
+class "synop-compute (074 / 086)\n074::PrngKeyHandle (24B; Option == 28B;\n  DOMAIN_INIT, with_domain, fold_in)\n086::{BufferRole::Param, AllocTagId}" as EXT_COMPUTE <<external, synop-compute>> #F8FAFC;line:64748B
+class "synop-tensor (092 / 094 / 101)\n092::Tensor (8B CoW)\n094::{StatelessRngFactory, TensorFactory,\n  TensorInitSpec, ScalarFillValue}\n101::ExactDecompositionEngine (optional QR)" as EXT_TENSOR <<external, synop-tensor>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ForwardHints *-- ExecMode : "exec_mode (1B)"
+ForwardHints o-- PrecisionScope : "precision: &'a PrecisionScope"
+ForwardHints *-- SdpaPolicy : "sdpa (12B)"
+ForwardHints o-- DeclarativeShardingPlan : "Option<&#38;'a ...>"
+ForwardHints *-- CheckpointBoundary : "checkpoint_boundary (8B)"
+
+InitScheme *-- FanMode : "Kaiming mode (1B)"
+InitScheme *-- NonLinearity : "Kaiming nonlinearity (1B)"
+InitRuleSet *-- InitScheme : "rules / default / fp32_override"
+StatelessParamInitializer ..> InitRuleSet : "resolve_scheme()"
+StatelessParamInitializer ..> InitScheme : "init_tensor()"
+
+' Compact 3-Column Grid Layout (< 3600px wide)
+ForwardHints -[hidden]right-> PrecisionScope
+PrecisionScope -[hidden]right-> SdpaPolicy
+
+ForwardHints -[hidden]down-> DeclarativeShardingPlan
+DeclarativeShardingPlan -[hidden]right-> ExecMode
+ExecMode -[hidden]right-> CheckpointBoundary
+
+DeclarativeShardingPlan -[hidden]down-> InitScheme
+InitScheme -[hidden]right-> FanMode
+FanMode -[hidden]right-> NonLinearity
+
+InitScheme -[hidden]down-> InitRuleSet
+InitRuleSet -[hidden]right-> StatelessParamInitializer
+
+' External Tier cleanly below package
+InitRuleSet -[hidden]down-> EXT_NN
+InitRuleSet -[hidden]down-> EXT_SCHEMA
+StatelessParamInitializer -[hidden]down-> EXT_COMPUTE
+StatelessParamInitializer -[hidden]down-> EXT_TENSOR
+EXT_NN -[hidden]right-> EXT_SCHEMA
+EXT_SCHEMA -[hidden]right-> EXT_COMPUTE
+EXT_COMPUTE -[hidden]right-> EXT_TENSOR
+
+ForwardHints ..> EXT_NN : "ParamOverlayResolver /\nPathRegistry / NodePathId"
+InitRuleSet ..> EXT_NN : "PathGlobMatcher /\nCanonicalPath / ParamDescriptor"
+PrecisionScope ..> EXT_SCHEMA : "FiveAxisNumericPolicy (12B)\nExecutionContext (32B)"
+ForwardHints ..> EXT_COMPUTE : "PrngKeyHandle (28B)\nderive_op_prng()"
+StatelessParamInitializer ..> EXT_COMPUTE : "DOMAIN_INIT /\nBufferRole::Param"
+StatelessParamInitializer o-- EXT_TENSOR : "StatelessRngFactory /\nTensorFactory / 101 QR"
+
+legend bottom
+  **Class 108 Invariants (crates/synop-nn/src/module/hints_and_init.rs — 11 Concrete Types · P6-R3 / D3 · ADR-002 / ADR-003 / CA-04)**
+  • **Zero Global / TLS State**: ForwardHints is an immutable 128B Copy value payload replacing TLS autocast, global sdpa_kernel, ParallelStyle hooks,
+    and ambient RNG; all stochastic layers derive keys strictly via hints.derive_op_prng(domain, salt)?.
+  • **013::FiveAxisNumericPolicy SSOT & Fixed Layouts**: PrecisionScope (20B repr(C)) enforces GUARD_FP32_COORD_REQUIRED so mixed-precision scopes never
+    downcast pinned coord tensors; SdpaPolicy (12B), CheckpointBoundary (8B), and InitScheme (24B) are all zero-implicit-padding Copy types.
+  • **Cross-Rank Deterministic Initialization**: StatelessParamInitializer folds canonical_path.hash64() into PrngKeyHandle::DOMAIN_INIT (sharing
+    Tensor::cow_clone across AliasGroupTable members) with optional 101::ExactDecompositionEngine QR for InitScheme::Orthogonal.
+endlegend
+
+@enduml

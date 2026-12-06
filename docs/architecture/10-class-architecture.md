@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **105 / 206 Complete (Parts 1–5 `001`–`105` 100% Complete & Visually Verified · Full Compute Core: Foundation + L0 `synop-hal` + L1 `synop-compute` + L2 `synop-tensor` 100% Complete · Next: Part 6 `106`–`121`)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–5 `001`–`105` Complete)** → State/Activity (2)
+> **Status**: **121 / 206 Complete (Parts 1–6 `001`–`121` 100% Complete & Visually Verified · Full Compute Core + L3a `synop-nn::{state, module}` 100% Complete · Next: Part 7 `122`–`141`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–6 `001`–`121` Complete)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -64,12 +64,12 @@
 | **Part 3** | L0 HAL Part 2 (`synop-hal::{core, sync, registry, accel, coll}`) | `051`–`071` | 21 | 200 | ✅ `21/21` 완료 (100%) |
 | **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 192 | ✅ `20/20` 완료 (100%) |
 | **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | ✅ `14/14` 완료 (100%) |
-| **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | 다음 예정 |
-| **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | 대기 |
+| **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | ✅ `16/16` 완료 (100%) |
+| **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | 다음 예정 |
 | **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 대기 |
 | **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 대기 |
 | **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`105/206` 완료 (Parts 1–5 100%)** |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`121/206` 완료 (Parts 1–6 100%)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -201,26 +201,26 @@
 | **104** | [`104-tensor-equivariant-e3-se3`](diagrams/06-class/puml/104-tensor-equivariant-e3-se3.puml) ([PNG](diagrams/06-class/rendered/104-tensor-equivariant-e3-se3.png)) | `crates/synop-tensor/src/equivariant.rs` | 10 | ✅ 완료 |
 | **105** | [`105-tensor-spectral-fft-and-plan-cache`](diagrams/06-class/puml/105-tensor-spectral-fft-and-plan-cache.puml) ([PNG](diagrams/06-class/rendered/105-tensor-spectral-fft-and-plan-cache.png)) | `crates/synop-tensor/src/spectral.rs` | 9 | ✅ 완료 |
 
-### Part 6 — L3a `synop-nn::{state, module}` (`106`–`121`, 16장)
+### Part 6 — L3a `synop-nn::{state, module}` (`106`–`121`, 16장 · 166타입 — ✅ 100% Complete)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **106** | `106-nn-module-core` | `crates/synop-nn/src/module/core.rs` | 9 | 예정 |
-| **107** | `107-nn-path-registry` | `crates/synop-nn/src/module/path_registry.rs` | 11 | 예정 |
-| **108** | `108-nn-hints-and-init` | `crates/synop-nn/src/module/hints_and_init.rs` | 11 | 예정 |
-| **109** | `109-nn-state-slots` | `crates/synop-nn/src/state/slots.rs` | 11 | 예정 |
-| **110** | `110-nn-linear-and-embed` | `crates/synop-nn/src/module/linear_and_embed.rs` | 11 | 예정 |
-| **111** | `111-nn-norm` | `crates/synop-nn/src/module/norm.rs` | 9 | 예정 |
-| **112** | `112-nn-activation-and-dropout` | `crates/synop-nn/src/module/activation_and_dropout.rs` | 11 | 예정 |
-| **113** | `113-nn-conv-and-pool` | `crates/synop-nn/src/module/conv_and_pool.rs` | 11 | 예정 |
-| **114** | `114-nn-attention` | `crates/synop-nn/src/module/attention.rs` | 11 | 예정 |
-| **115** | `115-nn-moe` | `crates/synop-nn/src/module/moe.rs` | 10 | 예정 |
-| **116** | `116-nn-ssm-and-rnn` | `crates/synop-nn/src/module/ssm_and_rnn.rs` | 10 | 예정 |
-| **117** | `117-nn-snn` | `crates/synop-nn/src/module/snn.rs` | 10 | 예정 |
-| **118** | `118-nn-gnn-and-3d` | `crates/synop-nn/src/module/gnn_and_3d.rs` | 11 | 예정 |
-| **119** | `119-nn-deform-equivariant-spectral` | `crates/synop-nn/src/module/deform_equivariant_spectral.rs` | 11 | 예정 |
-| **120** | `120-nn-losses-probabilistic` | `crates/synop-nn/src/module/losses/probabilistic.rs` | 9 | 예정 |
-| **121** | `121-nn-losses-metric-and-seq` | `crates/synop-nn/src/module/losses/metric_and_seq.rs` | 9 | 예정 |
+| **106** | [`106-nn-module-core`](diagrams/06-class/puml/106-nn-module-core.puml) ([PNG](diagrams/06-class/rendered/106-nn-module-core.png)) | `crates/synop-nn/src/module/core.rs` | 10 | ✅ 완료 |
+| **107** | [`107-nn-path-registry`](diagrams/06-class/puml/107-nn-path-registry.puml) ([PNG](diagrams/06-class/rendered/107-nn-path-registry.png)) | `crates/synop-nn/src/module/path_registry.rs` | 11 | ✅ 완료 |
+| **108** | [`108-nn-hints-and-init`](diagrams/06-class/puml/108-nn-hints-and-init.puml) ([PNG](diagrams/06-class/rendered/108-nn-hints-and-init.png)) | `crates/synop-nn/src/module/hints_and_init.rs` | 11 | ✅ 완료 |
+| **109** | [`109-nn-state-slots`](diagrams/06-class/puml/109-nn-state-slots.puml) ([PNG](diagrams/06-class/rendered/109-nn-state-slots.png)) | `crates/synop-nn/src/state/slots.rs` | 11 | ✅ 완료 |
+| **110** | [`110-nn-linear-and-embed`](diagrams/06-class/puml/110-nn-linear-and-embed.puml) ([PNG](diagrams/06-class/rendered/110-nn-linear-and-embed.png)) | `crates/synop-nn/src/module/linear_and_embed.rs` | 11 | ✅ 완료 |
+| **111** | [`111-nn-norm`](diagrams/06-class/puml/111-nn-norm.puml) ([PNG](diagrams/06-class/rendered/111-nn-norm.png)) | `crates/synop-nn/src/module/norm.rs` | 9 | ✅ 완료 |
+| **112** | [`112-nn-activation-and-dropout`](diagrams/06-class/puml/112-nn-activation-and-dropout.puml) ([PNG](diagrams/06-class/rendered/112-nn-activation-and-dropout.png)) | `crates/synop-nn/src/module/activation_and_dropout.rs` | 11 | ✅ 완료 |
+| **113** | [`113-nn-conv-and-pool`](diagrams/06-class/puml/113-nn-conv-and-pool.puml) ([PNG](diagrams/06-class/rendered/113-nn-conv-and-pool.png)) | `crates/synop-nn/src/module/conv_and_pool.rs` | 11 | ✅ 완료 |
+| **114** | [`114-nn-attention`](diagrams/06-class/puml/114-nn-attention.puml) ([PNG](diagrams/06-class/rendered/114-nn-attention.png)) | `crates/synop-nn/src/module/attention.rs` | 11 | ✅ 완료 |
+| **115** | [`115-nn-moe`](diagrams/06-class/puml/115-nn-moe.puml) ([PNG](diagrams/06-class/rendered/115-nn-moe.png)) | `crates/synop-nn/src/module/moe.rs` | 10 | ✅ 완료 |
+| **116** | [`116-nn-ssm-and-rnn`](diagrams/06-class/puml/116-nn-ssm-and-rnn.puml) ([PNG](diagrams/06-class/rendered/116-nn-ssm-and-rnn.png)) | `crates/synop-nn/src/module/ssm_and_rnn.rs` | 10 | ✅ 완료 |
+| **117** | [`117-nn-snn`](diagrams/06-class/puml/117-nn-snn.puml) ([PNG](diagrams/06-class/rendered/117-nn-snn.png)) | `crates/synop-nn/src/module/snn.rs` | 10 | ✅ 완료 |
+| **118** | [`118-nn-gnn-and-3d`](diagrams/06-class/puml/118-nn-gnn-and-3d.puml) ([PNG](diagrams/06-class/rendered/118-nn-gnn-and-3d.png)) | `crates/synop-nn/src/module/gnn_and_3d.rs` | 11 | ✅ 완료 |
+| **119** | [`119-nn-deform-equivariant-spectral`](diagrams/06-class/puml/119-nn-deform-equivariant-spectral.puml) ([PNG](diagrams/06-class/rendered/119-nn-deform-equivariant-spectral.png)) | `crates/synop-nn/src/module/deform_equivariant_spectral.rs` | 11 | ✅ 완료 |
+| **120** | [`120-nn-losses-probabilistic`](diagrams/06-class/puml/120-nn-losses-probabilistic.puml) ([PNG](diagrams/06-class/rendered/120-nn-losses-probabilistic.png)) | `crates/synop-nn/src/module/losses/probabilistic.rs` | 9 | ✅ 완료 |
+| **121** | [`121-nn-losses-metric-and-seq`](diagrams/06-class/puml/121-nn-losses-metric-and-seq.puml) ([PNG](diagrams/06-class/rendered/121-nn-losses-metric-and-seq.png)) | `crates/synop-nn/src/module/losses/metric_and_seq.rs` | 9 | ✅ 완료 |
 
 ### Part 7 — L3a `synop-nn::{autograd, jit}` (`122`–`141`, 20장)
 
@@ -386,11 +386,25 @@
   - `core.rs`(`092`, 리프 SSOT): `LayoutFlags(1B, bit4=CONJUGATE, bit5=NEGATED)` · `80B union ShapeStridesStorage` · 정확 `88B #[repr(C)] InlineShapeStrides` · 정확 `120B <= 128B #[repr(C)] TensorMeta`(L3a Autograd/`PathId`/`PyObjectSlot`/`SymDim` **0B**) · 박싱 `QuantLayoutDescriptor`(논리 `(M, K)` + `Option<TensorStorageRef>` 스케일) · `OnceLock<BufferHandle>` 지연 실체화 `TensorInner` · `8B cow_clone` `Tensor` 및 평탄 `TensorError`(`093`–`105` 로컬 `From`)를 고정하였다.
   - `exec.rs`(`093`) · `factories.rs`(`094`) · `view.rs`(`095`): `TensorExecutor` · `64B EvalReceipt` · `TransferTicket` · 순수 Rust `24B Copy CastPolicy`(비-`repr(C)` `002::RoundingMode` 정합) · `ShardedTensorView` · 0-TLS `!Send+!Sync ExecutionContextGuard`, 25-dtype `HostScalarElement` · 0-전역상태 `StatelessRngFactory` · `EDEL`+64b `MappedFile` `ZeroCopyHostImporter`, 그리고 0-복사 `ViewEngine` · `G1-Q1 BlockAlignmentGuard` `QuantViewGuard` · `ContiguousGuard`(`NC11` · SDPA `0→i64::MAX` · GQA 무복사)를 완결하였다.
 - **`crates/synop-tensor/src/{indexing, ops/elementwise, ops/reduce_scan}.rs` (`096`–`098`, 3장 · 27타입, 0 무음 호스트 동기화, 0 CUB/Thrust)**:
-  - `indexing.rs`(`096`): `IndexSpec` · `DataDepIndexResult`(`073::DataDepShapeGuard` + `EvalBarrierReason::DataDepShape` 강제) · `GatherScatterOps` · 3DGS `DeviceResidentTileBins`를 고정하였다.
-  - `ops/elementwise.rs`(`097`) · `ops/reduce_scan.rs`(`098`): `ElementwiseOps` · `BitPackedOps`(`005` tail_mask 패딩 0-클리어) · `QuantizeOps`(`009::QuantCodecPair` 대칭 스케일) · `ActivationOps`, `128B ReducePlan` · 온라인 FP32 `ReductionOps` · 순수 Rust 0-CUB `ScanSortOps`/`ScanSortResult` · 0-NN 3-모드 `TemporalScanOps`를 완결하였다.
+  - `indexing.rs`(`096`): `IndexSpec` · `DataDepIndexResult`(`073::DataDepShapeGuard` + `EvalBarrierReason::DataDepShape` 강제) · `TensorIndexingOps` · 3DGS `DeviceResidentTileBins`를 고정하였다.
+  - `ops/elementwise.rs`(`097`) · `ops/reduce_scan.rs`(`098`): `ElementwiseOps` · `BitPackedOps`(`005` tail_mask 패딩 0-클리어) · `QuantizeOps`(`009::QuantCodecPair` 대칭 스케일) · `ActivationOps`, `128B ReducePlan` · 온라인 FP32 `ReduceScanOps` · 순수 Rust 0-CUB `ScanSortOps`/`ScanSortResult` · 0-NN 3-모드 `TemporalScanOps`를 완결하였다.
 - **`crates/synop-tensor/src/{blas/dense, blas/scaled, linalg/exact}.rs` (`099`–`101`, 3장 · 27타입, Gate 0 DIP #1 `LinearOperator`, 0 정적 벤더 솔버 링크)**:
-  - `blas/dense.rs`(`099`) · `blas/scaled.rs`(`100`): `DenseBlasEngine`(`056::BlasCapability`) · `u128` 포화 DP `EinsumPathOptimizer` · `40B EinsumContractionStep`, 그리고 `017::ScalingType` 재수출 · 무음 FP32 역양자화 하드 차단 `ScaledBlasEngine` · Q3 16B 정렬 위트니스 `GroupedMm16BPreValidator`를 고정하였다.
+  - `blas/dense.rs`(`099`) · `blas/scaled.rs`(`100`): `DenseBlasOps`(`056::BlasCapability`) · `u128` 포화 DP `EinsumPathOptimizer` · `40B EinsumContractionStep`, 그리고 `017::ScalingType` 재수출 · 무음 FP32 역양자화 하드 차단 `ScaledBlasEngine` · Q3 16B 정렬 위트니스 `GroupedMm16BPreValidator`를 고정하였다.
   - `linalg/exact.rs`(`101`): Gate 0 §2.2 #1 `0 E0191` 행렬 비생성 DIP **`LinearOperator`**(`shape() -> (usize, usize)`, `matvec`/`rmatvec -> Result<Tensor, TensorError>`, 2D 기본 `matmat`/`rmatmat` 위임) · 0-스톨 디바이스 `I32` `AsyncLinalgInfo` · `>= 2^24` 포함 `+1 ULP` `LapackWorkspaceQuery(32B)` · `LinalgWorkspaceSlab`(`086::OomRecoveryHook` **prio 24**) · 동적 `cusolverDn`/`rocsolver` `ExactDecompositionEngine`(`_solver_libs` 최후 필드 RFC 1857) · `LinalgError`를 완결하였다.
 - **`crates/synop-tensor/src/{linalg/spectral, sparse, equivariant, spectral}.rs` (`102`–`105`, 4장 · 39타입, `G1-Q3` 독립 L2 과학계산·그래프·등변·스펙트럴)**:
   - `linalg/spectral.rs`(`102`): `G1-Q3` 0-`synop-nn` `RandomizedSpectralEngine`(HMT SVD · Hutch++ · Lanczos/MP ESD) · `MatrixGeometryMetrics` · `SpectralSketchOp`를 고정하였다.
-  - `sparse.rs`(`103`) · `equivariant.rs`(`104`) · `spectral.rs`(`105`): 0B 중복 이중 CSR/CSC `GraphTopology` · `GraphLaplacianOp`(`impl 101::LinearOperator`) · `VoxelRulebook` · `FP32_COORD_REQUIRED` `SpatialIndexOps`, `2B Irrep`(`Parity: i8`) · `.rodata` `41/729` `SparseCgTable` · 1차+2차 보존력 이중 역전파 `SegmentedTensorProduct` · FP32 `SphericalHarmonicsOp`, 그리고 `48B FftPlanKey` · `SpectralPlanCache`(`086::OomRecoveryHook` **prio 32**, 통합 L1+L2 우선순위 사다리 `16→24→32→64`) · 하드 `F32↔C64`/`F64↔C128` `SpectralFftEngine` · `FnoSpectralOps` · `WirtingerAdjointPlan`을 완결하였다.
+  - `sparse.rs`(`103`) · `equivariant.rs`(`104`) · `spectral.rs`(`105`): 0B 중복 이중 CSR/CSC `GraphTopology` · `SparseMatMulOps`(0-`[|E|,d]` `gSDDMM+gSpMM`) · `SparseVoxelGrid`/`VoxelRulebook` · `FP32_COORD_REQUIRED` `SpatialIndexOps`, `2B Irrep`(`Parity: i8`) · `.rodata` `41/729` `SparseCgTable` · 1차+2차 보존력 이중 역전파 `SegmentedTensorProduct` · FP32 `SphericalHarmonicsEngine`/`SphericalHarmonicsSpec`, 그리고 `48B FftPlanKey` · `SpectralPlanCache`(`086::OomRecoveryHook` **prio 32**, 통합 L1+L2 우선순위 사다리 `16→24→32→64`) · 하드 `F32↔C64`/`F64↔C128` `SpectralFftEngine` · `FnoSpectralTruncator` · `WirtingerGradSpec`를 완결하였다.
+
+### §5.6 Part 6 — L3a `synop-nn::{state, module}` (`106`–`121`, 16장 · 166타입 — ✅ 100% Complete)
+- **`crates/synop-nn/src/{module/{core, path_registry, hints_and_init}, state/slots}.rs` (`106`–`109`, 4장 · 43타입, 4종 `0 E0191` 트레이트, `GATE-01/02`, `INV-5`)**:
+  - `module/core.rs`(`106`): 연관 타입 0개 구조 트레이트 **`Module`** + 단일 텐서 순전파 **`UnaryModule: Module`** 분리(`0 E0191` 동적 디스패치 · `Sequential`/`ResidualBlock`의 `Box<dyn UnaryModule>` 완결) · Gate 0 §2.2 #1 단방향 DIP **`ParamOverlayResolver`**(`resolve_param` ← L4 `AdapterBank`/`ParamTransform`) · `48B Parameter`(1회 CAS `bound_path_id`, 0B 훅 컨테이너, R6 STE·FP32 좌표 핀 가드) · 전 23개 상위 L1/L2 에러 `From` 통합 비순환 `NnError`를 고정하였다.
+  - `module/path_registry.rs`(`107`) · `hints_and_init.rs`(`108`) · `state/slots.rs`(`109`): `011::PathId` 상위 2비트 4대역 분할(`0b00=NodePathId(ROOT=1)` · `0b01=ParamPathId` · `0b10=GradPathId` O(1) 비트 스왑 · `0b11=StateSlotId`) · 2단계 불변 `PathRegistry` · 무-정규식 `PathGlobMatcher` · O(1) `AliasGroupTable` · `120B ParamDescriptor`/`128B RuntimeBufferSlotDecl` 물리 격리, 정확 `128B Copy ForwardHints<'a>`(`ExecMode`+`013::ExecutionMode` 동시 수용, 0 TLS `autocast`, 0 전역 `sdpa_kernel`, `20B PrecisionScope` · `12B SdpaPolicy`) · `074` 도메인 분리 `StatelessParamInitializer`, 그리고 8-variant `StateSlotKind`(`AuxBuffer` 포함) · 순수 외부 `SpikingStateSlot`/`SsmRecurrentState`/`Fp8AmaxHistory`/`RunningNormStats`/`RopeCacheSlot` · 안전한 `Tensor` 보유 `PagedBlockMaskView`(0 `.item()` 동기화) · CoW `StateSlotMap`을 완결하였다.
+- **`crates/synop-nn/src/module/{linear_and_embed, norm, activation_and_dropout, conv_and_pool}.rs` (`110`–`113`, 4장 · 42타입, 0 양자화 클래스 복제, 순수 함수형 상태)**:
+  - `linear_and_embed.rs`(`110`): `HardwareSwizzleLayout` 은닉 `LogicalBlockQuantSpec` + 단일 `StorageFormat`-파라미터화 `Linear`(`resolve_effective_weight`/`forward_chunk` 공유) · 단일 패스 `DualAxisQuantizeOp` · `109::RopeLayout` `RotaryEmbedding` · `027`/`090` DLRM 3계층 `FusedRaggedEmbedding`을 고정하였다.
+  - `norm.rs`(`111`) · `activation_and_dropout.rs`(`112`) · `conv_and_pool.rs`(`113`): `20B NormConfig` · 순수 함수형 `015::BatchNormPure`+Chan Welford `BatchNorm`/`SyncBatchNorm`(명시 `CollectiveGroupId`) · `QkNorm` · DiT `AdaLayerNormZero`, `014::ActivationAttrs` 1:1 `Activation`/`GatedMlp` · FP32 온라인 `Softmax`/`LogSoftmax` · 무상태 Philox `074::DropoutMaskPlan` 32× `BitPacked1`/시드-온리 드롭아웃 4종, 그리고 `72B ConvConfigNd` · `019::PadMode` 무중복 별칭 · SSM 연동 `Conv1d::forward_causal_stateful` · I64 argmax 풀링 · `0B UnfoldFoldOps`를 완결하였다.
+- **`crates/synop-nn/src/module/{attention, moe, ssm_and_rnn, snn}.rs` (`114`–`117`, 4장 · 41타입, FlexAttention · Q3 MoE · 3-모드 SSM/RNN · 순수 함수형 SNN)**:
+  - `attention.rs`(`114`) · `moe.rs`(`115`): `64B AttentionConfig`(MHA/GQA/MQA/DeepSeek MLA) · 1급 `011::RegionId` `FlexAttentionMod`(0 클로저 리플렉션) · `075` BCSR+Q전치+결정론적 `dq_write_order` `BlockMaskSpec` · 통합 자연로그(`ln`) F32 LSE `AttentionAuxOutput` · 0 L5 의존 `KvCacheInputView`, 그리고 `098::ScanSortOps` 0-CUB `DroplessTokenPermuter` · `090::AllToAllSplitSpec` 선형 SSA EP `TokenDispatcher` · `100::GroupedMm16BPreValidator` Q3 16B 사전 검증 `GroupedExpertFfn` · 순수 값 `MoeAuxLossTerms`를 완결하였다.
+  - `ssm_and_rnn.rs`(`116`) · `snn.rs`(`117`): `48B SsmBlockConfig` · `0 E0191 SequenceRecurrence` · Mode 2 `128×64` `Mamba2SsdBlock`/`GatedDeltaNetBlock`/`Rwkv7Block`/`TttLayer` + Mode 1 Revolve `Lstm`/`Gru`/`RnnCell` + `BidirectionalWrapper<M>`, 그리고 `0 E0191 SpikingNeuron` · 순수 `&SpikingStateSlot`(0 `self.v`) · `023::SpikeResetMode` 무중복 재수출 `ResetMechanism` · Add-Only CTZ `SpikeLinear`/`SpikeConv2d` · `025` Revolve+Part 7 `128` `e-prop`/`OTTT` 훅 `SpikingSequenceUnroller<N>` · `20B RateLatencyEncoder`를 완결하였다.
+- **`crates/synop-nn/src/module/{gnn_and_3d, deform_equivariant_spectral, losses/probabilistic, losses/metric_and_seq}.rs` (`118`–`121`, 4장 · 40타입, GNN/3D · 변형/등변/스펙트럴 · 전 손실군)**:
+  - `gnn_and_3d.rs`(`118`) · `deform_equivariant_spectral.rs`(`119`): `0 E0191 MessagePassing`(0B `[|E|,d]` `gSDDMM+gSpMM` 퓨전) · `HeteroConv` 그룹화 SGMV · `103::VoxelRulebook` `implicit_sparse_gemm` · `FP32_COORD_REQUIRED` `PointNetSetAbstraction`, 그리고 `32B DeformConfig` Zero-`im2col` `DeformConv2d/3d`·`MsDeformAttn`(`offset_proj` `fp32_coord_pinned=true` 경로 분리) · `104` 41/729 `.rodata` CG 보존력 이중 역전파 `Equivariant*` 4종 · `16B SpectralFilterConfig` `F32↔C64`/`F64↔C128` `SpectralConvNd` · `HyenaLongConv`를 완결하였다.
+  - `losses/{probabilistic, metric_and_seq}.rs`(`120`–`121`): 단일 소유 O(`B_chunk*V`) `ChunkedLinearCrossEntropy`(`110::Linear::{resolve_effective_weight, forward_chunk}` 공유, 0 `[B*S,V]` HBM) · `109::AuxBuffer` 비학습 가중치 격리 · 8종 `#[repr(C)] Copy` 손실(8B–32B, 0 암묵 패딩) · 선형 SSA `090::AllGather` `InfoNceContrastiveLoss` · 순수 Rust FP32 필수 `098::TemporalScanOps::dp_scan` `CtcLoss`/`RnnTLoss`(0 cuDNN/warp-transducer)를 완결하였다.

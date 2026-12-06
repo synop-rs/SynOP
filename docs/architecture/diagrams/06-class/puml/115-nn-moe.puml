@@ -1,0 +1,228 @@
+@startuml SynOP_Class_115_Nn_Moe
+title SynOP Class 115 — crates/synop-nn/src/module/moe.rs (Dropless Zero-CUB MoE, Linear SSA EP AllToAll, Q3 16B Pre-Validated GroupedExpertFfn & SharedExpertBranch)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/moe.rs (EXACT 10 Concrete Types · L3a synop-nn · P6-R1/R2/R3/R4/R9 · 0 CUB · Q3 16B Pre-Validator)" #ECFDF5;line:059669 {
+
+  ' Row 1: Top-Level Layer, Config & Layout Enum (3)
+  class MoeLayer <<rust, module, Clone, impl 106::Module, End-to-End Pure Functional MoE>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: MoeConfig
+    -router: TopKRouter
+    -dispatcher: TokenDispatcher
+    -experts: GroupedExpertFfn
+    -shared_experts: Option<SharedExpertBranch>
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: MoeConfig, router: TopKRouter,\n    dispatcher: TokenDispatcher, experts: GroupedExpertFfn,\n    shared_experts: Option<SharedExpertBranch>): Result<Self, NnError>
+    +forward_moe(&self, hidden: &Tensor, host_offsets_i32: Option<&#38;[i32]>,\n    ep_splits: Option<&#38;AllToAllSplitSpec>, state: &StateSlotMap,\n    scaled_blas: &ScaledBlasEngine, comm_rt: Option<&#38;CollectiveSsaRuntime>,\n    hints: &ForwardHints<'_>): Result<(Tensor, MoeAuxLossTerms), NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const config(&self): &MoeConfig | const router(&self): &TopKRouter
+    +const dispatcher(&self): &TokenDispatcher | const experts(&self): &GroupedExpertFfn
+    +shared_experts(&self): Option<&#38;SharedExpertBranch>
+  }
+
+  class MoeConfig <<rust, value, Copy, Clone, Canon Eq + Hash, 0 HardwareSwizzle Leak>> #DBEAFE;line:2563EB {
+    +{static} SCORE_SOFTMAX: u8 = 0 | SCORE_SIGMOID: u8 = 1
+    +num_routed_experts: u32 | num_shared_experts: u32
+    +top_k: u16 | ep_world_size: u16
+    +d_model: u32 | expert_hidden_dim: u32 | shared_hidden_dim: u32
+    +capacity_factor: f32  [le 0.0 => dropless; gt 0.0 => bounded]
+    +router_jitter_noise: f32 | load_balance_alpha: f32 | router_z_loss_alpha: f32
+    +ep_layout: EpRoutingLayout  [1B] | scoring_fn: u8
+    +align_16b_pad: bool | norm_topk_prob: bool
+    +use_aux_loss_free_bias: bool | use_swiglu: bool
+    +quant_spec: Option<LogicalBlockQuantSpec>  [110 logical policy only]
+    --
+    +{static} dropless_ep(num_routed: u32, num_shared: u32, top_k: u16,\n    ep_world_size: u16, d_model: u32, expert_hidden_dim: u32): Self
+    +const local_experts_per_rank(&self): u32
+    +const effective_shared_hidden_dim(&self): u32
+    +const is_dropless(&self): bool
+    +validate(&self): Result<(), NnError>  [ep_world_size | E, K % 16]
+  }
+
+  enum EpRoutingLayout <<rust, enum, repr(u8), Copy, EXACT 1B, align(1), Eq, Hash>> #EDE9FE;line:7C3AED {
+    Flat = 0
+    ExpertMajor = 1
+    --
+    +const is_expert_major(self): bool
+  }
+
+  ' Row 2: Core Pipeline Stages (3)
+  class TopKRouter <<rust, module, Clone, impl 106::Module, FP32 Gate + AuxBuffer Bias>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: MoeConfig
+    -gate: Linear  [110::Linear d_model to E, FP32 scoring]
+    -aux_free_bias_slot: Option<RuntimeBufferSlotDecl>  [109::AuxBuffer, P6-R4]
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: MoeConfig,\n    gate: Linear): Result<Self, NnError>
+    +route(&self, hidden: &Tensor, bias_state: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<RoutingDecision, NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const config(&self): &MoeConfig
+    +aux_free_bias_slot(&self): Option<&#38;RuntimeBufferSlotDecl>
+    .. Unified PRNG (P6-R3): hints.derive_op_prng() ..
+  }
+
+  class TokenDispatcher <<rust, struct, Clone, Local Permute or Linear SSA EP AllToAll>> #CCFBF1;line:0D9488 {
+    +ep_layout: EpRoutingLayout
+    +ep_world_size: u16 | local_ep_rank: u16 | experts_per_rank: u32
+    +align_16b_pad: bool
+    +ep_mesh_id: Option<DeviceMeshId>  [088, Some iff ep_world_size > 1]
+    +ep_subgroup_key: Option<MeshSubgroupKey>  [088]
+    --
+    +{static} local_only(num_experts: u32, ep_layout: EpRoutingLayout,\n    align_16b_pad: bool): Self
+    +{static} expert_parallel(num_experts: u32, ep_world_size: u16, local_ep_rank: u16,\n    ep_layout: EpRoutingLayout, align_16b_pad: bool, ep_mesh_id: DeviceMeshId,\n    ep_subgroup_key: MeshSubgroupKey): Result<Self, NnError>
+    +build_ep_split_spec(&self, send_counts: Box<[u64]>, recv_counts: Box<[u64]>,\n    dtype: ScalarDType): Result<AllToAllSplitSpec, NnError>  [align = 16]
+    +dispatch_tokens(&self, hidden: &Tensor, decision: &RoutingDecision,\n    ep_splits: Option<&#38;AllToAllSplitSpec>, comm_rt: Option<&#38;CollectiveSsaRuntime>,\n    hints: &ForwardHints<'_>): Result<(Tensor, RaggedLayoutMeta, Option<AsyncCommTokenId>), NnError>
+    +combine_tokens(&self, local_expert_out: &Tensor, decision: &RoutingDecision,\n    dispatch_splits: Option<&#38;AllToAllSplitSpec>, comm_rt: Option<&#38;CollectiveSsaRuntime>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +const is_distributed_ep(&self): bool
+  }
+
+  class GroupedExpertFfn <<rust, module, Clone, impl 106::Module, Single-Launch Q3 16B Gate>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -local_expert_count: u32 | d_model: u32 | expert_hidden_dim: u32
+    -use_swiglu: bool
+    -quant_spec: Option<LogicalBlockQuantSpec>  [110 to ScalingRecipe, P6-R9]
+    -w_gate_up: Parameter  [shape (E_local, d_model, 2*H or H)]
+    -w_down: Parameter  [shape (E_local, H, d_model)]
+    -gate_up_bias: Option<Parameter> | down_bias: Option<Parameter>
+    --
+    +{static} new(node_path_id: Option<NodePathId>, local_expert_count: u32, d_model: u32,\n    expert_hidden_dim: u32, use_swiglu: bool, quant_spec: Option<LogicalBlockQuantSpec>,\n    w_gate_up: Parameter, w_down: Parameter, gate_up_bias: Option<Parameter>,\n    down_bias: Option<Parameter>): Result<Self, NnError>
+    +pre_validate_plans(&self, dispatched_tokens: &Tensor, ragged: &RaggedLayoutMeta,\n    host_offsets_i32: Option<&#38;[i32]>, act_scales: Option<&#38;[&Tensor]>,\n    hints: &ForwardHints<'_>, blas_cap: Option<&#38;dyn BlasCapability>)\n    : Result<(GroupedMmPlan, GroupedMmPlan), NnError>
+    +forward_grouped(&self, dispatched_tokens: &Tensor, ragged: &RaggedLayoutMeta,\n    host_offsets_i32: Option<&#38;[i32]>, act_scales: Option<&#38;[&Tensor]>,\n    scaled_blas: &ScaledBlasEngine, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +const local_expert_count(&self): u32 | const quant_spec(&self): Option<LogicalBlockQuantSpec>
+  }
+
+  ' Row 3: Permuter, Routing Contract & Shared Branch (3)
+  class DroplessTokenPermuter <<rust, service, ZST 0B, Copy, Default, 098::ScanSortOps 0-CUB>> #CCFBF1;line:0D9488 {
+    .. Zero-Sync Radix Sort + Exclusive Scan + 16-Token Group Pad ..
+    +{static} build_permutation(expert_indices: &Tensor, num_experts: u32,\n    align_16b_pad: bool, capacity_factor: f32, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Tensor, Tensor, RaggedLayoutMeta, Option<Tensor>), NnError>
+    +{static} permute_tokens(hidden: &Tensor, token_perm: &Tensor,\n    padded_total_slots: Option<u64>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +{static} unpermute_and_combine(expert_out: &Tensor, unperm_inv: &Tensor,\n    expert_weights: &Tensor, top_k: u16, num_tokens: u64,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. Sets FLAG_OFFSETS_VALIDATED on 075::RaggedLayoutMeta for Q3 ..
+  }
+
+  class RoutingDecision <<rust, struct, Clone, Immutable Router-to-Dispatch Contract>> #DBEAFE;line:2563EB {
+    +expert_indices: Tensor  [shape (num_tokens, top_k), I32/U16]
+    +expert_weights: Tensor  [shape (num_tokens, top_k), F32 / compute dtype]
+    +ragged_offsets: RaggedLayoutMeta  [075 96B: group_align_multiple=16]
+    +ragged_offsets_tensor: Tensor  [shape (E), I32 device-resident end offsets]
+    +token_perm: Tensor  [shape (slots), I32 gather permutation]
+    +unperm_inv: Tensor  [shape (slots), I32 scatter/combine inverse]
+    +ep_layout: EpRoutingLayout
+    +padded_slot_count: Option<u64>  [Some when align_16b_pad]
+    +aux_terms: MoeAuxLossTerms
+    --
+    +num_routed_slots(&self): Result<u64, NnError>
+    +const is_16b_group_aligned(&self): bool
+    +validate_offsets_contract(&self): Result<(), NnError>  [100::GroupedMm16BPreValidator]
+  }
+
+  class SharedExpertBranch <<rust, module, Clone, impl 106::Module + UnaryModule (P6-R1)>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -gate_up_proj: Linear  [110::Linear]
+    -down_proj: Linear  [110::Linear]
+    -shared_gate: Option<Linear>  [optional sigmoid scalar gate]
+    -use_swiglu: bool
+    --
+    +{static} new(node_path_id: Option<NodePathId>, gate_up_proj: Linear, down_proj: Linear,\n    shared_gate: Option<Linear>, use_swiglu: bool): Result<Self, NnError>
+    +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_shared(&self, hidden: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Comm-Overlappable with EP AllToAll ..
+  }
+
+  ' Row 4: Aux Metrics & Reconciled Note (1 + note)
+  class MoeAuxLossTerms <<rust, struct, Clone, Pure Functional Metrics, 0 Host .item() Stall>> #EDE9FE;line:7C3AED {
+    +load_balance_loss: Tensor  [scalar Dense F32]
+    +router_z_loss: Tensor  [scalar Dense F32]
+    +dropped_token_ratio: Option<Tensor>  [None iff dropless]
+    +expert_token_counts: Tensor  [shape (E), I32/I64 device-resident histogram]
+    --
+    +weighted_total(&self, load_balance_alpha: f32, router_z_loss_alpha: f32,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +const is_dropless(&self): bool
+  }
+
+  note as N_MOE
+    **Reconciled Contracts (P6-R1 / P6-R3 / P6-R4 / P6-R9)**
+    • **UnaryModule (P6-R1)**: SharedExpertBranch implements 106::Module + 106::UnaryModule;
+      TopKRouter, GroupedExpertFfn, and MoeLayer implement 106::Module + domain methods.
+    • **Aux-Loss-Free Bias Slot (P6-R4)**: TopKRouter::aux_free_bias_slot binds to
+      109::StateSlotKind::AuxBuffer inside StateSlotMap (keyed by StateSlotId; read-only in L3a,
+      updated strictly in L6; 0 side-effect mutation).
+    • **Q3 16B Gate & ScalingRecipe (P6-R9)**: GroupedExpertFfn translates quant_spec via
+      110::LogicalBlockQuantSpec::to_scaling_recipe(out_dtype, epilogue, transpose_b) and obtains
+      private-witness 100::GroupedMmPlan BEFORE any Tensor Core launch (0 CUDA context poison).
+  end note
+}
+
+class "Intra-Crate L3a Imports (106..110 · Acyclic DAG)\n106::{Module (0 E0191), UnaryModule, Parameter (48B), NnError}\n107::{NodePathId (4B NPO), PathRegistryBuilder, RuntimeBufferSlotDecl (128B)}\n108::ForwardHints (128B Copy + derive_op_prng)\n109::{StateSlotId (4B), StateSlotKind::AuxBuffer, StateSlotMap}\n110::{Linear, LogicalBlockQuantSpec::to_scaling_recipe(out, epi, tb)}" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+
+class "Upstream 4 Direct Cargo Deps (GATE-01 · 0 CUB · 0 L6 Optimizer)\nsynop-dtype: 001::ScalarDType | 002::CANONICAL_QNAN_F32_BITS\nsynop-opschema: 017::{EpilogueKind, GroupedMmAttrs}\nsynop-compute: 074::PrngKeyHandle | 075::RaggedLayoutMeta (96B)\n  088::{DeviceMeshId, MeshSubgroupKey} | synop_compute::hal::056::BlasCapability\n  090::{CollectiveSsaRuntime, AllToAllSplitSpec, AsyncCommTokenId, LinearCollectiveNode}\nsynop-tensor: 092::Tensor | 098::ScanSortOps\n  100::{ScaledBlasEngine, GroupedMm16BPreValidator, GroupedMmPlan, ScalingRecipe}" as EXT_UP <<external, 4 direct deps>> #F8FAFC;line:64748B
+
+' Strict Top-to-Bottom Internal Relationships
+MoeLayer *-right- MoeConfig : "config"
+MoeConfig *-right- EpRoutingLayout : "ep_layout (1B)"
+MoeLayer *-- TopKRouter : "router"
+MoeLayer *-- TokenDispatcher : "dispatcher"
+MoeLayer *-- GroupedExpertFfn : "experts"
+MoeLayer o-- SharedExpertBranch : "Option shared_experts"
+
+TopKRouter ..> DroplessTokenPermuter : "build_permutation"
+TopKRouter ..> RoutingDecision : "route()"
+TokenDispatcher ..> DroplessTokenPermuter : "permute / combine"
+TokenDispatcher ..> RoutingDecision : "reads offsets/perm"
+GroupedExpertFfn ..> RoutingDecision : "16B ragged meta"
+RoutingDecision *-- MoeAuxLossTerms : "aux_terms"
+
+' Clean 3-Column Grid Layout Hints
+MoeLayer -[hidden]right-> MoeConfig
+MoeConfig -[hidden]right-> EpRoutingLayout
+
+MoeLayer -[hidden]down-> TopKRouter
+TopKRouter -[hidden]right-> TokenDispatcher
+TokenDispatcher -[hidden]right-> GroupedExpertFfn
+
+TopKRouter -[hidden]down-> DroplessTokenPermuter
+DroplessTokenPermuter -[hidden]right-> RoutingDecision
+RoutingDecision -[hidden]right-> SharedExpertBranch
+
+DroplessTokenPermuter -[hidden]down-> MoeAuxLossTerms
+MoeAuxLossTerms -[hidden]right-> N_MOE
+
+' Bottom External Tier (strictly below Row 4)
+MoeAuxLossTerms -[hidden]down-> EXT_L3A
+N_MOE -[hidden]down-> EXT_UP
+EXT_L3A -[hidden]right-> EXT_UP
+
+DroplessTokenPermuter ..> EXT_UP : "098::ScanSortOps\n(0 CUB)"
+RoutingDecision ..> EXT_UP : "075 Ragged /\n100 Q3 Validator"
+SharedExpertBranch ..> EXT_L3A : "impl Module + UnaryModule\n110::Linear"
+MoeAuxLossTerms ..> EXT_L3A : "108::ForwardHints\n109::AuxBuffer"
+
+legend bottom
+  **Class 115 Invariants (crates/synop-nn/src/module/moe.rs — EXACT 10 Concrete Types · P6-R1/R2/R3/R4/R9 · Obj 27 / Seq 25)**
+  • **Dropless Zero-CUB & Zero Host Sync**: DroplessTokenPermuter runs 098::ScanSortOps radix_sort_pairs + exclusive_scan + 16-token
+    group padding fully on-device (0 CUB, 0 blocking .item() stalls), setting FLAG_OFFSETS_VALIDATED on 075::RaggedLayoutMeta.
+  • **Mandatory Q3 16B Gate & Logical Quant Encapsulation**: GroupedExpertFfn invokes 100::GroupedMm16BPreValidator::validate_and_plan
+    before every Tensor Core launch (private GroupedMmPlan witness) and translates 110::LogicalBlockQuantSpec via 3-arg to_scaling_recipe.
+  • **Linear SSA EP & Pure Functional Aux Metrics**: TokenDispatcher emits affine 090::AllToAllSplitSpec + AsyncCommTokenId pairs
+    (symmetric transpose_for_backward combine); MoeLayer returns (Tensor, MoeAuxLossTerms) with read-only 109::AuxBuffer router bias.
+endlegend
+
+@enduml

@@ -1,0 +1,302 @@
+@startuml SynOP_Class_110_Nn_Linear_And_Embed
+title SynOP Class 110 — crates/synop-nn/src/module/linear_and_embed.rs (Unified StorageFormat Linear, Dual-Axis Quant, RoPE & DLRM Ragged Embedding)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/linear_and_embed.rs (EXACT 11 Concrete Types · P6-R1/R2/R3/R4/R6/R7/R9/R11/R12 · 0 HardwareSwizzle Leak)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Primary Linear, Embedding & Bilinear Modules (3 types)
+  class Linear <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +in_features: usize | +out_features: usize
+    +weight: Parameter  [out_features x in_features; 0 K/2 leak]
+    +bias: Option<Parameter>  [out_features]
+    +weight_format: StorageFormat  [0 21-class proliferation]
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +amax_slot_decl: Option<RuntimeBufferSlotDecl>  [109::Fp8AmaxHistory]
+    +default_epilogue: EpilogueKind  [017]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new_dense(in_f: usize, out_f: usize, bias: bool, dtype: ScalarDType,\n    device: DeviceHandle, alias_group: Option<AliasGroupId>): Result<Self, NnError>
+    +{static} new_quantized(in_f: usize, out_f: usize, bias: bool,\n    quant_spec: LogicalBlockQuantSpec, device: DeviceHandle,\n    alias_group: Option<AliasGroupId>): Result<Self, NnError>
+    +with_epilogue(self, epilogue: EpilogueKind): Result<Self, NnError>
+    +weight_param(&self): &Parameter | +bias_param(&self): Option<&#38;Parameter>
+    +quant_spec(&self): Option<&#38;LogicalBlockQuantSpec> | +weight_format(&self): StorageFormat
+    +resolve_effective_weight(&self, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<Tensor>), NnError>
+    +forward_with_amax(&self, input: &Tensor, amax: Option<&#38;Fp8AmaxHistory>,\n    scaled_blas: Option<&#38;ScaledBlasEngine>, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<Fp8AmaxHistory>), NnError>
+    +forward_with_state_map(&self, input: &Tensor, slot_id: StateSlotId,\n    states: &mut StateSlotMap, scaled_blas: Option<&#38;ScaledBlasEngine>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_chunk(&self, x_chunk: &Tensor, weight: &Tensor,\n    bias: Option<&#38;Tensor>, amax: Option<&#38;Fp8AmaxHistory>,\n    scaled_blas: Option<&#38;ScaledBlasEngine>, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<Fp8AmaxHistory>), NnError>
+    +dispatch_gemm(&self, input: &Tensor, weight: &Tensor, bias: Option<&#38;Tensor>,\n    amax: Option<&#38;Fp8AmaxHistory>, scaled_blas: Option<&#38;ScaledBlasEngine>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Option<Fp8AmaxHistory>), NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Linear]
+  }
+
+  class Embedding <<rust, struct, Clone, impl 106::UnaryModule>> #CCFBF1;line:0D9488 {
+    +num_embeddings: usize | +embedding_dim: usize
+    +weight: Parameter  [num_embeddings x embedding_dim; AliasGroupId]
+    +padding_idx: Option<i64>
+    +max_norm: Option<f32> | +norm_type: f32  [default 2.0]
+    +scale_grad_by_freq: bool | +sparse: bool  [0B L6 opt state]
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(num_emb: usize, emb_dim: usize, padding_idx: Option<i64>,\n    dtype: ScalarDType, device: DeviceHandle,\n    alias_group: Option<AliasGroupId>): Result<Self, NnError>
+    +with_max_norm(self, max_norm: f32, norm_type: f32): Result<Self, NnError>
+    +with_quant_spec(self, quant_spec: LogicalBlockQuantSpec): Result<Self, NnError>
+    +alias_group(&self): Option<AliasGroupId>
+    +lookup(&self, indices: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module & 106::UnaryModule (P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +forward(&self, indices: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +module_kind(&self): &'static str  [synop.nn.Embedding]
+  }
+
+  class Bilinear <<rust, struct, Clone, impl 106::Module>> #CCFBF1;line:0D9488 {
+    +in1_features: usize | +in2_features: usize | +out_features: usize
+    +weight: Parameter  [out_features x in1_features x in2_features]
+    +bias: Option<Parameter>  [out_features]
+    +weight_format: StorageFormat
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in1_f: usize, in2_f: usize, out_f: usize, bias: bool,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +{static} new_quantized(in1_f: usize, in2_f: usize, out_f: usize, bias: bool,\n    quant_spec: LogicalBlockQuantSpec, device: DeviceHandle): Result<Self, NnError>
+    +forward_pair(&self, x1: &Tensor, x2: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module (Multi-Input Domain Forward, P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +visit / named_params | +module_kind(&self): &'static str  [synop.nn.Bilinear]
+  }
+
+  ' Row 2: DualAxisQuantizeOp, LogicalBlockQuantSpec Hub & FusedRaggedEmbedding (3 types)
+  class DualAxisQuantizeOp <<rust, struct, Copy, Eq, Hash, Single HBM Pass>> #E0E7FF;line:4F46E5 {
+    +target_format: StorageFormat  [Dense FP8 | BlockQuantized]
+    +fwd_scaling: ScalingType  [K-axis forward GEMM]
+    +bwd_scaling: ScalingType  [M-axis transposed backward GEMM]
+    +scale_dtype: ScalarDType | +secondary_scale_dtype: Option<ScalarDType>
+    +fwd_rounding: RoundingMode  [002: TiesToEven]
+    +bwd_rounding: RoundingMode  [002: Stochastic via derive_op_prng]
+    +two_level_tensor_scale: bool | +emit_observed_amax: bool
+    +symmetric_f32_scale_recovery: bool | +amax_margin_exp2: i32
+    --
+    +{static} fp8_hybrid(fwd: ScalingType, bwd: ScalingType,\n    stochastic_bwd: bool): Result<Self, NnError>
+    +{static} mxfp8_e4m3(stochastic_bwd: bool): Self
+    +{static} nvfp4_two_level(stochastic_bwd: bool): Self
+    +codec(&self): Option<&#38;'static dyn QuantCodecPair>
+    +validate_input_shape(&self, shape: &[i64]): Result<(), NnError>
+    +execute(&self, input: &Tensor, delayed_scale: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<DualAxisQuantOutput, NnError>
+    +to_scaling_recipe_pair(&self, out_dtype: ScalarDType)\n    : Result<(ScalingRecipe, ScalingRecipe), NnError>
+  }
+
+  class LogicalBlockQuantSpec <<rust, value, Copy, Eq, Hash, Logical Policy Only>> #DBEAFE;line:2563EB {
+    +weight_format: StorageFormat  [001 8B: BlockQuant | FP8 | SubByte]
+    +scheme: Option<QuantScheme>  [006 2B NPO; None for Dense FP8]
+    +granularity: ScaleGranularity  [006 8B]
+    +weight_scaling: ScalingType  [017 1B SSOT]
+    +activation_scaling: Option<ScalingType>  [None = weight-only]
+    +scale_dtype: ScalarDType | +secondary_scale_dtype: Option<ScalarDType>
+    +accum_dtype: ScalarDType  [default F32]
+    +group_size: u32  [0 => scheme default 16/32/64/128]
+    +delayed_amax_window: u16  [>0 => 109::Fp8AmaxHistory]
+    +amax_margin_exp2: i8 | +has_zero_point: bool
+    +two_level_tensor_scale: bool | +symmetric_f32_scale_recovery: bool
+    +qat_ste_enabled: bool  [R6 hard grad-disconnect gate]
+    +use_fast_accum: bool  [default false => strict FP32]
+    --
+    +{static} fp8_delayed(fp8_dtype: ScalarDType, window: u16,\n    margin_exp2: i8, qat_ste: bool): Result<Self, NnError>
+    +{static} fp8_blockwise_1x128_128x128(qat_ste: bool): Self
+    +{static} mxfp8_e4m3(qat_ste: bool): Self | +{static} nvfp4_two_level(qat_ste: bool): Self
+    +{static} weight_only(scheme: QuantScheme, group_size: u32,\n    qat_ste: bool): Result<Self, NnError>
+    +is_weight_only(&self): bool | +uses_delayed_amax(&self): bool
+    +block_spec(&self): Option<QuantBlockSpec> | +required_k_alignment(&self): u32
+    +validate_shape(&self, in_f: usize, out_f: usize): Result<(), NnError>
+    +validate_trainable_contract(&self, trainable: bool): Result<(), NnError>
+    +to_scaling_recipe(&self, out_dtype: ScalarDType, epilogue: EpilogueKind,\n    transpose_b: bool): Result<ScalingRecipe, NnError>
+    +to_quantize_request(&self, rounding: RoundingMode): Result<QuantizeRequest, NnError>
+  }
+
+  class FusedRaggedEmbedding <<rust, struct, Clone, impl 106::Module, DLRM 3-Tier>> #CCFBF1;line:0D9488 {
+    +config: RaggedEmbeddingConfig
+    +table_weights: Box<[Parameter]>  [local shards per table]
+    +quant_spec: Option<LogicalBlockQuantSpec>
+    +sharding_plan: Option<HybridEmbeddingShardingPlan>  [090 AllToAll]
+    +tiered_cache_slot_decl: Option<RuntimeBufferSlotDecl>  [087 Tiered]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(config: RaggedEmbeddingConfig,\n    sharding_plan: Option<HybridEmbeddingShardingPlan>,\n    quant_spec: Option<LogicalBlockQuantSpec>, device: DeviceHandle)\n    : Result<Self, NnError>
+    +sharding_plan(&self): Option<&#38;HybridEmbeddingShardingPlan>
+    +tier_hint_for_table(&self, table_id: u16): EmbeddingTierHint
+    +forward_ragged(&self, indices: &Tensor, offsets: &Tensor,\n    ragged_meta: &RaggedLayoutMeta, weights: Option<&#38;Tensor>,\n    coll_rt: Option<&#38;CollectiveSsaRuntime>, hints: &ForwardHints<'_>)\n    : Result<Tensor, NnError>
+    +build_sparse_row_update_descriptor(&self, indices: &Tensor,\n    grad_out: &Tensor, ragged_meta: &RaggedLayoutMeta,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. impl 106::Module (INV-5: 0B L6 Optimizer State, P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.FusedRaggedEmbedding]
+  }
+
+  ' Row 3: DualAxisQuantOutput, EmbeddingBag & RaggedEmbeddingConfig (3 types)
+  class DualAxisQuantOutput <<rust, struct, Clone, Device-Resident Fwd+Bwd Bundle>> #DBEAFE;line:2563EB {
+    +fwd_k_quant: Tensor | +fwd_k_scale: Tensor
+    +fwd_k_secondary_scale: Option<Tensor>  [NVFP4 L2 TensorWise F32]
+    +bwd_m_quant: Tensor | +bwd_m_scale: Tensor
+    +bwd_m_secondary_scale: Option<Tensor>  [NVFP4 L2 TensorWise F32]
+    +observed_amax_f32: Option<Tensor>  [0D device F32; 0 .item() sync]
+    +fwd_scaling: ScalingType | +bwd_scaling: ScalingType
+    --
+    +fwd_scale_slices(&self): SmallVec<[&#38;Tensor; 2]>
+    +bwd_scale_slices(&self): SmallVec<[&#38;Tensor; 2]>
+    +into_fwd_bwd_parts(self)\n    : ((Tensor, Tensor, Option<Tensor>), (Tensor, Tensor, Option<Tensor>))
+    +observed_amax(&self): Option<&#38;Tensor>
+  }
+
+  class EmbeddingBag <<rust, struct, Clone, impl 106::Module>> #CCFBF1;line:0D9488 {
+    +num_embeddings: usize | +embedding_dim: usize
+    +weight: Parameter  [num_embeddings x embedding_dim]
+    +combine_mode: EmbeddingCombineMode  [027: Sum | Mean | Max | WeightedSum]
+    +padding_idx: Option<i64> | +max_norm: Option<f32> | +norm_type: f32
+    +scale_grad_by_freq: bool | +include_last_offset: bool | +sparse: bool
+    +accum_dtype: ScalarDType  [default F32 AccumulateFp32]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(num_emb: usize, emb_dim: usize, combine: EmbeddingCombineMode,\n    dtype: ScalarDType, device: DeviceHandle): Result<Self, NnError>
+    +forward_2d(&self, indices_2d: &Tensor, weights: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_ragged(&self, indices_1d: &Tensor, offsets_1d: &Tensor,\n    weights: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module (Multi-Input Bag Forward, P6-R1 / P6-R2) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.EmbeddingBag]
+  }
+
+  class RaggedEmbeddingConfig <<rust, struct, Clone, 027+087+090 Descriptor>> #DBEAFE;line:2563EB {
+    +{static} SPARSE_UPDATE_NONE: u8 = 0
+    +{static} SPARSE_UPDATE_GRAD_DESCRIPTOR: u8 = 1
+    +{static} SPARSE_UPDATE_EXPLICIT_SSA: u8 = 2
+    +attrs: RaggedEmbeddingAttrs  [027]
+    +offsets_contract: RaggedOffsetsContract  [027 8B repr(C)]
+    +table_specs: Box<[(u16, u64, u32)]>  [(table_id, num_rows, embed_dim)]
+    +weight_format: StorageFormat | +accum_dtype: ScalarDType  [default F32]
+    +dedup_batch_ids: bool  [098::ScanSortOps radix_sort + unique_consecutive]
+    +sparse_update_mode: u8  [0=None | 1=GradDesc | 2=ExplicitSsa]
+    --
+    +{static} new(table_specs: Box<[(u16, u64, u32)]>, combine: EmbeddingCombineMode,\n    tier_hint: EmbeddingTierHint, shard_strategy: EmbeddingShardStrategy,\n    weight_format: StorageFormat): Result<Self, NnError>
+    +validate(&self): Result<(), NnError>
+    +num_tables(&self): usize | +total_rows(&self): Result<u64, NnError>
+  }
+
+  ' Row 4: RotaryEmbedding, RopeScalingConfig & SSOT Note (2 types + note)
+  class RotaryEmbedding <<rust, struct, Clone, impl 106::Module, 0 reinterpret_cast UB>> #CCFBF1;line:0D9488 {
+    +head_dim: usize | +rotary_dim: usize  [even, le head_dim]
+    +max_position_embeddings: u32 | +base_theta: f64
+    +layout: RopeLayout  [109::RopeLayout: Interleaved | SplitHalf, P6-R4]
+    +scaling: RopeScalingConfig
+    +cache_dtype: ScalarDType  [default F32 FP32_COORD_REQUIRED]
+    +cache_slot_decl: RuntimeBufferSlotDecl  [107 -> 109::RopeCacheSlot]
+    +node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(head_dim: usize, rotary_dim: usize, max_pos: u32, base_theta: f64,\n    layout: RopeLayout, scaling: RopeScalingConfig): Result<Self, NnError>
+    +build_cache_slot(&self, seq_len: u32, device: DeviceHandle,\n    hints: &ForwardHints<'_>): Result<RopeCacheSlot, NnError>
+    +apply_rotary(&self, x: &Tensor, position_ids: Option<&#38;Tensor>,\n    cache: &RopeCacheSlot, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +apply_qk(&self, q: &Tensor, k: &Tensor, position_ids: Option<&#38;Tensor>,\n    cache: &RopeCacheSlot, hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    +forward_with_state_map(&self, x: &Tensor, position_ids: Option<&#38;Tensor>,\n    slot_id: StateSlotId, states: &mut StateSlotMap,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 106::Module (095::ViewEngine Split/Narrow, P6-R1 / P6-R4) ..
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +module_kind(&self): &'static str  [synop.nn.RotaryEmbedding]
+  }
+
+  enum RopeScalingConfig <<rust, enum, Copy, Canonical f32 Eq + Hash>> #EDE9FE;line:7C3AED {
+    Default
+    {field} Linear { factor: f32 }
+    {field} DynamicNtk { factor: f32, original_max_position_embeddings: u32 }
+    {field} Yarn { factor: f32, original_max_position_embeddings: u32,\n        beta_fast: f32, beta_slow: f32, attention_factor: Option<f32>,\n        mscale: f32, mscale_all_dim: f32 }
+    {field} Llama3 { factor: f32, low_freq_factor: f32, high_freq_factor: f32,\n        original_max_position_embeddings: u32 }
+    --
+    +validate(&self): Result<(), NnError>
+    +attention_mscale(&self): f32  [YaRN mscale -> 109::RopeCacheSlot.mscale]
+    +compute_scaled_inv_freq_f64(&self, rotary_dim: usize, base_theta: f64,\n    seq_len: u32): Result<Vec<f64>, NnError>
+  }
+
+  note as N_LIN
+    **Reconciled SSOT Contracts (P6-R1 / P6-R4 / P6-R6 / P6-R7 / P6-R9 / P6-R12)**
+    • **R6 Hard Grad Guard (P6-R6)**: Trainable quantized weights with
+      qat_ste_enabled == false fail fast with NnError::TrainableQuantizedWithoutSte.
+    • **Logical Quant Encapsulation (P6-R9)**: LogicalBlockQuantSpec::to_scaling_recipe
+      (out_dtype, epilogue, transpose_b) projects to 100::ScalingRecipe (0 Swizzle leak).
+    • **Zero ChunkedLinearCrossEntropy Duplication (P6-R12)**: Owned solely by 120;
+      reuses Linear::resolve_effective_weight (1x resolve_param) & forward_chunk.
+    • **RoPE Layout Parity (P6-R4)**: RotaryEmbedding consumes 109::RopeLayout directly
+      and populates 109::RopeCacheSlot (mscale: f32, base_theta: f64) via 095::ViewEngine.
+  end note
+}
+
+' External Reference Boxes (strictly <<external, ...>>)
+class "L3a Core & State (106..109)\n106::{Module, UnaryModule, ParamOverlayResolver::resolve_param,\n  Parameter::{tensor, resolve_with, format}, NnError::TrainableQuantizedWithoutSte}\n107::{NodePathId, ParamPathId, PathRegistryBuilder, RuntimeBufferSlotDecl}\n108::{ForwardHints (128B Copy, derive_op_prng), PrecisionScope}\n109::{Fp8AmaxHistory, RopeLayout, RopeCacheSlot (mscale, base_theta),\n  StateSlotId, StateSlotMap::{insert_slot, with_slot}}" as EXT_NN <<external, synop-nn core & state>> #F8FAFC;line:64748B
+
+class "L2 synop-tensor (Verified Part 5 Symbols · P6-R11)\n092::Tensor | 095::{ViewEngine, ContiguousGuard}\n096::TensorIndexingOps (Embedding / EmbeddingBag lookup)\n097::{ElementwiseOps, QuantizeOps, QuantizeRequest}\n098::ScanSortOps (DLRM batch ID radix_sort + unique_consecutive)\n099::DenseBlasOps | 100::{ScaledBlasEngine, ScalingRecipe, ScaleSpec}" as EXT_L2 <<external, synop-tensor>> #F8FAFC;line:64748B
+
+class "Foundation & L1 (Direct Deps: dtype, opschema, compute)\n001::{ScalarDType, StorageFormat} | 002::RoundingMode\n006::{QuantScheme, QuantBlockSpec, ScaleGranularity, BlockAlignmentGuard}\n009::QuantCodecPair | 011::{AliasGroupId, DeviceHandle}\n017::{ScalingType, EpilogueKind}\n027::{RaggedEmbeddingAttrs, RaggedOffsetsContract, EmbeddingCombineMode,\n  EmbeddingTierHint, EmbeddingShardStrategy}\n074::PrngKeyHandle | 075::RaggedLayoutMeta | 087::HostTieredStore\n090::{HybridEmbeddingShardingPlan, CollectiveSsaRuntime}\n[Downstream: 111..120 (120::ChunkedLinearCrossEntropy reuses Linear)]" as EXT_UP <<external, dtype + opschema + compute>> #F8FAFC;line:64748B
+
+' Internal Relationships (Strictly Top-Down or Same-Row Horizontal — 0 Rank Conflicts)
+Linear o-- LogicalBlockQuantSpec : "Option<quant_spec>"
+Embedding o-- LogicalBlockQuantSpec : "Option<quant_spec>"
+Bilinear o-- LogicalBlockQuantSpec : "Option<quant_spec>"
+FusedRaggedEmbedding o-left- LogicalBlockQuantSpec : "Option<quant_spec>"
+
+Linear ..> DualAxisQuantizeOp : "QAT dual-axis"
+DualAxisQuantizeOp ..> DualAxisQuantOutput : "execute()"
+FusedRaggedEmbedding *-- RaggedEmbeddingConfig : "config"
+RotaryEmbedding *-right- RopeScalingConfig : "scaling"
+
+' External Relationships (Clean Downward Routing)
+RotaryEmbedding ..> EXT_NN : "impl Module\nRopeLayout / RopeCacheSlot"
+DualAxisQuantOutput ..> EXT_L2 : "097::QuantizeOps\n100::ScalingRecipe"
+EmbeddingBag ..> EXT_L2 : "096::TensorIndexingOps"
+RaggedEmbeddingConfig ..> EXT_UP : "027 / 075 / 087 / 090"
+LogicalBlockQuantSpec ..> EXT_UP : "001 / 006 / 017"
+RotaryEmbedding ..> EXT_L2 : "095::ViewEngine"
+
+' Strict 3x4 Grid Layout Hints (0 Conflicts)
+Linear -[hidden]right-> Embedding
+Embedding -[hidden]right-> Bilinear
+
+Linear -[hidden]down-> DualAxisQuantizeOp
+Embedding -[hidden]down-> LogicalBlockQuantSpec
+Bilinear -[hidden]down-> FusedRaggedEmbedding
+DualAxisQuantizeOp -[hidden]right-> LogicalBlockQuantSpec
+
+DualAxisQuantizeOp -[hidden]down-> DualAxisQuantOutput
+LogicalBlockQuantSpec -[hidden]down-> EmbeddingBag
+FusedRaggedEmbedding -[hidden]down-> RaggedEmbeddingConfig
+DualAxisQuantOutput -[hidden]right-> EmbeddingBag
+EmbeddingBag -[hidden]right-> RaggedEmbeddingConfig
+
+DualAxisQuantOutput -[hidden]down-> RotaryEmbedding
+EmbeddingBag -[hidden]down-> RopeScalingConfig
+RaggedEmbeddingConfig -[hidden]down-> N_LIN
+RopeScalingConfig -[hidden]right-> N_LIN
+
+RotaryEmbedding -[hidden]down-> EXT_NN
+RopeScalingConfig -[hidden]down-> EXT_L2
+N_LIN -[hidden]down-> EXT_UP
+EXT_NN -[hidden]right-> EXT_L2
+EXT_L2 -[hidden]right-> EXT_UP
+
+legend bottom
+  **Class 110 Invariants (crates/synop-nn/src/module/linear_and_embed.rs — 11 Concrete Types · Reconciled SSOT P6-R1..R12)**
+  • **Unified StorageFormat Linear & Zero Swizzle Leak**: Linear is a single StorageFormat-parameterized struct (Dense, FP8 delayed/block, MXFP8, NVFP4, GGUF, NF4/AWQ/GPTQ/BitNet158); LogicalBlockQuantSpec projects via 3-arg to_scaling_recipe to 100::ScalingRecipe without exposing HardwareSwizzleLayout.
+  • **Trait Split & Pure Functional State (P6-R1 / P6-R2 / P6-R4 / ADR-003)**: Linear and Embedding implement 106::UnaryModule; Bilinear, EmbeddingBag, RotaryEmbedding, and FusedRaggedEmbedding implement 106::Module with typed domain forwards. All modules store node_path_id: Option<NodePathId> (4B) and thread 109::{Fp8AmaxHistory, RopeCacheSlot} functionally via StateSlotId / StateSlotMap.
+  • **Zero Host Sync & INV-5 Firewall**: DualAxisQuantOutput keeps observed_amax_f32 device-resident (0 .item() sync); FusedRaggedEmbedding emits explicit SSA sparse row-update descriptors with 0B L6 optimizer state; ChunkedLinearCrossEntropy is owned solely by 120 and reuses Linear::{resolve_effective_weight, forward_chunk}.
+endlegend
+
+@enduml

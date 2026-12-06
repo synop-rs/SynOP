@@ -1,0 +1,242 @@
+@startuml SynOP_Class_106_Nn_Module_Core
+title SynOP Class 106 — crates/synop-nn/src/module/core.rs (4 Dyn-Safe 0-E0191 Traits, 48B Parameter, Immutable Combinators & Unified Acyclic NnError)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/core.rs (10 Concrete Types · 4 Traits 0 E0191 · 48B Parameter · 0B Hooks · Unified NnError · P6-R1/R2/R6/R7 / D1)" #EFF6FF;line:1D4ED8 {
+
+  interface Module <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, 0 Assoc Types (P6-R1 / D1)>> #E0E7FF;line:4F46E5 {
+    +module_kind(&self): &'static str
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +visit(&self, prefix: &str, visitor: &mut dyn ModuleWalkVisitor): Result<(), NnError>
+    +named_params<'a>(&'a self, out: &mut Vec<NamedParamRef<'a>>)
+    +runtime_buffer_slots(&self, out: &mut Vec<RuntimeBufferSlotDecl>)  [default no-op]
+    --
+    .. Pure Structural Trait (0 Assoc Types / 0 Generics / 0B Hooks) ..
+    Unified Stage-1 &self registration (P6-R2); zero &mut self forward;
+    implemented by all stateless, stateful, container & loss modules
+  }
+
+  interface UnaryModule <<rust, trait, extends Module, dyn-compatible, 0 E0191, Send + Sync (P6-R1 / D1)>> #E0E7FF;line:4F46E5 {
+    +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    --
+    .. Single-Tensor Pure Functional Forward (0 Assoc Types) ..
+    Object-safe Box<dyn UnaryModule> for Sequential & ResidualBlock;
+    eliminates rustc E0191 across Module / MessagePassing / Recurrence / SNN
+  }
+
+  interface ParamOverlayResolver <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, Gate 0 DIP #3 (P6-R7)>> #FEF3C7;line:D97706 {
+    +resolve_param(&self, path_id: ParamPathId, base: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +has_overlay(&self, path_id: ParamPathId): bool  [O(1) fast-path skip]
+    +overlay_epoch(&self): u64  [monotonic ArcSwap epoch for 136::GuardKey]
+    +active_adapter_tag(&self): Option<u64>  [default None; maps L4 AdapterSlotId]
+    --
+    .. Unidirectional Gate 0 DIP #3 (L4 implements L3a trait; 0 cycle) ..
+    Option<&#38;'a dyn ParamOverlayResolver> uses non-null niche = EXACT 16B (64b)
+  }
+
+  interface ModuleWalkVisitor <<rust, trait, dyn-compatible, 0 E0191, 0 Generics>> #E0E7FF;line:4F46E5 {
+    +on_enter_module(&mut self, full_prefix: &str, module_kind: &'static str): Result<(), NnError>
+    +on_param(&mut self, full_path: &str, param: &Parameter): Result<(), NnError>
+    +on_runtime_slot(&mut self, full_path: &str, slot_id: StateSlotId,\n    kind: StateSlotKind): Result<(), NnError>
+    +on_exit_module(&mut self, full_prefix: &str, module_kind: &'static str): Result<(), NnError>
+    --
+    .. Zero-Alloc Traversal Callback (stack-local full_path: &str) ..
+  }
+
+  class Parameter <<rust, struct, Send + Sync, Manual Clone, EXACT 48B (64b), align(8), 0B Hooks (P6-R2 / P6-R7)>> #CCFBF1;line:0D9488 {
+    -tensor: Tensor  [8B: 092::Tensor, O(1) cow_clone]
+    -local_name: Cow<'static, str>  [24B: 0 heap for &'static str]
+    -bound_path_id: AtomicU32  [4B: 0=unbound; 1-shot monotonic CAS]
+    -alias_group: Option<AliasGroupId>  [4B: 011 NonZeroU32 NPO]
+    -sharding: Option<ShardingSpecId>  [4B: 011 NonZeroU32 NPO]
+    -master_dtype: ScalarDType  [1B: 001]
+    -trainable: bool | fp32_coord_pinned: bool | qat_ste_enabled: bool  [3B: R6 + FP32 pin]
+    --
+    +{static} new(name: impl Into<Cow<'static, str>>, tensor: Tensor,\n    master_dtype: ScalarDType, trainable: bool): Result<Self, NnError>
+    +{static} new_bound(path_id: ParamPathId, name, tensor, master_dtype, trainable): Result<Self, NnError>
+    +with_alias_group(self, g: AliasGroupId): Self | with_sharding(self, s: ShardingSpecId): Self
+    +with_fp32_coord_pinned(self, pinned: bool): Result<Self, NnError> | with_qat_ste(self, on: bool): Self
+    +tensor(&self): &Tensor | format(&self): StorageFormat | local_name(&self): &str
+    +resolve_with(&self, hints: &ForwardHints<'_>): Result<Tensor, NnError>  [overlay + FP32 coord check]
+    +bind_path_id_once(&self, id: ParamPathId): Result<(), NnError>  [1-shot Release/Acquire CAS]
+    +path_id(&self): Option<ParamPathId> | require_path_id(&self): Result<ParamPathId, NnError>
+    +register_into(&self, full_path: &str, owner: NodePathId,\n    builder: &mut PathRegistryBuilder): Result<ParamPathId, NnError>
+    +alias_group(&self): Option<AliasGroupId> | sharding(&self): Option<ShardingSpecId>
+    +master_dtype(&self): ScalarDType | is_trainable(&self): bool
+    +is_fp32_coord_pinned(&self): bool | is_qat_ste_enabled(&self): bool
+  }
+
+  class "NamedParamRef&#60;'a&#62;" as NamedParamRef <<rust, value, Copy + Clone, EXACT 32B (64b), align(8)>> #DBEAFE;line:2563EB {
+    +local_name: &'a str  [16B]
+    +param: &'a Parameter  [8B]
+    +path_id: Option<ParamPathId>  [4B NPO + 4B tail pad]
+    --
+    +{static} new(local_name: &'a str, param: &'a Parameter, path_id: Option<ParamPathId>): Self
+    +tensor(&self): &'a Tensor | is_trainable(&self): bool
+  }
+
+  class Sequential <<rust, struct, Send + Sync, impl UnaryModule, Immutable Heterogeneous Chain (P6-R1)>> #DBEAFE;line:2563EB {
+    -layers: Box<[(Cow<'static, str>, Box<dyn UnaryModule>)]>  [0 post-freeze mutation]
+    -node_path: Option<NodePathId>  [4B Copy NPO (P6-R2)]
+    --
+    +{static} from_layers(layers: Vec<Box<dyn UnaryModule>>): Self  [names "0", "1", ...]
+    +{static} from_named(layers: Vec<(Cow<'static, str>, Box<dyn UnaryModule>)>): Result<Self, NnError>
+    +len(&self): usize | is_empty(&self): bool
+    +get(&self, idx: usize): Option<(&str, &dyn UnaryModule)>
+    .. impl Module + UnaryModule ..
+    +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +register_paths / visit / named_params / runtime_buffer_slots
+  }
+
+  class "ModuleList&#60;M: Module&#62;" as ModuleList <<rust, struct, Send + Sync where M: Send + Sync, Immutable Homogeneous Container>> #DBEAFE;line:2563EB {
+    -modules: Box<[M]>  [monomorphic boxed slice; 0 vtable overhead]
+    -node_path: Option<NodePathId>  [4B Copy NPO (P6-R2)]
+    --
+    +{static} new(modules: Vec<M>): Self
+    +len(&self): usize | is_empty(&self): bool | get(&self, idx: usize): Option<&#38;M>
+    +as_slice(&self): &[M] | iter(&self): slice::Iter<'_, M>
+    .. impl Module ..
+    +register_paths(&self, prefix: &str,\n    builder: &mut PathRegistryBuilder): Result<(), NnError>
+    +visit / named_params / runtime_buffer_slots
+    .. impl where M: UnaryModule (P6-R1) ..
+    +forward_sequential(&self, input: Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class ResidualBlock <<rust, struct, Send + Sync, impl UnaryModule, Immutable Skip Combinator (P6-R1)>> #DBEAFE;line:2563EB {
+    -branch: Box<dyn UnaryModule>
+    -shortcut: Option<Box<dyn UnaryModule>>  [None = identity skip]
+    -node_path: Option<NodePathId>  [4B Copy NPO (P6-R2)]
+    -branch_name: &'static str | shortcut_name: &'static str  [def "branch" / "shortcut"]
+    -residual_scale: f32  [finite; LayerScale / DeepNorm]
+    -checkpoint_branch: bool  [wraps branch in CheckpointBoundary::LayerBoundary]
+    --
+    +{static} new(branch: Box<dyn UnaryModule>, shortcut: Option<Box<dyn UnaryModule>>): Self
+    +with_names(self, br: &'static str, sc: &'static str): Result<Self, NnError>
+    +with_residual_scale(self, scale: f32): Result<Self, NnError> | with_checkpoint_branch(self, on: bool): Self
+    +branch(&self): &dyn UnaryModule | shortcut(&self): Option<&#38;dyn UnaryModule> | residual_scale(&self): f32
+    .. impl Module + UnaryModule ..
+    +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>  [0B cow_clone + 097 add]
+  }
+
+  enum NnError <<rust, error, Display + Error + Send + Sync, Unified Acyclic Crate Error (P6-R6)>> #FEE2E2;line:DC2626 {
+    .. 23 Upstream Foundation / L1 / L2 From Wrappers (P6-R6) ..
+    {field} Tensor(TensorError) | Exec(ExecError) | Factory(FactoryError) | View(ViewError)
+    {field} Indexing(IndexingError) | Elementwise(ElementwiseError) | ReduceScan(ReduceScanError)
+    {field} Blas(BlasError) | ScaledBlas(ScaledBlasError) | Linalg(LinalgError)
+    {field} SparseTensor(SparseTensorError) | Equivariant(EquivariantError) | SpectralFft(SpectralFftError)
+    {field} Dag(DagError) | Prng(PrngError) | SparseLayout(SparseLayoutError)
+    {field} Sharding(ShardingError) | CollectiveSsa(CollectiveSsaError) | OpSchema(OpSchemaError)
+    {field} DType(DTypeFormatError) | QuantSpec(QuantSpecError) | QuantCodec(QuantCodecError) | BitPack(BitPackError)
+    .. 107 PathRegistry & AliasGroup ..
+    {field} PathRegistryFrozen | PathUnbound { local_name: String } | PathCapacityExceeded { max_entries: u32 }
+    {field} PathAlreadyBound { expected: PathId, actual: PathId } | DuplicatePath { path: String } | UnknownPathId { raw: u32 }
+    {field} InvalidPathSyntax { path: String, reason: &'static str } | InvalidGlobPattern { pattern: String, reason: &'static str }
+    {field} AliasGroupConflict { group_id: AliasGroupId, reason: &'static str } | UnknownAliasGroup(AliasGroupId)
+    {field} AliasGroupMismatch { group_id: AliasGroupId, lhs: PathId, rhs: PathId }
+    .. Parameter / Overlay / Precision / StateSlot & Shards B-D Canonical Domain Variants (P6-R6) ..
+    {field} OverlayResolutionFailed { path_id: PathId, detail: String }
+    {field} TrainableQuantizedWithoutSte { path_id: Option<PathId>, format: StorageFormat }
+    {field} Fp32CoordPinViolation { path_id: Option<PathId>, actual: StorageFormat }
+    {field} InvalidConfig { module: &'static str, reason: &'static str } | InvalidPrecisionScope { reason: &'static str }
+    {field} InvalidSdpaPolicy { reason: &'static str } | UnsupportedSdpaBackend { requested: SdpaBackendPref, reason: &'static str }
+    {field} MisalignedMoeGroup { detail: String } | NonBitPackedSpikeInput { actual: StorageFormat }
+    {field} MissingPrngKey { op: &'static str } | MissingLinalgEngine { op: &'static str }
+    {field} MissingStateSlot { slot_id: u32 } | StateSlotKindMismatch { slot_id: u32, expected: &'static str, actual: &'static str }
+    {field} StateSlotValidationFailed { kind: &'static str, detail: String } | HostSyncForbidden { op: &'static str }
+    {field} ShapeMismatch { op: &'static str, expected: String, actual: String }
+    {field} DTypeMismatch { op: &'static str, expected: StorageFormat, actual: StorageFormat }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle } | InvalidInitConfig { scheme: &'static str, reason: &'static str }
+    {field} LayerFailed { layer: &'static str, detail: String } | LossFailed { loss: &'static str, detail: String }
+    {field} AutogradFailed { detail: String } | JitFailed { detail: String }
+    {field} InvalidArgument { op: &'static str, reason: &'static str } | UnsupportedOperation { op: &'static str, reason: &'static str }
+  }
+
+  note right of NnError
+    **Reconciled SSOT Contracts (P6-R1 / P6-R2 / P6-R6 / P6-R7)**
+    • **Alias (0 extra types)**: pub type NnResult<T> = Result<T, NnError>
+    • **Parameter == 48B (64b)**: Tensor(8) + Cow<str>(24) + AtomicU32(4) +
+      Opt<Alias>(4) + Opt<Shard>(4) + 4x1B(4) = 48B, align 8, 0B pad, 0B hooks.
+    • **R6 Hard Guard**: Parameter::new rejects trainable quantized tensors
+      unless qat_ste_enabled == true (TrainableQuantizedWithoutSte).
+    • **Zero Dynamic Mixins**: Sequential / ResidualBlock / ModuleList are
+      immutable after construction; zero class-mixin mutation or hook dicts.
+  end note
+}
+
+class "synop-nn Sibling Modules (107..109)\n107::{ParamPathId, NodePathId,\n  RuntimeBufferSlotDecl, PathRegistryBuilder}\n108::ForwardHints<'a> (128B Copy)\n109::{StateSlotId, StateSlotKind}" as EXT_SIBLINGS <<external, synop-nn siblings>> #F8FAFC;line:64748B
+class "synop-tensor (Direct Dep #4: 092..105)\n092::{Tensor (8B CoW), TensorError}\n097::ElementwiseOps (ResidualBlock add)\nL2 Errors: Exec / Factory / View / Indexing\n  Elementwise / ReduceScan / Blas / ScaledBlas\n  Linalg / SparseTensor / Equivariant / SpectralFft" as EXT_TENSOR <<external, synop-tensor>> #F8FAFC;line:64748B
+class "synop-dtype + opschema + compute (Deps #1..#3)\n001..008::{StorageFormat, ScalarDType,\n  DTypeFormat / QuantSpec / QuantCodec / BitPack}\n010..013::{OpSchemaError, PathId, AliasGroupId,\n  ShardingSpecId, DeviceHandle, SdpaBackendPref}\n073..090::{Dag / Prng / SparseLayout /\n  Sharding / CollectiveSsa Error}" as EXT_FOUNDATION <<external, dtype / opschema / compute>> #F8FAFC;line:64748B
+class "L4 synop-model (Downstream DIP Impl: 155..159)\n159::AdapterBank / 158::ParamTransform /\n  156::WeightBufferBinder\nImplements 106::ParamOverlayResolver\n(0 upward Cargo dep from synop-nn)" as EXT_L4_DIP <<external, L4 DIP implementors>> #F8FAFC;line:64748B
+
+' Internal Relationships
+UnaryModule --|> Module : "extends (0 assoc types)"
+Module ..> ModuleWalkVisitor : "visit(&mut dyn ...)"
+Module ..> NamedParamRef : "named_params()"
+ModuleWalkVisitor ..> Parameter : "on_param()"
+NamedParamRef o-- Parameter : "param: &'a Parameter"
+Parameter ..> ParamOverlayResolver : "resolve_with(hints)\nvia ForwardHints"
+Parameter ..> NnError : "R6 / FP32 pin /\n1-shot CAS Err"
+
+Sequential ..|> UnaryModule : "impl"
+ResidualBlock ..|> UnaryModule : "impl"
+ModuleList ..|> Module : "impl"
+Sequential o-- UnaryModule : "Box<[Box<dyn UnaryModule>]>"
+ResidualBlock o-- UnaryModule : "branch / shortcut"
+ModuleList o-- Module : "Box<[M: Module]>"
+
+' Compact 3-Column Grid Layout (< 3200px wide, ZERO right-edge clipping)
+UnaryModule -[hidden]right-> Module
+Module -[hidden]right-> ModuleWalkVisitor
+
+UnaryModule -[hidden]down-> Sequential
+Sequential -[hidden]right-> ResidualBlock
+ResidualBlock -[hidden]right-> ModuleList
+
+Sequential -[hidden]down-> Parameter
+Parameter -[hidden]right-> NamedParamRef
+NamedParamRef -[hidden]right-> ParamOverlayResolver
+
+Parameter -[hidden]down-> NnError
+
+' External Tier cleanly below package
+NnError -[hidden]down-> EXT_SIBLINGS
+NnError -[hidden]down-> EXT_TENSOR
+NnError -[hidden]down-> EXT_FOUNDATION
+ParamOverlayResolver -[hidden]down-> EXT_L4_DIP
+EXT_SIBLINGS -[hidden]right-> EXT_TENSOR
+EXT_TENSOR -[hidden]right-> EXT_FOUNDATION
+EXT_FOUNDATION -[hidden]right-> EXT_L4_DIP
+
+Module ..> EXT_SIBLINGS : "PathRegistryBuilder /\nRuntimeBufferSlotDecl"
+Parameter ..> EXT_SIBLINGS : "ParamPathId /\nForwardHints<'_>"
+Parameter o-- EXT_TENSOR : "092::Tensor (8B)"
+ResidualBlock ..> EXT_TENSOR : "097::ElementwiseOps"
+NnError ..> EXT_TENSOR : "13 L2 From impls"
+NnError ..> EXT_FOUNDATION : "10 Foundation/L1\nFrom impls"
+EXT_L4_DIP ..|> ParamOverlayResolver : "Gate 0 DIP #3\n(no cycle)"
+
+legend bottom
+  **Class 106 Invariants (crates/synop-nn/src/module/core.rs — 10 Concrete Types · P6-R1 / P6-R2 / P6-R6 / P6-R7 · GATE-01 / INV-5 / ADR-003)**
+  • **2-Trait 0-E0191 Separation (D1)**: Module has strictly 0 associated types and 0 generic methods; UnaryModule extends Module for single-tensor
+    forward, guaranteeing object-safe Box<dyn UnaryModule> in Sequential / ResidualBlock and 0 E0191 across all 7 Part 6 traits.
+  • **48B Zero-Hook Parameter & Gate 0 DIP #3**: Parameter binds ParamPathId once via lock-free AtomicU32 CAS and resolves L4 adapters/transforms
+    through ParamOverlayResolver::resolve_param without mutating module state; 0B per-module hook containers and 0 upward Cargo dependencies.
+  • **Unified Acyclic NnError (P6-R6)**: Consolidates all 23 upstream Foundation/L1/L2 From wrappers plus canonical domain guards (R6 STE, FP32 coord
+    pin, StateSlot kind/sync, MoE/SDPA/SNN) using primitive PathId/AliasGroupId/u32 handles so 107..141 depend downward with 0 intra-crate cycles.
+endlegend
+
+@enduml

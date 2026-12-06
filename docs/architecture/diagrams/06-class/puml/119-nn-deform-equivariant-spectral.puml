@@ -1,0 +1,261 @@
+@startuml SynOP_Class_119_Nn_Deform_Equivariant_Spectral
+title SynOP Class 119 — crates/synop-nn/src/module/deform_equivariant_spectral.rs (Zero-im2col DCNv2-v4, E(3)/SE(3) 41/729 CG Double-Bwd, FNO/SFNO & Hyena)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/deform_equivariant_spectral.rs (11 Concrete Types · 2 Fixed repr(C) 32B/16B · 6 UnaryModule · Hard FP32_COORD / F32-C64 · P6-R1/R6/R11)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: Deformable Layers (2D, 3D, Multi-Scale Attention)
+  class DeformConv2d <<rust, struct, impl Module + UnaryModule, DCNv2-v4 Zero-im2col NHWC>> #DCFCE7;line:16A34A {
+    -value_proj: Linear  [prefix.value_proj.* (BF16/FP8 ok)]
+    -offset_proj: Linear  [prefix.offset_proj.* (fp32_coord_pinned=true)]
+    -mask_proj: Linear  [prefix.mask_proj.* (FP32 softmax)]
+    -out_proj: Option<Linear> | -dw_offset_weight: Option<Parameter>
+    -config: DeformConfig  [32B, spatial_dims == 2]
+    -in_channels: usize | -out_channels: usize
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch, out_ch, config: DeformConfig, use_out_proj: bool,\n    feat_fmt: StorageFormat, dev: DeviceHandle,\n    init_key: PrngKeyHandle): Result<Self, NnError>
+    +const config(&self): DeformConfig
+    +offset_proj(&self): &Linear | +mask_proj(&self): &Linear | +value_proj(&self): &Linear
+    +forward(&self, x_nhwc: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module + UnaryModule (P6-R1); 022::DeformSampleAggregate2D ..
+  }
+
+  class DeformConv3d <<rust, struct, impl Module + UnaryModule, DCNv2-v4 Zero-im2col NDHWC>> #DCFCE7;line:16A34A {
+    -value_proj: Linear  [prefix.value_proj.*]
+    -offset_proj: Linear  [prefix.offset_proj.* (strict F32|F64 pin)]
+    -mask_proj: Linear  [prefix.mask_proj.*]
+    -out_proj: Option<Linear> | -dw_offset_weight: Option<Parameter>
+    -config: DeformConfig  [32B, spatial_dims == 3, Trilinear]
+    -in_channels: usize | -out_channels: usize
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch, out_ch, config: DeformConfig, use_out_proj: bool,\n    feat_fmt: StorageFormat, dev: DeviceHandle,\n    init_key: PrngKeyHandle): Result<Self, NnError>
+    +const config(&self): DeformConfig
+    +offset_proj(&self): &Linear | +mask_proj(&self): &Linear | +value_proj(&self): &Linear
+    +forward(&self, x_ndhwc: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module + UnaryModule (P6-R1); 022::DeformSampleAggregate3D ..
+  }
+
+  class MsDeformAttn <<rust, struct, impl Module, 2D/3D Ragged Pyramid Deformable Attn>> #DCFCE7;line:16A34A {
+    -value_proj: Linear | -out_proj: Linear  [d_model -> d_model]
+    -offset_proj: Linear  [fp32_coord_pinned=true -> H*L*P*D_sp]
+    -attn_weight_proj: Linear  [d_model -> H*L*P]
+    -attrs: MsDeformAttnAttrs  [022 12B repr(C)]
+    -d_model: usize | -spatial_dims: u8 [2|3] | -fp32_coord_pinned: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(d_model, attrs: MsDeformAttnAttrs, spatial_dims: u8,\n    feat_fmt: StorageFormat, dev, init_key): Result<Self, NnError>
+    +const attrs(&self): MsDeformAttnAttrs | +const d_model(&self): usize
+    +offset_proj(&self): &Linear | +attn_weight_proj(&self): &Linear | +value_proj(&self): &Linear
+    +forward(&self, query: &Tensor, reference_points_fp32: &Tensor,\n    value_pyramid: &Tensor, spatial_shapes: &Tensor,\n    level_start_index: &Tensor, key_padding_mask: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  ' Row 2: DeformConfig + E(3) Linear & Spherical Harmonic Basis
+  class DeformConfig <<rust, value, repr(C), EXACT 32B, align(4), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +sample_attrs: DeformSampleAttrs  [0..24: 022 24B repr(C)]
+    +offset_scale_bits: u32  [24..28: canon f32 bits, def 1.0]
+    +spatial_dims: u8  [28..29: strictly 2 | 3]
+    +dw_kernel_size: u8  [29..30: 0=none, def 3]
+    +fp32_coord_pinned: bool  [30..31: INVARIANT true, GATE-07]
+    +channel_last_enforced: bool  [31..32: NHWC / NDHWC]
+    --
+    +{static} dcnv4_2d(groups: u32, kernel: u8, pad: u8): Result<Self, NnError>
+    +{static} dcnv4_3d(groups: u32, kernel: u8, pad: u8): Result<Self, NnError>
+    +with_version(self, v: DeformVersion): Result<Self, NnError>
+    +with_offset_scale(self, scale: f32): Result<Self, NnError>
+    +with_dw_kernel(self, dw_k: u8): Self | +offset_scale(&self): f32
+    +validate(&self): Result<(), NnError>
+    +const numeric_policy(&self): FiveAxisNumericPolicy  [DEFORMABLE_FP32_COORD]
+  }
+
+  class EquivariantLinear <<rust, struct, impl Module + UnaryModule, Schur-Lemma Irrep Mixing>> #CCFBF1;line:0D9488 {
+    -in_irreps: Irreps | -out_irreps: Irreps  [104 zero-pad packed]
+    -block_weights: Vec<Parameter>  [matched (l, parity) (mul_in, mul_out)]
+    -block_routes: Box<[(u16, u16, f32)]>  [(in_seg, out_seg, norm_scale)]
+    -scalar_biases: Vec<(u16, Parameter)>  [0e Irrep::scalar() ONLY]
+    -compute_dtype: ScalarDType  [strictly F32 | F64, GATE-07]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_irreps: Irreps, out_irreps: Irreps, bias_scalars: bool,\n    compute_dtype: ScalarDType, dev, init_key): Result<Self, NnError>
+    +in_irreps(&self): &Irreps | +out_irreps(&self): &Irreps
+    +const compute_dtype(&self): ScalarDType
+    +forward(&self, x: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module + UnaryModule (P6-R1); all params fp32_coord_pinned ..
+  }
+
+  class SphericalHarmonicBasisLayer <<rust, struct, impl Module, Hard FP32 Y_lm + Radial Bessel>> #CCFBF1;line:0D9488 {
+    -sh_spec: SphericalHarmonicsSpec  [104 8B repr(C), strict F32|F64]
+    -num_radial_basis: u16 | -cutoff_radius: f32 | -envelope_p: u8 [>= 2 C^2]
+    -bessel_freqs: Option<Parameter>  [shape (num_radial_basis) F32|F64]
+    -trainable_freqs: bool
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(sh_spec: SphericalHarmonicsSpec, num_radial: u16,\n    cutoff_r: f32, env_p: u8, trainable: bool, dev): Result<Self, NnError>
+    +const sh_spec(&self): SphericalHarmonicsSpec | +output_irreps(&self): Irreps
+    +forward(&self, rel_vecs_fp32: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    +forward_with_jacobian(&self, rel_vecs_fp32: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, Tensor, Tensor), NnError>
+    .. Delegates 104::SphericalHarmonicsEngine::evaluate / evaluate_with_jacobian ..
+  }
+
+  ' Row 3: E(3) Gate & TensorProduct + SpectralFilterConfig
+  class EquivariantGate <<rust, struct, impl Module + UnaryModule, Scalar-Gated E(3) Act>> #CCFBF1;line:0D9488 {
+    -in_irreps: Irreps  [scalars + gates(0e) + gated]
+    -out_irreps: Irreps  [scalars + gated]
+    -scalar_dim: u32 | -gate_dim: u32
+    -gated_channel_spans: Box<[(u32, u32)]>  [(mul, 2*l + 1)]
+    -scalar_act_even: ActivationAttrs  [014 C^inf smooth SiLU]
+    -scalar_act_odd: ActivationAttrs  [014 odd fn Tanh for 0o parity]
+    -gate_act: ActivationAttrs  [014 Sigmoid / SiLU]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(scalars: Irreps, gates: Irreps, gated: Irreps,\n    act_even, act_odd, gate_act: ActivationAttrs): Result<Self, NnError>
+    +in_irreps(&self): &Irreps | +out_irreps(&self): &Irreps
+    +forward(&self, x: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module + UnaryModule (P6-R1); parameter-free FP32_COORD node ..
+  }
+
+  class EquivariantTpLayer <<rust, struct, impl Module, 41/729 CG + Conservative Double-Bwd>> #CCFBF1;line:0D9488 {
+    -tp: SegmentedTensorProduct  [104 engine, 41/729 .rodata SparseCgTable]
+    -radial_mlp: Vec<Linear>  [F32|F64 radial -> total_weight_numel]
+    -static_weights: Option<Parameter>  [when radial_mlp is empty]
+    -radial_in_dim: usize | -reduce_op: GraphReduceOp  [020]
+    -double_backward_forces: bool  [F_i = -dE/dr_i]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new_radial_conditioned(plan: Arc<SegmentedTpPlan>, radial_in,\n    hidden: &[usize], reduce_op, dev, init_key): Result<Self, NnError>
+    +{static} new_internal_weights(plan: Arc<SegmentedTpPlan>,\n    reduce_op, dev, init_key): Result<Self, NnError>
+    +plan(&self): &SegmentedTpPlan | +const double_backward_enabled(&self): bool
+    +forward(&self, lhs_irreps: &Tensor, rhs_ylm: &Tensor,\n    radial_emb: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_fused_gspmm(&self, topo: &GraphTopology, node_irreps: &Tensor,\n    edge_ylm: &Tensor, edge_radial_emb: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class SpectralFilterConfig <<rust, value, repr(C), EXACT 16B, align(4), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +truncation: FnoModeTruncation  [0..8: 024 8B repr(C)]
+    +norm_mode: FftNormMode  [8..9: 024 1B repr(u8)]
+    +complex_dtype: ScalarDType  [9..10: strictly C64 | C128]
+    +plan_cache_hint: bool  [10..11: 105::SpectralPlanCache]
+    +factorization_rank: u8  [11..12: 0=dense R, >0 Tucker/CP]
+    +spectral_dropout_p_bits: u32  [12..16: canon f32 0.0..1.0]
+    --
+    +{static} fno_1d(k_max: u16, cpx: ScalarDType): Result<Self, NnError>
+    +{static} fno_2d(kx: u16, ky: u16, cpx: ScalarDType): Result<Self, NnError>
+    +{static} fno_3d(kx: u16, ky: u16, kz: u16, cpx: ScalarDType): Result<Self, NnError>
+    +validate(&self): Result<(), NnError> | +const expected_real_dtype(&self): ScalarDType
+    +to_fft_nd_attrs(&self): FftNdAttrs | +to_truncator(&self): Result<FnoSpectralTruncator, NnError>
+  }
+
+  ' Row 4: Spectral Layers & Contracts Note (directly above external tier)
+  class HyenaLongConv <<rust, struct, impl Module + UnaryModule, O(L log L) Implicit Long Conv>> #E0E7FF;line:4F46E5 {
+    -filter_mlp: Vec<Linear>  [implicit positional MLP, FP32/FP64 pinned]
+    -pos_freqs: Parameter (emb_dim/2) | -decay_log_alpha: Parameter (C)
+    -skip_weight: Parameter (C) | -bias: Option<Parameter> (C)
+    -fft_engine: Arc<SpectralFftEngine>  [105::SpectralFftEngine]
+    -channels: usize | -max_seq_len: usize | -emb_dim: usize
+    -causal: bool [2*L zero-pad] | -compute_dtype: ScalarDType [F32|F64]
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(ch, max_seq, emb_dim, hidden_dim, num_layers, causal, bias,\n    dt: ScalarDType, fft_engine: Arc<SpectralFftEngine>, dev, init_key): Result<Self, NnError>
+    +synthesize_filter(&self, seq_len: usize, dev: DeviceHandle,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward(&self, x: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module + UnaryModule (P6-R1); (B, C, L) causal FFT + D*x skip ..
+  }
+
+  class SpectralConvNd <<rust, struct, impl Module + UnaryModule, FNO/SFNO + Wirtinger VJP>> #E0E7FF;line:4F46E5 {
+    -corner_weights: SmallVec<[Parameter; 4]>  [2^(d-1) Dense(C64|C128)]
+    -config: SpectralFilterConfig  [16B repr(C)]
+    -truncator: FnoSpectralTruncator  [105 8B Copy]
+    -fft_engine: Arc<SpectralFftEngine>  [105 PlanCache prio 32, 0 FFTW]
+    -in_channels: usize | -out_channels: usize
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(in_ch, out_ch, config: SpectralFilterConfig,\n    fft_engine: Arc<SpectralFftEngine>, dev, init_key): Result<Self, NnError>
+    +const config(&self): SpectralFilterConfig | +num_corners(&self): usize
+    +wirtinger_grad_spec(&self, signal_dims: &[usize]): Result<WirtingerGradSpec, NnError>
+    +forward(&self, x: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl Module + UnaryModule (P6-R1); F32-C64/F64-C128 + derive_op_prng ..
+  }
+
+  note as N119_CONTRACTS
+    **Reconciled Contracts (P6-R1 / P6-R2 / P6-R3 / P6-R6 / P6-R11)**
+    • **6 UnaryModule Layers (P6-R1)**: DeformConv2d, DeformConv3d,
+      EquivariantLinear, EquivariantGate, SpectralConvNd, and HyenaLongConv
+      implement 106::UnaryModule for Box<dyn UnaryModule> Sequential chaining.
+    • **Deformable PathRegistry FP32 Split (GATE-07)**: DeformConv2d/3d &
+      MsDeformAttn split value_proj (BF16/FP8 ok) from offset_proj
+      (fp32_coord_pinned=true -> blocks BF16/FP8 with Fp32CoordPinViolation).
+    • **Zero Dense CG & Zero Static FFTW (GATE-03)**: 104 41/729 .rodata CG
+      double-bwd forces + 105 F32-C64/F64-C128 Stockham/dynamic FFT + Wirtinger.
+  end note
+}
+
+class "synop-nn Intra-Crate (106 / 107 / 108 / 110 · P6-R1/R2/R3/R6)\n106::{Module, UnaryModule, Parameter (48B), NnError::Fp32CoordPinViolation}\n107::{NodePathId (4B niche), PathRegistryBuilder (fp32_coord_pinned split)}\n108::ForwardHints (128B Copy, derive_op_prng) | 110::Linear" as EXT_NN_CORE <<external, synop-nn core>> #F8FAFC;line:64748B
+class "synop-tensor L2 (092 / 103 / 104 / 105 · P6-R11 SSOT)\n092::{Tensor, LayoutFlags} | 103::GraphTopology\n104::{Irrep, Irreps, SegmentedTensorProduct, SegmentedTpPlan, SphericalHarmonicsEngine, SphericalHarmonicsSpec}\n105::{SpectralFftEngine, FnoSpectralTruncator (8B), WirtingerGradSpec (16B)}" as EXT_TENSOR_104_105 <<external, synop-tensor L2>> #F8FAFC;line:64748B
+class "synop-dtype / synop-opschema / synop-compute (001 / 013 / 014 / 020 / 022 / 024 / 074)\n001::{ScalarDType, StorageFormat} | 011::DeviceHandle | 013::FiveAxisNumericPolicy\n014::ActivationAttrs | 020::GraphReduceOp | 074::PrngKeyHandle\n022::{DeformSampleAttrs (24B), DeformVersion, DeformableOpKind, InterpMode, BorderPaddingMode, MsDeformAttnAttrs (12B)}\n024::{FftNdAttrs, FftNormMode, FnoModeTruncation (8B), SpectralOpKind}" as EXT_SCHEMA_DTYPE <<external, dtype / opschema / compute>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly downward matching grid rows)
+DeformConv2d *-- DeformConfig : "config (32B, 2D)"
+DeformConv3d *-- DeformConfig : "config (32B, 3D)"
+SphericalHarmonicBasisLayer ..> EquivariantTpLayer : "(Y_lm, radial_bessel)"
+SpectralFilterConfig <--* SpectralConvNd : "config (16B)"
+
+' Strict 3-Column x 4-Row Grid Matrix
+DeformConv2d -[hidden]right-> DeformConv3d
+DeformConv3d -[hidden]right-> MsDeformAttn
+
+DeformConv2d -[hidden]down-> DeformConfig
+DeformConv3d -[hidden]down-> EquivariantLinear
+MsDeformAttn -[hidden]down-> SphericalHarmonicBasisLayer
+DeformConfig -[hidden]right-> EquivariantLinear
+EquivariantLinear -[hidden]right-> SphericalHarmonicBasisLayer
+
+DeformConfig -[hidden]down-> EquivariantGate
+EquivariantLinear -[hidden]down-> EquivariantTpLayer
+SphericalHarmonicBasisLayer -[hidden]down-> SpectralFilterConfig
+EquivariantGate -[hidden]right-> EquivariantTpLayer
+EquivariantTpLayer -[hidden]right-> SpectralFilterConfig
+
+EquivariantGate -[hidden]down-> HyenaLongConv
+EquivariantTpLayer -[hidden]down-> SpectralConvNd
+SpectralFilterConfig -[hidden]down-> N119_CONTRACTS
+HyenaLongConv -[hidden]right-> SpectralConvNd
+SpectralConvNd -[hidden]right-> N119_CONTRACTS
+
+' External Tier Strictly Below Row 4 (clean downward-only edges from Row 4)
+HyenaLongConv -[hidden]down-> EXT_NN_CORE
+SpectralConvNd -[hidden]down-> EXT_TENSOR_104_105
+N119_CONTRACTS -[hidden]down-> EXT_SCHEMA_DTYPE
+EXT_NN_CORE -[hidden]right-> EXT_TENSOR_104_105
+EXT_TENSOR_104_105 -[hidden]right-> EXT_SCHEMA_DTYPE
+
+HyenaLongConv ..|> EXT_NN_CORE : "UnaryModule +\nLinear / Fp32CoordPin"
+HyenaLongConv o-- EXT_TENSOR_104_105 : "Arc<SpectralFftEngine>"
+SpectralConvNd o-- EXT_TENSOR_104_105 : "SpectralFftEngine /\nFnoSpectralTruncator /\nWirtingerGradSpec"
+SpectralConvNd ..> EXT_SCHEMA_DTYPE : "024 FftNdAttrs /\nFnoModeTruncation"
+
+legend bottom
+  **Class 119 Invariants (crates/synop-nn/src/module/deform_equivariant_spectral.rs — 11 Concrete Types · 2 Fixed repr(C) 32B/16B · P6-R1 / P6-R2 / P6-R6 / P6-R11)**
+  • **Zero-im2col NHWC/NDHWC Deformable & PathRegistry FP32 Coordinate Pin**: DeformConfig(32B, 0-pad) locks fp32_coord_pinned=true and channel_last_enforced=true;
+    DeformConv2d, DeformConv3d, and MsDeformAttn register offset_proj separately under fp32_coord_pinned=true so L4 PrecisionMapManager blocks BF16/FP8 coord drift.
+  • **E(3)/SE(3) 41/729 Sparse CG & Conservative Force Double-Backward**: EquivariantLinear (Schur-Lemma block mixing, 0e-only bias), EquivariantTpLayer (104::SegmentedTensorProduct
+    fused gSpMM with 0B [|E|,9,9,9] HBM), EquivariantGate (C^inf even / odd-fn 0o parity), and SphericalHarmonicBasisLayer (104::SphericalHarmonicsEngine) enforce F32|F64.
+  • **FNO/SFNO Mode-Truncated Spectral Conv & O(L log L) Hyena**: SpectralFilterConfig(16B, 0-pad) pairs F32-C64/F64-C128; SpectralConvNd exposes 105::WirtingerGradSpec
+    and 105::FnoSpectralTruncator over Arc<105::SpectralFftEngine> (OOM prio 32 PlanCache, 0 static FFTW/cuFFT); 6 single-tensor layers implement 106::UnaryModule.
+endlegend
+
+@enduml

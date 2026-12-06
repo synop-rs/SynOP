@@ -1,0 +1,213 @@
+@startuml SynOP_Class_121_Nn_Losses_Metric_And_Seq
+title SynOP Class 121 — crates/synop-nn/src/module/losses/metric_and_seq.rs (8 Fixed repr(C) Copy Losses 8B-32B, Linear SSA InfoNCE & Pure Rust FP32 CTC/RNN-T dp_scan)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/losses/metric_and_seq.rs (9 Concrete Types · 8 Fixed repr(C) Copy 8B-32B 0-Pad · Linear SSA AllGather · Pure Rust FP32 dp_scan · P6-R2/R6/R11)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: Fixed-Size Regression Losses (8B, 8B, 12B)
+  class MseLoss <<rust, value, repr(C), EXACT 8B, align(4), 0-Pad, Copy, Eq, Hash, impl Module>> #DBEAFE;line:2563EB {
+    +reduction: LossReduction  [0..1: 120 1B]
+    +accum_dtype: ScalarDType  [1..2: strictly F32 | F64]
+    -_pad: [u8; 2]  [2..4: zeroed]
+    -node_path_id: Option<NodePathId>  [4..8: 4B NonZero niche]
+    --
+    +{static} const new(reduction: LossReduction): Self
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, input: &Tensor, target: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class L1Loss <<rust, value, repr(C), EXACT 8B, align(4), 0-Pad, Copy, Eq, Hash, impl Module>> #DBEAFE;line:2563EB {
+    +reduction: LossReduction  [0..1: 120 1B]
+    +accum_dtype: ScalarDType  [1..2: strictly F32 | F64]
+    -_pad: [u8; 2]  [2..4: zeroed]
+    -node_path_id: Option<NodePathId>  [4..8: 4B NonZero niche]
+    --
+    +{static} const new(reduction: LossReduction): Self
+    +with_accum_dtype(self, dtype: ScalarDType): Result<Self, NnError>
+    +forward(&self, input: &Tensor, target: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class SmoothL1HuberLoss <<rust, value, repr(C), EXACT 12B, align(4), 0-Pad, Copy, Eq, Hash, impl Module>> #DBEAFE;line:2563EB {
+    -threshold_bits: u32  [0..4: canon f32, beta >= 0 or delta > 0]
+    +reduction: LossReduction  [4..5: 1B]
+    +is_huber: bool  [5..6: false=SmoothL1, true=Huber]
+    +accum_dtype: ScalarDType  [6..7: strictly F32 | F64]
+    -_pad: u8  [7..8: zeroed]
+    -node_path_id: Option<NodePathId>  [8..12: 4B niche]
+    --
+    +{static} smooth_l1(beta: f32, reduction: LossReduction): Result<Self, NnError>
+    +{static} huber(delta: f32, reduction: LossReduction): Result<Self, NnError>
+    +threshold(&self): f32 | +with_accum_dtype(self, dt: ScalarDType): Result<Self, NnError>
+    +forward(&self, input: &Tensor, target: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  ' Row 2: Metric Learning & Distributed Contrastive Losses (16B, 20B, InfoNCE)
+  class CosineEmbeddingLoss <<rust, value, repr(C), EXACT 16B, align(4), 0-Pad, Copy, Eq, Hash, impl Module>> #DBEAFE;line:2563EB {
+    -margin_bits: u32  [0..4: canon f32 in -1.0..1.0]
+    -eps_bits: u32  [4..8: canon f32 > 0.0, def 1e-8]
+    +reduction: LossReduction  [8..9]
+    +accum_dtype: ScalarDType  [9..10: strictly F32 | F64]
+    -_pad: [u8; 2]  [10..12: zeroed]
+    -node_path_id: Option<NodePathId>  [12..16: 4B niche]
+    --
+    +{static} new(margin: f32, eps: f32, reduction: LossReduction): Result<Self, NnError>
+    +margin(&self): f32 | +eps(&self): f32
+    +with_accum_dtype(self, dt: ScalarDType): Result<Self, NnError>
+    +forward(&self, x1: &Tensor, x2: &Tensor, target_sign: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class TripletMarginLoss <<rust, value, repr(C), EXACT 20B, align(4), 0-Pad, Copy, Eq, Hash, impl Module>> #DBEAFE;line:2563EB {
+    -margin_bits: u32  [0..4: canon f32 >= 0.0, def 1.0]
+    -eps_bits: u32  [4..8: canon f32 > 0.0, def 1e-6]
+    -p_norm_bits: u32  [8..12: canon f32, 2.0 L2 / 1.0 L1]
+    +metric: DistanceMetric  [12..13: 021 1B reuse]
+    +swap: bool  [13..14: Balntas min(d(a,n), d(p,n))]
+    +reduction: LossReduction [14..15] | +accum_dtype: ScalarDType [15..16]
+    -node_path_id: Option<NodePathId>  [16..20: 4B niche]
+    --
+    +{static} new(margin: f32, metric: DistanceMetric, swap: bool,\n    eps: f32, reduction: LossReduction): Result<Self, NnError>
+    +margin(&self): f32 | +eps(&self): f32
+    +with_accum_dtype(self, dt: ScalarDType): Result<Self, NnError>
+    +forward(&self, anchor: &Tensor, positive: &Tensor,\n    negative: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  class InfoNceContrastiveLoss <<rust, struct, impl Module, CLIP/SimCLR + Linear SSA AllGather>> #DCFCE7;line:16A34A {
+    -logit_scale: Option<Parameter>  [scalar F32 ln(1/tau), fp32_coord_pinned]
+    -fixed_temperature: f32 [def 0.07] | -max_logit_scale: f32 [def ln(100)]
+    -label_smoothing: f32 | -l2_normalize: bool | -symmetric: bool
+    -gather_subgroup: Option<MeshSubgroupKey>  [088 12B]
+    -gather_start_attrs: Option<CollectiveStartAttrs>  [018 16B AllGather]
+    -gather_wait_attrs: Option<CollectiveWaitAttrs>  [018 8B AffineExactlyOnce]
+    -grad_through_local_only: bool  [preserves exact local VJP]
+    -reduction: LossReduction | -accum_dtype: ScalarDType
+    -node_path_id: Option<NodePathId>  [4B niche, P6-R2]
+    --
+    +{static} new(temp, learnable_temp, max_logit_scale, symmetric, l2_norm,\n    label_smoothing, reduction, dev: DeviceHandle): Result<Self, NnError>
+    +with_distributed_all_gather(self, subgroup: MeshSubgroupKey, axis_mask: u16,\n    world_hint: u32, grad_local_only: bool): Result<Self, NnError>
+    +logit_scale_param(&self): Option<&#38;Parameter>
+    +effective_logit_scale(&self, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward(&self, emb_a: &Tensor, emb_b: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_distributed(&self, emb_a: &Tensor, emb_b: &Tensor,\n    comm: &CollectiveSsaRuntime, local_rank: u32, world_size: u32,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+
+  ' Row 3: Pure Rust FP32 DP Sequence Losses (16B, 24B) & Segmentation Loss (32B)
+  class CtcLoss <<rust, value, repr(C), EXACT 16B, align(4), 0-Pad, Copy, Eq, Hash, Hard FP32>> #CCFBF1;line:0D9488 {
+    +attrs: DpScanAttrs  [0..8: 025 8B, CtcLogSumExp, force_fp32_accum=true]
+    +reduction: LossReduction  [8..9]
+    +batch_first: bool  [9..10: false (T,B,V), true (B,T,V)]
+    +normalize_by_target_len: bool  [10..11: div by max(S_b, 1)]
+    -_pad: u8  [11..12: zeroed]
+    -node_path_id: Option<NodePathId>  [12..16: 4B niche]
+    --
+    +{static} new(blank_id: u32, zero_infinity: bool,\n    reduction: LossReduction): Result<Self, NnError>
+    +const with_batch_first(self, batch_first: bool): Self
+    +const with_return_alpha_table(self, ret: bool): Self
+    +const with_normalize_by_target_len(self, norm: bool): Self
+    +const attrs(&self): DpScanAttrs
+    +forward(&self, log_probs_fp32: &Tensor, targets: &Tensor,\n    input_lengths: &Tensor, target_lengths: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_with_alpha(&self, log_probs_fp32, targets, in_lens,\n    tgt_lens, hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. Pure Rust 098::TemporalScanOps::dp_scan (0 cuDNN); Fp32CoordPinViolation ..
+  }
+
+  class RnnTLoss <<rust, value, repr(C), EXACT 24B, align(4), 0-Pad, Copy, Eq, Hash, Hard FP32>> #CCFBF1;line:0D9488 {
+    +attrs: DpScanAttrs  [0..8: 025 8B, RnnTransducer, force_fp32_accum=true]
+    -fastemit_lambda_bits: u32  [8..12: canon f32 >= 0.0]
+    -clamp_grad_bits: u32  [12..16: canon f32 >= 0.0, 0=unclamped]
+    +prune_range: u16  [16..18: 0=full (T,U+1), >0 pruned window]
+    +reduction: LossReduction  [18..19]
+    +fused_log_softmax: bool  [19..20: FP32 log-softmax over joint logits]
+    -node_path_id: Option<NodePathId>  [20..24: 4B niche]
+    --
+    +{static} new(blank_id: u32, fused_log_softmax: bool,\n    zero_infinity: bool, reduction: LossReduction): Result<Self, NnError>
+    +with_fastemit(self, lambda: f32): Result<Self, NnError>
+    +with_prune_range(self, range: u16): Result<Self, NnError>
+    +with_grad_clamp(self, clamp: f32): Result<Self, NnError>
+    +fastemit_lambda(&self): f32 | +clamp_grad(&self): f32 | +const attrs(&self): DpScanAttrs
+    +forward(&self, joint_logits_fp32: &Tensor, targets: &Tensor,\n    logit_lengths: &Tensor, target_lengths: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_with_alpha(&self, joint_logits_fp32, targets, logit_lens,\n    tgt_lens, hints: &ForwardHints<'_>): Result<(Tensor, Tensor), NnError>
+    .. 2D (T, U+1) wavefront 098::TemporalScanOps::dp_scan (0 warp-transducer) ..
+  }
+
+  class DiceAndIoULoss <<rust, value, repr(C), EXACT 32B, align(4), 0-Pad, Copy, Eq, Hash, impl Module>> #DBEAFE;line:2563EB {
+    +{static} MODE_DICE = 0 | MODE_IOU = 1 | MODE_GENERALIZED_DICE = 2
+    +{static} MODE_TVERSKY = 3 | MODE_FOCAL_TVERSKY = 4
+    -smooth_num_bits: u32 [0..4] | -smooth_den_bits: u32 [4..8]
+    -tversky_alpha_bits: u32 [8..12] | -tversky_beta_bits: u32 [12..16]
+    -focal_gamma_bits: u32 [16..20] | +mode: u8 [20..21]
+    +from_logits: bool [21..22] | +multiclass: bool [22..23]
+    +include_background: bool [23..24] | +squared_pred: bool [24..25]
+    +reduction: LossReduction [25..26] | +accum_dtype: ScalarDType [26..27]
+    -_pad: u8 [27..28] | -node_path_id: Option<NodePathId> [28..32]
+    --
+    +{static} dice(smooth, from_logits, multiclass, red): Result<Self, NnError>
+    +{static} iou(smooth, from_logits, multiclass, red): Result<Self, NnError>
+    +{static} generalized_dice(smooth, from_logits, inc_bg, red): Result<Self, NnError>
+    +{static} tversky(alpha, beta, smooth, from_logits, multiclass, red): Result<Self, NnError>
+    +{static} focal_tversky(alpha, beta, gamma, smooth, from_logits, multi, red): Result<Self, NnError>
+    +const with_squared_pred(self, squared: bool): Self
+    +with_accum_dtype(self, dt: ScalarDType): Result<Self, NnError>
+    +smooth_eps(&self): (f32, f32) | +tversky_weights(&self): (f32, f32)
+    +forward(&self, pred: &Tensor, target: &Tensor,\n    valid_mask: Option<&#38;Tensor>, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+  }
+}
+
+class "synop-nn Intra-Crate (106 / 107 / 108 / 120 · P6-R2/R6)\n106::{Module (0 E0191), Parameter (48B), NnError::Fp32CoordPinViolation}\n107::{NodePathId (4B, Option==4B niche), PathRegistryBuilder (register_paths &self)}\n108::ForwardHints (128B Copy) | 120::LossReduction (1B repr(u8), reduce_tensor)" as EXT_NN_CORE_120 <<external, synop-nn core / 120>> #F8FAFC;line:64748B
+class "synop-tensor L2 (092 / 097 / 098 · P6-R11 · GATE-03)\n092::Tensor (8B CoW) | 097::ElementwiseOps | 098::ReduceScanOps\n098::TemporalScanOps::dp_scan (Pure Rust Log-Semiring CTC & 2D RNN-T)\n[0 cuDNN / 0 warp-transducer static SDKs]" as EXT_TENSOR_098 <<external, synop-tensor L2>> #F8FAFC;line:64748B
+class "synop-dtype / synop-opschema / synop-compute (001 / 018 / 021 / 025 / 088 / 090)\n001::{ScalarDType, StorageFormat} | 011::DeviceHandle | 021::DistanceMetric (1B)\n018::{CollectiveOpKind::AllGather, CollectiveStartAttrs (16B), CollectiveWaitAttrs (8B)}\n025::{DpScanAttrs (8B), DpSemiringKind, FORCE_FP32_ALL_AXES}\n088::MeshSubgroupKey (12B) | 090::CollectiveSsaRuntime (AffineExactlyOnce)" as EXT_SCHEMA_COMPUTE <<external, dtype / opschema / compute>> #F8FAFC;line:64748B
+
+' Balanced 3-Column x 3-Row Grid Layout Hints
+MseLoss -[hidden]right-> L1Loss
+L1Loss -[hidden]right-> SmoothL1HuberLoss
+
+MseLoss -[hidden]down-> CosineEmbeddingLoss
+L1Loss -[hidden]down-> TripletMarginLoss
+SmoothL1HuberLoss -[hidden]down-> InfoNceContrastiveLoss
+CosineEmbeddingLoss -[hidden]right-> TripletMarginLoss
+TripletMarginLoss -[hidden]right-> InfoNceContrastiveLoss
+
+CosineEmbeddingLoss -[hidden]down-> CtcLoss
+TripletMarginLoss -[hidden]down-> RnnTLoss
+InfoNceContrastiveLoss -[hidden]down-> DiceAndIoULoss
+CtcLoss -[hidden]right-> RnnTLoss
+RnnTLoss -[hidden]right-> DiceAndIoULoss
+
+' External Tier Layout & Dependencies
+CtcLoss -[hidden]down-> EXT_NN_CORE_120
+RnnTLoss -[hidden]down-> EXT_TENSOR_098
+DiceAndIoULoss -[hidden]down-> EXT_SCHEMA_COMPUTE
+EXT_NN_CORE_120 -[hidden]right-> EXT_TENSOR_098
+EXT_TENSOR_098 -[hidden]right-> EXT_SCHEMA_COMPUTE
+
+CtcLoss ..> EXT_NN_CORE_120 : "LossReduction /\nFp32CoordPinViolation"
+CtcLoss ..> EXT_TENSOR_098 : "TemporalScanOps::dp_scan\n(CtcLogSumExp)"
+RnnTLoss ..> EXT_TENSOR_098 : "TemporalScanOps::dp_scan\n(RnnTransducer 2D)"
+RnnTLoss *-- EXT_SCHEMA_COMPUTE : "025::DpScanAttrs (8B)"
+InfoNceContrastiveLoss ..> EXT_SCHEMA_COMPUTE : "AllGather SSA (018/088/090)\nAffineExactlyOnce"
+DiceAndIoULoss ..> EXT_NN_CORE_120 : "LossReduction (1B)\nOption<NodePathId> (4B)"
+
+legend bottom
+  **Class 121 Invariants (crates/synop-nn/src/module/losses/metric_and_seq.rs — 9 Concrete Types · 8 Fixed repr(C) Copy Layouts · P6-R2 / P6-R6 / P6-R11 · GATE-03 / GATE-07)**
+  • **Exact 0-Pad repr(C) Copy Value Losses (P6-R2)**: MseLoss(8B), L1Loss(8B), SmoothL1HuberLoss(12B), CosineEmbeddingLoss(16B), TripletMarginLoss(20B), CtcLoss(16B),
+    RnnTLoss(24B), and DiceAndIoULoss(32B) store plain 4B Option<NodePathId> (NonZeroU32 niche, zero &mut self in register_paths) and canonical u32 f32-bits for deterministic Eq/Hash.
+  • **Pure Rust Log-Semiring CTC & 2D RNN-T dp_scan (GATE-03 / GATE-07)**: CtcLoss and RnnTLoss bind 025::DpScanAttrs (force_fp32_accum=true, FORCE_FP32_ALL_AXES)
+    and dispatch 098::TemporalScanOps::dp_scan (0 cuDNN / 0 warp-transducer static SDKs), rejecting BF16/F16/FP8 inputs with 106::NnError::Fp32CoordPinViolation.
+  • **Distributed Linear SSA InfoNCE & Metric Reuse**: InfoNceContrastiveLoss gathers cross-rank negatives via 018/090 CollectiveSsaRuntime AllGather (AffineExactlyOnce
+    token discipline) with fp32_coord_pinned logit_scale; TripletMarginLoss reuses 021::DistanceMetric (0 duplicate enum); 0 optimizer/DynamicLossScaler state (INV-5).
+endlegend
+
+@enduml

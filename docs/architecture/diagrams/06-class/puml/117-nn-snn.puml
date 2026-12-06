@@ -1,0 +1,232 @@
+@startuml SynOP_Class_117_Nn_Snn
+title SynOP Class 117 — crates/synop-nn/src/module/snn.rs (48B LifConfig, 0 E0191 SpikingNeuron, BitPacked1 Add-Only CTZ Synapses, Revolve/e-prop Unroller & 20B RateLatencyEncoder)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/module/snn.rs (EXACT 10 Concrete Types + pub use 023::SpikeResetMode as ResetMechanism · P6-R1/R2/R3/R4/R9/R12 · 0 self.v)" #FEF3C7;line:D97706 {
+
+  ' Row 1: Config, Trait & Unroller (3)
+  class LifConfig <<rust, value, repr(C), EXACT 48B, align(4), 0-Pad, Copy, Canon Eq + Hash>> #DBEAFE;line:2563EB {
+    +tau_mem: f32 [0..4] | tau_syn: f32 [4..8] | dt: f32 [8..12]
+    +v_threshold: f32 [12..16] | v_reset: f32 [16..20]
+    +adapt_decay_rho: f32 [20..24] | adapt_beta: f32 [24..28] | surrogate_beta: f32 [28..32]
+    +surrogate: SurrogateKind [32..36: 005 4B NonZero niche 1..=6]
+    +surrogate_min_clip: f32 [36..40] | surrogate_max_clip: f32 [40..44]
+    +reset_mode: ResetMechanism [44..45: pub use 023::SpikeResetMode 1B]
+    +emit_bitpacked1: bool [45..46: 32x HBM] | detach_reset_grad: bool [46..47] | _pad: u8 [47..48]
+    --
+    +{static} const lif_default(tau_mem: f32, v_threshold: f32, surrogate: SurrogateKind): Self
+    +{static} const alif_default(tau_mem: f32, v_threshold: f32, adapt_decay_rho: f32,\n    adapt_beta: f32, surrogate: SurrogateKind): Self
+    +{static} const synaptic_default(tau_mem: f32, tau_syn: f32, v_threshold: f32,\n    surrogate: SurrogateKind): Self
+    +beta_mem_decay(&self): f32 | alpha_syn_decay(&self): f32
+    +const surrogate_params(&self): SurrogateParams
+    +to_lif_step_attrs(&self): Result<LifStepAttrs, NnError>
+    +to_heaviside_attrs(&self): Result<HeavisideSurrogateAttrs, NnError>
+    +to_eligibility_attrs(&self, online_eprop: bool, ottt_mode: bool,\n    three_factor: bool): Result<EligibilityTraceAttrs, NnError>
+    +validate(&self, is_alif: bool, requires_syn: bool): Result<(), NnError>
+  }
+
+  interface SpikingNeuron <<rust, trait, Module + Send + Sync, dyn-compatible, 0 E0191 (P6-R1)>> #E0E7FF;line:4F46E5 {
+    +lif_config(&self): &LifConfig
+    +event_op_kind(&self): EventDrivenOpKind  [023::{LifStepPure | AlifStepPure}]
+    +state_slot_decl(&self): &RuntimeBufferSlotDecl
+    +initial_state(&self, batch_shape: &[i64], device: DeviceHandle,\n    hints: &ForwardHints<'_>): Result<SpikingStateSlot, NnError>
+    +step(&self, input: &Tensor, state: &SpikingStateSlot,\n    hints: &ForwardHints<'_>): Result<(Tensor, SpikingStateSlot), NnError>
+    +eligibility_attrs(&self, online_eprop: bool, ottt_mode: bool,\n    three_factor: bool): Result<EligibilityTraceAttrs, NnError>
+    .. Pure Functional &SpikingStateSlot · 0 self.v · 0 reset_net() · 0 proc/resolver ..
+  }
+
+  class "SpikingSequenceUnroller<N: SpikingNeuron>" as SpikingSequenceUnroller <<rust, module, Clone, impl 106::Module, Mode 1 Revolve + e-prop Hook>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -neuron: N
+    -revolve_budget: RevolveBudgetSpec  [025 8B repr(C): O(log T) checkpoints]
+    -scan_body_region: RegionId  [011 single structured Scan region]
+    -eligibility_attrs: Option<EligibilityTraceAttrs>  [023 16B hook for Part 7 128]
+    -time_axis: i32 | return_spike_sequence: bool
+    --
+    +{static} new(node_path_id: Option<NodePathId>, neuron: N,\n    revolve_budget: RevolveBudgetSpec, scan_body_region: RegionId,\n    time_axis: i32): Result<Self, NnError>
+    +with_eligibility_trace(self, attrs: EligibilityTraceAttrs): Result<Self, NnError>
+    +with_return_spike_sequence(self, return_seq: bool): Self
+    +unroll_sequence(&self, input_seq: &Tensor, init_state: Option<&#38;SpikingStateSlot>,\n    hints: &ForwardHints<'_>): Result<(Tensor, SpikingStateSlot, Option<Tensor>), NnError>
+    +const neuron(&self): &N | const revolve_budget(&self): RevolveBudgetSpec
+    +eligibility_hook_attrs(&self): Option<&#38;EligibilityTraceAttrs>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+  }
+
+  ' Row 2: 3 Spiking Neurons (3)
+  class LifNeuron <<rust, module, Clone, impl Module + SpikingNeuron, 1st-Order LIF>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: LifConfig  [48B repr(C)]
+    -state_slot_decl: RuntimeBufferSlotDecl  [109::StateSlotKind::Spiking]
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: LifConfig): Result<Self, NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Updates SpikingStateSlot::{membrane_v, refractory_cnt, last_spikes, step_idx} ..
+  }
+
+  class AlifNeuron <<rust, module, Clone, impl Module + SpikingNeuron, Adaptive Threshold>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: LifConfig  [adapt_decay_rho in (0, 1)]
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: LifConfig): Result<Self, NnError>
+    +effective_threshold(&self, state: &SpikingStateSlot,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Lowers to 023::AlifStepPure; updates adaptive_thresh ..
+  }
+
+  class PlifNeuron <<rust, module, Clone, impl Module + SpikingNeuron, Learnable Sigmoid Decay>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: LifConfig
+    -w_tau: Parameter  [shape (1) or (C), trainable F32 logit]
+    -per_channel: bool
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: LifConfig,\n    w_tau: Parameter, per_channel: bool): Result<Self, NnError>
+    +decay_beta(&self, hints: &ForwardHints<'_>): Result<Tensor, NnError>  [sigmoid(w_tau) F32]
+    +const is_per_channel(&self): bool
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+  }
+
+  ' Row 3: 4th Neuron, Encoder & Note (2 + note)
+  class SynapticLifNeuron <<rust, module, Clone, impl Module + SpikingNeuron, 2nd-Order CUBA (I_t, V_t)>> #DCFCE7;line:16A34A {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -config: LifConfig  [tau_syn > 0.0 and tau_mem > 0.0]
+    -state_slot_decl: RuntimeBufferSlotDecl
+    --
+    +{static} new(node_path_id: Option<NodePathId>, config: LifConfig): Result<Self, NnError>
+    +current_decay(&self): f32 | membrane_decay(&self): f32
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+    .. Updates SpikingStateSlot::{synaptic_i, membrane_v, last_spikes, step_idx} ..
+  }
+
+  class RateLatencyEncoder <<rust, value, repr(C), EXACT 20B, align(4), 0-Pad, Copy, Canon Eq + Hash>> #DBEAFE;line:2563EB {
+    +{static} MODE_POISSON_RATE: u8 = 0 | MODE_LATENCY_TTFS: u8 = 1 | MODE_DELTA: u8 = 2
+    +num_steps: u32 [0..4] | gain: f32 [4..8]
+    +threshold: f32 [8..12] | tau_latency: f32 [12..16]
+    +mode: u8 [16..17] | bipolar_delta: bool [17..18] | clip_inputs_unit: bool [18..19] | _pad: u8 [19..20]
+    --
+    +{static} const poisson(num_steps: u32, gain: f32): Self
+    +{static} const latency(num_steps: u32, threshold: f32, tau_latency: f32): Self
+    +{static} const delta(threshold: f32, bipolar_delta: bool): Self
+    +validate(&self): Result<(), NnError>
+    +encode(&self, input: &Tensor, prng_key: Option<PrngKeyHandle>,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. BitPacked1 + 005::tail_mask; unified PrngKeyHandle (P6-R3) ..
+  }
+
+  note as N_SNN
+    **Reconciled SSOT Contracts (P6-R1 / P6-R4 / P6-R9 / P6-R12)**
+    • **Zero-Duplication Re-Export (P6-R12)**:
+      pub use synop_opschema::ops::event_driven::SpikeResetMode as ResetMechanism;
+      (1B repr(u8): SubtractThreshold=0 | ZeroHard=1 | NoReset=2; 0 extra type).
+    • **109::SpikingStateSlot Canonical Fields (P6-R4)**:
+      membrane_v, synaptic_i, adaptive_thresh, refractory_cnt, last_spikes,
+      step_idx — externalized strictly outside neurons (0 self.v).
+    • **UnaryModule & INV-5 Boundary**: SpikeLinear and SpikeConv2d implement
+      106::Module + 106::UnaryModule; SpikingSequenceUnroller emits read-only
+      eligibility traces for Part 7 128::LocalEligibilityTrace (0 loops in L3a).
+  end note
+
+  ' Row 4: Event-Driven BitPacked1 Add-Only Synaptic Layers (2)
+  class SpikeLinear <<rust, module, Clone, impl Module + UnaryModule (P6-R1), Add-Only CTZ>> #CCFBF1;line:0D9488 {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -in_features: u32 | out_features: u32
+    -weight: Parameter  [shape (out_features, in_features)]
+    -bias: Option<Parameter>  [shape (out_features)]
+    -attrs: SpikeMatMulAttrs  [023 8B repr(C)]
+    -quant_spec: Option<LogicalBlockQuantSpec>  [110 to_scaling_recipe, P6-R9]
+    --
+    +{static} new(node_path_id: Option<NodePathId>, in_features: u32, out_features: u32,\n    weight: Parameter, bias: Option<Parameter>, accum_dtype: ScalarDType,\n    quant_spec: Option<LogicalBlockQuantSpec>): Result<Self, NnError>
+    +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_spikes(&self, spikes_bitpacked: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>  [requires BitPacked1]
+    +packed_input_words(&self): Result<u64, NnError>  [005::BitPackedSliceCodec]
+    +const attrs(&self): SpikeMatMulAttrs
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+  }
+
+  class SpikeConv2d <<rust, module, Clone, impl Module + UnaryModule (P6-R1), Add-Only NHWC CTZ>> #CCFBF1;line:0D9488 {
+    -node_path_id: Option<NodePathId>  [107 4B NPO, P6-R2]
+    -in_channels: u32 | out_channels: u32 | kernel_size: [u32; 2]
+    -conv_attrs: ConvNdAttrs  [016 60B repr(C), ConvLayout::Nhwc]
+    -spike_attrs: SpikeMatMulAttrs  [023 8B repr(C)]
+    -weight: Parameter  [shape (out_c, kH, kW, in_c/groups)]
+    -bias: Option<Parameter>  [shape (out_c)]
+    --
+    +{static} new(node_path_id: Option<NodePathId>, in_channels: u32, out_channels: u32,\n    kernel_size: [u32; 2], conv_attrs: ConvNdAttrs, accum_dtype: ScalarDType,\n    weight: Parameter, bias: Option<Parameter>): Result<Self, NnError>
+    +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_spikes(&self, spikes_bitpacked: &Tensor,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +const conv_attrs(&self): &ConvNdAttrs | const spike_attrs(&self): SpikeMatMulAttrs
+    +register_paths(&self, prefix: &str, builder: &mut PathRegistryBuilder): Result<(), NnError>
+  }
+}
+
+class "Intra-Crate L3a Imports (106..110 · Acyclic DAG)\n106::{Module (0 E0191), UnaryModule, Parameter (48B), NnError}\n107::{NodePathId (4B NPO), PathRegistryBuilder, RuntimeBufferSlotDecl (128B)}\n108::ForwardHints (128B Copy + derive_op_prng)\n109::SpikingStateSlot {membrane_v, synaptic_i, adaptive_thresh,\n  refractory_cnt, last_spikes, step_idx}\n110::LogicalBlockQuantSpec::to_scaling_recipe(out_dtype, epilogue, tb)" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+
+class "Upstream 4 Direct Cargo Deps (GATE-01 · 32x BitPacked1 + Part 7 128/130 Hooks)\nsynop-dtype: 001::{ScalarDType, StorageFormat::BitPacked1}\n  005::{BitPackedSliceCodec, SurrogateKind, SurrogateParams}\nsynop-opschema: 011::{DeviceHandle, RegionId} | 016::ConvNdAttrs (60B)\n  023::{SpikeResetMode (pub use), EventDrivenOpKind, SpikeMatMulAttrs,\n    HeavisideSurrogateAttrs, LifStepAttrs, EligibilityTraceAttrs}\n  025::RevolveBudgetSpec (8B)\nsynop-compute: 074::PrngKeyHandle (24B)\nsynop-tensor: 092::Tensor | 097::{ElementwiseOps, BitPackedOps}\n  098::TemporalScanOps::fused_seq_scan_region" as EXT_UP <<external, 4 direct deps>> #F8FAFC;line:64748B
+
+' Strict Top-to-Bottom Internal Relationships
+SpikingNeuron <|.. LifNeuron : "impl"
+SpikingNeuron <|.. AlifNeuron : "impl"
+SpikingNeuron <|.. PlifNeuron : "impl"
+SpikingNeuron <|.. SynapticLifNeuron : "impl"
+
+LifConfig <--* LifNeuron : "config (48B)"
+LifConfig <--* AlifNeuron : "config (48B)"
+LifConfig <--* PlifNeuron : "config (48B)"
+LifConfig <--* SynapticLifNeuron : "config (48B)"
+
+SpikingSequenceUnroller o-left- SpikingNeuron : "neuron: N"
+RateLatencyEncoder ..> SpikeLinear : "BitPacked1 spikes"
+RateLatencyEncoder ..> SpikeConv2d : "BitPacked1 spikes"
+
+' Clean 3-Column Grid Layout Hints
+LifConfig -[hidden]right-> SpikingNeuron
+SpikingNeuron -[hidden]right-> SpikingSequenceUnroller
+
+LifConfig -[hidden]down-> LifNeuron
+LifNeuron -[hidden]right-> AlifNeuron
+AlifNeuron -[hidden]right-> PlifNeuron
+
+LifNeuron -[hidden]down-> SynapticLifNeuron
+SynapticLifNeuron -[hidden]right-> RateLatencyEncoder
+RateLatencyEncoder -[hidden]right-> N_SNN
+
+SynapticLifNeuron -[hidden]down-> SpikeLinear
+SpikeLinear -[hidden]right-> SpikeConv2d
+
+' Bottom External Tier (strictly below Row 4)
+SpikeLinear -[hidden]down-> EXT_L3A
+SpikeConv2d -[hidden]down-> EXT_UP
+EXT_L3A -[hidden]right-> EXT_UP
+
+SpikeLinear ..> EXT_L3A : "impl Module + UnaryModule\n110::LogicalBlockQuantSpec"
+SpikeConv2d ..> EXT_L3A : "impl Module + UnaryModule"
+SpikeLinear ..> EXT_UP : "023::SpikeMatMul / 005 BitPack"
+SpikeConv2d ..> EXT_UP : "016::ConvNdAttrs / 023::SpikeMatMul"
+N_SNN ..> EXT_UP : "023/025/098 Revolve + e-prop"
+
+legend bottom
+  **Class 117 Invariants (crates/synop-nn/src/module/snn.rs — EXACT 10 Concrete Types + pub use ResetMechanism · P6-R1/R2/R3/R4/R9/R12 · Obj 55 / Seq 53)**
+  • **Exact Fixed Layouts & Zero Duplication**: LifConfig == 48B repr(C) align(4); RateLatencyEncoder == 20B repr(C) align(4) (0 implicit pad,
+    canonical f32 Eq+Hash); pub use 023::SpikeResetMode as ResetMechanism (0 duplicate enum); SpikingNeuron: Module has 0 associated types (0 E0191).
+  • **Pure Functional Spiking State & Add-Only CTZ**: All 4 neurons operate purely on external 109::SpikingStateSlot (0 self.v, 0 reset_net());
+    SpikeLinear and SpikeConv2d (both impl 106::UnaryModule) consume 32x compact StorageFormat::BitPacked1 via 023::SpikeMatMul CTZ zero-skip.
+  • **Mode 1 Revolve & Non-Smooth Eligibility Hooks (INV-5)**: SpikingSequenceUnroller lowers via 098::TemporalScanOps::fused_seq_scan_region with
+    025::RevolveBudgetSpec O(log T) checkpoints and emits read-only 023::EligibilityTraceAttrs hooks for Part 7 128::LocalEligibilityTrace.
+endlegend
+
+@enduml
