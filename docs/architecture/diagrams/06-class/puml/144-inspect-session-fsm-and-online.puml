@@ -1,0 +1,231 @@
+@startuml SynOP_Class_144_Inspect_Session_Fsm_And_Online
+title SynOP Class 144 — crates/synop-inspect/src/session/fsm_and_online.rs (6-State SampledWindowGate FSM, 64B Pure C99 WelfordOnlineState, Bounded Histogram & 0B-Retention OnlineReduceDispatcher)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/session/fsm_and_online.rs (8 Concrete Types · Imports 142 & 143 Only · P8-R8 / P8-R9 · 0B Raw Retention)" #EFF6FF;line:1D4ED8 {
+
+  class SampledWindowGate <<rust, struct, Send + Sync, 1-Cycle Atomic Gate & 6-State FSM>> #CCFBF1;line:0D9488 {
+    -config: WindowScheduleConfig  [32B Rust Layout Lock]
+    -state: CacheLinePadded<AtomicU8>  [1-cycle lock-free hot read]
+    -step_in_cycle: AtomicU64
+    -completed_cycles: AtomicU32
+    -last_step_seen: AtomicU64
+    -sample_seed: u64  [stateless deterministic splitmix64 salt]
+    -last_fault_device: Mutex<Option<DeviceHandle>>
+    -transition_lock: Mutex<()>  [cold step-boundary transitions only]
+    --
+    +{static} new(config: WindowScheduleConfig, sample_seed: u64): InspectResult<Self>
+    +{static} from_policy(policy: &CapturePolicy, sample_seed: u64): InspectResult<Self>
+    +current_state(&self): SampledWindowState  [Acquire load]
+    +should_capture(&self, step: u64, path_id: PathId): bool  [1-cycle hot gate + PPM hash]
+    +advance_step(&self, marker: StepBoundaryMarker): SampledWindowState
+    +trigger_anomaly(&self, anomaly_bits: u32, step: u64): SampledWindowState  [Wait|Warmup -> Record]
+    +notify_device_stopped(&self, device: DeviceHandle): SampledWindowState  [0 panic / 0 hang]
+    +reset_after_device_recovery(&self): InspectResult<SampledWindowState>
+    +begin_finalize(&self): SampledWindowState  [terminal PendingFinalize drain]
+    +last_fault_device(&self): Option<DeviceHandle>
+    +completed_cycles(&self): u32 | config(&self): &WindowScheduleConfig
+  }
+
+  class OnlineReduceDispatcher <<rust, struct, Send + Sync, Impl 142::ProbeTapSink (P8-R8 / P8-R9), 0B Raw Retention>> #CCFBF1;line:0D9488 {
+    -session_stream: Arc<ProbeSessionStream>  [142 concrete I_PSTR, P8-R3]
+    -window_gate: Arc<SampledWindowGate>
+    -executor: Arc<TensorExecutor>  [093 L2 execution coordinator]
+    -spectral_engine: Option<Arc<RandomizedSpectralEngine>>  [102 RandSVD]
+    -sketch_prng_key: PrngKeyHandle  [074 24B Philox key]
+    -default_hist_bins: u16  [DEFAULT_HIST_BINS = 256; <= 2048]
+    -default_top_k: u16  [DEFAULT_TOP_K = 8; <= 64]
+    -welford_fp64: bool
+    -max_tracked_paths: usize  [DEFAULT_MAX_TRACKED_PATHS = 4096]
+    -accumulators: RwLock<HashMap<(u32, u8), WelfordOnlineState>>  [0B raw Tensor]
+    -dispatched_reductions: CacheLinePadded<AtomicU64>
+    -skipped_by_gate: CacheLinePadded<AtomicU64>
+    -raw_bytes_discarded: CacheLinePadded<AtomicU64>
+    --
+    +{static} new(stream: Arc<ProbeSessionStream>, gate: Arc<SampledWindowGate>,\n    exec: Arc<TensorExecutor>, spectral: Option<Arc<RandomizedSpectralEngine>>,\n    sketch_prng_key: PrngKeyHandle): Self
+    +with_defaults(self, hist_bins: u16, top_k: u16, welford_fp64: bool,\n    max_tracked_paths: usize): InspectResult<Self>
+    +reduce_inline(&self, ctx: &ProbeTapContext, tensor: &Tensor,\n    exec_ctx: &ExecutionContext): InspectResult<OnlineReduceResult>
+    +reduce_chunk_grads_inline(&self, path_id: PathId, chunk_grads: &Tensor,\n    fields: FieldBitmask, step: u64, microbatch: u32, sink_tag: u64,\n    exec_ctx: &ExecutionContext): InspectResult<OnlineReduceResult>  [P8-R9]
+    +snapshot_welford(&self, path_id: PathId,\n    kind: ProbeWeavePointKind): Option<WelfordOnlineState>
+    +drain_and_reset_window(&self): Vec<((PathId, ProbeWeavePointKind), WelfordOnlineState)>
+    +stats(&self): (u64, u64, u64)  [(dispatched, skipped, raw_bytes_discarded)]
+    .. Impl 142::ProbeTapSink (P8-R8; 0 Cycle) ..
+    +sink_name(&self): &'static str
+    +on_value_or_grad_tap(&self, ctx: &ProbeTapContext,\n    value: &Tensor, exec_ctx: &ExecutionContext): InspectResult<()>
+    +on_step_boundary(&self, sid: ProbeSessionId, marker: StepBoundaryMarker)
+    +on_session_detach(&self, sid: ProbeSessionId)
+  }
+
+  enum SampledWindowState <<rust, enum, repr(u8), Copy + Ord + Hash + Default, EXACT 1B, 6-State FSM>> #EDE9FE;line:7C3AED {
+    {field} Wait = 0  [default; idle before window opens]
+    {field} Warmup = 1  [prerun caches / telemetry active; 0 capture]
+    {field} Record = 2  [actively capturing taps]
+    {field} RecordAndSave = 3  [capturing & flushing on window close]
+    {field} DeviceStopped = 4  [absorbs GPU/HAL/TransportAborted faults; 0 panic]
+    {field} PendingFinalize = 5  [terminal drain before report seal]
+    --
+    +{static} from_u8(raw: u8): Option<Self>
+    +is_capturing(self): bool  [Record | RecordAndSave]
+    +is_warming_or_capturing(self): bool | is_terminal_or_stopped(self): bool
+    +allows_transition_to(self, next: Self): bool
+  }
+
+  class OnlineReduceResult <<rust, struct, Clone + Debug, Compact 0B-Raw-Tensor Summary + 24B Fence>> #DBEAFE;line:2563EB {
+    +path_id: PathId  [011 4B NonZeroU32]
+    +point_kind: ProbeWeavePointKind  [141 1B]
+    +buffer_role: BufferRole  [086 CA-03 1B]
+    +computed_fields: FieldBitmask  [143 8B Pure C99]
+    +step: u64 | +microbatch: u32
+    +welford: Option<WelfordOnlineState>  [64B Pure C99 POD]
+    +norm_hist: Option<OnlineNormAndHistAccumulator>
+    +top_singular_values: SmallVec<[f32; 8]>
+    +effective_rank: Option<f32> | +stable_rank: Option<f32> | +sqnr_db: Option<f32>
+    +ready_fence: Option<HalEventToken>  [051 24B GPU fence; 0 host .item() stall]
+    --
+    +has_non_finite(&self): bool
+    +into_stream_record(&self, session_id: ProbeSessionId,\n    sink_tag: u64, dropped_before: u64): InspectResult<ProbeStreamRecord>
+  }
+
+  class WindowScheduleConfig <<rust, struct, repr(C) Rust Layout Lock (NOT extern C FFI), Copy + Eq + Hash, EXACT 32B, align(8), 0B Pad>> #DBEAFE;line:2563EB {
+    +wait_steps: u64  [0..8: 8B]
+    +warmup_steps: u32  [8..12: 4B]
+    +active_steps: u32  [12..16: 4B; invariant >= 1]
+    +repeat_count: u32  [16..20: 4B; 0 = infinite repeats]
+    +prob_sample_ppm: u32  [20..24: 4B; 0..=1_000_000]
+    +anomaly_trigger_mask: u32  [24..28: 4B ANOMALY_* bits]
+    +save_on_window_end: bool  [28..29: 1B]
+    +start_paused: bool  [29..30: 1B]
+    -_pad: [u8; 2]  [30..32: 2B zeroed; 0B implicit pad]
+    --
+    +{static} PPM_ALWAYS: u32 = 1_000_000 | ANOMALY_NON_FINITE..ANOMALY_GNN_OVERSMOOTH
+    +{static} always_record(): Self
+    +{static} periodic(wait: u64, warmup: u32, active: u32, repeat: u32): Self
+    +{static} from_capture_policy(policy: &CapturePolicy): InspectResult<Self>
+    +validate(&self): InspectResult<()>
+  }
+
+  enum OnlineReduceKernelKind <<rust, enum, repr(u8), Copy + Ord + Hash, EXACT 1B, 7 In-HBM Kernels>> #EDE9FE;line:7C3AED {
+    {field} WelfordMoments = 0  [Chan/Pebay Mean/Var/Kurtosis/MinMax/Sparsity/Outlier]
+    {field} NormAndNonFinite = 1  [L1/L2/Linf + strict {0,1} NaN/Inf bit; MTA feeder]
+    {field} HistogramAndQuantiles = 2  [fixed-bin on-device hist + approx quantiles]
+    {field} RandomizedTopKSvd = 3  [in-HBM top-k RandSVD via 102::RandomizedSpectralEngine]
+    {field} FisherDiagOrKfac = 4  [in-HBM chunk_vmap_vjp Fisher; 0B .grad_sample]
+    {field} ShadowQuantSqnr = 5  [single-pass FP32+eps N-Shadow SQNR]
+    {field} DomainForensicsReduce = 6  [SNN BitPacked1/ISI, GNN Dirichlet, Deform OOB]
+    --
+    +required_field_mask(self): FieldBitmask
+    +{static} select_kernels_for_mask(mask: FieldBitmask): SmallVec<[Self; 7]>
+  }
+
+  class WelfordOnlineState <<c99, value, repr(C) Pure C99 / Arrow POD, Copy + PartialEq + Default, EXACT 64B (1 CL), align(8), 0B Pad>> #FEF9C3;line:CA8A04 {
+    +count: u64  [0..8: 8B total finite elements]
+    +mean: f64  [8..16: 8B]
+    +m2: f64  [16..24: 8B sum (x - mu)^2]
+    +m4: f64  [24..32: 8B sum (x - mu)^4 for kurtosis]
+    +zero_count: u64  [32..40: 8B exact >4B elements]
+    +outlier_count: u64  [40..48: 8B F6 0-channel guarded]
+    +min_val: f32  [48..52: 4B]
+    +max_val: f32  [52..56: 4B]
+    +active_channels: u32  [56..60: 4B; 0 => outlier_ratio == 0.0 (F6 guard)]
+    +non_finite_count: u32  [60..64: 4B; saturating; >0 => non-finite bit = 1]
+    --
+    +{static} EMPTY: Self
+    +merge_chan(self, other: Self): Self  [Chan/Pebay parallel warp/chunk/rank merge]
+    +variance(&self, ddof: u64): f64 | std_dev(&self, ddof: u64): f64
+    +kurtosis(&self): f64  [returns 0.0 if m2 == 0 or count < 4; never NaN]
+    +sparsity(&self): f64 | outlier_ratio(&self): f64  [F6: 0.0 iff active_channels == 0]
+    +max_abs(&self): f32 | has_non_finite(&self): bool
+    +to_le_bytes(&self): [u8; 64]  [zero-pad Pure C99 / Arrow wire image]
+  }
+
+  class OnlineNormAndHistAccumulator <<rust, struct, Clone + Debug + PartialEq, Bounded O(B) In-HBM Norm + Histogram>> #DBEAFE;line:2563EB {
+    +l1_norm: f64
+    +l2_norm_sq: f64  [associative squared L2 for cross-chunk merge]
+    +linf_norm: f32
+    +non_finite_bit: u8  [strictly {0, 1}; G1 invariant; ReduceOp::Max safe]
+    +range_min: f32 | +range_max: f32
+    +bin_counts: Box<[u64]>  [empty if HISTOGRAM unset; <= 2048 bins (<= 16 KiB)]
+    +underflow_count: u64 | +overflow_count: u64
+    --
+    +{static} new(num_bins: u16, range_min: f32, range_max: f32): InspectResult<Self>
+    +{static} norms_only(): Self
+    +l2_norm(&self): f64 | has_non_finite(&self): bool
+    +merge_from(&mut self, other: &Self): InspectResult<()>
+    +approx_quantile(&self, q: f64): Option<f32>  [purely from fixed bins; 0B raw tensor]
+    +encode_soa_bytes(&self, out: &mut Vec<u8>)
+  }
+}
+
+class "synop-inspect Registry (142 — Pure Leaf)\n142::ProbeTapSink (0 E0191, P8-R8)\n142::ProbeSessionStream (Concrete I_PSTR, P8-R3)\n142::{ProbeSessionId, StepBoundaryMarker, StepPhaseTag,\n  ProbeTapContext, ProbeStreamRecord, InspectError}" as EXT_142_REG <<external, synop-inspect 142>> #F8FAFC;line:64748B
+class "synop-inspect Plan & Masks (143)\n143::FieldBitmask (8B Pure C99, P8-R4)\n143::CapturePolicy (Online | Window | Offload)" as EXT_143_PLAN <<external, synop-inspect 143>> #F8FAFC;line:64748B
+class "Frozen L0-L3a Upstream Deps\n001::StorageFormat | 011::{PathId, DeviceHandle}\n013::ExecutionContext | 039::CacheLinePadded | 042::MonotonicClock\n051::HalEventToken (24B) | 074::PrngKeyHandle (24B)\n086::BufferRole | 092::Tensor | 093::TensorExecutor\n102::RandomizedSpectralEngine | 141::ProbeWeavePointKind" as EXT_UPSTREAM <<external, L0-L3a core + compute + tensor + nn>> #F8FAFC;line:64748B
+class "L3b Downstream Consumers (145..153 — 0 Upward Dep)\n145::AsyncOffloadRingBridge & 146::EventAndHwTelemetryCollector\n  query SampledWindowGate & call notify_device_stopped()\n150 (SNR/conflict) & 151::FisherApproximationProbe\n  (125::DiffOracle::chunk_vmap_vjp) -> reduce_chunk_grads_inline (P8-R9)\n152..153 consume WelfordOnlineState & OnlineNormAndHistAccumulator" as EXT_CONSUMERS <<external, synop-inspect 145..153>> #F8FAFC;line:64748B
+
+' Internal Relationships
+SampledWindowGate ..> SampledWindowState : "1-cycle atomic FSM"
+SampledWindowGate *-- WindowScheduleConfig : "config (32B)"
+OnlineReduceDispatcher o-- SampledWindowGate : "window_gate: Arc<...>"
+OnlineReduceDispatcher ..> OnlineReduceResult : "reduce_inline() /\nreduce_chunk_grads_inline()"
+OnlineReduceDispatcher ..> OnlineReduceKernelKind : "select_kernels_for_mask()"
+OnlineReduceDispatcher *-- WelfordOnlineState : "accumulators (0B raw)"
+OnlineReduceResult o-- WelfordOnlineState : "Option<Welford...>"
+OnlineReduceResult o-- OnlineNormAndHistAccumulator : "Option<OnlineNorm...>"
+
+' Clean 2-Column x 4-Row Grid Layout (< 3200px wide, < 3400px tall)
+SampledWindowGate -[hidden]right-> OnlineReduceDispatcher
+
+SampledWindowGate -[hidden]down-> SampledWindowState
+SampledWindowState -[hidden]right-> OnlineReduceResult
+
+SampledWindowState -[hidden]down-> WindowScheduleConfig
+WindowScheduleConfig -[hidden]right-> OnlineReduceKernelKind
+
+WindowScheduleConfig -[hidden]down-> WelfordOnlineState
+WelfordOnlineState -[hidden]right-> OnlineNormAndHistAccumulator
+
+' External Tier cleanly in 2x2 Grid below Row 4 (ZERO horizontal blow-up)
+WelfordOnlineState -[hidden]down-> EXT_142_REG
+OnlineNormAndHistAccumulator -[hidden]down-> EXT_143_PLAN
+EXT_142_REG -[hidden]right-> EXT_143_PLAN
+
+EXT_142_REG -[hidden]down-> EXT_UPSTREAM
+EXT_143_PLAN -[hidden]down-> EXT_CONSUMERS
+EXT_UPSTREAM -[hidden]right-> EXT_CONSUMERS
+
+' External Relationships (Strictly Acyclic DAG)
+SampledWindowGate ..> EXT_142_REG : "advance_step(\n  StepBoundaryMarker)"
+OnlineReduceDispatcher ..|> EXT_142_REG : "impl 142::ProbeTapSink (P8-R8)"
+OnlineReduceDispatcher o-- EXT_142_REG : "Arc<142::ProbeSessionStream>\n(I_PSTR, P8-R3)"
+OnlineReduceResult ..> EXT_142_REG : "into_stream_record()"
+WindowScheduleConfig ..> EXT_143_PLAN : "from_capture_policy()"
+OnlineReduceKernelKind ..> EXT_143_PLAN : "select_kernels_for_mask(\n  FieldBitmask)"
+OnlineReduceDispatcher o-- EXT_UPSTREAM : "093::TensorExecutor +\n102::RandomizedSpectralEngine +\n074::PrngKeyHandle"
+OnlineReduceResult o-- EXT_UPSTREAM : "Option<051::HalEventToken> (24B)"
+EXT_CONSUMERS ..> SampledWindowGate : "145 / 146 gate & fault hooks"
+EXT_CONSUMERS ..> OnlineReduceDispatcher : "150 / 151 reduce_chunk_grads_inline()\n(P8-R9; 0B .grad_sample)"
+
+legend bottom
+  **Class 144 Invariants (crates/synop-inspect/src/session/fsm_and_online.rs — EXACT 8 Concrete Types · P8-R8 / P8-R9 · 0B Raw Tensor Retention)**
+  • **1-Cycle Atomic 6-State FSM**: SampledWindowGate reads state: CacheLinePadded<AtomicU8> lock-free, drives Wait -> Warmup -> Record -> RecordAndSave -> PendingFinalize with
+    deterministic splitmix64 PPM sampling + anomaly escalation, and absorbs GPU/HAL/TransportAborted faults into DeviceStopped with 0 panic and 0 compute stall.
+  • **Pure C99 POD vs Rust Layout Lock**: WelfordOnlineState (EXACT 64B = 1 CL, align 8, 0B pad; all u64/f64/f32/u32) is Pure C99 / Arrow POD with Chan/Pebay parallel merge and
+    F6 0-channel outlier guard (active_channels == 0 -> outlier_ratio == 0.0); WindowScheduleConfig (EXACT 32B, align 8, 0B pad) is a repr(C) Rust Layout Lock (NOT extern "C" FFI).
+  • **0B Raw Retention & P8-R8 / P8-R9 Integration**: OnlineReduceDispatcher implements 142::ProbeTapSink (P8-R8), reduces &Tensor borrows inline in HBM with 24B 051::HalEventToken
+    (0 host .item() stall), and exposes reduce_chunk_grads_inline (P8-R9) for 150 microbatch SNR/conflict and 151 chunk_vmap_vjp Fisher (0B .grad_sample retention).
+endlegend
+
+@enduml

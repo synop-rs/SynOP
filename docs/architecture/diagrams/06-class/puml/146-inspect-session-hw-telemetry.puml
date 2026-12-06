@@ -1,0 +1,248 @@
+@startuml SynOP_Class_146_Inspect_Session_Hw_Telemetry
+title SynOP Class 146 — crates/synop-inspect/src/session/hw_telemetry.rs (Epoch TLS Subqueue, CUPTI pre-v27 Scratch, Persistent Early HES RFC 1857 & AllocTag Attribution)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/session/hw_telemetry.rs (10 Concrete Types · 3-Tier Lock DAG HostLock(0)->DeviceLock(1)->FreeQueue(2) · RFC 1857 _lib LAST · P8-R7 / P8-R8)" #EFF6FF;line:1D4ED8 {
+
+  class ThreadLocalSubqueue <<rust, struct, Send + Sync, Lock-Free TLS + Epoch Drain, Lock Rank 0 HostLock>> #DBEAFE;line:2563EB {
+    -list: Arc<AppendOnlyList>
+    -global_epoch: CacheLinePadded<AtomicU64>  [init 1; bumped on drain]
+    -dropped_count: CacheLinePadded<AtomicU64>  [Drop-on-Full counter]
+    -recorded_count: CacheLinePadded<AtomicU64>
+    -host_lock: Mutex<u64>  [LOCK RANK 0 HostLock; serializes epoch_drain]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(max_blocks: u32): InspectResult<Arc<Self>>
+    +try_record_event(&self, rec: TelemetryEventRecord): bool  [TLS 16B cache]
+    +epoch_drain(&self, out: &mut Vec<TelemetryEventRecord>): InspectResult<usize>
+    +current_epoch(&self): u64 | +dropped_count(&self): u64
+    +recorded_count(&self): u64
+  }
+
+  class EventAndHwTelemetryCollector <<rust, driver, Send + Sync, impls 142::ProbeTapSink (P8-R8), Component 10 EVT_COL>> #DCFCE7;line:16A34A {
+    -subqueue: Arc<ThreadLocalSubqueue>  [Lock Rank 0 HostLock]
+    -early_hes: Option<Arc<EarlyHesSubscription>>  [Lock Rank 1 DeviceLock]
+    -unwinder: Option<Arc<DwarfUnwinder>>  [147 RCU ArcSwap]
+    -stream_sink: Option<Arc<ProbeSessionStream>>  [142 concrete (P8-R3)]
+    -alloc_tag_mask: usize | -alloc_tag_seqs: Box<[AtomicU64]>  [Vyukov MPSC]
+    -alloc_tag_slots: Box<[UnsafeCell<MaybeUninit<AllocTagRecord>>]>  [256 KiB]
+    -alloc_tag_head: CacheLinePadded<AtomicU64> | -alloc_tag_tail: AtomicU64
+    -alloc_tag_dropped: CacheLinePadded<AtomicU64> | -fork_epoch: ForkEpochStamp
+    +{static} DEFAULT_ALLOC_TAG_RING_CAP: usize = 4096
+    --
+    +{static} new(max_blocks: u32, alloc_ring_pow2: usize, enable_early_hes: bool,\n    unwinder: Option<Arc<DwarfUnwinder>>): InspectResult<Arc<Self>>
+    +record_host_event(&self, rec: TelemetryEventRecord): bool  [lock-free TLS]
+    +record_alloc_tag(&self, tag: AllocTagRecord): bool  [lock-free Vyukov MPSC]
+    +capture_unwind_sample(&self, ip: u64, sp: u64, fp: u64,\n    stack_low: u64, stack_high: u64): Option<CapturedStackFrames>  [unsafe; 147]
+    +configure_hw_domains(&self, desired_mask: u64): InspectResult<(u64, u64)>
+    +drain_synchronized(&self, out_events: &mut Vec<TelemetryEventRecord>,\n    out_alloc_tags: &mut Vec<AllocTagRecord>): InspectResult<u64>
+    +total_dropped_count(&self): u64 | +subqueue(&self): &Arc<ThreadLocalSubqueue>
+    +early_hes(&self): Option<&#38;Arc<EarlyHesSubscription>>
+    +unwinder(&self): Option<&#38;Arc<DwarfUnwinder>>
+    .. impl 142::ProbeTapSink (P8-R8, 0 E0191) ..
+    +sink_name(&self): &'static str
+    +on_value_or_grad_tap(&self, ctx: &ProbeTapContext, value: &Tensor,\n    exec_ctx: &ExecutionContext): InspectResult<()>
+    +on_step_boundary(&self, sid: ProbeSessionId, marker: StepBoundaryMarker)
+    +on_session_detach(&self, sid: ProbeSessionId)
+  }
+
+  class EarlyHesSubscription <<rust, struct, Send + Sync, Persistent Early HES, Lock Rank 1 DeviceLock, RFC 1857>> #DBEAFE;line:2563EB {
+    -vendor_kind: DeviceKind  [CUDA | ROCM | INVALID]
+    -vendor_api_version: u32  [CUPTI < 27 => RecycleDiscardScratch]
+    -active_domain_mask: AtomicU64
+    -sync_watermark_ns: CacheLinePadded<AtomicU64>
+    -device_lock: Mutex<u64>  [LOCK RANK 1 DeviceLock]
+    -cuspy_buffers: Arc<CuspyBuffers>  [Lock Rank 2b FreeQueue]
+    -subqueue_sink: Arc<ThreadLocalSubqueue>  [lock-free callback target]
+    -fork_epoch: ForkEpochStamp
+    -fn_enable_domain: Option<unsafe extern "C" fn(u32) -> i32>
+    -fn_disable_domain: Option<unsafe extern "C" fn(u32) -> i32>
+    -fn_register_callbacks: Option<unsafe extern "C" fn(*const c_void, *const c_void) -> i32>
+    -fn_flush_all_nonforced: Option<unsafe extern "C" fn(u32) -> i32>  [flags=0; 0 cuptiFinalize!]
+    -_lib: Option<DynamicLib>  [STRICTLY LAST FIELD (RFC 1857); 040::DynamicLib]
+    --
+    +{static} init_or_get_persistent(subqueue_sink: Arc<ThreadLocalSubqueue>,\n    max_buffers: u16, buffer_bytes: usize): InspectResult<Arc<Self>>
+    +apply_domain_mask_min_diff(&self, desired_mask: u64): InspectResult<(u64, u64)>
+    +detach_keep_persistent(&self): InspectResult<()>  [min-diff disable(0); 0 cuptiFinalize]
+    +flush_non_forced_watermark(&self): InspectResult<u64>  [flags=0, 0 FLUSH_FORCED]
+    +vendor_kind(&self): DeviceKind | +vendor_api_version(&self): u32
+    +active_domain_mask(&self): u64 | +sync_watermark_ns(&self): u64
+    +cuspy_buffers(&self): &Arc<CuspyBuffers>
+    +drop(&mut self)  [unsubscribes BEFORE last-field _lib dlclose]
+  }
+
+  class AppendOnlyList <<rust, struct, Send + Sync, Bounded Lock-Free Slab Pool, Lock Rank 2a FreeQueue>> #DBEAFE;line:2563EB {
+    -blocks: Box<[EventBlock]>  [DEFAULT_MAX_BLOCKS = 64 => 2 MiB ceiling]
+    -max_blocks: u32
+    -active_head: CacheLinePadded<AtomicU32>  [lock-free Treiber stack]
+    -next_event_id_batch: CacheLinePadded<AtomicU64>  [fetch_add(512)]
+    -allocated_high_water: CacheLinePadded<AtomicU32>
+    -in_use_blocks: CacheLinePadded<AtomicU32>
+    -free_queue: Mutex<Vec<u32>>  [LOCK RANK 2a FreeQueue; O(1) push/pop]
+    --
+    +{static} new(max_blocks: u32): InspectResult<Arc<Self>>
+    +try_acquire_block(&self, epoch: u64, tid: u64): Option<u32>
+    +block(&self, idx: u32): Option<&#38;EventBlock>
+    +detach_active_chain(&self): u32  [swap(LINK_END, AcqRel)]
+    +recycle_blocks(&self, recycled: &[u32])
+    +max_blocks(&self): u32 | +in_use_blocks(&self): u32
+  }
+
+  class EventBlock <<rust, struct, Send + Sync, 512-ID Atomic Batch Slab (512 x 64B = 32 KiB L1D)>> #DBEAFE;line:2563EB {
+    -block_idx: u32 | -base_event_id: AtomicU64  [range base..base+512]
+    -owner_epoch: AtomicU64  [0 == free; >0 == active epoch]
+    -owner_tid: AtomicU64 | -committed_len: AtomicU16  [0..=512 Release]
+    -in_flight_writers: AtomicU32  [epoch-drain hazard counter]
+    -next_active: AtomicU32  [intrusive lock-free link; LINK_END = u32::MAX]
+    -entries: Box<[UnsafeCell<MaybeUninit<TelemetryEventRecord>>]>  [512]
+    +{static} CAPACITY: usize = 512 | +{static} LINK_END: u32 = u32::MAX
+    --
+    +{static} new(block_idx: u32): Self | +block_idx(&self): u32
+    +try_write_slot(&self, expected_epoch: u64, slot_idx: u16,\n    rec: TelemetryEventRecord): Result<u64, TelemetryEventRecord>
+    +drain_after_epoch_advance(&self,\n    out: &mut Vec<TelemetryEventRecord>): usize  [under HostLock Rank 0]
+  }
+
+  class CuspyBuffers <<rust, struct, Send + Sync, Finite LIFO HW Activity Pool, Lock Rank 2b FreeQueue>> #DBEAFE;line:2563EB {
+    -max_buffers: u16  [DEFAULT_MAX_BUFFERS = 8]
+    -buffer_bytes: usize  [DEFAULT_BUFFER_BYTES = 2 MiB]
+    -buffers: Box<[AlignedMemoryBlock]>  [0 callback malloc]
+    -free_lifo: Mutex<Vec<u16>>  [LOCK RANK 2b FreeQueue; O(1) LIFO only]
+    -in_flight_count: CacheLinePadded<AtomicU16>
+    -scratch: RecycleDiscardScratch  [CUPTI < v27 guard]
+    -dropped_hw_buffers: CacheLinePadded<AtomicU64>
+    -dropped_hw_records: CacheLinePadded<AtomicU64>
+    --
+    +{static} new(max_buffers: u16, buffer_bytes: usize,\n    cupti_version: u32): InspectResult<Self>
+    +on_buffer_requested(&self): (*mut u8, usize)  [Rank 2b only]
+    +on_buffer_completed(&self, ptr: *mut u8, valid_bytes: usize,\n    vendor_dropped: usize, subqueue: &ThreadLocalSubqueue): usize
+    +scratch(&self): &RecycleDiscardScratch | +in_flight_count(&self): u16
+    +max_buffers(&self): u16 | +dropped_hw_buffers(&self): u64
+    +dropped_hw_records(&self): u64
+  }
+
+  class SubQueueThreadCache <<c99, value, repr(C) Pure C99 POD, Copy + Eq, EXACT 16B, align(8), 0 Pad, Epoch TLS Drain>> #FEF9C3;line:CA8A04 {
+    +cached_epoch: u64  [0..8: 8B, align 8; 0 == unbound]
+    +block_idx: u32  [8..12: 4B, align 4; bounded slab idx; u32::MAX == none]
+    +local_cursor: u16  [12..14: 2B, align 2; 0..=512 next slot]
+    +cache_flags: u16  [14..16: 2B; FLAG_BOUND | FLAG_DROPPING]
+    +{static} EMPTY: Self  [0 raw ptrs, 0 Drop glue -> dlclose-safe TLS]
+    --
+    +matches_epoch(self, active_epoch: u64): bool
+    +invalidate(&mut self)
+  }
+
+  class TelemetryEventRecord <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq, EXACT 64B, align(8), 0 Pad>> #CCFBF1;line:0D9488 {
+    +event_id: u64 [0..8] | +timestamp_ns: u64 [8..16]
+    +duration_ns: u64 [16..24] | +thread_id: u64 [24..32]
+    +correlation_id: u64 [32..40]
+    +device: DeviceHandle [40..48: 8B, 011]
+    +path_id: Option<PathId> [48..52: 4B NPO, 011]
+    +stream_id: StreamId [52..56: 4B, 051]
+    +session_id: u32 [56..60: 4B] | +flags: u16 [60..62: 2B]
+    +event_kind: u8 [62..63: EVT_CPU_RANGE=0..STEP_MARKER=6]
+    +buffer_role: BufferRole [63..64: 1B, 086 CA-03]
+    --
+    +{static} FLAG_CORRELATED | FLAG_NON_FORCED_SYNC | FLAG_HAS_STACK_TRACE
+  }
+
+  class AllocTagRecord <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq, EXACT 64B, align(8), 0 Implicit Pad, P8-R7>> #CCFBF1;line:0D9488 {
+    +alloc_id: u64 [0..8: 081 BufferHandle/BufferId::raw()]
+    +bytes: u64 [8..16] | +timestamp_ns: u64 [16..24: 042]
+    +alloc_tag: AllocTagId [24..32: 8B, 086]
+    +device: DeviceHandle [32..40: 8B, 011]
+    +path_id: Option<PathId> [40..44: 4B NPO; SSOT P8-R7]
+    +generation: u32 [44..48: 081] | +stream_id: StreamId [48..52: 051]
+    +session_id: u32 [52..56] | +role: BufferRole [56..57: 086 CA-03]
+    +event_op: u8 [57..58: P8-R7 OP_ALLOC=0|FREE=1|DEFERRED_RECLAIM=2]
+    +_reserved: [u8; 6] [58..64: explicit zeroed]
+    --
+    +{static} new(...): Self
+    +{static} from_memory_trace(ev: &MemoryTraceEvent, path_id: Option<PathId>,\n    alloc_id: u64, gen: u32, sid: u32): Self
+  }
+
+  class RecycleDiscardScratch <<rust, struct, Send + Sync, CUPTI pre-v27 Lock-Free Discard Scratch, 0 Locks>> #DBEAFE;line:2563EB {
+    -cupti_version: u32  [CUPTI_NULL_SAFE_MIN_VERSION = 27]
+    -scratch_slots: Box<[AlignedMemoryBlock]>  [4 x 64 KiB host blocks]
+    -slot_in_use: Box<[AtomicBool]>  [lock-free CAS; 0 mutexes]
+    -discarded_callbacks: CacheLinePadded<AtomicU64>
+    -discarded_bytes: CacheLinePadded<AtomicU64>
+    --
+    +{static} new(cupti_ver: u32, slots: usize, bytes: usize): InspectResult<Self>
+    +requires_scratch_on_exhaustion(&self): bool  [0 < cupti_ver < 27]
+    +try_claim_scratch(&self): Option<(*mut u8, usize)>  [lock-free CAS]
+    +owns_ptr(&self, ptr: *const u8): bool  [O(S) check; 0 locks]
+    +recycle_and_discard(&self, ptr: *mut u8, valid_bytes: usize): bool
+    +discarded_callbacks(&self): u64 | +discarded_bytes(&self): u64
+  }
+}
+
+class "synop-inspect Peers (142 / 144 / 147 — P8-R3 / P8-R8 / P8-R11)\n142::ProbeTapSink (trait, 0 E0191) | 142::ProbeSessionStream (concrete)\n142::{ProbeSessionId, ProbeTapContext, StepBoundaryMarker, InspectError}\n144::SampledWindowGate | 147::{DwarfUnwinder, CapturedStackFrames (544B)}" as EXT_142_147 <<external, synop-inspect 142..147>> #F8FAFC;line:64748B
+class "PAL / OS / Dynamic Loader (011 / 037..042)\n011::{DeviceHandle, DeviceKind, PathId} | 037::OsPal::current_thread_id\n039::{AlignedMemoryBlock, CacheLinePadded} | 040::DriverProbeSpec\n040::DynamicLib (40B RAII — RFC 1857 _lib LAST)\n042::{MonotonicClock, ForkEpochStamp}" as EXT_PAL_LOADER <<external, PAL + dynamic loader>> #F8FAFC;line:64748B
+class "HAL Stream & Memory Telemetry (051 / 081 / 086)\n051::StreamId (4B) | 081::{BufferHandle, BufferId, BufferRecord.generation}\n086::{BufferRole (1B CA-03), AllocTagId (8B), MemoryTraceEvent (48B)}\n(Downstream: 148::NativeBinaryReportAssembler & 149::StaticMemoryForensicsAnalyzer)" as EXT_HAL_MEM <<external, HAL + memory telemetry>> #F8FAFC;line:64748B
+
+' Internal Relationships
+EventAndHwTelemetryCollector *-- ThreadLocalSubqueue : "subqueue: Arc<...> (Rank 0)"
+EventAndHwTelemetryCollector o-- EarlyHesSubscription : "early_hes: Option<Arc<...>> (Rank 1)"
+EventAndHwTelemetryCollector *-- AllocTagRecord : "Vyukov MPSC ring (4096 x 64B)"
+ThreadLocalSubqueue *-- AppendOnlyList : "list: Arc<...>"
+ThreadLocalSubqueue ..> SubQueueThreadCache : "TLS Cell<SubQueueThreadCache>"
+ThreadLocalSubqueue ..> TelemetryEventRecord : "try_record_event / epoch_drain"
+AppendOnlyList *-- EventBlock : "blocks: Box<[EventBlock]>"
+EventBlock *-- TelemetryEventRecord : "512 x 64B slab entries"
+EarlyHesSubscription *-- CuspyBuffers : "cuspy_buffers: Arc<...> (Rank 2b)"
+EarlyHesSubscription --> ThreadLocalSubqueue : "subqueue_sink (lock-free)"
+CuspyBuffers *-- RecycleDiscardScratch : "scratch (CUPTI < v27)"
+CuspyBuffers ..> ThreadLocalSubqueue : "on_buffer_completed()"
+
+' Clean 3-Row Grid Layout (3 + 3 + 4 compact leaf/value boxes; zero cross-diagram wrap)
+EventAndHwTelemetryCollector -[hidden]right-> EarlyHesSubscription
+
+EventAndHwTelemetryCollector -[hidden]down-> ThreadLocalSubqueue
+ThreadLocalSubqueue -[hidden]down-> AppendOnlyList
+AppendOnlyList -[hidden]right-> EventBlock
+EventBlock -[hidden]right-> CuspyBuffers
+
+AppendOnlyList -[hidden]down-> SubQueueThreadCache
+SubQueueThreadCache -[hidden]right-> AllocTagRecord
+AllocTagRecord -[hidden]right-> TelemetryEventRecord
+TelemetryEventRecord -[hidden]right-> RecycleDiscardScratch
+
+' External Tier anchored cleanly below Row 3 (EXT_PAL_LOADER on right under EarlyHesSubscription!)
+SubQueueThreadCache -[hidden]down-> EXT_142_147
+AllocTagRecord -[hidden]down-> EXT_HAL_MEM
+TelemetryEventRecord -[hidden]down-> EXT_HAL_MEM
+RecycleDiscardScratch -[hidden]down-> EXT_PAL_LOADER
+EXT_142_147 -[hidden]right-> EXT_HAL_MEM
+EXT_HAL_MEM -[hidden]right-> EXT_PAL_LOADER
+
+' External Relationships (Strictly Acyclic DAG)
+EXT_142_147 <|.. EventAndHwTelemetryCollector : "impls 142::ProbeTapSink (P8-R8)\n+ 147::DwarfUnwinder sample"
+EarlyHesSubscription o-- EXT_PAL_LOADER : "_lib: Option<DynamicLib>\n(LAST field RFC 1857) + DriverProbeSpec"
+AllocTagRecord ..> EXT_HAL_MEM : "081::BufferHandle + 086::{BufferRole,\nAllocTagId, MemoryTraceEvent}"
+TelemetryEventRecord ..> EXT_HAL_MEM : "051::StreamId + 086::BufferRole"
+
+legend bottom
+  **Class 146 Invariants (crates/synop-inspect/src/session/hw_telemetry.rs — 10 Concrete Types · P8-R3 / P8-R7 / P8-R8 · Strict 3-Rank Lock DAG & RFC 1857)**
+  • **Strict 3-Rank Lock Hierarchy (0 Re-Entry Deadlock)**: HostLock(0) [ThreadLocalSubqueue] -> DeviceLock(1) [EarlyHesSubscription] -> FreeQueue(2a AppendOnlyList |
+    2b CuspyBuffers). Synchronous cuptiActivityFlushAll(0) callbacks acquire AT MOST Rank 2a/2b (never Rank 0/1); RecycleDiscardScratch (CUPTI < v27) uses 0 locks!
+  • **Epoch TLS Drain & RFC 1857 Drop Order**: SubQueueThreadCache (16B Pure C99 POD, Copy, 0 raw ptrs, 0 Drop glue -> dlclose-safe) invalidates immediately on
+    global_epoch bump (0 leaked events from parked/dead threads). EarlyHesSubscription places _lib: Option<DynamicLib> strictly LAST so dlclose runs after Drop.
+  • **SSOT P8-R7 & FFI Separation**: SubQueueThreadCache (16B) is Pure C99 POD; TelemetryEventRecord (64B) & AllocTagRecord (64B; P8-R7 path_id: Option<PathId>,
+    event_op: u8) are repr(C) Rust Layout Locks (NOT extern "C" FFI). EventAndHwTelemetryCollector implements 142::ProbeTapSink (0 E0191).
+endlegend
+
+@enduml

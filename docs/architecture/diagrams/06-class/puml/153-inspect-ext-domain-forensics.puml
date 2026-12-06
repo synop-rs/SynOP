@@ -1,0 +1,210 @@
+@startuml SynOP_Class_153_Inspect_Ext_Domain_Forensics
+title SynOP Class 153 — crates/synop-inspect/src/ext/domain_forensics.rs (SNN BitPacked1/ISI, Matrix-Free GNN 102::GraphLaplacianOp & Deformable ERF JVP / FP32 Coord Pin)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/ext/domain_forensics.rs (EXACT 8 Concrete Types · L3b synop-inspect · 0B Dense N x N · GATE-07 FP32 Coord Pin · INV-5 0 L6 Dep · P8-R3 / P8-R5 / P8-R9)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: 3 Domain Forensics Probes (all impl 154::AnalyzerPlugin)
+  class SnnForensicsProbe <<rust, service, Send + Sync, impl 154::AnalyzerPlugin, LIF / Firing / ISI / BitPacked1>> #CCFBF1;line:0D9488 {
+    -plugin_id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -dead_rate_threshold: f32  [default 1e-4]
+    -hyperactive_rate_threshold: f32  [default 0.50]
+    -membrane_sat_factor: f32  [default 0.95 of v_threshold]
+    -eps_guard: f32  [default 1e-8]
+    -session_stream: Option<Arc<ProbeSessionStream>>  [142 concrete struct P8-R3]
+    -accumulators: RwLock<HashMap<PathId, SnnOnlineAccumTuple>>  [online spike + ISI]
+    --
+    +{static} new(plugin_id: AnalyzerPluginId, dead_thresh: f32, hyper_thresh: f32,\n    mem_sat_factor: f32, eps_guard: f32,\n    stream: Option<Arc<ProbeSessionStream>>): Result<Self, InspectError>
+    +observe_spiking_step(&self, path_id: PathId, spikes: &Tensor,\n    state: &SpikingStateSlot, lif_cfg: &LifConfig,\n    exec: &ExecutionContext): Result<SnnForensicsRecord, InspectError>
+    +snapshot_record(&self, path_id: PathId): Option<SnnForensicsRecord>
+    +reset_path(&self, path_id: PathId)
+    .. Native 001::StorageFormat::BitPacked1 Popcount (32x HBM Savings, 0 State Mutation) ..
+    .. impl 154::AnalyzerPlugin (P8-R5, 0 E0191) ..
+    +plugin_id / +subscriptions / +on_forward_tap / +on_soa_chunk / +finalize
+  }
+
+  class GnnForensicsProbe <<rust, service, Send + Sync, impl 154::AnalyzerPlugin, 0B Dense N x N Matrix-Free>> #CCFBF1;line:0D9488 {
+    -plugin_id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -diff_oracle: Arc<dyn DiffOracle>  [125 0 E0191 JVP oracle]
+    -session_stream: Option<Arc<ProbeSessionStream>>  [142 concrete struct P8-R3]
+    -oversmoothing_dirichlet_floor: f64 [1e-2] | -oversquashing_jacobian_floor: f64 [1e-4]
+    -hub_grad_share_warn: f32 [0.50] | -jvp_probe_count: u16 [16] | -eps_guard: f64 [1e-12]
+    -baseline_dirichlet: RwLock<HashMap<PathId, f64>>
+    --
+    +{static} new(plugin_id: AnalyzerPluginId, diff_oracle: Arc<dyn DiffOracle>,\n    stream: Option<Arc<ProbeSessionStream>>, dirichlet_floor: f64,\n    jacobian_floor: f64, hub_warn: f32, jvp_probes: u16,\n    eps_guard: f64): Result<Self, InspectError>
+    +measure_dirichlet_energy(&self, path_id: PathId, topo: &Arc<GraphTopology>,\n    node_features: &Tensor, edge_weights: Option<&#38;Tensor>,\n    exec: &ExecutionContext): Result<(f64, f32), InspectError>  [102::GraphLaplacianOp]
+    +measure_oversquashing_jvp(&self, fn_ir: IrModuleId, primals: &[Tensor],\n    src_nodes: &[u32], dst_nodes: &[u32], hop_dist: u16,\n    exec: &ExecutionContext): Result<(f64, f32), InspectError>  [125 linearize_jvp]
+    +measure_hub_grad_dominance(&self, topo: &GraphTopology, node_grads: &Tensor,\n    exec: &ExecutionContext): Result<(f32, f32, u32), InspectError>  [103 degree_buckets]
+    +analyze_gnn_layer(&self, path_id: PathId, topo: &Arc<GraphTopology>,\n    node_features: &Tensor, node_grads: Option<&#38;Tensor>,\n    edge_weights: Option<&#38;Tensor>, exec: &ExecutionContext)\n    : Result<GnnForensicsRecord, InspectError>
+    .. impl 154::AnalyzerPlugin (P8-R5, 0 E0191) ..
+    +plugin_id / +subscriptions / +on_forward_tap / +on_backward_grad / +on_higher_order / +finalize
+  }
+
+  class DeformableForensicsProbe <<rust, service, Send + Sync, impl 154::AnalyzerPlugin, ERF JVP + FP32 Coord Pin>> #CCFBF1;line:0D9488 {
+    -plugin_id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -diff_oracle: Arc<dyn DiffOracle>  [125 multi-layer ERF JVP]
+    -deform_adjoint: SparseAndDeformAdjoint  [126 Copy local ERF JVP]
+    -session_stream: Option<Arc<ProbeSessionStream>>  [142 concrete struct P8-R3]
+    -oob_warn_ratio: f32 [0.05] | -collapse_entropy_floor: f32 [0.15]
+    -entropy_grid_bins: u16 [64] | -eps_guard: f32 [1e-8]
+    --
+    +{static} new(plugin_id: AnalyzerPluginId, diff_oracle: Arc<dyn DiffOracle>,\n    deform_adjoint: SparseAndDeformAdjoint, stream: Option<Arc<ProbeSessionStream>>,\n    oob_warn: f32, collapse_floor: f32, bins: u16, eps_guard: f32)\n    : Result<Self, InspectError>
+    +analyze_offsets_and_oob(&self, path_id: PathId, offsets_fp32: &Tensor,\n    spatial_shape: &[u32], attrs: &DeformSampleAttrs,\n    exec: &ExecutionContext): Result<DeformableForensicsRecord, InspectError>
+    +compute_local_erf_jvp(&self, path_id: PathId, op_desc: &OpDescriptor,\n    x: &Tensor, offsets_fp32: &Tensor, mask_fp32: Option<&#38;Tensor>,\n    attrs: &DeformSampleAttrs, hints: &ForwardHints<'_>,\n    center_coord: [u32; 3], materialize_map: bool): Result<DeformableErfResult, InspectError>
+    +compute_multilayer_erf_jvp(&self, path_id: PathId, fn_ir: IrModuleId,\n    primals: &[Tensor], offsets_fp32: &Tensor, spatial_shape: &[u32],\n    attrs: &DeformSampleAttrs, center_coord: [u32; 3], materialize_map: bool,\n    exec: &ExecutionContext): Result<DeformableErfResult, InspectError>
+    .. Asserts FP32/FP64 coord pin -> InspectError::Fp32CoordPinViolation (GATE-07) ..
+    .. impl 154::AnalyzerPlugin (P8-R5, 0 E0191) ..
+    +plugin_id / +subscriptions / +on_forward_tap / +on_higher_order / +on_soa_chunk / +finalize
+  }
+
+  ' Row 2: 3x EXACT 64B (1xCL) Rust Layout Lock Records
+  class SnnForensicsRecord <<rust, value, repr(C) Rust Layout Lock, EXACT 64B 1xCL, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    .. NOT extern C FFI (embeds 011::PathId NonZeroU32) ..
+    +step_index: u64 [@0..8] | +total_spikes: u64 [@8..16]
+    +total_neuron_steps: u64 [@16..24] | +path_id: PathId [@24..28]
+    +firing_rate: f32 [@28..32] | +sparsity_ratio: f32 [@32..36]
+    +dead_neuron_ratio: f32 [@36..40] | +hyperactive_neuron_ratio: f32 [@40..44]
+    +membrane_saturation_ratio: f32 [@44..48] | +isi_mean_steps: f32 [@48..52]
+    +isi_cv: f32 [@52..56; 0-guarded] | +isi_p95_steps: f32 [@56..60]
+    +flags: u32 [@60..64]
+    --
+    +{static} FLAG_DEAD_COLLAPSE = 1 | FLAG_HYPERACTIVE_STORM = 2
+    +{static} FLAG_MEMBRANE_SATURATED = 4 | FLAG_BITPACKED1_SOURCE = 8
+    +{static} FLAG_EMPTY_WINDOW_GUARDED = 16
+    +const requires_homeostasis_attention(self): bool
+  }
+
+  class GnnForensicsRecord <<rust, value, repr(C) Rust Layout Lock, EXACT 64B 1xCL, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    .. NOT extern C FFI (embeds 011::PathId NonZeroU32) ..
+    +topology_fingerprint: u64 [@0..8; 103::GraphTopology]
+    +dirichlet_energy: f64 [@8..16; x^T L_sym x / ||x||_F^2]
+    +oversquashing_jacobian_norm: f64 [@16..24; ||d h_v / d x_u||_F]
+    +path_id: PathId [@24..28] | +num_vertices: u32 [@28..32]
+    +oversmoothing_decay_ratio: f32 [@32..36] | +layer_cosine_similarity: f32 [@36..40]
+    +oversquashing_hop_decay: f32 [@40..44] | +hub_grad_norm_share: f32 [@44..48]
+    +hub_to_tail_grad_ratio: f32 [@48..52] | +hub_vertex_count: u32 [@52..56]
+    +jvp_hop_distance: u16 [@56..58] | +jvp_probe_count: u16 [@58..60]
+    +flags: u32 [@60..64]
+    --
+    +{static} FLAG_OVERSMOOTHING_WARN = 1 | FLAG_OVERSQUASHING_WARN = 2
+    +{static} FLAG_HUB_GRAD_DOMINANT = 4 | FLAG_ZERO_EDGE_GUARDED = 8
+    +{static} FLAG_ORACLE_JVP_EVALUATED = 16
+    +const requires_mitigation(self): bool
+  }
+
+  class DeformableForensicsRecord <<rust, value, repr(C) Rust Layout Lock, EXACT 64B 1xCL, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    .. NOT extern C FFI (embeds 011::PathId NonZeroU32) ..
+    +total_sample_points: u64 [@0..8] | +oob_sample_points: u64 [@8..16]
+    +path_id: PathId [@16..20] | +oob_ratio: f32 [@20..24]
+    +offset_collapse_entropy: f32 [@24..28; norm 0..=1] | +offset_l2_mean: f32 [@28..32]
+    +offset_l2_max: f32 [@32..36] | +erf_effective_radius: f32 [@36..40]
+    +erf_anisotropy_ratio: f32 [@40..44] | +erf_energy_concentration_95: f32 [@44..48]
+    +erf_peak_jacobian_norm: f32 [@48..52] | +spatial_dims: u8 [@52; 2|3]
+    +fp32_coord_pin_verified: u8 [@53] | +entropy_bins: u16 [@54..56]
+    +flags: u32 [@56..60] | +_reserved: u32 [@60..64]
+    --
+    +{static} FLAG_OOB_SPIKE = 1 | FLAG_OFFSET_COLLAPSE = 2
+    +{static} FLAG_FP32_COORD_VIOLATION = 4 | FLAG_ERF_JVP_EVALUATED = 8
+    +{static} FLAG_ZERO_POINTS_GUARDED = 16
+    +const requires_offset_clamp(self): bool
+  }
+
+  ' Row 3: Consolidated Homeostasis Summary & Spatial ERF Result
+  class DomainForensicsSummary <<rust, value, Clone, Read-Only Bundle for L6 PolicyGuard, 0 L6 Dep, INV-5>> #DBEAFE;line:2563EB {
+    -step_index: u64 | -timestamp_ns: u64
+    -snn_records: Box<[SnnForensicsRecord]>  [64B records]
+    -gnn_records: Box<[GnnForensicsRecord]>  [64B records]
+    -deform_records: Box<[DeformableForensicsRecord]>  [64B records]
+    -homeostasis_alert_mask: u32  [9-bit ALERT_* summary]
+    -summary_fingerprint: u64
+    --
+    +{static} ALERT_SNN_DEAD..ALERT_SNN_MEMBRANE_SAT (bits 0..=2)
+    +{static} ALERT_GNN_OVERSMOOTHING..ALERT_GNN_HUB_GRAD (bits 3..=5)
+    +{static} ALERT_DEFORM_OOB..ALERT_DEFORM_FP32_COORD (bits 6..=8)
+    +{static} new(step_index: u64, timestamp_ns: u64, snn: Vec<SnnForensicsRecord>,\n    gnn: Vec<GnnForensicsRecord>, deform: Vec<DeformableForensicsRecord>): Self
+    +snn_records(&self): &[SnnForensicsRecord] | +gnn_records(&self): &[GnnForensicsRecord]
+    +deform_records(&self): &[DeformableForensicsRecord]
+    +const homeostasis_alert_mask(&self): u32 | +const has_any_alert(&self): bool
+    +const fingerprint(&self): u64
+    +stream_to_session(&self, stream: &ProbeSessionStream): Result<usize, InspectError>  [142 P8-R3]
+  }
+
+  class DeformableErfResult <<rust, value, Clone, 64B Record + Optional F32 Spatial ERF Map>> #DBEAFE;line:2563EB {
+    +record: DeformableForensicsRecord  [64B 1xCL summary]
+    +erf_spatial_map_f32: Option<Tensor>  [092 H x W or D x H x W F32]
+    +center_coord: [u32; 3]
+    +jvp_eval_count: u32
+    --
+    +const has_spatial_map(&self): bool
+    +const record(&self): DeformableForensicsRecord
+  }
+}
+
+class "SNN & BitPacked Foundation (001 / 005 / 097 / 109 / 117)\n001::StorageFormat::BitPacked1 | 005::BitPackedSliceCodec\n097::BitPackedOps (native popcount, 32x HBM savings)\n109::SpikingStateSlot (functional membrane state)\n117::LifConfig (48B repr(C); v_threshold / beta)" as EXT_SNN_UPSTREAM <<external, dtype + tensor + nn 109..117>> #F8FAFC;line:64748B
+class "Matrix-Free Graph Spectral Core (101 / 102 / 103)\n102::GraphLaplacianOp::symmetric_normalized (0B dense N x N)\n101::LinearOperator::{matvec, matmat} (0 E0191)\n103::GraphTopology::{topology_fingerprint, degree_buckets,\n  partition_summary} (power-law hub vs tail split)" as EXT_GNN_LINALG <<external, tensor 101..103>> #F8FAFC;line:64748B
+class "Autograd Oracle & Deformable Core (010..022 / 108 / 125 / 126 / 131)\n125::DiffOracle::{linearize_jvp, eval_linearized_jvp} (0 E0191)\n126::{SparseAndDeformAdjoint::jvp_deformable, AdjointContext}\n022::{DeformSampleAttrs (24B), MsDeformAttnAttrs (12B)}\n010::OpDescriptor | 011::PathId | 013::ExecutionContext\n108::ForwardHints | 131::IrModuleId" as EXT_AD_DEFORM <<external, opschema + nn 108..131>> #F8FAFC;line:64748B
+class "Intra-Crate Plugin & Session Contracts (142 / 143 / 148 / 154)\n154::{AnalyzerPlugin (0 E0191, P8-R5), AnalyzerPluginId,\n  PluginSubscription, InspectCtx, PluginFinalReport}\n142::{ProbeSessionStream (concrete struct P8-R3),\n  InspectError (Fp32CoordPinViolation, P8-R9)}\n143::FieldBitmask | 148::{SynopCaptureChunkHeader (64B C99), SoaColumnChunk}" as EXT_154_SESSION <<external, synop-inspect 142..154>> #F8FAFC;line:64748B
+
+' Strict Top-to-Bottom 3 / 3 / 2 Grid Layout
+SnnForensicsProbe -[hidden]right-> GnnForensicsProbe
+GnnForensicsProbe -[hidden]right-> DeformableForensicsProbe
+
+SnnForensicsRecord -[hidden]right-> GnnForensicsRecord
+GnnForensicsRecord -[hidden]right-> DeformableForensicsRecord
+
+DomainForensicsSummary -[hidden]right-> DeformableErfResult
+
+' Internal Relationships (All strictly Top -> Down!)
+SnnForensicsProbe .down.> SnnForensicsRecord : "emits 64B\nLIF / ISI stats"
+GnnForensicsProbe .down.> GnnForensicsRecord : "emits 64B Dirichlet /\nJVP / hub stats"
+DeformableForensicsProbe .down.> DeformableForensicsRecord : "analyze_offsets_and_oob()"
+DeformableForensicsProbe .down.> DeformableErfResult : "compute_*_erf_jvp()"
+SnnForensicsRecord -down-* DomainForensicsSummary : "snn_records"
+GnnForensicsRecord -down-* DomainForensicsSummary : "gnn_records"
+DeformableForensicsRecord -down-* DomainForensicsSummary : "deform_records"
+DeformableForensicsRecord -down-* DeformableErfResult : "record (64B)"
+
+' Anchor All 4 External Boxes Strictly Below Row 3 (GNN Col 1 | SNN Col 2 | AD/Deform Col 3 | 154 Col 4)
+DomainForensicsSummary -[hidden]down-> EXT_GNN_LINALG
+DomainForensicsSummary -[hidden]down-> EXT_SNN_UPSTREAM
+DomainForensicsSummary -[hidden]down-> EXT_AD_DEFORM
+DeformableErfResult -[hidden]down-> EXT_154_SESSION
+EXT_GNN_LINALG -[hidden]right-> EXT_SNN_UPSTREAM
+EXT_SNN_UPSTREAM -[hidden]right-> EXT_AD_DEFORM
+EXT_AD_DEFORM -[hidden]right-> EXT_154_SESSION
+
+' External Relationships (Strictly Acyclic Downward DAG, anchored to bottom tier)
+SnnForensicsProbe .down.> EXT_SNN_UPSTREAM : "BitPacked1 + 109 + 117"
+GnnForensicsProbe .down.> EXT_GNN_LINALG : "102::GraphLaplacianOp +\n101::LinearOperator (0B N x N)"
+GnnForensicsProbe -down-> EXT_AD_DEFORM : "125::DiffOracle"
+DeformableForensicsProbe -down-> EXT_AD_DEFORM : "126::jvp_deformable +\n125::DiffOracle + 022"
+SnnForensicsProbe .down.|> EXT_154_SESSION : "impl 154::AnalyzerPlugin"
+GnnForensicsProbe .down.|> EXT_154_SESSION : "impl 154::AnalyzerPlugin"
+DeformableForensicsProbe .down.|> EXT_154_SESSION : "impl 154::AnalyzerPlugin"
+DomainForensicsSummary .down.> EXT_154_SESSION : "stream_to_session(\n&142::ProbeSessionStream)"
+
+legend bottom
+  **Class 153 Invariants (crates/synop-inspect/src/ext/domain_forensics.rs — EXACT 8 Concrete Types · 0B Dense N x N · GATE-07 · INV-5 · P8-R3 / P8-R5 / P8-R9)**
+  • **SNN BitPacked1 Homeostasis**: SnnForensicsProbe reduces firing rate, dead/hyperactive neuron ratios, membrane saturation, and ISI CV directly on
+    001::StorageFormat::BitPacked1 spike tensors (32x HBM reduction, 0 mutation of 109::SpikingStateSlot).
+  • **Matrix-Free GNN Forensics (0B Dense N x N)**: GnnForensicsProbe consumes frozen 102::GraphLaplacianOp::symmetric_normalized + 101::LinearOperator for
+    Dirichlet energy / oversmoothing, 125::DiffOracle::linearize_jvp for multi-hop oversquashing, and 103::GraphTopology::degree_buckets for hub gradient dominance.
+  • **Deformable ERF JVP & FP32 Coord Pin (GATE-07)**: DeformableForensicsProbe calls 126::SparseAndDeformAdjoint::jvp_deformable & 125::DiffOracle, rejecting
+    non-F32/F64 sampling offsets with InspectError::Fp32CoordPinViolation. DomainForensicsSummary feeds L6 PolicyGuard read-only with 0 L6 Cargo dependency (INV-5).
+endlegend
+
+@enduml

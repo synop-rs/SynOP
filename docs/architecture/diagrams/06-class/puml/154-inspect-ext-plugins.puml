@@ -1,0 +1,225 @@
+@startuml SynOP_Class_154_Inspect_Ext_Plugins
+title SynOP Class 154 — crates/synop-inspect/src/ext/plugins.rs (56B Hero C99 AnalyzerPluginVTable, 0-E0191 AnalyzerPlugin, InspectCtx, RFC 1857 _lib Last & INV-5 Guard)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/ext/plugins.rs (EXACT 10 Concrete Types · HERO Gate 0 2.1 #3 56B VTable · pub use 143::CompositeProbeDeduplicator · P8-R2/R3/R5/R6/R12 · 0 Import 149..153)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Unified Host, Pure Rust Trait (0 E0191) & Read-Only InspectCtx (10th owned struct P8-R2)
+  class AnalyzerPluginHost <<rust, service, Send + Sync, Unified Rust + C-ABI Registry, 0 Import 149..153>> #CCFBF1;line:0D9488 {
+    -plugins: RwLock<BTreeMap<AnalyzerPluginId, Arc<dyn AnalyzerPlugin>>>
+    -name_index: RwLock<HashMap<Box<str>, AnalyzerPluginId>>
+    -deduplicator: RwLock<CompositeProbeDeduplicator>  [143 SSOT P8-R2; pub use]
+    -capability_guard: PluginCapabilityGuard  [24B Copy INV-5 firewall]
+    -next_plugin_id: AtomicU64  [starts at 1 -> NonZeroU64]
+    -host_epoch: AtomicU64
+    --
+    +{static} new(capability_guard: PluginCapabilityGuard): Self
+    +register_rust_plugin(&self, plugin: Arc<dyn AnalyzerPlugin>)\n    : Result<AnalyzerPluginId, InspectError>
+    +register_c_abi_plugin_explicit(&self, abs_path: &Path)\n    : Result<AnalyzerPluginId, InspectError>  [040 ExplicitAbsPathOnly]
+    +unregister_plugin(&self, plugin_id: AnalyzerPluginId)\n    : Result<PluginFinalReport, InspectError>  [RFC 1857 drop on last Arc]
+    +compile_and_arm_dedup_plan(&self, registry: &PathRegistry,\n    stream: &ProbeSessionStream): Result<ProbePlan, InspectError>  [143 ingest_raw_subscriptions]
+    +fanout_soa_chunk(&self, chunk: &Arc<SoaColumnChunk>)\n    : Result<usize, InspectError>  [P8-R6 zero-copy immutable fanout]
+    +dispatch_static_params(&self, ctx: &InspectCtx<'_>): Result<(), InspectError>
+    +dispatch_higher_order(&self, ctx: &InspectCtx<'_>): Result<(), InspectError>
+    +finalize_all(&self): Result<Vec<PluginFinalReport>, InspectError>
+    +plugin_count(&self): usize | +host_epoch(&self): u64
+  }
+
+  interface AnalyzerPlugin <<rust, trait, 0 E0191 / 0 E0038, Send + Sync, 6 Req + 5 Default Hooks, P8-R5 / P8-R6>> #FEF3C7;line:D97706 {
+    .. 6 Required Methods (0 Assoc Types / 0 Generics / &self Only) ..
+    +plugin_id(&self): AnalyzerPluginId
+    +plugin_name(&self): &str
+    +declared_capabilities(&self): u64
+    +subscriptions(&self, registry: &PathRegistry): Result<Vec<PluginSubscription>, InspectError>
+    +on_soa_chunk(&self, header: &SynopCaptureChunkHeader,\n    chunk: &Arc<SoaColumnChunk>): Result<(), InspectError>  [P8-R6; 0 phantom view]
+    +finalize(&self): Result<PluginFinalReport, InspectError>
+    --
+    .. 5 Default No-Op Lifecycle Hooks (P8-R5; Acyclic 0 Import of 149..153) ..
+    +on_static_params(&self, ctx: &InspectCtx<'_>): Result<(), InspectError>
+    +on_forward_tap(&self, ctx: &InspectCtx<'_>, path_id: PathId,\n    value: &Tensor): Result<(), InspectError>
+    +on_backward_grad(&self, ctx: &InspectCtx<'_>, path_id: PathId,\n    grad: &Tensor, is_post_sync: bool): Result<(), InspectError>
+    +on_higher_order(&self, ctx: &InspectCtx<'_>): Result<(), InspectError>
+    +on_alloc_tags(&self, ctx: &InspectCtx<'_>, tags: &[AllocTagRecord]): Result<(), InspectError>
+  }
+
+  class "InspectCtx&#60;'a&#62;" as InspectCtx <<rust, value, Copy, Read-Only Hook Context, 10th Owned Struct P8-R2, 0 L6 Refs>> #DBEAFE;line:2563EB {
+    +registry: &'a PathRegistry  [107 immutable path registry]
+    +exec: &'a ExecutionContext  [013 32B execution policy]
+    +stream: &'a ProbeSessionStream  [142 concrete struct P8-R3]
+    +step_index: u64  [monotonic global step]
+    +oracle: Option<&#38;'a dyn DiffOracle>  [125 read-only JVP/HVP oracle]
+    --
+    +{static} const new(registry: &'a PathRegistry, exec: &'a ExecutionContext,\n    stream: &'a ProbeSessionStream, step_index: u64,\n    oracle: Option<&#38;'a dyn DiffOracle>): Self
+    +const has_oracle(&self): bool
+    +const step_index(&self): u64
+    .. INV-5 Physical Isolation ..
+    Strictly immutable borrows only; 0 optimizer / loss-scaler / weight mut refs!
+  }
+
+  ' Row 2: INV-5 Capability Firewall, RFC 1857 C-ABI Adapter & Final Report
+  class PluginCapabilityGuard <<rust, value, repr(C) Pure C99 POD, EXACT 24B, align(8), 0-Pad, Copy, INV-5 Firewall>> #E0E7FF;line:4F46E5 {
+    +allowed_mask: u64 [@0..8; subset of 0x7F RO caps]
+    +forbidden_mask: u64 [@8..16; ge FORBIDDEN_INV5_MASK]
+    +max_subscriptions_per_plugin: u32 [@16..20; def 4096]
+    +require_explicit_abs_path: u8 [@20; invariant 1]
+    +allow_c_abi_plugins: u8 [@21; def 1]
+    -_pad: [u8; 2] [@22..24; zeroed]
+    --
+    +{static} ALLOWED_READ_ONLY_MASK: u64 = 0x7F  [bits 0..=6 incl CAP_THREAD_SAFE]
+    +{static} FORBIDDEN_INV5_MASK: u64 = 0x1F shl 32  [mutate/L6 spy/scaler/bytecode]
+    +{static} const strict_read_only(): Self
+    +audit_capabilities(&self, name: &str, declared_caps: u64): Result<(), InspectError>
+    +audit_subscription_count(&self, name: &str, count: usize): Result<(), InspectError>
+  }
+
+  class CAbiPluginAdapter <<rust, adapter, Send + Sync, impl AnalyzerPlugin + Drop, RFC 1857 _lib LAST, catch_unwind>> #CCFBF1;line:0D9488 {
+    -plugin_id: AnalyzerPluginId  [8B]
+    -plugin_name: Box<str>
+    -info: CAbiPluginInfo [80B] | -vtable: AnalyzerPluginVTable [56B]
+    -cached_subs: Box<[PluginSubscription]>  [validated on load]
+    -call_guard: Mutex<()>  [serializes non-CAP_THREAD_SAFE calls]
+    -chunks_processed: AtomicU64 | -chunks_failed: AtomicU64 | -dropped: AtomicBool
+    -_lib: Arc<DynamicLib>  [040 STRICTLY LAST FIELD (RFC 1857!)]
+    --
+    +{static} MAX_FINALIZE_PAYLOAD_BYTES: u64 = 16 MiB
+    +{static} load_explicit(plugin_id: AnalyzerPluginId, abs_path: &Path,\n    guard: &PluginCapabilityGuard): Result<Self, InspectError>  [040 ExplicitAbsPathOnly]
+    +library_path(&self): &Path | +const vtable_abi_version(&self): u64
+    +const is_thread_safe_declared(&self): bool
+    .. impl AnalyzerPlugin (P8-R6 zero-copy Arrow C Data + catch_unwind) ..
+    on_soa_chunk: calls chunk.export_arrow_c_data() -> (72B Schema, 80B Array)
+    passes (*const SynopCaptureChunkHeader, &arr, &schema) to vtable.on_soa_chunk
+    .. impl Drop (RFC 1857 Zero-UAF Unload) ..
+    drop(&mut self): catch_unwind(drop_plugin(plugin_ctx)) strictly BEFORE _lib dlclose
+  }
+
+  class PluginFinalReport <<rust, value, Clone, Immutable Native Binary / Arrow IPC Report>> #DBEAFE;line:2563EB {
+    +plugin_id: AnalyzerPluginId  [8B NonZeroU64]
+    +plugin_name: Box<str>
+    +chunks_processed: u64 | +chunks_failed: u64
+    +binary_payload: Box<[u8]>  [Native binary / Arrow IPC; 0 JSON / 0 Pickle]
+    +is_c_abi: bool
+  }
+
+  ' Row 3: 4 C99 POD / ID Types (Hero 56B VTable flanked by Info & Subscription for 0 crossings!)
+  class AnalyzerPluginId <<rust, value, repr(transparent) NonZeroU64, EXACT 8B, Option == 8B, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    -0: NonZeroU64  [pub type AnalyzerId = AnalyzerPluginId (P8-R5)]
+    --
+    +{static} const new(raw: u64): Option<Self>
+    +const raw(self): u64
+  }
+
+  class CAbiPluginInfo <<rust, value, repr(C) Pure C99 POD, EXACT 80B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +declared_capabilities: u64 [@0..8; INV-5 audited]
+    +plugin_version_major: u16 [@8..10] | +plugin_version_minor: u16 [@10..12]
+    +max_subscriptions: u32 [@12..16]
+    +name_utf8: [u8; 48] [@16..64; NUL-padded UTF-8]
+    +vendor_utf8: [u8; 16] [@64..80; NUL-padded UTF-8]
+    --
+    +plugin_name_str(&self): Result<&#38;str, InspectError>
+    +vendor_str(&self): Result<&#38;str, InspectError>
+  }
+
+  class AnalyzerPluginVTable <<rust, HERO Pure C99 POD, repr(C), EXACT 56B 7x8B, align(8), 0-Pad, Gate 0 2.1 #3>> #FEF3C7;line:D97706 {
+    .. LP64 / LLP64 7 x 8B = EXACT 56B; NPO Option fn ptrs prevent NULL UB ..
+    +abi_version: u64 [@0..8; hi32=13 SynOP v1.3 | lo32=56 size lock]
+    +plugin_ctx: *mut c_void [@8..16; opaque C plugin context]
+    +query_info: Option<unsafe extern "C" fn(\n    *mut c_void, *mut CAbiPluginInfo) -> i32> [@16..24]
+    +required_fields: Option<unsafe extern "C" fn(\n    *mut c_void, *mut PluginSubscription, u32, *mut u32) -> i32> [@24..32]
+    +on_soa_chunk: Option<unsafe extern "C" fn(*mut c_void,\n    *const SynopCaptureChunkHeader, *const c_void, *const c_void) -> i32> [@32..40]
+    +finalize: Option<unsafe extern "C" fn(\n    *mut c_void, *mut u8, u64, *mut u64) -> i32> [@40..48]
+    +drop_plugin: Option<unsafe extern "C" fn(*mut c_void)> [@48..56; RFC 1857 dtor]
+    --
+    +{static} ENTRY_SYMBOL: &'static CStr = c"synop_analyzer_plugin_init"
+    +{static} ABI_VERSION_NUMBER: u32 = 13 | EXPECTED_STRUCT_SIZE: u32 = 56 | STATUS_OK: i32 = 0
+    +const declared_abi_number(self): u32 | +const declared_struct_size(self): u32
+    +validate(&self): Result<(), InspectError>  [rejects ABI/size != (13,56) or NULL fn]
+  }
+
+  class PluginSubscription <<rust, value, repr(C) Pure C99 POD, EXACT 24B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    .. Raw u32 / u8 fields prevent C niche UB prior to validate() ..
+    +field_mask: FieldBitmask [@0..8; 143 8B transparent u64]
+    +path_id_raw: u32 [@8..12; validated != 0 -> 011::PathId]
+    +buffer_role_u8: u8 [@12; 0..=8 -> 086::BufferRole]
+    +grad_sync_stage_u8: u8 [@13; 0=None | 1=Pre | 2=Post]
+    +capture_tier: u8 [@14; 0=Online | 1=Sampled | 2=Offload]
+    +flags: u8 [@15; FLAG_OPTIONAL_PATH=1]
+    +sample_interval_steps: u32 [@16..20; ge 1]
+    +_reserved: u32 [@20..24; must be 0]
+    --
+    +{static} const new_activation(path_id: PathId, mask: FieldBitmask, tier: u8): Self
+    +validate(&self): Result<(PathId, BufferRole), InspectError>
+  }
+}
+
+class "Intra-Crate Plan & Dedup SSOT (142 / 143 — P8-R2 / P8-R3)\n143::CompositeProbeDeduplicator::{\n  ingest_raw_subscriptions, into_merged_plan} [SSOT; pub use in 154]\n143::{FieldBitmask (8B transparent u64), ProbePlan}\n142::{ProbeSessionStream (concrete struct P8-R3),\n  InspectError (ForbiddenPluginCapability, PluginPanicTrapped, P8-R9)}" as EXT_143_DEDUP <<external, synop-inspect 142..143>> #F8FAFC;line:64748B
+class "PAL Explicit DSO Loader & Foundation (011 / 013 / 040 / 086 / 092 / 107 / 125)\n040::{DynamicLib::open_explicit, LibrarySearchPolicy::ExplicitAbsPathOnly,\n  SymbolResolver::resolve_fn, PathNormalizer::validate_explicit_library_path, LoaderError}\n011::PathId | 013::ExecutionContext | 086::BufferRole | 092::Tensor\n107::PathRegistry | 125::DiffOracle (0 E0191)" as EXT_040_PAL <<external, pal 040 + foundation + nn>> #F8FAFC;line:64748B
+class "Intra-Crate SoA, Arrow C Data & Telemetry (146 / 148 — P8-R6 / P8-R7 / P8-R12)\n148::SynopCaptureChunkHeader (64B Pure C99 FFI POD P8-R12:\n  path_id_raw: u32, buffer_role_u8: u8, path_id(), buffer_role())\n148::SoaColumnChunk::export_arrow_c_data()\n148::{ArrowCDataSchema (72B), ArrowCDataArray (80B)}\n146::AllocTagRecord (64B P8-R7)" as EXT_148_ARROW <<external, synop-inspect 146..148>> #F8FAFC;line:64748B
+class "Downward Rust Analyzer Impls (149..153 — Strictly Acyclic P8-R11)\n149 (4 Param/Mem) | 150 (4 Grad/MTA) | 151 (3 Higher-Order)\n152 (3 Activation/Quant) | 153 (3 SNN/GNN/Deform)\n(All implement 154::AnalyzerPlugin strictly downward;\n ZERO import of 149..153 from 154!)" as EXT_149_153_IMPLS <<external, downward impls 149..153>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 4 Grid Layout + 4 Externals Cleanly Below Row 3
+AnalyzerPluginHost o-right- AnalyzerPlugin : "plugins:\nBTreeMap<Id, Arc<dyn>>"
+AnalyzerPlugin .right.> InspectCtx : "5 default\nlifecycle hooks"
+
+PluginCapabilityGuard -[hidden]right-> CAbiPluginAdapter
+CAbiPluginAdapter -[hidden]right-> PluginFinalReport
+
+AnalyzerPluginId -[hidden]right-> CAbiPluginInfo
+CAbiPluginInfo -[hidden]right-> AnalyzerPluginVTable
+AnalyzerPluginVTable -[hidden]right-> PluginSubscription
+
+' Internal Vertical Relationships (Strictly Top -> Down)
+AnalyzerPluginHost *-down- PluginCapabilityGuard : "capability_guard (24B)"
+AnalyzerPluginHost .down.> CAbiPluginAdapter : "register_c_abi_plugin_explicit()"
+AnalyzerPlugin <|-down.. CAbiPluginAdapter : "impl AnalyzerPlugin\n(catch_unwind firewall)"
+AnalyzerPlugin .down.> PluginFinalReport : "finalize()"
+InspectCtx -[hidden]down-> PluginFinalReport
+
+CAbiPluginAdapter *-down- AnalyzerPluginId : "plugin_id (8B)"
+CAbiPluginAdapter *-down- CAbiPluginInfo : "info (80B C99)"
+CAbiPluginAdapter *-down- AnalyzerPluginVTable : "vtable (56B Hero C99)"
+CAbiPluginAdapter *-down- PluginSubscription : "cached_subs"
+PluginFinalReport *-down- AnalyzerPluginId : "plugin_id"
+AnalyzerPluginVTable .left.> CAbiPluginInfo : "query_info()"
+AnalyzerPluginVTable .right.> PluginSubscription : "required_fields()"
+
+' Anchor All 4 External Boxes Strictly Below Row 3
+AnalyzerPluginId -[hidden]down-> EXT_143_DEDUP
+CAbiPluginInfo -[hidden]down-> EXT_040_PAL
+AnalyzerPluginVTable -[hidden]down-> EXT_148_ARROW
+PluginSubscription -[hidden]down-> EXT_149_153_IMPLS
+EXT_143_DEDUP -[hidden]right-> EXT_040_PAL
+EXT_040_PAL -[hidden]right-> EXT_148_ARROW
+EXT_148_ARROW -[hidden]right-> EXT_149_153_IMPLS
+
+' External Relationships (Strictly Acyclic Downward DAG, zero crossing / zero clip)
+AnalyzerPluginHost o-down- EXT_143_DEDUP : "pub use 143::CompositeProbeDeduplicator\n(ingest_raw_subscriptions, P8-R2)"
+CAbiPluginAdapter *-down- EXT_040_PAL : "_lib: Arc<040::DynamicLib> LAST\n(RFC 1857 + ExplicitAbsPathOnly)"
+CAbiPluginAdapter .down.> EXT_148_ARROW : "export_arrow_c_data()\n-> (72B Schema, 80B Array)"
+AnalyzerPluginVTable .down.> EXT_148_ARROW : "on_soa_chunk(*const 64B\nPure C99 Header P8-R12 + Arrow ptrs)"
+AnalyzerPlugin <|-down.. EXT_149_153_IMPLS : "17 native Rust analyzers impl downward\n(0 import of 149..153; P8-R11)"
+
+legend bottom
+  **Class 154 Invariants (crates/synop-inspect/src/ext/plugins.rs — EXACT 10 Concrete Types · HERO Gate 0 2.1 #3 56B VTable · P8-R2 / P8-R3 / P8-R5 / P8-R6 / P8-R11 / P8-R12)**
+  • **Physical Trait / C-ABI Split (Retires Legacy 02-inspect-platform-class)**: Pure Rust AnalyzerPlugin (0 E0191, 6 req + 5 default hooks, pub type AnalyzerId = AnalyzerPluginId)
+    is strictly separated from 56B #[repr(C)] AnalyzerPluginVTable (7 x 8B, NPO fn ptrs, on_soa_chunk receives *const 148::SynopCaptureChunkHeader [64B Pure C99 P8-R12] + Arrow ptrs).
+  • **P8-R2 Single Dedup Ownership & InspectCtx**: CompositeProbeDeduplicator is owned by 143 and re-exported (pub use) here; InspectCtx<'a> occupies the 10th concrete struct slot.
+    AnalyzerPluginHost feeds PluginSubscriptions into 143::CompositeProbeDeduplicator::ingest_raw_subscriptions and imports ZERO modules from 149..153 (acyclic P8-R11).
+  • **RFC 1857 Zero-UAF Unload, P8-R6 Zero-Copy Arrow & INV-5 Guard**: CAbiPluginAdapter places _lib: Arc<040::DynamicLib> STRICTLY LAST so Drop runs catch_unwind(drop_plugin)
+    before dlclose, loads solely via 040::LibrarySearchPolicy::ExplicitAbsPathOnly, calls 148::SoaColumnChunk::export_arrow_c_data(), and enforces 24B PluginCapabilityGuard.
+endlegend
+
+@enduml

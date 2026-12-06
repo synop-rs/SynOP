@@ -1,0 +1,312 @@
+@startuml SynOP_Class_142_Inspect_Session_Registry
+title SynOP Class 142 — crates/synop-inspect/src/session/registry.rs (Zero-Cost ActiveSessionRegistry, Gate 0 DIP #1 Impl, Concrete ProbeSessionStream I_PSTR, 0-Unsafe Step Seqlock & Unified InspectError)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/session/registry.rs (11 Concrete Types · Pure Leaf in synop-inspect · P8-R3 / P8-R8 / P8-R9 / P8-R10 / Gate 0 DIP #1)" #EFF6FF;line:1D4ED8 {
+
+  class ProbeSession <<rust, raii, Send + Sync, !Copy, Drop Auto-Detach, Delegating Gate 0 DIP #1>> #CCFBF1;line:0D9488 {
+    -session_id: ProbeSessionId  [8B NonZeroU64 handle]
+    -registry: Arc<ActiveSessionRegistry>
+    -stream: Arc<ProbeSessionStream>
+    -owner_thread_key: Option<u64>  [None = global | Some(tid) = thread-scoped]
+    -detached: bool  [safe to Drop from any thread; FFI / async safe]
+    --
+    +id(&self): ProbeSessionId
+    +stream(&self): &Arc<ProbeSessionStream>
+    +is_thread_scoped(&self): bool
+    +active_signature(&self): ActiveProbeSignature
+    +detach(mut self): Arc<ProbeSessionStream>  [eager detach -> final drain by 148]
+    +drop(&mut self)  [auto-detaches & restores active_signature == 0]
+    .. Gate 0 DIP #1 Forwarding to self.registry ..
+    +impl 141::ProbeExtensionSlot (delegates active_signature / build_weave_plan / emit_probe_sink_callback / on_weave_complete)
+    +impl 122::TapeObserverSlot (delegates active_probe_signature / on_tape_node_created / on_leaf_grad_ready / on_backward_complete)
+  }
+
+  class ActiveSessionRegistry <<rust, struct, Send + Sync, Single Global+TLS Atomic SSOT, Impl 141 + 122 DIP #1>> #CCFBF1;line:0D9488 {
+    -registry_instance_id: u64
+    -combined_active_sig: CacheLinePadded<AtomicU64>  [0 => 1-load 0.0% bypass (0 TLS, 0 locks)]
+    -global_active_sig: CacheLinePadded<AtomicU64>  [mixed sig of global sessions]
+    -tls_scoped_count: CacheLinePadded<AtomicU32>  [>0 iff thread-scoped active]
+    -tls_cache_epoch: CacheLinePadded<AtomicU64>  [invalidates TLS fast cache]
+    -global_sessions: ArcSwap<SmallVec<[Arc<ProbeSessionStream>; 4]>>
+    -thread_sessions: RwLock<HashMap<u64, SmallVec<[Arc<ProbeSessionStream>; 2]>>>
+    -attach_lock: Mutex<()>  [cold attach/detach serializer only]
+    -max_sessions: usize  [DEFAULT_MAX_SESSIONS = 64]
+    -next_session_id: AtomicU64  [monotonic >= 1]
+    -step_seq: CacheLinePadded<AtomicU64>  [even=stable, odd=writer active]
+    -step_words: [AtomicU64; 4]  [0-unsafe 32B Seqlock for StepBoundaryMarker]
+    -step_write_lock: Mutex<()>  [serializes L6 pushes only]
+    -fork_epoch: ForkEpochStamp  [042 fork safety]
+    --
+    +{static} new(): Arc<Self> | with_max_sessions(max: usize): InspectResult<Arc<Self>>
+    +verify_fork_epoch(&self): InspectResult<()>
+    +active_signature(&self): ActiveProbeSignature | is_detached(&self): bool
+    +attach_global(self: &Arc<Self>, plan: ProbeWeavePlan,\n    max_rec: usize, max_bytes: usize): InspectResult<ProbeSession>
+    +attach_thread_scoped(self: &Arc<Self>, plan: ProbeWeavePlan,\n    max_rec: usize, max_bytes: usize): InspectResult<ProbeSession>
+    +push_step_boundary(&self, marker: StepBoundaryMarker)  [unidirectional L6 -> L3b; INV-5]
+    +latest_step_boundary(&self): StepBoundaryMarker  [tear-free 0-unsafe Seqlock read]
+    +active_session_count(&self): usize
+    ~detach_session(&self, id: ProbeSessionId, owner_thread_key: Option<u64>)
+    ~recompute_active_signatures(&self)
+    .. Impl 122::TapeObserverSlot (0 upward dep) ..
+    +active_probe_signature(&self): u64
+    +on_tape_node_created(&self, id: TapeNodeId, n: &TapeNode, m: &TensorMeta)
+    +on_leaf_grad_ready(&self, task_id: u64, gp: GradPathId, grad: &Tensor, is_post_sync: bool)
+    +on_backward_complete(&self, task_id: u64)
+    .. Impl 141::ProbeExtensionSlot (0 upward dep) ..
+    +build_weave_plan(&self, reg: &PathRegistry, mod_id: IrModuleId): Result<ProbeWeavePlan, NnError>
+    +emit_probe_sink_callback(&self, dir: u32, path: PathId, kind: ProbeWeavePointKind,\n    tag: u64, v: &Tensor, ctx: &ExecutionContext): Result<(), NnError>
+    +on_weave_complete(&self, mod_id: IrModuleId, report: &WeaveReport): Result<(), NnError>
+  }
+
+  class ProbeSessionStream <<rust, struct, Send + Sync, Concrete Provided Port I_PSTR (P8-R3)>> #CCFBF1;line:0D9488 {
+    -session_id: ProbeSessionId
+    -registry: Arc<ActiveSessionRegistry>
+    -weave_plan: ArcSwap<ProbeWeavePlan>  [lock-free hot read on JIT/runtime tap]
+    -sinks: RwLock<HashMap<u64, Arc<dyn ProbeTapSink>>>
+    -default_sink: RwLock<Option<Arc<dyn ProbeTapSink>>>
+    -record_ring: Mutex<VecDeque<ProbeStreamRecord>>  [bounded Drop-on-Full]
+    -max_buffered_records: usize  [DEFAULT_MAX_RECORDS = 4096]
+    -max_buffered_bytes: usize  [DEFAULT_MAX_BYTES = 64 MiB]
+    -buffered_bytes: AtomicU64
+    -published_records: CacheLinePadded<AtomicU64>
+    -dropped_records: CacheLinePadded<AtomicU64>
+    -closed: AtomicBool
+    --
+    +session_id(&self): ProbeSessionId | is_closed(&self): bool
+    +active_signature(&self): ActiveProbeSignature | weave_plan_snapshot(&self): Arc<ProbeWeavePlan>
+    +install_weave_plan(&self, plan: ProbeWeavePlan): InspectResult<ActiveProbeSignature>
+    +merge_weave_plan(&self, plan: ProbeWeavePlan): InspectResult<ActiveProbeSignature>
+    +register_sink(&self, sink_tag: u64, sink: Arc<dyn ProbeTapSink>): InspectResult<()>
+    +set_default_sink(&self, sink: Option<Arc<dyn ProbeTapSink>>)
+    +unregister_sink(&self, sink_tag: u64): Option<Arc<dyn ProbeTapSink>>
+    +push_step_boundary(&self, marker: StepBoundaryMarker)
+    +latest_step_boundary(&self): StepBoundaryMarker
+    +publish_record(&self, record: ProbeStreamRecord): bool  [Drop-on-Full; non-blocking]
+    +poll_records(&self, out: &mut Vec<ProbeStreamRecord>, max_records: usize): usize
+    +metrics(&self): (u64, u64, u64)  [(published, dropped, buffered_bytes)]
+    .. Non-Nominal Aliases (0 extra types · P8-R3) ..
+    pub type IProbeSessionStream = ProbeSessionStream;
+    pub type InspectResult<T> = Result<T, InspectError>;
+  }
+
+  interface ProbeTapSink <<rust, trait, 0 E0191 / 0 E0038, Send + Sync + 'static (P8-R8)>> #FEF3C7;line:D97706 {
+    +sink_name(&self): &'static str
+    +on_value_or_grad_tap(&self, ctx: &ProbeTapContext,\n    value: &Tensor, exec_ctx: &ExecutionContext): InspectResult<()>
+    +on_tape_node_created(&self, session_id: ProbeSessionId, node_id: TapeNodeId,\n    node: &TapeNode, output_meta: &TensorMeta)  [default no-op]
+    +on_step_boundary(&self, session_id: ProbeSessionId, marker: StepBoundaryMarker)  [default no-op]
+    +on_backward_complete(&self, session_id: ProbeSessionId, task_id: u64)  [default no-op]
+    +on_weave_complete(&self, session_id: ProbeSessionId,\n    module_id: IrModuleId, report: &WeaveReport): InspectResult<()>  [default Ok(())]
+    +on_session_detach(&self, session_id: ProbeSessionId)  [default no-op]
+    --
+    .. Polymorphic Downward Tier 0/1/2/3 Sink (0 Cycle · P8-R8) ..
+    Implemented downward by 144::OnlineReduceDispatcher, 145::AsyncOffloadRingBridge,
+    146::EventAndHwTelemetryCollector; const _: Option<&#38;dyn ProbeTapSink> = None;
+  }
+
+  class ProbeStreamRecord <<rust, struct, Clone + Send + Sync, Zero-Copy SoA Envelope>> #DBEAFE;line:2563EB {
+    +header: ProbeStreamRecordHeader  [64B = 1 CL Rust Layout Lock]
+    +payload: Arc<[u8]>  [immutable SoA bytes; 0B copy across 148 & 154 fan-out]
+    --
+    +{static} new(header: ProbeStreamRecordHeader, payload: Arc<[u8]>): InspectResult<Self>
+    +as_bytes(&self): &[u8]
+  }
+
+  class ProbeStreamRecordHeader <<rust, struct, repr(C) Rust Layout Lock (NOT extern C FFI), EXACT 64B (1 CL), align(8), 0B Pad (P8-R10)>> #DBEAFE;line:2563EB {
+    +session_id: ProbeSessionId  [0..8: 8B NonZeroU64]
+    +step: u64  [8..16: 8B]
+    +timestamp_ns: u64  [16..24: 8B 042::MonotonicClock]
+    +field_mask: u64  [24..32: 8B 143::FieldBitmask raw bits]
+    +sink_tag: u64  [32..40: 8B]
+    +dropped_before: u64  [40..48: 8B Drop-on-Full audit counter]
+    +path_id: Option<PathId>  [48..52: 4B 011 NonZeroU32 NPO; None = step-global]
+    +payload_bytes: u32  [52..56: 4B]
+    +microbatch: u32  [56..60: 4B]
+    +schema_kind: u16  [60..62: 2B SCHEMA_* = 1..=11]
+    +buffer_role: BufferRole  [62..63: 1B 086 CA-03 9-variant]
+    +capture_tier: u8  [63..64: 1B 0=Online | 1=Window | 2=Offload]
+    --
+    +{static} SCHEMA_ONLINE_WELFORD..SCHEMA_CUSTOM_CABI_SOA: u16 = 1..=11
+    .. P8-R10 ABI Separation ..
+    Internal I_PSTR in-memory envelope (contains NonZero / Option / BufferRole);
+    external C99/Arrow FFI wire header is 148::SynopCaptureChunkHeader (64B Pure C99).
+  }
+
+  class ProbeTapContext <<rust, struct, repr(C) Rust Layout Lock (NOT extern C FFI), Copy + Eq + Hash, EXACT 48B, align(8), 0B Pad>> #DBEAFE;line:2563EB {
+    +session_id: ProbeSessionId  [0..8: 8B NonZeroU64]
+    +sink_tag: u64  [8..16: 8B analyzer routing key]
+    +field_mask: u64  [16..24: 8B 143::FieldBitmask raw]
+    +step: u64  [24..32: 8B StepBoundaryMarker.step]
+    +target_path: PathId  [32..36: 4B 011 NonZeroU32]
+    +directive_id: u32  [36..40: 4B 141 dense directive idx]
+    +microbatch: u32  [40..44: 4B StepBoundaryMarker.microbatch]
+    +point_kind: ProbeWeavePointKind  [44..45: 1B 141 repr(u8)]
+    +buffer_role: BufferRole  [45..46: 1B 086 CA-03 repr(u8)]
+    +capture_tier: u8  [46..47: 1B TIER_ONLINE=0 | WINDOW=1 | OFFLOAD=2]
+    +phase: StepPhaseTag  [47..48: 1B 142 repr(u8)]
+    --
+    +{static} TIER_ONLINE_REDUCE: u8 = 0 | TIER_SAMPLED_WINDOW: u8 = 1 | TIER_ASYNC_OFFLOAD: u8 = 2
+    +{static} new(session_id: ProbeSessionId, target_path: PathId, directive_id: u32,\n    point_kind: ProbeWeavePointKind, buffer_role: BufferRole, capture_tier: u8,\n    field_mask: u64, sink_tag: u64, marker: StepBoundaryMarker): Self
+    +is_grad_tap(self): bool | is_post_sync_grad(self): bool
+  }
+
+  class StepBoundaryMarker <<rust, struct, repr(C) Rust Layout Lock (NOT extern C FFI), Copy + Eq + Hash, EXACT 32B, align(8), 0B Pad>> #DBEAFE;line:2563EB {
+    +step: u64  [0..8: 8B monotonic global step]
+    +timestamp_ns: u64  [8..16: 8B 042::MonotonicClock::now_ns]
+    +microbatch: u32  [16..20: 4B mb ordinal; Obj 50 mb: 5]
+    +pipeline_stage: u32  [20..24: 4B u32::MAX if non-PP]
+    +comm_epoch: u32  [24..28: 4B elastic comm epoch]
+    +phase: StepPhaseTag  [28..29: 1B repr(u8) 0..=8]
+    +flags: u8  [29..30: 1B FLAG_LAST_MB | EVAL | ANOMALY | FINAL]
+    -_pad: [u8; 2]  [30..32: 2B zeroed; 0B implicit pad]
+    --
+    +{static} NO_PIPELINE_STAGE: u32 = u32::MAX | IDLE: Self
+    +{static} new(step: u64, microbatch: u32, phase: StepPhaseTag): Self
+    +with_timestamp_ns(self, ts: u64): Self | with_pipeline_stage(self, s: u32): Self
+    +with_comm_epoch(self, e: u32): Self | with_flags(self, f: u8): Self | has_flag(self, f: u8): bool
+    +to_seqlock_words(self): [u64; 4]  [0-unsafe Miri/TSan Seqlock encode]
+    +{static} from_seqlock_words(w: [u64; 4]): Option<Self>
+  }
+
+  enum StepPhaseTag <<rust, enum, repr(u8), Copy + Ord + Hash + Default, EXACT 1B, 9 Phases>> #EDE9FE;line:7C3AED {
+    {field} Idle = 0  [default]
+    {field} StepStart = 1
+    {field} Forward = 2
+    {field} BackwardInput = 3  [SplitVjpBundle I (dX)]
+    {field} BackwardWeight = 4  [SplitVjpBundle W (dW)]
+    {field} OverlapFB = 5  [DualPipeV / ZeroBubble F || I]
+    {field} GradSync = 6  [AllReduce / ReduceScatter boundary]
+    {field} StepEnd = 7  [single async D2H MTA flush + FSM tick]
+    {field} Eval = 8  [pure inference / validation pass]
+    --
+    +{static} MAX_DISCRIMINANT: u8 = 8
+    +{static} from_u8(raw: u8): Option<Self>
+    +is_step_boundary(self): bool | is_backward_phase(self): bool
+  }
+
+  class ProbeSessionId <<rust, handle, repr(transparent) NonZeroU64, Copy + Ord + Hash, EXACT 8B, Option == 8B NPO>> #CCFBF1;line:0D9488 {
+    -0: NonZeroU64  [8B; Option<ProbeSessionId> == 8B NPO]
+    --
+    +{static} new(raw: u64): Option<Self>
+    +{static} from_nonzero(v: NonZeroU64): Self
+    +get(self): u64
+  }
+
+  enum InspectError <<rust, error, Display + Error + Send + Sync, Unified Acyclic Leaf Error 142..154 (P8-R9)>> #FEE2E2;line:DC2626 {
+    .. 19 Downward Upstream From Wrappers (P8-R9 Complete) ..
+    {field} Nn(NnError) | Autograd(AutogradError) | Tensor(TensorError) | ReduceScan(ReduceScanError)
+    {field} SpectralLinalg(SpectralLinalgError) | Blas(BlasError) | Linalg(LinalgError)
+    {field} StagingStore(StagingStoreError) | OomTelemetry(OomTelemetryError) | StreamArena(StreamArenaError)
+    {field} Dag(DagError) | Hal(HalError) | Collective(CollectiveError) | Pal(PalError) | Loader(LoaderError)
+    {field} OpSchema(OpSchemaError) | DType(DTypeFormatError) | QuantCodec(QuantCodecError) | Io(std::io::Error)
+    .. 142 Session & Registry ..
+    {field} SessionNotFound { session_id: ProbeSessionId } | SessionAlreadyDetached { session_id: ProbeSessionId }
+    {field} SessionLimitExceeded { max_sessions: usize } | DuplicateSinkTag { sink_tag: u64 }
+    {field} ForkedProcessRegistryStale { expected_epoch: u64, actual_epoch: u64 }
+    .. 143 Plans, Selectors & Interventions ..
+    {field} InvalidPathSelector { pattern: String, reason: &'static str } | EmptyProbePlan
+    {field} DuplicateInterventionTarget { target_path: PathId, point_kind: ProbeWeavePointKind }
+    {field} InvalidInterventionSpec { target_path: PathId, reason: &'static str } | InvalidCapturePolicy { reason: &'static str }
+    {field} PlanCompilationFailed { detail: String }
+    .. 144 FSM & Online Reductions ..
+    {field} InvalidFsmTransition { from: u8, to: u8, reason: &'static str }
+    {field} DeviceStoppedAborted { device: DeviceHandle, detail: String }
+    {field} OnlineReduceFailed { path_id: Option<PathId>, kernel: &'static str, detail: String }
+    .. 145..154 Flat Domain & P8-R9 Hard-Guard Variants (0 Intra-Crate Cycles) ..
+    {field} OffloadFailed { ticket_id: u64, detail: String } | TelemetryFailed { subsystem: &'static str, detail: String }
+    {field} UnwindFailed { detail: String } | ReportAssemblyFailed { detail: String } | AnalyzerFailed { analyzer: &'static str, detail: String }
+    {field} PluginAbiMismatch { expected_version: u32, actual_version: u32, expected_size: u32, actual_size: u32 }
+    {field} PluginFailed { plugin_name: String, status_code: i32, detail: String } | ReadOnlyBoundaryViolation { op: &'static str }
+    {field} InvalidCorePartition { partition: u32, reason: &'static str } | MatrixFreeOnlyPolicy | PrimalEvalInvariantViolated
+    {field} TaskBarrierMismatch { expected_tasks: u32, seen_tasks: u32 } | ExplicitDequantRequired { format: StorageFormat }
+    {field} Fp32CoordPinViolation { actual: StorageFormat } | ForbiddenPluginCapability { mask: u64 } | PluginPanicTrapped { plugin: String }
+    {field} InvalidArgument { op: &'static str, reason: &'static str }
+    --
+    +into_nn_error(self): NnError  [+ impl From<InspectError> for NnError + 19 From<UpstreamErr>]
+  }
+}
+
+class "synop-nn Gate 0 DIP Slots (106 / 107 / 122 / 131 / 141)\n141::{ProbeExtensionSlot (0 E0191), ActiveProbeSignature,\n  ProbeWeavePlan, ProbeWeaveDirective, ProbeWeavePointKind, WeaveReport}\n122::{TapeObserverSlot (0 E0191), AutogradError, GRAD_SYNC_POST}\n123::{TapeNode, TapeNodeId} | 131::IrModuleId\n106::NnError | 107::{PathRegistry, GradPathId}" as EXT_DIP_SLOTS <<external, synop-nn DIP & autograd>> #F8FAFC;line:64748B
+class "Frozen Foundation & PAL (001..065)\n001::{StorageFormat, DTypeFormatError} | 009::QuantCodecError\n010::OpSchemaError | 011::{PathId, DeviceHandle}\n013::ExecutionContext | 037::PalError | 039::CacheLinePadded\n040::LoaderError | 042::{MonotonicClock, ForkEpochStamp}\n051::HalError | 065::CollectiveError" as EXT_FOUNDATION <<external, L0-L1 core + pal + hal>> #F8FAFC;line:64748B
+class "Frozen Compute & Tensor (073..102)\n073::DagError | 086::{BufferRole (9-var CA-03), OomTelemetryError}\n087::StagingStoreError | 091::StreamArenaError\n092::{Tensor, TensorMeta, TensorError}\n098::ReduceScanError | 099::BlasError\n101::LinalgError | 102::SpectralLinalgError" as EXT_COMPUTE_TENSOR <<external, L1-L2 compute + tensor>> #F8FAFC;line:64748B
+class "L3b Downstream Consumers (143..154 — 0 Upward Dep from 142)\n143::{FieldBitmask, ProbePlanCompiler} -> ProbeSessionStream\n144::OnlineReduceDispatcher | 145::AsyncOffloadRingBridge |\n  146::EventAndHwTelemetryCollector (3x impl ProbeTapSink, P8-R8)\n148::{SynopCaptureChunkHeader (64B Pure C99, P8-R10/R12),\n  NativeBinaryReportAssembler::poll_records()}\n149..154 analyzers & plugins consume ProbeSessionStream & InspectError" as EXT_DOWNSTREAM_L3B <<external, synop-inspect 143..154>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ProbeSession o-- ActiveSessionRegistry : "registry: Arc<...>\n(Drop auto-detach)"
+ProbeSession o-- ProbeSessionStream : "stream: Arc<...>"
+ProbeSession *-- ProbeSessionId : "session_id (8B)"
+ActiveSessionRegistry o-- ProbeSessionStream : "global / thread_sessions"
+ActiveSessionRegistry ..> ProbeSession : "attach_global() /\nattach_thread_scoped()"
+ActiveSessionRegistry ..> StepBoundaryMarker : "0-unsafe 32B Seqlock"
+ActiveSessionRegistry ..> ProbeTapContext : "constructs on tap"
+ProbeSessionStream o-- ProbeTapSink : "sinks: RwLock<HashMap<\n  u64, Arc<dyn ...>>>"
+ProbeSessionStream *-- ProbeStreamRecord : "record_ring (Drop-on-Full)"
+ProbeSessionStream ..> StepBoundaryMarker : "push / latest"
+ProbeTapSink ..> ProbeTapContext : "on_value_or_grad_tap(&ctx)"
+ProbeTapSink ..> InspectError : "InspectResult<()>"
+ProbeStreamRecord *-- ProbeStreamRecordHeader : "header (64B)"
+ProbeStreamRecordHeader *-- ProbeSessionId : "session_id (8B)"
+ProbeTapContext *-- ProbeSessionId : "session_id (8B)"
+ProbeTapContext *-- StepPhaseTag : "phase (1B)"
+StepBoundaryMarker *-- StepPhaseTag : "phase (1B)"
+ProbeSessionStream ..> InspectError : "InspectResult<T>"
+
+' Clean 3-Column x 4-Row Grid Layout (< 3600px wide, < 3600px tall)
+ProbeSession -[hidden]right-> ActiveSessionRegistry
+ActiveSessionRegistry -[hidden]right-> ProbeSessionStream
+
+ProbeSession -[hidden]down-> ProbeTapSink
+ProbeTapSink -[hidden]right-> ProbeStreamRecord
+ProbeStreamRecord -[hidden]right-> ProbeStreamRecordHeader
+
+ProbeTapSink -[hidden]down-> ProbeTapContext
+ProbeTapContext -[hidden]right-> StepBoundaryMarker
+StepBoundaryMarker -[hidden]right-> StepPhaseTag
+
+ProbeTapContext -[hidden]down-> ProbeSessionId
+ProbeSessionId -[hidden]right-> InspectError
+
+' External Tier cleanly below Row 4
+ProbeSessionId -[hidden]down-> EXT_DIP_SLOTS
+InspectError -[hidden]down-> EXT_FOUNDATION
+InspectError -[hidden]down-> EXT_COMPUTE_TENSOR
+StepPhaseTag -[hidden]down-> EXT_DOWNSTREAM_L3B
+EXT_DIP_SLOTS -[hidden]right-> EXT_FOUNDATION
+EXT_FOUNDATION -[hidden]right-> EXT_COMPUTE_TENSOR
+EXT_COMPUTE_TENSOR -[hidden]right-> EXT_DOWNSTREAM_L3B
+
+' External Relationships (Strictly Acyclic DAG)
+ActiveSessionRegistry ..|> EXT_DIP_SLOTS : "impl 141::ProbeExtensionSlot &\n122::TapeObserverSlot (0 cycle)"
+ProbeSession ..|> EXT_DIP_SLOTS : "delegates DIP #1 slots\nvia self.registry"
+ProbeSessionStream o-- EXT_DIP_SLOTS : "ArcSwap<141::ProbeWeavePlan>"
+StepBoundaryMarker ..> EXT_FOUNDATION : "042::MonotonicClock::now_ns()"
+ProbeTapContext o-- EXT_COMPUTE_TENSOR : "086::BufferRole + 011::PathId"
+InspectError ..> EXT_FOUNDATION : "001/009/010/037/040/051/065 From"
+InspectError ..> EXT_COMPUTE_TENSOR : "073/086/087/091/092/098/099/101/102 From"
+EXT_DOWNSTREAM_L3B ..|> ProbeTapSink : "144 / 145 / 146 impl\nProbeTapSink (P8-R8)"
+
+legend bottom
+  **Class 142 Invariants (crates/synop-inspect/src/session/registry.rs — EXACT 11 Concrete Types · Pure Leaf · P8-R3 / P8-R8 / P8-R9 / P8-R10 / Gate 0 DIP #1)**
+  • **0.0% Zero-Cost Bypass & Gate 0 DIP #1**: ActiveSessionRegistry (and delegating RAII ProbeSession) implements BOTH 141::ProbeExtensionSlot and 122::TapeObserverSlot strictly
+    downward (0 upward Cargo dep on synop-inspect); combined_active_sig: CacheLinePadded<AtomicU64> == 0 returns ActiveProbeSignature::EMPTY in 1 Acquire load (0 locks, 0 TLS, 0B heap).
+  • **Concrete Provided Port I_PSTR & 0-Unsafe L6 Boundary (P8-R3 / INV-5)**: ProbeSessionStream (alias IProbeSessionStream) is a concrete Send + Sync struct with bounded Drop-on-Full
+    SoA ring and polymorphic ProbeTapSink (0 E0191, P8-R8); L6 pushes unidirectional StepBoundaryMarker (32B) into a 0-unsafe [AtomicU64; 4] Seqlock (0 L6 optimizer/checkpoint imports).
+  • **Layout Lock vs Pure C99 ABI Discipline (P8-R9 / P8-R10)**: StepBoundaryMarker (32B), ProbeTapContext (48B), and ProbeStreamRecordHeader (64B = 1 CL) are repr(C) Rust Layout Locks
+    (NOT extern "C" FFI; external C99/Arrow FFI wire header is 148::SynopCaptureChunkHeader); InspectError unifies all 19 upstream From wrappers and P8-R9 domain guards with 0 intra-crate cycles.
+endlegend
+
+@enduml

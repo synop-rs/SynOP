@@ -1,0 +1,221 @@
+@startuml SynOP_Class_148_Inspect_Session_Reports
+title SynOP Class 148 — crates/synop-inspect/src/session/reports.rs (Pure C99 64B Chunk Header P8-R12, Zero-Copy Arrow C Data 72B/80B, SoA Column Chunks & Streaming Perfetto)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/session/reports.rs (8 Concrete Types · P8-R12 Pure C99 64B Chunk Header · Apache Arrow C Data 72B/80B · 0 JSON · 0 C zlib · P8-R3 / P8-R6)" #EFF6FF;line:1D4ED8 {
+
+  class PerfettoStreamingWriter <<rust, struct, 64-Bit Streaming .pftrace.gz + InternedData, 0 JSON, 0 C zlib>> #DBEAFE;line:2563EB {
+    -sink: Box<dyn Write + Send>  [0 full-trace DOM buffering]
+    -chunk_limit_bytes: usize  [DEFAULT = 4 MiB] | -staging_buf: Vec<u8>
+    -total_uncompressed_bytes: u64 | -total_compressed_bytes: u64  [>4 GiB]
+    -packets_written: u64 | -trusted_packet_sequence_id: u32
+    -next_intern_iid: u64  [monotonic InternedData ID]
+    -interned_paths: HashMap<PathId, u64>
+    -interned_strings: HashMap<Arc<str>, u64>
+    -pending_intern_deltas: Vec<(u8, u64, Arc<str>)>
+    -crc32_running: u32  [pure-Rust IEEE CRC32]
+    -gzip_enabled: bool  [RFC 1952 pure-Rust] | -finished: bool
+    --
+    +{static} new(sink: Box<dyn Write + Send>, chunk_limit_bytes: usize,\n    gzip_enabled: bool): InspectResult<Self>
+    +intern_path(&mut self, path_id: PathId, name: &str): u64
+    +intern_string(&mut self, kind: u8, text: &Arc<str>): u64
+    +write_soa_chunk(&mut self, chunk: &SoaColumnChunk): InspectResult<u64>
+    +write_alloc_tags(&mut self, tags: &[AllocTagRecord],\n    resolve_path: &dyn Fn(PathId) -> Option<Arc<str>>): InspectResult<u64>
+    +write_symbolized_trace(&mut self, ts_ns: u64, tid: u64,\n    frames: &[SymbolizedFrame]): InspectResult<u64>
+    +flush_chunk(&mut self): InspectResult<usize>
+    +finish(mut self): InspectResult<(u64, u64)>  [emits RFC 1952 trailer]
+    +totals(&self): (u64, u64, u64)
+  }
+
+  class NativeBinaryReportAssembler <<rust, driver, Send + Sync, Component 10 BREP, Zero-JSON SoA Pipeline>> #DCFCE7;line:16A34A {
+    -session_gen: AtomicU64 | -current_step_id: AtomicU64  [142 StepBoundaryMarker]
+    -max_retained_chunks: usize  [DEFAULT = 256; Drop-on-Full OOM cap]
+    -sealed_chunks: Mutex<VecDeque<Arc<SoaColumnChunk>>>
+    -perfetto_writer: Mutex<Option<PerfettoStreamingWriter>>
+    -chunks_sealed_total: CacheLinePadded<AtomicU64>
+    -rows_assembled_total: CacheLinePadded<AtomicU64>
+    -chunks_dropped_total: CacheLinePadded<AtomicU64>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(session_gen: u64, max_retained: usize): InspectResult<Arc<Self>>
+    +attach_perfetto_writer(&self, writer: PerfettoStreamingWriter): InspectResult<()>
+    +advance_step_id(&self, step_id: u64)  [unidirectional L6 push; 0 spy]
+    +assemble_telemetry_chunk(&self, path_id: Option<PathId>, role: Option<BufferRole>,\n    tier: u8, events: &[TelemetryEventRecord], dropped: u64): InspectResult<Arc<SoaColumnChunk>>
+    +assemble_alloc_tag_chunk(&self, tags: &[AllocTagRecord],\n    dropped: u64): InspectResult<Arc<SoaColumnChunk>>
+    +assemble_offload_chunk(&self, desc: &OffloadNodeDescriptor, host_payload: &[u8],\n    kind: SoaColumnKind, dropped: u64): InspectResult<Arc<SoaColumnChunk>>
+    +assemble_metric_columns(&self, header: SynopCaptureChunkHeader,\n    names: Vec<Arc<str>>, kinds: Vec<SoaColumnKind>, slices: &[&[u8]]): InspectResult<Arc<SoaColumnChunk>>
+    +poll_sealed_chunks(&self, max_chunks: usize,\n    out: &mut Vec<Arc<SoaColumnChunk>>): usize  [backs 142::ProbeSessionStream]
+    +export_latest_arrow(&self):\n    InspectResult<Option<(SynopCaptureChunkHeader, ArrowCDataSchema, ArrowCDataArray)>>
+    +finalize_perfetto(&self): InspectResult<Option<(u64, u64)>> | +metrics(&self): (u64, u64, u64)
+  }
+
+  class TensorReportView <<rust, struct, Send + Sync, Zero-Copy Read-Only TensorMeta View, INV-5>> #DBEAFE;line:2563EB {
+    -header: SynopCaptureChunkHeader  [64B Pure C99 POD]
+    -meta: TensorMeta  [092 120B; embeds 001::StorageFormat]
+    -device: DeviceHandle  [011 8B; CPU host SoA slice]
+    -data_ptr: NonNull<u8>  [immutable base ptr inside _pin]
+    -byte_len: usize
+    -read_only: bool  [strictly true; ZERO &mut accessor!]
+    -_pin: Arc<SoaColumnChunk>  [pins AlignedMemoryBlock]
+    --
+    +header(&self): &SynopCaptureChunkHeader
+    +meta(&self): &TensorMeta | +device(&self): DeviceHandle
+    +as_bytes(&self): &[u8] | +raw_const_ptr(&self): *const u8
+    +byte_len(&self): usize | +is_read_only(&self): bool
+  }
+
+  class SynopCaptureChunkHeader <<c99, value, repr(C) Pure C99 / Arrow FFI POD, Copy + Eq, EXACT 64B, align(8), 0 Implicit Pad, P8-R12>> #FEF9C3;line:CA8A04 {
+    +magic: [u8; 4]  [0..4: 4B; MAGIC = b"SYSC"]
+    +abi_version: u32  [4..8: 4B; ABI_VERSION_V13 = 13]
+    +session_gen: u64  [8..16: 8B, align 8]
+    +timestamp_ns: u64  [16..24: 8B; 042::MonotonicClock]
+    +dropped_count: u64  [24..32: 8B; cumulative Drop-on-Full]
+    +payload_bytes: u64  [32..40: 8B] | +step_id: u64  [40..48: 8B]
+    +path_id_raw: u32  [48..52: 4B; P8-R12 C99 raw: 0 == None / multi-path]
+    +row_count: u32  [52..56: 4B] | +column_count: u16  [56..58: 2B]
+    +flags: u16  [58..60: 2B; SEALED | READ_ONLY | HAS_NULL_BITMAP | TRUNCATED]
+    +buffer_role_u8: u8  [60..61: 1B; P8-R12 C99 raw: 0..=8 BufferRole, 0xFF == multi]
+    +capture_tier: u8  [61..62: 1B; 0=Online | 1=Sampled | 2=Offload | 3=HwTel]
+    +payload_kind: u8  [62..63: 1B; KIND_METRICS_SOA=0..KIND_STACK_TRACE=6]
+    +_reserved: u8  [63..64: 1B explicit zeroed]
+    +{static} PATH_NONE: u32 = 0 | +{static} ROLE_MULTI: u8 = 0xFF
+    --
+    +{static} new_sealed(session_gen, ts_ns, dropped, payload_bytes, step_id,\n    path_id: Option<PathId>, rows, cols, role: Option<BufferRole>, tier, kind): Self
+    +path_id(&self): Option<PathId>  [P8-R12 safe accessor: 0 => None]
+    +buffer_role(&self): Option<BufferRole>  [P8-R12 safe accessor: 0xFF => None]
+    +validate(&self): InspectResult<()>
+  }
+
+  class SoaColumnChunk <<rust, struct, Send + Sync, Sealed Immutable SoA Batch, Read-Only Fan-Out, P8-R6>> #DBEAFE;line:2563EB {
+    -header: SynopCaptureChunkHeader  [EXACT 64B Pure C99 POD]
+    -column_names: Box<[Arc<str>]>
+    -column_kinds: Box<[SoaColumnKind]>
+    -column_data: Box<[AlignedMemoryBlock]>  [039 64B/128B aligned buffers]
+    -utf8_offsets: Box<[Option<Box<[i32]>>]>  [Utf8 i32 offsets]
+    -null_bitmaps: Box<[Option<Box<[u8]>>]>  [None => 0B overhead]
+    --
+    +{static} seal_from_columns(header, names, kinds, data,\n    utf8_offsets, null_bitmaps): InspectResult<Arc<Self>>
+    +header(&self): &SynopCaptureChunkHeader
+    +row_count(&self): usize | +column_count(&self): usize
+    +column_name(&self, idx: usize): Option<&#38;str>
+    +column_kind(&self, idx: usize): Option<SoaColumnKind>
+    +column_bytes(&self, idx: usize): Option<&#38;[u8]>  [physically read-only]
+    +column_slice<T: Copy>(&self, idx: usize, kind: SoaColumnKind): InspectResult<&#38;[T]>
+    +export_arrow_c_data(self: &Arc<Self>): InspectResult<(ArrowCDataSchema, ArrowCDataArray)>
+    +as_tensor_report_view(self: &Arc<Self>, idx: usize, shape: &[i64]): InspectResult<TensorReportView>
+  }
+
+  enum SoaColumnKind <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B, Arrow C Data + 001::ScalarDType>> #EDE9FE;line:7C3AED {
+    {field} U8 = 0  [Arrow "C"]
+    {field} U16 = 1  [Arrow "S"]
+    {field} U32 = 2  [Arrow "I"]
+    {field} U64 = 3  [Arrow "L"]
+    {field} I64 = 4  [Arrow "l"]
+    {field} F32 = 5  [Arrow "f"]
+    {field} F64 = 6  [Arrow "g"]
+    {field} Utf8 = 7  [Arrow "u"; i32 offsets + utf8]
+    --
+    +arrow_format_cstr(self): &'static CStr
+    +fixed_elem_bytes(self): Option<usize>
+    +to_scalar_dtype(self): Option<ScalarDType>
+  }
+
+  class ArrowCDataSchema <<c99, value, repr(C) Pure C99 Arrow C Data POD, Send, !Sync, EXACT 72B, align(8), 0 Pad>> #FEF9C3;line:CA8A04 {
+    +format: *const c_char [0..8] | +name: *const c_char [8..16]
+    +metadata: *const c_char [16..24] | +flags: i64 [24..32]
+    +n_children: i64 [32..40]
+    +children: *mut *mut ArrowCDataSchema [40..48]
+    +dictionary: *mut ArrowCDataSchema [48..56]
+    +release: Option<unsafe extern "C" fn(*mut Self)> [56..64: NPO; None == NULL]
+    +private_data: *mut c_void [64..72]
+    --
+    +is_released(&self): bool
+    +into_raw_parts(self): Self  [C-ABI transfer without Drop]
+    +drop(&mut self)  [at-most-once release.take()]
+  }
+
+  class ArrowCDataArray <<c99, value, repr(C) Pure C99 Arrow C Data POD, Send, !Sync, EXACT 80B, align(8), 0 Pad>> #FEF9C3;line:CA8A04 {
+    +length: i64 [0..8] | +null_count: i64 [8..16] | +offset: i64 [16..24]
+    +n_buffers: i64 [24..32] | +n_children: i64 [32..40]
+    +buffers: *const *const c_void [40..48: physically const!]
+    +children: *mut *mut ArrowCDataArray [48..56]
+    +dictionary: *mut ArrowCDataArray [56..64]
+    +release: Option<unsafe extern "C" fn(*mut Self)> [64..72: NPO; drops Arc]
+    +private_data: *mut c_void [72..80: pins Arc<SoaColumnChunk>]
+    --
+    +is_released(&self): bool
+    +into_raw_parts(self): Self  [C-ABI transfer without Drop]
+    +drop(&mut self)  [at-most-once release.take() drops Arc<SoaColumnChunk>]
+  }
+}
+
+class "synop-inspect Session Inputs (142 / 145 / 146 / 147 — P8-R3 / P8-R10)\n142::{ProbeSessionStream (concrete), StepBoundaryMarker, InspectError}\n145::OffloadNodeDescriptor (64B) | 146::{TelemetryEventRecord (64B), AllocTagRecord (64B)}\n147::SymbolizedFrame (Perfetto symbolized stack traces)" as EXT_SESSION_UP <<external, synop-inspect 142..147>> #F8FAFC;line:64748B
+class "Foundation / PAL / Memory / Tensor (001 / 011 / 039 / 042 / 086 / 092)\n001::{StorageFormat (8B), ScalarDType (1B)} | 011::{DeviceHandle, PathId}\n039::{AlignedMemoryBlock, CacheLinePadded} | 042::{MonotonicClock, ForkEpochStamp}\n086::BufferRole (CA-03 1B) | 092::TensorMeta (120B repr(C))" as EXT_FOUNDATION <<external, foundation + PAL + tensor>> #F8FAFC;line:64748B
+class "Downstream Analyzers & C-ABI Plugin Host (149..154 — P8-R6 / P8-R12)\n154::AnalyzerPluginHost & CAbiPluginAdapter (56B AnalyzerPluginVTable)\nConsumes &Arc&#60;SoaColumnChunk&#62;::export_arrow_c_data() -> (72B, 80B) + 64B Pure C99 Header\n149..153 Analyzers produce/consume SoaColumnChunk & TensorReportView (0 JSON)" as EXT_DOWN_PLUG <<external, synop-inspect 149..154>> #F8FAFC;line:64748B
+
+' Internal Relationships
+NativeBinaryReportAssembler *-left- PerfettoStreamingWriter : "perfetto_writer: Mutex<Option<...>>"
+NativeBinaryReportAssembler *-down- SoaColumnChunk : "sealed_chunks: VecDeque<Arc<...>>"
+NativeBinaryReportAssembler ..> SynopCaptureChunkHeader : "seals 64B Pure C99 header"
+NativeBinaryReportAssembler ..> ArrowCDataSchema : "export_latest_arrow()"
+NativeBinaryReportAssembler ..> ArrowCDataArray : "export_latest_arrow()"
+PerfettoStreamingWriter ..> SoaColumnChunk : "write_soa_chunk()"
+SoaColumnChunk *-left- SynopCaptureChunkHeader : "header (64B)"
+SoaColumnChunk *-- SoaColumnKind : "column_kinds"
+SoaColumnChunk ..> ArrowCDataSchema : "export_arrow_c_data()"
+SoaColumnChunk ..> ArrowCDataArray : "export_arrow_c_data() [pins Arc]"
+SoaColumnChunk ..> TensorReportView : "as_tensor_report_view()"
+TensorReportView o-- SoaColumnChunk : "_pin: Arc<SoaColumnChunk>"
+TensorReportView *-right- SynopCaptureChunkHeader : "header (64B)"
+
+' Clean 3-Row Grid Layout (0 cross-diagram arrows, < 3600px wide)
+PerfettoStreamingWriter -[hidden]right-> NativeBinaryReportAssembler
+
+PerfettoStreamingWriter -[hidden]down-> TensorReportView
+TensorReportView -[hidden]right-> SynopCaptureChunkHeader
+SynopCaptureChunkHeader -[hidden]right-> SoaColumnChunk
+
+TensorReportView -[hidden]down-> SoaColumnKind
+SoaColumnKind -[hidden]right-> ArrowCDataArray
+ArrowCDataArray -[hidden]right-> ArrowCDataSchema
+
+' External Tier cleanly below Row 3
+SoaColumnKind -[hidden]down-> EXT_FOUNDATION
+ArrowCDataArray -[hidden]down-> EXT_DOWN_PLUG
+ArrowCDataSchema -[hidden]down-> EXT_SESSION_UP
+EXT_FOUNDATION -[hidden]right-> EXT_DOWN_PLUG
+EXT_DOWN_PLUG -[hidden]right-> EXT_SESSION_UP
+
+' External Relationships (Strictly Acyclic DAG)
+NativeBinaryReportAssembler ..> EXT_SESSION_UP : "assembles 145/146/147;\nbacks 142::ProbeSessionStream (P8-R3)"
+SynopCaptureChunkHeader ..> EXT_FOUNDATION : "path_id() -> Option<011::PathId>\nbuffer_role() -> Option<086::BufferRole>"
+TensorReportView ..> EXT_FOUNDATION : "092::TensorMeta (120B) +\n001::StorageFormat + 011::DeviceHandle"
+SoaColumnKind ..> EXT_FOUNDATION : "to_scalar_dtype() -> 001::ScalarDType"
+SoaColumnChunk <.. EXT_DOWN_PLUG : "154 CAbiPluginAdapter zero-copy\nArrow C Data fan-out (P8-R6)"
+SynopCaptureChunkHeader <.. EXT_DOWN_PLUG : "extern 'C' -> 154::AnalyzerPluginVTable\n(64B Pure C99 POD, P8-R12)"
+
+legend bottom
+  **Class 148 Invariants (crates/synop-inspect/src/session/reports.rs — 8 Concrete Types · P8-R3 / P8-R6 / P8-R10 / P8-R12 · Pure C99 / Arrow FFI PODs)**
+  • **P8-R12 Pure C99 Promotion (SynopCaptureChunkHeader — EXACT 64B, align 8, 0 Implicit Pad)**: Uses C99 primitives [48..52] path_id_raw: u32 (0 == None) and
+    [60..61] buffer_role_u8: u8 (0..=8 BufferRole, 0xFF == multi) with safe Rust accessors path_id() & buffer_role() — zero Rust Option/enum UB across extern "C"!
+  • **Zero-Copy Apache Arrow C Data Interface (72B / 80B Pure C99 PODs)**: SoaColumnChunk::export_arrow_c_data() pins Arc<SoaColumnChunk> in ArrowCDataArray::private_data
+    with physically const buffers (*const *const c_void); at-most-once release() drops the Arc with 0 copies and 0 JSON serialization (INV-5 & P8-R6).
+  • **64-Bit Streaming Perfetto & Role Separation (P8-R10)**: PerfettoStreamingWriter streams >4 GiB .pftrace.gz with InternedData & pure-Rust IEEE CRC32/RFC 1952
+    (0 JSON, 0 C zlib). 142::ProbeStreamRecordHeader is crate-internal I_PSTR layout lock; 148::SynopCaptureChunkHeader is the external C99/Arrow wire header.
+endlegend
+
+@enduml

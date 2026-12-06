@@ -1,0 +1,259 @@
+@startuml SynOP_Class_143_Inspect_Session_Plan_And_Interventions
+title SynOP Class 143 — crates/synop-inspect/src/session/plan_and_interventions.rs (8B Pure C99 FieldBitmask, GradSyncStage SSOT, ProbePlan, _field_union Deduplicator, Compiler & Functional InterventionExecutor)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/session/plan_and_interventions.rs (11 Concrete Types · Imports 142 Only · P8-R1 / P8-R2 / P8-R4 / INV-4)" #EFF6FF;line:1D4ED8 {
+
+  class ProbePlanCompiler <<rust, struct, Copy + Clone + Debug + Default, Compiles to 141::ProbeWeavePlan>> #CCFBF1;line:0D9488 {
+    +strict_path_match: bool  [default false; true => 0 matches -> Err]
+    +deduplicate_taps: bool  [default true (_field_union)]
+    +enforce_probe_transparent: bool  [default true -> 010::OpFlags::PROBE_TRANSPARENT]
+    +max_directives: u32  [DEFAULT_MAX_DIRECTIVES = 4096; matches 141::ProbeIrWeaver]
+    --
+    +{static} new(): Self
+    +with_strict_path_match(self, strict: bool): Self
+    +with_max_directives(self, max: u32): Self
+    +compile(&self, plan: &ProbePlan, registry: &PathRegistry): InspectResult<ProbeWeavePlan>
+    +compile_deduplicated(&self, dedup: &CompositeProbeDeduplicator,\n    registry: &PathRegistry): InspectResult<ProbeWeavePlan>
+    +compile_and_commit(&self, plan: &ProbePlan, registry: &PathRegistry,\n    stream: &ProbeSessionStream): InspectResult<ActiveProbeSignature>
+    .. 0.0% Empty Plan Fast Path (INV-4) ..
+    Empty ProbePlan short-circuits to 141::ProbeWeavePlan::empty()
+    (ActiveProbeSignature::EMPTY == 0 -> 0 nodes, 0B heap).
+  }
+
+  class CompositeProbeDeduplicator <<rust, struct, Clone + Debug + Default, _field_union SSOT (P8-R2)>> #CCFBF1;line:0D9488 {
+    -merged_masks: BTreeMap<(u32, u8), FieldBitmask>  [key = (PathId raw, PointKind u8)]
+    -merged_tiers: BTreeMap<(u32, u8), u8>  [highest capture tier needed]
+    -merged_roles: BTreeMap<(u32, u8), BufferRole>  [086 CA-03]
+    -fanout_routes: BTreeMap<(u32, u8), SmallVec<[(u64, FieldBitmask); 4]>>
+    -interventions: BTreeMap<(u32, u8), InterventionSpec>  [rejects duplicate target]
+    -global_field_union: FieldBitmask  [OR across all plans & plugin subs]
+    -source_plan_count: u32
+    -raw_subscription_count: usize
+    --
+    +{static} new(): Self
+    +ingest_plan(&mut self, plan: &ProbePlan, registry: &PathRegistry): InspectResult<()>
+    +ingest_raw_subscriptions(&mut self,\n    subs: &[(u64, PathId, u8, FieldBitmask, u8, BufferRole)]): InspectResult<()>
+    +{static} merge_plans(plans: &[&ProbePlan], registry: &PathRegistry): InspectResult<Self>
+    +field_union_for(&self, path: PathId, kind: ProbeWeavePointKind): FieldBitmask
+    +global_field_union(&self): FieldBitmask
+    +fanout_subscribers(&self, path: PathId, kind: ProbeWeavePointKind): &[(u64, FieldBitmask)]
+    +deduped_tap_count(&self): usize | raw_subscription_count(&self): usize | source_plan_count(&self): u32
+    +into_merged_plan(self, default_policy: CapturePolicy): InspectResult<ProbePlan>
+    .. SSOT P8-R2 (Re-Exported by 154; 0 Cycle 154 -> 143) ..
+    1 HBM read + 1 IR weave across overlapping plans & 154::PluginSubscription fan-out;
+    Obj 31 parity: 0x0003 | 0x0006 -> 0x0007.
+  }
+
+  class InterventionExecutor <<rust, service, ZST 0B, Copy + Default, Pure Functional Eager/SSA Parity>> #CCFBF1;line:0D9488 {
+    .. Realizes Component 10 Pkg 3 (Forward + Gradient Intervention / I_INT) ..
+    Zero in-place mutation -> 100% vmap & higher-order JVP / HVP safe
+    --
+    +{static} apply_forward(spec: &InterventionSpec, value: &Tensor,\n    proc: &mut GraphProcessor, resolver: &mut dyn SymDimResolver,\n    exec: &ExecutionContext): InspectResult<Tensor>  [Patch / Steer / Clamp via 097]
+    +{static} apply_gradient(spec: &InterventionSpec, grad: &Tensor,\n    proc: &mut GraphProcessor, resolver: &mut dyn SymDimResolver,\n    exec: &ExecutionContext): InspectResult<Tensor>  [GradMask / GradProjectOut via 097 + 099]
+    +{static} apply_directive(directive: &ProbeWeaveDirective, tensor: &Tensor,\n    proc: &mut GraphProcessor, resolver: &mut dyn SymDimResolver,\n    exec: &ExecutionContext): InspectResult<Tensor>  [Eager / Tape SSA-parity fallback]
+    +{static} verify_directive_parity(spec: &InterventionSpec,\n    directive: &ProbeWeaveDirective): InspectResult<()>
+  }
+
+  class ProbePlan <<rust, struct, Clone + Debug, Validated Declarative Plan (P8-R4)>> #DBEAFE;line:2563EB {
+    +selectors: Vec<PathSelector>
+    +taps: Vec<TapSpec>
+    +grad_taps: Vec<GradTapSpec>
+    +interventions: Vec<InterventionSpec>
+    +default_policy: CapturePolicy
+    +field_union_mask: FieldBitmask  [precomputed OR across taps + grad_taps]
+    --
+    +{static} empty(default_policy: CapturePolicy): Self
+    +{static} new(selectors: Vec<PathSelector>, taps: Vec<TapSpec>,\n    grad_taps: Vec<GradTapSpec>, interventions: Vec<InterventionSpec>,\n    default_policy: CapturePolicy): InspectResult<Self>
+    +is_empty(&self): bool | field_union_mask(&self): FieldBitmask
+    +has_interventions(&self): bool | has_grad_taps(&self): bool
+    +compute_signature(&self, registry_fingerprint: u64): ActiveProbeSignature
+    .. Non-Nominal Zero-Cost Alias (P8-R4) ..
+    pub type ProbeSpec = ProbePlan;
+  }
+
+  class TapSpec <<rust, struct, Clone + Eq + Hash, Forward Read-Only Tap Spec>> #DBEAFE;line:2563EB {
+    +selector: PathSelector
+    +fields: FieldBitmask  [8B Pure C99 bitmask]
+    +buffer_role: BufferRole  [default 086::BufferRole::Activation]
+    +policy: Option<CapturePolicy>  [None => inherits ProbePlan::default_policy]
+    +sink_tag: u64  [analyzer routing key]
+    --
+    +{static} new(selector: PathSelector, fields: FieldBitmask, sink_tag: u64): Self
+    +with_buffer_role(self, role: BufferRole): Self
+    +with_policy(self, policy: CapturePolicy): Self
+    +validate(&self): InspectResult<()>
+  }
+
+  class GradTapSpec <<rust, struct, Clone + Eq + Hash, Backward Leaf GradTap Spec>> #DBEAFE;line:2563EB {
+    +selector: PathSelector
+    +stage: GradSyncStage  [1B SSOT P8-R1: PreSync | PostSync]
+    +fields: FieldBitmask  [8B Pure C99 bitmask]
+    +policy: Option<CapturePolicy>
+    +sink_tag: u64
+    +require_barrier_reduce: bool  [compile-time BarrierReduce SSA join for 150]
+    --
+    +{static} pre_sync(selector: PathSelector, fields: FieldBitmask, sink_tag: u64): Self
+    +{static} post_sync(selector: PathSelector, fields: FieldBitmask, sink_tag: u64): Self
+    +with_policy(self, policy: CapturePolicy): Self
+    +with_barrier_reduce(self, on: bool): Self
+    +validate(&self): InspectResult<()>
+  }
+
+  enum PathSelector <<rust, enum, Clone + Eq + Hash, Zero-Regex Selector>> #EDE9FE;line:7C3AED {
+    {field} ExactId(PathId)  [single 011 4B NonZeroU32]
+    {field} ExactIds(Box<[PathId]>)  [sorted deduped set]
+    {field} Glob(PathGlobMatcher)  [107 zero-regex DoS-free glob/range]
+    {field} AllParams
+    {field} AllGrads
+    {field} AllNodes
+    --
+    +{static} from_glob(pattern: &str): InspectResult<Self>
+    +{static} exact(id: PathId): Self | exact_set(ids: Vec<PathId>): InspectResult<Self>
+    +resolve_nodes(&self, reg: &PathRegistry, out: &mut Vec<NodePathId>): InspectResult<usize>
+    +resolve_params(&self, reg: &PathRegistry, out: &mut Vec<ParamPathId>): InspectResult<usize>
+    +resolve_grads(&self, reg: &PathRegistry, out: &mut Vec<GradPathId>): InspectResult<usize>
+    +resolve_any(&self, reg: &PathRegistry, out: &mut Vec<PathId>): InspectResult<usize>
+    +fingerprint64(&self): u64
+  }
+
+  enum CapturePolicy <<rust, enum, Copy + Eq + Hash, 3-Tier OOM-Safe Policy (P8-R4)>> #EDE9FE;line:7C3AED {
+    {field} OnlineReduce { fields: FieldBitmask, hist_bins: u16, top_k_rank: u16,\n    welford_fp64: bool, discard_raw_immediately: bool }
+    {field} SampledWindow { wait_steps: u64, warmup_steps: u32, active_steps: u32, repeat_count: u32,\n    prob_sample_ppm: u32, anomaly_trigger_mask: u32, inner_tier: u8, save_on_window_end: bool }
+    {field} AsyncOffload { partition: PartitionId, k_in_flight: u8, max_ring_bytes: u64,\n    drop_on_full: bool, wait_timeout_ms: u16 }
+    --
+    +{static} MAX_HIST_BINS: u16 = 2048 | MAX_TOP_K_RANK: u16 = 64 | DEFAULT_K_IN_FLIGHT: u8 = 3
+    +{static} default_online(fields: FieldBitmask): Self
+    +{static} default_async_offload(max_ring_bytes: u64): Self
+    +tier_code(self): u8  [0=OnlineReduce | 1=SampledWindow | 2=AsyncOffload]
+    +validate(&self): InspectResult<()>  [uses 051::PartitionId -> 0 cycle to 144/145]
+  }
+
+  enum InterventionSpec <<rust, enum, Clone + Debug, 5 Forward & Backward Variants>> #EDE9FE;line:7C3AED {
+    {field} Patch { target: PathSelector, replacement: Tensor, sink_tag: u64 }
+    {field} Steer { target: PathSelector, direction: Tensor, alpha: f32, sink_tag: u64 }
+    {field} Clamp { target: PathSelector, min: f32, max: f32, sink_tag: u64 }
+    {field} GradMask { target: PathSelector, mask: Tensor, sink_tag: u64 }
+    {field} GradProjectOut { target: PathSelector, subspace: Tensor, sink_tag: u64 }
+    --
+    +target(&self): &PathSelector | sink_tag(&self): u64
+    +weave_point_kind(&self): ProbeWeavePointKind
+    +is_forward(&self): bool | is_backward(&self): bool
+    +scalar_params(&self): [f32; 2] | payload_tensor(&self): Option<&#38;Tensor>
+    +validate(&self): InspectResult<()>  [rejects NaN/Inf, min > max, bad payload]
+  }
+
+  class FieldBitmask <<c99, value, repr(transparent) u64, Pure C99 POD, Copy + Ord + Hash, EXACT 8B, align(8), 0B Pad (P8-R4)>> #FEF9C3;line:CA8A04 {
+    +0: u64  [Pure C99 uint64_t bitflags; 0x003F Obj 28; 0x0003 | 0x0006 -> 0x0007 Obj 31]
+    +{static} EMPTY: Self = 0 | MEAN..CHANNEL_AMAX (bits 0..=11)
+    +{static} NON_FINITE_BIT..ALLOC_TAG_EVENTS (bits 12..=21)
+    +{static} SNN_FIRING_SPARSITY..DEFORM_OOB_OFFSET_ENTROPY (bits 24..=28)
+    +{static} RAW_TENSOR_OFFLOAD (bit 32) | CUSTOM_PLUGIN_MASK (bits 48..=63)
+    +{static} WELFORD_CORE_GROUP | NORM_MTA_GROUP
+    --
+    +{static} from_bits(bits: u64): Self | bits(self): u64
+    +is_empty(self): bool | contains(self, o: Self): bool | intersects(self, o: Self): bool
+    +union(self, o: Self): Self | intersection(self, o: Self): Self | without(self, o: Self): Self
+    +requires_raw_offload(self): bool  [+ BitOr / BitOrAssign / BitAnd / BitAndAssign]
+  }
+
+  enum GradSyncStage <<rust, enum, repr(u8), Copy + Ord + Hash, EXACT 1B, SSOT (P8-R1)>> #EDE9FE;line:7C3AED {
+    {field} PreSync = 0  [strictly BEFORE AllReduce / ReduceScatter]
+    {field} PostSync = 1  [strictly AFTER AllReduce / ReduceScatter]
+    --
+    +to_is_post_sync(self): bool  [122::GRAD_SYNC_PRE / GRAD_SYNC_POST]
+    +{static} from_is_post_sync(is_post_sync: bool): Self
+    +to_weave_kind(self): ProbeWeavePointKind  [GradTapPreSync | GradTapPostSync]
+    .. SSOT P8-R1 (Blocks DDP Order Inversion) ..
+    Owned solely by 143; re-exported via pub use by 150::grad_dynamics.
+  }
+}
+
+class "synop-inspect Registry (142 — Pure Leaf)\n142::ProbeSessionStream (Concrete Send + Sync,\n  pub type IProbeSessionStream, P8-R3)\n142::{ProbeTapContext, InspectError, InspectResult}" as EXT_142_REG <<external, synop-inspect 142>> #F8FAFC;line:64748B
+class "synop-nn Paths, Sync & Weaver (107 / 122 / 141)\n107::{PathRegistry, PathGlobMatcher,\n  NodePathId, ParamPathId, GradPathId}\n122::{GRAD_SYNC_PRE, GRAD_SYNC_POST}\n141::{ActiveProbeSignature, ProbeWeaveDirective,\n  ProbeWeavePlan, ProbeWeavePointKind}" as EXT_141_NN <<external, synop-nn 107 / 122 / 141>> #F8FAFC;line:64748B
+class "Frozen L0-L2 Compute & Tensor Deps\n010::OpFlags::PROBE_TRANSPARENT | 011::PathId\n012::SymDimResolver | 013::ExecutionContext\n051::PartitionId (4B, breaks 143 -> 145 cycle)\n073::GraphProcessor | 086::BufferRole (9-var CA-03)\n092::Tensor | 097::ElementwiseOps | 099::DenseBlasOps" as EXT_L0_L2 <<external, L0-L2 opschema + compute + tensor>> #F8FAFC;line:64748B
+class "L3b Downstream Consumers (144..154 — 0 Upward Dep from 143)\n144::{WindowScheduleConfig, OnlineReduceKernelKind, OnlineReduceDispatcher}\n149..153 analyzers import FieldBitmask, CapturePolicy, ProbePlan (ProbeSpec) (P8-R4)\n150::grad_dynamics re-exports 143::GradSyncStage via pub use (P8-R1)\n154::AnalyzerPluginHost re-exports CompositeProbeDeduplicator &\n  calls ingest_raw_subscriptions() (P8-R2; acyclic 154 -> 143)" as EXT_L3B_CONSUMERS <<external, synop-inspect 144..154>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ProbePlanCompiler ..> ProbePlan : "compile(&plan)"
+ProbePlanCompiler ..> CompositeProbeDeduplicator : "compile_deduplicated()"
+CompositeProbeDeduplicator ..> ProbePlan : "ingest_plan() /\ninto_merged_plan()"
+CompositeProbeDeduplicator *-- FieldBitmask : "merged_masks / union"
+CompositeProbeDeduplicator o-- InterventionSpec : "interventions"
+InterventionExecutor ..> InterventionSpec : "apply_forward() /\napply_gradient()"
+ProbePlan *-- PathSelector : "selectors"
+ProbePlan *-- TapSpec : "taps"
+ProbePlan *-- GradTapSpec : "grad_taps"
+ProbePlan *-- InterventionSpec : "interventions"
+ProbePlan *-- CapturePolicy : "default_policy"
+ProbePlan *-- FieldBitmask : "field_union_mask"
+TapSpec *-- PathSelector : "selector"
+TapSpec *-- FieldBitmask : "fields"
+TapSpec o-- CapturePolicy : "Option<CapturePolicy>"
+GradTapSpec *-- PathSelector : "selector"
+GradTapSpec *-- GradSyncStage : "stage (1B P8-R1)"
+GradTapSpec *-- FieldBitmask : "fields"
+GradTapSpec o-- CapturePolicy : "Option<CapturePolicy>"
+InterventionSpec *-- PathSelector : "target"
+CapturePolicy *-- FieldBitmask : "OnlineReduce.fields"
+
+' Clean 3-Column x 4-Row Grid Layout (< 3600px wide, < 3600px tall)
+ProbePlanCompiler -[hidden]right-> CompositeProbeDeduplicator
+CompositeProbeDeduplicator -[hidden]right-> InterventionExecutor
+
+ProbePlanCompiler -[hidden]down-> ProbePlan
+ProbePlan -[hidden]right-> TapSpec
+TapSpec -[hidden]right-> GradTapSpec
+
+ProbePlan -[hidden]down-> PathSelector
+PathSelector -[hidden]right-> CapturePolicy
+CapturePolicy -[hidden]right-> InterventionSpec
+
+PathSelector -[hidden]down-> FieldBitmask
+FieldBitmask -[hidden]right-> GradSyncStage
+
+' External Tier cleanly below Row 4
+FieldBitmask -[hidden]down-> EXT_142_REG
+GradSyncStage -[hidden]down-> EXT_141_NN
+GradSyncStage -[hidden]down-> EXT_L0_L2
+InterventionSpec -[hidden]down-> EXT_L3B_CONSUMERS
+EXT_142_REG -[hidden]right-> EXT_141_NN
+EXT_141_NN -[hidden]right-> EXT_L0_L2
+EXT_L0_L2 -[hidden]right-> EXT_L3B_CONSUMERS
+
+' External Relationships (Strictly Acyclic DAG)
+ProbePlanCompiler ..> EXT_142_REG : "compile_and_commit(\n  &ProbeSessionStream)"
+ProbePlanCompiler ..> EXT_141_NN : "builds 141::ProbeWeavePlan &\nActiveProbeSignature"
+PathSelector ..> EXT_141_NN : "107::PathGlobMatcher &\nPathRegistry (0 regex)"
+GradSyncStage ..> EXT_141_NN : "122::GRAD_SYNC_PRE/POST &\n141::ProbeWeavePointKind"
+CapturePolicy o-- EXT_L0_L2 : "051::PartitionId (0 cycle to 145)"
+InterventionExecutor ..> EXT_L0_L2 : "073::GraphProcessor +\n097::ElementwiseOps +\n099::DenseBlasOps"
+InterventionExecutor ..> EXT_141_NN : "apply_directive(\n  &ProbeWeaveDirective)"
+EXT_L3B_CONSUMERS ..> CompositeProbeDeduplicator : "154::AnalyzerPluginHost\ningest_raw_subscriptions() (P8-R2)"
+EXT_L3B_CONSUMERS ..> GradSyncStage : "150 pub use (P8-R1)"
+
+legend bottom
+  **Class 143 Invariants (crates/synop-inspect/src/session/plan_and_interventions.rs — EXACT 11 Concrete Types · P8-R1 / P8-R2 / P8-R4 / INV-4)**
+  • **Single-Owner SSOT Reconciliation (P8-R1 / P8-R2 / P8-R4)**: 143 is the sole owner of FieldBitmask (8B Pure C99 uint64_t), GradSyncStage (1B, re-exported by 150),
+    CapturePolicy (uses frozen 051::PartitionId for 0 cycle to 144/145), ProbePlan (alias ProbeSpec), and CompositeProbeDeduplicator (both ingest_plan & ingest_raw_subscriptions for 154).
+  • **_field_union Deduplication & Zero-Regex Safety**: CompositeProbeDeduplicator OR-merges overlapping subscriptions keyed by (PathId raw, PointKind u8) for 1 HBM read + 1 IR weave
+    (Obj 28 0x003F, Obj 31 0x0003 | 0x0006 -> 0x0007); PathSelector uses frozen 107::PathGlobMatcher (0 regex crate; ReDoS-free).
+  • **Pure Functional Eager/SSA Parity**: InterventionExecutor (ZST 0B) executes Patch/Steer/Clamp/GradMask/GradProjectOut without in-place mutation via 097 + 099, guaranteeing vmap and
+    higher-order JVP/HVP soundness, while ProbePlanCompiler stamps 010::OpFlags::PROBE_TRANSPARENT and short-circuits empty plans to ActiveProbeSignature::EMPTY (0.0% overhead).
+endlegend
+
+@enduml

@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **141 / 206 Complete (Parts 1–7 `001`–`141` 100% Complete & Visually Verified · Full Compute Core + Full L3a `synop-nn` 100% Complete · Next: Part 8 `142`–`154`)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–7 `001`–`141` Complete)** → State/Activity (2)
+> **Status**: **154 / 206 Complete (Parts 1–8 `001`–`154` 100% Complete & Visually Verified · Full Compute Core + Full Layer 3 `synop-nn` & `synop-inspect` 100% Complete · Legacy 0/2 Retired · Next: Part 9 `155`–`186`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–8 `001`–`154` Complete · 레거시 0건)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -66,10 +66,10 @@
 | **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | ✅ `14/14` 완료 (100%) |
 | **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | ✅ `16/16` 완료 (100%) |
 | **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | ✅ `20/20` 완료 (100%) |
-| **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 다음 예정 |
-| **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 대기 |
+| **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | ✅ `13/13` 완료 (100%, L3 완결 · 레거시 0건) |
+| **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 다음 예정 |
 | **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`141/206` 완료 (Parts 1–7 100%)** |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`154/206` 완료 (Parts 1–8 100%)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -247,23 +247,23 @@
 | **140** | [`140-jit-standalone-aot-emitter-and-model-runtime`](diagrams/06-class/puml/140-jit-standalone-aot-emitter-and-model-runtime.puml) ([PNG](diagrams/06-class/rendered/140-jit-standalone-aot-emitter-and-model-runtime.png)) | `crates/synop-nn/src/jit/aot_runtime.rs` | 10 | ✅ 완료 |
 | **141** | [`141-jit-zero-cost-probe-extension-slot-and-weaver`](diagrams/06-class/puml/141-jit-zero-cost-probe-extension-slot-and-weaver.puml) ([PNG](diagrams/06-class/rendered/141-jit-zero-cost-probe-extension-slot-and-weaver.png)) | `crates/synop-nn/src/jit/probe_weaving.rs` | 9 | ✅ 완료 |
 
-### Part 8 — L3b `synop-inspect` (`142`–`154`, 13장)
+### Part 8 — L3b `synop-inspect` (`142`–`154`, 13장 · 120타입 — ✅ 100% Complete, Full Layer 3 100% 완결 · 최종 레거시 `02-inspect-platform-class` 퇴역)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **142** | `142-inspect-session-registry` | `crates/synop-inspect/src/session/registry.rs` | 11 | 예정 |
-| **143** | `143-inspect-session-plan-and-interventions` | `crates/synop-inspect/src/session/plan_and_interventions.rs` | 11 | 예정 |
-| **144** | `144-inspect-session-fsm-and-online` | `crates/synop-inspect/src/session/fsm_and_online.rs` | 8 | 예정 |
-| **145** | `145-inspect-session-async-offload` | `crates/synop-inspect/src/session/async_offload.rs` | 7 | 예정 |
-| **146** | `146-inspect-session-hw-telemetry` | `crates/synop-inspect/src/session/hw_telemetry.rs` | 10 | 예정 |
-| **147** | `147-inspect-session-unwind` | `crates/synop-inspect/src/session/unwind.rs` | 7 | 예정 |
-| **148** | `148-inspect-session-reports` | `crates/synop-inspect/src/session/reports.rs` | 8 | 예정 |
-| **149** | `149-inspect-param-geometry` | `crates/synop-inspect/src/param_grad/param_geometry.rs` | 10 | 예정 |
-| **150** | `150-inspect-grad-dynamics` | `crates/synop-inspect/src/param_grad/grad_dynamics.rs` | 11 | 예정 |
-| **151** | `151-inspect-ext-higher-order` | `crates/synop-inspect/src/ext/higher_order.rs` | 9 | 예정 |
-| **152** | `152-inspect-ext-activation-and-quant` | `crates/synop-inspect/src/ext/activation_and_quant.rs` | 10 | 예정 |
-| **153** | `153-inspect-ext-domain-forensics` | `crates/synop-inspect/src/ext/domain_forensics.rs` | 8 | 예정 |
-| **154** | `154-inspect-ext-plugins` | `crates/synop-inspect/src/ext/plugins.rs` | 10 | 예정 |
+| **142** | [`142-inspect-session-registry`](diagrams/06-class/puml/142-inspect-session-registry.puml) ([PNG](diagrams/06-class/rendered/142-inspect-session-registry.png)) | `crates/synop-inspect/src/session/registry.rs` | 11 | ✅ 완료 |
+| **143** | [`143-inspect-session-plan-and-interventions`](diagrams/06-class/puml/143-inspect-session-plan-and-interventions.puml) ([PNG](diagrams/06-class/rendered/143-inspect-session-plan-and-interventions.png)) | `crates/synop-inspect/src/session/plan_and_interventions.rs` | 11 | ✅ 완료 |
+| **144** | [`144-inspect-session-fsm-and-online`](diagrams/06-class/puml/144-inspect-session-fsm-and-online.puml) ([PNG](diagrams/06-class/rendered/144-inspect-session-fsm-and-online.png)) | `crates/synop-inspect/src/session/fsm_and_online.rs` | 8 | ✅ 완료 |
+| **145** | [`145-inspect-session-async-offload`](diagrams/06-class/puml/145-inspect-session-async-offload.puml) ([PNG](diagrams/06-class/rendered/145-inspect-session-async-offload.png)) | `crates/synop-inspect/src/session/async_offload.rs` | 7 | ✅ 완료 |
+| **146** | [`146-inspect-session-hw-telemetry`](diagrams/06-class/puml/146-inspect-session-hw-telemetry.puml) ([PNG](diagrams/06-class/rendered/146-inspect-session-hw-telemetry.png)) | `crates/synop-inspect/src/session/hw_telemetry.rs` | 10 | ✅ 완료 |
+| **147** | [`147-inspect-session-unwind`](diagrams/06-class/puml/147-inspect-session-unwind.puml) ([PNG](diagrams/06-class/rendered/147-inspect-session-unwind.png)) | `crates/synop-inspect/src/session/unwind.rs` | 7 | ✅ 완료 |
+| **148** | [`148-inspect-session-reports`](diagrams/06-class/puml/148-inspect-session-reports.puml) ([PNG](diagrams/06-class/rendered/148-inspect-session-reports.png)) | `crates/synop-inspect/src/session/reports.rs` | 8 | ✅ 완료 |
+| **149** | [`149-inspect-param-geometry`](diagrams/06-class/puml/149-inspect-param-geometry.puml) ([PNG](diagrams/06-class/rendered/149-inspect-param-geometry.png)) | `crates/synop-inspect/src/param_grad/param_geometry.rs` | 10 | ✅ 완료 |
+| **150** | [`150-inspect-grad-dynamics`](diagrams/06-class/puml/150-inspect-grad-dynamics.puml) ([PNG](diagrams/06-class/rendered/150-inspect-grad-dynamics.png)) | `crates/synop-inspect/src/param_grad/grad_dynamics.rs` | 11 | ✅ 완료 |
+| **151** | [`151-inspect-ext-higher-order`](diagrams/06-class/puml/151-inspect-ext-higher-order.puml) ([PNG](diagrams/06-class/rendered/151-inspect-ext-higher-order.png)) | `crates/synop-inspect/src/ext/higher_order.rs` | 9 | ✅ 완료 |
+| **152** | [`152-inspect-ext-activation-and-quant`](diagrams/06-class/puml/152-inspect-ext-activation-and-quant.puml) ([PNG](diagrams/06-class/rendered/152-inspect-ext-activation-and-quant.png)) | `crates/synop-inspect/src/ext/activation_and_quant.rs` | 10 | ✅ 완료 |
+| **153** | [`153-inspect-ext-domain-forensics`](diagrams/06-class/puml/153-inspect-ext-domain-forensics.puml) ([PNG](diagrams/06-class/rendered/153-inspect-ext-domain-forensics.png)) | `crates/synop-inspect/src/ext/domain_forensics.rs` | 8 | ✅ 완료 |
+| **154** | [`154-inspect-ext-plugins`](diagrams/06-class/puml/154-inspect-ext-plugins.puml) ([PNG](diagrams/06-class/rendered/154-inspect-ext-plugins.png)) | `crates/synop-inspect/src/ext/plugins.rs` | 10 | ✅ 완료 |
 
 ### Part 9 — L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade (`155`–`186`, 32장)
 
@@ -334,7 +334,7 @@
 | 기존 레거시 파일 (`diagrams/06-class/puml/`) | 승계·분해 대상 (`06-class` 신규 번호) |
 | :--- | :--- |
 | `01-dtype-and-quantization.puml` *(✅ 승계 완료·제거됨)* | **Part 1 `001`–`009`** (`synop-dtype` 9종 · 81타입: 8B 5-variant `StorageFormat`, 25종 `ScalarDType`, 9종 FP8+SWAR, 32× `BitPacked1`+`SurrogateEvaluator`, 17종 `QuantScheme`+`BlockAlignmentGuard`, 무-`E0793` GGUF/OCP MX/NVFP4/Weight-Only 코덱)로 정식 교체 완료 |
-| [02-inspect-platform-class.puml](diagrams/06-class/puml/02-inspect-platform-class.puml) | **Part 8 `142`–`154`** (`synop-inspect` 13종: Rust `AnalyzerPlugin` vs 56B `#[repr(C)] AnalyzerPluginVTable` 분리, `ActiveProbeSignature`, `GradSyncStage`, per-`PathId` `08::RematCostProfile`, `AllocTagRecord`)로 승격 교체 예정 |
+| `02-inspect-platform-class.puml` *(✅ 승계 완료·제거됨)* | **Part 8 `142`–`154`** (`synop-inspect` 13종 · 120타입: 순수 Rust `AnalyzerPlugin` vs Hero 56B `#[repr(C)] AnalyzerPluginVTable` 분리, `ProbeSession`/`ActiveSessionRegistry` DIP #1, `143::GradSyncStage`/`CompositeProbeDeduplicator` SSOT, `146::SubQueueThreadCache`(16B Epoch)/`RecycleDiscardScratch`/`AllocTagRecord`, Pure C99 `148::SynopCaptureChunkHeader`(64B)+Arrow C Data, `152::QuantFeedback` → `130::RematCostProfile` CA-06 DIP)로 정식 교체 완료 (**`06-class/` 레거시 0건**) |
 
 ---
 
@@ -417,3 +417,11 @@
   - `ir.rs`(`131`) · `capture.rs`(`132`) · `sym_engine.rs`(`133`) · `alias_db.rs`(`134`): 구체 `&self RwLock` `SsaIrStore` · `56B IrNode` · `128B IrValueDesc` · `56B IrBlock`(Euler-tour O(1) 지배) · 3-모드 `ScanRegionSpec` · `IrModule` 도메인 중립 구조 연산 4종(`0` `141` 의존), `20B CapturePolicy`(8/64 한도) · 단일 TLS `TraceCaptureContext` · `!Send+!Sync ScopeMutationGuard`(64b `scope_id`) · `DirectIrImporter` · 64B `CompileContext` 1-shot `EvalBoundaryTrigger`, 0-SymPy 인스턴스 `PureRustSymEngine`(`impl 012::SymDimResolver`, 1급 `(N_b, E_b, H_l, W_l)` `DimPolicy`, `i128 AffineGcdSolver`, `UnbackedDominanceChecker` + `40B RuntimeAssertSpec`, `32B SymGuardExpr`), 그리고 반복 `TarjanSccSolver` · `24B WawHazardRecord` · `8B InplaceSafetyDecision`(`078::InplaceRejectReason` 직접 재수출 `TooHard→SafeCopy`) `PointsToAliasDb`를 고정하였다.
   - `passes.rs`(`135`) · `guard_cache.rs`(`136`) · `loop_schedule.rs`(`137`) · `codegen.rs`(`138`): `0 E0191 IrPass` + `013::CompileStance` 비순환 `PassContext` + `16B PassOutcome` + 5-패스 `OptPassPipeline`, `32B` BLAKE2b-256 7-Layer `GuardKey`(`141::ActiveProbeSignature` Layer 4) · `32B GuardInstruction` · 0B 힙 스택 `264B EvalScratch` · `ArcSwap` 락프리 `SymbolicGuardCache`(`086::OomRecoveryHook prio=40`, 통합 6단 사다리 `16→24→32→40→64→128`) · 2-bit `Min` `CrossRankGuardConsensus`, 인덱스-본체 분리 `LoopNestIr`(필수 `dim==0`) · `FlexibleLayoutResolver` · 비순환 `128B BackendCaps`(`target_arch_canonical[12]`) · `RooflineLoopCostModel` · `ScheduleIr`(`8-var ScheduleOp` + `40B StripPackSlotBinding`), 그리고 `12B TargetArchSpec`(`to_offline_backend_caps`) · `CodegenArtifact`(`FMT_WEBGPU_WGSL=11`) · `0 E0191 TargetCodegenBackend` · `044` 병렬 `CodegenDispatchRegistry` + 7-타깃 무정적-SDK 이미터(CPU/CUDA/ROCm/Metal/Vulkan/TPU/WebGPU)를 완결하였다.
   - `launcher_and_jit.rs`(`139`) · `aot_runtime.rs`(`140`) · `probe_weaving.rs`(`141`): `128B align(128) TmaDescriptor128` · `16B LaunchArgSlot` · RFC 1857 `KernelBinaryLease` · 스택 `[u64; K]` `StaticBinaryLauncher` · `044` `ParallelCompileScheduler` · `InMemoryJitCompiler`/`CompiledSplitVjpHandle`, Gate 0 §2.2 #2 정본 `AotModelRuntime`(RFC 1857 `_lib` 최후 필드 Drop · `128B` 이중 SHA-256 `AotSidecarManifest` · 3-상태 `ModelPoolSlotState` · 실패 동기화 `ModelPoolLease` · `WritePriorityRwLock<DualWeightBank>` 0.0ms 핫스왑 · 100% `SplitVjpBundle` AOT 패리티), 그리고 `8B ActiveProbeSignature`(`0==0.0%` 바이패스) · Gate 0 DIP #1 `0 E0191 ProbeExtensionSlot` · `24B ProbeAnchorTag`(`PROBE_TRANSPARENT`) · 단일 패스 `ProbeIrWeaver`/`ProbeStripper` · `WeaveReport::SKIPPED_ZERO_OVERHEAD`를 완결하였다.
+
+### §5.8 Part 8 — L3b `synop-inspect` (`142`–`154`, 13장 · 120타입 — ✅ 100% Complete, Full Layer 3 `synop-nn` + `synop-inspect` 100% 완결 · 최종 레거시 `02-inspect-platform-class` 퇴역)
+- **`crates/synop-inspect/src/session/` (`142`–`148`, 7장 · 62타입, `0 E0191` 2종 · `GATE-01/02/03`, `INV-4/5`, 비순환 `142→143→144→{145,147}→146→148`)**:
+  - `registry.rs`(`142`) · `plan_and_interventions.rs`(`143`) · `fsm_and_online.rs`(`144`): `ActiveSessionRegistry`/`ProbeSession`(Gate 0 DIP #1 `141::ProbeExtensionSlot` & `122::TapeObserverSlot` 하향 구현 · `0.0%` 비활성 바이패스 · 0-unsafe 시클락 `32B StepBoundaryMarker`), 구체 `Send+Sync` `ProbeSessionStream`(`I_PSTR`) · `0 E0191 ProbeTapSink` · `48B ProbeTapContext` · `64B ProbeStreamRecordHeader` · 전역 단일 리프 `InspectError`, `143` 정본 `8B` Pure C99 `FieldBitmask` · `1B GradSyncStage` · `CapturePolicy` · `ProbePlan` · `CompositeProbeDeduplicator`(`ingest_plan` + `ingest_raw_subscriptions` 겸용) · `ProbePlanCompiler` · ZST `InterventionExecutor`, 그리고 6-상태 1-사이클 `SampledWindowGate`(`DeviceStopped` 무패닉 흡수) · `64B` Pure C99 `WelfordOnlineState` · `OnlineReduceDispatcher`(`impl ProbeTapSink` + `reduce_chunk_grads_inline` 0B `.grad_sample`)를 고정하였다.
+  - `async_offload.rs`(`145`) · `hw_telemetry.rs`(`146`) · `unwind.rs`(`147`) · `reports.rs`(`148`): 3-티어 락 DAG `HostLock(0)→DeviceLock(1)→FreeQueue(2)` · Drop-on-Full 무정지 `PinnedOffloadRing`/`KInFlightSlidingWindow`/`AsyncOffloadRingBridge`, `16B` Pure C99 Epoch TLS `SubQueueThreadCache` · CUPTI `<v27` 무락 `RecycleDiscardScratch` · RFC 1857 `_lib: Option<040::DynamicLib>` 최후 필드 `EarlyHesSubscription` · `64B AllocTagRecord`(`path_id: Option<PathId>`, `event_op: u8`) · `EventAndHwTelemetryCollector`, `0 E0191 Unwinder` · `ArcSwap` 무락 `DwarfUnwinder` · `32B FdeEntry` · `544B` 무힙 `CapturedStackFrames` · `CorePartition::Inspect` 인프로세스 `FastSymbolizer`, 그리고 **Pure C99 / Arrow FFI POD 승격 `64B SynopCaptureChunkHeader`**(`path_id_raw: u32`, `buffer_role_u8: u8`) · `72B ArrowCDataSchema`/`80B ArrowCDataArray` zero-copy `SoaColumnChunk` · 64b `PerfettoStreamingWriter`(0 JSON/0 zlib) · `NativeBinaryReportAssembler`를 완결하였다.
+- **`crates/synop-inspect/src/{param_grad, ext}/` (`149`–`154`, 6장 · 58타입, `0 E0191` 2종 · Hero `56B AnalyzerPluginVTable` · CA-06 DIP · 0B 밀집 행렬 · `INV-5` 읽기 전용)**:
+  - `param_geometry.rs`(`149`) · `grad_dynamics.rs`(`150`) · `higher_order.rs`(`151`): `102::RandomizedSpectralEngine`/`64B SpectralRankMetrics` 직결 4종 파라미터 분석기(`ParamMatrixSpectral`/`Distribution`/`SnapshotDelta`/`StaticMemoryForensics` ABA-proof `146::AllocTagRecord`), `143::GradSyncStage` 재수출 · `GradMatrixSpectral`/`GradScaleAndSnr`/`GradConflict`(원자 `GradConflictBarrierState`) · `INV-5` 읽기 전용 `MtaNonFiniteScanner`(스텝당 `≤1` 비동기 D2H, CPU TLS `bool OR`, `018::ReduceCommOp::Max {0,1}`, `64B MtaGradScanOutput` + 구체 `MtaGradScanBundle`), 그리고 `125::DiffOracle`(`primal_eval_count==1` + `HvpLinearOperator` + `chunk_vmap_vjp` 0B `.grad_sample`) 및 `101::LinearOperator` 구현 `LinearizedJacobianOp`/`FisherLinearOperator`(0B 밀집 `N×N`/`P×P`, Pure C99 `96B HessianSharpnessMetrics`)를 완결하였다.
+  - `activation_and_quant.rs`(`152`) · `domain_forensics.rs`(`153`) · `plugins.rs`(`154`): `ExplicitDequantRequired` `ActivationDistributionProbe` · `RepresentationSimilarityProbe`(CKA/SVCCA/Procrustes) · `0 E0191 QuantFeedback` & `QuantSensitivityForensics`(Gate 0 CA-06 DIP: `130::RematCostProfile::from_entries(...)` 하향 생성), `001::BitPacked1` `SnnForensicsProbe` · `102::GraphLaplacianOp` 0B 밀집 `N×N` `GnnForensicsProbe` · `126::jvp_deformable` & `FP32` 핀 단언 `DeformableForensicsProbe`, 그리고 `0 E0191 AnalyzerPlugin`(6 필수 + 5 기본 훅, `InspectCtx<'a>`, `149`–`153` 역임포트 0건) · **Hero `56B` Pure C99 `AnalyzerPluginVTable`**(`*const 148::SynopCaptureChunkHeader` + Arrow C Data) · RFC 1857 `_lib: Arc<040::DynamicLib>` 최후 필드 + `catch_unwind` `CAbiPluginAdapter` · `24B` `PluginCapabilityGuard` · `AnalyzerPluginHost`(`143::CompositeProbeDeduplicator` 재수출)를 완결하였다.

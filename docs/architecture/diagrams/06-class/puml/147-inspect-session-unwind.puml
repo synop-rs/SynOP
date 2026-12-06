@@ -1,0 +1,175 @@
+@startuml SynOP_Class_147_Inspect_Session_Unwind
+title SynOP Class 147 — crates/synop-inspect/src/session/unwind.rs (Wait-Free ArcSwap DWARF Unwinder, 0-E0191 Unwinder Trait, 544B Signal-Safe Frames & In-Process FastSymbolizer)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/session/unwind.rs (7 Concrete Types · 0 E0191 Unwinder Trait · Wait-Free ArcSwap RCU · 0B Heap Walk · CorePartition::Inspect)" #EFF6FF;line:1D4ED8 {
+
+  interface Unwinder <<rust, trait, dyn-compatible, 0 E0191 / 0 E0038, Send + Sync>> #FEF3C7;line:D97706 {
+    +unwind_from_regs(&self, initial_ip: u64, initial_sp: u64,\n    initial_fp: u64, stack_low: u64, stack_high: u64): CapturedStackFrames  [unsafe; 0 locks, 0B heap]
+    +is_enabled(&self): bool  [1-load 0.0% bypass when disabled]
+    +table_generation(&self): u64  [active RCU UnwindTable gen]
+    +max_frames(&self): usize  [clamped to 1..=64]
+    --
+    .. 0 E0191 / 0 E0038 Dyn-Compatibility Witness ..
+    0 assoc types, 0 generic methods, &self only;
+    const _: Option<&#38;dyn Unwinder> = None;
+  }
+
+  class DwarfUnwinder <<rust, driver, Send + Sync, impls Unwinder, Wait-Free ArcSwap RCU>> #DCFCE7;line:16A34A {
+    -table: ArcSwap<UnwindTable>  [wait-free RCU reader swap; 0 locks on walk]
+    -reload_lock: Mutex<()>  [cold-path writer serialization ONLY]
+    -enabled: AtomicBool  [false => 1-load 0.0% bypass]
+    -default_max_frames: AtomicU16  [clamped <= 64]
+    -inspect_pool: Option<Arc<IsolatedWorkStealingPool>>  [043/044 Inspect]
+    -unwinds_total: CacheLinePadded<AtomicU64>
+    -bounds_rejections: CacheLinePadded<AtomicU64>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new_disabled(): Arc<Self>
+    +{static} new_with_inspect_pool(inspect_pool: Arc<IsolatedWorkStealingPool>,\n    default_max_frames: u16): InspectResult<Arc<Self>>
+    +set_enabled(&self, enabled: bool)
+    +publish_table(&self, table: UnwindTable): u64  [atomic RCU swap]
+    +schedule_async_reload(self: &Arc<Self>,\n    mapped_modules: Vec<(u64, u64, Arc<str>, Arc<MappedFile>)>): InspectResult<()>
+    +load_table_snapshot(&self): Arc<UnwindTable>  [wait-free ArcSwap::load_full()]
+    +unwinds_total(&self): u64 | +bounds_rejections(&self): u64
+    .. impl Unwinder (0 E0191; Value-Copy RCU Snapshot Walk) ..
+    +unwind_from_regs(&self, ip: u64, sp: u64, fp: u64,\n    stack_low: u64, stack_high: u64): CapturedStackFrames  [unsafe; checks bounds + mono SP]
+    +is_enabled(&self): bool | +table_generation(&self): u64 | +max_frames(&self): usize
+  }
+
+  class FastSymbolizer <<rust, service, Send + Sync, In-Process MappedFile Symbolizer, CorePartition::Inspect>> #DCFCE7;line:16A34A {
+    -inspect_pool: Arc<IsolatedWorkStealingPool>  [verified CorePartition::Inspect]
+    -symbol_index: ArcSwap<Box<[(u64, u64, Arc<str>, Arc<str>,\n    Option<Arc<str>>, u32)]>>  [RCU sorted VA index]
+    -mapped_images: Mutex<Vec<Arc<MappedFile>>>  [039; 0 popen/addr2line]
+    -resolved_frames_total: CacheLinePadded<AtomicU64>
+    -unresolved_frames_total: CacheLinePadded<AtomicU64>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(inspect_pool: Arc<IsolatedWorkStealingPool>): InspectResult<Arc<Self>>
+    +register_mapped_image(&self, base_va: u64, module_name: Arc<str>,\n    mapped: Arc<MappedFile>): InspectResult<usize>
+    +symbolize_trace(&self, trace: &CapturedStackFrames): Vec<SymbolizedFrame>
+    +submit_symbolize_async<F>(self: &Arc<Self>, trace: CapturedStackFrames,\n    on_complete: F): InspectResult<()>  [044 PoolTask on Inspect cores]
+    +inspect_pool(&self): &Arc<IsolatedWorkStealingPool>
+    +metrics(&self): (u64, u64)  [(resolved, unresolved)]
+  }
+
+  class UnwindTable <<rust, struct, Send + Sync, Immutable RCU Snapshot inside ArcSwap>> #DBEAFE;line:2563EB {
+    -generation: u64
+    -fdes: Box<[FdeEntry]>  [strictly sorted, non-overlapping; O(log N)]
+    -eh_frame_arena: Box<[u8]>  [immutable DWARF .eh_frame CFI bytes]
+    -modules: Box<[(u64, u64, Arc<str>)]>  [(base_va, end_va, image_name)]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} empty(generation: u64): Self
+    +{static} build_verified(generation: u64, fdes: Vec<FdeEntry>,\n    eh_frame_arena: Box<[u8]>, modules: Box<[(u64, u64, Arc<str>)]>): InspectResult<Self>
+    +lookup_fde(&self, pc: u64): Option<&#38;FdeEntry>  [O(log N) binary search]
+    +fde_bytecode(&self, fde: &FdeEntry): Option<&#38;[u8]>
+    +module_for_pc(&self, pc: u64): Option<(u16, u64, &#38;str)>
+    +generation(&self): u64 | +fde_count(&self): usize
+  }
+
+  class CapturedStackFrames <<c99, value, repr(C) Pure C99 POD, Copy + Eq, EXACT 544B, align(8), 0 Implicit Pad, Signal-Safe>> #FEF9C3;line:CA8A04 {
+    +ips: [u64; 64]  [0..512: 512B, align 8; MAX_FRAMES = 64; 0B heap]
+    +timestamp_ns: u64  [512..520: 8B; 042::MonotonicClock]
+    +thread_id: u64  [520..528: 8B; 037::OsPal::current_thread_id]
+    +table_gen: u64  [528..536: 8B; UnwindTable::generation]
+    +frame_count: u32  [536..540: 4B; 0..=64]
+    +truncated: u8  [540..541: 1B; 0 | 1]
+    +stop_reason: u8  [541..542: 1B; BOTTOM=0|MAX=1|NO_FDE=2|BOUNDS=3|NON_MONO_SP=4]
+    +_pad: [u8; 2]  [542..544: 2B explicit zeroed]
+    +{static} MAX_FRAMES: usize = 64
+    --
+    +{static} empty(timestamp_ns: u64, thread_id: u64, table_gen: u64): Self
+    +as_slice(&self): &[u64]
+    +is_truncated(&self): bool
+  }
+
+  class SymbolizedFrame <<rust, struct, Clone + Eq + Debug, Resolved Stack Frame>> #DBEAFE;line:2563EB {
+    +ip: u64
+    +module_offset: u64
+    +symbol_name: Arc<str>
+    +module_name: Arc<str>
+    +file_name: Option<Arc<str>>
+    +line_number: u32
+    +column_number: u32
+    +is_inlined: bool
+  }
+
+  class FdeEntry <<c99, value, repr(C) Pure C99 POD, Copy + Ord + Eq, EXACT 32B, align(8), 0 Pad>> #FEF9C3;line:CA8A04 {
+    +pc_start: u64  [0..8: 8B, align 8; inclusive VA]
+    +pc_end: u64  [8..16: 8B, align 8; exclusive VA; pc_start < pc_end]
+    +fde_data_offset: u32  [16..20: 4B; eh_frame_arena offset]
+    +fde_data_len: u32  [20..24: 4B; verified offset+len <= arena.len()]
+    +module_idx: u16  [24..26: 2B] | +cfa_reg: u16  [26..28: 2B]
+    +cfa_offset_words: i16  [28..30: 2B; i16::MIN => CFI bytecode]
+    +ra_offset_words: i8  [30..31: 1B]
+    +flags: u8  [31..32: 1B; VERIFIED | SIMPLE_FRAME | HAS_FP | SIGNAL_TRAMPOLINE]
+    --
+    +contains_pc(&self, pc: u64): bool
+    +verify_bounds(&self, arena_len: usize, module_count: usize): bool
+  }
+}
+
+class "synop-inspect Session Leaf (142 — P8-R9)\n142::InspectError::{InvalidCorePartition, InvalidUnwindTable,\n  InvalidUnwindBounds, ForkedChildInvalid}\n142::InspectResult&#60;T&#62;" as EXT_142_LEAF <<external, synop-inspect 142>> #F8FAFC;line:64748B
+class "PAL / CPU Partition & RCU (037 / 039 / 042 / 043 / 044)\n037::OsPal::current_thread_id | 039::{MappedFile, CacheLinePadded}\n042::{MonotonicClock, ForkEpochStamp} | 043::CorePartition::Inspect\n044::{IsolatedWorkStealingPool, PoolTask} | arc_swap::ArcSwap" as EXT_PAL_CPU <<external, PAL + CPU + ArcSwap>> #F8FAFC;line:64748B
+class "Downstream synop-inspect Consumers (146 / 148 — Acyclic DAG)\n146::EventAndHwTelemetryCollector (calls capture_unwind_sample)\n148::PerfettoStreamingWriter::write_symbolized_trace(&[SymbolizedFrame])\n(0 upward dependency from 147 to 146 or 148)" as EXT_DOWNSTREAM <<external, synop-inspect 146 / 148>> #F8FAFC;line:64748B
+
+' Internal Relationships
+Unwinder <|.. DwarfUnwinder : "impls Unwinder (0 E0191)"
+Unwinder ..> CapturedStackFrames : "returns 544B POD"
+DwarfUnwinder *-- UnwindTable : "table: ArcSwap<UnwindTable>"
+DwarfUnwinder ..> CapturedStackFrames : "0-lock, 0B-heap walk"
+UnwindTable *-- FdeEntry : "fdes: Box<[FdeEntry]>"
+FastSymbolizer ..> CapturedStackFrames : "symbolize_trace(&...)"
+FastSymbolizer ..> SymbolizedFrame : "returns Vec<SymbolizedFrame>"
+
+' Clean 3-Row Grid Layout (< 3400px wide)
+Unwinder -[hidden]right-> DwarfUnwinder
+DwarfUnwinder -[hidden]right-> FastSymbolizer
+
+Unwinder -[hidden]down-> UnwindTable
+UnwindTable -[hidden]right-> CapturedStackFrames
+CapturedStackFrames -[hidden]right-> SymbolizedFrame
+
+UnwindTable -[hidden]down-> FdeEntry
+
+' External Tier cleanly below Row 3
+FdeEntry -[hidden]down-> EXT_142_LEAF
+CapturedStackFrames -[hidden]down-> EXT_PAL_CPU
+SymbolizedFrame -[hidden]down-> EXT_DOWNSTREAM
+EXT_142_LEAF -[hidden]right-> EXT_PAL_CPU
+EXT_PAL_CPU -[hidden]right-> EXT_DOWNSTREAM
+
+' External Relationships (Strictly Acyclic DAG)
+DwarfUnwinder ..> EXT_PAL_CPU : "ArcSwap RCU + 039::MappedFile\n+ 043::CorePartition::Inspect"
+FastSymbolizer o-- EXT_PAL_CPU : "044 Inspect pool +\n039::MappedFile (0 subprocess)"
+UnwindTable ..> EXT_142_LEAF : "InspectError::InvalidUnwindTable"
+CapturedStackFrames ..> EXT_PAL_CPU : "042::MonotonicClock +\n037::OsPal::current_thread_id"
+DwarfUnwinder <.. EXT_DOWNSTREAM : "146 capture_unwind_sample"
+SymbolizedFrame <.. EXT_DOWNSTREAM : "148 PerfettoStreamingWriter"
+
+legend bottom
+  **Class 147 Invariants (crates/synop-inspect/src/session/unwind.rs — 7 Concrete Types · 0 E0191 Unwinder Trait · Wait-Free ArcSwap RCU · Signal-Safe 0B Heap)**
+  • **0 E0191 Dyn-Compatible Unwinder & Zero-Lock Stack Walk**: Unwinder (Send + Sync, 0 assoc types, 0 generics, &self only) is implemented by DwarfUnwinder.
+    unwind_from_regs() snapshots ArcSwap<UnwindTable>::load_full() wait-free, verifies [stack_low, stack_high), 8B alignment, and strictly monotonic next_sp > cur_sp.
+  • **Pure C99 PODs & 0B Heap Allocation**: FdeEntry (EXACT 32B, 2/CL, 0 pad) and CapturedStackFrames (EXACT 544B, [u64; 64] fixed stack buffer, 0B heap alloc,
+    signal-safe) are both 100% Pure C99 PODs with zero implicit padding.
+  • **CorePartition::Inspect Firewall & 0 Subprocesses (GATE-02 / GATE-03)**: FastSymbolizer hard-rejects non-Inspect pools (InspectError::InvalidCorePartition) and
+    resolves ELF/Mach-O/PE symbols strictly in-process over 039::MappedFile (0 popen/addr2line subprocesses, 0 #[cfg(target_os)]).
+endlegend
+
+@enduml

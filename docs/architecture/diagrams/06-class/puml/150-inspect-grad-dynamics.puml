@@ -1,0 +1,256 @@
+@startuml SynOP_Class_150_Inspect_Grad_Dynamics
+title SynOP Class 150 — crates/synop-inspect/src/param_grad/grad_dynamics.rs (Pre/Post-Sync GradTap, Spectral/SNR, Atomic Conflict Barrier & INV-5 Read-Only MTA Non-Finite Scanner)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/param_grad/grad_dynamics.rs (11 Concrete Types · pub use 143::GradSyncStage P8-R1 · 5 Rust Layout Locks · INV-5 Pure Read-Only MTA)" #EFF6FF;line:1D4ED8 {
+
+  class GradMatrixSpectralAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -stage_filter: GradSyncStage  [143 1B PreSync|PostSync]
+    -rand_svd_cfg: RandomizedSvdConfig  [102 36B]
+    -exact_svd_max_dim: u32
+    -exact_linalg: Arc<ExactDecompositionEngine>  [101]
+    -spectral_linalg: Arc<RandomizedSpectralEngine>  [102]
+    -collected: RwLock<Vec<GradSpectralMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, stage_filter: GradSyncStage,\n    rand_svd_cfg: RandomizedSvdConfig, exact_svd_max_dim: u32,\n    exact_linalg: Arc<ExactDecompositionEngine>,\n    spectral_linalg: Arc<RandomizedSpectralEngine>): Result<Self, InspectError>
+    +analyze_grad_matrix(&self, tap: &GradTap, grad: &Tensor,\n    param_spec_norm: Option<f64>, step_index: u64, task_id: u64,\n    exec: &ExecutionContext): Result<GradSpectralMetrics, InspectError>
+    +analyze_per_sample_spectrum(&self, oracle: &dyn DiffOracle,\n    sample_loss_ir: IrModuleId, target_grad_path: GradPathId,\n    params: &[Tensor], batched_inputs: &[Tensor],\n    vmap_cfg: &ChunkedVmapConfig, stream: &ProbeSessionStream,\n    step_index: u64, exec: &ExecutionContext): Result<GradSpectralMetrics, InspectError>
+    +drain_metrics(&self): Vec<GradSpectralMetrics>
+    .. In-HBM SVD -> immediate raw grad free (0B retention) ..
+  }
+
+  class GradConflictAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -stage_filter: GradSyncStage  [143 1B]
+    -target_paths: Box<[GradPathId]>  [sorted O(log K)]
+    -blas: DenseBlasOps  [099] | -eps: f64
+    -active_barriers: RwLock<HashMap<(u64, GradSyncStage),\n    Arc<GradConflictBarrierState>>>
+    -collected: RwLock<Vec<GradConflictMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, stage_filter: GradSyncStage,\n    target_paths: Vec<GradPathId>, blas: DenseBlasOps,\n    eps: f64): Result<Self, InspectError>
+    +build_ssa_barrier_reduce_taps(&self, anchors: &GradPathAnchorTable,\n    base_directive_id: u32, sink_tag: u64): Result<Vec<GradTap>, InspectError>
+    +submit_eager_grad_arrival(&self, task_id: u64, grad_path: GradPathId,\n    stage: GradSyncStage, grad: &Tensor,\n    exec: &ExecutionContext): Result<Option<Vec<GradConflictMetrics>>, InspectError>
+    +compute_conflict_matrix_from_joined(&self,\n    joined_grads: &[(GradPathId, &Tensor)], stage: GradSyncStage,\n    task_id: u64, joined_via_ssa_barrier: bool,\n    exec: &ExecutionContext): Result<Vec<GradConflictMetrics>, InspectError>
+    +analyze_per_sample_conflict(&self, oracle: &dyn DiffOracle,\n    sample_loss_ir: IrModuleId, params: &[Tensor],\n    batched_inputs: &[Tensor], vmap_cfg: &ChunkedVmapConfig,\n    exec: &ExecutionContext): Result<Vec<GradConflictMetrics>, InspectError>
+    +evict_incomplete_task(&self, task_id: u64): bool
+    +drain_metrics(&self): Vec<GradConflictMetrics>
+  }
+
+  class GradScaleAndSnrAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -stage_filter: GradSyncStage  [143 1B]
+    -eps: f64
+    -collected: RwLock<Vec<GradSnrMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, stage_filter: GradSyncStage,\n    eps: f64): Result<Self, InspectError>
+    +analyze_grad_scale(&self, grad_path: GradPathId,\n    stage: GradSyncStage, grad: &Tensor, param_l2_norm: f64,\n    lr_hint: f64, exec: &ExecutionContext): Result<GradSnrMetrics, InspectError>
+    +analyze_per_sample_snr(&self, oracle: &dyn DiffOracle,\n    sample_loss_ir: IrModuleId, grad_paths: &[GradPathId],\n    params: &[Tensor], batched_inputs: &[Tensor],\n    vmap_cfg: &ChunkedVmapConfig, stream: &ProbeSessionStream,\n    dispatcher: &OnlineReduceDispatcher, lr_hint: f64,\n    exec: &ExecutionContext): Result<Vec<GradSnrMetrics>, InspectError>
+    +drain_metrics(&self): Vec<GradSnrMetrics>
+    .. P8-R9 Zero-Residue SNR (0B .grad_sample; RO lr_hint) ..
+    125::chunk_vmap_vjp -> 144::reduce_chunk_grads_inline
+  }
+
+  class GradTap <<rust, struct, repr(C), Rust Layout Lock, Copy + Eq + Hash, EXACT 32B, align(8)>> #CCFBF1;line:0D9488 {
+    +field_mask: u64  [0..8: 143::FieldBitmask raw]
+    +sink_tag: u64  [8..16: 141::ProbeWeaveDirective]
+    +grad_path: GradPathId  [16..20: 107 4B]
+    +ir_anchor_node: Option<IrNodeId>  [20..24: 131 NPO]
+    +directive_id: u32  [24..28]
+    +stage: GradSyncStage  [28..29: 143 1B (P8-R1)]
+    +capture_tier: u8  [29..30] | +tap_flags: u16  [30..32]
+    +{static} FLAG_PROBE_TRANSPARENT=1<<0 | FREE_RAW=1<<1
+    +{static} FLAG_REQUIRE_BARRIER_REDUCE=1<<2 | MTA_BUCKET=1<<3
+    --
+    +{static} new(grad_path: GradPathId, stage: GradSyncStage,\n    directive_id: u32, field_mask: u64, capture_tier: u8,\n    sink_tag: u64): Self
+    +to_weave_directive(&self): ProbeWeaveDirective
+    +bind_from_anchor_table(&mut self,\n    anchors: &GradPathAnchorTable): Result<(), InspectError>
+  }
+
+  class GradConflictBarrierState <<rust, struct, Send + Sync, Lock-Free Atomic Join + SSA Barrier>> #EDE9FE;line:7C3AED {
+    -task_id: u64 | -stage: GradSyncStage
+    -expected_arrivals: u32 | -remaining_arrivals: AtomicU32
+    -completed: AtomicBool
+    -barrier_node: Option<IrNodeId>  [Some in SSA BarrierReduce]
+    -target_paths: Box<[GradPathId]>  [sorted ascending]
+    -arrival_mask: Box<[AtomicU64]>  [lock-free dup-arrival bitset]
+    -slot_grads: Box<[Mutex<Option<(Tensor, f64)>>]>  [freed on take]
+    --
+    +{static} new(task_id: u64, stage: GradSyncStage,\n    target_paths: Box<[GradPathId]>,\n    barrier_node: Option<IrNodeId>): Result<Self, InspectError>
+    +task_id(&self): u64 | +stage(&self): GradSyncStage
+    +expected_arrivals(&self): u32 | +remaining_arrivals(&self): u32
+    +is_completed(&self): bool | +barrier_node(&self): Option<IrNodeId>
+    +record_arrival(&self, grad_path: GradPathId, grad: Tensor,\n    l2_norm: f64): Result<bool, InspectError>  [true once on 1->0]
+    +take_all_joined(&self): Result<Vec<(GradPathId, Tensor, f64)>, InspectError>
+    .. Miri/TSan safe: detects missing/dup task_id; drains & drops raw grads ..
+  }
+
+  class GradSnrMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 80B, align(8)>> #CCFBF1;line:0D9488 {
+    +grad_l2_norm: f64 | +grad_l1_norm: f64  [0..16]
+    +param_l2_norm: f64 | +update_to_weight_ratio: f64  [16..32]
+    +mean_grad_norm_sq: f64 | +var_grad_norm_sq: f64  [32..48]
+    +snr_linear: f64 | +grad_noise_scale: f64  [48..64]
+    +grad_path: GradPathId  [64..68: 4B 107]
+    +samples_accumulated: u32 | +chunks_processed: u32  [68..76]
+    +stage: GradSyncStage  [76..77: 1B 143]
+    +zero_retained_sample_grads: u8  [77..78: == 1] | -_pad: [u8; 2]  [78..80]
+    --
+    .. 0B .grad_sample retention; NOT extern "C" FFI ..
+  }
+
+  class GradSpectralMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 96B, align(8)>> #CCFBF1;line:0D9488 {
+    +rank_metrics: SpectralRankMetrics  [0..64: 102 64B]
+    +step_index: u64  [64..72] | +task_id: u64  [72..80]
+    +grad_path: GradPathId  [80..84] | +sample_count: u32  [84..88]
+    +grad_to_param_spec_ratio: f32  [88..92]
+    +stage: GradSyncStage  [92..93] | +source_dtype: ScalarDType  [93..94]
+    +is_per_sample_vmap: u8  [94..95] | +raw_grad_freed_immediately: u8  [95..96]
+    --
+    .. Embeds 64B 102::SpectralRankMetrics; NOT extern "C" FFI ..
+  }
+
+  class GradConflictMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 64B (1x CL), align(8)>> #CCFBF1;line:0D9488 {
+    +cosine_similarity: f64 | +dot_product: f64  [0..16]
+    +norm_lhs: f64 | +norm_rhs: f64  [16..32]
+    +conflict_angle_rad: f64  [32..40]
+    +task_id: u64  [40..48: GraphTaskId]
+    +lhs_path: GradPathId  [48..52] | +rhs_path: GradPathId  [52..56]
+    +pair_samples: u32  [56..60] | +stage: GradSyncStage  [60..61]
+    +is_conflicting: u8  [61..62] | +joined_via_ssa_barrier: u8  [62..63]
+    -_pad: u8  [63..64: zeroed]
+    --
+    .. 1x 64B cache line; NOT extern "C" FFI ..
+  }
+
+  class MtaNonFiniteScanner <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191), INV-5 Pure RO>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -stage: GradSyncStage  [143 1B]
+    -enable_dist_reduce_max: bool  [018::ReduceCommOp::Max {0,1}]
+    -cpu_pool: Option<Arc<IsolatedWorkStealingPool>>  [044]
+    -history: RwLock<Vec<MtaGradScanOutput>>
+    -total_steps_scanned: AtomicU64 | -total_non_finite_steps: AtomicU64
+    +{static} PREC_F16=1<<0 | BF16=1<<1 | F32=1<<2 | F64=1<<3 | FP8_SHIFT=4
+    --
+    +{static} new(id: AnalyzerPluginId, stage: GradSyncStage,\n    enable_dist_reduce_max: bool,\n    cpu_pool: Option<Arc<IsolatedWorkStealingPool>>): Self
+    +{static} supports_dtype(dtype: ScalarDType): bool
+    +{static} dtype_precision_bit(dtype: ScalarDType): u16
+    +scan_gradients_mta(&self, grads: &[(GradPathId, &Tensor)],\n    step_index: u64, registry: &PathRegistry,\n    comm: Option<&#38;dyn CollectiveDriver>,\n    exec: &ExecutionContext): Result<MtaGradScanBundle, InspectError>  [P8-R1]
+    +scan_cpu_grads_tls_or(&self, grads: &[(GradPathId, &Tensor)],\n    step_index: u64, registry: &PathRegistry,\n    comm: Option<&#38;dyn CollectiveDriver>,\n    exec: &ExecutionContext): Result<MtaGradScanOutput, InspectError>  [G5 TLS OR]
+    +poll_step_end_summary(&self, pending: &MtaGradScanOutput,\n    device: &dyn HardwareDevice): Result<Option<MtaGradScanOutput>, InspectError>
+    +{static} resolve_first_fault_path<'r>(output: &MtaGradScanOutput,\n    registry: &'r PathRegistry): Option<&#38;'r CanonicalPath>
+    +scan_counters(&self): (u64, u64) | +drain_outputs(&self): Vec<MtaGradScanOutput>
+    .. INV-5: 0 DynamicLossScaler, <=1 async D2H/step, ReduceCommOp::Max {0,1} ..
+  }
+
+  class MtaGradScanBundle <<rust, struct, Clone + Debug, SSOT P8-R1 11th Owned Type, INV-5 RO>> #EDE9FE;line:7C3AED {
+    +summary: MtaGradScanOutput  [64B repr(C) RO summary w/ 24B HalEventToken]
+    +non_finite_flag_device: Tensor  [092 GPU Dense(U32) {0,1} via ReduceCommOp::Max]
+    +per_tensor_bitmask_device: Tensor  [092 StorageFormat::BitPacked1; 1 bit/grad]
+    --
+    +{static} new(summary: MtaGradScanOutput,\n    non_finite_flag_device: Tensor,\n    per_tensor_bitmask_device: Tensor): Self
+    +summary(&self): &MtaGradScanOutput
+    +non_finite_flag_device(&self): &Tensor  [0.0 ms stall for L6 step_conditional]
+    +per_tensor_bitmask_device(&self): &Tensor
+    +into_parts(self): (MtaGradScanOutput, Tensor, Tensor)
+    .. P8-R1 promoted concrete struct; pub use 143::GradSyncStage ..
+  }
+
+  class MtaGradScanOutput <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 64B (1x CL), align(8), INV-5 RO>> #CCFBF1;line:0D9488 {
+    +ready_token: HalEventToken  [0..24: 051 fence for <=1 step-end D2H]
+    +scanned_elems: u64  [24..32] | +step_index: u64  [32..40]
+    +non_finite_flag: u32  [40..44: STRICTLY {0,1} via ReduceCommOp::Max]
+    +global_l2_norm: f32  [44..48]
+    +first_fault_path_id: Option<PathId>  [48..52: 4B NPO; 107 origin]
+    +non_finite_tensor_count: u32 | +scanned_tensor_count: u32  [52..60]
+    +precision_mask: u16  [60..62] | +stage: GradSyncStage  [62..63] | +scan_flags: u8  [63..64]
+    +{static} SCAN_FLAG_CPU_TLS_BOOL_OR=1<<0 | DIST_REDUCE_MAX=1<<1
+    +{static} SCAN_FLAG_SINGLE_STEP_END_D2H=1<<2 | PURE_READ_ONLY_INV5=1<<3
+    +{static} SCAN_FLAG_FOUND_NAN=1<<4 | FOUND_INF=1<<5
+    --
+    +is_finite(self): bool | +has_non_finite(self): bool
+    +enforces_inv5_read_only(self): bool
+  }
+}
+
+class "synop-tensor & synop-nn Upstream (092..141)\n092::Tensor | 099::DenseBlasOps\n101::ExactDecompositionEngine\n102::{RandomizedSpectralEngine,\n  SpectralRankMetrics (64B), RandomizedSvdConfig}\n122::{TapeObserverSlot, GRAD_SYNC_PRE/POST}\n125::{DiffOracle::chunk_vmap_vjp, ChunkedVmapConfig}\n127::GradPathAnchorTable | 131::{IrModuleId, IrNodeId}\n141::{ProbeWeaveDirective, ProbeWeavePointKind}" as EXT_TENS_NN <<external, tensor + nn 092..141>> #F8FAFC;line:64748B
+class "DType, HAL, Collective & Paths (001..107)\n001::ScalarDType | 004::Fp8Codec (9 FP8 SWAR)\n011::{PathId, DeviceHandle} | 013::ExecutionContext\n018::{CollectiveOpKind, ReduceCommOp::Max}\n044::IsolatedWorkStealingPool | 051::HalEventToken (24B)\n052::HardwareDevice | 064::{CollectiveDriver, CollectiveOpSpec}\n066::SwarNanScanner | 107::{GradPathId, CanonicalPath, PathRegistry}" as EXT_HAL_COLL <<external, dtype + hal + opschema + 107>> #F8FAFC;line:64748B
+class "Inspect Session & Online Reduce (142..144)\n142::{ProbeSessionStream (P8-R3 struct), InspectError}\n143::GradSyncStage (1B repr(u8): PreSync=0 | PostSync=1;\n  SSOT P8-R1 -> pub use in 150!)\n143::{FieldBitmask, CapturePolicy, ProbePlan (P8-R4)}\n144::{OnlineReduceDispatcher::reduce_chunk_grads_inline (P8-R9),\n  OnlineReduceResult}" as EXT_INSPECT_SESS <<external, inspect 142..144 (P8-R1/R3/R4/R9)>> #F8FAFC;line:64748B
+class "Inspect Reports & Plugin Trait (148 / 154)\n148::{SynopCaptureChunkHeader (64B Pure C99 P8-R12),\n  SoaColumnChunk (P8-R6)}\n154::{AnalyzerPlugin (0 E0191 P8-R5;\n  on_backward_grad(is_post_sync: bool)),\n  AnalyzerPluginId (8B), InspectCtx, PluginFinalReport}" as EXT_INSPECT_PLUG <<external, inspect 148 + 154 (P8-R5/R6)>> #F8FAFC;line:64748B
+
+' Internal Relationships
+GradMatrixSpectralAnalyzer ..> GradTap : "analyze_grad_matrix()"
+GradMatrixSpectralAnalyzer *-- GradSpectralMetrics : "collected: Vec<...>"
+GradConflictAnalyzer ..> GradTap : "build_ssa_barrier_reduce_taps()"
+GradConflictAnalyzer *-- GradConflictBarrierState : "active_barriers"
+GradConflictAnalyzer *-- GradConflictMetrics : "collected: Vec<...>"
+GradScaleAndSnrAnalyzer *-- GradSnrMetrics : "collected: Vec<...>"
+MtaNonFiniteScanner ..> MtaGradScanBundle : "scan_gradients_mta()\n(P8-R1)"
+MtaNonFiniteScanner *-- MtaGradScanOutput : "history: Vec<...>"
+MtaGradScanBundle *-right- MtaGradScanOutput : "summary (64B)"
+
+' Compact 3-Column x 4-Row Grid Layout (3 + 3 + 3 + 2 = 11 types; < 3300px wide)
+GradMatrixSpectralAnalyzer -[hidden]right-> GradConflictAnalyzer
+GradConflictAnalyzer -[hidden]right-> GradScaleAndSnrAnalyzer
+
+GradMatrixSpectralAnalyzer -[hidden]down-> GradTap
+GradConflictAnalyzer -[hidden]down-> GradConflictBarrierState
+GradScaleAndSnrAnalyzer -[hidden]down-> GradSnrMetrics
+GradTap -[hidden]right-> GradConflictBarrierState
+GradConflictBarrierState -[hidden]right-> GradSnrMetrics
+
+GradTap -[hidden]down-> GradSpectralMetrics
+GradConflictBarrierState -[hidden]down-> GradConflictMetrics
+GradSnrMetrics -[hidden]down-> MtaNonFiniteScanner
+GradSpectralMetrics -[hidden]right-> GradConflictMetrics
+GradConflictMetrics -[hidden]right-> MtaNonFiniteScanner
+
+GradConflictMetrics -[hidden]down-> MtaGradScanBundle
+MtaNonFiniteScanner -[hidden]down-> MtaGradScanOutput
+MtaGradScanBundle -[hidden]right-> MtaGradScanOutput
+
+' External Tier Cleanly Below Row 4
+GradSpectralMetrics -[hidden]down-> EXT_TENS_NN
+MtaGradScanBundle -[hidden]down-> EXT_HAL_COLL
+MtaGradScanOutput -[hidden]down-> EXT_INSPECT_SESS
+MtaGradScanOutput -[hidden]down-> EXT_INSPECT_PLUG
+EXT_TENS_NN -[hidden]right-> EXT_HAL_COLL
+EXT_HAL_COLL -[hidden]right-> EXT_INSPECT_SESS
+EXT_INSPECT_SESS -[hidden]right-> EXT_INSPECT_PLUG
+
+' External Relationships (Strictly Acyclic DAG)
+GradTap ..> EXT_TENS_NN : "141 directive +\n127 anchor table"
+GradSpectralMetrics *-- EXT_TENS_NN : "64B 102::SpectralRankMetrics"
+GradScaleAndSnrAnalyzer ..> EXT_INSPECT_SESS : "144::reduce_chunk_grads_inline (P8-R9)\n+ 142::ProbeSessionStream (P8-R3)"
+GradTap ..> EXT_INSPECT_SESS : "143::GradSyncStage (P8-R1)\n& 143::FieldBitmask (P8-R4)"
+MtaNonFiniteScanner ..> EXT_HAL_COLL : "018::ReduceCommOp::Max {0,1} +\n004::Fp8Codec / 066::SwarNanScanner"
+MtaGradScanOutput *-- EXT_HAL_COLL : "051::HalEventToken (24B)\n+ 011::PathId (NPO)"
+GradMatrixSpectralAnalyzer ..|> EXT_INSPECT_PLUG : "impl 154::AnalyzerPlugin"
+GradConflictAnalyzer ..|> EXT_INSPECT_PLUG : "impl 154::AnalyzerPlugin"
+GradScaleAndSnrAnalyzer ..|> EXT_INSPECT_PLUG : "impl 154::AnalyzerPlugin"
+MtaNonFiniteScanner ..|> EXT_INSPECT_PLUG : "impl 154::AnalyzerPlugin"
+
+legend bottom
+  **Class 150 Invariants (crates/synop-inspect/src/param_grad/grad_dynamics.rs — 11 Concrete Types · P8-R1 / P8-R3..R6 / P8-R9 · INV-5 / G1 / G5)**
+  • **P8-R1 Single-Ownership Reconciliation**: 143::GradSyncStage (1B repr(u8): PreSync=0 | PostSync=1) is owned strictly by 143 and re-exported via pub use;
+    MtaNonFiniteScanner::scan_gradients_mta returns concrete 150::MtaGradScanBundle { summary, non_finite_flag_device, per_tensor_bitmask_device } (11th owned type).
+  • **INV-5 Strict Read-Only MTA Scanner (G1 + G5 Fixed)**: 0 DynamicLossScaler / 0 optimizer mutation; <=1 step-end async D2H (24B 051::HalEventToken);
+    CPU parallel scan uses thread-local bool OR (fixes G5 race UB); distributed reduction strictly uses 018::ReduceCommOp::Max {0,1} (fixes G1 sum overflow).
+  • **Zero-Residue Per-Sample & Acyclic 154 -> 150 DAG**: 154::AnalyzerPlugin::on_backward_grad accepts is_post_sync: bool (matching 122::GRAD_SYNC_PRE/POST);
+    per-sample SNR/spectral/conflict stream 125::chunk_vmap_vjp -> 144::OnlineReduceDispatcher::reduce_chunk_grads_inline (0B .grad_sample); 5 repr(C) structs are Rust Layout Locks.
+endlegend
+
+@enduml

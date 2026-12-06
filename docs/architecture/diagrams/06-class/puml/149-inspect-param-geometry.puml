@@ -1,0 +1,254 @@
+@startuml SynOP_Class_149_Inspect_Param_Geometry
+title SynOP Class 149 — crates/synop-inspect/src/param_grad/param_geometry.rs (Parameter Matrix Spectral/ESD, Distribution, Delta-W Principal Angles & Static Memory Forensics)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/param_grad/param_geometry.rs (10 Concrete Types · 6 Rust Layout Locks · 4x 154::AnalyzerPlugin 0 E0191 · P8-R3..R7 / GATE-01)" #EFF6FF;line:1D4ED8 {
+
+  class ParamGeometryConfig <<rust, struct, repr(C), Rust Layout Lock, Copy + Eq + Hash, EXACT 64B (1x CL), align(8)>> #CCFBF1;line:0D9488 {
+    +near_zero_eps: f64  [0..8: def 1e-6]
+    +dead_channel_eps: f64  [8..16: def 1e-12; 0-ch guard]
+    +rand_svd: RandomizedSvdConfig  [16..52: 36B from 102]
+    +exact_svd_max_dim: u32  [52..56: <= thresh -> 101 SVD]
+    +principal_angle_rank_k: u32  [56..60: Delta-W subspace]
+    +mp_tail_min_eigs: u16  [60..62] | +flags: u8  [62..63] | -_pad: u8  [63..64]
+    +{static} FLAG_COMPUTE_ORTHOGONALITY=1<<0 | HEAVY_TAIL_ESD=1<<1
+    +{static} FLAG_COMPUTE_MP_DEVIATION=1<<2 | ROW_COL_PROFILE=1<<3
+    +{static} FLAG_ALLOW_EXPLICIT_DEQUANT=1<<4 (OFF) | DEDUP_ALIAS=1<<5 (ON)
+    --
+    +{static} new(prng_key: PrngKeyHandle): Self
+    +with_exact_svd_max_dim(self, max_dim: u32): Self
+    +with_principal_angle_rank_k(self, k: u32): Self
+    +with_flags(self, flags: u8): Self
+    +validate(&self): Result<(), InspectError>  [canonical Eq + Hash]
+  }
+
+  class ParamMatrixSpectralAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -config: ParamGeometryConfig  [64B]
+    -exact_linalg: Arc<ExactDecompositionEngine>  [101]
+    -spectral_linalg: Arc<RandomizedSpectralEngine>  [102]
+    -blas: DenseBlasOps  [099]
+    -collected: RwLock<Vec<ParamSpectralMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, config: ParamGeometryConfig,\n    exact_linalg: Arc<ExactDecompositionEngine>,\n    spectral_linalg: Arc<RandomizedSpectralEngine>,\n    blas: DenseBlasOps): Result<Self, InspectError>
+    +config(&self): &ParamGeometryConfig
+    +analyze_param(&self, param_id: ParamPathId, weight: &Tensor,\n    registry: &PathRegistry,\n    exec: &ExecutionContext): Result<ParamSpectralMetrics, InspectError>
+    +analyze_param_with_spectrum(&self, param_id: ParamPathId,\n    weight: &Tensor, registry: &PathRegistry, exec: &ExecutionContext):\n    Result<(ParamSpectralMetrics, Tensor, AsyncLinalgInfo), InspectError>
+    +compute_orthogonality_error(&self, matrix_2d: &Tensor,\n    exec: &ExecutionContext): Result<f64, InspectError>
+    +{static} fit_heavy_tail_and_mp(singular_values_desc: &[f64],\n    rows: u32, cols: u32, min_tail_eigs: u16): (f64,f64,f64,f64,f64,u32)
+    +drain_metrics(&self): Vec<ParamSpectralMetrics>
+    .. impl 154::AnalyzerPlugin (P8-R5 / P8-R6) ..
+    on_static_params(&InspectCtx) / finalize -> PluginFinalReport
+    on_soa_chunk(&SynopCaptureChunkHeader, &Arc<SoaColumnChunk>)
+  }
+
+  class ParamDistributionAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191), 100% RO>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -config: ParamGeometryConfig  [64B]
+    -collected: RwLock<Vec<ParamDistributionMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId,\n    config: ParamGeometryConfig): Result<Self, InspectError>
+    +config(&self): &ParamGeometryConfig
+    +analyze_param(&self, param_id: ParamPathId, weight: &Tensor,\n    registry: &PathRegistry,\n    exec: &ExecutionContext): Result<ParamDistributionMetrics, InspectError>
+    +analyze_param_batch(&self, params: &[(ParamPathId, Tensor)],\n    registry: &PathRegistry,\n    exec: &ExecutionContext): Result<Vec<ParamDistributionMetrics>, InspectError>
+    +drain_metrics(&self): Vec<ParamDistributionMetrics>
+    .. impl 154::AnalyzerPlugin (P8-R5 / P8-R6) ..
+    Single-pass Chan/Welford moments, quantiles & 0-ch-guarded norms;
+    rejects quantized params w/o FLAG_ALLOW_EXPLICIT_DEQUANT
+  }
+
+  class ParamSnapshotDeltaAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -config: ParamGeometryConfig  [64B]
+    -exact_linalg: Arc<ExactDecompositionEngine>  [101]
+    -spectral_linalg: Arc<RandomizedSpectralEngine>  [102]
+    -blas: DenseBlasOps  [099]
+    -collected: RwLock<Vec<ParamDeltaMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, config: ParamGeometryConfig,\n    exact_linalg: Arc<ExactDecompositionEngine>,\n    spectral_linalg: Arc<RandomizedSpectralEngine>,\n    blas: DenseBlasOps): Result<Self, InspectError>
+    +analyze_delta_pair(&self, param_id: ParamPathId, weight_a: &Tensor,\n    weight_b: &Tensor, step_a: u64, step_b: u64, registry: &PathRegistry,\n    exec: &ExecutionContext): Result<(ParamDeltaMetrics,\n    Option<PrincipalAnglesResult>, Option<PrincipalAnglesResult>), InspectError>
+    +analyze_snapshot_maps(&self, snapshot_a: &[(ParamPathId, Tensor)],\n    snapshot_b: &[(ParamPathId, Tensor)], step_a: u64, step_b: u64,\n    registry: &PathRegistry,\n    exec: &ExecutionContext): Result<Vec<ParamDeltaMetrics>, InspectError>
+    +drain_metrics(&self): Vec<ParamDeltaMetrics>
+    .. impl 154::AnalyzerPlugin (P8-R5 / P8-R6) ..
+    Matches strictly by 107::ParamPathId (0 ptr keys);
+    reuses 102::RandomizedSpectralEngine::subspace_principal_angles
+  }
+
+  class ParamSpectralMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 160B, align(8), 0B Pad>> #CCFBF1;line:0D9488 {
+    +rank_metrics: SpectralRankMetrics  [0..64: 102 64B]
+    +orthogonality_error: f64  [64..72]
+    +heavy_tail_alpha: f64 | +alpha_ks_distance: f64  [72..88]
+    +mp_lambda_plus: f64 | +mp_lambda_minus: f64  [88..104]
+    +mp_bulk_deviation: f64 | +aspect_ratio_q: f64  [104..120]
+    +param_id: ParamPathId  [120..124]
+    +alias_group: Option<AliasGroupId>  [124..128: 4B NPO]
+    +matrix_rows: u32 | +matrix_cols: u32 | +outliers_above_mp_edge: u32  [128..140]
+    +exact_zero_ratio: f32 | +near_zero_ratio: f32  [140..148]
+    +row_norm_imbalance: f32 | +col_norm_imbalance: f32  [148..156]
+    +source_dtype: ScalarDType  [156..157] | +used_exact_svd: u8  [157..158]
+    +is_tied_canonical: u8  [158..159] | +metric_flags: u8  [159..160]
+    --
+    .. NOT extern "C" FFI; exported via 148::SoaColumnChunk ..
+  }
+
+  class ParamDistributionMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 160B, align(8)>> #CCFBF1;line:0D9488 {
+    +numel: u64 | +non_finite_count: u64  [0..16]
+    +mean: f64 | +variance: f64  [16..32]
+    +skewness: f64 | +excess_kurtosis: f64  [32..48]
+    +l1_norm: f64 | +l2_norm: f64  [48..64]
+    +param_id: ParamPathId  [64..68] | +alias_group: Option<AliasGroupId>  [68..72]
+    +min_val: f32 | +max_val: f32 | +max_abs: f32  [72..84]
+    +p01: f32 | +p50: f32 | +p99: f32  [84..96]
+    +row_norm_{mean, std, max, min}: f32  [96..112: 4x f32]
+    +col_norm_{mean, std, max, min}: f32  [112..128: 4x f32]
+    +exact_zero_ratio: f32 | +near_zero_ratio: f32  [128..136]
+    +outlier_3sigma_ratio: f32 | +outlier_6sigma_ratio: f32  [136..144]
+    +dead_row_count: u32 | +dead_col_count: u32 | +active_channel_count: u32  [144..156]
+    +source_dtype: ScalarDType  [156..157] | +format_abi_tag: u8  [157..158]
+    +is_tied_canonical: u8  [158..159] | -_pad: u8  [159..160: zeroed]
+    --
+    .. 0-channel guarded denominator; NOT extern "C" FFI ..
+  }
+
+  class ParamDeltaMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 192B (3x CL), align(8)>> #CCFBF1;line:0D9488 {
+    +delta_spectral: SpectralRankMetrics  [0..64: Delta-W SVD]
+    +step_a: u64 | +step_b: u64  [64..80]
+    +relative_frob_delta: f64  [80..88]
+    +cosine_w_a_w_b: f64 | +cosine_w_a_delta: f64  [88..104]
+    +left_grassmann_dist: f64 | +left_projection_f_dist: f64  [104..120]
+    +left_max_angle_rad: f64 | +right_grassmann_dist: f64  [120..136]
+    +right_projection_f_dist: f64 | +right_max_angle_rad: f64  [136..152]
+    +left_subspace_overlap: f64 | +right_subspace_overlap: f64  [152..168]
+    +param_id: ParamPathId  [168..172] | +alias_group: Option<AliasGroupId>  [172..176]
+    +top_k_energy_ratio: f32  [176..180] | +principal_angle_k: u32  [180..184]
+    +left_mean_angle_rad: f32  [184..188] | +right_mean_angle_rad: f32  [188..192]
+    --
+    .. 3x 64B cache lines, 0B pad; NOT extern "C" FFI ..
+  }
+
+  class RoleMemoryAttribution <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 64B (1x CL), align(8)>> #CCFBF1;line:0D9488 {
+    +peak_live_bytes: u64 | +current_live_bytes: u64  [0..16]
+    +limbo_bytes: u64  [16..24: deferred-free limbo]
+    +cumulative_alloc_bytes: u64  [24..32]
+    +alloc_count: u64 | +free_count: u64  [32..48]
+    +peak_timestamp_ns: u64  [48..56]
+    +fragmentation_ratio: f32  [56..60]
+    +role: BufferRole  [60..61: 086 1B CA-03]
+    +tracked_live_overflowed: u8  [61..62] | -_pad: [u8; 2]  [62..64]
+    --
+    .. Indexed by 086::BufferRole::ordinal() (0..9) ..
+  }
+
+  class StaticMemoryForensicsAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191), P8-R7>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -trace_ring: Option<Arc<MemoryTraceRingBuffer>>  [086]
+    -max_tracked_live_allocs: usize  [Drop-on-Full cap; def 1_048_576]
+    -live_allocs: RwLock<HashMap<(u64, u32),\n    (Option<PathId>, BufferRole, u64, u64, bool)>>  [ABA-proof]
+    -role_stats: RwLock<[RoleMemoryAttribution; 9]>  [9 CA-03 roles]
+    -path_stats: RwLock<HashMap<(PathId, BufferRole),\n    (PathMemoryAttribution, u128, u64)>>
+    -dropped_tag_records: AtomicU64
+    +{static} DEFAULT_MAX_LIVE_ALLOCS: usize = 1_048_576
+    --
+    +{static} new(id: AnalyzerPluginId,\n    trace_ring: Option<Arc<MemoryTraceRingBuffer>>,\n    max_tracked_live_allocs: usize): Result<Self, InspectError>
+    +ingest_alloc_tag(&self, record: &AllocTagRecord)  [P8-R7]
+    +ingest_alloc_tag_batch(&self, records: &[AllocTagRecord]): usize
+    +drain_compute_trace_ring(&self, max_events: usize): usize
+    +snapshot_attribution(&self,\n    telemetry: Option<&#38;MemoryTelemetrySnapshot>):\n    ([RoleMemoryAttribution; 9], Vec<PathMemoryAttribution>, u64)
+    +top_k_path_offenders(&self, k: usize): Vec<PathMemoryAttribution>
+    +dropped_tag_records(&self): u64 | +reset(&self)
+    .. impl 154::AnalyzerPlugin (on_alloc_tags / finalize) ..
+  }
+
+  class PathMemoryAttribution <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 64B (1x CL), align(8)>> #CCFBF1;line:0D9488 {
+    +peak_live_bytes: u64 | +current_live_bytes: u64  [0..16]
+    +avg_lifetime_ns: u64 | +max_lifetime_ns: u64  [16..32]
+    +first_seen_ts_ns: u64 | +last_seen_ts_ns: u64  [32..48]
+    +path_id: PathId  [48..52: 011 4B NonZeroU32]
+    +alloc_events: u32 | +live_alloc_count: u32  [52..60]
+    +role: BufferRole  [60..61: 086 1B CA-03]
+    +has_deferred_limbo: u8  [61..62] | -_pad: [u8; 2]  [62..64]
+    --
+    .. First-class (011::PathId, 086::BufferRole) record ..
+  }
+}
+
+class "synop-tensor Linalg & BLAS (092..102)\n092::Tensor | 099::DenseBlasOps\n101::{ExactDecompositionEngine, AsyncLinalgInfo}\n102::{RandomizedSpectralEngine,\n  SpectralRankMetrics (64B), RandomizedSvdConfig (36B),\n  PrincipalAnglesResult}" as EXT_LINALG <<external, synop-tensor 092..102>> #F8FAFC;line:64748B
+class "Foundation & PathRegistry (001..107)\n001::{ScalarDType, StorageFormat}\n011::{PathId, AliasGroupId}\n013::ExecutionContext | 074::PrngKeyHandle\n107::{ParamPathId, PathRegistry}" as EXT_FOUNDATION <<external, dtype + opschema + nn>> #F8FAFC;line:64748B
+class "Memory & Inspect Telemetry (086 / 146)\n086::{BufferRole (1B CA-03 9-variant),\n  MemoryTelemetrySnapshot, MemoryTraceRingBuffer}\n146::AllocTagRecord (64B P8-R7:\n  path_id: Option<PathId>, event_op: u8)" as EXT_MEM_TELEM <<external, compute 086 + inspect 146>> #F8FAFC;line:64748B
+class "Inspect Session & Plugins (142..154)\n142::{ProbeSessionStream (P8-R3 struct), InspectError}\n143::{FieldBitmask, CapturePolicy, ProbePlan (P8-R4)}\n148::{SynopCaptureChunkHeader (64B C99 P8-R12),\n  SoaColumnChunk (P8-R6)}\n154::{AnalyzerPlugin (P8-R5), AnalyzerPluginId,\n  InspectCtx, PluginFinalReport}" as EXT_INSPECT_CORE <<external, inspect 142..154>> #F8FAFC;line:64748B
+
+' Internal Relationships (Top -> Down; Config above 3 Analyzers)
+ParamGeometryConfig --* ParamMatrixSpectralAnalyzer : "config (64B)"
+ParamGeometryConfig --* ParamDistributionAnalyzer : "config (64B)"
+ParamGeometryConfig --* ParamSnapshotDeltaAnalyzer : "config (64B)"
+
+ParamMatrixSpectralAnalyzer *-- ParamSpectralMetrics : "collected: Vec<...>"
+ParamDistributionAnalyzer *-- ParamDistributionMetrics : "collected: Vec<...>"
+ParamSnapshotDeltaAnalyzer *-- ParamDeltaMetrics : "collected: Vec<...>"
+
+StaticMemoryForensicsAnalyzer *-left- RoleMemoryAttribution : "role_stats [9]"
+StaticMemoryForensicsAnalyzer *-right- PathMemoryAttribution : "path_stats"
+
+' Clean Balanced 3-Column x 4-Row Grid Layout (< 3300px wide)
+ParamMatrixSpectralAnalyzer -[hidden]right-> ParamDistributionAnalyzer
+ParamDistributionAnalyzer -[hidden]right-> ParamSnapshotDeltaAnalyzer
+
+ParamMatrixSpectralAnalyzer -[hidden]down-> ParamSpectralMetrics
+ParamDistributionAnalyzer -[hidden]down-> ParamDistributionMetrics
+ParamSnapshotDeltaAnalyzer -[hidden]down-> ParamDeltaMetrics
+ParamSpectralMetrics -[hidden]right-> ParamDistributionMetrics
+ParamDistributionMetrics -[hidden]right-> ParamDeltaMetrics
+
+ParamSpectralMetrics -[hidden]down-> RoleMemoryAttribution
+ParamDistributionMetrics -[hidden]down-> StaticMemoryForensicsAnalyzer
+ParamDeltaMetrics -[hidden]down-> PathMemoryAttribution
+RoleMemoryAttribution -[hidden]right-> StaticMemoryForensicsAnalyzer
+StaticMemoryForensicsAnalyzer -[hidden]right-> PathMemoryAttribution
+
+' External Tier Cleanly Below Row 4
+RoleMemoryAttribution -[hidden]down-> EXT_LINALG
+StaticMemoryForensicsAnalyzer -[hidden]down-> EXT_FOUNDATION
+StaticMemoryForensicsAnalyzer -[hidden]down-> EXT_MEM_TELEM
+PathMemoryAttribution -[hidden]down-> EXT_INSPECT_CORE
+EXT_LINALG -[hidden]right-> EXT_FOUNDATION
+EXT_FOUNDATION -[hidden]right-> EXT_MEM_TELEM
+EXT_MEM_TELEM -[hidden]right-> EXT_INSPECT_CORE
+
+' External Relationships (Strictly Acyclic DAG)
+ParamGeometryConfig ..> EXT_LINALG : "102::RandomizedSvdConfig"
+ParamMatrixSpectralAnalyzer ..> EXT_LINALG : "101 ExactSVD /\n102 RandSVD"
+ParamSnapshotDeltaAnalyzer ..> EXT_LINALG : "102::subspace_\nprincipal_angles"
+ParamSpectralMetrics *-- EXT_LINALG : "64B 102::SpectralRankMetrics"
+ParamDeltaMetrics *-- EXT_LINALG : "64B 102::SpectralRankMetrics"
+ParamDistributionAnalyzer ..> EXT_FOUNDATION : "001 format guard +\n107::PathRegistry"
+StaticMemoryForensicsAnalyzer ..> EXT_MEM_TELEM : "146::AllocTagRecord (P8-R7)\n& 086::MemoryTraceRingBuffer"
+ParamMatrixSpectralAnalyzer ..|> EXT_INSPECT_CORE : "impl 154::AnalyzerPlugin"
+ParamDistributionAnalyzer ..|> EXT_INSPECT_CORE : "impl 154::AnalyzerPlugin"
+ParamSnapshotDeltaAnalyzer ..|> EXT_INSPECT_CORE : "impl 154::AnalyzerPlugin"
+StaticMemoryForensicsAnalyzer ..|> EXT_INSPECT_CORE : "impl 154::AnalyzerPlugin\n(148::SoaColumnChunk / 154::PluginFinalReport)"
+
+legend bottom
+  **Class 149 Invariants (crates/synop-inspect/src/param_grad/param_geometry.rs — 10 Concrete Types · P8-R3..R7 · GATE-01 / INV-5)**
+  • **Zero Spectral Reimplementation (Frozen 102 SSOT)**: ParamSpectralMetrics (160B) & ParamDeltaMetrics (192B) directly embed frozen 64B 102::SpectralRankMetrics;
+    analyzers dispatch min(M,N) <= exact_svd_max_dim to 101::ExactDecompositionEngine else 102::RandomizedSpectralEngine (randomized_svd_tensor / subspace_principal_angles).
+  • **P8-R7 ABA-Proof Memory Forensics & Explicit Dequant Guard**: StaticMemoryForensicsAnalyzer ingests 146::AllocTagRecord (path_id: Option<PathId>, event_op: u8)
+    and 086::MemoryTraceRingBuffer with bounded Drop-on-Full (alloc_id, generation) tracking; quantized params require explicit FLAG_ALLOW_EXPLICIT_DEQUANT.
+  • **Layout Lock vs Arrow FFI Boundary (P8-R5 / P8-R6)**: All 6 repr(C) structs (64B/160B/160B/192B/64B/64B, align 8, 0B implicit pad) are Rust Layout Locks
+    (NOT extern "C" FFI due to NonZero/enum fields); all 4 analyzers implement 154::AnalyzerPlugin (0 E0191) and stream via 142::ProbeSessionStream -> 148::SoaColumnChunk.
+endlegend
+
+@enduml

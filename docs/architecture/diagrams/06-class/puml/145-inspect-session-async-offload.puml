@@ -1,0 +1,194 @@
+@startuml SynOP_Class_145_Inspect_Session_Async_Offload
+title SynOP Class 145 — crates/synop-inspect/src/session/async_offload.rs (Async DMA Offload Ring Bridge, 2-Node Pipeline, 3-Tier Lock DAG & Drop-on-Full Zero-Stall)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/session/async_offload.rs (7 Concrete Types · 3-Tier Lock DAG HostLock(0)->DeviceLock(1)->FreeQueue(2) · Drop-on-Full · P8-R3 / P8-R8)" #EFF6FF;line:1D4ED8 {
+
+  class "OffloadStreamGuard&#60;'a&#62;" as OffloadStreamGuard <<rust, struct, RAII, !Send + !Sync, Lexical Compute-to-DMA Guard>> #DBEAFE;line:2563EB {
+    -bridge: &'a AsyncOffloadRingBridge
+    -compute_ready_fence: HalEventToken  [051 24B; waited on dma_stream]
+    -dma_stream_key: StreamKey  [051 24B; StreamRole::DmaOffload]
+    -committed: bool
+    -_not_send_sync: PhantomData<*mut ()>  [strictly lexical stack RAII]
+    --
+    +dma_stream(&self): &dyn ExecutionStream
+    +compute_stream(&self): &dyn ExecutionStream
+    +dma_stream_key(&self): StreamKey
+    +compute_ready_fence(&self): HalEventToken
+    +finish_and_record_fence(mut self): InspectResult<HalEventToken>
+    +drop(&mut self)  [!committed: best-effort non-timing fence; 0 panic]
+  }
+
+  class AsyncOffloadRingBridge <<rust, driver, Send + Sync, impls 142::ProbeTapSink (P8-R8), Component 10 OFFL>> #DCFCE7;line:16A34A {
+    -device: Arc<dyn HardwareDevice>  [052]
+    -compute_stream: Arc<dyn ExecutionStream>  [052; StreamRole::Compute]
+    -dma_stream: Arc<dyn ExecutionStream>  [052; dedicated StreamRole::DmaOffload]
+    -offload_ring: Arc<PinnedOffloadRing>
+    -sliding_window: Mutex<KInFlightSlidingWindow>  [Out-of-Lock query & drop]
+    -stream_sink: Option<Arc<ProbeSessionStream>>  [142 concrete (P8-R3)]
+    -inspect_pool: Option<Arc<IsolatedWorkStealingPool>>  [043/044 Inspect]
+    -completion_futex: CacheLinePadded<FutexWord>  [038; 0.0% idle CPU]
+    -next_ticket_id: CacheLinePadded<AtomicU64> | -active_guard_depth: AtomicU32
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} from_dispatcher(device, dispatcher: &MultiStreamDispatcher,\n    ring, window, inspect_pool): InspectResult<Arc<Self>>
+    +{static} new_with_streams(device, compute_stream, dma_stream,\n    ring, window, inspect_pool): InspectResult<Arc<Self>>
+    +enter_dma_stream_guard(&self): InspectResult<OffloadStreamGuard<'_>>
+    +schedule_offload_d2h(&self, src: &Tensor, path_id: Option<PathId>,\n    role: BufferRole, sid: u32, reloadable: bool): InspectResult<Option<TransferTicketId>>
+    +schedule_reload_h2d(&self, lease: &mut PinnedStagingLease, dst: &Tensor,\n    path_id: Option<PathId>, role: BufferRole, sid: u32): InspectResult<TransferTicketId>
+    +emit_wait_reload_on_compute(&self, ticket: TransferTicketId): InspectResult<()>
+    +poll_completed_offloads(&self,\n    out_ready: &mut Vec<(OffloadNodeDescriptor, PinnedStagingLease)>): InspectResult<usize>
+    +wake_inspect_consumer<F>(&self, on_inspect: F): InspectResult<()>
+    +dropped_count(&self): u64 | +in_flight_count(&self): usize
+    +completion_futex(&self): &FutexWord
+    .. impl 142::ProbeTapSink (P8-R8, 0 E0191) ..
+    +sink_name(&self): &'static str
+    +on_value_or_grad_tap(&self, ctx: &ProbeTapContext, value: &Tensor,\n    exec_ctx: &ExecutionContext): InspectResult<()>  [Tier 2 non-blocking D2H]
+    +on_step_boundary(&self, sid: ProbeSessionId, marker: StepBoundaryMarker)
+    +on_session_detach(&self, sid: ProbeSessionId)
+  }
+
+  class KInFlightSlidingWindow <<rust, struct, K=3 Joint HBM + PCIe Bound, 2-Node Pipeline FIFO>> #DBEAFE;line:2563EB {
+    -max_in_flight_k: u16  [DEFAULT_K = 3; matches 087 K=3]
+    -max_hbm_pinned_bytes: u64 | -max_pcie_in_flight_bytes: u64
+    -hbm_pinned_bytes: u64 | -pcie_in_flight_bytes: u64
+    -in_flight: VecDeque<(OffloadNodeDescriptor,\n    Option<PinnedStagingLease>, Option<Tensor>)>  [pins HBM until fence]
+    -total_admitted: u64 | -total_window_drops: u64
+    +{static} DEFAULT_K: u16 = 3
+    --
+    +{static} new(max_k: u16, max_hbm: u64, max_pcie: u64): InspectResult<Self>
+    +can_admit(&self, hbm_bytes: u64, pcie_bytes: u64): bool
+    +try_admit(&mut self, desc: OffloadNodeDescriptor,\n    lease: Option<PinnedStagingLease>, src: Option<Tensor>): Result<(), ...>
+    +peek_head_fence(&self): Option<(TransferTicketId, HalEventToken)>
+    +pop_verified_head(&mut self, expected: TransferTicketId):\n    Option<(OffloadNodeDescriptor, Option<PinnedStagingLease>, Option<Tensor>)>
+    +lookup_ticket(&self, ticket: TransferTicketId): Option<OffloadNodeDescriptor>
+    +in_flight_len(&self): usize | +hbm_pinned_bytes(&self): u64
+    +pcie_in_flight_bytes(&self): u64 | +total_window_drops(&self): u64
+  }
+
+  class PinnedOffloadRing <<rust, struct, Send + Sync, Drop-on-Full Zero-Stall, 3-Tier Lock DAG>> #DBEAFE;line:2563EB {
+    -device_handle: DeviceHandle  [011 8B]
+    -staging_ring: Arc<PinnedStagingRing>  [087 K=3 Pure DMA; FreeQueue Rank 2]
+    -max_budget_bytes: u64  [hard cap <= slot_count * slot_bytes]
+    -in_flight_bytes: CacheLinePadded<AtomicU64>
+    -dropped_count: CacheLinePadded<AtomicU64>  [monotonic Drop-on-Full]
+    -dropped_bytes: CacheLinePadded<AtomicU64>
+    -completed_count: CacheLinePadded<AtomicU64>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(staging_ring: Arc<PinnedStagingRing>,\n    max_budget_bytes: u64): InspectResult<Arc<Self>>
+    +try_acquire_zero_stall(&self, byte_len: u64,\n    device: &dyn HardwareDevice): InspectResult<Option<PinnedStagingLease>>
+    +release_budget(&self, byte_len: u64)
+    +staging_ring(&self): &Arc<PinnedStagingRing> | +max_budget_bytes(&self): u64
+    +in_flight_bytes(&self): u64 | +dropped_count(&self): u64
+    +dropped_bytes(&self): u64 | +completed_count(&self): u64
+    .. Strict 3-Tier Lock DAG + Drop-on-Full ..
+    HostLock(0) -> DeviceLock(1) -> FreeQueue(2);
+    NEVER calls acquire_slot_wait(); 0.0 us training stall on saturation!
+  }
+
+  class OffloadNodeDescriptor <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq, EXACT 64B, align(8), 0 Pad>> #CCFBF1;line:0D9488 {
+    +ticket_id: TransferTicketId  [0..8: 8B, align 8]
+    +fence_token: HalEventToken  [8..32: 24B, align 8; 051 zero-pad]
+    +byte_len: u64  [32..40: 8B, align 8]
+    +submitted_at_ns: u64  [40..48: 8B, align 8; 042::MonotonicClock]
+    +path_id: Option<PathId>  [48..52: 4B, align 4; 011 NonZeroU32 NPO]
+    +session_id: u32  [52..56: 4B, align 4]
+    +slot_index: u16  [56..58: 2B, align 2; SLOT_NONE = u16::MAX]
+    +flags: u16  [58..60: 2B; RELOADABLE | INSPECT_CAPTURE | PINNED_HOST]
+    +buffer_role: BufferRole  [60..61: 1B; 086 CA-03]
+    +node_kind: OffloadNodeKind  [61..62: 1B]
+    +capture_tier: u8  [62..63: 1B; 2 == AsyncOffload]
+    +state: u8  [63..64: 1B; QUEUED=0|IN_FLIGHT=1|READY=2|COMPLETED=3|DROPPED=4]
+    --
+    +{static} new_in_flight(ticket_id, fence_token, byte_len, submitted_at_ns,\n    path_id, session_id, slot_index, flags, buffer_role, node_kind): Self
+    +is_in_flight(&self): bool
+  }
+
+  class TransferTicketId <<c99, value, repr(transparent) Pure C99 POD, Copy + Ord + Hash + Default, EXACT 8B, align(8)>> #FEF9C3;line:CA8A04 {
+    +0: u64  [monotonic transfer ticket; ZERO raw data_ptr() keys]
+    +{static} INVALID: Self = Self(0)
+    +{static} FIRST: Self = Self(1)
+    --
+    +{static} new(raw: u64): Self
+    +raw(self): u64
+    +is_valid(self): bool  [self.0 != 0]
+  }
+
+  enum OffloadNodeKind <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B, 2-Node Pipeline>> #EDE9FE;line:7C3AED {
+    {field} OffloadD2H = 0  [Node 1 D2H: async device-to-host into PinnedOffloadRing]
+    {field} ReloadH2D = 1  [Node 1 H2D: async host-to-device back to compute HBM]
+    {field} WaitOffload = 2  [Node 2 D2H Join: non-blocking poll of ready host slice]
+    {field} WaitReload = 3  [Node 2 H2D Join: GPU wait_event on compute_stream]
+    --
+    +is_issue_node(self): bool
+    +is_wait_node(self): bool
+    +is_d2h(self): bool
+  }
+}
+
+class "synop-inspect Session Core (142 / 144 — P8-R3 / P8-R8 / P8-R9)\n142::ProbeTapSink (trait, 0 E0191) | 142::ProbeSessionStream (concrete)\n142::{ProbeSessionId, ProbeTapContext, StepBoundaryMarker, InspectError}\n144::SampledWindowGate (upstream Tier 2 admission gate)" as EXT_142_144 <<external, synop-inspect 142..144>> #F8FAFC;line:64748B
+class "Foundation / PAL / CPU / HAL (011 / 038..053)\n011::{DeviceHandle, PathId} | 038::FutexWord | 039::CacheLinePadded\n042::{MonotonicClock, ForkEpochStamp} | 043::CorePartition::Inspect\n044::{IsolatedWorkStealingPool, PoolTask}\n051::{HalEventToken (24B), StreamKey (24B), StreamId}\n052::{HardwareDevice, ExecutionStream} | 053::EventFlags" as EXT_PAL_HAL <<external, PAL + CPU + HAL>> #F8FAFC;line:64748B
+class "Compute Memory / Mesh / Tensor (081 / 086 / 087 / 091 / 092)\n081::BufferHandle | 086::BufferRole (CA-03 1B)\n087::{PinnedStagingRing (K=3 Pure DMA), PinnedStagingLease}\n091::{MultiStreamDispatcher, StreamRole::DmaOffload}\n092::Tensor (8B CoW handle; O(1) cow_clone pins source HBM)" as EXT_COMP_TENS <<external, compute + tensor>> #F8FAFC;line:64748B
+
+' Internal Relationships (2 + 3 + 2 Top-Down Flow — ZERO top-border wrap)
+AsyncOffloadRingBridge *-right- KInFlightSlidingWindow : "sliding_window: Mutex<...>"
+AsyncOffloadRingBridge .down.> OffloadStreamGuard : "enter_dma_stream_guard()"
+OffloadStreamGuard -up-> AsyncOffloadRingBridge : "bridge: &'a ..."
+AsyncOffloadRingBridge *-down- PinnedOffloadRing : "offload_ring: Arc<...>"
+AsyncOffloadRingBridge ..> TransferTicketId : "issues monotonic tickets"
+KInFlightSlidingWindow *-down- OffloadNodeDescriptor : "in_flight FIFO"
+KInFlightSlidingWindow ..> TransferTicketId : "peek / pop / lookup"
+OffloadNodeDescriptor *-down- TransferTicketId : "ticket_id (8B)"
+OffloadNodeDescriptor *-down- OffloadNodeKind : "node_kind (1B)"
+
+' Clean 3-Row Layout (2 + 3 + 2, < 3400px wide)
+AsyncOffloadRingBridge -[hidden]right-> KInFlightSlidingWindow
+
+AsyncOffloadRingBridge -[hidden]down-> OffloadStreamGuard
+OffloadStreamGuard -[hidden]right-> PinnedOffloadRing
+PinnedOffloadRing -[hidden]right-> OffloadNodeDescriptor
+
+PinnedOffloadRing -[hidden]down-> TransferTicketId
+TransferTicketId -[hidden]right-> OffloadNodeKind
+
+' External Tier anchored cleanly below Row 3
+OffloadStreamGuard -[hidden]down-> EXT_142_144
+TransferTicketId -[hidden]down-> EXT_PAL_HAL
+OffloadNodeKind -[hidden]down-> EXT_COMP_TENS
+EXT_142_144 -[hidden]right-> EXT_PAL_HAL
+EXT_PAL_HAL -[hidden]right-> EXT_COMP_TENS
+
+' External Relationships (Strictly Acyclic DAG)
+EXT_142_144 <|.. AsyncOffloadRingBridge : "impls 142::ProbeTapSink (P8-R8)\n+ 142::ProbeSessionStream"
+PinnedOffloadRing o-- EXT_COMP_TENS : "wraps 087::PinnedStagingRing (K=3)"
+AsyncOffloadRingBridge ..> EXT_PAL_HAL : "052 streams / 038 FutexWord /\n044 Inspect pool"
+OffloadNodeDescriptor ..> EXT_PAL_HAL : "051::HalEventToken (24B) +\n011::PathId + 042::MonotonicClock"
+OffloadNodeDescriptor ..> EXT_COMP_TENS : "086::BufferRole (1B)"
+KInFlightSlidingWindow o-- EXT_COMP_TENS : "pins Option<092::Tensor> +\nOption<087::PinnedStagingLease>"
+
+legend bottom
+  **Class 145 Invariants (crates/synop-inspect/src/session/async_offload.rs — 7 Concrete Types · P8-R3 / P8-R8 / P8-R9 · 3-Tier Lock DAG & Drop-on-Full)**
+  • **Strict 3-Tier Lock DAG & Out-of-Lock Drain (0 Deadlock)**: Lock acquisition follows HostLock(0) -> DeviceLock(1) -> FreeQueue(2). poll_completed_offloads()
+    copies the 24B HalEventToken under Mutex, releases the Mutex BEFORE calling device.query_event(), and drops pinned 092::Tensor handles strictly OUT-OF-LOCK.
+  • **Drop-on-Full Zero-Stall Backpressure**: PinnedOffloadRing::try_acquire_zero_stall() NEVER calls 087::PinnedStagingRing::acquire_slot_wait(); ring or K-window
+    saturation rolls back atomic budget reservation and increments dropped_count monotonically with 0.0 us training stall.
+  • **FFI Boundary Separation & P8-R8 Sink**: TransferTicketId (8B repr(transparent)) is Pure C99 POD; OffloadNodeDescriptor (EXACT 64B, 1 CL, 0 pad) is a
+    repr(C) Rust Layout Lock (NOT extern "C" FFI: embeds Option<PathId>, BufferRole, HalEventToken). AsyncOffloadRingBridge implements 142::ProbeTapSink (0 E0191).
+endlegend
+
+@enduml

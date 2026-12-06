@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`141/206` Complete: Parts 1–7 `001`–`141` 100%, Full L3a `synop-nn` 100% · Next: Part 8 `142`–`154`)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`154/206` Complete: Parts 1–8 `001`–`154` 100%, Full Compute Core + Full Layer 3 `synop-nn` & `synop-inspect` 100%, Legacy 0/2 Retired · Next: Part 9 `155`–`186`)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -26,7 +26,7 @@ docs/architecture/
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (141/206 완료: Parts 1–7 001–141 100% · 레거시 1종 잔여)
+    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (154/206 완료: Parts 1–8 001–154 100% · 레거시 0건)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
 
@@ -250,7 +250,7 @@ docs/architecture/
   - [61-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — L6 `DiffusionFlowWorkflow` (Flow-Matching+CFG · `HalEventToken` 비동기 `EMA` · ODE 샘플링)
   - [62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — DLRM `FusedRaggedEmbedding` (1.2 TiB 3계층 캐시 · Zero-Unpooled 융합 갱신 · `AllToAll` 중첩)
 
-### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`141/206` Complete: Parts 1–7 `001`–`141` 100% Complete, Full L3a `synop-nn` 100%)
+### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`154/206` Complete: Parts 1–8 `001`–`154` 100% Complete, Full Layer 3 100% · Legacy 0/2 Retired)
 상세 명세 및 206장 전체 카탈로그·Gate 0 동결 규약: [10-class-architecture.md](10-class-architecture.md) · [diagrams/06-class/README.md](diagrams/06-class/README.md)
 - **Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete, 레거시 `01-dtype-and-quantization` 정식 교체 완료)**:
   - **`synop-dtype` (`001`–`009`, 9장 · 81타입)**:
@@ -320,12 +320,19 @@ docs/architecture/
     - [135-jit-opt-passes](diagrams/06-class/puml/135-jit-target-independent-opt-pass-pipeline.puml) ([PNG](diagrams/06-class/rendered/135-jit-target-independent-opt-pass-pipeline.png)) · [136-jit-guard-cache](diagrams/06-class/puml/136-jit-7layer-guard-cache-arcswap-and-consensus.puml) ([PNG](diagrams/06-class/rendered/136-jit-7layer-guard-cache-arcswap-and-consensus.png)) · [137-jit-loop-schedule](diagrams/06-class/puml/137-jit-loop-ir-layout-freeze-roofline-and-schedule.puml) ([PNG](diagrams/06-class/rendered/137-jit-loop-ir-layout-freeze-roofline-and-schedule.png)) · [138-jit-codegen](diagrams/06-class/puml/138-jit-target-backend-codegen-emitters.puml) ([PNG](diagrams/06-class/rendered/138-jit-target-backend-codegen-emitters.png))
   - **`jit` Static Launcher · Standalone AOT Runtime · 0.0% Probe Weaving (`139`–`141`, 3장 · 28타입)**:
     - [139-jit-launcher](diagrams/06-class/puml/139-jit-static-binary-launcher-and-inmemory-jit.puml) ([PNG](diagrams/06-class/rendered/139-jit-static-binary-launcher-and-inmemory-jit.png)) · [140-jit-aot-runtime](diagrams/06-class/puml/140-jit-standalone-aot-emitter-and-model-runtime.puml) ([PNG](diagrams/06-class/rendered/140-jit-standalone-aot-emitter-and-model-runtime.png)) · [141-jit-probe-weaving](diagrams/06-class/puml/141-jit-zero-cost-probe-extension-slot-and-weaver.puml) ([PNG](diagrams/06-class/rendered/141-jit-zero-cost-probe-extension-slot-and-weaver.png))
-- **Remaining Parts Roadmap (`142`–`206`)**:
-  - **Part 8** (`142`–`154`, 13장 · 120타입): L3b `synop-inspect` (`ProbeSession` · 4종 분석기 · `StepBoundaryMarker` · OOT 플러그인) — *다음 예정*
-  - **Part 9** (`155`–`186`, 32장 · 273타입): L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade
+- **Part 8 — L3b `synop-inspect` (`142`–`154`, 13장 · 120타입 — ✅ 100% Complete, Full Layer 3 `synop-nn` + `synop-inspect` 100% 완결 · 최종 레거시 `02-inspect-platform-class` 정식 퇴역)**:
+  - **`session` Registry · Plan/Deduplicator · FSM/Online (`142`–`144`, 3장 · 30타입)**:
+    - [142-inspect-registry](diagrams/06-class/puml/142-inspect-session-registry.puml) ([PNG](diagrams/06-class/rendered/142-inspect-session-registry.png)) · [143-inspect-plan-interventions](diagrams/06-class/puml/143-inspect-session-plan-and-interventions.puml) ([PNG](diagrams/06-class/rendered/143-inspect-session-plan-and-interventions.png)) · [144-inspect-fsm-online](diagrams/06-class/puml/144-inspect-session-fsm-and-online.puml) ([PNG](diagrams/06-class/rendered/144-inspect-session-fsm-and-online.png))
+  - **`session` Offload · HW Telemetry · Unwind · C99/Arrow Reports (`145`–`148`, 4장 · 32타입)**:
+    - [145-inspect-async-offload](diagrams/06-class/puml/145-inspect-session-async-offload.puml) ([PNG](diagrams/06-class/rendered/145-inspect-session-async-offload.png)) · [146-inspect-hw-telemetry](diagrams/06-class/puml/146-inspect-session-hw-telemetry.puml) ([PNG](diagrams/06-class/rendered/146-inspect-session-hw-telemetry.png)) · [147-inspect-unwind](diagrams/06-class/puml/147-inspect-session-unwind.puml) ([PNG](diagrams/06-class/rendered/147-inspect-session-unwind.png)) · [148-inspect-reports](diagrams/06-class/puml/148-inspect-session-reports.puml) ([PNG](diagrams/06-class/rendered/148-inspect-session-reports.png))
+  - **`param_grad` Parameter Geometry · Gradient Dynamics & INV-5 MTA (`149`–`150`, 2장 · 21타입)**:
+    - [149-inspect-param-geometry](diagrams/06-class/puml/149-inspect-param-geometry.puml) ([PNG](diagrams/06-class/rendered/149-inspect-param-geometry.png)) · [150-inspect-grad-dynamics](diagrams/06-class/puml/150-inspect-grad-dynamics.puml) ([PNG](diagrams/06-class/rendered/150-inspect-grad-dynamics.png))
+  - **`ext` Higher-Order · Activation/Quant CA-06 · Domain Forensics · 56B C-ABI Plugins (`151`–`154`, 4장 · 37타입)**:
+    - [151-inspect-higher-order](diagrams/06-class/puml/151-inspect-ext-higher-order.puml) ([PNG](diagrams/06-class/rendered/151-inspect-ext-higher-order.png)) · [152-inspect-activation-quant](diagrams/06-class/puml/152-inspect-ext-activation-and-quant.puml) ([PNG](diagrams/06-class/rendered/152-inspect-ext-activation-and-quant.png)) · [153-inspect-domain-forensics](diagrams/06-class/puml/153-inspect-ext-domain-forensics.puml) ([PNG](diagrams/06-class/rendered/153-inspect-ext-domain-forensics.png)) · [154-inspect-plugins](diagrams/06-class/puml/154-inspect-ext-plugins.puml) ([PNG](diagrams/06-class/rendered/154-inspect-ext-plugins.png))
+- **Remaining Parts Roadmap (`155`–`206`)**:
+  - **Part 9** (`155`–`186`, 32장 · 273타입): L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade — *다음 예정*
   - **Part 10** (`187`–`206`, 20장 · 171타입): Interop-1 `synop-translate` · Interop-2 `synop-ffi` Pure C99 ABI & 4-언어/WASM 바인딩
-- **Remaining Legacy Baseline View (1 View Pending Part 8)**:
-  - [02-inspect-platform-class](diagrams/06-class/puml/02-inspect-platform-class.puml) ([PNG](diagrams/06-class/rendered/02-inspect-platform-class.png)) — Part 8 `142`–`154` (`synop-inspect`) 완료 시 정식 교체 예정
+- **Legacy Baseline Views**: **0 Remaining** (`01-dtype-and-quantization` → Part 1 `001`–`009`, `02-inspect-platform-class` → Part 8 `142`–`154` 모두 정식 퇴역 완료)
 
 ### 07. State & Activity Diagrams (`diagrams/07-state-activity/`) — 2 Views
 - [01-unified-processor-lifecycle](diagrams/07-state-activity/puml/01-unified-processor-lifecycle.puml) ([PNG](diagrams/07-state-activity/rendered/01-unified-processor-lifecycle.png))

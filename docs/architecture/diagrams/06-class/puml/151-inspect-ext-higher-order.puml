@@ -1,0 +1,232 @@
+@startuml SynOP_Class_151_Inspect_Ext_Higher_Order
+title SynOP Class 151 — crates/synop-inspect/src/ext/higher_order.rs (Matrix-Free Jacobian/Hessian/Fisher Operators, 1x Primal Linearization, 0B .grad_sample & Pure C99 Hessian Metrics)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/ext/higher_order.rs (9 Concrete Types · 2x 101::LinearOperator · 3x 154::AnalyzerPlugin · 1x Pure C99 POD + 3x Rust Layout Locks · 0B N x N)" #EFF6FF;line:1D4ED8 {
+
+  class JacobianSpectrumProbe <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -config: HigherOrderProbeConfig  [136B]
+    -oracle: Arc<dyn DiffOracle>  [125]
+    -spectral_linalg: Arc<RandomizedSpectralEngine>  [102]
+    -collected: RwLock<Vec<JacobianSpectrumMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, config: HigherOrderProbeConfig,\n    oracle: Arc<dyn DiffOracle>,\n    spectral_linalg: Arc<RandomizedSpectralEngine>): Result<Self, InspectError>
+    +probe_layer_slice(&self, fn_ir: IrModuleId, primals: &[Tensor],\n    source_node: NodePathId, target_node: NodePathId,\n    exec: &ExecutionContext): Result<(JacobianSpectrumMetrics, LanczosResult), InspectError>
+    +probe_top_singular_power_iter(&self, fn_ir: IrModuleId,\n    primals: &[Tensor], source_node: NodePathId, target_node: NodePathId,\n    rand_svd_cfg: &RandomizedSvdConfig,\n    exec: &ExecutionContext): Result<JacobianSpectrumMetrics, InspectError>
+    +drain_metrics(&self): Vec<JacobianSpectrumMetrics>
+    .. impl 154::AnalyzerPlugin (on_higher_order / finalize) ..
+    125::linearize_jvp ONCE (primal_eval == 1) -> 102 Lanczos / PowerIter
+  }
+
+  class HessianSharpnessProbe <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -config: HigherOrderProbeConfig  [136B]
+    -oracle: Arc<dyn DiffOracle>  [125]
+    -spectral_linalg: Arc<RandomizedSpectralEngine>  [102]
+    -collected: RwLock<Vec<HessianSharpnessMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, config: HigherOrderProbeConfig,\n    oracle: Arc<dyn DiffOracle>,\n    spectral_linalg: Arc<RandomizedSpectralEngine>): Result<Self, InspectError>
+    +probe_hessian_sharpness(&self, scalar_loss_ir: IrModuleId,\n    primals: Box<[Tensor]>, assume_psd: bool,\n    exec: &ExecutionContext): Result<(HessianSharpnessMetrics, LanczosResult), InspectError>
+    +probe_from_hvp_operator(&self, hvp_op: &HvpLinearOperator,\n    exec: &ExecutionContext): Result<(HessianSharpnessMetrics, LanczosResult), InspectError>
+    +drain_metrics(&self): Vec<HessianSharpnessMetrics>
+    .. impl 154::AnalyzerPlugin (on_higher_order / finalize) ..
+    Wraps 125::HvpLinearOperator -> 102::{lanczos_top_eigenvalues, hutchpp_trace}
+  }
+
+  class FisherApproximationProbe <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {
+    -id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -config: HigherOrderProbeConfig  [136B]
+    -oracle: Arc<dyn DiffOracle>  [125]
+    -spectral_linalg: Arc<RandomizedSpectralEngine>  [102]
+    -collected: RwLock<Vec<FisherApproximationMetrics>>
+    --
+    +{static} new(id: AnalyzerPluginId, config: HigherOrderProbeConfig,\n    oracle: Arc<dyn DiffOracle>,\n    spectral_linalg: Arc<RandomizedSpectralEngine>): Result<Self, InspectError>
+    +probe_fisher_online(&self, sample_loss_ir: IrModuleId,\n    param_ids: &[ParamPathId], params: &[Tensor],\n    batched_inputs: &[Tensor], stream: &ProbeSessionStream,\n    dispatcher: &OnlineReduceDispatcher, exec: &ExecutionContext):\n    Result<(FisherApproximationMetrics, Vec<(ParamPathId, Tensor)>), InspectError>
+    +probe_fisher_trace_hutchpp(&self, sample_loss_ir: IrModuleId,\n    params: Box<[Tensor]>, batched_inputs: Box<[Tensor]>,\n    exec: &ExecutionContext): Result<FisherApproximationMetrics, InspectError>
+    +drain_metrics(&self): Vec<FisherApproximationMetrics>
+    .. P8-R3 / P8-R9 Zero-Residue Fisher (0B .grad_sample) ..
+    125::chunk_vmap_vjp -> 142::ProbeSessionStream + 144::reduce_chunk_grads_inline
+  }
+
+  class LinearizedJacobianOp <<rust, struct, Send + Sync, impl 101::LinearOperator (0 E0191), primal_eval == 1>> #EDE9FE;line:7C3AED {
+    -oracle: Arc<dyn DiffOracle>  [125]
+    -jvp_handle: LinearizedJvpHandle  [125 cached residuals]
+    -zero_tangent_template: Box<[Tensor]>
+    -in_offsets: Box<[(usize, usize)]> | -out_offsets: Box<[(usize, usize)]>
+    -in_dim: usize | -out_dim: usize
+    -dtype: ScalarDType  [001] | -device: DeviceHandle  [011]
+    -source_node: NodePathId | -target_node: NodePathId  [107]
+    -rmatvec_eval_count: AtomicU64
+    --
+    +{static} from_linearized(oracle: Arc<dyn DiffOracle>,\n    jvp_handle: LinearizedJvpHandle, source_node: NodePathId,\n    target_node: NodePathId, dtype: ScalarDType,\n    device: DeviceHandle): Result<Self, InspectError>
+    +primal_eval_count(&self): u32  [STRICT == 1]
+    +jvp_eval_count(&self): u64 | +rmatvec_eval_count(&self): u64
+    +slice_bounds(&self): (NodePathId, NodePathId)
+    +reject_dense_materialization(&self): Result<(), InspectError>
+    .. impl 101::LinearOperator (0B Dense N x N) ..
+    shape=(out,in) | sym/herm/pd=false
+    matvec(J*v) | rmatvec(J^T*u) | matmat | rmatmat
+  }
+
+  class HigherOrderProbeConfig <<rust, struct, repr(C), Rust Layout Lock, Copy + Eq + Hash, EXACT 136B, align(8)>> #CCFBF1;line:0D9488 {
+    +damping_lambda: f64  [0..8: (H+lam*I)v / (F+lam*I)v]
+    +lanczos: LanczosConfig  [8..52: 44B from 102]
+    +hutchpp: HutchPpTraceConfig  [52..88: 36B from 102]
+    +chunked_vmap: ChunkedVmapConfig  [88..128: 40B from 125]
+    +max_kfac_factor_dim: u32  [128..132: K-FAC safety cap]
+    +fisher_mode: u8  [132..133] | +compute_hutchpp_trace: bool  [133..134]
+    +strict_matrix_free: bool  [134..135: == true]
+    +use_block_lanczos_for_jacobian: bool  [135..136]
+    +{static} FISHER_MODE_DIAGONAL=0 | BLOCK_DIAGONAL=1
+    +{static} FISHER_MODE_KFAC_KRONECKER=2 | TRACE_ONLY=3
+    --
+    +{static} new(lanczos: LanczosConfig, hutchpp: HutchPpTraceConfig,\n    chunked_vmap: ChunkedVmapConfig): Result<Self, InspectError>
+    +with_damping(self, lambda: f64): Self
+    +with_fisher_mode(self, mode: u8): Self
+    +validate(&self): Result<(), InspectError>  [canonical Eq + Hash]
+  }
+
+  class FisherLinearOperator <<rust, struct, Send + Sync, impl 101::LinearOperator (0 E0191), 0B Dense P x P>> #EDE9FE;line:7C3AED {
+    -oracle: Arc<dyn DiffOracle>  [125]
+    -sample_loss_ir: IrModuleId  [131]
+    -params: Box<[Tensor]> | -batched_inputs: Box<[Tensor]>
+    -param_offsets: Box<[(usize, usize)]>
+    -vmap_cfg: ChunkedVmapConfig  [125 40B; 0B .grad_sample]
+    -total_dim: usize | -total_batch: u64
+    -dtype: ScalarDType  [001] | -device: DeviceHandle  [011]
+    -damping_lambda: f64 | -mvp_eval_count: AtomicU64
+    --
+    +{static} new(oracle: Arc<dyn DiffOracle>, sample_loss_ir: IrModuleId,\n    params: Box<[Tensor]>, batched_inputs: Box<[Tensor]>,\n    vmap_cfg: ChunkedVmapConfig,\n    damping_lambda: f64): Result<Self, InspectError>
+    +total_dim(&self): usize | +mvp_eval_count(&self): u64
+    +reject_dense_materialization(&self): Result<(), InspectError>
+    .. impl 101::LinearOperator (0B .grad_sample / 0B P x P) ..
+    shape=(P,P) | sym/herm=true | pd=(lambda>0)
+    matvec(v)=rmatvec(v): F*v + lam*v via 125::chunk_vmap_vjp
+  }
+
+  class JacobianSpectrumMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 96B, align(8)>> #CCFBF1;line:0D9488 {
+    +ready_token: HalEventToken  [0..24: 051 GPU fence]
+    +top_sigma_1: f64 | +min_sampled_sigma_k: f64  [24..40]
+    +frobenius_sq_estimate: f64 | +effective_rank_estimate: f64  [40..56]
+    +jvp_eval_count: u64  [56..64]
+    +source_node: NodePathId  [64..68] | +target_node: NodePathId  [68..72]
+    +in_dim: u32 | +out_dim: u32  [72..80]
+    +sampled_rank_k: u32 | +iters_executed: u32  [80..88]
+    +primal_eval_count: u32  [88..92: STRICT == 1]
+    +converged: u8 | +used_block_lanczos: u8  [92..94]
+    +dense_jacobian_bytes_is_zero: u8  [94..95: == 1] | -_pad: u8  [95..96]
+    --
+    .. Rust Layout Lock (2x NodePathId); via 148::SoaColumnChunk ..
+  }
+
+  class HessianSharpnessMetrics <<rust, struct, repr(C), Pure C99 POD, Copy, EXACT 96B, align(8), 0B Pad>> #FEF3C7;line:D97706 {
+    +ready_token: HalEventToken  [0..24: 051 C99 POD fence]
+    +sharpness_lambda_max: f64 | +lambda_min_estimate: f64  [24..40]
+    +mp_bulk_edge: f64 | +trace_estimate: f64  [40..56]
+    +trace_std_error: f64  [56..64]
+    +total_param_dim: u64 | +hvp_eval_count: u64  [64..80]
+    +top_k_requested: u32 | +converged_eigs: u32  [80..88]
+    +outlier_eigs_above_bulk: u32  [88..92]
+    +linear_memory_mode: u8  [92..93: == 1] | +breakdown_detected: u8  [93..94]
+    +has_negative_curvature: u8  [94..95] | +dense_hessian_bytes_is_zero: u8  [95..96]
+    --
+    .. 100% Pure C99 / Arrow FFI POD (0 NonZero / 0 bool / 0B pad) ..
+  }
+
+  class FisherApproximationMetrics <<rust, struct, repr(C), Rust Layout Lock, Copy, EXACT 96B, align(8)>> #CCFBF1;line:0D9488 {
+    +ready_token: HalEventToken  [0..24: 051 GPU fence]
+    +fisher_trace_est: f64 | +fisher_trace_std_error: f64  [24..40]
+    +diag_max_entry: f64 | +diag_mean_entry: f64  [40..56]
+    +kfac_condition_est: f64  [56..64]
+    +total_param_dim: u64  [64..72]
+    +target_param_id: Option<ParamPathId>  [72..76: 4B NPO]
+    +total_samples_processed: u32 | +chunk_size_used: u32  [76..84]
+    +chunks_executed: u32  [84..88]
+    +retained_sample_grad_bytes: u32  [88..92: STRICT == 0]
+    +fisher_mode: u8 | +used_hutchpp_trace: u8  [92..94]
+    +streamed_to_ipstr: u8  [94..95: == 1] | +dense_fisher_bytes_is_zero: u8  [95..96]
+    --
+    .. Rust Layout Lock (Option<ParamPathId>); via 148::SoaColumnChunk ..
+  }
+}
+
+class "synop-tensor LinearOperator & Spectral (092..102)\n092::{Tensor, TensorError}\n101::LinearOperator (0 E0191 trait)\n102::{RandomizedSpectralEngine (lanczos_*,\n  randomized_svd, hutchpp_trace), LanczosConfig (44B),\n  HutchPpTraceConfig (36B), RandomizedSvdConfig (36B),\n  LanczosResult}" as EXT_TENS_LINALG <<external, synop-tensor 092..102>> #F8FAFC;line:64748B
+class "synop-nn DiffOracle & Higher-Order AD (107/125/131)\n125::DiffOracle (linearize_jvp, eval_linearized_jvp,\n  vjp_fn, chunk_vmap_vjp)\n125::{LinearizedJvpHandle, HvpLinearOperator,\n  ChunkedVmapConfig (40B; 0B .grad_sample)}\n107::{NodePathId, ParamPathId} | 131::IrModuleId" as EXT_NN_DIFF <<external, synop-nn 107 / 125 / 131>> #F8FAFC;line:64748B
+class "Foundation & HAL Fence (001..051)\n001::ScalarDType (1B)\n011::DeviceHandle (8B)\n013::ExecutionContext (32B)\n051::HalEventToken (24B C99 POD)" as EXT_FOUND_HAL <<external, dtype + opschema + hal>> #F8FAFC;line:64748B
+class "Inspect Session, Online & Plugins (142..154)\n142::{ProbeSessionStream (P8-R3), InspectError}\n143::{FieldBitmask, CapturePolicy, ProbePlan (P8-R4)}\n144::{OnlineReduceDispatcher::reduce_chunk_grads_inline (P8-R9),\n  OnlineReduceResult}\n148::{SynopCaptureChunkHeader (64B C99), SoaColumnChunk}\n154::{AnalyzerPlugin (P8-R5), AnalyzerPluginId, InspectCtx, PluginFinalReport}" as EXT_INSPECT_CORE <<external, inspect 142..154>> #F8FAFC;line:64748B
+
+' Internal Relationships
+JacobianSpectrumProbe *-- HigherOrderProbeConfig : "config (136B)"
+HessianSharpnessProbe *-- HigherOrderProbeConfig : "config (136B)"
+FisherApproximationProbe *-- HigherOrderProbeConfig : "config (136B)"
+
+JacobianSpectrumProbe ..> LinearizedJacobianOp : "1x linearize_jvp"
+JacobianSpectrumProbe *-- JacobianSpectrumMetrics : "collected"
+HessianSharpnessProbe *-- HessianSharpnessMetrics : "collected"
+FisherApproximationProbe ..> FisherLinearOperator : "hutchpp_trace"
+FisherApproximationProbe *-- FisherApproximationMetrics : "collected"
+
+' Symmetrical 3x3 Top-to-Bottom Grid Layout (< 3300px wide)
+JacobianSpectrumProbe -[hidden]right-> HessianSharpnessProbe
+HessianSharpnessProbe -[hidden]right-> FisherApproximationProbe
+
+JacobianSpectrumProbe -[hidden]down-> LinearizedJacobianOp
+HessianSharpnessProbe -[hidden]down-> HigherOrderProbeConfig
+FisherApproximationProbe -[hidden]down-> FisherLinearOperator
+LinearizedJacobianOp -[hidden]right-> HigherOrderProbeConfig
+HigherOrderProbeConfig -[hidden]right-> FisherLinearOperator
+
+LinearizedJacobianOp -[hidden]down-> JacobianSpectrumMetrics
+HigherOrderProbeConfig -[hidden]down-> HessianSharpnessMetrics
+FisherLinearOperator -[hidden]down-> FisherApproximationMetrics
+JacobianSpectrumMetrics -[hidden]right-> HessianSharpnessMetrics
+HessianSharpnessMetrics -[hidden]right-> FisherApproximationMetrics
+
+' External Tier Cleanly Below Row 3
+JacobianSpectrumMetrics -[hidden]down-> EXT_TENS_LINALG
+HessianSharpnessMetrics -[hidden]down-> EXT_NN_DIFF
+HessianSharpnessMetrics -[hidden]down-> EXT_FOUND_HAL
+FisherApproximationMetrics -[hidden]down-> EXT_INSPECT_CORE
+EXT_TENS_LINALG -[hidden]right-> EXT_NN_DIFF
+EXT_NN_DIFF -[hidden]right-> EXT_FOUND_HAL
+EXT_FOUND_HAL -[hidden]right-> EXT_INSPECT_CORE
+
+' External Relationships (Strictly Acyclic DAG)
+LinearizedJacobianOp ..|> EXT_TENS_LINALG : "impl 101::LinearOperator"
+FisherLinearOperator ..|> EXT_TENS_LINALG : "impl 101::LinearOperator"
+HigherOrderProbeConfig *-- EXT_TENS_LINALG : "102::{Lanczos,HutchPp}"
+HigherOrderProbeConfig *-- EXT_NN_DIFF : "125::ChunkedVmapConfig"
+LinearizedJacobianOp *-- EXT_NN_DIFF : "125::LinearizedJvpHandle"
+HessianSharpnessProbe ..> EXT_NN_DIFF : "125::HvpLinearOperator"
+FisherApproximationProbe ..> EXT_INSPECT_CORE : "142::ProbeSessionStream +\n144::reduce_chunk_grads_inline"
+JacobianSpectrumProbe ..|> EXT_INSPECT_CORE : "impl 154::AnalyzerPlugin"
+HessianSharpnessProbe ..|> EXT_INSPECT_CORE : "impl 154::AnalyzerPlugin"
+FisherApproximationProbe ..|> EXT_INSPECT_CORE : "impl 154::AnalyzerPlugin"
+HessianSharpnessMetrics *-- EXT_FOUND_HAL : "051::HalEventToken (24B)"
+
+legend bottom
+  **Class 151 Invariants (crates/synop-inspect/src/ext/higher_order.rs — 9 Concrete Types · P8-R3..R6 / P8-R9 · Matrix-Free 0B N x N / 0B .grad_sample)**
+  • **Strict Matrix-Free Policy (0B Dense N x N & P x P)**: LinearizedJacobianOp & FisherLinearOperator implement 101::LinearOperator (0 E0191) alongside frozen
+    125::HvpLinearOperator — all 3 plug directly into 102::RandomizedSpectralEngine (Lanczos / Block Lanczos / Hutch++); dense materialization returns MatrixFreeOnlyPolicy.
+  • **Single-Primal Linearization & Zero-Residue Vmap**: LinearizedJacobianOp caches 125::LinearizedJvpHandle (primal_eval_count == 1 across all J*v and J^T*u);
+    FisherApproximationProbe streams 125::DiffOracle::chunk_vmap_vjp -> 144::OnlineReduceDispatcher::reduce_chunk_grads_inline (retained_sample_grad_bytes == 0).
+  • **Pure C99 POD vs Rust Layout Lock**: HessianSharpnessMetrics (96B, amber) is 100% Pure C99 / Arrow FFI POD (0 NonZero/bool/pad); HigherOrderProbeConfig (136B),
+    JacobianSpectrumMetrics (96B), and FisherApproximationMetrics (96B) are Rust Layout Locks exported via 148::SoaColumnChunk; all 3 probes implement 154::AnalyzerPlugin.
+endlegend
+
+@enduml

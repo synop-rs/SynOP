@@ -1,0 +1,238 @@
+@startuml SynOP_Class_152_Inspect_Ext_Activation_And_Quant
+title SynOP Class 152 — crates/synop-inspect/src/ext/activation_and_quant.rs (Activation Welford/KL, CKA/SVCCA/Procrustes, N-Shadow O(1) SQNR & Gate 0 CA-06 DIP RematCostProfile)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-inspect/src/ext/activation_and_quant.rs (EXACT 10 Concrete Types · L3b synop-inspect · Gate 0 CA-06 DIP 152 -> 130 · ExplicitDequantRequired · P8-R3 / P8-R5 / P8-R9)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: 3 Active Read-Only Analyzer Probes (all impl 154::AnalyzerPlugin)
+  class ActivationDistributionProbe <<rust, service, Send + Sync, impl 154::AnalyzerPlugin, On-Device Welford + KL Hist>> #CCFBF1;line:0D9488 {
+    -plugin_id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -histogram_bins: u32  [default 2048]
+    -outlier_sigma_threshold: f32 [def 6.0] | -migration_alpha: f32 [def 0.5]
+    -eps_guard: f32 [def 1e-6] | -volatility_threshold: f32 [def 0.25]
+    -session_stream: Option<Arc<ProbeSessionStream>>  [142 concrete struct P8-R3]
+    -welford_state: RwLock<HashMap<PathId, WelfordAccumTuple>>  [4th-order on-device]
+    -device_histograms: RwLock<HashMap<PathId, DeviceHistogramTuple>>
+    -per_channel_amax: RwLock<HashMap<PathId, Tensor>>  [1D C F32 device-resident]
+    --
+    +{static} DEFAULT_HISTOGRAM_BINS: u32 = 2048 | DEFAULT_OUTLIER_SIGMA: f32 = 6.0
+    +{static} new(plugin_id: AnalyzerPluginId, histogram_bins: u32, outlier_sigma: f32,\n    migration_alpha: f32, eps_guard: f32, stream: Option<Arc<ProbeSessionStream>>)\n    : Result<Self, InspectError>
+    +observe_activation(&self, path_id: PathId, activation: &Tensor, ch_axis: i32,\n    exec: &ExecutionContext): Result<(), InspectError>  [quantized -> ExplicitDequantRequired]
+    +finalize_path(&self, path_id: PathId, exec: &ExecutionContext)\n    : Result<ActivationStatsRecord, InspectError>  [F6 0-ch guard -> outlier_ratio == 0.0]
+    +compute_channel_equalization(&self, path_id: PathId, weight: &Tensor,\n    in_ch_axis: i32, exec: &ExecutionContext): Result<ChannelEqualizationPlan, InspectError>
+    +reset_path(&self, path_id: PathId) | +reset_all(&self)
+    .. impl 154::AnalyzerPlugin (P8-R5, 0 E0191) ..
+    +plugin_id / +subscriptions / +on_forward_tap / +on_soa_chunk / +finalize
+  }
+
+  class RepresentationSimilarityProbe <<rust, service, Send + Sync, impl 154::AnalyzerPlugin, CKA / SVCCA / Procrustes>> #CCFBF1;line:0D9488 {
+    -plugin_id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -spectral_engine: Arc<RandomizedSpectralEngine>  [102 rSVD + principal angles]
+    -session_stream: Option<Arc<ProbeSessionStream>>  [142 concrete struct P8-R3]
+    -default_svcca_energy_threshold: f64  [def 0.99 variance retained]
+    -default_unbiased_hsic: bool  [def true; Song et al. unbiased CKA]
+    -eps_guard: f64  [def 1e-12]
+    --
+    +{static} new(plugin_id: AnalyzerPluginId, spectral: Arc<RandomizedSpectralEngine>,\n    stream: Option<Arc<ProbeSessionStream>>, svcca_thresh: f64,\n    unbiased_hsic: bool, eps_guard: f64): Result<Self, InspectError>
+    +linear_cka(&self, lhs_path: PathId, lhs_repr: &Tensor, rhs_path: PathId,\n    rhs_repr: &Tensor, epochs: (u32, u32), exec: &ExecutionContext)\n    : Result<RepresentationSimilarityRecord, InspectError>  [O(d_x * d_y) when N gt d]
+    +svcca(&self, lhs_path: PathId, lhs_repr: &Tensor, rhs_path: PathId,\n    rhs_repr: &Tensor, svd_cfg: &RandomizedSvdConfig, epochs: (u32, u32),\n    exec: &ExecutionContext): Result<RepresentationSimilarityRecord, InspectError>
+    +orthogonal_procrustes(&self, lhs_path: PathId, lhs_repr: &Tensor,\n    rhs_path: PathId, rhs_repr: &Tensor, epochs: (u32, u32),\n    exec: &ExecutionContext): Result<RepresentationSimilarityRecord, InspectError>
+    +cross_layer_cosine(&self, lhs_path: PathId, lhs_repr: &Tensor,\n    rhs_path: PathId, rhs_repr: &Tensor, epochs: (u32, u32),\n    exec: &ExecutionContext): Result<RepresentationSimilarityRecord, InspectError>
+    .. impl 154::AnalyzerPlugin (P8-R5, 0 E0191) ..
+    +plugin_id / +subscriptions / +on_forward_tap / +on_soa_chunk / +finalize
+  }
+
+  class QuantSensitivityForensics <<rust, service, Send + Sync, impl QuantFeedback + 154::AnalyzerPlugin, N-Shadow O(1) SQNR>> #CCFBF1;line:0D9488 {
+    -plugin_id: AnalyzerPluginId  [154 8B NonZeroU64]
+    -candidate_schemes: Box<[QuantScheme]>  [006 N parallel shadow schemes]
+    -fallback_dense_dtype: ScalarDType  [001 def BF16 | F32 when coord-pinned]
+    -sqnr_eps: f64 [def 1e-12] | -default_min_safe_sqnr_db: f32 [22.0 dB]
+    -session_stream: Option<Arc<ProbeSessionStream>>  [142 concrete struct P8-R3]
+    -accumulators: RwLock<HashMap<(PathId, u16), LayerQuantMetrics>>  [O(1) per pair]
+    --
+    +{static} DEFAULT_SQNR_EPS: f64 = 1e-12 | DEFAULT_MIN_SAFE_SQNR_DB: f32 = 22.0
+    +{static} new(plugin_id: AnalyzerPluginId, schemes: Vec<QuantScheme>,\n    fallback: ScalarDType, sqnr_eps: f64, min_safe_sqnr_db: f32,\n    stream: Option<Arc<ProbeSessionStream>>): Result<Self, InspectError>
+    +observe_n_shadow_tap(&self, path_id: PathId, clean_tensor: &Tensor,\n    topology_kind: u8, recompute_cost_ns: u64, node_flags: u8,\n    exec: &ExecutionContext): Result<(), InspectError>  [009 codec + instant discard]
+    +metrics_for(&self, path_id: PathId, scheme: QuantScheme): Option<LayerQuantMetrics>
+    +candidate_schemes(&self): &[QuantScheme] | +reset(&self)
+    .. impl QuantFeedback (CA-06 DIP -> 130::RematCostProfile::from_entries) ..
+    +layer_sqnr_report / +recommend_precision_map / +export_remat_cost_profile
+    .. impl 154::AnalyzerPlugin (P8-R5, 0 E0191) ..
+    +plugin_id / +subscriptions / +on_forward_tap / +on_soa_chunk / +finalize
+  }
+
+  ' Row 2: Equalization Plan, Component 12 QuantFeedback Trait & Feedback Report
+  class ChannelEqualizationPlan <<rust, value, Clone, Read-Only SmoothQuant Scales, 0 Weight Mutation>> #DBEAFE;line:2563EB {
+    +path_id: PathId  [011 4B NonZeroU32]
+    +migration_alpha: f32  [SmoothQuant alpha in 0.0..=1.0]
+    +eps_guard: f32  [strictly gt 0.0]
+    +channel_scales_f32: Tensor  [092 1D C F32 device; 0-ch clamped to 1.0]
+    +pre_eq_max_ratio: f32 | +post_eq_max_ratio: f32
+    +guarded_zero_channels: u32
+    --
+    +validate(&self): Result<(), InspectError>
+    +num_channels(&self): Result<usize, InspectError>
+    +compression_headroom_gain(&self): f32
+  }
+
+  interface QuantFeedback <<rust, trait, Component 12 IQuantFeedback, 0 E0191 / 0 E0038, Send + Sync>> #FEF3C7;line:D97706 {
+    +layer_sqnr_report(&self): Result<Vec<LayerQuantMetrics>, InspectError>
+    +recommend_precision_map(&self, registry: &PathRegistry,\n    min_safe_sqnr_db: f32, report_epoch: u64)\n    : Result<QuantFeedbackReport, InspectError>
+    +export_remat_cost_profile(&self, registry: &PathRegistry,\n    min_safe_sqnr_db: f32, profile_epoch: u64)\n    : Result<RematCostProfile, InspectError>
+    --
+    .. Unidirectional Gate 0 CA-06 DIP (152 -> 130; 0 Assoc / 0 Generics) ..
+    Emits 130::RematCostProfile via 130::RematCostProfile::from_entries(...)
+    const _: Option<&#38;dyn QuantFeedback> = None; 0 synop-nn upward dep!
+  }
+
+  class QuantFeedbackReport <<rust, value, Clone, Immutable Value Bundle for L4 158, 0 L4 Dep>> #DBEAFE;line:2563EB {
+    -report_epoch: u64
+    -min_safe_sqnr_db: f32 | -sqnr_eps: f64
+    -recommendations: Box<[LayerPrecisionRecommendation]>  [sorted by path_id]
+    -raw_metrics: Box<[LayerQuantMetrics]>
+    -report_fingerprint: u64  [triggers atomic 136::GuardKey dirtying]
+    --
+    +{static} new(report_epoch: u64, min_safe_sqnr_db: f32, sqnr_eps: f64,\n    recs: Vec<LayerPrecisionRecommendation>,\n    metrics: Vec<LayerQuantMetrics>): Result<Self, InspectError>
+    +lookup_recommendation(&self, path_id: PathId)\n    : Option<&#38;LayerPrecisionRecommendation>  [O(log N)]
+    +recommendations(&self): &[LayerPrecisionRecommendation]
+    +raw_metrics(&self): &[LayerQuantMetrics]
+    +const report_epoch(&self): u64 | +const min_safe_sqnr_db(&self): f32
+    +const fingerprint(&self): u64
+  }
+
+  ' Row 3: 4 Fixed-Layout repr(C) Rust Layout Lock Records (0B Implicit Padding)
+  class ActivationStatsRecord <<rust, value, repr(C) Rust Layout Lock, EXACT 80B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    .. NOT extern C FFI (embeds 011::PathId NonZeroU32) ..
+    +sample_count: u64 [@0..8] | +mean: f64 [@8..16]
+    +variance: f64 [@16..24] | +kurtosis: f64 [@24..32]
+    +min_val: f32 [@32..36] | +max_val: f32 [@36..40]
+    +abs_max: f32 [@40..44] | +p99_abs: f32 [@44..48]
+    +p999_abs: f32 [@48..52] | +kl_opt_threshold: f32 [@52..56]
+    +outlier_ratio: f32 [@56..60; F6 guarded] | +volatility_score: f32 [@60..64]
+    +path_id: PathId [@64..68] | +active_channels: u32 [@68..72]
+    +total_channels: u32 [@72..76] | +flags: u32 [@76..80]
+    --
+    +{static} FLAG_ZERO_CHANNEL_GUARDED = 1 | FLAG_NON_FINITE_SEEN = 2
+    +{static} FLAG_HISTOGRAM_SATURATED = 4 | FLAG_DYNAMIC_VOLATILE = 8
+    +const is_zero_channel_guarded(self): bool
+    +const has_non_finite(self): bool | +std_dev(self): f64
+  }
+
+  class RepresentationSimilarityRecord <<rust, value, repr(C) Rust Layout Lock, EXACT 56B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    .. NOT extern C FFI (embeds 011::PathId NonZeroU32) ..
+    +similarity_score: f64 [@0..8] | +cka_hsic_xy: f64 [@8..16]
+    +svcca_mean_corr: f64 [@16..24] | +procrustes_residual: f64 [@24..32]
+    +lhs_path: PathId [@32..36] | +rhs_path: PathId [@36..40]
+    +lhs_epoch: u32 [@40..44] | +rhs_epoch: u32 [@44..48]
+    +sample_count: u32 [@48..52] | +svd_rank_used: u16 [@52..54]
+    +metric_kind: u8 [@54..55] | +flags: u8 [@55..56]
+    --
+    +{static} METRIC_LINEAR_CKA = 0 | METRIC_RBF_CKA = 1 | METRIC_SVCCA = 2
+    +{static} METRIC_ORTHOGONAL_PROCRUSTES = 3 | METRIC_CROSS_LAYER_COSINE = 4
+    +{static} METRIC_RESIDUAL_OUTPUT_PROJECTION = 5
+    +{static} FLAG_FEATURE_SPACE = 1 | FLAG_DEBIASING = 2 | FLAG_ZERO_NORM = 4
+  }
+
+  class LayerQuantMetrics <<rust, value, repr(C) Rust Layout Lock, EXACT 64B 1xCL, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    .. NOT extern C FFI (embeds 011::PathId NonZeroU32) ..
+    +signal_energy_f64: f64 [@0..8] | +noise_energy_f64: f64 [@8..16]
+    +numel_accumulated: u64 [@16..24] | +saved_bytes_full: u64 [@24..32]
+    +recompute_cost_ns: u64 [@32..40] | +path_id: PathId [@40..44]
+    +sqnr_db: f32 [@44..48] | +outlier_ratio: f32 [@48..52]
+    +compression_ratio: f32 [@52..56] | +candidate_scheme_abi: u16 [@56..58]
+    +topology_kind: u8 [@58..59] | +flags: u8 [@59..60; mirrors 130]
+    +active_channels: u32 [@60..64; F6 0-ch guard]
+    --
+    +{static} TOPO_STANDARD..TOPO_MOE_ROUTED_EXPERT (0..=3)
+    +{static} FLAG_MUST_SAVE_COLLECTIVE=1 | PROBE=2 | QUANT_SAFE=4 | PRNG=8 | FP32_COORD=16
+    +{static} new_empty(...): Result<Self, InspectError> | +candidate_scheme(self): Result<QuantScheme, InspectError>
+    +accumulate_energy(&mut self, sig_e: f64, noise_e: f64, numel: u64, active_ch: u32, outliers: u64, eps: f64)
+    +recompute_sqnr_db(&mut self, eps: f64): f32
+  }
+
+  class LayerPrecisionRecommendation <<rust, value, repr(C) Rust Layout Lock, EXACT 32B, align(4), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    .. NOT extern C FFI (embeds 011::PathId + 001::StorageFormat 8B) ..
+    +path_id: PathId [@0..4; 4B NonZeroU32]
+    +sqnr_db_bits: u32 [@4..8; canonical f32 bits]
+    +recommended_format: StorageFormat [@8..16; 001 8B align 4]
+    +fallback_format: StorageFormat [@16..24; 001 8B align 4]
+    +compression_ratio_bits: u32 [@24..28; canonical f32 bits]
+    +requires_qat_ste: bool [@28] | +fp32_coord_pinned: bool [@29]
+    +is_quant_safe: bool [@30] | +topology_kind: u8 [@31]
+    --
+    +const sqnr_db(self): f32
+    +const compression_ratio(self): f32
+  }
+}
+
+class "Intra-Crate Plugin & Session Contracts (142 / 143 / 144 / 148 / 154)\n154::{AnalyzerPlugin (0 E0191, P8-R5), AnalyzerPluginId, PluginSubscription,\n  InspectCtx, PluginFinalReport}\n142::{ProbeSessionStream (concrete struct P8-R3), InspectError (P8-R9:\n  ExplicitDequantRequired)}\n143::FieldBitmask | 144::OnlineReduceDispatcher\n148::{SynopCaptureChunkHeader (64B C99), SoaColumnChunk}" as EXT_154_SESSION <<external, synop-inspect 142..154>> #F8FAFC;line:64748B
+class "Spectral Linalg & OpSchema (011 / 013 / 102 / 107)\n102::RandomizedSpectralEngine::{randomized_svd_tensor,\n  subspace_principal_angles}\n102::RandomizedSvdConfig (36B repr(C))\n011::PathId (4B NonZeroU32) | 013::ExecutionContext (32B)\n107::PathRegistry" as EXT_SPECTRAL <<external, tensor 102 + opschema + nn 107>> #F8FAFC;line:64748B
+class "DType & Quantization Codecs (001 / 006 / 009 / 092 / 097 / 098)\n001::{ScalarDType (1B), StorageFormat (8B align 4)}\n006::{QuantScheme (2B repr(u16)), QuantBlockSpec}\n009::{QuantCodecPair (0 E0191), QuantBlockRegistry::codec,\n  QuantizedDotF32::signal_noise_energy}\n092::Tensor (8B CoW) | 097::{ElementwiseOps, QuantizeOps}\n098::ReduceScanOps" as EXT_DTYPE_QUANT <<external, dtype 001..009 + tensor 092..098>> #F8FAFC;line:64748B
+class "Gate 0 CA-06 DIP Target (130 — Frozen L3a synop-nn)\n130::RematCostProfile::from_entries(\n  Vec<130::RematNodeCostEntry>, min_safe_sqnr_db, epoch)\n130::RematNodeCostEntry::new (48B repr(C))\n(Unidirectional 152 -> 130; 0 upward Cargo dep from synop-nn;\n pure value QuantFeedbackReport feeds L4 158 downstream)" as EXT_130_DIP <<external, synop-nn 130 CA-06 DIP>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ActivationDistributionProbe ..> ChannelEqualizationPlan : "computes read-only\nSmoothQuant scales"
+ActivationDistributionProbe ..> ActivationStatsRecord : "finalizes 80B\nWelford/KL stats"
+RepresentationSimilarityProbe ..> RepresentationSimilarityRecord : "emits 56B CKA /\nSVCCA / Procrustes"
+QuantSensitivityForensics ..|> QuantFeedback : "impl QuantFeedback\n(0 E0191)"
+QuantSensitivityForensics o-- LayerQuantMetrics : "O(1) RwLock accum\nper (PathId, scheme)"
+QuantFeedback ..> LayerQuantMetrics : "layer_sqnr_report()"
+QuantFeedback ..> QuantFeedbackReport : "recommend_precision_map()"
+QuantFeedbackReport *-- LayerPrecisionRecommendation : "recommendations:\nBox<[32B]>"
+QuantFeedbackReport *-- LayerQuantMetrics : "raw_metrics:\nBox<[64B]>"
+
+' Clean 3 / 3 / 4 Grid Layout + 4 External Boxes Below
+ActivationDistributionProbe -[hidden]right-> RepresentationSimilarityProbe
+RepresentationSimilarityProbe -[hidden]right-> QuantSensitivityForensics
+
+ActivationDistributionProbe -[hidden]down-> ChannelEqualizationPlan
+ChannelEqualizationPlan -[hidden]right-> QuantFeedback
+QuantFeedback -[hidden]right-> QuantFeedbackReport
+
+ChannelEqualizationPlan -[hidden]down-> ActivationStatsRecord
+ActivationStatsRecord -[hidden]right-> RepresentationSimilarityRecord
+RepresentationSimilarityRecord -[hidden]right-> LayerQuantMetrics
+LayerQuantMetrics -[hidden]right-> LayerPrecisionRecommendation
+
+ActivationStatsRecord -[hidden]down-> EXT_154_SESSION
+RepresentationSimilarityRecord -[hidden]down-> EXT_SPECTRAL
+LayerQuantMetrics -[hidden]down-> EXT_DTYPE_QUANT
+LayerPrecisionRecommendation -[hidden]down-> EXT_130_DIP
+EXT_154_SESSION -[hidden]right-> EXT_SPECTRAL
+EXT_SPECTRAL -[hidden]right-> EXT_DTYPE_QUANT
+EXT_DTYPE_QUANT -[hidden]right-> EXT_130_DIP
+
+' External Relationships (Strictly Acyclic Downward DAG)
+ActivationDistributionProbe ..|> EXT_154_SESSION : "impl 154::AnalyzerPlugin +\n142::ProbeSessionStream (P8-R3)"
+RepresentationSimilarityProbe ..|> EXT_154_SESSION : "impl 154::AnalyzerPlugin"
+QuantSensitivityForensics ..|> EXT_154_SESSION : "impl 154::AnalyzerPlugin"
+RepresentationSimilarityProbe o-- EXT_SPECTRAL : "102::RandomizedSpectralEngine\n(0B dense N x N Gram)"
+QuantSensitivityForensics ..> EXT_DTYPE_QUANT : "009::QuantBlockRegistry::codec +\n097::QuantizeOps (N-Shadow)"
+LayerPrecisionRecommendation *-- EXT_DTYPE_QUANT : "001::StorageFormat (8B)"
+QuantFeedback ..> EXT_130_DIP : "export_remat_cost_profile()\n-> 130::RematCostProfile::from_entries"
+
+legend bottom
+  **Class 152 Invariants (crates/synop-inspect/src/ext/activation_and_quant.rs — EXACT 10 Concrete Types · Gate 0 CA-06 DIP · P8-R3 / P8-R5 / P8-R9)**
+  • **Gate 0 CA-06 Unidirectional DIP (152 -> 130)**: QuantFeedback (0 E0191 / 0 E0038) & QuantSensitivityForensics construct 130::RematCostProfile via
+    130::RematCostProfile::from_entries(Vec<130::RematNodeCostEntry>, ...); synop-nn retains 0 upward Cargo dep on synop-inspect; L4 158 consumes pure value QuantFeedbackReport.
+  • **Zero Silent Dequantization & F6 0-Channel Guard**: ActivationDistributionProbe rejects quantized 001::StorageFormat inputs with InspectError::ExplicitDequantRequired,
+    guards 0-active-channel slices (outlier_ratio == 0.0 + FLAG_ZERO_CHANNEL_GUARDED), and computes SmoothQuant scales without mutating weights.
+  • **N-Shadow O(1) Memory & Rust Layout Locks**: QuantSensitivityForensics evaluates N parallel 006::QuantScheme shadows via 009::QuantCodecPair and immediately discards
+    shadow buffers (0 deepcopy, 0 error propagation). All 4 fixed records (80B / 56B / 64B / 32B) are 0-pad Rust Layout Locks exported across FFI strictly via 148::SoaColumnChunk.
+endlegend
+
+@enduml
