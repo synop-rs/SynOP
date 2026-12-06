@@ -1,0 +1,219 @@
+@startuml SynOP_Class_054_Hal_Registry_Probe_And_Versioned_Loader
+title SynOP Class 054 — crates/synop-hal/src/registry/probe.rs (Heterogeneous DeviceRegistry, HardwareDriverFactory & VersionedDriverLoader)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 105
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam ClassFontSize 12
+skinparam ClassAttributeFontSize 11
+skinparam NoteBackgroundColor #F8FAFC
+skinparam NoteBorderColor #4F46E5
+
+package "crates/synop-hal/src/registry/probe.rs (8 Concrete Types · Zero .init_array · Zero Vendor Links · RFC 1857 Drop Order)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: Primary Registry, Factory Trait, Versioned Loader
+  class DeviceRegistry <<rust, struct, Send + Sync, OnceLock global>> #E0E7FF;line:4F46E5 {
+    -devices: Arc<RwLock<Vec<Arc<dyn HardwareDevice>>>>
+    -factories: RwLock<Vec<Arc<dyn HardwareDriverFactory>>>
+    -probe_reports: RwLock<Vec<DriverProbeReport>>
+    -oot_next_vendor_id: AtomicU32
+    -fork_epoch: pal::ForkEpochStamp
+    -shutting_down: AtomicBool
+    --
+    +{static} global(): &'static Self
+    +{static} new(): Self
+    +register_factory(&self, factory: Arc<dyn HardwareDriverFactory>):\n    Result<(), RegistryError>
+    +probe_all(&self, env: &pal::PalEnvReader): Vec<DriverProbeReport>
+    +probe_kind(&self, kind: DeviceKind, env: &pal::PalEnvReader):\n    DriverProbeReport
+    +register_device(&self, dev: Arc<dyn HardwareDevice>):\n    Result<DriverRegistrationGuard, RegistryError>
+    +allocate_oot_kind(&self): Result<DeviceKind, RegistryError>
+    +get(&self, handle: DeviceHandle):\n    Result<Arc<dyn HardwareDevice>, RegistryError>
+    +devices(&self): Vec<Arc<dyn HardwareDevice>>
+    +devices_of_kind(&self, kind: DeviceKind): Vec<Arc<dyn HardwareDevice>>
+    +default_device(&self): Result<Arc<dyn HardwareDevice>, RegistryError>
+    +capabilities_summary(&self, handle: DeviceHandle):\n    Result<DeviceCapabilitiesSummary, RegistryError>
+    +probe_reports(&self): Vec<DriverProbeReport>
+    +shutdown_all(&self): Result<(), RegistryError>
+  }
+
+  interface HardwareDriverFactory <<rust, trait, dyn-compatible, Send + Sync + 'static>> #E0E7FF;line:4F46E5 {
+    +driver_name(&self): &'static str
+    +device_kind(&self): DeviceKind
+    +disable_env_key(&self): Option<pal::PalEnvKey>
+    +probe_spec(&self): Option<&#38;'static pal::DriverProbeSpec>
+    +abi_gate(&self): AbiVersionGate
+    +versioned_symbol_hook(&self): Option<VersionedSymbolHook>
+    +probe_priority(&self): u16
+    +discover_and_init(&self, loader: Option<&#38;VersionedDriverLoader>,\n    env: &pal::PalEnvReader):\n    Result<Vec<Arc<dyn HardwareDevice>>, RegistryError>
+  }
+
+  class VersionedDriverLoader <<rust, struct, Send + Sync, RFC 1857 Last-Field Drop>> #E0E7FF;line:4F46E5 {
+    -driver_name: &'static str
+    -resolved_path: PathBuf
+    -detected_abi_version: u32
+    -gate: AbiVersionGate
+    -active_tier_mask: u32
+    -versioned_hook: Option<VersionedSymbolHook>
+    -resolver: pal::SymbolResolver  [LAST: owns Arc<pal::DynamicLib>]
+    --
+    +{static} probe_and_open(spec: &'static pal::DriverProbeSpec,\n    gate: AbiVersionGate, env: &pal::PalEnvReader,\n    hook: Option<VersionedSymbolHook>): Result<Self, RegistryError>
+    +detected_abi_version(&self): u32
+    +active_tier_mask(&self): u32
+    +supports_tier(&self, tier_index: usize): bool
+    +resolved_path(&self): &Path
+    +library_arc(&self): Arc<pal::DynamicLib>
+    +unsafe resolve_required_fn<F: Copy>(&self,\n    symbol: &'static CStr, pinned_abi: u32): Result<F, RegistryError>
+    +unsafe resolve_optional_fn<F: Copy>(&self,\n    symbol: &'static CStr, pinned_abi: u32): Option<F>
+  }
+
+  ' Row 2: RAII Guard, Boot Report, Fixed-ABI Gate
+  class DriverRegistrationGuard <<rust, struct, RAII, Send + Sync, !Copy>> #DBEAFE;line:2563EB {
+    -devices_table: Weak<RwLock<Vec<Arc<dyn HardwareDevice>>>>
+    -handle: DeviceHandle
+    -active: bool
+    --
+    +handle(&self): DeviceHandle
+    +disarm_permanent(mut self): DeviceHandle
+    +unregister_now(mut self): Result<(), RegistryError>
+    +drop(&mut self)
+  }
+
+  class DriverProbeReport <<rust, struct, Clone, Debug>> #DBEAFE;line:2563EB {
+    +driver_name: &'static str
+    +device_kind: DeviceKind
+    +availability: BackendAvailability
+    +resolved_path: Option<PathBuf>
+    +detected_abi_version: Option<u32>
+    +satisfied_tier_mask: u32
+    +device_count: u32
+    +probe_duration_ns: u64
+    +detail: Option<String>
+    --
+    +is_active(&self): bool
+    +is_gracefully_absent(&self): bool
+  }
+
+  class AbiVersionGate <<rust, value, repr(C), Copy, EXACT 40B, align(4)>> #DBEAFE;line:2563EB {
+    +min_required: u32  [0..4]
+    +optional_tiers: [u32; 8]  [4..36]
+    +optional_tier_count: u8  [36..37, 0..=8]
+    +allow_newer_minor: bool  [37..38]
+    -_pad: [u8; 2]  [38..40]
+    --
+    +{static} const new(min_required: u32): Self
+    +{static} const with_optional_tiers(min_required: u32,\n    tiers: [u32; 8], count: u8): Self
+    +const check_minimum(&self, detected: u32): bool
+    +const evaluate_optional_tiers(&self, detected: u32): u32
+    +const tier_version(&self, index: usize): Option<u32>
+    +const highest_satisfied_tier(&self, detected: u32): Option<(usize, u32)>
+  }
+
+  ' Row 3: RegistryError, Availability Enum, Architecture Note
+  enum RegistryError <<rust, error, Display + Error + Send + Sync, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} InvalidDeviceHandle(DeviceHandle)
+    {field} DeviceNotFound(DeviceHandle)
+    {field} DuplicateDeviceHandle(DeviceHandle)
+    {field} DuplicateFactoryKind { kind: DeviceKind, existing: &'static str, incoming: &'static str }
+    NoAvailableDevice
+    {field} DriverNotInstalled { driver_name: &'static str, tried_candidates: &'static [&'static str] }
+    {field} IncompatibleAbi { driver_name: &'static str, found_version: Option<u32>,\n    min_required: u32, missing_symbol: Option<&#38;'static CStr> }
+    {field} SymbolResolutionFailed { driver_name: &'static str, symbol: &'static str, pinned_abi: u32 }
+    {field} DriverInitFailed { driver_name: &'static str, kind: DeviceKind, detail: String }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    RegistryShuttingDown
+    OotVendorIdExhausted
+    {field} Loader(pal::LoaderError)
+    {field} Hal(HalError)
+  }
+
+  enum BackendAvailability <<rust, enum, repr(u8), Copy, 1B>> #F5F3FF;line:7C3AED {
+    Available = 0
+    DisabledByEnv = 1
+    NotInstalled = 2
+    IncompatibleAbi = 3
+    ZeroDevices = 4
+    InitFailed = 5
+    --
+    +const is_usable(self): bool
+    +const is_graceful_degradation(self): bool
+  }
+
+  note as N_PROBE_RULES
+    **Non-Nominal Alias & Lifecycle Guarantees (0 Extra Concrete Types)**
+    1. **VersionedSymbolHook (fn ptr alias)**:
+       ""unsafe fn(&pal::SymbolResolver, &CStr, u32)""
+       ""  -> Result<Option<pal::RawSymbolPtr>, pal::LoaderError>""
+       Routes vendor versioned entry points (""cuGetProcAddress_v2"",
+       ""vkGetInstanceProcAddr"") with 0 vendor C headers in ""probe.rs"".
+    2. **Single-Open TOCTOU-Free Probing & RFC 1857 Drop**:
+       ""VersionedDriverLoader::resolver"" is strictly the LAST field;
+       ""library_arc()"" clones ""Arc<pal::DynamicLib>"" into driver
+       ""*ApiVTable"" LAST fields so ""dlclose"" never precedes teardown.
+    3. **Out-of-Lock Teardown & Post-Fork Guard**:
+       ""DriverRegistrationGuard::unregister_now / drop"" and
+       ""DeviceRegistry::shutdown_all"" remove handles under write lock,
+       then call ""dev.shutdown()"" strictly OUTSIDE the lock.
+       ""DeviceRegistry::get()"" checks ""fork_epoch"" on non-CPU devices.
+  end note
+}
+
+' External Cross-Module Contracts (Anchored cleanly below package)
+class "051/052::core Contracts\nHardwareDevice (dyn-compat)\nHalError | HalResult<T>" as EXT_CORE <<external, 051/052>> #F8FAFC;line:64748B
+class "011/013::synop_opschema\nDeviceKind (4B) | DeviceHandle (8B)\nDeviceCapabilitiesSummary (88B)" as EXT_OP <<external, Part 1>> #F8FAFC;line:64748B
+class "038/040/042::pal Contracts\nPalEnvReader | PalEnvKey | DriverProbeSpec\nDynamicLib | SymbolResolver | RawSymbolPtr\nLibrarySearchPolicy | ForkEpochStamp\nMonotonicClock | LoaderError" as EXT_PAL <<external, PAL>> #F8FAFC;line:64748B
+
+' Internal Relationships (Direction-Aligned to 3-Row Grid)
+DeviceRegistry o-right- "0..*" HardwareDriverFactory : "factories\n(by probe_priority)"
+HardwareDriverFactory .right.> VersionedDriverLoader : "discover_and_init(loader)"
+DeviceRegistry ..> DriverRegistrationGuard : "register_device()\nreturns RAII guard"
+DriverRegistrationGuard .up.> DeviceRegistry : "Weak<RwLock<Vec>>\nout-of-lock shutdown"
+DeviceRegistry *-- "0..*" DriverProbeReport : "boot probe_reports"
+DeviceRegistry ..> RegistryError : "Err(...)"
+HardwareDriverFactory ..> AbiVersionGate : "abi_gate()"
+VersionedDriverLoader *-- AbiVersionGate : "gate (40B)"
+DriverProbeReport *-- BackendAvailability : "availability (1B)"
+
+' External Relationships (All Downward to Bottom External Strip)
+RegistryError ..> EXT_CORE : "Into<HalError>"
+DeviceRegistry ..> EXT_OP : "DeviceHandle /\nCapabilitiesSummary"
+DriverProbeReport ..> EXT_PAL : "MonotonicClock::now_ns()"
+VersionedDriverLoader *-- EXT_PAL : "SymbolResolver LAST\n(Arc<DynamicLib>)"
+DeviceRegistry o-- "0..*" EXT_CORE : "Arc<dyn HardwareDevice>"
+
+' Balanced 3-Row Grid Layout Hints + Bottom External Strip
+DeviceRegistry -[hidden]right-> HardwareDriverFactory
+HardwareDriverFactory -[hidden]right-> VersionedDriverLoader
+
+DeviceRegistry -[hidden]down-> DriverRegistrationGuard
+HardwareDriverFactory -[hidden]down-> DriverProbeReport
+VersionedDriverLoader -[hidden]down-> AbiVersionGate
+DriverRegistrationGuard -[hidden]right-> DriverProbeReport
+DriverProbeReport -[hidden]right-> AbiVersionGate
+
+DriverRegistrationGuard -[hidden]down-> RegistryError
+DriverProbeReport -[hidden]down-> BackendAvailability
+AbiVersionGate -[hidden]down-> N_PROBE_RULES
+RegistryError -[hidden]right-> BackendAvailability
+BackendAvailability -[hidden]right-> N_PROBE_RULES
+
+RegistryError -[hidden]down-> EXT_CORE
+BackendAvailability -[hidden]down-> EXT_OP
+N_PROBE_RULES -[hidden]down-> EXT_PAL
+EXT_CORE -[hidden]right-> EXT_OP
+EXT_OP -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 054 Invariants (crates/synop-hal/src/registry/probe.rs — 8 Concrete Types · Zero Static Vendor Links · GATE-01/02/03)**
+  • **Heterogeneous Coexistence & Zero .init_array**: DeviceRegistry::global() (OnceLock, initialized explicitly via synop_runtime_init()) co-hosts Cpu, Cuda, Rocm, Metal, Vulkan, Tpu, Npu, and unlimited OOT/Neuromorphic plugins via allocate_oot_kind() with 0 cross-driver imports and 0 static constructors.
+  • **Graceful Degradation & Tiered ABI Pinning**: probe_all() honors PalEnvKey::Disable* & DriverSearchDir; missing drivers degrade to NotInstalled/ZeroDevices with 0 panics. AbiVersionGate (40B repr(C)) pins min_required (e.g. 12000) and evaluates up to 8 optional_tiers (e.g. 12030/12080/12090) so missing optional symbols return None cleanly.
+  • **Post-Fork & Deterministic Teardown Safety**: DeviceRegistry::get() verifies ForkEpochStamp for non-CPU handles (returns ForkedChildInvalid on stale child handles); shutdown_all() drains devices in reverse registration order and executes dev.shutdown() outside locks with 0 intentional leaks.
+endlegend
+
+@enduml

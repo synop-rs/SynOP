@@ -1,0 +1,234 @@
+@startuml SynOP_Class_053_Hal_Sync_Event_Pool_And_Deferred_Queue
+title SynOP Class 053 — crates/synop-hal/src/sync/mod.rs (ABA-Safe EventPool, 64b TimelineCursor, Out-of-Lock Deferred Queue & 32B AutoStreamUseSlot)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-hal/src/sync/mod.rs (9 Concrete Types · Double-ABA Defense · Out-of-Lock Reclaim · P3-R11 / D1)" #EEF2FF;line:4F46E5 {
+
+  class "EventPool<S: Send + Sync + 'static>" as EventPool <<rust, struct, CacheLinePadded, Double-ABA Safe>> #E0E7FF;line:4F46E5 {
+    -device: DeviceHandle
+    -capacity: u16  [1..=65_535]
+    -in_use_count: pal::CacheLinePadded<AtomicU32>
+    -sticky_errors_cleared: pal::CacheLinePadded<AtomicU64>
+    -slot_states: Box<[AtomicU8]>
+    -slot_gens: Box<[AtomicU16]>
+    -slot_streams: Box<[AtomicU32]>
+    -slot_timelines: Box<[AtomicU64]>
+    -slot_flags: Box<[AtomicU32]>
+    -slots: Box<[pal::CacheLinePadded<Mutex<&#83;>>]>
+    -free_list: Mutex<Vec<u16>>
+    -signaled_ring: Mutex<VecDeque<(u16, u16)>>
+    -fork_epoch: pal::ForkEpochStamp
+    -closed: AtomicBool
+    --
+    +{static} new_with<F>(device: DeviceHandle, capacity: u16, init: F): HalResult<Self>
+    +acquire(&self, stream_id: StreamId, tl: u64, flags: EventFlags): HalResult<HalEventToken>
+    +record_with<F>(&self, token: HalEventToken, f: F): HalResult<()>
+    +query_with<F>(&self, tok: &HalEventToken, stream_done_tl: u64, poll_fn: F): HalResult<bool>
+    +mark_signaled_with<F>(&self, pool_slot: u32, expected_tl: u64, complete_fn: F): HalResult<()>
+    +inspect_signaled<F, R>(&self, token: &HalEventToken, f: F): HalResult<R>
+    +release(&self, token: HalEventToken): bool
+    +shutdown_with<F>(&self, destroy_fn: F)
+    +capacity(&self): usize | in_use(&self): u32 | sticky_errors_cleared(&self): u64
+  }
+
+  class "PerStreamDeferredQueue<T: Send + 'static>" as PerStreamDeferredQueue <<rust, struct, HoL-Free FIFO, Out-of-Lock Drain>> #E0E7FF;line:4F46E5 {
+    -stream_key: StreamKey
+    -queue: Mutex<VecDeque<DeferredEntry<T>>>
+    -pending_count: pal::CacheLinePadded<AtomicUsize>
+    -pending_bytes: pal::CacheLinePadded<AtomicU64>
+    -peak_pending_bytes: pal::CacheLinePadded<AtomicU64>
+    -enqueued_total: pal::CacheLinePadded<AtomicU64>
+    -reclaimed_total: pal::CacheLinePadded<AtomicU64>
+    -drain_calls_total: pal::CacheLinePadded<AtomicU64>
+    --
+    +{static} new(stream_key: StreamKey): Self
+    +stream_key(&self): StreamKey
+    +push(&self, entry: DeferredEntry<T>): HalResult<()>
+    +drain_ready_by_timeline(&self, completed_tl: u64, out: &mut Vec<T>): usize
+    +drain_and_recycle_by_timeline<R>(&self, completed_tl: u64, reclaim: R): usize
+    +drain_ready_with<Q, R>(&self, query_fn: Q, reclaim_fn: R): HalResult<usize>
+    +drain_all_on_shutdown(&self, out: &mut Vec<T>): usize
+    +pending_count(&self): usize | pending_bytes(&self): u64 | is_empty(&self): bool
+    +stats_snapshot(&self): SyncReclaimStats
+  }
+
+  class AutoStreamUseSlot <<rust, struct, repr(C), EXACT 32B, align(8), Lock-Free>> #DBEAFE;line:2563EB {
+    -device_packed: AtomicU64  [0..8, (kind << 32) | id]
+    -stream_and_state: AtomicU64  [8..16, stream_id:32 | ver:30 | state:2]
+    -stream_gen: AtomicU64  [16..24, full 64b StreamGenId]
+    -max_timeline: AtomicU64  [24..32, monotonic fetch_max]
+    --
+    +{static} STATE_EMPTY: u64 = 0 | STATE_CLAIMING: u64 = 1 | STATE_ACTIVE: u64 = 2
+    +{static} empty(): Self  ([Self; 4] = 128B inline in L1 081)
+    +try_record(&self, key: StreamKey, timeline_value: u64): Option<bool>
+    +snapshot(&self): Option<(StreamKey, u64)>
+    +reset_exclusive(&mut self)
+  }
+
+  class CpuEventSlot <<rust, value, repr(C), EXACT 32B, align(8), Copy>> #DBEAFE;line:2563EB {
+    +recorded_at_ns: u64  [0..8, MonotonicClock]
+    +completed_at_ns: u64  [8..16, MonotonicClock]
+    +target_timeline: u64  [16..24]
+    +flags: EventFlags  [24..28]
+    +sticky_err_code: u32  [28..32]
+    --
+    +{static} new_empty(): Self
+    +reset_for_record(&mut self, target_tl: u64, flags: EventFlags, now_ns: u64)
+    +mark_completed(&mut self, completed_at_ns: u64)
+    +set_sticky_error(&mut self, code: u32)
+    +take_sticky_error(&mut self): u32
+    +is_completed(&self): bool
+    +{static} elapsed_ms_between(start, end, start_tok, end_tok): HalResult<f32>
+  }
+
+  class TimelineCursor <<rust, struct, Lock-Free 64b Timeline + FutexWord>> #DBEAFE;line:2563EB {
+    -stream_key: StreamKey
+    -next_ticket: pal::CacheLinePadded<AtomicU64>  [init 1]
+    -completed: pal::CacheLinePadded<AtomicU64>  [init 0]
+    -wake_futex: pal::CacheLinePadded<pal::FutexWord>
+    -waiter_count: AtomicU32
+    -sticky_error: AtomicU32
+    --
+    +{static} new(stream_key: StreamKey): Self
+    +stream_key(&self): StreamKey
+    +allocate_ticket(&self): u64 | last_issued(&self): u64
+    +completed_value(&self): u64
+    +is_reached(&self, target: u64): bool  [single Acquire load]
+    +advance(&self, value: u64): u64  [0 syscalls if waiters == 0]
+    +wait_until(&self, target: u64, timeout_ns: Option<u64>): HalResult<()>
+    +record_sticky_error(&self, code: u32) | take_sticky_error(&self): u32
+  }
+
+  class "DeferredEntry<T: Send + 'static>" as DeferredEntry <<rust, struct, Fence-Gated Resource>> #DBEAFE;line:2563EB {
+    +token: HalEventToken  [24B completion fence]
+    +payload: T  [DeferredCpuBuf / VMM chunk / ExternalDeleter]
+    +byte_len: usize
+    +enqueued_at_ns: u64  [pal::MonotonicClock::now_ns]
+    --
+    +{static} new(token: HalEventToken, payload: T, byte_len: usize): Self
+    +{static} new_at(token: HalEventToken, payload: T, byte_len: usize, ts: u64): Self
+    +into_payload(self): T
+  }
+
+  enum EventSlotState <<rust, enum, repr(u8), 1B, Copy>> #F5F3FF;line:7C3AED {
+    Free = 0
+    Acquired = 1
+    Recorded = 2
+    Signaled = 3
+    Poisoned = 4
+    --
+    +{static} from_u8(v: u8): Option<Self>
+    +is_reclaimable(self): bool  [Free | Signaled]
+    +is_in_flight(self): bool  [Acquired | Recorded]
+  }
+
+  class EventFlags <<rust, value, repr(transparent), 4B, align(4), Copy>> #DBEAFE;line:2563EB {
+    +0: u32
+    --
+    +{static} DEFAULT: Self = Self(0)
+    +{static} DISABLE_TIMING: u32 = 1 << 0
+    +{static} ENABLE_TIMING: u32 = 1 << 1
+    +{static} BLOCKING_SYNC: u32 = 1 << 2
+    +{static} INTERPROCESS: u32 = 1 << 3
+    +timing_enabled(self): bool
+    +is_blocking_sync(self): bool
+    +is_interprocess(self): bool
+    +with_timing(self): Self
+    +validate(self): HalResult<()>
+  }
+
+  class SyncReclaimStats <<rust, value, repr(C), EXACT 64B, align(8), Copy>> #DBEAFE;line:2563EB {
+    +enqueued_total: u64  [0..8]
+    +reclaimed_total: u64  [8..16]
+    +pending_bytes: u64  [16..24, limbo_bytes]
+    +peak_pending_bytes: u64  [24..32]
+    +drain_calls_total: u64  [32..40]
+    +sticky_errors_cleared: u64  [40..48]
+    +pending_count: u32  [48..52]
+    +events_in_use: u32  [52..56]
+    +events_capacity: u32  [56..60]
+    +_reserved: u32  [60..64]
+    --
+    +{static} zeroed(): Self
+    +merge(self, other: Self): Self
+    +limbo_bytes(self): u64
+    +event_pool_utilization(self): f32
+  }
+
+  note bottom of DeferredEntry
+    **Aliases, P3-R11 Zero-UAF Callbacks & Out-of-Lock Drain Contract**
+    • **Non-Nominal Aliases (0 extra types)**:
+      ""pub type CpuEventPool = EventPool<CpuEventSlot>;"" (reconciles 043 & 046)
+      ""pub type DeviceDeferredFreeQueue<T> = PerStreamDeferredQueue<T>;""
+    • **D1 & P3-R11 Ownership**: ""EventFlags"" is canonically owned here and
+      re-exported in ""051"". ""EventPool<&#83;: Send + Sync + 'static>"" natively hosts
+      ""EventPool<Arc<PjrtEventSlot>>"" (062) & ""EventPool<Arc<OotEventSlot>>"" (064)
+      for zero-UAF C-ABI callbacks via ""Arc::into_raw"".
+    • **Out-of-Lock ""drain_ready_with""**: copies 24B ""head_token"", drops ""Mutex""
+      BEFORE ""query_fn"", re-locks only to pop ready entries, drops ""Mutex"" BEFORE
+      ""reclaim_fn"" (""allocator_lock_held_on_query == false"", 0 re-entrant Drop deadlocks).
+  end note
+}
+
+class "051::core::types\nDeviceHandle (8B) | StreamId (4B) | StreamKey (24B)\nHalEventToken (24B, 0-pad) | HalResult<T>\n(re-exports 053::sync::EventFlags)" as EXT_051 <<external, 051::core>> #F8FAFC;line:64748B
+class "PAL Primitives (038 / 039 / 042)\nCacheLinePadded<T> (64B x86 / 128B Apple)\nFutexWord | MonotonicClock | ForkEpochStamp" as EXT_PAL <<external, synop-hal::pal>> #F8FAFC;line:64748B
+class "Driver & L1 Consumers (043/046 · 057–064 · 081)\n043/046 CpuEventPool | 062 EventPool<Arc<PjrtEventSlot>>\n064 EventPool<Arc<OotEventSlot>> | 081 [AutoStreamUseSlot; 4]" as EXT_CONSUMERS <<external, HAL + L1 081>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+EventPool o-- CpuEventSlot : "CpuEventPool alias"
+EventPool *-- EventSlotState : "slot_states (SoA)"
+EventPool ..> EventFlags : "slot_flags / acquire()"
+CpuEventSlot *-- EventFlags : "flags [24..28]"
+
+PerStreamDeferredQueue ..> TimelineCursor : "completed_tl fast-path"
+PerStreamDeferredQueue *-- DeferredEntry : "HoL-free FIFO\nVecDeque<Entry<T>>"
+PerStreamDeferredQueue ..> SyncReclaimStats : "stats_snapshot()"
+
+' Balanced 3-Column x 3-Row Grid Layout Hints
+EventPool -[hidden]right-> PerStreamDeferredQueue
+PerStreamDeferredQueue -[hidden]right-> AutoStreamUseSlot
+
+EventPool -[hidden]down-> CpuEventSlot
+CpuEventSlot -[hidden]right-> TimelineCursor
+TimelineCursor -[hidden]right-> DeferredEntry
+
+CpuEventSlot -[hidden]down-> EventSlotState
+EventSlotState -[hidden]right-> EventFlags
+EventFlags -[hidden]right-> SyncReclaimStats
+
+' External Relationships (strictly downward to bottom tier)
+EventSlotState -[hidden]down-> EXT_051
+EventFlags -[hidden]down-> EXT_PAL
+SyncReclaimStats -[hidden]down-> EXT_CONSUMERS
+EXT_051 -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> EXT_CONSUMERS
+
+EventPool ..> EXT_051 : "HalEventToken (24B)\n(gen << 16) | idx"
+EventPool ..> EXT_PAL : "CacheLinePadded /\nForkEpochStamp"
+TimelineCursor ..> EXT_051 : "StreamKey (24B)"
+TimelineCursor ..> EXT_PAL : "FutexWord / MonotonicClock\n(0% busy-poll)"
+DeferredEntry ..> EXT_051 : "HalEventToken (24B)"
+AutoStreamUseSlot ..> EXT_051 : "StreamKey +\nOOT DeviceKind"
+EventPool <.. EXT_CONSUMERS : "Arc<Slot> (062/064)\nCpuEventPool (043/046)"
+AutoStreamUseSlot <.. EXT_CONSUMERS : "[Self; 4] = 128B\n(L1 081)"
+
+legend bottom
+  **Class 053 Invariants (crates/synop-hal/src/sync/mod.rs — 9 Concrete Types · SSOT P3-R11 / D1)**
+  • **Double-ABA & Copy-Token Safety**: EventPool<&#83;> packs (slot_gen << 16) | slot_idx into HalEventToken.pool_slot and tracks (slot_streams, slot_timelines) in SoA arrays; post-recycle Copy tokens check stream_completed_tl >= token.timeline_value -> Ok(true), and query_with clears sticky errors under slots[idx] only.
+  • **HoL-Free FIFO & Out-of-Lock Reclamation**: PerStreamDeferredQueue::push maintains timeline monotonicity via rare tail insertion-sort, while drain_ready_with drops Mutex before query_fn and reclaim_fn so allocator locks are never nested with driver queries or Drop callbacks.
+  • **Zero-Alloc Lock-Free Tracking & 0% Idle Wait**: TimelineCursor pairs CacheLinePadded 64b atomics with pal::FutexWord (0 OS syscalls when waiter_count == 0); AutoStreamUseSlot is exact 32B repr(C) (0 AtomicU128, lossless OOT DeviceKind >= 0x8000_0000) forming a 128B [Self; 4] inline array in L1 081.
+endlegend
+
+@enduml

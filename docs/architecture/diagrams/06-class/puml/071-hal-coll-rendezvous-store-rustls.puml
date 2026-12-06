@@ -1,0 +1,215 @@
+@startuml SynOP_Class_071_Hal_Coll_Rendezvous_Store_Rustls
+title SynOP Class 071 — crates/synop-hal/src/coll/rendezvous.rs (Pure-Rust rustls TLS 1.3 mTLS Rendezvous Store, O(1) CAS & Quorum Barrier)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 105
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+package "crates/synop-hal/src/coll/rendezvous.rs (9 Concrete Types · Pure-Rust rustls TLS 1.3 mTLS · 0 OpenSSL · O(1) CAS & Quorum)" #F5F3FF;line:7C3AED {
+
+  ' Row 1: Core Trait + Architecture Note (1 Type + Note)
+  interface RendezvousStore <<rust, trait, Send + Sync, 100% Dyn-Compatible, 0 E0191>> #FCE7F3;line:DB2777 {
+    +get(&self, key: &str): Result<Option<(Vec<u8>, StoreRecordVersion)>, RendezvousError>
+    +set(&self, key: &str, value: &[u8],\n    ttl_ms: Option<u64>): Result<StoreRecordVersion, RendezvousError>
+    +compare_and_swap(&self, key: &str, expected: StoreRecordVersion,\n    new_val: &[u8], ttl_ms: Option<u64>): Result<CasOutcome, RendezvousError>
+    +add_atomic(&self, key: &str, delta: i64): Result<i64, RendezvousError>
+    +wait_keys(&self, keys: &[&str], timeout: Duration): Result<(), RendezvousError>
+    +delete(&self, key: &str): Result<bool, RendezvousError>
+    +barrier_quorum(&self, barrier_key: &str, epoch: CommEpoch,\n    local_rank: u32, expected_world: u32, min_quorum: u32,\n    timeout: Duration): Result<QuorumMembership, RendezvousError>
+  }
+
+  note right of RendezvousStore
+    **Zero-OpenSSL Security & O(1) CAS Architecture**
+    1. **Pure-Rust TLS 1.3 mTLS (GATE-03)**: ""rustls"" over
+       ""std::net::TcpStream/TcpListener"" with ""min_tls_version = 0x0304"",
+       mandatory client certs, 4 MiB frame cap, and bounded
+       ""handshake_workers"" (slow TLS handshakes never stall O(1) CAS).
+    2. **Volatile Secret Zeroization**: Both ""TlsIdentityConfig::drop""
+       (""private_key_pem"") and ""RendezvousEndpoint::drop"" (""cluster_token"")
+       scrub secret memory via volatile writes; ""Debug"" redacts bytes.
+    3. **ABA-Free O(1) CAS & Monotonic TTL**: ""StoreRecordVersion::ABSENT (0)""
+       enables atomic create-if-absent claims; ""next_version"" starts at 1
+       and never wraps; ""pal::MonotonicClock"" drives all TTLs and deadlines.
+  end note
+
+  ' Row 2: Both Concrete Store Implementations (2 Types)
+  class TcpRustlsRendezvousStore <<rust, service, Send + Sync, impl RendezvousStore, TLS 1.3 mTLS>> #FCE7F3;line:DB2777 {
+    -endpoint: RendezvousEndpoint
+    -tls_identity: TlsIdentityConfig
+    -client_tls_cfg: Arc<rustls::ClientConfig>
+    -server_tls_cfg: Option<Arc<rustls::ServerConfig>>
+    -conn: Mutex<Option<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>>
+    -embedded_server_store: Option<Arc<InMemoryRendezvousStore>>
+    -server_shutdown: Arc<AtomicBool>
+    -server_wake: Option<Arc<pal::PalAsyncWaitHandle>>
+    -active_epoch: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    --
+    +{static} connect(endpoint: RendezvousEndpoint,\n    tls: TlsIdentityConfig): Result<Self, RendezvousError>
+    +{static} start_server_and_connect(endpoint: RendezvousEndpoint,\n    tls: TlsIdentityConfig): Result<Self, RendezvousError>
+    +invalidate_epoch(&self, new_epoch: CommEpoch)  [Seq 51 E1 fencing]
+    +shutdown(&self)
+    +get / set / compare_and_swap / add_atomic / wait_keys / delete / barrier_quorum
+  }
+
+  class InMemoryRendezvousStore <<rust, service, Send + Sync, impl RendezvousStore, O(1) CAS>> #FCE7F3;line:DB2777 {
+    -entries: Mutex<HashMap<String, (Vec<u8>, StoreRecordVersion, Option<pal::InstantNs>)>>
+    -barriers: Mutex<HashMap<(String, u64), (Vec<u32>, Option<QuorumMembership>)>>
+    -notify_cv: Condvar  [0-polling wait_keys & barrier_quorum]
+    -next_version: AtomicU64  [starts at 1; global monotonic ABA-free]
+    -min_epoch: AtomicU64
+    --
+    +{static} new(): Self
+    +{static} with_epoch(epoch: CommEpoch): Self
+    +advance_epoch(&self, new_epoch: CommEpoch)
+    +purge_expired_keys(&self): usize  [pal::MonotonicClock::now_ns]
+    +get / set / compare_and_swap / add_atomic / wait_keys / delete / barrier_quorum
+  }
+
+  ' Row 3: TLS Identity, Endpoint & Quorum Membership (3 Types)
+  class TlsIdentityConfig <<rust, struct, Clone, Send + Sync, Zeroized Drop, Redacted Debug>> #DBEAFE;line:2563EB {
+    -cert_chain_pem: Vec<u8>
+    -private_key_pem: Vec<u8>  [volatile-zeroized on Drop]
+    -ca_bundle_pem: Vec<u8>
+    +server_name: String
+    +require_client_auth: bool
+    +min_tls_version: u16  [0x0304 = TLS 1.3]
+    --
+    +{static} new_mtls(cert_pem, key_pem, ca_pem,\n    server_name: String): Result<Self, RendezvousError>
+    +{static} from_pem_files(cert_path, key_path, ca_path,\n    server_name: String): Result<Self, RendezvousError>
+    +validate(&self): Result<(), RendezvousError>
+    +build_rustls_client_config(&self): Result<Arc<rustls::ClientConfig>, RendezvousError>
+    +build_rustls_server_config(&self): Result<Arc<rustls::ServerConfig>, RendezvousError>
+    +drop(&mut self)  [volatile key zeroization]
+  }
+
+  class RendezvousEndpoint <<rust, struct, Clone, Send + Sync, Zeroized Drop, Redacted Debug>> #DBEAFE;line:2563EB {
+    +host: String
+    +port: u16
+    -cluster_token: [u8; 32]  [volatile-zeroized on Drop]
+    +connect_timeout: Duration
+    +io_timeout: Duration
+    +max_frame_bytes: u32  [default 4 MiB]
+    +handshake_workers: u16  [default 4 bounded pool]
+    --
+    +{static} DEFAULT_MAX_FRAME_BYTES: u32 = 4_194_304
+    +{static} new(host: String, port: u16, token: [u8; 32]): Self
+    +validate(&self, is_server: bool): Result<(), RendezvousError>
+    +socket_addr_str(&self): String
+    +cluster_token(&self): &[u8; 32]
+    +drop(&mut self)  [volatile token zeroization]
+  }
+
+  class QuorumMembership <<rust, struct, Clone, Eq, Pure-Rust SHA-256 Digest>> #DBEAFE;line:2563EB {
+    +epoch: CommEpoch
+    +alive_ranks: Vec<u32>  [sorted unique]
+    +evicted_ranks: Vec<u32>  [sorted unique]
+    +quorum_hash: [u8; 32]  [pure-Rust SHA-256]
+    +min_quorum_size: u32
+    +sealed_ns: pal::InstantNs
+    --
+    +{static} compute(epoch: CommEpoch, alive: Vec<u32>,\n    evicted: Vec<u32>, min_quorum: u32): Result<Self, RendezvousError>
+    +contains_rank(&self, rank: u32): bool
+    +is_evicted(&self, rank: u32): bool
+    +verify_hash(&self): bool
+  }
+
+  ' Row 4: Record Version, CAS Outcome & Error Enum (3 Types)
+  class StoreRecordVersion <<rust, value, repr(transparent), Copy, Ord, Hash, Default, 8B>> #E2E8F0;line:475569 {
+    +0: u64
+    --
+    +{static} ABSENT: Self = Self(0)  [create-if-absent CAS sentinel]
+    +raw(self): u64
+    +is_absent(self): bool
+    +checked_next(self): Option<Self>
+  }
+
+  enum CasOutcome <<rust, enum, Clone, Eq, O(1) Atomic CAS Result>> #EDE9FE;line:7C3AED {
+    {field} Swapped { new_version: StoreRecordVersion }
+    {field} Mismatch { current_version: StoreRecordVersion,\n        current_value: Option<Vec<u8>> }
+    --
+    +is_swapped(&self): bool
+    +new_version(&self): Option<StoreRecordVersion>
+    +current_version(&self): StoreRecordVersion
+  }
+
+  enum RendezvousError <<rust, enum, Error, Send + Sync, Into HalError>> #FEE2E2;line:DC2626 {
+    InvalidEndpoint
+    InvalidTlsConfig
+    TlsHandshakeFailed
+    ClusterAuthRejected
+    ConnectionFailed
+    FrameTooLarge
+    ProtocolError
+    TimedOut
+    {field} EpochFenced { requested: CommEpoch, active: CommEpoch }
+    QuorumNotMet
+    QuorumIntegrityFailed
+    AtomicParseError
+    VersionOverflow
+    StoreClosed
+    ForkedChildInvalid
+    --
+    +into_hal_error(self): HalError
+  }
+}
+
+class "Pure-Rust Crypto & Network Stack (0 OpenSSL, GATE-02/03)\nrustls::{ClientConfig, ServerConfig, ClientConnection, StreamOwned}\nstd::net::{TcpStream, TcpListener} | Pure-Rust SHA-256 Digest" as EXT_RUSTLS_STD <<external, rustls + std>> #F8FAFC;line:64748B
+class "HAL Collective & PAL Contracts (041..042 / 051 / 065 / 069)\n065::CommEpoch + CollectiveDriver::reconfigure | 069::SymmetricMemoryService (CuMemFabric64)\n051::HalError | 041::PalAsyncWaitHandle | 042::MonotonicClock + InstantNs + ForkEpochStamp" as EXT_COLL_PAL <<external, PAL + 051/065/069>> #F8FAFC;line:64748B
+
+' Internal Relationships
+TcpRustlsRendezvousStore ..|> RendezvousStore : "implements"
+InMemoryRendezvousStore ..|> RendezvousStore : "implements"
+TcpRustlsRendezvousStore o-- InMemoryRendezvousStore : "Option<embedded server>"
+
+TcpRustlsRendezvousStore *-- TlsIdentityConfig : "TLS 1.3 mTLS"
+TcpRustlsRendezvousStore *-- RendezvousEndpoint : "endpoint (4 MiB cap)"
+InMemoryRendezvousStore o-- QuorumMembership : "sealed barriers"
+InMemoryRendezvousStore *-- StoreRecordVersion : "entries version"
+
+InMemoryRendezvousStore ..> CasOutcome : "compare_and_swap()"
+TcpRustlsRendezvousStore ..> RendezvousError : "Err(RendezvousError)"
+InMemoryRendezvousStore ..> RendezvousError : "Err(RendezvousError)"
+CasOutcome *-left- StoreRecordVersion : "new / current"
+
+' External Relationships
+TlsIdentityConfig ..> EXT_RUSTLS_STD : "builds rustls\nClient/ServerConfig"
+TcpRustlsRendezvousStore ..> EXT_RUSTLS_STD : "StreamOwned<TcpStream>\n(TLS 1.3 mTLS)"
+QuorumMembership ..> EXT_RUSTLS_STD : "pure-Rust SHA-256\nquorum_hash"
+TcpRustlsRendezvousStore ..> EXT_COLL_PAL : "042::MonotonicClock\nForkEpochStamp | 065"
+InMemoryRendezvousStore ..> EXT_COLL_PAL : "042::MonotonicClock\n065::CommEpoch"
+RendezvousError ..> EXT_COLL_PAL : "Into HalError (051)"
+
+' Balanced 4-Row Grid Layout (< 2800px wide)
+RendezvousStore -[hidden]down-> TcpRustlsRendezvousStore
+TcpRustlsRendezvousStore -[hidden]right-> InMemoryRendezvousStore
+TcpRustlsRendezvousStore -[hidden]down-> TlsIdentityConfig
+TlsIdentityConfig -[hidden]right-> QuorumMembership
+QuorumMembership -[hidden]right-> RendezvousEndpoint
+TlsIdentityConfig -[hidden]down-> StoreRecordVersion
+QuorumMembership -[hidden]down-> CasOutcome
+RendezvousEndpoint -[hidden]down-> RendezvousError
+StoreRecordVersion -[hidden]right-> CasOutcome
+CasOutcome -[hidden]right-> RendezvousError
+StoreRecordVersion -[hidden]down-> EXT_RUSTLS_STD
+RendezvousError -[hidden]down-> EXT_COLL_PAL
+EXT_RUSTLS_STD -[hidden]right-> EXT_COLL_PAL
+
+legend bottom
+  **Class 071 Invariants (crates/synop-hal/src/coll/rendezvous.rs — 9 Concrete Types · Pure-Rust rustls TLS 1.3 mTLS & O(1) CAS)**
+  • **Zero OpenSSL & Zero Platform Cfg (GATE-02 / GATE-03)**: TcpRustlsRendezvousStore runs pure-Rust rustls TLS 1.3 mTLS over std::net TCP with 0 libopenssl links
+    and 0 #[cfg(target_os)]; QuorumMembership computes pure-Rust SHA-256 over sorted disjoint alive/evicted rank sets.
+  • **Bounded Handshakes, Secret Zeroization & Epoch Fencing**: Accept loop offloads TLS handshakes to bounded handshake_workers (default 4) with 4 MiB max_frame_bytes;
+    Drop volatile-zeroizes private_key_pem and cluster_token; invalidate_epoch() + ForkEpochStamp prevent stale bootstrap replay (Seq 51 E1).
+  • **Dyn-Compatible O(1) Store (0 E0191)**: RendezvousStore decouples 065::reconfigure, 067::NCCL unique-ID exchange, and 069::CuMemFabric64 Stage-2 exchange behind
+    one trait backed by TcpRustlsRendezvousStore or lock-minimal InMemoryRendezvousStore (Condvar wait_keys/barrier_quorum, 0 polling).
+endlegend
+
+@enduml

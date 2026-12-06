@@ -1,11 +1,11 @@
 # 06. Class Diagrams (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint — v1.3)
 
-> **Status**: **50 / 206 Complete (Part 1 `001`–`036` & Part 2 `037`–`050` 100% Complete & Visually Verified · Legacy `01-dtype-and-quantization` Retired · Next: Part 3 `051`–`071`)**
+> **Status**: **71 / 206 Complete (Parts 1–3 `001`–`071` 100% Complete & Visually Verified · Foundation + Full L0 `synop-hal` 100% Complete · Next: Part 4 `072`–`091`)**
 > **상세 명세**: [10-class-architecture.md](../../10-class-architecture.md)
 
 각 클래스 다이어그램은 **1장 = 1개 구체 소스 모듈(`crates/*/src/*.rs` · `bindings/*` · `xtask/src/*`, 6~11개 구체 타입)** 원칙으로 설계하며, 파트 단위 병렬 코드 수준 시그니처 검토·교차 충돌 해소 후 병렬 작성·Kroki PNG 렌더링(`< 4096px`)·전수 시각 검수로 완성한다.
 
-## Completed Atomic Class Diagrams (`50 / 206`)
+## Completed Atomic Class Diagrams (`71 / 206`)
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 | # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
@@ -65,18 +65,43 @@
 | **049** | `crates/synop-hal/src/cpu/blis.rs` | [puml](puml/049-cpu-blis-gemm-2d-attention-and-fused-dequant.puml) | [png](rendered/049-cpu-blis-gemm-2d-attention-and-fused-dequant.png) | 11 | 5-루프 `BlisGemmEngine` · L2 `B_pack` 온더플라이 `FusedDequantPacker` · `CpuScaledGemmRunner` · 128B `OnlineSoftmaxTileState` 2D `CpuTiledAttention2D` |
 | **050** | `crates/synop-hal/src/cpu/kernels.rs` | [puml](puml/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.puml) | [png](rendered/050-cpu-domain-kernels-fft-spike-spmm-deform-sort.png) | 9 | 7종 1급 도메인 커널(Stockham FFT · Add-Only SpikeMatMul · Degree `gSpMM`/`gSDDMM` · Zero-`im2col` Deform · ScanSort · 3-모드 TemporalScan · RaggedEmbed) |
 
+### Part 3 — L0 HAL Part 2: Core, 7 Independent Drivers & Collective (`051`–`071`, 21장 · 200타입 — ✅ 100% Complete)
+| # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
+| :---: | :--- | :---: | :---: | :---: | :--- |
+| **051** | `crates/synop-hal/src/core/types.rs` | [puml](puml/051-hal-core-ids-caps-error.puml) | [png](rendered/051-hal-core-ids-caps-error.png) | 10 | 정확 24B 0-pad `HalEventToken` · 24B `StreamKey` · `DeviceCapabilitiesTable`(88B 내장) · `HalError`(`TransportAborted{peer_id:u32}`) |
+| **052** | `crates/synop-hal/src/core/device.rs` | [puml](puml/052-hal-core-device-traits.puml) | [png](rendered/052-hal-core-device-traits.png) | 10 | 4종 dyn-compatible 코어 트레이트(0 `E0191`) · `HardwareDevice` 10개 `*Capability`/`StreamMemOrderBackend` 훅 · `DeviceBufRef`/`DeviceBufMut` |
+| **053** | `crates/synop-hal/src/sync/mod.rs` | [puml](puml/053-hal-sync-event-pool-and-deferred-queue.puml) | [png](rendered/053-hal-sync-event-pool-and-deferred-queue.png) | 9 | `EventFlags` · 이중 ABA 방어 `EventPool<S>`(`Arc<Slot>` 콜백) · 락 밖 회수 `PerStreamDeferredQueue<T>` · 32B 락프리 `AutoStreamUseSlot` |
+| **054** | `crates/synop-hal/src/registry/probe.rs` | [puml](puml/054-hal-registry-probe-and-versioned-loader.puml) | [png](rendered/054-hal-registry-probe-and-versioned-loader.png) | 8 | `OnceLock` 이기종 `DeviceRegistry` · `VersionedDriverLoader`(RFC 1857) · 40B `AbiVersionGate` · 락 밖 해제 `DriverRegistrationGuard` |
+| **055** | `crates/synop-hal/src/registry/capabilities.rs` | [puml](puml/055-hal-registry-vmm-graph-uma-capabilities.puml) | [png](rendered/055-hal-registry-vmm-graph-uma-capabilities.png) | 11 | `VmmCapability`(+5 멀티캐스트 훅) · 컴파일 타임 LIFO 2× RAII `GraphCaptureGuard`→`GraphPoolGuard` · `GraphExecInstance` · 4-티어 `UmaZeroCopyCapability` |
+| **056** | `crates/synop-hal/src/registry/services.rs` | [puml](puml/056-hal-registry-blas-fft-domain-services.puml) | [png](rendered/056-hal-registry-blas-fft-domain-services.png) | 9 | 6종 dyn-compatible 도메인 서비스(`Blas`/`Fft`/`Sdpa`/`SparseGraph`/`ScanSort`/`DomainKernel`) · `ServiceFallbackReason`(무음 FP32 역양자화 금지) |
+| **057** | `crates/synop-hal/src/accel/cuda/driver.rs` | [puml](puml/057-hal-accel-cuda-driver-and-vtable.puml) | [png](rendered/057-hal-accel-cuda-driver-and-vtable.png) | 8 | `cuGetProcAddress_v2` ABI 핀닝 `_lib` LAST · 1-사이클 TLS `CudaPrimaryContext` · Hopper TMA 이중 엔트리 · `StreamMemOrderBackend` |
+| **058** | `crates/synop-hal/src/accel/cuda/services.rs` | [puml](puml/058-hal-accel-cuda-vmm-graph-blas-fft-services.puml) | [png](rendered/058-hal-accel-cuda-vmm-graph-blas-fft-services.png) | 11 | `CudaVmmService`(MNNVL+멀티캐스트) · `CudaGraphService` · 32 MiB 슬랩+정수 LRU `CublasLtHandlePool`/`CudaBlasService` · 동적 `Cufft` · `CudaGreenContextCarveout` |
+| **059** | `crates/synop-hal/src/accel/rocm/mod.rs` | [puml](puml/059-hal-accel-rocm-hip-driver.puml) | [png](rendered/059-hal-accel-rocm-hip-driver.png) | 11 | `HipApiVTable`/`HipBlasLtApiVTable`(`_lib` LAST, 직접 `HalError`) · 1-사이클 TLS `HipDeviceContext`(CDNA3/4 FP8) · `RocmVmm`/`RocmGraph`/`RocmBlas` |
+| **060** | `crates/synop-hal/src/accel/metal/mod.rs` | [puml](puml/060-hal-accel-metal-uma-driver.puml) | [png](rendered/060-hal-accel-metal-uma-driver.png) | 10 | `build.rs` 스텁 0-`#[cfg]` `MetalFrameworkBridge` · `commitAndContinue(16)`/`CB<=32` · 순수 Rust `Arc` SSOT `MetalBuffer` · 3단 AOT `Metallib3TierCache` |
+| **061** | `crates/synop-hal/src/accel/vulkan/mod.rs` | [puml](puml/061-hal-accel-vulkan-portable-driver.puml) | [png](rendered/061-hal-accel-vulkan-portable-driver.png) | 11 | 1:1 `VkInstance` · Vulkan 1.2+ `VulkanTimelineSemaphore`(0 `vkDeviceWaitIdle`) · BDA/CoopMatrix · 4-프레임 `VulkanDescriptorPoolRing` · 64 MiB `VulkanStagingBelt` |
+| **062** | `crates/synop-hal/src/accel/tpu/mod.rs` | [puml](puml/062-hal-accel-tpu-pjrt-driver.puml) | [png](rendered/062-hal-accel-tpu-pjrt-driver.png) | 8 | `PjrtCApiVTable`(`_lib` LAST) · `PjrtClientHandle`(4D 칩·ICI 토러스) · `EventPool<Arc<PjrtEventSlot>>`(`catch_unwind`+`PalAsyncWaitHandle` 0 폴링) |
+| **063** | `crates/synop-hal/src/accel/npu/mod.rs` | [puml](puml/063-hal-accel-npu-directml-ane-driver.puml) | [png](rendered/063-hal-accel-npu-directml-ane-driver.png) | 9 | DirectML D3D12 · Apple ANE `IOSurface` · 인라인 OpenVINO 동적 프로브 · `NpuFenceTimeline`(`ID3D12Fence`+`PalAsyncWaitHandle`) · 정적 INT8/FP8/INT4 |
+| **064** | `crates/synop-hal/src/accel/oot/mod.rs` | [puml](puml/064-hal-accel-oot-neuromorphic-driver.puml) | [png](rendered/064-hal-accel-oot-neuromorphic-driver.png) | 9 | `ExplicitAbsPathOnly` 160B `OotPluginAbiHeader` · 184B+8B `OotPluginApiVTable` · 16B `NeuromorphicEventPacket`(`BitPackedWord` CTZ 브리지) |
+| **065** | `crates/synop-hal/src/coll/driver.rs` | [puml](puml/065-hal-coll-core-driver-and-reconfigure.puml) | [png](rendered/065-hal-coll-core-driver-and-reconfigure.png) | 9 | `CollectiveDriver`(구체 `SymmetricMemoryService`/`RdmaTransport` 노출, `018::ReduceCommOp`) · 선형 `CollectiveAsyncToken`(GPU `start_event` 30s) · `ReconfigurePlan` |
+| **066** | `crates/synop-hal/src/coll/flight.rs` | [puml](puml/066-hal-coll-handle-lease-flight-ring-swar.puml) | [png](rendered/066-hal-coll-handle-lease-flight-ring-swar.png) | 9 | 정확 88B `CollectiveFlightRecord`(`peer_rank_valid`, `11×AtomicU64` 시클락 링) · 60b FFI 핀 `CollectiveHandleLease` · 0.0ms `SwarNanScanner` |
+| **067** | `crates/synop-hal/src/coll/nccl.rs` | [puml](puml/067-hal-coll-nccl-rccl-plugin.puml) | [png](rendered/067-hal-coll-nccl-rccl-plugin.png) | 9 | 0-`api_mutex_` `NcclCAbi` DI · `NcclApiVTable`(`_lib` LAST) · `blocking=false` ~5ns `RwLock<Arc>` `NcclCollectiveDriver` · 1회 `abort_once` |
+| **068** | `crates/synop-hal/src/coll/pjrt_gloo.rs` | [puml](puml/068-hal-coll-pjrt-ici-and-gloo-plugins.puml) | [png](rendered/068-hal-coll-pjrt-ici-and-gloo-plugins.png) | 9 | `PjrtIciDriver`(ICI/DCN StableHLO 캐시) · 순수 Rust 0-C++ `GlooCollectiveDriver`(Ring/Rabenseifner + `SingleRankNoop` 0-소켓 패스트패스) |
+| **069** | `crates/synop-hal/src/coll/symmetric.rs` | [puml](puml/069-hal-coll-symmetric-memory-and-multicast.puml) | [png](rendered/069-hal-coll-symmetric-memory-and-multicast.png) | 10 | 64B `SymmetricRegionLayout`(`data_offset>=128`) · 128B `SystemScopeSignalPad` · 4단계 `MulticastSetupStage` · `VmmCapability` 무-`accel` 의존 |
+| **070** | `crates/synop-hal/src/coll/rdma.rs` | [puml](puml/070-hal-coll-rdma-transport-and-arm64-bridge.puml) | [png](rendered/070-hal-coll-rdma-transport-and-arm64-bridge.png) | 11 | `StreamMemOrderBackend` 5메서드 DIP · 96B `RdmaAccessGrant`(와이어 `ttl_ns` NTP 면역) · `TransportAborted` 0B 리스 회수 · `ibv_ack_cq_events` 선행 플러시 |
+| **071** | `crates/synop-hal/src/coll/rendezvous.rs` | [puml](puml/071-hal-coll-rendezvous-store-rustls.puml) | [png](rendered/071-hal-coll-rendezvous-store-rustls.png) | 9 | 순수 Rust `rustls` TLS 1.3 mTLS(0 OpenSSL) · 키 제로화 · O(1) CAS `InMemory`/`TcpRustlsRendezvousStore` · SHA-256 `QuorumMembership` |
+
 ## Remaining Legacy Baseline View (1 View Pending Decomposition into Part 8)
 
 | 파일 | PlantUML | PNG | 승계 대상 |
 | :--- | :---: | :---: | :--- |
 | `02-inspect-platform-class` | [puml](puml/02-inspect-platform-class.puml) | [png](rendered/02-inspect-platform-class.png) | Part 8 `142`–`154` (`synop-inspect` 13종)로 정밀 승격 교체 예정 |
 
-## 10-Part Master Class Roadmap (`001`–`206`, 1,872 Concrete Types)
+## 10-Part Master Class Roadmap (`001`–`206`, 1,874 Concrete Types)
 
 - **Part 1 (`001`–`036`, 36장 · 305타입)**: Foundation (`synop-dtype`, `synop-opschema` 코어 + 14연산 도메인, `synop-opschema-macros`, `xtask/codegen` 4-언어 이미터) — **✅ `36/36` 완료 (100%)**
 - **Part 2 (`037`–`050`, 14장 · 131타입)**: L0 HAL Part 1 (`synop-hal::pal` 3-OS 방화벽 + `synop-hal::cpu` 1급 병렬 CPU) — **✅ `14/14` 완료 (100%)**
-- **Part 3 (`051`–`071`, 21장 · 198타입)**: L0 HAL Part 2 (`synop-hal::{core, sync, registry}` + 7개 독립 드라이버 + `coll` 집합/Symmetric/RDMA/Rendezvous) — *다음 예정*
-- **Part 4 (`072`–`091`, 20장 · 191타입)**: L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`)
+- **Part 3 (`051`–`071`, 21장 · 200타입)**: L0 HAL Part 2 (`synop-hal::{core, sync, registry}` + 7개 독립 드라이버 + `coll` 집합/Symmetric/RDMA/Rendezvous) — **✅ `21/21` 완료 (100%)**
+- **Part 4 (`072`–`091`, 20장 · 191타입)**: L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) — *다음 예정*
 - **Part 5 (`092`–`105`, 14장 · 129타입)**: L2 Tensor (`synop-tensor` 독립 텐서·팩토리·인덱싱·BLAS·Linalg·Sparse·등변·FFT)
 - **Part 6 (`106`–`121`, 16장 · 166타입)**: L3a NN Modules & State (`synop-nn::{state, module}` 전 레이어군·손실함수)
 - **Part 7 (`122`–`141`, 20장 · 188타입)**: L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}` + 7타깃 백엔드 코드젠 이미터)

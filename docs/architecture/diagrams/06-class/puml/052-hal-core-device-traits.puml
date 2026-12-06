@@ -1,0 +1,251 @@
+@startuml SynOP_Class_052_Hal_Core_Device_Traits
+title SynOP Class 052 — crates/synop-hal/src/core/device.rs (Dyn-Compatible Device Traits, 10 Extension Hooks & Zero-Alloc Launch/Copy ABI)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-hal/src/core/device.rs (10 Concrete Types · 0 E0191 / 0 E0038 · P3-R1/R2/R3 SSOT)" #EEF2FF;line:4F46E5 {
+
+  interface HardwareDevice <<rust, trait, dyn-compatible, Send + Sync + 'static>> #E0E7FF;line:4F46E5 {
+    .. 13 Core Methods (0 Assoc Types · 0 Generic Methods) ..
+    +handle(&self): DeviceHandle
+    +capabilities(&self): &DeviceCapabilitiesTable
+    +allocate(&self, bytes: usize, align: usize, hint: AllocHint): HalResult<Box<dyn DeviceBuffer>>
+    +create_stream(&self, prio: StreamPriority, lease: StreamLeaseKind, part: Option<PartitionId>): HalResult<Arc<dyn ExecutionStream>>
+    +record_event(&self, stream: &dyn ExecutionStream, flags: EventFlags): HalResult<HalEventToken>
+    +query_event(&self, token: &HalEventToken): HalResult<bool>
+    +wait_event(&self, stream: &dyn ExecutionStream, token: &HalEventToken): HalResult<()>
+    +elapsed_ms(&self, start: &HalEventToken, end: &HalEventToken): HalResult<f32>
+    +compile_kernel(&self, spec: &KernelSpec<'_>): HalResult<Box<dyn CompiledKernel>>
+    +launch(&self, stream: &dyn ExecutionStream, kernel: &dyn CompiledKernel, args: &KernelArgs<'_>, ctx: &ExecutionContext): HalResult<()>
+    +copy_async(&self, stream: &dyn ExecutionStream, src: CopyEndpoint<'_>, dst: CopyEndpoint<'_>, bytes: usize): HalResult<()>
+    +synchronize(&self, stream: &dyn ExecutionStream): HalResult<()>
+    +shutdown(&self): HalResult<()>
+    .. 10 Default-{ None } Extension Hooks (P3-R1 & P3-R2 Unified *Capability) ..
+    +as_vmm(&self): Option<&#38;dyn VmmCapability>  [default: None · 055]
+    +as_graph(&self): Option<&#38;dyn GraphCaptureCapability>  [default: None · 055]
+    +as_uma(&self): Option<&#38;dyn UmaZeroCopyCapability>  [default: None · 055]
+    +as_blas(&self): Option<&#38;dyn BlasCapability>  [default: None · 056]
+    +as_fft(&self): Option<&#38;dyn FftCapability>  [default: None · 056]
+    +as_sdpa(&self): Option<&#38;dyn SdpaCapability>  [default: None · 056]
+    +as_sparse_graph(&self): Option<&#38;dyn SparseGraphCapability>  [default: None · 056]
+    +as_scan_sort(&self): Option<&#38;dyn ScanSortCapability>  [default: None · 056]
+    +as_domain_kernels(&self): Option<&#38;dyn DomainKernelCapability>  [default: None · 056]
+    +as_mem_order(&self): Option<&#38;dyn StreamMemOrderBackend>  [default: None · 070 DIP]
+    .. Auto-Coherent 10-Bit Summary ..
+    +supported_extensions(&self): DeviceExtensionSet
+  }
+
+  class DeviceExtensionSet <<rust, value, repr(transparent), 4B, align(4), Copy>> #DBEAFE;line:2563EB {
+    +0: u32
+    --
+    +{static} EMPTY: Self = Self(0)
+    +{static} VMM: u32 = 1 << 0
+    +{static} GRAPH_CAPTURE: u32 = 1 << 1
+    +{static} UMA: u32 = 1 << 2
+    +{static} BLAS: u32 = 1 << 3
+    +{static} FFT: u32 = 1 << 4
+    +{static} SDPA: u32 = 1 << 5
+    +{static} SPARSE_GRAPH: u32 = 1 << 6
+    +{static} SCAN_SORT: u32 = 1 << 7
+    +{static} DOMAIN_KERNELS: u32 = 1 << 8
+    +{static} MEM_ORDER: u32 = 1 << 9
+    +{static} from_bits(bits: u32): Self | bits(self): u32
+    +contains(self, flag: u32): bool | union(self, other: Self): Self
+    +{static} from_caps(caps: &DeviceCapabilitiesTable): Self
+    +has_vmm / has_graph / has_uma / has_blas / has_fft(self): bool
+    +has_sdpa / has_sparse_graph / has_scan_sort(self): bool
+    +has_domain_kernels / has_mem_order(self): bool
+  }
+
+  enum "CopyEndpoint<'a>" as CopyEndpoint <<rust, enum, Copy, Zero-Alloc DMA Endpoint>> #F5F3FF;line:7C3AED {
+    {field} DeviceBuf { buf: &'a dyn DeviceBuffer, offset_bytes: usize }
+    {field} DeviceRawPtr { device: DeviceHandle, ptr: usize }
+    {field} HostReadPtr { ptr: *const u8, is_pinned: bool }
+    {field} HostWritePtr { ptr: *mut u8, is_pinned: bool }
+    --
+    +{static} device_buf(buf: &'a dyn DeviceBuffer, offset_bytes: usize): Self
+    +{static} unsafe device_raw(device: DeviceHandle, ptr: usize): Self
+    +{static} host_slice(slice: &'a [u8], is_pinned: bool): Self
+    +{static} host_slice_mut(slice: &'a mut [u8], is_pinned: bool): Self
+    +{static} unsafe host_read_ptr(ptr: *const u8, is_pinned: bool): Self
+    +{static} unsafe host_write_ptr(ptr: *mut u8, is_pinned: bool): Self
+    +device_handle(&self): Option<DeviceHandle>
+    +is_host(&self): bool | is_pinned_host(&self): bool
+    +validate_bounds(&self, bytes: usize): HalResult<()>
+    +{static} classify_copy(src: &Self, dst: &Self): MemoryCopyKind
+  }
+
+  class "KernelArgs<'a>" as KernelArgs <<rust, struct, Copy, Zero-Alloc Launch Packet>> #DBEAFE;line:2563EB {
+    +grid: LaunchGrid
+    +buffers: &'a [&'a dyn DeviceBuffer]
+    +scalars_u64: &'a [u64]  [matches 046 SmallVec]
+    +push_constants: &'a [u8]  [Vulkan/Metal align 16 ABI]
+    +total_elems: usize  [046 CPU Roofline count]
+    --
+    +{static} new(grid: LaunchGrid, buffers, scalars_u64): Self
+    +with_push_constants(self, pc: &'a [u8]): Self
+    +with_total_elems(self, elems: usize): Self
+    +total_arg_count(&self): usize
+    +validate_against(&self, dev: DeviceHandle, max_args: u8, max_push: u32): HalResult<()>
+  }
+
+  class "KernelSpec<'a>" as KernelSpec <<rust, struct, Copy, Zero-Alloc Artifact>> #DBEAFE;line:2563EB {
+    +name: &'a str
+    +entry_point: &'a str
+    +fallback_entry_point: Option<&#38;'a str>  [Hopper non-TMA]
+    +target_kind: DeviceKind
+    +format_tag: u8  [FMT_* 0..=10]
+    +max_args: u8
+    +required_arch_code: u32
+    +binary: &'a [u8]
+    +push_const_bytes: u16
+    +compile_flags: u32
+    --
+    +{static} FMT_CPU_STATIC_FN(0) | FMT_CPU_JIT_WX(1)
+    +{static} FMT_CUDA_PTX(2) | FMT_CUDA_CUBIN(3) | FMT_ROCM_HSACO(4)
+    +{static} FMT_METAL_LIB(5) | FMT_METAL_MSL(6) | FMT_VULKAN_SPIRV(7)
+    +{static} FMT_TPU_STABLEHLO(8) | FMT_NPU_SUBGRAPH(9) | FMT_OOT_CUSTOM(10)
+    +{static} new(name, entry, target_kind, format_tag, binary): Self
+    +with_fallback_entry(self, entry: &'a str): Self
+    +with_max_args(self, n: u8) / with_push_const_bytes(self, n: u16): Self
+    +validate(&self): HalResult<()>
+  }
+
+  enum MemoryCopyKind <<rust, enum, repr(u8), 1B, Copy>> #F5F3FF;line:7C3AED {
+    HostToHost = 0
+    HostToDevice = 1
+    DeviceToHost = 2
+    DeviceToDevice = 3
+    PeerToPeer = 4
+    --
+    +involves_host(self): bool
+    +is_cross_device(self): bool
+  }
+
+  interface DeviceBuffer <<rust, trait, dyn-compatible, Any + Send + Sync + 'static>> #E0E7FF;line:4F46E5 {
+    +device(&self): DeviceHandle
+    +byte_len(&self): usize
+    +align(&self): usize
+    +raw_ptr(&self): usize
+    +as_host_slice(&self): Option<&#38;[u8]>
+    +as_host_slice_mut(&mut self): Option<&#38;mut [u8]>
+    +as_any(&self): &dyn Any
+    .. Inherent impl dyn DeviceBuffer ..
+    +downcast_ref<T: DeviceBuffer>(&self): Option<&#38;T>
+    +is_empty(&self): bool
+    +is_host_accessible(&self): bool
+  }
+
+  class LaunchGrid <<rust, value, repr(C), EXACT 36B, align(4), Copy>> #DBEAFE;line:2563EB {
+    +grid: [u32; 3]  [0..12]
+    +block: [u32; 3]  [12..24]
+    +shared_mem_bytes: u32  [24..28]
+    +cluster_dims: [u16; 3]  [28..34]
+    +flags: u16  [34..36]
+    --
+    +{static} FLAG_COOPERATIVE: u16 = 1 << 0
+    +{static} FLAG_USE_NON_TMA_FALLBACK: u16 = 1 << 1
+    +{static} new_1d(grid_x: u32, block_x: u32): Self
+    +{static} new_3d(grid: [u32; 3], block: [u32; 3], shmem: u32): Self
+    +with_cluster(self, dims: [u16; 3]): Self
+    +has_cluster(&self): bool
+    +total_threads(&self): Option<u64>
+    +validate(&self): HalResult<()>
+  }
+
+  interface ExecutionStream <<rust, trait, dyn-compatible, Any + Send + Sync + 'static>> #E0E7FF;line:4F46E5 {
+    +key(&self): StreamKey
+    +device(&self): DeviceHandle
+    +priority(&self): StreamPriority
+    +as_any(&self): &dyn Any
+    .. Inherent impl dyn ExecutionStream ..
+    +stream_id(&self): StreamId
+    +stream_gen(&self): StreamGenId
+    +downcast_ref<T: ExecutionStream>(&self): Option<&#38;T>
+  }
+
+  interface CompiledKernel <<rust, trait, dyn-compatible, Any + Send + Sync + 'static>> #E0E7FF;line:4F46E5 {
+    +name(&self): &str
+    +as_any(&self): &dyn Any
+    .. Inherent impl dyn CompiledKernel ..
+    +downcast_ref<T: CompiledKernel>(&self): Option<&#38;T>
+  }
+
+  note right of CompiledKernel
+    **Non-Nominal Buffer Aliases (P3-R3) & Dyn-Compatibility Proof**
+    • **P3-R3 Aliases (0 extra concrete types)**:
+      ""pub type DeviceBufRef<'a> = &'a dyn DeviceBuffer;""
+      ""pub type DeviceBufMut<'a> = &'a mut dyn DeviceBuffer;""
+      Unifies ""055""/""056"" capability APIs with ""052"" and ""058""–""060"" drivers.
+    • **Gate 0 §2.1 #4 (0 E0191 / 0 E0038 · MSRV 1.75+)**:
+      All 4 traits have 0 assoc types, 0 assoc consts, 0 generic methods,
+      and explicit ""as_any(&self) -> &dyn Any"". Compile-time proven:
+      ""RwLock<Vec<Arc<dyn HardwareDevice>>>"".
+    • **Acyclic DIP (GATE-01)**:
+      ""as_mem_order()"" -> ""070::StreamMemOrderBackend"" (uses ""051::StreamKey""
+      only): strictly acyclic ""051 -> 070 -> 052 -> 057/059"".
+  end note
+}
+
+class "051::core::types & 053::sync & 013\nDeviceHandle | DeviceKind | StreamKey (24B) | PartitionId\nHalEventToken (24B) | AllocHint (16B) | StreamPriority | StreamLeaseKind\nDeviceCapabilitiesTable | HalResult<T> | EventFlags | ExecutionContext" as EXT_051 <<external, 051 + 053 + 013>> #F8FAFC;line:64748B
+class "055 / 056 Optional *Capability Traits (P3-R1 / P3-R2)\n055: VmmCapability | GraphCaptureCapability | UmaZeroCopyCapability\n056: BlasCapability | FftCapability | SdpaCapability\n056: SparseGraphCapability | ScanSortCapability | DomainKernelCapability" as EXT_055_056 <<external, 055 / 056>> #F8FAFC;line:64748B
+class "070::coll::rdma Acyclic DIP (GATE-01)\nStreamMemOrderBackend\n(depends only on 051::StreamKey; 0 cycle)" as EXT_070 <<external, 070 DIP>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+HardwareDevice .right.> DeviceExtensionSet : "supported_extensions()\n(10-bit auto-coherent)"
+HardwareDevice ..> CopyEndpoint : "copy_async(src, dst)"
+HardwareDevice ..> KernelArgs : "launch(args)"
+HardwareDevice ..> KernelSpec : "compile_kernel(spec)"
+HardwareDevice ..> DeviceBuffer : "allocate()"
+HardwareDevice ..> ExecutionStream : "create_stream() /\nlaunch / copy / sync"
+HardwareDevice ..> CompiledKernel : "compile_kernel() /\nlaunch()"
+
+CopyEndpoint ..> MemoryCopyKind : "classify_copy()"
+CopyEndpoint o-- DeviceBuffer : "DeviceBuf<'a>"
+KernelArgs o-- DeviceBuffer : "buffers: &'a [&'a dyn]"
+KernelArgs *-- LaunchGrid : "grid (36B)"
+
+' Balanced 3-Column x 4-Row Grid Layout Hints
+HardwareDevice -[hidden]down-> CopyEndpoint
+CopyEndpoint -[hidden]right-> KernelArgs
+KernelArgs -[hidden]right-> KernelSpec
+
+CopyEndpoint -[hidden]down-> MemoryCopyKind
+MemoryCopyKind -[hidden]right-> DeviceBuffer
+DeviceBuffer -[hidden]right-> LaunchGrid
+
+MemoryCopyKind -[hidden]down-> ExecutionStream
+ExecutionStream -[hidden]right-> CompiledKernel
+
+' External Relationships (strictly below Tier 4)
+ExecutionStream -[hidden]down-> EXT_051
+CompiledKernel -[hidden]down-> EXT_055_056
+LaunchGrid -[hidden]down-> EXT_070
+EXT_051 -[hidden]right-> EXT_055_056
+EXT_055_056 -[hidden]right-> EXT_070
+
+HardwareDevice ..> EXT_051 : "IDs, caps, tokens,\nHalResult"
+HardwareDevice ..> EXT_055_056 : "9 *Capability\nhooks"
+HardwareDevice ..> EXT_070 : "as_mem_order()\n(10th hook)"
+DeviceExtensionSet ..> EXT_051 : "from_caps(&Table)"
+KernelSpec ..> EXT_051 : "DeviceKind / HalResult"
+
+legend bottom
+  **Class 052 Invariants (crates/synop-hal/src/core/device.rs — 10 Concrete Types · SSOT P3-R1 / P3-R2 / P3-R3)**
+  • **God-Interface Decomposition (10 Extension Hooks)**: HardwareDevice exposes 13 core methods + 10 default-{ None } hooks (VMM, Graph, UMA, BLAS, FFT, SDPA, SparseGraph, ScanSort, DomainKernels, MemOrder) synchronized 1:1 with DeviceExtensionSet (bits 0..=9).
+  • **Zero-Alloc Launch & Copy ABI**: CopyEndpoint<'a>, KernelSpec<'a> (11 format tags + Hopper non-TMA fallback_entry_point), KernelArgs<'a>, and exact 36B LaunchGrid (FLAG_COOPERATIVE | FLAG_USE_NON_TMA_FALLBACK) carry zero heap allocations on hot paths.
+  • **Runtime Safety Contracts**: Every driver checks pal::ForkEpochStamp::verify_current() before dispatch (ForkedChildContextInvalid); query_event() is strictly non-blocking and clears sticky errors immediately; shutdown() drains deterministically with 0 leaks.
+endlegend
+
+@enduml

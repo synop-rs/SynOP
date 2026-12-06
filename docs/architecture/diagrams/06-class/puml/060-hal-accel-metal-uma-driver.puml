@@ -1,0 +1,284 @@
+@startuml SynOP_Class_060_Hal_Accel_Metal_Uma_Driver
+title SynOP Class 060 — crates/synop-hal/src/accel/metal/mod.rs (Metal UMA Driver, Weak-Linked ObjC Bridge, 4-Tier Heap, 3-Tier Metallib & MPSGraph)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 90
+
+package "crates/synop-hal/src/accel/metal/mod.rs (10 Concrete Types · 0 cfg(target_os) via build.rs D4 · 4-Tier UMA Zero-Copy · RFC 1857)" #F0FDFA;line:0D9488 {
+
+  class MetalDevice <<rust, service, impl HardwareDevice + UmaZeroCopyCapability>> #CCFBF1;line:0D9488 {
+    -handle: DeviceHandle
+    -raw_mtl_device: NonNull<c_void>  (id<MTLDevice>)
+    -apple_gpu_family: u16  (Apple7/8/9)
+    -os_major_minor: (u16, u16)
+    -page_size_bytes: usize  (16 KiB Apple Silicon)
+    -recommended_max_working_set_bytes: u64
+    -low_watermark_bytes: u64
+    -high_watermark_bytes: u64
+    -tier_heaps: [Mutex<Vec<NonNull<c_void>>>; 4]  (4-Tier MTLHeap)
+    -capabilities: DeviceCapabilitiesTable
+    -metallib_cache: Arc<Metallib3TierCache>
+    -default_stream: Arc<MetalStream>
+    -event_pool: Arc<EventPool<MetalSharedEventSlot>>
+    -deferred_queues: RwLock<HashMap<StreamId, Arc<PerStreamDeferredQueue<DeferredMetalBuf>>>>
+    -mps_service: Option<Arc<MetalMpsGraphService>>
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -is_shutdown: AtomicBool
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +{static} enumerate_all(env: &pal::PalEnvReader): HalResult<Vec<Arc<Self>>>
+    +as_uma(&self): Option<&#38;dyn UmaZeroCopyCapability>
+    +as_blas(&self): Option<&#38;dyn BlasCapability>
+    +as_sdpa(&self): Option<&#38;dyn SdpaCapability>
+    +copy_async(&self, stream, dst, src, bytes): HalResult<()>  (2 GiB blit chunk)
+    +shutdown(&self): HalResult<()>
+    +is_coherent_uma(&self): bool
+    +cache_line_bytes(&self): usize
+    +current_allocated_bytes(&self): u64
+    +recommended_max_working_set_bytes(&self): u64
+    +alloc_shared_tier(&self, tier: UmaStorageTier, len, align): HalResult<Box<dyn DeviceBuffer>>
+    +unsafe wrap_host_aligned(&self, host_ptr: NonNull<u8>, len): HalResult<Box<dyn DeviceBuffer>>
+    +flush_host_to_device / invalidate_device_to_host(buf: DeviceBufRef)
+  }
+
+  class MetalFrameworkBridge <<rust, struct, Send + Sync, Weak-Linked ObjC Shim>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC_OBJC: pal::DriverProbeSpec
+    +{static} PROBE_SPEC_METAL: pal::DriverProbeSpec
+    +{static} PROBE_SPEC_MPSG: pal::DriverProbeSpec
+    -objc_runtime_fns: fn_ptrs (get_class/sel_reg/msg_send/retain/release/pool)
+    -objc_x86_abi_opt: Option<fn_ptrs> (msg_send_stret / msg_send_fpret)
+    -mtl_create_system_default_device: unsafe extern "C" fn(...)
+    -mtl_copy_all_devices: Option<unsafe extern "C" fn(...)>
+    -sels: [NonNull<c_void>; 48]  (pre-interned selectors)
+    -_mpsg_lib: Option<Arc<pal::DynamicLib>>  (RFC 1857)
+    -_metal_lib: Arc<pal::DynamicLib>  (RFC 1857)
+    -_objc_lib: Arc<pal::DynamicLib>  (RFC 1857 LAST)
+    --
+    +{static} probe_and_load(env: &pal::PalEnvReader): Result<Option<Arc<Self>>, MetalError>
+    +with_autorelease_pool<F, R>(&self, f: F): R
+    +unsafe retain_obj(&self, obj: NonNull<c_void>): NonNull<c_void>
+    +unsafe release_obj(&self, obj: NonNull<c_void>)
+    +has_mps_graph(&self): bool
+  }
+
+  enum MetalError <<rust, error, Display + Error, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} FrameworkUnavailable(pal::LoaderError)
+    NoMetalDevice
+    {field} ForkedChildContextInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeviceShutDown(DeviceHandle)
+    {field} AllocationFailed { bytes: usize, uma_tier: u8 }
+    {field} NoCopyAlignmentViolation { ptr: usize, len: usize, page_size: usize }
+    {field} HighWatermarkExceeded { allocated_bytes: u64, high_watermark: u64 }
+    {field} MetallibLoadFailed { tier: u8, detail: String }
+    {field} PipelineCompileFailed { kernel: String, detail: String }
+    {field} ShaderAbiAlignmentViolation { expected_align: u16, actual_align: usize }
+    {field} CommandBufferError { status: u64, detail: String }
+    {field} EventPoolExhausted { capacity: usize }
+    {field} UnsupportedOp { op: &'static str }
+  }
+
+  class Metallib3TierCache <<rust, struct, Send + Sync, AOT 41/40/basic + 4-Gate + MSL>> #DBEAFE;line:2563EB {
+    -selected_tier: u8  (1=41, 2=40, 3=basic, 4=msl)
+    -feature_gate_mask: u8  (GPUFamily|OSVer|BF16|SIMDGroup)
+    -aot_libraries: [Option<NonNull<c_void>>; 3]  (include_bytes! OUT_DIR)
+    -pipeline_cache: RwLock<HashMap<u64, Arc<MetalCompiledKernel>>>
+    -raw_mtl_device: NonNull<c_void>
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +{static} init_shadow_stack(dev, family, os_ver, fork_epoch, bridge): Result<Arc<Self>, MetalError>
+    +selected_tier(&self): u8
+    +feature_gate_mask(&self): u8
+    +get_or_compile_pipeline(&self, fn_name, msl_fallback_src): Result<Arc<MetalCompiledKernel>, MetalError>
+    +drop(&mut self)
+  }
+
+  class MetalStream <<rust, struct, impl ExecutionStream + Any>> #DBEAFE;line:2563EB {
+    -key: StreamKey
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -queue: Arc<MetalCommandQueue>
+    -shared_event: NonNull<c_void>  (id<MTLSharedEvent>)
+    -timeline_cursor: AtomicU64
+    -deferred_queue: Arc<PerStreamDeferredQueue<DeferredMetalBuf>>
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +encode_signal_timeline(&self): Result<u64, MetalError>
+    +encode_wait_timeline(&self, event: NonNull<c_void>, val: u64): Result<(), MetalError>
+    +completed_timeline(&self): u64
+    +key(&self): StreamKey
+    +device(&self): DeviceHandle
+    +priority(&self): StreamPriority
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  class MetalSharedEventSlot <<rust, struct, EventPool Slot to 24B HalEventToken, 0-Poll>> #DBEAFE;line:2563EB {
+    -raw_shared_event: NonNull<c_void>  (id<MTLSharedEvent>)
+    -slot_index: u32
+    -target_value: AtomicU64
+    -recorded_ts_ns: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +encode_signal_on(&self, stream: &MetalStream, val: u64): Result<(), MetalError>
+    +query_nonblocking(&self, target: u64): Result<bool, MetalError>
+    +wait_blocking(&self, target: u64): Result<(), MetalError>
+    +drop(&mut self)
+  }
+
+  class MetalBuffer <<rust, struct, impl DeviceBuffer + Any, Pure Rust Arc SSOT>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -raw_mtl_buffer: Option<NonNull<c_void>>  (1st DROP - RFC 1857)
+    -cpu_gpu_va: NonNull<u8>  (0B copy, Shared UMA)
+    -byte_len: usize
+    -align: usize
+    -uma_tier: u8  (0..=3)
+    -deferred_stream: RwLock<Option<(HalEventToken, Arc<PerStreamDeferredQueue<DeferredMetalBuf>>)>>
+    -backing_block: Option<Arc<pal::AlignedMemoryBlock>>  (DROPS AFTER raw_mtl_buffer)
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +as_host_slice(&self): Option<&#38;[u8]>
+    +as_host_slice_mut(&mut self): Option<&#38;mut [u8]>
+    +raw_mtl_buffer(&self): Option<NonNull<c_void>>
+    +uma_tier(&self): u8
+    +is_nocopy_aligned_block(&self): bool
+    +record_stream_use(&self, tok: HalEventToken, dfq)
+    +drop(&mut self)
+  }
+
+  class MetalCompiledKernel <<rust, struct, impl CompiledKernel + Any, align(16) ABI>> #DBEAFE;line:2563EB {
+    -name: Arc<str>
+    -raw_pipeline: NonNull<c_void>  (id<MTLComputePipelineState>)
+    -max_total_threads_per_threadgroup: u32
+    -thread_execution_width: u32  (32)
+    -static_threadgroup_mem_bytes: u32
+    -arg_struct_align_bytes: u16  (>= 16 repr(C, align(16)))
+    -source_tier: u8
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +raw_pipeline(&self): NonNull<c_void>
+    +validate_arg_abi(&self, bytes: usize, align: usize): Result<(), MetalError>
+    +name(&self): &str
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  class MetalCommandQueue <<rust, struct, Send + Sync, commitAndContinue(16), CB le 32>> #DBEAFE;line:2563EB {
+    +{static} COMMIT_BATCH_OPS: u32 = 16
+    +{static} MAX_INFLIGHT_CBS: u32 = 32
+    +{static} MAX_BLIT_CHUNK_BYTES: usize = 2_147_483_648
+    -raw_queue: NonNull<c_void>  (id<MTLCommandQueue>)
+    -active_cb: Mutex<Option<(NonNull<c_void>, u32)>>
+    -inflight_cbs: pal::CacheLinePadded<AtomicU32>  (128B)
+    -backpressure_futex: pal::FutexWord  (0 COMMIT_AND_WAIT)
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +encode_op<F>(&self, f: F): Result<(), MetalError>
+    +commit_and_continue(&self): Result<(), MetalError>
+    +flush_async(&self): Result<(), MetalError>
+    +inflight_count(&self): u32
+    +drop(&mut self)
+  }
+
+  class MetalMpsGraphService <<rust, service, Send + Sync, impl BlasCapability + SdpaCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -raw_mtl_device: NonNull<c_void>
+    -raw_mps_device: Option<NonNull<c_void>>  (MPSGraphDevice)
+    -exec_cache: Mutex<VecDeque<(u64, NonNull<c_void>)>>  (cap 128, int LRU)
+    -supports_bf16_matrix: bool
+    -supports_sdpa_mps: bool
+    -fork_epoch: pal::ForkEpochStamp
+    -bridge: Arc<MetalFrameworkBridge>  (LAST)
+    --
+    +{static} new(device, mtl_dev, fork_epoch, bridge): Option<Arc<Self>>
+    +query_workspace(&self, m, n, k, lhs_fmt, rhs_fmt, out_dt, ctx): HalResult<BlasWorkspaceSpec>
+    +supports_scaled_matmul / supports_grouped_mm(...): Result<(), ServiceFallbackReason>
+    +gemm_strided_batched / scaled_matmul / grouped_mm(...)
+    +supports_sdpa(&self, attrs, dtype, head_dim, ctx): Result<(), ServiceFallbackReason>
+    +query_workspace_bytes(&self, attrs, dims, is_bwd): HalResult<u64>
+    +sdpa_forward / sdpa_backward(&self, stream, attrs, ..., out: DeviceBufMut, lse_f32, ctx)
+    +drop(&mut self)
+  }
+
+  note right of MetalMpsGraphService
+    **D4 Zero-cfg(target_os) & Pure Rust Arc SSOT**
+    1. **crates/synop-hal/build.rs**: Inspects only
+       ""CARGO_CFG_TARGET_OS == macos"" to emit
+       ""-weak_framework Metal/Foundation/IOKit"" and
+       generate empty ""OUT_DIR/metal_{41,40,basic}.metallib""
+       stubs on Linux/Windows -> literal 0 cfg(target_os)
+       lines in ""accel/metal/mod.rs"" (0 _dyld scans).
+    2. **MetalBuffer RFC 1857 Order**: ""raw_mtl_buffer""
+       precedes ""backing_block: Option<Arc<AlignedMemoryBlock>>""
+       and both move together into ""DeferredMetalBuf""
+       on in-flight drop (pure Rust Arc SSOT; ObjC
+       ""retainCount > 1"" hack permanently forbidden).
+  end note
+}
+
+class "HAL Core & Sync (051/052/053)\nHardwareDevice | DeviceBuffer | ExecutionStream | CompiledKernel\nHalEventToken(24B) | StreamKey(24B) | EventPool<&#83;> | PerStreamDeferredQueue<T>" as EXT_HAL <<external, 051/052/053>> #F8FAFC;line:64748B
+class "UMA & Domain Capabilities (055/056)\nUmaZeroCopyCapability | UmaStorageTier (8M/32M/1G/Mega2M)\nBlasCapability | BlasWorkspaceSpec | SdpaCapability | ServiceFallbackReason" as EXT_CAP <<external, 055/056>> #F8FAFC;line:64748B
+class "PAL (038/039/040/042) & build.rs\nDriverProbeSpec | DynamicLib | AlignedMemoryBlock | CacheLinePadded<T>\nFutexWord | PalAsyncWaitHandle | ForkEpochStamp | build.rs (weak_framework + stubs)" as EXT_PAL <<external, PAL + build.rs>> #F8FAFC;line:64748B
+
+' Internal Relationships (all flowing naturally Row 1 -> Row 2 -> Row 3)
+MetalDevice --> MetalFrameworkBridge : "bridge (LAST)"
+MetalFrameworkBridge ..> MetalError : "probe_and_load()"
+MetalDevice *-- Metallib3TierCache : "metallib_cache"
+MetalDevice *-- MetalStream : "default_stream"
+MetalDevice *-- MetalSharedEventSlot : "EventPool"
+MetalDevice ..> MetalBuffer : "4-Tier UMA / bytesNoCopy"
+MetalDevice o-- MetalMpsGraphService : "mps_service"
+Metallib3TierCache *-- MetalCompiledKernel : "pipeline_cache"
+MetalStream *-- MetalCommandQueue : "queue (commitAndContinue 16)"
+MetalSharedEventSlot ..> MetalStream : "encode_signal_on()"
+
+' External Relationships (anchored cleanly below Row 3)
+MetalCompiledKernel -[hidden]down-> EXT_HAL
+MetalCommandQueue -[hidden]down-> EXT_CAP
+MetalMpsGraphService -[hidden]down-> EXT_PAL
+MetalFrameworkBridge ..> EXT_PAL : "DriverProbeSpec /\nDynamicLib (LAST)"
+MetalDevice ..|> EXT_HAL : "impl HardwareDevice"
+MetalDevice ..|> EXT_CAP : "impl UmaZeroCopyCapability"
+MetalMpsGraphService ..|> EXT_CAP : "impl BlasCapability +\nSdpaCapability (D4)"
+MetalBuffer ..> EXT_PAL : "Option<Arc<AlignedMemoryBlock>>"
+MetalCommandQueue ..> EXT_PAL : "FutexWord (CB <= 32)"
+
+' Compact 3-Row Grid Layout (3 + 4 + 3+Note = 10 Types)
+MetalDevice -[hidden]right-> MetalFrameworkBridge
+MetalFrameworkBridge -[hidden]right-> MetalError
+
+MetalDevice -[hidden]down-> Metallib3TierCache
+Metallib3TierCache -[hidden]right-> MetalStream
+MetalStream -[hidden]right-> MetalSharedEventSlot
+MetalSharedEventSlot -[hidden]right-> MetalBuffer
+
+Metallib3TierCache -[hidden]down-> MetalCompiledKernel
+MetalCompiledKernel -[hidden]right-> MetalCommandQueue
+MetalCommandQueue -[hidden]right-> MetalMpsGraphService
+
+EXT_HAL -[hidden]right-> EXT_CAP
+EXT_CAP -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 060 Invariants (crates/synop-hal/src/accel/metal/mod.rs — 10 Concrete Types · Reconciled SSOT D4 & P3-R2)**
+  • **D4 Zero-cfg(target_os) Packaging**: MetalFrameworkBridge uses 040::DriverProbeSpec (empty Linux/Windows candidates) + 48 pre-interned ObjC selectors + _mpsg_lib/_metal_lib/_objc_lib LAST (RFC 1857);
+    build.rs emits -weak_framework Metal/Foundation/IOKit on macOS and empty OUT_DIR/metal_{41,40,basic}.metallib stubs elsewhere for uniform include_bytes! (0 _dyld_image_count scans).
+  • **P3-R2 Unified Hooks & Dual MPSGraph Service**: MetalDevice exposes unified as_uma(), as_blas(), as_sdpa(), implements 055::UmaZeroCopyCapability (4-Tier MTLHeap + 2 GiB blit chunking),
+    and delegates BLAS + SDPA to MetalMpsGraphService (impl BlasCapability + SdpaCapability, rejecting unsupported FP8/NVFP4 cleanly without silent FP32 dequant).
+  • **Async Pipelining & Pure Rust Arc SSOT**: MetalCommandQueue auto-flushes commitAndContinue(16) and bounds inflight_cbs <= 32 via pal::FutexWord (COMMIT_AND_WAIT forbidden);
+    MetalSharedEventSlot yields 24B HalEventToken with 0 polling (MTLSharedEventListener + PalAsyncWaitHandle); MetalBuffer drops raw_mtl_buffer strictly before backing_block: Option<Arc<AlignedMemoryBlock>>.
+endlegend
+
+@enduml

@@ -1,0 +1,262 @@
+@startuml SynOP_Class_069_Hal_Coll_Symmetric_Memory_And_Multicast
+title SynOP Class 069 — crates/synop-hal/src/coll/symmetric.rs (Symmetric Memory, 128B System-Scope Signal Pad & 4-Stage NVLink/MNNVL Multicast)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+package "crates/synop-hal/src/coll/symmetric.rs (10 Concrete Types · 0 accel::* Imports · 64B Layout + 128B Signal Pad · Deferred Reclaim)" #FDF2F8;line:DB2777 {
+
+  ' Row 1: Core Service & Region (2 Types)
+  class SymmetricMemoryService <<rust, service, Send + Sync, Direct Port 065 P3-R1/R4/R7/D8>> #FCE7F3;line:DB2777 {
+    -local_device: DeviceHandle
+    -local_rank: u32
+    -world_size: u32
+    -comm_epoch: CommEpoch
+    -vmm: Arc<dyn VmmCapability>  [055 + 5 multicast hooks]
+    -rendezvous: Arc<dyn RendezvousStore>  [071 mTLS]
+    -ipc_endpoint_prefix: String
+    -deferred_reclaim: Arc<PerStreamDeferredQueue<DeferredSymmReclaimTask>>
+    -multicast_supported: bool
+    -regions: RwLock<HashMap<SymmetricAllocId, Weak<SymmetricMemoryRegion>>>
+    -fork_epoch: pal::ForkEpochStamp
+    --
+    +{static} new(dev, rank, world, epoch, vmm, store,\n    ipc_prefix, reclaim): Result<Self, SymmetricMemError>
+    +allocate_and_setup(&self, req_data_bytes: u64,\n    enable_multicast: bool): Result<Arc<SymmetricMemoryRegion>, SymmetricMemError>
+    +all_reduce_multimem_descriptor(&self, reg: &SymmetricMemoryRegion,\n    op: ReduceCommOp, dtype: ScalarDType, count: u64): Result<..., SymmetricMemError>
+    +one_shot_all_reduce_descriptor(&self, reg: &SymmetricMemoryRegion,\n    op: ReduceCommOp, dtype: ScalarDType, count: u64): Result<..., SymmetricMemError>
+    +signal_peer_put_descriptor(&self, reg: &SymmetricMemoryRegion,\n    peer_rank: u32, ch: u8, offset: u64, len: u64): Result<..., SymmetricMemError>
+    +lookup_region(&self, id: SymmetricAllocId): Option<Arc<SymmetricMemoryRegion>>
+    +sweep_stale_weak_entries(&self): usize
+  }
+
+  class SymmetricMemoryRegion <<rust, struct, RAII, Send + Sync, Deferred Drop>> #FCE7F3;line:DB2777 {
+    -alloc_id: SymmetricAllocId
+    -comm_epoch: CommEpoch
+    -local_device: DeviceHandle
+    -local_rank: u32
+    -world_size: u32
+    -layout: SymmetricRegionLayout  [EXACT 64B]
+    -local_raw_backing_handle: u64
+    -peer_mappings: Box<[SymmetricPeerMapping]>
+    -multicast: Option<MulticastGroupHandle>
+    -last_use_event: RwLock<Option<(StreamId, HalEventToken)>>
+    -vmm: Arc<dyn VmmCapability>  [055]
+    -deferred_reclaim: Arc<PerStreamDeferredQueue<DeferredSymmReclaimTask>>
+    --
+    +alloc_id(&self): SymmetricAllocId
+    +comm_epoch(&self): CommEpoch
+    +layout(&self): SymmetricRegionLayout
+    +peer(&self, rank: u32): Result<&#38;SymmetricPeerMapping, SymmetricMemError>
+    +multicast_handle(&self): Option<&#38;MulticastGroupHandle>
+    +record_stream_use(&self, stream: StreamId, tok: HalEventToken)
+    +into_deferred_teardown(self, gate: HalEventToken)
+    +drop(&mut self)  [out-of-lock deferred reclaim; 0 sync storms]
+  }
+
+  ' Row 2: Multicast Handle, 64B Layout & Peer Mapping (3 Types)
+  class MulticastGroupHandle <<rust, struct, Send + Sync, RAII Out-of-Lock Teardown>> #DBEAFE;line:2563EB {
+    -raw_mc_handle: u64
+    -multimem_va: u64
+    -mapped_bytes: u64
+    -granularity_bytes: u64
+    -device: DeviceHandle
+    -world_size: u32
+    -local_rank: u32
+    -comm_epoch: CommEpoch
+    -stage: MulticastSetupStage
+    -bound: bool
+    -vmm: Arc<dyn VmmCapability>  [055]
+    --
+    +{static} new_stage1(raw_mc: u64, bytes: u64, gran: u64,\n    dev, world, rank, epoch, vmm): Self
+    +advance_stage(&mut self, next: MulticastSetupStage): Result<(), SymmetricMemError>
+    +mark_bound(&mut self, multimem_va: u64): Result<(), SymmetricMemError>
+    +raw_mc_handle(&self): u64
+    +multimem_va(&self): u64
+    +stage(&self): MulticastSetupStage
+    +is_bound(&self): bool
+    +into_teardown_task(self): DeferredSymmReclaimTask
+  }
+
+  class SymmetricRegionLayout <<rust, value, repr(C), Copy, EXACT 64B, align(8), 0-Pad>> #DBEAFE;line:2563EB {
+    +base_va: u64  [0..8: local unicast VA]
+    +multimem_va: u64  [8..16: NVSwitch/MNNVL alias, 0=unicast]
+    +signal_pad_offset: u64  [16..24: canonical 0]
+    +signal_pad_bytes: u64  [24..32: ge 128, mult 128]
+    +data_offset: u64  [32..40: strictly ge 128; 0 FORBIDDEN]
+    +data_bytes: u64  [40..48: usable payload bytes]
+    +total_mapped_bytes: u64  [48..56: mult of vmm_gran]
+    +vmm_granularity_bytes: u64  [56..64: pow2 ge 128]
+    --
+    +{static} SIGNAL_PAD_BYTES: u64 = 128
+    +{static} SIGNAL_PAD_ALIGN: u64 = 128
+    +{static} compute(req_data_bytes: u64, gran: u64): Result<Self, SymmetricMemError>
+    +with_base_va(self, va: u64): Result<Self, SymmetricMemError>
+    +with_multimem_va(self, va: u64): Result<Self, SymmetricMemError>
+    +validate(&self): Result<(), SymmetricMemError>
+    +signal_pad_va(&self): u64
+    +data_va(&self): u64
+    +multimem_data_va(&self): Option<u64>
+    +has_multicast(&self): bool
+    +checked_data_ptr_at(&self, off: u64, len: u64): Result<u64, SymmetricMemError>
+  }
+
+  class SymmetricPeerMapping <<rust, struct, Clone, Send + Sync, Peer VA Map>> #DBEAFE;line:2563EB {
+    +peer_rank: u32
+    +peer_device: DeviceHandle
+    +peer_base_va: u64
+    +peer_signal_pad_va: u64
+    +peer_data_va: u64
+    -raw_imported_handle: u64
+    +mapped_bytes: u64
+    +is_same_node: bool
+    +p2p_access_enabled: bool
+    --
+    +signal_channel_va(&self, ch: u8): Option<u64>
+    +checked_peer_data_va(&self, offset: u64, len: u64,\n    layout: &SymmetricRegionLayout): Result<u64, SymmetricMemError>
+    +raw_imported_handle(&self): u64
+  }
+
+  ' Row 3: FSM Enum, 128B Signal Pad & Alloc ID (3 Types)
+  enum MulticastSetupStage <<rust, enum, repr(u8), Copy, 1B, 4-Stage Monotonic FSM>> #EDE9FE;line:7C3AED {
+    AllocAndExport = 0
+    ExchangeAndImport = 1
+    BindMulticastObject = 2
+    SystemBarrierReady = 3
+    --
+    +next(self): Option<Self>
+    +can_transition_to(self, target: Self): bool
+    +is_ready(self): bool
+    +stage_ordinal(self): u8
+  }
+
+  class SystemScopeSignalPad <<rust, struct, repr(C, align(128)), EXACT 128B, Sync>> #DBEAFE;line:2563EB {
+    -channels: [AtomicU32; 32]  [16 ch x {seq, flag} = 128B]
+    --
+    +{static} MAX_CHANNELS: u8 = 16
+    +{static} new_zeroed(): Self
+    +{static} channel_byte_offset(ch: u8): Option<usize>
+    +seq_slot(&self, ch: u8): Option<&#38;AtomicU32>
+    +flag_slot(&self, ch: u8): Option<&#38;AtomicU32>
+    +signal_release(&self, ch: u8, seq: u32): Result<(), SymmetricMemError>
+    +poll_acquire(&self, ch: u8, target_seq: u32): Result<bool, SymmetricMemError>
+    +reset_channel(&self, ch: u8): Result<(), SymmetricMemError>
+  }
+
+  class SymmetricAllocId <<rust, value, repr(transparent), Copy, 8B, NonZeroU64>> #E2E8F0;line:475569 {
+    -0: NonZeroU64  [Option size = 8B]
+    --
+    +{static} generate(): Result<Self, SymmetricMemError>
+    +{static} from_nonzero(id: NonZeroU64): Self
+    +{static} try_from_u64(raw: u64): Option<Self>
+    +get(self): u64
+    +to_le_bytes(self): [u8; 8]
+  }
+
+  ' Row 4: Share Handle, Error Enum & Proof Note (2 Types + Note)
+  enum SymmetricShareHandle <<rust, enum, RAII, Send, Secure IPC or MNNVL Fabric>> #EDE9FE;line:7C3AED {
+    {field} PosixFd(pal::OsHandle)
+    {field} WinNtHandle(pal::OsHandle)
+    {field} CuMemFabric64([u8; 64])
+    --
+    +ipc_kind(&self): pal::IpcHandleKind
+    +send_over_secure_ipc(&self, s: &mut pal::LocalSecureIpcStream,\n    meta: &[u8]): Result<(), SymmetricMemError>
+    +{static} recv_from_secure_ipc(s: &mut pal::LocalSecureIpcStream,\n    meta_buf: &mut [u8]): Result<(Self, usize), SymmetricMemError>
+    +as_fabric_bytes(&self): Option<&#38;[u8; 64]>
+  }
+
+  enum SymmetricMemError <<rust, enum, Error, Send + Sync, Into HalError>> #FEE2E2;line:DC2626 {
+    InvalidLayout
+    OffsetZeroForbidden
+    BoundsOverflow
+    InvalidMulticastStage
+    MulticastUnsupported
+    EpochMismatch
+    InvalidPeerRank
+    InvalidSignalChannel
+    {field} HandleExchangeFailed(pal::IpcError)
+    {field} RendezvousFailed(RendezvousError)
+    {field} VmmDriverFailed { op: &'static str, code: i32 }
+    {field} CsprngFailed(pal::PalError)
+    ForkedChildInvalid
+    --
+    +from_ipc(err: pal::IpcError): Self
+    +from_rendezvous(err: RendezvousError): Self
+    +into_hal_error(self): HalError
+  }
+
+  note right of SymmetricMemError
+    **64B Layout + 128B Signal Pad + 4-Stage Setup (R-03-3 / R-05-1)**
+    1. **Leading 128B Isolation**: ""SymmetricRegionLayout"" (64B, 0-pad)
+       reserves ""[0..128)"" for ""SystemScopeSignalPad"" (128B, align 128,
+       16 channels). ""data_offset == 0"" is strictly rejected
+       (""OffsetZeroForbidden""); ""multimem_data_va() = multimem_va + data_offset""
+       preserves 2 MiB ""cuMulticastBindMem"" alignment.
+    2. **System-Scope Only**: GPU kernels MUST use ""red.release.sys"" /
+       ""ld.acquire.sys""; cta/gpu-scope atomics are FORBIDDEN.
+    3. **4-Stage Setup**: (0) VMM alloc + ""multicast_create"" -> (1) exchange
+       via ""LocalSecureIpcStream"" + ""PeerCredentials"" (0 ""/tmp"" files) or
+       mTLS ""071::RendezvousStore"" for ""CuMemFabric64"" -> (2) ""multicast_add_device""
+       + ""multicast_bind_mem"" + P2P -> (3) system barrier.
+    4. **Non-Nominal Alias**: ""DeferredSymmReclaimTask = Box<dyn FnOnce() + Send>"".
+  end note
+}
+
+class "HAL VMM & Sync Contracts (051 / 053 / 055)\n055::VmmCapability (VMM + P2P + 5 Optional Multicast Hooks: P3-R1/R4)\n  multicast_{granularity, create, add_device, bind_mem, unbind_and_release}\n053::PerStreamDeferredQueue<T> | 051::StreamId | HalEventToken (24B) | HalError" as EXT_055 <<external, 051/053/055>> #F8FAFC;line:64748B
+class "Collective, Schema & PAL Contracts (001 / 018 / 041..042 / 065 / 071)\n065::CollectiveDriver::as_symmetric_memory() (P3-R7/D8) | CommEpoch\n071::RendezvousStore (mTLS CuMemFabric64) | 018::ReduceCommOp (P3-R9) | 001::ScalarDType\n041::LocalSecureIpcStream + HandleTransfer + OsHandle | 042::Csprng + ForkEpochStamp" as EXT_COLL_PAL <<external, 018/PAL/065/071>> #F8FAFC;line:64748B
+
+' Internal Relationships
+SymmetricMemoryService o-- SymmetricMemoryRegion : "Weak registry\nby SymmetricAllocId"
+SymmetricMemoryService ..> SymmetricShareHandle : "Stage 1..2 export"
+SymmetricMemoryService ..> MulticastSetupStage : "4-stage FSM"
+SymmetricMemoryService ..> SymmetricMemError : "Err"
+
+SymmetricMemoryRegion *-- MulticastGroupHandle : "Option<multicast>"
+SymmetricMemoryRegion *-- SymmetricRegionLayout : "layout (64B)"
+SymmetricMemoryRegion *-- SymmetricPeerMapping : "Box<[peers]>"
+SymmetricMemoryRegion *-- SymmetricAllocId : "alloc_id (8B)"
+
+MulticastGroupHandle *-- MulticastSetupStage : "monotonic stage"
+SymmetricRegionLayout ..> SystemScopeSignalPad : "[0..128) pad\ndata_offset ge 128"
+SymmetricPeerMapping ..> SystemScopeSignalPad : "signal_channel_va(ch)\n16 x 8B channels"
+
+' External Relationships
+SymmetricMemoryService ..> EXT_055 : "Arc<dyn VmmCapability>\n(0 accel::* imports)"
+SymmetricMemoryRegion ..> EXT_055 : "Drop -> out-of-lock\nPerStreamDeferredQueue"
+MulticastGroupHandle ..> EXT_055 : "multicast_unbind\nand_release"
+SymmetricMemoryService ..> EXT_COLL_PAL : "071 / 018\n065 port"
+SymmetricShareHandle ..> EXT_COLL_PAL : "041::HandleTransfer\nLocalSecureIpcStream"
+SymmetricAllocId ..> EXT_COLL_PAL : "042::Csprng\nnext_nonzero_u64"
+
+' Balanced 4-Row Grid Layout (< 3200px wide)
+SymmetricMemoryService -[hidden]right-> SymmetricMemoryRegion
+SymmetricMemoryService -[hidden]down-> MulticastGroupHandle
+MulticastGroupHandle -[hidden]right-> SymmetricRegionLayout
+SymmetricRegionLayout -[hidden]right-> SymmetricPeerMapping
+MulticastGroupHandle -[hidden]down-> SymmetricAllocId
+SymmetricAllocId -[hidden]right-> MulticastSetupStage
+MulticastSetupStage -[hidden]right-> SystemScopeSignalPad
+SymmetricAllocId -[hidden]down-> SymmetricMemError
+SymmetricMemError -[hidden]right-> SymmetricShareHandle
+SymmetricMemError -[hidden]down-> EXT_COLL_PAL
+SymmetricShareHandle -[hidden]down-> EXT_055
+EXT_COLL_PAL -[hidden]right-> EXT_055
+
+legend bottom
+  **Class 069 Invariants (crates/synop-hal/src/coll/symmetric.rs — 10 Concrete Types · Reconciled SSOT P3-R1 / P3-R4 / P3-R7 / P3-R9 / D8)**
+  • **Zero Direct Driver Imports (GATE-01 / P3-R1 / P3-R4)**: All VMM, P2P, and NVLink/MNNVL multicast ops route strictly through 055::VmmCapability (implemented by
+    058::CudaVmmService); exposed directly via 065::CollectiveDriver::as_symmetric_memory() (P3-R7/D8, 0 wrapper traits) and uses Part 1 018::ReduceCommOp (P3-R9).
+  • **64B Layout + 128B System-Scope Signal Pad (R-03-3)**: SymmetricRegionLayout enforces data_offset >= 128 (OffsetZeroForbidden on 0) so the leading 128B
+    SystemScopeSignalPad (16 channels x {seq, flag}, align 128) stays isolated from multicast payload data while preserving 2 MiB VMM alignment.
+  • **Drop-Safe Out-of-Lock Teardown (R-05-1)**: SymmetricMemoryRegion::drop builds a DeferredSymmReclaimTask (multicast unbind -> peer unmap -> local unmap -> backing
+    release) and enqueues it on 053::PerStreamDeferredQueue gated on last_use_event — 0 cudaDeviceSynchronize() storms and 0 remote barriers under allocator locks.
+endlegend
+
+@enduml

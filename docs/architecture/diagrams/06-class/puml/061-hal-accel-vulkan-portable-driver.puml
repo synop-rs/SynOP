@@ -1,0 +1,295 @@
+@startuml SynOP_Class_061_Hal_Accel_Vulkan_Portable_Driver
+title SynOP Class 061 — crates/synop-hal/src/accel/vulkan/mod.rs (Portable Vulkan 1.2+ Compute Driver, BDA, CoopMatrix & Timeline Semaphores)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/accel/vulkan/mod.rs (11 Concrete Types · 0 Static libvulkan · 0 vkDeviceWaitIdle · D5 1:1 VkInstance)" #F0FDFA;line:0D9488 {
+
+  class VulkanDevice <<rust, struct, HardwareDevice, Cond UmaZeroCopyCapability, Drop>> #CCFBF1;line:0D9488 {
+    -handle: DeviceHandle (VULKAN)
+    -vk_device: NonZeroU64
+    -capabilities: DeviceCapabilitiesTable
+    -compute_family: Arc<VulkanQueueFamily>
+    -transfer_family: Option<Arc<VulkanQueueFamily>>
+    -descriptor_ring: VulkanDescriptorPoolRing
+    -staging_belt: VulkanStagingBelt
+    -timelines: RwLock<HashMap<StreamId, Arc<VulkanTimelineSemaphore>>>
+    -event_pool: Arc<EventPool<VulkanEventRecord>>
+    -deferred_queues: RwLock<HashMap<StreamId, Arc<PerStreamDeferredQueue<DeferredVkBuf>>>>
+    -timestamp_query_pool: Option<NonZeroU64>
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -next_query_slot: AtomicU32
+    -fork_epoch: pal::ForkEpochStamp
+    -is_shutdown: AtomicBool
+    -instance: Arc<VulkanInstanceContext> [penultimate]
+    -api: Arc<VulkanApiVTable> [LAST]
+    --
+    +{static} new(ctx: Arc<VulkanInstanceContext>, id: DeviceId): Result<Arc<Self>, VulkanError>
+    +verify_fork_epoch(&self): Result<(), VulkanError>
+    +defer_free_raw(&self, sid: StreamId, tok: HalEventToken, raw: DeferredVkBuf)
+    +drain_ready_frees(&self, sid: StreamId): usize
+    +as_uma(&self): Option<&#38;dyn UmaZeroCopyCapability>
+    +shutdown(&self): HalResult<()>
+    +drop(&mut self)
+  }
+
+  class VulkanInstanceContext <<rust, struct, Send + Sync, Drop, D5 1:1 VkInstance>> #CCFBF1;line:0D9488 {
+    +vk_instance: NonZeroU64 [dedicated 1:1 RAII]
+    +vk_physical_device: NonZeroU64
+    +api_version: u32
+    +vendor_id: u32
+    +pci_device_id: u32
+    +device_name: Box<str>
+    +has_bda / has_coop_matrix / has_shader_float8: bool
+    +has_sync2 / has_ext_mem_{fd,win32} / is_uma_integrated: bool
+    +subgroup_size / max_push_constants_size (>= 128): u32
+    +max_workgroup_invocations / shared_mem_bytes: u32
+    +timestamp_period_ns: f32
+    +total_vram_bytes: u64
+    +compute_family_index / compute_queue_count: u32
+    +transfer_family_index: Option<u32>
+    +mem_type_{device_local,host_coherent}: u32
+    +mem_type_uma_shared: Option<u32>
+    -fork_epoch: pal::ForkEpochStamp
+    -api: Arc<VulkanApiVTable> [LAST]
+    --
+    +{static} probe_all(): Result<Vec<Arc<Self>>, VulkanError>
+    +enabled_device_extensions(&self): SmallVec<[&'static CStr; 8]>
+    +build_capabilities_table(&self, h: DeviceHandle): DeviceCapabilitiesTable
+    +drop(&mut self)
+  }
+
+  class VulkanApiVTable <<rust, struct, Send + Sync, Dynamic Loader, RFC 1857>> #E2E8F0;line:475569 {
+    +{static} VK_API_VERSION_1_2: u32 = 0x0040_2000
+    +{static} PROBE_SPEC: pal::DriverProbeSpec (SystemAndBundled)
+    +api_version: u32
+    -instance_fns: vkGetInstanceProcAddr, Create/DestroyInstance
+    -phys_dev_fns: EnumeratePhysDevs, Props2/Feats2/MemProps2/Queues
+    -dev_load_fns: vkCreateDevice, vkGetDeviceProcAddr, CoopMatrixProps?
+    -queue_cmd_fns: DestroyDevice, GetQueue, CmdPool/Buf, Submit/2?
+    -timeline_fns: Semaphore Create/Destroy/GetCounter/Wait/Signal
+    -mem_bda_fns: Buffer/Memory/Bind/Map/Flush/Invalidate, GetBDA
+    -pipe_desc_fns: ShaderModule, DescLayout/Pool, Pipeline, PushConst
+    -query_ext_fns: Barrier/2?, QueryPool, Timestamp/2?, GetMemFd/Win32?
+    -_lib: Arc<pal::DynamicLib> [LAST: RFC 1857]
+    --
+    +{static} probe_global(): Result<Arc<Self>, VulkanError>
+    +resolve_device_table(&self, inst, dev): Result<Arc<Self>, VulkanError>
+    +has_sync2(&self): bool
+  }
+
+  class VulkanQueueFamily <<rust, struct, Send + Sync>> #DBEAFE;line:2563EB {
+    +family_index: u32
+    +supports_compute: bool
+    +supports_transfer: bool
+    +timestamp_valid_bits: u32
+    -queues: Box<[Mutex<NonZeroU64>]>
+    -rr_cursor: AtomicUsize
+    --
+    +{static} new(vk_dev, api, fam_idx, cnt, comp, xfer, ts): Self
+    +select_slot(&self): usize
+    +submit_command_buffer(&self, slot, api, cb, waits, sig): Result<(), VulkanError>
+  }
+
+  class VulkanStream <<rust, struct, ExecutionStream + Any, Drop>> #DBEAFE;line:2563EB {
+    -key: StreamKey
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -queue_family: Arc<VulkanQueueFamily>
+    -queue_slot: usize
+    -cmd_pool: Mutex<NonZeroU64>
+    -active_cb: Mutex<Option<(NonZeroU64, u32)>>
+    -pending_waits: Mutex<SmallVec<[(NonZeroU64, u64); 4]>>
+    -timeline: Arc<VulkanTimelineSemaphore>
+    -fork_epoch: pal::ForkEpochStamp
+    -device: Arc<VulkanDevice> [LAST]
+    --
+    +record_compute_dispatch(&self, k, set, pc, grp): Result<(), VulkanError>
+    +record_buffer_copy(&self, src, s_off, dst, d_off, n): Result<(), VulkanError>
+    +flush_and_signal(&self, ts_slot: Option<u32>): Result<HalEventToken, VulkanError>
+    +enqueue_timeline_wait(&self, sem: NonZeroU64, target: u64)
+    +verify_fork_epoch(&self): Result<(), VulkanError>
+    +drop(&mut self)
+  }
+
+  class VulkanTimelineSemaphore <<rust, struct, Vulkan 1.2+ 64b Timeline, Drop>> #DBEAFE;line:2563EB {
+    -device_handle: DeviceHandle
+    -stream_id: StreamId
+    -pool_slot: u32
+    -vk_device: NonZeroU64
+    -vk_semaphore: NonZeroU64
+    -next_value: pal::CacheLinePadded<AtomicU64>
+    -cached_completed: pal::CacheLinePadded<AtomicU64>
+    -sticky_error: AtomicI32
+    -api: Arc<VulkanApiVTable> [LAST]
+    --
+    +allocate_signal_value(&self): u64
+    +project_token(&self, tl_val: u64): HalEventToken
+    +query_nonblocking(&self, target: u64): Result<bool, VulkanError>
+    +wait_until(&self, target: u64, timeout_ns: u64): Result<(), VulkanError>
+    +raw_handle(&self): NonZeroU64
+    +drop(&mut self)
+  }
+
+  class VulkanCompiledKernel <<rust, struct, CompiledKernel + Any, align(16) SPIR-V, Drop>> #DBEAFE;line:2563EB {
+    +{static} PUSH_CONST_ALIGN: usize = 16
+    -name: Arc<str>
+    -shader_module: NonZeroU64
+    -descriptor_set_layout: NonZeroU64
+    -pipeline_layout: NonZeroU64
+    -pipeline: NonZeroU64
+    -push_constant_size: u32
+    -ssbo_binding_count: u32
+    -workgroup_size: [u32; 3]
+    -uses_coop_matrix: bool
+    -uses_bda: bool
+    -device: Arc<VulkanDevice> [LAST]
+    --
+    +{static} compile_spirv(dev, spec): Result<Self, VulkanError>
+    +validate_push_constants(&self, bytes: &[u8]): Result<(), VulkanError>
+    +drop(&mut self)
+  }
+
+  class VulkanBuffer <<rust, struct, DeviceBuffer + Any, 64b BDA, Drop>> #DBEAFE;line:2563EB {
+    -device_handle: DeviceHandle
+    -vk_buffer: Option<NonZeroU64>
+    -vk_memory: Option<NonZeroU64>
+    -byte_len: usize
+    -align: usize
+    -device_address: VkDeviceAddress
+    -mapped_ptr: Option<NonNull<u8>>
+    -is_coherent: bool
+    -exportable: bool
+    -deferred_stream: RwLock<Option<(HalEventToken, Arc<VulkanTimelineSemaphore>)>>
+    -device: Arc<VulkanDevice> [LAST]
+    --
+    +device_address(&self): VkDeviceAddress
+    +export_external_handle(&self): Result<(OsHandle, IpcHandleKind), VulkanError>
+    +flush_or_invalidate_host(&self, flush: bool, off: u64, len: u64): Result<(), VulkanError>
+    +record_stream_use(&self, tok: HalEventToken, tl: Arc<VulkanTimelineSemaphore>)
+    +drop(&mut self)
+  }
+
+  class VulkanDescriptorPoolRing <<rust, struct, 4-Frame Rotating Ring, Drop>> #DBEAFE;line:2563EB {
+    +{static} RING_FRAMES: usize = 4
+    -vk_device: NonZeroU64
+    -pools: [Option<NonZeroU64>; 4]
+    -slot_retire_tl: [AtomicU64; 4]
+    -active_idx: AtomicUsize
+    -max_sets_per_pool: u32
+    -rotate_lock: Mutex<()>
+    -api: Arc<VulkanApiVTable> [LAST]
+    --
+    +{static} new(vk_dev, max_sets, api): Result<Self, VulkanError>
+    +allocate_set(&self, layout, done_tl, sub_tl): Result<NonZeroU64, VulkanError>
+    +destroy_all(&self)
+    +drop(&mut self)
+  }
+
+  class VulkanStagingBelt <<rust, struct, 64 MiB Persistent Ring, Drop>> #DBEAFE;line:2563EB {
+    +{static} DEFAULT_SLAB_BYTES: usize = 67_108_864
+    -vk_device: NonZeroU64
+    -slab_bytes: usize
+    -max_slabs: usize
+    -host_mem_type_idx: u32
+    -slabs: Mutex<Vec<StagingSlabEntry>>
+    -api: Arc<VulkanApiVTable> [LAST]
+    --
+    +acquire_staging_slice(&self, n, align, done_tl, sub_tl): Result<(NonZeroU64, u64, NonNull<u8>), VulkanError>
+    +reclaim_retired(&self, completed_tl: u64): usize
+    +destroy_all(&self)
+    +drop(&mut self)
+  }
+
+  enum VulkanError <<rust, enum, Clone, Eq, Display, Error, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} Loader(pal::LoaderError)
+    {field} ApiVersionTooOld { found: u32, required: u32 }
+    NoSuitablePhysicalDevice
+    {field} VkCallFailed { op: &'static str, vk_result: VkResult }
+    {field} ExtensionMissing { ext: &'static str }
+    {field} OutOfDeviceMemory { requested_bytes: usize }
+    {field} PushConstantAbiViolation { provided_bytes: usize, max_bytes: u32 }
+    {field} InvalidSpirv { reason: &'static str }
+    {field} ForkedChildContextInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeviceShutDown(DeviceHandle)
+    {field} InvalidEventToken(HalEventToken)
+    {field} TimelineWaitTimeout { token: HalEventToken, timeout_ns: u64 }
+    ExternalHandleExportUnsupported
+    {field} DescriptorPoolExhausted { max_sets: u32 }
+    {field} Pal(pal::PalError)
+  }
+}
+
+class "051/052/053/055 HAL Core & Sync\nHardwareDevice | ExecutionStream | DeviceBuffer | CompiledKernel\nUmaZeroCopyCapability (P3-R1/R2) | HalEventToken (24B)\nEventPool<VulkanEventRecord> | PerStreamDeferredQueue (HoL-free)" as EXT_HAL <<external, 051-055>> #F8FAFC;line:64748B
+class "040/041/042 PAL & 013 Core\nDriverProbeSpec | DynamicLib | OsHandle | IpcHandleKind\nCacheLinePadded<T> | ForkEpochStamp | DeviceHandle | DeviceCapabilitiesTable" as EXT_PAL <<external, PAL + 013>> #F8FAFC;line:64748B
+
+' Row 1 Horizontal Ownership
+VulkanDevice o-right- VulkanInstanceContext : "instance [penultimate]"
+VulkanInstanceContext o-right- VulkanApiVTable : "api [LAST]"
+VulkanDevice o-up- VulkanApiVTable : "api [LAST]"
+
+' Top-Down Internal Relationships (aligned with 4-row grid)
+VulkanDevice *-- VulkanQueueFamily : "compute + transfer"
+VulkanDevice *-- VulkanTimelineSemaphore : "timelines map"
+VulkanDevice *-- VulkanDescriptorPoolRing : "4-frame ring"
+VulkanDevice *-- VulkanStagingBelt : "64 MiB belt"
+VulkanDevice ..> VulkanError : "Result<_, VulkanError>"
+
+VulkanStream o-up- VulkanDevice : "device [LAST]"
+VulkanStream o-left- VulkanQueueFamily : "queue_family"
+VulkanStream o-right- VulkanTimelineSemaphore : "timeline"
+VulkanStream ..> VulkanCompiledKernel : "dispatch"
+
+VulkanCompiledKernel o-up- VulkanDevice : "device [LAST]"
+VulkanBuffer o-up- VulkanDevice : "device [LAST]"
+VulkanBuffer .up.> VulkanTimelineSemaphore : "deferred_stream"
+
+VulkanTimelineSemaphore o-up- VulkanApiVTable : "api [LAST]"
+VulkanDescriptorPoolRing o-up- VulkanApiVTable : "api [LAST]"
+VulkanStagingBelt o-up- VulkanApiVTable : "api [LAST]"
+
+' External Relationships (strictly downward to bottom row)
+VulkanDevice ..|> EXT_HAL : "HardwareDevice + cond. UmaZeroCopyCapability"
+VulkanStream ..|> EXT_HAL : "ExecutionStream"
+VulkanCompiledKernel ..|> EXT_HAL : "CompiledKernel"
+VulkanBuffer ..|> EXT_HAL : "DeviceBuffer"
+VulkanApiVTable o-- EXT_PAL : "_lib [LAST]"
+VulkanBuffer ..> EXT_PAL : "FD / Win32 OsHandle"
+
+' Compact 3-Column x 4-Row Grid Hints
+VulkanDevice -[hidden]down-> VulkanQueueFamily
+VulkanInstanceContext -[hidden]down-> VulkanStream
+VulkanApiVTable -[hidden]down-> VulkanTimelineSemaphore
+
+VulkanQueueFamily -[hidden]down-> VulkanCompiledKernel
+VulkanStream -[hidden]down-> VulkanBuffer
+VulkanTimelineSemaphore -[hidden]down-> VulkanDescriptorPoolRing
+
+VulkanCompiledKernel -[hidden]down-> VulkanStagingBelt
+VulkanBuffer -[hidden]down-> VulkanError
+
+VulkanStagingBelt -[hidden]down-> EXT_HAL
+VulkanError -[hidden]down-> EXT_PAL
+EXT_HAL -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 061 Invariants (crates/synop-hal/src/accel/vulkan/mod.rs — 11 Concrete Types · SSOT P3-R1, P3-R2, D5)**
+  • **GATE-02/03 & RFC 1857 Teardown**: Dynamic probe via pal::DriverProbeSpec (libvulkan.so.1 / vulkan-1.dll / libMoltenVK.dylib);
+    device fns resolved via vkGetDeviceProcAddr (0 trampoline); _lib: Arc<DynamicLib> LAST on VulkanApiVTable; device LAST on children (0 Arc cycles).
+  • **D5 Dedicated 1:1 VkInstance & Zero Global Stalls**: Every VulkanInstanceContext owns a dedicated VkInstance (0 shared teardown state).
+    Explicitly omits vkDeviceWaitIdle and vkQueueWaitIdle; VulkanTimelineSemaphore uses Vulkan 1.2+ 64b counters (cached_completed + vkWaitSemaphores -> 24B HalEventToken).
+  • **P3-R1/R2 Conditional UMA & Zero-Alloc Dispatch**: VulkanDevice::as_uma() returns Some(&dyn UmaZeroCopyCapability) iff is_uma_integrated;
+    VulkanCompiledKernel enforces align(16) SPIR-V push-constants (inline >= 128B); 4-frame DescriptorPoolRing & 64 MiB StagingBelt retire via timeline values;
+    VulkanBuffer drops incomplete buffers into HoL-free PerStreamDeferredQueue<DeferredVkBuf>.
+  • **Non-Nominal Aliases (0 extra types)**: VkResult = i32 | VkHandle = u64 | VkDeviceAddress = u64 | VulkanEventRecord = (StreamId, u64, u32) |
+    DeferredVkBuf = (NonZeroU64, NonZeroU64, Option<NonNull<u8>>) | StagingSlabEntry = (NonZeroU64, NonZeroU64, NonNull<u8>, usize, usize, u64).
+endlegend
+
+@enduml

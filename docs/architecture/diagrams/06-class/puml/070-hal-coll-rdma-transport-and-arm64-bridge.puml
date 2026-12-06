@@ -1,0 +1,297 @@
+@startuml SynOP_Class_070_Hal_Coll_Rdma_Transport_And_Arm64_Bridge
+title SynOP Class 070 — crates/synop-hal/src/coll/rdma.rs (RDMA Transport, ARM64 DIP Bridge, 96B Skew-Free Grant & Zero-Leak Abort)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+class "Downstream DIP Implementers & Direct Port (052 / 057 / 059 / 065)\n057::CudaDevice & 059::RocmDevice implement StreamMemOrderBackend (acyclic 051->070->052->057/059)\n052::HardwareDevice::as_mem_order() -> Option<&#38;dyn StreamMemOrderBackend>\n065::CollectiveDriver::as_rdma_transport() -> Option<&#38;RdmaTransport> (P3-R7/D8)" as EXT_DIP_IMPL <<external, 052/057/059/065>> #F8FAFC;line:64748B
+
+package "crates/synop-hal/src/coll/rdma.rs (11 Concrete Types · Gate 0 DIP Bridge · 0 Static libibverbs · 0B Leak Abort)" #FDF2F8;line:DB2777 {
+
+  ' Row 1: DIP Interface, Transport & Peer Session (3 Types)
+  interface StreamMemOrderBackend <<rust, trait, Send + Sync, Gate 0 DIP, P3-R6>> #FCE7F3;line:DB2777 {
+    +device(&self): DeviceHandle
+    +record_stream_fence(&self, stream: StreamKey): HalResult<HalEventToken>
+    +unsafe enqueue_stream_write_u64(&self, stream: StreamKey,\n    target_va: u64, value: u64): HalResult<()>
+    +unsafe enqueue_stream_wait_u64(&self, stream: StreamKey,\n    target_va: u64, expected: u64): HalResult<()>
+    +flush_pcie_ordering_arm64(&self, stream: StreamKey): HalResult<()>
+  }
+
+  class RdmaTransport <<rust, service, RAII, Send + Sync, Direct Port 065 P3-R7/D8>> #FCE7F3;line:DB2777 {
+    -local_device: DeviceHandle
+    -raw_ctx: NonNull<c_void>
+    -raw_pd: NonNull<c_void>
+    -mem_order: Arc<dyn StreamMemOrderBackend>
+    -comp_channel: Arc<RdmaCompletionChannel>
+    -boot_mrs: RwLock<HashMap<u32, Arc<RdmaMemoryRegion>>>
+    -peers: RwLock<HashMap<u32, Arc<RdmaPeerSession>>>
+    -hmac_key: [u8; 32]  [zeroized on Drop]
+    -fork_epoch: pal::ForkEpochStamp
+    -next_mr_id: AtomicU32
+    -vtable: Arc<RdmaVerbsApiVTable>  (RFC 1857 LAST)
+    --
+    +{static} open(dev: DeviceHandle, mem_order: Arc<dyn StreamMemOrderBackend>,\n    hmac_key: [u8; 32]): Result<Self, RdmaError>
+    +register_slab_once(&self, base_va: u64, byte_len: u64,\n    dmabuf: Option<pal::OsHandle>): Result<Arc<RdmaMemoryRegion>, RdmaError>
+    +cache_peer_endpoint(&self, wire_grant: RdmaAccessGrant,\n    remote_qp_info, wake_handle): Result<(), RdmaError>
+    +submit_batch(&self, peer_id: u32, src_stream: StreamKey,\n    spans: &[RdmaWorkRequestSpan], lease: RdmaPeerLease): Result<(u64, HalEventToken), RdmaError>
+    +poll_cq_events(&self, timeout: Duration): Result<usize, RdmaError>
+    +abort_peer(&self, peer_id: u32): Result<usize, RdmaError>
+    +shutdown(&self)
+    +drop(&mut self)  [zeroizes hmac_key; frees PD/ctx before vtable]
+  }
+
+  class RdmaPeerSession <<rust, struct, Send + Sync, Per-Peer Fault Isolation>> #DBEAFE;line:2563EB {
+    -peer_id: u32
+    -grant: RwLock<RdmaAccessGrant>  [local expiry_ns after D7 bind]
+    -qp: Mutex<RdmaQueuePair>
+    -active_leases: Mutex<HashMap<u64, RdmaPeerLease>>
+    -aborted: AtomicBool
+    -last_activity_ns: AtomicU64
+    -completion_wake: Option<Arc<pal::PalAsyncWaitHandle>>
+    --
+    +peer_id(&self): u32
+    +is_aborted(&self): bool
+    +update_grant(&self, wire_grant: RdmaAccessGrant, key: &[u8; 32],\n    expected_epoch: u64, now_ns: u64): Result<(), RdmaError>
+    +submit_batch(&self, spans: &[RdmaWorkRequestSpan],\n    mr: &RdmaMemoryRegion, lease: RdmaPeerLease): Result<u64, RdmaError>
+    +complete_wr(&self, wr_id: u64, cqe_status: u32): Result<(), RdmaError>
+    +abort_and_drain_leases(&self): usize
+  }
+
+  ' Row 2: Completion Channel, Boot MR & Queue Pair (3 Types)
+  class RdmaCompletionChannel <<rust, struct, RAII, Send + Sync, 0.0ms Event CQ>> #DBEAFE;line:2563EB {
+    -raw_comp_channel: NonNull<c_void>
+    -raw_cq: NonNull<c_void>
+    -comp_fd_raw: u64
+    -wait_set: Mutex<pal::AsyncWaitSet>
+    -wake_handle: Arc<pal::PalAsyncWaitHandle>
+    -pending_acks: AtomicU32
+    -closed: AtomicBool
+    -vtable: Arc<RdmaVerbsApiVTable>  (RFC 1857 LAST)
+    --
+    +{static} new(ctx: NonNull<c_void>, cqe_depth: i32,\n    vtable: Arc<RdmaVerbsApiVTable>): Result<Arc<Self>, RdmaError>
+    +wait_and_drain(&self, timeout: Duration,\n    out_cqes: &mut Vec<(u64, u32, u32)>): Result<pal::WaitOutcome, RdmaError>
+    +wake(&self)
+    +drop(&mut self)  [ibv_ack_cq_events(pending_acks) BEFORE ibv_destroy_cq]
+  }
+
+  class RdmaMemoryRegion <<rust, struct, RAII, Send + Sync, 1x Boot MR>> #DBEAFE;line:2563EB {
+    -mr_id: u32
+    -lkey: u32
+    -rkey: u32
+    -access_flags: u32
+    -base_va: u64
+    -byte_len: u64
+    -device: DeviceHandle
+    -dmabuf_handle: Option<pal::OsHandle>
+    -raw_mr: NonNull<c_void>
+    -vtable: Arc<RdmaVerbsApiVTable>  (RFC 1857 LAST)
+    --
+    +mr_id(&self): u32
+    +lkey(&self): u32
+    +rkey(&self): u32
+    +base_va(&self): u64
+    +byte_len(&self): u64
+    +device(&self): DeviceHandle
+    +validate_local_slice(&self, off: u64, len: u64): Result<u64, RdmaError>
+    +drop(&mut self)  [ibv_dereg_mr]
+  }
+
+  class RdmaQueuePair <<rust, struct, RAII, Send, RC QP FSM>> #DBEAFE;line:2563EB {
+    -peer_id: u32
+    -qp_num: u32
+    -remote_qp_num: u32
+    -state: AtomicU8  [RESET=0, INIT=1, RTR=2, RTS=3, ERR=4]
+    -next_wr_id: AtomicU64
+    -in_flight_wrs: AtomicU32
+    -max_send_wr: u32
+    -raw_qp: NonNull<c_void>
+    -raw_ctx: NonNull<c_void>
+    -vtable: Arc<RdmaVerbsApiVTable>  (RFC 1857 LAST)
+    --
+    +state(&self): u8
+    +qp_num(&self): u32
+    +next_packed_wr_id(&self): u64  [(peer_id << 32) | seq]
+    +transition_to_init(&mut self, port: u8): Result<(), RdmaError>
+    +transition_to_rtr(&mut self, remote_qp: u32, lid_gid): Result<(), RdmaError>
+    +transition_to_rts(&mut self): Result<(), RdmaError>
+    +transition_to_error_and_flush(&mut self): Result<(), RdmaError>
+    +reset_from_error(&mut self): Result<(), RdmaError>
+    +post_write_batch(&mut self, wr_id: u64, spans, mr, grant): Result<(), RdmaError>
+    +drop(&mut self)  [ibv_destroy_qp]
+  }
+
+  ' Row 3: 96B Access Grant, Peer Lease & 32B Work Request Span (3 Types)
+  class RdmaAccessGrant <<rust, value, repr(C), Copy, EXACT 96B, align(8), D7>> #DBEAFE;line:2563EB {
+    +remote_va: u64  [0..8: remote KV slab base VA]
+    +max_bytes: u64  [8..16: strict authorized extent]
+    +ttl_ns: u64  [16..24: wire rel TTL -> local expiry_ns on D7 receipt]
+    +nonce: [u8; 16]  [24..40: 128b Csprng nonce]
+    +rkey: u32  [40..44: scoped remote MR rkey]
+    +peer_id: u32  [44..48: mTLS cert-bound peer]
+    +mr_id: u32  [48..52: remote boot MR ID]
+    +version: u16  [52..54: wire version = 1]
+    +allowed_ops: u16  [54..56: WRITE | WRITE_IMM | READ]
+    +comm_epoch: u64  [56..64: anti-replay epoch]
+    +hmac_tag: [u8; 32]  [64..96: pure-Rust HMAC-SHA256]
+    --
+    +{static} VERSION: u16 = 1
+    +canonical_payload_bytes(&self): [u8; 64]
+    +sign(self, key: &[u8; 32]): Self
+    +verify_and_bind_local_expiry(&self, key, expected_peer,\n    expected_epoch: u64, now_ns: u64): Result<Self, RdmaError>
+    +validate_remote_range(&self, off: u64, len: u64): Result<u64, RdmaError>
+  }
+
+  class RdmaPeerLease <<rust, struct, RAII, Send, Idempotent CAS Release>> #DBEAFE;line:2563EB {
+    -wr_id: u64
+    -peer_id: u32
+    -request_tag: u64
+    -lease_role: u8  [0=DmaRead, 1=DmaWrite]
+    -pinned_page_count: u32
+    -pin_counter: Arc<AtomicU32>
+    -on_release: Option<Box<dyn FnOnce(u64, bool) + Send>>
+    -released: AtomicBool
+    --
+    +{static} new(wr_id, peer_id, req_tag, role, pages,\n    pin_counter, on_release): Self
+    +wr_id(&self): u64
+    +peer_id(&self): u32
+    +request_tag(&self): u64
+    +pinned_page_count(&self): u32
+    +is_released(&self): bool
+    +release_now(self, aborted: bool)  [CAS 1->0 out-of-lock]
+    +drop(&mut self)  [idempotent CAS fallback aborted=true]
+  }
+
+  class RdmaWorkRequestSpan <<rust, value, repr(C), Copy, EXACT 32B, align(8)>> #E2E8F0;line:475569 {
+    +local_offset: u64  [0..8: offset in local boot MR]
+    +remote_offset: u64  [8..16: offset in remote grant]
+    +byte_len: u32  [16..20: transfer len > 0]
+    +imm_data: u32  [20..24: WRITE_WITH_IMM payload]
+    +local_mr_id: u32  [24..28: local boot MR ID]
+    +flags: u32  [28..32: WRITE_IMM | SIGNALED | FENCE]
+    --
+    +{static} MAX_BATCH_SPANS: usize = 4
+    +{static} FLAG_WRITE_WITH_IMM: u32 = 0x1
+    +{static} FLAG_SIGNALED: u32 = 0x2
+    +{static} FLAG_FENCE: u32 = 0x4
+    +{static} new_write(l_off, r_off, len, mr_id, flags): Self
+    +{static} new_write_with_imm(l_off, r_off, len, imm, mr_id, flags): Self
+    +validate(&self): Result<(), RdmaError>
+  }
+
+  ' Row 4: Verbs VTable, Error Enum & Proof Note (2 Types + Note)
+  class RdmaVerbsApiVTable <<rust, struct, Send + Sync, 0 Static libibverbs, RFC 1857>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC: pal::DriverProbeSpec  [libibverbs.so.1, SystemOnly]
+    -ibv_device_ops: fn_ptrs  [get/free_device_list, open/close_device]
+    -ibv_pd_mr_ops: fn_ptrs  [alloc/dealloc_pd, reg_mr, dereg_mr]
+    -ibv_reg_mr_iova2: Option<unsafe extern "C" fn(...)>
+    -ibv_reg_dmabuf_mr: Option<unsafe extern "C" fn(...)>
+    -ibv_cq_ops: fn_ptrs  [comp_channel, get/ack_cq_events, create/destroy_cq]
+    -ibv_qp_ops: fn_ptrs  [create_qp, modify_qp, destroy_qp]
+    -_lib: Arc<pal::DynamicLib>  (RFC 1857 LAST)
+    --
+    +{static} load(): Result<Arc<Self>, RdmaError>
+    +unsafe post_send_inline(&self, qp, wr, bad_wr): i32  [ibv_context_ops]
+    +unsafe poll_cq_inline(&self, cq, num, wc): i32  [ibv_context_ops]
+    +unsafe req_notify_cq_inline(&self, cq, solicited: i32): i32  [ibv_context_ops]
+  }
+
+  enum RdmaError <<rust, enum, Error, Send + Sync, Into HalError, P3-R10>> #FEE2E2;line:DC2626 {
+    {field} VerbsUnavailable(pal::LoaderError)
+    DeviceOpenFailed
+    MrRegistrationFailed
+    UnknownMrId
+    UnknownPeer
+    {field} HmacMismatch { peer_id: u32 }
+    {field} GrantExpired { peer_id: u32, expiry_ns: u64, now_ns: u64 }
+    GrantOutOfBounds
+    GrantRejected
+    QpStateTransitionFailed
+    PostSendFailed
+    EmptyOrOversizedBatch
+    {field} TransportAborted { peer_id: u32, qp_num: u32, cqe_status: u32, drained_leases: usize }
+    {field} StreamOrderingFailed(HalError)
+    {field} CompletionWaitFailed(pal::IpcError)
+    ForkedChildInvalid
+    --
+    +into_hal_error(self): HalError\n    [maps TransportAborted -> 051::HalError::TransportAborted { peer_id: u32, detail }]
+  }
+
+  note right of RdmaError
+    **Zero-Leak Abort + D7 Skew-Free Grant + CQ Teardown Proof**
+    1. **TransportAborted 0B-Leak Proof (Seq 34 / T4-T5)**:
+       ""abort_and_drain_leases()"" swaps ""aborted = true (AcqRel)"", moves
+       QP to ""IBV_QPS_ERR"", extracts ""active_leases"" into a local ""Vec"",
+       unlocks ALL mutexes, and calls ""L.release_now(true)"" (idempotent
+       CAS ""pin_counter.fetch_sub(1, Release)"" strictly once). Late
+       ""IBV_WC_WR_FLUSH_ERR"" CQEs are no-ops; 0 blast radius on peers.
+    2. **D7 Clock-Skew Immunity**: ""RdmaAccessGrant"" ""[16..24]"" sends
+       relative wire ""ttl_ns""; upon verified mTLS+HMAC receipt inside
+       ""cache_peer_endpoint()"", converts to local
+       ""MonotonicClock::now_ns().saturating_add(ttl_ns)"" + ""comm_epoch"".
+    3. **CQ Drop Ordering**: ""RdmaCompletionChannel::drop"" MUST flush
+       ""ibv_ack_cq_events(pending_acks)"" BEFORE ""ibv_destroy_cq"" to
+       prevent verbs teardown deadlock; ""_lib"" is ALWAYS LAST.
+  end note
+}
+
+class "HAL Core & PAL Contracts (040..042 / 051)\n040::DynamicLib + DriverProbeSpec + LoaderError | 041::AsyncWaitSet + PalAsyncWaitHandle + OsHandle\n042::MonotonicClock + Csprng + ForkEpochStamp\n051::DeviceHandle | StreamKey (24B) | HalEventToken (24B) | HalError::TransportAborted { peer_id: u32, detail }" as EXT_PAL_HAL <<external, PAL + 051>> #F8FAFC;line:64748B
+
+' External DIP Implementers (Strictly Downward -> 0 Cycles)
+EXT_DIP_IMPL ..|> StreamMemOrderBackend : "057::CudaDevice &\n059::RocmDevice impl"
+EXT_DIP_IMPL ..> RdmaTransport : "065::as_rdma_transport()\n(P3-R7/D8)"
+
+' Internal Relationships
+RdmaTransport o-- StreamMemOrderBackend : "Arc<dyn StreamMemOrderBackend>\nfence + ARM64 PCIe flush"
+RdmaTransport *-- RdmaCompletionChannel : "Arc<comp_channel> (0.0ms)"
+RdmaTransport o-- RdmaMemoryRegion : "boot_mrs (1x boot slab)"
+RdmaTransport o-- RdmaPeerSession : "peers map (peer_id: u32)"
+RdmaTransport *-- RdmaVerbsApiVTable : "vtable (LAST)"
+
+RdmaPeerSession *-- RdmaQueuePair : "Mutex<qp> (RC FSM)"
+RdmaPeerSession *-- RdmaAccessGrant : "RwLock<grant> (96B D7)"
+RdmaPeerSession *-- RdmaPeerLease : "active_leases by wr_id"
+RdmaPeerSession ..> RdmaWorkRequestSpan : "submit_batch (1..4 spans)"
+RdmaPeerSession ..> RdmaError : "Err(TransportAborted)"
+
+RdmaCompletionChannel *-- RdmaVerbsApiVTable : "vtable (LAST)"
+RdmaMemoryRegion *-- RdmaVerbsApiVTable : "vtable (LAST)"
+RdmaQueuePair *-- RdmaVerbsApiVTable : "vtable (LAST)"
+
+' External PAL/HAL Relationships (Downward)
+RdmaVerbsApiVTable ..> EXT_PAL_HAL : "040::DynamicLib LAST\nDriverProbeSpec"
+RdmaCompletionChannel ..> EXT_PAL_HAL : "041::AsyncWaitSet +\nPalAsyncWaitHandle"
+RdmaAccessGrant ..> EXT_PAL_HAL : "042::Csprng + MonotonicClock\n(D7 local deadline)"
+RdmaError ..> EXT_PAL_HAL : "P3-R10 peer_id: u32 ->\n051::HalError::TransportAborted"
+
+' Balanced 4-Row Grid Layout (< 3200px wide)
+StreamMemOrderBackend -[hidden]right-> RdmaTransport
+RdmaTransport -[hidden]right-> RdmaPeerSession
+StreamMemOrderBackend -[hidden]down-> RdmaCompletionChannel
+RdmaCompletionChannel -[hidden]right-> RdmaMemoryRegion
+RdmaMemoryRegion -[hidden]right-> RdmaQueuePair
+RdmaCompletionChannel -[hidden]down-> RdmaAccessGrant
+RdmaAccessGrant -[hidden]right-> RdmaPeerLease
+RdmaPeerLease -[hidden]right-> RdmaWorkRequestSpan
+RdmaAccessGrant -[hidden]down-> RdmaVerbsApiVTable
+RdmaVerbsApiVTable -[hidden]right-> RdmaError
+RdmaVerbsApiVTable -[hidden]down-> EXT_PAL_HAL
+
+legend bottom
+  **Class 070 Invariants (crates/synop-hal/src/coll/rdma.rs — 11 Concrete Types · Reconciled SSOT P3-R6 / P3-R7 / P3-R10 / D7 / D8)**
+  • **Gate 0 Unidirectional DIP (P3-R6)**: StreamMemOrderBackend (5 unified methods with StreamKey & u64 atomics) breaks circular dependencies: 051 -> 070 -> 052 ->
+    057/059 (0 accel::* imports in 070). ARM64 Grace-Hopper runs record_stream_fence + flush_pcie_ordering_arm64 before ibv_post_send doorbell.
+  • **Zero Static Verbs Link & RFC 1857 Teardown (GATE-03)**: RdmaVerbsApiVTable loads libibverbs.so.1 dynamically with _lib LAST and dispatches
+    post_send/poll_cq/req_notify_cq via ibv_context_ops; RdmaCompletionChannel::drop flushes ibv_ack_cq_events before ibv_destroy_cq.
+  • **Security & Fault Isolation (T4-T6 / D7 / P3-R10)**: 96B RdmaAccessGrant binds wire ttl_ns to local MonotonicClock deadline on verified mTLS+HMAC-SHA256 receipt
+    (100% NTP skew immune); RdmaPeerSession drains every RdmaPeerLease strictly once out-of-lock and maps TransportAborted (peer_id: u32) to 051::HalError::TransportAborted.
+endlegend
+
+@enduml

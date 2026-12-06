@@ -1,0 +1,216 @@
+@startuml SynOP_Class_067_Hal_Coll_Nccl_Rccl_Plugin
+title SynOP Class 067 — crates/synop-hal/src/coll/nccl.rs (Zero-api_mutex NCCL/RCCL Plugin, RFC 1857 Drop Order & Epoch Reconfigure)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/coll/nccl.rs (9 Concrete Types · 0 Static SDK Link GATE-03 · 0 api_mutex · D6 ~5ns RwLock Swap · P3-R7/D8)" #FDF2F8;line:DB2777 {
+
+  class NcclConfigParams <<rust, value, Copy, blocking=false Default>> #FCE7F3;line:DB2777 {
+    +blocking: bool  [false = async non-blocking]
+    +cga_cluster_size: i32  [-1 default, 0..=8]
+    +min_ctas: i32  [respects sm_carveout]
+    +max_ctas: i32
+    +split_share: bool  [true]
+    +shrink_share: bool  [NCCL >= 2.27]
+    +traffic_class: i32
+    +net_name: Option<&#38;'static str>
+    +default_timeout_ms: u32  [30_000]
+    +flight_ring_capacity: usize  [2_048 pow2]
+    --
+    +{static} default_async(): Self
+    +validate(&self): CollectiveResult<()>
+  }
+
+  class NcclCollectiveDriver <<rust, service, 0 api_mutex, ~5ns RwLock Swap, cabi LAST>> #FCE7F3;line:DB2777 {
+    -group_id: CollectiveGroupId
+    -config: NcclConfigParams
+    -device: Arc<dyn HardwareDevice>
+    -active_comm: RwLock<Arc<NcclCommHandle>>  [~5ns clone/swap; 0 arc_swap]
+    -reconfiguring: AtomicBool
+    -flight_ring: Arc<FlightRingBuffer>
+    -heartbeat: Arc<HeartbeatMonitor>
+    -swar_scanner: SwarNanScanner
+    -symmetric_mem: Option<Arc<SymmetricMemoryService>>  [P3-R7 / D8]
+    -rdma_transport: Option<Arc<RdmaTransport>>  [P3-R7 / D8]
+    -cabi: Arc<dyn NcclCAbi>  [RFC 1857 STRICTLY LAST]
+    --
+    +{static} bootstrap(group_id, topo, cfg, dev, cabi, store, rzv_key): CollectiveResult<Self>
+    +register_buffer(&self, buf: &dyn DeviceBuffer): CollectiveResult<NcclBufferRegistration>
+    +enter_group(&self): CollectiveResult<NcclGroupScope>
+    +heartbeat(&self): &Arc<HeartbeatMonitor>
+    +attach_symmetric_memory(&mut self, sym: Arc<SymmetricMemoryService>)
+    +attach_rdma_transport(&mut self, rdma: Arc<RdmaTransport>)
+  }
+
+  note right of NcclCollectiveDriver
+    **Zero-api_mutex Abort & comm_epoch Reconfigure (Seq 14 / 51)**
+    1. **Hot Path (blocking = false)**: Clone ""active_comm"" (~5ns,
+       drop RwLock) -> lock-free ""fork_epoch"" & ""lease.try_pin()""
+       -> GPU ""start_event"" -> non-blocking ""cabi.<op>()"" ->
+       immediate ""lease.unpin()"" -> ""done_event"" + 88B ring.
+    2. **Watchdog Poll**: ""poll_async_health()"" pins lease, calls
+       ""comm_get_async_error"", beats ""HeartbeatMonitor"" (0 FFI lock).
+    3. **Fault Abort (abort_and_fence)**: ""begin_drain_and_wait()""
+       drains short host FFI pins via ""PalAsyncWaitHandle"" (never
+       blocks ""wait_host()""), ""abort_once()"" runs single
+       ""ncclCommAbort"" (0 double-free), ""seal_aborted()"" blocks ABA.
+    4. **Reconfigure (comm_epoch N to N+1)**: CAS ""reconfiguring"",
+       verify ""expected_epoch"", ""ncclCommShrink"" or fresh
+       ""NcclUniqueId"" via ""RendezvousStore"" -> new ""NcclCommHandle""
+       + fresh ""CollectiveHandleLease"" -> ~20ns swap -> drop old.
+  end note
+
+  class NcclGroupScope <<rust, struct, !Send + !Sync, Panic-Safe Drop>> #DBEAFE;line:2563EB {
+    -cabi: Arc<dyn NcclCAbi>
+    -ended: bool
+    -_not_send_sync: PhantomData<*mut ()>
+    --
+    +{static} enter(cabi: Arc<dyn NcclCAbi>): CollectiveResult<Self>
+    +finish(mut self): CollectiveResult<()>
+    +{static} current_thread_depth(): u32
+    +drop(&mut self)
+  }
+
+  interface NcclCAbi <<rust, trait, dyn-compatible DI, 0 api_mutex>> #E2E8F0;line:475569 {
+    +flavor(&self): NcclVendorFlavor
+    +abi_version(&self): u32
+    +supports_comm_register(&self): bool
+    +supports_comm_shrink(&self): bool
+    +supports_comm_window_register(&self): bool
+    +get_unique_id(&self): Result<NcclUniqueId, NcclResultRaw>
+    +comm_init_rank_config(&self, nranks, id, rank, cfg): Result<NcclCommRaw, NcclResultRaw>
+    +comm_split(&self, comm, color, key, cfg): Result<Option<NcclCommRaw>, NcclResultRaw>
+    +comm_shrink(&self, comm, excl, cfg, abort_flag): Result<NcclCommRaw, NcclResultRaw>
+    +comm_abort / comm_destroy / comm_finalize(&self, comm): NcclResultRaw
+    +comm_get_async_error(&self, comm): Result<NcclResultRaw, NcclResultRaw>
+    +comm_register / comm_deregister(&self, comm, ...): NcclResultRaw
+    +all_reduce / all_gather / reduce_scatter / broadcast(&self, ...): NcclResultRaw
+    +send / recv / group_start / group_end(&self, ...): NcclResultRaw
+    +error_string(&self, code: NcclResultRaw): &'static str
+  }
+
+  class NcclCommHandle <<rust, struct, RAII, ForkGuard, cabi LAST, Drop>> #DBEAFE;line:2563EB {
+    -raw: NonNull<c_void>
+    -group_id: CollectiveGroupId
+    -comm_epoch: CommEpoch
+    -topology: RankTopology
+    -fork_epoch: ForkEpochStamp  [042 post-fork guard]
+    -lease: Arc<CollectiveHandleLease>  [066 immutable lease]
+    -aborted: AtomicBool  [at-most-once abort; 0 double-free]
+    -cabi: Arc<dyn NcclCAbi>  [RFC 1857 STRICTLY LAST]
+    --
+    +verify_fork_and_epoch(&self, expected: CommEpoch): CollectiveResult<()>
+    +raw_comm(&self): NcclCommRaw
+    +comm_epoch(&self): CommEpoch
+    +topology(&self): RankTopology
+    +lease(&self): &Arc<CollectiveHandleLease>
+    +is_aborted(&self): bool
+    +abort_once(&self): CollectiveResult<()>
+    +drop(&mut self)
+  }
+
+  class NcclUniqueId <<rust, value, repr(C), Copy, 128B, Redacted Debug>> #E2E8F0;line:475569 {
+    +internal: [u8; 128]
+    --
+    +{static} ZEROED: Self
+    +as_bytes(&self): &[u8; 128]
+    +{static} from_bytes(bytes: &[u8]): CollectiveResult<Self>
+    +fingerprint_u64(&self): u64
+  }
+
+  enum NcclVendorFlavor <<rust, enum, repr(u8), Copy, 1B, GATE-03>> #EDE9FE;line:7C3AED {
+    NvidiaNccl = 0
+    AmdRccl = 1
+    --
+    +probe_spec(self): DriverProbeSpec
+    +backend_kind(self): CollectiveBackendKind
+    +device_kind(self): DeviceKind
+  }
+
+  class NcclApiVTable <<rust, vtable, DynamicLib Probe, _lib LAST>> #E2E8F0;line:475569 {
+    -flavor: NcclVendorFlavor
+    -abi_version: u32
+    {field} -fn_get_version / fn_get_unique_id / fn_get_error_string: extern "C" fn
+    {field} -fn_comm_init_rank_config / fn_comm_split: extern "C" fn
+    {field} -fn_comm_abort / fn_comm_destroy / fn_comm_finalize: extern "C" fn
+    {field} -fn_comm_get_async_error: extern "C" fn
+    {field} -fn_all_reduce / fn_all_gather / fn_reduce_scatter: extern "C" fn
+    {field} -fn_broadcast / fn_send / fn_recv: extern "C" fn
+    {field} -fn_group_start / fn_group_end: extern "C" fn
+    {field} -fn_comm_register / fn_comm_deregister: Option<extern "C" fn>
+    {field} -fn_comm_shrink: Option<extern "C" fn>
+    {field} -fn_comm_window_register / fn_comm_window_deregister: Option<extern "C" fn>
+    -_lib: Arc<DynamicLib>  [RFC 1857 STRICTLY LAST]
+    --
+    +{static} probe_and_load(flavor: NcclVendorFlavor): CollectiveResult<Arc<Self>>
+    +{static} load_explicit(flavor: NcclVendorFlavor, path: &Path): CollectiveResult<Arc<Self>>
+    +{static} map_dtype(dtype: ScalarDType): CollectiveResult<c_int>
+    +{static} map_reduce_op(op: ReduceCommOp): CollectiveResult<c_int>
+  }
+
+  class NcclBufferRegistration <<rust, struct, RAII Zero-Copy UBR/NVLS, Drop>> #DBEAFE;line:2563EB {
+    -reg_handle: NonNull<c_void>
+    -base_ptr: usize
+    -byte_len: usize
+    -comm: Arc<NcclCommHandle>  [RFC 1857: pins comm + lib]
+    --
+    +{static} register(comm: Arc<NcclCommHandle>, buf: &dyn DeviceBuffer): CollectiveResult<Self>
+    +raw_handle(&self): NcclRegHandleRaw
+    +byte_len(&self): usize
+    +comm_epoch(&self): CommEpoch
+    +drop(&mut self)
+  }
+}
+
+class "PAL & HAL Core (040/042/052)\nDynamicLib | DriverProbeSpec | ForkEpochStamp\nHardwareDevice | DeviceBuffer | ExecutionStream" as EXT_PAL <<external, PAL + 052>> #F8FAFC;line:64748B
+class "065/066 Collective Core & Flight\nCollectiveDriver | CollectiveGroupId | CommEpoch | RankTopology\nCollectiveHandleLease | FlightRingBuffer | HeartbeatMonitor | SwarNanScanner" as EXT_065_066 <<external, 065/066>> #F8FAFC;line:64748B
+class "069/070/071 Sibling Services (P3-R7 / D8)\n069::SymmetricMemoryService | 070::RdmaTransport\n071::RendezvousStore | 018::ReduceCommOp" as EXT_SIB <<external, 069/070/071/018>> #F8FAFC;line:64748B
+
+' Internal Relationships (Top-Down Clean Hierarchy)
+NcclCollectiveDriver *-- NcclConfigParams : "config"
+NcclCollectiveDriver *-- NcclCommHandle : "RwLock<Arc<...>>\n(~5ns swap)"
+NcclCollectiveDriver o-- NcclCAbi : "cabi (LAST)"
+NcclCollectiveDriver ..> NcclGroupScope : "enter_group()"
+NcclCollectiveDriver ..> NcclBufferRegistration : "register_buffer()"
+NcclGroupScope o-- NcclCAbi : "panic-safe\ngroup_end"
+NcclCommHandle o-- NcclCAbi : "cabi (LAST)"
+NcclBufferRegistration o-- NcclCommHandle : "pins comm + _lib"
+NcclCAbi <|.. NcclApiVTable : "implements"
+NcclCAbi ..> NcclUniqueId : "get_unique_id /\ninit_rank"
+NcclApiVTable --> NcclVendorFlavor : "libnccl.so.2 /\nlibrccl.so.1"
+
+' External Relationships
+NcclApiVTable ..> EXT_PAL : "_lib: Arc<DynamicLib> (LAST)\nDriverProbeSpec"
+NcclCommHandle ..> EXT_PAL : "042::ForkEpochStamp"
+NcclCollectiveDriver ..|> EXT_065_066 : "implements 065::CollectiveDriver\nowns 066 FlightRing / Heartbeat"
+NcclCommHandle ..> EXT_065_066 : "066::CollectiveHandleLease"
+NcclCollectiveDriver o-- EXT_SIB : "Option<Arc<SymmetricMemoryService>>\nOption<Arc<RdmaTransport>> | RendezvousStore"
+
+' Balanced 3-Row Grid Layout (< 3600px wide)
+NcclConfigParams -[hidden]right-> NcclCollectiveDriver
+NcclConfigParams -[hidden]down-> NcclGroupScope
+NcclGroupScope -[hidden]right-> NcclCAbi
+NcclCAbi -[hidden]right-> NcclCommHandle
+NcclGroupScope -[hidden]down-> NcclUniqueId
+NcclUniqueId -[hidden]right-> NcclVendorFlavor
+NcclVendorFlavor -[hidden]right-> NcclApiVTable
+NcclApiVTable -[hidden]right-> NcclBufferRegistration
+NcclApiVTable -[hidden]down-> EXT_PAL
+NcclBufferRegistration -[hidden]down-> EXT_065_066
+EXT_PAL -[hidden]right-> EXT_065_066
+EXT_065_066 -[hidden]right-> EXT_SIB
+
+legend bottom
+  **Class 067 Invariants (crates/synop-hal/src/coll/nccl.rs — 9 Concrete Types · Reconciled SSOT P3-R7 / P3-R9 / D6 / D8)**
+  • **RFC 1857 Strict Drop Order**: _lib: Arc<DynamicLib> is LAST in NcclApiVTable; cabi: Arc<dyn NcclCAbi> is LAST in NcclCommHandle & NcclCollectiveDriver; comm: Arc<NcclCommHandle> is LAST in NcclBufferRegistration — guaranteeing comm_deregister -> comm_destroy -> dlclose with zero UAF.
+  • **D6 Zero-api_mutex & Zero-arc_swap**: active_comm RwLock is held strictly for ~5ns Arc clone/swap and NEVER across FFI, poll_async_health, abort_and_fence, or Rendezvous I/O. NcclCAbi supports unit-testable fault injection.
+  • **GATE-03 & P3-R7/D8**: Runtime dlopen of libnccl.so.2 / librccl.so.1 (0 static links); optional ncclCommWindowRegister feeds 069::SymmetricMemoryService; direct Option<Arc<SymmetricMemoryService>> & Option<Arc<RdmaTransport>> ports.
+endlegend
+
+@enduml

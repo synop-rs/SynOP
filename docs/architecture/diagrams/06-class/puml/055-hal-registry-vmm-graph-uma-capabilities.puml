@@ -1,0 +1,247 @@
+@startuml SynOP_Class_055_Hal_Registry_Vmm_Graph_Uma_Capabilities
+title SynOP Class 055 — crates/synop-hal/src/registry/capabilities.rs (VMM + P2P + Multicast, LIFO 2x RAII Graph Capture & UMA Zero-Copy)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 105
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam ClassFontSize 12
+skinparam ClassAttributeFontSize 11
+skinparam NoteBackgroundColor #F8FAFC
+skinparam NoteBorderColor #4F46E5
+
+package "crates/synop-hal/src/registry/capabilities.rs (11 Concrete Types · P3-R1/R3/R4/R5 & D2 SSOT · 0 L0->L1 Cycles)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: The 3 Core Capability Traits (VMM+P2P+Multicast, Graph Capture, UMA Zero-Copy)
+  interface VmmCapability <<rust, trait, dyn-compatible, Send + Sync, P3-R1/R4>> #E0E7FF;line:4F46E5 {
+    .. Core VMM & P2P (0 E0191) ..
+    +min_granularity_bytes(&self): HalResult<u64>
+    +recommended_granularity_bytes(&self): HalResult<u64>
+    +reserve_va(&self, byte_len: u64, align_bytes: u64,\n    hint_va: Option<u64>): HalResult<VmmVaRange>
+    +release_va(&self, range: VmmVaRange): HalResult<()>
+    +create_physical(&self, byte_len: u64,\n    export_kind: Option<pal::IpcHandleKind>): HalResult<VmmPhysHandle>
+    +release_physical(&self, handle: VmmPhysHandle): HalResult<()>
+    +map(&self, va: VmmVaRange, va_offset: u64,\n    phys: &VmmPhysHandle, byte_len: u64): HalResult<()>
+    +unmap(&self, va: VmmVaRange, va_offset: u64,\n    byte_len: u64): HalResult<()>
+    +set_access(&self, va: VmmVaRange, va_offset: u64,\n    byte_len: u64, descs: &[VmmAccessDesc]): HalResult<()>
+    +can_access_peer(&self, peer: DeviceHandle): HalResult<bool>
+    +export_os_handle(&self, phys: &VmmPhysHandle,\n    kind: pal::IpcHandleKind): HalResult<pal::OsHandle>
+    +import_os_handle(&self, handle: &pal::OsHandle,\n    kind: pal::IpcHandleKind, byte_len: u64): HalResult<VmmPhysHandle>
+    +export_fabric_handle(&self, phys: &VmmPhysHandle): HalResult<[u8; 64]>
+    +import_fabric_handle(&self, fabric: &[u8; 64],\n    byte_len: u64): HalResult<VmmPhysHandle>
+    .. Optional NVLink/MNNVL Multicast (P3-R4/D2: default Err(UnsupportedCapability)) ..
+    +multicast_granularity(&self, world_size: u32): HalResult<u64>
+    +multicast_create(&self, world_size: u32, byte_len: u64,\n    export_kind: Option<pal::IpcHandleKind>): HalResult<u64>
+    +multicast_add_device(&self, mc_handle: u64,\n    device: DeviceHandle): HalResult<()>
+    +multicast_bind_mem(&self, mc_handle: u64, mc_offset: u64,\n    phys: &VmmPhysHandle, phys_offset: u64, byte_len: u64): HalResult<()>
+    +multicast_unbind_and_release(&self, mc_handle: u64,\n    device: DeviceHandle, mc_offset: u64, byte_len: u64): HalResult<()>
+  }
+
+  interface GraphCaptureCapability <<rust, trait, dyn-compatible, Send + Sync, P3-R5>> #E0E7FF;line:4F46E5 {
+    +begin_capture_raw(&self, stream: &dyn ExecutionStream,\n    mode: GraphCaptureMode, session_id: u64): HalResult<()>
+    +end_capture_and_instantiate_raw(&self, stream: &dyn ExecutionStream,\n    session_id: u64, pool_id: u64): HalResult<GraphExecInstance>
+    +end_capture_abort_raw(&self, stream: &dyn ExecutionStream,\n    session_id: u64): HalResult<()>
+    +update_exec_from_capture_raw(&self, stream: &dyn ExecutionStream,\n    session_id: u64, target: &mut GraphExecInstance): HalResult<bool>
+    +launch_graph(&self, stream: &dyn ExecutionStream,\n    exec: &GraphExecInstance): HalResult<HalEventToken>
+    +is_stream_capturing(&self, stream: &dyn ExecutionStream):\n    HalResult<bool>
+  }
+
+  interface UmaZeroCopyCapability <<rust, trait, dyn-compatible, Send + Sync>> #E0E7FF;line:4F46E5 {
+    +is_coherent_uma(&self): bool
+    +cache_line_bytes(&self): usize
+    +current_allocated_bytes(&self): u64
+    +recommended_max_working_set_bytes(&self): u64
+    +alloc_shared_tier(&self, tier: UmaStorageTier,\n    byte_len: usize, align_bytes: usize):\n    HalResult<Box<dyn DeviceBuffer>>
+    +unsafe wrap_host_aligned(&self, host_ptr: NonNull<u8>,\n    byte_len: usize): HalResult<Box<dyn DeviceBuffer>>
+    +flush_host_to_device(&self, buf: DeviceBufRef<'_>): HalResult<()>
+    +invalidate_device_to_host(&self, buf: DeviceBufRef<'_>): HalResult<()>
+  }
+
+  ' Row 2: VMM Handles, Outer Graph Capture Guard, Graph Exec, UMA Tier
+  class VmmVaRange <<rust, value, repr(C), Copy, EXACT 32B, align(8)>> #DBEAFE;line:2563EB {
+    +device: DeviceHandle  [8B]
+    +base_va: u64  [8B]
+    +byte_len: u64  [8B]
+    +align_bytes: u64  [8B]
+    --
+    +const end_va(self): u64
+    +const contains_subrange(self, offset: u64, len: u64): bool
+    +const overlaps(self, other: Self): bool
+  }
+
+  class VmmPhysHandle <<rust, struct, move-only, !Copy, Send + Sync, 40B>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle  [8B]
+    -raw_handle: u64  [8B]
+    -byte_len: u64  [8B]
+    -granularity_bytes: u64  [8B]
+    -export_kind: Option<pal::IpcHandleKind>  [1B + pad]
+    --
+    +{static} new_backend(device: DeviceHandle, raw_handle: u64,\n    byte_len: u64, granularity_bytes: u64,\n    export_kind: Option<pal::IpcHandleKind>): Self
+    +device(&self): DeviceHandle
+    +raw_handle(&self): u64
+    +byte_len(&self): u64
+    +granularity_bytes(&self): u64
+    +export_kind(&self): Option<pal::IpcHandleKind>
+  }
+
+  class "GraphCaptureGuard<'dev>" as GraphCaptureGuard <<rust, struct, RAII Outer Drop #2, !Send + !Sync>> #E0E7FF;line:4F46E5 {
+    -backend: &'dev dyn GraphCaptureCapability  [16B]
+    -stream: Arc<dyn ExecutionStream>  [16B, lives until after abort]
+    -stream_key: StreamKey  [24B ABA-safe snapshot]
+    -session_id: u64  [8B]
+    -mode: GraphCaptureMode  [1B]
+    -active: bool  [1B]
+    -fork_epoch: pal::ForkEpochStamp  [8B]
+    {field} -_not_send_sync: PhantomData<*mut ()>  [0B]
+    --
+    +{static} begin(backend: &'dev dyn GraphCaptureCapability,\n    stream: Arc<dyn ExecutionStream>, mode: GraphCaptureMode,\n    session_id: u64): HalResult<Self>
+    +enter_pool_scope<'cap>(&'cap mut self, pool_id: u64,\n    on_commit: Box<dyn FnOnce() -> HalResult<()> + Send>,\n    on_rollback: Box<dyn FnOnce() + Send>): GraphPoolGuard<'cap>
+    +stream_key(&self): StreamKey
+    +session_id(&self): u64
+    +finish_and_instantiate(mut self, pool_id: u64):\n    HalResult<GraphExecInstance>
+    +finish_and_update(mut self, target: &mut GraphExecInstance):\n    HalResult<bool>
+    +abort(mut self): HalResult<()>
+    +drop(&mut self)  [Outer Drop #2: end_capture_abort_raw]
+  }
+
+  enum UmaStorageTier <<rust, enum, repr(u8), Copy, 1B, 4-Tier Heap>> #F5F3FF;line:7C3AED {
+    Small8MiB = 0
+    Medium32MiB = 1
+    Large1GiB = 2
+    Mega2MiBAligned = 3
+    --
+    +{static} const select_for_bytes(bytes: u64): Self
+    +const max_tier_bytes(self): Option<u64>
+    +const required_alignment_bytes(self, cache_line_bytes: usize): usize
+  }
+
+  ' Row 3: VmmAccessDesc, GraphCaptureMode, Inner GraphPoolGuard, GraphExecInstance, Formal Proof Note
+  class VmmAccessDesc <<rust, value, repr(C), Copy, EXACT 16B, align(4)>> #DBEAFE;line:2563EB {
+    +peer_device: DeviceHandle  [8B]
+    +access_flags: u32  [4B]
+    -_reserved: u32  [4B]
+    .. Access Flag Constants ..
+    +{static} ACCESS_NONE: u32 = 0
+    +{static} ACCESS_READ: u32 = 0x1
+    +{static} ACCESS_READ_WRITE: u32 = 0x2
+    +{static} ACCESS_MULTICAST: u32 = 0x4
+    --
+    +{static} const read_write(peer_device: DeviceHandle): Self
+    +{static} const read_only(peer_device: DeviceHandle): Self
+    +{static} const none(peer_device: DeviceHandle): Self
+  }
+
+  enum GraphCaptureMode <<rust, enum, repr(u8), Copy, 1B>> #F5F3FF;line:7C3AED {
+    ThreadLocal = 0
+    Global = 1
+    Relaxed = 2
+  }
+
+  class "GraphPoolGuard<'cap>" as GraphPoolGuard <<rust, struct, RAII Inner Drop #1, !Send + !Sync, DIP>> #DBEAFE;line:2563EB {
+    {field} -_capture_borrow: PhantomData<&#38;'cap mut GraphCaptureGuard<'cap>>
+    -pool_id: u64  [8B]
+    {field} -on_commit: Option<Box<dyn FnOnce() -> HalResult<()> + Send>>  [16B]
+    {field} -on_rollback: Option<Box<dyn FnOnce() + Send>>  [16B]
+    {field} -_not_send_sync: PhantomData<*mut ()>  [0B]
+    --
+    +pool_id(&self): u64
+    +commit(mut self): HalResult<()>
+    +drop(&mut self)  [Inner Drop #1: runs on_rollback closure]
+  }
+
+  class GraphExecInstance <<rust, struct, RAII, Send + Sync, !Copy>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle  [8B]
+    -session_id: u64  [8B]
+    -pool_id: u64  [8B]
+    -node_count: u32  [4B]
+    -supports_in_place_update: bool  [1B]
+    -fork_epoch: pal::ForkEpochStamp  [8B]
+    -inner: Box<dyn Any + Send + Sync>  [16B: CudaGraphExec + _vtable]
+    --
+    +{static} new_backend(device: DeviceHandle, session_id: u64,\n    pool_id: u64, node_count: u32, supports_in_place_update: bool,\n    inner: Box<dyn Any + Send + Sync>): Self
+    +device(&self): DeviceHandle
+    +session_id(&self): u64
+    +pool_id(&self): u64
+    +node_count(&self): u32
+    +supports_in_place_update(&self): bool
+    +verify_fork_epoch(&self): HalResult<()>
+    +inner_any(&self): &dyn Any
+    +inner_any_mut(&mut self): &mut dyn Any
+  }
+
+  note as N_LIFO_PROOF
+    **Compile-Time rustc LIFO 2x RAII Rollback Proof (P3-R5 / D2 / Seq 05)**
+    1. **Sole Constructor Borrow Lock**: ""GraphPoolGuard<'cap>"" is constructible ONLY
+       via ""GraphCaptureGuard::enter_pool_scope<'cap>(&'cap mut self, ...)"".
+       Dropping or committing ""cap_guard"" early fails ""rustc"" (""E0505"" / ""E0499"").
+    2. **Fault / Panic Unwind Order (Strictly LIFO)**:
+       • **Inner Drop #1 (""GraphPoolGuard::drop"")**: Fires first while ""cap_guard""
+         is live -> runs L1 ""084"" closure ""on_rollback()"" (rewinds ""PrivatePool"" to
+         ""PoolCheckpointState"", 0B leak; restores ""PoolKind::Regular"", pure host ops).
+       • **Outer Drop #2 (""GraphCaptureGuard::drop"")**: Fires strictly second ->
+         verifies ""fork_epoch"" -> invokes ""backend.end_capture_abort_raw()""
+         (discards partial graph & clears sticky error) -> drops ""Arc<ExecutionStream>"".
+    3. **Happy Path**: ""pool_guard.commit()?"" disarms ""on_rollback"" ONLY on ""Ok(())"",
+       releases ""'cap"", then ""cap_guard.finish_and_instantiate(pool_id)?"".
+  end note
+}
+
+' External Cross-Module Contracts (Anchored neatly below package)
+class "041/042::pal Contracts\nIpcHandleKind | OsHandle\nHandleTransfer::{send_handle, send_fabric_handle}\nForkEpochStamp" as EXT_PAL <<external, PAL>> #F8FAFC;line:64748B
+class "051/052::core Contracts\nHardwareDevice::{as_vmm, as_graph, as_uma}\nExecutionStream | DeviceBuffer | HalResult<T>\nDeviceBufRef<'a> / DeviceBufMut<'a> (P3-R3 alias)\nStreamKey (24B) | HalEventToken (24B)" as EXT_052 <<external, 051/052>> #F8FAFC;line:64748B
+class "Implementors & DIP Consumers\n058::Cuda{Vmm,Graph}Service | 059::Rocm{Vmm,Graph}Service\n060::MetalDevice | 061::VulkanDevice (UMA)\n069::SymmetricMemoryService (VmmCapability multicast, 0 cuda import)\nL1 084::GraphPrivatePoolManager (closure DIP into GraphPoolGuard)" as EXT_IMPL <<external, 058..069 + L1 084>> #F8FAFC;line:64748B
+
+' Internal Relationships (Strictly Top-to-Bottom Aligned, Zero Crossings)
+VmmCapability ..> VmmVaRange : "reserve_va / map"
+VmmCapability ..> VmmPhysHandle : "create_physical /\nmulticast_bind_mem"
+VmmCapability ..> VmmAccessDesc : "set_access\n(local + P2P)"
+
+GraphCaptureCapability <--o GraphCaptureGuard : "&'dev dyn backend"
+GraphCaptureGuard *-- GraphCaptureMode : "mode (1B)"
+GraphCaptureGuard ..> GraphPoolGuard : "enter_pool_scope<'cap>(&'cap mut self)\n(sole constructor)"
+GraphCaptureGuard ..> GraphExecInstance : "finish_and_instantiate /\nfinish_and_update"
+GraphPoolGuard .. N_LIFO_PROOF
+
+UmaZeroCopyCapability ..> UmaStorageTier : "alloc_shared_tier(tier)"
+
+' External Relationships (Semantically Exact & Cleanly Routed)
+VmmCapability ..> EXT_PAL : "IpcHandleKind / OsHandle /\n64B fabric -> HandleTransfer"
+VmmCapability <.. EXT_IMPL : "058/059 impl; 069 consumes\nVmmCapability multicast"
+UmaZeroCopyCapability ..> EXT_052 : "DeviceBufRef<'_> alias\n(&dyn DeviceBuffer)"
+GraphExecInstance ..> EXT_052 : "HalEventToken (24B) &\nDeviceHandle"
+GraphPoolGuard <.. EXT_IMPL : "L1 084 injects on_commit /\non_rollback closures (DIP)"
+
+' Clean 3-Row Grid Layout Hints
+VmmCapability -[hidden]right-> UmaZeroCopyCapability
+UmaZeroCopyCapability -[hidden]right-> GraphCaptureCapability
+
+VmmCapability -[hidden]down-> VmmPhysHandle
+VmmPhysHandle -[hidden]right-> VmmVaRange
+VmmVaRange -[hidden]right-> UmaStorageTier
+UmaStorageTier -[hidden]right-> GraphCaptureGuard
+
+VmmPhysHandle -[hidden]down-> VmmAccessDesc
+VmmAccessDesc -[hidden]right-> GraphCaptureMode
+GraphCaptureMode -[hidden]right-> GraphExecInstance
+GraphExecInstance -[hidden]right-> GraphPoolGuard
+
+VmmAccessDesc -[hidden]down-> EXT_PAL
+GraphCaptureMode -[hidden]down-> EXT_052
+GraphExecInstance -[hidden]down-> EXT_IMPL
+EXT_PAL -[hidden]right-> EXT_052
+EXT_052 -[hidden]right-> EXT_IMPL
+
+legend bottom
+  **Class 055 Invariants (crates/synop-hal/src/registry/capabilities.rs — 11 Concrete Types · Reconciled P3-R1, P3-R3, P3-R4, P3-R5 & D2)**
+  • **VMM + P2P + Multicast Unified (P3-R4 / D2)**: VmmCapability folds P2P (set_access / can_access_peer), OS/64B-fabric IPC export (reusing 041::IpcHandleKind & OsHandle), and 5 optional NVLink/MNNVL multicast hooks (default Err(UnsupportedCapability), implemented by 058::CudaVmmService) so 069::SymmetricMemoryService stays 100% free of accel::cuda imports.
+  • **Graph Capture & Zero-Cycle Closure DIP (P3-R5 / D2)**: Both GraphCaptureGuard<'dev> and GraphPoolGuard<'cap> are thread-pinned (!Send + !Sync) to protect ThreadLocal capture; closure DIP lets L0 prove LIFO rollback at compile time with 0 upward dependency on L1 084::GraphPrivatePoolManager. GraphExecInstance encapsulates backend handles (e.g. 058::CudaGraphExec + _vtable LAST) via Box<dyn Any + Send + Sync>.
+  • **UMA Zero-Copy & Non-Nominal Buffer Aliases (P3-R3)**: UmaZeroCopyCapability exposes 4-tier placement (UmaStorageTier: 8MiB / 32MiB / 1GiB / Mega2MiBAligned) and live working-set pressure for L1 OomPressureGuard; DeviceBufRef<'a> / DeviceBufMut<'a> are non-nominal aliases from 052::core::device (&'a dyn DeviceBuffer / &'a mut dyn DeviceBuffer).
+endlegend
+
+@enduml

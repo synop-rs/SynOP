@@ -1,0 +1,252 @@
+@startuml SynOP_Class_057_Hal_Accel_Cuda_Driver_And_Vtable
+title SynOP Class 057 — crates/synop-hal/src/accel/cuda/driver.rs (CUDA Driver API VTable, 1-Cycle TLS Context, Hopper TMA & Drop-Safe Resources)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+package "crates/synop-hal/src/accel/cuda/driver.rs (8 Concrete Types · 0 Static libcuda · cuGetProcAddress_v2 Pin · RFC 1857)" #F0FDFA;line:0D9488 {
+
+  class CudaPrimaryContext <<rust, struct, Send + Sync, 1-Cycle TLS Cache>> #CCFBF1;line:0D9488 {
+    -{static} TLS_CU_CTX: thread_local Cell<(usize, u64)>
+    -raw_ctx: usize  (CUcontext)
+    -cu_device: i32
+    -fork_epoch: pal::ForkEpochStamp
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +{static} retain(vtable, cu_device: i32, fork_epoch): Result<Arc<Self>, CudaError>
+    +bind_current(&self): Result<(), CudaError>
+    +{static} invalidate_tls_cache()
+    +raw_ctx(&self): usize
+    +cu_device(&self): i32
+    +synchronize(&self): Result<(), CudaError>
+    +drop(&mut self)
+  }
+
+  class CudaDevice <<rust, service, impl HardwareDevice + StreamMemOrderBackend>> #CCFBF1;line:0D9488 {
+    -handle: DeviceHandle
+    -cu_device: i32
+    -sm_arch: u32
+    -capabilities: DeviceCapabilitiesTable
+    -default_stream: Arc<CudaStream>
+    -event_pool: Arc<EventPool<CudaEventSlot>>
+    -deferred_queues: RwLock<HashMap<StreamId, Arc<PerStreamDeferredQueue<DeferredCudaBuf>>>>
+    -vmm_service: Option<Arc<CudaVmmService>>
+    -graph_service: Arc<CudaGraphService>
+    -blas_service: Option<Arc<CudaBlasService>>
+    -fft_service: Option<Arc<CudaFftService>>
+    -green_ctx_carveout: Option<Arc<CudaGreenContextCarveout>>
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -is_shutdown: AtomicBool
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>  (2nd-LAST)
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +{static} enumerate_all(env: &pal::PalEnvReader): HalResult<Vec<Arc<Self>>>
+    +verify_fork_epoch(&self): HalResult<()>
+    +as_vmm(&self): Option<&#38;dyn VmmCapability>
+    +as_graph(&self): Option<&#38;dyn GraphCaptureCapability>
+    +as_blas(&self): Option<&#38;dyn BlasCapability>
+    +as_fft(&self): Option<&#38;dyn FftCapability>
+    +as_mem_order(&self): Option<&#38;dyn StreamMemOrderBackend>
+    +launch(&self, stream, kernel, grid, args, ctx): HalResult<()>
+    +shutdown(&self): HalResult<()>
+    +device(&self): DeviceHandle
+    +record_stream_fence(&self, stream: StreamKey): HalResult<HalEventToken>
+    +unsafe enqueue_stream_write_u64(&self, stream: StreamKey, target_va: u64, value: u64): HalResult<()>
+    +unsafe enqueue_stream_wait_u64(&self, stream: StreamKey, target_va: u64, expected: u64): HalResult<()>
+    +flush_pcie_ordering_arm64(&self, stream: StreamKey): HalResult<()>
+  }
+
+  class CudaDriverApiVTable <<rust, struct, Send + Sync, ABI 12000+ Pin>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC: pal::DriverProbeSpec
+    +driver_version: i32
+    -cu_get_proc_address_v2: unsafe extern "C" fn(...)
+    -cu_core_abi_12000: fn_ptrs (init/dev/ctx/stream/event/mem/mod/launch/err)
+    -cu_vmm_graph_abi_12000: fn_ptrs (mem_reserve/create/map/ipc + graph_capture/exec)
+    -cu_stream_write_value64_v2: unsafe extern "C" fn(...)
+    -cu_stream_wait_value64_v2: unsafe extern "C" fn(...)
+    -cu_flush_gpu_direct_rdma_writes: Option<unsafe extern "C" fn(...)>
+    -cu_multicast_ops_12030: Option<fn_ptrs> (get_granularity/create/add/bind/unbind)
+    -cu_green_ctx_ops_12040: Option<fn_ptrs> (sm_split/green_ctx_create/stream)
+    -cu_tma_cluster_ops_12080: Option<fn_ptrs> (tensor_map_encode/launch_kernel_ex)
+    -_lib: Arc<pal::DynamicLib>  (RFC 1857 LAST)
+    --
+    +{static} probe_and_load(env: &pal::PalEnvReader): Result<Option<Arc<Self>>, CudaError>
+    +resolve_pinned<F>(&self, sym: &CStr, abi_ver: i32): Result<F, CudaError>
+    +resolve_optional<F>(&self, sym: &CStr, abi_ver: i32): Option<F>
+    +supports_tma(&self): bool
+    +supports_green_ctx(&self): bool
+    +supports_mnnvl(&self): bool
+    +check_rc(&self, rc: i32, op: &'static str): Result<(), CudaError>
+  }
+
+  class CudaStream <<rust, struct, impl ExecutionStream + Any>> #DBEAFE;line:2563EB {
+    -key: StreamKey
+    -raw_stream: usize  (CUstream, NON_BLOCKING)
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -carveout_sms: u16
+    -owns_handle: bool
+    -deferred_queue: Arc<PerStreamDeferredQueue<DeferredCudaBuf>>
+    -timeline_cursor: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +{static} new(...): Result<Arc<Self>, CudaError>
+    +raw_stream(&self): usize
+    +next_timeline_value(&self): u64
+    +deferred_queue(&self): &Arc<PerStreamDeferredQueue<DeferredCudaBuf>>
+    +is_capturing(&self): Result<bool, CudaError>
+    +verify_fork_epoch(&self): Result<(), CudaError>
+    +key(&self): StreamKey
+    +device(&self): DeviceHandle
+    +priority(&self): StreamPriority
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  class CudaBuffer <<rust, struct, impl DeviceBuffer + Any, Drop-Safe>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -dev_ptr: usize  (CUdeviceptr)
+    -byte_len: usize
+    -align: usize
+    -owns_memory: bool
+    -deferred_stream: RwLock<Option<(HalEventToken, Arc<PerStreamDeferredQueue<DeferredCudaBuf>>)>>
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +record_stream_use(&self, tok: HalEventToken, dfq: Arc<PerStreamDeferredQueue<DeferredCudaBuf>>)
+    +dev_ptr(&self): u64
+    +device(&self): DeviceHandle
+    +byte_len(&self): usize
+    +align(&self): usize
+    +raw_ptr(&self): usize
+    +as_host_slice(&self): Option<&#38;[u8]>
+    +as_host_slice_mut(&mut self): Option<&#38;mut [u8]>
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  class CudaEventSlot <<rust, struct, EventPool Slot to 24B HalEventToken>> #DBEAFE;line:2563EB {
+    -raw_event: usize  (CUevent)
+    -timing_enabled: bool
+    -slot_index: u32
+    -recorded_timeline: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +{static} new(primary_ctx, vtable, slot_index, timing): Result<Self, CudaError>
+    +record_on(&self, stream: &CudaStream, timeline_val: u64): Result<(), CudaError>
+    +query_nonblocking(&self): Result<bool, CudaError>
+    +elapsed_ms_since(&self, start: &Self): Result<f32, CudaError>
+    +raw_event(&self): usize
+    +drop(&mut self)
+  }
+
+  class CudaCompiledKernel <<rust, struct, impl CompiledKernel + Any, Hopper TMA Dual>> #DBEAFE;line:2563EB {
+    -name: Arc<str>
+    -raw_module: usize  (CUmodule)
+    -tma_entry: Option<usize>  (SM 9.0/10.0 CUfunction)
+    -non_tma_fallback: usize  (universal CUfunction)
+    -min_sm_arch: u32
+    -shared_mem_bytes: u32
+    -max_threads_per_block: u32
+    -uses_cluster_launch: bool
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +{static} load_module(...): Result<Self, CudaError>
+    +select_entry(&self, tma_eligible: bool): usize
+    +has_tma_entry(&self): bool
+    +name(&self): &str
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  enum CudaError <<rust, error, Display + Error, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} DriverNotFound(pal::LoaderError)
+    {field} IncompatibleDriverAbi { found_version: i32, min_required: i32 }
+    {field} ForkedChildContextInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} ApiError { op: &'static str, code: i32, name: &'static str }
+    {field} OutOfMemory { requested_bytes: usize, device: DeviceHandle }
+    {field} IllegalSyncDuringCapture { stream_id: StreamId }
+    {field} DeviceShutDown(DeviceHandle)
+    {field} EventPoolExhausted { capacity: usize }
+    {field} EventTimingDisabled(HalEventToken)
+    {field} InvalidKernelBinary { detail: &'static str }
+    {field} StreamDeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} UnsupportedFeature { feature: &'static str, sm_arch: u32 }
+  }
+
+  note right of CudaError
+    **CUDA Driver Safety Invariants (057)**
+    1. **1-Cycle TLS Context**: ""TLS_CU_CTX"" caches
+       ""(raw_cu_ctx, fork_epoch)""; hit skips ""cuCtxSetCurrent"".
+       Post-fork epoch mismatch forces ""ForkedChildContextInvalid""
+       and skips vendor teardown FFI in every ""Drop::drop"".
+    2. **Hopper TMA Dual Entry**: ""CudaCompiledKernel"" pairs
+       optional ""tma_entry"" with mandatory ""non_tma_fallback""
+       (Gate 0 §2.2 #4); ""select_entry(tma_eligible)"" picks safely.
+    3. **RFC 1857 Teardown**: Every handle/pool/queue/service
+       drops before ""primary_ctx"", and ""vtable._lib"" drops LAST.
+  end note
+}
+
+class "PAL (038/040/042) & 011/013\nDriverProbeSpec | DynamicLib | SymbolResolver\nPalEnvReader | ForkEpochStamp | DeviceHandle | ExecutionContext" as EXT_PAL <<external, PAL + 011/013>> #F8FAFC;line:64748B
+class "HAL Core, Sync & RDMA DIP (051/052/053/070)\nHardwareDevice | DeviceBuffer | ExecutionStream | CompiledKernel\nHalEventToken(24B) | StreamKey(24B) | EventPool<&#83;> | PerStreamDeferredQueue<T>\n070::StreamMemOrderBackend (Unidirectional DIP, 0 Cycle)" as EXT_HAL <<external, 051/052/053/070>> #F8FAFC;line:64748B
+class "058::accel::cuda::services (Sibling)\nCudaVmmService | CudaGraphService | CudaBlasService\nCudaFftService | CudaGreenContextCarveout" as EXT_058 <<external, 058>> #F8FAFC;line:64748B
+
+' Internal Relationships
+CudaPrimaryContext --> CudaDriverApiVTable : "vtable (LAST)"
+CudaDevice *-- CudaPrimaryContext : "primary_ctx (2nd-LAST)"
+CudaDevice *-- CudaStream : "default_stream"
+CudaDevice *-- CudaEventSlot : "EventPool<CudaEventSlot>"
+CudaDevice ..> CudaBuffer : "alloc_buffer()"
+CudaDevice ..> CudaCompiledKernel : "load_kernel() / launch()"
+CudaStream --> CudaPrimaryContext : "bind_current()"
+CudaBuffer --> CudaPrimaryContext : "cuMemFree_v2 or defer"
+CudaEventSlot ..> CudaStream : "record_on()"
+CudaCompiledKernel --> CudaPrimaryContext : "cuModuleUnload"
+CudaDriverApiVTable ..> CudaError : "check_rc()"
+
+' External Relationships (all flowing downward to bottom row)
+CudaCompiledKernel -[hidden]down-> EXT_HAL
+CudaError -[hidden]down-> EXT_058
+CudaEventSlot -[hidden]down-> EXT_PAL
+CudaDriverApiVTable ..> EXT_PAL : "DriverProbeSpec /\nDynamicLib (LAST)"
+CudaDevice ..|> EXT_HAL : "impl HardwareDevice +\n070::StreamMemOrderBackend"
+CudaDevice o-- EXT_058 : "owns optional services\n(drops before primary_ctx)"
+
+' Compact 3-Row Grid Layout (3 + 3 + 2+Note = 8 Types)
+CudaPrimaryContext -[hidden]right-> CudaDevice
+CudaDevice -[hidden]right-> CudaDriverApiVTable
+CudaPrimaryContext -[hidden]down-> CudaBuffer
+CudaBuffer -[hidden]right-> CudaStream
+CudaStream -[hidden]right-> CudaEventSlot
+CudaBuffer -[hidden]down-> CudaCompiledKernel
+CudaCompiledKernel -[hidden]right-> CudaError
+EXT_HAL -[hidden]right-> EXT_058
+EXT_058 -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 057 Invariants (crates/synop-hal/src/accel/cuda/driver.rs — 8 Concrete Types · Reconciled SSOT P3-R2 & P3-R6)**
+  • **Zero Static Link & ABI Pinning**: CudaDriverApiVTable probes libcuda.so.1 / nvcuda.dll via 040::DriverProbeSpec (SystemOnly)
+    and resolves ABI 12000+ symbols via cuGetProcAddress_v2; _lib: Arc<pal::DynamicLib> is strictly LAST (RFC 1857).
+  • **Unified Hooks (P3-R2) & RDMA DIP (P3-R6)**: CudaDevice exposes unified as_vmm(), as_graph(), as_blas(), as_fft(), as_mem_order()
+    and implements 070::StreamMemOrderBackend's 5 methods (device, record_stream_fence, unsafe enqueue_stream_write_u64,
+    unsafe enqueue_stream_wait_u64, flush_pcie_ordering_arm64) via cuStreamWrite/WaitValue64_v2 + cuFlushGPUDirectRDMAWrites.
+  • **Drop-Safe Resources & 24B Event Hygiene**: CudaBuffer enqueues in-flight frees onto PerStreamDeferredQueue<DeferredCudaBuf> out-of-lock;
+    CudaEventSlot backs EventPool to emit 24B HalEventToken with non-blocking query (CUDA_ERROR_NOT_READY => Ok(false), 0 sticky error residue).
+endlegend
+
+@enduml

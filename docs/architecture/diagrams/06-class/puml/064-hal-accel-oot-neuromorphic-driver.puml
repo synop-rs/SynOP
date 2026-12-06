@@ -1,0 +1,217 @@
+@startuml SynOP_Class_064_Hal_Accel_Oot_Neuromorphic_Driver
+title SynOP Class 064 — crates/synop-hal/src/accel/oot/mod.rs (Out-of-Tree C99 Plugin ABI & Neuromorphic AER Spike Driver)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/accel/oot/mod.rs (9 Concrete Types · ExplicitAbsPathOnly · 160B Header · 16B AER · P3-R11)" #F0FDFA;line:0D9488 {
+
+  class OotPluginAbiHeader <<rust, repr(C), Copy, 160B, align(8), 0-Pad, OOT 0x8000_0000+>> #E2E8F0;line:475569 {
+    +{static} MAGIC_SYOT: u32 = 0x5359_4F54
+    +magic: u32 [@0..4]
+    +abi_major: u16 [@4..6, == 1]
+    +abi_minor: u16 [@6..8, == 3]
+    +struct_size: u32 [@8..12, == 160]
+    +device_kind: DeviceKind [@12..16, >= OOT_BASE]
+    +plugin_flags: u32 [@16..20, AER | BITPACKED1 | EPROP | CB]
+    +max_devices: u32 [@20..24]
+    +vendor_name: [u8; 32] [@24..56, UTF-8 NUL-pad]
+    +arch_name: [u8; 16] [@56..72, UTF-8 NUL-pad]
+    +caps_summary: DeviceCapabilitiesSummary [@72..160, 88B]
+    --
+    +validate(&self): Result<(), OotDriverError>
+    +vendor_str(&self): &str
+    +arch_str(&self): &str
+    +supports_neuromorphic_aer(&self): bool
+    +supports_bitpacked1_native(&self): bool
+  }
+
+  class OotDevice <<rust, struct, HardwareDevice, EventPool Arc Slot, Drop>> #CCFBF1;line:0D9488 {
+    -handle: DeviceHandle (OOT >= 0x8000_0000)
+    -header: OotPluginAbiHeader
+    -capabilities: DeviceCapabilitiesTable
+    -opaque_dev: NonNull<c_void>
+    -event_pool: Arc<EventPool<Arc<OotEventSlot>>> [P3-R11]
+    -deferred_queues: RwLock<HashMap<StreamId, Arc<PerStreamDeferredQueue<DeferredOotBuf>>>>
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -is_shutdown: AtomicBool
+    -vtable: Arc<OotPluginApiVTable> [LAST]
+    --
+    +call_checked(&self, op: &'static str, f): Result<(), OotDriverError>
+    +submit_aer_packets(&self, s: &OotStream, pkts: &[NeuromorphicEventPacket]): Result<HalEventToken, OotDriverError>
+    +recv_aer_packets(&self, s: &OotStream, out: &mut [NeuromorphicEventPacket]): Result<usize, OotDriverError>
+    +shutdown(&self): HalResult<()>
+    +drop(&mut self)
+  }
+
+  class OotPluginApiVTable <<rust, repr(C), 184B+8B, ExplicitAbsPathOnly, RFC 1857>> #E2E8F0;line:475569 {
+    +{static} ENTRY_SYMBOL: &CStr = c"synop_oot_driver_init"
+    +{static} C_VTABLE_PREFIX_BYTES: usize = 184
+    +vtable_size: u32 [@0..4, == 184]
+    +abi_version: u32 [@4..8, (1 << 16) | 3]
+    +dev_buf_fns [@8..56]: enumerate, dev_{open,close,shutdown}, alloc/free_buf
+    +stream_fns [@56..80]: stream_{create,destroy,sync}
+    +event_fns [@80..128]: event_{record,query,wait_stream,wait_host,set_cb?,destroy}
+    +kernel_copy_fns [@128..160]: kernel_{compile,destroy,launch}, copy_async
+    +aer_err_fns [@160..184]: submit_aer_spikes?, recv_aer_spikes?, last_err_msg?
+    -_lib: Arc<pal::DynamicLib> [@184..192, LAST: RFC 1857]
+    --
+    +{static} load_explicit_plugin(abs_path: &Path): Result<(OotPluginAbiHeader, Arc<Self>), OotDriverError>
+  }
+
+  class OotStream <<rust, struct, ExecutionStream + Any, Drop>> #DBEAFE;line:2563EB {
+    -key: StreamKey
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -opaque_stream: NonNull<c_void>
+    -next_timeline: pal::CacheLinePadded<AtomicU64>
+    -completed_timeline: Arc<AtomicU64>
+    -fork_epoch: pal::ForkEpochStamp
+    -device: Arc<OotDevice> [LAST]
+    --
+    +allocate_ticket(&self): u64
+    +verify_fork_epoch(&self): Result<(), OotDriverError>
+    +drop(&mut self)
+  }
+
+  class OotBuffer <<rust, struct, DeviceBuffer + Any, Custom C Deleter, Drop>> #DBEAFE;line:2563EB {
+    -device_handle: DeviceHandle
+    -opaque_buf: Option<NonNull<c_void>>
+    -raw_device_addr: u64
+    -byte_len: usize
+    -align: usize
+    -custom_deleter: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>
+    -deleter_ctx: *mut c_void
+    -deferred_stream: RwLock<Option<(HalEventToken, Arc<AtomicU64>)>>
+    -device: Arc<OotDevice> [LAST]
+    --
+    +record_stream_use(&self, tok: HalEventToken, tl: Arc<AtomicU64>)
+    +drop(&mut self)
+  }
+
+  class OotEventSlot <<rust, struct, Send + Sync, Callback + PalAsyncWaitHandle, Drop>> #DBEAFE;line:2563EB {
+    -opaque_dev: NonNull<c_void>
+    -opaque_event: AtomicPtr<c_void>
+    -stream_id: StreamId
+    -timeline_value: u64
+    -completed_flag: AtomicBool
+    -sticky_status: AtomicI32
+    -completion_ns: AtomicU64
+    -wait_handle: Arc<pal::PalAsyncWaitHandle>
+    -stream_completed_tl: Arc<AtomicU64>
+    -vtable: Arc<OotPluginApiVTable> [LAST]
+    --
+    +arm_callback(self: &Arc<Self>): Result<(), OotDriverError>
+    +{static} on_oot_event_complete(status: i32, user_arg: *mut c_void) [extern "C"]
+    +query_nonblocking(&self): Result<bool, OotDriverError>
+    +wait_blocking(&self, timeout: Option<Duration>): Result<(), OotDriverError>
+    +drop(&mut self)
+  }
+
+  class OotCompiledKernel <<rust, struct, CompiledKernel + Any, Drop>> #DBEAFE;line:2563EB {
+    -name: Arc<str>
+    -opaque_kernel: NonNull<c_void>
+    -ir_fingerprint: u64
+    -is_neuromorphic_graph: bool
+    -device: Arc<OotDevice> [LAST]
+    --
+    +{static} compile_plugin_ir(dev, name, ir_bytes, is_neuro): Result<Self, OotDriverError>
+    +drop(&mut self)
+  }
+
+  class NeuromorphicEventPacket <<rust, repr(C), Copy, Eq, Hash, 16B, align(4), 0-Pad>> #DBEAFE;line:2563EB {
+    +neuron_addr: u32 [@0..4, flat or chip|core|axon]
+    +timestep: u32 [@4..8, SNN snn_t]
+    +core_id: u16 [@8..10, Loihi-2 / SpiNNaker-2]
+    +polarity: u8 [@10..11, 0=Bin|1=Graded|2=Inhib|3=Mod3F]
+    +flags: u8 [@11..12, GRADED | BARRIER | EPROP]
+    +payload_bits: i32 [@12..16, 24b/32b spike value]
+    --
+    +{static} encode_bitpacked_words(words: &[BitPackedWord], n_bits, ts, core, out): usize
+    +{static} decode_to_bitpacked_words(pkts: &[Self], base, dst): Result<usize, OotDriverError>
+    +{static} binary_spike(neuron_addr: u32, timestep: u32, core_id: u16): Self
+    +{static} graded_spike(neuron_addr: u32, timestep: u32, core_id: u16, payload: i32): Self
+  }
+
+  enum OotDriverError <<rust, enum, Clone, Eq, Display, Error, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} Loader(pal::LoaderError)
+    {field} NonExplicitPluginPath { path: String }
+    {field} InvalidMagic { found: u32, expected: u32 }
+    {field} AbiVersionMismatch { found_major: u16, found_minor: u16, expected_major: u16 }
+    {field} HeaderSizeMismatch { found: u32, expected: u32 }
+    {field} ReservedDeviceKind(DeviceKind)
+    {field} MissingRequiredVTableFn { symbol: &'static str }
+    {field} PluginCallFailed { op: &'static str, status: i32, detail: String }
+    {field} NeuromorphicAerUnsupported(DeviceHandle)
+    {field} AerNeuronAddressOutOfBounds { neuron_addr: u32, max_bits: usize }
+    {field} ForkedChildContextInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeviceShutDown(DeviceHandle)
+    {field} EventPoolExhausted { capacity: usize }
+    {field} InvalidEventToken(HalEventToken)
+    {field} EventWaitTimeout { token: HalEventToken, timeout_ns: u64 }
+    {field} Pal(pal::PalError)
+  }
+}
+
+class "051/052/053 HAL Core & Sync\nHardwareDevice | ExecutionStream | DeviceBuffer | CompiledKernel\nHalEventToken (24B) | EventPool<Arc<OotEventSlot>> (P3-R11)\nPerStreamDeferredQueue<DeferredOotBuf> (HoL-free)" as EXT_HAL <<external, 051-053>> #F8FAFC;line:64748B
+class "005 BitPacked1 & 013/040/042 Core/PAL\n005::BitPackedWord::active_bits() (CTZ) | 013::DeviceCapabilitiesSummary (88B)\n013::DeviceKind::OOT_BASE (0x8000_0000) | DynamicLib::open_explicit\nPathNormalizer (ExplicitAbsPathOnly) | PalAsyncWaitHandle | ForkEpochStamp" as EXT_CORE <<external, 005/013/PAL>> #F8FAFC;line:64748B
+
+' Row 1 Horizontal Ownership
+OotDevice *-left- OotPluginAbiHeader : "header (160B)"
+OotDevice o-right- OotPluginApiVTable : "vtable [LAST]"
+OotPluginApiVTable .up.> OotPluginAbiHeader : "synop_oot_driver_init (MaybeUninit 0..184)"
+
+' Top-Down Internal Relationships
+OotStream o-up- OotDevice : "device [LAST]"
+OotBuffer o-up- OotDevice : "device [LAST]"
+OotDevice *-- OotEventSlot : "EventPool<Arc<Slot>>"
+OotEventSlot o-up- OotPluginApiVTable : "vtable [LAST]"
+
+OotCompiledKernel o-up- OotDevice : "device [LAST]"
+OotDevice ..> NeuromorphicEventPacket : "submit/recv_aer_packets"
+OotDevice ..> OotDriverError : "Result<_, OotDriverError>"
+
+' External Relationships (strictly downward to bottom row)
+OotDevice ..|> EXT_HAL : "HardwareDevice\n(panic-safe C-ABI)"
+OotStream ..|> EXT_HAL : "ExecutionStream"
+OotBuffer ..|> EXT_HAL : "DeviceBuffer"
+OotCompiledKernel ..|> EXT_HAL : "CompiledKernel"
+OotPluginAbiHeader *-- EXT_CORE : "caps_summary @72\n(88B)"
+OotPluginApiVTable o-- EXT_CORE : "_lib @184\n(ExplicitAbsPathOnly)"
+NeuromorphicEventPacket ..> EXT_CORE : "005::BitPackedWord\nCTZ bridge"
+OotEventSlot o-- EXT_CORE : "PalAsyncWaitHandle\n(catch_unwind)"
+
+' Compact 3-Column x 3-Row Grid Hints
+OotPluginAbiHeader -[hidden]down-> OotStream
+OotDevice -[hidden]down-> OotBuffer
+OotPluginApiVTable -[hidden]down-> OotEventSlot
+
+OotStream -[hidden]down-> OotCompiledKernel
+OotBuffer -[hidden]down-> NeuromorphicEventPacket
+OotEventSlot -[hidden]down-> OotDriverError
+
+OotCompiledKernel -[hidden]down-> EXT_HAL
+OotDriverError -[hidden]down-> EXT_CORE
+EXT_HAL -[hidden]right-> EXT_CORE
+
+legend bottom
+  **Class 064 Invariants (crates/synop-hal/src/accel/oot/mod.rs — 9 Concrete Types · SSOT P3-R11)**
+  • **Strict ExplicitAbsPathOnly Security & Exact C99 ABI**: OotPluginApiVTable::load_explicit_plugin enforces pal::DynamicLib::open_explicit +
+    PathNormalizer (0 CWD/PATH search); C fills MaybeUninit bytes [0..184] and Rust writes _lib @184 LAST (192B total, RFC 1857);
+    OotPluginAbiHeader (160B align 8, caps_summary @72) rejects any DeviceKind < 0x8000_0000.
+  • **P3-R11 Zero-UAF Callback & Custom C Deleter**: OotDevice uses EventPool<Arc<OotEventSlot>> -> 24B HalEventToken (0 raw ptr leakage);
+    arm_callback pins Arc::into_raw into event_set_callback inside catch_unwind -> PalAsyncWaitHandle (0 busy-poll);
+    OotBuffer invokes custom_deleter(buf, ctx) or free_buffer, deferring in-flight buffers via PerStreamDeferredQueue<DeferredOotBuf>.
+  • **16B Neuromorphic AER <-> BitPacked1 Bridge**: NeuromorphicEventPacket (exact 16B, align 4, 4 packets / 64B cache line) bridges sparse
+    Loihi-2 / SpiNNaker-2 / Akida AER spikes to 005::BitPackedWord in O(popcount) via CTZ active_bits() (32x HBM savings);
+    non-nominal alias DeferredOotBuf = (NonNull<c_void>, Option<(unsafe extern "C" fn(*mut c_void, *mut c_void), *mut c_void)>).
+endlegend
+
+@enduml

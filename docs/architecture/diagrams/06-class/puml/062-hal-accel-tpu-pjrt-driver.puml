@@ -1,0 +1,224 @@
+@startuml SynOP_Class_062_Hal_Accel_Tpu_Pjrt_Driver
+title SynOP Class 062 — crates/synop-hal/src/accel/tpu/mod.rs (Google Cloud TPU PJRT C-API Driver & Callback-Driven Event Bridge)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/accel/tpu/mod.rs (8 Concrete Types · Versioned PJRT C-API · 0 Static libtpu · 0 Busy-Poll)" #F0FDFA;line:0D9488 {
+
+  class TpuDevice <<rust, struct, HardwareDevice, EventPool Arc Slot, Drop>> #CCFBF1;line:0D9488 {
+    -handle: DeviceHandle (TPU)
+    -pjrt_device_ptr: NonNull<c_void> [PJRT_Device*]
+    -chip_coords: [i32; 4]
+    -capabilities: DeviceCapabilitiesTable
+    -event_pool: Arc<EventPool<Arc<PjrtEventSlot>>> [P3-R11]
+    -stream_timelines: RwLock<HashMap<StreamId, Arc<AtomicU64>>>
+    -deferred_queues: RwLock<HashMap<StreamId, Arc<PerStreamDeferredQueue<NonNull<c_void>>>>>
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -is_shutdown: AtomicBool
+    -client: Arc<PjrtClientHandle> [penultimate]
+    -api: Arc<PjrtCApiVTable> [LAST]
+    --
+    +{static} new(client: Arc<PjrtClientHandle>, ordinal: usize): Result<Arc<Self>, TpuError>
+    +wrap_pjrt_event(&self, sid: StreamId, tl: u64, ev: NonNull<c_void>): Result<HalEventToken, TpuError>
+    +drain_deferred_frees(&self, sid: StreamId): usize
+    +shutdown(&self): HalResult<()>
+    +drop(&mut self)
+  }
+
+  class PjrtClientHandle <<rust, struct, Send + Sync, Drop, ICI Torus Topology>> #CCFBF1;line:0D9488 {
+    -client_ptr: NonNull<c_void> [PJRT_Client*]
+    +platform_name: Box<str>
+    +platform_version: Box<str>
+    +process_index: u32
+    -addressable_devices: Box<[NonNull<c_void>]>
+    +chip_coords: Box<[ [i32; 4] ]>
+    +ici_torus_dims: [u32; 3] [shared w/ 068::PjrtIciDriver]
+    +hbm_capacity_per_chip_bytes: u64
+    -fork_epoch: pal::ForkEpochStamp
+    -api: Arc<PjrtCApiVTable> [LAST]
+    --
+    +{static} create(api: Arc<PjrtCApiVTable>): Result<Arc<Self>, TpuError>
+    +addressable_count(&self): usize
+    +raw_client(&self): NonNull<c_void>
+    +raw_device(&self, ordinal: usize): Result<NonNull<c_void>, TpuError>
+    +chip_coords(&self, ordinal: usize): [i32; 4]
+    +verify_fork_epoch(&self): Result<(), TpuError>
+    +drop(&mut self)
+  }
+
+  class PjrtCApiVTable <<rust, struct, Send + Sync, Versioned C-API, RFC 1857>> #E2E8F0;line:475569 {
+    +{static} MIN_PJRT_ABI_MINOR: i32 = 50
+    +{static} PROBE_SPEC: pal::DriverProbeSpec (libtpu.so / libpjrt_c_api_tpu.so)
+    -raw_api: NonNull<c_void> [const PJRT_Api*]
+    +api_struct_size: usize
+    +api_major: i32
+    +api_minor: i32
+    -plugin_err_fns: plugin_initialize, error_{destroy,message,get_code}
+    -client_fns: client_{create,destroy,platform_name/ver,process_index}
+    -client_op_fns: addressable_devices, buf_from_host, compile, topology_desc
+    -device_fns: device_{get_description,desc_id,desc_coords,memory_stats}
+    -buffer_fns: buffer_{destroy,on_dev_size,to_host,ready_event,copy,unsafe_ptr}
+    -event_exec_fns: event_{destroy,is_ready,error,await,on_ready}, exec_{destroy,execute}
+    -_lib: Arc<pal::DynamicLib> [LAST: RFC 1857]
+    --
+    +{static} probe_and_load(): Result<Arc<Self>, TpuError>
+    +{static} load_explicit(abs_path: &Path): Result<Arc<Self>, TpuError>
+    +consume_pjrt_error(&self, err: *mut c_void, op: &'static str): Result<(), TpuError>
+  }
+
+  class TpuStream <<rust, struct, ExecutionStream + Any>> #DBEAFE;line:2563EB {
+    -key: StreamKey
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -next_timeline: pal::CacheLinePadded<AtomicU64>
+    -completed_timeline: Arc<AtomicU64>
+    -last_token: Mutex<Option<HalEventToken>>
+    -pending_deps: Mutex<SmallVec<[HalEventToken; 4]>>
+    -fork_epoch: pal::ForkEpochStamp
+    -device: Arc<TpuDevice> [LAST]
+    --
+    +allocate_ticket(&self): u64
+    +record_submission(&self, tok: HalEventToken)
+    +enqueue_dep(&self, tok: HalEventToken)
+    +take_deps(&self): SmallVec<[HalEventToken; 4]>
+    +verify_fork_epoch(&self): Result<(), TpuError>
+  }
+
+  class TpuBuffer <<rust, struct, DeviceBuffer + Any, HBM PJRT_Buffer, Drop>> #DBEAFE;line:2563EB {
+    -device_handle: DeviceHandle
+    -pjrt_buffer: Option<NonNull<c_void>>
+    -byte_len: usize
+    -align: usize
+    -element_dtype: ScalarDType
+    -ready_token: RwLock<Option<HalEventToken>>
+    -device: Arc<TpuDevice> [LAST]
+    --
+    +{static} from_host_async(dev, stream, src, dtype): Result<(Self, HalEventToken), TpuError>
+    +to_host_async(&self, dst: &mut [u8], stream: &TpuStream): Result<HalEventToken, TpuError>
+    +raw_pjrt_buffer(&self): Result<NonNull<c_void>, TpuError>
+    +drop(&mut self)
+  }
+
+  class PjrtEventSlot <<rust, struct, Send + Sync, Callback + PalAsyncWaitHandle, Drop>> #DBEAFE;line:2563EB {
+    -pjrt_event: AtomicPtr<c_void> [PJRT_Event*]
+    -stream_id: StreamId
+    -timeline_value: u64
+    -completed_flag: AtomicBool
+    -sticky_error_code: AtomicI32
+    -completion_ns: AtomicU64
+    -wait_handle: Arc<pal::PalAsyncWaitHandle>
+    -stream_completed_tl: Arc<AtomicU64>
+    -api: Arc<PjrtCApiVTable> [LAST]
+    --
+    +arm_on_ready(self: &Arc<Self>): Result<(), TpuError>
+    +{static} on_pjrt_ready(err: *mut c_void, user_arg: *mut c_void) [extern "C"]
+    +query_nonblocking(&self): Result<bool, TpuError>
+    +wait_blocking(&self, timeout: Option<Duration>): Result<(), TpuError>
+    +completion_timestamp_ns(&self): Option<u64>
+    +drop(&mut self)
+  }
+
+  class TpuCompiledKernel <<rust, struct, CompiledKernel + Any, StableHLO, Drop>> #DBEAFE;line:2563EB {
+    -name: Arc<str>
+    -loaded_executable: NonNull<c_void>
+    -stablehlo_hash: u64
+    -num_inputs: u32
+    -num_outputs: u32
+    -num_replicas: u32
+    -num_partitions: u32
+    -device: Arc<TpuDevice> [LAST]
+    --
+    +{static} compile_stablehlo(dev, name, hlo, reps, parts): Result<Self, TpuError>
+    +execute_async(&self, stream, inputs, ctx: &ExecutionContext): Result<(Vec<TpuBuffer>, HalEventToken), TpuError>
+    +drop(&mut self)
+  }
+
+  enum TpuError <<rust, enum, Clone, Eq, Display, Error, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} Loader(pal::LoaderError)
+    {field} PjrtApiVersionUnsupported { found_major: i32, found_minor: i32, min_minor: i32 }
+    {field} PjrtCallFailed { op: &'static str, pjrt_code: i32, message: String }
+    NoAddressableTpuDevices
+    {field} InvalidDeviceOrdinal { ordinal: usize, count: usize }
+    {field} StableHloCompileFailed { message: String }
+    BufferDeletedOrMoved
+    {field} HostTransferSizeMismatch { expected_bytes: usize, actual_bytes: usize }
+    {field} ForkedChildContextInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeviceShutDown(DeviceHandle)
+    {field} EventPoolExhausted { capacity: usize }
+    {field} InvalidEventToken(HalEventToken)
+    {field} EventWaitTimeout { token: HalEventToken, timeout_ns: u64 }
+    {field} Pal(pal::PalError)
+  }
+
+  note as N_CB
+    **P3-R11 Zero-UAF Callback Protocol (0 Busy-Poll)**
+    1. TpuDevice owns ""EventPool<Arc<PjrtEventSlot>>"" (053::EventPool<S: Send+Sync+'static>).
+    2. ""arm_on_ready(self: &Arc<Self>)"" pins ""Arc::into_raw(Arc::clone(self))"" into ""PJRT_Event_OnReady"".
+    3. ""extern "C" fn on_pjrt_ready"" wraps body in ""std::panic::catch_unwind"", consumes ""PJRT_Error*"",
+       captures ""MonotonicClock::now_ns()"", updates ""stream_completed_tl.fetch_max"" + ""completed_flag"",
+       calls ""wait_handle.signal()"" (0.0 ms OS wakeup), and drops reconstituted ""Arc<Self>"" (0 UAF).
+  end note
+}
+
+class "051/052/053 HAL & 068 ICI Collective\nHardwareDevice | ExecutionStream | DeviceBuffer | CompiledKernel\nHalEventToken (24B) | EventPool<Arc<PjrtEventSlot>> (P3-R11)\nPerStreamDeferredQueue (HoL-free) | 068::PjrtIciDriver (P3-R8)" as EXT_HAL <<external, 051-053 + 068>> #F8FAFC;line:64748B
+class "040/042 PAL & 001/013 Core\nDriverProbeSpec | DynamicLib | PalAsyncWaitHandle\nMonotonicClock | CacheLinePadded<T> | ForkEpochStamp\nScalarDType | DeviceCapabilitiesTable | ExecutionContext (32B)" as EXT_PAL <<external, PAL + 001/013>> #F8FAFC;line:64748B
+
+' Row 1 Horizontal Ownership
+TpuDevice o-right- PjrtClientHandle : "client [penultimate]"
+PjrtClientHandle o-right- PjrtCApiVTable : "api [LAST]"
+TpuDevice o-up- PjrtCApiVTable : "api [LAST]"
+
+' Top-Down Internal Relationships
+TpuStream o-up- TpuDevice : "device [LAST]"
+TpuBuffer o-up- TpuDevice : "device [LAST]"
+TpuBuffer .left.> TpuStream : "from/to_host_async"
+TpuDevice *-- PjrtEventSlot : "EventPool<Arc<Slot>>"
+PjrtEventSlot o-up- PjrtCApiVTable : "api [LAST]"
+PjrtEventSlot .. N_CB
+
+TpuCompiledKernel o-up- TpuDevice : "device [LAST]"
+TpuCompiledKernel .up.> TpuStream : "execute_async"
+TpuCompiledKernel .up.> TpuBuffer : "inputs / outputs"
+TpuDevice ..> TpuError : "Result<_, TpuError>"
+
+' External Relationships (downward to bottom row)
+TpuDevice ..|> EXT_HAL : "HardwareDevice\n(MXU + HBM)"
+TpuStream ..|> EXT_HAL : "ExecutionStream"
+TpuBuffer ..|> EXT_HAL : "DeviceBuffer"
+TpuCompiledKernel ..|> EXT_HAL : "CompiledKernel"
+PjrtClientHandle ..> EXT_HAL : "ici_torus_dims ->\n068::PjrtIciDriver"
+PjrtCApiVTable o-- EXT_PAL : "_lib [LAST]"
+PjrtEventSlot o-- EXT_PAL : "PalAsyncWaitHandle\n(0.0 ms)"
+
+' Balanced 3-Column Grid + Strict Bottom External Row
+TpuDevice -[hidden]down-> TpuStream
+PjrtClientHandle -[hidden]down-> TpuBuffer
+PjrtCApiVTable -[hidden]down-> PjrtEventSlot
+
+TpuStream -[hidden]down-> TpuCompiledKernel
+TpuBuffer -[hidden]down-> TpuError
+PjrtEventSlot -[hidden]down-> N_CB
+
+N_CB -[hidden]down-> EXT_HAL
+N_CB -[hidden]down-> EXT_PAL
+EXT_HAL -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 062 Invariants (crates/synop-hal/src/accel/tpu/mod.rs — 8 Concrete Types · SSOT P3-R8, P3-R11)**
+  • **Versioned PJRT C-API & RFC 1857 Teardown**: PjrtCApiVTable probes libtpu.so / libpjrt_c_api_tpu.so via pal::DriverProbeSpec (0 static link),
+    bounds-checks every fn slot against api_struct_size (MIN_PJRT_ABI_MINOR = 50), destroys PJRT_Error* via consume_pjrt_error, and keeps _lib LAST.
+  • **P3-R8 Topology Sharing & Fork Safety**: PjrtClientHandle owns process-wide PJRT_Client*, 4D chip coords (x, y, z, core), HBM capacity,
+    and 3D ici_torus_dims shared directly with 068::PjrtIciDriver; ForkEpochStamp rejects post-fork child access with ForkedChildContextInvalid.
+  • **P3-R11 EventPool Arc Bridge & Drop-Safe HBM**: TpuDevice wraps every PJRT_Event* inside EventPool<Arc<PjrtEventSlot>> -> 24B HalEventToken
+    (0 busy-polling); TpuBuffer::drop enqueues incomplete PJRT_Buffer* handles onto HoL-free PerStreamDeferredQueue and frees completed ones immediately.
+endlegend
+
+@enduml

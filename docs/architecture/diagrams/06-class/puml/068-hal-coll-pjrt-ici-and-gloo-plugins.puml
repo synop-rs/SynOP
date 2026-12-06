@@ -1,0 +1,214 @@
+@startuml SynOP_Class_068_Hal_Coll_Pjrt_Ici_And_Gloo_Plugins
+title SynOP Class 068 — crates/synop-hal/src/coll/pjrt_gloo.rs (TPU PJRT ICI/DCN Driver & Pure-Rust Gloo / SingleRankNoop Fallback)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/coll/pjrt_gloo.rs (9 Concrete Types · TPU ICI/DCN + Pure-Rust 0-Cpp Gloo · D6 SingleRankNoop Fast Path)" #FDF2F8;line:DB2777 {
+
+  class PjrtMeshChannelId <<rust, value, repr(transparent), Copy, 8B>> #E2E8F0;line:475569 {
+    +0: i64
+    --
+    +{static} CROSS_REPLICA_ONLY: Self = Self(0)
+    +{static} ICI_CHANNEL_BASE: i64 = 1
+    +{static} DCN_CHANNEL_BASE: i64 = 0x1_0000_0000
+    +{static} new(raw: i64): Self
+    +raw(self): i64
+    +is_cross_partition(self): bool
+    +is_multi_slice_dcn(self): bool
+    +{static} derive_from_group(group_id, epoch, multi_slice: bool): Self
+  }
+
+  class PjrtIciReplicaGroup <<rust, value, 2D/3D ICI Torus + Multi-Slice DCN>> #E2E8F0;line:475569 {
+    +channel_id: PjrtMeshChannelId
+    +replica_ids: Box<[u32]>  [flattened num_groups * group_size]
+    +group_size: u32
+    +torus_dims: [u16; 3]  [x, y, z optical torus]
+    +slice_count: u16  [1=ICI, gt 1=DCN]
+    +use_global_device_ids: bool
+    --
+    +{static} single_world(world_size, ch_id, torus_dims, slices): CollectiveResult<Self>
+    +validate(&self): CollectiveResult<()>
+    +num_groups(&self): usize
+    +group_slice(&self, idx: usize): &[u32]
+    +is_multi_slice_dcn(&self): bool
+    +topology_hash(&self): u64
+  }
+
+  class PjrtIciDriver <<rust, service, TPU ICI/DCN, pjrt_vtable LAST, Drop>> #FCE7F3;line:DB2777 {
+    -group_id: CollectiveGroupId
+    -topology: RwLock<RankTopology>
+    -replica_group: RwLock<PjrtIciReplicaGroup>
+    -comm_epoch: AtomicU64
+    -lease: RwLock<Arc<CollectiveHandleLease>>
+    -device: Arc<dyn HardwareDevice>
+    {field} -executable_cache: RwLock<HashMap<(u64, u8, u8, u8, u64), NonNull<c_void>>>
+    -flight_ring: Arc<FlightRingBuffer>
+    -heartbeat: Arc<HeartbeatMonitor>
+    -fork_epoch: ForkEpochStamp
+    -pjrt_vtable: Arc<PjrtCApiVTable>  [RFC 1857 STRICTLY LAST]
+    --
+    +{static} new(group_id, topo, group, dev, vtable, timeout_ms): CollectiveResult<Self>
+    +replica_group(&self): PjrtIciReplicaGroup
+    +clear_executable_cache(&self)
+    +drop(&mut self)
+  }
+
+  enum GlooTransportKind <<rust, enum, repr(u8), Copy, 1B, Pure Rust>> #EDE9FE;line:7C3AED {
+    TcpTls = 0
+    SharedMemLocal = 1
+    LoopbackTest = 2
+    --
+    +is_cross_node(self): bool
+    +requires_tls(self): bool
+    +canonical_name(self): &'static str
+  }
+
+  class GlooPeerConnection <<rust, struct, 32B LE Epoch Wire, sub-1ms Abort>> #E2E8F0;line:475569 {
+    -peer_rank: u32
+    -transport: GlooTransportKind
+    -comm_epoch: CommEpoch
+    -tcp_stream: Option<TcpStream>  [rustls TLS 1.3]
+    -local_ipc: Option<LocalSecureIpcStream>  [041 SHM/UDS]
+    -cancel_handle: Arc<PalAsyncWaitHandle>  [sub-1ms abort wake]
+    -max_frame_bytes: u64  [1 GiB OOM-DoS bound]
+    -closed: AtomicBool
+    --
+    +{static} WIRE_MAGIC: u32 = 0x5359_474C  ["SYGL"]
+    +{static} DEFAULT_MAX_FRAME_BYTES: u64 = 1 GiB
+    +peer_rank(&self): u32
+    +send_frame(&mut self, epoch, seq, tag, payload, deadline): CollectiveResult<u64>
+    +recv_frame(&mut self, exp_epoch, exp_seq, exp_tag, dst, deadline): CollectiveResult<u64>
+    +close(&mut self)
+  }
+
+  class GlooCollectiveDriver <<rust, service, Pure Rust 0-Cpp + SingleRankNoop>> #FCE7F3;line:DB2777 {
+    -group_id: CollectiveGroupId
+    -transport: GlooTransportKind
+    -topology: RwLock<RankTopology>
+    -comm_epoch: AtomicU64
+    -lease: RwLock<Arc<CollectiveHandleLease>>
+    -cancel_handle: Arc<PalAsyncWaitHandle>
+    -peers: RwLock<Vec<Mutex<Option<GlooPeerConnection>>>>  [per-peer; 0 api_mutex]
+    -ring_algo: GlooRingAlgorithm
+    -tree_algo: GlooHalvingDoublingAlgorithm
+    -cpu_device: Arc<CpuDevice>
+    -staging_device: Option<Arc<dyn HardwareDevice>>
+    -flight_ring: Arc<FlightRingBuffer>
+    -heartbeat: Arc<HeartbeatMonitor>
+    -metrics: Arc<FallbackCommMetrics>
+    -fork_epoch: ForkEpochStamp
+    --
+    +{static} bootstrap(group_id, topo, transport, cpu, staging, store, rzv_key, timeout): CollectiveResult<Self>
+    +metrics(&self): &Arc<FallbackCommMetrics>
+    +transport_kind(&self): GlooTransportKind
+  }
+
+  class GlooRingAlgorithm <<rust, algorithm, Copy, 256KiB Chunked Ring>> #DBEAFE;line:2563EB {
+    +chunk_bytes: usize  [262_144 = 256 KiB]
+    +pipeline_depth: u8  [2]
+    +min_payload_bytes: usize  [262_144]
+    --
+    +{static} DEFAULT: Self
+    +execute_all_reduce(&self, topo, l, r, buf, dtype, op: ReduceCommOp, ep, seq, dl, cpu): CollectiveResult<(u64, u64)>
+    +execute_reduce_scatter(&self, topo, l, r, send, recv, dtype, op: ReduceCommOp, ep, seq, dl, cpu): CollectiveResult<(u64, u64)>
+    +execute_all_gather(&self, topo, l, r, send, recv, ep, seq, dl): CollectiveResult<(u64, u64)>
+    +{static} reduce_slice_inplace(dst: &mut [u8], src: &[u8], dtype: ScalarDType, op: ReduceCommOp, cpu: &CpuDevice): CollectiveResult<()>
+  }
+
+  class GlooHalvingDoublingAlgorithm <<rust, algorithm, Copy, Rabenseifner Tree>> #DBEAFE;line:2563EB {
+    +max_payload_bytes: usize  [262_144 = 256 KiB]
+    +allow_non_power_of_two: bool  [true]
+    --
+    +{static} DEFAULT: Self
+    +execute_all_reduce(&self, topo, peers, buf, dtype, op: ReduceCommOp, ep, seq, dl, cpu): CollectiveResult<(u64, u64)>
+    +execute_broadcast(&self, topo, root: u32, peers, buf, ep, seq, dl): CollectiveResult<(u64, u64)>
+    +{static} step_count(world_size: u32): u32
+  }
+
+  class FallbackCommMetrics <<rust, struct, CacheLinePadded Lock-Free Telemetry>> #DBEAFE;line:2563EB {
+    +ring_ops: CacheLinePadded<AtomicU64>
+    +tree_ops: CacheLinePadded<AtomicU64>
+    +bytes_sent: CacheLinePadded<AtomicU64>
+    +bytes_received: CacheLinePadded<AtomicU64>
+    +host_staging_copies: CacheLinePadded<AtomicU64>
+    +swar_nan_hits: CacheLinePadded<AtomicU64>
+    +timeouts_and_aborts: CacheLinePadded<AtomicU64>
+    --
+    +{static} new(): Arc<Self>
+    +record_ring(&self, sent: u64, recv: u64)
+    +record_tree(&self, sent: u64, recv: u64)
+    +record_staging_copy(&self)
+    +record_nan_hit(&self)
+    +record_abort(&self)
+  }
+
+  note as N_068
+    **D6 SingleRankNoop Fast Path & Pure-Rust Fallback Protocols**
+    1. **SingleRankNoop (D6)**: When ""topo.is_single_rank()"",
+       ""GlooCollectiveDriver"" runs a 0-socket fast path (0 peers,
+       0 TLS handshake, 0 copies) realizing ""CollectiveBackendKind::SingleRankNoop""
+       while holding the exact 36-type budget across 065..068.
+    2. **32B LE Wire Frame**: ""[magic='SYGL'(4B) | comm_epoch(8B) | seq_id(8B) | tag(4B) | len(8B)]"";
+       stale epochs rejected immediately; ""PalAsyncWaitHandle"" wakes blocked I/O in sub-1ms.
+    3. **Auto Algorithm Selection**: Payload <= 256 KiB selects
+       ""GlooHalvingDoublingAlgorithm"" (Rabenseifner non-pow2 tree);
+       > 256 KiB selects ""GlooRingAlgorithm"" (2*(N-1)/N chunked ring)
+       with ""043::CpuDevice"" F32-upcast SIMD reductions (FP16/BF16/FP8).
+    4. **RFC 1857 TPU Drop Order**: ""PjrtIciDriver::pjrt_vtable"" is LAST
+       so ""Drop"" destroys cached ""PJRT_LoadedExecutable*"" before ""libtpu"" dlclose.
+  end note
+}
+
+class "062::accel::tpu & 043::cpu\n062::PjrtCApiVTable (DynamicLib, 0 static libtpu)\n043::CpuDevice (SIMD F32 Accum) | 052::HardwareDevice" as EXT_HW <<external, 062 + 043 + 052>> #F8FAFC;line:64748B
+class "065/066/071 Collective Core\n065::CollectiveDriver | RankTopology | CommEpoch\n066::FlightRingBuffer | CollectiveHandleLease | 071::RendezvousStore" as EXT_COLL <<external, 065/066/071>> #F8FAFC;line:64748B
+class "PAL & Schema (038/041/042/018)\nCacheLinePadded | PalAsyncWaitHandle | LocalSecureIpcStream\nForkEpochStamp | 018::ReduceCommOp (1B NonZero)" as EXT_PAL <<external, PAL + 018>> #F8FAFC;line:64748B
+
+' Internal Relationships
+PjrtIciReplicaGroup *-left- PjrtMeshChannelId : "channel_id"
+PjrtIciDriver *-left- PjrtIciReplicaGroup : "RwLock<...>"
+GlooPeerConnection -left-> GlooTransportKind : "transport"
+GlooCollectiveDriver --> GlooTransportKind : "transport"
+GlooCollectiveDriver *-left- GlooPeerConnection : "peers\n(0 if SingleRankNoop)"
+GlooCollectiveDriver *-- GlooRingAlgorithm : "ring_algo (> 256 KiB)"
+GlooCollectiveDriver *-- GlooHalvingDoublingAlgorithm : "tree_algo (<= 256 KiB)"
+GlooCollectiveDriver *-- FallbackCommMetrics : "metrics (Arc)"
+GlooRingAlgorithm ..> GlooPeerConnection : "left / right ring"
+GlooHalvingDoublingAlgorithm ..> GlooPeerConnection : "peer slice frames"
+
+' External Relationships
+PjrtIciDriver ..|> EXT_COLL : "implements 065::CollectiveDriver\n066 FlightRing / Lease"
+GlooCollectiveDriver ..|> EXT_COLL : "implements 065::CollectiveDriver\n071 RendezvousStore"
+PjrtIciDriver o-- EXT_HW : "pjrt_vtable (RFC 1857 LAST)"
+GlooCollectiveDriver o-- EXT_HW : "cpu_device / staging_device"
+GlooPeerConnection ..> EXT_PAL : "LocalSecureIpcStream\nPalAsyncWaitHandle"
+GlooRingAlgorithm ..> EXT_PAL : "018::ReduceCommOp"
+
+' Compact 4-Row Grid + Bottom External Row (< 3400px wide)
+PjrtMeshChannelId -[hidden]down-> GlooTransportKind
+PjrtIciReplicaGroup -[hidden]down-> GlooPeerConnection
+PjrtIciDriver -[hidden]down-> GlooCollectiveDriver
+GlooPeerConnection -[hidden]down-> GlooRingAlgorithm
+GlooCollectiveDriver -[hidden]down-> GlooHalvingDoublingAlgorithm
+GlooRingAlgorithm -[hidden]right-> GlooHalvingDoublingAlgorithm
+GlooRingAlgorithm -[hidden]down-> FallbackCommMetrics
+GlooHalvingDoublingAlgorithm -[hidden]down-> N_068
+FallbackCommMetrics -[hidden]right-> N_068
+FallbackCommMetrics -[hidden]down-> EXT_HW
+N_068 -[hidden]down-> EXT_COLL
+EXT_HW -[hidden]right-> EXT_COLL
+EXT_COLL -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 068 Invariants (crates/synop-hal/src/coll/pjrt_gloo.rs — 9 Concrete Types · Reconciled SSOT P3-R8 / P3-R9 / D6)**
+  • **TPU PJRT ICI/DCN (P3-R8)**: PjrtIciDriver (canonical name) caches StableHLO PJRT_LoadedExecutable* keyed by (topo_hash, op, reduce_op, dtype, elems), projects async PJRT_Event to 24B HalEventToken, and places pjrt_vtable LAST (RFC 1857).
+  • **Pure-Rust Zero-C++ Gloo (GATE-02 / GATE-03)**: Zero static libgloo / libopenssl / #[cfg(target_os)]; cross-node rustls TLS 1.3 TCP, intra-node 041::LocalSecureIpcStream SHM, and deterministic LoopbackTest for single-process CI.
+  • **D6 SingleRankNoop & Staging Transparency**: GlooCollectiveDriver handles single-rank worlds with 0 sockets/0 copies, automatically stages non-host device buffers via staging_device, and tracks ring/tree/staging/NaN/abort counters lock-freely.
+endlegend
+
+@enduml

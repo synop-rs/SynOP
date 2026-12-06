@@ -1,0 +1,177 @@
+@startuml SynOP_Class_056_Hal_Registry_Blas_Fft_Domain_Services
+title SynOP Class 056 — crates/synop-hal/src/registry/services.rs (BLAS ScaledBlas v2, FFT, Flex SDPA, SparseGraph, ScanSort & Domain Kernels)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 105
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam ClassFontSize 12
+skinparam ClassAttributeFontSize 11
+skinparam NoteBackgroundColor #F8FAFC
+skinparam NoteBorderColor #4F46E5
+
+package "crates/synop-hal/src/registry/services.rs (9 Concrete Types · 6 Dyn-Compatible Service Traits · 0 Static Vendor Links · P3-R1/R3 & D2)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: Dense/Scaled BLAS, Spectral FFT, Flex/Flash SDPA
+  interface BlasCapability <<rust, trait, dyn-compatible, Send + Sync, ScaledBlas v2>> #E0E7FF;line:4F46E5 {
+    +query_workspace(&self, m: usize, n: usize, k: usize,\n    lhs_fmt: StorageFormat, rhs_fmt: StorageFormat,\n    out_dtype: ScalarDType, ctx: &ExecutionContext):\n    HalResult<BlasWorkspaceSpec>
+    +supports_scaled_matmul(&self, attrs: &ScaledMatMulAttrs,\n    lhs_fmt: StorageFormat, rhs_fmt: StorageFormat):\n    Result<(), ServiceFallbackReason>
+    +supports_grouped_mm(&self, attrs: &GroupedMmAttrs,\n    lhs_fmt: StorageFormat, rhs_fmt: StorageFormat):\n    Result<(), ServiceFallbackReason>
+    +gemm_strided_batched(&self, stream: &dyn ExecutionStream,\n    attrs: &MatMulAttrs, batch: usize, m: usize, n: usize, k: usize,\n    alpha: f64, lhs: DeviceBufRef<'_>, lhs_strides: [i64; 3],\n    rhs: DeviceBufRef<'_>, rhs_strides: [i64; 3], beta: f64,\n    out: DeviceBufMut<'_>, out_strides: [i64; 3], dtype: ScalarDType,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +scaled_matmul(&self, stream: &dyn ExecutionStream,\n    attrs: &ScaledMatMulAttrs, m: usize, n: usize, k: usize,\n    lhs_fmt: StorageFormat, lhs: DeviceBufRef<'_>,\n    lhs_scale: Option<DeviceBufRef<'_>>, rhs_fmt: StorageFormat,\n    rhs: DeviceBufRef<'_>, rhs_scale: Option<DeviceBufRef<'_>>,\n    global_scales: Option<(f32, f32)>, bias: Option<DeviceBufRef<'_>>,\n    out: DeviceBufMut<'_>, workspace: Option<DeviceBufMut<'_>>,\n    ctx: &ExecutionContext): HalResult<()>
+    +grouped_mm(&self, stream: &dyn ExecutionStream,\n    attrs: &GroupedMmAttrs, num_groups: usize,\n    offsets_i32: DeviceBufRef<'_>, lhs_fmt: StorageFormat,\n    lhs: DeviceBufRef<'_>, lhs_scale: Option<DeviceBufRef<'_>>,\n    rhs_fmt: StorageFormat, rhs: DeviceBufRef<'_>,\n    rhs_scale: Option<DeviceBufRef<'_>>, out: DeviceBufMut<'_>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+  }
+
+  interface FftCapability <<rust, trait, dyn-compatible, Send + Sync, 0 GPL FFTW>> #E0E7FF;line:4F46E5 {
+    +supports_fft(&self, input_dtype: ScalarDType, dims: &[usize],\n    attrs: &FftNdAttrs): Result<(), ServiceFallbackReason>
+    +create_or_get_plan(&self, dims: &[usize], batch: usize,\n    input_dtype: ScalarDType, inverse: bool,\n    real_half_spectrum: bool, attrs: &FftNdAttrs):\n    HalResult<FftPlanHandle>
+    +release_plan(&self, plan: FftPlanHandle): HalResult<()>
+    +exec_c2c(&self, stream: &dyn ExecutionStream, plan: &FftPlanHandle,\n    inverse: bool, norm: FftNormMode, input: DeviceBufRef<'_>,\n    output: DeviceBufMut<'_>, workspace: Option<DeviceBufMut<'_>>,\n    ctx: &ExecutionContext): HalResult<()>
+    +exec_r2c(&self, stream: &dyn ExecutionStream, plan: &FftPlanHandle,\n    norm: FftNormMode, input_real: DeviceBufRef<'_>,\n    output_complex: DeviceBufMut<'_>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +exec_c2r(&self, stream: &dyn ExecutionStream, plan: &FftPlanHandle,\n    norm: FftNormMode, input_complex: DeviceBufRef<'_>,\n    output_real: DeviceBufMut<'_>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +evict_plan_cache(&self): usize  [OOM drain hook]
+  }
+
+  interface SdpaCapability <<rust, trait, dyn-compatible, Send + Sync, Flex/BCSR/ln LSE>> #E0E7FF;line:4F46E5 {
+    +supports_sdpa(&self, attrs: &SdpaAttrs, dtype: ScalarDType,\n    head_dim: u32, ctx: &ExecutionContext):\n    Result<(), ServiceFallbackReason>
+    +query_workspace_bytes(&self, attrs: &SdpaAttrs,\n    dims: [usize; 5], is_backward: bool): HalResult<u64>
+    +sdpa_forward(&self, stream: &dyn ExecutionStream, attrs: &SdpaAttrs,\n    dtype: ScalarDType, dims: [usize; 5], q: DeviceBufRef<'_>,\n    k: DeviceBufRef<'_>, v: DeviceBufRef<'_>,\n    attn_mask: Option<DeviceBufRef<'_>>,\n    block_mask_bcsr: Option<(DeviceBufRef<'_>, DeviceBufRef<'_>)>,\n    cu_seqlens: Option<(DeviceBufRef<'_>, DeviceBufRef<'_>)>,\n    out: DeviceBufMut<'_>, lse_f32_out: Option<DeviceBufMut<'_>>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +sdpa_backward(&self, stream: &dyn ExecutionStream, attrs: &SdpaAttrs,\n    dtype: ScalarDType, dims: [usize; 5], q: DeviceBufRef<'_>,\n    k: DeviceBufRef<'_>, v: DeviceBufRef<'_>, out: DeviceBufRef<'_>,\n    lse_f32: DeviceBufRef<'_>, d_out: DeviceBufRef<'_>,\n    attn_mask: Option<DeviceBufRef<'_>>,\n    block_mask_bcsr: Option<(DeviceBufRef<'_>, DeviceBufRef<'_>)>,\n    cu_seqlens: Option<(DeviceBufRef<'_>, DeviceBufRef<'_>)>,\n    d_q: DeviceBufMut<'_>, d_k: DeviceBufMut<'_>, d_v: DeviceBufMut<'_>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+  }
+
+  ' Row 2: Compact Value Handles & Hard-vs-Graceful Fallback Enum
+  class BlasWorkspaceSpec <<rust, value, repr(C), Copy, EXACT 32B, align(8)>> #DBEAFE;line:2563EB {
+    +required_bytes: u64  [0..8]
+    +recommended_bytes: u64  [8..16, clamped to max_workspace_mib]
+    {field} +algo_cache_key: u64  [16..24, O(1) int LRU key]
+    +alignment_bytes: u32  [24..28]
+    +flags: u32  [28..32]
+    .. Flag Bits ..
+    +{static} FLAG_PREFERS_SWIZZLED_SCALE | FLAG_SUPPORTS_SPLIT_K
+    +{static} FLAG_DETERMINISTIC_ALGO | FLAG_ZERO_WORKSPACE_OK
+    --
+    +{static} const zero_workspace(algo_cache_key: u64): Self
+    +const prefers_swizzled_scale(self): bool
+  }
+
+  class FftPlanHandle <<rust, value, repr(C), Copy, Hash, EXACT 32B, align(8)>> #DBEAFE;line:2563EB {
+    +device: DeviceHandle  [0..8]
+    +packed_key: u64  [8..16]
+    +workspace_bytes: u64  [16..24, pooled slab size]
+    +cache_slot_gen: u32  [24..28, ABA/eviction guard]
+    +input_dtype: ScalarDType  [28..29]
+    +ndims: u8  [29..30, 1..=4]
+    +flags: u16  [30..32: INVERSE|R2C|C2R|INPLACE_SAFE]
+    --
+    +const is_inverse(self): bool
+    +const is_real_transform(self): bool
+    +const requires_workspace(self): bool
+  }
+
+  enum ServiceFallbackReason <<rust, enum, repr(u8), Copy, 1B, Hard vs Graceful>> #F5F3FF;line:7C3AED {
+    ServiceUnavailable = 0
+    DynamicLibraryAbsent = 1
+    UnsupportedDTypeOrFormat = 2
+    {field} UnsupportedScalingOrAlignment = 3  [HARD ERR: R-06-2, no silent FP32 dequant]
+    UnsupportedShapeOrRank = 4
+    {field} Fp32CoordPrecisionRequired = 5  [HARD ERR: GATE-07 FP32_COORD_REQUIRED]
+    DeterministicModeUnsupported = 6
+    WorkspaceBudgetExceeded = 7
+    OpNotAccelerated = 8
+    --
+    +const allows_graceful_fallback(self): bool
+    .. false ONLY on variants 3 & 5; true otherwise ..
+  }
+
+  ' Row 3: SparseGraph, ScanSort (0 CUB/Thrust) & DomainKernelCapability (incl. D2 Optional Hooks)
+  interface SparseGraphCapability <<rust, trait, dyn-compatible, Send + Sync, ADR-018>> #E0E7FF;line:4F46E5 {
+    +supports_sparse_op(&self, kind: SparseGraphOpKind,\n    dtype: ScalarDType): Result<(), ServiceFallbackReason>
+    +gspmm_csr(&self, stream: &dyn ExecutionStream, attrs: &SpMmAttrs,\n    dtype: ScalarDType, num_dst: usize, feat_dim: usize,\n    row_ptr: DeviceBufRef<'_>, col_idx: DeviceBufRef<'_>,\n    edge_weight: Option<DeviceBufRef<'_>>, src_feat: DeviceBufRef<'_>,\n    out_feat: DeviceBufMut<'_>, argmax_out: Option<DeviceBufMut<'_>>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +gspmm_backward_csc(&self, stream: &dyn ExecutionStream,\n    attrs: &SpMmAttrs, dtype: ScalarDType, num_src: usize,\n    feat_dim: usize, csc_ptr: DeviceBufRef<'_>, csc_row: DeviceBufRef<'_>,\n    edge_weight: Option<DeviceBufRef<'_>>, grad_out: DeviceBufRef<'_>,\n    grad_src: DeviceBufMut<'_>, ctx: &ExecutionContext): HalResult<()>
+    +gsddmm_csr(&self, stream: &dyn ExecutionStream, attrs: &SddmmAttrs,\n    dtype: ScalarDType, num_dst: usize, feat_dim: usize,\n    row_ptr: DeviceBufRef<'_>, col_idx: DeviceBufRef<'_>,\n    lhs_feat: DeviceBufRef<'_>, rhs_feat: DeviceBufRef<'_>,\n    edge_out: DeviceBufMut<'_>, ctx: &ExecutionContext): HalResult<()>
+    +fused_sddmm_gspmm_csr(&self, stream: &dyn ExecutionStream,\n    sddmm: &SddmmAttrs, spmm: &SpMmAttrs, dtype: ScalarDType,\n    num_dst: usize, feat_dim: usize, row_ptr: DeviceBufRef<'_>,\n    col_idx: DeviceBufRef<'_>, q: DeviceBufRef<'_>, k: DeviceBufRef<'_>,\n    v: DeviceBufRef<'_>, out_feat: DeviceBufMut<'_>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +implicit_sparse_conv_3d(&self, stream: &dyn ExecutionStream,\n    attrs: &ImplicitSparseConvAttrs, dtype: ScalarDType,\n    active_in: usize, active_out: usize, c_in: usize, c_out: usize,\n    features: DeviceBufRef<'_>, weight: DeviceBufRef<'_>,\n    rulebook: DeviceBufRef<'_>, out: DeviceBufMut<'_>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +segmented_tensor_product(&self, stream: &dyn ExecutionStream,\n    attrs: &SegmentedTpAttrs, dtype: ScalarDType, batch: usize,\n    lhs: DeviceBufRef<'_>, rhs_ylm: DeviceBufRef<'_>,\n    weights: DeviceBufRef<'_>, out: DeviceBufMut<'_>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+  }
+
+  interface ScanSortCapability <<rust, trait, dyn-compatible, Send + Sync, 0 CUB/Thrust>> #E0E7FF;line:4F46E5 {
+    +query_scratch_bytes(&self, op: ScanSortOpKind, num_elems: usize,\n    key_dtype: ScalarDType): HalResult<u64>
+    +radix_sort_pairs(&self, stream: &dyn ExecutionStream,\n    attrs: &RadixSortAttrs, key_dtype: ScalarDType, num_elems: usize,\n    keys_in: DeviceBufRef<'_>, vals_in: Option<DeviceBufRef<'_>>,\n    keys_out: DeviceBufMut<'_>, vals_out: Option<DeviceBufMut<'_>>,\n    workspace: DeviceBufMut<'_>, ctx: &ExecutionContext): HalResult<()>
+    +prefix_scan(&self, stream: &dyn ExecutionStream,\n    attrs: &PrefixScanAttrs, dtype: ScalarDType, outer: usize,\n    axis_len: usize, input: DeviceBufRef<'_>, output: DeviceBufMut<'_>,\n    workspace: DeviceBufMut<'_>, ctx: &ExecutionContext): HalResult<()>
+    +unique_consecutive(&self, stream: &dyn ExecutionStream,\n    key_dtype: ScalarDType, num_elems: usize,\n    sorted_in: DeviceBufRef<'_>, unique_out: DeviceBufMut<'_>,\n    counts_out: Option<DeviceBufMut<'_>>,\n    num_unique_dev_out: DeviceBufMut<'_>,\n    workspace: DeviceBufMut<'_>, ctx: &ExecutionContext): HalResult<()>
+    +topk(&self, stream: &dyn ExecutionStream, attrs: &TopKAttrs,\n    dtype: ScalarDType, rows: usize, axis_len: usize,\n    input: DeviceBufRef<'_>, vals_out: DeviceBufMut<'_>,\n    idx_out: DeviceBufMut<'_>, workspace: DeviceBufMut<'_>,\n    ctx: &ExecutionContext): HalResult<()>
+    +box_nms(&self, stream: &dyn ExecutionStream, attrs: &BoxNmsAttrs,\n    num_boxes: usize, boxes_f32: DeviceBufRef<'_>,\n    scores_f32: DeviceBufRef<'_>, kept_indices_out: DeviceBufMut<'_>,\n    num_kept_dev_out: DeviceBufMut<'_>, workspace: DeviceBufMut<'_>,\n    ctx: &ExecutionContext): HalResult<()>
+    +diff_tile_raster_forward(&self, stream: &dyn ExecutionStream,\n    attrs: &DiffTileRasterAttrs, tile_ranges: DeviceBufRef<'_>,\n    sorted_ids: DeviceBufRef<'_>, means2d_f32: DeviceBufRef<'_>,\n    conics_f32: DeviceBufRef<'_>, opacities_f32: DeviceBufRef<'_>,\n    colors_f32: DeviceBufRef<'_>, rgb_out: DeviceBufMut<'_>,\n    t_final_out: DeviceBufMut<'_>, n_contrib_out: DeviceBufMut<'_>,\n    ctx: &ExecutionContext): HalResult<()>
+  }
+
+  interface DomainKernelCapability <<rust, trait, dyn-compatible, Send + Sync, ADR-018/019 + D2>> #E0E7FF;line:4F46E5 {
+    +supports_domain_kernel(&self, op_code: OpCode,\n    format: StorageFormat): Result<(), ServiceFallbackReason>
+    +spike_matmul(&self, stream: &dyn ExecutionStream,\n    attrs: &SpikeMatMulAttrs, m: usize, n: usize, k: usize,\n    weight_dtype: ScalarDType, spikes_bitpacked: DeviceBufRef<'_>,\n    weights: DeviceBufRef<'_>, bias: Option<DeviceBufRef<'_>>,\n    out: DeviceBufMut<'_>, ctx: &ExecutionContext): HalResult<()>
+    +deform_sample_aggregate(&self, stream: &dyn ExecutionStream,\n    attrs: &DeformSampleAttrs, spatial_dims: u8, dims: [usize; 5],\n    feat_dtype: ScalarDType, features: DeviceBufRef<'_>,\n    offsets_f32: DeviceBufRef<'_>, mask_f32: DeviceBufRef<'_>,\n    out: DeviceBufMut<'_>, workspace: Option<DeviceBufMut<'_>>,\n    ctx: &ExecutionContext): HalResult<()>
+    +ms_deform_attn(&self, stream: &dyn ExecutionStream,\n    attrs: &MsDeformAttnAttrs, feat_dtype: ScalarDType,\n    spatial_shapes: DeviceBufRef<'_>, level_start_idx: DeviceBufRef<'_>,\n    value: DeviceBufRef<'_>, sampling_locs_f32: DeviceBufRef<'_>,\n    attn_weights_f32: DeviceBufRef<'_>, out: DeviceBufMut<'_>,\n    ctx: &ExecutionContext): HalResult<()>
+    +chunkwise_ssd_scan(&self, stream: &dyn ExecutionStream,\n    attrs: &SsdChunkAttrs, dtype: ScalarDType, batch: usize,\n    seq_len: usize, x: DeviceBufRef<'_>, dt: DeviceBufRef<'_>,\n    a_log: DeviceBufRef<'_>, b_proj: DeviceBufRef<'_>,\n    c_proj: DeviceBufRef<'_>, initial_state: Option<DeviceBufRef<'_>>,\n    y_out: DeviceBufMut<'_>, final_state_out: Option<DeviceBufMut<'_>>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +log_semiring_dp_scan(&self, stream: &dyn ExecutionStream,\n    attrs: &DpScanAttrs, batch: usize, max_t: usize, vocab: usize,\n    max_u: usize, log_probs_f32: DeviceBufRef<'_>, targets: DeviceBufRef<'_>,\n    input_lens: DeviceBufRef<'_>, target_lens: DeviceBufRef<'_>,\n    loss_out: DeviceBufMut<'_>, alpha_out: Option<DeviceBufMut<'_>>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +fused_ragged_embedding(&self, stream: &dyn ExecutionStream,\n    attrs: &RaggedEmbeddingAttrs, contract: &RaggedOffsetsContract,\n    table_rows: usize, embed_dim: usize, table_fmt: StorageFormat,\n    table: DeviceBufRef<'_>, scales: Option<DeviceBufRef<'_>>,\n    indices: DeviceBufRef<'_>, bag_offsets: DeviceBufRef<'_>,\n    per_sample_weights: Option<DeviceBufRef<'_>>, out: DeviceBufMut<'_>,\n    argmax_out: Option<DeviceBufMut<'_>>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    .. Optional D2 Domain Extensions (0 Extra Types; default Err(UnsupportedCapability)) ..
+    +spatial_index_op(&self, stream: &dyn ExecutionStream,\n    kind: SpatialIndexOpKind, metric: DistanceMetric, k_or_max: u32,\n    radius_f32: f32, coords_f32: DeviceBufRef<'_>,\n    queries_f32: Option<DeviceBufRef<'_>>, out_idx: DeviceBufMut<'_>,\n    out_dist: Option<DeviceBufMut<'_>>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+    +ttt_inner_scan(&self, stream: &dyn ExecutionStream,\n    attrs: &TttInnerAttrs, dtype: ScalarDType, batch: usize,\n    seq_len: usize, q: DeviceBufRef<'_>, k: DeviceBufRef<'_>,\n    v: DeviceBufRef<'_>, eta: DeviceBufRef<'_>,\n    init_w: Option<DeviceBufRef<'_>>, out: DeviceBufMut<'_>,\n    final_w_out: Option<DeviceBufMut<'_>>,\n    workspace: Option<DeviceBufMut<'_>>, ctx: &ExecutionContext): HalResult<()>
+  }
+}
+
+' External Cross-Module Contracts (Clean Bottom Strip)
+class "051/052::core Contracts\nHardwareDevice::{as_blas, as_fft, as_sdpa,\n  as_sparse_graph, as_scan_sort, as_domain_kernels}\nExecutionStream | HalResult<T>\nDeviceBufRef<'a> / DeviceBufMut<'a> (P3-R3 alias)" as EXT_052 <<external, 051/052>> #F8FAFC;line:64748B
+class "Part 1 OpSchema & DType (001/013/016..027)\nStorageFormat(8B) | ScalarDType(1B) | ExecutionContext(32B)\nMatMulAttrs | SdpaAttrs | ScalingType | ScaledMatMulAttrs | GroupedMmAttrs\nSpMmAttrs | SddmmAttrs | ImplicitSparseConvAttrs | SegmentedTpAttrs\nSpatialIndexOpKind(021) | Deform* | SpikeMatMul | FftNd | SsdChunk\nTttInnerAttrs(025) | DpScan | ScanSortOpKind..DiffTileRaster | RaggedEmbed" as EXT_OP <<external, Part 1>> #F8FAFC;line:64748B
+class "Backend Implementors & Fallback Targets\n058::Cuda{Blas,Fft}Service | 059::RocmBlasService\n060::MetalMpsGraphService (Blas + Sdpa)\nGraceful Fallback: L1 JIT Lowering / 049-050::cpu" as EXT_IMPL <<external, 049/050 + 058..060>> #F8FAFC;line:64748B
+
+' Internal Relationships (Zero Rank Contradictions: Row 1 -> Row 2, Row 3 .up.> Row 2)
+BlasCapability ..> BlasWorkspaceSpec : "query_workspace()"
+BlasCapability ..> ServiceFallbackReason : "supports_scaled_matmul /\nsupports_grouped_mm"
+FftCapability ..> FftPlanHandle : "create_or_get_plan /\nexec_{c2c,r2c,c2r}"
+FftCapability ..> ServiceFallbackReason : "supports_fft()"
+SdpaCapability ..> ServiceFallbackReason : "supports_sdpa()"
+
+SparseGraphCapability .up.> ServiceFallbackReason : "supports_sparse_op()"
+DomainKernelCapability .up.> ServiceFallbackReason : "supports_domain_kernel()"
+
+' External Relationships (All Downward from Row 3 to Bottom Strip)
+SparseGraphCapability ..> EXT_052 : "DeviceBufRef/Mut &\nExecutionStream"
+ScanSortCapability ..> EXT_OP : "026 Attrs &\nExecutionContext"
+DomainKernelCapability ..> EXT_OP : "021..027 Attrs\n(incl. SpatialIndex & TTT)"
+DomainKernelCapability <.. EXT_IMPL : "058/059/060 impl;\nL1 JIT / 049-050 CPU fallback"
+
+' Strict 3x3 Grid Layout Hints + Bottom External Strip
+BlasCapability -[hidden]right-> FftCapability
+FftCapability -[hidden]right-> SdpaCapability
+
+BlasCapability -[hidden]down-> BlasWorkspaceSpec
+FftCapability -[hidden]down-> FftPlanHandle
+SdpaCapability -[hidden]down-> ServiceFallbackReason
+BlasWorkspaceSpec -[hidden]right-> FftPlanHandle
+FftPlanHandle -[hidden]right-> ServiceFallbackReason
+
+BlasWorkspaceSpec -[hidden]down-> SparseGraphCapability
+FftPlanHandle -[hidden]down-> ScanSortCapability
+ServiceFallbackReason -[hidden]down-> DomainKernelCapability
+SparseGraphCapability -[hidden]right-> ScanSortCapability
+ScanSortCapability -[hidden]right-> DomainKernelCapability
+
+SparseGraphCapability -[hidden]down-> EXT_052
+ScanSortCapability -[hidden]down-> EXT_OP
+DomainKernelCapability -[hidden]down-> EXT_IMPL
+EXT_052 -[hidden]right-> EXT_OP
+EXT_OP -[hidden]right-> EXT_IMPL
+
+legend bottom
+  **Class 056 Invariants (crates/synop-hal/src/registry/services.rs — 9 Concrete Types · Reconciled P3-R1, P3-R3 & D2 · GATE-03 & GATE-07)**
+  • **6 Dyn-Compatible Traits & Zero Static Links**: All 6 optional service traits (0 E0191) are exposed via HardwareDevice::as_*() default None hooks with 0 compile-time vendor links (cuBLASLt/cuFFT/hipBLASLt via DynamicLib; CPU Stockham FFT / ScanSort = 0 FFTW / 0 CUB / 0 Thrust). DeviceBufRef<'a> / DeviceBufMut<'a> are non-nominal aliases from 052::core::device (&'a dyn DeviceBuffer / &'a mut dyn DeviceBuffer, P3-R3).
+  • **Hard Numerical Contracts vs Graceful Fallback**: ServiceFallbackReason::allows_graceful_fallback() returns false strictly on UnsupportedScalingOrAlignment (R-06-2 forbids silent FP32 dequant on ScaledBlas v2 / NVFP4 / MXFP8) and Fp32CoordPrecisionRequired (GATE-07 FP32_COORD_REQUIRED on Deformable / SpatialIndex / FFT F32<->C64 & F64<->C128). All other variants lower cleanly to L1 JIT or 1st-class Parallel CPU (049/050).
+  • **D2 Optional Domain Extensions & Pooled Workspaces**: DomainKernelCapability incorporates optional spatial_index_op (021::SpatialIndexOps: knn/ball_query/fps) and ttt_inner_scan (025::TttInnerAttrs) with 0 extra concrete types. BlasWorkspaceSpec (32B) and FftPlanHandle (32B) expose O(1) integer LRU keys & pooled workspace bytes (0 raw cudaMalloc; 0 host syncs on ScanSort device-resident counts).
+endlegend
+
+@enduml

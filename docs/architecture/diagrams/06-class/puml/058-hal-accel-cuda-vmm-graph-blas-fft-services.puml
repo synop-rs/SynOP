@@ -1,0 +1,255 @@
+@startuml SynOP_Class_058_Hal_Accel_Cuda_Vmm_Graph_Blas_Fft_Services
+title SynOP Class 058 — crates/synop-hal/src/accel/cuda/services.rs (CUDA VMM+Multicast, Graph Capture, cuBLASLt, cuFFT & Green Context Carveout)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+package "crates/synop-hal/src/accel/cuda/services.rs (11 Concrete Types · 0 Arc<CudaDevice> Cycle · P3-R4 Multicast · P3-R5 GraphExecInstance)" #F0FDFA;line:0D9488 {
+
+  class CudaVmmService <<rust, service, Send + Sync, impl VmmCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -cu_device: i32
+    -granularity_bytes: usize  (2 MiB / 20 MiB)
+    -supports_fabric_handle: bool
+    -supports_posix_fd: bool
+    -supports_win32_handle: bool
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +min_granularity_bytes(&self): HalResult<u64>
+    +recommended_granularity_bytes(&self): HalResult<u64>
+    +reserve_va(&self, len, align, hint_va): HalResult<VmmVaRange>
+    +release_va(&self, range: VmmVaRange): HalResult<()>
+    +create_physical(&self, len, export_kind): HalResult<VmmPhysHandle>
+    +release_physical(&self, handle: VmmPhysHandle): HalResult<()>
+    +map / unmap / set_access / can_access_peer(...)
+    +export_os_handle / import_os_handle(...)  (FD / Win32 NT)
+    +export_fabric_handle / import_fabric_handle(...)  (64B MNNVL)
+    +multicast_granularity(&self, dev_count, len): HalResult<u64>
+    +multicast_create(&self, dev_count, len): HalResult<u64>
+    +multicast_add_device(&self, mc_handle, dev): HalResult<()>
+    +multicast_bind_mem(&self, mc_handle, mc_off, phys, phys_off, len): HalResult<()>
+    +multicast_unbind_and_release(&self, mc_handle, dev, mc_off, len): HalResult<()>
+  }
+
+  class CudaGraphService <<rust, service, Send + Sync, impl GraphCaptureCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -active_captures: Mutex<HashMap<StreamKey, u64>>
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +begin_capture_raw(&self, stream, mode: GraphCaptureMode, session_id): HalResult<()>
+    +end_capture_and_instantiate_raw(&self, stream, session_id, pool_id): HalResult<GraphExecInstance>
+    +end_capture_abort_raw(&self, stream, session_id): HalResult<()>
+    +update_exec_from_capture_raw(&self, stream, session_id, target: &mut GraphExecInstance): HalResult<bool>
+    +launch_graph(&self, stream, exec: &GraphExecInstance): HalResult<HalEventToken>
+    +is_stream_capturing(&self, stream): HalResult<bool>
+  }
+
+  class CudaCapturedGraph <<rust, struct, RAII, Send + Sync, Graph Template>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -raw_graph: usize  (CUgraph)
+    -session_id: u64
+    -captured_on_stream: StreamKey
+    -node_count: u32
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +raw_graph(&self): usize
+    +node_count(&self): u32
+    +captured_on_stream(&self): StreamKey
+    +drop(&mut self)
+  }
+
+  class CudaGraphExec <<rust, struct, RAII, Send + Sync, Inside GraphExecInstance>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -raw_exec: usize  (CUgraphExec)
+    -template_graph: CudaCapturedGraph
+    -session_id: u64
+    -private_pool_id: u64
+    -replay_count: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +try_update(&mut self, new_graph: CudaCapturedGraph): Result<bool, CudaError>
+    +raw_exec(&self): usize
+    +replay_count(&self): u64
+    +drop(&mut self)
+  }
+
+  class CublasLtApiVTable <<rust, struct, Send + Sync, Dynamic libcublasLt>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC: pal::DriverProbeSpec
+    +cublas_lt_version: i32
+    -cublas_lt_core: fn_ptrs (create/destroy/matmul/desc/layout/pref/heuristic)
+    -cublas_lt_scaled_v2_opt: Option<fn_ptrs> (NVFP4/MXFP8/GroupedMm)
+    -_lib: Arc<pal::DynamicLib>  (RFC 1857 LAST)
+    --
+    +{static} probe_and_load(env: &pal::PalEnvReader): Result<Option<Arc<Self>>, CudaError>
+    +supports_nvfp4(&self): bool
+    +supports_mxfp8(&self): bool
+    +check_status(&self, status: i32, op: &'static str): Result<(), CudaError>
+  }
+
+  class CublasLtHandlePool <<rust, struct, Send + Sync, 32 MiB Slab + 256 Int LRU>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -workspace_bytes: usize = 33_554_432
+    -slots: RwLock<HashMap<StreamId, Mutex<(usize, usize, usize)>>>
+    -algo_lru_capacity: usize = 256
+    -algo_lru: Mutex<VecDeque<(u64, [u64; 8])>>
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -driver_vtable: Arc<CudaDriverApiVTable>
+    -lt_vtable: Arc<CublasLtApiVTable>  (LAST)
+    --
+    +with_bound_slot<F, R>(&self, stream, max_ws_mib: u32, f: F): Result<R, CudaError>
+    +{static} pack_algo_key(m, n, k, dtypes, swizzle, epilogue, scaling): u64
+    +lookup_algo(&self, key: u64): Option<[u64; 8]>
+    +insert_algo(&self, key: u64, algo: [u64; 8])
+    +evict_stream(&self, stream_id: StreamId)
+    +drop(&mut self)
+  }
+
+  class CudaBlasService <<rust, service, Send + Sync, impl BlasCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -sm_arch: u32
+    -handle_pool: Arc<CublasLtHandlePool>
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -driver_vtable: Arc<CudaDriverApiVTable>
+    -lt_vtable: Arc<CublasLtApiVTable>  (LAST)
+    --
+    +query_workspace(&self, m, n, k, lhs_fmt, rhs_fmt, out_dt, ctx): HalResult<BlasWorkspaceSpec>
+    +supports_scaled_matmul(&self, attrs, lhs_fmt, rhs_fmt): Result<(), ServiceFallbackReason>
+    +supports_grouped_mm(&self, attrs, lhs_fmt, rhs_fmt): Result<(), ServiceFallbackReason>
+    +gemm_strided_batched(&self, stream, attrs, ..., lhs: DeviceBufRef, rhs: DeviceBufRef, out: DeviceBufMut, ctx): HalResult<()>
+    +scaled_matmul(&self, stream, attrs, ..., lhs_scale, rhs_scale, global_scales, out: DeviceBufMut, ctx): HalResult<()>
+    +grouped_mm(&self, stream, attrs, offsets_i32, ..., out: DeviceBufMut, ctx): HalResult<()>
+    +supports_nvfp4(&self): bool
+    +supports_mxfp8(&self): bool
+    +supports_fp8(&self): bool
+  }
+
+  class CufftApiVTable <<rust, struct, Send + Sync, Dynamic libcufft>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC: pal::DriverProbeSpec
+    +cufft_version: i32
+    -cufft_plan_ops: fn_ptrs (create/destroy/set_auto_alloc/set_work_area/set_stream/plan_many64)
+    -cufft_exec_ops: fn_ptrs (exec_c2c/r2c/c2r/z2z/d2z/z2d)
+    -_lib: Arc<pal::DynamicLib>  (RFC 1857 LAST)
+    --
+    +{static} probe_and_load(env: &pal::PalEnvReader): Result<Option<Arc<Self>>, CudaError>
+    +check_result(&self, rc: i32, op: &'static str): Result<(), CudaError>
+  }
+
+  class CufftPlanCache <<rust, struct, Send + Sync, 64 Int-Key LRU>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -capacity: usize = 64
+    -entries: Mutex<VecDeque<([u64; 2], i32, usize)>>
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -cufft_vtable: Arc<CufftApiVTable>  (LAST)
+    --
+    +get_or_create(&self, key: [u64; 2], attrs: &FftNdAttrs, op, dtype): Result<(i32, usize), CudaError>
+    +clear(&self)
+    +drop(&mut self)
+  }
+
+  class CudaFftService <<rust, service, Send + Sync, impl FftCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -plan_cache: Arc<CufftPlanCache>
+    -work_slab: Mutex<(usize, usize)>
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -driver_vtable: Arc<CudaDriverApiVTable>
+    -cufft_vtable: Arc<CufftApiVTable>  (LAST)
+    --
+    +supports_fft(&self, input_dtype, dims, attrs): Result<(), ServiceFallbackReason>
+    +create_or_get_plan(&self, dims, batch, dtype, inv, real_half, attrs): HalResult<FftPlanHandle>
+    +release_plan(&self, plan: FftPlanHandle): HalResult<()>
+    +exec_c2c(&self, stream, plan, inv, norm, input: DeviceBufRef, output: DeviceBufMut, ws, ctx): HalResult<()>
+    +exec_r2c(&self, stream, plan, norm, input_real: DeviceBufRef, output_cpx: DeviceBufMut, ws, ctx): HalResult<()>
+    +exec_c2r(&self, stream, plan, norm, input_cpx: DeviceBufRef, output_real: DeviceBufMut, ws, ctx): HalResult<()>
+    +evict_plan_cache(&self): usize
+    +drop(&mut self)
+  }
+
+  class CudaGreenContextCarveout <<rust, service, Send + Sync, CUDA 12.4+ SM Carveout>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -total_sm_count: u32
+    -active_partitions: RwLock<HashMap<u16, (usize, usize)>>
+    -fork_epoch: pal::ForkEpochStamp
+    -primary_ctx: Arc<CudaPrimaryContext>
+    -vtable: Arc<CudaDriverApiVTable>  (LAST)
+    --
+    +{static} new(device, total_sms, primary_ctx, vtable, fork_epoch): Option<Arc<Self>>
+    +reserve_comm_sms(&self, comm_sms: u16): Result<(usize, usize), CudaError>
+    +create_carved_stream(&self, comm_sms: u16, is_comm_lane: bool, prio): Result<usize, CudaError>
+    +drop(&mut self)
+  }
+}
+
+class "056::registry::services & PAL (040/041)\nBlasCapability | BlasWorkspaceSpec | FftCapability | FftPlanHandle\nServiceFallbackReason | DynamicLib | HandleTransfer (FD/Win32/Fabric64)" as EXT_056 <<external, 056 + PAL>> #F8FAFC;line:64748B
+class "057::accel::cuda::driver\nCudaDriverApiVTable | CudaPrimaryContext | CudaStream | CudaError\n(Services NEVER hold Arc<CudaDevice> -> 0 Arc Cycle)" as EXT_057 <<external, 057>> #F8FAFC;line:64748B
+class "055::registry::capabilities\nVmmCapability (+5 Multicast P3-R4) | VmmVaRange | VmmPhysHandle | VmmAccessDesc\nGraphCaptureCapability (P3-R5) | GraphCaptureGuard<'dev> -> GraphPoolGuard<'cap>\nGraphExecInstance { inner: Box<dyn Any + Send + Sync> }" as EXT_055 <<external, 055>> #F8FAFC;line:64748B
+
+' Internal Relationships
+CudaGraphService ..> CudaCapturedGraph : "end_capture -> CUgraph"
+CudaGraphService ..> CudaGraphExec : "boxes into GraphExecInstance::inner"
+CudaGraphExec *-- CudaCapturedGraph : "template_graph (cuGraphExecUpdate_v2)"
+
+CudaBlasService *-- CublasLtHandlePool : "handle_pool"
+CublasLtHandlePool --> CublasLtApiVTable : "lt_vtable (LAST)"
+CudaBlasService --> CublasLtApiVTable : "lt_vtable (LAST)"
+
+CudaFftService *-- CufftPlanCache : "plan_cache"
+CufftPlanCache --> CufftApiVTable : "cufft_vtable (LAST)"
+CudaFftService --> CufftApiVTable : "cufft_vtable (LAST)"
+
+' External Relationships
+CudaVmmService ..|> EXT_055 : "impl VmmCapability\n(+5 Multicast)"
+CudaGraphService ..|> EXT_055 : "impl GraphCaptureCapability\n(LIFO -> GraphExecInstance)"
+CudaBlasService ..|> EXT_056 : "impl BlasCapability\n(ScaledBlas v2 + GroupedMm)"
+CudaFftService ..|> EXT_056 : "impl FftCapability\n(F32<->C64 / F64<->C128)"
+CudaGreenContextCarveout --> EXT_057 : "primary_ctx + vtable"
+CudaVmmService --> EXT_057 : "primary_ctx + vtable"
+CublasLtApiVTable ..> EXT_056 : "pal::DynamicLib (LAST)"
+CufftApiVTable ..> EXT_056 : "pal::DynamicLib (LAST)"
+
+' Compact 3-Row Grid Layout (4 + 3 + 4 = 11 Types)
+CudaGraphService -[hidden]right-> CudaCapturedGraph
+CudaCapturedGraph -[hidden]right-> CudaGraphExec
+CudaGraphExec -[hidden]right-> CudaVmmService
+
+CudaGraphService -[hidden]down-> CublasLtApiVTable
+CublasLtApiVTable -[hidden]right-> CublasLtHandlePool
+CublasLtHandlePool -[hidden]right-> CudaBlasService
+
+CublasLtApiVTable -[hidden]down-> CufftApiVTable
+CufftApiVTable -[hidden]right-> CufftPlanCache
+CufftPlanCache -[hidden]right-> CudaFftService
+CudaFftService -[hidden]right-> CudaGreenContextCarveout
+
+CudaFftService -[hidden]down-> EXT_056
+CudaGreenContextCarveout -[hidden]down-> EXT_057
+EXT_056 -[hidden]right-> EXT_057
+EXT_057 -[hidden]right-> EXT_055
+
+legend bottom
+  **Class 058 Invariants (crates/synop-hal/src/accel/cuda/services.rs — 11 Concrete Types · Reconciled SSOT P3-R4 & P3-R5)**
+  • **P3-R4 VMM + Multicast Unification**: CudaVmmService implements 055::VmmCapability including all 5 NVLink/MNNVL multicast methods
+    (multicast_granularity, multicast_create, multicast_add_device, multicast_bind_mem, multicast_unbind_and_release) + FD/Win32/64B CUmemFabricHandle export.
+  • **P3-R5 GraphCaptureCapability & LIFO 2x RAII**: CudaGraphService implements 055::GraphCaptureCapability paired with Outer GraphCaptureGuard<'dev> -> Inner GraphPoolGuard<'cap>;
+    CudaGraphExec (owning CudaCapturedGraph) is boxed inside GraphExecInstance::inner: Box<dyn Any + Send + Sync> for Zero-Clone replay and cuGraphExecUpdate_v2.
+  • **Zero-Alloc Hot Path & Strict Precision**: CublasLtHandlePool binds (dev, stream) slots + 32 MiB slab + 256 u64-key LRU; CudaBlasService enforces 6-mode ScaledBlas v2
+    (FP8/MXFP8/NVFP4 2-level, K/128B align, 0 silent FP32 dequant); CufftPlanCache uses 64 [u64; 2] LRU + reusable work_slab; all *ApiVTable structs place _lib LAST (RFC 1857).
+endlegend
+
+@enduml

@@ -1,0 +1,252 @@
+@startuml SynOP_Class_051_Hal_Core_Ids_Caps_Error
+title SynOP Class 051 — crates/synop-hal/src/core/types.rs (Core IDs, 24B Zero-Pad HalEventToken, Caps Table & HalError)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-hal/src/core/types.rs (10 Concrete Types · 0 #[cfg(target_os)] · Gate 0 Exact C99 ABI)" #EEF2FF;line:4F46E5 {
+
+  class DeviceCapabilitiesTable <<rust, struct, Clone, Eq, Structured Caps>> #E0E7FF;line:4F46E5 {
+    +summary: DeviceCapabilitiesSummary  [88B 013 SSOT]
+    +device_name / vendor_name: Box<str>
+    +arch_name / driver_version: Box<str>
+    +abi_version: u32  [pinned via cuGetProcAddress_v2]
+    +pci_bus_id: Option<Box<str>>
+    +uuid: [u8; 16]
+    +max_grid_dims: [u32; 3] | max_block_dims: [u32; 3]
+    +max_cluster_dims: [u16; 3]
+    +max_push_constant_bytes: u32
+    +max_buffer_binding_bytes: u64
+    +max_in_flight_cmd_buffers: u16
+    +numa_node_count: u16 | async_engine_count: u8
+    +supports_fp64 / tma / cooperative_matrix: bool
+    +supports_vmm_expandable / graph_capture / uma_zero_copy: bool
+    +supports_symmetric_memory / rdma_gpudirect / stream_mem_ops: bool
+    +supports_dynamic_fft / domain_kernels / p2p_peer_access: bool
+    --
+    +{static} from_summary(summary, dev, vendor, arch): Self
+    +summary(&self): &DeviceCapabilitiesSummary
+    +owner(&self): DeviceHandle
+    +supports_native_dtype(&self, dt: ScalarDType): bool
+    +supports_tensor_core(&self, dt: ScalarDType): bool
+    +cache_line_bytes(&self): usize
+    +vmm_granularity_bytes(&self): u64
+  }
+
+  enum HalError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} ForkedChildContextInvalid { device: DeviceHandle, expected_epoch: u64, actual_epoch: u64 }
+    {field} IllegalSyncDuringCapture { device: DeviceHandle, stream_id: StreamId }
+    {field} TransportAborted { peer_id: u32, detail: Box<str> }
+    {field} DeviceNotFound(DeviceHandle)
+    {field} DeviceShutDown(DeviceHandle)
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} OutOfMemory { device: DeviceHandle, requested_bytes: usize, available_bytes: Option<usize> }
+    {field} InvalidAlignment { requested: usize, required_multiple: usize }
+    {field} InvalidArgument { op: &'static str, reason: &'static str }
+    {field} InvalidPartitionId { device: DeviceHandle, partition: PartitionId }
+    {field} EventPoolExhausted { device: DeviceHandle, capacity: usize }
+    {field} InvalidEventToken(HalEventToken)
+    {field} EventNotReady(HalEventToken)
+    {field} EventTimingDisabled(HalEventToken)
+    {field} WaitTimeout { token: HalEventToken, timeout_ns: u64 }
+    {field} StreamQueueFull { stream: StreamKey, capacity: usize }
+    {field} StreamClosed { stream: StreamKey }
+    {field} VmmExactVaMismatch { requested_va: u64, actual_va: u64 }
+    {field} KernelCompileFailed { device: DeviceHandle, kernel_name: Box<str>, log: Box<str> }
+    {field} KernelLaunchFailed { device: DeviceHandle, kernel_name: Box<str>, code: i64 }
+    {field} UnsupportedCapability { device: DeviceHandle, capability: &'static str }
+    {field} DriverBackendError { device: DeviceHandle, backend: &'static str, raw_code: i64, message: Box<str> }
+    {field} Pal(pal::PalError)
+    {field} Loader(pal::LoaderError)
+    {field} Ipc(pal::IpcError)
+    --
+    +{static} from_pal_for_device(device: DeviceHandle, err: pal::PalError): Self
+    +is_oom(&self) / is_fork_invalid(&self) / is_not_ready(&self): bool
+    +is_transport_aborted(&self) / is_retryable(&self): bool
+    +device_handle(&self): Option<DeviceHandle>
+    .. Trait Impls (0 Cycle with cpu/) ..
+    Display + std::error::Error + From<pal::{PalError, LoaderError, IpcError}>
+    cpu/ (043, 046) impl From<CpuDriverError> & From<CpuStreamError> for HalError
+  }
+
+  class AllocHint <<rust, value, repr(C), EXACT 16B, align(4), Copy>> #DBEAFE;line:2563EB {
+    +flags: u32  [0..4]
+    +numa_node: pal::NumaNodeId  [4..6]
+    +huge_page: pal::HugePagePolicy  [6..7]
+    +uma_tier: u8  [7..8, 0=Auto, 1..=4]
+    +partition: u32  [8..12, MAX=unspecified]
+    +peer_mask: u32  [12..16]
+    --
+    +{static} DEFAULT: Self
+    +{static} ZERO_INIT (1<<0) | HOST_PINNED (1<<1) | HOST_VISIBLE_UMA (1<<2)
+    +{static} WRITE_COMBINED (1<<3) | EXPORTABLE_IPC (1<<4) | SYMMETRIC_MULTICAST (1<<5)
+    +{static} GRAPH_PRIVATE (1<<6) | FIRST_TOUCH_PARALLEL (1<<7) | READ_ONLY_WEIGHT (1<<8)
+    +{static} device_local() / host_pinned() / uma_shared(tier): Self
+    +{static} cpu_numa(node: pal::NumaNodeId, huge: pal::HugePagePolicy): Self
+    +with_flag(self, bit: u32) / with_partition(self, part: PartitionId): Self
+    +has_flag(self, bit: u32): bool
+    +partition_id(self): Option<PartitionId>
+  }
+
+  class HalEventToken <<c99, value, repr(C), EXACT 24B, ZERO-PAD, Copy>> #E0E7FF;line:4F46E5 {
+    +device: DeviceHandle  [0..8]
+    +stream_id: StreamId  [8..12]
+    +pool_slot: u32  [12..16, (gen << 16) | idx]
+    +timeline_value: u64  [16..24, 0 = INVALID]
+    --
+    +{static} SLOT_NONE: u32 = u32::MAX
+    +{static} INVALID: Self
+    +{static} new(dev, stream_id, pool_slot, tl): Self
+    +{static} pack_pool_slot(slot_idx: u16, slot_gen: u16): u32
+    +slot_index(self): Option<u16>
+    +slot_generation(self): u16
+    +is_valid(self): bool
+    +has_pool_slot(self): bool
+    +same_stream_as(self, other: Self): bool
+    +is_dominated_by(self, other: Self): bool
+  }
+
+  class StreamKey <<rust, value, repr(C), EXACT 24B, align(8), Copy>> #DBEAFE;line:2563EB {
+    +device: DeviceHandle  [0..8]
+    +id: StreamId  [8..12]
+    -_pad: u32  [12..16, zero-init]
+    +gen: StreamGenId  [16..24]
+    --
+    +{static} INVALID: Self
+    +{static} new(device: DeviceHandle, id: StreamId, gen: StreamGenId): Self
+    +gen_id(self): StreamGenId
+    +is_valid(self): bool
+    +same_stream(self, other: Self): bool
+    +same_device(self, other: Self): bool
+    +matches_token(self, tok: HalEventToken): bool
+  }
+
+  class StreamId <<rust, value, repr(transparent), 4B, align(4), Copy>> #DBEAFE;line:2563EB {
+    +0: u32
+    --
+    +{static} DEFAULT: Self = Self(0)
+    +{static} INVALID: Self = Self(u32::MAX)
+    +{static} new(raw: u32): Self
+    +raw(self): u32
+    +is_valid(self): bool
+    +is_default(self): bool
+  }
+
+  class StreamGenId <<rust, value, repr(transparent), 8B, align(8), Copy>> #DBEAFE;line:2563EB {
+    +0: u64
+    --
+    +{static} INVALID: Self = Self(0)
+    +{static} FIRST: Self = Self(1)
+    +{static} new(raw: u64): Self
+    +raw(self): u64
+    +is_valid(self): bool
+  }
+
+  class PartitionId <<rust, value, repr(transparent), 4B, align(4), Copy>> #DBEAFE;line:2563EB {
+    +0: u32
+    --
+    +{static} INFERENCE: Self = Self(0)
+    +{static} INSPECT: Self = Self(1)
+    +{static} IO: Self = Self(2)
+    +{static} new(raw: u32): Self
+    +raw(self): u32
+    +as_usize(self): usize
+  }
+
+  enum StreamPriority <<rust, enum, repr(u8), 1B, Copy, default=Normal>> #F5F3FF;line:7C3AED {
+    Low = 0
+    Normal = 1
+    High = 2
+    Realtime = 3
+    --
+    +is_high_or_above(self): bool
+    +map_driver_range(self, least: i32, greatest: i32): i32
+  }
+
+  enum StreamLeaseKind <<rust, enum, repr(u8), 1B, Copy, default=Pooled>> #F5F3FF;line:7C3AED {
+    Dedicated = 0
+    Pooled = 1
+    --
+    +is_dedicated(self): bool
+    +is_pooled(self): bool
+  }
+
+  note bottom of DeviceCapabilitiesTable
+    **Re-Exports, Alias & 24B C99 ABI (D1 / P3-R10 / P3-R11)**
+    • **Part 1 Re-Exports (0 extra types)**:
+      ""pub use synop_opschema::handles::{DeviceHandle, DeviceId, DeviceKind};"" (011)
+      ""pub use synop_opschema::policy::{DeviceCapabilitiesSummary, ExecutionContext};"" (013)
+    • **053 Sync Re-Export (D1)**:
+      ""pub use crate::sync::EventFlags;"" (canonically owned by 053::sync)
+    • **Result Alias**: ""pub type HalResult<T> = Result<T, HalError>;""
+    • **Exact 24B Zero-Pad HalEventToken Layout**:
+      ""[0..8]"" device (DeviceHandle) | ""[8..12]"" stream_id (StreamId)
+      ""[12..16]"" pool_slot ((slot_gen << 16) | slot_idx) | ""[16..24]"" timeline_value
+      Matches ""032::C99StructLayoutEmitter::EVENT_TOKEN_BYTES == 24"" &
+      ""193::SynopEventToken"" byte-for-byte on LP64 & LLP64 (0 padding).
+    • **P3-R10 Peer Identity**: ""HalError::TransportAborted { peer_id: u32, .. }""
+      aligns 1:1 with ""065::RankTopology.rank: u32"" & ""070"" RDMA ""wr_id"".
+  end note
+}
+
+class "Part 1 OpSchema SSOT (011 / 013 / 032)\nDeviceHandle (8B) | DeviceId (4B) | DeviceKind (4B)\nExecutionContext (32B) | DeviceCapabilitiesSummary (88B)\nScalarDType | C99StructLayoutEmitter (24B)" as EXT_PART1 <<external, synop-opschema>> #F8FAFC;line:64748B
+class "PAL Contracts (037 / 038 / 039 / 040 / 041)\nNumaNodeId (2B) | HugePagePolicy (1B)\nPalError (24B) | LoaderError | IpcError" as EXT_PAL <<external, synop-hal::pal>> #F8FAFC;line:64748B
+class "053::sync Canonical Owner (D1 / P3-R11)\nEventFlags (4B, re-exported in 051::core::types)\nEventPool<&#83;> | PerStreamDeferredQueue<T> (sync)" as EXT_053 <<external, 053::sync>> #F8FAFC;line:64748B
+
+' Internal Relationships (all strictly top-to-bottom DAG)
+HalError ..> HalEventToken : "Invalid / NotReady / Timeout"
+HalError ..> StreamKey : "StreamQueueFull / StreamClosed"
+HalError ..> StreamId : "IllegalSyncDuringCapture"
+HalError ..> PartitionId : "InvalidPartitionId"
+
+StreamKey .left.> HalEventToken : "matches_token()"
+HalEventToken *-- StreamId : "stream_id [8..12]"
+StreamKey *-- StreamId : "id [8..12]"
+StreamKey *-- StreamGenId : "gen [16..24]"
+AllocHint ..> PartitionId : "partition_id()"
+
+' External Relationships (all downward to bottom tier)
+DeviceCapabilitiesTable *-- EXT_PART1 : "embeds 88B summary"
+HalEventToken ..> EXT_PART1 : "DeviceHandle [0..8]\n24B C99 parity (032)"
+StreamKey ..> EXT_PART1 : "DeviceHandle [0..8]"
+AllocHint ..> EXT_PAL : "NumaNodeId / HugePagePolicy"
+HalError ..> EXT_PAL : "From<Pal/Loader/IpcError>"
+HalEventToken ..> EXT_053 : "pool_slot (gen|idx)\nEventFlags re-export"
+
+' Balanced 3-Tier Grid Layout Hints (zero cycle with arrows)
+DeviceCapabilitiesTable -[hidden]right-> HalError
+HalError -[hidden]right-> AllocHint
+
+HalError -[hidden]down-> HalEventToken
+HalEventToken -[hidden]right-> StreamKey
+StreamKey -[hidden]right-> StreamPriority
+
+StreamId -[hidden]right-> StreamGenId
+StreamGenId -[hidden]right-> PartitionId
+PartitionId -[hidden]right-> StreamLeaseKind
+StreamPriority -[hidden]down-> StreamLeaseKind
+
+StreamId -[hidden]down-> EXT_PART1
+StreamGenId -[hidden]down-> EXT_PAL
+PartitionId -[hidden]down-> EXT_053
+EXT_PART1 -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> EXT_053
+
+legend bottom
+  **Class 051 Invariants (crates/synop-hal/src/core/types.rs — 10 Concrete Types · SSOT P3-R10 / P3-R11 / D1)**
+  • **Gate 0 Exact C99 Layouts**: StreamId(4B), StreamGenId(8B), PartitionId(4B), StreamKey(24B, private zeroed _pad), AllocHint(16B), and HalEventToken(24B, 0 implicit padding) are compile-time size/align/offset asserted for LP64 and LLP64 parity.
+  • **Acyclic SSOT & Zero Duplication**: Part 1 handles/policy types (011/013) and 053::sync::EventFlags (D1) are re-exported without nominal duplication; cpu/ (043/046) implements structural From<Cpu*Error> for HalError so 051 stays strictly acyclic.
+  • **Uniform Safety Taxonomy**: HalError unifies ForkedChildContextInvalid, IllegalSyncDuringCapture, and TransportAborted { peer_id: u32, detail } (P3-R10) across all 7 drivers; StreamLeaseKind::Pooled engages non-blocking continuations on CPU streams.
+endlegend
+
+@enduml

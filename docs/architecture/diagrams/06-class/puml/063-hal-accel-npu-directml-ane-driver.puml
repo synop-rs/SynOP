@@ -1,0 +1,231 @@
+@startuml SynOP_Class_063_Hal_Accel_Npu_Directml_Ane_Driver
+title SynOP Class 063 — crates/synop-hal/src/accel/npu/mod.rs (Unified NPU Driver: DirectML D3D12, Apple ANE CoreML & Inline OpenVINO)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/accel/npu/mod.rs (9 Concrete Types · 0 #[cfg(target_os)] · 0 Static Vendor SDK · D5 Inline OpenVINO)" #F0FDFA;line:0D9488 {
+
+  class DirectMlApiVTable <<rust, struct, Send + Sync, COM extern "system", RFC 1857>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC_D3D12: pal::DriverProbeSpec (d3d12.dll, SystemOnly)
+    +{static} PROBE_SPEC_DML: pal::DriverProbeSpec (DirectML.dll)
+    +{static} PROBE_SPEC_DXCORE: pal::DriverProbeSpec (dxcore.dll MCDM)
+    -d3d12_create_device: unsafe extern "system" fn(...) -> i32
+    -dml_create_device1: unsafe extern "system" fn(...) -> i32
+    -dxcore_create_adapter_factory: Option<unsafe extern "system" fn(...) -> i32>
+    +dml_feature_level: u32
+    -_dxcore_lib: Option<Arc<pal::DynamicLib>> [LAST-2]
+    -_dml_lib: Arc<pal::DynamicLib> [LAST-1]
+    -_d3d12_lib: Arc<pal::DynamicLib> [LAST: RFC 1857]
+    --
+    +{static} probe_and_load(): Result<Arc<Self>, NpuError>
+    +{static} com_release(obj: NonNull<c_void>): u32 [unsafe, slot 2]
+  }
+
+  class NpuDevice <<rust, struct, HardwareDevice, Cond UmaZeroCopyCapability, Drop>> #CCFBF1;line:0D9488 {
+    +{static} OV_PROBE_SPEC: pal::DriverProbeSpec (openvino_c) [D5]
+    -handle: DeviceHandle (NPU)
+    -backend: NpuBackendKind
+    -capabilities: DeviceCapabilitiesTable
+    -native_device: NonNull<c_void> [ID3D12Device* | ANE | ov_core_t*]
+    -dml_device: Option<NonNull<c_void>> [IDMLDevice*]
+    -dml_recorder: Option<NonNull<c_void>> [IDMLCommandRecorder*]
+    -timelines: RwLock<HashMap<StreamId, Arc<NpuFenceTimeline>>>
+    -deferred_queues: RwLock<HashMap<StreamId, Arc<PerStreamDeferredQueue<NonNull<c_void>>>>>
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -is_shutdown: AtomicBool
+    -dml_api: Option<Arc<DirectMlApiVTable>> [LAST-2]
+    -ane_bridge: Option<Arc<AneCoreMlBridge>> [LAST-1]
+    -_ov_lib: Option<Arc<pal::DynamicLib>> [LAST: D5 inline OV]
+    --
+    +{static} probe_all(): Vec<Arc<Self>>
+    +backend(&self): NpuBackendKind
+    +verify_fork_epoch(&self): Result<(), NpuError>
+    +as_uma(&self): Option<&#38;dyn UmaZeroCopyCapability>
+    +shutdown(&self): HalResult<()>
+    +drop(&mut self)
+  }
+
+  class AneCoreMlBridge <<rust, struct, Send + Sync, ObjC/IOSurface, RFC 1857>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC_OBJC: pal::DriverProbeSpec (libobjc.A.dylib)
+    +{static} PROBE_SPEC_COREML: pal::DriverProbeSpec (CoreML.framework)
+    +{static} PROBE_SPEC_IOSURFACE: pal::DriverProbeSpec (IOSurface)
+    -objc_fns: objc_get_class, sel_register, objc_msg_send, autorelease_{push,pop}
+    -surface_fns: iosurface_{create,lock,unlock,get_base_addr}, cf_release
+    +has_ane_hardware: bool
+    +ane_arch_gen: u16
+    -_coreml_lib: Arc<pal::DynamicLib> [LAST-2]
+    -_iosurface_lib: Arc<pal::DynamicLib> [LAST-1]
+    -_objc_lib: Arc<pal::DynamicLib> [LAST: RFC 1857]
+    --
+    +{static} probe_and_load(): Result<Arc<Self>, NpuError>
+    +with_autorelease_pool<R>(&self, f: impl FnOnce() -> R): R
+    +compile_mil_package(&self, mil: &[u8]): Result<NonNull<c_void>, NpuError>
+    +create_iosurface(&self, n: usize, align: usize): Result<(NonNull<c_void>, NonNull<u8>), NpuError>
+  }
+
+  class NpuStream <<rust, struct, ExecutionStream + Any, Drop>> #DBEAFE;line:2563EB {
+    -key: StreamKey
+    -backend: NpuBackendKind
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -native_queue: NonNull<c_void> [ID3D12CmdQueue* | ANE | ov_infer_req*]
+    -cmd_allocator: Option<Mutex<NonNull<c_void>>>
+    -cmd_list: Option<Mutex<NonNull<c_void>>>
+    -fence: Arc<NpuFenceTimeline>
+    -fork_epoch: pal::ForkEpochStamp
+    -device: Arc<NpuDevice> [LAST]
+    --
+    +dispatch_compiled_graph(&self, g, ins, outs): Result<HalEventToken, NpuError>
+    +enqueue_fence_wait(&self, target_tl: u64)
+    +verify_fork_epoch(&self): Result<(), NpuError>
+    +drop(&mut self)
+  }
+
+  class NpuFenceTimeline <<rust, struct, ID3D12Fence or Callback to 24B Token, Drop>> #DBEAFE;line:2563EB {
+    -device_handle: DeviceHandle
+    -stream_id: StreamId
+    -pool_slot: u32
+    -backend: NpuBackendKind
+    -d3d12_fence: Option<NonNull<c_void>> [ID3D12Fence*]
+    -next_value: pal::CacheLinePadded<AtomicU64>
+    -completed_value: pal::CacheLinePadded<AtomicU64>
+    -wait_handle: Arc<pal::PalAsyncWaitHandle>
+    -sticky_error: AtomicI32
+    -dml_api: Option<Arc<DirectMlApiVTable>> [LAST-1]
+    -ane_bridge: Option<Arc<AneCoreMlBridge>> [LAST]
+    --
+    +allocate_value(&self): u64
+    +project_token(&self, tl_val: u64): HalEventToken
+    +query_nonblocking(&self, target: u64): Result<bool, NpuError>
+    +wait_until(&self, target: u64, timeout: Option<Duration>): Result<(), NpuError>
+    +complete_from_callback(&self, value: u64, err_code: i32)
+    +drop(&mut self)
+  }
+
+  enum NpuBackendKind <<rust, enum, repr(u8), Copy, Eq, Hash, 1B>> #F5F3FF;line:7C3AED {
+    DirectMlD3d12 = 0
+    AppleAneCoreMl = 1
+    OpenVinoNpu = 2
+    --
+    +canonical_name(self): &'static str
+    +is_uma_capable(self): bool
+  }
+
+  class NpuCompiledGraph <<rust, struct, CompiledKernel + Any, INT8/FP8/INT4 Static, Drop>> #DBEAFE;line:2563EB {
+    -name: Arc<str>
+    -backend: NpuBackendKind
+    -native_graph: NonNull<c_void> [IDMLCompiledOp* | MLModel* | ov_compiled*]
+    -dml_binding_table: Option<NonNull<c_void>>
+    -persistent_res_bytes: u64
+    -temp_res_bytes: u64
+    -quant_dtype_mask: u32
+    -num_inputs: u32
+    -num_outputs: u32
+    -device: Arc<NpuDevice> [LAST]
+    --
+    +{static} compile_static_subgraph(dev, spec): Result<Self, NpuError>
+    +persistent_resource_bytes(&self): u64
+    +temporary_resource_bytes(&self): u64
+    +drop(&mut self)
+  }
+
+  class NpuBuffer <<rust, struct, DeviceBuffer + Any, D3D12 / IOSurface UMA, Drop>> #DBEAFE;line:2563EB {
+    -device_handle: DeviceHandle
+    -backend: NpuBackendKind
+    -native_resource: Option<NonNull<c_void>> [ID3D12Res* | IOSurface | ov_tensor*]
+    -byte_len: usize
+    -align: usize
+    -gpu_va: u64
+    -mapped_ptr: Option<NonNull<u8>>
+    -is_uma_zero_copy: bool
+    -deferred_stream: RwLock<Option<(HalEventToken, Arc<NpuFenceTimeline>)>>
+    -device: Arc<NpuDevice> [LAST]
+    --
+    +iosurface_ref(&self): Option<NonNull<c_void>>
+    +d3d12_gpu_va(&self): u64
+    +record_stream_use(&self, tok: HalEventToken, fence: Arc<NpuFenceTimeline>)
+    +as_host_slice(&self): Option<&#38;[u8]>
+    +as_host_slice_mut(&mut self): Option<&#38;mut [u8]>
+    +drop(&mut self)
+  }
+
+  enum NpuError <<rust, enum, Clone, Eq, Display, Error, Into(HalError)>> #FEE2E2;line:DC2626 {
+    {field} Loader(pal::LoaderError)
+    NoNpuBackendAvailable
+    {field} DirectMlHresult { op: &'static str, hresult: i32 }
+    {field} AneCoreMlFailed { op: &'static str, detail: String }
+    {field} OpenVinoStatus { op: &'static str, status: i32 }
+    {field} UnsupportedQuantDType { dtype: ScalarDType, backend: NpuBackendKind }
+    {field} StaticSubgraphShapeViolation { detail: &'static str }
+    {field} ForkedChildContextInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeviceShutDown(DeviceHandle)
+    {field} InvalidEventToken(HalEventToken)
+    {field} FenceWaitTimeout { token: HalEventToken, timeout_ns: u64 }
+    {field} OutOfNpuMemory { requested_bytes: usize }
+    {field} Pal(pal::PalError)
+  }
+}
+
+class "051/052/053/055 HAL Core & Sync\nHardwareDevice | ExecutionStream | DeviceBuffer | CompiledKernel\nUmaZeroCopyCapability (P3-R1/R2) | HalEventToken (24B)\nPerStreamDeferredQueue (HoL-free)" as EXT_HAL <<external, 051-055>> #F8FAFC;line:64748B
+class "040/042 PAL & 001/013 Core\nDriverProbeSpec | DynamicLib | PalAsyncWaitHandle\nCacheLinePadded<T> | ForkEpochStamp\nScalarDType | DeviceCapabilitiesTable" as EXT_PAL <<external, PAL + 001/013>> #F8FAFC;line:64748B
+
+' Row 1 Horizontal Ownership
+NpuDevice o-left- DirectMlApiVTable : "dml_api [LAST-2]"
+NpuDevice o-right- AneCoreMlBridge : "ane_bridge [LAST-1]"
+
+' Top-Down Internal Relationships
+NpuStream o-up- NpuDevice : "device [LAST]"
+NpuDevice *-- NpuFenceTimeline : "timelines map"
+NpuDevice *-- NpuBackendKind : "backend"
+NpuStream o-right- NpuFenceTimeline : "fence"
+NpuFenceTimeline o-up- DirectMlApiVTable : "dml_api"
+NpuFenceTimeline o-up- AneCoreMlBridge : "ane_bridge"
+
+NpuCompiledGraph o-up- NpuDevice : "device [LAST]"
+NpuBuffer o-up- NpuDevice : "device [LAST]"
+NpuStream ..> NpuCompiledGraph : "dispatch_compiled_graph"
+NpuStream ..> NpuBuffer : "inputs / outputs"
+NpuBuffer .up.> NpuFenceTimeline : "deferred_stream"
+NpuDevice ..> NpuError : "Result<_, NpuError>"
+
+' External Relationships (strictly downward to bottom row)
+NpuDevice ..|> EXT_HAL : "HardwareDevice +\ncond. UmaZeroCopyCapability"
+NpuStream ..|> EXT_HAL : "ExecutionStream"
+NpuCompiledGraph ..|> EXT_HAL : "CompiledKernel"
+NpuBuffer ..|> EXT_HAL : "DeviceBuffer"
+DirectMlApiVTable o-- EXT_PAL : "_dxcore / _dml /\n_d3d12 [LAST]"
+AneCoreMlBridge o-- EXT_PAL : "_coreml / _iosurface /\n_objc [LAST]"
+NpuFenceTimeline o-- EXT_PAL : "PalAsyncWaitHandle\n(SetEvent/kqueue/eventfd)"
+
+' Compact 3-Column x 3-Row Grid Hints
+DirectMlApiVTable -[hidden]down-> NpuStream
+NpuDevice -[hidden]down-> NpuFenceTimeline
+AneCoreMlBridge -[hidden]down-> NpuBackendKind
+
+NpuStream -[hidden]down-> NpuCompiledGraph
+NpuFenceTimeline -[hidden]down-> NpuBuffer
+NpuBackendKind -[hidden]down-> NpuError
+
+NpuCompiledGraph -[hidden]down-> EXT_HAL
+NpuError -[hidden]down-> EXT_PAL
+EXT_HAL -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 063 Invariants (crates/synop-hal/src/accel/npu/mod.rs — 9 Concrete Types · SSOT P3-R1, P3-R2, D5)**
+  • **GATE-02/03 Zero-#[cfg] Dynamic Probes & D5 Inline OpenVINO**: DirectMlApiVTable (d3d12/DirectML/dxcore headless MCDM via extern "system" COM),
+    AneCoreMlBridge (libobjc/CoreML/IOSurface + autorelease pool), and inline OV_PROBE_SPEC inside NpuDevice load via pal::DriverProbeSpec (exact 9 types).
+  • **RFC 1857 Ordered Unload**: DirectMlApiVTable drops _dxcore_lib -> _dml_lib -> _d3d12_lib after COM Release; AneCoreMlBridge drops
+    _coreml_lib -> _iosurface_lib -> _objc_lib; NpuDevice releases dml_recorder -> dml_device -> native_device before dml_api / ane_bridge / _ov_lib.
+  • **P3-R1/R2 Unified UMA & Zero-Busy-Poll Fence**: NpuDevice::as_uma() returns Some(&dyn UmaZeroCopyCapability) on AppleAneCoreMl (IOSurface) or
+    D3D12 UMA NPUs; NpuFenceTimeline maps ID3D12Fence SetEventOnCompletion or ANE/OV callbacks to PalAsyncWaitHandle -> 24B HalEventToken (0 polling).
+endlegend
+
+@enduml

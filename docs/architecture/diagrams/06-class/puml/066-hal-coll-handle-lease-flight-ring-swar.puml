@@ -1,0 +1,234 @@
+@startuml SynOP_Class_066_Hal_Coll_Handle_Lease_Flight_Ring_Swar
+title SynOP Class 066 — crates/synop-hal/src/coll/flight.rs (Epoch-Pinned Handle Lease, 88B Lock-Free Flight Ring & 0.0ms SWAR NaN Scanner)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/coll/flight.rs (9 Concrete Types · EXACT 88B repr(C) Seqlock Ring · ABA-Proof Lease · Branchless SWAR)" #F5F3FF;line:7C3AED {
+
+  enum LeaseWatchdogState <<rust, enum, repr(u8), Copy, Monotonic FSM>> #EDE9FE;line:7C3AED {
+    Active = 0
+    Draining = 1
+    TimedOut = 2
+    Aborted = 3
+    --
+    +{static} from_bits(bits: u8): Self
+    +can_accept_ops(self): bool
+    +is_terminal(self): bool
+  }
+
+  class CollectiveHandleLease <<rust, struct, Lock-Free 60b FFI Pin + 2b State>> #DBEAFE;line:2563EB {
+    -group_id: CollectiveGroupId
+    -comm_epoch: CommEpoch  [immutable: 0 ABA]
+    -default_timeout_ms: AtomicU32  [30_000 ms]
+    -state_and_refs: CacheLinePadded<AtomicU64>  [61:60 state, 59:0 pins]
+    -drained_signal: PalAsyncWaitHandle  [0.0ms drain wake]
+    -abort_reason: OnceLock<&#38;'static str>
+    --
+    +{static} DEFAULT_TIMEOUT_MS: u32 = 30_000
+    +{static} new(group_id, comm_epoch, default_timeout_ms): CollectiveResult<Arc<Self>>
+    +state(&self): LeaseWatchdogState
+    +active_pins(&self): u64
+    +comm_epoch(&self): CommEpoch
+    +default_timeout_ms(&self): u32
+    +abort_reason(&self): Option<&#38;'static str>
+    +try_pin(&self, expected_epoch: CommEpoch): CollectiveResult<u64>
+    +unpin(&self)
+    +mark_timed_out(&self, reason: &'static str): bool
+    +begin_drain_and_wait(&self, reason: &'static str, max_wait_ms: u32): CollectiveResult<bool>
+    +seal_aborted(&self, reason: &'static str)
+  }
+
+  class HeartbeatMonitor <<rust, struct, CacheLinePadded Lock-Free Telemetry>> #DBEAFE;line:2563EB {
+    -group_id: CollectiveGroupId
+    -comm_epoch: AtomicU64
+    -last_progress_ns: CacheLinePadded<AtomicU64>
+    -last_health_poll_ns: CacheLinePadded<AtomicU64>
+    -completed_ops: CacheLinePadded<AtomicU64>
+    -last_backend_err: AtomicI32
+    --
+    +{static} new(group_id: CollectiveGroupId, epoch: CommEpoch): Arc<Self>
+    +beat_progress(&self)
+    +beat_completion(&self)
+    +record_health_poll(&self, backend_err: i32)
+    +advance_epoch(&self, new_epoch: CommEpoch)
+    +stalled_for_ns(&self): u64
+    +is_stalled(&self, threshold_ms: u32): bool
+    +last_backend_err(&self): i32
+  }
+
+  class FlightRingBuffer <<rust, struct, Lock-Free 2048-Slot Seqlock Ring>> #DBEAFE;line:2563EB {
+    -group_id: CollectiveGroupId
+    {field} -slots: Box<[(AtomicU64, [AtomicU64; 11])]>  [seqlock + 88B words]
+    -mask: usize  [capacity - 1]
+    -next_seq: CacheLinePadded<AtomicU64>  [starts at 1]
+    -in_flight_count: CacheLinePadded<AtomicU64>
+    --
+    +{static} DEFAULT_CAPACITY: usize = 2_048  [180_224 B payload]
+    +{static} new(group_id, capacity_pow2: usize): CollectiveResult<Arc<Self>>
+    +capacity(&self): usize
+    +latest_seq(&self): u64
+    +in_flight_count(&self): u64
+    +record_enqueue(self: &Arc<Self>, lease, record: CollectiveFlightRecord): FlightTicket
+    +mark_started(&self, seq_id: u64, start_ns: InstantNs)
+    +mark_completed(&self, seq_id: u64, done_ns: InstantNs, nan_state: u8)
+    +mark_failed(&self, seq_id: u64, done_ns: InstantNs, status: u8, err: i32, nan: u8)
+    +dump_snapshot(&self, lease, heartbeat): FlightDumpSnapshot
+  }
+
+  class FlightTicket <<rust, struct, RAII Slot Binding, Drop>> #DBEAFE;line:2563EB {
+    -ring: Arc<FlightRingBuffer>
+    -lease: Arc<CollectiveHandleLease>  [observes state; 0 FFI pin]
+    -seq_id: u64
+    -comm_epoch: CommEpoch
+    -enqueue_ns: InstantNs
+    -timeout_ms: u32
+    -finished: bool
+    --
+    +seq_id(&self): u64
+    +comm_epoch(&self): CommEpoch
+    +timeout_ms(&self): u32
+    +lease_state(&self): LeaseWatchdogState
+    +mark_gpu_started(&self, start_ns: InstantNs)
+    +check_gpu_timeout_ms(&self, gpu_elapsed_ms: f32): CollectiveResult<()>
+    +complete(mut self, nan_state: u8)
+    +fail(mut self, status: u8, backend_err_code: i32, nan_state: u8)
+    +drop(&mut self)
+  }
+
+  class CollectiveFlightRecord <<rust, value, repr(C), Copy, EXACT 88B align(8)>> #E2E8F0;line:475569 {
+    +comm_epoch: u64  [0..8]
+    +seq_id: u64  [8..16]
+    +group_uid_hash: u64  [16..24]
+    +elem_count: u64  [24..32]
+    +payload_bytes: u64  [32..40]
+    +enqueue_ns: u64  [40..48]
+    +start_ns: u64  [48..56]
+    +done_ns: u64  [56..64]
+    +stream_id: u32  [64..68]
+    +peer_rank: u32  [68..72]
+    +timeout_ms: u32  [72..76]
+    +backend_err_code: i32  [76..80]
+    +op_kind: u8  [80..81]
+    +reduce_op: u8  [81..82]
+    +dtype: u8  [82..83]
+    +status: u8  [83..84]
+    +peer_rank_valid: u8  [84..85, 0=N/A 1=valid]
+    +nan_detected: u8  [85..86, 0/1/2]
+    +_pad: [u8; 2]  [86..88, zeroed]
+    --
+    +{static} STATUS_EMPTY(0) .. STATUS_BACKEND_ERROR(7): u8
+    +{static} NAN_CLEAN(0) | NAN_DETECTED(1) | NAN_ASYNC_PENDING(2): u8
+    +{static} ZEROED: Self
+    +peer_rank_opt(&self): Option<u32>
+    +duration_us(&self): u64
+    +is_in_flight(&self): bool
+    +to_words(self): [u64; 11]
+    +from_words(words: [u64; 11]): Self
+  }
+
+  class FlightDumpSnapshot <<rust, struct, Read-Only L6 Forensic View, INV-5>> #FCE7F3;line:DB2777 {
+    +group_id: CollectiveGroupId
+    +comm_epoch: CommEpoch
+    +lease_state: LeaseWatchdogState
+    +captured_at_ns: InstantNs
+    +last_heartbeat_ns: InstantNs
+    +total_enqueued_seq: u64
+    +in_flight_count: u64
+    +last_backend_err: i32
+    +records: Vec<CollectiveFlightRecord>
+    --
+    +in_flight_records(&self): impl Iterator<Item = &CollectiveFlightRecord>
+    +nan_records(&self): impl Iterator<Item = &CollectiveFlightRecord>
+    +as_raw_bytes(&self): &[u8]
+  }
+
+  class SwarNanScanner <<rust, service, Zero-Carry Branchless SWAR, 0.0ms>> #DBEAFE;line:2563EB {
+    +{static} lane_mask_f32x2(w: u64): u64
+    +{static} lane_mask_f16x4(w: u64): u64
+    +{static} lane_mask_bf16x4(w: u64): u64
+    +{static} word_has_nan(dtype: ScalarDType, w: u64): bool
+    +{static} scan_host_bytes(bytes: &[u8], dtype: ScalarDType, elem_count: u64): SwarScanReport
+    +{static} gpu_swar_masks(dtype: ScalarDType): Option<(u64, u64, u64)>
+  }
+
+  class SwarScanReport <<rust, value, repr(C), Copy, 32B align(8)>> #E2E8F0;line:475569 {
+    +first_nan_elem_index: u64  [0..8, u64::MAX if clean]
+    +scanned_elems: u64  [8..16]
+    +first_nan_lane_mask: u64  [16..24]
+    +dtype: u8  [24..25]
+    +has_nan: u8  [25..26, 0=clean 1=NaN 2=async]
+    +executed_on_device: u8  [26..27, 0=host 1=device]
+    +_pad: [u8; 5]  [27..32]
+    --
+    +{static} clean(dtype: ScalarDType, scanned_elems: u64, on_device: bool): Self
+    +{static} async_pending(dtype: ScalarDType, scanned_elems: u64): Self
+    +is_clean(self): bool
+    +is_nan(self): bool
+    +is_async_pending(self): bool
+  }
+
+  note right of CollectiveFlightRecord
+    **Exact 88B repr(C) ABI & Seqlock Proof (Gate 0 §2.1 #3)**
+    1. **Zero Implicit Padding**: ""8x8B + 4x4B + 6x1B + 2x1B = 88B"",
+       ""align_of == 8"", ""88 % 8 == 0"" -> exact ""11 x AtomicU64""
+       bijection (""to_words / from_words""), 0 uninit holes, 0 niche UB.
+    2. **Miri & TSan Clean Lock-Free Ring**: Each slot stores
+       ""(seqlock: AtomicU64, words: [AtomicU64; 11])"". Odd seqlock =
+       writer active; reader retries on odd/mismatch (0 hot-path locks).
+    3. **Rank-0 Safe Peer Gate**: ""peer_rank_valid: u8"" ([84..85])
+       explicitly qualifies ""peer_rank: u32"" ([68..72]); Rank 0 is
+       never conflated with N/A. ""reduce_op"" maps ""018::ReduceCommOp"".
+    4. **Deadlock-Free Lease Drain**: ""CollectiveHandleLease"" tracks
+       60b short-lived host FFI pins separately from ""FlightTicket""
+       GPU lifetime; ""Aborted(3)"" is irreversible (100% ABA-proof).
+  end note
+}
+
+class "065::driver & 018::ops::control\nCollectiveGroupId | CommEpoch | CollectiveError\nCollectiveOpKind | ReduceCommOp (1B NonZero)" as EXT_065 <<external, 065 + 018>> #F8FAFC;line:64748B
+class "001/004::synop-dtype\nScalarDType (25 types) | Fp8Codec::swar_has_nan_u64\nAll 9 FP8 Variants (E4M3FN..E4M3B11FNUZ)" as EXT_DTYPE <<external, 001/004>> #F8FAFC;line:64748B
+class "PAL (038/041/042)\nCacheLinePadded<T> | PalAsyncWaitHandle\nMonotonicClock | InstantNs" as EXT_PAL <<external, PAL>> #F8FAFC;line:64748B
+
+' Internal Relationships
+CollectiveHandleLease *-- LeaseWatchdogState : "bits [61:60]"
+FlightRingBuffer o-- CollectiveFlightRecord : "2_048 x [AtomicU64; 11]\n(exact 88B seqlock)"
+FlightRingBuffer ..> FlightTicket : "record_enqueue()\nmints RAII ticket"
+FlightTicket --> FlightRingBuffer : "mark_started /\ncomplete / fail"
+FlightRingBuffer ..> FlightDumpSnapshot : "dump_snapshot()\n0-mutex export"
+FlightTicket o-- CollectiveHandleLease : "lock-free state observer\n(0 FFI pin held)"
+FlightDumpSnapshot *-- CollectiveFlightRecord : "records: Vec (oldest to newest)"
+FlightDumpSnapshot ..> LeaseWatchdogState : "lease_state"
+SwarNanScanner ..> SwarScanReport : "scan_host_bytes()\n32B repr(C)"
+
+' External Relationships
+CollectiveHandleLease ..> EXT_PAL : "CacheLinePadded\nPalAsyncWaitHandle"
+HeartbeatMonitor ..> EXT_PAL : "CacheLinePadded\nMonotonicClock"
+CollectiveFlightRecord ..> EXT_065 : "comm_epoch / group_uid_hash\nReduceCommOp (018)"
+SwarNanScanner ..> EXT_DTYPE : "ScalarDType + 9 FP8\nFp8Codec::swar_has_nan_u64"
+
+' Balanced 3-Row Grid Layout (Vertical Ring -> Ticket eliminates label collision)
+FlightRingBuffer -[hidden]right-> SwarNanScanner
+SwarNanScanner -[hidden]right-> SwarScanReport
+FlightRingBuffer -[hidden]down-> FlightDumpSnapshot
+FlightDumpSnapshot -[hidden]right-> FlightTicket
+FlightTicket -[hidden]right-> CollectiveHandleLease
+CollectiveHandleLease -[hidden]right-> HeartbeatMonitor
+FlightDumpSnapshot -[hidden]down-> CollectiveFlightRecord
+CollectiveFlightRecord -[hidden]right-> LeaseWatchdogState
+CollectiveFlightRecord -[hidden]down-> EXT_065
+EXT_065 -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> EXT_DTYPE
+
+legend bottom
+  **Class 066 Invariants (crates/synop-hal/src/coll/flight.rs — 9 Concrete Types · Gate 0 §2.1 #3 & INV-5)**
+  • **Exact 88B Seqlock Flight Recorder**: FlightRingBuffer pre-allocates 2,048 x (seqlock + 11 AtomicU64 = 180,224 B payload) once; hot-path record_enqueue performs zero heap allocations and zero mutex acquisitions.
+  • **0.0ms Branchless SWAR NaN Audit**: SwarNanScanner covers FP32/FP64/FP16/BF16/C64/C128 via zero-carry bitmasks and delegates all 9 FP8 codecs to 004::Fp8Codec::swar_has_nan_u64, plus exposes 16B uint4 constants for async GPU stream kernels.
+  • **Zero-Copy Forensic Ingestion (INV-5)**: FlightDumpSnapshot::as_raw_bytes() exposes contiguous 88B repr(C) records directly to L6 WorkerWatchdog & DeterministicAuditLogger with zero locking and zero L6 policy in L0.
+endlegend
+
+@enduml

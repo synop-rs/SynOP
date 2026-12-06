@@ -1,0 +1,279 @@
+@startuml SynOP_Class_059_Hal_Accel_Rocm_Hip_Driver
+title SynOP Class 059 — crates/synop-hal/src/accel/rocm/mod.rs (ROCm HIP Driver, 1-Cycle TLS, CDNA3/4 FP8, VMM, Graph & hipBLASLt)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+
+package "crates/synop-hal/src/accel/rocm/mod.rs (11 Concrete Types · 0 Static libamdhip64/libhipblaslt · Direct HalError D3 · RFC 1857)" #F0FDFA;line:0D9488 {
+
+  class RocmDevice <<rust, service, impl HardwareDevice + StreamMemOrderBackend>> #CCFBF1;line:0D9488 {
+    -handle: DeviceHandle
+    -capabilities: DeviceCapabilitiesTable
+    -default_stream: Arc<RocmStream>
+    -event_pool: Arc<EventPool<RocmEventSlot>>
+    -deferred_queues: RwLock<HashMap<StreamId, Arc<PerStreamDeferredQueue<DeferredRocmBuf>>>>
+    -vmm_service: Option<Arc<RocmVmmService>>
+    -graph_service: Arc<RocmGraphService>
+    -blas_service: Option<Arc<RocmBlasService>>
+    -next_stream_id: AtomicU32
+    -next_stream_gen: AtomicU64
+    -is_shutdown: AtomicBool
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>  (2nd-LAST)
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +{static} enumerate_all(env: &pal::PalEnvReader): HalResult<Vec<Arc<Self>>>
+    +as_vmm(&self): Option<&#38;dyn VmmCapability>
+    +as_graph(&self): Option<&#38;dyn GraphCaptureCapability>
+    +as_blas(&self): Option<&#38;dyn BlasCapability>
+    +as_mem_order(&self): Option<&#38;dyn StreamMemOrderBackend>
+    +query_event(&self, tok: HalEventToken): HalResult<bool>
+    +shutdown(&self): HalResult<()>
+    +device(&self): DeviceHandle
+    +record_stream_fence(&self, stream: StreamKey): HalResult<HalEventToken>
+    +unsafe enqueue_stream_write_u64(&self, stream: StreamKey, target_va: u64, value: u64): HalResult<()>
+    +unsafe enqueue_stream_wait_u64(&self, stream: StreamKey, target_va: u64, expected: u64): HalResult<()>
+    +flush_pcie_ordering_arm64(&self, stream: StreamKey): HalResult<()>
+  }
+
+  class HipDeviceContext <<rust, struct, Send + Sync, 1-Cycle TLS + CDNA3/4>> #CCFBF1;line:0D9488 {
+    -{static} TLS_HIP_DEV: thread_local Cell<(i32, u64)>
+    -hip_device: i32
+    -gcn_arch_code: u32  (942 CDNA3 / 950 CDNA4)
+    -fp8_is_fnuz: bool  (gfx940..=942 FNUZ vs gfx950+ OCP)
+    -wavefront_size: u16  (64 CDNA / 32 RDNA)
+    -fork_epoch: pal::ForkEpochStamp
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +{static} new(vtable, hip_device, arch, fork_epoch): HalResult<Arc<Self>>
+    +bind_current(&self): HalResult<()>
+    +{static} invalidate_tls_cache()
+    +hip_device(&self): i32
+    +fp8_is_fnuz(&self): bool
+  }
+
+  class HipApiVTable <<rust, struct, Send + Sync, Zero HIPIFY, D3 Direct HalError>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC: pal::DriverProbeSpec
+    +hip_runtime_version: i32
+    +hip_driver_version: i32
+    -hip_core_ops: fn_ptrs (init/dev/stream/event/malloc/memcpy/module/err)
+    -hip_stream_mem_ops: Option<fn_ptrs> (write_value64/wait_value64)
+    -hip_vmm_ops: Option<fn_ptrs> (reserve/create/map/set_access/export/import)
+    -hip_graph_ops: fn_ptrs (begin/end_capture/instantiate/launch/update/destroy)
+    -hiprtc_ops: Option<fn_ptrs>
+    -_lib: Arc<pal::DynamicLib>  (RFC 1857 LAST)
+    --
+    +{static} probe_and_load(env: &pal::PalEnvReader): HalResult<Option<Arc<Self>>>
+    +check_rc(&self, rc: i32, op: &'static str): HalResult<()>
+    +supports_vmm(&self): bool
+    +supports_stream_mem_ops(&self): bool
+  }
+
+  class RocmStream <<rust, struct, impl ExecutionStream + Any>> #DBEAFE;line:2563EB {
+    -key: StreamKey
+    -raw_stream: usize  (hipStream_t, NonBlocking)
+    -priority: StreamPriority
+    -lease_kind: StreamLeaseKind
+    -owns_handle: bool
+    -deferred_queue: Arc<PerStreamDeferredQueue<DeferredRocmBuf>>
+    -timeline_cursor: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +raw_stream(&self): usize
+    +next_timeline_value(&self): u64
+    +key(&self): StreamKey
+    +device(&self): DeviceHandle
+    +priority(&self): StreamPriority
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  class RocmBuffer <<rust, struct, impl DeviceBuffer + Any, Drop-Safe>> #DBEAFE;line:2563EB {
+    -device: DeviceHandle
+    -dev_ptr: usize
+    -byte_len: usize
+    -align: usize
+    -owns_memory: bool
+    -deferred_stream: RwLock<Option<(HalEventToken, Arc<PerStreamDeferredQueue<DeferredRocmBuf>>)>>
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +record_stream_use(&self, tok: HalEventToken, dfq: Arc<PerStreamDeferredQueue<DeferredRocmBuf>>)
+    +device(&self): DeviceHandle
+    +byte_len(&self): usize
+    +align(&self): usize
+    +raw_ptr(&self): usize
+    +as_host_slice(&self): Option<&#38;[u8]>
+    +as_host_slice_mut(&mut self): Option<&#38;mut [u8]>
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  class RocmEventSlot <<rust, struct, EventPool Slot to 24B HalEventToken>> #DBEAFE;line:2563EB {
+    -raw_event: usize  (hipEvent_t)
+    -timing_enabled: bool
+    -slot_index: u32
+    -recorded_timeline: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +record_on(&self, stream: &RocmStream, timeline_val: u64): HalResult<()>
+    +query_nonblocking(&self): HalResult<bool>
+    +elapsed_ms_since(&self, start: &Self): HalResult<f32>
+    +drop(&mut self)
+  }
+
+  class RocmCompiledKernel <<rust, struct, impl CompiledKernel + Any, HSACO/HIPRTC>> #DBEAFE;line:2563EB {
+    -name: Arc<str>
+    -raw_module: usize  (hipModule_t)
+    -raw_func: usize  (hipFunction_t)
+    -gcn_arch_code: u32
+    -wavefront_size: u16
+    -lds_bytes: u32
+    -max_threads_per_block: u32
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +{static} load_hsaco_or_hiprtc(...): HalResult<Self>
+    +name(&self): &str
+    +as_any(&self): &dyn Any
+    +drop(&mut self)
+  }
+
+  class RocmVmmService <<rust, service, Send + Sync, impl VmmCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -granularity_bytes: usize
+    -supports_dmabuf_export: bool
+    -supports_posix_fd_export: bool
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +min_granularity_bytes(&self): HalResult<u64>
+    +recommended_granularity_bytes(&self): HalResult<u64>
+    +reserve_va / release_va(...)
+    +create_physical / release_physical(...)
+    +map / unmap / set_access / can_access_peer(...)
+    +export_os_handle(&self, phys, kind): HalResult<pal::OsHandle>
+    +import_os_handle(&self, handle, kind, len): HalResult<VmmPhysHandle>
+  }
+
+  class RocmGraphService <<rust, service, Send + Sync, impl GraphCaptureCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -active_captures: Mutex<HashMap<StreamKey, u64>>
+    -captured_graphs: Mutex<HashMap<u64, usize>>  (hipGraph_t)
+    -graph_execs: Mutex<HashMap<u64, (usize, u64)>>  (hipGraphExec_t)
+    -next_graph_id: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>
+    -vtable: Arc<HipApiVTable>  (LAST)
+    --
+    +begin_capture_raw(&self, stream, mode: GraphCaptureMode, session_id): HalResult<()>
+    +end_capture_and_instantiate_raw(&self, stream, session_id, pool_id): HalResult<GraphExecInstance>
+    +end_capture_abort_raw(&self, stream, session_id): HalResult<()>
+    +update_exec_from_capture_raw(&self, stream, session_id, target: &mut GraphExecInstance): HalResult<bool>
+    +launch_graph(&self, stream, exec: &GraphExecInstance): HalResult<HalEventToken>
+    +is_stream_capturing(&self, stream): HalResult<bool>
+    +drop(&mut self)
+  }
+
+  class RocmBlasService <<rust, service, Send + Sync, impl BlasCapability>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -gcn_arch_code: u32
+    -fp8_is_fnuz: bool
+    -workspace_bytes: usize = 33_554_432
+    -stream_slots: RwLock<HashMap<StreamId, Mutex<(usize, usize, usize)>>>
+    -algo_lru: Mutex<VecDeque<(u64, [u64; 8])>>  (cap 256, 0 str keys)
+    -fork_epoch: pal::ForkEpochStamp
+    -dev_ctx: Arc<HipDeviceContext>
+    -hip_vtable: Arc<HipApiVTable>
+    -blas_vtable: Arc<HipBlasLtApiVTable>  (LAST)
+    --
+    +query_workspace(&self, m, n, k, lhs_fmt, rhs_fmt, out_dt, ctx): HalResult<BlasWorkspaceSpec>
+    +supports_scaled_matmul(&self, attrs, lhs_fmt, rhs_fmt): Result<(), ServiceFallbackReason>
+    +supports_grouped_mm(&self, attrs, lhs_fmt, rhs_fmt): Result<(), ServiceFallbackReason>
+    +gemm_strided_batched(&self, stream, attrs, ..., lhs: DeviceBufRef, rhs: DeviceBufRef, out: DeviceBufMut, ctx): HalResult<()>
+    +scaled_matmul(&self, stream, attrs, ..., lhs_scale, rhs_scale, out: DeviceBufMut, ctx): HalResult<()>
+    +grouped_mm(&self, stream, attrs, offsets_i32, ..., out: DeviceBufMut, ctx): HalResult<()>
+    +drop(&mut self)
+  }
+
+  class HipBlasLtApiVTable <<rust, struct, Send + Sync, Dynamic libhipblaslt>> #E2E8F0;line:475569 {
+    +{static} PROBE_SPEC: pal::DriverProbeSpec
+    +hipblaslt_version: i32
+    -hipblaslt_core: fn_ptrs (create/destroy/matmul/desc/layout/pref/heuristic)
+    -hipblaslt_cdna_fp8_opt: Option<fn_ptrs> (FNUZ/OCP/MXFP/GroupedMm)
+    -_lib: Arc<pal::DynamicLib>  (RFC 1857 LAST)
+    --
+    +{static} probe_and_load(env: &pal::PalEnvReader): HalResult<Option<Arc<Self>>>
+    +check_status(&self, status: i32, op: &'static str): HalResult<()>
+  }
+}
+
+class "Capabilities & Services (055/056)\nVmmCapability | GraphCaptureCapability | GraphCaptureGuard<'dev> -> GraphPoolGuard<'cap>\nGraphExecInstance | BlasCapability | BlasWorkspaceSpec | ServiceFallbackReason" as EXT_CAP <<external, 055/056>> #F8FAFC;line:64748B
+class "PAL (038/040/041/042)\nDriverProbeSpec | DynamicLib | PalEnvReader\nForkEpochStamp | HandleTransfer (DmaBufFd / PosixFd)" as EXT_PAL <<external, PAL>> #F8FAFC;line:64748B
+class "HAL Core, Sync & RDMA DIP (051/052/053/070)\nHalError (D3 Direct) | HardwareDevice | DeviceBuffer | ExecutionStream\nCompiledKernel | HalEventToken(24B) | EventPool<&#83;> | PerStreamDeferredQueue<T>\n070::StreamMemOrderBackend (Unidirectional DIP, 0 Cycle)" as EXT_HAL <<external, 051/052/053/070>> #F8FAFC;line:64748B
+
+' Internal Relationships (orientation aligned with 3+3+3+2 grid)
+RocmDevice *-right- HipDeviceContext : "dev_ctx (2nd-LAST)"
+HipDeviceContext -right-> HipApiVTable : "vtable (LAST)"
+RocmDevice *-- RocmStream : "default_stream"
+RocmDevice ..> RocmBuffer : "alloc_buffer()"
+RocmDevice *-- RocmEventSlot : "EventPool<RocmEventSlot>"
+RocmEventSlot ..> RocmStream : "record_on()"
+RocmDevice ..> RocmCompiledKernel : "load_kernel()"
+RocmDevice o-- RocmVmmService : "vmm_service"
+RocmDevice o-- RocmGraphService : "graph_service"
+RocmDevice o-- RocmBlasService : "blas_service"
+RocmBlasService -right-> HipBlasLtApiVTable : "blas_vtable (LAST)"
+RocmVmmService -up-> HipDeviceContext : "dev_ctx"
+RocmGraphService -up-> HipDeviceContext : "dev_ctx"
+
+' External Relationships (all anchored cleanly below Row 4)
+RocmBlasService -[hidden]down-> EXT_CAP
+HipBlasLtApiVTable -[hidden]down-> EXT_PAL
+RocmGraphService -[hidden]down-> EXT_HAL
+HipApiVTable ..> EXT_PAL : "DriverProbeSpec /\nDynamicLib (LAST)"
+HipBlasLtApiVTable ..> EXT_PAL : "DriverProbeSpec /\nDynamicLib (LAST)"
+RocmDevice ..|> EXT_HAL : "impl HardwareDevice +\n070::StreamMemOrderBackend"
+HipApiVTable ..> EXT_HAL : "check_rc ->\n051::HalError (D3)"
+RocmVmmService ..|> EXT_CAP : "impl VmmCapability\n(DMA-BUF / PosixFd)"
+RocmGraphService ..|> EXT_CAP : "impl GraphCaptureCapability\n(LIFO -> GraphExecInstance)"
+RocmBlasService ..|> EXT_CAP : "impl BlasCapability\n(CDNA3 FNUZ / CDNA4 OCP)"
+
+' Balanced 4-Row Compact Grid Layout (3 + 3 + 3 + 2 = 11 Types)
+RocmDevice -[hidden]down-> RocmStream
+RocmStream -[hidden]right-> RocmBuffer
+RocmBuffer -[hidden]right-> RocmEventSlot
+
+RocmStream -[hidden]down-> RocmCompiledKernel
+RocmCompiledKernel -[hidden]right-> RocmVmmService
+RocmVmmService -[hidden]right-> RocmGraphService
+
+RocmCompiledKernel -[hidden]down-> RocmBlasService
+RocmVmmService -[hidden]down-> HipBlasLtApiVTable
+
+EXT_CAP -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> EXT_HAL
+
+legend bottom
+  **Class 059 Invariants (crates/synop-hal/src/accel/rocm/mod.rs — 11 Concrete Types · Reconciled SSOT D3, P3-R2, P3-R5 & P3-R6)**
+  • **D3 Exact 11-Type Budget & Direct HalError**: Preserves all 11 functional ROCm types (including both RFC 1857 *ApiVTable structs with _lib LAST,
+    1-cycle TLS HipDeviceContext, and decoupled VMM/Graph/BLAS services); HipApiVTable::check_rc maps HIP codes directly into canonical 051::HalError + hipGetLastError.
+  • **P3-R2 Unified Hooks & P3-R6 RDMA DIP**: RocmDevice exposes unified as_vmm(), as_graph(), as_blas(), as_mem_order() and implements 070::StreamMemOrderBackend's
+    5 unified methods (device, record_stream_fence, unsafe enqueue_stream_write_u64, unsafe enqueue_stream_wait_u64, flush_pcie_ordering_arm64).
+  • **P3-R5 Graph & CDNA3/4 FP8 Discipline**: RocmGraphService implements 055::GraphCaptureCapability paired with LIFO GraphCaptureGuard -> GraphPoolGuard
+    returning GraphExecInstance; HipDeviceContext distinguishes CDNA3 FNUZ (gfx940..=942) vs CDNA4 OCP FP8 (gfx950+), strictly rejecting FNUZ/OCP mismatches & silent FP32 dequant.
+endlegend
+
+@enduml

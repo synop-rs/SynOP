@@ -1,0 +1,232 @@
+@startuml SynOP_Class_065_Hal_Coll_Core_Driver_And_Reconfigure
+title SynOP Class 065 — crates/synop-hal/src/coll/driver.rs (CollectiveDriver Core Contract, Linear Async Token & Reconfigure Plan)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 110
+
+package "crates/synop-hal/src/coll/driver.rs (9 Concrete Types · Dyn-Compatible 0 E0191 · P3-R7/D8 Direct Service Ports · INV-5)" #FDF2F8;line:DB2777 {
+
+  interface CollectiveDriver <<rust, trait, Send + Sync + 'static, 0 E0191>> #FCE7F3;line:DB2777 {
+    +backend_kind(&self): CollectiveBackendKind
+    +group_id(&self): CollectiveGroupId
+    +comm_epoch(&self): CommEpoch
+    +topology(&self): RankTopology
+    +caps(&self): CollectiveCaps
+    +all_reduce(&self, send: Option<&#38;dyn DeviceBuffer>, recv: &mut dyn DeviceBuffer, spec, stream): CollectiveResult<CollectiveAsyncToken>
+    +all_gather(&self, send: &dyn DeviceBuffer, recv: &mut dyn DeviceBuffer, spec, stream): CollectiveResult<CollectiveAsyncToken>
+    +reduce_scatter(&self, send: &dyn DeviceBuffer, recv: &mut dyn DeviceBuffer, spec, stream): CollectiveResult<CollectiveAsyncToken>
+    +all_to_all(&self, send: Option<&#38;dyn DeviceBuffer>, recv: &mut dyn DeviceBuffer, spec, stream): CollectiveResult<CollectiveAsyncToken>
+    +broadcast(&self, buf: &mut dyn DeviceBuffer, spec: &CollectiveOpSpec, stream: &dyn ExecutionStream): CollectiveResult<CollectiveAsyncToken>
+    +send(&self, send: &dyn DeviceBuffer, spec: &CollectiveOpSpec, stream: &dyn ExecutionStream): CollectiveResult<CollectiveAsyncToken>
+    +recv(&self, recv: &mut dyn DeviceBuffer, spec: &CollectiveOpSpec, stream: &dyn ExecutionStream): CollectiveResult<CollectiveAsyncToken>
+    +group_start(&self): CollectiveResult<()>
+    +group_end(&self): CollectiveResult<()>
+    +split(&self, color: Option<u32>, key: u32, new_id: CollectiveGroupId): CollectiveResult<Option<Box<dyn CollectiveDriver>>>
+    +shrink(&self, exclude: &[u32], abort_mode: bool, new_id: CollectiveGroupId): CollectiveResult<Box<dyn CollectiveDriver>>
+    +reconfigure(&self, plan: &ReconfigurePlan, store: &dyn RendezvousStore): CollectiveResult<CommEpoch>
+    +abort_and_fence(&self, reason: &'static str): CollectiveResult<CommEpoch>
+    +poll_async_health(&self): CollectiveResult<()>
+    +snapshot_flight_ring(&self): FlightDumpSnapshot
+    +swar_nan_check_async(&self, buf, dtype, elem_count, flag_out, stream): CollectiveResult<SwarScanReport>
+    +as_symmetric_memory(&self): Option<&#38;SymmetricMemoryService>  [default: None]
+    +as_rdma_transport(&self): Option<&#38;RdmaTransport>  [default: None]
+  }
+
+  class CollectiveOpSpec <<rust, value, Copy, 0-Alloc Op Descriptor>> #FCE7F3;line:DB2777 {
+    +op_kind: CollectiveOpKind  [018, 1B]
+    +reduce_op: Option<ReduceCommOp>  [018, 1B NonZero]
+    +dtype: ScalarDType  [001, 1B]
+    +elem_count: u64
+    +root_or_peer_rank: Option<u32>  [rank-0 safe]
+    +timeout_ms: u32  [0 = default 30_000 ms]
+    +swar_nan_check: bool
+    +exec_ctx: ExecutionContext  [013, 32B Copy]
+    --
+    +validate(&self, topo: &RankTopology): CollectiveResult<()>
+    +payload_bytes(&self): CollectiveResult<u64>
+    +effective_timeout_ms(&self, default_ms: u32): u32
+    +should_scan_nan(&self): bool
+  }
+
+  class ReconfigurePlan <<rust, struct, L6-to-L0 Delta, INV-5>> #FCE7F3;line:DB2777 {
+    +group_id: CollectiveGroupId
+    +expected_epoch: CommEpoch  [CAS guard]
+    +target_epoch: CommEpoch  [expected + 1]
+    +new_topology: RankTopology
+    +excluded_ranks: Box<[u32]>
+    +admitted_member_ids: Box<[Box<str>]>
+    +abort_existing_first: bool
+    +rendezvous_key_prefix: Box<str>
+    +timeout_ms: u32  [default 30_000]
+    --
+    +validate(&self): CollectiveResult<()>
+    +is_shrink_only(&self): bool
+    +has_new_members(&self): bool
+  }
+
+  class CollectiveAsyncToken <<rust, struct, must_use, Linear-Use, Drop>> #DBEAFE;line:2563EB {
+    -group_id: CollectiveGroupId
+    -comm_epoch: CommEpoch
+    -start_event: HalEventToken  [24B GPU start anchor]
+    -done_event: HalEventToken  [24B completion fence]
+    -flight_ticket: FlightTicket  [066 RAII slot]
+    -swar_flag_buf: Option<Box<dyn DeviceBuffer>>
+    -consumed: bool
+    --
+    +{static} new(group_id, epoch, start_ev, done_ev, ticket, swar_buf): Self
+    +group_id(&self): CollectiveGroupId
+    +comm_epoch(&self): CommEpoch
+    +seq_id(&self): u64
+    +start_event(&self): HalEventToken
+    +done_event(&self): HalEventToken
+    +take_swar_flag_buf(&mut self): Option<Box<dyn DeviceBuffer>>
+    +query_complete(&mut self, dev: &dyn HardwareDevice): CollectiveResult<bool>
+    +wait_on_stream(mut self, dev, stream): CollectiveResult<()>
+    +wait_host(mut self, dev: &dyn HardwareDevice): CollectiveResult<()>
+    +mark_aborted(mut self)
+    +drop(&mut self)
+  }
+
+  enum CollectiveError <<rust, enum, Error, Into HalError>> #FEE2E2;line:DC2626 {
+    {field} Timeout { group_id, epoch, seq_id: u64, elapsed_ms: u64, limit_ms: u32 }
+    {field} CommAborted { group_id, epoch, reason: &'static str }
+    {field} EpochMismatch { group_id, expected: CommEpoch, actual: CommEpoch }
+    {field} NanDetectedInFlight { group_id, epoch, seq_id: u64, dtype, lane_mask: u64 }
+    {field} PeerDead { peer_rank: u32, detail: String }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} InvalidSpec { reason: &'static str }
+    {field} UnsupportedOp { backend: CollectiveBackendKind, op: CollectiveOpKind, dtype }
+    {field} BufferMismatch { expected_bytes: u64, actual_bytes: usize, device_mismatch: bool }
+    {field} GroupNestingError { depth: u32, reason: &'static str }
+    {field} RendezvousFailed { key: String, detail: String }
+    {field} BackendError { backend: CollectiveBackendKind, raw_code: i32, detail: String }
+    {field} Hal(HalError)
+    {field} Pal(PalError)
+    {field} Loader(LoaderError)
+    {field} Ipc(IpcError)
+    --
+    +is_fatal_comm_fault(&self): bool
+    +is_retryable(&self): bool
+    +raw_backend_code(&self): i32
+  }
+
+  class CollectiveGroupId <<rust, value, repr(transparent), Copy, 8B>> #E2E8F0;line:475569 {
+    +0: u64
+    --
+    +{static} INVALID: Self = Self(0)
+    +{static} WORLD: Self = Self(1)
+    +{static} new(raw: u64): Self
+    +raw(self): u64
+    +is_valid(self): bool
+    +{static} derive_deterministic(parent, color: u32, sorted_ranks: &[u32]): Self
+  }
+
+  class CommEpoch <<rust, value, repr(transparent), Copy, 8B>> #E2E8F0;line:475569 {
+    +0: u64
+    --
+    +{static} UNINIT: Self = Self(0)
+    +{static} INITIAL: Self = Self(1)
+    +{static} new(raw: u64): Self
+    +raw(self): u64
+    +next(self): CollectiveResult<Self>
+    +is_stale_relative_to(self, current: Self): bool
+  }
+
+  class RankTopology <<rust, value, repr(C), Copy, 24B, align(4)>> #E2E8F0;line:475569 {
+    +rank: u32  [0..4]
+    +world_size: u32  [4..8]
+    +local_rank: u32  [8..12]
+    +local_world_size: u32  [12..16]
+    +device: DeviceHandle  [16..24]
+    --
+    +validate(&self): CollectiveResult<()>
+    +is_single_rank(&self): bool
+    +is_root(&self): bool
+    +node_count_ceil(&self): u32
+  }
+
+  enum CollectiveBackendKind <<rust, enum, repr(u8), Copy, 1B + 14b Caps>> #EDE9FE;line:7C3AED {
+    Nccl = 0
+    Rccl = 1
+    PjrtIci = 2
+    GlooTcp = 3
+    SingleRankNoop = 4
+    --
+    +{static} CAP_ALL_REDUCE / ALL_GATHER / REDUCE_SCATTER [bits 0..2]
+    +{static} CAP_ALL_TO_ALL / BROADCAST / P2P_SEND_RECV [bits 3..5]
+    +{static} CAP_GROUP_BATCH / SPLIT / SHRINK / RECONFIGURE [bits 6..9]
+    +{static} CAP_SYMMETRIC_MEM / RDMA_TRANSPORT / GPU_SWAR_NAN / ASYNC [bits 10..13]
+    +canonical_name(self): &'static str
+    +is_gpu_direct(self): bool
+    +supports_device_kind(self, kind: DeviceKind): bool
+  }
+
+  note right of CollectiveOpSpec
+    **SSOT Overrides & Contracts (P3-R7 / P3-R9 / D8)**
+    1. **In-Place Aliasing Safety**: ""all_reduce"" & ""all_to_all"" take
+       ""Option<&#38;dyn DeviceBuffer>"" (""None"" = in-place on ""recv_buf""),
+       satisfying Rust borrow rules with zero unsafe aliasing.
+    2. **Linear Token & GPU Start Anchor**: Replaces PyTorch 3-object
+       ""Work/Future/WorkNCCL"" bloat; anchors 30s timeout strictly to
+       GPU ""start_event"" (24B ""HalEventToken""), eliminating host-queue
+       false timeouts. Unconsumed ""Drop"" marks slot ""STATUS_ABORTED"".
+    3. **Direct Service Ports (P3-R7 / D8)**: ""as_symmetric_memory()""
+       and ""as_rdma_transport()"" return concrete ""069::SymmetricMemoryService""
+       and ""070::RdmaTransport"" directly (0 wrapper trait duplication).
+    4. **Non-Nominal Aliases**: ""CollectiveCaps = u64"", ""CollectiveResult<T>"".
+  end note
+}
+
+class "Part 1 Schema (001/011/013/018)\nScalarDType | DeviceHandle (8B) | DeviceKind\nExecutionContext (32B) | CollectiveOpKind | ReduceCommOp (1B NonZero)" as EXT_SCHEMA <<external, 001/011/013/018>> #F8FAFC;line:64748B
+class "HAL Core & PAL (037..042 / 051..052)\nHardwareDevice | DeviceBuffer | ExecutionStream\nHalEventToken (24B) | HalError | PalError | LoaderError | IpcError" as EXT_HAL <<external, PAL + 051/052>> #F8FAFC;line:64748B
+class "Sibling Collective Services (066/069/070/071)\n066: FlightTicket | FlightDumpSnapshot | SwarScanReport\n069: SymmetricMemoryService | 070: RdmaTransport | 071: RendezvousStore" as EXT_COLL <<external, 066/069/070/071>> #F8FAFC;line:64748B
+
+' Internal Relationships
+CollectiveDriver ..> CollectiveOpSpec : "consumes spec"
+CollectiveDriver ..> ReconfigurePlan : "applies L6 delta"
+CollectiveDriver ..> CollectiveAsyncToken : "returns linear token"
+CollectiveDriver ..> CollectiveError : "Err(CollectiveError)"
+CollectiveDriver ..> CollectiveBackendKind : "backend_kind() / caps()"
+
+CollectiveAsyncToken *-- CollectiveGroupId : "group_id"
+CollectiveAsyncToken *-- CommEpoch : "comm_epoch"
+ReconfigurePlan *-- CollectiveGroupId : "group_id"
+ReconfigurePlan *-- CommEpoch : "expected / target"
+ReconfigurePlan *-- RankTopology : "new_topology"
+
+' External Relationships
+CollectiveOpSpec ..> EXT_SCHEMA : "CollectiveOpKind / ReduceCommOp\nScalarDType / ExecutionContext"
+RankTopology ..> EXT_SCHEMA : "DeviceHandle (8B)"
+CollectiveAsyncToken ..> EXT_HAL : "24B HalEventToken\nwait_on_stream / wait_host"
+CollectiveError ..> EXT_HAL : "wraps Hal/Pal/Loader/Ipc\nFrom<CollectiveError> for HalError"
+CollectiveAsyncToken ..> EXT_COLL : "owns 066::FlightTicket"
+CollectiveDriver ..> EXT_COLL : "069::SymmetricMemoryService\n070::RdmaTransport | 071::RendezvousStore"
+
+' Compact 3-Row Grid Layout (< 3600px wide)
+CollectiveDriver -[hidden]right-> CollectiveOpSpec
+CollectiveDriver -[hidden]down-> ReconfigurePlan
+ReconfigurePlan -[hidden]right-> CollectiveAsyncToken
+CollectiveAsyncToken -[hidden]right-> CollectiveError
+ReconfigurePlan -[hidden]down-> RankTopology
+RankTopology -[hidden]right-> CollectiveGroupId
+CollectiveGroupId -[hidden]right-> CommEpoch
+CommEpoch -[hidden]right-> CollectiveBackendKind
+RankTopology -[hidden]down-> EXT_SCHEMA
+CollectiveGroupId -[hidden]down-> EXT_HAL
+CollectiveBackendKind -[hidden]down-> EXT_COLL
+EXT_SCHEMA -[hidden]right-> EXT_HAL
+EXT_HAL -[hidden]right-> EXT_COLL
+
+legend bottom
+  **Class 065 Invariants (crates/synop-hal/src/coll/driver.rs — 9 Concrete Types · Reconciled SSOT P3-R7 / P3-R9 / D8)**
+  • **100% Dyn-Compatible L0 Contract (0 E0191)**: CollectiveDriver unifies NCCL/RCCL (067), TPU PJRT ICI/DCN (068), pure-Rust Gloo & SingleRankNoop (068) behind one object-safe trait with zero static vendor SDK links (GATE-03) and zero #[cfg(target_os)] (GATE-02).
+  • **P3-R9 ReduceCommOp SSOT**: CollectiveOpSpec uses Part 1 frozen 018::ReduceCommOp (Sum=1..BitwiseXor=8, 1B NonZero niche) and rank-0-safe Option<u32> peer targeting.
+  • **INV-5 Layer Separation**: L0 executes declarative ReconfigurePlan (expected_epoch CAS -> target_epoch = expected + 1) and exports read-only FlightDumpSnapshot; 0% election, quorum policy, or checkpoint coordination resides in L0.
+endlegend
+
+@enduml
