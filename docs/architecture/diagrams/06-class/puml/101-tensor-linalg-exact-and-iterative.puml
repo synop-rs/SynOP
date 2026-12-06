@@ -1,0 +1,285 @@
+@startuml SynOP_Class_101_Tensor_Linalg_Exact_And_Iterative
+title SynOP Class 101 — crates/synop-tensor/src/linalg/exact.rs (Gate 0 LinearOperator DIP, Zero-Stall Async GPU LAPACK, +1 ULP Guard & Krylov Solvers)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/linalg/exact.rs (11 Concrete Types · Gate 0 LinearOperator DIP 0 E0191 · P5-R1/R2/R4/R5/R8/R9 SSOT)" #ECFDF5;line:059669 {
+
+  ' Row 1: Primary Exact & Iterative Solver Engines (2 types)
+  class ExactDecompositionEngine <<rust, struct, Send + Sync, Custom Drop RFC 1857, P5-R6/R9>> #D1FAE5;line:059669 {
+    -device_registry: Arc<DeviceRegistry>  [054 via synop_compute::hal]
+    -cpu_device: Option<Arc<CpuDevice>>  [043 -> 044/045 batch parallel pool]
+    -blas: DenseBlasOps  [099 solve / cond / pinv reuse]
+    -work_slabs: RwLock<HashMap<DeviceHandle, Arc<LinalgWorkspaceSlab>>>
+    -solver_handles: RwLock<HashMap<(DeviceHandle, StreamId), usize>>  [cusolverDn / rocblas; 0 MAGMA]
+    -cusolver_fns: OnceLock<[usize; 16]> | -rocsolver_fns: OnceLock<[usize; 16]>  [lazy extern C ptrs]
+    -fork_epoch: ForkEpochStamp  [042 post-fork invalidation guard]
+    -default_mode: ExecutionMode  [013 Lazy | Eager]
+    -_solver_libs: RwLock<Vec<Arc<DynamicLib>>>  [STRICTLY LAST FIELD: RFC 1857 Drop order!]
+    --
+    +{static} CUSOLVER_PROBE_SPEC: DriverProbeSpec | +{static} ROCSOLVER_PROBE_SPEC: DriverProbeSpec
+    +{static} new(device_registry: Arc<DeviceRegistry>, cpu_device: Option<Arc<CpuDevice>>,\n    blas: DenseBlasOps, default_mode: ExecutionMode): Self
+    +workspace_slab_for(&self, device: DeviceHandle): Arc<LinalgWorkspaceSlab>
+    +svd(&self, a: &Tensor, full_matrices: bool, compute_uv: bool,\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<SvdResult, LinalgError>
+    +qr(&self, a: &Tensor, full_matrices: bool, compute_q: bool,\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<QrResult, LinalgError>
+    +eigh(&self, a: &Tensor, upper: bool, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<EighResult, LinalgError>
+    +eigvalsh(&self, a: &Tensor, upper: bool, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<EighResult, LinalgError>
+    +cholesky(&self, a: &Tensor, upper: bool, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<LuCholeskyResult, LinalgError>
+    +lu(&self, a: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<LuCholeskyResult, LinalgError>
+    +solve(&self, a: &Tensor, b: &Tensor, left: bool, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<(Tensor, AsyncLinalgInfo), LinalgError>
+    +triangular_solve(&self, a: &Tensor, b: &Tensor, upper: bool, left_side: bool,\n    unit_diagonal: bool, transpose_a: bool, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, LinalgError>
+    +inv(&self, a: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<(Tensor, AsyncLinalgInfo), LinalgError>
+    +pinv(&self, a: &Tensor, rcond: Option<f64>, hermitian: bool, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<(Tensor, AsyncLinalgInfo), LinalgError>
+    +det(&self, a: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, LinalgError>
+    +slogdet(&self, a: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<(Tensor, Tensor, AsyncLinalgInfo), LinalgError>
+    +matrix_norm(&self, a: &Tensor, ord: Option<f64>, keep_dim: bool,\n    exec: &ExecutionContext): Result<Tensor, LinalgError>
+    +nuclear_norm(&self, a: &Tensor, keep_dim: bool, exec: &ExecutionContext): Result<Tensor, LinalgError>
+    +cond(&self, a: &Tensor, p: Option<f64>, exec: &ExecutionContext): Result<Tensor, LinalgError>
+    +drop(&mut self)  [destroys solver_handles BEFORE _solver_libs dlclose]
+  }
+
+  class KrylovIterativeSolver <<rust, struct, Clone, Copy, PartialEq, Matrix-Free CG / GMRES(m) / BiCGSTAB / MINRES>> #D1FAE5;line:059669 {
+    +max_iters: u32  [default 128]
+    +restart_m: u16  [GMRES(m) Krylov subspace; default 32]
+    +rtol: f64  [default 1e-5]
+    +atol: f64  [default 1e-8]
+    +modified_gram_schmidt_reorth: bool  [default true: double MGS]
+    +promote_fp32_min: bool  [default true: 016::LAPACK_FP32_MIN]
+    --
+    +{static} const new(max_iters: u32, rtol: f64, atol: f64): Self
+    +{static} const for_deq_gmres(restart_m: u16, max_iters: u32, rtol: f64): Self
+    +solve_cg(&self, op: &dyn LinearOperator, rhs: &Tensor, x0: Option<&#38;Tensor>,\n    precond: Option<&#38;dyn LinearOperator>,\n    exec: &ExecutionContext): Result<(Tensor, u32, f64), LinalgError>
+    +solve_gmres(&self, op: &dyn LinearOperator, rhs: &Tensor, x0: Option<&#38;Tensor>,\n    precond: Option<&#38;dyn LinearOperator>,\n    exec: &ExecutionContext): Result<(Tensor, u32, f64), LinalgError>
+    +solve_bicgstab(&self, op: &dyn LinearOperator, rhs: &Tensor, x0: Option<&#38;Tensor>,\n    precond: Option<&#38;dyn LinearOperator>,\n    exec: &ExecutionContext): Result<(Tensor, u32, f64), LinalgError>
+    +solve_minres(&self, op: &dyn LinearOperator, rhs: &Tensor, x0: Option<&#38;Tensor>,\n    precond: Option<&#38;dyn LinearOperator>,\n    exec: &ExecutionContext): Result<(Tensor, u32, f64), LinalgError>
+  }
+
+  ' Row 2: Gate 0 DIP Trait, OOM Workspace Slab & 32B +1 ULP Query (3 types)
+  interface LinearOperator <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, Gate 0 DIP, P5-R2 / D2>> #E0E7FF;line:4F46E5 {
+    +shape(&self): (usize, usize)
+    +dtype(&self): ScalarDType
+    +device(&self): DeviceHandle
+    +is_symmetric(&self): bool  [default false]
+    +is_hermitian(&self): bool  [default self.is_symmetric()]
+    +is_positive_definite(&self): bool  [default false]
+    +matvec(&self, x: &Tensor, exec: &ExecutionContext): Result<Tensor, TensorError>
+    +rmatvec(&self, y: &Tensor, exec: &ExecutionContext): Result<Tensor, TensorError>
+    +matmat(&self, x: &Tensor, exec: &ExecutionContext): Result<Tensor, TensorError>  [default -> matvec]
+    +rmatmat(&self, y: &Tensor, exec: &ExecutionContext): Result<Tensor, TensorError>  [default -> rmatvec]
+  }
+
+  class LinalgWorkspaceSlab <<rust, struct, Send + Sync, impl 086::OomRecoveryHook prio 24, P5-R8 / D5>> #D1FAE5;line:059669 {
+    -device: DeviceHandle
+    -default_slab_bytes: usize  [64 MiB default]
+    -max_slab_bytes: usize  [clamped by ExecutionContext::max_workspace_mib]
+    -slots: RwLock<HashMap<StreamId, Mutex<Option<BufferHandle>>>>
+    -high_water_bytes: AtomicU64
+    -reclaim_count: AtomicU64
+    --
+    +{static} DEFAULT_SLAB_BYTES: usize = 64 MiB
+    +{static} new(device: DeviceHandle, default_slab_bytes: usize, max_slab_bytes: usize): Self
+    +with_bound_slab<A, F, R>(&self, stream: &dyn ExecutionStream,\n    query: &LapackWorkspaceQuery, exec: &ExecutionContext,\n    alloc_fn: A, f: F): Result<R, LinalgError>
+    +evict_stream(&self, stream_id: StreamId): u64
+    +trim_unused(&self, target_bytes: u64): u64
+    +high_water_bytes(&self): u64
+    +name(&self): &'static str  ["linalg_workspace_slab"]
+    +priority(&self): u8  [24 — 086::OomRecoveryHook]
+    +try_reclaim(&self, device: DeviceHandle, target_bytes: u64): u64
+  }
+
+  class LapackWorkspaceQuery <<rust, value, repr(C), Copy, EXACT 32B, align(8), ge 2^24 +1 ULP, P5-R9 / D6>> #DBEAFE;line:2563EB {
+    +raw_f32_bits: u32  [0..4: IEEE-754 f32 bits; 0 if native 64b]
+    +elem_bytes: u16  [4..6: 4 F32 | 8 F64/C64 | 16 C128]
+    +flags: u16  [6..8: FLAG_* bitmask]
+    +guarded_elems: u64  [8..16: safe count ge exact LAPACK need]
+    +guarded_bytes: u64  [16..24: 256B-aligned workspace bytes]
+    +host_aux_bytes: u64  [24..32: cusolverDnX* host aux bytes]
+    --
+    +{static} F32_EXACT_INT_LIMIT: u64 = 16_777_216 (2^24)
+    +{static} F64_EXACT_INT_LIMIT: u64 = 2^53 | +{static} WORKSPACE_ALIGN_BYTES: u64 = 256
+    +{static} FLAG_APPLIED_NEXT_UP_ULP(1) | FLAG_EXCEEDED_F32_EXACT_INT(2)
+    +{static} FLAG_IS_HOST_QUERY(4) | FLAG_IS_DEVICE_QUERY(8)
+    +{static} from_lapack_f32_query(raw_work: f32, elem_bytes: u16): Result<Self, LinalgError>
+    +{static} from_lapack_f64_query(raw_work: f64, elem_bytes: u16): Result<Self, LinalgError>
+    +{static} from_device_bytes(dev_bytes: u64, host_aux_bytes: u64,\n    elem_bytes: u16): Result<Self, LinalgError>
+    +const applied_ulp_guard(self): bool
+    +const total_device_bytes(self): u64
+  }
+
+  ' Row 3: Structured Batched Decomposition Outputs (4 compact types)
+  class SvdResult <<rust, struct, Clone, Batched SVD Output>> #DBEAFE;line:2563EB {
+    +u: Option<Tensor>  [shape ...B, M, K or M, M]
+    +s: Tensor  [shape ...B, K; real_component_dtype]
+    +vh: Option<Tensor>  [shape ...B, K, N or N, N]
+    +info: AsyncLinalgInfo
+    --
+    +rank_k(&self): i64
+    +has_uv(&self): bool
+    +check_info_sync(&self, device: &dyn HardwareDevice): Result<(), LinalgError>
+  }
+
+  class QrResult <<rust, struct, Clone, Batched QR Output>> #DBEAFE;line:2563EB {
+    +q: Option<Tensor>  [shape ...B, M, K or M, M]
+    +r: Tensor  [shape ...B, K, N or M, N]
+    +info: AsyncLinalgInfo
+    --
+    +is_complete(&self): bool
+    +check_info_sync(&self, device: &dyn HardwareDevice): Result<(), LinalgError>
+  }
+
+  class EighResult <<rust, struct, Clone, Batched Symmetric/Hermitian Eigen>> #DBEAFE;line:2563EB {
+    +eigenvalues: Tensor  [shape ...B, N; ascending real]
+    +eigenvectors: Option<Tensor>  [shape ...B, N, N]
+    +info: AsyncLinalgInfo
+    --
+    +has_vectors(&self): bool
+    +check_info_sync(&self, device: &dyn HardwareDevice): Result<(), LinalgError>
+  }
+
+  class LuCholeskyResult <<rust, struct, Clone, Unified LU / Cholesky Output>> #DBEAFE;line:2563EB {
+    +factors: Tensor  [packed LU or L / U]
+    +pivots: Option<Tensor>  [Some I32 for LU; None Cholesky]
+    +upper: bool
+    +kind: ExactDecompOpKind  [Lu | Cholesky]
+    +info: AsyncLinalgInfo
+    --
+    +const is_lu(&self): bool | +const is_cholesky(&self): bool
+    +unpack_lu(&self, exec: &ExecutionContext): Result<(Tensor, Tensor, Tensor), LinalgError>
+    +check_info_sync(&self, device: &dyn HardwareDevice): Result<(), LinalgError>
+  }
+
+  ' Row 4: Zero-Stall Async Info, Unified Error & Formal Proofs (2 types + note)
+  class AsyncLinalgInfo <<rust, struct, Clone, 0-Stall Device I32 + 24B HalEventToken>> #DBEAFE;line:2563EB {
+    -info_tensor: Tensor  [Dense I32; shape ...batch or 1]
+    -ready_token: HalEventToken  [051, 24B Copy; 0.0 ms stall]
+    -op_kind: ExactDecompOpKind  [016, 1B]
+    -is_host_resident: bool
+    --
+    +{static} from_device_tensor(info_tensor: Tensor, ready_token: HalEventToken,\n    op_kind: ExactDecompOpKind): Result<Self, LinalgError>
+    +{static} from_host_tensor(info_tensor: Tensor,\n    op_kind: ExactDecompOpKind): Result<Self, LinalgError>
+    +as_tensor(&self): &Tensor
+    +const ready_token(&self): HalEventToken
+    +const op_kind(&self): ExactDecompOpKind
+    +const is_host_resident(&self): bool
+    +batch_count(&self): u64
+    +try_read_host_if_ready(&self,\n    device: &dyn HardwareDevice): Result<Option<SmallVec<[i32; 8]>>, LinalgError>
+    +check_sync_on_host(&self,\n    device: &dyn HardwareDevice): Result<(), LinalgError>
+  }
+
+  enum LinalgError <<rust, error, Clone, Eq, Display + Error + Send + Sync + Into TensorError, P5-R2/R4>> #FEE2E2;line:DC2626 {
+    {field} UnsupportedLinalgDType { op: ExactDecompOpKind, actual: StorageFormat }
+    {field} NonSquareMatrix { op: &'static str, rows: i64, cols: i64 }
+    {field} InvalidRank { op: &'static str, min_rank: usize, actual: usize }
+    {field} InvalidNormOrder { ord_bits: u64 }
+    {field} BatchShapeMismatch { lhs: SmallVec<[i64; 4]>, rhs: SmallVec<[i64; 4]> }
+    {field} OperatorShapeMismatch { op_shape: (usize, usize), vec_shape: SmallVec<[i64; 4]>, is_adjoint: bool }
+    {field} OperatorNotSymmetric { solver: &'static str }
+    {field} SingularOrNonSpdMatrix { op: ExactDecompOpKind, batch_index: usize, lapack_info: i32 }
+    {field} InvalidWorkspaceQuery { raw_bits: u64, reason: &'static str }
+    {field} WorkspaceOverflow { elems: u64, elem_bytes: u16 }
+    {field} SolverLibraryUnavailable { device: DeviceHandle, library: &'static str }
+    {field} KrylovDidNotConverge { solver: &'static str, iters: u32, final_residual_bits: u64, tol_bits: u64 }
+    {field} KrylovBreakdown { solver: &'static str, iter: u32, reason: &'static str }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} Blas(BlasError) | Loader(LoaderError) | Schema(OpSchemaError)
+    {field} Dag(DagError) | Hal(HalError) | Tensor(TensorError)
+  }
+
+  note as N_PROOFS
+    **Zero-Stall Async GPU, Inclusive >= 2^24 +1 ULP & OOM Prio 24 Proofs (D2/D5/D6)**
+    • **Zero-Stall GPU LAPACK**: Allocates device ""I32"" ""dev_info"" + records 24B ""HalEventToken""
+      (""blocking_d2h_stall_ms == 0.0"", 0 MAGMA). Host checks only on explicit ""check_sync_on_host()"".
+    • **Inclusive >= 2^24 +1 ULP Proof (D6)**: At L* = 2^24 + 1 = 16,777,217, IEEE-754 RN rounds to
+      16,777,216.0f32 == 2^24 < L*. Triggering ""f32::next_up()"" on inclusive ""ceil(raw_work) >= 2^24""
+      proves L* < next_up(fl(L*)) under ALL 4 IEEE-754 rounding modes (<= 0.000012% overhead).
+      Non-nominal alias: ""pub type LinalgWorkspaceQuery = LapackWorkspaceQuery;"".
+    • **LinearOperator DIP (P5-R2 / D2)**: 0 associated types (0 E0191 / 0 E0038), returns leaf
+      ""Result<Tensor, TensorError>"" + default 2D ""matmat""/""rmatmat"" forwarding (0 LinalgError cycle).
+    • **OOM Priority Ladder (P5-R8 / D5)**: ""080::ProgramCache (16)"" -> ""101::LinalgWorkspaceSlab (24)""
+      -> ""105::SpectralPlanCache (32)"" -> ""087::HostTieredStore (64)"".
+    • **RFC 1857 Drop Safety (D6)**: ""_solver_libs"" is strictly LAST so handles destroy before dlclose.
+  end note
+}
+
+' External Contracts (Strictly 3 Direct Crate Deps — P5-R1 / GATE-01 / GATE-03)
+class "Upstream Imports (3 Direct Crate Deps: synop-dtype, synop-opschema, synop-compute · P5-R1)\n001::ScalarDType | StorageFormat | 011..016::DeviceHandle | ExecutionContext | ExecutionMode\n    ExactDecompOpKind | DecompAttrs | OpSchemaError\n073::GraphProcessor | DagError | 081::BufferHandle (record_stream_use) | 086::OomRecoveryHook (impl prio 24)\nsynop_compute::hal::{040::DynamicLib, 040::DriverProbeSpec, 040::LoaderError, 042::ForkEpochStamp,\n    043::CpuDevice, 051::HalEventToken (24B), 051::StreamId, 051::HalError,\n    052::HardwareDevice, 052::ExecutionStream, 053::EventFlags, 054::DeviceRegistry}\n092::Tensor (flags, dtype, buffer_handle, lazy_edge, raw_va) | TensorError | 099::DenseBlasOps | BlasError" as EXT_UP <<external, upstream (3 crate deps + 092/099)>> #F8FAFC;line:64748B
+
+class "Downstream DIP & Result Consumers (0 Upward Imports from 101 — Gate 0 §2.2 #1)\n102::RandomizedSpectralEngine & GraphLaplacianOp (impl LinearOperator; consumes Svd/Qr/EighResult + AsyncLinalgInfo)\nL3a 129::ImplicitAndOdeAdjoint (DEQ IFT GMRES VJP via &dyn LinearOperator + KrylovIterativeSolver)\nL3b 151::JacobianSpectrumProbe (JVP) | HessianSharpnessProbe (HVP) | FisherApproximationProbe (Hutch++)" as EXT_DOWN <<external, downstream DIP consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships (stacked left slab/query beside tall ExactDecompositionEngine -> 0 top arc!)
+ExactDecompositionEngine *-left- LinalgWorkspaceSlab : "work_slabs\nArc per device"
+ExactDecompositionEngine .left.> LapackWorkspaceQuery : "queries &\n+1 ULP guards"
+ExactDecompositionEngine ..> LuCholeskyResult : "lu / cholesky"
+ExactDecompositionEngine ..> EighResult : "eigh / eigvalsh"
+ExactDecompositionEngine ..> QrResult : "qr"
+ExactDecompositionEngine ..> SvdResult : "svd"
+ExactDecompositionEngine ..> AsyncLinalgInfo : "solve / inv /\npinv / slogdet"
+ExactDecompositionEngine ..> LinalgError : "Err"
+
+LinalgWorkspaceSlab ..> LapackWorkspaceQuery : "sizes slab"
+LinalgWorkspaceSlab ..> LinalgError : "Err"
+LapackWorkspaceQuery ..> LinalgError : "Err"
+
+LuCholeskyResult *--> AsyncLinalgInfo : "info"
+EighResult *--> AsyncLinalgInfo : "info"
+QrResult *--> AsyncLinalgInfo : "info"
+SvdResult *--> AsyncLinalgInfo : "info"
+AsyncLinalgInfo .left.> LinalgError : "check_sync_on_host"
+
+KrylovIterativeSolver ..> LinearOperator : "matrix-free\n&dyn LinearOperator"
+KrylovIterativeSolver .left.> LinalgError : "Err (maps TensorError)"
+
+AsyncLinalgInfo .. N_PROOFS
+
+' External Relationships (clean vertical drop directly into bottom boxes — 0 crossing!)
+LinalgError ..> EXT_UP : "impl From LinalgError for 092::TensorError\n& 086::OomRecoveryHook + hal::DynamicLib"
+AsyncLinalgInfo ..> EXT_UP : "24B HalEventToken &\n092::Tensor (I32)"
+LinearOperator <.. EXT_DOWN : "102 / L3a DEQ / L3b JVP-HVP-Fisher\n(dyn LinearOperator DIP — 0 E0191)"
+SvdResult <.. EXT_DOWN : "102 consumes Svd/Qr/EighResult"
+
+' Balanced Compact Grid Layout Hints (< 2800px wide, < 2600px tall, 0 crossing edges)
+LinalgWorkspaceSlab -[hidden]down-> LapackWorkspaceQuery
+LinalgWorkspaceSlab -[hidden]right-> ExactDecompositionEngine
+LapackWorkspaceQuery -[hidden]right-> ExactDecompositionEngine
+
+ExactDecompositionEngine -[hidden]down-> QrResult
+LapackWorkspaceQuery -[hidden]down-> EighResult
+EighResult -[hidden]right-> QrResult
+QrResult -[hidden]right-> LuCholeskyResult
+LuCholeskyResult -[hidden]right-> SvdResult
+
+EighResult -[hidden]down-> LinalgError
+LinalgError -[hidden]right-> AsyncLinalgInfo
+AsyncLinalgInfo -[hidden]right-> KrylovIterativeSolver
+
+LinalgError -[hidden]down-> N_PROOFS
+N_PROOFS -[hidden]right-> LinearOperator
+KrylovIterativeSolver -[hidden]down-> LinearOperator
+
+N_PROOFS -[hidden]down-> EXT_UP
+LinearOperator -[hidden]down-> EXT_DOWN
+EXT_UP -[hidden]right-> EXT_DOWN
+
+legend bottom
+  **Class 101 Invariants (crates/synop-tensor/src/linalg/exact.rs — 11 Concrete Types · Reconciled SSOT P5-R1 / P5-R2 / P5-R4 / P5-R5 / P5-R8 / P5-R9)**
+  • **Gate 0 LinearOperator DIP (P5-R2 / D2)**: 0 associated types / 0 generic methods (0 E0191 / 0 E0038), shape() -> (usize, usize), matvec/rmatvec -> Result<Tensor, TensorError> + default 2D matmat/rmatmat forwarding; unified error taxonomy is LinalgError with local impl From<LinalgError> for 092::TensorError (P5-R4).
+  • **Zero-Stall Async GPU & +1 ULP Workspace Guard (P5-R8 / P5-R9 / D5 / D6)**: AsyncLinalgInfo packs device I32 tensor + 24B HalEventToken (0.0 ms blocking D2H); LapackWorkspaceQuery(32B repr(C), alias LinalgWorkspaceQuery) applies f32::next_up() inclusively at ceil(raw_work) >= 2^24; LinalgWorkspaceSlab implements 086::OomRecoveryHook at priority = 24.
+  • **Dynamic Solver Isolation (P5-R1 / GATE-03 / RFC 1857)**: Loads libcusolver/librocsolver lazily via synop_compute::hal::pal::DynamicLib (0 static cuSOLVER/rocSOLVER/MAGMA links) with _solver_libs strictly LAST in ExactDecompositionEngine.
+endlegend
+
+@enduml

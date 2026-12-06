@@ -1,0 +1,191 @@
+@startuml SynOP_Class_095_Tensor_View_Broadcast_And_Layout
+title SynOP Class 095 — crates/synop-tensor/src/view.rs (O(1) Zero-Copy Views, G1-Q1 QuantViewGuard, NC11/SDPA ContiguousGuard & GQA Broadcast)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/view.rs (8 Concrete Types · Pure O(1) ZST Engine · G1-Q1 Block Guard · NC11 & SDPA 0-to-i64::MAX)" #EFF6FF;line:1D4ED8 {
+
+  class ViewEngine <<rust, service, ZST, Copy + Default, Pure O(1) Metadata View Engine>> #CCFBF1;line:0D9488 {
+    +{static} view(tensor: &Tensor, new_shape: &[i64]): Result<Tensor, ViewError>
+    +{static} reshape(tensor: &Tensor, new_shape: &[i64]): Result<ViewTransformPlan, ViewError>
+    +{static} transpose(tensor: &Tensor, dim0: i32, dim1: i32): Result<Tensor, ViewError>
+    +{static} permute(tensor: &Tensor, order: &[usize]): Result<Tensor, ViewError>
+    +{static} slice(tensor: &Tensor, indices: &[SliceIndex],\n    quant_policy: SliceFallbackPolicy): Result<ViewTransformPlan, ViewError>
+    +{static} narrow(tensor: &Tensor, dim: i32, start: i64, length: i64,\n    quant_policy: SliceFallbackPolicy): Result<ViewTransformPlan, ViewError>
+    +{static} squeeze(tensor: &Tensor, dim: Option<i32>): Result<Tensor, ViewError>
+    +{static} unsqueeze(tensor: &Tensor, dim: i32): Result<Tensor, ViewError>
+    +{static} expand(tensor: &Tensor, target_shape: &[i64]): Result<Tensor, ViewError>
+    +{static} broadcast_to(tensor: &Tensor, target_shape: &[i64]): Result<Tensor, ViewError>
+    +{static} expand_gqa_kv(tensor: &Tensor, num_q_heads: i64,\n    num_kv_heads: i64): Result<Tensor, ViewError>
+    +{static} as_strided(tensor: &Tensor, size: &[i64], stride: &[i64],\n    storage_offset: i64): Result<Tensor, ViewError>  [u128 OOB check]
+    +{static} conj(tensor: &Tensor): Tensor  [O(1) bit 4 CONJUGATE; 0B HBM]
+    +{static} neg_view(tensor: &Tensor): Result<Tensor, ViewError>  [O(1) bit 5 NEGATED]
+  }
+
+  class QuantViewGuard <<rust, service, ZST, Copy + Default, Frozen Decision G1-Q1>> #CCFBF1;line:0D9488 {
+    +{static} validate_inner_slice(meta: &TensorMeta, inner_offset: u64,\n    inner_len: u64, step: i64, policy: SliceFallbackPolicy): Result<SliceAlignmentVerdict, ViewError>
+    +{static} validate_outer_slice(meta: &TensorMeta,\n    outer_elem_offset: u64): Result<u64, ViewError>
+    +{static} validate_permute(meta: &TensorMeta,\n    order: &[usize]): Result<(), ViewError>  [order[rank-1] == rank-1]
+    +{static} validate_reshape(meta: &TensorMeta,\n    new_shape: &[i64]): Result<(), ViewError>  [last % block_elems == 0]
+    +{static} validate_broadcast(meta: &TensorMeta,\n    expanded_axis: usize): Result<(), ViewError>
+    +{static} recompute_quant_layout(old: &QuantLayoutDescriptor,\n    new_shape: &InlineShapeStrides, new_block_offset: u64): Result<QuantLayoutDescriptor, ViewError>
+  }
+
+  class ContiguousGuard <<rust, value, Copy + Clone + Eq, NC11 + SDPA 0-to-i64::MAX>> #DBEAFE;line:2563EB {
+    +preserve_nc11_perm: bool  [default true: 4D NHWC NC11]
+    +respect_quant_boundaries: bool  [default true: G1-Q1]
+    +allow_size1_drop: bool  [false on NC11 / exclude_dim]
+    +{static} DEFAULT: Self
+    --
+    +{static} symmetric_stride_sort_key(size: i64, stride: i64): i64  [0/size-1 -> i64::MAX]
+    +{static} classify_flags(shape_strides: &InlineShapeStrides,\n    format: StorageFormat, preserve_bits: LayoutFlags): LayoutFlags
+    +{static} is_non_overlapping_dense(shape_strides: &InlineShapeStrides): bool
+    +collapse_dims(&self, meta: &TensorMeta,\n    exclude_dim: Option<usize>): Result<(InlineShapeStrides, Option<usize>), ViewError>
+    +{static} try_compute_view_strides(meta: &TensorMeta,\n    target_shape: &[i64]): Result<Option<InlineShapeStrides>, ViewError>
+    +{static} is_sdpa_gqa_compatible(meta: &TensorMeta): bool
+    +{static} require_contiguous(tensor: &Tensor): Result<(), ViewError>
+    +{static} require_plain_view(tensor: &Tensor): Result<(), ViewError>
+  }
+
+  class BroadcastSpec <<rust, struct, Clone + Eq, NumPy + GQA 0-Copy>> #DBEAFE;line:2563EB {
+    +target_shape: InlineShapeStrides  [092 88B]
+    +broadcast_axis_mask: u64  [bit d==1 iff dim 1 expanded]
+    +expansion_factor: Option<u64>  [checked H_q / H_kv]
+    +is_gqa_head_broadcast: bool  [0-copy (B,H_kv,1,S,D)->G]
+    --
+    +{static} compute_pair(lhs: &TensorMeta, rhs: &TensorMeta): Result<Self, ViewError>
+    +{static} compute_expand(src: &TensorMeta, target: &[i64]): Result<Self, ViewError>
+    +{static} compute_gqa_kv_expand(kv_meta: &TensorMeta,\n    num_q_heads: i64, num_kv_heads: i64): Result<Self, ViewError>
+    +apply_to_meta(&self, src: &TensorMeta): Result<TensorMeta, ViewError>
+  }
+
+  class SliceRange <<rust, value, repr(C), Copy, EXACT 32B, align(8)>> #DBEAFE;line:2563EB {
+    +start: i64  [0..8: default 0 if !has_start]
+    +end: i64  [8..16: default dim if !has_end]
+    +step: i64  [16..24: strictly >= 1; no neg-stride flips]
+    +has_start: bool  [24..25] | +has_end: bool  [25..26]
+    -_pad: [u8; 6]  [26..32: zeroed]
+    --
+    +{static} full(): Self | range(start: i64, end: i64): Self
+    +{static} with_step(start: Option<i64>, end: Option<i64>, step: i64): Result<Self, ViewError>
+    +{static} narrow(start: i64, length: i64): Result<Self, ViewError>
+    +normalize_for_dim(&self, dim_size: i64): Result<(i64, i64, i64), ViewError>
+    +to_opschema_spec(&self, dim_size: i64): Result<SliceRangeSpec, ViewError>
+  }
+
+  enum SliceIndex <<rust, enum, Copy + Clone + Eq + Hash>> #EDE9FE;line:7C3AED {
+    Full
+    {field} At(i64)
+    {field} Range(SliceRange)
+    NewAxis
+    Ellipsis
+    --
+    +{static} resolve_rank(indices: &[Self], input_rank: u8): Result<(u8, Option<usize>), ViewError>
+  }
+
+  enum ViewTransformPlan <<rust, enum, Clone, Zero Silent Copy / Dequant OOM>> #EDE9FE;line:7C3AED {
+    {field} ZeroCopy(Tensor)  [O(1) BufferHandle share; 0B HBM]
+    {field} RequiresContiguousCopy { source: Tensor, target_meta: TensorMeta, reason: &'static str }
+    {field} RequiresLazyDequant { source: Tensor, verdict: SliceAlignmentVerdict,\n    target_shape: InlineShapeStrides, target_dtype: ScalarDType }
+    --
+    +into_zero_copy(self): Result<Tensor, ViewError>
+    +is_zero_copy(&self): bool
+    +requires_dequant(&self): bool
+  }
+
+  enum ViewError <<rust, error, Display + Error + Send + Sync, Into TensorError (P5-R4)>> #FEE2E2;line:DC2626 {
+    {field} Tensor(TensorError) | Geometry(GeometryError)
+    {field} QuantSpec(QuantSpecError) | Schema(OpSchemaError)
+    {field} InvalidAxis { axis: i32, rank: u8 } | DuplicateAxis { axis: usize }
+    {field} InvalidPermutation { rank: u8, reason: &'static str }
+    {field} MultipleInferredDims { count: usize } | MultipleEllipsis
+    {field} NumelMismatch { src_numel: u64, target_numel: u64 }
+    {field} IncompatibleViewStrides { reason: &'static str }
+    {field} BroadcastIncompatible { axis: usize, lhs: i64, rhs: i64 }
+    {field} GqaHeadDivisibilityMismatch { num_q_heads: i64, num_kv_heads: i64 }
+    {field} InvalidSliceStep { step: i64 } | TooManyIndices { indices: usize, rank: u8 }
+    {field} IndexOutOfBounds { axis: usize, index: i64, dim: i64 }
+    {field} AsStridedOutOfBounds { min_byte_offset: i128, max_byte_end: i128, capacity_bytes: u64 }
+    {field} UnalignedQuantSlice { inner_offset: u64, inner_len: u64, block_elements: u32 }
+    {field} QuantViewForbidden { op: &'static str, scheme: QuantScheme, reason: &'static str }
+    {field} NegViewUnsupportedFormat { format: StorageFormat }
+    {field} ContiguousRequired { actual_flags: LayoutFlags }
+    {field} PlainViewRequired { actual_flags: LayoutFlags }
+  }
+
+  note bottom of SliceRange
+    **G1-Q1 & SDPA / NC11 Safety Summary**
+    • **G1-Q1 (Zero Silent Dequant OOM)**: Unaligned BlockQuantized / PackedSubByte inner
+      slices deterministically fail with ""UnalignedQuantSlice"" under default
+      ""SliceFallbackPolicy::RequireZeroCopy""; ""ExplicitLazyDequant"" bounds dequantization
+      strictly to minimal covering blocks via ""ViewTransformPlan::RequiresLazyDequant"".
+    • **SDPA 0 -> i64::MAX**: ""symmetric_stride_sort_key"" maps zero-stride / size-1 dims to
+      ""i64::MAX"" so GQA broadcast dims never reorder ahead of dense physical SDPA axes.
+  end note
+}
+
+class "092::core (Intra-Crate Leaf SSOT)\nTensor (8B) | TensorMeta (120B)\nInlineShapeStrides (88B) | LayoutFlags (1B)\nQuantLayoutDescriptor | TensorError" as EXT_092 <<external, 092::core>> #F8FAFC;line:64748B
+class "synop-dtype (001/006) & synop-opschema (010/019)\n001::{StorageFormat, ScalarDType} | 010::OpSchemaError\n006::{QuantScheme, SliceFallbackPolicy,\n  SliceAlignmentVerdict, BlockAlignmentGuard,\n  QuantSpecError}\n019::{SliceRangeSpec (32B), SliceAttrs,\n  PermuteAttrs, ViewOpKind}" as EXT_P1 <<external, synop-dtype + opschema>> #F8FAFC;line:64748B
+class "synop-compute (#3: 076::graph::geometry)\n076::{SliceAlgebra, DimCollapsePass,\n  BroadcastAligner, StridedAxis, GeometryError}\n[Cold lowering bridge ONLY;\n 0B SymDim inside L2 TensorMeta]" as EXT_076 <<external, 076::geometry>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ViewEngine ..> QuantViewGuard : "enforces G1-Q1"
+ViewEngine ..> ContiguousGuard : "classifies flags /\nview strides"
+ViewEngine ..> BroadcastSpec : "expand / broadcast_to /\nexpand_gqa_kv"
+ViewEngine ..> SliceIndex : "slice() / narrow()"
+ViewEngine ..> ViewTransformPlan : "reshape() / slice() /\nnarrow()"
+ViewEngine ..> ViewError : "Err(...)"
+SliceIndex *-- SliceRange : "Range(SliceRange)"
+QuantViewGuard ..> ViewError : "UnalignedQuantSlice /\nQuantViewForbidden"
+ContiguousGuard ..> ViewError : "ContiguousRequired /\nPlainViewRequired"
+BroadcastSpec ..> ViewError : "BroadcastIncompatible /\nGqaHeadDivisibilityMismatch"
+
+' Compact 2/3-Column Grid Layout (SliceRange cleanly below SliceIndex; externals strictly below package)
+ViewEngine -[hidden]right-> QuantViewGuard
+
+ViewEngine -[hidden]down-> BroadcastSpec
+BroadcastSpec -[hidden]right-> ContiguousGuard
+ContiguousGuard -[hidden]right-> SliceIndex
+
+BroadcastSpec -[hidden]down-> ViewTransformPlan
+ViewTransformPlan -[hidden]right-> SliceRange
+SliceRange -[hidden]right-> ViewError
+
+' External Relationships (bottom tier strictly below package)
+ViewTransformPlan -[hidden]down-> EXT_092
+SliceRange -[hidden]down-> EXT_P1
+ViewError -[hidden]down-> EXT_076
+EXT_092 -[hidden]right-> EXT_P1
+EXT_P1 -[hidden]right-> EXT_076
+
+ViewTransformPlan o-- EXT_092 : "Tensor / TensorMeta /\nInlineShapeStrides"
+BroadcastSpec *-- EXT_092 : "target_shape"
+QuantViewGuard ..> EXT_P1 : "006::BlockAlignmentGuard\n019::PermuteAttrs"
+SliceRange ..> EXT_P1 : "019::SliceRangeSpec"
+ViewEngine ..> EXT_076 : "cold bridge to 076::SliceAlgebra\nDimCollapsePass / BroadcastAligner"
+ViewError ..> EXT_076 : "wraps GeometryError"
+
+legend bottom
+  **Class 095 Invariants (crates/synop-tensor/src/view.rs — 8 Concrete Types · P5-R1 / P5-R4 / P5-R6 · G1-Q1)**
+  • **Pure O(1) Stateless ZSTs**: ViewEngine and QuantViewGuard carry 0 bytes of mutable state (mirrored by inherent impl Tensor methods in view.rs);
+    conj() and neg_view() toggle LayoutFlags bits 4/5 with 0B HBM traffic.
+  • **G1-Q1 & Explicit ViewTransformPlan**: Unaligned BlockQuantized/PackedSubByte slices and non-mergeable reshapes never silently allocate or dequantize;
+    callers receive explicit ViewTransformPlan::{ZeroCopy, RequiresContiguousCopy, RequiresLazyDequant} or typed ViewError.
+  • **NC11, GQA 0-Copy & u128 Bounds Safety**: ContiguousGuard::collapse_dims(exclude_dim) preserves 4D NHWC NC11 permutation identity and maps
+    0-stride/size-1 dims to i64::MAX for SDPA; BroadcastSpec supports 0-copy GQA KV expansion; as_strided validates exact u128 min/max byte extents.
+endlegend
+
+@enduml

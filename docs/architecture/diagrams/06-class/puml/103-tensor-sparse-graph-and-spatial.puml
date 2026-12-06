@@ -1,0 +1,236 @@
+@startuml SynOP_Class_103_Tensor_Sparse_Graph_And_Spatial
+title SynOP Class 103 — crates/synop-tensor/src/sparse.rs (Dual CSR/CSC 0B-Copy, Fused gSpMM/gSDDMM, 3D Submanifold VoxelRulebook & Hard FP32_COORD Spatial Ops)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/sparse.rs (10 Concrete Types · 1 Fixed repr(C) 64B Layout · P5-R10 VoxelRulebook · Hard FP32_COORD_REQUIRED · 0% METIS INV-5)" #EEF2FF;line:4F46E5 {
+
+  class SparseMatMulOps <<rust, struct, ZST 0B, Copy, gSpMM / gSDDMM / Fused Zero-Edge-HBM>> #CCFBF1;line:0D9488 {
+    .. Zero-Sized Stateless Sparse Graph Ops (0B, 0 TLS) ..
+    --
+    +{static} gspmm_csr(topo: &GraphTopology, src: &Tensor, w: Option<&#38;Tensor>,\n    attrs: &SpMmAttrs, ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} gspmm_csr_with_argmax(topo: &GraphTopology, src: &Tensor, w: Option<&#38;Tensor>,\n    attrs: &SpMmAttrs, ctx: &ExecutionContext): Result<(Tensor, Option<Tensor>), SparseTensorError>
+    +{static} gspmm_backward_csc(topo: &GraphTopology, grad: &Tensor, w: Option<&#38;Tensor>,\n    attrs: &SpMmAttrs, ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} gsddmm_csr(topo: &GraphTopology, lhs: &Tensor, rhs: &Tensor,\n    attrs: &SddmmAttrs, ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} fused_sddmm_gspmm_csr(topo: &GraphTopology, q: &Tensor, k: &Tensor, v: &Tensor,\n    sddmm: &SddmmAttrs, spmm: &SpMmAttrs, ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} spmm_csr(sp: &SparseTensor, rhs: &Tensor, attrs: &SpMmAttrs,\n    ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} sddmm_csr(sp: &SparseTensor, lhs: &Tensor, rhs: &Tensor,\n    attrs: &SddmmAttrs, ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} edge_softmax(topo: &GraphTopology, logits: &Tensor,\n    ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} segment_reduce(vals: &Tensor, off: &Tensor, op: GraphReduceOp,\n    ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} deterministic_scatter_reduce(vals: &Tensor, dst: &Tensor, num_dst: i64,\n    op: GraphReduceOp, ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+  }
+
+  class SpatialIndexOps <<rust, struct, ZST 0B, Copy, Hard FP32_COORD_REQUIRED>> #CCFBF1;line:0D9488 {
+    .. Zero-Sized Stateless Spatial Ops (0B, GATE-07) ..
+    --
+    +{static} verify_fp32_coord_tensor(coords: &Tensor, op: &'static str,\n    arg_idx: u8): Result<ScalarDType, SparseTensorError>  [F32|F64 only]
+    +{static} knn(pts_f32: &Tensor, q_f32: &Tensor, attrs: &KnnAttrs,\n    ctx: &ExecutionContext): Result<SpatialQueryResult, SparseTensorError>
+    +{static} ball_query(pts_f32: &Tensor, q_f32: &Tensor, attrs: &BallQueryAttrs,\n    ctx: &ExecutionContext): Result<SpatialQueryResult, SparseTensorError>
+    +{static} farthest_point_sample(pts_f32: &Tensor, n: u32, metric: DistanceMetric,\n    key: PrngKeyHandle, ctx: &ExecutionContext): Result<SpatialQueryResult, SparseTensorError>
+    +{static} radius_graph(coords_f32: &Tensor, attrs: &BallQueryAttrs, build_csc: bool,\n    ctx: &ExecutionContext): Result<(GraphTopology, SpatialQueryResult), SparseTensorError>
+    +{static} voxel_hash_build(coords_f32: &Tensor, feat: Tensor, attrs: &VoxelHashAttrs,\n    ctx: &ExecutionContext): Result<SparseVoxelGrid, SparseTensorError>
+  }
+
+  class GraphTopology <<rust, container, Clone, Dual CSR/CSC 0B-Copy + Degree Buckets + Halo>> #DCFCE7;line:16A34A {
+    -dual_view: Arc<CsrCscDualView>  [075 192B]
+    -degree_buckets: Arc<DegreeBucketPartition>  [075 128B]
+    -halo: Option<Arc<HaloExchangeIndex>>  [075 128B, 0% METIS]
+    -csr_row_ptr: Tensor | csr_col_idx: Tensor
+    -csc_col_ptr: Option<Tensor> | csc_row_idx: Option<Tensor>
+    -csc_edge_perm: Option<Tensor>  [CSC slot -> CSR weight idx]
+    -bucket_tensors: [Tensor; 3] [tail/med/hub] | halo_tensors: Option<[Tensor; 3]>
+    -device: DeviceHandle
+    --
+    +{static} from_dual_csr_csc(dst, src, csr_p, csr_i, csc_p, csc_i,\n    perm, sym, ctx): Result<Self, SparseTensorError>
+    +{static} from_csr_build_dual(dst, src, csr_p, csr_i, sym, ctx): Result<Self, SparseTensorError>
+    +with_halo_index(self, halo: HaloExchangeIndex, t: [Tensor; 3]): Result<Self, SparseTensorError>
+    +dual_view(&self): &CsrCscDualView | degree_buckets(&self): &DegreeBucketPartition
+    +halo_index(&self): Option<&#38;HaloExchangeIndex>
+    +transpose_view_zero_copy(&self): Result<Self, SparseTensorError>  [O(1) 0B]
+    +has_deterministic_bwd_csc(&self): bool | topology_fingerprint(&self): u64
+    +num_dst_rows(&self): u32 | num_src_cols(&self): u32 | nnz(&self): u64 | device(&self): DeviceHandle
+    +partition_summary(&self): GraphPartitionSummary | to_layout_descriptor(&self): SparseLayoutDescriptor
+  }
+
+  class SparseTensor <<rust, container, Clone, Wraps 075 Descriptor + RAII Owners>> #E0E7FF;line:4F46E5 {
+    -layout: SparseLayoutDescriptor  [075 88B, 8 variants]
+    -values: Tensor  [nnz x ...tail_dims]
+    -index_storage: SmallVec<[Tensor; 5]>  [RAII 081 strong refs]
+    -logical_shape: SmallVec<[i64; 4]>
+    -format: SparseFormatKind [020 1B] | device: DeviceHandle [8B]
+    --
+    +{static} from_csr(shape, row_ptr, col_idx, vals, sym): Result<Self, SparseTensorError>
+    +{static} from_dual_topology(topo: &GraphTopology, vals: Tensor): Result<Self, SparseTensorError>
+    +{static} from_coo(shape, row_idx, col_idx, vals, coalesced): Result<Self, SparseTensorError>
+    +{static} from_bcsr(shape, mask, idx_t, vals): Result<Self, SparseTensorError>
+    +layout(&self): &SparseLayoutDescriptor | format(&self): SparseFormatKind
+    +logical_shape(&self): &[i64] | values(&self): &Tensor
+    +nnz(&self): u64 | device(&self): DeviceHandle
+    +supports_atomic_free_bwd(&self): bool | transpose_zero_copy(&self): Result<Self, SparseTensorError>
+  }
+
+  class SparseConversionOps <<rust, struct, ZST 0B, Copy, OOM-Guarded Convert>> #CCFBF1;line:0D9488 {
+    .. Zero-Sized Stateless Converter (0B) ..
+    --
+    +{static} to_csr(sp: &SparseTensor, ctx: &ExecutionContext): Result<SparseTensor, SparseTensorError>
+    +{static} to_csc(sp: &SparseTensor, ctx: &ExecutionContext): Result<SparseTensor, SparseTensorError>
+    +{static} to_dual(sp: &SparseTensor, sym: bool, ctx: &ExecutionContext): Result<SparseTensor, SparseTensorError>
+    +{static} to_coo(sp: &SparseTensor, ctx: &ExecutionContext): Result<SparseTensor, SparseTensorError>
+    +{static} coalesce_coo(sp: &SparseTensor, op: GraphReduceOp,\n    ctx: &ExecutionContext): Result<SparseTensor, SparseTensorError>
+    +{static} to_dense(sp: &SparseTensor, max_bytes: u64,\n    ctx: &ExecutionContext): Result<Tensor, SparseTensorError>
+    +{static} from_dense(dense: &Tensor, fmt: SparseFormatKind, zero_tol: f64,\n    ctx: &ExecutionContext): Result<SparseTensor, SparseTensorError>
+  }
+
+  class GraphPartitionSummary <<rust, value, repr(C), EXACT 64B (1xCL), align(8), 0-Pad, Copy, Eq>> #DBEAFE;line:2563EB {
+    +{static} FLAG_HAS_DUAL_CSC (1<<0) | IS_SYMMETRIC (1<<1) | HAS_EDGE_PERM (1<<2)
+    +{static} FLAG_HAS_HALO (1<<3) | HAS_POWER_LAW_HUBS (1<<4)
+    +topology_fingerprint: u64 [@0..8] | nnz: u64 [@8..16]
+    +num_dst_rows: u32 [@16..20] | num_src_cols: u32 [@20..24]
+    +tail_vertex_count: u32 [@24..28] | medium_vertex_count: u32 [@28..32]
+    +hub_vertex_count: u32 [@32..36] | max_observed_degree: u32 [@36..40]
+    +local_core_vertices: u32 [@40..44] | halo_ghost_vertices: u32 [@44..48]
+    +partition_rank: u32 [@48..52] | world_size: u32 [@52..56]
+    +flags: u32 [@56..60] | -_pad: u32 [@60..64]
+    --
+    +avg_degree(&self): f64 | hub_vertex_ratio(&self): f64
+    +halo_overhead_ratio(&self): f64 | supports_atomic_free_bwd(&self): bool
+  }
+
+  class SpatialQueryResult <<rust, result, Clone, FP32/FP64 Guaranteed>> #E0E7FF;line:4F46E5 {
+    +op_kind: SpatialIndexOpKind  [021 1B]
+    +indices: Tensor  [I32|I64 neighbor/sample idx]
+    +distances: Option<Tensor>  [F32|F64 matching coord_dtype]
+    +valid_counts: Option<Tensor> [B x Q I32] | row_ptr: Option<Tensor> [N+1 CSR]
+    +coord_dtype: ScalarDType [guaranteed F32|F64] | ready_token: HalEventToken [24B]
+    +used_prng_key: Option<PrngKeyHandle>  [FPS provenance]
+    --
+    +op_kind(&self): SpatialIndexOpKind | has_distances(&self): bool
+    +into_indices_and_distances(self): (Tensor, Option<Tensor>)
+  }
+
+  class SparseVoxelGrid <<rust, container, Clone, 3D Submanifold Hash Grid, 0B Dense 3D>> #DCFCE7;line:16A34A {
+    -hash_table: Arc<SparseVoxelHashTable>  [075 160B, pow2 >= 2x active]
+    -features: Tensor [N_active x C] | active_coords_i32: Tensor [N_active x 4 I32]
+    -hash_keys_u64: Tensor | hash_vals_i32: Tensor
+    -rulebook: Option<Arc<VoxelRulebook>>  [shared across layers & bwd]
+    -device: DeviceHandle
+    --
+    +{static} build(coords_i32: Tensor, feat: Tensor, attrs: &VoxelHashAttrs,\n    ctx: &ExecutionContext): Result<Self, SparseTensorError>
+    +build_or_reuse_rulebook(&self, attrs: &ImplicitSparseConvAttrs, tag: u8,\n    ctx: &ExecutionContext): Result<Arc<VoxelRulebook>, SparseTensorError>
+    +implicit_sparse_conv_3d(&self, weight: &Tensor, bias: Option<&#38;Tensor>,\n    attrs: &ImplicitSparseConvAttrs, tag: u8, ctx: &ExecutionContext): Result<Self, SparseTensorError>
+    +with_replaced_features(&self, new_feat: Tensor): Result<Self, SparseTensorError>
+    +hash_table(&self): &SparseVoxelHashTable | features(&self): &Tensor | active_coords(&self): &Tensor
+    +active_voxel_count(&self): u32 | occupancy_ratio(&self): f64 | rulebook(&self): Option<&#38;Arc<VoxelRulebook>>
+  }
+
+  enum SparseTensorError <<rust, error, Clone, Display + Error + From to TensorError>> #FEE2E2;line:DC2626 {
+    {field} Layout(SparseLayoutError)
+    {field} Schema(OpSchemaError)
+    {field} Prng(PrngError)
+    {field} Tensor(TensorError)
+    {field} Hal(HalError)
+    {field} Fp32CoordViolation { op: &'static str, arg_index: u8, actual: ScalarDType }
+    {field} MissingDualCscForDeterministicBackward { topology_fingerprint: u64 }
+    {field} UnsupportedSparseFormat { op: &'static str, format: SparseFormatKind }
+    {field} DenseMaterializationLimitExceeded { required_bytes: u64, limit_bytes: u64 }
+    {field} RulebookIncompatible { expected_stride_tag: u8, actual_stride_tag: u8, reason: &'static str }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} FeatureDimMismatch { expected: i64, actual: i64 }
+    --
+    +impl From<SparseTensorError> for 092::TensorError  [SparseFailed, P5-R4]
+  }
+
+  class VoxelRulebook <<rust, container, Clone, 27-Offset Shared Rulebook, P5-R10>> #E0E7FF;line:4F46E5 {
+    -rulebook_id: u32  [matches 075::SparseVoxelHashTable]
+    -kernel_size: [u8; 3] [e.g. (3,3,3) => 27 offsets] | stride: [u8; 3] | dilation: [u8; 3]
+    -stride_tag: u8 | submanifold: bool | active_in: u32 | active_out: u32
+    -rulebook_pairs: Tensor [total_pairs x 2 I32] | offset_counts: Tensor [vol+1 I32]
+    -device: DeviceHandle
+    --
+    +kernel_volume(&self): u32 | is_compatible_with(&self, attrs: &ImplicitSparseConvAttrs, tag: u8): bool
+    +rulebook_id(&self): u32 | stride_tag(&self): u8 | is_submanifold(&self): bool
+    +active_in(&self): u32 | active_out(&self): u32
+    +rulebook_pairs(&self): &Tensor | offset_counts(&self): &Tensor | device(&self): DeviceHandle
+  }
+}
+
+class "075::graph::sparse_layout (L1 Irregular SSOT)\nSparseLayoutDescriptor (88B) | CsrCscDualView (192B)\nDegreeBucketPartition (128B) | BlockSparseMaskBcsr (128B)\nSparseVoxelHashTable (160B) | HaloExchangeIndex (128B, INV-5) | SparseLayoutValidator" as EXT_075 <<external, 075::sparse_layout>> #F8FAFC;line:64748B
+class "092::core & 074::prng & synop_compute::hal (P5-R1 / P5-R4 / P5-R5)\n092::{Tensor (flags/dtype/buffer_handle/raw_va/cow_clone), TensorError::SparseFailed}\n074::{PrngKeyHandle (DOMAIN_SAMPLING=5), PrngError}\nsynop_compute::hal::{HalEventToken (24B), HalError}" as EXT_092_HAL <<external, 092 / 074 / hal>> #F8FAFC;line:64748B
+class "synop-dtype & synop-opschema (001 / 011 / 013 / 020 / 021)\n001::ScalarDType | 011::DeviceHandle | 013::ExecutionContext\n020::{SparseFormatKind, GraphReduceOp, SpMmAttrs, SddmmAttrs, ImplicitSparseConvAttrs}\n021::{SpatialIndexOpKind, DistanceMetric, KnnAttrs, BallQueryAttrs, FpsAttrs, VoxelHashAttrs}" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships
+SparseMatMulOps ..> GraphTopology : "gspmm / fused_sddmm_gspmm\ngspmm_backward_csc (0B)"
+SparseMatMulOps ..> SparseTensor : "spmm_csr / sddmm_csr"
+SpatialIndexOps ..> SpatialQueryResult : "knn / ball_query / fps"
+SpatialIndexOps ..> GraphTopology : "radius_graph()"
+SpatialIndexOps ..> SparseVoxelGrid : "voxel_hash_build()"
+SparseConversionOps .left.> SparseTensor : "to_csr/csc/dual/coo/dense"
+
+SparseTensor .left.> GraphTopology : "from_dual_topology()"
+GraphTopology ..> GraphPartitionSummary : "partition_summary()"
+SparseVoxelGrid o-- VoxelRulebook : "Option<Arc<VoxelRulebook>>"
+
+GraphTopology ..> SparseTensorError : "MissingDualCsc"
+SpatialQueryResult ..> SparseTensorError : "Fp32CoordViolation"
+SparseConversionOps ..> SparseTensorError : "OOM limit"
+
+' External Relationships (clean downward to 3 bottom stubs)
+GraphTopology o-- EXT_075 : "CsrCscDualView(192B)\nDegreeBucketPartition(128B)\nHaloExchangeIndex(128B)"
+SparseTensor *-- EXT_075 : "SparseLayoutDescriptor(88B)"
+SparseVoxelGrid o-- EXT_075 : "SparseVoxelHashTable(160B)"
+
+SparseTensorError ..> EXT_092_HAL : "From -> TensorError::SparseFailed"
+SpatialQueryResult *-- EXT_092_HAL : "HalEventToken + PrngKeyHandle"
+
+VoxelRulebook ..> EXT_SCHEMA : "ImplicitSparseConvAttrs"
+SpatialQueryResult ..> EXT_SCHEMA : "SpatialIndexOpKind"
+
+' Balanced 3-Column x 4-Row Grid Layout Hints
+SparseMatMulOps -[hidden]right-> SpatialIndexOps
+
+SparseMatMulOps -[hidden]down-> GraphTopology
+SparseMatMulOps -[hidden]down-> SparseTensor
+SpatialIndexOps -[hidden]down-> SparseConversionOps
+GraphTopology -[hidden]right-> SparseTensor
+SparseTensor -[hidden]right-> SparseConversionOps
+
+GraphTopology -[hidden]down-> GraphPartitionSummary
+SparseTensor -[hidden]down-> SpatialQueryResult
+SparseConversionOps -[hidden]down-> SparseVoxelGrid
+GraphPartitionSummary -[hidden]right-> SpatialQueryResult
+SpatialQueryResult -[hidden]right-> SparseVoxelGrid
+
+GraphPartitionSummary -[hidden]down-> SparseTensorError
+SpatialQueryResult -[hidden]down-> SparseTensorError
+SparseVoxelGrid -[hidden]down-> VoxelRulebook
+SparseTensorError -[hidden]right-> VoxelRulebook
+
+SparseTensorError -[hidden]down-> EXT_075
+SparseTensorError -[hidden]down-> EXT_092_HAL
+VoxelRulebook -[hidden]down-> EXT_SCHEMA
+EXT_075 -[hidden]right-> EXT_092_HAL
+EXT_092_HAL -[hidden]right-> EXT_SCHEMA
+
+legend bottom
+  **Class 103 Invariants (crates/synop-tensor/src/sparse.rs — 10 Concrete Types · SSOT P5-R1 / P5-R4 / P5-R5 / P5-R10 · ADR-018/019)**
+  • **0B-Copy Dual CSR/CSC & Atomic-Free Backward**: GraphTopology pairs immutable Arc<CsrCscDualView(192B)>, Arc<DegreeBucketPartition(128B)>, and optional
+    Arc<HaloExchangeIndex(128B, 0% METIS INV-5)> with RAII Tensor owners; gspmm_backward_csc runs column-parallel atomic-free bitwise-deterministic CSC reduction
+    (0B metadata copy), while fused_sddmm_gspmm_csr eliminates [|E|, d] edge HBM materialization.
+  • **3D Submanifold Hash Grid & Shared VoxelRulebook (P5-R10)**: SparseVoxelGrid enforces power-of-two >= 2x active hash capacity (0B dense 3D tensor) and shares
+    Arc<VoxelRulebook> (27-offset rulebook_pairs) across same-stride submanifold layers and backward passes with 0B spatial copy.
+  • **Hard FP32_COORD_REQUIRED Precision Gate (GATE-07)**: SpatialIndexOps::{knn, ball_query, farthest_point_sample, radius_graph, voxel_hash_build} strictly accept
+    only F32 | F64 coordinates and reject BF16/F16/FP8/int with hard SparseTensorError::Fp32CoordViolation; FPS consumes 074::PrngKeyHandle (DOMAIN_SAMPLING=5).
+endlegend
+
+@enduml

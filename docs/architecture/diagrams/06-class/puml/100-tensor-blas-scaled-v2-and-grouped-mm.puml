@@ -1,0 +1,225 @@
+@startuml SynOP_Class_100_Tensor_Blas_Scaled_V2_And_Grouped_Mm
+title SynOP Class 100 — crates/synop-tensor/src/blas/scaled.rs (ScaledBlas v2 NVFP4/MXFP8, Weight-Only Fused Quant & Q3 16B MoE GroupedMm)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/blas/scaled.rs (8 Concrete Types · pub use 017::{ScalingType, EpilogueKind} · P5-R1/R3/R4/R5 SSOT)" #ECFDF5;line:059669 {
+
+  ' Row 1: Primary Engine & ZST Pre-Launch Validators (3 types)
+  class ScaledBlasEngine <<rust, struct, Clone, Send + Sync, Resource-Owning Engine, P5-R3/R6>> #D1FAE5;line:059669 {
+    -device_registry: Arc<DeviceRegistry>  [054 via synop_compute::hal -> 056::BlasCapability]
+    -cpu_scaled_runner: Option<Arc<CpuScaledGemmRunner>>  [049 6-mode + FusedDequantPacker]
+    -default_mode: ExecutionMode  [013 Lazy | Eager]
+    --
+    +{static} new(device_registry: Arc<DeviceRegistry>,\n    cpu_scaled_runner: Option<Arc<CpuScaledGemmRunner>>, default_mode: ExecutionMode): Self
+    +scaled_matmul(&self, lhs: &Tensor, rhs: &Tensor, lhs_scales: &[&Tensor],\n    rhs_scales: &[&Tensor], bias: Option<&#38;Tensor>, recipe: &ScalingRecipe,\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<Tensor, ScaledBlasError>
+    +weight_only_matmul(&self, activations: &Tensor, quant_weight: &Tensor,\n    weight_scales: Option<&#38;Tensor>, zero_points: Option<&#38;Tensor>,\n    bias: Option<&#38;Tensor>, epilogue: EpilogueKind, out_dtype: ScalarDType,\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<Tensor, ScaledBlasError>
+    +grouped_mm(&self, lhs: &Tensor, rhs: &Tensor, ragged: &RaggedLayoutMeta,\n    host_offsets_i32: Option<&#38;[i32]>, lhs_scales: Option<&#38;[&Tensor]>,\n    rhs_scales: Option<&#38;[&Tensor]>, recipe: Option<&#38;ScalingRecipe>,\n    ragged_offsets_mode: u8, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, ScaledBlasError>
+    +execute_grouped_mm_plan(&self, plan: &GroupedMmPlan, lhs: &Tensor, rhs: &Tensor,\n    lhs_scales: Option<&#38;[&Tensor]>, rhs_scales: Option<&#38;[&Tensor]>,\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<Tensor, ScaledBlasError>
+    +query_workspace(&self, device: DeviceHandle, m: usize, n: usize, k: usize,\n    lhs_fmt: StorageFormat, rhs_fmt: StorageFormat, out_dtype: ScalarDType,\n    exec: &ExecutionContext): Result<BlasWorkspaceSpec, ScaledBlasError>
+  }
+
+  class ScaledMatMulValidator <<rust, struct, ZST 0B, Copy, Default, Hard Alignment & HW Gate>> #E2E8F0;line:475569 {
+    --
+    +{static} validate_recipe(recipe: &ScalingRecipe): Result<ScaledMatMulAttrs, ScaledBlasError>
+    +{static} validate_operands(lhs: &Tensor, rhs: &Tensor, lhs_scales: &[&Tensor],\n    rhs_scales: &[&Tensor], bias: Option<&#38;Tensor>,\n    recipe: &ScalingRecipe): Result<(usize, usize, usize, ScaledMatMulAttrs), ScaledBlasError>
+    +{static} validate_pointer_alignment(tensor: &Tensor,\n    required_align_bytes: usize, role: &'static str): Result<(), ScaledBlasError>
+    +{static} validate_hw_capability(blas: &dyn BlasCapability,\n    attrs: &ScaledMatMulAttrs, lhs_fmt: StorageFormat, rhs_fmt: StorageFormat,\n    device: DeviceHandle): Result<(), ScaledBlasError>
+  }
+
+  class GroupedMm16BPreValidator <<rust, struct, ZST 0B, Copy, Default, Q3 MoE 16B Gate>> #E2E8F0;line:475569 {
+    +{static} REQUIRED_GROUP_ALIGN_ELEMS: u16 = 16
+    +{static} REQUIRED_PTR_ALIGN_BYTES: usize = 16
+    +{static} REQUIRED_K_ALIGN_ELEMS: u32 = 16
+    --
+    +{static} validate_and_plan(lhs: &Tensor, rhs: &Tensor, ragged: &RaggedLayoutMeta,\n    host_offsets_i32: Option<&#38;[i32]>, lhs_scales: Option<&#38;[&Tensor]>,\n    rhs_scales: Option<&#38;[&Tensor]>, recipe: Option<&#38;ScalingRecipe>,\n    ragged_offsets_mode: u8, mode: ExecutionMode,\n    blas: Option<&#38;dyn BlasCapability>): Result<GroupedMmPlan, ScaledBlasError>
+    +{static} verify_host_offsets_16_aligned(offsets: &[i32],\n    total_tokens: u64, required_multiple: u16): Result<(), ScaledBlasError>
+    +{static} verify_device_offsets_contract(ragged: &RaggedLayoutMeta): Result<(), ScaledBlasError>
+  }
+
+  ' Row 2: Recipe, 16B ScaleSpec & Pre-Validated GroupedMmPlan (3 types)
+  class ScalingRecipe <<rust, struct, Clone, Eq, Hash, 1-Stage or 2-Stage NVFP4/MXFP8>> #DBEAFE;line:2563EB {
+    +lhs: SmallVec<[ScaleSpec; 2]>  [1-stage or 2-stage NVFP4]
+    +rhs: SmallVec<[ScaleSpec; 2]>  [1-stage or 2-stage NVFP4]
+    +accum: ScalarDType  [default F32]
+    +out_dtype: ScalarDType  [BF16 | F16 | F32 | F8E4M3FN]
+    +epilogue: EpilogueKind  [017 re-export, 1B]
+    +swizzle_required: bool  [delegates SwizzleType to L1/L0]
+    +use_fast_accum: bool  [default false => strict F32]
+    +transpose_a: bool | +transpose_b: bool
+    --
+    +{static} fp8_tensor_wise(out_dtype: ScalarDType): Self
+    +{static} fp8_row_wise(out_dtype: ScalarDType): Self
+    +{static} fp8_block_1x128_128x128(out_dtype: ScalarDType): Self
+    +{static} mxfp8_e4m3(out_dtype: ScalarDType): Self
+    +{static} mxfp4_e2m1(out_dtype: ScalarDType): Self
+    +{static} nvfp4_two_level(lhs_global: Option<f32>,\n    rhs_global: Option<f32>, out_dtype: ScalarDType): Self
+    +with_epilogue(self, epilogue: EpilogueKind): Self
+    +with_transposes(self, transpose_a: bool, transpose_b: bool): Self
+    +is_two_level(&self): bool
+    +primary_lhs(&self): Option<ScaleSpec> | +primary_rhs(&self): Option<ScaleSpec>
+    +required_k_alignment(&self): u32
+    +to_scaled_matmul_attrs(&self): Result<ScaledMatMulAttrs, ScaledBlasError>
+    +to_grouped_mm_attrs(&self, ragged_offsets_mode: u8,\n    group_align_elems: u8): Result<GroupedMmAttrs, ScaledBlasError>
+  }
+
+  class ScaleSpec <<rust, value, repr(C), Copy, EXACT 16B, align(4), 0-Pad>> #DBEAFE;line:2563EB {
+    +scaling_type: ScalingType  [0..1: 017 6-var SSOT NonZero]
+    +scale_dtype: ScalarDType  [1..2: F8E4M3FN | F8E8M0FNU | F32 | BF16]
+    +level: u8  [2..3: 0=block/row, 1=global TensorWise]
+    +flags: u8  [3..4: FLAG_* bitmask]
+    +min_ptr_align_bytes: u16  [4..6: 16 FP8/MXFP8 | 128 NVFP4]
+    +_pad: u16  [6..8: zeroed]
+    +host_scalar_bits: u32  [8..12: f32::to_bits global L1 scale]
+    +_reserved: u32  [12..16: zeroed]
+    --
+    +{static} FLAG_SWIZZLED_BY_HAL(1) | FLAG_HOST_SCALAR_GLOBAL(2)
+    +{static} FLAG_RECIPROCAL_SCALE(4) | FLAG_E8M0_POW2_EXPONENT(8)
+    +{static} const tensor_wise_f32(): Self | const tensor_wise_host_f32(scale: f32): Self
+    +{static} const row_wise_f32(): Self | const mxfp_block_1x32_e8m0(): Self
+    +{static} const nvfp4_block_1x16_e4m3(): Self
+    +{static} const block_1x128_f32(): Self | const block_128x128_f32(): Self
+    +const block_shape(self): (u32, u32) | +const required_k_alignment(self): u32
+    +const is_swizzled(self): bool | +host_global_scale(self): Option<f32>
+    +expected_scale_shape(self, rows: u64, cols: u64): Result<(u64, u64), ScaledBlasError>
+  }
+
+  class GroupedMmPlan <<rust, struct, Clone, Eq, Private Q3 Capability Witness>> #DBEAFE;line:2563EB {
+    +attrs: GroupedMmAttrs  [017, 8B repr(C)]
+    +route: QuantMatMulRoute  [8B]
+    +device: DeviceHandle
+    +num_groups: usize
+    +total_tokens: usize  [guaranteed % group_align_multiple == 0]
+    +k: usize  [logical K from 092::QuantLayoutDescriptor, 0 K/2 hack]
+    +n: usize
+    +out_shape: SmallVec<[i64; 4]>
+    +ragged_meta: RaggedLayoutMeta  [075, 96B repr(C)]
+    +recipe: Option<ScalingRecipe>
+    +group_align_multiple: u16  [ge 16 and % 16 == 0]
+    +workspace_spec: Option<BlasWorkspaceSpec>
+    -q3_16b_verified: bool  [PRIVATE: constructible ONLY by PreValidator]
+    --
+    +const num_groups(&self): usize
+    +const total_tokens(&self): usize
+    +const is_scaled(&self): bool
+    +const is_q3_16b_verified(&self): bool
+    +output_shape(&self): &[i64]
+  }
+
+  ' Row 3: 8B Route Enum, Hard Rejection Error & Proof Note (2 types + note)
+  enum QuantMatMulRoute <<rust, enum, repr(u8), Copy, EXACT 8B, align(2), 0 Silent FP32 Variant>> #EDE9FE;line:7C3AED {
+    {field} HardwareScaledBlasV2 { accum: ScalarDType, out: ScalarDType, swizzle_required: bool, two_level: bool } = 0
+    {field} FusedQuantMatMulGraph { scheme: QuantScheme, accum: ScalarDType, out: ScalarDType, epilogue: EpilogueKind } = 1
+    {field} CpuBlisFusedDequant { scheme: Option<QuantScheme>, accum: ScalarDType, out: ScalarDType } = 2
+    {field} LazyScaledBlasGraph { accum: ScalarDType, out: ScalarDType, is_grouped: bool } = 3
+    --
+    +{static} resolve_scaled(lhs_fmt: StorageFormat, rhs_fmt: StorageFormat, recipe: &ScalingRecipe,\n    device: DeviceHandle, mode: ExecutionMode, blas: Option<&#38;dyn BlasCapability>,\n    is_grouped: bool): Result<Self, ScaledBlasError>
+    +{static} resolve_weight_only(act_dtype: ScalarDType, weight_scheme: QuantScheme,\n    out_dtype: ScalarDType, epilogue: EpilogueKind, device: DeviceHandle,\n    mode: ExecutionMode): Result<Self, ScaledBlasError>
+    +const requires_hw_swizzle(self): bool
+    +const is_weight_only_fused(self): bool
+    +const is_cpu_blis(self): bool
+  }
+
+  enum ScaledBlasError <<rust, error, Clone, Eq, Display + Error + Send + Sync + Into TensorError, P5-R4>> #FEE2E2;line:DC2626 {
+    {field} HardUnsupportedScalingOrAlignment { device: DeviceHandle, reason: ServiceFallbackReason, detail: &'static str }
+    {field} InvalidScalingRecipe { reason: &'static str }
+    {field} MisalignedKDimension { k: usize, required_align: u32, scaling: ScalingType }
+    {field} MisalignedPointer { role: &'static str, va: u64, required_align: usize }
+    {field} ScaleTensorMismatch { side: &'static str, level: u8, expected_shape: (u64, u64), actual_shape: SmallVec<[i64; 4]>, expected_dtype: ScalarDType, actual_format: StorageFormat }
+    {field} MissingRequiredScale { side: &'static str, level: u8, scaling: ScalingType }
+    {field} MissingEpilogueBias { epilogue: EpilogueKind }
+    {field} MisalignedGroupedMm { group_index: usize, offset: i64, required_multiple: u16 }
+    {field} UnvalidatedRaggedOffsets { reason: &'static str }
+    {field} UnsupportedWeightOnlyScheme { scheme: QuantScheme, act_dtype: ScalarDType }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} ShapeMismatch { expected: &'static str, lhs: SmallVec<[i64; 4]>, rhs: SmallVec<[i64; 4]> }
+    {field} QuantSpec(QuantSpecError) | SparseLayout(SparseLayoutError) | Schema(OpSchemaError)
+    {field} Blis(BlisError) | Dag(DagError) | Hal(HalError) | Tensor(TensorError)
+  }
+
+  note as N_Q3
+    **R-06-2 Zero Silent FP32 & Q3 16B Capability Proof (P5-R3 / D3)**
+    • **Type-Level Unrepresentability**: ""QuantMatMulRoute"" (8B) has ONLY 4 native/fused
+      variants (0 silent FP32 dequant variant!). ""ServiceFallbackReason::UnsupportedScalingOrAlignment""
+      (""allows_graceful_fallback() == false"") ALWAYS fails with ""HardUnsupportedScalingOrAlignment"".
+    • **Zero 017 Redefinition**: Publicly re-exports ""017::{ScalingType, EpilogueKind}""
+      and ""017::{ScaledMatMulAttrs, GroupedMmAttrs}"" (exact 8 nominal types in 100).
+    • **Dual-Path Scale SSOT (P5-R3 / D3)**: Reads logical (M, K) from ""092::QuantLayoutDescriptor""
+      (0 K/2 hack); accepts explicit ""&[&Tensor]"" dynamic activation scales while honoring
+      ""092::Tensor::scale_storage()"" (""Option<TensorStorageRef>"") for self-contained weights.
+    • **Q3 16B Witness**: ""GroupedMmPlan::q3_16b_verified"" is PRIVATE and constructed ONLY by
+      ""GroupedMm16BPreValidator::validate_and_plan"" (""offsets[e] % 16 == 0"" or device
+      ""FLAG_OFFSETS_VALIDATED"" + 16B ""IrregularBufferRef"" + ""K % max(16, scale_align) == 0""
+      + ""raw_va() % 16/128 == 0"") BEFORE Tensor Core launch.
+  end note
+}
+
+' External Contracts (Strictly 3 Direct Crate Deps — P5-R1 / GATE-01)
+class "Upstream Imports (3 Direct Crate Deps: synop-dtype, synop-opschema, synop-compute · P5-R1)\n001::ScalarDType | StorageFormat | 006::QuantScheme | QuantBlockSpec | BlockAlignmentGuard | QuantSpecError\n017 (pub use re-exported — 0 redef): ScalingType (6-var SSOT) | EpilogueKind | ScaledMatMulAttrs (12B) | GroupedMmAttrs (8B)\n011/013::DeviceHandle | ExecutionContext | ExecutionMode | OpSchemaError\n073::GraphProcessor | DagError | 075::RaggedLayoutMeta (96B) | IrregularBufferRef | SparseLayoutValidator | SparseLayoutError\nsynop_compute::hal::{049::CpuScaledGemmRunner, 049::BlisError, 051::HalError, 054::DeviceRegistry,\n    056::BlasCapability, 056::BlasWorkspaceSpec, 056::ServiceFallbackReason} (re-exported L0 HAL)\n092::Tensor (flags, dtype, quant_layout, scale_storage, buffer_handle, lazy_edge, raw_va) | QuantLayoutDescriptor | TensorError" as EXT_UP <<external, upstream (3 crate deps + 092)>> #F8FAFC;line:64748B
+
+class "Downstream & Peer Consumers (0 Upward Imports from 100 — Acyclic DAG)\n098::ScanSortOps (produces 16-token padded device offsets + FLAG_OFFSETS_VALIDATED for Q3)\nL3a Quantized / FP8 Delayed-Scaling & MoE GroupedMm Backward (dX / dW)\nL4 WeightBufferBinder, QuantizedLinear & MoE Router Dispatch (Seq 15 & Seq 25)" as EXT_DOWN <<external, downstream consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships (explicit directional hints keep a compact 3-row grid)
+ScaledBlasEngine .right.> ScaledMatMulValidator : "pre-validates\nscaled_matmul"
+ScaledBlasEngine ..> ScalingRecipe : "reads recipe"
+ScaledBlasEngine ..> GroupedMmPlan : "executes verified plan"
+ScaledBlasEngine ..> ScaledBlasError : "Err"
+
+GroupedMm16BPreValidator .left.> ScaledMatMulValidator : "reuses ptr &\nrecipe gates"
+GroupedMm16BPreValidator ..> GroupedMmPlan : "sole constructor\n(q3_16b_verified)"
+GroupedMm16BPreValidator ..> ScaledBlasError : "MisalignedGroupedMm"
+
+ScaledMatMulValidator ..> ScalingRecipe : "validates &\nprojects attrs"
+ScaledMatMulValidator ..> ScaledBlasError : "HardUnsupported /\nMisaligned"
+
+ScalingRecipe *-left- ScaleSpec : "lhs / rhs\n(SmallVec 2)"
+GroupedMmPlan o-left- ScalingRecipe : "Option<recipe>"
+GroupedMmPlan *--> QuantMatMulRoute : "route (8B)"
+
+ScaleSpec ..> ScaledBlasError : "expected_scale_shape"
+QuantMatMulRoute .left.> ScaledBlasError : "Err"
+ScaleSpec .. N_Q3
+
+' External Relationships (cleanly anchored directly below Row 3)
+ScaledBlasError ..> EXT_UP : "impl From ScaledBlasError for 092::TensorError\n& 017/056/075/092 contracts"
+N_Q3 -[hidden]down-> EXT_UP
+QuantMatMulRoute <.. EXT_DOWN : "L3a / L4 / Seq 15 & 25\n(via ScaledBlasEngine)"
+
+' Balanced 3-Row Grid Layout Hints (< 3000px wide, < 2400px tall)
+ScaledBlasEngine -[hidden]right-> ScaledMatMulValidator
+ScaledMatMulValidator -[hidden]right-> GroupedMm16BPreValidator
+
+ScaledBlasEngine -[hidden]down-> ScaleSpec
+ScaleSpec -[hidden]right-> ScalingRecipe
+ScalingRecipe -[hidden]right-> GroupedMmPlan
+
+ScaleSpec -[hidden]down-> N_Q3
+N_Q3 -[hidden]right-> ScaledBlasError
+ScaledBlasError -[hidden]right-> QuantMatMulRoute
+
+ScaledBlasError -[hidden]down-> EXT_UP
+QuantMatMulRoute -[hidden]down-> EXT_DOWN
+EXT_UP -[hidden]right-> EXT_DOWN
+
+legend bottom
+  **Class 100 Invariants (crates/synop-tensor/src/blas/scaled.rs — 8 Concrete Types · Reconciled SSOT P5-R1 / P5-R3 / P5-R4 / P5-R5 / P5-R6)**
+  • **Zero Redefinition & 3-Dep Hygiene (P5-R1 / D1)**: Publicly re-exports 017::{ScalingType, EpilogueKind, ScaledMatMulAttrs, GroupedMmAttrs} with 0 duplicate types; L0 HAL services (DeviceRegistry, CpuScaledGemmRunner, BlasCapability) enter strictly via synop_compute::hal::*.
+  • **Dual-Path Scale SSOT & Canonical Accessors (P5-R3 / P5-R4 / P5-R5)**: Reads logical (M, K) from 092::QuantLayoutDescriptor (0 K/2 hack), supports explicit &[&Tensor] dynamic activation scales alongside 092::Tensor::scale_storage() self-contained weights, uses canonical raw_va()/flags()/dtype()/buffer_handle(), and implements local From<ScaledBlasError> for 092::TensorError.
+  • **Fixed Layouts & Hard Gates**: ScaleSpec == 16B repr(C) align(4); QuantMatMulRoute == 8B align(2) with 0 silent FP32 downgrade variant; GroupedMmPlan enforces Q3 16B alignment via private witness q3_16b_verified before any Tensor Core launch.
+endlegend
+
+@enduml

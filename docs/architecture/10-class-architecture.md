@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **91 / 206 Complete (Parts 1–4 `001`–`091` 100% Complete & Visually Verified · Foundation + Full L0 `synop-hal` + Full L1 `synop-compute` 100% Complete · Next: Part 5 `092`–`105`)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–4 `001`–`091` Complete)** → State/Activity (2)
+> **Status**: **105 / 206 Complete (Parts 1–5 `001`–`105` 100% Complete & Visually Verified · Full Compute Core: Foundation + L0 `synop-hal` + L1 `synop-compute` + L2 `synop-tensor` 100% Complete · Next: Part 6 `106`–`121`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–5 `001`–`105` Complete)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -63,13 +63,13 @@
 | **Part 2** | L0 HAL Part 1 (`synop-hal::{pal, cpu}`) | `037`–`050` | 14 | 131 | ✅ `14/14` 완료 (100%) |
 | **Part 3** | L0 HAL Part 2 (`synop-hal::{core, sync, registry, accel, coll}`) | `051`–`071` | 21 | 200 | ✅ `21/21` 완료 (100%) |
 | **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 192 | ✅ `20/20` 완료 (100%) |
-| **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | 다음 예정 |
-| **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | 대기 |
+| **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | ✅ `14/14` 완료 (100%) |
+| **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | 다음 예정 |
 | **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | 대기 |
 | **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 대기 |
 | **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 대기 |
 | **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`91/206` 완료 (Parts 1–4 100%)** |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`105/206` 완료 (Parts 1–5 100%)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -182,24 +182,24 @@
 | **090** | [`090-compute-mesh-linear-ssa-collectives-and-hybrid-emb`](diagrams/06-class/puml/090-compute-mesh-linear-ssa-collectives-and-hybrid-emb.puml) ([PNG](diagrams/06-class/rendered/090-compute-mesh-linear-ssa-collectives-and-hybrid-emb.png)) | `crates/synop-compute/src/mesh/collective_ssa.rs` | 9 | ✅ 완료 |
 | **091** | [`091-compute-mesh-fsdp-arena-and-multistream-dispatcher`](diagrams/06-class/puml/091-compute-mesh-fsdp-arena-and-multistream-dispatcher.puml) ([PNG](diagrams/06-class/rendered/091-compute-mesh-fsdp-arena-and-multistream-dispatcher.png)) | `crates/synop-compute/src/mesh/stream_arena.rs` | 10 | ✅ 완료 |
 
-### Part 5 — L2 `synop-tensor` (`092`–`105`, 14장)
+### Part 5 — L2 `synop-tensor` (`092`–`105`, 14장 · 129타입 — ✅ 100% Complete)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **092** | `092-tensor-core-handle-and-meta` | `crates/synop-tensor/src/core.rs` | 10 | 예정 |
-| **093** | `093-tensor-exec-eval-transfer-sharding` | `crates/synop-tensor/src/exec.rs` | 8 | 예정 |
-| **094** | `094-tensor-factories-rng-and-host-import` | `crates/synop-tensor/src/factories.rs` | 10 | 예정 |
-| **095** | `095-tensor-view-broadcast-and-layout` | `crates/synop-tensor/src/view.rs` | 8 | 예정 |
-| **096** | `096-tensor-indexing-gather-scatter-split` | `crates/synop-tensor/src/indexing.rs` | 8 | 예정 |
-| **097** | `097-tensor-ops-elementwise-and-quantize` | `crates/synop-tensor/src/ops/elementwise.rs` | 9 | 예정 |
-| **098** | `098-tensor-ops-reduction-and-scansort` | `crates/synop-tensor/src/ops/reduce_scan.rs` | 10 | 예정 |
-| **099** | `099-tensor-blas-dense-and-einsum` | `crates/synop-tensor/src/blas/dense.rs` | 8 | 예정 |
-| **100** | `100-tensor-blas-scaled-v2-and-grouped-mm` | `crates/synop-tensor/src/blas/scaled.rs` | 8 | 예정 |
-| **101** | `101-tensor-linalg-exact-and-iterative` | `crates/synop-tensor/src/linalg/exact.rs` | 11 | 예정 |
-| **102** | `102-tensor-linalg-randomized-spectral` | `crates/synop-tensor/src/linalg/spectral.rs` | 10 | 예정 |
-| **103** | `103-tensor-sparse-graph-and-spatial` | `crates/synop-tensor/src/sparse.rs` | 10 | 예정 |
-| **104** | `104-tensor-equivariant-e3-se3` | `crates/synop-tensor/src/equivariant.rs` | 10 | 예정 |
-| **105** | `105-tensor-spectral-fft-and-plan-cache` | `crates/synop-tensor/src/spectral.rs` | 9 | 예정 |
+| **092** | [`092-tensor-core-handle-and-meta`](diagrams/06-class/puml/092-tensor-core-handle-and-meta.puml) ([PNG](diagrams/06-class/rendered/092-tensor-core-handle-and-meta.png)) | `crates/synop-tensor/src/core.rs` | 10 | ✅ 완료 |
+| **093** | [`093-tensor-exec-eval-transfer-sharding`](diagrams/06-class/puml/093-tensor-exec-eval-transfer-sharding.puml) ([PNG](diagrams/06-class/rendered/093-tensor-exec-eval-transfer-sharding.png)) | `crates/synop-tensor/src/exec.rs` | 8 | ✅ 완료 |
+| **094** | [`094-tensor-factories-rng-and-host-import`](diagrams/06-class/puml/094-tensor-factories-rng-and-host-import.puml) ([PNG](diagrams/06-class/rendered/094-tensor-factories-rng-and-host-import.png)) | `crates/synop-tensor/src/factories.rs` | 10 | ✅ 완료 |
+| **095** | [`095-tensor-view-broadcast-and-layout`](diagrams/06-class/puml/095-tensor-view-broadcast-and-layout.puml) ([PNG](diagrams/06-class/rendered/095-tensor-view-broadcast-and-layout.png)) | `crates/synop-tensor/src/view.rs` | 8 | ✅ 완료 |
+| **096** | [`096-tensor-indexing-gather-scatter-split`](diagrams/06-class/puml/096-tensor-indexing-gather-scatter-split.puml) ([PNG](diagrams/06-class/rendered/096-tensor-indexing-gather-scatter-split.png)) | `crates/synop-tensor/src/indexing.rs` | 8 | ✅ 완료 |
+| **097** | [`097-tensor-ops-elementwise-and-quantize`](diagrams/06-class/puml/097-tensor-ops-elementwise-and-quantize.puml) ([PNG](diagrams/06-class/rendered/097-tensor-ops-elementwise-and-quantize.png)) | `crates/synop-tensor/src/ops/elementwise.rs` | 9 | ✅ 완료 |
+| **098** | [`098-tensor-ops-reduction-and-scansort`](diagrams/06-class/puml/098-tensor-ops-reduction-and-scansort.puml) ([PNG](diagrams/06-class/rendered/098-tensor-ops-reduction-and-scansort.png)) | `crates/synop-tensor/src/ops/reduce_scan.rs` | 10 | ✅ 완료 |
+| **099** | [`099-tensor-blas-dense-and-einsum`](diagrams/06-class/puml/099-tensor-blas-dense-and-einsum.puml) ([PNG](diagrams/06-class/rendered/099-tensor-blas-dense-and-einsum.png)) | `crates/synop-tensor/src/blas/dense.rs` | 8 | ✅ 완료 |
+| **100** | [`100-tensor-blas-scaled-v2-and-grouped-mm`](diagrams/06-class/puml/100-tensor-blas-scaled-v2-and-grouped-mm.puml) ([PNG](diagrams/06-class/rendered/100-tensor-blas-scaled-v2-and-grouped-mm.png)) | `crates/synop-tensor/src/blas/scaled.rs` | 8 | ✅ 완료 |
+| **101** | [`101-tensor-linalg-exact-and-iterative`](diagrams/06-class/puml/101-tensor-linalg-exact-and-iterative.puml) ([PNG](diagrams/06-class/rendered/101-tensor-linalg-exact-and-iterative.png)) | `crates/synop-tensor/src/linalg/exact.rs` | 11 | ✅ 완료 |
+| **102** | [`102-tensor-linalg-randomized-spectral`](diagrams/06-class/puml/102-tensor-linalg-randomized-spectral.puml) ([PNG](diagrams/06-class/rendered/102-tensor-linalg-randomized-spectral.png)) | `crates/synop-tensor/src/linalg/spectral.rs` | 10 | ✅ 완료 |
+| **103** | [`103-tensor-sparse-graph-and-spatial`](diagrams/06-class/puml/103-tensor-sparse-graph-and-spatial.puml) ([PNG](diagrams/06-class/rendered/103-tensor-sparse-graph-and-spatial.png)) | `crates/synop-tensor/src/sparse.rs` | 10 | ✅ 완료 |
+| **104** | [`104-tensor-equivariant-e3-se3`](diagrams/06-class/puml/104-tensor-equivariant-e3-se3.puml) ([PNG](diagrams/06-class/rendered/104-tensor-equivariant-e3-se3.png)) | `crates/synop-tensor/src/equivariant.rs` | 10 | ✅ 완료 |
+| **105** | [`105-tensor-spectral-fft-and-plan-cache`](diagrams/06-class/puml/105-tensor-spectral-fft-and-plan-cache.puml) ([PNG](diagrams/06-class/rendered/105-tensor-spectral-fft-and-plan-cache.png)) | `crates/synop-tensor/src/spectral.rs` | 9 | ✅ 완료 |
 
 ### Part 6 — L3a `synop-nn::{state, module}` (`106`–`121`, 16장)
 
@@ -380,3 +380,17 @@
   - `graph_pool.rs`(`084`) · `symmetric_pool.rs`(`085`) · `staging_stores.rs`(`087`): `081::BufferTable` 단일 라우트 + `055::GraphCaptureGuard`/`GraphPoolGuard<'cap>` 컴파일 타임 LIFO 2× RAII 0B-누수 롤백 `GraphPrivatePoolManager`, OOM 완전 면제(`use_on_oom=false`, `no_split=true`) + 16-채널 `SignalChannelAllocator` `SymmetricSlabPool`, 그리고 `INV-5` 순수 DMA `K=3` `PinnedStagingRing`(`FutexWord` 유휴 0%) + 노드 로컬 3계층 `HostTieredStore`(HBM↔Host↔64b NVMe `MappedFile`, `OomRecoveryHook` prio 64)를 완결하였다.
 - **`crates/synop-compute/src/mesh/` (`088`–`091`, 4장 · 40타입, `CA-08` · `AffineExactlyOnce` · `Cap-K=2`)**:
   - `152B` 무-힙 전단사 `CuteLayout`(비연속 슬라이싱 닫힘) + 단일 축 원자 재구성 `CommRegistry`(`088`), 직교 `Placement::StridedShard(SymDim)` + `20B ShardOrder` + 무상태 Dijkstra `ShardingPropagator`(Case 8/10/11 무음 오염 차단) + L6 읽기 전용 `LocalShapeProjection`(`ChunkBounds`) (`089`), 정적·동적 $\text{use\_count}\equiv 1$ `LinearTokenTracker` + `CollectiveSsaRuntime` + `027` 3계층 `HybridEmbeddingShardingPlan`/`AllToAllSplitSpec`(Q3 16B 정렬) (`090`), 그리고 동결 `CA-08` 7-variant `StreamRole` + `PartitionId` 상위 플래그 SM Carveout 전달 + `64B` `zero_resize=true` `ArenaSlotBinding` + `PrefetchCreditGate(Cap-K=2)` 핑퐁 `FsdpFixedArena` + 동일 스트림 이벤트 소거 `MultiStreamDispatcher`(`091`)를 완결하였다.
+
+### §5.5 Part 5 — L2 `synop-tensor` (`092`–`105`, 14장 · 129타입 — ✅ 100% Complete, Compute Core 100% 완결)
+- **`crates/synop-tensor/src/{core, exec, factories, view}.rs` (`092`–`095`, 4장 · 36타입, `GATE-01/07`, `INV-3`, `synop-compute::hal` 재수출로 3-직접의존 엄수)**:
+  - `core.rs`(`092`, 리프 SSOT): `LayoutFlags(1B, bit4=CONJUGATE, bit5=NEGATED)` · `80B union ShapeStridesStorage` · 정확 `88B #[repr(C)] InlineShapeStrides` · 정확 `120B <= 128B #[repr(C)] TensorMeta`(L3a Autograd/`PathId`/`PyObjectSlot`/`SymDim` **0B**) · 박싱 `QuantLayoutDescriptor`(논리 `(M, K)` + `Option<TensorStorageRef>` 스케일) · `OnceLock<BufferHandle>` 지연 실체화 `TensorInner` · `8B cow_clone` `Tensor` 및 평탄 `TensorError`(`093`–`105` 로컬 `From`)를 고정하였다.
+  - `exec.rs`(`093`) · `factories.rs`(`094`) · `view.rs`(`095`): `TensorExecutor` · `64B EvalReceipt` · `TransferTicket` · 순수 Rust `24B Copy CastPolicy`(비-`repr(C)` `002::RoundingMode` 정합) · `ShardedTensorView` · 0-TLS `!Send+!Sync ExecutionContextGuard`, 25-dtype `HostScalarElement` · 0-전역상태 `StatelessRngFactory` · `EDEL`+64b `MappedFile` `ZeroCopyHostImporter`, 그리고 0-복사 `ViewEngine` · `G1-Q1 BlockAlignmentGuard` `QuantViewGuard` · `ContiguousGuard`(`NC11` · SDPA `0→i64::MAX` · GQA 무복사)를 완결하였다.
+- **`crates/synop-tensor/src/{indexing, ops/elementwise, ops/reduce_scan}.rs` (`096`–`098`, 3장 · 27타입, 0 무음 호스트 동기화, 0 CUB/Thrust)**:
+  - `indexing.rs`(`096`): `IndexSpec` · `DataDepIndexResult`(`073::DataDepShapeGuard` + `EvalBarrierReason::DataDepShape` 강제) · `GatherScatterOps` · 3DGS `DeviceResidentTileBins`를 고정하였다.
+  - `ops/elementwise.rs`(`097`) · `ops/reduce_scan.rs`(`098`): `ElementwiseOps` · `BitPackedOps`(`005` tail_mask 패딩 0-클리어) · `QuantizeOps`(`009::QuantCodecPair` 대칭 스케일) · `ActivationOps`, `128B ReducePlan` · 온라인 FP32 `ReductionOps` · 순수 Rust 0-CUB `ScanSortOps`/`ScanSortResult` · 0-NN 3-모드 `TemporalScanOps`를 완결하였다.
+- **`crates/synop-tensor/src/{blas/dense, blas/scaled, linalg/exact}.rs` (`099`–`101`, 3장 · 27타입, Gate 0 DIP #1 `LinearOperator`, 0 정적 벤더 솔버 링크)**:
+  - `blas/dense.rs`(`099`) · `blas/scaled.rs`(`100`): `DenseBlasEngine`(`056::BlasCapability`) · `u128` 포화 DP `EinsumPathOptimizer` · `40B EinsumContractionStep`, 그리고 `017::ScalingType` 재수출 · 무음 FP32 역양자화 하드 차단 `ScaledBlasEngine` · Q3 16B 정렬 위트니스 `GroupedMm16BPreValidator`를 고정하였다.
+  - `linalg/exact.rs`(`101`): Gate 0 §2.2 #1 `0 E0191` 행렬 비생성 DIP **`LinearOperator`**(`shape() -> (usize, usize)`, `matvec`/`rmatvec -> Result<Tensor, TensorError>`, 2D 기본 `matmat`/`rmatmat` 위임) · 0-스톨 디바이스 `I32` `AsyncLinalgInfo` · `>= 2^24` 포함 `+1 ULP` `LapackWorkspaceQuery(32B)` · `LinalgWorkspaceSlab`(`086::OomRecoveryHook` **prio 24**) · 동적 `cusolverDn`/`rocsolver` `ExactDecompositionEngine`(`_solver_libs` 최후 필드 RFC 1857) · `LinalgError`를 완결하였다.
+- **`crates/synop-tensor/src/{linalg/spectral, sparse, equivariant, spectral}.rs` (`102`–`105`, 4장 · 39타입, `G1-Q3` 독립 L2 과학계산·그래프·등변·스펙트럴)**:
+  - `linalg/spectral.rs`(`102`): `G1-Q3` 0-`synop-nn` `RandomizedSpectralEngine`(HMT SVD · Hutch++ · Lanczos/MP ESD) · `MatrixGeometryMetrics` · `SpectralSketchOp`를 고정하였다.
+  - `sparse.rs`(`103`) · `equivariant.rs`(`104`) · `spectral.rs`(`105`): 0B 중복 이중 CSR/CSC `GraphTopology` · `GraphLaplacianOp`(`impl 101::LinearOperator`) · `VoxelRulebook` · `FP32_COORD_REQUIRED` `SpatialIndexOps`, `2B Irrep`(`Parity: i8`) · `.rodata` `41/729` `SparseCgTable` · 1차+2차 보존력 이중 역전파 `SegmentedTensorProduct` · FP32 `SphericalHarmonicsOp`, 그리고 `48B FftPlanKey` · `SpectralPlanCache`(`086::OomRecoveryHook` **prio 32**, 통합 L1+L2 우선순위 사다리 `16→24→32→64`) · 하드 `F32↔C64`/`F64↔C128` `SpectralFftEngine` · `FnoSpectralOps` · `WirtingerAdjointPlan`을 완결하였다.

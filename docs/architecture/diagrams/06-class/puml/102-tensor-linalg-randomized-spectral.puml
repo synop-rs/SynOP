@@ -1,0 +1,245 @@
+@startuml SynOP_Class_102_Tensor_Linalg_Randomized_Spectral
+title SynOP Class 102 — crates/synop-tensor/src/linalg/spectral.rs (G1-Q3 Randomized Spectral Engine, HMT/Lanczos/Hutch++, GraphLaplacianOp & 0-NN Isolation)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/linalg/spectral.rs (10 Concrete Types · 4 Fixed repr(C) Layouts · G1-Q3 0 synop-nn · P5-R2 101::LinearOperator + 101::LinalgError)" #EEF2FF;line:4F46E5 {
+
+  class RandomizedSpectralEngine <<rust, engine, Clone, Send + Sync, G1-Q3, 0 synop-nn>> #CCFBF1;line:0D9488 {
+    -exact_engine: Arc<ExactDecompositionEngine>  [101 Svd/Qr/EighResult]
+    -rng_planner: StatelessRngPlanner  [074 fork-guarded Philox]
+    -default_sketch_dtype: ScalarDType  [def F32]
+    -max_sketch_bytes: u64  [OOM cap on dense sketch Q]
+    --
+    +{static} new(exact: Arc<ExactDecompositionEngine>, rng: StatelessRngPlanner): Self
+    +with_max_sketch_bytes(self, max_bytes: u64): Self
+    +randomized_svd(&self, op: &dyn LinearOperator, cfg: &RandomizedSvdConfig,\n    ctx: &ExecutionContext): Result<RandomizedSvdResult, SpectralLinalgError>
+    +randomized_svd_tensor(&self, matrix: &Tensor, cfg: &RandomizedSvdConfig,\n    ctx: &ExecutionContext): Result<RandomizedSvdResult, SpectralLinalgError>
+    +lanczos_top_eigenvalues(&self, op: &dyn LinearOperator, cfg: &LanczosConfig,\n    ctx: &ExecutionContext): Result<LanczosResult, SpectralLinalgError>
+    +lanczos_top_singular_values(&self, op: &dyn LinearOperator, cfg: &LanczosConfig,\n    ctx: &ExecutionContext): Result<LanczosResult, SpectralLinalgError>
+    +hutchpp_trace(&self, op: &dyn LinearOperator, cfg: &HutchPpTraceConfig,\n    ctx: &ExecutionContext): Result<(f64, f64), SpectralLinalgError>
+    +spectral_rank_metrics(&self, op: &dyn LinearOperator, cfg: &RandomizedSvdConfig,\n    frob_sq: Option<f64>, ctx: &ExecutionContext): Result<SpectralRankMetrics, SpectralLinalgError>
+    +{static} effective_rank(s: &Tensor, ctx: &ExecutionContext): Result<f64, SpectralLinalgError>
+    +{static} stable_rank(frob_sq: f64, spec_norm: f64): Result<f64, SpectralLinalgError>
+    +subspace_principal_angles(&self, a: &Tensor, b: &Tensor, orth: bool,\n    dirs: bool, ctx: &ExecutionContext): Result<PrincipalAnglesResult, SpectralLinalgError>
+    +pagerank(&self, topo: &Arc<GraphTopology>, w: Option<&#38;Tensor>, alpha: f64,\n    pers: Option<&#38;Tensor>, max_it: u32, tol: f64, ctx: &ExecutionContext): Result<(Tensor, u32, f64), SpectralLinalgError>
+    +spectral_gnn_chebyshev_filter(&self, lap: &GraphLaplacianOp, feat: &Tensor,\n    coeffs: &[Tensor], lmax: Option<f64>, ctx: &ExecutionContext): Result<Tensor, SpectralLinalgError>
+  }
+
+  class GraphLaplacianOp <<rust, operator, Clone, impl 101::LinearOperator, 0B Dense NxN>> #DCFCE7;line:16A34A {
+    +{static} MODE_UNNORMALIZED: u8 = 0  [L = D - A]
+    +{static} MODE_SYMMETRIC_NORM: u8 = 1  [L_sym = I - D^-1/2 A D^-1/2]
+    +{static} MODE_RANDOM_WALK: u8 = 2  [L_rw = I - D^-1 A]
+    +{static} MODE_PAGERANK_TRANSITION: u8 = 3  [P_alpha = alpha A^T D^-1]
+    -topology: Arc<GraphTopology>  [103 immutable dual CSR/CSC]
+    -edge_weights: Option<Tensor> | degree: Tensor [N]
+    -inv_sqrt_degree: Option<Tensor> | inv_degree: Option<Tensor>
+    -compute_dtype: ScalarDType [F32|F64] | mode: u8 | is_symmetric_graph: bool
+    -damping_alpha: f64 | shift_lambda: f64 | scale_factor: f64
+    --
+    +{static} unnormalized(topo, w, dt, ctx): Result<Self, SpectralLinalgError>
+    +{static} symmetric_normalized(topo, w, dt, ctx): Result<Self, SpectralLinalgError>
+    +{static} random_walk(topo, w, dt, ctx): Result<Self, SpectralLinalgError>
+    +{static} pagerank_operator(topo, w, alpha, dt, ctx): Result<Self, SpectralLinalgError>
+    +with_chebyshev_rescale(self, lmax: f64): Result<Self, SpectralLinalgError>
+    +topology(&self): &Arc<GraphTopology> | degree(&self): &Tensor | mode(&self): u8
+    .. impl 101::LinearOperator (P5-R2, 0 E0191) ..
+    +shape(&self): (usize, usize)  [(N, N)]
+    +dtype(&self): ScalarDType | device(&self): DeviceHandle
+    +is_symmetric(&self): bool | is_hermitian(&self): bool | is_positive_definite(&self): bool
+    +matvec(&self, x: &Tensor, ctx: &ExecutionContext): Result<Tensor, TensorError>  [CSR SpMM]
+    +rmatvec(&self, x: &Tensor, ctx: &ExecutionContext): Result<Tensor, TensorError>  [CSC SpMM 0B]
+    +matmat / +rmatmat  [default 2D block forwarding]
+  }
+
+  class RandomizedSvdConfig <<rust, value, repr(C), EXACT 36B, align(4), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +rank_k: u32 [@0..4, k >= 1] | oversample_p: u16 [@4..6, def 8]
+    +power_iters_q: u8 [@6..7, def 2] | compute_uv: bool [@7..8]
+    +sketch_dtype: ScalarDType [@8..9, F32|F64|C64|C128]
+    +reorthogonalize_power_iters: bool [@9..10]
+    +use_subspace_iteration: bool [@10..11] | -_pad: u8 [@11..12]
+    +prng_key: PrngKeyHandle  [@12..36, 24B DOMAIN_SKETCH]
+    --
+    +{static} new(rank_k: u32, key: PrngKeyHandle): Self
+    +with_oversample(self, p: u16): Self | with_power_iters(self, q: u8): Self
+    +with_sketch_dtype(self, dt: ScalarDType): Self | sketch_width(&self): u32
+    +validate(&self, rows: usize, cols: usize): Result<(), SpectralLinalgError>
+    +to_schema_attrs(&self): SpectralLinalgAttrs
+  }
+
+  class LanczosConfig <<rust, value, repr(C), EXACT 44B, align(4), 0-Pad, Copy, Canon Eq+Hash>> #DBEAFE;line:2563EB {
+    +{static} REORTH_NONE = 0 | REORTH_PARTIAL = 1 | REORTH_FULL = 2
+    +top_k: u32 [@0..4] | max_iters: u32 [@4..8]
+    +block_size: u16 [@8..10] | reorth_mode: u8 [@10..11]
+    +compute_vectors: bool [@11..12] | tol: f32 [@12..16, canon bits]
+    +compute_dtype: ScalarDType [@16..17] | linear_memory_mode: bool [@17..18]
+    +estimate_mp_bulk_edge: bool [@18..19] | -_pad: u8 [@19..20]
+    +prng_key: PrngKeyHandle  [@20..44, 24B]
+    --
+    +{static} new(top_k: u32, key: PrngKeyHandle): Self
+    +{static} block_lanczos(top_k, blk, max_it, key): Self
+    +{static} linear_memory_sharpness(top_k, max_it, key): Self
+    +validate(&self, rows: usize, cols: usize, herm: bool): Result<(), SpectralLinalgError>
+    +to_schema_attrs(&self): SpectralLinalgAttrs
+  }
+
+  enum SpectralLinalgError <<rust, error, Clone, Display + Error + From to TensorError>> #FEE2E2;line:DC2626 {
+    {field} InvalidConfig { field: &'static str, reason: &'static str }
+    {field} UnsupportedDType { actual: ScalarDType }
+    {field} NonSquareOperator { rows: usize, cols: usize }
+    {field} NonHermitianOperator { op_name: &'static str }
+    {field} SubspaceRowDimMismatch { lhs_rows: usize, rhs_rows: usize }
+    {field} RankExceedsMatrixDim { requested_rank: u32, max_dim: usize }
+    {field} SketchBudgetExceeded { required_bytes: u64, max_bytes: u64 }
+    {field} ZeroNormVector { stage: &'static str }
+    {field} ConvergenceFailed { iters: u32, max_residual: f64, tol: f64 }
+    {field} Prng(PrngError)
+    {field} Sparse(SparseTensorError)
+    {field} Linalg(LinalgError)  [101::LinalgError, P5-R2]
+    {field} Tensor(TensorError)
+    --
+    +impl From<SpectralLinalgError> for 092::TensorError  [LinalgFailed, P5-R4]
+  }
+
+  class RandomizedSvdResult <<rust, result, Clone, Zero-Stall 101::AsyncLinalgInfo>> #E0E7FF;line:4F46E5 {
+    +u: Option<Tensor> [m x k] | s: Tensor [k, F32|F64]
+    +vh: Option<Tensor> [k x n]
+    +async_info: AsyncLinalgInfo  [101 I32 + 24B HalEventToken]
+    +effective_rank_k: u32 | sketch_width_l: u32
+    +power_iters_executed: u8
+    +used_prng_key: PrngKeyHandle  [replay provenance]
+    --
+    +rank_k(&self): u32 | has_factors(&self): bool
+    +ready_token(&self): HalEventToken
+    +top_singular_value(&self, ctx: &ExecutionContext): Result<f64, SpectralLinalgError>
+    +into_parts(self): (Option<Tensor>, Tensor, Option<Tensor>)
+  }
+
+  class LanczosResult <<rust, result, Clone, Krylov Ritz + MP ESD>> #E0E7FF;line:4F46E5 {
+    +values: Tensor [k Ritz] | vectors: Option<Tensor> [n x k]
+    +left_vectors: Option<Tensor> [m x k SVD]
+    +tridiag_alpha: Tensor | tridiag_beta: Tensor | residual_norms: Tensor [k]
+    +ready_token: HalEventToken  [24B GPU fence]
+    +iters_executed: u32 | converged_count: u32
+    +breakdown_detected: bool | outlier_count_above_bulk: u32
+    +mp_bulk_edge: Option<f64> [MP ESD] | used_prng_key: PrngKeyHandle
+    --
+    +is_fully_converged(&self): bool | ritz_values(&self): &Tensor
+    +spectral_radius(&self, ctx: &ExecutionContext): Result<f64, SpectralLinalgError>
+  }
+
+  class HutchPpTraceConfig <<rust, value, repr(C), EXACT 36B, align(4), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +{static} DIST_RADEMACHER = 0 | DIST_GAUSSIAN = 1 | DIST_COMPLEX_STEINHAUS = 2
+    +num_probes: u32 [@0..4, m >= 3] | sketch_probes: u32 [@4..8, 0 => floor(m/3)]
+    +probe_dist: u8 [@8..9] | compute_dtype: ScalarDType [@9..10]
+    +estimate_std_error: bool [@10..11] | -_pad: u8 [@11..12]
+    +prng_key: PrngKeyHandle  [@12..36, 24B]
+    --
+    +{static} new(num_probes: u32, key: PrngKeyHandle): Self
+    +resolved_split(&self): (u32, u32)  [(sketch_s, hutch_g)]
+    +validate(&self, dim: usize): Result<(), SpectralLinalgError>
+    +to_schema_attrs(&self): SpectralLinalgAttrs
+  }
+
+  class PrincipalAnglesResult <<rust, result, Clone, Bjorck-Golub + sin(theta) Refinement>> #E0E7FF;line:4F46E5 {
+    +angles_rad: Tensor [k in 0..pi/2] | cos_angles: Tensor [k] | sin_angles: Tensor [k]
+    +left_principal_dirs: Option<Tensor> [m x k] | right_principal_dirs: Option<Tensor> [m x k]
+    +grassmann_geodesic_dist: f64 [||theta||_2] | projection_f_dist: f64 [||sin(theta)||_2]
+    +max_angle_rad: f64 | ready_token: HalEventToken [24B]
+    --
+    +max_angle_deg(&self): f64 | subspace_overlap_score(&self): f64 | subspace_dim(&self): usize
+  }
+
+  class SpectralRankMetrics <<rust, value, repr(C), EXACT 64B (1xCL), align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +spectral_norm: f64 [@0..8] | frobenius_norm: f64 [@8..16]
+    +nuclear_norm_lower_bound: f64 [@16..24] | effective_rank: f64 [@24..32, Roy-Vetterli]
+    +stable_rank: f64 [@32..40] | condition_number: f64 [@40..48]
+    +trace_estimate: f64 [@48..56, Hutch++]
+    +captured_energy_ratio: f32 [@56..60] | sampled_rank_k: u32 [@60..64]
+    --
+    +{static} from_singular_values(sv: &[f64], frob_sq: f64): Result<Self, SpectralLinalgError>
+    +effective_rank_ratio(&self, max_rank: u32): f64
+    +is_ill_conditioned(&self, thresh: f64): bool | has_rank_collapse(&self, min_erank: f64): bool
+  }
+}
+
+class "101::linalg::exact (P5-R2 DIP & Structured Outputs)\n101::LinearOperator (0 E0191, shape()->(usize,usize), Result<Tensor,TensorError>)\n101::ExactDecompositionEngine -> SvdResult / QrResult / EighResult (AsyncLinalgInfo)\n101::LinalgError" as EXT_101 <<external, 101::linalg::exact>> #F8FAFC;line:64748B
+class "103::sparse & 092::core (P5-R4 / P5-R5)\n103::{GraphTopology, SparseMatMulOps, SparseTensorError}\n092::{Tensor (flags/dtype/buffer_handle/raw_va), TensorError::LinalgFailed}" as EXT_103_092 <<external, 103 / 092>> #F8FAFC;line:64748B
+class "synop-compute (074 PRNG + hal Re-export, P5-R1) & synop-opschema\n074::{PrngKeyHandle (24B, DOMAIN_SKETCH=4), PrngSplitPath, StatelessRngPlanner}\nsynop_compute::hal::HalEventToken (24B) | 001::ScalarDType | 011::DeviceHandle | 013::ExecutionContext | 016::SpectralLinalgAttrs" as EXT_COMPUTE_SCHEMA <<external, synop-compute / opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships (clean downward flow, zero border arching)
+RandomizedSpectralEngine .right.> GraphLaplacianOp : "ChebNet / PageRank"
+RandomizedSpectralEngine ..> RandomizedSvdConfig : "randomized_svd()"
+RandomizedSpectralEngine ..> LanczosConfig : "lanczos_top_*()"
+RandomizedSpectralEngine ..> HutchPpTraceConfig : "hutchpp_trace()"
+RandomizedSpectralEngine ..> SpectralLinalgError : "errors"
+GraphLaplacianOp ..> SpectralLinalgError : "validate / rescale"
+
+RandomizedSvdConfig ..> RandomizedSvdResult : "HMT output"
+LanczosConfig ..> LanczosResult : "Krylov output"
+HutchPpTraceConfig ..> SpectralRankMetrics : "trace_estimate"
+RandomizedSvdResult ..> PrincipalAnglesResult : "shared QR/SVD basis"
+RandomizedSvdResult ..> SpectralRankMetrics : "singular values"
+
+' External Relationships (downward to 3 bottom stubs)
+RandomizedSpectralEngine o-- EXT_101 : "Arc<ExactDecompositionEngine>\n&dyn LinearOperator"
+GraphLaplacianOp ..|> EXT_101 : "impl LinearOperator (P5-R2)"
+RandomizedSvdResult *-- EXT_101 : "AsyncLinalgInfo"
+SpectralLinalgError ..> EXT_101 : "wraps 101::LinalgError"
+
+GraphLaplacianOp o-- EXT_103_092 : "Arc<GraphTopology> + SparseMatMulOps"
+SpectralLinalgError ..> EXT_103_092 : "From -> TensorError::LinalgFailed"
+
+RandomizedSvdConfig *-- EXT_COMPUTE_SCHEMA : "PrngKeyHandle [@12..36]\nSpectralLinalgAttrs"
+LanczosConfig *-- EXT_COMPUTE_SCHEMA : "PrngKeyHandle [@20..44]"
+HutchPpTraceConfig *-- EXT_COMPUTE_SCHEMA : "PrngKeyHandle [@12..36]"
+PrincipalAnglesResult *-- EXT_COMPUTE_SCHEMA : "HalEventToken (24B)"
+
+' Balanced 3-Column x 4-Row Grid Layout Hints
+RandomizedSpectralEngine -[hidden]right-> GraphLaplacianOp
+
+RandomizedSpectralEngine -[hidden]down-> RandomizedSvdConfig
+RandomizedSpectralEngine -[hidden]down-> LanczosConfig
+GraphLaplacianOp -[hidden]down-> SpectralLinalgError
+RandomizedSvdConfig -[hidden]right-> LanczosConfig
+LanczosConfig -[hidden]right-> SpectralLinalgError
+
+RandomizedSvdConfig -[hidden]down-> RandomizedSvdResult
+LanczosConfig -[hidden]down-> LanczosResult
+SpectralLinalgError -[hidden]down-> HutchPpTraceConfig
+RandomizedSvdResult -[hidden]right-> LanczosResult
+LanczosResult -[hidden]right-> HutchPpTraceConfig
+
+RandomizedSvdResult -[hidden]down-> PrincipalAnglesResult
+LanczosResult -[hidden]down-> PrincipalAnglesResult
+HutchPpTraceConfig -[hidden]down-> SpectralRankMetrics
+PrincipalAnglesResult -[hidden]right-> SpectralRankMetrics
+
+PrincipalAnglesResult -[hidden]down-> EXT_101
+PrincipalAnglesResult -[hidden]down-> EXT_COMPUTE_SCHEMA
+SpectralRankMetrics -[hidden]down-> EXT_103_092
+EXT_101 -[hidden]right-> EXT_COMPUTE_SCHEMA
+EXT_COMPUTE_SCHEMA -[hidden]right-> EXT_103_092
+
+legend bottom
+  **Class 102 Invariants (crates/synop-tensor/src/linalg/spectral.rs — 10 Concrete Types · G1-Q3 · SSOT P5-R1 / P5-R2 / P5-R4 / P5-R5)**
+  • **G1-Q3 Zero-NN-Dep Spectral Engine (INV-3 / GATE-01)**: RandomizedSpectralEngine has 0 imports from synop-nn or L3b; higher-order L3b Jacobian/Hessian/Fisher
+    probes inject matrix-free operators strictly downward via 101::LinearOperator (0 E0191, shape()->(usize,usize), Result<Tensor,TensorError>, default matmat/rmatmat).
+  • **Counter-Based Bit-Exact Sketching (ADR-002)**: RandomizedSvdConfig(36B), LanczosConfig(44B, canonical tol bits), and HutchPpTraceConfig(36B) carry explicit
+    074::PrngKeyHandle(24B, DOMAIN_SKETCH=4) validated via PrngEpochGuard with bijective PrngSplitPath child keys (0 global mutable RNG).
+  • **Structured 101 Outputs & 0B Dense Graph Laplacian**: Small B=Q^H A SVD, QR, and tridiag eigh consume 101::ExactDecompositionEngine structured SvdResult/QrResult/EighResult
+    (carrying AsyncLinalgInfo with 0.0 ms blocking D2H stall, wrapping 101::LinalgError); GraphLaplacianOp runs CSR/CSC SpMM with 0B dense N x N materialization.
+endlegend
+
+@enduml

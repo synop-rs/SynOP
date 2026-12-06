@@ -1,0 +1,223 @@
+@startuml SynOP_Class_093_Tensor_Exec_Eval_Transfer_Sharding
+title SynOP Class 093 — crates/synop-tensor/src/exec.rs (Eval Barriers, RAII Async Transfers, CastPolicy & ShardedTensorView)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/exec.rs (8 Concrete Types · 0 Global TLS · RAII TransferTicket · P5-R1 / P5-R4 / P5-R9)" #EFF6FF;line:1D4ED8 {
+
+  class TensorExecutor <<rust, service, Send + Sync, L2 Execution Coordinator>> #CCFBF1;line:0D9488 {
+    -devices: RwLock<HashMap<DeviceHandle, Arc<dyn HardwareDevice>>>
+    -processor: Arc<Mutex<GraphProcessor>>  [073]
+    -program_cache: Arc<ProgramCache> | -buffer_table: Arc<BufferTable>  [080 / 081]
+    -staging_rings: RwLock<HashMap<DeviceHandle, Arc<PinnedStagingRing>>>  [087]
+    -dispatchers: RwLock<HashMap<DeviceHandle, Arc<MultiStreamDispatcher>>>  [091]
+    -sharding_table: Arc<ShardingSpecTable>  [089]
+    -sharding_propagator: Option<Arc<ShardingPropagator>>  [089]
+    -collective_runtime: Option<Arc<CollectiveSsaRuntime>>  [090]
+    -next_ticket_id: AtomicU64 | -next_scope_id: AtomicU64
+    -active_scope_id: Arc<AtomicU64> | -scope_mismatch: Arc<AtomicBool>
+    --
+    +{static} new(primary_dev, processor, program_cache, buffer_table,\n    sharding_table): Self
+    +register_device(&self, dev, staging_ring, dispatcher): Result<(), ExecError>
+    +attach_mesh_runtime(&mut self, prop: Arc<ShardingPropagator>,\n    comm: Arc<CollectiveSsaRuntime>)
+    +eval(&self, tensor: &Tensor, ctx: ExecutionContext): Result<EvalReceipt, ExecError>
+    +eval_many(&self, tensors: &[&Tensor], ctx: ExecutionContext,\n    reason: EvalBarrierReason, sync_host: bool): Result<EvalReceipt, ExecError>
+    +to_device(&self, tensor: &Tensor, dst: DeviceHandle, ctx: ExecutionContext): Result<Tensor, ExecError>
+    +to_device_async(&self, tensor: &Tensor, dst: DeviceHandle,\n    ctx: ExecutionContext): Result<(Tensor, TransferTicket), ExecError>
+    +to_dtype(&self, tensor: &Tensor, target_format: StorageFormat,\n    policy: CastPolicy, ctx: ExecutionContext): Result<Tensor, ExecError>
+    +place_on_mesh(&self, local: Tensor, mesh, global_shape,\n    placements, shard_order): Result<ShardedTensorView, ExecError>
+    +redistribute(&self, view: &ShardedTensorView, dst_placements,\n    dst_order, attrs, ctx): Result<ShardedTensorView, ExecError>
+    +enter_scope(&self, ctx: ExecutionContext): Result<ExecutionContextGuard, ExecError>
+  }
+
+  class TransferTicket <<rust, struct, RAII !Copy, Send, 0 Raw Ptr Keys>> #E0E7FF;line:4F46E5 {
+    -ticket_id: u64  [monotonic u64; never raw data_ptr]
+    -src_device: DeviceHandle | -dst_device: DeviceHandle
+    -copy_kind: MemoryCopyKind  [1B synop_compute::hal]
+    -byte_len: u64
+    -fence_token: HalEventToken  [24B completion event]
+    -stream_key: StreamKey  [24B ParamCopyIn / DmaOffload]
+    -staging_lease: Option<PinnedStagingLease>  [087 K=3 DMA slot]
+    -completed: bool
+    --
+    +ticket_id(&self): u64 | byte_len(&self): u64 | is_completed(&self): bool
+    +src_device(&self): DeviceHandle | dst_device(&self): DeviceHandle
+    +copy_kind(&self): MemoryCopyKind | fence_token(&self): HalEventToken
+    +stream_key(&self): StreamKey
+    +poll_ready(&mut self, dev: &dyn HardwareDevice): Result<bool, ExecError>
+    +wait(mut self, dev: &dyn HardwareDevice,\n    timeout: Option<Duration>): Result<(), ExecError>
+    +wait_on_stream(&self, dev: &dyn HardwareDevice,\n    consumer: &dyn ExecutionStream): Result<(), ExecError>
+    .. impl Drop: releases PinnedStagingLease fence-safely via DFQ ..
+  }
+
+  class EvalReceipt <<rust, value, repr(C), Copy, EXACT 64B, align(8)>> #DBEAFE;line:2563EB {
+    +eval_gen: u64  [0..8: 073::DagExecutionBatch gen]
+    +fence_token: HalEventToken  [8..32: 24B hal::HalEventToken]
+    +elapsed_ns: u64  [32..40: hal::pal::MonotonicClock]
+    +workspace_bytes: u64  [40..48: 080::CompiledSchedule]
+    +nodes_evaluated: u32  [48..52: backward slice count]
+    +targets_materialized: u32  [52..56]
+    +reason: EvalBarrierReason  [56..57: 1B 073]
+    +cache_hit: bool  [57..58] | +used_graph_replay: bool  [58..59]
+    +was_noop: bool  [59..60] | -_pad: [u8; 4]  [60..64]
+    --
+    +{static} noop(reason: EvalBarrierReason): Self
+    +is_noop(&self): bool
+    +has_device_fence(&self): bool
+  }
+
+  class CastPolicy <<rust, value, Copy, EXACT 24B, align(4), Pure Rust (P5-R9)>> #DBEAFE;line:2563EB {
+    +rounding: RoundingMode  [20B align 4: 002 non-repr(C) enum]
+    +flags: u8 | +strict_cast_kind: bool | -_pad: [u8; 2]
+    +{static} ALLOW_NARROWING = 1<<0 | ALLOW_SIGN_CHANGE = 1<<1
+    +{static} ALLOW_FLOAT_INT_BRIDGE = 1<<2 | ALLOW_COMPLEX_TO_REAL = 1<<3
+    +{static} ALLOW_EXPLICIT_DEQUANT = 1<<4 | CHECK_FINITE_OVERFLOW = 1<<5
+    +{static} SAFE_LOSSLESS | STANDARD | EXPLICIT_DEQUANT: Self
+    --
+    +{static} stochastic(key: PhiloxKey): Self
+    +with_flag(self, bit: u8): Self
+    +validate_transition(&self, from: StorageFormat,\n    to: StorageFormat): Result<CastKind, ExecError>
+  }
+
+  class ShardedTensorView <<rust, struct, Clone, Send + Sync>> #DBEAFE;line:2563EB {
+    -local_tensor: Tensor  [092]
+    -mesh: Arc<DeviceMeshTopology>  [088]
+    -spec_id: ShardingSpecId  [011; == local_tensor.sharding()]
+    -spec: Arc<ShardingSpec>  [089]
+    -global_shape: InlineShapeStrides  [092 concrete global shape]
+    --
+    +{static} new(local, mesh, spec_id, spec, global_shape): Result<Self, ExecError>
+    +local_tensor(&self): &Tensor | into_local_tensor(self): Tensor
+    +mesh(&self): &Arc<DeviceMeshTopology> | spec_id(&self): ShardingSpecId
+    +spec(&self): &ShardingSpec | global_shape(&self): &[i64]
+    +placements(&self): &[Placement] | shard_order(&self): ShardOrder
+    +local_projection(&self): Result<LocalShapeProjection, ExecError>
+    +plan_redistribute(&self, prop: &ShardingPropagator,\n    dst: &ShardingSpec, attrs: RedistributeAttrs): Result<RedistributePlan, ExecError>
+  }
+
+  class ExecutionContextGuard <<rust, struct, RAII !Send + !Sync, 0 Global TLS>> #E0E7FF;line:4F46E5 {
+    -ctx: ExecutionContext  [013 32B Copy, minted scope_id]
+    -parent_scope_id: u64
+    -scope_slot: Arc<AtomicU64>  [atomic LIFO nesting slot]
+    -mismatch_flag: Arc<AtomicBool>  [0 double-panic on Drop]
+    -_not_send: PhantomData<*mut ()>  [!Send + !Sync stack discipline]
+    --
+    +ctx(&self): ExecutionContext | is_active(&self): bool
+    +scope_id(&self): u64 | parent_scope_id(&self): u64
+    +nested(&self, child: ExecutionContext): Result<ExecutionContextGuard, ExecError>
+    .. impl Drop: CAS(scope_id -> parent_scope_id); flags mismatch ..
+  }
+
+  class EvalScope <<rust, value, Copy + Clone + Eq, Scoped Policy Builder>> #DBEAFE;line:2563EB {
+    +exec_ctx: ExecutionContext  [013 32B]
+    +mode: ExecutionMode  [013 Lazy | Eager]
+    +stance: CompileStance  [013 Default | StaticOnly | ...]
+    +default_barrier: EvalBarrierReason  [073]
+    +sync_host_on_eval: bool
+    --
+    +{static} default_lazy(): Self | eager(): Self
+    +{static} deterministic(base: ExecutionContext): Self
+    +with_precision(self, p: PrecisionPolicy): Self
+    +with_denormal(self, d: DenormalMode): Self
+    +with_sdpa_pref(self, pref: SdpaBackendPref): Self
+    +with_sm_carveout(self, sms: u16) | with_max_workspace_mib(self, mib: u32)
+    +with_probe_mask(self, mask: u64) | with_stance(self, s: CompileStance)
+    +with_host_sync(self, sync: bool): Self
+    +run_in_scope<T, F>(&self, exec: &TensorExecutor, f: F): Result<T, ExecError>
+  }
+
+  enum ExecError <<rust, error, Display + Error + Send + Sync, Into TensorError (P5-R4)>> #FEE2E2;line:DC2626 {
+    {field} Tensor(TensorError) | Dag(DagError) | ProgramCache(ProgramCacheError)
+    {field} StagingStore(StagingStoreError) | MeshTopology(MeshTopologyError)
+    {field} Sharding(ShardingError) | CollectiveSsa(CollectiveSsaError)
+    {field} StreamArena(StreamArenaError) | BufferTable(BufferTableError) | Hal(HalError)
+    EvalTargetEmpty | MeshRuntimeNotAttached
+    {field} ProcessorNotAttached { edge: GraphEdgeId }
+    {field} DeviceNotRegistered(DeviceHandle)
+    {field} StagingRingUnavailable { device: DeviceHandle }
+    {field} TransferTimeout { ticket_id: u64, timeout_ns: u64 }
+    {field} TransferUnsupported { src: DeviceHandle, dst: DeviceHandle }
+    {field} CastRejected { from: StorageFormat, to: StorageFormat, kind: CastKind, reason: &'static str }
+    {field} ShardingSpecMismatch { expected: ShardingSpecId, actual: Option<ShardingSpecId> }
+    {field} GlobalLocalShapeMismatch { rank: u32, reason: &'static str }
+    {field} ScopeNestingViolation { expected_scope: u64, actual_scope: u64 }
+  }
+
+  note bottom of EvalScope
+    **Reconciled SSOT Notes (P5-R1 / P5-R4 / P5-R9)**
+    • **P5-R9**: ""CastPolicy"" is a pure Rust ""Copy"" 24B ""align(4)"" struct (NOT ""repr(C)"")
+      because ""002::RoundingMode"" (20B) is a non-""repr(C)"" Rust enum. Permanently blocks
+      silent ""RequiresExplicitScale"" and silent ""ComplexToReal"" truncation.
+    • **Zero Global TLS**: ""ExecutionContextGuard"" pins lexical scope via atomic CAS on
+      ""TensorExecutor::active_scope_id"" with ""!Send + !Sync"" stack discipline.
+    • **Ergonomic Delegation**: ""exec.rs"" also exposes inherent ""impl Tensor"" wrappers
+      forwarding to ""TensorExecutor"" without mutating 092 leaf dependencies.
+  end note
+}
+
+class "092::core & 095::view (Intra-Crate L2)\n092::{Tensor (8B), TensorMeta (120B),\n  InlineShapeStrides (88B), TensorError}\n095::ContiguousGuard\n  (layout / plain-view verification)" as EXT_L2 <<external, 092 + 095>> #F8FAFC;line:64748B
+class "synop-dtype & synop-opschema (#1 & #2)\n001::{StorageFormat, CastKind,\n  AccumulationPolicyTable}\n002::{RoundingMode (20B), PhiloxKey}\n011::{DeviceHandle, ShardingSpecId}\n013::{ExecutionContext (32B), Mode, Stance,\n  PrecisionPolicy, DenormalMode, SdpaPref}\n018::RedistributeAttrs" as EXT_P1 <<external, synop-dtype + opschema>> #F8FAFC;line:64748B
+class "synop-compute (#3 + pub mod hal · P5-R1)\n073::{GraphProcessor, GraphEdgeId,\n  EvalBarrierReason} | 080::ProgramCache\n081::BufferTable | 087::PinnedStagingRing/Lease\n088..091::{DeviceMeshTopology, ShardingSpec/Table,\n  Propagator, CollectiveSsaRuntime, Dispatcher}\nsynop_compute::hal::{HalEventToken (24B),\n  StreamKey (24B), HardwareDevice, ExecutionStream,\n  MemoryCopyKind, HalError, pal::MonotonicClock}" as EXT_COMPUTE <<external, synop-compute + hal>> #F8FAFC;line:64748B
+
+' Internal Relationships
+TensorExecutor ..> EvalReceipt : "eval() / eval_many()"
+TensorExecutor ..> TransferTicket : "to_device_async()"
+TensorExecutor ..> CastPolicy : "to_dtype() validates"
+TensorExecutor ..> ShardedTensorView : "place_on_mesh() /\nredistribute()"
+TensorExecutor ..> ExecutionContextGuard : "enter_scope()"
+TensorExecutor ..> ExecError : "Err(...)"
+EvalScope ..> TensorExecutor : "run_in_scope()"
+EvalScope ..> ExecutionContextGuard : "passes &guard"
+TransferTicket ..> ExecError : "poll / wait Err"
+ShardedTensorView ..> ExecError : "validation Err"
+
+' Compact 2/3-Column Grid Layout (aligns columns directly above bottom external tier)
+TensorExecutor -[hidden]right-> TransferTicket
+
+TensorExecutor -[hidden]down-> CastPolicy
+CastPolicy -[hidden]right-> ShardedTensorView
+ShardedTensorView -[hidden]right-> EvalReceipt
+
+CastPolicy -[hidden]down-> EvalScope
+EvalScope -[hidden]right-> ExecutionContextGuard
+ExecutionContextGuard -[hidden]right-> ExecError
+
+' External Relationships (cleanly below package, 0 cross-overs)
+EvalScope -[hidden]down-> EXT_P1
+ExecutionContextGuard -[hidden]down-> EXT_L2
+ExecError -[hidden]down-> EXT_COMPUTE
+EXT_P1 -[hidden]right-> EXT_L2
+EXT_L2 -[hidden]right-> EXT_COMPUTE
+
+ShardedTensorView *-- EXT_L2 : "local_tensor: Tensor\nglobal_shape"
+TensorExecutor ..> EXT_L2 : "092::Tensor /\n095::ContiguousGuard"
+CastPolicy ..> EXT_P1 : "002::RoundingMode\n001::AccumulationPolicyTable"
+EvalScope *-- EXT_P1 : "013::ExecutionContext"
+TensorExecutor o-- EXT_COMPUTE : "GraphProcessor / ProgramCache\nBufferTable / PinnedStagingRing\nMesh + synop_compute::hal"
+TransferTicket *-- EXT_COMPUTE : "087::PinnedStagingLease\n24B HalEventToken & StreamKey"
+EvalReceipt *-- EXT_COMPUTE : "24B HalEventToken\n073::EvalBarrierReason"
+
+legend bottom
+  **Class 093 Invariants (crates/synop-tensor/src/exec.rs — 8 Concrete Types · P5-R1 / P5-R4 / P5-R9)**
+  • **Async DMA Safety & 0 Raw Pointer Keys**: TransferTicket uses monotonic u64 ticket_id, holds an RAII 087::PinnedStagingLease + 24B
+    synop_compute::hal::HalEventToken, and releases the staging slot fence-safely on Drop (0 DMA UAF, 0 host sync required for wait_on_stream).
+  • **Exact 64B EvalReceipt & Pure-Rust 24B CastPolicy**: EvalReceipt packs eval_gen, 24B HalEventToken, MonotonicClock timing, workspace_bytes,
+    and EvalBarrierReason in 64B repr(C); CastPolicy (pure Rust Copy 24B, non-repr(C) per P5-R9) rejects silent unscaled quant or Complex->Real casts.
+  • **Strict Acyclic L2 Error & Crate Deps**: All L0 HAL/PAL contracts flow via synop_compute::hal::* (P5-R1); ExecError implements
+    From<ExecError> for 092::TensorError locally with zero upward cycle into 092.
+endlegend
+
+@enduml

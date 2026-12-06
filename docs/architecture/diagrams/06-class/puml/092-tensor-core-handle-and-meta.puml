@@ -1,0 +1,272 @@
+@startuml SynOP_Class_092_Tensor_Core_Handle_And_Meta
+title SynOP Class 092 — crates/synop-tensor/src/core.rs (8B CoW Tensor Handle, 120B Zero-NN TensorMeta & 88B InlineShapeStrides)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/core.rs (10 Concrete Types · L2 Leaf SSOT · INV-3 0B NN/Autograd/PathId/SymDim · P5-R1/R3/R4/R5)" #EFF6FF;line:1D4ED8 {
+
+  class Tensor <<rust, struct, Clone (O(1) cow_clone), Send + Sync, EXACT 8B Handle>> #CCFBF1;line:0D9488 {
+    -inner: Arc<TensorInner>  [EXACT 8B; 0B HBM copy on Clone / cow_clone]
+    --
+    ~{static} from_materialized(meta: TensorMeta, buf: BufferHandle): Result<Self, TensorError>
+    ~{static} from_lazy(meta: TensorMeta, dev: DeviceHandle, edge: GraphEdgeId,\n    arena_gen: u32, proc: Arc<Mutex<GraphProcessor>>): Self
+    +cow_clone(&self): Self  [O(1) Arc::clone; 0 extra scale refcounts (P5-R3)]
+    +is_unique_storage(&self): bool  [Arc(inner)==1 AND buf.is_unique()]
+    +meta(&self): &TensorMeta | shape(&self): &[i64] | strides(&self): &[i64]
+    +rank(&self): usize | numel(&self): u64 | storage_offset(&self): i64
+    +format(&self): StorageFormat | dtype(&self): Option<ScalarDType> | flags(&self): LayoutFlags
+    +quant_layout(&self): Option<&#38;QuantLayoutDescriptor> | sharding(&self): Option<ShardingSpecId>
+    +device(&self): DeviceHandle | is_materialized(&self): bool | is_lazy(&self): bool
+    +buffer_handle(&self): Option<&#38;BufferHandle> | lazy_edge(&self): Option<(GraphEdgeId, u32)>
+    +storage_ref(&self): TensorStorageRef | raw_va(&self): Result<u64, TensorError>
+    +scale_storage(&self): Option<&#38;TensorStorageRef>  [P5-R3 / P5-R5]
+    +secondary_scale_storage(&self): Option<&#38;TensorStorageRef>  [P5-R3]
+    ~inner(&self): &Arc<TensorInner>
+    ~with_updated_meta_sharing_storage(&self, meta: TensorMeta): Result<Self, TensorError>
+  }
+
+  class TensorInner <<rust, struct, Send + Sync, Wait-Free Materialization Cell>> #E0E7FF;line:4F46E5 {
+    -meta: TensorMeta  [EXACT 120B immutable; 0B NN/Autograd/PathId]
+    -device: DeviceHandle  [8B 011]
+    -materialized: OnceLock<BufferHandle>  [wait-free Acquire load once realized]
+    -lazy_edge: Option<(GraphEdgeId, u32)>  [(073::GraphEdgeId, arena_gen)]
+    -processor: Option<Arc<Mutex<GraphProcessor>>>  [073 owner]
+    --
+    ~{static} new_materialized(meta: TensorMeta, buf: BufferHandle): Result<Self, TensorError>
+    ~{static} new_lazy(meta: TensorMeta, dev: DeviceHandle, edge: GraphEdgeId,\n    arena_gen: u32, proc: Arc<Mutex<GraphProcessor>>): Self
+    ~bind_materialized(&self, buf: BufferHandle): Result<(), TensorError>
+    +meta(&self): &TensorMeta | device(&self): DeviceHandle
+    +buffer_handle(&self): Option<&#38;BufferHandle> | lazy_edge(&self): Option<(GraphEdgeId, u32)>
+    ~processor(&self): Option<&#38;Arc<Mutex<GraphProcessor>>>
+    +storage_ref(&self): TensorStorageRef
+  }
+
+  class TensorMeta <<rust, struct, repr(C), EXACT 120B (budget 128B), align(8), 0B NN/SymDim>> #DBEAFE;line:2563EB {
+    +shape_strides: InlineShapeStrides  [0..88: 88B, align 8]
+    +storage_offset: i64  [88..96: 8B, logical elem offset >= 0]
+    +format: StorageFormat  [96..104: 8B, 001 5-variant]
+    +quant_layout: Option<Box<QuantLayoutDescriptor>>  [104..112: 8B NPO]
+    +sharding: Option<ShardingSpecId>  [112..116: 4B NonZeroU32 NPO]
+    +flags: LayoutFlags  [116..117: 1B]
+    -_reserved: [u8; 3]  [117..120: zeroed; 0B implicit pad]
+    --
+    +{static} dense_contiguous(dims: &[i64], dtype: ScalarDType): Result<Self, TensorError>
+    +{static} bitpacked1(dims: &[i64]): Result<Self, TensorError>
+    +{static} block_quantized(dims: &[i64], scheme: QuantScheme,\n    layout: QuantLayoutDescriptor): Result<Self, TensorError>
+    +{static} from_parts(shape_strides, offset, format, quant_layout,\n    sharding, flags): Result<Self, TensorError>
+    +sizes(&self): &[i64] | strides(&self): &[i64] | rank(&self): usize
+    +checked_numel(&self): Result<u64, TensorError>
+    +checked_storage_byte_offset(&self): Result<u64, TensorError>
+    +checked_physical_bytes(&self): Result<u64, TensorError>
+    +as_dense_dtype(&self): Option<ScalarDType>
+    +quant_layout(&self): Option<&#38;QuantLayoutDescriptor>
+    +with_sharding(self, sharding: Option<ShardingSpecId>): Self
+    +to_opschema_meta_spec(&self): Result<TensorMetaSpec, TensorError>
+  }
+
+  class InlineShapeStrides <<rust, value, repr(C), EXACT 88B, align(8), 0 SymDim>> #DBEAFE;line:2563EB {
+    +{static} INLINE_MAX_RANK: u8 = 5 | MAX_RANK: u8 = 64
+    -rank: u8  [0..1: 0..=64, 0 = scalar]
+    -_pad: [u8; 7]  [1..8: always zero-initialized]
+    -storage: ShapeStridesStorage  [8..88: 80B ManuallyDrop union]
+    --
+    +{static} scalar(): Self | contiguous(dims: &[i64]): Result<Self, TensorError>
+    +{static} channels_last(dims: &[i64]): Result<Self, TensorError>
+    +{static} from_shape_strides(dims: &[i64], strides: &[i64]): Result<Self, TensorError>
+    +rank(&self): usize | rank_u8(&self): u8 | is_inline(&self): bool | is_scalar(&self): bool
+    +sizes(&self): &[i64] | strides(&self): &[i64]  [strictly 0..rank]
+    +dim(&self, axis: usize): Option<i64> | stride(&self, axis: usize): Option<i64>
+    +normalize_axis(&self, axis: i32): Result<usize, TensorError>
+    +checked_numel(&self): Result<u64, TensorError> | is_empty(&self): bool
+    +to_opschema_shape_spec(&self): Result<TensorShapeSpec, TensorError>
+    .. Manual Drop / Clone / PartialEq / Eq / Hash (0..rank only; Send+Sync) ..
+  }
+
+  class LayoutFlags <<rust, value, repr(transparent), Copy, EXACT 1B>> #DBEAFE;line:2563EB {
+    +0: u8  [bits 0..=5 defined, DEFINED_MASK = 0x3F]
+    +{static} EMPTY = 0 | CONTIGUOUS = 1<<0
+    +{static} CHANNELS_LAST = 1<<1 | CHANNELS_LAST_3D = 1<<2
+    +{static} NON_OVERLAPPING_DENSE = 1<<3
+    +{static} CONJUGATE = 1<<4 | NEGATED = 1<<5
+    --
+    +{static} from_bits_checked(raw: u8): Result<Self, TensorError>
+    +bits(self): u8 | contains(self, o: Self): bool
+    +union(self, o: Self): Self | without(self, o: Self): Self
+    +is_contiguous(self) / is_channels_last(self): bool
+    +is_channels_last_3d(self) / is_non_overlapping_dense(self): bool
+    +is_conjugate(self) / is_negated(self) / is_plain_view(self): bool
+    +toggle_conjugate(self) / toggle_negated(self): Self
+    +view_modifier_bits(self): Self
+  }
+
+  class ShapeStridesStorage <<rust, union, pub(crate), repr(C), EXACT 80B, align(8)>> #E2E8F0;line:475569 {
+    -inline: [i64; 10]  [rank <= 5: 0..rank dims, 5..5+rank strides]
+    -heap: ManuallyDrop<Box<[i64]>>  [rank > 5: len == 2*rank]
+    --
+    .. Safety Invariant Owned by InlineShapeStrides ..
+    Drops heap arm iff rank > 5; 0B enum pad (vs 96B Rust enum)
+    PartialEq/Hash never read inactive bytes (Miri/UBSan safe)
+  }
+
+  class QuantLayoutDescriptor <<rust, struct, Clone, Send + Sync, Boxed 8B (P5-R3)>> #DBEAFE;line:2563EB {
+    +scheme: Option<QuantScheme>  [006; None iff PackedSubByte]
+    +block_spec: QuantBlockSpec  [006 32B Copy SSOT]
+    +logical_outer_elems: u64 | logical_inner_dim: u64  [logical K]
+    +total_blocks: u64 | physical_data_bytes: u64 | block_offset: u64
+    +quant_axis: u8 | swizzle_hint: SwizzleHint  [1B advisory]
+    +tensor_scale_f32: Option<f32>  [NVFP4 L2 TensorWise scale]
+    +scale_storage: Option<TensorStorageRef>  [SplitScale / L1 (P5-R3)]
+    +secondary_scale_storage: Option<TensorStorageRef>  [L2 / NF4 DQ]
+    +zero_point_storage: Option<TensorStorageRef>  [AWQ / GPTQ zp]
+    --
+    +{static} new_for_scheme(shape, scheme, scale, sec_scale, zp,\n    tensor_scale, swizzle): Result<Self, TensorError>
+    +{static} new_for_packed_subbyte(shape, elem_spec: CompactFloatSpec,\n    swizzle): Result<Self, TensorError>
+    +validate_against_buffers(&self, data_b: usize, scale_b: usize): Result<(), TensorError>
+    +block_elements(&self): u32 | data_block_bytes(&self): u32
+    +scale_storage_mode(&self): ScaleStorageMode | has_split_scales(&self): bool
+  }
+
+  enum TensorStorageRef <<rust, enum, Clone, Send + Sync>> #EDE9FE;line:7C3AED {
+    {field} Lazy { edge: GraphEdgeId, arena_gen: u32, device: DeviceHandle }
+    {field} Materialized(BufferHandle)
+    --
+    +device(&self): DeviceHandle
+    +is_materialized(&self): bool | is_lazy(&self): bool
+    +as_buffer(&self): Option<&#38;BufferHandle>
+    +lazy_edge(&self): Option<(GraphEdgeId, u32)>
+  }
+
+  enum SwizzleHint <<rust, enum, repr(u8), Copy, EXACT 1B>> #EDE9FE;line:7C3AED {
+    Linear = 0
+    CublasLt128x4 = 1
+    BlackwellTcgen05 = 2
+    MetalSimdgroup = 3
+    RocmMfma = 4
+    CpuBlisPacked = 5
+    --
+    .. Advisory Only ..
+    Hardware swizzle delegated to L1 / HAL
+  }
+
+  enum TensorError <<rust, error, Display + Error + Send + Sync, P5-R4 Acyclic Leaf>> #FEE2E2;line:DC2626 {
+    .. 18 Upstream Foundation / L0(via compute::hal) / L1 Wrappers ..
+    {field} DType(DTypeFormatError) | QuantSpec(QuantSpecError) | SoftFloat(SoftFloatError)
+    {field} ScalarCast(ScalarCastError) | BitPack(BitPackError) | Schema(OpSchemaError)
+    {field} Pal(PalError) | Hal(HalError) | Dag(DagError) | Prng(PrngError)
+    {field} Geometry(GeometryError) | ProgramCache(ProgramCacheError)
+    {field} BufferTable(BufferTableError) | StagingStore(StagingStoreError)
+    {field} MeshTopology(MeshTopologyError) | Sharding(ShardingError)
+    {field} CollectiveSsa(CollectiveSsaError) | StreamArena(StreamArenaError)
+    .. Core 092 Invariants & 093..095 Flat Targets ..
+    {field} RankExceeded { rank: usize, max_rank: u8 } | NumelOverflow
+    {field} ShapeStrideRankMismatch { dims_len: usize, strides_len: usize }
+    {field} NegativeDim { axis: usize, dim: i64 } | InvalidLayoutFlags(u8)
+    {field} InvalidStorageOffset { offset: i64, capacity_bytes: Option<usize> }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} FormatMismatch { expected: StorageFormat, actual: StorageFormat }
+    {field} QuantLayoutRequired { format: StorageFormat }
+    {field} QuantLayoutForbiddenForDense { format: StorageFormat }
+    {field} UnalignedQuantView { inner_offset: u64, inner_len: u64, block_elements: u32 }
+    {field} NotMaterialized { edge: GraphEdgeId } | NonUniqueStorage { buffer_id: BufferId }
+    {field} StaleLazyEdge { edge: GraphEdgeId, expected_gen: u32, actual_gen: u32 }
+    {field} CastRejected { from: StorageFormat, to: StorageFormat, kind: CastKind, reason: &'static str }
+    {field} TransferFailed { ticket_id: u64, reason: &'static str } | ShardingInvalid { reason: &'static str }
+    {field} HostImportInvalid { reason: &'static str } | ViewInvalid { op: &'static str, reason: &'static str }
+    {field} UnsupportedOperation { op: &'static str, reason: &'static str }
+    {field} InvalidArgument { op: &'static str, reason: &'static str }
+    .. P5-R4 / D4 Acyclic Flat Domain Targets for 096..105 From<LocalError> ..
+    {field} IndexingFailed { op: &'static str, detail: String }
+    {field} ElementwiseFailed { op: &'static str, detail: String }
+    {field} ReduceScanFailed { op: &'static str, detail: String }
+    {field} BlasFailed { op: &'static str, detail: String }
+    {field} LinalgFailed { op: &'static str, detail: String }
+    {field} SparseFailed { op: &'static str, detail: String }
+    {field} EquivariantFailed { op: &'static str, detail: String }
+    {field} SpectralFailed { op: &'static str, detail: String }
+  }
+
+  note bottom of SwizzleHint
+    **Reconciled SSOT Contracts (P5-R1 / P5-R3 / P5-R4 / P5-R5)**
+    • **Alias (0 extra types)**: ""pub type TensorResult<T> = Result<T, TensorError>;""
+    • **TensorMeta == 120B (INV-3 / GATE-07)**: 88B InlineShapeStrides + 8B offset +
+      8B StorageFormat + 8B NPO Box<QuantLayoutDescriptor> + 4B NPO ShardingSpecId +
+      1B LayoutFlags + 3B _reserved = 120B (0B NN/Autograd/PathId/SymDim).
+    • **P5-R3 (D3)**: Boxed QuantLayoutDescriptor holds Option<TensorStorageRef> scales/zp
+      + tensor_scale_f32 (0B TensorMeta growth, 0 extra refcount bumps on cow_clone);
+      Tensor exposes scale_storage() and secondary_scale_storage().
+    • **P5-R4 (D4)**: 8 flat domain variants let 093..105 implement From<LocalError>
+      locally with strictly 0 intra-crate cycles back into leaf 092.
+  end note
+}
+
+class "synop-dtype (Direct Dep #1: 001..006)\n001::{StorageFormat (8B), ScalarDType,\n  CompactFloatSpec, CastKind}\n006::{QuantScheme, QuantBlockSpec (32B),\n  ScaleStorageMode, BlockAlignmentGuard}\nErrors: DTypeFormat / QuantSpec / SoftFloat\n  ScalarCast / BitPack" as EXT_DTYPE <<external, synop-dtype>> #F8FAFC;line:64748B
+class "synop-opschema (Direct Dep #2: 010..012)\n011::{DeviceHandle (8B),\n  ShardingSpecId (4B NonZeroU32)}\n012::{TensorShapeSpec, TensorMetaSpec (88B)}\n  [cold bridge only; 0B SymDim in L2]\n010::OpSchemaError" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "synop-compute (Direct Dep #3 + pub mod hal)\n073::{GraphProcessor, GraphEdgeId}\n081::{BufferHandle, BufferId}\nsynop_compute::hal::{HalError, pal::PalError}\nL1 Errors: Dag / Prng / Geometry / ProgramCache\n  BufferTable / StagingStore / Mesh / Sharding" as EXT_COMPUTE <<external, synop-compute + hal>> #F8FAFC;line:64748B
+
+' Internal Relationships
+Tensor o-- TensorInner : "Arc<TensorInner> (8B)"
+TensorInner *-- TensorMeta : "meta (EXACT 120B)"
+TensorInner ..> TensorStorageRef : "storage_ref()"
+Tensor ..> TensorStorageRef : "scale_storage() /\nsecondary_scale_storage()"
+Tensor ..> TensorError : "Err(...)"
+
+TensorMeta *-- InlineShapeStrides : "shape_strides (88B)"
+TensorMeta *-- LayoutFlags : "flags (1B)"
+TensorMeta *-- QuantLayoutDescriptor : "Option<Box<...>> (8B)"
+
+InlineShapeStrides *-- ShapeStridesStorage : "storage (80B union)"
+QuantLayoutDescriptor *-- SwizzleHint : "swizzle_hint (1B)"
+QuantLayoutDescriptor *-- TensorStorageRef : "scale / sec_scale / zp"
+
+' Compact 2/3-Column Grid Layout (< 3400px wide, clean bottom external tier)
+Tensor -[hidden]right-> TensorInner
+
+Tensor -[hidden]down-> TensorMeta
+TensorMeta -[hidden]right-> InlineShapeStrides
+InlineShapeStrides -[hidden]right-> TensorStorageRef
+
+TensorMeta -[hidden]down-> QuantLayoutDescriptor
+QuantLayoutDescriptor -[hidden]right-> ShapeStridesStorage
+ShapeStridesStorage -[hidden]right-> LayoutFlags
+
+QuantLayoutDescriptor -[hidden]down-> SwizzleHint
+SwizzleHint -[hidden]right-> TensorError
+
+' External Relationships (cleanly below package bottom row)
+SwizzleHint -[hidden]down-> EXT_DTYPE
+TensorError -[hidden]down-> EXT_SCHEMA
+TensorError -[hidden]down-> EXT_COMPUTE
+EXT_DTYPE -[hidden]right-> EXT_SCHEMA
+EXT_SCHEMA -[hidden]right-> EXT_COMPUTE
+
+TensorMeta ..> EXT_DTYPE : "StorageFormat\n(8B)"
+QuantLayoutDescriptor ..> EXT_DTYPE : "QuantScheme /\nQuantBlockSpec (32B)"
+TensorMeta ..> EXT_SCHEMA : "ShardingSpecId (4B)\nto_opschema_meta_spec()"
+TensorInner o-- EXT_COMPUTE : "OnceLock<BufferHandle>\nGraphProcessor /\nGraphEdgeId"
+TensorStorageRef o-- EXT_COMPUTE : "BufferHandle /\nGraphEdgeId"
+TensorError ..> EXT_COMPUTE : "L1 +\nsynop_compute::hal"
+
+legend bottom
+  **Class 092 Invariants (crates/synop-tensor/src/core.rs — 10 Concrete Types · P5-R1 / P5-R3 / P5-R4 / P5-R5 · GATE-01 / INV-3)**
+  • **Exact 120B Hot-Path Metadata & 88B Union Soundness**: InlineShapeStrides eliminates 96B Rust enum padding via a private 80B ManuallyDrop union
+    (drops heap iff rank > 5; PartialEq/Hash slice 0..rank only); TensorMeta == 120B <= 128B on 64-bit targets with 0B NN/Autograd/PathId/SymDim.
+  • **Wait-Free Materialization & O(1) CoW**: Tensor::cow_clone() clones Arc<TensorInner> (0B HBM copy, 0 extra scale refcounts); OnceLock<BufferHandle>
+    guarantees monotonic Lazy -> Materialized visibility across all clones; is_unique_storage() checks both Arc<TensorInner> and BufferHandle uniqueness.
+  • **Strict 3-Dep L2 Leaf**: Cargo.toml depends strictly on {synop-dtype, synop-opschema, synop-compute} (L0 HAL/PAL via synop_compute::hal::*);
+    092 imports zero sibling L2 modules while exposing flat TensorError targets for acyclic From<LocalError> impls in 093..105.
+endlegend
+
+@enduml

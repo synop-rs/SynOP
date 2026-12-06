@@ -1,0 +1,248 @@
+@startuml SynOP_Class_099_Tensor_Blas_Dense_And_Einsum
+title SynOP Class 099 — crates/synop-tensor/src/blas/dense.rs (Dense BLAS, Strided-Batched GEMM & u128 Saturating Einsum Contraction DP)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/blas/dense.rs (8 Concrete Types · L2 synop-tensor · P5-R1/R4/R5/R6 SSOT · 0B synop-nn)" #ECFDF5;line:059669 {
+
+  ' Row 1: Primary Engine, Plan & Fixed-Size Precision Route (3 types)
+  class DenseBlasOps <<rust, struct, Clone, Send + Sync, Resource-Owning Engine, P5-R6>> #D1FAE5;line:059669 {
+    -device_registry: Arc<DeviceRegistry>  [054 via synop_compute::hal]
+    -cpu_device: Option<Arc<CpuDevice>>  [043 -> 044/045 isolated pool]
+    -cpu_blis: Option<Arc<BlisGemmEngine>>  [049 5-loop BLIS GEMM]
+    -optimizer: EinsumPathOptimizer
+    -default_mode: ExecutionMode  [013 Lazy | Eager]
+    --
+    +{static} new(device_registry: Arc<DeviceRegistry>, cpu_device: Option<Arc<CpuDevice>>,\n    cpu_blis: Option<Arc<BlisGemmEngine>>, optimizer: EinsumPathOptimizer,\n    default_mode: ExecutionMode): Self
+    +optimizer(&self): &EinsumPathOptimizer
+    +matmul(&self, lhs: &Tensor, rhs: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +bmm(&self, lhs: &Tensor, rhs: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +addmm(&self, bias: &Tensor, mat1: &Tensor, mat2: &Tensor, beta: f64, alpha: f64,\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +dot(&self, lhs: &Tensor, rhs: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +mv(&self, mat: &Tensor, vec: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +outer(&self, vec1: &Tensor, vec2: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +tensordot(&self, lhs: &Tensor, rhs: &Tensor, lhs_axes: &[isize], rhs_axes: &[isize],\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +kron(&self, lhs: &Tensor, rhs: &Tensor, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +einsum(&self, equation: &str, operands: &[&Tensor], exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +einsum_with_plan(&self, plan: &EinsumContractionPlan, operands: &[&Tensor],\n    exec: &ExecutionContext, graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+    +execute_matmul_plan(&self, plan: &MatMulPlan, lhs: &Tensor, rhs: &Tensor,\n    bias: Option<&#38;Tensor>, exec: &ExecutionContext,\n    graph: Option<&#38;mut GraphProcessor>): Result<Tensor, BlasError>
+  }
+
+  class MatMulPlan <<rust, struct, Clone, Eq, Pre-Validated GEMM Plan, 0 Temp Copy>> #DBEAFE;line:2563EB {
+    +route: BlasPrecisionRoute  [12B]
+    +attrs: MatMulAttrs  [016, 8B repr(C)]
+    +device: DeviceHandle  [011, 8B]
+    +batch_shape: SmallVec<[i64; 4]>
+    +out_shape: SmallVec<[i64; 6]>  [direct target shape]
+    +batch_count: usize | +m: usize | +n: usize | +k: usize
+    +lhs_strides: [i64; 3] | +rhs_strides: [i64; 3] | +out_strides: [i64; 3]
+    +lhs_needs_contig: bool | +rhs_needs_contig: bool
+    +conjugate_lhs: bool | +conjugate_rhs: bool  [from 092::Tensor::flags()]
+    +alpha_bits: u64 | +beta_bits: u64  [f64::to_bits for Eq]
+    +est_flops: u128  [exact saturating u128]
+    +workspace_spec: Option<BlasWorkspaceSpec>  [056, 32B]
+    --
+    +{static} plan_matmul(lhs: &Tensor, rhs: &Tensor, exec: &ExecutionContext,\n    mode: ExecutionMode, caps: Option<&#38;DeviceCapabilitiesSummary>,\n    has_blas_service: bool): Result<Self, BlasError>
+    +{static} plan_bmm(lhs: &Tensor, rhs: &Tensor, exec: &ExecutionContext,\n    mode: ExecutionMode, caps: Option<&#38;DeviceCapabilitiesSummary>,\n    has_blas_service: bool): Result<Self, BlasError>
+    +{static} plan_addmm(bias: &Tensor, mat1: &Tensor, mat2: &Tensor, beta: f64,\n    alpha: f64, exec: &ExecutionContext, mode: ExecutionMode,\n    caps: Option<&#38;DeviceCapabilitiesSummary>, has_blas_service: bool): Result<Self, BlasError>
+    +{static} plan_tensordot(lhs: &Tensor, rhs: &Tensor, lhs_axes: &[isize],\n    rhs_axes: &[isize], exec: &ExecutionContext, mode: ExecutionMode,\n    caps: Option<&#38;DeviceCapabilitiesSummary>, has_blas_service: bool): Result<Self, BlasError>
+    +alpha(&self): f64 | +beta(&self): f64
+    +is_zero_copy_operands(&self): bool
+    +can_use_strided_batched_gemm(&self): bool
+    +total_flops_u128(&self): u128
+  }
+
+  enum BlasPrecisionRoute <<rust, enum, repr(C, u8), Copy, EXACT 12B, align(4), 0 Silent FP8>> #EDE9FE;line:7C3AED {
+    {field} LazyGraph { op_code: OpCode [4..8], accum_dtype: ScalarDType [8..9], out_dtype: ScalarDType [9..10] } = 0
+    {field} HardwareBlas { accum_dtype: ScalarDType [4..5], out_dtype: ScalarDType [5..6], allow_tf32: bool [6..7] } = 1
+    {field} CpuBlis { accum_dtype: ScalarDType [4..5], out_dtype: ScalarDType [5..6] } = 2
+    {field} ZeroElemFastPath { out_dtype: ScalarDType [4..5], zero_k_fill: bool [5..6] } = 3
+    --
+    +{static} resolve(lhs_fmt: StorageFormat, rhs_fmt: StorageFormat, device: DeviceHandle,\n    mode: ExecutionMode, exec: &ExecutionContext, caps: Option<&#38;DeviceCapabilitiesSummary>,\n    has_blas_service: bool, op_code: OpCode, explicit_accum: Option<ScalarDType>,\n    explicit_out: Option<ScalarDType>, dims_bmnk: (u64, u64, u64, u64)): Result<Self, BlasError>
+    +const accum_dtype(self): ScalarDType
+    +const out_dtype(self): ScalarDType
+    +const uses_tf32(self): bool
+    +const is_lazy(self): bool
+    +const is_zero_elem_fast_path(self): bool
+  }
+
+  ' Row 2: Einsum Optimizer, Contraction Plan & Parsed Equation (3 types)
+  class EinsumPathOptimizer <<rust, struct, Clone, Copy, Eq, u128 Saturating DP>> #D1FAE5;line:059669 {
+    +exact_dp_max_operands: u8  [default 12 => O(3^N) le 531,441]
+    +memory_cap_elems: Option<u128>  [optional pruning cap]
+    +allow_outer_products: bool  [false in Phase 1; fallback if disconnected]
+    +is_complex_flop_weight: bool  [4x FLOP multiplier for C64/C128]
+    --
+    +{static} DEFAULT_EXACT_DP_MAX_OPERANDS: u8 = 12
+    +{static} const new(): Self
+    +const with_memory_cap(self, cap_elems: u128): Self
+    +const with_exact_dp_limit(self, max_operands: u8): Self
+    +const with_complex_weight(self, is_complex: bool): Self
+    +optimize(&self, equation: &EinsumEquation,\n    operand_shapes: &[&[i64] ]): Result<EinsumContractionPlan, BlasError>
+    +{static} mask_product_u128(mask: u64, extents: &[u64]): u128
+    +{static} estimate_pair_cost_u128(lhs_mask: u64, rhs_mask: u64,\n    out_mask: u64, extents: &[u64], complex_weight: bool): (u128, u128)
+  }
+
+  class EinsumContractionPlan <<rust, struct, Clone, Eq, Optimal Contraction Tree>> #DBEAFE;line:2563EB {
+    +equation: EinsumEquation
+    +label_extents: SmallVec<[u64; 32]>
+    +steps: Vec<ContractionPair>
+    +final_perm: SmallVec<[u8; 8]>  [0-copy final permute]
+    +output_shape: SmallVec<[i64; 8]>
+    +total_flops: u128  [u128 saturating sum; 0 u64 wrap]
+    +peak_intermediate_elems: u128  [u128 max live elems]
+    +memory_cap_elems: Option<u128>
+    +used_exact_dp: bool
+    --
+    +step_count(&self): usize
+    +const total_flops_u128(&self): u128
+    +const peak_intermediate_bytes(&self, elem_bytes: usize): u128
+    +to_opschema_spec(&self, accum: Option<ScalarDType>,\n    precision: PrecisionPolicy): Result<EinsumSpec, BlasError>
+  }
+
+  class EinsumEquation <<rust, struct, Clone, Eq, Hash, Canonical Label IDs 0..64>> #DBEAFE;line:2563EB {
+    +operand_subscripts: SmallVec<[SmallVec<[u8; 8]>; 4]>
+    +output_subscripts: SmallVec<[u8; 8]>
+    +label_chars: SmallVec<[u8; 32]>
+    +num_labels: u8  [strictly le 64 for u64 bitmask]
+    +has_ellipsis: bool
+    +has_explicit_output: bool
+    +has_diagonals_or_traces: bool
+    --
+    +{static} MAX_OPERANDS: usize = 64 | +{static} MAX_LABELS: usize = 64
+    +{static} parse(equation: &str, operand_shapes: &[&[i64] ]): Result<Self, BlasError>
+    +{static} from_opschema_spec(spec: &EinsumSpec): Result<Self, BlasError>
+    +to_opschema_spec(&self, path_cost: u128, accum: Option<ScalarDType>,\n    precision: PrecisionPolicy): Result<EinsumSpec, BlasError>
+    +label_extents(&self, operand_shapes: &[&[i64] ]): Result<SmallVec<[u64; 32]>, BlasError>
+    +output_shape(&self, extents: &[u64]): Result<SmallVec<[i64; 8]>, BlasError>
+    +operand_label_mask(&self, operand_idx: usize): u64
+    +output_label_mask(&self): u64
+    +num_operands(&self): usize
+  }
+
+  ' Row 3: Contraction Pair, Unified Error & Formal Proof Note (2 types + note)
+  class ContractionPair <<rust, struct, Clone, Eq, Hash, Pairwise / Unary Step>> #DBEAFE;line:2563EB {
+    +lhs_slot: u16
+    +rhs_slot: u16  [u16::MAX => unary trace / diag / reduce-sum]
+    +out_slot: u16
+    +batch_labels: SmallVec<[u8; 4]>  [shared LHS & RHS & OUT -> B]
+    +free_lhs_labels: SmallVec<[u8; 4]>  [LHS-only -> M]
+    +free_rhs_labels: SmallVec<[u8; 4]>  [RHS-only -> N]
+    +contract_labels: SmallVec<[u8; 4]>  [eliminated -> K]
+    +lhs_perm: SmallVec<[u8; 8]> | +rhs_perm: SmallVec<[u8; 8]>
+    +out_labels: SmallVec<[u8; 8]>
+    +step_flops: u128 | +peak_intermediate_elems: u128
+    +is_outer_product: bool | +is_inner_dot: bool
+    --
+    +{static} UNARY_SLOT_SENTINEL: u16 = u16::MAX
+    +const is_unary_reduction(&self): bool
+    +gemm_bmnk_u128(&self, label_extents: &[u64]): (u128, u128, u128, u128)
+    +requires_lhs_transpose(&self): bool
+    +requires_rhs_transpose(&self): bool
+  }
+
+  enum BlasError <<rust, error, Clone, Eq, Display + Error + Send + Sync + Into TensorError, P5-R4>> #FEE2E2;line:DC2626 {
+    {field} NonDenseFormatRequiresScaledBlas(StorageFormat)
+    {field} Fp8RequiresExplicitScale(ScalarDType)
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} InvalidRank { op: &'static str, expected: &'static str, actual: usize }
+    {field} DimensionMismatch { op: &'static str, lhs_dim: i64, rhs_dim: i64, axis_desc: &'static str }
+    {field} BroadcastIncompatible { lhs_shape: SmallVec<[i64; 6]>, rhs_shape: SmallVec<[i64; 6]> }
+    {field} InvalidEinsumSyntax { pos: usize, reason: &'static str }
+    {field} EinsumOperandCountMismatch { expected: usize, actual: usize }
+    {field} EinsumLabelExtentConflict { label: char, expected: u64, actual: u64 }
+    {field} EinsumLabelLimitExceeded { labels: usize, max_labels: usize }
+    {field} EinsumExceedsOpSchemaLimits { operands: usize, max_rank: usize }
+    {field} TensordotAxesMismatch { lhs_len: usize, rhs_len: usize }
+    {field} HardServiceRejection { reason: ServiceFallbackReason }
+    {field} ArithmeticOverflow { context: &'static str }
+    {field} DType(DTypeFormatError) | Schema(OpSchemaError) | Blis(BlisError)
+    {field} Dag(DagError) | Hal(HalError) | Tensor(TensorError)
+  }
+
+  note as N_DP
+    **u128 Overflow-Free Contraction DP & Zero Silent FP8 Proof**
+    • **Zero u64 Wraparound OOM**: High-rank intermediates (e.g., 1024^8 = 2^80)
+      exceed u64::MAX. ""mask_product_u128"" checks dim == 0 short-circuit first,
+      then folds via ""u128::saturating_mul"" (""saturating_add"" in subset DP).
+    • **Bellman Optimality**: Saturation map sigma(x) = min(x, 2^128 - 1) is
+      monotone & homomorphic over (+, *), so every plan below 2^128 FLOPs is
+      100% exact; O(3^N) le 531,441 for N le 12, memory-aware greedy for N gt 12.
+    • **Lossless Bridge**: ""016::EinsumSpec::with_path_cost_u128"" stores (lo, hi).
+    • **Zero Silent Quant / FP8**: ""BlasPrecisionRoute::resolve"" rejects
+      ""BlockQuantized"" / ""PackedSubByte"" (must route to 100::ScaledBlasEngine)
+      and unscaled FP8 (""CastKind::RequiresExplicitScale"").
+    • **Direct Target Layout**: ""MatMulPlan::out_strides"" writes directly into
+      output layout, eliminating temp ""_out + copy_"" allocation waste.
+  end note
+}
+
+' External Contracts (Strictly 3 Direct Crate Deps — P5-R1 / GATE-01)
+class "Upstream Imports (3 Direct Crate Deps: synop-dtype, synop-opschema, synop-compute · P5-R1)\n001::ScalarDType | StorageFormat | AccumulationPolicyTable | CastKind | DTypeFormatError\n010..016::OpCode | DeviceHandle | ExecutionContext | ExecutionMode | DeviceCapabilitiesSummary\n    PrecisionPolicy | MatMulAttrs (8B) | EinsumSpec | OpSchemaError\n073::GraphProcessor | DagError | synop_compute::hal::{043::CpuDevice, 049::BlisGemmEngine,\n    049::BlisError, 051::HalError, 054::DeviceRegistry, 056::BlasCapability, 056::BlasWorkspaceSpec,\n    056::ServiceFallbackReason} (re-exported L0 HAL — 0 direct synop-hal dep)\n092::Tensor (flags, dtype, buffer_handle, lazy_edge, raw_va) | LayoutFlags | TensorError" as EXT_UP <<external, upstream (3 crate deps + 092)>> #F8FAFC;line:64748B
+
+class "Downstream Consumers (0 Upward Imports from 099 — Acyclic DAG)\n101::ExactDecompositionEngine (owns DenseBlasOps for solve / cond / pinv)\nL3a Autograd Dense Contraction VJP & JVP (consumes EinsumContractionPlan & DenseBlasOps)\nL4/L5/L6 Dense Linear, Attention & SSM Projections (0B synop-nn in L2 — INV-3)" as EXT_DOWN <<external, downstream consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships
+DenseBlasOps *-- EinsumPathOptimizer : "optimizer"
+DenseBlasOps ..> MatMulPlan : "plans & executes"
+DenseBlasOps ..> EinsumContractionPlan : "plans & executes"
+DenseBlasOps ..> BlasError : "Err"
+
+MatMulPlan *-- BlasPrecisionRoute : "route (12B)"
+MatMulPlan ..> BlasError : "Err"
+BlasPrecisionRoute ..> BlasError : "rejects quant / unscaled FP8"
+
+EinsumPathOptimizer ..> EinsumEquation : "reads masks & extents"
+EinsumPathOptimizer ..> EinsumContractionPlan : "produces optimal tree"
+EinsumPathOptimizer ..> BlasError : "Err"
+
+EinsumContractionPlan *-- EinsumEquation : "equation"
+EinsumContractionPlan *-- ContractionPair : "steps (Vec)"
+EinsumContractionPlan ..> BlasError : "to_opschema_spec"
+EinsumEquation ..> BlasError : "parse / validate"
+
+EinsumPathOptimizer .. N_DP
+
+' External Relationships (anchored at bottom)
+BlasError ..> EXT_UP : "impl From BlasError for 092::TensorError\n& synop_compute::hal::* errors"
+ContractionPair ..> EXT_UP : "016::EinsumSpec & 092::Tensor"
+DenseBlasOps <.. EXT_DOWN : "101 / L3a / L4 dense BLAS"
+
+' Balanced 3-Row Grid Layout Hints (< 3400px wide)
+DenseBlasOps -[hidden]right-> MatMulPlan
+MatMulPlan -[hidden]right-> BlasPrecisionRoute
+
+DenseBlasOps -[hidden]down-> EinsumPathOptimizer
+EinsumPathOptimizer -[hidden]right-> EinsumContractionPlan
+EinsumContractionPlan -[hidden]right-> EinsumEquation
+
+EinsumPathOptimizer -[hidden]down-> ContractionPair
+ContractionPair -[hidden]right-> BlasError
+BlasError -[hidden]right-> N_DP
+
+ContractionPair -[hidden]down-> EXT_UP
+N_DP -[hidden]down-> EXT_DOWN
+EXT_UP -[hidden]right-> EXT_DOWN
+
+legend bottom
+  **Class 099 Invariants (crates/synop-tensor/src/blas/dense.rs — 8 Concrete Types · Reconciled SSOT P5-R1 / P5-R4 / P5-R5 / P5-R6)**
+  • **3-Dep Layer Isolation (P5-R1 / D1)**: All L0 HAL handles (DeviceRegistry, CpuDevice, BlisGemmEngine, BlasCapability, BlasWorkspaceSpec) are imported via synop_compute::hal::* re-exports; synop-tensor/Cargo.toml keeps strictly {synop-dtype, synop-opschema, synop-compute} (0B synop-nn / Autograd / SymDim).
+  • **Acyclic Error & Canonical Tensor Accessors (P5-R4 / P5-R5)**: Implements local From<BlasError> for 092::TensorError (BlasFailed, 0 intra-crate cycles) and uses canonical 092::Tensor accessors (flags(), dtype(), buffer_handle(), lazy_edge(), raw_va()).
+  • **Fixed Layout & Overflow-Free DP**: BlasPrecisionRoute is compile-time asserted EXACT 12B align(4); EinsumPathOptimizer uses u128 saturating arithmetic throughout so no high-rank contraction can wrap u64 or trigger OOM.
+endlegend
+
+@enduml

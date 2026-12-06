@@ -1,0 +1,267 @@
+@startuml SynOP_Class_098_Tensor_Ops_Reduction_And_ScanSort
+title SynOP Class 098 — crates/synop-tensor/src/ops/reduce_scan.rs (FP32 Reductions, Zero-CUB ScanSort & Standalone TemporalScan)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/ops/reduce_scan.rs (10 Concrete Types · P5-R1/R4/R5/R6/R7 · 0-CUB · 0-NN · FP32_COORD_REQUIRED)" #EEF2FF;line:4F46E5 {
+
+  class ReduceScanOps <<rust, service, ZST 0B, Copy, Default>> #E0E7FF;line:4F46E5 {
+    .. FP32-Default Reductions Facade (015 · 0 TLS) ..
+    +{static} plan_reduce(input: &Tensor, attrs: ReduceAttrs,\n    exec: &ExecutionContext): Result<ReducePlan, ReduceScanError>
+    +{static} reduce(input: &Tensor, attrs: ReduceAttrs,\n    proc, resolver, exec): Result<Tensor, ReduceScanError>
+    +{static} sum / mean / prod(input, axes: ReduceAxes,\n    accum_dtype: Option<ScalarDType>, proc, resolver, exec)\n    : Result<Tensor, ReduceScanError>
+    +{static} min / max / logsumexp / all / any(input, axes,\n    proc, resolver, exec): Result<Tensor, ReduceScanError>
+    +{static} argmin / argmax(input, dim: Option<i32>, keepdim: bool,\n    proc, resolver, exec): Result<Tensor, ReduceScanError>
+    +{static} var / std(input, axes, correction: u8,\n    proc, resolver, exec): Result<Tensor, ReduceScanError>
+    +{static} var_mean(input, axes, correction: u8,\n    proc, resolver, exec): Result<(Tensor, Tensor), ReduceScanError>
+    +{static} softmax / log_softmax(input, dim: i32, out_dtype,\n    proc, resolver, exec): Result<Tensor, ReduceScanError>
+    +{static} norm(input, p: f64, axes: ReduceAxes,\n    proc, resolver, exec): Result<Tensor, ReduceScanError>
+    .. Precision & Fast Paths ..
+    all / any: BitPacked1 fast-path; var/std: Chan Welford FP32/FP64;
+    norm: C64 -> F32 / C128 -> F64; argmin/max: Dense I64
+  }
+
+  class ScanSortOps <<rust, service, ZST 0B, Copy, Default>> #ECFDF5;line:059669 {
+    .. Zero-CUB / Zero-Thrust Scan, Sort, NMS & 3DGS (026) ..
+    +{static} radix_sort(keys: &Tensor, axis: i32, attrs: RadixSortAttrs,\n    proc, resolver, exec): Result<ScanSortResult, ReduceScanError>
+    +{static} radix_sort_pairs(keys, values, axis, attrs: RadixSortAttrs,\n    proc, resolver, exec): Result<ScanSortResult, ReduceScanError>
+    +{static} exclusive_scan / inclusive_scan(input, axis, op: ReduceOpKind,\n    reverse: bool, proc, resolver, exec): Result<Tensor, ReduceScanError>
+    +{static} unique_consecutive(sorted_input, return_counts: bool,\n    proc, resolver, exec): Result<ScanSortResult, ReduceScanError>
+    +{static} topk(input: &Tensor, attrs: TopKAttrs,\n    proc, resolver, exec): Result<TopKResult, ReduceScanError>
+    +{static} box_nms(boxes_f32, scores, attrs: BoxNmsAttrs,\n    proc, resolver, exec): Result<ScanSortResult, ReduceScanError>
+    +{static} tile_bin_sort(composite_keys_u64, gaussian_ids,\n    attrs: DiffTileRasterAttrs, proc, resolver, exec): Result<ScanSortResult, ReduceScanError>
+    +{static} diff_tile_raster_forward(tile_ranges, sorted_ids, means2d_f32,\n    conics_f32, opacities_f32, colors_f32, attrs, proc, resolver, exec)\n    : Result<ScanSortResult, ReduceScanError>
+    +{static} build_ragged_offsets_from_lengths(lengths, group_align_multiple: u16,\n    proc, resolver, exec): Result<(Tensor, RaggedLayoutMeta), ReduceScanError>
+    .. Zero Horizontal Coupling (P5-R7) ..
+    unique_consecutive lowers directly to 026::UniqueConsecutive (0 dep on 096)
+  }
+
+  class TemporalScanOps <<rust, service, ZST 0B, Copy, Default>> #ECFDF5;line:059669 {
+    .. Standalone Functional Temporal Scan Bridge (025 · 0 synop-nn · INV-3) ..
+    +{static} parallel_associative_scan(gates, values, axis: i32,\n    initial_state: Option<&#38;Tensor>, return_final_state: bool,\n    proc, resolver, exec): Result<(Tensor, Option<Tensor>), ReduceScanError>
+    +{static} chunkwise_ssd_scan(x, dt, a_log, b_proj, c_proj,\n    initial_state: Option<&#38;Tensor>, attrs: SsdChunkAttrs,\n    proc, resolver, exec): Result<(Tensor, Option<Tensor>), ReduceScanError>
+    +{static} gated_deltanet_scan(q, k, v, beta, alpha,\n    initial_state: Option<&#38;Tensor>, attrs: SsdChunkAttrs,\n    proc, resolver, exec): Result<(Tensor, Option<Tensor>), ReduceScanError>
+    +{static} rwkv7_wkv_scan(r, w, k, v, a, b,\n    initial_state: Option<&#38;Tensor>, attrs: SsdChunkAttrs,\n    proc, resolver, exec): Result<(Tensor, Option<Tensor>), ReduceScanError>
+    +{static} ttt_inner_update_scan(q, k, v, eta, init_w: Option<&#38;Tensor>,\n    attrs: TttInnerAttrs, proc, resolver, exec): Result<(Tensor, Option<Tensor>), ReduceScanError>
+    +{static} dp_scan(log_probs_f32, targets, input_lens, target_lens,\n    attrs: DpScanAttrs, proc, resolver, exec): Result<(Tensor, Option<Tensor>), ReduceScanError>
+    +{static} fused_seq_scan_region(inputs: &[&#38;Tensor], initial_state: &Tensor,\n    body_region: RegionId, budget: RevolveBudgetSpec,\n    proc, resolver, exec): Result<(Tensor, Tensor), ReduceScanError>
+    .. Functional State & FP32 Gates ..
+    Pure Option<&#38;Tensor> -> Option<Tensor> (0 Module / StateSlot);
+    dp_scan hard-enforces FORCE_FP32_ALL_AXES (CTC / RNN-T / Viterbi)
+  }
+
+  class ReducePlan <<rust, value, repr(C), EXACT 128B (2x64B CL), align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +out_shape: [i64; 8]  [0..64, valid 0..out_rank; tail == 0]
+    +reduce_count: u64  [64..72, product of reduced extents]
+    +norm_p_bits: u64  [72..80, canon f64 bits for lp_norm]
+    +axes: ReduceAxes  [80..92, 015 12B align(1)]
+    +kind: ReduceOpKind  [92..93, 1B]
+    +input_dtype: ScalarDType  [93..94, 1B]
+    +accum_dtype: ScalarDType  [94..95, FP32 default low-prec]
+    +out_dtype: ScalarDType  [95..96, I64 arg* / Bool any,all]
+    +welford: WelfordSpec  [96..112, 015 16B Chan merge]
+    +out_rank: u8  [112..113, 0..=8]
+    +axis_mask: u8  [113..114, normalized axis bits]
+    +correction: u8  [114..115, Bessel DOF]
+    +uses_welford: bool  [115..116, Var/Std/VarMean]
+    +is_lp_norm: bool  [116..117]
+    +deterministic_tree: bool  [117..118, fixed 4-way/pairwise]
+    +explicit_low_prec_override: bool  [118..119]
+    +_pad: u8  [119..120, zeroed]
+    +target_device: DeviceHandle  [120..128, 8B align(4)]
+    --
+    +{static} build(input: &Tensor, attrs: ReduceAttrs,\n    exec: &ExecutionContext): Result<Self, ReduceScanError>
+    +{static} build_lp_norm(input: &Tensor, p: f64, axes: ReduceAxes,\n    accum_override: Option<ScalarDType>, exec): Result<Self, ReduceScanError>
+    +out_shape(&self): &[i64]
+    +to_reduce_attrs(&self): ReduceAttrs
+    +welford_spec(&self): Option<WelfordSpec>
+    +is_empty_reduction(&self): bool
+  }
+
+  class RadixSortPlan <<rust, value, repr(C), EXACT 48B, align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +num_elems: u64  [0..8, elements per slice]
+    +outer_batches: u64  [8..16, product of outer dims]
+    +scratch_bytes_estimate: u64  [16..24, pooled UnifiedMemoryPool]
+    +attrs: RadixSortAttrs  [24..32, 026 8B]
+    +device: DeviceHandle  [32..40, 8B align(4)]
+    +key_dtype: ScalarDType  [40..41, int or IEEE bit-flip]
+    +val_dtype: Option<ScalarDType>  [41..42, 1B NonZero niche]
+    +normalized_axis: u8  [42..43]
+    +radix_bits_per_pass: u8  [43..44, default 8 (256 bins)]
+    +num_passes: u8  [44..45, ceil((end-begin)/bits)]
+    +is_3dgs_composite_key: bool  [45..46, tile_id<<32 | depth]
+    +deterministic_stable: bool  [46..47, forced if deterministic]
+    +_pad: u8  [47..48, zeroed]
+    --
+    +{static} build(keys: &Tensor, values: Option<&#38;Tensor>, axis: i32,\n    attrs: RadixSortAttrs, exec: &ExecutionContext): Result<Self, ReduceScanError>
+    +{static} build_3dgs_tile_depth(keys_u64: &Tensor, tile_bits: u8,\n    exec: &ExecutionContext): Result<Self, ReduceScanError>
+    +effective_bit_range(&self): (u8, u8)
+    +is_key_value(&self): bool
+  }
+
+  class NmsSpec <<rust, value, repr(C), EXACT 24B, align(4), Copy, Hash>> #DBEAFE;line:2563EB {
+    +attrs: BoxNmsAttrs  [0..16, 026 canon f32 bits]
+    +num_boxes: u32  [16..20, input N]
+    +scores_dtype: ScalarDType  [20..21, promoted to F32]
+    +boxes_fp32_verified: bool  [21..22, MUST be true]
+    +deterministic_tie_break: bool  [22..23, lowest index]
+    +_pad: u8  [23..24, zeroed]
+    --
+    +{static} validate_inputs(boxes: &Tensor, scores: &Tensor,\n    attrs: BoxNmsAttrs, exec: &ExecutionContext): Result<Self, ReduceScanError>
+    +max_kept_upper_bound(&self): i64
+    +to_opschema_attrs(&self): BoxNmsAttrs
+    .. GATE-07 FP32_COORD_REQUIRED ..
+    Hard-rejects BF16/F16/FP8 boxes with
+    Err(Fp32CoordPrecisionRequired { arg_index: 0 })
+  }
+
+  class SoftmaxSpec <<rust, value, repr(C), EXACT 16B, align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +attrs: SoftmaxAttrs  [0..4, safe_fp32_accum = true]
+    +normalized_axis: u8  [4..5, 0..rank]
+    +input_dtype: ScalarDType  [5..6, floating only]
+    +accum_dtype: ScalarDType  [6..7, F32 or F64]
+    +resolved_out_dtype: ScalarDType  [7..8]
+    +axis_extent: u64  [8..16]
+    --
+    +{static} new(input: &Tensor, dim: i32, log_softmax: bool,\n    out_dtype: Option<ScalarDType>, exec: &ExecutionContext)\n    : Result<Self, ReduceScanError>
+    +safe_fp32_accum(&self) / is_log_softmax(&self): bool
+    +to_opschema_attrs(&self): SoftmaxAttrs
+  }
+
+  class TopKResult <<rust, struct, Clone, Debug>> #F5F3FF;line:7C3AED {
+    +values: Tensor  [input dense dtype]
+    +indices: Tensor  [strictly Dense I64]
+    +axis: u8
+    +k: u32
+    +largest: bool
+    +sorted: bool
+    +deterministic_tie_break: bool  [lowest source idx]
+    --
+    +into_pair(self): (Tensor, Tensor)
+    +values(&self) / indices(&self): &Tensor
+    +k(&self): u32
+  }
+
+  enum ScanSortResult <<rust, boundary, Clone, Debug>> #FEF3C7;line:D97706 {
+    {field} StaticConcrete {\n    primary: Tensor, aux: SmallVec<[Tensor; 2]>\n  }
+    {field} DeviceResidentTileBins {\n    tile_ranges: Tensor, sorted_ids: Tensor,\n    tile_grid: (u32, u32), total_pairs: u64,\n    device_count_edge: Option<GraphEdgeId>\n  }
+    {field} DataDepLazyUnbacked {\n    output_edge: GraphEdgeId,\n    aux_edges: SmallVec<[GraphEdgeId; 2]>,\n    device_count_edge: GraphEdgeId,\n    guard: DataDepShapeGuard,  [073 32B]\n    barrier_reason: EvalBarrierReason,  [DataDepShape]\n    output_format: StorageFormat, device: DeviceHandle\n  }
+    {field} DataDepMaterialized {\n    primary: Tensor, aux: SmallVec<[Tensor; 2]>,\n    materialized_count: i64\n  }
+    --
+    +is_data_dep_unmaterialized(&self): bool
+    +guard(&self): Option<&#38;DataDepShapeGuard>
+    +barrier_reason(&self): Option<EvalBarrierReason>
+    +try_into_concrete(self): Result<(Tensor, SmallVec<[Tensor; 2]>), ReduceScanError>
+    +materialize_explicit(self, proc: &mut GraphProcessor,\n    exec: ExecutionContext, caps: &DeviceCapabilitiesSummary): Result<Self, ReduceScanError>
+  }
+
+  enum ReduceScanError <<rust, error, Debug, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} Tensor(TensorError)
+    {field} Dag(DagError)
+    {field} Schema(OpSchemaError)
+    {field} DType(DTypeFormatError)
+    {field} SparseLayout(SparseLayoutError)
+    {field} ProgramCache(ProgramCacheError)
+    {field} InvalidAxis { axis: i32, rank: usize }
+    {field} DuplicateReduceAxis { axis: u8 }
+    {field} EmptyReductionForbidden { op: &'static str, axis_mask: u8 }
+    {field} NonDenseFormatUnsupported { op: &'static str, format: StorageFormat }
+    {field} UnsupportedDTypeForOp { op: &'static str, dtype: ScalarDType }
+    {field} Fp32AccumulationRequired { op: &'static str, requested: ScalarDType }
+    {field} Fp32CoordPrecisionRequired { op: &'static str, arg_index: u8, actual: ScalarDType }
+    {field} NonAssociativePrefixScanOp(ReduceOpKind)
+    {field} TopKOutOfRange { k: u32, axis_extent: i64 }
+    {field} InvalidBitRange { begin_bit: u8, end_bit: u8, key_bits: u8 }
+    {field} InvalidBoxShape { expected_last_dim: i64, actual_shape: [i64; 8], rank: u8 }
+    {field} InvalidTemporalScanConfig { kind: TemporalScanOpKind, reason: &'static str }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} UnmaterializedDataDepShape { guard: DataDepShapeGuard, barrier_reason: EvalBarrierReason }
+    {field} DataDepBarrierForbiddenInCapture { edge: GraphEdgeId }
+    {field} ScratchBudgetExceeded { required_bytes: u64, max_bytes: u64 }
+    .. Acyclic Conversion (P5-R4 / D4) ..
+    impl From<ReduceScanError> for 092::TensorError (ReduceScanFailed)
+  }
+}
+
+class "001 / 002::synop-dtype\nStorageFormat | ScalarDType\nAccumulationPolicyTable | DTypeFormatError\nGenericSoftFloatEngine (CANONICAL_QNAN_F64_BITS)" as EXT_DTYPE <<external, synop-dtype>> #F8FAFC;line:64748B
+class "092::core (Leaf L2 SSOT · P5-R4 / P5-R5)\nTensor (flags(), dtype(), buffer_handle(),\n  lazy_edge(), raw_va(), storage_ref())\nTensorError::ReduceScanFailed" as EXT_092 <<external, synop-tensor::core>> #F8FAFC;line:64748B
+class "073 / 075 / 080::synop-compute (L1 DAG & Indirect L0 · P5-R1)\nGraphProcessor | DataDepShapeGuard (32B) | GraphEdgeId\nEvalBarrierReason::DataDepShape | RaggedLayoutMeta (96B)\nDagError | SparseLayoutError | ProgramCacheError\n[Indirect L0 via 072/080: 056::ScanSortCapability & 050 CPU kernels]" as EXT_COMPUTE <<external, synop-compute>> #F8FAFC;line:64748B
+class "011-015 / 025-026::synop-opschema\nDeviceHandle | RegionId | SymDimResolver | ExecutionContext\nFiveAxisNumericPolicy | ReduceAttrs | SoftmaxAttrs | WelfordSpec\nRadixSortAttrs | PrefixScanAttrs | TopKAttrs | BoxNmsAttrs\nDiffTileRasterAttrs | ScanSortOpKind | TemporalScanOpKind\nSsdChunkAttrs | TttInnerAttrs | DpScanAttrs | RevolveBudgetSpec" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+ReduceScanOps ..> ReducePlan : "plan_reduce / reduce / norm / var*"
+ReduceScanOps ..> SoftmaxSpec : "softmax / log_softmax"
+ReduceScanOps ..> ReduceScanError : "returns Err"
+
+ScanSortOps ..> RadixSortPlan : "radix_sort* / tile_bin_sort"
+ScanSortOps ..> TopKResult : "topk()"
+ScanSortOps ..> NmsSpec : "box_nms()"
+ScanSortOps ..> ScanSortResult : "Static / TileBins / DataDep"
+ScanSortOps ..> ReduceScanError : "returns Err"
+
+TemporalScanOps ..> ReduceScanError : "returns Err"
+
+ReducePlan ..> ReduceScanError : "build / build_lp_norm"
+SoftmaxSpec ..> ReduceScanError : "new()"
+RadixSortPlan ..> ReduceScanError : "build / 3dgs_tile_depth"
+NmsSpec ..> ReduceScanError : "validate_inputs"
+ScanSortResult ..> ReduceScanError : "try_into / materialize_explicit"
+
+' External Relationships (downward to bottom tier; P5-R1 3 direct deps + leaf 092)
+ReducePlan ..> EXT_DTYPE : "AccumulationPolicyTable"
+ReducePlan ..> EXT_OPSCHEMA : "ReduceAttrs / WelfordSpec"
+SoftmaxSpec ..> EXT_OPSCHEMA : "SoftmaxAttrs"
+RadixSortPlan ..> EXT_OPSCHEMA : "RadixSortAttrs"
+NmsSpec ..> EXT_OPSCHEMA : "BoxNmsAttrs / FP32_COORD"
+TopKResult ..> EXT_092 : "values / indices (Tensor)"
+ScanSortResult ..> EXT_092 : "Static / TileBins / Materialized"
+ScanSortResult ..> EXT_COMPUTE : "DataDepShapeGuard (32B)\nEvalBarrierReason::DataDepShape"
+ScanSortOps ..> EXT_COMPUTE : "RaggedLayoutMeta (Q3 16B)\nindirect L0 056/050"
+TemporalScanOps ..> EXT_OPSCHEMA : "025::TemporalScan attrs"
+ReduceScanError ..> EXT_092 : "From<ReduceScanError> for TensorError"
+ReduceScanError ..> EXT_COMPUTE : "Dag / SparseLayout / CacheError"
+
+' Balanced 3-Column Grid Layout Hints (width well under 3600px)
+ReduceScanOps -[hidden]right-> ScanSortOps
+ScanSortOps -[hidden]right-> TemporalScanOps
+
+ReduceScanOps -[hidden]down-> ReducePlan
+ScanSortOps -[hidden]down-> RadixSortPlan
+TemporalScanOps -[hidden]down-> NmsSpec
+ReducePlan -[hidden]right-> RadixSortPlan
+RadixSortPlan -[hidden]right-> NmsSpec
+
+ReducePlan -[hidden]down-> SoftmaxSpec
+SoftmaxSpec -[hidden]down-> TopKResult
+RadixSortPlan -[hidden]down-> ScanSortResult
+NmsSpec -[hidden]down-> ReduceScanError
+SoftmaxSpec -[hidden]right-> ScanSortResult
+TopKResult -[hidden]right-> ScanSortResult
+ScanSortResult -[hidden]right-> ReduceScanError
+
+TopKResult -[hidden]down-> EXT_DTYPE
+ScanSortResult -[hidden]down-> EXT_092
+ReduceScanError -[hidden]down-> EXT_COMPUTE
+EXT_DTYPE -[hidden]right-> EXT_092
+EXT_092 -[hidden]right-> EXT_COMPUTE
+EXT_COMPUTE -[hidden]right-> EXT_OPSCHEMA
+
+legend bottom
+  **Class 098 Invariants (crates/synop-tensor/src/ops/reduce_scan.rs — 10 Concrete Types · Reconciled SSOT P5-R1/R4/R5/R6/R7)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: ReducePlan(128B = 2x64B CL, align 8), SoftmaxSpec(16B, align 8), RadixSortPlan(48B, align 8), and NmsSpec(24B, align 4) are compile-time asserted.
+  • **Zero-CUB & FP32 Gates (GATE-03 / GATE-07)**: ScanSortOps uses pooled UnifiedMemoryPool scratch and dispatches indirectly through L1 072/080 to pure-Rust/HAL L0 056::ScanSortCapability & 050 CPU kernels (0 CUB/Thrust); NmsSpec hard-enforces FP32_COORD_REQUIRED; diff_tile_raster_forward & dp_scan enforce FORCE_FP32_ALL_AXES; 3DGS DeviceResidentTileBins runs with 0 host syncs.
+  • **Zero-NN TemporalScan & Acyclicity (INV-3 / P5-R4 / P5-R7)**: TemporalScanOps passes hidden states purely functionally (0 synop-nn Module/StateSlot); unique_consecutive lowers directly to 026::ScanSortOpKind::UniqueConsecutive (0 horizontal 096 coupling); ReduceScanError implements From<ReduceScanError> for 092::TensorError locally.
+endlegend
+
+@enduml

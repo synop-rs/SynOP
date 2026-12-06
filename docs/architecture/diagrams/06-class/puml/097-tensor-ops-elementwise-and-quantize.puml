@@ -1,0 +1,242 @@
+@startuml SynOP_Class_097_Tensor_Ops_Elementwise_And_Quantize
+title SynOP Class 097 — crates/synop-tensor/src/ops/elementwise.rs (Elementwise SSA, BitPacked1 & Symmetric 009 Quantization)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/ops/elementwise.rs (9 Concrete Types · P5-R1/R3/R4/R5/R6 · 009 QuantCodecPair)" #EEF2FF;line:4F46E5 {
+
+  class ElementwiseOps <<rust, service, ZST 0B, Copy, Default>> #E0E7FF;line:4F46E5 {
+    .. Pure SSA Elementwise Engine (014 · 0 TLS · 0 Silent Dequant) ..
+    +{static} unary(op: ElementwiseUnaryOp, x: &Tensor, proc: &mut GraphProcessor,\n    resolver: &mut dyn SymDimResolver, exec: ExecutionContext): Result<Tensor, ElementwiseError>
+    +{static} binary(op: ElementwiseBinaryOp, lhs: &Tensor, rhs: &Tensor,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} binary_scalar(op: ElementwiseBinaryOp, lhs: &Tensor, scalar_bits: u64,\n    scalar_dtype: ScalarDType, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} ternary(op: TernaryOpKind, a: &Tensor, b: &Tensor, c: &Tensor,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} compare(op: CompareOpKind, lhs: &Tensor, rhs: &Tensor,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} clamp(x: &Tensor, attrs: ClampAttrs, min_tensor: Option<&#38;Tensor>,\n    max_tensor: Option<&#38;Tensor>, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} activation(attrs: ActivationAttrs, x: &Tensor, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} cast(x: &Tensor, attrs: CastAttrs, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    .. Complex Primitives (C64 -> F32 / C128 -> F64) & O(1) View ..
+    +{static} real / imag / abs / angle / conj(x: &Tensor,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} conj_view(x: &Tensor): Result<Tensor, ElementwiseError>  [O(1) CONJUGATE bit 4]
+    +{static} preview_promotion(op: ElementwiseBinaryOp, lhs: ScalarDType,\n    rhs: ScalarDType, exec: &ExecutionContext): Result<TypePromotionVerdict, ElementwiseError>
+  }
+
+  class QuantizeOps <<rust, service, ZST 0B, Copy, Default>> #ECFDF5;line:059669 {
+    .. Block Quant / Dequant / Requant Engine (P5-R3 Dual Scale Mode) ..
+    +{static} quantize_block(input: &Tensor, req: &QuantizeRequest, proc, resolver, exec)\n    : Result<Tensor, ElementwiseError>  [092::QuantLayoutDescriptor]
+    +{static} quantize_block_with_scales(input: &Tensor, req: &QuantizeRequest, proc,\n    resolver, exec): Result<(Tensor, Option<Tensor>, Option<Tensor>), ElementwiseError>
+    +{static} dequantize_block(input: &Tensor, req: &DequantizeRequest,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} requantize(input: &Tensor, target_req: &QuantizeRequest,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} fake_quantize_ste(input: &Tensor, attrs: &FakeQuantSteAttrs,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} verify_codec_pair_roundtrip_host(scheme: QuantScheme,\n    sample_f32: &[f32], rnd: RoundingMode): Result<(f64, f64), ElementwiseError>
+    .. P5-R3 / 009 Codec Guarantees ..
+    Reads 092::Tensor::scale_storage() & secondary_scale_storage()
+    Split-scale tuple feeds 100::ScaledBlasEngine::scaled_matmul directly
+    Fused requantize uses symmetric f32 recovery (0 FP16 double-round)
+  }
+
+  class BitPackedOps <<rust, service, ZST 0B, Copy, Default>> #ECFDF5;line:059669 {
+    .. First-Class BitPacked1 (u1x64 · 32x HBM vs F32 · 005 tail_mask) ..
+    +{static} pack_bitpacked1(input: &Tensor, threshold: Option<f32>,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} unpack_bitpacked1(packed: &Tensor, out_dtype: ScalarDType,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} bitpacked_popcount(packed: &Tensor, dim: Option<i32>,\n    keepdim: bool, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} bitpacked_firing_rate(packed: &Tensor, dim: Option<i32>,\n    keepdim: bool, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} bitpacked_bitwise_binary(op: BinaryOpKind, lhs: &Tensor,\n    rhs: &Tensor, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} bitpacked_not(packed: &Tensor, proc, resolver, exec): Result<Tensor, ElementwiseError>
+    +{static} heaviside_bitpacked(membrane: &Tensor, threshold: f32,\n    surrogate: Option<(SurrogateKind, SurrogateParams)>,\n    proc, resolver, exec): Result<Tensor, ElementwiseError>
+    .. 005 Tail-Zero Invariant ..
+    Every writer masks final BitPackedWord upper bits via
+    005::BitPackedSliceCodec::tail_mask(num_bits); 0B autograd tape
+  }
+
+  enum ElementwiseUnaryOp <<rust, enum, Copy, Eq, Hash>> #F5F3FF;line:7C3AED {
+    {field} Primitive(UnaryOpKind)  [43 primitives from 014]
+    {field} Activation(ActivationAttrs)  [15 SSA; SwiGlu/GeGlu drop POINTWISE]
+    {field} Cast(CastAttrs)  [RoundingMode; blocks silent ComplexToReal]
+    {field} Clamp(ClampAttrs)  [canonical f32 Eq/Hash]
+    --
+    +effective_flags(&self, input_format: StorageFormat): OpFlags
+    +numeric_policy(&self): FiveAxisNumericPolicy
+    +allows_bitpacked1(&self) / supports_complex(&self): bool
+    +resolve_verdict(&self, input: ScalarDType,\n    exec: &ExecutionContext): Result<TypePromotionVerdict, ElementwiseError>
+  }
+
+  enum ElementwiseBinaryOp <<rust, enum, Copy, Eq, Hash>> #F5F3FF;line:7C3AED {
+    {field} ArithmeticOrBitwise(BinaryOpKind)  [29 ops from 014]
+    {field} Compare(CompareOpKind)  [6 compare ops; emits Dense Bool]
+    --
+    +is_commutative(self) / allows_bitpacked1(self): bool
+    +supports_complex(self) / returns_bool(self): bool
+    +numeric_policy(self): FiveAxisNumericPolicy
+    +resolve_verdict(self, lhs: ScalarDType, rhs: ScalarDType,\n    exec: &ExecutionContext): Result<TypePromotionVerdict, ElementwiseError>
+  }
+
+  class QuantizeRequest <<rust, value, Copy, Eq, Hash>> #F5F3FF;line:7C3AED {
+    +scheme: QuantScheme  [006, 17 schemes]
+    +granularity: ScaleGranularity  [006]
+    +rounding: RoundingMode  [002, RoundToOdd/TiesAway/Stochastic]
+    +scale_dtype: ScalarDType  [F32/F16/F8E8M0FNU/F8E4M3FN]
+    +symmetric_f32_scale_recovery: bool  [default true, 009 FW/BW parity]
+    +emit_scale_tensor: bool  [false: GGUF inline; true: Split*]
+    +enforce_block_alignment: bool  [G1-Q1 default true]
+    +allow_two_level_tensor_scale: bool  [NVFP4 / NF4 DQ]
+    +zero_point_enabled: bool  [matches block_spec.has_zero_point]
+    +block_size_override: u32  [0 => scheme default]
+    +amax_margin_exp2: i32  [006::DelayedAmaxCalculator]
+    --
+    +{static} for_scheme(scheme: QuantScheme, rounding: RoundingMode): Self
+    +with_granularity / with_block_size / with_amax_margin_exp2(...): Self
+    +codec(&self): &'static dyn QuantCodecPair  [O(1) 17-arm static]
+    +block_spec(&self): QuantBlockSpec
+    +validate_for_shape(&self, shape: &[i64],\n    input_format: StorageFormat): Result<QuantBlockSpec, ElementwiseError>
+    +to_opschema_attrs(&self): QuantizeBlockAttrs
+  }
+
+  class TypePromotionVerdict <<rust, value, repr(C), EXACT 12B, align(2), Copy, Hash>> #DBEAFE;line:2563EB {
+    +promoted_input_dtype: ScalarDType  [0..1, 001::promote_dense]
+    +compute_dtype: ScalarDType  [1..2, 013::resolve_compute_dtype]
+    +output_dtype: ScalarDType  [2..3, final dense dtype]
+    +lhs_cast: CastKind  [3..4, lhs -> compute]
+    +rhs_cast: CastKind  [4..5, rhs -> compute; Identity if unary]
+    +out_cast: CastKind  [5..6, compute -> output]
+    +upcast_for_numeric_safety: bool  [6..7, FP16/BF16/FP8 -> FP32]
+    +preserve_exact_int: bool  [7..8, GUARD_PRESERVE_EXACT_INT]
+    +policy_allow_mask: u16  [8..10, 013 low_prec_allow_mask]
+    +_pad: [u8; 2]  [10..12, zeroed]
+    --
+    +{static} for_unary(op: ElementwiseUnaryOp, input: ScalarDType,\n    exec: &ExecutionContext): Result<Self, ElementwiseError>
+    +{static} for_binary(op: ElementwiseBinaryOp, lhs: ScalarDType,\n    rhs: ScalarDType, exec: &ExecutionContext): Result<Self, ElementwiseError>
+    +{static} for_ternary(op: TernaryOpKind, a, b, c,\n    exec: &ExecutionContext): Result<Self, ElementwiseError>
+    +requires_explicit_scale_cast(&self) / has_narrowing_cast(&self): bool
+  }
+
+  class DequantizeRequest <<rust, value, repr(C), EXACT 12B, align(2), Copy, Hash>> #DBEAFE;line:2563EB {
+    +out_dtype: ScalarDType  [0..1, target dense float; default F32]
+    +lazy_slice_opt_in: SliceFallbackPolicy  [1..2, G1-Q1]
+    +preserve_logical_shape: bool  [2..3, invariant true; 0 K/2 leak]
+    +fuse_into_consumer: bool  [3..4, 077 FusedQuantMatMul hint]
+    +symmetric_f32_scale_recovery: bool  [4..5, 009 f32 recovery]
+    +strict_finite_scales: bool  [5..6, rejects NaN/Inf scales]
+    +_pad: [u8; 2]  [6..8, zeroed]
+    +trim_left_elems: u16  [8..10, ExplicitLazyDequant only]
+    +trim_right_elems: u16  [10..12]
+    --
+    +{static} to_f32() / to_dtype(out_dtype: ScalarDType): Self
+    +with_fuse_into_consumer(self, fuse: bool): Self
+    +with_explicit_lazy_slice_trim(self, left: u16, right: u16): Self
+    +validate(&self, input_format: StorageFormat): Result<(), ElementwiseError>
+    +to_opschema_attrs(&self): DequantizeAttrs
+  }
+
+  enum ElementwiseError <<rust, error, Debug, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} Tensor(TensorError)
+    {field} Dag(DagError)
+    {field} Schema(OpSchemaError)
+    {field} DType(DTypeFormatError)
+    {field} SoftFloat(SoftFloatError)
+    {field} BitPack(BitPackError)
+    {field} QuantSpec(QuantSpecError)
+    {field} QuantCodec(QuantCodecError)
+    {field} Geometry(GeometryError)
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} BroadcastIncompatible { axis: u8, lhs: i64, rhs: i64 }
+    {field} NonDenseOperand { op: &'static str, format: StorageFormat }
+    {field} UnsupportedDTypeForOp { op: &'static str, dtype: ScalarDType }
+    {field} ComplexOperandForbidden { op: &'static str, dtype: ScalarDType }
+    {field} SilentComplexToRealForbidden { from: ScalarDType, to: ScalarDType }
+    {field} ExplicitScaleRequiredForCast { from: ScalarDType, to: ScalarDType }
+    {field} SwiGluSplitDimNotEven { dim: usize, extent: i64 }
+    {field} SymmetricScaleRecoveryRequired { scheme: QuantScheme }
+    {field} QuantSchemeGranularityMismatch { scheme: QuantScheme, granularity: ScaleGranularity }
+    {field} InvalidBitPackedOperand { expected: &'static str, actual: StorageFormat }
+    {field} InvalidScaleTensorShape { expected_elems: u64, actual_elems: u64 }
+    .. Acyclic Conversion (P5-R4 / D4) ..
+    impl From<ElementwiseError> for 092::TensorError (ElementwiseFailed)
+  }
+
+  note bottom of TypePromotionVerdict
+    **Zero-Race Promotion & Zero Silent Dequant**
+    • Pure ""const fn"" lattice via ""001::AccumulationPolicyTable""
+      (0 mutex, 0 global map); blocks ""I64 + U64"" and cross-FP8.
+    • ""BlockQuantized"" / ""PackedSubByte"" inputs to dense ops
+      fail fast with ""Err(NonDenseOperand)"" (0 silent FP32 dequant).
+    • FP8/sub-byte casts return ""ExplicitScaleRequiredForCast""
+      and route explicitly to ""QuantizeOps::quantize_block"".
+  end note
+}
+
+class "073 / 076::synop-compute (L1 DAG & Geometry)\nGraphProcessor | DagError\nNormalizedGeometry::lifted_scalars (0B HBM)\nGeometryError" as EXT_COMPUTE <<external, synop-compute>> #F8FAFC;line:64748B
+class "092::core (Leaf L2 SSOT · P5-R3 / P5-R4 / P5-R5)\nTensor (flags(), dtype(), buffer_handle(), lazy_edge(),\n  raw_va(), storage_ref(), scale_storage(), secondary_scale_storage())\nQuantLayoutDescriptor (Option<TensorStorageRef>)\nLayoutFlags::CONJUGATE | TensorError::ElementwiseFailed" as EXT_092 <<external, synop-tensor::core>> #F8FAFC;line:64748B
+class "010 / 012-014 / 017::synop-opschema\nOpFlags | SymDimResolver | ExecutionContext | FiveAxisNumericPolicy\nUnaryOpKind | BinaryOpKind | TernaryOpKind | CompareOpKind\nCastAttrs | ClampAttrs | ActivationAttrs\nQuantizeBlockAttrs | DequantizeAttrs | FakeQuantSteAttrs" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "001 / 002 / 005 / 006 / 009::synop-dtype\nStorageFormat | ScalarDType | AccumulationPolicyTable | CastKind\nRoundingMode | BitPackedWord | BitPackedSliceCodec::tail_mask\nSurrogateKind | QuantScheme | QuantBlockSpec | ScaleGranularity\nQuantCodecPair | QuantBlockRegistry | QuantizedDotF32" as EXT_DTYPE <<external, synop-dtype>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+ElementwiseOps ..> ElementwiseUnaryOp : "unary()"
+ElementwiseOps ..> ElementwiseBinaryOp : "binary / preview_promotion"
+ElementwiseOps ..> TypePromotionVerdict : "resolves verdict"
+ElementwiseOps ..> ElementwiseError : "returns Err"
+
+QuantizeOps ..> QuantizeRequest : "quantize_block* / requantize"
+QuantizeOps ..> DequantizeRequest : "dequantize_block"
+QuantizeOps ..> ElementwiseError : "returns Err"
+
+BitPackedOps ..> ElementwiseError : "returns Err"
+
+ElementwiseUnaryOp ..> TypePromotionVerdict : "resolve_verdict"
+ElementwiseBinaryOp ..> TypePromotionVerdict : "resolve_verdict"
+TypePromotionVerdict ..> ElementwiseError : "returns Err"
+QuantizeRequest ..> ElementwiseError : "validate_for_shape"
+DequantizeRequest ..> ElementwiseError : "validate"
+
+' External Relationships (downward to bottom tier; P5-R1 3 direct deps + leaf 092)
+ElementwiseOps ..> EXT_COMPUTE : "GraphProcessor\nlifted_scalars"
+ElementwiseOps ..> EXT_092 : "flags() / dtype()\nCONJUGATE"
+QuantizeOps ..> EXT_092 : "scale_storage()\nsecondary_scale_storage()\nQuantLayoutDescriptor"
+QuantizeRequest ..> EXT_DTYPE : "QuantBlockRegistry::codec()\nQuantCodecPair"
+DequantizeRequest ..> EXT_OPSCHEMA : "to_opschema_attrs()"
+BitPackedOps ..> EXT_DTYPE : "BitPackedSliceCodec::tail_mask()\nSurrogateKind"
+TypePromotionVerdict ..> EXT_DTYPE : "AccumulationPolicyTable"
+TypePromotionVerdict ..> EXT_OPSCHEMA : "FiveAxisNumericPolicy"
+ElementwiseError ..> EXT_092 : "From<ElementwiseError> for TensorError"
+
+' Balanced Grid Layout Hints
+ElementwiseOps -[hidden]right-> QuantizeOps
+QuantizeOps -[hidden]right-> BitPackedOps
+
+ElementwiseOps -[hidden]down-> ElementwiseUnaryOp
+ElementwiseUnaryOp -[hidden]right-> ElementwiseBinaryOp
+QuantizeOps -[hidden]down-> QuantizeRequest
+ElementwiseBinaryOp -[hidden]right-> QuantizeRequest
+
+ElementwiseUnaryOp -[hidden]down-> TypePromotionVerdict
+QuantizeRequest -[hidden]down-> DequantizeRequest
+BitPackedOps -[hidden]down-> ElementwiseError
+TypePromotionVerdict -[hidden]right-> DequantizeRequest
+DequantizeRequest -[hidden]right-> ElementwiseError
+
+TypePromotionVerdict -[hidden]down-> EXT_OPSCHEMA
+DequantizeRequest -[hidden]down-> EXT_DTYPE
+ElementwiseError -[hidden]down-> EXT_092
+EXT_OPSCHEMA -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_092
+EXT_092 -[hidden]right-> EXT_COMPUTE
+
+legend bottom
+  **Class 097 Invariants (crates/synop-tensor/src/ops/elementwise.rs — 9 Concrete Types · Reconciled SSOT P5-R1/R3/R4/R5/R6)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: TypePromotionVerdict(12B, align 2) and DequantizeRequest(12B, align 2) are compile-time asserted; QuantizeRequest is pure Rust Copy (embeds RoundingMode & ScaleGranularity).
+  • **P5-R3 Dual Scale Storage & 009 Codec Parity**: QuantizeOps supports both self-contained quantize_block (boxed 092::QuantLayoutDescriptor scale_storage) and split-scale quantize_block_with_scales (100::ScaledBlasEngine); symmetric f32 scale recovery enforces FW/BW parity across all 17 QuantScheme codecs with logical (M, K) shape preservation.
+  • **BitPacked1 & Firewall (INV-3 / P5-R1 / P5-R4)**: BitPackedOps enforces 005::BitPackedSliceCodec::tail_mask zeroing on every write; 0 synop-nn / autograd coupling; ElementwiseError implements From<ElementwiseError> for 092::TensorError locally.
+endlegend
+
+@enduml

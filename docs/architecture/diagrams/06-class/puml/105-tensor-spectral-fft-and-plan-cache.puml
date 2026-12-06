@@ -1,0 +1,225 @@
+@startuml SynOP_Class_105_Tensor_Spectral_Fft_And_Plan_Cache
+title SynOP Class 105 — crates/synop-tensor/src/spectral.rs (Hard F32-C64/F64-C128 FFT/STFT/FNO, 48B IntKey PlanCache OOM prio 32 & Wirtinger VJP)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/spectral.rs (9 Concrete Types · 3 Fixed repr(C) Layouts · P5-R8 OOM prio 32 · GATE-03 0 Static FFTW/cuFFT · 0 synop-nn)" #EEF2FF;line:4F46E5 {
+
+  class SpectralPlanCache <<rust, cache, Send + Sync, Sharded IntKey LRU + OOM prio 32>> #DCFCE7;line:16A34A {
+    +{static} DEFAULT_MAX_ENTRIES: usize = 64 | DEFAULT_MAX_WORKSPACE_BYTES: u64 = 32 MiB
+    +{static} OOM_HOOK_PRIORITY: u8 = 32  [P5-R8: 080=16, 101=24, 105=32, 087=64]
+    -shards: Box<[CacheLinePadded<RwLock<HashMap<FftPlanKey, Arc<SpectralPlanEntry>>>>]>
+    -shard_mask: usize | max_entries: usize | max_workspace_bytes: u64
+    -logical_clock: CacheLinePadded<AtomicU64>
+    -resident_entries: CacheLinePadded<AtomicUsize> | resident_workspace_bytes: CacheLinePadded<AtomicU64>
+    -hits / misses / evictions_lru / evictions_oom: CacheLinePadded<AtomicU64>
+    -fork_invalidations / last_observed_fork_gen: CacheLinePadded<AtomicU64>
+    -fft_backends: RwLock<HashMap<DeviceHandle, Arc<dyn FftCapability>>>
+    --
+    +{static} new(shards: usize, max_ent: usize, max_ws: u64): Result<Arc<Self>, SpectralFftError>
+    +register_device_backend(&self, dev: DeviceHandle, backend: Arc<dyn FftCapability>)
+    +get(&self, key: &FftPlanKey): Result<Option<Arc<SpectralPlanEntry>>, SpectralFftError>
+    +get_or_create<F>(&self, key: FftPlanKey, build_fn: F): Result<Arc<SpectralPlanEntry>, SpectralFftError>
+    +invalidate_stale_fork_entries(&self): usize | invalidate_device(&self, dev: DeviceHandle): usize
+    +evict_for_oom(&self, dev: DeviceHandle, target_bytes: u64): u64
+    +stats(&self): (u64, u64, u64, u64, usize, u64)
+    .. impl 086::OomRecoveryHook (P5-R8 prio 32) ..
+    +name(&self): &'static str  ["spectral_fft_plan_cache"]
+    +priority(&self): u8  [Self::OOM_HOOK_PRIORITY == 32]
+    +try_reclaim(&self, dev: DeviceHandle, target_bytes: u64): u64  [out-of-lock release_plan]
+  }
+
+  class SpectralFftEngine <<rust, engine, Clone, Send + Sync, GATE-03 0 Static SDK/FFTW>> #CCFBF1;line:0D9488 {
+    -plan_cache: Arc<SpectralPlanCache>
+    -cpu_stockham: Arc<CpuStockhamFftEngine>  [050 AVX-512/NEON/SVE/RVV]
+    -device_backends: Arc<RwLock<HashMap<DeviceHandle, Arc<dyn FftCapability>>>>  [056]
+    -default_workspace_cap_bytes: u64  [def 32 MiB]
+    --
+    +{static} new(cache: Arc<SpectralPlanCache>, cpu: Arc<CpuStockhamFftEngine>): Self
+    +register_device_fft(&self, dev: DeviceHandle, backend: Arc<dyn FftCapability>)
+    +plan_cache(&self): &Arc<SpectralPlanCache>
+    +{static} verify_spectral_dtype(op: SpectralOpKind,\n    dt: ScalarDType): Result<ScalarDType, SpectralFftError>  [F32-C64/F64-C128]
+    +fft_nd(&self, x: &Tensor, attrs: &FftNdAttrs, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +ifft_nd(&self, x: &Tensor, attrs: &FftNdAttrs, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +rfft_nd(&self, real: &Tensor, attrs: &FftNdAttrs, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +irfft_nd(&self, cpx: &Tensor, attrs: &FftNdAttrs, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +stft(&self, sig: &Tensor, attrs: &StftAttrs, win: Option<FftWindowSpec>,\n    ctx: &ExecutionContext): Result<StftResult, SpectralFftError>
+    +istft(&self, stft: &StftResult, expected_len: Option<u64>,\n    ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +fno_spectral_conv_nd(&self, field: &Tensor, weights_r: &Tensor,\n    trunc: &FnoSpectralTruncator, attrs: &FftNdAttrs, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +wirtinger_grad_spec(&self, op: SpectralOpKind, shape: &[i64],\n    attrs: &FftNdAttrs): Result<WirtingerGradSpec, SpectralFftError>
+  }
+
+  class FftPlanKey <<rust, value, repr(C), EXACT 48B, align(8), 0-Pad, 0 Strings, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +{static} LAYOUT_CONTIGUOUS = 0 | LAST_AXIS_CONTIG = 1 | STRIDED = 2
+    +{static} FLAG_INPLACE_SAFE (1<<0) | DETERMINISTIC (1<<1) | ONESIDED_HERMITIAN (1<<2)
+    +device: DeviceHandle [@0..8, 8B] | dims: [u32; 4] [@8..24, 16B]
+    +batch: u64 [@24..32, 8B] | strides_hash: u64 [@32..40, 8B, 0=C-order]
+    +ndims: u8 [@40..41, 1..=4] | is_real: bool [@41..42] | is_inverse: bool [@42..43]
+    +precision: ScalarDType [@43..44, F32|F64|C64|C128]
+    +layout_tag: u8 [@44..45] | norm_mode: FftNormMode [@45..46] | flags: u16 [@46..48]
+    --
+    +{static} new(dev, dims, batch, real, inv, prec, norm,\n    layout, shash, flags): Result<Self, SpectralFftError>
+    +packed_u64_hash(&self): u64  [splitmix64 shard idx]
+    +dims_slice(&self): &[u32] | total_transform_elems(&self): u64
+  }
+
+  class SpectralPlanEntry <<rust, entry, Send + Sync, Lock-Free AtomicU64 Touch + Fork>> #E0E7FF;line:4F46E5 {
+    +key: FftPlanKey  [48B]
+    +handle: FftPlanHandle  [056 32B repr(C)]
+    +workspace_bytes: u64  [pooled 085/086 slab]
+    +created_fork_epoch: ForkEpochStamp  [042 8B]
+    -last_access_tick: AtomicU64  [Relaxed: 0 write-lock hit]
+    -hit_count: AtomicU64
+    -pinned: AtomicBool  [shields in-flight / captured graph]
+    --
+    +{static} new(key, handle, fork_epoch, tick): Self
+    +touch(&self, tick: u64) | is_fork_valid(&self): bool
+    +set_pinned(&self, pinned: bool) | is_pinned(&self): bool
+    +last_access_tick(&self): u64 | hit_count(&self): u64
+  }
+
+  enum SpectralFftError <<rust, error, Clone, Display + Error + From to TensorError>> #FEE2E2;line:DC2626 {
+    {field} Fp32CoordViolation { op: SpectralOpKind, actual: ScalarDType }
+    {field} DTypePairingMismatch { field_dtype: ScalarDType, weight_dtype: ScalarDType }
+    {field} InvalidTransformDims { ndims: usize, reason: &'static str }
+    {field} InvalidPlanCacheConfig { reason: &'static str }
+    {field} InvalidWindowParam { reason: &'static str }
+    {field} ColaViolation { win_length: u32, hop_length: u32 }
+    {field} ModeTruncationOutOfBounds { axis: u8, max_modes: u16, spectrum_len: usize }
+    {field} ForkedChildPlanCacheStale { expected_epoch: u64, actual_epoch: u64 }
+    {field} BackendUnavailable { device: DeviceHandle, reason: ServiceFallbackReason }
+    {field} Schema(OpSchemaError)
+    {field} CpuKernel(CpuKernelError)
+    {field} Hal(HalError)
+    {field} Tensor(TensorError)
+    --
+    +impl From<SpectralFftError> for 092::TensorError  [SpectralFailed, P5-R4]
+  }
+
+  class StftResult <<rust, result, Clone, Invertible STFT + Ready Fence>> #E0E7FF;line:4F46E5 {
+    +spectrum: Tensor  [..., freq_bins, num_frames; C64|C128]
+    +attrs: StftAttrs  [024 16B repr(C)]
+    +window: Option<FftWindowSpec>
+    +input_length: u64  [exact istft recovery]
+    +num_frames: u32 | freq_bins: u32
+    +ready_token: HalEventToken  [24B]
+    --
+    +magnitude(&self, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +power_spectrum(&self, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +is_complex(&self): bool
+  }
+
+  class FnoSpectralTruncator <<rust, struct, Copy, Eq, 32.25x Complex Mode Truncation>> #E0E7FF;line:4F46E5 {
+    +truncation: FnoModeTruncation  [024 8B repr(C)]
+    --
+    +{static} new(trunc: FnoModeTruncation): Result<Self, SpectralFftError>
+    +{static} modes_2d(kx: u16, ky: u16): Result<Self, SpectralFftError>
+    +truncate_modes(&self, full_spec: &Tensor, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +zero_pad_modes(&self, trunc_spec: &Tensor, target_dims: &[usize],\n    ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +spectral_conv_contract(&self, trunc_u: &Tensor, weights_r: &Tensor,\n    ctx: &ExecutionContext): Result<Tensor, SpectralFftError>
+    +compression_ratio(&self, full_dims: &[usize]): Result<f64, SpectralFftError>
+  }
+
+  enum FftWindowSpec <<rust, enum, repr(C, u8), EXACT 16B, align(8), Copy, Canon Eq+Hash>> #F5F3FF;line:7C3AED {
+    {field} Hann = 0
+    {field} Hamming = 1
+    {field} Blackman = 2
+    {field} Kaiser { beta: f64 } = 3  [canon f64 bits]
+    --
+    +{static} kaiser(beta: f64): Self | validate(&self): Result<(), SpectralFftError>
+    +materialize(&self, win_len: u32, periodic: bool, dt: ScalarDType,\n    dev: DeviceHandle, ctx: &ExecutionContext): Result<Tensor, SpectralFftError>  [F32|F64]
+    +cola_energy_min(&self, win_len: u32, hop_len: u32, periodic: bool): Result<f64, SpectralFftError>
+  }
+
+  class WirtingerGradSpec <<rust, value, repr(C), EXACT 16B, align(8), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +forward_op: SpectralOpKind [@0..1] | adjoint_op: SpectralOpKind [@1..2]
+    +adjoint_kind: WirtingerAdjointKind [@2..3]
+    +forward_norm: FftNormMode [@3..4] | adjoint_norm: FftNormMode [@4..5]
+    +requires_hermitian_bin_doubling: bool [@5..6]
+    +last_axis_is_even: bool [@6..7] | conjugate_cotangent: bool [@7..8]
+    +normalization_scale_n: u64  [@8..16, N = prod(signal_dims)]
+    --
+    +{static} for_forward_op(op: SpectralOpKind, norm: FftNormMode,\n    signal_dims: &[usize]): Result<Self, SpectralFftError>
+    +adjoint_scale_factor(&self): f64
+    +interior_bin_multiplier(&self, bin_idx: usize, freq_bins: usize): f64
+  }
+}
+
+class "086::oom_telemetry & 092::core (P5-R4 / P5-R5 / P5-R8)\n086::OomRecoveryHook (080=16 -> 101=24 -> 105=32 -> 087=64)\n092::{Tensor (flags/dtype/buffer_handle/raw_va), TensorError::SpectralFailed}" as EXT_086_092 <<external, 086 / 092>> #F8FAFC;line:64748B
+class "synop-dtype & synop-opschema Spectral (001 / 003 / 011 / 013 / 024)\n001::ScalarDType | 003::{Complex64 (8B), Complex128 (16B)} | 011::DeviceHandle | 013::ExecutionContext\n024::{SpectralOpKind, FftNormMode, WirtingerAdjointKind, FftNdAttrs, StftAttrs (16B), FnoModeTruncation (8B), SpectralMetaRule}" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "synop_compute::hal Re-export (P5-R1, GATE-03 0 Static FFTW/cuFFT)\n056::{FftCapability, FftPlanHandle (32B), ServiceFallbackReason}\n050::{CpuStockhamFftEngine, CpuKernelError}\n039/042::pal::{CacheLinePadded<T>, ForkEpochStamp (8B), ForkGuard} | 051::{HalEventToken (24B), HalError}" as EXT_HAL <<external, synop_compute::hal>> #F8FAFC;line:64748B
+
+' Internal Relationships (clean downward DAG, zero overlapping labels)
+SpectralFftEngine o-left- SpectralPlanCache : "Arc<SpectralPlanCache>"
+SpectralPlanCache o-- SpectralPlanEntry : "sharded HashMap\nArc<SpectralPlanEntry>"
+SpectralPlanCache ..> FftPlanKey : "splitmix64 lookup"
+SpectralPlanEntry *-left- FftPlanKey : "key (48B IntKey)"
+
+SpectralFftEngine ..> SpectralFftError : "Fp32CoordViolation"
+SpectralPlanCache ..> SpectralFftError : "ForkedChildPlanCacheStale"
+
+SpectralFftEngine ..> StftResult : "stft() / istft()"
+SpectralFftEngine ..> FnoSpectralTruncator : "fno_spectral_conv_nd()"
+SpectralFftEngine ..> WirtingerGradSpec : "wirtinger_grad_spec()"
+StftResult o-- FftWindowSpec : "Option<FftWindowSpec>"
+
+' External Relationships (clean downward to 3 bottom stubs)
+SpectralPlanCache ..|> EXT_086_092 : "impl OomRecoveryHook (prio 32, P5-R8)"
+SpectralFftError ..> EXT_086_092 : "From -> TensorError::SpectralFailed"
+
+FftPlanKey ..> EXT_SCHEMA : "ScalarDType / FftNormMode"
+FnoSpectralTruncator *-- EXT_SCHEMA : "FnoModeTruncation (8B)"
+StftResult *-- EXT_SCHEMA : "StftAttrs (16B)"
+WirtingerGradSpec ..> EXT_SCHEMA : "SpectralOpKind / WirtingerAdjointKind"
+
+SpectralFftEngine o-- EXT_HAL : "CpuStockhamFftEngine\ndyn FftCapability"
+SpectralPlanEntry *-- EXT_HAL : "FftPlanHandle (32B)\nForkEpochStamp (8B)"
+StftResult *-- EXT_HAL : "HalEventToken (24B)"
+
+' Balanced 3-Column x 4-Row Grid Layout Hints
+SpectralPlanCache -[hidden]right-> SpectralFftEngine
+
+SpectralPlanCache -[hidden]down-> FftPlanKey
+SpectralPlanCache -[hidden]down-> SpectralPlanEntry
+SpectralFftEngine -[hidden]down-> SpectralFftError
+FftPlanKey -[hidden]right-> SpectralPlanEntry
+SpectralPlanEntry -[hidden]right-> SpectralFftError
+
+FftPlanKey -[hidden]down-> StftResult
+SpectralPlanEntry -[hidden]down-> FnoSpectralTruncator
+SpectralFftError -[hidden]down-> FnoSpectralTruncator
+StftResult -[hidden]right-> FnoSpectralTruncator
+
+StftResult -[hidden]down-> FftWindowSpec
+FnoSpectralTruncator -[hidden]down-> WirtingerGradSpec
+FftWindowSpec -[hidden]right-> WirtingerGradSpec
+
+FftWindowSpec -[hidden]down-> EXT_086_092
+FftWindowSpec -[hidden]down-> EXT_SCHEMA
+WirtingerGradSpec -[hidden]down-> EXT_HAL
+EXT_086_092 -[hidden]right-> EXT_SCHEMA
+EXT_SCHEMA -[hidden]right-> EXT_HAL
+
+legend bottom
+  **Class 105 Invariants (crates/synop-tensor/src/spectral.rs — 9 Concrete Types · SSOT P5-R1 / P5-R4 / P5-R5 / P5-R8 · GATE-03 / GATE-07)**
+  • **Integer-Key OOM-Evictable & Fork-Safe PlanCache (P5-R8)**: FftPlanKey(48B, 0 heap strings) hashes via splitmix64; read hits touch AtomicU64(Relaxed) with 0 write-lock
+    contention. Plan creation and backend release_plan run strictly OUT-OF-LOCK (086 4-level acyclic lock DAG). Registers 086::OomRecoveryHook at priority 32
+    (080::ProgramCache=16 -> 101::LinalgWorkspaceSlab=24 -> 105::SpectralPlanCache=32 -> 087::HostTieredStore=64) and auto-invalidates on 042::ForkGuard generation bump.
+  • **Hard F32-C64 / F64-C128 Precision Gate & Zero Static SDKs (GATE-03 / GATE-07)**: SpectralFftEngine enforces 024::SpectralMetaRule pairing and rejects BF16/F16/FP8
+    with hard SpectralFftError::Fp32CoordViolation; executes via 050::CpuStockhamFftEngine or dynamically bound 056::FftCapability (0 static cuFFT/hipFFT/FFTW/MKL links).
+  • **FNO 32.25x Truncation & Analytic Wirtinger VJP**: FnoSpectralTruncator contracts low-frequency complex corners directly; WirtingerGradSpec(16B) encodes Hermitian
+    adjoint duals, 1/N scaling, Nyquist unscaled guard, and interior bin doubling for exact 08::VJP differentiation without tape bloat.
+endlegend
+
+@enduml

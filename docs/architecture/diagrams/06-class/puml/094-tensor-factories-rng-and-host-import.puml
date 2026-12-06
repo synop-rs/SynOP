@@ -1,0 +1,221 @@
+@startuml SynOP_Class_094_Tensor_Factories_Rng_And_Host_Import
+title SynOP Class 094 — crates/synop-tensor/src/factories.rs (Deterministic Factories, ADR-002 Stateless RNG & Zero-Copy EDEL / 64b mmap Import)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/factories.rs (10 Concrete Types · ADR-002 0 Global RNG · EDEL + 64b mmap · P5-R1 / P5-R4)" #EFF6FF;line:1D4ED8 {
+
+  class TensorFactory <<rust, service, Send + Sync, Deterministic Creation Engine>> #CCFBF1;line:0D9488 {
+    -buffer_table: Arc<BufferTable>  [081]
+    -devices: RwLock<HashMap<DeviceHandle, Arc<dyn HardwareDevice>>>
+    -processor: Option<Arc<Mutex<GraphProcessor>>>  [073 lazy fill ops]
+    -staging_rings: RwLock<HashMap<DeviceHandle, Arc<PinnedStagingRing>>>  [087]
+    --
+    +{static} new(buffer_table: Arc<BufferTable>,\n    processor: Option<Arc<Mutex<GraphProcessor>>>): Self
+    +zeros(&self, spec: &TensorInitSpec, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +ones(&self, spec: &TensorInitSpec, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +full(&self, spec: &TensorInitSpec, fill: ScalarFillValue,\n    rounding: RoundingMode, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +empty(&self, spec: &TensorInitSpec): Result<Tensor, FactoryError>  [ZERO_INIT safe]
+    +arange(&self, range: SequenceRangeSpec, dtype: ScalarDType,\n    dev: DeviceHandle, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +linspace(&self, start: f64, end: f64, steps: usize,\n    dtype: ScalarDType, dev: DeviceHandle, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +eye(&self, rows: i64, cols: Option<i64>, dtype: ScalarDType,\n    dev: DeviceHandle, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +from_slice<T: HostScalarElement>(&self, data: &[T],\n    shape: &[i64], dev: DeviceHandle): Result<Tensor, FactoryError>
+    +from_owned_vec<T: HostScalarElement>(&self, data: Vec<T>,\n    shape: &[i64], dev: DeviceHandle): Result<Tensor, FactoryError>
+  }
+
+  class StatelessRngFactory <<rust, service, Clone, Send + Sync, ADR-002 0 Global RNG>> #CCFBF1;line:0D9488 {
+    -planner: StatelessRngPlanner  [074 Philox4x32-10]
+    -processor: Arc<Mutex<GraphProcessor>>  [073 PRNG_KEYED SSA ops]
+    -default_region: RegionId  [011::RegionId::ROOT]
+    --
+    +{static} new(planner: StatelessRngPlanner,\n    processor: Arc<Mutex<GraphProcessor>>): Self
+    +split_key(&self, parent: PrngKeyHandle, region: RegionId,\n    count: u32): Result<Vec<PrngKeyHandle>, FactoryError>
+    +rand(&self, key: PrngKeyHandle, spec: &TensorInitSpec,\n    low: f64, high: f64, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +randn(&self, key: PrngKeyHandle, spec: &TensorInitSpec,\n    mean: f64, std: f64, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +randint(&self, key: PrngKeyHandle, spec: &TensorInitSpec,\n    low: i64, high: i64, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +bernoulli(&self, key: PrngKeyHandle, spec: &TensorInitSpec, keep_prob: f32,\n    inv_scale: bool, ctx: ExecutionContext): Result<(Tensor, DropoutMaskPlan), FactoryError>
+    +gumbel(&self, key: PrngKeyHandle, spec: &TensorInitSpec,\n    loc: f64, scale: f64, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +truncated_normal(&self, key: PrngKeyHandle, spec: &TensorInitSpec, mean: f32,\n    std: f32, lower: f32, upper: f32, ctx: ExecutionContext): Result<Tensor, FactoryError>
+    +from_distribution(&self, key: PrngKeyHandle, dist: PrngDistributionSpec,\n    spec: &TensorInitSpec, base_ctr: u64, ctx: ExecutionContext): Result<(Tensor, PrngCounterSpan), FactoryError>
+  }
+
+  class ZeroCopyHostImporter <<rust, service, Send + Sync, EDEL + 64b MappedFile>> #CCFBF1;line:0D9488 {
+    -buffer_table: Arc<BufferTable>  [081]
+    --
+    +{static} new(buffer_table: Arc<BufferTable>): Self
+    +unsafe from_external_ptr(&self, raw_ptr: *mut c_void, spec: &HostImportSpec,\n    bridge: ExternalBufferBridge, quant_aux: Option<(TensorStorageRef,\n    Option<TensorStorageRef>, Option<TensorStorageRef>)>): Result<Tensor, HostImportError>
+    +from_mmap_readonly(&self, mapped: Arc<MappedFile>,\n    byte_offset: u64, spec: &HostImportSpec): Result<Tensor, HostImportError>
+    +from_mmap_quantized_split(&self, mapped: Arc<MappedFile>, data_offset: u64,\n    scale_off_len: (u64, u64), sec_scale_off_len: Option<(u64, u64)>,\n    zp_off_len: Option<(u64, u64)>, tensor_scale_f32: Option<f32>,\n    spec: &HostImportSpec): Result<Tensor, HostImportError>
+  }
+
+  interface HostScalarElement <<rust, unsafe trait, Sealed, 25 Byte-Addressable DTypes>> #FEF3C7;line:D97706 {
+    +{static} DTYPE: ScalarDType
+    +{static} BYTE_SIZE: usize = size_of::<Self>()
+    +{static} ALIGN_BYTES: usize = align_of::<Self>()
+    --
+    +{static} slice_as_le_bytes(slice: &[Self]): &[u8]  [0 interior pad]
+    .. Sealed 25-Type Contract ..
+    bool, u8..i64, f32, f64, 003::{F16, BF16, TF32, C64, C128}, 9 x 004::F8*
+    Sub-byte FP4 / FP6 permanently excluded
+  }
+
+  enum ScalarFillValue <<rust, enum, Copy + Clone + PartialEq>> #EDE9FE;line:7C3AED {
+    {field} Bool(bool) | I64(i64) | U64(u64)
+    {field} F32(f32) | F64(f64)
+    {field} C64(Complex64) | C128(Complex128)
+    {field} Bit(bool)  [BitPacked1 + tail_mask]
+    --
+    +{static} zero_for(format: StorageFormat): Result<Self, FactoryError>
+    +{static} one_for(format: StorageFormat): Result<Self, FactoryError>
+    +is_zero(&self): bool
+    +encode_for_format(self, format: StorageFormat,\n    rounding: RoundingMode): Result<(usize, [u8; 16]), FactoryError>
+  }
+
+  class TensorInitSpec <<rust, struct, Clone, Declarative Creation Params>> #DBEAFE;line:2563EB {
+    +shape_strides: InlineShapeStrides  [092 88B]
+    +format: StorageFormat | +device: DeviceHandle
+    +buffer_role: BufferRole | +alloc_tag: AllocTagId  [086]
+    +alloc_hint: AllocHint  [synop_compute::hal 16B]
+    +sharding: Option<ShardingSpecId>  [011 4B]
+    +quant_layout: Option<Box<QuantLayoutDescriptor>>
+    +flags: LayoutFlags  [092 1B]
+    --
+    +{static} dense(shape, dtype, dev): Result<Self, FactoryError>
+    +{static} bitpacked1(shape, dev): Result<Self, FactoryError>
+    +{static} quantized(shape, scheme, dev, layout): Result<Self, FactoryError>
+    +with_role(self, r) | with_alloc_tag(self, t) | with_alloc_hint(self, h)
+    +with_sharding(self, s) | with_channels_last(self): Result<Self, FactoryError>
+    +checked_byte_len(&self): Result<u64, FactoryError>
+    +to_tensor_meta(&self): Result<TensorMeta, FactoryError>
+  }
+
+  class HostImportSpec <<rust, struct, Clone, 64-Bit Safe Bounds & Align>> #DBEAFE;line:2563EB {
+    +shape_strides: InlineShapeStrides  [092 88B]
+    +storage_offset: i64 | +format: StorageFormat | +device: DeviceHandle
+    +capacity_bytes: u64  [64b safe: >4 GiB / 2 TiB GGUF]
+    +quant_scheme: Option<QuantScheme> | +flags: LayoutFlags
+    +read_only: bool  [true for mmap & immutable FFI]
+    +buffer_role: BufferRole | +alloc_tag: AllocTagId  [086]
+    --
+    +{static} dense_contiguous(shape, dtype, dev,\n    capacity_bytes, read_only): Result<Self, HostImportError>
+    +{static} block_quantized(shape, scheme, dev,\n    capacity_bytes, read_only): Result<Self, HostImportError>
+    +with_strides(self, strides: &[i64], offset: i64): Result<Self, HostImportError>
+    +with_role_and_tag(self, role: BufferRole, tag: AllocTagId): Self
+    +validate_bounds_and_alignment(&self, base_addr: u64): Result<u64, HostImportError>
+  }
+
+  class SequenceRangeSpec <<rust, value, repr(C), Copy, EXACT 32B, align(8)>> #DBEAFE;line:2563EB {
+    +start: f64  [0..8] | +end: f64  [8..16]
+    +step: f64  [16..24] | +len: u64  [24..32: pre-validated 1D len]
+    --
+    +{static} arange_f64(start: f64, end: f64, step: f64): Result<Self, FactoryError>
+    +{static} arange_i64(start: i64, end: i64, step: i64): Result<Self, FactoryError>  [exact i128]
+    +{static} linspace(start: f64, end: f64, steps: usize): Result<Self, FactoryError>
+    +len(&self): u64 | is_empty(&self): bool
+  }
+
+  enum HostImportError <<rust, error, Display + Error + Send + Sync, Into Factory / Tensor>> #FEE2E2;line:DC2626 {
+    {field} NullExternalPointer { required_bytes: u64 }
+    {field} MisalignedPointer { addr: u64, required_align: usize }
+    {field} BoundsOverflow { offset: u64, required_bytes: u64, capacity_bytes: u64 }
+    {field} NegativeStrideUnsupported { axis: usize, stride: i64 }
+    ReadOnlyRequired
+    {field} NonHostMmapDevice { device: DeviceHandle }
+    {field} QuantAuxScalesRequired { scheme: QuantScheme }
+    {field} QuantSpec(QuantSpecError) | BufferTable(BufferTableError)
+    {field} Pal(PalError) | DType(DTypeFormatError) | Tensor(TensorError)
+  }
+
+  enum FactoryError <<rust, error, Display + Error + Send + Sync, Into TensorError (P5-R4)>> #FEE2E2;line:DC2626 {
+    {field} Tensor(TensorError) | HostImport(HostImportError)
+    {field} Prng(PrngError) | BufferTable(BufferTableError)
+    {field} StagingStore(StagingStoreError) | Dag(DagError) | Hal(HalError)
+    {field} DType(DTypeFormatError) | SoftFloat(SoftFloatError) | BitPack(BitPackError)
+    {field} InvalidRange { start: f64, end: f64, step: f64, reason: &'static str }
+    {field} InvalidFillValue { format: StorageFormat, reason: &'static str }
+    {field} SliceLenMismatch { expected_numel: u64, actual_len: usize }
+    {field} UnsupportedFactoryFormat { op: &'static str, format: StorageFormat }
+    {field} ChannelsLastRequires4dOr5d { rank: u8 }
+  }
+
+  note bottom of HostImportError
+    **Zero-Copy EDEL & 64-Bit mmap Lifetime Safety**
+    • **from_mmap_readonly / from_mmap_quantized_split**: Retains ""Arc<MappedFile>""
+      inside the ""081::BufferTable"" deferred-release hook so ""munmap"" never executes
+      while any async CPU/UMA stream still reads the tensor (0 upfront dequant, >4 GiB safe).
+    • **ScalarFillValue**: Routes narrow floats through ""002::GenericSoftFloatEngine""
+      (""round_to_odd"" on F64->narrow, canonical QNaN); blocks silent Complex->Real loss.
+  end note
+}
+
+class "092::core & 095::view (Intra-Crate L2)\n092::{Tensor (8B), TensorMeta (120B),\n  InlineShapeStrides, LayoutFlags,\n  QuantLayoutDescriptor, TensorStorageRef,\n  TensorError}\n095::ContiguousGuard (stride/flag check)" as EXT_L2 <<external, 092 + 095>> #F8FAFC;line:64748B
+class "synop-dtype & synop-opschema (#1 & #2)\n001::{StorageFormat, ScalarDType}\n002::{RoundingMode, GenericSoftFloatEngine}\n003..005::{F16..Complex128, 9x F8*, BitPackedWord}\n006::{QuantScheme, BlockAlignmentGuard}\n011::{DeviceHandle, ShardingSpecId, RegionId}\n013::ExecutionContext" as EXT_P1 <<external, synop-dtype + opschema>> #F8FAFC;line:64748B
+class "synop-compute (#3 + pub mod hal · P5-R1)\n073::GraphProcessor | 074::{StatelessRngPlanner,\n  PrngKeyHandle (24B), PrngDistributionSpec,\n  PrngCounterSpan, DropoutMaskPlan}\n081::{BufferTable, ExternalBufferBridge (EDEL)}\n086::{BufferRole, AllocTagId} | 087::PinnedStagingRing\nsynop_compute::hal::{HardwareDevice, AllocHint (16B),\n  HalError, pal::{MappedFile (64b), PalError}}" as EXT_COMPUTE <<external, synop-compute + hal>> #F8FAFC;line:64748B
+
+' Internal Relationships
+TensorFactory ..> TensorInitSpec : "consumes spec"
+TensorFactory ..> ScalarFillValue : "full()"
+TensorFactory ..> SequenceRangeSpec : "arange() / linspace()"
+TensorFactory ..> HostScalarElement : "from_slice /\nfrom_owned_vec"
+TensorFactory ..> FactoryError : "Err(...)"
+
+StatelessRngFactory ..> TensorInitSpec : "consumes spec"
+StatelessRngFactory ..> FactoryError : "Err(...)"
+
+ZeroCopyHostImporter ..> HostImportSpec : "bounds\n& align"
+ZeroCopyHostImporter ..> HostImportError : "Err(...)"
+FactoryError *-- HostImportError : "wraps HostImport"
+
+' Compact 2/3-Column Grid Layout (zero vertical flip on FactoryError *-- HostImportError)
+StatelessRngFactory -[hidden]right-> TensorFactory
+
+StatelessRngFactory -[hidden]down-> TensorInitSpec
+TensorInitSpec -[hidden]right-> SequenceRangeSpec
+SequenceRangeSpec -[hidden]right-> HostScalarElement
+
+TensorInitSpec -[hidden]down-> ZeroCopyHostImporter
+ZeroCopyHostImporter -[hidden]right-> HostImportSpec
+HostImportSpec -[hidden]right-> ScalarFillValue
+
+ZeroCopyHostImporter -[hidden]down-> FactoryError
+FactoryError -[hidden]right-> HostImportError
+
+' External Relationships (bottom tier cleanly below package)
+FactoryError -[hidden]down-> EXT_L2
+HostImportError -[hidden]down-> EXT_P1
+ScalarFillValue -[hidden]down-> EXT_COMPUTE
+EXT_L2 -[hidden]right-> EXT_P1
+EXT_P1 -[hidden]right-> EXT_COMPUTE
+
+TensorInitSpec ..> EXT_L2 : "to_tensor_meta()\nInlineShapeStrides"
+HostImportSpec ..> EXT_L2 : "InlineShapeStrides /\nLayoutFlags"
+TensorFactory ..> EXT_COMPUTE : "081::BufferTable\n073::GraphProcessor\n087::PinnedStagingRing\nhal::HardwareDevice"
+StatelessRngFactory *-- EXT_COMPUTE : "074::StatelessRngPlanner\n24B PrngKeyHandle\nDropoutMaskPlan"
+ZeroCopyHostImporter ..> EXT_COMPUTE : "081::ExternalBufferBridge\nhal::pal::MappedFile (64b)"
+ScalarFillValue ..> EXT_P1 : "002::GenericSoftFloatEngine\n005::BitPackedWord"
+HostScalarElement ..> EXT_P1 : "25 ScalarDType impls"
+
+legend bottom
+  **Class 094 Invariants (crates/synop-tensor/src/factories.rs — 10 Concrete Types · P5-R1 / P5-R4 · ADR-002)**
+  • **Sealed 25-Type Host Bridge**: HostScalarElement (unsafe trait) permits zero-copy &[T] -> &[u8] reinterpretation strictly for the 25 zero-padding
+    byte-addressable ScalarDTypes, permanently excluding sub-byte FP4/FP6.
+  • **ADR-002 Stateless PRNG**: StatelessRngFactory consumes immutable value-typed 074::PrngKeyHandle (24B) via Philox4x32-10 with zero global mutable
+    RNG state; bernoulli() emits either dense Bool or 32x-compressed BitPacked1 DropoutMaskPlan.
+  • **EDEL & 64-Bit MappedFile Zero-Copy**: ZeroCopyHostImporter validates u128 bounds, pointer alignment, and 006::BlockAlignmentGuard; keeps
+    Arc<MappedFile> alive in BufferTable deferred-release hooks and guards external pointers with 081::ExternalBufferBridge (HAL/PAL via synop_compute::hal::*).
+endlegend
+
+@enduml

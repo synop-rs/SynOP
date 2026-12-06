@@ -1,0 +1,229 @@
+@startuml SynOP_Class_104_Tensor_Equivariant_E3_SE3
+title SynOP Class 104 — crates/synop-tensor/src/equivariant.rs (E(3)/SE(3) Irreps, Hard FP32 Spherical Harmonics, 41/729 Sparse CG & Conservative Double-Backward)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/equivariant.rs (10 Concrete Types · 4 Fixed repr(C) Layouts · Non-Nominal Parity=i8 P5-R10 · Hard FP32_COORD_REQUIRED · 0 synop-nn)" #EEF2FF;line:4F46E5 {
+
+  class SegmentedTensorProduct <<rust, engine, Clone, 1st + 2nd Analytical Double-Bwd, 0 synop-nn>> #CCFBF1;line:0D9488 {
+    -plan: Arc<SegmentedTpPlan>
+    --
+    +{static} new(plan: Arc<SegmentedTpPlan>): Self
+    +plan(&self): &SegmentedTpPlan
+    +forward(&self, lhs: &Tensor, rhs_ylm: &Tensor, weights: &Tensor,\n    ctx: &ExecutionContext): Result<Tensor, EquivariantError>  [0B dense CG scratch]
+    +forward_fused_gspmm(&self, topo: &GraphTopology, node_irreps: &Tensor,\n    edge_ylm: &Tensor, edge_weights: &Tensor, reduce: GraphReduceOp,\n    ctx: &ExecutionContext): Result<Tensor, EquivariantError>
+    +backward_vjp(&self, lhs: &Tensor, rhs_ylm: &Tensor, weights: &Tensor,\n    grad_out: &Tensor, ctx: &ExecutionContext): Result<(Tensor, Tensor, Tensor), EquivariantError>
+    +double_backward_vjp(&self, lhs: &Tensor, rhs_ylm: &Tensor, weights: &Tensor,\n    grad_out: &Tensor, gg_lhs: Option<&#38;Tensor>, gg_rhs_ylm: Option<&#38;Tensor>,\n    gg_weights: Option<&#38;Tensor>, ctx: &ExecutionContext): Result<(Tensor, Tensor, Tensor, Tensor), EquivariantError>
+    +verify_equivariance(&self, lhs: &Tensor, rel_vecs: &Tensor, weights: &Tensor,\n    rot_3x3: &Tensor, spec: &SphericalHarmonicsSpec, tol: f64,\n    ctx: &ExecutionContext): Result<f64, EquivariantError>  [target < 1e-6]
+  }
+
+  class SphericalHarmonicsEngine <<rust, struct, ZST 0B, Copy, Hard FP32_COORD_REQUIRED>> #CCFBF1;line:0D9488 {
+    .. Zero-Sized Stateless Y_lm Engine (0B, GATE-07) ..
+    --
+    +{static} verify_fp32_coords(t: &Tensor, arg_idx: u8): Result<ScalarDType, EquivariantError>  [F32|F64 only]
+    +{static} evaluate(rel_vecs: &Tensor, spec: &SphericalHarmonicsSpec,\n    ctx: &ExecutionContext): Result<Tensor, EquivariantError>
+    +{static} evaluate_with_jacobian(rel_vecs: &Tensor, spec: &SphericalHarmonicsSpec,\n    ctx: &ExecutionContext): Result<(Tensor, Tensor), EquivariantError>  [Y_lm, dY_lm/dr]
+    +{static} evaluate_second_derivative_vjp(rel_vecs: &Tensor, grad_dy: &Tensor,\n    spec: &SphericalHarmonicsSpec, ctx: &ExecutionContext): Result<Tensor, EquivariantError>
+  }
+
+  class SparseCgTable <<rust, cache, Send + Sync, 41/729 .rodata + ForkEpochStamp>> #DCFCE7;line:16A34A {
+    -l_max: u8
+    -triplets: Cow<'static, [ClebschGordanTriplet]>  [.rodata for l_max <= 4]
+    -block_offsets: Box<[u32]>  [O(1) (l1,l2,l3) slice range]
+    -dense_entry_count: u64  [(l_max+1)^6 = 729 at l_max=2]
+    -device_mirrors: RwLock<HashMap<(DeviceHandle, ScalarDType), (Tensor, Tensor)>>
+    -fork_epoch: ForkEpochStamp  [042 8B post-fork guard]
+    --
+    +{static} static_lmax2(): &'static Self  [41/729 nonzeros = 94.4% sparsity]
+    +{static} for_lmax(l_max: u8): Result<Arc<Self>, EquivariantError>
+    +triplets_for(&self, l1: u8, l2: u8, l3: u8): &[ClebschGordanTriplet]
+    +all_triplets(&self): &[ClebschGordanTriplet]
+    +nonzero_count(&self): usize | sparsity_ratio(&self): f64 | l_max(&self): u8
+    +device_const_buffers(&self, dev: DeviceHandle, dt: ScalarDType,\n    ctx: &ExecutionContext): Result<(Tensor, Tensor), EquivariantError>
+  }
+
+  enum EquivariantError <<rust, error, Clone, Display + Error + From to TensorError>> #FEE2E2;line:DC2626 {
+    {field} AngularMomentumExceeded { l: u8, max_l: u8 }
+    {field} InvalidParity(i8)
+    {field} IrrepsParseError { input: Box<str>, reason: &'static str }
+    {field} TooManyIrrepSegments { count: usize, max_segments: usize }
+    {field} SelectionRuleViolation { l1: u8, p1: i8, l2: u8, p2: i8, l3: u8, p3: i8 }
+    {field} InvalidInstructionMode(u8)
+    {field} ChannelDimMismatch { operand: &'static str, expected: u32, actual: i64 }
+    {field} WeightNumelMismatch { expected: u64, actual: u64 }
+    {field} Fp32CoordViolation { arg_index: u8, actual: ScalarDType }
+    {field} DoubleBackwardNotEnabled
+    {field} EquivarianceToleranceExceeded { max_err: f64, tol: f64 }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} Schema(OpSchemaError)
+    {field} Sparse(SparseTensorError)
+    {field} Tensor(TensorError)
+    {field} Hal(HalError)
+    --
+    +impl From<EquivariantError> for 092::TensorError  [EquivariantFailed, P5-R4]
+  }
+
+  class SegmentedTpPlan <<rust, plan, Clone, Pre-Validated Contraction + 020 Attrs>> #E0E7FF;line:4F46E5 {
+    -lhs_irreps: Irreps | rhs_irreps: Irreps | out_irreps: Irreps
+    -instructions: Box<[TpInstruction]>
+    -cg_table: Arc<SparseCgTable>
+    -schema_attrs: SegmentedTpAttrs  [020 104B repr(C)]
+    -total_weight_numel: u64
+    -active_cg_triplets_total: u32
+    -compute_dtype: ScalarDType  [strictly F32|F64]
+    -double_backward_enabled: bool  [conservative forces]
+    --
+    +{static} build(lhs, rhs, out, instrs, norm, fuse_gspmm, dbl_bwd,\n    dt): Result<Self, EquivariantError>
+    +{static} fully_connected(lhs, rhs, out, mode, dt): Result<Self, EquivariantError>
+    +schema_attrs(&self): &SegmentedTpAttrs | cg_table(&self): &Arc<SparseCgTable>
+    +instructions(&self): &[TpInstruction] | total_weight_numel(&self): u64
+    +active_cg_triplets_total(&self): u32 | compute_dtype(&self): ScalarDType
+    +double_backward_enabled(&self): bool
+    +lhs_irreps(&self): &Irreps | rhs_irreps(&self): &Irreps | out_irreps(&self): &Irreps
+  }
+
+  class Irreps <<rust, container, Clone, Eq, Hash, Zero-Pad Packed Direct Sum>> #E0E7FF;line:4F46E5 {
+    -segments: SmallVec<[(u32, Irrep); 8]>  [inline <= 020::MAX_IRREP_SEGMENTS]
+    -total_dim: u32  [sum mul_i * (2*l_i + 1), 0B pad]
+    -l_max: u8
+    --
+    +{static} new(segs: impl IntoIterator<Item=(u32, Irrep)>): Result<Self, EquivariantError>
+    +{static} parse(spec: &str): Result<Self, EquivariantError>
+    +{static} spherical_harmonics(l_max: u8): Result<Self, EquivariantError>
+    +canonicalize(&self): Self
+    +segments(&self): &[(u32, Irrep)] | total_dim(&self): u32
+    +l_max(&self): u8 | num_segments(&self): usize
+    +segment_channel_range(&self, idx: usize): Option<Range<u32>>
+    +to_schema_specs(&self): Result<([IrrepLSpec; 8], u8), EquivariantError>
+  }
+
+  class SphericalHarmonicsSpec <<rust, value, repr(C), EXACT 8B, align(2), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    +{static} NORM_INTEGRAL = 0 | NORM_COMPONENT = 1 | NORM_NORM = 2
+    +l_max: u8  [@0..1, 0..=8]
+    +normalization: u8  [@1..2]
+    +normalize_input_vectors: bool  [@2..3]
+    +condon_shortley_phase: bool  [@3..4, (-1)^m]
+    +output_dtype: ScalarDType  [@4..5, strictly F32|F64]
+    +parity_inversion_safe: bool  [@5..6, Y_l(-r)=(-1)^l Y_l(r)]
+    +total_components: u16  [@6..8, (l_max+1)^2]
+    --
+    +{static} new(l_max: u8): Result<Self, EquivariantError>
+    +with_dtype(self, dt: ScalarDType): Result<Self, EquivariantError>
+    +with_normalization(self, norm: u8): Result<Self, EquivariantError>
+    +irreps(&self): Irreps | validate(&self): Result<(), EquivariantError>
+  }
+
+  class TpInstruction <<rust, value, repr(C), EXACT 24B, align(8), 0-Pad, Copy, Canon Eq+Hash>> #DBEAFE;line:2563EB {
+    +{static} MODE_UVW = 0 | MODE_UVU = 1 | MODE_UVV = 2 | MODE_UUW = 3 | MODE_UUU = 4
+    +path_weight: f64  [@0..8, alpha_p, canon f64 bits]
+    +weight_offset: u32 [@8..12] | weight_len: u32 [@12..16]
+    +i1: u16 [@16..18] | i2: u16 [@18..20] | o: u16 [@20..22]
+    +mode: u8 [@22..23] | has_weight: bool [@23..24]
+    --
+    +{static} new(i1, i2, o, mode, has_w, path_w): Result<Self, EquivariantError>
+    +weight_shape(&self, mul1: u32, mul2: u32, mul_out: u32): [u32; 3]
+  }
+
+  class Irrep <<rust, value, repr(C), EXACT 2B, align(1), 0-Pad, Copy, Ord, Hash>> #DBEAFE;line:2563EB {
+    .. pub type Parity = i8 (P5-R10 non-nominal alias) ..
+    +{static} MAX_L: u8 = 8 | PARITY_EVEN: Parity = 1 | PARITY_ODD: Parity = -1
+    +l: u8  [@0..1, 0..=8]
+    +parity: Parity  [@1..2, +1 Even | -1 Odd]
+    --
+    +{static} new(l: u8, parity: Parity): Result<Self, EquivariantError>
+    +{static} even(l: u8): Result<Self, EquivariantError> | odd(l: u8): Result<Self, EquivariantError>
+    +{static} scalar(): Self [0e] | vector(): Self [1o] | pseudovector(): Self [1e]
+    +dim(self): u32 [2l+1] | is_even(self): bool | is_odd(self): bool
+    +tensor_product_allows(self, rhs: Self, out: Self): bool
+    +{static} parse(spec: &str): Result<Self, EquivariantError>
+    +to_schema_spec(self, mul: u16): Result<IrrepLSpec, EquivariantError>
+    +{static} from_schema_spec(s: IrrepLSpec): Result<(u16, Self), EquivariantError>
+  }
+
+  class ClebschGordanTriplet <<rust, value, repr(C), EXACT 16B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +{static} FLAG_GAUNT_SYMMETRIC (1<<0) | FLAG_REAL_BASIS (1<<1)
+    +coeff: f64  [@0..8, real-basis CG]
+    +l1: u8 [@8..9] | l2: u8 [@9..10] | l3: u8 [@10..11]
+    +m1_idx: u8 [@11..12] | m2_idx: u8 [@12..13] | m3_idx: u8 [@13..14]
+    +flags: u8 [@14..15] | -_pad: u8 [@15..16]
+    --
+    +m1(self): i8 | m2(self): i8 | m3(self): i8
+    +coeff_f32(self): f32
+    +satisfies_triangle_rule(self): bool
+  }
+}
+
+class "synop-opschema Sparse/Equivariant & Policy (001 / 010 / 011 / 013 / 020)\n020::{IrrepLSpec (4B, parity: i8), SegmentedTpAttrs (104B), GraphReduceOp}\n001::ScalarDType | 011::DeviceHandle | 013::ExecutionContext | 010::OpSchemaError" as EXT_020 <<external, synop-opschema>> #F8FAFC;line:64748B
+class "103::sparse & 092::core (P5-R4 / P5-R5)\n103::{GraphTopology (Dual CSR/CSC), SparseTensorError}\n092::{Tensor (flags/dtype/buffer_handle/raw_va), TensorError::EquivariantFailed}" as EXT_103_092 <<external, 103 / 092>> #F8FAFC;line:64748B
+class "synop_compute::hal Re-export (P5-R1, 0 Direct synop-hal Dep)\n042::pal::ForkEpochStamp (8B, post-fork device_mirrors guard)\n051::HalError | 056::SparseGraphCapability::segmented_tensor_product" as EXT_HAL <<external, synop_compute::hal>> #F8FAFC;line:64748B
+
+' Internal Relationships
+SegmentedTensorProduct o-- SegmentedTpPlan : "Arc<SegmentedTpPlan>"
+SegmentedTensorProduct ..> SphericalHarmonicsSpec : "verify_equivariance()"
+SphericalHarmonicsEngine ..> SphericalHarmonicsSpec : "evaluate / jacobian / 2nd VJP"
+SphericalHarmonicsSpec ..> Irreps : "irreps()"
+
+SegmentedTpPlan *-- Irreps : "lhs / rhs / out"
+SegmentedTpPlan *-- TpInstruction : "Box<[TpInstruction]>"
+SegmentedTpPlan o-- SparseCgTable : "Arc<SparseCgTable>"
+Irreps *-- Irrep : "SmallVec<[(u32, Irrep); 8]>"
+SparseCgTable *-- ClebschGordanTriplet : "Cow<'static, [Triplet]>"
+
+SegmentedTensorProduct ..> EquivariantError : "errors"
+SphericalHarmonicsEngine ..> EquivariantError : "Fp32CoordViolation"
+SparseCgTable ..> EquivariantError : "ForkedChildInvalid"
+
+' External Relationships (downward to bottom tier)
+SegmentedTpPlan *-- EXT_020 : "SegmentedTpAttrs (104B)"
+Irrep ..> EXT_020 : "IrrepLSpec (4B, parity: i8)"
+SegmentedTensorProduct ..> EXT_103_092 : "forward_fused_gspmm(GraphTopology)"
+EquivariantError ..> EXT_103_092 : "From -> TensorError::EquivariantFailed"
+SparseCgTable *-- EXT_HAL : "ForkEpochStamp (8B)"
+EquivariantError ..> EXT_HAL : "Hal(HalError)"
+
+' Balanced 3-Row Grid Layout Hints
+SegmentedTensorProduct -[hidden]right-> SphericalHarmonicsEngine
+SphericalHarmonicsEngine -[hidden]right-> SparseCgTable
+SparseCgTable -[hidden]right-> EquivariantError
+
+SegmentedTensorProduct -[hidden]down-> SegmentedTpPlan
+SphericalHarmonicsEngine -[hidden]down-> Irreps
+SparseCgTable -[hidden]down-> SphericalHarmonicsSpec
+EquivariantError -[hidden]down-> SphericalHarmonicsSpec
+SegmentedTpPlan -[hidden]right-> Irreps
+Irreps -[hidden]right-> SphericalHarmonicsSpec
+
+SegmentedTpPlan -[hidden]down-> TpInstruction
+Irreps -[hidden]down-> Irrep
+SphericalHarmonicsSpec -[hidden]down-> ClebschGordanTriplet
+TpInstruction -[hidden]right-> Irrep
+Irrep -[hidden]right-> ClebschGordanTriplet
+
+TpInstruction -[hidden]down-> EXT_020
+Irrep -[hidden]down-> EXT_103_092
+ClebschGordanTriplet -[hidden]down-> EXT_HAL
+EXT_020 -[hidden]right-> EXT_103_092
+EXT_103_092 -[hidden]right-> EXT_HAL
+
+legend bottom
+  **Class 104 Invariants (crates/synop-tensor/src/equivariant.rs — 10 Concrete Types · SSOT P5-R1 / P5-R4 / P5-R5 / P5-R10 · GATE-07)**
+  • **Exact 10-Type Budget & 1:1 Schema Parity (P5-R10)**: pub type Parity = i8 (PARITY_EVEN=+1, PARITY_ODD=-1) aligns 1:1 with 020::IrrepLSpec::parity: i8;
+    Irrep(2B), SphericalHarmonicsSpec(8B), ClebschGordanTriplet(16B), and TpInstruction(24B, canonical path_weight bits) are all 0-pad repr(C).
+  • **Static 41/729 Sparse CG & Hard FP32_COORD_REQUIRED**: SparseCgTable embeds 41/729 nonzeros (94.4% sparsity at l_max=2) in static .rodata with ForkEpochStamp
+    guarding GPU constant-cache mirrors (0B dense [|E|, 9, 9, 9] scratch); SphericalHarmonicsEngine and SegmentedTensorProduct strictly reject BF16/F16/FP8 coords.
+  • **Conservative Force-Field Double-Backward (0 Tape Explosion, 0 synop-nn)**: SphericalHarmonicsEngine::evaluate_with_jacobian/evaluate_second_derivative_vjp and
+    SegmentedTensorProduct::{backward_vjp, double_backward_vjp} analytically differentiate F_i = -dE/dr_i and dF/dtheta with < 1e-6 E(3)/SE(3) equivariance error.
+endlegend
+
+@enduml

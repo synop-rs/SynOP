@@ -1,0 +1,246 @@
+@startuml SynOP_Class_096_Tensor_Indexing_Gather_Scatter_Split
+title SynOP Class 096 — crates/synop-tensor/src/indexing.rs (Indexing, Gather/Scatter, Split/Cat & DATA_DEP_SHAPE Boundary)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-tensor/src/indexing.rs (8 Concrete Types · P5-R1/R4/R5/R6/R7 · G1-Q1 · 0 Silent Sync)" #EEF2FF;line:4F46E5 {
+
+  class TensorIndexingOps <<rust, service, ZST 0B, Copy, Default>> #E0E7FF;line:4F46E5 {
+    .. Static-Shape Indexing (0 Host Sync · Explicit GraphProcessor, SymDimResolver, ExecutionContext) ..
+    +{static} index_static(input: &Tensor, specs: &[IndexSpec&#60;'_&#62;],\n    proc: &mut GraphProcessor, resolver: &mut dyn SymDimResolver, exec: ExecutionContext): Result<Tensor, IndexingError>
+    +{static} index_select / gather / take_along_dim(input: &Tensor, dim: i32,\n    index: &Tensor, proc, resolver, exec): Result<Tensor, IndexingError>
+    +{static} scatter / scatter_add(dst: &Tensor, dim: i32, index: &Tensor,\n    src: &Tensor, proc, resolver, exec): Result<Tensor, IndexingError>
+    +{static} scatter_reduce(dst, dim, index, src, reduce: ScatterReduceOp,\n    include_self: bool, proc, resolver, exec): Result<Tensor, IndexingError>
+    +{static} split(input: &Tensor, spec: &SplitChunkSpec, proc, resolver, exec): Result<SmallVec<[Tensor; 8]>, IndexingError>
+    +{static} chunk(input: &Tensor, chunks: usize, dim: i32, proc, resolver, exec): Result<SmallVec<[Tensor; 8]>, IndexingError>
+    +{static} cat / stack(tensors: &[&#38;Tensor], dim: i32, proc, resolver, exec): Result<Tensor, IndexingError>
+    +{static} pad(input: &Tensor, pad_before: &[i64], pad_after: &[i64], mode: PadMode,\n    constant_value: Option<f64>, proc, resolver, exec): Result<Tensor, IndexingError>
+    +{static} masked_fill(input: &Tensor, mask: &Tensor, fill_value: f64, proc, resolver, exec): Result<Tensor, IndexingError>
+    +{static} where_select(cond: &Tensor, x: &Tensor, y: &Tensor, proc, resolver, exec): Result<Tensor, IndexingError>
+    .. Explicit DATA_DEP_SHAPE Boundary (0 Silent Sync · Emits DataDepShapeGuard) ..
+    +{static} index_dynamic(input: &Tensor, specs: &[IndexSpec&#60;'_&#62;], proc, resolver, exec): Result<DataDepIndexResult, IndexingError>
+    +{static} nonzero(input: &Tensor, proc, resolver, exec): Result<DataDepIndexResult, IndexingError>
+    +{static} masked_select(input: &Tensor, mask: &Tensor, proc, resolver, exec): Result<DataDepIndexResult, IndexingError>
+    +{static} unique(input: &Tensor, dim: Option<i32>, sorted: bool,\n    return_inverse: bool, return_counts: bool, proc, resolver, exec): Result<DataDepIndexResult, IndexingError>
+    +{static} unique_consecutive(input: &Tensor, dim: Option<i32>,\n    return_inverse: bool, return_counts: bool, proc, resolver, exec): Result<DataDepIndexResult, IndexingError>
+    +{static} compress(input: &Tensor, condition: &Tensor, dim: Option<i32>, proc, resolver, exec): Result<DataDepIndexResult, IndexingError>
+  }
+
+  note right of TensorIndexingOps
+    **DATA_DEP_SHAPE & Zero-Coupling Contract (P5-R7)**
+    • **Concrete-Only TensorMeta (GATE-07)**: 092::TensorMeta holds
+      strictly concrete ""i64"" dims; unbacked ""SymDim"" NEVER leaks
+      into ""092::Tensor"". Dynamic ops ALWAYS return ""DataDepIndexResult"".
+    • **Zero Silent Host Sync**: ""LazyUnbacked"" records into
+      ""073::LazyDagArena"" with 32B ""DataDepShapeGuard"" +
+      ""EvalBarrierReason::DataDepShape"" + optional ""device_count_edge"".
+    • **Zero Horizontal 096/098 Coupling**: ""unique_consecutive"" lowers
+      directly to ""026::ScanSortOpKind::UniqueConsecutive"" via
+      ""073::GraphProcessor"" (no dependency on ""098"").
+    • **Deterministic Scatter**: When ""exec.deterministic == true"",
+      non-Replace scatter routes to atomic-free sort-segmented reduction.
+  end note
+
+  enum "IndexSpec&#60;'a&#62;" as IndexSpec <<rust, enum, Clone, Debug>> #F5F3FF;line:7C3AED {
+    {field} Single(i64)  [wraps neg mod extent; rank - 1]
+    {field} Slice { start: Option<i64>, end: Option<i64>,\n    step: i64, quant_fallback: SliceFallbackPolicy }
+    {field} Full  [pass-through axis]
+    {field} NewAxis  [inserts size-1 axis]
+    {field} Ellipsis  [at most 1 per sequence]
+    {field} Fancy(&'a Tensor)  [Dense I32/I64 only; static bcast]
+    {field} BoolMask(&'a Tensor)  [Dense Bool or BitPacked1; DATA_DEP_SHAPE]
+    --
+    +{static} full() / single(idx: i64): Self
+    +{static} slice(start: Option<i64>, end: Option<i64>, step: i64): Self
+    +{static} slice_with_policy(start, end, step, quant_fallback): Self
+    +is_basic(&self) / is_fancy(&self) / is_data_dep_shape(&self): bool
+    +{static} has_data_dep_shape(specs: &[Self]): bool
+    +{static} is_zero_copy_view_candidate(specs: &[Self]): bool
+    +{static} validate_sequence(specs: &[Self], shape: &[i64],\n    format: StorageFormat): Result<(), IndexingError>
+  }
+
+  enum SplitChunkSpec <<rust, enum, Clone, Eq, Hash>> #F5F3FF;line:7C3AED {
+    {field} UniformSize { dim: i32, section_size: i64,\n    quant_fallback: SliceFallbackPolicy }
+    {field} ExplicitSizes { dim: i32, sizes: SmallVec<[i64; 8]>,\n    quant_fallback: SliceFallbackPolicy }
+    {field} ChunkCount { dim: i32, chunks: usize,\n    quant_fallback: SliceFallbackPolicy }
+    --
+    +dim(&self): i32
+    +quant_fallback(&self): SliceFallbackPolicy
+    +resolve_ranges(&self, shape: &[i64], format: StorageFormat)\n    : Result<(usize, SmallVec<[(i64, i64, Option<SliceAlignmentVerdict>); 8]>), IndexingError>
+    .. Per-Piece G1-Q1 Enforcement ..
+    Invokes 006::BlockAlignmentGuard::validate_slice per piece
+    on innermost BlockQuantized / PackedSubByte axis;
+    RequireZeroCopy rejects unaligned cuts (0 silent dequant)
+  }
+
+  class GatherScatterPlan <<rust, value, repr(C), EXACT 96B, align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +out_shape: [i64; 8]  [0..64, valid 0..out_rank; tail == 0]
+    +index_numel: u64  [64..72]
+    +axis_extent: u64  [72..80, runtime bounds limit]
+    +op_kind: IndexOpKind  [80..81, 019 1B]
+    +reduce_op: ScatterReduceOp  [81..82, 1B]
+    +axis: u8  [82..83, normalized 0..rank]
+    +out_rank: u8  [83..84, 0..=8]
+    +index_dtype: ScalarDType  [84..85, strictly I32 or I64]
+    +accum_dtype: ScalarDType  [85..86, 001/013 policy]
+    +include_self: bool  [86..87, scatter_reduce]
+    +deterministic_route: bool  [87..88, atomic-free sort-seg]
+    +out_format: StorageFormat  [88..96, 8B align(4)]
+    --
+    +{static} plan_index_select / plan_gather / plan_take_along_dim(\n    input: &Tensor, dim: i32, index: &Tensor): Result<Self, IndexingError>
+    +{static} plan_scatter(dst: &Tensor, dim: i32, index: &Tensor, src: &Tensor,\n    reduce: ScatterReduceOp, include_self: bool, exec: &ExecutionContext): Result<Self, IndexingError>
+    +out_shape(&self): &[i64]
+    +uses_atomic_free_scatter(&self): bool
+    +effective_op_flags(&self): OpFlags
+  }
+
+  enum DataDepIndexResult <<rust, boundary, Clone, Debug>> #FEF3C7;line:D97706 {
+    {field} LazyUnbacked {\n    output_edge: GraphEdgeId,\n    aux_edges: SmallVec<[GraphEdgeId; 2]>,\n    guard: DataDepShapeGuard,  [073 32B unbacked SymDim + bounds]\n    barrier_reason: EvalBarrierReason,  [strictly DataDepShape]\n    dynamic_axis: u8,\n    static_shape_template: [i64; 8],\n    rank: u8, output_format: StorageFormat,\n    device: DeviceHandle,\n    device_count_edge: Option<GraphEdgeId>\n  }
+    {field} MaterializedConcrete {\n    primary: Tensor, aux: SmallVec<[Tensor; 2]>,\n    materialized_extent: i64\n  }
+    --
+    +is_lazy_unbacked(&self) / is_materialized(&self): bool
+    +guard(&self): Option<&#38;DataDepShapeGuard>
+    +barrier_reason(&self): Option<EvalBarrierReason>
+    +static_upper_bound(&self): Option<i64>
+    +device_count_edge(&self): Option<GraphEdgeId>
+    +try_as_concrete(&self): Result<&#38;Tensor, IndexingError>  [0 sync]
+    +into_concrete(self): Result<(Tensor, SmallVec<[Tensor; 2]>), IndexingError>  [0 sync]
+    +materialize_explicit(self, proc: &mut GraphProcessor,\n    exec: ExecutionContext, caps: &DeviceCapabilitiesSummary): Result<Self, IndexingError>
+  }
+
+  class ConcatStackSpec <<rust, value, repr(C), EXACT 88B, align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +out_shape: [i64; 8]  [0..64, valid 0..out_rank; tail == 0]
+    +out_format: StorageFormat  [64..72, 8B align(4)]
+    +target_device: DeviceHandle  [72..80, 8B align(4)]
+    +axis: u8  [80..81, normalized concat/stack axis]
+    +out_rank: u8  [81..82, 1..=8]
+    +is_stack: bool  [82..83, false = Cat, true = Stack]
+    +needs_dtype_cast: bool  [83..84, mixed dense 001 promo]
+    +num_inputs: u32  [84..88, >= 1]
+    --
+    +{static} plan_cat(tensors: &[&#38;Tensor], dim: i32): Result<Self, IndexingError>
+    +{static} plan_stack(tensors: &[&#38;Tensor], dim: i32): Result<Self, IndexingError>
+    +out_shape(&self): &[i64]
+    +view_op_kind(&self): ViewOpKind
+    .. Quant Boundary Safety ..
+    Rejects stack along innermost BlockQuantized / PackedSubByte
+  }
+
+  enum ScatterReduceOp <<rust, enum, repr(u8), 1B, Copy, Hash>> #F5F3FF;line:7C3AED {
+    {field} Replace = 0
+    {field} Add = 1
+    {field} Prod = 2
+    {field} Mean = 3
+    {field} AMax = 4
+    {field} AMin = 5
+    --
+    +to_index_op_kind(self): IndexOpKind
+    +to_graph_reduce_op(self): Option<GraphReduceOp>
+    +is_linear(self): bool
+    +requires_fp32_accum_under_low_prec(self): bool
+    +requires_deterministic_route(self, exec: &ExecutionContext): bool
+    +identity_f64(self): Option<f64>
+  }
+
+  enum IndexingError <<rust, error, Debug, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} Tensor(TensorError)
+    {field} Dag(DagError)
+    {field} Schema(OpSchemaError)
+    {field} DType(DTypeFormatError)
+    {field} QuantSpec(QuantSpecError)
+    {field} Geometry(GeometryError)
+    {field} InvalidAxis { axis: i32, rank: usize }
+    {field} RankExceeded { rank: usize, max_rank: u8 }
+    {field} IndexOutOfBounds { axis: usize, index: i64, extent: i64 }
+    {field} InvalidSliceStep { step: i64 }
+    {field} MultipleEllipses
+    {field} TooManyIndices { provided: usize, rank: usize }
+    {field} InvalidIndexDType { actual: StorageFormat }
+    {field} InvalidMaskFormat { actual: StorageFormat }
+    {field} ShapeMismatch { axis: usize, expected: i64, actual: i64 }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} EmptyTensorList
+    {field} InvalidSplitSpec { reason: &'static str }
+    {field} InvalidPadSpec { mode: PadMode, axis: usize, pad_before: i64, pad_after: i64, extent: i64 }
+    {field} UnalignedQuantSlice { inner_offset: u64, inner_len: u64, block_elements: u32 }
+    {field} QuantBoundaryViolation { op: &'static str, format: StorageFormat, reason: &'static str }
+    {field} RequiresDataDepBarrier { op: &'static str }
+    {field} UnmaterializedDataDepShape { guard: DataDepShapeGuard, barrier_reason: EvalBarrierReason }
+    {field} DataDepBarrierForbiddenInCapture { edge: GraphEdgeId }
+    {field} DataDepExtentMismatch { edge: GraphEdgeId, actual: i64, min: i64, max: i64 }
+    .. Acyclic Conversion (P5-R4 / D4) ..
+    impl From<IndexingError> for 092::TensorError (IndexingFailed)
+  }
+}
+
+class "092::core (Leaf L2 SSOT · P5-R4 / P5-R5)\nTensor (flags(), dtype(), buffer_handle(),\n  lazy_edge(), raw_va(), storage_ref())\nTensorMeta (120B concrete i64) | LayoutFlags\nTensorError::IndexingFailed" as EXT_092 <<external, synop-tensor::core>> #F8FAFC;line:64748B
+class "073 / 076::synop-compute (L1 DAG & Geometry)\nGraphProcessor | LazyDagArena | DagExecutionBatch\nDataDepShapeGuard (32B) | EvalBarrierReason::DataDepShape\nGraphEdgeId | DagError | GeometryError" as EXT_COMPUTE <<external, synop-compute>> #F8FAFC;line:64748B
+class "001 / 006::synop-dtype (Frozen G1-Q1)\nStorageFormat | ScalarDType | AccumulationPolicyTable\nBlockAlignmentGuard | SliceFallbackPolicy\nSliceAlignmentVerdict | DTypeFormatError | QuantSpecError" as EXT_DTYPE <<external, synop-dtype>> #F8FAFC;line:64748B
+class "010-014 / 019-020 / 026::synop-opschema\nOpFlags | DeviceHandle | SymDim | SymDimResolver\nExecutionContext | DeviceCapabilitiesSummary\nIndexOpKind | ViewOpKind | PadMode | TernaryOpKind\nGraphReduceOp | ScanSortOpKind::UniqueConsecutive" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+TensorIndexingOps ..> IndexSpec : "index_static / index_dynamic"
+TensorIndexingOps ..> SplitChunkSpec : "split / chunk"
+TensorIndexingOps ..> GatherScatterPlan : "index_select / gather / scatter*"
+TensorIndexingOps ..> ConcatStackSpec : "cat / stack"
+TensorIndexingOps ..> DataDepIndexResult : "produces LazyUnbacked"
+TensorIndexingOps ..> IndexingError : "returns Err"
+
+GatherScatterPlan *-- ScatterReduceOp : "reduce_op [81..82]"
+IndexSpec ..> IndexingError : "validate_sequence"
+SplitChunkSpec ..> IndexingError : "resolve_ranges"
+GatherScatterPlan ..> IndexingError : "plan_*()"
+ConcatStackSpec ..> IndexingError : "plan_cat / plan_stack"
+DataDepIndexResult ..> IndexingError : "try_as_concrete / materialize_explicit"
+
+' External Relationships (downward to bottom tier; P5-R1 3 direct deps + leaf 092)
+DataDepIndexResult ..> EXT_092 : "MaterializedConcrete"
+DataDepIndexResult ..> EXT_COMPUTE : "DataDepShapeGuard (32B)\nEvalBarrierReason::DataDepShape"
+IndexSpec ..> EXT_DTYPE : "BlockAlignmentGuard"
+SplitChunkSpec ..> EXT_DTYPE : "per-piece validate_slice()"
+ConcatStackSpec ..> EXT_DTYPE : "001 promo / quant check"
+ScatterReduceOp ..> EXT_OPSCHEMA : "IndexOpKind / GraphReduceOp"
+TensorIndexingOps ..> EXT_OPSCHEMA : "026::UniqueConsecutive\n019::IndexOp / PadMode"
+IndexingError ..> EXT_092 : "From<IndexingError> for TensorError"
+IndexingError ..> EXT_COMPUTE : "DagError / GeometryError"
+
+' Balanced 3-Column Grid Layout Hints (width well under 3600px)
+IndexSpec -[hidden]right-> SplitChunkSpec
+SplitChunkSpec -[hidden]right-> GatherScatterPlan
+
+IndexSpec -[hidden]down-> DataDepIndexResult
+SplitChunkSpec -[hidden]down-> ConcatStackSpec
+GatherScatterPlan -[hidden]down-> ScatterReduceOp
+DataDepIndexResult -[hidden]right-> ConcatStackSpec
+ConcatStackSpec -[hidden]right-> ScatterReduceOp
+
+DataDepIndexResult -[hidden]down-> IndexingError
+ConcatStackSpec -[hidden]down-> IndexingError
+
+IndexingError -[hidden]down-> EXT_092
+IndexingError -[hidden]down-> EXT_COMPUTE
+ConcatStackSpec -[hidden]down-> EXT_DTYPE
+ScatterReduceOp -[hidden]down-> EXT_OPSCHEMA
+EXT_092 -[hidden]right-> EXT_COMPUTE
+EXT_COMPUTE -[hidden]right-> EXT_DTYPE
+EXT_DTYPE -[hidden]right-> EXT_OPSCHEMA
+
+legend bottom
+  **Class 096 Invariants (crates/synop-tensor/src/indexing.rs — 8 Concrete Types · Reconciled SSOT P5-R1/R4/R5/R6/R7)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: GatherScatterPlan(96B, align 8), ConcatStackSpec(88B, align 8), and ScatterReduceOp(1B, repr(u8)) are compile-time asserted.
+  • **Zero Silent Host Sync (GATE-07)**: DataDepIndexResult isolates all DATA_DEP_SHAPE ops (index_dynamic, nonzero, masked_select, unique, unique_consecutive, compress) behind 073::DataDepShapeGuard(32B) + EvalBarrierReason::DataDepShape + device_count_edge; materialize_explicit() rejects active graph capture and StaticOnly stance.
+  • **Firewall & Acyclicity (P5-R1 / P5-R4 / P5-R7)**: Strictly 3 direct crate deps ({synop-dtype, synop-opschema, synop-compute}, 0 synop-nn, 0 direct synop-hal); IndexingError implements From<IndexingError> for 092::TensorError locally; unique_consecutive lowers directly to 026::ScanSortOpKind::UniqueConsecutive via 073::GraphProcessor (0 horizontal coupling with 098).
+endlegend
+
+@enduml

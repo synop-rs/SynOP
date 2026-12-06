@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`91/206` Complete: Parts 1–4 `001`–`091` 100% · Next: Part 5 `092`–`105`)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`105/206` Complete: Parts 1–5 `001`–`105` 100% · Next: Part 6 `106`–`121`)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -26,7 +26,7 @@ docs/architecture/
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (91/206 완료: Parts 1–4 001–091 100% · 레거시 1종 잔여)
+    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (105/206 완료: Parts 1–5 001–105 100% · 레거시 1종 잔여)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
 
@@ -250,7 +250,7 @@ docs/architecture/
   - [61-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — L6 `DiffusionFlowWorkflow` (Flow-Matching+CFG · `HalEventToken` 비동기 `EMA` · ODE 샘플링)
   - [62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — DLRM `FusedRaggedEmbedding` (1.2 TiB 3계층 캐시 · Zero-Unpooled 융합 갱신 · `AllToAll` 중첩)
 
-### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`91/206` Complete: Parts 1–4 `001`–`091` 100% Complete)
+### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`105/206` Complete: Parts 1–5 `001`–`105` 100% Complete)
 상세 명세 및 206장 전체 카탈로그·Gate 0 동결 규약: [10-class-architecture.md](10-class-architecture.md) · [diagrams/06-class/README.md](diagrams/06-class/README.md)
 - **Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete, 레거시 `01-dtype-and-quantization` 정식 교체 완료)**:
   - **`synop-dtype` (`001`–`009`, 9장 · 81타입)**:
@@ -291,9 +291,17 @@ docs/architecture/
     - [085-symmetric-pool](diagrams/06-class/puml/085-compute-memory-symmetric-slab-pool.puml) ([PNG](diagrams/06-class/rendered/085-compute-memory-symmetric-slab-pool.png)) · [086-oom-telemetry](diagrams/06-class/puml/086-compute-memory-deferred-free-oom-and-telemetry.puml) ([PNG](diagrams/06-class/rendered/086-compute-memory-deferred-free-oom-and-telemetry.png)) · [087-staging-stores](diagrams/06-class/puml/087-compute-memory-pinned-staging-and-tiered-stores.puml) ([PNG](diagrams/06-class/rendered/087-compute-memory-pinned-staging-and-tiered-stores.png))
   - **`mesh` (`088`–`091`, 4장 · 40타입)**:
     - [088-cute-topology](diagrams/06-class/puml/088-compute-mesh-cute-topology-and-comm-registry.puml) ([PNG](diagrams/06-class/rendered/088-compute-mesh-cute-topology-and-comm-registry.png)) · [089-sharding-dijkstra](diagrams/06-class/puml/089-compute-mesh-sharding-propagator-and-redistribute.puml) ([PNG](diagrams/06-class/rendered/089-compute-mesh-sharding-propagator-and-redistribute.png)) · [090-linear-ssa-comm](diagrams/06-class/puml/090-compute-mesh-linear-ssa-collectives-and-hybrid-emb.puml) ([PNG](diagrams/06-class/rendered/090-compute-mesh-linear-ssa-collectives-and-hybrid-emb.png)) · [091-fsdp-arena](diagrams/06-class/puml/091-compute-mesh-fsdp-arena-and-multistream-dispatcher.puml) ([PNG](diagrams/06-class/rendered/091-compute-mesh-fsdp-arena-and-multistream-dispatcher.png))
-- **Remaining Parts Roadmap (`092`–`206`)**:
-  - **Part 5** (`092`–`105`, 14장 · 129타입): L2 `synop-tensor` (120B `TensorMeta` · 팩토리 · 뷰 · 인덱싱 · `ScaledBlas v2` · 독립 `linalg`/Spectral · Sparse/Equivariant/FFT) — *다음 예정*
-  - **Part 6** (`106`–`121`, 16장 · 166타입): L3a `synop-nn::{state, module}` (`ParamPath` · `StateSlot` · 모듈 패밀리 · SNN/GNN/Equivariant/DLRM/Loss)
+- **Part 5 — L2 `synop-tensor` (`092`–`105`, 14장 · 129타입 — ✅ 100% Complete, Full Compute Core 100% 완결)**:
+  - **`core` · `exec` · `factories` · `view` (`092`–`095`, 4장 · 36타입)**:
+    - [092-tensor-core](diagrams/06-class/puml/092-tensor-core-handle-and-meta.puml) ([PNG](diagrams/06-class/rendered/092-tensor-core-handle-and-meta.png)) · [093-tensor-exec](diagrams/06-class/puml/093-tensor-exec-eval-transfer-sharding.puml) ([PNG](diagrams/06-class/rendered/093-tensor-exec-eval-transfer-sharding.png)) · [094-tensor-factories](diagrams/06-class/puml/094-tensor-factories-rng-and-host-import.puml) ([PNG](diagrams/06-class/rendered/094-tensor-factories-rng-and-host-import.png)) · [095-tensor-view](diagrams/06-class/puml/095-tensor-view-broadcast-and-layout.puml) ([PNG](diagrams/06-class/rendered/095-tensor-view-broadcast-and-layout.png))
+  - **`indexing` · `ops` (`096`–`098`, 3장 · 27타입)**:
+    - [096-tensor-indexing](diagrams/06-class/puml/096-tensor-indexing-gather-scatter-split.puml) ([PNG](diagrams/06-class/rendered/096-tensor-indexing-gather-scatter-split.png)) · [097-ops-elementwise](diagrams/06-class/puml/097-tensor-ops-elementwise-and-quantize.puml) ([PNG](diagrams/06-class/rendered/097-tensor-ops-elementwise-and-quantize.png)) · [098-ops-reduce-scan](diagrams/06-class/puml/098-tensor-ops-reduction-and-scansort.puml) ([PNG](diagrams/06-class/rendered/098-tensor-ops-reduction-and-scansort.png))
+  - **`blas` · `linalg` (`099`–`102`, 4장 · 37타입)**:
+    - [099-blas-dense](diagrams/06-class/puml/099-tensor-blas-dense-and-einsum.puml) ([PNG](diagrams/06-class/rendered/099-tensor-blas-dense-and-einsum.png)) · [100-blas-scaled-v2](diagrams/06-class/puml/100-tensor-blas-scaled-v2-and-grouped-mm.puml) ([PNG](diagrams/06-class/rendered/100-tensor-blas-scaled-v2-and-grouped-mm.png)) · [101-linalg-exact](diagrams/06-class/puml/101-tensor-linalg-exact-and-iterative.puml) ([PNG](diagrams/06-class/rendered/101-tensor-linalg-exact-and-iterative.png)) · [102-linalg-spectral](diagrams/06-class/puml/102-tensor-linalg-randomized-spectral.puml) ([PNG](diagrams/06-class/rendered/102-tensor-linalg-randomized-spectral.png))
+  - **`sparse` · `equivariant` · `spectral` (`103`–`105`, 3장 · 29타입)**:
+    - [103-sparse-graph-spatial](diagrams/06-class/puml/103-tensor-sparse-graph-and-spatial.puml) ([PNG](diagrams/06-class/rendered/103-tensor-sparse-graph-and-spatial.png)) · [104-equivariant-e3](diagrams/06-class/puml/104-tensor-equivariant-e3-se3.puml) ([PNG](diagrams/06-class/rendered/104-tensor-equivariant-e3-se3.png)) · [105-spectral-fft](diagrams/06-class/puml/105-tensor-spectral-fft-and-plan-cache.puml) ([PNG](diagrams/06-class/rendered/105-tensor-spectral-fft-and-plan-cache.png))
+- **Remaining Parts Roadmap (`106`–`206`)**:
+  - **Part 6** (`106`–`121`, 16장 · 166타입): L3a `synop-nn::{state, module}` (`ParamPath` · `StateSlot` · 모듈 패밀리 · SNN/GNN/Equivariant/DLRM/Loss) — *다음 예정*
   - **Part 7** (`122`–`141`, 20장 · 188타입): L3a `synop-nn::{autograd, jit}` (Dual/JVP/VJP/Implicit-ODE · SSA IR · 7개 타깃 코드젠 이미터 · AOT)
   - **Part 8** (`142`–`154`, 13장 · 120타입): L3b `synop-inspect` (`ProbeSession` · 4종 분석기 · `StepBoundaryMarker` · OOT 플러그인)
   - **Part 9** (`155`–`186`, 32장 · 273타입): L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade
