@@ -1,0 +1,257 @@
+@startuml SynOP_Class_136_Jit_7Layer_Guard_Cache_ArcSwap_And_Consensus
+title SynOP Class 136 — crates/synop-nn/src/jit/guard_cache.rs (7-Layer BLAKE2b-256 GuardKey, Lock-Free ArcSwap RCU, 264B Stack EvalScratch, 2-Bit Consensus & OOM Prio 40)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/guard_cache.rs (10 Concrete Types · 0 Locks / 0B Heap Hot Path · P7-R6 / P7-R9 ActiveProbeSignature · P7-R14 OOM Prio 40)" #EFF6FF;line:1D4ED8 {
+
+  class SymbolicGuardCache <<rust, service, ArcSwap RCU + impl 086::OomRecoveryHook (prio=40)>> #CCFBF1;line:0D9488 {
+    +{static} OOM_HOOK_PRIORITY: u8 = 40  [086 cache-evict band 0..=63]
+    -directory: ArcSwap<HashMap<GuardKey, Arc<GuardCacheEntry>>>  [0-lock reads]
+    -write_lock: Mutex<()>  [serializes rare insert/evict only]
+    -max_entries: usize | max_bytes: usize
+    -logical_clock: CacheLinePadded<AtomicU64>
+    -resident_bytes: CacheLinePadded<AtomicUsize> | resident_entries: CacheLinePadded<AtomicUsize>
+    -hits: CacheLinePadded<AtomicU64> | misses: CacheLinePadded<AtomicU64>
+    -recompiles: CacheLinePadded<AtomicU64> | evictions_oom: CacheLinePadded<AtomicU64>
+    -last_fork_epoch: CacheLinePadded<AtomicU64>  [042 post-fork guard]
+    --
+    +{static} new(max_entries: usize, max_bytes: usize): Result<Arc<Self>, NnError>
+    +lookup_entry(&self, key: &GuardKey): Option<Arc<GuardCacheEntry>>
+    +lookup_and_eval(&self, key: &GuardKey, inputs: &[&Tensor],\n    active_probe_sig: ActiveProbeSignature, overlay_epoch: u64,\n    scratch: &mut EvalScratch): Result<Option<Arc<CompiledSchedule>>, NnError>
+    +lookup_with_consensus(&self, key: &GuardKey, inputs: &[&Tensor],\n    active_probe_sig: ActiveProbeSignature, overlay_epoch: u64, stance: CompileStance,\n    consensus: &CrossRankGuardConsensus, device: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream, exec_ctx: &ExecutionContext,\n    scratch: &mut EvalScratch): Result<(u8, Option<Arc<CompiledSchedule>>), NnError>
+    +insert_or_update(&self, key: GuardKey, device: DeviceHandle,\n    program: Arc<GuardProgram>, schedule: Arc<CompiledSchedule>,\n    stance: CompileStance, footprint_bytes: usize): Result<Arc<GuardCacheEntry>, NnError>
+    +invalidate_stale_fork_entries(&self): usize | invalidate_device(&self, d: DeviceHandle): usize
+    +invalidate_probe_entries(&self): usize | metrics(&self): (u64, u64, u64, usize)
+    +name(&self): &'static str | priority(&self): u8 | try_reclaim(&self, d: DeviceHandle, tgt: u64): u64
+    .. OomRecoveryHook drops evicted Arc<GuardCacheEntry> strictly out-of-lock ..
+  }
+
+  class GuardCacheEntry <<rust, struct, Lock-Free RCU Slot, ArcSwap Acquire Loads>> #DBEAFE;line:2563EB {
+    -key: GuardKey  [32B]
+    -device: DeviceHandle  [011 8B]
+    -guard_program: ArcSwap<GuardProgram>  [lock-free Acquire]
+    -schedule: ArcSwap<CompiledSchedule>  [080 ExecutableProgram]
+    -recompile_count: AtomicU16
+    -pinned: AtomicBool  [shields AOT / captured graphs from OOM]
+    -hit_count: CacheLinePadded<AtomicU64>  [039 HAL/PAL]
+    -last_access_tick: AtomicU64  [Relaxed LRU; 0 write-lock on hit]
+    -footprint_bytes: AtomicUsize
+    -fork_epoch: ForkEpochStamp  [042 post-fork safety]
+    --
+    +{static} new(key: GuardKey, device: DeviceHandle, program: Arc<GuardProgram>,\n    schedule: Arc<CompiledSchedule>, tick: u64, footprint_bytes: usize): Self
+    +key(&self): GuardKey | device(&self): DeviceHandle
+    +load_guard(&self): ArcSwapGuard<Arc<GuardProgram>>
+    +load_schedule(&self): ArcSwapGuard<Arc<CompiledSchedule>>
+    +swap_recompiled(&self, new_prog: Arc<GuardProgram>,\n    new_sched: Arc<CompiledSchedule>, new_footprint: usize): u16
+    +recompile_count(&self): u16 | touch(&self, tick: u64) | is_fork_valid(&self): bool
+    +set_pinned(&self, pinned: bool) | is_pinned(&self): bool | footprint_bytes(&self): usize
+  }
+
+  class CrossRankGuardConsensus <<rust, struct, Clone, Gate 0 2-Bit / 2-Phase Min Lattice>> #DCFCE7;line:16A34A {
+    +{static} VOTE_ABORT_ERROR: u8 = 0b00
+    +{static} VOTE_EAGER_FALLBACK: u8 = 0b01
+    +{static} VOTE_MISS_RECOMPILE: u8 = 0b10
+    +{static} VOTE_HIT_LAUNCH: u8 = 0b11
+    -comm_registry: Option<Arc<CommRegistry>>  [088; None = 0ns single-rank]
+    -subgroup_key: Option<MeshSubgroupKey>  [088 12B]
+    -expected_comm_epoch: CommEpoch  [065 8B]
+    -timeout_ms: u32  [default 30_000 ms]
+    --
+    +{static} single_rank(): Self
+    +{static} distributed(comm_registry: Arc<CommRegistry>, subgroup_key: MeshSubgroupKey,\n    expected_comm_epoch: CommEpoch, timeout_ms: u32): Self
+    +{static} encode_local_vote(local_hit: bool, stance: CompileStance,\n    current_recompiles: u16, has_local_error: bool): u8
+    +resolve_2phase(&self, local_vote_2bit: u8, device: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream, exec_ctx: &ExecutionContext): Result<u8, NnError>
+    +is_distributed(&self): bool
+    .. 065 all_reduce(ReduceCommOp::Min) prevents single-rank guard drift hangs ..
+  }
+
+  class GuardKey <<rust, value, repr(C, align(8)), Copy + Ord + Hash, EXACT 32B, 0 Pad>> #DBEAFE;line:2563EB {
+    +{static} DOMAIN_PERSONAL: [u8; 16] = "SynOP-GK-v1.3\0\0\0"
+    +digest: [u8; 32]  [0..32: BLAKE2b-256; 0 Pickle / 0 raw ptrs]
+    --
+    +{static} from_layers(layers: &GuardKeyLayers): Self
+    +{static} from_bytes(digest: [u8; 32]): Self
+    +as_bytes(&self): &[u8; 32]
+    +fast_hash64(&self): u64
+    +shard_index(&self, shard_mask: usize): usize
+    .. Doc alias: pub type GuardKey7Layer = GuardKey (P7-R6) ..
+  }
+
+  class GuardKeyLayers <<rust, struct, Clone + Eq, Canonical 7-Layer Key Input Contract>> #E0E7FF;line:4F46E5 {
+    +ir_schema_version: u32 | ir_module_id: IrModuleId  [L1: IR Schema & Body]
+    +ir_body_digest: [u8; 32] | split_vjp_phase: u8  [L1: 0=Mono 1=F 2=I 3=W]
+    +input_meta_digest: [u8; 32] | buffer_alias_class_hash: u64 | sym_range_digest: u64  [L2]
+    +mesh_layout: Option<CuteLayout> | sharding_spec_id: Option<ShardingSpecId>  [L3]
+    +sharding_plan_fingerprint: u64  [L3: 108 DeclarativeShardingPlan]
+    +active_probe_sig: ActiveProbeSignature  [L4: 141 8B; 0 == 0.0% bypass (P7-R9)]
+    +precision: PrecisionScope | sdpa: SdpaPolicy | exec_ctx: ExecutionContext  [L5]
+    +stance: CompileStance | overlay_epoch: u64  [L5: 106 ParamOverlayResolver]
+    +remat_plan_hash: u64 | quant_codec_pair_digest: u64  [L6: 130 Remat + 006/009]
+    +target_arch: TargetArchSpec | backend_caps_digest: u64  [L7: 138 + 137]
+    --
+    +compute_key(&self): GuardKey
+    +is_probe_free_fast_path(&self): bool  [active_probe_sig.is_empty()]
+  }
+
+  enum CompileStance <<rust, enum, repr(C, u8), Copy + Eq + Hash, EXACT 4B, align(2)>> #EDE9FE;line:7C3AED {
+    +{static} DEFAULT_MAX_RECOMPILES: u16 = 8  [Object 21 parity]
+    Default = 0
+    ForceCompile = 1
+    EagerOnMiss = 2
+    FailOnRecompile = 3
+    {field} MaxRecompiles(u16) = 4
+    --
+    +effective_recompile_limit(self): Option<u16>
+    +allows_compile_on_miss(self, current_recompiles: u16): bool
+    +falls_back_to_eager(self): bool
+    +to_opschema_stance(self): OpSchemaCompileStance  [013 1B bridge]
+    +{static} from_opschema_stance(s: OpSchemaCompileStance, max_rec: u16): Self
+  }
+
+  class GuardProgram <<rust, struct, Clone + Eq, Immutable Flat Bytecode via ArcSwap>> #DCFCE7;line:16A34A {
+    +{static} SYM_DOMAIN_NB: u8 = 1 | SYM_DOMAIN_EB: u8 = 2
+    +{static} SYM_DOMAIN_HL: u8 = 4 | SYM_DOMAIN_WL: u8 = 8
+    -ops: Box<[GuardInstruction]>
+    -kernel_pred: KernelConstraintPred  [32B]
+    -expected_input_count: u16 | required_sym_regs: u8  [<= 16]
+    -symbolic_domain_mask: u8 | revision: u32
+    --
+    +{static} new(ops: Box<[GuardInstruction]>, kernel_pred: KernelConstraintPred,\n    expected_input_count: u16, required_sym_regs: u8,\n    symbolic_domain_mask: u8, revision: u32): Result<Self, NnError>
+    +ops(&self): &[GuardInstruction] | kernel_pred(&self): KernelConstraintPred
+    +revision(&self): u32 | estimated_bytes(&self): usize
+    +eval(&self, inputs: &[&Tensor], active_probe_sig: ActiveProbeSignature,\n    overlay_epoch: u64, scratch: &mut EvalScratch): bool
+    +eval_meta(&self, metas: &[(&TensorMeta, Option<BufferId>, u64)],\n    active_probe_sig: ActiveProbeSignature, overlay_epoch: u64,\n    scratch: &mut EvalScratch): bool  [139/140 zero-tensor C-ABI path]
+  }
+
+  class GuardInstruction <<rust, value, repr(C), Copy + Eq + Hash, EXACT 32B, align(8), 0 Implicit Pad>> #DBEAFE;line:2563EB {
+    +{static} FAIL_FAST_MISS: u32 = u32::MAX
+    +{static} OP_LOAD_DIM = 0 | OP_CHECK_DIM_EQ_CONST = 1 | OP_CHECK_DIM_RANGE = 2
+    +{static} OP_CHECK_DIM_DIVISIBLE = 3 | OP_CHECK_REG_EQ_REG = 4 | OP_AFFINE_LINEAR = 5
+    +{static} OP_CHECK_FORMAT_AND_DEVICE = 6 | OP_CHECK_STRIDE_ALIGN = 7
+    +{static} OP_CHECK_BUFFER_DISJOINT = 8 | OP_CHECK_BUFFER_ALIASED = 9
+    +{static} OP_CHECK_SHARDING_AND_PROBE = 10 | OP_CHECK_OVERLAY_EPOCH = 11 | OP_CHECK_KERNEL_PRED = 12
+    +imm_lo: i64 | imm_hi: i64  [0..16: bounds / affine coeffs]
+    +fail_target_pc: u32 | lhs_slot: u16 | rhs_slot: u16  [16..24]
+    +axis_or_tag: u8 | dst_reg: u8 | opcode: u8 | flags: u8 | _pad: [u8; 4]  [24..32]
+    --
+    +{static} load_dim(operand: u16, axis: u8, dst_reg: u8): Self
+    +{static} check_dim_range(reg: u16, min_incl: i64, max_incl: i64, sym_tag: u8): Self
+    +{static} check_buffer_disjoint(lhs_op: u16, rhs_op: u16): Self
+    +{static} check_stride_align(operand: u16, axis: u8, base_align: i64, stride_div: i64): Self
+  }
+
+  class KernelConstraintPred <<rust, value, repr(C), Copy + Eq + Hash, EXACT 32B, align(8), 0 Implicit Pad>> #DBEAFE;line:2563EB {
+    +{static} PRED_REQUIRE_I32 = 1 | PRED_ALLOW_EMPTY_NOOP = 2 | PRED_REQUIRE_CONTIGUOUS = 4
+    +{static} PRED_FORBID_ALIAS_OVERLAP = 8 | PRED_REQUIRE_FP32_COORDS = 16
+    +max_abs_byte_offset: u64  [0..8: 079 32-bit bound]
+    +min_align_bytes: u32 | inner_stride_div: u32  [8..16]
+    +require_unit_inner_mask: u32 | require_tma_128b_mask: u32  [16..24]
+    +forbid_neg_or_zero_stride_mask: u16  [24..26]
+    +max_rank: u8 | flags: u8 | quant_block_align_log2: u8 | _pad: [u8; 3]  [26..32]
+    --
+    +{static} default_for_arch(min_align_bytes: u32, max_rank: u8): Self
+    +check_alignment_and_rank(&self, op_idx: u8, base_va: u64, rank: u8, abs_span_bytes: u64): bool
+    +is_tma_eligible(&self, op_idx: u8, base_va: u64, inner_stride_bytes: i64): bool
+  }
+
+  class EvalScratch <<rust, value, repr(C), Copy, EXACT 264B, align(8), 0B Heap Alloc, Stack-Only>> #CCFBF1;line:0D9488 {
+    +sym_regs: [i64; 16]  [0..128: symbolic dim reg file]
+    +buf_ids: [u64; 16]  [128..256: 081::BufferId overlap table]
+    +failed_pc: u32  [256..260: u32::MAX if hit]
+    +active_regs: u8 | active_bufs: u8  [260..262: 0..=16]
+    +failed_opcode: u8 | local_hit: u8  [262..264: 1=Hit 0=Miss]
+    --
+    +{static} new(): Self
+    +reset(&mut self)
+    +is_hit(&self): bool
+    +failed_instruction_index(&self): Option<u32>
+    +sym_reg(&self, idx: u8): Option<i64>
+  }
+
+  note right of EvalScratch
+    **Reconciled SSOT & OOM Ladder (P7-R6 / P7-R9 / P7-R14)**
+    • **6-Tier OOM Priority Ladder (086 bands)**:
+      080(16) -> 101(24) -> 105(32) -> **136(40)** -> 087(64) -> 130(128)
+      [0..=63 evict | 64..=127 offload | 128..=255 remat]
+    • **P7-R9 Probe Type Safety**: Layer 4 active_probe_sig is typed as
+      141::ActiveProbeSignature (8B repr(transparent), 0 == 0.0% bypass)
+      across GuardKeyLayers, GuardProgram, and SymbolicGuardCache.
+    • **Fixed Layouts (0 Implicit Pad)**: GuardKey 32B, KernelConstraintPred 32B,
+      GuardInstruction 32B (2/64B line), EvalScratch 264B, CompileStance 4B.
+  end note
+}
+
+class "jit Upstream (131 / 137 / 138 / 141)\n131::IrModuleId\n137::BackendCaps::canonical_digest64()\n138::TargetArchSpec (12B Copy)\n141::ActiveProbeSignature (8B; 0 == 0.0% bypass; P7-R9)" as EXT_JIT_UP <<external, synop-nn::jit 131 / 137 / 138 / 141>> #F8FAFC;line:64748B
+class "synop-nn Siblings (106 / 108 / 130)\n106::{NnError, ParamOverlayResolver::overlay_epoch}\n108::{PrecisionScope (20B), SdpaPolicy (12B),\n  DeclarativeShardingPlan}\n130::RematPlan" as EXT_NN <<external, synop-nn 106 / 108 / 130>> #F8FAFC;line:64748B
+class "synop-compute & HAL (039..088)\n039::CacheLinePadded | 042::ForkEpochStamp\n051/052::{HardwareDevice, ExecutionStream}\n065::{CommEpoch, ReduceCommOp::Min}\n080::CompiledSchedule | 081::BufferId\n086::OomRecoveryHook | 088::{CommRegistry, CuteLayout, MeshSubgroupKey}" as EXT_COMPUTE <<external, synop-compute + HAL>> #F8FAFC;line:64748B
+class "opschema, tensor & arc_swap (011 / 013 / 092)\n011::{DeviceHandle, ShardingSpecId}\n013::{ExecutionContext, CompileStance as OpSchemaCompileStance}\n092::{Tensor, TensorMeta}\narc_swap::{ArcSwap, Guard as ArcSwapGuard}" as EXT_SCHEMA_TENSOR <<external, opschema + tensor>> #F8FAFC;line:64748B
+
+' Internal Relationships
+SymbolicGuardCache *-- "0..*" GuardCacheEntry : "ArcSwap<HashMap<GuardKey, Arc<Entry>>>"
+SymbolicGuardCache ..> GuardKey : "lookup / insert"
+SymbolicGuardCache ..> EvalScratch : "stack-only eval"
+SymbolicGuardCache ..> CrossRankGuardConsensus : "lookup_with_consensus()"
+SymbolicGuardCache ..> CompileStance : "recompile policy"
+GuardCacheEntry *-- GuardKey : "key (32B)"
+GuardCacheEntry o-- GuardProgram : "ArcSwap<GuardProgram>"
+GuardKeyLayers ..> GuardKey : "compute_key()"
+GuardKeyLayers *-- CompileStance : "L5 stance (4B)"
+GuardProgram *-- "1..*" GuardInstruction : "ops[]"
+GuardProgram *-- KernelConstraintPred : "kernel_pred (32B)"
+GuardProgram ..> EvalScratch : "eval / eval_meta (0B heap)"
+CrossRankGuardConsensus ..> CompileStance : "encode_local_vote()"
+
+' Clean 3-Column x 4-Row Grid
+SymbolicGuardCache -[hidden]right-> GuardCacheEntry
+GuardCacheEntry -[hidden]right-> CrossRankGuardConsensus
+
+SymbolicGuardCache -[hidden]down-> GuardKey
+GuardKey -[hidden]right-> GuardKeyLayers
+GuardKeyLayers -[hidden]right-> CompileStance
+
+GuardKey -[hidden]down-> GuardProgram
+GuardProgram -[hidden]right-> GuardInstruction
+GuardInstruction -[hidden]right-> KernelConstraintPred
+
+GuardProgram -[hidden]down-> EvalScratch
+
+' External Tier cleanly below package
+EvalScratch -[hidden]down-> EXT_JIT_UP
+EvalScratch -[hidden]down-> EXT_NN
+KernelConstraintPred -[hidden]down-> EXT_COMPUTE
+KernelConstraintPred -[hidden]down-> EXT_SCHEMA_TENSOR
+EXT_JIT_UP -[hidden]right-> EXT_NN
+EXT_NN -[hidden]right-> EXT_COMPUTE
+EXT_COMPUTE -[hidden]right-> EXT_SCHEMA_TENSOR
+
+GuardKeyLayers ..> EXT_JIT_UP : "IrModuleId /\nTargetArchSpec /\nActiveProbeSig\n(P7-R9)"
+GuardKeyLayers ..> EXT_NN : "PrecisionScope / SdpaPolicy /\nDeclarativeShardingPlan / RematPlan"
+SymbolicGuardCache ..|> EXT_COMPUTE : "impl 086::OomRecoveryHook\n(prio=40)"
+CrossRankGuardConsensus o-- EXT_COMPUTE : "CommRegistry / CommEpoch"
+GuardProgram ..> EXT_SCHEMA_TENSOR : "Tensor / TensorMeta /\nBufferId"
+
+legend bottom
+  **Class 136 Invariants (crates/synop-nn/src/jit/guard_cache.rs — EXACT 10 Concrete Types · P7-R5 / P7-R6 / P7-R9 / P7-R14 · Gate 0 §2.2 #4)**
+  • **Zero-Lock / Zero-Heap / Zero-GIL Guard Eval**: Hot-path lookup loads directory and GuardProgram via ArcSwap Acquire and evaluates flat 32B
+    GuardInstructions strictly on the caller's 264B stack EvalScratch (0 ID_MATCH pointer guards, 0 DICT_VERSION, 0 Pickle).
+  • **Cross-Rank 2-Bit Consensus**: CrossRankGuardConsensus executes 065 all_reduce(ReduceCommOp::Min) across {0b00 Abort < 0b01 Eager < 0b10 Miss < 0b11 Hit},
+    preventing distributed collective deadlocks when any rank experiences a guard miss or recompile cap.
+  • **Acyclic Upstream & 6-Tier OOM Ladder**: 136 depends strictly downward on {131, 137, 138, 141} (0 cycles) and registers at priority=40 in the unified
+    L1+L2+L3a OOM ladder: 080(16) -> 101(24) -> 105(32) -> 136(40) -> 087(64) -> 130(128), dropping evicted Arcs strictly out-of-lock.
+endlegend
+
+@enduml

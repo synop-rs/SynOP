@@ -1,0 +1,239 @@
+@startuml SynOP_Class_132_Jit_Hybrid_Capture_Importer_And_Eval_Trigger
+title SynOP Class 132 — crates/synop-nn/src/jit/capture.rs (Single-TLS Hybrid Tracer, ScopeMutationGuard, DirectIrImporter & 64B EvalBoundaryTrigger)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/capture.rs (9 Concrete Types · Alias CaptureResult<T> · 0 Monkey-Patching · 64-bit scope_id Parity · P7C-R3)" #EFF6FF;line:1D4ED8 {
+
+  class DynamicTracerCapture <<rust, struct, Clone, Single-TLS Hybrid Tracer Frontend (Zero Monkey-Patching)>> #CCFBF1;line:0D9488 {
+    -store: Arc<SsaIrStore>
+    -dispatcher: Arc<KernelDispatcher>
+    -policy: CapturePolicy
+    .. Optional read-only queries: 122::GradMode::current() & 125::ForwardDualGuard::current_level() (acyclic) ..
+    --
+    +{static} new(store: Arc<SsaIrStore>, dispatcher: Arc<KernelDispatcher>, policy: CapturePolicy): Self
+    +trace_closure<F>(&self, inputs: &[(&Tensor, DimPolicy, Option<PathId>)], hints: &ForwardHints<'_>,\n    caps: &DeviceCapabilitiesSummary, body: F): CaptureResult<(IrModuleId, PureRustSymEngine, Vec<SymGuardExpr>)>
+    +{static} emit_traced_op(req: IrOpEmitRequest,\n    attrs: &[(&'static str, AttrValueSpec<'_>)]): CaptureResult<SmallVec<[TracerTensor; 4]>>
+    +{static} record_scoped_mutation(target: &TracerTensor, req: IrOpEmitRequest,\n    attrs: &[(&'static str, AttrValueSpec<'_>)]): CaptureResult<TracerTensor>
+    +{static} enter_structured_region(parent_region: RegionId, kind: u8, sig: RegionSignature,\n    scan_spec: Option<ScanRegionSpec>): CaptureResult<(RegionId, BlockId, ScopeMutationGuard)>
+    +{static} is_tracing_active(): bool
+  }
+
+  class DirectIrImporter <<rust, struct, Pure Define-and-Run IR Port (Realizes 09::IDirectIrBuilder)>> #CCFBF1;line:0D9488 {
+    -store: Arc<SsaIrStore>
+    -registry: OpRegistrySnapshot  [072 wait-free OpSchema + 5-axis numeric policy]
+    -policy: CapturePolicy
+    -builder_module: IrModule | sym_engine: PureRustSymEngine
+    -exec_ctx: ExecutionContext | expected_schema_version: u32
+    --
+    +{static} begin_module(store: Arc<SsaIrStore>, registry: OpRegistrySnapshot,\n    schema_version: u32, exec_ctx: ExecutionContext, policy: CapturePolicy): CaptureResult<Self>
+    +module_id(&self): IrModuleId | root_block(&self): BlockId
+    +intern_symbolic_dim(&mut self, name: &str, policy: DimPolicy): CaptureResult<SymDim>
+    +add_block_arg(&mut self, block: BlockId, meta: TensorMetaSpec, device: DeviceHandle,\n    path_id: Option<PathId>, sharding: Option<ShardingSpecId>,\n    alias_group: Option<AliasGroupId>): CaptureResult<ValueId>
+    +create_nested_region(&mut self, parent: RegionId, kind: u8, sig: RegionSignature,\n    scan_spec: Option<ScanRegionSpec>): CaptureResult<(RegionId, BlockId)>
+    +emit_op(&mut self, req: IrOpEmitRequest,\n    attrs: &[(&'static str, AttrValueSpec<'_>)]): CaptureResult<SmallVec<[ValueId; 4]>>
+    +emit_mesh_coord(&mut self, block: BlockId, mesh_axis: u16, axis_size: i64,\n    device: DeviceHandle, path_id: Option<PathId>): CaptureResult<(IrNodeId, ValueId, SymDim)>
+    +set_block_yields(&mut self, block: BlockId, yields: &[ValueId]): CaptureResult<()>
+    +verify_and_seal(self): CaptureResult<(IrModuleId, PureRustSymEngine)>
+  }
+
+  class ScopeMutationGuard <<rust, struct, RAII !Send + !Sync, Drop-Safe Unwind Restoration>> #FEF3C7;line:D97706 {
+    -entered_scope_id: u64 | prev_scope_id: u64
+    -entered_region: RegionId | prev_region: RegionId
+    -entered_block: BlockId | prev_block: BlockId
+    -entered_depth: u16 | disarmed: bool
+    -_not_send_sync: PhantomData<*const ()>
+    --
+    +{static} enter_nested_region(region: RegionId, entry_block: BlockId): CaptureResult<Self>
+    +entered_scope_id(&self): u64 | entered_region(&self): RegionId
+    +entered_block(&self): BlockId
+    +verify_tensor_writable(&self, tensor: &TracerTensor): CaptureResult<()>
+    +exit_checked(mut self): CaptureResult<()>  [LIFO check without panic]
+    +drop(&mut self)  [restores prev scope; poisons frame on order mismatch]
+  }
+
+  class TraceCaptureContext <<rust, struct, Single-TLS Immutable-Snapshot Frame, !Send + !Sync>> #FEF3C7;line:D97706 {
+    -module: IrModule  [131 dense arena under construction]
+    -sym_engine: PureRustSymEngine  [133 instance-scoped to module_id]
+    -exec_snapshot: ExecutionContext  [013 (32B Copy) frozen 1x at entry]
+    -registry_snapshot: OpRegistrySnapshot  [072 wait-free core + RCU OOT]
+    -policy: CapturePolicy  [20B Copy]
+    -current_scope_id: u64 | next_scope_id: u64  [P7C-R3 64-bit parity]
+    -active_region: RegionId | active_block: BlockId | nested_depth: u16 | poisoned: bool
+    -emitted_guards: Vec<SymGuardExpr> | value_scopes: Vec<u64>
+    -_not_send_sync: PhantomData<*const ()>
+    --
+    +{static} new(module: IrModule, exec_snapshot: ExecutionContext,\n    registry_snapshot: OpRegistrySnapshot, policy: CapturePolicy): Self
+    +current_scope_id(&self): u64 | active_region(&self): RegionId | active_block(&self): BlockId
+    +exec_snapshot(&self): ExecutionContext | policy(&self): CapturePolicy
+    +nested_depth(&self): u16 | is_poisoned(&self): bool
+    +verify_mutation_allowed(&self, val: ValueId): CaptureResult<()>
+    +record_value_scope(&mut self, val: ValueId, scope_id: u64)
+    +module(&self): &IrModule | sym_engine(&self): &PureRustSymEngine
+    +sym_engine_mut(&mut self): &mut PureRustSymEngine | emitted_guards(&self): &[SymGuardExpr]
+    +into_parts(self): CaptureResult<(IrModule, PureRustSymEngine, Vec<SymGuardExpr>)>
+  }
+
+  class IrOpEmitRequest <<rust, struct, Clone, Unified Op Emission Request>> #E0E7FF;line:4F46E5 {
+    +opcode: OpCode | target_block: BlockId
+    +inputs: SmallVec<[ValueId; 4]> | attr_bytes: SmallVec<[u8; 64]>
+    +nested_regions: SmallVec<[RegionId; 2]> | scan_spec: Option<ScanRegionSpec>
+    +device: DeviceHandle | path_id: Option<PathId>
+    +sharding: Option<ShardingSpecId> | alias_group: Option<AliasGroupId>
+    +explicit_out_metas: SmallVec<[TensorMetaSpec; 2]> | node_state_flags: u16
+    --
+    +{static} new(opcode: OpCode, target_block: BlockId, device: DeviceHandle): Self
+    +with_inputs(self, inputs: &[ValueId]): Self | with_attr_bytes(self, bytes: &[u8]): Self
+    +with_nested_regions(self, regions: &[RegionId]): Self | with_scan_spec(self, spec: ScanRegionSpec): Self
+    +with_path_id(self, path: Option<PathId>): Self | with_sharding(self, sharding: Option<ShardingSpecId>): Self
+    +with_alias_group(self, group: Option<AliasGroupId>): Self
+    +with_explicit_out_metas(self, metas: &[TensorMetaSpec]): Self
+  }
+
+  class TracerTensor <<rust, struct, Clone, Lightweight Symbolic Promotion Wrapper>> #DBEAFE;line:2563EB {
+    -value_id: ValueId | module_id: IrModuleId  [131 handles, 8B]
+    -scope_id: u64  [8B static mutation isolation tag (P7C-R3)]
+    -meta: TensorMetaSpec  [012 (88B): symbolic shape + format + layout]
+    -device: DeviceHandle  [011 (8B)]
+    -path_id: Option<PathId> | alias_group: Option<AliasGroupId> | sharding: Option<ShardingSpecId>
+    -eager_backing: Option<Tensor>  [092 CoW handle for const-fold / EagerFallback]
+    --
+    +{static} promote_from_tensor(tensor: &Tensor, value_id: ValueId, module_id: IrModuleId,\n    scope_id: u64, sym_shape: TensorShapeSpec, path_id: Option<PathId>,\n    alias_group: Option<AliasGroupId>): CaptureResult<Self>
+    +{static} from_ir_value(module_id: IrModuleId, value_id: ValueId, scope_id: u64, desc: &IrValueDesc): Self
+    +value_id(&self): ValueId | module_id(&self): IrModuleId | scope_id(&self): u64
+    +meta(&self): &TensorMetaSpec | shape(&self): &TensorShapeSpec | format(&self): StorageFormat
+    +device(&self): DeviceHandle | path_id(&self): Option<PathId> | sharding(&self): Option<ShardingSpecId>
+    +eager_backing(&self): Option<&#38;Tensor>
+    +require_same_scope(&self, current_scope_id: u64): CaptureResult<()>
+    +require_same_module(&self, expected: IrModuleId): CaptureResult<()>
+  }
+
+  class EvalBoundaryTrigger <<rust, struct, Single-Shot 64B CompileContext Snapshotter & Dispatch Decider>> #CCFBF1;line:0D9488 {
+    +{static} DECISION_CACHE_HIT: u8 = 0 | DECISION_COMPILE: u8 = 1 | DECISION_EAGER_FALLBACK: u8 = 2
+    -eval_gen: AtomicU64  [monotonic eval boundary counter]
+    -policy: CapturePolicy
+    -frame_recompiles: AtomicU16 | accum_recompiles: AtomicU16
+    -default_exec: ExecutionContext  [013 (32B Copy)]
+    --
+    +{static} new(default_exec: ExecutionContext, policy: CapturePolicy): Self
+    +freeze_compile_context<'a>(&self, hints: Option<&#38;ForwardHints<'_>>,\n    active_probe_sig: u64, caps: &'a DeviceCapabilitiesSummary): CompileContext<'a>
+    +decide_action(&self, ctx: &CompileContext<'_>, cache_hit: bool,\n    reason: EvalBarrierReason): CaptureResult<u8>
+    +reset_frame_recompiles(&self) | current_eval_gen(&self): u64
+    +recompile_counts(&self): (u16, u16)
+    +{static} is_probe_bypass_armed(ctx: &CompileContext<'_>): bool  [sig == 0 => 0.0% bypass]
+  }
+
+  class CapturePolicy <<rust, struct, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 20B, align(4)>> #DBEAFE;line:2563EB {
+    +expected_ir_schema_version: u32  [0..4: 4B, default CURRENT_SCHEMA_VERSION]
+    +max_trace_nodes: u32  [4..8: 4B, runaway unroll cap]
+    +max_frame_recompiles: u16 | max_accum_recompiles: u16  [8..12: 4B, default (8, 64)]
+    +max_region_nesting_depth: u16  [12..14: 2B, default 32]
+    +mode: ExecutionMode | stance: CompileStance  [14..16: 2B, 013 repr(u8)]
+    +forbid_cross_scope_mutation: bool | allow_data_dep_unbacked: bool  [16..18: 2B]
+    +default_dynamic_dims: bool | strict_opschema_validation: bool  [18..20: 2B, 0B pad]
+    --
+    +{static} default_jit(): Self | strict_static(): Self
+    +recompile_limits(&self): (u16, u16)
+    +validate(&self): CaptureResult<()>
+  }
+
+  enum CaptureError <<rust, enum, Display + Error, Into 106::NnError (0 Cycle)>> #FEE2E2;line:DC2626 {
+    NoActiveTraceContext | NestedTraceContextAlreadyActive
+    {field} PoisonedCaptureFrame { scope_id: u64 }
+    {field} CrossScopeMutationForbidden { value_id: ValueId, value_scope: u64, current_scope: u64 }
+    {field} ScopeExitMismatch { expected_scope: u64, actual_scope: u64 }
+    {field} ModuleMismatch { expected: IrModuleId, actual: IrModuleId }
+    {field} SchemaVersionMismatch { expected: u32, actual: u32 }
+    {field} UnknownOrPrunedOpCode(OpCode) | DataDepUnbackedForbidden { opcode: OpCode }
+    {field} RegionNestingLimitExceeded { max_depth: u16 } | TraceNodeLimitExceeded { max_nodes: u32 }
+    {field} RecompileLimitExceeded { stance: CompileStance, frame: u16, accum: u16,\n    limit_frame: u16, limit_accum: u16 }
+    {field} InvalidPolicy { reason: &'static str } | IrVerificationFailed { detail: String }
+    {field} SymbolicError { detail: String }
+    {field} OpSchema(OpSchemaError) | Registry(OpRegistryError)
+    .. pub type CaptureResult<T> = Result<T, CaptureError>; ..
+    --
+    +from(err: CaptureError): NnError  [132 to 106; OpSchema preserved, others JitFailed]
+  }
+}
+
+together {
+  class "synop-nn::jit (131 / 133)\n131::{SsaIrStore, IrModule, IrModuleId, BlockId,\n  IrNodeId, ValueId, IrValueDesc, ScanRegionSpec}\n133::{PureRustSymEngine, DimPolicy, SymGuardExpr}" as EXT_JIT_DEPS <<external, synop-nn::jit 131 / 133>> #F8FAFC;line:64748B
+  class "synop-nn Siblings (106 / 108 / 122 / 125)\n106::NnError | 108::ForwardHints<'a>\n122::GradMode::current() [optional read-only]\n125::ForwardDualGuard::current_level() [optional read-only]" as EXT_NN_SIBLINGS <<external, synop-nn 106 / 108 / 122 / 125>> #F8FAFC;line:64748B
+  class "synop-dtype & synop-opschema (001 / 010..018)\n001::StorageFormat | 010::{OpCode, OpFlags, OpSchemaError}\n011::{RegionId, DeviceHandle, PathId, ShardingSpecId, AliasGroupId, SymDim}\n012::{TensorMetaSpec, TensorShapeSpec, AttrValueSpec<'a>}\n013::{CompileContext<'a> (64B), ExecutionContext (32B), ExecutionMode,\n  CompileStance, DeviceCapabilitiesSummary} | 018::RegionSignature" as EXT_SCHEMA_POLICY <<external, synop-dtype 001 / synop-opschema 010..018>> #F8FAFC;line:64748B
+  class "synop-compute / synop-tensor / Port 09\n072::{KernelDispatcher, OpRegistrySnapshot, OpRegistryError}\n073::EvalBarrierReason | 092::Tensor\n09::IDirectIrBuilder [Component Port -> 187..190 / 196]" as EXT_COMPUTE_PORT <<external, synop-compute 072..073 / tensor 092 / Port 09>> #F8FAFC;line:64748B
+}
+
+' Internal Relationships (Top-Down Flow)
+DynamicTracerCapture ..> ScopeMutationGuard : "enter_structured_region"
+DynamicTracerCapture ..> TraceCaptureContext : "installs TLS frame"
+DynamicTracerCapture ..> TracerTensor : "promotes / emits"
+DynamicTracerCapture ..> IrOpEmitRequest : "consumes"
+DynamicTracerCapture *-- CapturePolicy : "policy"
+DynamicTracerCapture ..> CaptureError : "CaptureResult"
+DirectIrImporter ..> IrOpEmitRequest : "emit_op()"
+DirectIrImporter *-- CapturePolicy : "policy"
+DirectIrImporter ..> CaptureError : "CaptureResult"
+ScopeMutationGuard ..> TraceCaptureContext : "TLS push/pop"
+ScopeMutationGuard ..> TracerTensor : "verify_tensor_writable"
+TraceCaptureContext *-- CapturePolicy : "policy (20B)"
+EvalBoundaryTrigger *-- CapturePolicy : "recompile limits"
+EvalBoundaryTrigger ..> CaptureError : "CaptureResult"
+
+' External Relationships
+DynamicTracerCapture ..> EXT_JIT_DEPS : "SsaIrStore / SymEngine"
+DirectIrImporter ..> EXT_JIT_DEPS : "IrModule / SsaIrStore"
+DynamicTracerCapture ..> EXT_NN_SIBLINGS : "ForwardHints +\nread-only GradMode / DualLevel"
+CaptureError ..> EXT_NN_SIBLINGS : "From -> 106::NnError"
+EvalBoundaryTrigger ..> EXT_SCHEMA_POLICY : "freezes 64B CompileContext<'a>"
+TracerTensor ..> EXT_SCHEMA_POLICY : "TensorMetaSpec (88B)"
+DirectIrImporter ..|> EXT_COMPUTE_PORT : "realizes 09::IDirectIrBuilder"
+DynamicTracerCapture ..> EXT_COMPUTE_PORT : "KernelDispatcher / 092::Tensor"
+EvalBoundaryTrigger ..> EXT_COMPUTE_PORT : "073::EvalBarrierReason"
+
+' Compact 4-Row Grid Layout (2-3 cols/row, strictly < 3600px wide)
+DynamicTracerCapture -[hidden]right-> DirectIrImporter
+
+DynamicTracerCapture -[hidden]down-> ScopeMutationGuard
+DirectIrImporter -[hidden]down-> IrOpEmitRequest
+ScopeMutationGuard -[hidden]right-> TraceCaptureContext
+TraceCaptureContext -[hidden]right-> IrOpEmitRequest
+
+ScopeMutationGuard -[hidden]down-> TracerTensor
+IrOpEmitRequest -[hidden]down-> EvalBoundaryTrigger
+TracerTensor -[hidden]right-> EvalBoundaryTrigger
+
+TracerTensor -[hidden]down-> CapturePolicy
+EvalBoundaryTrigger -[hidden]down-> CaptureError
+CapturePolicy -[hidden]right-> CaptureError
+
+' External Tier Strictly Below Package (2x2 or 4-col compact)
+CapturePolicy -[hidden]down-> EXT_JIT_DEPS
+CaptureError -[hidden]down-> EXT_COMPUTE_PORT
+EXT_JIT_DEPS -[hidden]right-> EXT_NN_SIBLINGS
+EXT_NN_SIBLINGS -[hidden]right-> EXT_SCHEMA_POLICY
+EXT_SCHEMA_POLICY -[hidden]right-> EXT_COMPUTE_PORT
+
+legend bottom
+  **Class 132 Invariants (crates/synop-nn/src/jit/capture.rs — 9 Concrete Types · P7C-R3 · GATE-01)**
+  • **Single-TLS Hybrid Tracer & Scope Isolation**: DynamicTracerCapture installs one immutable-snapshot TraceCaptureContext (!Send + !Sync, 0 monkey-patching)
+    and optionally queries 122::GradMode::current() / 125::ForwardDualGuard::current_level() read-only (acyclic). ScopeMutationGuard enforces 64-bit scope_id equality.
+  • **Pure Define-and-Run Port**: DirectIrImporter realizes Component 09::IDirectIrBuilder (consumed downward by C-ABI 196::synop_ir_emit_op & synop-translate 187..190),
+    validating ir_schema_version + 072::OpRegistrySnapshot OpSchema on entry before sealing into 131::SsaIrStore.
+  • **1-Shot 64B CompileContext & Zero-Cost Probe Bypass**: EvalBoundaryTrigger freezes 013::CompileContext<'a> once with active_probe_sig: u64 (0 == 0.0% bypass,
+    zero downstream TLS reads) and encodes Compile | CacheHit | EagerFallback via typed DECISION_* tags under CapturePolicy (EXACT 20B repr(C) Rust Layout Lock).
+endlegend
+
+@enduml

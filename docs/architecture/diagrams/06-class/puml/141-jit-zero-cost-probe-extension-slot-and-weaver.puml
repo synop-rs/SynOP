@@ -1,0 +1,213 @@
+@startuml SynOP_Class_141_Jit_Zero_Cost_Probe_Extension_Slot_And_Weaver
+title SynOP Class 141 — crates/synop-nn/src/jit/probe_weaving.rs (Zero-Cost 0.0% Probe Bypass, Gate 0 DIP ProbeExtensionSlot 0-E0191, 24B ProbeAnchorTag & SSA Weaver)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/probe_weaving.rs (9 Concrete Types · Gate 0 DIP #1 ProbeExtensionSlot 0 E0191 · INV-4 0.0% Bypass · P7-R6/R9/R10 / D8)" #EFF6FF;line:1D4ED8 {
+
+  class ActiveProbeSignature <<rust, value, repr(transparent), Copy + Ord + Hash + Default, EXACT 8B (P7-R9)>> #CCFBF1;line:0D9488 {
+    +0: u64  [0 == EMPTY (0.0% bypass); feeds 136::GuardKey Layer 4 (P7-R6)]
+    +{static} EMPTY: Self = Self(0)
+    --
+    +{static} new(raw: u64): Self | +raw(self): u64
+    +is_empty(self): bool  [self.0 == 0]
+    +is_active(self): bool  [self.0 != 0]
+    +combine(self, other: Self): Self  [deterministic mix; never collapses active -> 0]
+  }
+
+  enum ProbeWeavePointKind <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B, 8 SSA Points>> #EDE9FE;line:7C3AED {
+    {field} ValueTap = 0  [read-only forward activation / node tap]
+    {field} GradTapPreSync = 1  [leaf grad strictly BEFORE AllReduce/ReduceScatter]
+    {field} GradTapPostSync = 2  [leaf grad strictly AFTER AllReduce/ReduceScatter]
+    {field} Patch = 3  [forward intervention: replace with payload tensor]
+    {field} Steer = 4  [forward intervention: value + alpha * direction]
+    {field} Clamp = 5  [forward intervention: clamp(value, min, max)]
+    {field} GradMask = 6  [backward intervention: grad * mask]
+    {field} GradProjectOut = 7  [backward intervention: grad - proj_subspace(grad)]
+    --
+    +is_read_only_tap(self): bool | +is_intervention(self): bool
+    +is_gradient_point(self): bool | +is_forward_point(self): bool
+    +requires_presync_barrier(self): bool | +requires_postsync_barrier(self): bool
+  }
+
+  class ProbeWeaveDirective <<rust, struct, Clone + Debug, Immutable SSA Instruction, 0 L3b Types>> #DBEAFE;line:2563EB {
+    +directive_id: u32  [dense plan idx passed back to sink callback]
+    +target_path: PathId  [011 4B NonZeroU32; 107 Node/Param/Grad band]
+    +kind: ProbeWeavePointKind  [1B]
+    +capture_tier: u8  [0=OnlineReduce | 1=SampledWindow | 2=AsyncOffload]
+    +require_probe_transparent: bool  [always true -> 010::OpFlags::PROBE_TRANSPARENT]
+    +field_mask: u64  [_field_union deduped subscription bitmask]
+    +scalar_params: [f32; 2]  [Clamp(min, max) or Steer(alpha, 0.0)]
+    +payload_tensor: Option<Tensor>  [092 8B CoW payload for interventions]
+    +sink_tag: u64  [opaque L3b session/analyzer routing key]
+    --
+    +{static} value_tap(directive_id: u32, node: NodePathId,\n    field_mask: u64, capture_tier: u8, sink_tag: u64): Self
+    +{static} grad_tap(directive_id: u32, grad: GradPathId, pre_sync: bool,\n    field_mask: u64, capture_tier: u8, sink_tag: u64): Self
+    +{static} intervention(directive_id: u32, target_path: PathId,\n    kind: ProbeWeavePointKind, scalar_params: [f32; 2],\n    payload_tensor: Option<Tensor>, sink_tag: u64): Result<Self, NnError>
+    +as_node_path(&self): Option<NodePathId> | +as_grad_path(&self): Option<GradPathId>
+    +validate(&self): Result<(), NnError>  [finite scalars, path band, payload]
+  }
+
+  class ProbeWeavePlan <<rust, struct, Clone + Debug, Immutable Sorted Plan>> #DBEAFE;line:2563EB {
+    -signature: ActiveProbeSignature  [8B; EMPTY => directives MUST be empty]
+    -directives: Box<[ProbeWeaveDirective]>  [sorted (target_path, kind, directive_id)]
+    -field_union_mask: u64  [bitwise OR across all directives]
+    -has_interventions: bool
+    -has_grad_taps: bool
+    --
+    +{static} empty(): Self
+    +{static} new(signature: ActiveProbeSignature,\n    directives: Vec<ProbeWeaveDirective>): Result<Self, NnError>
+    +signature(&self): ActiveProbeSignature
+    +directives(&self): &[ProbeWeaveDirective]
+    +directives_for_path(&self, path: PathId): &[ProbeWeaveDirective]  [O(log D)]
+    +field_union_mask(&self): u64 | +has_interventions(&self): bool
+    +has_grad_taps(&self): bool | +is_empty(&self): bool
+  }
+
+  interface ProbeExtensionSlot <<rust, trait, Gate 0 DIP #1, 0 E0191 / 0 E0038, Send + Sync + 'static>> #FEF3C7;line:D97706 {
+    +active_signature(&self): ActiveProbeSignature  [1-atomic-load; 0 => 0.0% bypass]
+    +build_weave_plan(&self, registry: &PathRegistry,\n    module_id: IrModuleId): Result<ProbeWeavePlan, NnError>
+    +emit_probe_sink_callback(&self, directive_id: u32, target_path: PathId,\n    kind: ProbeWeavePointKind, sink_tag: u64,\n    value: &Tensor, exec_ctx: &ExecutionContext): Result<(), NnError>
+    +on_weave_complete(&self, module_id: IrModuleId,\n    report: &WeaveReport): Result<(), NnError>  [default Ok(())]
+    --
+    .. Unidirectional Gate 0 DIP #1 (0 Assoc Types / 0 Generics / &self Only) ..
+    Owned by L3a 141; implemented downward by L3b synop-inspect (142 / 143);
+    const _: Option<&#38;dyn ProbeExtensionSlot> = None; 0 upward Cargo dep!
+  }
+
+  class ProbeAnchorTag <<rust, struct, repr(C), Copy + Eq + Hash, EXACT 24B, align(4), 0B Pad>> #CCFBF1;line:0D9488 {
+    +target_path: PathId  [0..4: 4B 011 NonZeroU32]
+    +woven_node: IrNodeId  [4..8: 4B 131, alias NodeId]
+    +anchored_value: ValueId  [8..12: 4B 131]
+    +directive_id: u32  [12..16: 4B]
+    +kind: ProbeWeavePointKind  [16..17: 1B]
+    +transparent_enforced: u8  [17..18: 1B; 1 == PROBE_TRANSPARENT]
+    -_pad: [u8; 2]  [18..20: 2B zero-init; 0B implicit pad]
+    +anchor_flags: u32  [20..24: 4B]
+    +{static} FLAG_BLOCKS_DCE: u32 = 1 | FLAG_BLOCKS_INPLACE_OVERWRITE: u32 = 2
+    +{static} FLAG_PRESERVED_IN_VMAP: u32 = 4 | FLAG_GRAD_PRESYNC/POSTSYNC_BARRIER
+    --
+    +{static} new(target_path: PathId, woven_node: IrNodeId, anchored_value: ValueId,\n    directive_id: u32, kind: ProbeWeavePointKind, anchor_flags: u32): Self
+    +required_op_flags(&self): OpFlags  [010::OpFlags::PROBE_TRANSPARENT]
+    +blocks_dce(&self): bool | +blocks_inplace_overwrite(&self): bool
+    +verify_node_flags(&self, actual_flags: OpFlags): Result<(), NnError>
+  }
+
+  class ProbeIrWeaver <<rust, struct, Copy + Clone + Debug, Single-Pass SSA Weaver (P7-R10)>> #CCFBF1;line:0D9488 {
+    +strict_path_coverage: bool  [default false]
+    +verify_dominance_after_weave: bool  [default true; 131 O(1) dominates()]
+    +max_directives_per_module: u32  [default 4096]
+    --
+    +{static} new(strict_path_coverage: bool, verify_dominance_after_weave: bool): Self
+    +weave_from_slot(&self, ir_module: &mut IrModule, registry: &PathRegistry,\n    slot: Option<&#38;dyn ProbeExtensionSlot>): Result<WeaveReport, NnError>
+    +weave_plan(&self, ir_module: &mut IrModule,\n    plan: &ProbeWeavePlan): Result<WeaveReport, NnError>
+    .. 0.0% Fast Path + P7-R10 131::IrModule Structural Calls ..
+    sig == 0 -> Ok(WeaveReport::SKIPPED_ZERO_OVERHEAD) (0 nodes, 0B heap);
+    active -> IrModule::{insert_node_after, rewire_dominated_uses,
+      mark_value_probe_anchored, rebuild_dominance, dominates}
+  }
+
+  class ProbeStripper <<rust, struct, Copy + Clone + Debug + Default, Clean SSA Unweaver (P7-R10)>> #DBEAFE;line:2563EB {
+    +revalidate_ssa_dominance: bool
+    --
+    +{static} new(revalidate_ssa_dominance: bool): Self
+    +{static} has_woven_probes(ir_module: &IrModule): bool  [O(1) probe_node_count() > 0]
+    +strip_probes(&self, ir_module: &mut IrModule): Result<WeaveReport, NnError>
+    +strip_by_signature(&self, ir_module: &mut IrModule,\n    signature: ActiveProbeSignature): Result<WeaveReport, NnError>
+    .. P7-R10 131::IrModule Clean Strip ..
+    Calls IrModule::{probe_node_count, remove_tagged_nodes_and_rewire,
+      rebuild_dominance} (restores producer SSA edges; 0 re-capture)
+  }
+
+  class WeaveReport <<rust, struct, Clone + Debug + Eq, Zero-Alloc Const Sentinel>> #DBEAFE;line:2563EB {
+    +signature: ActiveProbeSignature  [EMPTY (0) on fast-path skip]
+    +skipped_zero_overhead: bool  [true iff signature == 0]
+    +ir_nodes_visited: u32  [strictly 0 on fast-path skip]
+    +value_taps_woven: u32 | +grad_taps_presync_woven: u32
+    +grad_taps_postsync_woven: u32 | +interventions_woven: u32
+    +nodes_stripped: u32 | +unmatched_directives: u32
+    +anchors: Vec<ProbeAnchorTag>  [const Vec::new() => 0B heap on skip]
+    +{static} SKIPPED_ZERO_OVERHEAD: Self
+    --
+    +is_zero_overhead_skip(&self): bool
+    +total_woven(&self): u32
+    +anchors(&self): &[ProbeAnchorTag]
+  }
+}
+
+class "synop-nn SSA IR Core (131 — P7-R10)\n131::IrModule::{module_id, probe_node_count,\n  insert_node_after, rewire_dominated_uses,\n  remove_tagged_nodes_and_rewire,\n  mark_value_probe_anchored,\n  rebuild_dominance, dominates}\n131::{IrModuleId, IrNodeId, ValueId, STATE_PROBE_ANCHOR}" as EXT_IR_CORE <<external, synop-nn 131>> #F8FAFC;line:64748B
+class "synop-nn Leaf & Foundation (106-107 / 010..092)\n106::NnError | 107::{PathRegistry, NodePathId, GradPathId}\n010::OpFlags::PROBE_TRANSPARENT\n011::PathId (4B NonZeroU32)\n013::ExecutionContext (32B Copy)\n092::Tensor (8B CoW; 0B HBM copy borrow)" as EXT_NN_FOUNDATION <<external, nn + foundation + tensor>> #F8FAFC;line:64748B
+class "synop-nn Downstream JIT Consumers (136 / 139 / 140)\n136::{GuardKey (32B Layer 4, P7-R6), GuardKeyLayers,\n  GuardProgram, SymbolicGuardCache (P7-R9)}\n139::{InMemoryJitCompiler, InMemoryJitModule, CompiledSplitVjpHandle}\n140::{AotSharedLibEmitter, AotSidecarManifest}\n(134::AliasDb & 135::ProbeSafeDcePass check ONLY 010 OpFlags; 0 dep on 141)" as EXT_JIT_CONSUMERS <<external, synop-nn 136..140>> #F8FAFC;line:64748B
+class "L3b synop-inspect (Downstream DIP Impl: 142..145)\n142::ActiveSessionRegistry & 143::ProbePlanCompiler\nImplements 141::ProbeExtensionSlot (Gate 0 DIP #1)\nFeeds 144::OnlineReduceDispatcher / 145::AsyncOffloadRingBridge\n(0 upward Cargo dep from synop-nn)" as EXT_L3B_DIP <<external, L3b DIP implementors>> #F8FAFC;line:64748B
+
+' Internal Relationships (Top -> Down natural flow)
+ProbeIrWeaver ..> ProbeExtensionSlot : "weave_from_slot(\n  Option<&#38;dyn ...>)"
+ProbeIrWeaver ..> ProbeWeavePlan : "weave_plan()"
+ProbeIrWeaver ..> WeaveReport : "returns (SKIPPED or woven)"
+ProbeStripper ..> ActiveProbeSignature : "strip_by_signature()"
+ProbeStripper ..> WeaveReport : "returns strip audit"
+ProbeExtensionSlot ..> ProbeWeavePlan : "build_weave_plan()"
+ProbeExtensionSlot ..> ActiveProbeSignature : "active_signature()"
+ProbeExtensionSlot ..> ProbeWeavePointKind : "emit_probe_sink_callback()"
+ProbeExtensionSlot ..> WeaveReport : "on_weave_complete()"
+ProbeWeavePlan *-- ProbeWeaveDirective : "directives: Box<[...]>"
+ProbeWeavePlan *-- ActiveProbeSignature : "signature (8B)"
+ProbeWeaveDirective *-- ProbeWeavePointKind : "kind (1B)"
+WeaveReport *-- ActiveProbeSignature : "signature"
+WeaveReport *-- ProbeAnchorTag : "anchors: Vec<...>"
+ProbeAnchorTag *-- ProbeWeavePointKind : "kind (1B)"
+
+' Clean 3x3 Top-to-Bottom Grid Layout (< 3400px wide)
+ProbeStripper -[hidden]right-> ProbeExtensionSlot
+ProbeExtensionSlot -[hidden]right-> ProbeIrWeaver
+
+ProbeStripper -[hidden]down-> WeaveReport
+WeaveReport -[hidden]right-> ProbeWeaveDirective
+ProbeWeaveDirective -[hidden]right-> ProbeWeavePlan
+
+WeaveReport -[hidden]down-> ProbeAnchorTag
+ProbeAnchorTag -[hidden]right-> ProbeWeavePointKind
+ProbeWeavePointKind -[hidden]right-> ActiveProbeSignature
+
+' External Tier cleanly below Row 3 (ZERO side-expansion)
+ProbeAnchorTag -[hidden]down-> EXT_NN_FOUNDATION
+ProbeWeavePointKind -[hidden]down-> EXT_JIT_CONSUMERS
+ActiveProbeSignature -[hidden]down-> EXT_L3B_DIP
+ActiveProbeSignature -[hidden]down-> EXT_IR_CORE
+EXT_NN_FOUNDATION -[hidden]right-> EXT_JIT_CONSUMERS
+EXT_JIT_CONSUMERS -[hidden]right-> EXT_L3B_DIP
+EXT_L3B_DIP -[hidden]right-> EXT_IR_CORE
+
+' External Relationships (Strictly Acyclic DAG; EXT boxes anchored cleanly below)
+ProbeIrWeaver ..> EXT_IR_CORE : "P7-R10: insert_node_after /\nrewire_dominated_uses /\nmark_value_probe_anchored /\nrebuild_dominance / dominates"
+ProbeStripper ..> EXT_IR_CORE : "P7-R10: probe_node_count /\nremove_tagged_nodes_and_rewire /\nrebuild_dominance"
+ProbeAnchorTag ..> EXT_NN_FOUNDATION : "010::OpFlags::PROBE_TRANSPARENT\n+ 011::PathId"
+ProbeWeaveDirective o-- EXT_NN_FOUNDATION : "Option<092::Tensor> +\n107::NodePathId / GradPathId"
+ActiveProbeSignature <.. EXT_JIT_CONSUMERS : "embeds 8B sig in 136::GuardKey\nLayer 4 & 140 Manifest (P7-R6/R9)"
+ProbeIrWeaver <.. EXT_JIT_CONSUMERS : "invokes before 135 OptPassPipeline"
+ProbeExtensionSlot <|.. EXT_L3B_DIP : "Gate 0 DIP #1\n(downward impl; 0 cycle)"
+
+legend bottom
+  **Class 141 Invariants (crates/synop-nn/src/jit/probe_weaving.rs — 9 Concrete Types · P7-R6 / P7-R9 / P7-R10 · Gate 0 DIP #1 / INV-4 / GATE-10 / D8)**
+  • **0.0% Zero-Cost Bypass (INV-4 / GATE-10)**: ActiveProbeSignature::EMPTY (0) short-circuits ProbeIrWeaver::weave_from_slot on a single branch returning
+    const WeaveReport::SKIPPED_ZERO_OVERHEAD (ir_nodes_visited == 0, anchors == Vec::new() 0B heap), while feeding Layer 4 of 136::GuardKey (P7-R6 / P7-R9).
+  • **Unidirectional Gate 0 DIP #1 (0 E0191 / 0 E0038)**: ProbeExtensionSlot (Send + Sync + 'static, 0 assoc types, 0 generic methods) is owned by L3a 141 and
+    implemented downward by L3b synop-inspect (142 / 143); synop-nn has 0 upward Cargo dependency on synop-inspect.
+  • **Acyclic Optimization Safety & P7-R10 IR Primitives**: ProbeAnchorTag (EXACT 24B repr(C)) stamps 010::OpFlags::PROBE_TRANSPARENT via domain-neutral
+    131::IrModule methods so 134::PointsToAliasDb & 135::ProbeSafeDcePass protect tapped values with 0 import of 141, while GradTapPreSync/PostSync block DDP inversion.
+endlegend
+
+@enduml

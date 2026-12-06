@@ -1,0 +1,220 @@
+@startuml SynOP_Class_122_Autograd_Engine_Guards_And_Observer_Dip
+title SynOP Class 122 — crates/synop-nn/src/autograd/engine.rs (AutogradEngine Facade, Thread-Local RAII Guards, Unidirectional DIP TapeObserverSlot & Bidirectional Acyclic AutogradError)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/engine.rs (8 Concrete Types · Provided Port IAutogradEngine · Gate 0 DIP #1 · P7-R1 / P7-R3 / P7-R4 / P7-R9)" #EFF6FF;line:1D4ED8 {
+
+  class AutogradEngine <<rust, struct, Send + Sync, Provided Port IAutogradEngine, 0B Per-Node Hooks (P7-R1 / P7-R3)>> #CCFBF1;line:0D9488 {
+    -adjoints: Arc<PrimitiveAdjointRegistry>  [126 shared Eager/Graph adjoint core]
+    -higher_order: Arc<HigherOrderComposer>  [125 concrete impl DiffOracle]
+    -remat_planner: Arc<RematerializationPlanner>  [130 3-tier Dinic/Hirschberg/Revolve]
+    -default_saved_policy: SavedTensorPolicy  [124 16B Copy]
+    -default_steal_guard: LeafStealGuard  [124 8B Copy]
+    -observer: RwLock<Option<Arc<dyn TapeObserverSlot>>>  [single engine-level L3b DIP slot]
+    -active_probe_sig: AtomicU64  [0 => 1-cycle lock-free 0.0% bypass]
+    --
+    +{static} new(adjoints: Arc<PrimitiveAdjointRegistry>,\n    higher_order: Arc<HigherOrderComposer>,\n    remat_planner: Arc<RematerializationPlanner>): Self
+    +with_policies(self, saved: SavedTensorPolicy, steal: LeafStealGuard): Self
+    +register_observer(&self, observer: Option<Arc<dyn TapeObserverSlot>>)
+    +active_probe_signature(&self): u64  [P7-R9; 0-cost bridge to 141::ActiveProbeSignature]
+    +observer_snapshot(&self): Option<Arc<dyn TapeObserverSlot>>  [None when sig == 0]
+    +diff_oracle(&self): &dyn DiffOracle | higher_order_composer(&self): &Arc<HigherOrderComposer>
+    +{static} no_grad(): NoGradGuard | inference_mode(): InferenceModeGuard
+    +{static} disallow_implicit_grad_accum(): ImplicitGradAccumGuard
+    +{static} with_grad_enabled<F, R>(f: F): AutogradResult<R>
+    +backward(&self, tape: &mut DynamicReverseTape, roots: &[(TapeNodeId, Tensor)],\n    registry: &PathRegistry, leaf_grads: &mut HashMap<GradPathId, Tensor>,\n    opts: &BackwardOptions, exec: &ExecutionContext): AutogradResult<u64>
+    +grad(&self, tape: &mut DynamicReverseTape, outputs: &[(TapeNodeId, Tensor)],\n    inputs: &[TapeNodeId], opts: &BackwardOptions, exec: &ExecutionContext): AutogradResult<Vec<Option<Tensor>>>
+    +notify_post_sync_leaf_grad(&self, task_id: u64, grad_path: GradPathId, synced_grad: &Tensor)
+    .. Graph AD & Remat Facade (P7-R1 concrete &SsaIrStore / P7-R3 SSOT signatures) ..
+    +split_vjp_ir(&self, store: &SsaIrStore, fwd_ir: IrModuleId, act_inputs: &[u32],\n    param_inputs: &[u32], max_inflight_mb: u32, registry: Option<&#38;PathRegistry>,\n    resolver: &mut dyn SymDimResolver): AutogradResult<SplitVjpBundle>
+    +plan_remat(&self, store: &SsaIrStore, fwd_ir: IrModuleId, liveness: &PipelineActivationLiveness,\n    cost_profile: Option<&#38;RematCostProfile>, registry: Option<&#38;PathRegistry>): AutogradResult<RematPlan>
+  }
+
+  interface TapeObserverSlot <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, Gate 0 DIP #1 (P7-R9)>> #FEF3C7;line:D97706 {
+    +active_probe_signature(&self): u64  [P7-R9: 0 == 0.0% bypass; bridges 141::ActiveProbeSignature]
+    +on_tape_node_created(&self, node_id: TapeNodeId, node: &TapeNode, output_meta: &TensorMeta)
+    +on_leaf_grad_ready(&self, task_id: u64, grad_path: GradPathId, grad: &Tensor, is_post_sync: bool)
+    +on_backward_complete(&self, task_id: u64)  [default no-op]
+    --
+    .. Unidirectional Gate 0 DIP #1 (0 Assoc Types / 0 Generics / 0B Per-Node Hooks) ..
+    Single post-assembly hook fired ONCE after TapeNode + TapeEdges + SavedSlots commit;
+    is_post_sync: false = GRAD_SYNC_PRE (pre-collective) | true = GRAD_SYNC_POST (post-collective)
+  }
+
+  class BackwardOptions <<rust, value, repr(C), EXACT 16B, align(4), Copy + Eq + Hash, 0B Implicit Pad>> #DBEAFE;line:2563EB {
+    +max_reentry_depth: u32  [0..4: def 64; leak-free B6 bound]
+    +saved_policy_flags: u32  [4..8: override bitmask]
+    +retain_graph: bool  [8..9: def false -> single-use SavedSlot::take()]
+    +create_graph: bool  [9..10: def false -> higher-order nested tape]
+    +allow_unused: bool  [10..11: def false -> Err(UnusedInput)]
+    +deterministic: bool  [11..12: def false -> atomic-free scatter/reduce]
+    +strict_accum_guard: bool  [12..13: def true -> disallow_implicit_grad_accumulation]
+    +emit_post_sync_observer: bool  [13..14: def true]
+    -_pad: [u8; 2]  [14..16: zeroed]
+    --
+    +{static} DEFAULT: Self | HIGHER_ORDER: Self | DETERMINISTIC: Self
+    +with_retain_graph(self, on: bool): Self | with_create_graph(self, on: bool): Self
+    +with_allow_unused(self, on: bool): Self | with_deterministic(self, on: bool): Self
+    +with_strict_accum_guard(self, on: bool): Self
+    +validate(&self): AutogradResult<()>
+  }
+
+  enum GradMode <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Ord + Hash>> #DBEAFE;line:2563EB {
+    {field} Enabled = 0  [tape recording active]
+    {field} NoGrad = 1  [recording paused; re-enable allowed]
+    {field} InferenceMode = 2  [strictest; blocks re-enable + view tracking off]
+    --
+    +{static} current(): Self  [TLS Cell<GradMode> ~1ns, 0 mutex]
+    +is_grad_enabled(self): bool | is_inference_mode(self): bool
+    +allows_re_enable_grad(self): bool
+    +most_restrictive(self, other: Self): Self  [Enabled < NoGrad < InferenceMode]
+  }
+
+  class NoGradGuard <<rust, raii, repr(C), EXACT 8B, align(4), !Send + !Sync, LIFO Drop>> #DBEAFE;line:2563EB {
+    -expected_depth: u32  [0..4: LIFO depth invariant]
+    -prev_mode: GradMode  [4..5: 1B]
+    -_pad: [u8; 3]  [5..8: zeroed]
+    -_not_send_sync: PhantomData<*const ()>  [8..8: 0B ZST]
+    --
+    +{static} enter(): Self  [most_restrictive(prev, NoGrad); never weakens InferenceMode]
+    +{static} enter_enable_grad(): AutogradResult<Self>  [Err in InferenceMode]
+    +previous_mode(&self): GradMode
+    +drop(&mut self)  [LIFO restore prev_mode]
+  }
+
+  class InferenceModeGuard <<rust, raii, repr(C), EXACT 16B, align(8), !Send + !Sync, LIFO Drop>> #DBEAFE;line:2563EB {
+    -inference_scope_id: u64  [0..8: monotonic scope stamp]
+    -expected_depth: u32  [8..12: LIFO depth invariant]
+    -prev_mode: GradMode  [12..13: 1B]
+    -prev_tracking_disabled: bool  [13..14: 1B]
+    -_pad: [u8; 2]  [14..16: zeroed]
+    -_not_send_sync: PhantomData<*const ()>  [16..16: 0B ZST]
+    --
+    +{static} enter(): Self  [forces InferenceMode + disables view tracking]
+    +scope_id(&self): u64 | previous_mode(&self): GradMode
+    +drop(&mut self)  [LIFO restore prev_mode + tracking flag]
+  }
+
+  class ImplicitGradAccumGuard <<rust, raii, repr(C), EXACT 8B, align(4), !Send + !Sync, LIFO Drop>> #DBEAFE;line:2563EB {
+    -expected_depth: u32  [0..4: LIFO depth invariant]
+    -prev_disallow: bool  [4..5: 1B]
+    -current_disallow: bool  [5..6: 1B]
+    -_pad: [u8; 2]  [6..8: zeroed]
+    -_not_send_sync: PhantomData<*const ()>  [8..8: 0B ZST]
+    --
+    +{static} enter_disallow(): Self  [disallow_implicit_grad_accumulation = true]
+    +{static} enter_allow_explicit_accum(): Self  [lexical opt-in for microbatch accum]
+    +{static} is_implicit_accum_disallowed(): bool
+    +drop(&mut self)  [LIFO restore prev_disallow]
+  }
+
+  enum AutogradError <<rust, error, Display + Error + Send + Sync, Bidirectional From NnError (P7-R4)>> #FEE2E2;line:DC2626 {
+    .. Upstream From Wrappers (P7-R4: From<NnError> & From<AutogradError> for NnError) ..
+    {field} Nn(NnError) | Tensor(TensorError) | View(ViewError) | Indexing(IndexingError)
+    {field} Elementwise(ElementwiseError) | OpSchema(OpSchemaError) | QuantCodec(QuantCodecError) | Prng(PrngError)
+    .. Mode & RAII Guard Errors (122) ..
+    {field} GradDisabledInInferenceMode
+    {field} GuardLifoViolation { guard: &'static str, expected_depth: u32, actual_depth: u32 }
+    {field} ImplicitGradAccumulationDisallowed { grad_path: GradPathId }
+    .. Tape, Pruning & Drop Errors (123) ..
+    {field} TapeCapacityExceeded { max_nodes: u32 } | InvalidTapeNodeId(u32) | UnusedInput { node_id: u32 }
+    {field} ReentryDepthExceeded { depth: u32, max_depth: u32 } | NonScalarRootWithoutGradOutput { node_id: u32 }
+    {field} GraphAlreadyReleased { node_id: u32 }
+    .. Saved Tensor, Leaf Steal & CustomFunction Errors (124) ..
+    {field} SavedSlotAlreadyConsumed { slot_idx: u32 } | SavedSlotMetaOnly { slot_idx: u32 }
+    {field} SavedSlotPrngOnly { slot_idx: u32 } | SavedSlotElidedByDce { slot_idx: u32 }
+    {field} StateSlotForbiddenInSavedPack { path_id: PathId } | UnsupportedSymmetricActivationCodec { scheme: QuantScheme }
+    {field} LeafLayoutContractMismatch { grad_path: GradPathId, reason: &'static str } | InvalidScatterSliceSpec { reason: &'static str }
+    {field} CustomFunctionJvpUnsupported { name: &'static str } | CustomFunctionFailed { name: &'static str, detail: String }
+    .. Forward Dual, DiffOracle & Higher-Order / Graph-AD Targets (125..130) ..
+    {field} DiffLevelOverflow | DiffOrderExceeded { requested: u8, max_order: u8 } | DualMetaMismatch { reason: &'static str }
+    {field} MatrixFreeOnlyPolicy | InvalidChunkedVmapConfig { reason: &'static str } | MissingAdjointRule { op_code: OpCode }
+    {field} GraphAdFailed { detail: String } | NonSmoothDiffFailed { detail: String }
+    {field} ImplicitOdeFailed { detail: String } | RematSolveFailed { detail: String }
+  }
+
+  note right of AutogradError
+    **Reconciled SSOT Contracts (P7-R1 / P7-R3 / P7-R4 / P7-R9)**
+    • **Module Aliases & Consts (0 extra types)**:
+      pub type AutogradResult<T> = Result<T, AutogradError>;
+      pub const GRAD_SYNC_PRE: bool = false;
+      pub const GRAD_SYNC_POST: bool = true;
+    • **P7-R4 Acyclic Error Bridge**: 126..130 return Result<T, NnError>
+      with ZERO import of 122::AutogradError; AutogradError implements
+      bidirectional From<NnError> (Nn(e)) & From<AutogradError> for NnError
+      (NnError::AutogradFailed) for lossless ? interop.
+    • **P7-R1 / P7-R3 Exact Graph-AD & Remat Signatures**:
+      split_vjp_ir & plan_remat accept concrete &131::SsaIrStore and return
+      127::SplitVjpBundle & 130::RematPlan (NO SplitVjpOptions / RematSchedule;
+      memory budget lives inside 130::PipelineActivationLiveness).
+  end note
+}
+
+class "Autograd Sibling Modules (123..127, 130)\n123::{DynamicReverseTape, TapeNode, TapeNodeId,\n  TopoPruner, ExecInfoTwoPass, GradAccumBuffer}\n124::{SavedTensorPolicy (16B), LeafStealGuard (8B)}\n125::{DiffOracle, HigherOrderComposer}\n126::PrimitiveAdjointRegistry\n127::{VjpGraphTransformer, SplitVjpBundle}\n130::{RematerializationPlanner, PipelineActivationLiveness,\n  RematCostProfile, RematPlan} (returns NnError)" as EXT_AUTOGRAD <<external, synop-nn::autograd>> #F8FAFC;line:64748B
+class "JIT IR & Core NN Modules (106, 107, 131, 141)\n106::NnError (bidirectional From, P7-R4)\n107::{GradPathId, PathRegistry}\n131::SsaIrStore (CONCRETE thread-safe struct, P7-R1)\n131::IrModuleId (4B NonZeroU32)\n141::ActiveProbeSignature (0-cost u64 bridge, P7-R9)" as EXT_JIT_NN <<external, synop-nn::jit & module>> #F8FAFC;line:64748B
+class "Frozen Upstream (dtype / opschema / compute / tensor)\n006::QuantScheme | 009::QuantCodecError\n010..013::{OpCode, PathId, SymDimResolver,\n  ExecutionContext, OpSchemaError}\n074::PrngError | 090::CollectiveSsaRuntime\n092..097::{Tensor, TensorMeta, Tensor/View/Idx/Elem Err}" as EXT_UPSTREAM <<external, frozen L0-L2 deps>> #F8FAFC;line:64748B
+class "L3b synop-inspect (Downstream DIP Impl: 142, 150, 152)\n142::ActiveSessionRegistry impls TapeObserverSlot\n150::GradDynamicsAnalyzer (PreSync / PostSync)\n152::QuantSensitivityForensics builds RematCostProfile\n(ZERO upward Cargo dep from synop-nn)" as EXT_L3B_DIP <<external, L3b DIP consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships
+AutogradEngine o-- TapeObserverSlot : "RwLock<Option<Arc<dyn ...>>>\n(0B per TapeNode)"
+AutogradEngine ..> BackwardOptions : "opts: &BackwardOptions"
+AutogradEngine ..> NoGradGuard : "no_grad()"
+AutogradEngine ..> InferenceModeGuard : "inference_mode()"
+AutogradEngine ..> ImplicitGradAccumGuard : "disallow_implicit_grad_accum()"
+AutogradEngine ..> AutogradError : "AutogradResult<T>"
+NoGradGuard o-- GradMode : "prev_mode: GradMode"
+InferenceModeGuard o-- GradMode : "prev_mode: GradMode"
+NoGradGuard ..> AutogradError : "GradDisabledInInferenceMode"
+
+' Clean 3-Column Grid Layout (< 3600px wide, < 2600px tall)
+AutogradEngine -[hidden]right-> TapeObserverSlot
+TapeObserverSlot -[hidden]right-> BackwardOptions
+
+AutogradEngine -[hidden]down-> GradMode
+GradMode -[hidden]right-> NoGradGuard
+NoGradGuard -[hidden]right-> InferenceModeGuard
+
+GradMode -[hidden]down-> ImplicitGradAccumGuard
+ImplicitGradAccumGuard -[hidden]right-> AutogradError
+
+' External Tier cleanly below package
+ImplicitGradAccumGuard -[hidden]down-> EXT_AUTOGRAD
+AutogradError -[hidden]down-> EXT_JIT_NN
+AutogradError -[hidden]down-> EXT_UPSTREAM
+TapeObserverSlot -[hidden]down-> EXT_L3B_DIP
+EXT_AUTOGRAD -[hidden]right-> EXT_JIT_NN
+EXT_JIT_NN -[hidden]right-> EXT_UPSTREAM
+EXT_UPSTREAM -[hidden]right-> EXT_L3B_DIP
+
+' External Relationships
+AutogradEngine o-- EXT_AUTOGRAD : "adjoints / higher_order /\nremat_planner / policies"
+AutogradEngine ..> EXT_JIT_NN : " &SsaIrStore (P7-R1)\n IrModuleId / PathRegistry"
+AutogradEngine ..> EXT_UPSTREAM : "ExecutionContext /\n&mut dyn SymDimResolver"
+AutogradError ..> EXT_JIT_NN : "bidirectional From<NnError>\n(P7-R4 acyclic)"
+AutogradError ..> EXT_UPSTREAM : "7 L0-L2 From wrappers"
+EXT_L3B_DIP ..|> TapeObserverSlot : "Gate 0 DIP #1\n(0 upward Cargo dep)"
+
+legend bottom
+  **Class 122 Invariants (crates/synop-nn/src/autograd/engine.rs — EXACT 8 Concrete Types · P7-R1 / P7-R3 / P7-R4 / P7-R9 · GATE-01 / INV-4 / INV-5)**
+  • **Zero-Overhead Probe Bypass (INV-4 / P7-R9)**: AutogradEngine::active_probe_sig: AtomicU64 == 0 guarantees 1-cycle lock-free 0.0% bypass; TapeObserverSlot::active_probe_signature()
+    returns raw u64 with zero-cost bridge to 141::ActiveProbeSignature (Layer 4 of 136::GuardKey), and fires on_tape_node_created strictly ONCE post-assembly (0B per-node hooks).
+  • **Monotonic TLS RAII Guards**: GradMode(1B), NoGradGuard(8B), InferenceModeGuard(16B), ImplicitGradAccumGuard(8B) are !Send + !Sync LIFO guards; InferenceMode can never be weakened.
+  • **Acyclic Multi-Module Facade (P7-R1 / P7-R3 / P7-R4)**: split_vjp_ir & plan_remat pass concrete &131::SsaIrStore to 127::VjpGraphTransformer & 130::RematerializationPlanner (returning
+    127::SplitVjpBundle & 130::RematPlan); 126..130 depend only on 106::NnError (0 cycle back to 122::AutogradError), and L3b synop-inspect implements TapeObserverSlot strictly downward.
+endlegend
+
+@enduml

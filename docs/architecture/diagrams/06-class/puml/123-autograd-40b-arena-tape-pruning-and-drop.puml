@@ -1,0 +1,231 @@
+@startuml SynOP_Class_123_Autograd_40B_Arena_Tape_Pruning_And_Drop
+title SynOP Class 123 — crates/synop-nn/src/autograd/tape.rs (Hero 40B TapeNode, 16B TapeEdge, Flat Bump Arena, O(1) TopoPruner, 2-Pass ExecInfo & Non-Recursive Dropper)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/tape.rs (9 Concrete Types · Hero 40B TapeNode · 0B mutex_ / 0B Hooks / 0B Version · 100k+ Iterative Drop · D1)" #EFF6FF;line:1D4ED8 {
+
+  class TapeNodeId <<rust, handle, repr(transparent), EXACT 4B, align(4), NonZeroU32 NPO, Copy + Ord + Hash>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Option<TapeNodeId> == EXACT 4B NPO]
+    --
+    +{static} MAX_NODES: u32 = u32::MAX - 1
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_dense_index(idx: usize): AutogradResult<Self>  [raw = idx + 1]
+    +raw(self): u32 | dense_index(self): usize  [(raw - 1) as usize]
+  }
+
+  class TapeNode <<rust, struct, HERO PROOF EXACT 40B, align(8), repr(C) Rust Layout Lock, 0B Pad, Copy>> #CCFBF1;line:0D9488 {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) — 0B mutex_, 0B hook Vec, 0B ver ..
+    +op_code: OpCode  [0..4: 4B, align 4 (010::OpCode)]
+    +topo_depth: u32  [4..8: 4B, 0=leaf; max(parent)+1; O(1) TopoPruner]
+    +edge_offset: u32  [8..12: 4B, start idx in DynamicReverseTape::edges]
+    +saved_offset: u32  [12..16: 4B, start idx in SavedTensorPack::slots]
+    +owner_node_path: Option<NodePathId>  [16..20: 4B NPO (107::NodePathId)]
+    +adjoint_fn_id: u32  [20..24: 4B, 0=OpCode lookup; bit31=1 -> CustomFn slot]
+    +edge_count: u16  [24..26: 2B, incoming TapeEdge count]
+    +saved_count: u16  [26..28: 2B, SavedSlot count]
+    +flags: TapeNodeFlags  [28..30: 2B]
+    +output_arity: u16  [30..32: 2B, 1:N multi-output support]
+    +aux_payload: u64  [32..40: 8B, leaf GradPath|Alias, surrogate, or aux_slab span]
+    --
+    +{static} CUSTOM_FN_TAG_BIT: u32 = 0x8000_0000
+    +is_leaf(&self): bool | is_custom_fn(&self): bool | custom_fn_slot(&self): Option<u32>
+    +leaf_grad_path(&self): Option<GradPathId> | surrogate_payload(&self): Option<(SurrogateKind, f32)>
+    +aux_slab_span(&self): Option<(u32, u32)>
+    +edge_range(&self): Range<usize> | saved_range(&self): Range<usize>
+  }
+
+  class TapeNodeFlags <<rust, bitflags, repr(transparent), EXACT 2B, align(2), Copy + Eq + Hash>> #DBEAFE;line:2563EB {
+    +0: u16  [12 defined bits; DEFINED_MASK = 0x0FFF]
+    --
+    +{static} NONE | NEEDS_GRAD (b0) | IS_LEAF (b1) | IS_CUSTOM_FN (b2)
+    +{static} IS_SURROGATE (b3) | IS_CHECKPOINT_BOUNDARY (b4) | RETAIN_SAVED (b5)
+    +{static} HAS_AUX_SLAB (b6) | FP32_COORD_GUARD (b7) | DETERMINISTIC_BWD (b8)
+    +{static} IS_SCATTER_SLICE (b9) | IS_COLLECTIVE_ADJOINT (b10) | IS_VIEW_OP (b11)
+    +contains(self, other: Self): bool | union(self, other: Self): Self | without(self, other: Self): Self
+  }
+
+  class TapeEdge <<rust, struct, EXACT 16B, align(4), repr(C) Rust Layout Lock, 4 Edges/64B CL, Copy>> #CCFBF1;line:0D9488 {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) — 0B implicit pad ..
+    +parent_node: Option<TapeNodeId>  [0..4: 4B NPO; None = const or B5 pruned]
+    +parent_topo_depth: u32  [4..8: 4B cached parent depth -> 0-indirection O(1) prune]
+    +parent_output_idx: u16  [8..10: 2B]
+    +input_slot_idx: u16  [10..12: 2B]
+    +edge_flags: u16  [12..14: 2B, NEEDS_GRAD | PRUNED | FP32_COORD | DETACHED]
+    -_pad: u16  [14..16: 2B zeroed]
+    --
+    +{static} FLAG_NEEDS_GRAD | FLAG_PRUNED | FLAG_FP32_COORD | FLAG_DETACHED
+    +{static} new(parent: Option<TapeNodeId>, parent_depth: u32,\n    parent_out: u16, in_slot: u16, flags: u16): Self
+    +is_active(&self): bool  [parent_node.is_some() && (flags & PRUNED) == 0]
+  }
+
+  class DynamicReverseTape <<rust, arena, Flat Bump Arena + Scoped Re-Entry B6 + Iterative Drop>> #E0E7FF;line:4F46E5 {
+    -nodes: Vec<TapeNode>  [N * 40B contiguous flat arena]
+    -edges: Vec<TapeEdge>  [E * 16B contiguous flat arena]
+    -saved_pack: SavedTensorPack  [124 versionless single-use SavedSlots]
+    -aux_bytes: Vec<u8>  [cold inline POD slab e.g. 336B ScatterSliceAdjointSpec]
+    -custom_fns: Vec<Arc<dyn CustomFunction>>  [124 cold per-tape custom fns]
+    -custom_ctxs: Vec<Option<CustomFunctionContext>>  [124 cold custom contexts]
+    -reentry_watermarks: SmallVec<[u32; 8]>  [scoped re-entry stack; fixes B6 leak]
+    -max_reentry_depth: u32  [default 64]
+    -observer: Option<Arc<dyn TapeObserverSlot>>  [122 DIP snapshot; 0B per node]
+    -task_seq: AtomicU64  [monotonic GraphTaskId]
+    --
+    +{static} new(policy: SavedTensorPolicy, retain_graph: bool,\n    observer: Option<Arc<dyn TapeObserverSlot>>): Self
+    +{static} with_capacity(nodes_cap: usize, edges_cap: usize,\n    policy: SavedTensorPolicy, retain_graph: bool): Self
+    +push_leaf(&mut self, grad_path: GradPathId, owner: Option<NodePathId>,\n    alias: Option<AliasGroupId>, output_meta: &TensorMeta): AutogradResult<TapeNodeId>
+    +push_op(&mut self, op_code: OpCode, adjoint_fn_id: u32,\n    parents: &[(Option<TapeNodeId>, u16, u16)], saved_off: u32, saved_cnt: u16,\n    out_arity: u16, flags: TapeNodeFlags, owner: Option<NodePathId>,\n    aux_payload: u64, output_meta: &TensorMeta): AutogradResult<TapeNodeId>
+    +push_custom_op(&mut self, func: Arc<dyn CustomFunction>,\n    ctx: CustomFunctionContext, parents: &[(Option<TapeNodeId>, u16, u16)],\n    out_arity: u16, owner: Option<NodePathId>, output_meta: &TensorMeta): AutogradResult<TapeNodeId>
+    +push_aux_pod<T: Copy>(&mut self, val: &T): AutogradResult<(u32, u32)>
+    +node(&self, id: TapeNodeId): AutogradResult<&#38;TapeNode>
+    +edges_of(&self, id: TapeNodeId): AutogradResult<&#38;[TapeEdge]>
+    +edges_of_mut(&mut self, id: TapeNodeId): AutogradResult<&#38;mut [TapeEdge]>
+    +saved_pack_mut(&mut self): &mut SavedTensorPack
+    +take_custom_ctx(&mut self, slot: u32): Option<(Arc<dyn CustomFunction>, CustomFunctionContext)>
+    +enter_reentry_scope(&mut self, max_depth: u32): AutogradResult<u32>
+    +exit_reentry_scope(&mut self, expected_watermark: u32)
+    +next_task_id(&self): u64 | len(&self): usize | arena_bytes(&self): usize
+    +drop(&mut self)  [delegates to NonRecursiveTapeDropper::drain_in_place(self)]
+  }
+
+  class NonRecursiveTapeDropper <<rust, dropper, Iterative Heap-Stack Dropper, O(1) OS Stack>> #FEF3C7;line:D97706 {
+    -work_stack: Vec<DynamicReverseTape>  [explicit heap stack for nested tapes]
+    -released_nodes: u64
+    -released_slots: u64
+    --
+    +{static} new(): Self
+    +drain_tape(&mut self, root_tape: DynamicReverseTape)
+    +{static} drain_in_place(tape: &mut DynamicReverseTape)
+    +{static} drop_detached_saved_slots(pack: &mut SavedTensorPack, start: u32, count: u16)
+    +metrics(&self): (u64, u64)  [(released_nodes, released_slots)]
+    --
+    .. 0 StackOverflow Guarantee on 100k+ Depth Tapes ..
+    Hoists nested CustomFunctionContext::nested_tape onto work_stack
+    before dropping node/edge/saved buffers -> O(1) OS call-stack depth
+  }
+
+  class TopoPruner <<rust, planner, O(1) topo_depth Pruning + B5 Unreachable to None>> #DBEAFE;line:2563EB {
+    -reachable_from_roots: Vec<u64>  [bitset]
+    -can_reach_targets: Vec<u64>  [bitset]
+    -work_stack: Vec<TapeNodeId>  [explicit heap DFS stack; 0 recursion]
+    -min_target_depth: u32
+    --
+    +{static} new(): Self
+    +{static} should_skip_edge(edge: &TapeEdge, min_target_depth: u32): bool
+    +prune_unreachable_edges(&mut self, tape: &mut DynamicReverseTape,\n    roots: &[TapeNodeId], targets: Option<&#38;[TapeNodeId]>): AutogradResult<u32>
+    +min_target_depth(&self): u32
+    --
+    .. B5 Unreachable Edge Nulling ..
+    Sets unreachable TapeEdge::parent_node = None + FLAG_PRUNED;
+    O(1) inline skip via cached TapeEdge::parent_topo_depth < min_target_depth
+  }
+
+  class ExecInfoTwoPass <<rust, planner, 2-Pass exec_info Partial Differentiation>> #DBEAFE;line:2563EB {
+    -needed_nodes: Vec<u64>  [Pass 1 bitset: roots <-> targets subgraph]
+    -capture_targets: Vec<u64>  [target leaf/intermediate capture bitset]
+    -dependencies: Vec<u32>  [Pass 2 reverse incoming refcount per TapeNodeId]
+    -ready_queue: BinaryHeap<(u32, TapeNodeId)>  [descending (topo_depth, id) deterministic]
+    -needed_count: u32 | pruned_count: u32
+    --
+    +{static} build_two_pass(tape: &DynamicReverseTape, roots: &[TapeNodeId],\n    targets: Option<&#38;[TapeNodeId]>, pruner: &mut TopoPruner): AutogradResult<Self>
+    +is_needed(&self, id: TapeNodeId): bool | is_capture_target(&self, id: TapeNodeId): bool
+    +decrement_dep_and_enqueue(&mut self, id: TapeNodeId, topo_depth: u32): bool
+    +pop_ready(&mut self): Option<TapeNodeId>
+    +stats(&self): (u32, u32)  [(needed_count, pruned_count)]
+  }
+
+  class GradAccumBuffer <<rust, buffer, Flat Dense Intermediate Grad Slots + Leaf Steal>> #DBEAFE;line:2563EB {
+    -node_grad_offsets: Vec<u32>  [prefix sum over needed nodes; u32::MAX if pruned]
+    -slots: Vec<Option<Tensor>>  [flat O(1) slots, freed immediately on take()]
+    -deterministic: bool
+    --
+    +{static} allocate_for_plan(tape: &DynamicReverseTape,\n    exec_info: &ExecInfoTwoPass, deterministic: bool): Self
+    +accumulate_node_output(&mut self, node_id: TapeNodeId, out_idx: u16,\n    grad: Tensor, exec: &ExecutionContext): AutogradResult<()>
+    +take_node_grads(&mut self, node_id: TapeNodeId, arity: u16): SmallVec<[Option<Tensor>; 2]>
+    +accumulate_leaf(&mut self, grad_path: GradPathId, incoming_grad: Tensor,\n    leaf_grads: &mut HashMap<GradPathId, Tensor>, param_meta: &TensorMeta,\n    steal_guard: &LeafStealGuard, exec: &ExecutionContext): AutogradResult<bool>
+  }
+
+  note bottom of TapeNodeId
+    **Hero 40B TapeNode Byte-Offset Proof (D1)**
+    • [0..4] op_code + [4..8] topo_depth + [8..12] edge_off + [12..16] saved_off
+      + [16..20] Opt<NodePathId> + [20..24] adjoint_fn_id + [24..32] 4x u16
+      + [32..40] aux_payload: u64 = **EXACT 40B, align 8, 0B pad**.
+    • Post-Assembly Hook: push_op / push_custom_op fires
+      TapeObserverSlot::on_tape_node_created ONCE after node+edges+slots commit.
+    • B6 Leak Fix: reentry_watermarks truncates transient frames on exit/unwind.
+  end note
+}
+
+class "Autograd Sibling Modules (122, 124)\n122::{AutogradError, AutogradResult, TapeObserverSlot}\n124::{SavedTensorPolicy, SavedTensorPack,\n  CustomFunction, CustomFunctionContext,\n  LeafStealGuard, ScatterSliceAdjointSpec (336B)}" as EXT_AUTOGRAD <<external, synop-nn::autograd>> #F8FAFC;line:64748B
+class "NN Path & Foundation Types (005, 010, 011, 013, 107)\n005::SurrogateKind | 010::OpCode (4B)\n011::AliasGroupId | 013::ExecutionContext\n107::{NodePathId (4B NPO), GradPathId (4B NPO)}" as EXT_NN_FOUNDATION <<external, opschema & module>> #F8FAFC;line:64748B
+class "synop-tensor (Direct Dep #4: 092, 097)\n092::{Tensor (8B CoW), TensorMeta}\n097::ElementwiseOps::add (multi-fanout accum)" as EXT_TENSOR <<external, synop-tensor>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly downward/adjacent 3x3 topology)
+DynamicReverseTape ..> NonRecursiveTapeDropper : "Drop -> drain_in_place(self)\n(work_stack: Vec<DynamicReverseTape>)"
+DynamicReverseTape *-- TapeNode : "nodes: Vec<TapeNode>\n(N * 40B flat arena)"
+DynamicReverseTape *-- TapeEdge : "edges: Vec<TapeEdge>\n(E * 16B flat arena)"
+DynamicReverseTape ..> TapeNodeId : "allocates dense id"
+TapeNode *-- TapeNodeFlags : "flags: 2B"
+TapeEdge o-- TapeNodeId : "parent_node:\nOption<TapeNodeId>"
+DynamicReverseTape <.. TopoPruner : "prunes unreachable\nTapeEdge -> None (B5)"
+TapeEdge <.. TopoPruner : "O(1) should_skip_edge"
+DynamicReverseTape <.. ExecInfoTwoPass : "Pass 1 & Pass 2 scan"
+TopoPruner <.. ExecInfoTwoPass : "O(1) depth skip"
+ExecInfoTwoPass <.. GradAccumBuffer : "allocate_for_plan"
+TapeNodeId <.. GradAccumBuffer : "O(1) dense slot lookup"
+
+' Strict 3-Column x 3-Row Grid Layout (< 3300px wide, < 2400px tall)
+NonRecursiveTapeDropper -[hidden]right-> DynamicReverseTape
+DynamicReverseTape -[hidden]right-> TopoPruner
+
+NonRecursiveTapeDropper -[hidden]down-> TapeNode
+DynamicReverseTape -[hidden]down-> TapeEdge
+TopoPruner -[hidden]down-> ExecInfoTwoPass
+
+TapeNode -[hidden]right-> TapeEdge
+TapeEdge -[hidden]right-> ExecInfoTwoPass
+
+TapeNode -[hidden]down-> TapeNodeFlags
+TapeEdge -[hidden]down-> TapeNodeId
+ExecInfoTwoPass -[hidden]down-> GradAccumBuffer
+
+TapeNodeFlags -[hidden]right-> TapeNodeId
+TapeNodeId -[hidden]right-> GradAccumBuffer
+
+' External Tier cleanly anchored below bottom row
+TapeNodeFlags -[hidden]down-> EXT_AUTOGRAD
+TapeNodeId -[hidden]down-> EXT_NN_FOUNDATION
+GradAccumBuffer -[hidden]down-> EXT_TENSOR
+EXT_AUTOGRAD -[hidden]right-> EXT_NN_FOUNDATION
+EXT_NN_FOUNDATION -[hidden]right-> EXT_TENSOR
+
+' External Relationships
+DynamicReverseTape *-- EXT_AUTOGRAD : "SavedTensorPack /\nCustomFunction / Observer"
+GradAccumBuffer ..> EXT_AUTOGRAD : "124::LeafStealGuard\n(Arc==1 zero-copy steal)"
+TapeNode ..> EXT_NN_FOUNDATION : "OpCode / NodePathId /\nGradPathId / SurrogateKind"
+GradAccumBuffer ..> EXT_TENSOR : "092::Tensor /\n097::ElementwiseOps::add"
+
+legend bottom
+  **Class 123 Invariants (crates/synop-nn/src/autograd/tape.rs — EXACT 9 Concrete Types · Hero 40B TapeNode · B5/B6 Fixes · D1)**
+  • **Hero 40B TapeNode & 16B TapeEdge (repr(C) Rust Layout Lock, NOT extern "C" FFI)**: Zero 40B per-node mutex_, zero 128B hook Vec, zero version counter; 4 TapeEdges pack exactly into
+    one 64B cache line with cached parent_topo_depth for 0-indirection O(1) pruning in TopoPruner and ExecInfoTwoPass.
+  • **Leak-Free Scoped Re-Entry (B6) & O(1)-Stack Drop**: reentry_watermarks truncates nested transient frames on error/unwind (eliminating fixed MAX_DEPTH=60 leaks); DynamicReverseTape::drop
+    delegates to NonRecursiveTapeDropper, hoisting nested CustomFunctionContext::nested_tape onto an explicit heap work_stack for 0 StackOverflow on 100k+ depth tapes.
+  • **Immediate HBM Release & Deterministic Order**: ExecInfoTwoPass orders ready nodes by descending (topo_depth, TapeNodeId); GradAccumBuffer frees intermediate slots immediately upon
+    take_node_grads() and delegates leaf writes to 124::LeafStealGuard (Arc==1 zero-copy steal).
+endlegend
+
+@enduml

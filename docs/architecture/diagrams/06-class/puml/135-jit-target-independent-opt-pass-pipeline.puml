@@ -1,0 +1,199 @@
+@startuml SynOP_Class_135_Jit_Target_Independent_Opt_Pass_Pipeline
+title SynOP Class 135 — crates/synop-nn/src/jit/passes.rs (Target-Independent SSA IR Opt Pass Pipeline, Domain Fusion, Probe-Safe DCE & 2D Workspace Plan)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/passes.rs (9 Concrete Types · 0 E0191 IrPass · P7-R2 IrNode/IrValueDesc · P7-R5 013::CompileStance Acyclic · 0 Python exec / 0 SymPy)" #EFF6FF;line:1D4ED8 {
+
+  class OptPassPipeline <<rust, driver, Fixed-Point Pass Manager + Auto Analysis Refresh>> #DCFCE7;line:16A34A {
+    -passes: Vec<Box<dyn IrPass>>
+    -max_fixed_point_rounds: u8  [default 4]
+    -verify_ssa_after_each_pass: bool  [default false; true in audit]
+    -stop_on_first_unchanged_round: bool  [default true]
+    --
+    +{static} new(): Self
+    +{static} standard_v13(compile_ctx: &CompileContext<'_>): Self
+    +push_pass(&mut self, pass: Box<dyn IrPass>): &mut Self
+    +len(&self): usize | is_empty(&self): bool
+    +run(&self, module: &mut IrModule, ctx: &mut PassContext<'_>): Result<PassOutcome, NnError>
+    +run_with_alias_refresh(&self, module: &mut IrModule, sym_engine: &mut PureRustSymEngine,\n    caps: &DeviceCapabilitiesSummary, exec_ctx: ExecutionContext, core_ops: CoreOpTableView,\n    stance: CompileStance, active_probe_sig: u64):\n    Result<(PassOutcome, PointsToAliasDb, Option<WorkspacePlan>), NnError>
+    .. Canonical v1.3 order: Decomp -> CSE/Alg -> ProbeSafeDCE -> DomainFusion -> CSE/Alg -> ProbeSafeDCE -> LayoutAndMemoryPlan ..
+  }
+
+  interface IrPass <<rust, trait, Send + Sync, 0 E0191 / 0 E0038 Dyn-Compatible>> #FEF3C7;line:D97706 {
+    +name(&self): &'static str
+    +required_analyses(&self): u32  [default ANALYSIS_NONE]
+    +is_enabled(&self, ctx: &PassContext<'_>): bool  [default true]
+    +run(&self, module: &mut IrModule, ctx: &mut PassContext<'_>): Result<PassOutcome, NnError>
+    .. 0 associated types, 0 associated consts, 0 generic methods, &self receiver only ..
+  }
+
+  enum PassOutcome <<rust, enum, repr(C, u8), Copy + Eq + Hash, EXACT 16B, align(4), 0 Payload Pad>> #EDE9FE;line:7C3AED {
+    +{static} ANALYSIS_NONE: u32 = 0x00
+    +{static} ANALYSIS_TOPO_DOM: u32 = 0x01  [131 O(1) topo_position]
+    +{static} ANALYSIS_ALIAS_DB: u32 = 0x02  [134 PointsToAliasDb SCC+WAW]
+    +{static} ANALYSIS_LIVENESS: u32 = 0x04  [078 LivenessAnalyzer]
+    +{static} ANALYSIS_SHARDING: u32 = 0x08  [089 ShardingPropagator]
+    +{static} ANALYSIS_ALL: u32 = 0x0F
+    Unchanged = 0
+    {field} Modified { invalidated_analyses: u32, nodes_added: u32, nodes_removed: u32 } = 1
+    --
+    +is_modified(self): bool
+    +invalidated_mask(self): u32
+    +merge(self, other: Self): Self
+    .. Tag u8 [0..1] + 3B tag pad [1..4] + 3x u32 [4..16] = EXACT 16B ..
+  }
+
+  class "PassContext&#60;'a&#62;" as PassContext <<rust, struct, Zero-TLS Borrowed Context, Uses 013::CompileStance (P7-R5)>> #CCFBF1;line:0D9488 {
+    +sym_engine: &'a mut PureRustSymEngine  [133 instance-scoped; 0 SymPy]
+    +alias_db: &'a PointsToAliasDb  [134 Tarjan SCC + explicit WAW]
+    +caps: &'a DeviceCapabilitiesSummary  [013 88B Copy]
+    +exec_ctx: ExecutionContext  [013 32B Copy 1-shot snapshot]
+    +core_ops: CoreOpTableView  [010 48B .rodata LUT; 0 locks]
+    +stance: CompileStance  [013 1B Copy; ZERO 136 import (P7-R5)]
+    +active_probe_sig: u64  [0 == probe-free 0.0% overhead path]
+    +max_workspace_bytes: u64  [0 == unbounded; from exec_ctx]
+    +fresh_analyses: u32  [PassOutcome::ANALYSIS_* valid bitmask]
+    -planned_workspace: Option<WorkspacePlan>  [078 single-slab plan]
+    --
+    +{static} new(sym_engine: &'a mut PureRustSymEngine, alias_db: &'a PointsToAliasDb,\n    caps: &'a DeviceCapabilitiesSummary, exec_ctx: ExecutionContext,\n    core_ops: CoreOpTableView, stance: CompileStance, active_probe_sig: u64): Self
+    +{static} from_compile_ctx(sym_engine: &'a mut PureRustSymEngine,\n    alias_db: &'a PointsToAliasDb, compile_ctx: &'a CompileContext<'a>,\n    core_ops: CoreOpTableView): Self  [reads 013::CompileStance]
+    +is_probe_active(&self): bool  [active_probe_sig != 0]
+    +is_analysis_fresh(&self, mask: u32): bool
+    +invalidate_analyses(&mut self, mask: u32)
+    +set_workspace_plan(&mut self, plan: WorkspacePlan)
+    +take_workspace_plan(&mut self): Option<WorkspacePlan>
+    +lookup_op(&self, opcode: OpCode): Result<&#38;'static OpDescriptor, NnError>
+  }
+
+  class PureRustDecompPass <<rust, struct, Copy + Eq, impl IrPass, 0 Python exec / 0 ATen>> #E0E7FF;line:4F46E5 {
+    +decompose_training_ops: bool  [default true when no fused kernel]
+    +preserve_fused_domain_ops: bool  [default true: GNN/Deform/Scan/FlexSDPA]
+    +respect_five_axis_policy: bool  [default true: fwd/bwd accum + fp32 coords]
+    +max_expansion_factor: u16  [default 16 anti-blowup cap]
+    --
+    +{static} new(): Self
+    +can_decompose(&self, opcode: OpCode, caps: &DeviceCapabilitiesSummary): bool
+    +decompose_node(&self, module: &mut IrModule, node_id: IrNodeId,\n    ctx: &mut PassContext<'_>): Result<bool, NnError>
+  }
+
+  class DomainFusionPass <<rust, struct, Copy + Eq, impl IrPass, req TOPO_DOM | ALIAS_DB>> #E0E7FF;line:4F46E5 {
+    +enable_gnn_sddmm_gspmm: bool  [default true; 0 materialization]
+    +enable_deformable_zero_im2col: bool  [default true; FP32_COORD_REQUIRED]
+    +enable_epilogue_norm_swiglu: bool  [default true; 077 Epilogue/Norm]
+    +enable_quant_dequant_fusion: bool  [default true; OpFlags::QUANT_FUSIBLE]
+    +broadcast_guard: BroadcastFusionGuard  [077 anti-recompute Copy]
+    +max_cluster_nodes: u16  [default 32]
+    --
+    +{static} new(): Self
+    +validate_fusion_legality(&self, prod: &IrNode, cons: &IrNode,\n    ctx: &PassContext<'_>): Result<FusionPatternKind, FusionBarrierReason>
+    +try_fuse_gnn_edge_pair(&self, module: &mut IrModule, sddmm: IrNodeId,\n    gspmm: IrNodeId, ctx: &PassContext<'_>): Result<bool, NnError>
+    +try_fuse_deformable_chain(&self, module: &mut IrModule,\n    anchor: IrNodeId, ctx: &PassContext<'_>): Result<bool, NnError>
+    +try_fuse_epilogue_or_norm(&self, module: &mut IrModule,\n    anchor: IrNodeId, ctx: &PassContext<'_>): Result<bool, NnError>
+  }
+
+  class ProbeSafeDcePass <<rust, struct, Copy + Eq, impl IrPass, Nested Region DCE>> #E0E7FF;line:4F46E5 {
+    +recurse_nested_regions: bool  [default true]
+    +prune_unused_block_args: bool  [default false; keeps Cond/While/Scan ABI]
+    --
+    +{static} new(): Self
+    +is_node_pinned_live(&self, node: &IrNode, core_ops: &CoreOpTableView,\n    active_probe_sig: u64): bool
+    .. Pins outputs, PROBE_TRANSPARENT, !PURE linear collectives/asserts, DATA_DEP_SHAPE ..
+  }
+
+  class CseAndAlgebraicPass <<rust, struct, Copy + Eq, impl IrPass, req TOPO_DOM>> #E0E7FF;line:4F46E5 {
+    +enable_cse: bool  [default true; dominator-scoped hash-cons]
+    +enable_algebraic_identities: bool  [default true; strict IEEE-754]
+    +allow_fp_reassoc_when_nondeterministic: bool  [default false]
+    +max_region_cse_depth: u8  [default 8]
+    --
+    +{static} new(): Self
+    +is_cse_eligible(&self, node: &IrNode, ctx: &PassContext<'_>): bool
+    +compute_structural_cse_key(&self, module: &IrModule, node: &IrNode): u64
+    +try_simplify_algebraic(&self, module: &mut IrModule,\n    node_id: IrNodeId, ctx: &mut PassContext<'_>): Result<bool, NnError>
+    .. Preserves FiveAxisNumericPolicy, PROBE_TRANSPARENT, PRNG_KEYED, SURROGATE_ADJOINT ..
+  }
+
+  class LayoutAndMemoryPlanPass <<rust, struct, Copy, impl IrPass, req TOPO_DOM | ALIAS_DB>> #E0E7FF;line:4F46E5 {
+    +strip_packer: StripPackingAllocator  [078 2D strip-packing Copy]
+    +inplace_prover: InplaceProver  [078 10-gate conjunctive proof Copy]
+    +prefer_channel_last_conv: bool  [default true; NC11/NHWC]
+    +enforce_waw_soundness: bool  [default true; TooHard -> SafeCopy]
+    +verify_disjoint_2d: bool  [default true; WorkspacePlan proof]
+    --
+    +{static} from_compile_ctx(ctx: &CompileContext<'_>): Self
+    +plan_module_workspace(&self, module: &IrModule, alias_db: &PointsToAliasDb,\n    sym_engine: &mut PureRustSymEngine, max_ws_bytes: u64): Result<WorkspacePlan, NnError>
+  }
+}
+
+class "jit Upstream (131 / 133 / 134)\n131::{IrModule, IrNode (56B), IrValueDesc (128B),\n  IrNodeId (alias NodeId), RegionId}\n133::PureRustSymEngine (0 SymPy)\n134::PointsToAliasDb (Tarjan SCC + WAW)" as EXT_JIT_UP <<external, synop-nn::jit 131 / 133 / 134>> #F8FAFC;line:64748B
+class "synop-opschema (010 / 013)\n010::{CoreOpTableView, OpCode, OpDescriptor, OpFlags}\n013::{CompileContext, CompileStance (1B Copy; P7-R5),\n  DeviceCapabilitiesSummary (88B), ExecutionContext (32B)}" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "synop-compute (077 / 078 / 089)\n077::{BroadcastFusionGuard, FusionBarrierReason,\n  FusionPatternKind}\n078::{InplaceProver, StripPackingAllocator, WorkspacePlan}\n089::ShardingPropagator" as EXT_COMPUTE <<external, synop-compute>> #F8FAFC;line:64748B
+class "synop-nn Core (106)\n106::NnError (Unified Error Contract P6-R6)" as EXT_NN <<external, synop-nn 106>> #F8FAFC;line:64748B
+
+' Internal Relationships
+OptPassPipeline *-- "0..*" IrPass : "passes: Vec<Box<dyn IrPass>>"
+OptPassPipeline ..> PassContext : "builds / mutates"
+OptPassPipeline ..> PassOutcome : "merges\nrounds"
+IrPass ..> PassContext : "borrows\n&mut"
+IrPass ..> PassOutcome : "returns"
+
+IrPass <|.. PureRustDecompPass
+IrPass <|.. DomainFusionPass
+IrPass <|.. ProbeSafeDcePass
+IrPass <|.. CseAndAlgebraicPass
+IrPass <|.. LayoutAndMemoryPlanPass
+
+' Clean Balanced Grid
+OptPassPipeline -[hidden]right-> IrPass
+
+OptPassPipeline -[hidden]down-> PassContext
+PassContext -[hidden]right-> PassOutcome
+PassOutcome -[hidden]right-> PureRustDecompPass
+PureRustDecompPass -[hidden]right-> DomainFusionPass
+
+PassContext -[hidden]down-> ProbeSafeDcePass
+PassOutcome -[hidden]down-> CseAndAlgebraicPass
+PureRustDecompPass -[hidden]down-> LayoutAndMemoryPlanPass
+ProbeSafeDcePass -[hidden]right-> CseAndAlgebraicPass
+CseAndAlgebraicPass -[hidden]right-> LayoutAndMemoryPlanPass
+
+' External Tier cleanly below package
+ProbeSafeDcePass -[hidden]down-> EXT_JIT_UP
+CseAndAlgebraicPass -[hidden]down-> EXT_OPSCHEMA
+LayoutAndMemoryPlanPass -[hidden]down-> EXT_COMPUTE
+DomainFusionPass -[hidden]down-> EXT_NN
+EXT_JIT_UP -[hidden]right-> EXT_OPSCHEMA
+EXT_OPSCHEMA -[hidden]right-> EXT_COMPUTE
+EXT_COMPUTE -[hidden]right-> EXT_NN
+
+PassContext o-- EXT_JIT_UP : "sym_engine /\nalias_db"
+DomainFusionPass ..> EXT_JIT_UP : "IrNode / IrValueDesc / IrNodeId (P7-R2)"
+PassContext ..> EXT_OPSCHEMA : "013::CompileStance (1B; P7-R5)\nCoreOpTableView / ExecutionContext"
+DomainFusionPass *-- EXT_COMPUTE : "BroadcastFusionGuard"
+LayoutAndMemoryPlanPass *-- EXT_COMPUTE : "StripPackingAllocator /\nInplaceProver / WorkspacePlan"
+LayoutAndMemoryPlanPass ..> EXT_NN : "NnError"
+
+legend bottom
+  **Class 135 Invariants (crates/synop-nn/src/jit/passes.rs — EXACT 9 Concrete Types · P7-R2 / P7-R5 / P7-R9 / GATE-01)**
+  • **P7-R5 Acyclic DAG Lock**: PassContext and OptPassPipeline::run_with_alias_refresh consume frozen 013::CompileStance (1B Copy inside 013::CompileContext)
+    with ZERO import of 136::guard_cache, preserving the strict jit DAG: 131 -> {133, 141} -> {132, 134} -> {135, 137} -> 138 -> 136 -> {139, 140}.
+  • **P7-R2 Canonical IR Symbols & Probe/Surrogate Safety**: All pass signatures operate on 131::{IrNode, IrValueDesc, IrNodeId} (alias NodeId); passes
+    strictly honor OpFlags::PROBE_TRANSPARENT, !PURE linear collectives/RuntimeAssert, SURROGATE_ADJOINT (QAT STE / SNN), FP32_COORD_REQUIRED, and TooHard -> SafeCopy.
+  • **0 E0191 Dyn-Compatibility & 16B PassOutcome**: IrPass has 0 assoc types, 0 generic methods, and &self receivers only; PassOutcome is repr(C, u8) 16B align(4).
+endlegend
+
+@enduml

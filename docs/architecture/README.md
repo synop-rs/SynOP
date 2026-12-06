@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`121/206` Complete: Parts 1–6 `001`–`121` 100% · Next: Part 7 `122`–`141`)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`141/206` Complete: Parts 1–7 `001`–`141` 100%, Full L3a `synop-nn` 100% · Next: Part 8 `142`–`154`)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -26,7 +26,7 @@ docs/architecture/
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (121/206 완료: Parts 1–6 001–121 100% · 레거시 1종 잔여)
+    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (141/206 완료: Parts 1–7 001–141 100% · 레거시 1종 잔여)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
 
@@ -250,7 +250,7 @@ docs/architecture/
   - [61-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — L6 `DiffusionFlowWorkflow` (Flow-Matching+CFG · `HalEventToken` 비동기 `EMA` · ODE 샘플링)
   - [62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — DLRM `FusedRaggedEmbedding` (1.2 TiB 3계층 캐시 · Zero-Unpooled 융합 갱신 · `AllToAll` 중첩)
 
-### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`121/206` Complete: Parts 1–6 `001`–`121` 100% Complete)
+### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`141/206` Complete: Parts 1–7 `001`–`141` 100% Complete, Full L3a `synop-nn` 100%)
 상세 명세 및 206장 전체 카탈로그·Gate 0 동결 규약: [10-class-architecture.md](10-class-architecture.md) · [diagrams/06-class/README.md](diagrams/06-class/README.md)
 - **Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete, 레거시 `01-dtype-and-quantization` 정식 교체 완료)**:
   - **`synop-dtype` (`001`–`009`, 9장 · 81타입)**:
@@ -309,9 +309,19 @@ docs/architecture/
     - [114-nn-attention](diagrams/06-class/puml/114-nn-attention.puml) ([PNG](diagrams/06-class/rendered/114-nn-attention.png)) · [115-nn-moe](diagrams/06-class/puml/115-nn-moe.puml) ([PNG](diagrams/06-class/rendered/115-nn-moe.png)) · [116-nn-ssm-rnn](diagrams/06-class/puml/116-nn-ssm-and-rnn.puml) ([PNG](diagrams/06-class/rendered/116-nn-ssm-and-rnn.png)) · [117-nn-snn](diagrams/06-class/puml/117-nn-snn.puml) ([PNG](diagrams/06-class/rendered/117-nn-snn.png))
   - **`gnn/3d` · `deform/e3/spectral` · `losses` (`118`–`121`, 4장 · 40타입)**:
     - [118-nn-gnn-3d](diagrams/06-class/puml/118-nn-gnn-and-3d.puml) ([PNG](diagrams/06-class/rendered/118-nn-gnn-and-3d.png)) · [119-nn-deform-e3-spectral](diagrams/06-class/puml/119-nn-deform-equivariant-spectral.puml) ([PNG](diagrams/06-class/rendered/119-nn-deform-equivariant-spectral.png)) · [120-nn-losses-prob](diagrams/06-class/puml/120-nn-losses-probabilistic.puml) ([PNG](diagrams/06-class/rendered/120-nn-losses-probabilistic.png)) · [121-nn-losses-metric-seq](diagrams/06-class/puml/121-nn-losses-metric-and-seq.puml) ([PNG](diagrams/06-class/rendered/121-nn-losses-metric-and-seq.png))
-- **Remaining Parts Roadmap (`122`–`206`)**:
-  - **Part 7** (`122`–`141`, 20장 · 188타입): L3a `synop-nn::{autograd, jit}` (Dual/JVP/VJP/Implicit-ODE · SSA IR · 7개 타깃 코드젠 이미터 · AOT) — *다음 예정*
-  - **Part 8** (`142`–`154`, 13장 · 120타입): L3b `synop-inspect` (`ProbeSession` · 4종 분석기 · `StepBoundaryMarker` · OOT 플러그인)
+- **Part 7 — L3a `synop-nn::{autograd, jit}` (`122`–`141`, 20장 · 188타입 — ✅ 100% Complete, Full L3a `synop-nn` 100% 완결)**:
+  - **`autograd` Eager · 40B Tape · Saved/Leaf · Dual/DiffOracle (`122`–`125`, 4장 · 35타입)**:
+    - [122-autograd-engine](diagrams/06-class/puml/122-autograd-engine-guards-and-observer-dip.puml) ([PNG](diagrams/06-class/rendered/122-autograd-engine-guards-and-observer-dip.png)) · [123-autograd-40b-tape](diagrams/06-class/puml/123-autograd-40b-arena-tape-pruning-and-drop.puml) ([PNG](diagrams/06-class/rendered/123-autograd-40b-arena-tape-pruning-and-drop.png)) · [124-autograd-saved-leaf](diagrams/06-class/puml/124-autograd-saved-tensors-leaf-steal-and-custom-fn.puml) ([PNG](diagrams/06-class/rendered/124-autograd-saved-tensors-leaf-steal-and-custom-fn.png)) · [125-autograd-dual-oracle](diagrams/06-class/puml/125-autograd-forward-dual-oracle-and-higher-order.puml) ([PNG](diagrams/06-class/rendered/125-autograd-forward-dual-oracle-and-higher-order.png))
+  - **`autograd` Adjoints · Split-VJP · NonSmooth/Bio · Implicit/ODE · 3-Tier Remat (`126`–`130`, 5장 · 46타입)**:
+    - [126-autograd-adjoints](diagrams/06-class/puml/126-autograd-shared-primitive-adjoint-core.puml) ([PNG](diagrams/06-class/rendered/126-autograd-shared-primitive-adjoint-core.png)) · [127-autograd-split-vjp](diagrams/06-class/puml/127-autograd-graph-ad-and-split-vjp-bundle.puml) ([PNG](diagrams/06-class/rendered/127-autograd-graph-ad-and-split-vjp-bundle.png)) · [128-autograd-nonsmooth-bio](diagrams/06-class/puml/128-autograd-nonsmooth-qat-surrogate-and-eligibility.puml) ([PNG](diagrams/06-class/rendered/128-autograd-nonsmooth-qat-surrogate-and-eligibility.png)) · [129-autograd-implicit-ode](diagrams/06-class/puml/129-autograd-implicit-ift-ode-and-kth-pinn.puml) ([PNG](diagrams/06-class/rendered/129-autograd-implicit-ift-ode-and-kth-pinn.png)) · [130-autograd-remat](diagrams/06-class/puml/130-autograd-3tier-remat-solver-and-dip-cost-profile.puml) ([PNG](diagrams/06-class/rendered/130-autograd-3tier-remat-solver-and-dip-cost-profile.png))
+  - **`jit` Dense SSA IR · Capture · Pure Rust SymEngine · AliasDb (`131`–`134`, 4장 · 39타입)**:
+    - [131-jit-ssa-ir](diagrams/06-class/puml/131-jit-dense-arena-ssa-ir-and-3mode-scan.puml) ([PNG](diagrams/06-class/rendered/131-jit-dense-arena-ssa-ir-and-3mode-scan.png)) · [132-jit-capture](diagrams/06-class/puml/132-jit-hybrid-capture-importer-and-eval-trigger.puml) ([PNG](diagrams/06-class/rendered/132-jit-hybrid-capture-importer-and-eval-trigger.png)) · [133-jit-sym-engine](diagrams/06-class/puml/133-jit-pure-rust-sym-engine-and-unbacked-dom.puml) ([PNG](diagrams/06-class/rendered/133-jit-pure-rust-sym-engine-and-unbacked-dom.png)) · [134-jit-alias-db](diagrams/06-class/puml/134-jit-points-to-alias-db-scc-and-waw.puml) ([PNG](diagrams/06-class/rendered/134-jit-points-to-alias-db-scc-and-waw.png))
+  - **`jit` Opt Passes · 7-Layer GuardCache · Loop/Schedule · 7-Target Codegen (`135`–`138`, 4장 · 40타입)**:
+    - [135-jit-opt-passes](diagrams/06-class/puml/135-jit-target-independent-opt-pass-pipeline.puml) ([PNG](diagrams/06-class/rendered/135-jit-target-independent-opt-pass-pipeline.png)) · [136-jit-guard-cache](diagrams/06-class/puml/136-jit-7layer-guard-cache-arcswap-and-consensus.puml) ([PNG](diagrams/06-class/rendered/136-jit-7layer-guard-cache-arcswap-and-consensus.png)) · [137-jit-loop-schedule](diagrams/06-class/puml/137-jit-loop-ir-layout-freeze-roofline-and-schedule.puml) ([PNG](diagrams/06-class/rendered/137-jit-loop-ir-layout-freeze-roofline-and-schedule.png)) · [138-jit-codegen](diagrams/06-class/puml/138-jit-target-backend-codegen-emitters.puml) ([PNG](diagrams/06-class/rendered/138-jit-target-backend-codegen-emitters.png))
+  - **`jit` Static Launcher · Standalone AOT Runtime · 0.0% Probe Weaving (`139`–`141`, 3장 · 28타입)**:
+    - [139-jit-launcher](diagrams/06-class/puml/139-jit-static-binary-launcher-and-inmemory-jit.puml) ([PNG](diagrams/06-class/rendered/139-jit-static-binary-launcher-and-inmemory-jit.png)) · [140-jit-aot-runtime](diagrams/06-class/puml/140-jit-standalone-aot-emitter-and-model-runtime.puml) ([PNG](diagrams/06-class/rendered/140-jit-standalone-aot-emitter-and-model-runtime.png)) · [141-jit-probe-weaving](diagrams/06-class/puml/141-jit-zero-cost-probe-extension-slot-and-weaver.puml) ([PNG](diagrams/06-class/rendered/141-jit-zero-cost-probe-extension-slot-and-weaver.png))
+- **Remaining Parts Roadmap (`142`–`206`)**:
+  - **Part 8** (`142`–`154`, 13장 · 120타입): L3b `synop-inspect` (`ProbeSession` · 4종 분석기 · `StepBoundaryMarker` · OOT 플러그인) — *다음 예정*
   - **Part 9** (`155`–`186`, 32장 · 273타입): L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade
   - **Part 10** (`187`–`206`, 20장 · 171타입): Interop-1 `synop-translate` · Interop-2 `synop-ffi` Pure C99 ABI & 4-언어/WASM 바인딩
 - **Remaining Legacy Baseline View (1 View Pending Part 8)**:

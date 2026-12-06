@@ -1,0 +1,228 @@
+@startuml SynOP_Class_124_Autograd_Saved_Tensors_Leaf_Steal_And_Custom_Fn
+title SynOP Class 124 — crates/synop-nn/src/autograd/saved_and_leaf.rs (Versionless SavedTensorPack, 112B MetaHoist, Arc==1 LeafStealGuard, 0-E0191 CustomFunction & 336B ScatterSliceAdjoint)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/saved_and_leaf.rs (9 Concrete Types · Strictly Versionless · Immediate HBM Free · 0 E0191 CustomFunction · D1)" #EFF6FF;line:1D4ED8 {
+
+  class SavedTensorPolicy <<rust, struct, EXACT 16B, align(4), repr(C) Rust Layout Lock, Copy + Eq + Hash>> #CCFBF1;line:0D9488 {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) — 0B ver / 0B pad ..
+    +min_compress_bytes: u32  [0..4: default 65_536]
+    +min_sqnr_db_bits: u32  [4..8: default 22.0f32.to_bits()]
+    +default_compress_scheme: Option<QuantScheme>  [8..10: 2B NonZero u16 niche]
+    +prefer_post_quant_save: bool  [10..11: Option 2 post-Cast/Quant save]
+    +enable_meta_hoist: bool  [11..12: 0B HBM SavedMetaHoist]
+    +enable_conditional_dce: bool  [12..13: needs_input_grad DCE]
+    +isolate_state_slots: bool  [13..14: forbids 109::StateSlot]
+    +allow_low_prec_compression: bool  [14..15: 009::QuantCodecPair F32 scale]
+    +use_round_to_odd: bool  [15..16: avoids 20B non-repr(C) RoundingMode]
+    --
+    +{static} DEFAULT: Self
+    +min_sqnr_db(self): f32
+    +effective_rounding_mode(self, stoch_key: Option<PrngKeyHandle>): RoundingMode
+    +validate(&self): AutogradResult<()>
+  }
+
+  class SavedTensorPack <<rust, arena, Dense SavedSlot Arena Backing DynamicReverseTape>> #E0E7FF;line:4F46E5 {
+    -slots: Vec<SavedSlot>
+    -policy: SavedTensorPolicy  [16B Copy]
+    -retain_graph: bool
+    -live_hbm_slots: u32
+    -meta_hoisted_count: u32
+    -dce_elided_count: u32
+    --
+    +{static} new(policy: SavedTensorPolicy, retain_graph: bool): Self
+    +push_tensor(&mut self, tensor: Tensor, needed_for_grad: bool): u32
+    +push_meta_hoist(&mut self, tensor: &Tensor, requires_grad: bool): u32
+    +push_low_precision(&mut self, pack: LowPrecisionSavedPack): u32
+    +push_prng_seed(&mut self, plan: DropoutMaskPlan): u32
+    +take_tensor(&mut self, slot_idx: u32, exec: &ExecutionContext): AutogradResult<Tensor>
+    +meta_at(&self, slot_idx: u32): AutogradResult<SavedMetaHoist>
+    +release_range(&mut self, start: u32, count: u16)
+    +drain_all(&mut self): u64  [called by 123::NonRecursiveTapeDropper]
+    +stats(&self): (u32, u32, u32)  [(live_hbm, meta_hoisted, dce_elided)]
+  }
+
+  enum SavedSlot <<rust, enum, Versionless Single-Use Activation Slot, Immediate HBM Free>> #DBEAFE;line:2563EB {
+    {field} Tensor(Tensor)  [single-use move out -> Consumed]
+    {field} RetainedTensor(Tensor)  [retain_graph == true -> cow_clone()]
+    {field} MetaOnly(SavedMetaHoist)  [0B HBM buffer retained]
+    {field} LowPrecision(Box<LowPrecisionSavedPack>)  [Option 2 or QuantCodecPair]
+    {field} PrngSeedOnly(Box<DropoutMaskPlan>)  [0B HBM; 074 56B Philox plan]
+    {field} ElidedByDce  [needs_input_grad == false]
+    {field} Consumed  [2nd take() -> Err(SavedSlotAlreadyConsumed)]
+    --
+    +take(&mut self, slot_idx: u32, exec: &ExecutionContext): AutogradResult<Tensor>
+    +meta(&self, slot_idx: u32): AutogradResult<SavedMetaHoist>
+    +take_prng_plan(&mut self, slot_idx: u32): AutogradResult<DropoutMaskPlan>
+    +release(&mut self)  [drops HBM immediately -> Consumed]
+    +is_consumed(&self): bool | has_hbm_buffer(&self): bool
+  }
+
+  class SavedMetaHoist <<rust, struct, EXACT 112B, align(8), repr(C) Rust Layout Lock, 0B HBM>> #CCFBF1;line:0D9488 {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) — 0B implicit pad ..
+    +shape_strides: InlineShapeStrides  [0..88: 88B, align 8 (092)]
+    +format: StorageFormat  [88..96: 8B, align 4 (001)]
+    +device: DeviceHandle  [96..104: 8B, align 4 (011)]
+    +sharding: Option<ShardingSpecId>  [104..108: 4B NPO (011)]
+    +flags: LayoutFlags  [108..109: 1B (092)]
+    +requires_grad: bool  [109..110: 1B]
+    -_pad: [u8; 2]  [110..112: 2B zeroed]
+    --
+    +{static} from_tensor(t: &Tensor, requires_grad: bool): Self
+    +shape(&self): &[i64] | strides(&self): &[i64]
+    +format(&self): StorageFormat | dtype(&self): Option<ScalarDType>
+    +device(&self): DeviceHandle | to_tensor_meta(&self): AutogradResult<TensorMeta>
+  }
+
+  class LowPrecisionSavedPack <<rust, struct, Clone, Option 2 Post-Cast/Quant OR Symmetric QuantCodecPair>> #DBEAFE;line:2563EB {
+    +packed_data: Tensor  [compressed quantized or post-CastOp BF16/FP8]
+    +scale_f32: Option<Tensor>  [symmetric F32 scale; 0 asymmetric drift]
+    +original_meta: SavedMetaHoist  [112B target restoration metadata]
+    +codec_scheme: Option<QuantScheme>  [Some => 009::QuantCodecPair; None => Opt 2]
+    +sqnr_db_estimate: f32  [from 130::RematCostProfile; INF for lossless Opt 2]
+    +is_post_cast_option2: bool
+    --
+    +{static} capture_post_cast(post_cast_tensor: Tensor, original_meta: SavedMetaHoist): Self
+    +{static} encode_symmetric(src: &Tensor, scheme: QuantScheme, rounding: RoundingMode,\n    sqnr_db_estimate: f32, exec: &ExecutionContext): AutogradResult<Self>
+    +decode(&self, exec: &ExecutionContext): AutogradResult<Tensor>
+    +saved_bytes(&self): AutogradResult<u64>
+  }
+
+  class LeafStealGuard <<rust, struct, repr(C), EXACT 8B, align(4), Copy + Eq + Hash, Arc==1 Steal>> #FEF3C7;line:D97706 {
+    +steal_min_bytes: u32  [0..4: def 0 = always steal when unique]
+    +enforce_param_layout_match: bool  [4..5: MatchesParamLayout contract]
+    +enforce_contig_on_steal: bool  [5..6: 1B]
+    +allow_implicit_accum: bool  [6..7: false => disallow_implicit_grad_accumulation]
+    +reject_non_plain_views: bool  [7..8: rejects CONJUGATE/NEGATED lazy view bits]
+    --
+    +{static} STRICT: Self | ALLOW_EXPLICIT_ACCUM: Self
+    +check_layout_contract(&self, grad_path: GradPathId, grad: &Tensor,\n    param_meta: &TensorMeta): AutogradResult<()>
+    +can_zero_copy_steal(&self, grad_path: GradPathId, grad: &Tensor,\n    existing_leaf: Option<&#38;Tensor>, param_meta: &TensorMeta): AutogradResult<bool>
+    +apply_to_leaf(&self, grad_path: GradPathId, incoming_grad: Tensor,\n    existing_leaf: Option<Tensor>, param_meta: &TensorMeta,\n    exec: &ExecutionContext): AutogradResult<(Tensor, bool)>
+  }
+
+  interface CustomFunction <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, 0 Assoc Types>> #FEF3C7;line:D97706 {
+    +name(&self): &'static str
+    +forward(&self, ctx: &mut CustomFunctionContext, inputs: &[Tensor],\n    hints: &ForwardHints<'_>): AutogradResult<SmallVec<[Tensor; 2]>>
+    +setup_context(&self, ctx: &mut CustomFunctionContext, inputs: &[Tensor],\n    outputs: &[Tensor]): AutogradResult<()>  [default Ok(())]
+    +backward(&self, ctx: &mut CustomFunctionContext, grad_outputs: &[Option<Tensor>],\n    exec: &ExecutionContext): AutogradResult<SmallVec<[Option<Tensor>; 4]>>
+    +jvp(&self, ctx: &CustomFunctionContext, primals: &[Tensor],\n    tangents: &[Option<Tensor>], exec: &ExecutionContext): AutogradResult<SmallVec<[Option<Tensor>; 2]>>
+    --
+    .. 0 E0191 / 0 E0038 User AD Extension Trait ..
+    All 5 methods take &self; stored cold as Arc<dyn CustomFunction> in DynamicReverseTape
+  }
+
+  class CustomFunctionContext <<rust, struct, Versionless Single-Use Context + Iterative Nested Tape>> #DBEAFE;line:2563EB {
+    -saved_slots: SmallVec<[SavedSlot; 4]>
+    -saved_meta: SmallVec<[SavedMetaHoist; 4]>
+    -needs_input_grad: u64  [bitmask up to 64 inputs]
+    -non_diff_output_mask: u64
+    -aux_scalars: SmallVec<[i64; 4]>
+    -aux_any: Option<Box<dyn Any + Send + Sync>>
+    -nested_tape: Option<Box<DynamicReverseTape>>  [hoisted by 123::NonRecursiveTapeDropper]
+    -retain_graph: bool
+    --
+    +{static} new(needs_input_grad: u64, retain_graph: bool): Self
+    +save_for_backward(&mut self, tensors: &[Tensor]) | save_meta_only(&mut self, tensor: &Tensor, req: bool)
+    +save_low_precision(&mut self, pack: LowPrecisionSavedPack)
+    +take_saved_tensors(&mut self, exec: &ExecutionContext): AutogradResult<SmallVec<[Tensor; 4]>>
+    +saved_meta(&self): &[SavedMetaHoist] | needs_input_grad(&self, idx: usize): bool
+    +mark_non_differentiable(&mut self, out_idx: usize) | is_output_differentiable(&self, out_idx: usize): bool
+    +push_scalar(&mut self, v: i64) | scalars(&self): &[i64]
+    +set_aux_any<T: Send + Sync + 'static>(&mut self, val: T) | aux_any<T: 'static>(&self): Option<&#38;T>
+    +take_nested_tape(&mut self): Option<Box<DynamicReverseTape>>
+  }
+
+  class ScatterSliceAdjointSpec <<rust, struct, EXACT 336B, align(8), repr(C) Rust Layout Lock, Copy>> #CCFBF1;line:0D9488 {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) — Pure Functional Slice Diff (0 View Rebase) ..
+    +ranges: [SliceRange; 8]  [0..256: 8 * 32B (095::SliceRange); tail = full()]
+    +base_shape: [i64; 8]  [256..320: 64B, align 8; tail = 0]
+    +base_format: StorageFormat  [320..328: 8B, align 4 (001)]
+    +rank: u8  [328..329: 0..=8]
+    +is_slice_update: bool  [329..330: false=read slice; true=scatter_slice update]
+    +accumulate_overlapping: bool  [330..331: scatter_add for overlapped strides]
+    +deterministic_scatter: bool  [331..332: routes to atomic-free sort-seg (096)]
+    -_pad: [u8; 4]  [332..336: 4B zeroed]
+    --
+    +{static} for_read_slice(base_meta: &TensorMeta, ranges: &[SliceRange], det: bool): AutogradResult<Self>
+    +{static} for_scatter_update(base_meta: &TensorMeta, ranges: &[SliceRange], det: bool): AutogradResult<Self>
+    +validate(&self): AutogradResult<()>  [rank <= 8 + G1-Q1 BlockAlignmentGuard]
+    +vjp_read_slice(&self, grad_out: &Tensor, exec: &ExecutionContext): AutogradResult<Tensor>
+    +vjp_scatter_update(&self, grad_out: &Tensor, exec: &ExecutionContext): AutogradResult<(Tensor, Tensor)>
+    +jvp_scatter_update(&self, t_base: &Tensor, t_update: &Tensor, exec: &ExecutionContext): AutogradResult<Tensor>
+  }
+}
+
+class "Autograd & NN Siblings (107..109, 122, 123, 130)\n107::GradPathId | 108::ForwardHints<'_>\n109::StateSlot (FORBIDDEN in SavedTensorPack)\n122::{AutogradError, AutogradResult}\n123::{DynamicReverseTape, NonRecursiveTapeDropper}\n130::RematCostProfile (SQNR dB estimate)" as EXT_NN <<external, synop-nn siblings>> #F8FAFC;line:64748B
+class "synop-dtype & opschema (Deps #1..#2: 001..013)\n001::{StorageFormat (8B), ScalarDType}\n002::RoundingMode (RoundToOdd)\n006::QuantScheme (2B NonZero u16 niche)\n009::{QuantBlockRegistry, QuantCodecPair}\n011::{DeviceHandle, ShardingSpecId, PathId}\n013::ExecutionContext" as EXT_DTYPE_OP <<external, dtype & opschema>> #F8FAFC;line:64748B
+class "synop-compute & tensor (Deps #3..#4: 074, 092..096)\n074::{PrngKeyHandle (24B), DropoutMaskPlan (56B)}\n092::{Tensor (is_unique_storage), TensorMeta,\n  InlineShapeStrides (88B), LayoutFlags (1B)}\n095::SliceRange (32B)\n096::{BlockAlignmentGuard (G1-Q1), sort-seg scatter}" as EXT_COMP_TENSOR <<external, compute & tensor>> #F8FAFC;line:64748B
+
+' Internal Relationships
+SavedTensorPack *-- SavedTensorPolicy : "policy: 16B Copy"
+SavedTensorPack *-- SavedSlot : "slots: Vec<SavedSlot>"
+SavedSlot *-- SavedMetaHoist : "MetaOnly(112B)"
+SavedSlot *-- LowPrecisionSavedPack : "LowPrecision(Box<...>)"
+LowPrecisionSavedPack *-- SavedMetaHoist : "original_meta: 112B"
+CustomFunction ..> CustomFunctionContext : "ctx: &mut / &CustomFunctionContext"
+CustomFunctionContext *-- SavedSlot : "saved_slots: SmallVec<[SavedSlot; 4]>"
+CustomFunctionContext *-- SavedMetaHoist : "saved_meta: SmallVec<[SavedMetaHoist; 4]>"
+CustomFunctionContext ..> LowPrecisionSavedPack : "save_low_precision()"
+
+' Clean Natural DAG 3-Column x 3-Row Grid Layout (< 3400px wide, < 2400px tall)
+SavedTensorPolicy -[hidden]right-> SavedTensorPack
+SavedTensorPack -[hidden]right-> CustomFunction
+
+SavedTensorPolicy -[hidden]down-> CustomFunctionContext
+SavedTensorPack -[hidden]down-> SavedSlot
+CustomFunction -[hidden]down-> ScatterSliceAdjointSpec
+
+CustomFunctionContext -[hidden]right-> SavedSlot
+SavedSlot -[hidden]right-> ScatterSliceAdjointSpec
+
+CustomFunctionContext -[hidden]down-> LowPrecisionSavedPack
+SavedSlot -[hidden]down-> SavedMetaHoist
+ScatterSliceAdjointSpec -[hidden]down-> LeafStealGuard
+
+LowPrecisionSavedPack -[hidden]right-> SavedMetaHoist
+SavedMetaHoist -[hidden]right-> LeafStealGuard
+
+' External Tier cleanly anchored below Row 3
+LowPrecisionSavedPack -[hidden]down-> EXT_NN
+SavedMetaHoist -[hidden]down-> EXT_DTYPE_OP
+LeafStealGuard -[hidden]down-> EXT_COMP_TENSOR
+EXT_NN -[hidden]right-> EXT_DTYPE_OP
+EXT_DTYPE_OP -[hidden]right-> EXT_COMP_TENSOR
+
+' External Relationships
+CustomFunctionContext o-- EXT_NN : "nested_tape:\nOption<Box<DynamicReverseTape>>"
+CustomFunction ..> EXT_NN : "108::ForwardHints<'_>"
+LeafStealGuard ..> EXT_COMP_TENSOR : "092::Tensor::is_unique_storage()"
+LowPrecisionSavedPack ..> EXT_DTYPE_OP : "009::QuantBlockRegistry\nsymmetric F32 scale"
+SavedSlot *-- EXT_COMP_TENSOR : "074::DropoutMaskPlan (56B)"
+SavedMetaHoist *-- EXT_COMP_TENSOR : "092::InlineShapeStrides (88B)"
+ScatterSliceAdjointSpec *-- EXT_COMP_TENSOR : "[095::SliceRange; 8] +\n096 G1-Q1 / sort-seg"
+
+legend bottom
+  **Class 124 Invariants (crates/synop-nn/src/autograd/saved_and_leaf.rs — EXACT 9 Concrete Types · Versionless Saved Pack · Zero-Copy Leaf Steal · D1)**
+  • **Strictly Versionless & Immediate HBM Free**: Zero version counters, zero DifferentiableViewMeta, zero mutable view rebase; SavedSlot::take() swaps Tensor/LowPrecision -> Consumed
+    immediately to drop HBM buffers mid-backward, while SavedMetaHoist(112B) & PrngSeedOnly(56B Philox) retain 0B HBM. StateSlot(109) is strictly forbidden in SavedTensorPack.
+  • **Arc==1 Zero-Copy Leaf Steal & Layout Lock**: LeafStealGuard(8B) enforces disallow_implicit_grad_accumulation (STRICT default) and MatchesParamLayout; unique grads transfer in 0B copy.
+    SavedTensorPolicy(16B), SavedMetaHoist(112B) & ScatterSliceAdjointSpec(336B) use repr(C) Rust Layout Lock (NOT extern "C" FFI) with 0B implicit padding and 096 G1-Q1 validation.
+  • **Dyn-Compatible CustomFunction (0 E0191)**: 0 associated types, 0 generic methods, &self on all 5 methods; CustomFunctionContext::nested_tape is hoisted iteratively by 123::NonRecursiveTapeDropper.
+endlegend
+
+@enduml

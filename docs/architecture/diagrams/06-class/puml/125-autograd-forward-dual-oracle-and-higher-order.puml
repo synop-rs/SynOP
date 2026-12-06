@@ -1,0 +1,226 @@
+@startuml SynOP_Class_125_Autograd_Forward_Dual_Oracle_And_Higher_Order
+title SynOP Class 125 — crates/synop-nn/src/autograd/forward_dual.rs (Lock-Free DualTensor, 1-Pass DualViewMetaCheck, 0-E0191 DiffOracle, HvpLinearOperator & HigherOrderComposer)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/forward_dual.rs (9 Concrete Types · Lock-Free Duals · 0 E0191 DiffOracle · impl 101::LinearOperator · P7-R1 / P7-R3 / D2)" #EFF6FF;line:1D4ED8 {
+
+  class DiffLevelId <<rust, handle, repr(transparent), EXACT 4B, align(4), NonZeroU32 NPO, Copy + Ord + Hash>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Option<DiffLevelId> == EXACT 4B NPO]
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_nonzero(v: NonZeroU32): Self
+    +raw(self): u32
+  }
+
+  class ForwardDualGuard <<rust, raii, EXACT 12B, align(4), repr(C) Rust Layout Lock, !Send + !Sync>> #DBEAFE;line:2563EB {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) — 0B implicit pad ..
+    -level: DiffLevelId  [0..4: 4B lock-free AtomicU32 monotonic mint]
+    -parent_level: Option<DiffLevelId>  [4..8: 4B NPO]
+    -nesting_depth: u16  [8..10: <= MAX_NESTING_DEPTH (32)]
+    -active: bool  [10..11: 1B]
+    -_pad: u8  [11..12: 1B zeroed]
+    -_not_send_sync: PhantomData<*const ()>  [12..12: 0B ZST]
+    --
+    +{static} MAX_NESTING_DEPTH: u16 = 32
+    +{static} enter(): AutogradResult<Self>  [pushes TLS active level stack]
+    +{static} current_level(): Option<DiffLevelId>
+    +level(&self): DiffLevelId | nesting_depth(&self): u16
+    +make_dual(&self, primal: Tensor, tangent: Tensor): AutogradResult<DualTensor>
+    +unpack_tangent(&self, dual: &DualTensor): Option<Tensor>
+    +drop(&mut self)  [LIFO pops TLS active level stack]
+  }
+
+  class DualTensor <<rust, struct, Clone + Send + Sync, Lock-Free Immutable Arbitrary-Nesting Dual>> #CCFBF1;line:0D9488 {
+    -primal: Tensor  [8B 092::Tensor CoW handle]
+    -tangents: SmallVec<[(DiffLevelId, Tensor); 2]>  [strictly ascending; 0 heap 1st/2nd order]
+    --
+    +{static} constant(primal: Tensor): Self
+    +{static} new(primal: Tensor, level: DiffLevelId, tangent: Tensor): AutogradResult<Self>
+    +{static} from_parts(primal: Tensor, tangents: SmallVec<[(DiffLevelId, Tensor); 2]>): AutogradResult<Self>
+    +with_tangent(&self, level: DiffLevelId, tangent: Tensor): AutogradResult<Self>
+    +primal(&self): &Tensor | into_primal(self): Tensor
+    +tangent_at(&self, level: DiffLevelId): Option<&#38;Tensor>
+    +tangents(&self): &[(DiffLevelId, Tensor)]
+    +max_level(&self): Option<DiffLevelId> | nesting_order(&self): usize
+    +detach_level(&self, level: DiffLevelId): Self
+  }
+
+  enum DualViewMetaCheck <<rust, enum, Clone + Eq, has_same_meta 1-Pass Zero-Copy View Dispatch>> #DBEAFE;line:2563EB {
+    {field} View { target_shape: SmallVec<[i64; 6]> }
+    {field} Transpose { dim0: i32, dim1: i32 }
+    {field} Permute { order: SmallVec<[usize; 6]> }
+    {field} Narrow { dim: i32, start: i64, length: i64 }
+    {field} Squeeze { dim: Option<i32> } | Unsqueeze { dim: i32 }
+    {field} Expand { target_shape: SmallVec<[i64; 6]> }
+    {field} Conj | NegView
+    --
+    +{static} has_same_meta(primal: &TensorMeta, tangent: &TensorMeta): bool
+    +{static} all_tangents_match_primal(dual: &DualTensor): bool
+    +apply_single_pass(&self, dual: &DualTensor): AutogradResult<DualTensor>
+    --
+    .. Non-Virtual Static Enum Dispatch via 095::ViewEngine ..
+    {field} Propagates TensorMeta in 1 pass [0B HBM copy, 0 vtable]
+  }
+
+  interface DiffOracle <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, IDiffOracle, 0 Assoc Types>> #FEF3C7;line:D97706 {
+    +jvp_fn(&self, fn_ir: IrModuleId, primals: &[Tensor], tangents: &[Tensor],\n    exec: &ExecutionContext): AutogradResult<(SmallVec<[Tensor; 2]>, SmallVec<[Tensor; 2]>)>
+    +vjp_fn(&self, fn_ir: IrModuleId, primals: &[Tensor], cotangents: &[Tensor],\n    exec: &ExecutionContext): AutogradResult<(SmallVec<[Tensor; 2]>, SmallVec<[Option<Tensor>; 4]>)>
+    +hvp_fn(&self, scalar_loss_ir: IrModuleId, primals: &[Tensor], tangents: &[Tensor],\n    exec: &ExecutionContext): AutogradResult<SmallVec<[Tensor; 4]>>
+    +linearize_jvp(&self, fn_ir: IrModuleId, primals: &[Tensor],\n    slice_bounds: Option<(NodePathId, NodePathId)>,\n    exec: &ExecutionContext): AutogradResult<(SmallVec<[Tensor; 2]>, LinearizedJvpHandle)>
+    +eval_linearized_jvp(&self, handle: &LinearizedJvpHandle, tangents: &[Tensor],\n    exec: &ExecutionContext): AutogradResult<SmallVec<[Tensor; 2]>>
+    +chunk_vmap_vjp(&self, sample_loss_ir: IrModuleId, params: &[Tensor],\n    batched_inputs: &[Tensor], cfg: &ChunkedVmapConfig, exec: &ExecutionContext,\n    chunk_sink: &mut dyn FnMut(u32, PrngKeyHandle, &[Tensor]) -> AutogradResult<()>): AutogradResult<u32>
+    --
+    .. 0 E0191 Proof: &mut dyn FnMut chunk_sink eliminates generic closure param ..
+  }
+
+  class HigherOrderComposer <<rust, struct, Send + Sync, impl DiffOracle, Arbitrary k-th Order & Vmap (P7-R1 / P7-R3)>> #E0E7FF;line:4F46E5 {
+    -ir_store: Arc<SsaIrStore>  [P7-R1: CONCRETE thread-safe 131::SsaIrStore; 0 dyn vtable]
+    -adjoints: Arc<PrimitiveAdjointRegistry>  [126 shared functional adjoint core]
+    -max_diff_order: u8  [default 8; PINN Laplacian k=2, Biharmonic k=4]
+    -enforce_matrix_free_only: bool  [default true]
+    -compiled_hvp_cache: RwLock<HashMap<IrModuleId, IrModuleId>>
+    -compiled_vmap_vjp_cache: RwLock<HashMap<(IrModuleId, i32), IrModuleId>>
+    --
+    +{static} new(ir_store: Arc<SsaIrStore>, adjoints: Arc<PrimitiveAdjointRegistry>): Self
+    +with_max_diff_order(self, max_order: u8): AutogradResult<Self>
+    +compile_hvp_ir(&self, scalar_loss_ir: IrModuleId): AutogradResult<IrModuleId>  [JVP(VJP(f))]
+    +compile_kth_order_ir(&self, fn_ir: IrModuleId, order_k: u8,\n    mode_sequence: &[bool]): AutogradResult<IrModuleId>  [true=JVP, false=VJP]
+    +compile_vmap_vjp_ir(&self, sample_loss_ir: IrModuleId, batch_axis: i32): AutogradResult<IrModuleId>
+    +build_hvp_operator(self: &Arc<Self>, scalar_loss_ir: IrModuleId, primals: Box<[Tensor]>,\n    damping_lambda: f64, assume_psd: bool): AutogradResult<HvpLinearOperator>
+    +request_full_nxn_basis(&self): AutogradResult<()>  [Err(MatrixFreeOnlyPolicy)]
+    .. impl DiffOracle (passes &SsaIrStore to 127 transformers: P7-R1 / P7-R3) ..
+    +jvp_fn / vjp_fn / hvp_fn / linearize_jvp / eval_linearized_jvp / chunk_vmap_vjp
+  }
+
+  class LinearizedJvpHandle <<rust, struct, 1-Pass SSA Split Handle, primal_eval_count == 1>> #DBEAFE;line:2563EB {
+    -tangent_ir: IrModuleId  [131 compiled tangent SSA module]
+    -saved_residuals: Box<[Tensor]>  [captured ONCE during single primal pass]
+    -input_metas: Box<[SavedMetaHoist]>  [124 tangent input contracts]
+    -output_metas: Box<[SavedMetaHoist]>  [124 tangent output contracts]
+    -slice_start: Option<NodePathId>  [107 layer slice start]
+    -slice_end: Option<NodePathId>  [107 layer slice end]
+    -primal_eval_count: u32  [invariant == 1]
+    -eval_count: AtomicU64  [reused JVP call telemetry]
+    --
+    +{static} new(tangent_ir: IrModuleId, saved_residuals: Box<[Tensor]>,\n    input_metas: Box<[SavedMetaHoist]>, output_metas: Box<[SavedMetaHoist]>,\n    slice_bounds: Option<(NodePathId, NodePathId)>): Self
+    +tangent_ir(&self): IrModuleId | saved_residuals(&self): &[Tensor]
+    +input_metas(&self): &[SavedMetaHoist] | output_metas(&self): &[SavedMetaHoist]
+    +slice_bounds(&self): (Option<NodePathId>, Option<NodePathId>)
+    +primal_eval_count(&self): u32 | jvp_eval_count(&self): u64
+    +validate_tangents(&self, tangents: &[Tensor]): AutogradResult<()> | record_eval(&self): u64
+  }
+
+  class ChunkedVmapConfig <<rust, struct, repr(C), EXACT 40B, align(4), Copy + Eq + Hash, Bit-Exact PRNG>> #CCFBF1;line:0D9488 {
+    +base_prng_key: PrngKeyHandle  [0..24: 24B, align 4 (074::PrngKeyHandle)]
+    +chunk_size: u32  [24..28: 4B, strictly >= 1]
+    +batch_axis: i32  [28..32: 4B, default 0]
+    +region_id: RegionId  [32..36: 4B (011::RegionId)]
+    +strict_matrix_free: bool  [36..37: blocks N x N -> MatrixFreeOnlyPolicy]
+    +deterministic: bool  [37..38: 1B]
+    +zero_retained_sample_grads: bool  [38..39: 0B .grad_sample residue]
+    -_pad: u8  [39..40: 1B zeroed]
+    --
+    +{static} new(base_prng_key: PrngKeyHandle, chunk_size: u32,\n    batch_axis: i32, region_id: RegionId): AutogradResult<Self>
+    +validate(&self, total_batch: u64): AutogradResult<u32>  [returns num_chunks]
+    +derive_chunk_key(&self, chunk_idx: u32): PrngKeyHandle  [074::PrngSplitPath bit-exact]
+  }
+
+  class HvpLinearOperator <<rust, struct, Send + Sync, Matrix-Free Hessian Bridge, impl 101::LinearOperator (D2)>> #CCFBF1;line:0D9488 {
+    -oracle: Arc<dyn DiffOracle>
+    -scalar_loss_ir: IrModuleId
+    -primals: Box<[Tensor]>
+    -primal_offsets: Box<[(usize, usize)]>  [flat [total_dim] <-> param slices]
+    -total_dim: usize  [N = sum(numel(p))]
+    -dtype: ScalarDType  [001]
+    -device: DeviceHandle  [011]
+    -damping_lambda: f64  [optional (H + lambda*I)v Tikhonov]
+    -assume_psd: bool
+    --
+    +{static} new(oracle: Arc<dyn DiffOracle>, scalar_loss_ir: IrModuleId,\n    primals: Box<[Tensor]>, damping_lambda: f64, assume_psd: bool): AutogradResult<Self>
+    +with_damping(self, lambda: f64, assume_psd: bool): AutogradResult<Self>
+    +total_dim(&self): usize | reject_dense_materialization(&self): AutogradResult<()>
+    .. impl 101::LinearOperator (0 E0191, 0 adapter, 0 N x N matrix) ..
+    +shape(&self): (usize, usize) | dtype(&self): ScalarDType | device(&self): DeviceHandle
+    +is_symmetric(&self): bool | is_positive_definite(&self): bool
+    +matvec(&self, x: &Tensor, exec: &ExecutionContext): Result<Tensor, TensorError>
+    +rmatvec(&self, y: &Tensor, exec: &ExecutionContext): Result<Tensor, TensorError>
+  }
+}
+
+class "Autograd & Graph-AD Siblings (107, 122, 124, 126, 127)\n107::NodePathId | 122::{AutogradError, AutogradResult}\n124::SavedMetaHoist (112B) | 126::PrimitiveAdjointRegistry\n127::VjpGraphTransformer::vjp_ir (P7-R3)\n127::JvpGraphTransformer::{linearize_jvp, jvp_single_module} (P7-R3)\n127::VmapBatchDimPass::{transform_vmap_ir, transform_chunked_vmap_vjp}" as EXT_AUTOGRAD_127 <<external, synop-nn::autograd (P7-R3)>> #F8FAFC;line:64748B
+class "JIT SSA IR Store (131 — P7-R1 Concrete SSOT)\n131::SsaIrStore (CONCRETE thread-safe struct, &self RwLock)\n131::IrModuleId (4B NonZeroU32)\nPassed as &SsaIrStore to 127 transformers (0 dyn vtable)" as EXT_131_IR <<external, synop-nn::jit::ir (P7-R1)>> #F8FAFC;line:64748B
+class "Frozen L0-L2 Deps (001, 011, 013, 074, 092, 095, 101, 102)\n101::LinearOperator (Gate 0 DIP #2 trait) & KrylovIterativeSolver\n102::RandomizedSpectralEngine (Lanczos / Hutchinson)\n092::{Tensor, TensorMeta, TensorError} | 095::ViewEngine\n074::{PrngKeyHandle (24B), PrngSplitPath}\n001::ScalarDType | 011::{DeviceHandle, RegionId} | 013::ExecutionContext" as EXT_L2_LINOP <<external, frozen L0-L2 deps>> #F8FAFC;line:64748B
+class "Downstream Higher-Order Consumers (128, 129, L3b 150..151)\n128::LocalEligibilityTrace (e-prop/OTTT via &dyn DiffOracle)\n129::{ImplicitAndOdeAdjoint, PinnDifferentialOps} (k-th PINN)\nL3b 150::GradDynamicsAnalyzer (chunk_vmap_vjp -> I_PSTR)\nL3b 151::HigherOrderProbes (Lanczos/ERF via LinearOperator)\n(ZERO upward Cargo dep from synop-nn)" as EXT_DOWNSTREAM <<external, 128..129 & L3b consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ForwardDualGuard *-- DiffLevelId : "level / parent_level"
+ForwardDualGuard ..> DualTensor : "make_dual() / unpack_tangent()"
+DualTensor o-- DiffLevelId : "tangents: SmallVec<(DiffLevelId, Tensor)>"
+DualViewMetaCheck ..> DualTensor : "apply_single_pass()\n(has_same_meta 1-pass)"
+DiffOracle ..> LinearizedJvpHandle : "linearize_jvp() /\neval_linearized_jvp()"
+DiffOracle ..> ChunkedVmapConfig : "chunk_vmap_vjp(cfg, sink)"
+HigherOrderComposer ..|> DiffOracle : "impl DiffOracle"
+HigherOrderComposer ..> HvpLinearOperator : "build_hvp_operator()"
+HvpLinearOperator o-- DiffOracle : "oracle: Arc<dyn DiffOracle>"
+
+' Clean Natural DAG 3-Column x 3-Row Grid Layout (0 edge crossing over DiffOracle, < 3400px wide)
+ForwardDualGuard -[hidden]right-> DualTensor
+DualTensor -[hidden]right-> DualViewMetaCheck
+
+ForwardDualGuard -[hidden]down-> DiffLevelId
+DualTensor -[hidden]down-> DiffOracle
+DualViewMetaCheck -[hidden]down-> LinearizedJvpHandle
+
+DiffLevelId -[hidden]right-> DiffOracle
+DiffOracle -[hidden]right-> LinearizedJvpHandle
+
+DiffLevelId -[hidden]down-> HigherOrderComposer
+DiffOracle -[hidden]down-> HvpLinearOperator
+LinearizedJvpHandle -[hidden]down-> ChunkedVmapConfig
+
+HigherOrderComposer -[hidden]right-> HvpLinearOperator
+HvpLinearOperator -[hidden]right-> ChunkedVmapConfig
+
+' External Tier cleanly anchored below Row 3 (0 outer-margin wrap)
+HigherOrderComposer -[hidden]down-> EXT_131_IR
+HigherOrderComposer -[hidden]down-> EXT_AUTOGRAD_127
+HvpLinearOperator -[hidden]down-> EXT_L2_LINOP
+ChunkedVmapConfig -[hidden]down-> EXT_DOWNSTREAM
+EXT_131_IR -[hidden]right-> EXT_AUTOGRAD_127
+EXT_AUTOGRAD_127 -[hidden]right-> EXT_L2_LINOP
+EXT_L2_LINOP -[hidden]right-> EXT_DOWNSTREAM
+
+' External Relationships
+HigherOrderComposer o-- EXT_131_IR : "ir_store: Arc<SsaIrStore>\n(P7-R1 concrete)"
+HigherOrderComposer ..> EXT_AUTOGRAD_127 : "calls 127 VJP/JVP/Vmap\nwith &SsaIrStore (P7-R3)"
+LinearizedJvpHandle *-- EXT_AUTOGRAD_127 : "Box<[124::SavedMetaHoist]>"
+DualViewMetaCheck ..> EXT_L2_LINOP : "095::ViewEngine (0B copy)"
+ChunkedVmapConfig *-- EXT_L2_LINOP : "074::PrngKeyHandle (24B)"
+HvpLinearOperator ..|> EXT_L2_LINOP : "impl 101::LinearOperator\n(Gate 0 DIP #2; 0 cycle)"
+EXT_DOWNSTREAM ..> DiffOracle : " &dyn DiffOracle /\n HvpLinearOperator"
+
+legend bottom
+  **Class 125 Invariants (crates/synop-nn/src/autograd/forward_dual.rs — EXACT 9 Concrete Types · P7-R1 / P7-R3 / D2 · Zero Global Dual Locks)**
+  • **Lock-Free Duals & 1-Pass View Propagation**: ForwardDualGuard(12B, repr(C) Rust Layout Lock, NOT extern "C" FFI) mints DiffLevelId via AtomicU32 + TLS stack; DualTensor embeds
+    SmallVec<[(DiffLevelId, Tensor); 2]> (0 heap 1st/2nd order); DualViewMetaCheck propagates 095::ViewEngine metadata in 1 pass when has_same_meta holds (0B HBM copy, 0 vtable).
+  • **Concrete SsaIrStore & Reconciled 127 Bridge (P7-R1 / P7-R3)**: HigherOrderComposer stores concrete Arc<131::SsaIrStore> (NOT Arc<dyn SsaIrStore>) and passes &SsaIrStore to
+    127::VjpGraphTransformer::vjp_ir, 127::JvpGraphTransformer::{linearize_jvp, jvp_single_module}, and 127::VmapBatchDimPass::{transform_vmap_ir, transform_chunked_vmap_vjp}.
+  • **Matrix-Free Gate 0 DIP #2 (D2)**: HvpLinearOperator directly implements frozen 101::LinearOperator (Forward-over-Reverse JVP(VJP), 0 N x N Hessian), feeding 101::KrylovIterativeSolver
+    and 102::RandomizedSpectralEngine with 0 upward Cargo deps; ChunkedVmapConfig(40B) streams O(chunk_size) grads with bit-exact 074::PrngSplitPath keys (0B .grad_sample residue).
+endlegend
+
+@enduml

@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **121 / 206 Complete (Parts 1–6 `001`–`121` 100% Complete & Visually Verified · Full Compute Core + L3a `synop-nn::{state, module}` 100% Complete · Next: Part 7 `122`–`141`)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–6 `001`–`121` Complete)** → State/Activity (2)
+> **Status**: **141 / 206 Complete (Parts 1–7 `001`–`141` 100% Complete & Visually Verified · Full Compute Core + Full L3a `synop-nn` 100% Complete · Next: Part 8 `142`–`154`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–7 `001`–`141` Complete)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
@@ -65,11 +65,11 @@
 | **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 192 | ✅ `20/20` 완료 (100%) |
 | **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | ✅ `14/14` 완료 (100%) |
 | **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | ✅ `16/16` 완료 (100%) |
-| **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | 다음 예정 |
-| **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 대기 |
+| **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | ✅ `20/20` 완료 (100%) |
+| **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 다음 예정 |
 | **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 대기 |
 | **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`121/206` 완료 (Parts 1–6 100%)** |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`141/206` 완료 (Parts 1–7 100%)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -222,30 +222,30 @@
 | **120** | [`120-nn-losses-probabilistic`](diagrams/06-class/puml/120-nn-losses-probabilistic.puml) ([PNG](diagrams/06-class/rendered/120-nn-losses-probabilistic.png)) | `crates/synop-nn/src/module/losses/probabilistic.rs` | 9 | ✅ 완료 |
 | **121** | [`121-nn-losses-metric-and-seq`](diagrams/06-class/puml/121-nn-losses-metric-and-seq.puml) ([PNG](diagrams/06-class/rendered/121-nn-losses-metric-and-seq.png)) | `crates/synop-nn/src/module/losses/metric_and_seq.rs` | 9 | ✅ 완료 |
 
-### Part 7 — L3a `synop-nn::{autograd, jit}` (`122`–`141`, 20장)
+### Part 7 — L3a `synop-nn::{autograd, jit}` (`122`–`141`, 20장 · 188타입 — ✅ 100% Complete, Full L3a `synop-nn` 100% 완결)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **122** | `122-autograd-engine-guards-and-observer-dip` | `crates/synop-nn/src/autograd/engine.rs` | 8 | 예정 |
-| **123** | `123-autograd-40b-arena-tape-pruning-and-drop` | `crates/synop-nn/src/autograd/tape.rs` | 9 | 예정 |
-| **124** | `124-autograd-saved-tensors-leaf-steal-and-custom-fn` | `crates/synop-nn/src/autograd/saved_and_leaf.rs` | 9 | 예정 |
-| **125** | `125-autograd-forward-dual-oracle-and-higher-order` | `crates/synop-nn/src/autograd/forward_dual.rs` | 9 | 예정 |
-| **126** | `126-autograd-shared-primitive-adjoint-core` | `crates/synop-nn/src/autograd/adjoints.rs` | 10 | 예정 |
-| **127** | `127-autograd-graph-ad-and-split-vjp-bundle` | `crates/synop-nn/src/autograd/graph_ad.rs` | 9 | 예정 |
-| **128** | `128-autograd-nonsmooth-qat-surrogate-and-eligibility` | `crates/synop-nn/src/autograd/nonsmooth_and_bio.rs` | 8 | 예정 |
-| **129** | `129-autograd-implicit-ift-ode-and-kth-pinn` | `crates/synop-nn/src/autograd/implicit_and_ode.rs` | 9 | 예정 |
-| **130** | `130-autograd-3tier-remat-solver-and-dip-cost-profile` | `crates/synop-nn/src/autograd/remat.rs` | 10 | 예정 |
-| **131** | `131-jit-dense-arena-ssa-ir-and-3mode-scan` | `crates/synop-nn/src/jit/ir.rs` | 11 | 예정 |
-| **132** | `132-jit-hybrid-capture-importer-and-eval-trigger` | `crates/synop-nn/src/jit/capture.rs` | 9 | 예정 |
-| **133** | `133-jit-pure-rust-sym-engine-and-unbacked-dom` | `crates/synop-nn/src/jit/sym_engine.rs` | 11 | 예정 |
-| **134** | `134-jit-points-to-alias-db-scc-and-waw` | `crates/synop-nn/src/jit/alias_db.rs` | 8 | 예정 |
-| **135** | `135-jit-target-independent-opt-pass-pipeline` | `crates/synop-nn/src/jit/passes.rs` | 9 | 예정 |
-| **136** | `136-jit-7layer-guard-cache-arcswap-and-consensus` | `crates/synop-nn/src/jit/guard_cache.rs` | 10 | 예정 |
-| **137** | `137-jit-loop-ir-layout-freeze-roofline-and-schedule` | `crates/synop-nn/src/jit/loop_schedule.rs` | 10 | 예정 |
-| **138** | `138-jit-target-backend-codegen-emitters` | `crates/synop-nn/src/jit/codegen.rs` | 11 | 예정 |
-| **139** | `139-jit-static-binary-launcher-and-inmemory-jit` | `crates/synop-nn/src/jit/launcher_and_jit.rs` | 9 | 예정 |
-| **140** | `140-jit-standalone-aot-emitter-and-model-runtime` | `crates/synop-nn/src/jit/aot_runtime.rs` | 10 | 예정 |
-| **141** | `141-jit-zero-cost-probe-extension-slot-and-weaver` | `crates/synop-nn/src/jit/probe_weaving.rs` | 9 | 예정 |
+| **122** | [`122-autograd-engine-guards-and-observer-dip`](diagrams/06-class/puml/122-autograd-engine-guards-and-observer-dip.puml) ([PNG](diagrams/06-class/rendered/122-autograd-engine-guards-and-observer-dip.png)) | `crates/synop-nn/src/autograd/engine.rs` | 8 | ✅ 완료 |
+| **123** | [`123-autograd-40b-arena-tape-pruning-and-drop`](diagrams/06-class/puml/123-autograd-40b-arena-tape-pruning-and-drop.puml) ([PNG](diagrams/06-class/rendered/123-autograd-40b-arena-tape-pruning-and-drop.png)) | `crates/synop-nn/src/autograd/tape.rs` | 9 | ✅ 완료 |
+| **124** | [`124-autograd-saved-tensors-leaf-steal-and-custom-fn`](diagrams/06-class/puml/124-autograd-saved-tensors-leaf-steal-and-custom-fn.puml) ([PNG](diagrams/06-class/rendered/124-autograd-saved-tensors-leaf-steal-and-custom-fn.png)) | `crates/synop-nn/src/autograd/saved_and_leaf.rs` | 9 | ✅ 완료 |
+| **125** | [`125-autograd-forward-dual-oracle-and-higher-order`](diagrams/06-class/puml/125-autograd-forward-dual-oracle-and-higher-order.puml) ([PNG](diagrams/06-class/rendered/125-autograd-forward-dual-oracle-and-higher-order.png)) | `crates/synop-nn/src/autograd/forward_dual.rs` | 9 | ✅ 완료 |
+| **126** | [`126-autograd-shared-primitive-adjoint-core`](diagrams/06-class/puml/126-autograd-shared-primitive-adjoint-core.puml) ([PNG](diagrams/06-class/rendered/126-autograd-shared-primitive-adjoint-core.png)) | `crates/synop-nn/src/autograd/adjoints.rs` | 10 | ✅ 완료 |
+| **127** | [`127-autograd-graph-ad-and-split-vjp-bundle`](diagrams/06-class/puml/127-autograd-graph-ad-and-split-vjp-bundle.puml) ([PNG](diagrams/06-class/rendered/127-autograd-graph-ad-and-split-vjp-bundle.png)) | `crates/synop-nn/src/autograd/graph_ad.rs` | 9 | ✅ 완료 |
+| **128** | [`128-autograd-nonsmooth-qat-surrogate-and-eligibility`](diagrams/06-class/puml/128-autograd-nonsmooth-qat-surrogate-and-eligibility.puml) ([PNG](diagrams/06-class/rendered/128-autograd-nonsmooth-qat-surrogate-and-eligibility.png)) | `crates/synop-nn/src/autograd/nonsmooth_and_bio.rs` | 8 | ✅ 완료 |
+| **129** | [`129-autograd-implicit-ift-ode-and-kth-pinn`](diagrams/06-class/puml/129-autograd-implicit-ift-ode-and-kth-pinn.puml) ([PNG](diagrams/06-class/rendered/129-autograd-implicit-ift-ode-and-kth-pinn.png)) | `crates/synop-nn/src/autograd/implicit_and_ode.rs` | 9 | ✅ 완료 |
+| **130** | [`130-autograd-3tier-remat-solver-and-dip-cost-profile`](diagrams/06-class/puml/130-autograd-3tier-remat-solver-and-dip-cost-profile.puml) ([PNG](diagrams/06-class/rendered/130-autograd-3tier-remat-solver-and-dip-cost-profile.png)) | `crates/synop-nn/src/autograd/remat.rs` | 10 | ✅ 완료 |
+| **131** | [`131-jit-dense-arena-ssa-ir-and-3mode-scan`](diagrams/06-class/puml/131-jit-dense-arena-ssa-ir-and-3mode-scan.puml) ([PNG](diagrams/06-class/rendered/131-jit-dense-arena-ssa-ir-and-3mode-scan.png)) | `crates/synop-nn/src/jit/ir.rs` | 11 | ✅ 완료 |
+| **132** | [`132-jit-hybrid-capture-importer-and-eval-trigger`](diagrams/06-class/puml/132-jit-hybrid-capture-importer-and-eval-trigger.puml) ([PNG](diagrams/06-class/rendered/132-jit-hybrid-capture-importer-and-eval-trigger.png)) | `crates/synop-nn/src/jit/capture.rs` | 9 | ✅ 완료 |
+| **133** | [`133-jit-pure-rust-sym-engine-and-unbacked-dom`](diagrams/06-class/puml/133-jit-pure-rust-sym-engine-and-unbacked-dom.puml) ([PNG](diagrams/06-class/rendered/133-jit-pure-rust-sym-engine-and-unbacked-dom.png)) | `crates/synop-nn/src/jit/sym_engine.rs` | 11 | ✅ 완료 |
+| **134** | [`134-jit-points-to-alias-db-scc-and-waw`](diagrams/06-class/puml/134-jit-points-to-alias-db-scc-and-waw.puml) ([PNG](diagrams/06-class/rendered/134-jit-points-to-alias-db-scc-and-waw.png)) | `crates/synop-nn/src/jit/alias_db.rs` | 8 | ✅ 완료 |
+| **135** | [`135-jit-target-independent-opt-pass-pipeline`](diagrams/06-class/puml/135-jit-target-independent-opt-pass-pipeline.puml) ([PNG](diagrams/06-class/rendered/135-jit-target-independent-opt-pass-pipeline.png)) | `crates/synop-nn/src/jit/passes.rs` | 9 | ✅ 완료 |
+| **136** | [`136-jit-7layer-guard-cache-arcswap-and-consensus`](diagrams/06-class/puml/136-jit-7layer-guard-cache-arcswap-and-consensus.puml) ([PNG](diagrams/06-class/rendered/136-jit-7layer-guard-cache-arcswap-and-consensus.png)) | `crates/synop-nn/src/jit/guard_cache.rs` | 10 | ✅ 완료 |
+| **137** | [`137-jit-loop-ir-layout-freeze-roofline-and-schedule`](diagrams/06-class/puml/137-jit-loop-ir-layout-freeze-roofline-and-schedule.puml) ([PNG](diagrams/06-class/rendered/137-jit-loop-ir-layout-freeze-roofline-and-schedule.png)) | `crates/synop-nn/src/jit/loop_schedule.rs` | 10 | ✅ 완료 |
+| **138** | [`138-jit-target-backend-codegen-emitters`](diagrams/06-class/puml/138-jit-target-backend-codegen-emitters.puml) ([PNG](diagrams/06-class/rendered/138-jit-target-backend-codegen-emitters.png)) | `crates/synop-nn/src/jit/codegen.rs` | 11 | ✅ 완료 |
+| **139** | [`139-jit-static-binary-launcher-and-inmemory-jit`](diagrams/06-class/puml/139-jit-static-binary-launcher-and-inmemory-jit.puml) ([PNG](diagrams/06-class/rendered/139-jit-static-binary-launcher-and-inmemory-jit.png)) | `crates/synop-nn/src/jit/launcher_and_jit.rs` | 9 | ✅ 완료 |
+| **140** | [`140-jit-standalone-aot-emitter-and-model-runtime`](diagrams/06-class/puml/140-jit-standalone-aot-emitter-and-model-runtime.puml) ([PNG](diagrams/06-class/rendered/140-jit-standalone-aot-emitter-and-model-runtime.png)) | `crates/synop-nn/src/jit/aot_runtime.rs` | 10 | ✅ 완료 |
+| **141** | [`141-jit-zero-cost-probe-extension-slot-and-weaver`](diagrams/06-class/puml/141-jit-zero-cost-probe-extension-slot-and-weaver.puml) ([PNG](diagrams/06-class/rendered/141-jit-zero-cost-probe-extension-slot-and-weaver.png)) | `crates/synop-nn/src/jit/probe_weaving.rs` | 9 | ✅ 완료 |
 
 ### Part 8 — L3b `synop-inspect` (`142`–`154`, 13장)
 
@@ -408,3 +408,12 @@
 - **`crates/synop-nn/src/module/{gnn_and_3d, deform_equivariant_spectral, losses/probabilistic, losses/metric_and_seq}.rs` (`118`–`121`, 4장 · 40타입, GNN/3D · 변형/등변/스펙트럴 · 전 손실군)**:
   - `gnn_and_3d.rs`(`118`) · `deform_equivariant_spectral.rs`(`119`): `0 E0191 MessagePassing`(0B `[|E|,d]` `gSDDMM+gSpMM` 퓨전) · `HeteroConv` 그룹화 SGMV · `103::VoxelRulebook` `implicit_sparse_gemm` · `FP32_COORD_REQUIRED` `PointNetSetAbstraction`, 그리고 `32B DeformConfig` Zero-`im2col` `DeformConv2d/3d`·`MsDeformAttn`(`offset_proj` `fp32_coord_pinned=true` 경로 분리) · `104` 41/729 `.rodata` CG 보존력 이중 역전파 `Equivariant*` 4종 · `16B SpectralFilterConfig` `F32↔C64`/`F64↔C128` `SpectralConvNd` · `HyenaLongConv`를 완결하였다.
   - `losses/{probabilistic, metric_and_seq}.rs`(`120`–`121`): 단일 소유 O(`B_chunk*V`) `ChunkedLinearCrossEntropy`(`110::Linear::{resolve_effective_weight, forward_chunk}` 공유, 0 `[B*S,V]` HBM) · `109::AuxBuffer` 비학습 가중치 격리 · 8종 `#[repr(C)] Copy` 손실(8B–32B, 0 암묵 패딩) · 선형 SSA `090::AllGather` `InfoNceContrastiveLoss` · 순수 Rust FP32 필수 `098::TemporalScanOps::dp_scan` `CtcLoss`/`RnnTLoss`(0 cuDNN/warp-transducer)를 완결하였다.
+
+### §5.7 Part 7 — L3a `synop-nn::{autograd, jit}` (`122`–`141`, 20장 · 188타입 — ✅ 100% Complete, Full L3a `synop-nn` 100% 완결)
+- **`crates/synop-nn/src/autograd/` (`122`–`130`, 9장 · 81타입, 4종 `0 E0191` 트레이트, `GATE-01/03`, `INV-4/5`)**:
+  - `engine.rs`(`122`) · `tape.rs`(`123`) · `saved_and_leaf.rs`(`124`) · `forward_dual.rs`(`125`): `AutogradEngine` · 단조 TLS `GradMode(1B)` + `!Send+!Sync` RAII 가드 3종 · Gate 0 DIP #1 `0 E0191 TapeObserverSlot`(`active_probe_sig==0` 1-사이클 0.0% 바이패스) · 양방향 `From<NnError>` `AutogradError`, Hero **40B `TapeNode`**(0B `mutex_`/훅/버전) · 16B `TapeEdge`(4/CL) · O(1) `TopoPruner`(B5) · 2-패스 `ExecInfoTwoPass` · B6 무누수 재진입 · 힙 스택 `NonRecursiveTapeDropper`, 무버전 `16B SavedTensorPolicy` · 1회 소비 `SavedSlot::take()` 즉시 HBM 해제 · 0B HBM `112B SavedMetaHoist` · `8B LeafStealGuard`(`Arc==1`) · `0 E0191 CustomFunction` · `336B ScatterSliceAdjointSpec`, 그리고 락프리 불변 `DualTensor` · `12B ForwardDualGuard` · 1-패스 `DualViewMetaCheck` · `0 E0191 DiffOracle` · `HvpLinearOperator`(`impl 101::LinearOperator`) · `40B ChunkedVmapConfig` · `HigherOrderComposer`(구체 `Arc<131::SsaIrStore>`)를 고정하였다.
+  - `adjoints.rs`(`126`) · `graph_ad.rs`(`127`) · `nonsmooth_and_bio.rs`(`128`) · `implicit_and_ode.rs`(`129`) · `remat.rs`(`130`): Eager/Graph 공용 `PrimitiveAdjointRegistry`/`0 E0191 PrimitiveAdjointRule` · `48B AdjointContext` · 대수적 `Redistribute`(`AG↔RS`/`AR↔Id`/`A2A↔A2A`) · 결정론적 CSC/Deform/SDPA, 3-`IrModuleId` `SplitVjpBundle`(`F`/`I: dX`/`W: dW`) + Gate 0 `SymExportManifest`(`verify_runtime_pairs`) + `SplitVjpSlabLease`(`F..W` GPU 펜스) + 0-템플릿 SSA `VmapBatchDimPass`, 통합 `NonSmoothDiffEngine`(QAT STE + 0-동기화 `Fp8AmaxHistory` · 0-`libm` SNN `SurrogateEvaluator` · $O(1)$ `LocalEligibilityTrace` `e-prop`/`OTTT`/`SLTT` · `48B NonSmoothGradReceipt`), `ImplicitDiffOp`(`impl 101::LinearOperator` GMRES/BiCGSTAB) + $O(1)$ 연속/Revolve `AdjointOdeOp` + 0-브레이크 $k$-차 `PinnDifferentialOps` + `64B ImplicitSolveDiagnostics`(하드 `F32|F64`), 그리고 `CA-06` DIP `RematCostProfile` 정본 소유 · `48B RematNodeCostEntry` · `8B RematAction` · 3단 Pure Rust 솔버(`FlatDinicMinCutSolver` `edge^1` · 무버그 `HirschbergKnapsackSolver` `C - best_split` · `BinomialRevolveScheduler`) · `PipelineActivationLiveness`(5-스칼라 FSDP2/HBM 예산 내장) · `086::OomRecoveryHook(prio=128)`을 완결하였다.
+- **`crates/synop-nn/src/jit/` (`131`–`141`, 11장 · 107타입, 3종 `0 E0191` 트레이트, 완전 비순환 DAG `131→{133,141}→{132,134}→{135,137}→138→136→{139,140}`)**:
+  - `ir.rs`(`131`) · `capture.rs`(`132`) · `sym_engine.rs`(`133`) · `alias_db.rs`(`134`): 구체 `&self RwLock` `SsaIrStore` · `56B IrNode` · `128B IrValueDesc` · `56B IrBlock`(Euler-tour O(1) 지배) · 3-모드 `ScanRegionSpec` · `IrModule` 도메인 중립 구조 연산 4종(`0` `141` 의존), `20B CapturePolicy`(8/64 한도) · 단일 TLS `TraceCaptureContext` · `!Send+!Sync ScopeMutationGuard`(64b `scope_id`) · `DirectIrImporter` · 64B `CompileContext` 1-shot `EvalBoundaryTrigger`, 0-SymPy 인스턴스 `PureRustSymEngine`(`impl 012::SymDimResolver`, 1급 `(N_b, E_b, H_l, W_l)` `DimPolicy`, `i128 AffineGcdSolver`, `UnbackedDominanceChecker` + `40B RuntimeAssertSpec`, `32B SymGuardExpr`), 그리고 반복 `TarjanSccSolver` · `24B WawHazardRecord` · `8B InplaceSafetyDecision`(`078::InplaceRejectReason` 직접 재수출 `TooHard→SafeCopy`) `PointsToAliasDb`를 고정하였다.
+  - `passes.rs`(`135`) · `guard_cache.rs`(`136`) · `loop_schedule.rs`(`137`) · `codegen.rs`(`138`): `0 E0191 IrPass` + `013::CompileStance` 비순환 `PassContext` + `16B PassOutcome` + 5-패스 `OptPassPipeline`, `32B` BLAKE2b-256 7-Layer `GuardKey`(`141::ActiveProbeSignature` Layer 4) · `32B GuardInstruction` · 0B 힙 스택 `264B EvalScratch` · `ArcSwap` 락프리 `SymbolicGuardCache`(`086::OomRecoveryHook prio=40`, 통합 6단 사다리 `16→24→32→40→64→128`) · 2-bit `Min` `CrossRankGuardConsensus`, 인덱스-본체 분리 `LoopNestIr`(필수 `dim==0`) · `FlexibleLayoutResolver` · 비순환 `128B BackendCaps`(`target_arch_canonical[12]`) · `RooflineLoopCostModel` · `ScheduleIr`(`8-var ScheduleOp` + `40B StripPackSlotBinding`), 그리고 `12B TargetArchSpec`(`to_offline_backend_caps`) · `CodegenArtifact`(`FMT_WEBGPU_WGSL=11`) · `0 E0191 TargetCodegenBackend` · `044` 병렬 `CodegenDispatchRegistry` + 7-타깃 무정적-SDK 이미터(CPU/CUDA/ROCm/Metal/Vulkan/TPU/WebGPU)를 완결하였다.
+  - `launcher_and_jit.rs`(`139`) · `aot_runtime.rs`(`140`) · `probe_weaving.rs`(`141`): `128B align(128) TmaDescriptor128` · `16B LaunchArgSlot` · RFC 1857 `KernelBinaryLease` · 스택 `[u64; K]` `StaticBinaryLauncher` · `044` `ParallelCompileScheduler` · `InMemoryJitCompiler`/`CompiledSplitVjpHandle`, Gate 0 §2.2 #2 정본 `AotModelRuntime`(RFC 1857 `_lib` 최후 필드 Drop · `128B` 이중 SHA-256 `AotSidecarManifest` · 3-상태 `ModelPoolSlotState` · 실패 동기화 `ModelPoolLease` · `WritePriorityRwLock<DualWeightBank>` 0.0ms 핫스왑 · 100% `SplitVjpBundle` AOT 패리티), 그리고 `8B ActiveProbeSignature`(`0==0.0%` 바이패스) · Gate 0 DIP #1 `0 E0191 ProbeExtensionSlot` · `24B ProbeAnchorTag`(`PROBE_TRANSPARENT`) · 단일 패스 `ProbeIrWeaver`/`ProbeStripper` · `WeaveReport::SKIPPED_ZERO_OVERHEAD`를 완결하였다.

@@ -1,0 +1,235 @@
+@startuml SynOP_Class_139_Jit_Static_Binary_Launcher_And_InMemory_Jit
+title SynOP Class 139 — crates/synop-nn/src/jit/launcher_and_jit.rs (128B TMA Dual-Entry Launcher, RFC 1857 Binary Lease, Work-Stealing Compile & In-Memory JIT)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/launcher_and_jit.rs (9 Concrete Types · 128B align-128 TMA · Stack u64xK · RFC 1857 Lease · P7-R1/R6/R7/R8/R12/R13 / D7)" #EFF6FF;line:1D4ED8 {
+
+  class TmaDescriptor128 <<rust, struct, repr(C, align(128)), Copy + Send + Sync, EXACT 128B, 0B Pad>> #CCFBF1;line:0D9488 {
+    +opaque: [u64; 16]  [0..128: Hopper/Blackwell CUtensorMap raw payload]
+    +{static} ZEROED: Self | BYTE_LEN: usize = 128 | ALIGN_BYTES: usize = 128
+    --
+    +{static} from_words(opaque: [u64; 16]): Self
+    +{static} from_le_bytes(bytes: &[u8; 128]): Self
+    +as_bytes(&self): &[u8; 128]
+    +as_raw_ptr(&self): *const u8  [(ptr as usize) & 127 == 0]
+    +is_zeroed(&self): bool
+    +validate_alignment_and_nonzero(&self): Result<(), NnError>
+  }
+
+  enum LaunchArgSlot <<rust, enum, repr(C, u8), Copy + Send + Sync, EXACT 16B, align(8), 0 Raw Ptrs>> #EDE9FE;line:7C3AED {
+    {field} DevicePtr(u64) = 0  [052::DeviceBuffer::raw_ptr() as u64]
+    {field} ScalarU64(u64) = 1  [unsigned 64b scalar or bit-packed word]
+    {field} ScalarI64(i64) = 2  [signed dim, stride, or byte offset]
+    {field} ScalarU32(u32) = 3  [zero-extended into u64 ABI slot]
+    {field} ScalarF32Bits(u32) = 4  [IEEE-754 f32 raw bits]
+    {field} TmaDescIndex(u8) = 5  [index into aligned TmaDescriptor128 slice]
+    {field} Empty = 6  [unused trailing slot for arity < K]
+    --
+    +{static} from_buffer(buf: &dyn DeviceBuffer): Self
+    +{static} from_f32(v: f32): Self | +is_tma_desc(self): bool
+    +to_packed_u64(self, tma_descs: &[TmaDescriptor128]): Result<u64, NnError>
+  }
+
+  class KernelBinaryLease <<rust, struct, Send + Sync, RAII, RFC 1857 Strict Drop Order (P7-R13)>> #CCFBF1;line:0D9488 {
+    -name: Arc<str> | -target_device: DeviceHandle | -target_kind: DeviceKind
+    -format_tag: u8  [P7-R13: 0..=11 (052 FMT 0..=10 + 138 FMT_WEBGPU_WGSL=11)]
+    -has_tma_entry: bool | -has_non_tma_fallback: bool  [TMA => fallback mandatory]
+    -code_bytes_len: usize | -fork_epoch: pal::ForkEpochStamp  [042 8B]
+    .. RFC 1857 Strict Field Drop Order (1st -> 2nd -> LAST) ..
+    -compiled_kernel: Option<Box<dyn CompiledKernel>>  [1st: cu/hipModuleUnload]
+    -jit_wx_region: Option<(Arc<pal::JitWxRegion>, usize)>  [2nd: 039 W^X RX]
+    -_backing_lib: Option<Arc<pal::DynamicLib>>  [STRICTLY LAST: 040 dlclose]
+    --
+    +{static} from_hal_kernel(name: Arc<str>, target_device: DeviceHandle,\n    format_tag: u8, has_tma_entry: bool, has_non_tma_fallback: bool,\n    code_bytes_len: usize, compiled_kernel: Box<dyn CompiledKernel>,\n    backing_lib: Option<Arc<pal::DynamicLib>>): Result<Self, NnError>
+    +{static} from_jit_wx(name: Arc<str>, target_device: DeviceHandle,\n    region: Arc<pal::JitWxRegion>, entry_offset: usize,\n    backing_lib: Option<Arc<pal::DynamicLib>>): Result<Self, NnError>
+    +name(&self): &str | +target_device(&self): DeviceHandle | +target_kind(&self): DeviceKind
+    +format_tag(&self): u8 | +supports_tma_entry(&self): bool | +has_non_tma_fallback(&self): bool
+    +code_bytes_len(&self): usize | +verify_fork_epoch(&self): Result<(), NnError>
+    +hal_kernel(&self): Option<&#38;dyn CompiledKernel>
+    +jit_wx_entry_ptr(&self): Result<Option<NonNull<u8>>, NnError>
+    +jit_wx_region(&self): Option<&#38;Arc<pal::JitWxRegion>>
+  }
+
+  class "StaticBinaryLauncher&#60;const K: usize&#62;" as StaticBinaryLauncher <<rust, struct, Clone + Send + Sync, Stack u64xK Zero-Heap, TMA Dual-Entry>> #CCFBF1;line:0D9488 {
+    -lease: Arc<KernelBinaryLease>
+    -expected_arg_count: u8  [0 < expected_arg_count <= K <= 64]
+    -max_push_const_bytes: u16  [checked vs DeviceCapabilitiesSummary]
+    -allow_empty_grid_skip: bool  [true => grid_i==0 skips Ok(None)]
+    -default_smem_bytes: u32
+    +{static} MAX_STACK_ARGS: usize = 64
+    --
+    +{static} new(lease: Arc<KernelBinaryLease>, expected_arg_count: u8,\n    max_push_const_bytes: u16, allow_empty_grid_skip: bool,\n    default_smem_bytes: u32): Result<Self, NnError>
+    +arg_capacity(&self): usize | +expected_arg_count(&self): u8
+    +lease(&self): &Arc<KernelBinaryLease>
+    +pack_stack_args(&self, slots: &[LaunchArgSlot; K],\n    tma_descs: &[TmaDescriptor128]): Result<[u64; K], NnError>  [0B heap]
+    +validate_grid_and_select_tma(&self, grid: LaunchGrid,\n    tma_descs: &[TmaDescriptor128],\n    caps: &DeviceCapabilitiesSummary): Result<Option<LaunchGrid>, NnError>
+    +launch(&self, device: &dyn HardwareDevice, stream: &dyn ExecutionStream,\n    grid: LaunchGrid, buffers: &[&dyn DeviceBuffer],\n    arg_slots: &[LaunchArgSlot; K], tma_descs: &[TmaDescriptor128],\n    abi_header: Option<&#38;KernelLaunchAbiHeader>, total_elems: usize,\n    exec_ctx: &ExecutionContext): Result<Option<HalEventToken>, NnError>
+  }
+
+  class ParallelCompileScheduler <<rust, struct, Send + Sync, Single-Process Work-Stealing, 0 Fork (P7-R7)>> #DBEAFE;line:2563EB {
+    -pool: Arc<IsolatedWorkStealingPool>  [044 pool; 0 global rayon / 0 fork]
+    -max_in_flight: usize  [>= 1; bounds peak compiler RAM]
+    -compile_timeout_ms: u64
+    -fork_epoch: pal::ForkEpochStamp  [042 post-fork guard]
+    -total_jobs_compiled: AtomicU64
+    -total_compile_time_ns: AtomicU64
+    --
+    +{static} new(pool: Arc<IsolatedWorkStealingPool>, max_in_flight: usize,\n    compile_timeout_ms: u64): Result<Self, NnError>
+    +worker_count(&self): usize | +max_in_flight(&self): usize
+    +verify_fork_epoch(&self): Result<(), NnError>
+    +compile_batch&#60;F&#62;(&self, artifacts: Vec<CodegenArtifact>,\n    compile_one: F): Result<Vec<Arc<KernelBinaryLease>>, NnError>  [P7-R7; FutexWord]
+    +stats(&self): (u64, u64)  [(jobs_compiled, compile_time_ns)]
+  }
+
+  class InMemoryJitModule <<rust, struct, Send + Sync, Immutable Arc Cache Target (P7-R6 / P7-R9)>> #DBEAFE;line:2563EB {
+    -module_id: IrModuleId  [131]
+    -guard_key: GuardKey  [P7-R6: 136 32B BLAKE2b-256]
+    -probe_signature: ActiveProbeSignature  [P7-R9: 141 8B, 0 == 0.0%]
+    -target_arch: TargetArchSpec  [138 12B]
+    -ir_schema_version: u32 | -input_count: u16 | -output_count: u16
+    -workspace_bytes: u64 | -workspace_align: u32
+    -fork_epoch: pal::ForkEpochStamp | -generation: Arc<AtomicU64>
+    .. Drop Order: schedule BEFORE kernel_leases & native_cpu_entry ..
+    -schedule: Arc<CompiledSchedule>  [080::ExecutableProgram]
+    -kernel_leases: Box<[Arc<KernelBinaryLease>]>
+    -native_cpu_entry: Option<(Arc<pal::JitWxRegion>, usize)>
+    --
+    +{static} new(...): Result<Arc<Self>, NnError>
+    +module_id(&self): IrModuleId | +guard_key(&self): &GuardKey
+    +probe_signature(&self): ActiveProbeSignature | +target_arch(&self): &TargetArchSpec
+    +schedule(&self): &Arc<CompiledSchedule> | +kernel_leases(&self): &[Arc<KernelBinaryLease>]
+    +workspace_requirement(&self): (u64, u32) | +io_arity(&self): (u16, u16)
+    +generation(&self): u64 | +verify_fork_epoch(&self): Result<(), NnError>
+    +raw_native_entry_ptr(&self): Result<Option<NonNull<u8>>, NnError>
+    +as_native_c_fn(&self): Result<Option<JitNativeEntryFn>, NnError>
+  }
+
+  class InMemoryJitCompiler <<rust, struct, Send + Sync, End-to-End JIT Orchestrator (P7-R1/R6/R8)>> #CCFBF1;line:0D9488 {
+    -device: Arc<dyn HardwareDevice>  [052]
+    -program_cache: Arc<ProgramCache>  [080 OOM prio=16]
+    -guard_cache: Arc<SymbolicGuardCache>  [136 ArcSwap; OOM prio=40]
+    -opt_pipeline: OptPassPipeline  [135]
+    -loop_lowerer: LoopScheduleLowerer  [137 emits ScheduleIr (P7-R8)]
+    -codegen_registry: Arc<CodegenDispatchRegistry>  [138 7-target]
+    -compile_scheduler: Arc<ParallelCompileScheduler>
+    -probe_weaver: ProbeIrWeaver  [141 0.0% when sig==0]
+    -default_target: TargetArchSpec | -fork_epoch: pal::ForkEpochStamp
+    --
+    +{static} new(device, program_cache, guard_cache, opt_pipeline,\n    loop_lowerer, codegen_registry, compile_scheduler,\n    probe_weaver, default_target): Result<Self, NnError>
+    +compile_ir(&self, ir_module: &IrModule, registry: &PathRegistry,\n    probe_slot: Option<&#38;dyn ProbeExtensionSlot>,\n    compile_ctx: &CompileContext<'_>, guard_key: GuardKey): Result<JitExecHandle, NnError>
+    +compile_split_vjp(&self, bundle: &SplitVjpBundle, ir_store: &SsaIrStore,\n    registry: &PathRegistry, probe_slot: Option<&#38;dyn ProbeExtensionSlot>,\n    compile_ctx: &CompileContext<'_>, slab_lease: SplitVjpSlabLease): Result<CompiledSplitVjpHandle, NnError>
+    +lookup_cached(&self, guard_key: &GuardKey): Result<Option<JitExecHandle>, NnError>
+    +program_cache(&self): &Arc<ProgramCache> | +guard_cache(&self): &Arc<SymbolicGuardCache>
+    +compile_scheduler(&self): &Arc<ParallelCompileScheduler>
+    +invalidate_stale_fork(&self): usize
+  }
+
+  class JitExecHandle <<rust, struct, Clone + Send + Sync, Generation + Fork-Checked Handle>> #DBEAFE;line:2563EB {
+    -module: Arc<InMemoryJitModule>
+    -expected_generation: u64
+    --
+    +{static} new(module: Arc<InMemoryJitModule>): Self
+    +module(&self): &Arc<InMemoryJitModule>
+    +guard_key(&self): &GuardKey  [P7-R6]
+    +probe_signature(&self): ActiveProbeSignature
+    +is_valid(&self): bool  [checks fork_epoch & generation]
+    +execute(&self, ctx: &mut ScheduleExecContext<'_>): Result<HalEventToken, NnError>
+    +raw_native_entry_ptr(&self): Result<Option<NonNull<u8>>, NnError>
+    +as_native_c_fn(&self): Result<Option<JitNativeEntryFn>, NnError>
+  }
+
+  class CompiledSplitVjpHandle <<rust, struct, Send + Sync, ZeroBubble / DualPipeV JIT Parity (P7-R12)>> #DBEAFE;line:2563EB {
+    -fwd_augmented: JitExecHandle  [F: Forward + Save activations]
+    -bwd_input: JitExecHandle  [I: dX critical path + Redistribute adjoints]
+    -bwd_weight: JitExecHandle  [W: dW deferred bubble-slot weight grad]
+    -slab_lease: SplitVjpSlabLease  [127 RAII F..W activation slab lease]
+    -probe_signature: ActiveProbeSignature  [invariant: identical F/I/W]
+    -saved_slot_count: u16 | -boundary_grad_count: u16
+    -fork_epoch: pal::ForkEpochStamp
+    --
+    +{static} new(fwd_augmented: JitExecHandle, bwd_input: JitExecHandle,\n    bwd_weight: JitExecHandle, slab_lease: SplitVjpSlabLease,\n    saved_slot_count: u16, boundary_grad_count: u16): Result<Self, NnError>
+    +fwd_handle(&self): &JitExecHandle | +bwd_input_handle(&self): &JitExecHandle
+    +bwd_weight_handle(&self): &JitExecHandle | +slab_lease(&self): &SplitVjpSlabLease
+    +probe_signature(&self): ActiveProbeSignature
+    +run_fwd(&self, ctx: &mut ScheduleExecContext<'_>): Result<HalEventToken, NnError>
+    +run_bwd_input(&self, ctx: &mut ScheduleExecContext<'_>): Result<HalEventToken, NnError>
+    +run_bwd_weight(&self, ctx: &mut ScheduleExecContext<'_>): Result<HalEventToken, NnError>
+    +release_saved_slab(self, w_stream: StreamKey,\n    w_done_token: HalEventToken): Result<u64, NnError>  [P7-R12: delegates 127]
+  }
+}
+
+class "synop-nn JIT & Graph-AD Upstream (127 / 131..141)\n127::{SplitVjpBundle, SplitVjpSlabLease::release_after_weight_bwd}\n131::{IrModule, IrModuleId, SsaIrStore (P7-R1)}\n135::OptPassPipeline | 136::{GuardKey (32B, P7-R6), SymbolicGuardCache}\n137::{LoopScheduleLowerer, ScheduleIr (P7-R8)}\n138::{CodegenDispatchRegistry, CodegenArtifact (P7-R7, FMT=11), TargetArchSpec}\n141::{ActiveProbeSignature (P7-R9), ProbeExtensionSlot, ProbeIrWeaver}" as EXT_JIT_UPSTREAM <<external, synop-nn 127 / 131..141>> #F8FAFC;line:64748B
+class "synop-nn Leaf & Opschema (106-107 / 011 / 013)\n106::NnError | 107::PathRegistry\n011::{DeviceHandle, DeviceKind}\n013::{CompileContext, ExecutionContext,\n  DeviceCapabilitiesSummary}" as EXT_NN_SCHEMA <<external, nn + opschema>> #F8FAFC;line:64748B
+class "synop-compute HAL / PAL / Cache (038..080)\n038::FutexWord | 039::JitWxRegion | 040::DynamicLib\n042::ForkEpochStamp | 044::IsolatedWorkStealingPool\n051..052::{HardwareDevice, ExecutionStream, DeviceBuffer,\n  CompiledKernel, LaunchGrid, KernelLaunchAbiHeader,\n  HalEventToken, StreamKey, KernelSpec::FMT_* 0..=10}\n057::CudaCompiledKernel::non_tma_fallback\n080::{ProgramCache, CompiledSchedule, ScheduleExecContext}" as EXT_HAL_PAL <<external, synop-compute HAL/PAL>> #F8FAFC;line:64748B
+class "Part 10 Downstream (196 synop-ffi)\n196::InMemoryJitFnPtrExporter\nWraps 139::JitExecHandle::as_native_c_fn()\n& raw_native_entry_ptr() via JitNativeEntryFn\n(0 upward Cargo dep from synop-nn)" as EXT_FFI_DOWN <<external, Part 10 downstream>> #F8FAFC;line:64748B
+
+' Internal Relationships (Strict 3x3 Grid: Row1 -> Row2 -> Row3)
+InMemoryJitCompiler o-right- ParallelCompileScheduler : "compile_scheduler"
+InMemoryJitCompiler ..> CompiledSplitVjpHandle : "compile_split_vjp"
+InMemoryJitCompiler ..> JitExecHandle : "compile_ir /\nlookup_cached"
+InMemoryJitCompiler ..> InMemoryJitModule : "builds Arc<...>"
+CompiledSplitVjpHandle *-right- JitExecHandle : "fwd / bwd_input /\nbwd_weight"
+JitExecHandle o-right- InMemoryJitModule : "module:\nArc<...>"
+ParallelCompileScheduler ..> KernelBinaryLease : "produces\nVec<Arc<...>>"
+InMemoryJitModule o-- KernelBinaryLease : "kernel_leases:\nBox<[Arc<...>]>"
+StaticBinaryLauncher o-- KernelBinaryLease : "lease: Arc<...>"
+StaticBinaryLauncher ..> LaunchArgSlot : "pack_stack_args()\n[u64; K] 0B heap"
+StaticBinaryLauncher ..> TmaDescriptor128 : "validate_grid_\nand_select_tma"
+LaunchArgSlot .right.> TmaDescriptor128 : "TmaDescIndex(u8)\n128B lookup"
+
+' Strict 3x3 Grid Anchors (< 3400px wide, ZERO 4-column expansion)
+InMemoryJitCompiler -[hidden]right-> ParallelCompileScheduler
+ParallelCompileScheduler -[hidden]right-> StaticBinaryLauncher
+
+InMemoryJitCompiler -[hidden]down-> CompiledSplitVjpHandle
+CompiledSplitVjpHandle -[hidden]right-> JitExecHandle
+JitExecHandle -[hidden]right-> InMemoryJitModule
+
+CompiledSplitVjpHandle -[hidden]down-> KernelBinaryLease
+KernelBinaryLease -[hidden]right-> LaunchArgSlot
+LaunchArgSlot -[hidden]right-> TmaDescriptor128
+
+' External Tier cleanly below Row 3 (Left-to-Right matching source columns)
+KernelBinaryLease -[hidden]down-> EXT_JIT_UPSTREAM
+KernelBinaryLease -[hidden]down-> EXT_NN_SCHEMA
+LaunchArgSlot -[hidden]down-> EXT_HAL_PAL
+TmaDescriptor128 -[hidden]down-> EXT_FFI_DOWN
+EXT_JIT_UPSTREAM -[hidden]right-> EXT_NN_SCHEMA
+EXT_NN_SCHEMA -[hidden]right-> EXT_HAL_PAL
+EXT_HAL_PAL -[hidden]right-> EXT_FFI_DOWN
+
+' External Relationships (keep all EXT boxes cleanly below package)
+InMemoryJitCompiler ..> EXT_JIT_UPSTREAM : "131::SsaIrStore (P7-R1)\n136::GuardKey (P7-R6)\n137::ScheduleIr (P7-R8)\n141::ProbeIrWeaver"
+ParallelCompileScheduler ..> EXT_JIT_UPSTREAM : "Vec<138::CodegenArtifact>\n(P7-R7)"
+CompiledSplitVjpHandle o-- EXT_JIT_UPSTREAM : "127::SplitVjpSlabLease::\nrelease_after_weight_bwd\n(P7-R12)"
+InMemoryJitCompiler ..> EXT_NN_SCHEMA : "107::PathRegistry\n013::CompileContext"
+KernelBinaryLease o-- EXT_HAL_PAL : "052 CompiledKernel /\n039 JitWxRegion /\n040 DynamicLib (LAST)"
+ParallelCompileScheduler o-- EXT_HAL_PAL : "044 WorkStealingPool\n+ 038 FutexWord"
+StaticBinaryLauncher ..> EXT_HAL_PAL : "052 LaunchGrid /\n057 non_tma_fallback"
+JitExecHandle <.. EXT_FFI_DOWN : "exports JitNativeEntryFn\n(no upward cycle)"
+
+legend bottom
+  **Class 139 Invariants (crates/synop-nn/src/jit/launcher_and_jit.rs — 9 Concrete Types + 1 Non-Nominal Alias JitNativeEntryFn · P7-R1/R6/R7/R8/R12/R13 · D7)**
+  • **RFC 1857 Strict Drop Order (KernelBinaryLease & InMemoryJitModule)**: KernelBinaryLease drops compiled_kernel (1st: cuModuleUnload/hipModuleUnload)
+    before jit_wx_region (2nd: 039 W^X RX pages) and _backing_lib: Option<Arc<pal::DynamicLib>> STRICTLY LAST (040 dlclose). format_tag spans 0..=11 (P7-R13).
+  • **Hopper/Blackwell 128B TMA Dual-Entry & Zero-Heap Stack Launcher**: TmaDescriptor128 locks repr(C, align(128)) 128B; LaunchArgSlot (16B) eliminates void* decay;
+    StaticBinaryLauncher packs [u64; K] on stack, guards per-axis grid==0, and enforces mandatory non_tma_fallback whenever has_tma_entry == true.
+  • **Reconciled SSOT Contracts**: compile_split_vjp consumes concrete &131::SsaIrStore (P7-R1), caches under 32B 136::GuardKey (P7-R6), compiles Vec<138::CodegenArtifact>
+    on single-process 044::IsolatedWorkStealingPool (P7-R7, 0 fork), lowers to 137::ScheduleIr (P7-R8), and delegates release_saved_slab to 127::SplitVjpSlabLease::release_after_weight_bwd (P7-R12).
+endlegend
+
+@enduml

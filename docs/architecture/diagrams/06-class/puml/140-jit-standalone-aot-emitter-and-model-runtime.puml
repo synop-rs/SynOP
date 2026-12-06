@@ -1,0 +1,270 @@
+@startuml SynOP_Class_140_Jit_Standalone_Aot_Emitter_And_Model_Runtime
+title SynOP Class 140 — crates/synop-nn/src/jit/aot_runtime.rs (1-Stage GPU-less AOT Emitter, 128B SHA-256 Sidecar, 3-State Pool, DualWeightBank & Canonical AotModelRuntime)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/aot_runtime.rs (10 Concrete Types · Gate 0 §2.2 #2 Canonical AotModelRuntime · RFC 1857 _lib LAST · 0.0ms Hot-Swap · P7-R1/R9/R11 / D7)" #EFF6FF;line:1D4ED8 {
+
+  class AotEmitConfig <<rust, struct, Clone + Debug, GPU-less OS-Agnostic, 0 cfg(target_os)>> #DBEAFE;line:2563EB {
+    +target_arch: TargetArchSpec  [138 12B GPU-less arch algebra]
+    +target_triple: Box<str>  [runtime triple; 0 cfg(target_os)]
+    +symbol_prefix: Box<str>  [default "synop_aot"]
+    +strip_debug_info: bool | +emit_split_vjp_bundle: bool  [F/I/W parity]
+    +emit_sha256_sidecar: bool | +require_full_weight_validation: bool  [291/291]
+    +dual_weight_sidecar_path: Option<PathBuf>
+    +default_pool_slots: u16  [default 4]
+    +probe_signature: ActiveProbeSignature  [141 8B, 0 == 0.0%]
+    --
+    +{static} new(target_arch: TargetArchSpec,\n    target_triple: impl Into<Box<str>>): Result<Self, AotRuntimeError>
+    +with_split_vjp(self, enable: bool): Self | +with_strip_debug(self, strip: bool): Self
+    +with_weight_sidecar(self, path: PathBuf): Self
+    +with_pool_slots(self, slots: u16): Result<Self, AotRuntimeError>
+    +validate(&self): Result<(), AotRuntimeError>
+  }
+
+  class AotSidecarManifest <<rust, struct, Clone + Debug, EXACT 128B Wire Header + Dual SHA-256 + CRC32>> #CCFBF1;line:0D9488 {
+    +abi_version: u32 | +ir_schema_version: u32  [0x0001_0003]
+    +binary_sha256: [u8; 32] | +weights_sha256: [u8; 32]  [dual SHA-256]
+    +flags: u32  [SPLIT_VJP | STRIPPED_DEBUG | EXTERNAL_WEIGHTS | PROBE_WOVEN]
+    +target_arch: TargetArchSpec | +target_triple: Box<str>
+    +probe_signature: ActiveProbeSignature | +model_fingerprint: u64
+    +default_pool_slots: u32 | +entry_main_symbol: Box<str>
+    +split_vjp_symbols: Option<[Box<str>; 3]>  [F / I:dX / W:dW]
+    +sym_export_manifest: SymExportManifest  [127 runtime bounds]
+    +expected_weights: Box<[(ParamPathId, StorageFormat, u64, u64)]>  [291/291]
+    +{static} MAGIC: [u8; 8] = b"SYNAOT13" | WIRE_HEADER_BYTES: usize = 128
+    --
+    +to_wire_bytes(&self): Result<Vec<u8>, AotRuntimeError>
+    +{static} from_wire_bytes(bytes: &[u8]): Result<Self, AotRuntimeError>  [CRC32 + magic]
+    +verify_binary_digest(&self, binary_bytes: &[u8]): Result<(), AotRuntimeError>
+    +verify_weights_digest(&self, weights_bytes: &[u8]): Result<(), AotRuntimeError>
+    +has_split_vjp(&self): bool | +expected_weight_count(&self): usize
+  }
+
+  class AotSharedLibEmitter <<rust, struct, Send + Sync, 1-Stage AtomicFs Emitter (P7-R1)>> #DBEAFE;line:2563EB {
+    -opt_pipeline: OptPassPipeline  [135]
+    -loop_lowerer: LoopScheduleLowerer  [137]
+    -codegen_registry: Arc<CodegenDispatchRegistry>  [138 GPU-less]
+    -probe_weaver: ProbeIrWeaver  [141]
+    --
+    +{static} new(opt_pipeline: OptPassPipeline, loop_lowerer: LoopScheduleLowerer,\n    codegen_registry: Arc<CodegenDispatchRegistry>, probe_weaver: ProbeIrWeaver): Self
+    +emit_shared_lib(&self, ir_module: &IrModule, registry: &PathRegistry,\n    probe_slot: Option<&#38;dyn ProbeExtensionSlot>, sym_manifest: SymExportManifest,\n    cfg: &AotEmitConfig, out_lib_path: &Path,\n    out_manifest_path: &Path): Result<AotSidecarManifest, AotRuntimeError>
+    +emit_split_vjp_shared_lib(&self, bundle: &SplitVjpBundle, ir_store: &SsaIrStore,\n    registry: &PathRegistry, probe_slot: Option<&#38;dyn ProbeExtensionSlot>,\n    sym_manifest: SymExportManifest, cfg: &AotEmitConfig,\n    out_lib_path: &Path, out_manifest_path: &Path): Result<AotSidecarManifest, AotRuntimeError>
+  }
+
+  enum ModelPoolSlotState <<rust, enum, Copy + Eq, 3-State Async Execution Slot Lifecycle>> #EDE9FE;line:7C3AED {
+    {field} Available  [idle; immediately acquirable]
+    {field} Held { lease_id: u64, weight_gen: u64 }  [owned by live ModelPoolLease]
+    {field} InFlight { event: HalEventToken, stream_gen: StreamGenId, weight_gen: u64 }  [051 24B + 8B ABA-safe]
+    --
+    +is_available(self): bool | +is_held(self): bool | +is_in_flight(self): bool
+    +pinned_weight_gen(self): Option<u64>
+    +in_flight_fence(self): Option<(HalEventToken, StreamGenId)>
+  }
+
+  class "ModelPoolLease&#60;'a&#62;" as ModelPoolLease <<rust, struct, RAII, Drop Failure-Lease Sync Proof>> #DBEAFE;line:2563EB {
+    -runtime: &'a AotModelRuntime
+    -slot_idx: u16 | -lease_id: u64
+    -weight_slot_idx: u8  [0 or 1 in DualWeightBank]
+    -weight_gen: u64
+    -bound_stream: Option<&#38;'a dyn ExecutionStream>
+    -committed: bool  [false on panic or early Err]
+    --
+    +slot_idx(&self): u16 | +lease_id(&self): u64
+    +weight_slot_idx(&self): u8 | +weight_gen(&self): u64
+    +bind_stream(&mut self, stream: &'a dyn ExecutionStream)
+    +commit_in_flight(mut self, event: HalEventToken,\n    stream_gen: StreamGenId): Result<(), AotRuntimeError>  [Held -> InFlight]
+    +release_clean_sync(mut self)  [Held -> Available + wake futex]
+    .. impl Drop: Failure-Lease Sync (0 UAF on panic/Err) ..
+    +drop(&mut self)  [record_event -> InFlight; fallback sync -> Available]
+  }
+
+  class "WritePriorityRwLock&#60;T&#62;" as WritePriorityRwLock <<rust, struct, Send + Sync, Starvation-Free, 0 Extra Guard Types>> #CCFBF1;line:0D9488 {
+    -state: pal::CacheLinePadded<pal::FutexWord>  [b31=W_ACT | b30=W_WAIT | b0..30=R_CNT]
+    -waiting_writers: pal::CacheLinePadded<AtomicU32>
+    -writer_futex: pal::FutexWord  [dedicated writer wake queue]
+    -reader_futex: pal::FutexWord  [woken iff waiting_writers == 0]
+    -data: UnsafeCell<T>
+    +{static} WRITER_ACTIVE: u32 = 1 << 31 | WRITER_WAITING: u32 = 1 << 30
+    +{static} READER_COUNT_MASK: u32 = 0x3FFF_FFFF
+    --
+    +{static} new(value: T): Self
+    +with_read&#60;R&#62;(&self, f: impl FnOnce(&T) -> R): R  [blocks on W_ACT | W_WAIT]
+    +try_with_read&#60;R&#62;(&self, f: impl FnOnce(&T) -> R): Option<R>
+    +with_write&#60;R&#62;(&self, f: impl FnOnce(&mut T) -> R): R  [SeqCst Dekker handshake]
+    +try_with_write&#60;R&#62;(&self, f: impl FnOnce(&mut T) -> R): Option<R>
+    +into_inner(self): T | +get_mut(&mut self): &mut T
+    +active_readers(&self): u32 | +waiting_writers(&self): u32 | +has_active_writer(&self): bool
+  }
+
+  class DualWeightBank <<rust, struct, Send + Sync, Dual-Slot 0.0ms Hot-Swap + 086 DFQ Reclaim>> #CCFBF1;line:0D9488 {
+    -active_slot: AtomicU8  [0 or 1; atomic cutover]
+    -current_gen: AtomicU64  [monotonic weight_gen]
+    -expected_binding_count: u32  [e.g. 291 full validation]
+    -slot_gens: [AtomicU64; 2] | -slot_active_readers: [AtomicU32; 2]
+    -slot_draining: [AtomicBool; 2]
+    -slot_drain_fences: [Option<HalEventToken>; 2]  [051 24B Copy]
+    -slot_mapped_files: [Option<Arc<pal::MappedFile>>; 2]  [039 64b >4GiB]
+    -slot_device_slabs: [Box<[BufferHandle]>; 2]  [081 RAII slabs]
+    -slot_binding_vas: [Box<[(ParamPathId, u64, u64)]>; 2]
+    -deferred_dispatcher: Arc<DeferredFreeDispatcher>  [086 SSOT DFQ]
+    --
+    +{static} new(manifest: &AotSidecarManifest, deferred_dispatcher: Arc<DeferredFreeDispatcher>,\n    initial_mapped: Option<Arc<pal::MappedFile>>, initial_slabs: Box<[BufferHandle]>,\n    initial_bindings: &[(ParamPathId, StorageFormat, u64, u64)]): Result<Self, AotRuntimeError>
+    +validate_full_update(&self, manifest: &AotSidecarManifest,\n    bindings: &[(ParamPathId, StorageFormat, u64, u64)]): Result<(), AotRuntimeError>
+    +stage_inactive_slot(&mut self, mapped_file: Option<Arc<pal::MappedFile>>,\n    device_slabs: Box<[BufferHandle]>, binding_vas: Box<[(ParamPathId, u64, u64)]>): Result<u8, AotRuntimeError>
+    +commit_atomic_flip(&mut self, drain_stream: StreamKey,\n    inflight_fence: HalEventToken): Result<u64, AotRuntimeError>  [0.0ms downtime]
+    +pin_active_slot(&self): (u8, u64) | +release_slot_reader(&self, slot_idx: u8): u32
+    +slot_weight_vas(&self, slot_idx: u8): &[(ParamPathId, u64, u64)]
+    +current_gen(&self): u64 | +active_slot_index(&self): u8
+  }
+
+  class AotModelRuntime <<rust, struct, Send + Sync, Canonical Gate 0 §2.2 #2, RFC 1857 _lib LAST>> #CCFBF1;line:0D9488 {
+    -manifest: AotSidecarManifest | -device: Arc<dyn HardwareDevice>
+    -deferred_dispatcher: Arc<DeferredFreeDispatcher>
+    -pool_slots: Mutex<Box<[ModelPoolSlotState]>>  [3-state pool]
+    -pool_avail_futex: pal::FutexWord | -next_lease_id: AtomicU64
+    -weight_bank: WritePriorityRwLock<DualWeightBank>
+    -entry_main: AotEntryFn  [typed extern "C" fn; 0 RawSymbolPtr]
+    -entry_fwd_augmented: Option<AotEntryFn>  [SplitVjp F]
+    -entry_bwd_input: Option<AotEntryFn> | -entry_bwd_weight: Option<AotEntryFn>
+    -fork_epoch: pal::ForkEpochStamp  [042 8B post-fork guard]
+    .. STRICTLY LAST FIELD (RFC 1857 Drop Order Proof) ..
+    -_lib: Arc<pal::DynamicLib>  [040 dlclose runs ONLY after ALL above drop]
+    --
+    +{static} load(lib_path: &Path, manifest_path: &Path, device: Arc<dyn HardwareDevice>,\n    deferred_dispatcher: Arc<DeferredFreeDispatcher>, initial_mapped: Option<Arc<pal::MappedFile>>,\n    initial_slabs: Box<[BufferHandle]>, initial_bindings: &[(ParamPathId, StorageFormat, u64, u64)],\n    pool_capacity: Option<usize>): Result<Arc<Self>, AotRuntimeError>
+    +acquire_slot(&self, timeout_ns: Option<u64>): Result<ModelPoolLease<'_>, AotRuntimeError>
+    +poll_reclaim_in_flight(&self): Result<usize, AotRuntimeError>
+    +run(&self, req: AotExecutionRequest<'_>): Result<(Vec<Tensor>, HalEventToken), AotRuntimeError>
+    +run_split_vjp_fwd / run_split_vjp_bwd_input / run_split_vjp_bwd_weight
+    +hot_swap_weights(&self, new_mapped: Option<Arc<pal::MappedFile>>, new_slabs: Box<[BufferHandle]>,\n    bindings: &[(ParamPathId, StorageFormat, u64, u64)], fence_stream: &dyn ExecutionStream): Result<u64, AotRuntimeError>
+    +manifest(&self): &AotSidecarManifest | +current_weight_gen(&self): u64
+    +supports_split_vjp(&self): bool | +pool_capacity(&self): usize
+    +drop(&mut self)  [drains InFlight slots + DFQ BEFORE field drops -> _lib LAST]
+  }
+
+  class "AotExecutionRequest&#60;'a&#62;" as AotExecutionRequest <<rust, struct, Zero-Clone Borrowed Payload (P7-R11)>> #DBEAFE;line:2563EB {
+    +inputs: &'a [Tensor]  [092 immutable borrow; 0 theft / 0 clone]
+    +preallocated_outputs: Option<&#38;'a mut [Tensor]>
+    +stream: &'a dyn ExecutionStream  [052 explicit stream affinity]
+    +exec_ctx: ExecutionContext  [013 EXACT 32B Copy]
+    +sym_values: &'a [(SymDimId, i64)]  [P7-R11: 127::verify_runtime_pairs]
+    +pool_timeout_ns: Option<u64>
+    +zero_clone_outputs: bool  [default true]
+    --
+    +{static} new(inputs: &'a [Tensor], stream: &'a dyn ExecutionStream,\n    exec_ctx: ExecutionContext): Self
+    +with_preallocated_outputs(self, outputs: &'a mut [Tensor]): Self
+    +with_sym_values(self, sym_values: &'a [(SymDimId, i64)]): Self  [P7-R11]
+    +with_pool_timeout_ns(self, timeout_ns: u64): Self
+    +validate_against_manifest(&self, manifest: &AotSidecarManifest): Result<(), AotRuntimeError>
+  }
+
+  enum AotRuntimeError <<rust, error, Display + Error + Send + Sync, impl Into NnError>> #FEE2E2;line:DC2626 {
+    {field} ManifestInvalid { reason: &'static str }
+    {field} Sha256DigestMismatch { artifact: &'static str, expected_prefix: u64, actual_prefix: u64 }
+    {field} AbiVersionMismatch { expected: u32, actual: u32 } | IrSchemaVersionMismatch { expected: u32, actual: u32 }
+    {field} TargetArchMismatch { expected_arch: u32, actual_arch: u32 }
+    {field} PartialWeightUpdateRejected { expected_bindings: u32, provided_bindings: u32 }
+    {field} WeightBindingMismatch { path_id: PathId, reason: &'static str }
+    {field} StagingSlotStillDraining { slot_idx: u8, active_readers: u32 }
+    {field} SymExportBoundViolation { sym_id: u32, actual: i64, min: i64, max: i64 }
+    {field} PoolExhaustedTimeout { capacity: usize, timeout_ns: u64 }
+    {field} SplitVjpNotEmitted { stage: &'static str } | ExecutionFailed { stage: &'static str, status_code: i32 }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} Loader(pal::LoaderError) | Pal(pal::PalError) | Hal(HalError) | Nn(Box<NnError>)
+    --
+    .. Acyclic Mapping (0 cycle into 106) ..
+    impl From<AotRuntimeError> for 106::NnError (JitFailed)
+  }
+
+  note right of AotRuntimeError
+    **Canonical Ownership & RFC 1857 Teardown Proof**
+    • **Gate 0 §2.2 #2**: 140 canonically owns AotModelRuntime (0 libtorch,
+      0 OSSProxyExecutor, 0 system(), 0 L6 symbols). Part 10 197::SynopModelContainer
+      wraps Arc<140::AotModelRuntime> behind pure C99 FFI.
+    • **RFC 1857 _lib STRICTLY LAST**: AotModelRuntime::drop verifies fork_epoch,
+      drains all InFlight slots + 086 DFQ, then drops manifest..fork_epoch before
+      _lib: Arc<pal::DynamicLib> calls dlclose/FreeLibrary.
+    • **Non-Nominal Alias (0 extra types)**: pub type AotEntryFn = unsafe extern "C" fn(...)
+      resolved via 040::SymbolResolver::resolve_fn (Send + Sync; 0 RawSymbolPtr).
+    • **128B Wire Header**: magic[8] + abi/ir[8] + bin/wt_sha256[64] + flags/arch/cnts[24]
+      + probe_sig/fp[16] + slots/crc32[8] = EXACT 128B (0B implicit pad).
+  end note
+}
+
+class "synop-nn Upstream (106..141)\n106::NnError | 107::{PathRegistry, ParamPathId}\n127::{SplitVjpBundle, SymExportManifest::verify_runtime_pairs (P7-R11)}\n131::{IrModule, SsaIrStore (P7-R1)}\n135::OptPassPipeline | 137::LoopScheduleLowerer\n138::{CodegenDispatchRegistry, TargetArchSpec}\n141::{ActiveProbeSignature (P7-R9), ProbeExtensionSlot, ProbeIrWeaver}" as EXT_JIT_AD <<external, synop-nn 106..141>> #F8FAFC;line:64748B
+class "dtype / opschema / tensor (001..092)\n001::StorageFormat | 011::PathId\n012::SymDimId (P7-R11)\n013::ExecutionContext (EXACT 32B Copy)\n092::Tensor (8B CoW; 0 clone handoff)" as EXT_SCHEMA_TENSOR <<external, dtype / opschema / tensor>> #F8FAFC;line:64748B
+class "synop-compute HAL / PAL / DFQ (038..086)\n038::FutexWord | 039::{MappedFile, CacheLinePadded}\n040::{DynamicLib, SymbolResolver::resolve_fn, PathNormalizer, LoaderError}\n042::{AtomicFs::write_atomic_full_fsync, ForkEpochStamp, PalError}\n051..052::{HardwareDevice, ExecutionStream, HalEventToken,\n  StreamGenId, StreamKey, HalError}\n081::BufferHandle | 086::DeferredFreeDispatcher (SSOT DFQ)" as EXT_HAL_PAL <<external, synop-compute HAL/PAL/DFQ>> #F8FAFC;line:64748B
+class "Part 10 Downstream (197 synop-ffi)\n197::SynopModelContainer (aot_facade.rs)\nWraps Arc<140::AotModelRuntime> for C99\nsynop_model_create / swap_weights / run\n(0 upward Cargo dep from synop-nn)" as EXT_FFI_WRAPPER <<external, Part 10 downstream>> #F8FAFC;line:64748B
+
+' Internal Relationships
+AotSharedLibEmitter ..> AotEmitConfig : "consumes cfg"
+AotSharedLibEmitter ..> AotSidecarManifest : "emits 128B header\n+ dual SHA-256"
+AotModelRuntime *-- AotSidecarManifest : "manifest"
+AotModelRuntime *-- ModelPoolSlotState : "Mutex<Box<[ModelPoolSlotState]>>"
+AotModelRuntime *-- WritePriorityRwLock : "weight_bank:\nWritePriorityRwLock<DualWeightBank>"
+WritePriorityRwLock *-- DualWeightBank : "guards active/staging"
+AotModelRuntime ..> ModelPoolLease : "acquire_slot()"
+ModelPoolLease o-- AotModelRuntime : "runtime: &'a ..."
+ModelPoolLease ..> ModelPoolSlotState : "Held ->\nInFlight / Avail"
+AotModelRuntime ..> AotExecutionRequest : "run / run_split_vjp_*"
+AotExecutionRequest ..> AotSidecarManifest : "validate_against_manifest"
+AotModelRuntime ..> AotRuntimeError : "Result<..., AotRuntimeError>"
+DualWeightBank ..> AotRuntimeError : "PartialWeightUpdate /\nStagingSlotStillDraining"
+
+' Clean 3-Column Multi-Row Grid (< 3500px wide)
+AotEmitConfig -[hidden]right-> AotSidecarManifest
+AotSidecarManifest -[hidden]right-> AotSharedLibEmitter
+
+AotEmitConfig -[hidden]down-> ModelPoolSlotState
+ModelPoolSlotState -[hidden]right-> ModelPoolLease
+ModelPoolLease -[hidden]right-> WritePriorityRwLock
+
+ModelPoolSlotState -[hidden]down-> DualWeightBank
+DualWeightBank -[hidden]right-> AotModelRuntime
+AotModelRuntime -[hidden]right-> AotExecutionRequest
+
+DualWeightBank -[hidden]down-> AotRuntimeError
+
+' External Tier cleanly below package
+AotRuntimeError -[hidden]down-> EXT_JIT_AD
+AotRuntimeError -[hidden]down-> EXT_SCHEMA_TENSOR
+AotModelRuntime -[hidden]down-> EXT_HAL_PAL
+AotExecutionRequest -[hidden]down-> EXT_FFI_WRAPPER
+EXT_JIT_AD -[hidden]right-> EXT_SCHEMA_TENSOR
+EXT_SCHEMA_TENSOR -[hidden]right-> EXT_HAL_PAL
+EXT_HAL_PAL -[hidden]right-> EXT_FFI_WRAPPER
+
+' External Relationships
+AotSharedLibEmitter ..> EXT_JIT_AD : "131::SsaIrStore (P7-R1) / 127::SplitVjpBundle\n135 -> 137 -> 138 / 141::ProbeIrWeaver"
+AotExecutionRequest ..> EXT_JIT_AD : "127::SymExportManifest::\nverify_runtime_pairs (P7-R11)"
+AotExecutionRequest o-- EXT_SCHEMA_TENSOR : "&'a [092::Tensor] +\n&'a [(012::SymDimId, i64)]"
+AotModelRuntime o-- EXT_HAL_PAL : "040::DynamicLib (LAST) /\n052::HardwareDevice / 086::DFQ"
+DualWeightBank o-- EXT_HAL_PAL : "039::MappedFile / 081::BufferHandle /\n086::DeferredFreeDispatcher"
+WritePriorityRwLock *-- EXT_HAL_PAL : "038::FutexWord +\n039::CacheLinePadded"
+AotSharedLibEmitter ..> EXT_HAL_PAL : "042::AtomicFs +\n040::PathNormalizer"
+AotModelRuntime --o EXT_FFI_WRAPPER : "wraps Arc<AotModelRuntime>\n(Gate 0 §2.2 #2; 0 cycle)"
+
+legend bottom
+  **Class 140 Invariants (crates/synop-nn/src/jit/aot_runtime.rs — 10 Concrete Types + 1 Non-Nominal Alias AotEntryFn · P7-R1 / P7-R9 / P7-R11 · Gate 0 §2.2 #2 / D7)**
+  • **3-State ModelPool & Failure-Lease Synchronization**: ModelPoolSlotState (Available / Held / InFlight) + ModelPoolLease::drop guarantee 0 UAF on early Err
+    or panic unwind by recording a fence onto InFlight (or defensively synchronizing the stream before releasing to Available).
+  • **Starvation-Free 0.0ms Weight Hot-Swap**: WritePriorityRwLock<DualWeightBank> uses SeqCst Dekker FutexWord handshakes (0 extra guard structs, 0 cfg(target_os));
+    validate_full_update enforces 291/291 binding completeness, atomic slot cutover yields 0.0ms downtime, and 086::DeferredFreeDispatcher delays unmap past fence.
+  • **100% SplitVjpBundle & SymExportManifest Parity**: emit_split_vjp_shared_lib consumes concrete &131::SsaIrStore (P7-R1) to emit F/I/W DSO entrypoints;
+    AotExecutionRequest::sym_values (&'a [(SymDimId, i64)], P7-R11) validates runtime dims via 127::SymExportManifest::verify_runtime_pairs with zero-clone outputs.
+endlegend
+
+@enduml

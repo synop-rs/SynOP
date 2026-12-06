@@ -1,0 +1,223 @@
+@startuml SynOP_Class_126_Autograd_Shared_Primitive_Adjoint_Core
+title SynOP Class 126 — crates/synop-nn/src/autograd/adjoints.rs (Shared Eager/Graph Adjoint Registry, 0-E0191 PrimitiveAdjointRule, 48B AdjointContext & 7 Domain Adjoints)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/adjoints.rs (EXACT 10 Concrete Types · L3a synop-nn · P7-R4 Acyclic NnError · 0 E0191 · Shared Eager + Graph AD)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Registry, 0-E0191 Trait & 48B AdjointContext (3)
+  class PrimitiveAdjointRegistry <<rust, service, Send + Sync, Dense LUT Core + RwLock OOT, Auto-JVP>> #CCFBF1;line:0D9488 {
+    -core_rules: Box<[Option<Arc<dyn PrimitiveAdjointRule>>]>  [010 LUT; 0 lock]
+    -oot_rules: RwLock<HashMap<OpCode, Arc<dyn PrimitiveAdjointRule>>>  [>= 0x8000]
+    -allow_auto_jvp_derivation: bool  [LinearSelf / ElementwiseWirtinger]
+    --
+    +{static} with_core_defaults(scaled_blas: Option<Arc<ScaledBlasEngine>>,\n    fft_engine: Option<Arc<SpectralFftEngine>>): Result<Self, NnError>
+    +register_rule(&self, rule: Arc<dyn PrimitiveAdjointRule>): Result<(), NnError>
+    +lookup(&self, opcode: OpCode): Option<Arc<dyn PrimitiveAdjointRule>>
+    +dispatch_vjp_eager(&self, ctx: &AdjointContext<'_>, saved: &[Tensor],\n    grad_outs: &[Option<Tensor>]): Result<SmallVec<[Option<Tensor>; 4]>, NnError>
+    +dispatch_jvp_eager(&self, ctx: &AdjointContext<'_>, primals: &[Tensor],\n    tangents: &[Option<Tensor>]): Result<SmallVec<[Option<Tensor>; 4]>, NnError>
+    +emit_vjp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule, blk: BlockId,\n    saved: &[ValueId], grad_outs: &[Option<ValueId>]): Result<SmallVec<[Option<ValueId>; 4]>, NnError>
+    +emit_jvp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule, blk: BlockId,\n    primals: &[ValueId], tangents: &[Option<ValueId>]): Result<SmallVec<[Option<ValueId>; 4]>, NnError>
+    +supports_auto_jvp(&self, op_desc: &OpDescriptor): bool
+  }
+
+  interface PrimitiveAdjointRule <<rust, trait, dyn-compatible, 0 E0191, 0 E0038, Send + Sync, 0 Assoc Types>> #E0E7FF;line:4F46E5 {
+    +rule_name(&self): &'static str
+    +supported_opcodes(&self): &'static [OpCode]
+    +adjoint_policy(&self, opcode: OpCode): AdjointPolicy  [012::AdjointPolicy]
+    +supports_split_i_w(&self, opcode: OpCode): bool  [default false]
+    +supports_higher_order(&self, opcode: OpCode): bool  [default true]
+    +vjp_eager(&self, ctx: &AdjointContext<'_>, saved: &[Tensor],\n    grad_outs: &[Option<Tensor>]): Result<SmallVec<[Option<Tensor>; 4]>, NnError>
+    +jvp_eager(&self, ctx: &AdjointContext<'_>, primals: &[Tensor],\n    tangents: &[Option<Tensor>]): Result<SmallVec<[Option<Tensor>; 4]>, NnError>
+    +emit_vjp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule, blk: BlockId,\n    saved: &[ValueId], grad_outs: &[Option<ValueId>]): Result<SmallVec<[Option<ValueId>; 4]>, NnError>
+    +emit_jvp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule, blk: BlockId,\n    primals: &[ValueId], tangents: &[Option<ValueId>]): Result<SmallVec<[Option<ValueId>; 4]>, NnError>
+    --
+    .. Stateless Eager + SSA IR Rule (also impl by 128::NonSmoothDiffEngine) ..
+  }
+
+  class "AdjointContext&#60;'a&#62;" as AdjointContext <<rust, value, repr(C) Rust Layout Lock, EXACT 48B (64b) / 32B (wasm32), align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) ..
+    +hints: &'a ForwardHints<'a>  [0..8: 8B, align 8; Exec/Precision/PRNG]
+    +op_desc: &'a OpDescriptor  [8..16: 8B, align 8; 010 64B .rodata]
+    +attrs: &'a [(&'static str, AttrValueSpec<'a>)]  [16..32: 16B, align 8]
+    +node_path: Option<NodePathId>  [32..36: 4B, 011 NonZeroU32 NPO]
+    +needs_input_grad_mask: u16 [36..38] | tangent_input_mask: u16 [38..40]
+    +diff_order: u8 [40] | is_graph_mode: bool [41] | split_phase: u8 [42]
+    +enforce_fp32_coords: bool [43] | save_low_prec_post_quant: bool [44] | deterministic: bool [45]
+    -_pad: [u8; 2]  [46..48: 2B zeroed]
+    --
+    +{static} PHASE_FULL: u8 = 0 | PHASE_INPUT_I: u8 = 1 | PHASE_WEIGHT_W: u8 = 2
+    +{static} const new(hints: &'a ForwardHints<'a>, op_desc: &'a OpDescriptor,\n    attrs: &'a [(&'static str, AttrValueSpec<'a>)]): Self
+    +const with_split_phase(self, phase: u8): Self | const with_needs_grad_mask(self, m: u16): Self
+    +const with_diff_order(self, ord: u8): Self | const needs_grad_for(&self, i: usize): bool
+    +const is_higher_order(&self): bool | const adjoint_policy(&self): AdjointPolicy
+  }
+
+  ' Row 2: Dense/Quant MatMul, SDPA/Flex & Norm/Softmax Adjoints (3)
+  class MatMulAndQuantAdjoint <<rust, struct, Clone, impl PrimitiveAdjointRule, 0 Silent FP32 Dequant>> #DCFCE7;line:16A34A {
+    -scaled_blas: Option<Arc<ScaledBlasEngine>>  [100 FP8/NVFP4/MXFP8]
+    -enforce_no_silent_fp32_dequant: bool  [invariant true]
+    -allow_dual_axis_m_scale_reuse: bool  [110::DualAxisQuantOutput]
+    --
+    +{static} new(scaled_blas: Option<Arc<ScaledBlasEngine>>): Self
+    +vjp_dense_matmul(&self, ctx: &AdjointContext<'_>, a: &Tensor, b: &Tensor,\n    grad_out: &Tensor, attrs: &MatMulAttrs): Result<(Option<Tensor>, Option<Tensor>), NnError>
+    +vjp_scaled_matmul(&self, ctx: &AdjointContext<'_>, lhs: &Tensor, rhs: &Tensor,\n    dual_quant: Option<&#38;DualAxisQuantOutput>, grad_out: &Tensor,\n    attrs: &ScaledMatMulAttrs): Result<(Option<Tensor>, Option<Tensor>), NnError>
+    +vjp_grouped_mm(&self, ctx: &AdjointContext<'_>, lhs: &Tensor, rhs: &Tensor,\n    offsets: &Tensor, grad_out: &Tensor, attrs: &GroupedMmAttrs)\n    : Result<(Option<Tensor>, Option<Tensor>), NnError>
+    +jvp_bilinear(&self, ctx: &AdjointContext<'_>, a: &Tensor, b: &Tensor,\n    da: Option<&#38;Tensor>, db: Option<&#38;Tensor>, attrs: &MatMulAttrs): Result<Tensor, NnError>
+  }
+
+  class SdpaFlexAdjoint <<rust, struct, Copy, Clone, impl PrimitiveAdjointRule, ln F32 LSE + Deterministic dQ>> #DCFCE7;line:16A34A {
+    +require_natural_log_lse_f32: bool  [inv true; 114::AttentionAuxOutput::lse_ln]
+    +default_deterministic_dq_order: u8  [114 DQ_WRITE_DETERMINISTIC_ROW_MAJOR]
+    --
+    +{static} DEFAULT: Self
+    +vjp_sdpa_flex(&self, ctx: &AdjointContext<'_>, q: &Tensor, k: &Tensor, v: &Tensor,\n    out: &Tensor, aux: &AttentionAuxOutput, grad_out: &Tensor, attrs: &SdpaAttrs,\n    block_mask: Option<&#38;BlockMaskSpec>, mods: Option<&#38;FlexAttentionMod>)\n    : Result<(Option<Tensor>, Option<Tensor>, Option<Tensor>), NnError>
+    +verify_deterministic_dq_contract(&self, ctx: &AdjointContext<'_>,\n    block_mask: Option<&#38;BlockMaskSpec>): Result<u8, NnError>
+    +emit_score_mod_region_vjp_ir(&self, ir: &mut IrModule,\n    score_mod: RegionId, grad_scores: ValueId): Result<ValueId, NnError>
+  }
+
+  class NormAndSoftmaxAdjoint <<rust, struct, Copy, Clone, impl PrimitiveAdjointRule, Strict FP32 Accum>> #DCFCE7;line:16A34A {
+    +enforce_fp32_accum: bool  [inv true; 015 NORM_FP32_WELFORD / SOFTMAX_FP32_ONLINE]
+    --
+    +{static} DEFAULT: Self
+    +vjp_norm(&self, ctx: &AdjointContext<'_>, x: &Tensor, weight: Option<&#38;Tensor>,\n    save_mean: Option<&#38;Tensor>, save_rstd: &Tensor, grad_out: &Tensor,\n    attrs: &NormAttrs, zero_centered_gamma: bool)\n    : Result<(Option<Tensor>, Option<Tensor>, Option<Tensor>), NnError>
+    +vjp_softmax(&self, ctx: &AdjointContext<'_>, y_or_log_y: &Tensor,\n    grad_out: &Tensor, attrs: &SoftmaxAttrs): Result<Tensor, NnError>
+    +jvp_norm(&self, ctx: &AdjointContext<'_>, x: &Tensor, dx: &Tensor,\n    weight: Option<&#38;Tensor>, dw: Option<&#38;Tensor>, save_mean: Option<&#38;Tensor>,\n    save_rstd: &Tensor, attrs: &NormAttrs): Result<Tensor, NnError>
+    +jvp_softmax(&self, ctx: &AdjointContext<'_>, y_or_log_y: &Tensor,\n    dx: &Tensor, attrs: &SoftmaxAttrs): Result<Tensor, NnError>
+  }
+
+  ' Row 3: Sparse/Deform, Spectral/Equivariant & ControlFlow/Scan Adjoints (3)
+  class SparseAndDeformAdjoint <<rust, struct, Copy, Clone, impl PrimitiveAdjointRule, Dual CSC + FP32 Deform>> #DCFCE7;line:16A34A {
+    +require_dual_csc_when_deterministic: bool  [atomic-free 103::gspmm_backward_csc]
+    +enforce_fp32_coord_pin: bool  [inv true; 022::DeformableMetaRule / GATE-07]
+    --
+    +{static} DEFAULT: Self
+    +vjp_gspmm(&self, ctx: &AdjointContext<'_>, topo: &GraphTopology, src: &Tensor,\n    edge_w: Option<&#38;Tensor>, grad_out: &Tensor, attrs: &SpMmAttrs)\n    : Result<(Option<Tensor>, Option<Tensor>), NnError>
+    +vjp_gsddmm(&self, ctx: &AdjointContext<'_>, topo: &GraphTopology, lhs: &Tensor,\n    rhs: &Tensor, grad_edge: &Tensor, attrs: &SddmmAttrs)\n    : Result<(Option<Tensor>, Option<Tensor>), NnError>
+    +vjp_implicit_sparse_conv_3d(&self, ctx: &AdjointContext<'_>, rb: &VoxelRulebook,\n    feats: &Tensor, weight: &Tensor, grad_out: &Tensor)\n    : Result<(Option<Tensor>, Option<Tensor>), NnError>
+    +vjp_deformable_single_pass(&self, ctx: &AdjointContext<'_>, x: &Tensor,\n    offsets_fp32: &Tensor, mask_fp32: Option<&#38;Tensor>, grad_out: &Tensor,\n    attrs: &DeformSampleAttrs): Result<(Option<Tensor>, Option<Tensor>, Option<Tensor>), NnError>
+    +jvp_deformable(&self, ctx: &AdjointContext<'_>, x: &Tensor, offsets_fp32: &Tensor,\n    mask_fp32: Option<&#38;Tensor>, dx: Option<&#38;Tensor>, d_off: Option<&#38;Tensor>,\n    d_mask: Option<&#38;Tensor>, attrs: &DeformSampleAttrs): Result<Tensor, NnError>  [L3b 153 ERF]
+    +vjp_ms_deform_attn(&self, ctx: &AdjointContext<'_>, val: &Tensor,\n    locs_fp32: &Tensor, attn_w: &Tensor, grad_out: &Tensor,\n    attrs: &MsDeformAttnAttrs): Result<(Option<Tensor>, Option<Tensor>, Option<Tensor>), NnError>
+  }
+
+  class SpectralAndEquivariantAdjoint <<rust, struct, Clone, impl PrimitiveAdjointRule, Wirtinger + 2nd-Order Force>> #DCFCE7;line:16A34A {
+    -fft_engine: Option<Arc<SpectralFftEngine>>  [105: F32/C64 & F64/C128]
+    -enforce_fp32_or_fp64: bool  [invariant true; GATE-07]
+    --
+    +{static} new(fft_engine: Option<Arc<SpectralFftEngine>>): Self
+    +vjp_spectral_wirtinger(&self, ctx: &AdjointContext<'_>, grad_out: &Tensor,\n    spec: &WirtingerGradSpec): Result<Tensor, NnError>
+    +jvp_spectral_wirtinger(&self, ctx: &AdjointContext<'_>, tangent_in: &Tensor,\n    spec: &WirtingerGradSpec): Result<Tensor, NnError>
+    +vjp_segmented_tp(&self, ctx: &AdjointContext<'_>, tp: &SegmentedTensorProduct,\n    lhs: &Tensor, rhs_ylm: &Tensor, weights: &Tensor, grad_out: &Tensor)\n    : Result<(Tensor, Tensor, Tensor), NnError>
+    +double_vjp_segmented_tp(&self, ctx: &AdjointContext<'_>, tp: &SegmentedTensorProduct,\n    lhs: &Tensor, rhs_ylm: &Tensor, weights: &Tensor, grad_out: &Tensor,\n    gg_lhs: Option<&#38;Tensor>, gg_rhs: Option<&#38;Tensor>, gg_w: Option<&#38;Tensor>)\n    : Result<(Tensor, Tensor, Tensor, Tensor), NnError>  [F = -dE/dr]
+    +vjp_spherical_harmonics(&self, ctx: &AdjointContext<'_>, rel_vecs_fp32: &Tensor,\n    grad_ylm: &Tensor, spec: &SphericalHarmonicsSpec): Result<Tensor, NnError>
+  }
+
+  class ControlFlowAndScanAdjoint <<rust, struct, Copy, Clone, impl PrimitiveAdjointRule, 3-Mode Scan + DP FP32>> #DCFCE7;line:16A34A {
+    +enforce_dp_scan_fp32: bool  [inv true; 025::DpScanAttrs::force_fp32_accum]
+    --
+    +{static} DEFAULT: Self
+    +emit_cond_vjp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule, blk: BlockId,\n    pred: ValueId, attrs: &CondAttrs, grad_outs: &[Option<ValueId>])\n    : Result<SmallVec<[Option<ValueId>; 4]>, NnError>
+    +emit_while_vjp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule, blk: BlockId,\n    attrs: &WhileAttrs, grad_outs: &[Option<ValueId>])\n    : Result<SmallVec<[Option<ValueId>; 4]>, NnError>
+    +emit_temporal_scan_vjp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule,\n    blk: BlockId, op_kind: TemporalScanOpKind, mode: ScanMode,\n    revolve: Option<&#38;RevolveBudgetSpec>, ssd: Option<&#38;SsdChunkAttrs>,\n    ttt: Option<&#38;TttInnerAttrs>, dp: Option<&#38;DpScanAttrs>,\n    grad_outs: &[Option<ValueId>]): Result<SmallVec<[Option<ValueId>; 4]>, NnError>
+  }
+
+  ' Row 4: Algebraic Redistribute Adjoint & Architectural Proof Note (1 + note)
+  class RedistributeAlgebraicAdjoint <<rust, struct, Copy, Clone, impl PrimitiveAdjointRule, Exact Collective Duals>> #DCFCE7;line:16A34A {
+    +enforce_linear_token_once: bool  [preserves 090 AffineExactlyOnce use_count == 1]
+    --
+    +{static} DEFAULT: Self
+    +{static} dual_collective_kind(fwd_kind: CollectiveOpKind,\n    reduce_op: Option<ReduceCommOp>): Result<Option<CollectiveOpKind>, NnError>
+    +{static} adjoint_redistribute_step(step: &RedistributeStep): Result<Option<RedistributeStep>, NnError>
+    +{static} adjoint_all_to_all_spec(fwd_spec: &AllToAllSplitSpec): AllToAllSplitSpec  [transpose_for_backward()]
+    +emit_redistribute_vjp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule,\n    blk: BlockId, fwd_attrs: &RedistributeAttrs, fwd_a2a: Option<&#38;AllToAllSplitSpec>,\n    grad_out: ValueId): Result<(ValueId, Option<AsyncCommTokenId>), NnError>
+    +emit_redistribute_jvp_ir(&self, ctx: &AdjointContext<'_>, ir: &mut IrModule,\n    blk: BlockId, fwd_attrs: &RedistributeAttrs, tangent_in: ValueId): Result<ValueId, NnError>
+  }
+
+  note as N_ADJ
+    **Shared Eager/Graph Adjoint Contracts (P7-R4 · 0 E0191 · Exact 48B Lock)**
+    • **Acyclic Error Boundary (P7-R4)**: Every method returns leaf Result<T, NnError>
+      with ZERO dependency on 122::AutogradError (strictly acyclic DAG).
+    • **AdjointContext<'a> Layout Proof**: #[repr(C)] Rust Layout Lock (NOT extern "C" FFI);
+      [0..32] 3 refs/slice + [32..36] Option<NodePathId> NPO + [36..40] 2xu16 masks +
+      [40..46] 6x1B flags + [46..48] _pad = EXACT 48B (64b) / 32B (wasm32), align 8, 0B pad.
+    • **Exact Algebraic Collective Adjoints**: AllGather <-> ReduceScatter,
+      AllReduce <-> Identity, AllToAll <-> transposed AllToAll (higher-order exact).
+    • **Extensible 0-E0191 Core**: 128::NonSmoothDiffEngine directly implements
+      PrimitiveAdjointRule for QAT STE & SNN surrogate ops with 0 dynamic adapters.
+  end note
+}
+
+class "Intra-Crate L3a Imports (106..114, 131 · Acyclic)\n106::NnError (P7-R4 leaf) | 107::NodePathId\n108::ForwardHints<'a> | 110::DualAxisQuantOutput\n114::{AttentionAuxOutput, BlockMaskSpec, FlexAttentionMod}\n131::{BlockId, IrModule, IrNodeId, ValueId}" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+class "Upstream 4 Direct Cargo Deps (GATE-01 / GATE-07)\n001::{ScalarDType, StorageFormat} | 010..025::{OpCode, OpDescriptor,\n  OpFlags, RegionId, AdjointPolicy, AttrValueSpec, FiveAxisNumericPolicy,\n  Norm/Softmax/MatMul/Sdpa/Scaled/Grouped/Cond/While/Redistribute/SpMm/Deform/Scan Attrs}\n074::PrngKeyHandle | 089..090::{RedistributeStep, AllToAllSplitSpec, AsyncCommTokenId}\n092..105::{Tensor, DenseBlas, ScaledBlasEngine, GraphTopology, VoxelRulebook,\n  SegmentedTensorProduct, SphericalHarmonicsSpec, SpectralFftEngine, WirtingerGradSpec}" as EXT_UP <<external, dtype / opschema / compute / tensor>> #F8FAFC;line:64748B
+class "Downstream Autograd & L3b Consumers (0 Reverse Dep)\n123::DynamicReverseTape | 125::DualTensor / HigherOrderComposer\n127::{VjpGraphTransformer, JvpGraphTransformer, VmapBatchDimPass}\n128::NonSmoothDiffEngine (impl PrimitiveAdjointRule)\n129::ImplicitAndOdeAdjoint | L3b 153::DomainForensics (ERF via jvp_deformable)" as EXT_DOWN <<external, downstream consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships (Top-Down from Row 1 to Rows 2-4)
+PrimitiveAdjointRegistry o-right- PrimitiveAdjointRule : "core_rules LUT +\noot_rules RwLock"
+PrimitiveAdjointRule .right.> AdjointContext : "ctx: &AdjointContext<'_>"
+PrimitiveAdjointRegistry ..> AdjointContext : "ctx (48B Copy)"
+
+PrimitiveAdjointRule <|.. MatMulAndQuantAdjoint : "impl"
+PrimitiveAdjointRule <|.. SdpaFlexAdjoint : "impl"
+PrimitiveAdjointRule <|.. NormAndSoftmaxAdjoint : "impl"
+PrimitiveAdjointRule <|.. SparseAndDeformAdjoint : "impl"
+PrimitiveAdjointRule <|.. SpectralAndEquivariantAdjoint : "impl"
+PrimitiveAdjointRule <|.. ControlFlowAndScanAdjoint : "impl"
+PrimitiveAdjointRule <|.. RedistributeAlgebraicAdjoint : "impl"
+
+' Strict 3-Column x 4-Row Grid Layout (keeps width strictly < 3400px)
+PrimitiveAdjointRegistry -[hidden]right-> PrimitiveAdjointRule
+PrimitiveAdjointRule -[hidden]right-> AdjointContext
+
+PrimitiveAdjointRegistry -[hidden]down-> MatMulAndQuantAdjoint
+PrimitiveAdjointRule -[hidden]down-> SdpaFlexAdjoint
+AdjointContext -[hidden]down-> NormAndSoftmaxAdjoint
+MatMulAndQuantAdjoint -[hidden]right-> SdpaFlexAdjoint
+SdpaFlexAdjoint -[hidden]right-> NormAndSoftmaxAdjoint
+
+MatMulAndQuantAdjoint -[hidden]down-> SparseAndDeformAdjoint
+SdpaFlexAdjoint -[hidden]down-> SpectralAndEquivariantAdjoint
+NormAndSoftmaxAdjoint -[hidden]down-> ControlFlowAndScanAdjoint
+SparseAndDeformAdjoint -[hidden]right-> SpectralAndEquivariantAdjoint
+SpectralAndEquivariantAdjoint -[hidden]right-> ControlFlowAndScanAdjoint
+
+SparseAndDeformAdjoint -[hidden]down-> RedistributeAlgebraicAdjoint
+SpectralAndEquivariantAdjoint -[hidden]down-> N_ADJ
+ControlFlowAndScanAdjoint -[hidden]down-> N_ADJ
+RedistributeAlgebraicAdjoint -[hidden]right-> N_ADJ
+
+' External Tier cleanly below Row 4 (3 columns matching above)
+RedistributeAlgebraicAdjoint -[hidden]down-> EXT_L3A
+N_ADJ -[hidden]down-> EXT_UP
+N_ADJ -[hidden]down-> EXT_DOWN
+EXT_L3A -[hidden]right-> EXT_UP
+EXT_UP -[hidden]right-> EXT_DOWN
+
+RedistributeAlgebraicAdjoint ..> EXT_L3A : "106::NnError /\n131::IrModule"
+RedistributeAlgebraicAdjoint ..> EXT_UP : "089/090 + 100..105\ndomain kernels"
+EXT_DOWN ..> PrimitiveAdjointRegistry : "shared Eager +\nGraph AD dispatch"
+
+legend bottom
+  **Class 126 Invariants (crates/synop-nn/src/autograd/adjoints.rs — EXACT 10 Concrete Types · P7-R4 · GATE-01 / GATE-07 · 0 E0191)**
+  • **Single Shared Core (0 Code Duplication)**: PrimitiveAdjointRegistry serves both eager (123/125) and define-and-run SSA graph AD (127) via stateless
+    PrimitiveAdjointRule (0 assoc types, 0 generic methods, 0 E0191), auto-deriving JVP for LinearSelf and ElementwiseWirtinger ops via 012::AdjointPolicy.
+  • **Exact 48B Layout Lock & Precision Guards**: AdjointContext<'a> is 48B repr(C) Rust Layout Lock (NOT extern "C" FFI) carrying split_phase (F/I/W),
+    needs_input_grad_mask DCE, FP32 coordinate pin (GATE-07 deformable/spectral/equi), deterministic CSC/dQ write order, and 0 silent FP32 dequant.
+  • **Higher-Order & Distributed Exactness**: SpectralAndEquivariantAdjoint exposes double_vjp_segmented_tp for conservative force fields (F = -dE/dr);
+    RedistributeAlgebraicAdjoint preserves 090 linear token use_count == 1 and exact AG <-> RS / AR <-> Id / A2A^T duals.
+endlegend
+
+@enduml

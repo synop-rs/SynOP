@@ -1,0 +1,261 @@
+@startuml SynOP_Class_131_Jit_Dense_Arena_Ssa_Ir_And_3Mode_Scan
+title SynOP Class 131 — crates/synop-nn/src/jit/ir.rs (56B Dense Arena SSA IR, 128B IrValueDesc, O(1) Euler-Tour Dominance, 3-Mode Scan & Concrete SsaIrStore)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/ir.rs (11 Concrete Types · Re-export 011::RegionId · Aliases NodeId, CanonicalSsaIrStore · P7-R1 / P7-R2 / P7-R10)" #EFF6FF;line:1D4ED8 {
+
+  class SsaIrStore <<rust, struct, Send + Sync, Canonical Concrete SSOT Store (P7-R1; &self RwLock)>> #CCFBF1;line:0D9488 {
+    -modules: RwLock<HashMap<IrModuleId, Arc<IrModule>>>
+    -next_module_id: AtomicU32  [starts at 1]
+    -default_schema_version: u32
+    .. pub type CanonicalSsaIrStore = SsaIrStore; (P7-R1) ..
+    --
+    +{static} new(default_schema_version: u32): Self
+    +default_schema_version(&self): u32
+    +allocate_module_id(&self): Result<IrModuleId, NnError>
+    +create_module(&self, schema_version: u32): Result<IrModule, NnError>
+    +seal_and_insert(&self, module: IrModule): Result<Arc<IrModule>, NnError>
+    +get(&self, id: IrModuleId): Result<Arc<IrModule>, NnError>
+    +clone_for_transform(&self, src_id: IrModuleId): Result<IrModule, NnError>
+    +remove(&self, id: IrModuleId): Option<Arc<IrModule>>
+    +contains(&self, id: IrModuleId): bool | len(&self): usize | is_empty(&self): bool
+  }
+
+  class IrModule <<rust, struct, Clone, Dense Arena SSA Module + O(1) Dom + Verifier + P7-R10 Primitives>> #CCFBF1;line:0D9488 {
+    +{static} CURRENT_SCHEMA_VERSION: u32 = 6 | MIN_SUPPORTED_SCHEMA_VERSION: u32 = 1
+    -module_id: IrModuleId | ir_schema_version: u32 | dom_valid: bool | sealed: bool
+    -nodes: Vec<IrNode> | values: Vec<IrValueDesc> | blocks: Vec<IrBlock> | regions: Vec<IrRegion>
+    -input_pool: Vec<ValueId> | output_pool: Vec<ValueId> | nested_region_pool: Vec<RegionId>
+    -block_arg_pool: Vec<ValueId> | yield_pool: Vec<ValueId> | capture_pool: Vec<ValueId>
+    -block_node_order: Vec<IrNodeId> | attr_blob: Vec<u8> | attr_spans: Vec<(u32, u32)>
+    --
+    +{static} new(module_id: IrModuleId, ir_schema_version: u32): Result<Self, NnError>
+    +module_id(&self): IrModuleId | ir_schema_version(&self): u32 | is_sealed(&self): bool | is_dom_valid(&self): bool
+    +push_block_arg(&mut self, block: BlockId, desc: IrValueDesc): Result<ValueId, NnError>
+    +create_nested_region(&mut self, parent: RegionId, kind: u8, sig: RegionSignature,\n    scan_spec: Option<ScanRegionSpec>): Result<(RegionId, BlockId), NnError>
+    +push_node(&mut self, block: BlockId, op_code: OpCode, op_flags: OpFlags, inputs: &[ValueId],\n    out_descs: &[IrValueDesc], attr_bytes: &[u8], nested_regions: &[RegionId], path_id: Option<PathId>,\n    sharding: Option<ShardingSpecId>, node_state: u16): Result<(IrNodeId, SmallVec<[ValueId; 4]>), NnError>
+    +emit_mesh_coord(&mut self, block: BlockId, mesh_axis: u16, coord_sym_dim: SymDim,\n    device: DeviceHandle, path_id: Option<PathId>): Result<(IrNodeId, ValueId), NnError>
+    +set_block_yields(&mut self, block: BlockId, yields: &[ValueId]): Result<(), NnError>
+    +mark_value_probe_anchored(&mut self, val: ValueId): Result<(), NnError>
+    +node(&self, id: IrNodeId): Option<&#38;IrNode> | value(&self, id: ValueId): Option<&#38;IrValueDesc>
+    +block(&self, id: BlockId): Option<&#38;IrBlock> | region(&self, id: RegionId): Option<&#38;IrRegion>
+    +node_inputs/outputs/nested_regions/attr_bytes(&self, id: IrNodeId) | block_args/yields/nodes(&self, id: BlockId)
+    +nodes(&self): &[IrNode] | values(&self): &[IrValueDesc] | blocks(&self): &[IrBlock] | regions(&self): &[IrRegion]
+    +rebuild_dominance(&mut self): Result<(), NnError> | verify_ssa(&self, expected_ver: u32): Result<(), NnError>
+    +dominates(&self, def_node: IrNodeId, use_node: IrNodeId): bool  [O(1) 3-int proof]
+    +dominates_value(&self, val: ValueId, use_node: IrNodeId): bool  [node out or block arg]
+    .. P7-R10 Domain-Neutral Structural Primitives (0 Import of 141; PROBE_TRANSPARENT & STATE_PROBE_ANCHOR only) ..
+    +probe_node_count(&self): u32
+    +insert_node_after(&mut self, anchor: IrNodeId, op_code: OpCode, op_flags: OpFlags, inputs: &[ValueId],\n    out_descs: &[IrValueDesc], attr_bytes: &[u8], path_id: Option<PathId>, node_state: u16): Result<(IrNodeId, SmallVec<[ValueId; 4]>), NnError>
+    +rewire_dominated_uses(&mut self, old_val: ValueId, new_val: ValueId, after_node: IrNodeId): Result<u32, NnError>
+    +remove_tagged_nodes_and_rewire(&mut self, node_state_mask: u16, filter_attr_tag: Option<u64>): Result<u32, NnError>
+  }
+
+  class IrRegion <<rust, struct, Clone + Eq, First-Class Nested Structured Control-Flow / Flex / Scan Region>> #E0E7FF;line:4F46E5 {
+    +region_id: RegionId  [011::RegionId; 0 = ROOT]
+    +parent_region: Option<RegionId> | owner_node: Option<IrNodeId>
+    +signature: RegionSignature  [018 (12B repr(C))]
+    +blocks: SmallVec<[BlockId; 2]>  [entry block at blocks[0]]
+    +capture_start: u32 | capture_len: u16 | region_kind: u8
+    +scan_spec: Option<ScanRegionSpec>  [Some iff KIND_SCAN]
+    +{static} KIND_ROOT = 0 | KIND_COND_THEN = 1 | KIND_COND_ELSE = 2
+    +{static} KIND_WHILE_COND = 3 | KIND_WHILE_BODY = 4
+    +{static} KIND_FLEX_SCORE_MOD = 5 | KIND_FLEX_MASK_MOD = 6 | KIND_SCAN = 7
+    --
+    +entry_block(&self): Option<BlockId>
+    +is_loop_region(&self): bool  [WHILE_COND | WHILE_BODY | SCAN]
+    +scan_spec(&self): Option<&#38;ScanRegionSpec>
+  }
+
+  enum ScanRegionSpec <<rust, enum, Copy + Eq, 1st-Class 3-Mode TemporalScanOps (ADR-019 / 025 SSOT)>> #EDE9FE;line:7C3AED {
+    {field} SequentialRevolve { op_kind: TemporalScanOpKind, revolve: RevolveBudgetSpec,\n    time_axis: u8, num_carried_states: u16, preserve_step_state_fp32: bool }
+    {field} ParallelAssociative { op_kind: TemporalScanOpKind, ssd: Option<SsdChunkAttrs>,\n    ttt: Option<TttInnerAttrs>, time_axis: u8, num_carried_states: u16 }
+    {field} LogSemiringDp { dp: DpScanAttrs, time_axis: u8, target_axis: u8 }
+    --
+    +scan_mode(&self): ScanMode  [const; 025::ScanMode]
+    +op_kind(&self): TemporalScanOpKind  [const; 025]
+    +validate(&self): Result<(), NnError>  [FP32 DP / Revolve checks]
+  }
+
+  class IrNode <<rust, struct, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 56B (sub-64B), align(8) (P7-R2)>> #DBEAFE;line:2563EB {
+    +op_flags: OpFlags  [0..8: 8B, 010 incl. PROBE_TRANSPARENT = 0x0400]
+    +op_code: OpCode  [8..12: 4B, 010::OpCode]
+    +region_id: RegionId  [12..16: 4B, 011::RegionId, 0 = ROOT]
+    +block_id: BlockId  [16..20: 4B, owning IrBlock]
+    +topo_position: u32  [20..24: 4B, Child-Regions-First O(1) dom ordinal]
+    +input_start: u32 | output_start: u32  [24..32: 8B flat pool offsets]
+    +nested_region_start: u32 | attr_id: u32  [32..40: 8B; ATTR_NONE = u32::MAX]
+    +path_id: Option<PathId>  [40..44: 4B, 011 NPO]
+    +sharding: Option<ShardingSpecId>  [44..48: 4B, 011 NPO]
+    +input_len: u16 | output_len: u16  [48..52: 4B, 1:N spans]
+    +nested_region_len: u16 | node_state: u16  [52..56: 4B, 0B implicit pad]
+    +{static} STATE_LIVE = 0x01 | STATE_PROBE_ANCHOR = 0x02 | STATE_HAS_SCAN_SPEC = 0x04
+    +{static} STATE_COOR_MESH_COORD = 0x08 | STATE_LINEAR_COMM_START = 0x10
+    +{static} STATE_LINEAR_COMM_WAIT = 0x20 | STATE_RUNTIME_ASSERT = 0x40
+    --
+    +input_span(&self): (u32, u16) | output_span(&self): (u32, u16)
+    +nested_region_span(&self): (u32, u16) | has_nested_regions(&self): bool
+    +is_live(&self): bool | is_probe_transparent(&self): bool
+    +is_pure(&self): bool | is_mesh_coord(&self): bool
+  }
+
+  class IrValueDesc <<rust, struct, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 128B (2 x86 CL), align(8) (P7-R2)>> #DBEAFE;line:2563EB {
+    +shape: TensorShapeSpec  [0..72: 72B align 8, 012 with 8x 011::SymDim]
+    +storage_format: StorageFormat  [72..80: 8B, 001 5-variant]
+    +layout_contract: LayoutContract  [80..88: 8B, 012]
+    +device: DeviceHandle  [88..96: 8B, 011]
+    +sharding: Option<ShardingSpecId> | alias_group: Option<AliasGroupId>  [96..104: 8B NPO]
+    +path_id: Option<PathId> | def_node: Option<IrNodeId>  [104..112: 8B; None = block arg]
+    +def_block: BlockId | def_region: RegionId  [112..120: 8B, O(1) cross-region]
+    +use_count: u32  [120..124: 4B, O(1) DCE & Linear AsyncToken == 1]
+    +def_out_idx: u16 | value_flags: u16  [124..128: 4B, 0B implicit pad]
+    +{static} VAL_TENSOR = 0x01 | VAL_LINEAR_ASYNC_TOKEN = 0x02 | VAL_INFLIGHT_COMM = 0x04
+    +{static} VAL_PROBE_ANCHORED = 0x08 | VAL_STATE_SLOT = 0x10
+    +{static} VAL_MESH_COORD_SYM = 0x20 | VAL_HAS_UNBACKED_DIM = 0x40
+    --
+    +is_block_arg(&self): bool | is_linear_async_token(&self): bool
+    +is_probe_anchored(&self): bool | is_mesh_coord(&self): bool
+  }
+
+  class IrBlock <<rust, struct, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 56B, align(4)>> #DBEAFE;line:2563EB {
+    +block_id: BlockId | parent_region: RegionId  [0..8: 8B]
+    +arg_start: u32 | yield_start: u32  [8..16: 8B pool offsets]
+    +node_start: u32 | node_len: u32  [16..24: 8B block_node_order span]
+    +entry_topo_pos: u32 | exit_topo_pos: u32  [24..32: 8B]
+    +dom_tin: u32 | dom_tout: u32  [32..40: 8B inline Euler-tour timestamps]
+    +dom_parent_block: Option<BlockId>  [40..44: 4B NPO; None iff root entry]
+    +dom_owner_node_topo: u32  [44..48: 4B enclosing owner_node topo]
+    +arg_len: u16 | yield_len: u16  [48..52: 4B]
+    +dom_depth: u16 | block_flags: u16  [52..56: 4B, 0B implicit pad]
+    +{static} BLOCK_ENTRY = 0x01 | BLOCK_SEALED = 0x02 | BLOCK_HAS_LINEAR_TOKENS = 0x04
+    --
+    +arg_span(&self): (u32, u16) | yield_span(&self): (u32, u16)
+    +is_dom_ancestor_or_eq(&self, desc: &Self): bool  [O(1) Euler interval]
+  }
+
+  class IrModuleId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Canonical Handle 1]
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_nonzero(v: NonZeroU32): Self
+    +get(self): u32
+  }
+
+  class BlockId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Canonical Handle 3; dense = raw - 1]
+    +{static} ENTRY: Self = Self(NonZeroU32::MIN)  [raw == 1]
+    --
+    +{static} new(raw: u32): Option<Self> | from_dense_index(idx: usize): Option<Self>
+    +get(self): u32 | dense_index(self): usize | is_entry(self): bool
+  }
+
+  class IrNodeId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Alias NodeId (P7-R2)>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Canonical Handle 4; distinct from 073/123]
+    .. pub type NodeId = IrNodeId; (0-cost SSOT alias) ..
+    --
+    +{static} new(raw: u32): Option<Self> | from_dense_index(idx: usize): Option<Self>
+    +get(self): u32 | dense_index(self): usize
+  }
+
+  class ValueId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Canonical Handle 5; dense = raw - 1]
+    --
+    +{static} new(raw: u32): Option<Self> | from_dense_index(idx: usize): Option<Self>
+    +get(self): u32 | dense_index(self): usize
+  }
+
+  note bottom of SsaIrStore
+    **O(1) Child-Regions-First Dominance Proof (P7C-R1)**
+    • rebuild_dominance() assigns Euler-tour (dom_tin, dom_tout)
+      per IrBlock and numbers nested region nodes BEFORE owner_node.
+    • dominates(d, u) = (B_d.dom_tin <= B_u.dom_tin) &&
+      (B_u.dom_tout <= B_d.dom_tout) && (d.topo_position < u.topo_position).
+    • Blocks owner self-read, time-travel, and region escape in 3 int cmps.
+  end note
+}
+
+together {
+  class "Component 09 Port\n09::ISsaIrStore (I_IR)\nRealized by 131::SsaIrStore\n(0 vtable / 0 &mut contention)" as EXT_PORT <<external, Component 09 Port>> #F8FAFC;line:64748B
+  class "synop-dtype 001 / synop-nn 106\n001::StorageFormat (8B 5-variant)\n106::NnError (leaf error; 0 cycle)" as EXT_DTYPE_NN <<external, synop-dtype 001 / synop-nn 106>> #F8FAFC;line:64748B
+  class "synop-opschema Core (010 / 011 / 012)\n010::{OpCode (4B), OpFlags (8B, PROBE_TRANSPARENT)}\n011::{RegionId (4B ROOT=0, re-exported), PathId,\n  AliasGroupId, ShardingSpecId, DeviceHandle, SymDim (8B)}\n012::{TensorShapeSpec (72B), LayoutContract (8B)}" as EXT_OPSCHEMA_CORE <<external, synop-opschema 010..012>> #F8FAFC;line:64748B
+  class "synop-opschema Control & Scan (018 / 025)\n018::RegionSignature (12B repr(C))\n025::{ScanMode, TemporalScanOpKind,\n  RevolveBudgetSpec (8B), SsdChunkAttrs (12B),\n  TttInnerAttrs (12B), DpScanAttrs (8B)}" as EXT_OPSCHEMA_OPS <<external, synop-opschema 018 / 025>> #F8FAFC;line:64748B
+}
+
+' Internal Relationships (Top-Down Composition)
+SsaIrStore o-- IrModule : "Arc<IrModule> sealed"
+SsaIrStore *-- IrModuleId : "key"
+IrModule *-- IrModuleId : "module_id"
+IrModule *-- IrRegion : "regions Vec"
+IrModule *-- IrNode : "nodes Vec (56B)"
+IrModule *-- IrValueDesc : "values Vec (128B)"
+IrModule *-- IrBlock : "blocks Vec (56B)"
+IrRegion o-- ScanRegionSpec : "scan_spec (KIND_SCAN)"
+IrRegion *-- BlockId : "blocks SmallVec"
+IrRegion o-- IrNodeId : "owner_node"
+IrNode *-- BlockId : "block_id"
+IrNode ..> ValueId : "input / output spans"
+IrValueDesc *-- BlockId : "def_block"
+IrValueDesc o-- IrNodeId : "def_node (None = arg)"
+IrBlock *-- BlockId : "block_id / dom_parent"
+
+' External Relationships
+SsaIrStore ..|> EXT_PORT : "realizes I_IR (P7-R1)"
+IrValueDesc ..> EXT_DTYPE_NN : "001::StorageFormat"
+IrNode ..> EXT_OPSCHEMA_CORE : "OpCode / OpFlags /\nRegionId / PathId / Sharding"
+IrValueDesc ..> EXT_OPSCHEMA_CORE : "TensorShapeSpec (72B) /\nLayoutContract / Device"
+IrRegion ..> EXT_OPSCHEMA_OPS : "RegionSignature (12B)"
+ScanRegionSpec ..> EXT_OPSCHEMA_OPS : "025 3-Mode Scan Attrs"
+
+' Top-Down Balanced Grid Layout (Aligned with Composition Flow)
+SsaIrStore -[hidden]right-> IrModule
+
+SsaIrStore -[hidden]down-> IrRegion
+IrModule -[hidden]down-> ScanRegionSpec
+IrRegion -[hidden]right-> ScanRegionSpec
+
+IrRegion -[hidden]down-> IrNode
+ScanRegionSpec -[hidden]down-> IrBlock
+IrNode -[hidden]right-> IrValueDesc
+IrValueDesc -[hidden]right-> IrBlock
+
+IrNode -[hidden]down-> IrModuleId
+IrValueDesc -[hidden]down-> BlockId
+IrBlock -[hidden]down-> ValueId
+IrModuleId -[hidden]right-> BlockId
+BlockId -[hidden]right-> IrNodeId
+IrNodeId -[hidden]right-> ValueId
+
+' External Tier Strictly Below Package
+IrModuleId -[hidden]down-> EXT_PORT
+BlockId -[hidden]down-> EXT_DTYPE_NN
+IrNodeId -[hidden]down-> EXT_OPSCHEMA_CORE
+ValueId -[hidden]down-> EXT_OPSCHEMA_OPS
+EXT_PORT -[hidden]right-> EXT_DTYPE_NN
+EXT_DTYPE_NN -[hidden]right-> EXT_OPSCHEMA_CORE
+EXT_OPSCHEMA_CORE -[hidden]right-> EXT_OPSCHEMA_OPS
+
+legend bottom
+  **Class 131 Invariants (crates/synop-nn/src/jit/ir.rs — 11 Concrete Types · P7-R1 / P7-R2 / P7-R10 · GATE-01 Pure Leaf IR)**
+  • **Canonical Single Store & Naming (P7-R1 / P7-R2)**: SsaIrStore (&self interior RwLock, alias CanonicalSsaIrStore) is the sole concrete SSOT store across
+    Part 7 (realizes 09::ISsaIrStore); IrNode (56B), IrValueDesc (128B), and IrNodeId (alias NodeId) are the canonical names; 011::RegionId (0 = ROOT) is re-exported.
+  • **Rust Layout Locks (0B Implicit Pad)**: IrNode (56B align 8), IrValueDesc (128B align 8), and IrBlock (56B align 4) carry repr(C) strictly as Rust Layout Locks
+    (NOT extern "C" FFI); seal_and_insert() atomically runs rebuild_dominance() + verify_ssa() (linear AsyncToken use_count == 1 in same RegionId) before Arc publish.
+  • **Domain-Neutral Structural Mutation (P7-R10)**: IrModule exposes probe_node_count, insert_node_after, rewire_dominated_uses, and remove_tagged_nodes_and_rewire
+    checking only 010::OpFlags::PROBE_TRANSPARENT & IrNode::STATE_PROBE_ANCHOR — ZERO import of 141::probe_weaving or autograd (pure acyclic leaf).
+endlegend
+
+@enduml

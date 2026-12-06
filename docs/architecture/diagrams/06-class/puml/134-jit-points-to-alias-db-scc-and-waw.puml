@@ -1,0 +1,199 @@
+@startuml SynOP_Class_134_Jit_Points_To_Alias_Db_Scc_And_Waw
+title SynOP Class 134 — crates/synop-nn/src/jit/alias_db.rs (Points-To Lattice, Iterative Tarjan SCC Fixed-Point, Explicit WAW/WAR/RAW & TooHard to SafeCopy)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/alias_db.rs (8 Concrete Types · Re-export 078::InplaceRejectReason · Conservative TooHard to SafeCopy · P7C-R5)" #EFF6FF;line:1D4ED8 {
+
+  class PointsToAliasDb <<rust, struct, Clone, Complete Points-To, Escape, Indirect-Taint & Explicit WAW/WAR/RAW DB>> #CCFBF1;line:0D9488 {
+    -module_id: IrModuleId
+    -value_points_to: Vec<PointsToSet>  [dense by ValueId::dense_index()]
+    -alias_group_regions: HashMap<AliasGroupId, AliasRegionId>  [weight-tying SSOT]
+    -node_effects: Vec<(IrNodeId, ValueId, MemoryEffect)>
+    -waw_hazards: Vec<WawHazardRecord> | war_raw_hazards: Vec<WawHazardRecord>
+    -probe_anchored_bitset: Vec<u64>
+    -scc_iterations: u32 | next_region_raw: u32
+    --
+    +{static} analyze(module: &IrModule, sym_engine: &PureRustSymEngine,\n    probe_anchored: &[ValueId]): Result<Self, NnError>
+    +module_id(&self): IrModuleId | scc_iterations(&self): u32
+    +points_to(&self, val: ValueId): Option<&#38;PointsToSet>
+    +query_alias(&self, a: ValueId, b: ValueId, module: &IrModule,\n    sym_engine: &PureRustSymEngine): AliasKind
+    +is_escaped(&self, val: ValueId): bool | is_probe_anchored(&self, val: ValueId): bool
+    +is_indirect_tainted(&self, val: ValueId): bool
+    +waw_hazards(&self): &[WawHazardRecord] | war_raw_hazards(&self): &[WawHazardRecord]
+    +has_waw_between(&self, writer_a: IrNodeId, writer_b: IrNodeId): Option<&#38;WawHazardRecord>
+    +can_reorder_nodes(&self, earlier: IrNodeId, later: IrNodeId): bool  [false on any WAW/WAR/RAW]
+    +check_inplace_safety(&self, node: IrNodeId, out_idx: u16, donor_input_idx: u8,\n    donor_val: ValueId, out_val: ValueId, module: &IrModule,\n    sym_engine: &PureRustSymEngine): InplaceSafetyDecision
+  }
+
+  class TarjanSccSolver <<rust, struct, Clone, Iterative O(V+E) Tarjan SCC & Loop Fixed-Point Solver>> #FEF3C7;line:D97706 {
+    +{static} DEFAULT_MAX_ITERATIONS: u32 = 64
+    -num_values: u32
+    -adj_offsets: Vec<u32> | adj_targets: Vec<ValueId>  [CSR + While/Scan backedges]
+    -dfs_index: Vec<u32> | lowlink: Vec<u32>
+    -on_stack: Vec<u64>  [bitset]
+    -stack: Vec<ValueId>  [iterative workstack; 0 recursion stack overflow]
+    -sccs_topo: Vec<Vec<ValueId>>
+    -max_iterations: u32  [overflow promotes cyclic SCC to unknown_top]
+    --
+    +{static} from_ir_module(module: &IrModule, max_iterations: u32): Self
+    +compute_sccs(&mut self): &[Vec<ValueId>]
+    +solve_fixed_point(&mut self, pts: &mut [PointsToSet]): Result<u32, NnError>
+    +scc_count(&self): usize | has_loop_carried_cycle(&self): bool
+  }
+
+  class PointsToSet <<rust, struct, Clone + Eq + Default, Sorted SmallVec (inline 4) + Top/Escape/Taint/Probe>> #E0E7FF;line:4F46E5 {
+    -regions: SmallVec<[AliasRegionId; 4]>  [sorted ascending & deduped]
+    -is_unknown_top: bool  [lattice Top: may alias everything -> TooHard]
+    -is_escaped: bool  [module output / FFI / StateSlot / collective]
+    -is_indirect_tainted: bool  [fixed-point Gather/Scatter/DynamicSlice taint]
+    -is_probe_anchored: bool  [L3b PROBE_TRANSPARENT anchor -> blocks overwrite]
+    --
+    +{static} empty(): Self | singleton(region: AliasRegionId): Self | unknown_top(): Self
+    +insert(&mut self, region: AliasRegionId): bool  [true iff lattice grew]
+    +union_assign(&mut self, rhs: &Self): bool
+    +mark_unknown_top/escaped/indirect_tainted/probe_anchored(&mut self): bool
+    +intersects(&self, rhs: &Self): AliasKind | as_slice(&self): &[AliasRegionId]
+    +is_unknown_top(&self): bool | is_escaped(&self): bool
+    +is_indirect_tainted(&self): bool | is_probe_anchored(&self): bool
+  }
+
+  class WawHazardRecord <<rust, struct, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 24B, align(4)>> #DBEAFE;line:2563EB {
+    +writer_a: IrNodeId | writer_b: IrNodeId  [0..8: 8B, earlier/later topo]
+    +region: Option<AliasRegionId>  [8..12: 4B NPO; None iff UnknownTooHard]
+    +conflicting_value: ValueId  [12..16: 4B]
+    +alias_kind: AliasKind  [16..17: 1B]
+    +effect_a: MemoryEffect | effect_b: MemoryEffect  [17..19: 2B]
+    +hazard_kind: u8  [19..20: 1B, HAZARD_WAW | WAR | RAW]
+    +requires_copy: bool  [20..21: 1B, true => SafeCopy mandatory]
+    -_pad: [u8; 3]  [21..24: 3B zeroed; 0B implicit pad]
+    +{static} HAZARD_WAW = 0 | HAZARD_WAR = 1 | HAZARD_RAW = 2
+    --
+    +is_waw(&self): bool | is_war(&self): bool | is_raw(&self): bool
+    +requires_safe_copy(&self): bool
+  }
+
+  enum InplaceSafetyDecision <<rust, enum, Copy + Eq + Hash, EXACT 8B, align(4), Mirrors 078::InplaceProver>> #EDE9FE;line:7C3AED {
+    {field} ProvenSafe { donor_input_idx: u8, donor_value: ValueId }  [0B extra alloc]
+    {field} TooHardSafeCopy { reason: InplaceRejectReason }  [078 SSOT; blocks silent overwrite]
+    .. pub use synop_compute::graph::inplace_planner::InplaceRejectReason; (P7C-R5) ..
+    --
+    +is_proven_safe(self): bool | requires_safe_copy(self): bool
+    +donor_value(self): Option<(u8, ValueId)>
+    +reject_reason(self): Option<InplaceRejectReason>
+  }
+
+  class AliasRegionId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Canonical Abstract Storage Region Handle]
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_dense_index(idx: usize): Option<Self>
+    +get(self): u32 | dense_index(self): usize
+  }
+
+  enum AliasKind <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B, Monotone Lattice>> #EDE9FE;line:7C3AED {
+    Disjoint = 0
+    ExactSame = 1
+    SubView = 2
+    MayAlias = 3
+    UnknownTooHard = 4  [unconditionally forces SafeCopy]
+    --
+    +is_provably_disjoint(self): bool | may_overlap(self): bool
+    +is_too_hard(self): bool
+    +join(self, rhs: Self): Self  [monotone upward to UnknownTooHard]
+  }
+
+  enum MemoryEffect <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B>> #EDE9FE;line:7C3AED {
+    Read = 0
+    Write = 1
+    ReadWrite = 2
+    Alloc = 3
+    Free = 4
+    --
+    +reads(self): bool | writes(self): bool
+    +is_mutating(self): bool
+    +conflicts_with(self, other: Self): bool
+  }
+
+  note bottom of InplaceSafetyDecision
+    **4-Stage Conservative Analysis Pipeline**
+    1. Seed AliasRegionIds, unify 011::AliasGroupId weight ties,
+       mark escaped / probe_anchored / IRREGULAR_GATHER taint.
+    2. Run TarjanSccSolver::solve_fixed_point over While/Scan/Cond.
+    3. Refine strided views via 133::AffineGcdSolver (size-1 norm).
+    4. Sweep effects for explicit WAW / WAR / RAW WawHazardRecords.
+    Any unprovable overlap or cap overflow => TooHardSafeCopy.
+  end note
+}
+
+together {
+  class "synop-compute 078 (SSOT Reuse)\n078::InplaceRejectReason (1B repr(u8))\n  [re-exported verbatim — P7C-R5]\nMirrors 078::InplaceProver TooHard to SafeCopy" as EXT_COMPUTE_078 <<external, synop-compute 078>> #F8FAFC;line:64748B
+  class "synop-opschema (010 / 011)\n010::OpFlags (IRREGULAR_GATHER,\n  PROBE_TRANSPARENT, MUTATES_INPUT)\n011::AliasGroupId (4B weight-tying SSOT)" as EXT_OPSCHEMA <<external, synop-opschema 010 / 011>> #F8FAFC;line:64748B
+  class "synop-nn (106 / 131 / 133)\n106::NnError (leaf error)\n131::{IrModule, IrModuleId, IrNodeId, ValueId}\n133::{PureRustSymEngine, AffineGcdSolver, BoolRange}\n  [prove_strided_views_disjoint size-1 norm]" as EXT_NN_JIT <<external, synop-nn 106 / 131 / 133>> #F8FAFC;line:64748B
+}
+
+' Internal Relationships (Top-Down Composition)
+PointsToAliasDb ..> TarjanSccSolver : "analyze() fixed-point"
+PointsToAliasDb *-- PointsToSet : "value_points_to"
+PointsToAliasDb *-- WawHazardRecord : "waw / war_raw hazards"
+PointsToAliasDb ..> InplaceSafetyDecision : "check_inplace_safety()"
+PointsToAliasDb *-- MemoryEffect : "node_effects"
+PointsToAliasDb ..> AliasKind : "query_alias()"
+TarjanSccSolver ..> PointsToSet : "solve_fixed_point()"
+PointsToSet *-- AliasRegionId : "regions SmallVec"
+PointsToSet ..> AliasKind : "intersects()"
+WawHazardRecord o-- AliasRegionId : "region (None = Top)"
+WawHazardRecord *-- AliasKind : "alias_kind"
+WawHazardRecord *-- MemoryEffect : "effect_a / effect_b"
+
+' External Relationships
+InplaceSafetyDecision ..> EXT_COMPUTE_078 : "078::InplaceRejectReason\n(P7C-R5 SSOT reuse)"
+PointsToAliasDb ..> EXT_OPSCHEMA : "010::OpFlags /\n011::AliasGroupId ties"
+PointsToAliasDb ..> EXT_NN_JIT : "131::IrModule &\n133::AffineGcdSolver"
+TarjanSccSolver ..> EXT_NN_JIT : "131::IrModule / ValueId"
+
+' Top-Down Balanced Grid Layout
+PointsToAliasDb -[hidden]right-> TarjanSccSolver
+
+PointsToAliasDb -[hidden]down-> PointsToSet
+TarjanSccSolver -[hidden]down-> InplaceSafetyDecision
+PointsToSet -[hidden]right-> WawHazardRecord
+WawHazardRecord -[hidden]right-> InplaceSafetyDecision
+
+PointsToSet -[hidden]down-> AliasRegionId
+WawHazardRecord -[hidden]down-> AliasKind
+InplaceSafetyDecision -[hidden]down-> MemoryEffect
+AliasRegionId -[hidden]right-> AliasKind
+AliasKind -[hidden]right-> MemoryEffect
+
+' External Tier Strictly Below Package
+AliasRegionId -[hidden]down-> EXT_COMPUTE_078
+AliasKind -[hidden]down-> EXT_OPSCHEMA
+MemoryEffect -[hidden]down-> EXT_NN_JIT
+EXT_COMPUTE_078 -[hidden]right-> EXT_OPSCHEMA
+EXT_OPSCHEMA -[hidden]right-> EXT_NN_JIT
+
+legend bottom
+  **Class 134 Invariants (crates/synop-nn/src/jit/alias_db.rs — 8 Concrete Types · P7C-R5 · GATE-01)**
+  • **Iterative Tarjan SCC & Loop-Carried Convergence**: TarjanSccSolver uses an explicit heap workstack (zero recursion overflow) over CSR forward + While/Scan
+    backedges and monotonically propagates PointsToSet + indirect_taint + escape; exceeding max_iterations safely promotes the cyclic SCC to unknown_top.
+  • **Explicit WAW / WAR / RAW & Probe Protection**: WawHazardRecord (EXACT 24B align 4 repr(C) Rust Layout Lock, NOT extern "C" FFI, explicit _pad: [u8; 3]) records
+    every conflicting write/read pair so can_reorder_nodes() and check_inplace_safety() never silently clobber live, escaped, indirect-tainted, or PROBE_ANCHORED values.
+  • **Conservative TooHard to SafeCopy Parity (P7C-R5)**: InplaceSafetyDecision (EXACT 8B Rust enum with NonZeroU32 niche packing) re-exports 078::InplaceRejectReason
+    directly and refines strided views with 133::AffineGcdSolver::prove_strided_views_disjoint (size-1 normalized), guaranteeing 1:1 parity with L1 078::InplaceProver.
+endlegend
+
+@enduml

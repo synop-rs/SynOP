@@ -1,0 +1,203 @@
+@startuml SynOP_Class_127_Autograd_Graph_Ad_And_Split_Vjp_Bundle
+title SynOP Class 127 — crates/synop-nn/src/autograd/graph_ad.rs (3-IrModuleId SplitVjpBundle, SymExportManifest, SplitVjpSlabLease, 1-Pass JVP & SSA Vmap)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/graph_ad.rs (EXACT 9 Concrete Types · L3a synop-nn · P7-R1 &SsaIrStore · P7-R4 NnError · P7-R11/R12 · Obj 24 / Seq 22)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Graph-to-Graph AD Transformers (3)
+  class VjpGraphTransformer <<rust, service, Clone, Define-and-Run Reverse SSA AD, 0 Pipeline Hacks>> #CCFBF1;line:0D9488 {
+    -adjoints: Arc<PrimitiveAdjointRegistry>  [126 shared Eager/Graph core]
+    -emit_explicit_sum_to_cast: bool  [invariant true; 0 implicit fixup]
+    -preserve_probe_transparent: bool  [invariant true; 010::OpFlags::PROBE_TRANSPARENT]
+    --
+    +{static} new(adjoints: Arc<PrimitiveAdjointRegistry>): Self
+    +vjp_ir(&self, store: &SsaIrStore, fwd_id: IrModuleId, diff_inputs: &[u32],\n    diff_outputs: &[u32], retain_for_higher_order: bool,\n    resolver: &mut dyn SymDimResolver): Result<(IrModuleId, IrModuleId, ActivationSlotMap), NnError>
+    +split_vjp_ir(&self, store: &SsaIrStore, fwd_id: IrModuleId,\n    act_input_indices: &[u32], param_input_indices: &[u32],\n    max_inflight_microbatches: u32, registry: Option<&#38;PathRegistry>,\n    resolver: &mut dyn SymDimResolver): Result<SplitVjpBundle, NnError>  [F / I:dX / W:dW]
+  }
+
+  class JvpGraphTransformer <<rust, service, Clone, 1-Pass linearize_jvp, Single Primal Eval (Seq 28)>> #CCFBF1;line:0D9488 {
+    -adjoints: Arc<PrimitiveAdjointRegistry>  [126 auto-JVP + domain JVP rules]
+    -reuse_primal_residuals: bool  [invariant true; primal_eval_count == 1]
+    --
+    +{static} new(adjoints: Arc<PrimitiveAdjointRegistry>): Self
+    +linearize_jvp(&self, store: &SsaIrStore, fwd_id: IrModuleId,\n    tangent_input_indices: &[u32]): Result<(IrModuleId, IrModuleId, ActivationSlotMap), NnError>
+    +jvp_single_module(&self, store: &SsaIrStore, fwd_id: IrModuleId,\n    tangent_input_indices: &[u32]): Result<IrModuleId, NnError>  [nested PINNs / HVP]
+  }
+
+  class VmapBatchDimPass <<rust, service, Clone, Pure SSA Batch Propagation, 0 C++ functorch Templates>> #CCFBF1;line:0D9488 {
+    -adjoints: Arc<PrimitiveAdjointRegistry>
+    -strict_prng_split: bool  [forces 074::PrngSplitPath bit-exact per-lane Philox keys]
+    -max_nesting_depth: u8  [default 16]
+    --
+    +{static} new(adjoints: Arc<PrimitiveAdjointRegistry>): Self
+    +transform_vmap_ir(&self, store: &SsaIrStore, src_id: IrModuleId,\n    in_axes: &[Option<u8>], out_axes: &[Option<u8>], batch_dim: SymDim,\n    prng_base: Option<PrngKeyHandle>): Result<IrModuleId, NnError>
+    +transform_chunked_vmap_vjp(&self, store: &SsaIrStore, fwd_id: IrModuleId,\n    chunk_size: u32, prng_key: PrngKeyHandle,\n    resolver: &mut dyn SymDimResolver): Result<IrModuleId, NnError>  [feeds 125 & L3b 151 Fisher]
+  }
+
+  ' Row 2: First-Class 3-IrModuleId SplitVjpBundle & Gate 0 §2.2 #4 Artifacts (3)
+  class SplitVjpBundle <<rust, struct, Clone, 3-IrModuleId F/I/W, 100% JIT/AOT Parity (Obj 24)>> #DCFCE7;line:16A34A {
+    +fwd_augmented_ir: IrModuleId  [F: Forward + Save]
+    +bwd_input_ir: IrModuleId  [I: dOut to (dX, boundary_grads) critical path]
+    +bwd_weight_ir: IrModuleId  [W: (saved_acts, boundary_grads) to dW bubble slot]
+    +liveness_slots: ActivationSlotMap  [F to W inclusive; feeds 130::RematPlanner]
+    +sym_export_manifest: SymExportManifest  [Gate 0 cross-F/I/W sym dim pinning]
+    +grad_anchors: GradPathAnchorTable  [GradPathId PROBE_TRANSPARENT sinks on W]
+    +bundle_fingerprint: u64  [digest for 136::GuardKey & 140 AOT]
+    +ag_to_rs_count: u32 | ar_to_id_count: u32 | a2a_to_a2a_count: u32
+    +jit_aot_parity_verified: bool
+    --
+    +validate_cross_module_contracts(&self, store: &SsaIrStore): Result<(), NnError>
+    +pin_microbatch_slab(&self, microbatch_id: u32, stage_id: u16,\n    slab_buffer: BufferHandle, fwd_ready_token: HalEventToken,\n    exported_sym_values: SmallVec<[i64; 8]>): Result<SplitVjpSlabLease, NnError>
+    +const total_saved_bytes_per_mb(&self): u64 | const peak_pipeline_saved_bytes(&self): u64
+    +const comm_adjoint_counts(&self): (u32, u32, u32)
+  }
+
+  class SymExportManifest <<rust, struct, Clone, Eq, Gate 0 SymDim Pinning Across F/I/W (P7-R11)>> #DBEAFE;line:2563EB {
+    -source_fwd_ir: IrModuleId
+    -exported_dims: Box<[(SymDimId, u16, i64, i64, bool)]>  [sym_id, slot, min, max, is_unbacked_uk]
+    -f_to_i_bindings: Box<[(u16, ValueId)]>  [sideband slot to I-module entry anchor]
+    -f_to_w_bindings: Box<[(u16, ValueId)]>  [sideband slot to W-module entry anchor]
+    -manifest_hash: u64  [deterministic digest for 136::GuardKey & 140 AOT]
+    --
+    +{static} new(source_fwd_ir: IrModuleId,\n    exported_dims: Vec<(SymDimId, u16, i64, i64, bool)>,\n    f_to_i_bindings: Vec<(u16, ValueId)>, f_to_w_bindings: Vec<(u16, ValueId)>): Result<Self, NnError>
+    +verify_runtime_values(&self, exported_i64s: &[i64]): Result<(), NnError>
+    +verify_runtime_pairs(&self, pairs: &[(SymDimId, i64)]): Result<SmallVec<[i64; 8]>, NnError>  [P7-R11]
+    +slot_count(&self): usize | has_unbacked_uk_dims(&self): bool
+    +exported_dims(&self): &[(SymDimId, u16, i64, i64, bool)]
+    +f_to_i_bindings(&self): &[(u16, ValueId)] | f_to_w_bindings(&self): &[(u16, ValueId)]
+    +const manifest_hash(&self): u64
+  }
+
+  class SplitVjpSlabLease <<rust, guard, RAII Drop, Gate 0 F to W Inclusive Slab Pinning (P7-R12)>> #EDE9FE;line:7C3AED {
+    -microbatch_id: u32 | stage_id: u16 | phase: u8 | released_cleanly: bool
+    -slab_buffer: Option<BufferHandle>  [081 BufferRole::Activation kept alive F to W]
+    -boundary_grad_buffers: SmallVec<[BufferHandle; 4]>  [passed I to W]
+    -fwd_ready_token: HalEventToken  [051 24B fence after F]
+    -i_ready_token: Option<HalEventToken> | w_done_token: Option<HalEventToken>
+    -pinned_bytes: u64 | exported_sym_values: SmallVec<[i64; 8]>
+    --
+    +{static} PHASE_F_PINNED: u8 = 0 | PHASE_I_DONE: u8 = 1 | PHASE_W_RELEASED: u8 = 2
+    +{static} pin_after_fwd(microbatch_id: u32, stage_id: u16, slab_buffer: BufferHandle,\n    fwd_ready_token: HalEventToken, manifest: &SymExportManifest,\n    exported_sym_values: SmallVec<[i64; 8]>): Result<Self, NnError>
+    +attach_input_bwd_boundary(&mut self, boundary_grads: SmallVec<[BufferHandle; 4]>,\n    i_ready_token: HalEventToken): Result<(), NnError>
+    +release_after_weight_bwd(mut self, w_stream: StreamKey,\n    w_done_token: HalEventToken): Result<u64, NnError>  [081::record_stream_use + free]
+    +const microbatch_id(&self): u32 | const phase(&self): u8 | const pinned_bytes(&self): u64
+    +slab_buffer(&self): Option<&#38;BufferHandle> | boundary_grad_buffers(&self): &[BufferHandle]
+    +exported_sym_values(&self): &[i64] | drop(&mut self)  [safe abort fence before 086 deferred free]
+  }
+
+  ' Row 3: Activation Slots, ZST SumToCast Emitter & GradPath Anchors (3)
+  class ActivationSlotMap <<rust, struct, Clone, F to W Inclusive Slots, Feeds 130::RematPlanner>> #DBEAFE;line:2563EB {
+    -saved_slots: Box<[(ValueId, u32, u64, u64, StorageFormat, Option<NodePathId>, u8)]>
+    -boundary_grad_slots: Box<[(ValueId, ValueId, u32, u64)]>  [i_out, w_in, slot, len]
+    -total_saved_bytes: u64 | total_boundary_grad_bytes: u64
+    -max_inflight_microbatches: u32 | buffer_role: BufferRole  [086::BufferRole::Activation]
+    --
+    +{static} SLOT_MUST_SAVE: u8 = 1 | SLOT_QUANT_ELIGIBLE: u8 = 2
+    +{static} SLOT_PRNG_RECOMPUTABLE: u8 = 4 | SLOT_BOUNDARY_GRAD: u8 = 8
+    +{static} new(saved_slots: Vec<(ValueId, u32, u64, u64, StorageFormat, Option<NodePathId>, u8)>,\n    boundary_grad_slots: Vec<(ValueId, ValueId, u32, u64)>,\n    max_inflight_microbatches: u32): Result<Self, NnError>
+    +saved_slots(&self): &[(ValueId, u32, u64, u64, StorageFormat, Option<NodePathId>, u8)]
+    +boundary_grad_slots(&self): &[(ValueId, ValueId, u32, u64)]
+    +find_slot_by_value(&self, val: ValueId): Option<u32>
+    +const total_saved_bytes(&self): u64 | const total_boundary_grad_bytes(&self): u64
+    +const max_inflight_microbatches(&self): u32 | const peak_pipeline_bytes(&self): u64
+    +const buffer_role(&self): BufferRole
+  }
+
+  class SumToCastEmitter <<rust, service, ZST 0B, align(1), Copy, Default, Explicit Fusible SSA>> #CCFBF1;line:0D9488 {
+    .. Zero Implicit Broadcast/DType Fixups (Fused by 135::OptPassPipeline) ..
+    +{static} emit_sum_to_shape(ir: &mut IrModule, block: BlockId, grad_val: ValueId,\n    target_shape: &TensorShapeSpec, resolver: &mut dyn SymDimResolver): Result<ValueId, NnError>
+    +{static} emit_grad_cast(ir: &mut IrModule, block: BlockId, grad_val: ValueId,\n    target_format: StorageFormat, fp32_coord_pinned: bool): Result<ValueId, NnError>
+    +{static} emit_grad_accumulate(ir: &mut IrModule, block: BlockId,\n    acc: Option<ValueId>, incoming: ValueId): Result<ValueId, NnError>  [eliminates P1_DoubleAccum]
+  }
+
+  class GradPathAnchorTable <<rust, struct, Clone, PROBE_TRANSPARENT + AliasGroup + Pre/PostSync>> #DBEAFE;line:2563EB {
+    -anchors: Box<[(GradPathId, ValueId, Option<AliasGroupId>, bool, u8)]>
+    -param_to_anchor_idx: HashMap<ParamPathId, u32>
+    --
+    +{static} SYNC_PRE_SYNC_LOCAL: u8 = 0  [L3b 150 GradTap local sink]
+    +{static} SYNC_POST_SYNC_COMM: u8 = 1  [post AllReduce / ReduceScatter sink]
+    +{static} SYNC_BOTH_STAGES: u8 = 2
+    +{static} from_entries(entries: Vec<(GradPathId, ValueId, Option<AliasGroupId>, bool, u8)>): Result<Self, NnError>
+    +resolve_grad_value(&self, grad_id: GradPathId): Option<ValueId>
+    +resolve_param_grad(&self, param_id: ParamPathId): Option<ValueId>
+    +all_anchors(&self): &[(GradPathId, ValueId, Option<AliasGroupId>, bool, u8)]
+    +verify_alias_groups_merged(&self, alias_table: &AliasGroupTable): Result<(), NnError>
+    +len(&self): usize | is_empty(&self): bool
+  }
+}
+
+class "Intra-Crate L3a Imports (106..107, 126, 131 · Acyclic)\n106::NnError (P7-R4 leaf) | 107::{AliasGroupTable,\n  GradPathId, NodePathId, ParamPathId, PathRegistry}\n126::PrimitiveAdjointRegistry (shared adjoints)\n131::{BlockId, IrModule, IrModuleId, IrNodeId, ValueId,\n  SsaIrStore (P7-R1 concrete RwLock; 09::ISsaIrStore)}" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+class "Upstream 4 Direct Cargo Deps (GATE-01)\n001::StorageFormat | 010..015::{OpFlags, AliasGroupId,\n  SymDim, SymDimId, SymDimResolver (012 DIP),\n  TensorShapeSpec, ReduceAxes, ReduceOpKind}\n051::{HalEventToken, StreamKey} | 074::{PrngKeyHandle, PrngSplitPath}\n081::BufferHandle (record_stream_use) | 086::BufferRole" as EXT_UP <<external, dtype / opschema / compute>> #F8FAFC;line:64748B
+class "Downstream Autograd / JIT / L3b / L6 Consumers\n122::AutogradEngine (P7-R3) | 125::DiffOracle\n129::{ImplicitDiffOp, AdjointOdeOp, PinnDifferentialOps}\n130::RematerializationPlanner (ActivationSlotMap)\n136::GuardKey | 139::CompiledSplitVjpHandle (P7-R12)\n140::AotModelRuntime / AotExecutionRequest (P7-R11)\n141::ProbeIrWeaver | L3b 150/151 | L6 176::DistributedStepOrchestrator" as EXT_DOWN <<external, downstream consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships
+VjpGraphTransformer ..> SplitVjpBundle : "split_vjp_ir()"
+VjpGraphTransformer ..> ActivationSlotMap : "vjp_ir() / slots"
+VjpGraphTransformer ..> SumToCastEmitter : "sum_to / cast / accum"
+VjpGraphTransformer ..> GradPathAnchorTable : "PROBE_TRANSPARENT sinks"
+
+JvpGraphTransformer ..> ActivationSlotMap : "primal residual slots"
+VmapBatchDimPass .left.> VjpGraphTransformer : "chunked vmap-VJP"
+
+SplitVjpBundle *-- ActivationSlotMap : "liveness_slots"
+SplitVjpBundle *-right- SymExportManifest : "sym_export_manifest"
+SplitVjpBundle *-- GradPathAnchorTable : "grad_anchors"
+SplitVjpBundle ..> SplitVjpSlabLease : "pin_microbatch_slab()"
+SplitVjpSlabLease ..> SymExportManifest : "verifies exported_sym_values"
+
+' Clean 3x3 Grid Layout (strictly < 3400px wide)
+VjpGraphTransformer -[hidden]right-> JvpGraphTransformer
+JvpGraphTransformer -[hidden]right-> VmapBatchDimPass
+
+VjpGraphTransformer -[hidden]down-> SplitVjpBundle
+JvpGraphTransformer -[hidden]down-> SymExportManifest
+VmapBatchDimPass -[hidden]down-> SumToCastEmitter
+SplitVjpBundle -[hidden]right-> SymExportManifest
+SymExportManifest -[hidden]right-> SumToCastEmitter
+
+SplitVjpBundle -[hidden]down-> ActivationSlotMap
+SymExportManifest -[hidden]down-> GradPathAnchorTable
+SumToCastEmitter -[hidden]down-> SplitVjpSlabLease
+ActivationSlotMap -[hidden]right-> GradPathAnchorTable
+GradPathAnchorTable -[hidden]right-> SplitVjpSlabLease
+
+' External Tier strictly below Row 3
+ActivationSlotMap -[hidden]down-> EXT_L3A
+GradPathAnchorTable -[hidden]down-> EXT_UP
+SplitVjpSlabLease -[hidden]down-> EXT_DOWN
+EXT_L3A -[hidden]right-> EXT_UP
+EXT_UP -[hidden]right-> EXT_DOWN
+
+ActivationSlotMap ..> EXT_L3A : "126::Adjoints /\n&SsaIrStore (P7-R1)"
+SymExportManifest ..> EXT_UP : "011::SymDimId /\n012::SymDimResolver"
+SplitVjpSlabLease ..> EXT_UP : "081::BufferHandle /\n051::HalEventToken"
+GradPathAnchorTable ..> EXT_L3A : "107::GradPathId /\nAliasGroupTable"
+EXT_DOWN ..> SplitVjpBundle : "139 JIT / 140 AOT\nP7-R11 + P7-R12 parity"
+
+legend bottom
+  **Class 127 Invariants (crates/synop-nn/src/autograd/graph_ad.rs — EXACT 9 Concrete Types · P7-R1 / P7-R3 / P7-R4 / P7-R11 / P7-R12 · Obj 24 / Seq 22)**
+  • **Concrete Thread-Safe Store & Acyclic Errors (P7-R1 / P7-R4)**: All graph transformers accept concrete &SsaIrStore (131::SsaIrStore interior RwLock,
+    realizing 09::ISsaIrStore with 0 vtable/&mut contention) and return leaf Result<T, NnError> (0 dep on 122::AutogradError).
+  • **First-Class 3-IrModuleId SplitVjpBundle & Gate 0 §2.2 #4**: Splits F / I (dX) / W (dW) with 100% JIT/AOT parity, eliminating eager pipeline hacks
+    (P1_DoubleAccum, P2_ViewDetach, P3_Stage0Skip, P6_NoCompile). SymExportManifest::verify_runtime_pairs (P7-R11) aligns 1:1 with 140::AotExecutionRequest;
+    SplitVjpSlabLease pins 081::BufferHandle across F -> I -> W with 051::HalEventToken fences (P7-R12).
+  • **Zero-Template Vmap & Explicit SSA**: SumToCastEmitter (0B ZST) emits fusible Reduce/Cast ops while blocking FP32_COORD_REQUIRED downcasts;
+    VmapBatchDimPass replaces 1,944 C++ functorch templates with pure SSA batch-dim propagation + bit-exact 074::PrngSplitPath.
+endlegend
+
+@enduml

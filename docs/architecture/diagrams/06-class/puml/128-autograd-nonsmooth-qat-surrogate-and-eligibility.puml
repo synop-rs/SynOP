@@ -1,0 +1,207 @@
+@startuml SynOP_Class_128_Autograd_Nonsmooth_Qat_Surrogate_And_Eligibility
+title SynOP Class 128 — crates/synop-nn/src/autograd/nonsmooth_and_bio.rs (NonSmoothDiffEngine, QAT STE + 0-Sync Amax, 0-libm SNN Surrogate & O(1) Eligibility Trace)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/nonsmooth_and_bio.rs (EXACT 8 Concrete Types · L3a synop-nn · P7-R1 &SsaIrStore · P7-R4 NnError · 0-libm · Strict INV-5)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Unified Facade, Rule Table & 48B Receipt (3)
+  class NonSmoothDiffEngine <<rust, service, Clone, impl 126::PrimitiveAdjointRule, 0 E0191, SURROGATE_ADJOINT>> #CCFBF1;line:0D9488 {
+    -qat: QatSteDifferentiator
+    -snn: SnnSurrogateDifferentiator
+    -eligibility: LocalEligibilityTrace
+    -rules: Arc<NonSmoothRuleTable>
+    --
+    +{static} new(rules: Arc<NonSmoothRuleTable>): Result<Self, NnError>
+    +qat(&self): &QatSteDifferentiator | snn(&self): &SnnSurrogateDifferentiator
+    +eligibility(&self): &LocalEligibilityTrace | rules(&self): &NonSmoothRuleTable
+    +dispatch_nonsmooth_vjp_with_receipt(&self, ctx: &AdjointContext<'_>,\n    saved: &[Tensor], grad_outs: &[Option<Tensor>])\n    : Result<(SmallVec<[Option<Tensor>; 4]>, NonSmoothGradReceipt), NnError>
+    .. impl 126::PrimitiveAdjointRule (registers all SURROGATE_ADJOINT opcodes) ..
+    +vjp_eager / jvp_eager / emit_vjp_ir / emit_jvp_ir
+  }
+
+  class NonSmoothRuleTable <<rust, struct, Clone, Immutable Per-Op & Per-Node Surrogate Override Table>> #DBEAFE;line:2563EB {
+    -default_snn: (SurrogateKind, SurrogateParams)
+    -default_qat: (SurrogateKind, SurrogateParams)
+    -per_opcode: HashMap<OpCode, (SurrogateKind, SurrogateParams, Option<EligibilityTraceMode>)>
+    -per_node: HashMap<NodePathId, (SurrogateKind, SurrogateParams, Option<EligibilityTraceMode>)>
+    --
+    +{static} default_rules(): Self
+    +with_opcode_rule(self, opcode: OpCode, kind: SurrogateKind,\n    params: SurrogateParams, mode: Option<EligibilityTraceMode>): Result<Self, NnError>
+    +with_node_override(self, node: NodePathId, kind: SurrogateKind,\n    params: SurrogateParams, mode: Option<EligibilityTraceMode>): Result<Self, NnError>
+    +resolve(&self, opcode: OpCode, node: Option<NodePathId>)\n    : (SurrogateKind, SurrogateParams, Option<EligibilityTraceMode>)
+    +validate_all(&self): Result<(), NnError>
+  }
+
+  class NonSmoothGradReceipt <<rust, value, repr(C) Rust Layout Lock, EXACT 48B, align(8), 0-Pad, Copy, Eq, Hash>> #EDE9FE;line:7C3AED {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) ..
+    +horizon_steps: u64  [0..8: 1=STE/BPTT; T=online eligibility]
+    +trace_memory_bytes: u64  [8..16: proves O(1) HBM vs O(T) tape]
+    +step_idx: u64  [16..24]
+    +target_grad_path: Option<GradPathId>  [24..28: 4B NonZeroU32 NPO]
+    +opcode: OpCode  [28..32: 4B]
+    +surrogate: SurrogateKind  [32..36: 4B, 005 repr(u32) 1..=6]
+    +surrogate_alpha_bits: u32  [36..40: canonical f32 bits]
+    +has_eligibility_mode: bool [40] | eligibility_mode: EligibilityTraceMode [41]
+    +used_ste_clamp: bool [42] | amax_updated_on_device: bool [43]
+    +accum_dtype: ScalarDType [44] | flags: u8 [45]
+    -_pad: [u8; 2]  [46..48: 2B zeroed]
+    --
+    +{static} FLAG_EAGER: u8 = 1 | FLAG_GRAPH_IR: u8 = 2
+    +{static} FLAG_O1_ELIGIBILITY: u8 = 4 | FLAG_DETACHED_RESET: u8 = 8
+    +const surrogate_alpha(self): f32
+    +const eligibility_mode_opt(self): Option<EligibilityTraceMode>
+  }
+
+  ' Row 2: QAT STE, SNN Surrogate & O(1) Eligibility Engines (3)
+  class QatSteDifferentiator <<rust, struct, Copy, Clone, 0-Sync Device Amax + R6 STE Guard>> #DCFCE7;line:16A34A {
+    +default_ste_kind: SurrogateKind  [SteIdentity or SteClipped]
+    +enforce_zero_host_sync_amax: bool  [invariant true; 0 .item() sync]
+    +enforce_r6_ste_guard: bool  [invariant true; blocks TrainableQuantizedWithoutSte]
+    --
+    +{static} DEFAULT: Self
+    +vjp_fake_quant_ste(&self, x: &Tensor, grad_out: &Tensor, attrs: &FakeQuantSteAttrs,\n    hints: &ForwardHints<'_>): Result<(Tensor, NonSmoothGradReceipt), NnError>
+    +jvp_fake_quant_ste(&self, x: &Tensor, dx: &Tensor, attrs: &FakeQuantSteAttrs,\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +vjp_dual_axis_quant(&self, op: &DualAxisQuantizeOp, fwd_out: &DualAxisQuantOutput,\n    grad_fwd_q: &Tensor, amax_in: Option<&#38;Fp8AmaxHistory>,\n    hints: &ForwardHints<'_>): Result<(Tensor, Option<Fp8AmaxHistory>, NonSmoothGradReceipt), NnError>
+    +update_amax_history_pure(&self, hist: &Fp8AmaxHistory, observed_amax_f32: &Tensor,\n    hints: &ForwardHints<'_>): Result<Fp8AmaxHistory, NnError>  [device-resident, 0 sync]
+    +emit_ste_vjp_ir(&self, ir: &mut IrModule, block: BlockId, x: ValueId,\n    grad_out: ValueId, attrs: &FakeQuantSteAttrs): Result<ValueId, NnError>
+  }
+
+  class SnnSurrogateDifferentiator <<rust, struct, Copy, Clone, 0-libm Rational Surrogate + FP32 Membrane>> #DCFCE7;line:16A34A {
+    +enforce_fp32_membrane_grad: bool  [invariant true; 023 STATE_ACCUM_FP32]
+    --
+    +{static} DEFAULT: Self
+    +vjp_heaviside(&self, u_minus_thresh: &Tensor, grad_spikes: &Tensor,\n    attrs: &HeavisideSurrogateAttrs, hints: &ForwardHints<'_>): Result<(Tensor, NonSmoothGradReceipt), NnError>
+    +jvp_heaviside(&self, u_minus_thresh: &Tensor, du: &Tensor,\n    attrs: &HeavisideSurrogateAttrs, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +vjp_lif_step(&self, cfg: &LifConfig, state_in: &SpikingStateSlot, grad_spikes: &Tensor,\n    grad_v_next: Option<&#38;Tensor>, grad_i_next: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<(Tensor, SpikingStateSlot, NonSmoothGradReceipt), NnError>
+    +jvp_lif_step(&self, cfg: &LifConfig, state_in: &SpikingStateSlot, dx: &Tensor,\n    d_state_in: &SpikingStateSlot, hints: &ForwardHints<'_>): Result<(Tensor, SpikingStateSlot), NnError>
+    +vjp_spike_matmul(&self, spikes_bitpacked: &Tensor, weight: &Tensor, grad_out: &Tensor,\n    attrs: &SpikeMatMulAttrs, hints: &ForwardHints<'_>): Result<(Option<Tensor>, Option<Tensor>), NnError>
+    +{static} eval_cpu_reference_vjp(kind: SurrogateKind, params: SurrogateParams,\n    u: &[f32], grad_out: &[f32], grad_in: &mut [f32]): Result<(), NnError>  [005::SurrogateEvaluator]
+  }
+
+  class LocalEligibilityTrace <<rust, struct, Copy, Clone, O(1)-Mem Online Plasticity (Seq 53 / Obj 55), INV-5>> #DCFCE7;line:16A34A {
+    +enforce_fp32_trace_accum: bool  [invariant true]
+    +allow_factorized_rank1: bool  [O(N_in + N_out) vs dense O(N_in * N_out)]
+    --
+    +{static} DEFAULT: Self
+    +step_trace(&self, attrs: &EligibilityTraceAttrs, mode: EligibilityTraceMode,\n    prev_state: &EligibilityTraceState, pre_spikes: &Tensor, post_membrane: &Tensor,\n    threshold: f32, surrogate_params: SurrogateParams,\n    hints: &ForwardHints<'_>): Result<EligibilityTraceState, NnError>
+    +compute_local_grad(&self, trace_state: &EligibilityTraceState, learning_signal: &Tensor,\n    neuromodulator: Option<&#38;Tensor>, feedback_weights: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): Result<(Tensor, NonSmoothGradReceipt), NnError>  [read-only dW; 0 opt]
+    +compile_eligibility_ir(&self, store: &SsaIrStore, neuron_step_ir: IrModuleId,\n    attrs: &EligibilityTraceAttrs, mode: EligibilityTraceMode): Result<IrModuleId, NnError>  [P7-R1]
+  }
+
+  ' Row 3: Eligibility Mode Enum, Detached Trace State & Contracts Note (2 + note)
+  enum EligibilityTraceMode <<rust, enum, repr(u8), EXACT 1B, align(1), Copy, Eq, Hash>> #FEF3C7;line:D97706 {
+    {field} EPropSymmetric = 0  [symmetric feedback B = W^T]
+    {field} EPropRandom = 1  [fixed random feedback via 074::PrngKeyHandle]
+    {field} OtttOnline = 2  [Online Training Through Time; instantaneous pre-trace]
+    {field} SlttSpatial = 3  [Spatial Learning Through Time; detaches recurrence]
+    {field} ThreeFactorModulated = 4  [neuromodulator M_t * L_j(t) * e_ji(t)]
+    --
+    +{static} const from_attrs(attrs: &EligibilityTraceAttrs): Self
+    +const requires_feedback_matrix(self): bool
+    +const tracks_temporal_recurrence(self): bool
+    +const is_three_factor(self): bool
+  }
+
+  class EligibilityTraceState <<rust, struct, Clone, Pure Functional Detached State, 0 Module Mutation>> #DBEAFE;line:2563EB {
+    +e_pre: Tensor  [filtered presynaptic trace; F32 or F64]
+    +e_post: Option<Tensor>  [filtered postsynaptic / e_ji matrix; F32 or F64]
+    +psi_t: Tensor  [current surrogate pseudo-derivative psi_j(t); F32 or F64]
+    +adapt_trace: Option<Tensor>  [ALIF adaptive threshold trace eps_a(t)]
+    +mode: EligibilityTraceMode  [1B]
+    +step_idx: u64  [discrete timestep t]
+    +owner_node: Option<NodePathId>  [4B NPO]
+    +target_param: Option<ParamPathId>  [4B NPO]
+    --
+    +{static} zeros_like(pre_shape: &[i64], post_shape: &[i64], mode: EligibilityTraceMode,\n    track_adapt: bool, dtype: ScalarDType, device: DeviceHandle,\n    owner_node: Option<NodePathId>, target_param: Option<ParamPathId>): Result<Self, NnError>
+    +advance(&self, next_e_pre: Tensor, next_e_post: Option<Tensor>,\n    next_psi_t: Tensor, next_adapt: Option<Tensor>): Result<Self, NnError>
+    +validate(&self): Result<(), NnError>
+    +memory_bytes(&self): Result<u64, NnError> | const step_idx(&self): u64
+  }
+
+  note as N_BIO
+    **Reconciled Non-Smooth & Bio Contracts (P7-R1 / P7-R4 · Strict INV-5)**
+    • **Concrete Store & Leaf Error**: compile_eligibility_ir uses concrete
+      &SsaIrStore (P7-R1); every method returns Result<T, NnError> (P7-R4).
+    • **48B Rust Layout Lock**: NonSmoothGradReceipt uses #[repr(C)] Rust Layout
+      Lock (NOT extern "C" FFI): 3x8B + 4x4B + 6x1B + 2B _pad = EXACT 48B.
+    • **Zero-libm & Zero Host Sync**: Rational 005::SurrogateEvaluator (0 libm)
+      and pure device-resident 109::Fp8AmaxHistory update (0 .item() sync).
+    • **Strict INV-5 Boundary**: LocalEligibilityTrace emits read-only dW +
+      NonSmoothGradReceipt only; L6 183::BioPlasticityWorkflow applies updates.
+  end note
+}
+
+class "Intra-Crate L3a Imports (106..117, 126, 131 · Acyclic)\n106::NnError (P7-R4) | 107::{GradPathId, NodePathId, ParamPathId}\n108::ForwardHints<'a> | 109::{Fp8AmaxHistory, SpikingStateSlot}\n110::{DualAxisQuantizeOp, DualAxisQuantOutput} | 117::LifConfig\n126::{AdjointContext<'a>, PrimitiveAdjointRule (0 E0191)}\n131::{BlockId, IrModule, IrModuleId, ValueId, SsaIrStore (P7-R1)}" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+class "Upstream 4 Direct Cargo Deps (GATE-01 · 0 libm)\n001::{ScalarDType, StorageFormat} | 006::DelayedAmaxCalculator\n005::{BitPackedSliceCodec, SurrogateEvaluator, SurrogateKind, SurrogateParams}\n010..023::{OpCode, OpFlags, DeviceHandle, AdjointPolicy, FakeQuantSteAttrs,\n  EligibilityTraceAttrs, HeavisideSurrogateAttrs, LifStepAttrs, SpikeMatMulAttrs}\n074::PrngKeyHandle | 092::Tensor | 097::{BitPackedOps, ElementwiseOps, QuantizeOps}" as EXT_UP <<external, dtype / opschema / compute / tensor>> #F8FAFC;line:64748B
+class "Downstream Autograd & L6 Consumers (Strict INV-5)\n126::PrimitiveAdjointRegistry (registers NonSmoothDiffEngine)\n125::DiffOracle (serves compiled eligibility IR)\n19::PolicyGuard (homeostasis surrogate overrides)\nL6 183::BioPlasticityWorkflow (applies read-only dW updates)" as EXT_DOWN <<external, downstream consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships
+NonSmoothDiffEngine *-- QatSteDifferentiator : "qat"
+NonSmoothDiffEngine *-- SnnSurrogateDifferentiator : "snn"
+NonSmoothDiffEngine *-- LocalEligibilityTrace : "eligibility"
+NonSmoothDiffEngine o-right- NonSmoothRuleTable : "Arc<rules>"
+NonSmoothDiffEngine ..> NonSmoothGradReceipt : "receipt (48B)"
+
+QatSteDifferentiator ..> NonSmoothGradReceipt : "STE + amax receipt"
+SnnSurrogateDifferentiator ..> NonSmoothGradReceipt : "surrogate receipt"
+LocalEligibilityTrace ..> NonSmoothGradReceipt : "O(1) trace receipt"
+LocalEligibilityTrace ..> EligibilityTraceState : "step_trace / local_grad"
+LocalEligibilityTrace ..> EligibilityTraceMode : "dispatch mode"
+EligibilityTraceState *-left- EligibilityTraceMode : "mode (1B)"
+NonSmoothRuleTable ..> EligibilityTraceMode : "optional override"
+
+' Clean 3x3 Grid Layout (Row1: Engine | Rules | Note, Row2: QAT | SNN | Elig, Row3: Receipt | Mode | State)
+NonSmoothDiffEngine -[hidden]right-> NonSmoothRuleTable
+NonSmoothRuleTable -[hidden]right-> N_BIO
+
+NonSmoothDiffEngine -[hidden]down-> QatSteDifferentiator
+NonSmoothRuleTable -[hidden]down-> SnnSurrogateDifferentiator
+N_BIO -[hidden]down-> LocalEligibilityTrace
+QatSteDifferentiator -[hidden]right-> SnnSurrogateDifferentiator
+SnnSurrogateDifferentiator -[hidden]right-> LocalEligibilityTrace
+
+QatSteDifferentiator -[hidden]down-> NonSmoothGradReceipt
+SnnSurrogateDifferentiator -[hidden]down-> EligibilityTraceMode
+LocalEligibilityTrace -[hidden]down-> EligibilityTraceState
+NonSmoothGradReceipt -[hidden]right-> EligibilityTraceMode
+EligibilityTraceMode -[hidden]right-> EligibilityTraceState
+
+' External Tier strictly below Row 3
+NonSmoothGradReceipt -[hidden]down-> EXT_L3A
+EligibilityTraceMode -[hidden]down-> EXT_UP
+EligibilityTraceState -[hidden]down-> EXT_DOWN
+EXT_L3A -[hidden]right-> EXT_UP
+EXT_UP -[hidden]right-> EXT_DOWN
+
+NonSmoothDiffEngine ..|> EXT_L3A : "impl 126::PrimitiveAdjointRule"
+LocalEligibilityTrace ..> EXT_L3A : "&SsaIrStore (P7-R1)"
+SnnSurrogateDifferentiator ..> EXT_UP : "005::SurrogateEvaluator (0-libm)"
+QatSteDifferentiator ..> EXT_L3A : "109::Fp8AmaxHistory /\n110::DualAxisQuantizeOp"
+EXT_DOWN ..> NonSmoothDiffEngine : "SURROGATE_ADJOINT +\nL6 read-only dW"
+
+legend bottom
+  **Class 128 Invariants (crates/synop-nn/src/autograd/nonsmooth_and_bio.rs — EXACT 8 Concrete Types · P7-R1 / P7-R4 · Seq 53 / Obj 55 · INV-5)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: EligibilityTraceMode == 1B repr(u8); NonSmoothGradReceipt == 48B repr(C) Rust Layout Lock (NOT extern "C" FFI),
+    align(8), encoding horizon_steps, trace_memory_bytes, SurrogateKind, amax_updated_on_device, and accum_dtype audit bits.
+  • **Unified QAT + SNN + O(1) Bio Engine**: NonSmoothDiffEngine directly implements 126::PrimitiveAdjointRule (0 E0191, 0 cycle with 123/125/127);
+    QatSteDifferentiator enforces R6 STE + 0-sync device amax; SnnSurrogateDifferentiator delegates CPU reference to 0-libm 005::SurrogateEvaluator.
+  • **O(1)-Memory Functional Plasticity (INV-5)**: EligibilityTraceState is pure functional (0 hidden module mutation); LocalEligibilityTrace compiles
+    fused O(1) eligibility IR via concrete &SsaIrStore (P7-R1) and emits strictly read-only dW tensors (0 optimizers / 0 training loops in L3a).
+endlegend
+
+@enduml

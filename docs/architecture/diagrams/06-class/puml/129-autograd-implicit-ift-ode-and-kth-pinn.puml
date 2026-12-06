@@ -1,0 +1,207 @@
+@startuml SynOP_Class_129_Autograd_Implicit_Ift_Ode_And_Kth_Pinn
+title SynOP Class 129 — crates/synop-nn/src/autograd/implicit_and_ode.rs (DEQ IFT impl 101::LinearOperator, O(1) Continuous/Revolve Adjoint ODE & k-th Order PINN)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/implicit_and_ode.rs (EXACT 9 Concrete Types · L3a synop-nn · P7-R1 &SsaIrStore · P7-R4 NnError · impl 101::LinearOperator · Obj 62 / Seq 60)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Unified Facade, DEQ IFT Operator & 64B Diagnostics (3)
+  class ImplicitAndOdeAdjoint <<rust, service, Clone, Unified SciML & Continuous-Depth Facade (Obj 62 / Seq 60)>> #CCFBF1;line:0D9488 {
+    -implicit_op: ImplicitDiffOp
+    -ode_op: AdjointOdeOp
+    -pinn_ops: PinnDifferentialOps
+    -adjoints: Arc<PrimitiveAdjointRegistry>  [126]
+    -higher_order: Arc<HigherOrderComposer>  [125]
+    -revolve: BinomialRevolveScheduler  [130 stiff ODE checkpoints]
+    --
+    +{static} new(implicit_op: ImplicitDiffOp, ode_op: AdjointOdeOp,\n    pinn_ops: PinnDifferentialOps, adjoints: Arc<PrimitiveAdjointRegistry>,\n    higher_order: Arc<HigherOrderComposer>, revolve: BinomialRevolveScheduler): Self
+    +solve_deq_with_ift(&self, f_region: RegionId, z0: &Tensor, x: &Tensor,\n    params: &[Tensor], grad_z_star: Option<&#38;Tensor>, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<(Tensor, SmallVec<[Tensor; 4]>)>, ImplicitSolveDiagnostics), NnError>
+    +integrate_ode_with_adjoint(&self, f_region: RegionId, z0: &Tensor,\n    params: &[Tensor], grad_z1: Option<&#38;Tensor>, hints: &ForwardHints<'_>)\n    : Result<(Tensor, Option<(Tensor, SmallVec<[Tensor; 4]>)>, ImplicitSolveDiagnostics), NnError>
+    +pinn_ops(&self): &PinnDifferentialOps | implicit_op(&self): &ImplicitDiffOp | ode_op(&self): &AdjointOdeOp
+    +{static} verify_fp32_or_fp64_guard(tensor: &Tensor, op: &'static str): Result<ScalarDType, NnError>
+  }
+
+  class ImplicitDiffOp <<rust, struct, Clone, impl 101::LinearOperator (Gate 0 DIP #2), 0 E0191, Matrix-Free>> #DCFCE7;line:16A34A {
+    -config: FixedPointRootConfig  [48B repr(C)]
+    -krylov: KrylovIterativeSolver  [101 GMRES / BiCGSTAB; 0 NxN alloc]
+    -vjp_xform: Arc<VjpGraphTransformer>  [127 compiled VJP]
+    -bound_equilibrium: Option<(RegionId, Tensor, Tensor, SmallVec<[Tensor; 4]>, usize)>  [O(1) cow_clone]
+    --
+    +{static} new(config: FixedPointRootConfig, vjp_xform: Arc<VjpGraphTransformer>): Result<Self, NnError>
+    +const config(&self): FixedPointRootConfig
+    +bind_equilibrium(&self, f_region: RegionId, z_star: Tensor, x: Tensor,\n    params: SmallVec<[Tensor; 4]>): Result<Self, NnError>
+    +solve_forward_fixed_point(&self, f_region: RegionId, z0: &Tensor, x: &Tensor,\n    params: &[Tensor], hints: &ForwardHints<'_>): Result<(Tensor, ImplicitSolveDiagnostics), NnError>
+    +backward_ift_vjp(&self, f_region: RegionId, z_star: &Tensor, x: &Tensor,\n    params: &[Tensor], grad_z_star: &Tensor,\n    hints: &ForwardHints<'_>): Result<(Tensor, SmallVec<[Tensor; 4]>, ImplicitSolveDiagnostics), NnError>
+    +forward_ift_jvp(&self, f_region: RegionId, z_star: &Tensor, x: &Tensor,\n    params: &[Tensor], dx: &Tensor, dparams: &[Option<Tensor>],\n    hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    .. impl 101::LinearOperator (0 E0191, 0 adapter structs) ..
+    +shape / dtype / device / matvec [v to (I - J_f)v] / rmatvec [v to (I - J_f^T)v]
+  }
+
+  class ImplicitSolveDiagnostics <<rust, value, repr(C), EXACT 64B (1 CL), align(8), 0-Pad, Copy>> #EDE9FE;line:7C3AED {
+    +fwd_residual_norm: f64 [0..8] | bwd_residual_norm: f64 [8..16]
+    +peak_solver_hbm_bytes: u64 [16..24: verifies O(1) solver HBM]
+    +solve_duration_ns: u64 [24..32: 042::MonotonicClock]
+    +fwd_nfe_or_iters: u32 [32..36] | bwd_nfe_or_iters: u32 [36..40]
+    +accepted_steps: u32 [40..44] | rejected_steps: u32 [44..48]
+    +revolve_checkpoints_used: u16 [48..50] | graph_breaks_observed: u16 [50..52: inv 0]
+    +pinn_diff_order: u8 [52] | mode_tag: u8 [53: DEQ=0 / ODE=1 / PINN=2]
+    +fwd_converged: bool [54] | bwd_converged: bool [55]
+    +compute_dtype: ScalarDType [56: F32 or F64] | flags: u8 [57]
+    -_pad: [u8; 6]  [58..64: 6B zeroed]
+    --
+    +{static} MODE_DEQ_IFT: u8 = 0 | MODE_CONTINUOUS_ODE: u8 = 1 | MODE_PINN_KTH: u8 = 2
+    +{static} FLAG_O1_MEMORY: u8 = 1 | FLAG_USED_REVOLVE: u8 = 2
+    +{static} FLAG_GMRES_FALLBACK: u8 = 4 | FLAG_FP64_ESCALATED: u8 = 8
+    +const is_fully_converged(self): bool | const has_zero_graph_breaks(self): bool
+  }
+
+  ' Row 2: DEQ Config, Solver Enum & Adjoint ODE Operator (3)
+  class FixedPointRootConfig <<rust, value, repr(C), EXACT 48B, align(8), 0-Pad, Copy, Canon f64 Eq + Hash>> #DBEAFE;line:2563EB {
+    +tol: f64 [0..8: def 1e-5] | bwd_tol: f64 [8..16: def 1e-5]
+    +damping: f64 [16..24: def 1.0] | anderson_reg: f64 [24..32: def 1e-4]
+    +max_iter: u32 [32..36: def 32] | bwd_max_iter: u32 [36..40: def 64]
+    +m_anderson: u16 [40..42: def 5] | gmres_restart_m: u16 [42..44: def 32]
+    +solver_kind: FixedPointSolverKind [44] | bwd_linear_solver: u8 [45]
+    +compute_dtype: ScalarDType [46: strictly F32 or F64]
+    +enforce_zero_trajectory_save: bool [47: invariant true => O(1) HBM]
+    --
+    +{static} BWD_SOLVER_GMRES: u8 = 0 | BWD_SOLVER_BICGSTAB: u8 = 1 | BWD_SOLVER_NEUMANN: u8 = 2
+    +{static} const anderson_default(): Self | const broyden_default(): Self
+    +validate(&self): Result<(), NnError>
+    +to_krylov_solver(&self): KrylovIterativeSolver  [101::KrylovIterativeSolver::for_deq_gmres]
+  }
+
+  enum FixedPointSolverKind <<rust, enum, repr(u8), EXACT 1B, align(1), Copy, Eq, Hash>> #FEF3C7;line:D97706 {
+    {field} Anderson = 0  [Anderson acceleration; Obj 62 def K=32, 0 saved]
+    {field} Broyden = 1  [low-rank quasi-Newton Broyden]
+    {field} FixedPointIter = 2  [damped Banach/Picard iteration]
+    --
+    +const requires_history_window(self): bool
+    +const default_damping(self): f64
+  }
+
+  class AdjointOdeOp <<rust, struct, Clone, O(1)-Mem Reverse Augmented ODE + Stiff Revolve>> #DCFCE7;line:16A34A {
+    -config: ContinuousOdeConfig  [40B repr(C)]
+    -vjp_xform: Arc<VjpGraphTransformer>  [127]
+    -revolve: BinomialRevolveScheduler  [130 stiff ODE checkpoints]
+    --
+    +{static} new(config: ContinuousOdeConfig, vjp_xform: Arc<VjpGraphTransformer>,\n    revolve: BinomialRevolveScheduler): Result<Self, NnError>
+    +const config(&self): ContinuousOdeConfig
+    +integrate_forward(&self, f_region: RegionId, z0: &Tensor, params: &[Tensor],\n    hints: &ForwardHints<'_>): Result<(Tensor, Option<Vec<(f64, Tensor)>>, ImplicitSolveDiagnostics), NnError>
+    +backward_augmented_adjoint(&self, f_region: RegionId, z_terminal: &Tensor,\n    params: &[Tensor], grad_z_terminal: &Tensor,\n    checkpoints: Option<&#38;[(f64, Tensor)]>, hints: &ForwardHints<'_>)\n    : Result<(Tensor, SmallVec<[Tensor; 4]>, ImplicitSolveDiagnostics), NnError>
+    +compile_ode_adjoint_ir(&self, store: &SsaIrStore, f_module: IrModuleId): Result<IrModuleId, NnError>  [P7-R1]
+  }
+
+  ' Row 3: ODE Config, Integrator Enum & k-th Order PINN Differential Ops (3)
+  class ContinuousOdeConfig <<rust, value, repr(C), EXACT 40B, align(8), 0-Pad, Copy, Canon f64 Eq + Hash>> #DBEAFE;line:2563EB {
+    +rtol: f64 [0..8: def 1e-5] | atol: f64 [8..16: def 1e-7]
+    +t0: f64 [16..24: def 0.0] | t1: f64 [24..32: def 1.0]
+    +max_steps: u32 [32..36: def 1_024]
+    +integrator: OdeIntegratorKind [36: 1B]
+    +adjoint_mode: u8 [37: CONTINUOUS=0 / INTERPOLATED_CHECKPOINTS=1]
+    +compute_dtype: ScalarDType [38: strictly F32 or F64]
+    +revolve_checkpoints_k: u8 [39: 0=auto log2 when stiff]
+    --
+    +{static} ADJOINT_CONTINUOUS: u8 = 0 | ADJOINT_INTERPOLATED_CHECKPOINTS: u8 = 1
+    +{static} const dopri5_continuous(t0: f64, t1: f64): Self
+    +{static} const tsit5_revolve_stiff(t0: f64, t1: f64, checkpoints_k: u8): Self
+    +validate(&self): Result<(), NnError> | const is_continuous_adjoint(&self): bool
+    +to_revolve_budget(&self): Option<RevolveBudgetSpec>
+  }
+
+  enum OdeIntegratorKind <<rust, enum, repr(u8), EXACT 1B, align(1), Copy, Eq, Hash>> #FEF3C7;line:D97706 {
+    {field} Rk4 = 0  [fixed-step 4th-order Runge-Kutta]
+    {field} Dopri5 = 1  [adaptive Dormand-Prince RK45; Obj 62 default]
+    {field} Tsit5 = 2  [adaptive Tsitouras 5(4) FSAL]
+    {field} Midpoint = 3  [explicit 2nd-order Midpoint]
+    {field} Euler = 4  [explicit 1st-order Euler]
+    --
+    +const is_adaptive(self): bool | const order(self): u8
+    +const stages_per_step(self): u8 | const supports_fsal(self): bool
+  }
+
+  class PinnDifferentialOps <<rust, struct, Clone, Zero-Graph-Break k-th Order PDE Ops (125 + 127)>> #DCFCE7;line:16A34A {
+    -composer: Arc<HigherOrderComposer>  [125: JVP(VJP) & arbitrary k-th order]
+    -vmap_pass: Arc<VmapBatchDimPass>  [127: nested vmap(jvp), 0 graph breaks]
+    -max_diff_order: u8  [default 4; arbitrary k >= 1]
+    -require_fp64_from_order: u8  [optional F64 escalation, e.g. 4 for Biharmonic]
+    --
+    +{static} new(composer: Arc<HigherOrderComposer>, vmap_pass: Arc<VmapBatchDimPass>,\n    max_diff_order: u8, require_fp64_from_order: u8): Result<Self, NnError>
+    +gradient(&self, store: &SsaIrStore, field_ir: IrModuleId, coord_in: u32): Result<IrModuleId, NnError>
+    +divergence(&self, store: &SsaIrStore, vec_ir: IrModuleId, coord_in: u32): Result<IrModuleId, NnError>
+    +curl_3d(&self, store: &SsaIrStore, vec_ir: IrModuleId, coord_in: u32): Result<IrModuleId, NnError>
+    +laplacian(&self, store: &SsaIrStore, field_ir: IrModuleId, coord_in: u32): Result<IrModuleId, NnError>
+    +biharmonic(&self, store: &SsaIrStore, field_ir: IrModuleId, coord_in: u32): Result<IrModuleId, NnError>
+    +hessian_trace(&self, store: &SsaIrStore, field_ir: IrModuleId, coord_in: u32,\n    hutchinson_key: Option<PrngKeyHandle>, num_probes: u32): Result<IrModuleId, NnError>
+    +kth_directional_derivative(&self, store: &SsaIrStore, field_ir: IrModuleId,\n    coord_in: u32, order_k: u8): Result<IrModuleId, NnError>  [P7-R1 &SsaIrStore]
+    +verify_pde_coord_dtype(&self, dtype: ScalarDType, order_k: u8): Result<(), NnError>
+  }
+}
+
+class "Intra-Crate L3a Imports (106..131 · Acyclic)\n106::NnError (P7-R4 leaf) | 108::ForwardHints<'a>\n125::HigherOrderComposer | 126::PrimitiveAdjointRegistry\n127::{VjpGraphTransformer, VmapBatchDimPass}\n130::BinomialRevolveScheduler (stiff ODE)\n131::{IrModuleId, SsaIrStore (P7-R1 concrete RwLock)}" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+class "synop-tensor Gate 0 DIP #2 (Direct Dep #4)\n092::{Tensor, TensorError}\n101::LinearOperator (0 E0191; impl by ImplicitDiffOp)\n101::KrylovIterativeSolver (solve_gmres / solve_bicgstab;\n  matrix-free (I - J_f(z*)^T)v = g, 0 NxN alloc)" as EXT_TENSOR <<external, synop-tensor>> #F8FAFC;line:64748B
+class "Upstream Deps & L6 SciML Consumers (INV-5)\n001::ScalarDType (hard F32/F64) | 002::CANONICAL_QNAN_F64_BITS\n011..025::{DeviceHandle, RegionId, ExecutionContext, RevolveBudgetSpec}\n042::MonotonicClock | 074::PrngKeyHandle (Hutchinson probes)\nL6 183::DiffusionFlowWorkflow (consumes ImplicitAndOdeAdjoint)" as EXT_UP <<external, dtype / opschema / compute / L6>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ImplicitAndOdeAdjoint *-- ImplicitDiffOp : "implicit_op"
+ImplicitAndOdeAdjoint *-- AdjointOdeOp : "ode_op"
+ImplicitAndOdeAdjoint *-- PinnDifferentialOps : "pinn_ops"
+ImplicitAndOdeAdjoint ..> ImplicitSolveDiagnostics : "diagnostics (64B)"
+
+ImplicitDiffOp *-- FixedPointRootConfig : "config (48B)"
+ImplicitDiffOp ..> ImplicitSolveDiagnostics : "converged + residual"
+FixedPointRootConfig *-- FixedPointSolverKind : "solver_kind (1B)"
+
+AdjointOdeOp *-- ContinuousOdeConfig : "config (40B)"
+AdjointOdeOp ..> ImplicitSolveDiagnostics : "NFE + steps"
+ContinuousOdeConfig *-- OdeIntegratorKind : "integrator (1B)"
+
+' Clean 3x3 Grid Layout
+ImplicitAndOdeAdjoint -[hidden]right-> ImplicitDiffOp
+ImplicitDiffOp -[hidden]right-> ImplicitSolveDiagnostics
+
+ImplicitAndOdeAdjoint -[hidden]down-> FixedPointRootConfig
+FixedPointRootConfig -[hidden]right-> FixedPointSolverKind
+FixedPointSolverKind -[hidden]right-> AdjointOdeOp
+
+FixedPointRootConfig -[hidden]down-> ContinuousOdeConfig
+ContinuousOdeConfig -[hidden]right-> OdeIntegratorKind
+OdeIntegratorKind -[hidden]right-> PinnDifferentialOps
+
+' External Tier strictly below Row 3
+ContinuousOdeConfig -[hidden]down-> EXT_L3A
+OdeIntegratorKind -[hidden]down-> EXT_TENSOR
+PinnDifferentialOps -[hidden]down-> EXT_UP
+EXT_L3A -[hidden]right-> EXT_TENSOR
+EXT_TENSOR -[hidden]right-> EXT_UP
+
+ImplicitDiffOp ..|> EXT_TENSOR : "impl 101::LinearOperator\n(Gate 0 DIP #2)"
+AdjointOdeOp ..> EXT_L3A : "&SsaIrStore (P7-R1) /\n130::BinomialRevolveScheduler"
+PinnDifferentialOps ..> EXT_L3A : "&SsaIrStore (P7-R1) /\n125::HigherOrderComposer"
+ImplicitSolveDiagnostics ..> EXT_UP : "042::MonotonicClock /\nF32 or F64"
+
+legend bottom
+  **Class 129 Invariants (crates/synop-nn/src/autograd/implicit_and_ode.rs — EXACT 9 Concrete Types · P7-R1 / P7-R4 · Obj 62 / Seq 60 · Gate 0 DIP #2)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: FixedPointSolverKind == 1B repr(u8); OdeIntegratorKind == 1B repr(u8); ContinuousOdeConfig == 40B repr(C);
+    FixedPointRootConfig == 48B repr(C); ImplicitSolveDiagnostics == 64B (1 CL) repr(C), align(8), enforcing graph_breaks_observed == 0.
+  • **Matrix-Free Gate 0 DIP #2 (0 E0191)**: ImplicitDiffOp directly implements L2 101::LinearOperator (matvec / rmatvec) and passes &dyn LinearOperator
+    into 101::KrylovIterativeSolver (GMRES / BiCGSTAB) for (I - J_f(z*)^T)v = g with 0 adapter structs, 0 NxN allocation, and O(1) HBM (zero trajectory save).
+  • **Concrete &SsaIrStore, Hard F32/F64 & Zero-Break PINNs**: AdjointOdeOp & PinnDifferentialOps consume concrete &SsaIrStore (P7-R1), return leaf
+    Result<T, NnError> (P7-R4), enforce hard F32/F64 coordinate precision (optional F64 escalation for Biharmonic), and compose arbitrary k-th order PDEs.
+endlegend
+
+@enduml

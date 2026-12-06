@@ -1,0 +1,232 @@
+@startuml SynOP_Class_138_Jit_Target_Backend_Codegen_Emitters
+title SynOP Class 138 — crates/synop-nn/src/jit/codegen.rs (GPU-Less TargetArchSpec, 0 E0191 TargetCodegenBackend, Parallel Work-Stealing Registry & 7 Concrete Emitters)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/codegen.rs (11 Concrete Types · 7 Targets · 0 Static SDKs GATE-03 · P7-R5 Offline Caps · P7-R7 / P7-R13)" #EFF6FF;line:1D4ED8 {
+
+  class CodegenDispatchRegistry <<rust, driver, Lock-Free O(1) Tag Dispatch + 044 Parallel Work-Stealing>> #DCFCE7;line:16A34A {
+    -backends: [Option<Arc<dyn TargetCodegenBackend>>; 7]  [indexed by backend_tag 0..=6]
+    -compile_pool: Option<Arc<IsolatedWorkStealingPool>>  [044; None=inline/wasm32]
+    -parallel_threshold_kernels: usize  [default 2]
+    -verify_artifacts: bool  [default true]
+    --
+    +{static} with_builtin_backends(compile_pool: Option<Arc<IsolatedWorkStealingPool>>): Self
+    +register_backend(&mut self, tag: u8, backend: Arc<dyn TargetCodegenBackend>): Result<(), NnError>
+    +resolve(&self, target: &TargetArchSpec): Result<&#38;Arc<dyn TargetCodegenBackend>, NnError>
+    +emit_one(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<CodegenArtifact, NnError>
+    +emit_batch_parallel(&self, loop_irs: &[LoopNestIr], target: &TargetArchSpec,\n    caps: &BackendCaps): Result<Vec<CodegenArtifact>, NnError>
+    .. Deterministic index-order output; 0 ProcessPoolExecutor / 0 fork() ..
+  }
+
+  interface TargetCodegenBackend <<rust, trait, Send + Sync, 0 E0191 / 0 E0038, GATE-03 0 Static SDKs>> #FEF3C7;line:D97706 {
+    +backend_name(&self): &'static str
+    +device_kind(&self): DeviceKind
+    +supports_target(&self, target: &TargetArchSpec): bool
+    +validate_loop_ir(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<(), NnError>
+    +emit_kernel(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<CodegenArtifact, NnError>
+    .. 0 associated types, 0 associated consts, 0 generic methods, &self only ..
+  }
+
+  class CodegenArtifact <<rust, struct, Clone + Eq, Canonical Binary Output (P7-R7 / P7-R13)>> #CCFBF1;line:0D9488 {
+    +{static} FMT_WEBGPU_WGSL: u8 = 11  [extends 052 KernelSpec::FMT_* 0..=10 (P7-R13)]
+    +bytes: Box<[u8]>
+    +entry_symbol: Box<str>
+    +fallback_non_tma_entry: Option<Box<str>>  [Gate 0 mandatory when TMA emitted]
+    +tma_descriptor_align: u16  [128 Hopper/Blackwell; 0 otherwise]
+    +shared_mem_bytes: u32 | reg_hint: u16
+    +push_const_bytes: u16  [128B Vulkan/Metal 079 LaunchAbiHeader]
+    +max_args: u8 | format_tag: u8  [0..=11 matches 139 KernelBinaryLease]
+    +target_arch: TargetArchSpec  [12B Copy]
+    +abi_hash: [u8; 32]  [deterministic BLAKE2b-256 ABI + payload]
+    --
+    +as_kernel_spec<'a>(&'a self, name: &'a str): KernelSpec<'a>
+    +has_dual_tma_entry(&self): bool
+    +verify_abi_integrity(&self): Result<(), NnError>
+    +byte_len(&self): usize
+  }
+
+  enum TargetArchSpec <<rust, enum, repr(C, u8), Copy + Eq + Hash, EXACT 12B, align(4), GPU-Less Algebraic Spec>> #EDE9FE;line:7C3AED {
+    {field} CpuIsa { vlen_bytes: u16, isa_level: u8, has_bf16: bool, has_amx: bool } = 0
+    {field} CudaSm { ptx_ver: u16, major: u8, minor: u8, has_tma: bool, has_pdl: bool } = 1
+    {field} RocmGfx { arch_id: u16, wavefront_size: u8, is_cdna4: bool, has_mfma_fp8: bool } = 2
+    {field} MetalGpu { family: u16, metallib_ver: u16, has_bf16: bool, has_simdgroup_mm: bool } = 3
+    {field} VulkanSpirv { ver: u32, coop_matrix: bool, has_bda: bool, has_float8: bool } = 4
+    {field} TpuStableHlo { gen: u8, ici_dims: [u8; 3], has_mxu_fp8: bool } = 5
+    {field} WebGpuWgsl { max_workgroup: u32, has_f16: bool, has_subgroups: bool } = 6
+    --
+    +device_kind(self): DeviceKind | backend_tag(self): u8  [0..=6]
+    +supports_tma(self): bool | is_browser_sandbox(self): bool
+    +canonical_triple(&self): &'static str
+    +write_canonical_bytes(&self, out: &mut [u8; 12])  [zeroes pad; LE fields]
+    +{static} from_device_caps(summary: &DeviceCapabilitiesSummary): Result<Self, NnError>
+    +to_offline_backend_caps(&self): BackendCaps  [P7-R5 GPU-less 137 factory for 140 AOT]
+  }
+
+  class CpuSimdCodegenEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 0>> #E0E7FF;line:4F46E5 {
+    +emit_wx_trampoline_header: bool  [default true; 039 JitWxRegion RX]
+    +enable_vla_predication: bool  [default true; 048 SVE/RVV VLA tails]
+    +enable_fused_dequant_microkernel: bool  [default true; 049 BLIS L2]
+    +opt_level: u8  [0..=3, default 2]
+    --
+    +{static} new(): Self
+    +select_isa_vector_bytes(&self, target: &TargetArchSpec): Result<u16, NnError>
+    .. FMT_CPU_JIT_WX / FMT_CPU_STATIC_FN ..
+  }
+
+  class CudaPtxCubinEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 1>> #E0E7FF;line:4F46E5 {
+    +emit_dual_tma_fallback: bool  [default true; pairs non_tma_fallback]
+    +prefer_cubin_if_probed: bool  [default false; 0 static CUDA/NVRTC link]
+    +enable_pdl_scheduling: bool  [default true on sm_90+]
+    +max_rreg_count: Option<u16>
+    --
+    +{static} new(): Self
+    +emit_ptx_source(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<String, NnError>
+    .. FMT_CUDA_PTX / FMT_CUDA_CUBIN; 128B align TMA ..
+  }
+
+  class RocmHsacoEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 2>> #E0E7FF;line:4F46E5 {
+    +strict_fp8_variant_guard: bool  [default true; blocks FNUZ/OCP mix]
+    +enable_mfma_packing: bool  [default true]
+    +enable_lds_swizzle: bool  [default true]
+    +opt_level: u8  [0..=3, default 2]
+    --
+    +{static} new(): Self
+    +validate_cdna_fp8_contract(&self, loop_ir: &LoopNestIr,\n    target: &TargetArchSpec): Result<(), NnError>
+    .. FMT_ROCM_HSACO; CDNA3 FNUZ vs CDNA4 OCP (059 parity) ..
+  }
+
+  class MetalMslAirEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 3>> #E0E7FF;line:4F46E5 {
+    +preferred_metallib_tier: u8  [1=41 2=40 3=basic 4=msl_rt]
+    +enforce_16b_arg_abi: bool  [default true; 060 setBytes align(16)]
+    +enable_simdgroup_mm: bool  [default true]
+    +fast_math_disabled_for_fp32_coords: bool  [default true]
+    --
+    +{static} new(): Self
+    +select_metallib_tier(&self, target: &TargetArchSpec): Result<u8, NnError>
+    +emit_msl_source(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<String, NnError>
+    .. FMT_METAL_LIB / FMT_METAL_MSL; 3-tier 41 > 40 > basic ..
+  }
+
+  class VulkanSpirvEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 4>> #E0E7FF;line:4F46E5 {
+    +spirv_version: u32  [default 0x0001_0600 SPIR-V 1.6]
+    +require_bda_64bit: bool  [default true; PhysicalStorageBuffer64]
+    +enable_coop_matrix: bool  [default true when target.coop_matrix]
+    +max_push_constant_bytes: u16  [default 128; 079 ABI parity]
+    --
+    +{static} new(): Self
+    +emit_spirv_words(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<Vec<u32>, NnError>
+    .. FMT_VULKAN_SPIRV; Pure-Rust SPIR-V (0 shaderc) ..
+  }
+
+  class TpuStableHloEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 5>> #E0E7FF;line:4F46E5 {
+    +stablehlo_bytecode_ver: u16  [default 1]
+    +emit_sharding_annotations: bool  [default true; 089/108 sharding]
+    +prefer_mxu_bf16_accum_f32: bool  [default true]
+    +enable_collective_permute_ici: bool
+    --
+    +{static} new(): Self
+    +emit_stablehlo_bytecode(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<Vec<u8>, NnError>
+    .. FMT_TPU_STABLEHLO; PJRT ICI/DCN + 1:1 RegionId (062) ..
+  }
+
+  class WebGpuWgslEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 6>> #E0E7FF;line:4F46E5 {
+    +allowed_feature_gates: FeatureGateMask  [OPS_CORE only; rejects TRAIN/COMM/FP64]
+    +enable_f16_extension: bool  [gated on target.has_f16]
+    +enable_subgroups_extension: bool  [gated on target.has_subgroups]
+    +max_storage_buffers_per_stage: u8  [default 8 WebGPU guaranteed min]
+    --
+    +{static} new(): Self
+    +verify_ops_core_sandbox(&self, loop_ir: &LoopNestIr): Result<(), NnError>
+    +emit_wgsl_source(&self, loop_ir: &LoopNestIr, target: &TargetArchSpec,\n    caps: &BackendCaps): Result<String, NnError>
+    .. FMT_WEBGPU_WGSL = 11; browser sandbox (206 / Object 47) ..
+  }
+
+  note right of WebGpuWgslEmitter
+    **Reconciled SSOT Deltas (P7-R5 / P7-R7 / P7-R13)**
+    • **P7-R5 Acyclic Offline Factory**: TargetArchSpec::to_offline_backend_caps(&self)
+      writes write_canonical_bytes() into 137::BackendCaps::target_arch_canonical,
+      breaking 137 <-> 138 cycles (strict DAG: 137 -> 138 -> 136 -> {139, 140}).
+    • **P7-R7 / P7-R13 Binary Parity**: CodegenArtifact (format_tag 0..=11 incl.
+      FMT_WEBGPU_WGSL=11) feeds 139::ParallelCompileScheduler & 140 AOT directly.
+    • **GATE-03**: Pure-Rust emitters with ZERO static LLVM/CUDA/ROCm/Metal/shaderc.
+  end note
+}
+
+class "jit::loop_schedule (137) & nn (106)\n137::LoopNestIr\n137::BackendCaps (128B; target_arch_canonical: [u8; 12])\n106::NnError" as EXT_JIT_137 <<external, synop-nn 137 / 106>> #F8FAFC;line:64748B
+class "synop-opschema (010 / 011 / 013)\n010::FeatureGateMask (OPS_CORE / MODE_TRAIN)\n011::DeviceKind (1B)\n013::DeviceCapabilitiesSummary (88B)" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "synop-compute::hal & abi (039..079)\n039::JitWxRegion | 044::IsolatedWorkStealingPool\n052::KernelSpec<'a> (FMT_* 0..=10)\n059/060/062 Target Parity | 079::KernelLaunchAbiHeader (128B)" as EXT_HAL <<external, synop-compute::hal>> #F8FAFC;line:64748B
+
+' Internal Relationships
+CodegenDispatchRegistry o-- "0..7" TargetCodegenBackend : "backends: [Option<Arc<dyn ...>>; 7]"
+CodegenDispatchRegistry ..> TargetArchSpec : "resolve(backend_tag)"
+CodegenDispatchRegistry ..> CodegenArtifact : "emit_one / emit_batch_parallel"
+TargetCodegenBackend ..> TargetArchSpec : "supports_target / emit_kernel"
+TargetCodegenBackend ..> CodegenArtifact : "emits"
+CodegenArtifact *-- TargetArchSpec : "target_arch (12B)"
+
+TargetCodegenBackend <|.. CpuSimdCodegenEmitter
+TargetCodegenBackend <|.. CudaPtxCubinEmitter
+TargetCodegenBackend <|.. RocmHsacoEmitter
+TargetCodegenBackend <|.. MetalMslAirEmitter
+TargetCodegenBackend <|.. VulkanSpirvEmitter
+TargetCodegenBackend <|.. TpuStableHloEmitter
+TargetCodegenBackend <|.. WebGpuWgslEmitter
+
+' Clean 3-Column x 4-Row Grid
+CodegenDispatchRegistry -[hidden]right-> TargetCodegenBackend
+TargetCodegenBackend -[hidden]right-> CodegenArtifact
+
+CodegenDispatchRegistry -[hidden]down-> TargetArchSpec
+TargetCodegenBackend -[hidden]down-> CpuSimdCodegenEmitter
+CodegenArtifact -[hidden]down-> CudaPtxCubinEmitter
+TargetArchSpec -[hidden]right-> CpuSimdCodegenEmitter
+CpuSimdCodegenEmitter -[hidden]right-> CudaPtxCubinEmitter
+
+TargetArchSpec -[hidden]down-> RocmHsacoEmitter
+CpuSimdCodegenEmitter -[hidden]down-> MetalMslAirEmitter
+CudaPtxCubinEmitter -[hidden]down-> VulkanSpirvEmitter
+RocmHsacoEmitter -[hidden]right-> MetalMslAirEmitter
+MetalMslAirEmitter -[hidden]right-> VulkanSpirvEmitter
+
+RocmHsacoEmitter -[hidden]down-> TpuStableHloEmitter
+MetalMslAirEmitter -[hidden]down-> WebGpuWgslEmitter
+TpuStableHloEmitter -[hidden]right-> WebGpuWgslEmitter
+
+' External Tier cleanly below package
+TpuStableHloEmitter -[hidden]down-> EXT_JIT_137
+WebGpuWgslEmitter -[hidden]down-> EXT_OPSCHEMA
+VulkanSpirvEmitter -[hidden]down-> EXT_HAL
+EXT_JIT_137 -[hidden]right-> EXT_OPSCHEMA
+EXT_OPSCHEMA -[hidden]right-> EXT_HAL
+
+TargetCodegenBackend ..> EXT_JIT_137 : "LoopNestIr /\nBackendCaps"
+TargetArchSpec ..> EXT_JIT_137 : "to_offline_backend_caps()\n(P7-R5)"
+TargetArchSpec ..> EXT_OPSCHEMA : "DeviceKind /\nDeviceCapabilitiesSummary"
+WebGpuWgslEmitter ..> EXT_OPSCHEMA : "FeatureGateMask::\nOPS_CORE"
+CodegenDispatchRegistry o-- EXT_HAL : "044::\nIsolatedWorkStealingPool"
+CodegenArtifact ..> EXT_HAL : "as_kernel_spec() ->\n052::KernelSpec"
+
+legend bottom
+  **Class 138 Invariants (crates/synop-nn/src/jit/codegen.rs — EXACT 11 Concrete Types · P7-R5 / P7-R7 / P7-R13 · GATE-03 / Gate 0 §2.2 #4)**
+  • **7-Target GPU-Less Algebraic Cross-Compilation**: TargetArchSpec (repr(C, u8), EXACT 12B, align 4) models all 7 backends without requiring physical
+    hardware or static SDK links; write_canonical_bytes zeroes padding before writing little-endian fields, and to_offline_backend_caps builds 137::BackendCaps.
+  • **Hopper Dual-Entry TMA & Browser Sandbox Contracts**: CudaPtxCubinEmitter pairs every 128B-aligned TMA entry with mandatory fallback_non_tma_entry;
+    RocmHsacoEmitter enforces CDNA3 FNUZ vs CDNA4 OCP FP8; WebGpuWgslEmitter hard-rejects MODE_TRAIN/OPS_COMM/FP64 (FMT_WEBGPU_WGSL = 11).
+  • **Single-Process Parallel Work-Stealing**: CodegenDispatchRegistry compiles kernel batches via 044::IsolatedWorkStealingPool preserving deterministic index order.
+endlegend
+
+@enduml

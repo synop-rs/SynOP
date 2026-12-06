@@ -1,0 +1,250 @@
+@startuml SynOP_Class_130_Autograd_3tier_Remat_Solver_And_Dip_Cost_Profile
+title SynOP Class 130 — crates/synop-nn/src/autograd/remat.rs (CA-06 DIP RematCostProfile, 3-Tier Pure Rust Solver, OOM Prio 128 & 8B RematAction)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/autograd/remat.rs (EXACT 10 Concrete Types · L3a synop-nn · P7-R4 NnError · P7-R14 10-Type Lock + OOM Prio 128 · CA-06 DIP · 0 pulp/CBC)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Planner, DIP Cost Profile & 48B Entry (3)
+  class RematerializationPlanner <<rust, service, impl 086::OomRecoveryHook (Prio 128), 3-Tier Pure Rust>> #CCFBF1;line:0D9488 {
+    -dinic: FlatDinicMinCutSolver  [Tier 1: flat edge^1 Min-Cut]
+    -knapsack: HirschbergKnapsackSolver  [Tier 2: linear-space bug-free 0-1 Knapsack]
+    -revolve: BinomialRevolveScheduler  [Tier 3: O(log T) Binomial Revolve Scan]
+    -binder: PrngAndQuantRematBinder  [StatelessPrng + symmetric 009::QuantCodecPair]
+    -plan_cache: RwLock<HashMap<u64, Arc<RematPlan>>>  [evictable under 086 OOM]
+    --
+    +{static} OOM_HOOK_PRIORITY: u8 = 128  [band 128..=255 remat]
+    +{static} new(dinic: FlatDinicMinCutSolver, knapsack: HirschbergKnapsackSolver,\n    revolve: BinomialRevolveScheduler, binder: PrngAndQuantRematBinder): Self
+    +plan_remat(&self, ir: &IrModule, liveness: &PipelineActivationLiveness,\n    cost_profile: Option<&#38;RematCostProfile>, registry: Option<&#38;PathRegistry>): Result<RematPlan, NnError>
+    +binder(&self): &PrngAndQuantRematBinder | revolve_scheduler(&self): &BinomialRevolveScheduler
+    .. impl 086::OomRecoveryHook (0 E0191) ..
+    +name(): "remat_planner_cache" | priority(): 128 | try_reclaim(dev, target): u64
+  }
+
+  class RematCostProfile <<rust, value, Clone, Eq, Gate 0 DIP CA-06 Owned by 130, 0 synop-inspect Dep>> #FEF3C7;line:D97706 {
+    -entries: Box<[RematNodeCostEntry]>  [sorted by path_id.get(); O(log N) lookup]
+    -min_safe_sqnr_db_bits: u32  [def 22.0 dB; Obj 25: 31.4 ok, 18.2 KeepBF16]
+    -profile_epoch: u64  [folded into 136::GuardKey Layer 6]
+    -profile_fingerprint: u64  [deterministic hash over sorted entries]
+    --
+    +{static} DEFAULT_MIN_SAFE_SQNR_DB: f32 = 22.0
+    +{static} from_entries(entries: Vec<RematNodeCostEntry>,\n    min_safe_sqnr_db: f32, profile_epoch: u64): Result<Self, NnError>
+    +lookup_by_path(&self, path_id: PathId): Option<&#38;RematNodeCostEntry>
+    +lookup_by_node(&self, node_id: NodePathId): Option<&#38;RematNodeCostEntry>
+    +is_quant_safe(&self, entry: &RematNodeCostEntry): bool  [sqnr >= min && !FP32_COORD]
+    +entries(&self): &[RematNodeCostEntry] | const min_safe_sqnr_db(&self): f32
+    +const profile_epoch(&self): u64 | const fingerprint(&self): u64
+    +len(&self): usize | is_empty(&self): bool
+  }
+
+  class RematNodeCostEntry <<rust, value, repr(C) Rust Layout Lock, EXACT 48B, align(8), 0-Pad, Copy, Eq, Hash>> #DBEAFE;line:2563EB {
+    .. repr(C) Rust Layout Lock (NOT extern "C" FFI) ..
+    +recompute_cost_ns: u64  [0..8: roofline / empirical recompute time]
+    +saved_bytes_full: u64  [8..16: uncompressed HBM activation bytes]
+    +recommended_format: StorageFormat  [16..24: 8B, align 4 on 8B boundary]
+    +path_id: PathId  [24..28: 4B, 011 NonZeroU32]
+    +sqnr_db_bits: u32 [28..32] | compression_ratio_bits: u32 [32..36]
+    +recompute_flops_k: u32 [36..40] | pareto_priority_rank: u16 [40..42]
+    +flags: u8 [42] | allow_host_offload: bool [43]
+    -_pad: [u8; 4]  [44..48: 4B zeroed]
+    --
+    +{static} FLAG_MUST_SAVE_COLLECTIVE: u8 = 1 | FLAG_MUST_SAVE_PROBE: u8 = 2
+    +{static} FLAG_QUANT_SAFE: u8 = 4 | FLAG_PRNG_RECOMPUTABLE: u8 = 8 | FLAG_FP32_COORD_SENSITIVE: u8 = 16
+    +{static} new(path_id: PathId, recompute_cost_ns: u64, saved_bytes_full: u64,\n    recommended_format: StorageFormat, sqnr_db: f32, compression_ratio: f32, flags: u8): Result<Self, NnError>
+    +const sqnr_db(self): f32 | const compression_ratio(self): f32
+    +const compressed_bytes(self): u64 | const recommended_scheme(self): Option<QuantScheme>
+    +const is_must_save(self): bool
+  }
+
+  ' Row 2: 3-Tier Pure Rust Solvers (3)
+  class FlatDinicMinCutSolver <<rust, struct, Clone, Default, Tier 1: Flat Array edge^1 Sink-Closest Min-Cut>> #DCFCE7;line:16A34A {
+    -head: Vec<i32>  [node to first edge idx; -1 = nil]
+    -edges: Vec<(u32, i32, u64)>  [contiguous (to, next, cap); reverse == idx ^ 1]
+    -level: Vec<i32> | cur_iter: Vec<i32> | bfs_queue: Vec<u32>  [0 per-iter alloc]
+    -must_save_cap: u64  [u64::MAX / 4 pins AllGatherOut & PROBE_TRANSPARENT]
+    --
+    +{static} MUST_SAVE_INF_CAP: u64 = u64::MAX / 4
+    +{static} with_capacity(num_nodes: usize, num_edges: usize): Self
+    +reset(&mut self, num_nodes: usize)
+    +add_directed_edge(&mut self, from: u32, to: u32, cap: u64): usize  [pairs idx & idx^1]
+    +solve_sink_closest_cut(&mut self, source: u32, sink: u32,\n    node_path_hashes: &[u64]): Result<(u64, Vec<u32>), NnError>  [deterministic consensus]
+  }
+
+  class HirschbergKnapsackSolver <<rust, struct, Clone, Tier 2: Linear-Space Bug-Free 0-1 Knapsack, 0 pulp/CBC>> #DCFCE7;line:16A34A {
+    -weight_unit_bytes: u64  [ceil_div quantization step; def 1 MiB; never undercounts]
+    -max_dp_table_slots: usize  [safety bound; def 131_072]
+    -dp_left: Vec<u64> | dp_right: Vec<u64>  [reusable O(C) rolling DP buffers]
+    --
+    +{static} DEFAULT_WEIGHT_UNIT_BYTES: u64 = 1_048_576  [1 MiB]
+    +{static} new(weight_unit_bytes: u64, max_dp_table_slots: usize): Result<Self, NnError>
+    +solve_exact_linear_space(&mut self, items: &[(ValueId, u64, u64, u64)],\n    budget_bytes: u64): Result<(Vec<ValueId>, u64, u64), NnError>  [right_cap = C - best_split]
+    +quantize_weight_ceil(&self, bytes: u64): u32
+  }
+
+  class BinomialRevolveScheduler <<rust, struct, Copy, Clone, Tier 3: O(log T) Griewank-Walther Scan & Stiff ODE>> #DCFCE7;line:16A34A {
+    +default_max_recompute_factor: f32  [max 2.1x Fwd; Obj 25]
+    +max_checkpoints_cap: u16  [default 64]
+    --
+    +{static} ACTION_ADVANCE: u8 = 0 | ACTION_STORE_CKPT: u8 = 1
+    +{static} ACTION_REVERSE_STEP: u8 = 2 | ACTION_RESTORE_CKPT: u8 = 3
+    +{static} DEFAULT: Self
+    +{static} const binomial_max_steps(checkpoints: u16, reps: u16): u64  [saturating C(c+r, c)]
+    +{static} min_reps_for_horizon(num_steps: u32, checkpoints: u16): Result<u16, NnError>
+    +plan_schedule(&self, spec: RevolveBudgetSpec, num_steps: u32): Result<Vec<(u8, u32, u16)>, NnError>
+    +estimate_recompute_factor(&self, num_steps: u32, checkpoints: u16): Result<f32, NnError>
+  }
+
+  ' Row 3: PRNG/Quant Binder, Pipeline Liveness + Integrated Budget, Sealed Plan (3)
+  class PrngAndQuantRematBinder <<rust, struct, Copy, Clone, StatelessPrng + SQNR-Gated Symmetric QuantCodecPair>> #DCFCE7;line:16A34A {
+    +min_safe_sqnr_db_default: f32  [22.0 dB; Obj 25 / Seq 23]
+    +prefer_round_to_odd: bool  [true => 002::RoundingMode::RoundToOdd; 0 double-rounding]
+    +min_compress_bytes: u64  [skip tiny tensors below 64 KiB]
+    --
+    +{static} DEFAULT: Self
+    +bind_prng_recompute(&self, key: PrngKeyHandle, span: PrngCounterSpan,\n    numel: u64, keep_prob: f32, inverted: bool): Result<DropoutMaskPlan, NnError>
+    +select_symmetric_activation_codec(&self, entry: &RematNodeCostEntry,\n    profile: &RematCostProfile): Result<Option<(QuantScheme, &'static dyn QuantCodecPair)>, NnError>
+    +verify_symmetric_roundtrip_budget(&self, scheme: QuantScheme, numel: u64): Result<(u64, u64), NnError>
+  }
+
+  class PipelineActivationLiveness <<rust, struct, Clone, F to W Liveness + 5 Integrated HBM/FSDP2 Budget Fields (P7-R14)>> #DBEAFE;line:2563EB {
+    -intervals: Box<[(ValueId, u32, u32, u64, u8)]>  [val, birth, last_use_w, len, flags]
+    -max_inflight_microbatches: u32 | stage_id: u16 | num_stages: u16 | schedule_kind: u8
+    -peak_unremat_activation_bytes: u64
+    .. Integrated 5 HBM / FSDP2 Memory Budget Scalars (P7-R14 Lock; Obj 25) ..
+    -total_hbm_budget_bytes: u64 | fsdp2_peak_bytes: u64  [091::FsdpFixedArena]
+    -static_reserved_bytes: u64 | host_offload_cap_bytes: u64  [087::PinnedStagingRing]
+    -weight_unit_bytes: u64  [knapsack granularity; def 1 MiB]
+    --
+    +{static} SCHED_1F1B: u8 = 0 | SCHED_ZERO_BUBBLE_H2: u8 = 1 | SCHED_DUAL_PIPE_V: u8 = 2 | SCHED_SINGLE_STAGE: u8 = 3
+    +{static} from_activation_slot_map(slot_map: &ActivationSlotMap, stage_id: u16, num_stages: u16, sched: u8): Self
+    +{static} from_ir_module(ir: &IrModule): Self
+    +with_memory_budget(self, total_hbm: u64, fsdp2_peak: u64, static_res: u64,\n    host_offload_cap: u64, weight_unit: u64): Result<Self, NnError>
+    +with_fsdp_arena_peak(self, arena: &FsdpFixedArena): Self
+    +const effective_activation_budget_bytes(&self): u64  [total_hbm - fsdp2_peak - static_reserved]
+    +live_bytes_at_step(&self, step: u32): u64 | effective_knapsack_weight(&self, val: ValueId): u64
+    +intervals(&self): &[(ValueId, u32, u32, u64, u8)]
+  }
+
+  class RematPlan <<rust, struct, Clone, Sealed Deterministic Plan + Cross-Rank Digest>> #EDE9FE;line:7C3AED {
+    -target_ir: IrModuleId
+    -actions: Box<[(ValueId, RematAction)]>  [sorted by ValueId]
+    -prng_bindings: Box<[(IrNodeId, PrngKeyHandle, PrngCounterSpan)]>
+    -revolve_schedules: Box<[(RegionId, RevolveBudgetSpec, u16)]>  [region, spec, min_reps]
+    -chosen_saved_bytes: u64  [INVARIANT: chosen_saved_bytes <= effective_activation_budget_bytes]
+    -effective_activation_budget_bytes: u64 | estimated_recompute_overhead_ratio: f32
+    -cross_rank_plan_digest: u64  [feeds 136::GuardKey Layer 6 & consensus]
+    -used_cost_profile_epoch: Option<u64>
+    --
+    +action_for(&self, val: ValueId): RematAction
+    +verify_budget_invariant(&self): Result<(), NnError>  [hard check chosen <= budget]
+    +count_by_action(&self): [usize; 5]
+    +prng_bindings(&self): &[(IrNodeId, PrngKeyHandle, PrngCounterSpan)]
+    +revolve_schedules(&self): &[(RegionId, RevolveBudgetSpec, u16)]
+    +const chosen_saved_bytes(&self): u64 | const effective_activation_budget_bytes(&self): u64
+    +const cross_rank_plan_digest(&self): u64 | const used_cost_profile_epoch(&self): Option<u64>
+  }
+
+  ' Row 4: 8B RematAction Enum & Unified 6-Tier OOM Priority / CA-06 Note (1 + note)
+  enum RematAction <<rust, enum, repr(C, u8) RFC 2195, EXACT 8B, align(4), Copy, Eq, Hash>> #EDE9FE;line:7C3AED {
+    {field} SaveFull = 0
+    {field} SaveQuantCompressed { scheme: QuantScheme, use_round_to_odd: bool } = 1  [2B+1B; projects RoundingMode]
+    {field} Recompute { recompute_group_id: u32 } = 2  [4B]
+    {field} RecomputePrngOnly { prng_binding_idx: u32 } = 3  [4B idx into prng_bindings; 0B HBM]
+    {field} OffloadToHost { staging_slot_id: u32 } = 4  [4B 087::PinnedStagingRing slot]
+    --
+    +const keeps_in_hbm(self): bool | const is_recomputed(self): bool
+    +const quant_scheme(self): Option<QuantScheme>
+    +const rounding_mode(self): RoundingMode  [projects use_round_to_odd to 002::RoundingMode]
+  }
+
+  note as N_REMAT
+    **Reconciled Contracts (P7-R4 · P7-R14 · CA-06 Gate 0 DIP · Obj 25 / Seq 23)**
+    • **Unified 6-Tier 086::OomRecoveryHook Priority Ladder (0 Collisions)**:
+      080(16) -> 101(24) -> 105(32) -> 136(40) -> 087(64) -> 130(128)
+      [086 bands: 0..=63 evict | 64..=127 offload | 128..=255 remat]
+    • **P7-R14 EXACT 10-Type Budget Lock**: 5 HBM/FSDP2 budget scalars live inside
+      PipelineActivationLiveness matching Obj 25 joint_inputs (F..W + FSDP2 Peak).
+    • **CA-06 Unidirectional DIP**: RematCostProfile is owned by L3a 130; L3b 152
+      constructs & passes Option<&#38;RematCostProfile> (0 synop-inspect Cargo dep).
+    • **Bug-Free Hirschberg Proof**: ceil_div + right_cap = C - best_split (0 +1 leak)
+      unconditionally proves sum(chosen_bytes) <= effective_activation_budget_bytes.
+  end note
+}
+
+class "Intra-Crate L3a Imports (106..131 · Acyclic)\n106::NnError (P7-R4 leaf) | 107::{NodePathId, PathRegistry}\n127::ActivationSlotMap (F to W intervals)\n131::{IrModule, IrModuleId, IrNodeId, ValueId}" as EXT_L3A <<external, synop-nn internal>> #F8FAFC;line:64748B
+class "Upstream 4 Direct Cargo Deps (GATE-01 / GATE-03)\n001..009::{StorageFormat, RoundingMode, QuantScheme,\n  QuantBlockRegistry, QuantCodecPair (0 E0191)}\n010..025::{OpFlags, DeviceHandle, PathId, RegionId, RevolveBudgetSpec}\n074::{DropoutMaskPlan, PrngCounterSpan, PrngKeyHandle}\n086::{BufferRole, OomRecoveryHook (band 128..=255)}\n087::PinnedStagingRing | 091::FsdpFixedArena" as EXT_UP <<external, dtype / opschema / compute>> #F8FAFC;line:64748B
+class "Downstream L3b DIP Producer & JIT/Autograd Consumers\nL3b 152::QuantSensitivityForensics (builds 130::RematCostProfile;\n  CA-06 DIP, 0 upward Cargo dep from synop-nn)\n122::AutogradEngine (P7-R3 plan_remat)\n129::AdjointOdeOp (BinomialRevolveScheduler)\n135::OptPassPipeline | 136::GuardKey Layer 6 (epoch + plan_digest)" as EXT_DOWN <<external, L3b DIP & consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships
+RematerializationPlanner *-- FlatDinicMinCutSolver : "dinic (Tier 1)"
+RematerializationPlanner *-- HirschbergKnapsackSolver : "knapsack (Tier 2)"
+RematerializationPlanner *-- BinomialRevolveScheduler : "revolve (Tier 3)"
+RematerializationPlanner *-- PrngAndQuantRematBinder : "binder"
+RematerializationPlanner ..> RematCostProfile : "Option<&#38;RematCostProfile>\n(CA-06 DIP)"
+RematerializationPlanner ..> PipelineActivationLiveness : "F to W liveness +\neffective budget"
+RematerializationPlanner o-- RematPlan : "plan_cache (evictable)"
+
+RematCostProfile *-left- RematNodeCostEntry : "sorted Box<[entry]>"
+PrngAndQuantRematBinder ..> RematCostProfile : "SQNR >= 22 dB gate"
+PrngAndQuantRematBinder ..> RematNodeCostEntry : "select codec"
+RematPlan *-- RematAction : "actions (8B)"
+
+' Clean 3-Column x 4-Row Grid Layout (N_REMAT top-right beside Planner; Row 4 cleanly 3-wide)
+RematerializationPlanner -[hidden]right-> N_REMAT
+
+RematerializationPlanner -[hidden]down-> FlatDinicMinCutSolver
+RematerializationPlanner -[hidden]down-> HirschbergKnapsackSolver
+N_REMAT -[hidden]down-> BinomialRevolveScheduler
+FlatDinicMinCutSolver -[hidden]right-> HirschbergKnapsackSolver
+HirschbergKnapsackSolver -[hidden]right-> BinomialRevolveScheduler
+
+FlatDinicMinCutSolver -[hidden]down-> PipelineActivationLiveness
+HirschbergKnapsackSolver -[hidden]down-> RematPlan
+BinomialRevolveScheduler -[hidden]down-> PrngAndQuantRematBinder
+PipelineActivationLiveness -[hidden]right-> RematPlan
+RematPlan -[hidden]right-> PrngAndQuantRematBinder
+
+PipelineActivationLiveness -[hidden]down-> RematAction
+RematPlan -[hidden]down-> RematNodeCostEntry
+PrngAndQuantRematBinder -[hidden]down-> RematCostProfile
+RematAction -[hidden]right-> RematNodeCostEntry
+RematNodeCostEntry -[hidden]right-> RematCostProfile
+
+' External Tier strictly below Row 4
+RematAction -[hidden]down-> EXT_L3A
+RematNodeCostEntry -[hidden]down-> EXT_UP
+RematCostProfile -[hidden]down-> EXT_DOWN
+EXT_L3A -[hidden]right-> EXT_UP
+EXT_UP -[hidden]right-> EXT_DOWN
+
+RematerializationPlanner ..|> EXT_UP : "impl 086::OomRecoveryHook\n(prio 128)"
+PrngAndQuantRematBinder ..> EXT_UP : "009::QuantCodecPair /\n074::PrngKeyHandle"
+PipelineActivationLiveness ..> EXT_L3A : "127::ActivationSlotMap"
+PipelineActivationLiveness ..> EXT_UP : "091::FsdpFixedArena"
+EXT_DOWN ..> RematCostProfile : "L3b 152 builds &\ninjects (CA-06 DIP)"
+
+legend bottom
+  **Class 130 Invariants (crates/synop-nn/src/autograd/remat.rs — EXACT 10 Concrete Types · P7-R4 / P7-R14 · CA-06 DIP · GATE-01 / GATE-03)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: RematNodeCostEntry == 48B repr(C) Rust Layout Lock (NOT extern "C" FFI), align(8); RematAction == 8B
+    repr(C, u8) RFC 2195, align(4) (stores use_round_to_odd: bool and projects 002::RoundingMode to avoid embedding 20B non-repr(C) enum).
+  • **3-Tier Pure Rust Solver (0 pulp / 0 CBC / 0 C++)**: Tier 1 FlatDinicMinCutSolver (edge^1 + Sink-Closest + MUST_SAVE_INF_CAP + NodePath consensus),
+    Tier 2 HirschbergKnapsackSolver (ceil_div + right_cap = C - best_split), Tier 3 BinomialRevolveScheduler (saturating C(c+r, c), max 2.1x Fwd).
+  • **Unified OOM Ladder & CA-06 DIP**: RematerializationPlanner implements 086::OomRecoveryHook at prio 128 (080(16) -> 101(24) -> 105(32) -> 136(40)
+    -> 087(64) -> 130(128)); RematCostProfile lives in L3a 130 so L3b 152 injects SQNR profiles downward with 0 synop-inspect Cargo dep.
+endlegend
+
+@enduml

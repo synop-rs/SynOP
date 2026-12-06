@@ -1,0 +1,250 @@
+@startuml SynOP_Class_137_Jit_Loop_Ir_Layout_Freeze_Roofline_And_Schedule
+title SynOP Class 137 — crates/synop-nn/src/jit/loop_schedule.rs (Loop-Level IR, Bidirectional Layout Freeze, 128B BackendCaps, Analytical Roofline & Target-Neutral ScheduleIr)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/loop_schedule.rs (10 Concrete Types · P7-R5 ZERO 138 Import · P7-R8 ScheduleIr · 0 Jinja2 / 0 patch.object / 0 sklearn)" #EFF6FF;line:1D4ED8 {
+
+  class LoopScheduleLowerer <<rust, driver, Clone, Single-Pass IrModule to LoopNestIr + ScheduleIr>> #DCFCE7;line:16A34A {
+    +layout_resolver: FlexibleLayoutResolver
+    +cost_model: RooflineLoopCostModel
+    +splitter_32bit: SplitUntil32Bit  [079 Copy]
+    +enable_same_stream_event_elision: bool  [default true; 091 parity]
+    +emit_tma_when_eligible: bool  [default true]
+    --
+    +{static} new(caps: BackendCaps): Self
+    +lower_module(&self, module: &IrModule, sym_engine: &mut PureRustSymEngine,\n    alias_db: &PointsToAliasDb, workspace: &WorkspacePlan,\n    exec_ctx: &ExecutionContext): Result<(Vec<LoopNestIr>, ScheduleIr), NnError>
+    +bind_compiled_schedule(&self, schedule_ir: &ScheduleIr, key: ProgramCacheKey,\n    kernels: &[Arc<dyn CompiledKernel>], loop_irs: &[LoopNestIr],\n    device: &Arc<dyn HardwareDevice>, exec_ctx: &ExecutionContext): Result<CompiledSchedule, NnError>
+  }
+
+  class FlexibleLayoutResolver <<rust, struct, Copy + Eq, Bidirectional Freeze (0 patch.object)>> #E0E7FF;line:4F46E5 {
+    +preserve_nc11_nhwc: bool  [default true; 076 DimCollapsePass]
+    +propagate_backward_strides: bool  [default true; Object 22]
+    +enforce_quant_block_alignment: bool  [default true; G1-Q1]
+    +allow_tma_128b_padding: bool  [default true when caps.supports_tma()]
+    --
+    +{static} new(): Self
+    +freeze_bidirectional(&self, module: &IrModule, loop_ir: &mut LoopNestIr,\n    sym_engine: &mut PureRustSymEngine, caps: &BackendCaps): Result<u32, NnError>
+    +propagate_symbolic_strides(&self, shape: &[SymDim], contiguity: ContiguityKind,\n    format: StorageFormat, sym_engine: &mut PureRustSymEngine): Result<SmallVec<[i64; 8]>, NnError>
+    +verify_nc11_and_quant_alignment(&self, loop_ir: &LoopNestIr): Result<(), NnError>
+  }
+
+  class RooflineLoopCostModel <<rust, struct, Clone, Analytical Roofline (0 sklearn Trees)>> #E0E7FF;line:4F46E5 {
+    +caps: BackendCaps  [128B Copy]
+    +l1_roofline: RooflineCostModel  [077 analytical reuse]
+    +dequant_alu_overhead_factor: f32  [default 1.25]
+    +unsafe_leaf_reg_margin: f32  [default 0.85]
+    +unsafe_leaf_smem_margin: f32  [default 0.90]
+    --
+    +{static} new(caps: BackendCaps): Self
+    +select_tile_and_vec_width(&self, loop_ir: &LoopNestIr, hbm_bytes: u64,\n    flops: u64, dequant_elems: u64): Result<(LoopNestHint, VectorizedLoadWidth, bool), NnError>
+    +estimate_kernel_cost_us(&self, hbm_bytes: u64, flops: u64,\n    dequant_elems: u64, est_regs: u16, est_smem: u32): f64
+    +check_unsafe_leaves_guard(&self, est_regs: u16, est_smem: u32, arg_bytes: u32): bool
+  }
+
+  class BackendCaps <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 128B, align(8), 0 Implicit Pad>> #CCFBF1;line:0D9488 {
+    +{static} CAP_TMA = 1 | CAP_PDL = 2 | CAP_COOP_MATRIX = 4 | CAP_BDA = 8
+    +{static} CAP_FP8_OCP = 16 | CAP_FP8_FNUZ = 32 | CAP_ASYNC_COPY = 64
+    +summary: DeviceCapabilitiesSummary  [0..88: 013 SSOT (88B)]
+    +target_arch_canonical: [u8; 12]  [88..100: canonical LE bytes; ZERO 138 dep (P7-R5)]
+    +max_arg_bytes: u32 | peak_fp32_gflops: u32  [100..108]
+    +peak_tc_bf16_gflops: u32 | max_shared_mem_bytes: u32  [108..116]
+    +smem_headroom_permille: u16 | max_regs_per_thread: u16  [116..120]
+    +warp_size: u16 | tma_desc_align_bytes: u16  [120..124]
+    +max_vec_load_bytes: u8 | hw_feature_bits: u8 | _pad: [u8; 2]  [124..128]
+    --
+    +{static} from_summary_and_arch(summary: DeviceCapabilitiesSummary,\n    target_arch_canonical: [u8; 12]): Self  [P7-R5]
+    +supports_tma(&self): bool | supports_pdl(&self): bool
+    +usable_shared_mem_bytes(&self): u32
+    +ridge_point_flops_per_byte(&self): f64
+    +canonical_digest64(&self): u64  [feeds 136 GuardKey L7]
+  }
+
+  class LoopNestIr <<rust, struct, Clone + Eq, Target-Neutral Kernel IR, Mandatory dim==0 Guard>> #DBEAFE;line:2563EB {
+    +kernel_id: u32 | symbol_name: Box<str> | source_module: IrModuleId
+    +index_arena: IndexExprArena | blocks: Vec<LoopSsaBlock>
+    +loop_hint: LoopNestHint  [077 32B Copy]
+    +index_width_proof: IndexWidthProof  [079 CanUseI32/RequiresI64/Split]
+    +operand_formats: SmallVec<[StorageFormat; 8]>
+    +operand_contracts: SmallVec<[LayoutContract; 8]>
+    +operand_contiguity: SmallVec<[ContiguityKind; 8]>
+    +operand_shapes: Vec<SmallVec<[SymDim; 8]>>
+    +operand_strides_bytes: Vec<SmallVec<[i64; 8]>>
+    +launch_abi_header: KernelLaunchAbiHeader  [079 128B align(16)]
+    +arg_descriptors: SmallVec<[StridedArgDescriptor; 4]>  [079 256B union-free]
+    +has_axis_zero_guard: bool  [mandatory true]
+    +tma_eligible: bool | requires_non_tma_fallback: bool
+    +shared_mem_bytes: u32 | est_regs_per_thread: u16 | num_warps: u8 | uses_pdl: bool
+    --
+    +validate_for_codegen(&self, caps: &BackendCaps): Result<(), NnError>
+    +is_empty_noop(&self): bool | is_32bit_indexed(&self): bool
+    +kernel_fingerprint(&self): [u8; 32]
+  }
+
+  class LoopSsaBlock <<rust, struct, Clone + Eq, Compute SSA Isolated from Index Arithmetic>> #DBEAFE;line:2563EB {
+    +block_id: u32 | loop_depth: u8  [0=Grid/Tile 1=Warp 2=Thread/SIMD]
+    +tile_extents: [SymDim; 3] | tile_steps: [u32; 3]  [(BM, BN, BK)]
+    +vector_width: VectorizedLoadWidth  [079 1B]
+    +unroll_factor: u16 | reduction_axes_mask: u8
+    +opcodes: Vec<OpCode> | op_flags: Vec<OpFlags>
+    +op_inputs: Vec<SmallVec<[u32; 4]>> | op_outputs: Vec<SmallVec<[u32; 2]>>
+    +mem_index_exprs: Vec<Option<IndexExprId>>  [IndexExprArena handles]
+    +uses_fp32_coord_pinning: bool | has_probe_anchor: bool
+    --
+    +{static} new(block_id: u32, loop_depth: u8, vector_width: VectorizedLoadWidth): Self
+    +push_compute_op(&mut self, opcode: OpCode, flags: OpFlags,\n    inputs: SmallVec<[u32; 4]>, outputs: SmallVec<[u32; 2]>): usize
+    +push_mem_op(&mut self, opcode: OpCode, flags: OpFlags,\n    inputs: SmallVec<[u32; 4]>, outputs: SmallVec<[u32; 2]>, idx: IndexExprId): usize
+    +op_count(&self): usize
+    +verify_index_isolation(&self, arena: &IndexExprArena): Result<(), NnError>
+  }
+
+  class IndexExprArena <<rust, struct, Clone + Eq, Hash-Consed Affine + IntDividerU32 (IndexExprId = u32)>> #DBEAFE;line:2563EB {
+    +{static} IDX_CONST = 0 | IDX_LOOP_VAR = 1 | IDX_SYM_DIM = 2 | IDX_ADD = 3
+    +{static} IDX_MUL = 4 | IDX_FLOOR_DIV = 5 | IDX_MOD = 6 | IDX_TILE_OFFSET = 7
+    -op_tags: Vec<u8> | lhs_or_lo: Vec<u64> | rhs_or_hi: Vec<u64>
+    -dedup_table: HashMap<(u8, u64, u64), IndexExprId>
+    -dividers: Vec<IntDividerU32>  [079 12B fast u32; 0 hw idiv]
+    -uses_i64_fallback: bool
+    --
+    +{static} new(): Self
+    +intern_const(&mut self, val: i64): IndexExprId
+    +intern_loop_var(&mut self, depth: u8): IndexExprId
+    +intern_sym_dim(&mut self, dim: SymDim, sym_engine: &PureRustSymEngine): IndexExprId
+    +intern_affine(&mut self, base: IndexExprId, coeff: i64, var: IndexExprId): IndexExprId
+    +intern_divmod_u32(&mut self, dividend: IndexExprId, divisor: u32): Result<(IndexExprId, IndexExprId), NnError>
+    +intern_tile_coord(&mut self, blk: IndexExprId, thr: IndexExprId, stride: i64): IndexExprId
+    +dividers(&self): &[IntDividerU32] | len(&self): usize | is_empty(&self): bool
+    +fingerprint64(&self): u64
+  }
+
+  class ScheduleIr <<rust, struct, Clone + Eq, Canonical Target-Neutral Host Schedule (P7-R8)>> #CCFBF1;line:0D9488 {
+    +source_module: IrModuleId
+    +ops: Box<[ScheduleOp]>
+    +slot_bindings: Box<[StripPackSlotBinding]>  [2D strip-pack; 0 per-op malloc]
+    +total_workspace_slab_bytes: u64 | peak_live_bytes: u64
+    +slab_align_bytes: u32
+    +num_external_inputs: u16 | num_external_outputs: u16
+    +num_event_slots: u16 | num_collective_tokens: u16
+    +num_streams: u8
+    +schedule_order_digest: u64  [091 cross-rank order check]
+    --
+    +verify_invariants(&self): Result<(), NnError>  [1:1 Comm + 2D disjoint]
+    +slot_for_buf(&self, buf_ordinal: u32): Option<&#38;StripPackSlotBinding>
+    +fragmentation_ratio(&self): f64
+    +to_workspace_plan(&self): Result<WorkspacePlan, NnError>
+  }
+
+  class StripPackSlotBinding <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 40B, align(8), 0 Implicit Pad>> #DBEAFE;line:2563EB {
+    +{static} SLOT_EXTERNAL_IN = 1 | SLOT_EXTERNAL_OUT = 2
+    +{static} SLOT_INPLACE_ALIAS = 4 | SLOT_PROBE_ANCHORED = 8
+    +slab_offset_bytes: u64 | byte_len: u64  [0..16: single VA slab]
+    +buf_ordinal: u32 | first_op_idx: u32 | last_op_idx: u32  [16..28]
+    +align_bytes: u32 | reused_from_buf: u32  [28..36: u32::MAX if fresh]
+    +role: BufferRole  [36..37: 086 1B Rust enum]
+    +flags: u8 | _pad: [u8; 2]  [37..40]
+    --
+    +{static} from_scratch_slot(slot: &ScratchSlabSlot, role: BufferRole,\n    reused_from_buf: Option<u32>, flags: u8): Self
+    +end_offset_bytes(&self): Option<u64>
+    +overlaps_2d(&self, other: &Self): bool
+    +is_reused_slot(&self): bool
+  }
+
+  enum ScheduleOp <<rust, enum, Clone + Eq, 8 Canonical Host Schedule Ops (Object 22)>> #EDE9FE;line:7C3AED {
+    {field} Alloc { buf_ordinal: u32, slot_index: u32, byte_len: u64,\n    align_bytes: u32, role: BufferRole }
+    {field} Free { buf_ordinal: u32, slot_index: u32 }
+    {field} Reuse { donor_buf: u32, dst_buf: u32, slot_index: u32, is_inplace_alias: bool }
+    {field} Launch { kernel_id: u32, grid: LaunchGrid, input_bufs: SmallVec<[u32; 8]>,\n    output_bufs: SmallVec<[u32; 4]>, stream_idx: u8, use_32bit_index: bool, use_tma_entry: bool }
+    {field} EventRecord { event_slot: u16, stream_idx: u8, flags: EventFlags }
+    {field} EventWait { event_slot: u16, waiter_stream_idx: u8 }
+    {field} CommStart { op_code: OpCode, comm_group_id: CollectiveGroupId,\n    async_token_slot: u16, in_buf: u32, out_buf: u32, comm_stream_idx: u8 }
+    {field} CommWait { async_token_slot: u16, consumer_stream_idx: u8 }
+    --
+    +stream_idx(&self): Option<u8>
+    +is_memory_op(&self): bool | is_collective_op(&self): bool | is_sync_op(&self): bool
+  }
+
+  note right of ScheduleOp
+    **P7-R5 Acyclic Proof & Rust Layout Locks**
+    • **ZERO 138 Import in 137**: BackendCaps stores
+      target_arch_canonical: [u8; 12] [88..100], byte-identical to
+      138::TargetArchSpec::write_canonical_bytes. The offline factory
+      lives on 138::TargetArchSpec::to_offline_backend_caps(&self).
+    • **Rust Layout Locks (NOT extern "C" FFI)**: BackendCaps (128B,
+      align 8, embeds 013::DeviceCapabilitiesSummary) and
+      StripPackSlotBinding (40B, align 8, embeds 086::BufferRole)
+      contain Rust enums and lock internal layout with 0B implicit pad.
+  end note
+}
+
+class "jit Upstream & nn Core (106 / 131 / 133 / 134)\n106::NnError\n131::{IrModule, IrModuleId}\n133::PureRustSymEngine\n134::PointsToAliasDb (TooHard -> SafeCopy)" as EXT_JIT_UP <<external, synop-nn 106 / 131 / 133 / 134>> #F8FAFC;line:64748B
+class "dtype & opschema (001 / 010 / 011 / 012 / 013)\n001::StorageFormat | 010::{OpCode, OpFlags}\n011::SymDim | 012::LayoutContract\n013::{DeviceCapabilitiesSummary (88B), ExecutionContext}" as EXT_SCHEMA <<external, dtype + opschema>> #F8FAFC;line:64748B
+class "synop-compute::graph (076..080)\n076::ContiguityKind | 077::{LoopNestHint, RooflineCostModel}\n078::{ScratchSlabSlot, WorkspacePlan}\n079::{IndexWidthProof, IntDividerU32, KernelLaunchAbiHeader,\n  SplitUntil32Bit, StridedArgDescriptor, VectorizedLoadWidth}\n080::{CompiledSchedule, ProgramCacheKey}" as EXT_COMP_GRAPH <<external, synop-compute::graph>> #F8FAFC;line:64748B
+class "synop-compute::hal & mem (051..065 / 086 / 091)\n051/052::{CompiledKernel, HardwareDevice, LaunchGrid}\n053::EventFlags | 065::CollectiveGroupId\n086::BufferRole (1B) | 091::StreamRole" as EXT_COMP_HAL <<external, synop-compute::hal + mem>> #F8FAFC;line:64748B
+
+' Internal Relationships
+LoopScheduleLowerer *-- FlexibleLayoutResolver : "layout_resolver"
+LoopScheduleLowerer *-- RooflineLoopCostModel : "cost_model"
+LoopScheduleLowerer ..> LoopNestIr : "emits Vec<LoopNestIr>"
+LoopScheduleLowerer ..> ScheduleIr : "emits / binds"
+RooflineLoopCostModel *-- BackendCaps : "caps (128B)"
+RooflineLoopCostModel ..> LoopNestIr : "select_tile_and_vec_width()"
+FlexibleLayoutResolver ..> LoopNestIr : "freeze_bidirectional()"
+FlexibleLayoutResolver ..> BackendCaps : "TMA/alignment query"
+LoopNestIr *-- IndexExprArena : "index_arena"
+LoopNestIr *-- "1..*" LoopSsaBlock : "blocks"
+LoopSsaBlock ..> IndexExprArena : "mem_index_exprs"
+ScheduleIr *-- "0..*" ScheduleOp : "ops: Box<[ScheduleOp]>"
+ScheduleIr *-- "0..*" StripPackSlotBinding : "slot_bindings (40B)"
+
+' Clean 3-Column x 4-Row Grid
+LoopScheduleLowerer -[hidden]right-> FlexibleLayoutResolver
+FlexibleLayoutResolver -[hidden]right-> RooflineLoopCostModel
+
+LoopScheduleLowerer -[hidden]down-> BackendCaps
+BackendCaps -[hidden]right-> LoopNestIr
+LoopNestIr -[hidden]right-> LoopSsaBlock
+
+BackendCaps -[hidden]down-> IndexExprArena
+IndexExprArena -[hidden]right-> ScheduleIr
+ScheduleIr -[hidden]right-> StripPackSlotBinding
+
+IndexExprArena -[hidden]down-> ScheduleOp
+
+' External Tier cleanly below package
+ScheduleOp -[hidden]down-> EXT_JIT_UP
+ScheduleOp -[hidden]down-> EXT_SCHEMA
+StripPackSlotBinding -[hidden]down-> EXT_COMP_GRAPH
+StripPackSlotBinding -[hidden]down-> EXT_COMP_HAL
+EXT_JIT_UP -[hidden]right-> EXT_SCHEMA
+EXT_SCHEMA -[hidden]right-> EXT_COMP_GRAPH
+EXT_COMP_GRAPH -[hidden]right-> EXT_COMP_HAL
+
+LoopScheduleLowerer ..> EXT_JIT_UP : "IrModule /\nSymEngine /\nAliasDb"
+BackendCaps *-- EXT_SCHEMA : "summary:\nDeviceCapabilitiesSummary\n(88B)"
+IndexExprArena ..> EXT_COMP_GRAPH : "079 IntDividerU32 /\nIndexWidthProof"
+ScheduleIr ..> EXT_COMP_HAL : "LaunchGrid / EventFlags /\nCollectiveGroupId / BufferRole"
+
+legend bottom
+  **Class 137 Invariants (crates/synop-nn/src/jit/loop_schedule.rs — EXACT 10 Concrete Types · P7-R5 / P7-R8 · Object 22 / Component 09)**
+  • **Strict Compute/Index Separation & 0 Hardware IDIV**: LoopSsaBlock isolates compute ops from IndexExprArena (backed by 079::IntDividerU32);
+    LoopNestIr mandates has_axis_zero_guard == true and pairs tma_eligible with requires_non_tma_fallback (Gate 0 §2.2 #4).
+  • **P7-R5 Acyclic BackendCaps (128B) & 40B StripPackSlotBinding**: Both are repr(C) Rust Layout Locks (NOT extern "C" FFI) with 0B implicit padding;
+    BackendCaps uses target_arch_canonical: [u8; 12] so 137 has ZERO dependency on 138 (strict DAG: 137 -> 138 -> 136 -> {139, 140}).
+  • **100% JIT/AOT ScheduleIr Parity**: Single-pass ScheduleIr (8 canonical ScheduleOps + 2D strip-packed StripPackSlotBindings) feeds both
+    In-Memory JIT (139) and Standalone AOT (140) with 0 Jinja2 templates and 0 per-op runtime heap allocations.
+endlegend
+
+@enduml

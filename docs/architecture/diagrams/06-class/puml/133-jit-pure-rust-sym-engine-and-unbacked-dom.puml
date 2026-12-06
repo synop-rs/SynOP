@@ -1,0 +1,251 @@
+@startuml SynOP_Class_133_Jit_Pure_Rust_Sym_Engine_And_Unbacked_Dom
+title SynOP Class 133 — crates/synop-nn/src/jit/sym_engine.rs (100% Pure Rust SymEngine, impl 012::SymDimResolver, AffineGcdSolver & Unbacked SSA Dominance)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-nn/src/jit/sym_engine.rs (11 Concrete Types · Alias SymExprId = 011::SymDimId · 0 SymPy / 0 Global ShapeEnv · P7C-R4)" #EFF6FF;line:1D4ED8 {
+
+  class PureRustSymEngine <<rust, struct, Clone, Module-Scoped Engine (impl 012::SymDimResolver, 0 E0191)>> #CCFBF1;line:0D9488 {
+    -module_id: IrModuleId  [strictly instance-scoped; 0 global ShapeEnv]
+    -nodes: Vec<SymExprNode> | intern_table: HashMap<SymExprNode, SymDimId>
+    -ranges: Vec<IntRange> | has_unbacked_bitset: Vec<u64>
+    -var_table: Vec<(Box<str>, DimPolicy, SymDimId)>
+    -unbacked_table: Vec<(Option<IrNodeId>, IntRange, SymDimId)>
+    -emitted_guards: Vec<SymGuardExpr> | dom_checker: UnbackedDominanceChecker
+    .. pub type SymExprId = synop_opschema::handles::SymDimId; (0-cost alias) ..
+    --
+    +{static} new(module_id: IrModuleId): Self | module_id(&self): IrModuleId
+    +intern_sym_var(&mut self, name: &str, policy: DimPolicy): Result<(SymVarId, SymDim), NnError>
+    +intern_unbacked(&mut self, def_node: Option<IrNodeId>, def_val: Option<ValueId>,\n    range: IntRange): Result<(UnbackedSymId, SymDim), NnError>
+    +intern_mesh_coord(&mut self, mesh_axis: u16, axis_size: i64): Result<SymDim, NnError>
+    +intern_node(&mut self, node: SymExprNode): Result<SymDim, NnError> | node(&self, id: SymDimId): Option<SymExprNode>
+    +range_of(&self, dim: SymDim): IntRange | references_unbacked(&self, dim: SymDim): bool
+    +collect_unbacked_leaves(&self, dim: SymDim, out: &mut SmallVec<[UnbackedSymId; 4]>)
+    +eval_bool_range(&self, pred: &SymGuardExpr): BoolRange | narrow_range(&mut self, id: SymDimId, r: IntRange): Result<(), NnError>
+    +statically_known_true(&self, pred: &SymGuardExpr): bool  [read-only; 0 guard emission]
+    +guard_or_true(&mut self, pred: &SymGuardExpr): Result<bool, NnError>  [unbacked-safe fallback]
+    +guard_or_false(&mut self, pred: &SymGuardExpr): Result<bool, NnError>  [unbacked-safe fallback]
+    +emitted_guards(&self): &[SymGuardExpr] | dom_checker(&self): &UnbackedDominanceChecker
+    +dom_checker_mut(&mut self): &mut UnbackedDominanceChecker
+    .. impl 012::SymDimResolver (11 Dyn-Compatible Methods, 0 E0191) ..
+    +try_eval_concrete(&self, dim: SymDim): Option<i64> | statically_equal(&self, a: SymDim, b: SymDim): Option<bool>
+    +guard_equal(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +guard_ge(&mut self, dim: SymDim, min: i64): Result<(), OpSchemaError>
+    +broadcast_dim/add/sub/mul/floor_div/ceil_div(&mut self, a: SymDim, b: SymDim): Result<SymDim, OpSchemaError>
+    +fresh_unbacked(&mut self, min_inclusive: i64, max_inclusive: Option<i64>): SymDim
+  }
+
+  note right of PureRustSymEngine
+    **3-Mode Guard Predicate & ARM64 TBI/MTE Safety**
+    • 011::SymDim (8B) encodes concrete i64 (bit 63 == 0)
+      or 011::SymDimId (bits 63..32 == 0x8000_0000).
+    • contains_unbacked == true forbids entry GuardProgram
+      emission; forces UnbackedDominanceChecker O(1)
+      dominates() proof + pre-use RuntimeAssertSpec.
+    • 100% Pure Rust: 0 SymPy, 0 Pickle, 0 global env.
+  end note
+
+  enum DimPolicy <<rust, enum, Copy + Eq + Hash, 24B, R-09 Anti-0/1 Spec & 1st-Class GNN/Pyramid>> #EDE9FE;line:7C3AED {
+    Static
+    {field} Dynamic { min: i64, max: i64 }
+    {field} RaggedGraphDim { min: i64, max: i64, is_edge_count: bool }  [N_b / E_b]
+    {field} PyramidSpatialDim { min: i64, max: i64, level: u8 }  [H_l / W_l]
+    {field} UnbackedDataDep { min: i64, max: i64 }  [requires dom + pre-use assert]
+    --
+    +validate(&self): Result<(), NnError>
+    +initial_range(&self): Option<IntRange>
+    +is_unbacked(&self): bool | is_ragged_graph(&self): bool
+    +is_pyramid_spatial(&self): bool
+  }
+
+  enum SymExprNode <<rust, enum, Copy + Eq + Hash, Hash-Consed Arena Node (0 Heap, Indexed by SymDimId)>> #EDE9FE;line:7C3AED {
+    {field} Const(i64) | Symbol(SymVarId) | Unbacked(UnbackedSymId)
+    {field} Affine { base: SymDimId, scale: i64, bias: i64 }  [scale != 0]
+    {field} Add(SymDimId, SymDimId) | Mul(SymDimId, SymDimId)  [canonical lhs <= rhs]
+    {field} FloorDiv(SymDimId, SymDimId) | Mod(SymDimId, SymDimId)  [divisor > 0]
+    {field} Min(SymDimId, SymDimId) | Max(SymDimId, SymDimId)  [canonical lhs <= rhs]
+    {field} MeshCoord { mesh_axis: u16 }  [1st-class CooR Op::MeshCoord]
+    --
+    +as_const(self): Option<i64> | is_leaf(self): bool
+    +children(self): [Option<SymDimId>; 2]
+  }
+
+  class AffineGcdSolver <<rust, struct, Copy + Default, ZST 0B, Exact i128 Diophantine & Strided-Overlap Prover>> #E0E7FF;line:4F46E5 {
+    .. Zero-Sized Stateless Prover (i128 arithmetic; zero i64::MIN overflow UB) ..
+    --
+    +{static} gcd(a: i128, b: i128): i128
+    +{static} extended_gcd(a: i128, b: i128): (i128, i128, i128)
+    +{static} exact_divides(divisor: i64, dividend: i64): bool
+    +{static} solve_linear_diophantine_in_box(a: i128, b: i128, c: i128,\n    x_range: IntRange, y_range: IntRange): BoolRange
+    +{static} prove_strided_views_disjoint(offset_a: i64, sizes_a: &[IntRange], strides_a: &[i64],\n    offset_b: i64, sizes_b: &[IntRange], strides_b: &[i64]): BoolRange
+    +{static} expr_gcd_factor(engine: &PureRustSymEngine, expr: SymDimId): i64
+  }
+
+  class RuntimeAssertSpec <<rust, struct, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 40B, align(8)>> #DBEAFE;line:2563EB {
+    +min_inclusive: i64 | max_inclusive: i64  [0..16: 16B]
+    +expr_dim: SymDim  [16..24: 8B, 011::SymDim]
+    +unbacked_id: UnbackedSymId  [24..28: 4B]
+    +def_node: IrNodeId  [28..32: 4B, DATA_DEP_SHAPE producer]
+    +insert_before_node: IrNodeId  [32..36: 4B, strictly pre-use launch]
+    +assert_flags: u32  [36..40: 4B, 0B implicit pad]
+    +{static} ASSERT_RANGE_BOUNDS = 0x01 | ASSERT_NON_ZERO = 0x02
+    +{static} ASSERT_ALIGN_16B = 0x04 | ASSERT_EMITTED = 0x08
+    --
+    +{static} new(unbacked_id: UnbackedSymId, expr_dim: SymDim, range: IntRange,\n    def_node: IrNodeId, insert_before_node: IrNodeId, flags: u32): Result<Self, NnError>
+    +range(&self): IntRange
+    +verify_runtime_value(&self, concrete: i64): Result<(), NnError>
+  }
+
+  class UnbackedDominanceChecker <<rust, struct, Clone + Default, Anti-Time-Travel SSA Dominance Verifier>> #FEF3C7;line:D97706 {
+    -def_sites: HashMap<UnbackedSymId, (IrNodeId, ValueId, IntRange)>
+    -pending_asserts: Vec<RuntimeAssertSpec>
+    --
+    +{static} new(): Self
+    +register_def(&mut self, sym: UnbackedSymId, def_node: IrNodeId,\n    def_val: ValueId, range: IntRange): Result<(), NnError>
+    +verify_use(&mut self, sym: UnbackedSymId, expr_dim: SymDim,\n    use_node: IrNodeId, module: &IrModule): Result<RuntimeAssertSpec, NnError>
+    +verify_expr_uses(&mut self, engine: &PureRustSymEngine, dim: SymDim,\n    use_node: IrNodeId, module: &IrModule): Result<SmallVec<[RuntimeAssertSpec; 2]>, NnError>
+    +verify_all_module_shapes(&mut self, engine: &PureRustSymEngine,\n    module: &IrModule): Result<&#38;[RuntimeAssertSpec], NnError>
+    +pending_asserts(&self): &[RuntimeAssertSpec]
+    +def_site(&self, sym: UnbackedSymId): Option<(IrNodeId, ValueId, IntRange)>
+  }
+
+  class SymGuardExpr <<rust, struct, repr(C) Rust Layout Lock (NOT extern "C" FFI), Copy + Eq + Hash, EXACT 32B, align(8)>> #DBEAFE;line:2563EB {
+    +lhs: SymDim | rhs: SymDim  [0..16: 16B, 011::SymDim]
+    +aux_i64: i64  [16..24: 8B, IN_RANGE upper / DIVISIBLE divisor]
+    +origin_node: Option<IrNodeId>  [24..28: 4B NPO traceability]
+    +op_kind: u8 | resolution_mode: u8  [28..30: 2B]
+    +negated: bool | contains_unbacked: bool  [30..32: 2B; true blocks entry guard]
+    +{static} OP_EQ = 0 .. OP_GE = 5 | OP_DIVISIBLE = 6 | OP_IN_RANGE = 7
+    +{static} MODE_STATICALLY_KNOWN = 0 | MODE_GUARD_OR_TRUE = 1
+    +{static} MODE_GUARD_OR_FALSE = 2 | MODE_EXPLICIT_GUARD = 3
+    --
+    +{static} eq(lhs: SymDim, rhs: SymDim): Self | le(lhs: SymDim, rhs: SymDim): Self
+    +{static} ge(lhs: SymDim, rhs: SymDim): Self | divisible(lhs: SymDim, d: i64): Self
+    +{static} in_range(lhs: SymDim, min: i64, max: i64): Self
+    +with_origin(self, node: Option<IrNodeId>): Self
+    +is_entry_guard_eligible(&self): bool  [!contains_unbacked]
+  }
+
+  class IntRange <<rust, struct, repr(C), Copy + Eq + Hash, EXACT 16B, align(8), 0B Pad>> #DBEAFE;line:2563EB {
+    +min: i64  [0..8: inclusive lower bound; invariant min <= max]
+    +max: i64  [8..16: inclusive upper bound]
+    +{static} NON_NEGATIVE: Self | POSITIVE: Self | FULL: Self
+    --
+    +{static} new(min: i64, max: i64): Result<Self, NnError> | point(v: i64): Self
+    +is_constant(self): Option<i64> | contains(self, v: i64): bool
+    +intersect(self, rhs: Self): Option<Self> | union(self, rhs: Self): Self
+    +add/sub/mul(self, rhs: Self): Self  [overflow-safe outward widening]
+    +floor_div/rem_euclid(self, rhs: Self): Result<Self, NnError>
+    +min_of/max_of(self, rhs: Self): Self
+    +cmp_eq/cmp_lt/cmp_le(self, rhs: Self): BoolRange
+  }
+
+  class SymVarId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Backed s_k, GNN N_b/E_b, Pyramid H_l/W_l]
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_dense_index(idx: usize): Option<Self>
+    +get(self): u32 | dense_index(self): usize
+  }
+
+  class UnbackedSymId <<rust, value, repr(transparent), Copy + Ord + Hash, EXACT 4B, Option == 4B>> #DBEAFE;line:2563EB {
+    -0: NonZeroU32  [Data-dependent u_k: nonzero / mask / AllToAllV]
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_dense_index(idx: usize): Option<Self>
+    +get(self): u32 | dense_index(self): usize
+  }
+
+  enum BoolRange <<rust, enum, repr(u8), Copy + Eq + Hash, EXACT 1B, Kleene 3-Valued Logic>> #EDE9FE;line:7C3AED {
+    AlwaysFalse = 0
+    AlwaysTrue = 1
+    Unknown = 2
+    --
+    +not(self): Self | and(self, rhs: Self): Self | or(self, rhs: Self): Self
+    +as_known(self): Option<bool>
+    +is_always_true(self): bool | is_always_false(self): bool
+  }
+}
+
+together {
+  interface "012::SymDimResolver\n(Gate 0 DIP Trait · 0 E0191)\n11 dyn-compatible methods:\ntry_eval_concrete, statically_equal,\nguard_equal, guard_ge, broadcast_dim,\nadd/sub/mul/floor_div/ceil_div, fresh_unbacked" as EXT_RESOLVER <<external, synop-opschema 012 Trait>> #F8FAFC;line:64748B
+  class "synop-opschema (010 / 011)\n010::OpSchemaError\n011::SymDim (8B ARM64 TBI/MTE safe)\n011::SymDimId (4B; alias SymExprId)" as EXT_OPSCHEMA <<external, synop-opschema 010 / 011>> #F8FAFC;line:64748B
+  class "synop-nn (106 / 131)\n106::NnError (leaf error)\n131::{IrModuleId, IrNodeId, ValueId}\n131::IrModule::dominates() [O(1) 3-int]" as EXT_NN_IR <<external, synop-nn 106 / 131>> #F8FAFC;line:64748B
+}
+
+' Internal Relationships (Top-Down Composition)
+PureRustSymEngine *-- DimPolicy : "var_table"
+PureRustSymEngine *-- SymExprNode : "hash-consed arena"
+PureRustSymEngine *-- UnbackedDominanceChecker : "dom_checker"
+PureRustSymEngine *-- SymGuardExpr : "emitted_guards"
+PureRustSymEngine *-- IntRange : "parallel SoA ranges"
+PureRustSymEngine ..> BoolRange : "eval_bool_range()"
+AffineGcdSolver ..> PureRustSymEngine : "expr_gcd_factor"
+AffineGcdSolver ..> IntRange : "box bounds"
+AffineGcdSolver ..> BoolRange : "disjoint verdict"
+DimPolicy ..> IntRange : "initial_range()"
+SymExprNode o-- SymVarId : "Symbol"
+SymExprNode o-- UnbackedSymId : "Unbacked"
+UnbackedDominanceChecker *-- RuntimeAssertSpec : "pending_asserts"
+UnbackedDominanceChecker ..> UnbackedSymId : "def_sites key"
+RuntimeAssertSpec *-- UnbackedSymId : "unbacked_id"
+RuntimeAssertSpec ..> IntRange : "range()"
+IntRange ..> BoolRange : "cmp_eq / lt / le"
+
+' External Relationships
+PureRustSymEngine ..|> EXT_RESOLVER : "implements (Gate 0 DIP)"
+PureRustSymEngine ..> EXT_OPSCHEMA : "011::SymDim / SymDimId"
+SymGuardExpr ..> EXT_OPSCHEMA : "lhs / rhs SymDim"
+UnbackedDominanceChecker ..> EXT_NN_IR : "131::IrModule::dominates()\nO(1) anti-time-travel"
+RuntimeAssertSpec ..> EXT_NN_IR : "def_node / insert_before_node"
+
+' Top-Down Balanced Grid Layout (Aligned with Composition Flow)
+PureRustSymEngine -[hidden]down-> SymExprNode
+
+DimPolicy -[hidden]right-> SymExprNode
+SymExprNode -[hidden]right-> AffineGcdSolver
+
+DimPolicy -[hidden]down-> RuntimeAssertSpec
+SymExprNode -[hidden]down-> UnbackedDominanceChecker
+AffineGcdSolver -[hidden]down-> SymGuardExpr
+RuntimeAssertSpec -[hidden]right-> UnbackedDominanceChecker
+UnbackedDominanceChecker -[hidden]right-> SymGuardExpr
+
+RuntimeAssertSpec -[hidden]down-> IntRange
+UnbackedDominanceChecker -[hidden]down-> UnbackedSymId
+SymGuardExpr -[hidden]down-> BoolRange
+IntRange -[hidden]right-> SymVarId
+SymVarId -[hidden]right-> UnbackedSymId
+UnbackedSymId -[hidden]right-> BoolRange
+
+' External Tier Strictly Below Package
+IntRange -[hidden]down-> EXT_RESOLVER
+SymVarId -[hidden]down-> EXT_OPSCHEMA
+BoolRange -[hidden]down-> EXT_NN_IR
+EXT_RESOLVER -[hidden]right-> EXT_OPSCHEMA
+EXT_OPSCHEMA -[hidden]right-> EXT_NN_IR
+
+legend bottom
+  **Class 133 Invariants (crates/synop-nn/src/jit/sym_engine.rs — 11 Concrete Types · P7C-R4 · GATE-01 / GATE-03)**
+  • **Zero SymPy / Zero Global Mutable ShapeEnv**: PureRustSymEngine is strictly instance-scoped to IrModuleId, hash-conses SymExprNode indexed by 011::SymDimId
+    (alias SymExprId), and realizes 012::SymDimResolver with 0 E0191 / 0 E0038 so &mut dyn SymDimResolver plugs directly into 012::MetaInferenceContext.
+  • **First-Class Ragged GNN & Multiscale Pyramid Dims**: DimPolicy models RaggedGraphDim (N_b, E_b) and PyramidSpatialDim (H_l, W_l) directly alongside R-09
+    anti-0/1 Dynamic bounds to prevent recompile explosions; AffineGcdSolver proves strided-view disjointness in exact i128 arithmetic for 134::PointsToAliasDb.
+  • **Rust Layout Locks & Anti-Time-Travel**: SymGuardExpr (EXACT 32B align 8) and RuntimeAssertSpec (EXACT 40B align 8) use repr(C) as Rust Layout Locks
+    (NOT extern "C" FFI); UnbackedDominanceChecker verifies def_node(u_k) dominates use_node via 131::IrModule::dominates() and emits pre-use RuntimeAssertSpec.
+endlegend
+
+@enduml
