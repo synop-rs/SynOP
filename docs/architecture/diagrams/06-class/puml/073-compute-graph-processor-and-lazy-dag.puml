@@ -1,0 +1,278 @@
+@startuml SynOP_Class_073_Compute_Graph_Processor_And_Lazy_Dag
+title SynOP Class 073 — crates/synop-compute/src/graph/dag.rs (GraphProcessor, 128B Cache-Aligned GraphNode & Generational LazyDagArena)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/dag.rs (11 Concrete Types · P4-R1 Canonical IDs · D2 128B Inline ExecCtx · P4-R10 081::BufferId)" #EEF2FF;line:4F46E5 {
+
+  class GraphProcessor <<rust, struct, Unified Lazy-DAG / Eager Boundary Engine>> #E0E7FF;line:4F46E5 {
+    -dispatcher: Arc<KernelDispatcher>  [072]
+    -arena: LazyDagArena
+    -default_device: DeviceHandle
+    -mode: ExecutionMode | stance: CompileStance
+    -recompile_limits: (u16, u16)
+    -max_pending_nodes: u32 | max_pending_bytes: u64
+    -eval_gen: AtomicU64 | current_scope_id: u64
+    -fork_epoch: pal::ForkEpochStamp
+    --
+    +{static} new(dev: DeviceHandle, disp: Arc<KernelDispatcher>): Result<Self, DagError>
+    +set_mode(&mut self, mode: ExecutionMode) | mode(&self): ExecutionMode
+    +set_stance(&mut self, stance: CompileStance)
+    +set_flush_limits(&mut self, max_nodes: u32, max_bytes: u64)
+    +record_op(&mut self, op: OpCode, inputs: DagNodeInputs,\n    exec: ExecutionContext, resolver: &mut dyn SymDimResolver,\n    dev: Option<DeviceHandle>, region: RegionId):\n    Result<(GraphNodeId, SmallVec<[GraphEdgeId; 4]>), DagError>
+    +begin_region(&mut self, parent: RegionId, sig: RegionSignature,\n    entry_args: &[GraphEdgeId], captures: &[GraphEdgeId]): Result<RegionId, DagError>
+    +finish_region(&mut self, region: RegionId, yields: &[GraphEdgeId]): Result<(), DagError>
+    +should_trigger_barrier(&self, dev: DeviceHandle): Option<EvalBarrierReason>
+    +build_eval_batch(&mut self, targets: &[GraphEdgeId], reason: EvalBarrierReason,\n    exec: ExecutionContext, probe_sig: u64,\n    caps: &DeviceCapabilitiesSummary): Result<DagExecutionBatch, DagError>
+    +commit_materialized_batch(&mut self, realized: &[(GraphEdgeId, BufferId)]):\n    Result<(), DagError>
+    +arena(&self): &LazyDagArena
+  }
+
+  class DagExecutionBatch <<rust, struct, Single-Shot Zero-TLS Eval Handoff>> #E0E7FF;line:4F46E5 {
+    +eval_gen: u64 | arena_gen: u32
+    +reason: EvalBarrierReason
+    +mode: ExecutionMode | stance: CompileStance
+    +exec_snapshot: ExecutionContext  [32B]
+    +active_probe_sig: u64  [0 => 0.0% overhead]
+    +recompile_limits: (u16, u16)
+    +target_device: DeviceHandle  [8B]
+    +caps_summary: DeviceCapabilitiesSummary  [88B]
+    +registry_snapshot: OpRegistrySnapshot  [072]
+    +ordered_nodes: Vec<GraphNodeId>  [asc topo_pos]
+    +live_in_buffers: Vec<(GraphEdgeId, BufferId)>
+    +target_outputs: Vec<GraphEdgeId>
+    +data_dep_guards: Vec<DataDepShapeGuard>
+    --
+    +as_compile_context(&self): CompileContext<'_>  [64B, 0 TLS]
+    +node_count(&self): usize | is_empty(&self): bool
+    +has_data_dep_barrier(&self): bool
+  }
+
+  class LazyDagArena <<rust, struct, Flat SoA / Generational Arena, TBI/MTE Safe>> #E0E7FF;line:4F46E5 {
+    -arena_gen: u32  [ABA protection]
+    -nodes: Vec<GraphNode>  [128B align(64)]
+    -edge_pool: Vec<GraphEdgeId> | out_edge_pool: Vec<GraphEdgeId>
+    -edge_def_node: Vec<(GraphNodeId, u16)>
+    -edge_metas: Vec<TensorMetaSpec>  [88B SoA]
+    -edge_materialized: Vec<Option<BufferId>>  [081, 8B niche]
+    -attr_blob: Vec<u8>
+    -regions: Vec<GraphRegionBody>
+    -sparse_layouts: Vec<SparseLayoutDescriptor>  [075]
+    -pending_bytes_estimate: u64
+    -live_node_count: u32 | next_effect_token: u32
+    --
+    +{static} new(initial_node_cap: usize): Self
+    +arena_gen(&self): u32
+    +push_leaf_buffer(&mut self, meta: TensorMetaSpec, buf: BufferId,\n    dev: DeviceHandle, sharding: Option<ShardingSpecId>): Result<GraphEdgeId, DagError>
+    +push_node(&mut self, flags: OpFlags, op: OpCode, exec: ExecutionContext,\n    dev: DeviceHandle, layout: LayoutContract, inputs: &DagNodeInputs,\n    out_metas: &[TensorMetaSpec], region: RegionId):\n    Result<(GraphNodeId, SmallVec<[GraphEdgeId; 4]>), DagError>
+    +register_region(&mut self, body: GraphRegionBody): Result<RegionId, DagError>
+    +node(&self, id: GraphNodeId): Result<&#38;GraphNode, DagError>
+    +node_inputs(&self, id: GraphNodeId): Result<&#38;[GraphEdgeId], DagError>
+    +node_outputs(&self, id: GraphNodeId): Result<&#38;[GraphEdgeId], DagError>
+    +edge_meta(&self, edge: GraphEdgeId): Result<&#38;TensorMetaSpec, DagError>
+    +sparse_layout(&self, node: GraphNodeId): Option<&#38;SparseLayoutDescriptor>
+    +bind_materialized(&mut self, edge: GraphEdgeId, buf: BufferId): Result<(), DagError>
+    +extract_minimal_backward_slice(&self, targets: &[GraphEdgeId]):\n    Result<Vec<GraphNodeId>, DagError>
+    +prune_dead_nodes(&mut self): u32  [keeps non-PURE / linear effects]
+    +clear_evaluated_and_bump_gen(&mut self)
+  }
+
+  class GraphNode <<rust, value, repr(C, align(64)), EXACT 128B, 0-Pad, Copy, D2>> #DBEAFE;line:2563EB {
+    .. Cache Line 0 [@0..64] ..
+    +op: OpCode [@0..4] | topo_pos: u32 [@4..8]
+    +flags: OpFlags  [@8..16, 8B cached]
+    +exec_ctx: ExecutionContext  [@16..48, 32B inline D2]
+    +inputs_offset: u32 [@48..52] | outputs_offset: u32 [@52..56]
+    +input_len: u16 [@56..58] | output_len: u16 [@58..60]
+    +region_id: RegionId  [@60..64, 0 = ROOT]
+    .. Cache Line 1 [@64..128] ..
+    +sharding: Option<ShardingSpecId> [@64..68] | alias_group: Option<AliasGroupId> [@68..72]
+    +device: DeviceHandle  [@72..80, 8B]
+    +effect_in: u32 [@80..84, 0=PURE] | effect_out: u32 [@84..88]
+    +attr_offset: u32 [@88..92] | attr_len: u32 [@92..96]
+    +layout_contract: LayoutContract  [@96..104, 8B]
+    +use_count: u32 [@104..108] | arena_gen: u32 [@108..112]
+    +nested_region_0: RegionId [@112..116] | nested_region_1: RegionId [@116..120]
+    +sparse_meta_idx: u32 [@120..124, MAX=dense] | state_bits: u32 [@124..128]
+    --
+    +is_live(&self): bool | is_pure(&self): bool
+    +has_data_dep_shape(&self): bool | has_sparse_layout(&self): bool
+    +input_range(&self): Range<usize> | output_range(&self): Range<usize>
+  }
+
+  class DataDepShapeGuard <<rust, value, repr(C), EXACT 32B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +producer_node: GraphNodeId  [@0..4]
+    +output_edge: GraphEdgeId  [@4..8]
+    +unbacked_dim: SymDim  [@8..16, is_symbolic()]
+    +min_bound: i64  [@16..24]
+    +max_bound: i64  [@24..32, MAX = unbounded]
+    --
+    +{static} new(node: GraphNodeId, edge: GraphEdgeId, dim: SymDim,\n    min: i64, max: i64): Result<Self, DagError>
+    +has_static_upper_bound(&self): bool
+    +verify_materialized_extent(&self, len: i64): Result<SymDim, DagError>
+  }
+
+  class DagNodeInputs <<rust, struct, Clone, Stack-Friendly Payload>> #DBEAFE;line:2563EB {
+    +edges: SmallVec<[GraphEdgeId; 4]>
+    +effect_in: u32
+    +attr_bytes: SmallVec<[u8; 64]>
+    +nested_regions: [RegionId; 2]
+    +sparse_layout: Option<SparseLayoutDescriptor>
+    +alias_group: Option<AliasGroupId>
+    +sharding: Option<ShardingSpecId>
+    --
+    +{static} from_edges(edges: &[GraphEdgeId]): Self
+    +with_attr_bytes(self, bytes: &[u8]): Self
+    +with_regions(self, r0: RegionId, r1: RegionId): Self
+    +with_sparse_layout(self, desc: SparseLayoutDescriptor): Self
+    +with_sharding(self, s: ShardingSpecId): Self
+    +with_alias_group(self, a: AliasGroupId): Self
+  }
+
+  class GraphRegionBody <<rust, struct, Clone, 1:1 StableHLO Sub-DAG>> #DBEAFE;line:2563EB {
+    +region_id: RegionId | parent_region: RegionId
+    +signature: RegionSignature  [018, 12B]
+    +entry_args: SmallVec<[GraphEdgeId; 8]>
+    +captured_edges: SmallVec<[GraphEdgeId; 8]>
+    +body_nodes: Vec<GraphNodeId>
+    +yield_edges: SmallVec<[GraphEdgeId; 4]>
+    --
+    +validate_signature(&self): Result<(), DagError>
+    +is_root(&self): bool | is_pure(&self): bool
+    +push_body_node(&mut self, node: GraphNodeId)
+  }
+
+  enum EvalBarrierReason <<rust, enum, repr(u8), 1B, Copy, Hash>> #F5F3FF;line:7C3AED {
+    ExplicitEval = 0
+    HostReadback = 1
+    MemoryPressure = 2
+    NodeLimitReached = 3
+    CrossDeviceTransfer = 4
+    ExternalFfiExport = 5
+    DataDepShape = 6
+    EagerBoundary = 7
+    --
+    +requires_host_sync(self): bool
+    +is_pressure_or_limit(self): bool
+    +preserves_compile_cache(self): bool
+  }
+
+  class GraphNodeId <<rust, value, repr(transparent), 4B, Copy, Ord, Hash, P4-R1>> #CCFBF1;line:0D9488 {
+    +{static} INVALID: Self = Self(u32::MAX)
+    +0: u32
+    --
+    +{static} new(raw: u32): Option<Self>
+    +raw(self): u32
+    +as_usize(self): usize
+    +is_valid(self): bool
+  }
+
+  class GraphEdgeId <<rust, value, repr(transparent), 4B, Copy, Ord, Hash, P4-R1>> #CCFBF1;line:0D9488 {
+    +{static} INVALID: Self = Self(u32::MAX)
+    +0: u32
+    --
+    +{static} new(raw: u32): Option<Self>
+    +raw(self): u32
+    +as_usize(self): usize
+    +is_valid(self): bool
+  }
+
+  enum DagError <<rust, error, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} Registry(OpRegistryError) | Schema(OpSchemaError) | Hal(HalError)
+    {field} InvalidNodeId(GraphNodeId) | InvalidEdgeId(GraphEdgeId) | InvalidRegionId(RegionId)
+    {field} StaleArenaGeneration { expected: u32, actual: u32 }
+    {field} RegionSignatureMismatch { region: RegionId, detail: &'static str }
+    {field} CrossRegionEscape { edge: GraphEdgeId, def_region: RegionId, use_region: RegionId }
+    {field} CycleDetected { node: GraphNodeId }
+    {field} LinearEffectTokenViolation { node: GraphNodeId, effect_token: u32 }
+    {field} ScopeGuardMismatch { expected_scope: u64, actual_scope: u64 }
+    {field} DataDepExtentOutOfBounds { edge: GraphEdgeId, actual: i64, min: i64, max: i64 }
+    {field} NodeLimitOverflow { count: usize }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+  }
+}
+
+class "L1 Compute Siblings (072 / 075 / 081)\n072::{KernelDispatcher, OpRegistrySnapshot, OpRegistryError}\n075::SparseLayoutDescriptor (88B, 8 variants)\n081::BufferId(NonZeroU64) (8B, Option==8B, P4-R10)" as EXT_L1 <<external, synop-compute>> #F8FAFC;line:64748B
+class "Part 1 OpSchema (010 / 011 / 012 / 013 / 018)\nOpCode | OpFlags | SymDim | RegionId | DeviceHandle | ShardingSpecId | AliasGroupId\nTensorMetaSpec(88B) | LayoutContract(8B) | SymDimResolver | RegionSignature(12B)\nExecutionContext(32B) | CompileContext<'a>(64B) | DeviceCapabilitiesSummary(88B)" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "L0 PAL & HAL Core (042 / 051)\n042::pal::ForkEpochStamp (8B)\n051::HalError" as EXT_HAL <<external, synop-hal>> #F8FAFC;line:64748B
+
+' Internal Relationships (strict top-to-bottom 4-row DAG)
+GraphProcessor .right.> DagExecutionBatch : "build_eval_batch()"
+GraphProcessor *-- LazyDagArena : "arena"
+GraphProcessor ..> DagNodeInputs : "record_op()"
+DagExecutionBatch *-- DataDepShapeGuard : "data_dep_guards"
+DagExecutionBatch *-- EvalBarrierReason : "reason (1B)"
+
+LazyDagArena *-right- GraphNode : "nodes: Vec<GraphNode>"
+LazyDagArena *-- GraphRegionBody : "regions: Vec"
+LazyDagArena ..> DagNodeInputs : "push_node()"
+
+GraphNode ..> GraphNodeId : "indexed by"
+DagNodeInputs *-- GraphEdgeId : "edges: SmallVec"
+GraphRegionBody *-- GraphEdgeId : "entry / capture / yield"
+GraphRegionBody *-- GraphNodeId : "body_nodes"
+DataDepShapeGuard *-- GraphNodeId : "producer_node"
+DataDepShapeGuard *-- GraphEdgeId : "output_edge"
+EvalBarrierReason ..> DagError : "barrier / guard errors"
+DagError ..> GraphNodeId : "Invalid / Cycle"
+DagError ..> GraphEdgeId : "Invalid / Escape"
+
+' External Relationships (downward to bottom 3-column tier)
+LazyDagArena ..> EXT_L1 : "BufferId (081, P4-R10)\nSparseLayoutDescriptor (075)"
+GraphProcessor o-- EXT_L1 : "Arc<KernelDispatcher> (072)"
+DagExecutionBatch ..> EXT_L1 : "OpRegistrySnapshot |\n(GraphEdgeId, BufferId)"
+GraphNode *-- EXT_SCHEMA : "ExecutionContext(32B)\nLayoutContract(8B)"
+DagExecutionBatch ..> EXT_SCHEMA : "as_compile_context()\nCompileContext<'_> (64B)"
+DataDepShapeGuard *-- EXT_SCHEMA : "unbacked_dim: SymDim"
+GraphRegionBody *-- EXT_SCHEMA : "RegionSignature (12B)"
+DagError ..> EXT_HAL : "HalError |\nForkEpochStamp"
+
+' Compact 3-Column x 4-Row Grid Layout Hints
+GraphProcessor -[hidden]right-> DagExecutionBatch
+
+GraphProcessor -[hidden]down-> LazyDagArena
+DagExecutionBatch -[hidden]down-> DataDepShapeGuard
+LazyDagArena -[hidden]right-> GraphNode
+GraphNode -[hidden]right-> DataDepShapeGuard
+
+LazyDagArena -[hidden]down-> DagNodeInputs
+GraphNode -[hidden]down-> GraphRegionBody
+DataDepShapeGuard -[hidden]down-> EvalBarrierReason
+DagNodeInputs -[hidden]right-> GraphRegionBody
+GraphRegionBody -[hidden]right-> EvalBarrierReason
+
+DagNodeInputs -[hidden]down-> GraphNodeId
+GraphRegionBody -[hidden]down-> GraphEdgeId
+EvalBarrierReason -[hidden]down-> DagError
+GraphNodeId -[hidden]right-> GraphEdgeId
+GraphEdgeId -[hidden]right-> DagError
+
+GraphNodeId -[hidden]down-> EXT_L1
+GraphEdgeId -[hidden]down-> EXT_SCHEMA
+DagError -[hidden]down-> EXT_HAL
+EXT_L1 -[hidden]right-> EXT_SCHEMA
+EXT_SCHEMA -[hidden]right-> EXT_HAL
+
+legend bottom
+  **Class 073 Invariants (crates/synop-compute/src/graph/dag.rs — 11 Concrete Types · SSOT P4-R1 / P4-R10 / D2)**
+  • **P4-R1 Canonical Graph Identity & D2 128B Alignment**: GraphNodeId(4B), GraphEdgeId(4B), GraphNode(128B align(64)), LazyDagArena, and GraphProcessor
+    are the single SSOT consumed by 076-080 and 090 (0 NodeId/ValueId/OpNode drift). GraphNode embeds ExecutionContext(32B) inline per D2 (0 hot indirection;
+    1 Apple Silicon / 2 x86 cache lines; ARM64 TBI/MTE safe with zero pointer graphs or Rc cycles).
+  • **Single-Shot Zero-TLS Eval Boundary**: build_eval_batch() captures ExecutionContext(32B), DeviceCapabilitiesSummary(88B), OpRegistrySnapshot, and
+    active_probe_sig once at EvalBarrierReason; as_compile_context() hands 013::CompileContext<'_>(64B) to 076-080 with 0 TLS lookups and 0.0% probe overhead when sig==0.
+  • **Linear Effects, Data-Dep Bounds & P4-R10 BufferId**: prune_dead_nodes() preserves all non-PURE nodes (CollectiveStart/Wait, EvalBarrier, sparse updates)
+    and verifies exact-once linear effect tokens; DataDepShapeGuard(32B) validates runtime unbacked SymDim bounds; BufferId(NonZeroU64, 8B) is imported from 081.
+endlegend
+
+@enduml

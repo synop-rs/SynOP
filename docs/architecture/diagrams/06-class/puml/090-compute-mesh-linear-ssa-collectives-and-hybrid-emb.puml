@@ -1,0 +1,218 @@
+@startuml SynOP_Class_090_Compute_Mesh_Linear_Ssa_Collectives_And_Hybrid_Emb
+title SynOP Class 090 — crates/synop-compute/src/mesh/collective_ssa.rs (AffineExactlyOnce Linear SSA Collectives, Symmetric Fast-Path & Hybrid Embedding AllToAll)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/mesh/collective_ssa.rs (9 Concrete Types · P4-R1 073::GraphNodeId/GraphEdgeId · AffineExactlyOnce · Q3 16B Align)" #F0FDFA;line:0D9488 {
+
+  ' Row 1: Runtime & Compile-Time Linearity Verifier (2 Types)
+  class CollectiveSsaRuntime <<rust, service, Send + Sync, Zero-Host-Block Async Dispatch>> #CCFBF1;line:0D9488 {
+    -comm_registry: Arc<CommRegistry>  [088]
+    -device: Arc<dyn HardwareDevice>  [052]
+    -inflight_tokens: Mutex<HashMap<AsyncCommTokenId,\n    (CollectiveAsyncToken, CollectiveOpKind, u64, GraphNodeId)>>
+    -symm_fast_path: SymmetricCommFastPath
+    -overlap_windows: Mutex<VecDeque<CommOverlapWindow>>  [4_096 ring for L3b]
+    --
+    +{static} new(registry: Arc<CommRegistry>, device: Arc<dyn HardwareDevice>,\n    symm_fast_path: SymmetricCommFastPath): Self
+    +launch_start(&self, node: &LinearCollectiveNode, send_buf: Option<&#38;dyn DeviceBuffer>,\n    recv_buf: &mut dyn DeviceBuffer, dtype: ScalarDType, elem_count: u64,\n    stream: &dyn ExecutionStream, exec_ctx: &ExecutionContext): Result<AsyncCommTokenId, CollectiveSsaError>
+    +complete_wait(&self, node: &LinearCollectiveNode, wait_stream: &dyn ExecutionStream,\n    overlapped_compute_ops: u32, overlapped_flops: u64): Result<HalEventToken, CollectiveSsaError>
+    +drain_overlap_windows(&self, out: &mut Vec<CommOverlapWindow>): usize
+    +abort_all_inflight(&self): usize
+  }
+
+  class LinearTokenTracker <<rust, verifier, AffineExactlyOnce Compile-Time Proof>> #CCFBF1;line:0D9488 {
+    -states: HashMap<AsyncCommTokenId, (bool, GraphNodeId, Option<GraphNodeId>,\n    GraphEdgeId, CollectiveOpKind, RegionId, Option<u32>, u32)>
+    -inflight_edges: HashMap<GraphEdgeId, AsyncCommTokenId>  [P4-R1 073::GraphEdgeId]
+    -live_arena_slots: HashMap<u32, AsyncCommTokenId>  [anti-aliasing lock]
+    -completed_windows: Vec<(AsyncCommTokenId, u32)>
+    --
+    +{static} new(): Self
+    +record_start(&mut self, node: &LinearCollectiveNode, topo_idx: u32): Result<(), CollectiveSsaError>
+    +check_edge_read(&self, reader_node: GraphNodeId, edge_id: GraphEdgeId): Result<(), CollectiveSsaError>
+    +record_compute_op(&mut self, region_id: RegionId)
+    +record_wait(&mut self, node: &LinearCollectiveNode, topo_idx: u32): Result<u32, CollectiveSsaError>
+    +finalize_region(&self, region_id: RegionId): Result<(), CollectiveSsaError>
+    +live_count(&self): usize
+  }
+
+  ' Row 2: Linear IR Node, Symmetric Fast-Path & 88B Telemetry Window (3 Types)
+  enum LinearCollectiveNode <<rust, enum, Clone, P4-R1 073::GraphNodeId/GraphEdgeId>> #EDE9FE;line:7C3AED {
+    {field} StartCollective { node_id: GraphNodeId, region_id: RegionId,\n    attrs: CollectiveStartAttrs, subgroup_key: MeshSubgroupKey,\n    input_edge: GraphEdgeId, inflight_out_edge: GraphEdgeId,\n    token_id: AsyncCommTokenId, arena_slot: Option<u32>,\n    all_to_all_splits: Option<AllToAllSplitSpec> }
+    {field} WaitCollective { node_id: GraphNodeId, region_id: RegionId,\n    attrs: CollectiveWaitAttrs, inflight_edge: GraphEdgeId,\n    token_id: AsyncCommTokenId, ready_out_edge: GraphEdgeId,\n    arena_slot: Option<u32> }
+    --
+    +node_id(&self): GraphNodeId
+    +region_id(&self): RegionId
+    +token_id(&self): AsyncCommTokenId
+    +is_start(&self): bool
+  }
+
+  class SymmetricCommFastPath <<rust, service, Send + Sync, 069 Multimem/OneShot>> #CCFBF1;line:0D9488 {
+    -max_multimem_bytes: u64  [default 16 MiB]
+    -max_oneshot_bytes: u64  [default 4 MiB]
+    -enabled: bool
+    -registered_regions: RwLock<HashMap<usize, SymmetricAllocId>>
+    --
+    +{static} new(max_multimem_bytes: u64, max_oneshot_bytes: u64): Self
+    +register_region(&self, region: &SymmetricMemoryRegion)
+    +unregister_region(&self, data_va: usize)
+    +is_eligible(&self, driver: &dyn CollectiveDriver, spec: &CollectiveOpSpec,\n    buf_va: usize): Option<(Arc<SymmetricMemoryRegion>, bool)>
+    +dispatch_if_eligible(&self, driver: &dyn CollectiveDriver, spec: &CollectiveOpSpec,\n    buf: &mut dyn DeviceBuffer, stream: &dyn ExecutionStream): Result<Option<HalEventToken>, CollectiveSsaError>
+  }
+
+  class CommOverlapWindow <<rust, value, repr(C), EXACT 88B, align(8), Copy, RO L3b>> #DBEAFE;line:2563EB {
+    +token_id: AsyncCommTokenId  [0..8]
+    +start_event: HalEventToken  [8..32]
+    +done_event: HalEventToken  [32..56]
+    +comm_bytes: u64  [56..64]
+    +overlapped_compute_flops: u64  [64..72]
+    +start_node_id: GraphNodeId  [72..76, P4-R1]
+    +wait_node_id: GraphNodeId  [76..80, P4-R1]
+    +overlapped_compute_ops: u32  [80..84]
+    +overlap_ratio_permille: u16  [84..86]
+    +used_symmetric_fast_path: bool  [86..87]
+    +op_kind: CollectiveOpKind  [87..88]
+    --
+    +is_fully_hidden(&self): bool
+    +compute_comm_intensity(&self): f64
+  }
+
+  ' Row 3: Token ID, Hybrid Embedding Plan, AllToAll Split Spec & Error Taxonomy (4 Types)
+  class AsyncCommTokenId <<rust, value, repr(transparent), 8B, Opt=8B, Copy, Eq, Ord, Hash>> #E2E8F0;line:475569 {
+    -0: NonZeroU64
+    --
+    +{static} new(raw: u64): Option<Self>
+    +{static} from_nonzero(id: NonZeroU64): Self
+    +get(self): u64
+  }
+
+  class HybridEmbeddingShardingPlan <<rust, struct, Clone, 027 + Obj 64 + Seq 62>> #DBEAFE;line:2563EB {
+    +mesh_id: DeviceMeshId
+    +axis_mask: u16
+    +attrs: RaggedEmbeddingAttrs  [027]
+    +table_strategies: Box<[(u16, EmbeddingShardStrategy,\n    EmbeddingTierHint, u32, u32)]>
+    +forward_mp_to_dp: AllToAllSplitSpec
+    +backward_dp_to_mp: AllToAllSplitSpec
+    +requires_rowwise_partial_reduce: bool
+    --
+    +{static} build(mesh: &DeviceMeshTopology, axis_mask: u16,\n    attrs: RaggedEmbeddingAttrs, table_specs: &[(u16, u64, u32)],\n    batch_local: u64, dtype: ScalarDType): Result<Self, CollectiveSsaError>
+    +forward_all_to_all(&self): &AllToAllSplitSpec
+    +backward_all_to_all(&self): &AllToAllSplitSpec
+    +tier_hint_for_table(&self, table_id: u16): Option<EmbeddingTierHint>
+  }
+
+  class AllToAllSplitSpec <<rust, struct, Clone + Eq, Unified DLRM Seq 62 + MoE EP Seq 25>> #DBEAFE;line:2563EB {
+    +send_counts: Box<[u64]> | recv_counts: Box<[u64]>
+    +send_displs: Box<[u64]> | recv_displs: Box<[u64]>
+    +elem_dtype: ScalarDType  [001, 1B]
+    +alignment_elems: u16  [16 for MoE Q3, 1 general]
+    +requires_partial_reduce: bool
+    +reduce_op: Option<ReduceCommOp>
+    --
+    +{static} from_counts(send_counts: Box<[u64]>, recv_counts: Box<[u64]>,\n    dtype: ScalarDType, align_elems: u16): Result<Self, CollectiveSsaError>
+    +validate(&self, world_size: u32): Result<(), CollectiveSsaError>
+    +total_send_bytes(&self): u64 | total_recv_bytes(&self): u64
+    +transpose_for_backward(&self): Self
+  }
+
+  enum CollectiveSsaError <<rust, error, Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} DuplicateTokenMint(AsyncCommTokenId)
+    {field} UnknownToken(AsyncCommTokenId)
+    {field} DoubleWait { token_id, first_wait_node: GraphNodeId, second_wait_node: GraphNodeId }
+    {field} LeakedUnwaitedToken { token_id, producer_node: GraphNodeId, region_id: RegionId }
+    {field} ReadOfInFlightEdge { reader_node: GraphNodeId, edge_id: GraphEdgeId, token_id }
+    {field} TokenEdgeMismatch { token_id, expected_edge: GraphEdgeId, actual_edge: GraphEdgeId }
+    {field} CollectiveKindMismatch { token_id, expected: CollectiveOpKind, actual: CollectiveOpKind }
+    {field} RegionBoundaryEscape { token_id, start_region: RegionId, wait_region: RegionId }
+    {field} ArenaSlotAliasedInFlight { slot_id: u32, existing_token: AsyncCommTokenId }
+    {field} MisalignedAllToAllSplit { rank: u32, count: u64, required_align: u16 }
+    {field} InvalidAllToAllSpec(&'static str)
+    {field} Topology(MeshTopologyError)
+    {field} Collective(CollectiveError)
+    {field} Symmetric(SymmetricMemError)
+    {field} Hal(HalError)
+  }
+
+  note right of AsyncCommTokenId
+    **AffineExactlyOnce Linear SSA Proof & Hybrid Embedding Rules**
+    1. **Static & Dynamic use_count(t) == 1 (R-05-3)**: record_start mints unique
+       token t and marks inflight_out_edge as InFlightUntilWait (forbidding reads
+       via check_edge_read). record_wait verifies matching edge/kind/region and
+       irreversibly consumes t (blocks DoubleWait). finalize_region forbids leaks.
+       Runtime moves 065::CollectiveAsyncToken by value into wait_on_stream().
+    2. **P4-R1 Canonical DAG IDs**: All node/edge refs use 073::GraphNodeId(4B)
+       and 073::GraphEdgeId(4B) (0 raw u32 DAG handles, 0 legacy IDs).
+    3. **Hybrid Embedding Tiering (027)**: rows < 100M -> TableWise; D >= 256 ->
+       ColumnWise; rows > 500M -> RowWise + PartialReduce, routed via symmetric
+       forward/backward AllToAllSplitSpec (Q3 16-elem align for MoE GroupedMm).
+  end note
+}
+
+class "Part 1 Schema (001 / 011 / 013 / 018 / 027)\n001::ScalarDType | 011::RegionId | 013::ExecutionContext\n018::{CollectiveOpKind, ReduceCommOp, CollectiveStartAttrs, CollectiveWaitAttrs}\n027::{RaggedEmbeddingAttrs, EmbeddingShardStrategy, EmbeddingTierHint}" as EXT_P1 <<external, 001/011/013/018/027>> #F8FAFC;line:64748B
+class "L1 DAG & Topology (073 / 088)\n073::{GraphNodeId (4B), GraphEdgeId (4B)} [P4-R1]\n088::{DeviceMeshId, DeviceMeshTopology, MeshSubgroupKey, CommRegistry, MeshTopologyError}" as EXT_L1 <<external, 073/088>> #F8FAFC;line:64748B
+class "L0 HAL & Collectives (051 / 052 / 065 / 069)\n051::{HalEventToken (24B), HalError} | 052::{HardwareDevice, DeviceBuffer, ExecutionStream}\n065::{CollectiveDriver, CollectiveOpSpec, CollectiveAsyncToken, CollectiveError}\n069::{SymmetricMemoryService, SymmetricMemoryRegion, SymmetricAllocId, SymmetricMemError}" as EXT_L0 <<external, 051/052/065/069>> #F8FAFC;line:64748B
+
+' Internal Relationships
+CollectiveSsaRuntime *-- SymmetricCommFastPath : "NVSwitch fast-path"
+CollectiveSsaRuntime *-- CommOverlapWindow : "bounded 4_096 ring"
+CollectiveSsaRuntime ..> LinearCollectiveNode : "launch_start / complete_wait"
+CollectiveSsaRuntime ..> AsyncCommTokenId : "inflight map key"
+CollectiveSsaRuntime ..> CollectiveSsaError : "Err"
+
+LinearTokenTracker ..> LinearCollectiveNode : "record_start / wait"
+LinearTokenTracker o-- AsyncCommTokenId : "AffineExactlyOnce state"
+LinearTokenTracker ..> CollectiveSsaError : "blocks leak / double-wait"
+
+LinearCollectiveNode *-- AsyncCommTokenId : "token_id (8B)"
+LinearCollectiveNode o-- AllToAllSplitSpec : "Option<splits>"
+CommOverlapWindow *-- AsyncCommTokenId : "token_id [0..8]"
+HybridEmbeddingShardingPlan *-- AllToAllSplitSpec : "fwd MP->DP\nbwd DP->MP"
+
+' External Relationships
+LinearCollectiveNode ..> EXT_L1 : "073::GraphNodeId / GraphEdgeId\n088::MeshSubgroupKey"
+LinearCollectiveNode ..> EXT_P1 : "018::CollectiveStart/WaitAttrs"
+HybridEmbeddingShardingPlan ..> EXT_P1 : "027::RaggedEmbeddingAttrs\nEmbeddingShardStrategy / TierHint"
+AllToAllSplitSpec ..> EXT_P1 : "ScalarDType / ReduceCommOp"
+CollectiveSsaRuntime ..> EXT_L1 : "Arc<CommRegistry>\n(088)"
+CollectiveSsaRuntime ..> EXT_L0 : "052::HardwareDevice\n065::AsyncToken"
+SymmetricCommFastPath ..> EXT_L0 : "069::SymmetricMemoryService\nmultimem / one_shot"
+CommOverlapWindow ..> EXT_L0 : "2x 24B HalEventToken"
+
+' Balanced 4-Row Grid Layout (< 3400px wide)
+CollectiveSsaRuntime -[hidden]right-> LinearTokenTracker
+
+CollectiveSsaRuntime -[hidden]down-> LinearCollectiveNode
+LinearCollectiveNode -[hidden]right-> SymmetricCommFastPath
+SymmetricCommFastPath -[hidden]right-> CommOverlapWindow
+
+LinearCollectiveNode -[hidden]down-> HybridEmbeddingShardingPlan
+HybridEmbeddingShardingPlan -[hidden]right-> AllToAllSplitSpec
+AllToAllSplitSpec -[hidden]right-> CollectiveSsaError
+
+HybridEmbeddingShardingPlan -[hidden]down-> AsyncCommTokenId
+
+AsyncCommTokenId -[hidden]down-> EXT_P1
+CollectiveSsaError -[hidden]down-> EXT_L0
+EXT_P1 -[hidden]right-> EXT_L1
+EXT_L1 -[hidden]right-> EXT_L0
+
+legend bottom
+  **Class 090 Invariants (crates/synop-compute/src/mesh/collective_ssa.rs — 9 Concrete Types · Reconciled SSOT P4-R1 · R-05-3)**
+  • **Exact Linear SSA Parity (0 AsyncCollectiveTensor Wrappers)**: LinearTokenTracker statically proves unique mint, no read of InFlightUntilWait GraphEdgeId, at-most-once wait, and 0 region leaks; CollectiveSsaRuntime mirrors this via move-only 065::CollectiveAsyncToken.
+  • **Zero-Copy Symmetric Multicast Fast-Path**: SymmetricCommFastPath routes eligible small collectives (<=16 MiB multimem, <=4 MiB one-shot) to 069::SymmetricMemoryService with clean fallback to standard 065::CollectiveDriver.
+  • **Unified DLRM & MoE EP AllToAll (027 / Seq 25 / Seq 62)**: HybridEmbeddingShardingPlan builds Table/Column/Row strategies with 027::EmbeddingTierHint; AllToAllSplitSpec enforces Q3 16-elem alignment and symmetric backward transpose.
+endlegend
+
+@enduml

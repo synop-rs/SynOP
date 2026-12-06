@@ -1,0 +1,238 @@
+@startuml SynOP_Class_080_Compute_Graph_Schedule_Emitter_And_Program_Cache
+title SynOP Class 080 — crates/synop-compute/src/graph/program_cache.rs (Schedule Lowering, 48B Key & Sharded LRU ProgramCache)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/program_cache.rs (9 Concrete Types · Acyclic 077-079 -> 080 · 086 OomRecoveryHook prio=16)" #EEF2FF;line:4F46E5 {
+
+  class ScheduleEmitter <<rust, struct, Send + Sync, Single-Pass Lowering>> #E0E7FF;line:4F46E5 {
+    -device: Arc<dyn HardwareDevice>  [052]
+    -caps_summary: DeviceCapabilitiesSummary  [013 88B Copy]
+    -enable_graph_capture: bool
+    -max_steps_per_schedule: u32  [default 65_535]
+    -max_push_const_blob_bytes: usize  [default 4 MiB]
+    --
+    +{static} new(device: Arc<dyn HardwareDevice>, capture: bool): Self
+    +emit_schedule(&self, key: ProgramCacheKey, nodes: &[FusionScheduleNode],\n  ws: &WorkspacePlan, abis: &[(KernelLaunchAbiHeader, SmallVec<[StridedArgDescriptor; 4]>)],\n  ctx: &CompileContext<'_>): Result<CompiledSchedule, ProgramCacheError>
+    +try_capture_graph(&self, sched: &mut CompiledSchedule,\n  ctx: &mut ScheduleExecContext<'_>, pool_id: GraphPoolId,\n  on_commit, on_rollback): Result<bool, ProgramCacheError>
+  }
+
+  class CompiledSchedule <<rust, struct, Send + Sync, Immutable Arc Target>> #E0E7FF;line:4F46E5 {
+    -key: ProgramCacheKey  [48B exact key]
+    -generation: Arc<AtomicU64>  [L2/L3a invalidation token]
+    -fork_epoch: pal::ForkEpochStamp  [042 8B post-fork guard]
+    -steps: Box<[ScheduleStep]>  [flat immutable command list]
+    -workspace_total_bytes: u64  [from 078::WorkspacePlan]
+    -workspace_align_bytes: u32
+    -workspace_slot_offsets: Box<[(u64, u64)]>  [static temp slots]
+    -push_const_blob: Box<[u8]>  [16B-aligned 079 ABI headers + attrs]
+    -num_external_inputs: u16 | num_external_outputs: u16
+    -num_event_slots: u16 | num_collective_tokens: u16
+    -num_streams: u8  [lanes 0..=6 + optional 7=overlap_bwd_compute]
+    -graph_exec: Option<Arc<GraphExecInstance>>  [055 captured graph]
+    -graph_pool_id: Option<GraphPoolId>  [084 8B transparent u64]
+    -estimated_footprint_bytes: usize
+    --
+    +key(&self): ProgramCacheKey | steps(&self): &[ScheduleStep]
+    +generation_token(&self): &Arc<AtomicU64> | bump_generation(&self): u64
+    +verify_fork_epoch(&self): Result<(), ProgramCacheError>
+    +workspace_requirement(&self): (u64, u32)
+    +graph_exec(&self): Option<&#38;Arc<GraphExecInstance>>
+    +graph_pool_id(&self): Option<GraphPoolId>
+    +push_const_slice(&self, range: (u32, u16)): Result<&#38;[u8], ProgramCacheError>
+    +execute(&self, ctx: &mut ScheduleExecContext<'_>): Result<HalEventToken, ProgramCacheError>
+  }
+
+  class ProgramCacheKey <<rust, value, repr(C), Copy, EXACT 48B, align(8)>> #DBEAFE;line:2563EB {
+    +device: DeviceHandle  [0..8, 011/051]
+    +arch_hash: u64  [8..16, arch, rev, warp, feats, abi_ver]
+    +graph_topology_hash: u64  [16..24, DAG + clusters + ShardingSpec]
+    +geom_sig: u64  [24..32, collapsed dims, fmt, 32b proof, pred]
+    +policy_bits: u64  [32..40, 013 ExecutionContext + CompileStance]
+    +probe_sig: u64  [40..48, 0 == unprobed 0.0% overhead]
+    --
+    +{static} new(dev, arch_h, topo_h, geom_s, policy_b, probe_s): Self
+    +{static} from_compile_ctx(ctx: &CompileContext<'_>, topo_h, geom_s): Self
+    +shard_index(&self, shard_mask: usize): usize  [splitmix64 fold]
+    +is_probed(&self): bool  [probe_sig != 0]
+  }
+
+  class ProgramCache <<rust, struct, Send + Sync, Sharded Bounded LRU + OOM Hook>> #E0E7FF;line:4F46E5 {
+    -shards: Box<[pal::CacheLinePadded<RwLock<HashMap<ProgramCacheKey, ProgramCacheEntry>>>]>
+    -shard_mask: usize  [default 16 pow2 shards]
+    -max_entries: usize | max_bytes: usize
+    -logical_clock: pal::CacheLinePadded<AtomicU64>
+    -resident_bytes / resident_entries: pal::CacheLinePadded<AtomicUsize>
+    -hits / misses / evictions_lru / evictions_oom: pal::CacheLinePadded<AtomicU64>
+    -fork_invalidations / last_observed_fork_gen: pal::CacheLinePadded<AtomicU64>
+    --
+    +{static} new(num_shards, max_entries, max_bytes): Result<Arc<Self>, ProgramCacheError>
+    +get(&self, key: &ProgramCacheKey): Result<Option<Arc<CompiledSchedule>>, ProgramCacheError>
+    +get_or_compile<F>(&self, key: ProgramCacheKey, f: F): Result<Arc<CompiledSchedule>, ProgramCacheError>
+    +insert(&self, schedule: CompiledSchedule): Arc<CompiledSchedule>
+    +invalidate_stale_fork_entries(&self): usize | invalidate_device(&self, dev): usize
+    +evict_for_oom(&self, target_bytes: usize, dev: Option<DeviceHandle>): usize
+    +stats(&self): ProgramCacheStats
+    .. impl 086::OomRecoveryHook (P4-R7) ..
+    +name(&self): &'static str  ["program_cache"] | priority(&self): u8  [16]
+    +try_reclaim(&self, device: DeviceHandle, target_bytes: u64): u64
+  }
+
+  enum ScheduleStep <<rust, enum, Clone, 10 Canonical Lowering Steps>> #F5F3FF;line:7C3AED {
+    {field} LaunchKernel { kernel: Arc<dyn CompiledKernel>, grid: LaunchGrid, buf_slots: SmallVec<[u16; 8]>,\n  scalars_u64: SmallVec<[u64; 8]>, push_const_range: (u32, u16), total_elems: usize, stream_idx: u8, use_32bit: bool }
+    {field} InvokeBlas { op_code: OpCode, algo_cache_key: u64, m/n/k/batch: usize, lhs/rhs_fmt: StorageFormat,\n  out_dtype: ScalarDType, slots, ws_off/bytes: u64, attr_range: (u32, u16), stream_idx: u8 }
+    {field} InvokeFft { plan: FftPlanHandle, norm_mode_raw: u8, in/out_slot: u16, ws_off/bytes: u64, stream_idx: u8 }
+    {field} InvokeSdpa { dtype: ScalarDType, dims: [usize; 5], is_backward: bool, q/k/v/out/mask/lse/bcsr/cu_slots,\n  ws_off/bytes: u64, attr_range: (u32, u16), stream_idx: u8 }
+    {field} InvokeDomainKernel { op_code: OpCode, service_kind: u8, fmt: StorageFormat,\n  in_slots: SmallVec<[u16; 8]>, out_slots: SmallVec<[u16; 4]>, ws_off/bytes: u64, attr_range, stream_idx: u8 }
+    {field} CopyBuffer { src_slot: u16, src_offset: u64, dst_slot: u16, dst_offset: u64, byte_len: u64, stream_idx: u8 }
+    {field} RecordEvent { event_slot: u16, stream_idx: u8, flags: EventFlags }
+    {field} WaitEvent { event_slot: u16, waiter_stream_idx: u8 }
+    {field} CollectiveStart { op_code: OpCode, comm_group_id: CollectiveGroupId, async_token_slot: u16,\n  in_slot: u16, out_slot: u16, arena_offset: u64, arena_bytes: u64, comm_stream_idx: u8 }
+    {field} CollectiveWait { async_token_slot: u16, consumer_stream_idx: u8 }
+    --
+    +stream_idx(&self): u8  [0..=6 matches 091::StreamRole; 7=overlap_bwd_compute]
+    +is_graph_capture_safe(&self): bool
+    +workspace_extent(&self): Option<(u64, u64)>
+  }
+
+  class "ScheduleExecContext&#60;'a&#62;" as ScheduleExecContext <<rust, struct, Zero-Alloc Replay Binding>> #DBEAFE;line:2563EB {
+    +device: &'a dyn HardwareDevice
+    +streams: &'a [Arc<dyn ExecutionStream>]
+    +exec: ExecutionContext  [013 32B Copy]
+    +external_buffers: &'a [&'a BufferHandle]  [081 RAII handles]
+    +workspace_buf: Option<&#38;'a BufferHandle>
+    +stream_timelines: SmallVec<[u64; 4]>
+    +event_slots: SmallVec<[HalEventToken; 8]>  [051 24B Copy]
+    +collective_tokens: SmallVec<[Option<u64>; 4]>
+    +allow_graph_replay: bool
+    --
+    +{static} new(dev, streams, exec, ext_bufs, ws_buf, allow_graph): Self
+    +primary_stream(&self): Result<&#38;Arc<dyn ExecutionStream>, ProgramCacheError>
+    +resolve_buffer_slot(&self, slot: u16): Result<(&BufferHandle, u64), ProgramCacheError>
+    +auto_tag_slot_on_stream(&self, slot: u16, stream_idx: u8): Result<(), ProgramCacheError>
+  }
+
+  class ProgramCacheEntry <<rust, struct, Send + Sync>> #DBEAFE;line:2563EB {
+    -key: ProgramCacheKey
+    -schedule: Arc<CompiledSchedule>
+    -created_fork_epoch: pal::ForkEpochStamp
+    -last_access_tick: AtomicU64  [Relaxed LRU: 0 write-lock on hit]
+    -hit_count: AtomicU64
+    -footprint_bytes: usize
+    -pinned: AtomicBool  [protects active capture/AOT schedules]
+    --
+    +{static} new(schedule: Arc<CompiledSchedule>, tick: u64): Self
+    +schedule(&self): &Arc<CompiledSchedule> | touch(&self, tick: u64)
+    +is_fork_valid(&self): bool
+    +set_pinned(&self, pinned: bool) | is_pinned(&self): bool
+    +footprint_bytes(&self): usize
+  }
+
+  class ProgramCacheStats <<rust, value, repr(C), Copy, EXACT 64B, align(8)>> #DBEAFE;line:2563EB {
+    +hits: u64  [0..8] | misses: u64  [8..16]
+    +evictions_lru: u64  [16..24] | evictions_oom: u64  [24..32]
+    +fork_invalidations: u64  [32..40]
+    +resident_bytes: u64  [40..48]
+    +resident_entries: u32  [48..52] | max_entries: u32  [52..56]
+    +num_shards: u32  [56..60] | _reserved: u32  [60..64]
+    --
+    +total_lookups(&self): u64 | hit_rate(&self): f64
+  }
+
+  enum ProgramCacheError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} InvalidConfig { reason: &'static str }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeviceMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    {field} StepLimitExceeded { steps: usize, max_steps: u32 }
+    {field} PushConstBlobOverflow { required: usize, max_bytes: usize }
+    {field} UnbalancedCollectiveToken { token_slot: u16, reason: &'static str }
+    {field} InvalidBufferSlot { slot: u16, total_slots: usize }
+    {field} InvalidStreamIndex { stream_idx: u8, available: usize }
+    {field} WorkspaceInsufficient { required_bytes: u64, provided_bytes: u64, required_align: u32 }
+    {field} HardNumericContractViolation { op_code: OpCode, reason: ServiceFallbackReason }
+    {field} GraphCaptureUnsupported { device: DeviceHandle }
+    {field} Hal(HalError)
+    {field} BufferTable(BufferTableError)
+  }
+
+  note bottom of ProgramCacheStats
+    **Reconciled Aliases & Out-of-Lock Contracts (P4-R4 / P4-R7 / P4-R8)**
+    • **Alias**: ""pub type ExecutableProgram = CompiledSchedule;""
+    • **P4-R4 Lowering**: ""ScheduleEmitter::emit_schedule"" lowers
+      ""&[077::FusionScheduleNode]"", ""&078::WorkspacePlan"", and
+      ""079::{KernelLaunchAbiHeader(128B), StridedArgDescriptor(256B)}"".
+    • **P4-R8 Linear SSA**: ""CollectiveStart"" uses 8B ""065::CollectiveGroupId"";
+      ""stream_idx: u8"" matches ""091::StreamRole"" (0..=6; 7=overlap_bwd_compute).
+    • **Out-of-Lock OOM**: ""get_or_compile"" compiles out-of-lock; ""ProgramCache""
+      impls ""086::OomRecoveryHook"" (prio=16), dropping evicted handles out-of-lock.
+  end note
+}
+
+class "077-079 Graph Lowering Upstream (P4-R4)\n077::FusionScheduleNode | 078::WorkspacePlan\n079::KernelLaunchAbiHeader (128B align(16))\n079::StridedArgDescriptor (256B) | IntDividerU32 (12B)" as EXT_GRAPH <<external, 077-079::graph>> #F8FAFC;line:64748B
+class "081 / 084 / 086 Memory & 055 / 065 HAL\n081::BufferHandle | BufferTableError | 084::GraphPoolId\n086::OomRecoveryHook (prio=16, leaf DAG)\n055::GraphCaptureGuard / GraphPoolGuard / GraphExecInstance\n065::CollectiveGroupId (8B Copy)" as EXT_MEM_HAL <<external, 081/084/086 + HAL>> #F8FAFC;line:64748B
+class "013 OpSchema · 042 PAL · 051-056 · 091\n013::CompileContext | ExecutionContext | DeviceCapabilitiesSummary\n042::pal::ForkEpochStamp | CacheLinePadded<T>\n052::HardwareDevice / CompiledKernel / LaunchGrid\n056::FftPlanHandle / ServiceFallbackReason | 091::StreamRole" as EXT_PAL <<external, OpSchema + PAL + 091>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ScheduleEmitter ..> CompiledSchedule : "emit_schedule()\ntry_capture_graph()"
+CompiledSchedule *-- ProgramCacheKey : "key (48B)"
+CompiledSchedule *-- ScheduleStep : "steps: Box<[Step]>"
+CompiledSchedule ..> ScheduleExecContext : "execute(&mut ctx)"
+
+ProgramCache *-- ProgramCacheEntry : "sharded RwLock<HashMap>"
+ProgramCacheEntry *-- ProgramCacheKey : "key (48B)"
+ProgramCacheEntry o-- CompiledSchedule : "Arc<CompiledSchedule>"
+ProgramCache ..> ProgramCacheStats : "stats() -> 64B"
+ProgramCache ..> ProgramCacheError : "Err(...)"
+ScheduleEmitter ..> ProgramCacheError : "validates / Err"
+ScheduleExecContext ..> ProgramCacheError : "slot / stream Err"
+
+' Symmetric 3-Column Grid (guarantees centered bottom externals & width < 3300px)
+ScheduleEmitter -[hidden]right-> CompiledSchedule
+CompiledSchedule -[hidden]right-> ProgramCacheKey
+
+ScheduleEmitter -[hidden]down-> ProgramCache
+CompiledSchedule -[hidden]down-> ScheduleStep
+ProgramCacheKey -[hidden]down-> ScheduleExecContext
+ProgramCache -[hidden]right-> ScheduleStep
+ScheduleStep -[hidden]right-> ScheduleExecContext
+
+ProgramCache -[hidden]down-> ProgramCacheEntry
+ScheduleStep -[hidden]down-> ProgramCacheStats
+ScheduleExecContext -[hidden]down-> ProgramCacheError
+ProgramCacheEntry -[hidden]right-> ProgramCacheStats
+ProgramCacheStats -[hidden]right-> ProgramCacheError
+
+' External Relationships (strictly anchored under Left, Center, Right columns)
+ProgramCacheEntry -[hidden]down-> EXT_GRAPH
+ProgramCacheStats -[hidden]down-> EXT_MEM_HAL
+ProgramCacheError -[hidden]down-> EXT_PAL
+EXT_GRAPH -[hidden]right-> EXT_MEM_HAL
+EXT_MEM_HAL -[hidden]right-> EXT_PAL
+
+ScheduleEmitter ..> EXT_GRAPH : "lowers 077/078/079"
+ScheduleEmitter ..> EXT_MEM_HAL : "084::GraphPoolId\n055 LIFO capture"
+ProgramCache ..|> EXT_MEM_HAL : "impl 086::OomRecoveryHook\n(priority = 16)"
+ScheduleStep ..> EXT_MEM_HAL : "065::CollectiveGroupId (8B)"
+ScheduleExecContext o-- EXT_MEM_HAL : "081::BufferHandle\nauto-tag"
+CompiledSchedule ..> EXT_PAL : "042::ForkEpochStamp\n051::HalEventToken"
+ProgramCacheKey ..> EXT_PAL : "013::CompileContext"
+
+legend bottom
+  **Class 080 Invariants (crates/synop-compute/src/graph/program_cache.rs — 9 Concrete Types · P4-R4 / P4-R7 / P4-R8)**
+  • **Fixed Layouts & 0-Overhead Probes**: ProgramCacheKey(48B, probe_sig == 0 => 0.0% overhead) and ProgramCacheStats(64B) are #[repr(C)] verified with 0 heap strings.
+  • **Exact Lowering & Acyclic OOM**: ScheduleEmitter lowers 077::FusionScheduleNode, 078::WorkspacePlan & 079 launch ABI headers, checks 1:1 CollectiveStart(CollectiveGroupId 8B) <-> Wait; ProgramCache impls 086::OomRecoveryHook(prio=16) out-of-lock.
+  • **Post-Fork & Auto-Stream Safety**: CompiledSchedule::execute verifies pal::ForkEpochStamp and auto-tags every consumed 081::BufferHandle on stream_idx (0..=6 matches 091::StreamRole; 7 = overlap_bwd_compute).
+endlegend
+
+@enduml

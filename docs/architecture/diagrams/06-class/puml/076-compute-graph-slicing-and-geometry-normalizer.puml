@@ -1,0 +1,224 @@
+@startuml SynOP_Class_076_Compute_Graph_Slicing_And_Geometry_Normalizer
+title SynOP Class 076 — crates/synop-compute/src/graph/geometry.rs (Slicing, G1-Q1 BlockAlignmentGuard & GeometryNormalizer)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/geometry.rs (9 Concrete Types · P4-R1 073 Handles · G1-Q1 Quant Alignment)" #EEF2FF;line:4F46E5 {
+
+  class GeometryNormalizer <<rust, service, Clone, Copy>> #E0E7FF;line:4F46E5 {
+    +collapse_pass: DimCollapsePass
+    +aligner: BroadcastAligner
+    +slice_algebra: SliceAlgebra
+    +lift_scalar_immediates: bool
+    +max_rank: u8  [strictly <= 8]
+    --
+    +{static} new(): Self
+    +minimal_backward_slice(&self, dag: &LazyDagArena,\n    targets: &[GraphEdgeId]): Result<Vec<GraphNodeId>, GeometryError>
+    +normalize_multi_operand(&self, shapes: &[&TensorShapeSpec],\n    strides: &[ &[i64] ], offsets: &[i64], fmts: &[StorageFormat],\n    contract: LayoutContract, excl: Option<u8>,\n    res: &mut dyn SymDimResolver): Result<NormalizedGeometry, GeometryError>
+    +normalize_node(&self, dag: &LazyDagArena, node: GraphNodeId,\n    res: &mut dyn SymDimResolver): Result<NormalizedGeometry, GeometryError>
+  }
+
+  class DimCollapsePass <<rust, pass, Clone, Copy>> #ECFDF5;line:059669 {
+    +preserve_nc11_perm: bool  [true: preserves NC11 NHWC identity]
+    +respect_quant_boundaries: bool  [true: G1-Q1 invariant]
+    +allow_size1_drop: bool  [false if NC11 or exclude_dim]
+    --
+    +reorder_axes(&self, geom: &mut NormalizedGeometry): Result<(), GeometryError>
+    +collapse_dims(&self, geom: &mut NormalizedGeometry,\n    exclude_dim: Option<u8>): Result<u8, GeometryError>
+    +{static} can_merge_adjacent(outer: &StridedAxis, inner: &StridedAxis,\n    op_outer: &[i64], op_inner: &[i64], fmts: &[StorageFormat]): bool
+    .. Collapse Invariants ..
+    Symmetric 0 -> i64::MAX SDPA sort key (forbids zero-stride flips R-04-1)
+    Merges (d, d+1) iff all operands broadcast or
+    checked i128 stride[d] == size[d+1] * stride[d+1]
+  }
+
+  class BroadcastAligner <<rust, pass, Clone, Copy, Default>> #ECFDF5;line:059669 {
+    .. Zero-Materialization NumPy Broadcaster ..
+    +{static} align_shapes(shapes: &[&TensorShapeSpec],\n    res: &mut dyn SymDimResolver): Result<TensorShapeSpec, GeometryError>
+    +{static} expand_operand_strides(src_shape: &TensorShapeSpec,\n    src_strides: &[i64], target: &TensorShapeSpec,\n    fmt: StorageFormat): Result<([i64; 8], u8), GeometryError>
+    +{static} broadcast_expansion_ratio(src: &TensorShapeSpec,\n    target: &TensorShapeSpec): Option<u64>
+    .. Quant Boundary Safety ..
+    Rejects broadcasting innermost axis of BlockQuantized / PackedSubByte
+    Sets stride = 0 + broadcast_mask bit ONLY if src_dim == 1 && target_dim > 1
+  }
+
+  class SliceAlgebra <<rust, pass, Clone, Copy, Default>> #ECFDF5;line:059669 {
+    .. Zero-Copy View Composer + Frozen G1-Q1 Guard ..
+    +{static} apply_slice(base_offset: i64, axes: &[StridedAxis],\n    fmt: StorageFormat, attrs: &SliceAttrs, res: &mut dyn SymDimResolver)\n    : Result<(i64, [StridedAxis; 8], u8, Option<SliceAlignmentVerdict>), GeometryError>
+    +{static} compose_slices(outer: &SliceAttrs, inner: &SliceAttrs,\n    res: &mut dyn SymDimResolver): Result<SliceAttrs, GeometryError>
+    +{static} apply_flip(base_offset: i64, axes: &mut [StridedAxis],\n    axis: u8, fmt: StorageFormat): Result<i64, GeometryError>
+    +{static} apply_permute(axes: &[StridedAxis], perm: &PermuteAttrs,\n    fmt: StorageFormat): Result<[StridedAxis; 8], GeometryError>
+    .. G1-Q1 Enforcement ..
+    Invokes 006::BlockAlignmentGuard::validate_slice(spec, off, len, fallback)
+    RequireZeroCopy -> Err(UnalignedQuantSlice);
+    ExplicitLazyDequant clears VIEW_META_ONLY
+  }
+
+  class NormalizedGeometry <<rust, struct, Clone, Eq>> #E0E7FF;line:4F46E5 {
+    +axes: [StridedAxis; 8]  [active slice 0..rank]
+    +rank: u8  [0..=8; 0 = scalar]
+    +perm_order: [u8; 8]  [preserves NC11]
+    +operand_strides_bytes: SmallVec<[ [i64; 8]; 4 ]>
+    +operand_offsets_bytes: SmallVec<[i64; 4]>
+    +operand_formats: SmallVec<[StorageFormat; 4]>
+    +lifted_scalars: SmallVec<[(u8, u64); 4]>  [0B HBM immediates]
+    +broadcast_mask: u8  [orthogonal zero-stride mask]
+    +neg_stride_mask: u8  [orthogonal neg-stride mask]
+    +contiguity: ContiguityKind
+    +layout_contract: LayoutContract
+    +exclude_dim: Option<u8>  [preserved uncollapsed axis]
+    +is_empty: bool  [dims == 0 -> NoOpLaunch fast path]
+    +signature: GeometrySignature
+    --
+    +axes(&self): &[StridedAxis]
+    +is_rank1_unit_fastpath(&self): bool
+    +has_broadcast(&self): bool
+    +has_negative_stride(&self): bool
+    +checked_concrete_numel(&self): Option<u64>
+    +operand_strides(&self, idx: usize): Option<&#38;[i64]>
+  }
+
+  enum GeometryError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} RankExceeded { rank: usize, max_rank: u8 }
+    {field} BroadcastIncompatible { axis: u8, lhs: SymDim, rhs: SymDim }
+    {field} UnalignedQuantSlice { inner_offset: u64, inner_len: u64, block_elements: u32 }
+    {field} QuantBoundaryViolation { axis: u8, scheme: QuantScheme, reason: &'static str }
+    {field} InvalidAxis { axis: i32, rank: u8 }
+    {field} InvalidSliceStep { step: i64 }
+    {field} LayoutContractViolation { expected: LayoutContract, actual: ContiguityKind }
+    {field} StrideArithmeticOverflow { axis: u8 }
+    {field} OperandCountMismatch { expected: usize, actual: usize }
+    {field} Schema(OpSchemaError)
+    {field} QuantSpec(QuantSpecError)
+  }
+
+  class StridedAxis <<rust, value, repr(C), EXACT 24B, align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +size: SymDim  [0..8, ARM64 TBI/MTE safe]
+    +stride_bytes: i64  [8..16, signed byte stride]
+    +quant_block_elems: u32  [16..20, 1 = dense]
+    +orig_axis_mask: u8  [20..21, coalesced bits]
+    +flags: u8  [21..22, FLAG_* bitmask]
+    +stride_align_log2: u8  [22..23, capped 63]
+    +_pad: u8  [23..24, zeroed]
+    --
+    +{static} FLAG_BROADCAST (1<<0) | FLAG_NEGATIVE (1<<1)
+    +{static} FLAG_QUANT_BOUNDARY (1<<2) | FLAG_EXCLUDE_COLLAPSE (1<<3)
+    +{static} FLAG_SYM_STRIDE (1<<4)
+    +is_broadcast(&self) / is_negative(&self) / is_quant_boundary(&self): bool
+    +concrete_size(&self): Option<i64>
+    +checked_span_bytes(&self): Option<u128>
+  }
+
+  class GeometrySignature <<rust, value, repr(C), EXACT 16B, align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +geometry_hash: u64  [0..8, canonical structural hash]
+    +coalesced_rank: u8  [8..9, 0..=8]
+    +contiguity: ContiguityKind  [9..10, 1B]
+    +broadcast_mask: u8  [10..11, zero-stride axis bits]
+    +neg_stride_mask: u8  [11..12, neg-stride axis bits]
+    +operand_count: u8  [12..13]
+    +flags: u8  [13..14, SIG_* flags]
+    +_pad: [u8; 2]  [14..16, zeroed]
+    --
+    +{static} SIG_UNIT_RANK1 | SIG_QUANT_ALIGNED | SIG_HAS_SYMBOLIC
+    +{static} SIG_EMPTY | SIG_CHANNELS_LAST
+    +{static} compute(geom: &NormalizedGeometry): Self
+    +is_fusion_compatible(&self, other: &Self): bool
+    +is_unit_rank1(&self): bool
+  }
+
+  enum ContiguityKind <<rust, enum, repr(u8), 1B, Copy, Hash>> #F5F3FF;line:7C3AED {
+    Contiguous = 0
+    ChannelsLastNhwc = 1
+    StridedPositive = 2
+    StridedNegative = 3
+    BroadcastZeroStride = 4
+    --
+    +is_dense_non_overlapping(self): bool
+    +allows_vectorized_inner(self): bool
+  }
+
+  note right of GeometryNormalizer
+    **Geometry Normalizer & G1-Q1 Contract**
+    • **Inline Rank <= 8**: Eliminates 604B ""MAX_DIMS=25""
+      metadata copies; collapses 4D -> 2D while preserving
+      ""NC11"" NHWC identity & ""exclude_dim"" reduction axes.
+    • **Orthogonal Masks**: ""neg_stride_mask"" is NEVER
+      masked by ""broadcast_mask"", feeding 079 ""abs()""
+      32-bit indexing proofs losslessly.
+    • **0B Scalar Lifting**: 0-D scalars lift directly into
+      ""lifted_scalars"" immediates (0B HBM traffic).
+    • **Zero-Dim Guard**: ""dims == 0"" sets ""is_empty = true""
+      for immediate ""NoOpLaunch"" fast path.
+  end note
+}
+
+class "001 / 006::synop-dtype (Frozen G1-Q1)\nStorageFormat | QuantScheme | QuantBlockSpec\nBlockAlignmentGuard | SliceFallbackPolicy\nSliceAlignmentVerdict | QuantSpecError" as EXT_DTYPE <<external, synop-dtype>> #F8FAFC;line:64748B
+class "011 / 012 / 019::synop-opschema\nSymDim (8B) | SymDimResolver | TensorShapeSpec\nLayoutContract | OpSchemaError\nSliceAttrs | PermuteAttrs" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "073::graph::dag (P4-R1 SSOT)\nLazyDagArena | GraphNode (128B)\nGraphNodeId (4B) | GraphEdgeId (4B)" as EXT_073 <<external, synop-compute::graph>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+GeometryNormalizer *-- SliceAlgebra : "slice_algebra"
+GeometryNormalizer *-- DimCollapsePass : "collapse_pass"
+GeometryNormalizer *-- BroadcastAligner : "aligner"
+GeometryNormalizer ..> NormalizedGeometry : "produces"
+GeometryNormalizer ..> GeometryError : "returns Err"
+
+SliceAlgebra ..> StridedAxis : "apply_slice / flip / permute"
+SliceAlgebra ..> GeometryError : "returns Err"
+DimCollapsePass ..> NormalizedGeometry : "reorder / collapse"
+DimCollapsePass ..> StridedAxis : "can_merge_adjacent"
+DimCollapsePass ..> GeometryError : "returns Err"
+BroadcastAligner ..> GeometryError : "returns Err"
+
+NormalizedGeometry *-- StridedAxis : "axes [0..rank]"
+NormalizedGeometry *-- GeometrySignature : "signature (16B)"
+NormalizedGeometry *-- ContiguityKind : "contiguity"
+GeometrySignature *-- ContiguityKind : "contiguity [9..10]"
+GeometryError ..> ContiguityKind : "LayoutContractViolation"
+
+' External Relationships (downward to bottom tier)
+SliceAlgebra ..> EXT_DTYPE : "BlockAlignmentGuard::validate_slice()"
+GeometryError ..> EXT_DTYPE : "QuantSpec(QuantSpecError)"
+GeometryError ..> EXT_OPSCHEMA : "Schema(OpSchemaError)"
+StridedAxis ..> EXT_OPSCHEMA : "SymDim [0..8]"
+BroadcastAligner ..> EXT_OPSCHEMA : "align_shapes() / SymDimResolver"
+GeometryNormalizer ..> EXT_073 : "minimal_backward_slice()\nnormalize_node()"
+
+' Balanced Grid Layout Hints
+SliceAlgebra -[hidden]right-> DimCollapsePass
+DimCollapsePass -[hidden]right-> BroadcastAligner
+
+SliceAlgebra -[hidden]down-> GeometryError
+DimCollapsePass -[hidden]down-> NormalizedGeometry
+GeometryError -[hidden]right-> NormalizedGeometry
+
+GeometryError -[hidden]down-> GeometrySignature
+NormalizedGeometry -[hidden]down-> StridedAxis
+GeometrySignature -[hidden]right-> ContiguityKind
+ContiguityKind -[hidden]right-> StridedAxis
+
+GeometrySignature -[hidden]down-> EXT_DTYPE
+ContiguityKind -[hidden]down-> EXT_OPSCHEMA
+StridedAxis -[hidden]down-> EXT_073
+EXT_DTYPE -[hidden]right-> EXT_OPSCHEMA
+EXT_OPSCHEMA -[hidden]right-> EXT_073
+
+legend bottom
+  **Class 076 Invariants (crates/synop-compute/src/graph/geometry.rs — 9 Concrete Types · SSOT P4-R1 / G1-Q1)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: StridedAxis(24B, align 8) and GeometrySignature(16B, align 8) are compile-time asserted; GeometrySignature keys 077 fusion compatibility and 080 ProgramCache lookups.
+  • **Frozen G1-Q1 Alignment**: SliceAlgebra enforces 006::BlockAlignmentGuard on BlockQuantized/PackedSubByte innermost slices (RequireZeroCopy rejects unaligned; ExplicitLazyDequant clears VIEW_META_ONLY) and rejects innermost flips/permutes crossing quant blocks.
+  • **Canonical 073 Handles (P4-R1)**: GeometryNormalizer operates exclusively on LazyDagArena, GraphNodeId, and GraphEdgeId with zero cyclic dependency on memory/ or mesh/.
+endlegend
+
+@enduml

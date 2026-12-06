@@ -1,0 +1,232 @@
+@startuml SynOP_Class_089_Compute_Mesh_Sharding_Propagator_And_Redistribute
+title SynOP Class 089 — crates/synop-compute/src/mesh/sharding.rs (Orthogonal StridedShard + ShardOrder, 1D-to-ND Propagator & Stateless Dijkstra)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/mesh/sharding.rs (11 Concrete Types · P4-R9/D8 SymDim StridedShard · 0 E0191 · INV-5 RO ChunkBounds)" #F0FDFA;line:0D9488 {
+
+  ' Row 1: Propagator, 1D Rule Trait & Bounded SIEVE Table (3 Types)
+  class ShardingPropagator <<rust, service, Send + Sync, PQ 1D-to-ND + Stateless Dijkstra>> #CCFBF1;line:0D9488 {
+    -rules: RwLock<HashMap<OpCode, Arc<dyn OpShardingRule>>>
+    -spec_table: Arc<ShardingSpecTable>
+    -cost_model: Arc<ShardingCostModel>
+    -dijkstra_node_budget: usize  [default 4_096]
+    --
+    +register_rule(&self, rule: Arc<dyn OpShardingRule>)
+    +propagate_op(&self, opcode: OpCode, mesh: &DeviceMeshTopology,\n    input_specs: &[ShardingSpecId], input_shapes: &[TensorShapeSpec],\n    format: StorageFormat): Result<(SmallVec<[ShardingSpecId; 4]>, SmallVec<[ShardingSpecId; 2]>, SmallVec<[RedistributePlan; 4]>), ShardingError>
+    +plan_redistribute(&self, mesh: &DeviceMeshTopology, src: &ShardingSpec,\n    dst: &ShardingSpec, global_shape: &[i64], format: StorageFormat,\n    attrs: RedistributeAttrs): Result<RedistributePlan, ShardingError>
+  }
+
+  interface OpShardingRule <<rust, trait, dyn-compatible, 0 E0191, Send + Sync + 'static>> #CCFBF1;line:0D9488 {
+    .. Pure 1D SingleDimShardingRule (Decoupled from N-D Mesh) ..
+    +opcode(&self): OpCode
+    +rule_name(&self): &'static str
+    +enumerate_1d_strategies(&self, input_ranks: &[u8], output_ranks: &[u8],\n    input_1d: &[Placement], out_candidates: &mut Vec<(SmallVec<[Placement; 4]>, SmallVec<[Placement; 2]>, u32)>): Result<(), ShardingError>
+  }
+
+  class ShardingSpecTable <<rust, service, Send + Sync, Bounded SIEVE Interner>> #CCFBF1;line:0D9488 {
+    -forward: RwLock<HashMap<Arc<ShardingSpec>, ShardingSpecId>>
+    -reverse: RwLock<HashMap<ShardingSpecId, (Arc<ShardingSpec>, AtomicBool)>>
+    -sieve_ring: Mutex<VecDeque<ShardingSpecId>>
+    -next_id: AtomicU32  [starts at 1, NonZero]
+    -max_entries: usize  [default 65_536]
+    --
+    +{static} new(max_entries: usize): Self
+    +intern(&self, spec: ShardingSpec): Result<ShardingSpecId, ShardingError>
+    +get(&self, id: ShardingSpecId): Result<Arc<ShardingSpec>, ShardingError>
+    +len(&self): usize
+  }
+
+  ' Row 2: ShardingSpec, Placement, ShardOrder & CostModel (4 Types)
+  class ShardingSpec <<rust, struct, Clone + Eq + Hash, Interned under 011::ShardingSpecId>> #DBEAFE;line:2563EB {
+    +mesh_id: DeviceMeshId  [088, 4B]
+    +placements: SmallVec<[Placement; 8]>
+    +shard_order: ShardOrder  [EXACT 20B]
+    +tensor_rank: u8
+    +is_verified: bool
+    --
+    +{static} new_verified(mesh: &DeviceMeshTopology, tensor_rank: u8,\n    placements: SmallVec<[Placement; 8]>, shard_order: Option<ShardOrder>): Result<Self, ShardingError>
+    +{static} replicated(mesh: &DeviceMeshTopology, tensor_rank: u8): Self
+    +canonicalize(&mut self, mesh: &DeviceMeshTopology): Result<(), ShardingError>
+    +has_partial(&self): bool | is_fully_replicated(&self): bool
+    +local_hypercube_slice(&self, mesh: &DeviceMeshTopology, global_shape: &[i64],\n    format: StorageFormat, target_rank: u32): Result<LocalShapeProjection, ShardingError>
+  }
+
+  enum Placement <<rust, enum, Copy + Eq + Hash, 16B, P4-R9/D8 SymDim SSOT>> #EDE9FE;line:7C3AED {
+    Replicated
+    {field} Shard { dim: u8 }
+    {field} StridedShard { dim: u8, split_factor: SymDim }
+    {field} Partial(ReduceCommOp)
+    --
+    +{static} strided_shard_concrete(dim: u8, sf: u32): Result<Self, ShardingError>
+    +sharded_dim(self): Option<u8>
+    +is_replicated(self): bool | is_partial(self): bool
+    +canonicalize(self): Result<Self, ShardingError>
+  }
+
+  class ShardOrder <<rust, value, repr(C), EXACT 20B, align(1), Copy, 0-Heap>> #E2E8F0;line:475569 {
+    +ordered_axes: [u8; 8]  [0..8: outermost -> innermost]
+    +dim_of_entry: [u8; 8]  [8..16: tensor dim, u8::MAX=unused]
+    +len: u8  [16..17: 0..=8]
+    -_pad: [u8; 3]  [17..20: zeroed]
+    --
+    +{static} default_from_placements(placements: &[Placement]): Self
+    +{static} from_dim_groups(groups: &[(u8, &[u8])]): Result<Self, ShardingError>
+    +axes_for_dim(&self, dim: u8): SmallVec<[u8; 8]>
+    +innermost_axis_for_dim(&self, dim: u8): Option<u8>
+    +outer_axes_before(&self, dim: u8, axis: u8): SmallVec<[u8; 8]>
+    +validate_coherence(&self, placements: &[Placement], mesh: &DeviceMeshTopology): Result<(), ShardingError>
+  }
+
+  class ShardingCostModel <<rust, struct, Send + Sync, NVLink/IB Alpha-Beta Model>> #DBEAFE;line:2563EB {
+    +axis_bw_bytes_per_ns: [f64; 8]  [e.g. 900.0 B/ns NVLink]
+    +axis_alpha_ns: [f64; 8]
+    +local_mem_bw_bytes_per_ns: f64
+    +has_symmetric_multicast: [bool; 8]
+    --
+    +{static} default_nvlink_ib(intra_bw: f64, inter_bw: f64, intra_mask: u8): Self
+    +estimate_step_ns(&self, step: &RedistributeStep, mesh: &DeviceMeshTopology): u64
+    +estimate_comm_bytes(&self, step_kind: &RedistributeStep, local_bytes: u64, group_size: u32): u64
+  }
+
+  ' Row 3: RedistributePlan, Step, LocalShapeProjection & Error (4 Types)
+  class RedistributePlan <<rust, struct, Clone + Eq, Lowered Dijkstra Path>> #DBEAFE;line:2563EB {
+    +src: ShardingSpecId
+    +dst: ShardingSpecId
+    +steps: SmallVec<[RedistributeStep; 6]>
+    +total_comm_bytes: u64
+    +estimated_cost_ns: u64
+    +used_axis_flatten: bool
+    +preserves_shard_order: bool
+    --
+    +is_noop(&self): bool
+    +steps(&self): &[RedistributeStep]
+    +total_comm_bytes(&self): u64
+    +estimated_cost_ns(&self): u64
+  }
+
+  enum RedistributeStep <<rust, enum, Clone + Eq + Hash>> #EDE9FE;line:7C3AED {
+    {field} AllGather { axis_mask: u16, gather_dim: u8, comm_bytes: u64 }
+    {field} ReduceScatter { axis_mask: u16, scatter_dim: u8, op: ReduceCommOp, comm_bytes: u64 }
+    {field} AllReduce { axis_mask: u16, op: ReduceCommOp, comm_bytes: u64 }
+    {field} AllToAll { axis_mask: u16, split_dim: u8, concat_dim: u8, comm_bytes: u64 }
+    {field} LocalSlice { axis: u8, slice_dim: u8 }
+    {field} LocalPermute { dim: u8, split_factor: u32, inner_chunk_elems: u64 }
+    --
+    +comm_bytes(&self): u64
+    +is_local_only(&self): bool
+    +axis_mask(&self): u16
+  }
+
+  class LocalShapeProjection <<rust, struct, Clone + Eq, Alias: ChunkBounds>> #DBEAFE;line:2563EB {
+    +global_rank: u32 | rank: u8
+    +global_shape: [i64; 8] | local_shape: [i64; 8]
+    +dim_starts: [i64; 8] | dim_ends: [i64; 8] | pad_elems: [i64; 8]
+    +strided_chunks: SmallVec<[(u8, i64, i64, i64, u32); 4]>
+    +format: StorageFormat  [001, G1-Q1 guard]
+    +local_byte_len: u64
+    --
+    +{static} compute(mesh: &DeviceMeshTopology, spec: &ShardingSpec,\n    global_shape: &[i64], format: StorageFormat, target_rank: u32): Result<Self, ShardingError>
+    +local_shape(&self): &[i64] | nbytes(&self): u64
+    +has_padding(&self): bool | is_strided(&self): bool
+    +hypercube_intervals(&self): Vec<([i64; 8], [i64; 8])>
+  }
+
+  enum ShardingError <<rust, error, Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} RankMismatch { expected: u8, actual: u8 }
+    {field} InvalidDim { dim: u8, tensor_rank: u8 }
+    {field} InvalidSplitFactor(SymDim)
+    {field} ShardOrderIncoherent { dim: u8, expected_sf: u64, actual_sf: SymDim }
+    {field} DuplicateAxisInShardOrder(u8)
+    {field} UnknownSpecId(ShardingSpecId)
+    {field} SpecTableExhausted { capacity: usize }
+    {field} NoValidStrategy { opcode: OpCode }
+    {field} RedistributeUnreachable { budget: usize }
+    {field} UnalignedQuantizedShard { dim: u8, shard_elems: i64, block_elems: u32 }
+    {field} Topology(MeshTopologyError)
+  }
+
+  note bottom of ShardingError
+    **StridedShard + ShardOrder Soundness & Non-Nominal Alias**
+    1. **Exact Coherence (P4-R9 / D8)**: For tensor dim d sharded across
+       axes [a_0..a_{k-1}] (outermost to innermost), every j > 0 MUST use
+       StridedShard { dim: d, split_factor: SymDim } with split_factor ==
+       prod_{m < j} axis_size(a_m). split_factor == 1 canonicalizes to Shard.
+    2. **Zero Silent Corruption (Cases 8, 10, 11)**: AllGather on innermost
+       axis preserves row order with 0 permute (Case 10); AllGather on any
+       outer axis keeps StridedShard or emits explicit LocalPermute / AllToAll
+       / CuTe-flattened collective with exact ShardingCostModel cost.
+    3. **L6 DCP RO Boundary (INV-5)**: pub type ChunkBounds = LocalShapeProjection;
+       hypercube_intervals() feeds L6 19::SweepLineReshardPlanner (0% L6 state).
+    4. **Safe SIEVE Interning**: ShardingSpecTable evicts only unpinned cold
+       entries (Arc::strong_count == 2) so live ShardingSpecIds never dangle.
+  end note
+}
+
+class "Part 1 OpSchema & DType (001 / 010..012 / 018)\n001::StorageFormat | 010::OpCode\n011::{ShardingSpecId (4B), SymDim (8B)}\n012::TensorShapeSpec\n018::{ReduceCommOp (1B), RedistributeAttrs (8B)}" as EXT_P1 <<external, 001/010..012/018>> #F8FAFC;line:64748B
+class "L1 Mesh Topology (088)\nDeviceMeshTopology | DeviceMeshId (4B)\nCuteLayout::flatten_axes | MeshTopologyError" as EXT_088 <<external, 088::topology>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ShardingPropagator o-- OpShardingRule : "Arc<dyn OpShardingRule>"
+ShardingPropagator o-- ShardingSpecTable : "interns specs"
+ShardingPropagator o-- ShardingCostModel : "scores edges"
+ShardingPropagator ..> RedistributePlan : "Stateless Dijkstra"
+ShardingPropagator ..> ShardingError : "Err"
+
+ShardingSpecTable o-- ShardingSpec : "bounded SIEVE map"
+ShardingSpec *-- Placement : "placements [<=8]"
+ShardingSpec *-- ShardOrder : "shard_order (20B)"
+ShardingSpec ..> LocalShapeProjection : "local_hypercube_slice()"
+
+RedistributePlan *-- RedistributeStep : "steps [<=6]"
+ShardingCostModel ..> RedistributeStep : "alpha-beta ns/bytes"
+ShardOrder ..> Placement : "validate_coherence()"
+
+' External Relationships
+ShardingSpec ..> EXT_088 : "DeviceMeshId / Topology"
+LocalShapeProjection ..> EXT_088 : "rank_to_coord(target)"
+LocalShapeProjection ..> EXT_P1 : "StorageFormat G1-Q1"
+Placement ..> EXT_P1 : "SymDim (8B) / ReduceCommOp"
+ShardingPropagator ..> EXT_P1 : "OpCode / RedistributeAttrs\nShardingSpecId"
+ShardingError ..> EXT_088 : "wraps MeshTopologyError"
+
+' Balanced Compact Grid Layout (< 3400px wide, externals cleanly below package)
+ShardingPropagator -[hidden]right-> OpShardingRule
+
+ShardingPropagator -[hidden]down-> ShardingCostModel
+ShardingCostModel -[hidden]right-> ShardingSpecTable
+ShardingSpecTable -[hidden]right-> ShardingSpec
+
+ShardingCostModel -[hidden]down-> RedistributePlan
+RedistributePlan -[hidden]right-> Placement
+Placement -[hidden]right-> ShardOrder
+
+RedistributePlan -[hidden]down-> RedistributeStep
+RedistributeStep -[hidden]right-> ShardingError
+ShardingError -[hidden]right-> LocalShapeProjection
+
+LocalShapeProjection -[hidden]down-> EXT_088
+RedistributeStep -[hidden]down-> EXT_P1
+EXT_P1 -[hidden]right-> EXT_088
+
+legend bottom
+  **Class 089 Invariants (crates/synop-compute/src/mesh/sharding.rs — 11 Concrete Types · Reconciled SSOT P4-R9 / D8 · 0 E0191)**
+  • **Orthogonal Placement + ShardOrder**: Placement::StridedShard carries 011::SymDim (8B, symbolic AOT parity + strided_shard_concrete helper) paired with 20B zero-heap ShardOrder, eliminating Case 8/11 silent tensor interleaving corruption.
+  • **1D-to-ND Priority-Queue Expansion & Stateless Dijkstra**: OpShardingRule is 100% dyn-compatible (0 E0191) and purely 1D; ShardingPropagator expands across N-D mesh axes via ShardingCostModel and runs budgeted Stateless Dijkstra with CuTe axis flattening.
+  • **Quantized Alignment & L6 RO Projection**: LocalShapeProjection (alias ChunkBounds) enforces G1-Q1 BlockQuantized shard alignment and exports read-only strided hypercube intervals to L6 DCP resharding with zero checkpoint logic in L1.
+endlegend
+
+@enduml

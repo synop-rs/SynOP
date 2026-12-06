@@ -1,0 +1,231 @@
+@startuml SynOP_Class_084_Compute_Memory_Graph_Private_Pool
+title SynOP Class 084 — crates/synop-compute/src/memory/graph_pool.rs (VA-Isolated Graph Private Pool & Compile-Time LIFO 2x RAII Rollback)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/memory/graph_pool.rs (8 Concrete Types · P4-R3/R6 & D4/D6 SSOT · Acyclic 086 -> 081 -> 084)" #EEF2FF;line:4F46E5 {
+
+  ' Row 1: Manager & VA-Isolated Private Pool (2 primary coordinators)
+  class GraphPrivatePoolManager <<rust, struct, Send + Sync, 055 LIFO 2x RAII & 081 Route SSOT>> #E0E7FF;line:4F46E5 {
+    -pools: RwLock<HashMap<GraphPoolId, Arc<GraphPrivatePool>>>
+    -buffer_table: Arc<BufferTable>  [081 SSOT: StreamRouteOverride(48B) + 0-lock fast bypass; P4-R6]
+    -next_pool_id: AtomicU64
+    -next_session_id: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp  [042]
+    --
+    +{static} new(buffer_table: Arc<BufferTable>): Self
+    +create_pool(&self, device: DeviceHandle, vmm: Arc<dyn VmmCapability>,\n    va_reserve_bytes: u64, initial_commit_bytes: u64,\n    allow_capture_expansion: bool,\n    regular_pool_va_ranges: &[VmmVaRange]): Result<Arc<GraphPrivatePool>, GraphPoolError>
+    +lookup_pool(&self, pool_id: GraphPoolId): Option<Arc<GraphPrivatePool>>
+    +destroy_pool(&self, pool_id: GraphPoolId): Result<(), GraphPoolError>
+    +active_pool_for_stream(&self, stream_key: StreamKey): Option<GraphPoolId>
+    +prepare_session(&self, pool_id: GraphPoolId, stream_key: StreamKey,\n    mode: GraphCaptureMode, dag_predecessors_verified: bool): Result<GraphPoolCaptureSession, GraphPoolError>
+    +arm_pool_guard<'cap>(self: &Arc<Self>, cap_guard: &'cap mut GraphCaptureGuard<'_>,\n    session: &GraphPoolCaptureSession): Result<GraphPoolGuard<'cap>, GraphPoolError>
+    +capture_scoped<'dev, F>(self: &Arc<Self>, backend: &'dev dyn GraphCaptureCapability,\n    stream: Arc<dyn ExecutionStream>, pool_id: GraphPoolId, mode: GraphCaptureMode,\n    dag_predecessors_verified: bool, body: F): Result<(GraphExecInstance, GraphPoolCaptureSession), GraphPoolError>
+    +launch_zero_clone_replay(&self, backend: &dyn GraphCaptureCapability,\n    stream: &dyn ExecutionStream, exec: &GraphExecInstance): Result<HalEventToken, GraphPoolError>
+  }
+
+  class GraphPrivatePool <<rust, struct, Send + Sync, VA-Isolated 0B Overlap, D6 Policy>> #E0E7FF;line:4F46E5 {
+    -pool_id: GraphPoolId  [8B]
+    -device: DeviceHandle  [8B]
+    -va_range: VmmVaRange  [055 (32B): disjoint from 081::PoolKind::RegularDiscrete]
+    -granularity_bytes: u64
+    -allow_capture_expansion: bool  [D6: false=PreCommitOnly (0 driver APIs); true=on-demand in va_range]
+    -vmm: Arc<dyn VmmCapability>  [055]
+    -inner: Mutex<(PoolCheckpointState, Vec<GraphPoolAllocation>, Vec<VmmPhysHandle>)>
+    -peak_allocated_bytes: AtomicU64
+    -capture_commits_total: AtomicU64
+    -capture_rollbacks_total: AtomicU64
+    -replays_total: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp  [042]
+    --
+    +{static} new(pool_id: GraphPoolId, device: DeviceHandle, vmm: Arc<dyn VmmCapability>,\n    va_reserve_bytes: u64, initial_commit_bytes: u64, allow_capture_expansion: bool,\n    disjoint_against: &[VmmVaRange]): Result<Self, GraphPoolError>
+    +pool_id(&self): GraphPoolId | +device(&self): DeviceHandle
+    +va_range(&self): VmmVaRange | +allows_capture_expansion(&self): bool
+    +verify_disjoint_from(&self, other: VmmVaRange): Result<(), GraphPoolError>
+    +commit_capacity(&self, min_mapped_bytes: u64): Result<u64, GraphPoolError>
+    +alloc(&self, byte_len: u64, align_bytes: u32): Result<GraphPoolAllocation, GraphPoolError>
+    +free(&self, alloc: GraphPoolAllocation): Result<(), GraphPoolError>
+    +snapshot_checkpoint(&self, node_index: u32): Result<PoolCheckpointState, GraphPoolError>
+    +restore_checkpoint(&self, ckpt: &PoolCheckpointState): u64  [pure host rewind; poisoned-mutex safe]
+    +record_commit(&self) | +record_replay(&self)
+    +stats(&self): GraphPoolStats
+    +drop(&mut self)  [unmaps & releases VmmPhysHandle chunks, then releases VmmVaRange]
+  }
+
+  ' Row 2: Capture Session, Checkpoint State & Exact Fixed-Layout Structs (3 types)
+  class GraphPoolCaptureSession <<rust, struct, Send + Sync, Zero-Clone Caller Output Spec>> #DBEAFE;line:2563EB {
+    -session_id: CaptureSessionId  [alias = u64]
+    -pool_id: GraphPoolId
+    -device: DeviceHandle
+    -stream_key: StreamKey  [051 (24B): ABA-safe (dev, id, gen)]
+    -mode: GraphCaptureMode  [055 (1B)]
+    -pre_capture_route_flags: u8  [ROUTE_DEVICE | ROUTE_HOST]
+    -dag_predecessors_verified: bool  [StaticDagVerified proof]
+    -checkpoint: PoolCheckpointState  [entry snapshot, node=0]
+    -caller_output_slots: Vec<GraphPoolAllocation>
+    -fork_epoch: pal::ForkEpochStamp
+    -state: u8  [0=Prepared, 1=Capturing, 2=Committed, 3=RolledBack]
+    --
+    +{static} ROUTE_DEVICE_AND_HOST: u8 = 0x3
+    +session_id(&self): CaptureSessionId | +pool_id(&self): GraphPoolId
+    +stream_key(&self): StreamKey
+    +checkpoint(&self): &PoolCheckpointState
+    +register_caller_output(&mut self, alloc: GraphPoolAllocation): Result<(), GraphPoolError>
+    +caller_outputs(&self): &[GraphPoolAllocation]
+    +is_dag_predecessor_verified(&self): bool
+  }
+
+  class PoolCheckpointState <<rust, struct, Clone, Eq, 0B-Leak Rollback Snapshot>> #DBEAFE;line:2563EB {
+    +checkpoint_node: u32  [0 at capture entry]
+    +live_block_count: u32
+    +bump_offset: u64  [monotonic cursor within VmmVaRange]
+    +allocated_bytes: u64
+    +ledger_len: usize  [truncation index into alloc ledger]
+    +mapped_chunk_count: usize  [VMM chunks mapped at entry]
+    +generation: u32  [bumped on rollback -> invalidates stale handles]
+    +free_spans: Vec<(u64, u64)>  [sorted coalesced (va_offset, len)]
+    --
+    +{static} empty_with_capacity(va_bytes: u64): Self
+    +is_clean(&self): bool  [allocated_bytes == 0 && live_block_count == 0]
+  }
+
+  class GraphPoolAllocation <<rust, value, repr(C), Copy, EXACT 40B, align(8), 0-Pad>> #DBEAFE;line:2563EB {
+    +pool_id: GraphPoolId  [0..8]
+    +base_va: u64  [8..16: va_range.base_va + va_offset]
+    +va_offset: u64  [16..24: offset inside isolated VmmVaRange]
+    +byte_len: u64  [24..32]
+    +align_bytes: u32  [32..36]
+    +generation: u32  [36..40: ABA guard vs pool generation]
+    --
+    +const end_va(self): u64
+    +const belongs_to(self, pool_id: GraphPoolId, gen: u32): bool
+  }
+
+  ' Row 3: ID, Stats, Error & Formal Proof Note (3 types + note)
+  class GraphPoolId <<rust, value, repr(transparent), Copy, EXACT 8B, align(8)>> #E2E8F0;line:475569 {
+    +0: u64  [maps 1:1 to 055::GraphPoolGuard pool_id]
+    --
+    +{static} INVALID: Self = Self(0)
+    +{static} const new(raw: u64): Self
+    +const raw(self): u64
+    +const is_valid(self): bool
+  }
+
+  class GraphPoolStats <<rust, value, repr(C), Copy, Default, EXACT 64B, align(8), 0-Pad>> #DBEAFE;line:2563EB {
+    +va_reserved_bytes: u64  [0..8]
+    +phys_mapped_bytes: u64  [8..16]
+    +allocated_bytes: u64  [16..24]
+    +peak_allocated_bytes: u64  [24..32]
+    +capture_commits_total: u64  [32..40]
+    +capture_rollbacks_total: u64  [40..48]
+    +replays_total: u64  [48..56]
+    +live_block_count: u32  [56..60]
+    +generation: u32  [60..64]
+  }
+
+  enum GraphPoolError <<rust, error, Clone, Eq, Display + Error + Send + Sync + Into HalError>> #FEE2E2;line:DC2626 {
+    {field} PoolNotFound(GraphPoolId)
+    {field} PoolInUse(GraphPoolId)
+    {field} VaIsolationViolation { private_va: VmmVaRange, conflicting_va: VmmVaRange }
+    {field} DagPredecessorUnverified { pool_id: GraphPoolId, stream_key: StreamKey }
+    {field} StreamAlreadyCapturing { stream_key: StreamKey, active_pool: GraphPoolId }
+    {field} StreamKeyMismatch { expected: StreamKey, actual: StreamKey }
+    {field} PrivatePoolExhausted { pool_id: GraphPoolId, requested: u64, available: u64 }
+    {field} InvalidAlignment { requested: u32 }
+    {field} StaleAllocationGeneration { pool_id: GraphPoolId, expected_gen: u32, actual_gen: u32 }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} BufferTable(BufferTableError)
+    {field} Hal(HalError)
+  }
+
+  note as N_LIFO
+    **Formal Proof: Compile-Time LIFO 2x RAII Rollback & D6 Expansion Policy**
+    1. **Stack Borrow Lock (rustc E0505 / E0499)**: Inside ""capture_scoped"", ""cap_guard""
+       (""055::GraphCaptureGuard<'dev>"", Outer Drop #2) is bound first, then ""arm_pool_guard""
+       borrows ""&'cap mut cap_guard"" to return ""055::GraphPoolGuard<'cap>"" (Inner Drop #1).
+       ""GraphPoolCaptureSession"" never co-owns either guard (0 self-referential struct UB).
+    2. **Mid-Capture Fault / Panic (Strictly LIFO)**:
+       • **Drop #1 (GraphPoolGuard::drop)**: Executes L1 ""on_rollback"" closure FIRST:
+         (a) ""priv_pool.restore_checkpoint(&ckpt)"" rewinds host state under single mutex
+             (poisoned-mutex safe via ""into_inner()""; bumps ""generation""; 0B leaked) -> drops lock.
+         (b) Calls ""buffer_table.clear_stream_route(stream_key)"" (sequential lock, 0 nesting) ->
+             restores ""081::PoolKind::RegularDiscrete"" routing on exact 24B ""StreamKey"".
+       • **Drop #2 (GraphCaptureGuard::drop)**: Runs strictly SECOND -> verifies ""fork_epoch"" ->
+         calls ""backend.end_capture_abort_raw()"" -> drops ""Arc<ExecutionStream>"".
+    3. **D6 Physical Capacity Policy**: ""commit_capacity()"" pre-warms physical chunks before
+       capture; ""allow_capture_expansion = false"" enforces ""PreCommitOnly"" (0 driver API calls
+       mid-capture), while ""true"" permits on-demand VMM mapping strictly within ""va_range"".
+    4. **Non-Nominal Alias (0 extra types)**: ""pub type CaptureSessionId = u64;""
+  end note
+}
+
+' External Cross-Module Contracts
+class "055::registry::capabilities (L0 HAL)\nVmmCapability | VmmVaRange (32B) | VmmPhysHandle (40B)\nGraphCaptureCapability | GraphCaptureMode (1B)\nGraphCaptureGuard<'dev> (Outer Drop #2)\nGraphPoolGuard<'cap> (Inner Drop #1) | GraphExecInstance" as EXT_055 <<external, 055::hal>> #F8FAFC;line:64748B
+class "081/082::memory Contracts (P4-R3 / P4-R4 / P4-R6)\n081::BufferTable (single SSOT StreamRouteOverride 48B + 0-lock fast bypass)\n081::PoolKind::{RegularDiscrete, GraphPrivate { pool_id }} | BufferTableError\n082::DiscreteSlabVmmPool (VA ranges passed to disjoint_against)" as EXT_081 <<external, 081/082::memory>> #F8FAFC;line:64748B
+class "042/051/052::synop-hal Base Contracts\nDeviceHandle (8B) | StreamKey (24B ABA-safe) | HalEventToken (24B)\nExecutionStream | HalError | 042::pal::ForkEpochStamp" as EXT_HAL <<external, 042/051/052>> #F8FAFC;line:64748B
+
+' Internal Relationships
+GraphPrivatePoolManager o-- GraphPrivatePool : "pools map\nby GraphPoolId"
+GraphPrivatePoolManager ..> GraphPoolCaptureSession : "prepare_session /\ncapture_scoped"
+GraphPrivatePoolManager ..> GraphPoolError : "Err"
+
+GraphPrivatePool *-- PoolCheckpointState : "live state\n(single Mutex)"
+GraphPrivatePool *-- GraphPoolAllocation : "alloc ledger\n(40B Copy)"
+GraphPrivatePool *-- GraphPoolId : "pool_id (8B)"
+GraphPrivatePool ..> GraphPoolStats : "stats() (64B)"
+
+GraphPoolCaptureSession *-- PoolCheckpointState : "entry ckpt\n(node = 0)"
+GraphPoolCaptureSession o-- GraphPoolAllocation : "caller_output_slots"
+GraphPoolCaptureSession *-- GraphPoolId : "pool_id"
+GraphPoolAllocation *-- GraphPoolId : "pool_id [0..8]"
+GraphPoolError ..> GraphPoolId : "NotFound / InUse"
+GraphPoolCaptureSession .. N_LIFO
+
+' External Relationships
+GraphPrivatePoolManager --> EXT_081 : "Arc<BufferTable> (P4-R6)\nset/clear StreamRouteOverride(48B)"
+GraphPrivatePoolManager ..> EXT_055 : "arm_pool_guard ->\nGraphPoolGuard<'cap> closures"
+GraphPrivatePool ..> EXT_055 : "Arc<dyn VmmCapability>\nVmmVaRange + VmmPhysHandle"
+GraphPrivatePool ..> EXT_081 : "disjoint_against\n082::DiscreteSlabVmmPool VAs"
+GraphPoolCaptureSession ..> EXT_HAL : "StreamKey (24B) &\nForkEpochStamp"
+GraphPoolError ..> EXT_HAL : "Into HalError"
+
+' Balanced 3-Row Grid Layout Hints
+GraphPrivatePoolManager -[hidden]right-> GraphPrivatePool
+
+GraphPrivatePoolManager -[hidden]down-> GraphPoolCaptureSession
+GraphPoolCaptureSession -[hidden]right-> PoolCheckpointState
+PoolCheckpointState -[hidden]right-> GraphPoolAllocation
+
+GraphPoolCaptureSession -[hidden]down-> GraphPoolId
+GraphPoolId -[hidden]right-> GraphPoolStats
+GraphPoolStats -[hidden]right-> GraphPoolError
+GraphPoolError -[hidden]right-> N_LIFO
+
+GraphPoolId -[hidden]down-> EXT_081
+GraphPoolStats -[hidden]down-> EXT_055
+GraphPoolError -[hidden]down-> EXT_HAL
+EXT_081 -[hidden]right-> EXT_055
+EXT_055 -[hidden]right-> EXT_HAL
+
+legend bottom
+  **Class 084 Invariants (crates/synop-compute/src/memory/graph_pool.rs — 8 Concrete Types · Reconciled SSOT P4-R3 / P4-R4 / P4-R6 / D4 / D6)**
+  • **Single Route SSOT (P4-R6 / D4)**: GraphPrivatePoolManager holds Arc<081::BufferTable> (acyclic 086 -> 081 -> 084) and installs/clears 081::StreamRouteOverride(48B) inside 055::GraphPoolGuard<'cap> on_commit / on_rollback closures — zero duplicated active_routes map and exact 24B StreamKey(dev, id, gen) ABA protection.
+  • **Zero-Overlap VA Isolation & Exact Layouts**: GraphPrivatePool enforces VmmVaRange::overlaps == false against 082::DiscreteSlabVmmPool (081::PoolKind::RegularDiscrete); GraphPoolAllocation(40B) and GraphPoolStats(64B) are compile-time repr(C) 0-pad verified.
+  • **Zero-Clone Replay & Pre-Warm Policy (D6)**: GraphPoolCaptureSession pins caller_output_slots for ZeroCloneCallerOutputReplay; commit_capacity() pre-warms physical VMM chunks while allow_capture_expansion selects strict PreCommitOnly vs on-demand mapping inside va_range.
+endlegend
+
+@enduml

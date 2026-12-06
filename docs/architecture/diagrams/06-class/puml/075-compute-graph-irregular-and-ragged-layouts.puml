@@ -1,0 +1,262 @@
+@startuml SynOP_Class_075_Compute_Graph_Irregular_And_Ragged_Layouts
+title SynOP Class 075 — crates/synop-compute/src/graph/sparse_layout.rs (Dual CSR/CSC, Power-Law Buckets, BCSR, 3D Voxel Hash, Ragged & Halo)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/sparse_layout.rs (10 Concrete Types · 7 Fixed repr(C) Layouts · P4-R10 081::BufferId · P4-R11 EventStreamAer)" #EEF2FF;line:4F46E5 {
+
+  enum SparseLayoutDescriptor <<rust, enum, Clone, Eq, Send + Sync, 88B Niche, 8 Variants, P4-R11>> #F5F3FF;line:7C3AED {
+    {field} Csr { view: Box<CsrCscDualView>, buckets: Option<Box<DegreeBucketPartition>>, halo: Option<Box<HaloExchangeIndex>> }
+    {field} Csc { view: Box<CsrCscDualView>, buckets: Option<Box<DegreeBucketPartition>> }
+    {field} DualCsrCsc { view: Box<CsrCscDualView>, buckets: Option<Box<DegreeBucketPartition>>, halo: Option<Box<HaloExchangeIndex>> }
+    {field} Coo { row_idx: IrregularBufferRef, col_idx: IrregularBufferRef, nnz: u64, num_rows: u32, num_cols: u32, is_coalesced: bool }
+    {field} BlockBcsr(Box<BlockSparseMaskBcsr>)
+    {field} SparseVoxel3D(Box<SparseVoxelHashTable>)
+    {field} RaggedJagged(Box<RaggedLayoutMeta>)
+    {field} EventStreamAer { packets: IrregularBufferRef, packet_count: u64, num_neurons: u32, num_timesteps: u32 }
+    --
+    +format_kind(&self): Option<SparseFormatKind>
+    +supports_atomic_free_bwd(&self): bool
+    +degree_buckets(&self): Option<&#38;DegreeBucketPartition>
+    +halo_index(&self): Option<&#38;HaloExchangeIndex>
+    +as_dual_csr_csc(&self): Option<&#38;CsrCscDualView>
+    +as_bcsr(&self): Option<&#38;BlockSparseMaskBcsr>
+    +as_voxel_hash(&self): Option<&#38;SparseVoxelHashTable>
+    +as_ragged(&self): Option<&#38;RaggedLayoutMeta>
+    +is_fully_materialized(&self): bool
+  }
+
+  class SparseLayoutValidator <<rust, struct, ZST 0B, Copy, Launch Pre-Validation Gate>> #CCFBF1;line:0D9488 {
+    .. Zero-Sized Stateless Validator (0B) ..
+    --
+    +{static} validate_descriptor(desc: &SparseLayoutDescriptor): Result<(), SparseLayoutError>
+    +{static} validate_dual_csr_csc(view: &CsrCscDualView,\n    attrs: Option<&#38;SpMmAttrs>): Result<(), SparseLayoutError>
+    +{static} validate_degree_buckets(buckets: &DegreeBucketPartition,\n    csr: &CsrCscDualView): Result<(), SparseLayoutError>
+    +{static} validate_bcsr(mask: &BlockSparseMaskBcsr): Result<(), SparseLayoutError>
+    +{static} validate_voxel_hash(vox: &SparseVoxelHashTable,\n    attrs: Option<&#38;ImplicitSparseConvAttrs>): Result<(), SparseLayoutError>
+    +{static} validate_ragged_meta(meta: &RaggedLayoutMeta): Result<(), SparseLayoutError>
+    +{static} validate_ragged_offsets_host_i32(offsets: &[i32],\n    meta: &RaggedLayoutMeta): Result<(), SparseLayoutError>
+    +{static} validate_ragged_offsets_host_i64(offsets: &[i64],\n    meta: &RaggedLayoutMeta): Result<(), SparseLayoutError>
+    +{static} validate_halo_index(halo: &HaloExchangeIndex,\n    csr: Option<&#38;CsrCscDualView>): Result<(), SparseLayoutError>
+  }
+
+  enum SparseLayoutError <<rust, error, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} Schema(OpSchemaError)
+    {field} InvalidIndexDType { field: &'static str, actual: ScalarDType }
+    {field} BufferLengthMismatch { field: &'static str, expected: u64, actual: u64 }
+    {field} MissingDualCscForDeterministicBackward
+    {field} InvalidDegreeThresholds { tail: u32, hub: u32 }
+    {field} DegreePartitionCountMismatch { expected_rows: u32, actual_sum: u64 }
+    {field} TopologyFingerprintMismatch { expected: u64, actual: u64 }
+    {field} InvalidBcsrBlockSize { block_m: u16, block_n: u16 }
+    {field} BcsrBlockCountOverflow { partial: u32, full: u32, grid_total: u64 }
+    {field} InvalidVoxelHashCapacity { active: u32, capacity: u32 }
+    {field} SubmanifoldConvInvariantViolation { reason: &'static str }
+    {field} NonMonotonicRaggedOffset { index: usize, prev: i64, curr: i64 }
+    {field} RaggedOffsetStartNonZero(i64)
+    {field} RaggedTotalTokensMismatch { expected: u64, actual: u64 }
+    {field} RaggedEmptyBagForbidden { bag_index: usize }
+    {field} RaggedMaxSeqlenExceeded { bag_index: usize, actual: u64, max_seqlen: u32 }
+    {field} RaggedGroupAlignmentViolation { group_index: usize, offset: i64, required_multiple: u16 }
+    {field} InvalidHaloPartition { rank: u32, world_size: u32 }
+    {field} ByteSizeOverflow { elem_count: u64, elem_bytes: usize }
+  }
+
+  class CsrCscDualView <<rust, value, repr(C), EXACT 192B (3x64B CL), align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +{static} FLAG_HAS_CSR (1<<0) | HAS_CSC (1<<1) | HAS_EDGE_PERM (1<<2)
+    +{static} FLAG_SYMMETRIC (1<<3) | SORTED_INDICES (1<<4) | ATOMIC_FREE_BWD (1<<5)
+    +csr_row_ptr: IrregularBufferRef  [@0..32]
+    +csr_col_idx: IrregularBufferRef  [@32..64]
+    +csc_col_ptr: IrregularBufferRef  [@64..96]
+    +csc_row_idx: IrregularBufferRef  [@96..128]
+    +csc_edge_perm: IrregularBufferRef  [@128..160]
+    +nnz: u64 [@160..168] | topology_fingerprint: u64 [@168..176]
+    +num_dst_rows: u32 [@176..180] | num_src_cols: u32 [@180..184]
+    +flags: u32 [@184..188] | -_pad: u32 [@188..192]
+    --
+    +{static} csr_only(dst, src, nnz, row_ptr, col_idx, fp): Result<Self, SparseLayoutError>
+    +{static} dual(dst, src, nnz, csr, csc, perm, fp): Result<Self, SparseLayoutError>
+    +has_deterministic_bwd_csc(&self): bool
+    +transpose_view(&self): Result<Self, SparseLayoutError>  [O(1) 0-copy]
+    +avg_degree(&self): f64
+  }
+
+  class DegreeBucketPartition <<rust, value, repr(C), EXACT 128B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +tail_vertices: IrregularBufferRef  [@0..32, deg < 32]
+    +medium_vertices: IrregularBufferRef  [@32..64, 32..1024]
+    +hub_vertices: IrregularBufferRef  [@64..96, deg >= 1024]
+    +tail_threshold: u32 [@96..100, def 32]
+    +hub_threshold: u32 [@100..104, def 1024]
+    +tail_count: u32 [@104..108] | medium_count: u32 [@108..112]
+    +hub_count: u32 [@112..116] | max_observed_degree: u32 [@116..120]
+    +topology_fingerprint: u64  [@120..128]
+    --
+    +{static} default_thresholds(): (u32, u32)
+    +select_dispatch_hint(&self, deg: u32): DegreeDispatchHint
+    +total_vertices(&self): u64
+    +has_power_law_hubs(&self): bool
+  }
+
+  class BlockSparseMaskBcsr <<rust, value, repr(C), EXACT 128B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +{static} FLAG_DETERMINISTIC_DQ_ROW_MAJOR (1<<0) | PAGED_KV_COMPAT (1<<1)
+    +{static} FLAG_HAS_FULL_BLOCKS (1<<2) | BROADCAST_HEADS (1<<3)
+    +kv_num_blocks: IrregularBufferRef  [@0..32]
+    +kv_indices: IrregularBufferRef  [@32..64]
+    +full_kv_indices: IrregularBufferRef  [@64..96]
+    +num_q_blocks: u32 [@96..100] | num_kv_blocks: u32 [@100..104]
+    +block_m: u16 [@104..106] | block_n: u16 [@106..108]
+    +total_partial_blocks: u32 [@108..112] | total_full_blocks: u32 [@112..116]
+    +batch_heads: u32 [@116..120] | flags: u32 [@120..124]
+    -_pad: u32  [@124..128]
+    --
+    +total_grid_blocks(&self): u64
+    +sparsity_ratio(&self): f32
+    +is_deterministic_dq(&self): bool
+    +has_full_dense_blocks(&self): bool
+  }
+
+  class SparseVoxelHashTable <<rust, value, repr(C), EXACT 160B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +active_coords_i32: IrregularBufferRef  [@0..32, N_active x 4]
+    +hash_keys_u64: IrregularBufferRef  [@32..64]
+    +hash_vals_i32: IrregularBufferRef  [@64..96]
+    +rulebook_pairs: IrregularBufferRef  [@96..128]
+    +spatial_bounds: [u32; 3] [@128..140] | batch_size: u32 [@140..144]
+    +active_voxel_count: u32 [@144..148] | hash_capacity: u32 [@148..152]
+    +kernel_volume: u16 [@152..154] | stride_tag: u8 [@154..155]
+    +submanifold: bool [@155..156] | rulebook_id: u32 [@156..160]
+    --
+    +occupancy_ratio(&self): f64
+    +is_compatible_with_attrs(&self, attrs: &ImplicitSparseConvAttrs): Result<(), SparseLayoutError>
+    +can_reuse_rulebook(&self, rulebook_id: u32, stride_tag: u8): bool
+  }
+
+  class RaggedLayoutMeta <<rust, value, repr(C), EXACT 96B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +{static} FLAG_OFFSETS_VALIDATED (1<<0) | VARLEN_SDPA (1<<1)
+    +{static} FLAG_MOE_EXPERT_GROUPS (1<<2) | MULTI_HOT_EMBED (1<<3) | PAGED_KV_BACKED (1<<4)
+    +offsets: IrregularBufferRef  [@0..32]
+    +indices_or_lengths: IrregularBufferRef  [@32..64]
+    +contract: RaggedOffsetsContract  [@64..72, 027 8B]
+    +num_sequences: u32 [@72..76] | max_seqlen: u32 [@76..80]
+    +min_seqlen: u32 [@80..84] | group_align_multiple: u16 [@84..86, 16=MoE Q3]
+    +flags: u16 [@86..88] | total_tokens: u64 [@88..96]
+    --
+    +{static} for_varlen_sdpa(off, seqs, tokens, min, max): Result<Self, SparseLayoutError>
+    +{static} for_moe_grouped_mm(off, experts, tokens, max_g): Result<Self, SparseLayoutError>
+    +{static} for_ragged_embedding(off, idx, bags, max_b, contract): Result<Self, SparseLayoutError>
+    +requires_16_alignment(&self): bool
+  }
+
+  class HaloExchangeIndex <<rust, value, repr(C), EXACT 128B, align(8), 0-Pad, Copy, INV-5>> #DBEAFE;line:2563EB {
+    +{static} TRANSPORT_NVLINK_P2P = 0 | RDMA_DIRECT = 1 | UVA_PINNED = 2
+    +send_local_vids: IrregularBufferRef  [@0..32]
+    +recv_halo_vids: IrregularBufferRef  [@32..64]
+    +peer_send_offsets: IrregularBufferRef  [@64..96]
+    +local_core_vertices: u32 [@96..100] | halo_ghost_vertices: u32 [@100..104]
+    +partition_rank: u32 [@104..108] | world_size: u32 [@108..112]
+    +mesh_axis_mask: u16 [@112..114] | transport_hint: u8 [@114..115]
+    +has_reverse_bwd_map: bool [@115..116] | total_send_count: u32 [@116..120]
+    +topology_fingerprint: u64  [@120..128]
+    --
+    +total_subgraph_vertices(&self): u64
+    +is_local_core(&self, vid: u32): bool
+    +is_halo_ghost(&self, vid: u32): bool
+  }
+
+  class IrregularBufferRef <<rust, value, repr(C), EXACT 32B, align(8), 0-Pad, Copy, Hash>> #E0E7FF;line:4F46E5 {
+    +{static} FLAG_DEVICE_RESIDENT (1<<0) | IMMUTABLE_TOPOLOGY (1<<1)
+    +{static} FLAG_HOST_VALIDATED (1<<2) | SORTED (1<<3) | DEDUPED (1<<4)
+    +buffer_id: Option<BufferId>  [@0..8, 081 NonZeroU64]
+    +byte_offset: u64  [@8..16]
+    +elem_count: u64  [@16..24]
+    +lazy_edge: GraphEdgeId  [@24..28, 073]
+    +index_dtype: ScalarDType  [@28..29]
+    +alignment_pow2: u8 [@29..30] | flags: u16 [@30..32]
+    --
+    +{static} empty(dtype: ScalarDType): Self
+    +{static} materialized(buf: BufferId, off: u64, n: u64, dt: ScalarDType): Result<Self, SparseLayoutError>
+    +{static} lazy(edge: GraphEdgeId, n: u64, dt: ScalarDType): Self
+    +is_materialized(&self): bool | is_empty(&self): bool
+    +byte_len(&self): Result<u64, SparseLayoutError>
+    +is_16b_aligned(&self): bool
+  }
+}
+
+class "073 DAG & 081 Memory Table (P4-R1 / P4-R10)\n073::GraphEdgeId (4B, lazy_edge)\n081::BufferId(NonZeroU64) (8B, Option==8B)" as EXT_073_081 <<external, 073 / 081>> #F8FAFC;line:64748B
+class "Part 1 DType & OpSchema Sparse/Ragged (001 / 010 / 020 / 027)\n001::ScalarDType | 010::OpSchemaError | 027::RaggedOffsetsContract (8B)\n020::{SparseFormatKind, DegreeDispatchHint, SpMmAttrs, SddmmAttrs, ImplicitSparseConvAttrs}" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "064 HAL OOT Neuromorphic AER (P4-R11)\n064::NeuromorphicEventPacket (16B repr(C))\nBijection with EventStreamAer variant" as EXT_064 <<external, 064::hal::oot>> #F8FAFC;line:64748B
+
+' Internal Relationships (Descriptor left, Validator center, Error right — zero arching over border)
+SparseLayoutDescriptor <.right. SparseLayoutValidator : "validate_descriptor()"
+SparseLayoutValidator .right.> SparseLayoutError : "Result<_, SparseLayoutError>"
+
+SparseLayoutDescriptor *-- CsrCscDualView : "Csr / Csc / DualCsrCsc"
+SparseLayoutDescriptor *-- DegreeBucketPartition : "buckets"
+SparseLayoutDescriptor *-- BlockSparseMaskBcsr : "BlockBcsr"
+SparseLayoutDescriptor *-- SparseVoxelHashTable : "SparseVoxel3D"
+SparseLayoutDescriptor *-- RaggedLayoutMeta : "RaggedJagged"
+SparseLayoutDescriptor *-- HaloExchangeIndex : "halo"
+
+CsrCscDualView *-- IrregularBufferRef : "5x refs [@0..160]"
+DegreeBucketPartition *-- IrregularBufferRef : "3x buckets [@0..96]"
+BlockSparseMaskBcsr *-- IrregularBufferRef : "3x BCSR [@0..96]"
+SparseVoxelHashTable *-- IrregularBufferRef : "4x hash/rulebook [@0..128]"
+RaggedLayoutMeta *-right- IrregularBufferRef : "offsets / idx [@0..64]"
+HaloExchangeIndex *-left- IrregularBufferRef : "send / recv / peer [@0..96]"
+
+' External Relationships (all downward to bottom tier)
+IrregularBufferRef ..> EXT_073_081 : "BufferId [@0..8] (P4-R10)\nGraphEdgeId [@24..28]"
+IrregularBufferRef ..> EXT_SCHEMA : "ScalarDType [@28..29]"
+RaggedLayoutMeta *-- EXT_SCHEMA : "RaggedOffsetsContract [@64..72]"
+DegreeBucketPartition ..> EXT_SCHEMA : "DegreeDispatchHint (020)"
+SparseVoxelHashTable ..> EXT_SCHEMA : "ImplicitSparseConvAttrs"
+SparseLayoutDescriptor ..> EXT_064 : "EventStreamAer <->\nNeuromorphicEventPacket (P4-R11)"
+
+' Balanced 3-Row Grid Layout Hints
+SparseLayoutDescriptor -[hidden]right-> SparseLayoutValidator
+SparseLayoutValidator -[hidden]right-> SparseLayoutError
+
+SparseLayoutDescriptor -[hidden]down-> CsrCscDualView
+SparseLayoutDescriptor -[hidden]down-> DegreeBucketPartition
+SparseLayoutValidator -[hidden]down-> BlockSparseMaskBcsr
+SparseLayoutError -[hidden]down-> SparseVoxelHashTable
+CsrCscDualView -[hidden]right-> DegreeBucketPartition
+DegreeBucketPartition -[hidden]right-> BlockSparseMaskBcsr
+BlockSparseMaskBcsr -[hidden]right-> SparseVoxelHashTable
+
+CsrCscDualView -[hidden]down-> RaggedLayoutMeta
+DegreeBucketPartition -[hidden]down-> IrregularBufferRef
+BlockSparseMaskBcsr -[hidden]down-> IrregularBufferRef
+SparseVoxelHashTable -[hidden]down-> HaloExchangeIndex
+RaggedLayoutMeta -[hidden]right-> IrregularBufferRef
+IrregularBufferRef -[hidden]right-> HaloExchangeIndex
+
+RaggedLayoutMeta -[hidden]down-> EXT_073_081
+IrregularBufferRef -[hidden]down-> EXT_SCHEMA
+HaloExchangeIndex -[hidden]down-> EXT_064
+EXT_073_081 -[hidden]right-> EXT_SCHEMA
+EXT_SCHEMA -[hidden]right-> EXT_064
+
+legend bottom
+  **Class 075 Invariants (crates/synop-compute/src/graph/sparse_layout.rs — 10 Concrete Types · SSOT P4-R10 / P4-R11 · ADR-018/019)**
+  • **Deterministic Dual CSR+CSC & Power-Law Buckets (ADR-018)**: CsrCscDualView(192B, 3x64B CL) pairs forward CSR + immutable CSC + optional csc_edge_perm
+    (0B metadata copy) for atomic-free bitwise-deterministic gSpMM backward (020::SpMmAttrs); DegreeBucketPartition(128B) routes Tail<32 (ThreadPerRow),
+    Medium 32..1024 (WarpPerRow), Hub>=1024 (MergePathSplitK) bound via topology_fingerprint.
+  • **FlexAttention BCSR, 3D Submanifold Rulebook & Q3 MoE Ragged Guard (ADR-018/019)**: BlockSparseMaskBcsr(128B) separates full vs partial blocks with
+    deterministic row-major dQ; SparseVoxelHashTable(160B) enforces power-of-two >= 2x active hash + reusable rulebook (0B dense 3D tensor);
+    RaggedLayoutMeta(96B) + SparseLayoutValidator(ZST) enforce 027::RaggedOffsetsContract + Q3 MoE offset[e] % 16 == 0 prior to launch.
+  • **INV-5 Strict Boundary & P4-R11 AER Bijection**: HaloExchangeIndex(128B) holds pure partition geometry & RDMA/NVLink scatter-gather indices (0% METIS
+    in L1); SparseLayoutDescriptor keeps EventStreamAer as 8th variant for lossless 1:1 bijection with 020::SparseFormatKind and 064::NeuromorphicEventPacket.
+endlegend
+
+@enduml

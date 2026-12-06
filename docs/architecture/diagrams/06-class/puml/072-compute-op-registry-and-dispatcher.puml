@@ -1,0 +1,228 @@
+@startuml SynOP_Class_072_Compute_Op_Registry_And_Dispatcher
+title SynOP Class 072 — crates/synop-compute/src/op_registry.rs (2-Tier Wait-Free Op Registry, RCU OOT Plugins & KernelDispatcher)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/op_registry.rs (9 Concrete Types · Zero .init_array · ArcSwap RCU · P4-R11 ExplicitAbsPathOnly)" #EEF2FF;line:4F46E5 {
+
+  class RuntimeInitStamp <<rust, value, repr(C), EXACT 32B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +init_timestamp_ns: u64  [@0..8]
+    +init_elapsed_ns: u64  [@8..16]
+    +fork_epoch: pal::ForkEpochStamp  [@16..24]
+    +schema_abi_version: u32  [@24..28]
+    +enabled_core_ops: u16  [@28..30]
+    +pruned_core_ops: u16  [@30..32]
+    --
+    +{static} is_initialized(): bool
+    +{static} current(): Option<Self>
+    +verify_fork_epoch(&self): Result<(), OpRegistryError>
+    +core_table_view(&self): CoreOpTableView
+    .. Free Entry Point (OnceLock, Zero ctor) ..
+    +synop_runtime_init(env: Option<&#38;pal::PalEnvReader>):\n    Result<Self, OpRegistryError>
+  }
+
+  class KernelDispatcher <<rust, struct, Send + Sync, 2-Tier O(1) + Cold RCU>> #E0E7FF;line:4F46E5 {
+    -core_table: CoreOpTableView  [48B .rodata, Tier-1 O(1)]
+    -ext_rcu: ArcSwap<ExtOpRegistry>  [Tier-2 wait-free Acquire]
+    -cold_writer: Mutex<u32>  [next_oot_opcode >= 0x8000]
+    -init_stamp: RuntimeInitStamp  [32B]
+    --
+    +{static} global(): Result<Arc<Self>, OpRegistryError>
+    +{static} new_isolated(): Self  [unit-test isolated]
+    +snapshot(&self): OpRegistrySnapshot  [wait-free]
+    +lookup_core(&self, op: OpCode): Result<&#38;'static OpDescriptor, OpRegistryError>
+    +resolve_tier(&self, key: KernelDispatchKey, dev: &dyn HardwareDevice,\n    ctx: &ExecutionContext): Result<(DispatchTier, Option<Arc<KernelImplEntry>>), OpRegistryError>
+    +load_oot_plugin_explicit(&self, abs_path: &Path): Result<Vec<OpCode>, OpRegistryError>
+    +register_oot_entry(&self, entry: OotOpPluginEntry,\n    kernels: Vec<KernelImplEntry>): Result<OpCode, OpRegistryError>
+    +unregister_oot_op(&self, opcode: OpCode): Result<(), OpRegistryError>
+    +init_stamp(&self): RuntimeInitStamp
+  }
+
+  class OpRegistrySnapshot <<rust, struct, Clone, Wait-Free Core + RCU Snapshot>> #E0E7FF;line:4F46E5 {
+    +core: CoreOpTableView  [48B .rodata]
+    -ext: Arc<ExtOpRegistry>
+    +ext_generation: u64
+    --
+    +lookup_core(&self, op: OpCode): Result<&#38;'static OpDescriptor, OpRegistryError>
+    +lookup_oot(&self, op: OpCode): Option<&#38;Arc<OotOpPluginEntry>>
+    +lookup_flags(&self, op: OpCode): Result<OpFlags, OpRegistryError>
+    +lookup_numeric_policy(&self, op: OpCode): Result<FiveAxisNumericPolicy, OpRegistryError>
+    +lookup_layout_contract(&self, op: OpCode): Result<LayoutContract, OpRegistryError>
+    +lookup_adjoint_policy(&self, op: OpCode): Result<AdjointPolicy, OpRegistryError>
+    +resolve_by_name(&self, qualified_name: &str): Option<OpCode>
+    +infer_meta(&self, op: OpCode, ctx: &mut MetaInferenceContext<'_>): Result<(), OpRegistryError>
+    +lookup_kernel(&self, key: KernelDispatchKey): Option<&#38;Arc<KernelImplEntry>>
+  }
+
+  class ExtOpRegistry <<rust, struct, Send + Sync, Immutable ArcSwap Snapshot>> #E0E7FF;line:4F46E5 {
+    -generation: u64  [0 at boot, +1 per cold publish]
+    -entries_by_opcode: HashMap<OpCode, Arc<OotOpPluginEntry>>
+    -opcode_by_name: HashMap<Box<str>, OpCode>
+    -kernels: HashMap<KernelDispatchKey, Arc<KernelImplEntry>>
+    --
+    +{static} empty(): Self
+    +generation(&self): u64
+    +len(&self): usize | is_empty(&self): bool
+    +get_by_opcode(&self, op: OpCode): Option<&#38;Arc<OotOpPluginEntry>>
+    +get_by_name(&self, name: &str): Option<&#38;Arc<OotOpPluginEntry>>
+    +lookup_kernel(&self, key: KernelDispatchKey): Option<&#38;Arc<KernelImplEntry>>
+    ~with_inserted_op(&self, entry: Arc<OotOpPluginEntry>,\n    kernels: Vec<Arc<KernelImplEntry>>): Self
+    ~with_removed_op(&self, opcode: OpCode): Self
+  }
+
+  class KernelImplEntry <<rust, struct, Send + Sync, Dispatch Target>> #DBEAFE;line:2563EB {
+    +key: KernelDispatchKey  [20B]
+    +tier: DispatchTier  [1B]
+    +required_extensions: DeviceExtensionSet  [4B, 052]
+    +required_layout: LayoutContract  [8B, 012]
+    +min_arch_code: u32 | priority: u16
+    +supports_deterministic: bool | supports_graph_capture: bool
+    +symbol_name: Box<str>
+    -oot_plugin: Option<Arc<OotOpPluginEntry>>  [LAST: retains DSO]
+    --
+    +matches_device(&self, caps: &DeviceCapabilitiesSummary,\n    exts: DeviceExtensionSet, ctx: &ExecutionContext): Result<(), ServiceFallbackReason>
+    +tier(&self): DispatchTier
+    +oot_plugin(&self): Option<&#38;Arc<OotOpPluginEntry>>
+  }
+
+  class KernelDispatchKey <<rust, value, repr(C), EXACT 20B, align(4), 0-Pad, Copy, Hash>> #DBEAFE;line:2563EB {
+    +{static} FLAG_DETERMINISTIC: u32 = 1 << 0
+    +{static} FLAG_CHANNEL_LAST: u32 = 1 << 1
+    +{static} FLAG_SPARSE_CSC: u32 = 1 << 2
+    +{static} FLAG_RAGGED: u32 = 1 << 3
+    +{static} FLAG_BITPACKED1: u32 = 1 << 4
+    +opcode: OpCode  [@0..4]
+    +device_kind: DeviceKind  [@4..8]
+    +primary_format: StorageFormat  [@8..16, align 4]
+    +dispatch_flags: u32  [@16..20]
+    --
+    +{static} new(op: OpCode, kind: DeviceKind, fmt: StorageFormat, flags: u32): Self
+    +with_deterministic(self, det: bool): Self
+    +is_oot_route(self): bool
+  }
+
+  class OotOpPluginEntry <<rust, struct, Send + Sync, Drop, RFC 1857 _lib LAST>> #CCFBF1;line:0D9488 {
+    +{static} PLUGIN_ENTRY_SYMBOL: &'static CStr = c"synop_plugin_init"
+    +{static} EXPECTED_ABI_VERSION: u32 = (1 << 16) | 3
+    +opcode: OpCode  [is_oot() == true]
+    +namespace: Box<str> | qualified_name: Box<str>
+    +flags: OpFlags  [validated]
+    +layout: LayoutContract [8B] | adjoint: AdjointPolicy [8B]
+    +numeric_policy: FiveAxisNumericPolicy  [12B owned value]
+    +arity_in: u8 | arity_out: u8 | abi_version: u32
+    -infer_meta_cb: OotInferMetaCb  [extern "C" fn]
+    -dispatch_cb: OotDispatchCb  [extern "C" fn]
+    -plugin_ctx: *mut c_void | drop_ctx_cb: Option<OotDropCtxCb>
+    -_lib: Arc<pal::DynamicLib>  [STRICTLY LAST: RFC 1857]
+    --
+    +validate_spec(&self): Result<(), OpRegistryError>
+    +invoke_infer_meta(&self, ctx: &mut MetaInferenceContext<'_>): Result<(), OpRegistryError>
+    +invoke_dispatch(&self, args: *const c_void, exec: &ExecutionContext): Result<(), OpRegistryError>
+    +library_path(&self): &Path
+    +drop(&mut self)  [catch_unwind(drop_ctx_cb) before _lib]
+  }
+
+  enum DispatchTier <<rust, enum, repr(u8), 1B, Copy, Ord>> #F5F3FF;line:7C3AED {
+    HardwareServiceFastPath = 0
+    FusedGraphLowering = 1
+    OotPluginKernel = 2
+    CpuFallback = 3
+    --
+    +is_hardware_fast_path(self): bool
+    +requires_jit_lowering(self): bool
+    +is_oot(self): bool
+    +is_fallback(self): bool
+  }
+
+  enum OpRegistryError <<rust, error, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} RuntimeNotInitialized
+    {field} Schema(OpSchemaError)
+    {field} Hal(HalError)
+    {field} Loader(pal::LoaderError)
+    {field} Pal(pal::PalError)
+    {field} ReservedCoreNamespace { namespace: Box<str> }
+    {field} CoreOpcodeImmutable { opcode: OpCode }
+    {field} OpNameCollision { qualified_name: Box<str>, existing_opcode: OpCode }
+    {field} UnknownOotOpCode(OpCode)
+    {field} OotOpcodeSpaceExhausted
+    {field} PluginAbiMismatch { path: Box<str>, found_abi: u32, expected_abi: u32 }
+    {field} PluginInitFailed { path: Box<str>, status: i32 }
+    {field} HardPolicyViolation { opcode: OpCode, reason: ServiceFallbackReason }
+    {field} NoEligibleDispatchTarget { opcode: OpCode, device_kind: DeviceKind, format: StorageFormat }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+  }
+}
+
+class "PAL Loader & Process Guards (040 / 042)\n040::pal::DynamicLib::open_explicit (ExplicitAbsPathOnly, P4-R11)\n040::pal::LoaderError | 042::pal::{PalEnvReader, ForkEpochStamp, MonotonicClock, PalError}" as EXT_PAL <<external, synop-hal::pal>> #F8FAFC;line:64748B
+class "Part 1 OpSchema & DType (001 / 010-013)\n010::CoreOpTableView::pin_core_op_table() (48B .rodata)\nOpCode | OpDescriptor | OpFlags | OpSchemaError | 001::StorageFormat\n011::DeviceKind | 012::{LayoutContract, AdjointPolicy, MetaInferenceContext}\n013::{FiveAxisNumericPolicy(12B), ExecutionContext(32B), DeviceCapabilitiesSummary(88B)}" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "HAL Core & Service Fallback (051 / 052 / 056)\n051::HalError | 052::{HardwareDevice, DeviceExtensionSet(4B)}\n056::ServiceFallbackReason::allows_graceful_fallback() (Hard Policy Gate)" as EXT_HAL <<external, synop-hal>> #F8FAFC;line:64748B
+
+' Internal Relationships (consistent left-to-right & top-to-bottom DAG)
+RuntimeInitStamp -right-* KernelDispatcher : "init_stamp (32B)"
+KernelDispatcher .right.> OpRegistrySnapshot : "snapshot() wait-free"
+
+KernelDispatcher o-- ExtOpRegistry : "ext_rcu: ArcSwap"
+KernelDispatcher ..> KernelImplEntry : "resolve_tier()"
+OpRegistrySnapshot o-- ExtOpRegistry : "ext: Arc"
+OpRegistrySnapshot ..> KernelDispatchKey : "lookup_kernel()"
+
+ExtOpRegistry o-right- KernelImplEntry : "kernels map"
+ExtOpRegistry o-- OotOpPluginEntry : "entries_by_opcode"
+KernelImplEntry *-right- KernelDispatchKey : "key (20B)"
+KernelImplEntry *-- DispatchTier : "tier (1B)"
+KernelImplEntry o-- OotOpPluginEntry : "oot_plugin [LAST]"
+KernelDispatcher ..> OpRegistryError : "Result<_, OpRegistryError>"
+OotOpPluginEntry ..> OpRegistryError : "validate / invoke"
+
+' External Relationships (strictly downward to bottom tier)
+RuntimeInitStamp *-- EXT_PAL : "ForkEpochStamp\n[@16..24]"
+OotOpPluginEntry o-- EXT_PAL : "_lib: Arc<DynamicLib>\nopen_explicit (P4-R11)"
+OotOpPluginEntry ..> EXT_SCHEMA : "OpFlags | Layout/Adjoint\nFiveAxisNumericPolicy"
+KernelDispatchKey ..> EXT_SCHEMA : "OpCode | DeviceKind\nStorageFormat"
+KernelImplEntry ..> EXT_HAL : "DeviceExtensionSet\nServiceFallbackReason"
+OpRegistryError ..> EXT_HAL : "HalError |\nHardPolicyViolation"
+OpRegistryError ..> EXT_PAL : "LoaderError |\nPalError"
+
+' Balanced 3x3 Grid Layout Hints
+RuntimeInitStamp -[hidden]right-> KernelDispatcher
+KernelDispatcher -[hidden]right-> OpRegistrySnapshot
+
+RuntimeInitStamp -[hidden]down-> ExtOpRegistry
+KernelDispatcher -[hidden]down-> KernelImplEntry
+OpRegistrySnapshot -[hidden]down-> KernelDispatchKey
+
+ExtOpRegistry -[hidden]down-> OotOpPluginEntry
+KernelImplEntry -[hidden]down-> DispatchTier
+KernelDispatchKey -[hidden]down-> OpRegistryError
+
+OotOpPluginEntry -[hidden]down-> EXT_PAL
+DispatchTier -[hidden]down-> EXT_SCHEMA
+OpRegistryError -[hidden]down-> EXT_HAL
+EXT_PAL -[hidden]right-> EXT_SCHEMA
+EXT_SCHEMA -[hidden]right-> EXT_HAL
+
+legend bottom
+  **Class 072 Invariants (crates/synop-compute/src/op_registry.rs — 9 Concrete Types · SSOT P4-R11 · GATE-02/03)**
+  • **Zero .init_array / Zero ctor (GATE-03)**: Explicit synop_runtime_init() initializes OnceLock<RuntimeInitStamp> + OnceLock<Arc<KernelDispatcher>>
+    and calls 010::CoreOpTableView::pin_core_op_table() (inline(never) + black_box, survives ThinLTO gc-sections, 0B heap for .rodata CORE_OP_TABLE).
+  • **Wait-Free 2-Tier Hot Dispatch & Core Namespace Immutability**: Tier-1 core opcodes (0x0001..=0x7FFF) index .rodata CoreOpTableView (0 locks, 0 atomics);
+    Tier-2 OOT opcodes (0x8000+) load ArcSwap<ExtOpRegistry> (Acquire). Cold registration under Mutex<u32> rejects reserved namespaces ("core"/"synop"),
+    opcode <= 0x7FFF, or name collisions (OpNameCollision) strictly before RCU publish.
+  • **P4-R11 ExplicitAbsPathOnly & RFC 1857 Zero-UAF Unload**: load_oot_plugin_explicit uses 040::pal::DynamicLib::open_explicit (no PATH/CWD search);
+    OotOpPluginEntry places _lib: Arc<pal::DynamicLib> STRICTLY LAST so Drop runs drop_ctx_cb(plugin_ctx) under catch_unwind before dlclose/FreeLibrary.
+  • **Hard Policy Enforcement (056)**: ServiceFallbackReason variants with allows_graceful_fallback() == false (UnsupportedScalingOrAlignment,
+    Fp32CoordPrecisionRequired) always raise HardPolicyViolation and never silently downgrade to CPU/FP32.
+endlegend
+
+@enduml

@@ -1,0 +1,261 @@
+@startuml SynOP_Class_081_Compute_Memory_Buffer_Ownership_And_AutoStream
+title SynOP Class 081 — crates/synop-compute/src/memory/buffer_table.rs (Buffer Ownership, 128B Lock-Free AutoStream & Single Route Table)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/memory/buffer_table.rs (11 Concrete Types · 086 Leaf Imports · Single Capture Route SSOT)" #EEF2FF;line:4F46E5 {
+
+  class BufferId <<rust, value, repr(transparent), Copy, EXACT 8B, Opt=8B>> #DBEAFE;line:2563EB {
+    +0: NonZeroU64  [size == 8B, Option<Self> == 8B]
+    --
+    +{static} new(raw: u64): Option<Self>
+    +{static} from_nonzero(v: NonZeroU64): Self
+    +{static} next_monotonic(counter: &AtomicU64): Self
+    +{static} new_csprng(): Result<Self, BufferTableError>  [042::pal::Csprng]
+    +raw(self): u64
+    +shard_index(self, shard_mask: usize): usize
+  }
+
+  class BufferTable <<rust, struct, Send + Sync, Sharded Registry + Single Route Table>> #E0E7FF;line:4F46E5 {
+    -shards: Box<[pal::CacheLinePadded<RwLock<HashMap<BufferId, Weak<BufferRecord>>>>]>
+    -shard_mask: usize  [default 64 pow2 shards]
+    -next_id: pal::CacheLinePadded<AtomicU64>
+    -deferred_dispatcher: Arc<DeferredFreeDispatcher>  [086 SSOT (P4-R5 / D4)]
+    -stream_routes: RwLock<HashMap<StreamKey, StreamRouteOverride>>  [single SSOT w/ 084]
+    -active_route_count: AtomicU32  [0-lock fast bypass when == 0 (P4-R6)]
+    -allocated_bytes / active_bytes: pal::CacheLinePadded<AtomicU64>
+    -fork_epoch: pal::ForkEpochStamp  [042 8B]
+    --
+    +{static} new(num_shards: usize, dispatcher: Arc<DeferredFreeDispatcher>): Result<Arc<Self>, BufferTableError>
+    +register(&self, rec: BufferRecord): Result<BufferHandle, BufferTableError>
+    +register_external(&self, dev, va, len, role, tag, bridge): Result<BufferHandle, BufferTableError>
+    +lookup(&self, id: BufferId): Option<Arc<BufferRecord>>
+    +unregister(&self, id: BufferId)
+    +enqueue_deferred_release(&self, rec: BufferRecord, uses: &[(StreamKey, u64)])
+    +set_stream_route(&self, route: StreamRouteOverride): Result<(), BufferTableError>
+    +clear_stream_route(&self, stream: StreamKey, session_id: u64): Result<(), BufferTableError>
+    +resolve_pool_for_stream(&self, stream: StreamKey): Option<StreamRouteOverride>
+    +dispatcher(&self): &Arc<DeferredFreeDispatcher>
+    +allocated_bytes(&self) / active_bytes(&self) / limbo_bytes(&self): u64
+  }
+
+  class BufferRecord <<rust, struct, Send + Sync, Central Metadata Behind Arc>> #E0E7FF;line:4F46E5 {
+    +id: BufferId  [8B NonZeroU64]
+    +generation: u32  [ABA gen for L3b AllocTagRecord]
+    +device: DeviceHandle  [051 8B]
+    +raw_va: u64 | byte_len: usize | align_bytes: usize
+    +ownership: BufferOwnershipKind  [1B]
+    +pool_kind: PoolKind  [16B 7-variant]
+    +buffer_role: BufferRole  [086 CA-03 9-variant 1B (P4-R2 / D1)]
+    +alloc_tag: AllocTagId  [086 8B L3b attribution (P4-R10)]
+    +owner_stream: StreamKey  [051 24B ABA-safe]
+    +stream_tracker: AutoStreamUseTracker  [128B inline 4-slot]
+    +residency_flags: AtomicU8  [DEV | UMA | RDMA_MR | DEFERRED]
+    +allocated_at_ns: u64  [042::MonotonicClock]
+    +fork_epoch: pal::ForkEpochStamp  [8B]
+    -backing_buf: Option<Box<dyn DeviceBuffer>>
+    -external_bridge: Option<ExternalBufferBridge>
+    -release_hook: Option<Box<dyn FnOnce(BufferId, DeviceHandle, u64, usize) + Send + Sync>>
+    --
+    +trace_pool_tag(&self): u8  [0..=6 or 7=ExternalBorrowed]
+    +as_device_buffer(&self): Option<&#38;dyn DeviceBuffer>
+  }
+
+  class BufferHandle <<rust, struct, RAII, Clone (O(1) cow_clone), Send + Sync>> #E0E7FF;line:4F46E5 {
+    -record: Option<Arc<BufferRecord>>  [Option enables race-free Arc::try_unwrap]
+    -table: Arc<BufferTable>
+    --
+    +id(&self): BufferId | device(&self): DeviceHandle
+    +raw_va(&self): u64 | byte_len(&self): usize | align_bytes(&self): usize
+    +ownership(&self): BufferOwnershipKind | pool_kind(&self): PoolKind
+    +buffer_role(&self): BufferRole | alloc_tag(&self): AllocTagId
+    +cow_clone(&self): Self  [O(1) Arc::clone, 0B HBM copy]
+    +is_unique(&self): bool  [Arc::strong_count == 1]
+    +record_stream_use(&self, stream: StreamKey, timeline_value: u64)
+    +slice(&self, byte_offset: usize, byte_len: usize): Result<BufferSliceView<'_>, BufferTableError>
+    +as_device_buffer(&self): Option<&#38;dyn DeviceBuffer>
+    .. impl Drop (Zero-Lock for up to 4 streams) ..
+    Arc::try_unwrap -> snapshot_uses -> unregister -> 086::DeferredFreeDispatcher
+  }
+
+  class AutoStreamUseTracker <<rust, struct, Send + Sync, 128B Inline 4-Slot Lock-Free>> #DBEAFE;line:2563EB {
+    -inline_slots: [AutoStreamUseSlot; 4]  [EXACT 128B (4 x 32B 053)]
+    -overflow_active: AtomicBool  [Release in Mutex; Acquire on Drop]
+    -active_inline_hint: AtomicU8  [0..=4 fast telemetry hint]
+    -overflow: Mutex<Vec<(StreamKey, u64)>>  [cold path ONLY if > 4 streams]
+    --
+    +{static} new(): Self
+    +record_use(&self, key: StreamKey, timeline_value: u64)
+    +snapshot_uses(&self, out: &mut SmallVec<[(StreamKey, u64); 4]>)
+    +has_overflow(&self): bool
+    +active_stream_count_hint(&self): u8
+  }
+
+  class ExternalBufferBridge <<rust, struct, Send + Sync, EDEL Async GPU UAF Seal>> #DBEAFE;line:2563EB {
+    -raw_ctx: *mut core::ffi::c_void  [nullable: data == null safe]
+    -free_fn: unsafe extern "C" fn(*mut core::ffi::c_void)
+    -is_alive_fn: Option<unsafe extern "C" fn() -> bool>  [Py/JVM/N-API guard]
+    -flags: u32  [NEEDS_HOST_ALIVE | READ_ONLY | DLPACK_V13 | ARROW]
+    -source_lang_tag: u8  [0=C99, 1=Cpp20, 2=Py, 3=Java, 4=TS, 5=DLPack]
+    -invoked: AtomicBool  [CAS false -> true at-most-once]
+    --
+    +{static} unsafe new(ctx, free_fn, is_alive_fn, flags, lang_tag): Self
+    +invoke_deferred_free(&self): bool  [runs strictly out-of-lock]
+    +is_read_only(&self): bool
+    +source_lang_tag(&self): u8
+  }
+
+  class "BufferSliceView&#60;'a&#62;" as BufferSliceView <<rust, value, Copy, Zero-Copy Checked Sub-Range>> #DBEAFE;line:2563EB {
+    -parent: &'a BufferHandle
+    -byte_offset: usize
+    -byte_len: usize
+    --
+    +{static} new(parent: &'a BufferHandle, off: usize, len: usize): Result<Self, BufferTableError>
+    +subslice(&self, rel_offset: usize, len: usize): Result<Self, BufferTableError>
+    +raw_va(&self): Result<u64, BufferTableError>  [checked_add]
+    +is_aligned_to(&self, align: usize): bool  [G1-Q1 Quant guard]
+    +byte_offset(&self): usize | byte_len(&self): usize | device(&self): DeviceHandle
+    +record_stream_use(&self, stream: StreamKey, timeline_value: u64)
+  }
+
+  class StreamRouteOverride <<rust, value, repr(C), Copy, EXACT 48B, align(8)>> #DBEAFE;line:2563EB {
+    +stream_key: StreamKey  [0..24, 051 ABA-safe (dev, id, gen)]
+    +target_pool_id: u64  [24..32, 084 GraphPoolId raw]
+    +capture_session_id: u64  [32..40, 055 GraphCaptureGuard]
+    +route_flags: u32  [40..44, DEVICE | HOST_PINNED | THREAD_LOCAL]
+    +owner_thread_hash: u32  [44..48, ThreadLocal capture guard]
+    --
+    +{static} for_graph_capture(stream: StreamKey, pool_id: u64, session_id: u64, flags: u32, tid: u32): Self
+    +matches_stream(&self, key: StreamKey): bool
+    +routes_host_pinned(&self): bool
+  }
+
+  enum BufferOwnershipKind <<rust, enum, repr(u8), Copy, 1B>> #F5F3FF;line:7C3AED {
+    OwnedSlab = 0
+    VmmExpandable = 1
+    UmaShared = 2
+    GraphPrivate = 3
+    SymmetricRegion = 4
+    PagedBlock = 5
+    ExternalBorrowed = 6
+    --
+    +is_external(self): bool
+    +supports_vmm_unmap(self): bool
+    +is_oom_evictable_default(self): bool
+  }
+
+  enum PoolKind <<rust, enum, Copy, 16B, 3-Pool Isolation Realizer>> #F5F3FF;line:7C3AED {
+    RegularDiscrete  [realizes 01-compute-core Regular]
+    Uma4Tier
+    {field} GraphPrivate { pool_id: u64 }
+    {field} SymmetricPool { comm_alloc_id: SymmetricAllocId }
+    PagedKvState
+    PinnedStaging
+    NeverReuseButFree  [never recycled into shared free list]
+    --
+    +is_oom_evictable(self): bool  [false for SymmetricPool & GraphPrivate]
+    +allows_slab_reuse(self): bool  [false for NeverReuseButFree]
+    +is_host_visible(self): bool
+    +trace_pool_tag(self): u8  [0..=6 matches 086::MemoryTraceEvent]
+  }
+
+  enum BufferTableError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} InvalidShardCount(usize)
+    {field} DuplicateBufferId(BufferId)
+    {field} BufferNotFound(BufferId)
+    {field} SliceOutOfBounds { offset: usize, len: usize, capacity: usize }
+    {field} SliceAlignmentViolation { va: u64, required_align: usize }
+    {field} VaOverflow { base_va: u64, offset: usize }
+    {field} ExternalNullPointer { byte_len: usize }
+    {field} RouteStreamGenMismatch { expected: StreamKey, actual: StreamKey }
+    {field} RouteAlreadyActive { stream: StreamKey, existing_session_id: u64 }
+    {field} CsprngFailed(pal::PalError)
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} OomTelemetry(OomTelemetryError)
+    {field} Hal(HalError)
+  }
+
+  note bottom of StreamRouteOverride
+    **Reconciled SSOT Contracts (P4-R2 / P4-R3 / P4-R5 / P4-R6 / P4-R10)**
+    • **Alias (0 extra types)**: ""pub type UnifiedBuffer = BufferHandle;""
+    • **P4-R2 & P4-R10 (D1)**: ""BufferRecord"" imports ""086::BufferRole"" (9-var 1B)
+      and ""086::AllocTagId"" (8B) directly — zero manual bit-packing.
+    • **P4-R3**: ""PoolKind::SymmetricPool { comm_alloc_id: 069::SymmetricAllocId }""
+      realizes ""01-compute-core"" ""CommP2P"" (""use_on_oom == false"");
+      ""RegularDiscrete"" realizes ""Regular"".
+    • **P4-R5 & P4-R6 (D4)**: ""BufferTable"" delegates ALL deferred frees to
+      ""Arc<086::DeferredFreeDispatcher>"" (0 duplicate maps) and owns the SINGLE
+      ""stream_routes"" table + ""active_route_count"" shared with ""084::GraphPrivatePoolManager"".
+    • **4-Slot Lock-Free Proof**: ""STATE_CLAIMING"" spins via ""spin_loop()"" to prevent
+      duplicate slot claims; ""Drop"" hits 0 mutexes & 0B heap when <= 4 streams used.
+  end note
+}
+
+class "086::memory::oom_telemetry (Leaf SSOT — D1 / D4)\nBufferRole (9-var, 1B CA-03) | AllocTagId (8B)\nDeferredFreeDispatcher (single HoL-free DFQ SSOT)\nOomTelemetryError" as EXT_086 <<external, 086::oom_telemetry>> #F8FAFC;line:64748B
+class "051 / 052 / 053 / 069 HAL Contracts\n051::DeviceHandle / StreamKey (24B) / HalError\n052::DeviceBuffer | 053::AutoStreamUseSlot (32B)\n069::SymmetricAllocId (8B NonZeroU64 CSPRNG)" as EXT_HAL <<external, synop-hal>> #F8FAFC;line:64748B
+class "042 PAL & Downstream Consumers (073 / 075 / 080 / 084)\n042::pal::Csprng / ForkEpochStamp / CacheLinePadded / MonotonicClock\n084::GraphPrivatePoolManager (shares BufferTable stream_routes)\n073/075 import BufferId; 080 consumes BufferHandle" as EXT_PAL <<external, PAL + Consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships
+BufferTable o-- BufferRecord : "sharded Weak<BufferRecord>"
+BufferTable *-- StreamRouteOverride : "stream_routes (single SSOT)"
+BufferHandle o-- BufferRecord : "Option<Arc<BufferRecord>>"
+BufferHandle o-- BufferTable : "Arc<BufferTable>"
+BufferSliceView o-- BufferHandle : "&'a BufferHandle"
+
+BufferRecord *-- BufferId : "id (8B)"
+BufferRecord *-- BufferOwnershipKind : "ownership (1B)"
+BufferRecord *-- PoolKind : "pool_kind (16B)"
+BufferRecord *-- AutoStreamUseTracker : "stream_tracker (128B)"
+BufferRecord *-- ExternalBufferBridge : "Option<Bridge>"
+
+BufferTable ..> BufferTableError : "Err(...)"
+BufferSliceView ..> BufferTableError : "bounds / align Err"
+
+' Balanced 3-Column x 4-Row Grid Layout Hints
+BufferId -[hidden]right-> BufferTable
+BufferTable -[hidden]right-> BufferRecord
+
+BufferId -[hidden]down-> BufferHandle
+BufferHandle -[hidden]right-> AutoStreamUseTracker
+AutoStreamUseTracker -[hidden]right-> ExternalBufferBridge
+
+BufferHandle -[hidden]down-> BufferSliceView
+BufferSliceView -[hidden]right-> StreamRouteOverride
+StreamRouteOverride -[hidden]right-> BufferOwnershipKind
+
+BufferSliceView -[hidden]down-> PoolKind
+PoolKind -[hidden]right-> BufferTableError
+
+' External Relationships (downward to bottom tier)
+PoolKind -[hidden]down-> EXT_086
+BufferTableError -[hidden]down-> EXT_HAL
+BufferOwnershipKind -[hidden]down-> EXT_PAL
+EXT_086 -[hidden]right-> EXT_HAL
+EXT_HAL -[hidden]right-> EXT_PAL
+
+BufferTable o-- EXT_086 : "086::DeferredFreeDispatcher\n(P4-R5 SSOT)"
+BufferRecord *-- EXT_086 : "BufferRole (1B)\nAllocTagId (8B)"
+AutoStreamUseTracker *-- EXT_HAL : "[AutoStreamUseSlot; 4]\n= 128B inline"
+PoolKind ..> EXT_HAL : "069::SymmetricAllocId\n(CommP2P)"
+BufferId ..> EXT_PAL : "042::pal::Csprng"
+BufferTable <.. EXT_PAL : "084::GraphPrivatePoolManager\n(P4-R6 single route table)"
+
+legend bottom
+  **Class 081 Invariants (crates/synop-compute/src/memory/buffer_table.rs — 11 Concrete Types · P4-R2 / P4-R3 / P4-R5 / P4-R6 / P4-R10)**
+  • **Race-Free Out-of-Lock Drop**: Arc<BufferRecord> is the sole refcount SSOT; final BufferHandle::drop wins Arc::try_unwrap, snapshots 128B inline AutoStreamUseTracker (0 locks if <= 4 streams), unregisters Weak from BufferTable, and enqueues into 086::DeferredFreeDispatcher strictly out-of-lock.
+  • **EDEL Async GPU UAF Seal**: ExternalBufferBridge guards C99/C++20/Python/Java/TS/DLPack buffers with at-most-once AtomicBool CAS and is_alive_fn host-runtime liveness checks after all GPU stream timelines pass.
+  • **3-Pool Isolation & Single Route SSOT**: PoolKind::SymmetricPool uses 069::SymmetricAllocId (use_on_oom == false); BufferTable owns the single 48B StreamRouteOverride map with active_route_count == 0 zero-lock bypass shared with 084::GraphPrivatePoolManager.
+endlegend
+
+@enduml

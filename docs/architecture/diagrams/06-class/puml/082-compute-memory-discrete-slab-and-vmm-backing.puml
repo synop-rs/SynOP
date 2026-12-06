@@ -1,0 +1,211 @@
+@startuml SynOP_Class_082_Compute_Memory_Discrete_Slab_And_Vmm_Backing
+title SynOP Class 082 — crates/synop-compute/src/memory/slab_vmm.rs (67-Shard ABBA-Free DiscreteSlabVmmPool & 3-Phase VMM Trim)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/memory/slab_vmm.rs (9 Concrete Types · 67-Shard ABBA-Free · 3-Phase Out-of-Lock VMM Trim)" #EEF2FF;line:4F46E5 {
+
+  class DiscreteSlabVmmPool <<rust, struct, Send + Sync, 67-Shard ABBA-Free VMM Allocator>> #E0E7FF;line:4F46E5 {
+    -device: Arc<dyn HardwareDevice>  [052]
+    -config: VmmPoolConfig
+    -shards: Box<[pal::CacheLinePadded<Mutex<SlabShard>>]>  [EXACT 67]
+    -next_segment_id / rr_shard_cursor: pal::CacheLinePadded<Atomic*>
+    -total_reserved_va / mapped / allocated: pal::CacheLinePadded<AtomicU64>
+    -oom_trim_calls / oom_reclaimed_bytes: pal::CacheLinePadded<AtomicU64>
+    -fork_epoch: pal::ForkEpochStamp  [042 8B]
+    --
+    +{static} new(device: Arc<dyn HardwareDevice>, cfg: VmmPoolConfig): Result<Arc<Self>, VmmAllocError>
+    +allocate(&self, bytes: usize, align: usize): Result<(VmmSegmentId, u32, u32, u64, u64), VmmAllocError>
+    +free_block(&self, seg_id: VmmSegmentId, blk: u32, gen: u32): Result<u64, VmmAllocError>
+    +coalesce_and_trim_free_lists(&self, target_bytes: u64): u64  [Stage 2 OOM]
+    +trim_unused_physical_chunks(&self, target_bytes: u64): u64  [Stage 4 3-Phase]
+    +register_with_oom_guard(self: &Arc<Self>, guard: &OomPressureGuard)  [P4-R7]
+    +reserved_va_ranges(&self): Vec<VmmVaRange>  [for 084 disjoint check]
+    +metrics(&self): VmmPoolMetrics
+  }
+
+  class SlabShard <<rust, struct, Send, 1 of 67 Prime-Sharded Local Allocators>> #E0E7FF;line:4F46E5 {
+    -shard_id: u8  [0..67]
+    -segments: Vec<VmmExpandableSegment>  [all seg.id % 67 == shard_id]
+    -blocks: Vec<VmmBlockHeader>  [dense local arena, 0 cross-shard refs]
+    -free_header_slots: Vec<u32>
+    -bins: Box<[SizeClassBin]>  [O(1) 16-split segregated free lists]
+    -non_empty_bitmap: [u64; 8]  [O(1) tzcnt next-fit up to 512 bins]
+    -va_to_block: BTreeMap<u64, u32>  [0-alloc stack u64 lookup]
+    -large_free_blocks: BTreeMap<(u64, u32), ()>  [Best-Fit > max_split_size]
+    -allocated_bytes / free_bytes / mapped_bytes: u64
+    -coalesce_count / split_count: u64
+    --
+    +try_alloc_local(&mut self, bytes: u64, align: u64, max_split: u64): Option<(VmmSegmentId, u32, u32, u64, u64)>
+    +free_and_coalesce_local(&mut self, seg_id, blk: u32, gen: u32): Result<u64, VmmAllocError>
+    +install_mapped_chunk(&mut self, seg_id, phys: VmmPhysHandle): Result<u32, VmmAllocError>
+    +detach_trim_candidates(&mut self, target: u64): Vec<(VmmSegmentId, VmmVaRange, u64, VmmPhysHandle)>
+    +finalize_trimmed_chunk(&mut self, seg_id, va_off: u64, chunk_bytes: u64)
+    +rollback_trimmed_chunk(&mut self, seg_id, va_off: u64, phys: VmmPhysHandle)
+  }
+
+  class VmmPoolConfig <<rust, struct, Clone, Eq>> #DBEAFE;line:2563EB {
+    +va_reserve_class_cap_bytes: u64  [4 GiB train / 16 GiB infer]
+    +small_chunk_bytes: u64  [2 MiB] | large_chunk_bytes: u64  [20 MiB]
+    +large_chunk_threshold_bytes: u64  [20 MiB]
+    +max_split_size_bytes: u64  [512 MiB Sliver Guard]
+    +min_block_align_bytes: usize  [256B] | shard_probe_limit: u8  [4]
+    +allow_non_vmm_fallback: bool
+    +export_ipc_kind: Option<pal::IpcHandleKind>
+    +peer_devices: SmallVec<[DeviceHandle; 8]>
+    --
+    +{static} default_training() / default_inference(): Self
+    +validate(&self, vmm_granularity: u64): Result<(), VmmAllocError>
+  }
+
+  class VmmExpandableSegment <<rust, struct, Send, Owns VmmVaRange + Phys Chunks>> #E0E7FF;line:4F46E5 {
+    -id: VmmSegmentId  [pinned to shard = id % 67]
+    -va_range: VmmVaRange  [055 32B: reserved ONCE, kept across trims]
+    -phys_chunks: Vec<VmmPhysHandle>  [055 40B move-only 2/20 MiB]
+    -chunk_bytes: u64 | mapped_bytes: u64
+    -head_block: u32 | tail_block: u32  [O(1) Stage 4 trim inspection]
+    -peer_access_descs: SmallVec<[VmmAccessDesc; 8]>  [055 16B P2P]
+    --
+    +id(&self): VmmSegmentId | va_range(&self): VmmVaRange
+    +mapped_bytes(&self): u64 | remaining_va_bytes(&self): u64
+    +can_grow(&self, bytes: u64): bool | resolve_va(&self, off: u64): u64
+    +append_mapped_chunk(&mut self, phys: VmmPhysHandle)
+    +pop_trailing_chunk(&mut self): Option<VmmPhysHandle>
+  }
+
+  class VmmBlockHeader <<rust, value, repr(C), Copy, EXACT 48B, align(8)>> #DBEAFE;line:2563EB {
+    +va_offset: u64  [0..8, offset inside segment va_range]
+    +byte_len: u64  [8..16, multiple of min_block_align]
+    +segment_id: VmmSegmentId  [16..24, immutable owning segment]
+    +prev_block: u32  [24..28] | next_block: u32  [28..32]
+    +free_prev: u32  [32..36] | free_next: u32  [36..40]
+    +bin_index: u16  [40..42, MAX if allocated/unmapping]
+    +state: u8  [42..43, 0=FREE, 1=ALLOC, 2=UNMAPPING, 3=RETIRED]
+    +flags: u8  [43..44, NO_SPLIT | PINNED_ARENA]
+    +alloc_gen: u32  [44..48, ABA double-free guard]
+    --
+    +is_free(self) / is_allocated(self) / is_unmapping(self): bool
+    +end_offset(self): u64
+    +can_coalesce_with(&self, other: &Self): bool
+  }
+
+  class SizeClassBin <<rust, value, repr(C), Copy, EXACT 16B, align(4), 16-Split>> #DBEAFE;line:2563EB {
+    +head_block: u32  [0..4, u32::MAX = EMPTY]
+    +tail_block: u32  [4..8] | free_count: u32  [8..12]
+    +class_min_bytes_shift: u16  [12..14]
+    +sub_bin_idx: u8  [14..15, 0..16 (max 6.25% frag)]
+    +_pad: u8  [15..16]
+    --
+    +{static} SUB_BINS_PER_POW2: usize = 16
+    +{static} round_up_16split(bytes: u64, min_align: u64): u64
+    +{static} bin_index_for_size(bytes: u64): usize  [O(1) leading_zeros]
+    +is_empty(self): bool
+  }
+
+  class VmmSegmentId <<rust, value, repr(transparent), Copy, EXACT 8B>> #DBEAFE;line:2563EB {
+    +0: u64
+    --
+    +{static} SHARD_COUNT: usize = 67  [prime sharding]
+    +shard_index(self): usize  [(self.0 % 67) as usize]
+    +raw(self): u64
+  }
+
+  class VmmPoolMetrics <<rust, value, repr(C), Copy, EXACT 64B, align(8)>> #DBEAFE;line:2563EB {
+    +reserved_va_bytes: u64  [0..8] | mapped_phys_bytes: u64  [8..16]
+    +allocated_bytes: u64  [16..24] | free_cached_bytes: u64  [24..32]
+    +coalesce_ops_total: u64  [32..40] | oom_reclaimed_bytes: u64  [40..48]
+    +active_segments: u32  [48..52] | mapped_chunk_count: u32  [52..56]
+    +oom_trim_calls: u32  [56..60] | shard_count: u32  [60..64, == 67]
+  }
+
+  enum VmmAllocError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} InvalidConfig { reason: &'static str }
+    {field} InvalidSizeOrAlignment { requested_bytes: usize, align: usize }
+    {field} OutOfMemory { device: DeviceHandle, requested_bytes: usize, mapped_bytes: u64 }
+    {field} VaReserveCapExceeded { device: DeviceHandle, requested_bytes: u64, cap_bytes: u64 }
+    {field} ExactVaMismatch { requested_va: u64, actual_va: u64 }
+    {field} UnknownSegment { segment_id: VmmSegmentId }
+    {field} DoubleFreeOrStaleGen { segment_id: VmmSegmentId, block_idx: u32, expected_gen: u32, actual_gen: u32 }
+    {field} ShardSegmentMismatch { expected_shard: usize, actual_shard: usize }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} VmmUnsupported { device: DeviceHandle }
+    {field} Hal(HalError)
+  }
+
+  note bottom of VmmPoolMetrics
+    **ABBA-Free Proof, 3-Phase Trim & Aliases (P4-R4 / P4-R7)**
+    • **Alias**: ""pub type DiscreteSlabBuddyPool = DiscreteSlabVmmPool;""
+    • **67-Shard ABBA-Free Theorem**: Every segment binds permanently to
+      shard ""s = segment_id % 67""; VA-adjacent buddies always share ""segment_id""
+      and shard ""s"". Every op holds at most 1 non-recursive shard Mutex
+      (""shard_locks_held <= 1"", lock-DAG edge set ""E = empty"").
+    • **3-Phase Out-of-Lock VMM Trim (Stage 4 OOM)**:
+      (A) Single shard lock: unlink tail block -> ""STATE_UNMAPPING"", pop
+      ""VmmPhysHandle"", DROP lock. (B) Out-of-lock: ""vmm.unmap()"" +
+      ""vmm.release_physical()"" (""va_range"" kept). (C) Single lock: retire/rollback.
+  end note
+}
+
+class "055::registry::capabilities (VMM Driver Contract)\nVmmCapability (reserve_va, alloc_physical, map, unmap, release)\nVmmVaRange (32B Copy) | VmmPhysHandle (40B move-only)\nVmmAccessDesc (16B P2P access)" as EXT_055 <<external, 055::capabilities>> #F8FAFC;line:64748B
+class "086::memory::oom_telemetry (Leaf SSOT — P4-R7)\nOomPressureGuard::register_free_list_trimmer() (Stage 2)\nOomPressureGuard::register_vmm_chunk_releaser() (Stage 4)\nMemoryTraceRingBuffer (EVT_VMM_MAP / EVT_VMM_UNMAP)" as EXT_086 <<external, 086::oom_telemetry>> #F8FAFC;line:64748B
+class "042 PAL · 051-052 HAL Core · 084 Disjointness\n042::pal::CacheLinePadded | ForkEpochStamp | IpcHandleKind\n051::DeviceHandle | HalError | 052::HardwareDevice\n084::GraphPrivatePool checks disjointness vs reserved_va_ranges()" as EXT_HAL <<external, PAL + HAL + 084>> #F8FAFC;line:64748B
+
+' Internal Relationships (top-down, no outer-margin wrap-around)
+DiscreteSlabVmmPool *-- SlabShard : "67 CacheLinePadded<Mutex>"
+DiscreteSlabVmmPool *-- VmmPoolConfig : "config"
+DiscreteSlabVmmPool ..> VmmPoolMetrics : "metrics() -> 64B"
+DiscreteSlabVmmPool ..> VmmAllocError : "Err(...)"
+
+SlabShard *-- VmmExpandableSegment : "segments (seg.id % 67)"
+SlabShard *-- VmmBlockHeader : "blocks: Vec<48B>"
+SlabShard *-- SizeClassBin : "bins: Box<[16B]>"
+VmmExpandableSegment *-- VmmSegmentId : "id (8B)"
+VmmBlockHeader *-- VmmSegmentId : "segment_id [16..24]"
+
+' Clean 3-Column Grid (DiscreteSlabVmmPool center-left, SlabShard center-right)
+DiscreteSlabVmmPool -[hidden]right-> SlabShard
+SlabShard -[hidden]right-> VmmPoolConfig
+
+DiscreteSlabVmmPool -[hidden]down-> VmmExpandableSegment
+SlabShard -[hidden]down-> VmmBlockHeader
+VmmPoolConfig -[hidden]down-> SizeClassBin
+VmmExpandableSegment -[hidden]right-> VmmBlockHeader
+VmmBlockHeader -[hidden]right-> SizeClassBin
+
+VmmExpandableSegment -[hidden]down-> VmmSegmentId
+VmmBlockHeader -[hidden]down-> VmmPoolMetrics
+SizeClassBin -[hidden]down-> VmmAllocError
+VmmSegmentId -[hidden]right-> VmmPoolMetrics
+VmmPoolMetrics -[hidden]right-> VmmAllocError
+
+' External Relationships (directly under Left, Center, Right columns — zero edge clipping!)
+VmmSegmentId -[hidden]down-> EXT_055
+VmmPoolMetrics -[hidden]down-> EXT_086
+VmmAllocError -[hidden]down-> EXT_HAL
+EXT_055 -[hidden]right-> EXT_086
+EXT_086 -[hidden]right-> EXT_HAL
+
+VmmExpandableSegment *-- EXT_055 : "VmmVaRange (32B)\nVec<VmmPhysHandle>"
+DiscreteSlabVmmPool ..> EXT_055 : "3-phase\nmap/unmap"
+DiscreteSlabVmmPool ..> EXT_086 : "Stage 2 & 4\nOOM callbacks"
+DiscreteSlabVmmPool ..> EXT_HAL : "052::HardwareDevice\n042::ForkEpochStamp"
+
+legend bottom
+  **Class 082 Invariants (crates/synop-compute/src/memory/slab_vmm.rs — 9 Concrete Types · P4-R4 / P4-R7)**
+  • **Exact C Layouts & 16-Split Bins**: VmmSegmentId(8B), SizeClassBin(16B, <= 6.25% internal frag), VmmBlockHeader(48B, ABA alloc_gen), and VmmPoolMetrics(64B, shard_count == 67) have 0 implicit padding.
+  • **Mechanical ABBA Freedom & Sliver Guard**: &mut SlabShard prevents cross-shard locking during O(1) buddy coalescing; blocks > 512 MiB route to large_free_blocks Best-Fit to avoid fragmentation slivers.
+  • **Zero-Fragmentation Stage 4 Trim**: Out-of-lock VmmCapability::unmap + release_physical frees idle 2/20 MiB chunks while retaining VmmVaRange, wired cleanly onto leaf 086::OomPressureGuard (0 cycles).
+endlegend
+
+@enduml

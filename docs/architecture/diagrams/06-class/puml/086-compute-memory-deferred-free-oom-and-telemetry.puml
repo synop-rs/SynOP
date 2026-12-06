@@ -1,0 +1,261 @@
+@startuml SynOP_Class_086_Compute_Memory_Deferred_Free_Oom_Telemetry
+title SynOP Class 086 — crates/synop-compute/src/memory/oom_telemetry.rs (Leaf SSOT: CA-03 BufferRole, DeferredFreeDispatcher, 4-Stage OOM Guard & Lock-Free Trace Ring)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/memory/oom_telemetry.rs (11 Concrete Types · Pure Leaf Module · P4-R2/R3/R4/R5/R7 & D1/D4/D5 SSOT)" #ECFDF5;line:059669 {
+
+  ' Row 1: Primary Coordinators (2 types)
+  class OomPressureGuard <<rust, struct, Send + Sync, 0-Lock Entry, 4-Level Acyclic Lock DAG>> #D1FAE5;line:059669 {
+    -hooks: RwLock<Vec<Arc<dyn OomRecoveryHook>>>  [sorted by (priority, name)]
+    -trim_free_lists_cbs: RwLock<Vec<Arc<dyn Fn(DeviceHandle, u64) -> u64 + Send + Sync>>>
+    -release_vmm_chunks_cbs: RwLock<Vec<Arc<dyn Fn(DeviceHandle, u64) -> u64 + Send + Sync>>>
+    -dispatcher: Arc<DeferredFreeDispatcher>
+    -trace_ring: Arc<MemoryTraceRingBuffer>
+    -device_gates: RwLock<HashMap<DeviceHandle, Arc<Mutex<()>>>>  [Level 0 anti-stampede]
+    -retry_budget: AtomicU32  [default = 1]
+    -low_watermark_bytes: AtomicU64 | -high_watermark_bytes: AtomicU64
+    -recoveries_succeeded: pal::CacheLinePadded<AtomicU64>
+    -recoveries_failed: pal::CacheLinePadded<AtomicU64>
+    --
+    +{static} new(dispatcher: Arc<DeferredFreeDispatcher>, trace_ring: Arc<MemoryTraceRingBuffer>,\n    retry_budget: u32, low_wm: u64, high_wm: u64): Self
+    +register_hook(&self, hook: Arc<dyn OomRecoveryHook>): Result<(), OomTelemetryError>
+    +unregister_hook(&self, name: &'static str): bool
+    +register_free_list_trimmer(&self, cb: Arc<dyn Fn(DeviceHandle, u64) -> u64 + Send + Sync>)
+    +register_vmm_chunk_releaser(&self, cb: Arc<dyn Fn(DeviceHandle, u64) -> u64 + Send + Sync>)
+    +recover(&self, device: DeviceHandle, requested_bytes: u64, initial_free_bytes: u64,\n    device_ref: &dyn HardwareDevice, sync_streams: &[&dyn ExecutionStream]): Result<OomRecoveryReport, OomTelemetryError>
+    +recover_and_retry<T, F>(&self, device: DeviceHandle, requested_bytes: u64,\n    initial_free_bytes: u64, device_ref: &dyn HardwareDevice,\n    sync_streams: &[&dyn ExecutionStream], retry_alloc: F): Result<(T, OomRecoveryReport), HalError>
+    +counts(&self): (u64, u64)
+  }
+
+  class DeferredFreeDispatcher <<rust, struct, Send + Sync, Single SSOT across 081/085/087, P4-R5>> #D1FAE5;line:059669 {
+    -queues: RwLock<HashMap<StreamKey, Arc<PerStreamDeferredQueue<DeferredReclaimFn>>>>  [053]
+    -pending_host_frees: Mutex<Vec<(u64, DeferredReclaimFn)>>  [087 PendingHostFrees RAII]
+    -total_limbo_bytes: pal::CacheLinePadded<AtomicU64>  [active - allocated]
+    -total_host_pending_bytes: pal::CacheLinePadded<AtomicU64>
+    -trace_ring: Option<Arc<MemoryTraceRingBuffer>>
+    --
+    +{static} new(trace_ring: Option<Arc<MemoryTraceRingBuffer>>): Self
+    +enqueue_deferred(&self, stream_key: StreamKey, token: HalEventToken,\n    byte_len: usize, reclaim_fn: DeferredReclaimFn): Result<(), OomTelemetryError>
+    +enqueue_host_free(&self, byte_len: u64, free_fn: DeferredReclaimFn)
+    +drain_stream(&self, stream_key: StreamKey, device: &dyn HardwareDevice): Result<(usize, u64), OomTelemetryError>
+    +drain_device(&self, device: &dyn HardwareDevice): Result<(usize, u64), OomTelemetryError>
+    +drain_pending_host_frees(&self): (usize, u64)  [out-of-lock swap & run]
+    +sync_and_drain_device(&self, device: &dyn HardwareDevice,\n    streams: &[&dyn ExecutionStream]): Result<(usize, u64), OomTelemetryError>
+    +remove_closed_stream(&self, stream_key: StreamKey): usize
+    +limbo_bytes(&self): u64
+    +aggregate_reclaim_stats(&self, device: Option<DeviceHandle>): SyncReclaimStats
+  }
+
+  ' Row 2: Recovery Report, Lock-Free Trace Ring & DIP Trait (3 types)
+  class OomRecoveryReport <<rust, struct, Clone, Eq, Send + Sync>> #DBEAFE;line:2563EB {
+    +device: DeviceHandle
+    +requested_bytes: u64
+    +initial_free_bytes: u64
+    +stage_reclaimed_bytes: [u64; 4]
+    +total_reclaimed_bytes: u64
+    +highest_stage_reached: OomRecoveryStage
+    +hooks_invoked: u16 | +retries_attempted: u16
+    +duration_ns: u64  [042::MonotonicClock]
+    +satisfied: bool
+    +symm_pool_exempt: bool  [always true]
+    --
+    +const final_estimated_free_bytes(&self): u64
+    +into_hal_oom_error(&self): HalError
+  }
+
+  class MemoryTraceRingBuffer <<rust, struct, Send + Sync, Vyukov Lock-Free MPSC, 0 Heap Alloc>> #D1FAE5;line:059669 {
+    -mask: usize | -capacity: usize  [pow2 ge 64]
+    -slot_seqs: Box<[AtomicU64]>  [Acquire/Release happens-before]
+    -slots: Box<[UnsafeCell<MaybeUninit<MemoryTraceEvent>>]>  [48B POD]
+    -write_head: pal::CacheLinePadded<AtomicU64>
+    -consumer_tail: Mutex<u64>  [consumer-only; never touched by producers]
+    -enabled: AtomicBool  [false => 1-load 0.0% bypass]
+    -recorded_total: pal::CacheLinePadded<AtomicU64>
+    -dropped_events: pal::CacheLinePadded<AtomicU64>  [Drop-on-Full]
+    --
+    +{static} DEFAULT_CAPACITY: usize = 4096  [192 KiB slab]
+    +{static} new(capacity_pow2: usize): Result<Self, OomTelemetryError>
+    +set_enabled(&self, enabled: bool) | +is_enabled(&self): bool
+    +try_record(&self, event: MemoryTraceEvent): bool
+    +drain_into(&self, out: &mut Vec<MemoryTraceEvent>, max_events: usize): usize
+    +capacity(&self): usize | +recorded_total(&self): u64 | +dropped_events(&self): u64
+  }
+
+  interface OomRecoveryHook <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, Gate 0 DIP, D5>> #E0E7FF;line:4F46E5 {
+    +name(&self): &'static str
+    +priority(&self): u8  [0..=63 evict | 64..=127 offload | 128..=255 remat]
+    +try_reclaim(&self, device: DeviceHandle, target_bytes: u64): u64
+  }
+
+  ' Row 3: Error, 48B Trace Event & 96B Snapshot (3 types)
+  enum OomTelemetryError <<rust, error, Clone, Eq, Display + Error + Send + Sync + Into HalError>> #FEE2E2;line:DC2626 {
+    {field} AllocatorLockHeldOnOomEntry { lock_depth: u32 }
+    {field} ReentrantOomRecovery { device: DeviceHandle }
+    {field} InvalidRingCapacity { requested: usize }
+    {field} DuplicateHookName { name: &'static str }
+    {field} OomExhausted(Box<OomRecoveryReport>)
+    {field} DeferredDrainFailed { stream_key: StreamKey, source: HalError }
+    {field} Hal(HalError)
+  }
+
+  class MemoryTraceEvent <<rust, value, repr(C), Copy, EXACT 48B, align(8), 0-Pad, P4-R2>> #DBEAFE;line:2563EB {
+    +timestamp_ns: u64  [0..8: 042::MonotonicClock]
+    +device: DeviceHandle  [8..16]
+    +stream_id: StreamId  [16..20]
+    +event_kind: u8  [20..21: EVT_ALLOC(0)..EVT_STAGING_TRANSFER(9)]
+    +pool_kind: u8  [21..22: 0..=6 -> 081::PoolKind; 7=ExternalBorrowed]
+    +buffer_role: BufferRole  [22..23: 1B CA-03 enum; P4-R2]
+    +stage_or_flags: u8  [23..24: OomRecoveryStage or flags]
+    +byte_len: u64  [24..32]
+    +alloc_tag: AllocTagId  [32..40]
+    +live_bytes: u64  [40..48]
+    --
+    +{static} EVT_ALLOC(0) | EVT_FREE(1) | EVT_DEFERRED_ENQUEUE(2) | EVT_DEFERRED_RECLAIM(3)
+    +{static} EVT_OOM_STAGE(4) | EVT_OOM_RECOVERED(5) | EVT_OOM_EXHAUSTED(6)
+    +{static} EVT_VMM_MAP(7) | EVT_VMM_UNMAP(8) | EVT_STAGING_TRANSFER(9)
+    +{static} const new(ts, dev, sid, evt, pool, role: BufferRole, flags, bytes, tag, live): Self
+  }
+
+  class MemoryTelemetrySnapshot <<rust, value, repr(C), Copy, Default, EXACT 96B, align(8), 0-Pad>> #DBEAFE;line:2563EB {
+    +timestamp_ns: u64  [0..8]
+    +device: DeviceHandle  [8..16]
+    +allocated_bytes: u64  [16..24]
+    +reserved_bytes: u64  [24..32]
+    +peak_allocated_bytes: u64  [32..40]
+    +limbo_bytes: u64  [40..48]
+    +symmetric_reserved_bytes: u64  [48..56: 081::PoolKind::SymmetricPool]
+    +graph_private_bytes: u64  [56..64: 084 private pool]
+    +pinned_staging_bytes: u64  [64..72: 087 staging ring]
+    +oom_recoveries_total: u64  [72..80]
+    +oom_failures_total: u64  [80..88]
+    +trace_dropped_events: u64  [88..96]
+    --
+    +const fragmentation_bytes(self): u64
+    +const effective_pressure_bytes(self): u64
+    +utilization_ratio(self): f64
+  }
+
+  ' Row 4: Stage Enum, AllocTagId, CA-03 BufferRole (11th type!) & Proof Note (3 types + note)
+  enum OomRecoveryStage <<rust, enum, repr(u8), Copy, EXACT 1B, 4-Stage Escalation>> #EDE9FE;line:7C3AED {
+    Stage1DrainDeferredFrees = 0
+    Stage2TrimSlabFreeLists = 1
+    Stage3InvokeRecoveryHooks = 2
+    Stage4SyncAndReleaseVmmChunks = 3
+    --
+    +const ordinal(self): usize
+    +const next(self): Option<Self>
+  }
+
+  class AllocTagId <<rust, value, repr(transparent), Copy, Default, EXACT 8B, align(8)>> #E2E8F0;line:475569 {
+    +0: u64  [hi 32b: path_hint | lo 32b: tag_seq]
+    --
+    +{static} NONE: Self = Self(0)
+    +{static} const new(raw: u64): Self
+    +{static} const pack(path_hint: u32, tag_seq: u32): Self
+    +const path_hint(self): u32 | +const tag_seq(self): u32
+    +const raw(self): u64 | +const is_tagged(self): bool
+  }
+
+  enum BufferRole <<rust, enum, repr(u8), Copy, EXACT 1B, CA-03 Frozen 9-Variant, P4-R2/D1>> #EDE9FE;line:7C3AED {
+    Param = 0
+    ShardedParam = 1
+    UnshardedSlot = 2
+    Grad = 3
+    Activation = 4
+    StateSlot = 5
+    CommStaging = 6
+    OptState = 7
+    Temp = 8
+    --
+    +const ordinal(self): u8
+    +const is_parameter(self): bool  [Param | ShardedParam | UnshardedSlot]
+    +const is_ephemeral(self): bool  [Activation | CommStaging | Temp]
+  }
+
+  note as N_DAG
+    **0-Lock-on-Entry & 4-Level Acyclic Lock DAG Proof (R-05-1 / P4-R7)**
+    • **Strict Unidirectional Lock Hierarchy (0 recursive_mutex)**:
+      Level 0: ""OomPressureGuard::device_gates[device]"" (anti-stampede)
+      -> Level 1: ""OomRecoveryHook"" locks (""080::ProgramCache"", ""087::HostTieredStore"", L3a/L5)
+      -> Level 2: L1 allocator shard locks (""082::DiscreteSlabVmmPool"" 67-shard, ""083::UmaPoolManager"")
+      -> Level 3: ""053::PerStreamDeferredQueue"" mutex (O(1) push/pop only; dropped before query/exec).
+    • **Entry Guards**: TLS ""ALLOCATOR_LOCK_DEPTH == 0"" and ""IN_OOM_RECOVERY == false"" checked on entry;
+      ""self.hooks"" read lock is dropped before invoking ""hook.try_reclaim(device, target_bytes)"" (D5).
+    • **Early-Stop & Exemption**: Stops as soon as ""initial_free + reclaimed >= requested"";
+      ""085::SymmetricSlabPool"" (""081::PoolKind::SymmetricPool"") registers 0 hooks/trimmers (""symm_pool_exempt == true"").
+    • **Non-Nominal Alias**: ""pub type DeferredReclaimFn = Box<dyn FnOnce() + Send>;""
+  end note
+}
+
+' External Contracts (Pure Leaf: ONLY synop-hal imported downward!)
+class "039/042/051..053::synop-hal (ONLY Downward Imports — Pure Leaf!)\n051::DeviceHandle (8B) | StreamId (4B) | StreamKey (24B) | HalEventToken (24B) | HalError\n052::HardwareDevice | ExecutionStream | 053::PerStreamDeferredQueue<T> | SyncReclaimStats (64B)\n039::pal::CacheLinePadded<T> | 042::pal::MonotonicClock" as EXT_HAL <<external, synop-hal (imported)>> #F8FAFC;line:64748B
+class "Downstream L1 & L3/L5/L6 Consumers (0 Upward Imports from 086!)\nShared DeferredFreeDispatcher (P4-R5): 081::BufferTable | 085::SymmetricSlabPool | 087::PinnedStagingRing\nStage 2/4 Trimmers (P4-R4): 082::DiscreteSlabVmmPool | 083::UmaPoolManager (085 exempt)\nOomRecoveryHook DIP Impls: 080::ProgramCache (prio 16) | 087::HostTieredStore (prio 64) | L3a Remat | L5 PrefixRadixCache\nBufferRole & AllocTagId: 078::BufferLifetimeInterval | 081::BufferRecord | 091::ArenaSlotBinding | L3b/L6" as EXT_DOWN <<external, downstream consumers (DIP)>> #F8FAFC;line:64748B
+
+' Internal Relationships
+OomPressureGuard --> DeferredFreeDispatcher : "Stage 1 & 4\nArc<dispatcher>"
+OomPressureGuard --> MemoryTraceRingBuffer : "EVT_OOM_*\nArc<trace_ring>"
+OomPressureGuard o-- OomRecoveryHook : "Stage 3 sorted\nArc<dyn hook>"
+OomPressureGuard ..> OomRecoveryReport : "returns report"
+OomPressureGuard ..> OomTelemetryError : "Err"
+
+DeferredFreeDispatcher --> MemoryTraceRingBuffer : "Option<Arc>\nEVT_DEFERRED_*"
+DeferredFreeDispatcher ..> OomTelemetryError : "Err"
+
+MemoryTraceRingBuffer o-- MemoryTraceEvent : "slots (48B POD)"
+MemoryTraceEvent *-- BufferRole : "buffer_role [22..23]\n(1B CA-03)"
+MemoryTraceEvent *-- AllocTagId : "alloc_tag [32..40]\n(8B)"
+MemoryTraceEvent ..> OomRecoveryStage : "stage_or_flags"
+
+OomRecoveryReport *-- OomRecoveryStage : "highest_stage"
+OomTelemetryError *-- OomRecoveryReport : "OomExhausted"
+OomRecoveryHook .. N_DAG
+
+' External Relationships (cleanly anchored at bottom, 0 edge wrap)
+OomTelemetryError ..> EXT_HAL : "Into HalError &\n051..053 HAL types"
+MemoryTraceEvent ..> EXT_HAL : "DeviceHandle, StreamId\n& MonotonicClock"
+BufferRole <.. EXT_DOWN : "re-exported in memory::mod\n(078/081/091)"
+MemoryTelemetrySnapshot <.. EXT_DOWN : "lock-free 96B read\n(L3b / L6) + DIP impls"
+
+' Balanced 4-Row Grid Layout Hints (< 3200px wide)
+OomPressureGuard -[hidden]right-> DeferredFreeDispatcher
+
+OomPressureGuard -[hidden]down-> OomRecoveryReport
+OomRecoveryReport -[hidden]right-> MemoryTraceRingBuffer
+MemoryTraceRingBuffer -[hidden]right-> OomRecoveryHook
+
+OomRecoveryReport -[hidden]down-> OomTelemetryError
+OomTelemetryError -[hidden]right-> MemoryTraceEvent
+MemoryTraceEvent -[hidden]right-> MemoryTelemetrySnapshot
+
+OomTelemetryError -[hidden]down-> OomRecoveryStage
+OomRecoveryStage -[hidden]right-> AllocTagId
+AllocTagId -[hidden]right-> BufferRole
+BufferRole -[hidden]right-> N_DAG
+
+OomRecoveryStage -[hidden]down-> EXT_HAL
+BufferRole -[hidden]down-> EXT_DOWN
+EXT_HAL -[hidden]right-> EXT_DOWN
+
+legend bottom
+  **Class 086 Invariants (crates/synop-compute/src/memory/oom_telemetry.rs — 11 Concrete Types · Reconciled SSOT P4-R2 / P4-R3 / P4-R4 / P4-R5 / P4-R7 / D1 / D4 / D5)**
+  • **Mandatory 11th Type — CA-03 BufferRole (P4-R2 / D1)**: Frozen 9-variant repr(u8) BufferRole (1B) is canonically owned here and re-exported by memory::mod; MemoryTraceEvent(48B, 0-pad) stores buffer_role: BufferRole directly at [22..23] and pool_kind: u8 (0..=6 -> 081::PoolKind, 7=ExternalBorrowed) at [21..22].
+  • **Single DeferredFreeDispatcher SSOT & Pure Leaf (P4-R5 / P4-R7 / D4)**: 086 imports ONLY synop-hal (0 intra-crate cycles); 081::BufferTable, 085::SymmetricSlabPool, and 087::PinnedStagingRing share Arc<DeferredFreeDispatcher> so Stage 1 OOM drains all pools and PendingHostFrees in one out-of-lock pass.
+  • **2-Arg DIP & Lock-Free Telemetry (D5)**: OomRecoveryHook::try_reclaim(&self, device, target_bytes) enables single multi-GPU registrations; MemoryTraceRingBuffer uses Vyukov bounded MPSC with Drop-on-Full (0 heap allocs) and MemoryTelemetrySnapshot(96B) serves L3b/L6 lock-free.
+endlegend
+
+@enduml

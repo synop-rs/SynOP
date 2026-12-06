@@ -1,0 +1,232 @@
+@startuml SynOP_Class_078_Compute_Graph_Inplace_Prover_And_Strip_Packing
+title SynOP Class 078 — crates/synop-compute/src/graph/inplace_planner.rs (Liveness Seg-Tree, InplaceProver & 2D Strip-Packing)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/inplace_planner.rs (10 Concrete Types · P4-R1/P4-R2 · TooHard -> SafeCopy)" #EEF2FF;line:4F46E5 {
+
+  class LivenessAnalyzer <<rust, analyzer, Clone>> #ECFDF5;line:059669 {
+    +schedule_len: u32
+    +seg_max: Vec<u64>  [lazy seg-tree maxima]
+    +seg_lazy: Vec<u64>  [lazy range-add tags]
+    +peak_live_bytes: u64
+    --
+    +analyze(&mut self, schedule: &[FusionScheduleNode],\n    dag: &LazyDagArena, ext_live: &[u32], grad_saved: &[u32],\n    probe_anchored: &[u32]): Result<(Vec<BufferLifetimeInterval>,\n    AliasConflictMatrix), PlannerError>
+    +{static} extend_reverse_alias_lifetimes(\n    intervals: &mut [BufferLifetimeInterval],\n    conflicts: &AliasConflictMatrix)
+    +compute_peak_live_bytes(&mut self,\n    intervals: &[BufferLifetimeInterval]): Result<u64, PlannerError>
+    +peak_live_bytes(&self): u64  [O(N log T) seg-tree]
+  }
+
+  class InplaceProver <<rust, prover, Clone, Copy>> #E0E7FF;line:4F46E5 {
+    +strict_same_traversal_order: bool  [default true]
+    +allow_quant_same_scheme_inplace: bool  [default false]
+    --
+    +{static} new(): Self
+    +prove_output(&self, node: &FusionScheduleNode, output_idx: u8,\n    input_bufs: &[u32], out_buf: u32, out_geom: &NormalizedGeometry,\n    in_geoms: &[&NormalizedGeometry],\n    intervals: &[BufferLifetimeInterval],\n    conflicts: &AliasConflictMatrix): InplaceEligibility
+    +prove_all(&self, schedule: &[FusionScheduleNode],\n    intervals: &mut [BufferLifetimeInterval],\n    conflicts: &AliasConflictMatrix,\n    geoms: &[NormalizedGeometry]): Vec<(u32, u8, InplaceEligibility)>
+  }
+
+  class StripPackingAllocator <<rust, allocator, Clone, Copy>> #ECFDF5;line:059669 {
+    +default_align_bytes: u32  [256B GPU / cache line CPU]
+    +max_workspace_bytes: u64  [0 = unbounded]
+    +verify_non_overlap: bool  [post-pack 2D proof]
+    --
+    +{static} new(default_align_bytes: u32,\n    max_workspace_bytes: u64): Self
+    +{static} from_compile_ctx(ctx: &CompileContext<'_>): Self
+    +pack(&self, intervals: &[BufferLifetimeInterval],\n    inplace_bindings: &[(u32, u32)],\n    peak_live_bytes: u64): Result<WorkspacePlan, PlannerError>
+  }
+
+  class AliasConflictMatrix <<rust, struct, Clone>> #E0E7FF;line:4F46E5 {
+    +num_buffers: u32
+    +pair_states: Vec<u8>  [DISJOINT|ALIASED|TOO_HARD|ORDER_DEP]
+    +alias_roots: Vec<u32>  [union-find base roots]
+    +alias_groups: Vec<Option<AliasGroupId>>
+    +broadcast_self_overlap: Vec<u64>  [bitset: stride == 0]
+    +neg_stride_hazard: Vec<u64>  [bitset: neg/non-linear]
+    +indirect_tainted: Vec<u64>  [fixed-point Gather/Scatter]
+    +probe_anchored: Vec<u64>  [L3b synop-inspect anchor]
+    --
+    +{static} new(n: u32): Self
+    +mark_view_alias(&mut self, view: u32, base: u32)
+    +mark_too_hard(&mut self, a: u32, b: u32)
+    +mark_alias_group(&mut self, buf: u32, group: AliasGroupId)
+    +mark_broadcast_self_overlap(&mut self, buf: u32)
+    +mark_negative_stride / mark_probe_anchored(&mut self, buf: u32)
+    +propagate_indirect_taint_fixed_point(&mut self, edges: &[(u32, u32)])
+    +are_provably_disjoint(&self, a: u32, b: u32): bool
+    +is_too_hard(&self, a: u32, b: u32): bool
+    +canonical_root(&self, buf: u32): u32
+  }
+
+  class BufferLifetimeInterval <<rust, value, repr(C), EXACT 40B, align(8), Copy>> #DBEAFE;line:2563EB {
+    +buf_id: u32  [0..4, dense local ordinal]
+    +edge_id: GraphEdgeId  [4..8, 4B from 073 (P4-R1)]
+    +first_node: u32  [8..12, def schedule_idx]
+    +last_node: u32  [12..16, alias-extended last read]
+    +byte_len: u64  [16..24, required size]
+    +align_bytes: u32  [24..28, power-of-2 align]
+    +alias_group: Option<AliasGroupId>  [28..32, 4B niche]
+    +flags: u16  [32..34, LIFE_* bitmask]
+    +role: BufferRole  [34..35, 1B repr(u8) from 086 (P4-R2/D1)]
+    +_pad: [u8; 5]  [35..40, zeroed]
+    --
+    +{static} LIFE_EXTERNAL_IN | EXTERNAL_OUT | PROBE_ANCHORED
+    +{static} LIFE_SAVED_GRAD | INDIRECT_TAINTED | HAS_VIEWS | PINNED_STATIC
+    +overlaps_time(&self, other: &Self): bool
+    +is_workspace_eligible(&self): bool
+    +is_mutable_inplace_candidate(&self): bool
+    +extend_last_node(&mut self, new_last: u32)
+  }
+
+  class WorkspacePlan <<rust, struct, Clone, Eq>> #E0E7FF;line:4F46E5 {
+    +total_workspace_bytes: u64
+    +peak_live_bytes: u64
+    +slab_align_bytes: u32
+    +slots: Vec<ScratchSlabSlot>
+    +buf_to_slot: Vec<u32>  [u32::MAX = external/redirected]
+    +inplace_aliases: Vec<(u32, u32)>  [(out_buf, donor_in)]
+    +runtime_alloc_count: u32  [invariant: 0 per-node allocs]
+    --
+    +slot_for_buf(&self, buf_id: u32): Option<&#38;ScratchSlabSlot>
+    +offset_for_buf(&self, buf_id: u32): Option<u64>
+    +fragmentation_ratio(&self): f64
+    +verify_disjoint_2d(&self): Result<(), PlannerError>
+  }
+
+  enum InplaceEligibility <<rust, enum, 2B, Clone, Copy, Eq>> #F5F3FF;line:7C3AED {
+    {field} Eligible { target_input_idx: u8 }
+    {field} Rejected(InplaceRejectReason)
+    --
+    +is_eligible(self): bool
+    +target_input(self): Option<u8>
+    +reject_reason(self): Option<InplaceRejectReason>
+  }
+
+  enum InplaceRejectReason <<rust, enum, repr(u8), 1B, Copy, Hash>> #F5F3FF;line:7C3AED {
+    AliasedOutput = 0
+    BroadcastStrideZero = 1
+    NegativeStrideOverlap = 2
+    ExternalLiveRef = 3
+    DTypeSizeMismatch = 4
+    QuantBlockBoundary = 5
+    RequiresGradSaved = 6
+    OverlapProofTooHard = 7
+    ProbeAnchored = 8
+    IndirectIndexTainted = 9
+    InputStillLiveAfterNode = 10
+  }
+
+  class ScratchSlabSlot <<rust, value, repr(C), EXACT 32B, align(8), Copy, Hash>> #DBEAFE;line:2563EB {
+    +offset_bytes: u64  [0..8, aligned slab offset]
+    +byte_len: u64  [8..16, allocation length]
+    +buf_id: u32  [16..20, logical buffer ordinal]
+    +first_node: u32  [20..24, inclusive start]
+    +last_node: u32  [24..28, inclusive end]
+    +align_bytes: u32  [28..32, power-of-2 align]
+    --
+    +end_offset_bytes(&self): Option<u64>
+    +overlaps_2d(&self, other: &Self): bool
+  }
+
+  enum PlannerError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} WorkspaceBudgetExceeded { required_bytes: u64, limit_bytes: u64 }
+    {field} InvalidAlignment { buf_id: u32, align_bytes: u32 }
+    {field} LifetimeInverted { buf_id: u32, first_node: u32, last_node: u32 }
+    {field} SizeOverflow { buf_id: u32 }
+    {field} OverlapInvariantViolation { slot_a: u32, slot_b: u32 }
+    {field} UnknownBufferId(u32)
+    {field} CyclicAliasRoot(u32)
+    {field} EmptySchedule
+  }
+
+  note right of InplaceRejectReason
+    **10-Gate Conjunctive Soundness & TooHard -> SafeCopy**
+    • **ManagedTensorRanges**: Every view extends
+      ""base.last_node = max(base.last_node, view.last_node)"".
+    • **Monotonic TooHard**: ""are_provably_disjoint"" holds
+      ONLY if ""PAIR_DISJOINT"", distinct roots, no shared
+      ""AliasGroupId"", and zero indirect taint; any unprovable
+      overlap maps strictly to ""OverlapProofTooHard"".
+    • **10-Gate Reuse**: Eligible iff (1) mutable op
+      (2) !ExternalLiveRef (3) !RequiresGradSaved
+      (4) !ProbeAnchored (5) !IndirectIndexTainted
+      (6) donor.last_node <= schedule_idx
+      (7) disjoint from live inputs & siblings
+      (8) !BroadcastStrideZero (9) lockstep stride order
+      (10) exact byte_len / align / G1-Q1 QuantBlockBoundary.
+  end note
+}
+
+class "073 / 076 / 077::synop-compute::graph\nLazyDagArena | GraphEdgeId (4B)\nNormalizedGeometry | FusionScheduleNode" as EXT_GRAPH <<external, synop-compute::graph>> #F8FAFC;line:64748B
+class "086::memory::oom_telemetry (P4-R2 / D1)\nBufferRole (1B repr(u8), 9-variant CA-03)\nre-exported as synop_compute::memory::BufferRole" as EXT_086 <<external, 086::memory Leaf>> #F8FAFC;line:64748B
+class "011 / 012 / 013::synop-opschema\nAliasGroupId (4B NonZeroU32 niche)\nReturnSpec::alias_input_idx | CompileContext<'_>\nExecutionContext::max_workspace_mib" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+LivenessAnalyzer ..> AliasConflictMatrix : "builds conflict graph"
+LivenessAnalyzer ..> BufferLifetimeInterval : "builds & extends"
+LivenessAnalyzer ..> PlannerError : "returns Err"
+
+InplaceProver ..> AliasConflictMatrix : "reads disjoint / taint"
+InplaceProver ..> BufferLifetimeInterval : "verifies & merges"
+InplaceProver ..> InplaceEligibility : "proves verdict"
+
+StripPackingAllocator ..> BufferLifetimeInterval : "packs lifetimes"
+StripPackingAllocator ..> WorkspacePlan : "emits single-slab plan"
+StripPackingAllocator ..> PlannerError : "returns Err"
+
+InplaceEligibility *-- InplaceRejectReason : "Rejected(reason)"
+WorkspacePlan *-- ScratchSlabSlot : "slots (32B repr(C))"
+WorkspacePlan ..> PlannerError : "verify_disjoint_2d()"
+
+' External Relationships (downward to bottom tier)
+LivenessAnalyzer ..> EXT_GRAPH : "LazyDagArena /\nFusionScheduleNode"
+BufferLifetimeInterval *-- EXT_GRAPH : "edge_id:\nGraphEdgeId [4..8]"
+BufferLifetimeInterval *-- EXT_086 : "role: BufferRole\n[34..35] (P4-R2)"
+BufferLifetimeInterval ..> EXT_OPSCHEMA : "AliasGroupId\n[28..32]"
+AliasConflictMatrix ..> EXT_OPSCHEMA : "AliasGroupId"
+InplaceEligibility ..> EXT_OPSCHEMA : "matches ReturnSpec\nalias_input_idx"
+StripPackingAllocator ..> EXT_OPSCHEMA : "CompileContext\nmax_workspace_mib"
+
+' Balanced 4-Tier x 3-Column Grid Layout Hints
+LivenessAnalyzer -[hidden]right-> InplaceProver
+InplaceProver -[hidden]right-> StripPackingAllocator
+
+LivenessAnalyzer -[hidden]down-> AliasConflictMatrix
+InplaceProver -[hidden]down-> BufferLifetimeInterval
+StripPackingAllocator -[hidden]down-> WorkspacePlan
+AliasConflictMatrix -[hidden]right-> BufferLifetimeInterval
+BufferLifetimeInterval -[hidden]right-> WorkspacePlan
+
+AliasConflictMatrix -[hidden]down-> InplaceEligibility
+BufferLifetimeInterval -[hidden]down-> ScratchSlabSlot
+WorkspacePlan -[hidden]down-> PlannerError
+InplaceEligibility -[hidden]right-> ScratchSlabSlot
+ScratchSlabSlot -[hidden]right-> PlannerError
+
+InplaceEligibility -[hidden]down-> InplaceRejectReason
+
+InplaceRejectReason -[hidden]down-> EXT_GRAPH
+ScratchSlabSlot -[hidden]down-> EXT_086
+PlannerError -[hidden]down-> EXT_OPSCHEMA
+EXT_GRAPH -[hidden]right-> EXT_086
+EXT_086 -[hidden]right-> EXT_OPSCHEMA
+
+legend bottom
+  **Class 078 Invariants (crates/synop-compute/src/graph/inplace_planner.rs — 10 Concrete Types · SSOT P4-R1 / P4-R2 / D1)**
+  • **Exact Fixed Layouts (0 Implicit Pad)**: BufferLifetimeInterval(40B, align 8; edge_id: GraphEdgeId, role: BufferRole) and ScratchSlabSlot(32B, align 8) are compile-time layout asserted.
+  • **Acyclic Leaf Import (P4-R2 / D1)**: BufferRole (1B repr(u8)) is imported directly from pure leaf module 086::memory::oom_telemetry (re-exported via memory::BufferRole), guaranteeing zero graph/ <-> memory/ cycle.
+  • **Zero Per-Node Malloc & Post-Pack Proof**: LivenessAnalyzer computes O(N log T) peak live bytes via lazy segment tree; StripPackingAllocator verifies 2D disjointness (!overlaps_2d) and power-of-2 alignment across all slab slots (runtime_alloc_count == 0).
+endlegend
+
+@enduml

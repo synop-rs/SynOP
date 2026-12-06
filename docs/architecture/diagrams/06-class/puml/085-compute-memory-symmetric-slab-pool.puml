@@ -1,0 +1,222 @@
+@startuml SynOP_Class_085_Compute_Memory_Symmetric_Slab_Pool
+title SynOP Class 085 — crates/synop-compute/src/memory/symmetric_pool.rs (OOM-Exempt Symmetric Slab Pool, 16-Ch Signal Pad & Shared Deferred Reclaim)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam nodesep 48
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/memory/symmetric_pool.rs (8 Concrete Types · P4-R3/R5/R7 & D4 SSOT · OOM-Exempt · 0 accel::* Imports)" #FDF2F8;line:DB2777 {
+
+  ' Row 1: Primary Coordinators (2 types)
+  class SymmetricPoolRegistry <<rust, struct, Send + Sync, Process-Wide CommEpoch Registry>> #FCE7F3;line:DB2777 {
+    -pools: RwLock<HashMap<SymmetricPoolKey, Arc<SymmetricSlabPool>>>
+    -dispatcher: Arc<DeferredFreeDispatcher>  [086 SSOT P4-R5/D4]
+    -fork_epoch: pal::ForkEpochStamp  [042]
+    --
+    +{static} new(dispatcher: Arc<DeferredFreeDispatcher>): Self
+    +get_or_create(&self, key: SymmetricPoolKey, config: SymmetricPoolConfig,\n    service: Arc<SymmetricMemoryService>): Result<Arc<SymmetricSlabPool>, SymmetricPoolError>
+    +lookup(&self, key: SymmetricPoolKey): Option<Arc<SymmetricSlabPool>>
+    +retire_stale_epochs(&self, group_id: CollectiveGroupId,\n    active_epoch: CommEpoch): usize  [after 065 reconfigure]
+    +drain_all_ready(&self, device: &dyn HardwareDevice): usize
+    +total_reserved_bytes_for_device(&self, device: DeviceHandle): u64
+  }
+
+  class SymmetricSlabPool <<rust, struct, Send + Sync, OOM-Exempt, Zero-Split Backing>> #FCE7F3;line:DB2777 {
+    -key: SymmetricPoolKey  [24B]
+    -config: SymmetricPoolConfig  [32B: no_split=true, use_on_oom=false]
+    -service: Arc<SymmetricMemoryService>  [069; 0 accel::* imports]
+    -dispatcher: Arc<DeferredFreeDispatcher>  [086 SSOT P4-R5/D4; 0 dup maps]
+    -slabs: RwLock<BTreeMap<SymmetricAllocId, Arc<SymmetricSlabBlock>>>
+    -total_mapped_bytes: AtomicU64
+    -total_allocated_bytes: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp  [042]
+    --
+    +{static} new(key: SymmetricPoolKey, config: SymmetricPoolConfig,\n    service: Arc<SymmetricMemoryService>,\n    dispatcher: Arc<DeferredFreeDispatcher>): Result<Self, SymmetricPoolError>
+    +alloc_chunk(&self, req_bytes: u64, align_bytes: u32,\n    stream_key: StreamKey, device: &dyn HardwareDevice): Result<SymmetricChunkHandle, SymmetricPoolError>
+    +drain_stream(&self, stream_key: StreamKey,\n    device: &dyn HardwareDevice): Result<usize, SymmetricPoolError>
+    +drain_all_ready(&self, device: &dyn HardwareDevice): usize
+    +is_oom_exempt(&self): bool  [invariant: always true (!config.use_on_oom)]
+    +key(&self): SymmetricPoolKey | +slab_count(&self): usize
+    +total_mapped_bytes(&self): u64 | +total_allocated_bytes(&self): u64
+  }
+
+  ' Row 2: Backing Slab Block & RAII Chunk Handle (2 types)
+  class SymmetricSlabBlock <<rust, struct, Send + Sync, Indivisible Arc 069 Region>> #DBEAFE;line:2563EB {
+    -slab_id: SymmetricAllocId  [069 CSPRNG NonZeroU64; 081::PoolKind::SymmetricPool]
+    -region: Arc<SymmetricMemoryRegion>  [069: [0..128B) pad | [128B..) data + multimem]
+    -signal_channels: Arc<SignalChannelAllocator>
+    -free_by_offset: Mutex<BTreeMap<u64, u64>>  [strictly over [0..data_bytes); offset 0 protected]
+    -allocated_bytes: AtomicU64
+    -live_chunks: AtomicU32
+    --
+    +{static} new(region: Arc<SymmetricMemoryRegion>): Result<Self, SymmetricPoolError>
+    +slab_id(&self): SymmetricAllocId
+    +region(&self): &Arc<SymmetricMemoryRegion>
+    +layout(&self): SymmetricRegionLayout  [64B Copy]
+    +try_alloc_subrange(&self, aligned_bytes: u64, align: u64): Option<(u64, u8)>
+    +reclaim_subrange_and_channel(&self, sub_offset: u64, byte_len: u64, ch: u8)
+    +allocated_bytes(&self): u64 | +live_chunks(&self): u32
+  }
+
+  class SymmetricChunkHandle <<rust, struct, RAII, Send + Sync, !Copy, Deferred Reclaim>> #DBEAFE;line:2563EB {
+    -slab_id: SymmetricAllocId
+    -comm_epoch: CommEpoch
+    -device: DeviceHandle
+    -stream_key: StreamKey  [051 (24B) HoL-free stream key]
+    -local_data_va: u64  [strictly ge base_va + 128B; offset 0 FORBIDDEN]
+    -multimem_data_va: Option<u64>  [multimem_va + data_offset + sub_offset]
+    -sub_offset: u64 | -byte_len: u64  [mult of ge 128B]
+    -signal_channel: u8  [0..16 leased from SignalChannelAllocator]
+    -slab: Arc<SymmetricSlabBlock>  [keeps region & peer VAs alive]
+    -dispatcher: Arc<DeferredFreeDispatcher>  [086 SSOT P4-R5/D4]
+    -last_use_event: RwLock<Option<HalEventToken>>
+    -released: AtomicBool  [idempotent CAS guard]
+    --
+    +slab_id(&self): SymmetricAllocId | +comm_epoch(&self): CommEpoch
+    +device(&self): DeviceHandle | +byte_len(&self): u64
+    +local_va(&self): u64 | +multimem_va(&self): Option<u64>
+    +signal_channel(&self): u8 | +local_signal_channel_va(&self): u64
+    +peer_data_va(&self, peer_rank: u32): Result<u64, SymmetricPoolError>
+    +peer_signal_channel_va(&self, peer_rank: u32): Result<u64, SymmetricPoolError>
+    +next_signal_seq(&self): u32
+    +record_stream_use(&self, token: HalEventToken)
+    +release_after(self, gate: HalEventToken)
+    +drop(&mut self)  [CAS -> 086::DeferredFreeDispatcher::enqueue_deferred; 0 sync storms]
+  }
+
+  ' Row 3: Signal Allocator, Key & Config (3 types)
+  class SignalChannelAllocator <<rust, struct, Send + Sync, Lock-Free 16-Ch Bitmap>> #DBEAFE;line:2563EB {
+    -free_bitmap: AtomicU16  [bit i == 1 => ch i free; init 0xFFFF]
+    -seq_counters: [AtomicU32; 16]  [per-channel monotonic release seq]
+    --
+    +{static} MAX_CHANNELS: u8 = SystemScopeSignalPad::MAX_CHANNELS  [16]
+    +{static} new(): Self
+    +try_acquire(&self): Option<u8>  [lock-free CAS + trailing_zeros()]
+    +release(&self, ch: u8): Result<(), SymmetricPoolError>
+    +next_seq(&self, ch: u8): Result<u32, SymmetricPoolError>
+    +available_channels(&self): u8
+    +in_use_mask(&self): u16
+  }
+
+  class SymmetricPoolKey <<rust, value, repr(C), Copy, EXACT 24B, align(8), 0-Pad>> #E2E8F0;line:475569 {
+    +group_id: CollectiveGroupId  [0..8: 065]
+    +comm_epoch: CommEpoch  [8..16: 065]
+    +device: DeviceHandle  [16..24: 051]
+  }
+
+  class SymmetricPoolConfig <<rust, value, repr(C), Copy, EXACT 32B, align(8), 0-Pad>> #DBEAFE;line:2563EB {
+    +initial_slab_bytes: u64  [0..8: default 64 MiB]
+    +max_slab_bytes: u64  [8..16: quota per key]
+    +min_chunk_align: u32  [16..20: ge 128B SignalPad align]
+    +max_slabs: u16  [20..22: default 8]
+    +enable_multicast: bool  [22..23: 4-stage NVLink/MNNVL]
+    +no_split: bool  [23..24: MUST be true]
+    +use_on_oom: bool  [24..25: MUST be false -> OOM-exempt]
+    +_reserved: [u8; 7]  [25..32: zeroed]
+    --
+    +{static} MIN_ALIGN_BYTES: u32 = 128
+    +{static} const default_nvlink_64mib(): Self
+    +validate(&self): Result<(), SymmetricPoolError>
+  }
+
+  ' Row 4: Error Enum & Architecture Note (1 type + note)
+  enum SymmetricPoolError <<rust, error, Clone, Eq, Display + Error + Send + Sync + Into HalError>> #FEE2E2;line:DC2626 {
+    {field} InvalidConfig { reason: &'static str }
+    ZeroByteAllocation
+    {field} AlignmentTooSmall { requested: u32, minimum: u32 }
+    {field} SlabQuotaExceeded { requested: u64, mapped: u64, limit: u64 }
+    {field} SignalChannelsExhausted { slab_id: SymmetricAllocId }
+    {field} EpochMismatch { expected: CommEpoch, actual: CommEpoch }
+    {field} InvalidPeerRank { peer_rank: u32, world_size: u32 }
+    {field} MulticastNotBound { slab_id: SymmetricAllocId }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} DeferredDispatch(OomTelemetryError)
+    {field} Backend(SymmetricMemError)
+    {field} Hal(HalError)
+  }
+
+  note as N_SYMM
+    **Zero-Split, OOM-Exempt & Shared 086 Dispatcher (P4-R3 / P4-R5 / P4-R7)**
+    1. **Fast Path (0 per-op cuMulticastBindMem)**: ""alloc_chunk"" drains ready
+       completions via ""086::DeferredFreeDispatcher::drain_stream"" out-of-lock,
+       then sub-allocates >= 128B-aligned payload offsets + 1 lock-free signal
+       channel from existing ""SymmetricSlabBlock""s. Cold growth drops read lock,
+       calls ""069::SymmetricMemoryService::allocate_and_setup"" (4-stage NVLS),
+       then inserts the indivisible backing slab (""no_split == true"").
+    2. **Signal Pad Protection**: ""SymmetricSlabBlock"" manages ""[0..data_bytes)""
+       relative to ""layout.data_va() >= base_va + 128B""; offset 0 of ""base_va""
+       (""SystemScopeSignalPad"", 16 channels x {seq, flag}) is never exposed.
+    3. **Strict OOM Exemption (P4-R3 / P4-R7)**: Implements ""081::PoolKind::SymmetricPool""
+       (CommP2P class) with ""use_on_oom == false"" and registers **0** hooks or trimmers
+       with ""086::OomPressureGuard"" — prevents collective hang / NVLS unbind storms.
+    4. **Non-Nominal Alias**: ""pub type DeferredChunkReclaimTask = Box<dyn FnOnce() + Send>;""
+  end note
+}
+
+' External Cross-Module Contracts
+class "069::hal::coll::symmetric (L0 HAL)\nSymmetricMemoryService (4-stage NVLink/MNNVL, 0 accel::* imports)\nSymmetricMemoryRegion | SymmetricRegionLayout (64B)\nSystemScopeSignalPad (128B align 128, 16 ch)\nSymmetricAllocId (8B NonZeroU64) | SymmetricMemError" as EXT_069 <<external, 069::hal::coll>> #F8FAFC;line:64748B
+class "042/051/052/065::synop-hal Contracts\n065::CollectiveGroupId (8B) | CommEpoch (8B) | CollectiveDriver::reconfigure\n051::DeviceHandle (8B) | StreamKey (24B) | HalEventToken (24B) | HalError\n052::HardwareDevice | 042::pal::ForkEpochStamp" as EXT_HAL <<external, 042/051/052/065>> #F8FAFC;line:64748B
+class "086::memory::oom_telemetry (Leaf SSOT — P4-R5 / P4-R7)\nDeferredFreeDispatcher (shared Arc SSOT across 081/085/087; out-of-lock drain)\nOomTelemetryError | NOTE: 085 registers 0 hooks on OomPressureGuard\nMaps 1:1 to 081::PoolKind::SymmetricPool { comm_alloc_id: SymmetricAllocId } (P4-R3)" as EXT_086 <<external, 086::memory (SSOT)>> #F8FAFC;line:64748B
+
+' Internal Relationships
+SymmetricPoolRegistry o-- SymmetricSlabPool : "pools by\nSymmetricPoolKey"
+SymmetricPoolRegistry ..> SymmetricPoolKey : "lookup /\nretire_stale_epochs"
+SymmetricPoolRegistry ..> SymmetricPoolConfig : "get_or_create"
+
+SymmetricSlabPool o-- SymmetricSlabBlock : "slabs by\nSymmetricAllocId"
+SymmetricSlabPool ..> SymmetricChunkHandle : "alloc_chunk()"
+SymmetricSlabPool *-- SymmetricPoolKey : "key (24B)"
+SymmetricSlabPool *-- SymmetricPoolConfig : "config (32B)"
+SymmetricSlabPool ..> SymmetricPoolError : "Err"
+
+SymmetricSlabBlock *-- SignalChannelAllocator : "16-ch bitmap"
+SymmetricChunkHandle --> SymmetricSlabBlock : "Arc<slab>"
+SymmetricChunkHandle .. N_SYMM
+
+' External Relationships (routed cleanly downward)
+SymmetricSlabBlock --> EXT_069 : "Arc<SymmetricMemoryRegion>\nlayout (64B) + Service (cold)"
+SignalChannelAllocator ..> EXT_069 : "SystemScopeSignalPad::\nMAX_CHANNELS (16)"
+SymmetricPoolKey ..> EXT_HAL : "CollectiveGroupId /\nCommEpoch / DeviceHandle"
+SymmetricPoolError ..> EXT_HAL : "Into HalError"
+SymmetricChunkHandle --> EXT_086 : "Arc<DeferredFreeDispatcher>\nDrop -> enqueue_deferred"
+SymmetricSlabPool --> EXT_086 : "shared dispatcher\ndrain_stream / drain_all_ready"
+
+' Balanced 4-Row Grid Layout Hints (< 3200px wide)
+SymmetricSlabPool -[hidden]right-> SymmetricPoolRegistry
+
+SymmetricSlabPool -[hidden]down-> SymmetricSlabBlock
+SymmetricSlabBlock -[hidden]right-> SymmetricChunkHandle
+
+SymmetricSlabBlock -[hidden]down-> SignalChannelAllocator
+SignalChannelAllocator -[hidden]right-> SymmetricPoolKey
+SymmetricPoolKey -[hidden]right-> SymmetricPoolConfig
+
+SignalChannelAllocator -[hidden]down-> SymmetricPoolError
+SymmetricPoolError -[hidden]right-> N_SYMM
+
+SymmetricPoolError -[hidden]down-> EXT_069
+N_SYMM -[hidden]down-> EXT_086
+EXT_069 -[hidden]right-> EXT_HAL
+EXT_HAL -[hidden]right-> EXT_086
+
+legend bottom
+  **Class 085 Invariants (crates/synop-compute/src/memory/symmetric_pool.rs — 8 Concrete Types · Reconciled SSOT P4-R3 / P4-R5 / P4-R7 / D4)**
+  • **Single Deferred Dispatcher SSOT (P4-R5 / D4)**: SymmetricSlabPool, SymmetricPoolRegistry, and SymmetricChunkHandle share Arc<086::DeferredFreeDispatcher> instead of duplicating per-stream queues; Chunk Drop enqueues a lock-free subrange + signal-channel reclaim closure gated on last_use_event (0 cudaDeviceSynchronize() storms, 0 remote barriers inside locks).
+  • **Exact C Layouts & 128B Signal Pad Isolation**: SymmetricPoolKey(24B) and SymmetricPoolConfig(32B, no_split=true, use_on_oom=false) are compile-time repr(C) 0-pad asserted; SignalChannelAllocator manages all 16 channels lock-free over 069::SystemScopeSignalPad without exposing offset 0.
+  • **Epoch Safety & OOM Exemption (P4-R3 / P4-R7)**: SymmetricPoolRegistry::retire_stale_epochs cleanly retires prior CommEpoch slabs after 065::CollectiveDriver::reconfigure; 081::PoolKind::SymmetricPool is 100% exempt from 086::OomPressureGuard eviction/trimming.
+endlegend
+
+@enduml

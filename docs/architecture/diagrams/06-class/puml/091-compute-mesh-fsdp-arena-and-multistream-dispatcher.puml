@@ -1,0 +1,250 @@
+@startuml SynOP_Class_091_Compute_Mesh_Fsdp_Arena_And_Multistream_Dispatcher
+title SynOP Class 091 — crates/synop-compute/src/mesh/stream_arena.rs (CA-08 7-Lane MultiStreamDispatcher, SM Carveout & Cap-K=2 Zero-Resize FsdpFixedArena)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/mesh/stream_arena.rs (10 Concrete Types · P4-R2/D1 086::BufferRole · P4-R9/P4-R12/D8 CA-08 + Carveout Tag)" #F0FDFA;line:0D9488 {
+
+  ' Row 1: Dispatcher, StreamLaneTable & FsdpFixedArena (3 Types)
+  class MultiStreamDispatcher <<rust, service, Send + Sync, Same-Stream Elision + Consensus Digest>> #CCFBF1;line:0D9488 {
+    -device: Arc<dyn HardwareDevice>  [052]
+    -lanes: StreamLaneTable  [7 CA-08 lanes]
+    -fsdp_arena: Option<Arc<FsdpFixedArena>>
+    -comm_epoch: AtomicU64  [065::CommEpoch]
+    -schedule_order_digest: AtomicU64  [cross-rank consensus]
+    -same_stream_elision: bool
+    -metrics: Mutex<LaneOverlapMetrics>  [EXACT 88B]
+    --
+    +{static} new(device: Arc<dyn HardwareDevice>, exec_ctx: &ExecutionContext,\n    fsdp_arena: Option<Arc<FsdpFixedArena>>, enable_overlap_fb: bool): Result<Self, StreamArenaError>
+    +lane_table(&self): &StreamLaneTable
+    +fsdp_arena(&self): Option<&#38;Arc<FsdpFixedArena>>
+    +verify_cross_rank_order(&self, epoch: CommEpoch, digest: u64): Result<(), StreamArenaError>
+    +record_lane_event(&self, role: StreamRole, flags: EventFlags): Result<HalEventToken, StreamArenaError>
+    +insert_dependency(&self, producer: StreamRole, consumer: StreamRole,\n    fence: HalEventToken): Result<LaneDependencyEdge, StreamArenaError>
+    +insert_leaf_to_caller_barrier(&self, caller: StreamRole,\n    leaf_tokens: &[(StreamRole, HalEventToken)]): Result<SmallVec<[LaneDependencyEdge; 7]>, StreamArenaError>
+    +acquire_fsdp_unshard_slot(&self, layer_tag: u32): Result<ArenaSlotBinding, StreamArenaError>
+    +release_fsdp_slot(&self, slot_id: FsdpArenaSlotId, compute_done: HalEventToken): Result<(), StreamArenaError>
+    +metrics_snapshot(&self): LaneOverlapMetrics
+  }
+
+  class StreamLaneTable <<rust, struct, Send + Sync, O(1) 7-Lane + P4-R12 SM Carveout>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -lanes: [Arc<dyn ExecutionStream>; 7]  [indexed by StreamRole]
+    -lane_keys: [StreamKey; 7]  [24B cache for O(1) elision]
+    -overlap_bwd_compute: Option<Arc<dyn ExecutionStream>>  [Obj 50 OverlapFB]
+    -sm_carveout: u16  [from 013::ExecutionContext.sm_carveout]
+    --
+    +{static} COMM_CARVEOUT_FLAG: u32 = 0x8000_0000  [P4-R12 PartitionId high-bit tag]
+    +{static} initialize(dev: &dyn HardwareDevice, exec_ctx: &ExecutionContext,\n    enable_overlap_fb: bool): Result<Self, StreamArenaError>
+    +{static} encode_carveout_partition(sm_carveout: u16): Option<PartitionId>
+    +stream(&self, role: StreamRole): &Arc<dyn ExecutionStream>
+    +key(&self, role: StreamRole): StreamKey
+    +overlap_bwd_stream(&self): Option<&#38;Arc<dyn ExecutionStream>>
+    +sm_carveout(&self): u16
+    +is_same_stream(&self, a: StreamRole, b: StreamRole): bool
+  }
+
+  class FsdpFixedArena <<rust, struct, Send + Sync, Ping-Pong Zero-Resize Slab>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -backing_slab: Box<dyn DeviceBuffer>  [allocated ONCE; never resized]
+    -slot_byte_len: u64  [uniform fixed slot, e.g. 64 MiB]
+    -slots: Mutex<Box<[ArenaSlotBinding]>>  [N >= K disjoint slots]
+    -credit_gate: PrefetchCreditGate  [Cap-K <= N, default 2]
+    -next_cursor: AtomicU32  [ping-pong ring index]
+    -reclaim_fence_waits: AtomicU64
+    --
+    +{static} new(dev: &dyn HardwareDevice, num_slots: u32, slot_byte_len: u64,\n    max_inflight_k: u32, align: usize): Result<Arc<Self>, StreamArenaError>
+    +acquire_slot_for_unshard(&self, dev: &dyn HardwareDevice,\n    ag_stream: &dyn ExecutionStream, layer_tag: u32): Result<ArenaSlotBinding, StreamArenaError>
+    +mark_unshard_ready(&self, slot_id: FsdpArenaSlotId, ag_done: HalEventToken): Result<(), StreamArenaError>
+    +release_slot_after_compute(&self, slot_id: FsdpArenaSlotId, compute_done: HalEventToken): Result<(), StreamArenaError>
+    +backing_buffer(&self): &dyn DeviceBuffer
+    +slot_snapshot(&self, id: FsdpArenaSlotId): Result<ArenaSlotBinding, StreamArenaError>
+    +total_reserved_bytes(&self): u64
+  }
+
+  ' Row 2: Cap-K Gate, 64B Slot Binding, 80B Edge & 88B Metrics (4 Types)
+  class PrefetchCreditGate <<rust, sync, Send + Sync, Cap-K=2 Semaphore (0% Spin)>> #DBEAFE;line:2563EB {
+    -max_inflight_k: u32  [DEFAULT_CAP_K = 2, ge 1]
+    -available_credits: AtomicU32
+    -wait_state: Mutex<u32>
+    -credit_cv: Condvar  [0% CPU busy-spin]
+    -peak_inflight: AtomicU32
+    -stall_count: AtomicU64
+    --
+    +{static} DEFAULT_CAP_K: u32 = 2
+    +{static} new(max_inflight_k: u32): Result<Self, StreamArenaError>
+    +try_acquire(&self): bool
+    +acquire_blocking(&self): u32
+    +release(&self)  [guards against over-release]
+    +max_inflight_k(&self): u32 | in_flight(&self): u32
+    +stall_count(&self): u64
+  }
+
+  class ArenaSlotBinding <<rust, value, repr(C), EXACT 64B [1 Cache Line], align(8), Copy>> #DBEAFE;line:2563EB {
+    +slab_base_va: u64  [0..8]
+    +byte_offset: u64  [8..16]
+    +byte_len: u64  [16..24]
+    +reclaim_gate: HalEventToken  [24..48: Compute GPU fence]
+    +slot_id: FsdpArenaSlotId  [48..52]
+    +bound_layer_tag: u32  [52..56]
+    +role: StreamRole  [56..57]
+    +buffer_role: BufferRole  [57..58: P4-R2/D1 086::BufferRole]
+    +state_tag: u8  [58..59: FREE=0 | WRITING=1 | READING=2 | PENDING=3]
+    +zero_resize: bool  [59..60: immutable true]
+    +alignment_log2: u8  [60..61]
+    -_pad: [u8; 3]  [61..64: zeroed]
+    --
+    +{static} new_fixed(slot_id, slab_base_va, byte_offset, byte_len, role, buffer_role): Result<Self, StreamArenaError>
+    +effective_va(&self): u64
+    +validate_against_slab(&self, slab_bytes: u64): Result<(), StreamArenaError>
+    +as_copy_endpoint<'a>(&self, slab: &'a dyn DeviceBuffer): CopyEndpoint<'a>
+  }
+
+  class LaneDependencyEdge <<rust, value, repr(C), EXACT 80B, align(8), Copy>> #DBEAFE;line:2563EB {
+    +producer_stream: StreamKey  [0..24]
+    +consumer_stream: StreamKey  [24..48]
+    +fence_token: HalEventToken  [48..72]
+    +producer_role: StreamRole  [72..73]
+    +consumer_role: StreamRole  [73..74]
+    +elided: bool  [74..75]
+    +is_leaf_to_caller_barrier: bool  [75..76]
+    -_pad: [u8; 4]  [76..80: zeroed]
+    --
+    +was_elided(&self): bool
+    +is_cross_lane(&self): bool
+  }
+
+  class LaneOverlapMetrics <<rust, value, repr(C), EXACT 88B, align(8), Copy, RO L3b>> #DBEAFE;line:2563EB {
+    +dispatched_compute_ops / comm_ops / copy_ops: u64  [0..24]
+    +cross_lane_waits / elided_same_stream_waits: u64  [24..40]
+    +cap_k_credit_stalls / reclaim_fence_waits: u64  [40..56]
+    +total_compute_ns / total_comm_ns / exposed_comm_ns: u64  [56..80]
+    +sm_carveout_count: u16  [80..82]
+    +active_cap_k: u16  [82..84]
+    -_pad: u32  [84..88: zeroed]
+    --
+    +overlap_efficiency(&self): f32
+    +elision_ratio(&self): f32
+    +merge(self, other: Self): Self
+  }
+
+  ' Row 3: StreamRole Enum, Slot ID & Error Taxonomy (3 Types)
+  enum StreamRole <<rust, enum, repr(u8), 1B, Copy, Frozen CA-08 7-Variant P4-R9/D8>> #EDE9FE;line:7C3AED {
+    Compute = 0
+    CommAllGather = 1
+    CommReduceScatter = 2
+    CommAllReduce = 3
+    ParamCopyIn = 4
+    DmaOffload = 5
+    Inspect = 6
+    --
+    +{static} COUNT: usize = 7 | ALL: [Self; 7]
+    +{static} from_u8(v: u8): Option<Self>
+    +{static} from_opschema_comm_role(comm_role: u8): Self
+    +is_comm_lane(self): bool | is_copy_lane(self): bool
+    +default_priority(self): StreamPriority
+  }
+
+  class FsdpArenaSlotId <<rust, value, repr(transparent), 4B, Copy, Eq, Ord, Hash>> #E2E8F0;line:475569 {
+    +0: u32
+    --
+    +{static} new(raw: u32): Self
+    +raw(self): u32
+    +as_usize(self): usize
+  }
+
+  enum StreamArenaError <<rust, error, Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} InvalidArenaConfig { reason: &'static str }
+    {field} ZeroResizeViolation { slot_id: FsdpArenaSlotId, requested: u64, fixed_len: u64 }
+    {field} SlotOutOfBounds { slot_id: FsdpArenaSlotId, end_offset: u64, slab_bytes: u64 }
+    {field} OverlappingArenaSlots { slot_a: FsdpArenaSlotId, slot_b: FsdpArenaSlotId }
+    {field} UnknownSlotId(FsdpArenaSlotId)
+    {field} InvalidSlotStateTransition { slot_id: FsdpArenaSlotId, from: u8, to: u8 }
+    {field} CapKExhausted { max_inflight_k: u32 }
+    {field} SmCarveoutExceedsDevice { requested_sms: u16, device_sms: u32 }
+    {field} ScheduleOrderMismatch { comm_epoch: CommEpoch, expected_digest: u64, actual_digest: u64 }
+    {field} CrossDeviceStreamMismatch { expected: DeviceHandle, actual: DeviceHandle }
+    ArenaNotConfigured
+    {field} Hal(HalError)
+  }
+
+  note right of StreamArenaError
+    **Cap-K=2 Ping-Pong Safety & P4-R12 SM Carveout Proof**
+    1. **Zero Churn / Zero Resize**: backing_slab (N x slot_byte_len) is
+       allocated once; ArenaSlotBinding enforces zero_resize == true, capping
+       HBM independent of depth (0 storage.resize_ calls).
+    2. **HSDP Aliasing & Deadlock Freedom**: Disjoint slots + K <= N ensure
+       slot i is reused for layer L+N only after release_slot_after_compute
+       records reclaim_gate = compute_done_L and returns 1 credit. acquire_slot
+       enqueues GPU-only wait_event(CommAllGather, reclaim_gate) if pending.
+       Compute(L) never waits on AllGather(L+K), guaranteeing progress.
+    3. **P4-R12 SM Carveout Plumbing (0 Edits to Frozen 052)**: When
+       ExecutionContext.sm_carveout > 0, StreamLaneTable::initialize encodes
+       PartitionId(COMM_CARVEOUT_FLAG | sm_carveout) into 052::create_stream,
+       bridging 057::CudaDevice -> 058::CudaGreenContextCarveout losslessly.
+  end note
+}
+
+class "Part 1 & L1 Memory SSOT (011 / 013 / 018 / 086)\n011::DeviceHandle | 013::ExecutionContext (sm_carveout: u16)\n018::CollectiveStartAttrs::COMM_ROLE_* (mapped by StreamRole)\n086::memory::oom_telemetry::BufferRole (1B CA-03 9-var, P4-R2/D1)" as EXT_P1_MEM <<external, 011/013/018/086>> #F8FAFC;line:64748B
+class "L0 HAL Core, Sync & Coll (051 / 052 / 053 / 058 / 065)\n051::{StreamKey (24B), HalEventToken (24B), StreamPriority, StreamLeaseKind, PartitionId, HalError}\n052::{HardwareDevice, DeviceBuffer, ExecutionStream, CopyEndpoint} | 053::EventFlags\n058::CudaGreenContextCarveout (via PartitionId tag) | 065::CommEpoch" as EXT_L0 <<external, 051..053/058/065>> #F8FAFC;line:64748B
+
+' Internal Relationships
+MultiStreamDispatcher *-- StreamLaneTable : "lanes (7 CA-08)"
+MultiStreamDispatcher o-- FsdpFixedArena : "Option<Arc<arena>>"
+MultiStreamDispatcher *-- LaneOverlapMetrics : "metrics (88B)"
+MultiStreamDispatcher ..> LaneDependencyEdge : "same-stream elision /\nleaf-to-caller barrier"
+MultiStreamDispatcher ..> StreamArenaError : "Err"
+
+StreamLaneTable ..> StreamRole : "O(1) role index"
+FsdpFixedArena *-- PrefetchCreditGate : "Cap-K=2 semaphore"
+FsdpFixedArena *-- ArenaSlotBinding : "N disjoint 64B slots"
+ArenaSlotBinding *-- FsdpArenaSlotId : "slot_id [48..52]"
+ArenaSlotBinding *-- StreamRole : "role [56..57]"
+LaneDependencyEdge *-- StreamRole : "producer / consumer"
+
+' External Relationships
+ArenaSlotBinding ..> EXT_P1_MEM : "086::BufferRole [57..58]\n(P4-R2 / D1)"
+StreamRole ..> EXT_P1_MEM : "from_opschema_comm_role\n(018 COMM_ROLE_*)"
+StreamLaneTable ..> EXT_P1_MEM : "ExecutionContext\nsm_carveout"
+StreamLaneTable ..> EXT_L0 : "052::create_stream with\n051::PartitionId carveout tag"
+MultiStreamDispatcher ..> EXT_L0 : "052::HardwareDevice\n053::EventFlags\n065::CommEpoch"
+FsdpFixedArena ..> EXT_L0 : "052::DeviceBuffer\n051::HalEventToken reclaim_gate"
+
+' Balanced 4-Row Grid Layout (< 3400px wide)
+MultiStreamDispatcher -[hidden]down-> StreamLaneTable
+StreamLaneTable -[hidden]right-> FsdpFixedArena
+
+StreamLaneTable -[hidden]down-> LaneOverlapMetrics
+LaneOverlapMetrics -[hidden]right-> LaneDependencyEdge
+LaneDependencyEdge -[hidden]right-> ArenaSlotBinding
+ArenaSlotBinding -[hidden]right-> PrefetchCreditGate
+
+LaneDependencyEdge -[hidden]down-> StreamRole
+StreamRole -[hidden]right-> FsdpArenaSlotId
+FsdpArenaSlotId -[hidden]right-> StreamArenaError
+
+StreamRole -[hidden]down-> EXT_P1_MEM
+StreamArenaError -[hidden]down-> EXT_L0
+EXT_P1_MEM -[hidden]right-> EXT_L0
+
+legend bottom
+  **Class 091 Invariants (crates/synop-compute/src/mesh/stream_arena.rs — 10 Concrete Types · Reconciled SSOT P4-R2 / P4-R9 / P4-R12 / D1 / D8)**
+  • **CA-08 7-Variant StreamRole & Same-Stream Elision**: Locks Compute..Inspect (0..=6) with from_opschema_comm_role (routing 018 AllToAll -> CommAllGather per Seq 62); MultiStreamDispatcher elides redundant HAL wait_event via 24B StreamKey equality and checks schedule_order_digest against NCCL deadlock.
+  • **P4-R2 (D1) First-Class BufferRole & 64B Slot ABI**: ArenaSlotBinding (64B, 1 cache line) imports canonical 1B BufferRole from 086::memory::oom_telemetry (UnshardedSlot / CommStaging) alongside 24B HalEventToken reclaim_gate and zero_resize = true.
+  • **P4-R12 (D8) Non-Breaking SM Carveout**: StreamLaneTable::initialize encodes sm_carveout > 0 into 051::PartitionId high-bit tag (COMM_CARVEOUT_FLAG | sm_carveout) passed to frozen 052::HardwareDevice::create_stream (0 breaking edits to Part 3).
+endlegend
+
+@enduml

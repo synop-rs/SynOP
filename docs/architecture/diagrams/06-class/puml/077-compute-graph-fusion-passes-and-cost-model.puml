@@ -1,0 +1,249 @@
+@startuml SynOP_Class_077_Compute_Graph_Fusion_Passes_And_Cost_Model
+title SynOP Class 077 — crates/synop-compute/src/graph/fusion.rs (OpFlags Fusion, Roofline Cost Model & Numeric/Quant Guards)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/fusion.rs (11 Concrete Types · 0 TLS · Roofline + OpFlags O(1) Fusion)" #EEF2FF;line:4F46E5 {
+
+  class FusionPassPipeline <<rust, orchestrator, Clone>> #E0E7FF;line:4F46E5 {
+    +cost_model: RooflineCostModel
+    +broadcast_guard: BroadcastFusionGuard
+    +quant_validator: QuantFusionValidator
+    +max_cluster_nodes: u16  [default 32]
+    +enable_horizontal_fusion: bool
+    --
+    +{static} from_compile_ctx(ctx: &CompileContext<'_>): Self
+    +run(&self, dag: &LazyDagArena, slice: &[GraphNodeId],\n    geoms: &[NormalizedGeometry], ctx: &CompileContext<'_>)\n    : Result<(Vec<FusionScheduleNode>, FusionStats), FusionError>
+    +check_fusion_edge(&self, prod: &FusionCluster,\n    cons: &FusionCluster, ctx: &CompileContext<'_>)\n    : Result<FusionPatternKind, FusionBarrierReason>
+  }
+
+  class FusionStats <<rust, value, Clone, Copy, Default, Eq>> #DBEAFE;line:2563EB {
+    +input_nodes: u32
+    +output_clusters: u32
+    +fused_elementwise_clusters: u32
+    +fused_quant_clusters: u32
+    +fused_graph_deform_clusters: u32
+    +barriers_reg_pressure: u32
+    +barriers_numeric_or_coord: u32
+    +barriers_broadcast_recompute: u32
+    +barriers_probe_or_collective: u32
+    +est_hbm_bytes_saved: u64
+    +est_launches_eliminated: u32
+    --
+    +fusion_ratio(&self): f32
+    +merge(&mut self, other: &Self)
+  }
+
+  class RooflineCostModel <<rust, model, Clone>> #ECFDF5;line:059669 {
+    +caps: DeviceCapabilitiesSummary  [88B Copy from 013]
+    +peak_fp32_gflops: f64  [analytical; 0 sklearn trees]
+    +max_regs_per_thread_cap: u16  [128 CUDA / 64 Metal-Vk]
+    +smem_headroom_ratio: f32  [default 0.90]
+    +dequant_alu_cost_factor: f32  [in-reg ALU vs HBM BW]
+    +launch_overhead_us: f32  [amortized launch cost]
+    --
+    +{static} from_capabilities(caps: &DeviceCapabilitiesSummary): Self
+    +ridge_point_flops_per_byte(&self): f64
+    +estimate_kernel_time_us(&self, hbm_bytes: u64,\n    flops: u64, dequant_elems: u64): f64
+    +evaluate_merge(&self, prod: &FusionCluster,\n    cons: &FusionCluster, bytes_saved: u64,\n    recompute: u64): Result<f64, FusionBarrierReason>
+    +propose_loop_hint(&self, cluster: &FusionCluster,\n    geom: &NormalizedGeometry): LoopNestHint
+  }
+
+  class BroadcastFusionGuard <<rust, guard, Clone, Copy>> #ECFDF5;line:059669 {
+    +max_recompute_ratio: u64  [default 4]
+    +max_producer_fanout: u8  [default 3 consumers]
+    +max_duplicated_flops_per_elem: u32  [default 16]
+    --
+    +check_broadcast_fusion(&self, prod_flops: u32,\n    expansion: u64, consumers: usize,\n    prod_flags: OpFlags): Result<(), FusionBarrierReason>
+    +is_trivial_scalar_broadcast(&self, expansion: u64,\n    prod_flags: OpFlags): bool
+    .. Anti-Recompute Policy ..
+    Permits cheap bias/cast broadcast fusion
+    Blocks exponential exp/gelu/rsqrt recomputation
+  }
+
+  class QuantFusionValidator <<rust, validator, Clone, Copy>> #ECFDF5;line:059669 {
+    +exec: ExecutionContext  [32B Copy; 0 TLS]
+    +quant_hw_mask: u32  [from DeviceCapabilitiesSummary]
+    +tensor_core_dtypes_mask: u64  [from caps]
+    --
+    +{static} from_compile_ctx(ctx: &CompileContext<'_>): Self
+    +validate_quant_fusion(&self, prod: &OpDescriptor,\n    cons: &OpDescriptor, src_fmt: StorageFormat,\n    dst_fmt: StorageFormat, arg_idx: u8)\n    : Result<(), FusionBarrierReason>
+    +validate_fp32_coord_boundary(&self, desc: &OpDescriptor,\n    arg_idx: u8, actual: ScalarDType)\n    : Result<(), FusionBarrierReason>
+    .. Policy Enforcement ..
+    OpFlags::QUANT_FUSIBLE & K-alignment check
+    FiveAxisNumericPolicy parity & FP32_COORD_REQUIRED
+  }
+
+  class FusionScheduleNode <<rust, struct, Clone, Eq>> #E0E7FF;line:4F46E5 {
+    +schedule_idx: u32  [monotonic t = 0..N]
+    +cluster: FusionCluster
+    +deps_schedule_idx: SmallVec<[u32; 4]>
+    +is_collective: bool
+    +is_probe_anchored: bool  [blocks 078 in-place]
+    +target_layout: LayoutContract
+  }
+
+  class FusionCluster <<rust, struct, Clone, Eq>> #E0E7FF;line:4F46E5 {
+    +cluster_id: u32
+    +pattern: FusionPatternKind
+    +anchor_node: GraphNodeId
+    +nodes: SmallVec<[GraphNodeId; 8]>  [topo order]
+    +external_inputs: SmallVec<[GraphEdgeId; 8]>
+    +external_outputs: SmallVec<[GraphEdgeId; 4]>
+    +internal_eliminated_edges: SmallVec<[GraphEdgeId; 8]>  [0B HBM]
+    +geometry_sig: GeometrySignature  [16B from 076]
+    +loop_hint: LoopNestHint  [32B repr(C)]
+    +est_shared_mem_bytes: u32
+    +est_regs_per_thread: u16
+    +est_hbm_bytes_saved: u64
+    +est_flops: u64
+    +barrier_before: Option<FusionBarrierReason>
+    +barrier_after: Option<FusionBarrierReason>
+    --
+    +{static} singleton(id: u32, node: GraphNodeId,\n    sig: GeometrySignature): Self
+    +node_count(&self): usize
+    +is_fused(&self): bool
+    +arithmetic_intensity(&self): f64
+  }
+
+  enum FusionError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} CyclicClusterDependency { cluster_a: u32, cluster_b: u32 }
+    {field} UnknownNode(GraphNodeId)
+    {field} UnknownEdge(GraphEdgeId)
+    {field} GeometryMissing(GraphNodeId)
+    {field} NumericPolicyViolation { node: GraphNodeId, reason: FusionBarrierReason }
+    {field} Fp32CoordInvariantBreach { node: GraphNodeId, arg_index: u8, actual: ScalarDType }
+    {field} ClusterBudgetExceeded { nodes: usize, max_nodes: u16 }
+    {field} Geometry(GeometryError)
+    {field} Schema(OpSchemaError)
+  }
+
+  enum FusionPatternKind <<rust, enum, repr(u8), 1B, Copy, Hash>> #F5F3FF;line:7C3AED {
+    ElementwiseChain = 0
+    EpilogueMatMul = 1
+    ReductionChain = 2
+    NormActivation = 3
+    QuantDequantFusion = 4
+    SoftmaxOnline = 5
+    SddmmGspmmFusion = 6
+    DeformableZeroIm2col = 7
+  }
+
+  class LoopNestHint <<rust, value, repr(C), EXACT 32B, align(4), Copy, Hash>> #DBEAFE;line:2563EB {
+    +tile_sizes: [u32; 4]  [0..16, M/N/K/Vec]
+    +shared_mem_bytes: u32  [16..20]
+    +unroll_factor: u16  [20..22]
+    +split_k_factor: u16  [22..24, Seq 54 hub-deg]
+    +est_regs_per_thread: u16  [24..26]
+    +vector_width_elems: u8  [26..27, 1|2|4|8]
+    +preferred_layout: ContiguityKind  [27..28]
+    +num_warps: u8  [28..29]
+    +flags: u8  [29..30, HINT_* bitmask]
+    +_pad: [u8; 2]  [30..32, zeroed]
+    --
+    +{static} HINT_SMEM | HINT_ONLINE_SOFTMAX | HINT_ZERO_IM2COL
+    +{static} HINT_COOP | HINT_TMA | HINT_FP32_COORD
+  }
+
+  enum FusionBarrierReason <<rust, enum, repr(u8), 1B, Copy, Hash>> #F5F3FF;line:7C3AED {
+    MemoryWriteConflict = 0
+    NumericPolicyBoundary = 1
+    Fp32CoordBoundary = 2
+    RegisterPressureCap = 3
+    NonFusibleOp = 4
+    CollectiveBoundary = 5
+    ProbeHookBoundary = 6
+    BroadcastRecomputeLimit = 7
+  }
+
+  note right of FusionStats
+    **Pattern & Barrier Guarantees**
+    • **0B HBM Domain Fusion**: ""SddmmGspmmFusion""
+      eliminates ""[|E|, d]"" materialization;
+      ""DeformableZeroIm2col"" eliminates ""im2col"" while
+      pinning ""FP32_COORD_REQUIRED"" coordinates.
+    • **Conservative Spill Cap**: Exceeding ""max_regs""
+      or ""smem_headroom_ratio"" returns
+      ""Err(RegisterPressureCap)"" for safe unfuse.
+    • **0 Global State / 0 TLS**: Snapshots ""CompileContext""
+      at pass entry; feeds 078 & 080 directly.
+  end note
+}
+
+class "073 / 076::synop-compute::graph\nLazyDagArena | GraphNodeId | GraphEdgeId\nNormalizedGeometry | GeometrySignature (16B)\nContiguityKind | GeometryError" as EXT_GRAPH <<external, synop-compute::graph>> #F8FAFC;line:64748B
+class "010-013::synop-opschema\nOpDescriptor | OpFlags (u64) | OpSchemaError\nCompileContext<'_> | ExecutionContext (32B)\nDeviceCapabilitiesSummary (88B) | FiveAxisNumericPolicy\nLayoutContract" as EXT_OPSCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+class "001 / 017::synop-dtype & quant\nStorageFormat | ScalarDType\nScalingType | EpilogueKind" as EXT_DTYPE <<external, synop-dtype / ops>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+FusionPassPipeline *-- RooflineCostModel : "cost_model"
+FusionPassPipeline *-- BroadcastFusionGuard : "broadcast_guard"
+FusionPassPipeline *-- QuantFusionValidator : "quant_validator"
+FusionPassPipeline ..> FusionScheduleNode : "emits schedule"
+FusionPassPipeline ..> FusionStats : "emits stats"
+FusionPassPipeline ..> FusionError : "returns Err"
+
+RooflineCostModel ..> FusionCluster : "evaluate_merge()"
+RooflineCostModel ..> LoopNestHint : "propose_loop_hint()"
+RooflineCostModel ..> FusionBarrierReason : "RegisterPressureCap"
+BroadcastFusionGuard ..> FusionBarrierReason : "BroadcastRecomputeLimit"
+QuantFusionValidator ..> FusionBarrierReason : "Numeric / Fp32Coord"
+
+FusionScheduleNode *-- FusionCluster : "owns cluster"
+FusionCluster *-- FusionPatternKind : "pattern"
+FusionCluster *-- LoopNestHint : "loop_hint (32B)"
+FusionCluster ..> FusionBarrierReason : "barrier_before / after"
+FusionError ..> FusionBarrierReason : "NumericPolicyViolation"
+
+' External Relationships (downward to bottom tier)
+FusionCluster ..> EXT_GRAPH : "GraphNodeId / GraphEdgeId\nGeometrySignature"
+LoopNestHint ..> EXT_GRAPH : "ContiguityKind [27..28]"
+FusionError ..> EXT_GRAPH : "Geometry(GeometryError)"
+RooflineCostModel *-- EXT_OPSCHEMA : "DeviceCapsSummary\n(88B)"
+QuantFusionValidator *-- EXT_OPSCHEMA : "ExecutionContext\n(32B)"
+QuantFusionValidator ..> EXT_DTYPE : "StorageFormat /\nScalarDType"
+FusionError ..> EXT_OPSCHEMA : "Schema(OpSchemaError)"
+
+' Balanced Grid Layout Hints
+FusionPassPipeline -[hidden]right-> FusionStats
+
+FusionPassPipeline -[hidden]down-> RooflineCostModel
+RooflineCostModel -[hidden]right-> BroadcastFusionGuard
+BroadcastFusionGuard -[hidden]right-> QuantFusionValidator
+
+RooflineCostModel -[hidden]down-> FusionScheduleNode
+BroadcastFusionGuard -[hidden]down-> FusionCluster
+QuantFusionValidator -[hidden]down-> FusionError
+FusionScheduleNode -[hidden]right-> FusionCluster
+FusionCluster -[hidden]right-> FusionError
+
+FusionScheduleNode -[hidden]down-> FusionPatternKind
+FusionCluster -[hidden]down-> LoopNestHint
+FusionError -[hidden]down-> FusionBarrierReason
+FusionPatternKind -[hidden]right-> LoopNestHint
+LoopNestHint -[hidden]right-> FusionBarrierReason
+
+FusionPatternKind -[hidden]down-> EXT_GRAPH
+LoopNestHint -[hidden]down-> EXT_OPSCHEMA
+FusionBarrierReason -[hidden]down-> EXT_DTYPE
+EXT_GRAPH -[hidden]right-> EXT_OPSCHEMA
+EXT_OPSCHEMA -[hidden]right-> EXT_DTYPE
+
+legend bottom
+  **Class 077 Invariants (crates/synop-compute/src/graph/fusion.rs — 11 Concrete Types · SSOT P4-R1 / P4-R4)**
+  • **Exact 32B Layout (0 Implicit Pad)**: LoopNestHint(32B, align 4) encodes M/N/K/Vec tiles, SMEM, Split-K (Seq 54 hub-degree gSpMM), warp count, and preferred ContiguityKind for codegen & 080::ScheduleEmitter.
+  • **Analytical Roofline (0 Hardcoded ML Trees)**: RooflineCostModel derives ridge points directly from 013::DeviceCapabilitiesSummary(88B); QuantFusionValidator enforces OpFlags::QUANT_FUSIBLE, FiveAxisNumericPolicy, and FP32_COORD_REQUIRED.
+  • **Canonical 073/076 Contracts (P4-R1/P4-R4)**: Uses GraphNodeId, GraphEdgeId, LazyDagArena, and emits &[FusionScheduleNode] directly consumed by 078::LivenessAnalyzer and 080::ScheduleEmitter.
+endlegend
+
+@enduml

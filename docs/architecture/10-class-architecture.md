@@ -1,14 +1,14 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **71 / 206 Complete (Parts 1–3 `001`–`071` 100% Complete & Visually Verified · Foundation + Full L0 `synop-hal` 100% Complete · Next: Part 4 `072`–`091`)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–3 `001`–`071` Complete)** → State/Activity (2)
+> **Status**: **91 / 206 Complete (Parts 1–4 `001`–`091` 100% Complete & Visually Verified · Foundation + Full L0 `synop-hal` + Full L1 `synop-compute` 100% Complete · Next: Part 5 `092`–`105`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–4 `001`–`091` Complete)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
 
 ## 1. UML 2.5 구현 수준 원자 클래스 다이어그램 설계 규율
 
-객체 아키텍처([08-object-architecture.md](08-object-architecture.md), 64종)가 동결 시점의 인스턴스 메모리 레이아웃을, 시퀀스 아키텍처([09-sequence-architecture.md](09-sequence-architecture.md), 62종)가 시간축 상호작용 프로토콜을 확정했다면, 본 클래스 아키텍처 명세는 **실제 Rust 워크스페이스(`crates/*` 12개 + `synop-opschema-macros` + `synop` 퍼사드 + `bindings/*` 5개 + `xtask/`)로 1:1 직결되는 모든 `trait` · `struct` · `enum` · `Error` · `#[repr(C)]` C99 ABI · 4-언어 바인딩 타입**을 총 **10개 파트 · 206종 · 1,870개 구체 타입**으로 완결한다.
+객체 아키텍처([08-object-architecture.md](08-object-architecture.md), 64종)가 동결 시점의 인스턴스 메모리 레이아웃을, 시퀀스 아키텍처([09-sequence-architecture.md](09-sequence-architecture.md), 62종)가 시간축 상호작용 프로토콜을 확정했다면, 본 클래스 아키텍처 명세는 **실제 Rust 워크스페이스(`crates/*` 12개 + `synop-opschema-macros` + `synop` 퍼사드 + `bindings/*` 5개 + `xtask/`)로 1:1 직결되는 모든 `trait` · `struct` · `enum` · `Error` · `#[repr(C)]` C99 ABI · 4-언어 바인딩 타입**을 총 **10개 파트 · 206종 · 1,875개 구체 타입**으로 완결한다.
 
 1. **1장 = 1개 구체 소스 모듈 (6~11개 구체 타입 엄수)**: 거대한 서브시스템(예: 7개 독립 하드웨어 드라이버, 14개 연산 도메인, 전 NN 레이어군, 7개 타깃 백엔드 코드젠 이미터, 4개 호스트 언어 바인딩)을 한 장에 압축하지 않고, 모든 `crates/*/src/*.rs` · `bindings/*` · `xtask/src/*` 모듈 단위로 1:1 분해한다.
 2. **초저속 클래스-바이-클래스 검토 규율**: 소규모 배치(2~3장, 약 20~30개 구체 타입)마다 다이어그램 작성에 앞서 모든 클래스의 **정확한 Rust/C99/호스트 언어 시그니처(필드·비트폭·`#[repr]`·제네릭·수명·트레잇 바운드·메서드·에러 변형)**를 먼저 검토·확정한 뒤 `.puml` 작성, Kroki PNG 렌더링(`< 4096px`), 직접 시각 검수를 수행한다.
@@ -62,14 +62,14 @@
 | **Part 1** | Foundation (`synop-dtype` · `synop-opschema` · `macros` · `xtask`) | `001`–`036` | 36 | 305 | ✅ `36/36` 완료 (100%) |
 | **Part 2** | L0 HAL Part 1 (`synop-hal::{pal, cpu}`) | `037`–`050` | 14 | 131 | ✅ `14/14` 완료 (100%) |
 | **Part 3** | L0 HAL Part 2 (`synop-hal::{core, sync, registry, accel, coll}`) | `051`–`071` | 21 | 200 | ✅ `21/21` 완료 (100%) |
-| **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 191 | 다음 예정 |
-| **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | 대기 |
+| **Part 4** | L1 Compute (`synop-compute::{op_registry, graph, memory, mesh}`) | `072`–`091` | 20 | 192 | ✅ `20/20` 완료 (100%) |
+| **Part 5** | L2 Tensor (`synop-tensor`) | `092`–`105` | 14 | 129 | 다음 예정 |
 | **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | 대기 |
 | **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | 대기 |
 | **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | 대기 |
 | **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 대기 |
 | **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,874** | **`71/206` 완료 (Parts 1–3 100%)** |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`91/206` 완료 (Parts 1–4 100%)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -157,30 +157,30 @@
 | **070** | [`070-hal-coll-rdma-transport-and-arm64-bridge`](diagrams/06-class/puml/070-hal-coll-rdma-transport-and-arm64-bridge.puml) ([PNG](diagrams/06-class/rendered/070-hal-coll-rdma-transport-and-arm64-bridge.png)) | `crates/synop-hal/src/coll/rdma.rs` | 11 | ✅ 완료 |
 | **071** | [`071-hal-coll-rendezvous-store-rustls`](diagrams/06-class/puml/071-hal-coll-rendezvous-store-rustls.puml) ([PNG](diagrams/06-class/rendered/071-hal-coll-rendezvous-store-rustls.png)) | `crates/synop-hal/src/coll/rendezvous.rs` | 9 | ✅ 완료 |
 
-### Part 4 — L1 `synop-compute` (`072`–`091`, 20장)
+### Part 4 — L1 `synop-compute` (`072`–`091`, 20장 · 192타입 — ✅ 100% Complete)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **072** | `072-compute-op-registry-and-dispatcher` | `crates/synop-compute/src/op_registry.rs` | 9 | 예정 |
-| **073** | `073-compute-graph-processor-and-lazy-dag` | `crates/synop-compute/src/graph/dag.rs` | 11 | 예정 |
-| **074** | `074-compute-graph-stateless-prng` | `crates/synop-compute/src/graph/prng.rs` | 9 | 예정 |
-| **075** | `075-compute-graph-irregular-and-ragged-layouts` | `crates/synop-compute/src/graph/sparse_layout.rs` | 10 | 예정 |
-| **076** | `076-compute-graph-slicing-and-geometry-normalizer` | `crates/synop-compute/src/graph/geometry.rs` | 9 | 예정 |
-| **077** | `077-compute-graph-fusion-passes-and-cost-model` | `crates/synop-compute/src/graph/fusion.rs` | 11 | 예정 |
-| **078** | `078-compute-graph-inplace-prover-and-strip-packing` | `crates/synop-compute/src/graph/inplace_planner.rs` | 10 | 예정 |
-| **079** | `079-compute-graph-32bit-indexing-and-launch-abi` | `crates/synop-compute/src/graph/indexing_abi.rs` | 8 | 예정 |
-| **080** | `080-compute-graph-schedule-emitter-and-program-cache` | `crates/synop-compute/src/graph/program_cache.rs` | 9 | 예정 |
-| **081** | `081-compute-memory-buffer-ownership-and-autostream` | `crates/synop-compute/src/memory/buffer_table.rs` | 11 | 예정 |
-| **082** | `082-compute-memory-discrete-slab-and-vmm-backing` | `crates/synop-compute/src/memory/slab_vmm.rs` | 9 | 예정 |
-| **083** | `083-compute-memory-uma-and-paged-block-pools` | `crates/synop-compute/src/memory/uma_paged.rs` | 9 | 예정 |
-| **084** | `084-compute-memory-graph-private-pool` | `crates/synop-compute/src/memory/graph_pool.rs` | 8 | 예정 |
-| **085** | `085-compute-memory-symmetric-slab-pool` | `crates/synop-compute/src/memory/symmetric_pool.rs` | 8 | 예정 |
-| **086** | `086-compute-memory-deferred-free-oom-and-telemetry` | `crates/synop-compute/src/memory/oom_telemetry.rs` | 10 | 예정 |
-| **087** | `087-compute-memory-pinned-staging-and-tiered-stores` | `crates/synop-compute/src/memory/staging_stores.rs` | 10 | 예정 |
-| **088** | `088-compute-mesh-cute-topology-and-comm-registry` | `crates/synop-compute/src/mesh/topology.rs` | 10 | 예정 |
-| **089** | `089-compute-mesh-sharding-propagator-and-redistribute` | `crates/synop-compute/src/mesh/sharding.rs` | 11 | 예정 |
-| **090** | `090-compute-mesh-linear-ssa-collectives-and-hybrid-emb` | `crates/synop-compute/src/mesh/collective_ssa.rs` | 9 | 예정 |
-| **091** | `091-compute-mesh-fsdp-arena-and-multistream-dispatcher` | `crates/synop-compute/src/mesh/stream_arena.rs` | 10 | 예정 |
+| **072** | [`072-compute-op-registry-and-dispatcher`](diagrams/06-class/puml/072-compute-op-registry-and-dispatcher.puml) ([PNG](diagrams/06-class/rendered/072-compute-op-registry-and-dispatcher.png)) | `crates/synop-compute/src/op_registry.rs` | 9 | ✅ 완료 |
+| **073** | [`073-compute-graph-processor-and-lazy-dag`](diagrams/06-class/puml/073-compute-graph-processor-and-lazy-dag.puml) ([PNG](diagrams/06-class/rendered/073-compute-graph-processor-and-lazy-dag.png)) | `crates/synop-compute/src/graph/dag.rs` | 11 | ✅ 완료 |
+| **074** | [`074-compute-graph-stateless-prng`](diagrams/06-class/puml/074-compute-graph-stateless-prng.puml) ([PNG](diagrams/06-class/rendered/074-compute-graph-stateless-prng.png)) | `crates/synop-compute/src/graph/prng.rs` | 9 | ✅ 완료 |
+| **075** | [`075-compute-graph-irregular-and-ragged-layouts`](diagrams/06-class/puml/075-compute-graph-irregular-and-ragged-layouts.puml) ([PNG](diagrams/06-class/rendered/075-compute-graph-irregular-and-ragged-layouts.png)) | `crates/synop-compute/src/graph/sparse_layout.rs` | 10 | ✅ 완료 |
+| **076** | [`076-compute-graph-slicing-and-geometry-normalizer`](diagrams/06-class/puml/076-compute-graph-slicing-and-geometry-normalizer.puml) ([PNG](diagrams/06-class/rendered/076-compute-graph-slicing-and-geometry-normalizer.png)) | `crates/synop-compute/src/graph/geometry.rs` | 9 | ✅ 완료 |
+| **077** | [`077-compute-graph-fusion-passes-and-cost-model`](diagrams/06-class/puml/077-compute-graph-fusion-passes-and-cost-model.puml) ([PNG](diagrams/06-class/rendered/077-compute-graph-fusion-passes-and-cost-model.png)) | `crates/synop-compute/src/graph/fusion.rs` | 11 | ✅ 완료 |
+| **078** | [`078-compute-graph-inplace-prover-and-strip-packing`](diagrams/06-class/puml/078-compute-graph-inplace-prover-and-strip-packing.puml) ([PNG](diagrams/06-class/rendered/078-compute-graph-inplace-prover-and-strip-packing.png)) | `crates/synop-compute/src/graph/inplace_planner.rs` | 10 | ✅ 완료 |
+| **079** | [`079-compute-graph-32bit-indexing-and-launch-abi`](diagrams/06-class/puml/079-compute-graph-32bit-indexing-and-launch-abi.puml) ([PNG](diagrams/06-class/rendered/079-compute-graph-32bit-indexing-and-launch-abi.png)) | `crates/synop-compute/src/graph/indexing_abi.rs` | 8 | ✅ 완료 |
+| **080** | [`080-compute-graph-schedule-emitter-and-program-cache`](diagrams/06-class/puml/080-compute-graph-schedule-emitter-and-program-cache.puml) ([PNG](diagrams/06-class/rendered/080-compute-graph-schedule-emitter-and-program-cache.png)) | `crates/synop-compute/src/graph/program_cache.rs` | 9 | ✅ 완료 |
+| **081** | [`081-compute-memory-buffer-ownership-and-autostream`](diagrams/06-class/puml/081-compute-memory-buffer-ownership-and-autostream.puml) ([PNG](diagrams/06-class/rendered/081-compute-memory-buffer-ownership-and-autostream.png)) | `crates/synop-compute/src/memory/buffer_table.rs` | 11 | ✅ 완료 |
+| **082** | [`082-compute-memory-discrete-slab-and-vmm-backing`](diagrams/06-class/puml/082-compute-memory-discrete-slab-and-vmm-backing.puml) ([PNG](diagrams/06-class/rendered/082-compute-memory-discrete-slab-and-vmm-backing.png)) | `crates/synop-compute/src/memory/slab_vmm.rs` | 9 | ✅ 완료 |
+| **083** | [`083-compute-memory-uma-and-paged-block-pools`](diagrams/06-class/puml/083-compute-memory-uma-and-paged-block-pools.puml) ([PNG](diagrams/06-class/rendered/083-compute-memory-uma-and-paged-block-pools.png)) | `crates/synop-compute/src/memory/uma_paged.rs` | 9 | ✅ 완료 |
+| **084** | [`084-compute-memory-graph-private-pool`](diagrams/06-class/puml/084-compute-memory-graph-private-pool.puml) ([PNG](diagrams/06-class/rendered/084-compute-memory-graph-private-pool.png)) | `crates/synop-compute/src/memory/graph_pool.rs` | 8 | ✅ 완료 |
+| **085** | [`085-compute-memory-symmetric-slab-pool`](diagrams/06-class/puml/085-compute-memory-symmetric-slab-pool.puml) ([PNG](diagrams/06-class/rendered/085-compute-memory-symmetric-slab-pool.png)) | `crates/synop-compute/src/memory/symmetric_pool.rs` | 8 | ✅ 완료 |
+| **086** | [`086-compute-memory-deferred-free-oom-and-telemetry`](diagrams/06-class/puml/086-compute-memory-deferred-free-oom-and-telemetry.puml) ([PNG](diagrams/06-class/rendered/086-compute-memory-deferred-free-oom-and-telemetry.png)) | `crates/synop-compute/src/memory/oom_telemetry.rs` | 11 | ✅ 완료 |
+| **087** | [`087-compute-memory-pinned-staging-and-tiered-stores`](diagrams/06-class/puml/087-compute-memory-pinned-staging-and-tiered-stores.puml) ([PNG](diagrams/06-class/rendered/087-compute-memory-pinned-staging-and-tiered-stores.png)) | `crates/synop-compute/src/memory/staging_stores.rs` | 10 | ✅ 완료 |
+| **088** | [`088-compute-mesh-cute-topology-and-comm-registry`](diagrams/06-class/puml/088-compute-mesh-cute-topology-and-comm-registry.puml) ([PNG](diagrams/06-class/rendered/088-compute-mesh-cute-topology-and-comm-registry.png)) | `crates/synop-compute/src/mesh/topology.rs` | 10 | ✅ 완료 |
+| **089** | [`089-compute-mesh-sharding-propagator-and-redistribute`](diagrams/06-class/puml/089-compute-mesh-sharding-propagator-and-redistribute.puml) ([PNG](diagrams/06-class/rendered/089-compute-mesh-sharding-propagator-and-redistribute.png)) | `crates/synop-compute/src/mesh/sharding.rs` | 11 | ✅ 완료 |
+| **090** | [`090-compute-mesh-linear-ssa-collectives-and-hybrid-emb`](diagrams/06-class/puml/090-compute-mesh-linear-ssa-collectives-and-hybrid-emb.puml) ([PNG](diagrams/06-class/rendered/090-compute-mesh-linear-ssa-collectives-and-hybrid-emb.png)) | `crates/synop-compute/src/mesh/collective_ssa.rs` | 9 | ✅ 완료 |
+| **091** | [`091-compute-mesh-fsdp-arena-and-multistream-dispatcher`](diagrams/06-class/puml/091-compute-mesh-fsdp-arena-and-multistream-dispatcher.puml) ([PNG](diagrams/06-class/rendered/091-compute-mesh-fsdp-arena-and-multistream-dispatcher.png)) | `crates/synop-compute/src/mesh/stream_arena.rs` | 10 | ✅ 완료 |
 
 ### Part 5 — L2 `synop-tensor` (`092`–`105`, 14장)
 
@@ -368,3 +368,15 @@
 - **`crates/synop-hal/src/coll/` (`065`–`071`, 7장 · 66타입, `0 api_mutex_`, `0 OpenSSL`, 단방향 DIP)**:
   - `CollectiveDriver`(구체 `Option<&SymmetricMemoryService>`/`Option<&RdmaTransport>` 직접 노출, `018::ReduceCommOp`) · 선형 `CollectiveAsyncToken`, 정확 `88B align(8)` `CollectiveFlightRecord`(`peer_rank_valid: u8`, `11×AtomicU64` Miri/TSan 시클락 링) · 60b FFI 핀 `CollectiveHandleLease` · 0.0ms `SwarNanScanner`, 0-`api_mutex_` `NcclCollectiveDriver`(`blocking=false`, ~5ns `RwLock<Arc>` 스왑) · `PjrtIciDriver` · 순수 Rust `GlooCollectiveDriver`(`SingleRankNoop` 0-소켓 패스트패스)를 완결하였다.
   - 64B `SymmetricRegionLayout`(`data_offset>=128`) · 128B `SystemScopeSignalPad` · 4단계 `MulticastSetupStage` `SymmetricMemoryService`, `051→070→052→057/059` 비순환 `StreamMemOrderBackend` 5메서드 DIP · 96B `RdmaAccessGrant`(와이어 `ttl_ns` → 수신 시 로컬 단조 `expiry_ns` NTP 스큐 면역) · `TransportAborted` 0B 리스 회수 · `RdmaCompletionChannel::drop` `ibv_ack_cq_events` 선행 플러시, 그리고 순수 Rust `rustls` TLS 1.3 mTLS · 키 제로화 · O(1) CAS `TcpRustlsRendezvousStore`를 완결하였다.
+
+### §5.4 Part 4 — L1 `synop-compute` (`072`–`091`, 20장 · 192타입 — ✅ 100% Complete, L1 `synop-compute` 100% 완결)
+- **`crates/synop-compute/src/{op_registry, graph}/` (`072`–`080`, 9장 · 86타입, `GATE-01/02/03`, 0 `.init_array`, 0 TLS 핫패스)**:
+  - `op_registry.rs`(`072`): 명시 `synop_runtime_init()`(`OnceLock<RuntimeInitStamp(32B)>`), Tier-1 `.rodata CoreOpTableView`(0 락) + Tier-2 `ArcSwap<ExtOpRegistry>` RCU, `ExplicitAbsPathOnly` `OotOpPluginEntry`(`_lib` 최후 필드 RFC 1857) 및 `056::ServiceFallbackReason` 하드 정책 위반 차단을 고정하였다.
+  - `graph/{dag, prng, sparse_layout}`(`073`–`075`): 정준 `GraphNodeId`/`GraphEdgeId`(4B) · `128B align(64)` `GraphNode`(인라인 32B `ExecutionContext`) · `LazyDagArena` · `GraphProcessor`(단일 `CompileContext<'_>` 스냅샷), `ADR-002` 무상태 Philox(`PrngKeyHandle(24B)` · 32× `BitPacked1`/시드-온리 `DropoutMaskPlan(56B)` · `PrngEpochGuard`), 그리고 7종 `#[repr(C)]` 비정형/Ragged 레이아웃(`192B CsrCscDualView` · `128B DegreeBucketPartition` · `128B BlockSparseMaskBcsr` · `160B SparseVoxelHashTable` · `96B RaggedLayoutMeta` Q3 16B 정렬 · `128B HaloExchangeIndex` · `EventStreamAer`)을 완결하였다.
+  - `graph/{geometry, fusion, inplace_planner, indexing_abi, program_cache}`(`076`–`080`): G1-Q1 `BlockAlignmentGuard` `SliceAlgebra` + `DimCollapsePass`(`NC11` 보존), `OpFlags`·`DeviceCapabilitiesSummary(88B)` 분석 루프라인 `FusionPassPipeline`(GNN `gSDDMM+gSpMM` 0-`[|E|,d]` · Deformable 0-`im2col` · `FP32_COORD_REQUIRED`), 10-게이트 `InplaceProver`(`TooHard → SafeCopy`) + 2D `StripPackingAllocator`(`WorkspacePlan`), `u128 abs()` 32비트 증명 + `12B IntDividerU32` + `SplitUntil32Bit` + `128B align(16) KernelLaunchAbiHeader`(Vulkan 푸시 상수 직납) + `256B align(16)` 무-union `StridedArgDescriptor`, 그리고 `48B ProgramCacheKey` · `CompiledSchedule`(별칭 `ExecutableProgram`, `065::CollectiveGroupId(8B)` 선형 SSA 1:1 검증) · 샤드 LRU `ProgramCache`(`086::OomRecoveryHook` prio 16)를 완결하였다.
+- **`crates/synop-compute/src/memory/` (`081`–`087`, 7장 · 66타입, 순수 리프 `086`, 0 `recursive_mutex`)**:
+  - `oom_telemetry.rs`(`086`, 리프 SSOT): 동결 `CA-03` 9-variant `BufferRole(1B)` 정식 소유 · 2인자 `OomRecoveryHook` DIP(`GATE-01` 0 역참조) · 0-락 진입 4계층 비순환 락 DAG `OomPressureGuard` · 전 풀 공용 단일 `DeferredFreeDispatcher`(HoL-free + `PendingHostFrees`) · `48B MemoryTraceEvent` Vyukov 락프리 MPSC 링 · `96B MemoryTelemetrySnapshot` · `8B AllocTagId`를 고정하였다.
+  - `buffer_table.rs`(`081`) · `slab_vmm.rs`(`082`) · `uma_paged.rs`(`083`): `BufferId(8B NonZeroU64)` · `128B` 4-슬롯 락프리 `AutoStreamUseTracker`(`≤4` 스트림 0-락 `Arc::try_unwrap` Drop) · EDEL `ExternalBufferBridge` · 단일 `48B StreamRouteOverride` 테이블, `67`-샤드 `segment_id % 67` ABBA-Free `DiscreteSlabVmmPool`(별칭 `DiscreteSlabBuddyPool`, 3단계 락 외부 VMM 트림), 4-티어 `UmaPoolManager`(별칭 `UmaZeroCopyAllocator`) 및 단일 64비트 원자 `ref:24|dma_pin:24|gen:12|flags:4` 무-UAF `PagedBlockFreeStack`·`PagedBlockPool`(부팅 1회 RDMA MR)을 완결하였다.
+  - `graph_pool.rs`(`084`) · `symmetric_pool.rs`(`085`) · `staging_stores.rs`(`087`): `081::BufferTable` 단일 라우트 + `055::GraphCaptureGuard`/`GraphPoolGuard<'cap>` 컴파일 타임 LIFO 2× RAII 0B-누수 롤백 `GraphPrivatePoolManager`, OOM 완전 면제(`use_on_oom=false`, `no_split=true`) + 16-채널 `SignalChannelAllocator` `SymmetricSlabPool`, 그리고 `INV-5` 순수 DMA `K=3` `PinnedStagingRing`(`FutexWord` 유휴 0%) + 노드 로컬 3계층 `HostTieredStore`(HBM↔Host↔64b NVMe `MappedFile`, `OomRecoveryHook` prio 64)를 완결하였다.
+- **`crates/synop-compute/src/mesh/` (`088`–`091`, 4장 · 40타입, `CA-08` · `AffineExactlyOnce` · `Cap-K=2`)**:
+  - `152B` 무-힙 전단사 `CuteLayout`(비연속 슬라이싱 닫힘) + 단일 축 원자 재구성 `CommRegistry`(`088`), 직교 `Placement::StridedShard(SymDim)` + `20B ShardOrder` + 무상태 Dijkstra `ShardingPropagator`(Case 8/10/11 무음 오염 차단) + L6 읽기 전용 `LocalShapeProjection`(`ChunkBounds`) (`089`), 정적·동적 $\text{use\_count}\equiv 1$ `LinearTokenTracker` + `CollectiveSsaRuntime` + `027` 3계층 `HybridEmbeddingShardingPlan`/`AllToAllSplitSpec`(Q3 16B 정렬) (`090`), 그리고 동결 `CA-08` 7-variant `StreamRole` + `PartitionId` 상위 플래그 SM Carveout 전달 + `64B` `zero_resize=true` `ArenaSlotBinding` + `PrefetchCreditGate(Cap-K=2)` 핑퐁 `FsdpFixedArena` + 동일 스트림 이벤트 소거 `MultiStreamDispatcher`(`091`)를 완결하였다.

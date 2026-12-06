@@ -1,0 +1,215 @@
+@startuml SynOP_Class_074_Compute_Graph_Stateless_Prng
+title SynOP Class 074 — crates/synop-compute/src/graph/prng.rs (ADR-002 Stateless Philox PRNG, Post-Fork Guard & 32x BitPacked1 Dropout)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/prng.rs (9 Concrete Types · Zero Global Mutable RNG · 6 Fixed repr(C) Structs · 32x HBM Dropout)" #EEF2FF;line:4F46E5 {
+
+  class PrngBootSeed <<rust, value, repr(C), EXACT 32B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +root_key: PhiloxKey  [@0..16, 16B 002]
+    +fork_epoch: pal::ForkEpochStamp  [@16..24]
+    +is_explicit_deterministic: bool  [@24..25]
+    +reseed_on_fork: bool  [@25..26]
+    -_pad: [u8; 6]  [@26..32, zero-init]
+    --
+    +{static} from_os_csprng(): Result<Self, PrngError>  [042 x2]
+    +{static} from_explicit_u64(seed: u64, nonce: u64): Self
+    +{static} from_explicit_u128(seed128: u128): Self
+    +into_root_handle(self, domain_tag: u32): PrngKeyHandle
+    +derive_rank_seed(self, world_rank: u32, epoch_salt: u64): PrngKeyHandle
+  }
+
+  class StatelessRngPlanner <<rust, struct, Clone, Zero Global Mutable State>> #E0E7FF;line:4F46E5 {
+    -boot_seed: PrngBootSeed  [32B]
+    -epoch_guard: PrngEpochGuard  [32B]
+    -default_dropout_bitpacked1: bool
+    -remat_seed_only_threshold_bytes: u64
+    --
+    +{static} new(boot_seed: PrngBootSeed): Self
+    +derive_op_key(&self, parent: PrngKeyHandle, region: RegionId,\n    op_ordinal: u32, path_salt: u64): Result<PrngKeyHandle, PrngError>
+    +plan_distribution(&self, key: PrngKeyHandle, dist: PrngDistributionSpec,\n    shape: &TensorShapeSpec, output_format: StorageFormat,\n    base_counter: u64): Result<(PrngKeyHandle, PrngCounterSpan), PrngError>
+    +plan_dropout(&self, key: PrngKeyHandle, shape: &TensorShapeSpec,\n    keep_prob: f32, inverted_scale: bool,\n    prefer_remat_seed_only: bool): Result<DropoutMaskPlan, PrngError>
+    +plan_control_flow_split(&self, key: PrngKeyHandle, region: RegionId,\n    iter_or_branch: u64, fanout: u32): Result<Vec<PrngKeyHandle>, PrngError>
+    +{static} eval_cpu_reference_u32(key: PrngKeyHandle, span: PrngCounterSpan,\n    out: &mut [u32]): Result<(), PrngError>  [Philox4x32::sample_4]
+  }
+
+  class PrngEpochGuard <<rust, value, repr(C), EXACT 32B, align(8), 0-Pad, Copy>> #DBEAFE;line:2563EB {
+    +fork_epoch: pal::ForkEpochStamp  [@0..8]
+    +capture_replay_epoch: u64  [@8..16]
+    +step_counter: u64  [@16..24]
+    +allow_fork_reseed: bool  [@24..25]
+    +in_graph_capture: bool  [@25..26]
+    -_pad: [u8; 6]  [@26..32, zero-init]
+    --
+    +{static} capture_current(allow_fork_reseed: bool): Self
+    +verify_fork_epoch(&self): Result<(), PrngError>
+    +fold_key_for_replay(&self, base_key: PrngKeyHandle): Result<PrngKeyHandle, PrngError>
+    +next_replay_epoch(self): Self
+  }
+
+  class PrngKeyHandle <<rust, value, repr(C), EXACT 24B, align(4), 0-Pad, Copy, Hash>> #DBEAFE;line:2563EB {
+    +{static} FLAG_EXPLICIT_SEED (1<<0) | FLAG_CSPRNG_BOOT (1<<1)
+    +{static} FLAG_REMAT_RECOMPUTABLE (1<<2) | FLAG_GRAPH_CAPTURE_SAFE (1<<3)
+    +{static} DOMAIN_GENERIC=0 | DROPOUT=1 | INIT=2 | STOCH_ROUND=3 | SKETCH=4 | SAMPLING=5
+    +key: PhiloxKey  [@0..16, 16B 002]
+    +split_depth: u16  [@16..18]
+    +flags: u16  [@18..20]
+    +domain_tag: u32  [@20..24]
+    --
+    +{static} from_philox(key: PhiloxKey, domain_tag: u32): Self
+    +as_philox_key(self): PhiloxKey
+    +fold_in(self, salt: u64): Self
+    +fold_in_step_and_rank(self, step: u64, rank: u32): Self
+    +with_domain(self, domain_tag: u32): Self
+    +is_remat_recomputable(self): bool
+  }
+
+  class PrngSplitPath <<rust, value, repr(C), EXACT 40B, align(8), 0-Pad, Copy, Hash>> #DBEAFE;line:2563EB {
+    +{static} MAX_SPLIT_FANOUT: u32 = 65_536
+    +parent: PrngKeyHandle  [@0..24]
+    +region_id: RegionId  [@24..28, 011]
+    +child_ordinal: u32  [@28..32]
+    +path_salt: u64  [@32..40]
+    --
+    +{static} for_split(parent: PrngKeyHandle, region: RegionId, ord: u32): Self
+    +{static} for_control_flow(parent: PrngKeyHandle, region: RegionId,\n    branch_or_iter: u64, child_ordinal: u32): Self
+    +derive_child_key(&self): PrngKeyHandle  [bijective Philox4x32::eval_10]
+    +{static} split_many(parent: PrngKeyHandle, region: RegionId, count: u32,\n    out: &mut Vec<PrngKeyHandle>): Result<(), PrngError>
+  }
+
+  class PrngCounterSpan <<rust, value, repr(C), EXACT 24B, align(8), 0-Pad, Copy, Hash>> #DBEAFE;line:2563EB {
+    +{static} STRIDE_LINEAR_ELEM: u32 = 0
+    +{static} STRIDE_BITPACKED64_WORD: u32 = 1
+    +{static} STRIDE_TILE_BLOCK: u32 = 2
+    +base_counter: u64  [@0..8]
+    +elem_count: u64  [@8..16]
+    +words_per_elem: u32  [@16..20]
+    +stride_policy: u32  [@20..24]
+    --
+    +{static} new(base: u64, elem_count: u64, words_per_elem: u32): Result<Self, PrngError>
+    +total_philox_blocks(&self): Result<u64, PrngError>
+    +subslice(&self, rel_offset: u64, sub_count: u64): Result<Self, PrngError>
+    +end_counter(&self): Result<u64, PrngError>
+    +philox_block_for_elem(&self, rel_elem: u64): Result<(u64, u8), PrngError>
+  }
+
+  enum PrngDistributionSpec <<rust, enum, repr(C, u8), 24B, align(8), Copy, Canonical Eq+Hash>> #F5F3FF;line:7C3AED {
+    {field} Uniform { low: f64, high: f64 } = 0
+    {field} NormalBoxMuller { mean: f64, std: f64 } = 1
+    {field} BernoulliBitPacked1 { keep_prob: f32, inverted_scale: bool } = 2
+    {field} Gumbel { loc: f64, scale: f64 } = 3
+    {field} Categorical { num_classes: u32, temperature: f32, is_logits: bool } = 4
+    {field} TruncatedNormal { mean: f32, std: f32, lower: f32, upper: f32 } = 5
+    --
+    +validate(&self, output_format: StorageFormat): Result<(), PrngError>
+    +words_per_elem(&self, output_format: StorageFormat): u32
+    +default_output_format(&self): StorageFormat
+    +supports_remat_recompute(&self): bool
+  }
+
+  class DropoutMaskPlan <<rust, value, repr(C), EXACT 56B, align(8), 0-Pad, Copy, Hash>> #CCFBF1;line:0D9488 {
+    +{static} MODE_BITPACKED1_MATERIALIZED: u8 = 0  [32x HBM vs FP32]
+    +{static} MODE_SEED_ONLY_REMAT: u8 = 1  [0B saved HBM]
+    +{static} MODE_DENSE_BOOL: u8 = 2
+    +key: PrngKeyHandle  [@0..24]
+    +span: PrngCounterSpan  [@24..48]
+    +keep_prob_bits: u32  [@48..52]
+    +mask_storage_mode: u8  [@52..53]
+    +inverted_scale: bool [@53..54] | zero_tail_bits: bool [@54..55]
+    -_pad: u8  [@55..56]
+    --
+    +{static} bitpacked1(key: PrngKeyHandle, numel: u64, keep_prob: f32,\n    inverted_scale: bool): Result<Self, PrngError>
+    +{static} seed_only_remat(key: PrngKeyHandle, numel: u64, keep_prob: f32,\n    inverted_scale: bool): Result<Self, PrngError>
+    +keep_prob(&self): f32 | inv_keep_scale(&self): f32
+    +required_mask_bytes(&self): Result<u64, PrngError>  [005 codec]
+    +is_seed_only_remat(&self): bool
+  }
+
+  enum PrngError <<rust, error, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} CounterOverflow { base_counter: u64, elem_count: u64, words_per_elem: u32 }
+    {field} InvalidWordsPerElem(u32)
+    {field} SubsliceOutOfBounds { span_elems: u64, offset: u64, len: u64 }
+    {field} InvalidDistributionParam { dist: &'static str, reason: &'static str }
+    {field} IncompatibleOutputFormat { dist: &'static str, actual: StorageFormat }
+    {field} InvalidKeepProbability(f32)
+    {field} SplitFanoutExceeded { requested: u32, max_fanout: u32 }
+    {field} SymbolicNumelRequiresMaterialization
+    {field} ForkedChildRngStale { expected_epoch: u64, actual_epoch: u64 }
+    {field} BitPack(BitPackError)
+    {field} Pal(pal::PalError)
+  }
+}
+
+class "001 / 002 / 005 DType & Philox4x32 Core\n002::Philox4x32::{eval_10, sample_4} (10-round SC11) | 002::PhiloxKey (16B repr(C))\n005::{BitPackedWord, BitPackedSliceCodec::{required_bytes, tail_mask}, BitPackError}\n001::StorageFormat (BitPacked1 / Float / Int)" as EXT_DTYPE <<external, synop-dtype>> #F8FAFC;line:64748B
+class "042 PAL CSPRNG & Fork Defense\n042::pal::Csprng::next_philox_key() -> Result<[u32; 2], PalError>\n042::pal::{ForkGuard, ForkEpochStamp (8B), PalError}" as EXT_PAL <<external, synop-hal::pal>> #F8FAFC;line:64748B
+class "011 / 012 OpSchema Geometry & Regions\n011::RegionId (4B) | 012::TensorShapeSpec (72B, symbolic numel check)" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
+
+' Internal Relationships
+PrngBootSeed -right-* StatelessRngPlanner : "boot_seed (32B)"
+StatelessRngPlanner *-right- PrngEpochGuard : "epoch_guard (32B)"
+StatelessRngPlanner ..> PrngSplitPath : "derive_op_key /\ncontrol_flow_split"
+StatelessRngPlanner ..> PrngCounterSpan : "plan_distribution()"
+StatelessRngPlanner ..> PrngDistributionSpec : "validate / words_per_elem"
+StatelessRngPlanner ..> DropoutMaskPlan : "plan_dropout()"
+StatelessRngPlanner ..> PrngError : "Result<_, PrngError>"
+
+PrngBootSeed ..> PrngKeyHandle : "into_root_handle /\nderive_rank_seed"
+PrngEpochGuard ..> PrngKeyHandle : "fold_key_for_replay()"
+PrngKeyHandle -right-* PrngSplitPath : "parent [@0..24]"
+DropoutMaskPlan *-- PrngKeyHandle : "key [@0..24]"
+DropoutMaskPlan *-- PrngCounterSpan : "span [@24..48]"
+
+' External Relationships (downward to bottom tier)
+PrngBootSeed *-- EXT_DTYPE : "root_key: PhiloxKey (16B)"
+PrngKeyHandle *-- EXT_DTYPE : "key: PhiloxKey (16B)"
+PrngSplitPath ..> EXT_DTYPE : "Philox4x32::eval_10"
+DropoutMaskPlan ..> EXT_DTYPE : "BitPackedSliceCodec\nrequired_bytes / tail_mask"
+PrngDistributionSpec ..> EXT_DTYPE : "StorageFormat"
+PrngBootSeed ..> EXT_PAL : "Csprng::next_philox_key()\nForkEpochStamp [@16..24]"
+PrngEpochGuard *-- EXT_PAL : "ForkEpochStamp [@0..8]"
+PrngError ..> EXT_PAL : "Pal(pal::PalError)"
+PrngError ..> EXT_DTYPE : "BitPack(BitPackError)"
+PrngSplitPath ..> EXT_SCHEMA : "RegionId [@24..28]"
+StatelessRngPlanner ..> EXT_SCHEMA : "TensorShapeSpec (72B)"
+
+' Balanced 3x3 Grid Layout Hints
+PrngBootSeed -[hidden]right-> StatelessRngPlanner
+StatelessRngPlanner -[hidden]right-> PrngEpochGuard
+
+PrngBootSeed -[hidden]down-> PrngKeyHandle
+StatelessRngPlanner -[hidden]down-> PrngSplitPath
+PrngEpochGuard -[hidden]down-> PrngCounterSpan
+
+PrngKeyHandle -[hidden]down-> PrngDistributionSpec
+PrngSplitPath -[hidden]down-> DropoutMaskPlan
+PrngCounterSpan -[hidden]down-> PrngError
+
+PrngDistributionSpec -[hidden]down-> EXT_DTYPE
+DropoutMaskPlan -[hidden]down-> EXT_PAL
+PrngError -[hidden]down-> EXT_SCHEMA
+EXT_DTYPE -[hidden]right-> EXT_PAL
+EXT_PAL -[hidden]right-> EXT_SCHEMA
+
+legend bottom
+  **Class 074 Invariants (crates/synop-compute/src/graph/prng.rs — 9 Concrete Types · ADR-002 Zero Global RNG · 6 Fixed repr(C) Layouts)**
+  • **Bit-Exact Counter-Based Determinism (ADR-002)**: Every random op consumes an immutable value-typed PrngKeyHandle(24B) + PrngCounterSpan(24B);
+    0 global mutable RNG state. Identical output across CPU worker splitting, GPU warps, kernel fusion, SplitUntil32Bit (079), remat, and GraphCapture branches.
+  • **OS CSPRNG Boot & Post-Fork Defense (042)**: PrngBootSeed::from_os_csprng() draws 042::pal::Csprng::next_philox_key() twice (key + nonce) and pins
+    ForkEpochStamp; PrngEpochGuard(32B) rejects stale post-fork streams (ForkedChildRngStale) and folds capture_replay_epoch per replay without graph recapture.
+  • **32x HBM Dropout Compression (005::BitPacked1)**: DropoutMaskPlan(56B) selects either MODE_BITPACKED1_MATERIALIZED (1 bit/elem, u64 word-packed with
+    BitPackedSliceCodec::tail_mask zeroing, 32x smaller than FP32) or MODE_SEED_ONLY_REMAT (0B saved HBM, exact Philox backward recompute).
+  • **Canonical Float Hashing**: PrngDistributionSpec(24B repr(C, u8)) normalizes -0.0 -> +0.0 and CANONICAL_QNAN for deterministic ProgramCache (080) keys.
+endlegend
+
+@enduml

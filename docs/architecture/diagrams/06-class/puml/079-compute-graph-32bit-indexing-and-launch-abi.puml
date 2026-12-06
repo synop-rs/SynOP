@@ -1,0 +1,216 @@
+@startuml SynOP_Class_079_Compute_Graph_32Bit_Indexing_And_Launch_Abi
+title SynOP Class 079 — crates/synop-compute/src/graph/indexing_abi.rs (abs() u128 Proof, 12B IntDividerU32 & 128B/256B ABI)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/graph/indexing_abi.rs (8 Concrete Types · D3 Union-Free 128B/256B align(16) ABI)" #EEF2FF;line:4F46E5 {
+
+  class SplitUntil32Bit <<rust, splitter, Clone, Copy>> #ECFDF5;line:059669 {
+    +prover: IndexWidthProver
+    +max_sub_launches: u32  [default 65_536; else RequiresI64]
+    --
+    +{static} new(max_sub_launches: u32): Self
+    +split_geometries(&self, geom: &NormalizedGeometry)\n    : Result<Vec<NormalizedGeometry>, IndexingAbiError>
+    +build_launch_headers(&self, opcode: OpCode,\n    geom: &NormalizedGeometry, exec: &ExecutionContext,\n    base_ptrs: &[usize], prng_seed: u64, smem_bytes: u32)\n    : Result<Vec<(KernelLaunchAbiHeader,\n    SmallVec<[StridedArgDescriptor; 4]>)>, IndexingAbiError>
+    .. Zero 64-Bit Cliff ..
+    Recursively chunks outermost non-excluded axis on vec boundary
+    Updates base_byte_offset += chunk_start * stride_bytes (checked i64)
+  }
+
+  class IndexWidthProver <<rust, prover, Clone, Copy>> #E0E7FF;line:4F46E5 {
+    +max_i32_span: u32  [default i32::MAX = 2_147_483_647]
+    +allow_outer_split: bool  [default true]
+    --
+    +{static} new(): Self
+    +{static} prove_operand_span(dims: &[i64],\n    strides_bytes: &[i64]): Result<u128, IndexingAbiError>
+    +prove(&self, geom: &NormalizedGeometry)\n    : Result<IndexWidthProof, IndexingAbiError>
+    .. Exact u128 abs() Span Formula ..
+    span_k = 1 + sum((dim_d - 1) * stride_bytes.unsigned_abs())
+    Immune to negative-stride cancellation & i64::MIN overflow
+  }
+
+  class KernelLaunchAbiHeader <<c99, value, repr(C), EXACT 128B, align(16), Copy>> #DBEAFE;line:2563EB {
+    +abi_magic_version: u32  [0..4, 0x5359_0103 SY v1.3]
+    +opcode: u32  [4..8, OpCode::raw()]
+    +abi_flags: u32  [8..12, ABI_USE_I32 | RANK1_UNIT | ...]
+    +num_buffers: u16  [12..14]
+    +coalesced_rank: u8  [14..15, 0..=8]
+    +vec_width: VectorizedLoadWidth  [15..16, 1B]
+    +total_numel: u64  [16..24]
+    +chunk_index: u32  [24..28]
+    +total_chunks: u32  [28..32]
+    +inline_dividers: [IntDividerU32; 3]  [32..68, 36B rank<=3]
+    +prng_seed_lo: u32  [68..72]
+    +prng_seed_hi: u32  [72..76]
+    +shared_mem_bytes: u32  [76..80]
+    +inline_dims: [u32; 4]  [80..96, 16B]
+    +lifted_scalars: [u64; 2]  [96..112, 0B HBM]
+    +precision_policy: u8  [112..113]
+    +denormal_mode: u8  [113..114]
+    +deterministic: u8  [114..115]
+    +broadcast_mask: u8  [115..116]
+    +neg_stride_mask: u8  [116..117]
+    +lifted_scalar_count: u8  [117..118, 0..=2]
+    +_pad0: [u8; 2]  [118..120, zeroed]
+    +max_abs_byte_offset: u32  [120..124]
+    +header_checksum: u32  [124..128]
+    --
+    +{static} from_geometry(opcode, geom, exec, proof,\n    vec_width, chunk_idx, total_chunks, prng_seed, smem)\n    : Result<Self, IndexingAbiError>
+    +as_push_constant_bytes(&self): &[u8; 128]
+    +is_rank1_unit_fastpath(&self): bool
+    +uses_i32_indexing(&self): bool
+  }
+
+  class StridedArgDescriptor <<c99, value, repr(C), EXACT 256B, align(16), Copy, Union-Free>> #DBEAFE;line:2563EB {
+    +dividers: [IntDividerU32; 8]  [0..96, 8*12B]
+    +dims: [u64; 8]  [96..160, 64B i64 fallback + host]
+    +strides_bytes: [i64; 8]  [160..224, 64B signed]
+    +base_byte_offset: i64  [224..232, 8B signed]
+    +total_numel: u64  [232..240, 8B chunk numel]
+    +coalesced_rank: u8  [240..241, 0..=8]
+    +vec_width: VectorizedLoadWidth  [241..242, 1B]
+    +elem_bytes: u8  [242..243, 0 if BlockQuant]
+    +contiguity: ContiguityKind  [243..244, 1B]
+    +broadcast_mask: u8  [244..245, 1B]
+    +neg_stride_mask: u8  [245..246, 1B]
+    +flags: u8  [246..247, ARG_USE_I32 | UNIT_RANK1 | BOOL_NORM | QUANT_BLOCK]
+    +_pad0: u8  [247..248, zeroed]
+    +storage_format_tag: u32  [248..252, SynopStorageFormatTag]
+    +dtype_or_scheme_tag: u32  [252..256, SynopDTypeTag / QuantScheme]
+    --
+    +{static} from_operand(geom: &NormalizedGeometry,\n    op_idx: usize, proof: IndexWidthProof,\n    vec_width: VectorizedLoadWidth): Result<Self, IndexingAbiError>
+    +stride_i32(&self, axis: u8): Option<i32>
+    +as_bytes(&self): &[u8; 256]
+  }
+
+  enum IndexWidthProof <<rust, enum, Clone, Copy, Eq>> #F5F3FF;line:7C3AED {
+    {field} CanUseI32 { max_abs_offset: u32 }
+    {field} RequiresI64
+    {field} SplitIntoI32Chunks { chunk_elems: u32, num_chunks: u64 }
+    --
+    +is_i32_single_launch(&self): bool
+    +needs_split(&self): bool
+    +requires_i64(&self): bool
+  }
+
+  class IntDividerU32 <<c99, value, repr(C), EXACT 12B, align(4), Copy, Hash>> #DBEAFE;line:2563EB {
+    +divisor: u32  [0..4, 1..=i32::MAX]
+    +multiplier: u32  [4..8, floor(2^(31+shift)/d)+1]
+    +shift: u32  [8..12, ceil(log2(d)) in 0..=31]
+    --
+    +{static} new(divisor: u32): Result<Self, IndexingAbiError>
+    +div(self, n: u32): u32  [0 hw idiv]
+    +divmod(self, n: u32): (u32, u32)
+  }
+
+  enum VectorizedLoadWidth <<rust, enum, repr(u8), 1B, Copy, Hash>> #F5F3FF;line:7C3AED {
+    Scalar1 = 1
+    Vec2 = 2
+    Vec4 = 4
+    Vec8 = 8
+    --
+    +{static} select(base_ptrs: &[usize], inner_dim: u64,\n    inner_strides: &[i64], outer_strides: &[ &[i64] ],\n    elem_bytes: usize, max_vec_bytes: usize): Self
+    +elems(self): u8
+    +bytes(self, elem_bytes: usize): usize
+  }
+
+  enum IndexingAbiError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} ZeroDivisor
+    {field} DivisorOutOfI32Range(u32)
+    {field} RankExceeded { rank: u8, max_rank: u8 }
+    {field} SymbolicDimUnresolved { axis: u8, dim: SymDim }
+    {field} SpanOverflowU128 { operand_idx: u8 }
+    {field} SplitLimitExceeded { required_chunks: u64, max_chunks: u32 }
+    {field} PushConstantLimitExceeded { header_bytes: usize, device_max_bytes: u32 }
+    {field} TooManyLiftedScalars { count: usize, max: usize }
+    {field} MisalignedBasePointer { operand_idx: u8, ptr: usize, required_align: usize }
+    {field} Geometry(GeometryError)
+  }
+
+  note bottom of IndexWidthProof
+    **Granlund-Montgomery & D3 Unified ABI Verification**
+    • **Exact Object 13 Check**: ""divisor = 4096"" yields
+      ""shift = 12"", ""multiplier = 0x8000_0001"". For every
+      ""n in [0..=i32::MAX]"", ""umulhi(n, m) >> (l - 1) == n / d""
+      with zero hardware ""idiv"" (~3 cyc vs 24 cyc).
+    • **Vulkan / Metal / WGSL Direct Fit (D3)**:
+      ""KernelLaunchAbiHeader(128B align(16))"" fits 100% inside
+      Vulkan min 128B push constants & Metal ""setBytes"".
+      ""StridedArgDescriptor(256B align(16))"" is strictly
+      union-free (4x 64B cache lines) for WGSL/MSL/SPIR-V/CUDA/C99.
+    • **Rank-1 Unit Fast Path**: ""ABI_RANK1_UNIT"" bypasses
+      all divider/offset math on contiguous 1D spans.
+  end note
+}
+
+class "052 / 060 / 061::synop-hal ABI\nLaunchGrid (36B) | KernelSpec<'_> | KernelArgs<'_>\nMetal setBytes align(16) | Vulkan 128B push-const" as EXT_HAL <<external, synop-hal>> #F8FAFC;line:64748B
+class "001 / 006 / 010-013::Foundation\nSynopDTypeTag | SynopStorageFormatTag | QuantScheme\nOpCode | SymDim (8B) | ExecutionContext (32B)\nPrecisionPolicy | DenormalMode" as EXT_FOUNDATION <<external, dtype / opschema>> #F8FAFC;line:64748B
+class "076::synop-compute::graph::geometry\nNormalizedGeometry | ContiguityKind (1B)\nGeometryError" as EXT_076 <<external, synop-compute::graph>> #F8FAFC;line:64748B
+
+' Internal Relationships (strictly top-to-bottom DAG)
+SplitUntil32Bit *-- IndexWidthProver : "prover"
+SplitUntil32Bit ..> KernelLaunchAbiHeader : "builds 128B headers"
+SplitUntil32Bit ..> StridedArgDescriptor : "builds 256B arg descs"
+SplitUntil32Bit ..> IndexingAbiError : "returns Err"
+
+IndexWidthProver ..> IndexWidthProof : "proves width"
+IndexWidthProver ..> IndexingAbiError : "returns Err"
+
+KernelLaunchAbiHeader *-- IntDividerU32 : "inline_dividers [32..68]"
+KernelLaunchAbiHeader *-- VectorizedLoadWidth : "vec_width [15..16]"
+KernelLaunchAbiHeader ..> IndexWidthProof : "from_geometry()"
+
+StridedArgDescriptor *-- IntDividerU32 : "dividers [0..96]"
+StridedArgDescriptor *-- VectorizedLoadWidth : "vec_width [241..242]"
+StridedArgDescriptor ..> IndexWidthProof : "from_operand()"
+StridedArgDescriptor ..> IndexingAbiError : "returns Err"
+IntDividerU32 ..> IndexingAbiError : "Zero / OutOfI32Range"
+
+' External Relationships (downward to bottom tier)
+KernelLaunchAbiHeader ..> EXT_HAL : "128B push-const / setBytes"
+KernelLaunchAbiHeader ..> EXT_FOUNDATION : "OpCode / ExecutionContext"
+StridedArgDescriptor ..> EXT_FOUNDATION : "StorageFormatTag / DTypeTag"
+StridedArgDescriptor *-- EXT_076 : "ContiguityKind [243..244]"
+SplitUntil32Bit ..> EXT_076 : "splits NormalizedGeometry"
+IndexWidthProver ..> EXT_076 : "proves NormalizedGeometry"
+IndexingAbiError ..> EXT_076 : "Geometry(GeometryError)"
+
+' Balanced Grid Layout Hints
+SplitUntil32Bit -[hidden]right-> IndexWidthProver
+
+SplitUntil32Bit -[hidden]down-> KernelLaunchAbiHeader
+IndexWidthProver -[hidden]down-> IndexWidthProof
+KernelLaunchAbiHeader -[hidden]right-> StridedArgDescriptor
+StridedArgDescriptor -[hidden]right-> IndexWidthProof
+
+KernelLaunchAbiHeader -[hidden]down-> IntDividerU32
+StridedArgDescriptor -[hidden]down-> VectorizedLoadWidth
+IndexWidthProof -[hidden]down-> IndexingAbiError
+IntDividerU32 -[hidden]right-> VectorizedLoadWidth
+VectorizedLoadWidth -[hidden]right-> IndexingAbiError
+
+IntDividerU32 -[hidden]down-> EXT_HAL
+VectorizedLoadWidth -[hidden]down-> EXT_FOUNDATION
+IndexingAbiError -[hidden]down-> EXT_076
+EXT_HAL -[hidden]right-> EXT_FOUNDATION
+EXT_FOUNDATION -[hidden]right-> EXT_076
+
+legend bottom
+  **Class 079 Invariants (crates/synop-compute/src/graph/indexing_abi.rs — 8 Concrete Types · SSOT D3 / Object 13 / Seq 11)**
+  • **Exact C99 align(16) ABI (0 Implicit Pad)**: IntDividerU32(12B align 4), KernelLaunchAbiHeader(128B align 16), and union-free StridedArgDescriptor(256B align 16) are compile-time size/align/offset asserted across CUDA, ROCm, Metal, Vulkan, WGSL, and CPU.
+  • **Negative-Stride abs() Soundness**: IndexWidthProver computes u128 checked unsigned_abs() spans across all operands so signed 32-bit partial sums never wrap or cancel out; SplitUntil32Bit preserves 32-bit kernels past 2^31-1 elements.
+  • **Vectorized Load Guarantee**: VectorizedLoadWidth::select emits Vec8 (e.g. 128-bit bf16x8) ONLY when inner stride equals +elem_bytes, inner_dim is divisible, and every base pointer and outer stride satisfies w * elem_bytes alignment.
+endlegend
+
+@enduml

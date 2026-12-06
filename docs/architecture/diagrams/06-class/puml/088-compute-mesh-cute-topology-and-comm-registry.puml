@@ -1,0 +1,249 @@
+@startuml SynOP_Class_088_Compute_Mesh_Cute_Topology_And_Comm_Registry
+title SynOP Class 088 — crates/synop-compute/src/mesh/topology.rs (CuTe 152B Bijective Mesh Layout, DeviceMeshTopology & Atomic Single-Axis CommRegistry)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/mesh/topology.rs (10 Concrete Types · 152B CuTe Bijection · Atomic Single-Axis Reconfigure · INV-5)" #F0FDFA;line:0D9488 {
+
+  ' Row 1: Core Topology, Builder & Registry (3 Types)
+  class DeviceMeshTopology <<rust, struct, Immutable, Send + Sync>> #CCFBF1;line:0D9488 {
+    -mesh_id: DeviceMeshId
+    -parent_mesh_id: Option<DeviceMeshId>
+    -root_group_id: CollectiveGroupId  [065, 8B]
+    -layout: CuteLayout  [EXACT 152B, 0-heap]
+    -axis_names: [MeshAxisName; 8]  [8 x 16B]
+    -local_global_rank: u32
+    -local_coord: MeshCoord  [EXACT 36B]
+    -local_device: DeviceHandle  [011, 8B]
+    -world_devices: Box<[DeviceHandle]>  [heterogeneous]
+    -is_simulated: bool  [dry-run static verify mode]
+    --
+    +mesh_id(&self): DeviceMeshId
+    +layout(&self): &CuteLayout
+    +ndim(&self): usize | world_size(&self): u32
+    +axis_index(&self, name: &str): Option<usize>
+    +axis_name(&self, idx: usize): Option<MeshAxisName>
+    +axis_size(&self, name: &str): Result<u32, MeshTopologyError>
+    +local_coord(&self): MeshCoord  [CooR Op::MeshCoord]
+    +local_rank_on_axis(&self, axis: usize): Result<u32, MeshTopologyError>
+    +coord_of_rank(&self, global_rank: u32): Result<MeshCoord, MeshTopologyError>
+    +rank_of_coord(&self, coord: &MeshCoord): Result<u32, MeshTopologyError>
+    +submesh(&self, axes: &[&str]): Result<Self, MeshTopologyError>
+    +subgroup_key_for_mask(&self, axis_mask: u16): Result<(MeshSubgroupKey, CollectiveGroupId), MeshTopologyError>
+    +axis_neighbors(&self, axis: usize, periodic: bool): Result<(Option<u32>, Option<u32>), MeshTopologyError>
+  }
+
+  class DeviceMeshBuilder <<rust, builder, Validated Mesh Construction>> #CCFBF1;line:0D9488 {
+    -mesh_id: Option<DeviceMeshId>
+    -root_group_id: CollectiveGroupId
+    -axes: Vec<(MeshAxisName, u32)>
+    -custom_layout: Option<CuteLayout>
+    -devices: Vec<DeviceHandle>
+    -local_global_rank: u32
+    -simulated: bool
+    --
+    +{static} new(local_rank: u32): Self
+    +with_mesh_id(self, id: DeviceMeshId): Self
+    +with_root_group(self, root: CollectiveGroupId): Self
+    +axis(self, name: MeshAxisName, extent: u32): Self
+    +with_cute_layout(self, layout: CuteLayout): Self
+    +with_devices(self, devices: Vec<DeviceHandle>): Self
+    +simulated(self, kind: DeviceKind): Self
+    +build(self): Result<DeviceMeshTopology, MeshTopologyError>
+  }
+
+  class CommRegistry <<rust, service, Send + Sync, Single-Axis Reconfigure + Root Abort>> #CCFBF1;line:0D9488 {
+    -root_driver: RwLock<Arc<dyn CollectiveDriver>>  [065]
+    -subgroups: RwLock<HashMap<MeshSubgroupKey, (Arc<dyn CollectiveDriver>, CommEpoch)>>
+    -root_epoch: AtomicU64
+    -fork_epoch: pal::ForkEpochStamp  [042]
+    --
+    +{static} new(root_driver: Arc<dyn CollectiveDriver>): Self
+    +get_or_split(&self, mesh: &DeviceMeshTopology, axis_mask: u16): Result<MeshEpochGuard, MeshTopologyError>
+    +pin_subgroup(&self, key: MeshSubgroupKey): Result<MeshEpochGuard, MeshTopologyError>
+    +reconfigure_axis(&self, key: MeshSubgroupKey, plan: &ReconfigurePlan, store: &dyn RendezvousStore): Result<CommEpoch, MeshTopologyError>
+    +abort_all_subgroups(&self, reason: &'static str): Result<CommEpoch, MeshTopologyError>
+    +subgroup_epoch(&self, key: MeshSubgroupKey): Option<CommEpoch>
+  }
+
+  ' Row 2: 152B CuTe Layout, RAII Guard & Error Taxonomy (3 Types)
+  class CuteLayout <<rust, value, repr(C), EXACT 152B, align(4), Copy, 0-Heap>> #DBEAFE;line:2563EB {
+    +flat_shapes: [u32; 16]  [0..64: leaf extents ge 1, tail=1]
+    +flat_strides: [u32; 16]  [64..128: leaf strides, 0=broadcast]
+    +base_offset: u32  [128..132: physical start global rank]
+    +mode_ranges: [(u8, u8); 8]  [132..148: (start_leaf, leaf_count)]
+    +flat_len: u8  [148..149: 0..=16]
+    +logical_rank: u8  [149..150: 0..=8]
+    -_pad: [u8; 2]  [150..152: zeroed]
+    --
+    +{static} row_major(dims: &[u32]): Result<Self, MeshTopologyError>
+    +{static} from_hierarchical(base_offset: u32, groups: &[&[(u32, u32)] ]): Result<Self, MeshTopologyError>
+    +validate_injective(&self): Result<(), MeshTopologyError>
+    +size(&self): u32 | cosize(&self): u32 | is_contiguous(&self): bool
+    +axis_size(&self, axis: usize): Result<u32, MeshTopologyError>
+    +coord_to_rank(&self, coord: &MeshCoord): Result<u32, MeshTopologyError>
+    +rank_to_coord(&self, global_rank: u32): Result<MeshCoord, MeshTopologyError>
+    +slice_axes(&self, keep_axes: &[u8], fixed: &MeshCoord): Result<Self, MeshTopologyError>
+    +coalesce(&self): Self
+    +flatten_axes(&self, axes: &[u8]): Result<Self, MeshTopologyError>
+    +member_ranks(&self): Vec<u32>  [sorted for 065 derive_deterministic]
+  }
+
+  class MeshEpochGuard <<rust, struct, RAII, Send + Sync, Staleness Guard>> #DBEAFE;line:2563EB {
+    -key: MeshSubgroupKey
+    -pinned_epoch: CommEpoch
+    -driver: Arc<dyn CollectiveDriver>
+    -registry_epoch_ref: Arc<AtomicU64>
+    --
+    +key(&self): MeshSubgroupKey
+    +epoch(&self): CommEpoch
+    +driver(&self): &dyn CollectiveDriver
+    +verify_not_stale(&self): Result<(), MeshTopologyError>
+  }
+
+  enum MeshTopologyError <<rust, error, Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} InvalidAxisName(&'static str)
+    {field} DuplicateAxisName(MeshAxisName)
+    {field} RankExceeded { ndim: usize, max: usize }
+    {field} NonInjectiveLayout { reason: &'static str }
+    {field} ZeroAxisExtent { axis: usize }
+    {field} AxisNotFound(MeshAxisName)
+    {field} CoordOutOfBounds { axis: usize, coord: u32, size: u32 }
+    {field} RankNotInMesh { global_rank: u32, mesh_id: DeviceMeshId }
+    {field} DeviceCountMismatch { expected: u32, actual: usize }
+    {field} SubgroupNotFound(MeshSubgroupKey)
+    {field} EpochStale { key: MeshSubgroupKey, expected: CommEpoch, actual: CommEpoch }
+    ForkedChildInvalid
+    {field} Collective(CollectiveError)
+  }
+
+  ' Row 3: Compact Fixed-Layout Value Types (4 Types)
+  class MeshAxisName <<rust, value, repr(C), EXACT 16B, align(1), Copy, Eq, Ord, Hash>> #E2E8F0;line:475569 {
+    +len: u8  [0..1: 1..=15]
+    +bytes: [u8; 15]  [1..16: ASCII zero-padded]
+    --
+    +{static} DP | FSDP | TP | PP | EP | CP | SP
+    +{static} DP_REPLICATE | DP_SHARD
+    +{static} from_static(s: &'static str): Self
+    +{static} try_new(s: &str): Result<Self, MeshTopologyError>
+    +as_str(&self): &str
+  }
+
+  class DeviceMeshId <<rust, value, repr(transparent), 4B, Opt=4B, Copy, Eq, Ord, Hash>> #E2E8F0;line:475569 {
+    -0: NonZeroU32
+    --
+    +{static} new(raw: u32): Option<Self>
+    +{static} from_nonzero(id: NonZeroU32): Self
+    +get(self): u32
+  }
+
+  class MeshCoord <<rust, value, repr(C), EXACT 36B, align(4), Copy, Eq, Hash>> #E2E8F0;line:475569 {
+    +coords: [u32; 8]  [0..32: unused tail = 0]
+    +rank: u8  [32..33: 0..=8]
+    -_pad: [u8; 3]  [33..36: zeroed]
+    --
+    +{static} from_slice(s: &[u32]): Result<Self, MeshTopologyError>
+    +as_slice(&self): &[u32]
+    +get(&self, axis: usize): Option<u32>
+    +with_axis(self, axis: usize, val: u32): Result<Self, MeshTopologyError>
+  }
+
+  class MeshSubgroupKey <<rust, value, repr(C), EXACT 12B, align(4), Copy, Eq, Ord, Hash>> #E2E8F0;line:475569 {
+    +mesh_id: DeviceMeshId  [0..4]
+    +fiber_base_rank: u32  [4..8: sliced CuteLayout::base_offset]
+    +axis_mask: u16  [8..10: matches 018 mesh_axis_mask]
+    -_pad: [u8; 2]  [10..12: zeroed]
+    --
+    +{static} new(mesh_id, axis_mask, fiber_base_rank): Self
+    +derive_group_id(&self, root: CollectiveGroupId, sorted_ranks: &[u32]): CollectiveGroupId
+  }
+
+  note bottom of CuteLayout
+    **CuTe O(1) Bijection & Non-Contiguous Sub-Mesh Closure**
+    1. **Injectivity Precondition**: Sort active modes (stride > 0) by
+       descending stride: d_k >= s_{k+1} * d_{k+1} (checked u32).
+       f(c) = base_offset + sum c_i * d_i is strictly bijective;
+       rank_to_coord(f(c)) == Ok(c) in O(1) (at most 16 steps).
+    2. **Non-Contiguous Slice Closure**: slice_axes() folds dropped coords
+       into new_base_offset and preserves exact leaf (s_i, d_i) in any
+       axis permutation (e.g. dp fiber at tp=2: base=2, shape=[2],
+       stride=[4], ranks {2, 6}), yielding identical MeshSubgroupKey &
+       065::CollectiveGroupId across all member ranks.
+    3. **Atomic Single-Axis Reconfigure**: CommRegistry::reconfigure_axis
+       bumps CommEpoch only on the faulted MeshSubgroupKey; orthogonal
+       axes remain live with 0 teardown. abort_all_subgroups fans out
+       single-root bulk abort on fatal fault.
+  end note
+}
+
+class "Part 1 Handles (011)\nDeviceHandle (8B) | DeviceKind (4B)" as EXT_P1 <<external, 011>> #F8FAFC;line:64748B
+class "L0 Collective Driver & Store (065 / 071)\nCollectiveDriver (0 E0191) | CollectiveGroupId (8B)\nCommEpoch (8B) | ReconfigurePlan | CollectiveError\n071::RendezvousStore" as EXT_COLL <<external, 065/071>> #F8FAFC;line:64748B
+class "PAL Fork Guard (042)\npal::ForkEpochStamp" as EXT_PAL <<external, 042::pal>> #F8FAFC;line:64748B
+
+' Internal Relationships
+DeviceMeshBuilder ..> DeviceMeshTopology : "validates & builds"
+DeviceMeshBuilder ..> CuteLayout : "custom or row_major"
+DeviceMeshBuilder ..> MeshTopologyError : "Err"
+
+DeviceMeshTopology *-- DeviceMeshId : "mesh_id / parent"
+DeviceMeshTopology *-- CuteLayout : "layout (152B)"
+DeviceMeshTopology *-- MeshAxisName : "axis_names [8]"
+DeviceMeshTopology *-- MeshCoord : "local_coord (36B)"
+DeviceMeshTopology ..> MeshSubgroupKey : "subgroup_key_for_mask()"
+
+CommRegistry o-- MeshSubgroupKey : "subgroup map key"
+CommRegistry ..> DeviceMeshTopology : "get_or_split(mesh, mask)"
+CommRegistry ..> MeshEpochGuard : "pins driver + epoch"
+CommRegistry ..> MeshTopologyError : "Err"
+MeshEpochGuard *-- MeshSubgroupKey : "key (12B)"
+
+CuteLayout ..> MeshCoord : "O(1) coord <-> rank"
+MeshSubgroupKey *-- DeviceMeshId : "mesh_id [0..4]"
+
+' External Relationships
+DeviceMeshTopology ..> EXT_P1 : "DeviceHandle / world_devices"
+DeviceMeshBuilder ..> EXT_P1 : "simulated(DeviceKind)"
+CommRegistry ..> EXT_COLL : "CollectiveDriver / ReconfigurePlan\n071::RendezvousStore"
+MeshSubgroupKey ..> EXT_COLL : "CollectiveGroupId::\nderive_deterministic"
+CommRegistry ..> EXT_PAL : "ForkEpochStamp"
+
+' Balanced 3-Row Grid Layout (< 3600px wide)
+DeviceMeshTopology -[hidden]right-> DeviceMeshBuilder
+DeviceMeshBuilder -[hidden]right-> CommRegistry
+
+DeviceMeshTopology -[hidden]down-> CuteLayout
+CuteLayout -[hidden]right-> MeshEpochGuard
+MeshEpochGuard -[hidden]right-> MeshTopologyError
+
+CuteLayout -[hidden]down-> MeshAxisName
+MeshAxisName -[hidden]right-> DeviceMeshId
+DeviceMeshId -[hidden]right-> MeshCoord
+MeshCoord -[hidden]right-> MeshSubgroupKey
+
+MeshAxisName -[hidden]down-> EXT_P1
+DeviceMeshId -[hidden]down-> EXT_COLL
+MeshSubgroupKey -[hidden]down-> EXT_PAL
+EXT_P1 -[hidden]right-> EXT_COLL
+EXT_COLL -[hidden]right-> EXT_PAL
+
+legend bottom
+  **Class 088 Invariants (crates/synop-compute/src/mesh/topology.rs — 10 Concrete Types · GATE-01/02/03 · Object 14 / Seq 12)**
+  • **Exact Fixed-Layout Types (0-Pad Verified)**: MeshAxisName (16B, align 1, 0-heap), DeviceMeshId (4B NonZeroU32, Opt=4B), MeshCoord (36B, align 4), CuteLayout (152B, align 4, hierarchical nested modes), MeshSubgroupKey (12B, align 4).
+  • **Deterministic Sub-Mesh Group Derivation**: CuteLayout::member_ranks() feeds 065::CollectiveGroupId::derive_deterministic(), guaranteeing identical subgroup handles across non-contiguous strided fibers and dry-run is_simulated meshes.
+  • **INV-5 Layer Separation**: CommRegistry executes declarative 065::ReconfigurePlan deltas per MeshSubgroupKey with ForkEpochStamp protection; 0% quorum election, consensus, or training-loop scheduling resides in L1.
+endlegend
+
+@enduml

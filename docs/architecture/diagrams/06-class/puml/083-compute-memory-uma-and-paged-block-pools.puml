@@ -1,0 +1,237 @@
+@startuml SynOP_Class_083_Compute_Memory_Uma_And_Paged_Block_Pools
+title SynOP Class 083 — crates/synop-compute/src/memory/uma_paged.rs (4-Tier UMA Zero-Copy & Lock-Free 64b PagedBlockPool)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/memory/uma_paged.rs (9 Concrete Types · 4-Tier Zero-Copy UMA · 64b Atomic dma_pin_cnt Zero-UAF)" #EEF2FF;line:4F46E5 {
+
+  class UmaPoolManager <<rust, struct, Send + Sync, 4-Tier UMA + Watermark Trim>> #E0E7FF;line:4F46E5 {
+    -device: Arc<dyn HardwareDevice>  [verified as_uma().is_some()]
+    -tiers: [UmaTierPool; 4]  [Small8M / Med32M / Large1G / Mega2M]
+    -low_watermark_bytes: u64  [e.g. 80 GiB on 128 GiB M3 Max]
+    -high_watermark_bytes: u64  [e.g. 104 GiB -> trim / OOM guard]
+    -per_tier_cache_cap_bytes: [u64; 4]
+    -fork_epoch: pal::ForkEpochStamp  [042 8B]
+    --
+    +{static} new(dev: Arc<dyn HardwareDevice>, low_wm: u64, high_wm: u64, caps: [u64; 4]): Result<Arc<Self>, UmaPagedError>
+    +allocate(&self, byte_len: usize, align_bytes: usize): Result<UmaZeroCopyBlock, UmaPagedError>
+    +release(&self, block: UmaZeroCopyBlock)
+    +trim_to_low_watermark(&self): u64  [drops blocks out-of-lock]
+    +evict_for_oom(&self, target_bytes: u64): u64  [Stage 2/4 callback]
+    +register_with_oom_guard(self: &Arc<Self>, guard: &OomPressureGuard)  [P4-R7]
+    +current_allocated_bytes(&self): u64
+    +is_above_high_watermark(&self): bool
+  }
+
+  class PagedBlockPool <<rust, struct, Send + Sync, L1 Contiguous Page Slab + 1x Boot RDMA MR>> #E0E7FF;line:4F46E5 {
+    -device: DeviceHandle  [051 8B]
+    -spec: PagedBlockSpec  [EXACT 32B]
+    -slab_base_va: u64
+    -backing_buffer: Box<dyn DeviceBuffer>  [single contiguous slab]
+    -rdma_mr: Option<Arc<RdmaMemoryRegion>>  [070 1x boot-time MR]
+    -free_stack: PagedBlockFreeStack
+    -fork_epoch: pal::ForkEpochStamp  [042 8B]
+    --
+    +{static} new(device: &dyn HardwareDevice, spec: PagedBlockSpec): Result<Arc<Self>, UmaPagedError>
+    +{static} new_with_rdma_mr(dev, spec, mr: Arc<RdmaMemoryRegion>): Result<Arc<Self>, UmaPagedError>
+    +alloc_block(self: &Arc<Self>): Result<PagedBlockLease, UmaPagedError>
+    +alloc_batch(self: &Arc<Self>, count: usize): Result<Vec<PagedBlockLease>, UmaPagedError>
+    +block_va(&self, id: PagedBlockId): Result<u64, UmaPagedError>
+    +block_offset(&self, id: PagedBlockId): Result<u64, UmaPagedError>
+    +slab_base_va(&self): u64 | total_slab_bytes(&self): u64
+    +rdma_mr(&self): Option<&#38;Arc<RdmaMemoryRegion>> | spec(&self): PagedBlockSpec
+    +free_blocks(&self) / used_blocks(&self) / pinned_blocks(&self): u32
+    +mark_prefix_cached(&self, id: PagedBlockId, gen: u16): Result<(), UmaPagedError>
+    +try_evict_prefix_block(&self, id: PagedBlockId, gen: u16): Result<bool, UmaPagedError>
+  }
+
+  class UmaTierPool <<rust, struct, Send + Sync, Per-Tier 32-Bucket Placement Pool>> #E0E7FF;line:4F46E5 {
+    -tier: UmaStorageTier  [055 1B]
+    -cache_line_bytes: usize  [128B Apple Silicon / 64B x86]
+    -free_buckets: pal::CacheLinePadded<Mutex<[Vec<UmaZeroCopyBlock>; 32]>>
+    -cached_bytes / live_bytes: pal::CacheLinePadded<AtomicU64>
+    -alloc_hits / alloc_misses: pal::CacheLinePadded<AtomicU64>
+    --
+    +{static} new(tier: UmaStorageTier, cache_line_bytes: usize): Self
+    +{static} bucket_index_for(bytes: usize): Result<u8, UmaPagedError>
+    +try_pop_cached(&self, bucket: u8): Option<UmaZeroCopyBlock>
+    +return_block(&self, blk: UmaZeroCopyBlock, cap: u64): Option<UmaZeroCopyBlock>
+    +drain_for_trim(&self, target_bytes: u64): (Vec<UmaZeroCopyBlock>, u64)
+  }
+
+  class PagedBlockFreeStack <<rust, struct, Send + Sync, ABA Treiber Stack + 64b Packed State>> #E0E7FF;line:4F46E5 {
+    -head_tagged: pal::CacheLinePadded<AtomicU64>  [(aba_tag:32 << 32) | head_idx:32]
+    -next_free: Box<[AtomicU32]>  [intrusive lock-free links]
+    -page_states: Box<[AtomicU64]>  [ref:24 | dma_pin:24 | gen:12 | flags:4]
+    -free_count: pal::CacheLinePadded<AtomicU32>
+    -pinned_block_count: pal::CacheLinePadded<AtomicU32>
+    -total_blocks: u32
+    --
+    +{static} new(total_blocks: u32): Result<Self, UmaPagedError>
+    +try_pop_alloc(&self): Option<(PagedBlockId, u16)>
+    +acquire_ref(&self, id: PagedBlockId, expected_gen: u16): Result<u32, UmaPagedError>
+    +release_ref(&self, id: PagedBlockId, expected_gen: u16): Result<bool, UmaPagedError>
+    +acquire_dma_pin(&self, id: PagedBlockId, expected_gen: u16): Result<u32, UmaPagedError>
+    +release_dma_pin(&self, id: PagedBlockId, expected_gen: u16): Result<bool, UmaPagedError>
+    +mark_prefix_cached(&self, id: PagedBlockId, gen: u16): Result<(), UmaPagedError>
+    +try_evict_prefix_cached(&self, id: PagedBlockId, gen: u16): Result<bool, UmaPagedError>
+    +is_unique_owner(&self, id: PagedBlockId, gen: u16): bool  [1 Acquire load, 0 RMW]
+    +free_count(&self) / pinned_block_count(&self): u32
+  }
+
+  class PagedBlockLease <<rust, struct, RAII, Send + Sync, Logical Ref OR DMA Pin Guard>> #DBEAFE;line:2563EB {
+    -pool: Arc<PagedBlockPool>
+    -block_id: PagedBlockId  [4B]
+    -alloc_gen: u16  [12-bit ABA gen]
+    -holds_dma_pin: bool  [false = ref_count; true = dma_pin_cnt]
+    -active: bool
+    --
+    +block_id(&self): PagedBlockId | alloc_gen(&self): u16
+    +byte_offset(&self): u64 | device_va(&self): u64 | byte_len(&self): u64
+    +is_unique_owner(&self): bool
+    +clone_ref(&self): Result<Self, UmaPagedError>  [0-copy PrefixRadixCache]
+    +acquire_dma_pin_lease(&self): Result<Self, UmaPagedError>
+    +holds_dma_pin(&self): bool
+    .. impl Drop (Idempotent, Panic-Safe, 0-Lock) ..
+    routes strictly to release_dma_pin or release_ref
+  }
+
+  class UmaZeroCopyBlock <<rust, struct, Send + Sync, !Copy, cpu_va == gpu_va>> #DBEAFE;line:2563EB {
+    -buffer: Box<dyn DeviceBuffer>  [055::alloc_shared_tier]
+    -tier: UmaStorageTier  [055 1B]
+    -bucket_idx: u8  [0..32 power-of-2 bucket]
+    -cpu_va: u64  [== gpu_va on coherent UMA: 0B copy]
+    -gpu_va: u64
+    -byte_len: usize
+    -align_bytes: usize  [>= 128B Apple / 64B x86 / 2 MiB Mega]
+    -is_coherent: bool
+    --
+    +{static} new(buf, tier, bucket, align): Result<Self, UmaPagedError>
+    +cpu_va(&self): u64 | gpu_va(&self): u64
+    +is_zero_copy_identical_va(&self): bool
+    +as_host_slice(&self): Option<&#38;[u8]> | as_host_slice_mut(&mut self): Option<&#38;mut [u8]>
+    +as_device_buffer(&self): &dyn DeviceBuffer
+    +tier(&self): UmaStorageTier | bucket_idx(&self): u8 | byte_len(&self): usize
+  }
+
+  class PagedBlockSpec <<rust, value, repr(C), Copy, EXACT 32B, align(8)>> #DBEAFE;line:2563EB {
+    +block_bytes: u64  [0..8, 256 KiB / 512 KiB / 2 MiB]
+    +page_align_bytes: u32  [8..12, >= 4 KiB / 2 MiB RDMA]
+    +total_blocks: u32  [12..16, < u32::MAX]
+    +supports_prefix_cow: bool  [16..17, L5 PrefixRadixCache]
+    +rdma_mr_compatible: bool  [17..18, 070 1x boot MR]
+    +state_domain_mask: u16  [18..20, KV | SSM | SNN]
+    +pool_tag: u32  [20..24]
+    +_reserved: u64  [24..32]
+    --
+    +total_slab_bytes(&self): Option<u64>  [checked_mul]
+    +validate(&self): Result<(), UmaPagedError>
+  }
+
+  class PagedBlockId <<rust, value, repr(transparent), Copy, EXACT 4B>> #DBEAFE;line:2563EB {
+    +0: u32
+    --
+    +{static} INVALID: Self = Self(u32::MAX)
+    +is_valid(self): bool  [self.0 != u32::MAX]
+    +as_usize(self): usize
+  }
+
+  enum UmaPagedError <<rust, error, Clone, Eq, Display + Error + Send + Sync>> #FEE2E2;line:DC2626 {
+    {field} UmaUnsupported { device: DeviceHandle }
+    {field} NonZeroCopyVaMismatch { cpu_va: u64, gpu_va: u64 }
+    {field} InvalidAlignment { requested: usize, required: usize }
+    {field} SizeExceedsMaxBucket { requested_bytes: usize, max_bytes: usize }
+    {field} UmaOutOfMemory { device: DeviceHandle, requested_bytes: usize, current_allocated: u64, high_watermark: u64 }
+    {field} InvalidPagedSpec { reason: &'static str }
+    {field} PagedPoolExhausted { requested: usize, available: u32 }
+    {field} InvalidBlockId { block_id: PagedBlockId, total_blocks: u32 }
+    {field} BlockGenerationMismatch { block_id: PagedBlockId, expected_gen: u16, actual_gen: u16 }
+    {field} BlockRefCountOverflow { block_id: PagedBlockId }
+    {field} BlockDmaPinOverflow { block_id: PagedBlockId }
+    {field} BlockPinnedByDma { block_id: PagedBlockId, dma_pin_cnt: u32 }
+    {field} BlockNotAllocated { block_id: PagedBlockId }
+    {field} RdmaMrMismatch { expected_va: u64, actual_va: u64, expected_len: u64, actual_len: u64 }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} Hal(HalError)
+  }
+
+  note bottom of UmaZeroCopyBlock
+    **Single-Word 64b Packed State Zero-UAF Proof & Aliases (P4-R4 / P4-R7)**
+    • **Alias**: ""pub type UmaZeroCopyAllocator = UmaPoolManager;""
+    • **Packed 64b ""page_states[id]"" (0 Dekker Race)**:
+      ""[0..24]"" ref_count | ""[24..48]"" dma_pin_cnt | ""[48..60]"" alloc_gen
+      bit 60: ALLOCATED | 61: DEFERRED_RECLAIM | 62: PREFIX_CACHED | 63: POISONED
+    • **Unique CAS Reclamation**: Treiber stack push requires winning the unique
+      ""CAS(AcqRel) FLAG_ALLOCATED: 1 -> 0"" ONLY when ""ref==0 && dma_pin==0 && !PREFIX_CACHED"".
+      (1) Rewind while ""dma_pin>0"" sets ""DEFERRED_RECLAIM"" (0 DMA UAF).
+      (2) RDMA complete/""TransportAborted"" sees ""DEFERRED_RECLAIM"" -> reclaims (0B leak).
+      (3) ""try_evict_prefix_cached"" fails unconditionally while ""dma_pin > 0"".
+      (4) ""is_unique_owner"" checks ""ref==1 && dma_pin==0 && !PREFIX_CACHED"" in 1 load.
+  end note
+}
+
+class "086::memory::oom_telemetry (Leaf SSOT — P4-R7)\nOomPressureGuard::register_free_list_trimmer() (Stage 2)\nOomPressureGuard::register_vmm_chunk_releaser() (Stage 4)" as EXT_086 <<external, 086::oom_telemetry>> #F8FAFC;line:64748B
+class "055::UmaZeroCopyCapability & 070::RdmaMemoryRegion\n055::UmaZeroCopyCapability (alloc_shared_tier, current_allocated_bytes)\n055::UmaStorageTier (Small8MiB | Medium32MiB | Large1GiB | Mega2MiBAligned)\n070::RdmaMemoryRegion (1x contiguous boot MR; 0 per-request reg)" as EXT_HAL_RDMA <<external, 055 + 070 HAL>> #F8FAFC;line:64748B
+class "042 PAL · 051-052 Core · L5 Serve Consumers\n042::pal::CacheLinePadded | ForkEpochStamp\n051::DeviceHandle | HalError | 052::HardwareDevice / DeviceBuffer\nL5 PrefixRadixCache / KV-SSM-SNN PagedAttention (downward consumer)" as EXT_PAL <<external, PAL + Core + L5>> #F8FAFC;line:64748B
+
+' Internal Relationships (2 Clean Vertical Pillars: UMA Left | Paged Right)
+UmaPoolManager *-- UmaTierPool : "tiers: [UmaTierPool; 4]"
+UmaTierPool *-- UmaZeroCopyBlock : "32-bucket free cache"
+UmaPoolManager ..> UmaZeroCopyBlock : "allocate / release"
+UmaPoolManager ..> UmaPagedError : "Err(...)"
+
+PagedBlockPool *-- PagedBlockSpec : "spec (32B)"
+PagedBlockPool *-- PagedBlockFreeStack : "free_stack (lock-free)"
+PagedBlockLease o-- PagedBlockPool : "Arc<PagedBlockPool>"
+PagedBlockLease *-- PagedBlockId : "block_id (4B)"
+PagedBlockFreeStack ..> PagedBlockId : "try_pop_alloc / CAS"
+PagedBlockPool ..> UmaPagedError : "Err(...)"
+
+' Clean 3-Column Two-Pillar Grid
+UmaPoolManager -[hidden]right-> PagedBlockPool
+
+UmaPoolManager -[hidden]down-> UmaTierPool
+PagedBlockPool -[hidden]down-> PagedBlockFreeStack
+UmaTierPool -[hidden]right-> PagedBlockFreeStack
+PagedBlockFreeStack -[hidden]right-> PagedBlockLease
+
+UmaTierPool -[hidden]down-> UmaZeroCopyBlock
+PagedBlockFreeStack -[hidden]down-> PagedBlockSpec
+PagedBlockLease -[hidden]down-> PagedBlockId
+UmaZeroCopyBlock -[hidden]right-> PagedBlockSpec
+PagedBlockSpec -[hidden]right-> PagedBlockId
+
+PagedBlockSpec -[hidden]down-> UmaPagedError
+
+' External Relationships (centered cleanly below the 3 columns)
+UmaZeroCopyBlock -[hidden]down-> EXT_086
+UmaPagedError -[hidden]down-> EXT_HAL_RDMA
+PagedBlockId -[hidden]down-> EXT_PAL
+EXT_086 -[hidden]right-> EXT_HAL_RDMA
+EXT_HAL_RDMA -[hidden]right-> EXT_PAL
+
+UmaPoolManager ..> EXT_086 : "Stage 2/4\ntrim callbacks"
+UmaPoolManager ..> EXT_HAL_RDMA : "055::UmaZeroCopyCapability\n4-tier shared alloc"
+PagedBlockPool o-- EXT_HAL_RDMA : "Option<Arc<070::RdmaMemoryRegion>>\n(1x boot MR)"
+PagedBlockPool ..> EXT_PAL : "052::DeviceBuffer\n042::ForkEpochStamp"
+UmaTierPool ..> EXT_PAL : "042::CacheLinePadded\n(128B Apple / 64B x86)"
+
+legend bottom
+  **Class 083 Invariants (crates/synop-compute/src/memory/uma_paged.rs — 9 Concrete Types · P4-R4 / P4-R7)**
+  • **Zero-Copy 4-Tier UMA & Out-of-Lock Watermark Trim**: UmaZeroCopyBlock verifies cpu_va == gpu_va (0B H2D/D2H copy) with 128B Apple Silicon / 64B x86 / 2 MiB Mega alignment; UmaPoolManager enforces low/high watermarks and registers Stage 2/4 trim callbacks on leaf 086::OomPressureGuard, always dropping detached blocks outside tier Mutexes.
+  • **Single-Word 64b Atomic PagedBlockFreeStack**: Packing ref_count(24b), dma_pin_cnt(24b), alloc_gen(12b), and 4 state bits into one AtomicU64 eliminates Dekker races across speculative rewind, L5 PrefixRadixCache eviction, and async RDMA TransportAborted (0 DMA UAF, 0B HBM leak, 0 double-free).
+  • **Unified L1 Paged Slab & 1x Boot RDMA MR**: PagedBlockSpec(32B) and PagedBlockId(4B) serve KV, SSM, and SNN state domains from one contiguous sub-4%-fragmentation slab with optional 070::RdmaMemoryRegion verified once at boot; alloc_batch rolls back atomically on exhaustion.
+endlegend
+
+@enduml

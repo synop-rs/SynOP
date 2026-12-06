@@ -1,0 +1,288 @@
+@startuml SynOP_Class_087_Compute_Memory_Pinned_Staging_And_Tiered_Stores
+title SynOP Class 087 — crates/synop-compute/src/memory/staging_stores.rs (Pure-DMA K=3 Pinned Staging Ring & Strictly Node-Local 3-Tier Store)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-compute/src/memory/staging_stores.rs (10 Concrete Types · INV-5 Pure DMA · P4-R5 & D4/D5/D7 SSOT · Node-Local 3-Tier)" #F0FDFA;line:0D9488 {
+
+  ' Row 1: Primary Engines (2 types)
+  class HostTieredStore <<rust, struct, Send + Sync, Node-Local 3-Tier D7, impl 086::OomRecoveryHook prio 64>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -staging_ring: Arc<PinnedStagingRing>
+    -host_ram_slabs: RwLock<HashMap<u32, pal::AlignedMemoryBlock>>  [Tier 2 Warm]
+    -nvme_shards: RwLock<HashMap<u32, Arc<NvmeMmapBacking>>>  [Tier 3 Cold]
+    -directory: RwLock<HashMap<u64, TieredBlockDescriptor>>
+    -tier_capacity_bytes: [u64; 3]
+    -tier_used_bytes: [pal::CacheLinePadded<AtomicU64>; 3]
+    -next_plan_id: AtomicU64
+    -metrics: Arc<StagingTransferMetrics>
+    -fork_epoch: pal::ForkEpochStamp  [042]
+    --
+    +{static} new(device: DeviceHandle, staging_ring: Arc<PinnedStagingRing>,\n    tier_capacity_bytes: [u64; 3]): Self
+    +attach_host_pinned_slab(&self, shard_id: u32, byte_len: usize,\n    numa_hint: pal::NumaAllocHint): Result<(), StagingStoreError>
+    +attach_nvme_shard(&self, backing: Arc<NvmeMmapBacking>): Result<(), StagingStoreError>
+    +register_block(&self, desc: TieredBlockDescriptor): Result<(), StagingStoreError>
+    +lookup_block(&self, block_id: u64): Option<TieredBlockDescriptor>
+    +pin_block(&self, block_id: u64): Result<TieredBlockDescriptor, StagingStoreError>
+    +unpin_block(&self, block_id: u64): Result<(), StagingStoreError>
+    +mark_dirty(&self, block_id: u64): Result<(), StagingStoreError>
+    +plan_promotion(&self, block_ids: &[u64], dst_tier: StorageTierKind): Result<TierMigrationPlan, StagingStoreError>
+    +plan_eviction(&self, src_tier: StorageTierKind, dst_tier: StorageTierKind,\n    target_bytes: u64): Result<TierMigrationPlan, StagingStoreError>
+    +execute_h2d_promote(&self, plan: &TierMigrationPlan, device: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream, dst_base_va: u64): Result<HalEventToken, StagingStoreError>
+    +execute_d2h_demote(&self, plan: &TierMigrationPlan, device: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream, src_base_va: u64): Result<HalEventToken, StagingStoreError>
+    +tier_used_bytes(&self, tier: StorageTierKind): u64 | +metrics(&self): &StagingTransferMetrics
+    .. impl 086::OomRecoveryHook (priority = 64, 2-arg D5) ..
+    +name(&self): &'static str | +priority(&self): u8
+    +try_reclaim(&self, device: DeviceHandle, target_bytes: u64): u64
+  }
+
+  class PinnedStagingRing <<rust, struct, Send + Sync, K=3 Pure DMA, FutexWord 0% Idle, P4-R5>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -slot_bytes: usize  [default 64 MiB]
+    -slots: Box<[Arc<PinnedStagingSlot>]>  [K ge 2; default K = 3]
+    -free_slots: Mutex<VecDeque<u16>>
+    -slot_available_futex: pal::FutexWord  [038: 0% idle CPU backpressure]
+    -in_flight_by_stream: RwLock<HashMap<StreamKey, Arc<PerStreamDeferredQueue<u16>>>>  [O(1) slot-index only]
+    -dispatcher: Arc<DeferredFreeDispatcher>  [086 SSOT: PendingHostFrees RAII; P4-R5/D4]
+    -next_ticket_id: AtomicU64
+    -metrics: Arc<StagingTransferMetrics>
+    -fork_epoch: pal::ForkEpochStamp  [042]
+    --
+    +{static} DEFAULT_SLOT_COUNT: usize = 3 | +{static} DEFAULT_SLOT_BYTES: usize = 64 MiB
+    +{static} new(device: DeviceHandle, slot_count: usize, slot_bytes: usize,\n    numa_hint: pal::NumaAllocHint, dispatcher: Arc<DeferredFreeDispatcher>): Result<Arc<Self>, StagingStoreError>
+    +try_acquire_slot(self: &Arc<Self>, device: &dyn HardwareDevice): Result<Option<PinnedStagingLease>, StagingStoreError>
+    +acquire_slot_wait(self: &Arc<Self>, device: &dyn HardwareDevice,\n    timeout: Duration): Result<PinnedStagingLease, StagingStoreError>
+    +submit_h2d_async(&self, lease: &mut PinnedStagingLease, device: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream, dst: CopyEndpoint<'_>, byte_len: usize): Result<HalEventToken, StagingStoreError>
+    +submit_d2h_async(&self, lease: &mut PinnedStagingLease, device: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream, src: CopyEndpoint<'_>, byte_len: usize): Result<HalEventToken, StagingStoreError>
+    +drain_completed_slots(&self, device: &dyn HardwareDevice): Result<usize, StagingStoreError>
+    +retire_host_block_deferred(&self, block: pal::AlignedMemoryBlock)  [routes to 086 PendingHostFrees]
+    +metrics(&self): &StagingTransferMetrics | +device(&self): DeviceHandle
+    +slot_count(&self): usize | +slot_bytes(&self): usize
+  }
+
+  ' Row 2: NVMe Backing, Migration Plan & Staging Lease (3 types)
+  class NvmeMmapBacking <<rust, struct, Send + Sync, 64-Bit 039::MappedFile, 0 DWORD Trunc>> #DBEAFE;line:2563EB {
+    -shard_id: u32
+    -file_path: Box<str>
+    -mapped: pal::MappedFile  [039: >4 GiB / 2 TiB 64-bit mmap]
+    -min_align_bytes: usize  [default 64B]
+    -prefetched_bytes: AtomicU64
+    -evicted_page_bytes: AtomicU64
+    --
+    +{static} unsafe open_readonly(shard_id: u32, path: &Path,\n    min_align_bytes: usize, initial_advice: pal::MmapAdvice): Result<Self, StagingStoreError>
+    +shard_id(&self): u32 | +byte_len(&self): u64
+    +read_aligned_slice(&self, offset: u64, len: u64,\n    req_align: usize): Result<&#38;[u8], StagingStoreError>
+    +prefetch_range(&self, offset: u64, len: u64): Result<(), StagingStoreError>
+    +release_os_pages(&self, offset: u64, len: u64): Result<(), StagingStoreError>
+    +advise_sequential(&self): Result<(), StagingStoreError>
+    +stage_range_into_lease(&self, offset: u64, len: u64,\n    lease: &mut PinnedStagingLease, drop_page_cache_after: bool): Result<usize, StagingStoreError>
+  }
+
+  class TierMigrationPlan <<rust, struct, Clone, Eq, Send + Sync, Coalesced Batch>> #DBEAFE;line:2563EB {
+    +plan_id: u64
+    +src_tier: StorageTierKind
+    +dst_tier: StorageTierKind
+    +target_device: DeviceHandle
+    +blocks: Vec<TieredBlockDescriptor>  [sorted by (shard_id, byte_offset)]
+    +total_bytes: u64
+    +estimated_staging_chunks: u32
+    +io_partition: PartitionId  [default PartitionId::IO]
+    +requires_writeback_flush: bool
+    --
+    +is_promotion(&self): bool | +is_demotion(&self): bool
+    +block_count(&self): usize
+    +validate(&self): Result<(), StagingStoreError>
+  }
+
+  class PinnedStagingLease <<rust, struct, RAII, Send, !Copy, Fence-Safe Return>> #DBEAFE;line:2563EB {
+    -ring: Arc<PinnedStagingRing>
+    -slot: Arc<PinnedStagingSlot>
+    -slot_index: u16 | -generation: u64
+    -ticket_id: u64
+    -fence_token: Option<HalEventToken>
+    -stream_key: Option<StreamKey>
+    -valid_bytes: usize | -released: bool
+    --
+    +slot_index(&self): u16 | +ticket_id(&self): u64
+    +capacity_bytes(&self): usize | +valid_bytes(&self): usize
+    +fence_token(&self): Option<HalEventToken>
+    +is_dma_ready(&self, device: &dyn HardwareDevice): Result<bool, StagingStoreError>
+    +as_host_slice(&self): Result<&#38;[u8], StagingStoreError>
+    +as_host_slice_mut(&mut self): Result<&#38;mut [u8], StagingStoreError>
+    +set_valid_bytes(&mut self, len: usize): Result<(), StagingStoreError>
+    +release_slot(mut self)  [returns idle slot or queues u16 + wakes FutexWord]
+    +drop(&mut self)  [fence-safe fallback; 0 leaked slots, 0 DMA UAF]
+  }
+
+  ' Row 3: 64B Block Descriptor, Tier Enum & Pinned Slot (3 types)
+  class TieredBlockDescriptor <<rust, value, repr(C), Copy, EXACT 64B, align(8), 0-Pad>> #DBEAFE;line:2563EB {
+    +block_id: u64  [0..8]
+    +byte_offset: u64  [8..16: 64-bit NVMe safe]
+    +byte_len: u64  [16..24]
+    +last_access_tick: u64  [24..32]
+    +device: DeviceHandle  [32..40]
+    +access_freq: u32  [40..44]
+    +backing_shard_id: u32  [44..48]
+    +pin_count: u32  [48..52: gt 0 blocks eviction]
+    +tier: StorageTierKind  [52..53]
+    +dirty: u8  [53..54: 1 => write-back]
+    +align_log2: u8  [54..55]
+    +_reserved: u8  [55..56: zeroed]
+    +alloc_tag: AllocTagId  [56..64: 086 bridge]
+    --
+    +const is_pinned(self): bool | +const is_dirty(self): bool
+    +const required_align_bytes(self): usize
+  }
+
+  enum StorageTierKind <<rust, enum, repr(u8), Copy, EXACT 1B, Node-Local 3-Tier, D7>> #EDE9FE;line:7C3AED {
+    DeviceHbm = 0
+    HostPinnedDram = 1
+    NvmeMmap = 2
+    --
+    +const tier_index(self): usize
+    +const is_device_resident(self): bool
+    +const requires_dma_staging(self, dst: Self): bool
+  }
+
+  class PinnedStagingSlot <<rust, struct, Send + Sync, 039::AlignedMemoryBlock + 24B Fence>> #DBEAFE;line:2563EB {
+    -slot_index: u16
+    -generation: AtomicU64  [ABA guard for Lease]
+    -host_block: pal::AlignedMemoryBlock  [mlock + 2MiB THP + 64B pad]
+    -device_pinned_alias: Option<Box<dyn DeviceBuffer>>
+    -state: AtomicU8  [0=Free, 1=HostOwned, 2=DmaInFlight, 3=Ready, 4=Releasing]
+    -direction: AtomicU8  [0=None, 1=H2D, 2=D2H]
+    -ticket_id: AtomicU64  [monotonic TransferTicketId; 0 raw ptr keys]
+    -valid_bytes: AtomicU64
+    -fence: Mutex<Option<(StreamKey, HalEventToken)>>
+    --
+    +{static} STATE_FREE(0) | STATE_HOST_OWNED(1) | STATE_DMA_IN_FLIGHT(2) | STATE_READY_CONSUMER(3)
+    +slot_index(&self): u16 | +capacity_bytes(&self): usize
+    +state(&self): u8 | +ticket_id(&self): u64
+    +fence_token(&self): Option<HalEventToken>
+    +as_host_ptr(&self): *const u8 | +as_host_mut_ptr(&self): *mut u8
+    +copy_endpoint_read(&self, len: usize): Result<CopyEndpoint<'_>, StagingStoreError>
+    +copy_endpoint_write(&self, len: usize): Result<CopyEndpoint<'_>, StagingStoreError>
+  }
+
+  ' Row 4: Error, Metrics & Boundary Note (2 types + note)
+  enum StagingStoreError <<rust, error, Clone, Eq, Display + Error + Send + Sync + Into HalError>> #FEE2E2;line:DC2626 {
+    {field} InvalidRingConfig { slot_count: usize, slot_bytes: usize }
+    {field} SlotCapacityExceeded { requested: usize, slot_bytes: usize }
+    {field} StagingRingFull { slot_count: usize }
+    {field} WaitTimeout { timeout_ns: u64 }
+    {field} DmaInFlightMutationForbidden { slot_index: u16 }
+    {field} BlockNotFound { block_id: u64 }
+    {field} BlockPinnedCannotEvict { block_id: u64, pin_count: u32 }
+    {field} ShardNotAttached { shard_id: u32, tier: StorageTierKind }
+    {field} InvalidTierMigration { src: StorageTierKind, dst: StorageTierKind }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} Pal(pal::PalError)
+    {field} Hal(HalError)
+  }
+
+  class StagingTransferMetrics <<rust, struct, Send + Sync, Lock-Free Zipfian Counters>> #DBEAFE;line:2563EB {
+    -h2d_bytes_total: pal::CacheLinePadded<AtomicU64>
+    -d2h_bytes_total: pal::CacheLinePadded<AtomicU64>
+    -nvme_read_bytes_total: pal::CacheLinePadded<AtomicU64>
+    -h2d_transfers_total: AtomicU64 | -d2h_transfers_total: AtomicU64
+    -ring_drop_on_full_total: AtomicU64 | -ring_wait_stalls_total: AtomicU64
+    -tier_hits: [AtomicU64; 3]  [Hbm, HostPinnedDram, NvmeMmap]
+    -pending_host_frees_drained: AtomicU64
+    --
+    +{static} new(): Self
+    +record_h2d(&self, bytes: u64) | +record_d2h(&self, bytes: u64)
+    +record_nvme_read(&self, bytes: u64) | +record_tier_hit(&self, tier: StorageTierKind)
+    +record_drop_on_full(&self) | +record_wait_stall(&self)
+    +hbm_hit_ratio(&self): f64 | +totals(&self): (u64, u64, u64)
+  }
+
+  note as N_BOUNDARY
+    **INV-5 Pure DMA, Shared 086 PendingHostFrees & D7 Node-Local Boundary**
+    • **Zero L6 Policy in L1 (INV-5)**: ""PinnedStagingRing"" handles ONLY pinned
+      DMA slots, 24B ""HalEventToken"" fences & ""038::FutexWord"" wakeups (0% idle CPU,
+      0% L6 DCP manifest / checkpoint versioning / S3 logic).
+    • **Single PendingHostFrees SSOT (P4-R5 / D4)**: ""PinnedStagingRing"" routes RAII
+      ""AlignedMemoryBlock"" munlock/unmap closures through ""086::DeferredFreeDispatcher""
+      (""enqueue_host_free"" -> Stage 1 out-of-lock drain), retaining ONLY lightweight
+      ""PerStreamDeferredQueue<u16>"" for O(1) slot-index recycling.
+    • **Strictly Node-Local 3-Tier Store (D7)**: ""HostTieredStore"" manages local
+      ""DeviceHbm <-> HostPinnedDram <-> NvmeMmap"" and implements ""086::OomRecoveryHook""
+      (priority 64). Remote GNN Halo RDMA fetching is composed in ""090/091"" mesh
+      over ""070::RdmaTransport"" + Tier-2 slabs (0 RDMA coupling in 087).
+  end note
+}
+
+' External Cross-Module Contracts (Aligned neatly under Row 4, 0 wrap-around!)
+class "037..042::synop-hal::pal (OS-Abstracted PAL)\n038::FutexWord (0% idle CPU wait/wake) | 039::AlignedMemoryBlock (mlock+THP)\n039::MappedFile (64-bit >4GiB/2TiB) | MmapAdvice | NumaAllocHint\n039::CacheLinePadded<T> | 042::ForkEpochStamp | 037::PalError" as EXT_PAL <<external, 037..042::pal>> #F8FAFC;line:64748B
+class "086::memory::oom_telemetry (Leaf SSOT — P4-R5 / D5)\nOomRecoveryHook (impl by HostTieredStore: prio 64, 2-arg try_reclaim)\nDeferredFreeDispatcher (PendingHostFrees RAII munlock/unmap path)\nAllocTagId (8B telemetry bridge)" as EXT_086 <<external, 086::memory>> #F8FAFC;line:64748B
+class "051..053::synop-hal::{core, sync}\nDeviceHandle (8B) | StreamKey (24B) | PartitionId (4B) | HalEventToken (24B)\nHardwareDevice | DeviceBuffer | ExecutionStream | CopyEndpoint<'a>\n053::PerStreamDeferredQueue<u16> (O(1) slot-index return) | HalError" as EXT_HAL <<external, 051..053::hal>> #F8FAFC;line:64748B
+
+' Internal Relationships
+HostTieredStore --> PinnedStagingRing : "Arc<staging_ring>\nH2D / D2H DMA"
+HostTieredStore o-- NvmeMmapBacking : "nvme_shards\n(Tier 3 Cold)"
+HostTieredStore ..> TierMigrationPlan : "plan_promotion /\nplan_eviction"
+HostTieredStore o-- TieredBlockDescriptor : "directory\nby block_id"
+HostTieredStore --> StagingTransferMetrics : "Arc<metrics>"
+
+PinnedStagingRing ..> PinnedStagingLease : "try_acquire /\nacquire_wait"
+PinnedStagingRing *-- PinnedStagingSlot : "Box<[Arc<slot>]>\n(K=3 default)"
+PinnedStagingRing --> StagingTransferMetrics : "Arc<metrics>"
+PinnedStagingLease --> PinnedStagingSlot : "Arc<slot>"
+PinnedStagingLease ..> StagingStoreError : "Err"
+
+NvmeMmapBacking ..> PinnedStagingLease : "stage_range_into_lease"
+TierMigrationPlan *-- TieredBlockDescriptor : "sorted blocks"
+TierMigrationPlan *-- StorageTierKind : "src / dst tier"
+TieredBlockDescriptor *-- StorageTierKind : "tier [52..53]"
+StorageTierKind <.. StagingTransferMetrics : "tier_hits[3]"
+PinnedStagingSlot .. N_BOUNDARY
+
+' External Relationships (short downward edges from bottom rows -> 0 outer wrap!)
+StagingStoreError ..> EXT_PAL : "Pal(PalError) +\n039::MappedFile / 038::FutexWord"
+TieredBlockDescriptor ..> EXT_086 : "AllocTagId [56..64] +\nHostTieredStore impl OomRecoveryHook (prio 64)"
+StagingTransferMetrics ..> EXT_086 : "PendingHostFrees\nvia DeferredFreeDispatcher"
+PinnedStagingSlot ..> EXT_HAL : "CopyEndpoint<'_> +\nPerStreamDeferredQueue<u16> / HalError"
+
+' Balanced 4-Row x 3-Column Grid Layout Hints (< 3200px wide)
+HostTieredStore -[hidden]right-> PinnedStagingRing
+
+HostTieredStore -[hidden]down-> NvmeMmapBacking
+NvmeMmapBacking -[hidden]right-> TierMigrationPlan
+TierMigrationPlan -[hidden]right-> PinnedStagingLease
+
+NvmeMmapBacking -[hidden]down-> TieredBlockDescriptor
+TieredBlockDescriptor -[hidden]right-> StorageTierKind
+StorageTierKind -[hidden]right-> PinnedStagingSlot
+
+TieredBlockDescriptor -[hidden]down-> StagingStoreError
+StagingStoreError -[hidden]right-> StagingTransferMetrics
+StagingTransferMetrics -[hidden]right-> N_BOUNDARY
+
+StagingStoreError -[hidden]down-> EXT_PAL
+StagingTransferMetrics -[hidden]down-> EXT_086
+N_BOUNDARY -[hidden]down-> EXT_HAL
+EXT_PAL -[hidden]right-> EXT_086
+EXT_086 -[hidden]right-> EXT_HAL
+
+legend bottom
+  **Class 087 Invariants (crates/synop-compute/src/memory/staging_stores.rs — 10 Concrete Types · Reconciled SSOT P4-R5 / D4 / D5 / D7)**
+  • **Pure-DMA K=3 Ring (INV-5 / P4-R5)**: PinnedStagingRing uses 038::FutexWord (0% idle CPU spin), 039::AlignedMemoryBlock (mlock + 2MiB THP + 64B pad), monotonic TransferTicketId, and 086::DeferredFreeDispatcher for out-of-lock PendingHostFrees while keeping lightweight PerStreamDeferredQueue<u16> for O(1) slot-index return.
+  • **64-Bit NVMe Mmap & 64B Descriptor**: NvmeMmapBacking wraps 039::MappedFile (>4 GiB / 2 TiB, 0 DWORD truncation) with WillNeed/DontNeed page-cache control; TieredBlockDescriptor(64B, repr(C), 0-pad) tracks pin_count (blocks eviction), dirty bit, and 086::AllocTagId.
+  • **Node-Local 3-Tier Store & OOM Hook (D5 / D7)**: HostTieredStore owns DeviceHbm <-> HostPinnedDram <-> NvmeMmap and implements 086::OomRecoveryHook (priority 64, 2-arg try_reclaim(device, target_bytes)); remote RDMA Halo fetching stays cleanly composed in 090/091 mesh.
+endlegend
+
+@enduml
