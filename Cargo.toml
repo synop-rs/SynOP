@@ -1,13 +1,28 @@
-[package]
-name = "synop"
+[workspace]
+members = [
+    ".",
+    "crates/synop-dtype",
+]
+resolver = "2"
+
+[workspace.package]
 version = "0.0.1"
 edition = "2021"
 rust-version = "1.75"
-description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework"
 license = "MIT OR Apache-2.0"
-readme = "README.md"
 repository = "https://github.com/synop-rs/SynOP"
 homepage = "https://github.com/synop-rs/SynOP"
+
+[package]
+name = "synop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework"
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+homepage.workspace = true
 documentation = "https://docs.rs/synop"
 keywords = ["deep-learning", "machine-learning", "tensor", "gpu", "ai"]
 categories = ["science", "algorithms", "hardware-support"]
@@ -23,4 +38,5 @@ python = ["dep:pyo3"]
 extension-module = ["python", "pyo3/extension-module"]
 
 [dependencies]
+synop-dtype = { path = "crates/synop-dtype" }
 pyo3 = { version = "0.23", optional = true }

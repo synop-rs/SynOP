@@ -1,0 +1,16 @@
+[package]
+name = "synop-dtype"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "SynOP v1.3 #![no_std] zero-dependency storage formats, pure-integer SoftFloat, FP8, BitPacked1, and block quantization codecs"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[features]
+default = []
+std = []
+
+[dependencies]
+# Strictly zero external dependencies and zero libm (GATE-01 / no_std leaf crate).

@@ -1,0 +1,52 @@
+//! # `synop-dtype`
+//!
+//! SynOP v1.3 `#![no_std]` leaf crate with zero external dependencies and zero `libm`.
+//!
+//! Implements the 9 atomic modules (`001`–`009`, 81 concrete types):
+//! - [`format`] (`001`): 8B `StorageFormat`, 25-variant `ScalarDType`, 4B `CompactFloatSpec`, C99 ABI tags, `AccumulationPolicyTable`.
+//! - [`softfloat`] (`002`): 10-attribute pure-integer `FloatSpec`, `GenericSoftFloatEngine`, `Philox4x32`.
+//! - [`scalar`] (`003`): `ScalarCodec`, `ComplexScalar`, `F16`, `BF16`, `TF32`, `Complex64`, `Complex128`.
+//! - [`fp8`] (`004`): `Fp8Codec` with branchless 8-lane SWAR NaN checks and all 9 FP8 wrapper types.
+//! - [`bitpacked`] (`005`): 64-bit `BitPackedWord`, `ActiveBitIter`, `BitPackedSliceCodec`, zero-`libm` surrogate gradients.
+//! - [`quant`] (`006`–`009`): 17 `QuantScheme`s, `BlockAlignmentGuard`, 7 anti-`E0793` GGUF codecs, OCP MX / NVFP4 / `PackedSubByte`, NF4 / AWQ / GPTQ / BitNet1.58, `QuantBlockRegistry`, and `QuantizedDotF32`.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(any(test, feature = "std"))]
+extern crate std;
+
+pub mod bitpacked;
+pub mod format;
+pub mod fp8;
+pub mod quant;
+pub mod scalar;
+pub mod softfloat;
+
+pub use bitpacked::{
+    ActiveBitIter, BitPackError, BitPackedSliceCodec, BitPackedWord, SurrogateEvaluator,
+    SurrogateKind, SurrogateParams,
+};
+pub use format::{
+    AccumulationPolicyTable, CastKind, CompactFloatSpec, DTypeCategory, DTypeFormatError,
+    ScalarDType, StorageFormat, SynopDTypeTag, SynopStorageFormatTag,
+};
+pub use fp8::{
+    F8E3M4, F8E4M3, F8E4M3B11FNUZ, F8E4M3FN, F8E4M3FNUZ, F8E5M2, F8E5M2FNUZ, F8E5M3FNU, F8E8M0FNU,
+    Fp8Codec,
+};
+pub use quant::{
+    AmaxComputeAlgo, AwqInt4Codec, BitNet158Codec, BlockAlignmentGuard, DelayedAmaxCalculator,
+    GgufBlockCodec, GgufCodecError, GgufIq2XxsBlock, GgufIq4NlBlock, GgufQ4KBlock, GgufQ4_0Block,
+    GgufQ5KBlock, GgufQ6KBlock, GgufQ8_0Block, GgufScaleUnpacker, GptqInt4Codec,
+    MicroscalingBlockView, MicroscalingError, Mxfp4Codec, Mxfp6E2M3Codec, Mxfp6E3M2Codec,
+    Mxfp8E4M3Codec, Mxfp8E5M2Codec, Nf4DoubleQuantCodec, Nvfp4TwoLevelCodec, PackedSubByteCodec,
+    QuantBlockRegistry, QuantBlockSpec, QuantCodecError, QuantCodecPair, QuantScheme,
+    QuantSpecError, QuantizedDotF32, ScaleGranularity, ScaleStorageMode, SliceAlignmentVerdict,
+    SliceFallbackPolicy,
+};
+pub use scalar::{Complex128, Complex64, ComplexScalar, ScalarCastError, ScalarCodec, BF16, F16, TF32};
+pub use softfloat::{
+    FloatSpec, FloatSpecLimits, GenericSoftFloatEngine, NanEncoding, OverflowPolicy, Philox4x32,
+    PhiloxKey, RoundingMode, SoftFloatError, ZeroPolicy,
+};
