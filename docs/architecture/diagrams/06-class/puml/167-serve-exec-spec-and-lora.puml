@@ -50,8 +50,8 @@ package "crates/synop-serve/src/exec/spec_and_lora.rs (EXACT 7 Concrete Types ·
     +build_batch_descriptor(&self, token_adapter_ids_dev: &Tensor,\n    token_indices_dev: &Tensor, host_req_segments: &[(Option<AdapterId>, u32)],\n    target_param: ParamPathId, proc: &mut GraphProcessor,\n    resolver: &mut dyn SymDimResolver, exec: &ExecutionContext): Result<SgmvBatchDescriptor, ServeError>
     +dispatch_fused_base_and_sgmv(&self, x_input: &Tensor,\n    frozen_base_weight: &Tensor, desc: &SgmvBatchDescriptor,\n    proc: &mut GraphProcessor, resolver: &mut dyn SymDimResolver,\n    exec: &ExecutionContext): Result<Tensor, ServeError>
     .. Zero Base Duplication & Zero Rank Padding ..
-    1x 099::DenseBlasOps::matmul over frozen base + 1x fused SGMV (r=8/16/32)
-    Skips rank-0 BaseOnly segments; 098 radix_sort_pairs (0 CUB/Thrust)
+    1x matmul_ex / quant_matmul over frozen Dense, BlockQuantized (Q8_0) or CustomQuant base
+    + per-segment heterogeneous LoRA/DoRA/Steering (r=2/4/8/16/32) | skips rank-0 BaseOnly segments
   }
 
   ' Row 2: Strategy Enum, Draft Tree Candidate & SGMV Batch Descriptor (3 Types)

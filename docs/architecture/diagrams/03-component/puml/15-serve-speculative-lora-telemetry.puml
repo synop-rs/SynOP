@@ -5,14 +5,16 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 55
+skinparam ranksep 55
 
-interface "IServingTransport\n(HTTP-SSE / gRPC / In-Process Native Entry)" as I_TRN
-interface "IServingGovernancePort\n(swap_adapter / set_quota / set_telemetry_rate for L6)" as I_GOV
-interface "IDisaggregatedKvTransfer\n(connect_peer_once / transfer_kv_pages / handle_peer_abort)" as I_DKV
-interface "IServingCore & IKvCacheControl\n(from Component 14)" as I_SC_KVC #E0F2FE
-interface "IModelRuntime\n(from synop-model L4)" as I_MOD #DCFCE7
-interface "IProbeInspect\n(from synop-inspect L3b)" as I_INSP #FEF9C3
-interface "IRdmaTransportBackend\n(03::ICollectiveDriver::as_rdma_transport()\nfrom synop-hal L0 — Batch Scatter-Gather RDMA)" as I_RDMA #F1F5F9
+rectangle "IServingTransport\n(Open ServingTransportPort SPI / InMemoryFrameTransport /\n32B LE TokenStreamFrame — 0 HTTP/JSON in Core)" <<interface>> as I_TRN #FFFFFF
+rectangle "IServingGovernancePort\n(AdmissionGovernanceController WFQ / WeightHotSwapCoordinator\n48B WeightSwapReceipt / LiveTelemetrySidecar)" <<interface>> as I_GOV #FFFFFF
+rectangle "IDisaggregatedKvTransfer\n(Open KvTransferBackend SPI / CoalescedPageRun 32B /\ntransfer_kv_layer_async / handle_peer_abort)" <<interface>> as I_DKV #FFFFFF
+rectangle "IServingCore & IKvCacheControl\n(from Component 14)" <<interface>> as I_SC_KVC #E0F2FE
+rectangle "IModelExecutor & AdapterBank\n(BoundModelRuntime / ScopedAdapterOverlay /\nswap_base_weights from synop-model L4)" <<interface>> as I_MOD #DCFCE7
+rectangle "IProbeInspect\n(ProbeSessionStream 1-Load Bypass\nfrom synop-inspect L3b)" <<interface>> as I_INSP #FEF9C3
+rectangle "IKvTransferBackend / IRdmaTransport\n(Open KvTransferBackend SPI: RDMA / NVLink P2P /\nInProcessKvTransferBackend — L0/L5)" <<interface>> as I_RDMA #F1F5F9
 
 package "synop-serve::execution (Layer 5 — Transports, Accelerators, Disaggregated RDMA KV & Telemetry)" #E0F2FE {
 

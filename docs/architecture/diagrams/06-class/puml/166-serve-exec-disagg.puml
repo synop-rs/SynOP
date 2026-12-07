@@ -44,7 +44,7 @@ package "crates/synop-serve/src/exec/disagg.rs (EXACT 11 Concrete Types · Compo
     -kv_pool: Arc<PagedBlockPool>  [083 boot-time 1x MR]
     -kv_table: Arc<KvBlockTable>  [162 SSOT; alias PagedKvBlockTable P9-R5]
     -scheduler: Arc<ContinuousBatchScheduler>  [161]
-    -rdma: Option<Arc<RdmaTransport>>  [070]
+    -backend: Arc<dyn KvTransferBackend>  [open 0-E0191 SPI: RDMA / NVLink / InProcessKvTransferBackend]
     -nvlink_peers: RwLock<HashMap<u32, Arc<NvlinkPeerMapping>>>
     -peer_grants: RwLock<HashMap<u32, VerifiedRemoteSlabGrant>>
     -in_flight: Arc<Mutex<HashMap<u64, InFlightKvTransfer>>>

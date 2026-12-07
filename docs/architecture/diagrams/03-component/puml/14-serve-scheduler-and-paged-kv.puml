@@ -5,11 +5,13 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 55
+skinparam ranksep 55
 
-interface "IServingCore\n(submit / cancel / step / stream_tokens /\nstats / peer_abort_reschedule / serve_subgraph_recsys)" as I_SC
-interface "IKvCacheControl\n(allocate_seq / share_prefix / preempt / free_seq /\npre_register_kv_slab_mr / acquire_page_lease /\nnotify_seq_layer_ready / paged_block_mask_view)" as I_SC_KVC
-interface "IModelRuntime\n(StateBank PagedBlockMaskView / SpikingStateSlot /\n07::FusedRaggedEmbedding from synop-model L4)" as I_MOD #DCFCE7
-interface "IPagedBlockAllocator & IUnifiedMemoryPool\n(PagedBlockPool Slab MR Hook / PinnedStagingRing /\n05 UVA-RDMA Graph Store & Tiered Emb Cache — L1)" as I_L1 #FEE2E2
+rectangle "IServingCore\n(submit / cancel / step_once / generate_rollout_batch /\npeer_abort_reschedule / serve_online_subgraph)" <<interface>> as I_SC #FFFFFF
+rectangle "IKvCacheControl\n(allocate_seq / share_prefix / swap_out / rewind /\nacquire_page_lease / deliver_to(SeqLayerReady))" <<interface>> as I_SC_KVC #FFFFFF
+rectangle "IModelExecutor & BoundModelRuntime\n(forward_role_for_adapter / ModelStateSlot / 32B ModalityHash\nfrom synop-model L4)" <<interface>> as I_MOD #DCFCE7
+rectangle "IUnifiedCompute & L2 CsrMatrix\n(DenseTensor PagedKvPool / L0 Philox4x32 & BitPackedWord /\nL2 CsrMatrix::spmm — L0..L2)" <<interface>> as I_L1 #FEE2E2
 
 package "synop-serve::core (Layer 5 — Pure High-Throughput Inference Core, INV-5 Zero Training)" #E0F2FE {
 

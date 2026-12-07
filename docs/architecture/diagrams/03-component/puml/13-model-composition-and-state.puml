@@ -8,9 +8,9 @@ skinparam defaultFontName "DejaVu Sans"
 skinparam nodesep 55
 skinparam ranksep 55
 
-rectangle "IModelRuntime & IPrecisionMapControl\n(forward_role / swap_adapter / update_precision /\nfrom_layer0_policy / encode_and_project_with_overlay)" <<interface>> as I_MR #FFFFFF
-rectangle "IInspectableModel\n(unified_paths / attach_probe / param_views)" <<interface>> as I_IM #FFFFFF
-rectangle "IWeightBufferView\n(bind_weight_buffers [AliasGroupId O(1)+O(K)] /\nQuantizedMemoryWeightSource & Split-Scale Safetensors)" <<interface>> as I_WB #FFFFFF
+rectangle "IModelRuntime & ModelExecutor SPI\n(BoundModelRuntime / forward_role_for_adapter / swap_base_weights\nfrom_layer0_policy / encode_modalities_for_adapter)" <<interface>> as I_MR #FFFFFF
+rectangle "IInspectableModel\n(unified_paths / attach_probe_session / param_views)" <<interface>> as I_IM #FFFFFF
+rectangle "IWeightBufferView & WeightSourceRegistry\n(bind_weight_buffers [AliasGroupId O(1)+O(K)] /\nOpen WeightSourceLoader SPI + Split-Scale Safetensors/GGUF)" <<interface>> as I_WB #FFFFFF
 rectangle "INeuralJit & IParamOverlaySpi\n(UnaryModule::forward_infer_with_overlay [Zero Downcast]\nPathRegistry / AliasGroupId from synop-nn L3a)" <<interface>> as I_NN #ECFCCB
 rectangle "IProbeInspect & IQuantFeedback\n(apply_inspect_sqnr_report [Block + CustomQuant]\nfrom synop-inspect L3b)" <<interface>> as I_INSP #FEF9C3
 rectangle "ITensorApi & L1 Dequant\n(from_raw_bytes_with_scales / dequantize\nfrom L1/L2 synop-compute & synop-tensor)" <<interface>> as I_TENS #FFEDD5
@@ -28,7 +28,7 @@ package "synop-model (Layer 4 — Pure Model Runtime Entity; Strict 3-Way Split,
 
   package "2. Runtime State, Orthogonal Overlays & 4-Domain Precision SSOT" #DBEAFE {
     component "StateBank\n(Explicit Non-Trainable StateSlots — ADR-003:\nKV-Cache Ref [14::PagedBlockMaskView] | SSM Recurrent\nFP8 AmaxHistory | Online Block Scales | RunningStats)" as SBANK
-    component "AdapterBank\n(Declarative ParamTransform [WeightNorm / SpectralNorm]\n+ Orthogonal AdapterOverlayBinding [LoRA / DoRA / Steering]\nensure_dense_f32_for_compose -> QLoRA/DoRA over Frozen BlockQuantized &\n  CustomQuant(0x8000+) Base Weights [0B Base Mutation] | Zero ~__class~__ Mut)" as ABANK
+    component "AdapterBank & ScopedAdapterOverlay\n(Open ParamTransformOp SPI + WeightNorm / SpectralNorm / 2:4 / ScaleShift\n+ Orthogonal AdapterOverlayBinding [LoRA / DoRA / Steering] + swap_base_weights()\nScopedAdapterOverlay [Concurrent Per-Request Adapter Pin, 0 Global Mut]\nensure_dense_f32_for_compose -> QLoRA over Frozen BlockQuantized & CustomQuant)" as ABANK
     component "PrecisionMapManager\n(Unified 4-Domain PathPrecisionEntry SSOT + PrecisionScope::from_layer0_policy()\nPathPrecisionEntry::custom_quant(CustomQuantId) | NetRole Scope Isolation\nR6 Gate: BlockQuantized/CustomQuant + qat_ste==None + requires_grad -> Hard Error\nAtomic 12::IQuantFeedback [apply_inspect_sqnr_report] -> GuardKey Recompile)" as PMAP
     SBANK -[hidden]-> ABANK
     ABANK -[hidden]-> PMAP

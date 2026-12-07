@@ -16,8 +16,8 @@ rectangle "IUnifiedCompute &\nIComputeBackendSpi\n(ServiceMap / DomainRoute)" <<
 rectangle "ITensorApi &\nILinalg/Sparse SPI\n(1x FP64 cuSOLVER / CSR)" <<interface>> as I_TENS #FFFFFF
 rectangle "INeuralJit &\nIParamOverlaySpi\n(PathRegistry / 17/17 Unary\nL2 QR / AOT v2 Split-Scale)" <<interface>> as I_NN #FFFFFF
 rectangle "IProbeInspect &\nIQuantFeedback\n(L1 Dequant / CustomQuant SQNR)" <<interface>> as I_INSP #FFFFFF
-rectangle "IModelRuntime &\nIWeightBufferView\n(Zero-Downcast QLoRA /\nL0 AccumPolicy / ModalityOverlay)" <<interface>> as I_MOD #FFFFFF
-rectangle "IServingCore &\nIKvCacheControl\n(PagedKV / Disagg RDMA)" <<interface>> as I_SRV #FFFFFF
+rectangle "IModelRuntime & IModelExecutor\n(BoundModelRuntime / ScopedOverlay\nParamTransformOp / WeightSourceReg)" <<interface>> as I_MOD #FFFFFF
+rectangle "IServingCore & IKvTransferSpi\n(PagedKV / Radix4 / Philox / SGMV\nSpecRollback / Telemetry->Inspect)" <<interface>> as I_SRV #FFFFFF
 rectangle "IFrameworkControl &\nICheckpointLifecycle\n(Train / DCP / Elastic)" <<interface>> as I_FW #FFFFFF
 rectangle "IMlTranslator &\nIDlPackV13Bridge\n(.pt2 / ONNX / GGUF)" <<interface>> as I_TR #FFFFFF
 rectangle "ICompilerAbi\n(Pure C99 synop.h <=512\nPy / JVM / C++20 / TS)" <<interface>> as I_FFI #FFFFFF

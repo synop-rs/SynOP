@@ -57,8 +57,9 @@ package "crates/synop-model/src/topology.rs (EXACT 11 Concrete Types · Intra-Cr
     +require_capabilities(&self, req: ModelRoleCapabilities): ModelResult<()>
     +forward_role_unary(&self, role: NetRole, input: Tensor,\n    hints: &ForwardHints<'_>): ModelResult<Tensor>  [zero-downcast -> L3 ParamOverlay SPI]
     +forward_dag_unary(&self, entry_role: NetRole, input: Tensor,\n    hints: &ForwardHints<'_>): ModelResult<Tensor>  [EDGE_DATAFLOW chain]
-    .. Zero-Downcast L3 Interop (RoleParamOverlayAdapter -> synop_nn::ParamOverlay) ..
+    .. Zero-Downcast L3 Interop & Open L4 Runtime SPI (runtime.rs) ..
     +Delegates directly to UnaryModule::forward_infer_with_overlay (17/17 modules, 0 downcast_ref!)
+    +impl ModelExecutor (open 0-E0191 SPI) | BoundModelRuntime unites Instance + AdapterBank + Precision + Modality + L3b Inspect
     +attach_probe_session(&self, plan: ProbeWeavePlan,\n    max_records: usize, max_bytes: usize): ModelResult<ProbeSession>  [IInspectableModel]
     +active_probe_signature(&self): ActiveProbeSignature
   }

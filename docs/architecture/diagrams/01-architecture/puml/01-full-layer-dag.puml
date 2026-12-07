@@ -15,16 +15,16 @@ package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpo
   component "synop-framework\n(mTLS/UDS ControlPlaneRuntime | Zero-Pickle Atomic CAS DCP\nStepAction Multi-Dim Orchestrator | DynamicLossScaler | OrderedSequencer\nElasticRendezvousPlugin | WorkerWatchdogPlugin | OptionalRlWorkflowPlugin)" as FW
 }
 
-package "Layer 5: Pure Inference Serving Engine (Zero Training Logic)" as L5 #E0F2FE {
-  component "synop-serve\n(Continuous Batching | Paged KV + PageLeaseGuard\nBatch Disaggregated KV RDMA | Speculative / Multi-LoRA | Live Telemetry)" as SERVE
+package "Layer 5: Pure Inference Serving Engine (Zero Training Logic — INV-5, 0 Hardcoded DeviceKind)" as L5 #E0F2FE {
+  component "synop-serve\n(ContinuousBatchScheduler + 48B TokenBudgetPlanner | Real CPU/GPU PagedKvPool + RAII PageLeaseGuard + 64B SeqLayerReady\n4-Tuple PrefixRadixCache [32B ModalityHash + AdapterSlot + QuantFP] | PagedStatePool [L4 ModelStateSlot] + L2 CsrMatrix OnlineGNN\nStateless L0 Philox4x32 + 1-Bit BitPackedWord GrammarFSM | Open KvTransferBackend SPI + 32B CoalescedPageRun\nSpeculative Dual KV/SSM Rollback | MultiLoRA SGMV [Q8_0/CustomQuant] | Zero-Stall Telemetry -> L3b Inspect | ServingEngine + HotSwap)" as SERVE
 }
 
 package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #FEF3C7 {
   component "synop-translate\n(DialectVerifier / IrVersionUpgrader / Zero-Pickle .pt2\nATen-FX / TensorFlow / JAX-StableHLO / ONNX\nSafetensors & GGUF mmap / DLPack v1.3 + DlPackQuantPair)" as TR
 }
 
-package "Layer 4: Model Organization & Runtime State (Zero-Downcast SPI Interop)" as L4 #DCFCE7 {
-  component "synop-model\n(NetRegistry Zero-Downcast -> L3 ParamOverlay SPI / RoleParamOverlayAdapter\nWeightBufferBinder AliasGroupId + QuantizedMemoryWeightSource & Split-Scale Safetensors [FLAG_CUSTOM_QUANT]\nStateBank | 4-Domain PrecisionMapManager [from_layer0_policy -> L0 AccumPolicy + CustomQuant + L3b SQNR]\nOrthogonal AdapterBank [QLoRA/DoRA over Frozen BlockQuantized & CustomQuant] | ModalityRouter Overlay SPI)" as MODEL
+package "Layer 4: Model Organization & Runtime State (Open SPIs + Zero-Downcast Interop)" as L4 #DCFCE7 {
+  component "synop-model\n(Open ModelExecutor SPI + BoundModelRuntime [Topology + AdapterBank + Precision + Modality + L3b Inspect]\nNetRegistry Zero-Downcast -> L3 ParamOverlay SPI | WeightSourceRegistry [Safetensors/GGUF/OOT] + Split-Scale Hydration\nStateBank | 4-Domain PrecisionMapManager [from_layer0_policy -> L0 AccumPolicy + CustomQuant + L3b SQNR]\nAdapterBank [swap_base_weights / ScopedAdapterOverlay / Open ParamTransformOp SPI / QLoRA] | ModalityRouter Overlay SPI)" as MODEL
 }
 
 package "Layer 3: Neural Computation & General Introspection (Unified L0/L1/L2 Interop)" as L3 #ECFCCB {

@@ -35,7 +35,8 @@ package "crates/synop-model/src/adapter.rs (EXACT 8 Concrete Types · Gate 0 DIP
     +attach_transform(&self, path_id: ParamPathId, tf: ParamTransform): ModelResult<u64>
     +clear_transforms(&self, path_id: ParamPathId): ModelResult<u64>
     +load_snapshot(&self): Arc<AdapterOverlayBinding>  [for L5 167 SGMV]
-    +base_weights(&self): &Arc<WeightBank>
+    +base_weights(&self): Arc<WeightBank> | +swap_base_weights(&self, new_bank: Arc<WeightBank>): ModelResult<u64>
+    +scoped_overlay(&self, adapter_override: Option<AdapterId>): ModelResult<ScopedAdapterOverlay>  [0 global mut]
     .. impl 106::ParamOverlayResolver (Gate 0 DIP #1, 0 E0191) ..
     +resolve_param(&self, id: ParamPathId, base: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
     +has_overlay(&self, id: ParamPathId): bool | +overlay_epoch(&self): u64
@@ -64,6 +65,7 @@ package "crates/synop-model/src/adapter.rs (EXACT 8 Concrete Types · Gate 0 DIP
     {field} SpectralNorm { power_iterations: u8, eps: f32, u_vec: Tensor, v_vec: Tensor }
     {field} SemiStructured2To4 { metadata_2_4: Tensor, inner_axis: u8 }  [orthogonal over 001::StorageFormat]
     {field} ScaleShift { scale: Tensor, shift: Option<Tensor>, axis: i8 }  [RO SmoothQuant calibration]
+    {field} Custom(Arc<dyn ParamTransformOp>)  [open 0-E0191 SPI for user transforms]
     --
     +{static} MAX_INLINE_TRANSFORMS: usize = 2
     +validate_against(&self, base: &Tensor): ModelResult<()>

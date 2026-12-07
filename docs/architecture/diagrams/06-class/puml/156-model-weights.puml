@@ -130,9 +130,10 @@ package "crates/synop-model/src/weights.rs (EXACT 7 Concrete Types · Strict 3-W
     +{static} FLAG_READ_ONLY=1 shl 3 | FLAG_HAS_ZERO_POINT=1 shl 4 | FLAG_HAS_SECONDARY_SCALE=1 shl 5
     +checked_data_end(&self): ModelResult<u64>
     +checked_scale_end(&self): ModelResult<u64>
-    .. Split-Scale Hydration Sources (Exact 48B Preserved) ..
+    .. Split-Scale Hydration Sources & Open Loader Registry (Exact 48B Preserved) ..
     +SafetensorsWeightSource: split quant_scales + quant_tensor_scale -> from_raw_bytes_with_scales
     +QuantizedMemoryWeightSource: impl WeightSource (in-memory BlockQuantized & CustomQuant hydration)
+    +WeightSourceRegistry & WeightSourceLoader SPI (0 E0191): safetensors / gguf_v3 / OOT format plugins
   }
 }
 

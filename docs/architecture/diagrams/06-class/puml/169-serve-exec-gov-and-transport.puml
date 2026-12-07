@@ -21,7 +21,7 @@ package "crates/synop-serve/src/exec/gov_and_transport.rs (EXACT 8 Concrete Type
   ' Row 1: Top-Level L5 Pure-Inference Facade & Object-Safe Transport Port (2 Types)
   class ServingEngine <<rust, service, Send + Sync, Pure L5 Inference Facade, P9-R2 / P9-R5 / P9-R12, ZERO L6 Import INV-5>> #CCFBF1;line:0D9488 {
     -model_id: Box<str> | -disagg_role: DisaggRole  [166 1B]
-    -models: Arc<NetRegistry>  [155]
+    -runtime: Arc<BoundModelRuntime>  [155..160 open ModelExecutor SPI + ScopedAdapterOverlay]
     -state_bank: Mutex<ModelStateContainer>  [157 SSOT; alias StateBank P9-R2]
     -core_queue: Arc<EngineCoreQueue> | -scheduler: Arc<ContinuousBatchScheduler>  [161]
     -kv_table: Arc<KvBlockTable>  [162 SSOT; alias PagedKvBlockTable P9-R5]
