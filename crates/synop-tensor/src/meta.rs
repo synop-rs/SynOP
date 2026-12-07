@@ -236,16 +236,59 @@ impl Tensor {
         if dim0 >= r || dim1 >= r {
             return Err(TensorError::InvalidArgument("transpose dim out of bounds"));
         }
+        if dim0 == dim1 {
+            return Ok(self.clone());
+        }
         let mut perm: Vec<usize> = (0..r).collect();
         perm.swap(dim0, dim1);
+        if self.inner.storage_format() == StorageFormat::Dense(ScalarDType::F32) {
+            return Ok(Self {
+                inner: permute_nd(ctx, &self.inner, &perm)?,
+            });
+        }
+        // DType-exact generic transpose for F64/BF16/F16/I64/Complex/etc. (byte_size exact!)
+        let dt = self.inner.dtype();
+        let esz = dt.byte_size();
+        let in_dims = self.shape();
+        let out_dims: Vec<usize> = perm.iter().map(|&p| in_dims[p]).collect();
+        let out_i64: Vec<i64> = out_dims.iter().map(|&d| d as i64).collect();
+        let raw_in = self.inner.to_raw_bytes(ctx)?;
+        let numel = self.numel();
+        let mut raw_out = vec![0u8; numel * esz];
+        let mut in_strides = vec![1usize; r];
+        for i in (0..r.saturating_sub(1)).rev() {
+            in_strides[i] = in_strides[i + 1] * in_dims[i + 1];
+        }
+        let mut out_strides = vec![1usize; r];
+        for i in (0..r.saturating_sub(1)).rev() {
+            out_strides[i] = out_strides[i + 1] * out_dims[i + 1];
+        }
+        for out_flat in 0..numel {
+            let mut rem = out_flat;
+            let mut in_flat = 0usize;
+            for od in 0..r {
+                let coord = rem / out_strides[od];
+                rem %= out_strides[od];
+                in_flat += coord * in_strides[perm[od]];
+            }
+            raw_out[out_flat * esz..(out_flat + 1) * esz]
+                .copy_from_slice(&raw_in[in_flat * esz..(in_flat + 1) * esz]);
+        }
         Ok(Self {
-            inner: permute_nd(ctx, &self.inner, &perm)?,
+            inner: DenseTensor::from_raw_bytes(ctx, &out_i64, StorageFormat::Dense(dt), &raw_out)?,
         })
     }
 
     pub fn matmul(&self, ctx: &ComputeContext, rhs: &Self) -> TensorResult<Self> {
+        if self.inner.storage_format() == StorageFormat::Dense(ScalarDType::F32)
+            && rhs.inner.storage_format() == StorageFormat::Dense(ScalarDType::F32)
+        {
+            return Ok(Self {
+                inner: matmul_ex(ctx, &self.inner, &rhs.inner, false, false)?,
+            });
+        }
         Ok(Self {
-            inner: matmul_ex(ctx, &self.inner, &rhs.inner, false, false)?,
+            inner: synop_compute::matmul_typed(ctx, &self.inner, &rhs.inner, false)?,
         })
     }
 

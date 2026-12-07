@@ -1,7 +1,10 @@
 //! Class `102` — `RandomizedSpectralEngine` (Halko-Martinsson-Tropp `randomized_svd` with
 //! subspace power iterations, `randomized_eigh`, and Rademacher `hutchinson_trace` over any `LinearOperator`).
+//!
+//! Preserves full `F64` precision for `ScalarDType::F64` operators as well as `F32`!
 
-use synop_compute::{matmul_ex, ComputeContext};
+use synop_compute::ComputeContext;
+use synop_dtype::ScalarDType;
 
 use crate::linalg::exact::{EighResult, ExactDecompositionEngine, LinearOperator, SvdResult};
 use crate::meta::{Tensor, TensorError, TensorResult};
@@ -28,8 +31,26 @@ impl SketchRng {
         let u2 = self.next_uniform();
         (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos()
     }
-    fn next_rademacher(&mut self) -> f32 {
-        if (self.next_u64() & 1) == 0 { 1.0 } else { -1.0 }
+    fn next_rademacher(&mut self) -> f64 {
+        if (self.next_u64() & 1) == 0 {
+            1.0
+        } else {
+            -1.0
+        }
+    }
+}
+
+fn tensor_from_f64_dtype(
+    ctx: &ComputeContext,
+    shape: &[i64],
+    vals: &[f64],
+    dtype: ScalarDType,
+) -> TensorResult<Tensor> {
+    if dtype == ScalarDType::F64 {
+        Tensor::from_f64(ctx, shape, vals)
+    } else {
+        let v32: Vec<f32> = vals.iter().map(|&x| x as f32).collect();
+        Tensor::from_f32(ctx, shape, &v32)
     }
 }
 
@@ -60,7 +81,7 @@ impl RandomizedSpectralEngine {
     }
 
     /// Halko-Martinsson-Tropp Randomized SVD (`A ≈ U_k diag(S_k) V_k^T`) over any [`LinearOperator`].
-    /// Runs matrix-operator products directly on `ctx` (CPU or RTX 6000 Ada GPU)!
+    /// Preserves `op.dtype()` (`F32` or `F64` without precision truncation!).
     pub fn randomized_svd(
         &self,
         ctx: &ComputeContext,
@@ -70,15 +91,17 @@ impl RandomizedSpectralEngine {
         let (m, n) = op.shape();
         let k = target_rank.min(m).min(n);
         if k == 0 {
-            return Err(TensorError::InvalidArgument("randomized_svd target_rank must be > 0"));
+            return Err(TensorError::InvalidArgument(
+                "randomized_svd target_rank must be > 0",
+            ));
         }
+        let dt = op.dtype();
         let l = (k + self.oversampling).min(m).min(n);
         let mut rng = SketchRng::new(self.seed);
-        let omega_data: Vec<f32> = (0..(n * l)).map(|_| rng.next_normal() as f32).collect();
-        let omega = Tensor::from_f32(ctx, &[n as i64, l as i64], &omega_data)?;
+        let omega_data: Vec<f64> = (0..(n * l)).map(|_| rng.next_normal()).collect();
+        let omega = tensor_from_f64_dtype(ctx, &[n as i64, l as i64], &omega_data, dt)?;
 
         let exact = ExactDecompositionEngine::new();
-        // Stage A: Range finder Y = A @ Omega with QR-stabilized power iterations
         let y = op.matmat(ctx, &omega)?;
         let mut q = exact.qr(ctx, &y, false)?.q;
         for _ in 0..self.power_iterations {
@@ -88,25 +111,17 @@ impl RandomizedSpectralEngine {
             q = exact.qr(ctx, &y2, false)?.q;
         }
 
-        // Stage B: Small projected matrix B = Q^T @ A  (l x n) = (A^T @ Q)^T
         let bt = op.rmatmat(ctx, &q)?; // [n, l]
         let b = bt.transpose(ctx, 0, 1)?; // [l, n]
         let b_svd = exact.svd(ctx, &b, false)?;
 
-        // Lift U = Q @ U_b ([m, l] @ [l, l] -> [m, l]) and truncate to top-k!
-        let u_full = Tensor::from_dense(matmul_ex(
-            ctx,
-            q.as_dense(),
-            b_svd.u.as_dense(),
-            false,
-            false,
-        )?);
-        let u_v = u_full.to_f32_vec(ctx)?;
-        let s_v = b_svd.s.to_f32_vec(ctx)?;
-        let vt_v = b_svd.vt.to_f32_vec(ctx)?;
+        let u_full = q.matmul(ctx, &b_svd.u)?;
+        let u_v = u_full.to_f64_vec(ctx)?;
+        let s_v = b_svd.s.to_f64_vec(ctx)?;
+        let vt_v = b_svd.vt.to_f64_vec(ctx)?;
         let l_eff = s_v.len();
 
-        let mut u_k = vec![0.0f32; m * k];
+        let mut u_k = vec![0.0f64; m * k];
         for r in 0..m {
             for c in 0..k {
                 u_k[r * k + c] = u_v[r * l_eff + c];
@@ -116,9 +131,9 @@ impl RandomizedSpectralEngine {
         let vt_k = vt_v[..(k * n)].to_vec();
 
         Ok(SvdResult {
-            u: Tensor::from_f32(ctx, &[m as i64, k as i64], &u_k)?,
-            s: Tensor::from_f32(ctx, &[k as i64], &s_k)?,
-            vt: Tensor::from_f32(ctx, &[k as i64, n as i64], &vt_k)?,
+            u: tensor_from_f64_dtype(ctx, &[m as i64, k as i64], &u_k, dt)?,
+            s: tensor_from_f64_dtype(ctx, &[k as i64], &s_k, dt)?,
+            vt: tensor_from_f64_dtype(ctx, &[k as i64, n as i64], &vt_k, dt)?,
         })
     }
 
@@ -131,48 +146,43 @@ impl RandomizedSpectralEngine {
     ) -> TensorResult<EighResult> {
         let (n, n2) = op.shape();
         if n != n2 {
-            return Err(TensorError::ShapeMismatch("randomized_eigh requires square operator".into()));
+            return Err(TensorError::ShapeMismatch(
+                "randomized_eigh requires square operator".into(),
+            ));
         }
+        let dt = op.dtype();
         let k = target_rank.min(n);
         let l = (k + self.oversampling).min(n);
         let mut rng = SketchRng::new(self.seed);
-        let omega_data: Vec<f32> = (0..(n * l)).map(|_| rng.next_normal() as f32).collect();
-        let omega = Tensor::from_f32(ctx, &[n as i64, l as i64], &omega_data)?;
+        let omega_data: Vec<f64> = (0..(n * l)).map(|_| rng.next_normal()).collect();
+        let omega = tensor_from_f64_dtype(ctx, &[n as i64, l as i64], &omega_data, dt)?;
         let exact = ExactDecompositionEngine::new();
         let mut q = exact.qr(ctx, &op.matmat(ctx, &omega)?, false)?.q;
         for _ in 0..self.power_iterations {
             q = exact.qr(ctx, &op.matmat(ctx, &q)?, false)?.q;
         }
-        // Small symmetric Rayleigh quotient T = Q^T A Q ([l, l])
         let aq = op.matmat(ctx, &q)?;
-        let t_mat = Tensor::from_dense(matmul_ex(ctx, q.as_dense(), aq.as_dense(), true, false)?);
+        let t_mat = q.transpose(ctx, 0, 1)?.matmul(ctx, &aq)?;
         let eig = exact.eigh(ctx, &t_mat)?;
-        let v_full = Tensor::from_dense(matmul_ex(
-            ctx,
-            q.as_dense(),
-            eig.eigenvectors.as_dense(),
-            false,
-            false,
-        )?);
-        // Take largest k eigenvalues (at the end of ascending array)
-        let w_all = eig.eigenvalues.to_f32_vec(ctx)?;
-        let v_all = v_full.to_f32_vec(ctx)?;
+        let v_full = q.matmul(ctx, &eig.eigenvectors)?;
+
+        let w_all = eig.eigenvalues.to_f64_vec(ctx)?;
+        let v_all = v_full.to_f64_vec(ctx)?;
         let start = l - k;
         let w_k = w_all[start..l].to_vec();
-        let mut v_k = vec![0.0f32; n * k];
+        let mut v_k = vec![0.0f64; n * k];
         for r in 0..n {
             for c in 0..k {
                 v_k[r * k + c] = v_all[r * l + (start + c)];
             }
         }
         Ok(EighResult {
-            eigenvalues: Tensor::from_f32(ctx, &[k as i64], &w_k)?,
-            eigenvectors: Tensor::from_f32(ctx, &[n as i64, k as i64], &v_k)?,
+            eigenvalues: tensor_from_f64_dtype(ctx, &[k as i64], &w_k, dt)?,
+            eigenvectors: tensor_from_f64_dtype(ctx, &[n as i64, k as i64], &v_k, dt)?,
         })
     }
 
-    /// Matrix-free Rademacher Hutchinson trace estimator `tr(A) ≈ (1/S) Σ z_i^T A z_i`
-    /// (works directly on Layer 3a `HvpLinearOperator` to estimate Hessian trace!).
+    /// Matrix-free Rademacher Hutchinson trace estimator `tr(A) ≈ (1/S) Σ z_i^T A z_i`.
     pub fn hutchinson_trace(
         &self,
         ctx: &ComputeContext,
@@ -181,15 +191,18 @@ impl RandomizedSpectralEngine {
     ) -> TensorResult<f64> {
         let (n, n2) = op.shape();
         if n != n2 || num_samples == 0 {
-            return Err(TensorError::InvalidArgument("hutchinson_trace requires square op and samples > 0"));
+            return Err(TensorError::InvalidArgument(
+                "hutchinson_trace requires square op and samples > 0",
+            ));
         }
+        let dt = op.dtype();
         let mut rng = SketchRng::new(self.seed);
         let mut acc = 0.0f64;
         for _ in 0..num_samples {
-            let z: Vec<f32> = (0..n).map(|_| rng.next_rademacher()).collect();
-            let z_t = Tensor::from_f32(ctx, &[n as i64], &z)?;
+            let z: Vec<f64> = (0..n).map(|_| rng.next_rademacher()).collect();
+            let z_t = tensor_from_f64_dtype(ctx, &[n as i64], &z, dt)?;
             let az = op.matvec(ctx, &z_t)?.to_f64_vec(ctx)?;
-            let sample: f64 = z.iter().zip(az.iter()).map(|(&zi, &azi)| (zi as f64) * azi).sum();
+            let sample: f64 = z.iter().zip(az.iter()).map(|(&zi, &azi)| zi * azi).sum();
             acc += sample;
         }
         Ok(acc / (num_samples as f64))

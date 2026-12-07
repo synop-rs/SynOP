@@ -734,3 +734,288 @@ fn test_gpu_cusolver_sgesvd_and_gpu_resident_krylov_all_5_solvers() {
     // Release allocator cache immediately so active workloads see 0 residual VRAM!
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_layer2_unification_cached_cusolver_f64_device_csr_and_oot_linalg_backend() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use synop_hal::DeviceKind;
+    use synop_tensor::{
+        cusolver_handle_creates, CsrMatrix, LinalgBackend, LinalgBackendRegistry, TensorResult,
+    };
+
+    let gpu_id: u32 = std::env::var("SYNOP_SAFE_GPU_ID")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let dev = CudaDevice::open_device(gpu_id).expect("CUDA GPU required");
+    let gpu = ComputeContext::cuda(dev, 512 * 1024).expect("ComputeContext::cuda");
+    let cpu = ComputeContext::cpu(2).expect("CPU context");
+    let eng = ExactDecompositionEngine::new();
+
+    // =========================================================================
+    // 1. Native GPU FP64 cuSOLVER (5 ops: Dpotrf/Dsyevd/Dgetrf+Dgetrs/Dgeqrf+Dorgqr/Dgesvd)
+    //    + Prove ServiceMap CudaSolverHandle is created ONCE per ComputeContext!
+    // =========================================================================
+    let handles_before = cusolver_handle_creates();
+    let n = 12usize;
+    let a_raw: Vec<f64> = det_vec(n * n, 9101, 1.0).into_iter().map(|v| v as f64).collect();
+    // Make SPD matrix S = A^T A + 5 I in FP64
+    let mut spd_f64 = vec![0.0f64; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            let mut s = if i == j { 5.0 } else { 0.0 };
+            for k in 0..n {
+                s += a_raw[k * n + i] * a_raw[k * n + j];
+            }
+            spd_f64[i * n + j] = s;
+        }
+    }
+    let rhs_f64: Vec<f64> = det_vec(n, 9102, 1.0).into_iter().map(|v| v as f64).collect();
+
+    let s_cpu = Tensor::from_f64(&cpu, &[n as i64, n as i64], &spd_f64).unwrap();
+    let s_gpu = Tensor::from_f64(&gpu, &[n as i64, n as i64], &spd_f64).unwrap();
+    let b_cpu = Tensor::from_f64(&cpu, &[n as i64], &rhs_f64).unwrap();
+    let b_gpu = Tensor::from_f64(&gpu, &[n as i64], &rhs_f64).unwrap();
+
+    let max_diff_f64 = |x: &[f64], y: &[f64]| -> f64 {
+        x.iter().zip(y.iter()).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max)
+    };
+
+    // Dpotrf (Cholesky FP64)
+    let chol_c = eng.cholesky(&cpu, &s_cpu, false).unwrap().to_f64_vec(&cpu).unwrap();
+    let chol_g = eng.cholesky(&gpu, &s_gpu, false).unwrap().to_f64_vec(&gpu).unwrap();
+    let chol_err = max_diff_f64(&chol_c, &chol_g);
+    assert!(chol_err < 1e-12, "FP64 Dpotrf err={chol_err:e}");
+
+    // Dsyevd (Eigh FP64)
+    let eig_c = eng.eigh(&cpu, &s_cpu).unwrap().eigenvalues.to_f64_vec(&cpu).unwrap();
+    let eig_g = eng.eigh(&gpu, &s_gpu).unwrap().eigenvalues.to_f64_vec(&gpu).unwrap();
+    let eig_err = max_diff_f64(&eig_c, &eig_g);
+    assert!(eig_err < 1e-12, "FP64 Dsyevd err={eig_err:e}");
+
+    // Dgetrf + Dgetrs (Solve FP64)
+    let sol_c = eng.solve(&cpu, &s_cpu, &b_cpu).unwrap().to_f64_vec(&cpu).unwrap();
+    let sol_g = eng.solve(&gpu, &s_gpu, &b_gpu).unwrap().to_f64_vec(&gpu).unwrap();
+    let sol_err = max_diff_f64(&sol_c, &sol_g);
+    assert!(sol_err < 1e-12, "FP64 Dgetrf+Dgetrs err={sol_err:e}");
+
+    // Dgeqrf + Dorgqr (QR FP64)
+    let qr_g = eng.qr(&gpu, &s_gpu, false).unwrap();
+    let qr_recon = qr_g.q.matmul(&gpu, &qr_g.r).unwrap().to_f64_vec(&gpu).unwrap();
+    let qr_err = max_diff_f64(&qr_recon, &spd_f64);
+    assert!(qr_err < 1e-12, "FP64 Dgeqrf+Dorgqr recon err={qr_err:e}");
+
+    // Dgesvd (SVD FP64)
+    let svd_c = eng.svd(&cpu, &s_cpu, false).unwrap().s.to_f64_vec(&cpu).unwrap();
+    let svd_g = eng.svd(&gpu, &s_gpu, false).unwrap().s.to_f64_vec(&gpu).unwrap();
+    let svd_err = max_diff_f64(&svd_c, &svd_g);
+    assert!(svd_err < 1e-12, "FP64 Dgesvd err={svd_err:e}");
+
+    // Prove ServiceMap cached the CudaSolverHandle ONCE across all 5 GPU calls!
+    let handles_created = cusolver_handle_creates() - handles_before;
+    assert_eq!(
+        handles_created, 1,
+        "Expected exactly 1 cached CudaSolverHandle creation, got {handles_created}"
+    );
+
+    // =========================================================================
+    // 2. Device-Resident CsrMatrix: 1x H2D upload reused across entire Sparse-CG!
+    // =========================================================================
+    let m_sp = 64usize;
+    let mut sp_dense = vec![0.0f32; m_sp * m_sp];
+    for i in 0..m_sp {
+        sp_dense[i * m_sp + i] = 8.0 + (i as f32) * 0.1;
+        if i + 1 < m_sp {
+            sp_dense[i * m_sp + (i + 1)] = -1.0;
+            sp_dense[(i + 1) * m_sp + i] = -1.0;
+        }
+    }
+    let sp_t_gpu = Tensor::from_f32(&gpu, &[m_sp as i64, m_sp as i64], &sp_dense).unwrap();
+    let csr = CsrMatrix::from_dense(&gpu, &sp_t_gpu, 1e-7)
+        .unwrap()
+        .to_device(&gpu)
+        .unwrap();
+    assert_eq!(csr.device_uploads(), 1);
+    let rhs_sp = Tensor::from_f32(&gpu, &[m_sp as i64], &det_vec(m_sp, 9103, 1.0)).unwrap();
+    let krylov = KrylovIterativeSolver::new(100, 1e-6, 1e-8);
+    let (_x_sp, it_sp, _) = krylov.solve_cg(&gpu, &csr, &rhs_sp, None).unwrap();
+    assert!(it_sp >= 3);
+    assert_eq!(
+        csr.device_uploads(),
+        1,
+        "CsrMatrix re-uploaded during Sparse-CG! Expected exactly 1 cached upload."
+    );
+
+    // =========================================================================
+    // 3. Layer 0 AccumulationPolicyTable & F64 Lossless: scaled_mm, grouped_mm, RandomizedSpectralEngine
+    // =========================================================================
+    let sc_g = scaled_mm(&gpu, &s_gpu, &s_gpu, 0.5, 2.0, ScalarDType::F64)
+        .unwrap()
+        .to_f64_vec(&gpu)
+        .unwrap();
+    let sc_ref = s_cpu.matmul(&cpu, &s_cpu).unwrap().to_f64_vec(&cpu).unwrap();
+    let sc_err = max_diff_f64(&sc_g, &sc_ref);
+    assert!(sc_err < 1e-11, "F64 scaled_mm err={sc_err:e}");
+
+    let gmm_c = grouped_mm(&cpu, &s_cpu, &[&s_cpu, &s_cpu], &[5, n], false)
+        .unwrap()
+        .to_f64_vec(&cpu)
+        .unwrap();
+    let gmm_err = max_diff_f64(&gmm_c, &sc_ref);
+    assert!(gmm_err < 1e-12, "F64 grouped_mm err={gmm_err:e}");
+
+    // Exact rank-4 F64 matrix (12x12) so low-rank sketch (l = 4+4 = 8 < 12) must recover
+    // all 4 singular values to FP64 machine precision (< 1e-11; F32 truncation would fail at ~1e-6).
+    let rank_lr = 4usize;
+    let u_lr: Vec<f64> = det_vec(n * rank_lr, 9104, 1.0)
+        .into_iter()
+        .map(|v| v as f64)
+        .collect();
+    let v_lr: Vec<f64> = det_vec(rank_lr * n, 9105, 1.0)
+        .into_iter()
+        .map(|v| v as f64)
+        .collect();
+    let mut lr_f64 = vec![0.0f64; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            let mut acc = 0.0f64;
+            for r in 0..rank_lr {
+                acc += u_lr[i * rank_lr + r] * v_lr[r * n + j];
+            }
+            lr_f64[i * n + j] = acc;
+        }
+    }
+    let lr_cpu = Tensor::from_f64(&cpu, &[n as i64, n as i64], &lr_f64).unwrap();
+    let lr_gpu = Tensor::from_f64(&gpu, &[n as i64, n as i64], &lr_f64).unwrap();
+    let lr_svd_ref = eng.svd(&cpu, &lr_cpu, false).unwrap().s.to_f64_vec(&cpu).unwrap();
+    let op_f64_gpu = DenseLinearOperator::new(lr_gpu, false, false).unwrap();
+    let rse = RandomizedSpectralEngine::new(4, 2, 77);
+    let rsvd = rse.randomized_svd(&gpu, &op_f64_gpu, rank_lr).unwrap();
+    assert_eq!(rsvd.s.dtype(), ScalarDType::F64);
+    let rsvd_err = max_diff_f64(&rsvd.s.to_f64_vec(&gpu).unwrap(), &lr_svd_ref[..rank_lr]);
+    assert!(rsvd_err < 1e-11, "GPU F64 randomized_svd err={rsvd_err:e}");
+
+    // =========================================================================
+    // 4. Open LinalgBackend SPI Plugin Test: Custom OOT Krylov Backend on CPU context override check
+    // =========================================================================
+    struct CountingHostLinalgPlugin {
+        kind: DeviceKind,
+        vec_calls: Arc<AtomicUsize>,
+    }
+    impl LinalgBackend for CountingHostLinalgPlugin {
+        fn device_kind(&self) -> DeviceKind {
+            self.kind
+        }
+        fn name(&self) -> &'static str {
+            "counting-plugin-linalg"
+        }
+        fn supports_device_krylov(&self, fmt: synop_dtype::StorageFormat) -> bool {
+            fmt == synop_dtype::StorageFormat::Dense(ScalarDType::F32)
+        }
+        fn krylov_axpy(&self, ctx: &ComputeContext, y: &Tensor, x: &Tensor, alpha: f64) -> TensorResult<()> {
+            self.vec_calls.fetch_add(1, Ordering::Relaxed);
+            let mut yv = y.to_f32_vec(ctx)?;
+            let xv = x.to_f32_vec(ctx)?;
+            for (yi, &xi) in yv.iter_mut().zip(xv.iter()) {
+                *yi = (*yi as f64 + alpha * (xi as f64)) as f32;
+            }
+            let bytes: Vec<u8> = yv.iter().flat_map(|v| v.to_le_bytes()).collect();
+            ctx.device()
+                .copy_async(
+                    ctx.stream().as_ref(),
+                    synop_hal::CopyEndpoint::host_slice(&bytes, false),
+                    synop_hal::CopyEndpoint::device_buf(y.as_dense().buffer(), 0),
+                    bytes.len(),
+                )
+                .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+            Ok(())
+        }
+        fn krylov_axpby(&self, ctx: &ComputeContext, y: &Tensor, x: &Tensor, alpha: f64, beta: f64) -> TensorResult<()> {
+            self.vec_calls.fetch_add(1, Ordering::Relaxed);
+            let mut yv = y.to_f32_vec(ctx)?;
+            let xv = x.to_f32_vec(ctx)?;
+            for (yi, &xi) in yv.iter_mut().zip(xv.iter()) {
+                *yi = (alpha * (xi as f64) + beta * (*yi as f64)) as f32;
+            }
+            let bytes: Vec<u8> = yv.iter().flat_map(|v| v.to_le_bytes()).collect();
+            ctx.device()
+                .copy_async(
+                    ctx.stream().as_ref(),
+                    synop_hal::CopyEndpoint::host_slice(&bytes, false),
+                    synop_hal::CopyEndpoint::device_buf(y.as_dense().buffer(), 0),
+                    bytes.len(),
+                )
+                .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+            Ok(())
+        }
+        fn krylov_sub(&self, ctx: &ComputeContext, a: &Tensor, b: &Tensor) -> TensorResult<Tensor> {
+            self.vec_calls.fetch_add(1, Ordering::Relaxed);
+            let av = a.to_f32_vec(ctx)?;
+            let bv = b.to_f32_vec(ctx)?;
+            let out: Vec<f32> = av.iter().zip(bv.iter()).map(|(x, y)| x - y).collect();
+            Tensor::from_f32(ctx, &[out.len() as i64], &out)
+        }
+        fn krylov_scale_copy(&self, ctx: &ComputeContext, x: &Tensor, alpha: f64) -> TensorResult<Tensor> {
+            self.vec_calls.fetch_add(1, Ordering::Relaxed);
+            let xv: Vec<f32> = x.to_f32_vec(ctx)?.into_iter().map(|v| (v as f64 * alpha) as f32).collect();
+            Tensor::from_f32(ctx, &[xv.len() as i64], &xv)
+        }
+        fn krylov_lincomb3(
+            &self,
+            ctx: &ComputeContext,
+            out: &Tensor,
+            a: &Tensor,
+            alpha: f64,
+            b: &Tensor,
+            beta: f64,
+            c: &Tensor,
+            gamma: f64,
+        ) -> TensorResult<()> {
+            self.vec_calls.fetch_add(1, Ordering::Relaxed);
+            let av = a.to_f32_vec(ctx)?;
+            let bv = b.to_f32_vec(ctx)?;
+            let cv = c.to_f32_vec(ctx)?;
+            let res: Vec<f32> = (0..av.len())
+                .map(|i| (alpha * av[i] as f64 + beta * bv[i] as f64 + gamma * cv[i] as f64) as f32)
+                .collect();
+            let bytes: Vec<u8> = res.iter().flat_map(|v| v.to_le_bytes()).collect();
+            ctx.device()
+                .copy_async(
+                    ctx.stream().as_ref(),
+                    synop_hal::CopyEndpoint::host_slice(&bytes, false),
+                    synop_hal::CopyEndpoint::device_buf(out.as_dense().buffer(), 0),
+                    bytes.len(),
+                )
+                .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+            Ok(())
+        }
+        fn krylov_dot(&self, ctx: &ComputeContext, a: &Tensor, b: &Tensor, _scratch: &DenseTensor) -> TensorResult<f64> {
+            self.vec_calls.fetch_add(1, Ordering::Relaxed);
+            let av = a.to_f32_vec(ctx)?;
+            let bv = b.to_f32_vec(ctx)?;
+            Ok(av.iter().zip(bv.iter()).map(|(&x, &y)| (x as f64) * (y as f64)).sum())
+        }
+    }
+
+    // Temporarily swap CPU LinalgBackend with CountingHostLinalgPlugin to verify SPI routing!
+    let prev_cpu = LinalgBackendRegistry::global().get(DeviceKind::CPU).unwrap();
+    let plugin_calls = Arc::new(AtomicUsize::new(0));
+    LinalgBackendRegistry::global().register(Arc::new(CountingHostLinalgPlugin {
+        kind: DeviceKind::CPU,
+        vec_calls: Arc::clone(&plugin_calls),
+    }));
+    let sp_t_cpu = Tensor::from_f32(&cpu, &[m_sp as i64, m_sp as i64], &sp_dense).unwrap();
+    let op_sp_cpu = DenseLinearOperator::new(sp_t_cpu, true, true).unwrap();
+    let rhs_sp_cpu = Tensor::from_f32(&cpu, &[m_sp as i64], &det_vec(m_sp, 9103, 1.0)).unwrap();
+    let (_x_plug, it_plug, _) = krylov.solve_cg(&cpu, &op_sp_cpu, &rhs_sp_cpu, None).unwrap();
+    // Restore built-in CpuLinalgBackend immediately!
+    LinalgBackendRegistry::global().register(prev_cpu);
+    let p_calls = plugin_calls.load(Ordering::Relaxed);
+    assert!(p_calls >= 15, "LinalgBackend SPI plugin was not invoked ({p_calls})!");
+
+    println!(
+        "[Layer 2 Unification dev={gpu_id}] cuSOLVER handles={handles_created} | FP64 Dpotrf={chol_err:e} Dsyevd={eig_err:e} Dgetrs={sol_err:e} Dqr={qr_err:e} Dgesvd={svd_err:e} | CSR uploads=1 across {it_sp}it CG | F64 scaled_mm={sc_err:e} grouped_mm={gmm_err:e} rSVD={rsvd_err:e} | LinalgBackend SPI plugin calls={p_calls} ({it_plug}it) OK"
+    );
+
+    gpu.allocator().empty_cache();
+}

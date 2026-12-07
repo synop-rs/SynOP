@@ -7,7 +7,7 @@ use synop_compute::{
     cat_dim, matmul_ex, matmul_typed, permute_nd, scale_inplace_f32, slice_dim, sum_dim,
     BackendRegistry, ComputeContext, DenseTensor,
 };
-use synop_dtype::{ScalarDType, StorageFormat};
+use synop_dtype::{AccumulationPolicyTable, ScalarDType, StorageFormat};
 
 use crate::meta::{Tensor, TensorError, TensorResult};
 
@@ -463,8 +463,9 @@ pub fn einsum(ctx: &ComputeContext, equation: &str, operands: &[&Tensor]) -> Ten
 // Class 100: ScaledBlas v2 (`scaled_mm`) & MoE Variable-Length `grouped_mm`
 // ============================================================================
 
-/// ScaledBlas v2 (`torch._scaled_mm` parity): computes `(a * scale_a) @ (b * scale_b)` with
-/// FP32 accumulation and optional output cast to `out_dtype` (supports F8E4M3FN, F8E5M2, BF16, F16, F32, F64).
+/// ScaledBlas v2 (`torch._scaled_mm` parity): computes `(a * scale_a) @ (b * scale_b)` honoring
+/// Layer 0 [`AccumulationPolicyTable::default_gemm_accum`] (`F64` inputs preserve full FP64 precision;
+/// FP8/BF16/F16 accumulate safely in `F32`) and casts to `out_dtype`.
 pub fn scaled_mm(
     ctx: &ComputeContext,
     a: &Tensor,
@@ -477,6 +478,38 @@ pub fn scaled_mm(
         return Err(TensorError::InvalidArgument("scaled_mm requires 2D matrices"));
     }
     let backend = BackendRegistry::global().get(ctx.device_kind())?;
+    let accum_a = AccumulationPolicyTable::default_gemm_accum(a.dtype());
+    let accum_b = AccumulationPolicyTable::default_gemm_accum(b.dtype());
+    let use_f64 = accum_a == ScalarDType::F64 || accum_b == ScalarDType::F64;
+
+    if use_f64 {
+        let a_f64 = if a.dtype() == ScalarDType::F64 {
+            a.as_dense().clone()
+        } else {
+            backend.cast_dense(ctx, a.as_dense(), ScalarDType::F64)?
+        };
+        let b_f64 = if b.dtype() == ScalarDType::F64 {
+            b.as_dense().clone()
+        } else {
+            backend.cast_dense(ctx, b.as_dense(), ScalarDType::F64)?
+        };
+        let mut out = matmul_typed(ctx, &a_f64, &b_f64, false)?;
+        let combined_scale = (scale_a as f64) * (scale_b as f64);
+        if (combined_scale - 1.0).abs() > 1e-12 {
+            let vals: Vec<f64> = Tensor::from_dense(out.clone())
+                .to_f64_vec(ctx)?
+                .into_iter()
+                .map(|v| v * combined_scale)
+                .collect();
+            let shp: Vec<i64> = out.dims()[..out.rank()].iter().map(|&d| d as i64).collect();
+            out = Tensor::from_f64(ctx, &shp, &vals)?.into_dense();
+        }
+        if out_dtype != ScalarDType::F64 {
+            out = backend.cast_dense(ctx, &out, out_dtype)?;
+        }
+        return Ok(Tensor::from_dense(out));
+    }
+
     let a_f32 = if a.dtype() == ScalarDType::F32 {
         a.as_dense().clone()
     } else {
@@ -499,10 +532,7 @@ pub fn scaled_mm(
 }
 
 /// MoE Variable-Length Grouped GEMM (`torch._grouped_mm` parity):
-/// - `x_packed`: `[total_tokens, K]` tokens sorted by expert bucket
-/// - `expert_weights`: `E` weight matrices, each `[K, N]` (or `[N, K]` if `transpose_w`)
-/// - `group_ends`: cumulative end offsets of length `E` (`group_ends[E-1] == total_tokens`)
-/// Produces `[total_tokens, N]` on CPU or NVIDIA RTX 6000 Ada GPU.
+/// Supports `F32` (fast path) AND general `ScalarDType` (`F64`, `BF16`, `F16`, etc.) via Layer 1 `matmul_typed`!
 pub fn grouped_mm(
     ctx: &ComputeContext,
     x_packed: &Tensor,
@@ -519,6 +549,7 @@ pub fn grouped_mm(
         ));
     }
     let total_tokens = x_packed.shape()[0];
+    let k_dim = x_packed.shape()[1];
     if *group_ends.last().unwrap() != total_tokens {
         return Err(TensorError::ShapeMismatch(format!(
             "grouped_mm last offset {} != total_tokens {total_tokens}",
@@ -526,7 +557,52 @@ pub fn grouped_mm(
         )));
     }
 
-    let mut chunks = Vec::new();
+    let is_f32_fast = x_packed.storage_format() == StorageFormat::Dense(ScalarDType::F32)
+        && expert_weights
+            .iter()
+            .all(|w| w.storage_format() == StorageFormat::Dense(ScalarDType::F32));
+
+    if is_f32_fast {
+        let mut chunks = Vec::new();
+        let mut prev = 0usize;
+        for (e, &end) in group_ends.iter().enumerate() {
+            if end < prev {
+                return Err(TensorError::InvalidArgument("grouped_mm group_ends must be non-decreasing"));
+            }
+            if end == prev {
+                continue;
+            }
+            let x_slice = slice_dim(ctx, x_packed.as_dense(), 0, prev, end)?;
+            let y_slice = matmul_ex(ctx, &x_slice, expert_weights[e].as_dense(), false, transpose_w)?;
+            chunks.push(y_slice);
+            prev = end;
+        }
+        if chunks.is_empty() {
+            let out_n = if transpose_w {
+                expert_weights[0].shape()[0]
+            } else {
+                expert_weights[0].shape()[1]
+            };
+            return Tensor::zeros(ctx, &[0, out_n as i64], x_packed.dtype());
+        }
+        if chunks.len() == 1 {
+            return Ok(Tensor::from_dense(chunks.pop().unwrap()));
+        }
+        let refs: Vec<&DenseTensor> = chunks.iter().collect();
+        return Ok(Tensor::from_dense(cat_dim(ctx, &refs, 0)?));
+    }
+
+    // DType-exact generic path (F64, BF16, F16, I64, etc.) via Layer 1 `matmul_typed`!
+    let x_dt = x_packed.dtype();
+    let esz = x_dt.byte_size();
+    let x_raw = x_packed.as_dense().to_raw_bytes(ctx)?;
+    let out_n = if transpose_w {
+        expert_weights[0].shape()[0]
+    } else {
+        expert_weights[0].shape()[1]
+    };
+    let mut out_bytes = Vec::new();
+    let mut out_dt = x_dt;
     let mut prev = 0usize;
     for (e, &end) in group_ends.iter().enumerate() {
         if end < prev {
@@ -535,22 +611,26 @@ pub fn grouped_mm(
         if end == prev {
             continue;
         }
-        let x_slice = slice_dim(ctx, x_packed.as_dense(), 0, prev, end)?;
-        let y_slice = matmul_ex(ctx, &x_slice, expert_weights[e].as_dense(), false, transpose_w)?;
-        chunks.push(y_slice);
+        let rows = end - prev;
+        let row_bytes = k_dim * esz;
+        let x_slice = DenseTensor::from_raw_bytes(
+            ctx,
+            &[rows as i64, k_dim as i64],
+            StorageFormat::Dense(x_dt),
+            &x_raw[prev * row_bytes..end * row_bytes],
+        )?;
+        let y_slice = matmul_typed(ctx, &x_slice, expert_weights[e].as_dense(), transpose_w)?;
+        out_dt = y_slice.dtype();
+        out_bytes.extend_from_slice(&y_slice.to_raw_bytes(ctx)?);
         prev = end;
     }
-    if chunks.is_empty() {
-        let out_n = if transpose_w {
-            expert_weights[0].shape()[0]
-        } else {
-            expert_weights[0].shape()[1]
-        };
-        return Tensor::zeros(ctx, &[0, out_n as i64], x_packed.dtype());
+    if total_tokens == 0 {
+        return Tensor::zeros(ctx, &[0, out_n as i64], out_dt);
     }
-    if chunks.len() == 1 {
-        return Ok(Tensor::from_dense(chunks.pop().unwrap()));
-    }
-    let refs: Vec<&DenseTensor> = chunks.iter().collect();
-    Ok(Tensor::from_dense(cat_dim(ctx, &refs, 0)?))
+    Ok(Tensor::from_dense(DenseTensor::from_raw_bytes(
+        ctx,
+        &[total_tokens as i64, out_n as i64],
+        StorageFormat::Dense(out_dt),
+        &out_bytes,
+    )?))
 }

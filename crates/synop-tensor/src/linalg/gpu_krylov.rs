@@ -1,23 +1,19 @@
-//! GPU-Resident Krylov Vector Kernels & Iterative Solvers (`CG`, `PCG`, `GMRES(m)`, `BiCGSTAB`, `MINRES`).
+//! Device-Resident Krylov Vector Kernels (CUDA NVRTC via Layer 1 unified kernel cache) &
+//! Backend-Agnostic Device-Resident Iterative Solvers (`CG`, `PCG`, `GMRES(m)`, `BiCGSTAB`, `MINRES`)
+//! driven through [`crate::linalg::backend::LinalgBackend`] SPI!
 //!
-//! All Krylov vectors (`x, r, p, z, v_basis, w_curr, ...`) stay 100% resident in GPU VRAM across every
-//! iteration — ZERO full-vector GPU <-> Host roundtrips!
-//! - 6 cached per-device NVRTC CUDA kernels (`axpy`, `axpby`, `sub`, `scale_copy`, `lincomb3`, `dot_partial`)
-//! - All vector updates accumulate in `double` precision before storing `float` for high numerical stability.
-//! - `dot_partial` uses a grid-stride loop (`<= 256` blocks) with `__shared__ double` tree reduction,
-//!   transferring at most `<= 2 KiB` of partial FP64 sums to Host regardless of vector length `N`!
+//! All Krylov vectors (`x, r, p, z, v_basis, w_curr, ...`) stay 100% resident in device memory
+//! across every iteration — ZERO full-vector device <-> host roundtrips!
 
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
 
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::ScalarDType;
 use synop_hal::{
-    CompiledKernel, CopyEndpoint, DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext,
-    KernelArgs, KernelSpec, LaunchGrid,
+    CopyEndpoint, DeviceBuffer, ExecutionContext, KernelArgs, KernelSpec, LaunchGrid,
 };
 
+use crate::linalg::backend::LinalgBackend;
 use crate::linalg::exact::{KrylovIterativeSolver, LinearOperator};
 use crate::meta::{Tensor, TensorError, TensorResult};
 
@@ -134,35 +130,7 @@ extern "C" __global__ void synop_krylov_dot_partial_f32(
 }
 "#;
 
-fn get_or_compile_krylov_kernel(
-    ctx: &ComputeContext,
-    name: &'static str,
-    src: &'static str,
-) -> TensorResult<Arc<dyn CompiledKernel>> {
-    static CACHE: OnceLock<RwLock<HashMap<(DeviceHandle, &'static str), Arc<dyn CompiledKernel>>>> =
-        OnceLock::new();
-    let map = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-    let key = (ctx.device().handle(), name);
-    if let Some(hit) = map.read().unwrap().get(&key).cloned() {
-        return Ok(hit);
-    }
-    let spec = KernelSpec::new(
-        name,
-        name,
-        DeviceKind::CUDA,
-        KernelSpec::FMT_CUDA_NVRTC_SRC,
-        src.as_bytes(),
-    );
-    let compiled: Arc<dyn CompiledKernel> = Arc::from(
-        ctx.device()
-            .compile_kernel(&spec)
-            .map_err(|e| TensorError::Compute(format!("krylov NVRTC compile {name}: {e:?}")))?,
-    );
-    map.write().unwrap().insert(key, Arc::clone(&compiled));
-    Ok(compiled)
-}
-
-fn clone_gpu_vec(ctx: &ComputeContext, src: &Tensor) -> TensorResult<Tensor> {
+fn clone_device_vec(ctx: &ComputeContext, src: &Tensor) -> TensorResult<Tensor> {
     let d = src.as_dense();
     let shape: Vec<i64> = d.dims()[..d.rank()].iter().map(|&x| x as i64).collect();
     let dst = DenseTensor::allocate(ctx, &shape, d.dtype())?;
@@ -185,13 +153,18 @@ fn grid_1d_for(n: usize) -> LaunchGrid {
     LaunchGrid::new_1d(blocks.max(1), 256)
 }
 
-/// GPU-resident `y += alpha * x` (`F32`, zero host roundtrip).
+/// GPU-resident `y += alpha * x` (`F32`, cached via Layer 1 `ComputeContext::get_or_compile_source`).
 pub fn gpu_axpy_f32(ctx: &ComputeContext, y: &Tensor, x: &Tensor, alpha: f64) -> TensorResult<()> {
     let n = y.numel();
     if n == 0 || alpha == 0.0 {
         return Ok(());
     }
-    let kern = get_or_compile_krylov_kernel(ctx, "synop_krylov_axpy_f32", CUDA_KRYLOV_AXPY_SRC)?;
+    let kern = ctx.get_or_compile_source(
+        "synop_krylov_axpy_f32",
+        "synop_krylov_axpy_f32",
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_KRYLOV_AXPY_SRC.as_bytes(),
+    )?;
     let bufs: [&dyn DeviceBuffer; 2] = [y.as_dense().buffer(), x.as_dense().buffer()];
     let scalars = [alpha.to_bits(), n as u64];
     let args = KernelArgs::new(grid_1d_for(n), &bufs, &scalars);
@@ -207,7 +180,7 @@ pub fn gpu_axpy_f32(ctx: &ComputeContext, y: &Tensor, x: &Tensor, alpha: f64) ->
     Ok(())
 }
 
-/// GPU-resident `y = alpha * x + beta * y` (`F32`, zero host roundtrip).
+/// GPU-resident `y = alpha * x + beta * y` (`F32`).
 pub fn gpu_axpby_f32(
     ctx: &ComputeContext,
     y: &Tensor,
@@ -219,7 +192,12 @@ pub fn gpu_axpby_f32(
     if n == 0 {
         return Ok(());
     }
-    let kern = get_or_compile_krylov_kernel(ctx, "synop_krylov_axpby_f32", CUDA_KRYLOV_AXPBY_SRC)?;
+    let kern = ctx.get_or_compile_source(
+        "synop_krylov_axpby_f32",
+        "synop_krylov_axpby_f32",
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_KRYLOV_AXPBY_SRC.as_bytes(),
+    )?;
     let bufs: [&dyn DeviceBuffer; 2] = [y.as_dense().buffer(), x.as_dense().buffer()];
     let scalars = [alpha.to_bits(), beta.to_bits(), n as u64];
     let args = KernelArgs::new(grid_1d_for(n), &bufs, &scalars);
@@ -242,7 +220,12 @@ pub fn gpu_sub_f32(ctx: &ComputeContext, a: &Tensor, b: &Tensor) -> TensorResult
     if n == 0 {
         return Ok(out);
     }
-    let kern = get_or_compile_krylov_kernel(ctx, "synop_krylov_sub_f32", CUDA_KRYLOV_SUB_SRC)?;
+    let kern = ctx.get_or_compile_source(
+        "synop_krylov_sub_f32",
+        "synop_krylov_sub_f32",
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_KRYLOV_SUB_SRC.as_bytes(),
+    )?;
     let bufs: [&dyn DeviceBuffer; 3] = [
         out.as_dense().buffer(),
         a.as_dense().buffer(),
@@ -269,10 +252,11 @@ pub fn gpu_scale_copy_f32(ctx: &ComputeContext, x: &Tensor, alpha: f64) -> Tenso
     if n == 0 {
         return Ok(out);
     }
-    let kern = get_or_compile_krylov_kernel(
-        ctx,
+    let kern = ctx.get_or_compile_source(
         "synop_krylov_scale_copy_f32",
-        CUDA_KRYLOV_SCALE_COPY_SRC,
+        "synop_krylov_scale_copy_f32",
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_KRYLOV_SCALE_COPY_SRC.as_bytes(),
     )?;
     let bufs: [&dyn DeviceBuffer; 2] = [out.as_dense().buffer(), x.as_dense().buffer()];
     let scalars = [alpha.to_bits(), n as u64];
@@ -304,8 +288,12 @@ pub fn gpu_lincomb3_f32(
     if n == 0 {
         return Ok(());
     }
-    let kern =
-        get_or_compile_krylov_kernel(ctx, "synop_krylov_lincomb3_f32", CUDA_KRYLOV_LINCOMB3_SRC)?;
+    let kern = ctx.get_or_compile_source(
+        "synop_krylov_lincomb3_f32",
+        "synop_krylov_lincomb3_f32",
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_KRYLOV_LINCOMB3_SRC.as_bytes(),
+    )?;
     let bufs: [&dyn DeviceBuffer; 4] = [
         out.as_dense().buffer(),
         a.as_dense().buffer(),
@@ -338,10 +326,11 @@ pub fn gpu_dot_f32(
         return Ok(0.0);
     }
     let blocks = ((n + 255) / 256).min(256) as u32;
-    let kern = get_or_compile_krylov_kernel(
-        ctx,
+    let kern = ctx.get_or_compile_source(
         "synop_krylov_dot_partial_f32",
-        CUDA_KRYLOV_DOT_PARTIAL_SRC,
+        "synop_krylov_dot_partial_f32",
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_KRYLOV_DOT_PARTIAL_SRC.as_bytes(),
     )?;
     let bufs: [&dyn DeviceBuffer; 3] = [
         a.as_dense().buffer(),
@@ -361,7 +350,6 @@ pub fn gpu_dot_f32(
         .map_err(|e| TensorError::Compute(format!("gpu_dot_f32 launch: {e:?}")))?;
     GPU_KRYLOV_KERNEL_LAUNCHES.fetch_add(1, Ordering::Relaxed);
 
-    // Copy ONLY `blocks * 8` bytes (<= 2 KiB, even for multi-million element vectors!)
     let nbytes = (blocks as usize) * 8;
     let mut host_bytes = vec![0u8; nbytes];
     ctx.device()
@@ -380,8 +368,13 @@ pub fn gpu_dot_f32(
     Ok(sum)
 }
 
-fn gpu_norm_f32(ctx: &ComputeContext, a: &Tensor, scratch: &DenseTensor) -> TensorResult<f64> {
-    Ok(gpu_dot_f32(ctx, a, a, scratch)?.max(0.0).sqrt())
+fn backend_norm(
+    backend: &dyn LinalgBackend,
+    ctx: &ComputeContext,
+    a: &Tensor,
+    scratch: &DenseTensor,
+) -> TensorResult<f64> {
+    Ok(backend.krylov_dot(ctx, a, a, scratch)?.max(0.0).sqrt())
 }
 
 fn alloc_dot_scratch(ctx: &ComputeContext) -> TensorResult<DenseTensor> {
@@ -389,30 +382,32 @@ fn alloc_dot_scratch(ctx: &ComputeContext) -> TensorResult<DenseTensor> {
 }
 
 // ============================================================================
-// GPU-Resident Krylov Solvers (Zero Full-Vector GPU <-> Host Roundtrips!)
+// Backend-Agnostic Device-Resident Krylov Solvers (CUDA, ROCm, Metal, TPU, OOT!)
 // ============================================================================
 
 impl KrylovIterativeSolver {
-    pub(crate) fn solve_cg_gpu(
+    pub(crate) fn solve_cg_device(
         &self,
+        backend: &dyn LinalgBackend,
         ctx: &ComputeContext,
         op: &dyn LinearOperator,
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
         let (n, _) = op.shape();
+        let dt = op.dtype();
         let scratch = alloc_dot_scratch(ctx)?;
-        let b_norm = gpu_norm_f32(ctx, rhs, &scratch)?.max(1e-15);
+        let b_norm = backend_norm(backend, ctx, rhs, &scratch)?.max(1e-15);
         let tol = self.atol.max(self.rtol * b_norm);
 
         let x = match x0 {
-            Some(t) => clone_gpu_vec(ctx, t)?,
-            None => Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?,
+            Some(t) => clone_device_vec(ctx, t)?,
+            None => Tensor::zeros(ctx, &[n as i64], dt)?,
         };
         let ax = op.matvec(ctx, &x)?;
-        let r = gpu_sub_f32(ctx, rhs, &ax)?;
-        let p = clone_gpu_vec(ctx, &r)?;
-        let mut rs_old = gpu_dot_f32(ctx, &r, &r, &scratch)?;
+        let r = backend.krylov_sub(ctx, rhs, &ax)?;
+        let p = clone_device_vec(ctx, &r)?;
+        let mut rs_old = backend.krylov_dot(ctx, &r, &r, &scratch)?;
         let mut res = rs_old.max(0.0).sqrt();
         if res <= tol {
             return Ok((x, 0, res / b_norm));
@@ -420,21 +415,21 @@ impl KrylovIterativeSolver {
 
         for iter in 1..=self.max_iters {
             let ap = op.matvec(ctx, &p)?;
-            let denom = gpu_dot_f32(ctx, &p, &ap, &scratch)?;
+            let denom = backend.krylov_dot(ctx, &p, &ap, &scratch)?;
             if denom.abs() < 1e-30 {
                 break;
             }
             let alpha = rs_old / denom;
-            gpu_axpy_f32(ctx, &x, &p, alpha)?;
-            gpu_axpy_f32(ctx, &r, &ap, -alpha)?;
-            let rs_new = gpu_dot_f32(ctx, &r, &r, &scratch)?;
+            backend.krylov_axpy(ctx, &x, &p, alpha)?;
+            backend.krylov_axpy(ctx, &r, &ap, -alpha)?;
+            let rs_new = backend.krylov_dot(ctx, &r, &r, &scratch)?;
             res = rs_new.max(0.0).sqrt();
             if res <= tol {
                 ctx.synchronize()?;
                 return Ok((x, iter, res / b_norm));
             }
             let beta = rs_new / rs_old;
-            gpu_axpby_f32(ctx, &p, &r, 1.0, beta)?;
+            backend.krylov_axpby(ctx, &p, &r, 1.0, beta)?;
             rs_old = rs_new;
         }
         Err(TensorError::ConvergenceFailed {
@@ -443,8 +438,9 @@ impl KrylovIterativeSolver {
         })
     }
 
-    pub(crate) fn solve_pcg_gpu(
+    pub(crate) fn solve_pcg_device(
         &self,
+        backend: &dyn LinalgBackend,
         ctx: &ComputeContext,
         op: &dyn LinearOperator,
         rhs: &Tensor,
@@ -452,42 +448,43 @@ impl KrylovIterativeSolver {
         m_inv: &dyn LinearOperator,
     ) -> TensorResult<(Tensor, u32, f64)> {
         let (n, _) = op.shape();
+        let dt = op.dtype();
         let scratch = alloc_dot_scratch(ctx)?;
-        let b_norm = gpu_norm_f32(ctx, rhs, &scratch)?.max(1e-15);
+        let b_norm = backend_norm(backend, ctx, rhs, &scratch)?.max(1e-15);
         let tol = self.atol.max(self.rtol * b_norm);
 
         let x = match x0 {
-            Some(t) => clone_gpu_vec(ctx, t)?,
-            None => Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?,
+            Some(t) => clone_device_vec(ctx, t)?,
+            None => Tensor::zeros(ctx, &[n as i64], dt)?,
         };
         let ax = op.matvec(ctx, &x)?;
-        let r = gpu_sub_f32(ctx, rhs, &ax)?;
-        let mut res = gpu_norm_f32(ctx, &r, &scratch)?;
+        let r = backend.krylov_sub(ctx, rhs, &ax)?;
+        let mut res = backend_norm(backend, ctx, &r, &scratch)?;
         if res <= tol {
             return Ok((x, 0, res / b_norm));
         }
         let mut z = m_inv.matvec(ctx, &r)?;
-        let p = clone_gpu_vec(ctx, &z)?;
-        let mut rz_old = gpu_dot_f32(ctx, &r, &z, &scratch)?;
+        let p = clone_device_vec(ctx, &z)?;
+        let mut rz_old = backend.krylov_dot(ctx, &r, &z, &scratch)?;
 
         for iter in 1..=self.max_iters {
             let ap = op.matvec(ctx, &p)?;
-            let denom = gpu_dot_f32(ctx, &p, &ap, &scratch)?;
+            let denom = backend.krylov_dot(ctx, &p, &ap, &scratch)?;
             if denom.abs() < 1e-30 {
                 break;
             }
             let alpha = rz_old / denom;
-            gpu_axpy_f32(ctx, &x, &p, alpha)?;
-            gpu_axpy_f32(ctx, &r, &ap, -alpha)?;
-            res = gpu_norm_f32(ctx, &r, &scratch)?;
+            backend.krylov_axpy(ctx, &x, &p, alpha)?;
+            backend.krylov_axpy(ctx, &r, &ap, -alpha)?;
+            res = backend_norm(backend, ctx, &r, &scratch)?;
             if res <= tol {
                 ctx.synchronize()?;
                 return Ok((x, iter, res / b_norm));
             }
             z = m_inv.matvec(ctx, &r)?;
-            let rz_new = gpu_dot_f32(ctx, &r, &z, &scratch)?;
+            let rz_new = backend.krylov_dot(ctx, &r, &z, &scratch)?;
             let beta = rz_new / rz_old.max(1e-30);
-            gpu_axpby_f32(ctx, &p, &z, 1.0, beta)?;
+            backend.krylov_axpby(ctx, &p, &z, 1.0, beta)?;
             rz_old = rz_new;
         }
         Err(TensorError::ConvergenceFailed {
@@ -496,20 +493,22 @@ impl KrylovIterativeSolver {
         })
     }
 
-    pub(crate) fn solve_gmres_gpu(
+    pub(crate) fn solve_gmres_device(
         &self,
+        backend: &dyn LinalgBackend,
         ctx: &ComputeContext,
         op: &dyn LinearOperator,
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
         let (n, _) = op.shape();
+        let dt = op.dtype();
         let scratch = alloc_dot_scratch(ctx)?;
-        let b_norm = gpu_norm_f32(ctx, rhs, &scratch)?.max(1e-15);
+        let b_norm = backend_norm(backend, ctx, rhs, &scratch)?.max(1e-15);
         let tol = self.atol.max(self.rtol * b_norm);
         let x = match x0 {
-            Some(t) => clone_gpu_vec(ctx, t)?,
-            None => Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?,
+            Some(t) => clone_device_vec(ctx, t)?,
+            None => Tensor::zeros(ctx, &[n as i64], dt)?,
         };
         let m = (self.restart_m as usize).clamp(1, n);
         let mut total_iters = 0u32;
@@ -517,8 +516,8 @@ impl KrylovIterativeSolver {
 
         while total_iters < self.max_iters {
             let ax = op.matvec(ctx, &x)?;
-            let r0 = gpu_sub_f32(ctx, rhs, &ax)?;
-            let beta = gpu_norm_f32(ctx, &r0, &scratch)?;
+            let r0 = backend.krylov_sub(ctx, rhs, &ax)?;
+            let beta = backend_norm(backend, ctx, &r0, &scratch)?;
             rel_res = beta / b_norm;
             if beta <= tol {
                 ctx.synchronize()?;
@@ -526,7 +525,7 @@ impl KrylovIterativeSolver {
             }
 
             let mut v_basis: Vec<Tensor> = Vec::with_capacity(m + 1);
-            v_basis.push(gpu_scale_copy_f32(ctx, &r0, 1.0 / beta)?);
+            v_basis.push(backend.krylov_scale_copy(ctx, &r0, 1.0 / beta)?);
             let mut h = vec![vec![0.0f64; m]; m + 1];
             let mut cs = vec![0.0f64; m];
             let mut sn = vec![0.0f64; m];
@@ -541,23 +540,21 @@ impl KrylovIterativeSolver {
                 total_iters += 1;
                 let w = op.matvec(ctx, &v_basis[j])?;
 
-                // GPU-resident double Modified Gram-Schmidt reorthogonalization
                 for _reorth in 0..2 {
                     for i in 0..=j {
-                        let hij = gpu_dot_f32(ctx, &w, &v_basis[i], &scratch)?;
+                        let hij = backend.krylov_dot(ctx, &w, &v_basis[i], &scratch)?;
                         h[i][j] += hij;
-                        gpu_axpy_f32(ctx, &w, &v_basis[i], -hij)?;
+                        backend.krylov_axpy(ctx, &w, &v_basis[i], -hij)?;
                     }
                 }
-                let h_next = gpu_norm_f32(ctx, &w, &scratch)?;
+                let h_next = backend_norm(backend, ctx, &w, &scratch)?;
                 h[j + 1][j] = h_next;
                 if h_next > 1e-14 {
-                    v_basis.push(gpu_scale_copy_f32(ctx, &w, 1.0 / h_next)?);
+                    v_basis.push(backend.krylov_scale_copy(ctx, &w, 1.0 / h_next)?);
                 } else {
-                    v_basis.push(Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?);
+                    v_basis.push(Tensor::zeros(ctx, &[n as i64], dt)?);
                 }
 
-                // Small scalar Givens rotations on Host in FP64
                 for i in 0..j {
                     let tmp = cs[i] * h[i][j] + sn[i] * h[i + 1][j];
                     h[i + 1][j] = -sn[i] * h[i][j] + cs[i] * h[i + 1][j];
@@ -597,7 +594,7 @@ impl KrylovIterativeSolver {
                 };
             }
             for j in 0..k_done {
-                gpu_axpy_f32(ctx, &x, &v_basis[j], y[j])?;
+                backend.krylov_axpy(ctx, &x, &v_basis[j], y[j])?;
             }
             if rel_res * b_norm <= tol {
                 ctx.synchronize()?;
@@ -610,70 +607,68 @@ impl KrylovIterativeSolver {
         })
     }
 
-    pub(crate) fn solve_bicgstab_gpu(
+    pub(crate) fn solve_bicgstab_device(
         &self,
+        backend: &dyn LinalgBackend,
         ctx: &ComputeContext,
         op: &dyn LinearOperator,
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
         let (n, _) = op.shape();
+        let dt = op.dtype();
         let scratch = alloc_dot_scratch(ctx)?;
-        let b_norm = gpu_norm_f32(ctx, rhs, &scratch)?.max(1e-15);
+        let b_norm = backend_norm(backend, ctx, rhs, &scratch)?.max(1e-15);
         let tol = self.atol.max(self.rtol * b_norm);
 
         let x = match x0 {
-            Some(t) => clone_gpu_vec(ctx, t)?,
-            None => Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?,
+            Some(t) => clone_device_vec(ctx, t)?,
+            None => Tensor::zeros(ctx, &[n as i64], dt)?,
         };
         let ax = op.matvec(ctx, &x)?;
-        let r = gpu_sub_f32(ctx, rhs, &ax)?;
-        let r_hat = clone_gpu_vec(ctx, &r)?;
-        let mut v = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
-        let p = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
-        let s = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
+        let r = backend.krylov_sub(ctx, rhs, &ax)?;
+        let r_hat = clone_device_vec(ctx, &r)?;
+        let mut v = Tensor::zeros(ctx, &[n as i64], dt)?;
+        let p = Tensor::zeros(ctx, &[n as i64], dt)?;
+        let s = Tensor::zeros(ctx, &[n as i64], dt)?;
         let mut rho_old = 1.0f64;
         let mut alpha = 1.0f64;
         let mut omega = 1.0f64;
-        let mut res = gpu_norm_f32(ctx, &r, &scratch)?;
+        let mut res = backend_norm(backend, ctx, &r, &scratch)?;
         if res <= tol {
             return Ok((x, 0, res / b_norm));
         }
 
         for iter in 1..=self.max_iters {
-            let rho = gpu_dot_f32(ctx, &r_hat, &r, &scratch)?;
+            let rho = backend.krylov_dot(ctx, &r_hat, &r, &scratch)?;
             if rho.abs() < 1e-30 {
                 break;
             }
             let beta = (rho / rho_old) * (alpha / omega);
-            // Fused 1-pass: p = 1.0 * r + beta * p + (-beta * omega) * v
-            gpu_lincomb3_f32(ctx, &p, &r, 1.0, &p, beta, &v, -beta * omega)?;
+            backend.krylov_lincomb3(ctx, &p, &r, 1.0, &p, beta, &v, -beta * omega)?;
             v = op.matvec(ctx, &p)?;
-            let denom = gpu_dot_f32(ctx, &r_hat, &v, &scratch)?;
+            let denom = backend.krylov_dot(ctx, &r_hat, &v, &scratch)?;
             if denom.abs() < 1e-30 {
                 break;
             }
             alpha = rho / denom;
-            // s = r - alpha * v
-            gpu_lincomb3_f32(ctx, &s, &r, 1.0, &v, -alpha, &p, 0.0)?;
-            let s_norm = gpu_norm_f32(ctx, &s, &scratch)?;
+            backend.krylov_lincomb3(ctx, &s, &r, 1.0, &v, -alpha, &p, 0.0)?;
+            let s_norm = backend_norm(backend, ctx, &s, &scratch)?;
             if s_norm <= tol {
-                gpu_axpy_f32(ctx, &x, &p, alpha)?;
+                backend.krylov_axpy(ctx, &x, &p, alpha)?;
                 ctx.synchronize()?;
                 return Ok((x, iter, s_norm / b_norm));
             }
             let t = op.matvec(ctx, &s)?;
-            let tt = gpu_dot_f32(ctx, &t, &t, &scratch)?;
+            let tt = backend.krylov_dot(ctx, &t, &t, &scratch)?;
             omega = if tt > 1e-30 {
-                gpu_dot_f32(ctx, &t, &s, &scratch)? / tt
+                backend.krylov_dot(ctx, &t, &s, &scratch)? / tt
             } else {
                 0.0
             };
-            // Fused x += alpha * p + omega * s
-            gpu_lincomb3_f32(ctx, &x, &x, 1.0, &p, alpha, &s, omega)?;
-            // r = s - omega * t
-            gpu_lincomb3_f32(ctx, &r, &s, 1.0, &t, -omega, &p, 0.0)?;
-            res = gpu_norm_f32(ctx, &r, &scratch)?;
+            backend.krylov_lincomb3(ctx, &x, &x, 1.0, &p, alpha, &s, omega)?;
+            backend.krylov_lincomb3(ctx, &r, &s, 1.0, &t, -omega, &p, 0.0)?;
+            res = backend_norm(backend, ctx, &r, &scratch)?;
             if res <= tol {
                 ctx.synchronize()?;
                 return Ok((x, iter, res / b_norm));
@@ -689,34 +684,36 @@ impl KrylovIterativeSolver {
         })
     }
 
-    pub(crate) fn solve_minres_gpu(
+    pub(crate) fn solve_minres_device(
         &self,
+        backend: &dyn LinalgBackend,
         ctx: &ComputeContext,
         op: &dyn LinearOperator,
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
         let (n, _) = op.shape();
+        let dt = op.dtype();
         let scratch = alloc_dot_scratch(ctx)?;
-        let b_norm = gpu_norm_f32(ctx, rhs, &scratch)?.max(1e-15);
+        let b_norm = backend_norm(backend, ctx, rhs, &scratch)?.max(1e-15);
         let tol = self.atol.max(self.rtol * b_norm);
 
         let x = match x0 {
-            Some(t) => clone_gpu_vec(ctx, t)?,
-            None => Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?,
+            Some(t) => clone_device_vec(ctx, t)?,
+            None => Tensor::zeros(ctx, &[n as i64], dt)?,
         };
         let ax = op.matvec(ctx, &x)?;
-        let r0 = gpu_sub_f32(ctx, rhs, &ax)?;
-        let beta1 = gpu_norm_f32(ctx, &r0, &scratch)?;
+        let r0 = backend.krylov_sub(ctx, rhs, &ax)?;
+        let beta1 = backend_norm(backend, ctx, &r0, &scratch)?;
         if beta1 <= tol {
             return Ok((x, 0, beta1 / b_norm));
         }
 
-        let mut v_prev = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
-        let mut v_curr = gpu_scale_copy_f32(ctx, &r0, 1.0 / beta1)?;
-        let mut w_prev2 = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
-        let mut w_prev1 = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
-        let v_next = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
+        let mut v_prev = Tensor::zeros(ctx, &[n as i64], dt)?;
+        let mut v_curr = backend.krylov_scale_copy(ctx, &r0, 1.0 / beta1)?;
+        let mut w_prev2 = Tensor::zeros(ctx, &[n as i64], dt)?;
+        let mut w_prev1 = Tensor::zeros(ctx, &[n as i64], dt)?;
+        let v_next = Tensor::zeros(ctx, &[n as i64], dt)?;
         let mut beta_prev = 0.0f64;
         let mut c_prev = 1.0f64;
         let mut s_prev = 0.0f64;
@@ -726,10 +723,9 @@ impl KrylovIterativeSolver {
 
         for iter in 1..=self.max_iters {
             let av = op.matvec(ctx, &v_curr)?;
-            let alpha = gpu_dot_f32(ctx, &v_curr, &av, &scratch)?;
-            // Fused Lanczos 3-term recurrence: v_next = av - alpha * v_curr - beta_prev * v_prev
-            gpu_lincomb3_f32(ctx, &v_next, &av, 1.0, &v_curr, -alpha, &v_prev, -beta_prev)?;
-            let beta_next = gpu_norm_f32(ctx, &v_next, &scratch)?;
+            let alpha = backend.krylov_dot(ctx, &v_curr, &av, &scratch)?;
+            backend.krylov_lincomb3(ctx, &v_next, &av, 1.0, &v_curr, -alpha, &v_prev, -beta_prev)?;
+            let beta_next = backend_norm(backend, ctx, &v_next, &scratch)?;
 
             let delta1 = s_prev2 * beta_prev;
             let eps_l = c_prev2 * beta_prev;
@@ -747,9 +743,8 @@ impl KrylovIterativeSolver {
             phi_bar = -s_curr * phi_bar;
 
             let inv_g = if gamma > 1e-30 { 1.0 / gamma } else { 0.0 };
-            let w_curr = Tensor::zeros(ctx, &[n as i64], ScalarDType::F32)?;
-            // Fused w_curr = inv_g * v_curr - (delta2 * inv_g) * w_prev1 - (delta1 * inv_g) * w_prev2
-            gpu_lincomb3_f32(
+            let w_curr = Tensor::zeros(ctx, &[n as i64], dt)?;
+            backend.krylov_lincomb3(
                 ctx,
                 &w_curr,
                 &v_curr,
@@ -759,7 +754,7 @@ impl KrylovIterativeSolver {
                 &w_prev2,
                 -delta1 * inv_g,
             )?;
-            gpu_axpy_f32(ctx, &x, &w_curr, phi)?;
+            backend.krylov_axpy(ctx, &x, &w_curr, phi)?;
 
             let res = phi_bar.abs();
             if res <= tol || beta_next <= 1e-14 {
@@ -768,7 +763,7 @@ impl KrylovIterativeSolver {
             }
 
             v_prev = v_curr;
-            v_curr = gpu_scale_copy_f32(ctx, &v_next, 1.0 / beta_next)?;
+            v_curr = backend.krylov_scale_copy(ctx, &v_next, 1.0 / beta_next)?;
             beta_prev = beta_next;
             w_prev2 = w_prev1;
             w_prev1 = w_curr;

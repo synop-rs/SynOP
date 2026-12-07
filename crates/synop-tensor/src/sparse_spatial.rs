@@ -1,16 +1,20 @@
-//! Class `103` — Sparse Matrices (`CooMatrix`, `CsrMatrix`, `spmv`, `spmm`, `sddmm`,
-//! `impl LinearOperator`) with **cached** native NVRTC CUDA kernels (`synop_csr_spmm_f32`,
-//! `synop_csr_sddmm_f32`, `synop_pairwise_l2_sq_f32`) + Exact FP32 Spatial `knn_search`
-//! and `radius_search` (GATE-07 FP32 Coordinate Enforcement).
+//! Class `103` — Sparse Matrices (`CooMatrix`, device-resident `CsrMatrix`, `spmv`, `spmm`, `sddmm`,
+//! `impl LinearOperator`), Open Layer 2 [`SparseSpatialBackend`] SPI + [`SparseSpatialBackendRegistry`],
+//! and Exact FP32 Spatial `knn_search` / `radius_search` (GATE-07 FP32 Coordinate Enforcement).
+//!
+//! Zero hardcoded `ctx.cuda_device()` branches in public ops; all GPU kernels compile & cache through
+//! Layer 1 `ComputeContext::get_or_compile_source`, and `CsrMatrix` caches its device buffers once per
+//! `DeviceHandle` (eliminating per-iteration H2D uploads in Sparse-CG & GNNs!).
 
+use core::fmt;
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::{
-    CompiledKernel, DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext, KernelArgs,
-    KernelSpec, LaunchGrid,
+    DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext, KernelArgs, KernelSpec, LaunchGrid,
 };
 
 use crate::linalg::exact::LinearOperator;
@@ -85,41 +89,252 @@ extern "C" __global__ void synop_pairwise_l2_sq_f32(
 }
 "#;
 
-/// Global per-device compiled NVRTC kernel cache (eliminates per-call NVRTC recompilation!).
-fn get_or_compile_cuda_kernel(
-    ctx: &ComputeContext,
-    name: &'static str,
-    src: &'static str,
-) -> TensorResult<Arc<dyn CompiledKernel>> {
-    static CACHE: OnceLock<RwLock<HashMap<(DeviceHandle, &'static str), Arc<dyn CompiledKernel>>>> =
-        OnceLock::new();
-    let map = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-    let key = (ctx.device().handle(), name);
-    if let Some(hit) = map.read().unwrap().get(&key).cloned() {
-        return Ok(hit);
-    }
-    let spec = KernelSpec::new(
-        name,
-        name,
-        DeviceKind::CUDA,
-        KernelSpec::FMT_CUDA_NVRTC_SRC,
-        src.as_bytes(),
-    );
-    let compiled: Arc<dyn CompiledKernel> = Arc::from(
-        ctx.device()
-            .compile_kernel(&spec)
-            .map_err(|e| TensorError::Compute(format!("{e:?}")))?,
-    );
-    map.write().unwrap().insert(key, Arc::clone(&compiled));
-    Ok(compiled)
-}
-
 fn to_i32_bytes(v: &[i32]) -> Vec<u8> {
     let mut b = Vec::with_capacity(v.len() * 4);
     for &x in v {
         b.extend_from_slice(&x.to_le_bytes());
     }
     b
+}
+
+/// Device-resident CSR index/value tensors cached once per [`DeviceHandle`] (0 per-call H2D copies!).
+pub struct CsrDeviceBuffers {
+    pub crow_t: DenseTensor,
+    pub col_t: DenseTensor,
+    pub val_t: DenseTensor,
+}
+
+// ============================================================================
+// Open Layer 2 SparseSpatialBackend SPI & Registry
+// ============================================================================
+
+/// Open Layer 2 Sparse & Spatial Backend SPI (`Send + Sync + 'static`).
+pub trait SparseSpatialBackend: Send + Sync + 'static {
+    fn device_kind(&self) -> DeviceKind;
+    fn name(&self) -> &'static str;
+
+    fn csr_spmm(
+        &self,
+        _ctx: &ComputeContext,
+        _csr: &CsrMatrix,
+        _rhs: &Tensor,
+    ) -> TensorResult<Option<Tensor>> {
+        Ok(None)
+    }
+
+    fn csr_sddmm(
+        &self,
+        _ctx: &ComputeContext,
+        _csr: &CsrMatrix,
+        _lhs: &Tensor,
+        _rhs: &Tensor,
+    ) -> TensorResult<Option<CsrMatrix>> {
+        Ok(None)
+    }
+
+    fn pairwise_l2_sq(
+        &self,
+        _ctx: &ComputeContext,
+        _queries: &Tensor,
+        _points: &Tensor,
+    ) -> TensorResult<Option<Vec<f32>>> {
+        Ok(None)
+    }
+}
+
+pub struct CpuSparseSpatialBackend;
+
+impl SparseSpatialBackend for CpuSparseSpatialBackend {
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::CPU
+    }
+    fn name(&self) -> &'static str {
+        "synop-cpu-sparse-spatial"
+    }
+}
+
+pub struct CudaSparseSpatialBackend;
+
+impl SparseSpatialBackend for CudaSparseSpatialBackend {
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::CUDA
+    }
+    fn name(&self) -> &'static str {
+        "synop-cuda-nvrtc-sparse-spatial"
+    }
+
+    fn csr_spmm(
+        &self,
+        ctx: &ComputeContext,
+        csr: &CsrMatrix,
+        rhs: &Tensor,
+    ) -> TensorResult<Option<Tensor>> {
+        if rhs.storage_format() != StorageFormat::Dense(ScalarDType::F32) {
+            return Ok(None);
+        }
+        let k = rhs.shape()[1];
+        let bufs_dev = csr.ensure_device_buffers(ctx)?;
+        let out_t = DenseTensor::allocate(ctx, &[csr.rows as i64, k as i64], ScalarDType::F32)?;
+        let kernel = ctx.get_or_compile_source(
+            "synop_csr_spmm_f32",
+            "synop_csr_spmm_f32",
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            CUDA_CSR_SPMM_SRC.as_bytes(),
+        )?;
+        let grid = LaunchGrid::new_3d(
+            [((csr.rows as u32) + 15) / 16, ((k as u32) + 15) / 16, 1],
+            [16, 16, 1],
+            0,
+        );
+        let bufs: [&dyn DeviceBuffer; 5] = [
+            bufs_dev.crow_t.buffer(),
+            bufs_dev.col_t.buffer(),
+            bufs_dev.val_t.buffer(),
+            rhs.as_dense().buffer(),
+            out_t.buffer(),
+        ];
+        let scalars = [csr.rows as u64, k as u64];
+        let args = KernelArgs::new(grid, &bufs, &scalars);
+        ctx.device()
+            .launch(
+                ctx.stream().as_ref(),
+                kernel.as_ref(),
+                &args,
+                &ExecutionContext::default(),
+            )
+            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+        ctx.synchronize()?;
+        Ok(Some(Tensor::from_dense(out_t)))
+    }
+
+    fn csr_sddmm(
+        &self,
+        ctx: &ComputeContext,
+        csr: &CsrMatrix,
+        lhs: &Tensor,
+        rhs: &Tensor,
+    ) -> TensorResult<Option<CsrMatrix>> {
+        if lhs.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+            || rhs.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+            || csr.col_indices.is_empty()
+        {
+            return Ok(None);
+        }
+        let d = lhs.shape()[1];
+        let bufs_dev = csr.ensure_device_buffers(ctx)?;
+        let out_t = DenseTensor::allocate(ctx, &[csr.col_indices.len() as i64], ScalarDType::F32)?;
+        let kernel = ctx.get_or_compile_source(
+            "synop_csr_sddmm_f32",
+            "synop_csr_sddmm_f32",
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            CUDA_CSR_SDDMM_SRC.as_bytes(),
+        )?;
+        let grid = LaunchGrid::new_1d(((csr.rows as u32) + 63) / 64, 64);
+        let bufs: [&dyn DeviceBuffer; 5] = [
+            bufs_dev.crow_t.buffer(),
+            bufs_dev.col_t.buffer(),
+            lhs.as_dense().buffer(),
+            rhs.as_dense().buffer(),
+            out_t.buffer(),
+        ];
+        let scalars = [csr.rows as u64, d as u64];
+        let args = KernelArgs::new(grid, &bufs, &scalars);
+        ctx.device()
+            .launch(
+                ctx.stream().as_ref(),
+                kernel.as_ref(),
+                &args,
+                &ExecutionContext::default(),
+            )
+            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+        ctx.synchronize()?;
+        let out_vals = out_t.to_f32_vec(ctx)?;
+        Ok(Some(CsrMatrix::from_parts(
+            csr.rows,
+            csr.cols,
+            csr.crow_indices.clone(),
+            csr.col_indices.clone(),
+            out_vals,
+            ctx.device().handle(),
+        )))
+    }
+
+    fn pairwise_l2_sq(
+        &self,
+        ctx: &ComputeContext,
+        queries: &Tensor,
+        points: &Tensor,
+    ) -> TensorResult<Option<Vec<f32>>> {
+        if queries.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+            || points.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+        {
+            return Ok(None);
+        }
+        let (q, d) = (queries.shape()[0], queries.shape()[1]);
+        let n = points.shape()[0];
+        let out_t = DenseTensor::allocate(ctx, &[q as i64, n as i64], ScalarDType::F32)?;
+        let kernel = ctx.get_or_compile_source(
+            "synop_pairwise_l2_sq_f32",
+            "synop_pairwise_l2_sq_f32",
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            CUDA_PAIRWISE_L2_SQ_SRC.as_bytes(),
+        )?;
+        let grid = LaunchGrid::new_3d(
+            [((q as u32) + 15) / 16, ((n as u32) + 15) / 16, 1],
+            [16, 16, 1],
+            0,
+        );
+        let bufs: [&dyn DeviceBuffer; 3] = [
+            queries.as_dense().buffer(),
+            points.as_dense().buffer(),
+            out_t.buffer(),
+        ];
+        let scalars = [q as u64, n as u64, d as u64];
+        let args = KernelArgs::new(grid, &bufs, &scalars);
+        ctx.device()
+            .launch(
+                ctx.stream().as_ref(),
+                kernel.as_ref(),
+                &args,
+                &ExecutionContext::default(),
+            )
+            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+        ctx.synchronize()?;
+        Ok(Some(out_t.to_f32_vec(ctx)?))
+    }
+}
+
+pub struct SparseSpatialBackendRegistry {
+    backends: RwLock<HashMap<DeviceKind, Arc<dyn SparseSpatialBackend>>>,
+}
+
+impl SparseSpatialBackendRegistry {
+    pub fn global() -> &'static Self {
+        static REG: OnceLock<SparseSpatialBackendRegistry> = OnceLock::new();
+        REG.get_or_init(|| {
+            let mut map: HashMap<DeviceKind, Arc<dyn SparseSpatialBackend>> = HashMap::new();
+            map.insert(DeviceKind::CPU, Arc::new(CpuSparseSpatialBackend));
+            map.insert(DeviceKind::CUDA, Arc::new(CudaSparseSpatialBackend));
+            SparseSpatialBackendRegistry {
+                backends: RwLock::new(map),
+            }
+        })
+    }
+
+    pub fn register(&self, backend: Arc<dyn SparseSpatialBackend>) {
+        self.backends
+            .write()
+            .expect("SparseSpatialBackendRegistry poisoned")
+            .insert(backend.device_kind(), backend);
+    }
+
+    pub fn unregister(&self, kind: DeviceKind) -> Option<Arc<dyn SparseSpatialBackend>> {
+        self.backends.write().ok()?.remove(&kind)
+    }
+
+    pub fn get(&self, kind: DeviceKind) -> Option<Arc<dyn SparseSpatialBackend>> {
+        self.backends.read().ok()?.get(&kind).cloned()
+    }
 }
 
 /// Coordinate-list (COO) sparse matrix (`[rows, cols]`).
@@ -189,20 +404,20 @@ impl CooMatrix {
         for r in 0..self.rows {
             crow[r + 1] += crow[r];
         }
-        CsrMatrix {
-            rows: self.rows,
-            cols: self.cols,
-            crow_indices: crow,
+        CsrMatrix::from_parts(
+            self.rows,
+            self.cols,
+            crow,
             col_indices,
             values,
-            device: DeviceHandle::cpu(0),
-        }
+            DeviceHandle::cpu(0),
+        )
     }
 }
 
-/// Compressed Sparse Row (CSR) matrix with cached native CUDA NVRTC `spmm`/`sddmm` kernels
-/// and `impl LinearOperator`.
-#[derive(Debug, Clone)]
+/// Compressed Sparse Row (CSR) matrix with per-device cached GPU buffers (`0` per-iteration H2D uploads!),
+/// [`SparseSpatialBackend`] SPI routing, and `impl LinearOperator`.
+#[derive(Clone)]
 pub struct CsrMatrix {
     pub rows: usize,
     pub cols: usize,
@@ -210,9 +425,43 @@ pub struct CsrMatrix {
     pub col_indices: Vec<i32>,
     pub values: Vec<f32>,
     pub device: DeviceHandle,
+    device_cache: Arc<RwLock<HashMap<DeviceHandle, Arc<CsrDeviceBuffers>>>>,
+    upload_count: Arc<AtomicU64>,
+}
+
+impl fmt::Debug for CsrMatrix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CsrMatrix")
+            .field("rows", &self.rows)
+            .field("cols", &self.cols)
+            .field("nnz", &self.values.len())
+            .field("device", &self.device)
+            .field("device_uploads", &self.device_uploads())
+            .finish()
+    }
 }
 
 impl CsrMatrix {
+    pub fn from_parts(
+        rows: usize,
+        cols: usize,
+        crow_indices: Vec<i32>,
+        col_indices: Vec<i32>,
+        values: Vec<f32>,
+        device: DeviceHandle,
+    ) -> Self {
+        Self {
+            rows,
+            cols,
+            crow_indices,
+            col_indices,
+            values,
+            device,
+            device_cache: Arc::new(RwLock::new(HashMap::new())),
+            upload_count: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
     pub fn from_dense(ctx: &ComputeContext, dense: &Tensor, eps: f32) -> TensorResult<Self> {
         let shp = dense.shape();
         if shp.len() != 2 {
@@ -234,18 +483,74 @@ impl CsrMatrix {
             }
             crow.push(values.len() as i32);
         }
-        Ok(Self {
+        Ok(Self::from_parts(
             rows,
             cols,
-            crow_indices: crow,
+            crow,
             col_indices,
             values,
-            device: dense.device(),
-        })
+            dense.device(),
+        ))
     }
 
     pub fn nnz(&self) -> usize {
         self.values.len()
+    }
+
+    /// Number of times CSR buffers were uploaded to a device cache (proves 1x upload reuse across Sparse-CG!).
+    pub fn device_uploads(&self) -> u64 {
+        self.upload_count.load(Ordering::Relaxed)
+    }
+
+    /// Returns (uploading once lazily) device-resident `crow`/`col`/`val` tensors for `ctx`.
+    pub fn ensure_device_buffers(&self, ctx: &ComputeContext) -> TensorResult<Arc<CsrDeviceBuffers>> {
+        let dev = ctx.device().handle();
+        if let Some(hit) = self.device_cache.read().unwrap().get(&dev).cloned() {
+            return Ok(hit);
+        }
+        let crow_t = DenseTensor::from_raw_bytes(
+            ctx,
+            &[self.crow_indices.len() as i64],
+            StorageFormat::Dense(ScalarDType::I32),
+            &to_i32_bytes(&self.crow_indices),
+        )?;
+        let nnz_safe = self.col_indices.len().max(1);
+        let col_src = if self.col_indices.is_empty() {
+            vec![0i32]
+        } else {
+            self.col_indices.clone()
+        };
+        let val_src = if self.values.is_empty() {
+            vec![0.0f32]
+        } else {
+            self.values.clone()
+        };
+        let col_t = DenseTensor::from_raw_bytes(
+            ctx,
+            &[nnz_safe as i64],
+            StorageFormat::Dense(ScalarDType::I32),
+            &to_i32_bytes(&col_src),
+        )?;
+        let val_t = DenseTensor::from_f32_slice(ctx, &[nnz_safe as i64], &val_src)?;
+        let built = Arc::new(CsrDeviceBuffers {
+            crow_t,
+            col_t,
+            val_t,
+        });
+        let mut guard = self.device_cache.write().unwrap();
+        let entry = guard.entry(dev).or_insert_with(|| {
+            self.upload_count.fetch_add(1, Ordering::Relaxed);
+            Arc::clone(&built)
+        });
+        Ok(Arc::clone(entry))
+    }
+
+    /// Pre-uploads CSR buffers onto `ctx`'s device and returns a handle bound to `ctx.device()`.
+    pub fn to_device(&self, ctx: &ComputeContext) -> TensorResult<Self> {
+        let _ = self.ensure_device_buffers(ctx)?;
+        let mut cloned = self.clone();
+        cloned.device = ctx.device().handle();
+        Ok(cloned)
     }
 
     pub fn to_coo(&self) -> CooMatrix {
@@ -279,8 +584,7 @@ impl CsrMatrix {
         t
     }
 
-    /// Sparse-Dense Matrix Multiplication `Y = A_csr @ X_dense`.
-    /// Uses cached native CUDA NVRTC `synop_csr_spmm_f32` kernel on RTX 6000 Ada!
+    /// Sparse-Dense Matrix Multiplication `Y = A_csr @ X_dense` routed via [`SparseSpatialBackendRegistry`].
     pub fn spmm(&self, ctx: &ComputeContext, rhs: &Tensor) -> TensorResult<Tensor> {
         let shp = rhs.shape();
         if shp.len() != 2 || shp[0] != self.cols {
@@ -289,9 +593,29 @@ impl CsrMatrix {
                 self.rows, self.cols, shp
             )));
         }
+        if let Some(backend) = SparseSpatialBackendRegistry::global().get(ctx.device_kind()) {
+            if let Some(res) = backend.csr_spmm(ctx, self, rhs)? {
+                return Ok(res);
+            }
+        }
         let k = shp[1];
-        if ctx.cuda_device().is_some() && rhs.dtype() == ScalarDType::F32 {
-            return self.spmm_cuda_f32(ctx, rhs, k);
+        if rhs.dtype() == ScalarDType::F64 {
+            let x = rhs.to_f64_vec(ctx)?;
+            let mut out = vec![0.0f64; self.rows * k];
+            for r in 0..self.rows {
+                let start = self.crow_indices[r] as usize;
+                let end = self.crow_indices[r + 1] as usize;
+                for idx in start..end {
+                    let c = self.col_indices[idx] as usize;
+                    let a_val = self.values[idx] as f64;
+                    let x_row = &x[c * k..(c + 1) * k];
+                    let o_row = &mut out[r * k..(r + 1) * k];
+                    for j in 0..k {
+                        o_row[j] += a_val * x_row[j];
+                    }
+                }
+            }
+            return Tensor::from_f64(ctx, &[self.rows as i64, k as i64], &out);
         }
         let x = rhs.to_f32_vec(ctx)?;
         let mut out = vec![0.0f32; self.rows * k];
@@ -311,69 +635,13 @@ impl CsrMatrix {
         Tensor::from_f32(ctx, &[self.rows as i64, k as i64], &out)
     }
 
-    fn spmm_cuda_f32(&self, ctx: &ComputeContext, rhs: &Tensor, k: usize) -> TensorResult<Tensor> {
-        let crow_t = DenseTensor::from_raw_bytes(
-            ctx,
-            &[self.crow_indices.len() as i64],
-            StorageFormat::Dense(ScalarDType::I32),
-            &to_i32_bytes(&self.crow_indices),
-        )?;
-        let nnz_safe = self.col_indices.len().max(1);
-        let col_src = if self.col_indices.is_empty() {
-            vec![0i32]
-        } else {
-            self.col_indices.clone()
-        };
-        let val_src = if self.values.is_empty() {
-            vec![0.0f32]
-        } else {
-            self.values.clone()
-        };
-        let col_t = DenseTensor::from_raw_bytes(
-            ctx,
-            &[nnz_safe as i64],
-            StorageFormat::Dense(ScalarDType::I32),
-            &to_i32_bytes(&col_src),
-        )?;
-        let val_t = DenseTensor::from_f32_slice(ctx, &[nnz_safe as i64], &val_src)?;
-        let out_t = DenseTensor::allocate(ctx, &[self.rows as i64, k as i64], ScalarDType::F32)?;
-
-        let kernel = get_or_compile_cuda_kernel(ctx, "synop_csr_spmm_f32", CUDA_CSR_SPMM_SRC)?;
-        let grid = LaunchGrid {
-            grid: [
-                ((self.rows as u32) + 15) / 16,
-                ((k as u32) + 15) / 16,
-                1,
-            ],
-            block: [16, 16, 1],
-            cluster_dims: [0, 0, 0],
-            shared_mem_bytes: 0,
-            flags: 0,
-        };
-        let bufs: [&dyn DeviceBuffer; 5] = [
-            crow_t.buffer(),
-            col_t.buffer(),
-            val_t.buffer(),
-            rhs.as_dense().buffer(),
-            out_t.buffer(),
-        ];
-        let scalars = [self.rows as u64, k as u64];
-        let args = KernelArgs::new(grid, &bufs, &scalars);
-        let exec = ExecutionContext::default();
-        ctx.device()
-            .launch(ctx.stream().as_ref(), kernel.as_ref(), &args, &exec)
-            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
-        ctx.synchronize()?;
-        Ok(Tensor::from_dense(out_t))
-    }
-
     pub fn spmv(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
         let x2 = x.reshape(&[self.cols as i64, 1])?;
         let y2 = self.spmm(ctx, &x2)?;
         y2.reshape(&[self.rows as i64])
     }
 
-    /// Sampled Dense-Dense Matrix Multiplication (`SDDMM`) running on native CUDA NVRTC kernel on GPU!
+    /// Sampled Dense-Dense Matrix Multiplication (`SDDMM`) routed via [`SparseSpatialBackendRegistry`].
     pub fn sddmm(&self, ctx: &ComputeContext, lhs: &Tensor, rhs: &Tensor) -> TensorResult<Self> {
         let sl = lhs.shape();
         let sr = rhs.shape();
@@ -381,56 +649,12 @@ impl CsrMatrix {
         {
             return Err(TensorError::ShapeMismatch("SDDMM shape mismatch".into()));
         }
-        let d = sl[1];
-        if ctx.cuda_device().is_some()
-            && lhs.dtype() == ScalarDType::F32
-            && rhs.dtype() == ScalarDType::F32
-            && !self.col_indices.is_empty()
-        {
-            let crow_t = DenseTensor::from_raw_bytes(
-                ctx,
-                &[self.crow_indices.len() as i64],
-                StorageFormat::Dense(ScalarDType::I32),
-                &to_i32_bytes(&self.crow_indices),
-            )?;
-            let col_t = DenseTensor::from_raw_bytes(
-                ctx,
-                &[self.col_indices.len() as i64],
-                StorageFormat::Dense(ScalarDType::I32),
-                &to_i32_bytes(&self.col_indices),
-            )?;
-            let out_t = DenseTensor::allocate(ctx, &[self.col_indices.len() as i64], ScalarDType::F32)?;
-            let kernel = get_or_compile_cuda_kernel(ctx, "synop_csr_sddmm_f32", CUDA_CSR_SDDMM_SRC)?;
-            let grid = LaunchGrid {
-                grid: [((self.rows as u32) + 63) / 64, 1, 1],
-                block: [64, 1, 1],
-                cluster_dims: [0, 0, 0],
-                shared_mem_bytes: 0,
-                flags: 0,
-            };
-            let bufs: [&dyn DeviceBuffer; 5] = [
-                crow_t.buffer(),
-                col_t.buffer(),
-                lhs.as_dense().buffer(),
-                rhs.as_dense().buffer(),
-                out_t.buffer(),
-            ];
-            let scalars = [self.rows as u64, d as u64];
-            let args = KernelArgs::new(grid, &bufs, &scalars);
-            ctx.device()
-                .launch(ctx.stream().as_ref(), kernel.as_ref(), &args, &ExecutionContext::default())
-                .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
-            ctx.synchronize()?;
-            let out_vals = out_t.to_f32_vec(ctx)?;
-            return Ok(Self {
-                rows: self.rows,
-                cols: self.cols,
-                crow_indices: self.crow_indices.clone(),
-                col_indices: self.col_indices.clone(),
-                values: out_vals,
-                device: ctx.device().handle(),
-            });
+        if let Some(backend) = SparseSpatialBackendRegistry::global().get(ctx.device_kind()) {
+            if let Some(res) = backend.csr_sddmm(ctx, self, lhs, rhs)? {
+                return Ok(res);
+            }
         }
+        let d = sl[1];
         let lv = lhs.to_f32_vec(ctx)?;
         let rv = rhs.to_f32_vec(ctx)?;
         let mut out_vals = Vec::with_capacity(self.values.len());
@@ -445,14 +669,14 @@ impl CsrMatrix {
                 out_vals.push(dot);
             }
         }
-        Ok(Self {
-            rows: self.rows,
-            cols: self.cols,
-            crow_indices: self.crow_indices.clone(),
-            col_indices: self.col_indices.clone(),
-            values: out_vals,
-            device: self.device,
-        })
+        Ok(Self::from_parts(
+            self.rows,
+            self.cols,
+            self.crow_indices.clone(),
+            self.col_indices.clone(),
+            out_vals,
+            self.device,
+        ))
     }
 }
 
@@ -481,7 +705,7 @@ impl LinearOperator for CsrMatrix {
 }
 
 // ============================================================================
-// Exact FP32 Spatial Neighbor Graphs with Native CUDA Pairwise L2^2 Kernel (GATE-07)
+// Exact FP32 Spatial Neighbor Graphs via SparseSpatialBackendRegistry (GATE-07)
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -490,41 +714,18 @@ pub struct KnnResult {
     pub dists_sq: Vec<Vec<f32>>,
 }
 
-/// Computes `[Q, N]` pairwise squared Euclidean distances (natively on CUDA GPU when `ctx` is CUDA!).
 fn pairwise_l2_sq_matrix(
     ctx: &ComputeContext,
     queries: &Tensor,
     points: &Tensor,
 ) -> TensorResult<Vec<f32>> {
+    if let Some(backend) = SparseSpatialBackendRegistry::global().get(ctx.device_kind()) {
+        if let Some(res) = backend.pairwise_l2_sq(ctx, queries, points)? {
+            return Ok(res);
+        }
+    }
     let (q, d) = (queries.shape()[0], queries.shape()[1]);
     let n = points.shape()[0];
-    if ctx.cuda_device().is_some()
-        && queries.dtype() == ScalarDType::F32
-        && points.dtype() == ScalarDType::F32
-    {
-        let out_t = DenseTensor::allocate(ctx, &[q as i64, n as i64], ScalarDType::F32)?;
-        let kernel =
-            get_or_compile_cuda_kernel(ctx, "synop_pairwise_l2_sq_f32", CUDA_PAIRWISE_L2_SQ_SRC)?;
-        let grid = LaunchGrid {
-            grid: [((q as u32) + 15) / 16, ((n as u32) + 15) / 16, 1],
-            block: [16, 16, 1],
-            cluster_dims: [0, 0, 0],
-            shared_mem_bytes: 0,
-            flags: 0,
-        };
-        let bufs: [&dyn DeviceBuffer; 3] = [
-            queries.as_dense().buffer(),
-            points.as_dense().buffer(),
-            out_t.buffer(),
-        ];
-        let scalars = [q as u64, n as u64, d as u64];
-        let args = KernelArgs::new(grid, &bufs, &scalars);
-        ctx.device()
-            .launch(ctx.stream().as_ref(), kernel.as_ref(), &args, &ExecutionContext::default())
-            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
-        ctx.synchronize()?;
-        return Ok(out_t.to_f32_vec(ctx)?);
-    }
     let pv = points.to_f32_vec(ctx)?;
     let qv = queries.to_f32_vec(ctx)?;
     let mut dists = vec![0.0f32; q * n];

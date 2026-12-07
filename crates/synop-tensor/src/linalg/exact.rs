@@ -4,10 +4,10 @@
 //! (Matrix-Free `CG`, `GMRES(m)`, `BiCGSTAB`, `MINRES`).
 
 use synop_compute::{matmul_ex, ComputeContext};
-use synop_dtype::ScalarDType;
+use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::DeviceHandle;
 
-use crate::linalg::cusolver_sys::CudaSolverHandle;
+use crate::linalg::backend::{LinalgBackend, LinalgBackendRegistry};
 use crate::meta::{Tensor, TensorError, TensorResult};
 
 // ============================================================================
@@ -32,40 +32,42 @@ pub trait LinearOperator: Send + Sync {
     /// Computes `y = A^T @ x` where `x` has shape `[m]` or `[m, 1]`.
     fn rmatvec(&self, ctx: &ComputeContext, y: &Tensor) -> TensorResult<Tensor>;
 
-    /// Computes `Y = A @ X` where `X` has shape `[n, k]`.
+    /// Computes `Y = A @ X` where `X` has shape `[n, k]` (preserves `F64` / `F32` precision!).
     fn matmat(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
         let (m, _n) = self.shape();
         let k = x.shape()[1];
-        let xv = x.to_f32_vec(ctx)?;
         let n = x.shape()[0];
-        let mut out = vec![0.0f32; m * k];
+        let dt = self.dtype();
+        let xv = x.to_f64_vec(ctx)?;
+        let mut out = vec![0.0f64; m * k];
         for col in 0..k {
-            let col_vec: Vec<f32> = (0..n).map(|r| xv[r * k + col]).collect();
-            let col_t = Tensor::from_f32(ctx, &[n as i64], &col_vec)?;
-            let y_col = self.matvec(ctx, &col_t)?.to_f32_vec(ctx)?;
+            let col_vec: Vec<f64> = (0..n).map(|r| xv[r * k + col]).collect();
+            let col_t = from_f64_back(ctx, &[n as i64], &col_vec, dt)?;
+            let y_col = self.matvec(ctx, &col_t)?.to_f64_vec(ctx)?;
             for r in 0..m {
                 out[r * k + col] = y_col[r];
             }
         }
-        Tensor::from_f32(ctx, &[m as i64, k as i64], &out)
+        from_f64_back(ctx, &[m as i64, k as i64], &out, dt)
     }
 
-    /// Computes `Y = A^T @ X` where `X` has shape `[m, k]`.
+    /// Computes `Y = A^T @ X` where `X` has shape `[m, k]` (preserves `F64` / `F32` precision!).
     fn rmatmat(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
         let (_m, n) = self.shape();
         let k = x.shape()[1];
-        let xv = x.to_f32_vec(ctx)?;
         let m = x.shape()[0];
-        let mut out = vec![0.0f32; n * k];
+        let dt = self.dtype();
+        let xv = x.to_f64_vec(ctx)?;
+        let mut out = vec![0.0f64; n * k];
         for col in 0..k {
-            let col_vec: Vec<f32> = (0..m).map(|r| xv[r * k + col]).collect();
-            let col_t = Tensor::from_f32(ctx, &[m as i64], &col_vec)?;
-            let y_col = self.rmatvec(ctx, &col_t)?.to_f32_vec(ctx)?;
+            let col_vec: Vec<f64> = (0..m).map(|r| xv[r * k + col]).collect();
+            let col_t = from_f64_back(ctx, &[m as i64], &col_vec, dt)?;
+            let y_col = self.rmatvec(ctx, &col_t)?.to_f64_vec(ctx)?;
             for r in 0..n {
                 out[r * k + col] = y_col[r];
             }
         }
-        Tensor::from_f32(ctx, &[n as i64, k as i64], &out)
+        from_f64_back(ctx, &[n as i64, k as i64], &out, dt)
     }
 }
 
@@ -113,37 +115,48 @@ impl LinearOperator for DenseLinearOperator {
     fn matvec(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
         let n = self.matrix.shape()[1];
         let x2 = x.reshape(&[n as i64, 1])?;
-        let y2 = matmul_ex(ctx, self.matrix.as_dense(), x2.as_dense(), false, false)?;
+        let y2 = self.matrix.matmul(ctx, &x2)?;
         let m = self.matrix.shape()[0];
-        Ok(Tensor::from_dense(y2.reshape(&[m as i64])?))
+        y2.reshape(&[m as i64])
     }
 
     fn rmatvec(&self, ctx: &ComputeContext, y: &Tensor) -> TensorResult<Tensor> {
         let m = self.matrix.shape()[0];
         let y2 = y.reshape(&[m as i64, 1])?;
-        let x2 = matmul_ex(ctx, self.matrix.as_dense(), y2.as_dense(), true, false)?;
+        let x2 = if self.matrix.storage_format() == StorageFormat::Dense(ScalarDType::F32)
+            && y2.storage_format() == StorageFormat::Dense(ScalarDType::F32)
+        {
+            Tensor::from_dense(matmul_ex(
+                ctx,
+                self.matrix.as_dense(),
+                y2.as_dense(),
+                true,
+                false,
+            )?)
+        } else {
+            self.matrix.transpose(ctx, 0, 1)?.matmul(ctx, &y2)?
+        };
         let n = self.matrix.shape()[1];
-        Ok(Tensor::from_dense(x2.reshape(&[n as i64])?))
+        x2.reshape(&[n as i64])
     }
 
     fn matmat(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
-        Ok(Tensor::from_dense(matmul_ex(
-            ctx,
-            self.matrix.as_dense(),
-            x.as_dense(),
-            false,
-            false,
-        )?))
+        self.matrix.matmul(ctx, x)
     }
 
     fn rmatmat(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
-        Ok(Tensor::from_dense(matmul_ex(
-            ctx,
-            self.matrix.as_dense(),
-            x.as_dense(),
-            true,
-            false,
-        )?))
+        if self.matrix.storage_format() == StorageFormat::Dense(ScalarDType::F32)
+            && x.storage_format() == StorageFormat::Dense(ScalarDType::F32)
+        {
+            return Ok(Tensor::from_dense(matmul_ex(
+                ctx,
+                self.matrix.as_dense(),
+                x.as_dense(),
+                true,
+                false,
+            )?));
+        }
+        self.matrix.transpose(ctx, 0, 1)?.matmul(ctx, x)
     }
 }
 
@@ -215,10 +228,11 @@ impl ExactDecompositionEngine {
             return Err(TensorError::ShapeMismatch("cholesky requires square 2D matrix".into()));
         }
         let n = shp[0];
-        if self.prefer_cusolver_on_cuda && ctx.cuda_device().is_some() && a.dtype() == ScalarDType::F32 {
-            if let Some(handle) = CudaSolverHandle::new(ctx) {
-                let l = handle.cholesky_f32_gpu(ctx, a)?;
-                return if upper { l.transpose(ctx, 0, 1) } else { Ok(l) };
+        if self.prefer_cusolver_on_cuda {
+            if let Some(backend) = LinalgBackendRegistry::global().get(ctx.device_kind()) {
+                if let Some(l) = backend.cholesky(ctx, a)? {
+                    return if upper { l.transpose(ctx, 0, 1) } else { Ok(l) };
+                }
             }
         }
         let av = a.to_f64_vec(ctx)?;
@@ -313,15 +327,11 @@ impl ExactDecompositionEngine {
             return Err(TensorError::ShapeMismatch("qr requires 2D matrix".into()));
         }
         let (m, n) = (shp[0], shp[1]);
-        if self.prefer_cusolver_on_cuda
-            && !full_matrices
-            && m >= n
-            && ctx.cuda_device().is_some()
-            && a.dtype() == ScalarDType::F32
-        {
-            if let Some(handle) = CudaSolverHandle::new(ctx) {
-                let (q, r) = handle.qr_reduced_f32_gpu(ctx, a)?;
-                return Ok(QrResult { q, r });
+        if self.prefer_cusolver_on_cuda {
+            if let Some(backend) = LinalgBackendRegistry::global().get(ctx.device_kind()) {
+                if let Some((q, r)) = backend.qr(ctx, a, full_matrices)? {
+                    return Ok(QrResult { q, r });
+                }
             }
         }
         let k_min = m.min(n);
@@ -407,13 +417,14 @@ impl ExactDecompositionEngine {
             return Err(TensorError::ShapeMismatch("eigh requires square symmetric 2D matrix".into()));
         }
         let n = shp[0];
-        if self.prefer_cusolver_on_cuda && ctx.cuda_device().is_some() && a.dtype() == ScalarDType::F32 {
-            if let Some(handle) = CudaSolverHandle::new(ctx) {
-                let (w, v) = handle.eigh_f32_gpu(ctx, a)?;
-                return Ok(EighResult {
-                    eigenvalues: w,
-                    eigenvectors: v,
-                });
+        if self.prefer_cusolver_on_cuda {
+            if let Some(backend) = LinalgBackendRegistry::global().get(ctx.device_kind()) {
+                if let Some((w, v)) = backend.eigh(ctx, a)? {
+                    return Ok(EighResult {
+                        eigenvalues: w,
+                        eigenvectors: v,
+                    });
+                }
             }
         }
         // Symmetrize & run cyclic Jacobi eigenvalue solver in FP64 (quadratically convergent!)
@@ -509,10 +520,11 @@ impl ExactDecompositionEngine {
                 vt: res.u.transpose(ctx, 0, 1)?,
             });
         }
-        if self.prefer_cusolver_on_cuda && ctx.cuda_device().is_some() && a.dtype() == ScalarDType::F32 {
-            if let Some(handle) = CudaSolverHandle::new(ctx) {
-                let (u, s, vt) = handle.svd_f32_gpu(ctx, a, full_matrices)?;
-                return Ok(SvdResult { u, s, vt });
+        if self.prefer_cusolver_on_cuda {
+            if let Some(backend) = LinalgBackendRegistry::global().get(ctx.device_kind()) {
+                if let Some((u, s, vt)) = backend.svd(ctx, a, full_matrices)? {
+                    return Ok(SvdResult { u, s, vt });
+                }
             }
         }
         // Now m >= n: One-sided Jacobi on columns of B = A (accumulating V)
@@ -697,9 +709,11 @@ impl ExactDecompositionEngine {
     /// General linear solver `A X = B` via GPU `cusolverDnSgetrf + cusolverDnSgetrs` on CUDA F32
     /// or FP64 partial-pivoting LU on CPU / F64.
     pub fn solve(&self, ctx: &ComputeContext, a: &Tensor, b: &Tensor) -> TensorResult<Tensor> {
-        if self.prefer_cusolver_on_cuda && ctx.cuda_device().is_some() && a.dtype() == ScalarDType::F32 && b.dtype() == ScalarDType::F32 {
-            if let Some(handle) = CudaSolverHandle::new(ctx) {
-                return handle.solve_f32_gpu(ctx, a, b);
+        if self.prefer_cusolver_on_cuda {
+            if let Some(backend) = LinalgBackendRegistry::global().get(ctx.device_kind()) {
+                if let Some(sol) = backend.solve(ctx, a, b)? {
+                    return Ok(sol);
+                }
             }
         }
         let lu = self.lu(ctx, a)?;
@@ -888,24 +902,34 @@ impl KrylovIterativeSolver {
         Self::dot(a, a).sqrt()
     }
 
-    fn can_use_gpu_f32(
+    fn resolve_device_krylov_backend(
         ctx: &ComputeContext,
         op: &dyn LinearOperator,
         rhs: &Tensor,
         x0: Option<&Tensor>,
-    ) -> bool {
-        ctx.cuda_device().is_some()
-            && op.dtype() == ScalarDType::F32
-            && op.device() == ctx.device().handle()
-            && rhs.dtype() == ScalarDType::F32
-            && rhs.device() == ctx.device().handle()
-            && x0.map_or(true, |t| {
-                t.dtype() == ScalarDType::F32 && t.device() == ctx.device().handle()
-            })
+    ) -> Option<std::sync::Arc<dyn LinalgBackend>> {
+        let fmt = StorageFormat::Dense(op.dtype());
+        if op.device() != ctx.device().handle()
+            || rhs.storage_format() != fmt
+            || rhs.device() != ctx.device().handle()
+        {
+            return None;
+        }
+        if let Some(t) = x0 {
+            if t.storage_format() != fmt || t.device() != ctx.device().handle() {
+                return None;
+            }
+        }
+        let backend = LinalgBackendRegistry::global().get(ctx.device_kind())?;
+        if backend.supports_device_krylov(fmt) {
+            Some(backend)
+        } else {
+            None
+        }
     }
 
     /// Conjugate Gradient (`solve_cg`) for Symmetric Positive-Definite `LinearOperator`.
-    /// Uses 100% GPU-resident NVRTC vector kernels on CUDA F32 (zero full-vector GPU <-> Host roundtrips!).
+    /// Automatically dispatches to device-resident Krylov kernels via [`LinalgBackendRegistry`]!
     pub fn solve_cg(
         &self,
         ctx: &ComputeContext,
@@ -913,8 +937,8 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
-        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
-            return self.solve_cg_gpu(ctx, op, rhs, x0);
+        if let Some(backend) = Self::resolve_device_krylov_backend(ctx, op, rhs, x0) {
+            return self.solve_cg_device(backend.as_ref(), ctx, op, rhs, x0);
         }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
@@ -977,8 +1001,8 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
-        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
-            return self.solve_gmres_gpu(ctx, op, rhs, x0);
+        if let Some(backend) = Self::resolve_device_krylov_backend(ctx, op, rhs, x0) {
+            return self.solve_gmres_device(backend.as_ref(), ctx, op, rhs, x0);
         }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
@@ -1101,8 +1125,8 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
-        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
-            return self.solve_bicgstab_gpu(ctx, op, rhs, x0);
+        if let Some(backend) = Self::resolve_device_krylov_backend(ctx, op, rhs, x0) {
+            return self.solve_bicgstab_device(backend.as_ref(), ctx, op, rhs, x0);
         }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
@@ -1194,11 +1218,10 @@ impl KrylovIterativeSolver {
         let Some(m_inv) = precond else {
             return self.solve_cg(ctx, op, rhs, x0);
         };
-        if Self::can_use_gpu_f32(ctx, op, rhs, x0)
-            && m_inv.dtype() == ScalarDType::F32
-            && m_inv.device() == ctx.device().handle()
-        {
-            return self.solve_pcg_gpu(ctx, op, rhs, x0, m_inv);
+        if m_inv.dtype() == op.dtype() && m_inv.device() == ctx.device().handle() {
+            if let Some(backend) = Self::resolve_device_krylov_backend(ctx, op, rhs, x0) {
+                return self.solve_pcg_device(backend.as_ref(), ctx, op, rhs, x0, m_inv);
+            }
         }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
@@ -1265,8 +1288,8 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
-        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
-            return self.solve_minres_gpu(ctx, op, rhs, x0);
+        if let Some(backend) = Self::resolve_device_krylov_backend(ctx, op, rhs, x0) {
+            return self.solve_minres_device(backend.as_ref(), ctx, op, rhs, x0);
         }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
