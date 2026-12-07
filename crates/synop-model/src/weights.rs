@@ -278,9 +278,11 @@ pub trait WeightSource: Send + Sync {
 const _: Option<&dyn WeightSource> = None;
 
 /// Concrete `Safetensors` v1 weight source backed by `synop-io` (zero external crates).
+/// Preserves optional split quantization scales (`quant_scales` + `quant_tensor_scale`) via Layer 1
+/// `DenseTensor::from_raw_bytes_with_scales`.
 pub struct SafetensorsWeightSource {
     manifest: ShardedWeightManifest,
-    tensors_by_id: BTreeMap<ParamPathId, (Vec<i64>, StorageFormat, Vec<u8>)>,
+    tensors_by_id: BTreeMap<ParamPathId, (Vec<i64>, StorageFormat, Vec<u8>, Vec<f32>, Option<f32>)>,
 }
 
 impl SafetensorsWeightSource {
@@ -315,6 +317,8 @@ impl SafetensorsWeightSource {
         for (name, tensor) in loaded {
             if let Some(pid) = registry.path_registry().id_of(&name) {
                 let bytes = tensor.to_raw_bytes(cpu_ctx)?;
+                let scales = tensor.quant_scales_to_vec(cpu_ctx)?;
+                let tensor_scale = tensor.quant_tensor_scale();
                 let blen = bytes.len() as u64;
                 let entry = WeightShardEntry::new(
                     pid,
@@ -327,7 +331,16 @@ impl SafetensorsWeightSource {
                 );
                 cur_off = cur_off.saturating_add(blen);
                 entries.push(entry);
-                tensors_by_id.insert(pid, (tensor_shape_i64(&tensor), tensor.storage_format(), bytes));
+                tensors_by_id.insert(
+                    pid,
+                    (
+                        tensor_shape_i64(&tensor),
+                        tensor.storage_format(),
+                        bytes,
+                        scales,
+                        tensor_scale,
+                    ),
+                );
             }
         }
         let manifest = ShardedWeightManifest::new(
@@ -359,11 +372,100 @@ impl WeightSource for SafetensorsWeightSource {
         entry: &WeightShardEntry,
         shape: &[i64],
     ) -> ModelResult<DenseTensor> {
-        let (_, fmt, raw) = self
+        let (_, fmt, raw, scales, tensor_scale) = self
             .tensors_by_id
             .get(&entry.path_id)
             .ok_or(ModelError::UnknownParamPathId(entry.path_id))?;
-        Ok(DenseTensor::from_raw_bytes(ctx, shape, *fmt, raw)?)
+        Ok(DenseTensor::from_raw_bytes_with_scales(
+            ctx,
+            shape,
+            *fmt,
+            raw,
+            scales,
+            *tensor_scale,
+        )?)
+    }
+}
+
+/// Format-universal [`WeightSource`] supporting ANY Layer 0 [`StorageFormat`] (Dense, 26× `BlockQuantized`
+/// including split-scale NF4/NVFP4/MXFP4/HQQ/AWQ/GPTQ, and OOT `CustomQuant`) via Layer 1
+/// `DenseTensor::from_raw_bytes_with_scales`!
+pub struct QuantizedMemoryWeightSource {
+    manifest: ShardedWeightManifest,
+    tensors_by_id: BTreeMap<ParamPathId, (StorageFormat, Vec<u8>, Vec<f32>, Option<f32>)>,
+}
+
+impl QuantizedMemoryWeightSource {
+    pub fn from_named_tensors(
+        registry: &NetRegistry,
+        shard_rel_path: &str,
+        src_ctx: &ComputeContext,
+        named: &[(&str, &DenseTensor)],
+    ) -> ModelResult<Self> {
+        let mut entries = Vec::with_capacity(named.len());
+        let mut tensors_by_id = BTreeMap::new();
+        let mut cur_off = 0u64;
+        let mut hasher = Blake2b256::new();
+        for &(name, tensor) in named {
+            let pid = registry.path_registry().require_id(name)?;
+            let raw = tensor.to_raw_bytes(src_ctx)?;
+            let scales = tensor.quant_scales_to_vec(src_ctx)?;
+            let tensor_scale = tensor.quant_tensor_scale();
+            hasher.update(&raw);
+            let blen = raw.len() as u64;
+            entries.push(WeightShardEntry::new(
+                pid,
+                0,
+                cur_off,
+                blen,
+                tensor.numel() as u64,
+                tensor.storage_format(),
+                tensor.rank() as u8,
+            ));
+            cur_off = cur_off.saturating_add(blen);
+            tensors_by_id.insert(pid, (tensor.storage_format(), raw, scales, tensor_scale));
+        }
+        let manifest = ShardedWeightManifest::new(
+            "quantized_memory_v1",
+            &[shard_rel_path],
+            vec![cur_off.max(1)],
+            vec![hasher.finalize()],
+            entries,
+        )?;
+        Ok(Self {
+            manifest,
+            tensors_by_id,
+        })
+    }
+}
+
+impl WeightSource for QuantizedMemoryWeightSource {
+    fn source_kind(&self) -> &'static str {
+        "quantized_memory_v1"
+    }
+
+    fn manifest(&self) -> &ShardedWeightManifest {
+        &self.manifest
+    }
+
+    fn hydrate_tensor(
+        &self,
+        ctx: &ComputeContext,
+        entry: &WeightShardEntry,
+        shape: &[i64],
+    ) -> ModelResult<DenseTensor> {
+        let (fmt, raw, scales, tensor_scale) = self
+            .tensors_by_id
+            .get(&entry.path_id)
+            .ok_or(ModelError::UnknownParamPathId(entry.path_id))?;
+        Ok(DenseTensor::from_raw_bytes_with_scales(
+            ctx,
+            shape,
+            *fmt,
+            raw,
+            scales,
+            *tensor_scale,
+        )?)
     }
 }
 

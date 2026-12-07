@@ -11,7 +11,7 @@ use synop_compute::{
     grouped_dropout, interpolate_2d, pad_2d, permute_nd,
 };
 
-use crate::module::{ExecMode, ForwardCtx, Module, UnaryModule};
+use crate::module::{ExecMode, ForwardCtx, Module, ParamOverlay, UnaryModule};
 use crate::vision_norm::{BatchNorm2d, GroupNorm, RunningNormStats};
 
 // ============================================================================
@@ -179,6 +179,15 @@ impl UnaryModule for InstanceNorm2d {
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         self.inner.forward_infer(ctx, x)
     }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        self.inner.forward_infer_with_overlay(ctx, x, prefix, overlay)
+    }
 }
 
 /// Pure-functional `BatchNorm1d` supporting both `[N, C]` and `[N, C, L]` inputs via exact 4D view.
@@ -226,6 +235,23 @@ impl UnaryModule for BatchNorm1d {
         };
         let x4 = x.reshape(&d4)?;
         let y4 = self.inner.forward_infer(ctx, &x4)?;
+        y4.reshape(&orig)
+    }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let orig: Vec<i64> = (0..x.rank()).map(|i| x.dims()[i] as i64).collect();
+        let d4 = match orig.len() {
+            2 => vec![orig[0], orig[1], 1, 1],
+            3 => vec![orig[0], orig[1], orig[2], 1],
+            _ => return Err(ComputeError::InvalidArgument("BatchNorm1d expects 2D [N,C] or 3D [N,C,L]")),
+        };
+        let x4 = x.reshape(&d4)?;
+        let y4 = self.inner.forward_infer_with_overlay(ctx, &x4, prefix, overlay)?;
         y4.reshape(&orig)
     }
 }

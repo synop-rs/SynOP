@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
-use synop_dtype::{QuantScheme, ScalarDType, StorageFormat};
+use synop_dtype::{AccumulationPolicyTable, CustomQuantId, QuantScheme, ScalarDType, StorageFormat};
 use synop_inspect::QuantRecommendationReport;
 
 use crate::topology::{
@@ -125,6 +125,36 @@ impl PrecisionScope {
         flags: 0,
         _pad: [0u8; 10],
     };
+
+    /// Derives a [`PrecisionScope`] directly from Layer 0's SSOT [`AccumulationPolicyTable`]
+    /// (zero drift across `F64`, `F32`, `BF16`, `F16`, `FP8`, and `F128`!).
+    pub const fn from_layer0_policy(forward_dtype: ScalarDType) -> Self {
+        let gemm_accum = AccumulationPolicyTable::default_gemm_accum(forward_dtype);
+        let red_accum = AccumulationPolicyTable::default_reduce_accum(forward_dtype);
+        let is_fp8 = forward_dtype.is_float8();
+        let residual = if is_fp8 {
+            ScalarDType::BF16
+        } else {
+            forward_dtype
+        };
+        let bwd = if matches!(forward_dtype, ScalarDType::F8E4M3FN) {
+            ScalarDType::F8E5M2
+        } else {
+            forward_dtype
+        };
+        Self {
+            forward_dtype,
+            backward_dtype: bwd,
+            accum_dtype: gemm_accum,
+            norm_accum_dtype: red_accum,
+            softmax_accum_dtype: red_accum,
+            residual_dtype: residual,
+            allow_tf32: matches!(forward_dtype, ScalarDType::BF16 | ScalarDType::F16 | ScalarDType::F8E4M3FN),
+            allow_fp8_gemm: is_fp8,
+            flags: 0,
+            _pad: [0u8; 10],
+        }
+    }
 }
 
 /// Class 158 `KvCachePrecisionSpec`: `#[repr(C)]`, **EXACT 12B**, `align(2)`, 0-pad.
@@ -275,6 +305,37 @@ impl PathPrecisionEntry {
         } else {
             None
         }
+    }
+
+    /// Constructs a 4-domain [`PathPrecisionEntry`] targeting an open Layer 0 [`CustomQuantId`]
+    /// (registered in `synop_dtype::CustomQuantRegistry`), honoring R6 grad-disconnect & GATE-07 pins.
+    pub fn custom_quant(
+        custom_id: CustomQuantId,
+        role: NetRole,
+        group_size: u32,
+        activation_scope: PrecisionScope,
+        qat_ste: Option<QatStePolicy>,
+        adapter_dtype: Option<ScalarDType>,
+        kv_cache_spec: Option<KvCachePrecisionSpec>,
+    ) -> ModelResult<Self> {
+        if let Some(kv) = kv_cache_spec {
+            kv.validate()?;
+        }
+        Ok(Self {
+            weight_format: StorageFormat::CustomQuant(custom_id),
+            activation_scope,
+            kv_cache_spec: kv_cache_spec.unwrap_or(KvCachePrecisionSpec::BF16_DENSE),
+            qat_ste: qat_ste.unwrap_or(QatStePolicy::NONE),
+            quant_group_size: group_size,
+            role,
+            adapter_dtype,
+            has_kv_cache_spec: kv_cache_spec.is_some(),
+            has_qat_ste: qat_ste.is_some(),
+            fp32_coord_pinned: false,
+            weight_scaling: Some(ScalingType::PerChannel),
+            activation_scaling: None,
+            flags: 0,
+        })
     }
 
     pub const fn qat_ste_opt(&self) -> Option<QatStePolicy> {

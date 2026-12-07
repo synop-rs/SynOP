@@ -244,6 +244,29 @@ impl UnaryModule for BatchNorm2d {
         )?;
         Ok(y)
     }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = overlay.resolve(ctx, &join_param_path(prefix, "bias"), &self.bias)?;
+        let (y, _, _, _, _) = batchnorm2d(
+            ctx,
+            x,
+            &w,
+            &b,
+            &self.stats.running_mean,
+            &self.stats.running_var,
+            false,
+            self.momentum,
+            self.eps,
+        )?;
+        Ok(y)
+    }
 }
 
 /// 2D Convolution (`[N, C_in, H, W] -> [N, C_out, H_out, W_out]`, Kaiming init).
@@ -492,6 +515,30 @@ impl UnaryModule for Conv1d {
             x,
             &self.weight,
             self.bias.as_ref(),
+            self.stride,
+            self.padding,
+            self.dilation,
+            self.groups,
+        )
+    }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = match &self.bias {
+            Some(bv) => Some(overlay.resolve(ctx, &join_param_path(prefix, "bias"), bv)?),
+            None => None,
+        };
+        conv1d(
+            ctx,
+            x,
+            &w,
+            b.as_ref(),
             self.stride,
             self.padding,
             self.dilation,

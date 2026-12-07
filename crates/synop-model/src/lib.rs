@@ -48,6 +48,6 @@ pub use topology::{
 };
 pub use weights::{
     AliasGroupVerifier, BoundWeightView, GgufWeightSource, ParamOverlayResolver,
-    SafetensorsWeightSource, ShardedWeightManifest, WeightBank, WeightBufferBinder,
-    WeightBufferView, WeightShardEntry, WeightSource,
+    QuantizedMemoryWeightSource, SafetensorsWeightSource, ShardedWeightManifest, WeightBank,
+    WeightBufferBinder, WeightBufferView, WeightShardEntry, WeightSource,
 };

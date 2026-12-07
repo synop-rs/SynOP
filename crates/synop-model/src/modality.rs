@@ -13,6 +13,7 @@ use crate::state::{ModelStateContainer, StateSlotKey};
 use crate::topology::{
     tensor_shape_i64, ModelError, ModelInstance, ModelResult, NetRegistry, NetRole,
 };
+use crate::weights::ParamOverlayResolver;
 
 // ============================================================================
 // 1B ModalityKind, HERO 32B BLAKE2b ModalityHash, 48B ModalitySpanHeader
@@ -457,6 +458,22 @@ impl EncoderProjectorBridge {
         token_offset: u32,
         state: Option<&ModelStateContainer>,
     ) -> ModelResult<(DenseTensor, ModalitySpanHeader)> {
+        self.execute_with_overlay(ctx, instance, payload, mm_hash, token_offset, state, None)
+    }
+
+    /// Executes encoder -> optional projector with live [`ParamOverlayResolver`] (`WeightBank` / `AdapterBank`),
+    /// routing through Layer 3's open `synop_nn::ParamOverlay` SPI with zero base-weight mutation!
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        instance: &ModelInstance,
+        payload: &ModalityPayload,
+        mm_hash: ModalityHash,
+        token_offset: u32,
+        state: Option<&ModelStateContainer>,
+        overlay: Option<&dyn ParamOverlayResolver>,
+    ) -> ModelResult<(DenseTensor, ModalitySpanHeader)> {
         payload.validate()?;
         if let Some(req_slot) = self.requires_state_slot {
             let st = state.ok_or(ModelError::StateSlotMismatch(
@@ -464,9 +481,14 @@ impl EncoderProjectorBridge {
             ))?;
             let _ = st.require(req_slot)?;
         }
-        let encoded = instance.forward_role_unary(ctx, self.encoder_role, &payload.primary)?;
+        let encoded = instance.forward_role_unary_with_overlay(
+            ctx,
+            self.encoder_role,
+            &payload.primary,
+            overlay,
+        )?;
         let projected = if let Some(pr) = self.projector_role {
-            instance.forward_role_unary(ctx, pr, &encoded)?
+            instance.forward_role_unary_with_overlay(ctx, pr, &encoded, overlay)?
         } else {
             encoded
         };
@@ -548,6 +570,17 @@ impl ModalityRouter {
         items: &[(ModalityPayload, ModalityHash)],
         state: Option<&ModelStateContainer>,
     ) -> ModelResult<EncodedModalityBatch> {
+        self.encode_and_project_with_overlay(ctx, items, state, None)
+    }
+
+    /// Multimodal encode + project + splice with live [`ParamOverlayResolver`] (`WeightBank` / `AdapterBank` LoRA/QLoRA).
+    pub fn encode_and_project_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        items: &[(ModalityPayload, ModalityHash)],
+        state: Option<&ModelStateContainer>,
+        overlay: Option<&dyn ParamOverlayResolver>,
+    ) -> ModelResult<EncodedModalityBatch> {
         if items.is_empty() {
             return Err(ModelError::InvalidArgument("encode_and_project requires >= 1 item"));
         }
@@ -560,8 +593,15 @@ impl ModalityRouter {
             let bridge = self
                 .bridge_for(payload.kind)
                 .ok_or(ModelError::MissingModalityBridge(payload.kind as u8))?;
-            let (proj, hdr) =
-                bridge.execute(ctx, &self.instance, payload, *mm_hash, token_offset, state)?;
+            let (proj, hdr) = bridge.execute_with_overlay(
+                ctx,
+                &self.instance,
+                payload,
+                *mm_hash,
+                token_offset,
+                state,
+                overlay,
+            )?;
             token_offset += hdr.token_len;
             hashes.push(hdr.mm_hash);
             spans.push(hdr);

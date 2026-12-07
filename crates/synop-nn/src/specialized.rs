@@ -14,7 +14,7 @@ use synop_compute::{
 };
 
 use crate::layers::{Linear, SplitMix64};
-use crate::module::{ForwardCtx, Module, UnaryModule};
+use crate::module::{ForwardCtx, Module, ParamOverlay, UnaryModule, join_param_path};
 use crate::vision_norm::Conv2d;
 
 // ============================================================================
@@ -107,6 +107,20 @@ impl UnaryModule for Conv3d {
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         conv3d(ctx, x, &self.weight, self.bias.as_ref(), self.stride, self.padding)
     }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = match &self.bias {
+            Some(bv) => Some(overlay.resolve(ctx, &join_param_path(prefix, "bias"), bv)?),
+            None => None,
+        };
+        conv3d(ctx, x, &w, b.as_ref(), self.stride, self.padding)
+    }
 }
 
 // ============================================================================
@@ -197,6 +211,20 @@ impl UnaryModule for ConvTranspose2d {
     }
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         conv_transpose2d(ctx, x, &self.weight, self.bias.as_ref(), self.stride, self.padding)
+    }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = match &self.bias {
+            Some(bv) => Some(overlay.resolve(ctx, &join_param_path(prefix, "bias"), bv)?),
+            None => None,
+        };
+        conv_transpose2d(ctx, x, &w, b.as_ref(), self.stride, self.padding)
     }
 }
 
@@ -323,6 +351,29 @@ impl UnaryModule for DeformConv2d {
         let mask = activation(ctx, &mask_logits, ActivationOp::Sigmoid)?;
         deform_conv2d(ctx, x, &self.weight, &offset, &mask, self.stride, self.padding)
     }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let offset = self.offset_conv.forward_infer_with_overlay(
+            ctx,
+            x,
+            &join_param_path(prefix, "offset_conv"),
+            overlay,
+        )?;
+        let mask_logits = self.mask_conv.forward_infer_with_overlay(
+            ctx,
+            x,
+            &join_param_path(prefix, "mask_conv"),
+            overlay,
+        )?;
+        let mask = activation(ctx, &mask_logits, ActivationOp::Sigmoid)?;
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        deform_conv2d(ctx, x, &w, &offset, &mask, self.stride, self.padding)
+    }
 }
 
 // ============================================================================
@@ -386,6 +437,17 @@ impl UnaryModule for SpectralConv1d {
     }
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         spectral_conv1d(ctx, x, &self.w_real, &self.w_imag)
+    }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let wr = overlay.resolve(ctx, &join_param_path(prefix, "w_real"), &self.w_real)?;
+        let wi = overlay.resolve(ctx, &join_param_path(prefix, "w_imag"), &self.w_imag)?;
+        spectral_conv1d(ctx, x, &wr, &wi)
     }
 }
 
@@ -610,6 +672,21 @@ impl UnaryModule for SsmBlock {
         let c_out = self.w_c.forward_infer(ctx, x)?;
         let (y_scan, _) = ssm_scan(ctx, x, &a_gate, &b_in, &c_out)?;
         let proj = self.w_out.forward_infer(ctx, &y_scan)?;
+        add(ctx, x, &proj)
+    }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let a_pre = self.w_a.forward_infer_with_overlay(ctx, x, &join_param_path(prefix, "w_a"), overlay)?;
+        let a_gate = activation(ctx, &a_pre, ActivationOp::Sigmoid)?;
+        let b_in = self.w_b.forward_infer_with_overlay(ctx, x, &join_param_path(prefix, "w_b"), overlay)?;
+        let c_out = self.w_c.forward_infer_with_overlay(ctx, x, &join_param_path(prefix, "w_c"), overlay)?;
+        let (y_scan, _) = ssm_scan(ctx, x, &a_gate, &b_in, &c_out)?;
+        let proj = self.w_out.forward_infer_with_overlay(ctx, &y_scan, &join_param_path(prefix, "w_out"), overlay)?;
         add(ctx, x, &proj)
     }
 }

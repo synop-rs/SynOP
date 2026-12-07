@@ -1304,8 +1304,173 @@ fn test_l3_param_overlay_spi_recursive_sequential_qlora_and_custom_quant_l3b_to_
     );
     assert_ne!(shard_entry.flags & synop_model::WeightShardEntry::FLAG_CUSTOM_QUANT, 0);
 
+    // =========================================================================
+    // 4. QuantizedMemoryWeightSource split-scale hydration (CustomQuant 0x8071 CPU -> GPU)
+    // =========================================================================
+    let qsrc = synop_model::QuantizedMemoryWeightSource::from_named_tensors(
+        model_q.registry(),
+        "weights_cq.bin",
+        &cpu,
+        &[
+            ("backbone::weight", &lin_cq_cpu.weight),
+            ("backbone::bias", lin_cq_cpu.bias.as_ref().unwrap()),
+        ],
+    )
+    .unwrap();
+    let hydrated_bank = WeightBufferBinder::new(Arc::clone(model_q.registry()))
+        .bind_from_source(&gpu, &qsrc, 2)
+        .unwrap();
+    let hydrated_w = hydrated_bank.require(qw_id).unwrap();
+    assert_eq!(hydrated_w.storage_format(), StorageFormat::CustomQuant(cq_id));
+    assert_eq!(
+        hydrated_w.quant_scales_to_vec(&gpu).unwrap(),
+        lin_cq_cpu.weight.quant_scales_to_vec(&cpu).unwrap()
+    );
+    assert_eq!(
+        hydrated_w.dequantize(&gpu, ScalarDType::F32).unwrap().to_f32_vec(&gpu).unwrap(),
+        lin_cq_cpu.weight.dequantize(&cpu, ScalarDType::F32).unwrap().to_f32_vec(&cpu).unwrap()
+    );
+
+    // =========================================================================
+    // 5. Layer 0 AccumulationPolicyTable -> PrecisionScope::from_layer0_policy & custom_quant
+    // =========================================================================
+    let sc_f64 = synop_model::PrecisionScope::from_layer0_policy(ScalarDType::F64);
+    assert_eq!(sc_f64.accum_dtype, ScalarDType::F64);
+    assert_eq!(sc_f64.norm_accum_dtype, ScalarDType::F64);
+    let sc_bf16 = synop_model::PrecisionScope::from_layer0_policy(ScalarDType::BF16);
+    assert_eq!(sc_bf16.accum_dtype, ScalarDType::F32);
+    let cq_entry = synop_model::PathPrecisionEntry::custom_quant(
+        cq_id,
+        NetRole::BACKBONE,
+        16,
+        sc_bf16,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(cq_entry.weight_format, StorageFormat::CustomQuant(cq_id));
+    assert!(cq_entry.validate_grad_contract("backbone::weight", true).is_err());
+
+    // =========================================================================
+    // 6. ModalityRouter::encode_and_project_with_overlay + Conv1d/BatchNorm1d ParamOverlay SPI
+    // =========================================================================
+    let vis_lin = make_linear(&gpu, 8, 16, 8130);
+    let vis_mod: Arc<dyn synop_nn::UnaryModule> = vis_lin.clone();
+    let m_mm = Arc::new(
+        ModelGraphBuilder::new(cfg, gpu.device().handle())
+            .unwrap()
+            .add_unary_subnet(NetRole::BACKBONE, make_linear(&gpu, 16, 16, 8131))
+            .unwrap()
+            .add_unary_subnet(NetRole::VISION_ENCODER, vis_mod)
+            .unwrap()
+            .build()
+            .unwrap(),
+    );
+    let vw_id = m_mm.unified_paths().id_of("vision_encoder::weight").unwrap();
+    let bank_mm = Arc::new(
+        WeightBufferBinder::new(Arc::clone(m_mm.registry()))
+            .with_full_coverage(false)
+            .bind_batch_tensors(&[(vw_id, vis_lin.weight.clone())], Vec::new(), 1)
+            .unwrap(),
+    );
+    let ab_mm = AdapterBank::new(Arc::clone(m_mm.registry()), bank_mm, None, 4).unwrap();
+    let aid_mm = AdapterId::new(12).unwrap();
+    let va = DenseTensor::from_f32_slice(&gpu, &[2, 8], &det_vec(16, 8132, 0.5)).unwrap();
+    let vb = DenseTensor::from_f32_slice(&gpu, &[16, 2], &det_vec(32, 8133, 0.5)).unwrap();
+    ab_mm
+        .register_adapter(
+            AdapterSlot::new(
+                aid_mm,
+                "vision-lora",
+                AdapterKind::LoRa,
+                NetRole::VISION_ENCODER,
+                vec![AdapterLayerWeights::new_lora(
+                    AdapterWeightSpec::lora(vw_id, 2, 8, 16, 4.0, ScalarDType::F32),
+                    va,
+                    vb,
+                )
+                .unwrap()],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let codecs_mm = Arc::new(ModalityCodecRegistry::new());
+    let router_mm = ModalityRouter::new(
+        Arc::clone(&m_mm),
+        codecs_mm,
+        vec![EncoderProjectorBridge::new(
+            ModalityKind::VisionPatchVideo,
+            NetRole::VISION_ENCODER,
+            None,
+            NetRole::BACKBONE,
+            16,
+        )
+        .unwrap()],
+        NetRole::BACKBONE,
+    )
+    .unwrap();
+    let vis_in = DenseTensor::from_f32_slice(&gpu, &[3, 8], &det_vec(24, 8134, 1.0)).unwrap();
+    let vis_pay = ModalityPayload::new(ModalityKind::VisionPatchVideo, vis_in).unwrap();
+    let vis_hash = ModalityHash::NONE;
+    let mm_base = router_mm
+        .encode_and_project_with_overlay(&gpu, &[(vis_pay.clone(), vis_hash)], None, Some(&ab_mm))
+        .unwrap()
+        .embeddings
+        .to_f32_vec(&gpu)
+        .unwrap();
+    ab_mm.swap_active_adapter(Some(aid_mm)).unwrap();
+    let mm_lora = router_mm
+        .encode_and_project_with_overlay(&gpu, &[(vis_pay, vis_hash)], None, Some(&ab_mm))
+        .unwrap()
+        .embeddings
+        .to_f32_vec(&gpu)
+        .unwrap();
+    let mm_delta = max_abs_diff(&mm_base, &mm_lora);
+    assert!(mm_delta > 0.05, "ModalityRouter overlay had no effect! delta={mm_delta:e}");
+
+    // Verify Conv1d + BatchNorm1d inside Sequential resolve ParamOverlay cleanly!
+    let mut rng_c = synop_nn::SplitMix64::new(8140);
+    let c1d = synop_nn::Conv1d::new(&cpu, 4, 4, 3, 1, 1, 1, 1, true, &mut rng_c).unwrap();
+    let bn1d = synop_nn::BatchNorm1d::new(&cpu, 4, 0.1, 1e-5).unwrap();
+    let seq_1d = Sequential::new(vec![]).push(c1d).push(bn1d);
+    struct DoubleScaleOverlay;
+    impl synop_nn::ParamOverlay for DoubleScaleOverlay {
+        fn resolve(
+            &self,
+            ctx: &ComputeContext,
+            rel_path: &str,
+            base: &DenseTensor,
+        ) -> synop_compute::ComputeResult<DenseTensor> {
+            if rel_path == "0.weight" {
+                let mut v = base.to_f32_vec(ctx)?;
+                for x in &mut v { *x *= 2.0; }
+                let dims: Vec<i64> = (0..base.rank()).map(|i| base.dims()[i] as i64).collect();
+                DenseTensor::from_f32_slice(ctx, &dims, &v)
+            } else {
+                Ok(base.clone())
+            }
+        }
+    }
+    let x1d = DenseTensor::from_f32_slice(&cpu, &[1, 4, 6], &det_vec(24, 8141, 1.0)).unwrap();
+    let y1d_base = synop_nn::UnaryModule::forward_infer(&seq_1d, &cpu, &x1d)
+        .unwrap()
+        .to_f32_vec(&cpu)
+        .unwrap();
+    let y1d_ov = synop_nn::UnaryModule::forward_infer_with_overlay(
+        &seq_1d,
+        &cpu,
+        &x1d,
+        "",
+        &DoubleScaleOverlay,
+    )
+    .unwrap()
+    .to_f32_vec(&cpu)
+    .unwrap();
+    assert!(max_abs_diff(&y1d_base, &y1d_ov) > 0.05);
+
     gpu.allocator().empty_cache();
     println!(
-        "[L3->L4 Unified Interop CPU+GPU] Recursive Sequential LoRA delta={seq_delta:.4} | QLoRA-over-CustomQuant(0x8071) delta={qlora_delta:.4} | L3b->L4 CustomQuant SQNR + R6 + GATE-07 OK"
+        "[L3->L4 Unified Interop CPU+GPU] Recursive Sequential LoRA delta={seq_delta:.4} | QLoRA-over-CustomQuant(0x8071) delta={qlora_delta:.4} | SplitScale Hydrate BIT-EXACT | ModalityRouter LoRA delta={mm_delta:.4} | Conv1d+BN1d Overlay + L0 AccumPolicy OK"
     );
 }
