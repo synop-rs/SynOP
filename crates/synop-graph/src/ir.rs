@@ -71,6 +71,48 @@ pub enum IrOp {
     },
     /// MSE loss + gradient (`outputs = [loss_scalar(1), dpred]`).
     MseLossGrad { pred: ValueId, target: ValueId },
+    /// Cross-Entropy loss + gradient (`logits[S, V]`, `targets U32[S]` -> `[loss(1), dlogits]`).
+    CrossEntropyLossGrad { logits: ValueId, targets: ValueId },
+    /// Token embedding lookup (`table[V, D]`, `ids U32[S]` -> `[S, D]`).
+    Embedding { table: ValueId, ids: ValueId },
+    /// Token embedding backward (`dy[S, D]`, `ids U32[S]` -> `dtable[V, D]`).
+    EmbeddingBwd {
+        dy: ValueId,
+        ids: ValueId,
+        vocab: usize,
+    },
+    /// Rotary Positional Embedding on `[S, H*D_h]`.
+    Rope {
+        x: ValueId,
+        num_heads: usize,
+        head_dim: usize,
+        theta_bits: u32,
+    },
+    /// RoPE backward (inverse rotation).
+    RopeBwd {
+        dy: ValueId,
+        num_heads: usize,
+        head_dim: usize,
+        theta_bits: u32,
+    },
+    /// Causal multi-head Scaled Dot-Product Attention on `[S, H*D_h]`.
+    CausalSdpa {
+        q: ValueId,
+        k: ValueId,
+        v: ValueId,
+        num_heads: usize,
+        head_dim: usize,
+    },
+    /// Causal SDPA backward (`outputs = [dq, dk, dv]`).
+    CausalSdpaBwd {
+        dy: ValueId,
+        q: ValueId,
+        k: ValueId,
+        v: ValueId,
+        o: ValueId,
+        num_heads: usize,
+        head_dim: usize,
+    },
     /// **Fused** multi-output residual + RMSNorm (`outputs = [residual, normed]`):
     /// single-pass read of `(a, b, w)` writing both `a + b` and `rmsnorm(a + b, w, eps)`.
     FusedAddRmsNorm {
@@ -109,6 +151,13 @@ impl IrOp {
             Self::SwiGlu { gate, up } => vec![gate, up],
             Self::SwiGluBwd { dy, gate, up } => vec![dy, gate, up],
             Self::MseLossGrad { pred, target } => vec![pred, target],
+            Self::CrossEntropyLossGrad { logits, targets } => vec![logits, targets],
+            Self::Embedding { table, ids } => vec![table, ids],
+            Self::EmbeddingBwd { dy, ids, .. } => vec![dy, ids],
+            Self::Rope { x, .. } => vec![x],
+            Self::RopeBwd { dy, .. } => vec![dy],
+            Self::CausalSdpa { q, k, v, .. } => vec![q, k, v],
+            Self::CausalSdpaBwd { dy, q, k, v, o, .. } => vec![dy, q, k, v, o],
             Self::FusedAddRmsNorm { a, b, w, .. } => vec![a, b, w],
         }
     }
@@ -157,6 +206,32 @@ impl IrOp {
             Self::MseLossGrad { pred, target } => {
                 r(pred);
                 r(target);
+            }
+            Self::CrossEntropyLossGrad { logits, targets } => {
+                r(logits);
+                r(targets);
+            }
+            Self::Embedding { table, ids } => {
+                r(table);
+                r(ids);
+            }
+            Self::EmbeddingBwd { dy, ids, .. } => {
+                r(dy);
+                r(ids);
+            }
+            Self::Rope { x, .. } => r(x),
+            Self::RopeBwd { dy, .. } => r(dy),
+            Self::CausalSdpa { q, k, v, .. } => {
+                r(q);
+                r(k);
+                r(v);
+            }
+            Self::CausalSdpaBwd { dy, q, k, v, o, .. } => {
+                r(dy);
+                r(q);
+                r(k);
+                r(v);
+                r(o);
             }
             Self::FusedAddRmsNorm { a, b, w, .. } => {
                 r(a);
@@ -469,6 +544,54 @@ impl GraphBuilder {
             return Err(ComputeError::InvalidArgument("graph swiglu shape/dtype mismatch"));
         }
         self.push_unary_out(IrOp::SwiGlu { gate, up }, mg.dims, mg.dtype)
+    }
+
+    pub fn embedding(&mut self, table: ValueId, ids: ValueId) -> ComputeResult<ValueId> {
+        let mt = self.value_meta(table).clone();
+        let mi = self.value_meta(ids).clone();
+        self.push_unary_out(IrOp::Embedding { table, ids }, vec![mi.dims[0], mt.dims[1]], mt.dtype)
+    }
+
+    pub fn rope(
+        &mut self,
+        x: ValueId,
+        num_heads: usize,
+        head_dim: usize,
+        theta: f32,
+    ) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(
+            IrOp::Rope {
+                x,
+                num_heads,
+                head_dim,
+                theta_bits: theta.to_bits(),
+            },
+            mx.dims,
+            mx.dtype,
+        )
+    }
+
+    pub fn causal_sdpa(
+        &mut self,
+        q: ValueId,
+        k: ValueId,
+        v: ValueId,
+        num_heads: usize,
+        head_dim: usize,
+    ) -> ComputeResult<ValueId> {
+        let mq = self.value_meta(q).clone();
+        self.push_unary_out(
+            IrOp::CausalSdpa {
+                q,
+                k,
+                v,
+                num_heads,
+                head_dim,
+            },
+            mq.dims,
+            mq.dtype,
+        )
     }
 
     pub fn set_outputs(&mut self, outputs: &[ValueId]) {

@@ -34,63 +34,101 @@ __device__ __forceinline__ float block_sum(float v) {
     return smem[0];
 }
 
-// 1. Universal Activations Forward (0=ReLU, 1=GELU-tanh, 2=SiLU, 3=Sigmoid, 4=Tanh)
+// 1. Universal 18-Activation Family Forward
 __global__ void synop_u_act_fwd(
     const float* __restrict__ x,
     float* __restrict__ y,
     unsigned long long n,
-    unsigned long long op
+    unsigned long long op,
+    unsigned long long p1_bits,
+    unsigned long long p2_bits
 ) {
     unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     float v = x[i];
-    if (op == 0ULL) {
-        y[i] = (v > 0.0f) ? v : 0.0f;
-    } else if (op == 1ULL) {
+    float p1 = __uint_as_float((unsigned int)p1_bits);
+    float p2 = __uint_as_float((unsigned int)p2_bits);
+    if (op == 0ULL) { y[i] = (v > 0.0f) ? v : 0.0f; }
+    else if (op == 1ULL) {
         const float K = 0.7978845608f;
-        float inner = K * (v + 0.044715f * v * v * v);
-        y[i] = 0.5f * v * (1.0f + tanhf(inner));
-    } else if (op == 2ULL) {
-        y[i] = v / (1.0f + expf(-v));
-    } else if (op == 3ULL) {
-        y[i] = 1.0f / (1.0f + expf(-v));
-    } else {
-        y[i] = tanhf(v);
-    }
+        y[i] = 0.5f * v * (1.0f + tanhf(K * (v + 0.044715f * v * v * v)));
+    } else if (op == 2ULL) { y[i] = v / (1.0f + expf(-v)); }
+    else if (op == 3ULL) { y[i] = 1.0f / (1.0f + expf(-v)); }
+    else if (op == 4ULL) { y[i] = tanhf(v); }
+    else if (op == 5ULL) { y[i] = 0.5f * v * (1.0f + erff(v * 0.7071067811865475f)); }
+    else if (op == 6ULL) { y[i] = (v >= 0.0f) ? v : p1 * v; }
+    else if (op == 7ULL) { y[i] = (v > 0.0f) ? v : p1 * (expf(v) - 1.0f); }
+    else if (op == 8ULL) { y[i] = 1.050700987f * ((v > 0.0f) ? v : 1.673263242f * (expf(v) - 1.0f)); }
+    else if (op == 9ULL) { y[i] = (v > 0.0f) ? v : p1 * (expf(v / p1) - 1.0f); }
+    else if (op == 10ULL) { y[i] = fminf(fmaxf(v, 0.0f), 6.0f); }
+    else if (op == 11ULL) { y[i] = (v <= -3.0f) ? 0.0f : ((v >= 3.0f) ? v : v * (v + 3.0f) / 6.0f); }
+    else if (op == 12ULL) { y[i] = fminf(fmaxf((v + 3.0f) / 6.0f, 0.0f), 1.0f); }
+    else if (op == 13ULL) { y[i] = fminf(fmaxf(v, p1), p2); }
+    else if (op == 14ULL) {
+        float sp = (v > 20.0f) ? v : logf(1.0f + expf(v));
+        y[i] = v * tanhf(sp);
+    } else if (op == 15ULL) {
+        float bx = p1 * v;
+        y[i] = (bx > p2) ? v : logf(1.0f + expf(bx)) / p1;
+    } else if (op == 16ULL) { y[i] = v / (1.0f + fabsf(v)); }
+    else { y[i] = (v >= 0.0f) ? -logf(1.0f + expf(-v)) : (v - logf(1.0f + expf(v))); }
 }
 
-// 2. Universal Activations Backward
+// 2. Universal 18-Activation Family Backward
 __global__ void synop_u_act_bwd(
     const float* __restrict__ dy,
     const float* __restrict__ x,
     float* __restrict__ dx,
     unsigned long long n,
-    unsigned long long op
+    unsigned long long op,
+    unsigned long long p1_bits,
+    unsigned long long p2_bits
 ) {
     unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
-    float v = x[i];
-    float g = dy[i];
-    if (op == 0ULL) {
-        dx[i] = (v > 0.0f) ? g : 0.0f;
-    } else if (op == 1ULL) {
+    float v = x[i], g = dy[i];
+    float p1 = __uint_as_float((unsigned int)p1_bits);
+    float p2 = __uint_as_float((unsigned int)p2_bits);
+    if (op == 0ULL) { dx[i] = (v > 0.0f) ? g : 0.0f; }
+    else if (op == 1ULL) {
         const float K = 0.7978845608f;
         float v2 = v * v;
-        float inner = K * (v + 0.044715f * v2 * v);
-        float th = tanhf(inner);
-        float sech2 = 1.0f - th * th;
+        float th = tanhf(K * (v + 0.044715f * v2 * v));
         float dinner = K * (1.0f + 3.0f * 0.044715f * v2);
-        dx[i] = g * (0.5f * (1.0f + th) + 0.5f * v * sech2 * dinner);
+        dx[i] = g * (0.5f * (1.0f + th) + 0.5f * v * (1.0f - th * th) * dinner);
     } else if (op == 2ULL) {
         float s = 1.0f / (1.0f + expf(-v));
         dx[i] = g * s * (1.0f + v * (1.0f - s));
     } else if (op == 3ULL) {
         float s = 1.0f / (1.0f + expf(-v));
         dx[i] = g * s * (1.0f - s);
-    } else {
+    } else if (op == 4ULL) {
         float t = tanhf(v);
         dx[i] = g * (1.0f - t * t);
-    }
+    } else if (op == 5ULL) {
+        float cdf = 0.5f * (1.0f + erff(v * 0.7071067811865475f));
+        float pdf = 0.3989422804f * expf(-0.5f * v * v);
+        dx[i] = g * (cdf + v * pdf);
+    } else if (op == 6ULL) { dx[i] = (v >= 0.0f) ? g : g * p1; }
+    else if (op == 7ULL) { dx[i] = (v > 0.0f) ? g : g * p1 * expf(v); }
+    else if (op == 8ULL) { dx[i] = g * 1.050700987f * ((v > 0.0f) ? 1.0f : 1.673263242f * expf(v)); }
+    else if (op == 9ULL) { dx[i] = (v > 0.0f) ? g : g * expf(v / p1); }
+    else if (op == 10ULL) { dx[i] = (v > 0.0f && v < 6.0f) ? g : 0.0f; }
+    else if (op == 11ULL) { dx[i] = (v <= -3.0f) ? 0.0f : ((v >= 3.0f) ? g : g * (2.0f * v + 3.0f) / 6.0f); }
+    else if (op == 12ULL) { dx[i] = (v > -3.0f && v < 3.0f) ? (g / 6.0f) : 0.0f; }
+    else if (op == 13ULL) { dx[i] = (v > p1 && v < p2) ? g : 0.0f; }
+    else if (op == 14ULL) {
+        float sp = (v > 20.0f) ? v : logf(1.0f + expf(v));
+        float tsp = tanhf(sp);
+        float sig = 1.0f / (1.0f + expf(-v));
+        dx[i] = g * (tsp + v * (1.0f - tsp * tsp) * sig);
+    } else if (op == 15ULL) {
+        float bx = p1 * v;
+        dx[i] = (bx > p2) ? g : g / (1.0f + expf(-bx));
+    } else if (op == 16ULL) {
+        float d = 1.0f + fabsf(v);
+        dx[i] = g / (d * d);
+    } else { dx[i] = g / (1.0f + expf(v)); }
 }
 
 __global__ void synop_u_sub(const float* __restrict__ a, const float* __restrict__ b, float* __restrict__ out, unsigned long long n) {
@@ -970,9 +1008,10 @@ pub fn cuda_activation_fwd_f32(
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
     let n = x.numel();
+    let (tag, p1, p2) = op.tag_and_params();
     let kern = compile_u_fn(ctx, "synop_u_act_fwd")?;
     let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
-    let scalars = [n as u64, op as u64];
+    let scalars = [n as u64, tag as u64, p1.to_bits() as u64, p2.to_bits() as u64];
     let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
     ctx.device()
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
@@ -987,9 +1026,10 @@ pub fn cuda_activation_bwd_f32(
     dx: &mut DenseTensor,
 ) -> ComputeResult<()> {
     let n = x.numel();
+    let (tag, p1, p2) = op.tag_and_params();
     let kern = compile_u_fn(ctx, "synop_u_act_bwd")?;
     let bufs: [&dyn DeviceBuffer; 3] = [dy.buffer(), x.buffer(), dx.buffer()];
-    let scalars = [n as u64, op as u64];
+    let scalars = [n as u64, tag as u64, p1.to_bits() as u64, p2.to_bits() as u64];
     let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
     ctx.device()
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;

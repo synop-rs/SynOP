@@ -18,7 +18,7 @@ pub mod ir;
 pub mod passes;
 pub mod tracer;
 
-pub use autodiff::{GradGraphResult, build_mse_backward_graph};
+pub use autodiff::{GradGraphResult, build_ce_backward_graph, build_mse_backward_graph};
 pub use executor::GraphExecutor;
 pub use ir::{GraphBuilder, IrGraph, IrNode, IrOp, NodeId, ValueId, ValueMeta};
 pub use passes::{

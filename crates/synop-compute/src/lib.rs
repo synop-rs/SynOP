@@ -9,12 +9,25 @@
 pub mod allocator;
 pub mod kernels;
 pub mod ops;
+pub mod optim_ops;
 pub mod specialized_ops;
 pub mod tensor;
+pub mod tensor_core_ops;
 pub mod universal_ops;
+pub mod vision_ext_ops;
 
 pub use allocator::{CachingAllocator, PooledBuffer};
+pub use kernels::optim_cpu::LossReduction;
+pub use kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan, CmpOp, UnaryMathOp};
 pub use kernels::universal_cpu::ActivationOp;
+pub use kernels::vision_ext_cpu::{InterpolateMode, PadMode};
+pub use optim_ops::{
+    adadelta_fused_step, adafactor_step, adagrad_fused_step, adam_fused_step,
+    cosine_embedding_loss_fwd_bwd, cross_entropy_ex_fwd_bwd, geglu, geglu_bwd, lion_fused_step,
+    log_softmax, log_softmax_bwd, margin_ranking_loss_fwd_bwd, nadam_fused_step, nll_loss_fwd_bwd,
+    prelu, prelu_bwd, radam_fused_step, rmsprop_fused_step, sgd_fused_step,
+    smooth_l1_loss_fwd_bwd, unscale_and_check_finite,
+};
 pub use ops::{
     adamw_step, add, cast_bf16_to_f32, cast_f32_to_bf16, cross_entropy_fwd_bwd, embedding,
     embedding_bwd, kv_cache_slice, kv_cache_update, l2_norm_sq_f32, matmul, matmul_ex,
@@ -28,10 +41,20 @@ pub use specialized_ops::{
     ssm_scan, ssm_scan_bwd, triplet_margin_loss_fwd_bwd,
 };
 pub use tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0};
+pub use tensor_core_ops::{
+    argmax_dim, binary_broadcast, binary_broadcast_bwd, cat_dim, cmp_broadcast, cumsum_dim,
+    gather_dim, index_select, index_select_bwd, logsumexp_dim, logsumexp_dim_bwd, masked_fill,
+    max_min_dim, max_min_dim_bwd, mean_dim, permute_nd, scatter_add_dim, slice_dim, slice_dim_bwd,
+    stack_dim, sum_dim, sum_mean_dim_bwd, topk_dim, tril_triu, unary_math, unary_math_bwd,
+    unbroadcast_grad, var_dim, var_dim_bwd, where_select, where_select_bwd,
+};
 pub use universal_ops::{
     activation, activation_bwd, adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add_bias, avg_pool2d,
     avg_pool2d_bwd, batchnorm2d, batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd, conv1d,
     conv1d_bwd, conv2d, conv2d_bwd, dropout, gcn_aggregate, gcn_aggregate_bwd, groupnorm,
     groupnorm_bwd, huber_loss_fwd_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd, layernorm, layernorm_bwd,
     lif_step, lif_step_bwd, max_pool2d, max_pool2d_bwd, mse_loss_fwd_bwd, mul, sub,
+};
+pub use vision_ext_ops::{
+    grouped_dropout, interpolate_2d, interpolate_2d_bwd, pad_2d, pad_2d_bwd,
 };

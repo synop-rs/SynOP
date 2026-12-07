@@ -177,6 +177,38 @@ impl GraphTracer {
         Ok(self.wrap(id))
     }
 
+    pub fn embedding(
+        &mut self,
+        table: &TracedTensor,
+        ids: &TracedTensor,
+    ) -> ComputeResult<TracedTensor> {
+        let id = self.gb.embedding(table.id, ids.id)?;
+        Ok(self.wrap(id))
+    }
+
+    pub fn rope(
+        &mut self,
+        x: &TracedTensor,
+        num_heads: usize,
+        head_dim: usize,
+        theta: f32,
+    ) -> ComputeResult<TracedTensor> {
+        let id = self.gb.rope(x.id, num_heads, head_dim, theta)?;
+        Ok(self.wrap(id))
+    }
+
+    pub fn causal_sdpa(
+        &mut self,
+        q: &TracedTensor,
+        k: &TracedTensor,
+        v: &TracedTensor,
+        num_heads: usize,
+        head_dim: usize,
+    ) -> ComputeResult<TracedTensor> {
+        let id = self.gb.causal_sdpa(q.id, k.id, v.id, num_heads, head_dim)?;
+        Ok(self.wrap(id))
+    }
+
     /// Finalizes tracing and returns the static SSA [`IrGraph`].
     pub fn finish(mut self, outputs: &[&TracedTensor]) -> ComputeResult<IrGraph> {
         let out_ids: Vec<ValueId> = outputs.iter().map(|t| t.id).collect();

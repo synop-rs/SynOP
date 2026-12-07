@@ -10,21 +10,187 @@ use synop_hal::CpuDevice;
 
 use crate::tensor::{ComputeError, ComputeResult, DenseTensor};
 
-/// Unified elementwise activation tag shared across CPU and CUDA kernels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
+/// Unified elementwise activation family (18 PyTorch activations) shared across CPU, CUDA & `synop-graph`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ActivationOp {
-    Relu = 0,
-    Gelu = 1,
-    Silu = 2,
-    Sigmoid = 3,
-    Tanh = 4,
+    Relu,
+    Gelu,
+    Silu,
+    Sigmoid,
+    Tanh,
+    GeluExact,
+    LeakyRelu(f32),
+    Elu(f32),
+    Selu,
+    Celu(f32),
+    Relu6,
+    Hardswish,
+    Hardsigmoid,
+    Hardtanh(f32, f32),
+    Mish,
+    Softplus(f32, f32),
+    Softsign,
+    LogSigmoid,
+}
+
+impl ActivationOp {
+    /// Returns `(opcode, param1, param2)` for GPU/graph kernel dispatch.
+    pub fn tag_and_params(self) -> (u32, f32, f32) {
+        match self {
+            Self::Relu => (0, 0.0, 0.0),
+            Self::Gelu => (1, 0.0, 0.0),
+            Self::Silu => (2, 0.0, 0.0),
+            Self::Sigmoid => (3, 0.0, 0.0),
+            Self::Tanh => (4, 0.0, 0.0),
+            Self::GeluExact => (5, 0.0, 0.0),
+            Self::LeakyRelu(s) => (6, s, 0.0),
+            Self::Elu(a) => (7, a, 0.0),
+            Self::Selu => (8, 0.0, 0.0),
+            Self::Celu(a) => (9, a, 0.0),
+            Self::Relu6 => (10, 0.0, 0.0),
+            Self::Hardswish => (11, 0.0, 0.0),
+            Self::Hardsigmoid => (12, 0.0, 0.0),
+            Self::Hardtanh(lo, hi) => (13, lo, hi),
+            Self::Mish => (14, 0.0, 0.0),
+            Self::Softplus(beta, thresh) => (15, beta, thresh),
+            Self::Softsign => (16, 0.0, 0.0),
+            Self::LogSigmoid => (17, 0.0, 0.0),
+        }
+    }
+
+    pub fn eval_fwd(self, v: f32) -> f32 {
+        match self {
+            Self::Relu => v.max(0.0),
+            Self::Gelu => gelu_fwd(v),
+            Self::Silu => v / (1.0 + (-v).exp()),
+            Self::Sigmoid => 1.0 / (1.0 + (-v).exp()),
+            Self::Tanh => v.tanh(),
+            Self::GeluExact => 0.5 * v * (1.0 + erf_f32(v * core::f32::consts::FRAC_1_SQRT_2)),
+            Self::LeakyRelu(s) => if v >= 0.0 { v } else { s * v },
+            Self::Elu(a) => if v > 0.0 { v } else { a * (v.exp() - 1.0) },
+            Self::Selu => {
+                const ALPHA: f32 = 1.673_263_2;
+                const SCALE: f32 = 1.050_701;
+                SCALE * if v > 0.0 { v } else { ALPHA * (v.exp() - 1.0) }
+            }
+            Self::Celu(a) => if v > 0.0 { v } else { a * ((v / a).exp() - 1.0) },
+            Self::Relu6 => v.clamp(0.0, 6.0),
+            Self::Hardswish => {
+                if v <= -3.0 {
+                    0.0
+                } else if v >= 3.0 {
+                    v
+                } else {
+                    v * (v + 3.0) / 6.0
+                }
+            }
+            Self::Hardsigmoid => ((v + 3.0) / 6.0).clamp(0.0, 1.0),
+            Self::Hardtanh(lo, hi) => v.clamp(lo, hi),
+            Self::Mish => {
+                let sp = if v > 20.0 { v } else { (1.0 + v.exp()).ln() };
+                v * sp.tanh()
+            }
+            Self::Softplus(beta, thresh) => {
+                let bx = beta * v;
+                if bx > thresh {
+                    v
+                } else {
+                    (1.0 + bx.exp()).ln() / beta
+                }
+            }
+            Self::Softsign => v / (1.0 + v.abs()),
+            Self::LogSigmoid => {
+                if v >= 0.0 {
+                    -(1.0 + (-v).exp()).ln()
+                } else {
+                    v - (1.0 + v.exp()).ln()
+                }
+            }
+        }
+    }
+
+    pub fn eval_bwd(self, v: f32, g: f32) -> f32 {
+        match self {
+            Self::Relu => if v > 0.0 { g } else { 0.0 },
+            Self::Gelu => g * gelu_bwd(v),
+            Self::Silu => {
+                let s = 1.0 / (1.0 + (-v).exp());
+                g * s * (1.0 + v * (1.0 - s))
+            }
+            Self::Sigmoid => {
+                let s = 1.0 / (1.0 + (-v).exp());
+                g * s * (1.0 - s)
+            }
+            Self::Tanh => {
+                let t = v.tanh();
+                g * (1.0 - t * t)
+            }
+            Self::GeluExact => {
+                const INV_SQRT_2PI: f32 = 0.398_942_28;
+                let cdf = 0.5 * (1.0 + erf_f32(v * core::f32::consts::FRAC_1_SQRT_2));
+                let pdf = INV_SQRT_2PI * (-0.5 * v * v).exp();
+                g * (cdf + v * pdf)
+            }
+            Self::LeakyRelu(s) => if v >= 0.0 { g } else { g * s },
+            Self::Elu(a) => if v > 0.0 { g } else { g * a * v.exp() },
+            Self::Selu => {
+                const ALPHA: f32 = 1.673_263_2;
+                const SCALE: f32 = 1.050_701;
+                g * SCALE * if v > 0.0 { 1.0 } else { ALPHA * v.exp() }
+            }
+            Self::Celu(a) => if v > 0.0 { g } else { g * (v / a).exp() },
+            Self::Relu6 => if v > 0.0 && v < 6.0 { g } else { 0.0 },
+            Self::Hardswish => {
+                if v <= -3.0 {
+                    0.0
+                } else if v >= 3.0 {
+                    g
+                } else {
+                    g * (2.0 * v + 3.0) / 6.0
+                }
+            }
+            Self::Hardsigmoid => if v > -3.0 && v < 3.0 { g / 6.0 } else { 0.0 },
+            Self::Hardtanh(lo, hi) => if v > lo && v < hi { g } else { 0.0 },
+            Self::Mish => {
+                let sp = if v > 20.0 { v } else { (1.0 + v.exp()).ln() };
+                let tsp = sp.tanh();
+                let sig = 1.0 / (1.0 + (-v).exp());
+                let d = tsp + v * (1.0 - tsp * tsp) * sig;
+                g * d
+            }
+            Self::Softplus(beta, thresh) => {
+                let bx = beta * v;
+                if bx > thresh {
+                    g
+                } else {
+                    g / (1.0 + (-bx).exp())
+                }
+            }
+            Self::Softsign => {
+                let d = 1.0 + v.abs();
+                g / (d * d)
+            }
+            Self::LogSigmoid => g / (1.0 + v.exp()),
+        }
+    }
+}
+
+#[inline]
+fn erf_f32(x: f32) -> f32 {
+    let sign = if x < 0.0 { -1.0f64 } else { 1.0f64 };
+    let ax = (x as f64).abs();
+    let t = 1.0 / (1.0 + 0.3275911 * ax);
+    let poly = t
+        * (0.254829592
+            + t * (-0.284496736
+                + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    let y = 1.0 - poly * (-ax * ax).exp();
+    (sign * y) as f32
 }
 
 #[inline]
 fn gelu_fwd(x: f32) -> f32 {
-    // Tanh approximation matching PyTorch `F.gelu(approximate='tanh')`.
-    const K: f32 = 0.797_884_6; // sqrt(2 / pi)
+    const K: f32 = 0.797_884_6;
     let x3 = x * x * x;
     let inner = K * (x + 0.044_715 * x3);
     0.5 * x * (1.0 + inner.tanh())
@@ -53,15 +219,7 @@ pub fn cpu_activation_fwd_f32(
     let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
     cpu.pool().parallel_for(n, 4096, move |i0, i1| {
         for i in i0..i1 {
-            let v = xs[i];
-            let y = match op {
-                ActivationOp::Relu => v.max(0.0),
-                ActivationOp::Gelu => gelu_fwd(v),
-                ActivationOp::Silu => v / (1.0 + (-v).exp()),
-                ActivationOp::Sigmoid => 1.0 / (1.0 + (-v).exp()),
-                ActivationOp::Tanh => v.tanh(),
-            };
-            unsafe { *(yp as *mut f32).add(i) = y };
+            unsafe { *(yp as *mut f32).add(i) = op.eval_fwd(xs[i]) };
         }
     });
     Ok(())
@@ -80,31 +238,7 @@ pub fn cpu_activation_bwd_f32(
     let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
     cpu.pool().parallel_for(n, 4096, move |i0, i1| {
         for i in i0..i1 {
-            let v = xs[i];
-            let g = dys[i];
-            let d = match op {
-                ActivationOp::Relu => {
-                    if v > 0.0 {
-                        g
-                    } else {
-                        0.0
-                    }
-                }
-                ActivationOp::Gelu => g * gelu_bwd(v),
-                ActivationOp::Silu => {
-                    let s = 1.0 / (1.0 + (-v).exp());
-                    g * s * (1.0 + v * (1.0 - s))
-                }
-                ActivationOp::Sigmoid => {
-                    let s = 1.0 / (1.0 + (-v).exp());
-                    g * s * (1.0 - s)
-                }
-                ActivationOp::Tanh => {
-                    let t = v.tanh();
-                    g * (1.0 - t * t)
-                }
-            };
-            unsafe { *(dxp as *mut f32).add(i) = d };
+            unsafe { *(dxp as *mut f32).add(i) = op.eval_bwd(xs[i], dys[i]) };
         }
     });
     Ok(())

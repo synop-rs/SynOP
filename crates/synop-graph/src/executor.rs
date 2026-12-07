@@ -7,19 +7,33 @@ use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 use synop_hal::{CopyEndpoint, CudaGraphExec, CudaGraphService, DeviceKind};
 
 use crate::fused_kernels::{
-    activation_bwd_into, activation_into, add_bias_into, add_into, bias_bwd_into,
-    fused_add_rmsnorm_into, fused_bias_act_into, matmul_into, mse_loss_grad_into, mul_into,
-    rmsnorm_bwd_into, rmsnorm_into, scale_into, sub_into, swiglu_bwd_into, swiglu_into,
+    activation_bwd_into, activation_into, adamw_in_graph_into, add_bias_into, add_into,
+    bias_bwd_into, causal_sdpa_bwd_into, causal_sdpa_into, ce_loss_grad_into, embedding_bwd_into,
+    embedding_into, fused_add_rmsnorm_into, fused_bias_act_into, inc_u32_into, matmul_into,
+    mse_loss_grad_into, mul_into, rmsnorm_bwd_into, rmsnorm_into, rope_into, scale_into, sub_into,
+    swiglu_bwd_into, swiglu_into,
 };
 use crate::ir::{IrGraph, IrOp, ValueId};
 use crate::passes::{MemoryPlan, MemoryPlanner, PassReport, StorageLoc, optimize_graph};
+
+struct InGraphAdamWState {
+    param_grad_pairs: Vec<(usize, usize)>, // (param_idx, grad_output_idx)
+    m_bufs: Vec<DenseTensor>,
+    v_bufs: Vec<DenseTensor>,
+    step_counter: DenseTensor,
+    lr: f32,
+    beta1: f32,
+    beta2: f32,
+    eps: f32,
+    weight_decay: f32,
+}
 
 /// Compiled static execution engine for an [`IrGraph`] (forward inference OR full training).
 ///
 /// - Pre-allocates all input, reusable intermediate slot, and output buffers once at `compile()`.
 /// - Executes with **zero dynamic allocations** per step.
-/// - Exposes mutable parameter views + output gradient tensors so optimizers (e.g. `AdamW`) can
-///   update weights **in-place** between `replay_cuda_graph()` calls without re-capturing!
+/// - Supports optional **in-graph `AdamW`** so a single `CUgraphExec` launch executes Forward +
+///   Checkpointing Rematerialization + Backward + Optimizer Weight Updates in one `cuGraphLaunch`!
 pub struct GraphExecutor {
     ctx: Arc<ComputeContext>,
     graph: IrGraph,
@@ -29,6 +43,7 @@ pub struct GraphExecutor {
     input_buffers: Vec<DenseTensor>,
     slot_buffers: Vec<DenseTensor>,
     output_buffers: Vec<DenseTensor>,
+    in_graph_adamw: Option<InGraphAdamWState>,
     cuda_graph: Option<CudaGraphExec>,
 }
 
@@ -86,8 +101,71 @@ impl GraphExecutor {
             input_buffers,
             slot_buffers,
             output_buffers,
+            in_graph_adamw: None,
             cuda_graph: None,
         })
+    }
+
+    /// Attaches a fused in-graph `AdamW` optimizer directly onto the compiled training graph.
+    /// Once attached, every `execute()` or `replay_cuda_graph()` runs Forward + Checkpointing +
+    /// Backward + Fused `AdamW` Weight Updates in **one single `cuGraphLaunch`** with zero host calls!
+    #[allow(clippy::too_many_arguments)]
+    pub fn enable_in_graph_adamw(
+        &mut self,
+        param_grad_outputs: &[(usize, String, usize)],
+        lr: f32,
+        beta1: f32,
+        beta2: f32,
+        eps: f32,
+        weight_decay: f32,
+    ) -> ComputeResult<()> {
+        let mut pairs = Vec::with_capacity(param_grad_outputs.len());
+        let mut m_bufs = Vec::with_capacity(param_grad_outputs.len());
+        let mut v_bufs = Vec::with_capacity(param_grad_outputs.len());
+        for &(p_idx, _, out_idx) in param_grad_outputs {
+            let p = &self.graph.params[p_idx];
+            let dims: Vec<i64> = (0..p.rank()).map(|i| p.dims()[i] as i64).collect();
+            m_bufs.push(DenseTensor::zeros_f32(&self.ctx, &dims)?);
+            v_bufs.push(DenseTensor::zeros_f32(&self.ctx, &dims)?);
+            pairs.push((p_idx, out_idx));
+        }
+        let step_counter = DenseTensor::from_u32_slice(&self.ctx, &[1], &[0u32])?;
+        self.in_graph_adamw = Some(InGraphAdamWState {
+            param_grad_pairs: pairs,
+            m_bufs,
+            v_bufs,
+            step_counter,
+            lr,
+            beta1,
+            beta2,
+            eps,
+            weight_decay,
+        });
+        Ok(())
+    }
+
+    /// Uploads fresh U32 token/target IDs directly into static input buffer `slot`.
+    pub fn set_input_u32(&self, slot: usize, data: &[u32]) -> ComputeResult<()> {
+        let buf = self
+            .input_buffers
+            .get(slot)
+            .ok_or(ComputeError::InvalidArgument("input slot out of bounds"))?;
+        if data.len() != buf.numel() {
+            return Err(ComputeError::InvalidArgument("u32 input slice length mismatch"));
+        }
+        let bytes = unsafe {
+            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4)
+        };
+        self.ctx.device().copy_async(
+            self.ctx.stream().as_ref(),
+            CopyEndpoint::host_slice(bytes, false),
+            CopyEndpoint::device_buf(buf.buffer(), 0),
+            bytes.len(),
+        )?;
+        if self.ctx.device_kind() != DeviceKind::CPU {
+            self.ctx.synchronize()?;
+        }
+        Ok(())
     }
 
     pub fn pass_report(&self) -> &PassReport {
@@ -172,8 +250,12 @@ impl GraphExecutor {
     }
 
     /// Executes every live node in topological order into its pre-allocated static buffers
-    /// (zero dynamic allocations!).
+    /// (plus in-graph `AdamW` weight updates if enabled, with zero dynamic allocations!).
     pub fn execute(&self) -> ComputeResult<()> {
+        self.execute_inner(true)
+    }
+
+    fn execute_inner(&self, run_optimizer: bool) -> ComputeResult<()> {
         for &nidx in &self.live_nodes {
             let node = &self.graph.nodes[nidx];
             match node.op {
@@ -340,6 +422,106 @@ impl GraphExecutor {
                         numel,
                     )?;
                 }
+                IrOp::CrossEntropyLossGrad { logits, targets } => {
+                    let loss_v = node.outputs[0];
+                    let dlogits_v = node.outputs[1];
+                    let ml = &self.graph.values[logits.0 as usize];
+                    let rows = ml.dims[0] as usize;
+                    let vocab = ml.dims[1] as usize;
+                    ce_loss_grad_into(
+                        &self.ctx,
+                        self.resolve_tensor(logits)?,
+                        self.resolve_tensor(targets)?,
+                        rows,
+                        vocab,
+                        self.resolve_tensor(loss_v)?,
+                        self.resolve_tensor(dlogits_v)?,
+                    )?;
+                }
+                IrOp::Embedding { table, ids } => {
+                    let out_v = node.outputs[0];
+                    let mo = &self.graph.values[out_v.0 as usize];
+                    embedding_into(
+                        &self.ctx,
+                        self.resolve_tensor(table)?,
+                        self.resolve_tensor(ids)?,
+                        mo.dims[0] as usize,
+                        mo.dims[1] as usize,
+                        self.resolve_tensor(out_v)?,
+                    )?;
+                }
+                IrOp::EmbeddingBwd { dy, ids, vocab } => {
+                    let out_v = node.outputs[0];
+                    let mdy = &self.graph.values[dy.0 as usize];
+                    embedding_bwd_into(
+                        &self.ctx,
+                        self.resolve_tensor(dy)?,
+                        self.resolve_tensor(ids)?,
+                        mdy.dims[0] as usize,
+                        vocab,
+                        mdy.dims[1] as usize,
+                        self.resolve_tensor(out_v)?,
+                    )?;
+                }
+                IrOp::Rope { x, num_heads, head_dim, theta_bits } => {
+                    let out_v = node.outputs[0];
+                    let seq = self.graph.values[x.0 as usize].dims[0] as usize;
+                    rope_into(
+                        &self.ctx,
+                        self.resolve_tensor(x)?,
+                        seq,
+                        num_heads,
+                        head_dim,
+                        theta_bits,
+                        false,
+                        self.resolve_tensor(out_v)?,
+                    )?;
+                }
+                IrOp::RopeBwd { dy, num_heads, head_dim, theta_bits } => {
+                    let out_v = node.outputs[0];
+                    let seq = self.graph.values[dy.0 as usize].dims[0] as usize;
+                    rope_into(
+                        &self.ctx,
+                        self.resolve_tensor(dy)?,
+                        seq,
+                        num_heads,
+                        head_dim,
+                        theta_bits,
+                        true,
+                        self.resolve_tensor(out_v)?,
+                    )?;
+                }
+                IrOp::CausalSdpa { q, k, v, num_heads, head_dim } => {
+                    let out_v = node.outputs[0];
+                    let seq = self.graph.values[q.0 as usize].dims[0] as usize;
+                    causal_sdpa_into(
+                        &self.ctx,
+                        self.resolve_tensor(q)?,
+                        self.resolve_tensor(k)?,
+                        self.resolve_tensor(v)?,
+                        seq,
+                        num_heads,
+                        head_dim,
+                        self.resolve_tensor(out_v)?,
+                    )?;
+                }
+                IrOp::CausalSdpaBwd { dy, q, k, v, o, num_heads, head_dim } => {
+                    let seq = self.graph.values[q.0 as usize].dims[0] as usize;
+                    causal_sdpa_bwd_into(
+                        &self.ctx,
+                        self.resolve_tensor(dy)?,
+                        self.resolve_tensor(q)?,
+                        self.resolve_tensor(k)?,
+                        self.resolve_tensor(v)?,
+                        self.resolve_tensor(o)?,
+                        seq,
+                        num_heads,
+                        head_dim,
+                        self.resolve_tensor(node.outputs[0])?,
+                        self.resolve_tensor(node.outputs[1])?,
+                        self.resolve_tensor(node.outputs[2])?,
+                    )?;
+                }
                 IrOp::MatMul {
                     a,
                     b,
@@ -401,22 +583,55 @@ impl GraphExecutor {
                 }
             }
         }
+        if run_optimizer {
+            if let Some(opt) = &self.in_graph_adamw {
+                inc_u32_into(&self.ctx, &opt.step_counter)?;
+                for (i, &(p_idx, grad_out_idx)) in opt.param_grad_pairs.iter().enumerate() {
+                    let p = &self.graph.params[p_idx];
+                    let g_vid = self.graph.outputs[grad_out_idx];
+                    let g = self.resolve_tensor(g_vid)?;
+                    adamw_in_graph_into(
+                        &self.ctx,
+                        p,
+                        g,
+                        &opt.m_bufs[i],
+                        &opt.v_bufs[i],
+                        &opt.step_counter,
+                        p.numel(),
+                        opt.lr,
+                        opt.beta1,
+                        opt.beta2,
+                        opt.eps,
+                        opt.weight_decay,
+                    )?;
+                }
+            }
+        }
         Ok(())
     }
 
     /// Warms up all kernels + cuBLASLt heuristics on the CUDA stream, then captures the entire
-    /// fused execution plan into an executable [`CudaGraphExec`] via `synop-hal::CudaGraphService`.
+    /// fused execution plan (including in-graph `AdamW` if enabled!) into an executable
+    /// [`CudaGraphExec`] via `synop-hal::CudaGraphService`.
     pub fn capture_cuda_graph(&mut self) -> ComputeResult<()> {
         let cuda_dev = self
             .ctx
             .cuda_device()
             .ok_or(ComputeError::InvalidArgument("capture_cuda_graph requires a CUDA ComputeContext"))?;
-        self.execute()?;
+        // Warmup forward+backward kernels without mutating weights.
+        self.execute_inner(false)?;
+        // Pre-compile in-graph optimizer NVRTC kernels using zero-effect dummy buffers if enabled.
+        if self.in_graph_adamw.is_some() {
+            let dummy_u = DenseTensor::from_u32_slice(&self.ctx, &[1], &[0u32])?;
+            let dummy_f = DenseTensor::zeros_f32(&self.ctx, &[1])?;
+            inc_u32_into(&self.ctx, &dummy_u)?;
+            adamw_in_graph_into(&self.ctx, &dummy_f, &dummy_f, &dummy_f, &dummy_f, &dummy_u, 1, 0.0, 0.9, 0.999, 1e-8, 0.0)?;
+        }
         self.ctx.synchronize()?;
 
         let svc = CudaGraphService::new(cuda_dev);
         let exec = svc.capture(self.ctx.stream().as_ref(), || {
-            self.execute().map_err(|e| match e {
+            self.execute_inner(true).map_err(|e| match e {
                 ComputeError::Hal(he) => he,
                 _ => synop_hal::HalError::InvalidArgument {
                     op: "GraphExecutor::capture_cuda_graph",

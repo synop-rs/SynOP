@@ -6,18 +6,27 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    ActivationOp, ComputeContext, ComputeResult, DenseTensor, VoxelRulebook, activation,
-    activation_bwd, adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add, add_bias, avg_pool2d,
-    avg_pool2d_bwd, batchnorm2d, batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd,
-    cast_bf16_to_f32, cast_f32_to_bf16, conv1d, conv1d_bwd, conv2d, conv2d_bwd, conv3d, conv3d_bwd,
-    conv_transpose2d, conv_transpose2d_bwd, cross_entropy_fwd_bwd, ctc_loss_fwd_bwd, deform_conv2d,
-    deform_conv2d_bwd, dropout, e3_cg_tp, e3_cg_tp_bwd, embedding, embedding_bwd, gcn_aggregate,
-    gcn_aggregate_bwd, groupnorm, groupnorm_bwd, huber_loss_fwd_bwd, kl_div_fwd_bwd,
-    l1_loss_fwd_bwd, layernorm, layernorm_bwd, lif_step, lif_step_bwd, matmul_ex, max_pool2d,
-    max_pool2d_bwd, mse_loss_fwd_bwd, mul, rmsnorm, rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32,
-    sdpa, sdpa_bwd, softmax, softmax_bwd, sparse_conv3d_rulebook, sparse_conv3d_rulebook_bwd,
-    spectral_conv1d, spectral_conv1d_bwd, ssm_scan, ssm_scan_bwd, sub, swiglu, swiglu_bwd,
-    transpose_12, triplet_margin_loss_fwd_bwd, zero_f32,
+    ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeResult, DenseTensor, InterpolateMode,
+    LossReduction, PadMode, UnaryMathOp, VoxelRulebook, activation, activation_bwd,
+    adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add, add_bias, avg_pool2d, avg_pool2d_bwd,
+    batchnorm2d, batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd, binary_broadcast,
+    binary_broadcast_bwd, cast_bf16_to_f32, cast_f32_to_bf16, cat_dim, conv1d, conv1d_bwd, conv2d,
+    conv2d_bwd, conv3d, conv3d_bwd, conv_transpose2d, conv_transpose2d_bwd,
+    cosine_embedding_loss_fwd_bwd, cross_entropy_ex_fwd_bwd, cross_entropy_fwd_bwd,
+    ctc_loss_fwd_bwd, cumsum_dim, deform_conv2d, deform_conv2d_bwd, dropout, e3_cg_tp,
+    e3_cg_tp_bwd, embedding, embedding_bwd, gather_dim, gcn_aggregate, gcn_aggregate_bwd, geglu,
+    geglu_bwd, grouped_dropout, groupnorm, groupnorm_bwd, huber_loss_fwd_bwd, index_select,
+    index_select_bwd, interpolate_2d, interpolate_2d_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd,
+    layernorm, layernorm_bwd, lif_step, lif_step_bwd, log_softmax, log_softmax_bwd, logsumexp_dim,
+    logsumexp_dim_bwd, margin_ranking_loss_fwd_bwd, masked_fill, matmul_ex, max_min_dim,
+    max_min_dim_bwd, max_pool2d, max_pool2d_bwd, mean_dim, mse_loss_fwd_bwd, mul, nll_loss_fwd_bwd,
+    pad_2d, pad_2d_bwd, permute_nd, prelu, prelu_bwd, rmsnorm, rmsnorm_bwd, rope, rope_bwd,
+    scale_inplace_f32, scatter_add_dim, sdpa, sdpa_bwd, slice_dim, slice_dim_bwd,
+    smooth_l1_loss_fwd_bwd, softmax, softmax_bwd, sparse_conv3d_rulebook,
+    sparse_conv3d_rulebook_bwd, spectral_conv1d, spectral_conv1d_bwd, ssm_scan, ssm_scan_bwd,
+    stack_dim, sub, sum_dim, sum_mean_dim_bwd, swiglu, swiglu_bwd, topk_dim, transpose_12,
+    tril_triu, triplet_margin_loss_fwd_bwd, unary_math, unary_math_bwd, var_dim, var_dim_bwd,
+    where_select, where_select_bwd, zero_f32,
 };
 use synop_dtype::ScalarDType;
 use synop_opschema::PrecisionPolicy;
@@ -291,6 +300,143 @@ enum OpRecord {
         feats_val: DenseTensor,
         w_val: DenseTensor,
         rulebook: VoxelRulebook,
+    },
+    BinaryBroadcast {
+        a: NodeId,
+        b: NodeId,
+        a_val: DenseTensor,
+        b_val: DenseTensor,
+        op: BinaryBroadcastOp,
+    },
+    UnaryMath {
+        x: NodeId,
+        x_val: DenseTensor,
+        op: UnaryMathOp,
+    },
+    WhereSelect {
+        x: NodeId,
+        y: NodeId,
+        mask: DenseTensor,
+    },
+    MaskedFill {
+        x: NodeId,
+        mask: DenseTensor,
+    },
+    TrilTriu {
+        x: NodeId,
+        diagonal: i32,
+        upper: bool,
+    },
+    SumMeanDim {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        dim: usize,
+        is_mean: bool,
+    },
+    MaxMinDim {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        dim: usize,
+        indices: DenseTensor,
+    },
+    VarDim {
+        x: NodeId,
+        x_val: DenseTensor,
+        dim: usize,
+        unbiased: bool,
+    },
+    LogSumExpDim {
+        x: NodeId,
+        x_val: DenseTensor,
+        lse_val: DenseTensor,
+        dim: usize,
+    },
+    CumSumDim {
+        x: NodeId,
+        dim: usize,
+    },
+    TopKDim {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        dim: usize,
+        indices: DenseTensor,
+    },
+    PermuteNd {
+        x: NodeId,
+        inv_perm: Vec<usize>,
+    },
+    CatDim {
+        inputs: Vec<(NodeId, usize)>,
+        dim: usize,
+    },
+    StackDim {
+        inputs: Vec<NodeId>,
+        orig_dims: Vec<i64>,
+        dim: usize,
+    },
+    SliceDim {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        dim: usize,
+        start: usize,
+        end: usize,
+    },
+    GatherDim {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        dim: usize,
+        indices: DenseTensor,
+    },
+    ScatterAddDim {
+        src: NodeId,
+        dim: usize,
+        indices: DenseTensor,
+    },
+    IndexSelect {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        dim: usize,
+        indices: DenseTensor,
+    },
+    PReLU {
+        x: NodeId,
+        w: NodeId,
+        x_val: DenseTensor,
+        w_val: DenseTensor,
+    },
+    LogSoftmax {
+        x: NodeId,
+        y_val: DenseTensor,
+    },
+    GeGlu {
+        gate: NodeId,
+        up: NodeId,
+        gate_val: DenseTensor,
+        up_val: DenseTensor,
+    },
+    PairLoss {
+        x1: NodeId,
+        x2: NodeId,
+        dx1: DenseTensor,
+        dx2: DenseTensor,
+    },
+    Interpolate2d {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        mode: InterpolateMode,
+        align_corners: bool,
+    },
+    Pad2d {
+        x: NodeId,
+        in_dims: Vec<i64>,
+        pad: [usize; 4],
+        mode: PadMode,
+    },
+    GroupedDropout {
+        x: NodeId,
+        group_size: usize,
+        p: f32,
+        seed: u64,
     },
 }
 
@@ -1251,6 +1397,559 @@ impl Tape {
         Ok(self.push(out, req, op))
     }
 
+    // ---- Priority 1: Universal PyTorch Tensor Core (Broadcast, Math, Reductions, Views & Indexing) ----
+
+    pub fn binary_broadcast(
+        &mut self,
+        a: &TrackedTensor,
+        b: &TrackedTensor,
+        op: BinaryBroadcastOp,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = binary_broadcast(&self.ctx, &a.data, &b.data, op)?;
+        let req = a.requires_grad || b.requires_grad;
+        let rec = if req {
+            OpRecord::BinaryBroadcast {
+                a: a.id,
+                b: b.id,
+                a_val: a.data.clone(),
+                b_val: b.data.clone(),
+                op,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, rec))
+    }
+
+    pub fn div(&mut self, a: &TrackedTensor, b: &TrackedTensor) -> ComputeResult<TrackedTensor> {
+        self.binary_broadcast(a, b, BinaryBroadcastOp::Div)
+    }
+
+    pub fn unary_math(
+        &mut self,
+        x: &TrackedTensor,
+        op: UnaryMathOp,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = unary_math(&self.ctx, &x.data, op)?;
+        let rec = if x.requires_grad {
+            OpRecord::UnaryMath {
+                x: x.id,
+                x_val: x.data.clone(),
+                op,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn exp(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Exp) }
+    pub fn log(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Log) }
+    pub fn sqrt(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Sqrt) }
+    pub fn rsqrt(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Rsqrt) }
+    pub fn abs(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Abs) }
+    pub fn neg(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Neg) }
+    pub fn sin(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Sin) }
+    pub fn cos(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Cos) }
+    pub fn pow_scalar(&mut self, x: &TrackedTensor, p: f32) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::PowScalar(p)) }
+    pub fn clamp(&mut self, x: &TrackedTensor, lo: f32, hi: f32) -> ComputeResult<TrackedTensor> { self.unary_math(x, UnaryMathOp::Clamp(lo, hi)) }
+
+    pub fn where_select(
+        &mut self,
+        mask: &DenseTensor,
+        x: &TrackedTensor,
+        y: &TrackedTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = where_select(&self.ctx, mask, &x.data, &y.data)?;
+        let req = x.requires_grad || y.requires_grad;
+        let rec = if req {
+            OpRecord::WhereSelect {
+                x: x.id,
+                y: y.id,
+                mask: mask.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, rec))
+    }
+
+    pub fn masked_fill(
+        &mut self,
+        x: &TrackedTensor,
+        mask: &DenseTensor,
+        value: f32,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = masked_fill(&self.ctx, &x.data, mask, value)?;
+        let rec = if x.requires_grad {
+            OpRecord::MaskedFill {
+                x: x.id,
+                mask: mask.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn tril(&mut self, x: &TrackedTensor, diagonal: i32) -> ComputeResult<TrackedTensor> {
+        let out = tril_triu(&self.ctx, &x.data, diagonal, false)?;
+        let rec = if x.requires_grad {
+            OpRecord::TrilTriu { x: x.id, diagonal, upper: false }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn triu(&mut self, x: &TrackedTensor, diagonal: i32) -> ComputeResult<TrackedTensor> {
+        let out = tril_triu(&self.ctx, &x.data, diagonal, true)?;
+        let rec = if x.requires_grad {
+            OpRecord::TrilTriu { x: x.id, diagonal, upper: true }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn sum_dim(&mut self, x: &TrackedTensor, dim: usize, keepdim: bool) -> ComputeResult<TrackedTensor> {
+        let out = sum_dim(&self.ctx, &x.data, dim, keepdim)?;
+        let rec = if x.requires_grad {
+            OpRecord::SumMeanDim { x: x.id, in_dims: tensor_dims_i64(&x.data), dim, is_mean: false }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn mean_dim(&mut self, x: &TrackedTensor, dim: usize, keepdim: bool) -> ComputeResult<TrackedTensor> {
+        let out = mean_dim(&self.ctx, &x.data, dim, keepdim)?;
+        let rec = if x.requires_grad {
+            OpRecord::SumMeanDim { x: x.id, in_dims: tensor_dims_i64(&x.data), dim, is_mean: true }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn max_dim(
+        &mut self,
+        x: &TrackedTensor,
+        dim: usize,
+        keepdim: bool,
+    ) -> ComputeResult<(TrackedTensor, DenseTensor)> {
+        let (vals, indices) = max_min_dim(&self.ctx, &x.data, dim, true, keepdim)?;
+        let rec = if x.requires_grad {
+            OpRecord::MaxMinDim {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                dim,
+                indices: indices.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok((self.push(vals, x.requires_grad, rec), indices))
+    }
+
+    pub fn min_dim(
+        &mut self,
+        x: &TrackedTensor,
+        dim: usize,
+        keepdim: bool,
+    ) -> ComputeResult<(TrackedTensor, DenseTensor)> {
+        let (vals, indices) = max_min_dim(&self.ctx, &x.data, dim, false, keepdim)?;
+        let rec = if x.requires_grad {
+            OpRecord::MaxMinDim {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                dim,
+                indices: indices.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok((self.push(vals, x.requires_grad, rec), indices))
+    }
+
+    pub fn var_dim(
+        &mut self,
+        x: &TrackedTensor,
+        dim: usize,
+        unbiased: bool,
+        keepdim: bool,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = var_dim(&self.ctx, &x.data, dim, unbiased, keepdim)?;
+        let rec = if x.requires_grad {
+            OpRecord::VarDim { x: x.id, x_val: x.data.clone(), dim, unbiased }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn logsumexp_dim(
+        &mut self,
+        x: &TrackedTensor,
+        dim: usize,
+        keepdim: bool,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = logsumexp_dim(&self.ctx, &x.data, dim, keepdim)?;
+        let rec = if x.requires_grad {
+            OpRecord::LogSumExpDim {
+                x: x.id,
+                x_val: x.data.clone(),
+                lse_val: out.clone(),
+                dim,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn cumsum_dim(&mut self, x: &TrackedTensor, dim: usize) -> ComputeResult<TrackedTensor> {
+        let out = cumsum_dim(&self.ctx, &x.data, dim, false)?;
+        let rec = if x.requires_grad {
+            OpRecord::CumSumDim { x: x.id, dim }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn topk_dim(
+        &mut self,
+        x: &TrackedTensor,
+        k: usize,
+        dim: usize,
+        largest: bool,
+    ) -> ComputeResult<(TrackedTensor, DenseTensor)> {
+        let (vals, indices) = topk_dim(&self.ctx, &x.data, k, dim, largest)?;
+        let rec = if x.requires_grad {
+            OpRecord::TopKDim {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                dim,
+                indices: indices.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok((self.push(vals, x.requires_grad, rec), indices))
+    }
+
+    pub fn permute(&mut self, x: &TrackedTensor, perm: &[usize]) -> ComputeResult<TrackedTensor> {
+        let out = permute_nd(&self.ctx, &x.data, perm)?;
+        let mut inv = vec![0usize; perm.len()];
+        for (i, &p) in perm.iter().enumerate() {
+            inv[p] = i;
+        }
+        let rec = if x.requires_grad {
+            OpRecord::PermuteNd { x: x.id, inv_perm: inv }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn cat(&mut self, tensors: &[&TrackedTensor], dim: usize) -> ComputeResult<TrackedTensor> {
+        let raw: Vec<&DenseTensor> = tensors.iter().map(|t| &t.data).collect();
+        let out = cat_dim(&self.ctx, &raw, dim)?;
+        let req = tensors.iter().any(|t| t.requires_grad);
+        let rec = if req {
+            OpRecord::CatDim {
+                inputs: tensors.iter().map(|t| (t.id, t.data.dims()[dim])).collect(),
+                dim,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, rec))
+    }
+
+    pub fn stack(&mut self, tensors: &[&TrackedTensor], dim: usize) -> ComputeResult<TrackedTensor> {
+        let raw: Vec<&DenseTensor> = tensors.iter().map(|t| &t.data).collect();
+        let out = stack_dim(&self.ctx, &raw, dim)?;
+        let req = tensors.iter().any(|t| t.requires_grad);
+        let rec = if req {
+            OpRecord::StackDim {
+                inputs: tensors.iter().map(|t| t.id).collect(),
+                orig_dims: tensor_dims_i64(&tensors[0].data),
+                dim,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, rec))
+    }
+
+    pub fn slice(
+        &mut self,
+        x: &TrackedTensor,
+        dim: usize,
+        start: usize,
+        end: usize,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = slice_dim(&self.ctx, &x.data, dim, start, end)?;
+        let rec = if x.requires_grad {
+            OpRecord::SliceDim {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                dim,
+                start,
+                end,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn gather(
+        &mut self,
+        x: &TrackedTensor,
+        dim: usize,
+        indices: &DenseTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = gather_dim(&self.ctx, &x.data, dim, indices)?;
+        let rec = if x.requires_grad {
+            OpRecord::GatherDim {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                dim,
+                indices: indices.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn scatter_add(
+        &mut self,
+        out_dims: &[i64],
+        dim: usize,
+        indices: &DenseTensor,
+        src: &TrackedTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = scatter_add_dim(&self.ctx, out_dims, dim, indices, &src.data)?;
+        let rec = if src.requires_grad {
+            OpRecord::ScatterAddDim {
+                src: src.id,
+                dim,
+                indices: indices.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, src.requires_grad, rec))
+    }
+
+    pub fn index_select(
+        &mut self,
+        x: &TrackedTensor,
+        dim: usize,
+        indices: &DenseTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = index_select(&self.ctx, &x.data, dim, indices)?;
+        let rec = if x.requires_grad {
+            OpRecord::IndexSelect {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                dim,
+                indices: indices.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    // ---- Priority 2: PReLU, LogSoftmax, GeGLU & Enhanced Losses ----
+
+    pub fn prelu(&mut self, x: &TrackedTensor, w: &TrackedTensor) -> ComputeResult<TrackedTensor> {
+        let out = prelu(&self.ctx, &x.data, &w.data)?;
+        let req = x.requires_grad || w.requires_grad;
+        let rec = if req {
+            OpRecord::PReLU {
+                x: x.id,
+                w: w.id,
+                x_val: x.data.clone(),
+                w_val: w.data.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, rec))
+    }
+
+    pub fn log_softmax(&mut self, x: &TrackedTensor) -> ComputeResult<TrackedTensor> {
+        let out = log_softmax(&self.ctx, &x.data)?;
+        let rec = if x.requires_grad {
+            OpRecord::LogSoftmax {
+                x: x.id,
+                y_val: out.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn geglu(
+        &mut self,
+        gate: &TrackedTensor,
+        up: &TrackedTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = geglu(&self.ctx, &gate.data, &up.data)?;
+        let req = gate.requires_grad || up.requires_grad;
+        let rec = if req {
+            OpRecord::GeGlu {
+                gate: gate.id,
+                up: up.id,
+                gate_val: gate.data.clone(),
+                up_val: up.data.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, rec))
+    }
+
+    pub fn nll_loss(
+        &mut self,
+        log_probs: &TrackedTensor,
+        targets: &DenseTensor,
+        ignore_index: Option<u32>,
+        reduction: LossReduction,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, dlogp) = nll_loss_fwd_bwd(&self.ctx, &log_probs.data, targets, ignore_index, reduction)?;
+        Ok((loss, self.push_scalar_loss(log_probs, dlogp)))
+    }
+
+    pub fn cross_entropy_loss_ex(
+        &mut self,
+        logits: &TrackedTensor,
+        targets: &DenseTensor,
+        ignore_index: Option<u32>,
+        label_smoothing: f32,
+        reduction: LossReduction,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, dlogits) = cross_entropy_ex_fwd_bwd(
+            &self.ctx,
+            &logits.data,
+            targets,
+            ignore_index,
+            label_smoothing,
+            reduction,
+        )?;
+        Ok((loss, self.push_scalar_loss(logits, dlogits)))
+    }
+
+    pub fn smooth_l1_loss(
+        &mut self,
+        pred: &TrackedTensor,
+        target: &DenseTensor,
+        beta: f32,
+        reduction: LossReduction,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, dpred) = smooth_l1_loss_fwd_bwd(&self.ctx, &pred.data, target, beta, reduction)?;
+        Ok((loss, self.push_scalar_loss(pred, dpred)))
+    }
+
+    pub fn cosine_embedding_loss(
+        &mut self,
+        x1: &TrackedTensor,
+        x2: &TrackedTensor,
+        y_sign: &DenseTensor,
+        margin: f32,
+        eps: f32,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, dx1, dx2) =
+            cosine_embedding_loss_fwd_bwd(&self.ctx, &x1.data, &x2.data, y_sign, margin, eps)?;
+        let id = NodeId(self.nodes.len());
+        self.nodes.push(TapeNode {
+            requires_grad: x1.requires_grad || x2.requires_grad,
+            op: OpRecord::PairLoss { x1: x1.id, x2: x2.id, dx1, dx2 },
+        });
+        Ok((loss, id))
+    }
+
+    pub fn margin_ranking_loss(
+        &mut self,
+        x1: &TrackedTensor,
+        x2: &TrackedTensor,
+        y_sign: &DenseTensor,
+        margin: f32,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, dx1, dx2) =
+            margin_ranking_loss_fwd_bwd(&self.ctx, &x1.data, &x2.data, y_sign, margin)?;
+        let id = NodeId(self.nodes.len());
+        self.nodes.push(TapeNode {
+            requires_grad: x1.requires_grad || x2.requires_grad,
+            op: OpRecord::PairLoss { x1: x1.id, x2: x2.id, dx1, dx2 },
+        });
+        Ok((loss, id))
+    }
+
+    pub fn interpolate_2d(
+        &mut self,
+        x: &TrackedTensor,
+        out_hw: [usize; 2],
+        mode: InterpolateMode,
+        align_corners: bool,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = interpolate_2d(&self.ctx, &x.data, out_hw, mode, align_corners)?;
+        let rec = if x.requires_grad {
+            OpRecord::Interpolate2d {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                mode,
+                align_corners,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn pad_2d(
+        &mut self,
+        x: &TrackedTensor,
+        pad: [usize; 4],
+        mode: PadMode,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = pad_2d(&self.ctx, &x.data, pad, mode)?;
+        let rec = if x.requires_grad {
+            OpRecord::Pad2d {
+                x: x.id,
+                in_dims: tensor_dims_i64(&x.data),
+                pad,
+                mode,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
+    pub fn grouped_dropout(
+        &mut self,
+        x: &TrackedTensor,
+        group_size: usize,
+        p: f32,
+        seed: u64,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = grouped_dropout(&self.ctx, &x.data, group_size, p, seed)?;
+        let rec = if x.requires_grad {
+            OpRecord::GroupedDropout { x: x.id, group_size, p, seed }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, x.requires_grad, rec))
+    }
+
     /// Runs reverse-mode automatic differentiation starting from any scalar loss node
     /// (`CrossEntropy`, `MSE`, `L1`, `Huber`, `BCEWithLogits`, `KLDiv`, `CTC`, `TripletMargin`).
     pub fn backward_from_loss(&self, loss_id: NodeId) -> ComputeResult<GradStore> {
@@ -1272,6 +1971,14 @@ impl Tape {
                 }
                 if self.nodes[n.0].requires_grad {
                     store.accumulate(&self.ctx, *n, dn.clone())?;
+                }
+            }
+            OpRecord::PairLoss { x1, x2, dx1, dx2 } => {
+                if self.nodes[x1.0].requires_grad {
+                    store.accumulate(&self.ctx, *x1, dx1.clone())?;
+                }
+                if self.nodes[x2.0].requires_grad {
+                    store.accumulate(&self.ctx, *x2, dx2.clone())?;
                 }
             }
             _ => {}
@@ -1351,6 +2058,7 @@ impl Tape {
                 OpRecord::Leaf
                 | OpRecord::CrossEntropy { .. }
                 | OpRecord::TripletLoss { .. }
+                | OpRecord::PairLoss { .. }
                 | OpRecord::LifVNext
                 | OpRecord::LifSpikes { .. } => {}
                 OpRecord::Add { a, b } => {
@@ -1894,6 +2602,168 @@ impl Tape {
                         if self.nodes[bid.0].requires_grad {
                             store.accumulate(&self.ctx, *bid, db_t)?;
                         }
+                    }
+                }
+                OpRecord::BinaryBroadcast { a, b, a_val, b_val, op } => {
+                    let (da, db) = binary_broadcast_bwd(&self.ctx, &dy, a_val, b_val, *op)?;
+                    if self.nodes[a.0].requires_grad {
+                        store.accumulate(&self.ctx, *a, da)?;
+                    }
+                    if self.nodes[b.0].requires_grad {
+                        store.accumulate(&self.ctx, *b, db)?;
+                    }
+                }
+                OpRecord::UnaryMath { x, x_val, op } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = unary_math_bwd(&self.ctx, &dy, x_val, *op)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::WhereSelect { x, y, mask } => {
+                    let (dx, dy_in) = where_select_bwd(&self.ctx, &dy, mask)?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[y.0].requires_grad {
+                        store.accumulate(&self.ctx, *y, dy_in)?;
+                    }
+                }
+                OpRecord::MaskedFill { x, mask } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = masked_fill(&self.ctx, &dy, mask, 0.0)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::TrilTriu { x, diagonal, upper } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = tril_triu(&self.ctx, &dy, *diagonal, *upper)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::SumMeanDim { x, in_dims, dim, is_mean } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = sum_mean_dim_bwd(&self.ctx, &dy, in_dims, *dim, *is_mean)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::MaxMinDim { x, in_dims, dim, indices } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = max_min_dim_bwd(&self.ctx, &dy, indices, in_dims, *dim)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::VarDim { x, x_val, dim, unbiased } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = var_dim_bwd(&self.ctx, &dy, x_val, *dim, *unbiased)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::LogSumExpDim { x, x_val, lse_val, dim } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = logsumexp_dim_bwd(&self.ctx, &dy, x_val, lse_val, *dim)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::CumSumDim { x, dim } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = cumsum_dim(&self.ctx, &dy, *dim, true)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::TopKDim { x, in_dims, dim, indices } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = scatter_add_dim(&self.ctx, in_dims, *dim, indices, &dy)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::PermuteNd { x, inv_perm } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = permute_nd(&self.ctx, &dy, inv_perm)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::CatDim { inputs, dim } => {
+                    let mut off = 0usize;
+                    for &(nid, len) in inputs {
+                        if self.nodes[nid.0].requires_grad {
+                            let part = slice_dim(&self.ctx, &dy, *dim, off, off + len)?;
+                            store.accumulate(&self.ctx, nid, part)?;
+                        }
+                        off += len;
+                    }
+                }
+                OpRecord::StackDim { inputs, orig_dims, dim } => {
+                    for (i, &nid) in inputs.iter().enumerate() {
+                        if self.nodes[nid.0].requires_grad {
+                            let part = slice_dim(&self.ctx, &dy, *dim, i, i + 1)?.reshape(orig_dims)?;
+                            store.accumulate(&self.ctx, nid, part)?;
+                        }
+                    }
+                }
+                OpRecord::SliceDim { x, in_dims, dim, start, end } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = slice_dim_bwd(&self.ctx, &dy, in_dims, *dim, *start, *end)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::GatherDim { x, in_dims, dim, indices } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = scatter_add_dim(&self.ctx, in_dims, *dim, indices, &dy)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::ScatterAddDim { src, dim, indices } => {
+                    if self.nodes[src.0].requires_grad {
+                        let dsrc = gather_dim(&self.ctx, &dy, *dim, indices)?;
+                        store.accumulate(&self.ctx, *src, dsrc)?;
+                    }
+                }
+                OpRecord::IndexSelect { x, in_dims, dim, indices } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = index_select_bwd(&self.ctx, &dy, indices, in_dims, *dim)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::PReLU { x, w, x_val, w_val } => {
+                    let (dx, dw) = prelu_bwd(&self.ctx, &dy, x_val, w_val)?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[w.0].requires_grad {
+                        store.accumulate(&self.ctx, *w, dw)?;
+                    }
+                }
+                OpRecord::LogSoftmax { x, y_val } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = log_softmax_bwd(&self.ctx, &dy, y_val)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::GeGlu { gate, up, gate_val, up_val } => {
+                    let (dg, du) = geglu_bwd(&self.ctx, &dy, gate_val, up_val)?;
+                    if self.nodes[gate.0].requires_grad {
+                        store.accumulate(&self.ctx, *gate, dg)?;
+                    }
+                    if self.nodes[up.0].requires_grad {
+                        store.accumulate(&self.ctx, *up, du)?;
+                    }
+                }
+                OpRecord::Interpolate2d { x, in_dims, mode, align_corners } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = interpolate_2d_bwd(&self.ctx, &dy, in_dims, *mode, *align_corners)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::Pad2d { x, in_dims, pad, mode } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = pad_2d_bwd(&self.ctx, &dy, in_dims, *pad, *mode)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::GroupedDropout { x, group_size, p, seed } => {
+                    if self.nodes[x.0].requires_grad {
+                        let dx = grouped_dropout(&self.ctx, &dy, *group_size, *p, *seed)?;
+                        store.accumulate(&self.ctx, *x, dx)?;
                     }
                 }
             }

@@ -12,7 +12,10 @@ use std::time::Instant;
 use synop_autograd::{AdamW, AdamWConfig, Tape};
 use synop_compute::{ActivationOp, ComputeContext, DenseTensor};
 use synop_dtype::ScalarDType;
-use synop_graph::{GraphBuilder, GraphExecutor, GraphTracer, IrGraph, build_mse_backward_graph};
+use synop_graph::{
+    GraphBuilder, GraphExecutor, GraphTracer, IrGraph, build_ce_backward_graph,
+    build_mse_backward_graph,
+};
 use synop_hal::CudaDevice;
 
 fn pick_best_cuda_device() -> Option<Arc<CudaDevice>> {
@@ -609,6 +612,114 @@ fn test_live_30step_cuda_graph_checkpointed_training_convergence_rtx6000_ada() {
         let (gc0, gcf) = run_train(&gpu, true, "RTX6000 CUgraphExec");
         assert!((c0 - gc0).abs() < 1e-5 && (cf - gcf).abs() < 1e-4, "CPU vs CUDA Graph training diverged: cpu=({c0},{cf}) gpu=({gc0},{gcf})");
         assert!((ge0 - gc0).abs() < 1e-6 && (gef - gcf).abs() < 1e-5, "GPU Eager vs CUgraphExec training diverged");
+        gpu.allocator().empty_cache();
+    }
+}
+
+// ============================================================================
+// 5. Priority 3C: Full 2-Layer Causal LLaMA LM (Embed+RoPE+SDPA+SwiGLU+CE+Ckpt+AdamW)
+//    Captured & Trained Inside ONE SINGLE `CUgraphExec`!
+// ============================================================================
+
+#[test]
+fn test_full_llm_transformer_fwd_bwd_ckpt_and_adamw_in_single_cugraphexec() {
+    let (vocab, seq, d, n_heads, head_dim, ffn, n_layers) = (64usize, 16usize, 32usize, 4usize, 8usize, 64usize, 2usize);
+    let token_ids: Vec<u32> = (0..seq).map(|i| ((i * 7 + 3) % vocab) as u32).collect();
+    let target_ids: Vec<u32> = (0..seq).map(|i| (((i + 1) * 7 + 3) % vocab) as u32).collect();
+
+    let run_llm = |ctx: &Arc<ComputeContext>, use_cuda_graph: bool, label: &str| -> (f32, f32) {
+        let mut t = GraphTracer::new();
+        let ids_in = t.input(&[seq as i64], ScalarDType::U32).unwrap();
+        let tgts_in = t.input(&[seq as i64], ScalarDType::U32).unwrap();
+
+        let tok_emb = t.param("tok_emb", DenseTensor::from_f32_slice(ctx, &[vocab as i64, d as i64], &synth(vocab * d, 6001, 0.2)).unwrap()).unwrap();
+        let mut block_params = Vec::new();
+        for l in 0..n_layers {
+            let s = (l as u64 + 1) * 1000;
+            block_params.push((
+                t.param(format!("l{l}.n1"), DenseTensor::from_f32_slice(ctx, &[d as i64], &vec![1.0; d]).unwrap()).unwrap(),
+                t.param(format!("l{l}.wq"), DenseTensor::from_f32_slice(ctx, &[d as i64, d as i64], &synth(d * d, s + 1, 0.15)).unwrap()).unwrap(),
+                t.param(format!("l{l}.wk"), DenseTensor::from_f32_slice(ctx, &[d as i64, d as i64], &synth(d * d, s + 2, 0.15)).unwrap()).unwrap(),
+                t.param(format!("l{l}.wv"), DenseTensor::from_f32_slice(ctx, &[d as i64, d as i64], &synth(d * d, s + 3, 0.15)).unwrap()).unwrap(),
+                t.param(format!("l{l}.wo"), DenseTensor::from_f32_slice(ctx, &[d as i64, d as i64], &synth(d * d, s + 4, 0.15)).unwrap()).unwrap(),
+                t.param(format!("l{l}.n2"), DenseTensor::from_f32_slice(ctx, &[d as i64], &vec![1.0; d]).unwrap()).unwrap(),
+                t.param(format!("l{l}.wg"), DenseTensor::from_f32_slice(ctx, &[ffn as i64, d as i64], &synth(ffn * d, s + 5, 0.15)).unwrap()).unwrap(),
+                t.param(format!("l{l}.wu"), DenseTensor::from_f32_slice(ctx, &[ffn as i64, d as i64], &synth(ffn * d, s + 6, 0.15)).unwrap()).unwrap(),
+                t.param(format!("l{l}.wd"), DenseTensor::from_f32_slice(ctx, &[d as i64, ffn as i64], &synth(d * ffn, s + 7, 0.15)).unwrap()).unwrap(),
+            ));
+        }
+        let norm_f = t.param("norm_f", DenseTensor::from_f32_slice(ctx, &[d as i64], &vec![1.0; d]).unwrap()).unwrap();
+        let lm_head = t.param("lm_head", DenseTensor::from_f32_slice(ctx, &[vocab as i64, d as i64], &synth(vocab * d, 6099, 0.15)).unwrap()).unwrap();
+
+        let mut h = t.embedding(&tok_emb, &ids_in).unwrap();
+        for (n1, wq, wk, wv, wo, n2, wg, wu, wd) in &block_params {
+            let h_in = h.clone();
+            h = t
+                .checkpoint(|tr| {
+                    let hn = tr.rmsnorm(&h_in, n1, 1e-5)?;
+                    let q_lin = tr.matmul(&hn, wq, true)?;
+                    let q = tr.rope(&q_lin, n_heads, head_dim, 10000.0)?;
+                    let k_lin = tr.matmul(&hn, wk, true)?;
+                    let k = tr.rope(&k_lin, n_heads, head_dim, 10000.0)?;
+                    let v = tr.matmul(&hn, wv, true)?;
+                    let attn = tr.causal_sdpa(&q, &k, &v, n_heads, head_dim)?;
+                    let o_proj = tr.matmul(&attn, wo, true)?;
+                    let h_mid = tr.add(&h_in, &o_proj)?;
+                    let hn2 = tr.rmsnorm(&h_mid, n2, 1e-5)?;
+                    let gate = tr.matmul(&hn2, wg, true)?;
+                    let up = tr.matmul(&hn2, wu, true)?;
+                    let act = tr.swiglu(&gate, &up)?;
+                    let ffn_out = tr.matmul(&act, wd, true)?;
+                    tr.add(&h_mid, &ffn_out)
+                })
+                .unwrap();
+        }
+        let h_final = t.rmsnorm(&h, &norm_f, 1e-5).unwrap();
+        let logits = t.matmul(&h_final, &lm_head, true).unwrap();
+        let logits_id = logits.id();
+        let tgts_id = tgts_in.id();
+        let fwd_graph = t.finish(&[&logits]).unwrap();
+
+        let grad_res = build_ce_backward_graph(&fwd_graph, logits_id, tgts_id, true).unwrap();
+        let mut exec = GraphExecutor::compile(Arc::clone(ctx), grad_res.graph, true).unwrap();
+        exec.enable_in_graph_adamw(&grad_res.param_grad_outputs, 3e-2, 0.9, 0.999, 1e-8, 0.01).unwrap();
+        exec.set_input_u32(0, &token_ids).unwrap();
+        exec.set_input_u32(1, &target_ids).unwrap();
+
+        if use_cuda_graph {
+            exec.capture_cuda_graph().unwrap();
+        }
+
+        let (mut l0, mut lf) = (0.0f32, 0.0f32);
+        let t0 = Instant::now();
+        for step in 0..40 {
+            if use_cuda_graph {
+                // ONE single `cuGraphLaunch` runs: Embed + 2L Causal Transformer + Checkpointing + Backward + In-Graph AdamW!
+                exec.replay_cuda_graph().unwrap();
+            } else {
+                exec.execute().unwrap();
+            }
+            let loss = exec.read_output_f32(grad_res.loss_output_idx).unwrap()[0];
+            if step == 0 { l0 = loss; }
+            lf = loss;
+        }
+        ctx.synchronize().unwrap();
+        let us_step = t0.elapsed().as_secs_f64() * 1e6 / 40.0;
+        println!(
+            "[Priority 3C Full LLM + Ckpt + In-Graph AdamW {label}] CE: {l0:.4} -> {lf:.5} | {us_step:.1}us/step (kernels={}, replays={})",
+            exec.live_kernel_count(),
+            exec.cuda_graph_replays()
+        );
+        assert!(lf < 0.05 && l0 > 3.5, "{label} Full LLM in-graph training did not converge: {l0} -> {lf}");
+        (l0, lf)
+    };
+
+    let cpu = ComputeContext::cpu(8).unwrap();
+    let (c0, cf) = run_llm(&cpu, false, "CPU");
+    if let Some(cuda_dev) = pick_best_cuda_device() {
+        let gpu = ComputeContext::cuda(cuda_dev, 2 * 1024 * 1024).unwrap();
+        let (g0, gf) = run_llm(&gpu, true, "RTX6000 Single-CUgraphExec");
+        assert!((c0 - g0).abs() < 1e-4 && (cf - gf).abs() < 1e-3, "CPU vs Single-CUgraphExec LLM diverged: cpu=({c0},{cf}) gpu=({g0},{gf})");
         gpu.allocator().empty_cache();
     }
 }

@@ -331,6 +331,26 @@ impl DenseTensor {
         Ok(t)
     }
 
+    pub fn to_u32_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<u32>> {
+        if self.dtype != ScalarDType::U32 {
+            return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::U32"));
+        }
+        let mut out = vec![0u32; self.numel];
+        let byte_len = self.numel * 4;
+        if byte_len > 0 {
+            let dst_bytes =
+                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+                CopyEndpoint::host_slice_mut(dst_bytes, false),
+                byte_len,
+            )?;
+            ctx.synchronize()?;
+        }
+        Ok(out)
+    }
+
     /// Zero-copy view reshape sharing the exact underlying `Arc<PooledBuffer>`.
     pub fn reshape(&self, new_dims: &[i64]) -> ComputeResult<Self> {
         let shape = TensorShapeSpec::from_concrete(new_dims)?;

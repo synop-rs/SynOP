@@ -64,6 +64,27 @@ pub fn build_mse_backward_graph(
     target_val: ValueId,
     enable_checkpointing: bool,
 ) -> ComputeResult<GradGraphResult> {
+    build_backward_graph_inner(fwd, pred_val, target_val, false, enable_checkpointing)
+}
+
+/// Builds a joint static forward + (optional checkpointing) + backward SSA graph for
+/// `CrossEntropy(logits[S, V], targets U32[S])` — enables full LLM training inside `CUgraphExec`!
+pub fn build_ce_backward_graph(
+    fwd: &IrGraph,
+    logits_val: ValueId,
+    targets_val: ValueId,
+    enable_checkpointing: bool,
+) -> ComputeResult<GradGraphResult> {
+    build_backward_graph_inner(fwd, logits_val, targets_val, true, enable_checkpointing)
+}
+
+fn build_backward_graph_inner(
+    fwd: &IrGraph,
+    pred_val: ValueId,
+    target_val: ValueId,
+    is_ce: bool,
+    enable_checkpointing: bool,
+) -> ComputeResult<GradGraphResult> {
     let mut joint = fwd.clone();
     let fwd_node_count = joint.nodes.len();
 
@@ -79,13 +100,21 @@ pub fn build_mse_backward_graph(
         }
     }
 
-    // 1. Emit scalar MSE loss + initial dPred gradient node.
+    // 1. Emit scalar loss + initial upstream gradient node.
     let pred_meta = joint.values[pred_val.0 as usize].clone();
-    let loss_outs = joint.push_node(
+    let loss_op = if is_ce {
+        IrOp::CrossEntropyLossGrad {
+            logits: pred_val,
+            targets: target_val,
+        }
+    } else {
         IrOp::MseLossGrad {
             pred: pred_val,
             target: target_val,
-        },
+        }
+    };
+    let loss_outs = joint.push_node(
+        loss_op,
         &[
             (vec![1], ScalarDType::F32),
             (pred_meta.dims.clone(), pred_meta.dtype),
@@ -170,7 +199,66 @@ pub fn build_mse_backward_graph(
             | IrOp::RmsNormBwd { .. }
             | IrOp::BiasBwd { .. }
             | IrOp::SwiGluBwd { .. }
-            | IrOp::MseLossGrad { .. } => {}
+            | IrOp::MseLossGrad { .. }
+            | IrOp::CrossEntropyLossGrad { .. }
+            | IrOp::EmbeddingBwd { .. }
+            | IrOp::RopeBwd { .. }
+            | IrOp::CausalSdpaBwd { .. } => {}
+
+            IrOp::Embedding { table, ids } => {
+                let dy = grad_map[&node.outputs[0]];
+                let mt = joint.values[table.0 as usize].clone();
+                let vocab = mt.dims[0] as usize;
+                let dt = joint.push_node(
+                    IrOp::EmbeddingBwd { dy, ids, vocab },
+                    &[(mt.dims, mt.dtype)],
+                    None,
+                    0,
+                )?[0];
+                accum_grad(&mut joint, &mut grad_map, table, dt)?;
+            }
+
+            IrOp::Rope { x, num_heads, head_dim, theta_bits } => {
+                let dy = grad_map[&node.outputs[0]];
+                let mx = joint.values[x.0 as usize].clone();
+                let dx = joint.push_node(
+                    IrOp::RopeBwd { dy, num_heads, head_dim, theta_bits },
+                    &[(mx.dims, mx.dtype)],
+                    None,
+                    0,
+                )?[0];
+                accum_grad(&mut joint, &mut grad_map, x, dx)?;
+            }
+
+            IrOp::CausalSdpa { q, k, v, num_heads, head_dim } => {
+                let dy = grad_map[&node.outputs[0]];
+                let qf = resolve_fwd(q, &val_remat_map);
+                let kf = resolve_fwd(k, &val_remat_map);
+                let vf = resolve_fwd(v, &val_remat_map);
+                let of = resolve_fwd(node.outputs[0], &val_remat_map);
+                let mq = joint.values[q.0 as usize].clone();
+                let outs = joint.push_node(
+                    IrOp::CausalSdpaBwd {
+                        dy,
+                        q: qf,
+                        k: kf,
+                        v: vf,
+                        o: of,
+                        num_heads,
+                        head_dim,
+                    },
+                    &[
+                        (mq.dims.clone(), mq.dtype),
+                        (mq.dims.clone(), mq.dtype),
+                        (mq.dims, mq.dtype),
+                    ],
+                    None,
+                    0,
+                )?;
+                accum_grad(&mut joint, &mut grad_map, q, outs[0])?;
+                accum_grad(&mut joint, &mut grad_map, k, outs[1])?;
+                accum_grad(&mut joint, &mut grad_map, v, outs[2])?;
+            }
 
             IrOp::Add { a, b } => {
                 let dy = grad_map[&node.outputs[0]];

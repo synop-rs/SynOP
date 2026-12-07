@@ -388,3 +388,46 @@ impl UnaryModule for Dropout {
         Ok(x.clone())
     }
 }
+
+/// Parametric ReLU (`torch.nn.PReLU`) with learnable scalar or per-channel negative slope `weight`.
+pub struct PReLU {
+    pub weight: DenseTensor,
+}
+
+impl PReLU {
+    pub fn new(ctx: &ComputeContext, num_parameters: usize, init: f32) -> ComputeResult<Self> {
+        let data = vec![init; num_parameters.max(1)];
+        let weight = DenseTensor::from_f32_slice(ctx, &[data.len() as i64], &data)?;
+        Ok(Self { weight })
+    }
+}
+
+impl Module for PReLU {
+    fn param_refs(&self) -> Vec<&DenseTensor> {
+        vec![&self.weight]
+    }
+    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+        vec![&mut self.weight]
+    }
+    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        let p = if prefix.is_empty() { String::new() } else { format!("{prefix}.") };
+        vec![(format!("{p}weight"), &self.weight)]
+    }
+}
+
+impl UnaryModule for PReLU {
+    fn forward_train(
+        &mut self,
+        tape: &mut Tape,
+        x: &TrackedTensor,
+        _fctx: ForwardCtx,
+        param_leaves: &mut Vec<TrackedTensor>,
+    ) -> ComputeResult<TrackedTensor> {
+        let w = tape.leaf(self.weight.clone(), true);
+        param_leaves.push(w.clone());
+        tape.prelu(x, &w)
+    }
+    fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+        synop_compute::prelu(ctx, x, &self.weight)
+    }
+}

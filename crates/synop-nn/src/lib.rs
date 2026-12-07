@@ -4,27 +4,38 @@
 //! with FP32 / `MixedBf16` AMP training, `Safetensors` v1 checkpointing, and incremental decode
 //! (zero external crates).
 
+pub mod data;
 pub mod domains;
+pub mod init;
 pub mod kv_cache;
 pub mod layers;
 pub mod llama;
 pub mod module;
 pub mod quantized_llama;
 pub mod specialized;
+pub mod vision_ext;
 pub mod vision_norm;
 
+pub use data::{
+    Batch, BatchPrefetchIter, DataLoader, DataLoaderCursor, Dataset, RandomSampler, Sampler,
+    SequentialSampler, TensorDataset, WeightedRandomSampler,
+};
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
 pub use kv_cache::{KvCache, LayerKvCache};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
 pub use llama::{LlamaBlock, LlamaConfig, LlamaForCausalLM};
 pub use module::{
-    Activation, Dropout, ExecMode, Flatten, ForwardCtx, Module, ResidualBlock, Sequential,
+    Activation, Dropout, ExecMode, Flatten, ForwardCtx, Module, PReLU, ResidualBlock, Sequential,
     UnaryModule,
 };
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
 pub use specialized::{
     Conv3d, ConvTranspose2d, DeformConv2d, EquivariantTpLayer, LstmCell, SpectralConv1d, SsmBlock,
     SubmanifoldSparseConv3d,
+};
+pub use vision_ext::{
+    BatchNorm1d, DropPath, Dropout2d, InstanceNorm2d, Pad2d, PixelShuffle, PixelUnshuffle,
+    Upsample2d,
 };
 pub use vision_norm::{
     AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, Conv1d, Conv2d, GroupNorm, LayerNorm, MaxPool2d,

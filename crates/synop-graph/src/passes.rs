@@ -77,8 +77,8 @@ enum CseKey {
     Sub(ValueId, ValueId),
     Mul(ValueId, ValueId),
     Scale(ValueId, u32),
-    Activation(ValueId, u8),
-    ActivationBwd(ValueId, ValueId, u8),
+    Activation(ValueId, u32, u32, u32),
+    ActivationBwd(ValueId, ValueId, u32, u32, u32),
     RmsNorm(ValueId, ValueId, u32),
     RmsNormBwd(ValueId, ValueId, ValueId, u32),
     MatMul(ValueId, ValueId, bool, bool),
@@ -87,18 +87,20 @@ enum CseKey {
     SwiGlu(ValueId, ValueId),
     SwiGluBwd(ValueId, ValueId, ValueId),
     MseLossGrad(ValueId, ValueId),
+    CrossEntropyLossGrad(ValueId, ValueId),
+    Embedding(ValueId, ValueId),
+    EmbeddingBwd(ValueId, ValueId, usize),
+    Rope(ValueId, usize, usize, u32),
+    RopeBwd(ValueId, usize, usize, u32),
+    CausalSdpa(ValueId, ValueId, ValueId, usize, usize),
+    CausalSdpaBwd(ValueId, ValueId, ValueId, ValueId, ValueId, usize, usize),
     FusedAddRmsNorm(ValueId, ValueId, ValueId, u32),
-    FusedBiasAct(ValueId, ValueId, usize, u8),
+    FusedBiasAct(ValueId, ValueId, usize, u32, u32, u32),
 }
 
-fn act_tag(op: ActivationOp) -> u8 {
-    match op {
-        ActivationOp::Relu => 0,
-        ActivationOp::Gelu => 1,
-        ActivationOp::Silu => 2,
-        ActivationOp::Sigmoid => 3,
-        ActivationOp::Tanh => 4,
-    }
+fn act_key(op: ActivationOp) -> (u32, u32, u32) {
+    let (t, p1, p2) = op.tag_and_params();
+    (t, p1.to_bits(), p2.to_bits())
 }
 
 fn op_to_cse_key(op: &IrOp) -> Option<CseKey> {
@@ -108,8 +110,14 @@ fn op_to_cse_key(op: &IrOp) -> Option<CseKey> {
         IrOp::Sub { a, b } => Some(CseKey::Sub(a, b)),
         IrOp::Mul { a, b } => Some(CseKey::Mul(a.min(b), a.max(b))),
         IrOp::Scale { x, factor_bits } => Some(CseKey::Scale(x, factor_bits)),
-        IrOp::Activation { x, op } => Some(CseKey::Activation(x, act_tag(op))),
-        IrOp::ActivationBwd { dy, x, op } => Some(CseKey::ActivationBwd(dy, x, act_tag(op))),
+        IrOp::Activation { x, op } => {
+            let (t, p1, p2) = act_key(op);
+            Some(CseKey::Activation(x, t, p1, p2))
+        }
+        IrOp::ActivationBwd { dy, x, op } => {
+            let (t, p1, p2) = act_key(op);
+            Some(CseKey::ActivationBwd(dy, x, t, p1, p2))
+        }
         IrOp::RmsNorm { x, w, eps_bits } => Some(CseKey::RmsNorm(x, w, eps_bits)),
         IrOp::RmsNormBwd { dy, x, w, eps_bits } => Some(CseKey::RmsNormBwd(dy, x, w, eps_bits)),
         IrOp::MatMul {
@@ -123,11 +131,29 @@ fn op_to_cse_key(op: &IrOp) -> Option<CseKey> {
         IrOp::SwiGlu { gate, up } => Some(CseKey::SwiGlu(gate, up)),
         IrOp::SwiGluBwd { dy, gate, up } => Some(CseKey::SwiGluBwd(dy, gate, up)),
         IrOp::MseLossGrad { pred, target } => Some(CseKey::MseLossGrad(pred, target)),
+        IrOp::CrossEntropyLossGrad { logits, targets } => {
+            Some(CseKey::CrossEntropyLossGrad(logits, targets))
+        }
+        IrOp::Embedding { table, ids } => Some(CseKey::Embedding(table, ids)),
+        IrOp::EmbeddingBwd { dy, ids, vocab } => Some(CseKey::EmbeddingBwd(dy, ids, vocab)),
+        IrOp::Rope { x, num_heads, head_dim, theta_bits } => {
+            Some(CseKey::Rope(x, num_heads, head_dim, theta_bits))
+        }
+        IrOp::RopeBwd { dy, num_heads, head_dim, theta_bits } => {
+            Some(CseKey::RopeBwd(dy, num_heads, head_dim, theta_bits))
+        }
+        IrOp::CausalSdpa { q, k, v, num_heads, head_dim } => {
+            Some(CseKey::CausalSdpa(q, k, v, num_heads, head_dim))
+        }
+        IrOp::CausalSdpaBwd { dy, q, k, v, o, num_heads, head_dim } => {
+            Some(CseKey::CausalSdpaBwd(dy, q, k, v, o, num_heads, head_dim))
+        }
         IrOp::FusedAddRmsNorm { a, b, w, eps_bits } => {
             Some(CseKey::FusedAddRmsNorm(a.min(b), a.max(b), w, eps_bits))
         }
         IrOp::FusedBiasAct { x, bias, axis, op } => {
-            Some(CseKey::FusedBiasAct(x, bias, axis, act_tag(op)))
+            let (t, p1, p2) = act_key(op);
+            Some(CseKey::FusedBiasAct(x, bias, axis, t, p1, p2))
         }
     }
 }
