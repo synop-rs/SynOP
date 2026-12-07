@@ -14,6 +14,7 @@ members = [
     "crates/synop-nn",
     "crates/synop-inspect",
     "crates/synop-model",
+    "crates/synop-serve",
 ]
 resolver = "2"
 

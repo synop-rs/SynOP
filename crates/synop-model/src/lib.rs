@@ -17,13 +17,14 @@ pub mod adapter;
 pub mod blake2b;
 pub mod modality;
 pub mod precision;
+pub mod runtime;
 pub mod state;
 pub mod topology;
 pub mod weights;
 
 pub use adapter::{
     AdapterBank, AdapterId, AdapterKind, AdapterLayerWeights, AdapterOverlayBinding, AdapterSlot,
-    AdapterSlotId, AdapterWeightSpec, ParamTransform,
+    AdapterSlotId, AdapterWeightSpec, ParamTransform, ParamTransformOp, ScopedAdapterOverlay,
 };
 pub use blake2b::Blake2b256;
 pub use modality::{
@@ -36,6 +37,7 @@ pub use precision::{
     PrecisionRule, PrecisionScope, PrecisionUpdateReceipt, QatStePolicy, QuantFeedbackReport,
     QuantRecipePreset, ScalingType, SurrogateKind,
 };
+pub use runtime::{BoundModelRuntime, ModelExecutor};
 pub use state::{
     CalibrationStatsSlot, KvCacheStateRef, ModelStateContainer, ModelStateSlot, ModelStateSlotKind,
     SpikingStateSlot, SsmRecurrentState, StateBank, StateBranchId, StateEpochStamp,
@@ -49,5 +51,6 @@ pub use topology::{
 pub use weights::{
     AliasGroupVerifier, BoundWeightView, GgufWeightSource, ParamOverlayResolver,
     QuantizedMemoryWeightSource, SafetensorsWeightSource, ShardedWeightManifest, WeightBank,
-    WeightBufferBinder, WeightBufferView, WeightShardEntry, WeightSource,
+    WeightBufferBinder, WeightBufferView, WeightShardEntry, WeightSource, WeightSourceLoader,
+    WeightSourceRegistry,
 };

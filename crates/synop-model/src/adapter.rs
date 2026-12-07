@@ -334,6 +334,15 @@ impl AdapterLayerWeights {
 // Orthogonal ParamTransform & Named Tenant AdapterSlot
 // ============================================================================
 
+/// Open dyn-compatible SPI (`0 E0191`) for user-defined orthogonal weight transforms
+/// (e.g., Hadamard rotation, QuaRot, SpinQuant, custom scaling) composed over frozen base weights.
+pub trait ParamTransformOp: Send + Sync {
+    fn transform_name(&self) -> &'static str;
+    fn apply(&self, ctx: &ComputeContext, weight: &DenseTensor) -> ModelResult<DenseTensor>;
+}
+
+const _: Option<&dyn ParamTransformOp> = None;
+
 /// Orthogonal weight transform applied on top of frozen base weights (`0` class-mixin patches).
 #[derive(Clone)]
 pub enum ParamTransform {
@@ -356,6 +365,8 @@ pub enum ParamTransform {
         shift: Option<DenseTensor>,
         axis: i8,
     },
+    /// Open extensible custom weight transform registered via [`ParamTransformOp`] SPI.
+    Custom(Arc<dyn ParamTransformOp>),
 }
 
 impl ParamTransform {
@@ -432,6 +443,7 @@ impl ParamTransform {
                     Ok(scaled)
                 }
             }
+            Self::Custom(op) => op.apply(ctx, weight),
         }
     }
 }
@@ -602,11 +614,80 @@ impl AdapterOverlayBinding {
 /// Multi-tenant hot-swappable `AdapterBank` (`impl ParamOverlayResolver`, 0B base weight duplication — INV-5).
 pub struct AdapterBank {
     registry: Arc<NetRegistry>,
-    base_weights: Arc<WeightBank>,
+    base_weights: RwLock<Arc<WeightBank>>,
     precision: Option<Arc<PrecisionMapManager>>,
     overlay: RwLock<Arc<AdapterOverlayBinding>>,
     write_lock: Mutex<()>,
     max_resident_adapters: usize,
+}
+
+/// Lock-free, snapshot-pinned [`ParamOverlayResolver`] scoped to a specific per-request
+/// `Option<AdapterId>` without mutating `AdapterBank`'s global active adapter (concurrent multi-tenant safe).
+#[derive(Clone)]
+pub struct ScopedAdapterOverlay {
+    base_weights: Arc<WeightBank>,
+    snapshot: Arc<AdapterOverlayBinding>,
+    adapter_override: Option<AdapterId>,
+}
+
+impl ScopedAdapterOverlay {
+    pub const fn adapter_override(&self) -> Option<AdapterId> {
+        self.adapter_override
+    }
+
+    pub fn snapshot(&self) -> &Arc<AdapterOverlayBinding> {
+        &self.snapshot
+    }
+
+    pub fn base_weights(&self) -> &Arc<WeightBank> {
+        &self.base_weights
+    }
+}
+
+impl ParamOverlayResolver for ScopedAdapterOverlay {
+    fn resolve_param(
+        &self,
+        ctx: &ComputeContext,
+        id: ParamPathId,
+        base: &DenseTensor,
+    ) -> ModelResult<DenseTensor> {
+        let mut cur = self
+            .base_weights
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| base.clone());
+        for tf in self.snapshot.transforms_for(id) {
+            cur = tf.apply(ctx, &cur)?;
+        }
+        if let Some(aid) = self.adapter_override {
+            if let Some(slot) = self.snapshot.adapter(aid) {
+                if let Some(lw) = slot.layer(id) {
+                    cur = lw.compose_onto_base(ctx, &cur)?;
+                }
+            }
+        }
+        Ok(cur)
+    }
+
+    fn has_overlay(&self, id: ParamPathId) -> bool {
+        if self.base_weights.has_overlay(id) || !self.snapshot.transforms_for(id).is_empty() {
+            return true;
+        }
+        if let Some(aid) = self.adapter_override {
+            if let Some(slot) = self.snapshot.adapter(aid) {
+                return slot.layer(id).is_some();
+            }
+        }
+        false
+    }
+
+    fn overlay_epoch(&self) -> u64 {
+        self.snapshot.epoch
+    }
+
+    fn active_adapter_tag(&self) -> Option<u64> {
+        self.adapter_override.map(|a| a.as_overlay_tag())
+    }
 }
 
 impl AdapterBank {
@@ -628,7 +709,7 @@ impl AdapterBank {
         init.recompute_fingerprint();
         Ok(Self {
             registry,
-            base_weights,
+            base_weights: RwLock::new(base_weights),
             precision,
             overlay: RwLock::new(Arc::new(init)),
             write_lock: Mutex::new(()),
@@ -735,8 +816,45 @@ impl AdapterBank {
         Arc::clone(&self.overlay.read().unwrap())
     }
 
-    pub fn base_weights(&self) -> &Arc<WeightBank> {
-        &self.base_weights
+    pub fn base_weights(&self) -> Arc<WeightBank> {
+        Arc::clone(&self.base_weights.read().unwrap())
+    }
+
+    /// Atomically swaps the underlying frozen [`WeightBank`] (e.g., Layer 5 weight hot-swap)
+    /// while preserving all resident multi-tenant adapters and orthogonal transforms with 0B adapter copy.
+    pub fn swap_base_weights(&self, new_bank: Arc<WeightBank>) -> ModelResult<u64> {
+        let _guard = self.write_lock.lock().unwrap();
+        if new_bank.registry().topology_fingerprint() != self.registry.topology_fingerprint() {
+            return Err(ModelError::InvalidArgument(
+                "swap_base_weights topology_fingerprint mismatch",
+            ));
+        }
+        let mut next = (**self.overlay.read().unwrap()).clone();
+        next.epoch = next.epoch.max(new_bank.epoch()).saturating_add(1);
+        next.recompute_fingerprint();
+        let ep = next.epoch;
+        *self.base_weights.write().unwrap() = new_bank;
+        *self.overlay.write().unwrap() = Arc::new(next);
+        Ok(ep)
+    }
+
+    /// Creates a snapshot-pinned [`ScopedAdapterOverlay`] for a specific per-request adapter
+    /// without touching `active_adapter` (concurrent multi-tenant serving safe).
+    pub fn scoped_overlay(
+        &self,
+        adapter_override: Option<AdapterId>,
+    ) -> ModelResult<ScopedAdapterOverlay> {
+        let snap = self.load_snapshot();
+        if let Some(aid) = adapter_override {
+            if snap.adapter(aid).is_none() {
+                return Err(ModelError::UnknownAdapter(aid.get()));
+            }
+        }
+        Ok(ScopedAdapterOverlay {
+            base_weights: self.base_weights(),
+            snapshot: snap,
+            adapter_override,
+        })
     }
 }
 
@@ -747,13 +865,10 @@ impl ParamOverlayResolver for AdapterBank {
         id: ParamPathId,
         base: &DenseTensor,
     ) -> ModelResult<DenseTensor> {
-        let mut cur = self
-            .base_weights
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| base.clone());
+        let base_bank = self.base_weights();
+        let mut cur = base_bank.get(id).cloned().unwrap_or_else(|| base.clone());
         let snap = self.load_snapshot();
-        // 1. Apply orthogonal base weight transforms (WeightNorm / SpectralNorm / 2:4 / ScaleShift)
+        // 1. Apply orthogonal base weight transforms (WeightNorm / SpectralNorm / 2:4 / ScaleShift / Custom)
         for tf in snap.transforms_for(id) {
             cur = tf.apply(ctx, &cur)?;
         }
@@ -767,7 +882,7 @@ impl ParamOverlayResolver for AdapterBank {
     }
 
     fn has_overlay(&self, id: ParamPathId) -> bool {
-        self.base_weights.has_overlay(id) || self.load_snapshot().has_any_overlay(id)
+        self.base_weights().has_overlay(id) || self.load_snapshot().has_any_overlay(id)
     }
 
     fn overlay_epoch(&self) -> u64 {

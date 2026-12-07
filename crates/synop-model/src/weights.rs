@@ -547,6 +547,112 @@ impl WeightSource for GgufWeightSource {
     }
 }
 
+/// Open dyn-compatible SPI (`0 E0191`) for pluggable weight archive format loaders.
+pub trait WeightSourceLoader: Send + Sync {
+    fn format_family(&self) -> &'static str;
+    fn load_from_bytes(
+        &self,
+        registry: &NetRegistry,
+        shard_rel_path: &str,
+        raw_bytes: &[u8],
+        cpu_ctx: &ComputeContext,
+    ) -> ModelResult<Box<dyn WeightSource>>;
+}
+
+const _: Option<&dyn WeightSourceLoader> = None;
+
+struct BuiltinSafetensorsLoader;
+impl WeightSourceLoader for BuiltinSafetensorsLoader {
+    fn format_family(&self) -> &'static str {
+        "safetensors"
+    }
+    fn load_from_bytes(
+        &self,
+        registry: &NetRegistry,
+        shard_rel_path: &str,
+        raw_bytes: &[u8],
+        cpu_ctx: &ComputeContext,
+    ) -> ModelResult<Box<dyn WeightSource>> {
+        Ok(Box::new(SafetensorsWeightSource::from_bytes(
+            registry,
+            shard_rel_path,
+            raw_bytes,
+            cpu_ctx,
+        )?))
+    }
+}
+
+struct BuiltinGgufLoader;
+impl WeightSourceLoader for BuiltinGgufLoader {
+    fn format_family(&self) -> &'static str {
+        "gguf_v3"
+    }
+    fn load_from_bytes(
+        &self,
+        registry: &NetRegistry,
+        shard_rel_path: &str,
+        raw_bytes: &[u8],
+        _cpu_ctx: &ComputeContext,
+    ) -> ModelResult<Box<dyn WeightSource>> {
+        Ok(Box::new(GgufWeightSource::from_bytes(
+            registry,
+            shard_rel_path,
+            raw_bytes,
+        )?))
+    }
+}
+
+/// Open registry of [`WeightSourceLoader`] plugins (built-in `"safetensors"` & `"gguf_v3"` + OOT loaders).
+pub struct WeightSourceRegistry {
+    loaders: std::sync::RwLock<BTreeMap<String, Arc<dyn WeightSourceLoader>>>,
+}
+
+impl Default for WeightSourceRegistry {
+    fn default() -> Self {
+        Self::with_builtins()
+    }
+}
+
+impl WeightSourceRegistry {
+    pub fn with_builtins() -> Self {
+        let mut map: BTreeMap<String, Arc<dyn WeightSourceLoader>> = BTreeMap::new();
+        map.insert("safetensors".to_owned(), Arc::new(BuiltinSafetensorsLoader));
+        map.insert("gguf_v3".to_owned(), Arc::new(BuiltinGgufLoader));
+        Self {
+            loaders: std::sync::RwLock::new(map),
+        }
+    }
+
+    pub fn register_loader(&self, loader: Arc<dyn WeightSourceLoader>) {
+        self.loaders
+            .write()
+            .unwrap()
+            .insert(loader.format_family().to_owned(), loader);
+    }
+
+    pub fn load_bytes(
+        &self,
+        format_family: &str,
+        registry: &NetRegistry,
+        shard_rel_path: &str,
+        raw_bytes: &[u8],
+        cpu_ctx: &ComputeContext,
+    ) -> ModelResult<Box<dyn WeightSource>> {
+        let loader = self
+            .loaders
+            .read()
+            .unwrap()
+            .get(format_family)
+            .cloned()
+            .ok_or(ModelError::InvalidArgument("unregistered weight format_family"))?;
+        loader.load_from_bytes(registry, shard_rel_path, raw_bytes, cpu_ctx)
+    }
+
+    pub fn registered_formats(&self) -> Vec<String> {
+        self.loaders.read().unwrap().keys().cloned().collect()
+    }
+}
+
 // ============================================================================
 // 0B ZST AliasGroupVerifier, BoundWeightView, WeightBank, WeightBufferBinder
 // ============================================================================

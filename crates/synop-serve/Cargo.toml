@@ -1,0 +1,17 @@
+[package]
+name = "synop-serve"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP Layer 5: Pure Inference Serving Engine (Continuous Batching, Paged KV/State Pool, Collision-Proof Prefix Radix Cache, Stateless Philox Decode, Disaggregated KV Transfer, Speculative + Multi-LoRA SGMV, Zero-Stall Telemetry & Governance — Zero Training / Zero External Crates)"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }
+synop-tensor = { path = "../synop-tensor" }
+synop-nn = { path = "../synop-nn" }
+synop-inspect = { path = "../synop-inspect" }
+synop-model = { path = "../synop-model" }
