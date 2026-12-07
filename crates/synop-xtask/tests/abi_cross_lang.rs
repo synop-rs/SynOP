@@ -285,6 +285,43 @@ assert.strictEqual(OpCode.EMBEDDING_LOOKUP, 0x{:04X});
             "Node TS check ({node_bin}) failed: {}",
             String::from_utf8_lossy(&run_node.stderr)
         );
+
+        // 5. Strict TypeScript static type check (`tsc --noEmit --strict`) via nvm Node 20 + npx
+        let node_dir = PathBuf::from(&node_bin).parent().map(|p| p.to_path_buf());
+        let npx_bin = node_dir
+            .as_ref()
+            .map(|p| p.join("npx"))
+            .filter(|p| p.exists())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "npx".to_string());
+        let mut tsc_cmd = Command::new(&npx_bin);
+        if let Some(dir) = &node_dir {
+            let cur_path = std::env::var("PATH").unwrap_or_default();
+            tsc_cmd.env("PATH", format!("{}:{cur_path}", dir.display()));
+        }
+        if let Ok(tsc_out) = tsc_cmd
+            .args([
+                "--yes",
+                "-p",
+                "typescript",
+                "tsc",
+                "--noEmit",
+                "--strict",
+                "--target",
+                "ES2022",
+                "--module",
+                "ESNext",
+                ts_file.to_str().unwrap(),
+            ])
+            .output()
+        {
+            assert!(
+                tsc_out.status.success(),
+                "TypeScript strict tsc --noEmit failed: {}\n{}",
+                String::from_utf8_lossy(&tsc_out.stdout),
+                String::from_utf8_lossy(&tsc_out.stderr)
+            );
+        }
     }
 
     let _ = std::fs::remove_file(&c_src);

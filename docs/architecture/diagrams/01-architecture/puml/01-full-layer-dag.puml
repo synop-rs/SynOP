@@ -36,8 +36,10 @@ package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep)" as L2 #FFEDD
   component "synop-tensor\n(InlineShapeStrides <=5D / QuantLayoutDescriptor / TensorMeta <=128B\nScaledBlas v2 / Einsum / Async Linalg / RandomizedSpectralEngine)" as TENSOR
 }
 
-package "Layer 1: All-Processor Virtualization (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
+package "Layer 1: All-Processor Virtualization & Multi-GPU Collectives (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
   component "synop-compute & synop-graph\n(Pluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT Equal Plugins]\n3-Tier DType Lowering [Native Typed -> F32 Mixed Accum -> Codec/Cast Fallback]\nStorageFormat-Unified Tensor [Dense + BlockQuantized + PackedSubByte + BitPacked1]\nGraphBackendCompiler SPI [CpuGraphRuntime / CudaGraphCompiler / External OOT]\nVMM ExpandableSegment / PinnedStagingRing / GraphPrivatePool / DeviceMesh)" as COMPUTE
+  component "synop-dist\n(Pluggable CollectiveBackend SPI: NcclCollectiveBackend [Runtime libnccl.so.2]\n+ InProcessCollectiveBackend [CPU/OOT] | Zero Compile-Time -lnccl Link\nDdpGroup [Broadcast + AllReduce(Avg)] | FsdpShardedParam [ZeRO-3 AllGather + ReduceScatter])" as DIST
+  DIST --> COMPUTE
 }
 
 package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9 {
@@ -45,7 +47,7 @@ package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9
 }
 
 package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
-  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n25x QuantScheme: NVFP4/MXFP4/MXFP6/MXFP8/FP4_E2M1_X2/NF4/BnbFP4/HQQ/AWQ/GPTQ/BitNet158/GGUF Q2_K..Q8_0/IQ1_S..IQ4_XS\n10-Attr Pure-Int FloatSpec | RoundToOdd & TiesAway | DTypePromotion Lattice)" as DTYPE
+  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n26x QuantScheme: NVFP4/MXFP4/MXFP6/MXFP8/FP4_E2M1_X2/NF4/BnbFP4/HQQ/AWQ/GPTQ/BitNet158/GGUF Q2_K..Q8_0/IQ1_S..IQ4_XS\n10-Attr Pure-Int FloatSpec | RoundToOdd & TiesAway | DTypePromotion Lattice)" as DTYPE
   component "synop-opschema\n(define_opset! SSOT | IOpSchemaSpec | OpFlags(u64)\n5-Axis Numeric Safety | const CORE_OP_TABLE | Feature Pruning)" as OPSCHEMA
   OPSCHEMA --> DTYPE
 }

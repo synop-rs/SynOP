@@ -1,5 +1,5 @@
 @startuml SynOP_Class_001_DType_StorageFormat_And_AbiTags
-title SynOP Class 001 — crates/synop-dtype/src/format.rs (8B StorageFormat, 25x ScalarDType, Fixed ABI Tags & const fn Policy)
+title SynOP Class 001 — crates/synop-dtype/src/format.rs (8B StorageFormat, 33x ScalarDType, ScalarElement, Fixed ABI Tags & const fn Policy)
 
 set separator none
 skinparam shadowing false
@@ -86,10 +86,10 @@ package "crates/synop-dtype/src/format.rs (#![no_std], 0 external deps)" #E2E8F0
     +0: u32
     .. Frozen C99 #define Ranges (0 = INVALID) ..
     +{static} INVALID = 0 | BOOL = 1
-    +{static} U8..I64 = 2..9 (10..15 reserved)
-    +{static} F16..F64 = 16..20 (21..31 reserved)
-    +{static} F8E4M3FN..F8E4M3B11FNUZ = 32..40 (41..47 reserved)
-    +{static} C64..C128 = 48..49 (50..63 reserved)
+    +{static} U8..I128 = 2..11 | QINT8..QINT32 = 12..14
+    +{static} F16..F128 = 16..21 (22..31 reserved)
+    +{static} F8E4M3FN..F8E4M3B11FNUZ = 32..40 (41..46 reserved)
+    +{static} C32..C256 = 47..50 (51..63 reserved)
     --
     +raw(self): u32
     +is_valid(self): bool
@@ -116,6 +116,7 @@ package "crates/synop-dtype/src/format.rs (#![no_std], 0 external deps)" #E2E8F0
     StandardFloat = 3
     Float8 = 4
     Complex = 5
+    QuantizedAffine = 6
   }
 
   enum CastKind <<rust, enum, repr(u8), 1B>> #FFFFFF {

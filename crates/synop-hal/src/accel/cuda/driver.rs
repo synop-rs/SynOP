@@ -1261,6 +1261,13 @@ impl CudaDevice {
         self.cu_device
     }
 
+    /// Binds this GPU's primary CUDA context as current on the calling OS thread (for external C-ABI services like NCCL).
+    pub fn bind_current_ctx(&self) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.handle))
+    }
+
     pub fn default_stream(&self) -> Arc<CudaStream> {
         Arc::clone(&self.default_stream)
     }

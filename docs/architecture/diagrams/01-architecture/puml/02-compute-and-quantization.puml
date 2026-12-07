@@ -8,7 +8,7 @@ skinparam defaultFontName "DejaVu Sans"
 
 package "Foundation #1: synop-dtype (0-Dep Numeric & Quantization SSOT)" #E2E8F0 {
   component "ScalarDType (33x Dense) & 10-Attr FloatSpec\n(f128/f64/f32/tf32/bf16/f16/c32/c64/c128/c256 + 9x FP8\nbool/u8..u128/i8..i128/qint8/quint8/qint32 | ScalarElement Trait\nPure-Int no_std IEEE-754 F128 & FloatSpec | Canonical qNaN 0x7FC0_0000)" as FLOAT_SW
-  component "QuantBlockSpec, StorageFormat & QuantCodecPair\n(Dense(33x) | CustomFloat | PackedSubByte(FP4_E2M1_X2/FP6) | BitPacked1\nBlockQuantized (25x): NVFP4 (1x16+E4M3+F32), MXFP4/6/8 (1x32+E8M0),\nGGUF Q4_0/Q4_1/Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/Q8_0/IQ1_S..IQ4_XS,\nNF4, BnbFP4, HQQ INT4/INT2, AWQ, GPTQ, BitNet 1.58b)" as QUANT_SPEC
+  component "QuantBlockSpec, StorageFormat & QuantCodecPair\n(Dense(33x) | CustomFloat | PackedSubByte(FP4_E2M1_X2/FP6) | BitPacked1\nBlockQuantized (26x): NVFP4 (1x16+E4M3+F32), MXFP4/6/8 (1x32+E8M0),\nGGUF Q4_0/Q4_1/Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/Q8_0/IQ1_S..IQ4_XS,\nNF4, BnbFP4, HQQ INT4/INT2, AWQ, GPTQ, BitNet 1.58b)" as QUANT_SPEC
   component "Promotion, Scaling, Rounding & Surrogate Rules\n(PyTorch/NumPy DTypePromotion Lattice & AccumulationPolicyTable\nPer-Tensor / Per-Channel / Per-Group / Two-Level NVFP4 / Amax\nNearestEven / TowardZero / RoundToOdd / TiesAway / Philox SR)" as ROUND
 }
 
