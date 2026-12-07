@@ -1,0 +1,193 @@
+@startuml SynOP_Class_157_Model_State
+title SynOP Class 157 — crates/synop-model/src/state.rs (Gate 0 §2.2 #6 Strictly 4 Non-Training State Slots, 32B StateEpochStamp & CoW ModelStateContainer)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-model/src/state.rs (EXACT 9 Concrete Types · Strict 3-Way Split Pillar #3 · Gate 0 §2.2 #6 4 Non-Training Slots ONLY · INV-5 · P9-R2)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: CoW State Container (StateBank), 32B C99 Lineage Stamp & 1B Fork Policy
+  class ModelStateContainer <<rust, service, Clone, Pure Functional CoW Runtime State Container, Alias: StateBank (P9-R2), 0B Training State>> #CCFBF1;line:0D9488 {
+    -registry: Arc<NetRegistry>  [155 frozen topology SSOT]
+    -slots: Arc<BTreeMap<StateSlotKey, ModelStateSlot>>  [O(1) CoW clone]
+    -stamp: StateEpochStamp  [32B Pure C99 POD lineage]
+    -next_branch_seq: Arc<AtomicU64>  [monotonic serving branch allocator]
+    -max_fork_branches: usize  [def 65,536; guards runaway forks]
+    --
+    +{static} DEFAULT_MAX_FORK_BRANCHES: usize = 65_536
+    +{static} empty(registry: Arc<NetRegistry>): Self
+    +{static} from_entries(registry: Arc<NetRegistry>,\n    entries: impl IntoIterator<Item = (StateSlotKey, ModelStateSlot)>): ModelResult<Self>
+    +get(&self, key: StateSlotKey): Option<&#38;ModelStateSlot>
+    +require(&self, key: StateSlotKey): ModelResult<&#38;ModelStateSlot>
+    +with_slot(&self, key: StateSlotKey, slot: ModelStateSlot): ModelResult<Self>  [persistent CoW]
+    +into_with_slot(self, key: StateSlotKey, slot: ModelStateSlot): ModelResult<Self>  [0-clone if unique]
+    +insert_slot(&mut self, key: StateSlotKey, slot: ModelStateSlot): ModelResult<Option<ModelStateSlot>>
+    +advance_epoch(&mut self, expected_epoch: u64): ModelResult<u64>
+    +fork_branch(&self, policy: StateForkPolicy): ModelResult<Self>  [O(1) CoW beam/spec fork]
+    +project_nn_state_map(&self, role: NetRole): ModelResult<StateSlotMap>  [-> 109::StateSlotMap]
+    +commit_nn_state_map(&mut self, role: NetRole, updated: &StateSlotMap): ModelResult<()>
+    +const stamp(&self): StateEpochStamp | +const generation(&self): u64 | +const epoch(&self): u64
+    +len(&self): usize | +is_empty(&self): bool
+  }
+
+  class StateEpochStamp <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy + Eq + Hash>> #FEF3C7;line:D97706 {
+    +generation: u64 [@0..8; monotonic CoW write counter]
+    +epoch: u64 [@8..16; model-step / sync epoch]
+    +branch_id_raw: u64 [@16..24; non-zero StateBranchId]
+    +parent_branch_id_raw: u64 [@24..32; 0 for ROOT, else parent]
+    --
+    +{static} ROOT: Self = { generation: 0, epoch: 0, branch: 1, parent: 0 }
+    +const branch_id(self): Option<StateBranchId>
+    +const parent_branch_id(self): Option<StateBranchId>
+  }
+
+  enum StateForkPolicy <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    ZeroCopyCowAll = 0
+    CowSequenceShareStats = 1
+    ResetSequenceKeepStats = 2
+    DeepDetachSequence = 3
+  }
+
+  ' Row 2: Gate 0 §2.2 #6 4-Variant Non-Training Enum & 2 Payload Structs
+  enum ModelStateSlot <<rust, enum, Clone, Gate 0 §2.2 #6 Strictly 4 Non-Training Variants ONLY (0 Optimizer / 0 EMA)>> #EDE9FE;line:7C3AED {
+    {field} KvCache(KvCacheStateRef)
+    {field} SsmRecurrent(SsmRecurrentState)  [109 Mamba-2 / DeltaNet / RWKV-7 / TTT]
+    {field} Spiking(SpikingStateSlot)  [109 LIF / ALIF detached SNN state]
+    {field} CalibrationAndStats(CalibrationStatsSlot)
+    --
+    +const kind(&self): ModelStateSlotKind
+    +device(&self): ModelResult<DeviceHandle> | +validate(&self): ModelResult<()>
+    +as_kv_cache(&self): ModelResult<&#38;KvCacheStateRef>
+    +as_ssm(&self): ModelResult<&#38;SsmRecurrentState>
+    +as_spiking(&self): ModelResult<&#38;SpikingStateSlot>
+    +as_calibration_stats(&self): ModelResult<&#38;CalibrationStatsSlot>
+    +project_to_nn_slots(&self, slot_id: StateSlotId,\n    out: &mut SmallVec<[(StateSlotId, StateSlot); 2]>): ModelResult<()>  [0B copy]
+  }
+
+  class KvCacheStateRef <<rust, value, Clone, Arc-Backed Paged/Contiguous/MLA KV Ref, 0 Dangling VAs, 0 Host Sync>> #DBEAFE;line:2563EB {
+    +paged_mask: Option<PagedBlockMaskView>  [109 Arc-safe Tensor owner]
+    +k_cache: Option<Tensor>  [contiguous K, paged pool, or MLA c_kv]
+    +v_cache: Option<Tensor>  [contiguous V, paged pool, or None for MLA]
+    +k_pe_cache: Option<Tensor>  [optional MLA decoupled RoPE K]
+    +rope_cache: Option<RopeCacheSlot>  [109 cos/sin + YaRN mscale]
+    +layer_idx: u16 | +num_kv_heads: u16 | +head_dim: u16
+    +page_size: u32 | +cache_position_offset: u32
+    --
+    +{static} from_paged(layer_idx: u16, num_kv_heads: u16, head_dim: u16,\n    k_pool: Tensor, v_pool: Option<Tensor>, paged_mask: PagedBlockMaskView,\n    rope_cache: Option<RopeCacheSlot>): ModelResult<Self>
+    +{static} from_contiguous(layer_idx: u16, num_kv_heads: u16, head_dim: u16,\n    k_cache: Tensor, v_cache: Tensor, rope_cache: Option<RopeCacheSlot>): ModelResult<Self>
+    +to_kv_input_view<'a>(&'a self, kv_scale_desc: Option<&#38;'a Tensor>): ModelResult<KvCacheInputView<'a>>
+    +device(&self): ModelResult<DeviceHandle> | +validate(&self): ModelResult<()>
+  }
+
+  class CalibrationStatsSlot <<rust, value, Clone, Non-Trainable FP8 Amax / Online Scales / RunningNorm / Aux>> #DBEAFE;line:2563EB {
+    +fp8_amax: Option<Fp8AmaxHistory>  [109 device-resident delayed ring; 0 sync]
+    +online_block_scales: Option<Tensor>  [MX / NVFP4 / FP8 online block scale buf]
+    +running_norm: Option<RunningNormStats>  [109 detached BatchNorm / SyncBN stats]
+    +aux_buffer: Option<Tensor>  [109::StateSlotKind::AuxBuffer; non-trainable]
+    --
+    +{static} from_fp8_amax(amax: Fp8AmaxHistory): ModelResult<Self>
+    +{static} from_running_norm(norm: RunningNormStats): ModelResult<Self>
+    +{static} from_online_scales(scales: Tensor): ModelResult<Self>
+    +{static} from_aux_buffer(aux: Tensor): ModelResult<Self>
+    +device(&self): ModelResult<DeviceHandle> | +validate(&self): ModelResult<()>
+  }
+
+  ' Row 3: 3 Compact Fixed-Layout Key / Discriminator / Branch ID Types
+  class StateSlotKey <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 8B, align(4), 0-Pad, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    +slot_id: StateSlotId [@0..4; 109 4B NonZeroU32]
+    +role: NetRole [@4..6; 155 2B NonZeroU16]
+    +kind: ModelStateSlotKind [@6; 1B]
+    +_pad: u8 [@7; zeroed]
+    --
+    +{static} const new(role: NetRole, slot_id: StateSlotId,\n    kind: ModelStateSlotKind): Self
+  }
+
+  enum ModelStateSlotKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Ord + Hash, 4 Non-Training Variants>> #EDE9FE;line:7C3AED {
+    KvCache = 0
+    SsmRecurrent = 1
+    Spiking = 2
+    CalibrationAndStats = 3
+    --
+    +const canonical_name(self): &'static str
+    +const is_sequence_branchable(self): bool  [KvCache | SsmRecurrent | Spiking]
+    +const is_model_wide_stats(self): bool  [CalibrationAndStats]
+  }
+
+  class StateBranchId <<rust, value, repr(transparent) Rust Layout Lock (NOT extern "C" FFI), EXACT 8B NonZeroU64, Option == 8B, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    -0: NonZeroU64  [@0..8; monotonic serving branch id]
+    --
+    +{static} ROOT: Self = NonZeroU64::MIN (1)
+    +{static} const new(raw: u64): Option<Self>
+    +const get(self): u64
+    +const is_root(self): bool
+  }
+}
+
+class "Intra-Crate Leaf Topology (155 — Sole Intra-Crate Import)\n155::{NetRegistry, NetRole, ModelError, ModelResult}\n(StateSlotNotFound, StateSlotKindMismatch, StateEpochMismatch,\n ForbiddenTrainingStateRejected, StateForkLimitExceeded)" as EXT_155_TOPO <<external, synop-model 155>> #F8FAFC;line:64748B
+class "L3a synop-nn Primitive State & Attention (109 / 114)\n109::{StateSlot, StateSlotId, StateSlotMap,\n  SsmRecurrentState, SpikingStateSlot, Fp8AmaxHistory,\n  PagedBlockMaskView, RunningNormStats, RopeCacheSlot}\n114::KvCacheInputView (borrowed zero-sync KV view)" as EXT_109_SLOTS <<external, synop-nn 109 / 114>> #F8FAFC;line:64748B
+class "OpSchema & Tensor Core (011 / 092)\n011::DeviceHandle (8B)\n092::Tensor (8B Arc-backed CoW handle)" as EXT_TENSOR <<external, opschema 011 + tensor 092>> #F8FAFC;line:64748B
+class "L5 Consumers & L6 INV-5 Training Isolation (162/164 vs 177/183)\nL5 162::KvBlockTable & 164::PagedStatePool bind non-training slots\nL6 177::OptimizerStateSlot & 183::AsyncEmaStateSlot are\nSTRICTLY ISOLATED in synop-framework (Gate 0 §2.2 #6; 0 upward dep!)" as EXT_L5_L6 <<external, L5 consumers & L6 isolation>> #F8FAFC;line:64748B
+
+' Internal Relationships (Zero Crossings)
+ModelStateContainer .left.> StateForkPolicy : "fork_branch(policy)"
+ModelStateContainer *-right- StateEpochStamp : "stamp (32B C99)"
+StateEpochStamp .right.> StateBranchId : "branch_id() /\nparent_branch_id()"
+ModelStateContainer *-down- ModelStateSlot : "Arc<BTreeMap<Key, Slot>>"
+ModelStateContainer *-down- StateSlotKey : "BTreeMap key (8B)"
+ModelStateSlot *-left- KvCacheStateRef : "KvCache"
+ModelStateSlot *-right- CalibrationStatsSlot : "CalibrationAndStats"
+ModelStateSlot .down.> ModelStateSlotKind : "kind()"
+StateSlotKey *-right- ModelStateSlotKind : "kind (1B)"
+
+' Clean 4 / 3 / 2 Grid Layout
+StateForkPolicy -[hidden]right-> ModelStateContainer
+ModelStateContainer -[hidden]right-> StateEpochStamp
+StateEpochStamp -[hidden]right-> StateBranchId
+
+StateForkPolicy -[hidden]down-> KvCacheStateRef
+KvCacheStateRef -[hidden]right-> ModelStateSlot
+ModelStateSlot -[hidden]right-> CalibrationStatsSlot
+
+KvCacheStateRef -[hidden]down-> StateSlotKey
+StateSlotKey -[hidden]right-> ModelStateSlotKind
+
+' Anchor All 4 External Boxes Strictly Below Row 3
+StateSlotKey -[hidden]down-> EXT_155_TOPO
+ModelStateSlotKind -[hidden]down-> EXT_109_SLOTS
+CalibrationStatsSlot -[hidden]down-> EXT_L5_L6
+EXT_155_TOPO -[hidden]right-> EXT_TENSOR
+EXT_TENSOR -[hidden]right-> EXT_109_SLOTS
+EXT_109_SLOTS -[hidden]right-> EXT_L5_L6
+
+' External Relationships (Strictly Top -> Down)
+ModelStateContainer o-down- EXT_155_TOPO : "Arc<155::NetRegistry>"
+KvCacheStateRef o-down- EXT_TENSOR : "092::Tensor\n(k/v/k_pe_cache)"
+KvCacheStateRef .down.> EXT_109_SLOTS : "PagedBlockMaskView ->\n114::KvCacheInputView"
+ModelStateSlot o-down- EXT_109_SLOTS : "SsmRecurrentState /\nSpikingStateSlot"
+CalibrationStatsSlot o-down- EXT_109_SLOTS : "Fp8AmaxHistory /\nRunningNormStats"
+ModelStateContainer .down.> EXT_109_SLOTS : "project_nn_state_map() /\ncommit_nn_state_map()"
+ModelStateContainer <.. EXT_L5_L6 : "L5 162/164 bind;\nL6 177/183 strictly disjoint"
+
+legend bottom
+  **Class 157 Invariants (crates/synop-model/src/state.rs — EXACT 9 Concrete Types · Strict 3-Way Split Pillar #3 · Gate 0 §2.2 #6 · INV-5 · P9-R2)**
+  • **Gate 0 §2.2 #6 3-Way StateSlot Isolation**: ModelStateSlot & ModelStateSlotKind (1B Pure C99 POD) contain STRICTLY 4 non-training variants ONLY (KvCache, SsmRecurrent,
+    Spiking, CalibrationAndStats), physically isolated from L6 177::OptimizerStateSlot & 183::AsyncEmaStateSlot (0B optimizer/EMA/training state in L4!).
+  • **Pure Functional CoW Serving Forks (StateBank = ModelStateContainer, P9-R2)**: fork_branch(StateForkPolicy) clones Arc<BTreeMap<StateSlotKey, ModelStateSlot>> in O(1)
+    with monotonic 8B StateBranchId and 32B Pure C99 POD StateEpochStamp provenance for beam search / speculative decoding without state_dict bloat.
+  • **Zero Dangling VAs & Zero Host .item() Sync**: KvCacheStateRef retains Arc-backed 109::PagedBlockMaskView and projects directly to 114::KvCacheInputView<'a>;
+    ModelStateContainer projects role-scoped slots down into 109::StateSlotMap with 0B tensor copy. StateSlotKey (8B) & StateBranchId (8B) are 0-pad Rust Layout Locks.
+endlegend
+
+@enduml

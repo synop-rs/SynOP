@@ -1,0 +1,214 @@
+@startuml SynOP_Class_178_Fw_Workflows_Opt_Impls
+title SynOP Class 178 — crates/synop-framework/src/workflows/opt_impls.rs (6 Concrete Optimizers: AdamW, SGD, Muon [099 Newton-Schulz + 1D AdamW], Lion, Adafactor, Shampoo/SOAP [101 eigh] & OptimizerFactory)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/opt_impls.rs (EXACT 7 Concrete Types · All 6 Impl 177::Optimizer + Unified &self 170::ICoPersistableState P9-R9 · Zero-Host-Sync Conditional Step)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Config-Driven Fluent Builder (Center)
+  class OptimizerFactory <<rust, builder, Config-Driven Fluent Builder for Box dyn Optimizer (0 E0191)>> #FEF3C7;line:D97706 {
+    -kind_tag: u8  [OptimizerStateSlot::OPT_KIND_1..6]
+    -registry: Arc<PathRegistry> | -groups: Vec<ParamGroupConfig>
+    -blas: Option<DenseBlasOps>  [099 for Muon / SOAP]
+    -exact_linalg: Option<Arc<ExactDecompositionEngine>>  [101 for SOAP]
+    -prng_base: PrngKeyHandle  [074 DOMAIN_STOCH_ROUND]
+    -zero_stage: u8 | -default_lr: f64 | -default_weight_decay: f64
+    -beta1: f64 | -beta2: f64 | -eps: f64 | -momentum: f64 | -dampening: f64
+    -nesterov: bool | -amsgrad: bool | -decoupled_wd: bool
+    -quant8_state_block_size: u16 | -fused_multi_tensor: bool
+    -use_kahan_summation: bool | -use_stochastic_rounding: bool
+    -use_soap_eigenbasis: bool | -precond_update_freq: u32 | -max_precond_dim: u32
+    -muon_ns_steps: u8 | -muon_exclude_globs: Vec<Box<str>>
+    --
+    +{static} for_kind(kind_tag: u8, reg: Arc<PathRegistry>,\n    prng: PrngKeyHandle): Result<Self, FrameworkError>
+    +{static} from_kind_name(name: &str, reg: Arc<PathRegistry>,\n    prng: PrngKeyHandle): Result<Self, FrameworkError>
+    +with_kv_overrides(self, kv: &[(&str, &str)]): Result<Self, FrameworkError>
+    +with_default_lr(self, lr: f64): Self | +with_weight_decay(self, wd: f64): Self
+    +with_betas(self, b1: f64, b2: f64): Self | +with_zero_stage(self, s: u8): Self
+    +with_quant8_states(self, block_size: u16): Self | +with_stochastic_rounding(self, en: bool): Self
+    +with_blas(self, blas: DenseBlasOps): Self
+    +with_exact_linalg(self, linalg: Arc<ExactDecompositionEngine>): Self
+    +add_param_group(self, group: ParamGroupConfig): Self
+    +build(self): Result<Box<dyn Optimizer>, FrameworkError>
+  }
+
+  ' Row 2: 3 First-Order Multi-Tensor Optimizers (AdamW, SGD Momentum, Lion)
+  class AdamWOptimizer <<rust, optimizer, Clone, impl 177::Optimizer + 170::ICoPersistableState (&self P9-R9)>> #CCFBF1;line:0D9488 {
+    -state_table: OptimizerStateTable
+    -groups: Vec<ParamGroupConfig>
+    -default_beta1: f64 | -default_beta2: f64
+    -default_eps: f64 | -default_weight_decay: f64
+    -amsgrad: bool | -decoupled_wd: bool
+    -quant8_state_block_size: u16  [0=FP32/BF16 | 256 | 2048]
+    -fused_multi_tensor: bool | -bucket_max_tensors: u16
+    -use_kahan_summation: bool | -use_stochastic_rounding: bool
+    -prng_base: PrngKeyHandle  [074 DOMAIN_STOCH_ROUND]
+    --
+    +{static} new(registry, groups, b1, b2, eps, wd, amsgrad,\n    decoupled_wd, quant8_blk, fused_mta, kahan,\n    stoch_round, prng_base, zero_stage): Result<Self, FrameworkError>
+    +is_quant8_states_enabled(&self): bool
+    .. impl 177::Optimizer + 170::ICoPersistableState ..
+    Fused MTA step_conditional(*skip_flag_dev != 0)
+    Optional 8-bit blockwise states + Kahan + Philox SR
+  }
+
+  class SgdMomentumOptimizer <<rust, optimizer, Clone, impl 177::Optimizer + 170::ICoPersistableState (&self P9-R9)>> #CCFBF1;line:0D9488 {
+    -state_table: OptimizerStateTable
+    -groups: Vec<ParamGroupConfig>
+    -momentum: f64
+    -dampening: f64
+    -weight_decay: f64
+    -nesterov: bool
+    -decoupled_wd: bool
+    -fused_multi_tensor: bool
+    -bucket_max_tensors: u16
+    --
+    +{static} new(registry, groups, momentum, dampening,\n    weight_decay, nesterov, decoupled_wd,\n    fused_multi_tensor, zero_stage): Result<Self, FrameworkError>
+    .. impl 177::Optimizer + 170::ICoPersistableState ..
+    Fused MTA heavy-ball / Nesterov momentum
+    Coupled L2 or decoupled WD; step_conditional(*skip != 0)
+  }
+
+  class LionOptimizer <<rust, optimizer, Clone, impl 177::Optimizer + 170::ICoPersistableState (&self P9-R9)>> #CCFBF1;line:0D9488 {
+    -state_table: OptimizerStateTable
+    -groups: Vec<ParamGroupConfig>
+    -beta1: f64  [def 0.9 sign interpolation]
+    -beta2: f64  [def 0.99 EMA momentum]
+    -weight_decay: f64
+    -quant8_state_block_size: u16  [0 | 256 | 2048]
+    -fused_multi_tensor: bool
+    -bucket_max_tensors: u16
+    --
+    +{static} new(registry, groups, beta1, beta2,\n    weight_decay, quant8_state_block_size,\n    fused_multi_tensor, zero_stage): Result<Self, FrameworkError>
+    .. impl 177::Optimizer + 170::ICoPersistableState ..
+    Single momentum buffer (50% HBM vs AdamW)
+    Fused sign update + decoupled WD + optional 8-bit quant
+  }
+
+  ' Row 3: 3 Factored / Matrix-Orthogonalized / 2nd-Order Optimizers (Adafactor, Muon, Shampoo/SOAP)
+  class AdafactorOptimizer <<rust, optimizer, Clone, impl 177::Optimizer + 170::ICoPersistableState (&self P9-R9)>> #CCFBF1;line:0D9488 {
+    -state_table: OptimizerStateTable
+    -groups: Vec<ParamGroupConfig>
+    -eps1: f64 [def 1e-30] | -eps2: f64 [def 1e-3]
+    -clip_threshold: f64  [def 1.0 RMS clip]
+    -decay_rate: f64  [def 0.8; beta2_t = 1 - t^-decay]
+    -beta1: Option<f64>  [None => 0 first-moment HBM]
+    -weight_decay: f64
+    -scale_parameter: bool | -relative_step: bool | -warmup_init: bool
+    --
+    +{static} new(registry, groups, eps1, eps2, clip_threshold,\n    decay_rate, beta1, wd, scale_param, rel_step,\n    warmup_init, zero_stage): Result<Self, FrameworkError>
+    +{static} should_factor_shape(shape: &[i64]): bool
+    +beta2_for_step(&self, step: u64): f64
+    .. impl 177::Optimizer + 170::ICoPersistableState ..
+    Factored row/col r_t, c_t for rank ge 2; 1D v_t fallback
+  }
+
+  class MuonOptimizer <<rust, optimizer, Clone, 099 Newton-Schulz 2D + 1D AdamW Fallback, impl 177::Optimizer>> #CCFBF1;line:0D9488 {
+    -state_table: OptimizerStateTable
+    -groups: Vec<ParamGroupConfig>
+    -blas: DenseBlasOps  [099 batched GEMM for X_k X_k^T]
+    -muon_momentum: f64 [def 0.95] | -nesterov: bool [def true]
+    -ns_steps: u8 [def 5] | -ns_coeffs: [f32; 3] | -ns_eps: f32
+    -rms_scale_match_adamw: bool  [0.2 * sqrt(max(m, n))]
+    -aux_adamw_exclude_matchers: Vec<PathGlobMatcher>  [embed/head]
+    -aux_beta1: f64 | -aux_beta2: f64 | -aux_eps: f64
+    -aux_lr_ratio: f64 | -weight_decay: f64
+    --
+    +{static} DEFAULT_NS_COEFFS: [f32; 3] = [3.4445, -4.7750, 2.0315]
+    +{static} new(registry, groups, blas, momentum, nesterov, ns_steps,\n    ns_coeffs, rms_match, exclude_matchers, aux_b1, aux_b2,\n    aux_eps, aux_lr_ratio, wd, zero_stage): Result<Self, FrameworkError>
+    +is_muon_eligible(&self, desc: &ParamDescriptor, path: &CanonicalPath): bool
+    +newton_schulz_orthogonalize(&self, m_2d: &Tensor,\n    exec: &ExecutionContext): Result<Tensor, FrameworkError>
+    .. impl 177::Optimizer + 170::ICoPersistableState ..
+    2D matrices -> quintic NS; 1D/ND/embed/head -> AdamW fallback
+  }
+
+  class ShampooSoapOptimizer <<rust, optimizer, Clone, 101::ExactDecompositionEngine::eigh + 099 Kronecker, impl 177::Optimizer>> #CCFBF1;line:0D9488 {
+    -state_table: OptimizerStateTable
+    -groups: Vec<ParamGroupConfig>
+    -exact_linalg: Arc<ExactDecompositionEngine>  [101 async GPU eigh]
+    -blas: DenseBlasOps  [099 G G^T / G^T G & eigenbasis]
+    -use_soap_eigenbasis: bool  [true=SOAP | false=Shampoo]
+    -shampoo_beta: f64 | -adam_beta1: f64 | -adam_beta2: f64
+    -damping_eps: f64  [def 1e-8 Tikhonov ridge]
+    -weight_decay: f64 | -precond_update_freq: u32 [def 10]
+    -start_precond_step: u64 | -max_precond_dim: u32 [def 8192]
+    -graft_to_adam_norm: bool
+    --
+    +{static} new(registry, groups, exact_linalg, blas, use_soap,\n    shampoo_beta, b1, b2, damping_eps, wd, freq,\n    start_step, max_dim, graft, zero_stage): Result<Self, FrameworkError>
+    +refresh_kronecker_preconditioner_async(&self,\n    slot: &mut OptimizerStateSlot, exec: &ExecutionContext)\n    : Result<(), FrameworkError>  [101::eigh zero-stall]
+    .. impl 177::Optimizer + 170::ICoPersistableState ..
+    Persists Kronecker L/R, Q_L/Q_R eigenbases & Adam m/v
+  }
+}
+
+' 3 External Dependency Boxes Strictly Below Row 3
+class "Intra-Crate Optimizer Core (177)\n177::Optimizer (0 E0191 trait)\n177::{OptimizerStateTable, OptimizerStateSlot,\n  ParamGroupConfig, OptimizerStepReceipt (64B),\n  MasterWeightBank, GradClipper, ZeroOptimizerPartitioner}" as EXT_177_CORE <<external, workflows 177>> #F8FAFC;line:64748B
+
+class "L6 Control DIP, Paths & Runtime (170 / 107 / 074 / 150 / 092)\n170::ICoPersistableState (unified &self P9-R9)\n170::FrameworkError | 074::PrngKeyHandle\n107::{PathRegistry, PathGlobMatcher, ParamDescriptor,\n  ParamPathId, GradPathId, CanonicalPath}\n150::MtaGradScanOutput (RO) | 092::Tensor | 013::ExecutionContext | 065::CollectiveDriver" as EXT_170_COMMON <<external, control 170 + nn 107 + inspect 150>> #F8FAFC;line:64748B
+
+class "L2 Dense BLAS & Async Exact LAPACK (099 / 101)\n099::DenseBlasOps (batched GEMM for Muon Newton-Schulz\n  X_k X_k^T & Shampoo/SOAP Kronecker rotations)\n101::ExactDecompositionEngine::eigh (zero-stall async GPU\n  LAPACK via 101::AsyncLinalgInfo::ready_token; 0 static cuSOLVER)" as EXT_099_101_MATH <<external, synop-tensor 099..101>> #F8FAFC;line:64748B
+
+' Clean 1 / 3 / 3 Grid Layout
+AdamWOptimizer -[hidden]right-> SgdMomentumOptimizer
+SgdMomentumOptimizer -[hidden]right-> LionOptimizer
+
+AdafactorOptimizer -[hidden]right-> MuonOptimizer
+MuonOptimizer -[hidden]right-> ShampooSoapOptimizer
+
+' Factory Creation Edges (Clean Centered Top-Down Fan-Out)
+OptimizerFactory -[hidden]down-> SgdMomentumOptimizer
+OptimizerFactory .down.> AdamWOptimizer : "OPT_KIND_ADAMW"
+OptimizerFactory .down.> SgdMomentumOptimizer : "OPT_KIND_SGD"
+OptimizerFactory .down.> LionOptimizer : "OPT_KIND_LION"
+OptimizerFactory .down.> AdafactorOptimizer : "OPT_KIND_ADAFACTOR"
+OptimizerFactory .down.> MuonOptimizer : "OPT_KIND_MUON"
+OptimizerFactory .down.> ShampooSoapOptimizer : "OPT_KIND_SHAMPOO_SOAP"
+
+AdamWOptimizer -[hidden]down-> AdafactorOptimizer
+SgdMomentumOptimizer -[hidden]down-> MuonOptimizer
+LionOptimizer -[hidden]down-> ShampooSoapOptimizer
+
+' Anchor All 3 Externals Strictly Below Row 3
+AdafactorOptimizer -[hidden]down-> EXT_177_CORE
+MuonOptimizer -[hidden]down-> EXT_170_COMMON
+ShampooSoapOptimizer -[hidden]down-> EXT_099_101_MATH
+EXT_177_CORE -[hidden]right-> EXT_170_COMMON
+EXT_170_COMMON -[hidden]right-> EXT_099_101_MATH
+
+' External Realization & Math Backend Edges
+AdamWOptimizer .down.|> EXT_177_CORE : "impl 177::Optimizer"
+SgdMomentumOptimizer .down.|> EXT_177_CORE : "impl 177::Optimizer"
+LionOptimizer .down.|> EXT_177_CORE : "impl 177::Optimizer"
+AdafactorOptimizer .down.|> EXT_177_CORE : "impl 177::Optimizer"
+MuonOptimizer .down.|> EXT_177_CORE : "impl 177::Optimizer"
+ShampooSoapOptimizer .down.|> EXT_177_CORE : "impl 177::Optimizer"
+OptimizerFactory .down.> EXT_177_CORE : "build()\n-> Box<dyn Optimizer>"
+
+MuonOptimizer *-down- EXT_099_101_MATH : "blas: 099::DenseBlasOps\n(5-step Newton-Schulz)"
+ShampooSoapOptimizer *-down- EXT_099_101_MATH : "exact_linalg: 101::eigh +\nblas: 099::DenseBlasOps"
+AdafactorOptimizer .down.|> EXT_170_COMMON : "impl 170::ICoPersistableState (&self P9-R9)"
+MuonOptimizer .down.> EXT_170_COMMON : "107::PathGlobMatcher\n(1D/embed AdamW fallback)"
+
+legend bottom
+  **Class 178 Invariants (crates/synop-framework/src/workflows/opt_impls.rs — EXACT 7 Concrete Types · 0 E0191 Factory · P9-R9)**
+  • **Unified Dyn-Safe Dispatch & Zero-Host-Sync Steps**: All 6 concrete optimizers implement 177::Optimizer (0 E0191) and unified &self 170::ICoPersistableState (P9-R9),
+    executing in-kernel conditional updates (*skip_flag_dev != 0) with 0.0ms host pipeline stalls. OptimizerFactory builds any variant as Box<dyn Optimizer>.
+  • **Muon & Shampoo/SOAP L2 Compute Integration**: MuonOptimizer runs quintic Newton-Schulz via 099::DenseBlasOps on eligible 2D matrices and automatically routes 1D/ND/embed/head
+    params to AdamW fallback via 107::PathGlobMatcher. ShampooSoapOptimizer refreshes Kronecker eigenbases asynchronously via 101::ExactDecompositionEngine::eigh (0 static cuSOLVER).
+  • **Memory-Optimized First-Order Variants**: AdamWOptimizer & LionOptimizer support 8-bit blockwise quantized moments (block 256/2048); AdamW adds Kahan + Philox SR;
+    Lion halves moment HBM; Adafactor factors rank >= 2 second moments into row/col r_t, c_t vectors.
+endlegend
+
+@enduml

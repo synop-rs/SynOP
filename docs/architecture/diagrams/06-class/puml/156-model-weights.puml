@@ -1,0 +1,188 @@
+@startuml SynOP_Class_156_Model_Weights
+title SynOP Class 156 — crates/synop-model/src/weights.rs (0-E0191 WeightSource DIP, 48B WeightShardEntry, O(K) Zero-Copy WeightBank & AliasGroupVerifier)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-model/src/weights.rs (EXACT 7 Concrete Types · Strict 3-Way Split Pillar #2 · Gate 0 DIP 106::ParamOverlayResolver · P9-R2 · 0 Upward Dep)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: O(K) Binder, Immutable / CoW WeightBank & Pluggable WeightSource DIP Trait
+  class WeightBufferBinder <<rust, service, O(K) Batch Zero-Copy Weight Binder, Atomic All-or-Nothing Commit>> #CCFBF1;line:0D9488 {
+    -registry: Arc<NetRegistry>  [155 frozen topology SSOT]
+    -host_importer: Arc<ZeroCopyHostImporter>  [094 zero-copy mmap importer]
+    -require_full_coverage: bool  [def true; blocks partial bind]
+    -verify_alias_groups: bool  [def true; O(1) tying check]
+    -freeze_readonly: bool  [def true; immutable WeightBank]
+    --
+    +{static} new(registry: Arc<NetRegistry>,\n    host_importer: Arc<ZeroCopyHostImporter>): Self
+    +const with_full_coverage(self, req: bool): Self
+    +const with_alias_verification(self, on: bool): Self
+    +const with_freeze_readonly(self, ro: bool): Self
+    +bind_from_source(&self, source: &dyn WeightSource,\n    target_device: DeviceHandle, epoch: u64): ModelResult<WeightBank>
+    +bind_batch_tensors(&self, bindings: &[(ParamPathId, Tensor)],\n    pinned_mmaps: Vec<Arc<MappedFile>>, epoch: u64): ModelResult<WeightBank>
+    +bind_batch_by_name(&self, named: &[(&str, Tensor)],\n    pinned_mmaps: Vec<Arc<MappedFile>>, epoch: u64): ModelResult<WeightBank>
+    +bind_mmap_manifest(&self, manifest: &ShardedWeightManifest,\n    mapped_shards: Vec<Arc<MappedFile>>, device: DeviceHandle,\n    epoch: u64): ModelResult<WeightBank>  [0 upfront dequant]
+  }
+
+  class WeightBank <<rust, service, Clone, impl 106::ParamOverlayResolver, Aliases: IWeightBufferView / WeightBufferView (P9-R2)>> #CCFBF1;line:0D9488 {
+    -registry: Arc<NetRegistry>  [155 frozen topology SSOT]
+    -slots: Arc<[Option<Tensor>]>  [O(1) dense ParamPathId::dense_index()]
+    -pinned_mmaps: Arc<[Arc<MappedFile>]>  [retains 64-bit >4GiB mmap lifetime]
+    -epoch: u64  [monotonic generation -> 136::GuardKey]
+    -bound_count: usize
+    -is_frozen_readonly: bool  [rejects cow_replace if true]
+    --
+    +registry(&self): &Arc<NetRegistry>
+    +get(&self, id: ParamPathId): Option<&#38;Tensor>  [O(1) dense lookup]
+    +require(&self, id: ParamPathId): ModelResult<&#38;Tensor>
+    +cow_replace(&self, updates: &[(ParamPathId, Tensor)]): ModelResult<Self>
+    +expose_raw_views<'a>(&'a self): impl Iterator<Item = BoundWeightView<'a>>
+    +expose_unique_canonical_views<'a>(&'a self): impl Iterator<Item = BoundWeightView<'a>>
+    +verify_complete(&self): ModelResult<()>
+    +const epoch(&self): u64 | +const bound_count(&self): usize
+    +const is_frozen_readonly(&self): bool
+    +total_physical_bytes(&self): ModelResult<u64>
+    .. impl 106::ParamOverlayResolver (Gate 0 DIP; 0 _parameters mut) ..
+    +resolve_param(&self, id: ParamPathId, base: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +has_overlay(&self, id: ParamPathId): bool | +overlay_epoch(&self): u64
+    +active_adapter_tag(&self): Option<u64>  [None: base weights only]
+  }
+
+  interface WeightSource <<rust, trait, dyn-compatible, 0 E0191 / 0 E0038, Send + Sync, Zero-Copy Hydration DIP>> #FEF3C7;line:D97706 {
+    +source_kind(&self): &'static str
+    +manifest(&self): &ShardedWeightManifest
+    +hydrate_tensor(&self, entry: &WeightShardEntry,\n    target_device: DeviceHandle): ModelResult<Tensor>  [0 dequant of BlockQuantized]
+    +hydrate_batch(&self, entries: &[&WeightShardEntry],\n    target_device: DeviceHandle,\n    out: &mut Vec<(ParamPathId, Tensor)>): ModelResult<()>  [default overridable]
+    +backing_va_and_offset(&self, entry: &WeightShardEntry): Option<(u64, i64)>  [default None]
+    --
+    .. Unidirectional DIP (0 Upward Cargo Dep from synop-model) ..
+    const _: Option<&#38;dyn WeightSource> = None;
+    Implemented downstream by 191::synop-translate (Safetensors / GGUF v3 /
+    Zero-Pickle .pt2) and L6 174::AsyncCheckpointEngine.
+  }
+
+  ' Row 2: 0B ZST Tying Verifier, Read-Only View, ZIP-Slip Guarded Manifest & 48B Shard Entry
+  class AliasGroupVerifier <<rust, utility, ZST, EXACT 0B, Copy + Default, O(1) Weight-Tying Proof>> #E0E7FF;line:4F46E5 {
+    .. Stateless Zero-Sized Type (size_of == 0) ..
+    Turns silent assign=True tying cuts into
+    immediate Err(ModelError::AliasGroupMismatch)
+    over 107::AliasGroupTable (VA + byte_offset)
+    --
+    +{static} verify_all_groups(registry: &NetRegistry,\n    slots: &[Option<Tensor>]): ModelResult<()>
+    +{static} verify_single_group(registry: &NetRegistry,\n    group: AliasGroupId, slots: &[Option<Tensor>]): ModelResult<()>
+    +{static} propagate_canonical_tie(registry: &NetRegistry,\n    group: AliasGroupId, canonical_tensor: &Tensor,\n    slots: &mut [Option<Tensor>]): ModelResult<()>  [0-copy cow_clone]
+  }
+
+  class "BoundWeightView&#60;'a&#62;" as BoundWeightView <<rust, value, Copy + Clone, Read-Only Export View, 0 id() Keys, 0 Pickle>> #DBEAFE;line:2563EB {
+    +canonical_path: &'a str  ["{net_role}::{param_path}"]
+    +tensor: &'a Tensor  [092 read-only borrow]
+    +path_id: ParamPathId  [107 4B NonZeroU32]
+    +alias_group: Option<AliasGroupId>  [011 4B NPO]
+    +role: NetRole  [155 2B NonZeroU16]
+    +is_canonical_tie_owner: bool
+    +is_read_only: bool
+    --
+    .. Read-Only Export Contract ..
+    Consumed by L6 174::AsyncCheckpointEngine (DCP)
+    and 191::synop-translate with 0 state_dict bloat.
+  }
+
+  class ShardedWeightManifest <<rust, value, Clone, Immutable Sharded Manifest, 040::PathNormalizer ZIP-Slip Guarded>> #DBEAFE;line:2563EB {
+    -format_family: Arc<str>  ["safetensors" | "gguf_v3" | "synop_dcp" | ...]
+    -shard_rel_paths: Box<[Arc<str>]>  [normalized via 040::PathNormalizer]
+    -shard_byte_sizes: Box<[u64]>  [64-bit >4GiB safe]
+    -shard_sha256: Box<[ [u8; 32] ]>  [per-shard cryptographic digest]
+    -entries: Box<[WeightShardEntry]>  [sorted asc by ParamPathId; O(log K)]
+    -manifest_fingerprint: u64
+    --
+    +{static} new(format_family: impl Into<Arc<str>>, raw_shard_paths: &[&str],\n    shard_byte_sizes: Vec<u64>, shard_sha256: Vec<[u8; 32]>,\n    entries: Vec<WeightShardEntry>): ModelResult<Self>
+    +lookup(&self, id: ParamPathId): Option<&#38;WeightShardEntry>  [O(log K)]
+    +entries(&self): &[WeightShardEntry] | +shard_rel_paths(&self): &[Arc<str>]
+    +shard_byte_sizes(&self): &[u64] | +shard_sha256(&self): &[ [u8; 32] ]
+    +format_family(&self): &str | +const manifest_fingerprint(&self): u64
+    +total_bytes(&self): u64
+    +validate_against_registry(&self, registry: &NetRegistry): ModelResult<()>
+  }
+
+  class WeightShardEntry <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 48B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +byte_offset: u64 [@0..8; 64-bit >4GiB safe]
+    +byte_len: u64 [@8..16]
+    +scale_byte_offset: u64 [@16..24; 0 if dense or inline GGUF]
+    +scale_byte_len: u64 [@24..32]
+    +storage_format: StorageFormat [@32..40; 001 8B align 4]
+    +path_id: ParamPathId [@40..44; 107 4B NonZeroU32]
+    +shard_index: u16 [@44..46]
+    +flags: u16 [@46..48]
+    --
+    +{static} FLAG_MMAP_ZERO_COPY=1 shl 0 | FLAG_TIED_ALIAS=1 shl 1 | FLAG_READ_ONLY=1 shl 2
+    +{static} FLAG_HAS_ZERO_POINT=1 shl 3 | FLAG_HAS_SECONDARY_SCALE=1 shl 4
+    +checked_data_end(&self): ModelResult<u64>
+    +checked_scale_end(&self): ModelResult<u64>
+  }
+}
+
+class "Intra-Crate Leaf Topology (155 — Sole Intra-Crate Import)\n155::{NetRegistry, NetRole, ModelError, ModelResult}\n(AliasGroupMismatch, WeightIncomplete, WeightShapeMismatch,\n WeightFormatMismatch, WeightSourceFailed, ShardOutOfBounds,\n ReadOnlyWeightViolation)" as EXT_155_TOPO <<external, synop-model 155>> #F8FAFC;line:64748B
+class "L3a synop-nn DIP & Path SSOT (106..108)\n106::ParamOverlayResolver (0 E0191 Gate 0 DIP)\n106::NnError | 108::ForwardHints\n107::{ParamPathId (4B), PathRegistry, AliasGroupTable}" as EXT_NN_DIP <<external, synop-nn 106..108>> #F8FAFC;line:64748B
+class "PAL 64-bit Mmap, DType & Zero-Copy Tensor (001 / 011 / 039..040 / 092 / 094)\n001::StorageFormat (8B align 4)\n011::{AliasGroupId (4B), DeviceHandle (8B)}\n039::MappedFile (64-bit >4GiB zero-copy lifetime)\n040::PathNormalizer::normalize_archive_entry (ZIP-Slip guard)\n092::Tensor (8B CoW) | 094::ZeroCopyHostImporter" as EXT_PAL_TENSOR <<external, dtype + opschema + pal + tensor>> #F8FAFC;line:64748B
+class "Downstream WeightSource Impls & Consumers (174 / 191 — 0 Upward Dep)\n191::synop-translate (Safetensors / GGUF v3 / Zero-Pickle .pt2)\nL6 174::AsyncCheckpointEngine (Zero-Pickle DCP save/restore)\n(Implement 156::WeightSource downward; consume BoundWeightView)" as EXT_DOWNSTREAM <<external, downstream 174 / 191>> #F8FAFC;line:64748B
+
+' Internal Relationships (All Horizontal Edges Left-to-Right: WeightBank <- WeightBufferBinder -> WeightSource)
+WeightBank <.right. WeightBufferBinder : "commits atomic\nO(K) WeightBank"
+WeightBufferBinder .right.> WeightSource : "bind_from_source(&dyn)"
+WeightBufferBinder .down.> AliasGroupVerifier : "O(1) verify_all_groups /\npropagate_canonical_tie"
+WeightBufferBinder .down.> ShardedWeightManifest : "bind_mmap_manifest()"
+WeightBank .down.> BoundWeightView : "expose_raw_views() /\nexpose_unique_canonical_views()"
+WeightBank .down.> AliasGroupVerifier : "cow_replace() re-proves ties"
+WeightSource .down.> ShardedWeightManifest : "manifest()"
+WeightSource .down.> WeightShardEntry : "hydrate_tensor()"
+ShardedWeightManifest *-right- WeightShardEntry : "entries:\nBox<[48B]>"
+
+' Clean 3 / 4 Grid Layout (Zero Horizontal Crossings)
+WeightBank -[hidden]right-> WeightBufferBinder
+WeightBufferBinder -[hidden]right-> WeightSource
+
+WeightBank -[hidden]down-> BoundWeightView
+BoundWeightView -[hidden]right-> AliasGroupVerifier
+AliasGroupVerifier -[hidden]right-> ShardedWeightManifest
+ShardedWeightManifest -[hidden]right-> WeightShardEntry
+
+' Anchor All 4 External Boxes Strictly Below Row 2
+BoundWeightView -[hidden]down-> EXT_155_TOPO
+AliasGroupVerifier -[hidden]down-> EXT_NN_DIP
+ShardedWeightManifest -[hidden]down-> EXT_PAL_TENSOR
+WeightShardEntry -[hidden]down-> EXT_DOWNSTREAM
+EXT_155_TOPO -[hidden]right-> EXT_NN_DIP
+EXT_NN_DIP -[hidden]right-> EXT_PAL_TENSOR
+EXT_PAL_TENSOR -[hidden]right-> EXT_DOWNSTREAM
+
+' External Relationships (Strictly Top -> Down, Zero Side-Margin Pull)
+WeightBank o-down- EXT_155_TOPO : "Arc<155::NetRegistry>"
+WeightBank ..-down-|> EXT_NN_DIP : "impl 106::ParamOverlayResolver\n(Gate 0 DIP; 0 _parameters mut)"
+WeightBank o-down- EXT_PAL_TENSOR : "Arc<[Arc<039::MappedFile>]>\n+ 092::Tensor slots"
+WeightBufferBinder o-down- EXT_PAL_TENSOR : "094::ZeroCopyHostImporter"
+ShardedWeightManifest .down.> EXT_PAL_TENSOR : "040::PathNormalizer\n(ZIP-Slip firewall)"
+WeightSource <|-down.. EXT_DOWNSTREAM : "191 & 174 impl downward\n(0 upward Cargo dep)"
+
+legend bottom
+  **Class 156 Invariants (crates/synop-model/src/weights.rs — EXACT 7 Concrete Types · Strict 3-Way Split Pillar #2 · Gate 0 DIP · P9-R2)**
+  • **Zero Upward Dependency via WeightSource DIP**: WeightSource (0 E0191 / 0 E0038) decouples L4 from 191::synop-translate (Safetensors / GGUF v3 / .pt2) and L6
+    174::AsyncCheckpointEngine; WeightBank (aliases IWeightBufferView / WeightBufferView, P9-R2) implements 106::ParamOverlayResolver for 0-mutation external weight resolution.
+  • **O(K) Dense Binding & O(1) Weight-Tying Proof**: WeightBufferBinder eliminates O(M*K) scans and pointer id() keys by indexing dense ParamPathId slots directly;
+    0B ZST AliasGroupVerifier proves VA+offset equivalence across 107::AliasGroupTable (blocking silent assign=True tying cuts with ModelError::AliasGroupMismatch).
+  • **64-bit >4GiB Zero-Copy & ZIP-Slip Firewall**: WeightShardEntry (48B align 8 repr(C) Rust Layout Lock, NOT extern "C" FFI, 0-pad) checks u64 data/scale bounds;
+    ShardedWeightManifest normalizes every path via 040::PathNormalizer; WeightBank pins Arc<039::MappedFile> and exports read-only BoundWeightView<'a> (0 state_dict/Pickle).
+endlegend
+
+@enduml

@@ -1,0 +1,192 @@
+@startuml SynOP_Class_171_Fw_Control_Actions
+title SynOP Class 171 — crates/synop-framework/src/control/actions.rs (L6-Exclusive INV-5 ControlAction, Cross-Rank CollectiveDriver ActionArbitrator, 64B Pure C99 ActionDispatchReceipt & Execution Log)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/control/actions.rs (EXACT 7 Concrete Types · Imports 170 Only · L6-Exclusive INV-5 Actions · 64B Pure C99 Receipt · 0 Workflows Import)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Arbitrator, Immutable Envelope & Bounded Execution Log
+  class ActionArbitrator <<rust, service, Send + Sync, Cross-Rank Deterministic Consensus via 065 CollectiveDriver>> #CCFBF1;line:0D9488 {
+    -control_plane: Arc<ControlPlane>  [170 epoch & lifecycle check]
+    -comm_driver: Option<Arc<dyn CollectiveDriver>>  [065 ReduceCommOp::Max U64]
+    -execution_log: Arc<ActionExecutionLog>
+    -next_action_id: AtomicU64  [monotonic >= 1 -> NonZeroU64]
+    -arbitration_timeout_ms: u32
+    -strict_fingerprint_match: bool
+    --
+    +{static} new(control_plane: Arc<ControlPlane>,\n    comm_driver: Option<Arc<dyn CollectiveDriver>>,\n    execution_log: Arc<ActionExecutionLog>,\n    arbitration_timeout_ms: u32, strict_fp: bool): FrameworkResult<Arc<Self>>
+    +allocate_action_id(&self): FrameworkResult<NonZeroU64>
+    +arbitrate_local(&self, candidates: &[ActionEnvelope]): FrameworkResult<Option<ActionEnvelope>>
+    +arbitrate_across_ranks(&self, local_candidates: &[ActionEnvelope],\n    scratch_u64_buf: Option<&#38;mut dyn DeviceBuffer>,\n    device: Option<&#38;dyn HardwareDevice>, stream: Option<&#38;dyn ExecutionStream>,\n    exec_ctx: ExecutionContext): FrameworkResult<Option<ActionEnvelope>>
+    +record_dispatch_receipt(&self, receipt: ActionDispatchReceipt)
+    +execution_log(&self): &Arc<ActionExecutionLog>
+    .. Split-Brain Prevention ..
+    Single-word AllReduce(Max, U64) over consensus_pack_u64() guarantees
+    every rank executes the identical winning ControlAction at step T.
+  }
+
+  class ActionEnvelope <<rust, value, Clone, Immutable Step/Epoch-Stamped ControlAction Proposal>> #DBEAFE;line:2563EB {
+    +action_id: NonZeroU64  [8B unique monotonic ID]
+    +epoch: RunEpochId  [170 16B Pure C99 POD]
+    +step: u64
+    +created_at_ns: InstantNs  [042::MonotonicClock]
+    +priority: ActionPriority  [1B repr(u8)]
+    +source_rank: u32
+    +origin_guard: &'static str
+    +action: ControlAction
+    +action_fingerprint64: u64  [deterministic FNV-1a structural hash]
+    +require_micro_probe_verify: bool  [triggers L3b verify before 2PC commit]
+    --
+    +{static} new(action_id: NonZeroU64, epoch: RunEpochId, step: u64,\n    source_rank: u32, origin_guard: &'static str, priority: ActionPriority,\n    action: ControlAction, require_micro_probe_verify: bool): FrameworkResult<Self>
+    +const consensus_pack_u64(&self): u64  [(prio<<56)|(disc<<48)|(fp&48b)]
+    +validate(&self, active_epoch: RunEpochId,\n    state: TrainingLifecycleState): ActionValidationResult
+  }
+
+  class ActionExecutionLog <<rust, service, Send + Sync, Bounded Lock-Minimal Ring of 64B Receipts>> #CCFBF1;line:0D9488 {
+    -capacity: usize  [DEFAULT_CAPACITY = 4096]
+    -entries: RwLock<VecDeque<ActionDispatchReceipt>>
+    -total_recorded: CacheLinePadded<AtomicU64>
+    -total_evicted: CacheLinePadded<AtomicU64>
+    -total_applied: CacheLinePadded<AtomicU64>
+    -total_rolled_back: CacheLinePadded<AtomicU64>
+    -total_rejected: CacheLinePadded<AtomicU64>
+    --
+    +{static} DEFAULT_CAPACITY: usize = 4096
+    +{static} new(capacity: usize): FrameworkResult<Arc<Self>>
+    +append(&self, receipt: ActionDispatchReceipt)
+    +latest(&self): Option<ActionDispatchReceipt>
+    +snapshot_since_step(&self, min_step: u64,\n    out: &mut Vec<ActionDispatchReceipt>): usize
+    +snapshot_for_epoch(&self, epoch: RunEpochId,\n    out: &mut Vec<ActionDispatchReceipt>): usize
+    +counters(&self): (u64, u64, u64, u64, u64)
+  }
+
+  ' Row 2: Priority Enum & L6-Exclusive 13-Variant ControlAction Enum
+  enum ActionPriority <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Ord + Hash + Default, Total Precedence>> #EDE9FE;line:7C3AED {
+    {field} Advisory = 0  [default]
+    {field} Normal = 1
+    {field} Elevated = 2
+    {field} Critical = 3
+    {field} EmergencyHalt = 4
+    --
+    +{static} MAX_DISCRIMINANT: u8 = 4
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const rank_weight(self): u8
+    +const preempts(self, other: Self): bool
+  }
+
+  enum ControlAction <<rust, enum, Clone, L6-Exclusive INV-5 Declarative Action Algebra, 13 Variants, GATE-07 Guarded>> #EDE9FE;line:7C3AED {
+    {field} SkipStep { reason_code: u16, zero_grad_buffers: bool }  [disc=1]
+    {field} ScaleLoss { new_scale_factor: f64, reset_growth_tracker: bool }  [disc=2]
+    {field} ClipOrDampLr { selector: PathSelector, lr_scale_multiplier: f32, max_grad_norm: Option<f32> }  [disc=3]
+    {field} RollbackToEpoch { target_epoch: RunEpochId, target_version_id: u64, restore_optimizer_and_scaler: bool }  [disc=4]
+    {field} TriggerReshard { target_sharding: Option<ShardingSpecId>, excluded_ranks: Box<[u32]>,\n    admitted_member_ids: Box<[Box<str>]>, abort_existing_first: bool }  [disc=5]
+    {field} UpdatePrecisionPolicy { selector: PathSelector, target_format: StorageFormat,\n    pin_fp32_coords: bool, require_qat_ste: bool, trigger_jit_recompile: bool }  [disc=6; GATE-07]
+    {field} EmitCheckpoint { version_tag: Box<str>, is_milestone: bool, sync_blocking: bool }  [disc=7]
+    {field} PauseAndInspect { reason: Box<str>, enable_flight_dump: bool, max_pause_ms: u32 }  [disc=8]
+    {field} SetTrainable { selector: PathSelector, trainable: bool }  [disc=9]
+    {field} SwapAdapter { selector: PathSelector, adapter_id: u64, enable: bool }  [disc=10]
+    {field} AttachIntervention { spec: InterventionSpec }  [disc=11; 143 pure functional]
+    {field} AdjustDomainHomeostasis { selector: PathSelector, domain_kind: u8, param_a: f32, param_b: f32, param_c: f32 }  [disc=12; ADR-018]
+    {field} RebalanceCpuPartition { partition: CorePartition, new_ratio_pct: u8 }  [disc=13; 043]
+    --
+    +{static} DOMAIN_SNN_LIF: u8 = 1 | DOMAIN_DEFORM_OOB: u8 = 2 | DOMAIN_GNN_SMOOTH: u8 = 3
+    +const action_discriminant(&self): u8 | +const default_priority(&self): ActionPriority
+    +const requires_two_phase_tx(&self): bool | +const requires_cross_rank_consensus(&self): bool
+    +validate_semantics(&self): ActionValidationResult  [enforces GATE-07 FP32_COORD_REQUIRED]
+    +deterministic_fingerprint64(&self): u64  [FNV-1a across all 13 variants]
+  }
+
+  ' Row 3: Validation Result Enum & 64B Pure C99 POD Dispatch Receipt
+  enum ActionValidationResult <<rust, enum, Clone + Eq, Static & Runtime Validation Outcome>> #EDE9FE;line:7C3AED {
+    {field} Valid
+    {field} ValidWithWarning { code: u16, detail: &'static str }
+    {field} RejectedInvalidParam { field: &'static str, reason: &'static str }
+    {field} RejectedStaleEpoch { action_epoch: RunEpochId, active_epoch: RunEpochId }
+    {field} RejectedLifecycleForbidden { state: TrainingLifecycleState, action_tag: u8 }
+    {field} RejectedConflictWithHigherPriority { winning_action_id: NonZeroU64, winning_priority: ActionPriority }
+    --
+    +const is_executable(&self): bool
+    +into_result(self, action_tag: u8): FrameworkResult<()>
+  }
+
+  class ActionDispatchReceipt <<rust, value, repr(C) Pure C99 POD, EXACT 64B (1 CL), align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +action_id: u64  [@0..8]
+    +step: u64  [@8..16]
+    +dispatched_at_ns: u64  [@16..24]
+    +completed_at_ns: u64  [@24..32]
+    +action_fingerprint64: u64  [@32..40]
+    +epoch: RunEpochId  [@40..56; 16B Pure C99 POD]
+    +source_rank: u32  [@56..60]
+    +action_discriminant: u8  [@60..61]
+    +priority_raw: u8  [@61..62; ActionPriority raw]
+    +outcome_code: u8  [@62..63; OUTCOME_APPLIED..FAILED 1..=5]
+    +flags: u8  [@63..64; CONSENSUS|TX_COMMIT|PROBE|RECOMPILE]
+    --
+    +{static} OUTCOME_APPLIED: u8 = 1 | ROLLED_BACK = 2 | REJECTED = 3 | NOOP_SUPERSEDED = 4 | FAILED = 5
+    +{static} FLAG_CONSENSUS_AGREED: u8 = 1 | TX_COMMITTED = 2 | MICRO_PROBE_PASSED = 4 | RECOMPILE_TRIGGERED = 8
+    +const duration_ns(self): u64 | +const priority(self): Option<ActionPriority>
+    +const is_applied(self): bool | +const was_rolled_back(self): bool
+  }
+}
+
+class "Intra-Crate Leaf Control Plane (170)\n170::{ControlPlane, RunEpochId (16B Pure C99),\n  TrainingLifecycleState (1B), FrameworkError, FrameworkResult}" as EXT_170_PLANE <<external, synop-framework 170>> #F8FAFC;line:64748B
+class "Frozen L0 HAL, Collective & PAL (039..065)\n039::CacheLinePadded | 042::{MonotonicClock, InstantNs}\n043::CorePartition | 052::{HardwareDevice, DeviceBuffer, ExecutionStream}\n065::{CollectiveDriver::all_reduce, CollectiveOpSpec}" as EXT_L0_HAL <<external, L0 pal + hal + coll>> #F8FAFC;line:64748B
+class "Frozen Foundation & L3b Selectors (001..143)\n001::{ScalarDType, StorageFormat} | 011::ShardingSpecId\n013::ExecutionContext | 018::{CollectiveOpKind, ReduceCommOp::Max}\n143::{InterventionSpec, PathSelector}" as EXT_FOUND_L3B <<external, dtype + opschema + inspect 143>> #F8FAFC;line:64748B
+
+' Clean 3 / 2 / 2 Grid Layout (ActionArbitrator Center-Top -> Direct Left Log & Direct Right Envelope!)
+ActionExecutionLog -[hidden]right-> ActionArbitrator
+ActionArbitrator -[hidden]right-> ActionEnvelope
+
+ActionPriority -[hidden]right-> ControlAction
+ActionDispatchReceipt -[hidden]right-> ActionValidationResult
+
+ActionExecutionLog -[hidden]down-> ActionPriority
+ActionArbitrator -[hidden]down-> ControlAction
+ActionPriority -[hidden]down-> ActionDispatchReceipt
+ControlAction -[hidden]down-> ActionValidationResult
+
+' Internal Relationships
+ActionArbitrator o-left- ActionExecutionLog : "execution_log:\nArc<...>"
+ActionArbitrator .right.> ActionEnvelope : "arbitrate_local /\narbitrate_across_ranks"
+ActionEnvelope *-down- ActionPriority : "priority (1B)"
+ActionEnvelope *-down- ControlAction : "action (13 variants)"
+ActionEnvelope .down.> ActionValidationResult : "validate()"
+ControlAction .left.> ActionPriority : "default_priority()"
+ControlAction .down.> ActionValidationResult : "validate_semantics()"
+ActionExecutionLog *-down- ActionDispatchReceipt : "entries: VecDeque\n(64B Pure C99 POD)"
+ActionArbitrator .down.> ActionDispatchReceipt : "record_dispatch_receipt()"
+
+' External Tier Cleanly Below Package
+ActionDispatchReceipt -[hidden]down-> EXT_170_PLANE
+ActionValidationResult -[hidden]down-> EXT_L0_HAL
+ActionValidationResult -[hidden]down-> EXT_FOUND_L3B
+EXT_170_PLANE -[hidden]right-> EXT_L0_HAL
+EXT_L0_HAL -[hidden]right-> EXT_FOUND_L3B
+
+ActionArbitrator o-down- EXT_170_PLANE : "control_plane:\nArc<170::ControlPlane>"
+ActionArbitrator o-down- EXT_L0_HAL : "comm_driver: Option<Arc<dyn\n065::CollectiveDriver>> (Max U64)"
+ControlAction ..> EXT_FOUND_L3B : "143::{PathSelector, InterventionSpec}\n001::StorageFormat | 011::ShardingSpecId"
+
+legend bottom
+  **Class 171 Invariants (crates/synop-framework/src/control/actions.rs — EXACT 7 Concrete Types · Imports 170 Only · INV-5 / GATE-07)**
+  • **L6-Exclusive Declarative Action Algebra (INV-5)**: All 13 mutating training control actions (SkipStep, ScaleLoss, ClipOrDampLr, RollbackToEpoch, TriggerReshard,
+    UpdatePrecisionPolicy, EmitCheckpoint, PauseAndInspect, SetTrainable, SwapAdapter, AttachIntervention, AdjustDomainHomeostasis, RebalanceCpuPartition) live exclusively in L6.
+  • **Single-Word Cross-Rank Consensus**: ActionEnvelope::consensus_pack_u64() packs (priority[63:56] | discriminant[55:48] | fingerprint48[47:0]) into one u64 reduced via
+    065::CollectiveDriver::all_reduce(ReduceCommOp::Max, U64), eliminating split-brain rank divergence; GATE-07 rejects sub-F32 UpdatePrecisionPolicy when pin_fp32_coords == true.
+  • **64B (1 CL) Pure C99 Audit Receipt**: ActionDispatchReceipt is EXACT 64B (align 8, 0B implicit pad, zero bool/enum/NonZero) embedding 16B RunEpochId for C99 FFI & Parquet sinks.
+endlegend
+
+@enduml

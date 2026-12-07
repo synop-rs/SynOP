@@ -1,0 +1,203 @@
+@startuml SynOP_Class_179_Fw_Workflows_Lr_Sched
+title SynOP Class 179 — crates/synop-framework/src/workflows/lr_sched.rs (0-E0191 LrSchedule, 5 Zero-Pickle Pure C99 POD Schedules, WSD Checkpointable Branch & L6 ControlAction Damping)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/lr_sched.rs (EXACT 8 Concrete Types · 5 Pure C99 POD Schedules · Unified &self 170::ICoPersistableState P9-R9 · Downward 171::ControlAction)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Stateful Controller, Core Pure Functional LrSchedule Trait (0 E0191) & Composite Chained Schedule
+  class LrScheduleController <<rust, service, impl 170::ICoPersistableState (&self P9-R9), 171 ControlAction Damping + Tx Rollback>> #CCFBF1;line:0D9488 {
+    -schedule: Box<dyn LrSchedule>
+    -current_step: u64  [advances ONLY on receipt.was_applied()]
+    -global_damping_factor: f64  [in (0.0, 1.0], def 1.0]
+    -global_damping_remaining_steps: u64  [0=persistent | >0=TTL]
+    -group_damping_overrides: BTreeMap<u16, (f64, u64)>
+    -active_control_tx_id: Option<u64>  [170::ControlTxId P9-R10]
+    -pre_tx_snapshot: Option<(f64, u64, BTreeMap<u16, (f64, u64)>)>
+    -last_applied_lrs: SmallVec<[(u16, f64); 8]>
+    --
+    +{static} new(schedule: Box<dyn LrSchedule>): Result<Self, FrameworkError>
+    +current_step(&self): u64 | +global_damping_factor(&self): f64
+    +effective_lr_for_group(&self, group_id: u16, base_lr: f64): f64
+    +step_and_apply(&mut self, opt: &mut dyn Optimizer,\n    prev_receipt: Option<&#38;OptimizerStepReceipt>): Result<f64, FrameworkError>
+    +apply_control_damping(&mut self, group_id: Option<u16>,\n    scale: f64, duration_steps: u64, tx_id: Option<u64>): Result<(), FrameworkError>
+    +apply_control_action(&mut self, action: &ControlAction,\n    opt: &dyn Optimizer, tx_id: Option<u64>): Result<bool, FrameworkError>
+    +commit_control_tx(&mut self, tx_id: u64): Result<(), FrameworkError>
+    +rollback_control_tx(&mut self, tx_id: u64): Result<bool, FrameworkError>
+    +trigger_decay_branch(&mut self, decay_steps: u64,\n    branch_ckpt_version: u64): Result<(), FrameworkError>
+    +last_applied_lrs(&self): &[(u16, f64)]
+    .. impl 170::ICoPersistableState (&self P9-R9) ..
+  }
+
+  interface LrSchedule <<rust, trait, 0 E0191 / 0 E0038, Supertrait 170::ICoPersistableState + Send + Sync>> #FEF3C7;line:D97706 {
+    .. Pure Functional Deterministic Evaluation + Checkpointable WSD Branch Hook ..
+    +schedule_name(&self): &'static str
+    +lr_at(&self, step: u64, base_lr: f64): f64
+    +total_steps(&self): Option<u64>
+    +validate(&self): Result<(), FrameworkError>
+    +trigger_decay_branch(&mut self, branch_step: u64,\n    decay_steps: u64, branch_ckpt_version: u64)\n    : Result<(), FrameworkError>  [default UnsupportedOperation]
+    +as_persistable(&self): &dyn ICoPersistableState
+  }
+
+  class ChainedLrSchedule <<rust, composite, impl LrSchedule + 170::ICoPersistableState (&self P9-R9)>> #DBEAFE;line:2563EB {
+    -phases: Vec<(u64, u64, Box<dyn LrSchedule>)>  [half-open start..end segments]
+    -group_multipliers: BTreeMap<u16, f64>  [group_id -> mult]
+    -fallback_tail_ratio: f64  [used when step >= last end]
+    --
+    +{static} new(phases: Vec<(u64, u64, Box<dyn LrSchedule>)>,\n    fallback_tail_ratio: f64): Result<Self, FrameworkError>
+    +with_group_multiplier(self, group_id: u16, mult: f64)\n    : Result<Self, FrameworkError>
+    +set_group_multiplier(&mut self, group_id: u16, mult: f64)\n    : Result<(), FrameworkError>
+    +group_multiplier(&self, group_id: u16): f64
+    +lr_for_group(&self, step: u64, group_id: u16, base_lr: f64): f64
+    +active_phase_index(&self, step: u64): Option<usize>
+    +phase_count(&self): usize
+    .. impl LrSchedule + 170::ICoPersistableState ..
+    Forwards trigger_decay_branch() & recursively exports phase blobs
+  }
+
+  ' Row 2: 32B LinearWarmupSpec POD (Embedded by Row 3) & 48B OneCycleSchedule POD
+  class LinearWarmupSpec <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy, impl LrSchedule>> #E0E7FF;line:4F46E5 {
+    +warmup_steps: u64 [@0..8; 0 => no warmup]
+    +start_factor: f64 [@8..16; in [0.0, 1.0]]
+    +end_factor: f64 [@16..24; def 1.0]
+    +warmup_mode: u8 [@24; LINEAR=0 | EXP=1 | COSINE=2]
+    +strict_zero_step: u8 [@25; 0=start_factor | 1=0.0 at step 0]
+    -_pad: [u8; 6] [@26..32; explicit zeroed]
+    --
+    +{static} MODE_LINEAR: u8 = 0 | MODE_EXP: u8 = 1 | MODE_COSINE: u8 = 2
+    +{static} const none(): Self
+    +{static} linear(warmup_steps: u64, start_factor: f64): Result<Self, FrameworkError>
+    +factor_at(&self, step: u64): f64
+    .. impl LrSchedule + 170::ICoPersistableState (32B LE + CRC32C) ..
+  }
+
+  class OneCycleSchedule <<rust, value, repr(C) Pure C99 POD, EXACT 48B, align(8), 0-Pad, Copy, impl LrSchedule>> #E0E7FF;line:4F46E5 {
+    +total_steps: u64 [@0..8; ge 2]
+    +pct_start: f64 [@8..16; def 0.3]
+    +div_factor: f64 [@16..24; def 25.0]
+    +final_div_factor: f64 [@24..32; def 1e4]
+    +phase_step_split: u64 [@32..40; floor(pct_start * total)]
+    +anneal_strategy: u8 [@40; COSINE=0 | LINEAR=1]
+    +three_phase: u8 [@41; 0=2-phase | 1=3-phase]
+    -_pad: [u8; 6] [@42..48; explicit zeroed]
+    --
+    +{static} ANNEAL_COSINE: u8 = 0 | ANNEAL_LINEAR: u8 = 1
+    +{static} new(total_steps, pct_start, div_factor, final_div,\n    anneal_strategy, three_phase): Result<Self, FrameworkError>
+    .. impl LrSchedule + 170::ICoPersistableState (48B LE + CRC32C) ..
+  }
+
+  ' Row 3: 3 Pure C99 POD Schedules Embedding 32B LinearWarmupSpec (Cosine 80B, WSD 80B, InvSqrt 64B)
+  class CosineAnnealingSchedule <<rust, value, repr(C) Pure C99 POD, EXACT 80B, align(8), 0-Pad, Copy, impl LrSchedule>> #E0E7FF;line:4F46E5 {
+    +warmup: LinearWarmupSpec [@0..32; 32B embedded]
+    +total_steps: u64 [@32..40; gt warmup_steps]
+    +min_lr_ratio: f64 [@40..48; in [0.0, 1.0]]
+    +cycle_period: u64 [@48..56; 0=single | gt 0=SGDR T_0]
+    +cycle_mult: f64 [@56..64; SGDR T_mult ge 1.0]
+    +cycle_decay: f64 [@64..72; peak decay per restart]
+    +clamp_after_total: u8 [@72; 1 => clamp to min_lr_ratio]
+    -_pad: [u8; 7] [@73..80; explicit zeroed]
+    --
+    +{static} single_cycle(warmup, total_steps, min_lr_ratio)\n    : Result<Self, FrameworkError>
+    +{static} with_restarts(warmup, total_steps, min_lr_ratio,\n    cycle_period, cycle_mult, cycle_decay): Result<Self, FrameworkError>
+    .. impl LrSchedule + 170::ICoPersistableState (80B LE + CRC32C) ..
+  }
+
+  class WsdSchedule <<rust, value, repr(C) Pure C99 POD, EXACT 80B, align(8), 0-Pad, Copy, Checkpointable Decay Branch>> #E0E7FF;line:4F46E5 {
+    +warmup: LinearWarmupSpec [@0..32; 32B embedded]
+    +planned_stable_steps: u64 [@32..40; u64::MAX=open-ended]
+    +decay_steps: u64 [@40..48; cooldown duration ge 1]
+    +decay_branch_step: u64 [@48..56; actual fork step]
+    +min_lr_ratio: f64 [@56..64; terminal ratio]
+    +branch_checkpoint_version: u64 [@64..72; 174::CheckpointVersionId]
+    +decay_curve: u8 [@72; LINEAR=0|COSINE=1|1_M_SQRT=2|EXP=3]
+    +decay_branch_active: u8 [@73; 0=stable | 1=branched]
+    -_pad: [u8; 6] [@74..80; explicit zeroed]
+    --
+    +{static} new(warmup, planned_stable, decay_steps,\n    min_lr_ratio, decay_curve): Result<Self, FrameworkError>
+    +{static} open_ended_stable(warmup, default_decay,\n    min_lr_ratio, decay_curve): Result<Self, FrameworkError>
+    +const effective_decay_start_step(&self): u64
+    +const is_in_decay_branch(&self, step: u64): bool
+    .. impl LrSchedule (overrides trigger_decay_branch) + ICoPersistableState ..
+  }
+
+  class InverseSqrtSchedule <<rust, value, repr(C) Pure C99 POD, EXACT 64B (1x CL), align(8), 0-Pad, Copy, impl LrSchedule>> #E0E7FF;line:4F46E5 {
+    +warmup: LinearWarmupSpec [@0..32; 32B embedded]
+    +timescale: u64 [@32..40; ge 1, Noam / T5]
+    +min_lr_ratio: f64 [@40..48; in [0.0, 1.0]]
+    +decay_exponent: f64 [@48..56; gt 0.0, def 0.5]
+    +step_offset: u64 [@56..64; continuation offset]
+    --
+    +{static} new(warmup, timescale, min_lr_ratio,\n    decay_exponent, step_offset): Result<Self, FrameworkError>
+    .. impl LrSchedule + 170::ICoPersistableState (64B LE + CRC32C) ..
+    Zero explicit tail pad (exact 64B cache-line fill)
+  }
+}
+
+' 3 External Dependency Boxes Strictly Below Row 3
+class "L6 Control DIP Leaf (170 — P9-R9 / P9-R10)\n170::ICoPersistableState (0 E0191, unified &self 10 methods:\n  participant_id, entry_kind_tag, state_schema_version,\n  collect_persistable_tensors, export_scalar_state_bytes,\n  prepare/commit/abort_restore, fence_event)\n170::{FrameworkError, ControlTxId = u64}" as EXT_170_DIP <<external, control 170 DIP>> #F8FAFC;line:64748B
+
+class "L6 Control Action & Checkpoint Lineage (171 / 174 — Downward Only)\n171::ControlAction (SetLrScale / damping override;\n  strictly workflows -> control, 0 reverse cycle)\n174::CheckpointVersionId = u64 (P9-R10; lineage fork tag\n  recorded in WsdSchedule::branch_checkpoint_version)" as EXT_171_174_CTRL <<external, control 171/174>> #F8FAFC;line:64748B
+
+class "Intra-Crate Optimizer Core (177 / 107 / 092 / 011)\n177::Optimizer (set_group_lr, param_groups)\n177::OptimizerStepReceipt (64B POD; was_applied()\n  skips LR step advance on non-finite overflow)\n107::CanonicalPath | 092::Tensor | 011::ShardingSpecId" as EXT_177_OPT <<external, workflows 177 + nn 107>> #F8FAFC;line:64748B
+
+' Clean 2 / 3 / 3 Grid Layout (Row 1: Controller + LrSchedule -> 0 Loop-Overs! Row 2: OneCycle + Warmup + Chained, Row 3: 3 Embedded-Warmup PODs)
+LrScheduleController o-right- LrSchedule : "schedule:\nBox<dyn LrSchedule>"
+
+OneCycleSchedule -[hidden]right-> LinearWarmupSpec
+LinearWarmupSpec -[hidden]right-> ChainedLrSchedule
+
+CosineAnnealingSchedule -[hidden]right-> InverseSqrtSchedule
+InverseSqrtSchedule -[hidden]right-> WsdSchedule
+
+' Internal Relationships (Zero Loop-Overs, Strictly Top-Down)
+LrSchedule <|.down. OneCycleSchedule : "impl LrSchedule"
+LrSchedule <|.down. LinearWarmupSpec : "impl LrSchedule"
+LrSchedule <|.down. ChainedLrSchedule : "impl LrSchedule"
+ChainedLrSchedule o-up- LrSchedule : "phases:\nVec<(u64,u64,Box)>"
+
+LrSchedule <|.down. CosineAnnealingSchedule : "impl LrSchedule"
+LrSchedule <|.down. InverseSqrtSchedule : "impl LrSchedule"
+LrSchedule <|.down. WsdSchedule : "impl LrSchedule"
+
+CosineAnnealingSchedule *-up- LinearWarmupSpec : "warmup (@0..32)"
+InverseSqrtSchedule *-up- LinearWarmupSpec : "warmup (@0..32)"
+WsdSchedule *-up- LinearWarmupSpec : "warmup (@0..32)"
+
+' Anchor 3 External Boxes Strictly Below Row 3 (Col1: 170 DIP, Col2: 177 Opt, Col3: 171/174 Ctrl under WSD)
+CosineAnnealingSchedule -[hidden]down-> EXT_170_DIP
+InverseSqrtSchedule -[hidden]down-> EXT_177_OPT
+WsdSchedule -[hidden]down-> EXT_171_174_CTRL
+EXT_170_DIP -[hidden]right-> EXT_177_OPT
+EXT_177_OPT -[hidden]right-> EXT_171_174_CTRL
+
+' External Relationships (Strictly Downward Acyclic DAG)
+LrSchedule -down-|> EXT_170_DIP : "supertrait 170::ICoPersistableState\n(&self P9-R9)"
+LrScheduleController .down.|> EXT_170_DIP : "impl ICoPersistableState\n(&self P9-R9)"
+LrScheduleController .down.> EXT_177_OPT : "step_and_apply(&mut 177::Optimizer,\nOption<177::OptimizerStepReceipt>)"
+LrScheduleController .down.> EXT_171_174_CTRL : "apply_control_action(\n171::ControlAction)"
+WsdSchedule .down.> EXT_171_174_CTRL : "branch_checkpoint_version\n(174::CheckpointVersionId)"
+
+legend bottom
+  **Class 179 Invariants (crates/synop-framework/src/workflows/lr_sched.rs — EXACT 8 Concrete Types · 5 Pure C99 POD Schedules · P9-R9 / P9-R10)**
+  • **Pure Functional 0-E0191 Trait & Zero-Pickle PODs**: LrSchedule (supertrait unified &self 170::ICoPersistableState) evaluates lr_at(step, base_lr) without side effects.
+    All 5 primitive schedules (LinearWarmupSpec 32B, OneCycleSchedule 48B, InverseSqrtSchedule 64B, CosineAnnealingSchedule 80B, WsdSchedule 80B) are 0-pad Pure C99 PODs with LE + CRC32C.
+  • **Checkpointable WSD Cooldown Branching**: WsdSchedule supports open-ended stable training (planned_stable_steps == u64::MAX) and deterministic trigger_decay_branch(), recording
+    exact decay_branch_step + 174::CheckpointVersionId lineage tag in persisted state; ChainedLrSchedule forwards branch triggers across dynamic Box<dyn LrSchedule> phases.
+  • **ControlAction Damping & Non-Finite Skip Sync**: LrScheduleController advances current_step strictly when 177::OptimizerStepReceipt::was_applied() is true, and accepts downward
+    171::ControlAction damping overrides with pre_tx_snapshot for instant 170::ControlTxId commit/rollback (0 control -> workflows reverse cycle).
+endlegend
+
+@enduml

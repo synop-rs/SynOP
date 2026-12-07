@@ -1,0 +1,251 @@
+@startuml SynOP_Class_173_Fw_Control_Tx_And_Audit
+title SynOP Class 173 — crates/synop-framework/src/control/tx_and_audit.rs (2PC Coordinator, CoPersistableBundle P9-R9, 160B AuditRecordHeader, 96B RollbackReceipt, 64B AuditQueryFilter & Hash-Chained Audit Log)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/control/tx_and_audit.rs (EXACT 9 Concrete Types · Imports 170 & 171 Only · 160B/96B/64B Pure C99 PODs · P9-R8 / P9-R9 / P9-R10 · 0 Workflows Import)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: TwoPhaseCommitCoordinator, StepTransaction & TxPhase
+  class TwoPhaseCommitCoordinator <<rust, service, Send + Sync, Closed-Loop 2PC & 4-Stage UUID Reconfigure, P9-R10 ControlTransactionManager>> #CCFBF1;line:0D9488 {
+    -control_plane: Arc<ControlPlane>  [170 DIP host]
+    -audit_log: Arc<TamperEvidentAuditLog>
+    -journal: Arc<RecoveryJournal>
+    -staging_ring: Option<Arc<PinnedStagingRing>>  [087 pure-DMA]
+    -active_tx: Mutex<Option<StepTransaction>>  [strictly 1 active/rank]
+    -last_verified_bundle: RwLock<Option<Arc<CoPersistableBundle>>>
+    -next_tx_id: AtomicU64 | -committed_version_id: AtomicU64
+    -default_vote_timeout_ms: u32
+    --
+    +{static} new(control_plane: Arc<ControlPlane>, audit_log: Arc<TamperEvidentAuditLog>,\n    journal: Arc<RecoveryJournal>, staging_ring: Option<Arc<PinnedStagingRing>>,\n    initial_ver: u64, vote_timeout_ms: u32): FrameworkResult<Arc<Self>>
+    +begin_transaction(&self, step: u64, action: ActionEnvelope): FrameworkResult<NonZeroU64>
+    +capture_pre_action_snapshot(&self, tx_id: NonZeroU64,\n    gpu_fence: Option<HalEventToken>): FrameworkResult<Arc<CoPersistableBundle>>
+    +prepare_two_phase(&self, tx_id: NonZeroU64, local_vote_commit: bool): FrameworkResult<bool>
+    +mark_applied_and_verify(&self, tx_id: NonZeroU64,\n    micro_probe_passed: bool, detail: Option<Box<str>>): FrameworkResult<bool>
+    +commit_transaction(&self, tx_id: NonZeroU64, promoted_ver: Option<u64>): FrameworkResult<u64>
+    +abort_and_rollback(&self, tx_id: NonZeroU64, reason_code: u16,\n    reason: &str): FrameworkResult<RollbackReceipt>
+    +execute_quorum_reconfigure(&self, step: u64, plan: &ReconfigurePlan,\n    driver: &dyn CollectiveDriver, store: &dyn RendezvousStore,\n    min_quorum: u32): FrameworkResult<RunEpochId>  [4-stage UUID CAS via 170 P9-R8]
+    +active_transaction_phase(&self): Option<(NonZeroU64, TxPhase)>
+    +committed_version_id(&self): u64 | +staging_ring(&self): Option<&#38;Arc<PinnedStagingRing>>
+    .. Non-Nominal 0-Cost Alias (P9-R10) ..
+    pub type ControlTransactionManager = TwoPhaseCommitCoordinator;
+  }
+
+  class StepTransaction <<rust, value, Clone, Active Closed-Loop Control / Checkpoint / Reconfigure Transaction>> #DBEAFE;line:2563EB {
+    +tx_id: NonZeroU64
+    +proposal_uuid: [u8; 16]  [042::Csprng Stage-1 CAS UUID]
+    +epoch: RunEpochId | +target_epoch: Option<RunEpochId>
+    +step: u64 | +phase: TxPhase
+    +action: ActionEnvelope  [171]
+    +parent_version_id: u64 | +candidate_version_id: Option<u64>
+    +pre_snapshot_fence: Option<HalEventToken>  [051 24B]
+    +pre_snapshot_bundle_sha256: Option<[u8; 32]>
+    +micro_probe_passed: Option<bool>
+    +started_at_ns: InstantNs | +updated_at_ns: InstantNs
+    +abort_reason: Option<Box<str>>
+    --
+    +{static} begin(tx_id: NonZeroU64, epoch: RunEpochId, step: u64,\n    parent_ver: u64, action: ActionEnvelope): FrameworkResult<Self>
+    +transition_phase(&mut self, next: TxPhase): FrameworkResult<()>
+    +attach_pre_snapshot(&mut self, fence: Option<HalEventToken>,\n    bundle_sha256: [u8; 32]): FrameworkResult<()>
+    +record_micro_probe(&mut self, passed: bool, detail: Option<Box<str>>): FrameworkResult<()>
+    +seal_committed(&mut self, promoted_ver: u64): FrameworkResult<()>
+    +seal_rolled_back(&mut self, reason: impl Into<Box<str>>): FrameworkResult<()>
+    +elapsed_ns(&self): u64
+  }
+
+  enum TxPhase <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Ord + Hash + Default, Monotone 2PC FSM>> #EDE9FE;line:7C3AED {
+    {field} Init = 0  [default]
+    {field} Snapshotting = 1
+    {field} Prepare = 2
+    {field} Applied = 3
+    {field} Verifying = 4  [L3b micro-probe]
+    {field} Commit = 5  [terminal]
+    {field} Abort = 6
+    {field} RolledBack = 7  [terminal]
+    --
+    +{static} MAX_DISCRIMINANT: u8 = 7
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const is_terminal(self): bool
+    +const can_transition_to(self, next: Self): bool
+  }
+
+  ' Row 2: CoPersistableBundle, RecoveryJournal & 96B RollbackReceipt
+  class CoPersistableBundle <<rust, value, Clone, Atomic Capture & 2PC Restore via 170 ICoPersistableState P9-R9>> #DBEAFE;line:2563EB {
+    +epoch: RunEpochId | +step: u64 | +version_id: u64
+    +captured_at_ns: InstantNs
+    -entries: Box<[(Box<str>, u32, [u8; 32], Arc<[u8]>)]>  [sorted by id]
+    -gpu_fences: SmallVec<[HalEventToken; 4]>
+    -bundle_sha256: [u8; 32]  [pure-Rust FIPS 180-4 SHA-256]
+    -total_bytes: u64
+    --
+    +{static} capture_all(epoch: RunEpochId, step: u64, ver: u64,\n    participants: &[Arc<dyn ICoPersistableState>]): FrameworkResult<Self>
+    +verify_integrity(&self): FrameworkResult<()>
+    +restore_all_atomic(&self,\n    participants: &[Arc<dyn ICoPersistableState>]): FrameworkResult<usize>
+    +lookup_entry(&self, participant_id: &str): Option<(u32, &#38;[u8; 32], &#38;[u8])>
+    +const bundle_sha256(&self): [u8; 32] | +participant_count(&self): usize
+    +const total_bytes(&self): u64 | +gpu_fences(&self): &[HalEventToken]
+    .. Unified 170::ICoPersistableState (P9-R9) ..
+    Calls export_scalar_state_bytes + fence_event on capture;
+    2-phase prepare_restore ALL -> abort_restore on fail -> commit_restore ALL.
+  }
+
+  class RecoveryJournal <<rust, service, Send + Sync, Crash-Consistent WAL via 042 AtomicFs>> #CCFBF1;line:0D9488 {
+    -journal_dir: PathBuf
+    -latest_pointer_file: PathBuf  [TX_JOURNAL_HEAD.bin]
+    -entries: Mutex<Vec<(u64, RunEpochId, u64, TxPhase, [u8; 32], u64)>>
+    -last_committed_tx_id: AtomicU64
+    -last_committed_version_id: AtomicU64
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} open_or_create(journal_dir: PathBuf): FrameworkResult<Arc<Self>>
+    +record_prepare(&self, tx: &StepTransaction, bundle_sha256: [u8; 32]): FrameworkResult<()>
+    +record_commit(&self, tx_id: NonZeroU64, epoch: RunEpochId, step: u64,\n    promoted_ver: u64, digest: [u8; 32]): FrameworkResult<()>
+    +record_rollback(&self, receipt: &RollbackReceipt): FrameworkResult<()>
+    +find_in_doubt_transactions(&self): Vec<(u64, RunEpochId, u64, TxPhase)>
+    +last_committed(&self): (u64, u64)
+    +compact_up_to_version(&self, retained_min_ver: u64): FrameworkResult<usize>
+  }
+
+  class RollbackReceipt <<rust, value, repr(C) Pure C99 POD, EXACT 96B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +tx_id: u64  [@0..8]
+    +rolled_back_from_step: u64  [@8..16]
+    +restored_step: u64  [@16..24]
+    +restored_version_id: u64  [@24..32]
+    +duration_ns: u64  [@32..40]
+    +restored_epoch: RunEpochId  [@40..56; 16B Pure C99 POD]
+    +participants_restored: u32  [@56..60]
+    +reason_code: u16  [@60..62; REASON_* 1..=5]
+    +flags: u16  [@62..64; VERIFIED|WEIGHTS|OPT|SCALER|AUDIT]
+    +restored_bundle_sha256: [u8; 32]  [@64..96; 32B-aligned]
+    --
+    +{static} REASON_MICRO_PROBE_FAIL: u16 = 1 | QUORUM_ABORT = 2 | WATCHDOG_FAULT = 3
+    +{static} FLAG_DIGEST_VERIFIED: u16 = 1 | WEIGHTS = 2 | OPT = 4 | LOSS_SCALE = 8 | AUDIT = 16
+    +const is_fully_verified(self): bool | +const duration_us(self): u64
+  }
+
+  ' Row 3: TamperEvidentAuditLog, 160B AuditRecordHeader & 64B AuditQueryFilter
+  class TamperEvidentAuditLog <<rust, service, Send + Sync, Hash-Chained 042 AtomicFs Log, P9-R10 DeterministicAuditLogger>> #CCFBF1;line:0D9488 {
+    -log_dir: PathBuf | -head_pointer_path: PathBuf  [AUDIT_HEAD.bin]
+    -hash_alg: u8  [SHA-256 = 1 | BLAKE2b-256 = 2; 0 OpenSSL]
+    -chain_state: Mutex<(u64, [u8; 32], Vec<(AuditRecordHeader, Arc<[u8]>)>)>
+    -max_in_memory_records: usize  [DEFAULT_MAX_IN_MEM = 8192]
+    -total_appended: CacheLinePadded<AtomicU64>
+    -total_bytes_written: CacheLinePadded<AtomicU64>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} open_or_create(log_dir: PathBuf, hash_alg: u8,\n    max_in_mem: usize): FrameworkResult<Arc<Self>>
+    +append_record(&self, kind: u8, tx_id: u64, step: u64, epoch: RunEpochId,\n    group_id: CollectiveGroupId, ver: u64, parent_ver: u64, rank: u32,\n    phase: TxPhase, action_disc: u8, payload: &[u8],\n    full_fsync: bool): FrameworkResult<(AuditRecordHeader, [u8; 32])>
+    +append_flight_dump(&self, epoch: RunEpochId, step: u64, rank: u32,\n    snapshot: &FlightDumpSnapshot): FrameworkResult<(AuditRecordHeader, [u8; 32])>
+    +verify_chain(&self): FrameworkResult<(u64, [u8; 32])>
+    +query(&self, filter: &AuditQueryFilter,\n    out: &mut Vec<(AuditRecordHeader, Arc<[u8]>)>): FrameworkResult<usize>
+    +tip(&self): (u64, [u8; 32])
+    +export_headers_slice(&self, filter: &AuditQueryFilter): Vec<AuditRecordHeader>
+    .. Non-Nominal 0-Cost Alias (P9-R10) ..
+    pub type DeterministicAuditLogger = TamperEvidentAuditLog;
+  }
+
+  class AuditRecordHeader <<rust, value, repr(C) Pure C99 POD, EXACT 160B, align(8), 0-Pad, 32B-Aligned SHA-256 x2>> #E0E7FF;line:4F46E5 {
+    +magic: [u8; 4]  [@0..4; b"SYAL"]
+    +schema_version: u16 [@4..6; 1] | +header_bytes: u16 [@6..8; 160]
+    +record_seq: u64 [@8..16] | +tx_id: u64 [@16..24]
+    +step: u64 [@24..32] | +timestamp_ns: u64 [@32..40]
+    +group_uid_hash: u64  [@40..48; 065/066 deadlock correlation]
+    +epoch: RunEpochId  [@48..64; 16B Pure C99 POD]
+    +version_id: u64 [@64..72] | +parent_version_id: u64 [@72..80]
+    +source_rank: u32 [@80..84] | +payload_bytes: u32 [@84..88] | +flags: u32 [@88..92]
+    +record_kind: u8 [@92] | +tx_phase: u8 [@93] | +action_discriminant: u8 [@94] | +hash_alg: u8 [@95]
+    +prev_record_hash: [u8; 32]  [@96..128; 32B-aligned hash chain]
+    +payload_hash: [u8; 32]  [@128..160; 32B-aligned digest]
+    --
+    +{static} MAGIC: [u8; 4] = *b"SYAL" | SCHEMA_V1: u16 = 1 | HEADER_BYTES: u16 = 160
+    +{static} KIND_TX_PREPARE..KIND_WATCHDOG_FAULT: u8 = 1..=8
+    +to_le_bytes(&self): [u8; 160]  [0-unsafe canonical LE wire format]
+    +record_digest(&self): [u8; 32]
+  }
+
+  class AuditQueryFilter <<rust, value, repr(C) Pure C99 POD, EXACT 64B (1 CL), align(8), 0-Pad, Rank-0 Safe>> #E0E7FF;line:4F46E5 {
+    +min_step: u64 [@0..8] | +max_step: u64 [@8..16]
+    +comm_epoch_filter: u64 [@16..24] | +group_uid_hash_filter: u64 [@24..32]
+    +tx_id_filter: u64  [@32..40]
+    +source_rank_filter: u32  [@40..44; u32::MAX = any; rank-0 safe!]
+    +max_results: u32  [@44..48; 0 => default 1024]
+    +record_kind_mask: u32 [@48..52] | +tx_phase_mask: u32 [@52..56] | +required_flags_mask: u32 [@56..60]
+    +action_discriminant_filter: u8 [@60] | +reverse_order: u8 [@61] | +_reserved: [u8; 2] [@62..64]
+    --
+    +{static} RANK_ANY: u32 = u32::MAX | ALL_KINDS: u32 = u32::MAX | ALL_PHASES: u32 = u32::MAX
+    +{static} const all(): Self | +const for_epoch(comm_epoch: u64): Self
+    +{static} const for_group_deadlock_forensics(group_id: CollectiveGroupId): Self
+    +const with_rank(self, rank: u32): Self | +const matches_header(&self, hdr: &AuditRecordHeader): bool
+  }
+}
+
+class "Intra-Crate Control Plane & Actions (170 / 171 — P9-R8 / P9-R9)\n170::{ControlPlane, IQuorumCoordinator (P9-R8), ICoPersistableState (P9-R9),\n  RunEpochId (16B), TrainingLifecycleState, ControlTxId, FrameworkError, FrameworkResult}\n171::ActionEnvelope" as EXT_170_171 <<external, synop-framework 170..171>> #F8FAFC;line:64748B
+class "Frozen L0 PAL & Synchronization (039 / 042 / 051)\n039::CacheLinePadded | 051::HalEventToken (24B)\n042::{AtomicFs::write_atomic_full_fsync / write_atomic_data_only,\n  Csprng::fill_bytes, MonotonicClock, InstantNs, ForkEpochStamp}" as EXT_L0_PAL <<external, L0 pal + hal 051>> #F8FAFC;line:64748B
+class "Frozen L0 Collectives & L1 Staging (065 / 066 / 071 / 087)\n065::{CollectiveDriver::reconfigure, CollectiveGroupId, ReconfigurePlan}\n066::FlightDumpSnapshot | 071::RendezvousStore\n087::PinnedStagingRing (pure-DMA GPU staging)" as EXT_L0_L1_COLL <<external, L0 coll + L1 staging 087>> #F8FAFC;line:64748B
+
+' Strict 3 x 3 Grid Layout + Single Flat Bottom External Tier
+TwoPhaseCommitCoordinator -[hidden]right-> StepTransaction
+StepTransaction -[hidden]right-> TxPhase
+
+CoPersistableBundle -[hidden]right-> RecoveryJournal
+RecoveryJournal -[hidden]right-> RollbackReceipt
+
+TamperEvidentAuditLog -[hidden]right-> AuditRecordHeader
+AuditRecordHeader -[hidden]right-> AuditQueryFilter
+
+TwoPhaseCommitCoordinator -[hidden]down-> CoPersistableBundle
+StepTransaction -[hidden]down-> RecoveryJournal
+TxPhase -[hidden]down-> RollbackReceipt
+CoPersistableBundle -[hidden]down-> TamperEvidentAuditLog
+RecoveryJournal -[hidden]down-> AuditRecordHeader
+RollbackReceipt -[hidden]down-> AuditQueryFilter
+
+' Internal Relationships (Strictly Aligned with 3 x 3 Grid)
+TwoPhaseCommitCoordinator *-right- StepTransaction : "active_tx:\nOption<...>"
+StepTransaction *-right- TxPhase : "phase (1B)"
+TwoPhaseCommitCoordinator o-down- CoPersistableBundle : "last_verified_bundle"
+TwoPhaseCommitCoordinator o-down- RecoveryJournal : "journal: Arc<...>"
+TwoPhaseCommitCoordinator .down.> RollbackReceipt : "abort_and_rollback()"
+TwoPhaseCommitCoordinator o-down- TamperEvidentAuditLog : "audit_log"
+RecoveryJournal .up.> StepTransaction : "record_prepare()"
+RecoveryJournal .right.> RollbackReceipt : "record_rollback()"
+TamperEvidentAuditLog *-right- AuditRecordHeader : "160B hash-chained"
+TamperEvidentAuditLog .right.> AuditQueryFilter : "query() / export"
+AuditQueryFilter .left.> AuditRecordHeader : "matches_header()"
+
+' Single Flat External Tier Cleanly Below Row 3
+TamperEvidentAuditLog -[hidden]down-> EXT_170_171
+AuditRecordHeader -[hidden]down-> EXT_L0_PAL
+AuditQueryFilter -[hidden]down-> EXT_L0_L1_COLL
+EXT_170_171 -[hidden]right-> EXT_L0_PAL
+EXT_L0_PAL -[hidden]right-> EXT_L0_L1_COLL
+
+TwoPhaseCommitCoordinator ..> EXT_170_171 : "170::IQuorumCoordinator (P9-R8):\n2PC vote / UUID CAS / barrier"
+CoPersistableBundle ..> EXT_170_171 : "170::ICoPersistableState (P9-R9):\nexport / prepare / commit / abort"
+TamperEvidentAuditLog ..> EXT_L0_PAL : "042::AtomicFs +\nForkEpochStamp"
+RecoveryJournal ..> EXT_L0_PAL : "042::AtomicFs WAL"
+TwoPhaseCommitCoordinator ..> EXT_L0_L1_COLL : "065::CollectiveDriver::reconfigure /\n071::RendezvousStore / 087::StagingRing"
+
+legend bottom
+  **Class 173 Invariants (crates/synop-framework/src/control/tx_and_audit.rs — EXACT 9 Concrete Types · Imports 170 & 171 Only · P9-R8 / P9-R9 / P9-R10)**
+  • **Atomic 2PC & 4-Stage UUID Reconfigure**: TwoPhaseCommitCoordinator (pub type ControlTransactionManager) enforces 1 active transaction per rank, blocks commit until required L3b
+    micro-probe passes, and orchestrates 4-stage UUID CAS reconfigure via 170::IQuorumCoordinator (P9-R8) + raw 065::CollectiveDriver::reconfigure (0% recovery policy in L0).
+  • **2-Phase Co-Persistable Restore (P9-R9)**: CoPersistableBundle captures deterministic SHA-256 digests from 170::ICoPersistableState::export_scalar_state_bytes and executes
+    prepare_restore ALL -> abort_restore on any failure -> commit_restore ALL so partial rollback state corruption is impossible.
+  • **Pure C99 POD Audit & Rollback Contracts**: AuditRecordHeader (160B, 32B-aligned prev_record_hash @96 & payload_hash @128), RollbackReceipt (96B), and AuditQueryFilter
+    (64B, RANK_ANY = u32::MAX rank-0 safe) have 0B implicit padding; TamperEvidentAuditLog (pub type DeterministicAuditLogger) chains pure-Rust SHA-256/BLAKE2b via 042::AtomicFs.
+endlegend
+
+@enduml

@@ -1,0 +1,242 @@
+@startuml SynOP_Class_172_Fw_Control_Policy_Guards
+title SynOP Class 172 — crates/synop-framework/src/control/policy_guards.rs (0-E0191 PolicyGuard Trait, 64B Pure C99 GuardRuleConfig, 6 Typed L3b/L1 Guards & Fail-Closed PolicyGuardChain / PolicyGuardEngine)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/control/policy_guards.rs (EXACT 10 Concrete Types · Imports 170 & 171 Only · 0-E0191 PolicyGuard · INV-5 Read-Only L3b Consumption · P9-R10)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: PolicyGuardChain & PolicyGuard Trait
+  class PolicyGuardChain <<rust, service, Send + Sync, Ordered Registry & Fail-Closed Evaluator, P9-R10 PolicyGuardEngine>> #CCFBF1;line:0D9488 {
+    -guards: RwLock<Vec<Arc<dyn PolicyGuard>>>
+    -fail_closed_on_error: bool  [true => EmergencyHalt PauseAndInspect on Err]
+    -evaluations_total: CacheLinePadded<AtomicU64>
+    -actions_emitted_total: CacheLinePadded<AtomicU64>
+    -suppressed_total: CacheLinePadded<AtomicU64>
+    --
+    +{static} new(fail_closed_on_error: bool): Arc<Self>
+    +register_guard(&self, guard: Arc<dyn PolicyGuard>): FrameworkResult<()>
+    +unregister_guard(&self, guard_name: &str): bool
+    +guard_names(&self): Vec<&#38;'static str> | +reset_all_guards(&self)
+    +evaluate_mta_grad(&self, step: u64, epoch: RunEpochId,\n    scan: &MtaGradScanOutput): FrameworkResult<Vec<GuardVerdict>>
+    +evaluate_loss(&self, step: u64, epoch: RunEpochId,\n    loss_value: f64): FrameworkResult<Vec<GuardVerdict>>
+    +evaluate_spectral_and_sharpness(&self, step: u64, epoch: RunEpochId,\n    params: &[ParamSpectralMetrics], conflicts: &[GradConflictMetrics],\n    hessian: Option<&#38;HessianSharpnessMetrics>): FrameworkResult<Vec<GuardVerdict>>
+    +evaluate_quant_feedback(&self, step: u64, epoch: RunEpochId,\n    report: &QuantFeedbackReport): FrameworkResult<Vec<GuardVerdict>>
+    +evaluate_domain_forensics(&self, step: u64, epoch: RunEpochId,\n    summary: &DomainForensicsSummary): FrameworkResult<Vec<GuardVerdict>>
+    +evaluate_oom_and_thermal(&self, step: u64, epoch: RunEpochId,\n    mem: &MemoryTelemetrySnapshot, temp_deci_c: Option<i32>,\n    throttle_mask: u8): FrameworkResult<Vec<GuardVerdict>>
+    +counters(&self): (u64, u64, u64)
+    .. Non-Nominal 0-Cost Alias (P9-R10) ..
+    pub type PolicyGuardEngine = PolicyGuardChain;
+  }
+
+  interface PolicyGuard <<rust, trait, 0 E0191 / 0 E0038, Send + Sync + 'static, 6 Typed Default-Pass Hooks>> #FEF3C7;line:D97706 {
+    +guard_name(&self): &'static str
+    +rule_config(&self): &GuardRuleConfig
+    +is_enabled(&self): bool  [default: rule_config().is_enabled()]
+    +reset_state(&self)  [default no-op]
+    --
+    .. 6 Typed Default-Pass Read-Only Observation Hooks ..
+    +eval_mta_grad(&self, step: u64, epoch: RunEpochId,\n    scan: &MtaGradScanOutput): FrameworkResult<GuardVerdict>
+    +eval_loss_scalar(&self, step: u64, epoch: RunEpochId,\n    loss_value: f64): FrameworkResult<GuardVerdict>
+    +eval_spectral_and_sharpness(&self, step: u64, epoch: RunEpochId,\n    params: &[ParamSpectralMetrics], conflicts: &[GradConflictMetrics],\n    hessian: Option<&#38;HessianSharpnessMetrics>): FrameworkResult<GuardVerdict>
+    +eval_quant_feedback(&self, step: u64, epoch: RunEpochId,\n    report: &QuantFeedbackReport): FrameworkResult<GuardVerdict>
+    +eval_domain_forensics(&self, step: u64, epoch: RunEpochId,\n    summary: &DomainForensicsSummary): FrameworkResult<GuardVerdict>
+    +eval_oom_and_thermal(&self, step: u64, epoch: RunEpochId,\n    mem: &MemoryTelemetrySnapshot, temp_deci_c: Option<i32>,\n    throttle_mask: u8): FrameworkResult<GuardVerdict>
+    .. const _: Option<&#38;dyn PolicyGuard> = None; ..
+  }
+
+  ' Row 2: 64B Pure C99 GuardRuleConfig & GuardVerdict Enum
+  class GuardRuleConfig <<rust, value, repr(C) Pure C99 POD, EXACT 64B (1 CL), align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +warn_threshold: f64  [@0..8]
+    +critical_threshold: f64  [@8..16]
+    +hysteresis_margin: f64  [@16..24]
+    +action_scale_param: f64  [@24..32]
+    +cooldown_steps: u64  [@32..40]
+    +consecutive_trigger_window: u32  [@40..44]
+    +max_actions_per_epoch: u32  [@44..48; 0 = unlimited]
+    +escalation_action_limit: u32  [@48..52]
+    +guard_flags: u32  [@52..56; ENABLED|MICRO_PROBE|ESCALATE|FAIL_CLOSED]
+    +default_priority: u8  [@56..57; ActionPriority raw]
+    +escalated_priority: u8  [@57..58; ActionPriority raw]
+    +rule_domain_tag: u8  [@58..59; DOMAIN_* 1..=6]
+    +_reserved: [u8; 5]  [@59..64; explicit zeroed]
+    --
+    +{static} FLAG_ENABLED: u32 = 1 | REQUIRE_MICRO_PROBE = 2 | AUTO_ESCALATE = 4 | FAIL_CLOSED = 8
+    +const is_enabled(&self): bool | +const requires_micro_probe(&self): bool
+    +const default_priority_enum(&self): ActionPriority | +const escalated_priority_enum(&self): ActionPriority
+    +validate(&self, guard_name: &'static str): FrameworkResult<()>
+  }
+
+  enum GuardVerdict <<rust, enum, Clone, Structured Read-Only Policy Evaluation Verdict>> #EDE9FE;line:7C3AED {
+    {field} Pass
+    {field} Advisory { guard_name: &'static str, metric_value: f64, threshold: f64, message: Box<str> }
+    {field} EmitAction { guard_name: &'static str, priority: ActionPriority, require_micro_probe: bool,\n    metric_value: f64, threshold: f64, action: ControlAction }
+    {field} EmitBatch { guard_name: &'static str, priority: ActionPriority, require_micro_probe: bool,\n    actions: SmallVec<[ControlAction; 4]> }
+    {field} CooldownSuppressed { guard_name: &'static str, next_eligible_step: u64 }
+    --
+    +const is_pass(&self): bool | +const emits_actions(&self): bool
+    +into_envelopes(self, epoch: RunEpochId, step: u64, source_rank: u32,\n    alloc_id: &mut dyn FnMut() -> FrameworkResult<NonZeroU64>): FrameworkResult<Vec<ActionEnvelope>>
+  }
+
+  ' Row 3: Concrete PolicyGuard Impls 1..3
+  class NonFiniteGradGuard <<rust, guard, impl PolicyGuard, Consumes 150 MtaGradScanOutput RO>> #DBEAFE;line:2563EB {
+    -config: GuardRuleConfig  [64B]
+    -consecutive_non_finite: AtomicU32
+    -epoch_trigger_count: AtomicU32
+    -last_action_step: AtomicU64
+    -rollback_target_version: AtomicU64
+    -last_fault_path_raw: AtomicU32
+    --
+    +{static} GUARD_NAME: &'static str = "non_finite_grad_guard"
+    +{static} new(config: GuardRuleConfig, rollback_ver: u64): FrameworkResult<Self>
+    +set_rollback_target_version(&self, ver: u64)
+    +consecutive_non_finite_steps(&self): u32
+    .. impl PolicyGuard::eval_mta_grad ..
+    Asserts enforces_inv5_read_only(); emits SkipStep + ScaleLoss
+    or escalates to RollbackToEpoch / PauseAndInspect on storm.
+  }
+
+  class LossSpikeGuard <<rust, guard, impl PolicyGuard, Streaming Welford / EMA Z-Score Detector>> #DBEAFE;line:2563EB {
+    -config: GuardRuleConfig  [64B]
+    -ema_alpha: f64 | -warmup_steps: u64
+    -rollback_target_version: AtomicU64
+    -stats: Mutex<(f64, f64, u64, u32, u64, u32)>  [(mean,var,n,streak,last,trig)]
+    --
+    +{static} GUARD_NAME: &'static str = "loss_spike_guard"
+    +{static} new(config: GuardRuleConfig, ema_alpha: f64,\n    warmup_steps: u64, rollback_ver: u64): FrameworkResult<Self>
+    +set_rollback_target_version(&self, ver: u64)
+    .. impl PolicyGuard::eval_loss_scalar ..
+    Updates EMA only on non-spike steps; emits ClipOrDampLr,
+    SkipStep on NaN/Inf, or RollbackToEpoch on critical streak.
+  }
+
+  class SharpnessAndCollapseGuard <<rust, guard, impl PolicyGuard, Consumes 149 / 150 / 151 RO>> #DBEAFE;line:2563EB {
+    -config: GuardRuleConfig  [64B]
+    -min_effective_rank: f64 | -min_conflict_cosine: f64
+    -current_lr_hint_bits: AtomicU64
+    -consecutive_violations: AtomicU32
+    -last_action_step: AtomicU64 | -epoch_triggers: AtomicU32
+    --
+    +{static} GUARD_NAME: &'static str = "sharpness_and_collapse_guard"
+    +{static} new(config: GuardRuleConfig, min_eff_rank: f64,\n    min_conflict_cos: f64, initial_lr_hint: f64): FrameworkResult<Self>
+    +update_lr_hint(&self, lr: f64)
+    .. impl PolicyGuard::eval_spectral_and_sharpness ..
+    Checks Edge-of-Stability (lambda_max > 2/lr), rank collapse,
+    and cosine gradient conflict -> ClipOrDampLr / Advisory.
+  }
+
+  ' Row 4: Concrete PolicyGuard Impls 4..6
+  class QuantDegradationGuard <<rust, guard, impl PolicyGuard, Consumes 152 QuantFeedbackReport RO>> #DBEAFE;line:2563EB {
+    -config: GuardRuleConfig  [64B]
+    -max_paths_per_step: usize
+    -last_report_fingerprint: AtomicU64  [dedupes identical reports]
+    -last_action_step: AtomicU64 | -epoch_triggers: AtomicU32
+    --
+    +{static} GUARD_NAME: &'static str = "quant_degradation_guard"
+    +{static} DEFAULT_MIN_SAFE_SQNR_DB: f64 = 20.0
+    +{static} new(config: GuardRuleConfig, max_paths_per_step: usize): FrameworkResult<Self>
+    .. impl PolicyGuard::eval_quant_feedback ..
+    Emits UpdatePrecisionPolicy (pin_fp32_coords + trigger_jit_recompile)
+    with require_micro_probe = true for L3b verification (Seq 46).
+  }
+
+  class DomainHomeostasisGuard <<rust, guard, impl PolicyGuard, Consumes 153 DomainForensicsSummary RO, ADR-018>> #DBEAFE;line:2563EB {
+    -config: GuardRuleConfig  [64B]
+    -snn_threshold_step: f32 | -deform_offset_clamp_max: f32 | -gnn_drop_edge_step: f32
+    -last_summary_fingerprint: AtomicU64
+    -last_action_step: AtomicU64 | -epoch_triggers: AtomicU32
+    --
+    +{static} GUARD_NAME: &'static str = "domain_homeostasis_guard"
+    +{static} new(config: GuardRuleConfig, snn_step: f32,\n    deform_clamp: f32, gnn_drop_step: f32): FrameworkResult<Self>
+    .. impl PolicyGuard::eval_domain_forensics ..
+    SNN LIF threshold adjust, Deformable OOB clamp / GATE-07 F32 pin,
+    GNN over-smoothing drop-edge -> AdjustDomainHomeostasis / UpdatePrecisionPolicy.
+  }
+
+  class OomAndThermalGuard <<rust, guard, impl PolicyGuard, Consumes 086 MemoryTelemetrySnapshot + Thermal>> #DBEAFE;line:2563EB {
+    -config: GuardRuleConfig  [64B]
+    -warn_temp_deci_c: i32 | -critical_temp_deci_c: i32
+    -prev_oom_recoveries: AtomicU64 | -prev_oom_failures: AtomicU64
+    -last_action_step: AtomicU64 | -epoch_triggers: AtomicU32
+    --
+    +{static} GUARD_NAME: &'static str = "oom_and_thermal_guard"
+    +{static} THROTTLE_HW_THERMAL: u8 = 1 | THROTTLE_HW_POWER_CAP: u8 = 2
+    +{static} new(config: GuardRuleConfig, warn_c: i32, crit_c: i32): FrameworkResult<Self>
+    .. impl PolicyGuard::eval_oom_and_thermal ..
+    Thermal throttle -> EmitCheckpoint + PauseAndInspect (EmergencyHalt);
+    OOM exhaustion -> PauseAndInspect; OOM pressure -> precautionary EmitCheckpoint.
+  }
+}
+
+class "Intra-Crate Control Plane & Actions (170 / 171)\n170::{RunEpochId, FrameworkError, FrameworkResult}\n171::{ControlAction, ActionEnvelope, ActionPriority}" as EXT_170_171 <<external, synop-framework 170..171>> #F8FAFC;line:64748B
+class "Frozen L3b Read-Only Telemetry & Forensics (143 / 149..153)\n143::PathSelector | 149::ParamSpectralMetrics\n150::{MtaGradScanOutput (INV-5 RO), GradConflictMetrics}\n151::HessianSharpnessMetrics | 152::QuantFeedbackReport\n153::{DomainForensicsSummary, DeformableForensicsRecord}" as EXT_L3B_METRICS <<external, synop-inspect 143 + 149..153>> #F8FAFC;line:64748B
+class "Frozen L1 Memory, L0 PAL & DType (001 / 039 / 086)\n001::{ScalarDType, StorageFormat}\n039::CacheLinePadded | 086::MemoryTelemetrySnapshot" as EXT_L1_DTYPE <<external, dtype + pal + compute 086>> #F8FAFC;line:64748B
+
+' Clean 2 / 2 / 3 / 3 Grid Layout (Verdict Under Chain, RuleConfig Under PolicyGuard -> Zero X-Crossing!)
+PolicyGuardChain -[hidden]right-> PolicyGuard
+GuardVerdict -[hidden]right-> GuardRuleConfig
+
+NonFiniteGradGuard -[hidden]right-> LossSpikeGuard
+LossSpikeGuard -[hidden]right-> SharpnessAndCollapseGuard
+
+QuantDegradationGuard -[hidden]right-> DomainHomeostasisGuard
+DomainHomeostasisGuard -[hidden]right-> OomAndThermalGuard
+
+PolicyGuardChain -[hidden]down-> GuardVerdict
+PolicyGuard -[hidden]down-> GuardRuleConfig
+GuardVerdict -[hidden]down-> NonFiniteGradGuard
+GuardRuleConfig -[hidden]down-> SharpnessAndCollapseGuard
+NonFiniteGradGuard -[hidden]down-> QuantDegradationGuard
+LossSpikeGuard -[hidden]down-> DomainHomeostasisGuard
+SharpnessAndCollapseGuard -[hidden]down-> OomAndThermalGuard
+
+' Internal Relationships
+PolicyGuardChain o-right- PolicyGuard : "guards:\nVec<Arc<dyn>>"
+PolicyGuardChain .down.> GuardVerdict : "evaluate_*()"
+PolicyGuard .down.> GuardRuleConfig : "rule_config()"
+PolicyGuard .down.> GuardVerdict : "eval_*()"
+
+PolicyGuard <|-down.. NonFiniteGradGuard : "impl"
+PolicyGuard <|-down.. LossSpikeGuard : "impl"
+PolicyGuard <|-down.. SharpnessAndCollapseGuard : "impl"
+PolicyGuard <|-down.. QuantDegradationGuard : "impl"
+PolicyGuard <|-down.. DomainHomeostasisGuard : "impl"
+PolicyGuard <|-down.. OomAndThermalGuard : "impl"
+
+' External Tier Cleanly Below Package
+QuantDegradationGuard -[hidden]down-> EXT_170_171
+DomainHomeostasisGuard -[hidden]down-> EXT_L3B_METRICS
+OomAndThermalGuard -[hidden]down-> EXT_L1_DTYPE
+EXT_170_171 -[hidden]right-> EXT_L3B_METRICS
+EXT_L3B_METRICS -[hidden]right-> EXT_L1_DTYPE
+
+GuardVerdict ..> EXT_170_171 : "emits 171::ControlAction /\ninto_envelopes()"
+NonFiniteGradGuard ..> EXT_L3B_METRICS : "150::MtaGradScanOutput (RO)"
+SharpnessAndCollapseGuard ..> EXT_L3B_METRICS : "149 / 150 / 151 RO metrics"
+QuantDegradationGuard ..> EXT_L3B_METRICS : "152::QuantFeedbackReport (RO)"
+DomainHomeostasisGuard ..> EXT_L3B_METRICS : "153::DomainForensicsSummary (RO)"
+OomAndThermalGuard ..> EXT_L1_DTYPE : "086::MemoryTelemetrySnapshot"
+
+legend bottom
+  **Class 172 Invariants (crates/synop-framework/src/control/policy_guards.rs — EXACT 10 Concrete Types · Imports 170 & 171 Only · P9-R10)**
+  • **INV-5 Closed-Loop Boundary**: L3b analyzers (149..153) remain 100% read-only; L6 PolicyGuard implementations consume frozen immutable reports
+    (MtaGradScanOutput, ParamSpectralMetrics, GradConflictMetrics, HessianSharpnessMetrics, QuantFeedbackReport, DomainForensicsSummary) and emit declarative 171::ControlActions.
+  • **0-E0191 PolicyGuard & 64B Pure C99 GuardRuleConfig**: PolicyGuard exposes 6 default-Pass typed hooks with zero generics or associated types;
+    GuardRuleConfig is EXACT 64B (1 CL, align 8, 0B implicit pad) carrying hysteresis, cooldown_steps, escalation_action_limit, and canonical NaN-safe Eq/Hash.
+  • **Fail-Closed PolicyGuardChain (pub type PolicyGuardEngine = PolicyGuardChain)**: When fail_closed_on_error == true, any guard evaluation error synthesizes
+    an EmergencyHalt PauseAndInspect verdict instead of silently bypassing anomaly protection.
+endlegend
+
+@enduml

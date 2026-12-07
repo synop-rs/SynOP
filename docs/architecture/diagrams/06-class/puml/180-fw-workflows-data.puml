@@ -1,0 +1,272 @@
+@startuml SynOP_Class_180_Fw_Workflows_Data
+title SynOP Class 180 — crates/synop-framework/src/workflows/data.rs (Zero-GIL DataLoader, 039::MappedFile, 074 Philox-Feistel Sampler, 075 Varlen SequencePacker, P9-R11 DataBatch & 087/044 H2D Pipeline)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/data.rs (EXACT 11 Concrete Types · P9-R11 DataBatch Alias · 039 >4 GiB Mmap · Unified &self 170::ICoPersistableState P9-R9 · 0 OS Syscalls / INV-9)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: 64B Config POD, Top-Level DataLoader & 96B CheckpointState POD
+  class DataLoaderConfig <<rust, value, repr(C) Pure C99 POD, EXACT 64B (1x CL), align(8), 0-Pad, Copy, Alias: FullDataLoaderOptions>> #E0E7FF;line:4F46E5 {
+    +drain_timeout_ns: u64 [@0..8; def 30s]
+    +micro_batch_size: u32 [@8..12; ge 1] | +max_prefetch_jobs: u32 [@12..16; ge 1]
+    +num_io_workers: u32 [@16..20] | +max_packed_tokens: u32 [@20..24; 0=off]
+    +rank: u32 [@24..28] | +world_size: u32 [@28..32; ge 1]
+    +target_device: DeviceHandle [@32..40; 011 8B]
+    +seed_salt: u64 [@40..48]
+    +pinned_ring_slots: u16 [@48..50; ge 2] | +pack_align_multiple: u16 [@50..52; def 16]
+    +prefetch_window_samples: u32 [@52..56]
+    +shuffle: u8 [@56] | +drop_last: u8 [@57] | +pin_memory: u8 [@58]
+    +non_blocking_h2d: u8 [@59] | +release_mmap_pages: u8 [@60] | +persistent_workers: u8 [@61]
+    -_pad: [u8; 2] [@62..64; explicit zeroed]
+    --
+    +{static} DEFAULT_DRAIN_TIMEOUT_NS: u64 = 30_000_000_000
+    +validate(&self): Result<(), FrameworkError>  [rejects 0 prefetch -> 0 SIGFPE]
+    +const drain_timeout(&self): Duration | +const is_packing_enabled(&self): bool
+  }
+
+  class DataLoader <<rust, service, Zero-GIL Resumable Loader, impl 170::ICoPersistableState (&self P9-R9)>> #CCFBF1;line:0D9488 {
+    -config: DataLoaderConfig  [64B immutable]
+    -dataset: Arc<dyn Dataset>  [0 E0191]
+    -sampler: DeterministicSampler  [O(1) Philox-Feistel]
+    -collator: Arc<dyn BatchCollator>  [0 E0191; P9-R11 DataBatch]
+    -packer: Option<SequencePacker>  [active iff max_packed_tokens > 0]
+    -ring_queue: Arc<PrefetchRingQueue>  [OrderedSequencer]
+    -transfer_pipeline: Option<Arc<PinnedHostTransferPipeline>>
+    -dataset_fingerprint: u64
+    -batches_emitted_global: u64 | -tokens_emitted_global: u64
+    -fork_epoch: ForkEpochStamp [042] | -is_running: AtomicBool
+    --
+    +{static} new(config, dataset, sampler, collator,\n    transfer_pipeline): Result<Self, FrameworkError>
+    +config(&self): &DataLoaderConfig | +sampler(&self): &DeterministicSampler
+    +start_epoch(&mut self, epoch: u64): Result<(), FrameworkError>
+    +next_batch(&mut self): Result<Option<DataBatch>, FrameworkError>
+    +snapshot_state(&self): DataLoaderCheckpointState
+    +restore_state(&mut self, state: &DataLoaderCheckpointState,\n    allow_world_size_change: bool): Result<(), FrameworkError>
+    +shutdown_bounded(&mut self): Result<usize, FrameworkError>
+    .. impl 170::ICoPersistableState (&self P9-R9) ..
+    Zero tensors; exports/restores exact 96B DataLoaderCheckpointState
+  }
+
+  class DataLoaderCheckpointState <<rust, value, repr(C) Pure C99 POD, EXACT 96B, align(8), 0-Pad, Copy, Zero-Pickle Wire>> #E0E7FF;line:4F46E5 {
+    +magic: [u8; 8] [@0..8; *b"SYNOPDLD"]
+    +prng_key: PrngKeyHandle [@8..32; 074 24B root handle]
+    +epoch: u64 [@32..40] | +cursor_in_epoch: u64 [@40..48]
+    +samples_consumed_global: u64 [@48..56]
+    +batches_emitted_global: u64 [@56..64]
+    +tokens_emitted_global: u64 [@64..72]
+    +dataset_fingerprint: u64 [@72..80; verified on resume]
+    +saved_rank: u32 [@80..84] | +saved_world_size: u32 [@84..88]
+    +schema_version: u16 [@88..90; 1]
+    +is_packed_mode: u8 [@90] | +state_flags: u8 [@91; MID_EPOCH|RESHARD]
+    +checksum_crc32c: u32 [@92..96; CRC32C over [0..92]]
+    --
+    +{static} MAGIC: [u8; 8] = *b"SYNOPDLD" | SCHEMA_VERSION: u16 = 1
+    +to_le_bytes(&self): [u8; 96] | +verify_crc32c(&self): bool
+    +{static} from_le_bytes_verified(bytes: &[u8]): Result<Self, FrameworkError>
+  }
+
+  ' Row 2: Dataset Trait, DeterministicSampler, BatchCollator Trait (P9-R11 DataBatch) & PrefetchRingQueue
+  interface Dataset <<rust, trait, 0 E0191 / 0 E0038, Send + Sync, Zero-GIL Random Access>> #FEF3C7;line:D97706 {
+    +len(&self): u64
+    +is_empty(&self): bool
+    +fingerprint(&self): u64
+    +get_sample(&self, index: SampleIndex,\n    out: &mut SmallVec<[Tensor; 4]>): Result<(), FrameworkError>
+    +prefetch_hint(&self, start: u64, count: u64): Result<(), FrameworkError>
+    +release_hint(&self, start: u64, count: u64): Result<(), FrameworkError>
+  }
+
+  class DeterministicSampler <<rust, service, Clone, O(1) Philox-Feistel, impl 170::ICoPersistableState (&self P9-R9)>> #CCFBF1;line:0D9488 {
+    -root_prng: PrngKeyHandle  [074 DOMAIN_SAMPLING 24B]
+    -dataset_len: u64 | -epoch: u64 | -cursor_in_epoch: u64
+    -samples_consumed_global: u64
+    -rank: u32 | -world_size: u32
+    -shuffle: bool | -drop_last: bool
+    -feistel_half_bits: u8 | -feistel_mask: u64
+    --
+    +{static} new(root_prng, len, rank, world_size,\n    shuffle, drop_last): Result<Self, FrameworkError>
+    +epoch(&self): u64 | +cursor_in_epoch(&self): u64
+    +samples_consumed_global(&self): u64 | +local_epoch_len(&self): u64
+    +set_epoch(&mut self, epoch: u64)
+    +permute_global_index(&self, epoch: u64, ordinal: u64): u64  [O(1) bijective]
+    +next_batch_indices(&mut self, batch_size: u32,\n    out: &mut Vec<SampleIndex>): Result<usize, FrameworkError>
+    +repartition_for_world_size(&mut self, new_rank: u32,\n    new_world: u32): Result<(), FrameworkError>
+    .. impl 170::ICoPersistableState (&self P9-R9) ..
+  }
+
+  interface BatchCollator <<rust, trait, 0 E0191 / 0 E0038, Send + Sync, Non-Nominal P9-R11 DataBatch Alias>> #FEF3C7;line:D97706 {
+    +name(&self): &'static str
+    +expected_output_arity(&self): usize
+    +supports_varlen_packing(&self): bool
+    +collate(&self, samples: &[SmallVec<[Tensor; 4]>],\n    packer: Option<&#38;mut SequencePacker>)\n    : Result<DataBatch, FrameworkError>
+    --
+    .. Non-Nominal Alias (P9-R11 — 0 Extra Concrete Types) ..
+    pub type DataBatch = (Vec<(Box<str>, Tensor)>,
+        Option<RaggedLayoutMeta>, u64);
+  }
+
+  class PrefetchRingQueue <<rust, container, O(1) Sequence-Ordered Ring, Alias: OrderedSequencer, 038 FutexWord>> #DBEAFE;line:2563EB {
+    -capacity: usize  [strictly ge 1 -> 0 SIGFPE mod-0]
+    -slots: Box<[Mutex<Option<(DataBatch, Option<HalEventToken>)>>]>
+    -slot_ready_seq: Box<[AtomicU64]>  [u64::MAX == empty]
+    -next_submit_seq: AtomicU64 | -next_pop_seq: AtomicU64
+    -in_flight_count: AtomicU64
+    -not_empty_futex: FutexWord  [038 0% idle spin]
+    -not_full_futex: FutexWord  [038 0% idle spin]
+    -shutdown_flag: AtomicBool
+    --
+    +{static} new(max_jobs: usize): Result<Self, FrameworkError>
+    +capacity(&self): usize | +in_flight(&self): usize
+    +reserve_next_seq(&self): Result<u64, FrameworkError>
+    +complete_seq(&self, seq: u64, batch: DataBatch,\n    fence: Option<HalEventToken>, timeout: Duration): Result<(), FrameworkError>
+    +pop_ordered_timeout(&self, timeout: Duration)\n    : Result<Option<(DataBatch, Option<HalEventToken>)>, FrameworkError>
+    +shutdown_and_drain(&self, drain_timeout: Duration): Result<usize, FrameworkError>
+    +reset_for_new_epoch(&self, start_seq: u64)
+  }
+
+  ' Row 3: MmapShardDataset, 24B SampleIndex POD, SequencePacker & PinnedHostTransferPipeline
+  class MmapShardDataset <<rust, dataset, impl Dataset, 039::MappedFile 64-bit gt 4 GiB Mmap, 0 OS Syscalls>> #CCFBF1;line:0D9488 {
+    -shard_files: Box<[MappedFile]>  [039 64-bit RAII mmap]
+    -shard_paths: Box<[Box<str>]>
+    -shard_prefix_samples: Box<[u64]>  [O(log S) lookup]
+    -record_offset_tables: Box<[Option<MappedFile>]>  [.idx varlen]
+    -fixed_record_bytes: Option<u64>
+    -sample_dtype: ScalarDType  [001]
+    -sample_shape: InlineShapeStrides  [092 88B]
+    -total_samples: u64 | -dataset_fingerprint: u64
+    -advice_policy: MmapAdvice [039] | -drop_page_cache_on_consume: bool
+    --
+    +{static} unsafe open_fixed_shards(paths, dtype, shape,\n    advice, drop_cache): Result<Self, FrameworkError>
+    +{static} unsafe open_varlen_shards(data_paths, idx_paths,\n    dtype, advice, drop_cache): Result<Self, FrameworkError>
+    +locate_shard(&self, global_idx: u64): Result<(u32, u64), FrameworkError>
+    +read_record_bytes(&self, index: SampleIndex): Result<&#38;[u8], FrameworkError>
+    +num_shards(&self): usize
+  }
+
+  class SampleIndex <<rust, value, repr(C) Pure C99 POD, EXACT 24B, align(8), 0-Pad, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    +global_idx: u64 [@0..8; in [0, dataset.len())]
+    +shard_id: u32 [@8..12; shard ordinal]
+    +rank_owner: u32 [@12..16; assigned DP rank]
+    +epoch: u32 [@16..20; active epoch]
+    +micro_offset: u32 [@20..24; local epoch offset]
+    --
+    +{static} const new(global_idx: u64, shard_id: u32,\n    rank_owner: u32, epoch: u32, micro_offset: u32): Self
+  }
+
+  class SequencePacker <<rust, service, Clone, Varlen cu_seqlens Packer emitting 075::RaggedLayoutMeta for 114 FlexAttention>> #CCFBF1;line:0D9488 {
+    -max_packed_tokens: u32  [e.g. 8192 / 131072]
+    -align_multiple: u16  [def 16 for Tensor Core / Q3 MoE]
+    -pad_token_id: i32
+    -use_first_fit_decreasing: bool  [FFD vs greedy]
+    -emit_document_ids: bool  [114 mask_captures]
+    -emit_position_ids: bool  [reset per packed seq]
+    -pending_overflow: VecDeque<SmallVec<[Tensor; 4]>>  [0 drops]
+    -total_packed_tokens: u64 | -total_pad_tokens: u64 | -total_bins_emitted: u64
+    --
+    +{static} new(max_tokens, align_mult, pad_id, ffd,\n    emit_doc, emit_pos): Result<Self, FrameworkError>
+    +pack_samples(&mut self, samples: &[SmallVec<[Tensor; 4]>],\n    contract: RaggedOffsetsContract)\n    : Result<(SmallVec<[Tensor; 4]>, RaggedLayoutMeta), FrameworkError>
+    +flush_remaining(&mut self, contract: RaggedOffsetsContract)\n    : Result<Option<(SmallVec<[Tensor; 4]>, RaggedLayoutMeta)>, FrameworkError>
+    +packing_efficiency(&self): f64 | +pending_count(&self): usize
+  }
+
+  class PinnedHostTransferPipeline <<rust, service, 087::PinnedStagingRing + 044::IsolatedWorkStealingPool(CorePartition::Io)>> #CCFBF1;line:0D9488 {
+    -staging_ring: Arc<PinnedStagingRing>  [087 K>=2 mlock+THP]
+    -io_pool: Arc<IsolatedWorkStealingPool>  [044 CorePartition::Io]
+    -device: Arc<dyn HardwareDevice>  [052 accelerator]
+    -h2d_stream: Arc<dyn ExecutionStream>  [052 H2D DMA lane]
+    -in_flight_leases: Mutex<VecDeque<(u64, PinnedStagingLease, HalEventToken)>>
+    -max_in_flight_transfers: usize
+    -fork_epoch: ForkEpochStamp  [042 post-fork guard]
+    -bytes_transferred_total: AtomicU64 | -batches_staged_total: AtomicU64
+    --
+    +{static} new(staging_ring, io_pool, device, h2d_stream,\n    max_in_flight): Result<Self, FrameworkError>
+    +io_pool(&self): &Arc<IsolatedWorkStealingPool>
+    +staging_ring(&self): &Arc<PinnedStagingRing>
+    +submit_io_task(&self, task: PoolTask): Result<(), FrameworkError>
+    +stage_batch_h2d_async(&self, batch_seq: u64, host_tensors,\n    dst_endpoints: &mut [CopyEndpoint<'_>], timeout: Duration)\n    : Result<HalEventToken, FrameworkError>
+    +drain_completed_transfers(&self): Result<usize, FrameworkError>
+    +transfer_metrics(&self): (u64, u64)
+  }
+}
+
+' 4 External Dependency Boxes Strictly Below Row 3
+class "L0 PAL Mmap, Futex & Tensor Core (038 / 039 / 042 / 001 / 092)\n039::{MappedFile (64-bit >4 GiB, 0 DWORD trunc), MmapAdvice}\n038::FutexWord (0% idle CPU spin wait/wake)\n042::ForkEpochStamp (post-fork safety)\n001::ScalarDType | 092::{Tensor, InlineShapeStrides (88B)}\n(ZERO direct OS syscalls / ZERO OS-specific cfgs per INV-9)" as EXT_039_PAL <<external, pal 038..042 + tensor 092>> #F8FAFC;line:64748B
+
+class "Stateless PRNG & L6 Control DIP Leaf (074 / 170 / 011 / 107)\n074::{PrngKeyHandle (24B), PrngSplitPath}\n170::ICoPersistableState (0 E0191, unified &self P9-R9)\n170::FrameworkError\n011::{DeviceHandle (8B), ShardingSpecId} | 107::CanonicalPath" as EXT_074_170 <<external, compute 074 + control 170 DIP>> #F8FAFC;line:64748B
+
+class "Varlen Ragged Contract & FlexAttention Sink (075 / 114 / 181..182)\n075::{RaggedLayoutMeta, SparseLayoutValidator, IrregularBufferRef}\nopschema::RaggedOffsetsContract\n114::FlexAttention (consumes cu_seqlens / document_ids)\n181::TrainingWorkflow & 182::RlPostTrainingWorkflow\n  (consume non-nominal DataBatch alias per P9-R11)" as EXT_075_114 <<external, compute 075 + nn 114 + workflows 181..182>> #F8FAFC;line:64748B
+
+class "Pinned Staging DMA & CorePartition::Io Pool (087 / 043 / 044 / 051..052)\n087::{PinnedStagingRing (K>=2 mlock+THP), PinnedStagingLease}\n044::{IsolatedWorkStealingPool, PoolTask}\n043::CorePartition::Io (strict IO worker isolation)\n051::HalEventToken (24B DMA fence) | 052::{HardwareDevice, ExecutionStream, CopyEndpoint}" as EXT_087_044 <<external, compute 087 + hal 043..052>> #F8FAFC;line:64748B
+
+' Clean 3 / 4 / 4 Rectangular Grid Layout (<3400px, All 4 Row-3 Types & All 4 Externals Strictly Row-Aligned!)
+DataLoaderConfig -[hidden]right-> DataLoader
+DataLoader -[hidden]right-> DataLoaderCheckpointState
+
+BatchCollator -[hidden]right-> Dataset
+Dataset -[hidden]right-> PrefetchRingQueue
+PrefetchRingQueue -[hidden]right-> DeterministicSampler
+
+SequencePacker -[hidden]right-> MmapShardDataset
+MmapShardDataset -[hidden]right-> PinnedHostTransferPipeline
+PinnedHostTransferPipeline -[hidden]right-> SampleIndex
+
+' Internal Relationships (Uniform length-1 vertical edges keep Row 3 strictly aligned!)
+DataLoader *-left- DataLoaderConfig : "config (64B POD)"
+DataLoader .right.> DataLoaderCheckpointState : "snapshot_state() /\nrestore_state() (96B)"
+
+DataLoader o-down- BatchCollator : "collator: Arc<dyn>"
+DataLoader o-down- Dataset : "dataset: Arc<dyn>"
+DataLoader *-down- PrefetchRingQueue : "ring_queue:\nArc<OrderedSequencer>"
+DataLoader *-down- DeterministicSampler : "sampler"
+DataLoader o-down- SequencePacker : "packer: Option"
+DataLoader o-down- PinnedHostTransferPipeline : "transfer_pipeline"
+
+BatchCollator .down.> SequencePacker : "collate(packer)"
+Dataset <|.down. MmapShardDataset : "impl Dataset"
+Dataset .down.> SampleIndex : "get_sample(idx)"
+MmapShardDataset .right.> SampleIndex : "read_record_bytes()"
+PrefetchRingQueue .down.> PinnedHostTransferPipeline : "staged H2D\nHalEventToken"
+DeterministicSampler .down.> SampleIndex : "next_batch_indices()"
+
+' Anchor All 4 External Boxes Strictly Below Row 3 (1-to-1 Column Match)
+SequencePacker -[hidden]down-> EXT_075_114
+MmapShardDataset -[hidden]down-> EXT_039_PAL
+PinnedHostTransferPipeline -[hidden]down-> EXT_087_044
+SampleIndex -[hidden]down-> EXT_074_170
+EXT_075_114 -[hidden]right-> EXT_039_PAL
+EXT_039_PAL -[hidden]right-> EXT_087_044
+EXT_087_044 -[hidden]right-> EXT_074_170
+
+' External Relationships (Strictly Downward Acyclic DAG)
+SequencePacker .down.> EXT_075_114 : "emits 075::RaggedLayoutMeta\nfor 114::FlexAttention"
+BatchCollator .down.> EXT_075_114 : "DataBatch alias (P9-R11)\nconsumed by 181 / 182"
+MmapShardDataset *-down- EXT_039_PAL : "shard_files: Box<[039::MappedFile]>\n(64-bit >4 GiB mmap)"
+PrefetchRingQueue *-down- EXT_039_PAL : "038::FutexWord\n(0% idle wait/wake)"
+PinnedHostTransferPipeline *-down- EXT_087_044 : "087::PinnedStagingRing +\n044::IsolatedWorkStealingPool(Io)"
+DeterministicSampler *-down- EXT_074_170 : "074::PrngKeyHandle +\nimpl 170::ICoPersistableState (&self)"
+DataLoader .down.|> EXT_074_170 : "impl 170::ICoPersistableState\n(&self P9-R9)"
+DataLoaderCheckpointState *-down- EXT_074_170 : "prng_key: 24B 074::PrngKeyHandle"
+
+legend bottom
+  **Class 180 Invariants (crates/synop-framework/src/workflows/data.rs — EXACT 11 Concrete Types · P9-R9 / P9-R11 · INV-9 Zero OS Syscalls)**
+  • **P9-R11 Non-Nominal DataBatch & Exact 11-Type Budget**: BatchCollator & DataLoader expose pub type DataBatch = (Vec<(Box<str>, Tensor)>, Option<RaggedLayoutMeta>, u64)
+    (plus aliases OrderedSequencer = PrefetchRingQueue, FullDataLoaderOptions = DataLoaderConfig) maintaining exact 11 concrete types with 100% 181/182 parity.
+  • **Exact Mid-Epoch Resume & Elastic Repartition**: DeterministicSampler uses O(1) Philox-Feistel permutation (074::PrngKeyHandle); both DeterministicSampler & DataLoader implement
+    unified &self 170::ICoPersistableState (P9-R9), persisting exact 96B Pure C99 POD DataLoaderCheckpointState (magic "SYNOPDLD" + dataset_fingerprint + CRC32C).
+  • **Zero-GIL Pipeline & 0-Syscall PAL**: MmapShardDataset wraps 039::MappedFile (>4 GiB safe); PrefetchRingQueue enforces capacity >= 1 (0 SIGFPE) + 038::FutexWord + bounded drain;
+    SequencePacker emits validated 075::RaggedLayoutMeta for 114::FlexAttention; PinnedHostTransferPipeline couples 087::PinnedStagingRing with 044::IsolatedWorkStealingPool(CorePartition::Io).
+endlegend
+
+@enduml

@@ -1,0 +1,291 @@
+@startuml SynOP_Class_174_Fw_Control_Ckpt_Core
+title SynOP Class 174 — crates/synop-framework/src/control/ckpt_core.rs (HERO 96B SynopCheckpointManifestHeader, Zero-Stall StagingD2hFlusher, Atomic CAS Backend, Quorum CommitBarrier & AsyncCheckpointEngine)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/control/ckpt_core.rs (EXACT 11 Concrete Types · HERO Gate 0 2.1 #3 96B Header · Zero-Pickle GATE-09 · P9-R2 / P9-R8 / P9-R9 / P9-R10 · 0 Workflows Import)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: StagingD2hFlusher, AsyncCheckpointEngine & CheckpointCommitBarrier
+  class StagingD2hFlusher <<rust, service, Send + Sync, 0.0ms Training Stall DMA to CorePartition Io>> #CCFBF1;line:0D9488 {
+    -staging_ring: Arc<PinnedStagingRing>  [087 K>=2 HalEventToken DMA]
+    -host_tiered_store: Option<Arc<HostTieredStore>>  [087 Tier-2/3]
+    -io_pool: Arc<IsolatedWorkStealingPool>  [044 CorePartition::Io]
+    -verifier: CheckpointIntegrityVerifier  [8B Pure C99 POD]
+    -acquire_timeout: Duration | -fork_epoch: ForkEpochStamp
+    --
+    +{static} new(staging_ring: Arc<PinnedStagingRing>,\n    host_tiered_store: Option<Arc<HostTieredStore>>,\n    io_pool: Arc<IsolatedWorkStealingPool>,\n    verifier: CheckpointIntegrityVerifier,\n    acquire_timeout: Duration): FrameworkResult<Self>
+    +staging_ring(&self): &Arc<PinnedStagingRing>
+    +io_pool(&self): &Arc<IsolatedWorkStealingPool>
+    +verify_fork_epoch(&self): FrameworkResult<()>
+    +enqueue_d2h_shard_flush(&self, device: Arc<dyn HardwareDevice>,\n    compute_stream: &dyn ExecutionStream, dma_stream: &dyn ExecutionStream,\n    slices: Vec<...>, storage: Arc<dyn CheckpointStorageBackend>,\n    version_dir: Box<str>, shard_idx: u32, src_rank: u32,\n    bytes_flushed: Arc<AtomicU64>, on_done: Box<dyn FnOnce(...) + Send>): FrameworkResult<HalEventToken>
+    +enqueue_h2d_restore_lease(&self, lease: &mut PinnedStagingLease,\n    device: &dyn HardwareDevice, dma_stream: &dyn ExecutionStream,\n    dst: CopyEndpoint<'_>, byte_len: usize): FrameworkResult<HalEventToken>
+  }
+
+  class AsyncCheckpointEngine <<rust, service, Send + Sync, Atomic 2-Phase Zero-GIL Checkpoint Core, P9-R10 CheckpointVersionId>> #CCFBF1;line:0D9488 {
+    -flusher: Arc<StagingD2hFlusher>
+    -storage: Arc<dyn CheckpointStorageBackend>
+    -verifier: CheckpointIntegrityVerifier  [8B]
+    -retention: RwLock<CheckpointRetentionPolicy>
+    -commit_barrier: Arc<CheckpointCommitBarrier>
+    -next_version_id: AtomicU64
+    -last_committed_version: AtomicU64
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(flusher: Arc<StagingD2hFlusher>,\n    storage: Arc<dyn CheckpointStorageBackend>,\n    verifier: CheckpointIntegrityVerifier, retention: CheckpointRetentionPolicy,\n    commit_barrier: Arc<CheckpointCommitBarrier>): FrameworkResult<Self>
+    +storage(&self): &Arc<dyn CheckpointStorageBackend>
+    +verifier(&self): CheckpointIntegrityVerifier
+    +last_committed_version(&self): CheckpointVersionId
+    +save_checkpoint_async(&self, step: u64, epoch: CommEpoch,\n    tx_id: ControlTxId, is_milestone: bool,\n    saved_mesh_dims: SmallVec<[(MeshAxisName, u32); 8]>,\n    weights: &WeightBank, co_states: &[Arc<dyn ICoPersistableState>],\n    device: Arc<dyn HardwareDevice>, compute_stream: &dyn ExecutionStream,\n    dma_stream: &dyn ExecutionStream): FrameworkResult<CheckpointSnapshotTicket>
+    +capture_pre_action_snapshot(&self, tx_id: ControlTxId, step: u64,\n    epoch: CommEpoch, weights: &WeightBank,\n    co_states: &[Arc<dyn ICoPersistableState>], ...): FrameworkResult<CheckpointSnapshotTicket>
+    +commit_snapshot_ticket(&self, ticket: CheckpointSnapshotTicket,\n    timeout: Duration): FrameworkResult<SynopCheckpointManifestHeader>
+    +load_verified_manifest(&self, explicit_dir: Option<&#38;str>): FrameworkResult<CheckpointManifest>
+    +run_retention_gc(&self): FrameworkResult<Vec<CheckpointVersionId>>
+    .. Non-Nominal 0-Cost Alias (P9-R10) ..
+    pub type CheckpointVersionId = u64;
+  }
+
+  class CheckpointCommitBarrier <<rust, service, Send + Sync, 2-Phase Quorum Commit via 170 IQuorumCoordinator P9-R8>> #CCFBF1;line:0D9488 {
+    -quorum: Arc<dyn IQuorumCoordinator>  [170 Gate 0 DIP #1 P9-R8]
+    -local_rank: u32
+    -expected_world: u32
+    -barrier_timeout: Duration
+    --
+    +{static} BARRIER_KEY_PREFIX: &'static str = "ckpt/commit/v"
+    +{static} new(quorum: Arc<dyn IQuorumCoordinator>, local_rank: u32,\n    expected_world: u32, timeout: Duration): FrameworkResult<Self>
+    +await_quorum_and_elect_committer(&self, ver_id: CheckpointVersionId,\n    epoch: RunEpochId, manifest_digest: [u8; 32]): FrameworkResult<(bool, Vec<u32>)>
+    +finalize_commit_or_abort(&self, ver_id: CheckpointVersionId,\n    epoch: RunEpochId, committed: bool): FrameworkResult<()>
+    .. Unified 170::IQuorumCoordinator Calls (P9-R8) ..
+    quorum_barrier(..., digest32: manifest_digest, timeout_ms) +
+    claim_epoch_uuid_cas(...) + propose_two_phase_vote(...)
+  }
+
+  ' Row 2: SnapshotTicket, RetentionPolicy & StorageBackend Trait
+  class CheckpointSnapshotTicket <<rust, handle, must_use, Zero-Spin 038 FutexWord Async Commit Handle>> #DBEAFE;line:2563EB {
+    -version_id: CheckpointVersionId | -control_tx_id: ControlTxId
+    -global_step: u64 | -comm_epoch: CommEpoch
+    -d2h_fence: HalEventToken  [051 24B]
+    -total_bytes: u64 | -submitted_at_ns: InstantNs
+    -phase: Arc<AtomicU8>  [STAGING_D2H=0..ABORTED=5]
+    -bytes_flushed: Arc<AtomicU64>
+    -done_futex: Arc<FutexWord>  [038 0% idle spin]
+    -outcome: Arc<Mutex<Option<FrameworkResult<CheckpointManifest>>>>
+    --
+    +{static} PHASE_STAGING_D2H..PHASE_ABORTED: u8 = 0..=5
+    +version_id(&self): u64 | +control_tx_id(&self): ControlTxId
+    +global_step(&self): u64 | +comm_epoch(&self): CommEpoch
+    +d2h_fence(&self): HalEventToken | +poll_phase(&self): u8
+    +progress_bytes(&self): (u64, u64) | +elapsed_ns(&self): u64 | +is_io_finished(&self): bool
+    +await_io_ready(&self, timeout: Duration): FrameworkResult<CheckpointManifest>
+    +abort_best_effort(&self)
+  }
+
+  class CheckpointRetentionPolicy <<rust, value, Clone, Lineage-Safe DAG + Recent-K + Milestone GC>> #DBEAFE;line:2563EB {
+    -keep_recent_k: u32  [default 3]
+    -milestone_interval_steps: Option<u64>
+    -pinned_milestones: BTreeSet<u64>
+    -active_lineage_pins: HashMap<u64, u32>  [ref-counted live tx pins]
+    -parent_edges: HashMap<u64, u64>  [version_id -> parent_version_id]
+    --
+    +{static} new(keep_recent_k: u32, milestone_steps: Option<u64>): FrameworkResult<Self>
+    +record_committed_version(&mut self, hdr: &SynopCheckpointManifestHeader)
+    +pin_milestone(&mut self, version_id: u64)
+    +pin_active_lineage(&mut self, version_id: u64)
+    +unpin_active_lineage(&mut self, version_id: u64): bool
+    +is_protected(&self, ver_id: u64, cur_ver: u64,\n    headers: &[SynopCheckpointManifestHeader]): bool
+    +plan_prune_candidates(&self, cur_ver: u64,\n    headers: &[SynopCheckpointManifestHeader]): Vec<u64>
+  }
+
+  interface CheckpointStorageBackend <<rust, trait, 0 E0191 / 0 E0038, Send + Sync + 'static, Immutable CAS Storage>> #FEF3C7;line:D97706 {
+    +backend_name(&self): &'static str
+    +create_immutable_version_dir(&self, ver_id: u64): FrameworkResult<Box<str>>
+    +write_immutable_shard(&self, dir: &str, shard: &str, data: &[u8]): FrameworkResult<u64>
+    +write_shard_chunk_at(&self, dir: &str, shard: &str, off: u64, data: &[u8]): FrameworkResult<usize>
+    +fsync_shard(&self, dir: &str, shard: &str): FrameworkResult<()>
+    +write_manifest_and_fsync(&self, dir: &str, name: &str, bytes: &[u8]): FrameworkResult<()>
+    +commit_current_cas(&self, expected_parent: Option<u64>, new_ver: u64,\n    dir: &str, hdr: &SynopCheckpointManifestHeader): FrameworkResult<()>
+    +read_current_version_dir(&self): FrameworkResult<Option<Box<str>>>
+    +read_manifest_bytes(&self, dir: &str): FrameworkResult<Vec<u8>>
+    +read_shard_range(&self, dir: &str, shard: &str, off: u64, dst: &mut [u8]): FrameworkResult<usize>
+    +local_shard_path(&self, dir: &str, shard: &str): Option<PathBuf>
+    +list_version_headers(&self): FrameworkResult<Vec<SynopCheckpointManifestHeader>>
+    +prune_version_dir(&self, ver_id: u64): FrameworkResult<u64>
+    --
+    .. const _: Option<&#38;dyn CheckpointStorageBackend> = None; ..
+  }
+
+  ' Row 3: CheckpointManifest, HERO 96B SynopCheckpointManifestHeader & LocalAtomicFsBackend
+  class CheckpointManifest <<rust, value, Clone, Immutable Verified Version Manifest, Zero-Pickle>> #DBEAFE;line:2563EB {
+    +header: SynopCheckpointManifestHeader  [96B HERO Pure C99]
+    +version_dir: Box<str>  [e.g. "ckpt_v00013"]
+    +shard_files: Box<[Box<str>]>  [shard_00000..safetensors]
+    +shard_sha256s: Box<[ [u8; 32] ]>  [per-shard cryptographic digests]
+    +entries: Box<[CheckpointTensorEntry]>  [canonical sorted order]
+    +entries_by_path: HashMap<Arc<str>, (u32, u32)>  [O(1) slice lookup]
+    +saved_mesh_dims: SmallVec<[(MeshAxisName, u32); 8]>
+    --
+    +{static} MANIFEST_FILE_PREFIX: &'static str = "manifest_v" | VERSION_DIR_PREFIX = "ckpt_v"
+    +{static} build_and_seal(hdr_unhashed: SynopCheckpointManifestHeader,\n    dir: Box<str>, shards: Vec<Box<str>>, digests: Vec<[u8; 32]>,\n    entries: Vec<CheckpointTensorEntry>, mesh_dims: SmallVec<[(MeshAxisName, u32); 8]>,\n    verifier: CheckpointIntegrityVerifier): FrameworkResult<Self>
+    +entries_for_path(&self, canonical_path: &str): &[CheckpointTensorEntry]
+    +unique_param_paths(&self): impl Iterator<Item = &#38;Arc<str>>
+    +shard_name(&self, idx: u32): Option<&#38;str> | +total_payload_bytes(&self): u64
+    +to_canonical_wire_bytes(&self): FrameworkResult<Vec<u8>>
+    +{static} from_verified_wire_bytes(raw: &[u8],\n    verifier: CheckpointIntegrityVerifier): FrameworkResult<Self>
+  }
+
+  class SynopCheckpointManifestHeader <<rust, HERO Pure C99 POD, repr(C), EXACT 96B, align(8), 0-Pad, Gate 0 2.1 #3, Copy + Eq>> #FEF3C7;line:D97706 {
+    .. LP64 / LLP64 C99 Parity: 0 bool / 0 enum / 0 NonZero / 0 ptr / 0B implicit pad ..
+    +magic: [u8; 8]  [@0..8; b"SYNOPCKP"]
+    +schema_version: u32  [@8..12; SCHEMA_VERSION_V1 = 1]
+    +header_size: u32  [@12..16; HEADER_SIZE_BYTES = 96]
+    +version_id: u64  [@16..24; monotonic >= 1]
+    +parent_version_id: u64  [@24..32; 0 = genesis lineage DAG]
+    +control_tx_id: u64  [@32..40; ControlTxId raw]
+    +global_step: u64  [@40..48]
+    +num_shards: u32  [@48..52; >= 1]
+    +num_tensors: u32  [@52..56; total co-persisted entries]
+    +flags: u32  [@56..60; VERIFIED|COMMITTED|LOSS_SCALE|OPT|EMA|MILESTONE|BLAKE2B|SHARD]
+    +comm_epoch: u32  [@60..64; matches 142::StepBoundaryMarker]
+    +manifest_sha256: [u8; 32]  [@64..96; SHA-256 or BLAKE2b-256]
+    --
+    +{static} MAGIC: [u8; 8] = *b"SYNOPCKP" | SCHEMA_VERSION_V1: u32 = 1 | HEADER_SIZE_BYTES: u32 = 96
+    +{static} FLAG_VERIFIED: u32 = 0x01 | COMMITTED = 0x02 | HAS_LOSS_SCALE = 0x04 | HAS_OPT_STATE = 0x08
+    +{static} FLAG_HAS_EMA_STATE: u32 = 0x10 | MILESTONE = 0x20 | DIGEST_BLAKE2B = 0x40 | HAS_SHARDING_META = 0x80
+    +{static} const new_unhashed(ver, parent, tx, step, shards, tensors, flags, epoch): Self
+    +const with_digest(self, digest: [u8; 32]): Self | +const has_flag(self, bit: u32): bool
+    +const is_committed_and_verified(self): bool | +const uses_blake2b(self): bool | +const is_milestone(self): bool
+    +validate(&self): FrameworkResult<()> | +canonical_prefix_le_bytes(&self): [u8; 64]
+    +to_le_bytes(&self): [u8; 96] | +{static} from_le_bytes(raw: &[u8; 96]): FrameworkResult<Self>
+  }
+
+  class LocalAtomicFsBackend <<rust, adapter, Send + Sync, impl CheckpointStorageBackend, 042 AtomicFs + 040 PathNormalizer>> #CCFBF1;line:0D9488 {
+    -root_dir: PathBuf
+    -full_fsync: bool  [true => F_FULLFSYNC / full; false => data_only]
+    -in_flight_versions: Mutex<HashSet<u64>>  [blocks duplicate ver]
+    -current_cas_lock: Mutex<()>  [serializes CURRENT CAS rename]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} CURRENT_POINTER_FILE: &'static str = "CURRENT"
+    +{static} open(root_dir: &Path, full_fsync: bool): FrameworkResult<Self>
+    +root_dir(&self): &Path | +is_full_fsync(&self): bool
+    +resolve_safe_child(&self, rel_dir: &str, rel_file: Option<&#38;str>): FrameworkResult<PathBuf>
+    .. impl CheckpointStorageBackend (0 OS syscalls, 0 cfg target_os) ..
+    Single atomic CAS rename (CURRENT.tmp -> CURRENT + dir_fsync_full);
+    040::PathNormalizer blocks ../, symlinks, UNC & Pickle extensions.
+  }
+
+  ' Row 4: CheckpointTensorEntry & 8B CheckpointIntegrityVerifier
+  class CheckpointTensorEntry <<rust, value, Clone + Eq, Canonical ParamPath + Hypercube Slice Metadata>> #DBEAFE;line:2563EB {
+    +param_path: Arc<str>  [canonical ParamPath; NEVER rank-local idx]
+    +entry_kind: u8  [MODEL_WEIGHT=0 | OPT=1 | LOSS_SCALE=2 | EMA=3 | STATE=4]
+    +rank: u8  [0..=8; mirrors 089::LocalShapeProjection.rank]
+    +shard_index: u32 | +source_rank: u32 | +alias_group_raw: u32
+    +format: StorageFormat  [001 8B; preserves BlockQuantized]
+    +global_shape: [i64; 8] | +dim_starts: [i64; 8] | +dim_ends: [i64; 8]
+    +strided_chunks: SmallVec<[(u8, i64, i64, i64, u32); 4]>  [089 parity]
+    +file_byte_offset: u64  [64B-aligned; >4 GiB safe]
+    +byte_len: u64 | +payload_sha256: [u8; 32]
+    --
+    +{static} ENTRY_MODEL_WEIGHT: u8 = 0 | OPT_STATE = 1 | LOSS_SCALE = 2 | EMA_WEIGHT = 3 | MODEL_STATE = 4
+    +validate(&self): FrameworkResult<()> | +alias_group(&self): Option<AliasGroupId>
+    +global_shape_slice(&self): &[i64] | +local_shape_extents(&self): [i64; 8]
+    +hypercube_intervals(&self): Vec<([i64; 8], [i64; 8])>
+    +is_strided(&self): bool | +checked_file_end_offset(&self): FrameworkResult<u64>
+  }
+
+  class CheckpointIntegrityVerifier <<rust, value, repr(C) Pure C99 POD, EXACT 8B, align(4), 0-Pad, Copy + Eq, Zero-Pickle GATE-09>> #E0E7FF;line:4F46E5 {
+    +algo_tag: u8  [@0; ALGO_SHA256=0 | ALGO_BLAKE2B_256=1]
+    +reject_pickle: u8  [@1; invariant 1 GATE-09]
+    +verify_per_chunk: u8  [@2; per-entry payload_sha256]
+    +verify_shard_files: u8  [@3; full shard digest]
+    +max_manifest_bytes: u32  [@4..8; DoS cap def 64 MiB]
+    --
+    +{static} ALGO_SHA256: u8 = 0 | ALGO_BLAKE2B_256: u8 = 1 | DEFAULT_MAX_MANIFEST_BYTES: u32 = 64 MiB
+    +{static} const sha256_strict(): Self | +const blake2b_strict(): Self
+    +hash_bytes(&self, data: &[u8]): [u8; 32] | +hash_slices(&self, slices: &[&[u8]]): [u8; 32]
+    +{static} ct_eq_digest(a: &[u8; 32], b: &[u8; 32]): bool
+    +reject_pickle_artifact(&self, filename: &str, head: &[u8]): FrameworkResult<()>
+    +verify_manifest_wire(&self, hdr: &SynopCheckpointManifestHeader, body: &[u8]): FrameworkResult<()>
+    +verify_chunk_digest(&self, expected: &[u8; 32], payload: &[u8]): FrameworkResult<()>
+  }
+}
+
+class "Intra-Crate Leaf DIP (170 — P9-R8 / P9-R9)\n170::IQuorumCoordinator (quorum_barrier digest32 /\n  claim_epoch_uuid_cas / propose_two_phase_vote)\n170::ICoPersistableState (collect_persistable_tensors /\n  export_scalar_state_bytes / entry_kind_tag / fence_event)\n170::{RunEpochId, ControlTxId, FrameworkError, FrameworkResult}" as EXT_170_DIP <<external, synop-framework 170>> #F8FAFC;line:64748B
+class "L4 Weights & Foundation (156 / 001 / 011 — P9-R2)\n156::WeightBank (pub type IWeightBufferView = WeightBank)\n001::StorageFormat (8B; BlockQuantized)\n011::{AliasGroupId, ShardingSpecId}" as EXT_156_WEIGHTS <<external, L4 synop-model 156 + foundation>> #F8FAFC;line:64748B
+class "Frozen L1 Staging & Mesh (081 / 087 / 088)\n081::BufferHandle | 088::MeshAxisName\n087::{PinnedStagingRing (K>=2), PinnedStagingLease,\n  HostTieredStore (Tier-2/3 warm spill)}" as EXT_L1_DMA <<external, L1 synop-compute 081..088>> #F8FAFC;line:64748B
+class "Frozen L0 PAL, CPU Pool & HAL (038..065)\n038::FutexWord | 040::PathNormalizer | 042::{AtomicFs, ForkEpochStamp, MonotonicClock}\n043::CorePartition::Io | 044::{IsolatedWorkStealingPool, PoolTask}\n051::HalEventToken (24B) | 052::{HardwareDevice, ExecutionStream, CopyEndpoint} | 065::CommEpoch" as EXT_L0_PAL_HAL <<external, L0 pal + cpu + hal>> #F8FAFC;line:64748B
+
+' Clean 3 / 3 / 3 / 2 Grid Layout
+StagingD2hFlusher -[hidden]right-> AsyncCheckpointEngine
+AsyncCheckpointEngine -[hidden]right-> CheckpointCommitBarrier
+
+CheckpointSnapshotTicket -[hidden]right-> CheckpointRetentionPolicy
+CheckpointRetentionPolicy -[hidden]right-> CheckpointStorageBackend
+
+CheckpointManifest -[hidden]right-> SynopCheckpointManifestHeader
+SynopCheckpointManifestHeader -[hidden]right-> LocalAtomicFsBackend
+
+CheckpointTensorEntry -[hidden]right-> CheckpointIntegrityVerifier
+
+StagingD2hFlusher -[hidden]down-> CheckpointSnapshotTicket
+AsyncCheckpointEngine -[hidden]down-> CheckpointRetentionPolicy
+CheckpointCommitBarrier -[hidden]down-> CheckpointStorageBackend
+CheckpointSnapshotTicket -[hidden]down-> CheckpointManifest
+CheckpointRetentionPolicy -[hidden]down-> SynopCheckpointManifestHeader
+CheckpointStorageBackend -[hidden]down-> LocalAtomicFsBackend
+CheckpointManifest -[hidden]down-> CheckpointTensorEntry
+SynopCheckpointManifestHeader -[hidden]down-> CheckpointIntegrityVerifier
+
+' Internal Relationships
+AsyncCheckpointEngine o-left- StagingD2hFlusher : "flusher: Arc<...>"
+AsyncCheckpointEngine o-right- CheckpointCommitBarrier : "commit_barrier"
+AsyncCheckpointEngine .down.> CheckpointSnapshotTicket : "save_checkpoint_async()"
+AsyncCheckpointEngine *-down- CheckpointRetentionPolicy : "retention: RwLock"
+AsyncCheckpointEngine o-down- CheckpointStorageBackend : "storage: Arc<dyn>"
+CheckpointSnapshotTicket .down.> CheckpointManifest : "await_io_ready()"
+CheckpointStorageBackend <|-down.. LocalAtomicFsBackend : "impl"
+CheckpointManifest *-right- SynopCheckpointManifestHeader : "header (96B HERO)"
+CheckpointManifest *-down- CheckpointTensorEntry : "entries: Box<[...]>"
+CheckpointManifest .down.> CheckpointIntegrityVerifier : "build_and_seal() /\nfrom_verified_wire_bytes()"
+CheckpointRetentionPolicy .down.> SynopCheckpointManifestHeader : "lineage DAG GC"
+CheckpointStorageBackend .down.> SynopCheckpointManifestHeader : "commit_current_cas()"
+
+' External Tier Cleanly Below Package
+CheckpointTensorEntry -[hidden]down-> EXT_170_DIP
+CheckpointIntegrityVerifier -[hidden]down-> EXT_156_WEIGHTS
+LocalAtomicFsBackend -[hidden]down-> EXT_L1_DMA
+LocalAtomicFsBackend -[hidden]down-> EXT_L0_PAL_HAL
+EXT_170_DIP -[hidden]right-> EXT_156_WEIGHTS
+EXT_156_WEIGHTS -[hidden]right-> EXT_L1_DMA
+EXT_L1_DMA -[hidden]right-> EXT_L0_PAL_HAL
+
+CheckpointCommitBarrier o-down- EXT_170_DIP : "170::IQuorum\n(P9-R8)"
+AsyncCheckpointEngine ..> EXT_170_DIP : "170::ICoPersist\n(P9-R9)"
+AsyncCheckpointEngine ..> EXT_156_WEIGHTS : "156::WeightBank\n(P9-R2)"
+StagingD2hFlusher o-down- EXT_L1_DMA : "087::PinnedStagingRing\n+ HostTieredStore"
+StagingD2hFlusher o-down- EXT_L0_PAL_HAL : "044::CorePartition::Io\n+ 051 Fence"
+LocalAtomicFsBackend ..> EXT_L0_PAL_HAL : "042::AtomicFs +\n040::PathNormalizer"
+
+legend bottom
+  **Class 174 Invariants (crates/synop-framework/src/control/ckpt_core.rs — EXACT 11 Concrete Types · HERO Gate 0 2.1 #3 96B Header · P9-R2 / P9-R8 / P9-R9 / P9-R10)**
+  • **Gate 0 §2.1 #3 HERO 96B Pure C99 POD**: SynopCheckpointManifestHeader is EXACT 96B (align 8, 0B interior/tail pad, magic b"SYNOPCKP", schema_version=1, header_size=96,
+    manifest_sha256 @64..96), matching C99 <stdint.h> identically across LP64 & LLP64 with zero Pickle artifacts (8B CheckpointIntegrityVerifier hard-rejects 0x80 0x02..0x05 GATE-09).
+  • **0.0ms Training Stall & Single Atomic CAS CURRENT**: StagingD2hFlusher fences D2H copies via 051::HalEventToken into 087::PinnedStagingRing and flushes immutable Safetensors
+    shards on 044::IsolatedWorkStealingPool(CorePartition::Io); CheckpointCommitBarrier runs 170::IQuorumCoordinator (P9-R8) before LocalAtomicFsBackend executes single CURRENT CAS.
+  • **Zero Upward Workflows Import**: AsyncCheckpointEngine (pub type CheckpointVersionId = u64) consumes 156::WeightBank (IWeightBufferView P9-R2) and unified 170::ICoPersistableState
+    (P9-R9) via trait objects, keeping control/174 strictly acyclic; CheckpointRetentionPolicy protects recent-K, pinned milestones, and active lineage DAG ancestors.
+endlegend
+
+@enduml

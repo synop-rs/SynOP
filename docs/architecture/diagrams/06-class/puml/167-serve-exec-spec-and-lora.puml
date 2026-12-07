@@ -1,0 +1,180 @@
+@startuml SynOP_Class_167_Serve_Exec_Spec_And_Lora
+title SynOP Class 167 — crates/synop-serve/src/exec/spec_and_lora.rs (Speculative Tree Verify + Stateless Philox Rejection, Atomic KV/SSM Rollback & 48B Heterogeneous Multi-LoRA SGMV)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/exec/spec_and_lora.rs (EXACT 7 Concrete Types · 15::SPEC + 15::MLORA · 48B GPU POD SgmvSegmentEntry · P9-R3 · INV-5 0 Base Dup)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Two Execution Coordinators (Speculative Left, Multi-LoRA Right)
+  class SpeculativeDecodeCoordinator <<rust, service, Send + Sync, Component 15 SPEC, Stateless Philox + Dual KV/State Rollback>> #CCFBF1;line:0D9488 {
+    -strategy: SpecDraftStrategy
+    -target_role: NetRole  [155]
+    -models: Arc<NetRegistry>  [155 Draft / Target]
+    -kv_table: Arc<KvBlockTable>  [162 SSOT; alias PagedKvBlockTable P9-R5]
+    -state_pool: Arc<PagedStatePool>  [164 SSM / SNN CoW rollback]
+    -sampler: Arc<StatelessTokenSampler>  [165 Philox rejection]
+    -telemetry: Option<Arc<LiveTelemetrySidecar>>  [168 leaf]
+    -max_batch_candidates: usize
+    --
+    +{static} new(strategy: SpecDraftStrategy, target_role: NetRole,\n    models: Arc<NetRegistry>, kv_table: Arc<KvBlockTable>,\n    state_pool: Arc<PagedStatePool>, sampler: Arc<StatelessTokenSampler>,\n    telemetry: Option<Arc<LiveTelemetrySidecar>>, max_batch: usize): Result<Self, ServeError>
+    +strategy(&self): &SpecDraftStrategy | +target_role(&self): NetRole
+    +propose_batch(&self, req_ids: &[RequestId], prefix_tokens: &[&[u32]],\n    kv_lens_before_draft: &[u32], state_bank: &mut ModelStateContainer,\n    prng_root: PrngKeyHandle, exec: &ExecutionContext): Result<Vec<SpecTreeCandidate>, ServeError>
+    +verify_and_commit_batch(&self, candidates: &[SpecTreeCandidate],\n    target_logits: &Tensor, prng_key: PrngKeyHandle, step_counter: u64,\n    exec: &ExecutionContext): Result<Vec<SpecVerifyOutcome>, ServeError>
+    .. Stateless Exact Rejection & Atomic Dual Rollback ..
+    074::PrngKeyHandle::fold_in -> 002::Philox4x32::sample_unit_f32 (0 global RNG)
+    Accept iff u < min(1, p(x)/q(x)); rewinds 162 KV (dma_pin safe) + 164 SSM/SNN
+  }
+
+  class MultiLoraBatchDispatcher <<rust, service, Send + Sync, Component 15 MLORA, 1x Frozen Base GEMM + Single-Launch SGMV, INV-5>> #CCFBF1;line:0D9488 {
+    -adapter_bank: Arc<AdapterBank>  [159 lock-free ArcSwap]
+    -device: DeviceHandle  [011 8B]
+    -max_active_adapters_per_batch: u32
+    -enforce_16b_alignment: bool  [100 GroupedMm16BPreValidator]
+    -telemetry: Option<Arc<LiveTelemetrySidecar>>  [168 leaf]
+    --
+    +{static} new(adapter_bank: Arc<AdapterBank>, device: DeviceHandle,\n    max_active_adapters_per_batch: u32, enforce_16b_alignment: bool,\n    telemetry: Option<Arc<LiveTelemetrySidecar>>): Result<Self, ServeError>
+    +adapter_bank(&self): &Arc<AdapterBank>
+    +build_batch_descriptor(&self, token_adapter_ids_dev: &Tensor,\n    token_indices_dev: &Tensor, host_req_segments: &[(Option<AdapterId>, u32)],\n    target_param: ParamPathId, proc: &mut GraphProcessor,\n    resolver: &mut dyn SymDimResolver, exec: &ExecutionContext): Result<SgmvBatchDescriptor, ServeError>
+    +dispatch_fused_base_and_sgmv(&self, x_input: &Tensor,\n    frozen_base_weight: &Tensor, desc: &SgmvBatchDescriptor,\n    proc: &mut GraphProcessor, resolver: &mut dyn SymDimResolver,\n    exec: &ExecutionContext): Result<Tensor, ServeError>
+    .. Zero Base Duplication & Zero Rank Padding ..
+    1x 099::DenseBlasOps::matmul over frozen base + 1x fused SGMV (r=8/16/32)
+    Skips rank-0 BaseOnly segments; 098 radix_sort_pairs (0 CUB/Thrust)
+  }
+
+  ' Row 2: Strategy Enum, Draft Tree Candidate & SGMV Batch Descriptor (3 Types)
+  enum SpecDraftStrategy <<rust, enum, Clone + Eq, Unified Draft / Tree Strategy>> #FEF3C7;line:D97706 {
+    {field} DraftModel { draft_role: NetRole, max_draft_tokens: u16 }
+    {field} MedusaHeads { num_heads: u8, top_k_per_head: u8, max_tree_nodes: u16 }
+    {field} EagleTree { draft_role: NetRole, tree_depth: u8, top_k_branch: u8, max_tree_nodes: u16 }
+    {field} PromptNgram { min_ngram: u8, max_ngram: u8, max_draft_tokens: u16 }
+    --
+    +validate(&self): Result<(), ServeError>
+    +const max_candidate_nodes(&self): u16
+  }
+
+  class SpecTreeCandidate <<rust, value, Clone, Linear Chain OR Medusa / Eagle Tree>> #DBEAFE;line:2563EB {
+    +req_id: RequestId  [161 SSOT; alias ReqId]
+    +seq_id: SeqId  [161]
+    +token_ids: SmallVec<[u32; 16]>  [topological tree order]
+    +parent_indices: SmallVec<[i16; 16]>  [-1 = root child]
+    +depths: SmallVec<[u8; 16]>  [1..=max_depth]
+    +draft_probs: Option<Tensor>  [device q(x_i); None for Ngram]
+    +tree_attn_mask: Option<Tensor>  [causal ancestor mask N x N]
+    +kv_len_before_draft: u32  [162 rollback anchor]
+    +state_snapshot: Option<StateSnapshotToken>  [164 32B CoW token]
+    --
+    +validate(&self): Result<(), ServeError>
+    +is_linear_chain(&self): bool
+  }
+
+  class SgmvBatchDescriptor <<rust, value, Clone, Device-Resident + Arc-Pinned Adapter Snapshot, 0 Host Sync>> #DBEAFE;line:2563EB {
+    +segments_meta: Box<[SgmvSegmentEntry]>  [48B GPU PODs]
+    +segments_dev_buf: Tensor  [device mirror; 0 host .item() sync]
+    +seg_indptr_dev: Tensor  [device I32 num_segments + 1]
+    +token_perm_dev: Tensor  [098 radix_sort_pairs gather perm]
+    +inv_perm_dev: Tensor  [inverse scatter perm]
+    +pinned_adapter_snapshot: Arc<AdapterOverlayBinding>  [159 ArcSwap pin]
+    +total_tokens: u32 | +num_segments: u32 | +active_adapter_segments: u32
+    +max_rank: u16 | +zero_padding_verified: bool
+    +device: DeviceHandle  [011]
+    --
+    +validate(&self): Result<(), ServeError>  [0 pad; non-null A/B]
+    +has_active_adapters(&self): bool
+  }
+
+  ' Row 3: Verify Outcome & 48B Pure C99 / GPU POD SgmvSegmentEntry (2 Types)
+  class SpecVerifyOutcome <<rust, value, Clone, Lossless Rejection + Dual Rollback Receipt>> #DBEAFE;line:2563EB {
+    +req_id: RequestId  [161 SSOT; alias ReqId]
+    +accepted_tokens: SmallVec<[u32; 16]>
+    +bonus_token: Option<u32>  [residual norm(max(0,p-q)) or p_{K+1}]
+    +proposed_count: u16 | +accepted_count: u16 | +rejected_count: u16
+    +new_logical_kv_len: u32
+    +kv_rewind_receipt: KvRewindReceipt  [162 32B POD: immediate vs dma_pin deferred]
+    +state_rolled_back: bool  [164 PagedStatePool rollback]
+    --
+    +total_committed_tokens(&self): usize
+    +acceptance_ratio(&self): f32
+  }
+
+  class SgmvSegmentEntry <<rust, value, repr(C) Pure C99 / GPU POD, EXACT 48B, align(8), 0-Pad, 16B-Mult, Copy + Eq + Hash, P9-R3>> #E0E7FF;line:4F46E5 {
+    +a_dev_ptr: u64  [@0..8; LoRA A device VA, 0 for BaseOnly]
+    +b_dev_ptr: u64  [@8..16; LoRA B device VA, 0 for BaseOnly]
+    +aux_mag_dev_ptr: u64  [@16..24; DoRA magnitude / Steering VA]
+    +adapter_slot_id: u64  [@24..32; 0=BaseOnly, else 159::AdapterId::as_overlay_tag() P9-R3]
+    +token_start: u32  [@32..36; inclusive sorted offset]
+    +token_end: u32  [@36..40; exclusive sorted offset]
+    +scale_bits: u32  [@40..44; canonical f32 bits alpha/rank]
+    +rank: u16  [@44..46; heterogeneous 0 / 8 / 16 / 32 / 64]
+    +flags: u8  [@46..47; SKIP | DORA | STEERING | ALIGNED_16B]
+    +adapter_dtype_tag: u8  [@47..48; 001::ScalarDType raw tag]
+    --
+    +{static} FLAG_BASE_ONLY_SKIP: u8 = 1 | FLAG_DORA_MAGNITUDE: u8 = 2
+    +{static} FLAG_STEERING_VECTOR: u8 = 4 | FLAG_ALIGNED_16B: u8 = 8
+    +{static} const base_only(token_start: u32, token_end: u32): Self
+    +{static} lora(adapter_id: AdapterId, rank: u16, scale: f32,\n    token_start: u32, token_end: u32, a_dev_ptr: u64, b_dev_ptr: u64,\n    aux_mag_dev_ptr: u64, dtype: ScalarDType, flags: u8): Self
+    +const token_count(self): u32 | +const is_base_only_skip(self): bool
+    +scale(self): f32
+  }
+}
+
+class "synop-serve::core (161 / 162 / 164 / 165 — P9-R5)\n161::{RequestId (alias ReqId), SeqId, ServeError}\n162::{KvBlockTable (alias PagedKvBlockTable)::truncate_to_tokens,\n  KvCacheManager::rewind_sequence_pages, KvRewindReceipt (32B C99 POD)}\n164::{PagedStatePool::{create_cow_snapshot, rollback_to_snapshot},\n  StateSnapshotToken (32B C99 POD)}\n165::StatelessTokenSampler::{verify_token_prob_pair, sample_residual_or_bonus_token}" as EXT_161_165 <<external, synop-serve::core 161..165>> #F8FAFC;line:64748B
+class "Stateless PRNG & Telemetry Leaf (002 / 074 / 168)\n074::PrngKeyHandle::{fold_in, with_domain, as_philox_key}\n002::Philox4x32::sample_unit_f32 (ADR-002; 0 global RNG)\n168::LiveTelemetrySidecar::record_spec_verify(accepted, proposed)" as EXT_PRNG_TEL <<external, dtype 002 + compute 074 + exec 168>> #F8FAFC;line:64748B
+class "L4 synop-model (155 / 157 / 159 — P9-R2 / P9-R3)\n155::{NetRegistry, NetRole::Draft}\n157::ModelStateContainer (alias StateBank)\n159::AdapterBank::load_snapshot() -> Arc<AdapterOverlayBinding>\n159::AdapterOverlayBinding (alias AdapterBankSnapshot)::collect_sgmv_layer_slices\n159::AdapterId (alias AdapterSlotId)::as_overlay_tag() -> u64 (P9-R3)" as EXT_155_159 <<external, synop-model 155..159>> #F8FAFC;line:64748B
+class "Tensor, Radix Sort & 16B Aligned BLAS (001..107)\n001::ScalarDType | 011::{DeviceHandle, SymDimResolver}\n013::ExecutionContext | 026::RadixSortAttrs | 073::GraphProcessor\n092::Tensor | 098::ScanSortOps::radix_sort_pairs (0 CUB/Thrust)\n099::DenseBlasOps::matmul (1x frozen base GEMM)\n100::GroupedMm16BPreValidator | 107::ParamPathId" as EXT_TENSOR_BLAS <<external, foundation + tensor 092..100 + nn 107>> #F8FAFC;line:64748B
+
+' Grid Alignment (2 / 3 / 2 inside package)
+SpeculativeDecodeCoordinator -[hidden]right-> MultiLoraBatchDispatcher
+SpecDraftStrategy -[hidden]right-> SpecTreeCandidate
+SpecTreeCandidate -[hidden]right-> SgmvBatchDescriptor
+SpecVerifyOutcome -[hidden]right-> SgmvSegmentEntry
+
+' Internal Vertical Relationships (Strictly Top -> Down, Zero Crossings)
+SpeculativeDecodeCoordinator *-down- SpecDraftStrategy : "strategy"
+SpeculativeDecodeCoordinator .down.> SpecTreeCandidate : "propose_batch()"
+SpeculativeDecodeCoordinator .down.> SpecVerifyOutcome : "verify_and_commit_batch()"
+SpecTreeCandidate .down.> SpecVerifyOutcome : "single-pass tree\nverify -> outcome"
+SpecDraftStrategy -[hidden]down-> SpecVerifyOutcome
+
+MultiLoraBatchDispatcher .down.> SgmvBatchDescriptor : "build_batch_descriptor()\ndispatch_fused_base_and_sgmv()"
+SgmvBatchDescriptor *-down- SgmvSegmentEntry : "segments_meta:\nBox<[48B GPU POD]>"
+
+' Anchor All 4 External Boxes Strictly Below Row 3
+SpecDraftStrategy -[hidden]down-> EXT_161_165
+SpecVerifyOutcome -[hidden]down-> EXT_PRNG_TEL
+SgmvSegmentEntry -[hidden]down-> EXT_155_159
+SgmvBatchDescriptor -[hidden]down-> EXT_TENSOR_BLAS
+EXT_161_165 -[hidden]right-> EXT_PRNG_TEL
+EXT_PRNG_TEL -[hidden]right-> EXT_155_159
+EXT_155_159 -[hidden]right-> EXT_TENSOR_BLAS
+
+' External Relationships (Strictly Acyclic Downward DAG)
+SpecVerifyOutcome *-down- EXT_161_165 : "162::KvRewindReceipt (32B)\n+ 164 CoW rollback"
+SpeculativeDecodeCoordinator .down.> EXT_PRNG_TEL : "074::PrngKeyHandle\n+ 002::Philox4x32 + 168 tel"
+SgmvBatchDescriptor o-down- EXT_155_159 : "pins Arc<159::AdapterOverlayBinding>\n(0 dangling A/B VAs)"
+SgmvSegmentEntry .down.> EXT_155_159 : "adapter_slot_id: u64\nfrom AdapterId::as_overlay_tag()"
+MultiLoraBatchDispatcher .down.> EXT_TENSOR_BLAS : "098 radix_sort_pairs + 100 16B\n+ 099 1x frozen base matmul"
+
+legend bottom
+  **Class 167 Invariants (crates/synop-serve/src/exec/spec_and_lora.rs — EXACT 7 Concrete Types · 15::SPEC + 15::MLORA · P9-R3 · INV-5)**
+  • **Lossless Speculative Tree Verify & Atomic Dual Rollback**: SpeculativeDecodeCoordinator derives bit-exact per-request Philox keys via 074::PrngKeyHandle (0 global RNG),
+    accepts x_i iff u_i < min(1, p(x_i)/q(x_i)), and atomically rewinds 162 KV pages (respecting PageLeaseGuard dma_pin_cnt -> KvRewindReceipt) + 164::PagedStatePool SSM/SNN snapshots.
+  • **48B Pure C99 / GPU POD SgmvSegmentEntry (P9-R3)**: Exact 48B (align 8, 16B-multiple, 0B implicit & explicit pad) embeds adapter_slot_id: u64 from 159::AdapterId::as_overlay_tag()
+    (0 == BaseOnly skip), supports heterogeneous ranks (r=8/16/32/64) and DoRA/Steering with 0B rank-padding waste.
+  • **Zero Dangling Hot-Swap Pointers & 1x Frozen Base (INV-5)**: SgmvBatchDescriptor pins Arc<159::AdapterOverlayBinding> (ArcSwap Acquire) for the kernel lifetime;
+    MultiLoraBatchDispatcher runs 1x shared 099::DenseBlasOps::matmul over frozen base weights (0 base weight duplication) + 1x fused SGMV kernel (0 L6 imports).
+endlegend
+
+@enduml

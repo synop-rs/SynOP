@@ -1,0 +1,277 @@
+@startuml SynOP_Class_155_Model_Topology
+title SynOP Class 155 — crates/synop-model/src/topology.rs (L4 Leaf: NetRole, 64B ModelConfig, Frozen NetRegistry DAG, ModelInstance & Unified ModelError)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-model/src/topology.rs (EXACT 11 Concrete Types · Intra-Crate Leaf · Strict 3-Way Split Pillar #1 · P9-R2 Aliases · 0B Weights/State/Training)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Stage-1 Builder, Immutable Runtime Entity & Stage-2 Frozen Multi-Net Registry
+  class ModelGraphBuilder <<rust, builder, !Clone, Stage-1 Mutable Multi-Net Graph Builder, Kahn DAG Proof>> #CCFBF1;line:0D9488 {
+    -config: ModelConfig  [64B 1xCL Rust Layout Lock]
+    -card_draft: Option<ModelCard>
+    -device: DeviceHandle  [011 8B]
+    -subnets: BTreeMap<NetRole, (Arc<dyn Module>, Option<Arc<dyn UnaryModule>>)>
+    -edges: Vec<TopologyEdge>
+    -pending_ties: Vec<(String, String)>  [AliasGroupId tie requests]
+    -path_builder: PathRegistryBuilder  [107 Stage-1 builder]
+    -aot_runtime: Option<Arc<AotModelRuntime>>  [140 optional AOT]
+    -inspect_registry: Option<Arc<ActiveSessionRegistry>>  [142 downward L3b]
+    --
+    +{static} new(config: ModelConfig, device: DeviceHandle): ModelResult<Self>
+    +with_card(self, card: ModelCard): Self
+    +with_aot_runtime(self, aot: Arc<AotModelRuntime>): Self
+    +with_inspect_registry(self, reg: Arc<ActiveSessionRegistry>): Self
+    +add_subnet(self, role: NetRole, module: Arc<dyn Module>): ModelResult<Self>
+    +add_unary_subnet(self, role: NetRole, module: Arc<dyn UnaryModule>): ModelResult<Self>
+    +connect(self, edge: TopologyEdge): ModelResult<Self>
+    +tie_param_paths(self, lhs_full_path: impl Into<String>,\n    rhs_full_path: impl Into<String>): ModelResult<Self>
+    +build(self): ModelResult<ModelInstance>  [Kahn acyclicity + freezes NetRegistry]
+  }
+
+  class ModelInstance <<rust, service, Clone, Immutable Runtime Entity, Aliases: ModelRuntime / IModelRuntime / IInspectableModel (P9-R2)>> #CCFBF1;line:0D9488 {
+    -registry: Arc<NetRegistry>  [Stage-2 frozen topology SSOT]
+    -card: Arc<ModelCard>  [immutable metadata & provenance]
+    -config: ModelConfig  [64B structural hyperparameters]
+    -device: DeviceHandle  [011 8B]
+    -aot_runtime: Option<Arc<AotModelRuntime>>  [140 optional AOT runtime]
+    -inspect_registry: Option<Arc<ActiveSessionRegistry>>  [142 0.0% overhead when empty]
+    --
+    +registry(&self): &Arc<NetRegistry> | +card(&self): &ModelCard
+    +const config(&self): &ModelConfig | +const device(&self): DeviceHandle
+    +const capabilities(&self): ModelRoleCapabilities
+    +aot_runtime(&self): Option<&#38;Arc<AotModelRuntime>>
+    +unified_paths(&self): &PathRegistry
+    +require_capabilities(&self, req: ModelRoleCapabilities): ModelResult<()>
+    +forward_role_unary(&self, role: NetRole, input: Tensor,\n    hints: &ForwardHints<'_>): ModelResult<Tensor>  [weights via hints.overlay]
+    +forward_dag_unary(&self, entry_role: NetRole, input: Tensor,\n    hints: &ForwardHints<'_>): ModelResult<Tensor>  [EDGE_DATAFLOW chain]
+    +attach_probe_session(&self, plan: ProbeWeavePlan,\n    max_records: usize, max_bytes: usize): ModelResult<ProbeSession>  [IInspectableModel]
+    +active_probe_signature(&self): ActiveProbeSignature
+  }
+
+  class NetRegistry <<rust, service, Stage-2 Frozen Immutable Multi-Net DAG Owner, 0 Locks, 0B Weights/State>> #CCFBF1;line:0D9488 {
+    -subnets: Box<[SubnetDescriptor]>  [sorted asc by NetRole]
+    -edges: Box<[TopologyEdge]>  [verified acyclic DAG edges]
+    -topo_order: Box<[NetRole]>  [Kahn topological execution order]
+    -path_registry: Arc<PathRegistry>  [107 frozen "{net_role}::{param_path}"]
+    -param_to_role: Box<[NetRole]>  [O(1) dense ParamPathId -> NetRole]
+    -topology_fingerprint: u64  [BLAKE2b structural digest -> 136::GuardKey]
+    --
+    +subnet(&self, role: NetRole): Option<&#38;SubnetDescriptor>
+    +require_subnet(&self, role: NetRole): ModelResult<&#38;SubnetDescriptor>
+    +subnets(&self): &[SubnetDescriptor] | +edges(&self): &[TopologyEdge]
+    +topo_order(&self): &[NetRole]
+    +outgoing_edges(&self, role: NetRole): impl Iterator<Item = &TopologyEdge>
+    +has_directed_edge(&self, src: NetRole, dst: NetRole): bool
+    +path_registry(&self): &Arc<PathRegistry>
+    +role_of_param(&self, id: ParamPathId): Option<NetRole>  [O(1) dense lookup]
+    +resolve_role_glob(&self, role: NetRole, matcher: &PathGlobMatcher): Vec<ParamPathId>
+    +const topology_fingerprint(&self): u64
+  }
+
+  ' Row 2: Descriptive Metadata, 64B Structural Config & Frozen Subnet Descriptor
+  class ModelCard <<rust, value, Clone + Eq, Immutable Provenance Metadata, 0B Weights/Training>> #DBEAFE;line:2563EB {
+    +model_id: Arc<str> | +revision: Arc<str> | +license: Arc<str>
+    +arch_family: ModelArchFamily [1B] | +capabilities: ModelRoleCapabilities [4B]
+    +parameter_count_total: u64 | +parameter_count_tied_unique: u64
+    +runtime_slot_count: u32 | +max_context_len: u32 | +vocab_size: u32
+    +topology_fingerprint: u64
+    +extra_tags: Box<[(Arc<str>, Arc<str>)]>
+    --
+    +{static} new(model_id: impl Into<Arc<str>>, revision: impl Into<Arc<str>>,\n    arch_family: ModelArchFamily, capabilities: ModelRoleCapabilities): Self
+    +tag(&self, key: &str): Option<&#38;str>
+    +with_counts(self, total_params: u64, tied_unique_params: u64,\n    runtime_slots: u32, topology_fingerprint: u64): Self
+  }
+
+  class ModelConfig <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 64B 1xCL, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +vocab_size: u32 [@0..4] | +hidden_size: u32 [@4..8]
+    +intermediate_size: u32 [@8..12] | +num_hidden_layers: u32 [@12..16]
+    +num_attention_heads: u32 [@16..20] | +num_key_value_heads: u32 [@20..24]
+    +head_dim: u32 [@24..28] | +max_position_embeddings: u32 [@28..32]
+    +num_experts: u16 [@32..34] | +num_experts_per_tok: u16 [@34..36]
+    +ssm_state_size: u16 [@36..38] | +snn_timesteps: u16 [@38..40]
+    +rope_theta_bits: u64 [@40..48; f64 bits] | +norm_eps_bits: u32 [@48..52; f32 bits]
+    +capabilities: ModelRoleCapabilities [@52..56; 4B]
+    +arch_family: ModelArchFamily [@56] | +default_weight_dtype: ScalarDType [@57]
+    +default_compute_dtype: ScalarDType [@58] | +tie_word_embeddings: bool [@59]
+    +flags: u32 [@60..64; MLA | HYBRID_SSM | DEFORM_PIN | VISION | AUDIO | 3D | SPIKE]
+    --
+    +const rope_theta(&self): f64 | +const norm_eps(&self): f32
+    +validate(&self): ModelResult<()>
+  }
+
+  class SubnetDescriptor <<rust, value, Clone, Frozen Registered Subnet Entry inside NetRegistry>> #DBEAFE;line:2563EB {
+    +role: NetRole  [2B NonZeroU16]
+    +role_prefix: Arc<str>  [canonical "{net_role}" prefix]
+    +module: Arc<dyn Module>  [106 0-E0191 trait]
+    +unary_entry: Option<Arc<dyn UnaryModule>>  [106 optional unary forward]
+    +root_node_path: NodePathId  [107 4B]
+    +param_dense_range: (u32, u32)  [half-open range in PathRegistry]
+    +slot_dense_range: (u32, u32)  [half-open range in runtime_slots]
+    +subnet_fingerprint: u64
+    --
+    +const param_count(&self): usize
+    +const runtime_slot_count(&self): usize
+    +const owns_param_dense_index(&self, idx: u32): bool
+  }
+
+  ' Row 3: 4 Compact Fixed-Layout Types (2B NetRole, 1B ArchFamily, 4B Capabilities, 16B TopologyEdge)
+  class NetRole <<rust, value, repr(transparent) Rust Layout Lock (NOT extern "C" FFI), EXACT 2B NonZeroU16, Option == 2B, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    -0: NonZeroU16  [@0..2; "{net_role}::{param_path}" SSOT]
+    --
+    +{static} EMBED=1 | BACKBONE=2 | HEAD=3 | ENCODER=4 | DECODER=5
+    +{static} VISION_ENC=6 | AUDIO_ENC=7 | POINTCLOUD_ENC=8 | MOLECULAR_ENC=9
+    +{static} SPIKE_ENC=10 | PROJECTOR=11 | DRAFT=12 | TARGET=13 | VALUE_HEAD=14
+    +{static} CUSTOM_BASE: u16 = 0x8000
+    +{static} const new(raw: u16): Option<Self> | +{static} const custom(offset: u16): Option<Self>
+    +const raw(self): u16 | +const is_custom(self): bool
+    +canonical_prefix(self): Cow<'static, str> | +{static} from_prefix(prefix: &str): ModelResult<Self>
+  }
+
+  enum ModelArchFamily <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Ord + Hash>> #EDE9FE;line:7C3AED {
+    DecoderOnlyLm = 0
+    EncoderOnly = 1
+    EncoderDecoder = 2
+    VisionLanguage = 3
+    AudioLanguage = 4
+    OmniMultimodal = 5
+    SpeculativePair = 6
+    HybridSsmAttention = 7
+    SpikingNeuromorphic = 8
+    GraphMolecular3d = 9
+    NeuralOperatorSpectral = 10
+    RecSysDlrm = 11
+    Custom = 255
+    --
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const canonical_name(self): &'static str
+  }
+
+  class ModelRoleCapabilities <<rust, value, repr(transparent) Pure C99 POD, EXACT 4B u32 Bitflags, align(4), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +0: u32  [@0..4; replaces redundant role marker traits]
+    --
+    +{static} EMPTY=0 | GENERATIVE=1 shl 0 | EMBEDDING=1 shl 1 | MULTIMODAL=1 shl 2
+    +{static} SCORING=1 shl 3 | SPECULATIVE=1 shl 4 | RECURRENT_SSM=1 shl 5 | SPIKING_SNN=1 shl 6
+    +{static} GRAPH_3D=1 shl 7 | RAGGED_RECSYS=1 shl 8 | SUPPORTS_KV_CACHE=1 shl 9
+    +{static} SUPPORTS_LORA=1 shl 10 | DEFINED_MASK: u32 = 0x7FF
+    +const bits(self): u32 | +const contains(self, req: Self): bool
+    +const union(self, other: Self): Self | +const validate(self): bool
+  }
+
+  class TopologyEdge <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 16B, align(4), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +src_role: NetRole [@0..2] | +dst_role: NetRole [@2..4]
+    +src_output_port: u16 [@4..6] | +dst_input_port: u16 [@6..8]
+    +edge_kind: u8 [@8] | +requires_fp32_coords: bool [@9]
+    +_pad: [u8; 2] [@10..12; zeroed] | +edge_id: u32 [@12..16]
+    --
+    +{static} EDGE_DATAFLOW=0 | EDGE_CROSS_ATTN_KV=1 | EDGE_SPECULATIVE_DRAFT_TO_TARGET=2
+    +{static} EDGE_RESIDUAL_SKIP=3 | EDGE_MODALITY_PROJECT=4
+    +{static} const new(edge_id: u32, src: NetRole, dst: NetRole,\n    edge_kind: u8, requires_fp32_coords: bool): Self
+  }
+
+  ' Row 4: Unified Acyclic Crate Leaf Error
+  enum ModelError <<rust, error, Display + Error + Send + Sync, Unified Acyclic Leaf Error for synop-model 155..160>> #FEE2E2;line:DC2626 {
+    .. 13 Downward Upstream From Wrappers (0 Upward Cargo Deps) ..
+    {field} Nn(NnError) | Inspect(InspectError) | Tensor(TensorError) | Factory(FactoryError) | HostImport(HostImportError)
+    {field} DType(DTypeFormatError) | QuantSpec(QuantSpecError) | QuantCodec(QuantCodecError) | OpSchema(OpSchemaError)
+    {field} Pal(PalError) | Loader(LoaderError) | Hal(HalError) | Io(std::io::Error)
+    .. 155 Topology & 156 Weights ..
+    {field} DuplicateNetRole { role: NetRole } | UnknownNetRole { role: NetRole } | TopologyCycleDetected { involved_role: NetRole }
+    {field} SubnetNotUnary { role: NetRole } | InvalidModelConfig { field: &'static str, reason: &'static str }
+    {field} InvalidRolePrefix { prefix: String } | MissingProbeRegistry | CapabilityUnsupported { required, actual }
+    {field} AliasGroupMismatch { group_id: AliasGroupId, canonical: PathId, member: PathId, canonical_va: u64, member_va: u64 }
+    {field} WeightIncomplete { expected, bound } | WeightShapeMismatch { path_id, expected, actual } | WeightFormatMismatch { path_id, expected, actual }
+    {field} WeightSourceFailed { source, detail } | ShardOutOfBounds { shard_idx, offset, len, capacity } | ReadOnlyWeightViolation { path_id }
+    .. 157 State (INV-5) & 158 Precision (R6 + GATE-07) ..
+    {field} StateSlotNotFound { role, slot_id } | StateSlotKindMismatch { slot_id, expected, actual } | StateEpochMismatch { expected, actual }
+    {field} ForbiddenTrainingStateRejected { reason: &'static str } | StateForkLimitExceeded { max_branches: usize }
+    {field} CompileTimeHardGradGuardR6 { path_id: PathId, format: StorageFormat } | Fp32CoordPinViolation { path_id: PathId, attempted: StorageFormat }
+    {field} CrossRolePrecisionLeak { expected: NetRole, actual: NetRole } | InvalidPrecisionRule { pattern, reason }
+    {field} FeedbackEpochStale { current: u64, incoming: u64 } | KvCachePrecisionInvalid { reason: &'static str }
+    .. 159 Adapter & 160 Modality ..
+    {field} UnknownAdapterId(u32) | DuplicateAdapterId(u32) | AdapterRankMismatch { adapter_id, path_id, expected_in, expected_out }
+    {field} AdapterIncompatibleBaseFormat { path_id, base } | TransformStackOverflow { max_transforms } | AdapterCapacityExceeded { max_adapters }
+    {field} BaseWeightMutationForbidden | UnsupportedModality { kind } | ModalityCodecNotFound { kind }
+    {field} ModalityEncodeFailed { kind, detail } | ModalityDecodeFailed { kind, detail } | ModalityCoordPrecisionViolation { kind, actual }
+    {field} ModalityProjectorRoleMissing { kind, role } | InvalidModalityPayload { kind, reason }
+    --
+    +into_overlay_nn_error(self, path_id: ParamPathId): NnError  [106::ParamOverlayResolver bridge]
+    .. Non-Nominal Alias (0 extra types) + RFC 2451 Bridge ..
+    pub type ModelResult<T> = Result<T, ModelError> | impl From<ModelError> for 106::NnError
+  }
+}
+
+class "L3a synop-nn Core & AOT (106..109 / 138 / 140)\n106::{Module, UnaryModule, NnError, ParamOverlayResolver}\n107::{PathRegistry, PathRegistryBuilder, ParamPathId,\n  NodePathId, PathGlobMatcher}\n108::ForwardHints | 109::StateSlotId\n138::{ProbeWeavePlan, ActiveProbeSignature}\n140::AotModelRuntime" as EXT_NN_CORE <<external, synop-nn 106..140>> #F8FAFC;line:64748B
+class "L3b synop-inspect (142 — Downward Acyclic)\n142::{ActiveSessionRegistry, ProbeSession,\n  InspectError}\n(ModelInstance bridges IInspectableModel;\n 0.0% overhead when inspect_registry is None)" as EXT_INSPECT <<external, synop-inspect 142>> #F8FAFC;line:64748B
+class "L0..L2 Foundation (001..094)\n001::{ScalarDType, StorageFormat, DTypeFormatError}\n006::QuantSpecError | 009::QuantCodecError\n010..011::{OpSchemaError, PathId, AliasGroupId, DeviceHandle}\n039..051::{PalError, LoaderError, HalError}\n092..094::{Tensor, TensorError, FactoryError, HostImportError}" as EXT_FOUNDATION <<external, dtype + opschema + hal + tensor>> #F8FAFC;line:64748B
+class "Intra-Crate Consumers (156..160 — Acyclic)\n156::weights | 157::state | 158::precision\n159::adapter | 160::modality\n(All import 155 strictly downward;\n 155 imports ZERO intra-crate modules)" as EXT_L4_PEERS <<external, synop-model 156..160>> #F8FAFC;line:64748B
+
+' Internal Relationships
+ModelGraphBuilder .right.> ModelInstance : "build(self)\n(Kahn DAG proof)"
+ModelInstance o-right- NetRegistry : "registry:\nArc<NetRegistry>"
+ModelGraphBuilder *-down- ModelConfig : "config (64B)"
+ModelInstance *-down- ModelCard : "card: Arc<ModelCard>"
+ModelInstance *-down- ModelConfig : "config (64B)"
+NetRegistry *-down- SubnetDescriptor : "subnets:\nBox<[SubnetDescriptor]>"
+NetRegistry *-down- TopologyEdge : "edges (16B)\nverified acyclic"
+SubnetDescriptor *-down- NetRole : "role (2B)"
+TopologyEdge *-left- NetRole : "src_role / dst_role"
+ModelCard *-down- ModelArchFamily : "arch_family (1B)"
+ModelCard *-down- ModelRoleCapabilities : "capabilities (4B)"
+ModelConfig *-down- ModelArchFamily : "arch_family"
+ModelConfig *-down- ModelRoleCapabilities : "capabilities"
+ModelGraphBuilder ..> ModelError : "Err(ModelError)"
+ModelInstance ..> ModelError : "Err(ModelError)"
+
+' Clean 3 / 3 / 4 / 1 Grid Layout
+ModelGraphBuilder -[hidden]right-> ModelInstance
+ModelInstance -[hidden]right-> NetRegistry
+
+ModelGraphBuilder -[hidden]down-> ModelCard
+ModelCard -[hidden]right-> ModelConfig
+ModelConfig -[hidden]right-> SubnetDescriptor
+
+ModelCard -[hidden]down-> NetRole
+NetRole -[hidden]right-> ModelArchFamily
+ModelArchFamily -[hidden]right-> ModelRoleCapabilities
+ModelRoleCapabilities -[hidden]right-> TopologyEdge
+
+NetRole -[hidden]down-> ModelError
+
+' Anchor External Tier Below Row 4
+ModelError -[hidden]down-> EXT_NN_CORE
+TopologyEdge -[hidden]down-> EXT_L4_PEERS
+EXT_NN_CORE -[hidden]right-> EXT_FOUNDATION
+EXT_FOUNDATION -[hidden]right-> EXT_INSPECT
+EXT_INSPECT -[hidden]right-> EXT_L4_PEERS
+
+' External Relationships (Strictly Acyclic Downward)
+NetRegistry o-down- EXT_NN_CORE : "Arc<107::PathRegistry>\n(ParamPathId / Glob)"
+ModelInstance o-down- EXT_INSPECT : "Option<Arc<142::ActiveSessionRegistry>>\n(attach_probe_session)"
+ModelError .down.> EXT_FOUNDATION : "13 downward\nFrom wrappers"
+ModelError .down.> EXT_NN_CORE : "impl From<ModelError>\nfor 106::NnError"
+NetRegistry <.. EXT_L4_PEERS : "156..160 import 155\nstrictly downward"
+
+legend bottom
+  **Class 155 Invariants (crates/synop-model/src/topology.rs — EXACT 11 Concrete Types · Intra-Crate Leaf · P9-R2 · Strict 3-Way Split Pillar #1)**
+  • **Strict 3-Way Split Pillar #1 (Topology ONLY)**: NetRegistry & ModelInstance (aliases ModelRuntime / IModelRuntime / IInspectableModel, P9-R2) own topology, metadata,
+    and optional 142::ActiveSessionRegistry probe hook with 0B weights/state/training. External weights resolve via hints.overlay (106::ParamOverlayResolver).
+  • **Stage-1 -> Stage-2 Freeze & Unified Namespace**: ModelGraphBuilder validates Kahn DAG acyclicity, registers "{net_role}::{param_path}" into 107::PathRegistryBuilder,
+    binds AliasGroupId ties, and emits lock-free immutable Arc<NetRegistry> with O(1) dense ParamPathId -> NetRole routing and BLAKE2b topology_fingerprint.
+  • **ABI Discipline & Leaf Error**: ModelArchFamily (1B) & ModelRoleCapabilities (4B) are Pure C99 PODs; NetRole (2B NonZeroU16), ModelConfig (64B 1xCL), and TopologyEdge (16B)
+    are 0-pad repr(C)/transparent Rust Layout Locks (NOT extern "C" FFI). Unified ModelError wraps 13 downward errors and bridges cleanly into 106::NnError.
+endlegend
+
+@enduml

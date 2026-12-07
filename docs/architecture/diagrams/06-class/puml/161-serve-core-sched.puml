@@ -1,0 +1,258 @@
+@startuml SynOP_Class_161_Serve_Core_Sched
+title SynOP Class 161 — crates/synop-serve/src/core/sched.rs (Pure Leaf of L5 synop-serve: ContinuousBatchScheduler, 48B TokenBudgetPlanner, P9-R3/R4/R5/R6, 0 L6)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/core/sched.rs (EXACT 11 Concrete Types · Pure Intra-Crate Leaf 0 Imports 162..169 · P9-R3 / P9-R4 / P9-R5 / P9-R6 · 0 L6 INV-5 · 0 target_os GATE-02)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Core Queue, Continuous Batch Scheduler & Step Plan (3 types)
+  class EngineCoreQueue <<rust, service, Send + Sync, Backpressure + Tenant Quota + 0.0ms Wakeup>> #CCFBF1;line:0D9488 {
+    -max_queue_depth: usize | -default_tenant_quota: u32
+    -pending: Mutex<VecDeque<AdmissionRequest>>
+    -tenant_quotas: RwLock<HashMap<u32, u32>>
+    -tenant_inflight: Mutex<HashMap<u32, u32>>
+    -cancelled_reqs: Mutex<HashSet<RequestId>>
+    -next_req_id: AtomicU64 | -next_seq_id: AtomicU64
+    -wakeup_handle: Arc<PalAsyncWaitHandle>  [041 0.0ms CQ wakeup]
+    -fork_epoch: ForkEpochStamp  [042 child-process guard]
+    --
+    +{static} new(max_queue_depth: usize, default_tenant_quota: u32,\n    wakeup_handle: Arc<PalAsyncWaitHandle>): ServeResult<Arc<Self>>
+    +alloc_request_and_seq_id(&self): (RequestId, SeqId)
+    +submit(&self, req: AdmissionRequest): ServeResult<RequestId>
+    +cancel(&self, req_id: RequestId): bool
+    +set_tenant_quota(&self, tenant_id: u32, limit: u32)
+    +release_tenant_slot(&self, tenant_id: u32)
+    +drain_pending(&self, max_count: usize, out: &mut Vec<AdmissionRequest>): usize
+    +requeue_peer_aborted(&self, peer_id: u32,\n    affected: Vec<AdmissionRequest>): ServeResult<usize>
+    +is_cancelled(&self, req_id: RequestId): bool | +pending_len(&self): usize
+    +wakeup_handle(&self): &Arc<PalAsyncWaitHandle>
+  }
+
+  class ContinuousBatchScheduler <<rust, service, Send + Sync, ChunkedPrefill + Decode + P9-R5 Disagg CQ>> #CCFBF1;line:0D9488 {
+    -planner: TokenBudgetPlanner  [48B Pure C99 POD]
+    -preemption: PreemptionCoordinator  [DMA-pin-safe victim selector]
+    -queue: Arc<EngineCoreQueue>
+    -wakeup_handle: Arc<PalAsyncWaitHandle>  [0 sleep loops]
+    -iteration_counter: AtomicU64
+    -seqs: Mutex<HashMap<SeqId, SeqSchedTuple>>  [single-lock state]
+    -fork_epoch: ForkEpochStamp
+    --
+    +{static} new(planner: TokenBudgetPlanner,\n    queue: Arc<EngineCoreQueue>): ServeResult<Arc<Self>>
+    +wait_for_event(&self, timeout: Option<Duration>): ServeResult<WaitOutcome>
+    +notify_seq_layer_ready(&self, req_id: RequestId, seq_id: SeqId,\n    layer_idx: u16, total_layers: u16, dma_fence: HalEventToken)\n    : ServeResult<bool>  [P9-R5: invoked by 162::SeqLayerReady::deliver_to]
+    +set_seq_dma_pin_count(&self, seq_id: SeqId, pin_count: u32): ServeResult<()>
+    +plan_next_step(&self, available_kv_pages: u32,\n    available_host_swap_pages: u32, available_state_slots: u32)\n    : ServeResult<StepSchedulePlan>
+    +commit_step_progress(&self, seq_id: SeqId, prompt_tokens_advanced: u32,\n    decode_tokens_added: u32, allocated_kv_pages: u32,\n    finished: bool): ServeResult<()>
+    +peer_abort_reschedule(&self, peer_id: u32)\n    : ServeResult<Vec<(RequestId, SeqId)>>  [P9-R5: 0.0ms survivor stall]
+    +planner(&self): &TokenBudgetPlanner | +queue(&self): &Arc<EngineCoreQueue>
+    +current_iteration(&self): u64 | +{static} now_ns(): u64
+  }
+
+  class StepSchedulePlan <<rust, value, Clone, Immutable Iteration Output, 0 Host Sync>> #DBEAFE;line:2563EB {
+    +iteration_id: u64
+    +prefill_chunks: Vec<PrefillChunkItem>  [(SeqId, start_pos, chunk_len)]
+    +decode_seqs: Vec<DecodeStepItem>  [(SeqId, num_new_tokens)]
+    +admitted_from_remote_kv: Vec<RemoteKvAdmitItem>  [(SeqId, HalEventToken)]
+    +preemptions: Vec<PreemptionActionItem>  [(SeqId, Policy, kv_pages)]
+    +total_scheduled_tokens: u32
+    +estimated_new_kv_pages: u32
+    +estimated_new_state_slots: u32
+    +budget_utilization_ppm: u32  [0..=1_000_000]
+    --
+    +is_empty(&self): bool
+    +active_seq_count(&self): usize
+    +symbolic_step_dims(&self): (i64, i64, i64)  [for 140::AotExecutionRequest]
+    .. Non-Nominal Aliases (0 Extra Types) ..
+    ServeResult<T>, ReqId = RequestId (P9-R5),
+    PrefillChunkItem, DecodeStepItem, RemoteKvAdmitItem,
+    PreemptionActionItem, PreemptionCandidate, SeqSchedTuple
+  }
+
+  ' Row 2: Admission Payload (P9-R3/R4), 48B C99 Planner & Preemption Coordinator (3 types)
+  class AdmissionRequest <<rust, value, Clone, Immutable Admission Payload, P9-R3 / P9-R4>> #DBEAFE;line:2563EB {
+    +req_id: RequestId  [8B NonZeroU64]
+    +seq_id: SeqId  [8B NonZeroU64]
+    +tenant_id: u32 | +priority: u8  [0=lowest..255=highest]
+    +prompt_tokens: Arc<[u32]>
+    +max_new_tokens: u32
+    +adapter_slot_id: Option<u64>  [P9-R3: 159::AdapterId::as_overlay_tag]
+    +mm_hash: ModalityHash  [P9-R4: 160 32B BLAKE2b-256 POD; NONE=[0;32]]
+    +disagg_peer_id: Option<u32>  [Some(peer) => WaitingRemoteKv]
+    +total_kv_layers: u16  [0..=256]
+    +arrival_ns: u64  [042::MonotonicClock]
+    +requires_hybrid_state: bool | +has_guided_grammar: bool
+    --
+    +prompt_len(&self): u32
+    +validate(&self): ServeResult<()>
+  }
+
+  class TokenBudgetPlanner <<rust, value, repr(C) Pure C99 POD, EXACT 48B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +default_request_timeout_ns: u64 [@0..8]
+    +step_token_budget: u32 [@8..12; e.g. 2048]
+    +max_prefill_chunk_tokens: u32 [@12..16; e.g. 1536]
+    +max_running_seqs: u32 [@16..20] | +max_waiting_queue_depth: u32 [@20..24]
+    +kv_page_size: u32 [@24..28; pow2] | +max_num_batched_prefills: u32 [@28..32]
+    +swap_recompute_token_threshold: u32 [@32..36]
+    +preemption_watermark_pages: u32 [@36..40]
+    +max_tenant_inflight_reqs: u32 [@40..44]
+    +preemption_policy_tag: u8 [@44] | +peer_abort_retry_limit: u8 [@45]
+    +flags: u8 [@46] | +_pad: u8 [@47; zeroed]
+    --
+    +{static} FLAG_ENABLE_CHUNKED_PREFILL: u8 = 1 shl 0
+    +{static} FLAG_ENABLE_DISAGG_LAYER_PIPELINE: u8 = 1 shl 1
+    +{static} FLAG_ENABLE_PRIORITY_AGING: u8 = 1 shl 2
+    +validate(&self): ServeResult<()>
+    +const preemption_policy(&self): PreemptionPolicy
+    +const pages_for_tokens(&self, total_tokens: u32): u32
+    +const additional_pages_needed(&self, cur: u32, new_toks: u32): u32
+    +const compute_prefill_chunk(&self, rem_prompt: u32, cur_comp: u32,\n    rem_budget: u32, avail_pages: u32): u32
+  }
+
+  class PreemptionCoordinator <<rust, service, Copy, DMA-Pin-Safe Victim Selector>> #CCFBF1;line:0D9488 {
+    -policy: PreemptionPolicy  [1B]
+    -swap_recompute_token_threshold: u32
+    -watermark_pages: u32
+    --
+    +{static} const new(policy: PreemptionPolicy,\n    swap_recompute_token_threshold: u32,\n    watermark_pages: u32): Self
+    +{static} const from_planner(planner: &TokenBudgetPlanner): Self
+    +plan_preemptions(&self, candidates: &[PreemptionCandidate],\n    deficit_pages: u32, host_swap_pages_avail: u32)\n    : (Vec<PreemptionActionItem>, u32)
+    +const policy(&self): PreemptionPolicy
+    +const watermark_pages(&self): u32
+    .. Safety Invariant ..
+    Unconditionally skips any candidate with is_dma_pinned == true
+    (active 162::PageLeaseGuard); LIFO newest tie-break preserves progress.
+  }
+
+  ' Row 3: Compact Fixed-Layout IDs & 1B Tag Enums (3 types)
+  class RequestId <<rust, handle, repr(transparent) Rust Layout Lock, EXACT 8B, Option == 8B, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    -0: NonZeroU64  [NOT extern "C" FFI; pub type ReqId = RequestId (P9-R5)]
+    --
+    +{static} const new(raw: u64): Option<Self>
+    +{static} const from_nonzero(nz: NonZeroU64): Self
+    +const raw(self): u64
+  }
+
+  class SeqId <<rust, handle, repr(transparent) Rust Layout Lock, EXACT 8B, Option == 8B, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    -0: NonZeroU64  [NOT extern "C" FFI; canonical sequence ID 161..169]
+    --
+    +{static} const new(raw: u64): Option<Self>
+    +{static} const from_nonzero(nz: NonZeroU64): Self
+    +const raw(self): u64
+  }
+
+  enum PreemptionPolicy <<rust, enum, repr(u8) Rust Layout Lock, EXACT 1B, align(1), Copy + Eq + Hash + Default>> #EDE9FE;line:7C3AED {
+    {field} Recompute = 0
+    {field} SwapToHostPinned = 1
+    {field} AdaptiveRecomputeOrSwap = 2  [default]
+    --
+    +const as_u8(self): u8
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const resolve_concrete(self, computed_tokens: u32,\n    swap_threshold_tokens: u32, host_swap_pages_avail: u32,\n    seq_kv_pages: u32): Self
+  }
+
+  ' Row 4: SeqExecPhase & Unified Acyclic Leaf ServeError (2 types)
+  enum SeqExecPhase <<rust, enum, repr(u8) Rust Layout Lock, EXACT 1B, align(1), Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    {field} WaitingAdmission = 0
+    {field} WaitingRemoteKv = 1
+    {field} PrefillChunked = 2
+    {field} Decoding = 3
+    {field} SwappedOut = 4
+    {field} Completed = 5
+    {field} Cancelled = 6
+    {field} PeerAbortedReschedule = 7
+    --
+    +const is_terminal(self): bool
+    +const is_active_on_device(self): bool
+  }
+
+  enum ServeError <<rust, error, Display + Error + Send + Sync, Unified Acyclic Leaf Error 161..169, P9-R6>> #FEE2E2;line:DC2626 {
+    .. 12 Downward From Wrappers (0 L6 / 0 162..169 Imports) ..
+    {field} Hal(HalError) | Pal(PalError) | Ipc(IpcError) | UmaPaged(UmaPagedError)
+    {field} StagingStore(StagingStoreError) | Prng(PrngError) | BitPack(BitPackError)
+    {field} DType(DTypeFormatError) | QuantSpec(QuantSpecError) | Tensor(TensorError) | Nn(NnError) | Model(ModelError)
+    .. 161 Scheduler & Queue ..
+    {field} InvalidConfig { reason: &'static str } | QueueFull { capacity: usize } | TenantQuotaExceeded { tenant_id: u32, limit: u32 }
+    {field} UnknownRequest(RequestId) | UnknownSequence(SeqId) | InvalidPhaseTransition { seq_id: SeqId, from: SeqExecPhase, to: SeqExecPhase }
+    {field} RequestCancelled(RequestId) | RequestTimedOut { req_id: RequestId, elapsed_ns: u64 } | ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    .. 162..165 Core Flat Variants ..
+    {field} KvPoolExhausted | PagePinnedByDma | LayerIndexOutOfBounds | DuplicateLayerReady | InvalidKvQuantSpec | InvalidPageRange
+    {field} PrefixIsolationMismatch | RadixNodeSealedByLease | StateSlotExhausted | StateKindMismatch | SnapshotNotFound | OnlineGraphOrRecSysFailed
+    {field} InvalidSamplingParams | EmptyVocabAfterMask | GrammarFsmInvalid | DetokenizerFailed
+    .. 166..169 Acyclic Flat Targets (P9-R6: 166::DisaggError impls From into ServeError) ..
+    {field} PeerTransportAborted { peer_id: u32, affected_seqs: usize, detail: Box<str> }
+    {field} DisaggTransferFailed | SpeculativeFailed | AdapterDispatchFailed | TelemetryFailed | TransportFailed
+  }
+}
+
+class "L0 HAL & PAL Async Wait / Clock (041 / 042 / 051 — GATE-02)\n041::{PalAsyncWaitHandle (0.0ms CQ wakeup), WaitOutcome, IpcError}\n042::{ForkEpochStamp, MonotonicClock::now_ns, PalError}\n051::{HalEventToken (24B Pure C99 POD),\n  HalError::TransportAborted(peer_id)}" as EXT_HAL_PAL <<external, hal 051 + pal 041 / 042>> #F8FAFC;line:64748B
+class "L4 synop-model Coordination (155 / 159 / 160 — P9-R3 / P9-R4)\n160::ModalityHash (32B Pure C99 POD BLAKE2b-256, NONE=[0;32])\n159::AdapterId (4B NonZeroU32; pub type AdapterSlotId;\n  as_overlay_tag() -> u64 aligning adapter_slot_id)\n155::ModelError (downward From wrapper)" as EXT_L4_MODEL <<external, synop-model 155 / 159 / 160>> #F8FAFC;line:64748B
+class "L0..L3a Foundation, Memory & AOT Runtime\n083::{PagedBlockId (4B), UmaPagedError} | 087::StagingStoreError\n074::PrngError | 001::DTypeFormatError | 005::BitPackError\n006::QuantSpecError | 092::TensorError | 106::NnError\n140::AotExecutionRequest::with_sym_values(symbolic_step_dims)" as EXT_FOUNDATION <<external, foundation + L1 + L3a 140>> #F8FAFC;line:64748B
+class "Downward L5 Consumers (162..169 — Strictly Acyclic P9-R5 / P9-R6)\n162::SeqLayerReady::deliver_to(&sched) -> notify_seq_layer_ready\n162::PageLeaseGuard (set_seq_dma_pin_count)\n166::DisaggregatedKvTransferPort (peer_abort_reschedule(u32),\n  impl From<DisaggError> for 161::ServeError [P9-R6])\n167..169 (0 back-imports from 161)" as EXT_L5_CONSUMERS <<external, synop-serve 162..169 consumers>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 3 / 2 Grid Ordering (Max 3 Wide -> << 4096px)
+EngineCoreQueue -[hidden]right-> ContinuousBatchScheduler
+ContinuousBatchScheduler -[hidden]right-> StepSchedulePlan
+
+AdmissionRequest -[hidden]right-> TokenBudgetPlanner
+TokenBudgetPlanner -[hidden]right-> PreemptionCoordinator
+
+RequestId -[hidden]right-> SeqId
+SeqId -[hidden]right-> PreemptionPolicy
+
+SeqExecPhase -[hidden]right-> ServeError
+
+' Internal Relationships (Strictly Top -> Down)
+EngineCoreQueue *-down- AdmissionRequest : "pending:\nVecDeque"
+ContinuousBatchScheduler o-left- EngineCoreQueue : "queue:\nArc"
+ContinuousBatchScheduler *-down- TokenBudgetPlanner : "planner (48B C99)"
+ContinuousBatchScheduler *-down- PreemptionCoordinator : "preemption"
+ContinuousBatchScheduler .right.> StepSchedulePlan : "plan_next_step()"
+
+AdmissionRequest *-down- RequestId : "req_id (8B)"
+AdmissionRequest *-down- SeqId : "seq_id (8B)"
+TokenBudgetPlanner .down.> PreemptionPolicy : "preemption_policy()"
+PreemptionCoordinator *-down- PreemptionPolicy : "policy (1B)"
+
+RequestId -[hidden]down-> SeqExecPhase
+SeqId -[hidden]down-> ServeError
+PreemptionPolicy -[hidden]down-> ServeError
+ServeError .left.> SeqExecPhase : "InvalidPhaseTransition"
+
+' Anchor 4 External Boxes Cleanly Below Row 4
+SeqExecPhase -[hidden]down-> EXT_HAL_PAL
+ServeError -[hidden]down-> EXT_FOUNDATION
+EXT_HAL_PAL -[hidden]right-> EXT_L4_MODEL
+EXT_L4_MODEL -[hidden]right-> EXT_FOUNDATION
+EXT_FOUNDATION -[hidden]right-> EXT_L5_CONSUMERS
+
+' External Relationships (Strictly Acyclic Downward DAG)
+EngineCoreQueue *-down- EXT_HAL_PAL : "041::PalAsyncWaitHandle\n+ 042::ForkEpochStamp"
+AdmissionRequest *-down- EXT_L4_MODEL : "mm_hash: 160::ModalityHash (32B P9-R4)\n+ adapter_slot_id (P9-R3)"
+ServeError .down.> EXT_FOUNDATION : "12 From wrappers"
+StepSchedulePlan .down.> EXT_FOUNDATION : "symbolic_step_dims()\n-> 140::AotExecutionRequest"
+EXT_L5_CONSUMERS .up.> ContinuousBatchScheduler : "162::SeqLayerReady::deliver_to (P9-R5)\n& 166::peer_abort_reschedule(u32)"
+
+legend bottom
+  **Class 161 Invariants (crates/synop-serve/src/core/sched.rs — EXACT 11 Concrete Types · Pure Leaf of L5 synop-serve · P9-R3 / P9-R4 / P9-R5 / P9-R6 · INV-5 / GATE-02)**
+  • **Pure Acyclic Leaf & P9-R5/R6 Alignment**: Imports ZERO modules from 162..169 and ZERO L6 synop-framework (INV-5). RequestId exports zero-cost alias ReqId (P9-R5);
+    162::SeqLayerReady::deliver_to(&sched) drives notify_seq_layer_ready() and 166::DisaggError implements From into 161::ServeError strictly downward (P9-R6).
+  • **P9-R3/R4 Multimodal & Adapter Isolation**: AdmissionRequest directly embeds 160::ModalityHash (32B Pure C99 POD BLAKE2b-256, ModalityHash::NONE == [0;32]) and
+    adapter_slot_id: Option<u64> (159::AdapterId::as_overlay_tag), eliminating 64-bit multimodal prefix birthday collisions before dispatch to 163::PrefixRadixCache.
+  • **0.0ms Event-Driven Wakeup & DMA-Pin-Safe Preemption**: Uses 041::PalAsyncWaitHandle (0 sleep loops, 0 #[cfg(target_os)] GATE-02); PreemptionCoordinator skips all
+    sequences with active 162::PageLeaseGuard (is_dma_pinned == true); peer_abort_reschedule(peer_id) isolates TransportAborted faults with 0.0ms blast radius to survivors.
+endlegend
+
+@enduml

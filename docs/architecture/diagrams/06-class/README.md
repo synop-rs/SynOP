@@ -1,11 +1,11 @@
 # 06. Class Diagrams (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint — v1.3)
 
-> **Status**: **154 / 206 Complete (Parts 1–8 `001`–`154` 100% Complete & Visually Verified · Full Compute Core + Full Layer 3 `synop-nn` & `synop-inspect` 100% Complete · Legacy 0/2 Retired · Next: Part 9 `155`–`186`)**
+> **Status**: **186 / 206 Complete (Parts 1–9 `001`–`186` 100% Complete & Visually Verified · Full Core Workspace L0–L6 + `synop` Facade 100% Complete · Legacy 0/2 Retired · Next: Final Part 10 `187`–`206`)**
 > **상세 명세**: [10-class-architecture.md](../../10-class-architecture.md)
 
 각 클래스 다이어그램은 **1장 = 1개 구체 소스 모듈(`crates/*/src/*.rs` · `bindings/*` · `xtask/src/*`, 6~11개 구체 타입)** 원칙으로 설계하며, 파트 단위 병렬 코드 수준 시그니처 검토·교차 충돌 해소 후 병렬 작성·Kroki PNG 렌더링(`< 4096px`)·전수 시각 검수로 완성한다.
 
-## Completed Atomic Class Diagrams (`154 / 206`)
+## Completed Atomic Class Diagrams (`186 / 206`)
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 | # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
@@ -193,11 +193,47 @@
 | **153** | `crates/synop-inspect/src/ext/domain_forensics.rs` | [puml](puml/153-inspect-ext-domain-forensics.puml) | [png](rendered/153-inspect-ext-domain-forensics.png) | 8 | `001::BitPacked1` `SnnForensicsProbe` · `102::GraphLaplacianOp` 0B 밀집 `N×N` `GnnForensicsProbe` · `126::jvp_deformable` & `FP32` 좌표 핀 단언 `DeformableForensicsProbe` · `DomainForensicsSummary` |
 | **154** | `crates/synop-inspect/src/ext/plugins.rs` | [puml](puml/154-inspect-ext-plugins.puml) | [png](rendered/154-inspect-ext-plugins.png) | 10 | `0 E0191 AnalyzerPlugin`(6 필수 + 5 기본 훅, `InspectCtx<'a>`, 0 `149`–`153` 역임포트) · **Hero `56B` Pure C99 `AnalyzerPluginVTable`** · RFC 1857 `_lib: Arc<040::DynamicLib>` 최후 필드 + `catch_unwind` `CAbiPluginAdapter` · `24B PluginCapabilityGuard` · `AnalyzerPluginHost` |
 
+### Part 9 — Full L4 `synop-model` · Full L5 `synop-serve` · Full L6 `synop-framework` · `synop` Facade (`155`–`186`, 32장 · 271타입 — ✅ 100% Complete, Core Workspace L0–L6 + Facade 100% 완결)
+| # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
+| :---: | :--- | :---: | :---: | :---: | :--- |
+| **155** | `crates/synop-model/src/topology.rs` | [puml](puml/155-model-topology.puml) | [png](rendered/155-model-topology.png) | 11 | 3-Way 분리(0B 가중치/상태/학습) · `2B NetRole` · `64B ModelConfig` · 2단계 동결 `NetRegistry`/`ModelInstance`(`ModelRuntime`) · `ModelError` |
+| **156** | `crates/synop-model/src/weights.rs` | [puml](puml/156-model-weights.puml) | [png](rendered/156-model-weights.png) | 7 | `0 E0191 WeightSource`(역의존 0) · `48B WeightShardEntry` · `040::PathNormalizer` 가드 · `WeightBank`(`impl 106::ParamOverlayResolver`) · ZST `AliasGroupVerifier` |
+| **157** | `crates/synop-model/src/state.rs` | [puml](puml/157-model-state.puml) | [png](rendered/157-model-state.png) | 9 | Gate 0 §2.2 #6 비학습 4종 전용 `ModelStateSlot`(L6 `Optimizer`/`EMA` 물리 격리) · `32B` C99 `StateEpochStamp` · CoW `ModelStateContainer`(`StateBank`) |
+| **158** | `crates/synop-model/src/precision.rs` | [puml](puml/158-model-precision.puml) | [png](rendered/158-model-precision.png) | 8 | 4대 도메인 `64B PathPrecisionEntry`(R6 하드 가드 + `GATE-07` FP32 핀) · `32B` C99 `PrecisionUpdateReceipt` · `152::QuantFeedbackReport` 하향 소비 |
+| **159** | `crates/synop-model/src/adapter.rs` | [puml](puml/159-model-adapter.puml) | [png](rendered/159-model-adapter.png) | 8 | `4B AdapterId`(`as_overlay_tag()->u64`) · 직교 `ParamTransform::SemiStructured2To4` · `AdapterBank`(`impl 106::ParamOverlayResolver`, 0 베이스 복제 `INV-5`) |
+| **160** | `crates/synop-model/src/modality.rs` | [puml](puml/160-model-modality.puml) | [png](rendered/160-model-modality.png) | 10 | 6패밀리 멀티모달 `0 E0191` 코덱 2종 · **Hero `32B` C99 BLAKE2b-256 `ModalityHash`**(`161`/`163` 직결) · `48B ModalitySpanHeader` · `ModalityRouter` |
+| **161** | `crates/synop-serve/src/core/sched.rs` | [puml](puml/161-serve-core-sched.puml) | [png](rendered/161-serve-core-sched.png) | 11 | 순수 리프 `RequestId`(`ReqId`)/`SeqId`/`ServeError` · `160::ModalityHash` 내장 `AdmissionRequest` · `48B TokenBudgetPlanner` · `ContinuousBatchScheduler` |
+| **162** | `crates/synop-serve/src/core/kv.rs` | [puml](puml/162-serve-core-kv.puml) | [png](rendered/162-serve-core-kv.png) | 10 | Gate 0 **`PageLeaseGuard`**(RAII DMA 핀) & **`64B` C99 `SeqLayerReady`** · `KvBlockTable`(`PagedKvBlockTable`) · `KvCacheManager`(OOM **prio=48**) |
+| **163** | `crates/synop-serve/src/core/prefix_radix.rs` | [puml](puml/163-serve-core-prefix-radix.puml) | [png](rendered/163-serve-core-prefix-radix.png) | 6 | Gate 0 **`RadixEdgeKey`**(`(tokens, adapter_slot_id, 32B 160::ModalityHash, quant_fp)`) · `PrefixRadixCache`(OOM **prio=8 FIRST**) · `64B PrefixCacheMetrics` |
+| **164** | `crates/synop-serve/src/core/state_and_online.rs` | [puml](puml/164-serve-core-state-and-online.puml) | [png](rendered/164-serve-core-state-and-online.png) | 7 | `16B StateSlotHandle` · `32B StateSnapshotToken` · `109`/`157` CoW `PagedStatePool`(리스 안전 스왑) · 순수 추론 `OnlineSubgraphRecSysHook` |
+| **165** | `crates/synop-serve/src/core/decode.rs` | [puml](puml/165-serve-core-decode.puml) | [png](rendered/165-serve-core-decode.png) | 9 | `48B SamplingParams` · `40B SampledTokenOutcome` · `0 E0191 LogitProcessor`/`StreamingDetokenizer`(0 Python) · `005` `GrammarBitmaskFsm` · `074` Philox |
+| **166** | `crates/synop-serve/src/exec/disagg.rs` | [puml](puml/166-serve-exec-disagg.puml) | [png](rendered/166-serve-exec-disagg.png) | 11 | `32B CoalescedPageRun` · `070::RdmaTransport`+NVLink `NvlinkPeerMapping` · RAII `InFlightKvTransfer` · `TransportAborted` 피어 격리 · `DisaggError -> ServeError` |
+| **167** | `crates/synop-serve/src/exec/spec_and_lora.rs` | [puml](puml/167-serve-exec-spec-and-lora.puml) | [png](rendered/167-serve-exec-spec-and-lora.png) | 7 | 무상태 Philox 추측 검증 `SpeculativeDecodeCoordinator` · `48B` GPU POD `SgmvSegmentEntry`(이기종 `r=8/16/32`) · `MultiLoraBatchDispatcher`(0 베이스 복제) |
+| **168** | `crates/synop-serve/src/exec/telemetry.rs` | [puml](puml/168-serve-exec-telemetry.puml) | [png](rendered/168-serve-exec-telemetry.png) | 6 | `32B KvLayerTelemetryRec` · 256-버킷 무락 `LockFreeHdrHistogram` · DropNewest `BoundedTelemetryRing` · 0% 선택 `142::ProbeSessionStream` 브리지 |
+| **169** | `crates/synop-serve/src/exec/gov_and_transport.rs` | [puml](puml/169-serve-exec-gov-and-transport.puml) | [png](rendered/169-serve-exec-gov-and-transport.png) | 8 | `0 E0191 ServingTransportPort` · `32B TokenStreamFrame` · `48B TenantSlaPolicy`/`WeightSwapReceipt` · `140` `WeightHotSwapCoordinator` · 순수 L5 `ServingEngine` |
+| **170** | `crates/synop-framework/src/control/plane.rs` | [puml](puml/170-fw-control-plane.puml) | [png](rendered/170-fw-control-plane.png) | 8 | 통합 Gate 0 DIP **`IQuorumCoordinator`** & **`ICoPersistableState`**(`&self` 10메서드) · `16B RunEpochId` · C12 재장전 `ControlPlane` · `FrameworkError` |
+| **171** | `crates/synop-framework/src/control/actions.rs` | [puml](puml/171-fw-control-actions.puml) | [png](rendered/171-fw-control-actions.png) | 7 | 13종 L6 전용 `INV-5` `ControlAction` · 단일 워드 `065::CollectiveDriver` 합의 `ActionArbitrator` · `64B` C99 `ActionDispatchReceipt` · `ActionExecutionLog` |
+| **172** | `crates/synop-framework/src/control/policy_guards.rs` | [puml](puml/172-fw-control-policy-guards.puml) | [png](rendered/172-fw-control-policy-guards.png) | 10 | `64B GuardRuleConfig` · `0 E0191 PolicyGuard` · L3b 읽기 전용 6종 가드(`150`/`152`/`153`/`086`) · Fail-Closed `PolicyGuardChain`(`PolicyGuardEngine`) |
+| **173** | `crates/synop-framework/src/control/tx_and_audit.rs` | [puml](puml/173-fw-control-tx-and-audit.puml) | [png](rendered/173-fw-control-tx-and-audit.png) | 9 | `160B AuditRecordHeader`(32B 정렬 SHA-256×2) · `96B RollbackReceipt` · `64B AuditQueryFilter` · `042::AtomicFs` `TamperEvidentAuditLog` · `TwoPhaseCommitCoordinator` |
+| **174** | `crates/synop-framework/src/control/ckpt_core.rs` | [puml](puml/174-fw-control-ckpt-core.puml) | [png](rendered/174-fw-control-ckpt-core.png) | 11 | **Hero `96B` Pure C99 `SynopCheckpointManifestHeader`** · `0 E0191 CheckpointStorageBackend` · `042::AtomicFs` 단일 CAS `CURRENT` · `087`→`044(Io)` 0.0ms 스톨 |
+| **175** | `crates/synop-framework/src/control/ckpt_reshard.rs` | [puml](puml/175-fw-control-ckpt-reshard.puml) | [png](rendered/175-fw-control-ckpt-reshard.png) | 7 | `16B ReshardCompatibilityPolicy` · `089::LocalShapeProjection` N→M sweep-line `ReshardIntersectionSolver` · `039::MappedFile` `ZeroCopyMmapShardReader` |
+| **176** | `crates/synop-framework/src/workflows/orch.rs` | [puml](puml/176-fw-workflows-orch.puml) | [png](rendered/176-fw-workflows-orch.png) | 9 | `127::SplitVjpBundle` DualPipeV `DualPipeOverlapEngine` · `091` `CommOverlapBarrier` · 단방향 L6→L3b `StepBoundaryPublisher` · `96B StepExecutionSummary` |
+| **177** | `crates/synop-framework/src/workflows/opt_core.rs` | [puml](puml/177-fw-workflows-opt-core.puml) | [png](rendered/177-fw-workflows-opt-core.png) | 9 | Gate 0 §2.2 #6 **`OptimizerStateSlot`** · `0 E0191 Optimizer` · L6 전용 `DynamicLossScaler` · `002::Philox4x32` `MasterWeightBank` · `32B`/`64B` C99 POD |
+| **178** | `crates/synop-framework/src/workflows/opt_impls.rs` | [puml](puml/178-fw-workflows-opt-impls.puml) | [png](rendered/178-fw-workflows-opt-impls.png) | 7 | 6종 융합 옵티마이저(`AdamW`/`SGD`/`Muon`[`099` NS]/`Lion`/`Adafactor`/`ShampooSoap`[`101::eigh`]) + `OptimizerFactory`(`-> Box<dyn Optimizer>`) |
+| **179** | `crates/synop-framework/src/workflows/lr_sched.rs` | [puml](puml/179-fw-workflows-lr-sched.puml) | [png](rendered/179-fw-workflows-lr-sched.png) | 8 | `0 E0191 LrSchedule` · 5종 Pure C99 POD(`Warmup` 32B/`OneCycle` 48B/`InverseSqrt` 64B/`Cosine` 80B/`Wsd` 80B 분기) · `LrScheduleController`(`171` 댐핑) |
+| **180** | `crates/synop-framework/src/workflows/data.rs` | [puml](puml/180-fw-workflows-data.puml) | [png](rendered/180-fw-workflows-data.png) | 11 | `0 E0191 Dataset`/`BatchCollator`(`DataBatch`) · `074` Philox `DeterministicSampler` · `075` `SequencePacker` · `039::MappedFile` · `24B`/`64B`/`96B` C99 POD |
+| **181** | `crates/synop-framework/src/workflows/train_and_gov.rs` | [puml](puml/181-fw-workflows-train-and-gov.puml) | [png](rendered/181-fw-workflows-train-and-gov.png) | 10 | **Hero `128B` C99 `StepMetricsRecord`** · `0 E0191 WorkflowPlugin` · 0-동기화 `GradientHealthGate` · `EvalWorkflow` · `TrainingWorkflow` |
+| **182** | `crates/synop-framework/src/workflows/rl.rs` | [puml](puml/182-fw-workflows-rl.puml) | [png](rendered/182-fw-workflows-rl.png) | 7 | GRPO/PPO/DPO/RLOO `RlAlgorithmKind` · `0 E0191 RewardOracle` · `WeightSyncBridge`(`174` CAS→`169::WeightHotSwapCoordinator`, 0B RL in L5 `INV-5`) |
+| **183** | `crates/synop-framework/src/workflows/bio_and_diff.rs` | [puml](puml/183-fw-workflows-bio-and-diff.puml) | [png](rendered/183-fw-workflows-bio-and-diff.png) | 8 | Gate 0 §2.2 #6 **`AsyncEmaStateSlot`**(`HalEventToken` 펜스, `impl 170::ICoPersistableState`) · `32B`/`48B`/`96B` · `DiffusionFlow`/`BioLocal`(`128`)/`Pinn`(`129`) |
+| **184** | `crates/synop-framework/src/workflows/elastic.rs` | [puml](puml/184-fw-workflows-elastic.puml) | [png](rendered/184-fw-workflows-elastic.png) | 8 | Gate 0 DIP **`ElasticQuorumCoordinator`**(`impl 170::IQuorumCoordinator`, `071` E1 무효화) · `64B ElasticTopologyEpoch` · `042::ProcessInspector` D-State |
+| **185** | `crates/synop/src/runtime.rs` | [puml](puml/185-synop-facade-runtime.puml) | [png](rendered/185-synop-facade-runtime.png) | 7 | 명시 `072::synop_runtime_init`(0 `.init_array`) · `96B RuntimeDiagnostics` · 엄격 `#[cfg(feature="...")]` `SynopError`(0 L6 심볼 `GATE-04`) · `SynopRuntime` |
+| **186** | `crates/synop/src/features.rs` | [puml](puml/186-synop-feature-lattice.puml) | [png](rendered/186-synop-feature-lattice.png) | 7 | **Hero `64B const` C99 `CompileTimeFeatureReport`** · `4B BackendFeatureMask` · `FeatureLattice` · `CapabilityNegotiator` · 0-`#[cfg(target_os)]` `BuildMetadata` |
+
 ## Legacy Baseline Views — 100% Retired (0 Remaining)
 
 기존 레거시 클래스 다이어그램 2종(`01-dtype-and-quantization` → Part 1 `001`–`009`, `02-inspect-platform-class` → Part 8 `142`–`154`) 모두 원자적 소스-모듈 클래스도로 정식 승계·퇴역 완료하였다.
 
-## 10-Part Master Class Roadmap (`001`–`206`, 1,875 Concrete Types)
+## 10-Part Master Class Roadmap (`001`–`206`, 1,872 Concrete Types)
 
 - **Part 1 (`001`–`036`, 36장 · 305타입)**: Foundation (`synop-dtype`, `synop-opschema` 코어 + 14연산 도메인, `synop-opschema-macros`, `xtask/codegen` 4-언어 이미터) — **✅ `36/36` 완료 (100%)**
 - **Part 2 (`037`–`050`, 14장 · 131타입)**: L0 HAL Part 1 (`synop-hal::pal` 3-OS 방화벽 + `synop-hal::cpu` 1급 병렬 CPU) — **✅ `14/14` 완료 (100%)**
@@ -207,7 +243,7 @@
 - **Part 6 (`106`–`121`, 16장 · 166타입)**: L3a NN Modules & State (`synop-nn::{state, module}` 전 레이어군·손실함수) — **✅ `16/16` 완료 (100%)**
 - **Part 7 (`122`–`141`, 20장 · 188타입)**: L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}` + 7타깃 백엔드 코드젠 이미터) — **✅ `20/20` 완료 (100%, Full L3a `synop-nn` 100% 완결)**
 - **Part 8 (`142`–`154`, 13장 · 120타입)**: L3b Inspect (`synop-inspect::{session, param_grad, ext}`) — **✅ `13/13` 완료 (100%, Full Layer 3 100% 완결 · 레거시 0건)**
-- **Part 9 (`155`–`186`, 32장 · 273타입)**: L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade — *다음 예정*
-- **Part 10 (`187`–`206`, 20장 · 171타입)**: Interop-1 `synop-translate` · Interop-2 `synop-ffi` Core + 4-언어 개별 바인딩 + `synop-web` WASM
+- **Part 9 (`155`–`186`, 32장 · 271타입)**: L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade — **✅ `32/32` 완료 (100%, Core Workspace L0–L6 + Facade 100% 완결)**
+- **Part 10 (`187`–`206`, 20장 · 170타입)**: Interop-1 `synop-translate` · Interop-2 `synop-ffi` Core + 4-언어 개별 바인딩 + `synop-web` WASM — *최종 예정*
 
 전체 206종 모듈 매핑 및 Gate 0 규칙은 [10-class-architecture.md](../../10-class-architecture.md)를 참조한다.

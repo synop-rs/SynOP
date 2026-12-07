@@ -1,0 +1,230 @@
+@startuml SynOP_Class_169_Serve_Exec_Gov_And_Transport
+title SynOP Class 169 — crates/synop-serve/src/exec/gov_and_transport.rs (Pure L5 ServingEngine Facade, 0-E0191 ServingTransportPort, SLA Governance & WritePriorityRwLock Weight Hot-Swap)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/exec/gov_and_transport.rs (EXACT 8 Concrete Types · Pure L5 Facade · 0 HTTP/JSON · 140 WritePriorityRwLock · P9-R2/R5/R12 · 0 L6 Import INV-5)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Top-Level L5 Pure-Inference Facade & Object-Safe Transport Port (2 Types)
+  class ServingEngine <<rust, service, Send + Sync, Pure L5 Inference Facade, P9-R2 / P9-R5 / P9-R12, ZERO L6 Import INV-5>> #CCFBF1;line:0D9488 {
+    -model_id: Box<str> | -disagg_role: DisaggRole  [166 1B]
+    -models: Arc<NetRegistry>  [155]
+    -state_bank: Mutex<ModelStateContainer>  [157 SSOT; alias StateBank P9-R2]
+    -core_queue: Arc<EngineCoreQueue> | -scheduler: Arc<ContinuousBatchScheduler>  [161]
+    -kv_table: Arc<KvBlockTable>  [162 SSOT; alias PagedKvBlockTable P9-R5]
+    -prefix_cache: Arc<PrefixRadixCache> [163] | -state_pool: Arc<PagedStatePool> [164]
+    -disagg: Option<Arc<DisaggregatedKvTransferPort>>  [166]
+    -spec_coord: Option<Arc<SpeculativeDecodeCoordinator>>  [167]
+    -multi_lora: Option<Arc<MultiLoraBatchDispatcher>>  [167]
+    -telemetry: Arc<LiveTelemetrySidecar>  [168]
+    -governance: Arc<AdmissionGovernanceController>  [169]
+    -hot_swap: Arc<WeightHotSwapCoordinator>  [169]
+    -transport: Option<Arc<dyn ServingTransportPort>>  [169]
+    -step_counter: AtomicU64
+    --
+    +{static} new(model_id: impl Into<Box<str>>, disagg_role: DisaggRole,\n    models: Arc<NetRegistry>, state_bank: ModelStateContainer, ...): Arc<Self>
+    +submit_request(&self, req: AdmissionRequest): Result<RequestId, ServeError>
+    +cancel_request(&self, req_id: RequestId): Result<bool, ServeError>
+    +step_once(&self, stream: &dyn ExecutionStream, exec_ctx: &ExecutionContext,\n    emitted_frames: &mut Vec<TokenStreamFrame>): Result<usize, ServeError>
+    +generate_rollout_batch(&self, reqs: &[AdmissionRequest], stream: &dyn ExecutionStream,\n    exec_ctx: &ExecutionContext): Result<Vec<TokenStreamFrame>, ServeError>  [Pure RO L5; P9-R12]
+    +handle_disagg_peer_abort(&self, peer_id: u32): Result<Option<PeerAbortReport>, ServeError>
+    +graceful_drain_and_shutdown(&self, timeout: Duration): Result<bool, ServeError>
+    +hot_swap_coordinator(&self): &Arc<WeightHotSwapCoordinator>  [L6 182 downward entry P9-R12]
+    +active_weight_generation(&self): u64  [P9-R12]
+    +model_id(&self): &str | +disagg_role(&self): DisaggRole
+    +telemetry(&self): &Arc<LiveTelemetrySidecar> | +governance(&self): &Arc<AdmissionGovernanceController>
+    +slo_snapshot(&self): ServingSloSnapshot
+  }
+
+  interface ServingTransportPort <<rust, trait, 0 E0191 / 0 E0038, Send + Sync, Component 15 I_TRN, 0 HTTP / JSON in Core>> #FEF3C7;line:D97706 {
+    .. 6 Required Methods (0 Assoc Types / 0 Generics / &self Only) ..
+    +transport_name(&self): &'static str
+    +wake_handle(&self): &Arc<PalAsyncWaitHandle>
+    +poll_inbound_frames(&self, out: &mut Vec<TokenStreamFrame>,\n    max_frames: usize, timeout: Duration): Result<usize, ServeError>
+    +push_outbound_frame(&self, frame: &TokenStreamFrame): Result<(), ServeError>
+    +close_request_stream(&self, req_id: RequestId): Result<(), ServeError>
+    +shutdown(&self)
+    --
+    .. Compile-Time Object-Safety Proof ..
+    const _: Option<&#38;dyn ServingTransportPort> = None
+    const _: Option<Arc<dyn ServingTransportPort>> = None
+  }
+
+  ' Row 2: Governance Controller, Hot-Swap Coordinator & Local Secure IPC Impl (3 Types)
+  class AdmissionGovernanceController <<rust, service, Send + Sync, Overload Backpressure, WFQ Fairness & Graceful Drain>> #CCFBF1;line:0D9488 {
+    -default_policy: TenantSlaPolicy  [48B C99 POD]
+    -tenant_policies: RwLock<HashMap<u64, TenantSlaPolicy>>
+    -tenant_usage: Mutex<HashMap<u64, (u32, u32, u64)>>  [in_flight, kv_pages, tokens]
+    -max_concurrent_requests: AtomicU32 | -max_queued_requests: AtomicU32
+    -max_kv_util_reject_ppm: AtomicU32  [e.g. 950_000 = 95%]
+    -in_flight_total: CacheLinePadded<AtomicU32>
+    -rejected_overload_total: CacheLinePadded<AtomicU64>
+    -drain_state: CacheLinePadded<AtomicU8>  [0=Running | 1=Draining | 2=Stopped]
+    -drain_complete_wake: Arc<PalAsyncWaitHandle>  [041 0-spin drain wait]
+    --
+    +{static} STATE_RUNNING: u8 = 0 | STATE_DRAINING: u8 = 1 | STATE_STOPPED: u8 = 2
+    +{static} new(default_policy: TenantSlaPolicy, max_conc: u32,\n    max_queued: u32, max_kv_util_reject: f32): Result<Arc<Self>, ServeError>
+    +set_tenant_policy(&self, policy: TenantSlaPolicy): Result<(), ServeError>
+    +policy_for(&self, tenant_id: u64): TenantSlaPolicy
+    +check_and_reserve_admission(&self, tenant_id: u64, est_kv_pages: u32,\n    cur_kv_util: f32, cur_queued: u32): Result<TenantSlaPolicy, ServeError>
+    +release_admission(&self, tenant_id: u64, rel_kv_pages: u32, gen_tokens: u64)
+    +fairness_priority_score(&self, tenant_id: u64, wait_us: u64): u64  [WFQ + SLO]
+    +begin_graceful_drain(&self, timeout: Duration): Result<bool, ServeError>
+    +in_flight_total(&self): u32 | +is_draining(&self): bool | +rejected_overload_total(&self): u64
+  }
+
+  class WeightHotSwapCoordinator <<rust, service, Send + Sync, 140 WritePriorityRwLock + 159 AdapterBank, 0 L6 Import P9-R12>> #CCFBF1;line:0D9488 {
+    -device: Arc<dyn HardwareDevice>  [052]
+    -aot_runtime: Option<Arc<AotModelRuntime>>  [140]
+    -weight_binder: Arc<WeightBufferBinder>  [156]
+    -adapter_bank: Arc<AdapterBank>  [159 ArcSwap]
+    -cutover_state: WritePriorityRwLock<(u64, Option<u64>)>  [140 starvation-free]
+    -pull_channel: RwLock<Option<(Arc<PalAsyncWaitHandle>, Box<str>)>>  [041 IPC pull]
+    -pull_hook: RwLock<Option<Arc<InProcessWeightPullFn>>>  [pure L0..L4 fn; 0 L6]
+    -telemetry: Option<Arc<LiveTelemetrySidecar>>  [168]
+    --
+    +{static} new(device: Arc<dyn HardwareDevice>, aot_runtime: Option<Arc<AotModelRuntime>>,\n    weight_binder: Arc<WeightBufferBinder>, adapter_bank: Arc<AdapterBank>,\n    telemetry: Option<Arc<LiveTelemetrySidecar>>): Arc<Self>
+    +current_weight_gen(&self): u64
+    +with_pinned_weight_gen<R>(&self, f: impl FnOnce(u64) -> R): R  [0 stale mix]
+    +push_weight_cutover(&self, new_mapped: Option<Arc<MappedFile>>,\n    new_slabs: Box<[BufferHandle]>, bindings: &[(ParamPathId, StorageFormat, u64, u64)],\n    fence_stream: &dyn ExecutionStream, expected_prev_gen: Option<u64>): Result<WeightSwapReceipt, ServeError>
+    +commit_weight_cutover(&self, expected_active_gen: u64): Result<(), ServeError>
+    +rollback_weight_cutover(&self, fence_stream: &dyn ExecutionStream): Result<WeightSwapReceipt, ServeError>
+    +swap_adapter_slot(&self, slot_id: AdapterId, new_slot: AdapterSlot,\n    fence_stream: &dyn ExecutionStream): Result<WeightSwapReceipt, ServeError>
+    +attach_weight_pull_channel(&self, wake: Arc<PalAsyncWaitHandle>, ipc_ep: impl Into<Box<str>>)
+    +register_in_process_pull_hook(&self, hook: Arc<InProcessWeightPullFn>)
+    +poll_and_pull_weights(&self, fence_stream: &dyn ExecutionStream): Result<Option<WeightSwapReceipt>, ServeError>
+  }
+
+  class LocalIpcServeTransport <<rust, adapter, Send + Sync, impl ServingTransportPort, 041 LocalSecureIpc + AsyncWaitSet>> #CCFBF1;line:0D9488 {
+    -endpoint_name: Box<str>
+    -listener: Mutex<LocalSecureIpcListener>  [041 0600 UDS / Win32 DACL]
+    -clients: RwLock<HashMap<u64, Arc<Mutex<LocalSecureIpcStream>>>>  [Send+!Sync wrapped]
+    -req_to_client: RwLock<HashMap<u64, u64>>
+    -wait_set: Mutex<AsyncWaitSet>  [041 epoll/kqueue/IOCP]
+    -wake_handle: Arc<PalAsyncWaitHandle>
+    -max_frame_bytes: u32
+    -next_client_id: AtomicU64 | -closed: AtomicBool
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} bind(endpoint_name: &str, max_frame_bytes: u32): Result<Arc<Self>, ServeError>
+    +endpoint_name(&self): &str
+    +accept_one_nonblocking(&self): Result<Option<u64>, ServeError>  [require_same_user()]
+    +bind_request_to_client(&self, req_id: RequestId, client_id: u64)
+    .. impl ServingTransportPort ..
+    0.0ms event-driven 32B LE TokenStreamFrame IPC framing
+  }
+
+  ' Row 3: Three Pure C99 POD Wire / Policy / Receipt Structs (3 Types)
+  class TenantSlaPolicy <<rust, value, repr(C) Pure C99 POD, EXACT 48B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +tenant_id: u64  [@0..8; 0 = default/system]
+    +ttft_slo_us: u64  [@8..16; 0 = best-effort]
+    +tpot_slo_us: u64  [@16..24; 0 = best-effort]
+    +max_in_flight_reqs: u32  [@24..28; gt 0]
+    +max_tokens_per_sec: u32  [@28..32; 0 = unlimited]
+    +max_kv_pages: u32  [@32..36; 0 = pool-wide]
+    +fair_share_weight: u16  [@36..38; WFQ weight ge 1]
+    +priority_tier: u8  [@38..39; 0=Bg | 1=Std | 2=Inter | 3=Crit]
+    +admission_flags: u8  [@39..40; PREEMPT | SPEC | REJECT_SLO]
+    +default_adapter_raw: u32  [@40..44; 0=BaseOnly else AdapterId]
+    +_reserved: u32  [@44..48; zeroed]
+    --
+    +{static} const default_policy(tenant_id: u64): Self
+    +validate(&self): Result<(), ServeError>
+  }
+
+  class WeightSwapReceipt <<rust, value, repr(C) Pure C99 POD, EXACT 48B, align(8), 0-Pad, Embeds 24B HalEventToken, Obj 52>> #E0E7FF;line:4F46E5 {
+    +prev_gen: u64  [@0..8; prior active gen]
+    +active_gen: u64  [@8..16; new active gen after cutover]
+    +drain_fence: HalEventToken  [@16..40; 051 EXACT 24B C99 POD]
+    +swapped_binding_count: u32  [@40..44; verified bindings or 1 adapter]
+    +swap_kind: u8  [@44..45; 0=Push | 1=Pull | 2=Adapter | 3=Rollback]
+    +rollback_retained: u8  [@45..46; 1=retained pending probe]
+    +stale_mix_count: u8  [@46..47; invariant 0 under WritePriorityRwLock]
+    +_pad: u8  [@47..48; zeroed]
+    --
+    +{static} KIND_BASE_WEIGHTS_PUSH: u8 = 0 | KIND_BASE_WEIGHTS_PULL: u8 = 1
+    +{static} KIND_ADAPTER_SLOT: u8 = 2 | KIND_ROLLBACK: u8 = 3
+    +{static} const new(prev_gen: u64, active_gen: u64, drain_fence: HalEventToken,\n    swapped_binding_count: u32, swap_kind: u8, rollback_retained: bool): Self
+  }
+
+  class TokenStreamFrame <<rust, value, repr(C) Pure C99 Wire POD, EXACT 32B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +req_id_raw: u64  [@0..8; RequestId raw u64]
+    +timestamp_ns: u64  [@8..16; 042 MonotonicClock]
+    +token_id: u32  [@16..20; token ID or control detail]
+    +logprob_bits: u32  [@20..24; canonical f32 bits, qNaN if none]
+    +seq_pos: u32  [@24..28; monotonic token ordinal]
+    +frame_kind: u8  [@28..29; 0=Token .. 7=ControlCancel]
+    +flags: u8  [@29..30; HAS_LOGPROB | SPEC_ACC | SPEC_BONUS | FINAL]
+    +finish_or_err_code: u16  [@30..32; 0 = OK]
+    --
+    +{static} WIRE_BYTES: usize = 32
+    +{static} token(req_id: RequestId, token_id: u32, seq_pos: u32,\n    logprob: Option<f32>, flags: u8, timestamp_ns: u64): Self
+    +to_le_bytes(self): [u8; 32] | +{static} from_le_bytes(b: &[u8; 32]): Self
+  }
+}
+
+class "synop-serve Core & Exec (161..168 — P9-R5)\n161::{RequestId (ReqId), AdmissionRequest, EngineCoreQueue,\n  ContinuousBatchScheduler, ServeError}\n162::KvBlockTable (PagedKvBlockTable) | 163::PrefixRadixCache | 164::PagedStatePool\n166::{DisaggRole, DisaggregatedKvTransferPort, PeerAbortReport}\n167::{SpeculativeDecodeCoordinator, MultiLoraBatchDispatcher}\n168::{LiveTelemetrySidecar, ServingSloSnapshot}" as EXT_SERVE <<external, synop-serve 161..168>> #F8FAFC;line:64748B
+class "L3 JIT & L4 synop-model (140 / 155..159 — P9-R2 / P9-R3)\n140::{AotModelRuntime::hot_swap_weights, WritePriorityRwLock}\n155::NetRegistry | 156::WeightBufferBinder\n157::ModelStateContainer (alias StateBank)\n159::{AdapterBank, AdapterId (AdapterSlotId), AdapterSlot}" as EXT_L3_L4 <<external, nn 140 + model 155..159>> #F8FAFC;line:64748B
+class "PAL IPC, HAL & Compute (001 / 013 / 039 / 041 / 042 / 051 / 052 / 081 / 107)\n001::StorageFormat | 013::ExecutionContext | 039::{MappedFile, CacheLinePadded}\n041::{LocalSecureIpcListener, LocalSecureIpcStream (Send+!Sync),\n  AsyncWaitSet, PalAsyncWaitHandle, WaitOutcome} | 042::{ForkEpochStamp, MonotonicClock}\n051::HalEventToken (24B C99) | 052::{HardwareDevice, ExecutionStream}\n081::BufferHandle | 107::ParamPathId" as EXT_PAL_HAL <<external, pal 039..042 + hal 051..052 + 081/107>> #F8FAFC;line:64748B
+class "Upward L6 Consumer (182::WeightSyncBridge — ZERO Import in L5! P9-R12)\nL6 182::WeightSyncBridge drives 174 CAS + calls downward into:\n  169::ServingEngine::{generate_rollout_batch, hot_swap_coordinator,\n    active_weight_generation}\n  169::WeightHotSwapCoordinator::{push_weight_cutover, commit_weight_cutover,\n    rollback_weight_cutover, attach_weight_pull_channel}\n(INV-5: 0B L6 synop-framework code or import inside L5 169!)" as EXT_182_UPWARD <<external, upward consumer L6 182 (0 import in L5)>> #F8FAFC;line:64748B
+
+' Grid Alignment (Strict 2 / 3 / 3 inside package)
+ServingEngine -[hidden]right-> ServingTransportPort
+
+AdmissionGovernanceController -[hidden]right-> WeightHotSwapCoordinator
+WeightHotSwapCoordinator -[hidden]right-> LocalIpcServeTransport
+
+TenantSlaPolicy -[hidden]right-> WeightSwapReceipt
+WeightSwapReceipt -[hidden]right-> TokenStreamFrame
+
+' Internal Vertical Relationships (Strict 1-rank steps: Top -> Down, Zero Crossings)
+ServingEngine o-right- ServingTransportPort : "transport:\nOption<Arc<dyn>>"
+ServingEngine *-down- AdmissionGovernanceController : "governance"
+ServingEngine *-down- WeightHotSwapCoordinator : "hot_swap"
+ServingTransportPort <|.down. LocalIpcServeTransport : "impl ServingTransportPort\n(0 HTTP/JSON)"
+
+AdmissionGovernanceController *-down- TenantSlaPolicy : "default_policy +\ntenant_policies (48B)"
+WeightHotSwapCoordinator .down.> WeightSwapReceipt : "push / pull / adapter /\nrollback -> 48B Receipt"
+LocalIpcServeTransport .down.> TokenStreamFrame : "32B LE binary\nIPC frames"
+
+' Anchor All 4 External Boxes Strictly in ONE Row Below Row 3
+TenantSlaPolicy -[hidden]down-> EXT_SERVE
+TenantSlaPolicy -[hidden]down-> EXT_182_UPWARD
+WeightSwapReceipt -[hidden]down-> EXT_L3_L4
+TokenStreamFrame -[hidden]down-> EXT_PAL_HAL
+EXT_SERVE -[hidden]right-> EXT_182_UPWARD
+EXT_182_UPWARD -[hidden]right-> EXT_L3_L4
+EXT_L3_L4 -[hidden]right-> EXT_PAL_HAL
+
+' External Relationships (Strictly Acyclic Downward DAG; All 4 Externals in Row 4)
+ServingEngine o-down- EXT_SERVE : "orchestrates 161..168\n(pure L5 serving)"
+WeightHotSwapCoordinator <.down. EXT_182_UPWARD : "downward L6 -> L5 cutover\n(0 L6 import in L5! P9-R12)"
+WeightHotSwapCoordinator *-down- EXT_L3_L4 : "140::WritePriorityRwLock\n+ 156::WeightBufferBinder + 159::AdapterBank"
+WeightSwapReceipt *-down- EXT_PAL_HAL : "embeds 24B\n051::HalEventToken"
+LocalIpcServeTransport *-down- EXT_PAL_HAL : "041::LocalSecureIpc +\nAsyncWaitSet + PalAsyncWaitHandle"
+
+legend bottom
+  **Class 169 Invariants (crates/synop-serve/src/exec/gov_and_transport.rs — EXACT 8 Concrete Types · Pure L5 Facade · P9-R2 / P9-R5 / P9-R12 · INV-5)**
+  • **Zero HTTP/JSON Bloat & Send+!Sync Safety**: ServingTransportPort (0 E0191 / 0 E0038) isolates core from web stacks; LocalIpcServeTransport streams 32B Pure C99 TokenStreamFrames
+    over 041::LocalSecureIpc (same-user auth + AsyncWaitSet 0.0ms wakeup), wrapping Send+!Sync LocalSecureIpcStream inside per-client Arc<Mutex<...>>.
+  • **Zero-Downtime Cutover & P9-R12 L5/L6 Boundary (INV-5)**: WeightHotSwapCoordinator guards dual-slot cutovers with 140::WritePriorityRwLock (stale_mix_count == 0, 48B WeightSwapReceipt
+    with 24B 051::HalEventToken drain fence, atomic rollback_weight_cutover). ServingEngine exposes generate_rollout_batch(), hot_swap_coordinator(), and active_weight_generation()
+    strictly as a pure read-only L5 facade (155::NetRegistry, 157::ModelStateContainer [StateBank]) consumed downward by L6 182::WeightSyncBridge with ZERO L6 imports!
+  • **Overload Backpressure, WFQ Fairness & Graceful Drain**: AdmissionGovernanceController enforces 48B Pure C99 TenantSlaPolicy quotas, KV utilization caps, starvation-free WFQ scoring,
+    and 0-spin graceful drain via 041::PalAsyncWaitHandle.
+endlegend
+
+@enduml

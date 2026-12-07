@@ -1,0 +1,251 @@
+@startuml SynOP_Class_170_Fw_Control_Plane
+title SynOP Class 170 — crates/synop-framework/src/control/plane.rs (Pure Leaf ControlPlane, Gate 0 DIP #1 IQuorumCoordinator P9-R8 & ICoPersistableState P9-R9, 16B RunEpochId, C12 FSM & FrameworkError P9-R13)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/control/plane.rs (EXACT 8 Concrete Types · Pure Leaf in synop-framework · Gate 0 DIP #1 · P9-R8 / P9-R9 / P9-R10 / P9-R13 · 0 Workflows Import)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Config, Core Runtime & Quorum DIP Trait
+  class ControlPlaneConfig <<rust, value, Clone, Hardened mTLS / Mode-0600 UDS, 0 Plaintext HTTP, 0 py-spy>> #DBEAFE;line:2563EB {
+    +ipc_endpoint_name: Box<str>  [041 mode-0600 UDS / owner DACL]
+    +mtls_identity: Option<TlsIdentityConfig>  [071 rustls TLS 1.3]
+    +require_same_user_ipc: bool
+    +max_ipc_frame_bytes: u32
+    +heartbeat_interval_ms: u32  [def 1000]
+    +quorum_timeout_ms: u32  [def 30000]
+    +abort_hook_timeout_ms: u32  [def 5000; finite stackless bound]
+    +signal_queue_capacity: usize  [def 1024]
+    +local_topology: RankTopology  [065]
+    +enable_flight_ring_capture_on_abort: bool
+    --
+    +{static} default_uds_only(endpoint_name: impl Into<Box<str>>,\n    local_topology: RankTopology): Self
+    +with_mtls(self, mtls_identity: TlsIdentityConfig): Self
+    +validate(&self): FrameworkResult<()>
+  }
+
+  class ControlPlane <<rust, service, Send + Sync, Epoch-Rearmable FSM & DIP Host, P9-R10 Aliases>> #CCFBF1;line:0D9488 {
+    -config: ControlPlaneConfig
+    -epoch_state: RwLock<(RunEpochId, TrainingLifecycleState)>
+    -lifecycle_fast: CacheLinePadded<AtomicU8>
+    -comm_epoch_fast: CacheLinePadded<AtomicU64>
+    -abort_dump_done_epoch: CacheLinePadded<AtomicU64>  [C12 epoch-rearmable!]
+    -abort_gate: Mutex<()>  [1-shot blocking AbortHook serializer]
+    -ipc_listener: Mutex<Option<LocalSecureIpcListener>>  [041]
+    -quorum: RwLock<Option<Arc<dyn IQuorumCoordinator>>>  [Gate 0 DIP #1]
+    -co_persistables: RwLock<Vec<Arc<dyn ICoPersistableState>>>  [sorted by id]
+    -probe_registry: Option<Arc<ActiveSessionRegistry>>  [142 L6->L3b push]
+    -probe_streams: RwLock<Vec<Arc<ProbeSessionStream>>>  [142]
+    -collective_drivers: RwLock<Vec<Arc<dyn CollectiveDriver>>>  [065]
+    -signal_queue: Mutex<VecDeque<ControlSignal>>
+    -signal_wake: Arc<PalAsyncWaitHandle>  [041]
+    -started_at_ns: InstantNs | -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(config: ControlPlaneConfig,\n    probe_registry: Option<Arc<ActiveSessionRegistry>>): FrameworkResult<Arc<Self>>
+    +bind_secure_ipc(&self): FrameworkResult<()>
+    +verify_fork_epoch(&self): FrameworkResult<()>
+    +register_quorum_coordinator(&self, coord: Arc<dyn IQuorumCoordinator>): FrameworkResult<()>
+    +quorum_coordinator(&self): FrameworkResult<Arc<dyn IQuorumCoordinator>>
+    +register_co_persistable(&self, state: Arc<dyn ICoPersistableState>): FrameworkResult<()>
+    +unregister_co_persistable(&self, participant_id: &str): bool
+    +co_persistable_snapshot(&self): Vec<Arc<dyn ICoPersistableState>>
+    +register_probe_stream(&self, stream: Arc<ProbeSessionStream>): FrameworkResult<()>
+    +register_collective_driver(&self, drv: Arc<dyn CollectiveDriver>): FrameworkResult<()>
+    +current_epoch(&self): RunEpochId | +lifecycle_state(&self): TrainingLifecycleState
+    +transition_lifecycle(&self, expected: RunEpochId, next: TrainingLifecycleState): FrameworkResult<TrainingLifecycleState>
+    +advance_epoch_and_rearm(&self, expected: RunEpochId, next: RunEpochId,\n    next_state: TrainingLifecycleState): FrameworkResult<RunEpochId>  [C12 rearm]
+    +push_step_boundary(&self, marker: StepBoundaryMarker)  [unidirectional L6->L3b INV-5]
+    +enqueue_signal(&self, sig: ControlSignal): FrameworkResult<()>
+    +drain_signals(&self, max: usize, out: &mut Vec<ControlSignal>): usize
+    +snapshot_all_flight_rings(&self): Vec<FlightDumpSnapshot>
+    +trigger_one_shot_abort_hook(&self, reason: &'static str): FrameworkResult<Vec<FlightDumpSnapshot>>
+    +is_abort_armed_for_current_epoch(&self): bool | +local_topology(&self): RankTopology
+    +config(&self): &ControlPlaneConfig | +signal_wake_handle(&self): &Arc<PalAsyncWaitHandle> | +uptime_ns(&self): u64
+    .. Non-Nominal 0-Cost Aliases (P9-R10) ..
+    pub type ControlPlaneRuntime = ControlPlane;
+    pub type ControlTxId = u64;
+    pub type FrameworkResult<T> = Result<T, FrameworkError>;
+  }
+
+  interface IQuorumCoordinator <<rust, trait, Gate 0 DIP #1, 0 E0191 / 0 E0038, Send + Sync + 'static, Unified P9-R8>> #FEF3C7;line:D97706 {
+    +coordinator_name(&self): &'static str
+    +current_epoch(&self): FrameworkResult<RunEpochId>
+    +quorum_membership(&self, epoch: RunEpochId): FrameworkResult<QuorumMembership>
+    +claim_epoch_uuid_cas(&self, expected_epoch: RunEpochId,\n    proposal_uuid: [u8; 16], ttl_ms: u64): FrameworkResult<bool>
+    +quorum_barrier(&self, barrier_key: &str, epoch: RunEpochId, local_rank: u32,\n    min_quorum: u32, digest32: [u8; 32], timeout_ms: u32): FrameworkResult<QuorumMembership>
+    +propose_two_phase_vote(&self, tx_id: ControlTxId, epoch: RunEpochId,\n    local_rank: u32, vote_commit: bool, timeout_ms: u32): FrameworkResult<bool>
+    +publish_epoch_advance(&self, expected_epoch: RunEpochId, next_epoch: RunEpochId,\n    proposal_uuid: [u8; 16], member_ranks: &[u32]): FrameworkResult<RunEpochId>
+    +invalidate_stale_bootstrap(&self, new_epoch: RunEpochId): FrameworkResult<()>
+    +is_quorum_healthy(&self, epoch: RunEpochId): bool
+    --
+    .. Unified P9-R8 Contract (const _: Option<&#38;dyn IQuorumCoordinator> = None) ..
+    Consumed by 173 (2PC / 4-Stage Reconfigure) & 174 (CheckpointCommitBarrier);
+    implemented strictly downward outside control (0 upward import!).
+  }
+
+  ' Row 2: 16B RunEpochId POD, 1B Lifecycle FSM & Co-Persistable DIP Trait
+  class RunEpochId <<rust, value, repr(C) Pure C99 POD, EXACT 16B, align(8), 0-Pad, Copy + Ord + Hash + Default>> #E0E7FF;line:4F46E5 {
+    +comm_epoch: u64  [@0..8; 1:1 with 065::CommEpoch]
+    +run_generation: u32  [@8..12; monotonic rollback/lineage gen]
+    +quorum_incarnation: u32  [@12..16; membership re-election seq]
+    --
+    +{static} UNINIT: Self = (0, 0, 0) | INITIAL: Self = (1, 1, 0)
+    +{static} const new(comm_epoch: u64, run_gen: u32, inc: u32): Self
+    +{static} const from_comm_epoch(epoch: CommEpoch, run_gen: u32): Self
+    +const to_comm_epoch(self): CommEpoch | +const to_step_marker_epoch(self): u32
+    +next_comm_epoch(self): FrameworkResult<Self>
+    +next_generation(self): FrameworkResult<Self>
+    +const is_valid(self): bool | +const is_stale_relative_to(self, cur: Self): bool
+  }
+
+  enum TrainingLifecycleState <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Ord + Hash + Default, C12 Epoch-Rearmable>> #EDE9FE;line:7C3AED {
+    {field} Uninitialized = 0  [default]
+    {field} Bootstrapping = 1
+    {field} RunningHealthy = 2
+    {field} DegradedObserving = 3
+    {field} Checkpointing = 4
+    {field} RollingBack = 5
+    {field} Reconfiguring = 6
+    {field} PausedForInspect = 7
+    {field} DrainingShutdown = 8
+    {field} AbortedEpoch = 9  [rearmable ONLY when comm_epoch advances]
+    {field} Terminated = 10
+    --
+    +{static} MAX_DISCRIMINANT: u8 = 10
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const is_accepting_steps(self): bool | +const is_mutating_topology_or_state(self): bool
+    +const is_terminal(self): bool
+    +const can_transition_to(self, next: Self, epoch_advanced: bool): bool
+  }
+
+  interface ICoPersistableState <<rust, trait, Gate 0 DIP #1, 0 E0191 / 0 E0038, Send + Sync + 'static, Unified &self 10-Method P9-R9>> #FEF3C7;line:D97706 {
+    +participant_id(&self): &str  [stable canonical namespace]
+    +entry_kind_tag(&self): u8  [matches 174 ENTRY_* kind tag]
+    +state_schema_version(&self): u32  [Zero-Pickle explicit schema]
+    +estimated_snapshot_bytes(&self): u64  [pre-sizes 087 staging]
+    +collect_persistable_tensors(&self, out: &mut Vec<(Arc<str>, StorageFormat,\n    [i64; 8], u8, Option<ShardingSpecId>, BufferHandle)>): FrameworkResult<()>  [default Ok(())]
+    +export_scalar_state_bytes(&self, epoch: RunEpochId, step: u64,\n    out_buf: &mut Vec<u8>): FrameworkResult<[u8; 32]>
+    +prepare_restore(&self, epoch: RunEpochId, step: u64,\n    tensors: &[(Arc<str>, BufferHandle)], scalar_bytes: &[u8],\n    expected_sha256: &[u8; 32]): FrameworkResult<()>  [2PC Stage 1]
+    +commit_restore(&self, epoch: RunEpochId, step: u64,\n    tensors: &[(Arc<str>, BufferHandle)], scalar_bytes: &[u8],\n    expected_sha256: &[u8; 32]): FrameworkResult<()>  [2PC Stage 2]
+    +abort_restore(&self, epoch: RunEpochId, step: u64): FrameworkResult<()>
+    +fence_event(&self): Option<HalEventToken>  [default None; 051 GPU fence]
+    --
+    .. Unified P9-R9 Contract (ALL &self for Arc<dyn>; const _: Option<&#38;dyn ...> = None) ..
+    Bridges 173 (2PC scalar rollback) + 174/175 (N-to-M DCP tensor resharding).
+  }
+
+  ' Row 3: Control Signals & Unified Acyclic FrameworkError
+  enum ControlSignal <<rust, enum, Clone + Eq, Hardened Binary IPC / Watchdog / Elastic Events>> #EDE9FE;line:7C3AED {
+    {field} StepTick { step: u64, microbatch: u32, epoch: RunEpochId }
+    {field} ExternalPause { reason: Box<str>, requester_uid: u32 }
+    {field} ExternalResume { requester_uid: u32 }
+    {field} RequestCheckpoint { target_step: u64, milestone: bool, tag: Box<str> }
+    {field} RequestRollback { target_version_id: u64, reason: Box<str> }
+    {field} WatchdogWorkerFault { failed_rank: u32, failed_pid: u32, is_kernel_d_state: bool, detail: Box<str> }
+    {field} QuorumMembershipChanged { next_epoch: RunEpochId, membership: QuorumMembership }
+    {field} GracefulShutdown { drain_timeout_ms: u32, checkpoint_before_exit: bool }
+    {field} EmergencyAbort { reason: &'static str, fault_rank: Option<u32> }
+    {field} FlightRingDumpRequest { group_id: CollectiveGroupId }
+    --
+    +const is_emergency(&self): bool | +const requires_quorum_sync(&self): bool
+    +const signal_kind_tag(&self): u8  [1..=10]
+  }
+
+  enum FrameworkError <<rust, error, Display + Error + Send + Sync, Unified Acyclic Leaf Error + P9-R13 L4/L5 From Wrappers>> #FEE2E2;line:DC2626 {
+    .. 18 Downward Upstream From Wrappers (L0-L5 incl. P9-R13 Model & Serve) ..
+    {field} Model(ModelError) [155 P9-R13] | Serve(ServeError) [161 P9-R13]
+    {field} Inspect(InspectError) | Nn(NnError) | Autograd(AutogradError) | Tensor(TensorError)
+    {field} StagingStore(StagingStoreError) | OomTelemetry(OomTelemetryError) | Sharding(ShardingError) | MeshTopology(MeshTopologyError)
+    {field} Hal(HalError) | Collective(CollectiveError) | Rendezvous(RendezvousError) | Pal(PalError) | Ipc(IpcError)
+    {field} OpSchema(OpSchemaError) | DType(DTypeFormatError) | Io(std::io::Error)
+    .. 170 Control Plane, Epoch & DIP ..
+    {field} InvalidConfig { reason: &'static str } | ForkedProcessInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} QuorumCoordinatorNotRegistered | QuorumConsensusFailed { epoch: RunEpochId, alive_ranks: u32, min_quorum: u32, detail: String }
+    {field} EpochMismatch { expected: RunEpochId, actual: RunEpochId } | DuplicateParticipant { participant_id: String }
+    {field} InvalidLifecycleTransition { from: TrainingLifecycleState, to: TrainingLifecycleState, epoch_advanced: bool }
+    {field} SignalQueueFull { capacity: usize } | AbortHookTimedOut { epoch: RunEpochId, timeout_ms: u32 }
+    .. 171..175 Control & 176..184 Flat Domain Variants (0 Intra-Crate Cycles) ..
+    {field} ActionValidationFailed { action_tag: u8, reason: &'static str } | ActionArbitrationDiverged { step: u64, local_tag: u8, consensus_tag: u8 }
+    {field} ActionDispatchFailed { action_id: u64, detail: String } | InvalidGuardRuleConfig / DuplicateGuardName / GuardEvaluationFailed
+    {field} InvalidTxPhaseTransition / TransactionAlreadyActive / TransactionNotFound / TwoPhasePrepareRejected
+    {field} VerificationMicroProbeFailed / RollbackFailed / StateDigestMismatch / AuditChainTampered / RecoveryJournalCorrupted
+    {field} CheckpointFailed { version_id: u64, detail: String } | ReshardPlanInvalid { detail: String }
+    {field} WorkflowError { workflow: &'static str, detail: String } | WatchdogFault { rank: u32, pid: u32, detail: String }
+    --
+    .. impl From<UpstreamErr> x 18 + Display + std::error::Error ..
+  }
+}
+
+class "Frozen L0 PAL & HAL (039..071)\n039::CacheLinePadded | 041::{LocalSecureIpcListener,\n  LocalSecureIpcStream, PalAsyncWaitHandle, IpcError}\n042::{MonotonicClock, InstantNs, ForkEpochStamp, PalError}\n051::{HalError, HalEventToken (24B)}\n065::{CollectiveDriver, CollectiveGroupId, CommEpoch, RankTopology, CollectiveError}\n066::FlightDumpSnapshot | 071::{QuorumMembership, TlsIdentityConfig, RendezvousError}" as EXT_L0_PAL_HAL <<external, L0 pal + hal + coll>> #F8FAFC;line:64748B
+class "Frozen Foundation / L1 / L2 / L3 (001..142)\n001::{StorageFormat, DTypeFormatError} | 010..011::{OpSchemaError, PathId, ShardingSpecId}\n081::BufferHandle | 086..089::{OomTelemetry, StagingStore, MeshTopology, Sharding}Error\n092::TensorError | 106::NnError | 122::AutogradError\n142::{ActiveSessionRegistry, ProbeSessionStream, StepBoundaryMarker, InspectError}" as EXT_L1_L3 <<external, foundation + compute + tensor + nn + inspect>> #F8FAFC;line:64748B
+class "L4 Model & L5 Serve Errors (155 / 161 — P9-R13)\n155::ModelError (From<ModelError> -> FrameworkError::Model)\n161::ServeError (From<ServeError> -> FrameworkError::Serve)\n(Strictly downward crate dependencies; 0 upward cycles)" as EXT_L4_L5 <<external, L4 synop-model + L5 synop-serve>> #F8FAFC;line:64748B
+class "Downward Gate 0 DIP #1 Implementors (Zero Control Import)\nElastic quorum coordinator implements IQuorumCoordinator;\nOptimizer / LossScaler / LrSchedule / DataLoader / EMA state slots\nimplement ICoPersistableState strictly downward via Arc<dyn>\n(control/170..175 imports ZERO workflow modules!)" as EXT_DIP_IMPLS <<external, downward DIP #1 implementors>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 2 Grid Layout (Both DIP Traits on Right Column for Zero-Wrap Downward Impl Arrows!)
+ControlPlaneConfig -[hidden]right-> ControlPlane
+ControlPlane -[hidden]right-> IQuorumCoordinator
+
+RunEpochId -[hidden]right-> TrainingLifecycleState
+TrainingLifecycleState -[hidden]right-> ICoPersistableState
+
+ControlSignal -[hidden]right-> FrameworkError
+
+ControlPlaneConfig -[hidden]down-> RunEpochId
+ControlPlane -[hidden]down-> TrainingLifecycleState
+IQuorumCoordinator -[hidden]down-> ICoPersistableState
+RunEpochId -[hidden]down-> ControlSignal
+TrainingLifecycleState -[hidden]down-> FrameworkError
+
+' Internal Relationships
+ControlPlane *-left- ControlPlaneConfig : "config"
+ControlPlane o-right- IQuorumCoordinator : "quorum:\nOption<Arc<dyn>>"
+ControlPlane o-down- ICoPersistableState : "co_persistables:\nVec<Arc<dyn>>"
+ControlPlane *-down- RunEpochId : "epoch_state.0"
+ControlPlane *-down- TrainingLifecycleState : "epoch_state.1 +\nlifecycle_fast"
+ControlPlane *-down- ControlSignal : "signal_queue:\nVecDeque"
+ControlPlane .down.> FrameworkError : "FrameworkResult<T>"
+ControlSignal .up.> RunEpochId : "epoch"
+IQuorumCoordinator .left.> RunEpochId : "epoch CAS"
+ICoPersistableState .left.> RunEpochId : "capture /\nrestore"
+FrameworkError .up.> RunEpochId : "EpochMismatch"
+FrameworkError .up.> TrainingLifecycleState : "InvalidLifecycle\nTransition"
+
+' Single Flat External Tier Cleanly Below Package
+ControlSignal -[hidden]down-> EXT_L0_PAL_HAL
+FrameworkError -[hidden]down-> EXT_L1_L3
+FrameworkError -[hidden]down-> EXT_L4_L5
+ICoPersistableState -[hidden]down-> EXT_DIP_IMPLS
+EXT_L0_PAL_HAL -[hidden]right-> EXT_L1_L3
+EXT_L1_L3 -[hidden]right-> EXT_L4_L5
+EXT_L4_L5 -[hidden]right-> EXT_DIP_IMPLS
+
+ControlPlane ..> EXT_L0_PAL_HAL : "041 UDS IPC / 042 ForkEpoch /\n065 CollectiveDriver / 066 Flight"
+ControlPlane ..> EXT_L1_L3 : "push_step_boundary ->\n142::ActiveSessionRegistry (INV-5)"
+ICoPersistableState ..> EXT_L1_L3 : "001::StorageFormat /\n011::ShardingSpecId / 081::BufferHandle"
+FrameworkError ..> EXT_L4_L5 : "Model(ModelError) &\nServe(ServeError) From (P9-R13)"
+EXT_DIP_IMPLS .up.|> IQuorumCoordinator : "downward impl\n(0 control->workflows)"
+EXT_DIP_IMPLS .up.|> ICoPersistableState : "downward impl\n(0 control->workflows)"
+
+legend bottom
+  **Class 170 Invariants (crates/synop-framework/src/control/plane.rs — EXACT 8 Concrete Types · Pure Leaf · Gate 0 DIP #1 · P9-R8 / P9-R9 / P9-R10 / P9-R13)**
+  • **Gate 0 §2.2 #1 Unidirectional DIP (0 Workflows Import)**: IQuorumCoordinator (P9-R8 unified 9 methods incl. quorum_barrier digest32) and ICoPersistableState
+    (P9-R9 unified 10 &self methods bridging 173 2PC scalar bytes + 174/175 N-to-M DCP tensors) are 100% dyn-compatible (0 E0191 / 0 E0038) and implemented strictly downward.
+  • **Hardened Security & C12 Epoch-Rearmable FSM**: Zero plaintext HTTP / zero popen("py-spy") / zero #[cfg(target_os)]; routes exclusively via 041 mode-0600 UDS + 071 rustls mTLS.
+    abort_dump_done_epoch rearms 1-shot blocking AbortHook automatically whenever comm_epoch advances; RunEpochId is 16B Pure C99 POD (align 8, 0-pad).
+  • **P9-R10 Aliases & P9-R13 Unified Error**: Non-nominal aliases ControlPlaneRuntime, ControlTxId = u64, FrameworkResult<T>; FrameworkError wraps all 18 downward L0-L5 errors
+    (including 155::ModelError and 161::ServeError) plus flat domain variants for 171..184 so every module in synop-framework stays strictly acyclic.
+endlegend
+
+@enduml

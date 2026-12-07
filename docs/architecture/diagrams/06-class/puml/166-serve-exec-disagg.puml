@@ -1,0 +1,259 @@
+@startuml SynOP_Class_166_Serve_Exec_Disagg
+title SynOP Class 166 — crates/synop-serve/src/exec/disagg.rs (Component 15 I_DKV: 0-Stall Disaggregated KV Transfer, 32B CoalescedPageRun, NVLink/MNNVL P2P & Peer-Isolated Abort)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/exec/disagg.rs (EXACT 11 Concrete Types · Component 15 I_DKV · 0-Stall CQ · 0 Leaked RDMA Pins · P9-R5 / P9-R6 · 0 L6 Import INV-5)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Config, Core Port Coordinator & Peer Abort Summary (3 Types)
+  class DisaggConfig <<rust, value, Clone, Drop Zeroizes hmac_key>> #DBEAFE;line:2563EB {
+    +role: DisaggRole  [1B C99]
+    +local_peer_id: u32
+    +transfer_timeout_ms: u32  [def 5_000]
+    +cq_wait_timeout_ms: u32  [def 25]
+    +max_spans_per_wr: u8  [1..=4 MAX_BATCH_SPANS]
+    +enable_layerwise_pipeline: bool
+    +enable_nvlink_fast_path: bool
+    +hmac_key: [u8; 32]  [zeroized via write_volatile + SeqCst]
+    +ipc_endpoint_prefix: Box<str>
+    --
+    +{static} DEFAULT_TRANSFER_TIMEOUT_MS: u32 = 5_000
+    +{static} DEFAULT_CQ_WAIT_TIMEOUT_MS: u32 = 25
+    +{static} new(role: DisaggRole, local_peer_id: u32,\n    hmac_key: [u8; 32], ipc_prefix: impl Into<Box<str>>): Result<Self, DisaggError>
+    +validate(&self): Result<(), DisaggError>
+    .. impl Drop ..
+    zeroizes hmac_key with write_volatile + SeqCst fence
+  }
+
+  class DisaggregatedKvTransferPort <<rust, service, Send + Sync, Component 15 I_DKV, pub type IDisaggregatedKvTransfer, 1x Boot MR + 0 Sleep Poll>> #CCFBF1;line:0D9488 {
+    -config: DisaggConfig
+    -local_device: Arc<dyn HardwareDevice>
+    -kv_pool: Arc<PagedBlockPool>  [083 boot-time 1x MR]
+    -kv_table: Arc<KvBlockTable>  [162 SSOT; alias PagedKvBlockTable P9-R5]
+    -scheduler: Arc<ContinuousBatchScheduler>  [161]
+    -rdma: Option<Arc<RdmaTransport>>  [070]
+    -nvlink_peers: RwLock<HashMap<u32, Arc<NvlinkPeerMapping>>>
+    -peer_grants: RwLock<HashMap<u32, VerifiedRemoteSlabGrant>>
+    -in_flight: Arc<Mutex<HashMap<u64, InFlightKvTransfer>>>
+    -cq_wake: Arc<PalAsyncWaitHandle>  [041 0.0ms eventfd/kqueue]
+    -telemetry: Option<Arc<LiveTelemetrySidecar>>  [168 leaf]
+    -next_local_wr_id: AtomicU64 | -fork_epoch: ForkEpochStamp
+    --
+    +{static} new(config: DisaggConfig, local_device: Arc<dyn HardwareDevice>,\n    kv_pool: Arc<PagedBlockPool>, kv_table: Arc<KvBlockTable>,\n    scheduler: Arc<ContinuousBatchScheduler>, rdma: Option<Arc<RdmaTransport>>,\n    telemetry: Option<Arc<LiveTelemetrySidecar>>): Result<Arc<Self>, DisaggError>
+    +role(&self): DisaggRole | +cq_wake_handle(&self): &Arc<PalAsyncWaitHandle>
+    +boot_kv_slab_mr(&self): Option<&#38;Arc<RdmaMemoryRegion>>  [T2 1x boot MR]
+    +cache_peer_endpoint(&self, wire_grant: RdmaAccessGrant, peer_role: DisaggRole,\n    remote_qp_num: u32, remote_lid_gid: [u8; 16], remote_page_bytes: u64,\n    remote_total_pages: u32, comm_epoch: u64): Result<VerifiedRemoteSlabGrant, DisaggError>
+    +establish_nvlink_peer_via_ipc(&self, peer_id: u32, peer_role: DisaggRole,\n    peer_dev: DeviceHandle, remote_page_bytes: u64, remote_total_pages: u32,\n    ipc: &mut LocalSecureIpcStream, use_fabric: bool, epoch: u64): Result<Arc<NvlinkPeerMapping>, DisaggError>
+    +{static} coalesce_page_runs(src_pages: &[PagedBlockId], dst_pages: &[PagedBlockId],\n    page_bytes: u64): Result<SmallVec<[CoalescedPageRun; 8]>, DisaggError>  [T1]
+    +transfer_kv_layer_async(&self, req: &KvLayerTransferRequest,\n    stream: &dyn ExecutionStream): Result<(u64, HalEventToken), DisaggError>  [DmaRead]
+    +accept_incoming_layer_lease(&self, req_id: RequestId, seq_id: SeqId, peer_id: u32,\n    layer_start: u16, layer_end: u16, dst_pages: &[PagedBlockId], page_bytes: u64,\n    expected_wr_id: u64, dma_fence: HalEventToken): Result<(), DisaggError>  [DmaWrite]
+    +poll_cq_and_notify_ready(&self, timeout: Duration, current_iter: u64,\n    ready_out: &mut Vec<SeqLayerReady>): Result<WaitOutcome, DisaggError>  [P9-R5 64B]
+    +sweep_timed_out_transfers(&self): Result<Vec<PeerAbortReport>, DisaggError>
+    +handle_peer_abort(&self, peer_id: u32): Result<PeerAbortReport, DisaggError>  [0 os._exit; out-of-lock drop]
+    +shutdown(&self)
+  }
+
+  class PeerAbortReport <<rust, value, Clone + Eq, Peer-Isolated 0 Blast Radius>> #DBEAFE;line:2563EB {
+    +peer_id: u32
+    +qp_flushed_wrs: usize
+    +released_leases: usize
+    +reclaimed_pages: u32
+    +affected_reqs: Vec<RequestId>  [161; alias ReqId]
+    +recovered_at_ns: u64  [042 MonotonicClock]
+  }
+
+  ' Row 2: Layer Transfer Request, RAII In-Flight Lease, Peer Grant & NVLink VMM Mapping (4 Types)
+  class KvLayerTransferRequest <<rust, value, Clone, Zero-Copy Layer Descriptor>> #DBEAFE;line:2563EB {
+    +req_id: RequestId  [161 SSOT; alias ReqId]
+    +seq_id: SeqId  [161]
+    +peer_id: u32
+    +layer_start: u16 | +layer_end: u16
+    +src_pages: SmallVec<[PagedBlockId; 16]>
+    +dst_pages: SmallVec<[PagedBlockId; 16]>
+    +page_bytes: u64
+    +imm_seq_tag: u32
+    +src_stream: StreamKey  [051 24B]
+    +deadline_ns: u64
+    --
+    +validate(&self): Result<(), DisaggError>
+  }
+
+  class InFlightKvTransfer <<rust, raii, Send, Owns 162 PageLeaseGuard, Drop Unpins Out-of-Lock>> #CCFBF1;line:0D9488 {
+    +wr_id: u64 | +req_id: RequestId | +seq_id: SeqId | +peer_id: u32
+    +layer_start: u16 | +layer_end: u16
+    +transport: KvTransportKind  [1B C99]
+    +started_at_ns: u64 | +deadline_ns: u64
+    +total_bytes: u64
+    +raw_page_count: u32 | +coalesced_run_count: u32
+    +dma_fence: HalEventToken  [051 24B C99 POD]
+    -lease_guard: Option<PageLeaseGuard>  [162 RAII dma_pin_cnt]
+    --
+    +{static} new(wr_id: u64, req_id: RequestId, seq_id: SeqId, peer_id: u32,\n    layer_start: u16, layer_end: u16, transport: KvTransportKind,\n    started_at_ns: u64, deadline_ns: u64, total_bytes: u64,\n    raw_page_count: u32, coalesced_run_count: u32,\n    dma_fence: HalEventToken, lease_guard: PageLeaseGuard): Self
+    +is_timed_out(&self, now_ns: u64): bool
+    +release_lease_now(&mut self): u32  [dma_pin_cnt: 1 -> 0 Release]
+    .. impl Drop ..
+    unconditionally releases 162::PageLeaseGuard (0B HBM leak)
+  }
+
+  class VerifiedRemoteSlabGrant <<rust, value, Clone, 1x Cached mTLS + HMAC Grant>> #DBEAFE;line:2563EB {
+    +peer_id: u32
+    +peer_role: DisaggRole
+    +transport: KvTransportKind
+    +rdma_grant: Option<RdmaAccessGrant>  [070 96B NTP-skew immune]
+    +remote_page_bytes: u64
+    +remote_total_pages: u32
+    +peer_device_handle: Option<DeviceHandle>
+    +cached_at_ns: u64 | +comm_epoch: u64
+    --
+    +remote_slab_bytes(&self): Result<u64, DisaggError>
+    +validate_remote_span(&self, remote_off: u64, byte_len: u64): Result<u64, DisaggError>
+  }
+
+  class NvlinkPeerMapping <<rust, raii, Send + Sync, Intra-Node NVLink / MNNVL 0-NIC Fast Path>> #CCFBF1;line:0D9488 {
+    -peer_id: u32
+    -local_device: DeviceHandle | -peer_device: DeviceHandle
+    -ipc_kind: IpcHandleKind  [041 DmaBufFd / PosixFd / WinNt / Fabric]
+    -mapped_va: VmmVaRange  [055]
+    -imported_phys: Option<VmmPhysHandle>  [055]
+    -slab_bytes: u64
+    -fork_epoch: ForkEpochStamp  [042]
+    -device: Arc<dyn HardwareDevice>  [LAST field: valid until unmap]
+    --
+    +{static} establish_from_ipc(peer_id: u32, peer_dev: DeviceHandle,\n    slab_bytes: u64, ipc: &mut LocalSecureIpcStream,\n    use_fabric_handle: bool, device: Arc<dyn HardwareDevice>): Result<Self, DisaggError>
+    +peer_id(&self): u32 | +ipc_kind(&self): IpcHandleKind
+    +slab_bytes(&self): u64 | +local_device(&self): DeviceHandle | +peer_device(&self): DeviceHandle
+    +remote_va_for_offset(&self, offset: u64, len: u64): Result<u64, DisaggError>
+    .. impl Drop ..
+    checks ForkEpochStamp then unmap + release_va + release_physical
+  }
+
+  ' Row 3: 32B Pure C99 POD, Two 1B C99 Tag Enums & Acyclic Error Enum (4 Types)
+  class CoalescedPageRun <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +local_byte_offset: u64  [@0..8; local boot KV slab MR / VMM]
+    +remote_byte_offset: u64  [@8..16; remote verified KV slab grant]
+    +byte_len: u32  [@16..20; contiguous len gt 0, le u32::MAX]
+    +page_count: u32  [@20..24; merged physical pages ge 1]
+    +start_src_page: u32  [@24..28; start local PagedBlockId]
+    +start_dst_page: u32  [@28..32; start remote PagedBlockId]
+    --
+    +const to_rdma_span(self, local_mr_id: u32, imm_data: u32,\n    is_last_in_wr: bool, use_fence: bool): RdmaWorkRequestSpan
+  }
+
+  enum DisaggRole <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Eq + Hash>> #FEF3C7;line:D97706 {
+    Prefill = 0
+    Decode = 1
+    Hybrid = 2
+    --
+    +const can_send_kv(self): bool
+    +const can_recv_kv(self): bool
+    +{static} const from_u8(raw: u8): Option<Self>
+  }
+
+  enum KvTransportKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Eq + Hash>> #FEF3C7;line:D97706 {
+    RdmaGpudirect = 0
+    NvlinkIpcP2p = 1
+    MnnvlFabric = 2
+    HostStagingFallback = 3
+    --
+    +const is_zero_copy_p2p(self): bool
+    +const is_rdma(self): bool
+  }
+
+  enum DisaggError <<rust, error, Debug + Display + Error, impl From for 161 ServeError P9-R6>> #FEE2E2;line:DC2626 {
+    {field} InvalidConfig { reason: &'static str }
+    {field} RoleMismatch { expected: DisaggRole, actual: DisaggRole }
+    {field} PeerNotCached { peer_id: u32 }
+    RdmaUnavailable
+    MissingBootKvMr
+    {field} NvlinkUnavailable { peer_id: u32, reason: &'static str }
+    {field} EmptyTransfer { req_id: RequestId }
+    {field} PageCountMismatch { req_id: RequestId, src_len: usize, dst_len: usize }
+    {field} GrantOutOfBounds { peer_id: u32, offset: u64, len: u64, limit: u64 }
+    {field} TransferTimedOut { peer_id: u32, req_id: RequestId, elapsed_ms: u64 }
+    {field} TransportAborted { peer_id: u32, released_leases: usize }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} Rdma(RdmaError)
+    {field} Hal(HalError)
+    {field} Ipc(IpcError)
+    {field} UmaPaged(UmaPagedError)
+    {field} Serve(Box<ServeError>)
+    --
+    .. Acyclic Error Bridge (P9-R6) ..
+    impl From<DisaggError> for 161::ServeError (0 cycle back to 161)
+    impl From<RdmaError / HalError / IpcError / UmaPagedError / ServeError>
+  }
+}
+
+class "synop-serve::core (161 / 162 — P9-R5 / P9-R6)\n161::{RequestId (alias ReqId), SeqId, ServeError}\n161::ContinuousBatchScheduler::{\n  notify_seq_layer_ready(SeqLayerReady), peer_abort_reschedule(u32)}\n162::{KvBlockTable (alias PagedKvBlockTable), KvCacheManager}\n162::{PageLeaseGuard (RAII dma_pin), PageLeaseKind (DmaRead/DmaWrite)}\n162::SeqLayerReady (Gate 0 64B Pure C99 POD, embeds 24B HalEventToken)" as EXT_161_162 <<external, synop-serve::core 161..162>> #F8FAFC;line:64748B
+class "RDMA Transport & Boot KV Slab (070 / 083)\n070::RdmaTransport::{cache_peer_endpoint, submit_batch,\n  poll_cq_events, abort_peer, shutdown}\n070::{RdmaAccessGrant (96B D7), RdmaMemoryRegion, RdmaPeerLease,\n  RdmaWorkRequestSpan (MAX_BATCH_SPANS=4), RdmaCompletionChannel, RdmaError}\n083::{PagedBlockPool::rdma_mr(), PagedBlockId, UmaPagedError}" as EXT_070_083 <<external, hal 070 + compute 083>> #F8FAFC;line:64748B
+class "PAL IPC, HAL VMM & Device Sync (041 / 042 / 051 / 052 / 055)\n041::{PalAsyncWaitHandle, HandleTransfer, LocalSecureIpcStream,\n  IpcHandleKind (DmaBufFd / PosixFd / WinNt / CuMemFabric), WaitOutcome, IpcError}\n042::{ForkEpochStamp, MonotonicClock}\n051::{HalEventToken (24B C99), StreamKey (24B), HalError}\n052::{HardwareDevice, ExecutionStream} | 055::{VmmCapability, VmmVaRange, VmmPhysHandle}" as EXT_041_055 <<external, pal 041..042 + hal 051..055>> #F8FAFC;line:64748B
+class "Exec Telemetry Leaf (168 — Strictly Acyclic)\n168::LiveTelemetrySidecar::{\n  try_record_kv_layer(KvLayerTelemetryRec, iter),\n  record_peer_abort()}\n168::KvLayerTelemetryRec (32B Pure C99 POD)" as EXT_168_TEL <<external, synop-serve::exec 168>> #F8FAFC;line:64748B
+
+' Grid Alignment (3 / 4 / 4 inside package)
+DisaggConfig -[hidden]right-> DisaggregatedKvTransferPort
+DisaggregatedKvTransferPort -[hidden]right-> PeerAbortReport
+
+KvLayerTransferRequest -[hidden]right-> InFlightKvTransfer
+InFlightKvTransfer -[hidden]right-> VerifiedRemoteSlabGrant
+VerifiedRemoteSlabGrant -[hidden]right-> NvlinkPeerMapping
+
+CoalescedPageRun -[hidden]right-> DisaggRole
+DisaggRole -[hidden]right-> KvTransportKind
+KvTransportKind -[hidden]right-> DisaggError
+
+' Internal Relationships (Top -> Down, Zero Crossings)
+DisaggregatedKvTransferPort *-left- DisaggConfig : "config"
+DisaggregatedKvTransferPort .right.> PeerAbortReport : "handle_peer_abort()\nsweep_timed_out_transfers()"
+DisaggregatedKvTransferPort .down.> KvLayerTransferRequest : "transfer_kv_layer_async()"
+DisaggregatedKvTransferPort *-down- InFlightKvTransfer : "in_flight:\nMutex<HashMap<u64, T>>"
+DisaggregatedKvTransferPort *-down- VerifiedRemoteSlabGrant : "peer_grants"
+DisaggregatedKvTransferPort o-down- NvlinkPeerMapping : "nvlink_peers"
+
+KvLayerTransferRequest .down.> CoalescedPageRun : "coalesce_page_runs()"
+InFlightKvTransfer *-down- KvTransportKind : "transport (1B)"
+VerifiedRemoteSlabGrant *-down- DisaggRole : "peer_role (1B)"
+VerifiedRemoteSlabGrant *-down- KvTransportKind : "transport (1B)"
+DisaggConfig *-down- DisaggRole : "role (1B)"
+NvlinkPeerMapping .down.> DisaggError : "Result<_, DisaggError>"
+DisaggregatedKvTransferPort .down.> DisaggError : "Result<_, DisaggError>"
+
+' Anchor All 4 External Boxes Strictly Below Row 3
+CoalescedPageRun -[hidden]down-> EXT_161_162
+DisaggRole -[hidden]down-> EXT_070_083
+KvTransportKind -[hidden]down-> EXT_041_055
+DisaggError -[hidden]down-> EXT_168_TEL
+EXT_161_162 -[hidden]right-> EXT_070_083
+EXT_070_083 -[hidden]right-> EXT_041_055
+EXT_041_055 -[hidden]right-> EXT_168_TEL
+
+' External Relationships (Strictly Acyclic Downward DAG)
+InFlightKvTransfer *-down- EXT_161_162 : "owns 162::PageLeaseGuard\n+ emits 64B SeqLayerReady"
+CoalescedPageRun .down.> EXT_070_083 : "to_rdma_span() <= 4/WR\n+ 083 1x boot MR"
+NvlinkPeerMapping .down.> EXT_041_055 : "041 HandleTransfer\n+ 055 VmmCapability"
+DisaggregatedKvTransferPort o-down- EXT_168_TEL : "optional 168 sidecar\n(32B KvLayerTelemetryRec)"
+DisaggError .down.> EXT_161_162 : "impl From<DisaggError>\nfor 161::ServeError (P9-R6)"
+
+legend bottom
+  **Class 166 Invariants (crates/synop-serve/src/exec/disagg.rs — EXACT 11 Concrete Types · Component 15 I_DKV · P9-R5 / P9-R6 · INV-5)**
+  • **T1 Coalescing + T2 1x Boot MR**: coalesce_page_runs() merges contiguous physical (src, dst) pages into 32B Pure C99 CoalescedPageRuns (<= 4 spans per 070::RdmaWorkRequestSpan WR)
+    reusing 083::PagedBlockPool::rdma_mr() (0 per-request MR registrations) and 1x per-peer VerifiedRemoteSlabGrant (070 D7 local-expiry bound, NTP-skew immune).
+  • **T3/T4 0.0 ms CQ Admission & P9-R5 Alignment**: poll_cq_and_notify_ready() awaits 041::PalAsyncWaitHandle (0 sleep loops), drops 162::PageLeaseGuard out-of-lock, and emits
+    64B Pure C99 162::SeqLayerReady into 161::ContinuousBatchScheduler::notify_seq_layer_ready(); uses canonical 161::RequestId (ReqId) and 162::KvBlockTable (PagedKvBlockTable).
+  • **T4/T5 Peer-Isolated Abort & P9-R6 Acyclic Error**: handle_peer_abort(peer_id) resets ONLY peer_id QP, extracts & drops ONLY peer_id InFlightKvTransfers out-of-lock
+    (0B HBM leak, 0 ABBA deadlock, 0 os._exit), calls peer_abort_reschedule(peer_id), and bridges DisaggError -> 161::ServeError unidirectionally (0 L6 imports).
+endlegend
+
+@enduml

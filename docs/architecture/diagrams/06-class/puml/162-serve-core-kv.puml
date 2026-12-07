@@ -1,0 +1,240 @@
+@startuml SynOP_Class_162_Serve_Core_Kv
+title SynOP Class 162 — crates/synop-serve/src/core/kv.rs (Gate 0 PageLeaseGuard & 64B SeqLayerReady, KvBlockTable/PagedKvBlockTable, OomRecoveryHook prio=48 P9-R7)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/core/kv.rs (EXACT 10 Concrete Types · Gate 0 2.2 #2 PageLeaseGuard & 64B SeqLayerReady · OomRecoveryHook prio = 48 P9-R7 · Acyclic 161 -> 162)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Per-Sequence Block Table (left), Manager (center, OOM prio=48) & Zero-Sync View Builder (right) (3 types)
+  class KvBlockTable <<rust, container, Per-Sequence Paged KV Table, Alias PagedKvBlockTable P9-R5>> #DBEAFE;line:2563EB {
+    -req_id: RequestId | -seq_id: SeqId  [161]
+    -page_size_tokens: u32 | -logical_token_len: u32
+    -shared_prefix_pages: u32
+    -entries: Vec<KvPageEntry>  [16B C99 POD metadata]
+    -leases: Vec<PagedBlockLease>  [1:1 HBM-resident 083 RAII leases]
+    -active_dma_pins: Arc<AtomicU32>  [synchronized with PageLeaseGuard]
+    --
+    +{static} new(req_id: RequestId, seq_id: SeqId, page_size_tokens: u32): Self
+    +attach_prefix_leases(&mut self, prefix_leases: Vec<PagedBlockLease>,\n    prefix_tokens: u32): ServeResult<()>
+    +append_private_leases(&mut self, new_leases: Vec<PagedBlockLease>)
+    +cow_fork(&self, child_req: RequestId, child_seq: SeqId): ServeResult<Self>
+    +truncate_to_tokens(&mut self, new_token_len: u32)\n    : ServeResult<KvRewindReceipt>  [083 atomic defers dma_pin gt 0]
+    +acquire_lease_guard(&self, kind: PageLeaseKind,\n    page_range: Range<usize>, peer_id: Option<u32>): ServeResult<PageLeaseGuard>
+    +req_id(&self): RequestId | +seq_id(&self): SeqId
+    +logical_token_len(&self): u32 | +num_pages(&self): usize
+    +active_dma_pin_count(&self): u32
+    +entries(&self): &[KvPageEntry] | +leases(&self): &[PagedBlockLease]
+    .. Non-Nominal Alias (P9-R5, 0 Extra Types) ..
+    pub type PagedKvBlockTable = KvBlockTable;
+  }
+
+  class KvCacheManager <<rust, service, Send + Sync, impl 086::OomRecoveryHook prio = 48 P9-R7, 1x Boot RDMA MR>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle  [051]
+    -quant_desc: KvBlockQuantDesc  [48B Rust Lock]
+    -pool: Arc<PagedBlockPool>  [083 unified paged slab; 1x boot MR]
+    -view_builder: KvCacheViewBuilder
+    -tiered_swap_store: Option<Arc<HostTieredStore>>  [087 D2H/H2D swap]
+    -tables: RwLock<HashMap<SeqId, KvBlockTable>>
+    -reserve_pool: RwLock<Vec<PagedBlockLease>>  [trimmed on OOM prio 48]
+    -fork_epoch: ForkEpochStamp
+    --
+    +{static} new(device: DeviceHandle, quant_desc: KvBlockQuantDesc,\n    pool: Arc<PagedBlockPool>, view_builder: KvCacheViewBuilder,\n    tiered_swap_store: Option<Arc<HostTieredStore>>): ServeResult<Arc<Self>>
+    +allocate_sequence(&self, req_id: RequestId, seq_id: SeqId,\n    initial_pages: u32): ServeResult<()>
+    +attach_prefix_blocks(&self, req_id: RequestId, seq_id: SeqId,\n    prefix_leases: Vec<PagedBlockLease>, prefix_tokens: u32): ServeResult<()>
+    +reserve_step_pages(&self, seq_id: SeqId, add_pages: u32): ServeResult<u32>
+    +acquire_page_lease(&self, seq_id: SeqId, kind: PageLeaseKind,\n    page_range: Range<usize>, peer_id: Option<u32>): ServeResult<PageLeaseGuard>
+    +rewind_sequence_pages(&self, seq_id: SeqId,\n    new_token_len: u32): ServeResult<KvRewindReceipt>
+    +swap_out_sequence(&self, seq_id: SeqId, dev: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream): ServeResult<HalEventToken>  [rejects dma_pin gt 0]
+    +free_sequence(&self, seq_id: SeqId): ServeResult<usize>  [out-of-lock drop]
+    +kv_slab_rdma_mr(&self): Option<&#38;Arc<RdmaMemoryRegion>>
+    +free_pages(&self): u32 | +pinned_pages(&self): u32
+    .. impl 086::OomRecoveryHook (P9-R7: prio = 48 in 8..128 Ladder) ..
+    +name(&self): &'static str = "synop_serve.kv_cache_manager"
+    +priority(&self): u8 = 48
+    +try_reclaim(&self, device: DeviceHandle, target_bytes: u64): u64  [out-of-lock]
+  }
+
+  class KvCacheViewBuilder <<rust, builder, Zero Host .item() Sync, Builds 109 + 114 Views>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle
+    -page_size_tokens: u32
+    -max_seqs_capacity: u32 | -max_logical_pages: u32
+    -block_table_dev: Tensor  [I32 device [max_seqs, max_pages]]
+    -seq_lens_dev: Tensor  [I32 device [max_seqs]]
+    -staging_ring: Arc<PinnedStagingRing>  [087 async H2D]
+    --
+    +{static} new(device: DeviceHandle, page_size_tokens: u32,\n    max_seqs_capacity: u32, max_logical_pages: u32,\n    block_table_dev: Tensor, seq_lens_dev: Tensor,\n    staging_ring: Arc<PinnedStagingRing>): ServeResult<Self>
+    +build_paged_mask_view(&self, tables: &[&KvBlockTable],\n    device_ref: &dyn HardwareDevice, stream: &dyn ExecutionStream,\n    bcsr_meta: Option<BlockSparseMaskBcsr>)\n    : ServeResult<(PagedBlockMaskView, HalEventToken)>
+    +build_kv_input_view<'a>(&'a self, quant: &KvBlockQuantDesc,\n    k_or_latent_pool: &'a Tensor, v_pool: Option<&#38;'a Tensor>,\n    k_pe_pool: Option<&#38;'a Tensor>, paged_mask: &'a PagedBlockMaskView,\n    varlen_q: Option<&#38;'a RaggedLayoutMeta>,\n    varlen_kv: Option<&#38;'a RaggedLayoutMeta>,\n    kv_scale_desc: Option<&#38;'a Tensor>): ServeResult<KvCacheInputView<'a>>
+    +staging_ring(&self): &Arc<PinnedStagingRing>
+  }
+
+  ' Row 2: Gate 0 Hero RAII Pin Guard (left), Gate 0 Hero 64B SeqLayerReady (center) & 48B Quant Desc (right) (3 types)
+  class PageLeaseGuard <<rust, HERO Gate 0 2.2 #2, RAII DMA Pin Guard, impl Drop, 0B HBM Leak / 0 UAF>> #FEF3C7;line:D97706 {
+    -req_id: RequestId | -seq_id: SeqId
+    -kind: PageLeaseKind  [1B: DmaRead | DmaWrite | HostSwapDma]
+    -peer_id: Option<u32>
+    -pinned_leases: SmallVec<[PagedBlockLease; 8]>  [083 dma_pin_cnt pinned]
+    -completion_fence: Option<HalEventToken>  [051 24B C99]
+    -seq_pin_counter: Arc<AtomicU32>
+    -released: AtomicBool  [idempotent Release]
+    --
+    ~{static} acquire(req_id: RequestId, seq_id: SeqId, kind: PageLeaseKind,\n    peer_id: Option<u32>, source_leases: &[PagedBlockLease],\n    seq_pin_counter: Arc<AtomicU32>): ServeResult<Self>
+    +req_id(&self): RequestId | +seq_id(&self): SeqId
+    +kind(&self): PageLeaseKind | +peer_id(&self): Option<u32>
+    +pinned_page_count(&self): usize
+    +completion_fence(&self): Option<HalEventToken>
+    +attach_fence(&mut self, fence: HalEventToken)
+    +page_extents(&self): SmallVec<[(PagedBlockId, u64, u64); 8]>  [166 <=4 SG-WR]
+    +release_now(mut self): usize  [idempotent out-of-lock]
+    .. impl Drop (Atomic Ordering::Release) ..
+    Drops every 083::PagedBlockLease (dma_pin_cnt - 1); auto-reclaims
+    pages marked DEFERRED_RECLAIM by speculative rewind (0B leak, 0 UAF).
+  }
+
+  class SeqLayerReady <<rust, HERO Gate 0 2.2 #2, repr(C) Pure C99 POD, EXACT 64B 1xCL, align(8), 0-Pad, Copy + Eq + Hash, P9-R5>> #FEF3C7;line:D97706 {
+    +req_id_raw: u64 [@0..8]
+    +seq_id_raw: u64 [@8..16]
+    +dma_fence: HalEventToken [@16..40; 051 EXACT 24B Pure C99 POD]
+    +ready_timestamp_ns: u64 [@40..48; 042::MonotonicClock]
+    +peer_id: u32 [@48..52; u32::MAX == local prefill]
+    +flags: u32 [@52..56; FLAG_* bitmask]
+    +layer_idx: u16 [@56..58; 0-based KV layer]
+    +total_layers: u16 [@58..60; 1..=256]
+    +transferred_pages: u32 [@60..64]
+    --
+    +{static} LOCAL_PEER_NONE: u32 = u32::MAX
+    +{static} FLAG_REMOTE_RDMA: u32 = 1 shl 0 | FLAG_FINAL_LAYER: u32 = 1 shl 1
+    +{static} FLAG_BATCHED_ALL_LAYERS: u32 = 1 shl 2
+    +{static} new(req_id: RequestId, seq_id: SeqId, layer_idx: u16,\n    total_layers: u16, dma_fence: HalEventToken, peer_id: Option<u32>,\n    transferred_pages: u32, flags: u32): ServeResult<Self>
+    +req_id(&self): ServeResult<RequestId> | +seq_id(&self): ServeResult<SeqId>
+    +const is_final_layer(&self): bool
+    +deliver_to(&self, sched: &ContinuousBatchScheduler)\n    : ServeResult<bool>  [P9-R5: 0.0ms CQ wakeup downward into 161]
+  }
+
+  class KvBlockQuantDesc <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 48B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +block_bytes: u64 [@0..8]
+    +kv_storage_format: StorageFormat [@8..16; 001 8B align(4)]
+    +page_size_tokens: u32 [@16..20; pow2] | +num_kv_heads: u32 [@20..24]
+    +head_dim: u32 [@24..28] | +rope_head_dim: u32 [@28..32; MLA]
+    +num_layers: u32 [@32..36] | +quant_group_size: u32 [@36..40]
+    +scale_offset_in_block: u32 [@40..44]
+    +quant_kind: KvQuantKind [@44; 1B] | +scale_dtype: ScalarDType [@45; 1B]
+    +descale_granularity: u8 [@46] | +flags: u8 [@47]
+    --
+    +{static} GRAN_PER_TENSOR..GROUP: u8 = 0..3
+    +{static} FLAG_HAS_ZERO_POINT..SPLIT_SCALE_TENSOR: u8
+    +validate(&self): ServeResult<()>
+    +const quant_fingerprint(&self): u32  [feeds 163::RadixEdgeKey]
+    +to_paged_block_spec(&self, total_blocks: u32,\n    rdma_mr_compatible: bool, pool_tag: u32): ServeResult<PagedBlockSpec>
+    +const is_mla(&self): bool
+  }
+
+  ' Row 3: Compact 1B Enums & Pure C99 POD Records (4 types)
+  enum PageLeaseKind <<rust, enum, repr(u8) Rust Layout Lock, EXACT 1B, align(1), Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    {field} DmaRead = 0  [Prefill RDMA source pin]
+    {field} DmaWrite = 1  [Decode RDMA dest pin]
+    {field} HostSwapDma = 2  [087 PinnedStagingRing swap]
+  }
+
+  class KvPageEntry <<rust, value, repr(C) Pure C99 POD, EXACT 16B, align(4), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +block_id: PagedBlockId [@0..4; 083 transparent u32]
+    +alloc_gen: u16 [@4..6; 12-bit ABA gen]
+    +filled_tokens: u16 [@6..8; 0..=page_size]
+    +flags: u32 [@8..12]
+    +swap_slot_id: u32 [@12..16; u32::MAX if HBM]
+    --
+    +{static} SWAP_NONE: u32 = u32::MAX
+    +{static} FLAG_SHARED_PREFIX: u32 = 1 shl 0
+    +{static} FLAG_SWAPPED_HOST: u32 = 1 shl 1
+    +{static} FLAG_DEFERRED_REWIND: u32 = 1 shl 2
+  }
+
+  class KvRewindReceipt <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +seq_id_raw: u64 [@0..8]
+    +reclaimed_bytes: u64 [@8..16]
+    +previous_token_len: u32 [@16..20]
+    +committed_token_len: u32 [@20..24]
+    +reclaimed_immediately_pages: u32 [@24..28; dma_pin == 0]
+    +deferred_pinned_pages: u32 [@28..32; dma_pin gt 0 sealed]
+  }
+
+  enum KvQuantKind <<rust, enum, repr(u8) Rust Layout Lock, EXACT 1B, align(1), Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    {field} UnquantizedDense = 0
+    {field} Fp8E4M3Fn = 1
+    {field} Fp8E5M2 = 2
+    {field} Fp8E4M3Fnuz = 3
+    {field} Int4SymmetricGroup = 4
+    {field} Int4AsymmetricGroup = 5
+    {field} MlaCompressedLatent = 6
+  }
+}
+
+class "L1 Paged Pool, OOM Ladder & Host Swap (083 / 086 / 087 — P9-R7)\n083::{PagedBlockPool, PagedBlockLease, PagedBlockId, PagedBlockSpec}\n  (64b atomic ref:24|dma_pin:24|gen:12|flags:4)\n086::OomRecoveryHook (8-tier ladder: 163(8) -> 080(16) -> 101(24)\n  -> 105(32) -> 136(40) -> 162(48) -> 087(64) -> 130(128))\n087::{HostTieredStore, PinnedStagingRing, StorageTierKind}" as EXT_083_086_087 <<external, L1 memory 083 / 086 / 087>> #F8FAFC;line:64748B
+class "Intra-Crate Leaf 161 (synop-serve::core::sched)\n161::ContinuousBatchScheduler::notify_seq_layer_ready (P9-R5)\n161::{RequestId (ReqId), SeqId, ServeError, ServeResult}" as EXT_161_SCHED <<external, synop-serve 161>> #F8FAFC;line:64748B
+class "L0 HAL / RDMA / PAL / DType & L4 Precision\n051::{DeviceHandle, HalEventToken (24B C99 POD)}\n052::{HardwareDevice, ExecutionStream} | 070::RdmaMemoryRegion\n042::{ForkEpochStamp, MonotonicClock}\n001::{StorageFormat (8B), ScalarDType (1B)} | 158::KvCachePrecisionSpec" as EXT_HAL_DTYPE <<external, L0 hal + 001 dtype + 158>> #F8FAFC;line:64748B
+class "L2 Tensor & L3a Attention Zero-Copy Views (075 / 092 / 109 / 114)\n109::PagedBlockMaskView (Arc-backed GPU table; 0 dense mask)\n114::KvCacheInputView<'a> (consumed by FlexAttention / MHA / MLA;\n  0 L5 dependency inside L3a!)\n075::{BlockSparseMaskBcsr, RaggedLayoutMeta} | 092::Tensor" as EXT_L3A_ATTN <<external, L2 tensor + L3a 109 / 114>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 4 Grid Ordering (KvCacheManager Centered -> Zero Top-Arc!)
+KvBlockTable -[hidden]right-> KvCacheManager
+KvCacheManager -[hidden]right-> KvCacheViewBuilder
+
+PageLeaseGuard -[hidden]right-> SeqLayerReady
+SeqLayerReady -[hidden]right-> KvBlockQuantDesc
+
+PageLeaseKind -[hidden]right-> KvPageEntry
+KvPageEntry -[hidden]right-> KvRewindReceipt
+KvRewindReceipt -[hidden]right-> KvQuantKind
+
+' Internal Relationships (Zero Crossing, Direct Left/Right/Down)
+KvCacheManager *-left- KvBlockTable : "tables:\nHashMap<SeqId, _>"
+KvCacheManager *-right- KvCacheViewBuilder : "view_builder"
+KvCacheManager *-down- KvBlockQuantDesc : "quant_desc (48B)"
+KvCacheManager .down.> PageLeaseGuard : "acquire_page_lease()"
+KvBlockTable .down.> PageLeaseGuard : "acquire_lease_guard()"
+KvBlockTable *-down- KvPageEntry : "entries (16B)"
+KvBlockTable .down.> KvRewindReceipt : "truncate_to_tokens()"
+KvCacheViewBuilder .down.> KvBlockQuantDesc : "build_kv_input_view()"
+PageLeaseGuard *-down- PageLeaseKind : "kind (1B)"
+KvBlockQuantDesc *-down- KvQuantKind : "quant_kind (1B)"
+
+' Anchor 4 Externals Directly Under Consumers (Short Straight Downward Edges!)
+PageLeaseKind -[hidden]down-> EXT_083_086_087
+KvPageEntry -[hidden]down-> EXT_161_SCHED
+KvRewindReceipt -[hidden]down-> EXT_HAL_DTYPE
+KvQuantKind -[hidden]down-> EXT_L3A_ATTN
+EXT_083_086_087 -[hidden]right-> EXT_161_SCHED
+EXT_161_SCHED -[hidden]right-> EXT_HAL_DTYPE
+EXT_HAL_DTYPE -[hidden]right-> EXT_L3A_ATTN
+
+' External Relationships (Strictly Acyclic Downward DAG)
+PageLeaseGuard *-down- EXT_083_086_087 : "SmallVec<[083::PagedBlockLease; 8]>\n(dma_pin_cnt RAII)"
+KvCacheManager ..|> EXT_083_086_087 : "impl OomRecoveryHook (prio=48 P9-R7)\n& Arc<083::PagedBlockPool>"
+SeqLayerReady .down.> EXT_161_SCHED : "deliver_to(&sched) [P9-R5]"
+SeqLayerReady *-down- EXT_HAL_DTYPE : "dma_fence: 051::HalEventToken (24B)"
+KvCacheViewBuilder .down.> EXT_L3A_ATTN : "builds 109::PagedBlockMaskView\n& 114::KvCacheInputView<'a>"
+
+legend bottom
+  **Class 162 Invariants (crates/synop-serve/src/core/kv.rs — EXACT 10 Concrete Types · Gate 0 2.2 #2 Canonical · P9-R5 / P9-R7 · Acyclic 161 -> 162)**
+  • **Gate 0 2.2 #2 PageLeaseGuard & 64B SeqLayerReady**: PageLeaseGuard pins 083::PagedBlockPool dma_pin_cnt via RAII Drop (Ordering::Release), exposing page_extents()
+    for 166 <=4 RDMA SG-WR coalescing and sealing pages against swap/preemption/rewind UAF. SeqLayerReady (64B Pure C99 POD, 1xCL, embeds 24B 051::HalEventToken)
+    delivers 0.0ms CQ readiness downward to 161::ContinuousBatchScheduler::notify_seq_layer_ready (P9-R5).
+  • **Unified 8-Tier OOM Ladder (P9-R7, prio = 48)**: KvCacheManager implements 086::OomRecoveryHook at priority = 48 (strictly after 163::PrefixRadixCache at prio = 8),
+    trimming ONLY pre-warmed unpinned reserve leases strictly out-of-lock with zero active-request or dma_pin_cnt violation.
+  • **Zero-Host-Sync Attention Bridge & Speculative Rewind**: KvCacheViewBuilder projects PagedKvBlockTable (P9-R5 alias) into 109::PagedBlockMaskView and
+    114::KvCacheInputView<'a> with zero .item() sync (0 L5 dep in L3a); KvRewindReceipt (32B C99 POD) reports immediate vs DMA-deferred tail reclamation.
+endlegend
+
+@enduml

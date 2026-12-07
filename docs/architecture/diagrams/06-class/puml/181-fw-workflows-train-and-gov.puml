@@ -1,0 +1,253 @@
+@startuml SynOP_Class_181_Fw_Workflows_Train_And_Gov
+title SynOP Class 181 — crates/synop-framework/src/workflows/train_and_gov.rs (128B 2xCL Pure C99 StepMetricsRecord, 0-E0191 WorkflowPlugin, 0-Sync GradientHealthGate & Closed-Loop TrainingWorkflow)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/train_and_gov.rs (EXACT 10 Concrete Types · 128B 2xCL Pure C99 POD StepMetricsRecord · P9-R2/R10/R11 · INV-4 / INV-5)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): EvalWorkflow, Central TrainingWorkflow & Dyn-Compatible WorkflowPlugin
+  class EvalWorkflow <<rust, service, NoGrad Pure Validation, Zero Optimizer Mutation, P9-R2>> #CCFBF1;line:0D9488 {
+    -model: Arc<ModelInstance>  [155 canonical; alias ModelRuntime P9-R2]
+    -orchestrator: Option<Arc<StepOrchestrator>>  [176]
+    -data_loader: DataLoader  [180]
+    -probe_session: Option<Arc<ProbeSession>>  [142 StepPhaseTag::Eval]
+    -max_eval_batches: Option<u64>
+    -exec_ctx: ExecutionContext  [013 32B policy]
+    -emit_step_markers: bool  [default true]
+    --
+    +{static} new(model: Arc<ModelInstance>, orchestrator: Option<Arc<StepOrchestrator>>,\n    data_loader: DataLoader, probe_session: Option<Arc<ProbeSession>>,\n    max_eval_batches: Option<u64>, exec_ctx: ExecutionContext): Self
+    +evaluate(&mut self, global_step: u64, comm_epoch: CommEpoch)\n    : FrameworkResult<StepMetricsRecord>  [sets FLAG_EVAL_PASS]
+    +evaluate_with_weights(&mut self, global_step: u64, comm_epoch: CommEpoch,\n    override_weights: &WeightBank): FrameworkResult<StepMetricsRecord>  [156 alias WeightBufferView]
+  }
+
+  class TrainingWorkflow <<rust, orchestrator, L6-Sole Training Host, INV-5, Unidirectional L6-to-L3b Marker Push>> #CCFBF1;line:0D9488 {
+    -config: TrainingRunConfig
+    -model: Arc<ModelInstance>  [155 canonical; alias ModelRuntime P9-R2]
+    -orchestrator: Arc<StepOrchestrator>  [176 verified StepAction IR]
+    -optimizer: Box<dyn Optimizer>  [177 0-E0191]
+    -loss_scaler: Option<DynamicLossScaler>  [177 L6-only INV-5]
+    -lr_scheduler: LrScheduleController  [179]
+    -data_loader: DataLoader  [180 yields DataBatch P9-R11]
+    -control_plane: Arc<ControlPlane>  [170]
+    -checkpoint_engine: Arc<AsyncCheckpointEngine>  [174 CAS]
+    -probe_session: Option<Arc<ProbeSession>>  [142 unidirectional push]
+    -governance: TrainingGovernancePolicy | -grad_gate: GradientHealthGate
+    -ckpt_trigger: CheckpointScheduleTrigger | -eval_workflow: Option<EvalWorkflow>
+    -plugins: Vec<Box<dyn WorkflowPlugin>>  [sorted by priority()]
+    -extra_co_states: Vec<Arc<dyn ICoPersistableState>>  [170 DIP P9-R9]
+    -current_step: u64 | -current_epoch: u32 | -comm_epoch: CommEpoch
+    -governance_rollbacks: u32 | -stop_requested: Arc<AtomicBool>
+    -fork_epoch: ForkEpochStamp  [042 fork safety]
+    --
+    +{static} new(config, model, orchestrator, optimizer, loss_scaler,\n    lr_scheduler, data_loader, control_plane, checkpoint_engine,\n    governance, grad_gate, ckpt_trigger): FrameworkResult<Self>
+    +register_plugin(&mut self, plugin: Box<dyn WorkflowPlugin>): FrameworkResult<()>
+    +register_co_persistable_state(&mut self, state: Arc<dyn ICoPersistableState>)
+    +attach_probe_session(&mut self, session: Arc<ProbeSession>)
+    +attach_eval_workflow(&mut self, eval: EvalWorkflow)
+    +request_graceful_stop(&self) | +stop_handle(&self): Arc<AtomicBool>
+    +push_step_marker(&self, step: u64, microbatch: u32, phase: StepPhaseTag, flags: u8)
+    +resume_from_checkpoint(&mut self, ver: Option<CheckpointVersionId>): FrameworkResult<u64>
+    +run_single_step(&mut self, step: u64, batch: &DataBatch,\n    device: &dyn HardwareDevice): FrameworkResult<StepMetricsRecord>
+    +run(&mut self, device: &dyn HardwareDevice): FrameworkResult<WorkflowRunReport>
+  }
+
+  interface WorkflowPlugin <<rust, trait, 0 E0191 / 0 E0038, Send + Sync + 'static, 1 Req + 9 Default Hooks>> #FEF3C7;line:D97706 {
+    .. Required Method (0 Assoc Types / 0 Generics) ..
+    +plugin_name(&self): &'static str
+    --
+    .. 9 Default No-Op Lifecycle Hooks ..
+    +priority(&self): i32  [default 0]
+    +on_run_start(&mut self, cfg: &TrainingRunConfig): FrameworkResult<()>
+    +on_epoch_start(&mut self, epoch: u32, step: u64): FrameworkResult<()>
+    +on_step_begin(&mut self, step: u64, lr: f64): FrameworkResult<()>
+    +on_after_backward(&mut self, step: u64,\n    grad_scan: Option<&#38;MtaGradScanOutput>): FrameworkResult<()>
+    +on_step_end(&mut self, metrics: &StepMetricsRecord)\n    : FrameworkResult<Option<RunStopReason>>
+    +on_checkpoint_committed(&mut self, step: u64,\n    version: CheckpointVersionId): FrameworkResult<()>
+    +on_eval_end(&mut self, step: u64, eval_metrics: &StepMetricsRecord): FrameworkResult<()>
+    +on_run_end(&mut self, report: &WorkflowRunReport): FrameworkResult<()>
+  }
+
+  ' Row 2 (3): Governance Policy, 0-Sync Gradient Health Gate & Run Config
+  class TrainingGovernancePolicy <<rust, policy, Clone, Closed-Loop Control Tick Gate>> #DBEAFE;line:2563EB {
+    +enable_closed_loop_control: bool | +control_tick_interval_steps: u64
+    +min_quant_sqnr_db: f32 | +min_effective_rank_ratio: f32
+    +max_grad_conflict_cosine_neg: f32
+    +enable_snn_homeostasis_guard: bool | +enable_deform_oob_clamp_guard: bool
+    +enable_gnn_oversmoothing_guard: bool
+    +rollback_on_verification_probe_fail: bool
+    +max_rollbacks_before_abort: u32 | +max_consecutive_skipped_steps: u32
+    --
+    +{static} conservative_default(): Self
+    +validate(&self): FrameworkResult<()>
+    +should_tick(&self, step: u64): bool
+    +evaluate_step_actions(&self, control_plane: &ControlPlane,\n    metrics: &StepMetricsRecord): FrameworkResult<Vec<ControlAction>>
+  }
+
+  class GradientHealthGate <<rust, gate, Clone, 0-Host-Sync Hot Path, 150::MtaGradScanBundle>> #CCFBF1;line:0D9488 {
+    +max_grad_l2_norm: Option<f64>
+    +max_consecutive_non_finite: u32
+    +zero_host_sync_hot_path: bool  [default true]
+    -consecutive_non_finite_steps: u32
+    -total_skipped_steps: u64 | -total_clipped_steps: u64
+    -last_fault_path: Option<PathId>  [011]
+    -last_global_l2_norm: f64
+    --
+    +{static} new(max_grad_l2_norm: Option<f64>,\n    max_consecutive_non_finite: u32): FrameworkResult<Self>
+    +bind_step_conditional_flag<'a>(&self, scan_bundle: &'a MtaGradScanBundle)\n    : (&'a Tensor, HalEventToken)  [0.0 ms host stall]
+    +record_step_end_scan(&mut self, output: &MtaGradScanOutput): FrameworkResult<bool>
+    +consecutive_non_finite_steps(&self): u32 | +total_skipped_steps(&self): u64
+    +total_clipped_steps(&self): u64 | +last_fault_path(&self): Option<PathId>
+  }
+
+  class TrainingRunConfig <<rust, config, Clone, Validated Supervised Run Spec>> #DBEAFE;line:2563EB {
+    +run_name: Box<str>
+    +max_steps: u64 | +max_epochs: Option<u32>
+    +grad_accum_steps: u32 | +microbatch_size: u32 | +global_batch_size: u32
+    +eval_interval_steps: Option<u64> | +log_interval_steps: u64
+    +enable_mixed_precision_scaler: bool | +enable_qat_schedule: bool
+    +enable_gradual_pruning: bool | +deterministic_mode: bool
+    +exec_ctx: ExecutionContext  [013]
+    +prng_seed: PrngKeyHandle  [074]
+    --
+    +validate(&self): FrameworkResult<()>
+  }
+
+  ' Row 3 (2): HERO 128B 2xCL Pure C99 POD Metrics & Checkpoint Schedule Trigger
+  class StepMetricsRecord <<rust, HERO Pure C99 POD, repr(C), EXACT 128B 2xCL, align(8), 0-Pad, Copy>> #FEF3C7;line:D97706 {
+    +step: u64 [@0..8] | +timestamp_ns: u64 [@8..16; 042 MonotonicClock]
+    +loss: f64 [@16..24; qNaN if skipped] | +learning_rate: f64 [@24..32]
+    +loss_scale: f64 [@32..40; 1.0 if off] | +grad_global_l2_norm: f64 [@40..48]
+    +step_duration_ns: u64 [@48..56] | +comm_overlap_ns: u64 [@56..64]
+    +tokens_processed: u64 [@64..72] | +peak_hbm_bytes: u64 [@72..80]
+    +comm_epoch: u64 [@80..88; raw 065] | +checkpoint_version: u64 [@88..96]
+    +epoch_index: u32 [@96..100] | +microbatches_executed: u32 [@100..104]
+    +non_finite_tensor_count: u32 [@104..108] | +control_actions_applied: u32 [@108..112]
+    +effective_rank_min: f32 [@112..116] | +quant_sqnr_db_min: f32 [@116..120]
+    +flags: u32 [@120..124; FLAG_*] | +_reserved: u32 [@124..128; zeroed]
+    --
+    +{static} FLAG_STEP_SKIPPED: u32 = 1 shl 0 | FLAG_EVAL_PASS: u32 = 1 shl 1
+    +{static} FLAG_CHECKPOINT_TRIGGERED: u32 = 1 shl 2 | FLAG_GOVERNANCE_ROLLBACK: u32 = 1 shl 3
+    +{static} FLAG_PROBE_ACTIVE: u32 = 1 shl 4 | FLAG_OVERLAP_FB_USED: u32 = 1 shl 5
+    +{static} const zeroed(step: u64, epoch_index: u32, comm_epoch: CommEpoch): Self
+    +const was_skipped(&self): bool | +const is_eval_pass(&self): bool
+    +const had_governance_rollback(&self): bool
+  }
+
+  class CheckpointScheduleTrigger <<rust, policy, Clone, Step / Wall / Milestone / Preempt Trigger>> #DBEAFE;line:2563EB {
+    +every_n_steps: Option<u64>
+    +every_wall_interval_ns: Option<u64>
+    +milestone_steps: Box<[u64]>  [sorted & deduped]
+    +save_on_best_eval_loss: bool
+    +save_on_preemption_signal: bool
+    -last_saved_step: u64 | -last_saved_at_ns: InstantNs  [042]
+    -best_eval_loss: f64
+    --
+    +{static} new(every_n_steps, every_wall_interval_ns, milestones,\n    save_on_best_eval_loss, save_on_preemption_signal): FrameworkResult<Self>
+    +evaluate_trigger(&self, step: u64, now_ns: InstantNs,\n    eval_loss: Option<f64>, preempt_pending: bool): (bool, bool)
+    +mark_committed(&mut self, step: u64, now_ns: InstantNs, eval_loss: Option<f64>)
+    +best_eval_loss(&self): Option<f64>
+  }
+
+  ' Row 4 (2): Final Run Report & 1B Stop Reason Enum
+  class WorkflowRunReport <<rust, value, Clone, Immutable End-of-Run Summary>> #DBEAFE;line:2563EB {
+    +run_name: Box<str>
+    +stop_reason: RunStopReason  [1B]
+    +final_step: u64 | +epochs_completed: u32
+    +final_comm_epoch: CommEpoch  [065]
+    +total_tokens_processed: u64 | +total_wall_duration_ns: u64
+    +total_skipped_steps: u64 | +total_governance_rollbacks: u32
+    +last_checkpoint_version: Option<CheckpointVersionId>  [174 P9-R10]
+    +best_eval_loss: Option<f64>
+    +final_metrics: StepMetricsRecord  [128B C99 POD]
+    --
+    +mean_tokens_per_second(&self): f64
+  }
+
+  enum RunStopReason <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
+    ReachedMaxSteps = 0
+    ReachedMaxEpochs = 1
+    DataExhausted = 2
+    UserRequestedStop = 3
+    PluginRequestedStop = 4
+    PreemptedWithCheckpoint = 5
+    GovernanceRollbackBudgetExceeded = 6
+    GradientDivergenceAborted = 7
+    ClusterQuorumLost = 8
+    --
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const is_clean_completion(self): bool
+    +const requires_recovery(self): bool
+  }
+}
+
+class "L4 Model & Weight Views (155 / 156 — P9-R2)\n155::ModelInstance [canonical; alias ModelRuntime]\n156::WeightBank [canonical; alias WeightBufferView]" as EXT_155_156_L4 <<external, synop-model 155..156>> #F8FAFC;line:64748B
+class "L6 Control Plane & Checkpointing (170..174)\n170::{ControlPlane, ICoPersistableState (P9-R9),\n  FrameworkError, FrameworkResult<T>}\n171::ControlAction | 172::PolicyGuardChain [PolicyGuardEngine]\n174::{AsyncCheckpointEngine, CheckpointVersionId (P9-R10)}" as EXT_170_174_CTL <<external, synop-framework::control 170..174>> #F8FAFC;line:64748B
+class "L6 Execution Workflows (176..180 — P9-R11)\n176::StepOrchestrator (StepAction IR)\n177::{Optimizer (0-E0191), DynamicLossScaler (INV-5)}\n179::LrScheduleController\n180::{DataLoader, DataBatch (alias P9-R11)}" as EXT_176_180_WF <<external, synop-framework::workflows 176..180>> #F8FAFC;line:64748B
+class "L0..L3 Foundation, HAL & Inspect (011..150)\n142::{ProbeSession, StepBoundaryMarker, StepPhaseTag}\n150::{MtaGradScanBundle (0-sync), MtaGradScanOutput}\n011::PathId | 013::ExecutionContext | 042::{ForkEpochStamp, MonotonicClock}\n051::HalEventToken | 052::HardwareDevice | 065::CommEpoch | 074::PrngKeyHandle" as EXT_L0_L3_BASE <<external, foundation + hal + inspect>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 2 / 2 Grid Layout
+TrainingWorkflow *-left- EvalWorkflow : "eval_workflow:\nOption"
+TrainingWorkflow o-right- WorkflowPlugin : "plugins:\nVec<Box<dyn>>"
+
+TrainingGovernancePolicy -[hidden]right-> GradientHealthGate
+GradientHealthGate -[hidden]right-> TrainingRunConfig
+
+StepMetricsRecord -[hidden]right-> CheckpointScheduleTrigger
+WorkflowRunReport -[hidden]right-> RunStopReason
+
+' Internal Vertical Relationships (Strictly Top -> Down)
+EvalWorkflow -[hidden]down-> TrainingGovernancePolicy
+TrainingWorkflow *-down- TrainingGovernancePolicy : "governance"
+TrainingWorkflow *-down- GradientHealthGate : "grad_gate"
+TrainingWorkflow *-down- TrainingRunConfig : "config"
+WorkflowPlugin .down.> TrainingRunConfig : "on_run_start()"
+
+EvalWorkflow .down.> StepMetricsRecord : "evaluate()\n[FLAG_EVAL_PASS]"
+TrainingGovernancePolicy .down.> StepMetricsRecord : "evaluate_step_actions()"
+GradientHealthGate -[hidden]down-> StepMetricsRecord
+TrainingWorkflow *-down- CheckpointScheduleTrigger : "ckpt_trigger"
+TrainingRunConfig -[hidden]down-> CheckpointScheduleTrigger
+
+StepMetricsRecord *-down- WorkflowRunReport : "final_metrics (128B)"
+CheckpointScheduleTrigger -[hidden]down-> RunStopReason
+WorkflowRunReport *-right- RunStopReason : "stop_reason (1B)"
+TrainingWorkflow .down.> WorkflowRunReport : "run() -> Report"
+WorkflowPlugin .down.> WorkflowRunReport : "on_run_end()"
+
+' Anchor All 4 External Boxes Strictly Below Row 4
+WorkflowRunReport -[hidden]down-> EXT_170_174_CTL
+RunStopReason -[hidden]down-> EXT_176_180_WF
+EXT_155_156_L4 -[hidden]right-> EXT_170_174_CTL
+EXT_170_174_CTL -[hidden]right-> EXT_176_180_WF
+EXT_176_180_WF -[hidden]right-> EXT_L0_L3_BASE
+
+' External Downward Dependencies (Strictly Acyclic)
+EvalWorkflow .down.> EXT_155_156_L4 : "155::ModelInstance +\n156::WeightBank (P9-R2)"
+TrainingWorkflow o-down- EXT_170_174_CTL : "ControlPlane + AsyncCheckpointEngine\n+ ICoPersistableState"
+TrainingWorkflow *-down- EXT_176_180_WF : "StepOrchestrator + Optimizer\n+ LrScheduleController + DataLoader"
+GradientHealthGate .down.> EXT_L0_L3_BASE : "150::MtaGradScanBundle (0-sync)\n+ 051::HalEventToken"
+TrainingWorkflow .down.> EXT_L0_L3_BASE : "142::ProbeSession unidirectional\nStepBoundaryMarker push (INV-4)"
+
+legend bottom
+  **Class 181 Invariants (crates/synop-framework/src/workflows/train_and_gov.rs — EXACT 10 Concrete Types · 128B 2xCL C99 POD · P9-R2 / P9-R10 / P9-R11)**
+  • **Sole Training Host & Zero-Sync Gradient Gate (INV-4 / INV-5)**: TrainingWorkflow is the canonical L6 supervised training orchestrator composing 170::ControlPlane,
+    174::AsyncCheckpointEngine, 176::StepOrchestrator, 177::{Optimizer, DynamicLossScaler}, 179::LrScheduleController, and 180::{DataLoader, DataBatch (P9-R11)}.
+    GradientHealthGate binds device-resident non_finite_flag_device from 150::MtaGradScanBundle for 0.0 ms host stall, and pushes 142::StepBoundaryMarker unidirectionally.
+  • **Hero 128B Pure C99 POD & 0-E0191 Plugin Contract**: StepMetricsRecord is EXACT 128B (2x cache line), align(8), 0B implicit padding, directly consumable by audit/telemetry sinks.
+    WorkflowPlugin is 100% dyn-compatible (Send + Sync + 'static, 0 E0191 / 0 E0038). EvalWorkflow operates under NoGrad with 155::ModelInstance & 156::WeightBank (P9-R2).
+endlegend
+
+@enduml

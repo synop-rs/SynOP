@@ -1,0 +1,184 @@
+@startuml SynOP_Class_168_Serve_Exec_Telemetry
+title SynOP Class 168 — crates/synop-serve/src/exec/telemetry.rs (Pure exec/ Leaf: 0-Stall 256-Bucket LockFreeHdrHistogram, Vyukov MPSC BoundedTelemetryRing & Optional 142 Bridge)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/exec/telemetry.rs (EXACT 6 Concrete Types · Pure Leaf of exec/ · 0 Import 166/167/169 · 0.0% Mandatory Inspect Overhead · INV-4 / INV-5)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Config, Central Telemetry Sidecar & Immutable SLO Snapshot (3 Types)
+  class TelemetryConfig <<rust, value, Clone, Validated Sidecar Policy, Never CorePartition Inference>> #DBEAFE;line:2563EB {
+    +ring_capacity_pow2: usize  [def 4_096 x 32B = 128 KiB]
+    +sampling_rate_ppm: u32  [def 10_000 = 1.0% Philox]
+    +anomaly_cq_latency_us: f32  [def 500.0 us]
+    +anomaly_coalesce_floor: f32  [def 0.50]
+    +drain_batch_size: usize  [def 256]
+    +drain_interval_ms: u32  [def 10 ms]
+    +cpu_partition: CorePartition  [043 Inspect / Io; NEVER Inference]
+    +sample_prng_key: PhiloxKey  [002 stateless ADR-002]
+    --
+    +{static} DEFAULT_RING_CAPACITY: usize = 4_096
+    +{static} DEFAULT_SAMPLING_RATE_PPM: u32 = 10_000
+    +{static} DEFAULT_ANOMALY_CQ_US: f32 = 500.0
+    +{static} DEFAULT_ANOMALY_COALESCE_FLOOR: f32 = 0.50
+    +{static} default_with_key(sample_prng_key: PhiloxKey): Self
+    +validate(&self): Result<(), ServeError>
+  }
+
+  class LiveTelemetrySidecar <<rust, service, Send + Sync, Component 15 LTEL, 1-Load Inspect Bypass, 0 Hot-Path Locks>> #CCFBF1;line:0D9488 {
+    -config: TelemetryConfig
+    -sampling_rate_ppm: CacheLinePadded<AtomicU32>
+    -ring: Arc<BoundedTelemetryRing>  [128 KiB Vyukov MPSC]
+    -ttft_hist: LockFreeHdrHistogram | -tpot_hist: LockFreeHdrHistogram
+    -queue_wait_hist: LockFreeHdrHistogram | -cq_latency_hist: LockFreeHdrHistogram
+    -kv_used_pages: CacheLinePadded<AtomicU32> | -kv_total_pages: CacheLinePadded<AtomicU32>
+    -prefix_hit_tokens: CacheLinePadded<AtomicU64> | -prefix_total_tokens: CacheLinePadded<AtomicU64>
+    -spec_accepted_tokens: CacheLinePadded<AtomicU64> | -spec_proposed_tokens: CacheLinePadded<AtomicU64>
+    -lora_adapter_swaps_total: CacheLinePadded<AtomicU64> | -lora_active_adapters: CacheLinePadded<AtomicU32>
+    -dkv_peer_aborts_total: CacheLinePadded<AtomicU64> | -dkv_samples_drained: CacheLinePadded<AtomicU64>
+    -dkv_bw_sum_mbps: CacheLinePadded<AtomicU64> | -dkv_coalesce_sum_ppm: CacheLinePadded<AtomicU64>
+    -active_requests: CacheLinePadded<AtomicU32> | -queued_requests: CacheLinePadded<AtomicU32>
+    -inspect_attached: CacheLinePadded<AtomicBool>  [1-cycle Acquire fast bypass]
+    -inspect_stream: RwLock<Option<Arc<ProbeSessionStream>>>  [142 optional sink]
+    -inspect_sink_tag: AtomicU64 | -fork_epoch: ForkEpochStamp
+    --
+    +{static} new(config: TelemetryConfig): Result<Arc<Self>, ServeError>
+    +should_sample_req(&self, req_id_raw: u64): bool  [002 Philox4x32]
+    +try_record_kv_layer(&self, rec: KvLayerTelemetryRec, current_iter: u64): bool
+    +record_ttft_us(&self, us: u64) | +record_tpot_us(&self, us: u64) | +record_queue_wait_us(&self, us: u64)
+    +record_kv_pages(&self, used: u32, total: u32)
+    +record_prefix_lookup(&self, hit: u64, total: u64) | +record_spec_verify(&self, acc: u64, prop: u64)
+    +record_lora_swap(&self, active_adapters: u32) | +record_peer_abort(&self)
+    +record_queue_depth(&self, active: u32, queued: u32)
+    +set_sampling_rate_ppm(&self, ppm: u32): Result<(), ServeError>
+    +attach_inspect_stream(&self, stream: Arc<ProbeSessionStream>, sink_tag: u64)
+    +detach_inspect_stream(&self): Option<Arc<ProbeSessionStream>>
+    +drain_once_on_inspect_partition(&self, scratch: &mut Vec<KvLayerTelemetryRec>): usize
+    +snapshot(&self): ServingSloSnapshot
+    +ring(&self): &Arc<BoundedTelemetryRing> | +config(&self): &TelemetryConfig
+  }
+
+  class ServingSloSnapshot <<rust, value, Clone + PartialEq, Immutable Read-Only SLO + DKV Export>> #DBEAFE;line:2563EB {
+    +captured_at_ns: u64  [042 MonotonicClock]
+    +ttft_p50_us: u64 | +ttft_p95_us: u64 | +ttft_p99_us: u64
+    +tpot_p50_us: u64 | +tpot_p95_us: u64 | +tpot_p99_us: u64
+    +queue_wait_p50_us: u64 | +queue_wait_p99_us: u64
+    +kv_used_pages: u32 | +kv_total_pages: u32 | +kv_utilization_ratio: f32
+    +prefix_hit_tokens: u64 | +prefix_total_tokens: u64 | +prefix_hit_rate: f32
+    +spec_accepted_tokens: u64 | +spec_proposed_tokens: u64 | +spec_acceptance_rate: f32
+    +lora_adapter_swaps_total: u64 | +lora_active_adapters: u32
+    +dkv_mean_bw_gbps: f32 | +dkv_mean_coalesce_ratio: f32
+    +dkv_cq_p99_us: u64 | +dkv_peer_aborts_total: u64
+    +telemetry_dropped_total: u64  [synop_serve_telemetry_drops_total]
+    +active_requests: u32 | +queued_requests: u32
+  }
+
+  ' Row 2: Lock-Free HDR Histogram, Vyukov MPSC Bounded Ring & 32B Pure C99 POD Record (3 Types)
+  class LockFreeHdrHistogram <<rust, struct, Send + Sync, Default, 256 Buckets 2 KiB, 0 Mutex / 0 Heap Alloc>> #CCFBF1;line:0D9488 {
+    -buckets: Box<[AtomicU64; 256]>  [8 linear + 31 octaves x 8 sub-buckets]
+    -total_count: CacheLinePadded<AtomicU64>
+    -sum_us: CacheLinePadded<AtomicU64>
+    -min_us: CacheLinePadded<AtomicU64>
+    -max_us: CacheLinePadded<AtomicU64>
+    --
+    +{static} SUB_BUCKET_BITS: u32 = 3 | SUB_BUCKETS_PER_OCTAVE: usize = 8 | BUCKET_COUNT: usize = 256
+    +{static} new(): Self
+    +{static} const bucket_index(value_us: u64): usize  [63 - leading_zeros; le 6.25% rel err]
+    +{static} const bucket_upper_bound_us(idx: usize): u64  [range 0..2^34 us ~4.77h]
+    +record_us(&self, latency_us: u64)  [AtomicU64::fetch_add Relaxed]
+    +count(&self): u64 | +mean_us(&self): f64 | +min_max_us(&self): (u64, u64)
+    +percentile_us(&self, quantile: f64): u64  [p50 / p95 / p99 lock-free]
+  }
+
+  class BoundedTelemetryRing <<rust, struct, unsafe Send + Sync, Vyukov Lock-Free MPSC + DropNewest Firewall INV-4>> #CCFBF1;line:0D9488 {
+    -capacity: usize | -mask: usize  [pow2 ge 64; def 4_096]
+    -slot_seqs: Box<[AtomicU64]>  [Acquire / Release slot sequence stamps]
+    -slots: Box<[UnsafeCell<MaybeUninit<KvLayerTelemetryRec>>]>
+    -write_tail: CacheLinePadded<AtomicU64>  [producer CAS]
+    -consumer_head: Mutex<u64>  [Inspect consumer only; NEVER touched by producers]
+    -enqueued_records: CacheLinePadded<AtomicU64>
+    -dropped_records: CacheLinePadded<AtomicU64>  [synop_serve_telemetry_drops_total]
+    -last_drop_iter: CacheLinePadded<AtomicU64>
+    --
+    +{static} new(capacity_pow2: usize): Result<Self, ServeError>
+    +try_push(&self, rec: KvLayerTelemetryRec, current_iter: u64): bool  [0.0us stall; DropNewest]
+    +drain_batch(&self, out: &mut Vec<KvLayerTelemetryRec>, max_batch: usize): usize
+    +dropped_total(&self): u64 | +last_drop_iter(&self): u64
+    +enqueued_total(&self): u64 | +capacity(&self): usize
+  }
+
+  class KvLayerTelemetryRec <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy + PartialEq, Obj 39>> #E0E7FF;line:4F46E5 {
+    +req_id_raw: u64  [@0..8; 0 for engine-global]
+    +timestamp_ns: u64  [@8..16; 042 MonotonicClock]
+    +kv_bw_gbps: f32  [@16..20; achieved transfer GB/s]
+    +coalesce_ratio: f32  [@20..24; 1 - runs/raw_pages in 0..=1]
+    +cq_latency_us: f32  [@24..28; CQ eventfd wakeup us]
+    +layer_idx: u16  [@28..30; u16::MAX if global]
+    +record_kind: u8  [@30..31; 0=KvLayer | 1=Slo | 2=PeerAbort | 3=SpecLora]
+    +flags: u8  [@31..32; SAMPLED | ANOMALY_CQ | ANOMALY_COALESCE | NVLINK]
+    --
+    +{static} KIND_KV_LAYER_TRANSFER: u8 = 0 | KIND_SLO_SAMPLE: u8 = 1
+    +{static} KIND_PEER_ABORT: u8 = 2 | KIND_SPEC_OR_LORA: u8 = 3
+    +{static} FLAG_PHILOX_SAMPLED: u8 = 1 | FLAG_ANOMALY_CQ: u8 = 2
+    +{static} FLAG_ANOMALY_COALESCE: u8 = 4 | FLAG_NVLINK_FAST_PATH: u8 = 8
+    +{static} const new_kv_layer(req_id_raw: u64, timestamp_ns: u64,\n    kv_bw_gbps: f32, coalesce_ratio: f32, cq_latency_us: f32,\n    layer_idx: u16, is_nvlink: bool): Self
+    +to_le_bytes(self): [u8; 32]  [endian-safe 0 unsafe transmute]
+  }
+}
+
+class "PAL, CPU Partition & Stateless PRNG (002 / 039 / 042 / 043)\n002::{Philox4x32::sample_u32, PhiloxKey} (ADR-002 deterministic 1% sampling)\n039::CacheLinePadded<T> (64B x86 / 128B Apple anti-false-sharing)\n042::{ForkEpochStamp, MonotonicClock::now_ns()}\n043::CorePartition::{Inspect, Io} (statically forbids CorePartition::Inference)" as EXT_PAL_PRNG <<external, dtype 002 + pal 039..043>> #F8FAFC;line:64748B
+class "Optional Inspect Sink Bridge (142 / 086 — 0.0% Mandatory Overhead)\n142::ProbeSessionStream::{session_id, publish_record} (concrete struct P8-R3)\n142::{ProbeStreamRecord, ProbeStreamRecordHeader (SCHEMA_CUSTOM_CABI_SOA),\n  ProbeTapContext::TIER_ASYNC_OFFLOAD}\n086::BufferRole::StateSlot (bypassed in 1 load when inspect_attached == false)" as EXT_142_INSPECT <<external, synop-inspect 142 + compute 086>> #F8FAFC;line:64748B
+class "Downward Error & Acyclic Exec Callers (161 / 166 / 167 / 169)\nDownward import: 161::ServeError (sole synop-serve dep)\nUpward exec callers (0 import from 168 -> strictly acyclic leaf!):\n166::DisaggregatedKvTransferPort | 167::SpeculativeDecodeCoordinator / MultiLora\n169::ServingEngine / WeightHotSwapCoordinator" as EXT_161_CALLERS <<external, 161 downward + 166..169 upward callers>> #F8FAFC;line:64748B
+
+' Grid Alignment (3 / 3 inside package)
+TelemetryConfig -[hidden]right-> LiveTelemetrySidecar
+LiveTelemetrySidecar -[hidden]right-> ServingSloSnapshot
+
+LockFreeHdrHistogram -[hidden]right-> BoundedTelemetryRing
+BoundedTelemetryRing -[hidden]right-> KvLayerTelemetryRec
+
+' Internal Vertical Relationships (Strictly Top -> Down, Zero Crossings)
+TelemetryConfig -[hidden]down-> LockFreeHdrHistogram
+ServingSloSnapshot -[hidden]down-> KvLayerTelemetryRec
+LiveTelemetrySidecar *-left- TelemetryConfig : "config"
+LiveTelemetrySidecar .right.> ServingSloSnapshot : "snapshot()"
+LiveTelemetrySidecar *-down- LockFreeHdrHistogram : "4x HDR histograms\n(ttft / tpot / queue / cq)"
+LiveTelemetrySidecar *-down- BoundedTelemetryRing : "ring: Arc<128 KiB MPSC>"
+LiveTelemetrySidecar .down.> KvLayerTelemetryRec : "try_record_kv_layer()\ndrain_once_on_inspect_partition()"
+BoundedTelemetryRing o-right- KvLayerTelemetryRec : "4_096 x 32B slots"
+
+' Anchor All 3 External Boxes Strictly Below Row 2
+LockFreeHdrHistogram -[hidden]down-> EXT_PAL_PRNG
+BoundedTelemetryRing -[hidden]down-> EXT_161_CALLERS
+KvLayerTelemetryRec -[hidden]down-> EXT_142_INSPECT
+EXT_PAL_PRNG -[hidden]right-> EXT_161_CALLERS
+EXT_161_CALLERS -[hidden]right-> EXT_142_INSPECT
+
+' External Relationships (Strictly Acyclic Downward DAG, Zero Crossings)
+TelemetryConfig .down.> EXT_PAL_PRNG : "002 PhiloxKey +\n043 CorePartition"
+LockFreeHdrHistogram *-down- EXT_PAL_PRNG : "039 CacheLinePadded"
+BoundedTelemetryRing .down.> EXT_161_CALLERS : "Result<_, 161::ServeError>\n(pure leaf: 0 import 166/167/169)"
+LiveTelemetrySidecar o-down- EXT_142_INSPECT : "optional Arc<142::ProbeSessionStream>\n(1-load Acquire bypass)"
+
+legend bottom
+  **Class 168 Invariants (crates/synop-serve/src/exec/telemetry.rs — EXACT 6 Concrete Types · Pure Leaf of exec/ · Obj 39 · INV-4 / INV-5)**
+  • **Strictly Acyclic exec/ Leaf**: Imports ZERO types from 166, 167, or 169 (168 <- {166, 167} <- 169) and ZERO L6 synop-framework types (INV-5).
+  • **Zero-Stall Hot Path & DropNewest Firewall (INV-4)**: LockFreeHdrHistogram records 256 log-linear buckets in O(1) Relaxed atomics (0 mutex, 0 alloc, <= 6.25% error up to 4.77h);
+    BoundedTelemetryRing (4,096 x 32B Pure C99 KvLayerTelemetryRec = 128 KiB Vyukov MPSC) drops newest immediately on burst overflow (synop_serve_telemetry_drops_total, 0 producer wait loops).
+  • **0.0% Mandatory Inspect Overhead**: inspect_attached (CacheLinePadded<AtomicBool>) short-circuits 142::ProbeSessionStream bridging in 1 load when detached;
+    when attached, drain_once_on_inspect_partition() executes exclusively on 043::CorePartition::Inspect (never Inference) using endian-safe to_le_bytes() (0 unsafe transmute).
+endlegend
+
+@enduml

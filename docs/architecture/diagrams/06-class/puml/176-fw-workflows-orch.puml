@@ -1,0 +1,252 @@
+@startuml SynOP_Class_176_Fw_Workflows_Orch
+title SynOP Class 176 — crates/synop-framework/src/workflows/orch.rs (DORCH StepOrchestrator, DualPipeV 2-Stream OverlapFB, 127::SplitVjpBundle, 091::FsdpFixedArena & 142::StepBoundaryPublisher)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/orch.rs (EXACT 9 Concrete Types · DORCH Static Schedule IR · 96B Rust Layout Lock · Downward workflows -> control 170/174 · INV-4 / INV-5)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Summary POD, Top-Level StepOrchestrator & Statically Verified ScheduleSlotPlan
+  class StepExecutionSummary <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 96B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +step: u64 [@0..8] | +comm_epoch: u64 [@8..16]
+    +step_duration_ns: u64 [@16..24; 042::MonotonicClock]
+    +exposed_comm_ns: u64 [@24..32; 091::LaneOverlapMetrics]
+    +peak_activation_bytes: u64 [@32..40; SplitVjp high-water]
+    +step_done_token: HalEventToken [@40..64; 051 24B fence]
+    +microbatches_executed: u32 [@64..68] | +ops_executed: u32 [@68..72]
+    +overlap_fb_ops: u32 [@72..76] | +bubble_w_ops: u32 [@76..80]
+    +elided_sync_waits: u32 [@80..84] | +cross_lane_waits: u32 [@84..88]
+    +overlap_ratio_permille: u16 [@88..90; 0..=1000]
+    +schedule_kind: PipelineScheduleKind [@90; 1B repr(u8)]
+    +flags: u8 [@91; SKIPPED|CKPT|UNEVEN|SPLIT_STREAMS]
+    -_pad: [u8; 4] [@92..96; explicit zeroed]
+    --
+    +{static} FLAG_SKIPPED_NON_FINITE: u8 = 1 | FLAG_CHECKPOINT_TRIGGERED: u8 = 2
+    +{static} FLAG_UNEVEN_JOIN_ACTIVE: u8 = 4 | FLAG_SPLIT_STREAMS_USED: u8 = 8
+    +const has_flag(self, bit: u8): bool
+    +const overlap_efficiency(self): f32
+  }
+
+  class StepOrchestrator <<rust, service, Send + Sync, DistributedStepOrchestrator (DORCH)>> #CCFBF1;line:0D9488 {
+    -mesh: Arc<DeviceMeshTopology>  [088 immutable cluster mesh]
+    -schedule: RwLock<Arc<ScheduleSlotPlan>>
+    -overlap_engine: Option<Arc<DualPipeOverlapEngine>>
+    -grad_accum: Arc<GradAccumCoordinator>
+    -comm_barrier: Arc<CommOverlapBarrier>
+    -boundary_pub: Arc<StepBoundaryPublisher>
+    -ckpt_engine: Option<Arc<AsyncCheckpointEngine>>  [downward 174]
+    -current_step: AtomicU64 | -active_comm_epoch: AtomicU64
+    -fork_epoch: ForkEpochStamp  [042 post-fork guard]
+    --
+    +{static} new(mesh, schedule, overlap_engine, grad_accum,\n    comm_barrier, boundary_pub, ckpt_engine): FrameworkResult<Self>
+    +install_verified_schedule(&self, plan: Arc<ScheduleSlotPlan>): FrameworkResult<()>
+    +schedule_snapshot(&self): Arc<ScheduleSlotPlan> | +current_step(&self): u64
+    +advance_comm_epoch(&self, new_epoch: CommEpoch)
+    +comm_barrier(&self): &Arc<CommOverlapBarrier>
+    +boundary_publisher(&self): &Arc<StepBoundaryPublisher>
+    +checkpoint_engine(&self): Option<&#38;Arc<AsyncCheckpointEngine>>
+    +execute_step(&self, comm_epoch: CommEpoch, has_local_batch: bool,\n    exec_ctx: &ExecutionContext,\n    on_checkpoint_boundary: Option<&#38;dyn Fn(u64) -> FrameworkResult<()>>)\n    : FrameworkResult<StepExecutionSummary>
+  }
+
+  class ScheduleSlotPlan <<rust, value, Clone, Statically Verified DAG / P2P / Budget Plan, 0 Live Probes>> #DBEAFE;line:2563EB {
+    +kind: PipelineScheduleKind  [1B repr(u8)]
+    +num_stages: u16 | +virtual_stages_per_rank: u16
+    +num_microbatches: u32 | +local_pp_rank: u16
+    +max_outstanding_sends: u16 | +max_active_stages: u16
+    +ops: Box<[MicrobatchScheduleOp]>  [unified Copy StepAction IR]
+    +dag_edges: Box<[(u32, u32)]>  [Kahn-verified acyclic]
+    +disjoint_p2p_rounds: Box<[(u32, u32, u8)]>
+    +schedule_digest: u64  [-> 091::verify_cross_rank_order]
+    -statically_verified: bool
+    --
+    +{static} compile_and_verify(kind, mesh, num_stages, virtual_stages,\n    num_microbatches, max_sends, max_active): FrameworkResult<Self>
+    +verify_kahn_acyclic(&self): FrameworkResult<()>
+    +verify_p2p_matching_and_parity(&self): FrameworkResult<()>
+    +verify_split_vjp_dominance(&self): FrameworkResult<()>
+    +verify_resource_budgets(&self): FrameworkResult<()>
+    +is_statically_verified(&self): bool | +schedule_digest(&self): u64
+    +ops(&self): &[MicrobatchScheduleOp]
+  }
+
+  ' Row 2: Pipeline Schedule Enum (1B) & Unified Copy StepAction IR Enum
+  enum PipelineScheduleKind <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Eq + Hash + Default>> #E0E7FF;line:4F46E5 {
+    SingleStage = 0
+    GPipe = 1
+    OneFOneB = 2
+    Interleaved1F1B = 3
+    ZeroBubbleH1 = 4
+    ZeroBubbleV = 5
+    DualPipeV = 6
+    --
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const requires_split_vjp(self): bool  [ZBH1 | ZBV | DualPipeV]
+    +const supports_overlap_fb(self): bool  [ZBV | DualPipeV]
+    +const is_bidirectional(self): bool  [ZBV | DualPipeV]
+  }
+
+  enum MicrobatchScheduleOp <<rust, enum, Copy + Eq + Hash, Unified StepAction IR, 0 Heap Alloc>> #DBEAFE;line:2563EB {
+    {field} Forward { stage: u16, microbatch: u32, is_last_stage: bool }
+    {field} BackwardInput { stage: u16, microbatch: u32 }
+    {field} BackwardWeight { stage: u16, microbatch: u32 }
+    {field} OverlapFB { fwd_stage: u16, fwd_microbatch: u32, bwd_stage: u16, bwd_microbatch: u32 }
+    {field} SendActivation { stage: u16, microbatch: u32, peer_rank: u32, is_grad: bool }
+    {field} RecvActivation { stage: u16, microbatch: u32, peer_rank: u32, is_grad: bool }
+    {field} UnshardSubmodule { unit_id: u32, layer_tag: u32 }
+    {field} ReshardSubmodule { unit_id: u32, slot_id: FsdpArenaSlotId }
+    {field} ReduceGrad { unit_id: u32, async_compress: bool }
+    {field} WaitReduceGrad { unit_id: u32 }
+    {field} CheckpointBoundary { step_tag: u32 }
+    --
+    +const to_step_phase_tag(&self): StepPhaseTag
+    +const primary_microbatch(&self): u32
+    +const is_p2p(&self): bool | +const uses_split_vjp(&self): bool
+  }
+
+  ' Row 3: 4 Execution Subsystems (Unidirectional Publisher, DualPipeV, GradAccum, CommOverlapBarrier)
+  class StepBoundaryPublisher <<rust, service, Send + Sync, Unidirectional L6-to-L3b Push, INV-4 / INV-5>> #CCFBF1;line:0D9488 {
+    -registry: Option<Arc<ActiveSessionRegistry>>  [142 Seqlock sink]
+    -local_pipeline_stage: u32  [NO_PIPELINE_STAGE if non-PP]
+    -published_count: AtomicU64
+    -last_step_published: AtomicU64
+    --
+    +{static} new(registry: Option<Arc<ActiveSessionRegistry>>,\n    local_pipeline_stage: u32): Self
+    +{static} noop(): Self
+    +publish(&self, step: u64, mb: u32, epoch: CommEpoch,\n    phase: StepPhaseTag, flags: u8)
+    +publish_step_start(&self, step: u64, epoch: CommEpoch)
+    +publish_schedule_op(&self, step: u64, epoch: CommEpoch,\n    op: &MicrobatchScheduleOp, is_last_mb: bool)
+    +publish_step_end(&self, step: u64, epoch: CommEpoch, anomaly: bool)
+    +published_count(&self): u64
+  }
+
+  class DualPipeOverlapEngine <<rust, service, Send + Sync, 2-Stream Concurrent OverlapFB, 127 SplitVjp>> #CCFBF1;line:0D9488 {
+    -device: Arc<dyn HardwareDevice>
+    -dispatcher: Arc<MultiStreamDispatcher>  [091 s=0 Compute || s=1 Bwd]
+    -bundles_by_stage: Box<[Arc<SplitVjpBundle>]>  [127 F / I:dX / W:dW]
+    -active_leases: Mutex<HashMap<(u16, u32), SplitVjpSlabLease>>
+    -early_free_queue: Mutex<VecDeque<(u32, HalEventToken)>>
+    -split_streams_enabled: bool
+    -peak_pinned_bytes: AtomicU64 | -current_pinned_bytes: AtomicU64
+    -overlap_fb_executed: AtomicU64 | -bubble_w_executed: AtomicU64
+    --
+    +{static} new(device, dispatcher, bundles, split_streams): FrameworkResult<Self>
+    +execute_forward(&self, stage, mb, slab, syms, ctx): FrameworkResult<HalEventToken>
+    +execute_bwd_input(&self, stage, mb, grads, ctx): FrameworkResult<HalEventToken>
+    +execute_overlap_fb(&self, fwd_s, fwd_mb, slab, syms,\n    bwd_s, bwd_mb, grads, ctx): FrameworkResult<(HalEventToken, HalEventToken)>
+    +execute_bwd_weight_bubble(&self, stage, mb, ctx): FrameworkResult<(HalEventToken, u64)>
+    +schedule_early_free_on_isend(&self, mb: u32, token: HalEventToken)
+    +drain_early_frees(&self): FrameworkResult<usize>
+    +abort_and_drain_leases(&self): usize | +peak_pinned_bytes(&self): u64
+  }
+
+  class GradAccumCoordinator <<rust, service, Send + Sync, Async PowerSGD / RAII UnevenStepBarrier>> #CCFBF1;line:0D9488 {
+    -accum_steps: u32 | -completed_microbatches: AtomicU32
+    -compression_mode: u8  [NONE=0 | FP16=1 | BF16=2 | POWERSGD=3]
+    -powersgd_rank: u16 | -powersgd_eps: f32  [gt 0.0; 0/0 NaN guard]
+    -error_feedback_bufs: RwLock<HashMap<GradPathId, BufferHandle>>
+    -collective_ssa: Arc<CollectiveSsaRuntime>  [090 AffineExactlyOnce]
+    -dp_subgroup: MeshSubgroupKey  [088 12B DP subgroup]
+    -uneven_hooks_active: AtomicBool | -local_rank_exhausted: AtomicBool
+    -non_finite_flag_ro: Option<BufferHandle>  [RO GPU scalar; 0 sync]
+    --
+    +{static} new(accum_steps, comp_mode, rank, eps, ssa,\n    dp_subgroup, non_finite_ro): FrameworkResult<Self>
+    +begin_step(&self, expected_mbs: u32): FrameworkResult<()>
+    +should_sync_on_microbatch(&self, mb_idx: u32): bool
+    +mark_microbatch_complete(&self): u32
+    +with_uneven_step_barrier<F, R>(&self, has_batch: bool, f: F): FrameworkResult<R>
+    +enqueue_grad_reduce_async(&self, grad_id, buf, stream, ctx)\n    : FrameworkResult<AsyncCommTokenId>
+    +wait_grad_reduce_on_stream(&self, tok, stream): FrameworkResult<HalEventToken>
+    +non_finite_flag_ro(&self): Option<&#38;BufferHandle>
+  }
+
+  class CommOverlapBarrier <<rust, service, Send + Sync, 091 MultiStreamDispatcher + FsdpFixedArena>> #CCFBF1;line:0D9488 {
+    -dispatcher: Arc<MultiStreamDispatcher>  [091 7-lane CA-08 + elision]
+    -fsdp_arena: Option<Arc<FsdpFixedArena>>  [091 Cap-K=2 fixed slab]
+    -comm_driver: Arc<dyn CollectiveDriver>  [065 1x all_reduce(MIN)]
+    -active_slot_bindings: Mutex<HashMap<u32, ArenaSlotBinding>>
+    -elided_waits_step: AtomicU64 | -cross_lane_waits_step: AtomicU64
+    -agreed_exec_mode: AtomicU32
+    --
+    +{static} new(dispatcher: Arc<MultiStreamDispatcher>,\n    comm_driver: Arc<dyn CollectiveDriver>): FrameworkResult<Self>
+    +consensus_exec_mode_min(&self, local_mode: u32, epoch: CommEpoch,\n    digest: u64, stream, ctx): FrameworkResult<u32>
+    +acquire_unshard_slot(&self, unit_id: u32, layer_tag: u32)\n    : FrameworkResult<ArenaSlotBinding>
+    +mark_unshard_ready(&self, unit_id: u32, ag_done: HalEventToken)\n    : FrameworkResult<LaneDependencyEdge>
+    +release_reshard_slot(&self, unit_id: u32, done: HalEventToken): FrameworkResult<()>
+    +fence_cross_lane(&self, prod: StreamRole, cons: StreamRole,\n    flags: EventFlags): FrameworkResult<LaneDependencyEdge>
+    +insert_step_tail_barrier(&self, leaves: &[(StreamRole, HalEventToken)])\n    : FrameworkResult<SmallVec<[LaneDependencyEdge; 7]>>
+    +step_wait_counts(&self): (u64, u64) | +lane_metrics_snapshot(&self): LaneOverlapMetrics
+  }
+}
+
+' 4 External Dependency Boxes Strictly Below Row 3
+class "L3b Inspect Sink & L6 Control Leaf (142 / 170 / 174)\n142::ActiveSessionRegistry (0-unsafe Seqlock sink)\n142::{StepBoundaryMarker, StepPhaseTag}\n170::{FrameworkError, FrameworkResult}\n174::AsyncCheckpointEngine (downward workflows -> control)" as EXT_142_174 <<external, synop-inspect 142 + control 170/174>> #F8FAFC;line:64748B
+
+class "L3a SplitVJP & L0 HAL / PAL (127 / 051 / 052 / 042 / 013)\n127::{SplitVjpBundle (3-IrModuleId F/I/W), SplitVjpSlabLease}\n051::{HalEventToken (24B zero-pad), EventFlags}\n052::{HardwareDevice, ExecutionStream, DeviceBuffer}\n042::{MonotonicClock, ForkEpochStamp} | 013::ExecutionContext | 081::BufferHandle" as EXT_127_HAL <<external, synop-nn 127 + hal 042..052>> #F8FAFC;line:64748B
+
+class "L1 Collective SSA, Mesh & Paths (065 / 088 / 090 / 107)\n090::{CollectiveSsaRuntime (AffineExactlyOnce), AsyncCommTokenId}\n088::{DeviceMeshTopology, MeshSubgroupKey (12B)}\n065::{CollectiveDriver, CommEpoch}\n107::GradPathId (canonical gradient key)" as EXT_090_MESH <<external, synop-compute 088..090 + hal 065 + nn 107>> #F8FAFC;line:64748B
+
+class "L1 Stream Arena & Multi-Lane Dispatcher (091)\n091::MultiStreamDispatcher (7-lane CA-08, same-stream elision,\n  verify_cross_rank_order)\n091::FsdpFixedArena (Cap-K=2 zero-resize slab)\n091::{ArenaSlotBinding (64B Copy), FsdpArenaSlotId,\n  StreamRole, LaneDependencyEdge, LaneOverlapMetrics}" as EXT_091_ARENA <<external, synop-compute 091>> #F8FAFC;line:64748B
+
+' Clean 2 / 3 / 4 Rectangular Grid Layout (Row 1: Orchestrator + Summary, Row 2: Plan + 2 Enums, Row 3: 4 Engines -> 0 Loop-Overs!)
+StepOrchestrator .right.> StepExecutionSummary : "execute_step()\nemits 96B summary"
+
+ScheduleSlotPlan *-right- MicrobatchScheduleOp : "ops:\nBox<[Op]>"
+MicrobatchScheduleOp -[hidden]right- PipelineScheduleKind
+ScheduleSlotPlan *-right- PipelineScheduleKind : "kind (1B)"
+
+StepBoundaryPublisher -[hidden]right- DualPipeOverlapEngine
+DualPipeOverlapEngine -[hidden]right- GradAccumCoordinator
+GradAccumCoordinator -[hidden]right- CommOverlapBarrier
+
+' Internal Relationships (Strictly Top -> Down, Rectangular 2/3/4 Grid)
+StepOrchestrator o-down- ScheduleSlotPlan : "schedule:\nRwLock<Arc>"
+StepExecutionSummary *-down- PipelineScheduleKind : "schedule_kind\n(1B @90)"
+
+StepOrchestrator *-down- StepBoundaryPublisher : "boundary_pub"
+StepOrchestrator o-down- DualPipeOverlapEngine : "overlap_engine"
+StepOrchestrator *-down- GradAccumCoordinator : "grad_accum"
+StepOrchestrator *-down- CommOverlapBarrier : "comm_barrier"
+
+ScheduleSlotPlan -[hidden]down-> StepBoundaryPublisher
+MicrobatchScheduleOp -[hidden]down-> DualPipeOverlapEngine
+PipelineScheduleKind -[hidden]down-> CommOverlapBarrier
+StepBoundaryPublisher .up.> MicrobatchScheduleOp : "publish_schedule_op()"
+
+' Anchor All 4 External Boxes Strictly Below Row 3
+StepBoundaryPublisher -[hidden]down-> EXT_142_174
+DualPipeOverlapEngine -[hidden]down-> EXT_127_HAL
+GradAccumCoordinator -[hidden]down-> EXT_090_MESH
+CommOverlapBarrier -[hidden]down-> EXT_091_ARENA
+EXT_142_174 -[hidden]right-> EXT_127_HAL
+EXT_127_HAL -[hidden]right-> EXT_090_MESH
+EXT_090_MESH -[hidden]right-> EXT_091_ARENA
+
+' External Relationships (Strictly Acyclic Downward DAG)
+StepBoundaryPublisher .down.> EXT_142_174 : "unidirectional L6->L3b push\n142::StepBoundaryMarker"
+StepOrchestrator o-down- EXT_142_174 : "ckpt_engine: Option<Arc<174>>\n(downward workflows -> control)"
+DualPipeOverlapEngine *-down- EXT_127_HAL : "bundles_by_stage & active_leases\n(127::SplitVjpBundle + SlabLease)"
+GradAccumCoordinator *-down- EXT_090_MESH : "collective_ssa (090) +\ndp_subgroup (088) + 107::GradPathId"
+CommOverlapBarrier *-down- EXT_091_ARENA : "dispatcher + fsdp_arena\n(091 Cap-K=2 + 7-lane CA-08)"
+
+legend bottom
+  **Class 176 Invariants (crates/synop-framework/src/workflows/orch.rs — EXACT 9 Concrete Types · DORCH · INV-4 / INV-5 / GATE-01)**
+  • **Static Schedule Verification & 2-Stream DualPipeV OverlapFB**: ScheduleSlotPlan verifies Kahn DAG acyclicity, 1:1 Send/Recv rank parity, resource budgets, and F->I->W SplitVJP
+    dominance strictly statically (0 live-exec probes). DualPipeOverlapEngine dispatches Forward(s=0) || BwdInput(s=1) concurrently over 127::SplitVjpBundle & SplitVjpSlabLease.
+  • **Zero-Resize FSDP Arena & RAII UnevenStepBarrier**: CommOverlapBarrier binds 091::FsdpFixedArena (Cap-K=2) + 091::MultiStreamDispatcher with 1x all_reduce(MIN) mode consensus;
+    GradAccumCoordinator provides closure-scoped RAII with_uneven_step_barrier (panic-safe hook cleanup) and async PowerSGD/FP16/BF16 with powersgd_eps > 0 NaN guard.
+  • **Unidirectional L6->L3b Push & 96B Layout Lock**: StepBoundaryPublisher pushes 142::StepBoundaryMarker into 142::ActiveSessionRegistry strictly unidirectionally (0 L3b->L6 reads).
+    StepExecutionSummary is a 96B #[repr(C)] Rust Layout Lock (NOT extern "C" FFI; embeds 1B repr(u8) PipelineScheduleKind + 24B HalEventToken, 0B implicit pad).
+endlegend
+
+@enduml

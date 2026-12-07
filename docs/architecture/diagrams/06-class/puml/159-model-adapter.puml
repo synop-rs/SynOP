@@ -1,0 +1,186 @@
+@startuml SynOP_Class_159_Model_Adapter
+title SynOP Class 159 — crates/synop-model/src/adapter.rs (Gate 0 DIP AdapterBank, Lock-Free Multi-LoRA/DoRA/QLoRA, 2:4 ParamTransform & P9-R3 AdapterId)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-model/src/adapter.rs (EXACT 8 Concrete Types · Gate 0 DIP 106::ParamOverlayResolver · INV-5 Zero Base Duplication · P9-R3 AdapterId::as_overlay_tag)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Lock-Free AdapterBank (impl 106::ParamOverlayResolver) & Immutable RCU Snapshot
+  class AdapterBank <<rust, service, impl 106::ParamOverlayResolver (0 E0191), Lock-Free ArcSwap Hot-Swap, 0 Base Weight Copy (INV-5)>> #CCFBF1;line:0D9488 {
+    -registry: Arc<NetRegistry>  [155 frozen topology SSOT]
+    -base_weights: Arc<WeightBank>  [156 frozen base; 0 duplication INV-5]
+    -precision: Option<Arc<PrecisionMapManager>>  [158 validates adapter_dtype]
+    -overlay: ArcSwap<AdapterOverlayBinding>  [wait-free Acquire hot read]
+    -write_lock: Mutex<()>  [control-plane serialize ONLY; 0 hot-path lock]
+    -max_resident_adapters: usize  [def 256]
+    --
+    +{static} DEFAULT_MAX_RESIDENT_ADAPTERS: usize = 256
+    +{static} new(registry: Arc<NetRegistry>, base_weights: Arc<WeightBank>,\n    precision: Option<Arc<PrecisionMapManager>>, max_resident: usize): ModelResult<Self>
+    +register_adapter(&self, slot: AdapterSlot): ModelResult<u64>
+    +swap_active_adapter(&self, id: Option<AdapterId>): ModelResult<u64>  [0B base copy]
+    +unload_adapter(&self, id: AdapterId): ModelResult<u64>
+    +attach_transform(&self, path_id: ParamPathId, tf: ParamTransform): ModelResult<u64>
+    +clear_transforms(&self, path_id: ParamPathId): ModelResult<u64>
+    +load_snapshot(&self): Arc<AdapterOverlayBinding>  [for L5 167 SGMV]
+    +base_weights(&self): &Arc<WeightBank>
+    .. impl 106::ParamOverlayResolver (Gate 0 DIP #1, 0 E0191) ..
+    +resolve_param(&self, id: ParamPathId, base: &Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +has_overlay(&self, id: ParamPathId): bool | +overlay_epoch(&self): u64
+    +active_adapter_tag(&self): Option<u64>  [AdapterId::as_overlay_tag() P9-R3]
+  }
+
+  class AdapterOverlayBinding <<rust, value, Clone, Immutable RCU Overlay Snapshot Published via ArcSwap, 0 Locks on Hot Path>> #DBEAFE;line:2563EB {
+    +epoch: u64
+    +active_adapter: Option<AdapterId>  [4B NPO; None == base (0 tag)]
+    -adapters: BTreeMap<AdapterId, Arc<AdapterSlot>>  [multi-tenant resident pool]
+    -param_transforms: HashMap<ParamPathId, SmallVec<[ParamTransform; 2]>>
+    -binding_fingerprint: u64
+    --
+    +active_slot(&self): Option<&#38;Arc<AdapterSlot>>
+    +adapter(&self, id: AdapterId): Option<&#38;Arc<AdapterSlot>>
+    +adapter_count(&self): usize
+    +transforms_for(&self, path_id: ParamPathId): &[ParamTransform]
+    +has_any_overlay(&self, path_id: ParamPathId): bool
+    +collect_sgmv_layer_slices(&self, path_id: ParamPathId, adapter_ids: &[AdapterId],\n    out: &mut Vec<(AdapterId, u16, f32, u64, u64)>): ModelResult<()>  [L5 167 zero-pad SGMV]
+    +const binding_fingerprint(&self): u64
+  }
+
+  ' Row 2: Orthogonal ParamTransform Enum, AdapterSlot Package & Per-Layer AdapterLayerWeights
+  enum ParamTransform <<rust, enum, Clone, Orthogonal Weight Transform over Frozen Base, 0 class-mixin Patch, 0 BaseSparsifier>> #EDE9FE;line:7C3AED {
+    {field} WeightNorm { dim: i8, eps: f32, magnitude_g: Tensor }
+    {field} SpectralNorm { power_iterations: u8, eps: f32, u_vec: Tensor, v_vec: Tensor }
+    {field} SemiStructured2To4 { metadata_2_4: Tensor, inner_axis: u8 }  [orthogonal over 001::StorageFormat]
+    {field} ScaleShift { scale: Tensor, shift: Option<Tensor>, axis: i8 }  [RO SmoothQuant calibration]
+    --
+    +{static} MAX_INLINE_TRANSFORMS: usize = 2
+    +validate_against(&self, base: &Tensor): ModelResult<()>
+    +apply(&self, weight: &Tensor, hints: &ForwardHints<'_>): ModelResult<Tensor>
+  }
+
+  class AdapterSlot <<rust, value, Clone, Named Tenant Adapter Package, Heterogeneous Per-Layer Ranks r=8/16/32>> #DBEAFE;line:2563EB {
+    +id: AdapterId  [4B NonZeroU32]
+    +name: Arc<str>
+    +kind: AdapterKind  [1B Pure C99 POD]
+    +role_scope: NetRole  [155 2B]
+    +max_rank: u16
+    -layers: Arc<BTreeMap<ParamPathId, AdapterLayerWeights>>
+    -slot_fingerprint: u64
+    --
+    +{static} new(id: AdapterId, name: impl Into<Arc<str>>, kind: AdapterKind,\n    role_scope: NetRole, layers: Vec<AdapterLayerWeights>): ModelResult<Self>
+    +layer(&self, path_id: ParamPathId): Option<&#38;AdapterLayerWeights>
+    +layer_count(&self): usize
+    +target_paths(&self): impl Iterator<Item = ParamPathId>
+    +const slot_fingerprint(&self): u64
+    +validate_precision(&self, precision: &PrecisionMapManager): ModelResult<()>
+  }
+
+  class AdapterLayerWeights <<rust, value, Clone, Immutable Per-Layer Adapter Tensors (LoRA / DoRA / QLoRA / Steering)>> #DBEAFE;line:2563EB {
+    +spec: AdapterWeightSpec  [32B Rust Layout Lock]
+    +lora_a: Tensor  [shape [rank, in_features] or steering vector]
+    +lora_b: Option<Tensor>  [shape [out_features, rank]; None iff Steering]
+    +dora_magnitude: Option<Tensor>  [shape [out_features]; Some iff DoRa]
+    --
+    +{static} new_lora(spec: AdapterWeightSpec, lora_a: Tensor, lora_b: Tensor): ModelResult<Self>
+    +{static} new_dora(spec: AdapterWeightSpec, lora_a: Tensor, lora_b: Tensor,\n    dora_magnitude: Tensor): ModelResult<Self>
+    +{static} new_steering(spec: AdapterWeightSpec, vector: Tensor): ModelResult<Self>
+    +validate_against_base(&self, base_desc: &ParamDescriptor): ModelResult<()>
+    +compose_onto_base(&self, base: &Tensor, hints: &ForwardHints<'_>): ModelResult<Tensor>
+    +raw_ab_device_ptrs(&self): ModelResult<(u64, u64)>  [zero-sync ptr handoff -> L5 167]
+  }
+
+  ' Row 3: 3 Compact Fixed-Layout Types (4B AdapterId, 1B AdapterKind, 32B AdapterWeightSpec)
+  class AdapterId <<rust, value, repr(transparent) Rust Layout Lock (NOT extern "C" FFI), EXACT 4B NonZeroU32, Option == 4B, Alias: AdapterSlotId (P9-R3)>> #E0E7FF;line:4F46E5 {
+    -0: NonZeroU32  [@0..4; pub type AdapterSlotId = AdapterId]
+    --
+    +{static} const new(raw: u32): Option<Self>
+    +{static} const from_nonzero(v: NonZeroU32): Self
+    +const get(self): u32
+    +const as_overlay_tag(self): u64  [P9-R3: 0==base else get() as u64]
+  }
+
+  enum AdapterKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    LoRa = 0
+    DoRa = 1
+    QLoRa = 2
+    Steering = 3
+  }
+
+  class AdapterWeightSpec <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 32B, align(4), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +path_id: ParamPathId [@0..4; 107 4B] | +adapter_id: AdapterId [@4..8; 4B]
+    +scale_bits: u32 [@8..12; f32 alpha/rank] | +alpha_bits: u32 [@12..16; f32 alpha]
+    +in_features: u32 [@16..20] | +out_features: u32 [@20..24]
+    +rank: u16 [@24..26; heterogeneous r=8/16/32; 0=Steering] | +role: NetRole [@26..28; 2B]
+    +kind: AdapterKind [@28; 1B] | +adapter_dtype: ScalarDType [@29; 1B]
+    +has_dora_magnitude: bool [@30] | +flags: u8 [@31; SGMV | QLORA_BASE | RSLORA]
+    --
+    +{static} FLAG_SGMV_ELIGIBLE=1 shl 0 | FLAG_QLORA_FROZEN_BASE=1 shl 1 | FLAG_SCALE_BY_RSLORA=1 shl 2
+    +const scale(&self): f32 | +const alpha(&self): f32
+  }
+}
+
+class "Intra-Crate L4 Peers (155 / 156 / 158 — Strictly Acyclic)\n155::{NetRegistry, NetRole, ModelError, ModelResult}\n156::WeightBank (frozen Arc<WeightBank>; 0 base copy INV-5)\n158::PrecisionMapManager (validates adapter_dtype per role)" as EXT_L4_PEERS <<external, synop-model 155 / 156 / 158>> #F8FAFC;line:64748B
+class "L3a synop-nn Gate 0 DIP #1 & Path SSOT (106..108)\n106::ParamOverlayResolver (0 E0191: resolve_param,\n  has_overlay, overlay_epoch, active_adapter_tag)\n106::NnError | 107::{ParamPathId, ParamDescriptor}\n108::ForwardHints" as EXT_106_DIP <<external, synop-nn 106..108>> #F8FAFC;line:64748B
+class "DType & Tensor Core (001 / 092)\n001::{ScalarDType (1B), StorageFormat (8B; 5 frozen variants)}\n092::Tensor (8B CoW; lora_a / lora_b / dora_magnitude / metadata_2_4)" as EXT_DTYPE_TENSOR <<external, dtype 001 + tensor 092>> #F8FAFC;line:64748B
+class "L5 Downstream Multi-LoRA & Prefix Consumers (163 / 167 — 0 Upward Dep)\n163::RadixEdgeKey (consumes AdapterId::as_overlay_tag() P9-R3)\n167::MultiLoraBatchDispatcher & 48B SgmvSegmentEntry\n(reads load_snapshot() + collect_sgmv_layer_slices() + raw_ab_device_ptrs())" as EXT_L5_CONSUMERS <<external, L5 163 / 167 consumers>> #F8FAFC;line:64748B
+
+' Internal Relationships (Zero Crossings)
+AdapterBank *-right- AdapterOverlayBinding : "overlay:\nArcSwap<Snapshot>"
+AdapterOverlayBinding o-down- AdapterSlot : "adapters:\nBTreeMap<Id, Arc<Slot>>"
+AdapterOverlayBinding *-down- ParamTransform : "SmallVec<[Tf; 2]>\nper ParamPathId"
+AdapterSlot *-right- AdapterLayerWeights : "layers:\nBTreeMap<PathId, Weights>"
+AdapterSlot *-down- AdapterId : "id (4B)"
+AdapterSlot *-down- AdapterKind : "kind (1B)"
+AdapterLayerWeights *-down- AdapterWeightSpec : "spec (32B)"
+AdapterWeightSpec *-left- AdapterId : "adapter_id (4B)"
+AdapterWeightSpec *-right- AdapterKind : "kind (1B)"
+
+' Clean 2 / 3 / 3 Grid Layout
+AdapterBank -[hidden]right-> AdapterOverlayBinding
+
+AdapterBank -[hidden]down-> AdapterSlot
+AdapterSlot -[hidden]right-> AdapterLayerWeights
+AdapterLayerWeights -[hidden]right-> ParamTransform
+
+AdapterSlot -[hidden]down-> AdapterId
+AdapterId -[hidden]right-> AdapterWeightSpec
+AdapterWeightSpec -[hidden]right-> AdapterKind
+
+' Anchor External Tier Cleanly Below Row 3
+AdapterId -[hidden]down-> EXT_L4_PEERS
+AdapterWeightSpec -[hidden]down-> EXT_106_DIP
+AdapterKind -[hidden]down-> EXT_DTYPE_TENSOR
+EXT_L4_PEERS -[hidden]right-> EXT_106_DIP
+EXT_106_DIP -[hidden]right-> EXT_DTYPE_TENSOR
+EXT_DTYPE_TENSOR -[hidden]right-> EXT_L5_CONSUMERS
+
+' External Relationships (Strictly Acyclic Downward)
+AdapterBank o-down- EXT_L4_PEERS : "Arc<156::WeightBank> +\n155::NetRegistry + 158::Precision"
+AdapterBank ..-down-|> EXT_106_DIP : "impl 106::ParamOverlayResolver\n(Gate 0 DIP #1; 0 E0191)"
+AdapterLayerWeights o-down- EXT_DTYPE_TENSOR : "092::Tensor (lora_a/b/dora)"
+ParamTransform o-down- EXT_DTYPE_TENSOR : "2:4 metadata orthogonal\nover frozen 001::StorageFormat"
+AdapterOverlayBinding <.. EXT_L5_CONSUMERS : "167 zero-lock SGMV slices;\n163 AdapterId::as_overlay_tag()"
+
+legend bottom
+  **Class 159 Invariants (crates/synop-model/src/adapter.rs — EXACT 8 Concrete Types · Gate 0 DIP #1 · INV-5 Zero Base Copy · P9-R3)**
+  • **Gate 0 DIP #1 & INV-5 Zero Base Duplication**: AdapterBank implements 106::ParamOverlayResolver (0 E0191) over frozen Arc<156::WeightBank> using wait-free ArcSwap
+    hot-swaps of immutable AdapterOverlayBinding snapshots — 0 base weight copy, 0 _parameters mutation, and 0 class-mixin patching.
+  • **P9-R3 AdapterId / AdapterSlotId Alignment & Heterogeneous SGMV**: 4B NonZeroU32 AdapterId (alias AdapterSlotId; Option == 4B) exposes as_overlay_tag() -> u64
+    (0 == base, else get() as u64) matching 106::active_adapter_tag(), 163::RadixEdgeKey, and 167::SgmvSegmentEntry (via collect_sgmv_layer_slices & raw_ab_device_ptrs).
+  • **Orthogonal 2:4 Sparsity & Layout Locks**: ParamTransform::SemiStructured2To4 layers hardware 2:4 sparse metadata over any frozen 001::StorageFormat without adding
+    nonexistent formats or BaseSparsifier. AdapterId (4B) & AdapterWeightSpec (32B) are 0-pad Rust Layout Locks (NOT extern "C" FFI); AdapterKind (1B) is Pure C99 POD.
+endlegend
+
+@enduml

@@ -1,14 +1,14 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
-> **Status**: **154 / 206 Complete (Parts 1–8 `001`–`154` 100% Complete & Visually Verified · Full Compute Core + Full Layer 3 `synop-nn` & `synop-inspect` 100% Complete · Legacy 0/2 Retired · Next: Part 9 `155`–`186`)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–8 `001`–`154` Complete · 레거시 0건)** → State/Activity (2)
+> **Status**: **186 / 206 Complete (Parts 1–9 `001`–`186` 100% Complete & Visually Verified · Full Core Workspace L0–L6 + `synop` Facade 100% Complete · Legacy 0/2 Retired · Next: Final Part 10 `187`–`206`)**
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — Parts 1–9 `001`–`186` Complete · 레거시 0건)** → State/Activity (2)
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---
 
 ## 1. UML 2.5 구현 수준 원자 클래스 다이어그램 설계 규율
 
-객체 아키텍처([08-object-architecture.md](08-object-architecture.md), 64종)가 동결 시점의 인스턴스 메모리 레이아웃을, 시퀀스 아키텍처([09-sequence-architecture.md](09-sequence-architecture.md), 62종)가 시간축 상호작용 프로토콜을 확정했다면, 본 클래스 아키텍처 명세는 **실제 Rust 워크스페이스(`crates/*` 12개 + `synop-opschema-macros` + `synop` 퍼사드 + `bindings/*` 5개 + `xtask/`)로 1:1 직결되는 모든 `trait` · `struct` · `enum` · `Error` · `#[repr(C)]` C99 ABI · 4-언어 바인딩 타입**을 총 **10개 파트 · 206종 · 1,875개 구체 타입**으로 완결한다.
+객체 아키텍처([08-object-architecture.md](08-object-architecture.md), 64종)가 동결 시점의 인스턴스 메모리 레이아웃을, 시퀀스 아키텍처([09-sequence-architecture.md](09-sequence-architecture.md), 62종)가 시간축 상호작용 프로토콜을 확정했다면, 본 클래스 아키텍처 명세는 **실제 Rust 워크스페이스(`crates/*` 12개 + `synop-opschema-macros` + `synop` 퍼사드 + `bindings/*` 5개 + `xtask/`)로 1:1 직결되는 모든 `trait` · `struct` · `enum` · `Error` · `#[repr(C)]` C99 ABI · 4-언어 바인딩 타입**을 총 **10개 파트 · 206종 · 1,872개 구체 타입**으로 완결한다.
 
 1. **1장 = 1개 구체 소스 모듈 (6~11개 구체 타입 엄수)**: 거대한 서브시스템(예: 7개 독립 하드웨어 드라이버, 14개 연산 도메인, 전 NN 레이어군, 7개 타깃 백엔드 코드젠 이미터, 4개 호스트 언어 바인딩)을 한 장에 압축하지 않고, 모든 `crates/*/src/*.rs` · `bindings/*` · `xtask/src/*` 모듈 단위로 1:1 분해한다.
 2. **초저속 클래스-바이-클래스 검토 규율**: 소규모 배치(2~3장, 약 20~30개 구체 타입)마다 다이어그램 작성에 앞서 모든 클래스의 **정확한 Rust/C99/호스트 언어 시그니처(필드·비트폭·`#[repr]`·제네릭·수명·트레잇 바운드·메서드·에러 변형)**를 먼저 검토·확정한 뒤 `.puml` 작성, Kroki PNG 렌더링(`< 4096px`), 직접 시각 검수를 수행한다.
@@ -67,9 +67,9 @@
 | **Part 6** | L3a NN Modules & State (`synop-nn::{state, module}`) | `106`–`121` | 16 | 166 | ✅ `16/16` 완료 (100%) |
 | **Part 7** | L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}`) | `122`–`141` | 20 | 188 | ✅ `20/20` 완료 (100%) |
 | **Part 8** | L3b Inspect (`synop-inspect::{session, param_grad, ext}`) | `142`–`154` | 13 | 120 | ✅ `13/13` 완료 (100%, L3 완결 · 레거시 0건) |
-| **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 273 | 다음 예정 |
-| **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 171 | 대기 |
-| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,875** | **`154/206` 완료 (Parts 1–8 100%)** |
+| **Part 9** | L4 Model · L5 Serve · L6 Framework · `synop` Facade | `155`–`186` | 32 | 271 | ✅ `32/32` 완료 (100%, L0–L6+Facade 완결) |
+| **Part 10** | Interop-1 `synop-translate` · Interop-2 `synop-ffi` & 4-Lang/WASM | `187`–`206` | 20 | 170 | 최종 예정 |
+| **합계** | **12 Core Crates + Macros + Facade + 5 Bindings + `xtask`** | **`001`–`206`** | **206** | **1,872** | **`186/206` 완료 (Parts 1–9 100%)** |
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 
@@ -265,42 +265,42 @@
 | **153** | [`153-inspect-ext-domain-forensics`](diagrams/06-class/puml/153-inspect-ext-domain-forensics.puml) ([PNG](diagrams/06-class/rendered/153-inspect-ext-domain-forensics.png)) | `crates/synop-inspect/src/ext/domain_forensics.rs` | 8 | ✅ 완료 |
 | **154** | [`154-inspect-ext-plugins`](diagrams/06-class/puml/154-inspect-ext-plugins.puml) ([PNG](diagrams/06-class/rendered/154-inspect-ext-plugins.png)) | `crates/synop-inspect/src/ext/plugins.rs` | 10 | ✅ 완료 |
 
-### Part 9 — L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade (`155`–`186`, 32장)
+### Part 9 — L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade (`155`–`186`, 32장 · 271타입 — ✅ 100% Complete, Full Core Workspace L0–L6 + `synop` Facade 100% 완결)
 
 | # | 다이어그램 슬러그 | 소스 모듈 경로 | 타입 | 상태 |
 | :---: | :--- | :--- | :---: | :---: |
-| **155** | `155-model-topology` | `crates/synop-model/src/topology.rs` | 11 | 예정 |
-| **156** | `156-model-weights` | `crates/synop-model/src/weights.rs` | 7 | 예정 |
-| **157** | `157-model-state` | `crates/synop-model/src/state.rs` | 9 | 예정 |
-| **158** | `158-model-precision` | `crates/synop-model/src/precision.rs` | 8 | 예정 |
-| **159** | `159-model-adapter` | `crates/synop-model/src/adapter.rs` | 8 | 예정 |
-| **160** | `160-model-modality` | `crates/synop-model/src/modality.rs` | 10 | 예정 |
-| **161** | `161-serve-core-sched` | `crates/synop-serve/src/core/sched.rs` | 11 | 예정 |
-| **162** | `162-serve-core-kv` | `crates/synop-serve/src/core/kv.rs` | 10 | 예정 |
-| **163** | `163-serve-core-prefix-radix` | `crates/synop-serve/src/core/prefix_radix.rs` | 6 | 예정 |
-| **164** | `164-serve-core-state-and-online` | `crates/synop-serve/src/core/state_and_online.rs` | 7 | 예정 |
-| **165** | `165-serve-core-decode` | `crates/synop-serve/src/core/decode.rs` | 9 | 예정 |
-| **166** | `166-serve-exec-disagg` | `crates/synop-serve/src/exec/disagg.rs` | 11 | 예정 |
-| **167** | `167-serve-exec-spec-and-lora` | `crates/synop-serve/src/exec/spec_and_lora.rs` | 7 | 예정 |
-| **168** | `168-serve-exec-telemetry` | `crates/synop-serve/src/exec/telemetry.rs` | 6 | 예정 |
-| **169** | `169-serve-exec-gov-and-transport` | `crates/synop-serve/src/exec/gov_and_transport.rs` | 8 | 예정 |
-| **170** | `170-fw-control-plane` | `crates/synop-framework/src/control/plane.rs` | 8 | 예정 |
-| **171** | `171-fw-control-actions` | `crates/synop-framework/src/control/actions.rs` | 7 | 예정 |
-| **172** | `172-fw-control-policy-guards` | `crates/synop-framework/src/control/policy_guards.rs` | 10 | 예정 |
-| **173** | `173-fw-control-tx-and-audit` | `crates/synop-framework/src/control/tx_and_audit.rs` | 9 | 예정 |
-| **174** | `174-fw-control-ckpt-core` | `crates/synop-framework/src/control/ckpt_core.rs` | 11 | 예정 |
-| **175** | `175-fw-control-ckpt-reshard` | `crates/synop-framework/src/control/ckpt_reshard.rs` | 7 | 예정 |
-| **176** | `176-fw-workflows-orch` | `crates/synop-framework/src/workflows/orch.rs` | 9 | 예정 |
-| **177** | `177-fw-workflows-opt-core` | `crates/synop-framework/src/workflows/opt_core.rs` | 9 | 예정 |
-| **178** | `178-fw-workflows-opt-impls` | `crates/synop-framework/src/workflows/opt_impls.rs` | 7 | 예정 |
-| **179** | `179-fw-workflows-lr-sched` | `crates/synop-framework/src/workflows/lr_sched.rs` | 8 | 예정 |
-| **180** | `180-fw-workflows-data` | `crates/synop-framework/src/workflows/data.rs` | 11 | 예정 |
-| **181** | `181-fw-workflows-train-and-gov` | `crates/synop-framework/src/workflows/train_and_gov.rs` | 10 | 예정 |
-| **182** | `182-fw-workflows-rl` | `crates/synop-framework/src/workflows/rl.rs` | 7 | 예정 |
-| **183** | `183-fw-workflows-bio-and-diff` | `crates/synop-framework/src/workflows/bio_and_diff.rs` | 8 | 예정 |
-| **184** | `184-fw-workflows-elastic` | `crates/synop-framework/src/workflows/elastic.rs` | 8 | 예정 |
-| **185** | `185-synop-facade-runtime` | `crates/synop/src/runtime.rs` | 7 | 예정 |
-| **186** | `186-synop-feature-lattice` | `crates/synop/src/features.rs` | 7 | 예정 |
+| **155** | [`155-model-topology`](diagrams/06-class/puml/155-model-topology.puml) ([PNG](diagrams/06-class/rendered/155-model-topology.png)) | `crates/synop-model/src/topology.rs` | 11 | ✅ 완료 |
+| **156** | [`156-model-weights`](diagrams/06-class/puml/156-model-weights.puml) ([PNG](diagrams/06-class/rendered/156-model-weights.png)) | `crates/synop-model/src/weights.rs` | 7 | ✅ 완료 |
+| **157** | [`157-model-state`](diagrams/06-class/puml/157-model-state.puml) ([PNG](diagrams/06-class/rendered/157-model-state.png)) | `crates/synop-model/src/state.rs` | 9 | ✅ 완료 |
+| **158** | [`158-model-precision`](diagrams/06-class/puml/158-model-precision.puml) ([PNG](diagrams/06-class/rendered/158-model-precision.png)) | `crates/synop-model/src/precision.rs` | 8 | ✅ 완료 |
+| **159** | [`159-model-adapter`](diagrams/06-class/puml/159-model-adapter.puml) ([PNG](diagrams/06-class/rendered/159-model-adapter.png)) | `crates/synop-model/src/adapter.rs` | 8 | ✅ 완료 |
+| **160** | [`160-model-modality`](diagrams/06-class/puml/160-model-modality.puml) ([PNG](diagrams/06-class/rendered/160-model-modality.png)) | `crates/synop-model/src/modality.rs` | 10 | ✅ 완료 |
+| **161** | [`161-serve-core-sched`](diagrams/06-class/puml/161-serve-core-sched.puml) ([PNG](diagrams/06-class/rendered/161-serve-core-sched.png)) | `crates/synop-serve/src/core/sched.rs` | 11 | ✅ 완료 |
+| **162** | [`162-serve-core-kv`](diagrams/06-class/puml/162-serve-core-kv.puml) ([PNG](diagrams/06-class/rendered/162-serve-core-kv.png)) | `crates/synop-serve/src/core/kv.rs` | 10 | ✅ 완료 |
+| **163** | [`163-serve-core-prefix-radix`](diagrams/06-class/puml/163-serve-core-prefix-radix.puml) ([PNG](diagrams/06-class/rendered/163-serve-core-prefix-radix.png)) | `crates/synop-serve/src/core/prefix_radix.rs` | 6 | ✅ 완료 |
+| **164** | [`164-serve-core-state-and-online`](diagrams/06-class/puml/164-serve-core-state-and-online.puml) ([PNG](diagrams/06-class/rendered/164-serve-core-state-and-online.png)) | `crates/synop-serve/src/core/state_and_online.rs` | 7 | ✅ 완료 |
+| **165** | [`165-serve-core-decode`](diagrams/06-class/puml/165-serve-core-decode.puml) ([PNG](diagrams/06-class/rendered/165-serve-core-decode.png)) | `crates/synop-serve/src/core/decode.rs` | 9 | ✅ 완료 |
+| **166** | [`166-serve-exec-disagg`](diagrams/06-class/puml/166-serve-exec-disagg.puml) ([PNG](diagrams/06-class/rendered/166-serve-exec-disagg.png)) | `crates/synop-serve/src/exec/disagg.rs` | 11 | ✅ 완료 |
+| **167** | [`167-serve-exec-spec-and-lora`](diagrams/06-class/puml/167-serve-exec-spec-and-lora.puml) ([PNG](diagrams/06-class/rendered/167-serve-exec-spec-and-lora.png)) | `crates/synop-serve/src/exec/spec_and_lora.rs` | 7 | ✅ 완료 |
+| **168** | [`168-serve-exec-telemetry`](diagrams/06-class/puml/168-serve-exec-telemetry.puml) ([PNG](diagrams/06-class/rendered/168-serve-exec-telemetry.png)) | `crates/synop-serve/src/exec/telemetry.rs` | 6 | ✅ 완료 |
+| **169** | [`169-serve-exec-gov-and-transport`](diagrams/06-class/puml/169-serve-exec-gov-and-transport.puml) ([PNG](diagrams/06-class/rendered/169-serve-exec-gov-and-transport.png)) | `crates/synop-serve/src/exec/gov_and_transport.rs` | 8 | ✅ 완료 |
+| **170** | [`170-fw-control-plane`](diagrams/06-class/puml/170-fw-control-plane.puml) ([PNG](diagrams/06-class/rendered/170-fw-control-plane.png)) | `crates/synop-framework/src/control/plane.rs` | 8 | ✅ 완료 |
+| **171** | [`171-fw-control-actions`](diagrams/06-class/puml/171-fw-control-actions.puml) ([PNG](diagrams/06-class/rendered/171-fw-control-actions.png)) | `crates/synop-framework/src/control/actions.rs` | 7 | ✅ 완료 |
+| **172** | [`172-fw-control-policy-guards`](diagrams/06-class/puml/172-fw-control-policy-guards.puml) ([PNG](diagrams/06-class/rendered/172-fw-control-policy-guards.png)) | `crates/synop-framework/src/control/policy_guards.rs` | 10 | ✅ 완료 |
+| **173** | [`173-fw-control-tx-and-audit`](diagrams/06-class/puml/173-fw-control-tx-and-audit.puml) ([PNG](diagrams/06-class/rendered/173-fw-control-tx-and-audit.png)) | `crates/synop-framework/src/control/tx_and_audit.rs` | 9 | ✅ 완료 |
+| **174** | [`174-fw-control-ckpt-core`](diagrams/06-class/puml/174-fw-control-ckpt-core.puml) ([PNG](diagrams/06-class/rendered/174-fw-control-ckpt-core.png)) | `crates/synop-framework/src/control/ckpt_core.rs` | 11 | ✅ 완료 |
+| **175** | [`175-fw-control-ckpt-reshard`](diagrams/06-class/puml/175-fw-control-ckpt-reshard.puml) ([PNG](diagrams/06-class/rendered/175-fw-control-ckpt-reshard.png)) | `crates/synop-framework/src/control/ckpt_reshard.rs` | 7 | ✅ 완료 |
+| **176** | [`176-fw-workflows-orch`](diagrams/06-class/puml/176-fw-workflows-orch.puml) ([PNG](diagrams/06-class/rendered/176-fw-workflows-orch.png)) | `crates/synop-framework/src/workflows/orch.rs` | 9 | ✅ 완료 |
+| **177** | [`177-fw-workflows-opt-core`](diagrams/06-class/puml/177-fw-workflows-opt-core.puml) ([PNG](diagrams/06-class/rendered/177-fw-workflows-opt-core.png)) | `crates/synop-framework/src/workflows/opt_core.rs` | 9 | ✅ 완료 |
+| **178** | [`178-fw-workflows-opt-impls`](diagrams/06-class/puml/178-fw-workflows-opt-impls.puml) ([PNG](diagrams/06-class/rendered/178-fw-workflows-opt-impls.png)) | `crates/synop-framework/src/workflows/opt_impls.rs` | 7 | ✅ 완료 |
+| **179** | [`179-fw-workflows-lr-sched`](diagrams/06-class/puml/179-fw-workflows-lr-sched.puml) ([PNG](diagrams/06-class/rendered/179-fw-workflows-lr-sched.png)) | `crates/synop-framework/src/workflows/lr_sched.rs` | 8 | ✅ 완료 |
+| **180** | [`180-fw-workflows-data`](diagrams/06-class/puml/180-fw-workflows-data.puml) ([PNG](diagrams/06-class/rendered/180-fw-workflows-data.png)) | `crates/synop-framework/src/workflows/data.rs` | 11 | ✅ 완료 |
+| **181** | [`181-fw-workflows-train-and-gov`](diagrams/06-class/puml/181-fw-workflows-train-and-gov.puml) ([PNG](diagrams/06-class/rendered/181-fw-workflows-train-and-gov.png)) | `crates/synop-framework/src/workflows/train_and_gov.rs` | 10 | ✅ 완료 |
+| **182** | [`182-fw-workflows-rl`](diagrams/06-class/puml/182-fw-workflows-rl.puml) ([PNG](diagrams/06-class/rendered/182-fw-workflows-rl.png)) | `crates/synop-framework/src/workflows/rl.rs` | 7 | ✅ 완료 |
+| **183** | [`183-fw-workflows-bio-and-diff`](diagrams/06-class/puml/183-fw-workflows-bio-and-diff.puml) ([PNG](diagrams/06-class/rendered/183-fw-workflows-bio-and-diff.png)) | `crates/synop-framework/src/workflows/bio_and_diff.rs` | 8 | ✅ 완료 |
+| **184** | [`184-fw-workflows-elastic`](diagrams/06-class/puml/184-fw-workflows-elastic.puml) ([PNG](diagrams/06-class/rendered/184-fw-workflows-elastic.png)) | `crates/synop-framework/src/workflows/elastic.rs` | 8 | ✅ 완료 |
+| **185** | [`185-synop-facade-runtime`](diagrams/06-class/puml/185-synop-facade-runtime.puml) ([PNG](diagrams/06-class/rendered/185-synop-facade-runtime.png)) | `crates/synop/src/runtime.rs` | 7 | ✅ 완료 |
+| **186** | [`186-synop-feature-lattice`](diagrams/06-class/puml/186-synop-feature-lattice.puml) ([PNG](diagrams/06-class/rendered/186-synop-feature-lattice.png)) | `crates/synop/src/features.rs` | 7 | ✅ 완료 |
 
 ### Part 10 — Interop-1 `synop-translate` & Interop-2 `synop-ffi` + 4-Language Bindings (`187`–`206`, 20장)
 
@@ -425,3 +425,15 @@
 - **`crates/synop-inspect/src/{param_grad, ext}/` (`149`–`154`, 6장 · 58타입, `0 E0191` 2종 · Hero `56B AnalyzerPluginVTable` · CA-06 DIP · 0B 밀집 행렬 · `INV-5` 읽기 전용)**:
   - `param_geometry.rs`(`149`) · `grad_dynamics.rs`(`150`) · `higher_order.rs`(`151`): `102::RandomizedSpectralEngine`/`64B SpectralRankMetrics` 직결 4종 파라미터 분석기(`ParamMatrixSpectral`/`Distribution`/`SnapshotDelta`/`StaticMemoryForensics` ABA-proof `146::AllocTagRecord`), `143::GradSyncStage` 재수출 · `GradMatrixSpectral`/`GradScaleAndSnr`/`GradConflict`(원자 `GradConflictBarrierState`) · `INV-5` 읽기 전용 `MtaNonFiniteScanner`(스텝당 `≤1` 비동기 D2H, CPU TLS `bool OR`, `018::ReduceCommOp::Max {0,1}`, `64B MtaGradScanOutput` + 구체 `MtaGradScanBundle`), 그리고 `125::DiffOracle`(`primal_eval_count==1` + `HvpLinearOperator` + `chunk_vmap_vjp` 0B `.grad_sample`) 및 `101::LinearOperator` 구현 `LinearizedJacobianOp`/`FisherLinearOperator`(0B 밀집 `N×N`/`P×P`, Pure C99 `96B HessianSharpnessMetrics`)를 완결하였다.
   - `activation_and_quant.rs`(`152`) · `domain_forensics.rs`(`153`) · `plugins.rs`(`154`): `ExplicitDequantRequired` `ActivationDistributionProbe` · `RepresentationSimilarityProbe`(CKA/SVCCA/Procrustes) · `0 E0191 QuantFeedback` & `QuantSensitivityForensics`(Gate 0 CA-06 DIP: `130::RematCostProfile::from_entries(...)` 하향 생성), `001::BitPacked1` `SnnForensicsProbe` · `102::GraphLaplacianOp` 0B 밀집 `N×N` `GnnForensicsProbe` · `126::jvp_deformable` & `FP32` 핀 단언 `DeformableForensicsProbe`, 그리고 `0 E0191 AnalyzerPlugin`(6 필수 + 5 기본 훅, `InspectCtx<'a>`, `149`–`153` 역임포트 0건) · **Hero `56B` Pure C99 `AnalyzerPluginVTable`**(`*const 148::SynopCaptureChunkHeader` + Arrow C Data) · RFC 1857 `_lib: Arc<040::DynamicLib>` 최후 필드 + `catch_unwind` `CAbiPluginAdapter` · `24B` `PluginCapabilityGuard` · `AnalyzerPluginHost`(`143::CompositeProbeDeduplicator` 재수출)를 완결하였다.
+
+### §5.9 Part 9 — Full L4 `synop-model` · Full L5 `synop-serve` · Full L6 `synop-framework` · `synop` Facade (`155`–`186`, 32장 · 271타입 — ✅ 100% Complete, Full Core Workspace L0–L6 + Facade 100% 완결)
+- **`crates/synop-model` (`155`–`160`, 6장 · 53타입, 3-Way 엄격 분리, Gate 0 DIP #1 `106::ParamOverlayResolver`, Gate 0 §2.2 #6 비학습 `ModelStateSlot`)**:
+  - `topology.rs`(`155`) · `weights.rs`(`156`) · `state.rs`(`157`): 2단계 동결 `NetRegistry`/`ModelInstance`(별칭 `ModelRuntime`/`IInspectableModel`) · `64B ModelConfig` · `16B TopologyEdge` · 통합 리프 `ModelError`, `0 E0191 WeightSource`(역의존 0건) · `040::PathNormalizer` 가드 `ShardedWeightManifest` · `48B WeightShardEntry` · `WeightBank`(`impl 106::ParamOverlayResolver`, 별칭 `IWeightBufferView`) · 0B ZST `AliasGroupVerifier`, 그리고 비학습 4종 전용 `ModelStateSlot`(`KvCache`/`SsmRecurrent`/`Spiking`/`CalibrationAndStats`, L6 `OptimizerStateSlot`/`AsyncEmaStateSlot`과 물리 격리) · `32B` C99 `StateEpochStamp` · CoW `ModelStateContainer`(`StateBank`)를 고정하였다.
+  - `precision.rs`(`158`) · `adapter.rs`(`159`) · `modality.rs`(`160`): 4대 도메인 `64B PathPrecisionEntry`(R6 하드 가드 + `GATE-07` FP32 핀) · `152::QuantFeedbackReport` 하향 소비 `PrecisionMapManager`, `4B AdapterId`(`as_overlay_tag()->u64`) · 직교 `ParamTransform::SemiStructured2To4` · `AdapterBank`(`impl 106::ParamOverlayResolver`, 0 베이스 가중치 복제 `INV-5`), 그리고 6패밀리 멀티모달 `0 E0191 ModalityInputCodec`/`ModalityOutputCodec` · **Hero `32B` Pure C99 BLAKE2b-256 `ModalityHash`**(`161`/`163::RadixEdgeKey` 직접 내장) · `ModalityRouter`를 완결하였다.
+- **`crates/synop-serve` (`161`–`169`, 9장 · 75타입, `INV-5` 0 L6 임포트, 통합 8단 OOM 사다리 `8→16→24→32→40→48→64→128`)**:
+  - `core/{sched, kv, prefix_radix, state_and_online, decode}.rs`(`161`–`165`): 순수 리프 `RequestId`/`SeqId`/`ServeError` · `48B TokenBudgetPlanner` · `ContinuousBatchScheduler`, Gate 0 **`PageLeaseGuard`**(RAII DMA 핀) & **`64B` C99 `SeqLayerReady`** · `KvBlockTable`(`PagedKvBlockTable`) · `KvCacheManager`(OOM **prio=48**), Gate 0 **`RadixEdgeKey`**(`(tokens, adapter_slot_id, 32B 160::ModalityHash, quant_fp)`) · `PrefixRadixCache`(OOM **prio=8 FIRST**), `PagedStatePool`(`109`/`157` CoW 스냅샷·리스 안전 스왑) · `OnlineSubgraphRecSysHook`, 그리고 `0 E0191 LogitProcessor`/`StreamingDetokenizer`(0 Python) · `005::BitPackedWord` `GrammarBitmaskFsm` · `074` 무상태 `StatelessTokenSampler`를 완결하였다.
+  - `exec/{disagg, spec_and_lora, telemetry, gov_and_transport}.rs`(`166`–`169`): `32B CoalescedPageRun` · `070::RdmaTransport`+`041::HandleTransfer`/`055::VmmCapability` NVLink P2P · `TransportAborted` 피어 격리 `DisaggregatedKvTransferPort`(`DisaggError -> 161::ServeError`), `SpeculativeDecodeCoordinator` & `48B` GPU POD `SgmvSegmentEntry` `MultiLoraBatchDispatcher`, 256-버킷 무락 `LockFreeHdrHistogram` · `32B KvLayerTelemetryRec` `LiveTelemetrySidecar`, 그리고 `0 E0191 ServingTransportPort` · `041::LocalSecureIpc` `LocalIpcServeTransport` · `140::WritePriorityRwLock` `WeightHotSwapCoordinator`(`48B WeightSwapReceipt`) · 순수 L5 `ServingEngine`을 완결하였다.
+- **`crates/synop-framework` & `crates/synop` Facade (`170`–`186`, 17장 · 143타입, Gate 0 DIP 2종 · Hero `96B` 체크포인트 · `GATE-04` 피처 격리)**:
+  - `control/{plane, actions, policy_guards, tx_and_audit, ckpt_core, ckpt_reshard}.rs`(`170`–`175`, 0 `workflows` 임포트): 통합 Gate 0 DIP **`IQuorumCoordinator`**(8메서드+헬스) & **`ICoPersistableState`**(`&self` 10메서드 2PC+DCP 통합) · `16B RunEpochId` · C12 세대 재장전 `ControlPlane` · `FrameworkError`(+`Model`/`Serve` `From`), 13종 `INV-5` `ControlAction` · `ActionArbitrator`, `0 E0191 PolicyGuard` 6종 & `PolicyGuardChain`, `160B AuditRecordHeader` 해시체인 `TamperEvidentAuditLog` · `TwoPhaseCommitCoordinator`, **Hero `96B` Pure C99 `SynopCheckpointManifestHeader`** · `0 E0191 CheckpointStorageBackend` · `042::AtomicFs` 단일 CAS `CURRENT` · `087::PinnedStagingRing`→`CorePartition::Io` `AsyncCheckpointEngine`, 그리고 `089::LocalShapeProjection` N→M sweep-line `ReshardIntersectionSolver` · `039::MappedFile` `ZeroCopyMmapShardReader`를 완결하였다.
+  - `workflows/{orch, opt_core, opt_impls, lr_sched, data, train_and_gov, rl, bio_and_diff, elastic}.rs`(`176`–`184`): `127::SplitVjpBundle` DualPipeV `StepOrchestrator` · 단방향 `StepBoundaryPublisher`, Gate 0 §2.2 #6 **`OptimizerStateSlot`** · `0 E0191 Optimizer` · L6 전용 `DynamicLossScaler` · `002::Philox4x32` `MasterWeightBank` · 6종 옵티마이저(`AdamW`/`SGD`/`Muon`/`Lion`/`Adafactor`/`ShampooSoap`), 5종 Pure C99 POD `LrSchedule`, Zero-GIL `DataLoader`(`039::MappedFile` · `075::RaggedLayoutMeta` · `DataBatch`), `128B StepMetricsRecord` `TrainingWorkflow`, `0 E0191 RewardOracle` · `WeightSyncBridge` `RlPostTrainingWorkflow`, Gate 0 §2.2 #6 **`AsyncEmaStateSlot`** · `DiffusionFlow`/`BioLocal`/`PinnPhysics`, 그리고 `071::TcpRustlsRendezvousStore` `ElasticQuorumCoordinator`(`impl 170::IQuorumCoordinator`) · `042::ProcessInspector` D-State `FaultDetector`를 완결하였다.
+  - `crates/synop/src/{runtime, features}.rs`(`185`–`186`): 명시 `072::synop_runtime_init` `SynopRuntime` · `96B RuntimeDiagnostics` · 엄격 `#[cfg(feature="...")]` `SynopError`(`framework` 오프 시 L6 심볼 0건 `GATE-04`), 그리고 **Hero `64B const` Pure C99 `CompileTimeFeatureReport`** · `FeatureLattice` · `CapabilityNegotiator` · 0-`#[cfg(target_os)]` `BuildMetadata`(`GATE-02`/`GATE-03`)를 완결하였다.

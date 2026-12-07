@@ -1,0 +1,213 @@
+@startuml SynOP_Class_183_Fw_Workflows_Bio_And_Diff
+title SynOP Class 183 — crates/synop-framework/src/workflows/bio_and_diff.rs (Gate 0 2.2 #6 AsyncEmaStateSlot impl 170::ICoPersistableState P9-R9, Diffusion/Flow, Bio SNN & PINN Workflows)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/bio_and_diff.rs (EXACT 8 Concrete Types · Gate 0 2.2 #6 AsyncEmaStateSlot · impl 170::ICoPersistableState P9-R9 · 0B EMA in L4 157)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: 3 Domain Workflows (Diffusion/Flow, Bio Local Plasticity SNN, PINN Physics)
+  class DiffusionFlowWorkflow <<rust, orchestrator, Rectified Flow / DDPM / EDM + 2B CFG + Async EMA>> #CCFBF1;line:0D9488 {
+    -noise_schedule: NoiseScheduleKind  [1B]
+    -cfg_spec: CfgGuidanceSpec  [32B C99 POD]
+    -sampler_cfg: OdeSamplerConfig  [48B Rust Lock]
+    -model: Arc<ModelInstance>  [155 canonical; alias ModelRuntime P9-R2]
+    -ode_op: AdjointOdeOp  [129 continuous adjoint]
+    -ema_slot: Option<Arc<AsyncEmaStateSlot>>  [Gate 0 2.2 #6]
+    -orchestrator: Arc<StepOrchestrator>  [176]
+    -optimizer: Box<dyn Optimizer>  [177 0-E0191]
+    -loss_scaler: Option<DynamicLossScaler>  [177]
+    -checkpoint_engine: Arc<AsyncCheckpointEngine>  [174]
+    -prng_key: PrngKeyHandle [074] | -step_counter: u64 | -fork_epoch: ForkEpochStamp
+    --
+    +{static} new(noise_schedule, cfg_spec, sampler_cfg, model, ode_op, ema_slot,\n    orchestrator, optimizer, loss_scaler, ckpt_engine, prng_key): FrameworkResult<Self>
+    +train_step(&mut self, device: &dyn HardwareDevice, x0_latents: &Tensor,\n    cond: Option<&#38;Tensor>, null_cond: Option<&#38;Tensor>,\n    exec_ctx: &ExecutionContext): FrameworkResult<BioDiffMetrics>
+    +sample_cfg_ode(&self, device: &dyn HardwareDevice, eval_stream: &dyn ExecutionStream,\n    z_noise: &Tensor, cond: &Tensor, null_cond: &Tensor, use_ema: bool,\n    exec_ctx: &ExecutionContext): FrameworkResult<(Tensor, ImplicitSolveDiagnostics)>
+    +commit_co_persisted_checkpoint(&self): FrameworkResult<CheckpointVersionId>
+    +ema_slot(&self): Option<&#38;Arc<AsyncEmaStateSlot>>
+  }
+
+  class BioLocalLearningWorkflow <<rust, orchestrator, SNN e-prop / OTTT / SLTT / 3-Factor / STDP, O(1) HBM>> #CCFBF1;line:0D9488 {
+    -model: Arc<ModelInstance>  [155 canonical; alias ModelRuntime P9-R2]
+    -eligibility: LocalEligibilityTrace  [128 O(1)-memory local trace]
+    -mode: EligibilityTraceMode  [128]
+    -trace_states: HashMap<NodePathId, EligibilityTraceState>  [107 / 128]
+    -spiking_states: HashMap<NodePathId, SpikingStateSlot>  [107 / 109]
+    -optimizer: Box<dyn Optimizer>  [177]
+    -control_plane: Arc<ControlPlane>  [170]
+    -learning_rate: f64 | -horizon_steps: u32 | -tbptt_window: Option<u32>
+    -stdp_tau_pre_ms: f32 | -stdp_tau_post_ms: f32 | -step_counter: u64
+    --
+    +{static} new(model, eligibility, mode, optimizer, control_plane,\n    learning_rate, horizon_steps, tbptt_window): FrameworkResult<Self>
+    +step_online_horizon(&mut self, input_spikes_seq: &[Tensor],\n    learning_signals: &[Tensor], neuromodulator: Option<&#38;[Tensor]>,\n    exec_ctx: &ExecutionContext): FrameworkResult<BioDiffMetrics>
+    +apply_homeostasis_from_forensics(&mut self,\n    record: &SnnForensicsRecord): FrameworkResult<bool>  [153]
+    +reset_episode_states(&mut self) | +trace_memory_bytes(&self): FrameworkResult<u64>
+  }
+
+  class PinnPhysicsWorkflow <<rust, orchestrator, k-th Order PDE + Adaptive Residual Balancing>> #CCFBF1;line:0D9488 {
+    -model: Arc<ModelInstance>  [155 canonical; alias ModelRuntime P9-R2]
+    -pinn_ops: PinnDifferentialOps  [129 k-th order PDE ops]
+    -implicit_ode: Option<ImplicitAndOdeAdjoint>  [129]
+    -ir_store: Arc<SsaIrStore> [131] | -field_ir_id: IrModuleId [131]
+    -optimizer: Box<dyn Optimizer>  [177]
+    -max_diff_order: u8 | -require_fp64_from_order: u8
+    -pde_weight: f64 | -bc_weight: f64 | -ic_weight: f64
+    -adaptive_grad_norm_balance: bool | -balance_ema_alpha: f64
+    -step_counter: u64
+    --
+    +{static} new(model, pinn_ops, implicit_ode, ir_store, field_ir_id,\n    optimizer, max_diff_order, require_fp64_from_order): FrameworkResult<Self>
+    +verify_fp32_fp64_coords(&self, coords: &Tensor): FrameworkResult<()>
+    +rebalance_residual_weights(&mut self, pde_norm: f64, bc_norm: f64, ic_norm: f64)
+    +train_pinn_step(&mut self, interior_coords: &Tensor, bc_coords: &Tensor,\n    bc_targets: &Tensor, ic_coords: Option<&#38;Tensor>,\n    ic_targets: Option<&#38;Tensor>, exec_ctx: &ExecutionContext): FrameworkResult<BioDiffMetrics>
+  }
+
+  ' Row 2: HERO Gate 0 2.2 #6 AsyncEmaStateSlot (impl 170::ICoPersistableState) & 96B C99 BioDiffMetrics
+  class AsyncEmaStateSlot <<rust, HERO Gate 0 2.2 #6, L6-Only, 0B in L4 157, impl 170::ICoPersistableState P9-R9>> #FEF3C7;line:D97706 {
+    -slot_name: Box<str>
+    -shadow_weights: RwLock<HashMap<ParamPathId, (Tensor, Option<ShardingSpecId>)>>
+    -base_decay: f64 | -warmup_steps: u64 | -update_every_n_steps: u32
+    -ema_step_count: AtomicU64
+    -ema_stream: Arc<dyn ExecutionStream>  [s=1 async overlap stream]
+    -last_online_fence: RwLock<HalEventToken>  [051 24B s=0 fence]
+    -last_ema_fence: RwLock<HalEventToken>  [051 24B s=1 completion fence]
+    -master_dtype: ScalarDType  [001]
+    --
+    +{static} from_model_weights(slot_name, online_weights: &WeightBank, base_decay,\n    warmup_steps, update_every_n_steps, ema_stream, master_dtype): FrameworkResult<Self>
+    +effective_decay(&self, step: u64): f64
+    +enqueue_async_update(&self, device: &dyn HardwareDevice, online_weights: &WeightBank,\n    online_step_fence: HalEventToken, skip_flag_device: Option<&#38;Tensor>,\n    step: u64, exec_ctx: &ExecutionContext): FrameworkResult<HalEventToken>
+    +wait_ready_on_stream(&self, device: &dyn HardwareDevice,\n    consumer_stream: &dyn ExecutionStream): FrameworkResult<HalEventToken>
+    +ema_step_count(&self): u64 | +last_ema_fence(&self): HalEventToken
+    .. impl 170::ICoPersistableState (Unified &self 10-Method DIP P9-R9) ..
+    +participant_id(&self): &str | +entry_kind_tag(&self): u8 | +state_schema_version(&self): u32
+    +estimated_snapshot_bytes(&self): u64
+    +collect_persistable_tensors(&self): FrameworkResult<Vec<(ParamPathId, Tensor, Option<ShardingSpecId>)>>
+    +export_scalar_state_bytes(&self, epoch: RunEpochId, step: u64, out: &mut Vec<u8>): FrameworkResult<[u8; 32]>
+    +prepare_restore(&self, epoch, step, tensors, scalar_bytes, sha256): FrameworkResult<()>
+    +commit_restore(&self, epoch, step): FrameworkResult<()> | +abort_restore(&self, epoch, step): FrameworkResult<()>
+    +fence_event(&self): Option<HalEventToken>  [returns last_ema_fence]
+  }
+
+  class BioDiffMetrics <<rust, value, repr(C) Pure C99 POD, EXACT 96B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +step: u64 [@0..8] | +timestamp_ns: u64 [@8..16; 042 MonotonicClock]
+    +primary_loss: f64 [@16..24] | +pde_residual_l2: f64 [@24..32]
+    +boundary_residual_l2: f64 [@32..40] | +ema_decay_effective: f64 [@40..48]
+    +eligibility_trace_hbm_bytes: u64 [@48..56; proves O(1) vs O(T)]
+    +ema_update_count: u64 [@56..64]
+    +snn_mean_firing_rate: f32 [@64..68] | +snn_dead_neuron_ratio: f32 [@68..72]
+    +ode_nfe_executed: u32 [@72..76] | +horizon_timesteps: u32 [@76..80]
+    +pde_max_diff_order: u8 [@80..81] | +workflow_kind: u8 [@81..82; 0=Diff 1=Bio 2=PINN]
+    +graph_breaks_observed: u16 [@82..84; invariant 0] | +flags: u32 [@84..88]
+    +_reserved: u64 [@88..96; zeroed]
+    --
+    +{static} KIND_DIFFUSION: u8 = 0 | KIND_BIO_LOCAL: u8 = 1 | KIND_PINN: u8 = 2
+    +{static} FLAG_EMA_SKIPPED_NONFINITE..FLAG_HOMEOSTASIS_INTERVENED (bits 0..4)
+    +{static} const zeroed(step: u64, workflow_kind: u8): Self
+  }
+
+  ' Row 3: Fixed-Layout Diffusion / ODE Configs & Schedule Enum
+  class OdeSamplerConfig <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 48B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +t_start: f64 [@0..8] | +t_end: f64 [@8..16]
+    +rtol: f64 [@16..24] | +atol: f64 [@24..32]
+    +nfe_steps: u32 [@32..36; e.g. 28] | +sde_churn_gamma: f32 [@36..40]
+    +integrator: OdeIntegratorKind [@40..41; 129 repr(u8)]
+    +sampler_family: u8 [@41..42; FAMILY_*]
+    +compute_dtype: ScalarDType [@42..43; 001 repr(u8) F32/F64 only]
+    +flags: u8 [@43..44; FLAG_*] | +_pad: [u8; 4] [@44..48; zeroed]
+    --
+    +{static} FAMILY_EULER..FAMILY_TSIT5_ADAPTIVE (0..4) | FLAG_* (bits 0..3)
+    +{static} const rectified_flow_heun_28(): Self
+    +validate(&self): FrameworkResult<()>
+    +to_continuous_ode_config(&self): FrameworkResult<ContinuousOdeConfig>
+  }
+
+  class CfgGuidanceSpec <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +guidance_scale: f64 [@0..8; e.g. 7.5]
+    +uncond_dropout_prob: f64 [@8..16; e.g. 0.10]
+    +rescale_phi: f32 [@16..20; in 0..=1]
+    +guidance_interval_min_t: f32 [@20..24]
+    +guidance_interval_max_t: f32 [@24..28]
+    +flags: u32 [@28..32; FLAG_BATCHED_2B_PASS / ZERO_NULL_COND / RESCALE_STD]
+    --
+    +{static} const standard(guidance_scale: f64, uncond_dropout_prob: f64): Self
+    +validate(&self): FrameworkResult<()>
+    +const is_batched_2b(&self): bool | +const is_active_at(&self, t: f32): bool
+  }
+
+  enum NoiseScheduleKind <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
+    Ddpm = 0
+    RectifiedFlow = 1
+    FlowMatching = 2
+    Edm = 3
+    --
+    +const predicts_velocity(self): bool
+    +const uses_sigma_preconditioning(self): bool
+    +const default_time_bounds(self): (f64, f64)
+  }
+}
+
+class "L6 Gate 0 DIP & Training Core (170 / 174 / 176 / 177 — P9-R9)\n170::ICoPersistableState (Gate 0 DIP 10-method &self; 0 E0191)\n170::{ControlPlane, RunEpochId (16B), FrameworkError, FrameworkResult<T>}\n174::{AsyncCheckpointEngine, CheckpointVersionId (P9-R10)}\n176::StepOrchestrator | 177::{Optimizer, DynamicLossScaler}" as EXT_170_DIP_L6 <<external, synop-framework 170..177>> #F8FAFC;line:64748B
+class "L3a Bio, ODE, PINN & IR (107 / 109 / 128 / 129 / 131)\n128::{LocalEligibilityTrace, EligibilityTraceMode, EligibilityTraceState}\n129::{AdjointOdeOp, ContinuousOdeConfig, ImplicitAndOdeAdjoint,\n  ImplicitSolveDiagnostics, OdeIntegratorKind (1B), PinnDifferentialOps}\n107::{NodePathId, ParamPathId} | 109::SpikingStateSlot | 131::{SsaIrStore, IrModuleId}" as EXT_128_129_NN <<external, synop-nn 107..131>> #F8FAFC;line:64748B
+class "L4 Model, Weights & Strict Isolation (153 / 155 / 156 / 157 — P9-R2)\n155::ModelInstance [canonical; alias ModelRuntime]\n156::WeightBank [canonical; alias WeightBufferView]\n157::ModelStateSlot [Gate 0 2.2 #6: STRICTLY SEPARATED, 0B EMA!]\n153::SnnForensicsRecord" as EXT_155_157_L4 <<external, synop-model + inspect 153..157>> #F8FAFC;line:64748B
+class "L0..L2 DType, HAL Sync & PRNG (001..092)\n001::ScalarDType (1B) | 011::ShardingSpecId | 013::ExecutionContext\n042::{ForkEpochStamp, MonotonicClock} | 051::HalEventToken (24B)\n052::{ExecutionStream, HardwareDevice} | 053::EventFlags | 074::PrngKeyHandle | 092::Tensor" as EXT_L0_L2_HAL <<external, foundation + hal + tensor>> #F8FAFC;line:64748B
+
+' Strict 3 / 2 / 3 Grid Layout
+DiffusionFlowWorkflow -[hidden]right-> BioLocalLearningWorkflow
+BioLocalLearningWorkflow -[hidden]right-> PinnPhysicsWorkflow
+
+AsyncEmaStateSlot -[hidden]right-> BioDiffMetrics
+
+OdeSamplerConfig -[hidden]right-> CfgGuidanceSpec
+CfgGuidanceSpec -[hidden]right-> NoiseScheduleKind
+
+' Internal Vertical Relationships (Top -> Down)
+DiffusionFlowWorkflow o-down- AsyncEmaStateSlot : "ema_slot:\nOption<Arc>"
+DiffusionFlowWorkflow .down.> BioDiffMetrics : "train_step()"
+BioLocalLearningWorkflow .down.> BioDiffMetrics : "step_online_horizon()"
+PinnPhysicsWorkflow .down.> BioDiffMetrics : "train_pinn_step()"
+
+DiffusionFlowWorkflow *-down- OdeSamplerConfig : "sampler_cfg (48B)"
+DiffusionFlowWorkflow *-down- CfgGuidanceSpec : "cfg_spec (32B)"
+DiffusionFlowWorkflow *-down- NoiseScheduleKind : "noise_schedule (1B)"
+AsyncEmaStateSlot -[hidden]down-> OdeSamplerConfig
+BioDiffMetrics -[hidden]down-> NoiseScheduleKind
+
+' Anchor All 4 External Boxes Strictly Below Row 3
+OdeSamplerConfig -[hidden]down-> EXT_170_DIP_L6
+CfgGuidanceSpec -[hidden]down-> EXT_128_129_NN
+NoiseScheduleKind -[hidden]down-> EXT_155_157_L4
+EXT_170_DIP_L6 -[hidden]right-> EXT_128_129_NN
+EXT_128_129_NN -[hidden]right-> EXT_155_157_L4
+EXT_155_157_L4 -[hidden]right-> EXT_L0_L2_HAL
+
+' External Downward Dependencies (Strictly Acyclic)
+AsyncEmaStateSlot ..down..|> EXT_170_DIP_L6 : "impl 170::ICoPersistableState\n(unified &self DIP P9-R9)"
+DiffusionFlowWorkflow .down.> EXT_128_129_NN : "129::AdjointOdeOp"
+BioLocalLearningWorkflow .down.> EXT_128_129_NN : "128::LocalEligibilityTrace\n+ 109::SpikingStateSlot"
+PinnPhysicsWorkflow .down.> EXT_128_129_NN : "129::PinnDifferentialOps\n+ 131::SsaIrStore"
+OdeSamplerConfig .down.> EXT_128_129_NN : "embeds 129::OdeIntegratorKind\n-> ContinuousOdeConfig"
+AsyncEmaStateSlot .down.> EXT_155_157_L4 : "from_model_weights(&156::WeightBank)\n(0B EMA in L4 157::ModelStateSlot)"
+AsyncEmaStateSlot .down.> EXT_L0_L2_HAL : "051::HalEventToken async fence\non s=1 ema_stream"
+
+legend bottom
+  **Class 183 Invariants (crates/synop-framework/src/workflows/bio_and_diff.rs — EXACT 8 Concrete Types · Gate 0 2.2 #6 · P9-R2 / P9-R9)**
+  • **Gate 0 2.2 #6 Physical StateSlot Isolation & P9-R9 DIP**: AsyncEmaStateSlot resides strictly in L6 (0B EMA in L4 157::ModelStateSlot / ModelStateContainer),
+    overlaps s=1 EMA lerp against s=0 training via 051::HalEventToken without host sync, and implements unified &self 170::ICoPersistableState for 2PC + N->M DCP snapshots.
+  • **Pure C99 POD vs Rust Layout Lock**: CfgGuidanceSpec (32B) and BioDiffMetrics (96B) are Pure C99 PODs (0B implicit pad). OdeSamplerConfig (48B, align(8), 0-Pad) is a
+    repr(C) Rust Layout Lock (NOT extern "C" FFI) because it embeds Rust repr(u8) enums 129::OdeIntegratorKind and 001::ScalarDType (F32/F64 strictly validated).
+  • **Scientific AI & O(1) Local Plasticity**: DiffusionFlowWorkflow drives 129::AdjointOdeOp + 2B CFG; BioLocalLearningWorkflow drives 128::LocalEligibilityTrace in O(1) HBM
+    with 153::SnnForensicsRecord homeostasis; PinnPhysicsWorkflow enforces F32/F64 coordinate precision via 129::PinnDifferentialOps.
+endlegend
+
+@enduml

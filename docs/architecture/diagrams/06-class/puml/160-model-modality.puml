@@ -1,0 +1,216 @@
+@startuml SynOP_Class_160_Model_Modality
+title SynOP Class 160 — crates/synop-model/src/modality.rs (6-Family Multimodal Router, HERO 32B BLAKE2b ModalityHash P9-R4, Pluggable Codecs & GATE-07 FP32 Guard)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-model/src/modality.rs (EXACT 10 Concrete Types · 6 Modality Families · HERO 32B Pure C99 ModalityHash P9-R4 · 0-E0191 Codecs · GATE-07 FP32 Coord Gate)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Top-Level Router, Thread-Safe Codec Registry & Declarative Encoder-Projector Bridge
+  class ModalityRouter <<rust, service, Top-Level 6-Family Multimodal Orchestrator & Backbone Splicer>> #CCFBF1;line:0D9488 {
+    -instance: Arc<ModelInstance>  [155 frozen multi-net runtime]
+    -codecs: Arc<ModalityCodecRegistry>  [pluggable input/output codecs]
+    -bridges: Box<[EncoderProjectorBridge]>  [sorted asc by ModalityKind]
+    -default_backbone_role: NetRole  [155 2B; e.g. BACKBONE]
+    --
+    +{static} new(instance: Arc<ModelInstance>, codecs: Arc<ModalityCodecRegistry>,\n    bridges: Vec<EncoderProjectorBridge>, default_backbone_role: NetRole): ModelResult<Self>
+    +bridge_for(&self, kind: ModalityKind): Option<&#38;EncoderProjectorBridge>  [O(log 6)]
+    +encode_and_project(&self, items: &[(ModalityPayload, ModalityHash)],\n    state: Option<&#38;mut ModelStateContainer>, hints: &ForwardHints<'_>): ModelResult<EncodedModalityBatch>
+    +encode_raw_and_project(&self, raw_items: &[(ModalityKind, &[u8])],\n    state: Option<&#38;mut ModelStateContainer>, hints: &ForwardHints<'_>): ModelResult<EncodedModalityBatch>
+    +decode_output(&self, kind: ModalityKind, output: &Tensor, out_bytes: &mut Vec<u8>): ModelResult<()>
+    +codecs(&self): &Arc<ModalityCodecRegistry> | +instance(&self): &Arc<ModelInstance>
+    +const default_backbone_role(&self): NetRole
+  }
+
+  class ModalityCodecRegistry <<rust, service, Default, Thread-Safe Pluggable Codec Registry, 0 Monolith Decoders in L4>> #CCFBF1;line:0D9488 {
+    -input_codecs: RwLock<BTreeMap<ModalityKind, Arc<dyn ModalityInputCodec>>>
+    -output_codecs: RwLock<BTreeMap<ModalityKind, Arc<dyn ModalityOutputCodec>>>
+    --
+    +{static} new(): Self
+    +register_input(&self, codec: Arc<dyn ModalityInputCodec>): ModelResult<()>
+    +register_output(&self, codec: Arc<dyn ModalityOutputCodec>): ModelResult<()>
+    +input_codec(&self, kind: ModalityKind): ModelResult<Arc<dyn ModalityInputCodec>>
+    +output_codec(&self, kind: ModalityKind): ModelResult<Arc<dyn ModalityOutputCodec>>
+    +supported_input_kinds(&self): Vec<ModalityKind>
+    +supported_output_kinds(&self): Vec<ModalityKind>
+  }
+
+  class EncoderProjectorBridge <<rust, value, Clone, Declarative Encoder / Projector / Target Role Bridge>> #DBEAFE;line:2563EB {
+    +kind: ModalityKind  [1B]
+    +encoder_role: NetRole  [155 2B]
+    +projector_role: Option<NetRole>  [155 2B NPO]
+    +target_role: NetRole  [155 2B]
+    +output_dim: u32
+    +requires_state_slot: Option<StateSlotKey>  [157 8B; streaming SNN / Audio]
+    +requires_fp32_coords: bool  [GATE-07 auto-set for 3D / E(3)]
+    --
+    +{static} new(kind: ModalityKind, encoder_role: NetRole, projector_role: Option<NetRole>,\n    target_role: NetRole, output_dim: u32): ModelResult<Self>
+    +const with_state_slot(self, key: StateSlotKey): Self
+    +validate_against_registry(&self, registry: &NetRegistry): ModelResult<()>
+    +execute(&self, instance: &ModelInstance, payload: &ModalityPayload,\n    mm_hash: ModalityHash, token_offset: u32, state: Option<&#38;mut ModelStateContainer>,\n    hints: &ForwardHints<'_>): ModelResult<(Tensor, ModalitySpanHeader)>
+  }
+
+  ' Row 2: Two 0-E0191 Codec Plugin Traits & Unified Projected Sequence Batch
+  interface ModalityInputCodec <<rust, trait, dyn-compatible, 0 E0191 / 0 E0038, Send + Sync, Pre-Processing Plugin>> #FEF3C7;line:D97706 {
+    +codec_id(&self): u32
+    +codec_name(&self): &'static str
+    +modality_kind(&self): ModalityKind
+    +encode_raw(&self, raw_bytes: &[u8],\n    device: DeviceHandle): ModelResult<(ModalityPayload, ModalityHash)>
+    +compute_content_hash(&self, payload: &ModalityPayload): ModelResult<ModalityHash>
+    +validate_payload(&self, payload: &ModalityPayload): ModelResult<()>  [default -> payload.validate()]
+    --
+    .. 0 E0191 / 0 E0038 Witness ..
+    const _: Option<&#38;dyn ModalityInputCodec> = None;
+  }
+
+  interface ModalityOutputCodec <<rust, trait, dyn-compatible, 0 E0191 / 0 E0038, Send + Sync, Post-Processing Plugin>> #FEF3C7;line:D97706 {
+    +codec_id(&self): u32
+    +codec_name(&self): &'static str
+    +modality_kind(&self): ModalityKind
+    +decode_tensor(&self, output: &Tensor, out_bytes: &mut Vec<u8>): ModelResult<()>
+    +decode_to_payload(&self, output: &Tensor): ModelResult<ModalityPayload>
+    --
+    .. 0 E0191 / 0 E0038 Witness ..
+    const _: Option<&#38;dyn ModalityOutputCodec> = None;
+  }
+
+  class EncodedModalityBatch <<rust, value, Clone, Unified Projected Backbone Sequence & Folded 32B ModalityHash>> #DBEAFE;line:2563EB {
+    +embeddings: Tensor  [092 shape [total_tokens, d_model]]
+    +spans: Box<[ModalitySpanHeader]>  [48B headers with per-span mm_hash]
+    +combined_mm_hash: ModalityHash  [folded 32B hash -> L5 163::RadixEdgeKey]
+    +position_ids_nd: Option<Tensor>  [optional 1D or 3D M-RoPE positions]
+    +total_tokens: u32
+    --
+    +embeddings(&self): &Tensor | +spans(&self): &[ModalitySpanHeader]
+    +const combined_mm_hash(&self): ModalityHash
+    +has_non_text_modality(&self): bool
+  }
+
+  ' Row 3: 1B ModalityKind, HERO 32B ModalityHash (P9-R4), 48B SpanHeader & 6-Family ModalityPayload
+  enum ModalityKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Ord + Hash, 6 Families>> #EDE9FE;line:7C3AED {
+    TextToken = 0
+    VisionPatchVideo = 1
+    AudioSpectral = 2
+    PointCloudVoxel3d = 3
+    MolecularGraphE3 = 4
+    SpikeAerStream = 5
+    --
+    +const canonical_name(self): &'static str
+    +const requires_fp32_coords(self): bool  [PointCloudVoxel3d | MolecularGraphE3]
+    +const default_encoder_role(self): NetRole
+  }
+
+  class ModalityHash <<rust, HERO Pure C99 POD, repr(C, align(8)), EXACT 32B BLAKE2b-256, 0-Pad, Copy + Ord + Hash, P9-R4>> #FEF3C7;line:D97706 {
+    +digest: [u8; 32] [@0..32; BLAKE2b-256 content digest]
+    --
+    +{static} DOMAIN_PERSONAL: [u8; 16] = b"SynOP-MM-v1.3\0\0\0"
+    +{static} NONE: Self = { digest: [0u8; 32] }
+    +{static} from_payload_bytes(kind: ModalityKind, codec_id: u32,\n    shape: &[i64], format: StorageFormat, raw_bytes: &[u8]): Self
+    +{static} combine(hashes: &[Self]): Self  [order-sensitive multi-item fold]
+    +{static} const from_bytes(digest: [u8; 32]): Self
+    +const as_bytes(&self): &[u8; 32] | +is_none(self): bool
+    +const fast_hash64(self): u64
+    .. Direct L5 Embedding Contract (P9-R4) ..
+    Embedded directly by 161::AdmissionRequest & 163::RadixEdgeKey
+    (permanently eliminates 64-bit multimodal birthday collisions!)
+  }
+
+  class ModalitySpanHeader <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 48B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +mm_hash: ModalityHash [@0..32; 32B align 8 Pure C99 POD]
+    +token_offset: u32 [@32..36; start idx in backbone seq]
+    +token_len: u32 [@36..40; projected virtual token count]
+    +encoder_role: NetRole [@40..42; 2B NonZeroU16]
+    +projector_role: Option<NetRole> [@42..44; 2B NonZeroU16 NPO]
+    +kind: ModalityKind [@44; 1B]
+    +coord_dtype: Option<ScalarDType> [@45; 1B NPO; F32|F64 when 3D/E(3)]
+    +flags: u16 [@46..48]
+    --
+    +{static} FLAG_PREFIX_CACHE_ELIGIBLE=1 shl 0 | FLAG_STREAMING_STATEFUL=1 shl 1
+    +{static} FLAG_BITPACKED_SPIKE=1 shl 2 | FLAG_FP32_COORD_VERIFIED=1 shl 3
+  }
+
+  enum ModalityPayload <<rust, enum, Clone, Strongly-Typed 6-Family Payload, GATE-07 FP32 Coord & BitPacked1 Guard>> #EDE9FE;line:7C3AED {
+    {field} TextToken { token_ids: Tensor, attention_mask: Option<Tensor>, position_ids: Option<Tensor> }
+    {field} VisionPatchVideo { pixels_or_patches: Tensor, grid_thw: [u32; 3], patch_size: u16, temporal_patch_size: u16 }
+    {field} AudioSpectral { samples_or_spec: Tensor, sample_rate_hz: u32, hop_length: u32, is_spectral_domain: bool }
+    {field} PointCloudVoxel3d { coords_fp32: Tensor, features: Option<Tensor>, voxel_grid: Option<Arc<SparseVoxelGrid>> }
+    {field} MolecularGraphE3 { topology: Arc<GraphTopology>, positions_fp32: Tensor, node_features: Tensor, edge_features: Option<Tensor>, node_irreps: Irreps }
+    {field} SpikeAerStream { spikes_or_packets: Tensor, num_neurons: u32, num_timesteps: u32, dt_us: u32, is_bitpacked1: bool }
+    --
+    +const kind(&self): ModalityKind | +device(&self): DeviceHandle
+    +validate(&self): ModelResult<()>  [GATE-07 F32|F64 coords + BitPacked1 check]
+  }
+}
+
+class "Intra-Crate L4 Peers (155 / 157 — Strictly Acyclic)\n155::{ModelInstance, NetRegistry, NetRole, ModelError, ModelResult}\n157::{ModelStateContainer, StateSlotKey}\n(streaming SNN / causal Audio stateful encoder projection)" as EXT_L4_PEERS <<external, synop-model 155 / 157>> #F8FAFC;line:64748B
+class "Domain Tensor Structures & AER (075 / 092 / 103 / 104)\n092::Tensor (8B CoW) | 075::EventStreamAer (spike AER)\n103::SparseVoxelGrid (3D voxels) | 103::GraphTopology (dual CSR/CSC)\n104::Irreps (E(3) equivariant node irreps)" as EXT_TENSOR_DOMAIN <<external, compute 075 + tensor 092..104>> #F8FAFC;line:64748B
+class "DType, OpSchema & ForwardHints (001 / 011 / 108)\n001::{ScalarDType (1B), StorageFormat (8B; BitPacked1)}\n011::DeviceHandle (8B) | 108::ForwardHints" as EXT_DTYPE_NN <<external, dtype 001 + opschema 011 + nn 108>> #F8FAFC;line:64748B
+class "L5 Prefix Cache & Admission Consumers (161 / 163 — P9-R4, 0 Upward Dep)\n161::AdmissionRequest & 163::RadixEdgeKey\nDirectly embed 32B 160::ModalityHash (ModalityHash::NONE == [0; 32])\nEliminates 64-bit cross-image/cross-tenant prefix hash collisions!" as EXT_L5_PREFIX <<external, L5 161 / 163 P9-R4>> #F8FAFC;line:64748B
+
+' Internal Relationships (All Horizontal Edges Left-to-Right: Registry -> Router -> Bridge)
+ModalityCodecRegistry -right-o ModalityRouter : "codecs:\nArc<Registry>"
+ModalityRouter *-right- EncoderProjectorBridge : "bridges:\nBox<[Bridge]>"
+ModalityRouter .down.> EncodedModalityBatch : "encode_and_project()\nencode_raw_and_project()"
+ModalityCodecRegistry o-down- ModalityOutputCodec : "BTreeMap<Kind,\nArc<dyn OutputCodec>>"
+ModalityCodecRegistry o-down- ModalityInputCodec : "BTreeMap<Kind,\nArc<dyn InputCodec>>"
+ModalityOutputCodec .down.> ModalityPayload : "decode_to_payload()"
+ModalityInputCodec .down.> ModalityPayload : "encode_raw()"
+ModalityInputCodec .down.> ModalityHash : "compute_content_hash()"
+EncodedModalityBatch *-down- ModalitySpanHeader : "spans: Box<[48B]>"
+EncodedModalityBatch *-down- ModalityHash : "combined_mm_hash (32B)"
+EncoderProjectorBridge .down.> ModalitySpanHeader : "execute() emits\n(Tensor, 48B Header)"
+ModalityPayload .right.> ModalityKind : "kind()"
+ModalitySpanHeader *-left- ModalityKind : "kind (1B)"
+ModalitySpanHeader *-right- ModalityHash : "mm_hash (32B)"
+
+' Clean 3 / 3 / 4 Grid Layout
+ModalityCodecRegistry -[hidden]right-> ModalityRouter
+ModalityRouter -[hidden]right-> EncoderProjectorBridge
+
+ModalityCodecRegistry -[hidden]down-> ModalityOutputCodec
+ModalityOutputCodec -[hidden]right-> ModalityInputCodec
+ModalityInputCodec -[hidden]right-> EncodedModalityBatch
+
+ModalityOutputCodec -[hidden]down-> ModalityPayload
+ModalityPayload -[hidden]right-> ModalityKind
+ModalityKind -[hidden]right-> ModalitySpanHeader
+ModalitySpanHeader -[hidden]right-> ModalityHash
+
+' Anchor External Tier Cleanly Below Row 3
+ModalityPayload -[hidden]down-> EXT_TENSOR_DOMAIN
+ModalityKind -[hidden]down-> EXT_DTYPE_NN
+ModalitySpanHeader -[hidden]down-> EXT_L5_PREFIX
+ModalityHash -[hidden]down-> EXT_L4_PEERS
+EXT_TENSOR_DOMAIN -[hidden]right-> EXT_DTYPE_NN
+EXT_DTYPE_NN -[hidden]right-> EXT_L5_PREFIX
+EXT_L5_PREFIX -[hidden]right-> EXT_L4_PEERS
+
+' External Relationships (Strictly Acyclic Downward)
+ModalityPayload o-down- EXT_TENSOR_DOMAIN : "103::SparseVoxelGrid /\nGraphTopology + 104::Irreps"
+ModalitySpanHeader *-down- EXT_DTYPE_NN : "001::ScalarDType (1B NPO)\n+ 011::DeviceHandle"
+ModalityHash <--* EXT_L5_PREFIX : "161::AdmissionRequest &\n163::RadixEdgeKey embed 32B (P9-R4)"
+ModalityRouter o-down- EXT_L4_PEERS : "Arc<155::ModelInstance> +\n157::ModelStateContainer"
+
+legend bottom
+  **Class 160 Invariants (crates/synop-model/src/modality.rs — EXACT 10 Concrete Types · 6 Modality Families · HERO 32B ModalityHash P9-R4 · GATE-07)**
+  • **6-Family Multimodal Coverage & Pluggable 0-E0191 Codecs**: ModalityKind (1B Pure C99 POD) & ModalityPayload cover TextToken, VisionPatchVideo, AudioSpectral,
+    PointCloudVoxel3d (103::SparseVoxelGrid), MolecularGraphE3 (103::GraphTopology + 104::Irreps), and SpikeAerStream (001::BitPacked1 / 075::EventStreamAer) via pluggable codecs.
+  • **HERO 32B Pure C99 POD ModalityHash (P9-R4)**: #[repr(C, align(8))] BLAKE2b-256 digest (ModalityHash::NONE == [0;32]) is embedded directly inside L5 161::AdmissionRequest
+    & 163::RadixEdgeKey(tokens, adapter_slot_id, 160::ModalityHash, quant_fp), permanently eliminating 64-bit multimodal prefix cache birthday collisions.
+  • **GATE-07 FP32 Coordinate Gate & 48B ModalitySpanHeader**: ModalityPayload::validate() rejects non-(F32 | F64) coordinates on PointCloudVoxel3d and MolecularGraphE3
+    (ModelError::ModalityCoordPrecisionViolation). ModalitySpanHeader (48B align 8) is a 0-pad Rust Layout Lock (NOT extern "C" FFI) splicing spans into EncodedModalityBatch.
+endlegend
+
+@enduml

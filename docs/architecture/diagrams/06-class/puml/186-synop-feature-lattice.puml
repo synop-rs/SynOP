@@ -1,0 +1,167 @@
+@startuml SynOP_Class_186_Synop_Feature_Lattice
+title SynOP Class 186 — crates/synop/src/features.rs (HERO 64B const CompileTimeFeatureReport, FeatureLattice, CapabilityNegotiator, 4B BackendFeatureMask & 0-target_os-cfg BuildMetadata)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop/src/features.rs (EXACT 7 Concrete Types · Pure Leaf Inside synop · HERO 64B const Pure C99 POD · 0 target_os cfg GATE-02 · 0 Static Vendor SDKs GATE-03 · P9-R14)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Runtime Guard, Lattice Validator & Compile x Dynamic Probe Negotiator
+  class FeatureGateGuard <<rust, guard, Copy + Eq, Lightweight O(1) Runtime Tier / Backend / Op Guard>> #DBEAFE;line:2563EB {
+    -compile_report: CompileTimeFeatureReport  [64B]
+    -active_backends: BackendFeatureMask  [4B]
+    -active_op_gates: FeatureGateMask  [010]
+    --
+    +{static} const new(compile_report: CompileTimeFeatureReport,\n    active_backends: BackendFeatureMask, active_op_gates: FeatureGateMask): Self
+    +const require_tier(&self, tier: FeatureTier): Result<(), FeatureTier>
+    +const require_backend(&self, required: BackendFeatureMask): Result<(), BackendFeatureMask>
+    +const require_op_gates(&self, required: FeatureGateMask): Result<(), FeatureGateMask>
+    +const active_backends(&self): BackendFeatureMask
+    +const active_op_gates(&self): FeatureGateMask
+  }
+
+  class FeatureLattice <<rust, service, Copy + Eq, Compile-Time & Runtime Cargo Feature Closure>> #CCFBF1;line:0D9488 {
+    -report: CompileTimeFeatureReport  [64B const C99 POD]
+    --
+    +{static} CURRENT: Self = { report: CompileTimeFeatureReport::CURRENT }
+    +{static} const from_report(report: CompileTimeFeatureReport): Self
+    +const report(&self): CompileTimeFeatureReport
+    +const is_closed(&self): bool  [GATE-01 12-crate DAG transitive closure]
+    +const satisfies_tier_mask(&self, required_mask: u32): bool
+    +const verify_tier_mask(&self, required_mask: u32): Result<(), FeatureTier>
+    +const join(self, other: Self): Self  [lattice supremum OR]
+    +const meet(self, other: Self): Self  [lattice infimum AND]
+  }
+
+  class CapabilityNegotiator <<rust, service, Copy + Eq, Compile-Time Lattice x 054 Dynamic HAL Probe>> #CCFBF1;line:0D9488 {
+    -lattice: FeatureLattice
+    --
+    +{static} const from_compile_time(lattice: FeatureLattice): Self
+    +discover_live_backends(&self, probe_reports: &[DriverProbeReport])\n    : BackendFeatureMask  [live available intersect compiled; 0 static SDKs]
+    +negotiate_backends(&self, required: BackendFeatureMask,\n    probe_reports: &[DriverProbeReport], allow_cpu_fallback: bool)\n    : Result<BackendFeatureMask, BackendFeatureMask>  [Ok(live) or Err(missing)]
+  }
+
+  ' Row 2 (4): 1B FeatureTier, HERO 64B const Report, 4B Transparent Mask & const BuildMetadata
+  enum FeatureTier <<rust, enum, repr(u8), EXACT 1B, align(1), 8 Workspace Tiers, Copy + Ord + Hash>> #F3E8FF;line:7C3AED {
+    OpsCore = 0
+    Compute = 1
+    Nn = 2
+    Inspect = 3
+    Model = 4
+    Serve = 5
+    Framework = 6
+    Translate = 7
+    --
+    +{static} COUNT: usize = 8 | ALL: [Self; 8]
+    +const bit(self): u32
+    +const cargo_feature_name(self): &'static str
+    +const transitive_deps_mask(self): u32  [GATE-01 DAG closure]
+    +{static} const from_u8(raw: u8): Option<Self>
+  }
+
+  class CompileTimeFeatureReport <<rust, HERO Pure C99 POD, repr(C), EXACT 64B 1xCL, align(8), 0-Pad, const Copy + Eq>> #FEF3C7;line:D97706 {
+    +opschema_gate_mask: u64 [@0..8; 010::FeatureGateMask::current_build()]
+    +abi_handshake_u64: u64 [@8..16; MAJ:8 MIN:8 PATCH:8 FEAT:40 ADR-015]
+    +abi_version_packed: u32 [@16..20; 0x0001_0003 v1.3]
+    +enabled_tiers_mask: u32 [@20..24; FeatureTier bitmask]
+    +compiled_backends: BackendFeatureMask [@24..28; 4B transparent u32]
+    +schema_abi_version: u32 [@28..32; 0x0001_0003]
+    +enabled_core_op_count: u16 [@32..34] | +pruned_core_op_count: u16 [@34..36]
+    +feature_flags: u32 [@36..40; FLAG_*]
+    +_reserved: [u64; 3] [@40..64; zeroed]
+    --
+    +{static} ABI_VERSION_V1_3: u32 = 0x0001_0003 | CURRENT: Self
+    +{static} FLAG_NO_STD_COMPAT..FLAG_LATTICE_CLOSED (bits 0..5)
+    +{static} const capture_compile_time(): Self
+    +{static} const is_tier_mask_closed(mask: u32): bool
+    +const has_tier(&self, tier: FeatureTier): bool
+    +const has_l6_framework(&self): bool
+  }
+
+  class BackendFeatureMask <<rust, value, repr(transparent) Pure C99 POD, EXACT 4B u32, align(4), 0-Pad, Copy + Hash>> #E0E7FF;line:4F46E5 {
+    +0: u32  [bits 0..8 compute; bits 16..21 collectives]
+    --
+    +{static} EMPTY: Self = 0 | CPU..WEBGPU_WASM (bits 0..8)
+    +{static} COLL_NCCL_RCCL..COLL_RUSTLS_MTLS (bits 16..21)
+    +const raw(self): u32 | +const is_empty(self): bool
+    +const union(self, rhs: Self): Self | +const intersect(self, rhs: Self): Self
+    +const difference(self, rhs: Self): Self | +const contains(self, req: Self): bool
+    +{static} const from_device_kind(kind: DeviceKind): Self
+    +{static} const current_compiled(): Self  [pure Cargo cfg! feature flags]
+  }
+
+  class BuildMetadata <<rust, value, const Copy + Eq, Pure Rust NO repr(C) Fat Ptrs, 0 target_os cfg GATE-02>> #DBEAFE;line:2563EB {
+    +synop_version: &'static str  [env!("CARGO_PKG_VERSION")]
+    +git_sha: &'static str  [option_env!("SYNOP_GIT_SHA")]
+    +rustc_version: &'static str  [option_env!("SYNOP_RUSTC_VERSION")]
+    +target_triple: &'static str  [build.rs CARGO_CFG_TARGET_*; 0 target_os cfg]
+    +cargo_profile: &'static str  [option_env!("SYNOP_BUILD_PROFILE")]
+    +abi_version_packed: u32  [0x0001_0003]
+    +abi_major: u8 | +abi_minor: u8 | +abi_patch: u8
+    +static_vendor_sdk_links: u32  [compile-time invariant == 0 GATE-03]
+    +has_l6_framework_symbols: bool  [cfg!(feature = "framework")]
+    --
+    +{static} CURRENT: Self
+    +const is_abi_v1_3(&self): bool
+    +const satisfies_zero_static_vendor_sdks(&self): bool
+  }
+}
+
+class "L0 OpSchema & Device Handles (010 / 011)\n010::FeatureGateMask::{current_build, raw, is_satisfied_by}\n011::DeviceKind::{raw, OOT_BASE}" as EXT_010_011_SCHEMA <<external, synop-opschema 010..011>> #F8FAFC;line:64748B
+class "L0 Dynamic HAL Driver Probe (054 — 0 Static Vendor SDKs GATE-03)\n054::DriverProbeReport { device_kind, availability, device_count }\n054::BackendAvailability::Available" as EXT_054_PROBE <<external, synop-hal::registry 054>> #F8FAFC;line:64748B
+class "Intra-Crate Upstream Consumer (185 — Strictly Acyclic 185 -> 186)\n185::synop::runtime::{SynopRuntime, RuntimeBuilder, PreludeExports, SynopError}\n(186 is a pure leaf inside crates/synop: ZERO imports from 185!)" as EXT_185_UPSTREAM <<external, upstream consumer 185>> #F8FAFC;line:64748B
+
+' Strict 3 / 4 Grid Layout (Clean Single-Row Bottom Externals)
+FeatureGateGuard -[hidden]right-> FeatureLattice
+CapabilityNegotiator *-left- FeatureLattice : "lattice"
+
+FeatureTier -[hidden]right-> CompileTimeFeatureReport
+CompileTimeFeatureReport -[hidden]right-> BackendFeatureMask
+BackendFeatureMask -[hidden]right-> BuildMetadata
+
+' Internal Vertical & Horizontal Relationships (Zero Awkward Crossings)
+FeatureGateGuard .down.> FeatureTier : "require_tier()"
+FeatureGateGuard *-down- CompileTimeFeatureReport : "compile_report"
+FeatureLattice .down.> FeatureTier : "verify_tier_mask()"
+FeatureLattice *-down- CompileTimeFeatureReport : "report (64B const)"
+CapabilityNegotiator .down.> BackendFeatureMask : "discover / negotiate"
+CompileTimeFeatureReport .left.> FeatureTier : "has_tier() / closure"
+CompileTimeFeatureReport *-right- BackendFeatureMask : "compiled_backends (4B)"
+BuildMetadata .left.> CompileTimeFeatureReport : "ABI_VERSION_V1_3"
+
+' Anchor All 3 External Boxes Strictly Side-by-Side Below Row 2
+CompileTimeFeatureReport -[hidden]down-> EXT_010_011_SCHEMA
+BackendFeatureMask -[hidden]down-> EXT_054_PROBE
+BuildMetadata -[hidden]down-> EXT_185_UPSTREAM
+EXT_010_011_SCHEMA -[hidden]right-> EXT_054_PROBE
+EXT_054_PROBE -[hidden]right-> EXT_185_UPSTREAM
+
+' External Dependencies (Strictly Acyclic, Clean Single-Row Bottom)
+FeatureGateGuard *-down- EXT_010_011_SCHEMA : "active_op_gates:\n010::FeatureGateMask"
+CompileTimeFeatureReport .down.> EXT_010_011_SCHEMA : "010::FeatureGateMask::current_build()"
+BackendFeatureMask .down.> EXT_010_011_SCHEMA : "from_device_kind(011::DeviceKind)"
+CapabilityNegotiator .down.> EXT_054_PROBE : "discover_live_backends(&[054::DriverProbeReport])"
+BuildMetadata <-down.. EXT_185_UPSTREAM : "consumed by 185\n(0 imports from 185)"
+
+legend bottom
+  **Class 186 Invariants (crates/synop/src/features.rs — EXACT 7 Concrete Types · Pure Leaf · GATE-01 / GATE-02 / GATE-03 / GATE-04 / P9-R14)**
+  • **Hero 64B const Pure C99 POD & 4B Transparent Mask**: CompileTimeFeatureReport (64B 1x CL, align(8), 0-Pad) packs ADR-015 64-bit abi_handshake_u64,
+    010::FeatureGateMask, FeatureTier closure bits, and 4B repr(transparent) BackendFeatureMask at compile time (CURRENT) with zero runtime init overhead.
+  • **Zero OS cfg Gates & Zero Static Vendor SDKs (GATE-02 / GATE-03 / P9-R14)**: BuildMetadata (pure Rust const Copy, no repr(C) due to &'static str fat pointers)
+    emits target_triple solely via build.rs CARGO_CFG_TARGET_* env vars (0 target_os cfg branches) and locks static_vendor_sdk_links == 0.
+  • **Compile x Dynamic Negotiation**: FeatureLattice validates GATE-01 downward DAG closure; CapabilityNegotiator intersects compiled features with 054::DriverProbeReport.
+endlegend
+
+@enduml

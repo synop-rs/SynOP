@@ -1,0 +1,209 @@
+@startuml SynOP_Class_184_Fw_Workflows_Elastic
+title SynOP Class 184 — crates/synop-framework/src/workflows/elastic.rs (Gate 0 2.2 #1 ElasticQuorumCoordinator impl 170::IQuorumCoordinator P9-R8, D-State Watchdog, FaultDetector & ElasticReconfigureEngine)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/elastic.rs (EXACT 8 Concrete Types · Gate 0 2.2 #1 impl 170::IQuorumCoordinator P9-R8 · 0 L6 OS Syscalls GATE-02 · E1/E5/E6/C12)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (2): Reconfigure Orchestrator & Gate 0 DIP Quorum Coordinator
+  class ElasticReconfigureEngine <<rust, orchestrator, Seq 51 4-Stage Elastic Recovery, 0 L0/L1 Recovery Logic>> #CCFBF1;line:0D9488 {
+    -coordinator: Arc<ElasticQuorumCoordinator>
+    -heartbeat_monitor: Arc<MembershipHeartbeatMonitor>
+    -fault_detector: Arc<FaultDetector>
+    -tcp_store: Arc<TcpRustlsRendezvousStore>  [071 E1 invalidate_epoch]
+    -comm_registry: Arc<CommRegistry>  [088 single-axis reconfigure_axis]
+    -reshard_executor: Arc<DistributedReshardExecutor>  [175 N->M DCP]
+    -checkpoint_engine: Arc<AsyncCheckpointEngine>  [174]
+    -control_plane: Arc<ControlPlane>  [170 C12 health FSM rearm]
+    -policy: ElasticPolicyConfig
+    -restarts_executed: AtomicU32
+    --
+    +{static} new(coordinator, heartbeat_monitor, fault_detector, tcp_store,\n    comm_registry, reshard_executor, ckpt_engine, control_plane,\n    policy): FrameworkResult<Self>
+    +execute_recovery(&self, mesh: &DeviceMeshTopology, faulted_axis: MeshSubgroupKey,\n    root_group_id: CollectiveGroupId, new_local_topology: RankTopology,\n    admitted_spares: Vec<Box<str>>, model: &ModelInstance,\n    co_states: &[&dyn ICoPersistableState]): FrameworkResult<ElasticRecoveryReport>
+    +restarts_remaining(&self): u32
+    .. Seq 51 4-Stage Recovery Pipeline ..
+    1. Evict & E1 invalidate_stale_bootstrap -> 2. Stage-1 UUID CAS + Stage-2 Quorum Barrier
+    3. 088::CommRegistry::reconfigure_axis -> 4. Epoch flip + C12 rearm + 175 N->M reshard
+  }
+
+  class ElasticQuorumCoordinator <<rust, HERO Gate 0 2.2 #1, alias ElasticRendezvousPlugin, impl 170::IQuorumCoordinator P9-R8>> #FEF3C7;line:D97706 {
+    -store: Arc<dyn RendezvousStore>  [071 backed by TcpRustlsRendezvousStore]
+    -policy: ElasticPolicyConfig
+    -node_id: Box<str> | -local_rank: AtomicU32
+    -current_epoch: RwLock<ElasticTopologyEpoch>  [64B Rust Lock]
+    -current_membership: RwLock<Option<QuorumMembership>>  [071 SHA-256]
+    -round_store_version: AtomicU64
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(store, policy, node_id, init_rank, init_world,\n    mesh_id: Option<DeviceMeshId>): FrameworkResult<Self>
+    +{static} assign_ranks_natural_sort(node_ids: &[String]): Vec<(String, u32)>
+    +renew_node_lease(&self): FrameworkResult<StoreRecordVersion>  [E2/E3 server TTL]
+    +local_rank(&self): u32 | +topology_epoch(&self): ElasticTopologyEpoch
+    .. impl 170::IQuorumCoordinator (Unified 8-Method + Health Gate 0 DIP P9-R8) ..
+    +coordinator_name(&self): &'static str
+    +current_epoch(&self): FrameworkResult<RunEpochId>
+    +quorum_membership(&self, epoch: RunEpochId): FrameworkResult<QuorumMembership>
+    +claim_epoch_uuid_cas(&self, expected: RunEpochId, uuid: [u8; 16], ttl_ms: u64): FrameworkResult<bool>
+    +quorum_barrier(&self, key: &str, epoch: RunEpochId, rank: u32,\n    min_quorum: u32, digest32: [u8; 32], timeout_ms: u32): FrameworkResult<QuorumMembership>
+    +propose_two_phase_vote(&self, tx_id: u64, epoch: RunEpochId,\n    rank: u32, vote_commit: bool, timeout_ms: u32): FrameworkResult<bool>
+    +publish_epoch_advance(&self, expected: RunEpochId, next: RunEpochId,\n    uuid: [u8; 16], member_ranks: &[u32]): FrameworkResult<RunEpochId>
+    +invalidate_stale_bootstrap(&self, new_epoch: RunEpochId): FrameworkResult<()>  [E1]
+    +is_quorum_healthy(&self, epoch: RunEpochId): bool
+  }
+
+  ' Row 2 (3): PAL Watchdog Monitor, Flight/Transport FaultDetector & Policy Config
+  class MembershipHeartbeatMonitor <<rust, watchdog, 0 L6 OS Syscalls, 042::ProcessInspector D-State, Non-Suicidal E6>> #CCFBF1;line:0D9488 {
+    -local_rank: u32
+    -watched_workers: RwLock<HashMap<u32, (u32, RankHealthStatus, InstantNs)>>
+    -heartbeat_timeout_ns: u64 | -dstate_poll_interval_ns: u64
+    -ipc_channel: Option<Mutex<LocalSecureIpcStream>>  [041]
+    -shm_ring: Option<Arc<MappedFile>>  [039]
+    -non_suicidal_agent: bool  [invariant true E6]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(local_rank, heartbeat_timeout_ms, dstate_poll_interval_ms,\n    ipc_channel, shm_ring): FrameworkResult<Self>
+    +register_worker_pid(&self, rank: u32, pid: u32) | +record_heartbeat(&self, rank: u32)
+    +poll_workers(&self): FrameworkResult<Vec<(u32, RankHealthStatus, Option<ProcessSnapshot>)>>
+    +isolate_wedged_worker_non_suicidal(&self, rank: u32): FrameworkResult<RankHealthStatus>
+  }
+
+  class FaultDetector <<rust, watchdog, 051::TransportAborted + 066::CollectiveFlightRecord + C12 Epoch Rearm>> #CCFBF1;line:0D9488 {
+    -flight_timeout_ms: u32 | -max_transport_aborts_before_evict: u32
+    -peer_abort_counts: RwLock<HashMap<u32, u32>>
+    -suspect_ranks: RwLock<HashMap<u32, (RankHealthStatus, InstantNs, Box<str>)>>
+    -rearm_epoch: AtomicU64
+    --
+    +{static} new(flight_timeout_ms: u32, max_aborts_before_evict: u32): Self
+    +ingest_hal_error(&self, err: &HalError): Option<(u32, RankHealthStatus)>
+    +inspect_flight_dump(&self, dump: &FlightDumpSnapshot): Vec<(u32, RankHealthStatus, u64)>
+    +inspect_coll_heartbeat(&self, hb: &HeartbeatMonitor, rank: u32): Option<RankHealthStatus>
+    +ingest_worker_health(&self, rank: u32, status: RankHealthStatus, detail: impl Into<Box<str>>)
+    +collect_eviction_candidates(&self): Vec<(u32, RankHealthStatus)>
+    +rearm_for_epoch(&self, new_epoch: CommEpoch)  [eliminates C12 permanent latch]
+  }
+
+  class ElasticPolicyConfig <<rust, config, Clone, Enforces E1 & E6 Invariants>> #DBEAFE;line:2563EB {
+    +min_world_size: u32 | +max_world_size: u32
+    +min_quorum_ranks: u32 | +lease_ttl_ms: u64
+    +heartbeat_timeout_ms: u32 | +dstate_poll_interval_ms: u32
+    +reconfigure_timeout_ms: u32 | +max_restarts_per_job: u32
+    +max_transport_aborts_before_evict: u32
+    +non_suicidal_agent_mode: bool  [invariant true E6]
+    +invalidate_bootstrap_each_round: bool  [invariant true E1]
+    +rendezvous_key_prefix: Box<str>
+    --
+    +validate(&self): FrameworkResult<()>
+  }
+
+  ' Row 3 (3): 1B 7-State Health FSM, Recovery Report & 64B Rust Layout Lock Epoch
+  enum RankHealthStatus <<rust, enum, repr(u8), EXACT 1B, align(1), 7-State Worker FSM E5/E6, Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
+    Joining = 0
+    Healthy = 1
+    SuspectMissedHeartbeat = 2
+    KernelDStateWedged = 3
+    TransportAborted = 4
+    TerminatedBySupervisor = 5
+    Evicted = 6
+    --
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const is_eligible_for_quorum(self): bool
+    +const requires_node_replacement(self): bool
+    +const is_terminal(self): bool
+  }
+
+  class ElasticRecoveryReport <<rust, value, Clone, Post-Recovery Audit Receipt>> #DBEAFE;line:2563EB {
+    +previous_epoch: CommEpoch  [065]
+    +new_topology_epoch: ElasticTopologyEpoch  [64B Lock]
+    +faulted_axis: MeshSubgroupKey  [088]
+    +evicted_ranks: Vec<(u32, RankHealthStatus)>
+    +admitted_spares: Vec<Box<str>>
+    +restored_checkpoint: Option<CheckpointVersionId>  [174]
+    +reshard_executed: bool | +health_fsm_rearmed: bool
+    +recovery_duration_ns: u64
+  }
+
+  class ElasticTopologyEpoch <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 64B 1xCL, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +comm_epoch: CommEpoch [@0..8; 065 transparent u64]
+    +round_id: u64 [@8..16] | +sealed_at_ns: InstantNs [@16..24; 042]
+    +leader_claim_uuid: [u8; 16] [@24..40; Stage-1 CAS UUID]
+    +quorum_hash_prefix: u64 [@40..48; 071 SHA-256 prefix]
+    +mesh_id: Option<DeviceMeshId> [@48..52; 088 NonZeroU32 4B NPO]
+    +alive_world_size: u32 [@52..56] | +evicted_count: u32 [@56..60]
+    +admitted_spare_count: u16 [@60..62]
+    +bootstrap_invalidated: u8 [@62..63; invariant 1 E1]
+    +flags: u8 [@63..64; SHRINK_ONLY / SPARE / RESHARD / QUORUM_VERIFIED]
+    --
+    +{static} const initial(mesh_id: Option<DeviceMeshId>, world_size: u32): Self
+  }
+}
+
+class "3-OS PAL Process & IPC (039 / 041 / 042)\n042::{ProcessInspector::inspect_pid (D-State),\n  ProcessSnapshot, Csprng, ForkEpochStamp, MonotonicClock}\n041::LocalSecureIpcStream | 039::MappedFile\n(0 L6 direct OS syscalls GATE-02)" as EXT_039_042_PAL <<external, hal::pal 039..042>> #F8FAFC;line:64748B
+class "HAL Transport Errors & Flight (051 / 066)\n051::HalError::TransportAborted { peer_id, detail }\n066::{FlightDumpSnapshot, HeartbeatMonitor,\n  CollectiveFlightRecord (rank-0 safe peer_rank_opt)}" as EXT_051_066_DIAG <<external, hal 051 + flight 066>> #F8FAFC;line:64748B
+class "Rendezvous, Collectives & Mesh (065 / 071 / 088)\n071::{RendezvousStore, TcpRustlsRendezvousStore (E1),\n  QuorumMembership (SHA-256), CasOutcome, StoreRecordVersion}\n088::{CommRegistry::reconfigure_axis, DeviceMeshId (4B),\n  DeviceMeshTopology, MeshSubgroupKey}\n065::{CollectiveGroupId, CommEpoch, RankTopology, ReconfigurePlan}" as EXT_071_088_COLL <<external, hal::coll 065/071 + mesh 088>> #F8FAFC;line:64748B
+class "L6 Gate 0 DIP, Ckpt & Reshard (155 / 170..175)\n170::IQuorumCoordinator (Gate 0 DIP 8-method P9-R8)\n170::{ControlPlane, ICoPersistableState, RunEpochId (16B)}\n174::{AsyncCheckpointEngine, CheckpointVersionId}\n175::DistributedReshardExecutor | 155::ModelInstance (P9-R2)" as EXT_170_175_L6 <<external, synop-framework 170..175 + model>> #F8FAFC;line:64748B
+
+' Strict 2 / 3 / 3 Grid Layout
+ElasticReconfigureEngine o-right- ElasticQuorumCoordinator : "coordinator:\nArc"
+
+MembershipHeartbeatMonitor -[hidden]right-> FaultDetector
+FaultDetector -[hidden]right-> ElasticPolicyConfig
+
+RankHealthStatus -[hidden]right-> ElasticRecoveryReport
+ElasticRecoveryReport -[hidden]right-> ElasticTopologyEpoch
+
+' Internal Vertical Relationships (Strictly Top -> Down)
+ElasticReconfigureEngine o-down- MembershipHeartbeatMonitor : "heartbeat_monitor"
+ElasticReconfigureEngine o-down- FaultDetector : "fault_detector"
+ElasticReconfigureEngine *-down- ElasticPolicyConfig : "policy"
+ElasticQuorumCoordinator *-down- ElasticPolicyConfig : "policy"
+
+MembershipHeartbeatMonitor .down.> RankHealthStatus : "poll_workers()\n7-State FSM"
+FaultDetector .down.> RankHealthStatus : "collect_eviction_candidates()"
+FaultDetector -[hidden]down-> ElasticRecoveryReport
+ElasticReconfigureEngine .down.> ElasticRecoveryReport : "execute_recovery()"
+ElasticPolicyConfig -[hidden]down-> ElasticTopologyEpoch
+ElasticQuorumCoordinator *-down- ElasticTopologyEpoch : "current_epoch (64B)"
+
+ElasticRecoveryReport .left.> RankHealthStatus : "evicted_ranks"
+ElasticRecoveryReport *-right- ElasticTopologyEpoch : "new_topology_epoch"
+
+' Anchor All 4 External Boxes Strictly Below Row 3
+RankHealthStatus -[hidden]down-> EXT_039_042_PAL
+ElasticRecoveryReport -[hidden]down-> EXT_051_066_DIAG
+ElasticTopologyEpoch -[hidden]down-> EXT_071_088_COLL
+EXT_039_042_PAL -[hidden]right-> EXT_051_066_DIAG
+EXT_051_066_DIAG -[hidden]right-> EXT_071_088_COLL
+EXT_071_088_COLL -[hidden]right-> EXT_170_175_L6
+
+' External Downward Dependencies (Strictly Acyclic)
+MembershipHeartbeatMonitor .down.> EXT_039_042_PAL : "042::ProcessInspector D-State +\n039::MappedFile + 041 IPC"
+FaultDetector .down.> EXT_051_066_DIAG : "051::TransportAborted +\n066::CollectiveFlightRecord"
+ElasticTopologyEpoch .down.> EXT_071_088_COLL : "embeds Option<088::DeviceMeshId>"
+ElasticReconfigureEngine o-down- EXT_071_088_COLL : "088::CommRegistry::reconfigure_axis\n+ 071::TcpRustlsRendezvousStore (E1)"
+ElasticQuorumCoordinator o-down- EXT_071_088_COLL : "071::RendezvousStore CAS + QuorumBarrier"
+ElasticQuorumCoordinator ..down..|> EXT_170_175_L6 : "impl 170::IQuorumCoordinator\n(Gate 0 DIP 8-method P9-R8)"
+ElasticReconfigureEngine o-down- EXT_170_175_L6 : "175::DistributedReshardExecutor\n+ 174::AsyncCheckpointEngine + 170"
+
+legend bottom
+  **Class 184 Invariants (crates/synop-framework/src/workflows/elastic.rs — EXACT 8 Concrete Types · Gate 0 2.2 #1 · P9-R8 · GATE-02)**
+  • **Gate 0 2.2 #1 DIP & E1/E5/E6/C12 Hardening**: ElasticQuorumCoordinator (pub type ElasticRendezvousPlugin) implements unified 8-method 170::IQuorumCoordinator
+    over 071::TcpRustlsRendezvousStore (0 OpenSSL, 0 etcd v2). Every recovery invalidates prior bootstrap (E1), isolates D-State workers without agent suicide (E5/E6),
+    shrinks+grows only the faulted axis via 088::CommRegistry::reconfigure_axis, rearms fault latches (C12), and executes N->M restore via 175::DistributedReshardExecutor.
+  • **64B Rust Layout Lock & Zero L6 Syscalls (GATE-02)**: ElasticTopologyEpoch is EXACT 64B (1x CL), align(8), 0-Pad repr(C) Rust Layout Lock (NOT extern "C" FFI)
+    embedding Option<088::DeviceMeshId> (4B NonZeroU32 NPO). MembershipHeartbeatMonitor performs D-State inspection solely through 042::ProcessInspector (0 direct syscalls).
+endlegend
+
+@enduml

@@ -1,0 +1,178 @@
+@startuml SynOP_Class_164_Serve_Core_State_And_Online
+title SynOP Class 164 — crates/synop-serve/src/core/state_and_online.rs (PagedStatePool Wrapping 109/157::ModelStateSlot, CoW Snapshots, Online GNN/RecSys Hook)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/core/state_and_online.rs (EXACT 7 Concrete Types · Unified SSM / RNN / Streaming SNN CoW State Pool · Online GNN / DLRM RecSys · 0 L6 INV-5 · Acyclic 161..162 -> 164)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Sequence Directory, Unified State Pool & Online GNN/RecSys Serving Hook (3 types)
+  class OnlineSequenceStateTable <<rust, service, Send + Sync, Per-Sequence State & Snapshot Directory>> #CCFBF1;line:0D9488 {
+    -state_pool: Arc<PagedStatePool>
+    -entries: RwLock<HashMap<SeqId, OnlineSeqRecord>>
+    .. Non-Nominal OnlineSeqRecord Alias (0 Extra Types) ..
+    (RequestId, Option<StateSlotHandle>, SmallVec<[StateSnapshotToken; 4]>,
+     adapter_slot_id: Option<u64>, disagg_peer_id: Option<u32>,
+     seq_pos: u64, active_lease_guards: u32)
+    --
+    +{static} new(state_pool: Arc<PagedStatePool>): Arc<Self>
+    +register_sequence(&self, req_id: RequestId, seq_id: SeqId,\n    state_slot: Option<StateSlotHandle>, adapter_slot_id: Option<u64>,\n    disagg_peer_id: Option<u32>): ServeResult<()>
+    +snapshot_sequence(&self, seq_id: SeqId, reason_tag: u8)\n    : ServeResult<Option<StateSnapshotToken>>
+    +rollback_sequence(&self, seq_id: SeqId,\n    token: StateSnapshotToken): ServeResult<()>
+    +remove_sequence(&self, seq_id: SeqId): ServeResult<()>
+    +purge_peer_sequences(&self, peer_id: u32): usize  [TransportAborted isolated]
+    +state_pool(&self): &Arc<PagedStatePool>
+  }
+
+  class PagedStatePool <<rust, service, Send + Sync, Wraps 109 / 157::ModelStateSlot, O(1) CoW & Lease-Safe Swap>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle  [051]
+    -backing_pool: Arc<PagedBlockPool>  [083 shared KV + SSM + SNN slab]
+    -staging_ring: Option<Arc<PinnedStagingRing>>  [087]
+    -tiered_store: Option<Arc<HostTieredStore>>  [087 D2H/H2D swap]
+    -max_slots: u32
+    -slots: Mutex<(Vec<Option<(u16, HybridSequenceState)>>,\n    Vec<u32>, u64)>  [lock order: slots FIRST]
+    -snapshots: Mutex<HashMap<u64,\n    (StateSnapshotToken, HybridSequenceState)>>  [lock order: SECOND]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(device: DeviceHandle, backing_pool: Arc<PagedBlockPool>,\n    staging_ring: Option<Arc<PinnedStagingRing>>,\n    tiered_store: Option<Arc<HostTieredStore>>, max_slots: u32): ServeResult<Arc<Self>>
+    +allocate_slot(&self, seq_id: SeqId,\n    initial_state: HybridSequenceState): ServeResult<StateSlotHandle>
+    +update_slot(&self, handle: StateSlotHandle,\n    next_state: HybridSequenceState): ServeResult<()>  [old dropped out-of-lock]
+    +create_cow_snapshot(&self, handle: StateSlotHandle,\n    reason_tag: u8): ServeResult<StateSnapshotToken>  [O(1) 0B HBM copy]
+    +rollback_to_snapshot(&self, token: StateSnapshotToken): ServeResult<()>
+    +fork_slot_from_snapshot(&self, token: StateSnapshotToken,\n    child_seq_id: SeqId): ServeResult<StateSlotHandle>  [beam fork]
+    +swap_out_slot(&self, handle: &mut StateSlotHandle,\n    active_lease_check: Option<&#38;PageLeaseGuard>,\n    device_ref: &dyn HardwareDevice, stream: &dyn ExecutionStream,\n    byte_len: u64): ServeResult<HalEventToken>  [blocked if lease active]
+    +release_snapshot(&self, snapshot_id: u64): bool | +free_slot(&self, handle: StateSlotHandle): ServeResult<()>
+    +available_slots(&self): u32 | +max_slots(&self): u32 | +device(&self): DeviceHandle
+    +staging_ring(&self): Option<&#38;Arc<PinnedStagingRing>>
+  }
+
+  class OnlineSubgraphRecSysHook <<rust, service, Send + Sync, Online GNN CSR/CSC & DLRM RecSys, Pure Inference INV-5>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle  [051]
+    -tiered_feature_store: Arc<HostTieredStore>  [087 HBM/Host/NVMe 3-tier]
+    -staging_ring: Arc<PinnedStagingRing>  [087 async H2D]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(device: DeviceHandle,\n    tiered_feature_store: Arc<HostTieredStore>,\n    staging_ring: Arc<PinnedStagingRing>): Arc<Self>
+    +fetch_subgraph_features_async(&self, topology: &GraphTopology,\n    block_ids: &[u64], device_ref: &dyn HardwareDevice,\n    stream: &dyn ExecutionStream, dst_base_va: u64)\n    : ServeResult<HalEventToken>  [103 online CSR/CSC GNN]
+    +serve_ragged_embedding(&self, embed: &FusedRaggedEmbedding,\n    indices: &Tensor, offsets: &Tensor,\n    ragged_meta: &RaggedLayoutMeta, weights: Option<&#38;Tensor>,\n    hints: &ForwardHints<'_>): ServeResult<Tensor>  [110 DLRM]
+    +device(&self): DeviceHandle
+    +tiered_feature_store(&self): &Arc<HostTieredStore>
+    +staging_ring(&self): &Arc<PinnedStagingRing>
+    .. INV-5 Inference Purity ..
+    0 METIS partitioning · 0 training state · 0 optimizer slots.
+  }
+
+  ' Row 2: Compact Pure C99 POD Handle, Snapshot Token & Algebraic State (3 types)
+  class StateSlotHandle <<rust, handle, repr(C) Pure C99 POD, EXACT 16B, align(8), 0-Pad, Copy + Ord + Hash>> #E0E7FF;line:4F46E5 {
+    +seq_id_raw: u64 [@0..8]
+    +slot_index: u32 [@8..12]
+    +generation: u16 [@12..14; ABA guard]
+    +kind_tag: u8 [@14; RecurrentStateKind]
+    +flags: u8 [@15; FLAG_*]
+    --
+    +{static} FLAG_SWAPPED_HOST: u8 = 1 shl 0
+    +{static} FLAG_COW_SHARED: u8 = 1 shl 1
+    +{static} FLAG_DMA_PINNED: u8 = 1 shl 2
+    +const is_swapped_host(self): bool
+  }
+
+  class StateSnapshotToken <<rust, handle, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +snapshot_id: u64 [@0..8; monotonic]
+    +seq_id_raw: u64 [@8..16]
+    +captured_seq_pos: u64 [@16..24; token or SNN step]
+    +slot_index: u32 [@24..28]
+    +slot_generation: u16 [@28..30]
+    +reason_tag: u8 [@30; REASON_*]
+    +_pad: u8 [@31; zeroed]
+    --
+    +{static} REASON_SPECULATIVE_PRE_VERIFY: u8 = 0
+    +{static} REASON_BEAM_FORK: u8 = 1
+    +{static} REASON_PRE_SWAP_CHECKPOINT: u8 = 2
+  }
+
+  enum HybridSequenceState <<rust, enum, Clone (O(1) Arc CoW), Bridges L3a 109 & L4 157::ModelStateSlot>> #EDE9FE;line:7C3AED {
+    {field} Ssm { kind: RecurrentStateKind, layer_idx: u16,\n    slot_id: StateSlotId, state: Arc<SsmRecurrentState> }
+    {field} Spiking { layer_idx: u16, slot_id: StateSlotId,\n    state: Arc<SpikingStateSlot> }  [V_t, I_t, BitPacked1]
+    {field} HybridMultiLayer { kind: RecurrentStateKind,\n    ssm_layers: SmallVec<[(u16, StateSlotId, Arc<SsmRecurrentState>); 4]>,\n    snn_layers: SmallVec<[(u16, StateSlotId, Arc<SpikingStateSlot>); 2]> }
+    {field} SwappedHost { kind: RecurrentStateKind,\n    host_block_id: u64, byte_len: u64, seq_pos: u64 }
+    --
+    +kind(&self): RecurrentStateKind
+    +seq_pos(&self): u64
+    +cow_snapshot(&self): Self  [O(1) Arc clone; 0B HBM copy]
+    +project_into_state_slot_map(&self,\n    out: &mut StateSlotMap): ServeResult<()>  [109 pure functional forward]
+    +{static} from_model_state_slot(slot: &ModelStateSlot, seq_id: SeqId,\n    layer_idx: u16, slot_id: StateSlotId): ServeResult<Self>  [157 bridge]
+  }
+
+  ' Row 3: 1B Recurrent Kind Discriminant cleanly beneath HybridSequenceState (1 type)
+  enum RecurrentStateKind <<rust, enum, repr(u8) Rust Layout Lock, EXACT 1B, align(1), Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    {field} SsmMambaSsd = 0  [Mamba-2 / SSD]
+    {field} LinearAttnFastWeight = 1  [DeltaNet / RWKV-7 / TTT]
+    {field} RnnLstmGru = 2  [LSTM / GRU]
+    {field} SpikingLifAlif = 3  [Streaming SNN BitPacked1]
+    {field} HybridKvPlusSsm = 4  [Jamba / Zamba / Bamba]
+    {field} HybridKvPlusSnn = 5  [Hybrid Transformer + SNN]
+    --
+    +{static} const from_u8(raw: u8): Option<Self>
+  }
+}
+
+class "Intra-Crate Core & Speculative Consumers (161 / 162 / 167)\n161::{RequestId, SeqId, ServeError, ServeResult}\n162::PageLeaseGuard (blocks unsafe host swap_out_slot)\n167::SpeculativeDecodeCoordinator (snapshot & rollback SSM/SNN)" as EXT_161_162_167 <<external, synop-serve 161 / 162 / 167>> #F8FAFC;line:64748B
+class "L3a & L4 Non-Training State Slots (109 / 157 — Gate 0 2.2 #6)\n109::{StateSlot, StateSlotId, StateSlotMap,\n  SsmRecurrentState, SpikingStateSlot (V_t, I_t, BitPacked1)}\n157::ModelStateSlot (strictly 4 non-training variants ONLY:\n  KvCache, SsmRecurrent, Spiking, CalibrationAndStats)" as EXT_109_157 <<external, L3a 109 + L4 157 state>> #F8FAFC;line:64748B
+class "L1 Unified Slab, Host Swap & L0 HAL/PAL (042 / 051 / 052 / 083 / 087)\n083::PagedBlockPool (shared KV + SSM + SNN slab)\n087::{HostTieredStore, PinnedStagingRing, StorageTierKind}\n051::{DeviceHandle, HalEventToken} | 052::{HardwareDevice, ExecutionStream}\n042::ForkEpochStamp" as EXT_083_087_HAL <<external, L1 083 / 087 + L0 hal/pal>> #F8FAFC;line:64748B
+class "Online GNN & DLRM RecSys Ops (075 / 092 / 103 / 108 / 110)\n103::GraphTopology (online CSR/CSC subgraph serving)\n110::FusedRaggedEmbedding::forward_ragged (DLRM RecSys)\n075::RaggedLayoutMeta | 108::ForwardHints<'_> | 092::Tensor" as EXT_GNN_RECSYS <<external, L2 103 + L3a 110>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 1 Grid Ordering (Compact Width, Zero Right Overflow!)
+OnlineSequenceStateTable -[hidden]right-> PagedStatePool
+PagedStatePool -[hidden]right-> OnlineSubgraphRecSysHook
+
+StateSlotHandle -[hidden]right-> StateSnapshotToken
+StateSnapshotToken -[hidden]right-> HybridSequenceState
+
+' Internal Relationships (Top -> Down)
+OnlineSequenceStateTable o-right- PagedStatePool : "state_pool:\nArc"
+OnlineSequenceStateTable *-down- StateSlotHandle : "entries"
+OnlineSequenceStateTable *-down- StateSnapshotToken : "snapshots"
+PagedStatePool .down.> StateSlotHandle : "allocate_slot() /\nfork_slot_from_snapshot()"
+PagedStatePool .down.> StateSnapshotToken : "create_cow_snapshot() /\nrollback_to_snapshot()"
+PagedStatePool *-down- HybridSequenceState : "slots &\nsnapshots"
+HybridSequenceState *-down- RecurrentStateKind : "kind (1B)"
+
+' Anchor All 4 External Boxes Strictly Below Row 3 on One Horizontal Row
+RecurrentStateKind -[hidden]down-> EXT_161_162_167
+RecurrentStateKind -[hidden]down-> EXT_109_157
+RecurrentStateKind -[hidden]down-> EXT_083_087_HAL
+RecurrentStateKind -[hidden]down-> EXT_GNN_RECSYS
+EXT_161_162_167 -[hidden]right-> EXT_109_157
+EXT_109_157 -[hidden]right-> EXT_083_087_HAL
+EXT_083_087_HAL -[hidden]right-> EXT_GNN_RECSYS
+
+' External Relationships (Strictly Acyclic Downward DAG)
+PagedStatePool .down.> EXT_161_162_167 : "checks Option<162::PageLeaseGuard>\non swap_out_slot()"
+HybridSequenceState .down.> EXT_109_157 : "wraps 109::{Ssm,Spiking} &\nbridges 157::ModelStateSlot"
+PagedStatePool *-down- EXT_083_087_HAL : "083::PagedBlockPool &\n087::{HostTieredStore, PinnedStagingRing}"
+OnlineSubgraphRecSysHook *-down- EXT_083_087_HAL : "3-tier 087 feature store"
+OnlineSubgraphRecSysHook .down.> EXT_GNN_RECSYS : "103::GraphTopology &\n110::FusedRaggedEmbedding"
+
+legend bottom
+  **Class 164 Invariants (crates/synop-serve/src/core/state_and_online.rs — EXACT 7 Concrete Types · Unified SSM/SNN CoW State Pool & Online GNN/RecSys · Acyclic 161..162 -> 164)**
+  • **Gate 0 2.2 #6 Non-Training State Bridge**: HybridSequenceState wraps L3a 109::{SsmRecurrentState, SpikingStateSlot} and bridges L4 157::ModelStateSlot (strictly non-training
+    4-variant enum; 0 L6 177::OptimizerStateSlot / 183::AsyncEmaStateSlot) with O(1) Arc CoW clone for beam search fork and speculative pre-verify snapshots (0B HBM copy).
+  • **Lease-Safe Host Swap & Deadlock-Free Out-of-Lock Drop**: PagedStatePool enforces strict lock order (slots -> snapshots), drops replaced/freed tensors strictly OUT-OF-LOCK,
+    and rejects swap_out_slot() whenever an active 162::PageLeaseGuard is present; OnlineSequenceStateTable::purge_peer_sequences() isolates TransportAborted faults per peer.
+  • **Pure Inference Online GNN & DLRM Hook (INV-5)**: OnlineSubgraphRecSysHook accelerates online CSR/CSC subgraph promotion (103::GraphTopology) and 110::FusedRaggedEmbedding
+    via 087::{HostTieredStore, PinnedStagingRing} with zero METIS partitioning, zero optimizer state, and zero L6 synop-framework dependencies.
+endlegend
+
+@enduml

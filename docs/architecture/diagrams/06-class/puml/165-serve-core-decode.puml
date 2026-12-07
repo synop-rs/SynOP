@@ -1,0 +1,193 @@
+@startuml SynOP_Class_165_Serve_Core_Decode
+title SynOP Class 165 — crates/synop-serve/src/core/decode.rs (Stateless Philox Sampler, 005 BitPacked GrammarBitmaskFsm, 0-E0191 Traits, 0 Python Dep)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/core/decode.rs (EXACT 9 Concrete Types · 2 Dyn-Safe Traits 0 E0191/0 E0038 · 074 Philox Stateless PRNG · 005 BitPacked1 32x Mask · 0 Python Dep · Acyclic 161 -> 165)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Extensible LogitProcessor Trait (left), Logit Pipeline (center) & Stateless Sampler (right) (3 types)
+  interface LogitProcessor <<rust, trait, 0 E0191 / 0 E0038, Send + Sync, 4 Methods>> #FEF3C7;line:D97706 {
+    .. 0 Assoc Types / 0 Generics => Box<dyn LogitProcessor> Safe ..
+    +processor_name(&self): &'static str
+    +apply_host_logits(&self, seq_id: SeqId, history_tokens: &[u32],\n    params: &SamplingParams, logits: &mut [f32]): ServeResult<()>
+    +apply_device_logits(&self, seq_id: SeqId, logits: &Tensor,\n    params: &SamplingParams, stream: &dyn ExecutionStream): ServeResult<Tensor>
+    +is_noop_for(&self, params: &SamplingParams): bool
+  }
+
+  class LogitProcessorChain <<rust, service, Default, Ordered FP32 Logit Pipeline, 0 Fast-Path Alloc>> #CCFBF1;line:0D9488 {
+    -custom_stages: SmallVec<[Box<dyn LogitProcessor>; 4]>
+    --
+    +{static} new(): Self
+    +push_stage(&mut self, stage: Box<dyn LogitProcessor>)
+    +process_host_logits(&self, seq_id: SeqId, history_tokens: &[u32],\n    params: &SamplingParams, grammar: Option<(&GrammarBitmaskFsm, u32)>,\n    logits: &mut [f32]): ServeResult<()>
+    +custom_stage_count(&self): usize
+    .. Deterministic Pipeline Order ..
+    1. Repetition / Presence / Frequency penalties
+    2. 005::BitPackedWord Grammar Mask (BEFORE softmax / top-p!)
+    3. Custom dyn LogitProcessor stages -> 4. Temperature scaling
+  }
+
+  class StatelessTokenSampler <<rust, service, Send + Sync, ADR-002 Stateless Philox4x32-10, 0 Global RNG, Batch-Invariant>> #CCFBF1;line:0D9488 {
+    -root_key: PrngKeyHandle  [074 DOMAIN_SAMPLING = 5]
+    -epoch_guard: PrngEpochGuard  [074 fork-safety guard]
+    -logit_chain: LogitProcessorChain
+    --
+    +{static} new(root_seed: PhiloxKey, logit_chain: LogitProcessorChain): Self
+    +derive_step_key(&self, seq_id: SeqId, step_index: u64,\n    request_seed: u64): PrngKeyHandle  [fold_in(seed, seq, step)]
+    +sample_host_step(&self, seq_id: SeqId, step_index: u64,\n    generated_len: u32, prev_cum_logprob: f32, history_tokens: &[u32],\n    params: &SamplingParams, grammar: Option<(&GrammarBitmaskFsm, u32)>,\n    stop_eval: &StopCriteriaEvaluator, logits: &mut [f32])\n    : ServeResult<SampledTokenOutcome>
+    +verify_speculative_draft_batch(&self, seq_id: SeqId,\n    base_step_index: u64, base_generated_len: u32, prev_cum_logprob: f32,\n    draft_tokens: &[u32], draft_probs: &[f32], target_probs_at_draft: &[f32],\n    bonus_target_logits: &mut [f32], params: &SamplingParams,\n    stop_eval: &StopCriteriaEvaluator)\n    : ServeResult<(Vec<SampledTokenOutcome>, u32)>  [167 lossless accept + bonus]
+    +logit_chain(&self): &LogitProcessorChain
+    +device_hint_check(&self, dev: DeviceHandle): ServeResult<()>
+  }
+
+  ' Row 2: BitPacked Grammar FSM (left), Stop Criteria Evaluator (center) & Zero-Python Detokenizer Trait (right) (3 types)
+  class GrammarBitmaskFsm <<rust, engine, Clone, 005::BitPackedWord 1-Bit Mask, 32x HBM Saving>> #DBEAFE;line:2563EB {
+    -vocab_size: u32 | -words_per_state: u32
+    -state_count: u32 | -initial_state: u32
+    -accept_state_bits: Box<[BitPackedWord]>
+    -allowed_vocab_masks: Box<[BitPackedWord]>  [16 KiB/state @ 128k vocab]
+    -trans_row_ptr: Box<[u32]>  [CSR [state_count + 1]]
+    -trans_token_next: Box<[(u32, u32)]>  [sorted (token_id, next_state)]
+    --
+    +{static} new(vocab_size: u32, state_count: u32, initial_state: u32,\n    accept_state_bits: Box<[BitPackedWord]>,\n    allowed_vocab_masks: Box<[BitPackedWord]>,\n    trans_row_ptr: Box<[u32]>, trans_token_next: Box<[(u32, u32)]>)\n    : ServeResult<Self>  [enforces 005::tail_mask zeroing]
+    +state_vocab_mask(&self, state_id: u32): ServeResult<&#38;[BitPackedWord]>
+    +apply_mask_to_logits(&self, seq_id: SeqId, state_id: u32,\n    logits: &mut [f32]): ServeResult<u32>
+    +advance_state(&self, state_id: u32, emitted_token: u32)\n    : ServeResult<u32>  [O(log d) CSR binary search; 0 alloc]
+    +is_accept_state(&self, state_id: u32): bool
+    +vocab_size(&self): u32 | +initial_state(&self): u32
+    +state_count(&self): u32 | +words_per_state(&self): u32
+  }
+
+  class StopCriteriaEvaluator <<rust, evaluator, Clone, Zero-Alloc Hot-Path Stop Check>> #DBEAFE;line:2563EB {
+    +eos_token_ids: SmallVec<[u32; 4]>
+    +stop_token_sequences: SmallVec<[SmallVec<[u32; 8]>; 4]>
+    +max_new_tokens: u32
+    +min_new_tokens: u32
+    +stop_on_grammar_accept: bool
+    --
+    +{static} new(eos_token_ids: &[u32], max_new_tokens: u32,\n    min_new_tokens: u32): Self
+    +evaluate(&self, prev_generated: &[u32], new_token: u32,\n    new_generated_len: u32, grammar_accept_state: bool): StopReason
+  }
+
+  interface StreamingDetokenizer <<rust, trait, 0 E0191 / 0 E0038, Send + Sync, 0 Python Dep, Incremental UTF-8>> #FEF3C7;line:D97706 {
+    .. Pure Rust Incremental UTF-8 Streaming (0 Python / 0 FFI Required) ..
+    +detokenizer_name(&self): &'static str
+    +vocab_size(&self): u32
+    +decode_delta(&self, prev_tokens: &[u32], new_token: u32,\n    pending_utf8_buf: &mut Vec<u8>, out_utf8: &mut String)\n    : ServeResult<usize>  [buffers split multi-byte UTF-8 / emoji tails]
+    +flush_pending(&self, pending_utf8_buf: &mut Vec<u8>,\n    out_utf8: &mut String): ServeResult<usize>
+    +is_special_token(&self, token_id: u32): bool
+  }
+
+  ' Row 3: Pure C99 POD Sampling Params (left), 40B Outcome Packet (center) & 1B StopReason Enum (right) (3 types)
+  class SamplingParams <<rust, value, repr(C) Pure C99 POD, EXACT 48B, align(8), 0-Pad, Copy + Canonical Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +seed: u64 [@0..8; folded into 074 PrngKeyHandle]
+    +temperature: f32 [@8..12; 0.0 => greedy] | +top_p: f32 [@12..16; (0,1]]
+    +min_p: f32 [@16..20; [0,1]] | +repetition_penalty: f32 [@20..24; gt 0]
+    +presence_penalty: f32 [@24..28] | +frequency_penalty: f32 [@28..32]
+    +top_k: u32 [@32..36; 0=off] | +max_new_tokens: u32 [@36..40]
+    +min_new_tokens: u32 [@40..44] | +flags: u32 [@44..48]
+    --
+    +{static} FLAG_GREEDY | FLAG_RETURN_LOGPROBS | FLAG_INCLUDE_STOP_TOKEN
+    +{static} FLAG_PENALIZE_PROMPT | FLAG_USE_GRAMMAR_MASK: u32
+    +{static} const greedy(max_new_tokens: u32): Self
+    +validate(&self): ServeResult<()>
+    +is_greedy(&self): bool
+    .. Canonical Float Eq + Hash ..
+    Uses 002::CANONICAL_QNAN_F32_BITS and -0.0 -> +0.0 normalization.
+  }
+
+  class SampledTokenOutcome <<rust, value, repr(C) Pure C99 POD, EXACT 40B, align(8), 0-Pad, Copy + PartialEq>> #E0E7FF;line:4F46E5 {
+    +seq_id_raw: u64 [@0..8]
+    +step_index: u64 [@8..16]
+    +token_id: u32 [@16..20]
+    +logprob: f32 [@20..24; unified natural log ln]
+    +cumulative_logprob: f32 [@24..28]
+    +next_grammar_state: u32 [@28..32; u32::MAX if free]
+    +generated_len: u32 [@32..36]
+    +stop_reason_tag: u8 [@36; StopReason as u8]
+    +flags: u8 [@37; FLAG_*]
+    +_pad: [u8; 2] [@38..40; zeroed]
+    --
+    +{static} FLAG_IS_BONUS_TOKEN | FLAG_IS_GREEDY: u8
+    +{static} FLAG_GRAMMAR_CONSTRAINED | FLAG_UTF8_BOUNDARY_PENDING: u8
+    +const stop_reason(self): StopReason
+  }
+
+  enum StopReason <<rust, enum, repr(u8) Rust Layout Lock, EXACT 1B, align(1), Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    {field} NotStopped = 0
+    {field} EosToken = 1
+    {field} StopSequenceMatched = 2
+    {field} MaxNewTokensReached = 3
+    {field} GrammarAcceptedAndClosed = 4
+    {field} Cancelled = 5
+    {field} PeerAborted = 6
+    --
+    +{static} const from_u8(raw: u8): Option<Self>
+  }
+}
+
+class "Stateless PRNG, SoftFloat & BitPacked1 (002 / 005 / 074)\n074::{PrngKeyHandle (DOMAIN_SAMPLING = 5), PrngEpochGuard}\n002::{Philox4x32::sample_unit_f32, PhiloxKey,\n  GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS}\n005::{BitPackedWord (64b), BitPackedSliceCodec::{required_words, tail_mask}}" as EXT_002_005_074 <<external, dtype 002 / 005 + graph 074>> #F8FAFC;line:64748B
+class "Intra-Crate Leaf & Exec Consumers (161 / 167 / 169)\n161::{SeqId, ServeError, ServeResult} (strictly 161 -> 165)\n167::SpeculativeDecodeCoordinator (verify_speculative_draft_batch)\n169::{TokenStreamFrame (32B C99), ServingEngine}\n  (maps SampledTokenOutcome + StreamingDetokenizer to IPC/SSE)" as EXT_161_167_169 <<external, synop-serve 161 / 167 / 169>> #F8FAFC;line:64748B
+class "HAL, Tensor & L4 Modality Codec Bridge (051 / 052 / 092 / 160)\n051::DeviceHandle | 052::ExecutionStream | 092::Tensor\n160::ModalityOutputCodec (pure-Rust tokenizer codecs implement\n  StreamingDetokenizer with ZERO Python runtime dependency)" as EXT_HAL_MOD <<external, hal + tensor + 160 modality>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 3 Grid Ordering (Zero Top-Arc, All 3 Externals Aligned on Bottom Row!)
+LogitProcessor -[hidden]right-> LogitProcessorChain
+LogitProcessorChain -[hidden]right-> StatelessTokenSampler
+
+GrammarBitmaskFsm -[hidden]right-> StopCriteriaEvaluator
+StopCriteriaEvaluator -[hidden]right-> StreamingDetokenizer
+
+SamplingParams -[hidden]right-> SampledTokenOutcome
+SampledTokenOutcome -[hidden]right-> StopReason
+
+' Internal Relationships (Zero Top-Arc, Strictly Downward Flow)
+LogitProcessorChain o-left- LogitProcessor : "custom_stages:\nSmallVec<[Box<dyn>; 4]>"
+StatelessTokenSampler *-left- LogitProcessorChain : "logit_chain"
+LogitProcessorChain .down.> GrammarBitmaskFsm : "apply_mask_to_logits()"
+StatelessTokenSampler .down.> GrammarBitmaskFsm : "advance_state() /\nis_accept_state()"
+StatelessTokenSampler .down.> StopCriteriaEvaluator : "evaluate()"
+GrammarBitmaskFsm -[hidden]down-> SamplingParams
+StopCriteriaEvaluator .down.> StopReason : "returns 1B"
+StatelessTokenSampler .down.> SamplingParams : "params (48B C99)"
+StatelessTokenSampler .down.> SampledTokenOutcome : "emits 40B C99"
+SampledTokenOutcome .right.> StopReason : "stop_reason()"
+StreamingDetokenizer -[hidden]down-> StopReason
+
+' Anchor All 3 External Boxes Strictly Below Row 3 on One Horizontal Row
+SamplingParams -[hidden]down-> EXT_002_005_074
+SampledTokenOutcome -[hidden]down-> EXT_161_167_169
+StopReason -[hidden]down-> EXT_HAL_MOD
+EXT_002_005_074 -[hidden]right-> EXT_161_167_169
+EXT_161_167_169 -[hidden]right-> EXT_HAL_MOD
+
+' External Relationships (Strictly Acyclic Downward DAG)
+GrammarBitmaskFsm *-down- EXT_002_005_074 : "005::BitPackedWord\n(32x HBM mask + tail_mask)"
+SamplingParams .down.> EXT_002_005_074 : "002 CANONICAL_QNAN_F32_BITS"
+StatelessTokenSampler *-down- EXT_002_005_074 : "074::PrngKeyHandle (DOMAIN_SAMPLING=5)\n+ 002::Philox4x32"
+SampledTokenOutcome .down.> EXT_161_167_169 : "streamed to 169::TokenStreamFrame"
+StreamingDetokenizer .down.> EXT_HAL_MOD : "bridges 160::ModalityOutputCodec\n(0 Python dep)"
+
+legend bottom
+  **Class 165 Invariants (crates/synop-serve/src/core/decode.rs — EXACT 9 Concrete Types · 2 Dyn-Safe Traits 0 E0191 · Stateless Philox · 32x BitPacked1 · 0 Python · Acyclic 161 -> 165)**
+  • **ADR-002 Batch-Invariant Stateless Sampling**: StatelessTokenSampler derives exact counter keys via 074::PrngKeyHandle(DOMAIN_SAMPLING=5).fold_in(seed, seq_id, step_index)
+    and 002::Philox4x32 (0 global mutable RNG), yielding bit-identical outputs regardless of continuous-batch ordering and supporting lossless speculative accept/reject + bonus draw.
+  • **32x HBM Constrained Decoding (005::BitPackedWord)**: GrammarBitmaskFsm stores 1-bit vocabulary masks (16 KiB/state at 128k vocab) with 005::BitPackedSliceCodec::tail_mask
+    enforced on construction, applies masks BEFORE softmax/top-p, and transitions via O(log d) zero-alloc CSR binary search.
+  • **Dyn-Safe Traits & Zero-Python Streaming Detokenizer**: Both LogitProcessor and StreamingDetokenizer have 0 assoc types and 0 generic methods (0 E0191 / 0 E0038).
+    StreamingDetokenizer buffers split multi-byte UTF-8 codepoints in pure Rust with ZERO Python runtime dependency; SamplingParams (48B) & SampledTokenOutcome (40B) are 0-pad C99 PODs.
+endlegend
+
+@enduml

@@ -1,0 +1,168 @@
+@startuml SynOP_Class_163_Serve_Core_Prefix_Radix
+title SynOP Class 163 — crates/synop-serve/src/core/prefix_radix.rs (Gate 0 RadixEdgeKey with 32B 160::ModalityHash P9-R4, OomRecoveryHook prio=8 FIRST P9-R7)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-serve/src/core/prefix_radix.rs (EXACT 6 Concrete Types · Gate 0 2.2 #4 RadixEdgeKey · P9-R3 / P9-R4 32B ModalityHash · P9-R7 OOM prio = 8 FIRST · Acyclic 161..162 -> 163)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Prefix Radix Cache (OOM prio=8 FIRST) & Arena Radix Tree Node (2 types)
+  class PrefixRadixCache <<rust, service, Send + Sync, impl 086::OomRecoveryHook prio = 8 FIRST P9-R7, CoW Fork, DMA-Pin-Safe LRU>> #CCFBF1;line:0D9488 {
+    -device: DeviceHandle  [051]
+    -pool: Arc<PagedBlockPool>  [083 clone_ref / mark_prefix_cached / try_evict]
+    -page_size_tokens: u32 | -quant_fingerprint: u32 | -max_cached_pages: u32
+    -tree: RwLock<(HashMap<u64, PrefixRadixNode>,\n    Option<u64>, Option<u64>, u64)>  [arena + intrusive LRU head/tail]
+    -lookup_total: CacheLinePadded<AtomicU64>  [039 64B CL-padded]
+    -hit_tokens_total: CacheLinePadded<AtomicU64>
+    -miss_tokens_total: CacheLinePadded<AtomicU64>
+    -evicted_pages_total: CacheLinePadded<AtomicU64>
+    -eviction_blocked_by_dma_pin_total: CacheLinePadded<AtomicU64>
+    -oom_reclaimed_bytes_total: CacheLinePadded<AtomicU64>
+    -cached_pages_current: AtomicU32 | -pinned_pages_current: AtomicU32
+    -evictable_leaf_count: AtomicU32
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(device: DeviceHandle, pool: Arc<PagedBlockPool>,\n    quant_desc: &KvBlockQuantDesc, max_cached_pages: u32): ServeResult<Arc<Self>>
+    +match_prefix_and_fork(self: &Arc<Self>, prompt_tokens: &[u32],\n    adapter_slot_id: u64, mm_hash: ModalityHash,\n    acquire_eviction_guard: bool): ServeResult<PrefixMatchResult>  [O(1)/page CoW]
+    +insert_committed_prefix(&self, prompt_tokens: &[u32],\n    adapter_slot_id: u64, mm_hash: ModalityHash,\n    leases: &[PagedBlockLease]): ServeResult<u64>
+    +release_sequence_prefix_refs(&self, leaf_node_id: u64)  [marks PREFIX_CACHED]
+    +evict_lru_pages(&self, target_pages: u32): ServeResult<(u32, u64)>  [skips dma_pin gt 0]
+    ~release_eviction_guard_branch(&self, leaf_node_id: u64, pinned_depth: u32)
+    +metrics_snapshot(&self): PrefixCacheMetrics  [64B lock-free snapshot]
+    +max_cached_pages(&self): u32
+    .. impl 086::OomRecoveryHook (P9-R7: prio = 8 FIRST in 8..128 Ladder) ..
+    +name(&self): &'static str = "synop_serve.prefix_radix_cache"
+    +priority(&self): u8 = 8  [FIRST tier: max HBM yield, 0 active preemption]
+    +try_reclaim(&self, device: DeviceHandle, target_bytes: u64): u64  [out-of-lock drop]
+  }
+
+  class PrefixRadixNode <<rust, entity, Arena-Indexed Radix Node with Intrusive O(1) LRU Links>> #DBEAFE;line:2563EB {
+    +node_id: u64  [0 == ROOT]
+    +parent_id: Option<u64>
+    +edge_key: Option<RadixEdgeKey>  [None only on ROOT]
+    +block_lease: Option<PagedBlockLease>  [083 RAII lease; None on ROOT]
+    +children: HashMap<RadixEdgeKey, u64>  [O(1) full-tuple exact match]
+    +active_seq_refs: u32  [live sequences referencing node]
+    +eviction_seal_count: u32  [active RadixEvictionGuard count]
+    +last_access_ns: u64  [042::MonotonicClock]
+    +lru_prev: Option<u64> | +lru_next: Option<u64>
+    --
+    +is_root(&self): bool | +is_leaf(&self): bool
+    +is_metadata_evictable(&self): bool  [!root && leaf && refs==0 && seals==0]
+    +block_id(&self): Option<PagedBlockId>
+    .. Dual Eviction Guard ..
+    Even when is_metadata_evictable() == true, eviction MUST still pass
+    083::PagedBlockPool::try_evict_prefix_block() (atomic dma_pin_cnt == 0).
+  }
+
+  ' Row 2: Gate 0 Hero RadixEdgeKey (P9-R3/R4) & PrefixMatchResult (2 types)
+  class RadixEdgeKey <<rust, HERO Gate 0 2.2 #4, Clone + Eq + Hash, Collision-Proof Isolation Key, P9-R3 / P9-R4>> #FEF3C7;line:D97706 {
+    +page_tokens: Box<[u32]>  [exact len == page_size_tokens]
+    +adapter_slot_id: u64  [P9-R3: 0=base; else 159::AdapterId::as_overlay_tag]
+    +mm_hash: ModalityHash  [P9-R4: 160 32B Pure C99 POD BLAKE2b-256; NONE=[0;32]]
+    +quant_fingerprint: u32  [162::KvBlockQuantDesc::quant_fingerprint]
+    -precomputed_hash: u64  [SplitMix64-FNV1a over full 4-tuple]
+    --
+    +{static} new(page_tokens: &[u32], adapter_slot_id: u64,\n    mm_hash: ModalityHash, quant_fingerprint: u32): ServeResult<Self>
+    +{static} for_base_text(page_tokens: &[u32],\n    quant: &KvBlockQuantDesc): ServeResult<Self>  [uses ModalityHash::NONE]
+    +const precomputed_hash(&self): u64
+    +matches_isolation_domain(&self, adapter_slot_id: u64,\n    mm_hash: &ModalityHash): bool
+    .. Manual PartialEq / Eq / Hash (Zero Cross-Domain Poisoning) ..
+    Verifies FULL tuple equality: (page_tokens, adapter_slot_id,
+    32B ModalityHash, quant_fingerprint) — 0 cross-LoRA / MM / quant hits!
+  }
+
+  class PrefixMatchResult <<rust, value, Zero-Copy CoW Fork Output to 162::KvCacheManager>> #DBEAFE;line:2563EB {
+    +matched_node_id: u64
+    +matched_tokens: u32
+    +matched_pages: u32
+    +shared_leases: Vec<PagedBlockLease>  [083 clone_ref; 0B HBM copy]
+    +remaining_token_offset: usize
+    +recompute_saved_tokens: u64
+    +eviction_guard: Option<RadixEvictionGuard>  [optional branch seal]
+  }
+
+  ' Row 3: RAII Eviction Guard & 64B Pure C99 POD Metrics (2 types)
+  class RadixEvictionGuard <<rust, guard, RAII Branch Eviction Seal, impl Drop>> #DBEAFE;line:2563EB {
+    -cache: Arc<PrefixRadixCache>
+    -leaf_node_id: u64
+    -pinned_depth: u32
+    -released: AtomicBool  [idempotent CAS]
+    --
+    +leaf_node_id(&self): u64
+    +pinned_depth(&self): u32
+    +release_now(mut self)
+    .. impl Drop ..
+    Decrements eviction_seal_count along matched branch and
+    re-enqueues idle unpinned leaves onto LRU tail.
+  }
+
+  class PrefixCacheMetrics <<rust, value, repr(C) Pure C99 POD, EXACT 64B 1xCL, align(8), 0-Pad, Copy + Default + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +lookup_total: u64 [@0..8]
+    +hit_tokens_total: u64 [@8..16]
+    +miss_tokens_total: u64 [@16..24]
+    +evicted_pages_total: u64 [@24..32]
+    +eviction_blocked_by_dma_pin_total: u64 [@32..40]
+    +oom_reclaimed_bytes_total: u64 [@40..48]
+    +cached_pages_current: u32 [@48..52]
+    +pinned_pages_current: u32 [@52..56]
+    +active_nodes_current: u32 [@56..60]
+    +evictable_leaf_count: u32 [@60..64]
+    --
+    +token_hit_ratio(&self): f64
+  }
+}
+
+class "Intra-Crate Core & Telemetry (161 / 162 / 168)\n161::{ServeError, ServeResult}\n162::KvBlockQuantDesc::quant_fingerprint() -> u32\n162::KvCacheManager::attach_prefix_blocks(shared_leases)\n168::LiveTelemetrySidecar (reads 64B PrefixCacheMetrics)" as EXT_161_162_168 <<external, synop-serve 161 / 162 / 168>> #F8FAFC;line:64748B
+class "L4 Isolation Keys (159 / 160 — P9-R3 / P9-R4)\n160::ModalityHash (32B Pure C99 POD BLAKE2b-256,\n  ModalityHash::NONE == [0;32], as_bytes())\n159::AdapterId::as_overlay_tag() -> u64 (pub type AdapterSlotId)\n106::ParamOverlayResolver::active_adapter_tag()" as EXT_L4_KEYS <<external, synop-model 159 / 160 + 106>> #F8FAFC;line:64748B
+class "L1 Paged Pool, OOM Ladder & PAL (039 / 042 / 051 / 083 / 086 — P9-R7)\n083::{PagedBlockPool::{mark_prefix_cached, try_evict_prefix_block},\n  PagedBlockLease::clone_ref, PagedBlockId}\n086::OomRecoveryHook (8-tier ladder: 163(8) -> 080(16) -> 101(24)\n  -> 105(32) -> 136(40) -> 162(48) -> 087(64) -> 130(128))\n039::CacheLinePadded | 042::{ForkEpochStamp, MonotonicClock} | 051::DeviceHandle" as EXT_083_086_PAL <<external, L1 083 / 086 + pal 039 / 042>> #F8FAFC;line:64748B
+
+' Strict 2 / 2 / 2 Grid Ordering
+PrefixRadixCache -[hidden]right-> PrefixRadixNode
+RadixEdgeKey -[hidden]right-> PrefixMatchResult
+RadixEvictionGuard -[hidden]right-> PrefixCacheMetrics
+
+' Internal Relationships (Top -> Down)
+PrefixRadixCache *-right- PrefixRadixNode : "tree:\nHashMap<u64, Node>"
+PrefixRadixNode *-down- RadixEdgeKey : "edge_key &\nchildren keys"
+PrefixRadixCache .down.> RadixEdgeKey : "lookup & insert key"
+PrefixRadixCache .down.> PrefixMatchResult : "match_prefix_and_fork()"
+PrefixMatchResult *-down- RadixEvictionGuard : "eviction_guard:\nOption"
+RadixEvictionGuard o-up- PrefixRadixCache : "cache: Arc\n(release on Drop)"
+PrefixRadixCache .down.> PrefixCacheMetrics : "metrics_snapshot()"
+
+' Anchor 3 External Boxes Strictly Below Row 3
+RadixEvictionGuard -[hidden]down-> EXT_161_162_168
+PrefixCacheMetrics -[hidden]down-> EXT_083_086_PAL
+EXT_161_162_168 -[hidden]right-> EXT_L4_KEYS
+EXT_L4_KEYS -[hidden]right-> EXT_083_086_PAL
+
+' External Relationships (Strictly Acyclic Downward DAG)
+PrefixMatchResult .down.> EXT_161_162_168 : "hands shared_leases\nto 162::attach_prefix_blocks"
+RadixEdgeKey *-down- EXT_L4_KEYS : "mm_hash: 160::ModalityHash (32B P9-R4)\n+ adapter_slot_id (P9-R3)"
+PrefixRadixCache ..|> EXT_083_086_PAL : "impl 086::OomRecoveryHook (prio=8 FIRST P9-R7)\n& 083::try_evict_prefix_block (dma_pin == 0)"
+PrefixCacheMetrics .down.> EXT_161_162_168 : "64B POD exported to 168"
+
+legend bottom
+  **Class 163 Invariants (crates/synop-serve/src/core/prefix_radix.rs — EXACT 6 Concrete Types · Gate 0 2.2 #4 · P9-R3 / P9-R4 / P9-R7 · Acyclic 161..162 -> 163)**
+  • **Gate 0 2.2 #4 Collision-Proof RadixEdgeKey (P9-R3 / P9-R4)**: Full 4-tuple key (page_tokens, adapter_slot_id: u64, mm_hash: 160::ModalityHash [32B BLAKE2b-256],
+    quant_fingerprint: u32) eliminates cross-LoRA, cross-multimodal birthday collision, and cross-precision KV prefix poisoning with exact full-tuple PartialEq verification.
+  • **FIRST Tier in Unified 8-Tier OOM Ladder (P9-R7, prio = 8)**: PrefixRadixCache runs FIRST (8 -> 16 -> 24 -> 32 -> 40 -> 48 -> 64 -> 128), evicting idle unsealed leaves
+    via 083::try_evict_prefix_block (unconditionally skipping dma_pin_cnt > 0) and dropping detached Vec<PagedBlockLease> strictly OUT-OF-LOCK for zero ABBA deadlock.
+  • **Zero-Copy CoW Fork & 64B Lock-Free Metrics**: match_prefix_and_fork() clones 083::PagedBlockLease refs in O(1)/page (0B HBM copy) with optional RAII RadixEvictionGuard;
+    64B Pure C99 POD PrefixCacheMetrics (1xCL, 0-pad) aggregates 039::CacheLinePadded counters for 168::LiveTelemetrySidecar without taking write locks.
+endlegend
+
+@enduml

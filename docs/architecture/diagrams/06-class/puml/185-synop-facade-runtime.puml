@@ -1,0 +1,198 @@
+@startuml SynOP_Class_185_Synop_Facade_Runtime
+title SynOP Class 185 — crates/synop/src/runtime.rs (Top-Level Ergonomic Facade Runtime, Explicit 072::synop_runtime_init GATE-03 & Feature-Gated SynopError GATE-04 / P9-R14)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop/src/runtime.rs (EXACT 7 Concrete Types · 0 .init_array GATE-03 · 0 L6 Symbols When framework Off GATE-04 / P9-R14 · Acyclic 185 -> 186)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Explicit Builder -> Cheap Handle -> Facade Runtime Owner (clean left-to-right flow)
+  class RuntimeBuilder <<rust, builder, Clone, Explicit Init + Capability Negotiation>> #DBEAFE;line:2563EB {
+    -profile: RuntimeProfile  [1B]
+    -required_backends: BackendFeatureMask  [186 4B]
+    -preferred_device_kind: Option<DeviceKind>  [011]
+    -required_op_gates: FeatureGateMask  [010]
+    -allow_cpu_fallback: bool
+    -enable_probe_registry: bool | -max_probe_sessions: usize
+    -exec_ctx: ExecutionContext  [013]
+    --
+    +{static} new(profile: RuntimeProfile): Self
+    +with_required_backends(self, mask: BackendFeatureMask): Self
+    +with_preferred_device(self, kind: DeviceKind): Self
+    +with_required_op_gates(self, gates: FeatureGateMask): Self
+    +with_cpu_fallback(self, allow: bool): Self
+    +with_probe_sessions(self, enable: bool, max_sessions: usize): Self
+    +with_execution_context(self, exec_ctx: ExecutionContext): Self
+    +build(self, env: Option<&#38;PalEnvReader>): Result<RuntimeHandle, SynopError>
+  }
+
+  class RuntimeHandle <<rust, handle, Clone + Send + Sync, Fork-Epoch Checked Facade Handle>> #CCFBF1;line:0D9488 {
+    -inner: Arc<SynopRuntime>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    -from_runtime(inner: Arc<SynopRuntime>): Self
+    +runtime(&self): &SynopRuntime
+    +profile(&self): RuntimeProfile
+    +default_device(&self): Result<Arc<dyn HardwareDevice>, SynopError>
+    +diagnostics(&self): RuntimeDiagnostics
+    +feature_gate(&self): FeatureGateGuard
+    +fork_epoch(&self): ForkEpochStamp
+    +shutdown(&self): Result<(), SynopError>
+  }
+
+  class SynopRuntime <<rust, service, Send + Sync, Top-Level Workspace Owner, 0 .init_array GATE-03>> #CCFBF1;line:0D9488 {
+    -profile: RuntimeProfile  [1B]
+    -init_stamp: RuntimeInitStamp  [072 explicit init proof]
+    -device_registry: &'static DeviceRegistry  [054]
+    -dispatcher: Arc<KernelDispatcher>  [072]
+    -oom_guard: Arc<OomPressureGuard>  [086]
+    -deferred_free: Arc<DeferredFreeDispatcher>  [086]
+    -lattice: FeatureLattice [186] | -negotiator: CapabilityNegotiator [186]
+    -gate_guard: FeatureGateGuard [186] | -probe_reports: Box<[DriverProbeReport]> [054]
+    -exec_ctx: ExecutionContext [013] | -preferred_device_kind: Option<DeviceKind> [011]
+    -inspect_registry: Option<Arc<ActiveSessionRegistry>>  [cfg feature='inspect']
+    -control_plane: Option<Arc<ControlPlane>>  [cfg feature='framework']
+    -shutting_down: AtomicBool | -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} builder(profile: RuntimeProfile): RuntimeBuilder
+    +profile(&self): RuntimeProfile | +init_stamp(&self): RuntimeInitStamp
+    +feature_gate(&self): FeatureGateGuard | +build_metadata(&self): BuildMetadata
+    +dispatcher(&self): &Arc<KernelDispatcher> | +probe_reports(&self): &[DriverProbeReport]
+    +device(&self, handle: DeviceHandle): Result<Arc<dyn HardwareDevice>, SynopError>
+    +default_device(&self): Result<Arc<dyn HardwareDevice>, SynopError>
+    +device_capabilities(&self, handle: DeviceHandle): Result<DeviceCapabilitiesTable, SynopError>
+    +inspect_registry(&self): Option<&#38;Arc<ActiveSessionRegistry>>  [cfg feature='inspect']
+    +control_plane(&self): Option<&#38;Arc<ControlPlane>>  [cfg feature='framework']
+    +diagnostics(&self): RuntimeDiagnostics  [96B C99 POD]
+    +shutdown(&self): Result<(), SynopError>
+    -check_alive_and_fork(&self): Result<(), SynopError>
+  }
+
+  ' Row 2 (4): 1B Profile, ZST Prelude, 96B C99 POD Diagnostics & Feature-Gated Unified SynopError
+  enum RuntimeProfile <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
+    EdgeInference = 0  [OpsCore + Compute; 0 L6]
+    TrainingCluster = 1  [OpsCore..Framework]
+    ScientificAi = 2  [OpsCore..Model]
+    ServingNode = 3  [OpsCore..Serve; 0 L6]
+    --
+    +const required_tier_mask(self): u32
+    +const requires_zero_l6_symbols(self): bool
+    +const default_execution_context(self): ExecutionContext
+  }
+
+  class PreludeExports <<rust, value, ZST, Copy + Default, Ergonomic synop::prelude Descriptor>> #DBEAFE;line:2563EB {
+    .. Zero-Size Compile-Time Surface Manifest ..
+    --
+    +{static} COMPILE_REPORT: CompileTimeFeatureReport = CURRENT
+    +{static} BUILD: BuildMetadata = CURRENT
+    +{static} const supports_profile(profile: RuntimeProfile): bool
+    +{static} const exported_tiers_mask(): u32
+  }
+
+  class RuntimeDiagnostics <<rust, value, repr(C) Pure C99 POD, EXACT 96B, align(8), 0-Pad, Copy + Eq>> #E0E7FF;line:4F46E5 {
+    +init_timestamp_ns: u64 [@0..8] | +uptime_ns: u64 [@8..16]
+    +fork_epoch: u64 [@16..24] | +opschema_gate_mask: u64 [@24..32]
+    +active_probe_signature: u64 [@32..40; 0 when detached]
+    +total_device_allocated_bytes: u64 [@40..48]
+    +total_device_limbo_bytes: u64 [@48..56]
+    +abi_version_packed: u32 [@56..60; 0x0001_0003 v1.3]
+    +enabled_tier_mask: u32 [@60..64] | +enabled_backend_mask: u32 [@64..68]
+    +probed_backend_mask: u32 [@68..72] | +active_device_count: u32 [@72..76]
+    +enabled_core_ops: u16 [@76..78] | +pruned_core_ops: u16 [@78..80]
+    +oom_reclaim_events: u32 [@80..84]
+    +profile: u8 [@84..85] | +oom_pressure_level: u8 [@85..86]
+    +is_shutting_down: u8 [@86..87] | +flags: u8 [@87..88]
+    +_reserved: u64 [@88..96; zeroed]
+    --
+    +{static} FLAG_NO_INIT_ARRAY: u8 = 1 shl 0 | FLAG_ZERO_L6_SYMBOLS: u8 = 1 shl 1
+    +{static} FLAG_FORK_SAFE: u8 = 1 shl 2
+    +const is_probe_zero_overhead(&self): bool
+  }
+
+  enum SynopError <<rust, error, std::error::Error, GATE-04 / P9-R14 Strictly Feature-Gated>> #FEE2E2;line:DC2626 {
+    .. Always-On L0..L2 Foundation & Compute ..
+    {field} +DType(DTypeFormatError) | +OpSchema(OpSchemaError)
+    {field} +Pal(PalError) | +Hal(HalError) | +Registry(RegistryError)
+    {field} +Collective(CollectiveError) | +OpRegistry(OpRegistryError)
+    {field} +Tensor(TensorError)
+    .. Optional Feature-Gated Higher Layers (0 L6 Symbols When framework Off!) ..
+    {field} +Nn(NnError)  [cfg feature='nn']
+    {field} +Inspect(InspectError)  [cfg feature='inspect']
+    {field} +Model(ModelError)  [cfg feature='model']
+    {field} +Serve(ServeError)  [cfg feature='serve']
+    {field} +Framework(FrameworkError)  [cfg feature='framework']
+    {field} +Translate(TranslateError)  [cfg feature='translate']
+    .. Facade & Feature-Lattice Guards ..
+    {field} +FeatureTierNotEnabled { required: FeatureTier, profile: RuntimeProfile }
+    {field} +BackendUnavailable { missing: BackendFeatureMask }
+    {field} +OpFeatureGateMissing { missing: FeatureGateMask }
+    {field} +RuntimeShuttingDown
+    {field} +ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} +InvalidRuntimeConfig { reason: &'static str }
+    --
+    +fmt(&self, f: &mut Formatter<'_>): fmt::Result  [Display + Error]
+    .. Downward From<*Error> impls strictly match cfg feature gates ..
+  }
+}
+
+class "Explicit Runtime Init, Registry & OOM (054 / 072 / 086 — GATE-03)\n072::{synop_runtime_init (0 .init_array / 0 ctor), KernelDispatcher,\n  RuntimeInitStamp, OpRegistryError}\n054::{DeviceRegistry (probe_all, shutdown_all), DriverProbeReport, RegistryError}\n086::{OomPressureGuard, DeferredFreeDispatcher}" as EXT_072_054_INIT <<external, hal::registry 054 + op_registry 072 + oom 086>> #F8FAFC;line:64748B
+class "Intra-Crate Feature Lattice Leaf (186 — Strictly Acyclic 185 -> 186)\n186::{FeatureLattice, FeatureTier (1B), BackendFeatureMask (4B),\n  CompileTimeFeatureReport (64B const), CapabilityNegotiator,\n  FeatureGateGuard, BuildMetadata (const)}" as EXT_186_FEATURES <<external, synop::features 186>> #F8FAFC;line:64748B
+class "Always-On L0..L2 Core Crates (001..092)\n001::DTypeFormatError | 010::{FeatureGateMask, OpSchemaError}\n011::{DeviceHandle, DeviceKind} | 013::ExecutionContext\n037::PalError | 041::PalEnvReader | 042::{ForkEpochStamp, MonotonicClock}\n051::{HalError, DeviceCapabilitiesTable} | 052::HardwareDevice\n065::CollectiveError | 092::TensorError" as EXT_L0_L2_CORE <<external, always-on core 001..092>> #F8FAFC;line:64748B
+class "Optional Feature-Gated Higher Crates (GATE-04 / P9-R14)\n106::NnError [feature='nn'] | 142::{ActiveSessionRegistry, InspectError} [feature='inspect']\n155::ModelError [feature='model'] | 161::ServeError [feature='serve']\n170::{ControlPlane, FrameworkError} [feature='framework']\n187::TranslateError [feature='translate']  (0 L6 symbols when framework off!)" as EXT_OPT_LAYERS <<external, optional feature-gated L3..L6 + translate>> #F8FAFC;line:64748B
+
+' Strict 3 / 4 Grid Layout (Zero Top-Arcing Arrows!)
+RuntimeBuilder .right.> SynopRuntime : "build() constructs\n-> RuntimeHandle"
+SynopRuntime <-right-o RuntimeHandle : "inner:\nArc"
+
+RuntimeProfile -[hidden]right-> PreludeExports
+PreludeExports -[hidden]right-> RuntimeDiagnostics
+RuntimeDiagnostics -[hidden]right-> SynopError
+
+' Internal Vertical Relationships (Top -> Down)
+RuntimeBuilder *-down- RuntimeProfile : "profile (1B)"
+PreludeExports .left.> RuntimeProfile : "supports_profile()"
+RuntimeHandle .down.> RuntimeDiagnostics : "diagnostics()"
+SynopRuntime .down.> RuntimeDiagnostics : "diagnostics() (96B)"
+SynopRuntime *-down- RuntimeProfile : "profile (1B)"
+SynopRuntime .down.> SynopError : "Err(SynopError)"
+RuntimeBuilder .down.> SynopError : "Err(SynopError)"
+
+' Anchor All 4 External Boxes Strictly Below Row 2
+RuntimeProfile -[hidden]down-> EXT_072_054_INIT
+PreludeExports -[hidden]down-> EXT_186_FEATURES
+RuntimeDiagnostics -[hidden]down-> EXT_L0_L2_CORE
+SynopError -[hidden]down-> EXT_OPT_LAYERS
+EXT_072_054_INIT -[hidden]right-> EXT_186_FEATURES
+EXT_186_FEATURES -[hidden]right-> EXT_L0_L2_CORE
+EXT_L0_L2_CORE -[hidden]right-> EXT_OPT_LAYERS
+
+' External Downward Dependencies (Strictly Acyclic)
+RuntimeBuilder .down.> EXT_072_054_INIT : "explicit 072::synop_runtime_init(env)\n+ 054::DeviceRegistry::probe_all()"
+SynopRuntime o-down- EXT_072_054_INIT : "DeviceRegistry + KernelDispatcher\n+ OomPressureGuard"
+PreludeExports .down.> EXT_186_FEATURES : "const COMPILE_REPORT & BUILD"
+SynopRuntime *-down- EXT_186_FEATURES : "FeatureLattice + CapabilityNegotiator\n+ FeatureGateGuard"
+SynopError .down.> EXT_L0_L2_CORE : "always-on L0..L2 From<*Error>"
+SynopError .down.> EXT_OPT_LAYERS : "cfg(feature) gated From<*Error>\n(0 L6 symbols when framework off)"
+
+legend bottom
+  **Class 185 Invariants (crates/synop/src/runtime.rs — EXACT 7 Concrete Types · GATE-03 / GATE-04 / P9-R14)**
+  • **Explicit Initialization & Fork Safety (GATE-03)**: RuntimeBuilder::build explicitly invokes 072::synop_runtime_init(env) and probes 054::DeviceRegistry with ZERO
+    .init_array / static ctor side effects. SynopRuntime and RuntimeHandle stamp 042::ForkEpochStamp and fail-fast with SynopError::ForkedChildInvalid across fork().
+  • **Strict Feature-Gated Isolation (GATE-04 / P9-R14)**: SynopError variants and SynopRuntime optional fields (inspect_registry, control_plane) are strictly gated by
+    Cargo features (nn, inspect, model, serve, framework, translate). EdgeInference & ServingNode profiles build with ZERO L6 synop-framework symbols.
+  • **Pure C99 POD Diagnostics**: RuntimeDiagnostics is EXACT 96B, align(8), 0B implicit padding, exposing ABI v1.3, active feature/backend masks, and zero-overhead probe state.
+endlegend
+
+@enduml

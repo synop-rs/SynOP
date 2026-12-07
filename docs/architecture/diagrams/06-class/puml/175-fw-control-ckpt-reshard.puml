@@ -1,0 +1,194 @@
+@startuml SynOP_Class_175_Fw_Control_Ckpt_Reshard
+title SynOP Class 175 — crates/synop-framework/src/control/ckpt_reshard.rs (Arbitrary N-to-M Hypercube Sweep-Line ReshardIntersectionSolver, >4 GiB ZeroCopyMmapShardReader & DistributedReshardExecutor)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/control/ckpt_reshard.rs (EXACT 7 Concrete Types · Arbitrary N-to-M (DP,TP,PP,EP,CP) Sweep-Line Resharding · 16B Pure C99 Policy · 0 Workflows Import)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Solver, Distributed Executor & Zero-Copy Mmap Reader
+  class ReshardIntersectionSolver <<rust, service, Clone + Default, O((S+L) log(S+L) + overlaps) Sweep-Line Solver>> #CCFBF1;line:0D9488 {
+    -policy: ReshardCompatibilityPolicy  [16B Pure C99 POD]
+    --
+    +{static} const new(policy: ReshardCompatibilityPolicy): Self
+    +const policy(&self): ReshardCompatibilityPolicy
+    +project_target_chunks(&self, mesh: &DeviceMeshTopology,\n    registry: &PathRegistry, spec_table: &ShardingSpecTable,\n    extra_state_specs: &[(Arc<str>, u8, [i64; 8], u8, StorageFormat, Option<ShardingSpecId>)],\n    target_rank: u32): FrameworkResult<Vec<(Arc<str>, u8, Option<ParamPathId>, bool, ChunkBounds)>>
+    +solve_hypercube_intersections(&self,\n    saved_boxes: &[([i64; 8], [i64; 8], usize)],\n    target_boxes: &[([i64; 8], [i64; 8], usize)],\n    rank: u8): Vec<(usize, usize, [i64; 8], [i64; 8])>
+    +{static} assign_deterministic_owners_ok(\n    chunks: &[(u32, u64, StorageFormat)], world_size: u32): Vec<u32>  [O(K) C1/C2 fix]
+    +{static} validate_quantized_slice(format: StorageFormat,\n    dim_starts: &[i64], dim_ends: &[i64], rank: u8): FrameworkResult<()>  [006 G1-Q1]
+    +plan_reshard(&self, manifest: &CheckpointManifest,\n    target_mesh: &DeviceMeshTopology, target_registry: &PathRegistry,\n    target_projections: &[(Arc<str>, u8, Option<ParamPathId>, bool, ChunkBounds)],\n    local_rank: u32): FrameworkResult<ReshardPlan>
+  }
+
+  class DistributedReshardExecutor <<rust, service, Send + Sync, CorePartition Io + PinnedStagingRing + RDMA / Coll Relay>> #CCFBF1;line:0D9488 {
+    -io_pool: Arc<IsolatedWorkStealingPool>  [044 CorePartition::Io]
+    -staging_ring: Arc<PinnedStagingRing>  [087 K>=2 H2D DMA]
+    -storage: Arc<dyn CheckpointStorageBackend>  [174]
+    -verifier: CheckpointIntegrityVerifier  [174 8B]
+    -solver: ReshardIntersectionSolver
+    -comm_driver: Option<Arc<dyn CollectiveDriver>>  [065 optional relay]
+    -rdma_transport: Option<Arc<RdmaTransport>>  [070 optional fast relay]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(io_pool: Arc<IsolatedWorkStealingPool>,\n    staging_ring: Arc<PinnedStagingRing>,\n    storage: Arc<dyn CheckpointStorageBackend>,\n    verifier: CheckpointIntegrityVerifier, policy: ReshardCompatibilityPolicy,\n    comm_driver: Option<Arc<dyn CollectiveDriver>>,\n    rdma_transport: Option<Arc<RdmaTransport>>): FrameworkResult<Self>
+    +solver(&self): &ReshardIntersectionSolver
+    +execute_plan(&self, manifest: &CheckpointManifest, plan: &ReshardPlan,\n    alias_table: &AliasGroupTable, weights: &WeightBank,\n    co_states: &[Arc<dyn ICoPersistableState>],\n    device: Arc<dyn HardwareDevice>,\n    dma_stream: &dyn ExecutionStream): FrameworkResult<ReshardValidationReport>
+    .. 2-Phase Co-Persistable Restore (170 P9-R9) ..
+    Streams exact H2D slices into 156::WeightBank + 170::ICoPersistableState
+    (prepare_restore -> commit_restore / abort_restore) + verifies 107 AliasGroupTable.
+  }
+
+  class ZeroCopyMmapShardReader <<rust, adapter, Send + Sync, 039 MappedFile gt 4 GiB + ObjectStore Fallback>> #CCFBF1;line:0D9488 {
+    -storage: Arc<dyn CheckpointStorageBackend>  [174]
+    -version_dir: Box<str>
+    -open_mmaps: RwLock<HashMap<u32, Arc<MappedFile>>>  [039 64-bit mmap]
+    -max_open_mmaps: usize
+    -verifier: CheckpointIntegrityVerifier  [174 8B]
+    -prefer_mmap: bool
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(storage: Arc<dyn CheckpointStorageBackend>,\n    version_dir: Box<str>, max_open_mmaps: usize,\n    verifier: CheckpointIntegrityVerifier, prefer_mmap: bool): FrameworkResult<Self>
+    +open_or_get_mmap(&self, shard_idx: u32,\n    shard_name: &str): FrameworkResult<Option<Arc<MappedFile>>>
+    +read_exact_range(&self, shard_idx: u32, shard_name: &str,\n    file_byte_offset: u64, dst: &mut [u8],\n    release_pages_after: bool): FrameworkResult<usize>  [WillNeed / DontNeed]
+    +stage_mapping_into_lease(&self, mapping: &ShardSliceMapping,\n    shard_name: &str, lease: &mut PinnedStagingLease,\n    release_pages_after: bool): FrameworkResult<u64>
+    +evict_all_mmaps(&self): usize
+  }
+
+  ' Row 2: 16B Pure C99 ReshardCompatibilityPolicy & ReshardPlan
+  class ReshardCompatibilityPolicy <<rust, value, repr(C) Pure C99 POD, EXACT 16B, align(4), 0-Pad, Copy + Eq>> #E0E7FF;line:4F46E5 {
+    +allow_missing_opt_state: u8  [@0; 0=strict fail | 1=zero-init]
+    +allow_extra_source_keys: u8  [@1; 0=strict fail | 1=ignore]
+    +allow_dtype_cast: u8  [@2; 0=exact | 1=explicit dense cast]
+    +strict_quant_block_align: u8  [@3; 1=006::BlockAlignmentGuard G1-Q1]
+    +verify_chunk_sha256: u8  [@4; 1=verify full-chunk digest]
+    +prefer_zero_copy_mmap: u8  [@5; 1=039::MappedFile when local]
+    +allow_peer_rdma_exchange: u8  [@6; 1=070 RDMA / 065 relay]
+    +strict_alias_tying: u8  [@7; 1=verify 107::AliasGroupTable]
+    +max_read_amp_permille: u32  [@8..12; e.g. 2000 = 2.0x; 0=unbounded]
+    +io_chunk_bytes_kib: u32  [@12..16; def 65536 = 64 MiB]
+    --
+    +{static} DEFAULT_IO_CHUNK_KIB: u32 = 65536
+    +{static} const strict_bit_exact(): Self | +const fine_tune_weights_only(): Self
+    +validate(&self): FrameworkResult<()>
+    +check_format_transition(&self, src: StorageFormat, dst: StorageFormat,\n    fp32_coord_pinned: bool): FrameworkResult<bool>  [blocks illegal downcast]
+  }
+
+  class ReshardPlan <<rust, value, Clone, Complete N-to-M Execution Plan Sorted for Prefetch>> #DBEAFE;line:2563EB {
+    +source_version_id: u64 | +source_version_dir: Box<str>
+    +source_num_shards: u32 | +target_world_size: u32 | +local_rank: u32
+    +target_mesh_id: DeviceMeshId  [088]
+    +local_mappings: Box<[ShardSliceMapping]>  [sorted by (shard, offset)]
+    +outbound_peer_mappings: Box<[ShardSliceMapping]>  [peer relay slices]
+    +total_bytes_to_read: u64 | +total_logical_bytes_restored: u64
+    +missing_target_paths: Box<[Arc<str>]>
+    +unused_source_paths: Box<[Arc<str>]>
+    +plan_fingerprint: u64
+    --
+    +local_mappings(&self): &[ShardSliceMapping]
+    +outbound_peer_mappings(&self): &[ShardSliceMapping]
+    +unique_source_shards(&self): Vec<u32>
+    +read_amplification_ratio(&self): f64 | +is_identity_topology(&self): bool
+    +validate_against_policy(&self, policy: &ReshardCompatibilityPolicy): FrameworkResult<()>
+  }
+
+  ' Row 3: ShardSliceMapping & ReshardValidationReport
+  class ShardSliceMapping <<rust, value, Clone + Eq, Minimal Sweep-Line ReadItem Canonical Keyed>> #DBEAFE;line:2563EB {
+    +param_path: Arc<str>  [canonical ParamPath; NEVER rank-local idx]
+    +target_param_id: Option<ParamPathId>  [Some=L4 weight | None=L6 state]
+    +entry_kind: u8  [174::CheckpointTensorEntry::ENTRY_*]
+    +src_shard_index: u32 | +src_entry_index: u32 | +dst_global_rank: u32
+    +rank: u8  [0..=8]
+    +src_format: StorageFormat | +dst_format: StorageFormat
+    +overlap_starts: [i64; 8] | +overlap_ends: [i64; 8]  [global intersection]
+    +src_local_starts: [i64; 8] | +dst_local_starts: [i64; 8]
+    +src_file_byte_offset: u64 | +src_read_span_bytes: u64 | +copy_byte_len: u64
+    +is_contiguous_span: bool | +requires_peer_exchange: bool
+    +peer_owner_rank: Option<u32>  [deterministic O(K) owner]
+    --
+    +overlap_extents(&self): [i64; 8] | +overlap_numel(&self): FrameworkResult<u64>
+    +skipped_bytes_in_span(&self): u64 | +requires_dtype_cast(&self): bool
+  }
+
+  class ReshardValidationReport <<rust, value, Clone, Post-Restore Bit-Exactness & Bandwidth Audit>> #DBEAFE;line:2563EB {
+    +source_version_id: u64 | +source_num_shards: u32
+    +target_world_size: u32 | +local_rank: u32
+    +tensors_restored: u32 | +slices_executed: u32 | +peer_exchanges_executed: u32
+    +bytes_read_from_storage: u64 | +bytes_written_to_device: u64
+    +bytes_skipped_by_partial_read: u64
+    +missing_opt_states_zero_init: u32 | +dtype_casts_applied: u32
+    +elapsed_ns: u64
+    +final_h2d_fence: HalEventToken  [051 EXACT 24B Copy fence]
+    +checksums_verified: bool | +alias_tying_verified: bool | +bit_exact_coverage: bool
+    --
+    +effective_bandwidth_gbps(&self): f64
+    +read_amplification_ratio(&self): f64
+    +is_fully_valid(&self): bool
+  }
+}
+
+class "Intra-Crate Control Plane & Ckpt Core (170 / 174)\n170::{ICoPersistableState (P9-R9), FrameworkError, FrameworkResult}\n174::{CheckpointManifest, CheckpointTensorEntry,\n  CheckpointStorageBackend, CheckpointIntegrityVerifier (8B)}" as EXT_170_174 <<external, synop-framework 170 + 174>> #F8FAFC;line:64748B
+class "L4 Weights, L3a PathRegistry & DType (156 / 107 / 001 / 006 / 011)\n156::WeightBank (pub type IWeightBufferView = WeightBank P9-R2)\n107::{PathRegistry, ParamPathId, AliasGroupTable}\n001::StorageFormat | 006::BlockAlignmentGuard (G1-Q1) | 011::ShardingSpecId" as EXT_156_107 <<external, L4 156 + L3a 107 + dtype 006>> #F8FAFC;line:64748B
+class "Frozen L1 Mesh Sharding & Staging (087..089)\n087::{PinnedStagingRing, PinnedStagingLease}\n088::{DeviceMeshTopology, DeviceMeshId}\n089::{ShardingSpecTable, LocalShapeProjection, ChunkBounds}" as EXT_L1_MESH <<external, L1 synop-compute 087..089>> #F8FAFC;line:64748B
+class "Frozen L0 PAL Mmap, CPU Pool & HAL / RDMA (039..070)\n039::{MappedFile (>4 GiB 64-bit), MmapAdvice (WillNeed/DontNeed)}\n042::ForkEpochStamp | 044::IsolatedWorkStealingPool (CorePartition::Io)\n051::HalEventToken (24B) | 052::{HardwareDevice, ExecutionStream}\n065::CollectiveDriver | 070::RdmaTransport" as EXT_L0_PAL_HAL <<external, L0 pal 039 + hal + rdma 070>> #F8FAFC;line:64748B
+
+' Clean 3 / 2 / 2 Grid Layout
+ReshardIntersectionSolver -[hidden]right-> DistributedReshardExecutor
+DistributedReshardExecutor -[hidden]right-> ZeroCopyMmapShardReader
+
+ReshardCompatibilityPolicy -[hidden]right-> ReshardPlan
+ShardSliceMapping -[hidden]right-> ReshardValidationReport
+
+ReshardIntersectionSolver -[hidden]down-> ReshardCompatibilityPolicy
+DistributedReshardExecutor -[hidden]down-> ReshardPlan
+ReshardCompatibilityPolicy -[hidden]down-> ShardSliceMapping
+ReshardPlan -[hidden]down-> ReshardValidationReport
+
+' Internal Relationships
+DistributedReshardExecutor *-left- ReshardIntersectionSolver : "solver"
+DistributedReshardExecutor .right.> ZeroCopyMmapShardReader : "stage_mapping_into_lease()"
+DistributedReshardExecutor .down.> ReshardPlan : "execute_plan()"
+DistributedReshardExecutor .down.> ReshardValidationReport : "returns report"
+ReshardIntersectionSolver *-down- ReshardCompatibilityPolicy : "policy (16B)"
+ReshardIntersectionSolver .down.> ReshardPlan : "plan_reshard()"
+ReshardPlan *-down- ShardSliceMapping : "local_mappings &\noutbound_peer_mappings"
+ReshardPlan .left.> ReshardCompatibilityPolicy : "validate_against_policy()"
+ZeroCopyMmapShardReader .down.> ShardSliceMapping : "reads minimal byte span"
+
+' External Tier Cleanly Below Package
+ShardSliceMapping -[hidden]down-> EXT_170_174
+ShardSliceMapping -[hidden]down-> EXT_156_107
+ReshardValidationReport -[hidden]down-> EXT_L1_MESH
+ReshardValidationReport -[hidden]down-> EXT_L0_PAL_HAL
+EXT_170_174 -[hidden]right-> EXT_156_107
+EXT_156_107 -[hidden]right-> EXT_L1_MESH
+EXT_L1_MESH -[hidden]right-> EXT_L0_PAL_HAL
+
+DistributedReshardExecutor ..> EXT_170_174 : "174 Storage +\n170 ICoPersist (P9-R9)"
+ReshardIntersectionSolver ..> EXT_156_107 : "107::PathRegistry +\n006::BlockAlign (G1-Q1)"
+DistributedReshardExecutor ..> EXT_156_107 : "156::WeightBank +\n107::AliasGroupTable"
+ReshardIntersectionSolver ..> EXT_L1_MESH : "089::ChunkBounds +\n088::DeviceMesh"
+ZeroCopyMmapShardReader o-down- EXT_L0_PAL_HAL : "039::MappedFile\n(>4 GiB)"
+DistributedReshardExecutor o-down- EXT_L0_PAL_HAL : "044 CorePartition::Io +\n065 Coll / 070 RDMA"
+
+legend bottom
+  **Class 175 Invariants (crates/synop-framework/src/control/ckpt_reshard.rs — EXACT 7 Concrete Types · Imports 170 & 174 Only · Zero Workflows Import)**
+  • **Arbitrary N-to-M Hypercube Sweep-Line Resharding**: ReshardIntersectionSolver queries 089::LocalShapeProjection / ChunkBounds & 107::PathRegistry (canonical ParamPath, never rank index),
+    solves N-D box overlaps across (DP, TP, PP, EP, CP) in O((S+L) log(S+L) + overlaps), deduplicates ownership in O(K) weighted by chunk.nbytes() (C1/C2 fix), and enforces 006::BlockAlignmentGuard (G1-Q1).
+  • **Zero Read-Amplification >4 GiB Mmap & S3 Fallback**: ZeroCopyMmapShardReader maps local/Lustre shards via 039::MappedFile (64-bit offset, WillNeed/DontNeed page-cache control)
+    or transparently falls back to 174::CheckpointStorageBackend::read_shard_range on ObjectStore, reading only minimal contiguous overlap byte spans.
+  • **Bit-Exact 16B Policy & Fenced H2D Restore**: ReshardCompatibilityPolicy (EXACT 16B Pure C99 POD, align 4, 0-pad) forbids illegal FP32_COORD_REQUIRED downcasts;
+    DistributedReshardExecutor streams slices on CorePartition::Io -> 087::PinnedStagingRing (+ optional 065/070 peer relay) into 156::WeightBank & 170::ICoPersistableState, returning 24B HalEventToken.
+endlegend
+
+@enduml

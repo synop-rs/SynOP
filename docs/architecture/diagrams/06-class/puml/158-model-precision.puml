@@ -1,0 +1,177 @@
+@startuml SynOP_Class_158_Model_Precision
+title SynOP Class 158 — crates/synop-model/src/precision.rs (64B 4-Domain PathPrecisionEntry SSOT, R6 Grad Guard, GATE-07 FP32 Pin & 152 QuantFeedback Ingestion)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-model/src/precision.rs (EXACT 8 Concrete Types · Unified 4-Domain 64B SSOT · R6 Grad Guard · GATE-07 FP32 Coord Pin · Consumes 152::QuantFeedbackReport Downward)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Lock-Free PrecisionMapManager, 32B Update Receipt & Declarative Glob Rule
+  class PrecisionMapManager <<rust, service, Lock-Free ArcSwap 4-Domain SSOT, 0 TLS autocast, 0 Global sdpa_kernel, Consumes 152 Downward>> #CCFBF1;line:0D9488 {
+    -registry: Arc<NetRegistry>  [155 frozen topology SSOT]
+    -resolved: ArcSwap<Box<[PathPrecisionEntry]>>  [O(1) Acquire dense ParamPathId read]
+    -role_defaults: RwLock<BTreeMap<NetRole, PathPrecisionEntry>>
+    -rules: RwLock<Vec<PrecisionRule>>
+    -guard_epoch: CacheLinePadded<AtomicU64>  [039; triggers 136::GuardKey recompile]
+    -last_feedback_epoch: AtomicU64  [rejects stale 152 feedback]
+    -guard_cache: Option<Arc<SymbolicGuardCache>>  [136 optional cache invalidator]
+    --
+    +{static} new(registry: Arc<NetRegistry>,\n    role_defaults: BTreeMap<NetRole, PathPrecisionEntry>,\n    rules: Vec<PrecisionRule>, guard_cache: Option<Arc<SymbolicGuardCache>>): ModelResult<Self>
+    +resolve_4domain(&self, role: NetRole, path_id: ParamPathId): ModelResult<PathPrecisionEntry>
+    +validate_grad_contract(&self, role: NetRole, path_id: ParamPathId,\n    requires_grad: bool): ModelResult<()>  [R6 hard grad-disconnect gate]
+    +validate_all_trainable_contracts(&self): ModelResult<()>
+    +apply_quant_feedback(&self, role: NetRole,\n    report: &QuantFeedbackReport): ModelResult<PrecisionUpdateReceipt>  [152 downward]
+    +guard_epoch(&self): u64  [Ordering::Acquire]
+    +snapshot_table(&self): Arc<Box<[PathPrecisionEntry]>>
+  }
+
+  class PrecisionUpdateReceipt <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy + Eq + Hash>> #FEF3C7;line:D97706 {
+    +prev_guard_epoch: u64 [@0..8]
+    +new_guard_epoch: u64 [@8..16; bumped on Release ArcSwap]
+    +feedback_fingerprint: u64 [@16..24; 152::QuantFeedbackReport::fingerprint]
+    +updated_param_count: u32 [@24..28]
+    +pinned_coord_preserved: u16 [@28..30; GATE-07 FP32 paths protected]
+    +role_raw: u16 [@30..32; NetRole::raw()]
+  }
+
+  class PrecisionRule <<rust, value, Clone, Declarative NetRole-Scoped Glob/Range Rule, 0 Regex>> #DBEAFE;line:2563EB {
+    +role: NetRole  [155 2B; isolates draft != target, vision != lm]
+    +matcher: PathGlobMatcher  [107 zero-regex deterministic glob matcher]
+    +entry: PathPrecisionEntry  [64B 4-domain target entry]
+    +priority: u16
+    --
+    +{static} compile(role: NetRole, glob_pattern: &str,\n    entry: PathPrecisionEntry, priority: u16): ModelResult<Self>
+  }
+
+  ' Row 2: Unified 4-Domain 64B SSOT Entry & 14-Variant Curated Recipe Presets
+  class PathPrecisionEntry <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 64B 1xCL, align(4), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +weight_format: StorageFormat [@0..8; Domain #1: Weights (001 8B, a4)]
+    +activation_scope: PrecisionScope [@8..28; Domain #2: Activations (108 20B, a2)]
+    +kv_cache_spec: KvCachePrecisionSpec [@28..40; Domain #3: KV/SDPA (12B, a2)]
+    +qat_ste: QatStePolicy [@40..48; valid iff has_qat_ste (8B, a4)]
+    +quant_group_size: u32 [@48..52; 0 = scheme default 16/32/64/128]
+    +role: NetRole [@52..54; strict NetRole scope tag]
+    +adapter_dtype: Option<ScalarDType> [@54; Domain #4: Adapters (1B NPO)]
+    +has_kv_cache_spec: bool [@55] | +has_qat_ste: bool [@56; R6 gate]
+    +fp32_coord_pinned: bool [@57; GATE-07 offset_proj / E(3) pin]
+    +weight_scaling: Option<ScalingType> [@58; 1B NPO] | +activation_scaling: Option<ScalingType> [@59; 1B NPO]
+    +flags: u32 [@60..64; FAST_ACCUM | TWO_LEVEL | DELAYED_AMAX | FROM_FEEDBACK | DEFORM_PIN]
+    --
+    +const kv_cache_spec_opt(&self): Option<KvCachePrecisionSpec>
+    +const qat_ste_opt(&self): Option<QatStePolicy>
+    +validate_grad_contract(&self, path_id: PathId, requires_grad: bool): ModelResult<()>  [R6]
+    +validate_coord_pin(&self, path_id: PathId, desc: &ParamDescriptor): ModelResult<()>  [GATE-07]
+    +to_logical_block_quant_spec(&self): ModelResult<Option<LogicalBlockQuantSpec>>  [110]
+  }
+
+  enum QuantRecipePreset <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Eq + Hash, 14 Presets>> #EDE9FE;line:7C3AED {
+    Fp32Strict = 0 | MixedBf16 = 1 | MixedFp16 = 2
+    Fp8DelayedE4M3 = 3 | Fp8Blockwise1x128 = 4
+    OcpMxfp8E4M3 = 5 | OcpMxfp4E2M1 = 6 | Nvfp4TwoLevel = 7
+    GgufQ4KWeightOnly = 8 | GgufQ8_0WeightOnly = 9
+    AwqInt4Group128 = 10 | GptqInt4Group128 = 11
+    Nf4DoubleQuant = 12 | BitNet158Ternary = 13
+    --
+    +into_entry(self, role: NetRole, qat_ste: Option<QatStePolicy>,\n    adapter_dtype: Option<ScalarDType>,\n    kv_cache_spec: Option<KvCachePrecisionSpec>): ModelResult<PathPrecisionEntry>
+  }
+
+  ' Row 3: KV-Cache Precision Spec (12B), Descale Granularity (1B) & QAT STE Policy (8B)
+  class KvCachePrecisionSpec <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 12B, align(2), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +k_dtype: ScalarDType [@0] | +v_dtype: ScalarDType [@1] | +scale_dtype: ScalarDType [@2]
+    +descale_granularity: AttnDescaleGranularity [@3; 1B]
+    +k_scaling: ScalingType [@4; 017] | +v_scaling: ScalingType [@5; 017]
+    +allow_fp8_qk_gemm: bool [@6] | +force_fp32_softmax_lse: bool [@7; unified ln F32 LSE]
+    +quant_group_size: u16 [@8..10] | +_pad: [u8; 2] [@10..12; zeroed]
+    --
+    +{static} BF16_DENSE: Self | +{static} FP8_E4M3_PER_HEAD: Self
+    +validate(&self): ModelResult<()>
+  }
+
+  enum AttnDescaleGranularity <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0-Pad, Copy + Eq + Hash>> #EDE9FE;line:7C3AED {
+    None = 0
+    PerTensor = 1
+    PerLayer = 2
+    PerHead = 3
+    PerToken = 4
+    PerPage = 5
+    PerHeadAndPage = 6
+  }
+
+  class QatStePolicy <<rust, value, repr(C) Rust Layout Lock (NOT extern "C" FFI), EXACT 8B, align(4), 0-Pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +surrogate: SurrogateKind [@0..4; 005 repr(u32) 1..=6]
+    +mode: u8 [@4; MODE_WEIGHT_ONLY..MODE_BITNET_158]
+    +stochastic_bwd_rounding: bool [@5; 002::RoundingMode::Stochastic]
+    +clamp_grad_outside_range: bool [@6]
+    +_pad: u8 [@7; zeroed]
+    --
+    +{static} MODE_WEIGHT_ONLY_STE=0 | DUAL_AXIS_STE=1 | MX_MICROSCALING_STE=2
+    +{static} NVFP4_TWO_LEVEL_STE=3 | BITNET_158_STE=4
+    +{static} DUAL_AXIS_STE: Self | WEIGHT_ONLY_STE: Self | NVFP4_TWO_LEVEL_STE: Self
+  }
+}
+
+class "Intra-Crate Leaf Topology (155 — Sole Intra-Crate Import)\n155::{NetRegistry, NetRole, ModelError, ModelResult}\n(CompileTimeHardGradGuardR6, Fp32CoordPinViolation,\n CrossRolePrecisionLeak, InvalidPrecisionRule,\n FeedbackEpochStale, KvCachePrecisionInvalid)" as EXT_155_TOPO <<external, synop-model 155>> #F8FAFC;line:64748B
+class "L3b synop-inspect Quant Feedback (152 — Strictly Downward Acyclic)\n152::QuantFeedbackReport (immutable value bundle: recommendations(),\n  fingerprint(), report_epoch())\n152::LayerPrecisionRecommendation (32B repr(C))\n(Downward synop-model -> synop-inspect edge; 0 cycle!)" as EXT_152_FEEDBACK <<external, synop-inspect 152>> #F8FAFC;line:64748B
+class "L3a synop-nn Precision, Path & JIT Guard (107 / 108 / 110 / 136)\n107::{ParamDescriptor (fp32_coord_pinned), ParamPathId, PathGlobMatcher}\n108::PrecisionScope (20B; DEFORMABLE_FP32_COORD)\n110::LogicalBlockQuantSpec (0 physical swizzle leak)\n136::SymbolicGuardCache (GuardKey recompile trigger)" as EXT_NN_PREC <<external, synop-nn 107..136>> #F8FAFC;line:64748B
+class "Foundation DType, Surrogate & OpSchema (001 / 005 / 011 / 017 / 039)\n001::{ScalarDType (1B), StorageFormat (8B)}\n005::SurrogateKind (4B repr(u32))\n011::PathId (4B) | 017::ScalingType (1B)\n039::CacheLinePadded (cache-line AtomicU64)" as EXT_FOUNDATION <<external, dtype + opschema + pal>> #F8FAFC;line:64748B
+
+' Internal Relationships (All Horizontal Edges Left-to-Right: PrecisionRule -> PrecisionMapManager -> PrecisionUpdateReceipt)
+PrecisionRule -right-* PrecisionMapManager : "rules: RwLock<Vec<Rule>>"
+PrecisionMapManager .right.> PrecisionUpdateReceipt : "apply_quant_feedback()\nreturns 32B C99 receipt"
+PrecisionMapManager *-down- PathPrecisionEntry : "ArcSwap<Box<[64B]>>\n+ role_defaults"
+PrecisionRule *-down- PathPrecisionEntry : "entry (64B)"
+QuantRecipePreset .left.> PathPrecisionEntry : "into_entry()"
+PathPrecisionEntry *-down- KvCachePrecisionSpec : "kv_cache_spec (12B)"
+PathPrecisionEntry *-down- QatStePolicy : "qat_ste (8B)"
+KvCachePrecisionSpec *-right- AttnDescaleGranularity : "descale_granularity (1B)"
+
+' Clean 3 / 2 / 3 Grid Layout
+PrecisionRule -[hidden]right-> PrecisionMapManager
+PrecisionMapManager -[hidden]right-> PrecisionUpdateReceipt
+
+PrecisionMapManager -[hidden]down-> PathPrecisionEntry
+PathPrecisionEntry -[hidden]right-> QuantRecipePreset
+
+PathPrecisionEntry -[hidden]down-> KvCachePrecisionSpec
+KvCachePrecisionSpec -[hidden]right-> AttnDescaleGranularity
+AttnDescaleGranularity -[hidden]right-> QatStePolicy
+
+' Anchor External Tier Cleanly Below Row 3
+KvCachePrecisionSpec -[hidden]down-> EXT_155_TOPO
+AttnDescaleGranularity -[hidden]down-> EXT_152_FEEDBACK
+QatStePolicy -[hidden]down-> EXT_NN_PREC
+EXT_155_TOPO -[hidden]right-> EXT_152_FEEDBACK
+EXT_152_FEEDBACK -[hidden]right-> EXT_NN_PREC
+EXT_NN_PREC -[hidden]right-> EXT_FOUNDATION
+
+' External Relationships (Strictly Acyclic Downward)
+PrecisionMapManager o-down- EXT_155_TOPO : "Arc<155::NetRegistry>\n(strict NetRole isolation)"
+PrecisionMapManager .down.> EXT_152_FEEDBACK : "apply_quant_feedback()\nconsumes 152 downward!"
+PrecisionMapManager o-down- EXT_NN_PREC : "Option<Arc<136::SymbolicGuardCache>>\n(guard_epoch -> GuardKey)"
+PathPrecisionEntry *-down- EXT_NN_PREC : "108::PrecisionScope (20B)\n-> 110::LogicalBlockQuantSpec"
+PathPrecisionEntry *-down- EXT_FOUNDATION : "001::StorageFormat (8B)\n+ 017::ScalingType"
+QatStePolicy *-down- EXT_FOUNDATION : "005::SurrogateKind (4B)"
+
+legend bottom
+  **Class 158 Invariants (crates/synop-model/src/precision.rs — EXACT 8 Concrete Types · Unified 4-Domain 64B SSOT · R6 Grad Guard · GATE-07 · Downward 152 Feedback)**
+  • **Unified 4-Domain 64B (1xCL) PathPrecisionEntry SSOT**: Consolidates Weights (001::StorageFormat), Activations (108::PrecisionScope 20B), KV-Cache/SDPA
+    (12B KvCachePrecisionSpec + 1B AttnDescaleGranularity), and Adapters (Option<ScalarDType>) per (NetRole, ParamPathId) with 0 TLS autocast and 0 global sdpa_kernel.
+  • **R6 Hard Grad-Disconnect Gate & GATE-07 FP32 Coordinate Pin**: validate_grad_contract rejects requires_grad==true on quantized formats when has_qat_ste==false
+    (CompileTimeHardGradGuardR6); validate_coord_pin protects every ParamDescriptor::fp32_coord_pinned path (offset_proj / E(3)) from non-F32/F64 downcasting.
+  • **Acyclic Downward 152::QuantFeedbackReport Ingestion**: PrecisionMapManager consumes 152::QuantFeedbackReport strictly downward (0 cycle), atomically swaps
+    ArcSwap<Box<[PathPrecisionEntry]>> (Release/Acquire), bumps guard_epoch for 136::GuardKey invalidation, and emits 32B Pure C99 POD PrecisionUpdateReceipt.
+endlegend
+
+@enduml

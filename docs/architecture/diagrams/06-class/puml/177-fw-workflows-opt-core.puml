@@ -1,0 +1,259 @@
+@startuml SynOP_Class_177_Fw_Workflows_Opt_Core
+title SynOP Class 177 — crates/synop-framework/src/workflows/opt_core.rs (Gate 0 2.2 #6 OptimizerStateSlot, 0-E0191 Optimizer, L6-Exclusive INV-5 DynamicLossScaler, 002::Philox4x32 MasterWeightBank & ZeRO)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 96
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-framework/src/workflows/opt_core.rs (EXACT 9 Concrete Types · Gate 0 2.2 #6 StateSlot Isolation · Unified &self 170::ICoPersistableState P9-R9 · L6-Exclusive INV-5)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: State Table, Core Optimizer Trait (0 E0191) & 64B Step Receipt POD
+  class OptimizerStateTable <<rust, container, Clone, impl 170::ICoPersistableState (&self P9-R9), O(1) ParamPathId>> #DBEAFE;line:2563EB {
+    -registry: Arc<PathRegistry>  [107 immutable canonical paths]
+    -slots: Vec<Option<OptimizerStateSlot>>  [dense O(1) by ParamPathId]
+    -path_index: BTreeMap<CanonicalPath, ParamPathId>  [sorted DCP order]
+    -global_step: u64 | -state_epoch: u64
+    -total_state_bytes: u64 | -zero_stage: u8
+    --
+    +{static} new(registry: Arc<PathRegistry>, zero_stage: u8): Self
+    +get(&self, id: ParamPathId): Option<&#38;OptimizerStateSlot>
+    +get_mut(&mut self, id: ParamPathId): Option<&#38;mut OptimizerStateSlot>
+    +get_by_canonical_path(&self, path: &CanonicalPath): Option<&#38;OptimizerStateSlot>
+    +insert_slot(&mut self, slot: OptimizerStateSlot)\n    : Result<Option<OptimizerStateSlot>, FrameworkError>
+    +get_or_init_slot<F>(&mut self, id: ParamPathId, f: F)\n    : Result<&#38;mut OptimizerStateSlot, FrameworkError>
+    +rebind_sharding_from_partitioner(&mut self,\n    part: &ZeroOptimizerPartitioner): Result<(), FrameworkError>
+    +global_step(&self): u64 | +total_state_bytes(&self): u64 | +slot_count(&self): usize
+    .. impl 170::ICoPersistableState (&self P9-R9) ..
+    participant_id() | collect_persistable_tensors() | prepare/commit/abort_restore()
+  }
+
+  interface Optimizer <<rust, trait, 0 E0191 / 0 E0038, Supertrait 170::ICoPersistableState + Send + Sync>> #FEF3C7;line:D97706 {
+    .. 0 Assoc Types / 0 Generic Methods / Zero-Host-Sync Conditional Step ..
+    +name(&self): &'static str
+    +state_table(&self): &OptimizerStateTable
+    +state_table_mut(&mut self): &mut OptimizerStateTable
+    +param_groups(&self): &[ParamGroupConfig]
+    +param_groups_mut(&mut self): &mut [ParamGroupConfig]
+    +set_group_lr(&mut self, group_id: u16, lr: f64): Result<(), FrameworkError>
+    +apply_group_lr_scale(&mut self, matcher: &PathGlobMatcher,\n    lr_scale: f64): Result<usize, FrameworkError>
+    +set_param_trainable(&mut self, matcher: &PathGlobMatcher,\n    trainable: bool): Result<usize, FrameworkError>
+    +zero_grad_slots(&mut self, grads: &mut [(GradPathId, Option<Tensor>)],\n    set_to_none: bool): Result<(), FrameworkError>
+    +step_conditional(&mut self, params: &mut [(ParamPathId, Tensor)],\n    grads: &[(GradPathId, Tensor)], inv_scale_dev: Option<&#38;Tensor>,\n    skip_flag_dev: Option<&#38;Tensor>, scan: Option<&#38;MtaGradScanOutput>,\n    master: Option<&#38;mut MasterWeightBank>, clipper: Option<&#38;GradClipper>,\n    part: Option<&#38;ZeroOptimizerPartitioner>,\n    comm: Option<&#38;dyn CollectiveDriver>, exec: &ExecutionContext)\n    : Result<OptimizerStepReceipt, FrameworkError>
+    +as_persistable(&self): &dyn ICoPersistableState
+  }
+
+  class OptimizerStepReceipt <<rust, value, repr(C) Pure C99 POD, EXACT 64B (1x CL), align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +ready_token: HalEventToken [@0..24; 051 24B -> 183::AsyncEmaStateSlot]
+    +global_step: u64 [@24..32; monotonic step]
+    +applied_lr: f64 [@32..40; effective primary-group LR]
+    +loss_scale: f64 [@40..48; active/mirrored scale]
+    +global_grad_norm: f32 [@48..52; NaN if async D2H deferred]
+    +updated_param_count: u32 [@52..56]
+    +skipped_non_finite_count: u32 [@56..60]
+    +step_status: u8 [@60; APPLIED=0 | SKIPPED=1 | DEFERRED_GPU=2]
+    +zero_stage: u8 [@61; 0 | 1 | 2 | 3]
+    +used_master_weights: u8 [@62; 0 | 1]
+    +receipt_flags: u8 [@63; ZERO_SYNC|STOCH_ROUND|CLIPPED|QUANT8]
+    --
+    +{static} STATUS_APPLIED: u8 = 0 | STATUS_SKIPPED_NON_FINITE: u8 = 1
+    +{static} STATUS_DEFERRED_GPU_CONDITIONAL: u8 = 2
+    +const was_applied(self): bool
+    +const is_deferred_gpu_conditional(self): bool
+    +const is_zero_host_sync(self): bool
+  }
+
+  ' Row 2: Gate 0 StateSlot (isolated from L4 157), ParamGroupConfig & 32B GradClipper POD
+  class OptimizerStateSlot <<rust, GATE 0 2.2 #6 Training-Only Slot, impl 170::ICoPersistableState (&self P9-R9), 0 L4 157 Overlap>> #FEF3C7;line:D97706 {
+    +param_id: ParamPathId  [107 4B NonZeroU32; 0 id(param) ABA]
+    +canonical_path: CanonicalPath  [107 stable N-to-M DCP key]
+    +sharding: Option<ShardingSpecId>  [011/089 -> 174/175 sweep-line]
+    +group_id: u16 | +opt_kind_tag: u8 [1..6] | +state_quant_bits: u8 [32|16|8]
+    +step_dev: Tensor  [GPU Dense(I64)[1]; in-kernel skip_flag != 0]
+    +step_host_mirror: u64  [checkpointed mirror; 0 hot-path sync]
+    +exp_avg: Option<Tensor> | +exp_avg_sq: Option<Tensor>
+    +exp_avg_sq_row: Option<Tensor> | +exp_avg_sq_col: Option<Tensor>
+    +max_exp_avg_sq: Option<Tensor>
+    +quant_scale_m: Option<Tensor> | +quant_scale_v: Option<Tensor>
+    +kronecker_factors: SmallVec<[Tensor; 2]>  [Shampoo/SOAP L_t, R_t]
+    +kronecker_eigvecs: SmallVec<[Tensor; 2]>  [SOAP Q_L, Q_R]
+    +aux_tensors: SmallVec<[(Box<str>, Tensor); 2]>
+    --
+    +{static} OPT_KIND_ADAMW=1..SHAMPOO_SOAP=6 | QUANT_FP32/BF16/INT8
+    +{static} new_empty(param_id, path, sharding, grp, kind, bits, step_dev)\n    : Result<Self, FrameworkError>
+    +physical_state_bytes(&self): Result<u64, FrameworkError>
+    +device(&self): DeviceHandle | +rebind_sharding(&mut self, s: Option<ShardingSpecId>)
+    .. impl 170::ICoPersistableState (&self P9-R9) ..
+    participant_id() | collect_persistable_tensors() | prepare/commit/abort_restore()
+  }
+
+  class ParamGroupConfig <<rust, value, Clone, 107::PathGlobMatcher Zero-Regex Param Grouping>> #DBEAFE;line:2563EB {
+    +group_id: u16 | +group_name: Box<str>
+    +matcher: PathGlobMatcher  [107 zero-regex glob + range]
+    +matched_params: Box<[ParamPathId]>  [sorted frozen resolution]
+    +base_lr: f64 | +current_lr: f64  [updated by 179]
+    +lr_scale: f64  [ControlAction::SetLrScale multiplier]
+    +weight_decay: f64 | +beta1: f64 | +beta2: f64 | +eps: f64
+    +master_weight_dtype: Option<ScalarDType>
+    +trainable: bool | +exclude_from_weight_decay: bool
+    +stochastic_rounding: bool
+    --
+    +{static} compile_and_resolve(group_id, name, glob, registry,\n    base_lr, weight_decay): Result<Self, FrameworkError>
+    +effective_lr(&self): f64  [current_lr * lr_scale]
+    +contains_param(&self, id: ParamPathId): bool  [O(log K)]
+    +validate(&self): Result<(), FrameworkError>
+  }
+
+  class GradClipper <<rust, value, repr(C) Pure C99 POD, EXACT 32B, align(8), 0-Pad, Copy>> #E0E7FF;line:4F46E5 {
+    +max_norm: f64 [@0..8; gt 0.0 or value clamp cap]
+    +norm_type_p: f64 [@8..16; 2.0 for L2, inf for L_inf]
+    +eps: f64 [@16..24; def 1e-6]
+    +mode: u8 [@24; NONE=0|GLOBAL_L2=1|PER_TENSOR=2|VALUE=3]
+    +flags: u8 [@25; ERR_NONFINITE|ASYNC_D2H|REUSE_MTA_NORM]
+    -_pad: [u8; 6] [@26..32; explicit zeroed]
+    --
+    +{static} const disabled(): Self
+    +{static} global_l2(max_norm: f64, eps: f64, async_d2h: bool)\n    : Result<Self, FrameworkError>
+    +{static} per_tensor_l2(max_norm: f64, eps: f64): Result<Self, FrameworkError>
+    +{static} value_clamp(max_abs: f64): Result<Self, FrameworkError>
+    +validate(&self): Result<(), FrameworkError>
+    +clip_grads_async(&self, grads: &mut [(GradPathId, Tensor)],\n    inv_scale_dev: Option<&#38;Tensor>, scan: Option<&#38;MtaGradScanBundle>,\n    comm: Option<&#38;dyn CollectiveDriver>, exec: &ExecutionContext)\n    : Result<(Tensor, Option<HalEventToken>), FrameworkError>
+  }
+
+  ' Row 3: MasterWeightBank, L6-Exclusive DynamicLossScaler (INV-5) & ZeroOptimizerPartitioner
+  class MasterWeightBank <<rust, state, Clone, 002::Philox4x32 Stochastic Rounding + Kahan, impl 170::ICoPersistableState>> #CCFBF1;line:0D9488 {
+    -registry: Arc<PathRegistry>
+    -master_fp32: Vec<Option<Tensor>>  [dense O(1) by ParamPathId]
+    -kahan_comp: Vec<Option<Tensor>>  [optional FP32 Kahan residual]
+    -target_formats: Vec<StorageFormat>  [BF16 / FP8 live weight formats]
+    -shardings: Vec<Option<ShardingSpecId>>  [N-to-M DCP spec]
+    -base_prng: PrngKeyHandle  [074 DOMAIN_STOCH_ROUND]
+    -rank: u32 | -step_counter: u64 | -policy_flags: u8
+    --
+    +{static} FLAG_STOCHASTIC_ROUND=1 | FLAG_KAHAN_COMP=2 | FLAG_FP8_STOCH=4
+    +{static} new(registry, base_prng, rank, flags): Result<Self, FrameworkError>
+    +register_param(&mut self, id, live, sharding, exec): Result<(), FrameworkError>
+    +master_weight(&self, id: ParamPathId): Option<&#38;Tensor>
+    +derive_rounding_mode(&self, id: ParamPathId, step: u64): RoundingMode
+    +sync_master_to_live_conditional(&mut self, id, live,\n    skip_flag_dev: Option<&#38;Tensor>, step, exec): Result<(), FrameworkError>
+    +{static} cpu_reference_stochastic_round_f32_to_bf16(src: &[f32],\n    dst: &mut [u16], pk: PhiloxKey): Result<(), FrameworkError>  [002::Philox4x32]
+    .. impl 170::ICoPersistableState (&self P9-R9) ..
+  }
+
+  class DynamicLossScaler <<rust, service, L6-EXCLUSIVE INV-5, 0 Host Sync, impl 170::ICoPersistableState (&self P9-R9)>> #CCFBF1;line:0D9488 {
+    -init_scale: f64 | -growth_factor: f64 | -backoff_factor: f64
+    -min_scale: f64 | -max_scale: f64 | -growth_interval: u32
+    -enabled: bool | -device: DeviceHandle
+    -scale_dev: Tensor [F32[1]] | -inv_scale_dev: Tensor [F32[1]]
+    -growth_tracker_dev: Tensor [I32[1]]
+    -last_synced_scale: f64 | -last_synced_tracker: u32
+    -total_steps_processed: u64 | -total_skipped_steps: u64
+    --
+    +{static} new(device, init, growth, backoff, min, max,\n    interval, enabled, exec): Result<Self, FrameworkError>
+    +scale_loss(&self, loss: &Tensor, exec: &ExecutionContext)\n    : Result<Tensor, FrameworkError>
+    +step_optimizer_conditional(&mut self, opt: &mut dyn Optimizer,\n    params, grads, scan_bundle: &MtaGradScanBundle, master, clipper,\n    part, comm, exec): Result<OptimizerStepReceipt, FrameworkError>
+    +poll_host_mirror(&mut self, scan: &MtaGradScanOutput,\n    device: &dyn HardwareDevice): Result<bool, FrameworkError>
+    +last_synced_scale(&self): f64 | +counters(&self): (u64, u64)
+    .. impl 170::ICoPersistableState (&self P9-R9) ..
+    Consumes 150::MtaGradScanBundle strictly RO (*skip_flag_dev != 0)
+  }
+
+  class ZeroOptimizerPartitioner <<rust, coordinator, ZeRO-1/2/3 over 088 DeviceMesh & 089 Placement, 0 Pickle>> #CCFBF1;line:0D9488 {
+    -zero_stage: u8  [0=Rep | 1=Opt | 2=Opt+Grad | 3=Full]
+    -dp_mesh: Arc<DeviceMeshTopology>  [088 immutable mesh]
+    -dp_axis_index: u8
+    -sharding_table: Arc<ShardingSpecTable>  [089 SIEVE interner]
+    -owner_rank_by_param: Box<[u32]>  [greedy-balanced owner]
+    -local_projections: HashMap<ParamPathId, LocalShapeProjection>
+    -sharded_specs: HashMap<ParamPathId, ShardingSpecId>
+    -overlap_allgather: bool | -bucket_cap_bytes: u64
+    --
+    +{static} new(zero_stage, dp_mesh, dp_axis, sharding_table,\n    registry, overlap_ag, bucket_cap): Result<Self, FrameworkError>
+    +build_placement_for_param(&self, rank: u8, dim: u8)\n    : Result<SmallVec<[Placement; 8]>, FrameworkError>
+    +plan_param_sharding(&mut self, id, desc, global_shape)\n    : Result<(ShardingSpecId, LocalShapeProjection), FrameworkError>
+    +local_slice_for(&self, id: ParamPathId): Option<&#38;LocalShapeProjection>
+    +owns_param_shard(&self, id: ParamPathId): bool
+    +reduce_scatter_grads_async(&self, grads, comm, stream, exec)\n    : Result<HalEventToken, FrameworkError>
+    +allgather_updated_params_async(&self, shards, full, comm, stream, exec)\n    : Result<HalEventToken, FrameworkError>
+  }
+}
+
+' 4 External Dependency Boxes Strictly Below Row 3
+class "Stateless Philox & Event Fence (002 / 074 / 051 -> 183)\n002::{Philox4x32 (ROUNDS=10 SC11), PhiloxKey, RoundingMode}\n074::PrngKeyHandle (DOMAIN_STOCH_ROUND)\n051::HalEventToken (24B zero-pad; embedded in 64B\n  OptimizerStepReceipt for 183::AsyncEmaStateSlot)\n001::{ScalarDType, StorageFormat}" as EXT_002_PRNG <<external, dtype 001..002 + compute 074 + hal 051>> #F8FAFC;line:64748B
+
+class "L3b Read-Only Grad Scan Sink (150 — Strictly RO per INV-5)\n150::MtaGradScanBundle (non_finite_flag_device(),\n  summary().enforces_inv5_read_only())\n150::MtaGradScanOutput (ReduceCommOp::Max in {0,1},\n  ready_token: HalEventToken)\n(L3b 150 NEVER imports or mutates L6 scaler/opt!)" as EXT_150_MTA <<external, synop-inspect 150 RO>> #F8FAFC;line:64748B
+
+class "L6 Control DIP Leaf & Canonical Paths (170 / 107 / 092)\n170::ICoPersistableState (0 E0191, unified &self 10 methods P9-R9:\n  participant_id, entry_kind_tag, state_schema_version, estimated_snapshot_bytes,\n  collect_persistable_tensors, export_scalar_state_bytes,\n  prepare/commit/abort_restore, fence_event)\n170::FrameworkError | 107::{PathRegistry, PathGlobMatcher, ParamPathId,\n  GradPathId, CanonicalPath, ParamDescriptor} | 092::Tensor" as EXT_170_DIP <<external, control 170 DIP + nn 107 + tensor 092>> #F8FAFC;line:64748B
+
+class "L1 Mesh Sharding & Collectives (088 / 089 / 065 / 011 / 013)\n088::DeviceMeshTopology\n089::{Placement, ShardingSpec, ShardingSpecTable, LocalShapeProjection}\n011::{DeviceHandle, ShardingSpecId} | 013::ExecutionContext\n065::CollectiveDriver | 052::{HardwareDevice, ExecutionStream}" as EXT_088_089_MESH <<external, compute 088..089 + hal 052/065>> #F8FAFC;line:64748B
+
+' Strict 2 / 3 / 4 -> 3 / 3 / 3 Grid Layout (Row 1: Receipt + Optimizer + StateTable; Optimizer in CENTER, 0 Loop-Overs!)
+' Declaration-aligned horizontal links: OptimizerStepReceipt (left) <- Optimizer (center) -> OptimizerStateTable (right)
+OptimizerStepReceipt -[hidden]right-> Optimizer
+Optimizer -[hidden]right-> OptimizerStateTable
+
+GradClipper -[hidden]right-> ParamGroupConfig
+ParamGroupConfig -[hidden]right-> OptimizerStateSlot
+
+DynamicLossScaler -[hidden]right-> MasterWeightBank
+MasterWeightBank -[hidden]right-> ZeroOptimizerPartitioner
+
+' Internal Relationships (Zero Loop-Over Arrows)
+OptimizerStepReceipt <.right. Optimizer : "step_conditional()\nemits 64B POD"
+Optimizer .right.> OptimizerStateTable : "state_table()"
+OptimizerStateTable *-down- OptimizerStateSlot : "slots: Vec<Option<Slot>>"
+Optimizer o-down- ParamGroupConfig : "param_groups()"
+Optimizer .down.> GradClipper : "clipper: Option"
+Optimizer .down.> MasterWeightBank : "master_weights:\nOption"
+Optimizer .down.> ZeroOptimizerPartitioner : "partitioner: Option"
+
+DynamicLossScaler .up.> Optimizer : "step_optimizer_conditional()\n(inv_scale + skip_flag_dev)"
+DynamicLossScaler .up.> GradClipper : "clipper"
+DynamicLossScaler .right.> MasterWeightBank : "master_weights"
+DynamicLossScaler .right.> ZeroOptimizerPartitioner : "partitioner"
+OptimizerStateTable .down.> ZeroOptimizerPartitioner : "rebind_sharding()"
+GradClipper -[hidden]down-> DynamicLossScaler
+ParamGroupConfig -[hidden]down-> MasterWeightBank
+OptimizerStateSlot -[hidden]down-> ZeroOptimizerPartitioner
+
+' Anchor All 4 Externals Strictly Below Row 3
+DynamicLossScaler -[hidden]down-> EXT_150_MTA
+MasterWeightBank -[hidden]down-> EXT_002_PRNG
+ZeroOptimizerPartitioner -[hidden]down-> EXT_088_089_MESH
+EXT_150_MTA -[hidden]right-> EXT_002_PRNG
+EXT_002_PRNG -[hidden]right-> EXT_088_089_MESH
+EXT_088_089_MESH -[hidden]right-> EXT_170_DIP
+
+' External Relationships (Strictly Downward Acyclic DAG)
+DynamicLossScaler .down.> EXT_150_MTA : "consumes 150::MtaGradScanBundle\nstrictly RO (INV-5)"
+GradClipper .down.> EXT_150_MTA : "optional reuse MTA norm (RO)"
+MasterWeightBank .down.> EXT_002_PRNG : "002::Philox4x32 stochastic round +\n074::PrngKeyHandle"
+OptimizerStepReceipt *-down- EXT_002_PRNG : "ready_token: 24B HalEventToken\n(-> 183::AsyncEmaStateSlot)"
+ZeroOptimizerPartitioner *-down- EXT_088_089_MESH : "088::DeviceMeshTopology +\n089::{Placement, ShardingSpecTable}"
+Optimizer -down-|> EXT_170_DIP : "supertrait 170::ICoPersistableState\n(&self P9-R9)"
+OptimizerStateSlot .down.|> EXT_170_DIP : "impl ICoPersistableState\n(&self P9-R9)"
+OptimizerStateTable .down.|> EXT_170_DIP : "impl ICoPersistableState"
+DynamicLossScaler .down.|> EXT_170_DIP : "impl ICoPersistableState"
+MasterWeightBank .down.|> EXT_170_DIP : "impl ICoPersistableState"
+
+legend bottom
+  **Class 177 Invariants (crates/synop-framework/src/workflows/opt_core.rs — EXACT 9 Concrete Types · Gate 0 2.2 #6 · INV-5 · P9-R9)**
+  • **Gate 0 2.2 #6 Strict 3-Way StateSlot Isolation**: OptimizerStateSlot lives exclusively in L6 opt_core keyed by 107::{ParamPathId, CanonicalPath} + Option<ShardingSpecId>
+    for zero-ABA N-to-M DCP resharding; L4 157::ModelStateSlot (4 non-train kinds) & L3a 109::StateSlot contain ZERO optimizer fields and ZERO L6 imports.
+  • **L6-Exclusive INV-5 DynamicLossScaler & Unified &self P9-R9**: DynamicLossScaler owns device-resident (scale_dev, inv_scale_dev, growth_tracker_dev), consumes 150::MtaGradScanBundle
+    strictly read-only (*skip_flag_dev != 0 in-kernel predicate, 0 host sync). Optimizer (0 E0191) & all 4 state containers implement unified &self 170::ICoPersistableState (P9-R9).
+  • **Pure C99 PODs & Zero-Pickle ZeRO**: GradClipper (32B align 8, 0-pad) & OptimizerStepReceipt (64B 1x CL, embeds 24B HalEventToken -> 183::AsyncEmaStateSlot) are Pure C99 PODs.
+    MasterWeightBank binds 002::Philox4x32 (ROUNDS=10); ZeroOptimizerPartitioner uses 088/089 Placement (0 Pickle broadcast).
+endlegend
+
+@enduml
