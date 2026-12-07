@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
-use synop_compute::ComputeContext;
+use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::ScalarDType;
 use synop_hal::CudaDevice;
+use synop_tensor::linalg::gpu_krylov::gpu_dot_f32;
 use synop_tensor::{
-    einsum, grouped_mm, knn_search, radius_search, scaled_mm, CooMatrix, CusolverDnVTable,
-    DenseLinearOperator, ExactDecompositionEngine, KrylovIterativeSolver,
-    RandomizedSpectralEngine, Tensor, TensorError,
+    cusolver_svd_calls, einsum, gpu_krylov_kernel_launches, grouped_mm, knn_search, radius_search,
+    scaled_mm, CooMatrix, CusolverDnVTable, DenseLinearOperator, ExactDecompositionEngine,
+    KrylovIterativeSolver, RandomizedSpectralEngine, Tensor, TensorError,
 };
 
 fn gpu_ctx() -> Arc<ComputeContext> {
@@ -507,5 +508,229 @@ fn test_p0_p1_p2_audit_regressions_svd_rank_deficient_det_singular_f64_einsum_mi
     assert!(max_diff(&x_pcg.to_f32_vec(&gpu).unwrap(), &x_spd_ex) < 1e-5);
     println!("[L2 Audit Regressions RTX 6000 Ada] rank2-SVD orth OK | det(sing)=0 | F64 einsum <1e-13 | cuSOLVER QR/Solve OK | MINRES({it_mr}it, {res_mr:e}, err={mr_err:e}) | PCG({it_pcg}it) OK!");
 
+    gpu.allocator().empty_cache();
+}
+
+#[test]
+fn test_gpu_cusolver_sgesvd_and_gpu_resident_krylov_all_5_solvers() {
+    // GPU-friendly safety: selects freest GPU via SYNOP_SAFE_GPU_ID (default 0 under CUDA_VISIBLE_DEVICES),
+    // uses only 512 KiB cuBLAS workspace and < 6 MiB peak VRAM, immediately calling empty_cache()!
+    let gpu_id: u32 = std::env::var("SYNOP_SAFE_GPU_ID")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let dev = CudaDevice::open_device(gpu_id).expect("CUDA GPU required");
+    let gpu = ComputeContext::cuda(dev, 512 * 1024).expect("ComputeContext::cuda");
+    let cpu = ComputeContext::cpu(2).expect("CPU context");
+    let eng = ExactDecompositionEngine::new();
+
+    // =========================================================================
+    // Part 1: Native GPU `cusolverDnSgesvd` (Tall reduced/full + Wide + Rank-Deficient)
+    // =========================================================================
+    let svd_before = cusolver_svd_calls();
+
+    // 1A. Tall 32x20 (reduced & full) — CPU FP64 Jacobi vs GPU `cusolverDnSgesvd`!
+    let tall_raw = det_vec(32 * 20, 7701, 1.5);
+    let a_tall_cpu = Tensor::from_f32(&cpu, &[32, 20], &tall_raw).unwrap();
+    let a_tall_gpu = Tensor::from_f32(&gpu, &[32, 20], &tall_raw).unwrap();
+
+    let svd_cpu_red = eng.svd(&cpu, &a_tall_cpu, false).unwrap();
+    let svd_gpu_red = eng.svd(&gpu, &a_tall_gpu, false).unwrap();
+    let svd_gpu_full = eng.svd(&gpu, &a_tall_gpu, true).unwrap();
+    assert_eq!(svd_gpu_red.u.shape(), vec![32, 20]);
+    assert_eq!(svd_gpu_full.u.shape(), vec![32, 32]);
+    assert_eq!(svd_gpu_full.vt.shape(), vec![20, 20]);
+
+    let s_diff_tall = max_diff(
+        &svd_cpu_red.s.to_f32_vec(&cpu).unwrap(),
+        &svd_gpu_red.s.to_f32_vec(&gpu).unwrap(),
+    );
+    assert!(s_diff_tall < 1e-4, "tall SVD S diff={s_diff_tall:e}");
+
+    // Verify reconstruction U diag(S) V^T == A & U^T U == I on GPU!
+    let s_diag = {
+        let sv = svd_gpu_red.s.to_f32_vec(&gpu).unwrap();
+        let mut d = vec![0.0f32; 20 * 20];
+        for i in 0..20 {
+            d[i * 20 + i] = sv[i];
+        }
+        Tensor::from_f32(&gpu, &[20, 20], &d).unwrap()
+    };
+    let recon_tall = svd_gpu_red
+        .u
+        .matmul(&gpu, &s_diag)
+        .unwrap()
+        .matmul(&gpu, &svd_gpu_red.vt)
+        .unwrap();
+    let recon_err_tall = max_diff(&recon_tall.to_f32_vec(&gpu).unwrap(), &tall_raw);
+    assert!(recon_err_tall < 1e-4, "tall SVD recon err={recon_err_tall:e}");
+
+    let u_full_gram = svd_gpu_full
+        .u
+        .transpose(&gpu, 0, 1)
+        .unwrap()
+        .matmul(&gpu, &svd_gpu_full.u)
+        .unwrap();
+    let eye32 = Tensor::eye(&gpu, 32, ScalarDType::F32).unwrap();
+    let u_full_orth_err = max_diff(
+        &u_full_gram.to_f32_vec(&gpu).unwrap(),
+        &eye32.to_f32_vec(&gpu).unwrap(),
+    );
+    assert!(u_full_orth_err < 1e-4, "full U orth err={u_full_orth_err:e}");
+
+    // 1B. Wide 20x32 (auto-transpose -> cusolverDnSgesvd -> GPU transpose back!)
+    let wide_raw = det_vec(20 * 32, 7702, 1.2);
+    let a_wide_cpu = Tensor::from_f32(&cpu, &[20, 32], &wide_raw).unwrap();
+    let a_wide_gpu = Tensor::from_f32(&gpu, &[20, 32], &wide_raw).unwrap();
+    let svd_wide_cpu = eng.svd(&cpu, &a_wide_cpu, false).unwrap();
+    let svd_wide_gpu = eng.svd(&gpu, &a_wide_gpu, false).unwrap();
+    assert_eq!(svd_wide_gpu.u.shape(), vec![20, 20]);
+    assert_eq!(svd_wide_gpu.vt.shape(), vec![20, 32]);
+    let s_diff_wide = max_diff(
+        &svd_wide_cpu.s.to_f32_vec(&cpu).unwrap(),
+        &svd_wide_gpu.s.to_f32_vec(&gpu).unwrap(),
+    );
+    assert!(s_diff_wide < 1e-4, "wide SVD S diff={s_diff_wide:e}");
+
+    // 1C. Rank-deficient 16x12 (rank 4) -> trailing singular values ~0 & U orthonormal!
+    let l_fac = Tensor::from_f32(&gpu, &[16, 4], &det_vec(64, 7703, 1.0)).unwrap();
+    let r_fac = Tensor::from_f32(&gpu, &[4, 12], &det_vec(48, 7704, 1.0)).unwrap();
+    let a_rd = l_fac.matmul(&gpu, &r_fac).unwrap();
+    let svd_rd = eng.svd(&gpu, &a_rd, false).unwrap();
+    let s_rd = svd_rd.s.to_f32_vec(&gpu).unwrap();
+    assert!(s_rd[3] > 0.1 && s_rd[4].abs() < 1e-4);
+    let rd_u_gram = svd_rd
+        .u
+        .transpose(&gpu, 0, 1)
+        .unwrap()
+        .matmul(&gpu, &svd_rd.u)
+        .unwrap();
+    let eye12 = Tensor::eye(&gpu, 12, ScalarDType::F32).unwrap();
+    assert!(
+        max_diff(
+            &rd_u_gram.to_f32_vec(&gpu).unwrap(),
+            &eye12.to_f32_vec(&gpu).unwrap()
+        ) < 1e-4
+    );
+
+    let svd_after = cusolver_svd_calls();
+    assert!(
+        svd_after >= svd_before + 4,
+        "Expected >=4 native cusolverDnSgesvd calls, got {}",
+        svd_after - svd_before
+    );
+
+    // =========================================================================
+    // Part 2: Multi-Block GPU Dot (`N = 65,536`) + All 5 GPU-Resident Krylov Solvers (`N = 256`)
+    // =========================================================================
+    let launches_before = gpu_krylov_kernel_launches();
+
+    // 2A. Large-vector multi-block FP64-accumulated GPU dot (`N = 65,536` => 256 blocks, <= 2 KiB D2H!)
+    let v1_h = det_vec(65_536, 8801, 1.0);
+    let v2_h = det_vec(65_536, 8802, 1.0);
+    let dot_exact: f64 = v1_h
+        .iter()
+        .zip(v2_h.iter())
+        .map(|(&a, &b)| (a as f64) * (b as f64))
+        .sum();
+    let v1_g = Tensor::from_f32(&gpu, &[65_536], &v1_h).unwrap();
+    let v2_g = Tensor::from_f32(&gpu, &[65_536], &v2_h).unwrap();
+    let scratch = DenseTensor::allocate(&gpu, &[256], ScalarDType::F64).unwrap();
+    let dot_gpu = gpu_dot_f32(&gpu, &v1_g, &v2_g, &scratch).unwrap();
+    let dot_err = (dot_gpu - dot_exact).abs();
+    assert!(dot_err < 1e-9, "FP64-accumulated 65536-elem GPU dot err={dot_err:e}");
+
+    // 2B. Build well-conditioned SPD (256x256), Non-Symmetric (256x256), and Indefinite (128x128) matrices
+    let n = 256usize;
+    let mut spd_raw = vec![0.0f32; n * n];
+    let mut nonsym_raw = vec![0.0f32; n * n];
+    let mut inv_diag_raw = vec![0.0f32; n * n];
+    for i in 0..n {
+        let d = 10.0 + (i as f32) * 0.25;
+        spd_raw[i * n + i] = d;
+        inv_diag_raw[i * n + i] = 1.0 / d;
+        nonsym_raw[i * n + i] = d;
+        if i + 1 < n {
+            spd_raw[i * n + (i + 1)] = -0.8;
+            spd_raw[(i + 1) * n + i] = -0.8;
+            nonsym_raw[i * n + (i + 1)] = -1.2;
+            nonsym_raw[(i + 1) * n + i] = 0.6;
+        }
+        if i + 4 < n {
+            spd_raw[i * n + (i + 4)] = 0.3;
+            spd_raw[(i + 4) * n + i] = 0.3;
+            nonsym_raw[i * n + (i + 4)] = 0.4;
+        }
+    }
+    let rhs_raw = det_vec(n, 8803, 1.0);
+    let spd_gpu = Tensor::from_f32(&gpu, &[n as i64, n as i64], &spd_raw).unwrap();
+    let spd_cpu = Tensor::from_f32(&cpu, &[n as i64, n as i64], &spd_raw).unwrap();
+    let inv_diag_gpu = Tensor::from_f32(&gpu, &[n as i64, n as i64], &inv_diag_raw).unwrap();
+    let nonsym_gpu = Tensor::from_f32(&gpu, &[n as i64, n as i64], &nonsym_raw).unwrap();
+    let rhs_gpu = Tensor::from_f32(&gpu, &[n as i64], &rhs_raw).unwrap();
+    let rhs_cpu = Tensor::from_f32(&cpu, &[n as i64], &rhs_raw).unwrap();
+
+    let spd_op_g = DenseLinearOperator::new(spd_gpu.clone(), true, true).unwrap();
+    let spd_op_c = DenseLinearOperator::new(spd_cpu, true, true).unwrap();
+    let pre_op_g = DenseLinearOperator::new(inv_diag_gpu, true, true).unwrap();
+    let nonsym_op_g = DenseLinearOperator::new(nonsym_gpu.clone(), false, false).unwrap();
+
+    let krylov = KrylovIterativeSolver::new(200, 1e-6, 1e-8);
+
+    // CG (GPU-resident vs CPU reference)
+    let (x_cg_g, it_cg_g, res_cg_g) = krylov.solve_cg(&gpu, &spd_op_g, &rhs_gpu, None).unwrap();
+    let (x_cg_c, _, _) = krylov.solve_cg(&cpu, &spd_op_c, &rhs_cpu, None).unwrap();
+    let cg_diff = max_diff(&x_cg_g.to_f32_vec(&gpu).unwrap(), &x_cg_c.to_f32_vec(&cpu).unwrap());
+    assert!(cg_diff < 1e-5, "GPU-resident CG vs CPU diff={cg_diff:e}");
+
+    // PCG (GPU-resident Jacobi preconditioned — must converge faster than unpreconditioned CG!)
+    let (x_pcg_g, it_pcg_g, _) = krylov
+        .solve_pcg(&gpu, &spd_op_g, &rhs_gpu, None, Some(&pre_op_g))
+        .unwrap();
+    let pcg_diff = max_diff(&x_pcg_g.to_f32_vec(&gpu).unwrap(), &x_cg_c.to_f32_vec(&cpu).unwrap());
+    assert!(pcg_diff < 1e-5, "GPU-resident PCG diff={pcg_diff:e}");
+    assert!(it_pcg_g <= it_cg_g, "PCG iters ({it_pcg_g}) should be <= CG iters ({it_cg_g})");
+
+    // GMRES(32) & BiCGSTAB on 256x256 non-symmetric system (compare against cuSOLVER exact LU solve!)
+    let x_ns_exact = eng.solve(&gpu, &nonsym_gpu, &rhs_gpu).unwrap().to_f32_vec(&gpu).unwrap();
+    let (x_gmres_g, it_gm_g, _) = krylov.solve_gmres(&gpu, &nonsym_op_g, &rhs_gpu, None).unwrap();
+    let (x_bicg_g, it_bi_g, _) = krylov.solve_bicgstab(&gpu, &nonsym_op_g, &rhs_gpu, None).unwrap();
+    let gm_diff = max_diff(&x_gmres_g.to_f32_vec(&gpu).unwrap(), &x_ns_exact);
+    let bi_diff = max_diff(&x_bicg_g.to_f32_vec(&gpu).unwrap(), &x_ns_exact);
+    assert!(gm_diff < 1e-4, "GPU-resident GMRES diff={gm_diff:e}");
+    assert!(bi_diff < 1e-4, "GPU-resident BiCGSTAB diff={bi_diff:e}");
+
+    // MINRES on 128x128 symmetric INDEFINITE system (negative + positive eigenvalues!)
+    let n_mr = 128usize;
+    let mut indef_raw = vec![0.0f32; n_mr * n_mr];
+    for i in 0..n_mr {
+        let sign = if i < n_mr / 2 { -1.0 } else { 1.0 };
+        indef_raw[i * n_mr + i] = sign * (6.0 + (i % 16) as f32 * 0.5);
+        if i + 1 < n_mr {
+            indef_raw[i * n_mr + (i + 1)] = 0.4;
+            indef_raw[(i + 1) * n_mr + i] = 0.4;
+        }
+    }
+    let rhs_mr_raw = det_vec(n_mr, 8804, 1.0);
+    let indef_gpu = Tensor::from_f32(&gpu, &[n_mr as i64, n_mr as i64], &indef_raw).unwrap();
+    let rhs_mr_gpu = Tensor::from_f32(&gpu, &[n_mr as i64], &rhs_mr_raw).unwrap();
+    let indef_op_g = DenseLinearOperator::new(indef_gpu.clone(), true, false).unwrap();
+    let x_mr_exact = eng.solve(&gpu, &indef_gpu, &rhs_mr_gpu).unwrap().to_f32_vec(&gpu).unwrap();
+    let (x_mr_g, it_mr_g, _) = krylov.solve_minres(&gpu, &indef_op_g, &rhs_mr_gpu, None).unwrap();
+    let mr_diff = max_diff(&x_mr_g.to_f32_vec(&gpu).unwrap(), &x_mr_exact);
+    assert!(mr_diff < 1e-4, "GPU-resident MINRES diff={mr_diff:e}");
+
+    let launches_total = gpu_krylov_kernel_launches() - launches_before;
+    assert!(
+        launches_total > 100,
+        "Expected >100 GPU-resident Krylov vector kernel launches, got {launches_total}"
+    );
+
+    println!(
+        "[cuSOLVER Sgesvd + GPU-Resident Krylov dev={gpu_id}] sgesvd_calls={} (tall_S={s_diff_tall:e}, recon={recon_err_tall:e}, fullU_orth={u_full_orth_err:e}, wide_S={s_diff_wide:e}) | dot65536_err={dot_err:e} | launches={launches_total} | CG({it_cg_g}it,{res_cg_g:e},diff={cg_diff:e}) PCG({it_pcg_g}it,diff={pcg_diff:e}) GMRES({it_gm_g}it,diff={gm_diff:e}) BiCGSTAB({it_bi_g}it,diff={bi_diff:e}) MINRES({it_mr_g}it,diff={mr_diff:e})",
+        svd_after - svd_before
+    );
+
+    // Release allocator cache immediately so active workloads see 0 residual VRAM!
     gpu.allocator().empty_cache();
 }

@@ -490,8 +490,9 @@ impl ExactDecompositionEngine {
         })
     }
 
-    /// Exact Singular Value Decomposition `A = U diag(S) V^T` (descending singular values)
-    /// via one-sided Jacobi SVD in FP64 (full or reduced).
+    /// Exact Singular Value Decomposition `A = U diag(S) V^T` (descending singular values).
+    /// Uses 100% GPU-resident `cusolverDnSgesvd` on CUDA F32 (both reduced & full modes, zero host copy!),
+    /// with FP64 one-sided Jacobi SVD fallback for CPU / F64 / non-CUDA backends.
     pub fn svd(&self, ctx: &ComputeContext, a: &Tensor, full_matrices: bool) -> TensorResult<SvdResult> {
         let shp = a.shape();
         if shp.len() != 2 {
@@ -507,6 +508,12 @@ impl ExactDecompositionEngine {
                 s: res.s,
                 vt: res.u.transpose(ctx, 0, 1)?,
             });
+        }
+        if self.prefer_cusolver_on_cuda && ctx.cuda_device().is_some() && a.dtype() == ScalarDType::F32 {
+            if let Some(handle) = CudaSolverHandle::new(ctx) {
+                let (u, s, vt) = handle.svd_f32_gpu(ctx, a, full_matrices)?;
+                return Ok(SvdResult { u, s, vt });
+            }
         }
         // Now m >= n: One-sided Jacobi on columns of B = A (accumulating V)
         let mut b = a.to_f64_vec(ctx)?;
@@ -881,7 +888,24 @@ impl KrylovIterativeSolver {
         Self::dot(a, a).sqrt()
     }
 
+    fn can_use_gpu_f32(
+        ctx: &ComputeContext,
+        op: &dyn LinearOperator,
+        rhs: &Tensor,
+        x0: Option<&Tensor>,
+    ) -> bool {
+        ctx.cuda_device().is_some()
+            && op.dtype() == ScalarDType::F32
+            && op.device() == ctx.device().handle()
+            && rhs.dtype() == ScalarDType::F32
+            && rhs.device() == ctx.device().handle()
+            && x0.map_or(true, |t| {
+                t.dtype() == ScalarDType::F32 && t.device() == ctx.device().handle()
+            })
+    }
+
     /// Conjugate Gradient (`solve_cg`) for Symmetric Positive-Definite `LinearOperator`.
+    /// Uses 100% GPU-resident NVRTC vector kernels on CUDA F32 (zero full-vector GPU <-> Host roundtrips!).
     pub fn solve_cg(
         &self,
         ctx: &ComputeContext,
@@ -889,6 +913,9 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
+        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
+            return self.solve_cg_gpu(ctx, op, rhs, x0);
+        }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
         let b_norm = Self::norm(&b).max(1e-15);
@@ -942,6 +969,7 @@ impl KrylovIterativeSolver {
 
     /// Restarted GMRES(m) with double Modified Gram-Schmidt for general non-symmetric `LinearOperator`
     /// (also used by Layer 3a Implicit IFT / DEQ backward solves!).
+    /// Uses 100% GPU-resident NVRTC vector kernels on CUDA F32 (zero full-vector GPU <-> Host roundtrips!).
     pub fn solve_gmres(
         &self,
         ctx: &ComputeContext,
@@ -949,6 +977,9 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
+        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
+            return self.solve_gmres_gpu(ctx, op, rhs, x0);
+        }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
         let b_norm = Self::norm(&b).max(1e-15);
@@ -1062,6 +1093,7 @@ impl KrylovIterativeSolver {
     }
 
     /// BiCGSTAB solver for non-symmetric linear systems.
+    /// Uses 100% GPU-resident NVRTC vector kernels on CUDA F32 (zero full-vector GPU <-> Host roundtrips!).
     pub fn solve_bicgstab(
         &self,
         ctx: &ComputeContext,
@@ -1069,6 +1101,9 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
+        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
+            return self.solve_bicgstab_gpu(ctx, op, rhs, x0);
+        }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
         let b_norm = Self::norm(&b).max(1e-15);
@@ -1159,6 +1194,12 @@ impl KrylovIterativeSolver {
         let Some(m_inv) = precond else {
             return self.solve_cg(ctx, op, rhs, x0);
         };
+        if Self::can_use_gpu_f32(ctx, op, rhs, x0)
+            && m_inv.dtype() == ScalarDType::F32
+            && m_inv.device() == ctx.device().handle()
+        {
+            return self.solve_pcg_gpu(ctx, op, rhs, x0, m_inv);
+        }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
         let b_norm = Self::norm(&b).max(1e-15);
@@ -1216,6 +1257,7 @@ impl KrylovIterativeSolver {
 
     /// MINRES (Minimum Residual Method) via symmetric Lanczos + QR Givens updates for
     /// symmetric INDEFINITE `LinearOperator`s (e.g., saddle-point / non-convex Hessians where CG fails!).
+    /// Uses 100% GPU-resident NVRTC vector kernels on CUDA F32 (zero full-vector GPU <-> Host roundtrips!).
     pub fn solve_minres(
         &self,
         ctx: &ComputeContext,
@@ -1223,6 +1265,9 @@ impl KrylovIterativeSolver {
         rhs: &Tensor,
         x0: Option<&Tensor>,
     ) -> TensorResult<(Tensor, u32, f64)> {
+        if Self::can_use_gpu_f32(ctx, op, rhs, x0) {
+            return self.solve_minres_gpu(ctx, op, rhs, x0);
+        }
         let (n, _) = op.shape();
         let b = rhs.to_f64_vec(ctx)?;
         let b_norm = Self::norm(&b).max(1e-15);

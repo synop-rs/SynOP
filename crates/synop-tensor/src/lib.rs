@@ -8,8 +8,9 @@ pub mod sparse_spatial;
 
 pub use blas_einsum::{einsum, grouped_mm, scaled_mm, EinsumSpec};
 pub use linalg::{
-    CudaSolverHandle, CusolverDnVTable, DenseLinearOperator, EighResult, ExactDecompositionEngine,
-    KrylovIterativeSolver, LinearOperator, LuResult, QrResult, RandomizedSpectralEngine, SvdResult,
+    cusolver_svd_calls, gpu_krylov_kernel_launches, CudaSolverHandle, CusolverDnVTable,
+    DenseLinearOperator, EighResult, ExactDecompositionEngine, KrylovIterativeSolver,
+    LinearOperator, LuResult, QrResult, RandomizedSpectralEngine, SvdResult,
 };
 pub use meta::{InlineShapeStrides, Tensor, TensorError, TensorMeta, TensorResult};
 pub use sparse_spatial::{knn_search, radius_search, CooMatrix, CsrMatrix, KnnResult};

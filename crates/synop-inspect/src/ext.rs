@@ -348,6 +348,7 @@ impl RepresentationSimilarityProbe {
     }
 
     /// Orthogonal Procrustes alignment distance `min_{R^T R = I} ||X R - Y||_F` via Layer 2 SVD!
+    /// Uses direct residual `||X (U V^T) - Y||_F` (avoids `sqrt(||X||^2 + ||Y||^2 - 2 sum(S))` FP32 cancellation!).
     pub fn orthogonal_procrustes(
         &self,
         ctx: &ComputeContext,
@@ -355,15 +356,26 @@ impl RepresentationSimilarityProbe {
         y: &Tensor,
     ) -> InspectResult<f64> {
         if x.shape() != y.shape() || x.rank() != 2 {
-            return Err(InspectError::InvalidArgument("orthogonal_procrustes requires equal 2D shapes"));
+            return Err(InspectError::InvalidArgument(
+                "orthogonal_procrustes requires equal 2D shapes",
+            ));
         }
-        // Optimal R = U V^T where SVD(X^T Y) = U S V^T -> ||X R - Y||_F^2 = ||X||_F^2 + ||Y||_F^2 - 2 sum(S)
+        // Optimal orthogonal alignment R = U V^T where SVD(X^T Y) = U S V^T
         let xty = x.transpose(ctx, 0, 1)?.matmul(ctx, y)?;
-        let sv = self.exact.svd(ctx, &xty, false)?.s.to_f64_vec(ctx)?;
-        let x_sq: f64 = x.to_f64_vec(ctx)?.iter().map(|&v| v * v).sum();
-        let y_sq: f64 = y.to_f64_vec(ctx)?.iter().map(|&v| v * v).sum();
-        let s_sum: f64 = sv.iter().sum();
-        Ok((x_sq + y_sq - 2.0 * s_sum).max(0.0).sqrt())
+        let svd = self.exact.svd(ctx, &xty, false)?;
+        let r_opt = svd.u.matmul(ctx, &svd.vt)?;
+        let xr = x.matmul(ctx, &r_opt)?;
+        let xrv = xr.to_f64_vec(ctx)?;
+        let yv = y.to_f64_vec(ctx)?;
+        let err_sq: f64 = xrv
+            .iter()
+            .zip(yv.iter())
+            .map(|(&a, &b)| {
+                let d = a - b;
+                d * d
+            })
+            .sum();
+        Ok(err_sq.sqrt())
     }
 }
 

@@ -6,8 +6,10 @@
 //! - `eigh_f32_gpu` (`cusolverDnSsyevd` + GPU `transpose`)
 //! - `solve_f32_gpu` (`cusolverDnSgetrf` + `cusolverDnSgetrs` — LU factorization & solve on GPU!)
 //! - `qr_f32_gpu` (`cusolverDnSgeqrf` + `cusolverDnSorgqr` — Householder QR on GPU!)
+//! - `svd_f32_gpu` (`cusolverDnSgesvd` — full & reduced SVD on GPU!)
 
-use core::ffi::{c_int, c_void, CStr};
+use core::ffi::{c_char, c_int, c_void, CStr};
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use synop_compute::{tril_triu, ComputeContext, DenseTensor};
@@ -51,6 +53,33 @@ type FnSgeqrf = unsafe extern "C" fn(CusolverDnHandle, c_int, c_int, *mut f32, c
 type FnSorgqrBufSize = unsafe extern "C" fn(CusolverDnHandle, c_int, c_int, c_int, *const f32, c_int, *const f32, *mut c_int) -> c_int;
 type FnSorgqr = unsafe extern "C" fn(CusolverDnHandle, c_int, c_int, c_int, *mut f32, c_int, *const f32, *mut f32, c_int, *mut c_int) -> c_int;
 
+type FnSgesvdBufSize = unsafe extern "C" fn(CusolverDnHandle, c_int, c_int, *mut c_int) -> c_int;
+type FnSgesvd = unsafe extern "C" fn(
+    CusolverDnHandle,
+    c_char,
+    c_char,
+    c_int,
+    c_int,
+    *mut f32,
+    c_int,
+    *mut f32,
+    *mut f32,
+    c_int,
+    *mut f32,
+    c_int,
+    *mut f32,
+    c_int,
+    *mut f32,
+    *mut c_int,
+) -> c_int;
+
+static CUSOLVER_SVD_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// Returns total number of native GPU `cusolverDnSgesvd` calls executed in this process.
+pub fn cusolver_svd_calls() -> u64 {
+    CUSOLVER_SVD_CALLS.load(Ordering::Relaxed)
+}
+
 pub struct CusolverDnVTable {
     pub create: FnCreate,
     pub destroy: FnDestroy,
@@ -66,6 +95,8 @@ pub struct CusolverDnVTable {
     pub sgeqrf: FnSgeqrf,
     pub sorgqr_buf_size: FnSorgqrBufSize,
     pub sorgqr: FnSorgqr,
+    pub sgesvd_buf_size: FnSgesvdBufSize,
+    pub sgesvd: FnSgesvd,
     // STRICTLY LAST FIELD (RFC 1857 drop order)
     _lib: Arc<DynamicLib>,
 }
@@ -118,6 +149,8 @@ impl CusolverDnVTable {
                         sgeqrf: load_sym(&lib, c"cusolverDnSgeqrf").ok()?,
                         sorgqr_buf_size: load_sym(&lib, c"cusolverDnSorgqr_bufferSize").ok()?,
                         sorgqr: load_sym(&lib, c"cusolverDnSorgqr").ok()?,
+                        sgesvd_buf_size: load_sym(&lib, c"cusolverDnSgesvd_bufferSize").ok()?,
+                        sgesvd: load_sym(&lib, c"cusolverDnSgesvd").ok()?,
                         _lib: lib,
                     }))
                 }
@@ -458,6 +491,96 @@ impl CudaSolverHandle {
         ctx.synchronize()?;
         let q_row = Tensor::from_dense(a_col).transpose(ctx, 0, 1)?;
         Ok((q_row, r_upper))
+    }
+
+    /// 100% GPU-resident SVD (`A = U diag(S) V^T`, `m >= n`, reduced or full) via `cusolverDnSgesvd`!
+    /// Zero host roundtrip on input/output matrices: GPU transpose maps row-major <-> column-major.
+    pub fn svd_f32_gpu(
+        &self,
+        ctx: &ComputeContext,
+        a: &Tensor,
+        full_matrices: bool,
+    ) -> TensorResult<(Tensor, Tensor, Tensor)> {
+        let cdev = ctx
+            .cuda_device()
+            .ok_or(TensorError::InvalidArgument("svd_f32_gpu requires CUDA context"))?;
+        cdev.bind_current_ctx()
+            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+        let (m, n) = (a.shape()[0], a.shape()[1]);
+        if m < n {
+            return Err(TensorError::InvalidArgument(
+                "cusolverDnSgesvd requires m >= n (transpose A first when m < n)",
+            ));
+        }
+        // Transpose row-major `[m, n]` -> `[n, m]` on GPU so memory IS column-major `[m, n]`!
+        let a_col = a.transpose(ctx, 0, 1)?.into_dense();
+        let u_cols = if full_matrices { m } else { n };
+        let jobu: c_char = if full_matrices {
+            b'A' as c_char
+        } else {
+            b'S' as c_char
+        };
+        let jobvt: c_char = if full_matrices {
+            b'A' as c_char
+        } else {
+            b'S' as c_char
+        };
+
+        // Column-major `U` (`m x u_cols`, ldu = m) == row-major `[u_cols, m]`
+        let u_col = DenseTensor::allocate(ctx, &[u_cols as i64, m as i64], ScalarDType::F32)?;
+        // Singular values `S` (`[n]`, descending)
+        let s_buf = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::F32)?;
+        // Column-major `VT` (`n x n`, ldvt = n) == row-major `[n, n]`
+        let vt_col = DenseTensor::allocate(ctx, &[n as i64, n as i64], ScalarDType::F32)?;
+        let rwork_len = n.saturating_sub(1).max(1) as i64;
+        let rwork = DenseTensor::allocate(ctx, &[rwork_len], ScalarDType::F32)?;
+        let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
+
+        let mut lwork: c_int = 0;
+        unsafe {
+            let rc = (self.vt.sgesvd_buf_size)(self.raw, m as c_int, n as c_int, &mut lwork);
+            if rc != 0 {
+                return Err(TensorError::Compute(format!(
+                    "cusolverDnSgesvd_bufferSize rc={rc}"
+                )));
+            }
+        }
+        let work = DenseTensor::allocate(ctx, &[lwork.max(1) as i64], ScalarDType::F32)?;
+        unsafe {
+            let rc = (self.vt.sgesvd)(
+                self.raw,
+                jobu,
+                jobvt,
+                m as c_int,
+                n as c_int,
+                a_col.buffer().raw_ptr() as *mut f32,
+                m as c_int,
+                s_buf.buffer().raw_ptr() as *mut f32,
+                u_col.buffer().raw_ptr() as *mut f32,
+                m as c_int,
+                vt_col.buffer().raw_ptr() as *mut f32,
+                n as c_int,
+                work.buffer().raw_ptr() as *mut f32,
+                lwork,
+                rwork.buffer().raw_ptr() as *mut f32,
+                dev_info.buffer().raw_ptr() as *mut c_int,
+            );
+            if rc != 0 {
+                return Err(TensorError::Compute(format!("cusolverDnSgesvd rc={rc}")));
+            }
+        }
+        ctx.synchronize()?;
+        let info = Self::read_dev_info(ctx, &dev_info)?;
+        if info != 0 {
+            return Err(TensorError::Compute(format!(
+                "cusolverDnSgesvd failed info={info}"
+            )));
+        }
+        CUSOLVER_SVD_CALLS.fetch_add(1, Ordering::Relaxed);
+        // Transpose column-major outputs back to row-major purely on GPU!
+        let u_row = Tensor::from_dense(u_col).transpose(ctx, 0, 1)?;
+        let vt_row = Tensor::from_dense(vt_col).transpose(ctx, 0, 1)?;
+        Ok((u_row, Tensor::from_dense(s_buf), vt_row))
     }
 }
 
