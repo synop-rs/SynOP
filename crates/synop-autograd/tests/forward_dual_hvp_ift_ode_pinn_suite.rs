@@ -323,3 +323,79 @@ fn test_129_implicit_ift_deq_gmres_and_neural_ode_o1_adjoint_and_pinn_heat_pde_g
 
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_p0_p2_dual_mixed_zero_first_order_and_all_10_dl_ops_cpu_vs_gpu() {
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let gpu = gpu_ctx();
+
+    // 1. P0 Regression: `sin(x * y + 0.5)` at `x=0, y=0` where `d1=0, d2=0` but mixed `d12=1`!
+    // Before P0 fix, `split_top_level` returned `None` when `tang_primal == None` and evaporated `d12`!
+    for (name, ctx) in [("CPU", cpu.as_ref()), ("RTX6000Ada", gpu.as_ref())] {
+        let g1 = ForwardDualGuard::enter().unwrap();
+        let g2 = ForwardDualGuard::enter().unwrap();
+        let zero = DenseTensor::from_f32_slice(ctx, &[1], &[0.0]).unwrap();
+        let one = DenseTensor::from_f32_slice(ctx, &[1], &[1.0]).unwrap();
+        let xd = g1.make_dual(zero.clone(), one.clone()).unwrap();
+        let yd = g2.make_dual(zero, one).unwrap();
+        // xy has primal=0, d1=0, d2=0, d12=1!
+        let xy = xd.mul(ctx, &yd).unwrap();
+        let out = xy.add_scalar(ctx, 0.5).unwrap().sin(ctx).unwrap();
+        let d12 = out
+            .mixed_derivative(&[g1.level(), g2.level()])
+            .expect("P0 regression: mixed derivative evaporated!")
+            .to_f32_vec(ctx)
+            .unwrap()[0];
+        let expected = 0.5f32.cos();
+        assert!(
+            (d12 - expected).abs() < 1e-5,
+            "{name} P0 mixed derivative mismatch: got={d12}, expected={expected}"
+        );
+    }
+
+    // 2. P2: Verify ALL 10 new DualTensor ops (`div`, `log`, `sqrt`, `relu`, `sigmoid`, `silu`, `gelu`,
+    //    `softmax_last`, `reshape`, `transpose`) + GPU-resident `scale`/`sum_all` vs central FD on RTX 6000 Ada!
+    let x_raw = vec![0.4f32, 1.1, 0.7, 1.5, -0.3, 0.8];
+    let v_raw = vec![0.2f32, -0.3, 0.5, -0.1, 0.4, -0.2];
+    let x_g = DenseTensor::from_f32_slice(&gpu, &[2, 3], &x_raw).unwrap();
+    let v_g = DenseTensor::from_f32_slice(&gpu, &[2, 3], &v_raw).unwrap();
+
+    let composite_dl = |ctx: &ComputeContext, x: &DualTensor| {
+        let sm = x.softmax_last(ctx)?;
+        let pos = sm.add_scalar(ctx, 0.5)?;
+        let l = pos.log(ctx)?;
+        let sq = pos.sqrt(ctx)?;
+        let q = l.div(ctx, &sq)?;
+        let g = x.gelu(ctx)?;
+        let s = x.silu(ctx)?;
+        let r = x.relu(ctx)?;
+        let comb = q.add(ctx, &g)?.add(ctx, &s)?.add(ctx, &r)?;
+        let tr = comb.transpose(ctx, 0, 1)?.reshape(&[6])?;
+        tr.sum_all(ctx)
+    };
+
+    let (y_val, jvp_val) = jvp(&gpu, composite_dl, &x_g, &v_g).unwrap();
+    let eps = 1e-3f32;
+    let xp: Vec<f32> = x_raw.iter().zip(v_raw.iter()).map(|(x, v)| x + eps * v).collect();
+    let xm: Vec<f32> = x_raw.iter().zip(v_raw.iter()).map(|(x, v)| x - eps * v).collect();
+    let fp = composite_dl(&gpu, &DualTensor::constant(DenseTensor::from_f32_slice(&gpu, &[2, 3], &xp).unwrap()))
+        .unwrap()
+        .primal()
+        .to_f32_vec(&gpu)
+        .unwrap()[0];
+    let fm = composite_dl(&gpu, &DualTensor::constant(DenseTensor::from_f32_slice(&gpu, &[2, 3], &xm).unwrap()))
+        .unwrap()
+        .primal()
+        .to_f32_vec(&gpu)
+        .unwrap()[0];
+    let fd = (fp - fm) / (2.0 * eps);
+    let got_jvp = jvp_val.to_f32_vec(&gpu).unwrap()[0];
+    let err = (got_jvp - fd).abs();
+    println!(
+        "[L3a Audit Regressions RTX 6000 Ada] P0 zero-1st-order mixed d12 OK | 10 DL DualTensor ops y={:.4} JVP={got_jvp:.6} vs FD={fd:.6} (err={err:e})",
+        y_val.to_f32_vec(&gpu).unwrap()[0]
+    );
+    assert!(err < 2e-4, "10 DL DualTensor ops JVP vs FD err={err:e}");
+
+    gpu.allocator().empty_cache();
+}

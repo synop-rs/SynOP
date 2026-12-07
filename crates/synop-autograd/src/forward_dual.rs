@@ -8,8 +8,9 @@ use core::num::NonZeroU32;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use synop_compute::{
-    activation, add, binary_broadcast, matmul_ex, scale_inplace_f32, unary_math, ActivationOp,
-    BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult, DenseTensor, UnaryMathOp,
+    activation, activation_bwd, add, binary_broadcast, matmul_ex, permute_nd, softmax,
+    sum_dim, unary_math, ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeError,
+    ComputeResult, DenseTensor, UnaryMathOp,
 };
 use synop_dtype::ScalarDType;
 use synop_hal::DeviceHandle;
@@ -258,13 +259,20 @@ impl DualTensor {
 
     /// Splits `self` along its highest differentiation level `L` into `(lower_primal, lower_tangent)`
     /// so every nonlinear unary rule `f(a + b eps_L) = f(a) + f'(a) * b * eps_L` automatically works
-    /// to ARBITRARY nesting depth (1st, 2nd, 3rd, 4th order)!
-    fn split_top_level(&self) -> Option<(DiffLevelId, DualTensor, DualTensor)> {
-        let max_lvl = self
+    /// to ARBITRARY nesting depth (1st, 2nd, 3rd, 4th order) — INCLUDING when the 1st-order term
+    /// `([L], t)` is absent/zero while higher-order mixed terms `([L1, L], d12)` are present!
+    fn split_top_level(
+        &self,
+        ctx: &ComputeContext,
+    ) -> ComputeResult<Option<(DiffLevelId, DualTensor, DualTensor)>> {
+        let Some(max_lvl) = self
             .jets
             .iter()
             .flat_map(|(k, _)| k.iter().copied())
-            .max()?;
+            .max()
+        else {
+            return Ok(None);
+        };
         let mut lower_jets = Vec::new();
         let mut tang_primal: Option<DenseTensor> = None;
         let mut tang_jets = Vec::new();
@@ -283,14 +291,9 @@ impl DualTensor {
         }
         let tp = match tang_primal {
             Some(t) => t,
-            None => {
-                // Zero primal for the tangent part
-                let zero_buf = vec![0.0f32; self.primal.numel()];
-                let _ = zero_buf;
-                return None;
-            }
+            None => DenseTensor::zeros_f32(ctx, &shape_i64(&self.primal))?,
         };
-        Some((
+        Ok(Some((
             max_lvl,
             DualTensor {
                 primal: self.primal.clone(),
@@ -300,7 +303,7 @@ impl DualTensor {
                 primal: tp,
                 jets: tang_jets,
             },
-        ))
+        )))
     }
 
     fn merge_top_level(
@@ -343,21 +346,16 @@ impl DualTensor {
         self.add(ctx, &neg_rhs)
     }
 
+    /// 100% device-resident scalar scaling (zero GPU->CPU host roundtrip!).
     pub fn scale(&self, ctx: &ComputeContext, s: f32) -> ComputeResult<Self> {
-        let scale_t = |t: &DenseTensor| -> ComputeResult<DenseTensor> {
-            let mut copy = DenseTensor::from_raw_bytes(
-                ctx,
-                &shape_i64(t),
-                t.storage_format(),
-                &t.to_raw_bytes(ctx)?,
-            )?;
-            scale_inplace_f32(ctx, &mut copy, s)?;
-            Ok(copy)
-        };
-        let primal = scale_t(&self.primal)?;
+        let st = DenseTensor::from_f32_slice(ctx, &[1], &[s])?;
+        let primal = binary_broadcast(ctx, &self.primal, &st, BinaryBroadcastOp::Mul)?;
         let mut jets = Vec::with_capacity(self.jets.len());
         for (k, t) in &self.jets {
-            jets.push((k.clone(), scale_t(t)?));
+            jets.push((
+                k.clone(),
+                binary_broadcast(ctx, t, &st, BinaryBroadcastOp::Mul)?,
+            ));
         }
         Ok(Self { primal, jets })
     }
@@ -420,11 +418,78 @@ impl DualTensor {
         Ok(Self { primal, jets })
     }
 
-    // ---- Recursive Arbitrary-Order Nonlinear Elementary Rules ----
+    // ---- View / Shape Transformations (Zero-Copy / Device-Resident) ----
+
+    pub fn reshape(&self, dims: &[i64]) -> ComputeResult<Self> {
+        let primal = self.primal.reshape(dims)?;
+        let mut jets = Vec::with_capacity(self.jets.len());
+        for (k, t) in &self.jets {
+            jets.push((k.clone(), t.reshape(dims)?));
+        }
+        Ok(Self { primal, jets })
+    }
+
+    pub fn transpose(&self, ctx: &ComputeContext, dim0: usize, dim1: usize) -> ComputeResult<Self> {
+        let r = self.primal.rank();
+        let mut perm: Vec<usize> = (0..r).collect();
+        perm.swap(dim0, dim1);
+        let primal = permute_nd(ctx, &self.primal, &perm)?;
+        let mut jets = Vec::with_capacity(self.jets.len());
+        for (k, t) in &self.jets {
+            jets.push((k.clone(), permute_nd(ctx, t, &perm)?));
+        }
+        Ok(Self { primal, jets })
+    }
+
+    // ---- Recursive Arbitrary-Order Nonlinear Elementary & DL Rules ----
+
+    /// Reciprocal `1 / x`: `(1/(a + b eps)) = (1/a) - (b / a^2) eps` (arbitrary k-th order!).
+    pub fn recip(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
+            let one = DenseTensor::from_f32_slice(ctx, &[1], &[1.0])?;
+            return Ok(Self::constant(binary_broadcast(
+                ctx,
+                &one,
+                &self.primal,
+                BinaryBroadcastOp::Div,
+            )?));
+        };
+        let r_lo = lo.recip(ctx)?;
+        let r_lo_sq = r_lo.mul(ctx, &r_lo)?;
+        let d_hi = r_lo_sq.mul(ctx, &hi)?.scale(ctx, -1.0)?;
+        Self::merge_top_level(ctx, lvl, r_lo, d_hi)
+    }
+
+    /// Exact arbitrary-order quotient `self / rhs = self * recip(rhs)`.
+    pub fn div(&self, ctx: &ComputeContext, rhs: &Self) -> ComputeResult<Self> {
+        let inv = rhs.recip(ctx)?;
+        self.mul(ctx, &inv)
+    }
+
+    /// Natural logarithm `ln(a + b eps) = ln(a) + (b / a) eps` (arbitrary k-th order!).
+    pub fn log(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
+            return Ok(Self::constant(unary_math(ctx, &self.primal, UnaryMathOp::Log)?));
+        };
+        let l_lo = lo.log(ctx)?;
+        let d_hi = hi.div(ctx, &lo)?;
+        Self::merge_top_level(ctx, lvl, l_lo, d_hi)
+    }
+
+    /// Square root `sqrt(a + b eps) = sqrt(a) + (b / (2 sqrt(a))) eps` (arbitrary k-th order!).
+    pub fn sqrt(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
+            return Ok(Self::constant(unary_math(ctx, &self.primal, UnaryMathOp::Sqrt)?));
+        };
+        let s_lo = lo.sqrt(ctx)?;
+        let denom = s_lo.scale(ctx, 2.0)?;
+        let d_hi = hi.div(ctx, &denom)?;
+        Self::merge_top_level(ctx, lvl, s_lo, d_hi)
+    }
 
     /// `sin(a + b eps) = sin(a) + cos(a) * b * eps` (valid to arbitrary k-th order!).
     pub fn sin(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
-        let Some((lvl, lo, hi)) = self.split_top_level() else {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
             return Ok(Self::constant(unary_math(ctx, &self.primal, UnaryMathOp::Sin)?));
         };
         let s_lo = lo.sin(ctx)?;
@@ -435,7 +500,7 @@ impl DualTensor {
 
     /// `cos(a + b eps) = cos(a) - sin(a) * b * eps` (valid to arbitrary k-th order!).
     pub fn cos(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
-        let Some((lvl, lo, hi)) = self.split_top_level() else {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
             return Ok(Self::constant(unary_math(ctx, &self.primal, UnaryMathOp::Cos)?));
         };
         let c_lo = lo.cos(ctx)?;
@@ -446,7 +511,7 @@ impl DualTensor {
 
     /// `exp(a + b eps) = exp(a) + exp(a) * b * eps` (valid to arbitrary k-th order!).
     pub fn exp(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
-        let Some((lvl, lo, hi)) = self.split_top_level() else {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
             return Ok(Self::constant(unary_math(ctx, &self.primal, UnaryMathOp::Exp)?));
         };
         let e_lo = lo.exp(ctx)?;
@@ -456,7 +521,7 @@ impl DualTensor {
 
     /// `tanh(a + b eps) = tanh(a) + (1 - tanh(a)^2) * b * eps` (valid to arbitrary k-th order!).
     pub fn tanh(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
-        let Some((lvl, lo, hi)) = self.split_top_level() else {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
             return Ok(Self::constant(activation(ctx, &self.primal, ActivationOp::Tanh)?));
         };
         let t_lo = lo.tanh(ctx)?;
@@ -464,6 +529,69 @@ impl DualTensor {
         let one_minus_t2 = t2.scale(ctx, -1.0)?.add_scalar(ctx, 1.0)?;
         let d_hi = one_minus_t2.mul(ctx, &hi)?;
         Self::merge_top_level(ctx, lvl, t_lo, d_hi)
+    }
+
+    /// `sigmoid(x) = 1 / (1 + exp(-x))` — smooth to arbitrary k-th order!
+    pub fn sigmoid(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
+            return Ok(Self::constant(activation(ctx, &self.primal, ActivationOp::Sigmoid)?));
+        };
+        let s_lo = lo.sigmoid(ctx)?;
+        let one_minus_s = s_lo.scale(ctx, -1.0)?.add_scalar(ctx, 1.0)?;
+        let d_hi = s_lo.mul(ctx, &one_minus_s)?.mul(ctx, &hi)?;
+        Self::merge_top_level(ctx, lvl, s_lo, d_hi)
+    }
+
+    /// `silu(x) = x * sigmoid(x)` — smooth to arbitrary k-th order!
+    pub fn silu(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let s = self.sigmoid(ctx)?;
+        self.mul(ctx, &s)
+    }
+
+    /// `gelu(x) = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))` — smooth to arbitrary k-th order!
+    pub fn gelu(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let x3 = self.pow_u32(ctx, 3)?;
+        let inner = self
+            .add(ctx, &x3.scale(ctx, 0.044715)?)?
+            .scale(ctx, 0.79788456)?; // sqrt(2/pi)
+        let t = inner.tanh(ctx)?.add_scalar(ctx, 1.0)?;
+        self.mul(ctx, &t)?.scale(ctx, 0.5)
+    }
+
+    /// `relu(x)` — exact piecewise-linear JVP using GPU-native `activation_bwd(..., Relu)`.
+    pub fn relu(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let primal = activation(ctx, &self.primal, ActivationOp::Relu)?;
+        let mut jets = Vec::with_capacity(self.jets.len());
+        for (k, t) in &self.jets {
+            // ReLU is piecewise linear so every derivative order scales by indicator(primal > 0)
+            let masked = activation_bwd(ctx, t, &self.primal, ActivationOp::Relu)?;
+            jets.push((k.clone(), masked));
+        }
+        Ok(Self { primal, jets })
+    }
+
+    /// Last-axis `softmax(x)` JVP: `d(softmax(x)) = y * (dx - sum_last(y * dx))` (arbitrary k-th order!).
+    pub fn softmax_last(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let Some((lvl, lo, hi)) = self.split_top_level(ctx)? else {
+            return Ok(Self::constant(softmax(ctx, &self.primal)?));
+        };
+        let y_lo = lo.softmax_last(ctx)?;
+        let y_hi = y_lo.mul(ctx, &hi)?;
+        let last_dim = y_lo.primal().rank().saturating_sub(1);
+        let sum_y_hi = y_hi.sum_axis(ctx, last_dim, true)?;
+        let diff = hi.sub(ctx, &sum_y_hi)?;
+        let d_hi = y_lo.mul(ctx, &diff)?;
+        Self::merge_top_level(ctx, lvl, y_lo, d_hi)
+    }
+
+    /// 100% device-resident axis sum preserving all jets.
+    pub fn sum_axis(&self, ctx: &ComputeContext, dim: usize, keepdim: bool) -> ComputeResult<Self> {
+        let primal = sum_dim(ctx, &self.primal, dim, keepdim)?;
+        let mut jets = Vec::with_capacity(self.jets.len());
+        for (k, t) in &self.jets {
+            jets.push((k.clone(), sum_dim(ctx, t, dim, keepdim)?));
+        }
+        Ok(Self { primal, jets })
     }
 
     /// `pow_int(self, p)` for positive integer exponent `p` via binary exponentiation.
@@ -493,11 +621,11 @@ impl DualTensor {
         Ok(acc.unwrap())
     }
 
-    /// Sums all elements into a `[1]` scalar `DualTensor`.
+    /// 100% device-resident sum of all elements into a `[1]` scalar `DualTensor` (zero GPU->CPU roundtrip!).
     pub fn sum_all(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
         let sum_one = |t: &DenseTensor| -> ComputeResult<DenseTensor> {
-            let s: f32 = t.to_f32_vec(ctx)?.iter().sum();
-            DenseTensor::from_f32_slice(ctx, &[1], &[s])
+            let flat = t.reshape(&[t.numel() as i64])?;
+            sum_dim(ctx, &flat, 0, true)
         };
         let primal = sum_one(&self.primal)?;
         let mut jets = Vec::with_capacity(self.jets.len());

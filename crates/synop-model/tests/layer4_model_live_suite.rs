@@ -728,3 +728,175 @@ fn test_160_modality_router_multimodal_splice_blake2b_hash_and_gate07_3d_guard_c
 
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_p1_p2_model_instance_live_adapter_overlay_gguf_source_and_all_6_modalities() {
+    let gpu = cuda_ctx();
+    let cfg = ModelConfig::simple_decoder(64, 16, 1, 4);
+
+    // 1. P2: Prove `ModelInstance::forward_dag_unary_with_overlay` ACTUALLY applies hot-swapped LoRA & DoRA on RTX 6000 Ada!
+    let lin = make_linear(&gpu, 16, 12, 701);
+    let model = Arc::new(
+        ModelGraphBuilder::new(cfg, gpu.device().handle())
+            .unwrap()
+            .add_unary_subnet(NetRole::BACKBONE, lin.clone())
+            .unwrap()
+            .build()
+            .unwrap(),
+    );
+    let w_id = model.unified_paths().require_id("backbone::weight").unwrap();
+    let b_id = model.unified_paths().require_id("backbone::bias").unwrap();
+    let bank = Arc::new(
+        WeightBufferBinder::new(Arc::clone(model.registry()))
+            .bind_batch_tensors(
+                &[(w_id, lin.weight.clone()), (b_id, lin.bias.as_ref().unwrap().clone())],
+                vec![],
+                1,
+            )
+            .unwrap(),
+    );
+    let ab = AdapterBank::new(Arc::clone(model.registry()), Arc::clone(&bank), None, 8).unwrap();
+
+    let t1 = AdapterId::new(1).unwrap();
+    let lora_a = DenseTensor::from_f32_slice(&gpu, &[4, 16], &det_vec(64, 702, 0.3)).unwrap();
+    let lora_b = DenseTensor::from_f32_slice(&gpu, &[12, 4], &det_vec(48, 703, 0.3)).unwrap();
+    let slot1 = AdapterSlot::new(
+        t1,
+        "live-lora",
+        AdapterKind::LoRa,
+        NetRole::BACKBONE,
+        vec![AdapterLayerWeights::new_lora(
+            AdapterWeightSpec::lora(w_id, 4, 16, 12, 8.0, ScalarDType::F32),
+            lora_a.clone(),
+            lora_b.clone(),
+        )
+        .unwrap()],
+    )
+    .unwrap();
+    ab.register_adapter(slot1).unwrap();
+
+    let x_in = DenseTensor::from_f32_slice(&gpu, &[3, 16], &det_vec(48, 704, 1.0)).unwrap();
+    let y_base = model
+        .forward_dag_unary_with_overlay(&gpu, NetRole::BACKBONE, &x_in, Some(&ab))
+        .unwrap()
+        .to_f32_vec(&gpu)
+        .unwrap();
+
+    ab.swap_active_adapter(Some(t1)).unwrap();
+    let y_lora = model
+        .forward_dag_unary_with_overlay(&gpu, NetRole::BACKBONE, &x_in, Some(&ab))
+        .unwrap()
+        .to_f32_vec(&gpu)
+        .unwrap();
+    // Output MUST differ meaningfully when LoRA is hot-swapped in!
+    let delta_out = max_abs_diff(&y_base, &y_lora);
+    assert!(delta_out > 0.05, "AdapterBank overlay did not affect ModelInstance forward!");
+    // And verify exact numerical match against manually resolved W_eff @ x^T + b
+    let w_eff = ab.resolve_param(&gpu, w_id, &lin.weight).unwrap();
+    let manual = synop_compute::add_bias(
+        &gpu,
+        &synop_compute::matmul_ex(&gpu, &x_in, &w_eff, false, true).unwrap(),
+        lin.bias.as_ref().unwrap(),
+        1,
+    )
+    .unwrap()
+    .to_f32_vec(&gpu)
+    .unwrap();
+    assert!(max_abs_diff(&y_lora, &manual) < 1e-5);
+
+    // 2. P1: GgufWeightSource live hydration onto RTX 6000 Ada via `synop_io::GgufWriter`!
+    let mut gw = synop_io::GgufWriter::new();
+    gw.add_meta_str("general.architecture", "synop_test");
+    gw.add_tensor(
+        "backbone::weight",
+        vec![12, 16],
+        synop_io::GGML_TYPE_F32,
+        lin.weight.to_raw_bytes(&gpu).unwrap(),
+    );
+    gw.add_tensor(
+        "backbone::bias",
+        vec![12],
+        synop_io::GGML_TYPE_F32,
+        lin.bias.as_ref().unwrap().to_raw_bytes(&gpu).unwrap(),
+    );
+    let gguf_bytes = gw.finish_bytes();
+    let gsrc = synop_model::GgufWeightSource::from_bytes(model.registry(), "model.gguf", &gguf_bytes).unwrap();
+    let gbank = WeightBufferBinder::new(Arc::clone(model.registry()))
+        .bind_from_source(&gpu, &gsrc, 1)
+        .unwrap();
+    assert_eq!(
+        gbank.require(w_id).unwrap().to_f32_vec(&gpu).unwrap(),
+        lin.weight.to_f32_vec(&gpu).unwrap()
+    );
+
+    // 3. P2: Remaining 3 modalities (AudioSpectral, MolecularGraphE3 + GATE-07, SpikeAerStream + StateSlot)
+    let m6 = Arc::new(
+        ModelGraphBuilder::new(cfg, gpu.device().handle())
+            .unwrap()
+            .add_unary_subnet(NetRole::BACKBONE, make_linear(&gpu, 16, 16, 801))
+            .unwrap()
+            .add_unary_subnet(NetRole::AUDIO_ENCODER, make_linear(&gpu, 8, 16, 802))
+            .unwrap()
+            .add_unary_subnet(NetRole::MOLECULAR_ENCODER, make_linear(&gpu, 3, 16, 803))
+            .unwrap()
+            .add_unary_subnet(NetRole::SPIKE_ENCODER, make_linear(&gpu, 4, 16, 804))
+            .unwrap()
+            .build()
+            .unwrap(),
+    );
+    let spk_key = StateSlotKey::new(
+        NetRole::SPIKE_ENCODER,
+        StateSlotId::new(1).unwrap(),
+        ModelStateSlotKind::Spiking,
+    );
+    let mut st = ModelStateContainer::empty(Arc::clone(m6.registry()));
+    st.insert_slot(
+        spk_key,
+        ModelStateSlot::Spiking(
+            SpikingStateSlot::new(DenseTensor::zeros_f32(&gpu, &[1, 16]).unwrap(), None).unwrap(),
+        ),
+    )
+    .unwrap();
+    let codecs = Arc::new(ModalityCodecRegistry::new());
+    codecs
+        .register_input(Arc::new(DenseF32ModalityCodec::new(11, ModalityKind::AudioSpectral, 8)))
+        .unwrap();
+    codecs
+        .register_input(Arc::new(DenseF32ModalityCodec::new(12, ModalityKind::MolecularGraphE3, 3)))
+        .unwrap();
+    codecs
+        .register_input(Arc::new(DenseF32ModalityCodec::new(13, ModalityKind::SpikeAerStream, 4)))
+        .unwrap();
+    let bridges = vec![
+        EncoderProjectorBridge::new(ModalityKind::AudioSpectral, NetRole::AUDIO_ENCODER, None, NetRole::BACKBONE, 16).unwrap(),
+        EncoderProjectorBridge::new(ModalityKind::MolecularGraphE3, NetRole::MOLECULAR_ENCODER, None, NetRole::BACKBONE, 16).unwrap(),
+        EncoderProjectorBridge::new(ModalityKind::SpikeAerStream, NetRole::SPIKE_ENCODER, None, NetRole::BACKBONE, 16)
+            .unwrap()
+            .with_state_slot(spk_key),
+    ];
+    let router = ModalityRouter::new(m6, codecs, bridges, NetRole::BACKBONE).unwrap();
+    let to_le = |v: Vec<f32>| -> Vec<u8> { v.into_iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let audio_b = to_le(det_vec(2 * 8, 901, 1.0));
+    let mol_b = to_le(det_vec(3 * 3, 902, 1.0));
+    let spk_b = to_le(det_vec(2 * 4, 903, 1.0));
+    // Missing state for SpikeAerStream MUST be rejected!
+    assert!(router
+        .encode_raw_and_project(&gpu, &[(ModalityKind::SpikeAerStream, &spk_b)], None)
+        .is_err());
+    // Passing StateBank succeeds and splices Audio(2)+MolE3(3)+Spike(2) = 7 tokens on RTX 6000 Ada!
+    let batch = router
+        .encode_raw_and_project(
+            &gpu,
+            &[
+                (ModalityKind::AudioSpectral, &audio_b),
+                (ModalityKind::MolecularGraphE3, &mol_b),
+                (ModalityKind::SpikeAerStream, &spk_b),
+            ],
+            Some(&st),
+        )
+        .unwrap();
+    assert_eq!(batch.total_tokens, 7);
+    println!("[L4 Model Audit Regressions RTX 6000 Ada] Live AdapterOverlay delta={delta_out:.4} | GGUF v3 hydration OK | Audio+MolE3+Spike(StateSlot) 7 tokens OK!");
+
+    gpu.allocator().empty_cache();
+}

@@ -162,6 +162,39 @@ impl Drop for NcclCollectiveBackend {
     }
 }
 
+/// RAII guard guaranteeing `ncclGroupEnd()` is ALWAYS paired with `ncclGroupStart()`,
+/// even if an intermediate rank returns an error before reaching the end of the loop.
+struct NcclGroupGuard<'a> {
+    api: &'a NcclApiVTable,
+    active: bool,
+}
+
+impl<'a> NcclGroupGuard<'a> {
+    unsafe fn start(api: &'a NcclApiVTable) -> ComputeResult<Self> {
+        api.check_rc((api.nccl_group_start)(), "ncclGroupStart")
+            .map_err(|_| ComputeError::InvalidArgument("ncclGroupStart failed"))?;
+        Ok(Self { api, active: true })
+    }
+
+    unsafe fn finish(mut self) -> ComputeResult<()> {
+        self.active = false;
+        self.api
+            .check_rc((self.api.nccl_group_end)(), "ncclGroupEnd")
+            .map_err(|_| ComputeError::InvalidArgument("ncclGroupEnd failed"))
+    }
+}
+
+impl Drop for NcclGroupGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            unsafe {
+                let _ = (self.api.nccl_group_end)();
+            }
+            self.active = false;
+        }
+    }
+}
+
 impl CollectiveBackend for NcclCollectiveBackend {
     fn name(&self) -> &'static str {
         "nccl-runtime-v2"
@@ -183,15 +216,20 @@ impl CollectiveBackend for NcclCollectiveBackend {
         }
         let count = tensors[0].numel();
         let dt = tensors[0].dtype();
+        for t in &tensors[1..] {
+            if t.numel() != count || t.dtype() != dt {
+                return Err(ComputeError::InvalidArgument(
+                    "all_reduce rank tensor numel or dtype mismatch",
+                ));
+            }
+        }
         let nccl_dt = NcclDataType::from_scalar_dtype(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL"))?;
         let nccl_op = op.to_nccl();
         // Ensure prior compute kernels on every GPU stream are visible before group launch.
         Self::sync_all(ctxs)?;
         unsafe {
-            self.api
-                .check_rc((self.api.nccl_group_start)(), "ncclGroupStart")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupStart failed"))?;
+            let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
                 ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
                 let ptr = tensors[r].buffer().raw_ptr() as *mut c_void;
@@ -209,9 +247,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
                     .check_rc(rc, "ncclAllReduce")
                     .map_err(|_| ComputeError::InvalidArgument("ncclAllReduce failed"))?;
             }
-            self.api
-                .check_rc((self.api.nccl_group_end)(), "ncclGroupEnd")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupEnd failed"))?;
+            group.finish()?;
         }
         Self::sync_all(ctxs)
     }
@@ -231,15 +267,19 @@ impl CollectiveBackend for NcclCollectiveBackend {
         let nccl_dt = NcclDataType::from_scalar_dtype(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL all_gather"))?;
         for r in 0..w {
-            if out_full[r].numel() != sendcount * w {
-                return Err(ComputeError::InvalidArgument("all_gather output numel != world_size * shard_numel"));
+            if shards[r].numel() != sendcount
+                || shards[r].dtype() != dt
+                || out_full[r].numel() != sendcount * w
+                || out_full[r].dtype() != dt
+            {
+                return Err(ComputeError::InvalidArgument(
+                    "all_gather shard/output numel or dtype mismatch",
+                ));
             }
         }
         Self::sync_all(ctxs)?;
         unsafe {
-            self.api
-                .check_rc((self.api.nccl_group_start)(), "ncclGroupStart")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupStart failed"))?;
+            let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
                 ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
                 let sptr = shards[r].buffer().raw_ptr() as *const c_void;
@@ -257,9 +297,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
                     .check_rc(rc, "ncclAllGather")
                     .map_err(|_| ComputeError::InvalidArgument("ncclAllGather failed"))?;
             }
-            self.api
-                .check_rc((self.api.nccl_group_end)(), "ncclGroupEnd")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupEnd failed"))?;
+            group.finish()?;
         }
         Self::sync_all(ctxs)
     }
@@ -281,15 +319,19 @@ impl CollectiveBackend for NcclCollectiveBackend {
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL reduce_scatter"))?;
         let nccl_op = op.to_nccl();
         for r in 0..w {
-            if full_inputs[r].numel() != recvcount * w {
-                return Err(ComputeError::InvalidArgument("reduce_scatter input numel != world_size * recvcount"));
+            if full_inputs[r].numel() != recvcount * w
+                || full_inputs[r].dtype() != dt
+                || out_shards[r].numel() != recvcount
+                || out_shards[r].dtype() != dt
+            {
+                return Err(ComputeError::InvalidArgument(
+                    "reduce_scatter input/output numel or dtype mismatch",
+                ));
             }
         }
         Self::sync_all(ctxs)?;
         unsafe {
-            self.api
-                .check_rc((self.api.nccl_group_start)(), "ncclGroupStart")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupStart failed"))?;
+            let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
                 ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
                 let sptr = full_inputs[r].buffer().raw_ptr() as *const c_void;
@@ -308,9 +350,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
                     .check_rc(rc, "ncclReduceScatter")
                     .map_err(|_| ComputeError::InvalidArgument("ncclReduceScatter failed"))?;
             }
-            self.api
-                .check_rc((self.api.nccl_group_end)(), "ncclGroupEnd")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupEnd failed"))?;
+            group.finish()?;
         }
         Self::sync_all(ctxs)
     }
@@ -327,13 +367,18 @@ impl CollectiveBackend for NcclCollectiveBackend {
         }
         let count = tensors[0].numel();
         let dt = tensors[0].dtype();
+        for t in &tensors[1..] {
+            if t.numel() != count || t.dtype() != dt {
+                return Err(ComputeError::InvalidArgument(
+                    "broadcast rank tensor numel or dtype mismatch",
+                ));
+            }
+        }
         let nccl_dt = NcclDataType::from_scalar_dtype(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL broadcast"))?;
         Self::sync_all(ctxs)?;
         unsafe {
-            self.api
-                .check_rc((self.api.nccl_group_start)(), "ncclGroupStart")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupStart failed"))?;
+            let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
                 ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
                 let ptr = tensors[r].buffer().raw_ptr() as *mut c_void;
@@ -351,9 +396,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
                     .check_rc(rc, "ncclBroadcast")
                     .map_err(|_| ComputeError::InvalidArgument("ncclBroadcast failed"))?;
             }
-            self.api
-                .check_rc((self.api.nccl_group_end)(), "ncclGroupEnd")
-                .map_err(|_| ComputeError::InvalidArgument("ncclGroupEnd failed"))?;
+            group.finish()?;
         }
         Self::sync_all(ctxs)
     }

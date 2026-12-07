@@ -13,12 +13,13 @@ use core::num::{NonZeroU16, NonZeroU32};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use synop_compute::{ComputeContext, ComputeError, DenseTensor};
+use synop_compute::{add_bias, matmul_ex, rmsnorm, ComputeContext, ComputeError, DenseTensor};
 use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::DeviceHandle;
-use synop_nn::{Module, UnaryModule};
+use synop_nn::{Linear, Module, RmsNorm, UnaryModule};
 
 use crate::blake2b::Blake2b256;
+use crate::weights::ParamOverlayResolver;
 
 // ============================================================================
 // Unified Error Type
@@ -1042,14 +1043,61 @@ impl ModelInstance {
         }
     }
 
-    /// Executes a single subnet's `UnaryModule::forward_infer` on `ctx`.
+    /// Executes a single subnet's `UnaryModule::forward_infer` on `ctx` without parameter overlays.
     pub fn forward_role_unary(
         &self,
         ctx: &ComputeContext,
         role: NetRole,
         input: &DenseTensor,
     ) -> ModelResult<DenseTensor> {
+        self.forward_role_unary_with_overlay(ctx, role, input, None)
+    }
+
+    /// Executes a single subnet with optional live [`ParamOverlayResolver`] (`WeightBank` or
+    /// `AdapterBank`), resolving LoRA / DoRA / Steering / ParamTransform overlays onto weights
+    /// on-the-fly with ZERO mutation of base weights (INV-5)!
+    pub fn forward_role_unary_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        role: NetRole,
+        input: &DenseTensor,
+        overlay: Option<&dyn ParamOverlayResolver>,
+    ) -> ModelResult<DenseTensor> {
         let desc = self.registry.require_subnet(role)?;
+        if let Some(resolver) = overlay {
+            let prefix = desc.role_prefix.as_ref();
+            if let Some(any) = desc.module.as_any() {
+                if let Some(lin) = any.downcast_ref::<Linear>() {
+                    let w_path = format!("{prefix}::weight");
+                    let w_eff = if let Some(wid) = self.unified_paths().id_of(&w_path) {
+                        resolver.resolve_param(ctx, wid, &lin.weight)?
+                    } else {
+                        lin.weight.clone()
+                    };
+                    let mut y = matmul_ex(ctx, input, &w_eff, false, true)?;
+                    if let Some(b) = &lin.bias {
+                        let b_path = format!("{prefix}::bias");
+                        let b_eff = if let Some(bid) = self.unified_paths().id_of(&b_path) {
+                            resolver.resolve_param(ctx, bid, b)?
+                        } else {
+                            b.clone()
+                        };
+                        let axis = y.rank().saturating_sub(1);
+                        y = add_bias(ctx, &y, &b_eff, axis)?;
+                    }
+                    return Ok(y);
+                }
+                if let Some(rn) = any.downcast_ref::<RmsNorm>() {
+                    let w_path = format!("{prefix}::weight");
+                    let w_eff = if let Some(wid) = self.unified_paths().id_of(&w_path) {
+                        resolver.resolve_param(ctx, wid, &rn.weight)?
+                    } else {
+                        rn.weight.clone()
+                    };
+                    return Ok(rmsnorm(ctx, input, &w_eff, rn.eps)?.0);
+                }
+            }
+        }
         let unary = desc.unary_entry.as_ref().ok_or(ModelError::InvalidArgument(
             "subnet does not implement UnaryModule",
         ))?;
@@ -1063,8 +1111,19 @@ impl ModelInstance {
         entry_role: NetRole,
         input: &DenseTensor,
     ) -> ModelResult<DenseTensor> {
+        self.forward_dag_unary_with_overlay(ctx, entry_role, input, None)
+    }
+
+    /// Executes the directed `EDGE_DATAFLOW` chain with live [`ParamOverlayResolver`] (`WeightBank` / `AdapterBank`)!
+    pub fn forward_dag_unary_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        entry_role: NetRole,
+        input: &DenseTensor,
+        overlay: Option<&dyn ParamOverlayResolver>,
+    ) -> ModelResult<DenseTensor> {
         let mut cur_role = entry_role;
-        let mut cur_tensor = self.forward_role_unary(ctx, cur_role, input)?;
+        let mut cur_tensor = self.forward_role_unary_with_overlay(ctx, cur_role, input, overlay)?;
         let max_hops = self.registry.subnets().len();
         for _ in 0..max_hops {
             let next_edge = self
@@ -1075,7 +1134,8 @@ impl ModelInstance {
                 break;
             };
             cur_role = edge.dst;
-            cur_tensor = self.forward_role_unary(ctx, cur_role, &cur_tensor)?;
+            cur_tensor =
+                self.forward_role_unary_with_overlay(ctx, cur_role, &cur_tensor, overlay)?;
         }
         Ok(cur_tensor)
     }

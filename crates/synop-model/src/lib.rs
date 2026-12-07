@@ -47,7 +47,7 @@ pub use topology::{
     ParamDescriptor, ParamPathId, PathGlobMatcher, PathRegistry, SubnetDescriptor, TopologyEdge,
 };
 pub use weights::{
-    AliasGroupVerifier, BoundWeightView, ParamOverlayResolver, SafetensorsWeightSource,
-    ShardedWeightManifest, WeightBank, WeightBufferBinder, WeightBufferView, WeightShardEntry,
-    WeightSource,
+    AliasGroupVerifier, BoundWeightView, GgufWeightSource, ParamOverlayResolver,
+    SafetensorsWeightSource, ShardedWeightManifest, WeightBank, WeightBufferBinder,
+    WeightBufferView, WeightShardEntry, WeightSource,
 };

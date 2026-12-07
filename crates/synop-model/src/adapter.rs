@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, RwLock};
 
 use synop_compute::{
-    add, binary_broadcast, matmul, scale_inplace_f32, BinaryBroadcastOp, ComputeContext,
-    DenseTensor,
+    add, binary_broadcast, matmul, matmul_ex, scale_inplace_f32, sum_dim, unary_math,
+    BinaryBroadcastOp, ComputeContext, DenseTensor, UnaryMathOp,
 };
 use synop_dtype::ScalarDType;
 
@@ -280,34 +280,22 @@ impl AdapterLayerWeights {
                     scale_inplace_f32(ctx, &mut delta, scale)?;
                 }
                 let merged = add(ctx, base, &delta)?;
-                // Row-wise L2 normalization + DoRA magnitude rescale: W_eff[o, i] = m[o] * merged[o, i] / ||merged[o, :]||_2
-                let rows = merged.dims()[0] as usize;
-                let cols = merged.dims()[1] as usize;
-                let mv = merged.to_f32_vec(ctx)?;
-                let mag_v = mag.to_f32_vec(ctx)?;
-                let mut out = vec![0.0f32; rows * cols];
-                for o in 0..rows {
-                    let row = &mv[o * cols..(o + 1) * cols];
-                    let norm = row.iter().map(|&x| x * x).sum::<f32>().sqrt().max(1e-12);
-                    let factor = mag_v[o] / norm;
-                    for i in 0..cols {
-                        out[o * cols + i] = row[i] * factor;
-                    }
-                }
-                let mshape = tensor_shape_i64(&merged);
-                Ok(DenseTensor::from_f32_slice(ctx, &mshape, &out)?)
+                // 100% GPU-resident DoRA row-wise L2 normalization + magnitude rescale (0 host copy!):
+                // W_eff[o, i] = m[o] * merged[o, i] / max(||merged[o, :]||_2, 1e-12)
+                let rows = merged.dims()[0] as i64;
+                let sq = binary_broadcast(ctx, &merged, &merged, BinaryBroadcastOp::Mul)?;
+                let row_sum = sum_dim(ctx, &sq, 1, true)?;
+                let row_norm = unary_math(ctx, &row_sum, UnaryMathOp::Sqrt)?;
+                let eps_t = DenseTensor::from_f32_slice(ctx, &[1, 1], &[1e-12])?;
+                let safe_norm = binary_broadcast(ctx, &row_norm, &eps_t, BinaryBroadcastOp::Max)?;
+                let mag_col = mag.reshape(&[rows, 1])?;
+                let factor = binary_broadcast(ctx, &mag_col, &safe_norm, BinaryBroadcastOp::Div)?;
+                Ok(binary_broadcast(ctx, &merged, &factor, BinaryBroadcastOp::Mul)?)
             }
             AdapterKind::Steering => {
-                let sshape = tensor_shape_i64(&self.lora_a);
-                let mut sv = DenseTensor::from_raw_bytes(
-                    ctx,
-                    &sshape,
-                    self.lora_a.storage_format(),
-                    &self.lora_a.to_raw_bytes(ctx)?,
-                )?;
-                if (scale - 1.0).abs() > 1e-7 {
-                    scale_inplace_f32(ctx, &mut sv, scale)?;
-                }
+                // 100% GPU-resident steering vector add (0 host copy!)
+                let s_t = DenseTensor::from_f32_slice(ctx, &[1], &[scale])?;
+                let sv = binary_broadcast(ctx, &self.lora_a, &s_t, BinaryBroadcastOp::Mul)?;
                 Ok(binary_broadcast(ctx, base, &sv, BinaryBroadcastOp::Add)?)
             }
         }
@@ -359,77 +347,61 @@ impl ParamTransform {
     pub fn apply(&self, ctx: &ComputeContext, weight: &DenseTensor) -> ModelResult<DenseTensor> {
         match self {
             Self::WeightNorm { eps, magnitude_g, .. } => {
+                // 100% GPU-resident WeightNorm (0 host roundtrip!)
                 let shape = tensor_shape_i64(weight);
-                let rows = shape[0] as usize;
-                let cols: usize = shape[1..].iter().map(|&d| d as usize).product::<usize>().max(1);
-                let wv = weight.to_f32_vec(ctx)?;
-                let gv = magnitude_g.to_f32_vec(ctx)?;
-                if gv.len() != rows {
+                let rows = shape[0];
+                if magnitude_g.numel() != rows as usize {
                     return Err(ModelError::InvalidArgument("WeightNorm magnitude_g len != rows"));
                 }
-                let mut out = vec![0.0f32; wv.len()];
-                for r in 0..rows {
-                    let row = &wv[r * cols..(r + 1) * cols];
-                    let norm = row.iter().map(|&x| x * x).sum::<f32>().sqrt().max(*eps);
-                    let f = gv[r] / norm;
-                    for c in 0..cols {
-                        out[r * cols + c] = row[c] * f;
-                    }
-                }
-                Ok(DenseTensor::from_f32_slice(ctx, &shape, &out)?)
+                let cols: i64 = shape[1..].iter().product::<i64>().max(1);
+                let w2 = weight.reshape(&[rows, cols])?;
+                let sq = binary_broadcast(ctx, &w2, &w2, BinaryBroadcastOp::Mul)?;
+                let row_sum = sum_dim(ctx, &sq, 1, true)?;
+                let row_norm = unary_math(ctx, &row_sum, UnaryMathOp::Sqrt)?;
+                let eps_t = DenseTensor::from_f32_slice(ctx, &[1, 1], &[*eps])?;
+                let safe_norm = binary_broadcast(ctx, &row_norm, &eps_t, BinaryBroadcastOp::Max)?;
+                let g_col = magnitude_g.reshape(&[rows, 1])?;
+                let factor = binary_broadcast(ctx, &g_col, &safe_norm, BinaryBroadcastOp::Div)?;
+                let out2 = binary_broadcast(ctx, &w2, &factor, BinaryBroadcastOp::Mul)?;
+                Ok(out2.reshape(&shape)?)
             }
             Self::SpectralNorm {
                 power_iterations,
                 eps,
                 u_vec,
             } => {
+                // 100% GPU-resident SpectralNorm via `matmul_ex` power iteration (0 host roundtrip!)
                 let shape = tensor_shape_i64(weight);
                 if shape.len() != 2 {
                     return Err(ModelError::InvalidArgument("SpectralNorm requires 2D weight"));
                 }
-                let (m, n) = (shape[0] as usize, shape[1] as usize);
-                let wv = weight.to_f32_vec(ctx)?;
-                let mut u = u_vec.to_f32_vec(ctx)?;
-                if u.len() != m {
+                let (m, n) = (shape[0], shape[1]);
+                if u_vec.numel() != m as usize {
                     return Err(ModelError::InvalidArgument("SpectralNorm u_vec len != rows"));
                 }
-                let mut v = vec![0.0f32; n];
+                let eps_t = DenseTensor::from_f32_slice(ctx, &[1, 1], &[*eps])?;
+                let mut u = u_vec.reshape(&[m, 1])?;
+                let mut v = DenseTensor::zeros_f32(ctx, &[n, 1])?;
                 for _ in 0..(*power_iterations).max(1) {
                     // v = W^T u / ||W^T u||
-                    for c in 0..n {
-                        let mut acc = 0.0f32;
-                        for r in 0..m {
-                            acc += wv[r * n + c] * u[r];
-                        }
-                        v[c] = acc;
-                    }
-                    let vn = v.iter().map(|&x| x * x).sum::<f32>().sqrt().max(*eps);
-                    for x in &mut v {
-                        *x /= vn;
-                    }
+                    let wt_u = matmul_ex(ctx, weight, &u, true, false)?;
+                    let v_sq = binary_broadcast(ctx, &wt_u, &wt_u, BinaryBroadcastOp::Mul)?;
+                    let v_nrm = unary_math(ctx, &sum_dim(ctx, &v_sq, 0, true)?, UnaryMathOp::Sqrt)?;
+                    let v_safe = binary_broadcast(ctx, &v_nrm, &eps_t, BinaryBroadcastOp::Max)?;
+                    v = binary_broadcast(ctx, &wt_u, &v_safe, BinaryBroadcastOp::Div)?;
                     // u = W v / ||W v||
-                    for r in 0..m {
-                        let mut acc = 0.0f32;
-                        for c in 0..n {
-                            acc += wv[r * n + c] * v[c];
-                        }
-                        u[r] = acc;
-                    }
-                    let un = u.iter().map(|&x| x * x).sum::<f32>().sqrt().max(*eps);
-                    for x in &mut u {
-                        *x /= un;
-                    }
+                    let w_v = matmul_ex(ctx, weight, &v, false, false)?;
+                    let u_sq = binary_broadcast(ctx, &w_v, &w_v, BinaryBroadcastOp::Mul)?;
+                    let u_nrm = unary_math(ctx, &sum_dim(ctx, &u_sq, 0, true)?, UnaryMathOp::Sqrt)?;
+                    let u_safe = binary_broadcast(ctx, &u_nrm, &eps_t, BinaryBroadcastOp::Max)?;
+                    u = binary_broadcast(ctx, &w_v, &u_safe, BinaryBroadcastOp::Div)?;
                 }
-                // sigma = u^T W v
-                let mut sigma = 0.0f32;
-                for r in 0..m {
-                    for c in 0..n {
-                        sigma += u[r] * wv[r * n + c] * v[c];
-                    }
-                }
-                let inv_sigma = 1.0 / sigma.abs().max(*eps);
-                let out: Vec<f32> = wv.iter().map(|&x| x * inv_sigma).collect();
-                Ok(DenseTensor::from_f32_slice(ctx, &shape, &out)?)
+                // sigma = |u^T W v|  ([1, m] @ [m, 1] -> [1, 1])
+                let w_v = matmul_ex(ctx, weight, &v, false, false)?;
+                let sigma = matmul_ex(ctx, &u, &w_v, true, false)?;
+                let abs_sigma = unary_math(ctx, &sigma, UnaryMathOp::Abs)?;
+                let safe_sigma = binary_broadcast(ctx, &abs_sigma, &eps_t, BinaryBroadcastOp::Max)?;
+                Ok(binary_broadcast(ctx, weight, &safe_sigma, BinaryBroadcastOp::Div)?)
             }
             Self::SemiStructured2To4 { mask_2_4, .. } => {
                 Ok(binary_broadcast(ctx, weight, mask_2_4, BinaryBroadcastOp::Mul)?)

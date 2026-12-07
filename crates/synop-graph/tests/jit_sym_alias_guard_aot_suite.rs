@@ -193,3 +193,94 @@ fn test_134_136_140_alias_db_7layer_guard_cache_and_aot_container_cpu_to_rtx6000
 
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_p0_p2_sym_mod_regression_and_full_llm_aot_embedding_rope_sdpa_gpu() {
+    // 1. P0 Regression: `(3 * S) % 4` MUST keep variable `S` (not overwrite with `Const(1)`!)
+    let mut sym = SymEngine::new();
+    let s = sym.new_var("S", 1, 1024);
+    let expr = SymExpr::constant(3).mul(SymExpr::var(s)).rem(SymExpr::constant(4));
+    for sv in [1i64, 2, 3, 4, 5, 7] {
+        let mut bind = BTreeMap::new();
+        bind.insert(s, sv);
+        assert_eq!(
+            expr.eval(&bind).unwrap(),
+            (3 * sv).rem_euclid(4),
+            "P0 SymExpr::Mod regression failed for S={sv}"
+        );
+    }
+
+    // 2. P2: Full LLM Transformer Block AOT (`Embedding` + `Rope` + `CausalSdpa` + `SwiGlu` + `RmsNorm`)
+    //    serialized on CPU -> reloaded onto RTX 6000 Ada -> live execution parity!
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let gpu = gpu_ctx();
+    let (seq, vocab, d_model, heads, head_dim) = (4i64, 32i64, 16i64, 2usize, 8usize);
+
+    let mut gb = GraphBuilder::new();
+    let ids = gb.input(&[seq], ScalarDType::U32).unwrap();
+    let emb_w = gb
+        .param(
+            "emb",
+            DenseTensor::from_f32_slice(&cpu, &[vocab, d_model], &det_vec((vocab * d_model) as usize, 1, 0.3)).unwrap(),
+        )
+        .unwrap();
+    let wq = gb
+        .param(
+            "wq",
+            DenseTensor::from_f32_slice(&cpu, &[d_model, d_model], &det_vec((d_model * d_model) as usize, 2, 0.25)).unwrap(),
+        )
+        .unwrap();
+    let wk = gb
+        .param(
+            "wk",
+            DenseTensor::from_f32_slice(&cpu, &[d_model, d_model], &det_vec((d_model * d_model) as usize, 3, 0.25)).unwrap(),
+        )
+        .unwrap();
+    let wv = gb
+        .param(
+            "wv",
+            DenseTensor::from_f32_slice(&cpu, &[d_model, d_model], &det_vec((d_model * d_model) as usize, 4, 0.25)).unwrap(),
+        )
+        .unwrap();
+    let rn_w = gb
+        .param("rn", DenseTensor::from_f32_slice(&cpu, &[d_model], &vec![1.0; d_model as usize]).unwrap())
+        .unwrap();
+
+    let h = gb.embedding(emb_w, ids).unwrap();
+    let q_raw = gb.matmul(h, wq, false).unwrap();
+    let q = gb.rope(q_raw, heads, head_dim, 10_000.0).unwrap();
+    let k_raw = gb.matmul(h, wk, false).unwrap();
+    let k = gb.rope(k_raw, heads, head_dim, 10_000.0).unwrap();
+    let v = gb.matmul(h, wv, false).unwrap();
+    let attn = gb.causal_sdpa(q, k, v, heads, head_dim).unwrap();
+    let res = gb.add(h, attn).unwrap();
+    let gated = gb.swiglu(res, res).unwrap();
+    let out = gb.rmsnorm(gated, rn_w, 1e-5).unwrap();
+    gb.set_outputs(&[out]);
+    let mut cpu_graph = gb.build().unwrap();
+    let _ = optimize_graph(&mut cpu_graph);
+
+    let llm_aot_bytes = SynopModelContainer::save_bytes(&cpu_graph, &cpu).unwrap();
+    let gpu_graph = SynopModelContainer::load_bytes(&llm_aot_bytes, &gpu).unwrap();
+
+    let ex_cpu = GraphExecutor::compile(Arc::clone(&cpu), cpu_graph, false).unwrap();
+    let ex_gpu = GraphExecutor::compile(Arc::clone(&gpu), gpu_graph, false).unwrap();
+
+    let tok_ids = [1u32, 5, 12, 27];
+    ex_cpu.set_input_u32(0, &tok_ids).unwrap();
+    ex_cpu.execute().unwrap();
+    let y_cpu = ex_cpu.read_output_f32(0).unwrap();
+
+    ex_gpu.set_input_u32(0, &tok_ids).unwrap();
+    ex_gpu.execute().unwrap();
+    let y_gpu = ex_gpu.read_output_f32(0).unwrap();
+
+    let diff = max_diff(&y_cpu, &y_gpu);
+    println!(
+        "[L3a Graph Audit Regressions] P0 SymExpr::Mod OK | Full LLM AOT (Emb+RoPE+CausalSDPA+SwiGLU+RMSNorm, {}B) CPU->RTX 6000 Ada diff={diff:e}",
+        llm_aot_bytes.len()
+    );
+    assert!(diff < 1e-5);
+
+    gpu.allocator().empty_cache();
+}

@@ -1,11 +1,16 @@
 //! Class `103` — Sparse Matrices (`CooMatrix`, `CsrMatrix`, `spmv`, `spmm`, `sddmm`,
-//! `impl LinearOperator`) with native NVRTC CUDA CSR-SpMM kernel + Exact FP32 Spatial
-//! `knn_search` and `radius_search` (GATE-07 FP32 Coordinate Enforcement).
+//! `impl LinearOperator`) with **cached** native NVRTC CUDA kernels (`synop_csr_spmm_f32`,
+//! `synop_csr_sddmm_f32`, `synop_pairwise_l2_sq_f32`) + Exact FP32 Spatial `knn_search`
+//! and `radius_search` (GATE-07 FP32 Coordinate Enforcement).
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::{
-    DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext, KernelArgs, KernelSpec, LaunchGrid,
+    CompiledKernel, DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext, KernelArgs,
+    KernelSpec, LaunchGrid,
 };
 
 use crate::linalg::exact::LinearOperator;
@@ -33,6 +38,89 @@ extern "C" __global__ void synop_csr_spmm_f32(
     out[r * rhs_cols + c] = acc;
 }
 "#;
+
+const CUDA_CSR_SDDMM_SRC: &str = r#"
+extern "C" __global__ void synop_csr_sddmm_f32(
+    const int* __restrict__ crow,
+    const int* __restrict__ col,
+    const float* __restrict__ lhs,
+    const float* __restrict__ rhs,
+    float* __restrict__ out_val,
+    int rows,
+    int d
+) {
+    int r = blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= rows) return;
+    int start = crow[r];
+    int end = crow[r + 1];
+    for (int idx = start; idx < end; ++idx) {
+        int c = col[idx];
+        float acc = 0.0f;
+        for (int k = 0; k < d; ++k) {
+            acc += lhs[r * d + k] * rhs[c * d + k];
+        }
+        out_val[idx] = acc;
+    }
+}
+"#;
+
+const CUDA_PAIRWISE_L2_SQ_SRC: &str = r#"
+extern "C" __global__ void synop_pairwise_l2_sq_f32(
+    const float* __restrict__ queries,
+    const float* __restrict__ points,
+    float* __restrict__ dists_sq,
+    int q,
+    int n,
+    int d
+) {
+    int qi = blockIdx.x * blockDim.x + threadIdx.x;
+    int pi = blockIdx.y * blockDim.y + threadIdx.y;
+    if (qi >= q || pi >= n) return;
+    float acc = 0.0f;
+    for (int k = 0; k < d; ++k) {
+        float diff = queries[qi * d + k] - points[pi * d + k];
+        acc += diff * diff;
+    }
+    dists_sq[qi * n + pi] = acc;
+}
+"#;
+
+/// Global per-device compiled NVRTC kernel cache (eliminates per-call NVRTC recompilation!).
+fn get_or_compile_cuda_kernel(
+    ctx: &ComputeContext,
+    name: &'static str,
+    src: &'static str,
+) -> TensorResult<Arc<dyn CompiledKernel>> {
+    static CACHE: OnceLock<RwLock<HashMap<(DeviceHandle, &'static str), Arc<dyn CompiledKernel>>>> =
+        OnceLock::new();
+    let map = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let key = (ctx.device().handle(), name);
+    if let Some(hit) = map.read().unwrap().get(&key).cloned() {
+        return Ok(hit);
+    }
+    let spec = KernelSpec::new(
+        name,
+        name,
+        DeviceKind::CUDA,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        src.as_bytes(),
+    );
+    let compiled: Arc<dyn CompiledKernel> = Arc::from(
+        ctx.device()
+            .compile_kernel(&spec)
+            .map_err(|e| TensorError::Compute(format!("{e:?}")))?,
+    );
+    map.write().unwrap().insert(key, Arc::clone(&compiled));
+    Ok(compiled)
+}
+
+fn to_i32_bytes(v: &[i32]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(v.len() * 4);
+    for &x in v {
+        b.extend_from_slice(&x.to_le_bytes());
+    }
+    b
+}
 
 /// Coordinate-list (COO) sparse matrix (`[rows, cols]`).
 #[derive(Debug, Clone)]
@@ -112,8 +200,8 @@ impl CooMatrix {
     }
 }
 
-/// Compressed Sparse Row (CSR) matrix supporting CPU + native CUDA NVRTC `spmm`/`spmv`/`sddmm`
-/// and implementing [`LinearOperator`] for matrix-free Krylov / Randomized SVD!
+/// Compressed Sparse Row (CSR) matrix with cached native CUDA NVRTC `spmm`/`sddmm` kernels
+/// and `impl LinearOperator`.
 #[derive(Debug, Clone)]
 pub struct CsrMatrix {
     pub rows: usize,
@@ -191,8 +279,8 @@ impl CsrMatrix {
         t
     }
 
-    /// Sparse-Dense Matrix Multiplication `Y = A_csr @ X_dense` (`[rows, cols] @ [cols, k] -> [rows, k]`).
-    /// Runs natively on RTX 6000 Ada via NVRTC CUDA kernel when `ctx` is CUDA!
+    /// Sparse-Dense Matrix Multiplication `Y = A_csr @ X_dense`.
+    /// Uses cached native CUDA NVRTC `synop_csr_spmm_f32` kernel on RTX 6000 Ada!
     pub fn spmm(&self, ctx: &ComputeContext, rhs: &Tensor) -> TensorResult<Tensor> {
         let shp = rhs.shape();
         if shp.len() != 2 || shp[0] != self.cols {
@@ -224,13 +312,6 @@ impl CsrMatrix {
     }
 
     fn spmm_cuda_f32(&self, ctx: &ComputeContext, rhs: &Tensor, k: usize) -> TensorResult<Tensor> {
-        let to_i32_bytes = |v: &[i32]| -> Vec<u8> {
-            let mut b = Vec::with_capacity(v.len() * 4);
-            for &x in v {
-                b.extend_from_slice(&x.to_le_bytes());
-            }
-            b
-        };
         let crow_t = DenseTensor::from_raw_bytes(
             ctx,
             &[self.crow_indices.len() as i64],
@@ -257,17 +338,7 @@ impl CsrMatrix {
         let val_t = DenseTensor::from_f32_slice(ctx, &[nnz_safe as i64], &val_src)?;
         let out_t = DenseTensor::allocate(ctx, &[self.rows as i64, k as i64], ScalarDType::F32)?;
 
-        let spec = KernelSpec::new(
-            "synop_csr_spmm_f32",
-            "synop_csr_spmm_f32",
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_CSR_SPMM_SRC.as_bytes(),
-        );
-        let kernel = ctx
-            .device()
-            .compile_kernel(&spec)
-            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+        let kernel = get_or_compile_cuda_kernel(ctx, "synop_csr_spmm_f32", CUDA_CSR_SPMM_SRC)?;
         let grid = LaunchGrid {
             grid: [
                 ((self.rows as u32) + 15) / 16,
@@ -302,8 +373,7 @@ impl CsrMatrix {
         y2.reshape(&[self.rows as i64])
     }
 
-    /// Sampled Dense-Dense Matrix Multiplication (`SDDMM`): evaluates `dot(lhs[r, :], rhs[c, :])`
-    /// ONLY at the sparse non-zero coordinates `(r, c)` of `self` (Graph Attention / Sparse Transformers).
+    /// Sampled Dense-Dense Matrix Multiplication (`SDDMM`) running on native CUDA NVRTC kernel on GPU!
     pub fn sddmm(&self, ctx: &ComputeContext, lhs: &Tensor, rhs: &Tensor) -> TensorResult<Self> {
         let sl = lhs.shape();
         let sr = rhs.shape();
@@ -312,6 +382,55 @@ impl CsrMatrix {
             return Err(TensorError::ShapeMismatch("SDDMM shape mismatch".into()));
         }
         let d = sl[1];
+        if ctx.cuda_device().is_some()
+            && lhs.dtype() == ScalarDType::F32
+            && rhs.dtype() == ScalarDType::F32
+            && !self.col_indices.is_empty()
+        {
+            let crow_t = DenseTensor::from_raw_bytes(
+                ctx,
+                &[self.crow_indices.len() as i64],
+                StorageFormat::Dense(ScalarDType::I32),
+                &to_i32_bytes(&self.crow_indices),
+            )?;
+            let col_t = DenseTensor::from_raw_bytes(
+                ctx,
+                &[self.col_indices.len() as i64],
+                StorageFormat::Dense(ScalarDType::I32),
+                &to_i32_bytes(&self.col_indices),
+            )?;
+            let out_t = DenseTensor::allocate(ctx, &[self.col_indices.len() as i64], ScalarDType::F32)?;
+            let kernel = get_or_compile_cuda_kernel(ctx, "synop_csr_sddmm_f32", CUDA_CSR_SDDMM_SRC)?;
+            let grid = LaunchGrid {
+                grid: [((self.rows as u32) + 63) / 64, 1, 1],
+                block: [64, 1, 1],
+                cluster_dims: [0, 0, 0],
+                shared_mem_bytes: 0,
+                flags: 0,
+            };
+            let bufs: [&dyn DeviceBuffer; 5] = [
+                crow_t.buffer(),
+                col_t.buffer(),
+                lhs.as_dense().buffer(),
+                rhs.as_dense().buffer(),
+                out_t.buffer(),
+            ];
+            let scalars = [self.rows as u64, d as u64];
+            let args = KernelArgs::new(grid, &bufs, &scalars);
+            ctx.device()
+                .launch(ctx.stream().as_ref(), kernel.as_ref(), &args, &ExecutionContext::default())
+                .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+            ctx.synchronize()?;
+            let out_vals = out_t.to_f32_vec(ctx)?;
+            return Ok(Self {
+                rows: self.rows,
+                cols: self.cols,
+                crow_indices: self.crow_indices.clone(),
+                col_indices: self.col_indices.clone(),
+                values: out_vals,
+                device: ctx.device().handle(),
+            });
+        }
         let lv = lhs.to_f32_vec(ctx)?;
         let rv = rhs.to_f32_vec(ctx)?;
         let mut out_vals = Vec::with_capacity(self.values.len());
@@ -362,17 +481,70 @@ impl LinearOperator for CsrMatrix {
 }
 
 // ============================================================================
-// Exact FP32 Spatial Neighbor Graphs: `knn_search` & `radius_search` (GATE-07)
+// Exact FP32 Spatial Neighbor Graphs with Native CUDA Pairwise L2^2 Kernel (GATE-07)
 // ============================================================================
 
-/// Result of `knn_search`: per-query sorted neighbor indices (`[Q, k]`) and squared L2 distances (`[Q, k]`).
 #[derive(Debug, Clone)]
 pub struct KnnResult {
     pub indices: Vec<Vec<usize>>,
     pub dists_sq: Vec<Vec<f32>>,
 }
 
-/// Exact Euclidean k-Nearest Neighbors over 3D/N-D coordinates (`GATE-07`: strictly requires `F32` or `F64`).
+/// Computes `[Q, N]` pairwise squared Euclidean distances (natively on CUDA GPU when `ctx` is CUDA!).
+fn pairwise_l2_sq_matrix(
+    ctx: &ComputeContext,
+    queries: &Tensor,
+    points: &Tensor,
+) -> TensorResult<Vec<f32>> {
+    let (q, d) = (queries.shape()[0], queries.shape()[1]);
+    let n = points.shape()[0];
+    if ctx.cuda_device().is_some()
+        && queries.dtype() == ScalarDType::F32
+        && points.dtype() == ScalarDType::F32
+    {
+        let out_t = DenseTensor::allocate(ctx, &[q as i64, n as i64], ScalarDType::F32)?;
+        let kernel =
+            get_or_compile_cuda_kernel(ctx, "synop_pairwise_l2_sq_f32", CUDA_PAIRWISE_L2_SQ_SRC)?;
+        let grid = LaunchGrid {
+            grid: [((q as u32) + 15) / 16, ((n as u32) + 15) / 16, 1],
+            block: [16, 16, 1],
+            cluster_dims: [0, 0, 0],
+            shared_mem_bytes: 0,
+            flags: 0,
+        };
+        let bufs: [&dyn DeviceBuffer; 3] = [
+            queries.as_dense().buffer(),
+            points.as_dense().buffer(),
+            out_t.buffer(),
+        ];
+        let scalars = [q as u64, n as u64, d as u64];
+        let args = KernelArgs::new(grid, &bufs, &scalars);
+        ctx.device()
+            .launch(ctx.stream().as_ref(), kernel.as_ref(), &args, &ExecutionContext::default())
+            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+        ctx.synchronize()?;
+        return Ok(out_t.to_f32_vec(ctx)?);
+    }
+    let pv = points.to_f32_vec(ctx)?;
+    let qv = queries.to_f32_vec(ctx)?;
+    let mut dists = vec![0.0f32; q * n];
+    for qi in 0..q {
+        let q_row = &qv[qi * d..(qi + 1) * d];
+        for pi in 0..n {
+            let p_row = &pv[pi * d..(pi + 1) * d];
+            dists[qi * n + pi] = q_row
+                .iter()
+                .zip(p_row.iter())
+                .map(|(a, b)| {
+                    let diff = a - b;
+                    diff * diff
+                })
+                .sum();
+        }
+    }
+    Ok(dists)
+}
+
 pub fn knn_search(
     ctx: &ComputeContext,
     points: &Tensor,
@@ -391,37 +563,19 @@ pub fn knn_search(
     if sp.len() != 2 || sq.len() != 2 || sp[1] != sq[1] || k == 0 || k > sp[0] {
         return Err(TensorError::ShapeMismatch("knn_search invalid shapes or k".into()));
     }
-    let (n, d) = (sp[0], sp[1]);
-    let q = sq[0];
-    let pv = points.to_f32_vec(ctx)?;
-    let qv = queries.to_f32_vec(ctx)?;
+    let (n, q) = (sp[0], sq[0]);
+    let dists = pairwise_l2_sq_matrix(ctx, queries, points)?;
     let mut indices = Vec::with_capacity(q);
     let mut dists_sq = Vec::with_capacity(q);
     for qi in 0..q {
-        let q_row = &qv[qi * d..(qi + 1) * d];
-        let mut pairs: Vec<(f32, usize)> = (0..n)
-            .map(|pi| {
-                let p_row = &pv[pi * d..(pi + 1) * d];
-                let d2: f32 = q_row
-                    .iter()
-                    .zip(p_row.iter())
-                    .map(|(a, b)| {
-                        let diff = a - b;
-                        diff * diff
-                    })
-                    .sum();
-                (d2, pi)
-            })
-            .collect();
+        let mut pairs: Vec<(f32, usize)> = (0..n).map(|pi| (dists[qi * n + pi], pi)).collect();
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         indices.push(pairs[..k].iter().map(|&(_, idx)| idx).collect());
         dists_sq.push(pairs[..k].iter().map(|&(d2, _)| d2).collect());
     }
-    let _ = DeviceKind::CUDA;
     Ok(KnnResult { indices, dists_sq })
 }
 
-/// Exact Euclidean fixed-radius neighbor search returning directed edge pairs `(query_idx, point_idx, dist)`.
 pub fn radius_search(
     ctx: &ComputeContext,
     points: &Tensor,
@@ -440,24 +594,13 @@ pub fn radius_search(
     if sp.len() != 2 || sq.len() != 2 || sp[1] != sq[1] || radius < 0.0 {
         return Err(TensorError::ShapeMismatch("radius_search invalid shapes or radius".into()));
     }
-    let (n, d) = (sp[0], sp[1]);
-    let q = sq[0];
+    let (n, q) = (sp[0], sq[0]);
     let r2 = radius * radius;
-    let pv = points.to_f32_vec(ctx)?;
-    let qv = queries.to_f32_vec(ctx)?;
+    let dists = pairwise_l2_sq_matrix(ctx, queries, points)?;
     let mut edges = Vec::new();
     for qi in 0..q {
-        let q_row = &qv[qi * d..(qi + 1) * d];
         for pi in 0..n {
-            let p_row = &pv[pi * d..(pi + 1) * d];
-            let d2: f32 = q_row
-                .iter()
-                .zip(p_row.iter())
-                .map(|(a, b)| {
-                    let diff = a - b;
-                    diff * diff
-                })
-                .sum();
+            let d2 = dists[qi * n + pi];
             if d2 <= r2 {
                 edges.push((qi, pi, d2.sqrt()));
             }

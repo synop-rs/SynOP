@@ -306,12 +306,24 @@ impl ExactDecompositionEngine {
     }
 
     /// Householder QR factorization `A = Q R` (`m x n`, supports reduced & full modes).
+    /// Uses 100% GPU-resident `cusolverDnSgeqrf` + `cusolverDnSorgqr` on CUDA F32 (`!full_matrices && m >= n`).
     pub fn qr(&self, ctx: &ComputeContext, a: &Tensor, full_matrices: bool) -> TensorResult<QrResult> {
         let shp = a.shape();
         if shp.len() != 2 {
             return Err(TensorError::ShapeMismatch("qr requires 2D matrix".into()));
         }
         let (m, n) = (shp[0], shp[1]);
+        if self.prefer_cusolver_on_cuda
+            && !full_matrices
+            && m >= n
+            && ctx.cuda_device().is_some()
+            && a.dtype() == ScalarDType::F32
+        {
+            if let Some(handle) = CudaSolverHandle::new(ctx) {
+                let (q, r) = handle.qr_reduced_f32_gpu(ctx, a)?;
+                return Ok(QrResult { q, r });
+            }
+        }
         let k_min = m.min(n);
         let mut r = a.to_f64_vec(ctx)?;
         let mut q = vec![0.0f64; m * m];
@@ -561,45 +573,49 @@ impl ExactDecompositionEngine {
         let mut s_out = vec![0.0f64; k];
         let mut u_out = vec![0.0f64; m * u_cols];
         let mut vt_out = vec![0.0f64; k * n];
+        let mut valid_u_cols = 0usize;
         for (new_j, &(sv, old_j)) in sigma.iter().enumerate() {
             s_out[new_j] = sv;
             if sv > 1e-14 {
                 for i in 0..m {
                     u_out[i * u_cols + new_j] = b[i * n + old_j] / sv;
                 }
+                valid_u_cols = new_j + 1;
             }
             for i in 0..n {
                 vt_out[new_j * n + i] = v[i * n + old_j];
             }
         }
-        // Complete orthogonal basis if full_matrices && m > n via Gram-Schmidt
-        if full_matrices && m > n {
-            for col in n..m {
-                let mut cand = vec![0.0f64; m];
-                // Pick canonical basis vector with largest residual norm
-                let mut best_norm = -1.0f64;
-                let mut best_vec = vec![0.0f64; m];
-                for e_idx in 0..m {
-                    cand.fill(0.0);
-                    cand[e_idx] = 1.0;
+        // Complete ALL missing orthonormal columns of U (`valid_u_cols..u_cols`) via double-MGS
+        // Gram-Schmidt so `U^T U == I` ALWAYS holds even for rank-deficient or zero matrices!
+        for col in valid_u_cols..u_cols {
+            let mut cand = vec![0.0f64; m];
+            let mut best_norm = -1.0f64;
+            let mut best_vec = vec![0.0f64; m];
+            for e_idx in 0..m {
+                cand.fill(0.0);
+                cand[e_idx] = 1.0;
+                // Double Modified Gram-Schmidt for machine-precision orthogonality
+                for _reorth in 0..2 {
                     for prev in 0..col {
                         let dot: f64 = (0..m).map(|r| cand[r] * u_out[r * u_cols + prev]).sum();
                         for r in 0..m {
                             cand[r] -= dot * u_out[r * u_cols + prev];
                         }
                     }
-                    let nrm = cand.iter().map(|&x| x * x).sum::<f64>().sqrt();
-                    if nrm > best_norm {
-                        best_norm = nrm;
-                        best_vec.copy_from_slice(&cand);
-                    }
-                    if nrm > 0.5 {
-                        break;
-                    }
                 }
-                for r in 0..m {
-                    u_out[r * u_cols + col] = best_vec[r] / best_norm.max(1e-15);
+                let nrm = cand.iter().map(|&x| x * x).sum::<f64>().sqrt();
+                if nrm > best_norm {
+                    best_norm = nrm;
+                    best_vec.copy_from_slice(&cand);
                 }
+                if nrm > 0.5 {
+                    break;
+                }
+            }
+            let inv_nrm = 1.0 / best_norm.max(1e-15);
+            for r in 0..m {
+                u_out[r * u_cols + col] = best_vec[r] * inv_nrm;
             }
         }
 
@@ -671,8 +687,14 @@ impl ExactDecompositionEngine {
         from_f64_back(ctx, &out_shape, &x, a.dtype())
     }
 
-    /// General linear solver `A X = B` via partial-pivoting LU.
+    /// General linear solver `A X = B` via GPU `cusolverDnSgetrf + cusolverDnSgetrs` on CUDA F32
+    /// or FP64 partial-pivoting LU on CPU / F64.
     pub fn solve(&self, ctx: &ComputeContext, a: &Tensor, b: &Tensor) -> TensorResult<Tensor> {
+        if self.prefer_cusolver_on_cuda && ctx.cuda_device().is_some() && a.dtype() == ScalarDType::F32 && b.dtype() == ScalarDType::F32 {
+            if let Some(handle) = CudaSolverHandle::new(ctx) {
+                return handle.solve_f32_gpu(ctx, a, b);
+            }
+        }
         let lu = self.lu(ctx, a)?;
         let n = a.shape()[0];
         let sb = b.shape();
@@ -730,13 +752,20 @@ impl ExactDecompositionEngine {
     }
 
     pub fn slogdet(&self, ctx: &ComputeContext, a: &Tensor) -> TensorResult<(f64, f64)> {
-        let lu = self.lu(ctx, a)?;
+        let lu = match self.lu(ctx, a) {
+            Ok(lu) => lu,
+            Err(TensorError::SingularMatrix(_)) => return Ok((0.0, f64::NEG_INFINITY)),
+            Err(e) => return Err(e),
+        };
         let n = a.shape()[0];
         let uv = lu.u.to_f64_vec(ctx)?;
         let mut sign = lu.sign;
         let mut logabs = 0.0f64;
         for i in 0..n {
             let d = uv[i * n + i];
+            if d == 0.0 {
+                return Ok((0.0, f64::NEG_INFINITY));
+            }
             if d < 0.0 {
                 sign = -sign;
             }
@@ -747,7 +776,52 @@ impl ExactDecompositionEngine {
 
     pub fn det(&self, ctx: &ComputeContext, a: &Tensor) -> TensorResult<f64> {
         let (sign, logabs) = self.slogdet(ctx, a)?;
-        Ok(sign * logabs.exp())
+        if sign == 0.0 {
+            Ok(0.0)
+        } else {
+            Ok(sign * logabs.exp())
+        }
+    }
+
+    /// Matrix norm (`None` = Frobenius, `Some(1.0)` = max col sum, `Some(f64::INFINITY)` = max row sum,
+    /// `Some(2.0)` = spectral norm / largest singular value).
+    pub fn matrix_norm(&self, ctx: &ComputeContext, a: &Tensor, ord: Option<f64>) -> TensorResult<f64> {
+        let shp = a.shape();
+        if shp.len() != 2 {
+            return Err(TensorError::ShapeMismatch("matrix_norm requires 2D matrix".into()));
+        }
+        let (m, n) = (shp[0], shp[1]);
+        match ord {
+            None => {
+                let av = a.to_f64_vec(ctx)?;
+                Ok(av.iter().map(|&x| x * x).sum::<f64>().sqrt())
+            }
+            Some(p) if (p - 2.0).abs() < 1e-12 => {
+                let svd = self.svd(ctx, a, false)?;
+                Ok(svd.s.to_f64_vec(ctx)?.first().copied().unwrap_or(0.0))
+            }
+            Some(p) if (p - 1.0).abs() < 1e-12 => {
+                let av = a.to_f64_vec(ctx)?;
+                let mut best = 0.0f64;
+                for c in 0..n {
+                    let s: f64 = (0..m).map(|r| av[r * n + c].abs()).sum();
+                    best = best.max(s);
+                }
+                Ok(best)
+            }
+            Some(p) if p.is_infinite() && p.is_sign_positive() => {
+                let av = a.to_f64_vec(ctx)?;
+                let mut best = 0.0f64;
+                for r in 0..m {
+                    let s: f64 = (0..n).map(|c| av[r * n + c].abs()).sum();
+                    best = best.max(s);
+                }
+                Ok(best)
+            }
+            Some(_) => Err(TensorError::InvalidArgument(
+                "matrix_norm supports ord = None (Fro), 1.0, 2.0 (spectral), +inf",
+            )),
+        }
     }
 
     pub fn nuclear_norm(&self, ctx: &ComputeContext, a: &Tensor) -> TensorResult<f64> {
@@ -1069,6 +1143,168 @@ impl KrylovIterativeSolver {
         Err(TensorError::ConvergenceFailed {
             iters: self.max_iters,
             residual: res / b_norm,
+        })
+    }
+
+    /// Preconditioned Conjugate Gradient (`M^{-1} A x = M^{-1} b`) for SPD `LinearOperator`
+    /// with optional SPD preconditioner `precond` (`M^{-1}` applied via `precond.matvec`).
+    pub fn solve_pcg(
+        &self,
+        ctx: &ComputeContext,
+        op: &dyn LinearOperator,
+        rhs: &Tensor,
+        x0: Option<&Tensor>,
+        precond: Option<&dyn LinearOperator>,
+    ) -> TensorResult<(Tensor, u32, f64)> {
+        let Some(m_inv) = precond else {
+            return self.solve_cg(ctx, op, rhs, x0);
+        };
+        let (n, _) = op.shape();
+        let b = rhs.to_f64_vec(ctx)?;
+        let b_norm = Self::norm(&b).max(1e-15);
+        let tol = self.atol.max(self.rtol * b_norm);
+        let mut x = match x0 {
+            Some(t) => t.to_f64_vec(ctx)?,
+            None => vec![0.0f64; n],
+        };
+        let x_t = from_f64_back(ctx, &[n as i64], &x, op.dtype())?;
+        let ax = op.matvec(ctx, &x_t)?.to_f64_vec(ctx)?;
+        let mut r: Vec<f64> = b.iter().zip(ax.iter()).map(|(bi, axi)| bi - axi).collect();
+        let mut res = Self::norm(&r);
+        if res <= tol {
+            return Ok((x_t, 0, res / b_norm));
+        }
+        let r_t = from_f64_back(ctx, &[n as i64], &r, op.dtype())?;
+        let mut z = m_inv.matvec(ctx, &r_t)?.to_f64_vec(ctx)?;
+        let mut p = z.clone();
+        let mut rz_old = Self::dot(&r, &z);
+
+        for iter in 1..=self.max_iters {
+            let p_t = from_f64_back(ctx, &[n as i64], &p, op.dtype())?;
+            let ap = op.matvec(ctx, &p_t)?.to_f64_vec(ctx)?;
+            let denom = Self::dot(&p, &ap);
+            if denom.abs() < 1e-30 {
+                break;
+            }
+            let alpha = rz_old / denom;
+            for i in 0..n {
+                x[i] += alpha * p[i];
+                r[i] -= alpha * ap[i];
+            }
+            res = Self::norm(&r);
+            if res <= tol {
+                return Ok((
+                    from_f64_back(ctx, &[n as i64], &x, op.dtype())?,
+                    iter,
+                    res / b_norm,
+                ));
+            }
+            let r_t2 = from_f64_back(ctx, &[n as i64], &r, op.dtype())?;
+            z = m_inv.matvec(ctx, &r_t2)?.to_f64_vec(ctx)?;
+            let rz_new = Self::dot(&r, &z);
+            let beta = rz_new / rz_old.max(1e-30);
+            for i in 0..n {
+                p[i] = z[i] + beta * p[i];
+            }
+            rz_old = rz_new;
+        }
+        Err(TensorError::ConvergenceFailed {
+            iters: self.max_iters,
+            residual: res / b_norm,
+        })
+    }
+
+    /// MINRES (Minimum Residual Method) via symmetric Lanczos + QR Givens updates for
+    /// symmetric INDEFINITE `LinearOperator`s (e.g., saddle-point / non-convex Hessians where CG fails!).
+    pub fn solve_minres(
+        &self,
+        ctx: &ComputeContext,
+        op: &dyn LinearOperator,
+        rhs: &Tensor,
+        x0: Option<&Tensor>,
+    ) -> TensorResult<(Tensor, u32, f64)> {
+        let (n, _) = op.shape();
+        let b = rhs.to_f64_vec(ctx)?;
+        let b_norm = Self::norm(&b).max(1e-15);
+        let tol = self.atol.max(self.rtol * b_norm);
+        let mut x = match x0 {
+            Some(t) => t.to_f64_vec(ctx)?,
+            None => vec![0.0f64; n],
+        };
+        let x_t = from_f64_back(ctx, &[n as i64], &x, op.dtype())?;
+        let ax = op.matvec(ctx, &x_t)?.to_f64_vec(ctx)?;
+        let r0: Vec<f64> = b.iter().zip(ax.iter()).map(|(bi, axi)| bi - axi).collect();
+        let beta1 = Self::norm(&r0);
+        if beta1 <= tol {
+            return Ok((x_t, 0, beta1 / b_norm));
+        }
+
+        let mut v_prev = vec![0.0f64; n];
+        let mut v_curr: Vec<f64> = r0.iter().map(|&v| v / beta1).collect();
+        let mut w_prev2 = vec![0.0f64; n];
+        let mut w_prev1 = vec![0.0f64; n];
+        let mut beta_prev = 0.0f64;
+        let mut c_prev = 1.0f64;
+        let mut s_prev = 0.0f64;
+        let mut c_prev2 = 1.0f64;
+        let mut s_prev2 = 0.0f64;
+        let mut phi_bar = beta1;
+
+        for iter in 1..=self.max_iters {
+            let v_t = from_f64_back(ctx, &[n as i64], &v_curr, op.dtype())?;
+            let av = op.matvec(ctx, &v_t)?.to_f64_vec(ctx)?;
+            let alpha = Self::dot(&v_curr, &av);
+            let mut v_next = vec![0.0f64; n];
+            for i in 0..n {
+                v_next[i] = av[i] - alpha * v_curr[i] - beta_prev * v_prev[i];
+            }
+            let beta_next = Self::norm(&v_next);
+
+            // Apply previous two Givens rotations to new Lanczos column `[beta_prev, alpha, beta_next]^T`
+            let delta1 = s_prev2 * beta_prev;
+            let eps_l = c_prev2 * beta_prev;
+            let delta2 = c_prev * eps_l + s_prev * alpha;
+            let gamma_bar = -s_prev * eps_l + c_prev * alpha;
+
+            let gamma = (gamma_bar * gamma_bar + beta_next * beta_next).sqrt();
+            let (c_curr, s_curr) = if gamma > 1e-30 {
+                (gamma_bar / gamma, beta_next / gamma)
+            } else {
+                (1.0, 0.0)
+            };
+
+            let phi = c_curr * phi_bar;
+            phi_bar = -s_curr * phi_bar;
+
+            let mut w_curr = vec![0.0f64; n];
+            let inv_g = if gamma > 1e-30 { 1.0 / gamma } else { 0.0 };
+            for i in 0..n {
+                w_curr[i] = (v_curr[i] - delta2 * w_prev1[i] - delta1 * w_prev2[i]) * inv_g;
+                x[i] += phi * w_curr[i];
+            }
+
+            let res = phi_bar.abs();
+            if res <= tol || beta_next <= 1e-14 {
+                return Ok((
+                    from_f64_back(ctx, &[n as i64], &x, op.dtype())?,
+                    iter,
+                    res / b_norm,
+                ));
+            }
+
+            v_prev = v_curr;
+            v_curr = v_next.iter().map(|&val| val / beta_next).collect();
+            beta_prev = beta_next;
+            w_prev2 = w_prev1;
+            w_prev1 = w_curr;
+            c_prev2 = c_prev;
+            s_prev2 = s_prev;
+            c_prev = c_curr;
+            s_prev = s_curr;
+        }
+        Err(TensorError::ConvergenceFailed {
+            iters: self.max_iters,
+            residual: phi_bar.abs() / b_norm,
         })
     }
 }

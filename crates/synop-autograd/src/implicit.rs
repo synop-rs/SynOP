@@ -13,10 +13,6 @@ use synop_tensor::{KrylovIterativeSolver, LinearOperator, Tensor, TensorError, T
 
 use crate::forward_dual::{jvp, kth_directional_derivative, DualTensor};
 
-fn shape_i64(t: &DenseTensor) -> Vec<i64> {
-    t.dims()[..t.rank()].iter().map(|&d| d as i64).collect()
-}
-
 fn l2_diff(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<f64> {
     let av = a.to_f32_vec(ctx)?;
     let bv = b.to_f32_vec(ctx)?;
@@ -160,19 +156,15 @@ impl NeuralOdeAdjoint {
         Self { num_steps }
     }
 
+    /// 100% device-resident `a + scale_b * b` (zero GPU->CPU host roundtrip!).
     fn lin_comb(
         ctx: &ComputeContext,
         a: &DenseTensor,
         b: &DenseTensor,
         scale_b: f32,
     ) -> ComputeResult<DenseTensor> {
-        let mut bs = DenseTensor::from_raw_bytes(
-            ctx,
-            &shape_i64(b),
-            b.storage_format(),
-            &b.to_raw_bytes(ctx)?,
-        )?;
-        scale_inplace_f32(ctx, &mut bs, scale_b)?;
+        let s_t = DenseTensor::from_f32_slice(ctx, &[1], &[scale_b])?;
+        let bs = binary_broadcast(ctx, b, &s_t, BinaryBroadcastOp::Mul)?;
         add(ctx, a, &bs)
     }
 

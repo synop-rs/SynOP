@@ -8,7 +8,9 @@ use std::sync::Arc;
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_dtype::StorageFormat;
 use synop_hal::pal::PathNormalizer;
-use synop_io::{deserialize_safetensors, MmapFile};
+use synop_io::{
+    deserialize_safetensors, gguf::ggml_type_to_storage_format, GgufFile, MmapFile,
+};
 
 use crate::blake2b::Blake2b256;
 use crate::topology::{
@@ -280,6 +282,16 @@ pub struct SafetensorsWeightSource {
 }
 
 impl SafetensorsWeightSource {
+    /// Zero-copy OS `MmapFile`-backed Safetensors v1 weight source.
+    pub fn from_mmap(
+        registry: &NetRegistry,
+        shard_rel_path: &str,
+        mmap: Arc<MmapFile>,
+        cpu_ctx: &ComputeContext,
+    ) -> ModelResult<Self> {
+        Self::from_bytes(registry, shard_rel_path, mmap.as_bytes(), cpu_ctx)
+    }
+
     /// Parses a real Safetensors v1 byte buffer (`synop-io::deserialize_safetensors`) and maps
     /// each tensor onto canonical [`ParamPathId`]s in `registry`.
     pub fn from_bytes(
@@ -346,6 +358,84 @@ impl WeightSource for SafetensorsWeightSource {
         shape: &[i64],
     ) -> ModelResult<DenseTensor> {
         let (_, fmt, raw) = self
+            .tensors_by_id
+            .get(&entry.path_id)
+            .ok_or(ModelError::UnknownParamPathId(entry.path_id))?;
+        Ok(DenseTensor::from_raw_bytes(ctx, shape, *fmt, raw)?)
+    }
+}
+
+/// Concrete `GGUF` v3 weight source backed by `synop_io::GgufFile` (supports F32/BF16/F16/Q4_0/Q4_K/Q6_K/Q8_0).
+pub struct GgufWeightSource {
+    manifest: ShardedWeightManifest,
+    tensors_by_id: BTreeMap<ParamPathId, (StorageFormat, Vec<u8>)>,
+}
+
+impl GgufWeightSource {
+    pub fn from_bytes(
+        registry: &NetRegistry,
+        shard_rel_path: &str,
+        raw_bytes: &[u8],
+    ) -> ModelResult<Self> {
+        let gguf = GgufFile::parse(raw_bytes)
+            .map_err(|e| ModelError::Io(format!("GGUF v3 parse failed: {e:?}")))?;
+        let digest = {
+            let mut h = Blake2b256::new();
+            h.update(raw_bytes);
+            h.finalize()
+        };
+        let mut entries = Vec::new();
+        let mut tensors_by_id = BTreeMap::new();
+        for info in &gguf.tensors {
+            if let Some(pid) = registry.path_registry().id_of(&info.name) {
+                let desc = registry.path_registry().require(pid)?;
+                let raw = gguf
+                    .tensor_bytes(&info.name)
+                    .ok_or_else(|| ModelError::Io(format!("GGUF missing tensor bytes: {}", info.name)))?;
+                let fmt = ggml_type_to_storage_format(info.ggml_type).unwrap_or(desc.storage_format);
+                let entry = WeightShardEntry::new(
+                    pid,
+                    0,
+                    info.offset,
+                    raw.len() as u64,
+                    desc.numel as u64,
+                    fmt,
+                    desc.shape.len() as u8,
+                );
+                entries.push(entry);
+                tensors_by_id.insert(pid, (fmt, raw.to_vec()));
+            }
+        }
+        let manifest = ShardedWeightManifest::new(
+            "gguf_v3",
+            &[shard_rel_path],
+            vec![raw_bytes.len() as u64],
+            vec![digest],
+            entries,
+        )?;
+        Ok(Self {
+            manifest,
+            tensors_by_id,
+        })
+    }
+}
+
+impl WeightSource for GgufWeightSource {
+    fn source_kind(&self) -> &'static str {
+        "gguf_v3"
+    }
+
+    fn manifest(&self) -> &ShardedWeightManifest {
+        &self.manifest
+    }
+
+    fn hydrate_tensor(
+        &self,
+        ctx: &ComputeContext,
+        entry: &WeightShardEntry,
+        shape: &[i64],
+    ) -> ModelResult<DenseTensor> {
+        let (fmt, raw) = self
             .tensors_by_id
             .get(&entry.path_id)
             .ok_or(ModelError::UnknownParamPathId(entry.path_id))?;

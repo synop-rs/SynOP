@@ -407,9 +407,50 @@ impl SynopModelContainer {
                     push_u32(&mut out, gate.0);
                     push_u32(&mut out, up.0);
                 }
+                IrOp::Embedding { table, ids } => {
+                    out.push(14);
+                    push_u32(&mut out, table.0);
+                    push_u32(&mut out, ids.0);
+                }
+                IrOp::Rope {
+                    x,
+                    num_heads,
+                    head_dim,
+                    theta_bits,
+                } => {
+                    out.push(15);
+                    push_u32(&mut out, x.0);
+                    push_u32(&mut out, *num_heads as u32);
+                    push_u32(&mut out, *head_dim as u32);
+                    push_u32(&mut out, *theta_bits);
+                }
+                IrOp::CausalSdpa {
+                    q,
+                    k,
+                    v,
+                    num_heads,
+                    head_dim,
+                } => {
+                    out.push(16);
+                    push_u32(&mut out, q.0);
+                    push_u32(&mut out, k.0);
+                    push_u32(&mut out, v.0);
+                    push_u32(&mut out, *num_heads as u32);
+                    push_u32(&mut out, *head_dim as u32);
+                }
+                IrOp::MseLossGrad { pred, target } => {
+                    out.push(17);
+                    push_u32(&mut out, pred.0);
+                    push_u32(&mut out, target.0);
+                }
+                IrOp::CrossEntropyLossGrad { logits, targets } => {
+                    out.push(18);
+                    push_u32(&mut out, logits.0);
+                    push_u32(&mut out, targets.0);
+                }
                 _ => {
                     return Err(ComputeError::InvalidArgument(
-                        "SynopModelContainer::save_bytes unsupported IrOp variant for inference AOT",
+                        "SynopModelContainer::save_bytes unsupported IrOp variant",
                     ));
                 }
             }
@@ -569,6 +610,31 @@ impl SynopModelContainer {
                 13 => IrOp::SwiGlu {
                     gate: ValueId(cur.read_u32()?),
                     up: ValueId(cur.read_u32()?),
+                },
+                14 => IrOp::Embedding {
+                    table: ValueId(cur.read_u32()?),
+                    ids: ValueId(cur.read_u32()?),
+                },
+                15 => IrOp::Rope {
+                    x: ValueId(cur.read_u32()?),
+                    num_heads: cur.read_u32()? as usize,
+                    head_dim: cur.read_u32()? as usize,
+                    theta_bits: cur.read_u32()?,
+                },
+                16 => IrOp::CausalSdpa {
+                    q: ValueId(cur.read_u32()?),
+                    k: ValueId(cur.read_u32()?),
+                    v: ValueId(cur.read_u32()?),
+                    num_heads: cur.read_u32()? as usize,
+                    head_dim: cur.read_u32()? as usize,
+                },
+                17 => IrOp::MseLossGrad {
+                    pred: ValueId(cur.read_u32()?),
+                    target: ValueId(cur.read_u32()?),
+                },
+                18 => IrOp::CrossEntropyLossGrad {
+                    logits: ValueId(cur.read_u32()?),
+                    targets: ValueId(cur.read_u32()?),
                 },
                 _ => return Err(ComputeError::InvalidArgument("unknown AOT op tag")),
             };

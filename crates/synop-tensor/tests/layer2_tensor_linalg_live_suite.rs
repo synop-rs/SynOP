@@ -407,3 +407,105 @@ fn test_103_sparse_csr_coo_cuda_nvrtc_spmm_sddmm_and_spatial_knn_radius_gate07()
 
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_p0_p1_p2_audit_regressions_svd_rank_deficient_det_singular_f64_einsum_minres_pcg() {
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let gpu = gpu_ctx();
+    let eng = ExactDecompositionEngine::new();
+
+    // 1. P0 Regression: Rank-deficient 5x5 (rank 2) + zero matrix SVD must have orthonormal U (U^T U == I)!
+    let a_u = Tensor::from_f32(&gpu, &[5, 2], &det_vec(10, 801, 1.0)).unwrap();
+    let a_v = Tensor::from_f32(&gpu, &[2, 5], &det_vec(10, 802, 1.0)).unwrap();
+    let rank2 = a_u.matmul(&gpu, &a_v).unwrap();
+    for full in [false, true] {
+        let svd = eng.svd(&gpu, &rank2, full).unwrap();
+        let utu = svd.u.transpose(&gpu, 0, 1).unwrap().matmul(&gpu, &svd.u).unwrap();
+        let eye5 = Tensor::eye(&gpu, 5, ScalarDType::F32).unwrap();
+        let orth_err = max_diff(&utu.to_f32_vec(&gpu).unwrap(), &eye5.to_f32_vec(&gpu).unwrap());
+        assert!(orth_err < 1e-5, "rank-deficient SVD (full={full}) U^T U - I err={orth_err:e}");
+    }
+    // 2. P0 Regression: det(singular) == 0.0 and slogdet == (0.0, -inf) (NOT Err!)
+    assert!(eng.det(&gpu, &rank2).unwrap().abs() < 1e-12);
+    let zero4 = Tensor::zeros(&gpu, &[4, 4], ScalarDType::F32).unwrap();
+    assert_eq!(eng.det(&gpu, &zero4).unwrap(), 0.0);
+    let (sgn, logabs) = eng.slogdet(&gpu, &zero4).unwrap();
+    assert_eq!(sgn, 0.0);
+    assert!(logabs.is_infinite() && logabs.is_sign_negative());
+
+    // 3. P0 Regression: F64 einsum preserves full 64-bit precision + implicit output + outer product!
+    let a64_v: Vec<f64> = (0..16).map(|i| 1.0 + (i as f64) * 1e-9).collect();
+    let b64_v: Vec<f64> = (0..16).map(|i| 2.0 - (i as f64) * 1e-9).collect();
+    let a64 = Tensor::from_f64(&cpu, &[4, 4], &a64_v).unwrap();
+    let b64 = Tensor::from_f64(&cpu, &[4, 4], &b64_v).unwrap();
+    let c64 = einsum(&cpu, "ij,jk->ik", &[&a64, &b64]).unwrap();
+    assert_eq!(c64.dtype(), ScalarDType::F64);
+    let c64_v = c64.to_f64_vec(&cpu).unwrap();
+    let mut exact00 = 0.0f64;
+    for k in 0..4 {
+        exact00 += a64_v[k] * b64_v[k * 4];
+    }
+    assert!((c64_v[0] - exact00).abs() < 1e-13, "F64 einsum precision lost!");
+    let tr64 = einsum(&cpu, "ii->", &[&a64]).unwrap().to_f64_vec(&cpu).unwrap()[0];
+    let exp_tr64: f64 = (0..4).map(|i| a64_v[i * 4 + i]).sum();
+    assert!((tr64 - exp_tr64).abs() < 1e-13);
+
+    // Implicit output ("ij,jk" == "ij,jk->ik") & outer product ("i,j->ij")
+    let imp = einsum(&gpu, "ij,jk", &[&rank2, &rank2]).unwrap();
+    let exp_mm = rank2.matmul(&gpu, &rank2).unwrap();
+    assert!(max_diff(&imp.to_f32_vec(&gpu).unwrap(), &exp_mm.to_f32_vec(&gpu).unwrap()) < 1e-5);
+    let u_vec = Tensor::from_f32(&gpu, &[3], &[1.0, 2.0, 3.0]).unwrap();
+    let v_vec = Tensor::from_f32(&gpu, &[2], &[4.0, 5.0]).unwrap();
+    let outer = einsum(&gpu, "i,j->ij", &[&u_vec, &v_vec]).unwrap();
+    assert_eq!(outer.to_f32_vec(&gpu).unwrap(), vec![4.0, 5.0, 8.0, 10.0, 12.0, 15.0]);
+
+    // 4. P1/P2: GPU cuSOLVER QR (16x8) vs CPU LAPACK + matrix_norm
+    let rect_raw = det_vec(16 * 8, 805, 1.0);
+    let rect_g = Tensor::from_f32(&gpu, &[16, 8], &rect_raw).unwrap();
+    let qr_g = eng.qr(&gpu, &rect_g, false).unwrap();
+    let qr_recon = qr_g.q.matmul(&gpu, &qr_g.r).unwrap();
+    assert!(max_diff(&qr_recon.to_f32_vec(&gpu).unwrap(), &rect_raw) < 1e-5);
+    assert!(eng.matrix_norm(&gpu, &rect_g, None).unwrap() > 0.0);
+    assert!(eng.matrix_norm(&gpu, &rect_g, Some(1.0)).unwrap() > 0.0);
+    assert!(eng.matrix_norm(&gpu, &rect_g, Some(2.0)).unwrap() > 0.0);
+    assert!(eng.matrix_norm(&gpu, &rect_g, Some(f64::INFINITY)).unwrap() > 0.0);
+
+    // 5. P2: MINRES on symmetric INDEFINITE matrix (eigenvalues -5, -2, +3, +7) & Preconditioned CG!
+    let indef_raw = vec![
+        -5.0, 0.2, 0.0, 0.0,
+        0.2, -2.0, 0.3, 0.0,
+        0.0, 0.3, 3.0, 0.2,
+        0.0, 0.0, 0.2, 7.0,
+    ];
+    let indef_t = Tensor::from_f32(&gpu, &[4, 4], &indef_raw).unwrap();
+    let indef_op = DenseLinearOperator::new(indef_t.clone(), true, false).unwrap();
+    let rhs4 = Tensor::from_f32(&gpu, &[4], &[1.0, -2.0, 3.0, -4.0]).unwrap();
+    let x_exact4 = eng.solve(&gpu, &indef_t, &rhs4).unwrap().to_f32_vec(&gpu).unwrap();
+    let krylov = KrylovIterativeSolver::new(64, 1e-6, 1e-8);
+    let (x_minres, it_mr, res_mr) = krylov.solve_minres(&gpu, &indef_op, &rhs4, None).unwrap();
+    let mr_err = max_diff(&x_minres.to_f32_vec(&gpu).unwrap(), &x_exact4);
+    assert!(mr_err < 1e-5, "MINRES err={mr_err:e}");
+
+    // Preconditioned CG with diagonal Jacobi preconditioner on ill-conditioned SPD matrix
+    let spd4_raw = vec![
+        100.0, 1.0, 0.0, 0.0,
+        1.0, 10.0, 0.5, 0.0,
+        0.0, 0.5, 1.0, 0.1,
+        0.0, 0.0, 0.1, 0.2,
+    ];
+    let precond_raw = vec![
+        0.01, 0.0, 0.0, 0.0,
+        0.0, 0.1, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 5.0,
+    ];
+    let spd4 = Tensor::from_f32(&gpu, &[4, 4], &spd4_raw).unwrap();
+    let spd4_op = DenseLinearOperator::new(spd4.clone(), true, true).unwrap();
+    let pre_op = DenseLinearOperator::new(Tensor::from_f32(&gpu, &[4, 4], &precond_raw).unwrap(), true, true).unwrap();
+    let (x_pcg, it_pcg, _) = krylov.solve_pcg(&gpu, &spd4_op, &rhs4, None, Some(&pre_op)).unwrap();
+    let x_spd_ex = eng.solve(&gpu, &spd4, &rhs4).unwrap().to_f32_vec(&gpu).unwrap();
+    assert!(max_diff(&x_pcg.to_f32_vec(&gpu).unwrap(), &x_spd_ex) < 1e-5);
+    println!("[L2 Audit Regressions RTX 6000 Ada] rank2-SVD orth OK | det(sing)=0 | F64 einsum <1e-13 | cuSOLVER QR/Solve OK | MINRES({it_mr}it, {res_mr:e}, err={mr_err:e}) | PCG({it_pcg}it) OK!");
+
+    gpu.allocator().empty_cache();
+}

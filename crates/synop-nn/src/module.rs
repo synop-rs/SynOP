@@ -40,6 +40,9 @@ pub trait Module: Send + Sync {
     fn param_refs(&self) -> Vec<&DenseTensor>;
     fn param_muts(&mut self) -> Vec<&mut DenseTensor>;
     fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)>;
+    fn as_any(&self) -> Option<&dyn core::any::Any> {
+        None
+    }
 }
 
 /// Single-tensor forward Module trait enabling `Sequential` (`Vec<Box<dyn UnaryModule>>`) and `ResidualBlock`.
@@ -83,6 +86,9 @@ impl Module for Linear {
         }
         v
     }
+    fn as_any(&self) -> Option<&dyn core::any::Any> {
+        Some(self)
+    }
 }
 
 impl UnaryModule for Linear {
@@ -115,6 +121,9 @@ impl Module for RmsNorm {
             format!("{prefix}.weight")
         };
         vec![(key, &self.weight)]
+    }
+    fn as_any(&self) -> Option<&dyn core::any::Any> {
+        Some(self)
     }
 }
 

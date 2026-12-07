@@ -126,13 +126,13 @@ impl SymExpr {
                 match (a, b) {
                     (Self::Const(x), Self::Const(y)) if y != 0 => Self::Const(x.rem_euclid(y)),
                     (_, Self::Const(1)) => Self::Const(0),
-                    (Self::Mul(k, _), Self::Const(d)) if d > 0 => {
+                    (Self::Mul(k, x), Self::Const(d)) if d > 0 => {
                         if let Self::Const(kv) = *k {
                             if kv % d == 0 {
                                 return Self::Const(0);
                             }
                         }
-                        Self::Mod(Box::new(Self::Mul(k, Box::new(Self::Const(1)))), Box::new(Self::Const(d)))
+                        Self::Mod(Box::new(Self::Mul(k, x)), Box::new(Self::Const(d)))
                     }
                     (x, y) => Self::Mod(Box::new(x), Box::new(y)),
                 }

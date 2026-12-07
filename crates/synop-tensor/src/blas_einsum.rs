@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use synop_compute::{
-    cat_dim, matmul_ex, permute_nd, scale_inplace_f32, slice_dim, sum_dim, BackendRegistry,
-    ComputeContext, DenseTensor,
+    cat_dim, matmul_ex, matmul_typed, permute_nd, scale_inplace_f32, slice_dim, sum_dim,
+    BackendRegistry, ComputeContext, DenseTensor,
 };
-use synop_dtype::ScalarDType;
+use synop_dtype::{ScalarDType, StorageFormat};
 
 use crate::meta::{Tensor, TensorError, TensorResult};
 
@@ -148,7 +148,9 @@ fn preprocess_unary(
                 dims[i], dims[j]
             )));
         }
-        let data = cur.to_f32_vec(ctx)?;
+        let dt = cur.dtype();
+        let elem_bytes = dt.byte_size();
+        let raw = cur.to_raw_bytes(ctx)?;
         let mut new_dims = Vec::with_capacity(dims.len() - 1);
         for (k, &d) in dims.iter().enumerate() {
             if k != j {
@@ -164,7 +166,7 @@ fn preprocess_unary(
         for k in (0..new_dims.len().saturating_sub(1)).rev() {
             new_strides[k] = new_strides[k + 1] * new_dims[k + 1];
         }
-        let mut out = vec![0.0f32; out_numel];
+        let mut out_bytes = vec![0u8; out_numel * elem_bytes];
         for flat in 0..out_numel {
             let mut rem = flat;
             let mut src_flat = 0usize;
@@ -183,26 +185,45 @@ fn preprocess_unary(
                     nd_idx += 1;
                 }
             }
-            out[flat] = data[src_flat];
+            out_bytes[flat * elem_bytes..(flat + 1) * elem_bytes]
+                .copy_from_slice(&raw[src_flat * elem_bytes..(src_flat + 1) * elem_bytes]);
         }
         let new_dims_i64: Vec<i64> = if new_dims.is_empty() {
             vec![1]
         } else {
             new_dims.iter().map(|&d| d as i64).collect()
         };
-        cur = DenseTensor::from_f32_slice(ctx, &new_dims_i64, &out)?;
+        cur = DenseTensor::from_raw_bytes(ctx, &new_dims_i64, StorageFormat::Dense(dt), &out_bytes)?;
         cur_labels.remove(j);
     }
 
-    // 2. Sum out any indices not in `keep_set`
+    // 2. Sum out any indices not in `keep_set` (preserving F64 precision!)
     let mut idx = 0usize;
     while idx < cur_labels.len() {
         if !keep_set.contains(&cur_labels[idx]) {
+            let dt = cur.dtype();
             if cur_labels.len() == 1 {
-                let s: f32 = cur.to_f32_vec(ctx)?.iter().sum();
-                cur = DenseTensor::from_f32_slice(ctx, &[1], &[s])?;
+                if dt == ScalarDType::F64 {
+                    let raw = cur.to_raw_bytes(ctx)?;
+                    let s: f64 = raw
+                        .chunks_exact(8)
+                        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                        .sum();
+                    cur = DenseTensor::from_raw_bytes(
+                        ctx,
+                        &[1],
+                        StorageFormat::Dense(ScalarDType::F64),
+                        &s.to_le_bytes(),
+                    )?;
+                } else {
+                    cur = sum_dim(ctx, &cur, 0, true)?;
+                }
                 cur_labels.clear();
                 break;
+            } else if dt == ScalarDType::F64 {
+                let backend = BackendRegistry::global().get(ctx.device_kind())?;
+                cur = backend.reduce_axis_typed(ctx, &cur, idx, false, false)?;
+                cur_labels.remove(idx);
             } else {
                 cur = sum_dim(ctx, &cur, idx, false)?;
                 cur_labels.remove(idx);
@@ -303,11 +324,28 @@ fn contract_pair(
     let k_size: usize = contract_chars.iter().map(|&c| dim_of(a, la, c)).product::<usize>().max(1);
     let n_size: usize = free_b.iter().map(|&c| dim_of(b, lb, c)).product::<usize>().max(1);
 
-    // Execute via real 3D BMM or 2D GEMM (cuBLASLt Tensor Core on RTX 6000 Ada / AVX2 on CPU)!
+    // Execute via real 3D BMM or 2D GEMM (preserving full F64 precision via `matmul_typed`!).
+    let is_f64 = a_perm.dtype() == ScalarDType::F64 || b_perm.dtype() == ScalarDType::F64;
     let prod = if b_size == 1 {
         let a2 = a_perm.reshape(&[m_size as i64, k_size as i64])?;
         let b2 = b_perm.reshape(&[k_size as i64, n_size as i64])?;
-        matmul_ex(ctx, &a2, &b2, false, false)?
+        if is_f64 {
+            matmul_typed(ctx, &a2, &b2, false)?
+        } else {
+            matmul_ex(ctx, &a2, &b2, false, false)?
+        }
+    } else if is_f64 {
+        // Batched F64 contraction slice-by-slice via exact F64 `matmul_typed`
+        let a3 = a_perm.reshape(&[b_size as i64, m_size as i64, k_size as i64])?;
+        let b3 = b_perm.reshape(&[b_size as i64, k_size as i64, n_size as i64])?;
+        let mut slices = Vec::with_capacity(b_size);
+        for bi in 0..b_size {
+            let as_ = slice_dim(ctx, &a3, 0, bi, bi + 1)?.reshape(&[m_size as i64, k_size as i64])?;
+            let bs_ = slice_dim(ctx, &b3, 0, bi, bi + 1)?.reshape(&[k_size as i64, n_size as i64])?;
+            slices.push(matmul_typed(ctx, &as_, &bs_, false)?.reshape(&[1, m_size as i64, n_size as i64])?);
+        }
+        let refs: Vec<&DenseTensor> = slices.iter().collect();
+        cat_dim(ctx, &refs, 0)?
     } else {
         let a3 = a_perm.reshape(&[b_size as i64, m_size as i64, k_size as i64])?;
         let b3 = b_perm.reshape(&[b_size as i64, k_size as i64, n_size as i64])?;
