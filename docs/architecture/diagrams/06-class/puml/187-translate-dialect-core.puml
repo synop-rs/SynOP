@@ -1,0 +1,222 @@
+@startuml SynOP_Class_187_Translate_Dialect_Core
+title SynOP Class 187 — crates/synop-translate/src/dialect/core.rs (0-E0191 GraphDialectTranslator, Shared Decomp Table & Unified Acyclic TranslateError)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-translate/src/dialect/core.rs (EXACT 8 Concrete Types · Intra-Crate Pure Leaf · P10-R11 Drives 132::DirectIrImporter · 0 L5/L6/FFI Dep)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Core Trait, Shared Decomp Engine & 48B Config
+  interface GraphDialectTranslator <<rust, trait, dyn-compatible, 0 E0191 / 0 E0038, Send + Sync, Realizes 16::IGraphDialectTranslator>> #FEF3C7;line:D97706 {
+    +dialect(&self): DialectKind
+    +dialect_name(&self): &'static str
+    +lower_to_synop_ir(&self, payload: &[u8],\n    importer: &mut DirectIrImporter,\n    rules: &DialectRuleAndDecompTable,\n    cfg: &DialectTranslateConfig): TranslateResult<TranslationReport>
+    +emit_from_synop_ir(&self, module: &IrModule,\n    sym_engine: &PureRustSymEngine,\n    cfg: &DialectTranslateConfig,\n    out_buf: &mut Vec<u8>): TranslateResult<TranslationReport>
+    +supports_export(&self): bool  [default false]
+    --
+    .. Compile-Time Dyn Witness (0 E0191) ..
+    const _: Option<&#38;dyn GraphDialectTranslator> = None;
+    Drives concrete 132::DirectIrImporter -> 131::IrModule (P10-R11).
+  }
+
+  class DialectRuleAndDecompTable <<rust, service, Send + Sync, Shared Op / Layout / Philox RNG Decomposition Engine>> #CCFBF1;line:0D9488 {
+    -registry: OpRegistrySnapshot  [072 wait-free core + RCU OOT]
+    -exact_rules: HashMap<(DialectKind, Box<str>), DecompRuleEntry>
+    -custom_decomps: HashMap<(DialectKind, Box<str>),\n    Arc<dyn Fn(&mut DirectIrImporter, BlockId, &[ValueId],\n      &[u8], DeviceHandle) -> TranslateResult<SmallVec<[ValueId; 4]>> + Send + Sync>>
+    -default_fp32_coord_enforcement: bool  [invariant true]
+    --
+    +{static} with_builtin_rules(registry: OpRegistrySnapshot): Self
+    +registry(&self): &OpRegistrySnapshot
+    +register_rule(&mut self, dialect: DialectKind,\n    ext_op: impl Into<Box<str>>, entry: DecompRuleEntry): TranslateResult<()>
+    +resolve_rule(&self, dialect: DialectKind, ext_op: &str): Option<&#38;DecompRuleEntry>
+    +apply_layout_rewrite(&self, importer: &mut DirectIrImporter, block: BlockId,\n    input: ValueId, kind: LayoutRewriteKind, dev: DeviceHandle): TranslateResult<ValueId>
+    +lift_stateful_rng_to_philox(&self, importer: &mut DirectIrImporter, block: BlockId,\n    parent_key: ValueId, region: RegionId, op_ord: u32,\n    dev: DeviceHandle): TranslateResult<(ValueId, ValueId)>
+    +enforce_five_axis_coords(&self, opcode: OpCode,\n    input_metas: &[TensorMetaSpec]): TranslateResult<u32>
+  }
+
+  class DialectTranslateConfig <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 48B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +exec_ctx: ExecutionContext  [@0..32; 013 32B align 8]
+    +target_schema_version: u32  [@32..36; default 6 (131 CURRENT)]
+    +max_import_nodes: u32  [@36..40; default 1_000_000]
+    +flags: u32  [@40..44; FLAG_* bitmask]
+    +source_dialect: DialectKind  [@44..45; 1B]
+    +source_layout_pref: LayoutRewriteKind  [@45..46; 1B]
+    -_pad: [u8; 2]  [@46..48; explicit zeroed pad]
+    --
+    +{static} FLAG_ALLOW_LAYOUT_TRANSPOSE = 1 shl 0 | FLAG_LIFT_STATEFUL_RNG = 1 shl 1
+    +{static} FLAG_STRICT_FP32_COORDS = 1 shl 2 | FLAG_REJECT_PICKLE_STRICT = 1 shl 3
+    +{static} FLAG_PRESERVE_SHARDING = 1 shl 4 | FLAG_RUN_UPGRADER = 1 shl 5
+    +{static} FLAG_RUN_VERIFIER = 1 shl 6
+    +{static} const strict_for(dialect: DialectKind, exec_ctx: ExecutionContext): Self
+    +const has_flag(&self, bit: u32): bool
+    +validate(&self): TranslateResult<()>  [checks schema 1..=6 & PICKLE strict]
+  }
+
+  ' Row 2 (3): 1B Dialect Enum, 24B Rule Entry & 48B Report
+  enum DialectKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0B pad, Copy + Ord + Hash>> #F3E8FF;line:7C3AED {
+    TorchAtenFx = 0
+    StableHloJax = 1 | StableHloTf = 2
+    Onnx = 3
+    DomainPyG = 4 | DomainDgl = 5
+    DomainSpikingJelly = 6 | DomainDcnV4 = 7
+    DomainFnoSpectral = 8 | DomainSciMlOdeDeq = 9
+    DomainDlrmRagged = 10
+    SynopCanonical = 255
+    --
+    +const canonical_name(self): &'static str
+    +const is_domain_dialect(self): bool  [4..=10]
+    +{static} const from_u8(raw: u8): Option<Self>
+  }
+
+  class DecompRuleEntry <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 24B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +required_flags: OpFlags  [@0..8; 010 8B align 8]
+    +target_opcode: OpCode  [@8..12; 010 4B align 4]
+    +min_opset_or_ver: u32  [@12..16; 4B]
+    +coord_operand_mask: u16  [@16..18; 013 fp32_coord_operand_mask]
+    +dialect: DialectKind  [@18..19; 1B]
+    +layout_rewrite: LayoutRewriteKind  [@19..20; 1B]
+    +requires_state_lift: bool  [@20..21; 1B]
+    +requires_prng_lift: bool  [@21..22; 1B]
+    +requires_fp32_coords: bool  [@22..23; 1B]
+    +emits_nested_region: bool  [@23..24; 1B]
+    --
+    +validate_against_policy(&self,\n    policy: &FiveAxisNumericPolicy): TranslateResult<()>
+  }
+
+  class TranslationReport <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 48B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +elapsed_ns: u64  [@0..8; 042::MonotonicClock]
+    +module_id: IrModuleId  [@8..12; 131 4B NonZeroU32]
+    +input_schema_version: u32  [@12..16]
+    +output_schema_version: u32  [@16..20]
+    +emitted_nodes: u32  [@20..24]
+    +lifted_regions: u32  [@24..28]
+    +lifted_state_slots: u32  [@28..32]
+    +lifted_prng_ops: u32  [@32..36]
+    +layout_rewrites_applied: u32  [@36..40]
+    +fp32_coord_pins_enforced: u32  [@40..44]
+    +source_dialect: DialectKind  [@44..45; 1B]
+    +verified_canonical: bool  [@45..46; 1B]
+    -_pad: [u8; 2]  [@46..48; explicit zeroed pad]
+    --
+    +{static} const new_sealed(module_id: IrModuleId, dialect: DialectKind,\n    in_ver: u32, out_ver: u32, elapsed_ns: u64): Self
+    +const was_upgraded(&self): bool
+  }
+
+  ' Row 3 (2): 1B Layout Rewrite Enum & Unified Crate Leaf Error (Compact Width)
+  enum LayoutRewriteKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0B pad, Copy + Ord + Hash>> #F3E8FF;line:7C3AED {
+    Identity = 0
+    NhwcToNchw = 1 | NchwToNhwc = 2
+    NdhwcToNcdhw = 3 | NcdhwToNdhwc = 4
+    DenseKernelTranspose = 5
+    SamePadExplicitExpand = 6
+    FusedQkvSplit = 7 | FusedQkvMerge = 8
+    RopeInterleavedToHalf = 9 | RopeHalfToInterleaved = 10
+    SdpaCausalMaskLift = 11
+    --
+    +const is_noop(self): bool
+    +const preserves_channel_last_preferred(self): bool
+  }
+
+  enum TranslateError <<rust, error, Send + Sync + Display + Error, Alias: TranslateResult, Acyclic Crate Leaf>> #FEE2E2;line:DC2626 {
+    .. Downward Upstream Wrappers (0 Upward Deps) ..
+    {field} +DType(DTypeFormatError) | +QuantSpec(QuantSpecError) | +GgufCodec(GgufCodecError)
+    {field} +Microscaling(MicroscalingError) | +QuantCodec(QuantCodecError) | +OpSchema(OpSchemaError)
+    {field} +OpRegistry(OpRegistryError) | +Pal(PalError) | +Loader(LoaderError) | +Hal(HalError)
+    {field} +BufferTable(BufferTableError) | +OomTelemetry(OomTelemetryError) | +Tensor(TensorError)
+    {field} +HostImport(HostImportError) | +Nn(NnError) | +Capture(CaptureError) | +Model(ModelError) | +Io(io::Error)
+    .. 187..189 Dialect & Domain Lowering ..
+    {field} +UnsupportedDialect(DialectKind) | +ExportUnsupported(DialectKind)
+    {field} +UnsupportedExternalOp { dialect, op_name } | +InvalidSignature { dialect, detail }
+    {field} +LayoutRewriteFailed { kind, reason } | +Fp32CoordGuardRejected { op_name, arg_index, actual }
+    {field} +MutableStateLiftFailed { state_name, reason } | +ShardingTranslationFailed { detail }
+    {field} +QdqPatternMalformed { node_name, reason }
+    .. 190 Upgrader & Verifier ..
+    {field} +UpgradeVersionOutOfRange { found, min_supported, max_supported }
+    {field} +UpgradeDowngradeForbidden { from, to } | +UpgradeStepFailed { from, to, detail }
+    {field} +DialectVerificationFailed { kind: u8, node: Option<IrNodeId>, detail }
+    {field} +EquivalenceFailed { max_abs, rel_err, sqnr_db, failed_zero_one_dim }
+    .. 191 Weights & Zero-Pickle Security ..
+    {field} +PickleForbidden { entry, fallback_kind } | +SymlinkEntryBlocked { entry }
+    {field} +ZipSlipBlocked { raw_path, reason } | +ZipBombLimitExceeded { entry, ratio, uncompressed_bytes }
+    {field} +HeaderSizeLimitExceeded { header_bytes, limit_bytes } | +InvalidSafetensorsSchema { detail }
+    {field} +InvalidGgufMagicOrVersion { magic: [u8; 4], version } | +GgufAlignmentViolation { tensor_name, offset, required_align }
+    {field} +CheckedBoundsOverflow { offset, len, capacity } | +TiedStorageConflict { key_desc, reason }
+    {field} +UnknownArchBlueprint { arch_name }
+    .. 192 DLPack v1.3 ..
+    {field} +UnversionedDlPackRejected | +DlPackReadOnlyViolation | +DlPackNullPointer { field }
+    {field} +DlPackVersionMismatch { expected_major, actual_major, actual_minor }
+    {field} +DlPackUnsupportedDevice { device_type, device_id } | +DlPackUnsupportedDType { code, bits, lanes }
+    {field} +DlPackSubByteLanesInvalid { code, bits, lanes } | +DlPackNegativeStride { axis, stride }
+    {field} +DlPackExchangeSlotMissing { slot_name } | +DlPackQuantPairInvalid { reason }
+    --
+    +into_model_weight_error(self, source: &'static str): ModelError
+  }
+}
+
+class "L3b SSA IR & Concrete Importer (131..133 — P10-R11)\n131::{IrModule (schema 1..=6), IrModuleId, IrNodeId, BlockId, ValueId}\n132::{DirectIrImporter (concrete struct), IrOpEmitRequest, CaptureError}\n133::PureRustSymEngine" as EXT_131_133_IR <<external, synop-jit 131..133>> #F8FAFC;line:64748B
+class "OpSchema, Numeric Policy & Registry (001..013 / 072..074)\n001::{ScalarDType, StorageFormat} | 010::{OpCode, OpDomainTag, OpFlags}\n011::{DeviceHandle, RegionId} | 012::TensorMetaSpec\n013::{ExecutionContext (32B), FiveAxisNumericPolicy (12B)}\n072::OpRegistrySnapshot | 074::PrngKeyHandle" as EXT_SCHEMA_REG <<external, dtype + opschema + compute 001..074>> #F8FAFC;line:64748B
+class "PAL, HAL, Memory, Tensor & Model Errors (037..155)\n037::PalError | 040::LoaderError | 042::MonotonicClock | 051::HalError\n081::BufferTableError | 086::OomTelemetryError\n092::TensorError | 094::HostImportError | 106::NnError | 155::ModelError" as EXT_UPSTREAM_ERRS <<external, pal + hal + tensor + nn + model>> #F8FAFC;line:64748B
+class "Intra-Crate Downstream Consumers (188..192 — Acyclic Leaf 187)\n188::{TorchAtenFx, StableHlo, Onnx}DialectBridge (impl GraphDialectTranslator)\n189::DomainDialectLowerer (6 domain lowerers) | 190::{IrVersionUpgrader, DialectVerifier}\n191::{ZeroPickleGuard, *WeightSource} | 192::DlPackV13TensorBridge" as EXT_188_192 <<external, synop-translate 188..192>> #F8FAFC;line:64748B
+
+' Clean 3 / 3 / 2 Grid Anchors (Zero Top-Arcing Arrows, Width ~2700px)
+GraphDialectTranslator -[hidden]right-> DialectRuleAndDecompTable
+DialectRuleAndDecompTable -[hidden]right-> DialectTranslateConfig
+
+DialectKind -[hidden]right-> DecompRuleEntry
+DecompRuleEntry -[hidden]right-> TranslationReport
+
+LayoutRewriteKind -[hidden]right-> TranslateError
+
+GraphDialectTranslator -[hidden]down-> DialectKind
+DialectRuleAndDecompTable -[hidden]down-> DecompRuleEntry
+DialectTranslateConfig -[hidden]down-> TranslationReport
+
+DialectKind -[hidden]down-> LayoutRewriteKind
+DecompRuleEntry -[hidden]down-> LayoutRewriteKind
+TranslationReport -[hidden]down-> TranslateError
+
+' Internal Relationships (Strictly Adjacent / Clean Downward)
+GraphDialectTranslator .right.> DialectRuleAndDecompTable : "rules"
+GraphDialectTranslator .down.> DialectKind : "dialect()"
+DialectRuleAndDecompTable *-down- DecompRuleEntry : "exact_rules"
+DialectTranslateConfig .down.> TranslationReport : "drives lower / emit"
+DecompRuleEntry *-left- DialectKind : "dialect (1B)"
+DecompRuleEntry *-down- LayoutRewriteKind : "layout_rewrite (1B)"
+TranslationReport .down.> TranslateError : "TranslateResult<T>"
+
+' Anchor External Boxes Strictly Below Row 3
+LayoutRewriteKind -[hidden]down-> EXT_131_133_IR
+TranslateError -[hidden]down-> EXT_UPSTREAM_ERRS
+EXT_131_133_IR -[hidden]right-> EXT_SCHEMA_REG
+EXT_SCHEMA_REG -[hidden]right-> EXT_UPSTREAM_ERRS
+EXT_UPSTREAM_ERRS -[hidden]right-> EXT_188_192
+
+' External Relationships (Strictly Top -> Down)
+GraphDialectTranslator .down.> EXT_131_133_IR : "drives &mut 132::DirectIrImporter\n-> 131::IrModule (P10-R11)"
+DialectRuleAndDecompTable .down.> EXT_SCHEMA_REG : "072::OpRegistrySnapshot\n+ 013::FiveAxisNumericPolicy"
+TranslateError .down.> EXT_UPSTREAM_ERRS : "wraps downward errors\n(0 L5/L6/FFI deps)"
+GraphDialectTranslator <|-down.. EXT_188_192 : "188 impl downward;\n188..192 reuse TranslateError"
+
+legend bottom
+  **Class 187 Invariants (crates/synop-translate/src/dialect/core.rs — EXACT 8 Concrete Types · Pure Acyclic Crate Leaf · P10-R11)**
+  • **Concrete Importer Driving (P10-R11)**: GraphDialectTranslator (0 E0191 / 0 E0038) drives concrete 132::DirectIrImporter targeting 131::IrModule (schema 1..=6),
+    eliminating duplicate IR containers; DialectRuleAndDecompTable centralizes ATen/HLO/ONNX op rules, layout rewrites, Philox PRNG lifting, and 013 FP32 coordinate enforcement.
+  • **Fixed-Layout Discipline (0B Implicit Pad)**: Pure C99 POD enums DialectKind (1B) & LayoutRewriteKind (1B); Rust Layout Locks (NOT FFI) DialectTranslateConfig (48B align 8),
+    TranslationReport (48B align 8), and DecompRuleEntry (24B align 8) — all zero-pad verified across LP64 and LLP64.
+  • **Acyclic Crate Leaf & Constitution Purity**: TranslateError (alias TranslateResult<T>) unifies all 187..192 diagnostics with 0 L5 synop-serve, 0 L6 synop-framework,
+    0 Interop-2 synop-ffi upward dependencies, and 0 target_os cfg branches.
+endlegend
+
+@enduml

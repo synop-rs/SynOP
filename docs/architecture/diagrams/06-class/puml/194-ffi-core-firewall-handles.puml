@@ -1,0 +1,210 @@
+@startuml SynOP_Class_194_Ffi_Core_Firewall_Handles
+title SynOP Class 194 — crates/synop-ffi/src/{firewall,handles,export_audit}.rs (HERO 1032B dlclose-Safe ErrorSlot TLS, Bidirectional PanicFirewall, Single-Arc OpaqueHandleBox & GATE-04 64-Symbol ExportOrdinalRegistry)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam nodesep 42
+skinparam ranksep 40
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-ffi/src/{firewall,handles,export_audit}.rs (EXACT 9 Concrete Types · HERO 1032B dlclose-Safe TLS · P10-R4 / P10-R5 / P10-R9 · GATE-04 0 L6 Core Symbols)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: HERO 1032B ErrorSlot, PanicFirewall & FfiError (Flat 3-Column Row)
+  class ErrorSlot <<rust, HERO Rust Layout Lock, repr(C, align(8)), EXACT 1032B, Copy, !needs_drop, dlclose-Safe TLS, P10-R5>> #FEF3C7;line:D97706 {
+    .. Native .tbss/.tdata TLS (0 __cxa_thread_atexit / tlv_atexit / _tls_callback) ..
+    +len: u16  [@0..2; valid UTF-8 byte length 0..=1023, NUL at utf8_buf[len]]
+    +_pad: [u8; 2]  [@2..4; explicit zeroed pad, 0B implicit pad]
+    +status: SynopStatus  [@4..8; 4B u32 P10-R4 unified code]
+    +utf8_buf: [u8; 1024]  [@8..1032; stack-only NUL-terminated UTF-8, 0 heap]
+    --
+    +{static} EMPTY: Self  [const { Cell::new(ErrorSlot::EMPTY) } stable TLS]
+    +{static} MAX_MSG_BYTES: usize = 1023  [reserves byte 1023 for NUL]
+    +write_error(&mut self, status: SynopStatus, msg: &str)
+    +as_c_ptr_and_len(&self): (*const c_char, usize)
+    +clear(&mut self)
+    .. Compile-Time Proofs ..
+    size_of == 1032 (129 x 8B), align_of == 8, !needs_drop::<Cell<ErrorSlot>>()
+  }
+
+  class PanicFirewall <<rust, ZST 0B, service, Copy, Bidirectional catch_unwind + Unconditional NULL Guard, P10-R5>> #CCFBF1;line:0D9488 {
+    .. Zero-Sized Stateless FFI Entry/Exit Barrier (0 heap, 0 .init_array) ..
+    --
+    +{static} guard_c_abi<F>(f: F): SynopStatus
+    +{static} guard_reverse_callback<F>(label: &'static str, f: F): Result<(), FfiError>
+    +{static} require_non_null_mut<T>(ptr: *mut T, param: &'static str): Result<NonNull<T>, FfiError>
+    +{static} require_non_null_const<T>(ptr: *const T, param: &'static str): Result<NonNull<T>, FfiError>
+    +{static} record_failure(err: &FfiError): SynopStatus
+    +{static} last_error_utf8(out_len: *mut usize): *const c_char
+    +{static} last_error_status(): SynopStatus
+    +{static} clear_last_error()
+    .. Frozen C99 Error Query Entrypoints (Band 1..=10) ..
+    synop_last_error_utf8(out_len: *mut usize) -> *const c_char
+    synop_last_error_status() -> SynopStatus | synop_clear_last_error()
+  }
+
+  enum FfiError <<rust, error, Send + Sync, Never Crosses C ABI, Stack-Only ErrorSlot Formatting>> #FEE2E2;line:DC2626 {
+    {field} NullPointer { param: &'static str }
+    {field} InvalidArgument { detail: &'static str }
+    {field} AbiMismatch { expected: u32, actual: u32 }
+    {field} StaleOrWrongHandle { expected_magic: u32, actual_magic: u32 }
+    {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
+    {field} ReverseCallbackFailed { label: &'static str, status: SynopStatus }
+    {field} PanicTrapped { summary: &'static str }
+    {field} FeatureDisabled { feature: &'static str }
+    {field} SecurityViolation { reason: &'static str }
+    {field} WeightSwapFailed { detail: String }
+    {field} PluginFailed { detail: String }
+    {field} IrVerifyFailed { detail: String }
+    {field} Runtime(SynopError)  [inherits 185 cfg gates; 0 L6 when framework off]
+    --
+    +const to_status(&self): SynopStatus
+    +write_into_slot(&self, slot: &mut ErrorSlot)  [0 heap via core::fmt::Write]
+  }
+
+  ' Row 2: OpaqueHandleBox<T>, ExportedSymbolRecord & ExportOrdinalRegistry
+  class "OpaqueHandleBox<T>" as OpaqueHandleBox <<rust, Rust Layout Lock, repr(C), 16B Header + T, T: Send + Sync + 'static, Single Arc>> #DBEAFE;line:2563EB {
+    +magic: u32  [@0..4; cross-handle type confusion seal]
+    +generation: u32  [@4..8; monotonic allocation generation]
+    +fork_epoch: u64  [@8..16; 042::ForkEpochStamp at creation]
+    +inner: T  [@16..; owned Rust object inside single Arc<Self>]
+    --
+    +{static} MAGIC_TENSOR = 0x5359_4E54 ("SYNT") | MAGIC_CTX = 0x5359_4E43 ("SYNC")
+    +{static} MAGIC_GRAPH = 0x5359_4E47 ("SYNG") | MAGIC_MODEL = 0x5359_4E4D ("SYNM")
+    +{static} MAGIC_JIT = 0x5359_4E4A ("SYNJ") | MAGIC_FRAMEWORK = 0x5359_4E46 ("SYNF" cfg fw)
+    +{static} into_raw_ptr(magic: u32, inner: T): *mut c_void
+    +{static} unsafe borrow_ref<'a>(raw: *const c_void, expected_magic: u32): Result<&#38;'a T, FfiError>
+    +{static} unsafe clone_arc(raw: *const c_void, expected_magic: u32): Result<Arc<Self>, FfiError>
+    +{static} unsafe retain_null_safe(raw: *mut c_void, expected_magic: u32): SynopStatus
+    +{static} unsafe release_null_safe(raw: *mut c_void, expected_magic: u32)  [void noexcept]
+  }
+
+  class ExportedSymbolRecord <<rust, const Copy, Pure Rust .rodata, NO repr(C) P9-R14>> #DBEAFE;line:2563EB {
+    .. Never crosses C ABI (contains fat &'static str pointers) ..
+    +name: &'static str  [must start with "synop_"]
+    +since_semver: &'static str  [e.g. "1.3.0" parity]
+    +pe_ordinal: u16  [frozen Windows .def ordinal 1..=512]
+    +domain_group: u8  [0=Abi, 1=Handles, 2=EdelArrow, 3=IrJitPlugin, 4=Aot, 5=OptL6]
+    +is_l6_framework: bool  [true iff gated behind cfg feature="framework"]
+    +min_abi_packed: u32  [0x0001_0003]
+    --
+  }
+
+  class ExportOrdinalRegistry <<rust, ZST 0B, service, Compile-Time GATE-04 & max 512 PE Ordinal Auditor, P10-R9>> #CCFBF1;line:0D9488 {
+    +{static} MAX_EXPORTED_ORDINALS: usize = 512  [Windows PE ordinal cap]
+    +{static} CORE_EXPORTS: &'static [ExportedSymbolRecord]  [EXACT 64 frozen core symbols]
+    +{static} FRAMEWORK_EXPORTS: &'static [ExportedSymbolRecord]  [cfg framework ONLY: 401..=412]
+    --
+    +{static} const total_exported_count(): usize
+    +{static} const l6_symbol_count(): usize  [EXACT 0 when not(feature="framework") GATE-04]
+    +{static} const verify_compile_time_invariants(): bool
+    .. P10-R9 Frozen Core Symbol Bands (64 Symbols, 0 L6) ..
+    1..=10: abi_version/handshake, runtime_init, feature_report, last_error_*, device_*
+    11..=25: ctx/tensor/graph retain+release+describe, synop_exec_ctx_{push,pop}
+    26..=38: tensor_from_external, export_sync, edel_*, arrow_*, synop_tensor_{from,to}_dlpack
+    39..=52: ir_*, jit_compile/release, plugin_load_explicit/unload
+    53..=64: model_create/retain/release/run/run_split_vjp/swap_weights/affinity/weight_gen
+  }
+
+  ' Row 3: 8B Move-Only Opaque C99 Handles
+  class SynopTensorHandle <<rust, Pure C99 POD, repr(transparent), EXACT 8B, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +0: *mut c_void  [@0..8; SynopTensorOpaque* -> Arc<OpaqueHandleBox<092::Tensor>>]
+    --
+    +{static} NULL: Self = Self(null_mut())
+    +const is_null(self): bool
+    .. C99 Handle Contract ..
+    synop_tensor_retain() -> SynopStatus
+    synop_tensor_release() -> void (noexcept, NULL-safe)
+    synop_tensor_describe() -> SynopTensorDesc (256B)
+  }
+
+  class SynopCtxHandle <<rust, Pure C99 POD, repr(transparent), EXACT 8B, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +0: *mut c_void  [@0..8; SynopCtxOpaque* -> Arc<OpaqueHandleBox<185::SynopRuntime>>]
+    --
+    +{static} NULL: Self = Self(null_mut())
+    +const is_null(self): bool
+    .. C99 Handle Contract ..
+    synop_ctx_create() | synop_ctx_retain() | synop_ctx_release()
+    synop_exec_ctx_{push,pop}() [P10-R9 Band 11..=25]
+  }
+
+  class SynopGraphHandle <<rust, Pure C99 POD, repr(transparent), EXACT 8B, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +0: *mut c_void  [@0..8; SynopGraphOpaque* -> Arc<OpaqueHandleBox<196::CAbiIrModuleBuilder>>]
+    --
+    +{static} NULL: Self = Self(null_mut())
+    +const is_null(self): bool
+    .. Non-Nominal 0-Cost Alias ..
+    pub type SynopIrModuleHandle = SynopGraphHandle;
+  }
+}
+
+class "Core ABI Types Leaf (193)\n193::{SynopStatus (4B P10-R4), SynopAbiHandshake (32B),\n  SynopExecutionContext (32B), SynopTensorDesc (256B), SynopDeviceInfo (64B)}" as EXT_193 <<external, synop-ffi 193>> #F8FAFC;line:64748B
+class "Codegen Export Maps & PAL Fork Seal (032 / 033 / 042 / 072)\n032::ExportMapEmitter (.map / .exports / .def parity)\n033::Cpp20RaiiHandleEmitter | 042::ForkEpochStamp | 072::synop_runtime_init" as EXT_032_042 <<external, codegen 032..033 + L0/L1 042..072>> #F8FAFC;line:64748B
+class "Tensor & Unified Facade Runtime (092 / 185)\n092::Tensor (8B CoW handle)\n185::{SynopRuntime, SynopError (strict cfg feature gates)}" as EXT_092_185 <<external, L2 tensor 092 + facade 185>> #F8FAFC;line:64748B
+class "Compile-Time Feature Lock (186)\n186::CompileTimeFeatureReport (64B Pure C99 POD)" as EXT_186 <<external, facade 186>> #F8FAFC;line:64748B
+
+' Clean Flat 3 / 3 / 3 Grid Layout
+ErrorSlot -[hidden]right-> PanicFirewall
+PanicFirewall -[hidden]right-> FfiError
+
+OpaqueHandleBox -[hidden]right-> ExportedSymbolRecord
+ExportedSymbolRecord -[hidden]right-> ExportOrdinalRegistry
+
+SynopTensorHandle -[hidden]right-> SynopCtxHandle
+SynopCtxHandle -[hidden]right-> SynopGraphHandle
+
+ErrorSlot -[hidden]down-> OpaqueHandleBox
+PanicFirewall -[hidden]down-> ExportedSymbolRecord
+FfiError -[hidden]down-> ExportOrdinalRegistry
+OpaqueHandleBox -[hidden]down-> SynopTensorHandle
+ExportedSymbolRecord -[hidden]down-> SynopCtxHandle
+ExportOrdinalRegistry -[hidden]down-> SynopGraphHandle
+
+' Internal Relationships (Preserves Flat Row 1!)
+PanicFirewall .left.> ErrorSlot : "thread_local LAST_ERROR\n(Cell<ErrorSlot>)"
+PanicFirewall .right.> FfiError : "record_failure()\n+ write_into_slot()"
+OpaqueHandleBox .up.> PanicFirewall : "release_null_safe()\ncatch_unwind"
+OpaqueHandleBox .up.> FfiError : "magic + fork_epoch\nvalidation"
+ExportOrdinalRegistry *-left- ExportedSymbolRecord : "CORE_EXPORTS (64)\n+ cfg FRAMEWORK_EXPORTS"
+SynopTensorHandle .up.> OpaqueHandleBox : "MAGIC_TENSOR\n(SYNT)"
+SynopCtxHandle .up.> OpaqueHandleBox : "MAGIC_CTX\n(SYNC)"
+SynopGraphHandle .up.> OpaqueHandleBox : "MAGIC_GRAPH\n(SYNG)"
+
+' External Tier Cleanly Below Package
+SynopTensorHandle -[hidden]down-> EXT_193
+SynopCtxHandle -[hidden]down-> EXT_032_042
+SynopGraphHandle -[hidden]down-> EXT_092_185
+SynopGraphHandle -[hidden]down-> EXT_186
+EXT_193 -[hidden]right-> EXT_032_042
+EXT_032_042 -[hidden]right-> EXT_092_185
+EXT_092_185 -[hidden]right-> EXT_186
+
+ErrorSlot ..> EXT_193 : "status: 193::SynopStatus"
+OpaqueHandleBox ..> EXT_032_042 : "042::ForkEpochStamp"
+ExportOrdinalRegistry ..> EXT_032_042 : "032::ExportMapEmitter\n3-OS symbol lock"
+ExportOrdinalRegistry ..> EXT_186 : "186::CompileTimeFeatureReport"
+SynopTensorHandle ..> EXT_092_185 : "wraps 092::Tensor"
+SynopCtxHandle ..> EXT_092_185 : "wraps 185::SynopRuntime"
+FfiError ..> EXT_092_185 : "Runtime(185::SynopError)"
+
+legend bottom
+  **Class 194 Invariants (crates/synop-ffi/src/{firewall,handles,export_audit}.rs — EXACT 9 Concrete Owned Types · P10-R4 / P10-R5 / P10-R9)**
+  • **HERO 1032B dlclose-Safe ErrorSlot TLS (P10-R5)**: repr(C, align(8)), Copy, !needs_drop::<Cell<ErrorSlot>>() (@0..2 len, @2..4 _pad[2], @4..8 status:u32, @8..1032 utf8_buf[1024]).
+    Const-initialized stable TLS lowers directly to .tbss/.tdata with 0 thread-exit destructor registrations (0 crashes on dlclose / FreeLibrary); queried via synop_last_error_utf8(out_len).
+  • **Single-Arc Opaque Handles & Bidirectional PanicFirewall**: Every extern "C" entrypoint passes through PanicFirewall::guard_c_abi (catch_unwind + unconditional NULL guard);
+    OpaqueHandleBox<T> puts 16B magic/generation/fork_epoch header inline with T inside one Arc<Self> (0 double-heap, fork-poison guarded, NULL-safe noexcept release).
+  • **GATE-04 & PE Ordinal Lock (P10-R9)**: ExportOrdinalRegistry statically proves 64 frozen core C99 symbols (including synop_exec_ctx_{push,pop} & synop_tensor_{from,to}_dlpack),
+    strictly below the 512 Windows PE ordinal cap and with EXACT 0 L6 synop-framework symbols when not(feature="framework"). ExportedSymbolRecord omits repr(C) per P9-R14.
+endlegend
+
+@enduml

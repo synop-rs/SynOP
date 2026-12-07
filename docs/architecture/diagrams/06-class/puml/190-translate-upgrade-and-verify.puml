@@ -1,0 +1,192 @@
+@startuml SynOP_Class_190_Translate_Upgrade_And_Verify
+title SynOP Class 190 — crates/synop-translate/src/{upgrade,verify}.rs (Monotonic v1->v6 IrVersionUpgrader, Exhaustive DialectVerifier & dim in {0,1,2,N} EquivVerifier)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-translate/src/{upgrade,verify}.rs (EXACT 9 Concrete Types · P10-R12 IrUpgradeStep Pure Rust Copy .rodata, NO repr(C) · 0 legacy verifier.py)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Pipeline Services Left -> Right (Upgrader -> Structural Verifier -> Numerical Equivalence Verifier)
+  class IrVersionUpgrader <<rust, service, Send + Sync, Monotonic In-Place v1 to v6 Upgrader, 0 Bytecode VM, 0 DOM Copy>> #CCFBF1;line:0D9488 {
+    -chain: &'static [IrUpgradeStep]  [contiguous v -> v+1]
+    -min_version: u32  [131::MIN_SUPPORTED_SCHEMA_VERSION = 1]
+    -max_version: u32  [131::CURRENT_SCHEMA_VERSION = 6]
+    --
+    +{static} IR_UPGRADE_CHAIN: &'static [IrUpgradeStep]  [v1->v2..v5->v6]
+    +{static} const assert_monotonic_chain(chain: &[IrUpgradeStep])
+    +{static} const canonical(): Self  [const-verified 1..=6 chain]
+    +upgrade_in_place(&self, module: &mut IrModule,\n    sym_engine: &mut PureRustSymEngine,\n    target_version: u32): TranslateResult<UpgradeReceipt>
+    +const supported_range(&self): (u32, u32)
+  }
+
+  class DialectVerifier <<rust, service, Send + Sync, Mandatory 7-Invariant Structural Gate, Exhaustive Rust Match>> #CCFBF1;line:0D9488 {
+    -registry: OpRegistrySnapshot  [072 wait-free OpSchema + 5-axis policy]
+    -expected_schema_version: u32  [default 6]
+    -strict_fp32_coords: bool  [invariant true]
+    -forbid_impure_mutations: bool  [invariant true]
+    -require_stateless_prng: bool  [invariant true]
+    --
+    +{static} new_strict(registry: OpRegistrySnapshot): Self
+    +verify_module(&self, module: &IrModule,\n    sym_engine: &mut PureRustSymEngine): TranslateResult<DialectVerificationReport>
+    +verify_single_node(&self, module: &IrModule,\n    node: &IrNode): TranslateResult<()>
+    .. 7 Checked Invariants ..
+    schema_ver | 131::verify_ssa + linear token | purity
+    StorageFormat + 006 align | 013 FP32 coords | Philox | 133 dominance
+  }
+
+  class CrossFrameworkEquivalenceVerifier <<rust, service, Send + Sync, Alias: EquivVerifier, Dynamic dim in {0,1,2,N} Sweep>> #CCFBF1;line:0D9488 {
+    -dynamic_sweep_dims: SmallVec<[i64; 4]>  [default [0, 1, 2, 128]]
+    -default_tolerance: EquivalenceTolerance  [40B C99 POD]
+    --
+    +{static} DEFAULT_ZERO_ONE_SWEEP: [i64; 4] = [0, 1, 2, 128]
+    +{static} new(default_tolerance: EquivalenceTolerance): Self
+    +compare_f32_slices(&self, reference: &[f32], candidate: &[f32],\n    tol: &EquivalenceTolerance): TranslateResult<EquivalenceMetrics>
+    +compare_tensors(&self, reference: &Tensor, candidate: &Tensor,\n    tol: &EquivalenceTolerance): TranslateResult<EquivalenceMetrics>
+    +run_zero_one_counterexample_suite<F>(&self,\n    tol: &EquivalenceTolerance,\n    eval_pair_for_dim: F): TranslateResult<EquivalenceMetrics>
+  }
+
+  ' Row 2 (3): Step Descriptor, 32B Report & 40B Tolerance POD
+  class IrUpgradeStep <<rust, value, Pure Rust Copy .rodata (NO repr(C) per P10-R12 / P9-R14), Send + Sync + 'static>> #DBEAFE;line:2563EB {
+    +step_name: &'static str  [Rust fat ptr -> NO repr(C)!]
+    +rewrite_fn: fn(&mut IrModule, &mut PureRustSymEngine) -> TranslateResult<u32>
+    +from_version: u32
+    +to_version: u32  [const invariant: to == from + 1]
+    --
+    +{static} const new(step_name: &'static str,\n    from_version: u32, to_version: u32,\n    rewrite_fn: fn(&mut IrModule, &mut PureRustSymEngine) -> TranslateResult<u32>): Self
+  }
+
+  class DialectVerificationReport <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 32B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +checked_nodes: u64  [@0..8]
+    +module_id: IrModuleId  [@8..12; 131 4B NonZeroU32]
+    +verified_schema_version: u32  [@12..16]
+    +checked_regions: u32  [@16..20]
+    +checked_values: u32  [@20..24]
+    +invariants_passed_mask: u32  [@24..28; INV_* bits 0..=6]
+    +violation_count: u32  [@28..32; 0 iff verified]
+    --
+    +{static} INV_SSA_DOMINANCE = 1 shl 0 | INV_FUNCTIONAL_PURITY = 1 shl 1
+    +{static} INV_STORAGE_FORMAT = 1 shl 2 | INV_STATE_CONST_LIFTED = 1 shl 3
+    +{static} INV_STATELESS_PRNG = 1 shl 4 | INV_FP32_COORDS = 1 shl 5
+    +{static} INV_LINEAR_ASYNC_TOKEN = 1 shl 6 | ALL_INVARIANTS = 0x7F
+    +const is_canonical_sealed(&self): bool
+  }
+
+  class EquivalenceTolerance <<rust, value, repr(C) Pure C99 POD, EXACT 40B, align(8), 0B pad, Copy + PartialEq>> #E0E7FF;line:4F46E5 {
+    +max_abs_tol: f64  [@0..8]
+    +max_rel_tol: f64  [@8..16]
+    +min_cosine_sim: f32  [@16..20]
+    +min_sqnr_db: f32  [@20..24; e.g. 40.0 dB]
+    +max_ulp_diff: u32  [@24..28]
+    +dtype_tag: SynopDTypeTag  [@28..32; 001 4B u32; 0 = ANY]
+    +flags: u32  [@32..36; FLAG_MATCH_NAN | FLAG_SWEEP_ZERO_ONE]
+    +_reserved: u32  [@36..40; explicit zeroed pad]
+    --
+    +{static} FLAG_MATCH_NAN_PATTERN = 1 shl 0 | FLAG_SWEEP_ZERO_ONE_DIMS = 1 shl 1
+    +{static} FP32_STRICT | BF16_DEFAULT | FP8_E4M3_DEFAULT | QUANT_BLOCK_DEFAULT
+  }
+
+  ' Row 3 (3): 24B Receipt, 1B Violation Enum & 48B Metrics POD
+  class UpgradeReceipt <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 24B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +elapsed_ns: u64  [@0..8; 042::MonotonicClock]
+    +from_version: u32  [@8..12]
+    +to_version: u32  [@12..16]
+    +steps_applied: u32  [@16..20]
+    +nodes_rewritten: u32  [@20..24]
+    --
+    .. Zero-Allocation Upgrade Telemetry ..
+    Rejects downgrades & out-of-range versions atomically.
+  }
+
+  enum VerificationViolationKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0B pad, Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
+    SsaDominanceViolation = 0 | ImpureMutationFound = 1
+    InvalidStorageFormat = 2 | UnliftedMutableState = 3
+    StatefulRngDetected = 4 | Fp32CoordPrecisionViolation = 5
+    LinearAsyncTokenLeakOrDoubleUse = 6
+    SchemaVersionOutOfRange = 7 | UnbackedTimeTravel = 8
+    OpPrunedOrUnknown = 9 | QuantBlockUnaligned = 10
+    --
+    .. Discriminant u8 carried in 187::TranslateError::DialectVerificationFailed ..
+  }
+
+  class EquivalenceMetrics <<rust, value, repr(C) Pure C99 POD, EXACT 48B, align(8), 0B pad, Copy + PartialEq>> #E0E7FF;line:4F46E5 {
+    +max_abs_err: f64  [@0..8]
+    +max_rel_err: f64  [@8..16]
+    +cosine_similarity: f64  [@16..24]
+    +sqnr_db: f64  [@24..32; via 009::QuantizedDotF32]
+    +max_ulp_observed: u32  [@32..36]
+    +zero_one_cases_passed: u32  [@36..40; e.g. 4 of 4]
+    +zero_one_cases_total: u32  [@40..44]
+    +result_flags: u32  [@44..48; RESULT_* bitmask]
+    --
+    +{static} RESULT_PASSED = 1 shl 0 | RESULT_ZERO_ONE_PASSED = 1 shl 1
+    +{static} RESULT_NAN_MISMATCH = 1 shl 2
+    +const passed(&self): bool
+  }
+}
+
+class "L3b SSA IR & Unbacked Dominance (131 / 133)\n131::{IrModule (schema 1..=6, verify_ssa), IrModuleId,\n  IrNode, IrNodeId, IrBlock, IrRegion, IrValueDesc, ValueId}\n133::{PureRustSymEngine, UnbackedDominanceChecker}" as EXT_131_133 <<external, synop-jit 131 / 133>> #F8FAFC;line:64748B
+class "OpSchema, Quant Alignment & Policy (001..013 / 042 / 072)\n001::{ScalarDType, StorageFormat, SynopDTypeTag (4B)}\n006::BlockAlignmentGuard | 010::{OpCode, OpFlags}\n013::FiveAxisNumericPolicy | 042::MonotonicClock | 072::OpRegistrySnapshot" as EXT_SCHEMA_072 <<external, dtype + opschema + pal + compute>> #F8FAFC;line:64748B
+class "SQNR Engine & Tensor Runtime (009 / 092)\n009::QuantizedDotF32::signal_noise_energy (SQNR dB)\n092::Tensor (zero-copy evaluation output comparison)" as EXT_009_092 <<external, dtype 009 + tensor 092>> #F8FAFC;line:64748B
+class "Intra-Crate Leaf Error (187)\n187::{TranslateError, TranslateResult}\n(UpgradeVersionOutOfRange, UpgradeDowngradeForbidden,\n UpgradeStepFailed, DialectVerificationFailed, EquivalenceFailed)" as EXT_187_ERR <<external, synop-translate 187>> #F8FAFC;line:64748B
+
+' Clean 3 x 3 Column Pipeline Grid
+IrVersionUpgrader .right.> DialectVerifier : "upgraded v6 IrModule\nfeeds verification gate"
+DialectVerifier .right.> CrossFrameworkEquivalenceVerifier : "verified canonical IR\nfeeds parity suite"
+
+IrUpgradeStep -[hidden]right-> DialectVerificationReport
+DialectVerificationReport -[hidden]right-> EquivalenceTolerance
+
+UpgradeReceipt -[hidden]right-> VerificationViolationKind
+VerificationViolationKind -[hidden]right-> EquivalenceMetrics
+
+' Vertical Column Ownership & Flows (Zero Crossings!)
+IrVersionUpgrader *-down- IrUpgradeStep : "chain:\n&'static [Step]"
+IrUpgradeStep -[hidden]down-> UpgradeReceipt
+IrVersionUpgrader .down.> UpgradeReceipt : "returns 24B receipt"
+
+DialectVerifier .down.> DialectVerificationReport : "returns 32B report"
+DialectVerificationReport -[hidden]down-> VerificationViolationKind
+DialectVerifier .down.> VerificationViolationKind : "classifies violations"
+
+CrossFrameworkEquivalenceVerifier *-down- EquivalenceTolerance : "default_tolerance\n(40B C99 POD)"
+EquivalenceTolerance -[hidden]down-> EquivalenceMetrics
+CrossFrameworkEquivalenceVerifier .down.> EquivalenceMetrics : "returns 48B metrics"
+
+' Anchor External Boxes Strictly Below Row 3
+UpgradeReceipt -[hidden]down-> EXT_131_133
+VerificationViolationKind -[hidden]down-> EXT_SCHEMA_072
+EquivalenceMetrics -[hidden]down-> EXT_009_092
+EXT_131_133 -[hidden]right-> EXT_SCHEMA_072
+EXT_SCHEMA_072 -[hidden]right-> EXT_009_092
+EXT_009_092 -[hidden]right-> EXT_187_ERR
+
+' External Relationships (Clean Downward Routing)
+IrVersionUpgrader .down.> EXT_131_133 : "mutates 131::IrModule in-place\n+ 133::PureRustSymEngine"
+DialectVerifier .down.> EXT_SCHEMA_072 : "072::OpRegistrySnapshot\n+ 006::BlockAlignmentGuard"
+CrossFrameworkEquivalenceVerifier .down.> EXT_009_092 : "092::Tensor +\n009::QuantizedDotF32 SQNR"
+UpgradeReceipt .down.> EXT_187_ERR : "TranslateResult<T>"
+VerificationViolationKind .down.> EXT_187_ERR : "DialectVerificationFailed(u8)"
+
+legend bottom
+  **Class 190 Invariants (crates/synop-translate/src/{upgrade,verify}.rs — EXACT 9 Concrete Types · P10-R12 Strict .rodata Struct)**
+  • **Monotonic In-Place v1 to v6 Upgrader (P10-R12)**: IrUpgradeStep omits repr(C) (contains &'static str fat pointer -> pure Rust Copy .rodata per P10-R12 / P9-R14);
+    IrVersionUpgrader const-asserts contiguous v -> v+1 chain (1..=6), forbids downgrades, rewrites 131::IrModule in-place (0 full-DOM copy), and emits 24B UpgradeReceipt.
+  • **7-Invariant Structural Gate (0 legacy verifier.py)**: DialectVerifier exhaustively validates schema_version, 131::verify_ssa + linear AsyncToken, purity, StorageFormat +
+    006::BlockAlignmentGuard, 013 FP32 coords, Philox PRNG, and 133::UnbackedDominanceChecker -> 32B DialectVerificationReport (Rust Layout Lock, NOT FFI, 0B pad) & 1B VerificationViolationKind.
+  • **Numerical Parity & 0/1 Specialization Counterexample Suite**: CrossFrameworkEquivalenceVerifier (alias EquivVerifier) sweeps dim in {0, 1, 2, N} using C99 PODs
+    EquivalenceTolerance (40B align 8, 0B pad) and EquivalenceMetrics (48B align 8, 0B pad) backed by ULP, MaxAbs, RelErr, Cosine, and 009::QuantizedDotF32 SQNR dB.
+endlegend
+
+@enduml

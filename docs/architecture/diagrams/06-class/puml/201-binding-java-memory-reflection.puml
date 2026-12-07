@@ -1,0 +1,197 @@
+@startuml SynOP_Class_201_Binding_Java_Memory_Reflection
+title SynOP Class 201 — bindings/synop-java/src/main/java/io/synop/{memory,model,ir,jni}/*.java (Gate 0 PinnedArenaHandle GPU UAF Seal, AutoCloseable AOT, Babylon @Reflect / JEP 457 & Isolated Android JNI)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-java/src/main/java/io/synop/{memory,model,ir,jni}/*.java (EXACT 8 Concrete Types · Gate 0 JVM_ARENA_PINNED Dekker Seal · AutoCloseable · Isolated JNI)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Gate 0 PinnedArenaHandle <- Zero-Copy SynopTensor -> CleanerSafetyNet
+  class PinnedArenaHandle <<java, AutoCloseable, Gate 0 JVM_ARENA_PINNED GPU UAF Seal>> #FEF9C3;line:CA8A04 {
+    -sharedArena: Arena  [Arena.ofShared(); 0 WrongThreadException]
+    -segment: MemorySegment  [64B-aligned off-heap slice]
+    -alive: AtomicBoolean  [queried by UpcallDeleterStub::isAlive(ctx)]
+    -activeGpuPins: AtomicInteger  [live 195::EDEL registrations]
+    -appCloseRequested: AtomicBoolean | -arenaClosedOnce: AtomicBoolean
+    -drainedLatch: CountDownLatch | -deleterStubs: UpcallDeleterStub
+    --
+    +{static} allocateAligned(byteSize: long, alignBytes: long): PinnedArenaHandle
+    +segment(): MemorySegment | +byteSize(): long | +isAlive(): boolean | +activeGpuPinCount(): int
+    +acquireEdelPin(): long  [registers {onPostFenceRelease, isAlive} -> pinId]
+    +releaseEdelPinOnImportError(pinId: long)  [02 D6 rollback]
+    ~onPostFenceRelease()  [post-HalEventToken: dec -> Dekker check -> closeOnce]
+    +close()  [sets appCloseRequested; defers unmap while activeGpuPins > 0]
+    +awaitDrainAndClose(timeout: long, unit: TimeUnit): boolean
+    -closeArenaExactlyOnce()  [CAS -> alive=false -> sharedArena.close()]
+  }
+
+  class SynopTensor <<java, AutoCloseable, Zero-Copy Panama Tensor Handle>> #CCFBF1;line:0D9488 {
+    -nativeHandle: MemorySegment  [194::SynopTensorHandle opaque ptr]
+    -linker: SynopFfmLinker | -errorBridge: FfmErrorBridge
+    -closed: AtomicBoolean  [CAS idempotent close]
+    -cleanable: Cleaner.Cleanable  [disarmed in close()]
+    -cachedShape: long[] | -dtypeTag: int | -storageFormatTag: int
+    -deviceKind: int | -deviceIndex: int
+    {field} EDEL: 0x01 READ_ONLY | 0x02 NEEDS_HOST_RUNTIME_ALIVE | 0x04 JVM_ARENA_PINNED (lang=3)
+    --
+    +{static} fromPinnedArena(arena, shape, strides, fmtWire, byteOffset): SynopTensor
+    +asReadOnlyMemorySegment(viewScope: Arena): MemorySegment  [synop_tensor_export_sync]
+    +cowClone(): SynopTensor  [O(1) synop_tensor_retain; 0B HBM copy]
+    +isEdelPinned(): boolean  [195::synop_edel_is_pinned]
+    +recordStream(devKind: int, devIdx: int, streamId: int, tl: long)
+    +shape(): long[] | +dtypeTag(): int | +deviceKind(): int | +deviceIndex(): int
+    ~rawNativeHandle(): MemorySegment | +isClosed(): boolean | +close()
+  }
+
+  class CleanerSafetyNet <<java, memory, Last-Resort Leak Guard>> #FEE2E2;line:DC2626 {
+    -{static} CLEANER: Cleaner = Cleaner.create()
+    -{static} LOGGER: System.Logger
+    -{static} LEAKED_HANDLES_TOTAL: AtomicLong
+    -{static} LEAKED_BYTES_ESTIMATE: AtomicLong
+    {field} Zero strong ref to owner; fires ONLY if GC'd without close()
+    --
+    +{static} register(owner, closedFlag, nativeHandle, releaseMH, kind, estBytes): Cleaner.Cleanable
+    +{static} leakedHandlesTotal(): long | +{static} leakedBytesEstimate(): long
+    +{static} resetMetricsForTests()
+  }
+
+  ' Row 2 (3): Isolated Android JNI | Standalone AOT Container | O(1) SSA IR Builder Bridge
+  class AndroidJniFallbackBridge <<java, jni fallback, Isolated Pre-JDK-22 / Android Shim>> #F1F5F9;line:64748B {
+    +{static} JNI_SHIM_LIB_NAME: String = "synop_jni_shim"  [0 jni.h in libsynop]
+    -{static} volatile shimLoaded: boolean
+    -negotiatedAbiPacked: long
+    --
+    +{static} loadIfNeeded(): AndroidJniFallbackBridge  [throws if Panama available]
+    +importDirectByteBuffer(buf, shape, strides, fmtWire, readOnly): long  [NewGlobalRef + GetEnv]
+    +exportReadOnlyDirectBuffer(tensorHandle: long): ByteBuffer  [asReadOnlyBuffer]
+    +releaseTensorHandle(tensorHandle: long)
+    +loadAotModel(libPath, manifestPath, weightNames, weightHandles): long
+    +runAotModel(modelHandle, inputHandles, streamHandle): long[] | +releaseAotModel(h: long)
+    -{static} native nativeAbiHandshake(expectedPacked: long): long
+  }
+
+  class SynopModelContainer <<java, AutoCloseable, Standalone AOT + 0.0ms Hot-Swap>> #DBEAFE;line:2563EB {
+    -nativeModelHandle: MemorySegment  [197::SynopModelHandle -> Arc<140::AotModelRuntime>]
+    -linker: SynopFfmLinker | -errorBridge: FfmErrorBridge
+    -closed: AtomicBoolean | -cleanable: Cleaner.Cleanable
+    -expectedBindingCount: int  [from 140::AotSidecarManifest]
+    {field} Marshals 193::SynopWeightBinding (EXACT 48B P10-R6, sha256_prefix@32) + 256B TensorDesc
+    --
+    +{static} loadWithExternalWeights(libPath, manifestPath, extWeights, opts64B): SynopModelContainer
+    +run(inputs, outputs, execCtx32B, outStats64B): SynopTensor[]
+    +hotSwapWeights(newWeights, expectedPrevGen, outReceipt48B): long  [0.0ms RwLock]
+    +setStreamAffinity(devKind: int, devIdx: int, streamId: int, prio: byte)
+    +currentWeightGeneration(): long  [critical(false) downcall]
+    +expectedBindingCount(): int | +isClosed(): boolean | +close()  [synop_model_release]
+  }
+
+  class IrBuilderBridge <<java, AutoCloseable, O(1) C-ABI SSA IR Builder>> #ECFDF5;line:059669 {
+    -nativeGraphHandle: MemorySegment  [194::SynopGraphHandle -> 196::CAbiIrModuleBuilder]
+    -moduleId: int [131::IrModuleId] | -linker: SynopFfmLinker | -errorBridge: FfmErrorBridge
+    -closed: AtomicBoolean | -cleanable: Cleaner.Cleanable
+    -activeScopeId: long | -activeRegionId: int [0=ROOT] | -activeBlockId: int [1=ENTRY]
+    --
+    +{static} beginModule(ctxHandle, execCtx32B): IrBuilderBridge  [synop_ir_module_new]
+    +createNestedRegion(parentRegId, kind, nArgs, nYields): long  [synop_ir_create_region]
+    +emitOp(opCode, inputs, attrs, nestedRegions): SynopIrValue[]  [O(1) 64B SynopIrEmitSpec]
+    +setBlockYields(blockId: int, yields: SynopIrValue[])  [synop_ir_set_yields]
+    +sealAndCompileJit(outCallable48B): MemorySegment  [-> 48B 196::SynopJitCallable]
+    +releaseJitCallable(jitHandle: MemorySegment)  [196::synop_jit_callable_release]
+    +emitAotSharedLib(outLibPath: Path, outManifestPath: Path, targetTriple: String)
+    +close()  [CAS -> disarm cleanable -> synop_graph_release]
+  }
+
+  ' Row 3 (2): Babylon @Reflect / JEP 457 Reflector -> Immutable SSA ValueId Record
+  class SynopIrReflector <<java, ir, Babylon @Reflect + JEP 457 ClassFile AST Fallback>> #F3E8FF;line:7C3AED {
+    -babylonReflectAvailable: boolean  [probe: java.lang.reflect.code.Op]
+    -strictFailFast: boolean  [rejects I/O, synchronized, external field mutation]
+    -maxRegionDepth: int  [= 32 matching 132::CapturePolicy]
+    --
+    +{static} createDefault(): SynopIrReflector
+    +isBabylonReflectAvailable(): boolean
+    +reflectMethod(targetMethod: Method, symInputs: SynopIrValue[]): IrBuilderBridge
+    +captureFluent(builderAction: Consumer<IrBuilderBridge>): IrBuilderBridge  [035::SynopIrOps]
+    -lowerStructuredBranch(ir: IrBuilderBridge, ...)  [KIND_COND_THEN/ELSE]
+    -lowerStructuredLoop(ir: IrBuilderBridge, ...)  [KIND_WHILE_* / KIND_SCAN]
+  }
+
+  class SynopIrValue <<java, record, Immutable SSA ValueId Proxy>> #ECFDF5;line:059669 {
+    +valueId: int [131::ValueId > 0] | +moduleId: int [131::IrModuleId > 0]
+    +scopeId: long  [64-bit scope tag == 013::ExecutionContext::scope_id]
+    +rank: int  [0..=8]
+    +dtypeTag: int [001] | +storageFormatTag: int [001] | +deviceKind: int [011]
+    --
+    +requireSameModule(expectedModuleId: int)  [throws SynopException(ERR_INVALID_ARG)]
+    +requireSameScope(currentScopeId: long)  [blocks cross-scope mutation]
+    +isScalar(): boolean  [rank == 0]
+  }
+}
+
+class "200 Intra-Package Panama FFM Linker & Layouts\n200::{SynopNativeLoader (isPanamaAvailable), SynopFfmLinker,\n  SynopAbiLayouts (256B TensorDesc, 48B WeightBinding, 32B ExternalDeleter),\n  DowncallHandleCache, UpcallDeleterStub (is_alive_fn->int),\n  FfmErrorBridge, SynopException}" as EXT_200_FFM <<external, synop-java::ffm 200>> #F8FAFC;line:64748B
+class "193 / 194 / 195 Core ABI, Handles & EDEL\n193::{SynopTensorDesc(256B), SynopWeightBinding(48B P10-R6),\n  SynopExecutionContext(32B), SynopEventToken(24B)}\n194::{SynopTensorHandle, SynopGraphHandle (SynopIrModuleHandle)}\n195::{SynopExternalDeleter(32B P10-R3), EdelLifecycleGuard,\n  synop_tensor_export_sync, synop_edel_is_pinned}" as EXT_193_195 <<external, synop-ffi 193 / 194 / 195>> #F8FAFC;line:64748B
+class "196 / 197 / 140 IR, JIT & Standalone AOT\n196::{CAbiIrModuleBuilder, SynopIrEmitSpec(64B), SynopJitCallable(48B),\n  synop_ir_emit_op, synop_ir_compile_jit, synop_jit_callable_release}\n197::{SynopModelContainer, SynopModelHandle, SynopRunStats(64B), SynopSwapReceipt(48B)}\n140::{AotModelRuntime, WritePriorityRwLock, AotSidecarManifest}" as EXT_196_197 <<external, synop-ffi 196 / 197 + aot 140>> #F8FAFC;line:64748B
+class "035 Generated Java API & 131 SSA IR\n035::{SynopAbiEnums, SynopOpOutputs (AutoCloseable record), SynopIrOps}\n001::SynopDTypeTag | 010::OpCode | 011::{DeviceKind, SymDim}\n131::{IrModuleId, ValueId, BlockId, IrRegion}" as EXT_035_131 <<external, codegen 035 + IR 131>> #F8FAFC;line:64748B
+
+' Planar 3 / 3 / 2 Grid Lock (Zero Crossing, Zero Top-Arc)
+PinnedArenaHandle -[hidden]right-> SynopTensor
+SynopTensor -[hidden]right-> CleanerSafetyNet
+AndroidJniFallbackBridge -[hidden]right-> SynopModelContainer
+SynopModelContainer -[hidden]right-> IrBuilderBridge
+SynopIrReflector -[hidden]right-> SynopIrValue
+
+PinnedArenaHandle -[hidden]down-> AndroidJniFallbackBridge
+SynopTensor -[hidden]down-> SynopModelContainer
+CleanerSafetyNet -[hidden]down-> IrBuilderBridge
+SynopModelContainer -[hidden]down-> SynopIrReflector
+IrBuilderBridge -[hidden]down-> SynopIrValue
+
+' Strictly Adjacent Internal Collaborations (0 Top-Arc, 0 Cross-Column Jumps)
+SynopTensor -left-> PinnedArenaHandle : "fromPinnedArena()\n(acquireEdelPin)"
+SynopTensor .right.> CleanerSafetyNet : "registers\nCleanable"
+SynopModelContainer .up.> SynopTensor : "borrows weights\n& I/O tensors"
+SynopModelContainer .up.> CleanerSafetyNet : "registers Cleanable"
+IrBuilderBridge .up.> CleanerSafetyNet : "registers Cleanable"
+SynopIrReflector .up.> IrBuilderBridge : "lowers @Reflect / JEP 457\ninto IR ops"
+SynopIrReflector .right.> SynopIrValue : "symbolicInputs"
+IrBuilderBridge .down.> SynopIrValue : "emits & validates\nSSA ValueIds"
+
+' Anchor External Boxes Strictly Below Row 3 (Matched Left-to-Right to Columns)
+AndroidJniFallbackBridge -[hidden]down-> EXT_200_FFM
+SynopIrReflector -[hidden]down-> EXT_196_197
+SynopIrValue -[hidden]down-> EXT_035_131
+EXT_200_FFM -[hidden]right-> EXT_193_195
+EXT_193_195 -[hidden]right-> EXT_196_197
+EXT_196_197 -[hidden]right-> EXT_035_131
+
+' External Dependencies (Strictly Downward, Affinity-Matched)
+PinnedArenaHandle .down.> EXT_200_FFM : "UpcallDeleterStub::registerPin"
+AndroidJniFallbackBridge .down.> EXT_200_FFM : "loaded ONLY when\n!isPanamaAvailable()"
+SynopTensor .down.> EXT_193_195 : "SynopTensorHandle +\nEDEL 0x04 JVM_ARENA_PINNED"
+SynopModelContainer .down.> EXT_196_197 : "197::SynopModelContainer +\n193::SynopWeightBinding (48B)"
+IrBuilderBridge .down.> EXT_196_197 : "194::SynopGraphHandle ->\n64B EmitSpec / 48B Callable"
+SynopIrReflector .down.> EXT_035_131 : "035::SynopIrOps +\n131::IrRegion kinds"
+SynopIrValue .down.> EXT_035_131 : "131::{ValueId, IrModuleId}\n+ 001/011 tags"
+
+legend bottom
+  **Class 201 Invariants (bindings/synop-java/{memory,model,ir,jni} — EXACT 8 Concrete Types · Gate 0 Dekker GPU UAF Seal · P10-R3/R6/R9)**
+  • **Gate 0 JVM_ARENA_PINNED GPU UAF Seal**: PinnedArenaHandle owns Arena.ofShared() with Dekker ordering (appCloseRequested <-> activeGpuPins); early close() defers sharedArena.close()
+    until UpcallDeleterStub delivers post-HalEventToken onPostFenceRelease(), while UpcallDeleterStub::onNativeIsAliveUpcall(ctx) returns 1 iff jvmAlive && pin.isAlive() (P10-R3).
+  • **Deterministic AutoCloseable + 48B WeightBinding AOT (P10-R6)**: SynopTensor, SynopModelContainer, and IrBuilderBridge support try-with-resources with CleanerSafetyNet strictly as
+    diagnostic last-resort guard; SynopModelContainer marshals 48B 193::SynopWeightBinding (incl. expected_sha256_prefix) for 0.0ms dual-weight hot-swap via 140::WritePriorityRwLock.
+  • **Babylon @Reflect / JEP 457 & Isolated JNI**: SynopIrReflector lowers via runtime-probed Babylon @Reflect or JDK 22 java.lang.classfile CFG into IrBuilderBridge (194::SynopGraphHandle ->
+    48B 196::SynopJitCallable); AndroidJniFallbackBridge stays unloaded on JDK 22+ and links companion libsynop_jni_shim so core libsynop retains 0 jni.h (GATE-01).
+endlegend
+
+@enduml

@@ -1,0 +1,196 @@
+@startuml SynOP_Class_197_Ffi_Core_Aot_Facade
+title SynOP Class 197 — crates/synop-ffi/src/aot_facade.rs (Gate 0 2.2 #2 C99 AOT Facade: SynopModelContainer, 64B SynopRunStats, 48B SynopSwapReceipt 1:1 Parity with 169::WeightSwapReceipt & 0.0ms Dual-Bank Hot-Swap)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam nodesep 44
+skinparam ranksep 42
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-ffi/src/aot_facade.rs (EXACT 8 Concrete Types · Standalone AOT C99 Facade · 0 Mandatory L5 Serve Dep · 0 libtorch / 0 system() · 0.0ms Hot-Swap)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Handle, Core Service Facade & Stream Affinity
+  class SynopModelHandle <<rust, Pure C99 POD, repr(transparent), EXACT 8B, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +0: *mut c_void  [@0..8; SynopModelOpaque* -> Arc<OpaqueHandleBox<SynopModelContainer>>]
+    --
+    +{static} NULL: Self = Self(null_mut())
+    +const is_null(self): bool
+    .. Backs 033::ModelContainerHandle (C99 Band 53..=64) ..
+    synop_model_create_with_external_weights()
+    synop_model_retain() | synop_model_release() (void noexcept)
+    synop_model_run() | synop_model_run_split_vjp()
+    synop_model_swap_weights() | synop_model_set_stream_affinity()
+  }
+
+  class SynopModelContainer <<rust, service, Send + Sync, Gate 0 2.2 #2 C99 AOT Facade over 140 AotModelRuntime>> #CCFBF1;line:0D9488 {
+    -runtime: Arc<AotModelRuntime>  [140 DualWeightBank + RFC 1857 _lib LAST]
+    -edel: Arc<EdelLifecycleGuard>  [195 borrow-only external weight/IO tracking]
+    -stream_affinity: WritePriorityRwLock<AotStreamAffinity>  [140 starvation-free]
+    -static_ext_ops: Box<[SynopExtOpEntry]>  [immutable static table snapshot]
+    -default_exec_ctx: ExecutionContext  [013 32B]
+    -total_runs: CacheLinePadded<AtomicU64>
+    -total_swaps: CacheLinePadded<AtomicU64>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} create_with_external_weights(lib_path: &Path, manifest_path: &Path,\n    bindings: &[SynopWeightBinding], opts: &SynopModelLoadOptions,\n    device: Arc<dyn HardwareDevice>, deferred: Arc<DeferredFreeDispatcher>,\n    edel: Arc<EdelLifecycleGuard>): Result<Arc<Self>, FfiError>
+    +unsafe run(&self, inputs: &[SynopTensorDesc], outputs: &mut [SynopTensorDesc],\n    sym_values: &[(SymDimId, i64)], exec_ctx: Option<&#38;SynopExecutionContext>,\n    stream: &dyn ExecutionStream): Result<SynopRunStats, FfiError>
+    +unsafe run_split_vjp(&self, stage: u8, inputs: &[SynopTensorDesc],\n    outputs: &mut [SynopTensorDesc], sym_values: &[(SymDimId, i64)],\n    exec_ctx: Option<&#38;SynopExecutionContext>, stream: &dyn ExecutionStream): Result<SynopRunStats, FfiError>
+    +unsafe swap_weights(&self, bindings: &[SynopWeightBinding],\n    new_mapped: Option<Arc<MappedFile>>, expected_prev_gen: Option<u64>,\n    fence_stream: &dyn ExecutionStream): Result<SynopSwapReceipt, FfiError>
+    +set_stream_affinity(&self, key: StreamKey, prio: StreamPriority,\n    lease_kind: StreamLeaseKind): Result<AotStreamAffinity, FfiError>
+    +current_weight_gen(&self): u64 | +stats(&self): (u64, u64)
+  }
+
+  class AotStreamAffinity <<rust, Rust Layout Lock, repr(C), EXACT 32B, align(8), 0-Pad, Copy + Eq>> #DBEAFE;line:2563EB {
+    {field} +stream_key: StreamKey  [@0..24; 051 EXACT 24B ABA-safe dev/id/gen]
+    {field} +priority: StreamPriority  [@24..25; 051 1B repr u8]
+    {field} +lease_kind: StreamLeaseKind  [@25..26; 051 1B repr u8]
+    {field} +pinned_slot_hint: u16  [@26..28; preferred ModelPool slot hint]
+    {field} +affinity_epoch: u32  [@28..32; monotonic cutover counter]
+    --
+  }
+
+  ' Row 2: Load Options & Static Extension Op Table (0 libtorch / 0 system())
+  class SynopModelLoadOptions <<rust, Pure C99 POD, repr(C), EXACT 64B = 1x64B CL, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +struct_size: u32  [@0..4; MUST == 64]
+    +abi_version: u32  [@4..8; 0x0001_0003]
+    +device_kind: u32  [@8..12; 011::DeviceKind]
+    +device_index: u32  [@12..16; 011::DeviceId]
+    +pool_slots: u32  [@16..20; 0 = manifest default (4)]
+    +default_stream_id: u32  [@20..24; 0 = default stream]
+    +pool_timeout_ns: u64  [@24..32; 0 = unbounded]
+    +ext_op_table_ptr: *const SynopExtOpTable  [@32..40; nullable]
+    +default_exec_ctx_ptr: *const SynopExecutionContext  [@40..48; nullable]
+    +flags: u32  [@48..52; FULL_UPDATE | SHA256 | ZERO_CLONE | SPLIT_VJP]
+    +expected_weight_count: u32  [@52..56; 0=manifest, else exact check]
+    +_reserved: u64  [@56..64; MUST be 0]
+    --
+    +{static} STRUCT_SIZE: u32 = 64
+    +{static} FLAG_VALIDATE_FULL_UPDATE = 0x01 | FLAG_VERIFY_SHA256 = 0x02
+    +{static} FLAG_ZERO_CLONE_OUTPUTS = 0x04 | FLAG_ENABLE_SPLIT_VJP = 0x08
+    +validate(&self): Result<(), FfiError>
+  }
+
+  class SynopExtOpTable <<rust, Pure C99 POD, repr(C), EXACT 32B, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +struct_size: u32  [@0..4; MUST == 32]
+    +abi_version: u32  [@4..8; 0x0001_0003]
+    +entries_ptr: *const SynopExtOpEntry  [@8..16; nullable iff count == 0]
+    +entry_count: u32  [@16..20]
+    +table_flags: u32  [@20..24; FLAG_STATIC_IMMUTABLE = 0x01]
+    +_reserved: u64  [@24..32; MUST be 0]
+    --
+    +{static} STRUCT_SIZE: u32 = 32 | FLAG_STATIC_IMMUTABLE: u32 = 0x01
+    +unsafe snapshot_entries(&self): Result<Box<[SynopExtOpEntry]>, FfiError>
+  }
+
+  class SynopExtOpEntry <<rust, Pure C99 POD, repr(C), EXACT 32B, align(8), 0-Pad, Send + Sync>> #E0E7FF;line:4F46E5 {
+    .. 0 libtorch / 0 OSSProxyExecutor / 0 system() ..
+    {field} +opcode: u32  [@0..4; ge 0x8000 OOT opcode]
+    {field} +flags: u32  [@4..8; DETERMINISTIC | GRAPH_CAPTURE_SAFE]
+    {field} +symbol_name_ptr: *const c_char  [@8..16; static NUL-term UTF-8]
+    {field} +invoke_fn: Option<extern "C" fn(...) -> SynopStatus>  [@16..24]
+    {field} +user_ctx: *mut c_void  [@24..32; opaque static user ctx]
+    --
+  }
+
+  ' Row 3: 64B RunStats & 48B SwapReceipt (1:1 Bit-Identical to 169::WeightSwapReceipt)
+  class SynopRunStats <<rust, Pure C99 POD, repr(C), EXACT 64B = 1x64B CL, align(8), 0-Pad, Copy + Eq>> #FEF3C7;line:D97706 {
+    +weight_gen_used: u64  [@0..8; pinned DualWeightBank generation]
+    +enqueue_latency_ns: u64  [@8..16; 042::MonotonicClock elapsed ns]
+    +completion_fence: SynopEventToken  [@16..40; EXACT 24B 1:1 HalEventToken]
+    +workspace_bytes_used: u64  [@40..48; peak workspace bytes]
+    +pool_slot_used: u32  [@48..52; 140::ModelPoolLease slot index]
+    +active_weight_slot: u8  [@52..53; 0 or 1 in 140::DualWeightBank]
+    +split_vjp_stage: u8  [@53..54; 0=Main, 1=Fwd, 2=BwdIn, 3=BwdWt]
+    +zero_clone_outputs: u8  [@54..55; 1=preallocated outputs used]
+    +flags: u8  [@55..56; FLAG_PROBE_BYPASSED = 0x01]
+    +input_count: u16  [@56..58]
+    +output_count: u16  [@58..60]
+    +_reserved: u32  [@60..64; MUST be 0]
+    --
+    +{static} STAGE_MAIN = 0 | STAGE_FWD = 1 | STAGE_BWD_INPUT = 2 | STAGE_BWD_WEIGHT = 3
+    +{static} FLAG_PROBE_BYPASSED: u8 = 0x01
+  }
+
+  class SynopSwapReceipt <<rust, Pure C99 POD, repr(C), EXACT 48B, align(8), 0-Pad, 1:1 Bit-Identical to 169 WeightSwapReceipt>> #FEF3C7;line:D97706 {
+    .. Distinct synop-ffi POD (0 Mandatory L5 Dep; optional cfg serve From) ..
+    +prev_gen: u64  [@0..8; prior active weight generation]
+    +active_gen: u64  [@8..16; published new active weight generation]
+    +drain_fence: SynopEventToken  [@16..40; EXACT 24B 1:1 HalEventToken]
+    +swapped_binding_count: u32  [@40..44; verified full-update count]
+    +swap_kind: u8  [@44..45; 0=Push | 1=Pull | 2=Adapter | 3=Rollback]
+    +rollback_retained: u8  [@45..46; 1=prior slot retained pending probe]
+    +stale_mix_count: u8  [@46..47; invariant 0 under WritePriorityRwLock]
+    +_pad: u8  [@47..48; explicit zeroed pad]
+    --
+    +{static} KIND_PUSH = 0 | KIND_PULL = 1 | KIND_ADAPTER = 2 | KIND_ROLLBACK = 3
+  }
+}
+
+class "Core ABI, Firewall & EDEL (193 / 194 / 195)\n193::{SynopStatus, SynopTensorDesc (256B), SynopEventToken (24B),\n  SynopExecutionContext (32B), SynopWeightBinding (48B P10-R6)}\n194::{PanicFirewall, FfiError, OpaqueHandleBox (MAGIC_MODEL)}\n195::EdelLifecycleGuard" as EXT_193_195 <<external, synop-ffi 193..195>> #F8FAFC;line:64748B
+class "Wire-Parity Reference ONLY (169 — 0 Mandatory L5 Dep)\n169::WeightSwapReceipt (EXACT 48B Pure C99 POD)\nOptional #[cfg(feature = 'serve')] zero-cost From(169::WeightSwapReceipt)" as EXT_169_PARITY <<external, L5 synop-serve 169 wire-parity only>> #F8FAFC;line:64748B
+class "Frozen L3 AOT Runtime Core (140)\n140::AotModelRuntime (DualWeightBank + RFC 1857 _lib LAST)\n140::{WritePriorityRwLock, DualWeightBank, AotExecutionRequest, ModelPoolLease}" as EXT_140_AOT <<external, L3 synop-nn/jit 140>> #F8FAFC;line:64748B
+class "Frozen L0/L1 PAL, HAL & Deferred Free (011..086)\n011::SymDimId | 013::ExecutionContext (32B) | 039::{MappedFile, CacheLinePadded}\n042::{ForkEpochStamp, MonotonicClock} | 051::{StreamKey (24B), StreamPriority, StreamLeaseKind}\n052::{HardwareDevice, ExecutionStream} | 086::DeferredFreeDispatcher" as EXT_L0_L1 <<external, L0..L1 opschema + pal + hal + compute>> #F8FAFC;line:64748B
+
+' Clean 3 / 3 / 2 Grid Layout
+SynopModelHandle -[hidden]right-> SynopModelContainer
+SynopModelContainer -[hidden]right-> AotStreamAffinity
+
+SynopModelLoadOptions -[hidden]right-> SynopExtOpTable
+SynopExtOpTable -[hidden]right-> SynopExtOpEntry
+
+SynopRunStats -[hidden]right-> SynopSwapReceipt
+
+SynopModelHandle -[hidden]down-> SynopModelLoadOptions
+SynopModelContainer -[hidden]down-> SynopExtOpTable
+AotStreamAffinity -[hidden]down-> SynopExtOpEntry
+SynopModelLoadOptions -[hidden]down-> SynopRunStats
+SynopExtOpTable -[hidden]down-> SynopSwapReceipt
+
+' Internal Relationships
+SynopModelHandle .right.> SynopModelContainer : "MAGIC_MODEL (SYNM)\nArc<OpaqueHandleBox>"
+SynopModelContainer *-right- AotStreamAffinity : "WritePriorityRwLock"
+SynopModelContainer .down.> SynopModelLoadOptions : "create_with_external_weights()"
+SynopModelContainer *-down- SynopExtOpEntry : "static_ext_ops:\nBox<[...]>"
+SynopModelLoadOptions o-right- SynopExtOpTable : "ext_op_table_ptr\n(nullable)"
+SynopExtOpTable o-right- SynopExtOpEntry : "entries_ptr\nsnapshot_entries()"
+SynopModelContainer .down.> SynopRunStats : "run() / run_split_vjp()"
+SynopModelContainer .down.> SynopSwapReceipt : "swap_weights()"
+
+' External Tier Cleanly Below Package
+SynopRunStats -[hidden]down-> EXT_193_195
+SynopSwapReceipt -[hidden]down-> EXT_169_PARITY
+SynopSwapReceipt -[hidden]down-> EXT_140_AOT
+SynopExtOpEntry -[hidden]down-> EXT_L0_L1
+EXT_193_195 -[hidden]right-> EXT_169_PARITY
+EXT_169_PARITY -[hidden]right-> EXT_140_AOT
+EXT_140_AOT -[hidden]right-> EXT_L0_L1
+
+SynopModelContainer o-down- EXT_193_195 : "195::EdelLifecycleGuard +\n193::SynopWeightBinding (48B)"
+SynopRunStats ..> EXT_193_195 : "completion_fence:\n193::SynopEventToken (24B)"
+SynopSwapReceipt ..> EXT_193_195 : "drain_fence:\n193::SynopEventToken (24B)"
+SynopSwapReceipt ..> EXT_169_PARITY : "1:1 48B bit-identical\n(0 mandatory L5 dep)"
+SynopModelContainer o-down- EXT_140_AOT : "Arc<140::AotModelRuntime>\n+ WritePriorityRwLock"
+SynopModelContainer ..> EXT_L0_L1 : "052 Stream/Device +\n039::MappedFile"
+AotStreamAffinity ..> EXT_L0_L1 : "051::StreamKey (24B)"
+
+legend bottom
+  **Class 197 Invariants (crates/synop-ffi/src/aot_facade.rs — EXACT 8 Concrete Owned Types · Gate 0 §2.2 #2 Standalone AOT C99 Facade)**
+  • **0.0ms Dual-Bank Hot-Swap & Zero Stale Weight Mix**: SynopModelContainer wraps Arc<140::AotModelRuntime> (DualWeightBank + RFC 1857 _lib LAST) and 140::WritePriorityRwLock
+    for starvation-free AotStreamAffinity (32B) cutover, full-update 48B SynopWeightBinding verification (P10-R6), and split-VJP execution with 64B SynopRunStats telemetry.
+  • **Distinct 48B SynopSwapReceipt (0 Mandatory L5 Serve Dependency)**: Owned directly by synop-ffi::aot_facade so core libsynop has 0 mandatory dependency on L5 synop-serve, while
+    maintaining 1:1 bit-identical 48B layout parity with 169::WeightSwapReceipt (embedding 24B SynopEventToken @16..40 == 051::HalEventToken; optional cfg(feature="serve") From).
+  • **Clean Standalone Deployment**: SynopExtOpTable (32B) & SynopExtOpEntry (32B) inject static C99 custom ops with 0 libtorch, 0 OSSProxyExecutor, 0 system(), and 0 Python/V8 runtime.
+endlegend
+
+@enduml

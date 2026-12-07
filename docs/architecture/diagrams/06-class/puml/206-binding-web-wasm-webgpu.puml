@@ -1,0 +1,194 @@
+@startuml SynOP_Class_206_Binding_Web_Wasm_Webgpu
+title SynOP Class 206 — bindings/synop-web/{src/*.rs,ts/web_tensor.ts} (#![no_std] + alloc WASM32/WebGPU, ops-core 64 Inference Ops, 0/13 PAL, 0 L6, 0 synop-ffi)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-web/{src/*.rs,ts/web_tensor.ts} (EXACT 8 Concrete Types · #![no_std] + alloc · ops-core 64 Ops ONLY · 0/13 OS PAL · 0 L6 · 0 synop-ffi DSO)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): TS WebTensor | Engine | Streaming Model Loader
+  class "WebTensor<D, Sh>" as TsWebTensor <<ts, class, Disposable, AsyncDisposable, 0 FinalizationRegistry>> #E0E7FF;line:4F46E5 {
+    -handle: WasmTensorHandle  [ECMA private field]
+    +readonly dtype: D  [D extends WebDTypeLiteral]
+    +readonly shape: Sh  [Sh extends readonly number[]]
+    -disposed: boolean  [ECMA private field]
+    .. Declarations pruned & audited by 036::TsWebEdgePrunedEmitter ..
+    --
+    +[Symbol.dispose](): void  [handle.destroy() -> gpuBuffer.destroy()!]
+    +async [Symbol.asyncDispose](): Promise<void>  [onSubmittedWorkDone + destroy]
+    +async toTypedArrayAsync(): Promise<WebTypedArrayForDType<D>>
+    +get disposed(): boolean
+  }
+
+  class WasmWebGpuEngine <<wasm32, no_std, wasm_bindgen, ops-core 64 Inference Only>> #DBEAFE;line:2563EB {
+    -gpu_device: Option<web_sys::GpuDevice>  [None -> WASM SIMD128 fallback]
+    -gpu_queue: Option<web_sys::GpuQueue>
+    -op_table: CoreOpTableView  [010; 32B wasm32; 64 ops-core ONLY]
+    -caps: WebGpuCapabilityProbe  [48B repr(C) wasm32 == 64b]
+    -memory_pool: WasmLinearMemoryPool
+    -kernel_cache: WgslKernelCache
+    -disposed: bool
+    .. const_assert: (FeatureGateMask & (MODE_TRAIN | OPS_COMM)) == 0 ..
+    --
+    +{static} async init(prefer_webgpu: bool): Result<Self, WasmError>
+    +capabilities(&self): WebGpuCapabilityProbe
+    +dispatch_op(&mut self, opcode_raw: u32, inputs: &[&#38;WasmTensorHandle],\n    attr_bytes: &[u8]): Result<WasmTensorHandle, WasmError>
+    +  [rejects non-OPS_CORE -> OpPrunedNotInOpsCore; 0 mid-graph readback]
+    +async synchronize(&self): Result<(), WasmError>  [on_submitted_work_done]
+    +destroy(&mut self)  [destroys pipelines, pool & gpu_device]
+  }
+
+  class WasmModelLoader <<wasm32, no_std, ReadableStream 16 MiB Chunks>> #CCFBF1;line:0D9488 {
+    -chunk_size_bytes: u32  [default 16 MiB bounded linear RAM buffer]
+    -format_kind: u8  [0=Safetensors, 1=GgufV3 Q4_0/Q4_K/Q6_K/Q8_0]
+    -bytes_streamed: u64
+    -max_gpu_buffer_size: u64  [from WebGpuCapabilityProbe]
+    -loaded_tensor_count: u32
+    .. Streams direct to GPUBuffer via queue.write_buffer (0 pre-dequant) ..
+    --
+    +{static} new(chunk_size_bytes: u32, caps: &WebGpuCapabilityProbe): Result<Self, WasmError>
+    +async load_from_readable_stream(&mut self, stream: web_sys::ReadableStream,\n    engine: &mut WasmWebGpuEngine): Result<Vec<(String, WasmTensorHandle)>, WasmError>
+  }
+
+  ' Row 2 (3): Tensor Handle | Linear Memory Pool | WGSL Kernel Cache
+  class WasmTensorHandle <<wasm32, no_std, wasm_bindgen, Deterministic VRAM Free>> #DBEAFE;line:2563EB {
+    -meta: TensorMetaSpec  [012; 88B no_std: shape + format + layout]
+    -device_kind: DeviceKind  [011::DeviceKind::WEBGPU = 8 | CPU = 1]
+    -byte_len: u64  [checked_byte_size]
+    -gpu_buffer: Option<web_sys::GpuBuffer>  [STORAGE | COPY_DST | COPY_SRC]
+    -host_slab: Option<(Box<[u8]>, u64)>  [SIMD128 fallback + grow_epoch]
+    -disposed: bool
+    --
+    +destroy(&mut self)  [idempotent; calls gpu_buffer.destroy() immediately!]
+    +is_disposed(&self): bool
+    +byte_len(&self): u64 | +rank(&self): u8 | +dtype_tag(&self): u32
+    +async readback_bytes(&self, device: &GpuDevice,\n    queue: &GpuQueue): Result<Uint8Array, WasmError>
+    +  [explicit MAP_READ staging copy immune to memory.grow detachment]
+  }
+
+  class WasmLinearMemoryPool <<wasm32, no_std, 32-bit Cap + grow_epoch Guard>> #CCFBF1;line:0D9488 {
+    -max_linear_bytes: u32  [default 1 GiB; hard cap <= 0x7FFF_FFFF]
+    -allocated_bytes: u32
+    -observed_mem_pages: u32  [core::arch::wasm32::memory_size(0)]
+    -grow_epoch: u64  [bumps on memory.grow; detects detached views]
+    -free_slabs: alloc::collections::BTreeMap<u32, Vec<Box<[u8]>>>
+    --
+    +{static} new(max_linear_bytes: u32): Result<Self, WasmError>
+    +refresh_grow_epoch(&mut self): u64
+    +alloc_staging(&mut self, byte_len: u32): Result<(Box<[u8]>, u64), WasmError>
+    +  [checked 32-bit cap -> OutOfLinearMemory instead of WASM trap]
+    +recycle_staging(&mut self, buf: Box<[u8]>)
+    +verify_view_not_detached(&mut self, expected_epoch: u64): Result<(), WasmError>
+  }
+
+  class WgslKernelCache <<wasm32, no_std, 138::WebGpuWgslEmitter Parity>> #CCFBF1;line:0D9488 {
+    -pipelines: alloc::collections::BTreeMap<u64, web_sys::GpuComputePipeline>
+    -max_cached_pipelines: usize  [default 256]
+    -enable_f16: bool  [gated by caps.has_f16()]
+    -enable_subgroups: bool  [gated by caps.has_subgroups()]
+    -max_storage_buffers_per_stage: u32  [clamped <= caps limit, def 8]
+    .. WGSL shader contract parity with 138::WebGpuWgslEmitter (FMT_WEBGPU_WGSL=11) ..
+    --
+    +{static} new(caps: &WebGpuCapabilityProbe): Self
+    +get_or_compile(&mut self, device: &GpuDevice, opcode: OpCode,\n    format: StorageFormat, wgsl_src: &str): Result<&#38;GpuComputePipeline, WasmError>
+    +clear(&mut self)
+  }
+
+  ' Row 3 (2): 48B Capability Probe & no_std WasmError
+  class WebGpuCapabilityProbe <<wasm32, no_std, repr(C), EXACT 48B wasm32==64b, align(8)>> #FEF3C7;line:D97706 {
+    +max_buffer_size: u64  [@0..8; 0 usize / 0 ptr fields!]
+    +max_storage_buffer_binding_size: u64  [@8..16]
+    +max_compute_workgroup_storage_size: u32  [@16..20]
+    +max_compute_invocations_per_workgroup: u32  [@20..24]
+    +max_compute_workgroups_per_dimension: u32  [@24..28]
+    +max_storage_buffers_per_shader_stage: u32  [@28..32]
+    +feature_flags: u32  [@32..36; WEBGPU=0x01|F16=0x02|SUBGRP=0x04|TS=0x08|SIMD128=0x10|SAB=0x20]
+    +min_storage_buffer_offset_alignment: u32  [@36..40]
+    +preferred_workgroup_size: u32  [@40..44]
+    +_pad: u32  [@44..48; zeroed, 0B implicit pad]
+    --
+    +{static} from_gpu_adapter(adapter: &web_sys::GpuAdapter): Self
+    +{static} const simd128_fallback(): Self
+    +const has_webgpu(&self): bool | +const has_f16(&self): bool | +const has_subgroups(&self): bool
+    +const to_device_caps_summary(&self): DeviceCapabilitiesSummary  [013; 88B]
+  }
+
+  enum WasmError <<wasm32, no_std, error enum, From to JsValue>> #F3E8FF;line:7C3AED {
+    WebGpuUnavailable = 1 | AdapterRequestFailed = 2
+    DeviceLost { reason_code: u32 } = 3
+    OutOfLinearMemory { requested: u32, limit: u32 } = 4
+    LinearMemoryDetached { expected_epoch: u64, actual_epoch: u64 } = 5
+    BufferSizeLimitExceeded { requested: u64, max_buffer_size: u64 } = 6
+    WgslCompileError { opcode: u32 } = 7
+    OpPrunedNotInOpsCore { opcode: u32 } = 8
+    StreamParseError { byte_offset: u64 } = 9 | AlreadyDisposed = 10
+    DType(DTypeFormatError) = 11 | Schema(OpSchemaError) = 12
+    --
+    +const error_code(&self): u32
+    +into_js_value(self): JsValue  [sets .synopWasmCode; 0 std::error]
+  }
+}
+
+class "Linked #![no_std] synop-opschema (010..013)\nfeatures = [ops-core] ONLY: CoreOpTableView (32B wasm32)\nOpCode | FeatureGateMask | DeviceKind::WEBGPU = 8\nTensorMetaSpec (88B) | DeviceCapabilitiesSummary (88B)" as EXT_010_013 <<external, linked no_std ops-core 010..013>> #F8FAFC;line:64748B
+class "Linked #![no_std] synop-dtype (001..009)\nStorageFormat | ScalarDType | FloatSpec\nQuantScheme | QuantBlockSpec | GgufBlockCodec | DTypeFormatError\n(default-features = false; ZERO std linkage)" as EXT_001_009 <<external, linked no_std crate 001..009>> #F8FAFC;line:64748B
+class "Contract-Only Parity (0 Cargo Dep on hal / nn / ffi / framework)\n138::WebGpuWgslEmitter (FMT_WEBGPU_WGSL = 11; NOT 065!)\n036::TsWebEdgePrunedEmitter (audit_zero_l6_and_pal_symbols)\n191 Safetensors/GGUF v3 wire format | 0/13 OS PAL | 0 native DSO" as EXT_138_036 <<external, contract parity 138/036/191>> #F8FAFC;line:64748B
+
+' Clean 3 / 3 / 2 Grid Layout
+TsWebTensor -[hidden]right-> WasmWebGpuEngine
+WasmWebGpuEngine <-right.. WasmModelLoader : "streams <= 16 MiB chunks\ninto GPUBuffer"
+
+WasmTensorHandle -[hidden]right-> WasmLinearMemoryPool
+WasmLinearMemoryPool -[hidden]right-> WgslKernelCache
+
+WebGpuCapabilityProbe -[hidden]right-> WasmError
+
+TsWebTensor *-down- WasmTensorHandle : "handle\nSymbol.dispose -> destroy()"
+WasmWebGpuEngine *-down- WasmLinearMemoryPool : "memory_pool"
+WasmWebGpuEngine *-down- WgslKernelCache : "kernel_cache"
+WasmWebGpuEngine .down.> WasmTensorHandle : "dispatch_op() ->"
+WasmModelLoader -[hidden]down-> WgslKernelCache
+
+WasmTensorHandle -[hidden]down-> WebGpuCapabilityProbe
+WasmLinearMemoryPool -[hidden]down-> WebGpuCapabilityProbe
+WgslKernelCache -[hidden]down-> WasmError
+
+' Clean Collaborations to Row 3
+WasmWebGpuEngine *-- WebGpuCapabilityProbe : "caps (48B)"
+WgslKernelCache .down.> WebGpuCapabilityProbe : "f16 / subgroups caps"
+WasmModelLoader .down.> WebGpuCapabilityProbe : "max_gpu_buffer_size"
+WgslKernelCache .down.> WasmError : "WgslCompileError"
+WasmLinearMemoryPool .down.> WasmError : "Detached / OOM"
+
+' Strictly Bottom Single-Row Externals
+WebGpuCapabilityProbe -[hidden]down-> EXT_010_013
+WebGpuCapabilityProbe -[hidden]down-> EXT_001_009
+WasmError -[hidden]down-> EXT_138_036
+EXT_010_013 -[hidden]right-> EXT_001_009
+EXT_001_009 -[hidden]right-> EXT_138_036
+
+WasmTensorHandle .down.> EXT_010_013 : "88B TensorMetaSpec\nDeviceKind::WEBGPU = 8"
+WebGpuCapabilityProbe .down.> EXT_010_013 : "to_device_caps_summary()"
+WasmError .down.> EXT_001_009 : "DTypeFormatError"
+WasmModelLoader ..> EXT_001_009 : "QuantBlockSpec /\nGgufBlockCodec"
+WgslKernelCache ..> EXT_138_036 : "FMT_WEBGPU_WGSL = 11\n138 parity (0 Cargo dep)"
+
+legend bottom
+  **Class 206 Invariants (bindings/synop-web/ — EXACT 8 Concrete Types · #![no_std] + alloc Sandbox · P10-R14 Reconciled)**
+  • **Compile-Time Sandbox Isolation (GATE-01/04/09, INV-5/9)**: Links ONLY #![no_std] synop-dtype + synop-opschema(ops-core 64 inference ops); 0/13 OS PAL syscalls (no synop-hal), 0 L6 synop-framework symbols, 0 synop-ffi native DSOs, and 0 std::fs/mmap.
+  • **Browser Memory & Streaming Safety**: WasmLinearMemoryPool enforces a hard 2 GiB cap and bumps grow_epoch on wasm32::memory_size(0) growth to prevent detached ArrayBuffer UB; WasmModelLoader streams <= 16 MiB ReadableStream chunks directly to GPUBuffer (0 pre-dequantization).
+  • **Architecture-Invariant Probe & Deterministic VRAM Free**: WebGpuCapabilityProbe (48B repr(C), 0 usize/ptr fields) has identical layout on wasm32 and 64-bit hosts; WebTensor<D, Sh>::[Symbol.dispose]() invokes gpuBuffer.destroy() immediately (0 FinalizationRegistry); WGSL parity matches 138::WebGpuWgslEmitter (FMT_WEBGPU_WGSL=11, NOT 065).
+endlegend
+
+@enduml

@@ -1,0 +1,221 @@
+@startuml SynOP_Class_196_Ffi_Core_Ir_And_Plugins
+title SynOP Class 196 — crates/synop-ffi/src/{ir_builder,jit_export,plugin_registry,framework_ext}.rs (O(1) synop_ir_emit_op, 48B SynopJitCallable, RFC 1857 FfiPluginRegistry & Strictly cfg-Gated L6 FrameworkExtBridge)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam nodesep 44
+skinparam ranksep 42
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-ffi/src/{ir_builder,jit_export,plugin_registry,framework_ext}.rs (EXACT 9 Concrete Types · O(1) IR Emit · RFC 1857 Drop Order · GATE-04 Strict cfg feature='framework' Isolation)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: Emit Spec, IR Module Builder & JIT Callable (Adjacent Pairs — 0 Crossing!)
+  class SynopIrEmitSpec <<rust, Pure C99 POD, repr(C), EXACT 64B = 1x64B CL, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +struct_size: u32  [@0..4; MUST == 64]
+    +opcode: u32  [@4..8; 010::OpCode 0x0001..0x7FFF Core | ge 0x8000 OOT]
+    +block_id: u32  [@8..12; 131::BlockId, 1=ENTRY]
+    +device_kind: u32  [@12..16; 011::DeviceKind]
+    +device_index: u32  [@16..20; 011::DeviceId]
+    +path_id_raw: u32  [@20..24; 0=None, else 011::PathId]
+    +sharding_spec_id: u32  [@24..28; 0=None, else 011::ShardingSpecId]
+    +node_state_flags: u16  [@28..30; 131::IrNode::STATE_*]
+    +num_inputs: u16  [@30..32; length of inputs_ptr]
+    +inputs_ptr: *const u32  [@32..40; array of 131::ValueId u32]
+    +attrs_ptr: *const SynopAttrEntry  [@40..48; array of 193 40B attrs]
+    +nested_regions_ptr: *const u32  [@48..56; optional 011::RegionId array]
+    +num_attrs: u16  [@56..58]
+    +num_nested_regions: u16  [@58..60]
+    +expected_outputs: u16  [@60..62; out_vals capacity]
+    +_pad: [u8; 2]  [@62..64; explicit zeroed pad]
+    --
+    +{static} STRUCT_SIZE: u32 = 64
+    +validate(&self): Result<(), FfiError>
+  }
+
+  class CAbiIrModuleBuilder <<rust, service, Send + Sync, O(1) synop_ir_emit_op Facade over 132 DirectIrImporter>> #CCFBF1;line:0D9488 {
+    -store: Arc<SsaIrStore>  [131]
+    -importer: Mutex<Option<DirectIrImporter>>  [132; taken once on seal()]
+    -sealed_module_id: Option<IrModuleId>
+    -probe_signature: AtomicU64  [141::ActiveProbeSignature; 0 == 0.0% bypass]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} begin(store: Arc<SsaIrStore>, reg: OpRegistrySnapshot,\n    exec_ctx: ExecutionContext, policy: CapturePolicy): Result<Self, FfiError>
+    +unsafe emit_op(&self, spec: &SynopIrEmitSpec, out_vals: &mut [u32]): Result<usize, FfiError>
+    +create_nested_region(&self, parent: RegionId, kind: u8,\n    num_args: u16, num_yields: u16): Result<(RegionId, BlockId), FfiError>
+    +set_block_yields(&self, block: BlockId, yields: &[ValueId]): Result<(), FfiError>
+    +attach_probe_signature(&self, sig: ActiveProbeSignature): Result<(), FfiError>
+    +seal(&self): Result<IrModuleId, FfiError>
+    +module_id(&self): Result<IrModuleId, FfiError>
+  }
+
+  class SynopJitCallable <<rust, Pure C99 POD, repr(C), EXACT 48B, align(8), 0-Pad, P10-R9>> #E0E7FF;line:4F46E5 {
+    +struct_size: u32  [@0..4; MUST == 48]
+    +abi_version: u32  [@4..8; 0x0001_0003]
+    +entry_fn: Option<SynopJitEntryFn>  [@8..16; NPO direct extern "C" fnptr]
+    +jit_handle: *mut c_void  [@16..24; Arc<OpaqueHandleBox<139::JitExecHandle>>]
+    +guard_key_lo: u64  [@24..32; prefix of 32B 136::GuardKey]
+    +probe_signature: u64  [@32..40; 141::ActiveProbeSignature; 0=bypass]
+    +input_arity: u16  [@40..42]
+    +output_arity: u16  [@42..44]
+    +flags: u32  [@44..48; WX_SEALED | HAS_TMA_FALLBACK | SPLIT_VJP]
+    --
+    +{static} STRUCT_SIZE: u32 = 48
+    +{static} FLAG_WX_SEALED = 0x01 | HAS_TMA_FALLBACK = 0x02 | SPLIT_VJP = 0x04
+    .. Non-Nominal 0-Cost Fn Alias ..
+    SynopJitEntryFn = extern "C" fn(*const SynopTensorDesc, usize,
+      *mut SynopTensorDesc, usize, *const SynopExecutionContext) -> SynopStatus
+  }
+
+  ' Row 2: HostApiVTable, OotOpDescriptor (Adjacent!) & InMemoryJitFnPtrExporter (under SynopJitCallable!)
+  class SynopHostApiVTable <<rust, Pure C99 POD, repr(C), EXACT 64B = 1x64B CL, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +struct_size: u32  [@0..4; MUST == 64]
+    +host_abi_version: u32  [@4..8; 0x0001_0003]
+    +host_ctx: *mut c_void  [@8..16; opaque host registry ctx]
+    +register_oot_op: Option<extern "C" fn(...) -> SynopStatus>  [@16..24]
+    +register_analyzer_vtable: Option<extern "C" fn(...) -> SynopStatus>  [@24..32]
+    +set_last_error: Option<extern "C" fn(*mut c_void, SynopStatus, *const c_char, usize)>  [@32..40]
+    +query_core_op_count: Option<extern "C" fn(*const c_void) -> u32>  [@40..48]
+    +feature_bits: u64  [@48..56; 40-bit ADR-015 feature bits]
+    +_reserved: u64  [@56..64; MUST be 0]
+    --
+    +{static} STRUCT_SIZE: u32 = 64
+    .. Entrypoint Passed to Plugin DSO ..
+    synop_plugin_init(host: *const SynopHostApiVTable) -> SynopStatus
+  }
+
+  class SynopOotOpDescriptor <<rust, Pure C99 POD, repr(C), EXACT 64B = 1x64B CL, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +struct_size: u32  [@0..4; MUST == 64]
+    +requested_opcode: u32  [@4..8; 0=auto ge 0x8000, explicit ge 0x8000]
+    +qualified_name_ptr: *const c_char  [@8..16; "vendor::op"; core/synop rejected]
+    +qualified_name_len: u32  [@16..20]
+    +arity_in: u8  [@20..21; 0xFF=variadic]
+    +arity_out: u8  [@21..22; 0xFF=variadic]
+    +_pad0: [u8; 2]  [@22..24; explicit zeroed pad]
+    +op_flags: u64  [@24..32; 010::OpFlags DEFINED_MASK checked]
+    +infer_meta_fn: Option<extern "C" fn(...) -> SynopStatus>  [@32..40]
+    +dispatch_fn: Option<extern "C" fn(...) -> SynopStatus>  [@40..48]
+    +drop_ctx_fn: Option<extern "C" fn(*mut c_void)>  [@48..56; runs BEFORE dlclose]
+    +plugin_ctx: *mut c_void  [@56..64]
+    --
+    +{static} STRUCT_SIZE: u32 = 64 | OOT_OPCODE_BASE: u32 = 0x8000
+    +unsafe validate(&self): Result<(&#38;str, OpFlags), FfiError>
+  }
+
+  class InMemoryJitFnPtrExporter <<rust, service, Send + Sync, 139 JIT + 039 W^X RX + 140 AOT SharedLib Emit>> #CCFBF1;line:0D9488 {
+    -compiler: Arc<InMemoryJitCompiler>  [139]
+    -aot_emitter: Arc<AotSharedLibEmitter>  [140]
+    -ir_store: Arc<SsaIrStore>  [131]
+    -wx_trampolines: RwLock<Vec<Arc<JitWxRegion>>>  [039 1-shot W^X RX]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(compiler: Arc<InMemoryJitCompiler>,\n    aot_emitter: Arc<AotSharedLibEmitter>, ir_store: Arc<SsaIrStore>): Arc<Self>
+    +compile_jit_fnptr(&self, module_id: IrModuleId, reg: &PathRegistry,\n    probe_slot: Option<&#38;dyn ProbeExtensionSlot>,\n    compile_ctx: &CompileContext<'_>, guard_key: GuardKey): Result<SynopJitCallable, FfiError>
+    +emit_shared_lib(&self, module_id: IrModuleId, reg: &PathRegistry,\n    probe_slot: Option<&#38;dyn ProbeExtensionSlot>, cfg: &AotEmitConfig,\n    out_lib: &Path, out_manifest: &Path): Result<AotSidecarManifest, FfiError>
+  }
+
+  ' Row 3: FfiPluginRegistry (under VTable/OotOp!) & Strictly cfg(feature="framework") L6 Bridge (Adjacent!)
+  class FfiPluginRegistry <<rust, service, Send + Sync, RFC 1857 _loaded_libs STRICTLY LAST, ExplicitAbsPathOnly>> #CCFBF1;line:0D9488 {
+    -dispatcher: Arc<KernelDispatcher>  [072 Tier-2 ArcSwap<ExtOpRegistry>]
+    -analyzer_host: Arc<AnalyzerPluginHost>  [154 56B AnalyzerPluginVTable]
+    -plugin_records: RwLock<Vec<(u64, Vec<OpCode>, Vec<AnalyzerPluginId>)>>
+    -next_plugin_id: AtomicU64
+    .. STRICTLY LAST FIELD (RFC 1857 Drop Order Proof) ..
+    -_loaded_libs: RwLock<Vec<(u64, Arc<DynamicLib>)>>  [040; drops AFTER all ops/analyzers]
+    --
+    +{static} new(dispatcher: Arc<KernelDispatcher>,\n    analyzer_host: Arc<AnalyzerPluginHost>): Arc<Self>
+    +load_plugin_explicit(&self, abs_path: &Path): Result<u64, FfiError>
+    +unsafe register_oot_op_from_c(&self, desc: &SynopOotOpDescriptor,\n    lib: Arc<DynamicLib>): Result<OpCode, FfiError>
+    +unsafe register_analyzer_from_c(&self, vtable: &AnalyzerPluginVTable,\n    lib: Arc<DynamicLib>): Result<AnalyzerPluginId, FfiError>
+    +unload_plugin(&self, plugin_handle: u64): Result<(), FfiError>
+  }
+
+  class SynopFrameworkHandle <<rust, Pure C99 POD, repr(transparent), EXACT 8B, cfg feature="framework" ONLY, GATE-04>> #FEE2E2;line:DC2626 {
+    .. STRICTLY #[cfg(feature = "framework")] — Absent from Core libsynop DSO! ..
+    +0: *mut c_void  [@0..8; Arc<OpaqueHandleBox<FrameworkExtBridge>>]
+    --
+    +{static} NULL: Self = Self(null_mut())
+    +const is_null(self): bool
+    .. GATE-04 Isolation (Ordinals 401..=412) ..
+    0 L6 symbols exported when not(feature = "framework")
+  }
+
+  class FrameworkExtBridge <<rust, service, Send + Sync, cfg feature="framework" ONLY, GATE-04 L6 Isolation>> #FEE2E2;line:DC2626 {
+    .. STRICTLY #[cfg(feature = "framework")] — 0 Core DSO Link Dependency! ..
+    -control_plane: Arc<ControlPlane>  [170::ControlPlane]
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(control_plane: Arc<ControlPlane>): Arc<Self>
+    +current_run_epoch(&self): RunEpochId  [170 16B Pure C99 POD]
+    +push_step_boundary(&self, step: u64, microbatch: u32, phase_u8: u8): Result<(), FfiError>
+    +request_atomic_checkpoint(&self, target_step: u64, milestone: bool, tag: &str): Result<(), FfiError>
+  }
+}
+
+class "Core ABI & Firewall (193 / 194)\n193::{SynopStatus, SynopTensorDesc, SynopExecutionContext, SynopAttrEntry (40B)}\n194::{PanicFirewall, FfiError, OpaqueHandleBox}" as EXT_193_194 <<external, synop-ffi 193..194>> #F8FAFC;line:64748B
+class "Frozen L0/L1 OpSchema, PAL & Dispatch (010..072)\n010::{OpCode, OpFlags} | 011::{DeviceHandle, PathId, RegionId, ShardingSpecId}\n013::CompileContext | 039::JitWxRegion | 040::DynamicLib (ExplicitAbsPathOnly)\n042::ForkEpochStamp | 072::{KernelDispatcher, OpRegistrySnapshot}" as EXT_L0_L1 <<external, L0..L1 opschema + pal + compute>> #F8FAFC;line:64748B
+class "Frozen L3 JIT, IR, Probes & Inspect Plugins (107..154)\n107::PathRegistry | 131::{IrModuleId, BlockId, ValueId, SsaIrStore}\n132::{DirectIrImporter, CapturePolicy} | 136::GuardKey\n139::{InMemoryJitCompiler, JitExecHandle} | 140::{AotSharedLibEmitter, AotEmitConfig, AotSidecarManifest}\n141::{ActiveProbeSignature, ProbeExtensionSlot} | 154::{AnalyzerPluginHost, AnalyzerPluginId, AnalyzerPluginVTable (56B)}" as EXT_L3_JIT <<external, L3 nn/jit + inspect 107..154>> #F8FAFC;line:64748B
+class "OPTIONAL L6 Framework ControlPlane (170 — cfg feature='framework' ONLY)\n170::{ControlPlane, RunEpochId (16B)}\nSTRICTLY OMITTED from core libsynop DSO (GATE-04)" as EXT_170_OPT <<external, OPTIONAL L6 170 cfg framework>> #FEF2F2;line:DC2626
+
+' Clean 3 / 3 / 3 Grid Layout (Every Connected Pair Directly Adjacent!)
+SynopIrEmitSpec -[hidden]right-> CAbiIrModuleBuilder
+CAbiIrModuleBuilder -[hidden]right-> SynopJitCallable
+
+SynopHostApiVTable -[hidden]right-> SynopOotOpDescriptor
+SynopOotOpDescriptor -[hidden]right-> InMemoryJitFnPtrExporter
+
+FfiPluginRegistry -[hidden]right-> SynopFrameworkHandle
+SynopFrameworkHandle -[hidden]right-> FrameworkExtBridge
+
+SynopIrEmitSpec -[hidden]down-> SynopHostApiVTable
+CAbiIrModuleBuilder -[hidden]down-> SynopOotOpDescriptor
+SynopJitCallable -[hidden]down-> InMemoryJitFnPtrExporter
+SynopHostApiVTable -[hidden]down-> FfiPluginRegistry
+SynopOotOpDescriptor -[hidden]down-> SynopFrameworkHandle
+InMemoryJitFnPtrExporter -[hidden]down-> FrameworkExtBridge
+
+' Internal Relationships (ZERO Box-Crossing Arrows!)
+CAbiIrModuleBuilder .left.> SynopIrEmitSpec : "emit_op() O(1)"
+InMemoryJitFnPtrExporter .up.> SynopJitCallable : "compile_jit_fnptr()"
+SynopHostApiVTable .right.> SynopOotOpDescriptor : "register_oot_op()"
+FfiPluginRegistry .up.> SynopHostApiVTable : "passes to synop_plugin_init()"
+FfiPluginRegistry .up.> SynopOotOpDescriptor : "register_oot_op_from_c()"
+SynopFrameworkHandle .right.> FrameworkExtBridge : "MAGIC_FRAMEWORK\n(cfg feature='framework')"
+
+' External Tier Cleanly Below Package
+FfiPluginRegistry -[hidden]down-> EXT_193_194
+FfiPluginRegistry -[hidden]down-> EXT_L0_L1
+SynopFrameworkHandle -[hidden]down-> EXT_L3_JIT
+FrameworkExtBridge -[hidden]down-> EXT_170_OPT
+EXT_193_194 -[hidden]right-> EXT_L0_L1
+EXT_L0_L1 -[hidden]right-> EXT_L3_JIT
+EXT_L3_JIT -[hidden]right-> EXT_170_OPT
+
+SynopIrEmitSpec ..> EXT_193_194 : "attrs_ptr ->\n193::SynopAttrEntry"
+FfiPluginRegistry o-down- EXT_L0_L1 : "040::DynamicLib (LAST)\n+ 072::KernelDispatcher"
+FfiPluginRegistry o-down- EXT_L3_JIT : "154::AnalyzerPluginHost"
+InMemoryJitFnPtrExporter o-down- EXT_L3_JIT : "139 JIT + 140 AOT\n+ 131::SsaIrStore"
+InMemoryJitFnPtrExporter o-down- EXT_L0_L1 : "039::JitWxRegion\n(1-shot W^X RX)"
+FrameworkExtBridge o-down- EXT_170_OPT : "cfg(feature='framework')\n170::ControlPlane"
+
+legend bottom
+  **Class 196 Invariants (crates/synop-ffi/src/{ir_builder,jit_export,plugin_registry,framework_ext}.rs — EXACT 9 Concrete Owned Types · P10-R9)**
+  • **O(1) Frozen IR Emission & W^X JIT Export**: CAbiIrModuleBuilder bridges synop_ir_emit_op (64B SynopIrEmitSpec) directly into 132::DirectIrImporter & 131::SsaIrStore;
+    InMemoryJitFnPtrExporter produces 48B SynopJitCallable (pinning 139::JitExecHandle + 039::JitWxRegion 1-shot W^X RX) and emits standalone AOT shared libraries via 140::AotSharedLibEmitter.
+  • **RFC 1857 Safe OOT Plugin Lifecycle**: FfiPluginRegistry enforces ExplicitAbsPathOnly (040::DynamicLib), rejects core::/synop:: namespaces (requiring opcode ge 0x8000), invokes
+    drop_ctx_fn on unload, and declares _loaded_libs: RwLock<Vec<(u64, Arc<DynamicLib>)>> STRICTLY LAST so every OOT op & 154::AnalyzerPlugin drops BEFORE dlclose().
+  • **GATE-04 Strict L6 Isolation (P10-R9)**: SynopFrameworkHandle (8B) and FrameworkExtBridge (ordinals 401..=412) compile ONLY under #[cfg(feature = "framework")]; default core
+    libsynop DSO has EXACT 0 L6 synop-framework symbols and 0 link dependencies on 170::ControlPlane.
+endlegend
+
+@enduml

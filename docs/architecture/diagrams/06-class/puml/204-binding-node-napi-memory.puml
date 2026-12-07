@@ -1,0 +1,170 @@
+@startuml SynOP_Class_204_Binding_Node_Napi_Memory
+title SynOP Class 204 — bindings/synop-node/src/*.rs (Pure C Node-API v9, Gate 0 Electron V8 Cage Probe & Threadsafe EDEL)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-node/src/*.rs (EXACT 7 Concrete Types · Pure C Node-API v9 · 0 V8 C++ · 0 node-gyp · 0 msvcp140 · 0 Event-Loop Block)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Gate 0 V8 Cage Probe | Per-Env State | Zero-Copy/Fallback Buffer Bridge
+  class V8MemoryCageProbe <<rust, napi-rs, repr(C), EXACT 32B, align(8), Gate 0 Electron Guard>> #FEF3C7;line:D97706 {
+    +probed_at_ns: u64  [@0..8]
+    +staging_budget_bytes: u64  [@8..16; default 64 MiB fallback cap]
+    +napi_version: u32  [@16..20; asserts >= 9]
+    +probe_napi_status: i32  [@20..24; raw napi_status from probe]
+    +cage_mode: u8  [@24..25; 0=ZeroCopyExt, 1=StagedFallback, 2=SABOnly]
+    +is_electron_sandbox: u8  [@25..26; 1 on Electron >= 21 V8 Sandbox]
+    +supports_float16_array: u8  [@26..27; ES2025 Float16Array]
+    +probed: u8  [@27..28]
+    +_pad: [u8; 4]  [@28..32; zeroed, 0B implicit pad]
+    --
+    +{static} probe_env(env: &napi::Env): napi::Result<Self>
+    +  [probes 64B napi_create_external_arraybuffer; latches mode=1 safely]
+    +const allows_zero_copy_external(&self): bool  [cage_mode == 0]
+    +const requires_staged_copy(&self): bool  [cage_mode != 0]
+  }
+
+  class NapiAddonEnvState <<rust, napi-rs, per-napi_env singleton, worker_threads safe>> #DBEAFE;line:2563EB {
+    -env_alive: Arc<AtomicBool>  [cleared in napi_add_env_cleanup_hook]
+    -cage_probe: V8MemoryCageProbe  [32B probed once per env]
+    -abi_handshake_u64: u64  [verified against 194::synop_abi_handshake]
+    -active_js_pins: AtomicUsize  [live JS_BUFFER_PINNED napi_refs]
+    -cleanup_hook_registered: bool
+    .. Stored via napi_set_instance_data (0 global mutable static races) ..
+    --
+    +{static} init_for_env(env: napi::Env): napi::Result<Arc<Self>>
+    +{static} current(env: &napi::Env): napi::Result<Arc<Self>>
+    +is_env_alive(&self): bool  [Acquire load]
+    +{static} extern "C" on_env_cleanup(arg: *mut c_void)  [0 panic across C ABI]
+  }
+
+  class ExternalBufferBridge <<rust, napi-rs, Zero-Copy + Electron Cage Fallback>> #CCFBF1;line:0D9488 {
+    -env_state: Arc<NapiAddonEnvState>
+    -max_import_bytes: u64
+    -fallback_copy_count: AtomicU64  [Electron cage fallback telemetry]
+    .. Rejects detached ArrayBuffer; bridges TypedArray / SAB / Arrow JS ..
+    --
+    +import_typed_array(&self, env: &napi::Env, js_val: JsUnknown,\n    dtype_tag: u32, shape: &[i64], read_only: bool): napi::Result<*mut SynopTensorHandle>
+    +export_to_arraybuffer(&self, env: &napi::Env,\n    handle: *mut SynopTensorHandle): napi::Result<JsObject>
+    +  [mode=0: 0B napi_create_external_arraybuffer; mode=1: V8-owned staged copy]
+    +export_arrow_buffers(&self, env: &napi::Env,\n    handle: *mut SynopTensorHandle): napi::Result<JsObject>
+  }
+
+  ' Row 2 (4): ErrorMapper | AsyncComputeTask | NapiTensor | 48B Threadsafe EDEL Deleter
+  class NapiErrorMapper <<rust, napi-rs, ZST service, Panic Firewall>> #E0E7FF;line:4F46E5 {
+    .. Zero-sized stateless mapper (sizeof == 0) ..
+    .. Maps 193::SynopStatus (0..21, 99) + 194::ErrorSlot (1032B) ..
+    --
+    +{static} check_status(status: SynopStatus, op_name: &'static str): napi::Result<()>
+    +  [P10-R5: reads synop_last_error_utf8(out_len: *mut usize) -> *const c_char]
+    +{static} map_status_code(status: SynopStatus): (&'static str, napi::Status)
+    +{static} guard_boundary<T, F: FnOnce() -> napi::Result<T>>(f: F): napi::Result<T>
+    +  [std::panic::catch_unwind firewall; 0 unwind into Node C ABI]
+  }
+
+  class NapiAsyncComputeTask <<rust, napi-rs, impl napi::Task, 0 Event-Loop Block>> #CCFBF1;line:0D9488 {
+    -op_kind: u8  [0=EmitEval, 1=JitRun, 2=ModelRun, 3=AwaitEvent]
+    -opcode: u32  [010::OpCode]
+    -retained_inputs: Vec<*mut SynopTensorHandle>  [pre-retained; dispose-safe]
+    -exec_ctx: SynopExecutionContext  [32B Copy; 193]
+    -model_handle: Option<*mut SynopModelHandle>
+    -env_state: Arc<NapiAddonEnvState>
+    -cancelled: Arc<AtomicBool>
+    --
+    +compute(&mut self): napi::Result<Vec<*mut SynopTensorHandle>>
+    +  [off JS thread: libuv + 044 work-stealing pool + GPU streams]
+    +resolve(&mut self, env: napi::Env, out: Vec<*mut SynopTensorHandle>): napi::Result<Vec<NapiTensor>>
+    +drop(&mut self)  [releases retained inputs on error/cancel]
+  }
+
+  class NapiTensor <<rust, napi-rs, napi class, Deterministic Dispose>> #DBEAFE;line:2563EB {
+    -raw: AtomicPtr<SynopTensorHandle>  [AcqRel swap null on dispose]
+    -env_state: Arc<NapiAddonEnvState>
+    -dtype_tag: u32  [001::SynopDTypeTag]
+    -device_kind: u32  [011::DeviceKind]
+    -rank: u8
+    -pinned_immutable: AtomicBool
+    .. Wrapped by 205::TypedTensor<D, Sh> (0 FinalizationRegistry) ..
+    --
+    +dispose(&self): napi::Result<()>  [idempotent synop_tensor_release]
+    +is_disposed(&self): bool
+    +cow_clone(&self): napi::Result<Self>  [O(1) synop_tensor_retain]
+    +shape_bigint(&self): napi::Result<Vec<BigInt>>  [0 53-bit truncation]
+    +to_array_buffer(&self, env: napi::Env): napi::Result<JsObject>
+    +borrow_raw_checked(&self): napi::Result<*mut SynopTensorHandle>  [ERR_DISPOSED]
+    +drop(&mut self)  [non-blocking safety net]
+  }
+
+  class NapiThreadsafeDeleter <<rust, napi-rs, repr(C) 48B ctx, align(8), EDEL GPU UAF Seal>> #FEF3C7;line:D97706 {
+    -js_buffer_ref: *mut c_void  [@0..8; napi_ref pinning JS ArrayBuffer]
+    -tsfn_raw: *mut c_void  [@8..16; unref'd napi_threadsafe_function]
+    -env_alive_ptr: *const AtomicBool  [@16..24; per-env multi-worker safe]
+    -pinned_byte_len: u64  [@24..32]
+    -pin_id: u64  [@32..40]
+    -flags: u32  [@40..44; 0x02 NEEDS_HOST_ALIVE | 0x08 JS_BUFFER_PINNED]
+    -released: AtomicBool  [@44..45; CAS false->true once]
+    -_pad: [u8; 3]  [@45..48; zeroed, 0B implicit pad]
+    --
+    +{static} pin_js_buffer(env: &napi::Env, js_buf: napi_value, byte_len: u64,\n    env_state: &Arc<NapiAddonEnvState>): napi::Result<SynopExternalDeleter>
+    +{static} unsafe extern "C" edel_is_env_alive(ctx: *const c_void): u32
+    +  [P10-R3: casts ctx -> env_alive_ptr; returns 1 alive / 0 dead]
+    +{static} unsafe extern "C" edel_deferred_free(ctx: *mut c_void)
+    +  [post-GPU fence: nonblocking TSFN -> napi_delete_reference; skips if dead]
+  }
+}
+
+class "synop-ffi ABI & Firewall (193 / 194)\n193::{SynopStatus (0..21, 99), SynopTensorDesc 256B, ExecCtx 32B}\n194::{ErrorSlot 1032B, synop_last_error_utf8(out_len)->*const c_char}\n194::{synop_abi_handshake, synop_tensor_retain/release}" as EXT_193_194 <<external, synop-ffi 193..194>> #F8FAFC;line:64748B
+class "AOT, Runtime Pool & Bridge Codegen (197 / 044 / 036)\n197::SynopModelContainer (Arc<140::AotModelRuntime>)\n044::IsolatedWorkStealingPool (0 JS event-loop block)\n036::NapiOpBridgeEmitter (bindings/synop-node/src/generated_ops.rs)" as EXT_197_036 <<external, aot & runtime 197/044/036>> #F8FAFC;line:64748B
+class "EDEL & Arrow C Data (195 / 148 / 051)\n195::{SynopExternalDeleter 32B: ctx@0, free@8, is_alive(*const c_void)->u32@16,\n  flags@24, lang=4@28, pad@29, abi_tag=0x0103@30}\n195::{EdelLifecycleGuard, ArrowExportEnvelope 216B} | 051::HalEventToken" as EXT_195_148 <<external, edel & arrow 195/148>> #F8FAFC;line:64748B
+
+' Clean Crossing-Free 3 / 4 Grid Layout
+V8MemoryCageProbe <-right-* NapiAddonEnvState : "cage_probe (32B)"
+NapiAddonEnvState <-right.. ExternalBufferBridge : "reads cage_mode\n& env_alive"
+
+NapiErrorMapper <-right.. NapiAsyncComputeTask : "check_status()\nguard_boundary()"
+NapiAsyncComputeTask .right.> NapiTensor : "resolve()\nwraps"
+NapiTensor -[hidden]right-> NapiThreadsafeDeleter
+
+V8MemoryCageProbe -[hidden]down-> NapiErrorMapper
+NapiAddonEnvState -[hidden]down-> NapiAsyncComputeTask
+ExternalBufferBridge -[hidden]down-> NapiTensor
+ExternalBufferBridge -[hidden]down-> NapiThreadsafeDeleter
+
+' Vertical Collaborations (Zero Crossings!)
+NapiAsyncComputeTask .up.> NapiAddonEnvState : "env_state"
+NapiTensor .up.> NapiAddonEnvState : "env_state"
+NapiTensor .up.> ExternalBufferBridge : "to_array_buffer()"
+ExternalBufferBridge .down.> NapiThreadsafeDeleter : "pin_js_buffer()\nJS_BUFFER_PINNED"
+
+' Bottom Single-Row Externals Aligned Directly Under Consumers
+NapiErrorMapper -[hidden]down-> EXT_193_194
+NapiAsyncComputeTask -[hidden]down-> EXT_197_036
+NapiThreadsafeDeleter -[hidden]down-> EXT_195_148
+EXT_193_194 -[hidden]right-> EXT_197_036
+EXT_197_036 -[hidden]right-> EXT_195_148
+
+NapiErrorMapper .down.> EXT_193_194 : "synop_last_error_utf8\nSynopStatus codes"
+NapiAsyncComputeTask .down.> EXT_197_036 : "ModelRun / 044 pool\n036 generated_ops.rs"
+NapiThreadsafeDeleter .down.> EXT_195_148 : "32B SynopExternalDeleter\nis_alive_fn(*const c_void)->u32"
+ExternalBufferBridge ..> EXT_195_148 : "from_external / export_view\nArrowExportEnvelope"
+
+legend bottom
+  **Class 204 Invariants (bindings/synop-node/src/*.rs — EXACT 7 Concrete Types · Pure C Node-API v9 · P10-R3 / P10-R4 / P10-R5 Reconciled)**
+  • **Gate 0 Electron >= 21 V8 Memory Cage Safety**: V8MemoryCageProbe (32B repr(C)) probes napi_create_external_arraybuffer once per napi_env; on napi_no_external_buffers_allowed it silently latches cage_mode=1 so ExternalBufferBridge falls back to V8-owned staged copies with 0 crashes.
+  • **Multi-Worker Safe Post-GPU-Fence EDEL (P10-R3)**: NapiThreadsafeDeleter (48B repr(C)) populates 32B 195::SynopExternalDeleter with is_alive_fn(ctx: *const c_void) -> u32 dereferencing per-env env_alive_ptr; unref'd TSFN releases napi_ref strictly after GPU HalEventToken completes without blocking Node exit.
+  • **Zero Event-Loop Blocking & Panic Firewall (P10-R4/R5)**: NapiAsyncComputeTask pre-retains inputs and runs compute on libuv + 044 pool; NapiErrorMapper guards FFI boundaries with catch_unwind and reads 194::synop_last_error_utf8(out_len: *mut usize) -> *const c_char.
+endlegend
+
+@enduml

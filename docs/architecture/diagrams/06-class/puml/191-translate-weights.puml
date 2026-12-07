@@ -1,0 +1,226 @@
+@startuml SynOP_Class_191_Translate_Weights
+title SynOP Class 191 — crates/synop-translate/src/weights/*.rs (ZeroPickleGuard 5/5, 64B-mmap Safetensors / GGUF v3 / .pt2 impl 156::WeightSource & Atomic Exporter)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-translate/src/weights/*.rs (EXACT 10 Concrete Types · All 3 Sources Directly impl 156::WeightSource P10-R11 · 0 E0793 · 0 Pickle)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Three Concrete WeightSource Loaders (All Directly impl 156::WeightSource)
+  class SafetensorsWeightSource <<rust, service, Send + Sync, impl 156::WeightSource (P10-R11), Sharded 64-Bit MappedFile>> #CCFBF1;line:0D9488 {
+    -manifest: ShardedWeightManifest  [156 PathNormalizer guarded]
+    -mapped_shards: Box<[Arc<MappedFile>]>  [039 >4GiB mmap]
+    -host_importer: Arc<ZeroCopyHostImporter>  [094]
+    -key_mapper: Arc<DeclarativeKeyAndLayoutMapper>
+    -guard: ZeroPickleGuard  [32B]
+    -registry: Arc<NetRegistry>  [155 frozen topology SSOT]
+    --
+    +{static} open_sharded(shard_paths: &[&Path], registry: Arc<NetRegistry>,\n    host_importer: Arc<ZeroCopyHostImporter>,\n    key_mapper: Arc<DeclarativeKeyAndLayoutMapper>,\n    guard: ZeroPickleGuard): TranslateResult<Self>
+    +mapped_shards(&self): &[Arc<MappedFile>]
+    .. impl 156::WeightSource (0 E0191) ..
+    +source_kind(&self): &'static str  ["safetensors"]
+    +manifest(&self): &ShardedWeightManifest
+    +hydrate_tensor(&self, entry, dev): ModelResult<Tensor>
+    +hydrate_batch(&self, entries, dev, out): ModelResult<()>
+    +backing_va_and_offset(&self, entry): Option<(u64, i64)>
+  }
+
+  class Pt2ArchiveWeightSource <<rust, service, Send + Sync, impl 156::WeightSource (P10-R11), Zero-Pickle .pt2 Raw mmap + as_strided>> #CCFBF1;line:0D9488 {
+    -manifest: ShardedWeightManifest
+    -mapped_archive: Arc<MappedFile>  [039 64-bit ZIP mmap]
+    -host_importer: Arc<ZeroCopyHostImporter>
+    -key_mapper: Arc<DeclarativeKeyAndLayoutMapper>
+    -guard: ZeroPickleGuard  [refuses 5/5 Pickle + ZIP-Slip]
+    -tied_dedup: HashMap<TiedStorageDedupKey, (u64, u64, Option<AliasGroupId>)>
+    -registry: Arc<NetRegistry>
+    --
+    +{static} open_zero_pickle(archive_path: &Path, registry: Arc<NetRegistry>,\n    host_importer: Arc<ZeroCopyHostImporter>,\n    key_mapper: Arc<DeclarativeKeyAndLayoutMapper>,\n    guard: ZeroPickleGuard): TranslateResult<Self>
+    +tied_storage_count(&self): usize
+    .. impl 156::WeightSource (0 E0191; 0 exec / 0 LibTorch) ..
+    +source_kind(&self): &'static str  ["pt2_zero_pickle"]
+    +manifest(&self) | +hydrate_tensor(&self, ...)
+    +hydrate_batch(&self, ...) | +backing_va_and_offset(&self, ...)
+  }
+
+  class GgufV3WeightSource <<rust, service, Send + Sync, impl 156::WeightSource (P10-R11), 64B mmap Zero-Copy + Anti-E0793 [u8; N]>> #CCFBF1;line:0D9488 {
+    -header: GgufV3HeaderInfo  [40B C99 POD]
+    -manifest: ShardedWeightManifest
+    -mapped_file: Arc<MappedFile>  [039 >4GiB LARGE_INTEGER]
+    -aligned_staging: Option<Arc<AlignedMemoryBlock>>  [legacy 32B fallback ONLY]
+    -host_importer: Arc<ZeroCopyHostImporter>
+    -key_mapper: Arc<DeclarativeKeyAndLayoutMapper>
+    -registry: Arc<NetRegistry>
+    -kv_metadata: HashMap<Arc<str>, Box<[u8]>>
+    -strict_64b_zero_copy: bool
+    --
+    +{static} GGUF_MAGIC = b"GGUF" | REQUIRED_VERSION = 3 | REQUIRED_ZERO_COPY_ALIGN = 64
+    +{static} open(path: &Path, registry: Arc<NetRegistry>,\n    host_importer: Arc<ZeroCopyHostImporter>,\n    key_mapper: Arc<DeclarativeKeyAndLayoutMapper>,\n    strict_64b_zero_copy: bool): TranslateResult<Self>
+    +const header(&self): GgufV3HeaderInfo
+    +kv_metadata(&self): &HashMap<Arc<str>, Box<[u8]>>
+    +decode_block_reference(&self, scheme: QuantScheme,\n    raw_bytes: &[u8], out_f32: &mut [f32]): TranslateResult<()>
+    .. impl 156::WeightSource (0B host dequant copy) ..
+    +source_kind(&self): &'static str  ["gguf_v3"] | +manifest / +hydrate_* / +backing_va_and_offset
+  }
+
+  ' Row 2 (3): Security Firewall & Format Fixed-Layout Structs
+  class ZeroPickleGuard <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 32B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +max_uncompressed_bytes: u64  [@0..8; default 64 GiB]
+    +max_header_bytes: u64  [@8..16; default 100 MiB]
+    +max_compression_ratio: u32  [@16..20; default 100x]
+    +max_archive_entries: u32  [@20..24; default 1_000_000]
+    +refuse_all_pickle_fallbacks: bool  [@24..25; invariant true (5/5)]
+    +forbid_symlinks: bool  [@25..26; blocks UNIX 0o120000 & reparse]
+    +forbid_compressed_tensor_blobs: bool  [@26..27; requires STORED=0]
+    +require_os_agnostic_posix_slash: bool  [@27..28; -> 040::PathNormalizer]
+    -_pad: [u8; 4]  [@28..32; explicit zeroed pad]
+    --
+    +{static} const strict_default(): Self
+    +validate_zip_entry(&self, raw_name: &str, unix_mode: u32,\n    comp: u64, uncomp: u64, method: u16, is_blob: bool): TranslateResult<String>
+    +reject_pickle_payload(&self, entry: &str, head: &[u8]): TranslateResult<()>
+    +validate_safetensors_header_len(&self, hdr: u64, file_len: u64): TranslateResult<()>
+  }
+
+  class TiedStorageDedupKey <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 24B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +storage_id: u64  [@0..8]
+    +storage_format: StorageFormat  [@8..16; 001 8B align 4]
+    +device: DeviceHandle  [@16..24; 011 8B align 4]
+    --
+    .. Zero-Copy Tied-Weight Preservation ..
+    Deduplicates shared .pt2 storage blobs so
+    011::AliasGroupId & 156::AliasGroupVerifier prove O(1) ties.
+  }
+
+  class GgufV3HeaderInfo <<rust, value, repr(C) Pure C99 POD, EXACT 40B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +tensor_count: u64  [@0..8]
+    +kv_metadata_count: u64  [@8..16]
+    +tensor_data_offset: u64  [@16..24; checked 64B aligned]
+    +file_byte_len: u64  [@24..32]
+    +version: u32  [@32..36; invariant == 3]
+    +data_alignment: u32  [@36..40; default 64B zero-copy]
+    --
+    +const is_64b_aligned(&self): bool
+  }
+
+  ' Row 3 (4): Clean Topological Order Left -> Right (Mapper -> Rule <- Blueprint | Exporter)
+  class DeclarativeKeyAndLayoutMapper <<rust, service, Send + Sync, Key Rename / Fused QKV Split / AliasGroupId Role Verifier>> #DBEAFE;line:2563EB {
+    -rules: Box<[WeightKeyRule]>
+    -strict_role_check: bool  [is_param / is_buffer / tied_alias]
+    --
+    +{static} new(rules: Vec<WeightKeyRule>, strict: bool): Self
+    +map_external_key(&self, raw_key: &str, reg: &NetRegistry)\n    : TranslateResult<(ParamPathId, LayoutRewriteKind, Option<[u32; 3]>)>
+    +verify_role_and_alias(&self, id: ParamPathId, is_param: bool,\n    is_buf: bool, alias: Option<AliasGroupId>, reg: &NetRegistry): TranslateResult<()>
+    +build_manifest(&self, family: &str, paths: &[&str], sizes: Vec<u64>,\n    sha256: Vec<[u8; 32]>, entries: Vec<WeightShardEntry>): TranslateResult<ShardedWeightManifest>
+  }
+
+  class WeightKeyRule <<rust, value, Clone + Eq + Send + Sync, Declarative Key & Layout Rule>> #DBEAFE;line:2563EB {
+    +source_pattern: Arc<str>  ["blk.{layer}.attn_qkv.weight"]
+    +target_template: Arc<str>  ["backbone::blocks.{layer}.attn.qkv"]
+    +target_role: NetRole  [155 2B NonZeroU16]
+    +layout_rewrite: LayoutRewriteKind  [187 1B]
+    +qkv_split_dims: Option<[u32; 3]>  [FusedQkvSplit]
+    +expect_tied_alias: bool
+    +is_buffer: bool
+    --
+    .. Pure Declarative Mapping (0 Arbitrary Exec) ..
+  }
+
+  class ArchBlueprintRegistry <<rust, service, Send + Sync, HF config.json & GGUF to 155 ModelConfig / ModelCard>> #CCFBF1;line:0D9488 {
+    -arch_rules: HashMap<Arc<str>, Vec<WeightKeyRule>>
+    -default_modality_codecs: Arc<ModalityCodecRegistry>  [160]
+    --
+    +{static} with_standard_architectures(\n    codecs: Arc<ModalityCodecRegistry>): Self
+    +register_architecture(&mut self, name: impl Into<Arc<str>>,\n    rules: Vec<WeightKeyRule>)
+    +from_hf_config_json(&self, json: &[u8])\n    : TranslateResult<(ModelConfig, ModelCard, DeclarativeKeyAndLayoutMapper)>
+    +from_gguf_metadata(&self, gguf: &GgufV3WeightSource)\n    : TranslateResult<(ModelConfig, ModelCard, DeclarativeKeyAndLayoutMapper)>
+    +modality_codecs(&self): &Arc<ModalityCodecRegistry>
+  }
+
+  class WeightExportWriter <<rust, service, Send + Sync, Zero-Pickle Atomic Exporter via 042::AtomicFs>> #CCFBF1;line:0D9488 {
+    -target_alignment: u32  [default 64B]
+    -max_shard_bytes: u64  [default 4 GiB]
+    -quantize_on_write: Option<QuantScheme>  [009::QuantCodecPair]
+    -rounding_mode: RoundingMode  [002]
+    --
+    +{static} new(align: u32, max_shard_bytes: u64): TranslateResult<Self>
+    +with_quantization(self, scheme: QuantScheme,\n    rounding: RoundingMode): Self
+    +export_safetensors<'a>(&self, out_dir: &Path,\n    views: impl Iterator<Item = BoundWeightView<'a>>): TranslateResult<ShardedWeightManifest>
+    +export_gguf_v3<'a>(&self, out_path: &Path, cfg: &ModelConfig,\n    views: impl Iterator<Item = BoundWeightView<'a>>): TranslateResult<GgufV3HeaderInfo>
+  }
+}
+
+class "Intra-Crate Leaf & PathId (187 / 011 / 107)\n187::{LayoutRewriteKind (1B), TranslateError, TranslateResult}\n011::{AliasGroupId (4B), DeviceHandle (8B)}\n107::ParamPathId (4B NonZeroU32)" as EXT_187_PATH <<external, translate 187 + opschema + nn>> #F8FAFC;line:64748B
+class "PAL 64-Bit Mmap, PathNormalizer & AtomicFs (039..042)\n039::{MappedFile (>4GiB zero-copy), AlignedMemoryBlock}\n040::PathNormalizer::normalize_archive_entry (ZIP-Slip firewall)\n042::AtomicFs (atomic write + fsync; 0 target_os cfg here)" as EXT_PAL_039_042 <<external, synop-pal 039..042>> #F8FAFC;line:64748B
+class "Anti-E0793 Quant Codecs & Host Importer (001..009 / 092..094)\n001::StorageFormat | 002::RoundingMode | 006::{QuantScheme, BlockAlignmentGuard}\n007::Gguf*Block (align-1 [u8; N], 0 repr(packed), 0 E0793)\n009::{QuantBlockRegistry, QuantCodecPair}\n092::Tensor | 094::ZeroCopyHostImporter" as EXT_QUANT_HOST <<external, dtype 001..009 + tensor 092..094>> #F8FAFC;line:64748B
+class "L4 Model WeightSource DIP & Topology (155..156 / 160 — P10-R11)\n156::WeightSource (0 E0191 DIP trait; 5 exact methods)\n156::{ShardedWeightManifest, WeightShardEntry (48B), BoundWeightView}\n155::{NetRegistry, NetRole, ModelConfig, ModelCard, ModelError, ModelResult}\n160::ModalityCodecRegistry" as EXT_155_160_MODEL <<external, synop-model 155..160>> #F8FAFC;line:64748B
+
+' Clean 3 / 3 / 4 Grid Anchors (Zero Crossings, Zero Label Collisions)
+SafetensorsWeightSource -[hidden]right-> Pt2ArchiveWeightSource
+Pt2ArchiveWeightSource -[hidden]right-> GgufV3WeightSource
+
+ZeroPickleGuard -[hidden]right-> TiedStorageDedupKey
+TiedStorageDedupKey -[hidden]right-> GgufV3HeaderInfo
+
+DeclarativeKeyAndLayoutMapper -[hidden]right-> WeightKeyRule
+WeightKeyRule -[hidden]right-> ArchBlueprintRegistry
+ArchBlueprintRegistry -[hidden]right-> WeightExportWriter
+
+SafetensorsWeightSource -[hidden]down-> ZeroPickleGuard
+Pt2ArchiveWeightSource -[hidden]down-> TiedStorageDedupKey
+GgufV3WeightSource -[hidden]down-> GgufV3HeaderInfo
+
+ZeroPickleGuard -[hidden]down-> DeclarativeKeyAndLayoutMapper
+TiedStorageDedupKey -[hidden]down-> WeightKeyRule
+GgufV3HeaderInfo -[hidden]down-> ArchBlueprintRegistry
+GgufV3HeaderInfo -[hidden]down-> WeightExportWriter
+
+' Internal Relationships (Strictly Adjacent — Zero Crossings!)
+SafetensorsWeightSource *-down- ZeroPickleGuard : "guard (32B)"
+Pt2ArchiveWeightSource *-down- ZeroPickleGuard : "5/5 Pickle guard"
+Pt2ArchiveWeightSource *-down- TiedStorageDedupKey : "tied_dedup (24B)"
+GgufV3WeightSource *-down- GgufV3HeaderInfo : "header (40B)"
+DeclarativeKeyAndLayoutMapper *-right- WeightKeyRule : "rules:\nBox<[Rule]>"
+ArchBlueprintRegistry o-left- WeightKeyRule : "arch_rules"
+ArchBlueprintRegistry .up.> GgufV3WeightSource : "from_gguf_metadata()"
+WeightExportWriter .up.> GgufV3HeaderInfo : "emits 40B header"
+
+' Anchor External Boxes Strictly Below Row 3 (1-to-1 Aligned With Row 3 Columns!)
+DeclarativeKeyAndLayoutMapper -[hidden]down-> EXT_187_PATH
+WeightKeyRule -[hidden]down-> EXT_PAL_039_042
+ArchBlueprintRegistry -[hidden]down-> EXT_QUANT_HOST
+WeightExportWriter -[hidden]down-> EXT_155_160_MODEL
+EXT_187_PATH -[hidden]right-> EXT_PAL_039_042
+EXT_PAL_039_042 -[hidden]right-> EXT_QUANT_HOST
+EXT_QUANT_HOST -[hidden]right-> EXT_155_160_MODEL
+
+' External Relationships (Strictly Top -> Down)
+DeclarativeKeyAndLayoutMapper .down.> EXT_187_PATH : "107::ParamPathId +\n187::LayoutRewriteKind"
+ZeroPickleGuard .down.> EXT_PAL_039_042 : "040::PathNormalizer"
+WeightExportWriter .down.> EXT_PAL_039_042 : "042::AtomicFs"
+GgufV3WeightSource .down.> EXT_QUANT_HOST : "007 [u8; N] / 094 Importer"
+SafetensorsWeightSource ..-down-|> EXT_155_160_MODEL : "impl 156::WeightSource"
+Pt2ArchiveWeightSource ..-down-|> EXT_155_160_MODEL : "impl 156::WeightSource"
+GgufV3WeightSource ..-down-|> EXT_155_160_MODEL : "impl 156::WeightSource"
+
+legend bottom
+  **Class 191 Invariants (crates/synop-translate/src/weights/*.rs — EXACT 10 Concrete Types · P10-R11 Exact 156::WeightSource Impl · 0 E0793 · 0 Pickle)**
+  • **Exact 156::WeightSource DIP Realization (P10-R11)**: SafetensorsWeightSource, GgufV3WeightSource, and Pt2ArchiveWeightSource directly impl 156::WeightSource (0 E0191)
+    returning ModelResult<T>, hydrating 092::Tensor via 094::ZeroCopyHostImporter with 0B host dequant copy and reporting backing_va_and_offset for O(1) 156::AliasGroupVerifier.
+  • **Zero-Pickle & ZIP-Slip Security Firewall**: ZeroPickleGuard (32B align 8 repr(C) Rust Layout Lock, NOT FFI, 0B pad) refuses all 5 PyTorch Pickle fallbacks, blocks UNIX
+    symlinks/reparse points & zip bombs, requires STORED=0 blobs, and routes every path through 040::PathNormalizer; TiedStorageDedupKey (24B Rust Layout Lock, 0B pad) preserves AliasGroupId.
+  • **64-Bit >4GiB GGUF v3 & Atomic Export**: GgufV3HeaderInfo (40B align 8 Pure C99 POD, 0B pad) verifies 64B tensor alignment via checked_add/sub and decodes via 007 align-1
+    [u8; N] codecs (0 repr(packed), 0 E0793); WeightExportWriter writes 64B-aligned Safetensors/GGUF v3 atomically via 042::AtomicFs (0 target_os cfg in crate).
+endlegend
+
+@enduml

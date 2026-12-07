@@ -1,0 +1,197 @@
+@startuml SynOP_Class_188_Translate_Dialect_Torch_Hlo_Onnx
+title SynOP Class 188 — crates/synop-translate/src/dialect/{torch_aten_fx,stablehlo,onnx}.rs (ATen[193]/FX, StableHLO/Shardy-CuTe & ONNX Opset 13..21 QDQ)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-translate/src/dialect/{torch_aten_fx,stablehlo,onnx}.rs (EXACT 9 Concrete Types · All 3 impl 187::GraphDialectTranslator · P10-R11)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): The Three Major Ecosystem Dialect Bridges
+  class TorchAtenFxDialectBridge <<rust, service, Send + Sync, impl 187::GraphDialectTranslator, ATen Core[193] / FX, 0 Python / 0 Pickle>> #CCFBF1;line:0D9488 {
+    -aten_core_op_count: u16  [193 canonical ATen core ops]
+    -strict_zero_pickle: bool  [invariant true; refuses Pickle opcodes]
+    -lift_higher_order_ops: bool  [cond / while_loop / scan -> 011::RegionId]
+    -lift_stateful_rng: bool  [aten.rand/randn/dropout -> Philox PRNG_KEYED]
+    -max_streaming_depth: u16  [monomorphic streaming serde depth cap]
+    --
+    +{static} ATEN_CORE_OP_COUNT: u16 = 193
+    +{static} new_strict(): Self
+    +parse_export_signature(&self, payload: &[u8]): TranslateResult<ExportGraphSignature>
+    +lower_hop_region(&self, hop_kind: &str, parent_region: RegionId,\n    sig: RegionSignature, scan_spec: Option<ScanRegionSpec>,\n    importer: &mut DirectIrImporter): TranslateResult<(RegionId, BlockId)>
+    +bind_unbacked_symbols(&self, sig: &ExportGraphSignature,\n    importer: &mut DirectIrImporter): TranslateResult<Vec<SymDim>>
+    .. impl 187::GraphDialectTranslator (supports_export = false) ..
+    +lower_to_synop_ir(&self, payload, importer, rules, cfg): TranslateResult<TranslationReport>
+  }
+
+  class StableHloDialectBridge <<rust, service, Send + Sync, impl 187::GraphDialectTranslator, Bidirectional JAX / TF StableHLO + TPU PJRT>> #CCFBF1;line:0D9488 {
+    -source_variant: DialectKind  [StableHloJax | StableHloTf]
+    -sharding_bridge: StableHloShardingBridge
+    -expand_tf_same_padding: bool  [true for StableHloTf]
+    -rewrite_nhwc_to_nchw: bool  [disabled for CHANNEL_LAST_PREFERRED ops]
+    --
+    +{static} for_jax(sharding_bridge: StableHloShardingBridge): Self
+    +{static} for_tensorflow(sharding_bridge: StableHloShardingBridge): Self
+    +lower_stablehlo_region(&self, op_name: &str, parent: RegionId,\n    sig: RegionSignature, importer: &mut DirectIrImporter): TranslateResult<(RegionId, BlockId)>
+    +emit_pjrt_stablehlo_bytecode(&self, module: &IrModule,\n    sym_engine: &PureRustSymEngine,\n    out_mlir_bytecode: &mut Vec<u8>): TranslateResult<TranslationReport>
+    .. impl 187::GraphDialectTranslator (supports_export = true) ..
+    +lower_to_synop_ir(&self, ...) | +emit_from_synop_ir(&self, ...)
+  }
+
+  class OnnxDialectBridge <<rust, service, Send + Sync, impl 187::GraphDialectTranslator, Bidirectional ONNX Opset 13..=21 + ZIP-Slip Guard>> #CCFBF1;line:0D9488 {
+    -opset_spec: OnnxOpsetNormSpec  [16B repr(C)]
+    -qdq_matcher: OnnxQdqPatternMatcher
+    -external_data_base_dir: Option<PathBuf>
+    --
+    +{static} new(opset_spec: OnnxOpsetNormSpec,\n    qdq_matcher: OnnxQdqPatternMatcher): TranslateResult<Self>
+    +with_external_data_dir(self, base_dir: PathBuf): Self
+    +validate_external_initializer_path(&self,\n    raw_rel_path: &str): TranslateResult<PathBuf>  [040::PathNormalizer::join_confined]
+    .. impl 187::GraphDialectTranslator (supports_export = true) ..
+    +lower_to_synop_ir(&self, ...) | +emit_from_synop_ir(&self, ...)
+  }
+
+  ' Row 2 (3): Companion Signature, Sharding & QDQ Subsystems
+  class ExportGraphSignature <<rust, value, Clone + Send + Sync, 1:1 PyTorch ExportGraphSignature SoA Flat Representation>> #DBEAFE;line:2563EB {
+    +source_schema_version: u32
+    +input_kinds: Box<[TorchInputKind]>
+    +input_names: Box<[Arc<str>]>
+    +input_targets: Box<[Option<Arc<str>>]>  [canonical param/buffer path]
+    +output_kinds: Box<[TorchOutputKind]>
+    +output_names: Box<[Arc<str>]>
+    +output_targets: Box<[Option<Arc<str>>]>
+    +unbacked_bindings: Box<[(Arc<str>, IntRange)]>  [-> 133::PureRustSymEngine]
+    +state_mutation_pairs: Box<[(u32, u32)]>  [(in_idx, out_idx) StateSlot pair]
+    +prng_seed_inputs: SmallVec<[u32; 4]>
+    --
+    +validate(&self): TranslateResult<()>  [rejects CustomObj pickle; verifies 1:1 pairs]
+    +input_count(&self): usize | +output_count(&self): usize
+    +lifted_buffer_mutations(&self): usize
+  }
+
+  class StableHloShardingBridge <<rust, service, Clone + Send + Sync, NamedSharding / GSPMD / Shardy Bidirectional CuTe MeshLayout>> #DBEAFE;line:2563EB {
+    -mesh_axis_names: Box<[Arc<str>]>
+    -mesh_axis_sizes: Box<[u32]>
+    -preserve_shard_order: bool
+    --
+    +{static} new(axis_names: Vec<Arc<str>>, axis_sizes: Vec<u32>): TranslateResult<Self>
+    +parse_mhlo_or_sdy_sharding(&self, attr_text: &str,\n    tensor_rank: usize): TranslateResult<(SmallVec<[Placement; 4]>, ShardOrder)>
+    +format_sdy_sharding(&self, placements: &[Placement],\n    order: ShardOrder, out: &mut String): TranslateResult<()>
+    +to_cute_mesh_layout(&self): TranslateResult<CuteLayout>  [088 row-major mesh]
+  }
+
+  class OnnxQdqPatternMatcher <<rust, service, Clone + Send + Sync, ONNX Q/DQ to 017 Quantized Ops, 0 Silent FP32 Dequant>> #DBEAFE;line:2563EB {
+    -allow_fp8_qdq: bool  [F8E4M3FN / F8E5M2]
+    -allow_int4_block_qdq: bool  [ONNX opset 21 block_size -> 006 / 017]
+    -forbid_silent_fp32_dequant: bool  [invariant true; 017::ScaledMatMulAttrs]
+    --
+    +{static} strict_default(): Self
+    +try_match_qdq_gemm(&self, lhs_dq_dtype: ScalarDType,\n    rhs_dq_dtype: ScalarDType, block_size: Option<u32>,\n    out_dtype: ScalarDType): TranslateResult<Option<ScaledMatMulAttrs>>
+    +lower_standalone_q_or_dq(&self, is_quantize: bool,\n    target_format: StorageFormat, granularity: ScaleGranularity,\n    scale_dtype: ScalarDType, importer: &mut DirectIrImporter,\n    block: BlockId, inputs: &[ValueId], dev: DeviceHandle): TranslateResult<ValueId>
+  }
+
+  ' Row 3 (3): Fixed-Layout Enums & 16B Opset Norm Spec
+  enum TorchInputKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0B pad, Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
+    UserInput = 0
+    Parameter = 1
+    Buffer = 2
+    ConstantTensor = 3
+    CustomObj = 4
+    Token = 5
+    --
+    +const is_lifted_weight_or_state(self): bool
+  }
+
+  enum TorchOutputKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0B pad, Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
+    UserOutput = 0 | LossOutput = 1
+    BufferMutation = 2
+    GradientToParameter = 3 | GradientToUserInput = 4
+    UserInputMutation = 5
+    Token = 6
+    ConstantTensorMutation = 7
+    --
+    +const requires_functional_state_lift(self): bool
+  }
+
+  class OnnxOpsetNormSpec <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 16B, align(4), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +min_opset: u32  [@0..4; default 13]
+    +max_opset: u32  [@4..8; default 21]
+    +target_opset: u32  [@8..12; default 21]
+    +fuse_qdq_patterns: bool  [@12..13; 1B]
+    +allow_external_data: bool  [@13..14; 1B]
+    +enforce_path_normalizer: bool  [@14..15; 1B; invariant true]
+    -_pad: u8  [@15..16; explicit zeroed pad]
+    --
+    +{static} const default_opset21(): Self
+    +validate(&self): TranslateResult<()>  [rejects !enforce_path_normalizer or min > max]
+  }
+}
+
+class "Intra-Crate Dialect Core Leaf (187)\n187::{GraphDialectTranslator (0 E0191), DialectKind (1B),\n  DialectRuleAndDecompTable, DialectTranslateConfig (48B),\n  TranslationReport (48B), TranslateError, TranslateResult}" as EXT_187_CORE <<external, synop-translate 187>> #F8FAFC;line:64748B
+class "L3b SSA IR, Importer & SymEngine (131..133 — P10-R11)\n131::{IrModule, BlockId, ValueId, ScanRegionSpec}\n132::{DirectIrImporter (concrete), IrOpEmitRequest}\n133::{PureRustSymEngine, DimPolicy::UnbackedDataDep, IntRange}" as EXT_131_133 <<external, synop-jit 131..133>> #F8FAFC;line:64748B
+class "CuTe Mesh, Sharding & TPU PJRT (062 / 088..089)\n062::PjrtCApiVTable (direct TPU MLIR bytecode target)\n088::CuteLayout (row-major MeshLayout)\n089::{Placement (StridedShard), ShardOrder}" as EXT_SHARD_PJRT <<external, hal + compute 062 / 088..089>> #F8FAFC;line:64748B
+class "Quant Ops, Control Regions & PAL Firewall (001..040)\n001::{ScalarDType, StorageFormat} | 006::{QuantScheme, ScaleGranularity}\n017::{ScaledMatMulAttrs, QuantizeBlockAttrs, DequantizeAttrs, ScalingType}\n018::{RegionSignature, CondAttrs, WhileAttrs, RedistributeAttrs}\n040::PathNormalizer::join_confined (ONNX ZIP-Slip guard)" as EXT_QUANT_PAL <<external, dtype + opschema + pal 001..040>> #F8FAFC;line:64748B
+
+' Clean 3 x 3 Grid Anchors
+TorchAtenFxDialectBridge -[hidden]right-> StableHloDialectBridge
+StableHloDialectBridge -[hidden]right-> OnnxDialectBridge
+
+ExportGraphSignature -[hidden]right-> StableHloShardingBridge
+StableHloShardingBridge -[hidden]right-> OnnxQdqPatternMatcher
+
+TorchInputKind -[hidden]right-> TorchOutputKind
+TorchOutputKind -[hidden]right-> OnnxOpsetNormSpec
+
+TorchAtenFxDialectBridge -[hidden]down-> ExportGraphSignature
+StableHloDialectBridge -[hidden]down-> StableHloShardingBridge
+OnnxDialectBridge -[hidden]down-> OnnxQdqPatternMatcher
+
+ExportGraphSignature -[hidden]down-> TorchInputKind
+StableHloShardingBridge -[hidden]down-> TorchOutputKind
+OnnxQdqPatternMatcher -[hidden]down-> OnnxOpsetNormSpec
+
+' Internal Relationships
+TorchAtenFxDialectBridge .down.> ExportGraphSignature : "parse_export_signature() /\nbind_unbacked_symbols()"
+ExportGraphSignature *-down- TorchInputKind : "input_kinds:\nBox<[1B]>"
+ExportGraphSignature *-down- TorchOutputKind : "output_kinds:\nBox<[1B]>"
+StableHloDialectBridge *-down- StableHloShardingBridge : "sharding_bridge"
+OnnxDialectBridge *-down- OnnxQdqPatternMatcher : "qdq_matcher"
+OnnxDialectBridge *-down- OnnxOpsetNormSpec : "opset_spec (16B)"
+
+' Anchor External Boxes Strictly Below Row 3
+TorchInputKind -[hidden]down-> EXT_187_CORE
+TorchOutputKind -[hidden]down-> EXT_131_133
+OnnxOpsetNormSpec -[hidden]down-> EXT_SHARD_PJRT
+EXT_187_CORE -[hidden]right-> EXT_131_133
+EXT_131_133 -[hidden]right-> EXT_SHARD_PJRT
+EXT_SHARD_PJRT -[hidden]right-> EXT_QUANT_PAL
+
+' External Relationships (Strictly Top -> Down)
+TorchAtenFxDialectBridge ..-down-|> EXT_187_CORE : "impl GraphDialectTranslator"
+StableHloDialectBridge ..-down-|> EXT_187_CORE : "impl GraphDialectTranslator"
+OnnxDialectBridge ..-down-|> EXT_187_CORE : "impl GraphDialectTranslator"
+TorchAtenFxDialectBridge .down.> EXT_131_133 : "drives &mut DirectIrImporter\n+ UnbackedDataDep"
+StableHloShardingBridge .down.> EXT_SHARD_PJRT : "088::CuteLayout\n+ 089::Placement/ShardOrder"
+OnnxQdqPatternMatcher .down.> EXT_QUANT_PAL : "017::ScaledMatMulAttrs\n+ 040::PathNormalizer"
+
+legend bottom
+  **Class 188 Invariants (crates/synop-translate/src/dialect/{torch_aten_fx,stablehlo,onnx}.rs — EXACT 9 Concrete Types · P10-R11)**
+  • **Zero-Python PyTorch ATen[193] / FX**: TorchAtenFxDialectBridge parses 1:1 ExportGraphSignature (6 TorchInputKind + 8 TorchOutputKind, 1B Pure C99 PODs) via streaming
+    monomorphic serde (0 Pickle), lifts higher_order.{cond, while_loop, scan} to 011::RegionId / 131::ScanRegionSpec, and interns unbacked SymInts into 133::PureRustSymEngine.
+  • **Bidirectional StableHLO / Shardy <-> CuTe Mesh**: StableHloDialectBridge + StableHloShardingBridge translate NamedSharding/GSPMD/Shardy (incl. StridedShard) to
+    088::CuteLayout / 089::{Placement, ShardOrder}, preserve CHANNEL_LAST_PREFERRED, and emit TPU MLIR bytecode for 062::PjrtCApiVTable.
+  • **Bidirectional ONNX Opset 13..=21 + QDQ Fusion**: OnnxOpsetNormSpec (16B align 4 repr(C) Rust Layout Lock, NOT FFI, 0B pad) enforces 040::PathNormalizer::join_confined
+    against ZIP-Slip; OnnxQdqPatternMatcher fuses FP8 & Opset-21 block-quant Q/DQ into 017::ScaledMatMulAttrs with zero silent FP32 dequantization.
+endlegend
+
+@enduml

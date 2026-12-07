@@ -1,11 +1,11 @@
 # 06. Class Diagrams (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint — v1.3)
 
-> **Status**: **186 / 206 Complete (Parts 1–9 `001`–`186` 100% Complete & Visually Verified · Full Core Workspace L0–L6 + `synop` Facade 100% Complete · Legacy 0/2 Retired · Next: Final Part 10 `187`–`206`)**
+> **Status**: **206 / 206 Complete (100% — Parts 1–10 `001`–`206` 100% Complete & Visually Verified · 1,872 Concrete Types · Full Core Workspace L0–L6 + `synop` Facade + Interop-1 `synop-translate` + Interop-2 `synop-ffi` + 4-Language & WASM32/WebGPU Bindings 100% Complete · Legacy 0/2 Retired)**
 > **상세 명세**: [10-class-architecture.md](../../10-class-architecture.md)
 
 각 클래스 다이어그램은 **1장 = 1개 구체 소스 모듈(`crates/*/src/*.rs` · `bindings/*` · `xtask/src/*`, 6~11개 구체 타입)** 원칙으로 설계하며, 파트 단위 병렬 코드 수준 시그니처 검토·교차 충돌 해소 후 병렬 작성·Kroki PNG 렌더링(`< 4096px`)·전수 시각 검수로 완성한다.
 
-## Completed Atomic Class Diagrams (`186 / 206`)
+## Completed Atomic Class Diagrams (`206 / 206` — 100% Complete)
 
 ### Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete)
 | # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
@@ -229,11 +229,35 @@
 | **185** | `crates/synop/src/runtime.rs` | [puml](puml/185-synop-facade-runtime.puml) | [png](rendered/185-synop-facade-runtime.png) | 7 | 명시 `072::synop_runtime_init`(0 `.init_array`) · `96B RuntimeDiagnostics` · 엄격 `#[cfg(feature="...")]` `SynopError`(0 L6 심볼 `GATE-04`) · `SynopRuntime` |
 | **186** | `crates/synop/src/features.rs` | [puml](puml/186-synop-feature-lattice.puml) | [png](rendered/186-synop-feature-lattice.png) | 7 | **Hero `64B const` C99 `CompileTimeFeatureReport`** · `4B BackendFeatureMask` · `FeatureLattice` · `CapabilityNegotiator` · 0-`#[cfg(target_os)]` `BuildMetadata` |
 
+### Part 10 — Interop-1 `synop-translate` · Interop-2 `synop-ffi` Core & 4-Language/WASM Bindings (`187`–`206`, 20장 · 170타입 — ✅ 100% Complete, 전체 `206 / 206` 완결)
+| # | 모듈 / 파일 | PlantUML | PNG | 타입 | 핵심 불변식 |
+| :---: | :--- | :---: | :---: | :---: | :--- |
+| **187** | `crates/synop-translate/src/dialect/core.rs` | [puml](puml/187-translate-dialect-core.puml) | [png](rendered/187-translate-dialect-core.png) | 8 | `0 E0191 GraphDialectTranslator` · `DialectRuleAndDecompTable` · `48B DialectTranslateConfig`/`TranslationReport` · 비순환 `TranslateError`(0 L5/L6/FFI) |
+| **188** | `crates/synop-translate/src/dialect/{torch_aten_fx,stablehlo,onnx}.rs` | [puml](puml/188-translate-dialect-torch-hlo-onnx.puml) | [png](rendered/188-translate-dialect-torch-hlo-onnx.png) | 9 | ATen[193]/FX(`ExportGraphSignature`, 0 Pickle) · 양방향 StableHLO/Shardy↔CuTe Mesh · ONNX Opset 13..=21 QDQ+`040::PathNormalizer` |
+| **189** | `crates/synop-translate/src/dialect/domains/*.rs` | [puml](puml/189-translate-dialect-domains.puml) | [png](rendered/189-translate-dialect-domains.png) | 8 | `0 E0191 DomainDialectLowerer` · `32B DomainLoweringOutcome` · 6개 과학/도메인 로어러(`020`–`027`+`129`, `FP32_COORD_REQUIRED` 보존) |
+| **190** | `crates/synop-translate/src/{upgrade,verify}.rs` | [puml](puml/190-translate-upgrade-and-verify.puml) | [png](rendered/190-translate-upgrade-and-verify.png) | 9 | 비-`repr(C)` `IrUpgradeStep` 단조 인플레이스 `IrVersionUpgrader`(v1→v6) · 7불변량 `DialectVerifier` · `dim∈{0,1,2,N}` `CrossFrameworkEquivalenceVerifier` |
+| **191** | `crates/synop-translate/src/weights/*.rs` | [puml](puml/191-translate-weights.puml) | [png](rendered/191-translate-weights.png) | 10 | `32B ZeroPickleGuard`(5/5 차단) · `Safetensors`/`GgufV3`(64B mmap 무-`E0793` `40B GgufV3HeaderInfo`)/`Pt2Archive` 모두 `impl 156::WeightSource` · `042::AtomicFs` |
+| **192** | `crates/synop-translate/src/dlpack/*.rs` | [puml](puml/192-translate-dlpack.puml) | [png](rendered/192-translate-dlpack.png) | 10 | 공식 `dlpack.h` v1.3 (`48B DLTensor` 값 내장 `64B DLManagedTensor` · `80B DLManagedTensorVersioned` · `56B DLPackExchangeAPI` · `48B DlPackQuantPair`) · 비순환 EDEL |
+| **193** | `crates/synop-ffi/src/abi_types.rs` | [puml](puml/193-ffi-core-abi-types.puml) | [png](rendered/193-ffi-core-abi-types.png) | 11 | **Gate 0 Hero C99 POD 전종**: `256B SynopTensorDesc`(4×CL) · `64B SynopQuantBlockMeta` · `24B SynopScalar`/`SynopEventToken` · `32B SynopExecutionContext` · `48B SynopWeightBinding` · `u32 SynopStatus` |
+| **194** | `crates/synop-ffi/src/{firewall,handles,export_audit}.rs` | [puml](puml/194-ffi-core-firewall-handles.puml) | [png](rendered/194-ffi-core-firewall-handles.png) | 9 | **Hero `1032B` `dlclose`-안전 `ErrorSlot` TLS**(`Copy`, `!needs_drop`) · 양방향 `PanicFirewall` · 단일-`Arc` 핸들 · `ExportOrdinalRegistry`(64 코어 심볼 `≤512`, `GATE-04` 0 L6) |
+| **195** | `crates/synop-ffi/src/{edel,arrow_bridge}.rs` | [puml](puml/195-ffi-core-edel.puml) | [png](rendered/195-ffi-core-edel.png) | 9 | **Hero `32B SynopExternalDeleter`**(`is_alive_fn(*const c_void)->u32`, 8플래그) · `081` 무파괴 트램펄린 `EdelLifecycleGuard` · `148` 무중복 `216B ArrowExportEnvelope` |
+| **196** | `crates/synop-ffi/src/{ir_builder,jit_export,plugin_registry,framework_ext}.rs` | [puml](puml/196-ffi-core-ir-and-plugins.puml) | [png](rendered/196-ffi-core-ir-and-plugins.png) | 9 | O(1) `synop_ir_emit_op`(`64B SynopIrEmitSpec`) · `48B SynopJitCallable` · RFC 1857 `_loaded_libs` 최후 필드 `FfiPluginRegistry` · `#[cfg(feature="framework")]` L6 격리 |
+| **197** | `crates/synop-ffi/src/aot_facade.rs` | [puml](puml/197-ffi-core-aot-facade.puml) | [png](rendered/197-ffi-core-aot-facade.png) | 8 | `SynopModelContainer`(`Arc<140::AotModelRuntime>`) · `64B SynopRunStats` · L5 무의존 `48B SynopSwapReceipt`(`169::WeightSwapReceipt` 1:1 비트 일치) · 0.0ms 핫스왑 |
+| **198** | `bindings/synop-py/src/{lib,singletons,tensor,context_guard,error}.rs` | [puml](puml/198-binding-py-core-pep703.puml) | [png](rendered/198-binding-py-core-pep703.png) | 9 | PEP 703 `gil_used=false` · **Gate 0 락프리 MPSC `PyDeferredDropQueue` + `PyFinalizationGuard`(`Py_IsFinalizing`)** · 불멸 싱글톤 · 0 `__del__` TLS |
+| **199** | `bindings/synop-py/{src/{tracer,dlpack_port,buffer_pin,arrow_port}.rs,python/synop/jit/ast_rewriter.py}` | [puml](puml/199-binding-py-jit-zerocopy.puml) | [png](rendered/199-binding-py-jit-zerocopy.png) | 8 | 무-PEP 523 `PyAstRewriter` · `PyTracerTensor`/`PySymInt` · `56B PyDlpackExchangeCapsule`(`192` 1:1) · `104B PyBufferPin`(PEP 3118 EDEL) · `PyArrowPort` |
+| **200** | `bindings/synop-java/src/main/java/io/synop/ffm/*.java` | [puml](puml/200-binding-java-ffm-linker.puml) | [png](rendered/200-binding-java-ffm-linker.png) | 8 | JDK 22+ Panama FFM(0 JNI / 0 `Unsafe`) · 10종 `StructLayout` `static {}` 단언 `SynopAbiLayouts` · 비이동 `pinId` `UpcallDeleterStub` · `FfmErrorBridge` |
+| **201** | `bindings/synop-java/src/main/java/io/synop/{memory,model,ir,jni}/*.java` | [puml](puml/201-binding-java-memory-reflection.puml) | [png](rendered/201-binding-java-memory-reflection.png) | 8 | **Gate 0 `PinnedArenaHandle`(`Arena.ofShared()` + Dekker `JVM_ARENA_PINNED` GPU UAF 봉인)** · `AutoCloseable` · Babylon `@Reflect`/JEP 457 · 격리 `AndroidJniFallbackBridge` |
+| **202** | `bindings/synop-cpp/include/{synop.h,synop.hpp}` | [puml](puml/202-binding-cpp-c99-and-raii.puml) | [png](rendered/202-binding-cpp-c99-and-raii.png) | 8 | 순수 C99 `synop.h`(0 raw `enum`, LP64+LLP64) · `-fno-rtti -fno-exceptions` 8B move-only `synop::Tensor`/`ModelContainer` · `288B ErrorInfo` · `48B ContextGuard` |
+| **203** | `bindings/synop-cpp/include/synop/{expr,invoker,llvm_bridge}.hpp` | [puml](puml/203-binding-cpp-expr-invoker-llvm.puml) | [png](rendered/203-binding-cpp-expr-invoker-llvm.png) | 7 | 무힙 CRTP 식 템플릿(`BinaryExpr` 24B / `UnaryExpr` 40B / `FusedEvalMaterializer` 80B) · `DynamicOpInvoker` · 0-기본-LLVM `LlvmIrBridge` · `8B AotModuleHandle` |
+| **204** | `bindings/synop-node/src/*.rs` | [puml](puml/204-binding-node-napi-memory.puml) | [png](rendered/204-binding-node-napi-memory.png) | 7 | Pure C Node-API v9(0 V8 C++ / 0 `node-gyp`) · **Gate 0 `32B V8MemoryCageProbe`(Electron ≥21 폴백)** · `48B NapiThreadsafeDeleter` · `NapiAsyncComputeTask` |
+| **205** | `bindings/synop-node/{ts/*.ts,swc-plugin/*.rs}` | [puml](puml/205-binding-node-ts-builder.puml) | [png](rendered/205-binding-node-ts-builder.png) | 7 | TS 5.2+ `Symbol.dispose` `TypedTensor`/`TensorScope`/`TsIrGraphBuilder`/`TsModelSession` · `as const` `SynopTagTables`(0 `const enum`) · `SwcJitTransformer`+`64B SwcIrEmitMetadata` |
+| **206** | `bindings/synop-web/{src/*.rs,ts/*.ts}` | [puml](puml/206-binding-web-wasm-webgpu.puml) | [png](rendered/206-binding-web-wasm-webgpu.png) | 8 | **`#![no_std]` + `alloc` 전용** · **`ops-core` 64연산 전용(`0/13 OS PAL`, `0 L6`, `0 synop-ffi`)** · `138::WebGpuWgslEmitter` 정합 · `48B wasm32==64b WebGpuCapabilityProbe` · `ReadableStream` |
+
 ## Legacy Baseline Views — 100% Retired (0 Remaining)
 
 기존 레거시 클래스 다이어그램 2종(`01-dtype-and-quantization` → Part 1 `001`–`009`, `02-inspect-platform-class` → Part 8 `142`–`154`) 모두 원자적 소스-모듈 클래스도로 정식 승계·퇴역 완료하였다.
 
-## 10-Part Master Class Roadmap (`001`–`206`, 1,872 Concrete Types)
+## 10-Part Master Class Roadmap (`001`–`206`, 1,872 Concrete Types — ✅ 100% Complete)
 
 - **Part 1 (`001`–`036`, 36장 · 305타입)**: Foundation (`synop-dtype`, `synop-opschema` 코어 + 14연산 도메인, `synop-opschema-macros`, `xtask/codegen` 4-언어 이미터) — **✅ `36/36` 완료 (100%)**
 - **Part 2 (`037`–`050`, 14장 · 131타입)**: L0 HAL Part 1 (`synop-hal::pal` 3-OS 방화벽 + `synop-hal::cpu` 1급 병렬 CPU) — **✅ `14/14` 완료 (100%)**
@@ -244,6 +268,6 @@
 - **Part 7 (`122`–`141`, 20장 · 188타입)**: L3a Autograd & JIT/AOT (`synop-nn::{autograd, jit}` + 7타깃 백엔드 코드젠 이미터) — **✅ `20/20` 완료 (100%, Full L3a `synop-nn` 100% 완결)**
 - **Part 8 (`142`–`154`, 13장 · 120타입)**: L3b Inspect (`synop-inspect::{session, param_grad, ext}`) — **✅ `13/13` 완료 (100%, Full Layer 3 100% 완결 · 레거시 0건)**
 - **Part 9 (`155`–`186`, 32장 · 271타입)**: L4 `synop-model` · L5 `synop-serve` · L6 `synop-framework` · `synop` Facade — **✅ `32/32` 완료 (100%, Core Workspace L0–L6 + Facade 100% 완결)**
-- **Part 10 (`187`–`206`, 20장 · 170타입)**: Interop-1 `synop-translate` · Interop-2 `synop-ffi` Core + 4-언어 개별 바인딩 + `synop-web` WASM — *최종 예정*
+- **Part 10 (`187`–`206`, 20장 · 170타입)**: Interop-1 `synop-translate` · Interop-2 `synop-ffi` Core + 4-언어 개별 바인딩 + `synop-web` WASM — **✅ `20/20` 완료 (100%, 전체 `206 / 206` 완결)**
 
 전체 206종 모듈 매핑 및 Gate 0 규칙은 [10-class-architecture.md](../../10-class-architecture.md)를 참조한다.

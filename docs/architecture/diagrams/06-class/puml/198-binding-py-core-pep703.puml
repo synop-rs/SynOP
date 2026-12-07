@@ -1,0 +1,214 @@
+@startuml SynOP_Class_198_Binding_Py_Core_Pep703
+title SynOP Class 198 — bindings/synop-py/src/{lib,singletons,tensor,context_guard,error}.rs (PEP 703 Free-Threaded PyO3 Core, Gate 0 DeferredDropQueue & FinalizationGuard)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-py/src/{lib,singletons,tensor,context_guard,error}.rs (EXACT 9 Concrete Types · PEP 703 gil_used=false · 0 Python.h in libsynop GATE-01 · 0 ~__del~__ TLS)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): PEP 703 Module Bootstrap -> Lock-Free MPSC Queue -> Gate 0 Finalization Guard
+  class PySynopModule <<python, nogil, pymodule(gil_used=false)>> #DBEAFE;line:2563EB {
+    -runtime_ready: OnceLock<u64>  [64-bit handshake word]
+    -abi_version_packed: u64  [0x01_03_00 + feature bits]
+    -default_profile: u8  [185::RuntimeProfile]
+    -drop_queue: &'static PyDeferredDropQueue
+    -finalization_guard: &'static PyFinalizationGuard
+    -fork_epoch: AtomicU64  [042::ForkEpochStamp fail-fast]
+    --
+    +{static} init_module(m: &Bound<'_, PyModule>): PyResult<()>  [gil_used=false]
+    +{static} ensure_runtime_initialized(py: Python<'_>): PyResult<u64>  [allow_threads]
+    +{static} drain_deferred_drops(py: Python<'_>): usize
+    +{static} abi_version_u64(): u64 | +{static} is_nogil_build(): bool
+    +{static} on_module_free_slot(_m: *mut PyObject)  [latches mark_finalizing]
+  }
+
+  class PyDeferredDropQueue <<rust, struct, Send + Sync, Gate 0 Lock-Free MPSC>> #FEF9C3;line:CA8A04 {
+    -head: CachePadded<AtomicPtr<u8>>  [Vyukov MPSC head; 0 producer mutex]
+    -tail: UnsafeCell<*mut u8>  [consumer-only tail]
+    -drain_lock: AtomicBool  [non-blocking CAS single-drainer trylock]
+    -pending_count: AtomicUsize | +{static} DRAIN_WATERMARK: usize = 64
+    -dropped_total: AtomicU64 | -skipped_on_finalize_total: AtomicU64
+    --
+    +{static} global(): &'static Self
+    +push_raw(&self, release_fn: unsafe fn(*mut c_void), ctx: *mut c_void): bool
+    +drain_attached(&self, py: Python<'_>, max_items: usize): usize
+    +drain_all_if_watermark(&self, py: Python<'_>): usize  [O(1) fast-path]
+    +pending_len(&self): usize
+  }
+
+  class PyFinalizationGuard <<rust, struct, Send + Sync, Gate 0 Py_IsFinalizing() Guard>> #FEF9C3;line:CA8A04 {
+    -module_alive: AtomicBool  [true at init; Release false on atexit/m_free]
+    -main_interpreter_id: AtomicI64  [PyInterpreterState_GetID guard]
+    -atexit_registered: AtomicBool  [CAS once]
+    --
+    +{static} global(): &'static Self
+    +arm(&self, py: Python<'_>): PyResult<()>  [registers Python atexit latch]
+    +mark_finalizing(&self)  [Release false]
+    +is_python_alive(&self): bool  [module_alive && Py_IsInitialized && !Py_IsFinalizing]
+    +{static} is_alive_cabi(_ctx: *const c_void): u32  [P10-R3: 1=alive, 0=finalizing]
+    +matches_current_interpreter(&self, py: Python<'_>): bool
+  }
+
+  ' Row 2 (3): Immortal DType Singleton | 1-Way PyTensor | ReadOnly PINNED_IMMUTABLE View
+  class PyDType <<python, pyclass(frozen), Immortal Singleton>> #ECFDF5;line:059669 {
+    -format: StorageFormat  [001 8B Copy]
+    -dtype_tag: SynopDTypeTag  [001 4B u32]
+    -storage_format_tag: SynopStorageFormatTag  [001 4B u32]
+    -canonical_name: &'static str  [034 IMMORTAL_DTYPE_NAMES]
+    --
+    +{static} register_immortal_singletons(py, m: &Bound<'_, PyModule>): PyResult<()>
+    +{static} from_tag(tag: SynopDTypeTag): PyResult<&#38;'static Py<Self>>
+    +name(&self): &'static str | +itemsize(&self): Option<usize>
+    +is_floating_point(&self): bool | +is_complex(&self): bool | +is_block_quantized(&self): bool
+    +abi_tag(&self): u32
+    +~__eq~__(&self, other: &Self): bool | +~__hash~__(&self): isize | +~__repr~__(&self): String
+  }
+
+  class PyTensor <<python, pyclass(frozen), 1-Way Opaque Handle, PEP 703 Sync>> #CCFBF1;line:0D9488 {
+    -raw_handle: AtomicPtr<SynopTensorHandle>  [194 8B; 0B slot in 092::TensorMeta]
+    -borrow_state: AtomicU64  [bit63=STATE_CLOSING, bits0..62=ACTIVE_BORROWS]
+    -cached_desc_flags: AtomicU32  [READ_ONLY | PINNED_IMMUTABLE fast-path]
+    +{static} STATE_CLOSING: u64 = 1 shl 63 | +{static} LARGE_RELEASE_BYTES: u64 = 1 shl 20
+    --
+    +{static} from_raw_owned(handle: *mut SynopTensorHandle): PyResult<Self>
+    +borrow_handle_guard<Out>(&self, f: FnOnce(*const SynopTensorHandle)): PyResult<Out>
+    +clone_retained_handle(&self): PyResult<*mut SynopTensorHandle>
+    +cow_clone(&self, py): PyResult<Self> | +eval(&self, py): PyResult<()>  [allow_threads]
+    +close(&self, py): PyResult<()> | +readonly_view(&self, py): PyResult<PyReadOnlyTensorView>
+    +shape(&self): PyResult<Vec<i64>> | +strides(&self): PyResult<Vec<i64>>
+    +dtype(&self, py): PyResult<Py<PyDType>> | +device(&self): PyResult<PyDevice>
+    +~__dlpack~__(&self, py, stream, max_ver, dl_dev, copy): PyResult<PyObject>
+    +~__dlpack_device~__(&self): PyResult<(i32, i32)>
+    +{static} ~__dlpack_c_exchange_api~__(py): PyResult<PyObject>
+    +~__arrow_c_schema~__(&self, py): PyResult<PyObject>
+    +~__arrow_c_array~__(&self, py, req): PyResult<(PyObject, PyObject)>
+    +~__enter~__(slf: PyRef<'_, Self>): PyRef<'_, Self> | +~__exit~__(&self, py, ...): PyResult<bool>
+    -drop(&mut self)  [0 Python TLS; safe out-of-GIL release]
+  }
+
+  class PyReadOnlyTensorView <<python, pyclass(frozen), ReadOnly PINNED_IMMUTABLE View>> #CCFBF1;line:0D9488 {
+    -handle: *mut SynopTensorHandle  [retained immutable handle]
+    -desc: SynopTensorDesc  [193 256B snapshot; READ_ONLY | PINNED_IMMUTABLE]
+    -closed: AtomicBool
+    --
+    +{static} from_tensor(py, tensor: &PyTensor): PyResult<Self>  [synop_tensor_export_sync]
+    +shape(&self): Vec<i64> | +strides(&self): Vec<i64> | +nbytes(&self): u64
+    +is_readonly(&self): bool  [always true]
+    +~__dlpack~__(&self, py, ...): PyResult<PyObject>  [DLPACK_FLAG_BITMASK_READ_ONLY]
+    +~__dlpack_device~__(&self): (i32, i32)
+    +bf_getbuffer(&self, view: *mut Py_buffer, flags: c_int): c_int  [rejects PyBUF_WRITABLE]
+    +close(&self) | -drop(&mut self)  [synop_tensor_release]
+  }
+
+  ' Row 3 (3): Immortal Device Singleton | ThreadId-Checked Context Guard | Unified P10-R4 Error Mapper
+  class PyDevice <<python, pyclass(frozen), Immortal Singleton>> #ECFDF5;line:059669 {
+    -handle: DeviceHandle  [011 8B repr(C): DeviceKind(u32) + DeviceId(u32)]
+    --
+    +{static} new(spec: &Bound<'_, PyAny>): PyResult<Self>  ["cuda:0" / "cpu" / ("cuda", 0)]
+    +{static} register_immortal_defaults(py, m: &Bound<'_, PyModule>): PyResult<()>
+    +handle(&self): DeviceHandle | +is_cpu(&self): bool
+    +kind(&self): &'static str | +index(&self): u32 | +kind_abi_tag(&self): u32
+    +~__eq~__(&self, other: &Self): bool | +~__hash~__(&self): isize | +~__repr~__(&self): String
+  }
+
+  class PyExecutionContextGuard <<python, pyclass(frozen), ThreadId RAII, 0 ~__del~__ TLS>> #F3E8FF;line:7C3AED {
+    -target_ctx: SynopExecutionContext  [193 32B repr(C) Copy == 013]
+    -owner_tid: AtomicU64  [0=Inactive; nonzero=entering OS ThreadId]
+    -saved_prev_ctx: UnsafeCell<SynopExecutionContext>  [owner_tid-exclusive]
+    --
+    +{static} new(precision, deterministic, denormal, sm_carveout, sdpa_pref, probe_mask, max_ws_mib): PyResult<Self>
+    +~__enter~__(slf: PyRef<'_, Self>): PyResult<PyRef<'_, Self>>  [CAS 0->tid + exec_ctx_push]
+    +~__exit~__(&self, exc_t, exc_v, exc_tb): PyResult<bool>  [tid parity -> pop or AffinityErr]
+    +scope_id(&self): u64 | +is_active(&self): bool
+    -drop(&mut self)  [STRICTLY 0 TLS MUTATION; unclosed diagnostic counter only]
+  }
+
+  class PyErrorMapper <<rust, service, ErrorSlot to PyErr Bridge, P10-R4>> #FEE2E2;line:DC2626 {
+    -registered: AtomicBool
+    {field} Hierarchy: SynopError -> Runtime / Oom / Immutable / InvalidArg / ShapeMismatch
+    {field}   / DTypeMismatch / AbiMismatch / HandleStale / ForkedChild / Disposed / ThreadAffinity / Panic
+    {field} P10-R4 u32: 0=OK, 1=NULL_PTR, 2=INVALID_ARG, 3=OUT_OF_MEMORY, 4=IMMUTABLE,
+    {field}   5=SHAPE_MISMATCH, 6=DTYPE_MISMATCH, 7=CALLBACK, 8=ABI_MISMATCH, 9=HANDLE_STALE,
+    {field}   10=UNSUPPORTED, 11=FEATURE_DISABLED, 12=FORKED_CHILD, 20=DISPOSED, 99=PANIC
+    --
+    +{static} register_exceptions(py, m: &Bound<'_, PyModule>): PyResult<()>
+    +{static} check_status(status: SynopStatus): PyResult<()>  [reads 194::synop_last_error_utf8 <=1024B]
+    +{static} map_synop_error(err: SynopError): PyErr
+    +{static} thread_affinity_err(expected_tid: u64, actual_tid: u64): PyErr
+  }
+}
+
+class "193 & 194 Core FFI ABI & Handles\n193::{SynopStatus(u32), SynopTensorDesc(256B), SynopExecutionContext(32B)}\n194::{SynopTensorHandle(8B), ErrorSlot(1032B align 8, Copy, !needs_drop),\n  synop_runtime_init, synop_abi_handshake, synop_last_error_utf8,\n  synop_tensor_{retain,release,describe}, synop_exec_ctx_{push,pop}}" as EXT_193_194 <<external, synop-ffi 193 / 194>> #F8FAFC;line:64748B
+class "195 External Deleter & Export Sync\n195::{SynopExternalDeleter(32B: ctx, free_fn,\n  is_alive_fn(*const c_void)->u32, flags, source_lang_tag=2, abi_tag=0x0103),\n  EdelLifecycleGuard, synop_tensor_export_sync, synop_edel_is_pinned}" as EXT_195_EDEL <<external, synop-ffi 195>> #F8FAFC;line:64748B
+class "001..042 & 185 Upstream Core\n001::{StorageFormat(8B), SynopDTypeTag(4B), SynopStorageFormatTag(4B)}\n011::DeviceHandle(8B) | 013::ExecutionContext(32B) | 042::ForkEpochStamp\n034::{PyO3OpDispatchEmitter, PyModuleExportList} | 185::{RuntimeProfile, SynopError}" as EXT_UPSTREAM <<external, foundation + codegen 001..185>> #F8FAFC;line:64748B
+class "199 Intra-Crate Python Zero-Copy Ports\n199::{PyDlpackPort (from_dlpack, to_dlpack_capsule),\n  PyDlpackExchangeCapsule (56B DLPackExchangeAPI),\n  PyArrowPort (export_tensor_schema/array_capsule)}" as EXT_199_PORTS <<external, synop-py intra-crate 199>> #F8FAFC;line:64748B
+
+' Strict 3x3 Grid Lock (Left-to-Right & Top-to-Down; 0 Top-Arcing Arrows)
+PySynopModule -[hidden]right-> PyDeferredDropQueue
+PyDeferredDropQueue -[hidden]right-> PyFinalizationGuard
+PyDType -[hidden]right-> PyTensor
+PyTensor -[hidden]right-> PyReadOnlyTensorView
+PyDevice -[hidden]right-> PyExecutionContextGuard
+PyExecutionContextGuard -[hidden]right-> PyErrorMapper
+
+PySynopModule -[hidden]down-> PyDType
+PyDeferredDropQueue -[hidden]down-> PyTensor
+PyFinalizationGuard -[hidden]down-> PyReadOnlyTensorView
+PyDType -[hidden]down-> PyDevice
+PyTensor -[hidden]down-> PyExecutionContextGuard
+PyReadOnlyTensorView -[hidden]down-> PyErrorMapper
+
+' Clean Internal Collaborations (Zero Arc-Over)
+PySynopModule o-right- PyDeferredDropQueue : "drop_queue"
+PyDeferredDropQueue .right.> PyFinalizationGuard : "checks\nis_python_alive()"
+PySynopModule .down.> PyDType : "immortal singletons"
+PySynopModule .down.> PyTensor : "registers PyTensor\n& generated_ops"
+PyTensor .up.> PyDeferredDropQueue : "drain_all_if_watermark()"
+PyTensor .left.> PyDType : "dtype()"
+PyTensor -right-> PyReadOnlyTensorView : "readonly_view()"
+PyTensor .down.> PyDevice : "device()"
+PyTensor .down.> PyErrorMapper : "check_status()"
+PyReadOnlyTensorView .down.> PyErrorMapper : "check_status()"
+PyExecutionContextGuard .right.> PyErrorMapper : "check_status() /\nthread_affinity_err()"
+
+' Anchor External Boxes Strictly Below Row 3 (2x2 or 4-across compact)
+PyDevice -[hidden]down-> EXT_UPSTREAM
+PyExecutionContextGuard -[hidden]down-> EXT_193_194
+PyErrorMapper -[hidden]down-> EXT_195_EDEL
+EXT_UPSTREAM -[hidden]right-> EXT_193_194
+EXT_193_194 -[hidden]right-> EXT_195_EDEL
+EXT_195_EDEL -[hidden]right-> EXT_199_PORTS
+
+' External Dependencies (Strictly Downward)
+PyDType .down.> EXT_UPSTREAM : "001 StorageFormat +\n034 IMMORTAL_DTYPE_NAMES"
+PyDevice .down.> EXT_UPSTREAM : "011 DeviceHandle (8B)"
+PySynopModule .down.> EXT_193_194 : "synop_runtime_init()\n+ synop_abi_handshake()"
+PyTensor .down.> EXT_193_194 : "owns SynopTensorHandle"
+PyExecutionContextGuard .down.> EXT_193_194 : "synop_exec_ctx_{push,pop}\n(32B ExecutionContext)"
+PyErrorMapper .down.> EXT_193_194 : "reads 1032B ErrorSlot\nvia synop_last_error_utf8()"
+PyReadOnlyTensorView .down.> EXT_195_EDEL : "synop_tensor_export_sync()\n(PINNED_IMMUTABLE)"
+PyFinalizationGuard .down.> EXT_195_EDEL : "is_alive_cabi\n(*const c_void) -> u32"
+PyTensor .down.> EXT_199_PORTS : "delegates ~__dlpack~__ &\n~__arrow_c_*~__ hooks"
+
+legend bottom
+  **Class 198 Invariants (bindings/synop-py Core — EXACT 9 Concrete Types · PEP 703 Free-Threaded CPython 3.11-3.14t · P10-R3/R4/R5)**
+  • **Gate 0 Shutdown & GIL-Deadlock Seal**: PyDeferredDropQueue (lock-free Vyukov MPSC) decouples GPU stream completion threads from CPython Py_DECREF / PyBuffer_Release;
+    PyFinalizationGuard::is_alive_cabi(_ctx: *const c_void) -> u32 (P10-R3: 1=alive, 0=finalizing) plugs directly into 195::SynopExternalDeleter with 0 GIL acquisition and 0 TLS.
+  • **PEP 703 Free-Threading & 0 ~__del~__ TLS**: #[pymodule(gil_used = false)] with immortalized PyDType/PyDevice singletons, atomic borrow_state on PyTensor, symmetric
+    py.allow_threads(), and ThreadId-checked PyExecutionContextGuard whose Drop NEVER mutates TLS. Zero Python.h symbols leak into core libsynop (GATE-01) and 0B slots enter 092::TensorMeta.
+  • **Unified P10-R4 Error Mapping**: PyErrorMapper translates 193::SynopStatus u32 codes (0..21, 99=ERR_PANIC) and 194::ErrorSlot (1032B align 8, Copy, !needs_drop) losslessly into Python exceptions.
+endlegend
+
+@enduml

@@ -1,0 +1,208 @@
+@startuml SynOP_Class_192_Translate_Dlpack
+title SynOP Class 192 — crates/synop-translate/src/dlpack/*.rs (Official DLPack v1.3 C99 ABI 64B/80B/56B P10-R10, 48B DlPackQuantPair & Acyclic EDEL Bridge P10-R13)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-translate/src/dlpack/*.rs (EXACT 10 Concrete Types · P10-R10 Official dlpack.h 64B/80B/56B · P10-R13 Acyclic EDEL / 053 Deferred Queue · 0B Pad)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (4): Official C99 Leaf & Core DLTensor PODs (DLTensor between DLDevice and DLDataType -> 0 Top Arcs!)
+  class DLPackVersion <<rust, value, repr(C) Pure C99 POD (dlpack.h), EXACT 8B, align(4), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +major: u32  [@0..4; DLPACK_MAJOR = 1]
+    +minor: u32  [@4..8; DLPACK_MINOR = 3]
+    --
+    +{static} V1_3: Self = { major: 1, minor: 3 }
+    +const is_compatible_v1(self): bool  [major == 1]
+  }
+
+  class DLDevice <<rust, value, repr(C) Pure C99 POD (dlpack.h), EXACT 8B, align(4), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +device_type: i32  [@0..4; C DLDeviceType ABI]
+    +device_id: i32  [@4..8]
+    --
+    +{static} K_DL_CPU=1 | K_DL_CUDA=2 | K_DL_CUDA_HOST=3 | K_DL_OPENCL=4
+    +{static} K_DL_VULKAN=7 | K_DL_METAL=8 | K_DL_VPI=9 | K_DL_ROCM=10
+    +{static} K_DL_ROCM_HOST=11 | K_DL_EXT_DEV=12 | K_DL_CUDA_MANAGED=13
+    +{static} K_DL_ONE_API=14 | K_DL_WEBGPU=15 | K_DL_HEXAGON=16
+    +{static} from_device_handle(dev: DeviceHandle): TranslateResult<Self>
+    +into_device_handle(self): TranslateResult<DeviceHandle>
+    +const is_host_accessible(self): bool
+  }
+
+  class DLTensor <<rust, value, repr(C) Pure C99 POD (dlpack.h), EXACT 48B (64-bit), align(8), 0B pad, Copy, !Send + !Sync>> #E0E7FF;line:4F46E5 {
+    +data: *mut c_void  [@0..8; unified base_data_ptr]
+    +device: DLDevice  [@8..16; 8B embedded by value]
+    +ndim: i32  [@16..20; 4B]
+    +dtype: DLDataType  [@20..24; 4B embedded by value]
+    +shape: *mut i64  [@24..32; int64_t*]
+    +strides: *mut i64  [@32..40; ALWAYS non-NULL on export]
+    +byte_offset: u64  [@40..48; uint64_t]
+    --
+    +unsafe checked_effective_va(&self): TranslateResult<u64>
+  }
+
+  class DLDataType <<rust, value, repr(C) Pure C99 POD (dlpack.h), EXACT 4B, align(2), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +code: u8  [@0..1; K_DL_INT=0 .. K_DL_FLOAT4_E2M1FN=17]
+    +bits: u8  [@1..2]
+    +lanes: u16  [@2..4; strictly 1 for scalars & FP4/FP6!]
+    --
+    +{static} K_DL_INT=0 | UINT=1 | FLOAT=2 | OPAQUE=3 | BFLOAT=4 | COMPLEX=5 | BOOL=6
+    +{static} K_DL_FLOAT8_E3M4=7..E8M0FNU=14 (8 std FP8 codes)
+    +{static} K_DL_FLOAT6_E2M3FN=15 | E3M2FN=16 | K_DL_FLOAT4_E2M1FN=17
+    +{static} from_storage_format(fmt: StorageFormat): TranslateResult<Self>
+    +into_storage_format(self): TranslateResult<StorageFormat>  [rejects FP4 lanes != 1]
+  }
+
+  ' Row 2 (3): Official C99 Exchange Header & By-Value Managed Tensors (16B / 80B / 64B)
+  class DLPackExchangeAPIHeader <<rust, value, repr(C) Pure C99 POD (dlpack.h v1.3), EXACT 16B, align(8), 0B pad, Copy, !Send + !Sync>> #E0E7FF;line:4F46E5 {
+    +version: DLPackVersion  [@0..8; major=1, minor=3]
+    +prev_api: *mut DLPackExchangeAPIHeader  [@8..16; fallback chain, null tail]
+    --
+    .. Versioned Fallback Chain Head ..
+  }
+
+  class DLManagedTensorVersioned <<rust, value, repr(C) Pure C99 POD (dlpack.h v1.3), EXACT 80B (P10-R10), align(8), 0B pad, !Send + !Sync>> #E0E7FF;line:4F46E5 {
+    +version: DLPackVersion  [@0..8; 8B major=1, minor=3]
+    +manager_ctx: *mut c_void  [@8..16; 8B]
+    +deleter: Option<unsafe extern "C" fn(*mut Self)>  [@16..24; 8B]
+    +flags: u64  [@24..32; READ_ONLY | IS_COPIED | SUBBYTE_PADDED]
+    +dl_tensor: DLTensor  [@32..80; 48B embedded BY VALUE!]
+    --
+    +{static} FLAG_READ_ONLY = 1 shl 0 | FLAG_IS_COPIED = 1 shl 1
+    +{static} FLAG_IS_SUBBYTE_TYPE_PADDED = 1 shl 2
+    +const is_read_only(&self): bool | +const is_subbyte_padded(&self): bool
+    +{static} unsafe invoke_deleter(ptr: *mut Self)
+  }
+
+  class DLManagedTensor <<rust, value, repr(C) Pure C99 POD (dlpack.h legacy), EXACT 64B (P10-R10), align(8), 0B pad, !Send + !Sync>> #E0E7FF;line:4F46E5 {
+    +dl_tensor: DLTensor  [@0..48; 48B embedded BY VALUE!]
+    +manager_ctx: *mut c_void  [@48..56; 8B]
+    +deleter: Option<unsafe extern "C" fn(*mut Self)>  [@56..64; 8B]
+    --
+    +{static} unsafe invoke_deleter(ptr: *mut Self)  [invoked before permanent rejection]
+  }
+
+  ' Row 3 (3): 56B 5-Slot ExchangeAPI, Runtime Bridge & 48B QuantPair
+  class DLPackExchangeAPI <<rust, value, repr(C) Pure C99 POD (dlpack.h v1.3), EXACT 56B (P10-R10), align(8), 0B pad, Copy, !Send + !Sync>> #E0E7FF;line:4F46E5 {
+    +header: DLPackExchangeAPIHeader  [@0..16; 16B]
+    +managed_tensor_allocator: Option<DlPackManagedTensorAllocatorFn>  [@16..24; Slot 1]
+    +managed_tensor_from_py_object_no_sync: Option<DlPackFromPyObjectNoSyncFn>  [@24..32; Slot 2]
+    +managed_tensor_to_py_object_no_sync: Option<DlPackToPyObjectNoSyncFn>  [@32..40; Slot 3]
+    +dltensor_from_py_object_no_sync: Option<DlPackDLTensorFromPyObjectNoSyncFn>  [@40..48; Slot 4]
+    +current_work_stream: Option<DlPackCurrentWorkStreamFn>  [@48..56; Slot 5]
+    --
+    +{static} find_compatible_v1<'a>(head: *const DLPackExchangeAPIHeader): Option<&#38;'a Self>
+    .. 5 Non-Nominal extern "C" fn Aliases (Matches 199::PyDlpackExchangeCapsule 56B 1:1) ..
+  }
+
+  class DlPackV13TensorBridge <<rust, service, Send + Sync, Realizes 16::IDlPackV13Bridge, P10-R13 Acyclic EDEL + 053 Deferred Queue>> #CCFBF1;line:0D9488 {
+    -buffer_table: Arc<BufferTable>  [081 AutoStream + PINNED_IMMUTABLE]
+    -host_importer: Arc<ZeroCopyHostImporter>  [094 from_external_ptr]
+    -deferred_dispatcher: Arc<DeferredFreeDispatcher>  [086 -> 053]
+    -device_registry: Arc<DeviceRegistry>  [054 multi-accel streams]
+    -current_streams: RwLock<HashMap<DeviceHandle, Arc<dyn ExecutionStream>>>
+    --
+    +{static} new(buffer_table, host_importer, deferred_dispatcher, device_registry): Self
+    +unsafe from_dlpack_versioned(&self, src: *mut DLManagedTensorVersioned,\n    consumer_stream: Option<&#38;dyn ExecutionStream>,\n    is_alive_fn: Option<unsafe extern "C" fn() -> bool>): TranslateResult<Tensor>
+    +unsafe import_with_edel_bridge(&self, src: *mut DLManagedTensorVersioned,\n    bridge: ExternalBufferBridge,\n    consumer_stream: Option<&#38;dyn ExecutionStream>): TranslateResult<Tensor>
+    +{static} unsafe reject_unversioned_dlpack(src: *mut DLManagedTensor): TranslateError
+    +to_dlpack_versioned_readonly(&self, tensor: &Tensor,\n    consumer_stream: Option<&#38;dyn ExecutionStream>): TranslateResult<*mut DLManagedTensorVersioned>
+    +to_dlpack_non_owning(&self, tensor: &Tensor, out_dltensor: &mut DLTensor,\n    shape_buf: &mut [i64; 8], strides_buf: &mut [i64; 8]): TranslateResult<()>
+    +unsafe from_dlpack_quant_pair(&self, pair: &mut DlPackQuantPair,\n    consumer_stream: Option<&#38;dyn ExecutionStream>,\n    is_alive_fn: Option<unsafe extern "C" fn() -> bool>): TranslateResult<Tensor>
+    +to_dlpack_quant_pair(&self, tensor: &Tensor,\n    consumer_stream: Option<&#38;dyn ExecutionStream>): TranslateResult<DlPackQuantPair>
+    +set_current_work_stream(&self, dev: DeviceHandle, stream: Arc<dyn ExecutionStream>)
+    +current_work_stream(&self, device: DLDevice): TranslateResult<*mut c_void>
+    +export_exchange_api_table(&self): DLPackExchangeAPI
+  }
+
+  class DlPackQuantPair <<rust, value, repr(C) Pure C99 POD, EXACT 48B (P10-R10), align(8), 0B pad, !Send + !Sync>> #E0E7FF;line:4F46E5 {
+    +data_tensor: *mut DLManagedTensorVersioned  [@0..8; packed payload]
+    +scale_tensor: *mut DLManagedTensorVersioned  [@8..16; E8M0/E4M3FN/F16/F32]
+    +secondary_scale_tensor: *mut DLManagedTensorVersioned  [@16..24; nullable 2-level]
+    +zero_point_tensor: *mut DLManagedTensorVersioned  [@24..32; nullable AWQ/GPTQ]
+    +logical_inner_dim: u64  [@32..40; preserves logical K, 0 K/2 leak]
+    +tensor_scale_f32_bits: u32  [@40..44; NVFP4 L2 global scale bits]
+    +scheme_abi_u16: u16  [@44..46; 006::QuantScheme::abi_u16]
+    +flags: u16  [@46..48; FLAG_* bitmask]
+    --
+    +{static} FLAG_INLINE_GGUF_SCALES = 1 shl 0 | FLAG_TWO_LEVEL_SCALE = 1 shl 1
+    +{static} FLAG_HAS_ZERO_POINT = 1 shl 2 | FLAG_SUBBYTE_FP4_LANES1 = 1 shl 3
+    +unsafe release_all(&mut self)  [invokes deleter on all non-null handles]
+  }
+}
+
+class "L1 External Buffer & Deferred Free (081 / 086 — P10-R13)\n081::{BufferTable (register_external, PINNED_IMMUTABLE),\n  ExternalBufferBridge (source_lang_tag=5), AutoStreamUseTracker}\n086::{DeferredFreeDispatcher, AllocTagId, BufferRole}" as EXT_081_086 <<external, synop-compute 081 / 086>> #F8FAFC;line:64748B
+class "L0 HAL Streams & Per-Stream Deferred Queue (051..054)\n051::{HalEventToken, StreamKey} | 052::{ExecutionStream, HardwareDevice}\n053::PerStreamDeferredQueue (0 ns GPU UAF window)\n054::DeviceRegistry" as EXT_051_054 <<external, synop-hal 051..054>> #F8FAFC;line:64748B
+class "L2 Tensor, Quant Format & Leaf Error (001 / 006 / 011 / 092..094 / 187)\n001::{ScalarDType, StorageFormat} | 006::{QuantScheme, ScaleStorageMode}\n011::DeviceHandle | 092::{Tensor, QuantLayoutDescriptor}\n094::ZeroCopyHostImporter | 187::{TranslateError, TranslateResult}" as EXT_TENSOR_187 <<external, dtype + tensor + translate 187>> #F8FAFC;line:64748B
+class "Downstream FFI & Python Consumers (195 / 199 — 0 Upward Dep P10-R13)\n195::EdelLifecycleGuard & SynopExternalDeleter (32B)\n  (calls import_with_edel_bridge downward; 0 Cargo dep from 192 -> 195)\n199::PyDlpackExchangeCapsule (56B == DLPackExchangeAPI)" as EXT_195_199_DOWN <<external, downstream 195 / 199>> #F8FAFC;line:64748B
+
+' Clean 4 / 3 / 3 Grid Anchors (Zero Top Arcs, Single External Row!)
+DLPackVersion -[hidden]right-> DLDevice
+DLDevice -[hidden]right-> DLTensor
+DLTensor -[hidden]right-> DLDataType
+
+DLPackExchangeAPIHeader -[hidden]right-> DLManagedTensorVersioned
+DLManagedTensorVersioned -[hidden]right-> DLManagedTensor
+
+DLPackExchangeAPI -[hidden]right-> DlPackV13TensorBridge
+DlPackV13TensorBridge -[hidden]right-> DlPackQuantPair
+
+DLPackVersion -[hidden]down-> DLPackExchangeAPIHeader
+DLTensor -[hidden]down-> DLManagedTensorVersioned
+DLDataType -[hidden]down-> DLManagedTensor
+
+DLPackExchangeAPIHeader -[hidden]down-> DLPackExchangeAPI
+DLManagedTensorVersioned -[hidden]down-> DlPackV13TensorBridge
+DLManagedTensor -[hidden]down-> DlPackQuantPair
+
+' Internal Value-Embedding & Runtime Bridge Relationships (All Strictly Adjacent!)
+DLTensor *-left- DLDevice : "device (8B)"
+DLTensor *-right- DLDataType : "dtype (4B)"
+DLPackExchangeAPIHeader *-up- DLPackVersion : "version (8B)"
+DLManagedTensorVersioned *-up- DLPackVersion : "version (8B)"
+DLManagedTensorVersioned *-up- DLTensor : "dl_tensor (48B\nBY VALUE)"
+DLManagedTensor *-up- DLTensor : "dl_tensor (48B\nBY VALUE)"
+DLPackExchangeAPI *-up- DLPackExchangeAPIHeader : "header (16B)"
+DlPackQuantPair o-up- DLManagedTensorVersioned : "4x *mut handles\n(data/scales/zp)"
+DlPackV13TensorBridge .left.> DLPackExchangeAPI : "export_exchange_api_table()"
+DlPackV13TensorBridge .right.> DlPackQuantPair : "from / to_dlpack_quant_pair()"
+DlPackV13TensorBridge .up.> DLManagedTensorVersioned : "from / to_dlpack_versioned"
+DlPackV13TensorBridge .up.> DLManagedTensor : "reject_unversioned_dlpack()"
+
+' Anchor All 4 External Boxes on ONE Horizontal Row Strictly Below Row 3
+DLPackExchangeAPI -[hidden]down-> EXT_081_086
+DlPackV13TensorBridge -[hidden]down-> EXT_051_054
+DlPackQuantPair -[hidden]down-> EXT_TENSOR_187
+DlPackQuantPair -[hidden]down-> EXT_195_199_DOWN
+EXT_081_086 -[hidden]right-> EXT_051_054
+EXT_051_054 -[hidden]right-> EXT_TENSOR_187
+EXT_TENSOR_187 -[hidden]right-> EXT_195_199_DOWN
+
+' External Relationships (All Strictly Top -> Down, Single Row!)
+DlPackV13TensorBridge o-down- EXT_081_086 : "Arc<081::BufferTable>\n+ 086::DeferredFreeDispatcher"
+DlPackV13TensorBridge o-down- EXT_051_054 : "Arc<054::DeviceRegistry>\n-> 053::PerStreamDeferredQueue"
+DlPackV13TensorBridge o-down- EXT_TENSOR_187 : "Arc<094::ZeroCopyHostImporter>\n-> 092::Tensor"
+DlPackV13TensorBridge <.down. EXT_195_199_DOWN : "195::EdelLifecycleGuard calls\nimport_with_edel_bridge (0 upward dep)"
+
+legend bottom
+  **Class 192 Invariants (crates/synop-translate/src/dlpack/*.rs — EXACT 10 Concrete Types · P10-R10 Official C99 ABI · P10-R13 Acyclic EDEL Seal)**
+  • **Official dlpack.h v1.3 Exact C99 POD Parity (P10-R10, 0B Implicit Pad)**: DLTensor (48B) is embedded BY VALUE inside DLManagedTensor (64B) and DLManagedTensorVersioned
+    (80B); DLDataType (4B), DLDevice (8B), DLPackVersion (8B), DLPackExchangeAPIHeader (16B), 5-slot DLPackExchangeAPI (56B == 199::PyDlpackExchangeCapsule), and DlPackQuantPair (48B).
+  • **Strict Sub-Byte & Quant Separation**: DLDataType enforces lanes == 1 for FP4/FP6 (rejecting illegal lanes=2) and maps 8 standard FP8 + FP6/FP4 codes; split-scale
+    BlockQuantized tensors use DlPackQuantPair (preserving logical_inner_dim K with 0 K/2 leak); legacy unversioned DLManagedTensor is permanently rejected after invoking deleter.
+  • **Zero-Nanosecond GPU UAF Prevention (P10-R13)**: 192 has 0 upward Cargo dep on 195 — imports bind 081::ExternalBufferBridge (source_lang_tag=5) so Arc 1->0 routes deleters
+    through 086::DeferredFreeDispatcher -> 053::PerStreamDeferredQueue strictly after HalEventTokens complete; exports latch PINNED_IMMUTABLE + FLAG_READ_ONLY + non-NULL strides.
+endlegend
+
+@enduml

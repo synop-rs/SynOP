@@ -1,0 +1,207 @@
+@startuml SynOP_Class_200_Binding_Java_Ffm_Linker
+title SynOP Class 200 — bindings/synop-java/src/main/java/io/synop/ffm/*.java (JDK 22+ Project Panama FFM Linker, 10x Reconciled StructLayouts & Reverse UpcallDeleterStub)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-java/src/main/java/io/synop/ffm/*.java (EXACT 8 Concrete Types · JDK 22+ Panama FFM · 0 JNI · 0 sun.misc.Unsafe · P10-R1..R10 Reconciled)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Zero-JNI Loader -> Singleton Linker -> 64-Bit Packed ABI Version
+  class SynopNativeLoader <<java, panama ffm, final class, 0 JNI>> #DBEAFE;line:2563EB {
+    +{static} SYS_PROP_LIB_PATH: String = "synop.native.lib.path"
+    +{static} ENV_LIB_PATH: String = "SYNOP_NATIVE_LIB_PATH"
+    -{static} volatile cachedLookup: SymbolLookup
+    -{static} volatile resolvedLibraryPath: Path
+    -{static} LOAD_LOCK: Object
+    --
+    +{static} isPanamaAvailable(): boolean  [JDK >= 22 && non-Android]
+    +{static} loadLibraryLookup(): SymbolLookup  [Arena.global(); prop/env -> JAR SHA-256 -> system]
+    +{static} resolvedLibraryPath(): Path
+    -{static} currentPlatformClassifier(): String  [linux/macos/windows x86_64/aarch64]
+    -{static} extractAndVerifyBundledLib(classifier: String): Path  [GATE-09 SHA-256]
+  }
+
+  class SynopFfmLinker <<java, panama ffm, final class, Singleton>> #CCFBF1;line:0D9488 {
+    -{static} volatile INSTANCE: SynopFfmLinker
+    -linker: Linker  [Linker.nativeLinker()]
+    -lookup: SymbolLookup  [Arena.global()]
+    -negotiatedAbi: SynopAbiVersion
+    -handles: DowncallHandleCache
+    -deleterStubs: UpcallDeleterStub
+    --
+    +{static} getInstance(): SynopFfmLinker  [synop_runtime_init + abi_handshake; 0 .init_array]
+    +bindDowncall(symbolName: String, desc: FunctionDescriptor, opts: Linker.Option...): MethodHandle
+    +bindCriticalQuery(symbolName: String, desc: FunctionDescriptor): MethodHandle  [critical(false)]
+    +handles(): DowncallHandleCache | +deleterStubs(): UpcallDeleterStub
+    +abiVersion(): SynopAbiVersion | +nativeLinker(): Linker | +symbolLookup(): SymbolLookup
+  }
+
+  class SynopAbiVersion <<java, record, 64-Bit Packed Handshake>> #F3E8FF;line:7C3AED {
+    +major: int  [bits 63..56; v1.3 = 1]
+    +minor: int  [bits 55..48; v1.3 = 3]
+    +patch: int  [bits 47..40; v1.3 = 0]
+    +featureBits: long  [bits 39..0; 40-bit capability mask]
+    +{static} EXPECTED_V13: SynopAbiVersion
+    +{static} FEAT_FRAMEWORK_BIT: long = 1L shl 4  [0 in core libsynop GATE-04]
+    --
+    +{static} unpack(packed: long): SynopAbiVersion | +pack(): long
+    +isCompatibleWith(expected: SynopAbiVersion): boolean
+    +hasFeature(featureBitMask: long): boolean | +hasFrameworkSymbols(): boolean
+  }
+
+  ' Row 2 (2): Hero 10x Reconciled StructLayouts (cleanly wrapped) & C2-Inlinable MethodHandle Table
+  class SynopAbiLayouts <<java, panama ffm, 10x StructLayout SSOT + static {} Assertions>> #FEF9C3;line:CA8A04 {
+    {field} +{static} TENSOR_DESC_LAYOUT: StructLayout  [EXACT 256B, align 8, 4x64B CLs, P10-R1]
+    {field}   CL0 @0..64: struct_size@0, abi_version@4, data_ptr@8, byte_offset@16, nbytes@24,
+    {field}     storage_format(u64 wire)@32, device_kind@40, device_index@44, ndim@48, flags@52, stream_handle@56
+    {field}   CL1 @64..128: dims[8] | CL2 @128..192: strides[8]
+    {field}   CL3 @192..256: ext_dims@192, ext_strides@200, quant_meta_ptr@208, sharding_spec_id@216,
+    {field}     layout_flags@220, buffer_role@221, _pad[2]@222, _reserved[4]@224
+    {field} +{static} QUANT_BLOCK_META_LAYOUT: StructLayout  [EXACT 64B, align 8, P10-R2]
+    {field}   struct_size(64)@0, quant_scheme@4, scale_storage_mode@6, quant_axis@7, block_elements@8,
+    {field}   data_block_bytes@12, scale_dtype_tag@16, secondary_scale_dtype_tag@20, scales_ptr@24,
+    {field}   zeros_ptr@32, scales_nbytes@40, tensor_scale_bits@48, alignment_bytes@52, swizzle_hint@54, flags@55, ext_ptr@56
+    {field} +{static} EXTERNAL_DELETER_LAYOUT: StructLayout  [32B P10-R3: ctx@0, free_fn@8, is_alive_fn@16, flags@24, lang@28, _pad@29, abi_tag@30]
+    {field} +{static} EXECUTION_CONTEXT_LAYOUT: StructLayout  [32B == 013: precision@0.._pad0@7, probe_mask@8, scope_id@16, max_ws_mib@24, _res@28]
+    {field} +{static} SCALAR_LAYOUT: StructLayout  [24B P10-R7: dtype_tag@0, flags@4, payload[2]@8]
+    {field} +{static} EVENT_TOKEN_LAYOUT: StructLayout  [24B == 051: dev_kind@0, dev_idx@4, stream_id@8, pool_slot@12, timeline_val@16]
+    {field} +{static} WEIGHT_BINDING_LAYOUT: StructLayout  [48B P10-R6: name_ptr@0, name_len@8, path_id@12, desc_ptr@16, byte_len@24, sha256_prefix@32, flags@40, _res@44]
+    {field} +{static} ERROR_SLOT_LAYOUT: StructLayout  [1032B align 8 P10-R5: len(u16)@0, _pad[2]@2, status(u32)@4, utf8_buf[1024]@8]
+    {field} +{static} ARROW_SCHEMA_LAYOUT: StructLayout [72B == 148] | +{static} ARROW_ARRAY_LAYOUT: StructLayout [80B == 148]
+    --
+    +{static} initTensorDescHeader(seg, dataPtr, byteOffset, nbytes, fmtWire, devKind, devIdx, ndim, flags, stream, dims, strides, ext, quantPtr, shardId, lFlags, role)
+    +{static} writeScalar(seg, dtypeTag: int, flags: int, payload0: long, payload1: long)
+    +{static} writeExecutionContext(seg, prec, denorm, det, flags, smCarve, sdpa, probeMask, scopeId, maxWsMib)
+    +{static} writeExternalDeleter(seg, pinTokenAddr: long, freeStub, isAliveStub, flags: int, langTag: byte)  [abi_tag=0x0103]
+  }
+
+  class DowncallHandleCache <<java, panama ffm, C2-Inlinable MethodHandle Table>> #ECFDF5;line:059669 {
+    +mhAbiVersion, mhAbiHandshake, mhRuntimeInit: MethodHandle
+    +mhLastErrorUtf8, mhLastErrorStatus: MethodHandle
+    +mhTensorRetain, mhTensorRelease, mhTensorDescribe: MethodHandle
+    +mhTensorFromExternal, mhTensorExportSync: MethodHandle
+    +mhEdelRecordStream, mhEdelDrainStream, mhEdelIsPinned: MethodHandle
+    +mhExecCtxPush, mhExecCtxPop: MethodHandle
+    +mhArrowExportTensor, mhArrowImportTensor: MethodHandle
+    +mhIrModuleNew, mhIrEmitOp, mhIrCreateRegion, mhIrSetYields: MethodHandle
+    +mhIrSeal, mhIrCompileJit, mhJitCallableRelease: MethodHandle
+    +mhIrEmitSharedLib, mhGraphRelease: MethodHandle
+    +mhModelCreateWithExternalWeights, mhModelSwapWeights: MethodHandle
+    +mhModelRun, mhModelSetStreamAffinity, mhModelWeightGen, mhModelRelease: MethodHandle
+    -optionalHandles: Map<String, MethodHandle>  [absent in core libsynop GATE-04]
+    --
+    ~DowncallHandleCache(linker: SynopFfmLinker)  [binds 035::SynopFfmDescriptors]
+    +findOptional(symbolName: String): Optional<MethodHandle>
+  }
+
+  ' Row 3 (3): Reverse Upcall Firewall | TLS Error Bridge | Unified P10-R4 Exception
+  class UpcallDeleterStub <<java, panama ffm, Reverse Upcall Firewall & Pin Map>> #FEF9C3;line:CA8A04 {
+    -freeFnUpcallStub: MemorySegment  [Arena.global(); ofVoid(ADDRESS)]
+    -isAliveFnUpcallStub: MemorySegment  [P10-R3: of(JAVA_INT, ADDRESS)]
+    -activePins: ConcurrentHashMap<Long, PinEntry>  [pinId -> {onPostFence, isPinAlive}]
+    -nextPinId: AtomicLong  [starts at 1L; strictly non-zero ctx]
+    -jvmAlive: AtomicBoolean  [shutdown hook latches false]
+    -upcallExceptionsSwallowed: AtomicLong  [0 Java throwables cross C99 ABI]
+    --
+    ~UpcallDeleterStub(linker: Linker)  [registers JVM shutdown hook]
+    +registerPin(postFenceRelease: Runnable, isPinAlive: BooleanSupplier): long
+    +cancelPinOnImportFailure(pinId: long)  [02 D6 rollback]
+    +freeFnStub(): MemorySegment | +isAliveFnStub(): MemorySegment
+    -onNativeFreeUpcall(ctx: MemorySegment): void  [try/catch firewall]
+    -onNativeIsAliveUpcall(ctx: MemorySegment): int  [P10-R3: 1 iff jvmAlive && pinAlive, else 0]
+  }
+
+  class FfmErrorBridge <<java, panama ffm, TLS ErrorSlot Reader>> #FEE2E2;line:DC2626 {
+    +{static} MAX_ERROR_UTF8_BYTES: int = 1024  [194::ErrorSlot::utf8_buf]
+    -mhLastErrorUtf8: MethodHandle  [synop_last_error_utf8(*mut usize) -> *const c_char]
+    -{static} SCRATCH_LEN_OUT: ThreadLocal<MemorySegment>  [8B Arena.ofAuto()]
+    --
+    ~FfmErrorBridge(cache: DowncallHandleCache)
+    +checkStatus(statusCode: int, operationName: String)  [status==0 fast-path; 0 alloc]
+    +readLastErrorUtf8(): String  [clamps 0..1024B; same-OS-thread UTF-8 decode]
+    +buildException(statusCode: int, operationName: String): SynopException
+  }
+
+  class SynopException <<java, exception, RuntimeException, P10-R4 u32 Carrier>> #FEE2E2;line:DC2626 {
+    +{static} STATUS_OK = 0 | +{static} STATUS_ERR_NULL_PTR = 1 | +{static} STATUS_ERR_INVALID_ARG = 2
+    +{static} STATUS_ERR_OUT_OF_MEMORY = 3 | +{static} STATUS_ERR_IMMUTABLE = 4
+    +{static} STATUS_ERR_SHAPE_MISMATCH = 5 | +{static} STATUS_ERR_DTYPE_MISMATCH = 6
+    +{static} STATUS_ERR_CALLBACK = 7 | +{static} STATUS_ERR_ABI_MISMATCH = 8
+    +{static} STATUS_ERR_HANDLE_STALE = 9 | +{static} STATUS_ERR_UNSUPPORTED = 10
+    +{static} STATUS_ERR_FEATURE_DISABLED = 11 | +{static} STATUS_ERR_FORKED_CHILD = 12
+    +{static} STATUS_ERR_DISPOSED = 20 | +{static} STATUS_ERR_PANIC = 99
+    -statusCode: int [unsigned u32 carrier per 035] | -operationName: String | -nativeDetail: String
+    --
+    +SynopException(statusCode: int, operationName: String, nativeDetail: String)
+    +statusCode(): int | +operationName(): String | +nativeDetail(): String
+    +isOom(): boolean | +isImmutable(): boolean | +isAbiMismatch(): boolean
+    +isHandleStale(): boolean | +isForkedChild(): boolean | +isDisposed(): boolean | +isPanic(): boolean
+  }
+}
+
+class "035 Generated Panama FFM & 032 C99 SSOT\n035::io.synop.ffm.generated.{SynopFfmDescriptors, SynopLayouts,\n  SynopAbiEnums, SynopOpOutputs, SynopIrOps}\n032::C99StructLayoutEmitter (LP64 & LLP64 parity)" as EXT_035_GEN <<external, xtask codegen 032 / 035>> #F8FAFC;line:64748B
+class "193 & 194 Core C99 PODs & ErrorSlot\n193::{SynopTensorDesc(256B), SynopQuantBlockMeta(64B), SynopWeightBinding(48B),\n  SynopExecutionContext(32B), SynopScalar(24B), SynopEventToken(24B), SynopStatus(u32)}\n194::{ErrorSlot(1032B align 8), SynopTensorHandle, SynopGraphHandle,\n  ExportOrdinalRegistry (<=512 core ordinals)}" as EXT_193_194 <<external, synop-ffi 193 / 194>> #F8FAFC;line:64748B
+class "195 EDEL & 148 Arrow C Data\n195::{SynopExternalDeleter(32B: ctx, free_fn, is_alive_fn(*const c_void)->u32,\n  flags 0x01..0x80, source_lang_tag=3, abi_tag=0x0103),\n  EdelLifecycleGuard, synop_tensor_export_sync, synop_edel_is_pinned}\n148::{ArrowCDataSchema(72B), ArrowCDataArray(80B)}" as EXT_195_148 <<external, synop-ffi 195 + inspect 148>> #F8FAFC;line:64748B
+class "196 & 197 IR/JIT & AOT Runtime Facade\n196::{CAbiIrModuleBuilder, SynopIrEmitSpec(64B), SynopJitCallable(48B),\n  synop_ir_emit_op, synop_ir_compile_jit, synop_jit_callable_release}\n197::{SynopModelContainer, SynopModelLoadOptions(64B),\n  SynopRunStats(64B), SynopSwapReceipt(48B)}" as EXT_196_197 <<external, synop-ffi 196 / 197>> #F8FAFC;line:64748B
+
+' Strict 3 / 2 / 3 Grid Lock (Zero Crossing / Zero Top-Arc)
+SynopNativeLoader -[hidden]right-> SynopFfmLinker
+SynopFfmLinker -[hidden]right-> SynopAbiVersion
+SynopAbiLayouts -[hidden]right-> DowncallHandleCache
+UpcallDeleterStub -[hidden]right-> FfmErrorBridge
+FfmErrorBridge -[hidden]right-> SynopException
+
+SynopNativeLoader -[hidden]down-> SynopAbiLayouts
+SynopFfmLinker -[hidden]down-> DowncallHandleCache
+SynopAbiLayouts -[hidden]down-> UpcallDeleterStub
+DowncallHandleCache -[hidden]down-> FfmErrorBridge
+
+' Clean Internal Collaborations
+SynopNativeLoader <-right- SynopFfmLinker : "loadLibraryLookup()\ninto Arena.global()"
+SynopFfmLinker *-right- SynopAbiVersion : "negotiatedAbi"
+SynopFfmLinker *-down- DowncallHandleCache : "handles"
+SynopFfmLinker *-down- UpcallDeleterStub : "deleterStubs"
+DowncallHandleCache .left.> SynopAbiLayouts : "struct layout\nparity"
+FfmErrorBridge .up.> DowncallHandleCache : "mhLastErrorUtf8"
+FfmErrorBridge .right.> SynopException : "throws on\nstatus != 0"
+SynopFfmLinker .down.> SynopException : "throws on\nERR_ABI_MISMATCH"
+
+' Anchor External Boxes Strictly Below Row 3
+UpcallDeleterStub -[hidden]down-> EXT_035_GEN
+FfmErrorBridge -[hidden]down-> EXT_193_194
+SynopException -[hidden]down-> EXT_195_148
+EXT_035_GEN -[hidden]right-> EXT_193_194
+EXT_193_194 -[hidden]right-> EXT_195_148
+EXT_195_148 -[hidden]right-> EXT_196_197
+
+' External Dependencies (Strictly Downward)
+SynopAbiLayouts .down.> EXT_035_GEN : "static {} cross-asserts\n035::SynopLayouts"
+SynopAbiLayouts .down.> EXT_193_194 : "1:1 byte-offset parity\n(256B/64B/48B/32B/24B/1032B)"
+DowncallHandleCache .down.> EXT_035_GEN : "035::SynopFfmDescriptors"
+DowncallHandleCache .down.> EXT_196_197 : "binds <=512 core C99\nIR/JIT & AOT symbols"
+UpcallDeleterStub .down.> EXT_195_148 : "populates 32B SynopExternalDeleter\nfree_fn + is_alive_fn(*const c_void)->u32"
+FfmErrorBridge .down.> EXT_193_194 : "reads 1032B ErrorSlot\nvia synop_last_error_utf8"
+
+legend bottom
+  **Class 200 Invariants (bindings/synop-java/io/synop/ffm — EXACT 8 Concrete Types · JDK 22+ Panama FFM · P10-R1..R10 Reconciled)**
+  • **Zero JNI / Zero sun.misc.Unsafe**: SynopNativeLoader binds libsynop into Arena.global() via SymbolLookup.libraryLookup with SHA-256 verification (GATE-09); SynopFfmLinker
+    invokes explicit synop_runtime_init + synop_abi_handshake (0 .init_array GATE-03) and verifies javac ~--release 22 -Xlint:all -Werror clean compilation.
+  • **100% Reconciled 10x StructLayouts (P10-R1..R8)**: SynopAbiLayouts static {} verifies exact byte sizes & offsets against 035::SynopLayouts — 256B TENSOR_DESC (4x64B CLs, storage_format@32),
+    64B QUANT_BLOCK_META (struct_size@0), 48B WEIGHT_BINDING (expected_sha256_prefix@32), 1032B align(8) ERROR_SLOT (len@0, status@4, utf8_buf@8), 32B EXTERNAL_DELETER/EXEC_CTX, 24B SCALAR/EVENT_TOKEN, 72B/80B Arrow.
+  • **GC-Safe Reverse Upcall Firewall (P10-R3) & P10-R4 Error Carrier**: UpcallDeleterStub maps opaque non-moving long pinId tokens (0 raw JVM refs to C), exports is_alive_fn(ADDRESS)->JAVA_INT
+    returning 1 iff jvmAlive && pinAlive else 0, catches all Throwables, and FfmErrorBridge maps 193::SynopStatus u32 codes (0..21, 99=ERR_PANIC) to SynopException.
+endlegend
+
+@enduml

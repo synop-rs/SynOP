@@ -1,0 +1,211 @@
+@startuml SynOP_Class_202_Binding_Cpp_C99_And_Raii
+title SynOP Class 202 — bindings/synop-cpp/include/{synop.h,synop.hpp} (Pure C99 ABI Surface + C++20 Zero-Overhead 8B Move-Only RAII)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-cpp/include/{synop.h,synop.hpp} (EXACT 8 Concrete Types · Pure C99 LP64+LLP64 · C++20 -fno-rtti -fno-exceptions · 0 msvcp140)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (2): Hero C99 Header Surface + 288B Stack ErrorInfo
+  class SynopC99HeaderAbi <<c99, header surface, -std=c99 -pedantic, 0 raw enum, LP64+LLP64>> #FEF3C7;line:D97706 {
+    +typedef uint32_t SynopStatus: 0=OK, 1=NULL_PTR, 2=INVALID_ARG, 3=OOM, 4=IMMUTABLE,
+    +  5=SHAPE, 6=DTYPE, 7=CALLBACK, 8=ABI_MISMATCH, 9=HANDLE_STALE, 10=UNSUPPORTED,
+    +  11=FEAT_DISABLED, 12=FORKED_CHILD, 19=DEVICE_ERROR, 20=DISPOSED, 21=PRUNED_OP, 99=PANIC
+    +typedef uint32_t SynopDTypeTag | SynopStorageFormatTag | SynopDeviceKind | SynopOpCode
+    +typedef uint64_t SynopAbiVersion  [SYNOP_ABI_V1_3_PACKED = 0x00010003U]
+    +opaque handles: Synop{Tensor,Ctx,Graph,Model,Stream}Handle | SynopJitCallable
+    .. Verified C99 POD Layouts via SYNOP_STATIC_ASSERT (0B implicit pad; P10-R1..R10) ..
+    +SynopTensorDesc (256B 4xCL): CL0 @0..64 (size=256@0, abi@4, data_ptr@8, byte_off@16,
+    +  nbytes@24, storage_format_u64@32, dev_kind@40, dev_idx@44, ndim@48, flags@52, stream@56)
+    +  CL1 @64..128 dims[8] | CL2 @128..192 strides[8] | CL3 @192..256 (ext_dims@192,
+    +  ext_strides@200, quant_meta@208, sharding_id@216, lflags@220, role@221, pad[2]@222, res[4]@224)
+    +SynopQuantBlockMeta (64B 1xCL): size=64@0, scheme@4, mode@6, axis@7, blk_el@8, blk_b@12,
+    +  sdtype@16, sdtype2@20, scales_ptr@24, zeros_ptr@32, snbytes@40, tscale@48, align@52, swz@54, flg@55, ext@56
+    +SynopExternalDeleter (32B): ctx@0, free_fn@8, is_alive_fn(*const c_void->u32)@16,
+    +  flags@24, source_lang_tag@28, pad@29, abi_tag(0x0103)@30
+    +SynopWeightBinding (48B) | SynopExecutionContext (32B) | SynopEventToken (24B)
+    +SynopScalar (24B: dtype_tag@0, flags@4, payload[2]@8) | SynopAttrEntry (40B)
+    --
+    +synop_abi_version(): SynopAbiVersion | synop_runtime_init(): SynopStatus
+    +synop_abi_handshake(caller_abi: SynopAbiVersion, out_feats: uint64_t*): SynopStatus
+    +synop_last_error_utf8(out_len: size_t*): const char*  [P10-R5 canonical]
+    +synop_exec_ctx_push(ctx: const SynopExecutionContext*, out: SynopCtxHandle* *): SynopStatus
+    +synop_exec_ctx_pop(h: SynopCtxHandle*): void
+    +synop_tensor_retain(h: SynopTensorHandle*): void | synop_tensor_release(h: SynopTensorHandle*): void
+    +synop_tensor_from_external(desc: const SynopTensorDesc*, del: const SynopExternalDeleter*,\n    out: SynopTensorHandle* *): SynopStatus
+    +synop_tensor_from_dlpack(dl_ver: void*, out: SynopTensorHandle* *): SynopStatus
+    +synop_tensor_to_dlpack(h: const SynopTensorHandle*, out_dl_ver: void* *): SynopStatus
+  }
+
+  class "synop::ErrorInfo" as CppErrorInfo <<cpp20, value, POD-safe, EXACT 288B, align(8)>> #FEF3C7;line:D97706 {
+    +status: SynopStatus  [@0..4; 0 std::string / 0 heap]
+    +line: uint32_t  [@4..8]
+    +file: const char*  [@8..16; static source_location]
+    +function: const char*  [@16..24]
+    +message_len: uint32_t  [@24..28; clamped to 255]
+    +_pad: uint32_t  [@28..32; zeroed, 0B implicit pad]
+    +message: char[256]  [@32..288; NUL-terminated UTF-8]
+    .. Zero DLL-boundary heap ownership mismatch (0 msvcp140) ..
+    --
+    +{static} from_last_error(st: SynopStatus,\n    loc: source_location) noexcept: ErrorInfo
+    +  [calls synop_last_error_utf8(&len); copies min(len, 255)B]
+    +constexpr message_view() const noexcept: std::string_view
+    +constexpr is_ok() const noexcept: bool
+  }
+
+  ' Row 2 (3): Tensor, Expected & ContextGuard
+  class "synop::Tensor" as CppTensor <<cpp20, move-only, EXACT 8B, align(8), noexcept>> #DBEAFE;line:2563EB {
+    -raw_: SynopTensorHandle*  [@0..8; alias TensorHandle]
+    .. static_assert(sizeof==8, !copy, nothrow_move/dtor) ..
+    --
+    +constexpr Tensor() noexcept = default
+    +explicit constexpr Tensor(owned_raw: SynopTensorHandle*) noexcept
+    +Tensor(other: Tensor&&) noexcept | operator=(other: Tensor&&) noexcept
+    +~Tensor() noexcept  [synop_tensor_release -> 195 EDEL]
+    +constexpr defined() const noexcept: bool
+    +constexpr raw() const noexcept: SynopTensorHandle*
+    +release_raw() noexcept: SynopTensorHandle*
+    +cow_clone(loc: source_location) const noexcept: Expected<Tensor, ErrorInfo>
+    +{static} from_external(desc: const SynopTensorDesc*,\n    del: const SynopExternalDeleter*, loc) noexcept: Expected<Tensor, ErrorInfo>
+    +describe(loc: source_location) const noexcept: Expected<SynopTensorDesc, ErrorInfo>
+    +as_span<T>(loc: source_location) const noexcept: Expected<DeviceSpan<T>, ErrorInfo>
+  }
+
+  class "synop::Expected<T, E = ErrorInfo>" as CppExpected <<cpp20, template, value, -fno-exceptions>> #CCFBF1;line:0D9488 {
+    -storage_: alignas(Align) unsigned char[StorageBytes]
+    -has_value_: bool
+    .. Explicit specialization Expected<void, E> omits T storage ..
+    --
+    +{static} constexpr ok(val: T&&) noexcept: Expected
+    +{static} constexpr err(error: E&&) noexcept: Expected
+    +constexpr has_value() const noexcept: bool
+    +explicit constexpr operator bool() const noexcept
+    +constexpr value() & / const& / && noexcept: T&  [~__builtin_trap on UB]
+    +constexpr error() const& / && noexcept: const E&
+    +constexpr value_or<Alt>(fallback: Alt&&) && noexcept: T
+    +constexpr and_then<F>(f: F&&) && noexcept: auto
+    +constexpr transform<F>(f: F&&) && noexcept: auto
+    +~Expected() noexcept  [destroys active arm in place]
+  }
+
+  class "synop::ContextGuard" as CppContextGuard <<cpp20, RAII, !copyable, !movable, EXACT 48B>> #DBEAFE;line:2563EB {
+    -exec_ctx_: SynopExecutionContext  [@0..32; 1:1 013]
+    -handle_: SynopCtxHandle*  [@32..40; P10-R9]
+    -active_: uint8_t  [@40..41]
+    -_pad_: uint8_t[7]  [@41..48; zeroed]
+    .. Nested struct Spec (designated init -> constexpr to_c_abi()) ..
+    --
+    +{static} enter(spec: const Spec&,\n    loc: source_location) noexcept: Expected<ContextGuard, ErrorInfo>
+    +  [calls 194::synop_exec_ctx_push; NRVO copy elision]
+    +~ContextGuard() noexcept  [calls 194::synop_exec_ctx_pop]
+    +constexpr c_abi() const noexcept: const SynopExecutionContext&
+    +constexpr raw() const noexcept: SynopCtxHandle*
+  }
+
+  ' Row 3 (3): ModelContainer, EventToken & DeviceSpan
+  class "synop::ModelContainer" as CppModelContainer <<cpp20, move-only, EXACT 8B, align(8), noexcept>> #DBEAFE;line:2563EB {
+    -raw_: SynopModelHandle*  [@0..8; alias ModelContainerHandle]
+    .. Wraps 197::SynopModelContainer (Arc<140::AotModelRuntime>) ..
+    --
+    +{static} create_with_external_weights(lib_path: const char*,\n    manifest_path: const char*, bindings: const SynopWeightBinding*,\n    count: size_t, loc) noexcept: Expected<ModelContainer, ErrorInfo>
+    +run(inputs: const Tensor*, n_in: size_t, outputs: Tensor*,\n    n_out: size_t, exec_ctx: const SynopExecutionContext*,\n    loc) const noexcept: Expected<EventToken, ErrorInfo>
+    +swap_weights(new_bindings: const SynopWeightBinding*, count: size_t,\n    fence_stream: SynopStreamHandle*, loc) noexcept: Expected<uint64_t, ErrorInfo>
+    +set_stream_affinity(stream: SynopStreamHandle*) noexcept: Expected<void, ErrorInfo>
+    +~ModelContainer() noexcept  [synop_model_release(raw_)]
+  }
+
+  class "synop::EventToken" as CppEventToken <<cpp20, value, EXACT 24B, trivially_copyable>> #E0E7FF;line:4F46E5 {
+    -raw_: SynopEventToken  [@0..24; 1:1 051::HalEventToken]
+    .. static_assert(sizeof==24 && alignof==8 && trivially_copyable) ..
+    --
+    +explicit constexpr EventToken(raw: SynopEventToken) noexcept
+    +constexpr is_valid() const noexcept: bool
+    +constexpr timeline_value() const noexcept: uint64_t
+    +constexpr is_dominated_by(other: const EventToken&) const noexcept: bool
+    +query() const noexcept: Expected<bool, ErrorInfo>
+    +synchronize() const noexcept: Expected<void, ErrorInfo>
+    +constexpr to_c_abi() const noexcept: SynopEventToken
+  }
+
+  class "synop::DeviceSpan<T>" as CppDeviceSpan <<cpp20, template, view, EXACT 32B, trivially_copyable>> #E0E7FF;line:4F46E5 {
+    -data_: T*  [@0..8; const T* enforces READ_ONLY]
+    -count_: uint64_t  [@8..16]
+    -device_: SynopDeviceHandle  [@16..24; kind + index]
+    -dtype_: SynopDTypeTag  [@24..28]
+    -flags_: uint32_t  [@28..32; READ_ONLY | PINNED_IMMUTABLE]
+    --
+    +constexpr data() const noexcept: T* | size() const noexcept: uint64_t
+    +constexpr byte_len() const noexcept: uint64_t
+    +constexpr is_host_cpu() const noexcept: bool
+    +constexpr as_const() const noexcept: DeviceSpan<const remove_const_t<T>>
+    +subspan(offset: uint64_t, len: uint64_t) const noexcept: Expected<DeviceSpan<T>, ErrorInfo>
+    +to_1d_desc(stream: SynopStreamHandle*) const noexcept: SynopTensorDesc
+  }
+}
+
+class "Codegen Emitters (032 / 033)\n032::C99HeaderEmitter (0 raw enum)\n033::Cpp20HeaderEmitter (-fno-rtti -fno-exceptions)\n~_MSVC_LANG / ~__cplusplus >= 202002L" as EXT_CODEGEN <<external, xtask 032..033>> #F8FAFC;line:64748B
+class "synop-ffi ABI & Firewall (193 / 194)\n193::{TensorDesc 256B, QuantMeta 64B, WeightBinding 48B}\n194::{ErrorSlot 1032B, synop_last_error_utf8, exec_ctx}\n<= 512 PE ordinals (64 Core symbols, 0 L6)" as EXT_193_194 <<external, synop-ffi 193..194>> #F8FAFC;line:64748B
+class "EDEL & DLPack v1.3 (195 / 192)\n195::{SynopExternalDeleter 32B is_alive_fn(*const c_void)->u32}\n192::{DLManagedTensor 64B, Versioned 80B, ExchangeAPI 56B}" as EXT_195_192 <<external, edel & dlpack 195/192>> #F8FAFC;line:64748B
+class "AOT Facade & Events (197 / 140 / 051)\n197::{SynopModelContainer, 48B SynopSwapReceipt}\n140::{AotModelRuntime, DualWeightBank} | 051::HalEventToken" as EXT_197 <<external, aot 197>> #F8FAFC;line:64748B
+
+' Clean 2 / 3 / 3 Grid Layout
+SynopC99HeaderAbi -[hidden]right-> CppErrorInfo
+
+CppTensor -[hidden]right-> CppExpected
+CppExpected -[hidden]right-> CppContextGuard
+
+CppModelContainer -[hidden]right-> CppEventToken
+CppEventToken -[hidden]right-> CppDeviceSpan
+
+SynopC99HeaderAbi -[hidden]down-> CppTensor
+SynopC99HeaderAbi -[hidden]down-> CppExpected
+CppErrorInfo -[hidden]down-> CppContextGuard
+
+CppTensor -[hidden]down-> CppModelContainer
+CppExpected -[hidden]down-> CppEventToken
+CppContextGuard -[hidden]down-> CppDeviceSpan
+
+' Internal Collaborations (Short & Local)
+CppErrorInfo .left.> SynopC99HeaderAbi : "synop_last_error_utf8"
+CppTensor .up.> SynopC99HeaderAbi : "retain / release / external"
+CppTensor .right.> CppExpected : "returns"
+CppExpected .up.> CppErrorInfo : "default E = ErrorInfo"
+CppContextGuard .up.> SynopC99HeaderAbi : "synop_exec_ctx_push/pop"
+CppModelContainer .up.> CppTensor : "borrows inputs\n(0 ownership theft)"
+CppModelContainer .right.> CppEventToken : "run() returns"
+CppTensor .down.> CppDeviceSpan : "as_span<T>()"
+CppDeviceSpan .up.> SynopC99HeaderAbi : "to_1d_desc() -> 256B"
+
+' Bottom Single-Row Externals
+CppModelContainer -[hidden]down-> EXT_CODEGEN
+CppEventToken -[hidden]down-> EXT_193_194
+CppDeviceSpan -[hidden]down-> EXT_195_192
+EXT_CODEGEN -[hidden]right-> EXT_193_194
+EXT_193_194 -[hidden]right-> EXT_195_192
+EXT_195_192 -[hidden]right-> EXT_197
+
+SynopC99HeaderAbi <.. EXT_CODEGEN : "emitted & audited by"
+SynopC99HeaderAbi ..> EXT_193_194 : "1:1 C99 ABI lockstep"
+CppTensor ..> EXT_195_192 : "EDEL / DLPack v1.3"
+CppModelContainer ..> EXT_197 : "AOT run / 0.0ms swap"
+
+legend bottom
+  **Class 202 Invariants (bindings/synop-cpp/include/{synop.h,synop.hpp} — EXACT 8 Concrete Types · P10-R1..R10 Reconciled)**
+  • **Pure C99 ABI (0 Raw Enums, LP64 == LLP64)**: SynopC99HeaderAbi locks 256B SynopTensorDesc (4xCL), 64B SynopQuantBlockMeta, 48B SynopWeightBinding, 32B SynopExternalDeleter (is_alive_fn(*const c_void)->u32), 24B SynopScalar/EventToken, and uint32_t SynopStatus (0..21, 99).
+  • **Zero-Overhead C++20 (-fno-rtti -fno-exceptions)**: synop::Tensor (8B) and synop::ModelContainer (8B) are move-only noexcept RAII wrappers; Expected<T, ErrorInfo> + 288B stack ErrorInfo eliminate throw/std::string/msvcp140.dll ABI leakage.
+  • **Scoped Execution & Const-Correct Views**: ContextGuard (48B, !copyable !movable) pushes/pops 194::synop_exec_ctx_{push,pop} (0 global TLS autocast); DeviceSpan<T> (32B) enforces READ_ONLY via const T*.
+endlegend
+
+@enduml

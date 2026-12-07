@@ -1,0 +1,183 @@
+@startuml SynOP_Class_199_Binding_Py_Jit_Zerocopy
+title SynOP Class 199 — bindings/synop-py/{src/{tracer,dlpack_port,buffer_pin,arrow_port}.rs,python/synop/jit/ast_rewriter.py} (AST @synop.jit, DLPack v1.3 ExchangeAPI, PEP 3118 EDEL & Arrow PyCapsule)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-py (EXACT 8 Concrete Types · 0 PEP 523 · 0 ~__cuda_array_interface~__ · 0 Eager import numpy · 56B DLPackExchangeAPI & 104B PyBufferPin)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): AST-Only @synop.jit Frontend & Symbolic TracerTensor
+  class PyAstRewriter <<python, ast, ast.NodeTransformer, Fail-Fast, 0 PEP 523>> #F3E8FF;line:7C3AED {
+    +fn_name: str | +source_file: str | +base_lineno: int
+    +strict_fail_fast: bool  [True default; 0 silent graph breaks]
+    +scope_depth: int  [capped at 32 == 132::CapturePolicy]
+    +live_locals_stack: list[set[str]]  [SSA loop-carry & branch yields]
+    --
+    +~__init~__(self, fn_name, source_file, base_lineno, strict_fail_fast=True)
+    +rewrite_function(self, fn: Callable): ast.Module  [inspect + ast.parse]
+    +visit_If(self, node: ast.If): ast.AST  [-> _synop_jit_cond / KIND_COND_*]
+    +visit_While(self, node: ast.While): ast.AST  [-> _synop_jit_while / KIND_WHILE_*]
+    +visit_For(self, node: ast.For): ast.AST  [-> _synop_jit_scan / KIND_SCAN]
+    +visit_Try(node) | +visit_Yield(node) | +visit_AsyncFunctionDef(node)  [fail-fast]
+    +validate_no_forbidden_calls(self, node: ast.Call)  [blocks eval / exec / globals]
+  }
+
+  class PyJitCompiledFn <<python, callable, Guard-Cached 196::SynopJitCallable>> #DBEAFE;line:2563EB {
+    -_orig_fn: Callable | -_rewritten_fn: Callable
+    -_stance: int  [013::CompileStance: 0..3]
+    -_dynamic_dim_specs: dict[tuple[int, int], str]  [(arg_idx, axis) -> PySymInt]
+    -_cache_lock: threading.RLock  [serializes cold compile on PEP 703 3.14t]
+    -_compiled_entries: dict[tuple[Any, ...], SynopJitCallable]  [guard -> 48B callable]
+    --
+    +~__init~__(self, fn, stance=0, dynamic_dims=None)
+    +~__call~__(self, ~*args, ~**kwargs): Any  [native entry_fn in py.allow_threads]
+    +export_aot(self, example_args, out_lib, out_manifest, target_triple=None)
+    +clear_cache(self)  [invokes 196::synop_jit_callable_release]
+    +compile_count(self): int
+  }
+
+  class PyTracerTensor <<python, pyclass(frozen), Symbolic SSA Proxy>> #CCFBF1;line:0D9488 {
+    -graph: SynopGraphHandle  [194 8B handle -> 196::CAbiIrModuleBuilder]
+    -module_id: IrModuleId [131 4B] | -value_id: ValueId [131 4B]
+    -scope_id: u64  [8B isolation == 013::ExecutionContext::scope_id]
+    -shape: TensorShapeSpec  [012 72B inline <=8D SymDim]
+    -format: StorageFormat [001 8B] | -device: DeviceHandle [011 8B]
+    --
+    +emit_op(&self, opcode, inputs, attrs, regions): PyResult<Vec<Self>>  [O(1) synop_ir_emit_op]
+    +require_same_scope(&self, current_scope_id: u64): PyResult<()>
+    +shape(&self, py): PyResult<PyObject>  [tuple of int | PySymInt]
+    +dtype(&self, py): PyResult<Py<PyDType>> | +device(&self): PyDevice | +value_id(&self): u32
+    +~__bool~__(&self): PyResult<bool> | +item(&self): PyResult<PyObject>  [ALWAYS fail-fast]
+  }
+
+  ' Row 2 (3): 56B DLPackExchangeCapsule | DLPack v1.3 Port | 8B PySymInt
+  class PyDlpackExchangeCapsule <<c99, repr(C) Pure C99 POD, EXACT 56B, align(8), 0-Pad>> #E0E7FF;line:4F46E5 {
+    +header_major: u32 [@0..4; = 1] | +header_minor: u32 [@4..8; = 3]
+    +prev_api: *mut c_void  [@8..16; NULL tail]
+    +managed_tensor_allocator: extern "C" fn(...) -> c_int  [@16..24; Slot 1]
+    +managed_tensor_from_py_object_no_sync: extern "C" fn(...) -> c_int  [@24..32; Slot 2]
+    +managed_tensor_to_py_object_no_sync: extern "C" fn(...) -> c_int  [@32..40; Slot 3]
+    +dltensor_from_py_object_no_sync: extern "C" fn(...) -> c_int  [@40..48; Slot 4, 0-heap]
+    +current_work_stream: extern "C" fn(i32, i32, *mut *mut c_void) -> c_int  [@48..56; Slot 5]
+    --
+    +{static} INSTANCE: Self  [immortal .rodata; 1:1 192::DLPackExchangeAPI (56B)]
+    +{static} as_py_capsule(py): PyResult<PyObject>  ["dlpack_exchange_api", NULL dtor]
+    .. Every extern "C" slot wraps body in catch_unwind (0 unwind UB) ..
+  }
+
+  class PyDlpackPort <<rust, service, DLPack v1.3 + ExchangeAPI Bridge>> #ECFDF5;line:059669 {
+    -exchange_capsule: &'static PyDlpackExchangeCapsule  [56B static .rodata vtable]
+    -strict_version_major: u32  [= 1; rejects major != 1 after src->deleter(src)]
+    -preferred_minor: u32  [= 3]
+    --
+    +{static} from_dlpack(py, obj, device, copy): PyResult<PyTensor>
+    {field}   [probes ~__dlpack_c_exchange_api~__ FIRST, else ~__dlpack~__; RAII deleter on err]
+    +{static} to_dlpack_capsule(py, tensor, stream, max_ver, copy): PyResult<PyObject>
+    {field}   [latches PINNED_IMMUTABLE | READ_ONLY + sync_event + record_stream]
+    +{static} to_dlpack_quant_pair(py, tensor): PyResult<(PyObject, Option<PyObject>, Option<PyObject>)>
+    +{static} dlpack_device_tuple(tensor: &PyTensor): PyResult<(i32, i32)>
+  }
+
+  class PySymInt <<python, pyclass(frozen), 8B 011::SymDim Symbolic Integer>> #CCFBF1;line:0D9488 {
+    -dim: SymDim  [011 8B ARM64 TBI/MTE-safe tagged i64]
+    -module_id: IrModuleId  [131 4B]
+    -graph: SynopGraphHandle  [194 8B handle for 133::PureRustSymEngine]
+    --
+    +{static} from_sym_dim(dim: SymDim, module_id: IrModuleId, graph: SynopGraphHandle): Self
+    +is_concrete(&self): bool | +raw_bits(&self): i64 | +as_int(&self): Option<i64>
+    +~__add~__(rhs) | +~__sub~__(rhs) | +~__mul~__(rhs) | +~__floordiv~__(rhs): PyResult<Self>
+    +guard_ge(&self, min_inclusive: i64): PyResult<()> | +guard_eq(&self, other): PyResult<Self>
+    +~__bool~__(&self): PyResult<bool> [fail-fast if symbolic] | +~__repr~__(&self): String
+  }
+
+  ' Row 3 (2): Arrow PyCapsule Port & 104B PEP 3118 EDEL Pin
+  class PyArrowPort <<rust, service, Arrow PyCapsule Zero-Copy Bridge>> #ECFDF5;line:059669 {
+    -capsule_schema_name: &'static CStr  [c"arrow_schema"]
+    -capsule_array_name: &'static CStr  [c"arrow_array"]
+    --
+    +{static} export_tensor_schema_capsule(py, tensor: &PyTensor): PyResult<PyObject>
+    +{static} export_tensor_array_capsule(py, tensor, req_schema): PyResult<(PyObject, PyObject)>
+    +{static} export_report_chunk_capsules(py, schema, array): PyResult<(PyObject, PyObject)>
+    +{static} import_from_arrow(py, obj): PyResult<PyTensor>
+    {field}   [EDEL 0x40 ARROW_CDATA | 0x01 READ_ONLY | 0x02 NEEDS_HOST_RUNTIME_ALIVE]
+  }
+
+  class PyBufferPin <<rust, struct, repr(C), EXACT 104B, align(8), PEP 3118 EDEL GPU UAF Seal>> #FEF9C3;line:CA8A04 {
+    +py_buf: Py_buffer  [@0..80; 80B CPython PEP 3118 struct, LP64 & LLP64]
+    +interpreter_id: i64 [@80..88] | +byte_len: u64 [@88..96]
+    +released: AtomicBool [@96..97] | +read_only: bool [@97..98]
+    +is_pinned_export: bool [@98..99] | +_pad: [u8; 5] [@99..104; zeroed]
+    {field} EDEL flags: 0x01 READ_ONLY | 0x02 NEEDS_HOST_RUNTIME_ALIVE | 0x80 PY_BUFFER_PINNED (lang=2)
+    --
+    +{static} pin_from_py_object(py, obj, req_ro): PyResult<(Box<Self>, SynopTensorDesc, SynopExternalDeleter)>
+    +{static} edel_free_trampoline(ctx: *mut c_void)  [post-fence -> 198::PyDeferredDropQueue]
+    +{static} release_on_py_thread(ctx: *mut c_void)  [CAS released -> PyBuffer_Release + drop]
+  }
+}
+
+class "192 DLPack v1.3 Official C99 ABI\n192::{DlPackV13TensorBridge, DLPackExchangeAPI(56B 1:1),\n  DLManagedTensorVersioned(80B), DLTensor(48B), DlPackQuantPair(48B)}\n081::ExternalBufferBridge" as EXT_192_DLPACK <<external, synop-translate 192>> #F8FAFC;line:64748B
+class "198 Intra-Crate Python Core & Gate 0 Guards\n198::{PyTensor, PyReadOnlyTensorView, PyDType, PyDevice,\n  PyDeferredDropQueue (lock-free MPSC),\n  PyFinalizationGuard::is_alive_cabi(*const c_void)->u32,\n  PyErrorMapper}" as EXT_198_CORE <<external, synop-py intra-crate 198>> #F8FAFC;line:64748B
+class "193 / 195 / 148 EDEL & Arrow C Data Bridge\n193::{SynopTensorDesc(256B), SynopScalar(24B)}\n195::{SynopExternalDeleter(32B, P10-R3 flags 0x01..0x80),\n  EdelLifecycleGuard, ArrowCDataBridge, ArrowExportEnvelope(216B),\n  synop_tensor_export_sync, synop_tensor_{from,to}_dlpack}\n148::{ArrowCDataSchema(72B), ArrowCDataArray(80B), SoaColumnChunk}" as EXT_195_ARROW <<external, synop-ffi 195 + inspect 148>> #F8FAFC;line:64748B
+class "194 / 196 / 197 IR Builder, JIT & AOT Facade\n194::SynopGraphHandle (SynopIrModuleHandle) | 193::SynopAttrEntry(40B)\n196::{CAbiIrModuleBuilder, SynopIrEmitSpec(64B), SynopJitCallable(48B),\n  synop_ir_emit_op, synop_ir_compile_jit, synop_jit_callable_release,\n  synop_ir_emit_shared_lib} | 197::SynopModelContainer\n010::OpCode | 011::SymDim | 012::TensorShapeSpec | 131::IrRegion | 133::PureRustSymEngine" as EXT_196_IR_JIT <<external, synop-ffi 194 / 196 / 197 + IR>> #F8FAFC;line:64748B
+
+' Strict 3 / 3 / 2 Grid Lock (Zero Crossing / Zero Top-Arc)
+PyAstRewriter -[hidden]right-> PyJitCompiledFn
+PyJitCompiledFn -[hidden]right-> PyTracerTensor
+PyDlpackExchangeCapsule -[hidden]right-> PyDlpackPort
+PyDlpackPort -[hidden]right-> PySymInt
+PyArrowPort -[hidden]right-> PyBufferPin
+
+PyAstRewriter -[hidden]down-> PyDlpackExchangeCapsule
+PyJitCompiledFn -[hidden]down-> PyDlpackPort
+PyTracerTensor -[hidden]down-> PySymInt
+PyDlpackExchangeCapsule -[hidden]down-> PyArrowPort
+PyDlpackPort -[hidden]down-> PyBufferPin
+
+' Clean Internal Collaborations
+PyAstRewriter <-right- PyJitCompiledFn : "rewrites @synop.jit\nfn AST once"
+PyJitCompiledFn .right.> PyTracerTensor : "traces symbolic\ninputs on miss"
+PyTracerTensor .down.> PySymInt : "shape() returns\nint | PySymInt"
+PyDlpackExchangeCapsule <-right-o PyDlpackPort : "static 56B\nINSTANCE"
+
+' Anchor External Boxes Strictly Below Row 3
+PyArrowPort -[hidden]down-> EXT_192_DLPACK
+PyBufferPin -[hidden]down-> EXT_195_ARROW
+EXT_192_DLPACK -[hidden]right-> EXT_198_CORE
+EXT_198_CORE -[hidden]right-> EXT_195_ARROW
+EXT_195_ARROW -[hidden]right-> EXT_196_IR_JIT
+
+' External Dependencies (Strictly Downward)
+PyDlpackExchangeCapsule .down.> EXT_192_DLPACK : "1:1 56B C99 layout parity"
+PyDlpackPort .down.> EXT_192_DLPACK : "v1.3 bridge & DlPackQuantPair"
+PyDlpackPort .down.> EXT_195_ARROW : "EDEL 0x20 DLPACK_V13 |\n0x02 NEEDS_HOST_RUNTIME_ALIVE"
+PyArrowPort .down.> EXT_198_CORE : "PyTensor & PyFinalizationGuard"
+PyArrowPort .down.> EXT_195_ARROW : "148 72B/80B zero-copy +\nEDEL 0x40 ARROW_CDATA"
+PyBufferPin .down.> EXT_198_CORE : "is_alive_cabi() +\nPyDeferredDropQueue::push_raw()"
+PyBufferPin .down.> EXT_195_ARROW : "EDEL 0x80 PY_BUFFER_PINNED |\n0x02 NEEDS_HOST_RUNTIME_ALIVE"
+PySymInt .down.> EXT_196_IR_JIT : "011::SymDim +\n133::PureRustSymEngine"
+PyTracerTensor .down.> EXT_196_IR_JIT : "O(1) synop_ir_emit_op\ninto 194::SynopGraphHandle"
+PyJitCompiledFn .down.> EXT_196_IR_JIT : "48B SynopJitCallable /\nexport_aot / callable_release"
+
+legend bottom
+  **Class 199 Invariants (bindings/synop-py JIT & Zero-Copy — EXACT 8 Concrete Types · P10-R3 / P10-R9 / P10-R10)**
+  • **AST-Only @synop.jit (0 PEP 523)**: PyAstRewriter lowers if/while/for into structured 131::IrRegion ops via PyTracerTensor -> O(1) 196::synop_ir_emit_op on 194::SynopGraphHandle,
+    producing guard-cached 196::SynopJitCallable (48B, released via synop_jit_callable_release) or Standalone AOT shared libraries; PyTracerTensor.~__bool~__ fails fast with 0 graph breaks.
+  • **DLPack v1.3 ExchangeAPI First (56B Exact Parity)**: PyDlpackPort probes ~__dlpack_c_exchange_api~__ before ~__dlpack~__, exposes 56B PyDlpackExchangeCapsule (1:1 192::DLPackExchangeAPI),
+    enforces RAII src->deleter on error, exports block-quantized tensors via DlPackQuantPair (0 illegal FP4 lanes=2), and permanently forbids ~__cuda_array_interface~__ and eager import numpy.
+  • **PEP 3118 & Arrow Zero-Copy EDEL Seals**: 104B PyBufferPin (align 8, 0 implicit pad) and PyArrowPort register 195::SynopExternalDeleter with 198::PyFinalizationGuard::is_alive_cabi
+    (*const c_void -> u32) and route post-fence PyBuffer_Release through lock-free 198::PyDeferredDropQueue, sealing both GPU UAF and interpreter-shutdown segfaults.
+endlegend
+
+@enduml

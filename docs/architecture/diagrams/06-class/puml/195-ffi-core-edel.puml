@@ -1,0 +1,211 @@
+@startuml SynOP_Class_195_Ffi_Core_Edel
+title SynOP Class 195 — crates/synop-ffi/src/{edel,arrow_bridge}.rs (HERO 32B SynopExternalDeleter, 4-Language GPU UAF Seal EdelLifecycleGuard, 081 Trampoline Bridge & 216B Zero-Duplication ArrowExportEnvelope)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-ffi/src/{edel,arrow_bridge}.rs (EXACT 9 Concrete Types · HERO 32B SynopExternalDeleter · P10-R3 / P10-R13 · 0ns GPU UAF Window · 0 Arrow Duplication)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1: RollbackGuard, HERO 32B SynopExternalDeleter & HostPinKind
+  class ImportFailureRollbackGuard <<rust, RAII, !Copy, Zero-Leak Import Rollback on Drop>> #DBEAFE;line:2563EB {
+    -deleter: Option<SynopExternalDeleter>
+    --
+    +{static} arm(deleter: SynopExternalDeleter): Self
+    +disarm(mut self): SynopExternalDeleter
+    +drop(&mut self)  [if Some(d): d.invoke_delete_checked() under PanicFirewall]
+  }
+
+  class SynopExternalDeleter <<rust, HERO Pure C99 POD, repr(C), EXACT 32B, align(8), 0-Pad, Send + Sync, P10-R3>> #FEF3C7;line:D97706 {
+    +ctx: *mut c_void  [@0..8; PyBuffer / Panama pinId / napi_ref / C ctx]
+    +free_fn: Option<extern "C" fn(*mut c_void)>  [@8..16; NPO post-GPU fence]
+    +is_alive_fn: Option<extern "C" fn(*const c_void) -> u32>  [@16..24; 0=dead, !=0=alive]
+    +flags: u32  [@24..28; 0x01..0x80 unified 4-lang flags]
+    +source_lang_tag: u8  [@28..29; 0=C99..6=ArrowCData, matches HostPinKind]
+    +_pad: u8  [@29..30; explicit zeroed pad]
+    +abi_tag: u16  [@30..32; 0x0103 SynOP v1.3]
+    --
+    +{static} STRUCT_SIZE: usize = 32 | ABI_TAG_V1_3: u16 = 0x0103
+    +{static} FLAG_READ_ONLY = 0x01 | NEEDS_HOST_RUNTIME_ALIVE = 0x02 (0x03 Obj42)
+    +{static} FLAG_JVM_ARENA_PINNED = 0x04 | FLAG_JS_BUFFER_PINNED = 0x08
+    +{static} FLAG_PINNED_IMMUTABLE = 0x10 | FLAG_DLPACK_V13 = 0x20
+    +{static} FLAG_ARROW_CDATA = 0x40 | FLAG_PY_BUFFER_PINNED = 0x80
+    +validate(&self): Result<HostPinKind, FfiError>
+    +check_host_alive(&self): bool  [is_alive_fn(ctx) != 0 under PanicFirewall]
+    +invoke_delete_checked(&self): bool  [safe skip if host finalizing/dead]
+  }
+
+  enum HostPinKind <<rust, Rust Layout Lock, repr(u8), EXACT 1B, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    {field} C99Raw = 0
+    {field} Cpp20Raii = 1
+    {field} PythonPyBuffer = 2
+    {field} JvmPanamaArena = 3
+    {field} TsNapiArrayBuffer = 4
+    {field} DlPackV13Managed = 5
+    {field} ArrowCDataExport = 6
+    --
+    +{static} const from_u8(raw: u8): Option<Self>
+    +const requires_host_liveness_guard(self): bool  [Py / JVM / TS]
+    +const required_pin_flag(self): u32
+  }
+
+  ' Row 2: EdelLifecycleGuard, EdelDeferredPayload & ExternalPinRecord
+  class EdelLifecycleGuard <<rust, service, Send + Sync, Unified 4-Lang GPU UAF Seal + 081 Trampoline Bridge, P10-R3 / P10-R13>> #CCFBF1;line:0D9488 {
+    -buffer_table: Arc<BufferTable>  [081]
+    -deferred_dispatcher: Arc<DeferredFreeDispatcher>  [086]
+    -stream_queues: RwLock<HashMap<StreamKey, Arc<PerStreamDeferredQueue<EdelDeferredPayload>>>>
+    -active_pins: RwLock<HashMap<BufferId, Arc<ExternalPinRecord>>>
+    -pins_total: CacheLinePadded<AtomicU64>
+    -deferred_frees_total: CacheLinePadded<AtomicU64>
+    -shutdown_skips_total: CacheLinePadded<AtomicU64>
+    -fork_epoch: ForkEpochStamp  [042]
+    --
+    +{static} new(buffer_table: Arc<BufferTable>, deferred: Arc<DeferredFreeDispatcher>): Arc<Self>
+    +unsafe import_external_tensor(&self, desc: &SynopTensorDesc,\n    deleter: SynopExternalDeleter, role: BufferRole): Result<Tensor, FfiError>
+    +record_external_stream_use(&self, tensor: &Tensor, stream: StreamKey, tl: u64): Result<(), FfiError>
+    +export_with_atomic_sync(&self, tensor: &Tensor, stream: StreamKey,\n    sync_fence: HalEventToken): Result<(SynopTensorDesc, SynopExportLease), FfiError>
+    +schedule_deferred_delete(&self, id: BufferId, fences: &[(StreamKey, HalEventToken)]): Result<(), FfiError>
+    +drain_ready_stream(&self, stream: StreamKey, completed_tl: u64): usize
+    +is_buffer_pinned(&self, id: BufferId): bool  [Panama JVM / N-API JS fence seal]
+    +stats(&self): (u64, u64, u64)
+    .. Non-Breaking 081::ExternalBufferBridge Trampoline (P10-R3) ..
+    Registers extern "C" trampoline on 081::BufferTable::register_external;
+    invokes schedule_deferred_delete -> 053 HoL-free PerStreamDeferredQueue;
+    wires synop_tensor_{from,to}_dlpack via 192::import_with_edel_bridge (P10-R13).
+  }
+
+  class EdelDeferredPayload <<rust, value, Send + 'static, 053 PerStreamDeferredQueue Payload>> #DBEAFE;line:2563EB {
+    +deleter: SynopExternalDeleter  [32B Copy]
+    +pin_kind: HostPinKind  [1B]
+    +buffer_id: BufferId  [081 8B NonZeroU64]
+    +byte_len: u64
+    +remaining_fences: Arc<AtomicU32>  [multi-stream fan-in: fires only 1 -> 0]
+    +invoked: Arc<AtomicBool>  [CAS false -> true: at-most-once free_fn]
+    --
+    +{static} new_shared(deleter: SynopExternalDeleter, pin_kind: HostPinKind,\n    buffer_id: BufferId, byte_len: u64, fence_count: u32): Self
+    +clone_for_stream(&self): Self
+    +on_fence_signaled(self): bool  [true iff free_fn ran; false if waiting/skipped]
+  }
+
+  class ExternalPinRecord <<rust, state, Send + Sync, Live Pinned Buffer Tracking>> #DBEAFE;line:2563EB {
+    +buffer_id: BufferId  [081]
+    +device: DeviceHandle  [051]
+    +byte_len: u64
+    +deleter: SynopExternalDeleter  [32B]
+    +pin_kind: HostPinKind  [1B]
+    +pinned_immutable: AtomicBool  [latched true on Export]
+    +active_export_count: AtomicU32  [blocks mutable alias while exported]
+    +registered_at_ns: u64
+    --
+    +latch_pinned_immutable(&self)
+    +is_pinned_immutable(&self): bool
+  }
+
+  ' Row 3: SynopExportLease, ArrowCDataBridge & ArrowExportEnvelope
+  class SynopExportLease <<rust, RAII, Send + Sync, Pins Exported Tensor & Latches PINNED_IMMUTABLE>> #DBEAFE;line:2563EB {
+    -buffer_id: BufferId  [081]
+    -tensor: Tensor  [092 8B CoW keep-alive]
+    -sync_fence: SynopEventToken  [193 24B]
+    -pinned_immutable: bool
+    -guard: Arc<EdelLifecycleGuard>
+    --
+    +buffer_id(&self): BufferId | +sync_fence(&self): SynopEventToken
+    +is_pinned_immutable(&self): bool
+    +release_with_consumer_fence(self, stream: StreamKey, done_fence: HalEventToken): Result<(), FfiError>
+    +drop(&mut self)  [decrements active_export_count; 0ns GPU UAF window]
+  }
+
+  class ArrowCDataBridge <<rust, service, Send + Sync, Zero-Copy Arrow C Data FFI Bridge Reusing 148>> #CCFBF1;line:0D9488 {
+    -edel: Arc<EdelLifecycleGuard>
+    -exports_total: CacheLinePadded<AtomicU64>
+    -imports_total: CacheLinePadded<AtomicU64>
+    --
+    +{static} new(edel: Arc<EdelLifecycleGuard>): Arc<Self>
+    +export_soa_chunk(&self, chunk: &Arc<SoaColumnChunk>): Result<ArrowExportEnvelope, FfiError>
+    +export_tensor_column(&self, tensor: &Tensor, col_name: &CStr,\n    stream: StreamKey, fence: HalEventToken): Result<(ArrowCDataSchema, ArrowCDataArray), FfiError>
+    +unsafe import_arrow_array(&self, schema: &mut ArrowCDataSchema,\n    array: &mut ArrowCDataArray, device: DeviceHandle): Result<Tensor, FfiError>
+    +counts(&self): (u64, u64)
+  }
+
+  class ArrowExportEnvelope <<rust, Pure C99 POD, repr(C), EXACT 216B, align(8), 0-Pad, Send + !Sync, P10-R3 0-Duplication>> #E0E7FF;line:4F46E5 {
+    .. Composes Imported 148 Structs Directly (64 + 72 + 80 == 216B, 0 pad) ..
+    +header: SynopCaptureChunkHeader  [@0..64; 148 EXACT 64B Pure C99 POD]
+    +schema: ArrowCDataSchema  [@64..136; 148 EXACT 72B Pure C99 POD]
+    +array: ArrowCDataArray  [@136..216; 148 EXACT 80B Pure C99 POD]
+    --
+  }
+}
+
+class "Core ABI, Firewall & Acyclic DLPack (192 / 193 / 194)\n193::{SynopStatus, SynopTensorDesc (256B), SynopEventToken (24B)}\n194::{PanicFirewall, FfiError}\n192::DlPackBridge (import_with_edel_bridge, P10-R13 acyclic)" as EXT_192_194 <<external, translate 192 + synop-ffi 193..194>> #F8FAFC;line:64748B
+class "Frozen L0 PAL & Per-Stream Sync (039 / 042 / 051 / 053)\n039::CacheLinePadded | 042::{ForkEpochStamp, MonotonicClock}\n051::{DeviceHandle, HalEventToken (24B), StreamKey (24B)}\n053::{PerStreamDeferredQueue, DeferredEntry} (HoL-free)" as EXT_051_053 <<external, L0 pal + hal 039..053>> #F8FAFC;line:64748B
+class "Frozen L1/L2 BufferTable & Tensor (081 / 086 / 092)\n081::{BufferId, BufferTable::register_external, ExternalBufferBridge (frozen)}\n086::{BufferRole, DeferredFreeDispatcher} | 092::Tensor (8B CoW)" as EXT_081_092 <<external, L1 compute + L2 tensor 081..092>> #F8FAFC;line:64748B
+class "Imported Inspect Arrow C Data PODs (148 — P10-R3 Zero Duplication)\n148::SynopCaptureChunkHeader (64B) | 148::ArrowCDataSchema (72B)\n148::ArrowCDataArray (80B) | 148::SoaColumnChunk" as EXT_148_ARROW <<external, L3 synop-inspect 148>> #F8FAFC;line:64748B
+
+' Clean 3 / 3 / 3 Grid Layout
+ImportFailureRollbackGuard -[hidden]right-> SynopExternalDeleter
+SynopExternalDeleter -[hidden]right-> HostPinKind
+
+EdelLifecycleGuard -[hidden]right-> EdelDeferredPayload
+EdelDeferredPayload -[hidden]right-> ExternalPinRecord
+
+SynopExportLease -[hidden]right-> ArrowCDataBridge
+ArrowCDataBridge -[hidden]right-> ArrowExportEnvelope
+
+ImportFailureRollbackGuard -[hidden]down-> EdelLifecycleGuard
+SynopExternalDeleter -[hidden]down-> EdelDeferredPayload
+HostPinKind -[hidden]down-> ExternalPinRecord
+EdelLifecycleGuard -[hidden]down-> SynopExportLease
+EdelDeferredPayload -[hidden]down-> ArrowCDataBridge
+ExternalPinRecord -[hidden]down-> ArrowExportEnvelope
+
+' Internal Relationships (Cleanly Separated Labels)
+ImportFailureRollbackGuard *-right- SynopExternalDeleter : "Option<deleter>"
+SynopExternalDeleter .right.> HostPinKind : "validate() ->\nsource_lang_tag"
+EdelDeferredPayload *-up- SynopExternalDeleter : "deleter (32B)"
+ExternalPinRecord *-up- HostPinKind : "pin_kind"
+ExternalPinRecord *-up- SynopExternalDeleter : "deleter (32B)"
+EdelLifecycleGuard .up.> ImportFailureRollbackGuard : "arms on import"
+EdelLifecycleGuard .right.> EdelDeferredPayload : "enqueues per-stream\nfan-in payload"
+EdelLifecycleGuard o-right- ExternalPinRecord : "active_pins"
+EdelLifecycleGuard .down.> SynopExportLease : "export_with_atomic_sync()\n/ holds guard Arc"
+ArrowCDataBridge o-up- EdelLifecycleGuard : "edel: Arc<...>"
+ArrowCDataBridge .right.> ArrowExportEnvelope : "export_soa_chunk()"
+
+' External Tier Cleanly Below Package
+SynopExportLease -[hidden]down-> EXT_192_194
+SynopExportLease -[hidden]down-> EXT_051_053
+ArrowCDataBridge -[hidden]down-> EXT_081_092
+ArrowExportEnvelope -[hidden]down-> EXT_148_ARROW
+EXT_192_194 -[hidden]right-> EXT_051_053
+EXT_051_053 -[hidden]right-> EXT_081_092
+EXT_081_092 -[hidden]right-> EXT_148_ARROW
+
+SynopExternalDeleter ..> EXT_192_194 : "PanicFirewall +\n192 DLPack bridge"
+EdelLifecycleGuard o-down- EXT_051_053 : "053::PerStreamDeferredQueue\n(HoL-free reclaim)"
+EdelLifecycleGuard o-down- EXT_081_092 : "081 trampoline +\n086::DeferredFreeDispatcher"
+ArrowExportEnvelope *-down- EXT_148_ARROW : "64B + 72B + 80B\n(0 duplication)"
+ArrowCDataBridge ..> EXT_148_ARROW : "148::SoaColumnChunk"
+
+legend bottom
+  **Class 195 Invariants (crates/synop-ffi/src/{edel,arrow_bridge}.rs — EXACT 9 Concrete Owned Types · P10-R3 / P10-R13)**
+  • **HERO 32B SynopExternalDeleter (P10-R3)**: @0..8 ctx, @8..16 free_fn(*mut c_void), @16..24 is_alive_fn(*const c_void)->u32 (pure C99 <stdint.h> 0=dead/!=0=alive supporting multi-napi_env
+    & multi-Java Arena), @24..28 flags (0x01 READ_ONLY | 0x02 NEEDS_HOST_RUNTIME_ALIVE | 0x04 JVM_ARENA_PINNED | 0x08 JS_BUFFER_PINNED | 0x10 PINNED_IMMUTABLE | 0x20 DLPACK_V13 |
+    0x40 ARROW_CDATA | 0x80 PY_BUFFER_PINNED), @28 source_lang_tag, @29 _pad, @30..32 abi_tag (0x0103). Zero double-heap ctx; skips safely when host runtime is finalizing/dead.
+  • **Non-Breaking 081 Trampoline & 0ns GPU UAF Window (P10-R3 / P10-R13)**: EdelLifecycleGuard registers an extern "C" trampoline on frozen 081::BufferTable::register_external
+    (preserving 081::ExternalBufferBridge untouched) and drains multi-stream EdelDeferredPayload via HoL-free 053::PerStreamDeferredQueue; 192::import_with_edel_bridge stays strictly acyclic.
+  • **Zero-Duplication Arrow C Data Bridge (P10-R3)**: ArrowExportEnvelope is EXACT 216B (align 8, 0 pad) by directly composing imported 148::{SynopCaptureChunkHeader(64B),
+    ArrowCDataSchema(72B), ArrowCDataArray(80B)}; SynopExportLease latches PINNED_IMMUTABLE until consumer release fence completes.
+endlegend
+
+@enduml

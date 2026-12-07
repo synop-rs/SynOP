@@ -1,0 +1,167 @@
+@startuml SynOP_Class_205_Binding_Node_Ts_Builder
+title SynOP Class 205 — bindings/synop-node/{ts/*.ts,swc-plugin/*.rs} (TS 5.2+ Disposable RAII, SSA IR Builder & SWC Compile-Time JIT Plugin)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "bindings/synop-node/{ts/*.ts,swc-plugin/src/*.rs} (EXACT 7 Concrete Types · TS 5.2+ tsc ~--strict · 0 const enum · 0 FinalizationRegistry · 0 eval/Proxy)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): TypeScript 5.2+ Disposable Tensor, Lexical Scope & O(1) IR Builder
+  class "TypedTensor<D, Sh>" as TsTypedTensor <<ts, class, Disposable, AsyncDisposable>> #DBEAFE;line:2563EB {
+    -handle: NapiTensor  [ECMA private field]
+    +readonly dtype: D  [D extends SynopDTypeLiteral]
+    +readonly shape: Sh  [Sh extends readonly Dim[]]
+    +readonly device: SynopDeviceLiteral
+    -disposed: boolean  [ECMA private field]
+    --
+    +[Symbol.dispose](): void  [idempotent -> handle.dispose() -> EDEL]
+    +async [Symbol.asyncDispose](): Promise<void>  [awaits GPU EventToken]
+    +get disposed(): boolean
+    +cowClone(): TypedTensor<D, Sh>  [O(1) Arc clone]
+    +asTypedArray(): TypedArrayForDType<D>  [0B copy or Electron fallback]
+    +shapeBigInt(): readonly bigint[]  [exact 64-bit dims]
+    +{static} fromTypedArray<D2, Sh2>(buf: TypedArrayForDType<D2>,\n    dtype: D2, shape: Sh2, opts?: { readonly?: boolean }): TypedTensor<D2, Sh2>
+  }
+
+  class TensorScope <<ts, class, Disposable, AsyncDisposable, LIFO Arena>> #DBEAFE;line:2563EB {
+    -stack: Array<Disposable | AsyncDisposable>  [strict LIFO]
+    -ownedSet: Set<Disposable | AsyncDisposable>  [O(1) moveOut]
+    -disposed: boolean
+    .. Deterministic lexical arena: using scope = new TensorScope() ..
+    --
+    +track<T extends Disposable | AsyncDisposable>(res: T): T
+    +moveOut<T extends Disposable | AsyncDisposable>(res: T): T
+    +adopt<T>(value: T, onDispose: (v: T) => void): T
+    +[Symbol.dispose](): void  [LIFO dispose + SuppressedError]
+    +async [Symbol.asyncDispose](): Promise<void>
+    +{static} run<R>(fn: (scope: TensorScope) => R): R
+    +{static} runAsync<R>(fn: (scope: TensorScope) => Promise<R>): Promise<R>
+  }
+
+  class TsIrGraphBuilder <<ts, class, Disposable, O(1) SSA IR Builder>> #CCFBF1;line:0D9488 {
+    -moduleHandle: bigint  [opaque 194::SynopGraphHandle*]
+    -activeRegionId: number  [0 = 011::RegionId::ROOT]
+    -valueCounter: number
+    -emitMetadata: SwcIrEmitMetadataJson | null
+    -disposed: boolean
+    --
+    +{static} create(metadata?: SwcIrEmitMetadataJson): TsIrGraphBuilder
+    +addInput<D, Sh>(dtype: D, shape: Sh): IrValueRef<D, Sh>
+    +emitOp(opcode: SynopOpCodeValue, inputs: readonly number[],\n    attrs?: readonly SynopIrAttrInit[]): readonly number[]
+    +emitCond(predVal: number, thenFn, elseFn): readonly number[]
+    +emitWhile(initVals: readonly number[], condFn, bodyFn): readonly number[]
+    +emitScan(initCarry, xs, mode: "sequential"|"parallel_ssd"|"dp_log_semiring", bodyFn): readonly number[]
+    +compileJitAsync(execCtx?: SynopExecutionContextInit): Promise<TsModelSession>
+    +[Symbol.dispose](): void  [synop_ir_module_release]
+  }
+
+  ' Row 2 (4): AOT Session, Tag Tables, SWC JIT Transformer & 64B Metadata POD
+  class TsModelSession <<ts, class, Disposable, AsyncDisposable, AOT Facade>> #CCFBF1;line:0D9488 {
+    -modelHandle: bigint  [retained 197::SynopModelHandle*]
+    -weightGen: bigint  [monotonic 140::DualWeightBank gen]
+    -disposed: boolean
+    .. Wraps 197::SynopModelContainer (48B 193::SynopWeightBinding, P10-R6) ..
+    --
+    +{static} loadWithExternalWeights(libPath: string, manifestPath: string,\n    bindings: readonly WeightBindingInit[]): Promise<TsModelSession>
+    +runAsync<OutD, OutSh>(inputs: readonly TypedTensor<SynopDTypeLiteral, readonly Dim[]>[],\n    execCtx?: SynopExecutionContextInit): Promise<TypedTensor<OutD, OutSh>[]>
+    +swapWeightsAsync(newBindings: readonly WeightBindingInit[]): Promise<bigint>
+    +setStreamAffinity(streamId: number): void
+    +[Symbol.dispose](): void | +async [Symbol.asyncDispose](): Promise<void>
+  }
+
+  interface SynopTagTables <<ts, interface, as const, 0 const enum>> #E0E7FF;line:4F46E5 {
+    +readonly DTYPES: Readonly<Record<SynopDTypeLiteral, number>>
+    +readonly STORAGE_FORMATS: Readonly<Record<SynopStorageFormatLiteral, number>>
+    +readonly DEVICES: Readonly<Record<SynopDeviceLiteral, number>>
+    +readonly OP_CODES: Readonly<Record<SynopOpName, number>>
+    +readonly ABI_VERSION_PACKED: 0x00010003
+    .. isolatedModules / SWC / esbuild / Bun / Deno safe ..
+    .. Companion types: Dim = number | SymDimToken, TypedArrayForDType<D> ..
+  }
+
+  class SwcJitTransformer <<rust, swc_core, VisitMut, Compile-Time AST Rewriter>> #F3E8FF;line:7C3AED {
+    -schema_abi_version: u32  [0x0001_0003]
+    -web_ops_core_only: bool  [prunes non-OPS_CORE at TS build time]
+    -strict_fail_fast: bool  [blocks eval, new Function, Proxy, try/catch]
+    -emitted_records: Vec<SwcIrEmitMetadata>
+    .. Rewrites @synop.jit / synop.jit(...) into TsIrGraphBuilder calls ..
+    --
+    +{static} new(web_ops_core_only: bool): Self
+    +rewrite_jit_fn(&mut self, fn_expr: &mut FnExpr): Result<SwcIrEmitMetadata, SwcJitDiagnostic>
+    +  [IfStmt->emitCond, While/For->emitWhile/emitScan, ops->emitOp]
+    +reject_forbidden_constructs(&self, stmt: &Stmt): Result<(), SwcJitDiagnostic>
+  }
+
+  class SwcIrEmitMetadata <<rust, repr(C), Pure C99 POD, EXACT 64B 1xCL, align(8)>> #FEF3C7;line:D97706 {
+    +source_blake2b: [u8; 32]  [@0..32; normalized TS AST hash]
+    +ast_fingerprint: u64  [@32..40; O(1) 136::GuardKey lookup]
+    +required_feature_gates: u64  [@40..48; 010::FeatureGateMask]
+    +schema_abi_version: u32  [@48..52; 0x0001_0003]
+    +emitted_op_count: u32  [@52..56]
+    +region_count: u16  [@56..58] | +param_count: u16  [@58..60]
+    +flags: u32  [@60..64; CF=0x01|SCAN=0x02|WEB_CORE=0x04|STRICT=0x08]
+    .. 0B implicit padding; embedded as frozen JS const literal ..
+    --
+    +const is_web_compatible(&self): bool
+    +to_ts_const_literal(&self): String
+  }
+}
+
+class "Node-API v9 Native Layer (204)\n204::{NapiTensor, ExternalBufferBridge}\n204::{NapiAsyncComputeTask, NapiAddonEnvState}\n(Pure C N-API v9, Electron >= 21 Cage Safe)" as EXT_204 <<external, synop-node native 204>> #F8FAFC;line:64748B
+class "TypeScript Codegen & Verifier (036)\n036::{TypeScriptEmitter, TsDtsEmitter, TsTypedTensorOpEmitter}\n036::{TsUnionTagEmitter (as const), TscStrictVerifier (tsc ~--noEmit ~--strict)}" as EXT_036 <<external, xtask codegen 036>> #F8FAFC;line:64748B
+class "FFI IR, AOT & Guard Cache (196 / 197 / 193 / 136)\n196::synop_ir_emit_op | 197::SynopModelContainer\n193::SynopWeightBinding (48B P10-R6)\n136::SymbolicGuardCache / GuardKey" as EXT_196_197 <<external, ffi & jit 196/197/136>> #F8FAFC;line:64748B
+
+' Strict 3 / 4 Grid Layout
+TsTypedTensor -[hidden]right-> TensorScope
+TensorScope -[hidden]right-> TsIrGraphBuilder
+
+TsModelSession -[hidden]right-> SynopTagTables
+SynopTagTables -[hidden]right-> SwcJitTransformer
+SwcJitTransformer -[hidden]right-> SwcIrEmitMetadata
+
+TsTypedTensor -[hidden]down-> TsModelSession
+TensorScope -[hidden]down-> SynopTagTables
+TsIrGraphBuilder -[hidden]down-> SwcJitTransformer
+
+' Internal Collaborations
+TensorScope .left.> TsTypedTensor : "tracks / moveOut()\nLIFO Symbol.dispose"
+TsIrGraphBuilder .down.> TsModelSession : "compileJitAsync() ->"
+TsModelSession .up.> TsTypedTensor : "inputs / returns"
+TsTypedTensor .down.> SynopTagTables : "DType / Device tags"
+TsIrGraphBuilder .down.> SynopTagTables : "OP_CODES lookup"
+SwcJitTransformer *-- SwcIrEmitMetadata : "emits 64B POD"
+SwcJitTransformer .up.> TsIrGraphBuilder : "build-time lowers\n@synop.jit -> builder"
+
+' Bottom Single-Row Externals
+TsModelSession -[hidden]down-> EXT_204
+SynopTagTables -[hidden]down-> EXT_036
+SwcJitTransformer -[hidden]down-> EXT_196_197
+EXT_204 -[hidden]right-> EXT_036
+EXT_036 -[hidden]right-> EXT_196_197
+
+TsTypedTensor ..> EXT_204 : "wraps 204::NapiTensor"
+TsModelSession ..> EXT_204 : "offloads via\nNapiAsyncComputeTask"
+SynopTagTables <.. EXT_036 : "generated & verified by"
+TsIrGraphBuilder ..> EXT_196_197 : "196::synop_ir_emit_op"
+SwcIrEmitMetadata ..> EXT_196_197 : "ast_fingerprint ->\n136::GuardKey"
+
+legend bottom
+  **Class 205 Invariants (bindings/synop-node/{ts/*.ts,swc-plugin/*.rs} — EXACT 7 Concrete Types · P10-R6 / P10-R9 Reconciled)**
+  • **Deterministic TS 5.2+ RAII (0 FinalizationRegistry)**: TypedTensor<D, Sh>, TensorScope, TsIrGraphBuilder, and TsModelSession implement [Symbol.dispose]/[Symbol.asyncDispose]; TensorScope::moveOut() prevents UAF on returned tensors while strictly reclaiming remaining VRAM in LIFO order.
+  • **Compile-Time SWC JIT Rewriter (0 Runtime eval/Proxy)**: SwcJitTransformer (swc_core VisitMut) statically lowers @synop.jit control flow into TsIrGraphBuilder SSA calls and emits 64B 1xCL Pure C99 POD SwcIrEmitMetadata (source_blake2b + ast_fingerprint) for O(1) 136::GuardKey matching.
+  • **Strict Ecosystem Portability**: SynopTagTables uses as const lookup objects (0 TS const enum for isolatedModules/SWC/esbuild/Bun/Deno), exact bigint shapes, and 48B 193::SynopWeightBinding (P10-R6) over 204::NapiAsyncComputeTask.
+endlegend
+
+@enduml

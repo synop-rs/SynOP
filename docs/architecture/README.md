@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`186/206` Complete: Parts 1–9 `001`–`186` 100%, Full Core Workspace L0–L6 + `synop` Facade 100%, Legacy 0/2 Retired · Next: Final Part 10 `187`–`206`)
+> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`206/206`, **100% Complete**: Parts 1–10 `001`–`206` · 1,872 Concrete Types · Legacy 0/2 Retired)
 
 ## Directory Layout (UML Layer Separation)
 
@@ -19,14 +19,14 @@ docs/architecture/
 ├── 07-cross-platform-pal.md         # Windows · Linux · macOS 13행 OS 격리 계층 (synop-hal::pal)
 ├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, 100% Complete)
 ├── 09-sequence-architecture.md      # UML Sequence View (62 Atomic Interaction Protocols: 01..62, 100% Complete)
-├── 10-class-architecture.md         # UML Class View (10-Part · 206 Atomic Source-Module Views: 001..206, Catalog & Gate 0 Frozen)
+├── 10-class-architecture.md         # UML Class View (10-Part · 206 Atomic Source-Module Views: 001..206, 100% Complete · 1,872 Types)
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (186/206 완료: Parts 1–9 001–186 100% · 레거시 0건)
+    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (206/206 완료: Parts 1–10 001–206 100% · 레거시 0건)
     └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
 ```
 
@@ -250,7 +250,7 @@ docs/architecture/
   - [61-l6-diffusion-flow-workflow-cfg-and-async-ema](diagrams/05-sequence/puml/61-l6-diffusion-flow-workflow-cfg-and-async-ema.puml) ([PNG](diagrams/05-sequence/rendered/61-l6-diffusion-flow-workflow-cfg-and-async-ema.png)) — L6 `DiffusionFlowWorkflow` (Flow-Matching+CFG · `HalEventToken` 비동기 `EMA` · ODE 샘플링)
   - [62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall](diagrams/05-sequence/puml/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.puml) ([PNG](diagrams/05-sequence/rendered/62-dlrm-fused-ragged-embedding-3tier-cache-and-alltoall.png)) — DLRM `FusedRaggedEmbedding` (1.2 TiB 3계층 캐시 · Zero-Unpooled 융합 갱신 · `AllToAll` 중첩)
 
-### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`186/206` Complete: Parts 1–9 `001`–`186` 100% Complete, Full Core Workspace L0–L6 + `synop` Facade 100% · Legacy 0/2 Retired)
+### 06. Class Diagrams (`diagrams/06-class/`) — 206 Atomic Source-Module Views (`206 / 206` · **100% Complete**: Parts 1–10 `001`–`206` · 1,872 Concrete Types · Legacy 0/2 Retired)
 상세 명세 및 206장 전체 카탈로그·Gate 0 동결 규약: [10-class-architecture.md](10-class-architecture.md) · [diagrams/06-class/README.md](diagrams/06-class/README.md)
 - **Part 1 — Foundation & 4-Language Codegen (`001`–`036`, 36장 · 305타입 — ✅ 100% Complete, 레거시 `01-dtype-and-quantization` 정식 교체 완료)**:
   - **`synop-dtype` (`001`–`009`, 9장 · 81타입)**:
@@ -340,8 +340,14 @@ docs/architecture/
   - **L6 `synop-framework::workflows` & `synop` Facade (`176`–`186`, 11장 · 91타입)**:
     - [176-fw-orch](diagrams/06-class/puml/176-fw-workflows-orch.puml) ([PNG](diagrams/06-class/rendered/176-fw-workflows-orch.png)) · [177-fw-opt-core](diagrams/06-class/puml/177-fw-workflows-opt-core.puml) ([PNG](diagrams/06-class/rendered/177-fw-workflows-opt-core.png)) · [178-fw-opt-impls](diagrams/06-class/puml/178-fw-workflows-opt-impls.puml) ([PNG](diagrams/06-class/rendered/178-fw-workflows-opt-impls.png)) · [179-fw-lr-sched](diagrams/06-class/puml/179-fw-workflows-lr-sched.puml) ([PNG](diagrams/06-class/rendered/179-fw-workflows-lr-sched.png)) · [180-fw-data](diagrams/06-class/puml/180-fw-workflows-data.puml) ([PNG](diagrams/06-class/rendered/180-fw-workflows-data.png))
     - [181-fw-train-gov](diagrams/06-class/puml/181-fw-workflows-train-and-gov.puml) ([PNG](diagrams/06-class/rendered/181-fw-workflows-train-and-gov.png)) · [182-fw-rl](diagrams/06-class/puml/182-fw-workflows-rl.puml) ([PNG](diagrams/06-class/rendered/182-fw-workflows-rl.png)) · [183-fw-bio-diff](diagrams/06-class/puml/183-fw-workflows-bio-and-diff.puml) ([PNG](diagrams/06-class/rendered/183-fw-workflows-bio-and-diff.png)) · [184-fw-elastic](diagrams/06-class/puml/184-fw-workflows-elastic.puml) ([PNG](diagrams/06-class/rendered/184-fw-workflows-elastic.png)) · [185-synop-runtime](diagrams/06-class/puml/185-synop-facade-runtime.puml) ([PNG](diagrams/06-class/rendered/185-synop-facade-runtime.png)) · [186-synop-features](diagrams/06-class/puml/186-synop-feature-lattice.puml) ([PNG](diagrams/06-class/rendered/186-synop-feature-lattice.png))
-- **Remaining Final Part Roadmap (`187`–`206`)**:
-  - **Part 10** (`187`–`206`, 20장 · 170타입): Interop-1 `synop-translate` · Interop-2 `synop-ffi` Pure C99 ABI & 4-언어/WASM 바인딩 — *최종 예정*
+- **Part 10 — Interop-1 `synop-translate` · Interop-2 `synop-ffi` Core & 4-Language/WASM Bindings (`187`–`206`, 20장 · 170타입 — ✅ 100% Complete, 전체 `206 / 206` 완결)**:
+  - **Interop-1 `synop-translate` (`187`–`192`, 6장 · 54타입)**:
+    - [187-translate-core](diagrams/06-class/puml/187-translate-dialect-core.puml) ([PNG](diagrams/06-class/rendered/187-translate-dialect-core.png)) · [188-translate-torch-hlo-onnx](diagrams/06-class/puml/188-translate-dialect-torch-hlo-onnx.puml) ([PNG](diagrams/06-class/rendered/188-translate-dialect-torch-hlo-onnx.png)) · [189-translate-domains](diagrams/06-class/puml/189-translate-dialect-domains.puml) ([PNG](diagrams/06-class/rendered/189-translate-dialect-domains.png)) · [190-translate-upgrade-verify](diagrams/06-class/puml/190-translate-upgrade-and-verify.puml) ([PNG](diagrams/06-class/rendered/190-translate-upgrade-and-verify.png)) · [191-translate-weights](diagrams/06-class/puml/191-translate-weights.puml) ([PNG](diagrams/06-class/rendered/191-translate-weights.png)) · [192-translate-dlpack](diagrams/06-class/puml/192-translate-dlpack.puml) ([PNG](diagrams/06-class/rendered/192-translate-dlpack.png))
+  - **Interop-2 `synop-ffi` Core Pure C99 ABI (`193`–`197`, 5장 · 46타입)**:
+    - [193-ffi-abi-types](diagrams/06-class/puml/193-ffi-core-abi-types.puml) ([PNG](diagrams/06-class/rendered/193-ffi-core-abi-types.png)) · [194-ffi-firewall-handles](diagrams/06-class/puml/194-ffi-core-firewall-handles.puml) ([PNG](diagrams/06-class/rendered/194-ffi-core-firewall-handles.png)) · [195-ffi-edel](diagrams/06-class/puml/195-ffi-core-edel.puml) ([PNG](diagrams/06-class/rendered/195-ffi-core-edel.png)) · [196-ffi-ir-plugins](diagrams/06-class/puml/196-ffi-core-ir-and-plugins.puml) ([PNG](diagrams/06-class/rendered/196-ffi-core-ir-and-plugins.png)) · [197-ffi-aot-facade](diagrams/06-class/puml/197-ffi-core-aot-facade.puml) ([PNG](diagrams/06-class/rendered/197-ffi-core-aot-facade.png))
+  - **4-Language & Browser WASM32/WebGPU Bindings (`198`–`206`, 9장 · 70타입)**:
+    - Python & Java: [198-py-core-pep703](diagrams/06-class/puml/198-binding-py-core-pep703.puml) ([PNG](diagrams/06-class/rendered/198-binding-py-core-pep703.png)) · [199-py-jit-zerocopy](diagrams/06-class/puml/199-binding-py-jit-zerocopy.puml) ([PNG](diagrams/06-class/rendered/199-binding-py-jit-zerocopy.png)) · [200-java-ffm-linker](diagrams/06-class/puml/200-binding-java-ffm-linker.puml) ([PNG](diagrams/06-class/rendered/200-binding-java-ffm-linker.png)) · [201-java-memory-reflect](diagrams/06-class/puml/201-binding-java-memory-reflection.puml) ([PNG](diagrams/06-class/rendered/201-binding-java-memory-reflection.png))
+    - C/C++20 · Node/TS · WASM32: [202-cpp-c99-raii](diagrams/06-class/puml/202-binding-cpp-c99-and-raii.puml) ([PNG](diagrams/06-class/rendered/202-binding-cpp-c99-and-raii.png)) · [203-cpp-expr-llvm](diagrams/06-class/puml/203-binding-cpp-expr-invoker-llvm.puml) ([PNG](diagrams/06-class/rendered/203-binding-cpp-expr-invoker-llvm.png)) · [204-node-napi-memory](diagrams/06-class/puml/204-binding-node-napi-memory.puml) ([PNG](diagrams/06-class/rendered/204-binding-node-napi-memory.png)) · [205-node-ts-builder](diagrams/06-class/puml/205-binding-node-ts-builder.puml) ([PNG](diagrams/06-class/rendered/205-binding-node-ts-builder.png)) · [206-web-wasm-webgpu](diagrams/06-class/puml/206-binding-web-wasm-webgpu.puml) ([PNG](diagrams/06-class/rendered/206-binding-web-wasm-webgpu.png))
 - **Legacy Baseline Views**: **0 Remaining** (`01-dtype-and-quantization` → Part 1 `001`–`009`, `02-inspect-platform-class` → Part 8 `142`–`154` 모두 정식 퇴역 완료)
 
 ### 07. State & Activity Diagrams (`diagrams/07-state-activity/`) — 2 Views

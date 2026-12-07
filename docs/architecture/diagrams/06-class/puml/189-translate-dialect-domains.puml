@@ -1,0 +1,169 @@
+@startuml SynOP_Class_189_Translate_Dialect_Domains
+title SynOP Class 189 — crates/synop-translate/src/dialect/domains/*.rs (0-E0191 DomainDialectLowerer & 6 Scientific / Domain Lowerers 020..027 / 129)
+
+set separator none
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam defaultFontName "DejaVu Sans"
+skinparam packageStyle rectangle
+skinparam dpi 100
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #334155
+skinparam ArrowFontSize 11
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+}
+
+package "crates/synop-translate/src/dialect/domains/*.rs (EXACT 8 Concrete Types · 0-E0191 DomainDialectLowerer · Strict 013 / 129 FP32 Coord Preservation · P10-R11)" #EFF6FF;line:1D4ED8 {
+
+  ' Row 1 (3): Upper 3 Domain Lowerers (Sparse/E3, Spiking/SNN, Deformable Vision)
+  class SparseGraphAndEquivariantLowerer <<rust, service, Send + Sync, impl DomainDialectLowerer, PyG / DGL / spconv / PointNet / e3nn / MACE (020 + 021)>> #CCFBF1;line:0D9488 {
+    -fuse_sddmm_into_spmm: bool  [zero [|E|, d] HBM materialization]
+    -require_dual_csc_bwd: bool  [deterministic CSR <-> CSC VJP]
+    -default_degree_hint: DegreeDispatchHint  [020::Auto]
+    -enforce_fp32_e3_and_spatial_coords: bool  [invariant true; mask 0b0011 / 0b0001]
+    --
+    +{static} new_strict(): Self
+    +lower_fused_message_passing(&self, sddmm: SddmmAttrs, spmm: SpMmAttrs,\n    inputs: &[ValueId], block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+    +lower_segmented_tp_e3(&self, attrs: SegmentedTpAttrs, inputs: &[ValueId],\n    input_metas: &[TensorMetaSpec], block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>  [flags 0xC801]
+    +lower_spatial_index(&self, kind: SpatialIndexOpKind, raw_attrs: &[u8],\n    inputs: &[ValueId], input_metas: &[TensorMetaSpec], block: BlockId,\n    dev: DeviceHandle, importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+  }
+
+  class SpikingEventLowerer <<rust, service, Send + Sync, impl DomainDialectLowerer, SpikingJelly / Norse / snnTorch to 023 Pure SSA + 109>> #CCFBF1;line:0D9488 {
+    -emit_bitpacked1_default: bool  [32x HBM compression (005::BitPacked1)]
+    -forbid_mutable_neuron_v: bool  [invariant true; lifts self.v -> StateSlot]
+    -default_surrogate: SurrogateKind  [005::SurrogateKind::ATan]
+    -default_surrogate_params: SurrogateParams
+    --
+    +{static} new_strict(): Self
+    +lift_spiking_neuron_step(&self, is_alif: bool, attrs: LifStepAttrs,\n    x_in: ValueId, v_mem_in: ValueId, i_syn_in: ValueId,\n    adapt_a_in: Option<ValueId>, block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+    +lower_spike_matmul(&self, attrs: SpikeMatMulAttrs, inputs: &[ValueId],\n    block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>  [flags 0x3801]
+  }
+
+  class DeformableVisionLowerer <<rust, service, Send + Sync, impl DomainDialectLowerer, DCNv2/v3/v4 / MSDeformAttn / GridSampleNd / RoIAlign2D (022)>> #CCFBF1;line:0D9488 {
+    -prefer_channel_last: bool  [NHWC/NDHWC zero-im2col; flags 0x0001_C001]
+    -enforce_fp32_offset_mask_coords: bool  [invariant true; mask 0b0010 / 0b1000]
+    -split_offset_mask_value_paths: bool  [preserves 107::PathRegistry separation]
+    --
+    +{static} new_strict(): Self
+    +lower_deform_op(&self, kind: DeformableOpKind, raw_attrs: &[u8],\n    inputs: &[ValueId], input_metas: &[TensorMetaSpec],\n    block: BlockId, dev: DeviceHandle, path_id: Option<PathId>,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+  }
+
+  ' Row 2 (2): Center Core Contract Trait & 32B Fixed-Layout Outcome (Zero Crossing Hub!)
+  interface DomainDialectLowerer <<rust, trait, dyn-compatible, 0 E0191 / 0 E0038, Send + Sync, Unified Domain Lowering Contract>> #FEF3C7;line:D97706 {
+    +domain_tag(&self): OpDomainTag
+    +dialect_kind(&self): DialectKind
+    +matches_external_op(&self, ext_op_name: &str): bool
+    +required_numeric_policy(&self, ext_op_name: &str): FiveAxisNumericPolicy
+    +lower_domain_op(&self, ext_op_name: &str, inputs: &[ValueId],\n    input_metas: &[TensorMetaSpec], raw_attrs: &[u8],\n    block: BlockId, dev: DeviceHandle, path_id: Option<PathId>,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+    --
+    .. Compile-Time Dyn Witness (0 E0191) ..
+    const _: Option<&#38;dyn DomainDialectLowerer> = None;
+    All 6 lowerers drive &mut 132::DirectIrImporter (P10-R11).
+  }
+
+  class DomainLoweringOutcome <<rust, value, repr(C) Rust Layout Lock (NOT FFI), EXACT 32B, align(8), 0B pad, Copy + Eq + Hash>> #E0E7FF;line:4F46E5 {
+    +applied_flags: OpFlags  [@0..8; 010 8B align 8]
+    +enforced_policy: FiveAxisNumericPolicy  [@8..20; 013 12B align 2]
+    +emitted_node: IrNodeId  [@20..24; 131 4B NonZeroU32]
+    +lifted_region: RegionId  [@24..28; 011 4B u32; 0 if flat]
+    +lifted_state_slots: u16  [@28..30; e.g. SNN V_t/I_t/adapt_a]
+    +emitted_outputs: u8  [@30..31; 1B]
+    +has_nested_region: bool  [@31..32; 1B]
+    --
+    +const coord_operand_mask(&self): u16  [enforced_policy.fp32_coord_operand_mask]
+    +const has_fp32_coord_pin(&self): bool  [applied_flags.requires_fp32_coords()]
+  }
+
+  ' Row 3 (3): Lower 3 Domain Lowerers (Spectral/FNO, Temporal/ODE/DEQ, ScanSort/3DGS/DLRM)
+  class SpectralFftLowerer <<rust, service, Send + Sync, impl DomainDialectLowerer, FNO / SFNO / Whisper STFT / Hyena / torch.fft (024)>> #CCFBF1;line:0D9488 {
+    -enforce_real_complex_pairing: bool  [invariant true; strict F32<->C64 & F64<->C128]
+    -default_norm: FftNormMode  [024::FftNormMode::Backward]
+    --
+    +{static} new_strict(): Self
+    +lower_fno_spectral_conv(&self, trunc: FnoModeTruncation, fft_attrs: FftNdAttrs,\n    field_in: ValueId, spectral_weight_r: ValueId, input_metas: &[TensorMetaSpec],\n    block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>  [flags 0x8001]
+    +lower_stft_or_fft(&self, kind: SpectralOpKind, raw_attrs: &[u8],\n    inputs: &[ValueId], input_metas: &[TensorMetaSpec], block: BlockId,\n    dev: DeviceHandle, importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+  }
+
+  class TemporalScanAndImplicitLowerer <<rust, service, Send + Sync, impl DomainDialectLowerer, 3-Mode Scan (025) & Implicit ODE / DEQ / PINN (129)>> #CCFBF1;line:0D9488 {
+    -default_revolve_budget: RevolveBudgetSpec  [025 O(sqrt(T)) budget]
+    -enforce_fp32_dp_and_ode_state: bool  [invariant true; 025 FORCE_FP32 & 129 F32|F64]
+    -forbid_ode_full_trajectory_save: bool  [invariant true; O(1) HBM adjoint]
+    --
+    +{static} new_strict(): Self
+    +lower_temporal_scan_region(&self, spec: ScanRegionSpec, parent_region: RegionId,\n    sig: RegionSignature, inputs: &[ValueId], input_metas: &[TensorMetaSpec],\n    block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+    +lower_implicit_deq_or_ode_region(&self, deq_cfg: Option<FixedPointRootConfig>,\n    ode_cfg: Option<ContinuousOdeConfig>, parent_region: RegionId,\n    sig: RegionSignature, inputs: &[ValueId], input_metas: &[TensorMetaSpec],\n    block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+  }
+
+  class ScanSortAndRaggedEmbedLowerer <<rust, service, Send + Sync, impl DomainDialectLowerer, Zero-CUB Scan-Sort / 3DGS (026) & Ragged DLRM (027)>> #CCFBF1;line:0D9488 {
+    -enable_optional_3dgs: bool  [026::DiffTileRaster* FORCE_FP32_ALL_AXES]
+    -default_tier_hint: EmbeddingTierHint  [027::AutoThreeTier]
+    -default_offsets_contract: RaggedOffsetsContract  [027 monotonic I32/I64]
+    -forbid_l6_optimizer_state_in_embed: bool  [invariant true; INV-5 pure SSA]
+    --
+    +{static} new_strict(): Self
+    +lower_scan_sort_op(&self, kind: ScanSortOpKind, raw_attrs: &[u8],\n    inputs: &[ValueId], input_metas: &[TensorMetaSpec], block: BlockId,\n    dev: DeviceHandle, importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+    +lower_ragged_embedding(&self, attrs: RaggedEmbeddingAttrs,\n    contract: RaggedOffsetsContract, inputs: &[ValueId],\n    input_metas: &[TensorMetaSpec], block: BlockId, dev: DeviceHandle,\n    importer: &mut DirectIrImporter): TranslateResult<DomainLoweringOutcome>
+  }
+}
+
+class "Intra-Crate Leaf & Concrete Importer (187 / 131..132 — P10-R11)\n187::{DialectKind, TranslateError, TranslateResult}\n131::{BlockId, IrNodeId, ScanRegionSpec, ValueId}\n132::{DirectIrImporter (concrete), IrOpEmitRequest}" as EXT_187_132 <<external, translate 187 + jit 131..132>> #F8FAFC;line:64748B
+class "OpSchema Core, Surrogate & 5-Axis Policy (005 / 010..018)\n005::{SurrogateKind, SurrogateParams, BitPacked1}\n010::{OpCode, OpDomainTag, OpFlags} | 011::{DeviceHandle, PathId, RegionId}\n012::TensorMetaSpec | 013::FiveAxisNumericPolicy (12B)\n018::{RegionSignature, WhileAttrs}" as EXT_POLICY <<external, dtype + opschema 005..018>> #F8FAFC;line:64748B
+class "Domain OpSchema Attrs & MetaRules (020..027)\n020::SparseGraph* / SegmentedTp | 021::SpatialIndex* (coord verify)\n022::Deformable* | 023::EventDriven* (LifStep, SpikeMatMul)\n024::Spectral* (FNO, STFT) | 025::TemporalScan* (Revolve, SSD, DP)\n026::ScanSort* (BoxNms, 3DGS) | 027::RaggedEmbed* (INV-5)" as EXT_DOMAINS_020_027 <<external, opschema domains 020..027>> #F8FAFC;line:64748B
+class "L3a StateSlot & Implicit SciML Solvers (109 / 129)\n109::StateSlotKind (SNN V_t / I_t / adapt_a pure functional lift)\n129::{ContinuousOdeConfig, FixedPointRootConfig,\n  FixedPointSolverKind, OdeIntegratorKind} (hard F32|F64, O(1) HBM)" as EXT_109_129 <<external, synop-nn 109 / 129>> #F8FAFC;line:64748B
+
+' Clean 3 / 2 / 3 Sandwich Grid (Zero Crossings Between Rows!)
+SparseGraphAndEquivariantLowerer -[hidden]right-> SpikingEventLowerer
+SpikingEventLowerer -[hidden]right-> DeformableVisionLowerer
+
+DomainDialectLowerer -[hidden]right-> DomainLoweringOutcome
+
+SpectralFftLowerer -[hidden]right-> TemporalScanAndImplicitLowerer
+TemporalScanAndImplicitLowerer -[hidden]right-> ScanSortAndRaggedEmbedLowerer
+
+SparseGraphAndEquivariantLowerer -[hidden]down-> DomainDialectLowerer
+DeformableVisionLowerer -[hidden]down-> DomainLoweringOutcome
+
+DomainDialectLowerer -[hidden]down-> SpectralFftLowerer
+DomainLoweringOutcome -[hidden]down-> ScanSortAndRaggedEmbedLowerer
+
+' Internal Realizations & Outcome Dependency (Row 1 -> Row 2 <- Row 3)
+SparseGraphAndEquivariantLowerer ..-down-|> DomainDialectLowerer
+SpikingEventLowerer ..-down-|> DomainDialectLowerer
+DeformableVisionLowerer ..-down-|> DomainDialectLowerer
+
+SpectralFftLowerer ..-up-|> DomainDialectLowerer
+TemporalScanAndImplicitLowerer ..-up-|> DomainDialectLowerer
+ScanSortAndRaggedEmbedLowerer ..-up-|> DomainDialectLowerer
+
+DomainDialectLowerer .right.> DomainLoweringOutcome : "returns 32B outcome"
+
+' Anchor External Boxes Strictly Below Row 3
+SpectralFftLowerer -[hidden]down-> EXT_187_132
+TemporalScanAndImplicitLowerer -[hidden]down-> EXT_POLICY
+ScanSortAndRaggedEmbedLowerer -[hidden]down-> EXT_DOMAINS_020_027
+EXT_187_132 -[hidden]right-> EXT_POLICY
+EXT_POLICY -[hidden]right-> EXT_DOMAINS_020_027
+EXT_DOMAINS_020_027 -[hidden]right-> EXT_109_129
+
+' External Relationships (Clean Downward Routing)
+SpectralFftLowerer .down.> EXT_DOMAINS_020_027 : "024::SpectralMetaRule"
+TemporalScanAndImplicitLowerer .down.> EXT_109_129 : "129 ODE/DEQ hard F32|F64"
+TemporalScanAndImplicitLowerer .down.> EXT_DOMAINS_020_027 : "025::TemporalScanMetaRule"
+ScanSortAndRaggedEmbedLowerer .down.> EXT_DOMAINS_020_027 : "026 & 027 MetaRules"
+DomainDialectLowerer .down.> EXT_187_132 : "&mut 132::DirectIrImporter"
+DomainLoweringOutcome o-down- EXT_POLICY : "010::OpFlags +\n013::FiveAxisNumericPolicy"
+
+legend bottom
+  **Class 189 Invariants (crates/synop-translate/src/dialect/domains/*.rs — EXACT 8 Concrete Types · 020..027 & 129 Domain Coverage · P10-R11)**
+  • **Unified 0-E0191 Domain Lowering**: DomainDialectLowerer (dyn-compatible) returns DomainLoweringOutcome (32B align 8 repr(C) Rust Layout Lock, NOT FFI, 0B pad),
+    embedding 010::OpFlags (8B) and 013::FiveAxisNumericPolicy (12B) so downstream passes inspect enforced FP32 coordinate masks without re-deriving dialect metadata.
+  • **Strict FP32 Coordinate & Pure Functional State Guards**: SparseGraphAndEquivariantLowerer pins e3nn/spatial coords (0b0011/0b0001) & fuses SDDMM+SpMM; SpikingEventLowerer
+    lifts mutable SNN self.v to 109::StateSlotKind + 005::BitPacked1; DeformableVisionLowerer preserves NHWC & offset/mask FP32 coords; SpectralFftLowerer locks F32<->C64 / F64<->C128.
+  • **Zero Full-Trajectory ODE & Pure SSA DLRM**: TemporalScanAndImplicitLowerer enforces 025 FORCE_FP32_ALL_AXES for DP scans and 129 hard F32|F64 O(1) HBM adjoints;
+    ScanSortAndRaggedEmbedLowerer enforces 026 BoxNms/3DGS FP32 pins and 027 INV-5 pure SSA (0 L6 optimizer state leaked into embeddings).
+endlegend
+
+@enduml
