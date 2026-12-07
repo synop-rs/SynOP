@@ -163,10 +163,32 @@ package "crates/synop-compute/src/op_registry.rs (9 Concrete Types · Zero .init
     {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
   }
 
+  class ComputeContext <<rust, struct, Send + Sync, 2-Tier Open ServiceMap, 0 Vendor Fields>> #DBEAFE;line:2563EB {
+    -device: Arc<dyn HardwareDevice>  [052]
+    -init_services: HashMap<TypeId, Arc<dyn Any + Send + Sync>>  [0-lock hot read]
+    -dynamic_services: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>  [lazy L1/L2]
+    -kernel_cache: RwLock<HashMap<KernelCacheKey, Arc<dyn CompiledKernel>>>
+    --
+    +{static} from_device(dev: Arc<dyn HardwareDevice>, ...): ComputeResult<Self>
+    +device_kind(&self): DeviceKind | +device_handle(&self): DeviceHandle
+    +service<T>(&self): Option<&#38;Arc<T>>  [0-lock O(1)]
+    +get_or_init_service<T, F>(&self, init: F): ComputeResult<Arc<T>>  [e.g. CudaSolverHandle]
+    +get_or_compile_source(&self, name: &str, entry: &str,\n    format_tag: u8, src: &str): ComputeResult<Arc<dyn CompiledKernel>>
+  }
+
+  enum DomainRoute <<rust, enum, Copy, Eq, 3-Way Open Routing>> #F5F3FF;line:7C3AED {
+    NativeHost
+    NativeDevice
+    HostBridged
+  }
+
   interface ComputeBackend <<rust, trait, dyn-compatible, Send + Sync + 'static, Pluggable Device SPI>> #CCFBF1;line:0D9488 {
     +device_kind(&self): DeviceKind
     +name(&self): &'static str
     +capabilities(&self): BackendCapabilities
+    +feature_gates(&self): FeatureGateMask  [default from capabilities]
+    +supports_domain(&self, domain: OpDomainTag): bool
+    +dispatch_route(&self, domain: OpDomainTag, fmt: StorageFormat): DomainRoute
     .. Minimal Bring-Up Contract (Required for Any New Device) ..
     +cast(&self, ctx: &ComputeContext, x: &DenseTensor, target: StorageFormat): ComputeResult<DenseTensor>
     +fill(&self, ctx: &ComputeContext, dims: &[i64], fmt: StorageFormat, val_f64: f64): ComputeResult<DenseTensor>
@@ -175,7 +197,7 @@ package "crates/synop-compute/src/op_registry.rs (9 Concrete Types · Zero .init
     +reduce_dim(&self, ctx, x, op, dim, keepdim): ComputeResult<DenseTensor>
     +matmul(&self, ctx, a, b, trans_b): ComputeResult<DenseTensor>
     .. Optional Fast-Path Hooks (Default -> Composite / Host-Bridge Fallback) ..
-    +quant_matmul(&self, ctx, x, w_quant): ComputeResult<DenseTensor>
+    +quant_matmul(&self, ctx, x, w_quant): ComputeResult<DenseTensor>  [26x Built-In + CustomQuantRegistry]
     +conv_nd / sdpa / norm / activation / optim_step / fft(...): ComputeResult<...>
   }
 
@@ -186,12 +208,13 @@ package "crates/synop-compute/src/op_registry.rs (9 Concrete Types · Zero .init
     +register(&self, backend: Arc<dyn ComputeBackend>): Result<(), ComputeError>
     +unregister(&self, kind: DeviceKind): Option<Arc<dyn ComputeBackend>>
     +get(&self, kind: DeviceKind): ComputeResult<Arc<dyn ComputeBackend>>
+    +resolve_domain_route(&self, kind: DeviceKind, op: OpCode, fmt: StorageFormat): ComputeResult<DomainRoute>
     +registered_kinds(&self): Vec<DeviceKind>
   }
 
   class BackendCapabilities <<rust, value, Copy, 16B>> #DBEAFE;line:2563EB {
     +native_dtypes: u64  [bitmask over 33 ScalarDTypes]
-    +native_quants: u64  [bitmask over 25 QuantSchemes]
+    +native_quants: u64  [bitmask over 26 QuantSchemes + CustomQuant]
     +supports_graph_capture: bool
     +supports_mixed_f32_accum: bool
     +supports_tensor_cores: bool
@@ -225,6 +248,13 @@ KernelImplEntry *-- DispatchTier : "tier (1B)"
 KernelImplEntry o-- OotOpPluginEntry : "oot_plugin [LAST]"
 KernelDispatcher ..> OpRegistryError : "Result<_, OpRegistryError>"
 OotOpPluginEntry ..> OpRegistryError : "validate / invoke"
+
+' SPI & ServiceMap Relationships
+BackendRegistry o-- ComputeBackend : "equal plugins\nCPU / CUDA / OOT"
+ComputeBackend ..> ComputeContext : "0 vendor fields\nServiceMap + kernel_cache"
+ComputeBackend ..> DomainRoute : "dispatch_route()"
+ComputeBackend ..> BackendCapabilities : "capabilities()"
+BackendRegistry ..> DomainRoute : "resolve_domain_route()"
 
 ' External Relationships (strictly downward to bottom tier)
 RuntimeInitStamp *-- EXT_PAL : "ForkEpochStamp\n[@16..24]"

@@ -6,10 +6,10 @@ skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IScalarCodec\n(encode / decode / cast /\nPure-Int FloatSpec)" as I_SCAL
-interface "IBlockQuantCodec\n(quantize_block / dequant_block /\nQuantCodecPair / dot_f32)" as I_BQ
-interface "IStorageLayoutValidator\n(byte_size / block_align_check /\nSynopDTypeTag(u32))" as I_VAL
-interface "IRoundingAndScale\n(NearestEven / RoundToOdd / TiesAway /\nStochastic / E8M0 / SurrogateKind)" as I_RND
+rectangle "IScalarCodec\n(encode / decode / cast /\nPure-Int FloatSpec)" <<interface>> as I_SCAL #FFFFFF
+rectangle "IBlockQuantCodec\n(quantize_block / dequant_block /\nQuantCodecPair / CustomQuantRegistry)" <<interface>> as I_BQ #FFFFFF
+rectangle "IStorageLayoutValidator\n(byte_size / block_align_check /\nSynopDTypeTag(u32))" <<interface>> as I_VAL #FFFFFF
+rectangle "IRoundingAndScale\n(NearestEven / RoundToOdd / TiesAway /\nStochastic / E8M0 / SurrogateKind)" <<interface>> as I_RND #FFFFFF
 
 package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std)" #E2E8F0 {
 
@@ -37,19 +37,19 @@ package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std
     AMAX_C -[hidden]-> SURR_K
   }
 
-  package "3. Block-Quantized & Sub-Byte Storage Subsystem (25x QuantScheme)" #FEF3C7 {
+  package "3. Block-Quantized, Sub-Byte & Open CustomQuant Storage Subsystem (26x Built-In + OOT)" #FEF3C7 {
     component "GgufBlockCodecs (13x GGUF Wire Formats)\n(Q4_0: 32e/18B | Q4_1: 32e/20B | Q8_0: 32e/34B\nK-Quants: Q2_K / Q3_K / Q4_K / Q5_K / Q6_K [256e]\nI-Quants: IQ1_S / IQ2_XXS / IQ3_XXS / IQ4_NL / IQ4_XS)" as Q_GGUF
     component "OcpMicroscalingAndSubByteCodecs\n(MXFP4 E2M1 [32e+E8M0] | NVFP4 [16e+E4M3+F32 TensorScale]\nMXFP6 E2M3/E3M2 | MXFP8 E4M3/E5M2\nPackedSubByte: FP4_E2M1_X2 (PyTorch 2.6+) / FP6 / QUInt4x2 / QUInt2x4\nBitPacked1(u1 64b Spike/Mask, 32x HBM))" as Q_MX
     component "WeightOnlyAndTernaryCodecs\n(NF4 Double-Quant | BnbFP4 AbsMax\nHQQ INT4 / HQQ INT2 | AWQ INT4 | GPTQ INT4\nBitNet 1.58b Ternary)" as Q_WO
-    component "QuantBlockRegistry & QuantCodecPair\n(QuantBlockSpec Metadata Lookup (25x) +\nSymmetric encode_from_f32 / decode_to_f32 / dot_f32 Trait)" as Q_REG
+    component "QuantBlockRegistry, QuantCodecPair & CustomQuantRegistry\n(QuantBlockSpec Metadata Lookup (26x) + Symmetric encode/decode/dot_f32 Trait\nstd-Gated CustomQuantRegistry [CustomQuantId(0x8000..=0xFFFF) -> Arc<dyn QuantCodecPair>]\nPreserves #![no_std] & #![forbid(unsafe_code)] | QuantCodecError::UnregisteredCustomQuant)" as Q_REG
 
     Q_GGUF --> Q_REG
     Q_MX --> Q_REG
     Q_WO --> Q_REG
   }
 
-  package "4. StorageFormat, Stable ABI Tags & View Boundary Validator" #DCFCE7 {
-    component "StorageFormatEnum & StableAbiTags\n(Dense(ScalarDType) | CustomFloat(FloatSpec) |\nBlockQuantized(QuantBlockSpec) | BitPacked1(u1)\n~#[repr(u32)] SynopDTypeTag / SynopStorageFormatTag)" as SF_ENUM
+  package "4. StorageFormat (8B), Stable ABI Tags & View Boundary Validator" #DCFCE7 {
+    component "StorageFormatEnum & StableAbiTags\n(Dense(ScalarDType) | BlockQuantized(QuantScheme) | PackedSubByte | BitPacked1\nCustomFloat(CompactFloatSpec) | CustomQuant(CustomQuantId 0x8000+) [EXACT 8B]\n~#[repr(u32)] SynopDTypeTag / SynopStorageFormatTag::CUSTOM_QUANT = 6)" as SF_ENUM
     component "BlockAlignmentGuard\n(Verify Inner-Dim Multiple of block_elements\nReject Unaligned Slice -> Require lazy_dequant Opt-In)" as ALIGN_G
     component "ByteSizeAndStrideCalc\n(Checked Overflow-Safe Byte Calculation\nZero Physical K/2 Hack)" as BYTE_C
 

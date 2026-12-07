@@ -176,6 +176,8 @@ package "crates/synop-compute/src/graph/program_cache.rs (9 Concrete Types · Ac
       ""stream_idx: u8"" matches ""091::StreamRole"" (0..=6; 7=overlap_bwd_compute).
     • **Out-of-Lock OOM**: ""get_or_compile"" compiles out-of-lock; ""ProgramCache""
       impls ""086::OomRecoveryHook"" (prio=16), dropping evicted handles out-of-lock.
+    • **Unified Kernel Source Cache**: ""ComputeContext::get_or_compile_source"" unifies
+      runtime NVRTC/kernel caching across all 7 L1 CUDA modules + L2 Krylov/CSR/cuSOLVER.
   end note
 }
 

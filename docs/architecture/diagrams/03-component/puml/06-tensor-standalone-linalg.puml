@@ -5,15 +5,17 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 50
+skinparam ranksep 55
 
 ' Provided Interfaces
-interface "ITensorApi\n(creation / zero-copy views / SparseTensor /\nGraphTopology / QuantLayout / ScaledBlas v2 /\nSegmentedTensorProduct / elementwise / reduce)" as I_TAPI
-interface "ILinalgApi\n(svd / qr / eigh / cholesky / solve / inv /\nrandomized_svd / lanczos / hutch++ / spectral /\ngraph_laplacian / pagerank / fft_nd / rfft_nd / stft)" as I_LAPI
+rectangle "ITensorApi & ISparseSpatialSpi\n(CsrMatrix 1x Cache / ScaledBlas)" <<interface>> as I_TAPI #FFFFFF
+rectangle "ILinalgApi & ILinalgBackendSpi\n(FP64 cuSOLVER / Krylov 5x / rSVD)" <<interface>> as I_LAPI #FFFFFF
 
 ' Required Lower-Layer Interfaces (Only L1 & Foundation — Zero L3-L6!)
-interface "IUnifiedCompute & IExecutableRunner\n(from 04/05::synop-compute)" as I_COMP #FEE2E2
-interface "IOpSchemaSpec\n(from 01b::synop-opschema — OpCode / OpFlags / 5-Axis Policy)" as I_OPSCHEMA #E2E8F0
-interface "INumericSpec\n(from 01::synop-dtype — FloatSpec / QuantBlockSpec / c64-c128)" as I_DT #E2E8F0
+rectangle "IUnifiedCompute & IExecutableRunner\n(from 04/05::synop-compute)" <<interface>> as I_COMP #FEE2E2
+rectangle "IOpSchemaSpec\n(from 01b::synop-opschema — OpCode / OpFlags / 5-Axis Policy)" <<interface>> as I_OPSCHEMA #E2E8F0
+rectangle "INumericSpec\n(from 01::synop-dtype — FloatSpec / QuantBlockSpec / c64-c128)" <<interface>> as I_DT #E2E8F0
 
 package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd / PyObjectSlot: 0B)" #FFEDD5 {
 
@@ -21,7 +23,7 @@ package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd
     component "TensorHandleAndMeta\n(InlineShapeStrides [<=5D Inline | >5D Box<[i64]>]\n1B LayoutFlags(u8) | TensorMeta <= 128B (const_assert!)\nConcrete i64 Dims Only [8B SymDim in 04/09 IR]\nFully-Init Invariant | Optional 4B ShardingSpecId\nZero synop-nn / AutogradMeta / PyObjectSlot)" as TMETA
     component "ZeroCopyViewEngine\n(transpose / permute / reshape / slice / narrow / broadcast\ncollapse_dims(exclude_dim) [dims==0 Guard] |\n0->i64::MAX Physical Dim Preservation | GQA Broadcast)" as TVIEW
     component "QuantLayoutDescriptor & SlicePolicy\n(Logical Shape (M, K) — Zero K_multiplier=2 Hack\nBlock-Aligned 0-Copy Slices | Reject Unaligned (lazy_dequant)\nHardware Swizzle Layout Delegated to 04/HAL)" as QSLICE
-    component "SparseTensor & GraphTopology\n(1st-Class SparseLayout: CSR / CSC / COO / BCSR / Voxel3D\nImmutable Dual CSR/CSC Views — Zero-Copy Transpose\nDegree-Aware SpMM / SDDMM / edge_softmax / scatter_reduce)" as SPARSE
+    component "SparseTensor, CsrMatrix Device Cache & SparseSpatialBackend SPI\n(Open SparseSpatialBackendRegistry [Cpu / Cuda / OOT] — 0 ctx.cuda_device() Branches\n1x-Upload Per-DeviceHandle CsrDeviceBuffers Cache [to_device / ensure_device_buffers]\nL1 get_or_compile_source NVRTC CSR-SpMM/SDDMM | Dual CSR/CSC / COO / BCSR / Voxel3D)" as SPARSE
     TMETA --> TVIEW
     TVIEW --> QSLICE
     QSLICE -[hidden]down-> SPARSE
@@ -29,7 +31,7 @@ package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd
 
   package "2. Core Contraction, ScaledBlas v2, Equivariant & Elementwise" #FEF3C7 {
     component "DenseContractionOps\n(matmul / bmm / addmm / outer / batched_dot\nZero Temporary _out + copy_ Waste)" as DGEMM
-    component "ScaledBlasV2AndQuantMatMulOps\n(ScaledBlas v2 Explicit ScalingRecipe: 6 ScalingTypes\n[Tensor | Row | Block 1x16 / 1x32 / 1x128 / 128x128]\nMulti-Level NVFP4 Scale List + Pre-Validated Align\nGGUF Q4_K..Q8_0 / MXFP / W4A16 — Zero Silent FP32 Dequant)" as QGEMM
+    component "ScaledBlasV2AndQuantMatMulOps\n(L0 AccumulationPolicyTable::default_gemm_accum Wired [FP64 Lossless]\nScaledBlas v2 Explicit ScalingRecipe: 6 ScalingTypes | DType-Generic grouped_mm\nMulti-Level NVFP4 Scale List + Pre-Validated Align\nGGUF Q4_K..Q8_0 / MXFP / CustomQuant / W4A16 — Zero Silent FP32 Dequant)" as QGEMM
     component "EinsumPathOptimizer\n(u128 / Saturating Arithmetic Contraction-Order DP\nOverflow-Safe Lowering -> GEMM / Transpose)" as EINS
     component "SegmentedTensorProduct (E(3)/SE(3))\n(Clebsch-Gordan Equivariant Tensor Contraction\nIrrep-Segmented Sparse/Dense — Zero synop-nn Dep)" as STP
     component "ElementwiseAndReduceOps\n(broadcast arith / exp-log-rsqrt / softmax / logsumexp\ncast / quantize / dequantize — 5-Axis Numeric Policy)" as EWOP
@@ -40,8 +42,8 @@ package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd
   }
 
   package "3. Standalone Linalg, FFT & Spectral Engine (Reused by L3b)" #DCFCE7 {
-    component "ExactDecompositionEngine\n(svd / qr / eigh / cholesky / lu / solve / inv\nParallel CPU [02 Pool] | Async GPU info [0 Stall]\nReusable Workspace | LAPACK f32::next_up() +1 ULP)" as L_EXACT
-    component "RandomizedSpectralEngine (Native L2)\n(HMT randomized_svd | Lanczos top_singular_values\nHutch++ Trace — Large-Matrix Spectral Analysis\nStandalone Graph Laplacian / PageRank / Spectral GNN)" as L_RAND
+    component "ExactDecompositionEngine & LinalgBackend SPI\n(Open LinalgBackendRegistry [Cpu / Cuda / OOT] — 0 ctx.cuda_device() Branches\nL1 ServiceMap 1x-Cached CudaSolverHandle [FP32 S* + FP64 Dpotrf/Dsyevd/Dgetrs/Dqr/Dgesvd]\nL1 get_or_compile_source Generalized Device-Resident Krylov 5x [CG/PCG/GMRES/BiCGSTAB/MINRES]\nReusable Workspace | LAPACK f32::next_up() +1 ULP)" as L_EXACT
+    component "RandomizedSpectralEngine (Native L2, F32 & F64 Lossless)\n(HMT randomized_svd | Lanczos top_singular_values | FP64 Precision Preserved\nHutch++ Trace — Large-Matrix Spectral Analysis\nStandalone Graph Laplacian / PageRank / Spectral GNN)" as L_RAND
     component "MatrixGeometryMetrics\n(spectral_norm / frobenius_norm / cond /\neffective_rank / stable_rank / orthogonality_err /\nsubspace_principal_angles)" as L_GEOM
     component "SpectralFftOps (synop-tensor::fft)\n(fft_nd / rfft_nd / irfft_nd / stft [c64/c128]\nCPU Stockham SIMD | cuFFT/hipFFT pal::DynamicLib\nNative Metal/Vulkan FFT — Zero synop-nn Dep)" as L_FFT
     L_GEOM --> L_EXACT

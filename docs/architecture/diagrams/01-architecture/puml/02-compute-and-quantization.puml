@@ -8,22 +8,22 @@ skinparam defaultFontName "DejaVu Sans"
 
 package "Foundation #1: synop-dtype (0-Dep Numeric & Quantization SSOT)" #E2E8F0 {
   component "ScalarDType (33x Dense) & 10-Attr FloatSpec\n(f128/f64/f32/tf32/bf16/f16/c32/c64/c128/c256 + 9x FP8\nbool/u8..u128/i8..i128/qint8/quint8/qint32 | ScalarElement Trait\nPure-Int no_std IEEE-754 F128 & FloatSpec | Canonical qNaN 0x7FC0_0000)" as FLOAT_SW
-  component "QuantBlockSpec, StorageFormat & QuantCodecPair\n(Dense(33x) | CustomFloat | PackedSubByte(FP4_E2M1_X2/FP6) | BitPacked1\nBlockQuantized (26x): NVFP4 (1x16+E4M3+F32), MXFP4/6/8 (1x32+E8M0),\nGGUF Q4_0/Q4_1/Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/Q8_0/IQ1_S..IQ4_XS,\nNF4, BnbFP4, HQQ INT4/INT2, AWQ, GPTQ, BitNet 1.58b)" as QUANT_SPEC
-  component "Promotion, Scaling, Rounding & Surrogate Rules\n(PyTorch/NumPy DTypePromotion Lattice & AccumulationPolicyTable\nPer-Tensor / Per-Channel / Per-Group / Two-Level NVFP4 / Amax\nNearestEven / TowardZero / RoundToOdd / TiesAway / Philox SR)" as ROUND
+  component "8B StorageFormat, QuantBlockSpec & CustomQuantRegistry\n(Dense(33x) | CustomFloat | PackedSubByte(FP4_E2M1_X2/FP6) | BitPacked1\nBlockQuantized(26x): NVFP4/MXFP4-8/GGUF Q2_K..Q8_0/IQ1_S..IQ4_XS/NF4/BnbFP4/HQQ/AWQ/GPTQ/BitNet158\nCustomQuant(CustomQuantId 0x8000..=0xFFFF) + std-Gated CustomQuantRegistry [ABI Tag = 6])" as QUANT_SPEC
+  component "Promotion, Scaling, Rounding & Surrogate Rules\n(PyTorch/NumPy DTypePromotion Lattice & AccumulationPolicyTable [L2 FP64 Wired]\nPer-Tensor / Per-Channel / Per-Group / Two-Level NVFP4 / Amax\nNearestEven / TowardZero / RoundToOdd / TiesAway / Philox SR)" as ROUND
 }
 
 package "Foundation #2: synop-opschema (Op Schema SSOT)" #E2E8F0 {
-  component "define_opset! & IOpSchemaSpec\n(~60-120 SSA Primitives | Fixed OpFlags(u64)\nSparseGraph / Deformable / EventDriven\nTemporalScan / Spectral / ScanSort\nOpMeta / LayoutContract / AdjointPolicy\n5-Axis Safety | const CORE_OP_TABLE)" as OPSCHEMA
+  component "define_opset! & IOpSchemaSpec\n(~60-120 SSA Primitives | Fixed OpFlags(u64) | OpDomainTag::oot() & OpCode::domain()\nSparseGraph / Deformable / EventDriven / TemporalScan / Spectral / ScanSort\nFeatureGateMask::DTYPE_CUSTOM_QUANT | OpMeta / LayoutContract / AdjointPolicy | const CORE_OP_TABLE)" as OPSCHEMA
 }
 
-package "Layer 2: synop-tensor (Standalone Matrix & Linalg Engine)" #FFEDD5 {
-  component "TensorMeta (<=128B) & QuantLayoutDescriptor\n(InlineShapeStrides <=5D / LayoutFlags(u8)\nLogical (M,K) Preserved | Dense or BlockQuantized)" as T_VIEW
-  component "Matrix, Sparse, Spectral & Linalg Ops\n(ScaledBlas v2 ScalingRecipe / Einsum / fft\nSparseTensor / SegmentedTensorProduct\nCPU & GPU Exact SVD / QR / Eigh\nNative RandomizedSpectralEngine)" as T_OPS
+package "Layer 2: synop-tensor (Standalone Matrix & Linalg Engine — 0 Hardcoded CUDA Branches)" #FFEDD5 {
+  component "TensorMeta (<=128B) & QuantLayoutDescriptor\n(InlineShapeStrides <=5D / LayoutFlags(u8) / DType-Generic F64 Transpose+MatMul\nLogical (M,K) Preserved | Dense, BlockQuantized & CustomQuant)" as T_VIEW
+  component "Open LinalgBackend & SparseSpatialBackend SPI + L2 Ops\n(LinalgBackendRegistry: CPU / CUDA [ServiceMap 1x-Cached FP32+FP64 cusolverDn*] / OOT\nL1-Cached Device-Resident Krylov 5x [CG/PCG/GMRES/BiCGSTAB/MINRES]\nSparseSpatialBackendRegistry + 1x-Upload Device-Resident CsrMatrix Cache\nL0 AccumulationPolicyTable FP64 ScaledBlas/GroupedMm/Einsum/RandomizedSpectralEngine)" as T_OPS
 }
 
 package "Layer 1: synop-compute & synop-graph (Pluggable All-Processor Virtualization)" #FEE2E2 {
-  component "Pluggable ComputeBackend SPI & BackendRegistry\n(Zero Hardcoded DeviceKind::CUDA Branches — CpuBackend / CudaBackend / OOT Equal Plugins\nMinimal Bring-Up Contract [copy/cast/fill/eltwise/reduce/matmul] + Auto Fallback\nOptional Fast-Path Hooks [conv/sdpa/norm/optim/quant_matmul/fft] via BackendCapabilities)" as SPI
-  component "3-Tier DType Lowering & StorageFormat Bridge\n(Tier-1: Native Typed Kernels [F128/F64/F32/F16/BF16/I64..Bool/C32..C128]\nTier-2: Mixed-Precision F32 Accum [F16/BF16/FP8]\nTier-3: Universal Codec/Cast Fallback [NVFP4/MXFP4/NF4/GGUF/BitNet158])" as DTYPE_BR
+  component "ComputeContext Open ServiceMap, ComputeBackend SPI & DomainRoute\n(0 Vendor Fields: 2-Tier ServiceMap [0-Lock init + RwLock get_or_init_service] + get_or_compile_source Cache\nBackendRegistry [CpuBackend / CudaBackend / OOT Equal Plugins] + DomainRoute [NativeHost/NativeDevice/HostBridged]\nMinimal Bring-Up Contract + Auto Fallback + FeatureGateMask & Domain Routing)" as SPI
+  component "3-Tier DType Lowering & StorageFormat Bridge\n(Tier-1: Native Typed Kernels [F128/F64/F32/F16/BF16/I64..Bool/C32..C128]\nTier-2: Mixed-Precision F32 Accum [F16/BF16/FP8]\nTier-3: Universal Codec/Cast Fallback [26x BlockQuantized + CustomQuantRegistry quantize_custom/quant_matmul])" as DTYPE_BR
   component "MLX-Style Lazy Graph & Geometry Normalizer\n(SSA OpNode Recording / &CompileContext eval()\nMultiOperandGeometryNormalizer / 32b IntDivider\n1st-Class RaggedLayout & SparseLayout [CSR/BCSR/Voxel/AER])" as LAZY
   component "Fusion, In-Place & Quant Planner\n(OpFlags(u64) Elementwise / Dequant+GEMM / gSDDMM+gSpMM\nZero-im2col Deformable Fusion | TooHard->SafeCopy Prover\n2D Strip-Packing / HardwareSwizzleLayout)" as FUSE
   component "Unified, VMM & Paged Memory Pool\n(VmmExpandableBacking / GraphPrivatePoolManager / 4-Tier UMA\nAutoStreamUseTracker / BufferRole(9) / PinnedStagingRing K>=2\nUVA Graph Feature Store & Tiered HBM/Host/NVMe Emb Cache)" as UMEM

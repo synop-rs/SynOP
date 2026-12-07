@@ -238,8 +238,7 @@ legend bottom
     probes inject matrix-free operators strictly downward via 101::LinearOperator (0 E0191, shape()->(usize,usize), Result<Tensor,TensorError>, default matmat/rmatmat).
   • **Counter-Based Bit-Exact Sketching (ADR-002)**: RandomizedSvdConfig(36B), LanczosConfig(44B, canonical tol bits), and HutchPpTraceConfig(36B) carry explicit
     074::PrngKeyHandle(24B, DOMAIN_SKETCH=4) validated via PrngEpochGuard with bijective PrngSplitPath child keys (0 global mutable RNG).
-  • **Structured 101 Outputs & 0B Dense Graph Laplacian**: Small B=Q^H A SVD, QR, and tridiag eigh consume 101::ExactDecompositionEngine structured SvdResult/QrResult/EighResult
-    (carrying AsyncLinalgInfo with 0.0 ms blocking D2H stall, wrapping 101::LinalgError); GraphLaplacianOp runs CSR/CSC SpMM with 0B dense N x N materialization.
+  • **Structured 101 Outputs, FP64 Lossless Sketching & 0B Dense Graph Laplacian**: Preserves full op.dtype() (F32 & F64 without F32 truncation across randomized_svd/eigh/hutchinson_trace, verified GPU F64 rSVD 1.78e-15); consumes 101::ExactDecompositionEngine via LinalgBackend SPI; GraphLaplacianOp runs CSR/CSC SpMM with 0B dense N x N materialization.
 endlegend
 
 @enduml

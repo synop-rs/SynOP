@@ -1,5 +1,5 @@
 @startuml SynOP_Class_103_Tensor_Sparse_Graph_And_Spatial
-title SynOP Class 103 — crates/synop-tensor/src/sparse.rs (Dual CSR/CSC 0B-Copy, Fused gSpMM/gSDDMM, 3D Submanifold VoxelRulebook & Hard FP32_COORD Spatial Ops)
+title SynOP Class 103 — crates/synop-tensor/src/sparse_spatial.rs (Open SparseSpatialBackend SPI, 1x-Upload Device-Resident CsrMatrix Cache, Dual CSR/CSC & Hard FP32_COORD Spatial Ops)
 
 set separator none
 skinparam shadowing false
@@ -14,7 +14,33 @@ skinparam note {
   BorderColor #D97706
 }
 
-package "crates/synop-tensor/src/sparse.rs (10 Concrete Types · 1 Fixed repr(C) 64B Layout · P5-R10 VoxelRulebook · Hard FP32_COORD_REQUIRED · 0% METIS INV-5)" #EEF2FF;line:4F46E5 {
+package "crates/synop-tensor/src/sparse_spatial.rs (13 Concrete Types · Open SparseSpatialBackend SPI · 0 ctx.cuda_device() in Public Ops · 1x-Upload CsrDeviceBuffers)" #EEF2FF;line:4F46E5 {
+
+  interface SparseSpatialBackend <<rust, trait, dyn-compatible, Send + Sync + 'static, Open L2 Sparse/Spatial SPI>> #CCFBF1;line:0D9488 {
+    +device_kind(&self): DeviceKind | +name(&self): &'static str
+    +csr_spmm(&self, ctx: &ComputeContext, csr: &CsrMatrix, rhs: &Tensor): TensorResult<Tensor>
+    +csr_sddmm(&self, ctx: &ComputeContext, csr: &CsrMatrix, lhs: &Tensor, rhs: &Tensor): TensorResult<Vec<f32>>
+    +knn_search(&self, ctx: &ComputeContext, pts: &Tensor, q: &Tensor, k: usize): TensorResult<(Tensor, Tensor)>
+    +radius_search(&self, ctx: &ComputeContext, pts: &Tensor, q: &Tensor, r: f32): TensorResult<Vec<Vec<usize>>>
+  }
+
+  class SparseSpatialBackendRegistry <<rust, struct, Send + Sync, OnceLock + RwLock, CPU / CUDA / OOT>> #E0E7FF;line:4F46E5 {
+    -backends: RwLock<HashMap<DeviceKind, Arc<dyn SparseSpatialBackend>>>
+    --
+    +{static} global(): &'static Self  [pre-registers Cpu & Cuda SparseSpatialBackend]
+    +register(&self, backend: Arc<dyn SparseSpatialBackend>) | +get(&self, kind: DeviceKind)
+  }
+
+  class CsrDeviceBuffers <<rust, struct, Per-DeviceHandle 1x-Upload GPU Cache on CsrMatrix>> #DBEAFE;line:2563EB {
+    +row_ptr_buf: Arc<dyn DeviceBuffer>  [I32 uploaded 1x]
+    +col_idx_buf: Arc<dyn DeviceBuffer>  [I32 uploaded 1x]
+    +values_buf: Arc<dyn DeviceBuffer>  [F32 uploaded 1x]
+    --
+    .. Attached to CsrMatrix via RwLock<HashMap<DeviceHandle, Arc<CsrDeviceBuffers>>> ..
+    +CsrMatrix::to_device(self, ctx: &ComputeContext): TensorResult<Self>
+    +CsrMatrix::ensure_device_buffers(&self, ctx: &ComputeContext): TensorResult<Arc<Self>>
+    +CsrMatrix::device_uploads(&self): usize  [1x across multi-it Sparse-CG]
+  }
 
   class SparseMatMulOps <<rust, struct, ZST 0B, Copy, gSpMM / gSDDMM / Fused Zero-Edge-HBM>> #CCFBF1;line:0D9488 {
     .. Zero-Sized Stateless Sparse Graph Ops (0B, 0 TLS) ..
@@ -169,6 +195,12 @@ class "075::graph::sparse_layout (L1 Irregular SSOT)\nSparseLayoutDescriptor (88
 class "092::core & 074::prng & synop_compute::hal (P5-R1 / P5-R4 / P5-R5)\n092::{Tensor (flags/dtype/buffer_handle/raw_va/cow_clone), TensorError::SparseFailed}\n074::{PrngKeyHandle (DOMAIN_SAMPLING=5), PrngError}\nsynop_compute::hal::{HalEventToken (24B), HalError}" as EXT_092_HAL <<external, 092 / 074 / hal>> #F8FAFC;line:64748B
 class "synop-dtype & synop-opschema (001 / 011 / 013 / 020 / 021)\n001::ScalarDType | 011::DeviceHandle | 013::ExecutionContext\n020::{SparseFormatKind, GraphReduceOp, SpMmAttrs, SddmmAttrs, ImplicitSparseConvAttrs}\n021::{SpatialIndexOpKind, DistanceMetric, KnnAttrs, BallQueryAttrs, FpsAttrs, VoxelHashAttrs}" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
 
+' Open SPI & Device Cache Relationships
+SparseMatMulOps ..> SparseSpatialBackendRegistry : "get(ctx.device_kind())"
+SpatialIndexOps ..> SparseSpatialBackendRegistry : "get(ctx.device_kind())"
+SparseSpatialBackendRegistry o-- SparseSpatialBackend : "CPU / CUDA / OOT"
+SparseSpatialBackend ..> CsrDeviceBuffers : "1x-upload GPU cache\n+ L1 get_or_compile_source"
+
 ' Internal Relationships
 SparseMatMulOps ..> GraphTopology : "gspmm / fused_sddmm_gspmm\ngspmm_backward_csc (0B)"
 SparseMatMulOps ..> SparseTensor : "spmm_csr / sddmm_csr"
@@ -223,14 +255,10 @@ EXT_075 -[hidden]right-> EXT_092_HAL
 EXT_092_HAL -[hidden]right-> EXT_SCHEMA
 
 legend bottom
-  **Class 103 Invariants (crates/synop-tensor/src/sparse.rs — 10 Concrete Types · SSOT P5-R1 / P5-R4 / P5-R5 / P5-R10 · ADR-018/019)**
-  • **0B-Copy Dual CSR/CSC & Atomic-Free Backward**: GraphTopology pairs immutable Arc<CsrCscDualView(192B)>, Arc<DegreeBucketPartition(128B)>, and optional
-    Arc<HaloExchangeIndex(128B, 0% METIS INV-5)> with RAII Tensor owners; gspmm_backward_csc runs column-parallel atomic-free bitwise-deterministic CSC reduction
-    (0B metadata copy), while fused_sddmm_gspmm_csr eliminates [|E|, d] edge HBM materialization.
-  • **3D Submanifold Hash Grid & Shared VoxelRulebook (P5-R10)**: SparseVoxelGrid enforces power-of-two >= 2x active hash capacity (0B dense 3D tensor) and shares
-    Arc<VoxelRulebook> (27-offset rulebook_pairs) across same-stride submanifold layers and backward passes with 0B spatial copy.
-  • **Hard FP32_COORD_REQUIRED Precision Gate (GATE-07)**: SpatialIndexOps::{knn, ball_query, farthest_point_sample, radius_graph, voxel_hash_build} strictly accept
-    only F32 | F64 coordinates and reject BF16/F16/FP8/int with hard SparseTensorError::Fp32CoordViolation; FPS consumes 074::PrngKeyHandle (DOMAIN_SAMPLING=5).
+  **Class 103 Invariants (crates/synop-tensor/src/sparse_spatial.rs — 13 Concrete Types · Open SparseSpatialBackend SPI · 0 ctx.cuda_device() in Public Ops)**
+  • **Open SPI & 1x-Upload Device-Resident CSR**: Public SpMM/SDDMM/kNN/Radius ops dispatch via SparseSpatialBackendRegistry::global() with NVRTC kernels cached in L1 ComputeContext::get_or_compile_source; CsrMatrix caches CsrDeviceBuffers per DeviceHandle (1x H2D upload across entire Sparse-CG/GNN loop) and supports F64 CPU SpMM.
+  • **0B-Copy Dual CSR/CSC & Atomic-Free Backward**: GraphTopology pairs immutable Arc<CsrCscDualView(192B)>, Arc<DegreeBucketPartition(128B)>, and optional Arc<HaloExchangeIndex(128B, 0% METIS INV-5)> with RAII Tensor owners; fused_sddmm_gspmm_csr eliminates [|E|, d] edge HBM materialization.
+  • **3D Submanifold Hash Grid & Hard FP32_COORD_REQUIRED (GATE-07)**: SparseVoxelGrid shares Arc<VoxelRulebook> with 0B spatial copy; SpatialIndexOps accepts only F32 | F64 coordinates and rejects BF16/F16/FP8/int with SparseTensorError::Fp32CoordViolation.
 endlegend
 
 @enduml

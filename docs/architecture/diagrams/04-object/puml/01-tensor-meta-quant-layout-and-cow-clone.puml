@@ -148,7 +148,7 @@ META_ACT -[hidden]down-> BUF_ACT
 legend bottom
   **Atomic Snapshot 01 Invariants (Foundation 01 + L2 Tensor — ADR-005 / ADR-017 / G1-Q1 / CA-02 / CA-03)**
   • **TensorMeta <= 128B (112B)** with **0B** Autograd/PyObject overhead and **InlineShapeStrides (<=5D, 88B, 0B heap)**; logical **(4096, 14336)** preserved without physical K/2 hack.
-  • **Sub-Byte Isolation**: **FP4_E2M1FN** lives strictly in 10-attr pure-int **FloatSpec** + **BlockQuantized(QuantBlockSpec)**, never in byte-addressable **Dense(ScalarDType)** (**CANONICAL_QNAN = 0x7FC0_0000**).
+  • **Sub-Byte & CustomQuant Isolation**: **FP4_E2M1FN** lives strictly in 10-attr pure-int **FloatSpec** + **BlockQuantized(QuantBlockSpec)**, and open OOT quantization uses **StorageFormat::CustomQuant(CustomQuantId 0x8000+)** (ABI tag = 6, exact **8B StorageFormat** preserved, resolved via std-gated **CustomQuantRegistry**) — never polluting byte-addressable **Dense(ScalarDType)** (**CANONICAL_QNAN = 0x7FC0_0000**).
   • **BlockAlignmentGuard (G1-Q1)** rejects unaligned inner slice (**128 % 256 != 0**) to block silent dequant OOM; **cow_clone** shares **buf_act (strong = 2)** in O(1) without eager HBM copy.
 endlegend
 

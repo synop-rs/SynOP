@@ -32,12 +32,12 @@ package "Layer 3: Neural Computation & General Introspection" as L3 #ECFCCB {
   component "synop-inspect\n(ActiveSessionRegistry / Early HES & CuspyBuffers / RCU DWARF\nPreSync-PostSync GradTap / MTA ReduceOp::Max\nN-Shadow SQNR / 08::RematCostProfile DIP / Plugin VTable)" as INSP
 }
 
-package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep)" as L2 #FFEDD5 {
-  component "synop-tensor\n(InlineShapeStrides <=5D / QuantLayoutDescriptor / TensorMeta <=128B\nScaledBlas v2 / Einsum / Async Linalg / RandomizedSpectralEngine)" as TENSOR
+package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep, Zero Hardcoded CUDA Branches)" as L2 #FFEDD5 {
+  component "synop-tensor\n(InlineShapeStrides <=5D / QuantLayoutDescriptor / TensorMeta <=128B\nOpen LinalgBackend SPI + LinalgBackendRegistry | Open SparseSpatialBackend SPI\nL1 ServiceMap 1x-Cached CudaSolverHandle [FP32 + FP64 cusolverDnD*] | L1 Cached GPU Krylov 5x\n1x-Upload Device-Resident CsrMatrix | L0 AccumulationPolicyTable FP64 ScaledBlas/Einsum/rSVD)" as TENSOR
 }
 
 package "Layer 1: All-Processor Virtualization & Multi-GPU Collectives (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
-  component "synop-compute & synop-graph\n(Pluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT Equal Plugins]\n3-Tier DType Lowering [Native Typed -> F32 Mixed Accum -> Codec/Cast Fallback]\nStorageFormat-Unified Tensor [Dense + BlockQuantized + PackedSubByte + BitPacked1]\nGraphBackendCompiler SPI [CpuGraphRuntime / CudaGraphCompiler / External OOT]\nVMM ExpandableSegment / PinnedStagingRing / GraphPrivatePool / DeviceMesh)" as COMPUTE
+  component "synop-compute & synop-graph\n(ComputeContext 2-Tier Open ServiceMap [0-Lock init + RwLock get_or_init_service] — 0 Vendor Fields\nUnified ComputeContext::get_or_compile_source Kernel Cache | DomainRoute [NativeHost/NativeDevice/HostBridged]\nPluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT Equal Plugins]\nStorageFormat-Unified Tensor [Dense + BlockQuantized + CustomQuant(0x8000+) + PackedSubByte + BitPacked1]\nGraphBackendCompiler SPI [CpuGraphRuntime / CudaGraphCompiler / OOT] | VMM / PinnedRing / DeviceMesh)" as COMPUTE
   component "synop-dist\n(Pluggable CollectiveBackend SPI: NcclCollectiveBackend [Runtime libnccl.so.2]\n+ InProcessCollectiveBackend [CPU/OOT] | Zero Compile-Time -lnccl Link\nDdpGroup [Broadcast + AllReduce(Avg)] | FsdpShardedParam [ZeRO-3 AllGather + ReduceScatter])" as DIST
   DIST --> COMPUTE
 }
@@ -47,8 +47,8 @@ package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9
 }
 
 package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
-  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n26x QuantScheme: NVFP4/MXFP4/MXFP6/MXFP8/FP4_E2M1_X2/NF4/BnbFP4/HQQ/AWQ/GPTQ/BitNet158/GGUF Q2_K..Q8_0/IQ1_S..IQ4_XS\n10-Attr Pure-Int FloatSpec | RoundToOdd & TiesAway | DTypePromotion Lattice)" as DTYPE
-  component "synop-opschema\n(define_opset! SSOT | IOpSchemaSpec | OpFlags(u64)\n5-Axis Numeric Safety | const CORE_OP_TABLE | Feature Pruning)" as OPSCHEMA
+  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n8B StorageFormat [Dense | BlockQuantized(26x) | CustomQuant(CustomQuantId 0x8000+) | PackedSubByte | BitPacked1]\nstd-Gated CustomQuantRegistry [#![no_std]+#![forbid(unsafe_code)] Preserved] | AccumulationPolicyTable)" as DTYPE
+  component "synop-opschema\n(define_opset! SSOT | IOpSchemaSpec | OpFlags(u64) | OpDomainTag::oot() & OpCode::domain()\nFeatureGateMask::DTYPE_CUSTOM_QUANT | 5-Axis Numeric Safety | const CORE_OP_TABLE | Feature Pruning)" as OPSCHEMA
   OPSCHEMA --> DTYPE
 }
 

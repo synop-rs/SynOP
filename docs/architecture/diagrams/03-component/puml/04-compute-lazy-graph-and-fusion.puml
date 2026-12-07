@@ -5,17 +5,19 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 50
+skinparam ranksep 50
 
 ' Provided Interfaces
-interface "IUnifiedCompute\n(record / eval(&CompileContext) /\nset_mode / compile_program)" as I_UC
-interface "IComputeBackendSpi & IBackendRegistry\n(register(Arc<dyn ComputeBackend>) /\nMinimal Primitive Contract + Auto Fallback)" as I_SPI
-interface "IGraphBackendCompiler & IExecutableRunner\n(compile_ir / replay / bind_inputs /\nCpuGraphRuntime / CudaGraphCompiler / External OOT)" as I_EXEC
+rectangle "IUnifiedCompute\n(record / eval / compile)" <<interface>> as I_UC #FFFFFF
+rectangle "IComputeBackendSpi\n(ServiceMap / DomainRoute\nget_or_compile_source)" <<interface>> as I_SPI #FFFFFF
+rectangle "IGraphBackendCompiler\n(compile_ir / replay /\nCPU / CUDA / OOT)" <<interface>> as I_EXEC #FFFFFF
 
 ' Required Lower & Peer Interfaces
-interface "IOpSchemaSpec\n(from 01b::synop-opschema — OpFlags(u64) /\nOpMeta / LayoutContract / KernelConstraintPred)" as I_OPSCHEMA #E2E8F0
-interface "INumericSpec\n(from 01::synop-dtype)" as I_DT #E2E8F0
-interface "IMemoryAndMesh\n(from 05::synop-compute::memory & mesh)" as I_MM #FEF3C7
-interface "IHardwareDevice & IGraphCapture\n(from 03::synop-hal)" as I_HAL #F1F5F9
+rectangle "IOpSchemaSpec\n(from 01b::synop-opschema — OpFlags(u64) /\nOpMeta / LayoutContract / KernelConstraintPred)" <<interface>> as I_OPSCHEMA #E2E8F0
+rectangle "INumericSpec\n(from 01::synop-dtype)" <<interface>> as I_DT #E2E8F0
+rectangle "IMemoryAndMesh\n(from 05::synop-compute::memory & mesh)" <<interface>> as I_MM #FEF3C7
+rectangle "IHardwareDevice & IGraphCapture\n(from 03::synop-hal)" <<interface>> as I_HAL #F1F5F9
 
 package "synop-compute::graph (All-Processor Virtualization Core)" #FEE2E2 {
 
@@ -42,7 +44,7 @@ package "synop-compute::graph (All-Processor Virtualization Core)" #FEE2E2 {
   package "3. Conservative In-Place Proof, 32-Bit Indexing & Program Emission" #DCFCE7 {
     component "LivenessAndInPlaceProver\n(Conservative OverlapProof: TooHard -> SafeCopy New Output Slot\nMulti-Output Pair Check & Size-1 Norm | 3-Tier MemoryDep/AliasDep/OrderDep\nManagedTensorRanges Rev-Alias Lifetime + O(log N) EfficientPeakEstimate\nIndirect-Index Fixed-Point Taint & ProbeAnchored Guard\nDevice-Agnostic Best-Fit / 2D Strip-Packing Single-Slab Planner)" as INPL
     component "KernelScheduleEmitter\n(32b Index Proof [1+sum((sz-1)*|stride_bytes|)<=i32::MAX]\nGranlund-Montgomery IntDivider<u32> + SplitUntil32Bit\ncoalesced_rank Lightweight ABI | Verified 128b/256b Vec & Bool Norm\nBackendKernel::launch(&Precomputed) | Optional 03::IGraphCapture Lowering)" as EMIT
-    component "BackendRegistryAndDTypeLowering\n(Zero Hardcoded DeviceKind::CUDA Branches\nCpuBackend / CudaBackend / External OOT Equal Plugins\n3-Tier DType Bridge: Native Typed -> F32 Mixed Accum -> Codec/Cast Fallback)" as BREG
+    component "ComputeContext ServiceMap, BackendRegistry & DomainRoute\n(0 Vendor Fields: 2-Tier ServiceMap [0-Lock init + RwLock get_or_init_service<T>]\nUnified get_or_compile_source Kernel Cache [7 CUDA Modules + L2 Krylov/CSR/cuSOLVER]\nDomainRoute [NativeHost / NativeDevice / HostBridged] + FeatureGateMask Dispatch\n3-Tier DType Bridge: Native Typed -> F32 Mixed Accum -> 26x BlockQuant + CustomQuantRegistry)" as BREG
     component "ExecutableProgramCache\n(Pluggable GraphBackendCompiler SPI [CPU / CUDA / Metal / ROCm / OOT]\nShared 04/09 KernelConstraintPred Router\nCompile-Miss-Only L2 Rotating 2-Stage Pruning Tuner\nArc<AtomicU64> Generation Token — Shared by L2 & L3a JIT)" as PCACHE
     INPL --> EMIT
     EMIT --> BREG

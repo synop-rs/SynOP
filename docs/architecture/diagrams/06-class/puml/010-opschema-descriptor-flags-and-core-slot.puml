@@ -76,8 +76,8 @@ package "crates/synop-opschema/src/descriptor.rs (#![no_std], 0 alloc, sole dep:
     +{static}         OPS_SPATIAL_INDEX | OPS_DEFORMABLE | OPS_EVENT_DRIVEN
     +{static}         OPS_SPECTRAL | OPS_TEMPORAL_SCAN | OPS_SCAN_SORT
     +{static}         OPS_RAGGED_EMBED | OPS_COMM
-    +{static} [16..20] DTYPE_FP8 | DTYPE_QUANT_GGUF | DTYPE_QUANT_MXFP4
-    +{static}          DTYPE_BITPACKED1 | DTYPE_COMPLEX
+    +{static} [16..21] DTYPE_FP8 | DTYPE_QUANT_GGUF | DTYPE_QUANT_MXFP4
+    +{static}          DTYPE_BITPACKED1 | DTYPE_COMPLEX | DTYPE_CUSTOM_QUANT
     +{static} [32..35] MODE_TRAIN | MODE_INSPECT
     +{static}          MODE_AOT_EXPORT | MODE_SCHEMA_EXPORT
     --
@@ -100,12 +100,13 @@ package "crates/synop-opschema/src/descriptor.rs (#![no_std], 0 alloc, sole dep:
     +is_valid(self): bool
     +is_core(self): bool
     +is_oot(self): bool
+    +domain(self): OpDomainTag
     +{static} from_core_raw(raw: u16): Result<Self, OpSchemaError>
   }
 
   class OpDomainTag <<rust, value, repr(transparent), 2B>> #FFFFFF {
     +0: u16
-    .. 14 Core Domains (014-027, 256-Op Hex Bands) + OOT ..
+    .. 14 Core Domains (014-027, 256-Op Hex Bands) + Open OOT ..
     +{static} INVALID = 0
     +{static} ELTWISE = 1 (0x00xx) | REDUCE = 2 (0x01xx)
     +{static} LINALG = 3 (0x02xx) | QUANT = 4 (0x03xx)
@@ -114,9 +115,10 @@ package "crates/synop-opschema/src/descriptor.rs (#![no_std], 0 alloc, sole dep:
     +{static} DEFORMABLE = 9 (0x08xx) | EVENT_DRIVEN = 10 (0x09xx)
     +{static} SPECTRAL = 11 (0x0Axx) | TEMPORAL_SCAN = 12 (0x0Bxx)
     +{static} SCAN_SORT = 13 (0x0Cxx) | RAGGED_EMBED = 14 (0x0Dxx)
-    +{static} OOT_BASE = 0x8000
+    +{static} OOT_GENERIC = 0x80 | OOT_BASE = 0x8000
     --
     +raw(self): u16
+    +{static} const oot(offset: u8): Self
     +is_core(self): bool
     +is_oot(self): bool
   }

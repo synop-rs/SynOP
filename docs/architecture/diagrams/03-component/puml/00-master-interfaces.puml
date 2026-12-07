@@ -6,19 +6,21 @@ skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam linetype ortho
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 70
+skinparam ranksep 70
 
-interface "INumericSpec\n(33x ScalarDType incl. F128/C32/C256/QInt | ScalarElement\n25x QuantScheme: NVFP4/MXFP4/FP4_X2/NF4/HQQ/GGUF | DTypePromotion)" as I_NUM
-interface "IOpSchemaSpec\n(define_opset! / OpFlags(u64) /\n5-Axis Policy / CORE_OP_TABLE)" as I_OPSCHEMA
-interface "IHardwareDevice & ICollectiveDriver\n(IVmm / IGraphCapture / ISymmMem / IRdma /\n13-Row PAL / Parallel-CPU / GPU / TPU / NPU / OOT)" as I_HAL
-interface "IUnifiedCompute, IComputeBackendSpi & IGraphBackendCompiler\n(BackendRegistry [0 Hardcoded DeviceKind] / 3-Tier DType Lowering /\nLazyGraph / VMM-PinnedRing / DeviceMesh / IMemoryTelemetry)" as I_COMP
-interface "ITensorApi & ILinalgApi\n(InlineShapeStrides / ScaledBlas v2 /\nExact & RandomizedSpectralEngine)" as I_TENS
-interface "INeuralJit & IAutogradEngine\n(PathRegistry / SplitVjpBundle /\nISsaIrStore / JIT & AOT Container)" as I_NN
-interface "IProbeInspect & IProbeSessionStream\n(ActiveSession / Telemetry / GradTap /\nN-Shadow SQNR / IQuantFeedback)" as I_INSP
-interface "IModelRuntime & IWeightBufferView\n(NetRegistry / WeightBinder / StateBank /\n4-Domain PrecisionMap / AdapterBank)" as I_MOD
-interface "IServingCore & IKvCacheControl\n(Continuous Batch / PagedKV / PageLeaseGuard /\nDisaggregated RDMA / Telemetry)" as I_SRV
-interface "IFrameworkControl & ICheckpointLifecycle\n(Train / Zero-Pickle DCP / Rollback /\nElastic / Watchdog / StepAction)" as I_FW
-interface "IMlTranslator & IDlPackV13Bridge\n(Zero-Pickle .pt2 / TF / JAX / HF / GGUF /\nDLPack v1.3 / DialectVerifier / IrVersionUpgrader)" as I_TR
-interface "ICompilerAbi\n(Pure C99 synop.h <=512 / SynopTensorDesc(256B) /\nO(1) IR Emit / AOT-JIT / Py-JVM-Cpp-TS)" as I_FFI
+rectangle "INumericSpec\n(33x ScalarDType | 26x Quant\n+ CustomQuant(0x8000+))" <<interface>> as I_NUM #FFFFFF
+rectangle "IOpSchemaSpec\n(define_opset! / OpFlags(u64)\nOpDomainTag::oot() / CORE_OP)" <<interface>> as I_OPSCHEMA #FFFFFF
+rectangle "IHardwareDevice &\nICollectiveDriver\n(13-Row PAL / CPU / GPU / OOT)" <<interface>> as I_HAL #FFFFFF
+rectangle "IUnifiedCompute &\nIComputeBackendSpi\n(ServiceMap / DomainRoute)" <<interface>> as I_COMP #FFFFFF
+rectangle "ITensorApi &\nILinalg/Sparse SPI\n(1x FP64 cuSOLVER / CSR)" <<interface>> as I_TENS #FFFFFF
+rectangle "INeuralJit &\nIAutogradEngine\n(PathRegistry / SSA IR)" <<interface>> as I_NN #FFFFFF
+rectangle "IProbeInspect &\nIProbeSessionStream\n(GradTap / N-Shadow SQNR)" <<interface>> as I_INSP #FFFFFF
+rectangle "IModelRuntime &\nIWeightBufferView\n(StateBank / PrecisionMap)" <<interface>> as I_MOD #FFFFFF
+rectangle "IServingCore &\nIKvCacheControl\n(PagedKV / Disagg RDMA)" <<interface>> as I_SRV #FFFFFF
+rectangle "IFrameworkControl &\nICheckpointLifecycle\n(Train / DCP / Elastic)" <<interface>> as I_FW #FFFFFF
+rectangle "IMlTranslator &\nIDlPackV13Bridge\n(.pt2 / ONNX / GGUF)" <<interface>> as I_TR #FFFFFF
+rectangle "ICompilerAbi\n(Pure C99 synop.h <=512\nPy / JVM / C++20 / TS)" <<interface>> as I_FFI #FFFFFF
 
 package "Foundation (no_std)" #E2E8F0 {
   component "synop-dtype" as C_DTYPE

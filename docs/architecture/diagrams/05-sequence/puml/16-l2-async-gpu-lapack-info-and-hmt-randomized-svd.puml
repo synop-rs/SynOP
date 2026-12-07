@@ -10,38 +10,38 @@ set separator none
 autonumber
 
 participant "L2 Caller / L3b 11..12\nForensics (0B NN Dep)" as CALL #F3E8FF
-participant "06::ExactDecomposition\nEngine (cusolverDn)" as EXACT #DBEAFE
-participant "LapackWorkspace\nQueryGuard (+1 ULP)" as WSG #FEF9C3
-participant "GPU Stream (Cuda:0, s=0)\n& Device dev_info" as GPU #DCFCE7
-participant "06::RandomizedSpectral\nEngine (HMT) & Metrics" as RAND #FEF3C7
+participant "06::ExactDecomposition\n& LinalgBackendRegistry" as EXACT #DBEAFE
+participant "L1 ServiceMap Handle\n& +1 ULP QueryGuard" as WSG #FEF9C3
+participant "GPU Stream (Cuda:0, s=0)\ncusolverDn[S/D]* & dev_info" as GPU #DCFCE7
+participant "06::RandomizedSpectral\nEngine (F32/F64 HMT)" as RAND #FEF3C7
 
-== Phase 1: Path A — +1 ULP Workspace Guard & Zero-Stall GPU LAPACK/SVD (t = op 92) ==
+== Phase 1: Path A — LinalgBackend SPI, 1x-Cached ServiceMap cuSOLVER (FP32/FP64) & +1 ULP Guard ==
 
-CALL -> EXACT : batched_cholesky_svd(B = 16, N = 1024)\n[0 MAGMA GPU->CPU->GPU Roundtrip, R-06-2]
+CALL -> EXACT : exact_op(ctx, A) -> LinalgBackendRegistry::get(ctx.device_kind())\n[0 Hardcoded CUDA Branches, 0 MAGMA Roundtrip, R-06-2]
 activate EXACT
-EXACT -> WSG : query_workspace_f32() -> raw = 16_777_217.0f32\n(> 2^24 exact int boundary)
+EXACT -> WSG : CudaSolverHandle::cached(ctx) [1x via L1 get_or_init_service]\n+ query_workspace() -> f32::next_up() (+1 ULP Guard)
 activate WSG
-WSG -> WSG : guarded_elems = f32::next_up(raw) as usize (+1 ULP)\n[Prevents f32 Truncation Under-Allocation]
-WSG --> EXACT : bind reusable 64 MiB slab (0x7F00_7400_0000)
+WSG -> WSG : reuse 1x ServiceMap handle & bind 64 MiB workspace slab\n[Prevents f32 > 2^24 Truncation Under-Allocation]
+WSG --> EXACT : Arc<CudaSolverHandle> + bound workspace slab
 deactivate WSG
 
-alt Async GPU (cusolverDn / rocsolver)
-  EXACT -> GPU : launch via 02::pal::DynamicLib -> write dev_info [16] I32\n(64B DeviceResidentLapackInfo @ 0x7F00_7800_0000)
+alt Native GPU Backend (CudaLinalgBackend: FP32 S* / FP64 D* + L1 Cached NVRTC Helpers)
+  EXACT -> GPU : launch cusolverDn[S/D]{potrf,syevd,getrf/rs,geqrf/orgqr,gesvd}\nvia pal::DynamicLib -> write dev_info [I32]
   activate GPU
   GPU --> EXACT : dev_info (On-GPU) + HalEventToken(Cuda:0, s=0, tl=9610, slot=10)
   deactivate GPU
-  EXACT --> CALL : Ok(Factors, dev_info, HalEventToken(tl=9610))\n[blocking_d2h_stall_ms = 0.0]
-else CPU Batch Backend (Host Tensor / Small-N)
-  EXACT -> EXACT : 02::IsolatedWorkStealingPool Batch-Parallel LAPACK
+  EXACT --> CALL : Ok(Factors, dev_info, HalEventToken(tl=9610))\n[blocking_d2h_stall_ms = 0.0, FP64 diff < 1e-13]
+else CPU / OOT LinalgBackend Plugin
+  EXACT -> EXACT : CpuLinalgBackend / Registered OOT LinalgBackend Plugin
   EXACT --> CALL : Ok(Factors, host_info)
 end
 deactivate EXACT
 
-== Phase 2: Path B — Native L2 HMT randomized_svd (640 KiB Sketch) & MatrixGeometryMetrics ==
+== Phase 2: Path B — Native L2 HMT randomized_svd (F32 & F64 Lossless) & MatrixGeometryMetrics ==
 
-CALL -> RAND : randomized_svd(W [4096,14336] BF16 112 MiB,\nrank_k = 32, oversample_p = 8, power_iters_q = 2)
+CALL -> RAND : randomized_svd(ctx, op [F32 or F64], rank_k = 32, p = 8, q = 2)
 activate RAND
-RAND -> GPU : Gaussian sketch + q=2 power iters -> Q [4096,40] F32\n(640 KiB Sketch vs 224 MiB Full SVD)
+RAND -> GPU : Gaussian sketch + q=2 power iters in op.dtype() (0 F32 truncation)\n(640 KiB Sketch vs 224 MiB Full SVD)
 activate GPU
 GPU --> RAND : Q + B = Q^T W ([40, 14336] F32)
 deactivate GPU

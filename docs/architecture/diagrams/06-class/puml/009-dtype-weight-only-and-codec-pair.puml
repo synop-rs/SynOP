@@ -1,5 +1,5 @@
 @startuml SynOP_Class_009_DType_WeightOnly_And_CodecPair
-title SynOP Class 009 — crates/synop-dtype/src/quant/weight_only.rs (QuantCodecPair, 17-Arm Registry, NF4/AWQ/GPTQ/BitNet158 & QuantizedDotF32)
+title SynOP Class 009 — crates/synop-dtype/src/quant/{weight_only,custom}.rs (QuantCodecPair, 26-Arm Registry, std-Gated CustomQuantRegistry & QuantizedDotF32)
 
 set separator none
 skinparam shadowing false
@@ -23,8 +23,8 @@ package "crates/synop-dtype/src/quant/weight_only.rs (#![no_std], 0 external dep
     +dot_f32(&self, q_lhs: &[u8], lhs_scale: &[f32], rhs_f32: &[f32]): Result<f32, QuantCodecError>
   }
 
-  class QuantBlockRegistry <<rust, const, ZST, 17-Arm Static Dispatch>> #ECFDF5 {
-    +{static} ALL_SCHEMES: &'static [QuantScheme] (17 variants)
+  class QuantBlockRegistry <<rust, const, ZST, 26-Arm Static Dispatch>> #ECFDF5 {
+    +{static} ALL_SCHEMES: &'static [QuantScheme] (26 built-in variants)
     --
     +{static} block_spec(scheme: QuantScheme): QuantBlockSpec
     +{static} codec(scheme: QuantScheme): &'static dyn QuantCodecPair
@@ -33,6 +33,16 @@ package "crates/synop-dtype/src/quant/weight_only.rs (#![no_std], 0 external dep
     +{static} supports_symmetric_activation_codec(scheme: QuantScheme): bool
     +{static} from_name(name: &str): Option<QuantScheme>
     +{static} canonical_name(scheme: QuantScheme): &'static str
+  }
+
+  class CustomQuantRegistry <<rust, #[cfg(feature = "std")], OnceLock + RwLock, OOT 0x8000..=0xFFFF>> #CCFBF1 {
+    -codecs: RwLock<BTreeMap<CustomQuantId, Arc<dyn QuantCodecPair>>>
+    --
+    +{static} global(): &'static Self
+    +register(&self, id: CustomQuantId, codec: Arc<dyn QuantCodecPair>): Result<(), QuantCodecError>
+    +get(&self, id: CustomQuantId): Result<Arc<dyn QuantCodecPair>, QuantCodecError>
+    +unregister(&self, id: CustomQuantId): Option<Arc<dyn QuantCodecPair>>
+    +contains(&self, id: CustomQuantId): bool
   }
 
   ' Row 2 (2x2 Grid Top): NF4 & AWQ
@@ -130,6 +140,7 @@ package "crates/synop-dtype/src/quant/weight_only.rs (#![no_std], 0 external dep
     {field} InvalidTernaryCode { byte_idx: usize, lane: u8 }
     {field} ByteSizeOverflow { numel: u64 }
     {field} EncodeUnsupported(QuantScheme)
+    {field} UnregisteredCustomQuant(u16)
   }
 }
 
@@ -147,8 +158,10 @@ QuantCodecPair <|.. EXT_GGUF
 QuantCodecPair <|.. EXT_MX
 
 ' Registry & Oracle Collaborations
-QuantBlockRegistry ..> QuantCodecPair : "const fn codec()\n17-arm static dispatch"
-QuantBlockRegistry ..> EXT_SPEC : "17x QuantScheme"
+QuantBlockRegistry ..> QuantCodecPair : "const fn codec()\n26-arm static dispatch"
+CustomQuantRegistry o-- QuantCodecPair : "OOT CustomQuantId\nArc<dyn QuantCodecPair>"
+CustomQuantRegistry ..> QuantCodecError : "UnregisteredCustomQuant"
+QuantBlockRegistry ..> EXT_SPEC : "26x QuantScheme"
 QuantizedDotF32 ..> QuantCodecPair : "stack-scratch oracle"
 QuantizedDotF32 ..> EXT_GGUF : "dot_gguf_q8_0_pair()"
 QuantizedDotF32 ..> EXT_MX : "dot_mx_view_*()"
@@ -173,11 +186,9 @@ QuantizedDotF32 -[hidden]right-> QuantCodecError
 EXT_GGUF -[hidden]right-> EXT_MX
 
 legend bottom
-  **Class 009 Invariants (crates/synop-dtype/src/quant/weight_only.rs — 8 Concrete Types, #![no_std], 0 Deps)**
-  • **Fallible Dyn-Compatible Codec Pair**: QuantCodecPair returns Result<..., QuantCodecError> across encode/decode/dot (0 no_std/FFI panics);
-    QuantBlockRegistry provides pure const fn 17-arm &'static dyn dispatch (0 mutex, 0 .init_array).
-  • **Exact Format & Bit-Layout Guards**: Nf4DoubleQuantCodec defaults to F8E4M3FN secondary scales (0 extra .rodata) + opt-in bnb 256-LUT methods;
-    AWQ uses asymmetric PACK/UNPACK_ORDER; GPTQ tracks v1 (z-1) vs v2 (z) + K/N axes; BitNet158 defaults to bitnet.cpp I2_S (128e, ALL_ZERO_BYTE=0x55, rejects 0b11, add-only dot).
+  **Class 009 Invariants (crates/synop-dtype/src/quant/{weight_only,custom}.rs — 9 Concrete Types, #![no_std] + #[cfg(feature="std")] OOT, #![forbid(unsafe_code)])**
+  • **Built-In + Open OOT Codec Pair**: QuantCodecPair returns Result<..., QuantCodecError> across encode/decode/dot (0 panics); QuantBlockRegistry provides pure const fn 26-arm &'static dyn dispatch, while std-gated CustomQuantRegistry hosts dynamic OOT CustomQuantId(0x8000..=0xFFFF) codecs consumed end-to-end by L1 DenseTensor::quantize_custom/quant_matmul.
+  • **Exact Format & Bit-Layout Guards**: Nf4DoubleQuantCodec defaults to F8E4M3FN secondary scales + opt-in bnb 256-LUT; AWQ uses asymmetric PACK/UNPACK_ORDER; GPTQ tracks v1 (z-1) vs v2 (z) + K/N axes; BitNet158 defaults to bitnet.cpp I2_S (128e, ALL_ZERO_BYTE=0x55, rejects 0b11, add-only dot).
   • **Zero-Heap Zero-libm Golden Oracle**: QuantizedDotF32 uses [f32; 256] stack scratch and returns (sig_energy, noise_energy) f64 pairs (0 libm::log10 dep).
 endlegend
 

@@ -55,8 +55,8 @@ package "crates/synop-tensor/src/blas/scaled.rs (8 Concrete Types · pub use 017
   class ScalingRecipe <<rust, struct, Clone, Eq, Hash, 1-Stage or 2-Stage NVFP4/MXFP8>> #DBEAFE;line:2563EB {
     +lhs: SmallVec<[ScaleSpec; 2]>  [1-stage or 2-stage NVFP4]
     +rhs: SmallVec<[ScaleSpec; 2]>  [1-stage or 2-stage NVFP4]
-    +accum: ScalarDType  [default F32]
-    +out_dtype: ScalarDType  [BF16 | F16 | F32 | F8E4M3FN]
+    +accum: ScalarDType  [via L0 AccumulationPolicyTable::default_gemm_accum (F32/F64)]
+    +out_dtype: ScalarDType  [BF16 | F16 | F32 | F64 | F8E4M3FN]
     +epilogue: EpilogueKind  [017 re-export, 1B]
     +swizzle_required: bool  [delegates SwizzleType to L1/L0]
     +use_fast_accum: bool  [default false => strict F32]
@@ -219,7 +219,7 @@ legend bottom
   **Class 100 Invariants (crates/synop-tensor/src/blas/scaled.rs — 8 Concrete Types · Reconciled SSOT P5-R1 / P5-R3 / P5-R4 / P5-R5 / P5-R6)**
   • **Zero Redefinition & 3-Dep Hygiene (P5-R1 / D1)**: Publicly re-exports 017::{ScalingType, EpilogueKind, ScaledMatMulAttrs, GroupedMmAttrs} with 0 duplicate types; L0 HAL services (DeviceRegistry, CpuScaledGemmRunner, BlasCapability) enter strictly via synop_compute::hal::*.
   • **Dual-Path Scale SSOT & Canonical Accessors (P5-R3 / P5-R4 / P5-R5)**: Reads logical (M, K) from 092::QuantLayoutDescriptor (0 K/2 hack), supports explicit &[&Tensor] dynamic activation scales alongside 092::Tensor::scale_storage() self-contained weights, uses canonical raw_va()/flags()/dtype()/buffer_handle(), and implements local From<ScaledBlasError> for 092::TensorError.
-  • **Fixed Layouts & Hard Gates**: ScaleSpec == 16B repr(C) align(4); QuantMatMulRoute == 8B align(2) with 0 silent FP32 downgrade variant; GroupedMmPlan enforces Q3 16B alignment via private witness q3_16b_verified before any Tensor Core launch.
+  • **Fixed Layouts & Hard Gates**: ScaleSpec == 16B repr(C) align(4); QuantMatMulRoute == 8B align(2) with 0 silent FP32 downgrade variant; GroupedMmPlan enforces Q3 16B alignment via private witness q3_16b_verified before any Tensor Core launch; scaled_mm/grouped_mm honor L0 AccumulationPolicyTable::default_gemm_accum (FP64 lossless, DType-generic F64/BF16/F16) & CustomQuant.
 endlegend
 
 @enduml

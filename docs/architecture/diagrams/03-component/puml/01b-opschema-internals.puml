@@ -6,15 +6,15 @@ skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
 
-interface "IOpSchemaSpec\n(OpCode / OpFlags(u64) / OpMeta /\nLayoutContract / AdjointPolicy / KernelConstraintPred)" as I_OPSCHEMA
-interface "INumericPolicySsot\n(5-Axis Precision & Reduction Accum SSOT)" as I_NPOL
-interface "IBuildPruneTable\n(const CORE_OP_TABLE / ENABLED_OPS /\nSingle-AST Multi-Surface Feed)" as I_PRUNE
-interface "INumericSpec\n(from 01::synop-dtype — Sole Dependency)" as I_NUM #E2E8F0
+rectangle "IOpSchemaSpec\n(OpCode / OpFlags(u64) / OpDomainTag::oot()\nOpMeta / LayoutContract / AdjointPolicy)" <<interface>> as I_OPSCHEMA #FFFFFF
+rectangle "INumericPolicySsot\n(5-Axis Precision & Reduction Accum SSOT)" <<interface>> as I_NPOL #FFFFFF
+rectangle "IBuildPruneTable\n(const CORE_OP_TABLE / ENABLED_OPS /\nSingle-AST Multi-Surface Feed)" <<interface>> as I_PRUNE #FFFFFF
+rectangle "INumericSpec\n(from 01::synop-dtype — Sole Dependency)" <<interface>> as I_NUM #E2E8F0
 
 package "synop-opschema + synop-opschema-macros (Foundation Crate #2 — no_std, Only Dep: synop-dtype)" #E2E8F0 {
 
   package "1. Declarative OpSet SSOT (define_opset!)" #FFFFFF {
-    component "CoreOpDomains\n(~60-120 Pure SSA Primitives via define_opset! Proc-Macro\nCore: eltwise, reduce, linalg, quant, control, view\nSparseGraphOps (spmm/sddmm/edge_softmax/segment+scatter_reduce/\nimplicit_sparse_gemm/segmented_tp)\nSpatialIndexOps (knn/ball_query/fps)\nDeformableOps (deform_sample_aggregate/grid_sample_nd)\nEventDrivenOps (spike_matmul/heaviside_surrogate)\nTemporalScanOps (fused_scan/parallel_associative_scan/dp_scan)\nSpectralOps (fft_nd/rfft_nd/irfft_nd/stft)\nScanSortOps (radix_sort/exclusive_scan/unique_consec/topk/box_nms)\nNamed ReturnSpec & Static Doc — Zero YAML / 5-SchemaKind)" as OP_DOM
+    component "CoreOpDomains & OpDomainTag::oot()\n(~60-120 Pure SSA Primitives via define_opset! Proc-Macro + OpCode::domain()\nCore: eltwise, reduce, linalg, quant, control, view + OOT_GENERIC(0x80) / OpDomainTag::oot(u8)\nSparseGraphOps (spmm/sddmm/edge_softmax/segment+scatter_reduce/\nimplicit_sparse_gemm/segmented_tp) | SpatialIndexOps (knn/ball_query/fps)\nDeformableOps | EventDrivenOps | TemporalScanOps | SpectralOps | ScanSortOps\nNamed ReturnSpec & Static Doc — Zero YAML / 5-SchemaKind)" as OP_DOM
     component "OpFlagsBitmask\n(#[repr(transparent)] OpFlags(u64) — Immutable Fixed Bits:\nPURE | POINTWISE | REDUCTION | VIEW_META_ONLY | PRNG_KEYED\nDATA_DEP_SHAPE/VALUE | LAYOUT_* | QUANT_FUSIBLE | PROBE_TRANSPARENT\nSPARSE_INVARIANT | SURROGATE_ADJOINT | ADD_ONLY_ACCUM\nIRREGULAR_GATHER | FP32_COORD_REQUIRED | CHANNEL_LAST_PREFERRED)" as OP_FLG
     component "OpMetaAndLayoutContract\n(trait OpMeta { type Precomputed; const FLAGS; fn infer_meta }\nLayoutContract: AnyStrided | Contiguous | ColMajor | BlockAligned\nKernelConstraintPred Shared by 04::PCACHE & 09::GuardCache)" as OP_META
 
@@ -31,7 +31,7 @@ package "synop-opschema + synop-opschema-macros (Foundation Crate #2 — no_std,
   }
 
   package "3. Compile-Time Pruning & Static Registry" #FEF3C7 {
-    component "OrthogonalFeaturePruner\n(Cargo Features x const ENABLED_OPS Monoid Pruning:\nops-{core,linalg,sdpa} x dtype-{fp8,gguf,mxfp4} x {train,inspect}\nCompile-Time Dead-Op Stripping for Edge / Standalone AOT)" as PRUNER
+    component "OrthogonalFeaturePruner\n(Cargo Features x const ENABLED_OPS Monoid Pruning:\nops-{core,linalg,sdpa} x dtype-{fp8,gguf,mxfp4,custom_quant} x {train,inspect}\nFeatureGateMask::DTYPE_CUSTOM_QUANT | Compile-Time Dead-Op Stripping)" as PRUNER
     component "ConstCoreOpTable\n(pub static CORE_OP_TABLE: &[OpDescriptor]\nExplicit synop_runtime_init() OnceLock Reference\nZero .init_array / Zero #[ctor] / Zero Whole-Archive)" as OP_TBL
 
     PRUNER --> OP_TBL

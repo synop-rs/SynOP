@@ -8,9 +8,10 @@ set separator none
 
 package "Path A: ExactDecompositionEngine — Async Device info & LAPACK +1 ULP Query Guard" #DBEAFE {
   object "exact_eng : ExactDecompositionEngine" as EXACT #FFFFFF {
-    op = "batched_cholesky_svd (B = 16, N = 1024)"
-    cpu_backend = 02::IsolatedWorkStealingPool Batch Parallel
-    gpu_backend = cusolverDn / rocsolver (02::pal::DynamicLib)
+    op = "batched_cholesky_svd (FP32 S* + FP64 Dpotrf/Dsyevd/Dgetrs/Dqr/Dgesvd)"
+    dispatch = Open LinalgBackendRegistry::global() [CPU / CUDA / OOT — 0 Hardcoded CUDA]
+    gpu_handle = CudaSolverHandle::cached(ctx) [1x per ComputeContext in L1 ServiceMap]
+    krylov_5x = Generalized Device-Resident CG/PCG/GMRES/BiCGSTAB/MINRES (L1 Kernel Cache)
     magma_gpu_cpu_gpu_roundtrip = Forbidden (R-06-2)
     nn_dep_bytes = 0 (INV-3 Standalone L2)
   }
@@ -37,10 +38,10 @@ package "Path A: ExactDecompositionEngine — Async Device info & LAPACK +1 ULP 
 
 package "Path B: Native L2 RandomizedSpectralEngine & MatrixGeometryMetrics (Reused by L3b Forensics)" #DCFCE7 {
   object "rand_eng : RandomizedSpectralEngine" as RAND #FFFFFF {
-    native_l2_first_class = true (Zero PyTorch aten/ counterpart)
-    input_w = Tensor([4096, 14336], BF16, 112 MiB)
+    native_l2_first_class = true (Zero PyTorch aten/ counterpart, F32 & F64 Lossless)
+    input_w = Tensor([4096, 14336], BF16/F32/F64)
     hmt_config = { rank_k: 32, oversample_p: 8, power_iters_q: 2 }
-    sketch_q = Tensor([4096, 40], F32, 640 KiB vs 224 MiB full SVD)
+    sketch_q = Tensor([4096, 40], op.dtype(), 640 KiB vs 224 MiB full SVD)
     extra_ops = [Lanczos top_k, Hutch++ Trace, GraphLaplacian, PageRank]
   }
 
