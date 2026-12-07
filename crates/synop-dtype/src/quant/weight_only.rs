@@ -4,6 +4,10 @@ use core::fmt;
 
 use crate::format::StorageFormat;
 use crate::fp8::{Fp8Codec, F8E4M3FN};
+use crate::quant::extended_llm::{
+    BnbFp4Codec, GgufIq1SCodec, GgufIq3XxsCodec, GgufIq4XsCodec, GgufQ2KCodec, GgufQ3KCodec,
+    GgufQ4_1Codec, HqqInt2Codec, HqqInt4Codec,
+};
 use crate::quant::gguf::{
     GgufCodecError, GgufIq2XxsBlock, GgufIq4NlBlock, GgufQ4KBlock, GgufQ4_0Block, GgufQ5KBlock,
     GgufQ6KBlock, GgufQ8_0Block,
@@ -131,6 +135,12 @@ impl QuantBlockRegistry {
             QuantScheme::GgufQ6_K => &GgufQ6KBlock::ZEROED,
             QuantScheme::GgufIq2Xxs => &GgufIq2XxsBlock::ZEROED,
             QuantScheme::GgufIq4Nl => &GgufIq4NlBlock::ZEROED,
+            QuantScheme::GgufQ4_1 => &GgufQ4_1Codec,
+            QuantScheme::GgufQ2_K => &GgufQ2KCodec,
+            QuantScheme::GgufQ3_K => &GgufQ3KCodec,
+            QuantScheme::GgufIq4Xs => &GgufIq4XsCodec,
+            QuantScheme::GgufIq3Xxs => &GgufIq3XxsCodec,
+            QuantScheme::GgufIq1S => &GgufIq1SCodec,
             QuantScheme::Mxfp4E2M1 => &Mxfp4Codec,
             QuantScheme::Nvfp4E2M1 => &Nvfp4TwoLevelCodec,
             QuantScheme::Mxfp6E2M3 => &Mxfp6E2M3Codec,
@@ -141,6 +151,9 @@ impl QuantBlockRegistry {
             QuantScheme::AwqInt4 => &AwqInt4Codec::DEFAULT,
             QuantScheme::GptqInt4 => &GptqInt4Codec::DEFAULT_V2,
             QuantScheme::BitNet158 => &BitNet158Codec::DEFAULT_I2S,
+            QuantScheme::BnbFp4 => &BnbFp4Codec,
+            QuantScheme::HqqInt4 => &HqqInt4Codec,
+            QuantScheme::HqqInt2 => &HqqInt2Codec,
         }
     }
 
@@ -183,6 +196,12 @@ impl QuantBlockRegistry {
             "gguf_q6_k" | "q6_k" => Some(QuantScheme::GgufQ6_K),
             "gguf_iq2_xxs" | "iq2_xxs" => Some(QuantScheme::GgufIq2Xxs),
             "gguf_iq4_nl" | "iq4_nl" => Some(QuantScheme::GgufIq4Nl),
+            "gguf_q4_1" | "q4_1" => Some(QuantScheme::GgufQ4_1),
+            "gguf_q2_k" | "q2_k" => Some(QuantScheme::GgufQ2_K),
+            "gguf_q3_k" | "q3_k" | "q3_k_m" => Some(QuantScheme::GgufQ3_K),
+            "gguf_iq4_xs" | "iq4_xs" => Some(QuantScheme::GgufIq4Xs),
+            "gguf_iq3_xxs" | "iq3_xxs" => Some(QuantScheme::GgufIq3Xxs),
+            "gguf_iq1_s" | "iq1_s" => Some(QuantScheme::GgufIq1S),
             "mxfp4" | "mxfp4_e2m1" => Some(QuantScheme::Mxfp4E2M1),
             "nvfp4" | "nvfp4_e2m1" => Some(QuantScheme::Nvfp4E2M1),
             "mxfp6_e2m3" => Some(QuantScheme::Mxfp6E2M3),
@@ -193,6 +212,9 @@ impl QuantBlockRegistry {
             "awq_int4" | "awq" => Some(QuantScheme::AwqInt4),
             "gptq_int4" | "gptq" => Some(QuantScheme::GptqInt4),
             "bitnet158" | "bitnet_158" | "i2_s" => Some(QuantScheme::BitNet158),
+            "bnb_fp4" | "fp4_absmax" => Some(QuantScheme::BnbFp4),
+            "hqq_int4" | "hqq4" => Some(QuantScheme::HqqInt4),
+            "hqq_int2" | "hqq2" => Some(QuantScheme::HqqInt2),
             _ => None,
         }
     }
@@ -206,6 +228,12 @@ impl QuantBlockRegistry {
             QuantScheme::GgufQ6_K => "gguf_q6_k",
             QuantScheme::GgufIq2Xxs => "gguf_iq2_xxs",
             QuantScheme::GgufIq4Nl => "gguf_iq4_nl",
+            QuantScheme::GgufQ4_1 => "gguf_q4_1",
+            QuantScheme::GgufQ2_K => "gguf_q2_k",
+            QuantScheme::GgufQ3_K => "gguf_q3_k",
+            QuantScheme::GgufIq4Xs => "gguf_iq4_xs",
+            QuantScheme::GgufIq3Xxs => "gguf_iq3_xxs",
+            QuantScheme::GgufIq1S => "gguf_iq1_s",
             QuantScheme::Mxfp4E2M1 => "mxfp4_e2m1",
             QuantScheme::Nvfp4E2M1 => "nvfp4_e2m1",
             QuantScheme::Mxfp6E2M3 => "mxfp6_e2m3",
@@ -216,6 +244,9 @@ impl QuantBlockRegistry {
             QuantScheme::AwqInt4 => "awq_int4",
             QuantScheme::GptqInt4 => "gptq_int4",
             QuantScheme::BitNet158 => "bitnet158",
+            QuantScheme::BnbFp4 => "bnb_fp4",
+            QuantScheme::HqqInt4 => "hqq_int4",
+            QuantScheme::HqqInt2 => "hqq_int2",
         }
     }
 }

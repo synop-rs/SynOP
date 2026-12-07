@@ -3,8 +3,11 @@
 //! `LayerNorm`/`GroupNorm`/`BatchNorm2d`, `Conv2d`/`Conv1d`/`MaxPool2d`/`AvgPool2d`/`AdaptiveAvgPool2d`,
 //! `MSE`/`L1`/`Huber`/`BCEWithLogits`/`KLDiv`, `GcnAggregate`, and `LifStep`.
 
-use synop_dtype::ScalarDType;
-use synop_hal::DeviceKind;
+use synop_dtype::{ScalarDType, StorageFormat};
+use crate::backend::{
+    resolve_dispatch_mode, shared_cpu_bridge_ctx, BackendRegistry, DomainDispatchMode,
+};
+use crate::kernels::tensor_core_cpu::BinaryBroadcastOp;
 
 use crate::kernels::universal_cpu::{self as ucpu, ActivationOp};
 use crate::kernels::universal_cuda as ucuda;
@@ -20,13 +23,22 @@ pub fn activation(
     x: &DenseTensor,
     op: ActivationOp,
 ) -> ComputeResult<DenseTensor> {
-    let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_activation_fwd_f32(ctx.cpu_device().unwrap(), x, op, &mut y)?,
-        DeviceKind::CUDA => ucuda::cuda_activation_fwd_f32(ctx, x, op, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for activation")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            ucpu::cpu_activation_fwd_f32(ctx.cpu_device().unwrap(), x, op, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            ucuda::cuda_activation_fwd_f32(ctx, x, op, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            activation(&cpu, &x.to_device(ctx, &cpu)?, op)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
 pub fn activation_bwd(
@@ -35,33 +47,57 @@ pub fn activation_bwd(
     x: &DenseTensor,
     op: ActivationOp,
 ) -> ComputeResult<DenseTensor> {
-    let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            ucpu::cpu_activation_bwd_f32(ctx.cpu_device().unwrap(), dy, x, op, &mut dx)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            ucpu::cpu_activation_bwd_f32(ctx.cpu_device().unwrap(), dy, x, op, &mut dx)?;
+            Ok(dx)
         }
-        DeviceKind::CUDA => ucuda::cuda_activation_bwd_f32(ctx, dy, x, op, &mut dx)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for activation_bwd")),
+        DomainDispatchMode::NativeCuda => {
+            let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            ucuda::cuda_activation_bwd_f32(ctx, dy, x, op, &mut dx)?;
+            Ok(dx)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            activation_bwd(&cpu, &dy.to_device(ctx, &cpu)?, &x.to_device(ctx, &cpu)?, op)?
+                .to_device(&cpu, ctx)
+        }
     }
-    Ok(dx)
 }
 
 pub fn sub(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<DenseTensor> {
+    if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+        || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+        || resolve_dispatch_mode(ctx)? == DomainDispatchMode::HostBridged
+    {
+        return BackendRegistry::global()
+            .get(ctx.device_kind())?
+            .binary_broadcast_typed(ctx, a, b, BinaryBroadcastOp::Sub);
+    }
     let mut y = DenseTensor::allocate(ctx, &dims_vec(a), a.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_sub_f32(ctx.cpu_device().unwrap(), a, b, &mut y)?,
-        DeviceKind::CUDA => ucuda::cuda_sub_f32(ctx, a, b, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for sub")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_sub_f32(ctx.cpu_device().unwrap(), a, b, &mut y)?,
+        DomainDispatchMode::NativeCuda => ucuda::cuda_sub_f32(ctx, a, b, &mut y)?,
+        DomainDispatchMode::HostBridged => unreachable!(),
     }
     Ok(y)
 }
 
 pub fn mul(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<DenseTensor> {
+    if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+        || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+        || resolve_dispatch_mode(ctx)? == DomainDispatchMode::HostBridged
+    {
+        return BackendRegistry::global()
+            .get(ctx.device_kind())?
+            .binary_broadcast_typed(ctx, a, b, BinaryBroadcastOp::Mul);
+    }
     let mut y = DenseTensor::allocate(ctx, &dims_vec(a), a.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_mul_f32(ctx.cpu_device().unwrap(), a, b, &mut y)?,
-        DeviceKind::CUDA => ucuda::cuda_mul_f32(ctx, a, b, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for mul")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_mul_f32(ctx.cpu_device().unwrap(), a, b, &mut y)?,
+        DomainDispatchMode::NativeCuda => ucuda::cuda_mul_f32(ctx, a, b, &mut y)?,
+        DomainDispatchMode::HostBridged => unreachable!(),
     }
     Ok(y)
 }
@@ -83,15 +119,23 @@ pub fn add_bias(
         return Err(ComputeError::InvalidArgument("add_bias length mismatch"));
     }
     let spatial: usize = xd[axis + 1..rank].iter().product::<usize>().max(1);
-    let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            ucpu::cpu_add_bias_f32(ctx.cpu_device().unwrap(), x, bias, c_dim, spatial, &mut y)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            ucpu::cpu_add_bias_f32(ctx.cpu_device().unwrap(), x, bias, c_dim, spatial, &mut y)?;
+            Ok(y)
         }
-        DeviceKind::CUDA => ucuda::cuda_add_bias_f32(ctx, x, bias, c_dim, spatial, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for add_bias")),
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+            ucuda::cuda_add_bias_f32(ctx, x, bias, c_dim, spatial, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            add_bias(&cpu, &x.to_device(ctx, &cpu)?, &bias.to_device(ctx, &cpu)?, axis)?
+                .to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
 pub fn bias_bwd(
@@ -103,15 +147,22 @@ pub fn bias_bwd(
     let dd = dy.dims();
     let c_dim = dd[axis];
     let spatial: usize = dd[axis + 1..rank].iter().product::<usize>().max(1);
-    let mut db = DenseTensor::allocate(ctx, &[c_dim as i64], dy.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            ucpu::cpu_bias_bwd_f32(ctx.cpu_device().unwrap(), dy, c_dim, spatial, &mut db)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut db = DenseTensor::allocate(ctx, &[c_dim as i64], dy.dtype())?;
+            ucpu::cpu_bias_bwd_f32(ctx.cpu_device().unwrap(), dy, c_dim, spatial, &mut db)?;
+            Ok(db)
         }
-        DeviceKind::CUDA => ucuda::cuda_bias_bwd_f32(ctx, dy, c_dim, spatial, &mut db)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for bias_bwd")),
+        DomainDispatchMode::NativeCuda => {
+            let mut db = DenseTensor::allocate(ctx, &[c_dim as i64], dy.dtype())?;
+            ucuda::cuda_bias_bwd_f32(ctx, dy, c_dim, spatial, &mut db)?;
+            Ok(db)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            bias_bwd(&cpu, &dy.to_device(ctx, &cpu)?, axis)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(db)
 }
 
 /// Stateless Philox4x32 Dropout (apply same `(p, seed)` for backward!).
@@ -122,10 +173,10 @@ pub fn dropout(
     seed: u64,
 ) -> ComputeResult<DenseTensor> {
     let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_dropout_f32(ctx.cpu_device().unwrap(), x, p, seed, &mut y)?,
-        DeviceKind::CUDA => ucuda::cuda_dropout_f32(ctx, x, p, seed, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for dropout")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_dropout_f32(ctx.cpu_device().unwrap(), x, p, seed, &mut y)?,
+        DomainDispatchMode::NativeCuda => ucuda::cuda_dropout_f32(ctx, x, p, seed, &mut y)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for dropout")),
     }
     Ok(y)
 }
@@ -143,8 +194,8 @@ pub fn layernorm(
     let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut mean = DenseTensor::allocate(ctx, &[rows as i64], ScalarDType::F32)?;
     let mut rstd = DenseTensor::allocate(ctx, &[rows as i64], ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_layernorm_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_layernorm_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             gamma,
@@ -154,10 +205,10 @@ pub fn layernorm(
             &mut mean,
             &mut rstd,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_layernorm_fwd_f32(ctx, x, gamma, beta, eps, &mut y, &mut mean, &mut rstd)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for layernorm")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for layernorm")),
     }
     Ok((y, mean, rstd))
 }
@@ -174,8 +225,8 @@ pub fn layernorm_bwd(
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dg = DenseTensor::allocate(ctx, &[d as i64], ScalarDType::F32)?;
     let mut db = DenseTensor::allocate(ctx, &[d as i64], ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_layernorm_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_layernorm_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -186,10 +237,10 @@ pub fn layernorm_bwd(
             &mut dg,
             &mut db,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_layernorm_bwd_f32(ctx, dy, x, gamma, mean, rstd, &mut dx, &mut dg, &mut db)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for layernorm_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for layernorm_bwd")),
     }
     Ok((dx, dg, db))
 }
@@ -213,8 +264,8 @@ pub fn groupnorm(
     let mut y = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut mean = DenseTensor::allocate(ctx, &[(n * num_groups) as i64], ScalarDType::F32)?;
     let mut rstd = DenseTensor::allocate(ctx, &[(n * num_groups) as i64], ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_groupnorm_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_groupnorm_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             gamma,
@@ -225,7 +276,7 @@ pub fn groupnorm(
             &mut mean,
             &mut rstd,
         )?,
-        DeviceKind::CUDA => ucuda::cuda_groupnorm_fwd_f32(
+        DomainDispatchMode::NativeCuda => ucuda::cuda_groupnorm_fwd_f32(
             ctx,
             x,
             gamma,
@@ -236,7 +287,7 @@ pub fn groupnorm(
             &mut mean,
             &mut rstd,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for groupnorm")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for groupnorm")),
     }
     Ok((y, mean, rstd))
 }
@@ -255,8 +306,8 @@ pub fn groupnorm_bwd(
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dg = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
     let mut db = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_groupnorm_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_groupnorm_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -268,7 +319,7 @@ pub fn groupnorm_bwd(
             &mut dg,
             &mut db,
         )?,
-        DeviceKind::CUDA => ucuda::cuda_groupnorm_bwd_f32(
+        DomainDispatchMode::NativeCuda => ucuda::cuda_groupnorm_bwd_f32(
             ctx,
             dy,
             x,
@@ -280,7 +331,7 @@ pub fn groupnorm_bwd(
             &mut dg,
             &mut db,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for groupnorm_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for groupnorm_bwd")),
     }
     Ok((dx, dg, db))
 }
@@ -305,8 +356,8 @@ pub fn batchnorm2d(
     let mut sr = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
     let mut nrm = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
     let mut nrv = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_batchnorm2d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_batchnorm2d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             gamma,
@@ -322,7 +373,7 @@ pub fn batchnorm2d(
             &mut nrm,
             &mut nrv,
         )?,
-        DeviceKind::CUDA => ucuda::cuda_batchnorm2d_fwd_f32(
+        DomainDispatchMode::NativeCuda => ucuda::cuda_batchnorm2d_fwd_f32(
             ctx,
             x,
             gamma,
@@ -338,7 +389,7 @@ pub fn batchnorm2d(
             &mut nrm,
             &mut nrv,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for batchnorm2d")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for batchnorm2d")),
     }
     Ok((y, sm, sr, nrm, nrv))
 }
@@ -355,8 +406,8 @@ pub fn batchnorm2d_bwd(
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dg = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
     let mut db = DenseTensor::allocate(ctx, &[c as i64], ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_batchnorm2d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_batchnorm2d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -367,7 +418,7 @@ pub fn batchnorm2d_bwd(
             &mut dg,
             &mut db,
         )?,
-        DeviceKind::CUDA => ucuda::cuda_batchnorm2d_bwd_f32(
+        DomainDispatchMode::NativeCuda => ucuda::cuda_batchnorm2d_bwd_f32(
             ctx,
             dy,
             x,
@@ -378,7 +429,7 @@ pub fn batchnorm2d_bwd(
             &mut dg,
             &mut db,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for batchnorm2d_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for batchnorm2d_bwd")),
     }
     Ok((dx, dg, db))
 }
@@ -406,8 +457,8 @@ pub fn conv2d(
         &[n as i64, c_out as i64, h_out as i64, w_out as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_conv2d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_conv2d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             w,
@@ -418,10 +469,10 @@ pub fn conv2d(
             groups,
             &mut out,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_conv2d_fwd_f32(ctx, x, w, bias, stride, padding, dilation, groups, &mut out)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for conv2d")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv2d")),
     }
     Ok(out)
 }
@@ -445,8 +496,8 @@ pub fn conv2d_bwd(
     } else {
         None
     };
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_conv2d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_conv2d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -459,7 +510,7 @@ pub fn conv2d_bwd(
             &mut dw,
             db.as_mut(),
         )?,
-        DeviceKind::CUDA => ucuda::cuda_conv2d_bwd_f32(
+        DomainDispatchMode::NativeCuda => ucuda::cuda_conv2d_bwd_f32(
             ctx,
             dy,
             x,
@@ -472,7 +523,7 @@ pub fn conv2d_bwd(
             &mut dw,
             db.as_mut(),
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for conv2d_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv2d_bwd")),
     }
     Ok((dx, dw, db))
 }
@@ -555,8 +606,8 @@ pub fn max_pool2d(
     let out_dims = [xd[0] as i64, xd[1] as i64, h_out as i64, w_out as i64];
     let mut out = DenseTensor::allocate(ctx, &out_dims, x.dtype())?;
     let mut argmax = DenseTensor::allocate(ctx, &out_dims, ScalarDType::U32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_max_pool2d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_max_pool2d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             kernel,
@@ -565,10 +616,10 @@ pub fn max_pool2d(
             &mut out,
             &mut argmax,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_max_pool2d_fwd_f32(ctx, x, kernel, stride, padding, &mut out, &mut argmax)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for max_pool2d")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for max_pool2d")),
     }
     Ok((out, argmax))
 }
@@ -580,12 +631,12 @@ pub fn max_pool2d_bwd(
     in_dims: &[i64],
 ) -> ComputeResult<DenseTensor> {
     let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
             ucpu::cpu_max_pool2d_bwd_f32(ctx.cpu_device().unwrap(), dy, argmax, &mut dx)?
         }
-        DeviceKind::CUDA => ucuda::cuda_max_pool2d_bwd_f32(ctx, dy, argmax, &mut dx)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for max_pool2d_bwd")),
+        DomainDispatchMode::NativeCuda => ucuda::cuda_max_pool2d_bwd_f32(ctx, dy, argmax, &mut dx)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for max_pool2d_bwd")),
     }
     Ok(dx)
 }
@@ -605,8 +656,8 @@ pub fn avg_pool2d(
         &[xd[0] as i64, xd[1] as i64, h_out as i64, w_out as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_avg_pool2d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_avg_pool2d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             kernel,
@@ -615,10 +666,10 @@ pub fn avg_pool2d(
             false,
             &mut out,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_avg_pool2d_fwd_f32(ctx, x, kernel, stride, padding, false, &mut out)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for avg_pool2d")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for avg_pool2d")),
     }
     Ok(out)
 }
@@ -632,8 +683,8 @@ pub fn avg_pool2d_bwd(
     in_dims: &[i64],
 ) -> ComputeResult<DenseTensor> {
     let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_avg_pool2d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_avg_pool2d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             kernel,
@@ -642,10 +693,10 @@ pub fn avg_pool2d_bwd(
             false,
             &mut dx,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_avg_pool2d_bwd_f32(ctx, dy, kernel, stride, padding, false, &mut dx)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for avg_pool2d_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for avg_pool2d_bwd")),
     }
     Ok(dx)
 }
@@ -661,8 +712,8 @@ pub fn adaptive_avg_pool2d(
         &[xd[0] as i64, xd[1] as i64, out_hw[0] as i64, out_hw[1] as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_avg_pool2d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_avg_pool2d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             [1, 1],
@@ -671,7 +722,7 @@ pub fn adaptive_avg_pool2d(
             true,
             &mut out,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_avg_pool2d_fwd_f32(ctx, x, [1, 1], [1, 1], [0, 0], true, &mut out)?
         }
         _ => {
@@ -689,8 +740,8 @@ pub fn adaptive_avg_pool2d_bwd(
     in_dims: &[i64],
 ) -> ComputeResult<DenseTensor> {
     let mut dx = DenseTensor::allocate(ctx, in_dims, dy.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_avg_pool2d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_avg_pool2d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             [1, 1],
@@ -699,7 +750,7 @@ pub fn adaptive_avg_pool2d_bwd(
             true,
             &mut dx,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_avg_pool2d_bwd_f32(ctx, dy, [1, 1], [1, 1], [0, 0], true, &mut dx)?
         }
         _ => {
@@ -716,15 +767,27 @@ pub fn mse_loss_fwd_bwd(
     pred: &DenseTensor,
     target: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
-    let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
-    let loss = match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_mse_loss_fwd_bwd_f32(pred, target, &mut dp)?,
-        DeviceKind::CUDA => {
-            ucuda::cuda_loss_fwd_bwd_f32(ctx, pred, target, pred.numel(), 0, 0.0, &mut dp)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
+            let loss = ucpu::cpu_mse_loss_fwd_bwd_f32(pred, target, &mut dp)?;
+            Ok((loss, dp))
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for mse_loss")),
-    };
-    Ok((loss, dp))
+        DomainDispatchMode::NativeCuda => {
+            let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
+            let loss = ucuda::cuda_loss_fwd_bwd_f32(ctx, pred, target, pred.numel(), 0, 0.0, &mut dp)?;
+            Ok((loss, dp))
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let (loss, dph) = mse_loss_fwd_bwd(
+                &cpu,
+                &pred.to_device(ctx, &cpu)?,
+                &target.to_device(ctx, &cpu)?,
+            )?;
+            Ok((loss, dph.to_device(&cpu, ctx)?))
+        }
+    }
 }
 
 pub fn l1_loss_fwd_bwd(
@@ -733,12 +796,12 @@ pub fn l1_loss_fwd_bwd(
     target: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
     let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
-    let loss = match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_l1_loss_fwd_bwd_f32(pred, target, &mut dp)?,
-        DeviceKind::CUDA => {
+    let loss = match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_l1_loss_fwd_bwd_f32(pred, target, &mut dp)?,
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_loss_fwd_bwd_f32(ctx, pred, target, pred.numel(), 1, 0.0, &mut dp)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for l1_loss")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for l1_loss")),
     };
     Ok((loss, dp))
 }
@@ -750,12 +813,12 @@ pub fn huber_loss_fwd_bwd(
     delta: f32,
 ) -> ComputeResult<(f32, DenseTensor)> {
     let mut dp = DenseTensor::allocate(ctx, &dims_vec(pred), pred.dtype())?;
-    let loss = match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_huber_loss_fwd_bwd_f32(pred, target, delta, &mut dp)?,
-        DeviceKind::CUDA => {
+    let loss = match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_huber_loss_fwd_bwd_f32(pred, target, delta, &mut dp)?,
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_loss_fwd_bwd_f32(ctx, pred, target, pred.numel(), 2, delta, &mut dp)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for huber_loss")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for huber_loss")),
     };
     Ok((loss, dp))
 }
@@ -766,9 +829,9 @@ pub fn bce_with_logits_fwd_bwd(
     targets: &DenseTensor,
 ) -> ComputeResult<(f32, DenseTensor)> {
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(logits), logits.dtype())?;
-    let loss = match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_bce_with_logits_fwd_bwd_f32(logits, targets, &mut dx)?,
-        DeviceKind::CUDA => {
+    let loss = match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_bce_with_logits_fwd_bwd_f32(logits, targets, &mut dx)?,
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_loss_fwd_bwd_f32(ctx, logits, targets, logits.numel(), 3, 0.0, &mut dx)?
         }
         _ => {
@@ -787,12 +850,12 @@ pub fn kl_div_fwd_bwd(
 ) -> ComputeResult<(f32, DenseTensor)> {
     let rows = log_probs.dims()[0];
     let mut dlq = DenseTensor::allocate(ctx, &dims_vec(log_probs), log_probs.dtype())?;
-    let loss = match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_kl_div_fwd_bwd_f32(log_probs, target_probs, &mut dlq)?,
-        DeviceKind::CUDA => {
+    let loss = match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_kl_div_fwd_bwd_f32(log_probs, target_probs, &mut dlq)?,
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_loss_fwd_bwd_f32(ctx, log_probs, target_probs, rows, 4, 0.0, &mut dlq)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for kl_div")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for kl_div")),
     };
     Ok((loss, dlq))
 }
@@ -806,14 +869,14 @@ pub fn gcn_aggregate(
     edge_weight: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
             ucpu::cpu_gcn_aggregate_fwd_f32(x, edge_src, edge_dst, edge_weight, &mut out)?
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_gcn_agg_f32(ctx, x, edge_src, edge_dst, edge_weight, &mut out)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for gcn_aggregate")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for gcn_aggregate")),
     }
     Ok(out)
 }
@@ -826,12 +889,12 @@ pub fn gcn_aggregate_bwd(
     edge_weight: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(dout), dout.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
             ucpu::cpu_gcn_aggregate_bwd_f32(dout, edge_src, edge_dst, edge_weight, &mut dx)?
         }
         // Transpose edge direction: from = edge_dst, to = edge_src!
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             ucuda::cuda_gcn_agg_f32(ctx, dout, edge_dst, edge_src, edge_weight, &mut dx)?
         }
         _ => {
@@ -855,8 +918,8 @@ pub fn lif_step(
     let mut spikes = DenseTensor::allocate(ctx, &d, x.dtype())?;
     let mut v_next = DenseTensor::allocate(ctx, &d, x.dtype())?;
     let mut v_pre = DenseTensor::allocate(ctx, &d, x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_lif_step_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_lif_step_fwd_f32(
             x,
             v_prev,
             beta,
@@ -865,7 +928,7 @@ pub fn lif_step(
             &mut v_next,
             &mut v_pre,
         )?,
-        DeviceKind::CUDA => ucuda::cuda_lif_step_fwd_f32(
+        DomainDispatchMode::NativeCuda => ucuda::cuda_lif_step_fwd_f32(
             ctx,
             x,
             v_prev,
@@ -875,7 +938,7 @@ pub fn lif_step(
             &mut v_next,
             &mut v_pre,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for lif_step")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for lif_step")),
     }
     Ok((spikes, v_next, v_pre))
 }
@@ -893,8 +956,8 @@ pub fn lif_step_bwd(
     let d = dims_vec(v_pre);
     let mut dx = DenseTensor::allocate(ctx, &d, v_pre.dtype())?;
     let mut dvp = DenseTensor::allocate(ctx, &d, v_pre.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ucpu::cpu_lif_step_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ucpu::cpu_lif_step_bwd_f32(
             dspikes,
             dv_next,
             v_pre,
@@ -904,7 +967,7 @@ pub fn lif_step_bwd(
             &mut dx,
             &mut dvp,
         )?,
-        DeviceKind::CUDA => ucuda::cuda_lif_step_bwd_f32(
+        DomainDispatchMode::NativeCuda => ucuda::cuda_lif_step_bwd_f32(
             ctx,
             dspikes,
             dv_next,
@@ -915,7 +978,7 @@ pub fn lif_step_bwd(
             &mut dx,
             &mut dvp,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for lif_step_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for lif_step_bwd")),
     }
     Ok((dx, dvp))
 }

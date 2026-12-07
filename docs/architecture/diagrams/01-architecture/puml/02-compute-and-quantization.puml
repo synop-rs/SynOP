@@ -7,9 +7,9 @@ skinparam componentStyle rectangle
 skinparam defaultFontName "DejaVu Sans"
 
 package "Foundation #1: synop-dtype (0-Dep Numeric & Quantization SSOT)" #E2E8F0 {
-  component "ScalarDType (>=8b Dense) & 10-Attr FloatSpec\n(f64/f32/tf32/bf16/f16/c64/c128 + FP8 9 Variants\nPure-Int no_std FloatSpec: E, M, Bias, Inf, NaN, Subnormal,\nis_signed, OverflowPolicy, ZeroPolicy, NanEncoding\nCanonical qNaN 0x7FC0_0000 | Byte-Addressable Dense Only)" as FLOAT_SW
-  component "QuantBlockSpec, StorageFormat & QuantCodecPair\n(Dense(>=8b) | CustomFloat | BlockQuantized:\nFP4 E2M1 MXFP4/NVFP4, FP6 E2M3/E3M2, SubByte,\nGGUF Q4_0..Q8_0/IQ*, NF4, AWQ, GPTQ, 1.58b\nBitPacked1(u1 64b Spike/Mask) | QuantCodecPair)" as QUANT_SPEC
-  component "Scaling, Rounding & Surrogate Rules\n(Per-Tensor / Per-Channel / Per-Group / Amax\nNearestEven / TowardZero / RoundToOdd / TiesAway\nPhilox SR | SurrogateKind: ATan/SuperSpike/STE)" as ROUND
+  component "ScalarDType (33x Dense) & 10-Attr FloatSpec\n(f128/f64/f32/tf32/bf16/f16/c32/c64/c128/c256 + 9x FP8\nbool/u8..u128/i8..i128/qint8/quint8/qint32 | ScalarElement Trait\nPure-Int no_std IEEE-754 F128 & FloatSpec | Canonical qNaN 0x7FC0_0000)" as FLOAT_SW
+  component "QuantBlockSpec, StorageFormat & QuantCodecPair\n(Dense(33x) | CustomFloat | PackedSubByte(FP4_E2M1_X2/FP6) | BitPacked1\nBlockQuantized (25x): NVFP4 (1x16+E4M3+F32), MXFP4/6/8 (1x32+E8M0),\nGGUF Q4_0/Q4_1/Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/Q8_0/IQ1_S..IQ4_XS,\nNF4, BnbFP4, HQQ INT4/INT2, AWQ, GPTQ, BitNet 1.58b)" as QUANT_SPEC
+  component "Promotion, Scaling, Rounding & Surrogate Rules\n(PyTorch/NumPy DTypePromotion Lattice & AccumulationPolicyTable\nPer-Tensor / Per-Channel / Per-Group / Two-Level NVFP4 / Amax\nNearestEven / TowardZero / RoundToOdd / TiesAway / Philox SR)" as ROUND
 }
 
 package "Foundation #2: synop-opschema (Op Schema SSOT)" #E2E8F0 {
@@ -21,12 +21,15 @@ package "Layer 2: synop-tensor (Standalone Matrix & Linalg Engine)" #FFEDD5 {
   component "Matrix, Sparse, Spectral & Linalg Ops\n(ScaledBlas v2 ScalingRecipe / Einsum / fft\nSparseTensor / SegmentedTensorProduct\nCPU & GPU Exact SVD / QR / Eigh\nNative RandomizedSpectralEngine)" as T_OPS
 }
 
-package "Layer 1: synop-compute (UnifiedProcessor)" #FEE2E2 {
+package "Layer 1: synop-compute & synop-graph (Pluggable All-Processor Virtualization)" #FEE2E2 {
+  component "Pluggable ComputeBackend SPI & BackendRegistry\n(Zero Hardcoded DeviceKind::CUDA Branches — CpuBackend / CudaBackend / OOT Equal Plugins\nMinimal Bring-Up Contract [copy/cast/fill/eltwise/reduce/matmul] + Auto Fallback\nOptional Fast-Path Hooks [conv/sdpa/norm/optim/quant_matmul/fft] via BackendCapabilities)" as SPI
+  component "3-Tier DType Lowering & StorageFormat Bridge\n(Tier-1: Native Typed Kernels [F128/F64/F32/F16/BF16/I64..Bool/C32..C128]\nTier-2: Mixed-Precision F32 Accum [F16/BF16/FP8]\nTier-3: Universal Codec/Cast Fallback [NVFP4/MXFP4/NF4/GGUF/BitNet158])" as DTYPE_BR
   component "MLX-Style Lazy Graph & Geometry Normalizer\n(SSA OpNode Recording / &CompileContext eval()\nMultiOperandGeometryNormalizer / 32b IntDivider\n1st-Class RaggedLayout & SparseLayout [CSR/BCSR/Voxel/AER])" as LAZY
   component "Fusion, In-Place & Quant Planner\n(OpFlags(u64) Elementwise / Dequant+GEMM / gSDDMM+gSpMM\nZero-im2col Deformable Fusion | TooHard->SafeCopy Prover\n2D Strip-Packing / HardwareSwizzleLayout)" as FUSE
   component "Unified, VMM & Paged Memory Pool\n(VmmExpandableBacking / GraphPrivatePoolManager / 4-Tier UMA\nAutoStreamUseTracker / BufferRole(9) / PinnedStagingRing K>=2\nUVA Graph Feature Store & Tiered HBM/Host/NVMe Emb Cache)" as UMEM
   component "DeviceMesh & Linear SPMD Scheduler\n(CuTe MeshLayout / Orthogonal Placement & ShardOrder\nLinear SSA (TensorVal, AsyncToken) / Fixed ArenaSlotBinding\n7-Variant StreamRole / Dijkstra Redistribute)" as MESH
-  component "ExecutableProgram & Kernel Cache\n(2-Stage Tuner / Arc<AtomicU64> Gen Token\nReusable Compiled Kernel Bundle)" as PROG
+  component "GraphBackendCompiler & ExecutableProgram Cache\n(Pluggable GraphBackendCompiler [CpuGraphRuntime / CudaGraphCompiler / OOT]\n2-Stage Tuner / Arc<AtomicU64> Gen Token / Reusable Compiled Kernel Bundle)" as PROG
+  SPI --> DTYPE_BR
 }
 
 package "Layer 0: synop-hal (Independent Physical Processors & 13-Row PAL)" #F1F5F9 {

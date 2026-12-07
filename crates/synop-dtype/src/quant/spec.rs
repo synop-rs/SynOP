@@ -6,12 +6,12 @@ use crate::format::{CompactFloatSpec, ScalarDType};
 use crate::fp8::{Fp8Codec, F8E4M3FN, F8E8M0FNU};
 use crate::softfloat::{FloatSpec, RoundingMode};
 
-/// 17-variant 2-byte quantization scheme identifier (`NonZero` niche: `0 = INVALID`).
+/// 26-variant 2-byte quantization scheme identifier (`NonZero` niche: `0 = INVALID`).
 #[repr(u16)]
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum QuantScheme {
-    // [1..=31] GGUF Inline Super-Block Family (007)
+    // [1..=31] GGUF Inline Super-Block Family (007 + extended_llm)
     GgufQ4_0 = 1,
     GgufQ8_0 = 2,
     GgufQ4_K = 3,
@@ -19,6 +19,12 @@ pub enum QuantScheme {
     GgufQ6_K = 5,
     GgufIq2Xxs = 6,
     GgufIq4Nl = 7,
+    GgufQ4_1 = 8,
+    GgufQ2_K = 9,
+    GgufQ3_K = 10,
+    GgufIq4Xs = 11,
+    GgufIq3Xxs = 12,
+    GgufIq1S = 13,
 
     // [32..=63] OCP MX & NVIDIA FP4 Split-Scale Family (008)
     Mxfp4E2M1 = 32,
@@ -28,15 +34,18 @@ pub enum QuantScheme {
     Mxfp8E4M3 = 36,
     Mxfp8E5M2 = 37,
 
-    // [64..=95] Weight-Only & Ternary Quant Family (009)
+    // [64..=95] Weight-Only, HQQ & Ternary Quant Family (009 + extended_llm)
     Nf4 = 64,
     AwqInt4 = 65,
     GptqInt4 = 66,
     BitNet158 = 67,
+    BnbFp4 = 68,
+    HqqInt4 = 69,
+    HqqInt2 = 70,
 }
 
 impl QuantScheme {
-    /// All 17 quantization schemes in canonical order.
+    /// All 26 quantization schemes in canonical order.
     pub const ALL: &'static [Self] = &[
         Self::GgufQ4_0,
         Self::GgufQ8_0,
@@ -45,6 +54,12 @@ impl QuantScheme {
         Self::GgufQ6_K,
         Self::GgufIq2Xxs,
         Self::GgufIq4Nl,
+        Self::GgufQ4_1,
+        Self::GgufQ2_K,
+        Self::GgufQ3_K,
+        Self::GgufIq4Xs,
+        Self::GgufIq3Xxs,
+        Self::GgufIq1S,
         Self::Mxfp4E2M1,
         Self::Nvfp4E2M1,
         Self::Mxfp6E2M3,
@@ -55,6 +70,9 @@ impl QuantScheme {
         Self::AwqInt4,
         Self::GptqInt4,
         Self::BitNet158,
+        Self::BnbFp4,
+        Self::HqqInt4,
+        Self::HqqInt2,
     ];
 
     pub const fn from_abi_u16(raw: u16) -> Result<Self, QuantSpecError> {
@@ -66,6 +84,12 @@ impl QuantScheme {
             5 => Ok(Self::GgufQ6_K),
             6 => Ok(Self::GgufIq2Xxs),
             7 => Ok(Self::GgufIq4Nl),
+            8 => Ok(Self::GgufQ4_1),
+            9 => Ok(Self::GgufQ2_K),
+            10 => Ok(Self::GgufQ3_K),
+            11 => Ok(Self::GgufIq4Xs),
+            12 => Ok(Self::GgufIq3Xxs),
+            13 => Ok(Self::GgufIq1S),
             32 => Ok(Self::Mxfp4E2M1),
             33 => Ok(Self::Nvfp4E2M1),
             34 => Ok(Self::Mxfp6E2M3),
@@ -76,6 +100,9 @@ impl QuantScheme {
             65 => Ok(Self::AwqInt4),
             66 => Ok(Self::GptqInt4),
             67 => Ok(Self::BitNet158),
+            68 => Ok(Self::BnbFp4),
+            69 => Ok(Self::HqqInt4),
+            70 => Ok(Self::HqqInt2),
             other => Err(QuantSpecError::UnknownQuantScheme(other)),
         }
     }
@@ -371,6 +398,123 @@ impl QuantBlockSpec {
                 scale_dtype: Some(ScalarDType::F32),
                 secondary_scale_dtype: None,
                 has_zero_point: false,
+                supports_qat_ste: true,
+            },
+            QuantScheme::GgufQ4_1 => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 32,
+                data_block_bytes: 20,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 32 },
+                scale_storage: ScaleStorageMode::InlineInBlock,
+                scale_dtype: Some(ScalarDType::F16),
+                secondary_scale_dtype: None,
+                has_zero_point: true,
+                supports_qat_ste: false,
+            },
+            QuantScheme::GgufQ2_K => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 256,
+                data_block_bytes: 84,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 16 },
+                scale_storage: ScaleStorageMode::InlineInBlock,
+                scale_dtype: Some(ScalarDType::F16),
+                secondary_scale_dtype: Some(ScalarDType::U8),
+                has_zero_point: true,
+                supports_qat_ste: false,
+            },
+            QuantScheme::GgufQ3_K => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 256,
+                data_block_bytes: 110,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 16 },
+                scale_storage: ScaleStorageMode::InlineInBlock,
+                scale_dtype: Some(ScalarDType::F16),
+                secondary_scale_dtype: Some(ScalarDType::U8),
+                has_zero_point: false,
+                supports_qat_ste: false,
+            },
+            QuantScheme::GgufIq4Xs => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 256,
+                data_block_bytes: 136,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 32 },
+                scale_storage: ScaleStorageMode::InlineInBlock,
+                scale_dtype: Some(ScalarDType::F16),
+                secondary_scale_dtype: Some(ScalarDType::U8),
+                has_zero_point: false,
+                supports_qat_ste: false,
+            },
+            QuantScheme::GgufIq3Xxs => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 256,
+                data_block_bytes: 98,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 256 },
+                scale_storage: ScaleStorageMode::InlineInBlock,
+                scale_dtype: Some(ScalarDType::F16),
+                secondary_scale_dtype: None,
+                has_zero_point: false,
+                supports_qat_ste: false,
+            },
+            QuantScheme::GgufIq1S => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 256,
+                data_block_bytes: 50,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 8 },
+                scale_storage: ScaleStorageMode::InlineInBlock,
+                scale_dtype: Some(ScalarDType::F16),
+                secondary_scale_dtype: None,
+                has_zero_point: false,
+                supports_qat_ste: false,
+            },
+            QuantScheme::BnbFp4 => Self {
+                scheme: Some(scheme),
+                elem_spec: Some(compact_preset(FloatSpec::FP4_E2M1FN)),
+                block_elements: 64,
+                data_block_bytes: 32,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 64 },
+                scale_storage: ScaleStorageMode::SplitScaleBuffer,
+                scale_dtype: Some(ScalarDType::F32),
+                secondary_scale_dtype: None,
+                has_zero_point: false,
+                supports_qat_ste: true,
+            },
+            QuantScheme::HqqInt4 => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 64,
+                data_block_bytes: 32,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 64 },
+                scale_storage: ScaleStorageMode::SplitScaleBuffer,
+                scale_dtype: Some(ScalarDType::F32),
+                secondary_scale_dtype: None,
+                has_zero_point: true,
+                supports_qat_ste: true,
+            },
+            QuantScheme::HqqInt2 => Self {
+                scheme: Some(scheme),
+                elem_spec: None,
+                block_elements: 64,
+                data_block_bytes: 16,
+                alignment_bytes: 1,
+                scale_granularity: ScaleGranularity::PerGroup { group_size: 64 },
+                scale_storage: ScaleStorageMode::SplitScaleBuffer,
+                scale_dtype: Some(ScalarDType::F32),
+                secondary_scale_dtype: None,
+                has_zero_point: true,
                 supports_qat_ste: true,
             },
         }

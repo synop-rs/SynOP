@@ -2,6 +2,7 @@
 
 pub mod cpu;
 pub mod cuda;
+pub mod dtype_cuda;
 pub mod optim_cpu;
 pub mod optim_cuda;
 pub mod specialized_cpu;

@@ -11,9 +11,15 @@
 외부·내부 의존성 0(`no_std` 호환)의 단일 진실 원천(SSOT)으로서, 표준 Rust가 제공하지 않는 모든 저비트 부동소수점과 블록 양자화 스토리지를 정의한다.
 
 - **직교 `StorageFormat` (정확 8B) 및 바이트/서브바이트 엄격 분리**:
-  - `Dense(ScalarDType)` (**`>= 8-bit` 바이트 주소 지정 전용 25종**, `#[repr(u32)] SynopDTypeTag` 영구 고정, `0 = INVALID`, `F8E4M3FN = 32`): `Bool`, `U8/I8/U16/I16/U32/I32/U64/I64`, `F16`, `BF16`, `TF32`, `F32`, `F64`, `C64`, `C128` + **FP8 9종**(`F8E4M3FN`, `F8E5M2`, `F8E4M3FNUZ`, `F8E5M2FNUZ`, `F8E8M0FNU`, `F8E5M3FNU`, `F8E3M4`, `F8E4M3`, `F8E4M3B11FNUZ` — DLPack v1.3 FP8 8종 완비 + `F8E5M3FNU`).
-  - **서브바이트 `fp4`/`fp6` 영구 격리**: `FP4_E2M1FN`, `FP6_E2M3FN`, `FP6_E3M2FN`은 `Dense(ScalarDType)`에 편입하지 않으며, 오직 `FloatSpec` 코덱 SSOT와 **`StorageFormat::BlockQuantized(QuantScheme)`** 및 **`StorageFormat::PackedSubByte(CompactFloatSpec)`**(`lanes == 1`, `StorageFormat` 8B 유지) 전용으로만 표현한다(`K_multiplier=2` 물리 차원 핵 원천 차단).
-  - `BlockQuantized(QuantScheme)` (`const fn QuantScheme::block_spec() -> QuantBlockSpec`): `GgufQ4_0`, `GgufQ4_K`, `GgufQ5_K`, `GgufQ6_K`, `GgufQ8_0`, `GgufIq2Xxs`, `Mxfp4E2M1`, `Nvfp4E2M1`(2단 1×16 + TensorWise), `Mxfp6E2M3`, `Mxfp6E3M2`, `Mxfp8E4M3`, `Nf4`, `AwqInt4`, `GptqInt4`, `BitNet158`.
+  - `Dense(ScalarDType)` (**`>= 8-bit` 바이트 주소 지정 전용 33종**, `#[repr(u32)] SynopDTypeTag` 영구 고정, `0 = INVALID`, `F8E4M3FN = 32`): `Bool`, `U8/I8/U16/I16/U32/I32/U64/I64/U128/I128`, PyTorch 아핀 양자화 `QInt8/QUInt8/QInt32`, `F16`, `BF16`, `TF32`, `F32`, `F64`, **`F128` (IEEE-754 `binary128` 16B 순수 정수 `no_std` 코덱)**, **`C32` (`2×F16`)**, `C64`, `C128`, **`C256` (`2×F128`)** + **FP8 9종**(`F8E4M3FN`, `F8E5M2`, `F8E4M3FNUZ`, `F8E5M2FNUZ`, `F8E8M0FNU`, `F8E5M3FNU`, `F8E3M4`, `F8E4M3`, `F8E4M3B11FNUZ`).
+  - **서브바이트 `fp4`/`fp6` 영구 격리 및 PyTorch 2.6+ 1급 지원**: `FP4_E2M1FN`(`FP4_E2M1_X2`), `FP6_E2M3FN`, `FP6_E3M2FN`은 `Dense(ScalarDType)`에 편입하지 않으며, 오직 `FloatSpec` 코덱 SSOT와 **`StorageFormat::BlockQuantized(QuantScheme)`** 및 **`StorageFormat::PackedSubByte(CompactFloatSpec)`**(`lanes == 1`, `StorageFormat` 8B 유지) 전용으로만 표현한다(`K_multiplier=2` 물리 차원 핵 원천 차단).
+  - `BlockQuantized(QuantScheme)` (**25종 완비**, `const fn QuantScheme::block_spec() -> QuantBlockSpec`):
+    - GGUF (13종): `GgufQ4_0`, `GgufQ4_1`, `GgufQ8_0`, `GgufQ2_K`, `GgufQ3_K`, `GgufQ4_K`, `GgufQ5_K`, `GgufQ6_K`, `GgufIq1S`, `GgufIq2Xxs`, `GgufIq3Xxs`, `GgufIq4Nl`, `GgufIq4Xs`
+    - OCP MX & NVIDIA Blackwell FP4 (6종): `Mxfp4E2M1`(1×32+E8M0), `Nvfp4E2M1`(2단 1×16+E4M3FN+TensorWise F32), `Mxfp6E2M3`, `Mxfp6E3M2`, `Mxfp8E4M3`, `Mxfp8E5M2`
+    - Weight-Only & Ternary (6종): `Nf4`, `BnbFp4`, `HqqInt4`, `HqqInt2`, `AwqInt4`, `GptqInt4`, `BitNet158` (총 26종).
+  - **`ScalarElement` 트레이트 + 3-Tier DType 하강 & 플러그인형 `ComputeBackend` SPI**:
+    - 모든 `DenseTensor`는 `StorageFormat`을 1급 메타로 보유하며(`from_slice<T: ScalarElement>`, `cast`, `quantize`, `dequantize`), `synop-compute`는 **Tier-1(네이티브 타입 커널) → Tier-2(혼합정밀 F32 누적) → Tier-3(범용 코덱/캐스트 브리지)** 3계층으로 전 DType을 처리한다.
+    - 모든 연산 디스패치는 하드코딩된 `match DeviceKind::CPU | CUDA` 대신 **`BackendRegistry`**에 등록된 **`ComputeBackend` SPI**(`CpuBackend`, `CudaBackend`, 외부 OOT 디바이스 플러그인 동등 취급)를 경유하며, `synop-graph`는 **`GraphBackendCompiler` SPI**를 통해 디바이스별로 그래프 캡처·실행을 플러그인화한다.
   - **`BitPacked1` (`u1` 64-bit 워드 패킹) & `SurrogateKind` (`ADR-018`)**: 바이너리 스파이크·마스크 스토리지 전용 **`BitPacked1`**(`u64` 워드당 64비트 패킹 — FP32 대비 **32× HBM 절감**)을 1급 스토리지 포맷으로 제공하고, SNN 및 양자화 비매끄러운 미분을 위한 **`SurrogateKind`** 열거형(`ATan`, `FastSigmoid`, `SuperSpike`, `Triangular`, `SteIdentity`, `SteClipped`)을 Foundation SSOT에 동결한다.
   - `CustomFloat(CompactFloatSpec)`: 비표준 실험용 `>= 8-bit` 비트폭의 비트-정확 `SoftFloat` 연산 (`CompactFloatSpec(u32)` 무손실 32-bit 패킹).
 - **10속성 순수 정수 `FloatSpec` (`no_std`) & 정규 `qNaN`**:

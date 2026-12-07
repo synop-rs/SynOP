@@ -1,14 +1,20 @@
-//! Unified `synop-opschema`-validated high-level L1 compute operators (`rmsnorm`, `rope`,
-//! `softmax`, `swiglu`, `add`, `matmul`, `sdpa`) dispatching transparently to CPU or CUDA GPU.
+//! Pluggable Backend-Dispatched `synop-opschema`-validated L1 compute operators (`rmsnorm`, `rope`,
+//! `softmax`, `swiglu`, `add`, `matmul`, `sdpa`, `adamw_step`, `embedding`, `cross_entropy`, etc.).
+//! Zero hardcoded `DeviceKind::CUDA` branches — routed via [`crate::backend::BackendRegistry`]
+//! with full 33-DType support on `matmul`/`add` and automatic Host-Bridge fallback for external OOT plugins.
 
-use synop_dtype::ScalarDType;
-use synop_hal::DeviceKind;
+use synop_dtype::{ScalarDType, StorageFormat};
 use synop_opschema::ops::{eltwise, linalg, reduce};
 use synop_opschema::{
-    AttrValueSpec, ConcreteSymDimResolver, MetaInferenceContext, OpCode, TensorMetaSpec,
-    infer_core_op_meta,
+    infer_core_op_meta, AttrValueSpec, ConcreteSymDimResolver, MetaInferenceContext, OpCode,
+    TensorMetaSpec,
 };
 
+use crate::backend::{
+    copy_back_inplace, resolve_dispatch_mode, shared_cpu_bridge_ctx, BackendRegistry,
+    DomainDispatchMode,
+};
+use crate::kernels::tensor_core_cpu::BinaryBroadcastOp;
 use crate::kernels::{cpu, cuda};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0};
 
@@ -54,16 +60,26 @@ pub fn rmsnorm(
         &[x.meta(), weight.meta()],
         &[("emit_rstd", AttrValueSpec::Bool(true))],
     )?;
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
-    let mut rstd = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_rmsnorm_f32(ctx.cpu_device().unwrap(), x, weight, eps, &mut y, Some(&mut rstd))?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
+            let mut rstd = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
+            cpu::cpu_rmsnorm_f32(ctx.cpu_device().unwrap(), x, weight, eps, &mut y, Some(&mut rstd))?;
+            Ok((y, rstd))
         }
-        DeviceKind::CUDA => cuda::cuda_rmsnorm_f32(ctx, x, weight, eps, &mut y, Some(&mut rstd))?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for rmsnorm")),
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
+            let mut rstd = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
+            cuda::cuda_rmsnorm_f32(ctx, x, weight, eps, &mut y, Some(&mut rstd))?;
+            Ok((y, rstd))
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let (xh, wh) = (x.to_device(ctx, &cpu)?, weight.to_device(ctx, &cpu)?);
+            let (yh, rh) = rmsnorm(&cpu, &xh, &wh, eps)?;
+            Ok((yh.to_device(&cpu, ctx)?, rh.to_device(&cpu, ctx)?))
+        }
     }
-    Ok((y, rstd))
 }
 
 /// NeoX half-split Rotary Positional Embedding on `[B, H, S, D]`.
@@ -77,13 +93,22 @@ pub fn rope(
         return Err(ComputeError::InvalidArgument("RoPE expects 4D [B, H, S, D]"));
     }
     let dims = shape_to_i64_vec(&x.meta());
-    let mut y = DenseTensor::allocate(ctx, &dims, x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_rope_f32(ctx.cpu_device().unwrap(), x, theta, pos_offset, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_rope_f32(ctx, x, theta, pos_offset, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for rope")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &dims, x.dtype())?;
+            cpu::cpu_rope_f32(ctx.cpu_device().unwrap(), x, theta, pos_offset, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &dims, x.dtype())?;
+            cuda::cuda_rope_f32(ctx, x, theta, pos_offset, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            rope(&cpu, &x.to_device(ctx, &cpu)?, theta, pos_offset)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
 /// Numerically stable Softmax over the last dimension validated against `core::softmax` (`0x0106`).
@@ -94,13 +119,22 @@ pub fn softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTens
         &[x.meta()],
         &[("axis", AttrValueSpec::I64(-1))],
     )?;
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_softmax_f32(ctx.cpu_device().unwrap(), x, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_softmax_f32(ctx, x, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for softmax")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
+            cpu::cpu_softmax_f32(ctx.cpu_device().unwrap(), x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
+            cuda::cuda_softmax_f32(ctx, x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            softmax(&cpu, &x.to_device(ctx, &cpu)?)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
 /// Fused SwiGLU (`silu(gate) * up`) validated against `core::binary` (`0x0002`).
@@ -110,57 +144,87 @@ pub fn swiglu(
     up: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
     let outs = infer_and_validate(ctx, eltwise::opcodes::BINARY, &[gate.meta(), up.meta()], &[])?;
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), gate.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_swiglu_f32(ctx.cpu_device().unwrap(), gate, up, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_swiglu_f32(ctx, gate, up, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for swiglu")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), gate.dtype())?;
+            cpu::cpu_swiglu_f32(ctx.cpu_device().unwrap(), gate, up, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), gate.dtype())?;
+            cuda::cuda_swiglu_f32(ctx, gate, up, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            swiglu(&cpu, &gate.to_device(ctx, &cpu)?, &up.to_device(ctx, &cpu)?)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
-/// Elementwise Residual Add (`a + b`) validated against `core::binary` (`0x0002`).
+/// Elementwise Residual Add (`a + b`) supporting ALL 33 `ScalarDType`s & external OOT backends via [`BackendRegistry`].
 pub fn add(
     ctx: &ComputeContext,
     a: &DenseTensor,
     b: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
+    if a.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+        || b.storage_format() != StorageFormat::Dense(ScalarDType::F32)
+        || a.dims()[..a.rank()] != b.dims()[..b.rank()]
+        || resolve_dispatch_mode(ctx)? == DomainDispatchMode::HostBridged
+    {
+        return BackendRegistry::global()
+            .get(ctx.device_kind())?
+            .binary_broadcast_typed(ctx, a, b, BinaryBroadcastOp::Add);
+    }
     let outs = infer_and_validate(ctx, eltwise::opcodes::BINARY, &[a.meta(), b.meta()], &[])?;
     let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_add_f32(ctx.cpu_device().unwrap(), a, b, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_add_f32(ctx, a, b, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for add")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => cpu::cpu_add_f32(ctx.cpu_device().unwrap(), a, b, &mut y)?,
+        DomainDispatchMode::NativeCuda => cuda::cuda_add_f32(ctx, a, b, &mut y)?,
+        DomainDispatchMode::HostBridged => unreachable!(),
     }
     Ok(y)
 }
 
-/// Matrix Multiplication validated against `core::matmul` (`0x0200`).
+/// Polymorphic Matrix Multiplication (`core::matmul` `0x0200`) across ALL 33 `ScalarDType`s & external OOT backends via [`BackendRegistry`].
 pub fn matmul(
     ctx: &ComputeContext,
     a: &DenseTensor,
     b: &DenseTensor,
     transpose_b: bool,
 ) -> ComputeResult<DenseTensor> {
+    if a.rank() == 2 && b.rank() == 2 {
+        return BackendRegistry::global()
+            .get(ctx.device_kind())?
+            .matmul_typed(ctx, a, b, transpose_b);
+    }
     let outs = infer_and_validate(
         ctx,
         linalg::opcodes::MATMUL,
         &[a.meta(), b.meta()],
         &[("transpose_b", AttrValueSpec::Bool(transpose_b))],
     )?;
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_matmul_f32(ctx.cpu_device().unwrap(), a, b, transpose_b, &mut y)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
+            cpu::cpu_matmul_f32(ctx.cpu_device().unwrap(), a, b, transpose_b, &mut y)?;
+            Ok(y)
         }
-        DeviceKind::CUDA => cuda::cuda_matmul_f32(ctx, a, b, transpose_b, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for matmul")),
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
+            cuda::cuda_matmul_f32(ctx, a, b, transpose_b, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            matmul(&cpu, &a.to_device(ctx, &cpu)?, &b.to_device(ctx, &cpu)?, transpose_b)?
+                .to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
 /// Zero-copy GQA Causal Flash SDPA validated against `core::sdpa` (`0x0203`).
-/// Returns `(O[B, H_q, S_q, D], LSE[B, H_q, S_q])`.
 pub fn sdpa(
     ctx: &ComputeContext,
     q: &DenseTensor,
@@ -171,9 +235,7 @@ pub fn sdpa(
     sdpa_cached(ctx, q, k, v, k.dims()[2], is_causal)
 }
 
-/// Zero-copy KV-Cache Strided Flash SDPA: reads `k_cache[B, H_kv, MaxSeq, D]` & `v_cache`
-/// directly up to `valid_kv_len` (NO `kv_cache_slice` copy!) with bottom-right aligned causal
-/// masking (`j <= i + (valid_kv_len - s_q)`) supporting full prefill, chunked prefill, and 1-token decode!
+/// Zero-copy KV-Cache Strided Flash SDPA.
 pub fn sdpa_cached(
     ctx: &ComputeContext,
     q: &DenseTensor,
@@ -190,38 +252,55 @@ pub fn sdpa_cached(
     )?;
     let head_dim = q.dims()[3] as f32;
     let scale = 1.0f32 / head_dim.sqrt();
-    let mut o = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), q.dtype())?;
-    let mut lse = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_flash_sdpa_f32_strided(
-            ctx.cpu_device().unwrap(),
-            q,
-            k_cache,
-            v_cache,
-            valid_kv_len,
-            is_causal,
-            scale,
-            &mut o,
-            Some(&mut lse),
-        )?,
-        DeviceKind::CUDA => cuda::cuda_flash_sdpa_f32_strided(
-            ctx,
-            q,
-            k_cache,
-            v_cache,
-            valid_kv_len,
-            is_causal,
-            scale,
-            &mut o,
-            Some(&mut lse),
-        )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for sdpa")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut o = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), q.dtype())?;
+            let mut lse = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
+            cpu::cpu_flash_sdpa_f32_strided(
+                ctx.cpu_device().unwrap(),
+                q,
+                k_cache,
+                v_cache,
+                valid_kv_len,
+                is_causal,
+                scale,
+                &mut o,
+                Some(&mut lse),
+            )?;
+            Ok((o, lse))
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut o = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), q.dtype())?;
+            let mut lse = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
+            cuda::cuda_flash_sdpa_f32_strided(
+                ctx,
+                q,
+                k_cache,
+                v_cache,
+                valid_kv_len,
+                is_causal,
+                scale,
+                &mut o,
+                Some(&mut lse),
+            )?;
+            Ok((o, lse))
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let (oh, lh) = sdpa_cached(
+                &cpu,
+                &q.to_device(ctx, &cpu)?,
+                &k_cache.to_device(ctx, &cpu)?,
+                &v_cache.to_device(ctx, &cpu)?,
+                valid_kv_len,
+                is_causal,
+            )?;
+            Ok((oh.to_device(&cpu, ctx)?, lh.to_device(&cpu, ctx)?))
+        }
     }
-    Ok((o, lse))
 }
 
-
-/// 4D axis 1<->2 transpose (`[B, D1, D2, D3] -> [B, D2, D1, D3]`) validated against `core::permute` (`0x0501`).
+/// 4D axis 1<->2 transpose (`[B, D1, D2, D3] -> [B, D2, D1, D3]`).
 pub fn transpose_12(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
     let outs = infer_and_validate(
         ctx,
@@ -229,36 +308,56 @@ pub fn transpose_12(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<Dens
         &[x.meta()],
         &[("perm", AttrValueSpec::IntList(&[0, 2, 1, 3]))],
     )?;
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_transpose_12_f32(ctx.cpu_device().unwrap(), x, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_transpose_12_f32(ctx, x, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for transpose_12")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
+            cpu::cpu_transpose_12_f32(ctx.cpu_device().unwrap(), x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
+            cuda::cuda_transpose_12_f32(ctx, x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            transpose_12(&cpu, &x.to_device(ctx, &cpu)?)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
-
-/// F32 -> BF16 cast on CPU (AVX2) or CUDA GPU.
+/// F32 -> BF16 cast via pluggable [`BackendRegistry`].
 pub fn cast_f32_to_bf16(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::BF16)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_cast_f32_to_bf16(ctx.cpu_device().unwrap(), x, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_cast_f32_to_bf16(ctx, x, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for cast_f32_to_bf16")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::BF16)?;
+            cpu::cpu_cast_f32_to_bf16(ctx.cpu_device().unwrap(), x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::BF16)?;
+            cuda::cuda_cast_f32_to_bf16(ctx, x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => x.cast(ctx, ScalarDType::BF16),
     }
-    Ok(y)
 }
 
-/// BF16 -> F32 cast on CPU (AVX2) or CUDA GPU.
+/// BF16 -> F32 cast via pluggable [`BackendRegistry`].
 pub fn cast_bf16_to_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_cast_bf16_to_f32(ctx.cpu_device().unwrap(), x, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_cast_bf16_to_f32(ctx, x, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for cast_bf16_to_f32")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::F32)?;
+            cpu::cpu_cast_bf16_to_f32(ctx.cpu_device().unwrap(), x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::F32)?;
+            cuda::cuda_cast_bf16_to_f32(ctx, x, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => x.cast(ctx, ScalarDType::F32),
     }
-    Ok(y)
 }
 
 /// General Matrix Multiplication supporting `(transpose_a, transpose_b)`, 2D/3D/4D batches, & `F32`/`BF16`.
@@ -269,6 +368,11 @@ pub fn matmul_ex(
     transpose_a: bool,
     transpose_b: bool,
 ) -> ComputeResult<DenseTensor> {
+    if !transpose_a && a.rank() == 2 && b.rank() == 2 && resolve_dispatch_mode(ctx)? == DomainDispatchMode::HostBridged {
+        return BackendRegistry::global()
+            .get(ctx.device_kind())?
+            .matmul_typed(ctx, a, b, transpose_b);
+    }
     let outs = infer_and_validate(
         ctx,
         linalg::opcodes::MATMUL,
@@ -278,15 +382,23 @@ pub fn matmul_ex(
             ("transpose_b", AttrValueSpec::Bool(transpose_b)),
         ],
     )?;
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_matmul_general(ctx.cpu_device().unwrap(), a, b, transpose_a, transpose_b, &mut y)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
+            cpu::cpu_matmul_general(ctx.cpu_device().unwrap(), a, b, transpose_a, transpose_b, &mut y)?;
+            Ok(y)
         }
-        DeviceKind::CUDA => cuda::cuda_matmul_general(ctx, a, b, transpose_a, transpose_b, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for matmul_ex")),
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
+            cuda::cuda_matmul_general(ctx, a, b, transpose_a, transpose_b, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            matmul_ex(&cpu, &a.to_device(ctx, &cpu)?, &b.to_device(ctx, &cpu)?, transpose_a, transpose_b)?
+                .to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
 /// RMSNorm Backward: `(dy, x, weight, rstd) -> (dx, dweight)`.
@@ -297,16 +409,31 @@ pub fn rmsnorm_bwd(
     weight: &DenseTensor,
     rstd: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
-    let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), x.dtype())?;
-    let mut dw = DenseTensor::allocate(ctx, &shape_to_i64_vec(&weight.meta()), weight.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_rmsnorm_bwd_f32(ctx.cpu_device().unwrap(), dy, x, weight, rstd, &mut dx, &mut dw)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), x.dtype())?;
+            let mut dw = DenseTensor::allocate(ctx, &shape_to_i64_vec(&weight.meta()), weight.dtype())?;
+            cpu::cpu_rmsnorm_bwd_f32(ctx.cpu_device().unwrap(), dy, x, weight, rstd, &mut dx, &mut dw)?;
+            Ok((dx, dw))
         }
-        DeviceKind::CUDA => cuda::cuda_rmsnorm_bwd_f32(ctx, dy, x, weight, rstd, &mut dx, &mut dw)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for rmsnorm_bwd")),
+        DomainDispatchMode::NativeCuda => {
+            let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), x.dtype())?;
+            let mut dw = DenseTensor::allocate(ctx, &shape_to_i64_vec(&weight.meta()), weight.dtype())?;
+            cuda::cuda_rmsnorm_bwd_f32(ctx, dy, x, weight, rstd, &mut dx, &mut dw)?;
+            Ok((dx, dw))
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let (dxh, dwh) = rmsnorm_bwd(
+                &cpu,
+                &dy.to_device(ctx, &cpu)?,
+                &x.to_device(ctx, &cpu)?,
+                &weight.to_device(ctx, &cpu)?,
+                &rstd.to_device(ctx, &cpu)?,
+            )?;
+            Ok((dxh.to_device(&cpu, ctx)?, dwh.to_device(&cpu, ctx)?))
+        }
     }
-    Ok((dx, dw))
 }
 
 /// RoPE Backward: `(dy, theta, pos_offset) -> dx`.
@@ -316,13 +443,22 @@ pub fn rope_bwd(
     theta: f32,
     pos_offset: usize,
 ) -> ComputeResult<DenseTensor> {
-    let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&dy.meta()), dy.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_rope_bwd_f32(ctx.cpu_device().unwrap(), dy, theta, pos_offset, &mut dx)?,
-        DeviceKind::CUDA => cuda::cuda_rope_bwd_f32(ctx, dy, theta, pos_offset, &mut dx)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for rope_bwd")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&dy.meta()), dy.dtype())?;
+            cpu::cpu_rope_bwd_f32(ctx.cpu_device().unwrap(), dy, theta, pos_offset, &mut dx)?;
+            Ok(dx)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&dy.meta()), dy.dtype())?;
+            cuda::cuda_rope_bwd_f32(ctx, dy, theta, pos_offset, &mut dx)?;
+            Ok(dx)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            rope_bwd(&cpu, &dy.to_device(ctx, &cpu)?, theta, pos_offset)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(dx)
 }
 
 /// Softmax Backward: `(dy, y) -> dx`.
@@ -331,13 +467,22 @@ pub fn softmax_bwd(
     dy: &DenseTensor,
     y: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
-    let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&y.meta()), y.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_softmax_bwd_f32(ctx.cpu_device().unwrap(), dy, y, &mut dx)?,
-        DeviceKind::CUDA => cuda::cuda_softmax_bwd_f32(ctx, dy, y, &mut dx)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for softmax_bwd")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&y.meta()), y.dtype())?;
+            cpu::cpu_softmax_bwd_f32(ctx.cpu_device().unwrap(), dy, y, &mut dx)?;
+            Ok(dx)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&y.meta()), y.dtype())?;
+            cuda::cuda_softmax_bwd_f32(ctx, dy, y, &mut dx)?;
+            Ok(dx)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            softmax_bwd(&cpu, &dy.to_device(ctx, &cpu)?, &y.to_device(ctx, &cpu)?)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(dx)
 }
 
 /// SwiGLU Backward: `(dy, gate, up) -> (dgate, dup)`.
@@ -347,16 +492,30 @@ pub fn swiglu_bwd(
     gate: &DenseTensor,
     up: &DenseTensor,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
-    let mut dgate = DenseTensor::allocate(ctx, &shape_to_i64_vec(&gate.meta()), gate.dtype())?;
-    let mut dup = DenseTensor::allocate(ctx, &shape_to_i64_vec(&up.meta()), up.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_swiglu_bwd_f32(ctx.cpu_device().unwrap(), dy, gate, up, &mut dgate, &mut dup)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dgate = DenseTensor::allocate(ctx, &shape_to_i64_vec(&gate.meta()), gate.dtype())?;
+            let mut dup = DenseTensor::allocate(ctx, &shape_to_i64_vec(&up.meta()), up.dtype())?;
+            cpu::cpu_swiglu_bwd_f32(ctx.cpu_device().unwrap(), dy, gate, up, &mut dgate, &mut dup)?;
+            Ok((dgate, dup))
         }
-        DeviceKind::CUDA => cuda::cuda_swiglu_bwd_f32(ctx, dy, gate, up, &mut dgate, &mut dup)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for swiglu_bwd")),
+        DomainDispatchMode::NativeCuda => {
+            let mut dgate = DenseTensor::allocate(ctx, &shape_to_i64_vec(&gate.meta()), gate.dtype())?;
+            let mut dup = DenseTensor::allocate(ctx, &shape_to_i64_vec(&up.meta()), up.dtype())?;
+            cuda::cuda_swiglu_bwd_f32(ctx, dy, gate, up, &mut dgate, &mut dup)?;
+            Ok((dgate, dup))
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let (dgh, duh) = swiglu_bwd(
+                &cpu,
+                &dy.to_device(ctx, &cpu)?,
+                &gate.to_device(ctx, &cpu)?,
+                &up.to_device(ctx, &cpu)?,
+            )?;
+            Ok((dgh.to_device(&cpu, ctx)?, duh.to_device(&cpu, ctx)?))
+        }
     }
-    Ok((dgate, dup))
 }
 
 /// FlashAttention-2 GQA Causal SDPA Backward: `(dO, Q, K, V, O, LSE, is_causal) -> (dQ, dK, dV)`.
@@ -371,41 +530,41 @@ pub fn sdpa_bwd(
     is_causal: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
     let scale = 1.0f32 / (q.dims()[3] as f32).sqrt();
-    let mut dq = DenseTensor::allocate(ctx, &shape_to_i64_vec(&q.meta()), q.dtype())?;
-    let mut dk = DenseTensor::allocate(ctx, &shape_to_i64_vec(&k.meta()), k.dtype())?;
-    let mut dv = DenseTensor::allocate(ctx, &shape_to_i64_vec(&v.meta()), v.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_flash_sdpa_bwd_f32(
-            ctx.cpu_device().unwrap(),
-            do_t,
-            q,
-            k,
-            v,
-            o,
-            lse,
-            is_causal,
-            scale,
-            &mut dq,
-            &mut dk,
-            &mut dv,
-        )?,
-        DeviceKind::CUDA => cuda::cuda_flash_sdpa_bwd_f32(
-            ctx,
-            do_t,
-            q,
-            k,
-            v,
-            o,
-            lse,
-            is_causal,
-            scale,
-            &mut dq,
-            &mut dk,
-            &mut dv,
-        )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for sdpa_bwd")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dq = DenseTensor::allocate(ctx, &shape_to_i64_vec(&q.meta()), q.dtype())?;
+            let mut dk = DenseTensor::allocate(ctx, &shape_to_i64_vec(&k.meta()), k.dtype())?;
+            let mut dv = DenseTensor::allocate(ctx, &shape_to_i64_vec(&v.meta()), v.dtype())?;
+            cpu::cpu_flash_sdpa_bwd_f32(
+                ctx.cpu_device().unwrap(),
+                do_t, q, k, v, o, lse, is_causal, scale, &mut dq, &mut dk, &mut dv,
+            )?;
+            Ok((dq, dk, dv))
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut dq = DenseTensor::allocate(ctx, &shape_to_i64_vec(&q.meta()), q.dtype())?;
+            let mut dk = DenseTensor::allocate(ctx, &shape_to_i64_vec(&k.meta()), k.dtype())?;
+            let mut dv = DenseTensor::allocate(ctx, &shape_to_i64_vec(&v.meta()), v.dtype())?;
+            cuda::cuda_flash_sdpa_bwd_f32(
+                ctx, do_t, q, k, v, o, lse, is_causal, scale, &mut dq, &mut dk, &mut dv,
+            )?;
+            Ok((dq, dk, dv))
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let (dqh, dkh, dvh) = sdpa_bwd(
+                &cpu,
+                &do_t.to_device(ctx, &cpu)?,
+                &q.to_device(ctx, &cpu)?,
+                &k.to_device(ctx, &cpu)?,
+                &v.to_device(ctx, &cpu)?,
+                &o.to_device(ctx, &cpu)?,
+                &lse.to_device(ctx, &cpu)?,
+                is_causal,
+            )?;
+            Ok((dqh.to_device(&cpu, ctx)?, dkh.to_device(&cpu, ctx)?, dvh.to_device(&cpu, ctx)?))
+        }
     }
-    Ok((dq, dk, dv))
 }
 
 /// Fused Cross-Entropy Forward + Backward: `(logits[N, V], targets[N]) -> (mean_loss, dlogits[N, V])`.
@@ -419,18 +578,30 @@ pub fn cross_entropy_fwd_bwd(
             "cross_entropy expects logits[N, V] and targets[N]",
         ));
     }
-    let mut dlogits = DenseTensor::allocate(ctx, &shape_to_i64_vec(&logits.meta()), logits.dtype())?;
-    let loss = match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_cross_entropy_fwd_bwd_f32(ctx.cpu_device().unwrap(), logits, targets, &mut dlogits)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dlogits = DenseTensor::allocate(ctx, &shape_to_i64_vec(&logits.meta()), logits.dtype())?;
+            let loss = cpu::cpu_cross_entropy_fwd_bwd_f32(ctx.cpu_device().unwrap(), logits, targets, &mut dlogits)?;
+            Ok((loss, dlogits))
         }
-        DeviceKind::CUDA => cuda::cuda_cross_entropy_fwd_bwd_f32(ctx, logits, targets, &mut dlogits)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for cross_entropy")),
-    };
-    Ok((loss, dlogits))
+        DomainDispatchMode::NativeCuda => {
+            let mut dlogits = DenseTensor::allocate(ctx, &shape_to_i64_vec(&logits.meta()), logits.dtype())?;
+            let loss = cuda::cuda_cross_entropy_fwd_bwd_f32(ctx, logits, targets, &mut dlogits)?;
+            Ok((loss, dlogits))
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let (loss, dlh) = cross_entropy_fwd_bwd(
+                &cpu,
+                &logits.to_device(ctx, &cpu)?,
+                &targets.to_device(ctx, &cpu)?,
+            )?;
+            Ok((loss, dlh.to_device(&cpu, ctx)?))
+        }
+    }
 }
 
-/// Fused Decoupled Weight-Decay AdamW Parameter Update (in-place on CPU or GPU).
+/// Fused Decoupled Weight-Decay AdamW Parameter Update (in-place on CPU, GPU, or Host-Bridged OOT device).
 #[allow(clippy::too_many_arguments)]
 pub fn adamw_step(
     ctx: &ComputeContext,
@@ -445,37 +616,27 @@ pub fn adamw_step(
     weight_decay: f32,
     step: u32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_adamw_step_f32(
-            ctx.cpu_device().unwrap(),
-            param,
-            grad,
-            m,
-            v,
-            lr,
-            beta1,
-            beta2,
-            eps,
-            weight_decay,
-            step,
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => cpu::cpu_adamw_step_f32(
+            ctx.cpu_device().unwrap(), param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step,
         ),
-        DeviceKind::CUDA => cuda::cuda_adamw_step_f32(
-            ctx,
-            param,
-            grad,
-            m,
-            v,
-            lr,
-            beta1,
-            beta2,
-            eps,
-            weight_decay,
-            step,
+        DomainDispatchMode::NativeCuda => cuda::cuda_adamw_step_f32(
+            ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step,
         ),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for adamw_step")),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let mut ph = param.to_device(ctx, &cpu)?;
+            let gh = grad.to_device(ctx, &cpu)?;
+            let mut mh = m.to_device(ctx, &cpu)?;
+            let mut vh = v.to_device(ctx, &cpu)?;
+            adamw_step(&cpu, &mut ph, &gh, &mut mh, &mut vh, lr, beta1, beta2, eps, weight_decay, step)?;
+            copy_back_inplace(&cpu, &ph, ctx, param)?;
+            copy_back_inplace(&cpu, &mh, ctx, m)?;
+            copy_back_inplace(&cpu, &vh, ctx, v)?;
+            Ok(())
+        }
     }
 }
-
 
 /// Token Embedding lookup validated against `core::embedding_lookup` (`0x0D00`).
 pub fn embedding(
@@ -489,16 +650,26 @@ pub fn embedding(
         &[table.meta(), ids.meta()],
         &[],
     )?;
-    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), table.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_embedding_f32(ctx.cpu_device().unwrap(), table, ids, &mut y)?,
-        DeviceKind::CUDA => cuda::cuda_embedding_f32(ctx, table, ids, &mut y)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for embedding")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), table.dtype())?;
+            cpu::cpu_embedding_f32(ctx.cpu_device().unwrap(), table, ids, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::NativeCuda => {
+            let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), table.dtype())?;
+            cuda::cuda_embedding_f32(ctx, table, ids, &mut y)?;
+            Ok(y)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            embedding(&cpu, &table.to_device(ctx, &cpu)?, &ids.to_device(ctx, &cpu)?)?
+                .to_device(&cpu, ctx)
+        }
     }
-    Ok(y)
 }
 
-/// Embedding Backward scatter-add into `[vocab, d]` using async device-side `zero_f32` (zero H2D sync!).
+/// Embedding Backward scatter-add into `[vocab, d]`.
 pub fn embedding_bwd(
     ctx: &ComputeContext,
     dout: &DenseTensor,
@@ -506,31 +677,45 @@ pub fn embedding_bwd(
     vocab: usize,
 ) -> ComputeResult<DenseTensor> {
     let d = dout.dims()[dout.rank() - 1];
-    let mut dtable = DenseTensor::allocate(ctx, &[vocab as i64, d as i64], ScalarDType::F32)?;
-    zero_f32(ctx, &mut dtable)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_embedding_bwd_f32(ctx.cpu_device().unwrap(), dout, ids, &mut dtable)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut dtable = DenseTensor::allocate(ctx, &[vocab as i64, d as i64], ScalarDType::F32)?;
+            zero_f32(ctx, &mut dtable)?;
+            cpu::cpu_embedding_bwd_f32(ctx.cpu_device().unwrap(), dout, ids, &mut dtable)?;
+            Ok(dtable)
         }
-        DeviceKind::CUDA => cuda::cuda_embedding_bwd_f32(ctx, dout, ids, &mut dtable)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for embedding_bwd")),
+        DomainDispatchMode::NativeCuda => {
+            let mut dtable = DenseTensor::allocate(ctx, &[vocab as i64, d as i64], ScalarDType::F32)?;
+            zero_f32(ctx, &mut dtable)?;
+            cuda::cuda_embedding_bwd_f32(ctx, dout, ids, &mut dtable)?;
+            Ok(dtable)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            embedding_bwd(&cpu, &dout.to_device(ctx, &cpu)?, &ids.to_device(ctx, &cpu)?, vocab)?
+                .to_device(&cpu, ctx)
+        }
     }
-    Ok(dtable)
 }
 
-/// In-place KV-Cache append: `cache[:, :, pos_offset..pos_offset+s_new, :] = new_kv`.
+/// In-place KV-Cache append.
 pub fn kv_cache_update(
     ctx: &ComputeContext,
     cache: &mut DenseTensor,
     new_kv: &DenseTensor,
     pos_offset: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
             cpu::cpu_kv_cache_update_f32(ctx.cpu_device().unwrap(), cache, new_kv, pos_offset)
         }
-        DeviceKind::CUDA => cuda::cuda_kv_cache_update_f32(ctx, cache, new_kv, pos_offset),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for kv_cache_update")),
+        DomainDispatchMode::NativeCuda => cuda::cuda_kv_cache_update_f32(ctx, cache, new_kv, pos_offset),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let mut ch = cache.to_device(ctx, &cpu)?;
+            kv_cache_update(&cpu, &mut ch, &new_kv.to_device(ctx, &cpu)?, pos_offset)?;
+            copy_back_inplace(&cpu, &ch, ctx, cache)
+        }
     }
 }
 
@@ -541,54 +726,77 @@ pub fn kv_cache_slice(
     valid_len: usize,
 ) -> ComputeResult<DenseTensor> {
     let cd = cache.dims();
-    let mut out = DenseTensor::allocate(
-        ctx,
-        &[cd[0] as i64, cd[1] as i64, valid_len as i64, cd[3] as i64],
-        cache.dtype(),
-    )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
-            cpu::cpu_kv_cache_slice_f32(ctx.cpu_device().unwrap(), cache, valid_len, &mut out)?
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
+            let mut out = DenseTensor::allocate(
+                ctx,
+                &[cd[0] as i64, cd[1] as i64, valid_len as i64, cd[3] as i64],
+                cache.dtype(),
+            )?;
+            cpu::cpu_kv_cache_slice_f32(ctx.cpu_device().unwrap(), cache, valid_len, &mut out)?;
+            Ok(out)
         }
-        DeviceKind::CUDA => cuda::cuda_kv_cache_slice_f32(ctx, cache, valid_len, &mut out)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for kv_cache_slice")),
+        DomainDispatchMode::NativeCuda => {
+            let mut out = DenseTensor::allocate(
+                ctx,
+                &[cd[0] as i64, cd[1] as i64, valid_len as i64, cd[3] as i64],
+                cache.dtype(),
+            )?;
+            cuda::cuda_kv_cache_slice_f32(ctx, cache, valid_len, &mut out)?;
+            Ok(out)
+        }
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            kv_cache_slice(&cpu, &cache.to_device(ctx, &cpu)?, valid_len)?.to_device(&cpu, ctx)
+        }
     }
-    Ok(out)
 }
 
-/// Async device-side zero fill (`dst = 0.0`) on CPU or CUDA GPU (zero H2D copy / stream sync).
+/// Async device-side zero fill (`dst = 0.0`).
 pub fn zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_zero_f32(ctx.cpu_device().unwrap(), dst),
-        DeviceKind::CUDA => cuda::cuda_zero_f32(ctx, dst),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for zero_f32")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => cpu::cpu_zero_f32(ctx.cpu_device().unwrap(), dst),
+        DomainDispatchMode::NativeCuda => cuda::cuda_zero_f32(ctx, dst),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let mut dh = dst.to_device(ctx, &cpu)?;
+            zero_f32(&cpu, &mut dh)?;
+            copy_back_inplace(&cpu, &dh, ctx, dst)
+        }
     }
 }
 
-/// In-place scalar multiply (`dst *= scale`) on CPU or CUDA GPU.
+/// In-place scalar multiply (`dst *= scale`).
 pub fn scale_inplace_f32(
     ctx: &ComputeContext,
     dst: &mut DenseTensor,
     scale: f32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_scale_inplace_f32(ctx.cpu_device().unwrap(), dst, scale),
-        DeviceKind::CUDA => cuda::cuda_scale_inplace_f32(ctx, dst, scale),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for scale_inplace_f32")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => cpu::cpu_scale_inplace_f32(ctx.cpu_device().unwrap(), dst, scale),
+        DomainDispatchMode::NativeCuda => cuda::cuda_scale_inplace_f32(ctx, dst, scale),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let mut dh = dst.to_device(ctx, &cpu)?;
+            scale_inplace_f32(&cpu, &mut dh, scale)?;
+            copy_back_inplace(&cpu, &dh, ctx, dst)
+        }
     }
 }
 
 /// Device-resident sum-of-squares (`sum(x^2)`) returning FP64 scalar for `clip_grad_norm_`.
 pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_l2_norm_sq_f32(ctx.cpu_device().unwrap(), x),
-        DeviceKind::CUDA => cuda::cuda_l2_norm_sq_f32(ctx, x),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for l2_norm_sq_f32")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => cpu::cpu_l2_norm_sq_f32(ctx.cpu_device().unwrap(), x),
+        DomainDispatchMode::NativeCuda => cuda::cuda_l2_norm_sq_f32(ctx, x),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            l2_norm_sq_f32(&cpu, &x.to_device(ctx, &cpu)?)
+        }
     }
 }
 
-/// Weight-Only GGUF `Q4_0` Quantized Linear (`x[..., K] @ W_q4[N, K]^T -> y[..., N]`),
-/// dispatching to AVX2+FMA multi-core CPU GEMV or fused CUDA warp-shuffle `Q4_0` kernel!
+/// Weight-Only GGUF `Q4_0` Quantized Linear (`x[..., K] @ W_q4[N, K]^T -> y[..., N]`).
 pub fn quantized_linear_q4_0(
     ctx: &ComputeContext,
     x: &DenseTensor,
@@ -609,15 +817,15 @@ pub fn quantized_linear_q4_0(
     let mut out_dims: Vec<i64> = (0..rank).map(|i| xd[i] as i64).collect();
     out_dims[rank - 1] = w.out_features() as i64;
     let mut out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
             cpu::cpu_quantized_linear_q4_0(ctx.cpu_device().unwrap(), x, w, &mut out)?
         }
-        DeviceKind::CUDA => cuda::cuda_quantized_linear_q4_0(ctx, x, w, &mut out)?,
-        _ => {
+        DomainDispatchMode::NativeCuda => cuda::cuda_quantized_linear_q4_0(ctx, x, w, &mut out)?,
+        DomainDispatchMode::HostBridged => {
             return Err(ComputeError::InvalidArgument(
-                "unsupported device for quantized_linear_q4_0",
-            ))
+                "for OOT devices use unified DenseTensor::quantize + quant_matmul",
+            ));
         }
     }
     Ok(out)

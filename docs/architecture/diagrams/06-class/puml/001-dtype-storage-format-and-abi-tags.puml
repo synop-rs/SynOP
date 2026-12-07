@@ -31,13 +31,15 @@ package "crates/synop-dtype/src/format.rs (#![no_std], 0 external deps)" #E2E8F0
     Bool = 1
     U8 = 2 | I8 = 3 | U16 = 4 | I16 = 5
     U32 = 6 | I32 = 7 | U64 = 8 | I64 = 9
-    F16 = 16 | BF16 = 17 | TF32 = 18 | F32 = 19 | F64 = 20
+    U128 = 10 | I128 = 11
+    QInt8 = 12 | QUInt8 = 13 | QInt32 = 14
+    F16 = 16 | BF16 = 17 | TF32 = 18 | F32 = 19 | F64 = 20 | F128 = 21
     F8E4M3FN = 32 | F8E5M2 = 33 | F8E4M3FNUZ = 34
     F8E5M2FNUZ = 35 | F8E8M0FNU = 36 | F8E5M3FNU = 37
     F8E3M4 = 38 | F8E4M3 = 39 | F8E4M3B11FNUZ = 40
-    C64 = 48 | C128 = 49
+    C32 = 47 | C64 = 48 | C128 = 49 | C256 = 50
     --
-    +{static} ALL: &'static [ScalarDType] (25 variants)
+    +{static} ALL: &'static [ScalarDType] (33 variants)
     +abi_tag(self): SynopDTypeTag
     +byte_size(self): usize
     +align_bytes(self): usize
@@ -46,11 +48,21 @@ package "crates/synop-dtype/src/format.rs (#![no_std], 0 external deps)" #E2E8F0
     +is_floating(self): bool
     +is_float8(self): bool
     +is_integer(self): bool
+    +is_quantized_affine(self): bool
     +is_complex(self): bool
     +is_scale_only(self): bool
     +real_component_dtype(self): ScalarDType
     +float_spec(self): Option<FloatSpec>
     +canonical_name(self): &'static str
+  }
+
+  interface ScalarElement <<rust, trait, Copy + Send + Sync + 'static, no_std>> #ECFDF5 {
+    +{static} DTYPE: ScalarDType
+    +to_f64_lossy(self): f64
+    +from_f64_lossy(v: f64): Self
+    +to_f32_lossy(self): f32
+    +from_f32_lossy(v: f32): Self
+    +zero(): Self | one(): Self
   }
 
   class CompactFloatSpec <<rust, value, repr(transparent), 4B>> #FEF9C3 {

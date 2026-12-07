@@ -162,6 +162,47 @@ package "crates/synop-compute/src/op_registry.rs (9 Concrete Types · Zero .init
     {field} NoEligibleDispatchTarget { opcode: OpCode, device_kind: DeviceKind, format: StorageFormat }
     {field} ForkedChildInvalid { expected_epoch: u64, actual_epoch: u64 }
   }
+
+  interface ComputeBackend <<rust, trait, dyn-compatible, Send + Sync + 'static, Pluggable Device SPI>> #CCFBF1;line:0D9488 {
+    +device_kind(&self): DeviceKind
+    +name(&self): &'static str
+    +capabilities(&self): BackendCapabilities
+    .. Minimal Bring-Up Contract (Required for Any New Device) ..
+    +cast(&self, ctx: &ComputeContext, x: &DenseTensor, target: StorageFormat): ComputeResult<DenseTensor>
+    +fill(&self, ctx: &ComputeContext, dims: &[i64], fmt: StorageFormat, val_f64: f64): ComputeResult<DenseTensor>
+    +binary_broadcast(&self, ctx, a, b, op): ComputeResult<DenseTensor>
+    +unary_math(&self, ctx, x, op): ComputeResult<DenseTensor>
+    +reduce_dim(&self, ctx, x, op, dim, keepdim): ComputeResult<DenseTensor>
+    +matmul(&self, ctx, a, b, trans_b): ComputeResult<DenseTensor>
+    .. Optional Fast-Path Hooks (Default -> Composite / Host-Bridge Fallback) ..
+    +quant_matmul(&self, ctx, x, w_quant): ComputeResult<DenseTensor>
+    +conv_nd / sdpa / norm / activation / optim_step / fft(...): ComputeResult<...>
+  }
+
+  class BackendRegistry <<rust, struct, Send + Sync, OnceLock + RwLock, 0 Hardcoded DeviceKind>> #E0E7FF;line:4F46E5 {
+    -backends: RwLock<HashMap<DeviceKind, Arc<dyn ComputeBackend>>>
+    --
+    +{static} global(): &'static Self  [pre-registers CpuBackend & CudaBackend as equal plugins]
+    +register(&self, backend: Arc<dyn ComputeBackend>): Result<(), ComputeError>
+    +unregister(&self, kind: DeviceKind): Option<Arc<dyn ComputeBackend>>
+    +get(&self, kind: DeviceKind): ComputeResult<Arc<dyn ComputeBackend>>
+    +registered_kinds(&self): Vec<DeviceKind>
+  }
+
+  class BackendCapabilities <<rust, value, Copy, 16B>> #DBEAFE;line:2563EB {
+    +native_dtypes: u64  [bitmask over 33 ScalarDTypes]
+    +native_quants: u64  [bitmask over 25 QuantSchemes]
+    +supports_graph_capture: bool
+    +supports_mixed_f32_accum: bool
+    +supports_tensor_cores: bool
+  }
+
+  interface GraphBackendCompiler <<rust, trait, Send + Sync, Pluggable synop-graph SPI>> #CCFBF1;line:0D9488 {
+    +device_kind(&self): DeviceKind
+    +compile_node(&self, ctx, op, inputs, outputs): ComputeResult<()>
+    +supports_capture(&self): bool
+    +capture_and_instantiate(&self, ctx, plan): ComputeResult<Box<dyn CompiledGraphHandle>>
+  }
 }
 
 class "PAL Loader & Process Guards (040 / 042)\n040::pal::DynamicLib::open_explicit (ExplicitAbsPathOnly, P4-R11)\n040::pal::LoaderError | 042::pal::{PalEnvReader, ForkEpochStamp, MonotonicClock, PalError}" as EXT_PAL <<external, synop-hal::pal>> #F8FAFC;line:64748B

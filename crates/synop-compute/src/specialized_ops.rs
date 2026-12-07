@@ -2,7 +2,7 @@
 //! `conv3d`, `conv_transpose2d`, `deform_conv2d`, `spectral_conv1d`, `ssm_scan`,
 //! `ctc_loss_fwd_bwd`, and `triplet_margin_loss_fwd_bwd`.
 
-use synop_hal::DeviceKind;
+use crate::backend::{resolve_dispatch_mode, DomainDispatchMode};
 
 use crate::kernels::specialized_cpu as scpu;
 use crate::kernels::specialized_cuda as scuda;
@@ -31,12 +31,12 @@ pub fn conv3d(
         &[xd[0] as i64, wd[0] as i64, d_out as i64, h_out as i64, w_out as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
             scpu::cpu_conv3d_fwd_f32(ctx.cpu_device().unwrap(), x, w, bias, stride, padding, &mut out)?
         }
-        DeviceKind::CUDA => scuda::cuda_conv3d_fwd_f32(ctx, x, w, bias, stride, padding, &mut out)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for conv3d")),
+        DomainDispatchMode::NativeCuda => scuda::cuda_conv3d_fwd_f32(ctx, x, w, bias, stride, padding, &mut out)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv3d")),
     }
     Ok(out)
 }
@@ -58,8 +58,8 @@ pub fn conv3d_bwd(
     } else {
         None
     };
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_conv3d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_conv3d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -70,7 +70,7 @@ pub fn conv3d_bwd(
             &mut dw,
             db.as_mut(),
         )?,
-        DeviceKind::CUDA => scuda::cuda_conv3d_bwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_conv3d_bwd_f32(
             ctx,
             dy,
             x,
@@ -81,7 +81,7 @@ pub fn conv3d_bwd(
             &mut dw,
             db.as_mut(),
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for conv3d_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv3d_bwd")),
     }
     Ok((dx, dw, db))
 }
@@ -103,8 +103,8 @@ pub fn conv_transpose2d(
         &[xd[0] as i64, wd[1] as i64, h_out as i64, w_out as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_conv_transpose2d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_conv_transpose2d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             w,
@@ -113,10 +113,10 @@ pub fn conv_transpose2d(
             padding,
             &mut out,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             scuda::cuda_conv_transpose2d_fwd_f32(ctx, x, w, bias, stride, padding, &mut out)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for conv_transpose2d")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv_transpose2d")),
     }
     Ok(out)
 }
@@ -138,8 +138,8 @@ pub fn conv_transpose2d_bwd(
     } else {
         None
     };
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_conv_transpose2d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_conv_transpose2d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -150,7 +150,7 @@ pub fn conv_transpose2d_bwd(
             &mut dw,
             db.as_mut(),
         )?,
-        DeviceKind::CUDA => scuda::cuda_conv_transpose2d_bwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_conv_transpose2d_bwd_f32(
             ctx,
             dy,
             x,
@@ -189,8 +189,8 @@ pub fn deform_conv2d(
         &[xd[0] as i64, wd[0] as i64, h_out as i64, w_out as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_deform_conv2d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_deform_conv2d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             w,
@@ -200,10 +200,10 @@ pub fn deform_conv2d(
             padding,
             &mut out,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             scuda::cuda_deform_conv2d_fwd_f32(ctx, x, w, offset, mask, stride, padding, &mut out)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for deform_conv2d")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for deform_conv2d")),
     }
     Ok(out)
 }
@@ -223,8 +223,8 @@ pub fn deform_conv2d_bwd(
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
     let mut doff = DenseTensor::allocate(ctx, &dims_vec(offset), offset.dtype())?;
     let mut dmask = DenseTensor::allocate(ctx, &dims_vec(mask), mask.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_deform_conv2d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_deform_conv2d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -238,7 +238,7 @@ pub fn deform_conv2d_bwd(
             &mut doff,
             &mut dmask,
         )?,
-        DeviceKind::CUDA => scuda::cuda_deform_conv2d_bwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_deform_conv2d_bwd_f32(
             ctx,
             dy,
             x,
@@ -252,7 +252,7 @@ pub fn deform_conv2d_bwd(
             &mut doff,
             &mut dmask,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for deform_conv2d_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for deform_conv2d_bwd")),
     }
     Ok((dx, dw, doff, dmask))
 }
@@ -270,16 +270,16 @@ pub fn spectral_conv1d(
         &[xd[0] as i64, wd[0] as i64, xd[2] as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_spectral_conv1d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_spectral_conv1d_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             w_real,
             w_imag,
             &mut out,
         )?,
-        DeviceKind::CUDA => scuda::cuda_spectral_conv1d_fwd_f32(ctx, x, w_real, w_imag, &mut out)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for spectral_conv1d")),
+        DomainDispatchMode::NativeCuda => scuda::cuda_spectral_conv1d_fwd_f32(ctx, x, w_real, w_imag, &mut out)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for spectral_conv1d")),
     }
     Ok(out)
 }
@@ -294,8 +294,8 @@ pub fn spectral_conv1d_bwd(
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dwr = DenseTensor::allocate(ctx, &dims_vec(w_real), w_real.dtype())?;
     let mut dwi = DenseTensor::allocate(ctx, &dims_vec(w_imag), w_imag.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_spectral_conv1d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_spectral_conv1d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -305,7 +305,7 @@ pub fn spectral_conv1d_bwd(
             &mut dwr,
             &mut dwi,
         )?,
-        DeviceKind::CUDA => scuda::cuda_spectral_conv1d_bwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_spectral_conv1d_bwd_f32(
             ctx,
             dy,
             x,
@@ -343,8 +343,8 @@ pub fn ssm_scan(
         &[xd[0] as i64, xd[1] as i64, xd[2] as i64, n_state as i64],
         x.dtype(),
     )?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_ssm_scan_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_ssm_scan_fwd_f32(
             ctx.cpu_device().unwrap(),
             x,
             a,
@@ -353,8 +353,8 @@ pub fn ssm_scan(
             &mut y,
             &mut h,
         )?,
-        DeviceKind::CUDA => scuda::cuda_ssm_scan_fwd_f32(ctx, x, a, b_in, c_out, &mut y, &mut h)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for ssm_scan")),
+        DomainDispatchMode::NativeCuda => scuda::cuda_ssm_scan_fwd_f32(ctx, x, a, b_in, c_out, &mut y, &mut h)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for ssm_scan")),
     }
     Ok((y, h))
 }
@@ -373,8 +373,8 @@ pub fn ssm_scan_bwd(
     let mut da = DenseTensor::allocate(ctx, &dims_vec(a), a.dtype())?;
     let mut db = DenseTensor::allocate(ctx, &dims_vec(b_in), b_in.dtype())?;
     let mut dc = DenseTensor::allocate(ctx, &dims_vec(c_out), c_out.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_ssm_scan_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_ssm_scan_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -387,7 +387,7 @@ pub fn ssm_scan_bwd(
             &mut db,
             &mut dc,
         )?,
-        DeviceKind::CUDA => scuda::cuda_ssm_scan_bwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_ssm_scan_bwd_f32(
             ctx,
             dy,
             x,
@@ -400,7 +400,7 @@ pub fn ssm_scan_bwd(
             &mut db,
             &mut dc,
         )?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for ssm_scan_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for ssm_scan_bwd")),
     }
     Ok((dx, da, db, dc))
 }
@@ -436,11 +436,11 @@ pub fn triplet_margin_loss_fwd_bwd(
     let mut da = DenseTensor::allocate(ctx, &d, anchor.dtype())?;
     let mut dp = DenseTensor::allocate(ctx, &d, anchor.dtype())?;
     let mut dn = DenseTensor::allocate(ctx, &d, anchor.dtype())?;
-    let loss = match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_triplet_margin_fwd_bwd_f32(
+    let loss = match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_triplet_margin_fwd_bwd_f32(
             anchor, positive, negative, margin, eps, &mut da, &mut dp, &mut dn,
         )?,
-        DeviceKind::CUDA => scuda::cuda_triplet_margin_fwd_bwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_triplet_margin_fwd_bwd_f32(
             ctx, anchor, positive, negative, margin, eps, &mut da, &mut dp, &mut dn,
         )?,
         _ => {
@@ -466,9 +466,9 @@ pub fn spherical_harmonics_l012(
         return Err(ComputeError::InvalidArgument("spherical_harmonics_l012 expects [N, 3] coords"));
     }
     let mut out = DenseTensor::allocate(ctx, &[coords.dims()[0] as i64, 9], coords.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_spherical_harmonics_l012_f32(coords, &mut out)?,
-        DeviceKind::CUDA => scuda::cuda_spherical_harmonics_l012_f32(ctx, coords, &mut out)?,
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_spherical_harmonics_l012_f32(coords, &mut out)?,
+        DomainDispatchMode::NativeCuda => scuda::cuda_spherical_harmonics_l012_f32(ctx, coords, &mut out)?,
         _ => {
             return Err(ComputeError::InvalidArgument(
                 "unsupported device for spherical_harmonics_l012",
@@ -492,12 +492,12 @@ pub fn e3_cg_tp(
         return Err(ComputeError::InvalidArgument("e3_cg_tp shape mismatch (expected 9-irrep 0⊕1⊕2)"));
     }
     let mut out = DenseTensor::allocate(ctx, &[xd[0] as i64, wd[0] as i64, 9], x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => {
             scpu::cpu_e3_cg_tp_fwd_f32(ctx.cpu_device().unwrap(), x, y_sh, w, &mut out)?
         }
-        DeviceKind::CUDA => scuda::cuda_e3_cg_tp_fwd_f32(ctx, x, y_sh, w, &mut out)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for e3_cg_tp")),
+        DomainDispatchMode::NativeCuda => scuda::cuda_e3_cg_tp_fwd_f32(ctx, x, y_sh, w, &mut out)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for e3_cg_tp")),
     }
     Ok(out)
 }
@@ -513,8 +513,8 @@ pub fn e3_cg_tp_bwd(
     let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
     let mut dy_sh = DenseTensor::allocate(ctx, &dims_vec(y_sh), y_sh.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_e3_cg_tp_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_e3_cg_tp_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             x,
@@ -524,10 +524,10 @@ pub fn e3_cg_tp_bwd(
             &mut dy_sh,
             &mut dw,
         )?,
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             scuda::cuda_e3_cg_tp_bwd_f32(ctx, dy, x, y_sh, w, &mut dx, &mut dy_sh, &mut dw)?
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for e3_cg_tp_bwd")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for e3_cg_tp_bwd")),
     }
     Ok((dx, dy_sh, dw))
 }
@@ -661,8 +661,8 @@ pub fn sparse_conv3d_rulebook(
         return Err(ComputeError::InvalidArgument("sparse_conv3d_rulebook shape mismatch"));
     }
     let mut out = DenseTensor::allocate(ctx, &[fd[0] as i64, wd[2] as i64], feats.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_sparse_conv3d_fwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_sparse_conv3d_fwd_f32(
             ctx.cpu_device().unwrap(),
             feats,
             weight,
@@ -672,7 +672,7 @@ pub fn sparse_conv3d_rulebook(
             &rulebook.out_tap,
             &mut out,
         )?,
-        DeviceKind::CUDA => scuda::cuda_sparse_conv3d_fwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_sparse_conv3d_fwd_f32(
             ctx,
             feats,
             weight,
@@ -707,8 +707,8 @@ pub fn sparse_conv3d_rulebook_bwd(
     } else {
         None
     };
-    match ctx.device_kind() {
-        DeviceKind::CPU => scpu::cpu_sparse_conv3d_bwd_f32(
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_sparse_conv3d_bwd_f32(
             ctx.cpu_device().unwrap(),
             dy,
             feats,
@@ -723,7 +723,7 @@ pub fn sparse_conv3d_rulebook_bwd(
             &mut dweight,
             dbias.as_mut(),
         )?,
-        DeviceKind::CUDA => scuda::cuda_sparse_conv3d_bwd_f32(
+        DomainDispatchMode::NativeCuda => scuda::cuda_sparse_conv3d_bwd_f32(
             ctx,
             dy,
             feats,

@@ -12,6 +12,7 @@
 //!   `synop-hal::CudaGraphService` stream capture + `cuGraphLaunch` replay.
 
 pub mod autodiff;
+pub mod backend_compiler;
 pub mod executor;
 pub mod fused_kernels;
 pub mod ir;
@@ -19,6 +20,10 @@ pub mod passes;
 pub mod tracer;
 
 pub use autodiff::{GradGraphResult, build_ce_backward_graph, build_mse_backward_graph};
+pub use backend_compiler::{
+    CpuGraphBackend, CudaGraphBackend, GraphBackendCompiler, GraphBackendRegistry,
+    resolve_graph_dispatch_mode,
+};
 pub use executor::GraphExecutor;
 pub use ir::{GraphBuilder, IrGraph, IrNode, IrOp, NodeId, ValueId, ValueMeta};
 pub use passes::{

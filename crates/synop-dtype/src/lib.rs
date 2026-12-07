@@ -19,6 +19,7 @@ extern crate std;
 pub mod bitpacked;
 pub mod format;
 pub mod fp8;
+pub mod quad_and_element;
 pub mod quant;
 pub mod scalar;
 pub mod softfloat;
@@ -35,10 +36,16 @@ pub use fp8::{
     F8E3M4, F8E4M3, F8E4M3B11FNUZ, F8E4M3FN, F8E4M3FNUZ, F8E5M2, F8E5M2FNUZ, F8E5M3FNU, F8E8M0FNU,
     Fp8Codec,
 };
+pub use quad_and_element::{
+    cast_dense_bytes, read_dense_elem_c128, write_dense_elem_c128, Complex256, Complex32, QInt32,
+    QInt8, QUInt8, ScalarElement, F128,
+};
 pub use quant::{
-    AmaxComputeAlgo, AwqInt4Codec, BitNet158Codec, BlockAlignmentGuard, DelayedAmaxCalculator,
-    GgufBlockCodec, GgufCodecError, GgufIq2XxsBlock, GgufIq4NlBlock, GgufQ4KBlock, GgufQ4_0Block,
-    GgufQ5KBlock, GgufQ6KBlock, GgufQ8_0Block, GgufScaleUnpacker, GptqInt4Codec,
+    decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, AmaxComputeAlgo, AwqInt4Codec, BitNet158Codec,
+    BlockAlignmentGuard, BnbFp4Codec, DelayedAmaxCalculator, GgufBlockCodec, GgufCodecError,
+    GgufIq1SCodec, GgufIq2XxsBlock, GgufIq3XxsCodec, GgufIq4NlBlock, GgufIq4XsCodec,
+    GgufQ2KCodec, GgufQ3KCodec, GgufQ4KBlock, GgufQ4_0Block, GgufQ4_1Codec, GgufQ5KBlock,
+    GgufQ6KBlock, GgufQ8_0Block, GgufScaleUnpacker, GptqInt4Codec, HqqInt2Codec, HqqInt4Codec,
     MicroscalingBlockView, MicroscalingError, Mxfp4Codec, Mxfp6E2M3Codec, Mxfp6E3M2Codec,
     Mxfp8E4M3Codec, Mxfp8E5M2Codec, Nf4DoubleQuantCodec, Nvfp4TwoLevelCodec, PackedSubByteCodec,
     QuantBlockRegistry, QuantBlockSpec, QuantCodecError, QuantCodecPair, QuantScheme,

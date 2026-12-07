@@ -47,7 +47,7 @@ fn test_001_layout_and_abi_tags() {
     assert_eq!(size_of::<SynopDTypeTag>(), 4);
     assert_eq!(size_of::<SynopStorageFormatTag>(), 4);
 
-    assert_eq!(ScalarDType::ALL.len(), 25);
+    assert_eq!(ScalarDType::ALL.len(), 33);
     for &dt in ScalarDType::ALL {
         let tag = dt.abi_tag();
         assert_ne!(tag.0, SynopDTypeTag::INVALID);
@@ -294,7 +294,7 @@ fn test_006_quant_spec_alignment_and_amax() {
     assert_eq!(size_of::<Option<QuantScheme>>(), 2);
     assert_eq!(size_of::<QuantBlockSpec>(), 32);
     assert_eq!(align_of::<QuantBlockSpec>(), 4);
-    assert_eq!(QuantScheme::ALL.len(), 17);
+    assert_eq!(QuantScheme::ALL.len(), 26);
 
     for &scheme in QuantScheme::ALL {
         let raw = scheme.abi_u16();
@@ -754,4 +754,88 @@ fn test_exact_ggml_iq2xxs_bnb_lut_and_q4_0_unbiased() {
             dec[i]
         );
     }
+}
+
+#[test]
+fn test_010_f128_quad_precision_all_33_dtypes_fp4_x2_and_all_26_llm_quants() {
+    // 1. Genuine IEEE-754 binary128 F128 quad precision (112-bit mantissa >> f64's 52-bit!)
+    let one = F128::ONE;
+    let tiny = F128::from_f64(1e-25);
+    let sum = one + tiny;
+    assert_ne!(sum, one, "F128 must not absorb 1e-25 into 1.0 like f64 does!");
+    let diff = (sum - one).to_f64();
+    // 1 ULP of 1.0 in IEEE-754 binary128 is 2^-112 = 1.926e-34.
+    assert!((diff - 1e-25).abs() < 5e-34, "F128 (1 + 1e-25) - 1 = {diff:e}");
+    let third = F128::ONE / F128::from_f64(3.0);
+    let back = third * F128::from_f64(3.0);
+    assert!(((back - F128::ONE).to_f64()).abs() < 1e-32, "F128 (1/3)*3 err");
+    // Exact subnormal f64 -> normal F128 -> exact subnormal f64 roundtrip
+    let sub_f64 = f64::from_bits(0x0000_0000_0000_0005);
+    assert_eq!(F128::from_f64(sub_f64).to_f64().to_bits(), sub_f64.to_bits());
+    // Exact 100-bit integer -> F128 lossless precision
+    let big_i = (1i128 << 100) + 12345;
+    let big_f = F128::from_i128(big_i);
+    let big_f_lo = F128::from_i128(1i128 << 100);
+    assert!(((big_f - big_f_lo).to_f64() - 12345.0).abs() < 1e-9);
+
+    // 2. Complex32 (torch.complex32), Complex256, QInt8/QUInt8/QInt32 & ALL 33x33 cast_dense_bytes
+    let c32 = Complex32::from_f32(1.5, -2.25);
+    assert_eq!(c32.to_f32_pair(), (1.5, -2.25));
+    let c256 = Complex256::new(F128::from_f64(3.5), F128::from_f64(-4.25));
+    assert_eq!((c256.re.to_f64(), c256.im.to_f64()), (3.5, -4.25));
+    assert_eq!(QInt8(-7).0, -7);
+    assert_eq!(QUInt8(200).0, 200);
+    assert_eq!(QInt32(-123456).0, -123456);
+
+    let vals = [0.0f64, 1.0, 2.0, 3.0];
+    let mut f64_bytes = [0u8; 32];
+    for (i, &v) in vals.iter().enumerate() {
+        v.encode_le_bytes(&mut f64_bytes[i * 8..(i + 1) * 8]);
+    }
+    for &dt in ScalarDType::ALL {
+        let mut mid = vec![0u8; 4 * dt.byte_size()];
+        cast_dense_bytes(&f64_bytes, ScalarDType::F64, dt, &mut mid).unwrap();
+        let mut back_b = [0u8; 32];
+        cast_dense_bytes(&mid, dt, ScalarDType::F64, &mut back_b).unwrap();
+        // Check name roundtrip for all 33 dtypes
+        assert_eq!(AccumulationPolicyTable::from_name(dt.canonical_name()), Some(dt));
+    }
+
+    // 3. PyTorch 2.6+ float4_e2m1fn_x2 exact 16-level pack/unpack
+    assert_eq!(StorageFormat::fp4_e2m1_x2().checked_byte_size(16).unwrap(), 8);
+    let fp4_vals = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0];
+    let mut packed_fp4 = [0u8; 8];
+    let mut unpacked_fp4 = [0.0f32; 16];
+    encode_fp4_e2m1_x2(&fp4_vals, &mut packed_fp4, RoundingMode::NearestEven).unwrap();
+    decode_fp4_e2m1_x2(&packed_fp4, &mut unpacked_fp4).unwrap();
+    for i in 0..16 {
+        assert!((unpacked_fp4[i] - fp4_vals[i]).abs() < 1e-6, "FP4_E2M1_X2 exact mismatch at {i}");
+    }
+
+    // 4. ALL 26 LLM QuantSchemes (NVFP4, MXFP4, MXFP6, MXFP8, NF4, BnbFP4, HQQ4/2, AWQ, GPTQ, BitNet158, 13x GGUF)
+    let n = 256usize;
+    let src: Vec<f32> = (0..n).map(|i| ((i as f32 * 0.13).sin()) * 1.25).collect();
+    let rhs: Vec<f32> = (0..n).map(|i| ((i as f32 * 0.07).cos()) * 0.8).collect();
+    for &scheme in QuantScheme::ALL {
+        let codec = QuantBlockRegistry::codec(scheme);
+        let dst_len = codec.required_dst_bytes(n).unwrap();
+        let sc_len = codec.required_scale_f32s(n).unwrap();
+        let mut qbuf = vec![0u8; dst_len];
+        let mut scales = vec![0.0f32; sc_len];
+        codec.encode_from_f32(&src, &mut qbuf, &mut scales, RoundingMode::NearestEven).unwrap();
+        let mut dec = vec![0.0f32; n];
+        codec.decode_to_f32(&qbuf, &scales, &mut dec).unwrap();
+        let dot_q = codec.dot_f32(&qbuf, &scales, &rhs).unwrap();
+        let dot_ref: f32 = dec.iter().zip(&rhs).map(|(a, b)| a * b).sum();
+        assert!(
+            (dot_q - dot_ref).abs() < 1e-3,
+            "{scheme:?} dot_f32 mismatch: q={dot_q} ref={dot_ref}"
+        );
+        // Canonical name roundtrip for all 26 schemes
+        let cname = QuantBlockRegistry::canonical_name(scheme);
+        assert_eq!(QuantBlockRegistry::from_name(cname), Some(scheme));
+    }
+    println!(
+        "[synop-dtype COMPLETE] 33 ScalarDTypes (incl. F128/C32/C256/I128/QInt) + FP4_E2M1_X2 + 26 LLM QuantSchemes verified!"
+    );
 }

@@ -8,7 +8,8 @@ skinparam defaultFontName "DejaVu Sans"
 
 ' Provided Interfaces
 interface "IUnifiedCompute\n(record / eval(&CompileContext) /\nset_mode / compile_program)" as I_UC
-interface "IExecutableRunner\n(run_program / bind_inputs /\ncache_lookup / Arc<AtomicU64> gen)" as I_EXEC
+interface "IComputeBackendSpi & IBackendRegistry\n(register(Arc<dyn ComputeBackend>) /\nMinimal Primitive Contract + Auto Fallback)" as I_SPI
+interface "IGraphBackendCompiler & IExecutableRunner\n(compile_ir / replay / bind_inputs /\nCpuGraphRuntime / CudaGraphCompiler / External OOT)" as I_EXEC
 
 ' Required Lower & Peer Interfaces
 interface "IOpSchemaSpec\n(from 01b::synop-opschema — OpFlags(u64) /\nOpMeta / LayoutContract / KernelConstraintPred)" as I_OPSCHEMA #E2E8F0
@@ -41,15 +42,18 @@ package "synop-compute::graph (All-Processor Virtualization Core)" #FEE2E2 {
   package "3. Conservative In-Place Proof, 32-Bit Indexing & Program Emission" #DCFCE7 {
     component "LivenessAndInPlaceProver\n(Conservative OverlapProof: TooHard -> SafeCopy New Output Slot\nMulti-Output Pair Check & Size-1 Norm | 3-Tier MemoryDep/AliasDep/OrderDep\nManagedTensorRanges Rev-Alias Lifetime + O(log N) EfficientPeakEstimate\nIndirect-Index Fixed-Point Taint & ProbeAnchored Guard\nDevice-Agnostic Best-Fit / 2D Strip-Packing Single-Slab Planner)" as INPL
     component "KernelScheduleEmitter\n(32b Index Proof [1+sum((sz-1)*|stride_bytes|)<=i32::MAX]\nGranlund-Montgomery IntDivider<u32> + SplitUntil32Bit\ncoalesced_rank Lightweight ABI | Verified 128b/256b Vec & Bool Norm\nBackendKernel::launch(&Precomputed) | Optional 03::IGraphCapture Lowering)" as EMIT
-    component "ExecutableProgramCache\n(Shared 04/09 KernelConstraintPred Router\nCompile-Miss-Only L2 Rotating 2-Stage Pruning Tuner\nArc<AtomicU64> Generation Token — Shared by L2 & L3a JIT)" as PCACHE
+    component "BackendRegistryAndDTypeLowering\n(Zero Hardcoded DeviceKind::CUDA Branches\nCpuBackend / CudaBackend / External OOT Equal Plugins\n3-Tier DType Bridge: Native Typed -> F32 Mixed Accum -> Codec/Cast Fallback)" as BREG
+    component "ExecutableProgramCache\n(Pluggable GraphBackendCompiler SPI [CPU / CUDA / Metal / ROCm / OOT]\nShared 04/09 KernelConstraintPred Router\nCompile-Miss-Only L2 Rotating 2-Stage Pruning Tuner\nArc<AtomicU64> Generation Token — Shared by L2 & L3a JIT)" as PCACHE
     INPL --> EMIT
-    EMIT --> PCACHE
+    EMIT --> BREG
+    BREG --> PCACHE
   }
 }
 
 ' Provided Interfaces
 REC -up- I_UC
 TRIG -up- I_UC
+BREG -up- I_SPI
 PCACHE -up- I_EXEC
 
 ' Internal Pipeline

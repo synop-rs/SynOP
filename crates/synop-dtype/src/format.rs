@@ -54,6 +54,29 @@ impl StorageFormat {
         }
     }
 
+    /// PyTorch 2.6+ `torch.float4_e2m1fn_x2` packed 4-bit float storage (`2 elems / byte`, unscaled).
+    pub const fn fp4_e2m1_x2() -> Self {
+        match CompactFloatSpec::from_spec(FloatSpec::FP4_E2M1FN) {
+            Ok(c) => Self::PackedSubByte(c),
+            Err(_) => panic!("valid FP4_E2M1FN spec"),
+        }
+    }
+
+    /// OCP Microscaling MXFP4 (`32 elems / 16B + E8M0 scale`).
+    pub const fn mxfp4() -> Self {
+        Self::BlockQuantized(QuantScheme::Mxfp4E2M1)
+    }
+
+    /// NVIDIA Blackwell NVFP4 (`16 elems / 8B + E4M3FN block scale + F32 tensor scale`).
+    pub const fn nvfp4() -> Self {
+        Self::BlockQuantized(QuantScheme::Nvfp4E2M1)
+    }
+
+    /// QLoRA NormalFloat4 (`64 elems / 32B + double-quantized scale`).
+    pub const fn nf4() -> Self {
+        Self::BlockQuantized(QuantScheme::Nf4)
+    }
+
     pub const fn quant_block_spec(self) -> Option<QuantBlockSpec> {
         match self {
             Self::BlockQuantized(scheme) => Some(scheme.block_spec()),
@@ -158,7 +181,8 @@ const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
-/// 25 byte-addressable scalar data types (`>= 8` bits, `1B` NonZero-niche enum).
+/// 33 byte-addressable scalar data types (`>= 8` bits, `1B` NonZero-niche enum).
+/// Covers ALL PyTorch 2.6+ scalar/complex/affine-quant types plus IEEE-754 Quad `F128`/`C256` and 9x FP8.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScalarDType {
@@ -171,11 +195,17 @@ pub enum ScalarDType {
     I32 = 7,
     U64 = 8,
     I64 = 9,
+    U128 = 10,
+    I128 = 11,
+    QInt8 = 12,
+    QUInt8 = 13,
+    QInt32 = 14,
     F16 = 16,
     BF16 = 17,
     TF32 = 18,
     F32 = 19,
     F64 = 20,
+    F128 = 21,
     F8E4M3FN = 32,
     F8E5M2 = 33,
     F8E4M3FNUZ = 34,
@@ -185,12 +215,14 @@ pub enum ScalarDType {
     F8E3M4 = 38,
     F8E4M3 = 39,
     F8E4M3B11FNUZ = 40,
+    C32 = 47,
     C64 = 48,
     C128 = 49,
+    C256 = 50,
 }
 
 impl ScalarDType {
-    /// Complete ordered list of all 25 concrete `ScalarDType` variants.
+    /// Complete ordered list of all 33 concrete `ScalarDType` variants.
     pub const ALL: &'static [ScalarDType] = &[
         Self::Bool,
         Self::U8,
@@ -201,11 +233,17 @@ impl ScalarDType {
         Self::I32,
         Self::U64,
         Self::I64,
+        Self::U128,
+        Self::I128,
+        Self::QInt8,
+        Self::QUInt8,
+        Self::QInt32,
         Self::F16,
         Self::BF16,
         Self::TF32,
         Self::F32,
         Self::F64,
+        Self::F128,
         Self::F8E4M3FN,
         Self::F8E5M2,
         Self::F8E4M3FNUZ,
@@ -215,8 +253,10 @@ impl ScalarDType {
         Self::F8E3M4,
         Self::F8E4M3,
         Self::F8E4M3B11FNUZ,
+        Self::C32,
         Self::C64,
         Self::C128,
+        Self::C256,
     ];
 
     pub const fn abi_tag(self) -> SynopDTypeTag {
@@ -228,6 +268,8 @@ impl ScalarDType {
             Self::Bool
             | Self::U8
             | Self::I8
+            | Self::QInt8
+            | Self::QUInt8
             | Self::F8E4M3FN
             | Self::F8E5M2
             | Self::F8E4M3FNUZ
@@ -238,16 +280,19 @@ impl ScalarDType {
             | Self::F8E4M3
             | Self::F8E4M3B11FNUZ => 1,
             Self::U16 | Self::I16 | Self::F16 | Self::BF16 => 2,
-            Self::U32 | Self::I32 | Self::TF32 | Self::F32 => 4,
+            Self::U32 | Self::I32 | Self::QInt32 | Self::TF32 | Self::F32 | Self::C32 => 4,
             Self::U64 | Self::I64 | Self::F64 | Self::C64 => 8,
-            Self::C128 => 16,
+            Self::U128 | Self::I128 | Self::F128 | Self::C128 => 16,
+            Self::C256 => 32,
         }
     }
 
     pub const fn align_bytes(self) -> usize {
         match self {
+            Self::C32 => 2,
             Self::C64 => 4,
             Self::C128 => 8,
+            Self::C256 => 16,
             other => other.byte_size(),
         }
     }
@@ -255,9 +300,10 @@ impl ScalarDType {
     pub const fn category(self) -> DTypeCategory {
         match self {
             Self::Bool => DTypeCategory::Bool,
-            Self::U8 | Self::U16 | Self::U32 | Self::U64 => DTypeCategory::UnsignedInt,
-            Self::I8 | Self::I16 | Self::I32 | Self::I64 => DTypeCategory::SignedInt,
-            Self::F16 | Self::BF16 | Self::TF32 | Self::F32 | Self::F64 => {
+            Self::U8 | Self::U16 | Self::U32 | Self::U64 | Self::U128 => DTypeCategory::UnsignedInt,
+            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::I128 => DTypeCategory::SignedInt,
+            Self::QInt8 | Self::QUInt8 | Self::QInt32 => DTypeCategory::QuantizedAffine,
+            Self::F16 | Self::BF16 | Self::TF32 | Self::F32 | Self::F64 | Self::F128 => {
                 DTypeCategory::StandardFloat
             }
             Self::F8E4M3FN
@@ -269,14 +315,22 @@ impl ScalarDType {
             | Self::F8E3M4
             | Self::F8E4M3
             | Self::F8E4M3B11FNUZ => DTypeCategory::Float8,
-            Self::C64 | Self::C128 => DTypeCategory::Complex,
+            Self::C32 | Self::C64 | Self::C128 | Self::C256 => DTypeCategory::Complex,
         }
     }
 
     pub const fn is_signed(self) -> bool {
         !matches!(
             self,
-            Self::Bool | Self::U8 | Self::U16 | Self::U32 | Self::U64 | Self::F8E8M0FNU | Self::F8E5M3FNU
+            Self::Bool
+                | Self::U8
+                | Self::U16
+                | Self::U32
+                | Self::U64
+                | Self::U128
+                | Self::QUInt8
+                | Self::F8E8M0FNU
+                | Self::F8E5M3FNU
         )
     }
 
@@ -298,6 +352,10 @@ impl ScalarDType {
         )
     }
 
+    pub const fn is_quantized_affine(self) -> bool {
+        matches!(self.category(), DTypeCategory::QuantizedAffine)
+    }
+
     pub const fn is_complex(self) -> bool {
         matches!(self.category(), DTypeCategory::Complex)
     }
@@ -308,8 +366,10 @@ impl ScalarDType {
 
     pub const fn real_component_dtype(self) -> ScalarDType {
         match self {
+            Self::C32 => Self::F16,
             Self::C64 => Self::F32,
             Self::C128 => Self::F64,
+            Self::C256 => Self::F128,
             other => other,
         }
     }
@@ -474,11 +534,17 @@ impl SynopDTypeTag {
     pub const I32: u32 = 7;
     pub const U64: u32 = 8;
     pub const I64: u32 = 9;
+    pub const U128: u32 = 10;
+    pub const I128: u32 = 11;
+    pub const QINT8: u32 = 12;
+    pub const QUINT8: u32 = 13;
+    pub const QINT32: u32 = 14;
     pub const F16: u32 = 16;
     pub const BF16: u32 = 17;
     pub const TF32: u32 = 18;
     pub const F32: u32 = 19;
     pub const F64: u32 = 20;
+    pub const F128: u32 = 21;
     pub const F8E4M3FN: u32 = 32;
     pub const F8E5M2: u32 = 33;
     pub const F8E4M3FNUZ: u32 = 34;
@@ -488,8 +554,10 @@ impl SynopDTypeTag {
     pub const F8E3M4: u32 = 38;
     pub const F8E4M3: u32 = 39;
     pub const F8E4M3B11FNUZ: u32 = 40;
+    pub const C32: u32 = 47;
     pub const C64: u32 = 48;
     pub const C128: u32 = 49;
+    pub const C256: u32 = 50;
 
     pub const fn raw(self) -> u32 {
         self.0
@@ -510,11 +578,17 @@ impl SynopDTypeTag {
             Self::I32 => Ok(ScalarDType::I32),
             Self::U64 => Ok(ScalarDType::U64),
             Self::I64 => Ok(ScalarDType::I64),
+            Self::U128 => Ok(ScalarDType::U128),
+            Self::I128 => Ok(ScalarDType::I128),
+            Self::QINT8 => Ok(ScalarDType::QInt8),
+            Self::QUINT8 => Ok(ScalarDType::QUInt8),
+            Self::QINT32 => Ok(ScalarDType::QInt32),
             Self::F16 => Ok(ScalarDType::F16),
             Self::BF16 => Ok(ScalarDType::BF16),
             Self::TF32 => Ok(ScalarDType::TF32),
             Self::F32 => Ok(ScalarDType::F32),
             Self::F64 => Ok(ScalarDType::F64),
+            Self::F128 => Ok(ScalarDType::F128),
             Self::F8E4M3FN => Ok(ScalarDType::F8E4M3FN),
             Self::F8E5M2 => Ok(ScalarDType::F8E5M2),
             Self::F8E4M3FNUZ => Ok(ScalarDType::F8E4M3FNUZ),
@@ -524,8 +598,10 @@ impl SynopDTypeTag {
             Self::F8E3M4 => Ok(ScalarDType::F8E3M4),
             Self::F8E4M3 => Ok(ScalarDType::F8E4M3),
             Self::F8E4M3B11FNUZ => Ok(ScalarDType::F8E4M3B11FNUZ),
+            Self::C32 => Ok(ScalarDType::C32),
             Self::C64 => Ok(ScalarDType::C64),
             Self::C128 => Ok(ScalarDType::C128),
+            Self::C256 => Ok(ScalarDType::C256),
             other => Err(DTypeFormatError::UnknownDTypeTag(other)),
         }
     }
@@ -559,6 +635,7 @@ pub enum DTypeCategory {
     StandardFloat = 3,
     Float8 = 4,
     Complex = 5,
+    QuantizedAffine = 6,
 }
 
 /// Static cast classification between two dense [`ScalarDType`]s.
@@ -581,36 +658,52 @@ pub struct AccumulationPolicyTable;
 impl AccumulationPolicyTable {
     pub const fn default_gemm_accum(input: ScalarDType) -> ScalarDType {
         match input {
+            ScalarDType::F128 => ScalarDType::F128,
             ScalarDType::F64 => ScalarDType::F64,
-            ScalarDType::C64 => ScalarDType::C64,
+            ScalarDType::C32 | ScalarDType::C64 => ScalarDType::C64,
             ScalarDType::C128 => ScalarDType::C128,
-            ScalarDType::I8 | ScalarDType::U8 | ScalarDType::I16 | ScalarDType::U16 => {
-                ScalarDType::I32
-            }
-            ScalarDType::I32 | ScalarDType::U32 | ScalarDType::I64 | ScalarDType::U64 => {
-                ScalarDType::I64
-            }
+            ScalarDType::C256 => ScalarDType::C256,
+            ScalarDType::I8
+            | ScalarDType::U8
+            | ScalarDType::I16
+            | ScalarDType::U16
+            | ScalarDType::QInt8
+            | ScalarDType::QUInt8 => ScalarDType::I32,
+            ScalarDType::I32
+            | ScalarDType::U32
+            | ScalarDType::I64
+            | ScalarDType::U64
+            | ScalarDType::QInt32 => ScalarDType::I64,
+            ScalarDType::I128 => ScalarDType::I128,
+            ScalarDType::U128 => ScalarDType::U128,
             _ => ScalarDType::F32,
         }
     }
 
     pub const fn default_reduce_accum(input: ScalarDType) -> ScalarDType {
         match input {
-            ScalarDType::Bool | ScalarDType::U8 | ScalarDType::U16 | ScalarDType::U32 => {
+            ScalarDType::Bool | ScalarDType::U8 | ScalarDType::U16 | ScalarDType::U32 | ScalarDType::QUInt8 => {
                 ScalarDType::U64
             }
-            ScalarDType::I8 | ScalarDType::I16 | ScalarDType::I32 | ScalarDType::I64 => {
-                ScalarDType::I64
-            }
+            ScalarDType::I8
+            | ScalarDType::I16
+            | ScalarDType::I32
+            | ScalarDType::I64
+            | ScalarDType::QInt8
+            | ScalarDType::QInt32 => ScalarDType::I64,
             ScalarDType::U64 => ScalarDType::U64,
+            ScalarDType::U128 => ScalarDType::U128,
+            ScalarDType::I128 => ScalarDType::I128,
             ScalarDType::F64 => ScalarDType::F64,
-            ScalarDType::C64 => ScalarDType::C64,
+            ScalarDType::F128 => ScalarDType::F128,
+            ScalarDType::C32 | ScalarDType::C64 => ScalarDType::C64,
             ScalarDType::C128 => ScalarDType::C128,
+            ScalarDType::C256 => ScalarDType::C256,
             _ => ScalarDType::F32,
         }
     }
 
-    /// Deterministic dense binary type promotion (rejects `I64+U64`, `F8E8M0FNU`, and cross-FP8).
+    /// Deterministic dense binary type promotion (PyTorch/NumPy lattice; rejects `I64+U64`, `I128+U128`, `F8E8M0FNU`, cross-FP8, and mixed affine-quant).
     pub const fn promote_dense(
         lhs: ScalarDType,
         rhs: ScalarDType,
@@ -624,6 +717,9 @@ impl AccumulationPolicyTable {
         if matches!(lhs, ScalarDType::F8E8M0FNU) || matches!(rhs, ScalarDType::F8E8M0FNU) {
             return Err(DTypeFormatError::UnsupportedPromotion { lhs, rhs });
         }
+        if lhs.is_quantized_affine() || rhs.is_quantized_affine() {
+            return Err(DTypeFormatError::UnsupportedPromotion { lhs, rhs });
+        }
         if lhs.is_float8() && rhs.is_float8() {
             return Err(DTypeFormatError::UnsupportedPromotion { lhs, rhs });
         }
@@ -633,14 +729,40 @@ impl AccumulationPolicyTable {
         if matches!(rhs, ScalarDType::Bool) {
             return Ok(lhs);
         }
+        if matches!(lhs, ScalarDType::C256) || matches!(rhs, ScalarDType::C256) {
+            return Ok(ScalarDType::C256);
+        }
         if matches!(lhs, ScalarDType::C128) || matches!(rhs, ScalarDType::C128) {
+            if matches!(lhs, ScalarDType::F128) || matches!(rhs, ScalarDType::F128) {
+                return Ok(ScalarDType::C256);
+            }
             return Ok(ScalarDType::C128);
         }
         if matches!(lhs, ScalarDType::C64) || matches!(rhs, ScalarDType::C64) {
+            if matches!(lhs, ScalarDType::F128) || matches!(rhs, ScalarDType::F128) {
+                return Ok(ScalarDType::C256);
+            }
             if matches!(lhs, ScalarDType::F64) || matches!(rhs, ScalarDType::F64) {
                 return Ok(ScalarDType::C128);
             }
             return Ok(ScalarDType::C64);
+        }
+        if matches!(lhs, ScalarDType::C32) || matches!(rhs, ScalarDType::C32) {
+            if matches!(lhs, ScalarDType::F128) || matches!(rhs, ScalarDType::F128) {
+                return Ok(ScalarDType::C256);
+            }
+            if matches!(lhs, ScalarDType::F64) || matches!(rhs, ScalarDType::F64) {
+                return Ok(ScalarDType::C128);
+            }
+            if matches!(lhs, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::TF32)
+                || matches!(rhs, ScalarDType::F32 | ScalarDType::BF16 | ScalarDType::TF32)
+            {
+                return Ok(ScalarDType::C64);
+            }
+            return Ok(ScalarDType::C32);
+        }
+        if matches!(lhs, ScalarDType::F128) || matches!(rhs, ScalarDType::F128) {
+            return Ok(ScalarDType::F128);
         }
         if matches!(lhs, ScalarDType::F64) || matches!(rhs, ScalarDType::F64) {
             return Ok(ScalarDType::F64);
@@ -657,7 +779,6 @@ impl AccumulationPolicyTable {
             return Ok(ScalarDType::F32);
         }
         if lhs.is_floating() || rhs.is_floating() {
-            // Standard float + int/fp8 promotes to the wider float (or F32 for FP8+int).
             return match (lhs, rhs) {
                 (ScalarDType::F16, _) | (_, ScalarDType::F16) => Ok(ScalarDType::F16),
                 (ScalarDType::BF16, _) | (_, ScalarDType::BF16) => Ok(ScalarDType::BF16),
@@ -666,6 +787,16 @@ impl AccumulationPolicyTable {
         }
         // Both are integer types.
         match (lhs, rhs) {
+            (
+                ScalarDType::U128,
+                ScalarDType::I8 | ScalarDType::I16 | ScalarDType::I32 | ScalarDType::I64 | ScalarDType::I128,
+            )
+            | (
+                ScalarDType::I8 | ScalarDType::I16 | ScalarDType::I32 | ScalarDType::I64 | ScalarDType::I128,
+                ScalarDType::U128,
+            ) => Err(DTypeFormatError::UnsupportedPromotion { lhs, rhs }),
+            (ScalarDType::U128, _) | (_, ScalarDType::U128) => Ok(ScalarDType::U128),
+            (ScalarDType::I128, _) | (_, ScalarDType::I128) => Ok(ScalarDType::I128),
             (ScalarDType::U64, ScalarDType::I8 | ScalarDType::I16 | ScalarDType::I32 | ScalarDType::I64)
             | (ScalarDType::I8 | ScalarDType::I16 | ScalarDType::I32 | ScalarDType::I64, ScalarDType::U64) => {
                 Err(DTypeFormatError::UnsupportedPromotion { lhs, rhs })
@@ -693,7 +824,11 @@ impl AccumulationPolicyTable {
         if from as u8 == to as u8 {
             return CastKind::Identity;
         }
-        if matches!(from, ScalarDType::F8E8M0FNU) || matches!(to, ScalarDType::F8E8M0FNU) {
+        if matches!(from, ScalarDType::F8E8M0FNU)
+            || matches!(to, ScalarDType::F8E8M0FNU)
+            || from.is_quantized_affine()
+            || to.is_quantized_affine()
+        {
             return CastKind::RequiresExplicitScale;
         }
         if from.is_complex() && !to.is_complex() {
@@ -727,10 +862,37 @@ impl AccumulationPolicyTable {
             return CastKind::Narrowing;
         }
         match (from, to) {
-            (ScalarDType::F16 | ScalarDType::BF16 | ScalarDType::TF32, ScalarDType::F32 | ScalarDType::F64 | ScalarDType::C64 | ScalarDType::C128) => CastKind::Lossless,
-            (ScalarDType::F32, ScalarDType::F64 | ScalarDType::C64 | ScalarDType::C128) => CastKind::Lossless,
-            (ScalarDType::F64 | ScalarDType::C64, ScalarDType::C128) => CastKind::Lossless,
-            (f, ScalarDType::F32 | ScalarDType::F64) if f.is_float8() => CastKind::Lossless,
+            (
+                ScalarDType::F16,
+                ScalarDType::F32
+                | ScalarDType::F64
+                | ScalarDType::F128
+                | ScalarDType::C32
+                | ScalarDType::C64
+                | ScalarDType::C128
+                | ScalarDType::C256,
+            ) => CastKind::Lossless,
+            (
+                ScalarDType::BF16 | ScalarDType::TF32,
+                ScalarDType::F32
+                | ScalarDType::F64
+                | ScalarDType::F128
+                | ScalarDType::C64
+                | ScalarDType::C128
+                | ScalarDType::C256,
+            ) => CastKind::Lossless,
+            (
+                ScalarDType::F32 | ScalarDType::C32,
+                ScalarDType::F64 | ScalarDType::F128 | ScalarDType::C64 | ScalarDType::C128 | ScalarDType::C256,
+            ) => CastKind::Lossless,
+            (
+                ScalarDType::F64 | ScalarDType::C64,
+                ScalarDType::F128 | ScalarDType::C128 | ScalarDType::C256,
+            ) => CastKind::Lossless,
+            (ScalarDType::F128 | ScalarDType::C128, ScalarDType::C256) => CastKind::Lossless,
+            (f, ScalarDType::F32 | ScalarDType::F64 | ScalarDType::F128) if f.is_float8() => {
+                CastKind::Lossless
+            }
             _ => CastKind::Narrowing,
         }
     }
@@ -746,11 +908,17 @@ impl AccumulationPolicyTable {
             "i32" | "int32" => Some(ScalarDType::I32),
             "u64" | "uint64" => Some(ScalarDType::U64),
             "i64" | "int64" => Some(ScalarDType::I64),
-            "f16" | "float16" => Some(ScalarDType::F16),
+            "u128" | "uint128" => Some(ScalarDType::U128),
+            "i128" | "int128" => Some(ScalarDType::I128),
+            "qint8" => Some(ScalarDType::QInt8),
+            "quint8" => Some(ScalarDType::QUInt8),
+            "qint32" => Some(ScalarDType::QInt32),
+            "f16" | "float16" | "half" => Some(ScalarDType::F16),
             "bf16" | "bfloat16" => Some(ScalarDType::BF16),
             "tf32" | "tfloat32" => Some(ScalarDType::TF32),
-            "f32" | "float32" => Some(ScalarDType::F32),
-            "f64" | "float64" => Some(ScalarDType::F64),
+            "f32" | "float32" | "float" => Some(ScalarDType::F32),
+            "f64" | "float64" | "double" => Some(ScalarDType::F64),
+            "f128" | "float128" | "quad" => Some(ScalarDType::F128),
             "f8e4m3fn" | "float8_e4m3fn" => Some(ScalarDType::F8E4M3FN),
             "f8e5m2" | "float8_e5m2" => Some(ScalarDType::F8E5M2),
             "f8e4m3fnuz" | "float8_e4m3fnuz" => Some(ScalarDType::F8E4M3FNUZ),
@@ -760,8 +928,10 @@ impl AccumulationPolicyTable {
             "f8e3m4" | "float8_e3m4" => Some(ScalarDType::F8E3M4),
             "f8e4m3" | "float8_e4m3" => Some(ScalarDType::F8E4M3),
             "f8e4m3b11fnuz" | "float8_e4m3b11fnuz" => Some(ScalarDType::F8E4M3B11FNUZ),
-            "c64" | "complex64" => Some(ScalarDType::C64),
-            "c128" | "complex128" => Some(ScalarDType::C128),
+            "c32" | "complex32" | "chalf" => Some(ScalarDType::C32),
+            "c64" | "complex64" | "cfloat" => Some(ScalarDType::C64),
+            "c128" | "complex128" | "cdouble" => Some(ScalarDType::C128),
+            "c256" | "complex256" | "cquad" => Some(ScalarDType::C256),
             _ => None,
         }
     }
@@ -777,11 +947,17 @@ impl AccumulationPolicyTable {
             ScalarDType::I32 => "int32",
             ScalarDType::U64 => "uint64",
             ScalarDType::I64 => "int64",
+            ScalarDType::U128 => "uint128",
+            ScalarDType::I128 => "int128",
+            ScalarDType::QInt8 => "qint8",
+            ScalarDType::QUInt8 => "quint8",
+            ScalarDType::QInt32 => "qint32",
             ScalarDType::F16 => "float16",
             ScalarDType::BF16 => "bfloat16",
             ScalarDType::TF32 => "tfloat32",
             ScalarDType::F32 => "float32",
             ScalarDType::F64 => "float64",
+            ScalarDType::F128 => "float128",
             ScalarDType::F8E4M3FN => "float8_e4m3fn",
             ScalarDType::F8E5M2 => "float8_e5m2",
             ScalarDType::F8E4M3FNUZ => "float8_e4m3fnuz",
@@ -791,8 +967,10 @@ impl AccumulationPolicyTable {
             ScalarDType::F8E3M4 => "float8_e3m4",
             ScalarDType::F8E4M3 => "float8_e4m3",
             ScalarDType::F8E4M3B11FNUZ => "float8_e4m3b11fnuz",
+            ScalarDType::C32 => "complex32",
             ScalarDType::C64 => "complex64",
             ScalarDType::C128 => "complex128",
+            ScalarDType::C256 => "complex256",
         }
     }
 }

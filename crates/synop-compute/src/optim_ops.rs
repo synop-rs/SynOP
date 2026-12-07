@@ -2,7 +2,8 @@
 //! `PReLU`, `LogSoftmax`, `GeGLU`, and Enhanced Losses (`NLLLoss`, `CrossEntropyEx`, `SmoothL1`,
 //! `CosineEmbedding`, `MarginRanking`).
 
-use synop_hal::{CopyEndpoint, DeviceKind};
+use synop_hal::CopyEndpoint;
+use crate::backend::{copy_back_inplace, resolve_dispatch_mode, shared_cpu_bridge_ctx, DomainDispatchMode};
 
 use crate::kernels::optim_cpu::{self as ocpu, LossReduction};
 use crate::kernels::optim_cuda as ocuda;
@@ -25,10 +26,19 @@ pub fn sgd_fused_step(
     nesterov: bool,
     step: u32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_sgd_fused_step(param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
-        DeviceKind::CUDA => ocuda::cuda_sgd_fused_step(ctx, param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for sgd_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_sgd_fused_step(param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_sgd_fused_step(ctx, param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let mut ph = param.to_device(ctx, &cpu)?;
+            let gh = grad.to_device(ctx, &cpu)?;
+            let mut vh = vel.to_device(ctx, &cpu)?;
+            ocpu::cpu_sgd_fused_step(&mut ph, &gh, &mut vh, lr, momentum, dampening, weight_decay, nesterov, step)?;
+            copy_back_inplace(&cpu, &ph, ctx, param)?;
+            copy_back_inplace(&cpu, &vh, ctx, vel)?;
+            Ok(())
+        }
     }
 }
 
@@ -48,10 +58,28 @@ pub fn adam_fused_step(
     decoupled_wd: bool,
     step: u32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_adam_fused_step(param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
-        DeviceKind::CUDA => ocuda::cuda_adam_fused_step(ctx, param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for adam_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_adam_fused_step(param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_adam_fused_step(ctx, param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
+        DomainDispatchMode::HostBridged => {
+            let cpu = shared_cpu_bridge_ctx()?;
+            let mut ph = param.to_device(ctx, &cpu)?;
+            let gh = grad.to_device(ctx, &cpu)?;
+            let mut mh = m.to_device(ctx, &cpu)?;
+            let mut vh = v.to_device(ctx, &cpu)?;
+            let mut vmh = match v_max.as_deref() {
+                Some(vm) => Some(vm.to_device(ctx, &cpu)?),
+                None => None,
+            };
+            ocpu::cpu_adam_fused_step(&mut ph, &gh, &mut mh, &mut vh, vmh.as_mut(), lr, beta1, beta2, eps, weight_decay, decoupled_wd, step)?;
+            copy_back_inplace(&cpu, &ph, ctx, param)?;
+            copy_back_inplace(&cpu, &mh, ctx, m)?;
+            copy_back_inplace(&cpu, &vh, ctx, v)?;
+            if let (Some(vmh_t), Some(vm_dev)) = (vmh, v_max) {
+                copy_back_inplace(&cpu, &vmh_t, ctx, vm_dev)?;
+            }
+            Ok(())
+        }
     }
 }
 
@@ -70,10 +98,10 @@ pub fn rmsprop_fused_step(
     momentum: f32,
     centered: bool,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_rmsprop_fused_step(param, grad, v, buf, g_avg, lr, alpha, eps, weight_decay, momentum, centered),
-        DeviceKind::CUDA => ocuda::cuda_rmsprop_fused_step(ctx, param, grad, v, buf, g_avg, lr, alpha, eps, weight_decay, momentum, centered),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for rmsprop_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_rmsprop_fused_step(param, grad, v, buf, g_avg, lr, alpha, eps, weight_decay, momentum, centered),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_rmsprop_fused_step(ctx, param, grad, v, buf, g_avg, lr, alpha, eps, weight_decay, momentum, centered),
+        DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for rmsprop_fused_step")),
     }
 }
 
@@ -89,10 +117,10 @@ pub fn adagrad_fused_step(
     eps: f32,
     step: u32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_adagrad_fused_step(param, grad, sum_sq, lr, lr_decay, weight_decay, eps, step),
-        DeviceKind::CUDA => ocuda::cuda_adagrad_fused_step(ctx, param, grad, sum_sq, lr, lr_decay, weight_decay, eps, step),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for adagrad_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_adagrad_fused_step(param, grad, sum_sq, lr, lr_decay, weight_decay, eps, step),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_adagrad_fused_step(ctx, param, grad, sum_sq, lr, lr_decay, weight_decay, eps, step),
+        DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for adagrad_fused_step")),
     }
 }
 
@@ -108,10 +136,10 @@ pub fn adadelta_fused_step(
     eps: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_adadelta_fused_step(param, grad, sq_avg, acc_delta, lr, rho, eps, weight_decay),
-        DeviceKind::CUDA => ocuda::cuda_adadelta_fused_step(ctx, param, grad, sq_avg, acc_delta, lr, rho, eps, weight_decay),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for adadelta_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_adadelta_fused_step(param, grad, sq_avg, acc_delta, lr, rho, eps, weight_decay),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_adadelta_fused_step(ctx, param, grad, sq_avg, acc_delta, lr, rho, eps, weight_decay),
+        DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for adadelta_fused_step")),
     }
 }
 
@@ -133,10 +161,10 @@ pub fn nadam_fused_step(
     prod_mu_next: f32,
     step: u32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_nadam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step),
-        DeviceKind::CUDA => ocuda::cuda_nadam_fused_step(ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for nadam_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_nadam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_nadam_fused_step(ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step),
+        DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for nadam_fused_step")),
     }
 }
 
@@ -154,10 +182,10 @@ pub fn radam_fused_step(
     weight_decay: f32,
     step: u32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_radam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step),
-        DeviceKind::CUDA => ocuda::cuda_radam_fused_step(ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for radam_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_radam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_radam_fused_step(ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step),
+        DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for radam_fused_step")),
     }
 }
 
@@ -172,10 +200,10 @@ pub fn lion_fused_step(
     beta2: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_lion_fused_step(param, grad, m, lr, beta1, beta2, weight_decay),
-        DeviceKind::CUDA => ocuda::cuda_lion_fused_step(ctx, param, grad, m, lr, beta1, beta2, weight_decay),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for lion_fused_step")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_lion_fused_step(param, grad, m, lr, beta1, beta2, weight_decay),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_lion_fused_step(ctx, param, grad, m, lr, beta1, beta2, weight_decay),
+        DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for lion_fused_step")),
     }
 }
 
@@ -192,7 +220,7 @@ pub fn adafactor_step(
     clip_threshold: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
-    if ctx.device_kind() == DeviceKind::CPU {
+    if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCpu {
         return ocpu::cpu_adafactor_step(param, grad, v_row, v_col, lr, beta2_t, eps1, clip_threshold, weight_decay);
     }
     // Exact FP64-accumulated Adafactor factored row/col moment update on CUDA (writes updated tensors back in-place).
@@ -262,19 +290,19 @@ pub fn unscale_and_check_finite(
     grad: &mut DenseTensor,
     inv_scale: f32,
 ) -> ComputeResult<bool> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_unscale_and_check_finite(grad, inv_scale),
-        DeviceKind::CUDA => ocuda::cuda_unscale_and_check_finite(ctx, grad, inv_scale),
-        _ => Err(ComputeError::InvalidArgument("unsupported device for unscale_and_check_finite")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_unscale_and_check_finite(grad, inv_scale),
+        DomainDispatchMode::NativeCuda => ocuda::cuda_unscale_and_check_finite(ctx, grad, inv_scale),
+        DomainDispatchMode::HostBridged => Err(ComputeError::InvalidArgument("unsupported device for unscale_and_check_finite")),
     }
 }
 
 pub fn prelu(ctx: &ComputeContext, x: &DenseTensor, weight: &DenseTensor) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_prelu_fwd_f32(x, weight, &mut out)?,
-        DeviceKind::CUDA => ocuda::cuda_prelu_fwd_f32(ctx, x, weight, &mut out)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for prelu")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_prelu_fwd_f32(x, weight, &mut out)?,
+        DomainDispatchMode::NativeCuda => ocuda::cuda_prelu_fwd_f32(ctx, x, weight, &mut out)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for prelu")),
     }
     Ok(out)
 }
@@ -287,20 +315,20 @@ pub fn prelu_bwd(
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     let mut dw = DenseTensor::allocate(ctx, &dims_i64(weight), weight.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_prelu_bwd_f32(dy, x, weight, &mut dx, &mut dw)?,
-        DeviceKind::CUDA => ocuda::cuda_prelu_bwd_f32(ctx, dy, x, weight, &mut dx, &mut dw)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for prelu_bwd")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_prelu_bwd_f32(dy, x, weight, &mut dx, &mut dw)?,
+        DomainDispatchMode::NativeCuda => ocuda::cuda_prelu_bwd_f32(ctx, dy, x, weight, &mut dx, &mut dw)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for prelu_bwd")),
     }
     Ok((dx, dw))
 }
 
 pub fn log_softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_log_softmax_fwd_f32(x, &mut out)?,
-        DeviceKind::CUDA => ocuda::cuda_log_softmax_fwd_f32(ctx, x, &mut out)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for log_softmax")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_log_softmax_fwd_f32(x, &mut out)?,
+        DomainDispatchMode::NativeCuda => ocuda::cuda_log_softmax_fwd_f32(ctx, x, &mut out)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for log_softmax")),
     }
     Ok(out)
 }
@@ -311,20 +339,20 @@ pub fn log_softmax_bwd(
     y: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(y), y.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_log_softmax_bwd_f32(dy, y, &mut dx)?,
-        DeviceKind::CUDA => ocuda::cuda_log_softmax_bwd_f32(ctx, dy, y, &mut dx)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for log_softmax_bwd")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_log_softmax_bwd_f32(dy, y, &mut dx)?,
+        DomainDispatchMode::NativeCuda => ocuda::cuda_log_softmax_bwd_f32(ctx, dy, y, &mut dx)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for log_softmax_bwd")),
     }
     Ok(dx)
 }
 
 pub fn geglu(ctx: &ComputeContext, gate: &DenseTensor, up: &DenseTensor) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_i64(gate), gate.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_geglu_fwd_f32(ctx.cpu_device().unwrap(), gate, up, &mut out)?,
-        DeviceKind::CUDA => ocuda::cuda_geglu_fwd_f32(ctx, gate, up, &mut out)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for geglu")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_geglu_fwd_f32(ctx.cpu_device().unwrap(), gate, up, &mut out)?,
+        DomainDispatchMode::NativeCuda => ocuda::cuda_geglu_fwd_f32(ctx, gate, up, &mut out)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for geglu")),
     }
     Ok(out)
 }
@@ -337,10 +365,10 @@ pub fn geglu_bwd(
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
     let mut dgate = DenseTensor::allocate(ctx, &dims_i64(gate), gate.dtype())?;
     let mut dup = DenseTensor::allocate(ctx, &dims_i64(up), up.dtype())?;
-    match ctx.device_kind() {
-        DeviceKind::CPU => ocpu::cpu_geglu_bwd_f32(ctx.cpu_device().unwrap(), dy, gate, up, &mut dgate, &mut dup)?,
-        DeviceKind::CUDA => ocuda::cuda_geglu_bwd_f32(ctx, dy, gate, up, &mut dgate, &mut dup)?,
-        _ => return Err(ComputeError::InvalidArgument("unsupported device for geglu_bwd")),
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => ocpu::cpu_geglu_bwd_f32(ctx.cpu_device().unwrap(), dy, gate, up, &mut dgate, &mut dup)?,
+        DomainDispatchMode::NativeCuda => ocuda::cuda_geglu_bwd_f32(ctx, dy, gate, up, &mut dgate, &mut dup)?,
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for geglu_bwd")),
     }
     Ok((dgate, dup))
 }

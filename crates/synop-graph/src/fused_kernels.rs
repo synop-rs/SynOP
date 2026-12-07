@@ -5,9 +5,13 @@
 //!   and tiled `MatMul` with `transpose_a = true` — all with ZERO runtime allocations so the
 //!   entire forward + rematerialization + backward graph captures cleanly into `CUgraphExec`!
 
-use synop_compute::{ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use synop_compute::{
+    ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor, DomainDispatchMode,
+};
 use synop_dtype::ScalarDType;
 use synop_hal::{DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid, blis_gemm_f32};
+
+use crate::backend_compiler::resolve_graph_dispatch_mode;
 
 const CUDA_GRAPH_KERNELS_SRC: &str = r#"
 extern "C" {
@@ -647,8 +651,8 @@ pub fn add_into(
     out: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, numel)?;
             let bs_ = cpu_f32_ref(b, numel)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -656,7 +660,7 @@ pub fn add_into(
                 os[i] = as_[i] + bs_[i];
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_add")?;
             let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
             ctx.device().launch(
@@ -666,7 +670,7 @@ pub fn add_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -678,8 +682,8 @@ pub fn sub_into(
     out: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, numel)?;
             let bs_ = cpu_f32_ref(b, numel)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -687,7 +691,7 @@ pub fn sub_into(
                 os[i] = as_[i] - bs_[i];
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_sub")?;
             let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
             ctx.device().launch(
@@ -697,7 +701,7 @@ pub fn sub_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -709,8 +713,8 @@ pub fn mul_into(
     out: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, numel)?;
             let bs_ = cpu_f32_ref(b, numel)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -718,7 +722,7 @@ pub fn mul_into(
                 os[i] = as_[i] * bs_[i];
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_mul")?;
             let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
             ctx.device().launch(
@@ -728,7 +732,7 @@ pub fn mul_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -740,8 +744,8 @@ pub fn scale_into(
     out: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let factor = f32::from_bits(factor_bits);
             let xs = cpu_f32_ref(x, numel)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -749,7 +753,7 @@ pub fn scale_into(
                 os[i] = xs[i] * factor;
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_scale")?;
             let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
             ctx.device().launch(
@@ -763,7 +767,7 @@ pub fn scale_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -775,15 +779,15 @@ pub fn activation_into(
     out: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, numel)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
             for i in 0..numel {
                 os[i] = cpu_apply_act(xs[i], op);
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_act")?;
             let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
             ctx.device().launch(
@@ -797,7 +801,7 @@ pub fn activation_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -810,8 +814,8 @@ pub fn activation_bwd_into(
     out: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, numel)?;
             let xs = cpu_f32_ref(x, numel)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -819,7 +823,7 @@ pub fn activation_bwd_into(
                 os[i] = dys[i] * cpu_apply_act_deriv(xs[i], op);
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_act_bwd")?;
             let bufs: [&dyn DeviceBuffer; 3] = [dy.buffer(), x.buffer(), out.buffer()];
             ctx.device().launch(
@@ -833,7 +837,7 @@ pub fn activation_bwd_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -849,8 +853,8 @@ pub fn add_bias_into(
     let dim = dims[axis] as usize;
     let inner: usize = dims[axis + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);
     let numel: usize = dims.iter().map(|&d| d as usize).product();
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, numel)?;
             let bs = cpu_f32_ref(bias, dim)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -858,7 +862,7 @@ pub fn add_bias_into(
                 os[i] = xs[i] + bs[(i / inner) % dim];
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_add_bias")?;
             let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), bias.buffer(), out.buffer()];
             ctx.device().launch(
@@ -872,7 +876,7 @@ pub fn add_bias_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -888,8 +892,8 @@ pub fn bias_bwd_into(
     let outer: usize = dy_dims[..axis].iter().map(|&d| d as usize).product::<usize>().max(1);
     let inner: usize = dy_dims[axis + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);
     let numel = outer * dim * inner;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, numel)?;
             let os = unsafe { cpu_f32_mut(out, dim) };
             os.fill(0.0);
@@ -904,7 +908,7 @@ pub fn bias_bwd_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_bias_bwd")?;
             let bufs: [&dyn DeviceBuffer; 2] = [dy.buffer(), out.buffer()];
             ctx.device().launch(
@@ -918,7 +922,7 @@ pub fn bias_bwd_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -937,8 +941,8 @@ pub fn fused_bias_act_into(
     let dim = dims[axis] as usize;
     let inner: usize = dims[axis + 1..].iter().map(|&d| d as usize).product::<usize>().max(1);
     let numel: usize = dims.iter().map(|&d| d as usize).product();
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, numel)?;
             let bs = cpu_f32_ref(bias, dim)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -946,7 +950,7 @@ pub fn fused_bias_act_into(
                 os[i] = cpu_apply_act(xs[i] + bs[(i / inner) % dim], op);
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_fused_bias_act")?;
             let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), bias.buffer(), out.buffer()];
             ctx.device().launch(
@@ -960,7 +964,7 @@ pub fn fused_bias_act_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -975,8 +979,8 @@ pub fn rmsnorm_into(
     out: &DenseTensor,
 ) -> ComputeResult<()> {
     let eps = f32::from_bits(eps_bits);
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, rows * cols)?;
             let ws = cpu_f32_ref(w, cols)?;
             let os = unsafe { cpu_f32_mut(out, rows * cols) };
@@ -993,7 +997,7 @@ pub fn rmsnorm_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_rmsnorm")?;
             let bufs: [&dyn DeviceBuffer; 3] = [x.buffer(), w.buffer(), out.buffer()];
             ctx.device().launch(
@@ -1007,7 +1011,7 @@ pub fn rmsnorm_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1025,8 +1029,8 @@ pub fn rmsnorm_bwd_into(
     out_dw: &DenseTensor,
 ) -> ComputeResult<()> {
     let eps = f32::from_bits(eps_bits);
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, rows * cols)?;
             let xs = cpu_f32_ref(x, rows * cols)?;
             let ws = cpu_f32_ref(w, cols)?;
@@ -1052,7 +1056,7 @@ pub fn rmsnorm_bwd_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let kz = compile_g_fn(ctx, "synop_g_zero")?;
             ctx.device().launch(
                 ctx.stream().as_ref(),
@@ -1083,7 +1087,7 @@ pub fn rmsnorm_bwd_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1102,8 +1106,8 @@ pub fn fused_add_rmsnorm_into(
     out_norm: &DenseTensor,
 ) -> ComputeResult<()> {
     let eps = f32::from_bits(eps_bits);
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, rows * cols)?;
             let bs_ = cpu_f32_ref(b, rows * cols)?;
             let ws = cpu_f32_ref(w, cols)?;
@@ -1123,7 +1127,7 @@ pub fn fused_add_rmsnorm_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_fused_add_rmsnorm")?;
             let bufs: [&dyn DeviceBuffer; 5] = [
                 a.buffer(),
@@ -1143,7 +1147,7 @@ pub fn fused_add_rmsnorm_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1155,8 +1159,8 @@ pub fn swiglu_into(
     out: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let gs = cpu_f32_ref(gate, numel)?;
             let us = cpu_f32_ref(up, numel)?;
             let os = unsafe { cpu_f32_mut(out, numel) };
@@ -1165,7 +1169,7 @@ pub fn swiglu_into(
                 os[i] = (g / (1.0 + (-g).exp())) * us[i];
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_swiglu")?;
             let bufs: [&dyn DeviceBuffer; 3] = [gate.buffer(), up.buffer(), out.buffer()];
             ctx.device().launch(
@@ -1175,7 +1179,7 @@ pub fn swiglu_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1189,8 +1193,8 @@ pub fn swiglu_bwd_into(
     out_dup: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, numel)?;
             let gs = cpu_f32_ref(gate, numel)?;
             let us = cpu_f32_ref(up, numel)?;
@@ -1207,7 +1211,7 @@ pub fn swiglu_bwd_into(
                 du[i] = go * silu_g;
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_swiglu_bwd")?;
             let bufs: [&dyn DeviceBuffer; 5] = [
                 dy.buffer(),
@@ -1223,7 +1227,7 @@ pub fn swiglu_bwd_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1236,8 +1240,8 @@ pub fn mse_loss_grad_into(
     out_dpred: &DenseTensor,
     numel: usize,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let ps = cpu_f32_ref(pred, numel)?;
             let ts = cpu_f32_ref(target, numel)?;
             let ls = unsafe { cpu_f32_mut(out_loss, 1) };
@@ -1252,7 +1256,7 @@ pub fn mse_loss_grad_into(
             }
             ls[0] = (sq / numel as f64) as f32;
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_mse_loss_grad")?;
             let bufs: [&dyn DeviceBuffer; 4] = [
                 pred.buffer(),
@@ -1267,7 +1271,7 @@ pub fn mse_loss_grad_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1284,8 +1288,8 @@ pub fn matmul_into(
     transpose_b: bool,
     out: &DenseTensor,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, m * k)?;
             let bs_ = cpu_f32_ref(b, n * k)?;
             let os = unsafe { cpu_f32_mut(out, m * n) };
@@ -1309,7 +1313,7 @@ pub fn matmul_into(
                 });
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             if !transpose_a {
                 let blas = ctx
                     .cuda_blas()
@@ -1348,7 +1352,7 @@ pub fn matmul_into(
                 )?;
             }
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1370,8 +1374,8 @@ pub fn embedding_into(
     dim: usize,
     out: &DenseTensor,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let ts = table.as_host_f32()?;
             let is = ids.as_host_u32()?;
             let os = unsafe { cpu_f32_mut(out, seq * dim) };
@@ -1380,7 +1384,7 @@ pub fn embedding_into(
                 os[s * dim..(s + 1) * dim].copy_from_slice(&ts[tok * dim..(tok + 1) * dim]);
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_embedding")?;
             let bufs: [&dyn DeviceBuffer; 3] = [table.buffer(), ids.buffer(), out.buffer()];
             ctx.device().launch(
@@ -1390,7 +1394,7 @@ pub fn embedding_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1404,8 +1408,8 @@ pub fn embedding_bwd_into(
     dim: usize,
     dtable: &DenseTensor,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, seq * dim)?;
             let is = ids.as_host_u32()?;
             let dt = unsafe { cpu_f32_mut(dtable, vocab * dim) };
@@ -1417,7 +1421,7 @@ pub fn embedding_bwd_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let kz = compile_g_fn(ctx, "synop_g_zero")?;
             ctx.device().launch(
                 ctx.stream().as_ref(),
@@ -1434,7 +1438,7 @@ pub fn embedding_bwd_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1452,8 +1456,8 @@ pub fn rope_into(
 ) -> ComputeResult<()> {
     let half = head_dim / 2;
     let theta = f32::from_bits(theta_bits);
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, seq * n_heads * head_dim)?;
             let os = unsafe { cpu_f32_mut(out, seq * n_heads * head_dim) };
             for s in 0..seq {
@@ -1472,7 +1476,7 @@ pub fn rope_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_rope")?;
             let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
             let total = seq * n_heads * half;
@@ -1487,7 +1491,7 @@ pub fn rope_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1504,8 +1508,8 @@ pub fn causal_sdpa_into(
     out: &DenseTensor,
 ) -> ComputeResult<()> {
     let stride = n_heads * head_dim;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let qs = cpu_f32_ref(q, seq * stride)?;
             let ks = cpu_f32_ref(k_t, seq * stride)?;
             let vs = cpu_f32_ref(v, seq * stride)?;
@@ -1540,7 +1544,7 @@ pub fn causal_sdpa_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let kern = compile_g_fn(ctx, "synop_g_causal_sdpa_fwd")?;
             let bufs: [&dyn DeviceBuffer; 4] = [q.buffer(), k_t.buffer(), v.buffer(), out.buffer()];
             ctx.device().launch(
@@ -1554,7 +1558,7 @@ pub fn causal_sdpa_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1576,8 +1580,8 @@ pub fn causal_sdpa_bwd_into(
 ) -> ComputeResult<()> {
     let stride = n_heads * head_dim;
     let total = seq * stride;
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, total)?;
             let qs = cpu_f32_ref(q, total)?;
             let ks = cpu_f32_ref(k_t, total)?;
@@ -1631,7 +1635,7 @@ pub fn causal_sdpa_bwd_into(
                 }
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let kz = compile_g_fn(ctx, "synop_g_zero")?;
             for buf in [dk.buffer(), dv.buffer()] {
                 ctx.device().launch(
@@ -1657,7 +1661,7 @@ pub fn causal_sdpa_bwd_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1671,8 +1675,8 @@ pub fn ce_loss_grad_into(
     out_loss: &DenseTensor,
     dlogits: &DenseTensor,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let ls = cpu_f32_ref(logits, rows * vocab)?;
             let ts = targets.as_host_u32()?;
             let ol = unsafe { cpu_f32_mut(out_loss, 1) };
@@ -1695,7 +1699,7 @@ pub fn ce_loss_grad_into(
             }
             ol[0] = (sum_l * inv_r) as f32;
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_ce_loss_grad")?;
             let bufs: [&dyn DeviceBuffer; 4] = [logits.buffer(), targets.buffer(), out_loss.buffer(), dlogits.buffer()];
             ctx.device().launch(
@@ -1705,18 +1709,18 @@ pub fn ce_loss_grad_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
 
 pub fn inc_u32_into(ctx: &ComputeContext, counter: &DenseTensor) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let c = unsafe { cpu_u32_mut(counter, 1) };
             c[0] += 1;
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_inc_u32")?;
             ctx.device().launch(
                 ctx.stream().as_ref(),
@@ -1725,7 +1729,7 @@ pub fn inc_u32_into(ctx: &ComputeContext, counter: &DenseTensor) -> ComputeResul
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }
@@ -1745,8 +1749,8 @@ pub fn adamw_in_graph_into(
     eps: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
-    match ctx.device_kind() {
-        DeviceKind::CPU => {
+    match resolve_graph_dispatch_mode(ctx.device_kind())? {
+        DomainDispatchMode::NativeCpu => {
             let step = step_buf.as_host_u32()?[0] as i32;
             let bc1 = 1.0 - beta1.powi(step);
             let bc2 = 1.0 - beta2.powi(step);
@@ -1764,7 +1768,7 @@ pub fn adamw_in_graph_into(
                 ps[i] = pv - lr * (mi / bc1) / ((vi / bc2).sqrt() + eps);
             }
         }
-        DeviceKind::CUDA => {
+        DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_adamw_in_graph")?;
             let bufs: [&dyn DeviceBuffer; 5] = [param.buffer(), grad.buffer(), m.buffer(), v.buffer(), step_buf.buffer()];
             ctx.device().launch(
@@ -1785,7 +1789,7 @@ pub fn adamw_in_graph_into(
                 &ctx.exec_ctx(),
             )?;
         }
-        _ => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
+        DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device in synop-graph")),
     }
     Ok(())
 }

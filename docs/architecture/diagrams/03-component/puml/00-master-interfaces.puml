@@ -7,10 +7,10 @@ skinparam componentStyle uml2
 skinparam linetype ortho
 skinparam defaultFontName "DejaVu Sans"
 
-interface "INumericSpec\n(Pure-Int FloatSpec / QuantBlockSpec / QuantCodecPair)" as I_NUM
+interface "INumericSpec\n(33x ScalarDType incl. F128/C32/C256/QInt | ScalarElement\n25x QuantScheme: NVFP4/MXFP4/FP4_X2/NF4/HQQ/GGUF | DTypePromotion)" as I_NUM
 interface "IOpSchemaSpec\n(define_opset! / OpFlags(u64) /\n5-Axis Policy / CORE_OP_TABLE)" as I_OPSCHEMA
-interface "IHardwareDevice & ICollectiveDriver\n(IVmm / IGraphCapture / ISymmMem / IRdma /\n13-Row PAL / Parallel-CPU / GPU / TPU / NPU)" as I_HAL
-interface "IUnifiedCompute & IUnifiedMemoryPool\n(LazyGraph / eval(&CompileContext) /\nVMM-PinnedRing / DeviceMesh / IMemoryTelemetry)" as I_COMP
+interface "IHardwareDevice & ICollectiveDriver\n(IVmm / IGraphCapture / ISymmMem / IRdma /\n13-Row PAL / Parallel-CPU / GPU / TPU / NPU / OOT)" as I_HAL
+interface "IUnifiedCompute, IComputeBackendSpi & IGraphBackendCompiler\n(BackendRegistry [0 Hardcoded DeviceKind] / 3-Tier DType Lowering /\nLazyGraph / VMM-PinnedRing / DeviceMesh / IMemoryTelemetry)" as I_COMP
 interface "ITensorApi & ILinalgApi\n(InlineShapeStrides / ScaledBlas v2 /\nExact & RandomizedSpectralEngine)" as I_TENS
 interface "INeuralJit & IAutogradEngine\n(PathRegistry / SplitVjpBundle /\nISsaIrStore / JIT & AOT Container)" as I_NN
 interface "IProbeInspect & IProbeSessionStream\n(ActiveSession / Telemetry / GradTap /\nN-Shadow SQNR / IQuantFeedback)" as I_INSP

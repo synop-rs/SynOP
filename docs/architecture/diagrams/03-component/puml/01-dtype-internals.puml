@@ -14,10 +14,10 @@ interface "IRoundingAndScale\n(NearestEven / RoundToOdd / TiesAway /\nStochastic
 package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std)" #E2E8F0 {
 
   package "1. Scalar & Pure-Integer Floating-Point Subsystem" #FFFFFF {
-    component "StandardFloatTypes\n(>=8-bit Byte-Addressable Only — Zero Sub-Byte FP4/FP6\nf64 / f32 / tf32 / bf16 / f16 / c64 / c128\n9x FP8: e4m3fn / e5m2 / e4m3fnuz / e5m2fnuz /\ne8m0fnu / e5m3fnu / e3m4 / e4m3 / e4m3b11fnuz\n~#[repr(transparent)] + Canonical qNaN 0x7FC0_0000)" as STD_FLT
-    component "GenericSoftFloatEngine\n(10-Attr Pure-Int no_std FloatSpec — Zero MXCSR/FPCR:\nE, M, Bias, Inf, NaN, Subnormal, is_signed, Overflow, Zero, NanEnc\nCanonical qNaN 0x7FC0_0000 | FP4_E2M1FN / FP6 / bf17 SSOT)" as SOFT_FLT
-    component "IntegerAndBoolTypes\n(bool / u8 / i8 / i16 / i32 / i64 / u32 / u64\nZero Shell UInt1..7 / Int1..7 / Legacy QInt*)" as INT_TYP
-    component "AccumulationPolicyTable\n(const fn Promotion Table & Default F32 Accum\nExhaustive match — Zero Global Mutex Race)" as ACC_POL
+    component "StandardFloatTypes & IEEE-754 Quad F128\n(>=8-bit Byte-Addressable Dense — 33x ScalarDType\nf128 (IEEE binary128 16B) / f64 / f32 / tf32 / bf16 / f16\nc32 (2xF16) / c64 / c128 / c256 (2xF128)\n9x FP8: e4m3fn / e5m2 / e4m3fnuz / e5m2fnuz /\ne8m0fnu / e5m3fnu / e3m4 / e4m3 / e4m3b11fnuz\n~#[repr(transparent)] + Canonical qNaN 0x7FC0_0000)" as STD_FLT
+    component "GenericSoftFloatEngine & ScalarElement Trait\n(10-Attr Pure-Int no_std FloatSpec — Zero MXCSR/FPCR:\nE, M, Bias, Inf, NaN, Subnormal, is_signed, Overflow, Zero, NanEnc\nPure-Int F128 Codec & Arith | FP4_E2M1FN / FP6 / bf17 SSOT\nScalarElement Trait for Zero-Overhead Typed Tensor Views)" as SOFT_FLT
+    component "Integer, Bool & PyTorch Affine Quant Types\n(bool / u8 / i8 / u16 / i16 / u32 / i32 / u64 / i64 / u128 / i128\nPyTorch Affine: qint8 / quint8 / qint32)" as INT_TYP
+    component "AccumulationPolicyTable & DTypePromotion Lattice\n(PyTorch/NumPy const fn Promotion Table & Default F32/F64 Accum\nExhaustive match — Zero Global Mutex Race)" as ACC_POL
 
     STD_FLT --> SOFT_FLT : "Golden Reference /\nFallback & Shader SSOT"
     STD_FLT -[hidden]-> INT_TYP
@@ -37,11 +37,11 @@ package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std
     AMAX_C -[hidden]-> SURR_K
   }
 
-  package "3. Block-Quantized & Sub-Byte Storage Subsystem" #FEF3C7 {
-    component "GgufBlockCodecs\n(Q4_0: 32e/18B | Q4_K: 256e/144B\nQ5_K: 256e/176B | Q6_K: 256e/210B\nQ8_0: 32e/34B | IQ2_XXS..IQ4_NL)" as Q_GGUF
-    component "OcpMicroscalingAndSubByteCodecs\n(MXFP4 E2M1 | NVFP4 2-Level 1x16+TensorWise\nMXFP6 E2M3/E3M2 | MXFP8 E4M3\nPackedSubByte(FP4/FP6, lanes=1)\nBitPacked1(u1 64b Spike/Mask, 32x HBM))" as Q_MX
-    component "WeightOnlyCodecs\n(NF4 Double-Quant | AWQ INT4\nGPTQ INT4 | BitNet 1.58b)" as Q_WO
-    component "QuantBlockRegistry & QuantCodecPair\n(QuantBlockSpec Metadata Lookup +\nSymmetric encode_from_f32 / decode_to_f32 Trait)" as Q_REG
+  package "3. Block-Quantized & Sub-Byte Storage Subsystem (25x QuantScheme)" #FEF3C7 {
+    component "GgufBlockCodecs (13x GGUF Wire Formats)\n(Q4_0: 32e/18B | Q4_1: 32e/20B | Q8_0: 32e/34B\nK-Quants: Q2_K / Q3_K / Q4_K / Q5_K / Q6_K [256e]\nI-Quants: IQ1_S / IQ2_XXS / IQ3_XXS / IQ4_NL / IQ4_XS)" as Q_GGUF
+    component "OcpMicroscalingAndSubByteCodecs\n(MXFP4 E2M1 [32e+E8M0] | NVFP4 [16e+E4M3+F32 TensorScale]\nMXFP6 E2M3/E3M2 | MXFP8 E4M3/E5M2\nPackedSubByte: FP4_E2M1_X2 (PyTorch 2.6+) / FP6 / QUInt4x2 / QUInt2x4\nBitPacked1(u1 64b Spike/Mask, 32x HBM))" as Q_MX
+    component "WeightOnlyAndTernaryCodecs\n(NF4 Double-Quant | BnbFP4 AbsMax\nHQQ INT4 / HQQ INT2 | AWQ INT4 | GPTQ INT4\nBitNet 1.58b Ternary)" as Q_WO
+    component "QuantBlockRegistry & QuantCodecPair\n(QuantBlockSpec Metadata Lookup (25x) +\nSymmetric encode_from_f32 / decode_to_f32 / dot_f32 Trait)" as Q_REG
 
     Q_GGUF --> Q_REG
     Q_MX --> Q_REG

@@ -7,6 +7,8 @@
 //! - [`ops`]: `synop-opschema`-validated `rmsnorm`, `rope`, `softmax`, `swiglu`, `add`, `matmul`, `sdpa`
 
 pub mod allocator;
+pub mod backend;
+pub mod dtype_ops;
 pub mod kernels;
 pub mod ops;
 pub mod optim_ops;
@@ -17,6 +19,12 @@ pub mod universal_ops;
 pub mod vision_ext_ops;
 
 pub use allocator::{CachingAllocator, PooledBuffer};
+pub use backend::{
+    copy_back_inplace, matmul_typed, quant_matmul, resolve_dispatch_mode, shared_cpu_bridge_ctx,
+    BackendCapabilities, BackendRegistry, ComputeBackend, CpuBackend, CudaBackend,
+    DomainDispatchMode,
+};
+pub use dtype_ops::promote_dtypes;
 pub use kernels::optim_cpu::LossReduction;
 pub use kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan, CmpOp, UnaryMathOp};
 pub use kernels::universal_cpu::ActivationOp;

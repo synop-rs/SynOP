@@ -36,16 +36,16 @@ package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep)" as L2 #FFEDD
   component "synop-tensor\n(InlineShapeStrides <=5D / QuantLayoutDescriptor / TensorMeta <=128B\nScaledBlas v2 / Einsum / Async Linalg / RandomizedSpectralEngine)" as TENSOR
 }
 
-package "Layer 1: All-Processor Virtualization" as L1 #FEE2E2 {
-  component "synop-compute\n(UnifiedProcessor / Lazy Graph & 2D Strip-Packing Fusion\nVMM ExpandableSegment / PinnedStagingRing / GraphPrivatePool\nCuTe MeshLayout / Linear AsyncToken / Fixed ArenaSlotBinding)" as COMPUTE
+package "Layer 1: All-Processor Virtualization (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
+  component "synop-compute & synop-graph\n(Pluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT Equal Plugins]\n3-Tier DType Lowering [Native Typed -> F32 Mixed Accum -> Codec/Cast Fallback]\nStorageFormat-Unified Tensor [Dense + BlockQuantized + PackedSubByte + BitPacked1]\nGraphBackendCompiler SPI [CpuGraphRuntime / CudaGraphCompiler / External OOT]\nVMM ExpandableSegment / PinnedStagingRing / GraphPrivatePool / DeviceMesh)" as COMPUTE
 }
 
 package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9 {
-  component "synop-hal\n(Parallel-CPU SyncBarrier & SVE-RVV VLA | CUDA / ROCm / Metal / Vulkan / TPU / NPU\nIVmm / IGraphCapture / ISymmetricMemoryBackend / IRdmaTransportBackend\n13-Row Cross-Platform PAL incl. ForkGuard — 0 #[cfg(target_os)] Outside PAL)" as HAL
+  component "synop-hal\n(Parallel-CPU SyncBarrier & SVE-RVV VLA | CUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT\nDeviceRegistry + allocate_oot_kind() -> ComputeContext::from_device()\nIVmm / IGraphCapture / ISymmetricMemoryBackend / IRdmaTransportBackend\n13-Row Cross-Platform PAL incl. ForkGuard — 0 #[cfg(target_os)] Outside PAL)" as HAL
 }
 
 package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
-  component "synop-dtype\n(Zero-Dep 10-Attr Pure-Int FloatSpec | RoundToOdd & TiesAway\nDense >=8b vs BlockQuantized SSOT | QuantCodecPair)" as DTYPE
+  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n25x QuantScheme: NVFP4/MXFP4/MXFP6/MXFP8/FP4_E2M1_X2/NF4/BnbFP4/HQQ/AWQ/GPTQ/BitNet158/GGUF Q2_K..Q8_0/IQ1_S..IQ4_XS\n10-Attr Pure-Int FloatSpec | RoundToOdd & TiesAway | DTypePromotion Lattice)" as DTYPE
   component "synop-opschema\n(define_opset! SSOT | IOpSchemaSpec | OpFlags(u64)\n5-Axis Numeric Safety | const CORE_OP_TABLE | Feature Pruning)" as OPSCHEMA
   OPSCHEMA --> DTYPE
 }

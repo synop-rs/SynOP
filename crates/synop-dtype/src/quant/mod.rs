@@ -1,9 +1,15 @@
 //! Quantization specifications, block codecs, microscaling, weight-only formats, and golden oracle (`006`–`009`).
 
+pub mod extended_llm;
 pub mod gguf;
 pub mod microscaling;
 pub mod spec;
 pub mod weight_only;
+
+pub use extended_llm::{
+    decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, BnbFp4Codec, GgufIq1SCodec, GgufIq3XxsCodec,
+    GgufIq4XsCodec, GgufQ2KCodec, GgufQ3KCodec, GgufQ4_1Codec, HqqInt2Codec, HqqInt4Codec,
+};
 
 pub use gguf::{
     GgufBlockCodec, GgufCodecError, GgufIq2XxsBlock, GgufIq4NlBlock, GgufQ4KBlock, GgufQ4_0Block,

@@ -138,10 +138,11 @@ pub const fn promote_scalar_dtype(a: ScalarDType, b: ScalarDType) -> ScalarDType
     const fn rank(dt: ScalarDType) -> u8 {
         match dt {
             ScalarDType::Bool => 0,
-            ScalarDType::U8 | ScalarDType::I8 => 1,
+            ScalarDType::U8 | ScalarDType::I8 | ScalarDType::QInt8 | ScalarDType::QUInt8 => 1,
             ScalarDType::U16 | ScalarDType::I16 => 2,
-            ScalarDType::U32 | ScalarDType::I32 => 3,
+            ScalarDType::U32 | ScalarDType::I32 | ScalarDType::QInt32 => 3,
             ScalarDType::U64 | ScalarDType::I64 => 4,
+            ScalarDType::U128 | ScalarDType::I128 => 5,
             ScalarDType::F8E4M3FN
             | ScalarDType::F8E5M2
             | ScalarDType::F8E4M3FNUZ
@@ -150,12 +151,15 @@ pub const fn promote_scalar_dtype(a: ScalarDType, b: ScalarDType) -> ScalarDType
             | ScalarDType::F8E3M4
             | ScalarDType::F8E4M3B11FNUZ
             | ScalarDType::F8E4M3
-            | ScalarDType::F8E5M3FNU => 5,
-            ScalarDType::F16 | ScalarDType::BF16 => 6,
-            ScalarDType::TF32 | ScalarDType::F32 => 7,
-            ScalarDType::F64 => 8,
-            ScalarDType::C64 => 9,
-            ScalarDType::C128 => 10,
+            | ScalarDType::F8E5M3FNU => 6,
+            ScalarDType::F16 | ScalarDType::BF16 => 7,
+            ScalarDType::TF32 | ScalarDType::F32 => 8,
+            ScalarDType::F64 => 9,
+            ScalarDType::F128 => 10,
+            ScalarDType::C32 => 11,
+            ScalarDType::C64 => 12,
+            ScalarDType::C128 => 13,
+            ScalarDType::C256 => 14,
         }
     }
     // Mixed F16 + BF16 promotes to F32 to preserve both exponent range & mantissa precision.

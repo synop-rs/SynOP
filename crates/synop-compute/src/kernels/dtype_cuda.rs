@@ -1,0 +1,587 @@
+//! Native CUDA NVRTC multi-DType kernels (zero FP32-only hardcoding):
+//! - Native GPU cast across `F64/F32/F16/BF16/I64/I32/I16/I8/U64/U32/U16/U8/Bool`
+//! - Native GPU N-D broadcast binary ops (`Add/Sub/Mul/Div/Max/Min`) for `F64`, `F16`, `BF16`, `I64`, `I32`, `I16`, `I8`, `U32`, `U16`, `U8`, `Bool`
+//! - Native GPU typed `matmul` (`F64`, `F16` w/ F32 accum, `BF16` w/ F32 accum, `I64`, `I32`)
+//! - Native GPU typed axis `sum` reduction (`F64`, `F16`, `BF16`, `I64`, `I32`)
+//! - Native GPU fused dequant-GEMM for `NVFP4` (`16e + E4M3/F32 scale`), `MXFP4` (`32e + E8M0/F32 scale`), `NF4`, `BnbFp4`, and `HqqInt4`!
+
+use std::sync::Arc;
+
+use synop_dtype::{QuantScheme, ScalarDType};
+use synop_hal::{CompiledKernel, DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid};
+
+use crate::kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan};
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+
+const CUDA_MULTI_DTYPE_SRC: &str = r#"
+extern "C" {
+
+// Exact IEEE-754 F16 <-> F32 & BF16 <-> F32 pure-integer device helpers (no headers needed)
+__device__ __forceinline__ float d_bf16_to_f32(unsigned short bits) {
+    return __uint_as_float(((unsigned int)bits) << 16);
+}
+__device__ __forceinline__ unsigned short d_f32_to_bf16(float x) {
+    unsigned int u = __float_as_uint(x);
+    if ((u & 0x7FFFFFFFu) > 0x7F800000u) return (unsigned short)((u >> 16) | 0x0040u);
+    unsigned int lsb = (u >> 16) & 1u;
+    return (unsigned short)((u + 0x7FFFu + lsb) >> 16);
+}
+__device__ __forceinline__ float d_f16_to_f32(unsigned short h) {
+    unsigned int s = ((unsigned int)(h & 0x8000u)) << 16;
+    unsigned int e = (h >> 10) & 0x1Fu;
+    unsigned int m = h & 0x03FFu;
+    if (e == 0u) {
+        if (m == 0u) return __uint_as_float(s);
+        float v = ldexpf((float)m, -24);
+        return (s != 0u) ? -v : v;
+    }
+    if (e == 31u) {
+        return __uint_as_float(s | 0x7F800000u | (m << 13));
+    }
+    return __uint_as_float(s | ((e + 112u) << 23) | (m << 13));
+}
+__device__ __forceinline__ unsigned short d_f32_to_f16(float x) {
+    unsigned int u = __float_as_uint(x);
+    unsigned int s = (u >> 16) & 0x8000u;
+    int e = (int)((u >> 23) & 0xFFu) - 127 + 15;
+    unsigned int m = u & 0x007FFFFFu;
+    if (((u >> 23) & 0xFFu) == 0xFFu) {
+        return (unsigned short)(s | 0x7C00u | (m != 0u ? 0x0200u : 0u));
+    }
+    if (e <= 0) {
+        if (e < -10) return (unsigned short)s;
+        m |= 0x00800000u;
+        int sh = 14 - e;
+        unsigned int half = 1u << (sh - 1);
+        unsigned int q = m >> sh;
+        unsigned int rem = m & ((1u << sh) - 1u);
+        if (rem > half || (rem == half && (q & 1u))) q += 1u;
+        return (unsigned short)(s | q);
+    }
+    if (e >= 31) return (unsigned short)(s | 0x7C00u);
+    unsigned int q = m >> 13;
+    unsigned int rem = m & 0x1FFFu;
+    if (rem > 0x1000u || (rem == 0x1000u && (q & 1u))) {
+        q += 1u;
+        if (q == 0x0400u) { q = 0u; e += 1; if (e >= 31) return (unsigned short)(s | 0x7C00u); }
+    }
+    return (unsigned short)(s | ((unsigned int)e << 10) | q);
+}
+
+// Type code mapping for generic device read/write:
+// 0=Bool, 1=U8, 2=I8, 3=U16, 4=I16, 5=U32, 6=I32, 7=U64, 8=I64, 9=F16, 10=BF16, 11=F32, 12=F64
+__device__ __forceinline__ double d_read_as_f64(const unsigned char* buf, unsigned long long idx, unsigned int tc) {
+    switch (tc) {
+        case 0: return buf[idx] != 0 ? 1.0 : 0.0;
+        case 1: return (double)buf[idx];
+        case 2: return (double)((const signed char*)buf)[idx];
+        case 3: return (double)((const unsigned short*)buf)[idx];
+        case 4: return (double)((const short*)buf)[idx];
+        case 5: return (double)((const unsigned int*)buf)[idx];
+        case 6: return (double)((const int*)buf)[idx];
+        case 7: return (double)((const unsigned long long*)buf)[idx];
+        case 8: return (double)((const long long*)buf)[idx];
+        case 9: return (double)d_f16_to_f32(((const unsigned short*)buf)[idx]);
+        case 10: return (double)d_bf16_to_f32(((const unsigned short*)buf)[idx]);
+        case 11: return (double)((const float*)buf)[idx];
+        default: return ((const double*)buf)[idx];
+    }
+}
+
+__device__ __forceinline__ void d_write_from_f64(unsigned char* buf, unsigned long long idx, unsigned int tc, double v) {
+    switch (tc) {
+        case 0: buf[idx] = (v != 0.0) ? 1u : 0u; break;
+        case 1: buf[idx] = (unsigned char)v; break;
+        case 2: ((signed char*)buf)[idx] = (signed char)v; break;
+        case 3: ((unsigned short*)buf)[idx] = (unsigned short)v; break;
+        case 4: ((short*)buf)[idx] = (short)v; break;
+        case 5: ((unsigned int*)buf)[idx] = (unsigned int)v; break;
+        case 6: ((int*)buf)[idx] = (int)v; break;
+        case 7: ((unsigned long long*)buf)[idx] = (unsigned long long)v; break;
+        case 8: ((long long*)buf)[idx] = (long long)v; break;
+        case 9: ((unsigned short*)buf)[idx] = d_f32_to_f16((float)v); break;
+        case 10: ((unsigned short*)buf)[idx] = d_f32_to_bf16((float)v); break;
+        case 11: ((float*)buf)[idx] = (float)v; break;
+        default: ((double*)buf)[idx] = v; break;
+    }
+}
+
+__global__ void synop_dt_cast(
+    const unsigned char* __restrict__ src,
+    unsigned char* __restrict__ dst,
+    unsigned long long n,
+    unsigned long long src_tc,
+    unsigned long long dst_tc
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    double v = d_read_as_f64(src, i, (unsigned int)src_tc);
+    d_write_from_f64(dst, i, (unsigned int)dst_tc, v);
+}
+
+// Native N-D broadcast binary op on any of the 13 GPU scalar types (with exact i64 path for integers!)
+__global__ void synop_dt_binary_bcast(
+    const unsigned char* __restrict__ a,
+    const unsigned char* __restrict__ b,
+    unsigned char* __restrict__ out,
+    const unsigned long long* __restrict__ meta,
+    unsigned long long n,
+    unsigned long long rank,
+    unsigned long long op,
+    unsigned long long tc
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    unsigned long long tmp = idx;
+    unsigned long long oa = 0, ob = 0;
+    for (int d = (int)rank - 1; d >= 0; --d) {
+        unsigned long long dim = meta[d];
+        unsigned long long coord = tmp % dim;
+        tmp /= dim;
+        oa += coord * meta[8 + d];
+        ob += coord * meta[16 + d];
+    }
+    unsigned int t = (unsigned int)tc;
+    if (t == 8u) { // exact I64 integer path
+        long long av = ((const long long*)a)[oa];
+        long long bv = ((const long long*)b)[ob];
+        long long r = 0;
+        if (op == 0) r = av + bv;
+        else if (op == 1) r = av - bv;
+        else if (op == 2) r = av * bv;
+        else if (op == 3) r = (bv != 0) ? (av / bv) : 0;
+        else if (op == 4) r = (av > bv) ? av : bv;
+        else r = (av < bv) ? av : bv;
+        ((long long*)out)[idx] = r;
+        return;
+    }
+    if (t == 6u) { // exact I32 integer path
+        int av = ((const int*)a)[oa];
+        int bv = ((const int*)b)[ob];
+        int r = 0;
+        if (op == 0) r = av + bv;
+        else if (op == 1) r = av - bv;
+        else if (op == 2) r = av * bv;
+        else if (op == 3) r = (bv != 0) ? (av / bv) : 0;
+        else if (op == 4) r = (av > bv) ? av : bv;
+        else r = (av < bv) ? av : bv;
+        ((int*)out)[idx] = r;
+        return;
+    }
+    double av = d_read_as_f64(a, oa, t);
+    double bv = d_read_as_f64(b, ob, t);
+    double r = 0.0;
+    if (op == 0) r = av + bv;
+    else if (op == 1) r = av - bv;
+    else if (op == 2) r = av * bv;
+    else if (op == 3) r = av / bv;
+    else if (op == 4) r = (av > bv) ? av : bv;
+    else r = (av < bv) ? av : bv;
+    d_write_from_f64(out, idx, t, r);
+}
+
+// Native typed 2D MatMul on GPU: F64 (exact f64 accum), F16/BF16 (f32 accum), I64/I32 (exact int accum)
+__global__ void synop_dt_matmul(
+    const unsigned char* __restrict__ a,
+    const unsigned char* __restrict__ b,
+    unsigned char* __restrict__ c,
+    unsigned long long m,
+    unsigned long long k,
+    unsigned long long n,
+    unsigned long long trans_b,
+    unsigned long long tc
+) {
+    unsigned long long col = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long row = (unsigned long long)blockIdx.y * blockDim.y + threadIdx.y;
+    if (row >= m || col >= n) return;
+    unsigned int t = (unsigned int)tc;
+    if (t == 8u) {
+        long long acc = 0;
+        const long long* ap = (const long long*)a;
+        const long long* bp = (const long long*)b;
+        for (unsigned long long j = 0; j < k; ++j) {
+            long long bv = (trans_b != 0) ? bp[col * k + j] : bp[j * n + col];
+            acc += ap[row * k + j] * bv;
+        }
+        ((long long*)c)[row * n + col] = acc;
+        return;
+    }
+    if (t == 6u) {
+        int acc = 0;
+        const int* ap = (const int*)a;
+        const int* bp = (const int*)b;
+        for (unsigned long long j = 0; j < k; ++j) {
+            int bv = (trans_b != 0) ? bp[col * k + j] : bp[j * n + col];
+            acc += ap[row * k + j] * bv;
+        }
+        ((int*)c)[row * n + col] = acc;
+        return;
+    }
+    if (t == 12u) {
+        double acc = 0.0;
+        const double* ap = (const double*)a;
+        const double* bp = (const double*)b;
+        for (unsigned long long j = 0; j < k; ++j) {
+            double bv = (trans_b != 0) ? bp[col * k + j] : bp[j * n + col];
+            acc += ap[row * k + j] * bv;
+        }
+        ((double*)c)[row * n + col] = acc;
+        return;
+    }
+    // F16 / BF16 / F32 -> F32 mixed-precision accumulator
+    float acc = 0.0f;
+    for (unsigned long long j = 0; j < k; ++j) {
+        float av = (float)d_read_as_f64(a, row * k + j, t);
+        unsigned long long bi = (trans_b != 0) ? (col * k + j) : (j * n + col);
+        float bv = (float)d_read_as_f64(b, bi, t);
+        acc += av * bv;
+    }
+    d_write_from_f64(c, row * n + col, t, (double)acc);
+}
+
+// Native typed axis sum/mean reduction
+__global__ void synop_dt_reduce_axis(
+    const unsigned char* __restrict__ x,
+    unsigned char* __restrict__ out,
+    unsigned long long outer,
+    unsigned long long dim_sz,
+    unsigned long long inner,
+    unsigned long long is_mean,
+    unsigned long long tc
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= outer * inner) return;
+    unsigned long long o = idx / inner;
+    unsigned long long in_i = idx % inner;
+    unsigned int t = (unsigned int)tc;
+    if (t == 8u && is_mean == 0) {
+        long long acc = 0;
+        const long long* xp = (const long long*)x;
+        for (unsigned long long d = 0; d < dim_sz; ++d) {
+            acc += xp[(o * dim_sz + d) * inner + in_i];
+        }
+        ((long long*)out)[idx] = acc;
+        return;
+    }
+    double acc = 0.0;
+    for (unsigned long long d = 0; d < dim_sz; ++d) {
+        acc += d_read_as_f64(x, (o * dim_sz + d) * inner + in_i, t);
+    }
+    if (is_mean != 0) acc /= (double)dim_sz;
+    d_write_from_f64(out, idx, t, acc);
+}
+
+// Native GPU Fused Quantized MatMul (Y[m, n] = X_f32[m, k] @ W_q[n, k]^T) for:
+// scheme_mode: 0=FP4_E2M1_NVFP4(blk=16, 1 scale), 1=FP4_E2M1_MXFP4(blk=32, 1 scale),
+//              2=NF4(blk=64, 1 scale), 3=BnbFp4(blk=64, 1 scale), 4=HqqInt4(blk=64, 2 scales: s,z)
+__device__ __forceinline__ float d_fp4_e2m1_lut(unsigned int nibble) {
+    const float lut[16] = {
+        0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f,
+       -0.0f,-0.5f,-1.0f,-1.5f,-2.0f,-3.0f,-4.0f,-6.0f
+    };
+    return lut[nibble & 0xFu];
+}
+__device__ __forceinline__ float d_nf4_lut(unsigned int nibble) {
+    const float lut[16] = {
+       -1.0f, -0.6961928009986877f, -0.5250730514526367f, -0.39491748809814453f,
+       -0.28444138169288635f, -0.18477343022823334f, -0.09105003625154495f, 0.0f,
+        0.07958029955625534f, 0.16093020141124725f, 0.24611230194568634f, 0.33791524171829224f,
+        0.44070982933044434f, 0.5626170039176941f, 0.7229568362236023f, 1.0f
+    };
+    return lut[nibble & 0xFu];
+}
+__device__ __forceinline__ float d_bnb_fp4_lut(unsigned int nibble) {
+    const float lut[16] = {
+        0.0f, 0.0625f, 0.125f, 0.25f, 0.375f, 0.5f, 0.75f, 1.0f,
+       -0.0f,-0.0625f,-0.125f,-0.25f,-0.375f,-0.5f,-0.75f,-1.0f
+    };
+    return lut[nibble & 0xFu];
+}
+
+__global__ void synop_dt_quant_matmul_f32(
+    const float* __restrict__ x,
+    const unsigned char* __restrict__ w_q,
+    const float* __restrict__ w_s,
+    float* __restrict__ y,
+    unsigned long long m,
+    unsigned long long n,
+    unsigned long long k,
+    unsigned long long mode
+) {
+    unsigned long long col = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long row = (unsigned long long)blockIdx.y * blockDim.y + threadIdx.y;
+    if (row >= m || col >= n) return;
+    unsigned long long blk_e = (mode == 0) ? 16ULL : ((mode == 1) ? 32ULL : 64ULL);
+    unsigned long long n_blks_row = k / blk_e;
+    unsigned long long blk_bytes = blk_e / 2ULL;
+    float acc = 0.0f;
+    for (unsigned long long b = 0; b < n_blks_row; ++b) {
+        unsigned long long g_blk = col * n_blks_row + b;
+        const unsigned char* qb = w_q + g_blk * blk_bytes;
+        const float* xr = x + row * k + b * blk_e;
+        if (mode == 4) { // HqqInt4: interleaved [scale, zero]
+            float s = w_s[2 * g_blk];
+            float z = w_s[2 * g_blk + 1];
+            for (unsigned long long j = 0; j < blk_bytes; ++j) {
+                unsigned char byte = qb[j];
+                acc += ((float)(byte & 0xFu) * s + z) * xr[2 * j];
+                acc += ((float)(byte >> 4) * s + z) * xr[2 * j + 1];
+            }
+        } else {
+            float s = w_s[g_blk] * ((mode == 0) ? w_s[n * n_blks_row] : 1.0f);
+            for (unsigned long long j = 0; j < blk_bytes; ++j) {
+                unsigned char byte = qb[j];
+                // NF4 (mode==2) follows bitsandbytes MSB-first nibble packing: c0 = hi, c1 = lo
+                unsigned int c0 = (mode == 2) ? (byte >> 4) : (byte & 0xFu);
+                unsigned int c1 = (mode == 2) ? (byte & 0xFu) : (byte >> 4);
+                float w0 = (mode <= 1) ? d_fp4_e2m1_lut(c0) : ((mode == 2) ? d_nf4_lut(c0) : d_bnb_fp4_lut(c0));
+                float w1 = (mode <= 1) ? d_fp4_e2m1_lut(c1) : ((mode == 2) ? d_nf4_lut(c1) : d_bnb_fp4_lut(c1));
+                acc += (w0 * s) * xr[2 * j] + (w1 * s) * xr[2 * j + 1];
+            }
+        }
+    }
+    y[row * n + col] = acc;
+}
+
+} // extern "C"
+"#;
+
+fn compile_dt_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
+    ctx.get_or_compile_kernel(entry, |dev| {
+        let spec = KernelSpec::new(
+            entry,
+            entry,
+            DeviceKind::CUDA,
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            CUDA_MULTI_DTYPE_SRC.as_bytes(),
+        );
+        dev.compile_kernel(&spec)
+    })
+}
+
+/// Maps GPU-native scalar types to the NVRTC kernel type code (`0..=12`).
+pub fn gpu_native_type_code(dt: ScalarDType) -> Option<u64> {
+    match dt {
+        ScalarDType::Bool => Some(0),
+        ScalarDType::U8 => Some(1),
+        ScalarDType::I8 => Some(2),
+        ScalarDType::U16 => Some(3),
+        ScalarDType::I16 => Some(4),
+        ScalarDType::U32 => Some(5),
+        ScalarDType::I32 => Some(6),
+        ScalarDType::U64 => Some(7),
+        ScalarDType::I64 => Some(8),
+        ScalarDType::F16 => Some(9),
+        ScalarDType::BF16 => Some(10),
+        ScalarDType::F32 => Some(11),
+        ScalarDType::F64 => Some(12),
+        _ => None,
+    }
+}
+
+pub fn cuda_cast_dense(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+    target: ScalarDType,
+) -> ComputeResult<Option<DenseTensor>> {
+    let (Some(stc), Some(dtc)) = (gpu_native_type_code(src.dtype()), gpu_native_type_code(target)) else {
+        return Ok(None);
+    };
+    let dims: Vec<i64> = src.dims()[..src.rank()].iter().map(|&d| d as i64).collect();
+    let out = DenseTensor::allocate(ctx, &dims, target)?;
+    let n = src.numel();
+    if n > 0 {
+        let k = compile_dt_fn(ctx, "synop_dt_cast")?;
+        let bufs: [&dyn DeviceBuffer; 2] = [src.buffer(), out.buffer()];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n.div_ceil(256) as u32, 256),
+                &bufs,
+                &[n as u64, stc, dtc],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+    }
+    Ok(Some(out))
+}
+
+pub fn cuda_binary_broadcast_typed(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    plan: &BroadcastPlan,
+    op: BinaryBroadcastOp,
+) -> ComputeResult<Option<DenseTensor>> {
+    let Some(tc) = gpu_native_type_code(a.dtype()) else {
+        return Ok(None);
+    };
+    if a.dtype() != b.dtype() {
+        return Err(ComputeError::InvalidArgument("cuda_binary_broadcast_typed expects pre-promoted matching dtypes"));
+    }
+    let out = DenseTensor::allocate(ctx, &plan.out_dims, a.dtype())?;
+    let n = out.numel();
+    if n > 0 {
+        let mut meta = [0u64; 24];
+        for d in 0..plan.rank {
+            meta[d] = plan.out_shape[d] as u64;
+            meta[8 + d] = plan.a_strides[d] as u64;
+            meta[16 + d] = plan.b_strides[d] as u64;
+        }
+        let meta_t = DenseTensor::from_slice(ctx, &[24], &meta)?;
+        let k = compile_dt_fn(ctx, "synop_dt_binary_bcast")?;
+        let bufs: [&dyn DeviceBuffer; 4] = [a.buffer(), b.buffer(), out.buffer(), meta_t.buffer()];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n.div_ceil(256) as u32, 256),
+                &bufs,
+                &[n as u64, plan.rank as u64, op as u64, tc],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+    }
+    Ok(Some(out))
+}
+
+pub fn cuda_matmul_typed(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    trans_b: bool,
+) -> ComputeResult<Option<DenseTensor>> {
+    let Some(tc) = gpu_native_type_code(a.dtype()) else {
+        return Ok(None);
+    };
+    if a.rank() != 2 || b.rank() != 2 || a.dtype() != b.dtype() {
+        return Err(ComputeError::InvalidArgument("cuda_matmul_typed requires 2D tensors of matching dtype"));
+    }
+    let (m, k) = (a.dims()[0], a.dims()[1]);
+    let (n, kb) = if trans_b { (b.dims()[0], b.dims()[1]) } else { (b.dims()[1], b.dims()[0]) };
+    if k != kb {
+        return Err(ComputeError::InvalidArgument("matmul inner dimension mismatch"));
+    }
+    let out = DenseTensor::allocate(ctx, &[m as i64, n as i64], a.dtype())?;
+    if m > 0 && n > 0 {
+        let kern = compile_dt_fn(ctx, "synop_dt_matmul")?;
+        let bufs: [&dyn DeviceBuffer; 3] = [a.buffer(), b.buffer(), out.buffer()];
+        let grid = LaunchGrid {
+            grid: [n.div_ceil(16) as u32, m.div_ceil(16) as u32, 1],
+            block: [16, 16, 1],
+            shared_mem_bytes: 0,
+            cluster_dims: [1, 1, 1],
+            flags: 0,
+        };
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(
+                grid,
+                &bufs,
+                &[m as u64, k as u64, n as u64, u64::from(trans_b), tc],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+    }
+    Ok(Some(out))
+}
+
+pub fn cuda_reduce_axis_typed(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    dim: usize,
+    keepdim: bool,
+    is_mean: bool,
+) -> ComputeResult<Option<DenseTensor>> {
+    let Some(tc) = gpu_native_type_code(x.dtype()) else {
+        return Ok(None);
+    };
+    if dim >= x.rank() {
+        return Err(ComputeError::InvalidArgument("reduce dim out of bounds"));
+    }
+    let xd = x.dims();
+    let outer: usize = xd[..dim].iter().product::<usize>().max(1);
+    let dim_sz = xd[dim];
+    let inner: usize = xd[dim + 1..x.rank()].iter().product::<usize>().max(1);
+    let mut out_dims = Vec::new();
+    for i in 0..x.rank() {
+        if i == dim {
+            if keepdim {
+                out_dims.push(1i64);
+            }
+        } else {
+            out_dims.push(xd[i] as i64);
+        }
+    }
+    if out_dims.is_empty() {
+        out_dims.push(1);
+    }
+    let out = DenseTensor::allocate(ctx, &out_dims, x.dtype())?;
+    let total = outer * inner;
+    if total > 0 {
+        let kern = compile_dt_fn(ctx, "synop_dt_reduce_axis")?;
+        let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), out.buffer()];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(total.div_ceil(256) as u32, 256),
+                &bufs,
+                &[outer as u64, dim_sz as u64, inner as u64, u64::from(is_mean), tc],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+    }
+    Ok(Some(out))
+}
+
+/// Native GPU fused quantized matmul for `NVFP4`, `MXFP4`, `NF4`, `BnbFp4`, and `HqqInt4`.
+/// Returns `Ok(None)` for other schemes so Tier-3 universal fallback handles all 26 schemes.
+pub fn cuda_quant_matmul_f32_native(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w_quant: &DenseTensor,
+) -> ComputeResult<Option<DenseTensor>> {
+    let Some(scheme) = w_quant.quant_scheme() else {
+        return Ok(None);
+    };
+    let mode = match scheme {
+        QuantScheme::Nvfp4E2M1 => 0u64,
+        QuantScheme::Mxfp4E2M1 => 1u64,
+        QuantScheme::Nf4 => 2u64,
+        QuantScheme::BnbFp4 => 3u64,
+        QuantScheme::HqqInt4 => 4u64,
+        _ => return Ok(None),
+    };
+    let Some(sbuf) = w_quant.quant_scales_buf() else {
+        return Ok(None);
+    };
+    let x_f32 = if x.dtype() == ScalarDType::F32 { x.clone() } else { x.cast(ctx, ScalarDType::F32)? };
+    if x_f32.rank() != 2 || w_quant.rank() != 2 {
+        return Err(ComputeError::InvalidArgument("quant_matmul requires 2D X[M,K] and W[N,K]"));
+    }
+    let (m, k) = (x_f32.dims()[0], x_f32.dims()[1]);
+    let (n, kw) = (w_quant.dims()[0], w_quant.dims()[1]);
+    if k != kw {
+        return Err(ComputeError::InvalidArgument("quant_matmul K dimension mismatch"));
+    }
+    let out = DenseTensor::allocate(ctx, &[m as i64, n as i64], ScalarDType::F32)?;
+    let kern = compile_dt_fn(ctx, "synop_dt_quant_matmul_f32")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [x_f32.buffer(), w_quant.buffer(), sbuf, out.buffer()];
+    let grid = LaunchGrid {
+        grid: [n.div_ceil(16) as u32, m.div_ceil(16) as u32, 1],
+        block: [16, 16, 1],
+        shared_mem_bytes: 0,
+        cluster_dims: [1, 1, 1],
+        flags: 0,
+    };
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(grid, &bufs, &[m as u64, n as u64, k as u64, mode]),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(Some(out))
+}

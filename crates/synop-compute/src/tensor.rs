@@ -5,7 +5,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use synop_dtype::ScalarDType;
+use synop_dtype::{
+    cast_dense_bytes, decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, QuantBlockRegistry, QuantScheme,
+    RoundingMode, ScalarDType, ScalarElement, StorageFormat,
+};
 use synop_hal::{
     CompiledKernel, CopyEndpoint, CpuDevice, CudaBlasService, CudaDevice, CudaFftService,
     DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext, ExecutionStream, HalError,
@@ -64,6 +67,24 @@ pub struct ComputeContext {
 }
 
 impl ComputeContext {
+    /// Creates a device-agnostic compute context for ANY [`HardwareDevice`] — including
+    /// ROCm, Metal, Vulkan, TPU, NPU, or external developer OOT custom accelerators (`DeviceKind::Oot`).
+    pub fn from_device(dev: Arc<dyn HardwareDevice>) -> ComputeResult<Arc<Self>> {
+        let stream = dev.create_stream(StreamPriority::Normal, StreamLeaseKind::Dedicated, None)?;
+        let allocator = CachingAllocator::new(Arc::clone(&dev));
+        Ok(Arc::new(Self {
+            device: dev,
+            cpu_dev: None,
+            cuda_dev: None,
+            cuda_blas: None,
+            cuda_fft: None,
+            stream,
+            allocator,
+            exec: ExecutionContext::DEFAULT,
+            kernel_cache: Mutex::new(HashMap::new()),
+        }))
+    }
+
     /// Creates a CPU compute context with an explicit thread count (`044` work-stealing pool).
     pub fn cpu(num_threads: usize) -> ComputeResult<Arc<Self>> {
         let cpu = CpuDevice::with_threads(0, num_threads);
@@ -172,14 +193,23 @@ impl ComputeContext {
 
 pub type HalErrorOrKernel = Result<Box<dyn CompiledKernel>, HalError>;
 
-/// Dense multi-dimensional tensor residing on any `HardwareDevice` via `PooledBuffer`.
+/// Unified multi-DType & `StorageFormat` tensor residing on ANY [`HardwareDevice`] via `PooledBuffer`.
+/// Supports all 33 dense [`ScalarDType`]s, all 26 LLM [`QuantScheme`]s (inline & split-scale),
+/// `PackedSubByte` (`FP4_E2M1_X2`), and `BitPacked1`.
 #[derive(Clone)]
 pub struct DenseTensor {
     meta: TensorMetaSpec,
     strides: [i64; 8],
     numel: usize,
     dtype: ScalarDType,
+    format: StorageFormat,
+    byte_len: usize,
     storage: Arc<PooledBuffer>,
+    /// Optional device-resident split scale buffer (`f32` per block or 2×`f32` for HQQ/two-level)
+    /// for `BlockQuantized` formats (`NVFP4`, `MXFP4`, `MXFP6`, `MXFP8`, `NF4`, `BnbFp4`, `HQQ`, `AWQ`, `GPTQ`, `BitNet158`).
+    quant_scales: Option<Arc<PooledBuffer>>,
+    quant_scale_count: usize,
+    quant_tensor_scale: Option<f32>,
 }
 
 impl DenseTensor {
@@ -205,8 +235,339 @@ impl DenseTensor {
             strides,
             numel,
             dtype,
+            format: StorageFormat::Dense(dtype),
+            byte_len,
             storage,
+            quant_scales: None,
+            quant_scale_count: 0,
+            quant_tensor_scale: None,
         })
+    }
+
+    /// Allocates a tensor for ANY [`StorageFormat`] (`Dense`, `BlockQuantized`, `PackedSubByte`, `BitPacked1`, `CustomFloat`).
+    pub fn allocate_format(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        format: StorageFormat,
+    ) -> ComputeResult<Self> {
+        if let Some(dt) = format.as_dense() {
+            return Self::allocate(ctx, dims, dt);
+        }
+        let shape = TensorShapeSpec::from_concrete(dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("shape numel overflow"))? as usize;
+        let strides = shape
+            .contiguous_strides()
+            .ok_or(ComputeError::InvalidArgument("symbolic shape unsupported"))?;
+        let byte_len = format
+            .checked_byte_size(numel as u64)
+            .map_err(|_| ComputeError::InvalidArgument("unaligned or overflowing StorageFormat byte size"))?
+            as usize;
+        let storage = ctx.allocator().allocate(byte_len, 256)?;
+        Ok(Self {
+            meta: TensorMetaSpec {
+                shape,
+                format,
+                layout: LayoutContract::Contiguous,
+            },
+            strides,
+            numel,
+            dtype: ScalarDType::U8,
+            format,
+            byte_len,
+            storage,
+            quant_scales: None,
+            quant_scale_count: 0,
+            quant_tensor_scale: None,
+        })
+    }
+
+    /// Polymorphic zero-FP32-hardcoding constructor accepting ANY of the 33 [`ScalarElement`] types.
+    pub fn from_slice<T: ScalarElement>(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        data: &[T],
+    ) -> ComputeResult<Self> {
+        let dt = T::DTYPE;
+        let t = Self::allocate(ctx, dims, dt)?;
+        if data.len() != t.numel {
+            return Err(ComputeError::InvalidArgument(
+                "host slice length does not match tensor numel",
+            ));
+        }
+        let bsz = dt.byte_size();
+        let byte_len = data.len() * bsz;
+        if byte_len > 0 {
+            let mut raw = vec![0u8; byte_len];
+            for (i, &val) in data.iter().enumerate() {
+                val.encode_le_bytes(&mut raw[i * bsz..(i + 1) * bsz]);
+            }
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(&raw, false),
+                CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
+                byte_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(t)
+    }
+
+    /// Polymorphic download to host `Vec<T>` for ANY of the 33 [`ScalarElement`] types.
+    pub fn to_vec<T: ScalarElement>(&self, ctx: &ComputeContext) -> ComputeResult<Vec<T>> {
+        if self.format != StorageFormat::Dense(T::DTYPE) {
+            return Err(ComputeError::InvalidArgument(
+                "tensor StorageFormat does not match requested ScalarElement type",
+            ));
+        }
+        let raw = self.to_raw_bytes(ctx)?;
+        let bsz = T::DTYPE.byte_size();
+        let mut out = Vec::with_capacity(self.numel);
+        for i in 0..self.numel {
+            out.push(T::decode_le_bytes(&raw[i * bsz..(i + 1) * bsz]));
+        }
+        Ok(out)
+    }
+
+    /// Allocates a zero-initialized dense tensor of ANY of the 33 [`ScalarDType`]s.
+    pub fn zeros(ctx: &ComputeContext, dims: &[i64], dtype: ScalarDType) -> ComputeResult<Self> {
+        let t = Self::allocate(ctx, dims, dtype)?;
+        if t.byte_len > 0 {
+            let z = vec![0u8; t.byte_len];
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(&z, false),
+                CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
+                t.byte_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(t)
+    }
+
+    /// Allocates a constant-filled dense tensor for ANY [`ScalarElement`] type.
+    pub fn full<T: ScalarElement>(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        val: T,
+    ) -> ComputeResult<Self> {
+        let shape = TensorShapeSpec::from_concrete(dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("full numel overflow"))? as usize;
+        let data = vec![val; numel];
+        Self::from_slice(ctx, dims, &data)
+    }
+
+    /// Uploads raw little-endian bytes for ANY [`StorageFormat`].
+    pub fn from_raw_bytes(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        format: StorageFormat,
+        bytes: &[u8],
+    ) -> ComputeResult<Self> {
+        let t = Self::allocate_format(ctx, dims, format)?;
+        if bytes.len() != t.byte_len {
+            return Err(ComputeError::InvalidArgument(
+                "raw byte slice length does not match StorageFormat byte_len",
+            ));
+        }
+        if t.byte_len > 0 {
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(bytes, false),
+                CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
+                t.byte_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(t)
+    }
+
+    /// Downloads raw payload bytes of this tensor from its device to host.
+    pub fn to_raw_bytes(&self, ctx: &ComputeContext) -> ComputeResult<Vec<u8>> {
+        let mut out = vec![0u8; self.byte_len];
+        if self.byte_len > 0 {
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+                CopyEndpoint::host_slice_mut(&mut out, false),
+                self.byte_len,
+            )?;
+            ctx.synchronize()?;
+        }
+        Ok(out)
+    }
+
+    /// Downloads split quantization scales (if any) to host `Vec<f32>`.
+    pub fn quant_scales_to_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<f32>> {
+        let Some(ref sbuf) = self.quant_scales else {
+            return Ok(Vec::new());
+        };
+        let n = self.quant_scale_count;
+        let mut out = vec![0.0f32; n];
+        let byte_len = n * 4;
+        if byte_len > 0 {
+            let dst = unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::device_buf(sbuf.inner_buf(), 0),
+                CopyEndpoint::host_slice_mut(dst, false),
+                byte_len,
+            )?;
+            ctx.synchronize()?;
+        }
+        Ok(out)
+    }
+
+    /// Transfers this tensor (any [`StorageFormat`], including split quant scales) across ANY two devices.
+    pub fn to_device(&self, src_ctx: &ComputeContext, dst_ctx: &ComputeContext) -> ComputeResult<Self> {
+        let raw = self.to_raw_bytes(src_ctx)?;
+        let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
+        let mut dst = Self::from_raw_bytes(dst_ctx, &dims_v, self.format, &raw)?;
+        if self.quant_scales.is_some() && self.quant_scale_count > 0 {
+            let scales = self.quant_scales_to_vec(src_ctx)?;
+            let sbytes_len = scales.len() * 4;
+            let sbuf = dst_ctx.allocator().allocate(sbytes_len, 256)?;
+            let src_b = unsafe { std::slice::from_raw_parts(scales.as_ptr() as *const u8, sbytes_len) };
+            dst_ctx.device().copy_async(
+                dst_ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::device_buf(sbuf.inner_buf(), 0),
+                sbytes_len,
+            )?;
+            if dst_ctx.device_kind() != DeviceKind::CPU {
+                dst_ctx.synchronize()?;
+            }
+            dst.quant_scales = Some(sbuf);
+            dst.quant_scale_count = self.quant_scale_count;
+            dst.quant_tensor_scale = self.quant_tensor_scale;
+        }
+        Ok(dst)
+    }
+
+    /// Casts a dense tensor to ANY of the 33 [`ScalarDType`]s via `BackendRegistry` (native GPU cast or exact 33×33 bridge).
+    pub fn cast(&self, ctx: &ComputeContext, target: ScalarDType) -> ComputeResult<Self> {
+        if let StorageFormat::Dense(src_dt) = self.format {
+            if src_dt == target {
+                return Ok(self.clone());
+            }
+            return crate::backend::BackendRegistry::global()
+                .get(ctx.device_kind())?
+                .cast_dense(ctx, self, target);
+        }
+        self.dequantize(ctx, target)
+    }
+
+    /// Quantizes any dense tensor into ANY of the 26 LLM [`QuantScheme`]s (`NVFP4`, `MXFP4`, `MXFP6`, `MXFP8`, `NF4`, `BnbFp4`, `HQQ4/2`, `AWQ`, `GPTQ`, `BitNet158`, all 13 GGUF formats).
+    pub fn quantize(&self, ctx: &ComputeContext, scheme: QuantScheme) -> ComputeResult<Self> {
+        let f32_vals = self.to_f32_lossy_vec(ctx)?;
+        let codec = QuantBlockRegistry::codec(scheme);
+        let q_len = codec
+            .required_dst_bytes(self.numel)
+            .map_err(|_| ComputeError::InvalidArgument("tensor numel not aligned to QuantScheme block_elements"))?;
+        let s_len = codec
+            .required_scale_f32s(self.numel)
+            .map_err(|_| ComputeError::InvalidArgument("scale count error"))?;
+        let mut qbuf = vec![0u8; q_len];
+        let mut sbuf_host = vec![0.0f32; s_len];
+        codec
+            .encode_from_f32(&f32_vals, &mut qbuf, &mut sbuf_host, RoundingMode::NearestEven)
+            .map_err(|_| ComputeError::InvalidArgument("quantization encode failed"))?;
+        let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
+        let mut out = Self::from_raw_bytes(ctx, &dims_v, StorageFormat::BlockQuantized(scheme), &qbuf)?;
+        if s_len > 0 {
+            let sbytes_len = s_len * 4;
+            let dev_s = ctx.allocator().allocate(sbytes_len, 256)?;
+            let src_b = unsafe { std::slice::from_raw_parts(sbuf_host.as_ptr() as *const u8, sbytes_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::device_buf(dev_s.inner_buf(), 0),
+                sbytes_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+            out.quant_scales = Some(dev_s);
+            out.quant_scale_count = s_len;
+            if scheme == QuantScheme::Nvfp4E2M1 {
+                let amax = f32_vals.iter().fold(0.0f32, |m, &v| m.max(v.abs()));
+                out.quant_tensor_scale = Some(if amax > 0.0 { amax / 6.0 } else { 1.0 });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Packs a dense tensor into PyTorch 2.6+ `float4_e2m1fn_x2` (`StorageFormat::fp4_e2m1_x2()`).
+    pub fn quantize_fp4_e2m1_x2(&self, ctx: &ComputeContext) -> ComputeResult<Self> {
+        let f32_vals = self.to_f32_lossy_vec(ctx)?;
+        if f32_vals.len() % 2 != 0 {
+            return Err(ComputeError::InvalidArgument("FP4_E2M1_X2 requires even numel"));
+        }
+        let mut packed = vec![0u8; f32_vals.len() / 2];
+        encode_fp4_e2m1_x2(&f32_vals, &mut packed, RoundingMode::NearestEven)
+            .map_err(|_| ComputeError::InvalidArgument("FP4_E2M1_X2 encode failed"))?;
+        let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
+        Self::from_raw_bytes(ctx, &dims_v, StorageFormat::fp4_e2m1_x2(), &packed)
+    }
+
+    /// Dequantizes ANY `BlockQuantized(QuantScheme)` or `PackedSubByte(FP4_E2M1)` tensor to ANY dense `ScalarDType`.
+    pub fn dequantize(&self, ctx: &ComputeContext, out_dtype: ScalarDType) -> ComputeResult<Self> {
+        let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
+        let f32_vals = match self.format {
+            StorageFormat::Dense(_) => return self.cast(ctx, out_dtype),
+            StorageFormat::BlockQuantized(scheme) => {
+                let raw = self.to_raw_bytes(ctx)?;
+                let scales = self.quant_scales_to_vec(ctx)?;
+                let codec = QuantBlockRegistry::codec(scheme);
+                let mut dec = vec![0.0f32; self.numel];
+                codec
+                    .decode_to_f32(&raw, &scales, &mut dec)
+                    .map_err(|_| ComputeError::InvalidArgument("quantization decode failed"))?;
+                dec
+            }
+            StorageFormat::PackedSubByte(_) => {
+                let raw = self.to_raw_bytes(ctx)?;
+                let mut dec = vec![0.0f32; self.numel];
+                decode_fp4_e2m1_x2(&raw, &mut dec)
+                    .map_err(|_| ComputeError::InvalidArgument("FP4_E2M1_X2 decode failed"))?;
+                dec
+            }
+            _ => return Err(ComputeError::InvalidArgument("unsupported StorageFormat for dequantize")),
+        };
+        let f32_t = Self::from_f32_slice(ctx, &dims_v, &f32_vals)?;
+        if out_dtype == ScalarDType::F32 {
+            Ok(f32_t)
+        } else {
+            f32_t.cast(ctx, out_dtype)
+        }
+    }
+
+    /// Downloads ANY dense or quantized tensor as host `Vec<f32>` (converting via `cast_dense_bytes` if non-F32).
+    pub fn to_f32_lossy_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<f32>> {
+        match self.format {
+            StorageFormat::Dense(ScalarDType::F32) => self.to_f32_vec(ctx),
+            StorageFormat::Dense(src_dt) => {
+                let raw = self.to_raw_bytes(ctx)?;
+                let mut dst_bytes = vec![0u8; self.numel * 4];
+                cast_dense_bytes(&raw, src_dt, ScalarDType::F32, &mut dst_bytes)
+                    .map_err(|_| ComputeError::InvalidArgument("cast_dense_bytes to F32 failed"))?;
+                let mut out = Vec::with_capacity(self.numel);
+                for c in dst_bytes.chunks_exact(4) {
+                    out.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+                }
+                Ok(out)
+            }
+            _ => self.dequantize(ctx, ScalarDType::F32)?.to_f32_vec(ctx),
+        }
     }
 
     pub fn from_f32_slice(ctx: &ComputeContext, dims: &[i64], data: &[f32]) -> ComputeResult<Self> {
@@ -365,16 +726,70 @@ impl DenseTensor {
             .contiguous_strides()
             .ok_or(ComputeError::InvalidArgument("symbolic reshape"))?;
         Ok(Self {
-            meta: TensorMetaSpec::dense(shape, self.dtype, self.meta.layout),
+            meta: TensorMetaSpec {
+                shape,
+                format: self.format,
+                layout: self.meta.layout,
+            },
             strides,
             numel,
             dtype: self.dtype,
+            format: self.format,
+            byte_len: self.byte_len,
             storage: Arc::clone(&self.storage),
+            quant_scales: self.quant_scales.clone(),
+            quant_scale_count: self.quant_scale_count,
+            quant_tensor_scale: self.quant_tensor_scale,
         })
     }
 
     pub const fn meta(&self) -> TensorMetaSpec {
         self.meta
+    }
+
+    pub const fn storage_format(&self) -> StorageFormat {
+        self.format
+    }
+
+    pub const fn is_dense(&self) -> bool {
+        self.format.as_dense().is_some()
+    }
+
+    pub const fn quant_scheme(&self) -> Option<QuantScheme> {
+        self.format.as_quant_scheme()
+    }
+
+    pub const fn byte_len(&self) -> usize {
+        self.byte_len
+    }
+
+    pub fn quant_scales_buf(&self) -> Option<&dyn DeviceBuffer> {
+        self.quant_scales.as_ref().map(|b| b.inner_buf())
+    }
+
+    pub const fn quant_scale_count(&self) -> usize {
+        self.quant_scale_count
+    }
+
+    pub const fn quant_tensor_scale(&self) -> Option<f32> {
+        self.quant_tensor_scale
+    }
+
+    pub fn as_host_bytes(&self) -> ComputeResult<&[u8]> {
+        let bytes = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
+        Ok(&bytes[..self.byte_len])
+    }
+
+    pub(crate) fn as_host_bytes_mut(&mut self) -> ComputeResult<&mut [u8]> {
+        let len = self.byte_len;
+        let ptr = self.storage.raw_ptr() as *mut u8;
+        if self.storage.as_host_slice().is_none() {
+            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        }
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, len) })
     }
 
     pub const fn shape(&self) -> TensorShapeSpec {
