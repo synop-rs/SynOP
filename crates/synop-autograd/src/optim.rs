@@ -205,3 +205,114 @@ impl Default for GradAccumulator {
         Self::new()
     }
 }
+
+/// SGD with Momentum, optional Nesterov acceleration, and Weight Decay (CPU & CUDA GPU).
+#[derive(Clone, Copy, Debug)]
+pub struct SgdConfig {
+    pub lr: f32,
+    pub momentum: f32,
+    pub weight_decay: f32,
+    pub nesterov: bool,
+}
+
+impl Default for SgdConfig {
+    fn default() -> Self {
+        Self {
+            lr: 1e-2,
+            momentum: 0.9,
+            weight_decay: 0.0,
+            nesterov: false,
+        }
+    }
+}
+
+/// Device-resident SGD + Momentum optimizer (zero host roundtrips during `step`).
+pub struct Sgd {
+    ctx: Arc<ComputeContext>,
+    cfg: SgdConfig,
+    step_count: u32,
+    velocities: Vec<DenseTensor>,
+}
+
+impl Sgd {
+    pub fn new(ctx: Arc<ComputeContext>, params: &[&DenseTensor], cfg: SgdConfig) -> ComputeResult<Self> {
+        let mut velocities = Vec::with_capacity(params.len());
+        for p in params {
+            let dims: Vec<i64> = p
+                .shape()
+                .as_slice()
+                .iter()
+                .map(|d| d.as_concrete().unwrap_or(0))
+                .collect();
+            velocities.push(DenseTensor::zeros_f32(&ctx, &dims)?);
+        }
+        Ok(Self {
+            ctx,
+            cfg,
+            step_count: 0,
+            velocities,
+        })
+    }
+
+    pub fn set_lr(&mut self, lr: f32) {
+        self.cfg.lr = lr;
+    }
+
+    pub fn step(
+        &mut self,
+        params: &mut [&mut DenseTensor],
+        grads: &[&DenseTensor],
+    ) -> ComputeResult<()> {
+        assert_eq!(params.len(), self.velocities.len());
+        assert_eq!(grads.len(), self.velocities.len());
+        self.step_count += 1;
+        for i in 0..params.len() {
+            // Effective gradient: g_eff = g + weight_decay * p
+            let g_eff = if self.cfg.weight_decay != 0.0 {
+                let mut z = DenseTensor::allocate(&self.ctx, &dims_of(params[i]), params[i].dtype())?;
+                synop_compute::zero_f32(&self.ctx, &mut z)?;
+                let mut wd_p = add(&self.ctx, params[i], &z)?;
+                scale_inplace_f32(&self.ctx, &mut wd_p, self.cfg.weight_decay)?;
+                add(&self.ctx, grads[i], &wd_p)?
+            } else {
+                grads[i].clone()
+            };
+
+            let update = if self.cfg.momentum != 0.0 {
+                if self.step_count > 1 {
+                    scale_inplace_f32(&self.ctx, &mut self.velocities[i], self.cfg.momentum)?;
+                    self.velocities[i] = add(&self.ctx, &self.velocities[i], &g_eff)?;
+                } else {
+                    let mut z = DenseTensor::allocate(&self.ctx, &dims_of(&g_eff), g_eff.dtype())?;
+                    synop_compute::zero_f32(&self.ctx, &mut z)?;
+                    self.velocities[i] = add(&self.ctx, &g_eff, &z)?;
+                }
+                if self.cfg.nesterov {
+                    let mut z = DenseTensor::allocate(&self.ctx, &dims_of(&self.velocities[i]), self.velocities[i].dtype())?;
+                    synop_compute::zero_f32(&self.ctx, &mut z)?;
+                    let mut mv = add(&self.ctx, &self.velocities[i], &z)?;
+                    scale_inplace_f32(&self.ctx, &mut mv, self.cfg.momentum)?;
+                    add(&self.ctx, &g_eff, &mv)?
+                } else {
+                    let mut z = DenseTensor::allocate(&self.ctx, &dims_of(&self.velocities[i]), self.velocities[i].dtype())?;
+                    synop_compute::zero_f32(&self.ctx, &mut z)?;
+                    add(&self.ctx, &self.velocities[i], &z)?
+                }
+            } else {
+                let mut z = DenseTensor::allocate(&self.ctx, &dims_of(&g_eff), g_eff.dtype())?;
+                synop_compute::zero_f32(&self.ctx, &mut z)?;
+                add(&self.ctx, &g_eff, &z)?
+            };
+
+            let mut step_delta = update;
+            scale_inplace_f32(&self.ctx, &mut step_delta, -self.cfg.lr)?;
+            *params[i] = add(&self.ctx, params[i], &step_delta)?;
+        }
+        Ok(())
+    }
+}
+
+fn dims_of(t: &DenseTensor) -> Vec<i64> {
+    let d = t.dims();
+    (0..t.rank()).map(|i| d[i] as i64).collect()
+}

@@ -444,6 +444,18 @@ impl DenseTensor {
             .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
         Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u32, self.numel) })
     }
+
+    pub(crate) fn as_host_u32_mut(&mut self) -> ComputeResult<&mut [u32]> {
+        if self.dtype != ScalarDType::U32 {
+            return Err(ComputeError::InvalidArgument("expected U32 tensor"));
+        }
+        let numel = self.numel;
+        let ptr = self.storage.raw_ptr() as *mut u32;
+        if self.storage.as_host_slice().is_none() {
+            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        }
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, numel) })
+    }
 }
 
 /// Device-resident Weight-Only GGUF `Q4_0` Quantized 2D Matrix (`[out_features, in_features]`),

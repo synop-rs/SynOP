@@ -4,12 +4,24 @@
 //! with FP32 / `MixedBf16` AMP training, `Safetensors` v1 checkpointing, and incremental decode
 //! (zero external crates).
 
+pub mod domains;
 pub mod kv_cache;
 pub mod layers;
 pub mod llama;
+pub mod module;
 pub mod quantized_llama;
+pub mod vision_norm;
 
+pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
 pub use kv_cache::{KvCache, LayerKvCache};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
 pub use llama::{LlamaBlock, LlamaConfig, LlamaForCausalLM};
+pub use module::{
+    Activation, Dropout, ExecMode, Flatten, ForwardCtx, Module, ResidualBlock, Sequential,
+    UnaryModule,
+};
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
+pub use vision_norm::{
+    AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, Conv1d, Conv2d, GroupNorm, LayerNorm, MaxPool2d,
+    RunningNormStats,
+};

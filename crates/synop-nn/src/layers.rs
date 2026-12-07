@@ -3,7 +3,7 @@
 
 use synop_autograd::{Tape, TrackedTensor};
 use synop_compute::{
-    ComputeContext, ComputeError, ComputeResult, DenseTensor, embedding, matmul, rmsnorm,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, add_bias, embedding, matmul, rmsnorm,
 };
 
 /// Deterministic SplitMix64 PRNG for bit-identical initial weights across CPU and GPU.
@@ -84,15 +84,17 @@ impl Embedding {
     }
 }
 
-/// Bias-free Linear projection (`weight: [out_features, in_features]`, computes `x @ weight^T`).
-/// Accepts 2D `[N, D_in]` or 3D `[B, S, D_in]` inputs seamlessly.
+/// Linear projection (`weight: [out_features, in_features]`, optional `bias: [out_features]`,
+/// computes `x @ weight^T + bias`). Accepts 2D `[N, D_in]` or 3D `[B, S, D_in]` inputs seamlessly.
 pub struct Linear {
     pub weight: DenseTensor,
+    pub bias: Option<DenseTensor>,
     pub in_features: usize,
     pub out_features: usize,
 }
 
 impl Linear {
+    /// Creates a bias-free Linear layer (e.g. LLaMA / modern Transformer projections).
     pub fn new(
         ctx: &ComputeContext,
         in_features: usize,
@@ -105,9 +107,22 @@ impl Linear {
             DenseTensor::from_f32_slice(ctx, &[out_features as i64, in_features as i64], &data)?;
         Ok(Self {
             weight,
+            bias: None,
             in_features,
             out_features,
         })
+    }
+
+    /// Creates a standard PyTorch Linear layer with learnable zero-initialized bias `[out_features]`.
+    pub fn new_with_bias(
+        ctx: &ComputeContext,
+        in_features: usize,
+        out_features: usize,
+        rng: &mut SplitMix64,
+    ) -> ComputeResult<Self> {
+        let mut lin = Self::new(ctx, in_features, out_features, rng)?;
+        lin.bias = Some(DenseTensor::zeros_f32(ctx, &[out_features as i64])?);
+        Ok(lin)
     }
 
     /// Training forward pass: flattens 3D `[B, S, D_in]` -> 2D `[B*S, D_in]` so `dW` is exact 2D
@@ -120,8 +135,13 @@ impl Linear {
     ) -> ComputeResult<TrackedTensor> {
         let w = tape.leaf(self.weight.clone(), true);
         param_leaves.push(w.clone());
-        match x.data().rank() {
-            2 => tape.matmul(x, &w, true),
+        let b_leaf = self.bias.as_ref().map(|b| {
+            let bl = tape.leaf(b.clone(), true);
+            param_leaves.push(bl.clone());
+            bl
+        });
+        let y = match x.data().rank() {
+            2 => tape.matmul(x, &w, true)?,
             3 => {
                 let d = x.data().dims();
                 let (b, s, k) = (d[0], d[1], d[2]);
@@ -130,11 +150,19 @@ impl Linear {
                 }
                 let x2d = tape.reshape(x, &[(b * s) as i64, k as i64])?;
                 let y2d = tape.matmul(&x2d, &w, true)?;
-                tape.reshape(&y2d, &[b as i64, s as i64, self.out_features as i64])
+                tape.reshape(&y2d, &[b as i64, s as i64, self.out_features as i64])?
             }
-            _ => Err(ComputeError::InvalidArgument(
-                "Linear expects 2D [N, D] or 3D [B, S, D] input",
-            )),
+            _ => {
+                return Err(ComputeError::InvalidArgument(
+                    "Linear expects 2D [N, D] or 3D [B, S, D] input",
+                ))
+            }
+        };
+        if let Some(bl) = b_leaf {
+            let last_axis = y.data().rank() - 1;
+            tape.add_bias(&y, &bl, last_axis)
+        } else {
+            Ok(y)
         }
     }
 
@@ -144,8 +172,8 @@ impl Linear {
         ctx: &ComputeContext,
         x: &DenseTensor,
     ) -> ComputeResult<DenseTensor> {
-        match x.rank() {
-            2 => matmul(ctx, x, &self.weight, true),
+        let y = match x.rank() {
+            2 => matmul(ctx, x, &self.weight, true)?,
             3 => {
                 let d = x.dims();
                 let (b, s, k) = (d[0], d[1], d[2]);
@@ -154,11 +182,18 @@ impl Linear {
                 }
                 let x2d = x.reshape(&[(b * s) as i64, k as i64])?;
                 let y2d = matmul(ctx, &x2d, &self.weight, true)?;
-                y2d.reshape(&[b as i64, s as i64, self.out_features as i64])
+                y2d.reshape(&[b as i64, s as i64, self.out_features as i64])?
             }
-            _ => Err(ComputeError::InvalidArgument(
-                "Linear expects 2D [N, D] or 3D [B, S, D] input",
-            )),
+            _ => {
+                return Err(ComputeError::InvalidArgument(
+                    "Linear expects 2D [N, D] or 3D [B, S, D] input",
+                ))
+            }
+        };
+        if let Some(b) = &self.bias {
+            add_bias(ctx, &y, b, y.rank() - 1)
+        } else {
+            Ok(y)
         }
     }
 }

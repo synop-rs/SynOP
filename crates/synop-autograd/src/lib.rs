@@ -6,5 +6,7 @@
 pub mod optim;
 pub mod tape;
 
-pub use optim::{AdamW, AdamWConfig, CosineWarmupScheduler, GradAccumulator, clip_grad_norm_};
+pub use optim::{
+    AdamW, AdamWConfig, CosineWarmupScheduler, GradAccumulator, Sgd, SgdConfig, clip_grad_norm_,
+};
 pub use tape::{GradStore, NodeId, Tape, TrackedTensor};

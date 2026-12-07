@@ -2,3 +2,5 @@
 
 pub mod cpu;
 pub mod cuda;
+pub mod universal_cpu;
+pub mod universal_cuda;
