@@ -22,7 +22,10 @@ pub use module::{
     UnaryModule,
 };
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
-pub use specialized::{Conv3d, ConvTranspose2d, DeformConv2d, LstmCell, SpectralConv1d, SsmBlock};
+pub use specialized::{
+    Conv3d, ConvTranspose2d, DeformConv2d, EquivariantTpLayer, LstmCell, SpectralConv1d, SsmBlock,
+    SubmanifoldSparseConv3d,
+};
 pub use vision_norm::{
     AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, Conv1d, Conv2d, GroupNorm, LayerNorm, MaxPool2d,
     RunningNormStats,

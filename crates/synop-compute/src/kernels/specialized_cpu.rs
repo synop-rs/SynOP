@@ -587,7 +587,7 @@ pub fn cpu_deform_conv2d_bwd_f32(
 }
 
 // ============================================================================
-// 4. SpectralConv1d (Fourier Neural Operator — Exact RFFT/IRFFT + Wirtinger Adjoint)
+// 4. SpectralConv1d (Fourier Neural Operator — O(L log L) Radix-2 FFT + Direct Fallback)
 // ============================================================================
 
 #[inline]
@@ -596,6 +596,52 @@ fn rfft_mode_scale(k: usize, len: usize) -> f64 {
         1.0
     } else {
         2.0
+    }
+}
+
+/// Exact iterative Radix-2 Cooley-Tukey `O(N log N)` Complex FFT (`inverse == false` -> exp(-i 2pi k t / N),
+/// `inverse == true` -> unnormalized exp(+i 2pi k t / N)). Requires `re.len() == im.len()` power of two.
+fn radix2_fft_inplace(re: &mut [f64], im: &mut [f64], inverse: bool) {
+    let n = re.len();
+    debug_assert!(n.is_power_of_two());
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while (j & bit) != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let sign = if inverse { 1.0f64 } else { -1.0f64 };
+    let mut len = 2usize;
+    while len <= n {
+        let half = len >> 1;
+        let ang = sign * 2.0 * core::f64::consts::PI / (len as f64);
+        let (wlen_r, wlen_i) = (ang.cos(), ang.sin());
+        let mut i = 0usize;
+        while i < n {
+            let (mut wr, mut wi) = (1.0f64, 0.0f64);
+            for k in 0..half {
+                let u_r = re[i + k];
+                let u_i = im[i + k];
+                let v_r = re[i + k + half] * wr - im[i + k + half] * wi;
+                let v_i = re[i + k + half] * wi + im[i + k + half] * wr;
+                re[i + k] = u_r + v_r;
+                im[i + k] = u_i + v_i;
+                re[i + k + half] = u_r - v_r;
+                im[i + k + half] = u_i - v_i;
+                let nwr = wr * wlen_r - wi * wlen_i;
+                wi = wr * wlen_i + wi * wlen_r;
+                wr = nwr;
+            }
+            i += len;
+        }
+        len <<= 1;
     }
 }
 
@@ -615,34 +661,48 @@ pub fn cpu_spectral_conv1d_fwd_f32(
     let wi = w_imag.as_host_f32()?;
     let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
     let two_pi_over_l = 2.0 * core::f64::consts::PI / (len as f64);
+    let use_fft = len.is_power_of_two() && len >= 4;
 
     cpu.pool().parallel_for(b, 1, move |b0, b1| {
         let mut xr = vec![0.0f64; c_in * modes];
         let mut xi = vec![0.0f64; c_in * modes];
         let mut yr = vec![0.0f64; c_out * modes];
         let mut yi = vec![0.0f64; c_out * modes];
+        let mut fft_r = if use_fft { vec![0.0f64; len] } else { Vec::new() };
+        let mut fft_i = if use_fft { vec![0.0f64; len] } else { Vec::new() };
+
         for bi in b0..b1 {
-            // 1. RFFT lowest `modes` frequencies
+            // 1. O(L log L) Radix-2 FFT (or direct DFT for non-power-of-two L)
             for ic in 0..c_in {
                 let x_row = &xs[(bi * c_in + ic) * len..(bi * c_in + ic + 1) * len];
-                for k in 0..modes {
-                    let mut sr = 0.0f64;
-                    let mut si = 0.0f64;
+                if use_fft {
                     for t in 0..len {
-                        let ang = two_pi_over_l * (k as f64) * (t as f64);
-                        let xv = x_row[t] as f64;
-                        sr += xv * ang.cos();
-                        si -= xv * ang.sin();
+                        fft_r[t] = x_row[t] as f64;
+                        fft_i[t] = 0.0;
                     }
-                    xr[ic * modes + k] = sr;
-                    xi[ic * modes + k] = si;
+                    radix2_fft_inplace(&mut fft_r, &mut fft_i, false);
+                    for k in 0..modes {
+                        xr[ic * modes + k] = fft_r[k];
+                        xi[ic * modes + k] = fft_i[k];
+                    }
+                } else {
+                    for k in 0..modes {
+                        let (mut sr, mut si) = (0.0f64, 0.0f64);
+                        for t in 0..len {
+                            let ang = two_pi_over_l * (k as f64) * (t as f64);
+                            let xv = x_row[t] as f64;
+                            sr += xv * ang.cos();
+                            si -= xv * ang.sin();
+                        }
+                        xr[ic * modes + k] = sr;
+                        xi[ic * modes + k] = si;
+                    }
                 }
             }
             // 2. Complex spectral multiplication
             for oc in 0..c_out {
                 for k in 0..modes {
-                    let mut ar = 0.0f64;
-                    let mut ai = 0.0f64;
+                    let (mut ar, mut ai) = (0.0f64, 0.0f64);
                     for ic in 0..c_in {
                         let w_idx = (oc * c_in + ic) * modes + k;
                         let r = xr[ic * modes + k];
@@ -656,19 +716,33 @@ pub fn cpu_spectral_conv1d_fwd_f32(
                     yi[oc * modes + k] = ai;
                 }
             }
-            // 3. Hermitian IRFFT back to real signal
+            // 3. O(L log L) Hermitian IFFT back to real signal
             let inv_l = 1.0 / (len as f64);
             for oc in 0..c_out {
                 let y_base = (bi * c_out + oc) * len;
-                for t in 0..len {
-                    let mut acc = 0.0f64;
+                if use_fft {
+                    fft_r.fill(0.0);
+                    fft_i.fill(0.0);
                     for k in 0..modes {
-                        let ang = two_pi_over_l * (k as f64) * (t as f64);
                         let ck = rfft_mode_scale(k, len);
-                        acc += ck
-                            * (yr[oc * modes + k] * ang.cos() - yi[oc * modes + k] * ang.sin());
+                        fft_r[k] = yr[oc * modes + k] * ck;
+                        fft_i[k] = yi[oc * modes + k] * ck;
                     }
-                    unsafe { *(yp as *mut f32).add(y_base + t) = (acc * inv_l) as f32 };
+                    radix2_fft_inplace(&mut fft_r, &mut fft_i, true);
+                    for t in 0..len {
+                        unsafe { *(yp as *mut f32).add(y_base + t) = (fft_r[t] * inv_l) as f32 };
+                    }
+                } else {
+                    for t in 0..len {
+                        let mut acc = 0.0f64;
+                        for k in 0..modes {
+                            let ang = two_pi_over_l * (k as f64) * (t as f64);
+                            let ck = rfft_mode_scale(k, len);
+                            acc += ck
+                                * (yr[oc * modes + k] * ang.cos() - yi[oc * modes + k] * ang.sin());
+                        }
+                        unsafe { *(yp as *mut f32).add(y_base + t) = (acc * inv_l) as f32 };
+                    }
                 }
             }
         }
@@ -704,6 +778,7 @@ pub fn cpu_spectral_conv1d_bwd_f32(
 
     let two_pi_over_l = 2.0 * core::f64::consts::PI / (len as f64);
     let inv_l = 1.0 / (len as f64);
+    let use_fft = len.is_power_of_two() && len >= 4;
 
     let mut xr = vec![0.0f64; c_in * modes];
     let mut xi = vec![0.0f64; c_in * modes];
@@ -711,35 +786,62 @@ pub fn cpu_spectral_conv1d_bwd_f32(
     let mut dyi = vec![0.0f64; c_out * modes];
     let mut dxr = vec![0.0f64; c_in * modes];
     let mut dxi = vec![0.0f64; c_in * modes];
+    let mut fft_r = if use_fft { vec![0.0f64; len] } else { Vec::new() };
+    let mut fft_i = if use_fft { vec![0.0f64; len] } else { Vec::new() };
 
     for bi in 0..b {
         for ic in 0..c_in {
             let x_row = &xs[(bi * c_in + ic) * len..(bi * c_in + ic + 1) * len];
-            for k in 0..modes {
-                let (mut sr, mut si) = (0.0f64, 0.0f64);
+            if use_fft {
                 for t in 0..len {
-                    let ang = two_pi_over_l * (k as f64) * (t as f64);
-                    let xv = x_row[t] as f64;
-                    sr += xv * ang.cos();
-                    si -= xv * ang.sin();
+                    fft_r[t] = x_row[t] as f64;
+                    fft_i[t] = 0.0;
                 }
-                xr[ic * modes + k] = sr;
-                xi[ic * modes + k] = si;
+                radix2_fft_inplace(&mut fft_r, &mut fft_i, false);
+                for k in 0..modes {
+                    xr[ic * modes + k] = fft_r[k];
+                    xi[ic * modes + k] = fft_i[k];
+                }
+            } else {
+                for k in 0..modes {
+                    let (mut sr, mut si) = (0.0f64, 0.0f64);
+                    for t in 0..len {
+                        let ang = two_pi_over_l * (k as f64) * (t as f64);
+                        let xv = x_row[t] as f64;
+                        sr += xv * ang.cos();
+                        si -= xv * ang.sin();
+                    }
+                    xr[ic * modes + k] = sr;
+                    xi[ic * modes + k] = si;
+                }
             }
         }
         for oc in 0..c_out {
             let dy_row = &dys[(bi * c_out + oc) * len..(bi * c_out + oc + 1) * len];
-            for k in 0..modes {
-                let ck = rfft_mode_scale(k, len) * inv_l;
-                let (mut sr, mut si) = (0.0f64, 0.0f64);
+            if use_fft {
                 for t in 0..len {
-                    let ang = two_pi_over_l * (k as f64) * (t as f64);
-                    let gv = dy_row[t] as f64;
-                    sr += gv * ang.cos();
-                    si -= gv * ang.sin();
+                    fft_r[t] = dy_row[t] as f64;
+                    fft_i[t] = 0.0;
                 }
-                dyr[oc * modes + k] = sr * ck;
-                dyi[oc * modes + k] = si * ck;
+                radix2_fft_inplace(&mut fft_r, &mut fft_i, false);
+                for k in 0..modes {
+                    let ck = rfft_mode_scale(k, len) * inv_l;
+                    dyr[oc * modes + k] = fft_r[k] * ck;
+                    dyi[oc * modes + k] = fft_i[k] * ck;
+                }
+            } else {
+                for k in 0..modes {
+                    let ck = rfft_mode_scale(k, len) * inv_l;
+                    let (mut sr, mut si) = (0.0f64, 0.0f64);
+                    for t in 0..len {
+                        let ang = two_pi_over_l * (k as f64) * (t as f64);
+                        let gv = dy_row[t] as f64;
+                        sr += gv * ang.cos();
+                        si -= gv * ang.sin();
+                    }
+                    dyr[oc * modes + k] = sr * ck;
+                    dyi[oc * modes + k] = si * ck;
+                }
             }
         }
         dxr.fill(0.0);
@@ -763,13 +865,26 @@ pub fn cpu_spectral_conv1d_bwd_f32(
         }
         for ic in 0..c_in {
             let dx_base = (bi * c_in + ic) * len;
-            for t in 0..len {
-                let mut acc = 0.0f64;
+            if use_fft {
+                fft_r.fill(0.0);
+                fft_i.fill(0.0);
                 for k in 0..modes {
-                    let ang = two_pi_over_l * (k as f64) * (t as f64);
-                    acc += dxr[ic * modes + k] * ang.cos() - dxi[ic * modes + k] * ang.sin();
+                    fft_r[k] = dxr[ic * modes + k];
+                    fft_i[k] = dxi[ic * modes + k];
                 }
-                dxs[dx_base + t] = acc as f32;
+                radix2_fft_inplace(&mut fft_r, &mut fft_i, true);
+                for t in 0..len {
+                    dxs[dx_base + t] = fft_r[t] as f32;
+                }
+            } else {
+                for t in 0..len {
+                    let mut acc = 0.0f64;
+                    for k in 0..modes {
+                        let ang = two_pi_over_l * (k as f64) * (t as f64);
+                        acc += dxr[ic * modes + k] * ang.cos() - dxi[ic * modes + k] * ang.sin();
+                    }
+                    dxs[dx_base + t] = acc as f32;
+                }
             }
         }
     }
@@ -1081,4 +1196,416 @@ pub fn cpu_triplet_margin_fwd_bwd_f32(
         }
     }
     Ok((total / b as f64) as f32)
+}
+
+// ============================================================================
+// 8. 3D Spherical Harmonics (l=0,1,2) & E(3)/SE(3) Clebsch-Gordan Tensor Product
+// ============================================================================
+
+/// Computes real orthonormal 3D spherical harmonics Y_{lm}(r_hat) for l in {0, 1, 2} (9 components).
+/// Input: `coords[N, 3]` (strictly FP32 `(x, y, z)`). Output: `y_sh[N, 9]`.
+/// Basis order (e3nn convention):
+/// - idx 0: l=0: 1
+/// - idx 1..4: l=1: sqrt(3) * [y, z, x]
+/// - idx 4..9: l=2: sqrt(15) * [xy, yz, (2z^2 - x^2 - y^2)/(2*sqrt(3)), xz, (x^2 - y^2)/2]
+pub fn cpu_spherical_harmonics_l012_f32(
+    coords: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = coords.dims()[0];
+    let cs = coords.as_host_f32()?;
+    let os = out.as_host_f32_mut()?;
+    let s3 = 3.0f32.sqrt();
+    let s5_half = 5.0f32.sqrt() * 0.5;
+    let s15 = 15.0f32.sqrt();
+    let s15_half = s15 * 0.5;
+    for i in 0..n {
+        let x = cs[i * 3];
+        let y = cs[i * 3 + 1];
+        let z = cs[i * 3 + 2];
+        let inv_r = 1.0f32 / (x * x + y * y + z * z + 1e-12f32).sqrt();
+        let ux = x * inv_r;
+        let uy = y * inv_r;
+        let uz = z * inv_r;
+        let o = i * 9;
+        os[o] = 1.0;
+        os[o + 1] = s3 * uy;
+        os[o + 2] = s3 * uz;
+        os[o + 3] = s3 * ux;
+        os[o + 4] = s15 * ux * uy;
+        os[o + 5] = s15 * uy * uz;
+        os[o + 6] = s5_half * (2.0 * uz * uz - ux * ux - uy * uy);
+        os[o + 7] = s15 * ux * uz;
+        os[o + 8] = s15_half * (ux * ux - uy * uy);
+    }
+    Ok(())
+}
+
+/// Exact SO(3)-equivariant Clebsch-Gordan Tensor Product over irreps `0⊕1⊕2` (9 components).
+/// - `x`: `[N, C_in, 9]`
+/// - `y_sh`: `[N, 9]`
+/// - `w`: `[C_out, C_in, 9]` (learnable scalar weights for the 9 equivariant CG paths)
+/// - `out`: `[N, C_out, 9]`
+pub fn cpu_e3_cg_tp_fwd_f32(
+    cpu: &CpuDevice,
+    x: &DenseTensor,
+    y_sh: &DenseTensor,
+    w: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.dims()[0];
+    let c_in = x.dims()[1];
+    let c_out = w.dims()[0];
+    let xs = x.as_host_f32()?;
+    let ys = y_sh.as_host_f32()?;
+    let ws = w.as_host_f32()?;
+    let op = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+
+    let inv_s2 = 1.0f32 / 2.0f32.sqrt();
+    let inv_s3 = 1.0f32 / 3.0f32.sqrt();
+    let inv_s5 = 1.0f32 / 5.0f32.sqrt();
+    let inv_s6 = 1.0f32 / 6.0f32.sqrt();
+
+    cpu.pool().parallel_for(n * c_out, 16, move |i0, i1| {
+        for no in i0..i1 {
+            let ni = no / c_out;
+            let oc = no % c_out;
+            let yb = ni * 9;
+            let y0 = ys[yb];
+            let y1 = ys[yb + 1]; // y
+            let y2 = ys[yb + 2]; // z
+            let y3 = ys[yb + 3]; // x
+            let y4 = ys[yb + 4];
+            let y5 = ys[yb + 5];
+            let y6 = ys[yb + 6];
+            let y7 = ys[yb + 7];
+            let y8 = ys[yb + 8];
+
+            let mut acc = [0.0f32; 9];
+            for ic in 0..c_in {
+                let xb = (ni * c_in + ic) * 9;
+                let wb = (oc * c_in + ic) * 9;
+                let x0 = xs[xb];
+                let x1 = xs[xb + 1]; // y
+                let x2 = xs[xb + 2]; // z
+                let x3 = xs[xb + 3]; // x
+                let x4 = xs[xb + 4];
+                let x5 = xs[xb + 5];
+                let x6 = xs[xb + 6];
+                let x7 = xs[xb + 7];
+                let x8 = xs[xb + 8];
+
+                let w0 = ws[wb];
+                let w1 = ws[wb + 1];
+                let w2 = ws[wb + 2];
+                let w3 = ws[wb + 3];
+                let w4 = ws[wb + 4];
+                let w5 = ws[wb + 5];
+                let w6 = ws[wb + 6];
+                let w7 = ws[wb + 7];
+                let w8 = ws[wb + 8];
+
+                // l=0 outputs: 0x0->0, 1x1->0, 2x2->0
+                let dot1 = (x1 * y1 + x2 * y2 + x3 * y3) * inv_s3;
+                let dot2 = (x4 * y4 + x5 * y5 + x6 * y6 + x7 * y7 + x8 * y8) * inv_s5;
+                acc[0] += w0 * (x0 * y0) + w1 * dot1 + w2 * dot2;
+
+                // l=1 outputs (y, z, x): 0x1->1, 1x0->1, 1x1->1 (cross product)
+                let c_y = (x2 * y3 - x3 * y2) * inv_s2;
+                let c_z = (x3 * y1 - x1 * y3) * inv_s2;
+                let c_x = (x1 * y2 - x2 * y1) * inv_s2;
+                acc[1] += w3 * (x0 * y1) + w4 * (x1 * y0) + w5 * c_y;
+                acc[2] += w3 * (x0 * y2) + w4 * (x2 * y0) + w5 * c_z;
+                acc[3] += w3 * (x0 * y3) + w4 * (x3 * y0) + w5 * c_x;
+
+                // l=2 outputs: 0x2->2, 2x0->2, 1x1->2 (symmetric traceless)
+                let t4 = (x3 * y1 + x1 * y3) * inv_s2;
+                let t5 = (x1 * y2 + x2 * y1) * inv_s2;
+                let t6 = (2.0 * x2 * y2 - x3 * y3 - x1 * y1) * inv_s6;
+                let t7 = (x3 * y2 + x2 * y3) * inv_s2;
+                let t8 = (x3 * y3 - x1 * y1) * inv_s2;
+                acc[4] += w6 * (x0 * y4) + w7 * (x4 * y0) + w8 * t4;
+                acc[5] += w6 * (x0 * y5) + w7 * (x5 * y0) + w8 * t5;
+                acc[6] += w6 * (x0 * y6) + w7 * (x6 * y0) + w8 * t6;
+                acc[7] += w6 * (x0 * y7) + w7 * (x7 * y0) + w8 * t7;
+                acc[8] += w6 * (x0 * y8) + w7 * (x8 * y0) + w8 * t8;
+            }
+            let ob = no * 9;
+            for k in 0..9 {
+                unsafe { *(op as *mut f32).add(ob + k) = acc[k] };
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Exact analytical backward pass for `e3_cg_tp`: computes `dx`, `dy_sh`, and `dw`.
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_e3_cg_tp_bwd_f32(
+    _cpu: &CpuDevice,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    y_sh: &DenseTensor,
+    w: &DenseTensor,
+    dx: &mut DenseTensor,
+    dy_sh: &mut DenseTensor,
+    dw: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.dims()[0];
+    let c_in = x.dims()[1];
+    let c_out = w.dims()[0];
+    let dys = dy.as_host_f32()?;
+    let xs = x.as_host_f32()?;
+    let ys = y_sh.as_host_f32()?;
+    let ws = w.as_host_f32()?;
+    let dxs = dx.as_host_f32_mut()?;
+    let dysh = dy_sh.as_host_f32_mut()?;
+    let dws = dw.as_host_f32_mut()?;
+    dxs.fill(0.0);
+    dysh.fill(0.0);
+    dws.fill(0.0);
+
+    let inv_s2 = 1.0f32 / 2.0f32.sqrt();
+    let inv_s3 = 1.0f32 / 3.0f32.sqrt();
+    let inv_s5 = 1.0f32 / 5.0f32.sqrt();
+    let inv_s6 = 1.0f32 / 6.0f32.sqrt();
+
+    for ni in 0..n {
+        let yb = ni * 9;
+        let (y0, y1, y2, y3) = (ys[yb], ys[yb + 1], ys[yb + 2], ys[yb + 3]);
+        let (y4, y5, y6, y7, y8) = (ys[yb + 4], ys[yb + 5], ys[yb + 6], ys[yb + 7], ys[yb + 8]);
+
+        for oc in 0..c_out {
+            let ob = (ni * c_out + oc) * 9;
+            let (g0, g1, g2, g3) = (dys[ob], dys[ob + 1], dys[ob + 2], dys[ob + 3]);
+            let (g4, g5, g6, g7, g8) =
+                (dys[ob + 4], dys[ob + 5], dys[ob + 6], dys[ob + 7], dys[ob + 8]);
+
+            for ic in 0..c_in {
+                let xb = (ni * c_in + ic) * 9;
+                let wb = (oc * c_in + ic) * 9;
+                let (x0, x1, x2, x3) = (xs[xb], xs[xb + 1], xs[xb + 2], xs[xb + 3]);
+                let (x4, x5, x6, x7, x8) =
+                    (xs[xb + 4], xs[xb + 5], xs[xb + 6], xs[xb + 7], xs[xb + 8]);
+                let (w0, w1, w2) = (ws[wb], ws[wb + 1], ws[wb + 2]);
+                let (w3, w4, w5) = (ws[wb + 3], ws[wb + 4], ws[wb + 5]);
+                let (w6, w7, w8) = (ws[wb + 6], ws[wb + 7], ws[wb + 8]);
+
+                // dW
+                dws[wb] += g0 * (x0 * y0);
+                dws[wb + 1] += g0 * (x1 * y1 + x2 * y2 + x3 * y3) * inv_s3;
+                dws[wb + 2] += g0 * (x4 * y4 + x5 * y5 + x6 * y6 + x7 * y7 + x8 * y8) * inv_s5;
+                dws[wb + 3] += x0 * (g1 * y1 + g2 * y2 + g3 * y3);
+                dws[wb + 4] += y0 * (g1 * x1 + g2 * x2 + g3 * x3);
+                dws[wb + 5] += (g1 * (x2 * y3 - x3 * y2)
+                    + g2 * (x3 * y1 - x1 * y3)
+                    + g3 * (x1 * y2 - x2 * y1))
+                    * inv_s2;
+                dws[wb + 6] += x0 * (g4 * y4 + g5 * y5 + g6 * y6 + g7 * y7 + g8 * y8);
+                dws[wb + 7] += y0 * (g4 * x4 + g5 * x5 + g6 * x6 + g7 * x7 + g8 * x8);
+                dws[wb + 8] += g4 * (x3 * y1 + x1 * y3) * inv_s2
+                    + g5 * (x1 * y2 + x2 * y1) * inv_s2
+                    + g6 * (2.0 * x2 * y2 - x3 * y3 - x1 * y1) * inv_s6
+                    + g7 * (x3 * y2 + x2 * y3) * inv_s2
+                    + g8 * (x3 * y3 - x1 * y1) * inv_s2;
+
+                // dX
+                let gw1 = g0 * w1 * inv_s3;
+                let gw2 = g0 * w2 * inv_s5;
+                let gw5 = w5 * inv_s2;
+                let gw8_2 = w8 * inv_s2;
+                let gw8_6 = w8 * inv_s6;
+
+                dxs[xb] += g0 * w0 * y0
+                    + w3 * (g1 * y1 + g2 * y2 + g3 * y3)
+                    + w6 * (g4 * y4 + g5 * y5 + g6 * y6 + g7 * y7 + g8 * y8);
+                dxs[xb + 1] += gw1 * y1
+                    + w4 * g1 * y0
+                    + gw5 * (g3 * y2 - g2 * y3)
+                    + gw8_2 * (g4 * y3 + g5 * y2 - g8 * y1)
+                    - gw8_6 * g6 * y1;
+                dxs[xb + 2] += gw1 * y2
+                    + w4 * g2 * y0
+                    + gw5 * (g1 * y3 - g3 * y1)
+                    + gw8_2 * (g5 * y1 + g7 * y3)
+                    + gw8_6 * (2.0 * g6 * y2);
+                dxs[xb + 3] += gw1 * y3
+                    + w4 * g3 * y0
+                    + gw5 * (g2 * y1 - g1 * y2)
+                    + gw8_2 * (g4 * y1 + g7 * y2 + g8 * y3)
+                    - gw8_6 * g6 * y3;
+                dxs[xb + 4] += gw2 * y4 + w7 * g4 * y0;
+                dxs[xb + 5] += gw2 * y5 + w7 * g5 * y0;
+                dxs[xb + 6] += gw2 * y6 + w7 * g6 * y0;
+                dxs[xb + 7] += gw2 * y7 + w7 * g7 * y0;
+                dxs[xb + 8] += gw2 * y8 + w7 * g8 * y0;
+
+                // dY_sh
+                dysh[yb] += g0 * w0 * x0
+                    + w4 * (g1 * x1 + g2 * x2 + g3 * x3)
+                    + w7 * (g4 * x4 + g5 * x5 + g6 * x6 + g7 * x7 + g8 * x8);
+                dysh[yb + 1] += gw1 * x1
+                    + w3 * g1 * x0
+                    + gw5 * (g2 * x3 - g3 * x2)
+                    + gw8_2 * (g4 * x3 + g5 * x2 - g8 * x1)
+                    - gw8_6 * g6 * x1;
+                dysh[yb + 2] += gw1 * x2
+                    + w3 * g2 * x0
+                    + gw5 * (g3 * x1 - g1 * x3)
+                    + gw8_2 * (g5 * x1 + g7 * x3)
+                    + gw8_6 * (2.0 * g6 * x2);
+                dysh[yb + 3] += gw1 * x3
+                    + w3 * g3 * x0
+                    + gw5 * (g1 * x2 - g2 * x1)
+                    + gw8_2 * (g4 * x1 + g7 * x2 + g8 * x3)
+                    - gw8_6 * g6 * x3;
+                dysh[yb + 4] += gw2 * x4 + w6 * g4 * x0;
+                dysh[yb + 5] += gw2 * x5 + w6 * g5 * x0;
+                dysh[yb + 6] += gw2 * x6 + w6 * g6 * x0;
+                dysh[yb + 7] += gw2 * x7 + w6 * g7 * x0;
+                dysh[yb + 8] += gw2 * x8 + w6 * g8 * x0;
+            }
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// 9. 3D Sparse Voxel Rulebook Submanifold Convolution (Zero-Atomic CSR/CSC/Tap)
+// ============================================================================
+
+/// Forward: `out[out_idx, oc] = bias[oc] + sum_{r in out_ptr[out_idx]} feats[in_idx, ic] * w[tap, ic, oc]`.
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_sparse_conv3d_fwd_f32(
+    cpu: &CpuDevice,
+    feats: &DenseTensor,
+    weight: &DenseTensor,
+    bias: Option<&DenseTensor>,
+    out_ptr: &DenseTensor,
+    out_in: &DenseTensor,
+    out_tap: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n_active = feats.dims()[0];
+    let c_in = feats.dims()[1];
+    let c_out = weight.dims()[2];
+    let fs = feats.as_host_f32()?;
+    let ws = weight.as_host_f32()?;
+    let bs = match bias {
+        Some(b) => Some(b.as_host_f32()?),
+        None => None,
+    };
+    let ptrs = out_ptr.as_host_u32()?;
+    let ins = out_in.as_host_u32()?;
+    let taps = out_tap.as_host_u32()?;
+    let op = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+
+    cpu.pool().parallel_for(n_active, 8, move |i0, i1| {
+        for oi in i0..i1 {
+            let start = ptrs[oi] as usize;
+            let end = ptrs[oi + 1] as usize;
+            let ob = oi * c_out;
+            for oc in 0..c_out {
+                let mut acc = bs.map(|b| b[oc]).unwrap_or(0.0f32);
+                for r in start..end {
+                    let ii = ins[r] as usize;
+                    let tap = taps[r] as usize;
+                    let fb = ii * c_in;
+                    let wb = tap * c_in * c_out;
+                    for ic in 0..c_in {
+                        acc += fs[fb + ic] * ws[wb + ic * c_out + oc];
+                    }
+                }
+                unsafe { *(op as *mut f32).add(ob + oc) = acc };
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Backward: zero-atomic CSC `dFeats`, tap-grouped `dWeight`, and `dBias`.
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_sparse_conv3d_bwd_f32(
+    cpu: &CpuDevice,
+    dy: &DenseTensor,
+    feats: &DenseTensor,
+    weight: &DenseTensor,
+    in_ptr: &DenseTensor,
+    in_out: &DenseTensor,
+    in_tap: &DenseTensor,
+    tap_ptr: &DenseTensor,
+    tap_in: &DenseTensor,
+    tap_out: &DenseTensor,
+    dfeats: &mut DenseTensor,
+    dweight: &mut DenseTensor,
+    dbias: Option<&mut DenseTensor>,
+) -> ComputeResult<()> {
+    let n_active = feats.dims()[0];
+    let k_vol = weight.dims()[0];
+    let c_in = weight.dims()[1];
+    let c_out = weight.dims()[2];
+    let dys = dy.as_host_f32()?;
+    let fs = feats.as_host_f32()?;
+    let ws = weight.as_host_f32()?;
+
+    // 1. dFeats via CSC (grouped by in_idx)
+    let i_ptrs = in_ptr.as_host_u32()?;
+    let i_outs = in_out.as_host_u32()?;
+    let i_taps = in_tap.as_host_u32()?;
+    let dfp = dfeats.as_host_f32_mut()?.as_mut_ptr() as usize;
+    cpu.pool().parallel_for(n_active, 8, move |i0, i1| {
+        for ii in i0..i1 {
+            let start = i_ptrs[ii] as usize;
+            let end = i_ptrs[ii + 1] as usize;
+            let fb = ii * c_in;
+            for ic in 0..c_in {
+                let mut acc = 0.0f32;
+                for r in start..end {
+                    let oi = i_outs[r] as usize;
+                    let tap = i_taps[r] as usize;
+                    let dyb = oi * c_out;
+                    let wb = (tap * c_in + ic) * c_out;
+                    for oc in 0..c_out {
+                        acc += dys[dyb + oc] * ws[wb + oc];
+                    }
+                }
+                unsafe { *(dfp as *mut f32).add(fb + ic) = acc };
+            }
+        }
+    });
+
+    // 2. dWeight via tap-grouped rules
+    let t_ptrs = tap_ptr.as_host_u32()?;
+    let t_ins = tap_in.as_host_u32()?;
+    let t_outs = tap_out.as_host_u32()?;
+    let dwp = dweight.as_host_f32_mut()?.as_mut_ptr() as usize;
+    cpu.pool().parallel_for(k_vol * c_in * c_out, 16, move |i0, i1| {
+        for idx in i0..i1 {
+            let oc = idx % c_out;
+            let ic = (idx / c_out) % c_in;
+            let tap = idx / (c_in * c_out);
+            let start = t_ptrs[tap] as usize;
+            let end = t_ptrs[tap + 1] as usize;
+            let mut acc = 0.0f32;
+            for r in start..end {
+                let ii = t_ins[r] as usize;
+                let oi = t_outs[r] as usize;
+                acc += fs[ii * c_in + ic] * dys[oi * c_out + oc];
+            }
+            unsafe { *(dwp as *mut f32).add(idx) = acc };
+        }
+    });
+
+    // 3. dBias
+    if let Some(db) = dbias {
+        let dbs = db.as_host_f32_mut()?;
+        dbs.fill(0.0);
+        for oi in 0..n_active {
+            let base = oi * c_out;
+            for oc in 0..c_out {
+                dbs[oc] += dys[base + oc];
+            }
+        }
+    }
+    Ok(())
 }

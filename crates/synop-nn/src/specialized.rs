@@ -8,8 +8,9 @@
 
 use synop_autograd::{Tape, TrackedTensor};
 use synop_compute::{
-    ActivationOp, ComputeContext, ComputeResult, DenseTensor, activation, add, conv3d,
-    conv_transpose2d, deform_conv2d, spectral_conv1d, ssm_scan,
+    ActivationOp, ComputeContext, ComputeResult, DenseTensor, VoxelRulebook, activation, add,
+    conv3d, conv_transpose2d, deform_conv2d, e3_cg_tp, sparse_conv3d_rulebook, spectral_conv1d,
+    spherical_harmonics_l012, ssm_scan,
 };
 
 use crate::layers::{Linear, SplitMix64};
@@ -610,5 +611,165 @@ impl UnaryModule for SsmBlock {
         let (y_scan, _) = ssm_scan(ctx, x, &a_gate, &b_in, &c_out)?;
         let proj = self.w_out.forward_infer(ctx, &y_scan)?;
         add(ctx, x, &proj)
+    }
+}
+
+// ============================================================================
+// 7. EquivariantTpLayer (`E(3)/SE(3)` Spherical Harmonics + Clebsch-Gordan TP)
+// ============================================================================
+
+/// SO(3)-Equivariant Clebsch-Gordan Tensor Product Layer over irreps `0⊕1⊕2` (`9` components).
+/// Takes node/edge irrep features `x[N, C_in, 9]` and 3D relative vectors `coords[N, 3]` (FP32),
+/// evaluates orthonormal spherical harmonics `Y_{lm}(r_hat)` (`l=0,1,2`), and contracts with
+/// learnable path weights `w[C_out, C_in, 9]` to emit equivariant features `[N, C_out, 9]`.
+pub struct EquivariantTpLayer {
+    pub weight: DenseTensor, // [C_out, C_in, 9]
+    pub in_channels: usize,
+    pub out_channels: usize,
+}
+
+impl EquivariantTpLayer {
+    pub fn new(
+        ctx: &ComputeContext,
+        in_channels: usize,
+        out_channels: usize,
+        rng: &mut SplitMix64,
+    ) -> ComputeResult<Self> {
+        let scale = 1.0 / (in_channels as f32).sqrt();
+        let data = rng.normal_vec(out_channels * in_channels * 9, scale);
+        let weight = DenseTensor::from_f32_slice(
+            ctx,
+            &[out_channels as i64, in_channels as i64, 9],
+            &data,
+        )?;
+        Ok(Self {
+            weight,
+            in_channels,
+            out_channels,
+        })
+    }
+
+    pub fn forward_train(
+        &self,
+        tape: &mut Tape,
+        x: &TrackedTensor,
+        coords: &DenseTensor,
+        param_leaves: &mut Vec<TrackedTensor>,
+    ) -> ComputeResult<TrackedTensor> {
+        let y_sh_raw = spherical_harmonics_l012(tape.ctx(), coords)?;
+        let y_sh = tape.leaf(y_sh_raw, false);
+        let w = tape.leaf(self.weight.clone(), true);
+        param_leaves.push(w.clone());
+        tape.e3_cg_tp(x, &y_sh, &w)
+    }
+
+    pub fn forward_infer(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        coords: &DenseTensor,
+    ) -> ComputeResult<DenseTensor> {
+        let y_sh = spherical_harmonics_l012(ctx, coords)?;
+        e3_cg_tp(ctx, x, &y_sh, &self.weight)
+    }
+}
+
+impl Module for EquivariantTpLayer {
+    fn param_refs(&self) -> Vec<&DenseTensor> {
+        vec![&self.weight]
+    }
+    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+        vec![&mut self.weight]
+    }
+    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        let p = if prefix.is_empty() { String::new() } else { format!("{prefix}.") };
+        vec![(format!("{p}weight"), &self.weight)]
+    }
+}
+
+// ============================================================================
+// 8. SubmanifoldSparseConv3d (3D Sparse Voxel Rulebook Convolution — Part 6 #118)
+// ============================================================================
+
+/// 3D Submanifold Sparse Voxel Convolution backed by precomputed zero-atomic CSR/CSC/Tap
+/// [`VoxelRulebook`]. Input/output features live strictly on active voxels (`[N_active, C]`).
+pub struct SubmanifoldSparseConv3d {
+    pub weight: DenseTensor, // [kD*kH*kW, C_in, C_out]
+    pub bias: Option<DenseTensor>,
+    pub kernel_size: [usize; 3],
+}
+
+impl SubmanifoldSparseConv3d {
+    pub fn new(
+        ctx: &ComputeContext,
+        in_channels: usize,
+        out_channels: usize,
+        kernel_size: [usize; 3],
+        with_bias: bool,
+        rng: &mut SplitMix64,
+    ) -> ComputeResult<Self> {
+        let k_vol = kernel_size[0] * kernel_size[1] * kernel_size[2];
+        let std = (2.0 / (k_vol * in_channels) as f32).sqrt();
+        let data = rng.normal_vec(k_vol * in_channels * out_channels, std);
+        let weight = DenseTensor::from_f32_slice(
+            ctx,
+            &[k_vol as i64, in_channels as i64, out_channels as i64],
+            &data,
+        )?;
+        let bias = if with_bias {
+            Some(DenseTensor::zeros_f32(ctx, &[out_channels as i64])?)
+        } else {
+            None
+        };
+        Ok(Self {
+            weight,
+            bias,
+            kernel_size,
+        })
+    }
+
+    pub fn forward_train(
+        &self,
+        tape: &mut Tape,
+        feats: &TrackedTensor,
+        rulebook: &VoxelRulebook,
+        param_leaves: &mut Vec<TrackedTensor>,
+    ) -> ComputeResult<TrackedTensor> {
+        let w = tape.leaf(self.weight.clone(), true);
+        param_leaves.push(w.clone());
+        let b = self.bias.as_ref().map(|bt| {
+            let bl = tape.leaf(bt.clone(), true);
+            param_leaves.push(bl.clone());
+            bl
+        });
+        tape.sparse_conv3d(feats, &w, b.as_ref(), rulebook)
+    }
+
+    pub fn forward_infer(
+        &self,
+        ctx: &ComputeContext,
+        feats: &DenseTensor,
+        rulebook: &VoxelRulebook,
+    ) -> ComputeResult<DenseTensor> {
+        sparse_conv3d_rulebook(ctx, feats, &self.weight, self.bias.as_ref(), rulebook)
+    }
+}
+
+impl Module for SubmanifoldSparseConv3d {
+    fn param_refs(&self) -> Vec<&DenseTensor> {
+        let mut v = vec![&self.weight];
+        if let Some(b) = &self.bias { v.push(b); }
+        v
+    }
+    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+        let mut v = vec![&mut self.weight];
+        if let Some(b) = &mut self.bias { v.push(b); }
+        v
+    }
+    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        let p = if prefix.is_empty() { String::new() } else { format!("{prefix}.") };
+        let mut v = vec![(format!("{p}weight"), &self.weight)];
+        if let Some(b) = &self.bias { v.push((format!("{p}bias"), b)); }
+        v
     }
 }

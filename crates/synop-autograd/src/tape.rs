@@ -6,17 +6,18 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    ActivationOp, ComputeContext, ComputeResult, DenseTensor, activation, activation_bwd,
-    adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add, add_bias, avg_pool2d, avg_pool2d_bwd,
-    batchnorm2d, batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd, cast_bf16_to_f32,
-    cast_f32_to_bf16, conv1d, conv1d_bwd, conv2d, conv2d_bwd, conv3d, conv3d_bwd,
+    ActivationOp, ComputeContext, ComputeResult, DenseTensor, VoxelRulebook, activation,
+    activation_bwd, adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add, add_bias, avg_pool2d,
+    avg_pool2d_bwd, batchnorm2d, batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd,
+    cast_bf16_to_f32, cast_f32_to_bf16, conv1d, conv1d_bwd, conv2d, conv2d_bwd, conv3d, conv3d_bwd,
     conv_transpose2d, conv_transpose2d_bwd, cross_entropy_fwd_bwd, ctc_loss_fwd_bwd, deform_conv2d,
-    deform_conv2d_bwd, dropout, embedding, embedding_bwd, gcn_aggregate, gcn_aggregate_bwd,
-    groupnorm, groupnorm_bwd, huber_loss_fwd_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd, layernorm,
-    layernorm_bwd, lif_step, lif_step_bwd, matmul_ex, max_pool2d, max_pool2d_bwd, mse_loss_fwd_bwd,
-    mul, rmsnorm, rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32, sdpa, sdpa_bwd, softmax,
-    softmax_bwd, spectral_conv1d, spectral_conv1d_bwd, ssm_scan, ssm_scan_bwd, sub, swiglu,
-    swiglu_bwd, transpose_12, triplet_margin_loss_fwd_bwd, zero_f32,
+    deform_conv2d_bwd, dropout, e3_cg_tp, e3_cg_tp_bwd, embedding, embedding_bwd, gcn_aggregate,
+    gcn_aggregate_bwd, groupnorm, groupnorm_bwd, huber_loss_fwd_bwd, kl_div_fwd_bwd,
+    l1_loss_fwd_bwd, layernorm, layernorm_bwd, lif_step, lif_step_bwd, matmul_ex, max_pool2d,
+    max_pool2d_bwd, mse_loss_fwd_bwd, mul, rmsnorm, rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32,
+    sdpa, sdpa_bwd, softmax, softmax_bwd, sparse_conv3d_rulebook, sparse_conv3d_rulebook_bwd,
+    spectral_conv1d, spectral_conv1d_bwd, ssm_scan, ssm_scan_bwd, sub, swiglu, swiglu_bwd,
+    transpose_12, triplet_margin_loss_fwd_bwd, zero_f32,
 };
 use synop_dtype::ScalarDType;
 use synop_opschema::PrecisionPolicy;
@@ -274,6 +275,22 @@ enum OpRecord {
         da: DenseTensor,
         dp: DenseTensor,
         dn: DenseTensor,
+    },
+    E3CgTp {
+        x: NodeId,
+        y_sh: NodeId,
+        w: NodeId,
+        x_val: DenseTensor,
+        y_sh_val: DenseTensor,
+        w_val: DenseTensor,
+    },
+    SparseConv3d {
+        feats: NodeId,
+        w: NodeId,
+        bias: Option<NodeId>,
+        feats_val: DenseTensor,
+        w_val: DenseTensor,
+        rulebook: VoxelRulebook,
     },
 }
 
@@ -1181,6 +1198,59 @@ impl Tape {
         Ok((loss, id))
     }
 
+    pub fn e3_cg_tp(
+        &mut self,
+        x: &TrackedTensor,
+        y_sh: &TrackedTensor,
+        w: &TrackedTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = e3_cg_tp(&self.ctx, &x.data, &y_sh.data, &w.data)?;
+        let req = x.requires_grad || y_sh.requires_grad || w.requires_grad;
+        let op = if req {
+            OpRecord::E3CgTp {
+                x: x.id,
+                y_sh: y_sh.id,
+                w: w.id,
+                x_val: x.data.clone(),
+                y_sh_val: y_sh.data.clone(),
+                w_val: w.data.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
+    pub fn sparse_conv3d(
+        &mut self,
+        feats: &TrackedTensor,
+        w: &TrackedTensor,
+        bias: Option<&TrackedTensor>,
+        rulebook: &VoxelRulebook,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = sparse_conv3d_rulebook(
+            &self.ctx,
+            &feats.data,
+            &w.data,
+            bias.map(|b| &b.data),
+            rulebook,
+        )?;
+        let req = feats.requires_grad || w.requires_grad || bias.map(|b| b.requires_grad).unwrap_or(false);
+        let op = if req {
+            OpRecord::SparseConv3d {
+                feats: feats.id,
+                w: w.id,
+                bias: bias.map(|b| b.id),
+                feats_val: feats.data.clone(),
+                w_val: w.data.clone(),
+                rulebook: rulebook.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
     /// Runs reverse-mode automatic differentiation starting from any scalar loss node
     /// (`CrossEntropy`, `MSE`, `L1`, `Huber`, `BCEWithLogits`, `KLDiv`, `CTC`, `TripletMargin`).
     pub fn backward_from_loss(&self, loss_id: NodeId) -> ComputeResult<GradStore> {
@@ -1777,6 +1847,53 @@ impl Tape {
                     }
                     if self.nodes[c_out.0].requires_grad {
                         store.accumulate(&self.ctx, *c_out, dc)?;
+                    }
+                }
+                OpRecord::E3CgTp {
+                    x,
+                    y_sh,
+                    w,
+                    x_val,
+                    y_sh_val,
+                    w_val,
+                } => {
+                    let (dx, dysh, dw) = e3_cg_tp_bwd(&self.ctx, &dy, x_val, y_sh_val, w_val)?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[y_sh.0].requires_grad {
+                        store.accumulate(&self.ctx, *y_sh, dysh)?;
+                    }
+                    if self.nodes[w.0].requires_grad {
+                        store.accumulate(&self.ctx, *w, dw)?;
+                    }
+                }
+                OpRecord::SparseConv3d {
+                    feats,
+                    w,
+                    bias,
+                    feats_val,
+                    w_val,
+                    rulebook,
+                } => {
+                    let (df, dw, db) = sparse_conv3d_rulebook_bwd(
+                        &self.ctx,
+                        &dy,
+                        feats_val,
+                        w_val,
+                        bias.is_some(),
+                        rulebook,
+                    )?;
+                    if self.nodes[feats.0].requires_grad {
+                        store.accumulate(&self.ctx, *feats, df)?;
+                    }
+                    if self.nodes[w.0].requires_grad {
+                        store.accumulate(&self.ctx, *w, dw)?;
+                    }
+                    if let (Some(bid), Some(db_t)) = (bias, db) {
+                        if self.nodes[bid.0].requires_grad {
+                            store.accumulate(&self.ctx, *bid, db_t)?;
+                        }
                     }
                 }
             }

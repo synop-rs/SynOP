@@ -6,6 +6,7 @@ members = [
     "crates/synop-hal",
     "crates/synop-xtask",
     "crates/synop-compute",
+    "crates/synop-graph",
     "crates/synop-autograd",
     "crates/synop-io",
     "crates/synop-nn",

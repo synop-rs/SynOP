@@ -451,3 +451,298 @@ pub fn triplet_margin_loss_fwd_bwd(
     };
     Ok((loss, da, dp, dn))
 }
+
+// ============================================================================
+// 8. 3D Spherical Harmonics (l=0,1,2) & E(3)/SE(3) Clebsch-Gordan Equivariant TP
+// ============================================================================
+
+/// Computes real orthonormal 3D spherical harmonics Y_{lm}(r_hat) for l in {0, 1, 2}.
+/// Strictly FP32 coordinates (`coords: [N, 3]`) -> `y_sh: [N, 9]`.
+pub fn spherical_harmonics_l012(
+    ctx: &ComputeContext,
+    coords: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    if coords.rank() != 2 || coords.dims()[1] != 3 {
+        return Err(ComputeError::InvalidArgument("spherical_harmonics_l012 expects [N, 3] coords"));
+    }
+    let mut out = DenseTensor::allocate(ctx, &[coords.dims()[0] as i64, 9], coords.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => scpu::cpu_spherical_harmonics_l012_f32(coords, &mut out)?,
+        DeviceKind::CUDA => scuda::cuda_spherical_harmonics_l012_f32(ctx, coords, &mut out)?,
+        _ => {
+            return Err(ComputeError::InvalidArgument(
+                "unsupported device for spherical_harmonics_l012",
+            ))
+        }
+    }
+    Ok(out)
+}
+
+/// Exact SO(3)-equivariant Clebsch-Gordan Tensor Product over irreps `0⊕1⊕2` (`9` components).
+/// - `x: [N, C_in, 9]`, `y_sh: [N, 9]`, `w: [C_out, C_in, 9]` -> `out: [N, C_out, 9]`.
+pub fn e3_cg_tp(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    y_sh: &DenseTensor,
+    w: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    let xd = x.dims();
+    let wd = w.dims();
+    if x.rank() != 3 || xd[2] != 9 || y_sh.rank() != 2 || y_sh.dims()[1] != 9 || w.rank() != 3 || wd[2] != 9 {
+        return Err(ComputeError::InvalidArgument("e3_cg_tp shape mismatch (expected 9-irrep 0⊕1⊕2)"));
+    }
+    let mut out = DenseTensor::allocate(ctx, &[xd[0] as i64, wd[0] as i64, 9], x.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            scpu::cpu_e3_cg_tp_fwd_f32(ctx.cpu_device().unwrap(), x, y_sh, w, &mut out)?
+        }
+        DeviceKind::CUDA => scuda::cuda_e3_cg_tp_fwd_f32(ctx, x, y_sh, w, &mut out)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for e3_cg_tp")),
+    }
+    Ok(out)
+}
+
+/// Analytical backward pass for `e3_cg_tp`: returns `(dx, dy_sh, dw)`.
+pub fn e3_cg_tp_bwd(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    y_sh: &DenseTensor,
+    w: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let mut dx = DenseTensor::allocate(ctx, &dims_vec(x), x.dtype())?;
+    let mut dy_sh = DenseTensor::allocate(ctx, &dims_vec(y_sh), y_sh.dtype())?;
+    let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => scpu::cpu_e3_cg_tp_bwd_f32(
+            ctx.cpu_device().unwrap(),
+            dy,
+            x,
+            y_sh,
+            w,
+            &mut dx,
+            &mut dy_sh,
+            &mut dw,
+        )?,
+        DeviceKind::CUDA => {
+            scuda::cuda_e3_cg_tp_bwd_f32(ctx, dy, x, y_sh, w, &mut dx, &mut dy_sh, &mut dw)?
+        }
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for e3_cg_tp_bwd")),
+    }
+    Ok((dx, dy_sh, dw))
+}
+
+// ============================================================================
+// 9. 3D Sparse Voxel Rulebook Submanifold Convolution (Zero-Atomic CSR/CSC/Tap)
+// ============================================================================
+
+/// Precomputed 3D sparse voxel rulebook (CSR by output, CSC by input, and Tap-grouped)
+/// stored directly in device memory (`U32`) for atomic-free forward & backward execution.
+#[derive(Clone)]
+pub struct VoxelRulebook {
+    pub n_active: usize,
+    pub kernel_size: [usize; 3],
+    pub total_rules: usize,
+    // CSR grouped by out_idx (Forward)
+    pub out_ptr: DenseTensor,
+    pub out_in: DenseTensor,
+    pub out_tap: DenseTensor,
+    // CSC grouped by in_idx (Backward dFeats)
+    pub in_ptr: DenseTensor,
+    pub in_out: DenseTensor,
+    pub in_tap: DenseTensor,
+    // Grouped by kernel tap (Backward dWeight)
+    pub tap_ptr: DenseTensor,
+    pub tap_in: DenseTensor,
+    pub tap_out: DenseTensor,
+}
+
+impl VoxelRulebook {
+    /// Builds a submanifold 3D rulebook from active voxel coordinates `coords: &[[i32; 4]]`
+    /// where each entry is `(batch, z, y, x)`.
+    /// Kernel tap indexing `(kz, ky, kx)` uses centered offsets `(kz - kD/2, ky - kH/2, kx - kW/2)`,
+    /// matching dense `Conv3d` with `stride = [1, 1, 1]` and `padding = [kD/2, kH/2, kW/2]`.
+    pub fn build(
+        ctx: &ComputeContext,
+        coords: &[[i32; 4]],
+        kernel_size: [usize; 3],
+    ) -> ComputeResult<Self> {
+        let n_active = coords.len();
+        let [kd, kh, kw] = kernel_size;
+        let k_vol = kd * kh * kw;
+        let pad_d = (kd / 2) as i32;
+        let pad_h = (kh / 2) as i32;
+        let pad_w = (kw / 2) as i32;
+
+        let mut coord_map = std::collections::HashMap::<[i32; 4], u32>::with_capacity(n_active * 2);
+        for (idx, &c) in coords.iter().enumerate() {
+            coord_map.insert(c, idx as u32);
+        }
+
+        let mut out_buckets: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n_active];
+        let mut in_buckets: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n_active];
+        let mut tap_buckets: Vec<Vec<(u32, u32)>> = vec![Vec::new(); k_vol];
+        let mut total_rules = 0usize;
+
+        for (out_idx, &[b, oz, oy, ox]) in coords.iter().enumerate() {
+            let oi = out_idx as u32;
+            for kz in 0..kd {
+                for ky in 0..kh {
+                    for kx in 0..kw {
+                        let key = [
+                            b,
+                            oz + (kz as i32) - pad_d,
+                            oy + (ky as i32) - pad_h,
+                            ox + (kx as i32) - pad_w,
+                        ];
+                        if let Some(&ii) = coord_map.get(&key) {
+                            let tap = ((kz * kh + ky) * kw + kx) as u32;
+                            out_buckets[out_idx].push((ii, tap));
+                            in_buckets[ii as usize].push((oi, tap));
+                            tap_buckets[tap as usize].push((ii, oi));
+                            total_rules += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        let pack_buckets = |buckets: &[Vec<(u32, u32)>]| -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+            let mut ptr = Vec::with_capacity(buckets.len() + 1);
+            let mut a = Vec::with_capacity(total_rules.max(1));
+            let mut b = Vec::with_capacity(total_rules.max(1));
+            ptr.push(0u32);
+            for bucket in buckets {
+                for &(x, y) in bucket {
+                    a.push(x);
+                    b.push(y);
+                }
+                ptr.push(a.len() as u32);
+            }
+            if a.is_empty() {
+                a.push(0);
+                b.push(0);
+            }
+            (ptr, a, b)
+        };
+
+        let (op, oi_v, ot_v) = pack_buckets(&out_buckets);
+        let (ip, io_v, it_v) = pack_buckets(&in_buckets);
+        let (tp, ti_v, to_v) = pack_buckets(&tap_buckets);
+
+        Ok(Self {
+            n_active,
+            kernel_size,
+            total_rules,
+            out_ptr: DenseTensor::from_u32_slice(ctx, &[op.len() as i64], &op)?,
+            out_in: DenseTensor::from_u32_slice(ctx, &[oi_v.len() as i64], &oi_v)?,
+            out_tap: DenseTensor::from_u32_slice(ctx, &[ot_v.len() as i64], &ot_v)?,
+            in_ptr: DenseTensor::from_u32_slice(ctx, &[ip.len() as i64], &ip)?,
+            in_out: DenseTensor::from_u32_slice(ctx, &[io_v.len() as i64], &io_v)?,
+            in_tap: DenseTensor::from_u32_slice(ctx, &[it_v.len() as i64], &it_v)?,
+            tap_ptr: DenseTensor::from_u32_slice(ctx, &[tp.len() as i64], &tp)?,
+            tap_in: DenseTensor::from_u32_slice(ctx, &[ti_v.len() as i64], &ti_v)?,
+            tap_out: DenseTensor::from_u32_slice(ctx, &[to_v.len() as i64], &to_v)?,
+        })
+    }
+}
+
+/// 3D Submanifold Sparse Voxel Convolution forward (`feats: [N_active, C_in]`, `weight: [K_vol, C_in, C_out]`).
+pub fn sparse_conv3d_rulebook(
+    ctx: &ComputeContext,
+    feats: &DenseTensor,
+    weight: &DenseTensor,
+    bias: Option<&DenseTensor>,
+    rulebook: &VoxelRulebook,
+) -> ComputeResult<DenseTensor> {
+    let fd = feats.dims();
+    let wd = weight.dims();
+    if feats.rank() != 2 || weight.rank() != 3 || fd[0] != rulebook.n_active || fd[1] != wd[1] {
+        return Err(ComputeError::InvalidArgument("sparse_conv3d_rulebook shape mismatch"));
+    }
+    let mut out = DenseTensor::allocate(ctx, &[fd[0] as i64, wd[2] as i64], feats.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => scpu::cpu_sparse_conv3d_fwd_f32(
+            ctx.cpu_device().unwrap(),
+            feats,
+            weight,
+            bias,
+            &rulebook.out_ptr,
+            &rulebook.out_in,
+            &rulebook.out_tap,
+            &mut out,
+        )?,
+        DeviceKind::CUDA => scuda::cuda_sparse_conv3d_fwd_f32(
+            ctx,
+            feats,
+            weight,
+            bias,
+            &rulebook.out_ptr,
+            &rulebook.out_in,
+            &rulebook.out_tap,
+            &mut out,
+        )?,
+        _ => {
+            return Err(ComputeError::InvalidArgument(
+                "unsupported device for sparse_conv3d_rulebook",
+            ))
+        }
+    }
+    Ok(out)
+}
+
+/// 3D Submanifold Sparse Voxel Convolution backward: returns `(dFeats, dWeight, Option<dBias>)`.
+pub fn sparse_conv3d_rulebook_bwd(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    feats: &DenseTensor,
+    weight: &DenseTensor,
+    has_bias: bool,
+    rulebook: &VoxelRulebook,
+) -> ComputeResult<(DenseTensor, DenseTensor, Option<DenseTensor>)> {
+    let mut dfeats = DenseTensor::allocate(ctx, &dims_vec(feats), feats.dtype())?;
+    let mut dweight = DenseTensor::allocate(ctx, &dims_vec(weight), weight.dtype())?;
+    let mut dbias = if has_bias {
+        Some(DenseTensor::allocate(ctx, &[weight.dims()[2] as i64], weight.dtype())?)
+    } else {
+        None
+    };
+    match ctx.device_kind() {
+        DeviceKind::CPU => scpu::cpu_sparse_conv3d_bwd_f32(
+            ctx.cpu_device().unwrap(),
+            dy,
+            feats,
+            weight,
+            &rulebook.in_ptr,
+            &rulebook.in_out,
+            &rulebook.in_tap,
+            &rulebook.tap_ptr,
+            &rulebook.tap_in,
+            &rulebook.tap_out,
+            &mut dfeats,
+            &mut dweight,
+            dbias.as_mut(),
+        )?,
+        DeviceKind::CUDA => scuda::cuda_sparse_conv3d_bwd_f32(
+            ctx,
+            dy,
+            feats,
+            weight,
+            &rulebook.in_ptr,
+            &rulebook.in_out,
+            &rulebook.in_tap,
+            &rulebook.tap_ptr,
+            &rulebook.tap_in,
+            &rulebook.tap_out,
+            &mut dfeats,
+            &mut dweight,
+            dbias.as_mut(),
+        )?,
+        _ => {
+            return Err(ComputeError::InvalidArgument(
+                "unsupported device for sparse_conv3d_rulebook_bwd",
+            ))
+        }
+    }
+    Ok((dfeats, dweight, dbias))
+}

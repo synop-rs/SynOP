@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use synop_dtype::ScalarDType;
 use synop_hal::{
-    CompiledKernel, CopyEndpoint, CpuDevice, CudaBlasService, CudaDevice, DeviceBuffer,
-    DeviceHandle, DeviceKind, ExecutionContext, ExecutionStream, HalError, HardwareDevice,
-    StreamLeaseKind, StreamPriority,
+    CompiledKernel, CopyEndpoint, CpuDevice, CudaBlasService, CudaDevice, CudaFftService,
+    DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext, ExecutionStream, HalError,
+    HardwareDevice, StreamLeaseKind, StreamPriority,
 };
 use synop_opschema::{LayoutContract, OpSchemaError, TensorMetaSpec, TensorShapeSpec};
 
@@ -56,6 +56,7 @@ pub struct ComputeContext {
     cpu_dev: Option<Arc<CpuDevice>>,
     cuda_dev: Option<Arc<CudaDevice>>,
     cuda_blas: Option<Arc<CudaBlasService>>,
+    cuda_fft: Option<Arc<CudaFftService>>,
     stream: Arc<dyn ExecutionStream>,
     allocator: Arc<CachingAllocator>,
     exec: ExecutionContext,
@@ -74,6 +75,7 @@ impl ComputeContext {
             cpu_dev: Some(cpu),
             cuda_dev: None,
             cuda_blas: None,
+            cuda_fft: None,
             stream,
             allocator,
             exec: ExecutionContext::DEFAULT,
@@ -81,9 +83,11 @@ impl ComputeContext {
         }))
     }
 
-    /// Creates a CUDA GPU compute context with a lightweight cuBLASLt workspace (default 2 MiB).
+    /// Creates a CUDA GPU compute context with a lightweight cuBLASLt workspace (default 2 MiB)
+    /// and a cached `CudaFftService` (`libcufft.so.11`) for `O(L log L)` spectral operators.
     pub fn cuda(cuda_dev: Arc<CudaDevice>, blas_workspace_bytes: usize) -> ComputeResult<Arc<Self>> {
         let cuda_blas = CudaBlasService::new(&cuda_dev, blas_workspace_bytes)?;
+        let cuda_fft = CudaFftService::new(&cuda_dev).ok().flatten();
         let dev: Arc<dyn HardwareDevice> = Arc::clone(&cuda_dev) as Arc<dyn HardwareDevice>;
         let stream = dev.create_stream(StreamPriority::High, StreamLeaseKind::Dedicated, None)?;
         let allocator = CachingAllocator::new(Arc::clone(&dev));
@@ -92,6 +96,7 @@ impl ComputeContext {
             cpu_dev: None,
             cuda_dev: Some(cuda_dev),
             cuda_blas,
+            cuda_fft,
             stream,
             allocator,
             exec: ExecutionContext::DEFAULT,
@@ -121,6 +126,10 @@ impl ComputeContext {
 
     pub fn cuda_blas(&self) -> Option<&Arc<CudaBlasService>> {
         self.cuda_blas.as_ref()
+    }
+
+    pub fn cuda_fft(&self) -> Option<&Arc<CudaFftService>> {
+        self.cuda_fft.as_ref()
     }
 
     pub fn stream(&self) -> &Arc<dyn ExecutionStream> {

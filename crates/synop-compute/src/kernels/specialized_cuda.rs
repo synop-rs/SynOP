@@ -532,6 +532,103 @@ __global__ void synop_s_fno1d_bwd_dx(
     dx[idx] = acc;
 }
 
+// 4b. O(L log L) cuFFT-backed SpectralConv1d pack / complex-matmul / unpack kernels!
+__global__ void synop_s_pack_r2c(const float* __restrict__ x, float* __restrict__ c64, unsigned long long n) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) { c64[2 * i] = x[i]; c64[2 * i + 1] = 0.0f; }
+}
+
+__global__ void synop_s_unpack_c2r_scale(const float* __restrict__ c64, float* __restrict__ y, unsigned long long n, unsigned long long scale_bits) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) { y[i] = c64[2 * i] * __uint_as_float((unsigned int)scale_bits); }
+}
+
+__global__ void synop_s_cufft_fno_cmul_fwd(
+    const float* __restrict__ x_c64,
+    const float* __restrict__ wr,
+    const float* __restrict__ wi,
+    float* __restrict__ y_c64,
+    unsigned long long b, unsigned long long c_in, unsigned long long c_out,
+    unsigned long long len, unsigned long long modes
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= b * c_out * modes) return;
+    unsigned long long k = idx % modes;
+    unsigned long long boc = idx / modes;
+    unsigned long long oc = boc % c_out;
+    unsigned long long bi = boc / c_out;
+    float ar = 0.0f, ai = 0.0f;
+    for (unsigned long long ic = 0; ic < c_in; ++ic) {
+        unsigned long long xi = ((bi * c_in + ic) * len + k) * 2ULL;
+        unsigned long long wi_i = (oc * c_in + ic) * modes + k;
+        float r = x_c64[xi], im = x_c64[xi + 1];
+        float wrv = wr[wi_i], wiv = wi[wi_i];
+        ar = fmaf(r, wrv, ar) - im * wiv;
+        ai = fmaf(r, wiv, ai) + im * wrv;
+    }
+    float ck = (k == 0ULL || ((len % 2ULL == 0ULL) && k == len / 2ULL)) ? 1.0f : 2.0f;
+    unsigned long long yi = ((bi * c_out + oc) * len + k) * 2ULL;
+    y_c64[yi] = ar * ck;
+    y_c64[yi + 1] = ai * ck;
+}
+
+__global__ void synop_s_cufft_fno_bwd_dw(
+    const float* __restrict__ dy_c64,
+    const float* __restrict__ x_c64,
+    float* __restrict__ dwr,
+    float* __restrict__ dwi,
+    unsigned long long b, unsigned long long c_in, unsigned long long c_out,
+    unsigned long long len, unsigned long long modes
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= c_out * c_in * modes) return;
+    unsigned long long k = idx % modes;
+    unsigned long long tt = idx / modes;
+    unsigned long long ic = tt % c_in;
+    unsigned long long oc = tt / c_in;
+    float ck = ((k == 0ULL || ((len % 2ULL == 0ULL) && k == len / 2ULL)) ? 1.0f : 2.0f) / (float)len;
+    float ar = 0.0f, ai = 0.0f;
+    for (unsigned long long bi = 0; bi < b; ++bi) {
+        unsigned long long gi = ((bi * c_out + oc) * len + k) * 2ULL;
+        unsigned long long xi = ((bi * c_in + ic) * len + k) * 2ULL;
+        float gr = dy_c64[gi] * ck, gim = dy_c64[gi + 1] * ck;
+        float r = x_c64[xi], im = x_c64[xi + 1];
+        ar += gr * r + gim * im;
+        ai += -gr * im + gim * r;
+    }
+    dwr[idx] = ar;
+    dwi[idx] = ai;
+}
+
+__global__ void synop_s_cufft_fno_bwd_dx_spec(
+    const float* __restrict__ dy_c64,
+    const float* __restrict__ wr,
+    const float* __restrict__ wi,
+    float* __restrict__ dx_c64,
+    unsigned long long b, unsigned long long c_in, unsigned long long c_out,
+    unsigned long long len, unsigned long long modes
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= b * c_in * modes) return;
+    unsigned long long k = idx % modes;
+    unsigned long long bic = idx / modes;
+    unsigned long long ic = bic % c_in;
+    unsigned long long bi = bic / c_in;
+    float ck = ((k == 0ULL || ((len % 2ULL == 0ULL) && k == len / 2ULL)) ? 1.0f : 2.0f) / (float)len;
+    float dxr = 0.0f, dxi = 0.0f;
+    for (unsigned long long oc = 0; oc < c_out; ++oc) {
+        unsigned long long gi = ((bi * c_out + oc) * len + k) * 2ULL;
+        unsigned long long wi_i = (oc * c_in + ic) * modes + k;
+        float gr = dy_c64[gi] * ck, gim = dy_c64[gi + 1] * ck;
+        float wrv = wr[wi_i], wiv = wi[wi_i];
+        dxr += gr * wrv + gim * wiv;
+        dxi += -gr * wiv + gim * wrv;
+    }
+    unsigned long long out_i = ((bi * c_in + ic) * len + k) * 2ULL;
+    dx_c64[out_i] = dxr;
+    dx_c64[out_i + 1] = dxi;
+}
+
 // 5. Selective State Space Scan (`SsmScan`) Forward & Reverse-Time Adjoint
 __global__ void synop_s_ssm_fwd(
     const float* __restrict__ x,
@@ -646,6 +743,356 @@ __global__ void synop_s_triplet_fwd_bwd(
             dn[base + j] = 0.0f;
         }
     }
+}
+
+// ---------- 8. 3D Spherical Harmonics (l=0,1,2) & E(3)/SE(3) Clebsch-Gordan TP ----------
+
+__global__ void synop_s_sh_l012(
+    const float* __restrict__ coords,
+    float* __restrict__ out,
+    unsigned long long n
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float x = coords[i * 3];
+    float y = coords[i * 3 + 1];
+    float z = coords[i * 3 + 2];
+    float inv_r = rsqrtf(x * x + y * y + z * z + 1e-12f);
+    float ux = x * inv_r, uy = y * inv_r, uz = z * inv_r;
+    unsigned long long o = i * 9;
+    const float S3 = 1.7320508075688772f;
+    const float S5_H = 1.118033988749895f;
+    const float S15 = 3.872983346207417f;
+    const float S15_H = 1.9364916731037085f;
+    out[o]     = 1.0f;
+    out[o + 1] = S3 * uy;
+    out[o + 2] = S3 * uz;
+    out[o + 3] = S3 * ux;
+    out[o + 4] = S15 * ux * uy;
+    out[o + 5] = S15 * uy * uz;
+    out[o + 6] = S5_H * (2.0f * uz * uz - ux * ux - uy * uy);
+    out[o + 7] = S15 * ux * uz;
+    out[o + 8] = S15_H * (ux * ux - uy * uy);
+}
+
+__global__ void synop_s_e3_cg_tp_fwd(
+    const float* __restrict__ x,
+    const float* __restrict__ y_sh,
+    const float* __restrict__ w,
+    float* __restrict__ out,
+    unsigned long long n, unsigned long long c_in, unsigned long long c_out
+) {
+    unsigned long long no = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (no >= n * c_out) return;
+    unsigned long long ni = no / c_out;
+    unsigned long long oc = no % c_out;
+    const float INV_S2 = 0.7071067811865475f;
+    const float INV_S3 = 0.5773502691896258f;
+    const float INV_S5 = 0.4472135954999579f;
+    const float INV_S6 = 0.4082482904638631f;
+
+    unsigned long long yb = ni * 9;
+    float y0 = y_sh[yb], y1 = y_sh[yb+1], y2 = y_sh[yb+2], y3 = y_sh[yb+3];
+    float y4 = y_sh[yb+4], y5 = y_sh[yb+5], y6 = y_sh[yb+6], y7 = y_sh[yb+7], y8 = y_sh[yb+8];
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    float a4 = 0.0f, a5 = 0.0f, a6 = 0.0f, a7 = 0.0f, a8 = 0.0f;
+
+    for (unsigned long long ic = 0; ic < c_in; ++ic) {
+        unsigned long long xb = (ni * c_in + ic) * 9;
+        unsigned long long wb = (oc * c_in + ic) * 9;
+        float x0 = x[xb], x1 = x[xb+1], x2 = x[xb+2], x3 = x[xb+3];
+        float x4 = x[xb+4], x5 = x[xb+5], x6 = x[xb+6], x7 = x[xb+7], x8 = x[xb+8];
+        float w0 = w[wb], w1 = w[wb+1], w2 = w[wb+2];
+        float w3 = w[wb+3], w4 = w[wb+4], w5 = w[wb+5];
+        float w6 = w[wb+6], w7 = w[wb+7], w8 = w[wb+8];
+
+        float dot1 = (x1 * y1 + x2 * y2 + x3 * y3) * INV_S3;
+        float dot2 = (x4 * y4 + x5 * y5 + x6 * y6 + x7 * y7 + x8 * y8) * INV_S5;
+        a0 += w0 * (x0 * y0) + w1 * dot1 + w2 * dot2;
+
+        float cy = (x2 * y3 - x3 * y2) * INV_S2;
+        float cz = (x3 * y1 - x1 * y3) * INV_S2;
+        float cx = (x1 * y2 - x2 * y1) * INV_S2;
+        a1 += w3 * (x0 * y1) + w4 * (x1 * y0) + w5 * cy;
+        a2 += w3 * (x0 * y2) + w4 * (x2 * y0) + w5 * cz;
+        a3 += w3 * (x0 * y3) + w4 * (x3 * y0) + w5 * cx;
+
+        float t4 = (x3 * y1 + x1 * y3) * INV_S2;
+        float t5 = (x1 * y2 + x2 * y1) * INV_S2;
+        float t6 = (2.0f * x2 * y2 - x3 * y3 - x1 * y1) * INV_S6;
+        float t7 = (x3 * y2 + x2 * y3) * INV_S2;
+        float t8 = (x3 * y3 - x1 * y1) * INV_S2;
+        a4 += w6 * (x0 * y4) + w7 * (x4 * y0) + w8 * t4;
+        a5 += w6 * (x0 * y5) + w7 * (x5 * y0) + w8 * t5;
+        a6 += w6 * (x0 * y6) + w7 * (x6 * y0) + w8 * t6;
+        a7 += w6 * (x0 * y7) + w7 * (x7 * y0) + w8 * t7;
+        a8 += w6 * (x0 * y8) + w7 * (x8 * y0) + w8 * t8;
+    }
+    unsigned long long ob = no * 9;
+    out[ob] = a0; out[ob+1] = a1; out[ob+2] = a2; out[ob+3] = a3;
+    out[ob+4] = a4; out[ob+5] = a5; out[ob+6] = a6; out[ob+7] = a7; out[ob+8] = a8;
+}
+
+__global__ void synop_s_e3_cg_tp_bwd_dx(
+    const float* __restrict__ dy,
+    const float* __restrict__ y_sh,
+    const float* __restrict__ w,
+    float* __restrict__ dx,
+    unsigned long long n, unsigned long long c_in, unsigned long long c_out
+) {
+    unsigned long long ni_ic = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (ni_ic >= n * c_in) return;
+    unsigned long long ni = ni_ic / c_in;
+    unsigned long long ic = ni_ic % c_in;
+    const float INV_S2 = 0.7071067811865475f;
+    const float INV_S3 = 0.5773502691896258f;
+    const float INV_S5 = 0.4472135954999579f;
+    const float INV_S6 = 0.4082482904638631f;
+
+    unsigned long long yb = ni * 9;
+    float y0 = y_sh[yb], y1 = y_sh[yb+1], y2 = y_sh[yb+2], y3 = y_sh[yb+3];
+    float y4 = y_sh[yb+4], y5 = y_sh[yb+5], y6 = y_sh[yb+6], y7 = y_sh[yb+7], y8 = y_sh[yb+8];
+    float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
+    float d4 = 0.0f, d5 = 0.0f, d6 = 0.0f, d7 = 0.0f, d8 = 0.0f;
+
+    for (unsigned long long oc = 0; oc < c_out; ++oc) {
+        unsigned long long ob = (ni * c_out + oc) * 9;
+        unsigned long long wb = (oc * c_in + ic) * 9;
+        float g0 = dy[ob], g1 = dy[ob+1], g2 = dy[ob+2], g3 = dy[ob+3];
+        float g4 = dy[ob+4], g5 = dy[ob+5], g6 = dy[ob+6], g7 = dy[ob+7], g8 = dy[ob+8];
+        float w0 = w[wb], w1 = w[wb+1], w2 = w[wb+2];
+        float w3 = w[wb+3], w4 = w[wb+4], w5 = w[wb+5];
+        float w6 = w[wb+6], w7 = w[wb+7], w8 = w[wb+8];
+
+        float gw1 = g0 * w1 * INV_S3;
+        float gw2 = g0 * w2 * INV_S5;
+        float gw5 = w5 * INV_S2;
+        float gw8_2 = w8 * INV_S2;
+        float gw8_6 = w8 * INV_S6;
+
+        d0 += g0 * w0 * y0
+            + w3 * (g1 * y1 + g2 * y2 + g3 * y3)
+            + w6 * (g4 * y4 + g5 * y5 + g6 * y6 + g7 * y7 + g8 * y8);
+        d1 += gw1 * y1 + w4 * g1 * y0 + gw5 * (g3 * y2 - g2 * y3)
+            + gw8_2 * (g4 * y3 + g5 * y2 - g8 * y1) - gw8_6 * g6 * y1;
+        d2 += gw1 * y2 + w4 * g2 * y0 + gw5 * (g1 * y3 - g3 * y1)
+            + gw8_2 * (g5 * y1 + g7 * y3) + gw8_6 * (2.0f * g6 * y2);
+        d3 += gw1 * y3 + w4 * g3 * y0 + gw5 * (g2 * y1 - g1 * y2)
+            + gw8_2 * (g4 * y1 + g7 * y2 + g8 * y3) - gw8_6 * g6 * y3;
+        d4 += gw2 * y4 + w7 * g4 * y0;
+        d5 += gw2 * y5 + w7 * g5 * y0;
+        d6 += gw2 * y6 + w7 * g6 * y0;
+        d7 += gw2 * y7 + w7 * g7 * y0;
+        d8 += gw2 * y8 + w7 * g8 * y0;
+    }
+    unsigned long long xb = ni_ic * 9;
+    dx[xb] = d0; dx[xb+1] = d1; dx[xb+2] = d2; dx[xb+3] = d3;
+    dx[xb+4] = d4; dx[xb+5] = d5; dx[xb+6] = d6; dx[xb+7] = d7; dx[xb+8] = d8;
+}
+
+__global__ void synop_s_e3_cg_tp_bwd_dysh(
+    const float* __restrict__ dy,
+    const float* __restrict__ x,
+    const float* __restrict__ w,
+    float* __restrict__ dy_sh,
+    unsigned long long n, unsigned long long c_in, unsigned long long c_out
+) {
+    unsigned long long ni = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (ni >= n) return;
+    const float INV_S2 = 0.7071067811865475f;
+    const float INV_S3 = 0.5773502691896258f;
+    const float INV_S5 = 0.4472135954999579f;
+    const float INV_S6 = 0.4082482904638631f;
+
+    float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
+    float d4 = 0.0f, d5 = 0.0f, d6 = 0.0f, d7 = 0.0f, d8 = 0.0f;
+
+    for (unsigned long long oc = 0; oc < c_out; ++oc) {
+        unsigned long long ob = (ni * c_out + oc) * 9;
+        float g0 = dy[ob], g1 = dy[ob+1], g2 = dy[ob+2], g3 = dy[ob+3];
+        float g4 = dy[ob+4], g5 = dy[ob+5], g6 = dy[ob+6], g7 = dy[ob+7], g8 = dy[ob+8];
+        for (unsigned long long ic = 0; ic < c_in; ++ic) {
+            unsigned long long xb = (ni * c_in + ic) * 9;
+            unsigned long long wb = (oc * c_in + ic) * 9;
+            float x0 = x[xb], x1 = x[xb+1], x2 = x[xb+2], x3 = x[xb+3];
+            float x4 = x[xb+4], x5 = x[xb+5], x6 = x[xb+6], x7 = x[xb+7], x8 = x[xb+8];
+            float w0 = w[wb], w1 = w[wb+1], w2 = w[wb+2];
+            float w3 = w[wb+3], w4 = w[wb+4], w5 = w[wb+5];
+            float w6 = w[wb+6], w7 = w[wb+7], w8 = w[wb+8];
+
+            float gw1 = g0 * w1 * INV_S3;
+            float gw2 = g0 * w2 * INV_S5;
+            float gw5 = w5 * INV_S2;
+            float gw8_2 = w8 * INV_S2;
+            float gw8_6 = w8 * INV_S6;
+
+            d0 += g0 * w0 * x0
+                + w4 * (g1 * x1 + g2 * x2 + g3 * x3)
+                + w7 * (g4 * x4 + g5 * x5 + g6 * x6 + g7 * x7 + g8 * x8);
+            d1 += gw1 * x1 + w3 * g1 * x0 + gw5 * (g2 * x3 - g3 * x2)
+                + gw8_2 * (g4 * x3 + g5 * x2 - g8 * x1) - gw8_6 * g6 * x1;
+            d2 += gw1 * x2 + w3 * g2 * x0 + gw5 * (g3 * x1 - g1 * x3)
+                + gw8_2 * (g5 * x1 + g7 * x3) + gw8_6 * (2.0f * g6 * x2);
+            d3 += gw1 * x3 + w3 * g3 * x0 + gw5 * (g1 * x2 - g2 * x1)
+                + gw8_2 * (g4 * x1 + g7 * x2 + g8 * x3) - gw8_6 * g6 * x3;
+            d4 += gw2 * x4 + w6 * g4 * x0;
+            d5 += gw2 * x5 + w6 * g5 * x0;
+            d6 += gw2 * x6 + w6 * g6 * x0;
+            d7 += gw2 * x7 + w6 * g7 * x0;
+            d8 += gw2 * x8 + w6 * g8 * x0;
+        }
+    }
+    unsigned long long yb = ni * 9;
+    dy_sh[yb] = d0; dy_sh[yb+1] = d1; dy_sh[yb+2] = d2; dy_sh[yb+3] = d3;
+    dy_sh[yb+4] = d4; dy_sh[yb+5] = d5; dy_sh[yb+6] = d6; dy_sh[yb+7] = d7; dy_sh[yb+8] = d8;
+}
+
+__global__ void synop_s_e3_cg_tp_bwd_dw(
+    const float* __restrict__ dy,
+    const float* __restrict__ x,
+    const float* __restrict__ y_sh,
+    float* __restrict__ dw,
+    unsigned long long n, unsigned long long c_in, unsigned long long c_out
+) {
+    unsigned long long oc_ic = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (oc_ic >= c_out * c_in) return;
+    unsigned long long oc = oc_ic / c_in;
+    unsigned long long ic = oc_ic % c_in;
+    const float INV_S2 = 0.7071067811865475f;
+    const float INV_S3 = 0.5773502691896258f;
+    const float INV_S5 = 0.4472135954999579f;
+    const float INV_S6 = 0.4082482904638631f;
+
+    float w0 = 0.0f, w1 = 0.0f, w2 = 0.0f, w3 = 0.0f, w4 = 0.0f;
+    float w5 = 0.0f, w6 = 0.0f, w7 = 0.0f, w8 = 0.0f;
+    for (unsigned long long ni = 0; ni < n; ++ni) {
+        unsigned long long ob = (ni * c_out + oc) * 9;
+        unsigned long long xb = (ni * c_in + ic) * 9;
+        unsigned long long yb = ni * 9;
+        float g0 = dy[ob], g1 = dy[ob+1], g2 = dy[ob+2], g3 = dy[ob+3];
+        float g4 = dy[ob+4], g5 = dy[ob+5], g6 = dy[ob+6], g7 = dy[ob+7], g8 = dy[ob+8];
+        float x0 = x[xb], x1 = x[xb+1], x2 = x[xb+2], x3 = x[xb+3];
+        float x4 = x[xb+4], x5 = x[xb+5], x6 = x[xb+6], x7 = x[xb+7], x8 = x[xb+8];
+        float y0 = y_sh[yb], y1 = y_sh[yb+1], y2 = y_sh[yb+2], y3 = y_sh[yb+3];
+        float y4 = y_sh[yb+4], y5 = y_sh[yb+5], y6 = y_sh[yb+6], y7 = y_sh[yb+7], y8 = y_sh[yb+8];
+
+        w0 += g0 * (x0 * y0);
+        w1 += g0 * (x1 * y1 + x2 * y2 + x3 * y3) * INV_S3;
+        w2 += g0 * (x4 * y4 + x5 * y5 + x6 * y6 + x7 * y7 + x8 * y8) * INV_S5;
+        w3 += x0 * (g1 * y1 + g2 * y2 + g3 * y3);
+        w4 += y0 * (g1 * x1 + g2 * x2 + g3 * x3);
+        w5 += (g1 * (x2 * y3 - x3 * y2) + g2 * (x3 * y1 - x1 * y3) + g3 * (x1 * y2 - x2 * y1)) * INV_S2;
+        w6 += x0 * (g4 * y4 + g5 * y5 + g6 * y6 + g7 * y7 + g8 * y8);
+        w7 += y0 * (g4 * x4 + g5 * x5 + g6 * x6 + g7 * x7 + g8 * x8);
+        w8 += g4 * (x3 * y1 + x1 * y3) * INV_S2
+            + g5 * (x1 * y2 + x2 * y1) * INV_S2
+            + g6 * (2.0f * x2 * y2 - x3 * y3 - x1 * y1) * INV_S6
+            + g7 * (x3 * y2 + x2 * y3) * INV_S2
+            + g8 * (x3 * y3 - x1 * y1) * INV_S2;
+    }
+    unsigned long long wb = oc_ic * 9;
+    dw[wb] = w0; dw[wb+1] = w1; dw[wb+2] = w2; dw[wb+3] = w3; dw[wb+4] = w4;
+    dw[wb+5] = w5; dw[wb+6] = w6; dw[wb+7] = w7; dw[wb+8] = w8;
+}
+
+// ---------- 9. 3D Sparse Voxel Rulebook Submanifold Convolution (Zero-Atomic) ----------
+
+__global__ void synop_s_spconv3d_fwd(
+    const float* __restrict__ feats,
+    const float* __restrict__ weight,
+    const float* __restrict__ bias,
+    const unsigned int* __restrict__ out_ptr,
+    const unsigned int* __restrict__ out_in,
+    const unsigned int* __restrict__ out_tap,
+    float* __restrict__ out,
+    unsigned long long n_active, unsigned long long c_in, unsigned long long c_out,
+    unsigned long long has_bias
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n_active * c_out) return;
+    unsigned long long oi = idx / c_out;
+    unsigned long long oc = idx % c_out;
+    unsigned int start = out_ptr[oi];
+    unsigned int end = out_ptr[oi + 1];
+    float acc = has_bias ? bias[oc] : 0.0f;
+    for (unsigned int r = start; r < end; ++r) {
+        unsigned long long ii = (unsigned long long)out_in[r];
+        unsigned long long tap = (unsigned long long)out_tap[r];
+        unsigned long long fb = ii * c_in;
+        unsigned long long wb = tap * c_in * c_out;
+        for (unsigned long long ic = 0; ic < c_in; ++ic) {
+            acc = fmaf(feats[fb + ic], weight[wb + ic * c_out + oc], acc);
+        }
+    }
+    out[idx] = acc;
+}
+
+__global__ void synop_s_spconv3d_bwd_df(
+    const float* __restrict__ dy,
+    const float* __restrict__ weight,
+    const unsigned int* __restrict__ in_ptr,
+    const unsigned int* __restrict__ in_out,
+    const unsigned int* __restrict__ in_tap,
+    float* __restrict__ dfeats,
+    unsigned long long n_active, unsigned long long c_in, unsigned long long c_out
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n_active * c_in) return;
+    unsigned long long ii = idx / c_in;
+    unsigned long long ic = idx % c_in;
+    unsigned int start = in_ptr[ii];
+    unsigned int end = in_ptr[ii + 1];
+    float acc = 0.0f;
+    for (unsigned int r = start; r < end; ++r) {
+        unsigned long long oi = (unsigned long long)in_out[r];
+        unsigned long long tap = (unsigned long long)in_tap[r];
+        unsigned long long dyb = oi * c_out;
+        unsigned long long wb = (tap * c_in + ic) * c_out;
+        for (unsigned long long oc = 0; oc < c_out; ++oc) {
+            acc = fmaf(dy[dyb + oc], weight[wb + oc], acc);
+        }
+    }
+    dfeats[idx] = acc;
+}
+
+__global__ void synop_s_spconv3d_bwd_dw(
+    const float* __restrict__ dy,
+    const float* __restrict__ feats,
+    const unsigned int* __restrict__ tap_ptr,
+    const unsigned int* __restrict__ tap_in,
+    const unsigned int* __restrict__ tap_out,
+    float* __restrict__ dweight,
+    unsigned long long k_vol, unsigned long long c_in, unsigned long long c_out
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= k_vol * c_in * c_out) return;
+    unsigned long long oc = idx % c_out;
+    unsigned long long ic = (idx / c_out) % c_in;
+    unsigned long long tap = idx / (c_in * c_out);
+    unsigned int start = tap_ptr[tap];
+    unsigned int end = tap_ptr[tap + 1];
+    float acc = 0.0f;
+    for (unsigned int r = start; r < end; ++r) {
+        unsigned long long ii = (unsigned long long)tap_in[r];
+        unsigned long long oi = (unsigned long long)tap_out[r];
+        acc = fmaf(feats[ii * c_in + ic], dy[oi * c_out + oc], acc);
+    }
+    dweight[idx] = acc;
+}
+
+__global__ void synop_s_spconv3d_bwd_db(
+    const float* __restrict__ dy,
+    float* __restrict__ dbias,
+    unsigned long long n_active, unsigned long long c_out
+) {
+    unsigned long long oc = blockIdx.x;
+    if (oc >= c_out) return;
+    float s = 0.0f;
+    for (unsigned long long oi = threadIdx.x; oi < n_active; oi += blockDim.x) {
+        s += dy[oi * c_out + oc];
+    }
+    float tot = block_sum_s(s);
+    if (threadIdx.x == 0) dbias[oc] = tot;
 }
 
 } // extern "C"
@@ -880,6 +1327,61 @@ pub fn cuda_spectral_conv1d_fwd_f32(
     let wd = w_real.dims();
     let (b, c_in, len) = (xd[0], xd[1], xd[2]);
     let (c_out, modes) = (wd[0], wd[2]);
+
+    // Fast O(L log L) path using cached `CudaFftService` (`libcufft.so.11`)!
+    if let Some(fft) = ctx.cuda_fft() {
+        let x_c64 = DenseTensor::allocate(ctx, &[(b * c_in * len * 2) as i64], x.dtype())?;
+        let x_fft = DenseTensor::allocate(ctx, &[(b * c_in * len * 2) as i64], x.dtype())?;
+        let mut y_fft = DenseTensor::allocate(ctx, &[(b * c_out * len * 2) as i64], x.dtype())?;
+        let y_c64 = DenseTensor::allocate(ctx, &[(b * c_out * len * 2) as i64], x.dtype())?;
+
+        let k_pack = compile_s_fn(ctx, "synop_s_pack_r2c")?;
+        let n_in = b * c_in * len;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_pack.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_in.div_ceil(256) as u32, 256),
+                &[x.buffer(), x_c64.buffer()],
+                &[n_in as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+
+        fft.exec_c2c_1d(ctx.stream().as_ref(), len, b * c_in, false, x_c64.buffer(), x_fft.buffer())?;
+
+        cuda_zero_f32(ctx, &mut y_fft)?;
+        let k_cmul = compile_s_fn(ctx, "synop_s_cufft_fno_cmul_fwd")?;
+        let n_m = b * c_out * modes;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_cmul.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_m.div_ceil(256) as u32, 256),
+                &[x_fft.buffer(), w_real.buffer(), w_imag.buffer(), y_fft.buffer()],
+                &[b as u64, c_in as u64, c_out as u64, len as u64, modes as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+
+        fft.exec_c2c_1d(ctx.stream().as_ref(), len, b * c_out, true, y_fft.buffer(), y_c64.buffer())?;
+
+        let k_unpack = compile_s_fn(ctx, "synop_s_unpack_c2r_scale")?;
+        let n_out = b * c_out * len;
+        let inv_l = 1.0f32 / (len as f32);
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_unpack.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_out.div_ceil(256) as u32, 256),
+                &[y_c64.buffer(), out.buffer()],
+                &[n_out as u64, inv_l.to_bits() as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
+
     let xr = DenseTensor::allocate(ctx, &[b as i64, c_in as i64, modes as i64], x.dtype())?;
     let xi = DenseTensor::allocate(ctx, &[b as i64, c_in as i64, modes as i64], x.dtype())?;
 
@@ -912,6 +1414,86 @@ pub fn cuda_spectral_conv1d_bwd_f32(
     let wd = w_real.dims();
     let (b, c_in, len) = (xd[0], xd[1], xd[2]);
     let (c_out, modes) = (wd[0], wd[2]);
+
+    // Fast O(L log L) Wirtinger backward path using cached `CudaFftService`!
+    if let Some(fft) = ctx.cuda_fft() {
+        let x_c64 = DenseTensor::allocate(ctx, &[(b * c_in * len * 2) as i64], x.dtype())?;
+        let x_fft = DenseTensor::allocate(ctx, &[(b * c_in * len * 2) as i64], x.dtype())?;
+        let dy_c64 = DenseTensor::allocate(ctx, &[(b * c_out * len * 2) as i64], x.dtype())?;
+        let dy_fft = DenseTensor::allocate(ctx, &[(b * c_out * len * 2) as i64], x.dtype())?;
+        let mut dx_fft = DenseTensor::allocate(ctx, &[(b * c_in * len * 2) as i64], x.dtype())?;
+        let dx_c64 = DenseTensor::allocate(ctx, &[(b * c_in * len * 2) as i64], x.dtype())?;
+
+        let k_pack = compile_s_fn(ctx, "synop_s_pack_r2c")?;
+        let n_in = b * c_in * len;
+        let n_out = b * c_out * len;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_pack.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_in.div_ceil(256) as u32, 256),
+                &[x.buffer(), x_c64.buffer()],
+                &[n_in as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_pack.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_out.div_ceil(256) as u32, 256),
+                &[dy.buffer(), dy_c64.buffer()],
+                &[n_out as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+
+        fft.exec_c2c_1d(ctx.stream().as_ref(), len, b * c_in, false, x_c64.buffer(), x_fft.buffer())?;
+        fft.exec_c2c_1d(ctx.stream().as_ref(), len, b * c_out, false, dy_c64.buffer(), dy_fft.buffer())?;
+
+        let k_dw = compile_s_fn(ctx, "synop_s_cufft_fno_bwd_dw")?;
+        let n_w = c_out * c_in * modes;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_dw.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_w.div_ceil(256) as u32, 256),
+                &[dy_fft.buffer(), x_fft.buffer(), dw_real.buffer(), dw_imag.buffer()],
+                &[b as u64, c_in as u64, c_out as u64, len as u64, modes as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+
+        cuda_zero_f32(ctx, &mut dx_fft)?;
+        let k_dx_s = compile_s_fn(ctx, "synop_s_cufft_fno_bwd_dx_spec")?;
+        let n_m = b * c_in * modes;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_dx_s.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_m.div_ceil(256) as u32, 256),
+                &[dy_fft.buffer(), w_real.buffer(), w_imag.buffer(), dx_fft.buffer()],
+                &[b as u64, c_in as u64, c_out as u64, len as u64, modes as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+
+        fft.exec_c2c_1d(ctx.stream().as_ref(), len, b * c_in, true, dx_fft.buffer(), dx_c64.buffer())?;
+
+        let k_unpack = compile_s_fn(ctx, "synop_s_unpack_c2r_scale")?;
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_unpack.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(n_in.div_ceil(256) as u32, 256),
+                &[dx_c64.buffer(), dx.buffer()],
+                &[n_in as u64, 1.0f32.to_bits() as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+        return Ok(());
+    }
+
     let xr = DenseTensor::allocate(ctx, &[b as i64, c_in as i64, modes as i64], x.dtype())?;
     let xi = DenseTensor::allocate(ctx, &[b as i64, c_in as i64, modes as i64], x.dtype())?;
     let dyr = DenseTensor::allocate(ctx, &[b as i64, c_out as i64, modes as i64], x.dtype())?;
@@ -1035,4 +1617,205 @@ pub fn cuda_triplet_margin_fwd_bwd_f32(
     ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
     let host = row_losses.to_f32_vec(ctx)?;
     Ok((host.into_iter().map(|v| v as f64).sum::<f64>() / b as f64) as f32)
+}
+
+pub fn cuda_spherical_harmonics_l012_f32(
+    ctx: &ComputeContext,
+    coords: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = coords.dims()[0];
+    let kern = compile_s_fn(ctx, "synop_s_sh_l012")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [coords.buffer(), out.buffer()];
+    let scalars = [n as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &bufs, &scalars);
+    ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_e3_cg_tp_fwd_f32(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    y_sh: &DenseTensor,
+    w: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.dims()[0];
+    let c_in = x.dims()[1];
+    let c_out = w.dims()[0];
+    let kern = compile_s_fn(ctx, "synop_s_e3_cg_tp_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [x.buffer(), y_sh.buffer(), w.buffer(), out.buffer()];
+    let scalars = [n as u64, c_in as u64, c_out as u64];
+    let args = KernelArgs::new(
+        LaunchGrid::new_1d((n * c_out).div_ceil(256) as u32, 256),
+        &bufs,
+        &scalars,
+    );
+    ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_e3_cg_tp_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    y_sh: &DenseTensor,
+    w: &DenseTensor,
+    dx: &mut DenseTensor,
+    dy_sh: &mut DenseTensor,
+    dw: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = x.dims()[0];
+    let c_in = x.dims()[1];
+    let c_out = w.dims()[0];
+    let scalars = [n as u64, c_in as u64, c_out as u64];
+
+    let k_dx = compile_s_fn(ctx, "synop_s_e3_cg_tp_bwd_dx")?;
+    let b_dx: [&dyn DeviceBuffer; 4] = [dy.buffer(), y_sh.buffer(), w.buffer(), dx.buffer()];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_dx.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d((n * c_in).div_ceil(256) as u32, 256), &b_dx, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+
+    let k_dy = compile_s_fn(ctx, "synop_s_e3_cg_tp_bwd_dysh")?;
+    let b_dy: [&dyn DeviceBuffer; 4] = [dy.buffer(), x.buffer(), w.buffer(), dy_sh.buffer()];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_dy.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(n.div_ceil(256) as u32, 256), &b_dy, &scalars),
+        &ctx.exec_ctx(),
+    )?;
+
+    let k_dw = compile_s_fn(ctx, "synop_s_e3_cg_tp_bwd_dw")?;
+    let b_dw: [&dyn DeviceBuffer; 4] = [dy.buffer(), x.buffer(), y_sh.buffer(), dw.buffer()];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_dw.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((c_out * c_in).div_ceil(256) as u32, 256),
+            &b_dw,
+            &scalars,
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_sparse_conv3d_fwd_f32(
+    ctx: &ComputeContext,
+    feats: &DenseTensor,
+    weight: &DenseTensor,
+    bias: Option<&DenseTensor>,
+    out_ptr: &DenseTensor,
+    out_in: &DenseTensor,
+    out_tap: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n_active = feats.dims()[0];
+    let c_in = feats.dims()[1];
+    let c_out = weight.dims()[2];
+    let (b_buf, hb): (&dyn DeviceBuffer, u64) = match bias {
+        Some(b) => (b.buffer(), 1),
+        None => (weight.buffer(), 0),
+    };
+    let kern = compile_s_fn(ctx, "synop_s_spconv3d_fwd")?;
+    let bufs: [&dyn DeviceBuffer; 7] = [
+        feats.buffer(),
+        weight.buffer(),
+        b_buf,
+        out_ptr.buffer(),
+        out_in.buffer(),
+        out_tap.buffer(),
+        out.buffer(),
+    ];
+    let scalars = [n_active as u64, c_in as u64, c_out as u64, hb];
+    let args = KernelArgs::new(
+        LaunchGrid::new_1d((n_active * c_out).div_ceil(256) as u32, 256),
+        &bufs,
+        &scalars,
+    );
+    ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_sparse_conv3d_bwd_f32(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    feats: &DenseTensor,
+    weight: &DenseTensor,
+    in_ptr: &DenseTensor,
+    in_out: &DenseTensor,
+    in_tap: &DenseTensor,
+    tap_ptr: &DenseTensor,
+    tap_in: &DenseTensor,
+    tap_out: &DenseTensor,
+    dfeats: &mut DenseTensor,
+    dweight: &mut DenseTensor,
+    dbias: Option<&mut DenseTensor>,
+) -> ComputeResult<()> {
+    let n_active = feats.dims()[0];
+    let k_vol = weight.dims()[0];
+    let c_in = weight.dims()[1];
+    let c_out = weight.dims()[2];
+
+    let k_df = compile_s_fn(ctx, "synop_s_spconv3d_bwd_df")?;
+    let b_df: [&dyn DeviceBuffer; 6] = [
+        dy.buffer(),
+        weight.buffer(),
+        in_ptr.buffer(),
+        in_out.buffer(),
+        in_tap.buffer(),
+        dfeats.buffer(),
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_df.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((n_active * c_in).div_ceil(256) as u32, 256),
+            &b_df,
+            &[n_active as u64, c_in as u64, c_out as u64],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+
+    let k_dw = compile_s_fn(ctx, "synop_s_spconv3d_bwd_dw")?;
+    let b_dw: [&dyn DeviceBuffer; 6] = [
+        dy.buffer(),
+        feats.buffer(),
+        tap_ptr.buffer(),
+        tap_in.buffer(),
+        tap_out.buffer(),
+        dweight.buffer(),
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k_dw.as_ref(),
+        &KernelArgs::new(
+            LaunchGrid::new_1d((k_vol * c_in * c_out).div_ceil(256) as u32, 256),
+            &b_dw,
+            &[k_vol as u64, c_in as u64, c_out as u64],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+
+    if let Some(db) = dbias {
+        let k_db = compile_s_fn(ctx, "synop_s_spconv3d_bwd_db")?;
+        let b_db: [&dyn DeviceBuffer; 2] = [dy.buffer(), db.buffer()];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            k_db.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(c_out as u32, 256),
+                &b_db,
+                &[n_active as u64, c_out as u64],
+            ),
+            &ctx.exec_ctx(),
+        )?;
+    }
+    Ok(())
 }
