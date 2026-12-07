@@ -1482,10 +1482,10 @@ impl HardwareDevice for CudaDevice {
     fn compile_kernel(&self, spec: &KernelSpec<'_>) -> HalResult<Box<dyn CompiledKernel>> {
         self.check_ready()?;
         spec.validate()?;
-        if spec.target_kind != DeviceKind::Cuda {
+        if spec.target_kind != DeviceKind::CUDA {
             return Err(HalError::InvalidArgument {
                 op: "CudaDevice::compile_kernel",
-                reason: "KernelSpec target_kind is not DeviceKind::Cuda",
+                reason: "KernelSpec target_kind is not DeviceKind::CUDA",
             });
         }
 
@@ -1573,7 +1573,7 @@ impl HardwareDevice for CudaDevice {
             param_ptrs[b_len + j] = (&mut scalars[j] as *mut u64) as *mut c_void;
         }
 
-        let tma_ok = ctx.allow_tma
+        let tma_ok = !ctx.deterministic
             && self.capabilities.supports_tma
             && (args.grid.flags & crate::core::LaunchGrid::FLAG_USE_NON_TMA_FALLBACK) == 0;
         let func = cu_kernel.select_entry(tma_ok);

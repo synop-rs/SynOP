@@ -488,10 +488,10 @@ fn test_unified_multibackend_device_enumeration() {
 
     let all = enumerate_all_devices().expect("enumerate_all_devices failed");
     assert!(!all.is_empty());
-    assert_eq!(all[0].handle().kind, DeviceKind::Cpu);
+    assert_eq!(all[0].handle().kind, DeviceKind::CPU);
     let cuda_count = all
         .iter()
-        .filter(|d| d.handle().kind == DeviceKind::Cuda)
+        .filter(|d| d.handle().kind == DeviceKind::CUDA)
         .count();
     println!(
         "[HAL Unified Enumerator] total={} devices (1 CPU + {} CUDA; ROCm=0, Metal=0, Vulkan=0)",

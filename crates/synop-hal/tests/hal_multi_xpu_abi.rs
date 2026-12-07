@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use synop_hal::{
-    AllocHint, CopyEndpoint, DeviceHandle, DeviceKind, EventFlags, ExecutionContext,
+    AllocHint, CopyEndpoint, DeviceHandle, DeviceId, DeviceKind, EventFlags, ExecutionContext,
     HalDeviceRegistry, HalError, HardwareDevice, HiprtcCompiler, KernelArgs, KernelSpec,
     LaunchGrid, MetalDevice, MtlSize, PjrtApiRaw, PjrtApiVTable, PjrtApiVersion,
     PjrtBufferDeleteArgs, PjrtBufferDestroyArgs, PjrtBufferToHostBufferArgs,
@@ -397,19 +397,19 @@ fn test_tpu_pjrt_c_abi_end_to_end_and_oot_registry() {
             .expect("PjrtApiVTable::from_raw failed");
         assert!(INIT_CALLED.load(Ordering::SeqCst));
 
-        let tpu_devs = TpuDevice::enumerate_from_vtable(vt, DeviceKind::Tpu)
+        let tpu_devs = TpuDevice::enumerate_from_vtable(vt, DeviceKind::TPU)
             .expect("TpuDevice enumeration failed");
         assert_eq!(tpu_devs.len(), 2);
-        assert_eq!(tpu_devs[0].handle(), DeviceHandle::new(DeviceKind::Tpu, 0));
-        assert_eq!(tpu_devs[1].handle(), DeviceHandle::new(DeviceKind::Tpu, 1));
+        assert_eq!(tpu_devs[0].handle(), DeviceHandle::new(DeviceKind::TPU, DeviceId(0)));
+        assert_eq!(tpu_devs[1].handle(), DeviceHandle::new(DeviceKind::TPU, DeviceId(1)));
         assert_eq!(tpu_devs[0].capabilities().arch_name.as_ref(), "TPU v5e");
         assert!(tpu_devs[0].capabilities().summary.supports_bf16);
 
         // Register TPU #0 dynamically in OOT/PJRT registry & confirm unified `enumerate_all_devices()` sees it!
         HalDeviceRegistry::register_device(Arc::clone(&tpu_devs[0]) as Arc<dyn HardwareDevice>);
         let unified = enumerate_all_devices().expect("enumerate_all_devices failed");
-        assert!(unified.iter().any(|d| d.handle().kind == DeviceKind::Cpu));
-        assert!(unified.iter().any(|d| d.handle().kind == DeviceKind::Tpu));
+        assert!(unified.iter().any(|d| d.handle().kind == DeviceKind::CPU));
+        assert!(unified.iter().any(|d| d.handle().kind == DeviceKind::TPU));
         HalDeviceRegistry::clear_registered();
 
         let dev = &tpu_devs[0];
@@ -449,7 +449,7 @@ fn test_tpu_pjrt_c_abi_end_to_end_and_oot_registry() {
         let spec = KernelSpec::new(
             "tpu_vec_add",
             "main",
-            DeviceKind::Tpu,
+            DeviceKind::TPU,
             KernelSpec::FMT_TPU_STABLEHLO,
             mlir,
         );
@@ -460,7 +460,7 @@ fn test_tpu_pjrt_c_abi_end_to_end_and_oot_registry() {
         let bad_spec = KernelSpec::new(
             "bad_hlo",
             "main",
-            DeviceKind::Tpu,
+            DeviceKind::TPU,
             KernelSpec::FMT_TPU_STABLEHLO,
             b"INVALID_HLO",
         );
@@ -547,11 +547,11 @@ fn test_dlopen_external_c11_pjrt_so_when_provided() {
     let Ok(so_path) = std::env::var("SYNOP_TEST_PJRT_SO") else {
         return;
     };
-    let devs = TpuDevice::enumerate_from_plugin_path(&so_path, DeviceKind::Tpu)
+    let devs = TpuDevice::enumerate_from_plugin_path(&so_path, DeviceKind::TPU)
         .expect("dlopen C11 PJRT .so failed");
     assert_eq!(devs.len(), 1);
     let dev = &devs[0];
-    assert_eq!(dev.handle(), DeviceHandle::new(DeviceKind::Tpu, 7));
+    assert_eq!(dev.handle(), DeviceHandle::new(DeviceKind::TPU, DeviceId(7)));
     assert_eq!(dev.capabilities().arch_name.as_ref(), "TPU_C11_GCC");
     assert_eq!(
         dev.capabilities().device_name.as_ref(),
@@ -575,7 +575,7 @@ fn test_dlopen_external_c11_pjrt_so_when_provided() {
     let spec = KernelSpec::new(
         "c11_xor5a",
         "main",
-        DeviceKind::Tpu,
+        DeviceKind::TPU,
         KernelSpec::FMT_TPU_STABLEHLO,
         b"module @xor5a {}",
     );

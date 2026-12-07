@@ -416,7 +416,7 @@ impl MetalDevice {
         if mtl_device.is_null() {
             return Ok(Vec::new());
         }
-        let handle = DeviceHandle::new(DeviceKind::Metal, 0);
+        let handle = DeviceHandle::new(DeviceKind::METAL, crate::core::DeviceId(0));
         let sel_max_mem = unsafe { vtable.sel(c"recommendedMaxWorkingSetSize") };
         let total_mem = unsafe { (vtable.msg_send_u64)(mtl_device, sel_max_mem) };
         let sel_shared_ev = unsafe { vtable.sel(c"newSharedEvent") };

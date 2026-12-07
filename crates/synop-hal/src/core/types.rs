@@ -2,54 +2,14 @@
 
 use core::fmt;
 use synop_dtype::ScalarDType;
+pub use synop_opschema::{
+    DenormalMode, DeviceHandle, DeviceId, DeviceKind, ExecutionContext, PrecisionPolicy,
+    SdpaBackendPref,
+};
 
 use crate::pal::{HugePagePolicy, LoaderError, NumaNodeId, PalError};
 
 pub type HalResult<T> = Result<T, HalError>;
-
-/// 4-byte backend device kind tag (`011` SSOT).
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum DeviceKind {
-    Cpu = 1,
-    Cuda = 2,
-    Rocm = 3,
-    Metal = 4,
-    Vulkan = 5,
-    Tpu = 6,
-    Npu = 7,
-    Oot = 8,
-}
-
-/// 4-byte ordinal device index within a [`DeviceKind`].
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct DeviceId(pub u32);
-
-/// 8-byte C99 ABI handle uniquely identifying a hardware device (`[0..4] kind`, `[4..8] id`).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DeviceHandle {
-    pub kind: DeviceKind,
-    pub id: DeviceId,
-}
-
-impl DeviceHandle {
-    pub const fn new(kind: DeviceKind, id: u32) -> Self {
-        Self {
-            kind,
-            id: DeviceId(id),
-        }
-    }
-
-    pub const fn cuda(id: u32) -> Self {
-        Self::new(DeviceKind::Cuda, id)
-    }
-
-    pub const fn cpu(id: u32) -> Self {
-        Self::new(DeviceKind::Cpu, id)
-    }
-}
 
 /// 4-byte opaque stream identifier within a device.
 #[repr(transparent)]
@@ -241,7 +201,7 @@ impl HalEventToken {
     }
 
     pub const fn same_stream_as(self, other: Self) -> bool {
-        self.device.kind as u32 == other.device.kind as u32
+        self.device.kind.raw() == other.device.kind.raw()
             && self.device.id.0 == other.device.id.0
             && self.stream_id.0 == other.stream_id.0
     }
@@ -287,19 +247,19 @@ impl StreamKey {
     }
 
     pub const fn same_stream(self, other: Self) -> bool {
-        self.device.kind as u32 == other.device.kind as u32
+        self.device.kind.raw() == other.device.kind.raw()
             && self.device.id.0 == other.device.id.0
             && self.id.0 == other.id.0
             && self.gen.0 == other.gen.0
     }
 
     pub const fn same_device(self, other: Self) -> bool {
-        self.device.kind as u32 == other.device.kind as u32
+        self.device.kind.raw() == other.device.kind.raw()
             && self.device.id.0 == other.device.id.0
     }
 
     pub const fn matches_token(self, tok: HalEventToken) -> bool {
-        self.device.kind as u32 == tok.device.kind as u32
+        self.device.kind.raw() == tok.device.kind.raw()
             && self.device.id.0 == tok.device.id.0
             && self.id.0 == tok.stream_id.0
     }
@@ -383,36 +343,7 @@ impl AllocHint {
     }
 }
 
-/// 32-byte per-launch execution policy context (`013` SSOT).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ExecutionContext {
-    pub deterministic: bool,
-    pub allow_tf32: bool,
-    pub allow_fp8_tensor_core: bool,
-    pub allow_tma: bool,
-    pub flags: u32,
-    pub seed: u64,
-    pub workspace_limit_bytes: u64,
-    pub _reserved: u64,
-}
-
-impl Default for ExecutionContext {
-    fn default() -> Self {
-        Self {
-            deterministic: false,
-            allow_tf32: true,
-            allow_fp8_tensor_core: true,
-            allow_tma: true,
-            flags: 0,
-            seed: 0,
-            workspace_limit_bytes: 0,
-            _reserved: 0,
-        }
-    }
-}
-
-/// Compact hardware capability summary (`013` SSOT).
+/// Compact hardware capability summary (`051`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DeviceCapabilitiesSummary {

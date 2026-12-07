@@ -1,0 +1,13 @@
+[package]
+name = "synop-compute"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP v1.3 L1 compute engine — caching block allocator, DenseTensor, and fused CPU (AVX2+FMA) & GPU (CUDA NVRTC/cuBLASLt) deep learning kernels (zero external deps)"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype" }
+synop-opschema = { path = "../synop-opschema" }
+synop-hal = { path = "../synop-hal" }

@@ -1,0 +1,335 @@
+//! L1 `ComputeContext` & `DenseTensor`:
+//! Device-agnostic tensor storage backed by `CachingAllocator` + `synop-opschema` `TensorMetaSpec`
+//! with cached `CudaBlasService` and compiled NVRTC kernel cache.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use synop_dtype::ScalarDType;
+use synop_hal::{
+    CompiledKernel, CopyEndpoint, CpuDevice, CudaBlasService, CudaDevice, DeviceBuffer,
+    DeviceHandle, DeviceKind, ExecutionContext, ExecutionStream, HalError, HardwareDevice,
+    StreamLeaseKind, StreamPriority,
+};
+use synop_opschema::{LayoutContract, OpSchemaError, TensorMetaSpec, TensorShapeSpec};
+
+use crate::allocator::{CachingAllocator, PooledBuffer};
+
+/// Unified L1 compute error combining schema validation (`synop-opschema`) and hardware (`synop-hal`).
+#[derive(Debug)]
+pub enum ComputeError {
+    Schema(OpSchemaError),
+    Hal(HalError),
+    InvalidArgument(&'static str),
+}
+
+impl From<OpSchemaError> for ComputeError {
+    fn from(e: OpSchemaError) -> Self {
+        Self::Schema(e)
+    }
+}
+
+impl From<HalError> for ComputeError {
+    fn from(e: HalError) -> Self {
+        Self::Hal(e)
+    }
+}
+
+impl core::fmt::Display for ComputeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Schema(e) => write!(f, "schema error: {e}"),
+            Self::Hal(e) => write!(f, "hal error: {e:?}"),
+            Self::InvalidArgument(msg) => write!(f, "invalid argument: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ComputeError {}
+
+pub type ComputeResult<T> = Result<T, ComputeError>;
+
+/// Per-device execution context owning stream, caching block allocator, optional `CudaBlasService`,
+/// and compiled GPU kernel cache.
+pub struct ComputeContext {
+    device: Arc<dyn HardwareDevice>,
+    cpu_dev: Option<Arc<CpuDevice>>,
+    cuda_dev: Option<Arc<CudaDevice>>,
+    cuda_blas: Option<Arc<CudaBlasService>>,
+    stream: Arc<dyn ExecutionStream>,
+    allocator: Arc<CachingAllocator>,
+    exec: ExecutionContext,
+    kernel_cache: Mutex<HashMap<&'static str, Arc<dyn CompiledKernel>>>,
+}
+
+impl ComputeContext {
+    /// Creates a CPU compute context with an explicit thread count (`044` work-stealing pool).
+    pub fn cpu(num_threads: usize) -> ComputeResult<Arc<Self>> {
+        let cpu = CpuDevice::with_threads(0, num_threads);
+        let dev: Arc<dyn HardwareDevice> = Arc::clone(&cpu) as Arc<dyn HardwareDevice>;
+        let stream = dev.create_stream(StreamPriority::Normal, StreamLeaseKind::Dedicated, None)?;
+        let allocator = CachingAllocator::new(Arc::clone(&dev));
+        Ok(Arc::new(Self {
+            device: dev,
+            cpu_dev: Some(cpu),
+            cuda_dev: None,
+            cuda_blas: None,
+            stream,
+            allocator,
+            exec: ExecutionContext::DEFAULT,
+            kernel_cache: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    /// Creates a CUDA GPU compute context with a lightweight cuBLASLt workspace (default 2 MiB).
+    pub fn cuda(cuda_dev: Arc<CudaDevice>, blas_workspace_bytes: usize) -> ComputeResult<Arc<Self>> {
+        let cuda_blas = CudaBlasService::new(&cuda_dev, blas_workspace_bytes)?;
+        let dev: Arc<dyn HardwareDevice> = Arc::clone(&cuda_dev) as Arc<dyn HardwareDevice>;
+        let stream = dev.create_stream(StreamPriority::High, StreamLeaseKind::Dedicated, None)?;
+        let allocator = CachingAllocator::new(Arc::clone(&dev));
+        Ok(Arc::new(Self {
+            device: dev,
+            cpu_dev: None,
+            cuda_dev: Some(cuda_dev),
+            cuda_blas,
+            stream,
+            allocator,
+            exec: ExecutionContext::DEFAULT,
+            kernel_cache: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    pub fn device(&self) -> &Arc<dyn HardwareDevice> {
+        &self.device
+    }
+
+    pub fn device_handle(&self) -> DeviceHandle {
+        self.device.handle()
+    }
+
+    pub fn device_kind(&self) -> DeviceKind {
+        self.device.handle().kind
+    }
+
+    pub fn cpu_device(&self) -> Option<&Arc<CpuDevice>> {
+        self.cpu_dev.as_ref()
+    }
+
+    pub fn cuda_device(&self) -> Option<&Arc<CudaDevice>> {
+        self.cuda_dev.as_ref()
+    }
+
+    pub fn cuda_blas(&self) -> Option<&Arc<CudaBlasService>> {
+        self.cuda_blas.as_ref()
+    }
+
+    pub fn stream(&self) -> &Arc<dyn ExecutionStream> {
+        &self.stream
+    }
+
+    pub fn allocator(&self) -> &Arc<CachingAllocator> {
+        &self.allocator
+    }
+
+    pub fn exec_ctx(&self) -> ExecutionContext {
+        self.exec
+    }
+
+    pub fn synchronize(&self) -> ComputeResult<()> {
+        self.device.synchronize(self.stream.as_ref())?;
+        Ok(())
+    }
+
+    pub fn get_or_compile_kernel<F>(
+        &self,
+        key: &'static str,
+        build: F,
+    ) -> ComputeResult<Arc<dyn CompiledKernel>>
+    where
+        F: FnOnce(&dyn HardwareDevice) -> HalErrorOrKernel,
+    {
+        {
+            let guard = self.kernel_cache.lock().expect("kernel_cache poisoned");
+            if let Some(k) = guard.get(key) {
+                return Ok(Arc::clone(k));
+            }
+        }
+        let compiled: Arc<dyn CompiledKernel> = Arc::from(build(self.device.as_ref())?);
+        let mut guard = self.kernel_cache.lock().expect("kernel_cache poisoned");
+        let entry = guard.entry(key).or_insert_with(|| Arc::clone(&compiled));
+        Ok(Arc::clone(entry))
+    }
+}
+
+pub type HalErrorOrKernel = Result<Box<dyn CompiledKernel>, HalError>;
+
+/// Dense multi-dimensional tensor residing on any `HardwareDevice` via `PooledBuffer`.
+#[derive(Clone)]
+pub struct DenseTensor {
+    meta: TensorMetaSpec,
+    strides: [i64; 8],
+    numel: usize,
+    dtype: ScalarDType,
+    storage: Arc<PooledBuffer>,
+}
+
+impl DenseTensor {
+    pub fn allocate(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        dtype: ScalarDType,
+    ) -> ComputeResult<Self> {
+        let shape = TensorShapeSpec::from_concrete(dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("shape numel overflow"))? as usize;
+        let strides = shape
+            .contiguous_strides()
+            .ok_or(ComputeError::InvalidArgument("symbolic shape unsupported in eager alloc"))?;
+        let elem_bytes = dtype.byte_size();
+        let byte_len = numel
+            .checked_mul(elem_bytes)
+            .ok_or(ComputeError::InvalidArgument("byte_len overflow"))?;
+        let storage = ctx.allocator().allocate(byte_len, 256)?;
+        Ok(Self {
+            meta: TensorMetaSpec::dense(shape, dtype, LayoutContract::Contiguous),
+            strides,
+            numel,
+            dtype,
+            storage,
+        })
+    }
+
+    pub fn from_f32_slice(ctx: &ComputeContext, dims: &[i64], data: &[f32]) -> ComputeResult<Self> {
+        let t = Self::allocate(ctx, dims, ScalarDType::F32)?;
+        if data.len() != t.numel {
+            return Err(ComputeError::InvalidArgument(
+                "host slice length does not match tensor numel",
+            ));
+        }
+        let byte_len = data.len() * 4;
+        if byte_len > 0 {
+            let src_bytes =
+                unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, byte_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(src_bytes, false),
+                CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
+                byte_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(t)
+    }
+
+    pub fn to_f32_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<f32>> {
+        if self.dtype != ScalarDType::F32 {
+            return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::F32"));
+        }
+        let mut out = vec![0.0f32; self.numel];
+        let byte_len = self.numel * 4;
+        if byte_len > 0 {
+            let dst_bytes =
+                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+                CopyEndpoint::host_slice_mut(dst_bytes, false),
+                byte_len,
+            )?;
+            ctx.synchronize()?;
+        }
+        Ok(out)
+    }
+
+    /// Zero-copy view reshape sharing the exact underlying `Arc<PooledBuffer>`.
+    pub fn reshape(&self, new_dims: &[i64]) -> ComputeResult<Self> {
+        let shape = TensorShapeSpec::from_concrete(new_dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("reshape numel overflow"))?
+            as usize;
+        if numel != self.numel {
+            return Err(ComputeError::InvalidArgument("reshape numel mismatch"));
+        }
+        let strides = shape
+            .contiguous_strides()
+            .ok_or(ComputeError::InvalidArgument("symbolic reshape"))?;
+        Ok(Self {
+            meta: TensorMetaSpec::dense(shape, self.dtype, self.meta.layout),
+            strides,
+            numel,
+            dtype: self.dtype,
+            storage: Arc::clone(&self.storage),
+        })
+    }
+
+    pub const fn meta(&self) -> TensorMetaSpec {
+        self.meta
+    }
+
+    pub const fn shape(&self) -> TensorShapeSpec {
+        self.meta.shape
+    }
+
+    pub fn dims(&self) -> [usize; 8] {
+        let mut d = [0usize; 8];
+        for i in 0..(self.meta.shape.rank() as usize) {
+            d[i] = self.meta.shape.dims[i].as_concrete().unwrap_or(0) as usize;
+        }
+        d
+    }
+
+    pub const fn rank(&self) -> usize {
+        self.meta.shape.rank() as usize
+    }
+
+    pub const fn strides(&self) -> [i64; 8] {
+        self.strides
+    }
+
+    pub const fn numel(&self) -> usize {
+        self.numel
+    }
+
+    pub const fn dtype(&self) -> ScalarDType {
+        self.dtype
+    }
+
+    pub fn device(&self) -> DeviceHandle {
+        self.storage.device()
+    }
+
+    pub fn buffer(&self) -> &dyn DeviceBuffer {
+        self.storage.inner_buf()
+    }
+
+    /// Direct zero-copy `&[f32]` host view when tensor resides on CPU/UMA.
+    pub fn as_host_f32(&self) -> ComputeResult<&[f32]> {
+        if self.dtype != ScalarDType::F32 {
+            return Err(ComputeError::InvalidArgument("expected F32 tensor"));
+        }
+        let bytes = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
+        // SAFETY: `CachingAllocator` guarantees >= 256B alignment and exact `numel * 4` bytes.
+        Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const f32, self.numel) })
+    }
+
+    /// Direct zero-copy `&mut [f32]` host view for uniquely owned CPU/UMA output tensors.
+    pub(crate) fn as_host_f32_mut(&mut self) -> ComputeResult<&mut [f32]> {
+        if self.dtype != ScalarDType::F32 {
+            return Err(ComputeError::InvalidArgument("expected F32 tensor"));
+        }
+        let numel = self.numel;
+        let ptr = self.storage.raw_ptr() as *mut f32;
+        if self.storage.as_host_slice().is_none() {
+            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        }
+        // SAFETY: freshly allocated output tensor is uniquely written by the kernel.
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, numel) })
+    }
+}

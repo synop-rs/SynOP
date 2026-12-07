@@ -160,13 +160,7 @@ impl MaskedTailPolicy {
     }
 }
 
-/// Hardware subnormal/denormal flush policy.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DenormalMode {
-    PreserveIeee = 0,
-    FlushToZero = 1,
-}
+pub use synop_opschema::DenormalMode;
 
 /// RAII `!Send + !Sync` guard saving and restoring x86_64 MXCSR (FTZ + DAZ) across kernel scope.
 pub struct DenormalGuard {
@@ -189,7 +183,7 @@ impl DenormalGuard {
                 core::arch::asm!("stmxcsr [{}]", in(reg) &mut old, options(nostack, preserves_flags));
             }
             let target = match mode {
-                DenormalMode::PreserveIeee => old & !(Self::X86_MXCSR_FTZ | Self::X86_MXCSR_DAZ),
+                DenormalMode::Preserve => old & !(Self::X86_MXCSR_FTZ | Self::X86_MXCSR_DAZ),
                 DenormalMode::FlushToZero => old | Self::X86_MXCSR_FTZ | Self::X86_MXCSR_DAZ,
             };
             let modified = target != old;

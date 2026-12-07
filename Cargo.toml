@@ -4,6 +4,8 @@ members = [
     "crates/synop-dtype",
     "crates/synop-opschema",
     "crates/synop-hal",
+    "crates/synop-xtask",
+    "crates/synop-compute",
 ]
 resolver = "2"
 

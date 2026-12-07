@@ -218,7 +218,7 @@ impl CudaQuantGemvEngine {
             dev.compile_kernel(&KernelSpec::new(
                 entry,
                 entry,
-                DeviceKind::Cuda,
+                DeviceKind::CUDA,
                 KernelSpec::FMT_CUDA_NVRTC_SRC,
                 QUANT_GEMV_CUDA_SRC.as_bytes(),
             ))

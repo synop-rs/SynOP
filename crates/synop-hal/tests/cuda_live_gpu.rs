@@ -178,7 +178,7 @@ fn test_cuda_live_vec_add_mxfp4_and_gguf_q4_0() {
     let vec_add_spec = KernelSpec::new(
         "vec_add_f32",
         "vec_add_f32",
-        DeviceKind::Cuda,
+        DeviceKind::CUDA,
         KernelSpec::FMT_CUDA_NVRTC_SRC,
         VEC_ADD_CUDA_SRC.as_bytes(),
     );
@@ -264,7 +264,7 @@ fn test_cuda_live_vec_add_mxfp4_and_gguf_q4_0() {
         .compile_kernel(&KernelSpec::new(
             "mxfp4_dequant_f32",
             "mxfp4_dequant_f32",
-            DeviceKind::Cuda,
+            DeviceKind::CUDA,
             KernelSpec::FMT_CUDA_NVRTC_SRC,
             MXFP4_DEQUANT_CUDA_SRC.as_bytes(),
         ))
@@ -337,7 +337,7 @@ fn test_cuda_live_vec_add_mxfp4_and_gguf_q4_0() {
         .compile_kernel(&KernelSpec::new(
             "gguf_q4_0_dequant_f32",
             "gguf_q4_0_dequant_f32",
-            DeviceKind::Cuda,
+            DeviceKind::CUDA,
             KernelSpec::FMT_CUDA_NVRTC_SRC,
             GGUF_Q4_0_DEQUANT_CUDA_SRC.as_bytes(),
         ))

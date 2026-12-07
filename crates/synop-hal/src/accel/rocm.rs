@@ -328,7 +328,7 @@ impl RocmDevice {
         }
         let mut devs = Vec::with_capacity(count as usize);
         for ord in 0..count {
-            let handle = DeviceHandle::new(DeviceKind::Rocm, ord as u32);
+            let handle = DeviceHandle::new(DeviceKind::ROCM, crate::core::DeviceId(ord as u32));
             let get_attr = |a: c_int| -> i32 {
                 let mut v: c_int = 0;
                 unsafe { (vtable.hip_device_get_attribute)(&mut v, a, ord) };

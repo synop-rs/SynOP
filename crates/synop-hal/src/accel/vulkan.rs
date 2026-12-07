@@ -1015,7 +1015,7 @@ impl VulkanDevice {
                 _instance: Arc::clone(&instance),
             });
 
-            let handle = DeviceHandle::new(DeviceKind::Vulkan, idx as u32);
+            let handle = DeviceHandle::new(DeviceKind::VULKAN, crate::core::DeviceId(idx as u32));
             let summary = DeviceCapabilitiesSummary {
                 owner: handle,
                 compute_major: 1,

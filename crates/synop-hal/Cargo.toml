@@ -9,3 +9,4 @@ description = "SynOP v1.3 L0 Hardware Abstraction Layer — zero-external-dep PA
 
 [dependencies]
 synop-dtype = { path = "../synop-dtype" }
+synop-opschema = { path = "../synop-opschema" }

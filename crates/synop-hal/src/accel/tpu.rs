@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use crate::core::{
     AllocHint, CompiledKernel, CopyEndpoint, DeviceBuffer, DeviceCapabilitiesSummary,
-    DeviceCapabilitiesTable, DeviceHandle, DeviceKind, EventFlags, ExecutionContext,
+    DeviceCapabilitiesTable, DeviceHandle, DeviceId, DeviceKind, EventFlags, ExecutionContext,
     ExecutionStream, HalError, HalEventToken, HalResult, HardwareDevice, KernelArgs, KernelSpec,
     PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };
@@ -543,7 +543,7 @@ impl PjrtApiVTable {
                 extension_start: ptr::null_mut(),
             };
             let err = unsafe { init_fn(&mut args) };
-            vt.check_err(DeviceHandle::new(DeviceKind::Tpu, 0), err, "PJRT_Plugin_Initialize")?;
+            vt.check_err(DeviceHandle::new(DeviceKind::TPU, DeviceId(0)), err, "PJRT_Plugin_Initialize")?;
         }
         Ok(vt)
     }
@@ -690,7 +690,7 @@ impl Drop for PjrtClientOwner {
                 };
                 let err = unsafe { destroy_fn(&mut args) };
                 let _ = self.vtable.check_err(
-                    DeviceHandle::new(DeviceKind::Tpu, 0),
+                    DeviceHandle::new(DeviceKind::TPU, DeviceId(0)),
                     err,
                     "PJRT_Client_Destroy",
                 );
@@ -949,7 +949,7 @@ impl TpuDevice {
         let Some(vtable) = PjrtApiVTable::probe_and_load() else {
             return Ok(Vec::new());
         };
-        Self::enumerate_from_vtable(vtable, DeviceKind::Tpu)
+        Self::enumerate_from_vtable(vtable, DeviceKind::TPU)
     }
 
     /// Loads any third-party OpenXLA PJRT plugin `.so` (TPU, XLA GPU/CPU, or NPU) and enumerates devices.
@@ -983,7 +983,7 @@ impl TpuDevice {
             kv_try_get_user_arg: ptr::null_mut(),
         };
         let err = unsafe { create_fn(&mut cargs) };
-        vtable.check_err(DeviceHandle::new(kind, 0), err, "PJRT_Client_Create")?;
+        vtable.check_err(DeviceHandle::new(kind, DeviceId(0)), err, "PJRT_Client_Create")?;
         if cargs.client.is_null() {
             return Ok(Vec::new());
         }
@@ -1012,7 +1012,7 @@ impl TpuDevice {
                 };
                 platform_name = String::from_utf8_lossy(s).into_owned();
             } else {
-                let _ = vtable.check_err(DeviceHandle::new(kind, 0), perr, "PJRT_Client_PlatformName");
+                let _ = vtable.check_err(DeviceHandle::new(kind, DeviceId(0)), perr, "PJRT_Client_PlatformName");
             }
         }
 
@@ -1031,7 +1031,7 @@ impl TpuDevice {
         };
         let derr = unsafe { addr_fn(&mut dargs) };
         vtable.check_err(
-            DeviceHandle::new(kind, 0),
+            DeviceHandle::new(kind, DeviceId(0)),
             derr,
             "PJRT_Client_AddressableDevices",
         )?;
@@ -1115,7 +1115,7 @@ impl TpuDevice {
                 }
             }
 
-            let handle = DeviceHandle::new(kind, dev_id);
+            let handle = DeviceHandle::new(kind, DeviceId(dev_id));
             let summary = DeviceCapabilitiesSummary {
                 owner: handle,
                 compute_major: raw.pjrt_api_version.major_version.max(0) as u16,
