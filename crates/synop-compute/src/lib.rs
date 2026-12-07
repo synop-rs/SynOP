@@ -9,6 +9,7 @@
 pub mod allocator;
 pub mod kernels;
 pub mod ops;
+pub mod specialized_ops;
 pub mod tensor;
 pub mod universal_ops;
 
@@ -19,6 +20,11 @@ pub use ops::{
     embedding_bwd, kv_cache_slice, kv_cache_update, l2_norm_sq_f32, matmul, matmul_ex,
     quantized_linear_q4_0, rmsnorm, rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32, sdpa,
     sdpa_bwd, sdpa_cached, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12, zero_f32,
+};
+pub use specialized_ops::{
+    conv3d, conv3d_bwd, conv_transpose2d, conv_transpose2d_bwd, ctc_loss_fwd_bwd, deform_conv2d,
+    deform_conv2d_bwd, spectral_conv1d, spectral_conv1d_bwd, ssm_scan, ssm_scan_bwd,
+    triplet_margin_loss_fwd_bwd,
 };
 pub use tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0};
 pub use universal_ops::{

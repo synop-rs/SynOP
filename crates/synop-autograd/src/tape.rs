@@ -9,12 +9,14 @@ use synop_compute::{
     ActivationOp, ComputeContext, ComputeResult, DenseTensor, activation, activation_bwd,
     adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add, add_bias, avg_pool2d, avg_pool2d_bwd,
     batchnorm2d, batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd, cast_bf16_to_f32,
-    cast_f32_to_bf16, conv1d, conv1d_bwd, conv2d, conv2d_bwd, cross_entropy_fwd_bwd, dropout,
-    embedding, embedding_bwd, gcn_aggregate, gcn_aggregate_bwd, groupnorm, groupnorm_bwd,
-    huber_loss_fwd_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd, layernorm, layernorm_bwd, lif_step,
-    lif_step_bwd, matmul_ex, max_pool2d, max_pool2d_bwd, mse_loss_fwd_bwd, mul, rmsnorm,
-    rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32, sdpa, sdpa_bwd, softmax, softmax_bwd, sub,
-    swiglu, swiglu_bwd, transpose_12, zero_f32,
+    cast_f32_to_bf16, conv1d, conv1d_bwd, conv2d, conv2d_bwd, conv3d, conv3d_bwd,
+    conv_transpose2d, conv_transpose2d_bwd, cross_entropy_fwd_bwd, ctc_loss_fwd_bwd, deform_conv2d,
+    deform_conv2d_bwd, dropout, embedding, embedding_bwd, gcn_aggregate, gcn_aggregate_bwd,
+    groupnorm, groupnorm_bwd, huber_loss_fwd_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd, layernorm,
+    layernorm_bwd, lif_step, lif_step_bwd, matmul_ex, max_pool2d, max_pool2d_bwd, mse_loss_fwd_bwd,
+    mul, rmsnorm, rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32, sdpa, sdpa_bwd, softmax,
+    softmax_bwd, spectral_conv1d, spectral_conv1d_bwd, ssm_scan, ssm_scan_bwd, sub, swiglu,
+    swiglu_bwd, transpose_12, triplet_margin_loss_fwd_bwd, zero_f32,
 };
 use synop_dtype::ScalarDType;
 use synop_opschema::PrecisionPolicy;
@@ -216,6 +218,63 @@ enum OpRecord {
         surrogate_alpha: f32,
     },
     LifVNext,
+    Conv3d {
+        x: NodeId,
+        w: NodeId,
+        bias: Option<NodeId>,
+        x_val: DenseTensor,
+        w_val: DenseTensor,
+        stride: [usize; 3],
+        padding: [usize; 3],
+    },
+    ConvTranspose2d {
+        x: NodeId,
+        w: NodeId,
+        bias: Option<NodeId>,
+        x_val: DenseTensor,
+        w_val: DenseTensor,
+        stride: [usize; 2],
+        padding: [usize; 2],
+    },
+    DeformConv2d {
+        x: NodeId,
+        w: NodeId,
+        offset: NodeId,
+        mask: NodeId,
+        x_val: DenseTensor,
+        w_val: DenseTensor,
+        offset_val: DenseTensor,
+        mask_val: DenseTensor,
+        stride: [usize; 2],
+        padding: [usize; 2],
+    },
+    SpectralConv1d {
+        x: NodeId,
+        w_real: NodeId,
+        w_imag: NodeId,
+        x_val: DenseTensor,
+        wr_val: DenseTensor,
+        wi_val: DenseTensor,
+    },
+    SsmScan {
+        x: NodeId,
+        a: NodeId,
+        b_in: NodeId,
+        c_out: NodeId,
+        x_val: DenseTensor,
+        a_val: DenseTensor,
+        b_val: DenseTensor,
+        c_val: DenseTensor,
+        h_states: DenseTensor,
+    },
+    TripletLoss {
+        a: NodeId,
+        p: NodeId,
+        n: NodeId,
+        da: DenseTensor,
+        dp: DenseTensor,
+        dn: DenseTensor,
+    },
 }
 
 struct TapeNode {
@@ -933,15 +992,219 @@ impl Tape {
         Ok((spikes_t, v_next_t))
     }
 
-    /// Runs reverse-mode automatic differentiation starting from a scalar loss node (`CrossEntropy`).
+    pub fn conv3d(
+        &mut self,
+        x: &TrackedTensor,
+        w: &TrackedTensor,
+        bias: Option<&TrackedTensor>,
+        stride: [usize; 3],
+        padding: [usize; 3],
+    ) -> ComputeResult<TrackedTensor> {
+        let out = conv3d(&self.ctx, &x.data, &w.data, bias.map(|b| &b.data), stride, padding)?;
+        let req = x.requires_grad || w.requires_grad || bias.map(|b| b.requires_grad).unwrap_or(false);
+        let op = if req {
+            OpRecord::Conv3d {
+                x: x.id,
+                w: w.id,
+                bias: bias.map(|b| b.id),
+                x_val: x.data.clone(),
+                w_val: w.data.clone(),
+                stride,
+                padding,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
+    pub fn conv_transpose2d(
+        &mut self,
+        x: &TrackedTensor,
+        w: &TrackedTensor,
+        bias: Option<&TrackedTensor>,
+        stride: [usize; 2],
+        padding: [usize; 2],
+    ) -> ComputeResult<TrackedTensor> {
+        let out = conv_transpose2d(
+            &self.ctx,
+            &x.data,
+            &w.data,
+            bias.map(|b| &b.data),
+            stride,
+            padding,
+        )?;
+        let req = x.requires_grad || w.requires_grad || bias.map(|b| b.requires_grad).unwrap_or(false);
+        let op = if req {
+            OpRecord::ConvTranspose2d {
+                x: x.id,
+                w: w.id,
+                bias: bias.map(|b| b.id),
+                x_val: x.data.clone(),
+                w_val: w.data.clone(),
+                stride,
+                padding,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn deform_conv2d(
+        &mut self,
+        x: &TrackedTensor,
+        w: &TrackedTensor,
+        offset: &TrackedTensor,
+        mask: &TrackedTensor,
+        stride: [usize; 2],
+        padding: [usize; 2],
+    ) -> ComputeResult<TrackedTensor> {
+        let out = deform_conv2d(
+            &self.ctx,
+            &x.data,
+            &w.data,
+            &offset.data,
+            &mask.data,
+            stride,
+            padding,
+        )?;
+        let req = x.requires_grad || w.requires_grad || offset.requires_grad || mask.requires_grad;
+        let op = if req {
+            OpRecord::DeformConv2d {
+                x: x.id,
+                w: w.id,
+                offset: offset.id,
+                mask: mask.id,
+                x_val: x.data.clone(),
+                w_val: w.data.clone(),
+                offset_val: offset.data.clone(),
+                mask_val: mask.data.clone(),
+                stride,
+                padding,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
+    pub fn spectral_conv1d(
+        &mut self,
+        x: &TrackedTensor,
+        w_real: &TrackedTensor,
+        w_imag: &TrackedTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = spectral_conv1d(&self.ctx, &x.data, &w_real.data, &w_imag.data)?;
+        let req = x.requires_grad || w_real.requires_grad || w_imag.requires_grad;
+        let op = if req {
+            OpRecord::SpectralConv1d {
+                x: x.id,
+                w_real: w_real.id,
+                w_imag: w_imag.id,
+                x_val: x.data.clone(),
+                wr_val: w_real.data.clone(),
+                wi_val: w_imag.data.clone(),
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
+    pub fn ssm_scan(
+        &mut self,
+        x: &TrackedTensor,
+        a: &TrackedTensor,
+        b_in: &TrackedTensor,
+        c_out: &TrackedTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let (out, h_states) = ssm_scan(&self.ctx, &x.data, &a.data, &b_in.data, &c_out.data)?;
+        let req = x.requires_grad || a.requires_grad || b_in.requires_grad || c_out.requires_grad;
+        let op = if req {
+            OpRecord::SsmScan {
+                x: x.id,
+                a: a.id,
+                b_in: b_in.id,
+                c_out: c_out.id,
+                x_val: x.data.clone(),
+                a_val: a.data.clone(),
+                b_val: b_in.data.clone(),
+                c_val: c_out.data.clone(),
+                h_states,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
+    pub fn ctc_loss(
+        &mut self,
+        logits: &TrackedTensor,
+        targets: &[Vec<u32>],
+        blank: u32,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, dlogits) = ctc_loss_fwd_bwd(&self.ctx, &logits.data, targets, blank)?;
+        Ok((loss, self.push_scalar_loss(logits, dlogits)))
+    }
+
+    pub fn triplet_margin_loss(
+        &mut self,
+        anchor: &TrackedTensor,
+        positive: &TrackedTensor,
+        negative: &TrackedTensor,
+        margin: f32,
+        eps: f32,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, da, dp, dn) = triplet_margin_loss_fwd_bwd(
+            &self.ctx,
+            &anchor.data,
+            &positive.data,
+            &negative.data,
+            margin,
+            eps,
+        )?;
+        let id = NodeId(self.nodes.len());
+        self.nodes.push(TapeNode {
+            requires_grad: anchor.requires_grad || positive.requires_grad || negative.requires_grad,
+            op: OpRecord::TripletLoss {
+                a: anchor.id,
+                p: positive.id,
+                n: negative.id,
+                da,
+                dp,
+                dn,
+            },
+        });
+        Ok((loss, id))
+    }
+
+    /// Runs reverse-mode automatic differentiation starting from any scalar loss node
+    /// (`CrossEntropy`, `MSE`, `L1`, `Huber`, `BCEWithLogits`, `KLDiv`, `CTC`, `TripletMargin`).
     pub fn backward_from_loss(&self, loss_id: NodeId) -> ComputeResult<GradStore> {
         let mut store = GradStore {
             grads: vec![None; self.nodes.len()],
         };
-        if let OpRecord::CrossEntropy { logits, dlogits } = &self.nodes[loss_id.0].op {
-            if self.nodes[logits.0].requires_grad {
-                store.accumulate(&self.ctx, *logits, dlogits.clone())?;
+        match &self.nodes[loss_id.0].op {
+            OpRecord::CrossEntropy { logits, dlogits } => {
+                if self.nodes[logits.0].requires_grad {
+                    store.accumulate(&self.ctx, *logits, dlogits.clone())?;
+                }
             }
+            OpRecord::TripletLoss { a, p, n, da, dp, dn } => {
+                if self.nodes[a.0].requires_grad {
+                    store.accumulate(&self.ctx, *a, da.clone())?;
+                }
+                if self.nodes[p.0].requires_grad {
+                    store.accumulate(&self.ctx, *p, dp.clone())?;
+                }
+                if self.nodes[n.0].requires_grad {
+                    store.accumulate(&self.ctx, *n, dn.clone())?;
+                }
+            }
+            _ => {}
         }
         self.sweep_reverse(loss_id.0.saturating_sub(1), &mut store)?;
         Ok(store)
@@ -1017,6 +1280,7 @@ impl Tape {
             match &self.nodes[idx].op {
                 OpRecord::Leaf
                 | OpRecord::CrossEntropy { .. }
+                | OpRecord::TripletLoss { .. }
                 | OpRecord::LifVNext
                 | OpRecord::LifSpikes { .. } => {}
                 OpRecord::Add { a, b } => {
@@ -1379,6 +1643,140 @@ impl Tape {
                     if self.nodes[x.0].requires_grad {
                         let dx = gcn_aggregate_bwd(&self.ctx, &dy, edge_src, edge_dst, edge_weight)?;
                         store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::Conv3d {
+                    x,
+                    w,
+                    bias,
+                    x_val,
+                    w_val,
+                    stride,
+                    padding,
+                } => {
+                    let (dx, dw, db) =
+                        conv3d_bwd(&self.ctx, &dy, x_val, w_val, bias.is_some(), *stride, *padding)?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[w.0].requires_grad {
+                        store.accumulate(&self.ctx, *w, dw)?;
+                    }
+                    if let (Some(bid), Some(db_t)) = (bias, db) {
+                        if self.nodes[bid.0].requires_grad {
+                            store.accumulate(&self.ctx, *bid, db_t)?;
+                        }
+                    }
+                }
+                OpRecord::ConvTranspose2d {
+                    x,
+                    w,
+                    bias,
+                    x_val,
+                    w_val,
+                    stride,
+                    padding,
+                } => {
+                    let (dx, dw, db) = conv_transpose2d_bwd(
+                        &self.ctx,
+                        &dy,
+                        x_val,
+                        w_val,
+                        bias.is_some(),
+                        *stride,
+                        *padding,
+                    )?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[w.0].requires_grad {
+                        store.accumulate(&self.ctx, *w, dw)?;
+                    }
+                    if let (Some(bid), Some(db_t)) = (bias, db) {
+                        if self.nodes[bid.0].requires_grad {
+                            store.accumulate(&self.ctx, *bid, db_t)?;
+                        }
+                    }
+                }
+                OpRecord::DeformConv2d {
+                    x,
+                    w,
+                    offset,
+                    mask,
+                    x_val,
+                    w_val,
+                    offset_val,
+                    mask_val,
+                    stride,
+                    padding,
+                } => {
+                    let (dx, dw, doff, dm) = deform_conv2d_bwd(
+                        &self.ctx,
+                        &dy,
+                        x_val,
+                        w_val,
+                        offset_val,
+                        mask_val,
+                        *stride,
+                        *padding,
+                    )?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[w.0].requires_grad {
+                        store.accumulate(&self.ctx, *w, dw)?;
+                    }
+                    if self.nodes[offset.0].requires_grad {
+                        store.accumulate(&self.ctx, *offset, doff)?;
+                    }
+                    if self.nodes[mask.0].requires_grad {
+                        store.accumulate(&self.ctx, *mask, dm)?;
+                    }
+                }
+                OpRecord::SpectralConv1d {
+                    x,
+                    w_real,
+                    w_imag,
+                    x_val,
+                    wr_val,
+                    wi_val,
+                } => {
+                    let (dx, dwr, dwi) =
+                        spectral_conv1d_bwd(&self.ctx, &dy, x_val, wr_val, wi_val)?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[w_real.0].requires_grad {
+                        store.accumulate(&self.ctx, *w_real, dwr)?;
+                    }
+                    if self.nodes[w_imag.0].requires_grad {
+                        store.accumulate(&self.ctx, *w_imag, dwi)?;
+                    }
+                }
+                OpRecord::SsmScan {
+                    x,
+                    a,
+                    b_in,
+                    c_out,
+                    x_val,
+                    a_val,
+                    b_val,
+                    c_val,
+                    h_states,
+                } => {
+                    let (dx, da, db, dc) =
+                        ssm_scan_bwd(&self.ctx, &dy, x_val, a_val, b_val, c_val, h_states)?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[a.0].requires_grad {
+                        store.accumulate(&self.ctx, *a, da)?;
+                    }
+                    if self.nodes[b_in.0].requires_grad {
+                        store.accumulate(&self.ctx, *b_in, db)?;
+                    }
+                    if self.nodes[c_out.0].requires_grad {
+                        store.accumulate(&self.ctx, *c_out, dc)?;
                     }
                 }
             }

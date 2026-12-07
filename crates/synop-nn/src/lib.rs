@@ -10,6 +10,7 @@ pub mod layers;
 pub mod llama;
 pub mod module;
 pub mod quantized_llama;
+pub mod specialized;
 pub mod vision_norm;
 
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
@@ -21,6 +22,7 @@ pub use module::{
     UnaryModule,
 };
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
+pub use specialized::{Conv3d, ConvTranspose2d, DeformConv2d, LstmCell, SpectralConv1d, SsmBlock};
 pub use vision_norm::{
     AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, Conv1d, Conv2d, GroupNorm, LayerNorm, MaxPool2d,
     RunningNormStats,
