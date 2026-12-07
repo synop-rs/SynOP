@@ -1,0 +1,11 @@
+[package]
+name = "synop-hal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP v1.3 L0 Hardware Abstraction Layer — zero-external-dep PAL dynamic loader, dyn-compatible device traits, and runtime-loaded CUDA Driver/NVRTC backend."
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype" }

@@ -1,0 +1,500 @@
+//! Module `052`: Dyn-compatible `HardwareDevice`, `DeviceBuffer`, `ExecutionStream`, `CompiledKernel` & Zero-Alloc Launch/Copy ABI.
+
+use core::any::Any;
+use std::sync::Arc;
+
+use crate::core::types::{
+    AllocHint, DeviceCapabilitiesTable, DeviceHandle, DeviceKind, EventFlags, ExecutionContext,
+    HalError, HalEventToken, HalResult, PartitionId, StreamGenId, StreamId, StreamKey,
+    StreamLeaseKind, StreamPriority,
+};
+
+pub type DeviceBufRef<'a> = &'a dyn DeviceBuffer;
+pub type DeviceBufMut<'a> = &'a mut dyn DeviceBuffer;
+
+/// 4-byte bitset summarizing supported optional HAL device extensions.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct DeviceExtensionSet(pub u32);
+
+impl DeviceExtensionSet {
+    pub const EMPTY: Self = Self(0);
+    pub const VMM: u32 = 1 << 0;
+    pub const GRAPH_CAPTURE: u32 = 1 << 1;
+    pub const UMA: u32 = 1 << 2;
+    pub const BLAS: u32 = 1 << 3;
+    pub const FFT: u32 = 1 << 4;
+    pub const SDPA: u32 = 1 << 5;
+    pub const SPARSE_GRAPH: u32 = 1 << 6;
+    pub const SCAN_SORT: u32 = 1 << 7;
+    pub const DOMAIN_KERNELS: u32 = 1 << 8;
+    pub const MEM_ORDER: u32 = 1 << 9;
+
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn contains(self, flag: u32) -> bool {
+        (self.0 & flag) == flag
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn from_caps(caps: &DeviceCapabilitiesTable) -> Self {
+        let mut bits = 0u32;
+        if caps.supports_vmm_expandable {
+            bits |= Self::VMM;
+        }
+        if caps.supports_graph_capture {
+            bits |= Self::GRAPH_CAPTURE;
+        }
+        if caps.supports_uma_zero_copy {
+            bits |= Self::UMA;
+        }
+        if caps.supports_stream_mem_ops {
+            bits |= Self::MEM_ORDER;
+        }
+        Self(bits)
+    }
+}
+
+/// 1-byte DMA memory copy direction classification.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MemoryCopyKind {
+    HostToHost = 0,
+    HostToDevice = 1,
+    DeviceToHost = 2,
+    DeviceToDevice = 3,
+    PeerToPeer = 4,
+}
+
+impl MemoryCopyKind {
+    pub const fn involves_host(self) -> bool {
+        matches!(
+            self,
+            Self::HostToHost | Self::HostToDevice | Self::DeviceToHost
+        )
+    }
+
+    pub const fn is_cross_device(self) -> bool {
+        matches!(self, Self::PeerToPeer)
+    }
+}
+
+/// Dyn-compatible hardware memory buffer (`Any + Send + Sync + 'static`).
+pub trait DeviceBuffer: Any + Send + Sync + 'static {
+    fn device(&self) -> DeviceHandle;
+    fn byte_len(&self) -> usize;
+    fn align(&self) -> usize;
+    fn raw_ptr(&self) -> usize;
+    fn as_host_slice(&self) -> Option<&[u8]>;
+    fn as_host_slice_mut(&mut self) -> Option<&mut [u8]>;
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl dyn DeviceBuffer {
+    pub fn downcast_ref<T: DeviceBuffer>(&self) -> Option<&T> {
+        self.as_any().downcast_ref::<T>()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.byte_len() == 0
+    }
+
+    pub fn is_host_accessible(&self) -> bool {
+        self.as_host_slice().is_some()
+    }
+}
+
+/// Zero-allocation DMA copy endpoint (`Copy`).
+#[derive(Clone, Copy)]
+pub enum CopyEndpoint<'a> {
+    DeviceBuf {
+        buf: &'a dyn DeviceBuffer,
+        offset_bytes: usize,
+    },
+    DeviceRawPtr {
+        device: DeviceHandle,
+        ptr: usize,
+    },
+    HostReadPtr {
+        ptr: *const u8,
+        len: usize,
+        is_pinned: bool,
+    },
+    HostWritePtr {
+        ptr: *mut u8,
+        len: usize,
+        is_pinned: bool,
+    },
+}
+
+impl<'a> CopyEndpoint<'a> {
+    pub const fn device_buf(buf: &'a dyn DeviceBuffer, offset_bytes: usize) -> Self {
+        Self::DeviceBuf { buf, offset_bytes }
+    }
+
+    /// # Safety
+    /// Caller guarantees `ptr` is a valid device address on `device` for the transfer length.
+    pub const unsafe fn device_raw(device: DeviceHandle, ptr: usize) -> Self {
+        Self::DeviceRawPtr { device, ptr }
+    }
+
+    pub const fn host_slice(slice: &'a [u8], is_pinned: bool) -> Self {
+        Self::HostReadPtr {
+            ptr: slice.as_ptr(),
+            len: slice.len(),
+            is_pinned,
+        }
+    }
+
+    pub fn host_slice_mut(slice: &'a mut [u8], is_pinned: bool) -> Self {
+        Self::HostWritePtr {
+            ptr: slice.as_mut_ptr(),
+            len: slice.len(),
+            is_pinned,
+        }
+    }
+
+    pub fn device_handle(&self) -> Option<DeviceHandle> {
+        match *self {
+            Self::DeviceBuf { buf, .. } => Some(buf.device()),
+            Self::DeviceRawPtr { device, .. } => Some(device),
+            Self::HostReadPtr { .. } | Self::HostWritePtr { .. } => None,
+        }
+    }
+
+    pub const fn is_host(&self) -> bool {
+        matches!(self, Self::HostReadPtr { .. } | Self::HostWritePtr { .. })
+    }
+
+    pub const fn is_pinned_host(&self) -> bool {
+        match *self {
+            Self::HostReadPtr { is_pinned, .. } | Self::HostWritePtr { is_pinned, .. } => is_pinned,
+            _ => false,
+        }
+    }
+
+    pub fn validate_bounds(&self, bytes: usize) -> HalResult<()> {
+        match *self {
+            Self::DeviceBuf { buf, offset_bytes } => {
+                let end = offset_bytes.checked_add(bytes).ok_or(HalError::InvalidArgument {
+                    op: "copy_async",
+                    reason: "offset + bytes overflow",
+                })?;
+                if end > buf.byte_len() {
+                    return Err(HalError::InvalidArgument {
+                        op: "copy_async",
+                        reason: "copy exceeds device buffer length",
+                    });
+                }
+                Ok(())
+            }
+            Self::HostReadPtr { len, .. } | Self::HostWritePtr { len, .. } => {
+                if bytes > len {
+                    return Err(HalError::InvalidArgument {
+                        op: "copy_async",
+                        reason: "copy exceeds host slice length",
+                    });
+                }
+                Ok(())
+            }
+            Self::DeviceRawPtr { .. } => Ok(()),
+        }
+    }
+
+    pub fn classify_copy(src: &Self, dst: &Self) -> MemoryCopyKind {
+        match (src.device_handle(), dst.device_handle()) {
+            (None, None) => MemoryCopyKind::HostToHost,
+            (None, Some(_)) => MemoryCopyKind::HostToDevice,
+            (Some(_), None) => MemoryCopyKind::DeviceToHost,
+            (Some(a), Some(b)) => {
+                if a == b {
+                    MemoryCopyKind::DeviceToDevice
+                } else {
+                    MemoryCopyKind::PeerToPeer
+                }
+            }
+        }
+    }
+}
+
+/// Exact 36-byte C99 ABI launch grid descriptor (`align(4)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LaunchGrid {
+    pub grid: [u32; 3],
+    pub block: [u32; 3],
+    pub shared_mem_bytes: u32,
+    pub cluster_dims: [u16; 3],
+    pub flags: u16,
+}
+
+impl LaunchGrid {
+    pub const FLAG_COOPERATIVE: u16 = 1 << 0;
+    pub const FLAG_USE_NON_TMA_FALLBACK: u16 = 1 << 1;
+
+    pub const fn new_1d(grid_x: u32, block_x: u32) -> Self {
+        Self {
+            grid: [grid_x, 1, 1],
+            block: [block_x, 1, 1],
+            shared_mem_bytes: 0,
+            cluster_dims: [1, 1, 1],
+            flags: 0,
+        }
+    }
+
+    pub const fn new_3d(grid: [u32; 3], block: [u32; 3], shared_mem_bytes: u32) -> Self {
+        Self {
+            grid,
+            block,
+            shared_mem_bytes,
+            cluster_dims: [1, 1, 1],
+            flags: 0,
+        }
+    }
+
+    pub const fn with_cluster(mut self, dims: [u16; 3]) -> Self {
+        self.cluster_dims = dims;
+        self
+    }
+
+    pub const fn has_cluster(&self) -> bool {
+        self.cluster_dims[0] > 1 || self.cluster_dims[1] > 1 || self.cluster_dims[2] > 1
+    }
+
+    pub const fn total_threads(&self) -> Option<u64> {
+        let Some(g01) = (self.grid[0] as u64).checked_mul(self.grid[1] as u64) else {
+            return None;
+        };
+        let Some(g) = g01.checked_mul(self.grid[2] as u64) else {
+            return None;
+        };
+        let Some(b01) = (self.block[0] as u64).checked_mul(self.block[1] as u64) else {
+            return None;
+        };
+        let Some(b) = b01.checked_mul(self.block[2] as u64) else {
+            return None;
+        };
+        g.checked_mul(b)
+    }
+
+    pub const fn validate(&self) -> HalResult<()> {
+        if self.grid[0] == 0
+            || self.grid[1] == 0
+            || self.grid[2] == 0
+            || self.block[0] == 0
+            || self.block[1] == 0
+            || self.block[2] == 0
+        {
+            return Err(HalError::InvalidArgument {
+                op: "LaunchGrid::validate",
+                reason: "grid and block dimensions must be non-zero",
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Zero-allocation kernel launch argument packet (`Copy`).
+#[derive(Clone, Copy)]
+pub struct KernelArgs<'a> {
+    pub grid: LaunchGrid,
+    pub buffers: &'a [&'a dyn DeviceBuffer],
+    pub scalars_u64: &'a [u64],
+    pub push_constants: &'a [u8],
+    pub total_elems: usize,
+}
+
+impl<'a> KernelArgs<'a> {
+    pub const fn new(
+        grid: LaunchGrid,
+        buffers: &'a [&'a dyn DeviceBuffer],
+        scalars_u64: &'a [u64],
+    ) -> Self {
+        Self {
+            grid,
+            buffers,
+            scalars_u64,
+            push_constants: &[],
+            total_elems: 0,
+        }
+    }
+
+    pub const fn with_push_constants(mut self, pc: &'a [u8]) -> Self {
+        self.push_constants = pc;
+        self
+    }
+
+    pub const fn with_total_elems(mut self, elems: usize) -> Self {
+        self.total_elems = elems;
+        self
+    }
+
+    pub const fn total_arg_count(&self) -> usize {
+        self.buffers.len() + self.scalars_u64.len()
+    }
+}
+
+/// Zero-allocation kernel artifact specification (`Copy`).
+#[derive(Debug, Clone, Copy)]
+pub struct KernelSpec<'a> {
+    pub name: &'a str,
+    pub entry_point: &'a str,
+    pub fallback_entry_point: Option<&'a str>,
+    pub target_kind: DeviceKind,
+    pub format_tag: u8,
+    pub max_args: u8,
+    pub required_arch_code: u32,
+    pub binary: &'a [u8],
+    pub push_const_bytes: u16,
+    pub compile_flags: u32,
+}
+
+impl<'a> KernelSpec<'a> {
+    pub const FMT_CPU_STATIC_FN: u8 = 0;
+    pub const FMT_CPU_JIT_WX: u8 = 1;
+    pub const FMT_CUDA_PTX: u8 = 2;
+    pub const FMT_CUDA_CUBIN: u8 = 3;
+    pub const FMT_ROCM_HSACO: u8 = 4;
+    pub const FMT_METAL_LIB: u8 = 5;
+    pub const FMT_METAL_MSL: u8 = 6;
+    pub const FMT_VULKAN_SPIRV: u8 = 7;
+    pub const FMT_TPU_STABLEHLO: u8 = 8;
+    pub const FMT_NPU_SUBGRAPH: u8 = 9;
+    pub const FMT_OOT_CUSTOM: u8 = 10;
+    /// Runtime CUDA C source compiled on-device via `libnvrtc`.
+    pub const FMT_CUDA_NVRTC_SRC: u8 = 11;
+
+    pub const fn new(
+        name: &'a str,
+        entry_point: &'a str,
+        target_kind: DeviceKind,
+        format_tag: u8,
+        binary: &'a [u8],
+    ) -> Self {
+        Self {
+            name,
+            entry_point,
+            fallback_entry_point: None,
+            target_kind,
+            format_tag,
+            max_args: 16,
+            required_arch_code: 0,
+            binary,
+            push_const_bytes: 0,
+            compile_flags: 0,
+        }
+    }
+
+    pub const fn with_fallback_entry(mut self, entry: &'a str) -> Self {
+        self.fallback_entry_point = Some(entry);
+        self
+    }
+
+    pub const fn with_max_args(mut self, n: u8) -> Self {
+        self.max_args = n;
+        self
+    }
+
+    pub const fn validate(&self) -> HalResult<()> {
+        if self.name.is_empty() || self.entry_point.is_empty() || self.binary.is_empty() {
+            return Err(HalError::InvalidArgument {
+                op: "KernelSpec::validate",
+                reason: "name, entry_point, and binary must be non-empty",
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Dyn-compatible execution stream (`Any + Send + Sync + 'static`).
+pub trait ExecutionStream: Any + Send + Sync + 'static {
+    fn key(&self) -> StreamKey;
+    fn device(&self) -> DeviceHandle;
+    fn priority(&self) -> StreamPriority;
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl dyn ExecutionStream {
+    pub fn stream_id(&self) -> StreamId {
+        self.key().id
+    }
+
+    pub fn stream_gen(&self) -> StreamGenId {
+        self.key().gen
+    }
+
+    pub fn downcast_ref<T: ExecutionStream>(&self) -> Option<&T> {
+        self.as_any().downcast_ref::<T>()
+    }
+}
+
+/// Dyn-compatible compiled kernel handle (`Any + Send + Sync + 'static`).
+pub trait CompiledKernel: Any + Send + Sync + 'static {
+    fn name(&self) -> &str;
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl dyn CompiledKernel {
+    pub fn downcast_ref<T: CompiledKernel>(&self) -> Option<&T> {
+        self.as_any().downcast_ref::<T>()
+    }
+}
+
+/// Core dyn-compatible hardware device interface (`052` SSOT, 0 assoc types, 0 generic methods).
+pub trait HardwareDevice: Send + Sync + 'static {
+    fn handle(&self) -> DeviceHandle;
+    fn capabilities(&self) -> &DeviceCapabilitiesTable;
+    fn allocate(&self, bytes: usize, align: usize, hint: AllocHint) -> HalResult<Box<dyn DeviceBuffer>>;
+    fn create_stream(
+        &self,
+        prio: StreamPriority,
+        lease: StreamLeaseKind,
+        part: Option<PartitionId>,
+    ) -> HalResult<Arc<dyn ExecutionStream>>;
+    fn record_event(
+        &self,
+        stream: &dyn ExecutionStream,
+        flags: EventFlags,
+    ) -> HalResult<HalEventToken>;
+    fn query_event(&self, token: &HalEventToken) -> HalResult<bool>;
+    fn wait_event(&self, stream: &dyn ExecutionStream, token: &HalEventToken) -> HalResult<()>;
+    fn elapsed_ms(&self, start: &HalEventToken, end: &HalEventToken) -> HalResult<f32>;
+    fn compile_kernel(&self, spec: &KernelSpec<'_>) -> HalResult<Box<dyn CompiledKernel>>;
+    fn launch(
+        &self,
+        stream: &dyn ExecutionStream,
+        kernel: &dyn CompiledKernel,
+        args: &KernelArgs<'_>,
+        ctx: &ExecutionContext,
+    ) -> HalResult<()>;
+    fn copy_async(
+        &self,
+        stream: &dyn ExecutionStream,
+        src: CopyEndpoint<'_>,
+        dst: CopyEndpoint<'_>,
+        bytes: usize,
+    ) -> HalResult<()>;
+    fn synchronize(&self, stream: &dyn ExecutionStream) -> HalResult<()>;
+    fn shutdown(&self) -> HalResult<()>;
+
+    fn supported_extensions(&self) -> DeviceExtensionSet {
+        DeviceExtensionSet::from_caps(self.capabilities())
+    }
+}
+
+// Gate 0 compile-time proofs.
+const _: () = {
+    assert!(core::mem::size_of::<LaunchGrid>() == 36);
+    assert!(core::mem::align_of::<LaunchGrid>() == 4);
+    assert!(core::mem::size_of::<DeviceExtensionSet>() == 4);
+    assert!(core::mem::size_of::<MemoryCopyKind>() == 1);
+};

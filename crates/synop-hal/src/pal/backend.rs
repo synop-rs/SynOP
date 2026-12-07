@@ -1,0 +1,236 @@
+//! Module `037`: OS Firewall Boundary (`dlopen`/`dlsym`/`dlclose`, fork epoch, PAL errors).
+//!
+//! Isolates all `#[cfg(target_os)]` and raw POSIX/OS FFI behind a zero-dependency boundary.
+
+use core::ffi::{c_char, c_int, c_void, CStr};
+use core::fmt;
+use core::ptr::NonNull;
+use std::ffi::CString;
+use std::path::{Path, PathBuf};
+
+use crate::pal::loader::LibrarySearchPolicy;
+
+/// 2-byte NUMA node identifier (`u16::MAX` = unspecified).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct NumaNodeId(pub u16);
+
+impl NumaNodeId {
+    pub const UNSPECIFIED: Self = Self(u16::MAX);
+}
+
+/// 1-byte huge page allocation policy.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HugePagePolicy {
+    #[default]
+    Default = 0,
+    PreferTransparent = 1,
+    Explicit2MiB = 2,
+    Never = 3,
+}
+
+/// Process-lifetime fork epoch stamp (`(pid, generation)`) guarding GPU contexts across `fork()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ForkEpochStamp {
+    pub pid: u32,
+    pub epoch: u64,
+}
+
+impl ForkEpochStamp {
+    #[inline]
+    pub fn current() -> Self {
+        let pid = std::process::id();
+        Self {
+            pid,
+            epoch: pid as u64,
+        }
+    }
+
+    #[inline]
+    pub fn verify_current(self) -> Result<(), (u64, u64)> {
+        let cur = Self::current();
+        if cur.pid == self.pid && cur.epoch == self.epoch {
+            Ok(())
+        } else {
+            Err((self.epoch, cur.epoch))
+        }
+    }
+}
+
+/// Opaque OS shared-library handle (`*mut c_void` from `dlopen`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawLibHandle(pub NonNull<c_void>);
+
+// SAFETY: OS library handles (`dlopen` / `HMODULE`) are process-global opaque handles.
+unsafe impl Send for RawLibHandle {}
+unsafe impl Sync for RawLibHandle {}
+
+/// Compact 24-byte PAL error enum (`Copy`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PalError {
+    NotFound { raw: i32 },
+    SymbolNotFound { raw: i32 },
+    PermissionDenied { raw: i32 },
+    InvalidArgument { raw: i32 },
+    OsRaw { raw: i32 },
+}
+
+impl fmt::Display for PalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::NotFound { raw } => write!(f, "PAL resource not found (raw={raw})"),
+            Self::SymbolNotFound { raw } => write!(f, "PAL symbol not found (raw={raw})"),
+            Self::PermissionDenied { raw } => write!(f, "PAL permission denied (raw={raw})"),
+            Self::InvalidArgument { raw } => write!(f, "PAL invalid argument (raw={raw})"),
+            Self::OsRaw { raw } => write!(f, "PAL OS error (raw={raw})"),
+        }
+    }
+}
+
+impl std::error::Error for PalError {}
+
+/// OS Platform Abstraction Layer backend (POSIX `dlopen`/`dlsym`/`dlclose`, zero external crates).
+pub struct OsPal;
+
+#[cfg(unix)]
+mod unix_dl {
+    use super::*;
+
+    pub const RTLD_NOW: c_int = 0x0002;
+    pub const RTLD_LOCAL: c_int = 0x0000;
+
+    unsafe extern "C" {
+        pub fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        pub fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        pub fn dlclose(handle: *mut c_void) -> c_int;
+        pub fn dlerror() -> *const c_char;
+    }
+
+    pub fn last_dlerror() -> String {
+        // SAFETY: `dlerror` returns either NULL or a NUL-terminated error string owned by libdl.
+        let p = unsafe { dlerror() };
+        if p.is_null() {
+            String::new()
+        } else {
+            // SAFETY: non-null pointer returned by `dlerror` is a valid C string until next dl* call.
+            unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        }
+    }
+}
+
+impl OsPal {
+    pub fn select_os_candidates<'a>(
+        linux: &'a [&'static str],
+        windows: &'a [&'static str],
+        macos: &'a [&'static str],
+    ) -> &'a [&'static str] {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = (windows, macos);
+            linux
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = (linux, macos);
+            windows
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = (linux, windows);
+            macos
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        {
+            let _ = (linux, windows, macos);
+            &[]
+        }
+    }
+
+    pub fn open_library(
+        name_or_path: &str,
+        policy: LibrarySearchPolicy,
+    ) -> Result<(RawLibHandle, PathBuf), (PalError, String)> {
+        if policy.requires_explicit_abs_path() && !Path::new(name_or_path).is_absolute() {
+            return Err((
+                PalError::InvalidArgument { raw: 22 },
+                "ExplicitAbsPathOnly policy requires an absolute path".to_owned(),
+            ));
+        }
+        let c_name = CString::new(name_or_path).map_err(|_| {
+            (
+                PalError::InvalidArgument { raw: 22 },
+                "interior NUL byte in library path".to_owned(),
+            )
+        })?;
+
+        #[cfg(unix)]
+        {
+            // Clear stale dlerror before dlopen.
+            let _ = unix_dl::last_dlerror();
+            // SAFETY: `c_name` is a valid NUL-terminated CString; RTLD_NOW | RTLD_LOCAL isolates symbols.
+            let ptr = unsafe { unix_dl::dlopen(c_name.as_ptr(), unix_dl::RTLD_NOW | unix_dl::RTLD_LOCAL) };
+            match NonNull::new(ptr) {
+                Some(nn) => Ok((RawLibHandle(nn), PathBuf::from(name_or_path))),
+                None => {
+                    let detail = unix_dl::last_dlerror();
+                    Err((PalError::NotFound { raw: 2 }, detail))
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = c_name;
+            Err((
+                PalError::NotFound { raw: 2 },
+                "dynamic loading unsupported on this target".to_owned(),
+            ))
+        }
+    }
+
+    /// # Safety
+    /// `handle` must be a valid live shared-library handle returned by [`Self::open_library`].
+    pub unsafe fn resolve_symbol(
+        handle: &RawLibHandle,
+        symbol: &CStr,
+    ) -> Result<NonNull<c_void>, PalError> {
+        #[cfg(unix)]
+        {
+            // SAFETY: caller guarantees `handle` is live and `symbol` is a valid CStr.
+            let ptr = unsafe { unix_dl::dlsym(handle.0.as_ptr(), symbol.as_ptr()) };
+            NonNull::new(ptr).ok_or(PalError::SymbolNotFound { raw: 2 })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (handle, symbol);
+            Err(PalError::SymbolNotFound { raw: 2 })
+        }
+    }
+
+    /// # Safety
+    /// `handle` must be a valid handle that will not be used again after closing.
+    pub unsafe fn close_library(handle: RawLibHandle) {
+        #[cfg(unix)]
+        {
+            // SAFETY: caller guarantees unique ownership at drop time.
+            let _ = unsafe { unix_dl::dlclose(handle.0.as_ptr()) };
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = handle;
+        }
+    }
+
+    pub fn canonicalize_explicit_library_path(path: &Path) -> Result<PathBuf, PalError> {
+        if !path.is_absolute() {
+            return Err(PalError::InvalidArgument { raw: 22 });
+        }
+        std::fs::canonicalize(path).map_err(|_| PalError::NotFound { raw: 2 })
+    }
+
+    pub fn is_symlink_or_reparse_point(path: &Path) -> Result<bool, PalError> {
+        let meta = std::fs::symlink_metadata(path).map_err(|_| PalError::NotFound { raw: 2 })?;
+        Ok(meta.file_type().is_symlink())
+    }
+}
