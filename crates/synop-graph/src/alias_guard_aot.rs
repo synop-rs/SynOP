@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use synop_compute::{ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor};
-use synop_dtype::{ScalarDType, StorageFormat};
+use synop_dtype::{
+    CompactFloatSpec, CustomQuantId, QuantBlockRegistry, ScalarDType, StorageFormat,
+    SynopStorageFormatTag,
+};
 use synop_hal::DeviceHandle;
 
 use crate::executor::GraphExecutor;
@@ -303,7 +306,7 @@ impl SynopModelContainer {
     pub fn save_bytes(graph: &IrGraph, ctx: &ComputeContext) -> ComputeResult<Vec<u8>> {
         let mut out = Vec::new();
         out.extend_from_slice(AOT_MAGIC);
-        push_u32(&mut out, 1); // format version 1
+        push_u32(&mut out, 2); // format version 2: full Layer 0 StorageFormat + split quant scales
 
         // 1. Values
         push_u32(&mut out, graph.values.len() as u32);
@@ -474,10 +477,30 @@ impl SynopModelContainer {
             for d in &p.dims()[..r] {
                 push_i64(&mut out, *d as i64);
             }
-            out.push(p.dtype() as u8);
+            let fmt = p.storage_format();
+            push_u32(&mut out, fmt.abi_tag().raw());
+            let fmt_payload: u32 = match fmt {
+                StorageFormat::Dense(dt) => dt as u32,
+                StorageFormat::BlockQuantized(scheme) => scheme as u32,
+                StorageFormat::BitPacked1 => 0,
+                StorageFormat::CustomFloat(spec) | StorageFormat::PackedSubByte(spec) => spec.raw(),
+                StorageFormat::CustomQuant(id) => id.raw() as u32,
+            };
+            push_u32(&mut out, fmt_payload);
             let raw = p.to_raw_bytes(ctx)?;
             push_u64(&mut out, raw.len() as u64);
             out.extend_from_slice(&raw);
+            let scales = p.quant_scales_to_vec(ctx)?;
+            push_u32(&mut out, scales.len() as u32);
+            for s in scales {
+                push_u32(&mut out, s.to_bits());
+            }
+            if let Some(ts) = p.quant_tensor_scale() {
+                out.push(1);
+                push_u32(&mut out, ts.to_bits());
+            } else {
+                out.push(0);
+            }
         }
 
         // 5. Trailing 64-bit integrity checksum
@@ -500,7 +523,7 @@ impl SynopModelContainer {
             return Err(ComputeError::InvalidArgument("invalid AOT container magic"));
         }
         let ver = cur.read_u32()?;
-        if ver != 1 {
+        if ver != 1 && ver != 2 {
             return Err(ComputeError::InvalidArgument("unsupported AOT container version"));
         }
 
@@ -667,20 +690,81 @@ impl SynopModelContainer {
             for _ in 0..r {
                 dims.push(cur.read_i64()?);
             }
-            let dt_raw = cur.read_u8()?;
-            let dt = ScalarDType::ALL
-                .iter()
-                .copied()
-                .find(|&d| d as u8 == dt_raw)
-                .ok_or(ComputeError::InvalidArgument("invalid param ScalarDType in AOT"))?;
-            let blen = cur.read_u64()? as usize;
-            let raw = cur.read_bytes(blen)?;
-            params.push(DenseTensor::from_raw_bytes(
-                target_ctx,
-                &dims,
-                StorageFormat::Dense(dt),
-                raw,
-            )?);
+            if ver == 1 {
+                let dt_raw = cur.read_u8()?;
+                let dt = ScalarDType::ALL
+                    .iter()
+                    .copied()
+                    .find(|&d| d as u8 == dt_raw)
+                    .ok_or(ComputeError::InvalidArgument("invalid param ScalarDType in AOT"))?;
+                let blen = cur.read_u64()? as usize;
+                let raw = cur.read_bytes(blen)?;
+                params.push(DenseTensor::from_raw_bytes(
+                    target_ctx,
+                    &dims,
+                    StorageFormat::Dense(dt),
+                    raw,
+                )?);
+            } else {
+                let fmt_tag = cur.read_u32()?;
+                let fmt_payload = cur.read_u32()?;
+                let fmt = match fmt_tag {
+                    SynopStorageFormatTag::DENSE => {
+                        let dt = ScalarDType::ALL
+                            .iter()
+                            .copied()
+                            .find(|&d| d as u32 == fmt_payload)
+                            .ok_or(ComputeError::InvalidArgument("invalid Dense ScalarDType in AOT v2"))?;
+                        StorageFormat::Dense(dt)
+                    }
+                    SynopStorageFormatTag::BLOCK_QUANTIZED => {
+                        let scheme = QuantBlockRegistry::ALL_SCHEMES
+                            .iter()
+                            .copied()
+                            .find(|&s| s as u32 == fmt_payload)
+                            .ok_or(ComputeError::InvalidArgument("invalid QuantScheme in AOT v2"))?;
+                        StorageFormat::BlockQuantized(scheme)
+                    }
+                    SynopStorageFormatTag::BIT_PACKED1 => StorageFormat::BitPacked1,
+                    SynopStorageFormatTag::CUSTOM_FLOAT => {
+                        let spec = CompactFloatSpec::try_from_raw(fmt_payload)
+                            .map_err(|_| ComputeError::InvalidArgument("invalid CustomFloat in AOT v2"))?;
+                        StorageFormat::CustomFloat(spec)
+                    }
+                    SynopStorageFormatTag::PACKED_SUBBYTE => {
+                        let spec = CompactFloatSpec::try_from_raw(fmt_payload)
+                            .map_err(|_| ComputeError::InvalidArgument("invalid PackedSubByte in AOT v2"))?;
+                        StorageFormat::PackedSubByte(spec)
+                    }
+                    SynopStorageFormatTag::CUSTOM_QUANT => {
+                        let id = CustomQuantId::from_raw(fmt_payload as u16)
+                            .map_err(|_| ComputeError::InvalidArgument("invalid CustomQuantId in AOT v2"))?;
+                        StorageFormat::CustomQuant(id)
+                    }
+                    _ => return Err(ComputeError::InvalidArgument("unknown StorageFormat tag in AOT v2")),
+                };
+                let blen = cur.read_u64()? as usize;
+                let raw = cur.read_bytes(blen)?;
+                let n_scales = cur.read_u32()? as usize;
+                let mut scales = Vec::with_capacity(n_scales);
+                for _ in 0..n_scales {
+                    scales.push(f32::from_bits(cur.read_u32()?));
+                }
+                let has_ts = cur.read_u8()? != 0;
+                let tensor_scale = if has_ts {
+                    Some(f32::from_bits(cur.read_u32()?))
+                } else {
+                    None
+                };
+                params.push(DenseTensor::from_raw_bytes_with_scales(
+                    target_ctx,
+                    &dims,
+                    fmt,
+                    raw,
+                    &scales,
+                    tensor_scale,
+                )?);
+            }
         }
 
         Ok(IrGraph {

@@ -637,3 +637,122 @@ fn test_safe_minimal_vram_gpu_inspect_smoke_freest_gpu() {
     // Immediately release tiny allocator cache!
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_l3b_inspect_interop_explicit_dequant_and_custom_quant_sqnr_recommendation() {
+    use synop_dtype::{
+        CustomQuantId, CustomQuantRegistry, QuantCodecError, QuantCodecPair, RoundingMode,
+        ScaleStorageMode,
+    };
+
+    // High-compression custom 8-bit codec (block_elems=16, block_bytes=12 -> 0.75 B/elem < Q8_0 1.06 B/elem, high SQNR)
+    struct CompactCustom8Codec {
+        id: CustomQuantId,
+    }
+    impl QuantCodecPair for CompactCustom8Codec {
+        fn storage_format(&self) -> StorageFormat {
+            StorageFormat::CustomQuant(self.id)
+        }
+        fn block_elements(&self) -> usize { 16 }
+        fn block_bytes(&self) -> usize { 16 }
+        fn scale_storage_mode(&self) -> ScaleStorageMode { ScaleStorageMode::SplitScaleBuffer }
+        fn required_dst_bytes(&self, numel: usize) -> Result<usize, QuantCodecError> { Ok(numel) }
+        fn required_scale_f32s(&self, numel: usize) -> Result<usize, QuantCodecError> { Ok(numel / 16) }
+        fn encode_from_f32(&self, src: &[f32], dst: &mut [u8], s_out: &mut [f32], _r: RoundingMode) -> Result<(), QuantCodecError> {
+            for b in 0..(src.len() / 16) {
+                let ch = &src[b * 16..(b + 1) * 16];
+                let amax = ch.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+                let sc = if amax > 1e-12 { amax / 127.0 } else { 1.0 };
+                s_out[b] = sc;
+                for i in 0..16 {
+                    dst[b * 16 + i] = ((ch[i] / sc).round().clamp(-127.0, 127.0) as i8) as u8;
+                }
+            }
+            Ok(())
+        }
+        fn decode_to_f32(&self, src: &[u8], scale: &[f32], dst: &mut [f32]) -> Result<(), QuantCodecError> {
+            for b in 0..(dst.len() / 16) {
+                let sc = scale[b];
+                for i in 0..16 {
+                    dst[b * 16 + i] = (src[b * 16 + i] as i8 as f32) * sc;
+                }
+            }
+            Ok(())
+        }
+        fn dot_f32(&self, q_lhs: &[u8], s_lhs: &[f32], rhs: &[f32]) -> Result<f32, QuantCodecError> {
+            let mut dec = vec![0.0f32; rhs.len()];
+            self.decode_to_f32(q_lhs, s_lhs, &mut dec)?;
+            Ok(dec.iter().zip(rhs.iter()).map(|(&a, &b)| a * b).sum())
+        }
+    }
+
+    let cq_id = CustomQuantId::oot(0x0063).unwrap();
+    CustomQuantRegistry::register(
+        cq_id,
+        "inspect_compact_sym8_b16",
+        QuantScheme::GgufQ8_0.block_spec(),
+        Arc::new(CompactCustom8Codec { id: cq_id }),
+    )
+    .unwrap();
+
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let dense_raw = DenseTensor::from_f32_slice(&cpu, &[8, 32], &det_vec(256, 709, 1.0)).unwrap();
+    let w_q8 = Tensor::from_dense(dense_raw.quantize(&cpu, QuantScheme::GgufQ8_0).unwrap());
+    let w_cq = Tensor::from_dense(dense_raw.quantize_custom(&cpu, cq_id).unwrap());
+    let w_dense = Tensor::from_dense(dense_raw);
+
+    // 1. Default config (FLAG_ALLOW_EXPLICIT_DEQUANT = 0) MUST reject quantized weights!
+    let strict_cfg = ParamGeometryConfig::new(77);
+    let strict_spec = ParamMatrixSpectralAnalyzer::new(strict_cfg);
+    let strict_dist = ParamDistributionAnalyzer::new(strict_cfg);
+    assert!(matches!(
+        strict_spec.analyze_param(&cpu, 10, &w_q8),
+        Err(InspectError::ExplicitDequantRequired { path_id: 10 })
+    ));
+    assert!(matches!(
+        strict_dist.analyze_param(&cpu, 11, &w_cq),
+        Err(InspectError::ExplicitDequantRequired { path_id: 11 })
+    ));
+
+    // 2. With FLAG_ALLOW_EXPLICIT_DEQUANT, BOTH BlockQuantized(Q8_0) AND CustomQuant(0x8063)
+    //    dequantize cleanly via Layer 1 DenseTensor::dequantize and match dense spectral/dist metrics!
+    let mut deq_cfg = ParamGeometryConfig::new(77);
+    deq_cfg.flags |= ParamGeometryConfig::FLAG_ALLOW_EXPLICIT_DEQUANT;
+    let deq_spec = ParamMatrixSpectralAnalyzer::new(deq_cfg);
+    let deq_dist = ParamDistributionAnalyzer::new(deq_cfg);
+
+    let m_ref = deq_spec.analyze_param(&cpu, 1, &w_dense).unwrap();
+    let m_q8 = deq_spec.analyze_param(&cpu, 2, &w_q8).unwrap();
+    let m_cq = deq_spec.analyze_param(&cpu, 3, &w_cq).unwrap();
+    assert!((m_ref.sigma_max - m_q8.sigma_max).abs() < 0.05);
+    assert!((m_ref.sigma_max - m_cq.sigma_max).abs() < 0.05);
+
+    let d_ref = deq_dist.analyze_param(&cpu, 1, &w_dense).unwrap();
+    let d_cq = deq_dist.analyze_param(&cpu, 3, &w_cq).unwrap();
+    assert!((d_ref.l2_norm - d_cq.l2_norm).abs() < 0.05);
+
+    // 3. QuantSensitivityForensics::with_custom_quants measures OOT CustomQuant SQNR
+    //    and recommends StorageFormat::CustomQuant(0x8063) when it beats GgufQ8_0 in density!
+    let qf = QuantSensitivityForensics::new(
+        vec![QuantScheme::GgufQ8_0],
+        ScalarDType::BF16,
+        35.0,
+    )
+    .unwrap()
+    .with_custom_quants(vec![cq_id]);
+    qf.observe_n_shadow_tap(&cpu, 42, &w_dense).unwrap();
+    let cm = qf.custom_metrics_for(42, cq_id).unwrap();
+    assert!(cm.sqnr_db > 40.0, "CustomQuant SQNR={:.2}dB", cm.sqnr_db);
+    let rec = qf.recommend_precision_map(Some(35.0), 7);
+    assert_eq!(rec.recommendations.len(), 1);
+    assert_eq!(
+        rec.recommendations[0].recommended_format,
+        StorageFormat::CustomQuant(cq_id)
+    );
+    println!(
+        "[L3b Inspect Interop] ExplicitDequant(Q8_0 sig_diff={:.4}, CustomQuant sig_diff={:.4}) | CustomQuant(0x8063) SQNR={:.2}dB -> Recommended!",
+        (m_ref.sigma_max - m_q8.sigma_max).abs(),
+        (m_ref.sigma_max - m_cq.sigma_max).abs(),
+        cm.sqnr_db
+    );
+}

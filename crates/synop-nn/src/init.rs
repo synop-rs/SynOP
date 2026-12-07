@@ -118,7 +118,9 @@ pub fn trunc_normal(
     DenseTensor::from_f32_slice(ctx, dims, &out)
 }
 
-/// Exact orthogonal matrix initialization (`torch.nn.init.orthogonal_`) via Modified Gram-Schmidt QR.
+/// Exact orthogonal matrix initialization (`torch.nn.init.orthogonal_`) backed by Layer 2
+/// Householder QR (`synop_tensor::ExactDecompositionEngine::qr` in FP64 — CPU LAPACK or
+/// cached GPU `cusolverDnDgeqrf + Dorgqr` via `LinalgBackendRegistry`, with Mezzadri R-sign normalization).
 /// Guarantees `W @ W^T = gain^2 * I` (for `rows <= cols`) or `W^T @ W = gain^2 * I` (`rows >= cols`).
 pub fn orthogonal(
     ctx: &ComputeContext,
@@ -134,31 +136,27 @@ pub fn orthogonal(
     let transposed = rows < cols;
     let (m, n) = if transposed { (cols, rows) } else { (rows, cols) };
 
-    // Generate Gaussian matrix A[m, n] and run Modified Gram-Schmidt on its `n` columns.
-    let raw = rng.normal_vec(m * n, 1.0);
-    let mut q = vec![0.0f64; m * n];
-    for r in 0..m {
-        for c in 0..n {
-            q[r * n + c] = raw[r * n + c] as f64;
-        }
-    }
+    // Generate Gaussian matrix A[m, n] in FP64 and compute Householder QR via Layer 2 LinalgBackend!
+    let raw_f64: Vec<f64> = rng.normal_vec(m * n, 1.0).into_iter().map(|v| v as f64).collect();
+    let a_t = synop_tensor::Tensor::from_f64(ctx, &[m as i64, n as i64], &raw_f64)
+        .map_err(|_| ComputeError::InvalidArgument("orthogonal init failed to allocate FP64 matrix"))?;
+    let qr = synop_tensor::ExactDecompositionEngine::new()
+        .qr(ctx, &a_t, false)
+        .map_err(|_| ComputeError::InvalidArgument("orthogonal init Layer 2 Householder QR failed"))?;
+    let q_v = qr
+        .q
+        .to_f64_vec(ctx)
+        .map_err(|_| ComputeError::InvalidArgument("orthogonal init failed to read Q"))?;
+    let r_v = qr
+        .r
+        .to_f64_vec(ctx)
+        .map_err(|_| ComputeError::InvalidArgument("orthogonal init failed to read R"))?;
+
+    // Mezzadri Haar sign correction: multiply column j of Q by sign(R[j, j]) (matches PyTorch orthogonal_).
+    let mut signs = vec![1.0f64; n];
     for j in 0..n {
-        for i in 0..j {
-            let mut dot = 0.0f64;
-            for r in 0..m {
-                dot += q[r * n + i] * q[r * n + j];
-            }
-            for r in 0..m {
-                q[r * n + j] -= dot * q[r * n + i];
-            }
-        }
-        let mut norm = 0.0f64;
-        for r in 0..m {
-            norm += q[r * n + j] * q[r * n + j];
-        }
-        norm = norm.sqrt().max(1e-12);
-        for r in 0..m {
-            q[r * n + j] /= norm;
+        if r_v[j * n + j] < 0.0 {
+            signs[j] = -1.0;
         }
     }
 
@@ -166,13 +164,13 @@ pub fn orthogonal(
     if !transposed {
         for r in 0..rows {
             for c in 0..cols {
-                out[r * cols + c] = (q[r * cols + c] * gain as f64) as f32;
+                out[r * cols + c] = (q_v[r * cols + c] * signs[c] * gain as f64) as f32;
             }
         }
     } else {
         for r in 0..rows {
             for c in 0..cols {
-                out[r * cols + c] = (q[c * rows + r] * gain as f64) as f32;
+                out[r * cols + c] = (q_v[c * rows + r] * signs[r] * gain as f64) as f32;
             }
         }
     }

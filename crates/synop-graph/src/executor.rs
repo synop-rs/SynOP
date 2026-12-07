@@ -3,8 +3,13 @@
 
 use std::sync::Arc;
 
-use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
-use synop_hal::{CopyEndpoint, CudaGraphExec, CudaGraphService, DeviceKind};
+use synop_compute::{
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, DomainRoute, copy_back_inplace,
+    shared_cpu_bridge_ctx,
+};
+use synop_hal::{CopyEndpoint, CudaDevice, CudaGraphExec, CudaGraphService};
+
+use crate::backend_compiler::{GraphBackendRegistry, resolve_graph_domain_route};
 
 use crate::fused_kernels::{
     activation_bwd_into, activation_into, adamw_in_graph_into, add_bias_into, add_into,
@@ -36,6 +41,7 @@ struct InGraphAdamWState {
 ///   Checkpointing Rematerialization + Backward + Optimizer Weight Updates in one `cuGraphLaunch`!
 pub struct GraphExecutor {
     ctx: Arc<ComputeContext>,
+    domain_route: DomainRoute,
     graph: IrGraph,
     pass_report: PassReport,
     mem_plan: MemoryPlan,
@@ -45,6 +51,8 @@ pub struct GraphExecutor {
     output_buffers: Vec<DenseTensor>,
     in_graph_adamw: Option<InGraphAdamWState>,
     cuda_graph: Option<CudaGraphExec>,
+    /// Cached CPU bridge executor for OOT/HostBridged devices (1x graph-level bridge, 0 per-op ping-pong!).
+    host_bridge: Option<Box<GraphExecutor>>,
 }
 
 impl GraphExecutor {
@@ -55,6 +63,7 @@ impl GraphExecutor {
         mut graph: IrGraph,
         optimize: bool,
     ) -> ComputeResult<Self> {
+        let domain_route = resolve_graph_domain_route(ctx.device_kind())?;
         let pass_report = if optimize {
             optimize_graph(&mut graph)
         } else {
@@ -92,8 +101,24 @@ impl GraphExecutor {
             output_buffers.push(DenseTensor::allocate(&ctx, &m.dims, m.dtype)?);
         }
 
+        // For OOT / HostBridged backends, pre-compile a matching CPU bridge executor once
+        // so every execute() runs all fused ops + in-graph AdamW with zero per-op host ping-pong!
+        let host_bridge = if domain_route == DomainRoute::HostBridged {
+            let cpu_ctx = shared_cpu_bridge_ctx()?;
+            let mut cpu_graph = graph.clone();
+            let mut cpu_params = Vec::with_capacity(graph.params.len());
+            for p in &graph.params {
+                cpu_params.push(p.to_device(&ctx, &cpu_ctx)?);
+            }
+            cpu_graph.params = cpu_params;
+            Some(Box::new(GraphExecutor::compile(cpu_ctx, cpu_graph, false)?))
+        } else {
+            None
+        };
+
         Ok(Self {
             ctx,
+            domain_route,
             graph,
             pass_report,
             mem_plan,
@@ -103,6 +128,7 @@ impl GraphExecutor {
             output_buffers,
             in_graph_adamw: None,
             cuda_graph: None,
+            host_bridge,
         })
     }
 
@@ -141,6 +167,9 @@ impl GraphExecutor {
             eps,
             weight_decay,
         });
+        if let Some(ref mut br) = self.host_bridge {
+            br.enable_in_graph_adamw(param_grad_outputs, lr, beta1, beta2, eps, weight_decay)?;
+        }
         Ok(())
     }
 
@@ -162,7 +191,7 @@ impl GraphExecutor {
             CopyEndpoint::device_buf(buf.buffer(), 0),
             bytes.len(),
         )?;
-        if self.ctx.device_kind() != DeviceKind::CPU {
+        if self.domain_route != DomainRoute::NativeHost {
             self.ctx.synchronize()?;
         }
         Ok(())
@@ -222,7 +251,7 @@ impl GraphExecutor {
             CopyEndpoint::device_buf(buf.buffer(), 0),
             bytes.len(),
         )?;
-        if self.ctx.device_kind() != DeviceKind::CPU {
+        if self.domain_route != DomainRoute::NativeHost {
             self.ctx.synchronize()?;
         }
         Ok(())
@@ -256,6 +285,39 @@ impl GraphExecutor {
     }
 
     fn execute_inner(&self, run_optimizer: bool) -> ComputeResult<()> {
+        if let Some(ref br) = self.host_bridge {
+            // Graph-level Host-Bridge: 1x sync inputs & params -> execute cached CPU graph -> 1x sync outputs & updated params back.
+            for (dev_in, cpu_in) in self.input_buffers.iter().zip(br.input_buffers.iter()) {
+                let raw = dev_in.to_raw_bytes(&self.ctx)?;
+                br.ctx.device().copy_async(
+                    br.ctx.stream().as_ref(),
+                    CopyEndpoint::host_slice(&raw, false),
+                    CopyEndpoint::device_buf(cpu_in.buffer(), 0),
+                    raw.len(),
+                )?;
+            }
+            for (dev_p, cpu_p) in self.graph.params.iter().zip(br.graph.params.iter()) {
+                let raw = dev_p.to_raw_bytes(&self.ctx)?;
+                br.ctx.device().copy_async(
+                    br.ctx.stream().as_ref(),
+                    CopyEndpoint::host_slice(&raw, false),
+                    CopyEndpoint::device_buf(cpu_p.buffer(), 0),
+                    raw.len(),
+                )?;
+            }
+            br.execute_inner(run_optimizer)?;
+            for (cpu_out, dev_out) in br.output_buffers.iter().zip(self.output_buffers.iter()) {
+                let mut dev_clone = dev_out.clone();
+                copy_back_inplace(&br.ctx, cpu_out, &self.ctx, &mut dev_clone)?;
+            }
+            if run_optimizer && self.in_graph_adamw.is_some() {
+                for (cpu_p, dev_p) in br.graph.params.iter().zip(self.graph.params.iter()) {
+                    let mut dev_clone = dev_p.clone();
+                    copy_back_inplace(&br.ctx, cpu_p, &self.ctx, &mut dev_clone)?;
+                }
+            }
+            return Ok(());
+        }
         for &nidx in &self.live_nodes {
             let node = &self.graph.nodes[nidx];
             match node.op {
@@ -614,10 +676,12 @@ impl GraphExecutor {
     /// fused execution plan (including in-graph `AdamW` if enabled!) into an executable
     /// [`CudaGraphExec`] via `synop-hal::CudaGraphService`.
     pub fn capture_cuda_graph(&mut self) -> ComputeResult<()> {
-        let cuda_dev = self
-            .ctx
-            .cuda_device()
-            .ok_or(ComputeError::InvalidArgument("capture_cuda_graph requires a CUDA ComputeContext"))?;
+        let backend = GraphBackendRegistry::global().get(self.ctx.device_kind())?;
+        if !backend.supports_graph_capture() {
+            return Err(ComputeError::InvalidArgument(
+                "registered GraphBackendCompiler does not support graph capture",
+            ));
+        }
         // Warmup forward+backward kernels without mutating weights.
         self.execute_inner(false)?;
         // Pre-compile in-graph optimizer NVRTC kernels using zero-effect dummy buffers if enabled.
@@ -629,7 +693,15 @@ impl GraphExecutor {
         }
         self.ctx.synchronize()?;
 
-        let svc = CudaGraphService::new(cuda_dev);
+        // Cache CudaGraphService once per ComputeContext in Layer 1's open ServiceMap!
+        let svc = self.ctx.get_or_init_service::<CudaGraphService, _>(|c| {
+            let cuda_dev = c
+                .service::<CudaDevice>()
+                .ok_or(ComputeError::InvalidArgument(
+                    "capture_cuda_graph requires CudaDevice service in ComputeContext",
+                ))?;
+            Ok(CudaGraphService::new(&cuda_dev))
+        })?;
         let exec = svc.capture(self.ctx.stream().as_ref(), || {
             self.execute_inner(true).map_err(|e| match e {
                 ComputeError::Hal(he) => he,

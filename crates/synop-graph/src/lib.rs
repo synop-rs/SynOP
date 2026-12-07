@@ -27,7 +27,7 @@ pub use alias_guard_aot::{
 pub use autodiff::{GradGraphResult, build_ce_backward_graph, build_mse_backward_graph};
 pub use backend_compiler::{
     CpuGraphBackend, CudaGraphBackend, GraphBackendCompiler, GraphBackendRegistry,
-    resolve_graph_dispatch_mode,
+    resolve_graph_dispatch_mode, resolve_graph_domain_route,
 };
 pub use executor::GraphExecutor;
 pub use ir::{GraphBuilder, IrGraph, IrNode, IrOp, NodeId, ValueId, ValueMeta};

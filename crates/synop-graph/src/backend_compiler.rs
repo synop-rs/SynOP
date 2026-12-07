@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use synop_compute::{ComputeError, ComputeResult, DomainDispatchMode};
+use synop_compute::{BackendRegistry, ComputeError, ComputeResult, DomainDispatchMode, DomainRoute};
 use synop_hal::DeviceKind;
 
 /// Pluggable device-level graph execution & capture SPI for `synop-graph`.
@@ -16,8 +16,17 @@ pub trait GraphBackendCompiler: Send + Sync + 'static {
     fn supports_graph_capture(&self) -> bool {
         false
     }
+    /// Vendor-neutral Layer 1 [`DomainRoute`] for this graph backend.
+    fn domain_route(&self) -> DomainRoute {
+        DomainRoute::HostBridged
+    }
+    /// Legacy compatibility projection to [`DomainDispatchMode`].
     fn dispatch_mode(&self) -> DomainDispatchMode {
-        DomainDispatchMode::HostBridged
+        match self.domain_route() {
+            DomainRoute::NativeHost => DomainDispatchMode::NativeCpu,
+            DomainRoute::NativeDevice => DomainDispatchMode::NativeCuda,
+            DomainRoute::HostBridged => DomainDispatchMode::HostBridged,
+        }
     }
 }
 
@@ -33,8 +42,8 @@ impl GraphBackendCompiler for CpuGraphBackend {
     fn supports_graph_capture(&self) -> bool {
         false
     }
-    fn dispatch_mode(&self) -> DomainDispatchMode {
-        DomainDispatchMode::NativeCpu
+    fn domain_route(&self) -> DomainRoute {
+        DomainRoute::NativeHost
     }
 }
 
@@ -50,8 +59,8 @@ impl GraphBackendCompiler for CudaGraphBackend {
     fn supports_graph_capture(&self) -> bool {
         true
     }
-    fn dispatch_mode(&self) -> DomainDispatchMode {
-        DomainDispatchMode::NativeCuda
+    fn domain_route(&self) -> DomainRoute {
+        DomainRoute::NativeDevice
     }
 }
 
@@ -100,7 +109,29 @@ impl GraphBackendRegistry {
     }
 }
 
+/// Resolves the vendor-neutral Layer 1 [`DomainRoute`] for `kind`.
+/// If no dedicated [`GraphBackendCompiler`] is registered for an OOT device, falls back cleanly
+/// to [`DomainRoute::HostBridged`] whenever Layer 1 [`BackendRegistry`] recognizes `kind`!
+#[inline]
+pub fn resolve_graph_domain_route(kind: DeviceKind) -> ComputeResult<DomainRoute> {
+    if let Ok(b) = GraphBackendRegistry::global().get(kind) {
+        return Ok(b.domain_route());
+    }
+    // Check Layer 1 BackendRegistry so any registered OOT accelerator automatically gets
+    // seamless graph-level HostBridged execution without needing a separate graph plugin.
+    if BackendRegistry::global().get(kind).is_ok() {
+        return Ok(DomainRoute::HostBridged);
+    }
+    Err(ComputeError::InvalidArgument(
+        "no GraphBackendCompiler or ComputeBackend registered for DeviceKind",
+    ))
+}
+
 #[inline]
 pub fn resolve_graph_dispatch_mode(kind: DeviceKind) -> ComputeResult<DomainDispatchMode> {
-    Ok(GraphBackendRegistry::global().get(kind)?.dispatch_mode())
+    match resolve_graph_domain_route(kind)? {
+        DomainRoute::NativeHost => Ok(DomainDispatchMode::NativeCpu),
+        DomainRoute::NativeDevice => Ok(DomainDispatchMode::NativeCuda),
+        DomainRoute::HostBridged => Ok(DomainDispatchMode::HostBridged),
+    }
 }

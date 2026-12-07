@@ -6,10 +6,32 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use synop_compute::ComputeContext;
-use synop_dtype::StorageFormat;
+use synop_dtype::{ScalarDType, StorageFormat};
 use synop_tensor::{
     DenseLinearOperator, ExactDecompositionEngine, RandomizedSpectralEngine, Tensor,
 };
+
+/// Enforces the explicit-dequant policy and actually dequantizes non-Dense tensors
+/// (`BlockQuantized` / `CustomQuant` / `PackedSubByte` / `BitPacked1`) via Layer 1
+/// `DenseTensor::dequantize` when `allow_explicit_dequant` is enabled!
+fn resolve_dense_for_inspect(
+    ctx: &ComputeContext,
+    path_id: u32,
+    tensor: &Tensor,
+    allow_explicit_dequant: bool,
+) -> InspectResult<Tensor> {
+    if matches!(tensor.storage_format(), StorageFormat::Dense(_)) {
+        return Ok(tensor.clone());
+    }
+    if !allow_explicit_dequant {
+        return Err(InspectError::ExplicitDequantRequired { path_id });
+    }
+    let deq = tensor
+        .as_dense()
+        .dequantize(ctx, ScalarDType::F32)
+        .map_err(|e| InspectError::InvalidArgumentDetail(format!("explicit dequant failed: {e:?}")))?;
+    Ok(Tensor::from_dense(deq))
+}
 
 use crate::session::{GradSyncStage, InspectError, InspectResult, OnlineWelfordState};
 
@@ -103,12 +125,9 @@ impl ParamMatrixSpectralAnalyzer {
         path_id: u32,
         weight: &Tensor,
     ) -> InspectResult<ParamSpectralMetrics> {
-        if !matches!(weight.storage_format(), StorageFormat::Dense(_))
-            && (self.config.flags & ParamGeometryConfig::FLAG_ALLOW_EXPLICIT_DEQUANT) == 0
-        {
-            return Err(InspectError::ExplicitDequantRequired { path_id });
-        }
-        let shp = weight.shape();
+        let allow_deq = (self.config.flags & ParamGeometryConfig::FLAG_ALLOW_EXPLICIT_DEQUANT) != 0;
+        let dense_w = resolve_dense_for_inspect(ctx, path_id, weight, allow_deq)?;
+        let shp = dense_w.shape();
         if shp.len() != 2 {
             return Err(InspectError::InvalidArgument(
                 "ParamMatrixSpectralAnalyzer requires 2D weight matrix",
@@ -117,9 +136,9 @@ impl ParamMatrixSpectralAnalyzer {
         let (m, n) = (shp[0], shp[1]);
         let max_dim = m.max(n) as u32;
         let svd = if max_dim <= self.config.exact_svd_max_dim {
-            self.exact.svd(ctx, weight, false)?
+            self.exact.svd(ctx, &dense_w, false)?
         } else {
-            let op = DenseLinearOperator::new(weight.clone(), false, false)?;
+            let op = DenseLinearOperator::new(dense_w, false, false)?;
             let rse = RandomizedSpectralEngine::new(
                 self.config.rand_svd_oversampling as usize,
                 self.config.rand_svd_power_iters as usize,
@@ -265,19 +284,16 @@ impl ParamDistributionAnalyzer {
         path_id: u32,
         weight: &Tensor,
     ) -> InspectResult<ParamDistributionMetrics> {
-        if !matches!(weight.storage_format(), StorageFormat::Dense(_))
-            && (self.config.flags & ParamGeometryConfig::FLAG_ALLOW_EXPLICIT_DEQUANT) == 0
-        {
-            return Err(InspectError::ExplicitDequantRequired { path_id });
-        }
-        let vals = weight.to_f32_vec(ctx)?;
+        let allow_deq = (self.config.flags & ParamGeometryConfig::FLAG_ALLOW_EXPLICIT_DEQUANT) != 0;
+        let dense_w = resolve_dense_for_inspect(ctx, path_id, weight, allow_deq)?;
+        let vals = dense_w.to_f32_vec(ctx)?;
         let mut wf = OnlineWelfordState::new();
         wf.update_slice(&vals);
         let near_zero = vals
             .iter()
             .filter(|&&v| (v as f64).abs() <= self.config.near_zero_eps)
             .count();
-        let shp = weight.shape();
+        let shp = dense_w.shape();
         let mut dead_channels = 0u32;
         if shp.len() >= 2 {
             let out_ch = shp[0];
@@ -343,8 +359,11 @@ impl ParamSnapshotDeltaAnalyzer {
         step_a: u64,
         step_b: u64,
     ) -> InspectResult<ParamDeltaMetrics> {
-        let va = weight_a.to_f64_vec(ctx)?;
-        let vb = weight_b.to_f64_vec(ctx)?;
+        let allow_deq = (self.config.flags & ParamGeometryConfig::FLAG_ALLOW_EXPLICIT_DEQUANT) != 0;
+        let dense_a = resolve_dense_for_inspect(ctx, path_id, weight_a, allow_deq)?;
+        let dense_b = resolve_dense_for_inspect(ctx, path_id, weight_b, allow_deq)?;
+        let va = dense_a.to_f64_vec(ctx)?;
+        let vb = dense_b.to_f64_vec(ctx)?;
         if va.len() != vb.len() {
             return Err(InspectError::InvalidArgument("delta pair tensor size mismatch"));
         }
@@ -366,9 +385,9 @@ impl ParamSnapshotDeltaAnalyzer {
         let cos = dot / (a_fro * b_fro).max(1e-15);
 
         let mut angles = Vec::new();
-        if weight_a.rank() == 2 && weight_b.rank() == 2 {
-            let qa = self.exact.qr(ctx, weight_a, false)?.q;
-            let qb = self.exact.qr(ctx, weight_b, false)?.q;
+        if dense_a.rank() == 2 && dense_b.rank() == 2 {
+            let qa = self.exact.qr(ctx, &dense_a, false)?.q;
+            let qb = self.exact.qr(ctx, &dense_b, false)?.q;
             let qat_qb = qa.transpose(ctx, 0, 1)?.matmul(ctx, &qb)?;
             let sv = self.exact.svd(ctx, &qat_qb, false)?.s.to_f64_vec(ctx)?;
             let k = (self.config.principal_angle_rank_k as usize).min(sv.len());

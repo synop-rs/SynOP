@@ -4,8 +4,8 @@
 //! (Exact k-th order PDE residuals via nested `DualTensor`).
 
 use synop_compute::{
-    add, binary_broadcast, scale_inplace_f32, BinaryBroadcastOp, ComputeContext, ComputeError,
-    ComputeResult, DenseTensor,
+    add, binary_broadcast, scale_inplace_f32, BackendRegistry, BinaryBroadcastOp, ComputeContext,
+    ComputeError, ComputeResult, DenseTensor,
 };
 use synop_dtype::ScalarDType;
 use synop_hal::DeviceHandle;
@@ -14,6 +14,23 @@ use synop_tensor::{KrylovIterativeSolver, LinearOperator, Tensor, TensorError, T
 use crate::forward_dual::{jvp, kth_directional_derivative, DualTensor};
 
 fn l2_diff(ctx: &ComputeContext, a: &DenseTensor, b: &DenseTensor) -> ComputeResult<f64> {
+    if a.dtype() == ScalarDType::F64 || b.dtype() == ScalarDType::F64 {
+        let av = Tensor::from_dense(a.clone())
+            .to_f64_vec(ctx)
+            .map_err(|_| ComputeError::InvalidArgument("l2_diff F64 read failed"))?;
+        let bv = Tensor::from_dense(b.clone())
+            .to_f64_vec(ctx)
+            .map_err(|_| ComputeError::InvalidArgument("l2_diff F64 read failed"))?;
+        return Ok(av
+            .iter()
+            .zip(bv.iter())
+            .map(|(&x, &y)| {
+                let d = x - y;
+                d * d
+            })
+            .sum::<f64>()
+            .sqrt());
+    }
     let av = a.to_f32_vec(ctx)?;
     let bv = b.to_f32_vec(ctx)?;
     Ok(av
@@ -58,8 +75,14 @@ where
     fn matvec(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
         let jtv = (self.vjp_z)(ctx, x.as_dense())
             .map_err(|e| TensorError::Compute(format!("IftAdjointOp vjp_z: {e:?}")))?;
-        let out = binary_broadcast(ctx, x.as_dense(), &jtv, BinaryBroadcastOp::Sub)
-            .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
+        let out = if x.dtype() == ScalarDType::F32 && jtv.dtype() == ScalarDType::F32 {
+            binary_broadcast(ctx, x.as_dense(), &jtv, BinaryBroadcastOp::Sub)
+        } else {
+            BackendRegistry::global()
+                .get(ctx.device_kind())
+                .and_then(|b| b.binary_broadcast_typed(ctx, x.as_dense(), &jtv, BinaryBroadcastOp::Sub))
+        }
+        .map_err(|e| TensorError::Compute(format!("{e:?}")))?;
         Ok(Tensor::from_dense(out))
     }
     fn rmatvec(&self, ctx: &ComputeContext, y: &Tensor) -> TensorResult<Tensor> {

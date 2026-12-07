@@ -9,7 +9,7 @@ use synop_compute::{
     ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor, DomainDispatchMode,
 };
 use synop_dtype::ScalarDType;
-use synop_hal::{DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid, blis_gemm_f32};
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid, blis_gemm_f32};
 
 use crate::backend_compiler::resolve_graph_dispatch_mode;
 
@@ -603,16 +603,12 @@ fn compile_g_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
-    ctx.get_or_compile_kernel(entry, |dev| {
-        let spec = KernelSpec::new(
-            entry,
-            entry,
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_GRAPH_KERNELS_SRC.as_bytes(),
-        );
-        dev.compile_kernel(&spec)
-    })
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_GRAPH_KERNELS_SRC.as_bytes(),
+    )
 }
 
 fn act_code(op: ActivationOp) -> u64 {
@@ -1296,7 +1292,9 @@ pub fn matmul_into(
             if !transpose_a && !transpose_b {
                 blis_gemm_f32(m, n, k, 1.0, as_, k, bs_, n, 0.0, os, n);
             } else {
-                let cpu = ctx.cpu_device().unwrap();
+                let cpu = ctx
+                    .service::<synop_hal::CpuDevice>()
+                    .ok_or(ComputeError::InvalidArgument("CpuDevice service required for CPU graph matmul"))?;
                 let op = os.as_mut_ptr() as usize;
                 cpu.pool().parallel_for(m, 4, move |r0, r1| {
                     for r in r0..r1 {
@@ -1316,7 +1314,7 @@ pub fn matmul_into(
         DomainDispatchMode::NativeCuda => {
             if !transpose_a {
                 let blas = ctx
-                    .cuda_blas()
+                    .service::<synop_hal::CudaBlasService>()
                     .ok_or(ComputeError::InvalidArgument("CudaBlasService required for graph matmul"))?;
                 blas.gemm_row_major(
                     ctx.stream().as_ref(),

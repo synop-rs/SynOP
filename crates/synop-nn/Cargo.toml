@@ -7,9 +7,10 @@ license.workspace = true
 description = "SynOP v1.3 L4 Neural Network Modules, KV-Cache, and LlamaForCausalLM (zero external crates)"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-opschema = { path = "../synop-opschema" }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
+synop-tensor = { path = "../synop-tensor" }
 synop-autograd = { path = "../synop-autograd" }
 synop-io = { path = "../synop-io" }

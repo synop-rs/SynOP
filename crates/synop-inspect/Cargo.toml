@@ -8,7 +8,7 @@ repository.workspace = true
 description = "SynOP Layer 3b: Zero-Overhead Introspection, ActiveSessionRegistry, Online Welford, Param Geometry, Pre/Post-Sync GradTap, Higher-Order Curvature, CKA/Procrustes, N-Shadow SQNR & Domain Forensics"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-tensor = { path = "../synop-tensor" }

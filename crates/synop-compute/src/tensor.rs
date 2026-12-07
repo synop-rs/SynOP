@@ -483,6 +483,37 @@ impl DenseTensor {
         Ok(t)
     }
 
+    /// Uploads raw little-endian bytes plus optional split quantization scales & global tensor scale
+    /// for ANY [`StorageFormat`] (`Dense`, `BlockQuantized`, `CustomQuant`, `PackedSubByte`, `BitPacked1`).
+    pub fn from_raw_bytes_with_scales(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        format: StorageFormat,
+        bytes: &[u8],
+        scales: &[f32],
+        tensor_scale: Option<f32>,
+    ) -> ComputeResult<Self> {
+        let mut t = Self::from_raw_bytes(ctx, dims, format, bytes)?;
+        if !scales.is_empty() {
+            let sbytes_len = scales.len() * 4;
+            let sbuf = ctx.allocator().allocate(sbytes_len, 256)?;
+            let src_b = unsafe { std::slice::from_raw_parts(scales.as_ptr() as *const u8, sbytes_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::device_buf(sbuf.inner_buf(), 0),
+                sbytes_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+            t.quant_scales = Some(sbuf);
+            t.quant_scale_count = scales.len();
+        }
+        t.quant_tensor_scale = tensor_scale;
+        Ok(t)
+    }
+
     /// Downloads raw payload bytes of this tensor from its device to host.
     pub fn to_raw_bytes(&self, ctx: &ComputeContext) -> ComputeResult<Vec<u8>> {
         let mut out = vec![0u8; self.byte_len];

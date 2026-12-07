@@ -284,3 +284,312 @@ fn test_p0_p2_sym_mod_regression_and_full_llm_aot_embedding_rope_sdpa_gpu() {
 
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_l3_graph_interop_oot_host_bridge_and_aot_v2_quant_custom_quant() {
+    use synop_compute::{
+        BackendCapabilities, BackendRegistry, ComputeBackend, ComputeResult, DomainRoute,
+    };
+    use synop_dtype::{
+        CustomQuantId, CustomQuantRegistry, QuantCodecError, QuantCodecPair, QuantScheme,
+        RoundingMode, ScaleStorageMode, StorageFormat,
+    };
+    use synop_graph::resolve_graph_domain_route;
+    use synop_hal::{
+        AllocHint, CompiledKernel, CopyEndpoint, DeviceBuffer, DeviceCapabilitiesTable,
+        DeviceHandle, DeviceId, DeviceKind, EventFlags, ExecutionContext, ExecutionStream,
+        HalError, HalEventToken, HalResult, HardwareDevice, KernelArgs, KernelSpec, PartitionId,
+        StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
+    };
+    use std::any::Any;
+    use std::sync::Mutex;
+
+    // 1. Custom OOT quant codec (8-bit symmetric, block=8) registered in Layer 0 CustomQuantRegistry
+    struct Sym8OotCodec {
+        id: CustomQuantId,
+    }
+    impl QuantCodecPair for Sym8OotCodec {
+        fn storage_format(&self) -> StorageFormat {
+            StorageFormat::CustomQuant(self.id)
+        }
+        fn block_elements(&self) -> usize {
+            8
+        }
+        fn block_bytes(&self) -> usize {
+            8
+        }
+        fn scale_storage_mode(&self) -> ScaleStorageMode {
+            ScaleStorageMode::SplitScaleBuffer
+        }
+        fn required_dst_bytes(&self, numel: usize) -> Result<usize, QuantCodecError> {
+            Ok(numel)
+        }
+        fn required_scale_f32s(&self, numel: usize) -> Result<usize, QuantCodecError> {
+            Ok(numel / 8)
+        }
+        fn encode_from_f32(
+            &self,
+            src: &[f32],
+            dst: &mut [u8],
+            s_out: &mut [f32],
+            _rnd: RoundingMode,
+        ) -> Result<(), QuantCodecError> {
+            for b in 0..(src.len() / 8) {
+                let chunk = &src[b * 8..(b + 1) * 8];
+                let amax = chunk.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+                let sc = if amax > 1e-12 { amax / 127.0 } else { 1.0 };
+                s_out[b] = sc;
+                for i in 0..8 {
+                    let q = (chunk[i] / sc).round().clamp(-127.0, 127.0) as i8;
+                    dst[b * 8 + i] = q as u8;
+                }
+            }
+            Ok(())
+        }
+        fn decode_to_f32(
+            &self,
+            src: &[u8],
+            scale: &[f32],
+            dst: &mut [f32],
+        ) -> Result<(), QuantCodecError> {
+            for b in 0..(dst.len() / 8) {
+                let sc = scale[b];
+                for i in 0..8 {
+                    dst[b * 8 + i] = (src[b * 8 + i] as i8 as f32) * sc;
+                }
+            }
+            Ok(())
+        }
+        fn dot_f32(
+            &self,
+            q_lhs: &[u8],
+            s_lhs: &[f32],
+            rhs: &[f32],
+        ) -> Result<f32, QuantCodecError> {
+            let mut dec = vec![0.0f32; rhs.len()];
+            self.decode_to_f32(q_lhs, s_lhs, &mut dec)?;
+            Ok(dec.iter().zip(rhs.iter()).map(|(&a, &b)| a * b).sum())
+        }
+    }
+
+    let cq_id = CustomQuantId::oot(0x0061).unwrap();
+    CustomQuantRegistry::register(
+        cq_id,
+        "graph_aot_sym8_b8",
+        QuantScheme::GgufQ8_0.block_spec(),
+        Arc::new(Sym8OotCodec { id: cq_id }),
+    )
+    .unwrap();
+
+    // 2. AOT v2 round-trip preserving Dense + BlockQuantized(Q8_0) + CustomQuant(0x8061) with scales!
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let w_dense = DenseTensor::from_f32_slice(&cpu, &[4, 32], &det_vec(128, 701, 0.5)).unwrap();
+    let w_q8 = w_dense.quantize(&cpu, QuantScheme::GgufQ8_0).unwrap();
+    let w_cq = w_dense.quantize_custom(&cpu, cq_id).unwrap();
+
+    let mut gb_q = GraphBuilder::new();
+    let x_q = gb_q.input(&[2, 32], ScalarDType::F32).unwrap();
+    let _p_q8 = gb_q.param("w_q8", w_q8.clone()).unwrap();
+    let _p_cq = gb_q.param("w_cq", w_cq.clone()).unwrap();
+    let y_q = gb_q.scale(x_q, 2.0).unwrap();
+    gb_q.set_outputs(&[y_q]);
+    let g_q = gb_q.build().unwrap();
+
+    let aot_v2 = SynopModelContainer::save_bytes(&g_q, &cpu).unwrap();
+    let reloaded = SynopModelContainer::load_bytes(&aot_v2, &cpu).unwrap();
+    assert_eq!(reloaded.params.len(), 2);
+    assert_eq!(
+        reloaded.params[0].storage_format(),
+        StorageFormat::BlockQuantized(QuantScheme::GgufQ8_0)
+    );
+    assert_eq!(reloaded.params[1].storage_format(), StorageFormat::CustomQuant(cq_id));
+    assert_eq!(
+        reloaded.params[0].to_raw_bytes(&cpu).unwrap(),
+        w_q8.to_raw_bytes(&cpu).unwrap()
+    );
+    assert_eq!(
+        reloaded.params[1].to_raw_bytes(&cpu).unwrap(),
+        w_cq.to_raw_bytes(&cpu).unwrap()
+    );
+    assert_eq!(
+        reloaded.params[1].quant_scales_to_vec(&cpu).unwrap(),
+        w_cq.quant_scales_to_vec(&cpu).unwrap()
+    );
+    // Verify reloaded CustomQuant param dequantizes identically!
+    assert_eq!(
+        reloaded.params[1].dequantize(&cpu, ScalarDType::F32).unwrap().to_f32_vec(&cpu).unwrap(),
+        w_cq.dequantize(&cpu, ScalarDType::F32).unwrap().to_f32_vec(&cpu).unwrap()
+    );
+
+    // 3. Minimal OOT Device (DeviceKind::oot(0x5067)) executing full GraphExecutor via DomainRoute::HostBridged!
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use synop_hal::CpuDevice;
+
+    struct MiniOotBuf {
+        data: Mutex<Vec<u8>>,
+        dev: DeviceHandle,
+        raw_id: usize,
+    }
+    impl DeviceBuffer for MiniOotBuf {
+        fn device(&self) -> DeviceHandle { self.dev }
+        fn byte_len(&self) -> usize { self.data.lock().unwrap().len() }
+        fn align(&self) -> usize { 256 }
+        fn raw_ptr(&self) -> usize { self.raw_id }
+        fn as_host_slice(&self) -> Option<&[u8]> { None }
+        fn as_host_slice_mut(&mut self) -> Option<&mut [u8]> { None }
+        fn as_any(&self) -> &dyn Any { self }
+    }
+    struct MiniOotStream {
+        dev: DeviceHandle,
+        key: StreamKey,
+    }
+    impl ExecutionStream for MiniOotStream {
+        fn key(&self) -> StreamKey { self.key }
+        fn device(&self) -> DeviceHandle { self.dev }
+        fn priority(&self) -> StreamPriority { StreamPriority::Normal }
+        fn as_any(&self) -> &dyn Any { self }
+    }
+    struct MiniOotDev {
+        handle: DeviceHandle,
+        caps: DeviceCapabilitiesTable,
+        next_id: AtomicUsize,
+    }
+    impl MiniOotDev {
+        fn new(kind: DeviceKind) -> Arc<Self> {
+            let handle = DeviceHandle::new(kind, DeviceId(0));
+            let tmp_cpu = CpuDevice::with_threads(0, 1);
+            let caps = DeviceCapabilitiesTable::from_summary(
+                *tmp_cpu.capabilities().summary(),
+                "Mini-OOT-Graph-Dev",
+                "TestVendor",
+                "OOT-v1",
+            );
+            Arc::new(Self {
+                handle,
+                caps,
+                next_id: AtomicUsize::new(1),
+            })
+        }
+    }
+    impl HardwareDevice for MiniOotDev {
+        fn handle(&self) -> DeviceHandle { self.handle }
+        fn capabilities(&self) -> &DeviceCapabilitiesTable { &self.caps }
+        fn allocate(&self, bytes: usize, _align: usize, _hint: AllocHint) -> HalResult<Box<dyn DeviceBuffer>> {
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            Ok(Box::new(MiniOotBuf {
+                data: Mutex::new(vec![0u8; bytes]),
+                dev: self.handle,
+                raw_id: id,
+            }))
+        }
+        fn create_stream(
+            &self,
+            _prio: StreamPriority,
+            _lease: StreamLeaseKind,
+            _part: Option<PartitionId>,
+        ) -> HalResult<Arc<dyn ExecutionStream>> {
+            Ok(Arc::new(MiniOotStream {
+                dev: self.handle,
+                key: StreamKey::new(self.handle, StreamId::new(1), StreamGenId::new(1)),
+            }))
+        }
+        fn record_event(&self, _s: &dyn ExecutionStream, _f: EventFlags) -> HalResult<HalEventToken> {
+            Err(HalError::InvalidArgument { op: "oot_event", reason: "unsupported" })
+        }
+        fn query_event(&self, _t: &HalEventToken) -> HalResult<bool> { Ok(true) }
+        fn wait_event(&self, _s: &dyn ExecutionStream, _t: &HalEventToken) -> HalResult<()> { Ok(()) }
+        fn elapsed_ms(&self, _a: &HalEventToken, _b: &HalEventToken) -> HalResult<f32> { Ok(0.0) }
+        fn compile_kernel(&self, _spec: &KernelSpec<'_>) -> HalResult<Box<dyn CompiledKernel>> {
+            Err(HalError::InvalidArgument { op: "oot_compile", reason: "unsupported" })
+        }
+        fn launch(&self, _s: &dyn ExecutionStream, _k: &dyn CompiledKernel, _a: &KernelArgs<'_>, _e: &ExecutionContext) -> HalResult<()> {
+            Err(HalError::InvalidArgument { op: "oot_launch", reason: "unsupported" })
+        }
+        fn copy_async(&self, _s: &dyn ExecutionStream, src: CopyEndpoint<'_>, dst: CopyEndpoint<'_>, bytes: usize) -> HalResult<()> {
+            match (src, dst) {
+                (CopyEndpoint::HostReadPtr { ptr, .. }, CopyEndpoint::DeviceBuf { buf, offset_bytes }) => {
+                    let b = buf.downcast_ref::<MiniOotBuf>().unwrap();
+                    let s = unsafe { core::slice::from_raw_parts(ptr, bytes) };
+                    b.data.lock().unwrap()[offset_bytes..offset_bytes + bytes].copy_from_slice(s);
+                    Ok(())
+                }
+                (CopyEndpoint::DeviceBuf { buf, offset_bytes }, CopyEndpoint::HostWritePtr { ptr, .. }) => {
+                    let b = buf.downcast_ref::<MiniOotBuf>().unwrap();
+                    let d = unsafe { core::slice::from_raw_parts_mut(ptr, bytes) };
+                    d.copy_from_slice(&b.data.lock().unwrap()[offset_bytes..offset_bytes + bytes]);
+                    Ok(())
+                }
+                (CopyEndpoint::DeviceBuf { buf: sb, offset_bytes: so }, CopyEndpoint::DeviceBuf { buf: db, offset_bytes: doff }) => {
+                    let s = sb.downcast_ref::<MiniOotBuf>().unwrap();
+                    let d = db.downcast_ref::<MiniOotBuf>().unwrap();
+                    let tmp = s.data.lock().unwrap()[so..so + bytes].to_vec();
+                    d.data.lock().unwrap()[doff..doff + bytes].copy_from_slice(&tmp);
+                    Ok(())
+                }
+                _ => Err(HalError::InvalidArgument { op: "copy_async", reason: "unsupported" }),
+            }
+        }
+        fn synchronize(&self, _s: &dyn ExecutionStream) -> HalResult<()> { Ok(()) }
+        fn shutdown(&self) -> HalResult<()> { Ok(()) }
+    }
+    struct MiniOotComputeBackend {
+        kind: DeviceKind,
+    }
+    impl ComputeBackend for MiniOotComputeBackend {
+        fn device_kind(&self) -> DeviceKind { self.kind }
+        fn name(&self) -> &'static str { "mini-oot-graph-backend" }
+        fn capabilities(&self) -> BackendCapabilities { BackendCapabilities::default() }
+        fn matmul_typed(
+            &self,
+            _ctx: &ComputeContext,
+            _a: &DenseTensor,
+            _b: &DenseTensor,
+            _tb: bool,
+        ) -> ComputeResult<DenseTensor> {
+            Err(synop_compute::ComputeError::InvalidArgument("bridged"))
+        }
+    }
+
+    let oot_kind = DeviceKind::oot(0x5067).unwrap();
+    BackendRegistry::global()
+        .register(Arc::new(MiniOotComputeBackend { kind: oot_kind }))
+        .unwrap();
+    assert_eq!(resolve_graph_domain_route(oot_kind).unwrap(), DomainRoute::HostBridged);
+
+    let oot_dev: Arc<dyn HardwareDevice> = MiniOotDev::new(oot_kind);
+    let oot_ctx = ComputeContext::from_device(oot_dev).unwrap();
+
+    let w_init = det_vec(16 * 8, 702, 0.3);
+    let b_init = det_vec(8, 703, 0.1);
+    let x_in = det_vec(4 * 16, 704, 0.7);
+
+    let build_mlp = |c: &ComputeContext| {
+        let mut gb = GraphBuilder::new();
+        let x = gb.input(&[4, 16], ScalarDType::F32).unwrap();
+        let w = gb.param("w", DenseTensor::from_f32_slice(c, &[16, 8], &w_init).unwrap()).unwrap();
+        let b = gb.param("b", DenseTensor::from_f32_slice(c, &[8], &b_init).unwrap()).unwrap();
+        let mm = gb.matmul(x, w, false).unwrap();
+        let ab = gb.add_bias(mm, b, 1).unwrap();
+        let y = gb.activation(ab, ActivationOp::Relu).unwrap();
+        gb.set_outputs(&[y]);
+        gb.build().unwrap()
+    };
+
+    let ex_cpu = GraphExecutor::compile(Arc::clone(&cpu), build_mlp(&cpu), true).unwrap();
+    let ex_oot = GraphExecutor::compile(Arc::clone(&oot_ctx), build_mlp(&oot_ctx), true).unwrap();
+
+    ex_cpu.set_input_f32(0, &x_in).unwrap();
+    ex_cpu.execute().unwrap();
+    let y_cpu = ex_cpu.read_output_f32(0).unwrap();
+
+    ex_oot.set_input_f32(0, &x_in).unwrap();
+    ex_oot.execute().unwrap();
+    let y_oot = ex_oot.read_output_f32(0).unwrap();
+
+    let oot_diff = max_diff(&y_cpu, &y_oot);
+    assert!(oot_diff < 1e-6, "OOT HostBridged GraphExecutor diff={oot_diff:e}");
+    println!(
+        "[L3 Graph Interop] AOT v2 Q8_0+CustomQuant(0x8061) round-trip BIT-EXACT | OOT(0x5067) HostBridged GraphExecutor diff={oot_diff:e}"
+    );
+    BackendRegistry::global().unregister(oot_kind);
+}

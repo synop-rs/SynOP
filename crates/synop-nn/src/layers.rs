@@ -3,8 +3,10 @@
 
 use synop_autograd::{Tape, TrackedTensor};
 use synop_compute::{
-    ComputeContext, ComputeError, ComputeResult, DenseTensor, add_bias, embedding, matmul, rmsnorm,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, add_bias, embedding, matmul,
+    matmul_typed, quant_matmul, rmsnorm,
 };
+use synop_dtype::{CustomQuantId, QuantScheme, ScalarDType};
 
 /// Deterministic SplitMix64 PRNG for bit-identical initial weights across CPU and GPU.
 pub struct SplitMix64 {
@@ -166,14 +168,53 @@ impl Linear {
         }
     }
 
-    /// Zero-tape inference forward pass.
+    /// Quantizes this `Linear` layer's weight into ANY of Layer 0's 26 built-in [`QuantScheme`]s
+    /// (GGUF, NVFP4, MXFP4/6/8, NF4, BnbFP4, HQQ, AWQ, GPTQ, BitNet158) via Layer 1 `DenseTensor::quantize`.
+    pub fn quantize_block(&self, ctx: &ComputeContext, scheme: QuantScheme) -> ComputeResult<Self> {
+        let qw = self.weight.quantize(ctx, scheme)?;
+        Ok(Self {
+            weight: qw,
+            bias: self.bias.clone(),
+            in_features: self.in_features,
+            out_features: self.out_features,
+        })
+    }
+
+    /// Quantizes this `Linear` layer's weight into ANY open Layer 0 [`CustomQuantId`] registered in
+    /// `synop_dtype::CustomQuantRegistry` via Layer 1 `DenseTensor::quantize_custom`.
+    pub fn quantize_custom(
+        &self,
+        ctx: &ComputeContext,
+        custom_id: CustomQuantId,
+    ) -> ComputeResult<Self> {
+        let qw = self.weight.quantize_custom(ctx, custom_id)?;
+        Ok(Self {
+            weight: qw,
+            bias: self.bias.clone(),
+            in_features: self.in_features,
+            out_features: self.out_features,
+        })
+    }
+
+    fn linear_mm_infer(&self, ctx: &ComputeContext, x2d: &DenseTensor) -> ComputeResult<DenseTensor> {
+        if !self.weight.is_dense() {
+            quant_matmul(ctx, x2d, &self.weight)
+        } else if x2d.dtype() == ScalarDType::F32 && self.weight.dtype() == ScalarDType::F32 {
+            matmul(ctx, x2d, &self.weight, true)
+        } else {
+            matmul_typed(ctx, x2d, &self.weight, true)
+        }
+    }
+
+    /// Zero-tape inference forward pass (seamlessly dispatches dense F32, typed multi-DType F64/BF16/F16,
+    /// 26 built-in `BlockQuantized`, and OOT `CustomQuant` weights through Layer 1!).
     pub fn forward_infer(
         &self,
         ctx: &ComputeContext,
         x: &DenseTensor,
     ) -> ComputeResult<DenseTensor> {
         let y = match x.rank() {
-            2 => matmul(ctx, x, &self.weight, true)?,
+            2 => self.linear_mm_infer(ctx, x)?,
             3 => {
                 let d = x.dims();
                 let (b, s, k) = (d[0], d[1], d[2]);
@@ -181,7 +222,7 @@ impl Linear {
                     return Err(ComputeError::InvalidArgument("Linear in_features mismatch"));
                 }
                 let x2d = x.reshape(&[(b * s) as i64, k as i64])?;
-                let y2d = matmul(ctx, &x2d, &self.weight, true)?;
+                let y2d = self.linear_mm_infer(ctx, &x2d)?;
                 y2d.reshape(&[b as i64, s as i64, self.out_features as i64])?
             }
             _ => {

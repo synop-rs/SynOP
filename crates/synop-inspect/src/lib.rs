@@ -19,9 +19,10 @@ pub mod telemetry_reports;
 pub use ext::{
     analyze_attention_weights, analyze_moe_routing, analyze_spike_rates, ActivationDistributionProbe,
     ActivationStatsRecord, AnalyzerPlugin, AnalyzerPluginId, AttentionForensics,
-    ChannelEqualizationPlan, HessianSpectrumProbe, HessianSpectrumReport, LayerQuantMetrics,
-    MoeRoutingForensics, PluginRegistry, QuantPathRecommendation, QuantRecommendationReport,
-    QuantSensitivityForensics, RepresentationSimilarityProbe, SpikeForensics,
+    ChannelEqualizationPlan, CustomQuantMetrics, HessianSpectrumProbe, HessianSpectrumReport,
+    LayerQuantMetrics, MoeRoutingForensics, PluginRegistry, QuantPathRecommendation,
+    QuantRecommendationReport, QuantSensitivityForensics, RepresentationSimilarityProbe,
+    SpikeForensics,
 };
 pub use param_grad::{
     scan_non_finite, GradConflictAnalyzer, GradConflictMetrics, GradScaleAndSnrAnalyzer,

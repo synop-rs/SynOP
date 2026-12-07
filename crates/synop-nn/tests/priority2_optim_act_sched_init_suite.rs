@@ -393,3 +393,149 @@ fn test_all_10_fused_optimizers_param_groups_state_dict_grad_scaler_schedulers_a
         gpu.allocator().empty_cache();
     }
 }
+
+#[test]
+fn test_l3_nn_interop_l2_householder_orthogonal_and_quantized_custom_linear() {
+    use std::sync::Arc;
+    use synop_dtype::{
+        CustomQuantId, CustomQuantRegistry, QuantCodecError, QuantCodecPair, QuantScheme,
+        RoundingMode, ScaleStorageMode, ScalarDType, StorageFormat,
+    };
+    use synop_nn::{init, Linear, SplitMix64};
+
+    struct Sym8NnCodec {
+        id: CustomQuantId,
+    }
+    impl QuantCodecPair for Sym8NnCodec {
+        fn storage_format(&self) -> StorageFormat {
+            StorageFormat::CustomQuant(self.id)
+        }
+        fn block_elements(&self) -> usize { 8 }
+        fn block_bytes(&self) -> usize { 8 }
+        fn scale_storage_mode(&self) -> ScaleStorageMode { ScaleStorageMode::SplitScaleBuffer }
+        fn required_dst_bytes(&self, numel: usize) -> Result<usize, QuantCodecError> { Ok(numel) }
+        fn required_scale_f32s(&self, numel: usize) -> Result<usize, QuantCodecError> { Ok(numel / 8) }
+        fn encode_from_f32(&self, src: &[f32], dst: &mut [u8], s_out: &mut [f32], _r: RoundingMode) -> Result<(), QuantCodecError> {
+            for b in 0..(src.len() / 8) {
+                let ch = &src[b * 8..(b + 1) * 8];
+                let amax = ch.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+                let sc = if amax > 1e-12 { amax / 127.0 } else { 1.0 };
+                s_out[b] = sc;
+                for i in 0..8 {
+                    dst[b * 8 + i] = ((ch[i] / sc).round().clamp(-127.0, 127.0) as i8) as u8;
+                }
+            }
+            Ok(())
+        }
+        fn decode_to_f32(&self, src: &[u8], scale: &[f32], dst: &mut [f32]) -> Result<(), QuantCodecError> {
+            for b in 0..(dst.len() / 8) {
+                let sc = scale[b];
+                for i in 0..8 {
+                    dst[b * 8 + i] = (src[b * 8 + i] as i8 as f32) * sc;
+                }
+            }
+            Ok(())
+        }
+        fn dot_f32(&self, q_lhs: &[u8], s_lhs: &[f32], rhs: &[f32]) -> Result<f32, QuantCodecError> {
+            let mut dec = vec![0.0f32; rhs.len()];
+            self.decode_to_f32(q_lhs, s_lhs, &mut dec)?;
+            Ok(dec.iter().zip(rhs.iter()).map(|(&a, &b)| a * b).sum())
+        }
+    }
+
+    let cq_id = CustomQuantId::oot(0x0062).unwrap();
+    CustomQuantRegistry::register(
+        cq_id,
+        "nn_sym8_b8",
+        QuantScheme::GgufQ8_0.block_spec(),
+        Arc::new(Sym8NnCodec { id: cq_id }),
+    )
+    .unwrap();
+
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let mut rng = SplitMix64::new(0x5062);
+
+    // 1. Layer 2 Householder QR orthogonal init (tall 24x12 and wide 12x24)
+    let w_tall = init::orthogonal(&cpu, &[24, 12], 1.25, &mut rng).unwrap().to_f32_vec(&cpu).unwrap();
+    let mut err_tall = 0.0f32;
+    for i in 0..12 {
+        for j in 0..12 {
+            let mut d = 0.0f32;
+            for r in 0..24 { d += w_tall[r * 12 + i] * w_tall[r * 12 + j]; }
+            let tgt = if i == j { 1.25 * 1.25 } else { 0.0 };
+            err_tall = err_tall.max((d - tgt).abs());
+        }
+    }
+    assert!(err_tall < 1e-5, "tall orthogonal Householder QR err={err_tall:e}");
+
+    let w_wide = init::orthogonal(&cpu, &[12, 24], 1.0, &mut rng).unwrap().to_f32_vec(&cpu).unwrap();
+    let mut err_wide = 0.0f32;
+    for i in 0..12 {
+        for j in 0..12 {
+            let mut d = 0.0f32;
+            for c in 0..24 { d += w_wide[i * 24 + c] * w_wide[j * 24 + c]; }
+            let tgt = if i == j { 1.0 } else { 0.0 };
+            err_wide = err_wide.max((d - tgt).abs());
+        }
+    }
+    assert!(err_wide < 1e-5, "wide orthogonal Householder QR err={err_wide:e}");
+
+    // 2. Linear::quantize_block(Q8_0) & Linear::quantize_custom(0x8062) on 3D [2, 3, 32] -> [2, 3, 16]
+    let lin = Linear::new_with_bias(&cpu, 32, 16, &mut rng).unwrap();
+    let lin_q8 = lin.quantize_block(&cpu, QuantScheme::GgufQ8_0).unwrap();
+    let lin_cq = lin.quantize_custom(&cpu, cq_id).unwrap();
+    assert_eq!(lin_q8.weight.storage_format(), StorageFormat::BlockQuantized(QuantScheme::GgufQ8_0));
+    assert_eq!(lin_cq.weight.storage_format(), StorageFormat::CustomQuant(cq_id));
+
+    let x3d = DenseTensor::from_f32_slice(&cpu, &[2, 3, 32], &rng.normal_vec(2 * 3 * 32, 0.5)).unwrap();
+    let y_dense = lin.forward_infer(&cpu, &x3d).unwrap().to_f32_vec(&cpu).unwrap();
+    let y_q8 = lin_q8.forward_infer(&cpu, &x3d).unwrap().to_f32_vec(&cpu).unwrap();
+    let y_cq = lin_cq.forward_infer(&cpu, &x3d).unwrap().to_f32_vec(&cpu).unwrap();
+
+    // Check against dequantized exact reference
+    let w_cq_dec = lin_cq.weight.dequantize(&cpu, ScalarDType::F32).unwrap();
+    let lin_cq_ref = Linear {
+        weight: w_cq_dec,
+        bias: lin.bias.clone(),
+        in_features: 32,
+        out_features: 16,
+    };
+    let y_cq_ref = lin_cq_ref.forward_infer(&cpu, &x3d).unwrap().to_f32_vec(&cpu).unwrap();
+    let cq_err = y_cq.iter().zip(&y_cq_ref).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    let q8_err = y_q8.iter().zip(&y_dense).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(cq_err < 1e-5, "Linear CustomQuant err={cq_err:e}");
+    assert!(q8_err < 0.05, "Linear Q8_0 vs FP32 err={q8_err:e}");
+
+    // 3. Verify on safe GPU if available!
+    if let Some(cdev) = pick_best_cuda_device() {
+        let gpu = ComputeContext::cuda(cdev, 512 * 1024).unwrap();
+        let w_gpu = init::orthogonal(&gpu, &[16, 16], 1.0, &mut rng).unwrap().to_f32_vec(&gpu).unwrap();
+        let mut gpu_orth_err = 0.0f32;
+        for i in 0..16 {
+            for j in 0..16 {
+                let mut d = 0.0f32;
+                for k in 0..16 { d += w_gpu[i * 16 + k] * w_gpu[j * 16 + k]; }
+                gpu_orth_err = gpu_orth_err.max((d - if i == j { 1.0 } else { 0.0 }).abs());
+            }
+        }
+        assert!(gpu_orth_err < 1e-5, "GPU Householder orthogonal err={gpu_orth_err:e}");
+        let lin_cq_gpu = Linear {
+            weight: lin_cq.weight.to_device(&cpu, &gpu).unwrap(),
+            bias: lin.bias.as_ref().map(|b| b.to_device(&cpu, &gpu).unwrap()),
+            in_features: 32,
+            out_features: 16,
+        };
+        let x_gpu = x3d.to_device(&cpu, &gpu).unwrap();
+        let y_cq_gpu = lin_cq_gpu.forward_infer(&gpu, &x_gpu).unwrap().to_f32_vec(&gpu).unwrap();
+        let gpu_diff = y_cq.iter().zip(&y_cq_gpu).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(gpu_diff < 1e-5, "Linear CustomQuant CPU↔GPU diff={gpu_diff:e}");
+        gpu.allocator().empty_cache();
+        println!(
+            "[L3 NN Interop CPU+GPU] L2 Householder QR orth(tall={err_tall:e}, wide={err_wide:e}, gpu={gpu_orth_err:e}) | Linear Q8_0={q8_err:e} CustomQuant(0x8062) CPU↔GPU={gpu_diff:e}"
+        );
+    } else {
+        println!(
+            "[L3 NN Interop CPU] L2 Householder QR orth(tall={err_tall:e}, wide={err_wide:e}) | Linear Q8_0={q8_err:e} CustomQuant(0x8062)={cq_err:e}"
+        );
+    }
+}
