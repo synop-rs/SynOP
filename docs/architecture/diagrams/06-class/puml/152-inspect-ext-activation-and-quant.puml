@@ -59,18 +59,21 @@ package "crates/synop-inspect/src/ext/activation_and_quant.rs (EXACT 10 Concrete
   class QuantSensitivityForensics <<rust, service, Send + Sync, impl QuantFeedback + 154::AnalyzerPlugin, N-Shadow O(1) SQNR>> #CCFBF1;line:0D9488 {
     -plugin_id: AnalyzerPluginId  [154 8B NonZeroU64]
     -candidate_schemes: Box<[QuantScheme]>  [006 N parallel shadow schemes]
+    -candidate_custom_quants: Box<[CustomQuantId]>  [001 L0 CustomQuant(0x8000+) shadows]
     -fallback_dense_dtype: ScalarDType  [001 def BF16 | F32 when coord-pinned]
     -sqnr_eps: f64 [def 1e-12] | -default_min_safe_sqnr_db: f32 [22.0 dB]
     -session_stream: Option<Arc<ProbeSessionStream>>  [142 concrete struct P8-R3]
     -accumulators: RwLock<HashMap<(PathId, u16), LayerQuantMetrics>>  [O(1) per pair]
+    -custom_accumulators: RwLock<HashMap<(PathId, CustomQuantId), CustomQuantMetrics>>
     --
     +{static} DEFAULT_SQNR_EPS: f64 = 1e-12 | DEFAULT_MIN_SAFE_SQNR_DB: f32 = 22.0
     +{static} new(plugin_id: AnalyzerPluginId, schemes: Vec<QuantScheme>,\n    fallback: ScalarDType, sqnr_eps: f64, min_safe_sqnr_db: f32,\n    stream: Option<Arc<ProbeSessionStream>>): Result<Self, InspectError>
-    +observe_n_shadow_tap(&self, path_id: PathId, clean_tensor: &Tensor,\n    topology_kind: u8, recompute_cost_ns: u64, node_flags: u8,\n    exec: &ExecutionContext): Result<(), InspectError>  [009 codec + instant discard]
+    +with_custom_quants(self, ids: Vec<CustomQuantId>): Self  [evaluates L0 CustomQuantRegistry codecs]
+    +observe_n_shadow_tap(&self, path_id: PathId, clean_tensor: &Tensor,\n    topology_kind: u8, recompute_cost_ns: u64, node_flags: u8,\n    exec: &ExecutionContext): Result<(), InspectError>  [009 codec + CustomQuant + instant discard]
     +metrics_for(&self, path_id: PathId, scheme: QuantScheme): Option<LayerQuantMetrics>
     +candidate_schemes(&self): &[QuantScheme] | +reset(&self)
     .. impl QuantFeedback (CA-06 DIP -> 130::RematCostProfile::from_entries) ..
-    +layer_sqnr_report / +recommend_precision_map / +export_remat_cost_profile
+    +layer_sqnr_report / +recommend_precision_map [emits BlockQuantized or CustomQuant] / +export_remat_cost_profile
     .. impl 154::AnalyzerPlugin (P8-R5, 0 E0191) ..
     +plugin_id / +subscriptions / +on_forward_tap / +on_soa_chunk / +finalize
   }

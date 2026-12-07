@@ -149,9 +149,10 @@ package "crates/synop-nn/src/module/hints_and_init.rs (11 Concrete Types · EXAC
   class StatelessParamInitializer <<rust, service, Clone + Send + Sync, Pure Functional Deterministic Init>> #DCFCE7;line:16A34A {
     -rng_factory: StatelessRngFactory  [094 Philox4x32-10; 0 global RNG]
     -tensor_factory: TensorFactory  [094 zeros/ones/full]
-    -linalg_engine: Option<Arc<ExactDecompositionEngine>>  [101 optional QR for Orthogonal]
+    -linalg_engine: Option<Arc<ExactDecompositionEngine>>  [101 L2 FP64 Householder QR]
     --
     +{static} new(rng_factory: StatelessRngFactory, tensor_factory: TensorFactory,\n    linalg_engine: Option<Arc<ExactDecompositionEngine>>): Self
+    +{static} init::orthogonal(ctx: &ComputeContext, shape: &[i64], gain: f32,\n    rng: &mut SplitMix64): ComputeResult<DenseTensor>  [delegates to L2 synop_tensor::linalg::qr FP64]
     +derive_param_key(&self, root_key: PrngKeyHandle, canonical_path_hash: u64): PrngKeyHandle
     +init_tensor(&self, root_key: PrngKeyHandle, canonical_path_hash: u64,\n    spec: &TensorInitSpec, scheme: InitScheme, ctx: ExecutionContext): Result<Tensor, NnError>
     +init_from_descriptor(&self, root_key: PrngKeyHandle, desc: &ParamDescriptor,\n    path: &CanonicalPath, scheme: InitScheme, dev: DeviceHandle,\n    ctx: ExecutionContext): Result<Parameter, NnError>

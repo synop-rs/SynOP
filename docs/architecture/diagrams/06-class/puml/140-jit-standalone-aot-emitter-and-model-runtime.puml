@@ -44,7 +44,8 @@ package "crates/synop-nn/src/jit/aot_runtime.rs (10 Concrete Types · Gate 0 §2
     +default_pool_slots: u32 | +entry_main_symbol: Box<str>
     +split_vjp_symbols: Option<[Box<str>; 3]>  [F / I:dX / W:dW]
     +sym_export_manifest: SymExportManifest  [127 runtime bounds]
-    +expected_weights: Box<[(ParamPathId, StorageFormat, u64, u64)]>  [291/291]
+    +expected_weights: Box<[(ParamPathId, StorageFormat, u64, u64)]>  [291/291 + Full L0 StorageFormat]
+    +container_v2_split_scales: Option<SplitScalePayload>  [from_raw_bytes_with_scales Hydration]
     +{static} MAGIC: [u8; 8] = b"SYNAOT13" | WIRE_HEADER_BYTES: usize = 128
     --
     +to_wire_bytes(&self): Result<Vec<u8>, AotRuntimeError>
@@ -63,6 +64,9 @@ package "crates/synop-nn/src/jit/aot_runtime.rs (10 Concrete Types · Gate 0 §2
     +{static} new(opt_pipeline: OptPassPipeline, loop_lowerer: LoopScheduleLowerer,\n    codegen_registry: Arc<CodegenDispatchRegistry>, probe_weaver: ProbeIrWeaver): Self
     +emit_shared_lib(&self, ir_module: &IrModule, registry: &PathRegistry,\n    probe_slot: Option<&#38;dyn ProbeExtensionSlot>, sym_manifest: SymExportManifest,\n    cfg: &AotEmitConfig, out_lib_path: &Path,\n    out_manifest_path: &Path): Result<AotSidecarManifest, AotRuntimeError>
     +emit_split_vjp_shared_lib(&self, bundle: &SplitVjpBundle, ir_store: &SsaIrStore,\n    registry: &PathRegistry, probe_slot: Option<&#38;dyn ProbeExtensionSlot>,\n    sym_manifest: SymExportManifest, cfg: &AotEmitConfig,\n    out_lib_path: &Path, out_manifest_path: &Path): Result<AotSidecarManifest, AotRuntimeError>
+    .. L1 ServiceMap + OOT DomainRoute Unification (synop-graph) ..
+    +compile_g_fn -> L1 ComputeContext::get_or_compile_source (0 private NVRTC caches)
+    +GraphRuntime -> L1 ServiceMap (CpuDevice/CudaBlasService/CudaGraphService) + OOT host_bridge
   }
 
   enum ModelPoolSlotState <<rust, enum, Copy + Eq, 3-State Async Execution Slot Lifecycle>> #EDE9FE;line:7C3AED {

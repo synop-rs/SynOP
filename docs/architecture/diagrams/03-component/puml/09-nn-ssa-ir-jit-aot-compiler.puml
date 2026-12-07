@@ -5,14 +5,16 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 55
+skinparam ranksep 55
 
-interface "ISsaIrStore\n(IrModuleId / RegionId / BlockId / NodeId / ValueId\nfor Components 07, 08 & 16)" as I_IR
-interface "INeuralJit\n(compile_jit / compile_split_vjp / CompileStance\nemit_shared_lib / run_compiled)" as I_NJ
-interface "IProbeIrHook\n(weave_probe_plan / strip_probes / PROBE_TRANSPARENT\nfor L3b synop-inspect)" as I_PH
-interface "IDirectIrBuilder\n(Pure Define-and-Run Port for C-ABI 17 & Translate 16)" as I_IRB
-interface "IOpSchemaSpec\n(OpFlags(u64) / PROBE_TRANSPARENT / KernelConstraintPred\nfrom 01b::synop-opschema)" as I_OPS #E2E8F0
-interface "IUnifiedCompute & IExecutableRunner\n(DeviceCapabilities / IDeviceMeshScheduler\nfrom 04/05::synop-compute L1)" as I_COMP #FEE2E2
-interface "IPalJitCodeBuffer & IPalDynamicLib\n(W^X / MAP_JIT / DynamicLib / MappedFile\nfrom 02::synop-hal::pal)" as I_PAL #FEF3C7
+rectangle "ISsaIrStore\n(IrModuleId / RegionId / BlockId / NodeId / ValueId\nfor Components 07, 08 & 16)" <<interface>> as I_IR #FFFFFF
+rectangle "INeuralJit\n(compile_jit / compile_split_vjp / CompileStance\nemit_shared_lib / run_compiled / DomainRoute)" <<interface>> as I_NJ #FFFFFF
+rectangle "IProbeIrHook\n(weave_probe_plan / strip_probes / PROBE_TRANSPARENT\nfor L3b synop-inspect)" <<interface>> as I_PH #FFFFFF
+rectangle "IDirectIrBuilder\n(Pure Define-and-Run Port for C-ABI 17 & Translate 16)" <<interface>> as I_IRB #FFFFFF
+rectangle "IOpSchemaSpec\n(OpFlags(u64) / PROBE_TRANSPARENT / KernelConstraintPred\nfrom 01b::synop-opschema)" <<interface>> as I_OPS #E2E8F0
+rectangle "IUnifiedCompute & ServiceMap\n(get_or_compile_source / CudaBlasService / CudaGraphService\nDomainRoute [NativeHost/NativeDevice/HostBridged] / L1)" <<interface>> as I_COMP #FEE2E2
+rectangle "IPalJitCodeBuffer & IPalDynamicLib\n(W^X / MAP_JIT / DynamicLib / MappedFile\nfrom 02::synop-hal::pal)" <<interface>> as I_PAL #FEF3C7
 
 package "synop-nn::jit (Dense Arena Region SSA Compiler & Standalone Dual JIT/AOT Backend)" #DBEAFE {
 
@@ -38,8 +40,8 @@ package "synop-nn::jit (Dense Arena Region SSA Compiler & Standalone Dual JIT/AO
 
   package "4. Stateless Guard Cache & Dual Native Codegen (JIT + Standalone AOT)" #DCFCE7 {
     component "SymbolicGuardCache\n(Stateless Arc<GuardProgram> + Stack EvalScratch + ArcSwap\nLock-Free / Zero-Alloc / Zero-GIL Lookup + CompileStance\n7-Layer Deterministic blake2b GuardKey:\nIrBody / InputMeta(BufferId) / CuTe MeshLayout+ShardingSpec /\nActiveProbeSignature / Precision+Sdpa / Remat+Quant / TargetArch\nZero-Recompile Symbolic (N_b, E_b, H_l, W_l) Guards [Graphs/Pyramids]\n2-Phase Cross-Rank all_reduce(MIN) Consensus + KernelConstraintPred)" as GCACHE
-    component "InMemoryJitEmitter\n(Shared StaticBinaryLauncher<K>: CUBIN/HSACO/SPIR-V/MSL\nStack [u64; MAX_ARGS] | Axis dim==0 Guard | 128B TMA | RAII W^X\nSingle-Proc IsolatedWorkStealingPool Parallel Compile\nSplitVjpBundle JIT Parity -> L1 ExecutableProgram + extern C Ptr)" as JIT_EM
-    component "AotSharedLibEmitter\n(1-Stage OS-Agnostic Emit | GPU-Less TargetArchSpec | SHA-256 Sidecar\nStandalone SynopModelContainer — Zero libtorch Static Link:\n3-State ModelPool (Available | Held | InFlight{HalEventToken, gen})\nWrite-Priority RwLock Dual-Weight Hot-Swap | Zero-Clone Output\nSplitVjpBundle AOT Parity -> Standalone .dll / .so / .dylib)" as AOT_EM
+    component "InMemoryJitEmitter\n(compile_g_fn -> L1 ComputeContext::get_or_compile_source Kernel Cache\nL1 ServiceMap Lookup [CpuDevice / CudaBlasService / CudaGraphService]\nDomainRoute + Graph-Level Cached OOT host_bridge [Zero Hardcoded DeviceKind]\nSplitVjpBundle JIT Parity -> L1 ExecutableProgram + extern C Ptr)" as JIT_EM
+    component "AotSharedLibEmitter\n(1-Stage OS-Agnostic Emit | GPU-Less TargetArchSpec | SHA-256 Sidecar\nStandalone SynopModelContainer v2 [Full L0 StorageFormat + Split Scales]\n  -> DenseTensor::from_raw_bytes_with_scales Hydration | 3-State ModelPool\nWrite-Priority RwLock Dual-Weight Hot-Swap | SplitVjpBundle AOT Parity)" as AOT_EM
     GCACHE --> JIT_EM
     GCACHE --> AOT_EM
   }

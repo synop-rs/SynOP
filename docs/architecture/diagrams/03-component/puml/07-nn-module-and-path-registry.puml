@@ -5,14 +5,16 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 55
+skinparam ranksep 55
 
-interface "IModuleApi\n(forward(&ForwardHints) / register_paths /\nnamed_params / apply_precision)" as I_MOD
-interface "IPathRegistry\n(resolve_glob / PathId / AliasGroupId /\nparam_meta / grad_path / node_path)" as I_PATH
-interface "ITensorApi\n(from 06::synop-tensor L2)" as I_TENS #FFEDD5
-interface "INumericSpec\n(from 01::synop-dtype)" as I_DT #E2E8F0
-interface "IOpSchemaSpec\n(5-Axis Safety Policy / OpMeta::infer_meta\nfrom 01b::synop-opschema)" as I_OPS #E2E8F0
-interface "ISsaIrStore\n(1st-Class RegionId Binding\nfrom Component 09)" as I_IR #DBEAFE
-interface "IDeviceMeshScheduler\n(Declarative ShardingPlan\nfrom 05::synop-compute)" as I_MESH #E0F2FE
+rectangle "IModuleApi & IParamOverlaySpi\n(UnaryModule::forward_infer_with_overlay [17/17]\nParamOverlay / NoopParamOverlay / join_param_path)" <<interface>> as I_MOD #FFFFFF
+rectangle "IPathRegistry\n(resolve_glob / PathId / AliasGroupId /\nparam_meta / grad_path / node_path)" <<interface>> as I_PATH #FFFFFF
+rectangle "ITensorApi\n(L2 FP64 Householder QR init::orthogonal\nfrom 06::synop-tensor L2)" <<interface>> as I_TENS #FFEDD5
+rectangle "INumericSpec\n(StorageFormat / CustomQuantId\nfrom 01::synop-dtype)" <<interface>> as I_DT #E2E8F0
+rectangle "IOpSchemaSpec\n(5-Axis Safety Policy / OpMeta::infer_meta\nfrom 01b::synop-opschema)" <<interface>> as I_OPS #E2E8F0
+rectangle "ISsaIrStore\n(1st-Class RegionId Binding\nfrom Component 09)" <<interface>> as I_IR #DBEAFE
+rectangle "IDeviceMeshScheduler\n(Declarative ShardingPlan\nfrom 05::synop-compute)" <<interface>> as I_MESH #E0F2FE
 
 package "synop-nn::module (Define-by-Run Neural Primitives — Zero Checkpoint / Zero Serving / Zero TLS Autocast)" #ECFCCB {
 
@@ -24,11 +26,11 @@ package "synop-nn::module (Define-by-Run Neural Primitives — Zero Checkpoint /
     PREG --> BSLOT
   }
 
-  package "2. Core Parameterized Layers (Define-by-Run)" #DCFCE7 {
-    component "LinearAndQuantLinear\n(Single StorageFormat-Parameterized Impl — Zero 21-Class Clone\nEncapsulated LogicalBlockQuantSpec — Swizzle Isolated in 04/HAL\nChunked Fused LinearCrossEntropy O(B_chunk * V) + Checkpoint/vmap\nSingle-Pass DualAxisQuantizeOp: Fwd K-Axis + Bwd M-Axis)" as L_LIN
-    component "EmbeddingConvAndSpectral\n(Token/Pos + FusedRaggedEmbedding [RecSys/DLRM embedding_bag\n  + Sparse Row-Wise Update + HBM/Host/NVMe Tiered Cache]\nConv1d/2d/3d + SpectralConv [FNO/SFNO FFT-Domain Conv])" as L_EMB
-    component "DeformConvAndMsDeformAttn\n(DeformConv2d/3d [DCNv2-v4] & 2D/3D MSDeformAttn [Ragged Pyramids]\nZero-im2col NHWC/NDHWC | FP32_COORD_REQUIRED Mixed Precision\nPathRegistry Splits offset_proj / mask_proj / value_proj)" as L_DEFORM
-    component "NormAndActivation\n(RMSNorm / LayerNorm / SiLU-SwiGLU / GeLU\nRoPE Interleaved & Split-Half — Zero reinterpret_cast UB)" as L_NORM
+  package "2. Core Parameterized Layers (Define-by-Run — 17/17 ParamOverlay SPI)" #DCFCE7 {
+    component "LinearAndQuantLinear\n(Single StorageFormat-Parameterized Impl — Zero 21-Class Clone\nLinear::quantize_block / quantize_custom [0x8000+] -> quant_matmul / matmul_typed\nforward_infer_with_weights & forward_infer_with_overlay [Zero Downcast for L4]\nChunked Fused LinearCrossEntropy O(B_chunk * V) + Single-Pass DualAxisQuantizeOp)" as L_LIN
+    component "EmbeddingConvAndSpectral\n(Token/Pos + FusedRaggedEmbedding [RecSys/DLRM embedding_bag\n  + Sparse Row-Wise Update + HBM/Host/NVMe Tiered Cache]\nConv1d/2d/3d / ConvTranspose2d / SpectralConv1d [All ParamOverlay-Aware])" as L_EMB
+    component "DeformConvAndMsDeformAttn\n(DeformConv2d/3d [DCNv2-v4] & 2D/3D MSDeformAttn [Ragged Pyramids]\nZero-im2col NHWC/NDHWC | FP32_COORD_REQUIRED Mixed Precision\nPathRegistry Splits offset_proj / mask_proj / value_proj | ParamOverlay-Aware)" as L_DEFORM
+    component "NormAndActivation\n(RMSNorm / LayerNorm / GroupNorm / BatchNorm1d-2d / InstanceNorm2d / PReLU\nAll Implement UnaryModule::forward_infer_with_overlay | L2 FP64 QR init::orthogonal)" as L_NORM
     L_LIN -[hidden]-> L_EMB
     L_EMB -[hidden]-> L_DEFORM
     L_DEFORM -[hidden]-> L_NORM

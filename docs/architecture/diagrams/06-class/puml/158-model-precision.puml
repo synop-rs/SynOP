@@ -33,6 +33,7 @@ package "crates/synop-model/src/precision.rs (EXACT 8 Concrete Types · Unified 
     +validate_grad_contract(&self, role: NetRole, path_id: ParamPathId,\n    requires_grad: bool): ModelResult<()>  [R6 hard grad-disconnect gate]
     +validate_all_trainable_contracts(&self): ModelResult<()>
     +apply_quant_feedback(&self, role: NetRole,\n    report: &QuantFeedbackReport): ModelResult<PrecisionUpdateReceipt>  [152 downward]
+    +apply_inspect_sqnr_report(&self, role: NetRole, report: &InspectSqnrReport,\n    epoch: u64): ModelResult<PrecisionUpdateReceipt>  [BlockQuantized + CustomQuant]
     +guard_epoch(&self): u64  [Ordering::Acquire]
     +snapshot_table(&self): Arc<Box<[PathPrecisionEntry]>>
   }
@@ -71,7 +72,9 @@ package "crates/synop-model/src/precision.rs (EXACT 8 Concrete Types · Unified 
     --
     +const kv_cache_spec_opt(&self): Option<KvCachePrecisionSpec>
     +const qat_ste_opt(&self): Option<QatStePolicy>
-    +validate_grad_contract(&self, path_id: PathId, requires_grad: bool): ModelResult<()>  [R6]
+    +{static} custom_quant(id: CustomQuantId, role: NetRole, group_size: u32,\n    act_scope: PrecisionScope, ...): ModelResult<Self>  [L0 CustomQuant(0x8000+)]
+    +{static} PrecisionScope::from_layer0_policy(act_dtype: ScalarDType): PrecisionScope  [L0 AccumulationPolicyTable]
+    +validate_grad_contract(&self, path_id: PathId, requires_grad: bool): ModelResult<()>  [R6 incl. CustomQuant]
     +validate_coord_pin(&self, path_id: PathId, desc: &ParamDescriptor): ModelResult<()>  [GATE-07]
     +to_logical_block_quant_spec(&self): ModelResult<Option<LogicalBlockQuantSpec>>  [110]
   }

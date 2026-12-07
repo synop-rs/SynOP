@@ -5,20 +5,22 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 55
+skinparam ranksep 55
 
-interface "IModelRuntime & IPrecisionMapControl\n(forward_role / swap_adapter / update_precision / state_slots)" as I_MR
-interface "IInspectableModel\n(unified_paths / attach_probe / param_views)" as I_IM
-interface "IWeightBufferView\n(bind_weight_buffers [AliasGroupId O(1)+O(K)] /\nexpose_raw_views [RO ParamPath for L6 & Translate])" as I_WB
-interface "INeuralJit & IPathRegistry\n(ParamDescriptorTable / AliasGroupId\nfrom synop-nn L3a)" as I_NN #ECFCCB
-interface "IProbeInspect & IQuantFeedback\n(from synop-inspect L3b)" as I_INSP #FEF9C3
-interface "ITensorApi\n(RawBufferView / StateSlot Backing\nfrom synop-tensor L2)" as I_TENS #FFEDD5
-interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
+rectangle "IModelRuntime & IPrecisionMapControl\n(forward_role / swap_adapter / update_precision /\nfrom_layer0_policy / encode_and_project_with_overlay)" <<interface>> as I_MR #FFFFFF
+rectangle "IInspectableModel\n(unified_paths / attach_probe / param_views)" <<interface>> as I_IM #FFFFFF
+rectangle "IWeightBufferView\n(bind_weight_buffers [AliasGroupId O(1)+O(K)] /\nQuantizedMemoryWeightSource & Split-Scale Safetensors)" <<interface>> as I_WB #FFFFFF
+rectangle "INeuralJit & IParamOverlaySpi\n(UnaryModule::forward_infer_with_overlay [Zero Downcast]\nPathRegistry / AliasGroupId from synop-nn L3a)" <<interface>> as I_NN #ECFCCB
+rectangle "IProbeInspect & IQuantFeedback\n(apply_inspect_sqnr_report [Block + CustomQuant]\nfrom synop-inspect L3b)" <<interface>> as I_INSP #FEF9C3
+rectangle "ITensorApi & L1 Dequant\n(from_raw_bytes_with_scales / dequantize\nfrom L1/L2 synop-compute & synop-tensor)" <<interface>> as I_TENS #FFEDD5
+rectangle "INumericSpec & AccumPolicy\n(StorageFormat::CustomQuant / AccumulationPolicyTable\nfrom 01::synop-dtype L0)" <<interface>> as I_DT #E2E8F0
 
 package "synop-model (Layer 4 — Pure Model Runtime Entity; Strict 3-Way Split, INV-5 Zero Train/Checkpoint)" #DCFCE7 {
 
   package "1. Multi-Net Topology & Role Contracts (Topology Owner)" #FFFFFF {
     component "ModelSpecAndTopology\n(Declarative Multi-Net Dataflow:\nembed->backbone->head | vision->proj->lm |\nencoder->decoder | draft+target)" as MSPEC
-    component "NetRegistry\n(Named NetRole Table + Immutable Namespace\n'{net_role}::{param_path}' Across All Subnets\nStrict Split: Topology <-> Weights <-> State)" as NREG
+    component "NetRegistry\n(Named NetRole Table + Immutable Namespace '{net_role}::{param_path}'\nZero-Downcast RoleParamOverlayAdapter -> L3 synop_nn::ParamOverlay SPI\nWorks Recursively on Sequential / ResidualBlock / All 17/17 UnaryModules\nStrict Split: Topology <-> Weights <-> State)" as NREG
     component "RoleContractAdapters\n(GenerativeModel / EmbeddingModel /\nMultimodalModel / ScoringModel)" as ROLES
     MSPEC --> NREG
     ROLES --> NREG
@@ -26,15 +28,15 @@ package "synop-model (Layer 4 — Pure Model Runtime Entity; Strict 3-Way Split,
 
   package "2. Runtime State, Orthogonal Overlays & 4-Domain Precision SSOT" #DBEAFE {
     component "StateBank\n(Explicit Non-Trainable StateSlots — ADR-003:\nKV-Cache Ref [14::PagedBlockMaskView] | SSM Recurrent\nFP8 AmaxHistory | Online Block Scales | RunningStats)" as SBANK
-    component "AdapterBank\n(Declarative ParamTransform [WeightNorm / SpectralNorm]\n+ Orthogonal AdapterOverlayBinding [LoRA / DoRA / Steering]\nLock-Free Hot-Swap on INT4/MXFP4/GGUF; Zero ~__class~__ Mut\nHardware 2:4/Block Sparsity via synop-dtype StorageFormat::Sparse)" as ABANK
-    component "PrecisionMapManager\n(Unified 4-Domain PathPrecisionEntry SSOT:\nWeights | Activations | KV-Cache & Quantized SDPA | Adapters\nNetRole Scope Isolation [draft+target / Multimodal Zero Leakage]\nqat_ste==None + requires_grad -> Compile-Time Hard Error\nAtomic 12::IQuantFeedback Update -> GuardKey Recompile)" as PMAP
+    component "AdapterBank\n(Declarative ParamTransform [WeightNorm / SpectralNorm]\n+ Orthogonal AdapterOverlayBinding [LoRA / DoRA / Steering]\nensure_dense_f32_for_compose -> QLoRA/DoRA over Frozen BlockQuantized &\n  CustomQuant(0x8000+) Base Weights [0B Base Mutation] | Zero ~__class~__ Mut)" as ABANK
+    component "PrecisionMapManager\n(Unified 4-Domain PathPrecisionEntry SSOT + PrecisionScope::from_layer0_policy()\nPathPrecisionEntry::custom_quant(CustomQuantId) | NetRole Scope Isolation\nR6 Gate: BlockQuantized/CustomQuant + qat_ste==None + requires_grad -> Hard Error\nAtomic 12::IQuantFeedback [apply_inspect_sqnr_report] -> GuardKey Recompile)" as PMAP
     SBANK -[hidden]-> ABANK
     ABANK -[hidden]-> PMAP
   }
 
   package "3. Pure Weight Binding & Modality Codecs" #FEF3C7 {
-    component "WeightBufferBinder\n(07::AliasGroupId O(1) Tying Verification [Mismatch -> Hard Error]\n+ Hash/Trie O(K) Batch Zero-Copy External/mmap Binding\nExposes Immutable RO ParamPath Views Only — Zero id() Keys)" as WBIND
-    component "ModalityCodecRegistry\n(Pluggable InputCodec / OutputCodec:\nBPE-Unigram Tokenizer / Vision / Audio Pre-Post)" as MCOD
+    component "WeightBufferBinder\n(07::AliasGroupId O(1) Tying Verification + O(K) Batch Binding\nWeightShardEntry [48B] FLAG_CUSTOM_QUANT (1<<2) | QuantizedMemoryWeightSource\nSafetensorsWeightSource Split-Scale Hydration -> from_raw_bytes_with_scales)" as WBIND
+    component "ModalityCodecRegistry & ModalityRouter\n(Pluggable InputCodec / OutputCodec: Text/Vision/Audio/3D/MolE3/Spike\nEncoderProjectorBridge::execute_with_overlay &\nModalityRouter::encode_and_project_with_overlay -> L3 ParamOverlay SPI)" as MCOD
     WBIND -[hidden]-> MCOD
   }
 }

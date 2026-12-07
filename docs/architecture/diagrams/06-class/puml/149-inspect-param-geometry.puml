@@ -68,7 +68,8 @@ package "crates/synop-inspect/src/param_grad/param_geometry.rs (10 Concrete Type
     +drain_metrics(&self): Vec<ParamDistributionMetrics>
     .. impl 154::AnalyzerPlugin (P8-R5 / P8-R6) ..
     Single-pass Chan/Welford moments, quantiles & 0-ch-guarded norms;
-    rejects quantized params w/o FLAG_ALLOW_EXPLICIT_DEQUANT
+    rejects quantized params w/o FLAG_ALLOW_EXPLICIT_DEQUANT;
+    when flag set -> calls L1 synop_compute::dequantize(ctx, weight) live!
   }
 
   class ParamSnapshotDeltaAnalyzer <<rust, struct, Send + Sync, impl 154::AnalyzerPlugin (0 E0191)>> #DBEAFE;line:2563EB {

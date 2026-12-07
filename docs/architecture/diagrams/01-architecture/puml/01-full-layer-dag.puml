@@ -23,13 +23,13 @@ package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #F
   component "synop-translate\n(DialectVerifier / IrVersionUpgrader / Zero-Pickle .pt2\nATen-FX / TensorFlow / JAX-StableHLO / ONNX\nSafetensors & GGUF mmap / DLPack v1.3 + DlPackQuantPair)" as TR
 }
 
-package "Layer 4: Model Organization & Runtime State" as L4 #DCFCE7 {
-  component "synop-model\n(NetRegistry / WeightBufferBinder AliasGroupId / StateBank\n4-Domain PrecisionMapManager SSOT / Orthogonal AdapterBank)" as MODEL
+package "Layer 4: Model Organization & Runtime State (Zero-Downcast SPI Interop)" as L4 #DCFCE7 {
+  component "synop-model\n(NetRegistry Zero-Downcast -> L3 ParamOverlay SPI / RoleParamOverlayAdapter\nWeightBufferBinder AliasGroupId + QuantizedMemoryWeightSource & Split-Scale Safetensors [FLAG_CUSTOM_QUANT]\nStateBank | 4-Domain PrecisionMapManager [from_layer0_policy -> L0 AccumPolicy + CustomQuant + L3b SQNR]\nOrthogonal AdapterBank [QLoRA/DoRA over Frozen BlockQuantized & CustomQuant] | ModalityRouter Overlay SPI)" as MODEL
 }
 
-package "Layer 3: Neural Computation & General Introspection" as L3 #ECFCCB {
-  component "synop-nn\n(Immutable PathRegistry / BlockMaskSpec / ForwardHints\nDual Autograd + SplitVjpBundle / Dense Arena Region SSA IR\nPure Rust SymEngine / GuardProgram / SynopModelContainer)" as NN
-  component "synop-inspect\n(ActiveSessionRegistry / Early HES & CuspyBuffers / RCU DWARF\nPreSync-PostSync GradTap / MTA ReduceOp::Max\nN-Shadow SQNR / 08::RematCostProfile DIP / Plugin VTable)" as INSP
+package "Layer 3: Neural Computation & General Introspection (Unified L0/L1/L2 Interop)" as L3 #ECFCCB {
+  component "synop-nn\n(Immutable PathRegistry | Open ParamOverlay SPI [17/17 UnaryModules] | BlockMaskSpec / ForwardHints\nL2 FP64 Householder QR init::orthogonal | Linear::quantize_block / quantize_custom [quant_matmul]\nDual Autograd + SplitVjpBundle + F64 IftSolver | Dense Arena Region SSA IR / Pure Rust SymEngine\nsynop-graph: L1 ServiceMap + get_or_compile_source + OOT DomainRoute/host_bridge + AOT Container v2 Split-Scale)" as NN
+  component "synop-inspect\n(ActiveSessionRegistry / Early HES & CuspyBuffers / RCU DWARF\nFLAG_ALLOW_EXPLICIT_DEQUANT -> L1 dequantize() | PreSync-PostSync GradTap / MTA ReduceOp::Max\nN-Shadow SQNR [with_custom_quants -> CustomQuant] / 08::RematCostProfile DIP / Plugin VTable)" as INSP
 }
 
 package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep, Zero Hardcoded CUDA Branches)" as L2 #FFEDD5 {

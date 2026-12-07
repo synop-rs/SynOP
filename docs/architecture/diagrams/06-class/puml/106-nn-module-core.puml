@@ -30,12 +30,24 @@ package "crates/synop-nn/src/module/core.rs (10 Concrete Types · 4 Traits 0 E01
     implemented by all stateless, stateful, container & loss modules
   }
 
-  interface UnaryModule <<rust, trait, extends Module, dyn-compatible, 0 E0191, Send + Sync (P6-R1 / D1)>> #E0E7FF;line:4F46E5 {
+  interface UnaryModule <<rust, trait, extends Module, dyn-compatible, 0 E0191, Send + Sync (17/17 ParamOverlay SPI)>> #E0E7FF;line:4F46E5 {
     +forward(&self, input: Tensor, hints: &ForwardHints<'_>): Result<Tensor, NnError>
+    +forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor): ComputeResult<DenseTensor>
+    +forward_infer_with_overlay(&self, ctx: &ComputeContext, x: &DenseTensor,\n    prefix: &str, overlay: &dyn ParamOverlay): ComputeResult<DenseTensor>  [17/17 UnaryModules]
     --
-    .. Single-Tensor Pure Functional Forward (0 Assoc Types) ..
-    Object-safe Box<dyn UnaryModule> for Sequential & ResidualBlock;
-    eliminates rustc E0191 across Module / MessagePassing / Recurrence / SNN
+    .. Single-Tensor Pure Functional Forward + Open ParamOverlay SPI ..
+    Object-safe Box/Arc<dyn UnaryModule> for Sequential, ResidualBlock & L4 NetRegistry;
+    eliminates rustc E0191 AND L4 downcast_ref::<Linear>() across all 17 parameterized modules
+  }
+
+  interface ParamOverlay <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, L3a Live Overlay SPI>> #FEF3C7;line:D97706 {
+    +resolve(&self, ctx: &ComputeContext, rel_path: &str, base: &DenseTensor): ComputeResult<DenseTensor>
+    +join_param_path(prefix: &str, leaf: &str): String  [canonical '.' path joiner]
+    +NoopParamOverlay: impl ParamOverlay  [identity fallback]
+    --
+    .. Open L3a Parameter Overlay SPI (Consumed by L4 RoleParamOverlayAdapter) ..
+    Resolves AdapterBank LoRA/DoRA/Steering & ParamTransform recursively through
+    Sequential / ResidualBlock / Linear / Norm / Conv1d-3d / DeformConv2d / SpectralConv1d / SsmBlock
   }
 
   interface ParamOverlayResolver <<rust, trait, dyn-compatible, 0 E0191, Send + Sync, Gate 0 DIP #3 (P6-R7)>> #FEF3C7;line:D97706 {
@@ -189,6 +201,7 @@ Module ..> NamedParamRef : "named_params()"
 ModuleWalkVisitor ..> Parameter : "on_param()"
 NamedParamRef o-- Parameter : "param: &'a Parameter"
 Parameter ..> ParamOverlayResolver : "resolve_with(hints)\nvia ForwardHints"
+UnaryModule ..> ParamOverlay : "forward_infer_with_overlay\n(17/17 modules, 0 downcast)"
 Parameter ..> NnError : "R6 / FP32 pin /\n1-shot CAS Err"
 
 Sequential ..|> UnaryModule : "impl"

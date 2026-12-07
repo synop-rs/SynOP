@@ -28,6 +28,7 @@ package "crates/synop-model/src/modality.rs (EXACT 10 Concrete Types · 6 Modali
     +{static} new(instance: Arc<ModelInstance>, codecs: Arc<ModalityCodecRegistry>,\n    bridges: Vec<EncoderProjectorBridge>, default_backbone_role: NetRole): ModelResult<Self>
     +bridge_for(&self, kind: ModalityKind): Option<&#38;EncoderProjectorBridge>  [O(log 6)]
     +encode_and_project(&self, items: &[(ModalityPayload, ModalityHash)],\n    state: Option<&#38;mut ModelStateContainer>, hints: &ForwardHints<'_>): ModelResult<EncodedModalityBatch>
+    +encode_and_project_with_overlay(&self, ctx: &ComputeContext, items: &[(ModalityPayload, ModalityHash)],\n    state: Option<&#38;mut ModelStateContainer>, overlay: Option<&#38;dyn ParamOverlayResolver>): ModelResult<EncodedModalityBatch>
     +encode_raw_and_project(&self, raw_items: &[(ModalityKind, &[u8])],\n    state: Option<&#38;mut ModelStateContainer>, hints: &ForwardHints<'_>): ModelResult<EncodedModalityBatch>
     +decode_output(&self, kind: ModalityKind, output: &Tensor, out_bytes: &mut Vec<u8>): ModelResult<()>
     +codecs(&self): &Arc<ModalityCodecRegistry> | +instance(&self): &Arc<ModelInstance>
@@ -60,6 +61,7 @@ package "crates/synop-model/src/modality.rs (EXACT 10 Concrete Types · 6 Modali
     +const with_state_slot(self, key: StateSlotKey): Self
     +validate_against_registry(&self, registry: &NetRegistry): ModelResult<()>
     +execute(&self, instance: &ModelInstance, payload: &ModalityPayload,\n    mm_hash: ModalityHash, token_offset: u32, state: Option<&#38;mut ModelStateContainer>,\n    hints: &ForwardHints<'_>): ModelResult<(Tensor, ModalitySpanHeader)>
+    +execute_with_overlay(&self, ctx: &ComputeContext, instance: &ModelInstance,\n    payload: &ModalityPayload, mm_hash: ModalityHash, token_offset: u32,\n    state: Option<&#38;mut ModelStateContainer>, overlay: Option<&#38;dyn ParamOverlayResolver>)\n    : ModelResult<(DenseTensor, ModalitySpanHeader)>  [routes encoder/projector via L3 ParamOverlay SPI]
   }
 
   ' Row 2: Two 0-E0191 Codec Plugin Traits & Unified Projected Sequence Batch

@@ -14,9 +14,9 @@ rectangle "IOpSchemaSpec\n(define_opset! / OpFlags(u64)\nOpDomainTag::oot() / CO
 rectangle "IHardwareDevice &\nICollectiveDriver\n(13-Row PAL / CPU / GPU / OOT)" <<interface>> as I_HAL #FFFFFF
 rectangle "IUnifiedCompute &\nIComputeBackendSpi\n(ServiceMap / DomainRoute)" <<interface>> as I_COMP #FFFFFF
 rectangle "ITensorApi &\nILinalg/Sparse SPI\n(1x FP64 cuSOLVER / CSR)" <<interface>> as I_TENS #FFFFFF
-rectangle "INeuralJit &\nIAutogradEngine\n(PathRegistry / SSA IR)" <<interface>> as I_NN #FFFFFF
-rectangle "IProbeInspect &\nIProbeSessionStream\n(GradTap / N-Shadow SQNR)" <<interface>> as I_INSP #FFFFFF
-rectangle "IModelRuntime &\nIWeightBufferView\n(StateBank / PrecisionMap)" <<interface>> as I_MOD #FFFFFF
+rectangle "INeuralJit &\nIParamOverlaySpi\n(PathRegistry / 17/17 Unary\nL2 QR / AOT v2 Split-Scale)" <<interface>> as I_NN #FFFFFF
+rectangle "IProbeInspect &\nIQuantFeedback\n(L1 Dequant / CustomQuant SQNR)" <<interface>> as I_INSP #FFFFFF
+rectangle "IModelRuntime &\nIWeightBufferView\n(Zero-Downcast QLoRA /\nL0 AccumPolicy / ModalityOverlay)" <<interface>> as I_MOD #FFFFFF
 rectangle "IServingCore &\nIKvCacheControl\n(PagedKV / Disagg RDMA)" <<interface>> as I_SRV #FFFFFF
 rectangle "IFrameworkControl &\nICheckpointLifecycle\n(Train / DCP / Elastic)" <<interface>> as I_FW #FFFFFF
 rectangle "IMlTranslator &\nIDlPackV13Bridge\n(.pt2 / ONNX / GGUF)" <<interface>> as I_TR #FFFFFF

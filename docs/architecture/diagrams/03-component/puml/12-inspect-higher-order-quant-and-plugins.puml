@@ -5,14 +5,16 @@ skinparam shadowing false
 skinparam roundcorner 6
 skinparam componentStyle uml2
 skinparam defaultFontName "DejaVu Sans"
+skinparam nodesep 55
+skinparam ranksep 55
 
-interface "IHigherOrderAnalyzer\n(jacobian_spectrum / hessian_top_k / fisher\ngnn_oversquash_jvp / deform_erf_jvp)" as I_HO
-interface "IQuantFeedback\n(layer_sqnr_report / recommend_precision_map [-> L4 13]\nbuild_remat_cost_profile() -> 08::RematCostProfile [DIP]\nemit_domain_forensics() [-> L6 19::PolicyGuardEngine])" as I_QF
-interface "ICustomPluginRegistry\n(register_rust_plugin /\nregister_c_abi_plugin [Versioned VTable])" as I_PLG
-interface "IDiffOracle\n(linearize_jvp / chunk_vmap_vjp / hvp_fn\nfrom 08::synop-nn L3a)" as I_DO #ECFCCB
-interface "IProbeSessionStream\n(OnlineReduceSink / _field_union Plan Merge\nfrom Component 10)" as I_PSTR #FEF9C3
-interface "ILinalgApi\n(from 06::synop-tensor L2)" as I_L2 #FFEDD5
-interface "INumericSpec\n(from 01::synop-dtype)" as I_DT #E2E8F0
+rectangle "IHigherOrderAnalyzer\n(jacobian_spectrum / hessian_top_k / fisher\ngnn_oversquash_jvp / deform_erf_jvp)" <<interface>> as I_HO #FFFFFF
+rectangle "IQuantFeedback\n(layer_sqnr_report [Block + CustomQuant] / recommend_precision_map [-> L4 13]\nbuild_remat_cost_profile() -> 08::RematCostProfile [DIP]\nemit_domain_forensics() [-> L6 19::PolicyGuardEngine])" <<interface>> as I_QF #FFFFFF
+rectangle "ICustomPluginRegistry\n(register_rust_plugin /\nregister_c_abi_plugin [Versioned VTable])" <<interface>> as I_PLG #FFFFFF
+rectangle "IDiffOracle\n(linearize_jvp / chunk_vmap_vjp / hvp_fn\nfrom 08::synop-nn L3a)" <<interface>> as I_DO #ECFCCB
+rectangle "IProbeSessionStream\n(OnlineReduceSink / _field_union Plan Merge\nfrom Component 10)" <<interface>> as I_PSTR #FEF9C3
+rectangle "ILinalgApi & L1 Dequant\n(from 06::synop-tensor L2 +\n04::synop-compute::dequantize)" <<interface>> as I_L2 #FFEDD5
+rectangle "INumericSpec\n(StorageFormat / CustomQuantRegistry\nfrom 01::synop-dtype)" <<interface>> as I_DT #E2E8F0
 
 package "synop-inspect::extended (Matrix-Free 2nd-Order, N-Shadow Quant, Domain Forensics & Plugins)" #FEF9C3 {
 
@@ -27,7 +29,7 @@ package "synop-inspect::extended (Matrix-Free 2nd-Order, N-Shadow Quant, Domain 
   package "2. Activation Calibration & Single-Pass N-Shadow Quant Forensics" #DCFCE7 {
     component "ActivationDistributionProbe\n(Decoupled From Weight State — Zero Module Buffer Pollution\nOn-Device Single-Pass Welford (Mean / Var / Kurtosis)\nGPU Histogram / KL / Quantile + 0-Channel Guarded Outlier Ratio\nStatic/Dynamic Volatility & In/Out Channel Equalization)" as A_DIST
     component "RepresentationSimilarityProbe\n(Linear CKA / Cross-Layer Cosine /\nResidual Stream Output Projection)" as A_SIM
-    component "QuantSensitivityForensics\n(Single-Pass IR-Woven Error-Isolated N-Shadow Layer SQNR:\nFP32 Accum + eps-Guard, O(1) Memory, Residual / SwiGLU / MoE Ready\nZero deepcopy / FX recompile / Unbounded GPU Output Logging\nEmits LayerQuantMetrics & Unidirectional 08::RematCostProfile DIP)" as A_QNT
+    component "QuantSensitivityForensics\n(Single-Pass IR-Woven Error-Isolated N-Shadow Layer SQNR:\nFP32 Accum + eps-Guard, O(1) Memory, Residual / SwiGLU / MoE Ready\nwith_custom_quants(&[CustomQuantId]) -> CustomQuantMetrics & StorageFormat::CustomQuant Rec\nFLAG_ALLOW_EXPLICIT_DEQUANT -> Live L1 synop_compute::dequantize() Gate\nEmits LayerQuantMetrics & Unidirectional 08::RematCostProfile DIP)" as A_QNT
     A_DIST -[hidden]-> A_SIM
     A_SIM -[hidden]-> A_QNT
   }

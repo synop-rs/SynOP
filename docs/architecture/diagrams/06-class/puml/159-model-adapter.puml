@@ -98,6 +98,7 @@ package "crates/synop-model/src/adapter.rs (EXACT 8 Concrete Types · Gate 0 DIP
     +{static} new_steering(spec: AdapterWeightSpec, vector: Tensor): ModelResult<Self>
     +validate_against_base(&self, base_desc: &ParamDescriptor): ModelResult<()>
     +compose_onto_base(&self, base: &Tensor, hints: &ForwardHints<'_>): ModelResult<Tensor>
+    -ensure_dense_f32_for_compose(ctx, base): ModelResult<DenseTensor>  [L1 dequantize() for frozen BlockQuantized & CustomQuant; 0B base mut]
     +raw_ab_device_ptrs(&self): ModelResult<(u64, u64)>  [zero-sync ptr handoff -> L5 167]
   }
 

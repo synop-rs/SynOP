@@ -126,10 +126,13 @@ package "crates/synop-model/src/weights.rs (EXACT 7 Concrete Types · Strict 3-W
     +shard_index: u16 [@44..46]
     +flags: u16 [@46..48]
     --
-    +{static} FLAG_MMAP_ZERO_COPY=1 shl 0 | FLAG_TIED_ALIAS=1 shl 1 | FLAG_READ_ONLY=1 shl 2
-    +{static} FLAG_HAS_ZERO_POINT=1 shl 3 | FLAG_HAS_SECONDARY_SCALE=1 shl 4
+    +{static} FLAG_MMAP_ZERO_COPY=1 shl 0 | FLAG_TIED_ALIAS=1 shl 1 | FLAG_CUSTOM_QUANT=1 shl 2
+    +{static} FLAG_READ_ONLY=1 shl 3 | FLAG_HAS_ZERO_POINT=1 shl 4 | FLAG_HAS_SECONDARY_SCALE=1 shl 5
     +checked_data_end(&self): ModelResult<u64>
     +checked_scale_end(&self): ModelResult<u64>
+    .. Split-Scale Hydration Sources (Exact 48B Preserved) ..
+    +SafetensorsWeightSource: split quant_scales + quant_tensor_scale -> from_raw_bytes_with_scales
+    +QuantizedMemoryWeightSource: impl WeightSource (in-memory BlockQuantized & CustomQuant hydration)
   }
 }
 

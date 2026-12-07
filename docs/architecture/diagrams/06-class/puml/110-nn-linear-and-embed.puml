@@ -32,6 +32,10 @@ package "crates/synop-nn/src/module/linear_and_embed.rs (EXACT 11 Concrete Types
     --
     +{static} new_dense(in_f: usize, out_f: usize, bias: bool, dtype: ScalarDType,\n    device: DeviceHandle, alias_group: Option<AliasGroupId>): Result<Self, NnError>
     +{static} new_quantized(in_f: usize, out_f: usize, bias: bool,\n    quant_spec: LogicalBlockQuantSpec, device: DeviceHandle,\n    alias_group: Option<AliasGroupId>): Result<Self, NnError>
+    +quantize_block(&self, ctx: &ComputeContext, scheme: QuantScheme): ComputeResult<Self>
+    +quantize_custom(&self, ctx: &ComputeContext, id: CustomQuantId): ComputeResult<Self>
+    +forward_infer_with_weights(&self, ctx: &ComputeContext, x: &DenseTensor,\n    w: &DenseTensor, b: Option<&#38;DenseTensor>): ComputeResult<DenseTensor>  [quant_matmul / matmul_typed]
+    +forward_infer_with_overlay(&self, ctx: &ComputeContext, x: &DenseTensor,\n    prefix: &str, overlay: &dyn ParamOverlay): ComputeResult<DenseTensor>
     +with_epilogue(self, epilogue: EpilogueKind): Result<Self, NnError>
     +weight_param(&self): &Parameter | +bias_param(&self): Option<&#38;Parameter>
     +quant_spec(&self): Option<&#38;LogicalBlockQuantSpec> | +weight_format(&self): StorageFormat
