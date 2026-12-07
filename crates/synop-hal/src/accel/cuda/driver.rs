@@ -95,6 +95,12 @@ type CuLaunchKernelFn = unsafe extern "C" fn(
     *mut *mut c_void,
     *mut *mut c_void,
 ) -> c_int;
+type CuStreamBeginCaptureV2Fn = unsafe extern "C" fn(usize, c_int) -> c_int;
+type CuStreamEndCaptureFn = unsafe extern "C" fn(usize, *mut usize) -> c_int;
+type CuGraphInstantiateWithFlagsFn = unsafe extern "C" fn(*mut usize, usize, u64) -> c_int;
+type CuGraphLaunchFn = unsafe extern "C" fn(usize, usize) -> c_int;
+type CuGraphDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+type CuGraphExecDestroyFn = unsafe extern "C" fn(usize) -> c_int;
 type CuGetErrorNameFn = unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int;
 
 // NVRTC runtime compiler C ABI
@@ -277,10 +283,16 @@ pub struct CudaDriverApiVTable {
     cu_event_record: CuEventRecordFn,
     cu_event_query: CuEventQueryFn,
     cu_event_elapsed_time: CuEventElapsedTimeFn,
-    cu_module_load_data_ex: CuModuleLoadDataExFn,
-    cu_module_unload: CuModuleUnloadFn,
-    cu_module_get_function: CuModuleGetFunctionFn,
-    cu_launch_kernel: CuLaunchKernelFn,
+    pub(crate) cu_module_load_data_ex: CuModuleLoadDataExFn,
+    pub(crate) cu_module_unload: CuModuleUnloadFn,
+    pub(crate) cu_module_get_function: CuModuleGetFunctionFn,
+    pub(crate) cu_launch_kernel: CuLaunchKernelFn,
+    pub(crate) cu_stream_begin_capture_v2: CuStreamBeginCaptureV2Fn,
+    pub(crate) cu_stream_end_capture: CuStreamEndCaptureFn,
+    pub(crate) cu_graph_instantiate_with_flags: CuGraphInstantiateWithFlagsFn,
+    pub(crate) cu_graph_launch: CuGraphLaunchFn,
+    pub(crate) cu_graph_destroy: CuGraphDestroyFn,
+    pub(crate) cu_graph_exec_destroy: CuGraphExecDestroyFn,
     cu_get_error_name: Option<CuGetErrorNameFn>,
     /// RFC 1857 LAST field: `libcuda.so.1` unloads only after every context/handle has dropped.
     _lib: Arc<DynamicLib>,
@@ -396,6 +408,12 @@ impl CudaDriverApiVTable {
             cu_module_unload: load_fn!(c"cuModuleUnload", c"cuModuleUnload", CuModuleUnloadFn),
             cu_module_get_function: load_fn!(c"cuModuleGetFunction", c"cuModuleGetFunction", CuModuleGetFunctionFn),
             cu_launch_kernel: load_fn!(c"cuLaunchKernel", c"cuLaunchKernel", CuLaunchKernelFn),
+            cu_stream_begin_capture_v2: load_fn!(c"cuStreamBeginCapture", c"cuStreamBeginCapture_v2", CuStreamBeginCaptureV2Fn),
+            cu_stream_end_capture: load_fn!(c"cuStreamEndCapture", c"cuStreamEndCapture", CuStreamEndCaptureFn),
+            cu_graph_instantiate_with_flags: load_fn!(c"cuGraphInstantiateWithFlags", c"cuGraphInstantiateWithFlags", CuGraphInstantiateWithFlagsFn),
+            cu_graph_launch: load_fn!(c"cuGraphLaunch", c"cuGraphLaunch", CuGraphLaunchFn),
+            cu_graph_destroy: load_fn!(c"cuGraphDestroy", c"cuGraphDestroy", CuGraphDestroyFn),
+            cu_graph_exec_destroy: load_fn!(c"cuGraphExecDestroy", c"cuGraphExecDestroy", CuGraphExecDestroyFn),
             cu_get_error_name,
             _lib: lib,
         };
@@ -1203,6 +1221,18 @@ impl CudaDevice {
 
     pub fn default_stream(&self) -> Arc<CudaStream> {
         Arc::clone(&self.default_stream)
+    }
+
+    pub(crate) fn primary_ctx(&self) -> Arc<CudaPrimaryContext> {
+        Arc::clone(&self.primary_ctx)
+    }
+
+    pub(crate) fn driver_vtable(&self) -> Arc<CudaDriverApiVTable> {
+        Arc::clone(&self.vtable)
+    }
+
+    pub(crate) fn fork_epoch(&self) -> ForkEpochStamp {
+        self.fork_epoch
     }
 
     /// Queries `(free_bytes, total_bytes)` on this GPU via `cuMemGetInfo_v2`.

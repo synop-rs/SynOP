@@ -1,0 +1,684 @@
+//! Module `058`: Runtime-loaded `libcublasLt.so.12` Tensor Core GEMM (`F32`/`F16`/`BF16`/`FP8 E4M3FN`)
+//! and CUDA Graph Capture/Replay (`CudaGraphService`, `CudaGraphExec`).
+
+use core::ffi::{c_int, c_void};
+use core::sync::atomic::{AtomicU64, Ordering};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use synop_dtype::ScalarDType;
+
+use crate::accel::cuda::driver::{
+    CudaDevice, CudaDriverApiVTable, CudaError, CudaPrimaryContext, CudaStream,
+};
+use crate::core::{
+    AllocHint, DeviceBuffer, DeviceHandle, ExecutionStream, HalError, HalResult, HardwareDevice,
+};
+use crate::pal::{DriverProbeResult, DriverProbeSpec, DynamicLib, ForkEpochStamp, LibrarySearchPolicy};
+
+// CUDA 12.x cuBLASLt C ABI constants (verified against /usr/local/cuda/include/{cublasLt,library_types}.h)
+const CUBLAS_STATUS_SUCCESS: c_int = 0;
+const CUDA_R_32F: c_int = 0;
+const CUDA_R_16F: c_int = 2;
+const CUDA_R_16BF: c_int = 14;
+const CUDA_R_8F_E4M3: c_int = 28;
+const CUDA_R_8F_E5M2: c_int = 29;
+const CUBLAS_COMPUTE_32F: c_int = 68;
+const CUBLAS_COMPUTE_32F_FAST_TF32: c_int = 77;
+const CUBLAS_OP_N: i32 = 0;
+const CUBLAS_OP_T: i32 = 1;
+const CUBLASLT_MATMUL_DESC_TRANSA: c_int = 3;
+const CUBLASLT_MATMUL_DESC_TRANSB: c_int = 4;
+const CUBLASLT_MATMUL_DESC_A_SCALE_POINTER: c_int = 17;
+const CUBLASLT_MATMUL_DESC_B_SCALE_POINTER: c_int = 18;
+const CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES: c_int = 1;
+const CU_STREAM_CAPTURE_MODE_THREAD_LOCAL: c_int = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CublasLtMatmulAlgo {
+    data: [u64; 8],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CublasLtMatmulHeuristicResult {
+    algo: CublasLtMatmulAlgo,
+    workspace_size: usize,
+    state: c_int,
+    waves_count: f32,
+    reserved: [c_int; 4],
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<CublasLtMatmulAlgo>() == 64);
+    assert!(core::mem::size_of::<CublasLtMatmulHeuristicResult>() == 96);
+};
+
+type CublasLtCreateFn = unsafe extern "C" fn(*mut usize) -> c_int;
+type CublasLtDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+type CublasLtGetVersionFn = unsafe extern "C" fn() -> usize;
+type CublasLtMatmulDescCreateFn = unsafe extern "C" fn(*mut usize, c_int, c_int) -> c_int;
+type CublasLtMatmulDescDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+type CublasLtMatmulDescSetAttributeFn =
+    unsafe extern "C" fn(usize, c_int, *const c_void, usize) -> c_int;
+type CublasLtMatrixLayoutCreateFn =
+    unsafe extern "C" fn(*mut usize, c_int, u64, u64, i64) -> c_int;
+type CublasLtMatrixLayoutDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+type CublasLtMatmulPreferenceCreateFn = unsafe extern "C" fn(*mut usize) -> c_int;
+type CublasLtMatmulPreferenceDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+type CublasLtMatmulPreferenceSetAttributeFn =
+    unsafe extern "C" fn(usize, c_int, *const c_void, usize) -> c_int;
+type CublasLtMatmulAlgoGetHeuristicFn = unsafe extern "C" fn(
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    c_int,
+    *mut CublasLtMatmulHeuristicResult,
+    *mut c_int,
+) -> c_int;
+type CublasLtMatmulFn = unsafe extern "C" fn(
+    usize,
+    usize,
+    *const c_void,
+    *const c_void,
+    usize,
+    *const c_void,
+    usize,
+    *const c_void,
+    *const c_void,
+    usize,
+    *mut c_void,
+    usize,
+    *const CublasLtMatmulAlgo,
+    *mut c_void,
+    usize,
+    usize,
+) -> c_int;
+
+// ============================================================================
+// CublasLtApiVTable (Dynamic libcublasLt.so.12, RFC 1857 _lib LAST)
+// ============================================================================
+
+pub struct CublasLtApiVTable {
+    pub cublas_lt_version: usize,
+    create: CublasLtCreateFn,
+    destroy: CublasLtDestroyFn,
+    matmul_desc_create: CublasLtMatmulDescCreateFn,
+    matmul_desc_destroy: CublasLtMatmulDescDestroyFn,
+    matmul_desc_set_attr: CublasLtMatmulDescSetAttributeFn,
+    matrix_layout_create: CublasLtMatrixLayoutCreateFn,
+    matrix_layout_destroy: CublasLtMatrixLayoutDestroyFn,
+    pref_create: CublasLtMatmulPreferenceCreateFn,
+    pref_destroy: CublasLtMatmulPreferenceDestroyFn,
+    pref_set_attr: CublasLtMatmulPreferenceSetAttributeFn,
+    algo_get_heuristic: CublasLtMatmulAlgoGetHeuristicFn,
+    matmul: CublasLtMatmulFn,
+    _lib: Arc<DynamicLib>,
+}
+
+// SAFETY: cuBLASLt API entry points are immutable process-global function pointers.
+unsafe impl Send for CublasLtApiVTable {}
+unsafe impl Sync for CublasLtApiVTable {}
+
+impl CublasLtApiVTable {
+    pub const PROBE_SPEC: DriverProbeSpec = DriverProbeSpec {
+        driver_name: "cublasLt",
+        linux_candidates: &[
+            "libcublasLt.so.12",
+            "/usr/local/cuda/lib64/libcublasLt.so.12",
+            "/usr/local/cuda-12.4/targets/x86_64-linux/lib/libcublasLt.so.12",
+            "libcublasLt.so",
+        ],
+        windows_candidates: &["cublasLt64_12.dll"],
+        macos_candidates: &[],
+        required_symbols: &[
+            c"cublasLtCreate",
+            c"cublasLtDestroy",
+            c"cublasLtMatmul",
+            c"cublasLtMatmulAlgoGetHeuristic",
+        ],
+        abi_probe_fn: None,
+        min_abi_version: 1,
+        policy: LibrarySearchPolicy::SystemAndBundled,
+    };
+
+    pub fn probe_and_load() -> Result<Option<Arc<Self>>, CudaError> {
+        let lib = match Self::PROBE_SPEC.probe() {
+            DriverProbeResult::Found { lib, .. } => lib,
+            DriverProbeResult::NotInstalled { .. } => return Ok(None),
+            DriverProbeResult::IncompatibleAbi { .. } => return Ok(None),
+        };
+        let r = lib.resolver();
+        // SAFETY: exact NVIDIA cuBLASLt 12.x C ABI signatures.
+        unsafe {
+            let get_ver: Option<CublasLtGetVersionFn> = r.resolve_optional_fn(c"cublasLtGetVersion");
+            let cublas_lt_version = get_ver.map(|f| f()).unwrap_or(120000);
+            Ok(Some(Arc::new(Self {
+                cublas_lt_version,
+                create: r.resolve_fn(c"cublasLtCreate").map_err(CudaError::DriverNotFound)?,
+                destroy: r.resolve_fn(c"cublasLtDestroy").map_err(CudaError::DriverNotFound)?,
+                matmul_desc_create: r
+                    .resolve_fn(c"cublasLtMatmulDescCreate")
+                    .map_err(CudaError::DriverNotFound)?,
+                matmul_desc_destroy: r
+                    .resolve_fn(c"cublasLtMatmulDescDestroy")
+                    .map_err(CudaError::DriverNotFound)?,
+                matmul_desc_set_attr: r
+                    .resolve_fn(c"cublasLtMatmulDescSetAttribute")
+                    .map_err(CudaError::DriverNotFound)?,
+                matrix_layout_create: r
+                    .resolve_fn(c"cublasLtMatrixLayoutCreate")
+                    .map_err(CudaError::DriverNotFound)?,
+                matrix_layout_destroy: r
+                    .resolve_fn(c"cublasLtMatrixLayoutDestroy")
+                    .map_err(CudaError::DriverNotFound)?,
+                pref_create: r
+                    .resolve_fn(c"cublasLtMatmulPreferenceCreate")
+                    .map_err(CudaError::DriverNotFound)?,
+                pref_destroy: r
+                    .resolve_fn(c"cublasLtMatmulPreferenceDestroy")
+                    .map_err(CudaError::DriverNotFound)?,
+                pref_set_attr: r
+                    .resolve_fn(c"cublasLtMatmulPreferenceSetAttribute")
+                    .map_err(CudaError::DriverNotFound)?,
+                algo_get_heuristic: r
+                    .resolve_fn(c"cublasLtMatmulAlgoGetHeuristic")
+                    .map_err(CudaError::DriverNotFound)?,
+                matmul: r.resolve_fn(c"cublasLtMatmul").map_err(CudaError::DriverNotFound)?,
+                _lib: lib,
+            })))
+        }
+    }
+
+    pub fn check_status(&self, status: c_int, op: &'static str) -> Result<(), CudaError> {
+        if status == CUBLAS_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(CudaError::ApiError {
+                op,
+                code: status,
+                name: format!("CUBLAS_STATUS_{status}").into_boxed_str(),
+            })
+        }
+    }
+}
+
+fn scalar_dtype_to_cuda_data_type(dt: ScalarDType) -> Result<c_int, HalError> {
+    match dt {
+        ScalarDType::F32 => Ok(CUDA_R_32F),
+        ScalarDType::F16 => Ok(CUDA_R_16F),
+        ScalarDType::BF16 => Ok(CUDA_R_16BF),
+        ScalarDType::F8E4M3FN => Ok(CUDA_R_8F_E4M3),
+        ScalarDType::F8E5M2 => Ok(CUDA_R_8F_E5M2),
+        _ => Err(HalError::InvalidArgument {
+            op: "CudaBlasService",
+            reason: "unsupported ScalarDType for cuBLASLt GEMM",
+        }),
+    }
+}
+
+// ============================================================================
+// CudaBlasService (cuBLASLt Tensor Core GEMM with 256-entry Heuristic LRU)
+// ============================================================================
+
+/// High-performance runtime-loaded cuBLASLt GEMM service (F32/TF32/F16/BF16/FP8 E4M3FN).
+pub struct CudaBlasService {
+    device: DeviceHandle,
+    sm_arch: u32,
+    lt_handle: usize,
+    workspace: Box<dyn DeviceBuffer>,
+    algo_lru: Mutex<VecDeque<(u64, CublasLtMatmulAlgo)>>,
+    fork_epoch: ForkEpochStamp,
+    primary_ctx: Arc<CudaPrimaryContext>,
+    _driver_vtable: Arc<CudaDriverApiVTable>,
+    lt_vtable: Arc<CublasLtApiVTable>,
+}
+
+// SAFETY: `lt_handle` and `workspace` are synchronized via `CudaPrimaryContext` + CUDA stream ordering.
+unsafe impl Send for CudaBlasService {}
+unsafe impl Sync for CudaBlasService {}
+
+impl CudaBlasService {
+    /// Creates a `CudaBlasService` with an explicit lightweight workspace (default 2 MiB to minimize VRAM footprint).
+    pub fn new(dev: &CudaDevice, workspace_bytes: usize) -> HalResult<Option<Arc<Self>>> {
+        let Some(lt_vtable) =
+            CublasLtApiVTable::probe_and_load().map_err(|e| e.into_hal(dev.handle()))?
+        else {
+            return Ok(None);
+        };
+        let primary_ctx = dev.primary_ctx();
+        primary_ctx.bind_current().map_err(|e| e.into_hal(dev.handle()))?;
+        let mut lt_handle: usize = 0;
+        // SAFETY: primary context is bound.
+        let st = unsafe { (lt_vtable.create)(&mut lt_handle) };
+        lt_vtable
+            .check_status(st, "cublasLtCreate")
+            .map_err(|e| e.into_hal(dev.handle()))?;
+
+        let ws_len = workspace_bytes.max(1024 * 1024);
+        let workspace = dev.allocate(ws_len, 256, AllocHint::device_local())?;
+
+        Ok(Some(Arc::new(Self {
+            device: dev.handle(),
+            sm_arch: dev.sm_arch(),
+            lt_handle,
+            workspace,
+            algo_lru: Mutex::new(VecDeque::with_capacity(64)),
+            fork_epoch: dev.fork_epoch(),
+            primary_ctx,
+            _driver_vtable: dev.driver_vtable(),
+            lt_vtable,
+        })))
+    }
+
+    pub const fn supports_fp8(&self) -> bool {
+        self.sm_arch >= 89
+    }
+
+    pub fn version(&self) -> usize {
+        self.lt_vtable.cublas_lt_version
+    }
+
+    /// Executes row-major GEMM `D[M, N] = alpha * A[M, K] * B_mat + beta * D[M, N]` via cuBLASLt.
+    ///
+    /// - When `b_row_major_transposed == false`: `B_mat = B[K, N]` (row-major).
+    /// - When `b_row_major_transposed == true`: `B_mat = B_t[N, K]^T` (required for Ada SM 8.9 FP8 `TN` Tensor Cores!).
+    /// - Optional `a_scale_dev` & `b_scale_dev`: single `f32` device pointers for FP8 per-tensor scaling.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gemm_row_major(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: ScalarDType,
+        b_dtype: ScalarDType,
+        d_dtype: ScalarDType,
+        b_row_major_transposed: bool,
+        allow_tf32: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b: &dyn DeviceBuffer,
+        beta: f32,
+        d: &dyn DeviceBuffer,
+        a_scale_dev: Option<&dyn DeviceBuffer>,
+        b_scale_dev: Option<&dyn DeviceBuffer>,
+    ) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let cu_stream = stream
+            .downcast_ref::<CudaStream>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CudaBlasService::gemm_row_major",
+                reason: "stream is not a CudaStream",
+            })?;
+
+        let ta = scalar_dtype_to_cuda_data_type(a_dtype)?;
+        let tb = scalar_dtype_to_cuda_data_type(b_dtype)?;
+        let td = scalar_dtype_to_cuda_data_type(d_dtype)?;
+        let compute_type = if allow_tf32 && a_dtype == ScalarDType::F32 && b_dtype == ScalarDType::F32 {
+            CUBLAS_COMPUTE_32F_FAST_TF32
+        } else {
+            CUBLAS_COMPUTE_32F
+        };
+
+        // Row-major identity: D_row[M, N] = A_row[M, K] * B_eff[K, N]
+        //   <=> D_col[N, M] = op(B_col) * op(A_col)
+        // Here cuBLASLt A-operand = B_col, cuBLASLt B-operand = A_col, C/D-operand = D_col[N, M].
+        let (op_lt_a, lt_a_rows, lt_a_cols, lt_a_ld) = if b_row_major_transposed {
+            // B stored row-major [N, K] == col-major [K, N]; op = T -> [N, K]
+            (CUBLAS_OP_T, k as u64, n as u64, k as i64)
+        } else {
+            // B stored row-major [K, N] == col-major [N, K]; op = N -> [N, K]
+            (CUBLAS_OP_N, n as u64, k as u64, n as i64)
+        };
+        // A stored row-major [M, K] == col-major [K, M]; op = N -> [K, M]
+        let op_lt_b = CUBLAS_OP_N;
+        let (lt_b_rows, lt_b_cols, lt_b_ld) = (k as u64, m as u64, k as i64);
+        let (lt_d_rows, lt_d_cols, lt_d_ld) = (n as u64, m as u64, n as i64);
+
+        let mut op_desc: usize = 0;
+        let mut lay_a: usize = 0;
+        let mut lay_b: usize = 0;
+        let mut lay_d: usize = 0;
+        let mut pref: usize = 0;
+
+        // SAFETY: exact cuBLASLt C ABI descriptor creation & destruction in all exit paths.
+        unsafe {
+            let st = (self.lt_vtable.matmul_desc_create)(&mut op_desc, compute_type, CUDA_R_32F);
+            self.lt_vtable
+                .check_status(st, "cublasLtMatmulDescCreate")
+                .map_err(|e| e.into_hal(self.device))?;
+
+            let res: Result<(), CudaError> = (|| {
+                self.lt_vtable.check_status(
+                    (self.lt_vtable.matmul_desc_set_attr)(
+                        op_desc,
+                        CUBLASLT_MATMUL_DESC_TRANSA,
+                        (&op_lt_a as *const i32) as *const c_void,
+                        core::mem::size_of::<i32>(),
+                    ),
+                    "SetAttr(TRANSA)",
+                )?;
+                self.lt_vtable.check_status(
+                    (self.lt_vtable.matmul_desc_set_attr)(
+                        op_desc,
+                        CUBLASLT_MATMUL_DESC_TRANSB,
+                        (&op_lt_b as *const i32) as *const c_void,
+                        core::mem::size_of::<i32>(),
+                    ),
+                    "SetAttr(TRANSB)",
+                )?;
+
+                // Note: cuBLASLt's A is our B, cuBLASLt's B is our A!
+                if let Some(sb) = b_scale_dev {
+                    let p = sb.raw_ptr() as *const c_void;
+                    self.lt_vtable.check_status(
+                        (self.lt_vtable.matmul_desc_set_attr)(
+                            op_desc,
+                            CUBLASLT_MATMUL_DESC_A_SCALE_POINTER,
+                            (&p as *const *const c_void) as *const c_void,
+                            core::mem::size_of::<*const c_void>(),
+                        ),
+                        "SetAttr(A_SCALE_POINTER)",
+                    )?;
+                }
+                if let Some(sa) = a_scale_dev {
+                    let p = sa.raw_ptr() as *const c_void;
+                    self.lt_vtable.check_status(
+                        (self.lt_vtable.matmul_desc_set_attr)(
+                            op_desc,
+                            CUBLASLT_MATMUL_DESC_B_SCALE_POINTER,
+                            (&p as *const *const c_void) as *const c_void,
+                            core::mem::size_of::<*const c_void>(),
+                        ),
+                        "SetAttr(B_SCALE_POINTER)",
+                    )?;
+                }
+
+                self.lt_vtable.check_status(
+                    (self.lt_vtable.matrix_layout_create)(
+                        &mut lay_a, tb, lt_a_rows, lt_a_cols, lt_a_ld,
+                    ),
+                    "MatrixLayoutCreate(A)",
+                )?;
+                self.lt_vtable.check_status(
+                    (self.lt_vtable.matrix_layout_create)(
+                        &mut lay_b, ta, lt_b_rows, lt_b_cols, lt_b_ld,
+                    ),
+                    "MatrixLayoutCreate(B)",
+                )?;
+                self.lt_vtable.check_status(
+                    (self.lt_vtable.matrix_layout_create)(
+                        &mut lay_d, td, lt_d_rows, lt_d_cols, lt_d_ld,
+                    ),
+                    "MatrixLayoutCreate(D)",
+                )?;
+
+                // Lookup cached heuristic algorithm key.
+                let key = ((m as u64) << 42)
+                    ^ ((n as u64) << 21)
+                    ^ (k as u64)
+                    ^ ((ta as u64) << 56)
+                    ^ ((tb as u64) << 51)
+                    ^ ((td as u64) << 46)
+                    ^ ((b_row_major_transposed as u64) << 63)
+                    ^ ((compute_type as u64) << 36);
+
+                let algo = {
+                    let lru = self.algo_lru.lock().expect("algo_lru poisoned");
+                    lru.iter().find(|(kk, _)| *kk == key).map(|(_, a)| *a)
+                };
+
+                let chosen_algo = match algo {
+                    Some(a) => a,
+                    None => {
+                        self.lt_vtable.check_status(
+                            (self.lt_vtable.pref_create)(&mut pref),
+                            "MatmulPreferenceCreate",
+                        )?;
+                        let ws_sz = self.workspace.byte_len();
+                        self.lt_vtable.check_status(
+                            (self.lt_vtable.pref_set_attr)(
+                                pref,
+                                CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
+                                (&ws_sz as *const usize) as *const c_void,
+                                core::mem::size_of::<usize>(),
+                            ),
+                            "SetAttr(MAX_WORKSPACE)",
+                        )?;
+                        let mut heur = CublasLtMatmulHeuristicResult {
+                            algo: CublasLtMatmulAlgo { data: [0; 8] },
+                            workspace_size: 0,
+                            state: 0,
+                            waves_count: 0.0,
+                            reserved: [0; 4],
+                        };
+                        let mut returned: c_int = 0;
+                        self.lt_vtable.check_status(
+                            (self.lt_vtable.algo_get_heuristic)(
+                                self.lt_handle,
+                                op_desc,
+                                lay_a,
+                                lay_b,
+                                lay_d,
+                                lay_d,
+                                pref,
+                                1,
+                                &mut heur,
+                                &mut returned,
+                            ),
+                            "MatmulAlgoGetHeuristic",
+                        )?;
+                        if returned == 0 || heur.state != CUBLAS_STATUS_SUCCESS {
+                            return Err(CudaError::ApiError {
+                                op: "cublasLtMatmulAlgoGetHeuristic",
+                                code: heur.state,
+                                name: Box::from("NO_HEURISTIC_ALGO_FOUND"),
+                            });
+                        }
+                        let mut lru = self.algo_lru.lock().expect("algo_lru poisoned");
+                        if lru.len() >= 256 {
+                            lru.pop_front();
+                        }
+                        lru.push_back((key, heur.algo));
+                        heur.algo
+                    }
+                };
+
+                self.lt_vtable.check_status(
+                    (self.lt_vtable.matmul)(
+                        self.lt_handle,
+                        op_desc,
+                        (&alpha as *const f32) as *const c_void,
+                        b.raw_ptr() as *const c_void,
+                        lay_a,
+                        a.raw_ptr() as *const c_void,
+                        lay_b,
+                        (&beta as *const f32) as *const c_void,
+                        d.raw_ptr() as *const c_void,
+                        lay_d,
+                        d.raw_ptr() as *mut c_void,
+                        lay_d,
+                        &chosen_algo,
+                        self.workspace.raw_ptr() as *mut c_void,
+                        self.workspace.byte_len(),
+                        cu_stream.raw_stream(),
+                    ),
+                    "cublasLtMatmul",
+                )
+            })();
+
+            if pref != 0 {
+                let _ = (self.lt_vtable.pref_destroy)(pref);
+            }
+            if lay_d != 0 {
+                let _ = (self.lt_vtable.matrix_layout_destroy)(lay_d);
+            }
+            if lay_b != 0 {
+                let _ = (self.lt_vtable.matrix_layout_destroy)(lay_b);
+            }
+            if lay_a != 0 {
+                let _ = (self.lt_vtable.matrix_layout_destroy)(lay_a);
+            }
+            if op_desc != 0 {
+                let _ = (self.lt_vtable.matmul_desc_destroy)(op_desc);
+            }
+            res.map_err(|e| e.into_hal(self.device))
+        }
+    }
+}
+
+impl Drop for CudaBlasService {
+    fn drop(&mut self) {
+        if self.fork_epoch.verify_current().is_err() || self.lt_handle == 0 {
+            return;
+        }
+        if self.primary_ctx.bind_current().is_ok() {
+            // SAFETY: destroying cuBLASLt handle before `primary_ctx` and `lt_vtable` drop.
+            let _ = unsafe { (self.lt_vtable.destroy)(self.lt_handle) };
+        }
+    }
+}
+
+// ============================================================================
+// CudaGraphService & CudaGraphExec (Stream Capture & Zero-Overhead Replay)
+// ============================================================================
+
+/// Executable instantiated CUDA Graph handle (`RAII`, `Send + Sync`).
+pub struct CudaGraphExec {
+    device: DeviceHandle,
+    raw_graph: usize,
+    raw_exec: usize,
+    replay_count: AtomicU64,
+    fork_epoch: ForkEpochStamp,
+    primary_ctx: Arc<CudaPrimaryContext>,
+    vtable: Arc<CudaDriverApiVTable>,
+}
+
+// SAFETY: CUgraphExec is thread-safe to launch on any CUDA stream in the same context.
+unsafe impl Send for CudaGraphExec {}
+unsafe impl Sync for CudaGraphExec {}
+
+impl CudaGraphExec {
+    pub fn replay_count(&self) -> u64 {
+        self.replay_count.load(Ordering::Relaxed)
+    }
+
+    pub fn launch_on(&self, stream: &dyn ExecutionStream) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let cu_stream = stream
+            .downcast_ref::<CudaStream>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CudaGraphExec::launch_on",
+                reason: "stream is not a CudaStream",
+            })?;
+        // SAFETY: `self.raw_exec` is an instantiated CUgraphExec and `cu_stream` is live.
+        let rc = unsafe { (self.vtable.cu_graph_launch)(self.raw_exec, cu_stream.raw_stream()) };
+        self.vtable
+            .check_rc(rc, "cuGraphLaunch")
+            .map_err(|e| e.into_hal(self.device))?;
+        self.replay_count.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+impl Drop for CudaGraphExec {
+    fn drop(&mut self) {
+        if self.fork_epoch.verify_current().is_err() {
+            return;
+        }
+        if self.primary_ctx.bind_current().is_ok() {
+            if self.raw_exec != 0 {
+                // SAFETY: destroying owned CUgraphExec.
+                let _ = unsafe { (self.vtable.cu_graph_exec_destroy)(self.raw_exec) };
+            }
+            if self.raw_graph != 0 {
+                // SAFETY: destroying owned template CUgraph.
+                let _ = unsafe { (self.vtable.cu_graph_destroy)(self.raw_graph) };
+            }
+        }
+    }
+}
+
+/// CUDA Graph stream capture service (`058`).
+pub struct CudaGraphService {
+    device: DeviceHandle,
+    fork_epoch: ForkEpochStamp,
+    primary_ctx: Arc<CudaPrimaryContext>,
+    vtable: Arc<CudaDriverApiVTable>,
+}
+
+impl CudaGraphService {
+    pub fn new(dev: &CudaDevice) -> Arc<Self> {
+        Arc::new(Self {
+            device: dev.handle(),
+            fork_epoch: dev.fork_epoch(),
+            primary_ctx: dev.primary_ctx(),
+            vtable: dev.driver_vtable(),
+        })
+    }
+
+    /// Captures all CUDA launches/copies enqueued by `f` on `stream` into an executable [`CudaGraphExec`].
+    pub fn capture<F>(&self, stream: &dyn ExecutionStream, f: F) -> HalResult<CudaGraphExec>
+    where
+        F: FnOnce() -> HalResult<()>,
+    {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let cu_stream = stream
+            .downcast_ref::<CudaStream>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CudaGraphService::capture",
+                reason: "stream is not a CudaStream",
+            })?;
+        // SAFETY: begins thread-local stream capture on a non-blocking stream.
+        let b_rc = unsafe {
+            (self.vtable.cu_stream_begin_capture_v2)(
+                cu_stream.raw_stream(),
+                CU_STREAM_CAPTURE_MODE_THREAD_LOCAL,
+            )
+        };
+        self.vtable
+            .check_rc(b_rc, "cuStreamBeginCapture_v2")
+            .map_err(|e| e.into_hal(self.device))?;
+
+        let body_res = f();
+        let mut raw_graph: usize = 0;
+        // SAFETY: always end capture even if `f` returned an error so stream is not left capturing.
+        let e_rc = unsafe { (self.vtable.cu_stream_end_capture)(cu_stream.raw_stream(), &mut raw_graph) };
+        body_res?;
+        self.vtable
+            .check_rc(e_rc, "cuStreamEndCapture")
+            .map_err(|e| e.into_hal(self.device))?;
+
+        let mut raw_exec: usize = 0;
+        // SAFETY: instantiating captured CUgraph into CUgraphExec.
+        let i_rc = unsafe { (self.vtable.cu_graph_instantiate_with_flags)(&mut raw_exec, raw_graph, 0) };
+        if i_rc != 0 {
+            let _ = unsafe { (self.vtable.cu_graph_destroy)(raw_graph) };
+            return Err(self
+                .vtable
+                .check_rc(i_rc, "cuGraphInstantiateWithFlags")
+                .unwrap_err()
+                .into_hal(self.device));
+        }
+        Ok(CudaGraphExec {
+            device: self.device,
+            raw_graph,
+            raw_exec,
+            replay_count: AtomicU64::new(0),
+            fork_epoch: self.fork_epoch,
+            primary_ctx: Arc::clone(&self.primary_ctx),
+            vtable: Arc::clone(&self.vtable),
+        })
+    }
+}
