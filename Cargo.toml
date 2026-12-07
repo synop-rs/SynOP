@@ -11,6 +11,7 @@ members = [
     "crates/synop-autograd",
     "crates/synop-io",
     "crates/synop-nn",
+    "crates/synop-model",
 ]
 resolver = "2"
 
