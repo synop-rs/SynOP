@@ -682,3 +682,610 @@ impl CudaGraphService {
         })
     }
 }
+
+// ============================================================================
+// CudaVmmService (PyTorch expandable_segments equivalent via cuMem* VMM API)
+// ============================================================================
+
+const CU_MEM_ALLOCATION_TYPE_PINNED: c_int = 1;
+const CU_MEM_LOCATION_TYPE_DEVICE: c_int = 1;
+const CU_MEM_ACCESS_FLAGS_PROT_READWRITE: c_int = 3;
+const CU_MEM_ALLOC_GRANULARITY_MINIMUM: c_int = 0;
+const CU_MEM_ALLOC_GRANULARITY_RECOMMENDED: c_int = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CuMemLocation {
+    type_: c_int,
+    id: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CuMemAllocFlags {
+    compression_type: u8,
+    gpu_direct_rdma_capable: u8,
+    usage: u16,
+    reserved: [u8; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CuMemAllocationProp {
+    type_: c_int,
+    requested_handle_types: c_int,
+    location: CuMemLocation,
+    win32_handle_metadata: *mut c_void,
+    alloc_flags: CuMemAllocFlags,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CuMemAccessDesc {
+    location: CuMemLocation,
+    flags: c_int,
+}
+
+/// Reserved virtual address range on GPU (zero physical VRAM consumed until mapped).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VmmVaRange {
+    pub base_va: u64,
+    pub len: usize,
+}
+
+/// Physical GPU memory allocation handle (`CUmemGenericAllocationHandle`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VmmPhysHandle {
+    pub raw_handle: u64,
+    pub len: usize,
+}
+
+/// CUDA Virtual Memory Management service (`058`, powers PyTorch-style expandable VRAM segments).
+pub struct CudaVmmService {
+    device: DeviceHandle,
+    cu_device: c_int,
+    min_granularity: usize,
+    rec_granularity: usize,
+    primary_ctx: Arc<CudaPrimaryContext>,
+    vtable: Arc<CudaDriverApiVTable>,
+}
+
+impl CudaVmmService {
+    pub fn new(dev: &CudaDevice) -> HalResult<Arc<Self>> {
+        let primary_ctx = dev.primary_ctx();
+        let vtable = dev.driver_vtable();
+        primary_ctx.bind_current().map_err(|e| e.into_hal(dev.handle()))?;
+
+        let prop = Self::make_prop(dev.cu_device());
+        let mut min_g: usize = 0;
+        let mut rec_g: usize = 0;
+        // SAFETY: exact `CUmemAllocationProp` ABI layout verified against CUDA 12.4 `cuda.h`.
+        let rc1 = unsafe {
+            (vtable.cu_mem_get_alloc_granularity)(
+                &mut min_g,
+                (&prop as *const CuMemAllocationProp) as *const c_void,
+                CU_MEM_ALLOC_GRANULARITY_MINIMUM,
+            )
+        };
+        vtable
+            .check_rc(rc1, "cuMemGetAllocationGranularity(MIN)")
+            .map_err(|e| e.into_hal(dev.handle()))?;
+        let rc2 = unsafe {
+            (vtable.cu_mem_get_alloc_granularity)(
+                &mut rec_g,
+                (&prop as *const CuMemAllocationProp) as *const c_void,
+                CU_MEM_ALLOC_GRANULARITY_RECOMMENDED,
+            )
+        };
+        vtable
+            .check_rc(rc2, "cuMemGetAllocationGranularity(REC)")
+            .map_err(|e| e.into_hal(dev.handle()))?;
+
+        Ok(Arc::new(Self {
+            device: dev.handle(),
+            cu_device: dev.cu_device(),
+            min_granularity: min_g,
+            rec_granularity: rec_g,
+            primary_ctx,
+            vtable,
+        }))
+    }
+
+    const fn make_prop(cu_device: c_int) -> CuMemAllocationProp {
+        CuMemAllocationProp {
+            type_: CU_MEM_ALLOCATION_TYPE_PINNED,
+            requested_handle_types: 0,
+            location: CuMemLocation {
+                type_: CU_MEM_LOCATION_TYPE_DEVICE,
+                id: cu_device,
+            },
+            win32_handle_metadata: core::ptr::null_mut(),
+            alloc_flags: CuMemAllocFlags {
+                compression_type: 0,
+                gpu_direct_rdma_capable: 0,
+                usage: 0,
+                reserved: [0; 4],
+            },
+        }
+    }
+
+    pub const fn min_granularity_bytes(&self) -> usize {
+        self.min_granularity
+    }
+
+    pub const fn recommended_granularity_bytes(&self) -> usize {
+        self.rec_granularity
+    }
+
+    pub fn reserve_va(&self, len: usize, align: usize, hint_va: u64) -> HalResult<VmmVaRange> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let mut base_va: u64 = 0;
+        let rc = unsafe { (self.vtable.cu_mem_address_reserve)(&mut base_va, len, align, hint_va, 0) };
+        self.vtable
+            .check_rc(rc, "cuMemAddressReserve")
+            .map_err(|e| e.into_hal(self.device))?;
+        Ok(VmmVaRange { base_va, len })
+    }
+
+    pub fn release_va(&self, range: VmmVaRange) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let rc = unsafe { (self.vtable.cu_mem_address_free)(range.base_va, range.len) };
+        self.vtable
+            .check_rc(rc, "cuMemAddressFree")
+            .map_err(|e| e.into_hal(self.device))
+    }
+
+    pub fn create_physical(&self, len: usize) -> HalResult<VmmPhysHandle> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let prop = Self::make_prop(self.cu_device);
+        let mut raw_handle: u64 = 0;
+        let rc = unsafe {
+            (self.vtable.cu_mem_create)(
+                &mut raw_handle,
+                len,
+                (&prop as *const CuMemAllocationProp) as *const c_void,
+                0,
+            )
+        };
+        self.vtable
+            .check_rc(rc, "cuMemCreate")
+            .map_err(|e| e.into_hal(self.device))?;
+        Ok(VmmPhysHandle { raw_handle, len })
+    }
+
+    pub fn release_physical(&self, handle: VmmPhysHandle) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let rc = unsafe { (self.vtable.cu_mem_release)(handle.raw_handle) };
+        self.vtable
+            .check_rc(rc, "cuMemRelease")
+            .map_err(|e| e.into_hal(self.device))
+    }
+
+    pub fn map_and_enable_rw(&self, va: u64, len: usize, phys: VmmPhysHandle) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let rc = unsafe { (self.vtable.cu_mem_map)(va, len, 0, phys.raw_handle, 0) };
+        self.vtable
+            .check_rc(rc, "cuMemMap")
+            .map_err(|e| e.into_hal(self.device))?;
+
+        let access = CuMemAccessDesc {
+            location: CuMemLocation {
+                type_: CU_MEM_LOCATION_TYPE_DEVICE,
+                id: self.cu_device,
+            },
+            flags: CU_MEM_ACCESS_FLAGS_PROT_READWRITE,
+        };
+        let a_rc = unsafe {
+            (self.vtable.cu_mem_set_access)(
+                va,
+                len,
+                (&access as *const CuMemAccessDesc) as *const c_void,
+                1,
+            )
+        };
+        self.vtable
+            .check_rc(a_rc, "cuMemSetAccess")
+            .map_err(|e| e.into_hal(self.device))
+    }
+
+    pub fn unmap(&self, va: u64, len: usize) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let rc = unsafe { (self.vtable.cu_mem_unmap)(va, len) };
+        self.vtable
+            .check_rc(rc, "cuMemUnmap")
+            .map_err(|e| e.into_hal(self.device))
+    }
+}
+
+// ============================================================================
+// CufftApiVTable & CudaFftService (Runtime-loaded libcufft.so.11)
+// ============================================================================
+
+const CUFFT_SUCCESS: c_int = 0;
+const CUFFT_C2C: c_int = 0x29;
+const CUFFT_FORWARD: c_int = -1;
+const CUFFT_INVERSE: c_int = 1;
+
+type CufftPlan1dFn = unsafe extern "C" fn(*mut c_int, c_int, c_int, c_int) -> c_int;
+type CufftDestroyFn = unsafe extern "C" fn(c_int) -> c_int;
+type CufftSetStreamFn = unsafe extern "C" fn(c_int, usize) -> c_int;
+type CufftExecC2CFn = unsafe extern "C" fn(c_int, *mut c_void, *mut c_void, c_int) -> c_int;
+type CufftGetVersionFn = unsafe extern "C" fn(*mut c_int) -> c_int;
+
+pub struct CufftApiVTable {
+    pub cufft_version: c_int,
+    plan_1d: CufftPlan1dFn,
+    destroy: CufftDestroyFn,
+    set_stream: CufftSetStreamFn,
+    exec_c2c: CufftExecC2CFn,
+    _lib: Arc<DynamicLib>,
+}
+
+// SAFETY: cuFFT library symbols are immutable process-global pointers.
+unsafe impl Send for CufftApiVTable {}
+unsafe impl Sync for CufftApiVTable {}
+
+impl CufftApiVTable {
+    pub const PROBE_SPEC: DriverProbeSpec = DriverProbeSpec {
+        driver_name: "cufft",
+        linux_candidates: &[
+            "libcufft.so.11",
+            "/usr/local/cuda/lib64/libcufft.so.11",
+            "/usr/local/cuda-12.4/targets/x86_64-linux/lib/libcufft.so.11",
+            "libcufft.so",
+        ],
+        windows_candidates: &["cufft64_11.dll"],
+        macos_candidates: &[],
+        required_symbols: &[
+            c"cufftPlan1d",
+            c"cufftDestroy",
+            c"cufftSetStream",
+            c"cufftExecC2C",
+        ],
+        abi_probe_fn: None,
+        min_abi_version: 1,
+        policy: LibrarySearchPolicy::SystemAndBundled,
+    };
+
+    pub fn probe_and_load() -> Result<Option<Arc<Self>>, CudaError> {
+        let lib = match Self::PROBE_SPEC.probe() {
+            DriverProbeResult::Found { lib, .. } => lib,
+            _ => return Ok(None),
+        };
+        let r = lib.resolver();
+        unsafe {
+            let get_ver: Option<CufftGetVersionFn> = r.resolve_optional_fn(c"cufftGetVersion");
+            let mut ver: c_int = 0;
+            if let Some(f) = get_ver {
+                let _ = f(&mut ver);
+            }
+            Ok(Some(Arc::new(Self {
+                cufft_version: ver,
+                plan_1d: r.resolve_fn(c"cufftPlan1d").map_err(CudaError::DriverNotFound)?,
+                destroy: r.resolve_fn(c"cufftDestroy").map_err(CudaError::DriverNotFound)?,
+                set_stream: r.resolve_fn(c"cufftSetStream").map_err(CudaError::DriverNotFound)?,
+                exec_c2c: r.resolve_fn(c"cufftExecC2C").map_err(CudaError::DriverNotFound)?,
+                _lib: lib,
+            })))
+        }
+    }
+
+    pub fn check_result(&self, rc: c_int, op: &'static str) -> Result<(), CudaError> {
+        if rc == CUFFT_SUCCESS {
+            Ok(())
+        } else {
+            Err(CudaError::ApiError {
+                op,
+                code: rc,
+                name: format!("CUFFT_RESULT_{rc}").into_boxed_str(),
+            })
+        }
+    }
+}
+
+/// GPU 1D/Batched Complex-to-Complex FFT service backed by runtime-loaded `libcufft.so.11`,
+/// with a bounded LRU plan cache matching PyTorch's `CuFFTPlanCache`.
+pub struct CudaFftService {
+    device: DeviceHandle,
+    fork_epoch: ForkEpochStamp,
+    primary_ctx: Arc<CudaPrimaryContext>,
+    cufft_vtable: Arc<CufftApiVTable>,
+    /// Bounded LRU cache of `((nx, batch, cufft_type), cufftHandle)` plans.
+    plan_cache: Mutex<VecDeque<((usize, usize, c_int), c_int)>>,
+    cache_hits: AtomicU64,
+}
+
+impl CudaFftService {
+    const MAX_CACHED_PLANS: usize = 32;
+
+    pub fn new(dev: &CudaDevice) -> HalResult<Option<Arc<Self>>> {
+        let Some(cufft_vtable) =
+            CufftApiVTable::probe_and_load().map_err(|e| e.into_hal(dev.handle()))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Arc::new(Self {
+            device: dev.handle(),
+            fork_epoch: dev.fork_epoch(),
+            primary_ctx: dev.primary_ctx(),
+            cufft_vtable,
+            plan_cache: Mutex::new(VecDeque::with_capacity(Self::MAX_CACHED_PLANS)),
+            cache_hits: AtomicU64::new(0),
+        })))
+    }
+
+    pub fn version(&self) -> i32 {
+        self.cufft_vtable.cufft_version
+    }
+
+    pub fn plan_cache_hits(&self) -> u64 {
+        self.cache_hits.load(Ordering::Relaxed)
+    }
+
+    /// Executes batched 1D Complex64 (`[f32; 2]`) FFT on GPU (`inverse == false` -> forward, `true` -> inverse).
+    pub fn exec_c2c_1d(
+        &self,
+        stream: &dyn ExecutionStream,
+        nx: usize,
+        batch: usize,
+        inverse: bool,
+        input: &dyn DeviceBuffer,
+        output: &dyn DeviceBuffer,
+    ) -> HalResult<()> {
+        self.primary_ctx
+            .bind_current()
+            .map_err(|e| e.into_hal(self.device))?;
+        let cu_stream = stream
+            .downcast_ref::<CudaStream>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CudaFftService::exec_c2c_1d",
+                reason: "stream is not a CudaStream",
+            })?;
+        let key = (nx, batch, CUFFT_C2C);
+        let mut cache = self.plan_cache.lock().expect("cufft plan_cache poisoned");
+        let plan = if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+            let entry = cache.remove(pos).unwrap();
+            cache.push_front(entry);
+            self.cache_hits.fetch_add(1, Ordering::Relaxed);
+            entry.1
+        } else {
+            let mut new_plan: c_int = 0;
+            // SAFETY: primary context is current.
+            unsafe {
+                self.cufft_vtable
+                    .check_result(
+                        (self.cufft_vtable.plan_1d)(
+                            &mut new_plan,
+                            nx as c_int,
+                            CUFFT_C2C,
+                            batch as c_int,
+                        ),
+                        "cufftPlan1d",
+                    )
+                    .map_err(|e| e.into_hal(self.device))?;
+            }
+            if cache.len() >= Self::MAX_CACHED_PLANS {
+                if let Some((_, evicted)) = cache.pop_back() {
+                    // SAFETY: evicted plan is owned exclusively by this cache.
+                    let _ = unsafe { (self.cufft_vtable.destroy)(evicted) };
+                }
+            }
+            cache.push_front((key, new_plan));
+            new_plan
+        };
+
+        // Keep lock held across `cufftSetStream` + `cufftExecC2C` so concurrent streams cannot race on plan's stream binding.
+        // SAFETY: primary context is current and `plan` is valid in cache.
+        unsafe {
+            self.cufft_vtable
+                .check_result(
+                    (self.cufft_vtable.set_stream)(plan, cu_stream.raw_stream()),
+                    "cufftSetStream",
+                )
+                .map_err(|e| e.into_hal(self.device))?;
+            let dir = if inverse { CUFFT_INVERSE } else { CUFFT_FORWARD };
+            self.cufft_vtable
+                .check_result(
+                    (self.cufft_vtable.exec_c2c)(
+                        plan,
+                        input.raw_ptr() as *mut c_void,
+                        output.raw_ptr() as *mut c_void,
+                        dir,
+                    ),
+                    "cufftExecC2C",
+                )
+                .map_err(|e| e.into_hal(self.device))
+        }
+    }
+}
+
+impl Drop for CudaFftService {
+    fn drop(&mut self) {
+        if self.fork_epoch.verify_current().is_err() {
+            return;
+        }
+        if self.primary_ctx.bind_current().is_ok() {
+            if let Ok(mut cache) = self.plan_cache.lock() {
+                for (_, plan) in cache.drain(..) {
+                    // SAFETY: destroying owned cached cuFFT plan.
+                    let _ = unsafe { (self.cufft_vtable.destroy)(plan) };
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// CudaGreenContextCarveout (CUDA 12.4+ SM Partitioning)
+// ============================================================================
+
+const CU_DEV_RESOURCE_TYPE_SM: c_int = 1;
+const CU_GREEN_CTX_DEFAULT_STREAM: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CuDevResource {
+    type_: c_int,
+    _internal_padding: [u8; 92],
+    sm_count: u32,
+    _oversize_tail: [u8; 44],
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<CuDevResource>() == 144);
+};
+
+impl CuDevResource {
+    const ZEROED: Self = Self {
+        type_: 0,
+        _internal_padding: [0; 92],
+        sm_count: 0,
+        _oversize_tail: [0; 44],
+    };
+}
+
+/// CUDA 12.4+ Green Context SM partition handle (`058`).
+pub struct CudaGreenContextCarveout {
+    device: DeviceHandle,
+    raw_green_ctx: usize,
+    total_device_sms: u32,
+    carved_sms: u32,
+    remaining_sms: u32,
+    fork_epoch: ForkEpochStamp,
+    primary_ctx: Arc<CudaPrimaryContext>,
+    vtable: Arc<CudaDriverApiVTable>,
+}
+
+// SAFETY: CUgreenCtx handle is owned exclusively and destroyed in Drop.
+unsafe impl Send for CudaGreenContextCarveout {}
+unsafe impl Sync for CudaGreenContextCarveout {}
+
+impl CudaGreenContextCarveout {
+    /// Splits `min_sm_count` SMs from `dev` into a dedicated CUDA Green Context (CUDA 12.4+).
+    pub fn carve_sms(dev: &CudaDevice, min_sm_count: u32) -> HalResult<Option<Self>> {
+        let vtable = dev.driver_vtable();
+        let (Some(get_res), Some(split_sm), Some(gen_desc), Some(create_gc), Some(_destroy_gc)) = (
+            vtable.cu_device_get_dev_resource,
+            vtable.cu_dev_sm_resource_split_by_count,
+            vtable.cu_dev_resource_generate_desc,
+            vtable.cu_green_ctx_create,
+            vtable.cu_green_ctx_destroy,
+        ) else {
+            return Ok(None);
+        };
+
+        let primary_ctx = dev.primary_ctx();
+        primary_ctx.bind_current().map_err(|e| e.into_hal(dev.handle()))?;
+
+        let mut total_res = CuDevResource::ZEROED;
+        // SAFETY: exact 144B `CUdevResource` struct verified against CUDA 12.4 `cuda.h`.
+        let r0 = unsafe {
+            get_res(
+                dev.cu_device(),
+                (&mut total_res as *mut CuDevResource) as *mut c_void,
+                CU_DEV_RESOURCE_TYPE_SM,
+            )
+        };
+        vtable
+            .check_rc(r0, "cuDeviceGetDevResource")
+            .map_err(|e| e.into_hal(dev.handle()))?;
+
+        let mut group_res = CuDevResource::ZEROED;
+        let mut remaining_res = CuDevResource::ZEROED;
+        let mut nb_groups: u32 = 1;
+        let r1 = unsafe {
+            split_sm(
+                (&mut group_res as *mut CuDevResource) as *mut c_void,
+                &mut nb_groups,
+                (&total_res as *const CuDevResource) as *const c_void,
+                (&mut remaining_res as *mut CuDevResource) as *mut c_void,
+                0,
+                min_sm_count,
+            )
+        };
+        vtable
+            .check_rc(r1, "cuDevSmResourceSplitByCount")
+            .map_err(|e| e.into_hal(dev.handle()))?;
+
+        let mut desc: usize = 0;
+        let r2 = unsafe {
+            gen_desc(
+                &mut desc,
+                (&mut group_res as *mut CuDevResource) as *mut c_void,
+                1,
+            )
+        };
+        vtable
+            .check_rc(r2, "cuDevResourceGenerateDesc")
+            .map_err(|e| e.into_hal(dev.handle()))?;
+
+        let mut raw_green_ctx: usize = 0;
+        let r3 = unsafe {
+            create_gc(
+                &mut raw_green_ctx,
+                desc,
+                dev.cu_device(),
+                CU_GREEN_CTX_DEFAULT_STREAM,
+            )
+        };
+        vtable
+            .check_rc(r3, "cuGreenCtxCreate")
+            .map_err(|e| e.into_hal(dev.handle()))?;
+
+        Ok(Some(Self {
+            device: dev.handle(),
+            raw_green_ctx,
+            total_device_sms: total_res.sm_count,
+            carved_sms: group_res.sm_count,
+            remaining_sms: remaining_res.sm_count,
+            fork_epoch: dev.fork_epoch(),
+            primary_ctx,
+            vtable,
+        }))
+    }
+
+    pub const fn device(&self) -> DeviceHandle {
+        self.device
+    }
+
+    pub const fn total_device_sms(&self) -> u32 {
+        self.total_device_sms
+    }
+
+    pub const fn carved_sms(&self) -> u32 {
+        self.carved_sms
+    }
+
+    pub const fn remaining_sms(&self) -> u32 {
+        self.remaining_sms
+    }
+
+    pub const fn raw_green_ctx(&self) -> usize {
+        self.raw_green_ctx
+    }
+}
+
+impl Drop for CudaGreenContextCarveout {
+    fn drop(&mut self) {
+        if self.fork_epoch.verify_current().is_err() || self.raw_green_ctx == 0 {
+            return;
+        }
+        if let Some(destroy_gc) = self.vtable.cu_green_ctx_destroy {
+            if self.primary_ctx.bind_current().is_ok() {
+                let _ = unsafe { destroy_gc(self.raw_green_ctx) };
+            }
+        }
+    }
+}

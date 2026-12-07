@@ -1,5 +1,5 @@
 //! CUDA Driver API, NVRTC runtime compiler, cuBLASLt Tensor Core GEMM, CUDA Graph Capture,
-//! and fused GPU quantized GEMV kernels (`057`–`058`).
+//! VMM expandable segments, cuFFT, GreenContext SM partitioning, and fused GPU quantized GEMV (`057`–`058`).
 
 pub mod driver;
 pub mod quant_kernels;
@@ -10,4 +10,7 @@ pub use driver::{
     CudaPrimaryContext, CudaStream, NvrtcCompiler,
 };
 pub use quant_kernels::CudaQuantGemvEngine;
-pub use services::{CublasLtApiVTable, CudaBlasService, CudaGraphExec, CudaGraphService};
+pub use services::{
+    CublasLtApiVTable, CudaBlasService, CudaFftService, CudaGraphExec, CudaGraphService,
+    CudaGreenContextCarveout, CudaVmmService, CufftApiVTable, VmmPhysHandle, VmmVaRange,
+};

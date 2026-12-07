@@ -12,7 +12,10 @@ use crate::core::{
     HalEventToken, HalResult, HardwareDevice, KernelArgs, KernelSpec, MemoryCopyKind, PartitionId,
     StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };
+use crate::cpu::allocator::{NumaSlabAllocator, SlabAllocation};
+use crate::cpu::pool::CpuWorkStealingPool;
 use crate::cpu::simd::{blis_gemm_f32, IsaCapabilityProbe, SimdKernelVTable};
+use crate::pal::NumaNodeId;
 
 /// 64-byte cache-line aligned host buffer implementing [`DeviceBuffer`].
 pub struct CpuBuffer {
@@ -128,11 +131,14 @@ impl ExecutionStream for CpuStream {
     }
 }
 
-/// Host CPU hardware device backed by runtime-dispatched [`SimdKernelVTable`] (`AVX2+FMA+F16C`).
+/// Host CPU hardware device backed by runtime-dispatched [`SimdKernelVTable`] (`AVX2+FMA+F16C`),
+/// persistent [`CpuWorkStealingPool`] (`044`), and [`NumaSlabAllocator`] (`047`).
 pub struct CpuDevice {
     handle: DeviceHandle,
     isa_probe: IsaCapabilityProbe,
     vtable: &'static SimdKernelVTable,
+    pool: Arc<CpuWorkStealingPool>,
+    slab_allocator: Arc<NumaSlabAllocator>,
     capabilities: DeviceCapabilitiesTable,
     events: RwLock<Vec<Instant>>,
     next_stream_id: AtomicU32,
@@ -142,12 +148,20 @@ pub struct CpuDevice {
 
 impl CpuDevice {
     pub fn new(ordinal: u32) -> Arc<Self> {
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        // Default intraop pool capped at 16 workers so small/medium workloads avoid contention.
+        Self::with_threads(ordinal, cores.min(16))
+    }
+
+    pub fn with_threads(ordinal: u32, num_threads: usize) -> Arc<Self> {
         let handle = DeviceHandle::cpu(ordinal);
         let isa_probe = IsaCapabilityProbe::probe();
         let vtable = SimdKernelVTable::init_once(&isa_probe);
-        let cores = std::thread::available_parallelism()
-            .map(|n| n.get() as u32)
-            .unwrap_or(1);
+        let pool = CpuWorkStealingPool::new(num_threads);
+        let slab_allocator = NumaSlabAllocator::new(NumaNodeId::UNSPECIFIED);
+        let cores = pool.num_threads() as u32;
 
         let summary = DeviceCapabilitiesSummary {
             owner: handle,
@@ -183,6 +197,8 @@ impl CpuDevice {
             handle,
             isa_probe,
             vtable,
+            pool,
+            slab_allocator,
             capabilities,
             events: RwLock::new(Vec::new()),
             next_stream_id: AtomicU32::new(1),
@@ -199,6 +215,34 @@ impl CpuDevice {
         self.vtable
     }
 
+    pub fn pool(&self) -> &Arc<CpuWorkStealingPool> {
+        &self.pool
+    }
+
+    pub fn slab_allocator(&self) -> &Arc<NumaSlabAllocator> {
+        &self.slab_allocator
+    }
+
+    pub fn allocate_numa_slab(
+        &self,
+        bytes: usize,
+        hint: AllocHint,
+    ) -> HalResult<SlabAllocation> {
+        let ft = if hint.has_flag(AllocHint::FIRST_TOUCH_PARALLEL) {
+            Some(self.pool.as_ref())
+        } else {
+            None
+        };
+        self.slab_allocator
+            .allocate(bytes, hint.huge_page, hint.has_flag(AllocHint::ZERO_INIT), ft)
+            .ok_or(HalError::OutOfMemory {
+                device: self.handle,
+                requested_bytes: bytes,
+                available_bytes: None,
+            })
+    }
+
+    /// Single-threaded BLIS 6x16 AVX2+FMA GEMM.
     pub fn gemm_f32(
         &self,
         m: usize,
@@ -211,6 +255,66 @@ impl CpuDevice {
         c: &mut [f32],
     ) {
         blis_gemm_f32(m, n, k, alpha, a, k, b, n, beta, c, n);
+    }
+
+    /// Multi-core work-stealing BLIS 6x16 AVX2+FMA GEMM across `self.pool`.
+    pub fn gemm_f32_parallel(
+        &self,
+        m: usize,
+        n: usize,
+        k: usize,
+        alpha: f32,
+        a: &[f32],
+        b: &[f32],
+        beta: f32,
+        c: &mut [f32],
+    ) {
+        let mr = self.vtable.preferred_mr as usize;
+        let row_blocks = m.div_ceil(mr);
+        let c_base = c.as_mut_ptr() as usize;
+        self.pool.parallel_for(row_blocks, 2, |rb_start, rb_end| {
+            let r0 = rb_start * mr;
+            let r1 = (rb_end * mr).min(m);
+            let m_sub = r1 - r0;
+            if m_sub == 0 {
+                return;
+            }
+            let a_sub = &a[r0 * k..r1 * k];
+            // SAFETY: disjoint row slices `[r0..r1)` of `c` across workers.
+            let c_sub = unsafe {
+                core::slice::from_raw_parts_mut((c_base as *mut f32).add(r0 * n), m_sub * n)
+            };
+            blis_gemm_f32(m_sub, n, k, alpha, a_sub, k, b, n, beta, c_sub, n);
+        });
+    }
+
+    /// Multi-core work-stealing AVX2+FMA fused GGUF Q4_0 GEMV (`y[m] = W_q4[m, k] * x[k]`).
+    pub fn gemv_q4_0_f32_parallel(
+        &self,
+        m: usize,
+        k: usize,
+        w_q4: &[u8],
+        x: &[f32],
+        y: &mut [f32],
+    ) {
+        assert_eq!(k % 32, 0);
+        let blocks_per_row = k / 32;
+        let row_bytes = blocks_per_row * 18;
+        assert_eq!(w_q4.len(), m * row_bytes);
+        assert_eq!(x.len(), k);
+        assert_eq!(y.len(), m);
+        let vt = self.vtable;
+        let y_base = y.as_mut_ptr() as usize;
+        self.pool.parallel_for(m, 16, |r0, r1| {
+            for r in r0..r1 {
+                // SAFETY: disjoint output indices `r` and valid row slices.
+                unsafe {
+                    let row_ptr = w_q4.as_ptr().add(r * row_bytes);
+                    let val = (vt.dot_q4_0_f32)(row_ptr, x.as_ptr(), blocks_per_row);
+                    *(y_base as *mut f32).add(r) = val;
+                }
+            }
+        });
     }
 
     pub fn dot_f32(&self, a: &[f32], b: &[f32]) -> f32 {

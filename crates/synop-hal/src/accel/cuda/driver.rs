@@ -101,6 +101,22 @@ type CuGraphInstantiateWithFlagsFn = unsafe extern "C" fn(*mut usize, usize, u64
 type CuGraphLaunchFn = unsafe extern "C" fn(usize, usize) -> c_int;
 type CuGraphDestroyFn = unsafe extern "C" fn(usize) -> c_int;
 type CuGraphExecDestroyFn = unsafe extern "C" fn(usize) -> c_int;
+// VMM Driver API (CUDA 10.2+)
+type CuMemGetAllocGranularityFn = unsafe extern "C" fn(*mut usize, *const c_void, c_int) -> c_int;
+type CuMemAddressReserveFn = unsafe extern "C" fn(*mut u64, usize, usize, u64, u64) -> c_int;
+type CuMemAddressFreeFn = unsafe extern "C" fn(u64, usize) -> c_int;
+type CuMemCreateFn = unsafe extern "C" fn(*mut u64, usize, *const c_void, u64) -> c_int;
+type CuMemReleaseFn = unsafe extern "C" fn(u64) -> c_int;
+type CuMemMapFn = unsafe extern "C" fn(u64, usize, usize, u64, u64) -> c_int;
+type CuMemUnmapFn = unsafe extern "C" fn(u64, usize) -> c_int;
+type CuMemSetAccessFn = unsafe extern "C" fn(u64, usize, *const c_void, usize) -> c_int;
+// Green Context API (CUDA 12.4+ optional)
+type CuDeviceGetDevResourceFn = unsafe extern "C" fn(c_int, *mut c_void, c_int) -> c_int;
+type CuDevSmResourceSplitByCountFn =
+    unsafe extern "C" fn(*mut c_void, *mut c_uint, *const c_void, *mut c_void, c_uint, c_uint) -> c_int;
+type CuDevResourceGenerateDescFn = unsafe extern "C" fn(*mut usize, *mut c_void, c_uint) -> c_int;
+type CuGreenCtxCreateFn = unsafe extern "C" fn(*mut usize, usize, c_int, c_uint) -> c_int;
+type CuGreenCtxDestroyFn = unsafe extern "C" fn(usize) -> c_int;
 type CuGetErrorNameFn = unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int;
 
 // NVRTC runtime compiler C ABI
@@ -293,6 +309,19 @@ pub struct CudaDriverApiVTable {
     pub(crate) cu_graph_launch: CuGraphLaunchFn,
     pub(crate) cu_graph_destroy: CuGraphDestroyFn,
     pub(crate) cu_graph_exec_destroy: CuGraphExecDestroyFn,
+    pub(crate) cu_mem_get_alloc_granularity: CuMemGetAllocGranularityFn,
+    pub(crate) cu_mem_address_reserve: CuMemAddressReserveFn,
+    pub(crate) cu_mem_address_free: CuMemAddressFreeFn,
+    pub(crate) cu_mem_create: CuMemCreateFn,
+    pub(crate) cu_mem_release: CuMemReleaseFn,
+    pub(crate) cu_mem_map: CuMemMapFn,
+    pub(crate) cu_mem_unmap: CuMemUnmapFn,
+    pub(crate) cu_mem_set_access: CuMemSetAccessFn,
+    pub(crate) cu_device_get_dev_resource: Option<CuDeviceGetDevResourceFn>,
+    pub(crate) cu_dev_sm_resource_split_by_count: Option<CuDevSmResourceSplitByCountFn>,
+    pub(crate) cu_dev_resource_generate_desc: Option<CuDevResourceGenerateDescFn>,
+    pub(crate) cu_green_ctx_create: Option<CuGreenCtxCreateFn>,
+    pub(crate) cu_green_ctx_destroy: Option<CuGreenCtxDestroyFn>,
     cu_get_error_name: Option<CuGetErrorNameFn>,
     /// RFC 1857 LAST field: `libcuda.so.1` unloads only after every context/handle has dropped.
     _lib: Arc<DynamicLib>,
@@ -414,6 +443,19 @@ impl CudaDriverApiVTable {
             cu_graph_launch: load_fn!(c"cuGraphLaunch", c"cuGraphLaunch", CuGraphLaunchFn),
             cu_graph_destroy: load_fn!(c"cuGraphDestroy", c"cuGraphDestroy", CuGraphDestroyFn),
             cu_graph_exec_destroy: load_fn!(c"cuGraphExecDestroy", c"cuGraphExecDestroy", CuGraphExecDestroyFn),
+            cu_mem_get_alloc_granularity: load_fn!(c"cuMemGetAllocationGranularity", c"cuMemGetAllocationGranularity", CuMemGetAllocGranularityFn),
+            cu_mem_address_reserve: load_fn!(c"cuMemAddressReserve", c"cuMemAddressReserve", CuMemAddressReserveFn),
+            cu_mem_address_free: load_fn!(c"cuMemAddressFree", c"cuMemAddressFree", CuMemAddressFreeFn),
+            cu_mem_create: load_fn!(c"cuMemCreate", c"cuMemCreate", CuMemCreateFn),
+            cu_mem_release: load_fn!(c"cuMemRelease", c"cuMemRelease", CuMemReleaseFn),
+            cu_mem_map: load_fn!(c"cuMemMap", c"cuMemMap", CuMemMapFn),
+            cu_mem_unmap: load_fn!(c"cuMemUnmap", c"cuMemUnmap", CuMemUnmapFn),
+            cu_mem_set_access: load_fn!(c"cuMemSetAccess", c"cuMemSetAccess", CuMemSetAccessFn),
+            cu_device_get_dev_resource: unsafe { resolver.resolve_optional_fn(c"cuDeviceGetDevResource") },
+            cu_dev_sm_resource_split_by_count: unsafe { resolver.resolve_optional_fn(c"cuDevSmResourceSplitByCount") },
+            cu_dev_resource_generate_desc: unsafe { resolver.resolve_optional_fn(c"cuDevResourceGenerateDesc") },
+            cu_green_ctx_create: unsafe { resolver.resolve_optional_fn(c"cuGreenCtxCreate") },
+            cu_green_ctx_destroy: unsafe { resolver.resolve_optional_fn(c"cuGreenCtxDestroy") },
             cu_get_error_name,
             _lib: lib,
         };
