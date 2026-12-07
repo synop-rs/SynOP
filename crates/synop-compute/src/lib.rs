@@ -12,5 +12,9 @@ pub mod ops;
 pub mod tensor;
 
 pub use allocator::{CachingAllocator, PooledBuffer};
-pub use ops::{add, matmul, rmsnorm, rope, sdpa, softmax, swiglu, transpose_12};
+pub use ops::{
+    adamw_step, add, cast_bf16_to_f32, cast_f32_to_bf16, cross_entropy_fwd_bwd, matmul, matmul_ex,
+    rmsnorm, rmsnorm_bwd, rope, rope_bwd, sdpa, sdpa_bwd, softmax, softmax_bwd, swiglu, swiglu_bwd,
+    transpose_12,
+};
 pub use tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};

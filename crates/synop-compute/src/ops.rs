@@ -214,3 +214,241 @@ pub fn transpose_12(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<Dens
     }
     Ok(y)
 }
+
+
+/// F32 -> BF16 cast on CPU (AVX2) or CUDA GPU.
+pub fn cast_f32_to_bf16(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::BF16)?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_cast_f32_to_bf16(ctx.cpu_device().unwrap(), x, &mut y)?,
+        DeviceKind::CUDA => cuda::cuda_cast_f32_to_bf16(ctx, x, &mut y)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for cast_f32_to_bf16")),
+    }
+    Ok(y)
+}
+
+/// BF16 -> F32 cast on CPU (AVX2) or CUDA GPU.
+pub fn cast_bf16_to_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::F32)?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_cast_bf16_to_f32(ctx.cpu_device().unwrap(), x, &mut y)?,
+        DeviceKind::CUDA => cuda::cuda_cast_bf16_to_f32(ctx, x, &mut y)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for cast_bf16_to_f32")),
+    }
+    Ok(y)
+}
+
+/// General Matrix Multiplication supporting `(transpose_a, transpose_b)`, 2D/3D/4D batches, & `F32`/`BF16`.
+pub fn matmul_ex(
+    ctx: &ComputeContext,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    transpose_a: bool,
+    transpose_b: bool,
+) -> ComputeResult<DenseTensor> {
+    let outs = infer_and_validate(
+        ctx,
+        linalg::opcodes::MATMUL,
+        &[a.meta(), b.meta()],
+        &[
+            ("transpose_a", AttrValueSpec::Bool(transpose_a)),
+            ("transpose_b", AttrValueSpec::Bool(transpose_b)),
+        ],
+    )?;
+    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_matmul_general(ctx.cpu_device().unwrap(), a, b, transpose_a, transpose_b, &mut y)?
+        }
+        DeviceKind::CUDA => cuda::cuda_matmul_general(ctx, a, b, transpose_a, transpose_b, &mut y)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for matmul_ex")),
+    }
+    Ok(y)
+}
+
+/// RMSNorm Backward: `(dy, x, weight, rstd) -> (dx, dweight)`.
+pub fn rmsnorm_bwd(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    weight: &DenseTensor,
+    rstd: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), x.dtype())?;
+    let mut dw = DenseTensor::allocate(ctx, &shape_to_i64_vec(&weight.meta()), weight.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_rmsnorm_bwd_f32(ctx.cpu_device().unwrap(), dy, x, weight, rstd, &mut dx, &mut dw)?
+        }
+        DeviceKind::CUDA => cuda::cuda_rmsnorm_bwd_f32(ctx, dy, x, weight, rstd, &mut dx, &mut dw)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for rmsnorm_bwd")),
+    }
+    Ok((dx, dw))
+}
+
+/// RoPE Backward: `(dy, theta, pos_offset) -> dx`.
+pub fn rope_bwd(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    theta: f32,
+    pos_offset: usize,
+) -> ComputeResult<DenseTensor> {
+    let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&dy.meta()), dy.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_rope_bwd_f32(ctx.cpu_device().unwrap(), dy, theta, pos_offset, &mut dx)?,
+        DeviceKind::CUDA => cuda::cuda_rope_bwd_f32(ctx, dy, theta, pos_offset, &mut dx)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for rope_bwd")),
+    }
+    Ok(dx)
+}
+
+/// Softmax Backward: `(dy, y) -> dx`.
+pub fn softmax_bwd(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    y: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&y.meta()), y.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_softmax_bwd_f32(ctx.cpu_device().unwrap(), dy, y, &mut dx)?,
+        DeviceKind::CUDA => cuda::cuda_softmax_bwd_f32(ctx, dy, y, &mut dx)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for softmax_bwd")),
+    }
+    Ok(dx)
+}
+
+/// SwiGLU Backward: `(dy, gate, up) -> (dgate, dup)`.
+pub fn swiglu_bwd(
+    ctx: &ComputeContext,
+    dy: &DenseTensor,
+    gate: &DenseTensor,
+    up: &DenseTensor,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let mut dgate = DenseTensor::allocate(ctx, &shape_to_i64_vec(&gate.meta()), gate.dtype())?;
+    let mut dup = DenseTensor::allocate(ctx, &shape_to_i64_vec(&up.meta()), up.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_swiglu_bwd_f32(ctx.cpu_device().unwrap(), dy, gate, up, &mut dgate, &mut dup)?
+        }
+        DeviceKind::CUDA => cuda::cuda_swiglu_bwd_f32(ctx, dy, gate, up, &mut dgate, &mut dup)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for swiglu_bwd")),
+    }
+    Ok((dgate, dup))
+}
+
+/// FlashAttention-2 GQA Causal SDPA Backward: `(dO, Q, K, V, O, LSE, is_causal) -> (dQ, dK, dV)`.
+pub fn sdpa_bwd(
+    ctx: &ComputeContext,
+    do_t: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    o: &DenseTensor,
+    lse: &DenseTensor,
+    is_causal: bool,
+) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
+    let scale = 1.0f32 / (q.dims()[3] as f32).sqrt();
+    let mut dq = DenseTensor::allocate(ctx, &shape_to_i64_vec(&q.meta()), q.dtype())?;
+    let mut dk = DenseTensor::allocate(ctx, &shape_to_i64_vec(&k.meta()), k.dtype())?;
+    let mut dv = DenseTensor::allocate(ctx, &shape_to_i64_vec(&v.meta()), v.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_flash_sdpa_bwd_f32(
+            ctx.cpu_device().unwrap(),
+            do_t,
+            q,
+            k,
+            v,
+            o,
+            lse,
+            is_causal,
+            scale,
+            &mut dq,
+            &mut dk,
+            &mut dv,
+        )?,
+        DeviceKind::CUDA => cuda::cuda_flash_sdpa_bwd_f32(
+            ctx,
+            do_t,
+            q,
+            k,
+            v,
+            o,
+            lse,
+            is_causal,
+            scale,
+            &mut dq,
+            &mut dk,
+            &mut dv,
+        )?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for sdpa_bwd")),
+    }
+    Ok((dq, dk, dv))
+}
+
+/// Fused Cross-Entropy Forward + Backward: `(logits[N, V], targets[N]) -> (mean_loss, dlogits[N, V])`.
+pub fn cross_entropy_fwd_bwd(
+    ctx: &ComputeContext,
+    logits: &DenseTensor,
+    targets: &DenseTensor,
+) -> ComputeResult<(f32, DenseTensor)> {
+    if logits.rank() != 2 || targets.rank() != 1 || logits.dims()[0] != targets.dims()[0] {
+        return Err(ComputeError::InvalidArgument(
+            "cross_entropy expects logits[N, V] and targets[N]",
+        ));
+    }
+    let mut dlogits = DenseTensor::allocate(ctx, &shape_to_i64_vec(&logits.meta()), logits.dtype())?;
+    let loss = match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_cross_entropy_fwd_bwd_f32(ctx.cpu_device().unwrap(), logits, targets, &mut dlogits)?
+        }
+        DeviceKind::CUDA => cuda::cuda_cross_entropy_fwd_bwd_f32(ctx, logits, targets, &mut dlogits)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for cross_entropy")),
+    };
+    Ok((loss, dlogits))
+}
+
+/// Fused Decoupled Weight-Decay AdamW Parameter Update (in-place on CPU or GPU).
+#[allow(clippy::too_many_arguments)]
+pub fn adamw_step(
+    ctx: &ComputeContext,
+    param: &mut DenseTensor,
+    grad: &DenseTensor,
+    m: &mut DenseTensor,
+    v: &mut DenseTensor,
+    lr: f32,
+    beta1: f32,
+    beta2: f32,
+    eps: f32,
+    weight_decay: f32,
+    step: u32,
+) -> ComputeResult<()> {
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_adamw_step_f32(
+            ctx.cpu_device().unwrap(),
+            param,
+            grad,
+            m,
+            v,
+            lr,
+            beta1,
+            beta2,
+            eps,
+            weight_decay,
+            step,
+        ),
+        DeviceKind::CUDA => cuda::cuda_adamw_step_f32(
+            ctx,
+            param,
+            grad,
+            m,
+            v,
+            lr,
+            beta1,
+            beta2,
+            eps,
+            weight_decay,
+            step,
+        ),
+        _ => Err(ComputeError::InvalidArgument("unsupported device for adamw_step")),
+    }
+}

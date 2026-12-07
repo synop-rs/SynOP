@@ -244,6 +244,84 @@ impl DenseTensor {
         Ok(out)
     }
 
+    pub fn zeros_f32(ctx: &ComputeContext, dims: &[i64]) -> ComputeResult<Self> {
+        let shape = TensorShapeSpec::from_concrete(dims)?;
+        let numel = shape
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("zeros numel overflow"))?
+            as usize;
+        let zeros = vec![0.0f32; numel];
+        Self::from_f32_slice(ctx, dims, &zeros)
+    }
+
+    pub fn from_bf16_slice(ctx: &ComputeContext, dims: &[i64], data: &[u16]) -> ComputeResult<Self> {
+        let t = Self::allocate(ctx, dims, ScalarDType::BF16)?;
+        if data.len() != t.numel {
+            return Err(ComputeError::InvalidArgument(
+                "BF16 slice length does not match tensor numel",
+            ));
+        }
+        let byte_len = data.len() * 2;
+        if byte_len > 0 {
+            let src_bytes =
+                unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, byte_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(src_bytes, false),
+                CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
+                byte_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(t)
+    }
+
+    pub fn to_bf16_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<u16>> {
+        if self.dtype != ScalarDType::BF16 {
+            return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::BF16"));
+        }
+        let mut out = vec![0u16; self.numel];
+        let byte_len = self.numel * 2;
+        if byte_len > 0 {
+            let dst_bytes =
+                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+                CopyEndpoint::host_slice_mut(dst_bytes, false),
+                byte_len,
+            )?;
+            ctx.synchronize()?;
+        }
+        Ok(out)
+    }
+
+    pub fn from_u32_slice(ctx: &ComputeContext, dims: &[i64], data: &[u32]) -> ComputeResult<Self> {
+        let t = Self::allocate(ctx, dims, ScalarDType::U32)?;
+        if data.len() != t.numel {
+            return Err(ComputeError::InvalidArgument(
+                "U32 slice length does not match tensor numel",
+            ));
+        }
+        let byte_len = data.len() * 4;
+        if byte_len > 0 {
+            let src_bytes =
+                unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, byte_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(src_bytes, false),
+                CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
+                byte_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(t)
+    }
+
     /// Zero-copy view reshape sharing the exact underlying `Arc<PooledBuffer>`.
     pub fn reshape(&self, new_dims: &[i64]) -> ComputeResult<Self> {
         let shape = TensorShapeSpec::from_concrete(new_dims)?;
@@ -331,5 +409,39 @@ impl DenseTensor {
         }
         // SAFETY: freshly allocated output tensor is uniquely written by the kernel.
         Ok(unsafe { std::slice::from_raw_parts_mut(ptr, numel) })
+    }
+
+    pub fn as_host_u16(&self) -> ComputeResult<&[u16]> {
+        if self.dtype != ScalarDType::BF16 {
+            return Err(ComputeError::InvalidArgument("expected BF16 tensor"));
+        }
+        let bytes = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
+        Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u16, self.numel) })
+    }
+
+    pub(crate) fn as_host_u16_mut(&mut self) -> ComputeResult<&mut [u16]> {
+        if self.dtype != ScalarDType::BF16 {
+            return Err(ComputeError::InvalidArgument("expected BF16 tensor"));
+        }
+        let numel = self.numel;
+        let ptr = self.storage.raw_ptr() as *mut u16;
+        if self.storage.as_host_slice().is_none() {
+            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        }
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, numel) })
+    }
+
+    pub fn as_host_u32(&self) -> ComputeResult<&[u32]> {
+        if self.dtype != ScalarDType::U32 {
+            return Err(ComputeError::InvalidArgument("expected U32 tensor"));
+        }
+        let bytes = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
+        Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u32, self.numel) })
     }
 }

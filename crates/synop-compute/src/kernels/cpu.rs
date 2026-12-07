@@ -344,3 +344,496 @@ pub fn cpu_transpose_12_f32(
     });
     Ok(())
 }
+
+
+/// AVX2+F16C-accelerated F32 -> BF16 cast via `CpuDevice::vtable()`.
+pub fn cpu_cast_f32_to_bf16(
+    cpu: &CpuDevice,
+    src: &DenseTensor,
+    dst: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let s = src.as_host_f32()?;
+    let d = dst.as_host_u16_mut()?;
+    unsafe { (cpu.vtable().f32_to_bf16_slice)(s.as_ptr(), d.as_mut_ptr(), s.len()) };
+    Ok(())
+}
+
+/// AVX2-accelerated BF16 -> F32 cast via `CpuDevice::vtable()`.
+pub fn cpu_cast_bf16_to_f32(
+    cpu: &CpuDevice,
+    src: &DenseTensor,
+    dst: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let s = src.as_host_u16()?;
+    let d = dst.as_host_f32_mut()?;
+    unsafe { (cpu.vtable().bf16_to_f32_slice)(s.as_ptr(), d.as_mut_ptr(), s.len()) };
+    Ok(())
+}
+
+/// General Multi-core BLIS 6×16 AVX2+FMA MatMul supporting `transpose_a`, `transpose_b`,
+/// arbitrary 2D/3D/4D batches, AND `F32` / `BF16` dtypes!
+pub fn cpu_matmul_general(
+    cpu: &CpuDevice,
+    a: &DenseTensor,
+    b: &DenseTensor,
+    transpose_a: bool,
+    transpose_b: bool,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let ra = a.rank();
+    let rb = b.rank();
+    let ad = a.dims();
+    let bd = b.dims();
+    let (m, k) = if transpose_a {
+        (ad[ra - 1], ad[ra - 2])
+    } else {
+        (ad[ra - 2], ad[ra - 1])
+    };
+    let n = if transpose_b { bd[rb - 2] } else { bd[rb - 1] };
+    let batch_a = a.numel() / (m * k);
+    let batch_b = b.numel() / (k * n);
+    let batch_out = out.numel() / (m * n);
+
+    // Promote BF16 inputs on CPU via AVX2 bf16->f32 if needed.
+    let a_f32_owned: Vec<f32>;
+    let a_s: &[f32] = if a.dtype() == synop_dtype::ScalarDType::BF16 {
+        let raw = a.as_host_u16()?;
+        a_f32_owned = {
+            let mut v = vec![0.0f32; raw.len()];
+            unsafe { (cpu.vtable().bf16_to_f32_slice)(raw.as_ptr(), v.as_mut_ptr(), raw.len()) };
+            v
+        };
+        &a_f32_owned
+    } else {
+        a.as_host_f32()?
+    };
+
+    let b_f32_owned: Vec<f32>;
+    let b_s: &[f32] = if b.dtype() == synop_dtype::ScalarDType::BF16 {
+        let raw = b.as_host_u16()?;
+        b_f32_owned = {
+            let mut v = vec![0.0f32; raw.len()];
+            unsafe { (cpu.vtable().bf16_to_f32_slice)(raw.as_ptr(), v.as_mut_ptr(), raw.len()) };
+            v
+        };
+        &b_f32_owned
+    } else {
+        b.as_host_f32()?
+    };
+
+    let mut c_f32_tmp: Vec<f32> = if out.dtype() == synop_dtype::ScalarDType::BF16 {
+        vec![0.0f32; out.numel()]
+    } else {
+        Vec::new()
+    };
+    let c_s: &mut [f32] = if out.dtype() == synop_dtype::ScalarDType::BF16 {
+        &mut c_f32_tmp
+    } else {
+        out.as_host_f32_mut()?
+    };
+
+    let mut a_contig = Vec::new();
+    let mut b_contig = Vec::new();
+    for bi in 0..batch_out {
+        let ai = bi % batch_a;
+        let b_idx = bi % batch_b;
+        let a_raw = &a_s[ai * m * k..(ai + 1) * m * k];
+        let b_raw = &b_s[b_idx * k * n..(b_idx + 1) * k * n];
+        let c_slice = &mut c_s[bi * m * n..(bi + 1) * m * n];
+
+        let a_use: &[f32] = if transpose_a {
+            a_contig.resize(m * k, 0.0f32);
+            // a_raw is [K, M] -> transpose to [M, K]
+            for kk in 0..k {
+                for mm in 0..m {
+                    a_contig[mm * k + kk] = a_raw[kk * m + mm];
+                }
+            }
+            &a_contig
+        } else {
+            a_raw
+        };
+
+        let b_use: &[f32] = if transpose_b {
+            b_contig.resize(k * n, 0.0f32);
+            // b_raw is [N, K] -> transpose to [K, N]
+            for nn in 0..n {
+                for kk in 0..k {
+                    b_contig[kk * n + nn] = b_raw[nn * k + kk];
+                }
+            }
+            &b_contig
+        } else {
+            b_raw
+        };
+
+        cpu.gemm_f32_parallel(m, n, k, 1.0, a_use, b_use, 0.0, c_slice);
+    }
+
+    if out.dtype() == synop_dtype::ScalarDType::BF16 {
+        let dst = out.as_host_u16_mut()?;
+        unsafe { (cpu.vtable().f32_to_bf16_slice)(c_f32_tmp.as_ptr(), dst.as_mut_ptr(), dst.len()) };
+    }
+    Ok(())
+}
+
+/// Exact RMSNorm Backward: `(dy, x, weight, rstd) -> (dx, dweight)`.
+pub fn cpu_rmsnorm_bwd_f32(
+    cpu: &CpuDevice,
+    dy: &DenseTensor,
+    x: &DenseTensor,
+    weight: &DenseTensor,
+    rstd: &DenseTensor,
+    dx: &mut DenseTensor,
+    dweight: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let hidden = x.dims()[x.rank() - 1];
+    let rows = x.numel() / hidden;
+    let dys = dy.as_host_f32()?;
+    let xs = x.as_host_f32()?;
+    let ws = weight.as_host_f32()?;
+    let rs = rstd.as_host_f32()?;
+    let dxs = dx.as_host_f32_mut()?;
+    let dx_ptr = dxs.as_mut_ptr() as usize;
+
+    // 1. Parallel dx across rows.
+    cpu.pool().parallel_for(rows, 8, move |r0, r1| {
+        for r in r0..r1 {
+            let base = r * hidden;
+            let inv = rs[r];
+            let inv2 = inv * inv;
+            let mut dot_gx = 0.0f32;
+            for j in 0..hidden {
+                dot_gx += (dys[base + j] * ws[j]) * xs[base + j];
+            }
+            let c = dot_gx / (hidden as f32);
+            let out_row =
+                unsafe { core::slice::from_raw_parts_mut((dx_ptr as *mut f32).add(base), hidden) };
+            for j in 0..hidden {
+                out_row[j] = inv * (dys[base + j] * ws[j] - inv2 * c * xs[base + j]);
+            }
+        }
+    });
+
+    // 2. Parallel dweight reduction over hidden columns.
+    let dws = dweight.as_host_f32_mut()?;
+    let dw_ptr = dws.as_mut_ptr() as usize;
+    cpu.pool().parallel_for(hidden, 32, move |j0, j1| {
+        for j in j0..j1 {
+            let mut acc = 0.0f32;
+            for r in 0..rows {
+                let idx = r * hidden + j;
+                acc += dys[idx] * xs[idx] * rs[r];
+            }
+            unsafe { *(dw_ptr as *mut f32).add(j) = acc };
+        }
+    });
+    Ok(())
+}
+
+/// Exact RoPE Backward (inverse rotation `-angle`): `dy -> dx`.
+pub fn cpu_rope_bwd_f32(
+    cpu: &CpuDevice,
+    dy: &DenseTensor,
+    theta: f32,
+    pos_offset: usize,
+    dx: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let dims = dy.dims();
+    let (b, h, s, d) = (dims[0], dims[1], dims[2], dims[3]);
+    let half = d / 2;
+    let total_vecs = b * h * s;
+    let dys = dy.as_host_f32()?;
+    let dxs = dx.as_host_f32_mut()?;
+    let dx_ptr = dxs.as_mut_ptr() as usize;
+
+    cpu.pool().parallel_for(total_vecs, 16, move |v0, v1| {
+        for v in v0..v1 {
+            let pos = (v % s) + pos_offset;
+            let base = v * d;
+            let src = &dys[base..base + d];
+            let dst = unsafe { core::slice::from_raw_parts_mut((dx_ptr as *mut f32).add(base), d) };
+            for i in 0..half {
+                let freq = 1.0f32 / theta.powf((2 * i) as f32 / (d as f32));
+                let angle = (pos as f32) * freq;
+                let (sn, cs) = angle.sin_cos();
+                let g0 = src[i];
+                let g1 = src[i + half];
+                dst[i] = g0 * cs + g1 * sn;
+                dst[i + half] = -g0 * sn + g1 * cs;
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Exact Softmax Backward: `(dy, y) -> dx`.
+pub fn cpu_softmax_bwd_f32(
+    cpu: &CpuDevice,
+    dy: &DenseTensor,
+    y: &DenseTensor,
+    dx: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let cols = y.dims()[y.rank() - 1];
+    let rows = y.numel() / cols;
+    let dys = dy.as_host_f32()?;
+    let ys = y.as_host_f32()?;
+    let dxs = dx.as_host_f32_mut()?;
+    let dx_ptr = dxs.as_mut_ptr() as usize;
+
+    cpu.pool().parallel_for(rows, 8, move |r0, r1| {
+        for r in r0..r1 {
+            let base = r * cols;
+            let mut dot = 0.0f32;
+            for j in 0..cols {
+                dot += dys[base + j] * ys[base + j];
+            }
+            let out_row =
+                unsafe { core::slice::from_raw_parts_mut((dx_ptr as *mut f32).add(base), cols) };
+            for j in 0..cols {
+                out_row[j] = ys[base + j] * (dys[base + j] - dot);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Exact SwiGLU Backward: `(dy, gate, up) -> (dgate, dup)`.
+pub fn cpu_swiglu_bwd_f32(
+    cpu: &CpuDevice,
+    dy: &DenseTensor,
+    gate: &DenseTensor,
+    up: &DenseTensor,
+    dgate: &mut DenseTensor,
+    dup: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = gate.numel();
+    let dys = dy.as_host_f32()?;
+    let gs = gate.as_host_f32()?;
+    let us = up.as_host_f32()?;
+    let dg_ptr = dgate.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let du_ptr = dup.as_host_f32_mut()?.as_mut_ptr() as usize;
+
+    cpu.pool().parallel_for(n, 2048, move |i0, i1| {
+        for i in i0..i1 {
+            let g = gs[i];
+            let sig = 1.0f32 / (1.0f32 + (-g).exp());
+            let silu = g * sig;
+            let dsilu = sig * (1.0f32 + g * (1.0f32 - sig));
+            let go = dys[i];
+            unsafe {
+                *(dg_ptr as *mut f32).add(i) = go * us[i] * dsilu;
+                *(du_ptr as *mut f32).add(i) = go * silu;
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Exact FlashAttention-2 Backward with Zero-Copy GQA & Causal Mask:
+/// `(dO, Q, K, V, O, LSE) -> (dQ, dK, dV)`.
+pub fn cpu_flash_sdpa_bwd_f32(
+    cpu: &CpuDevice,
+    do_t: &DenseTensor,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    v: &DenseTensor,
+    o: &DenseTensor,
+    lse: &DenseTensor,
+    is_causal: bool,
+    scale: f32,
+    dq: &mut DenseTensor,
+    dk: &mut DenseTensor,
+    dv: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let kd = k.dims();
+    let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
+    let (h_kv, s_kv) = (kd[1], kd[2]);
+    let gqa = h_q / h_kv;
+
+    let dos = do_t.as_host_f32()?;
+    let qs = q.as_host_f32()?;
+    let ks = k.as_host_f32()?;
+    let vs = v.as_host_f32()?;
+    let os = o.as_host_f32()?;
+    let lses = lse.as_host_f32()?;
+
+    let dq_ptr = dq.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dk_ptr = dk.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dv_ptr = dv.as_host_f32_mut()?.as_mut_ptr() as usize;
+
+    // Precompute D_i = rowsum(dO_i * O_i) for every (b, h_q, q_i)
+    let mut d_vec = vec![0.0f32; b * h_q * s_q];
+    for r in 0..(b * h_q * s_q) {
+        let base = r * d;
+        let mut acc = 0.0f32;
+        for x in 0..d {
+            acc += dos[base + x] * os[base + x];
+        }
+        d_vec[r] = acc;
+    }
+
+    // Parallel over (b, h_kv) groups so each worker exclusively owns its dK[b, h_kv], dV[b, h_kv]
+    // and its group of dQ[b, h_kv*gqa .. (h_kv+1)*gqa] -> ZERO atomics, 100% deterministic!
+    let total_kv_heads = b * h_kv;
+    let d_vec_ref = &d_vec;
+    cpu.pool().parallel_for(total_kv_heads, 1, move |g0, g1| {
+        for bhkv in g0..g1 {
+            let bi = bhkv / h_kv;
+            let hkv = bhkv % h_kv;
+            let kv_base = bhkv * s_kv * d;
+
+            let dk_head = unsafe {
+                core::slice::from_raw_parts_mut((dk_ptr as *mut f32).add(kv_base), s_kv * d)
+            };
+            let dv_head = unsafe {
+                core::slice::from_raw_parts_mut((dv_ptr as *mut f32).add(kv_base), s_kv * d)
+            };
+            dk_head.fill(0.0f32);
+            dv_head.fill(0.0f32);
+
+            for g in 0..gqa {
+                let hq = hkv * gqa + g;
+                let bhq = bi * h_q + hq;
+                let q_head_base = bhq * s_q * d;
+                let dq_head = unsafe {
+                    core::slice::from_raw_parts_mut((dq_ptr as *mut f32).add(q_head_base), s_q * d)
+                };
+                dq_head.fill(0.0f32);
+
+                for qi in 0..s_q {
+                    let row_idx = bhq * s_q + qi;
+                    let lse_i = lses[row_idx];
+                    let d_i = d_vec_ref[row_idx];
+                    let q_row = &qs[q_head_base + qi * d..q_head_base + (qi + 1) * d];
+                    let do_row = &dos[q_head_base + qi * d..q_head_base + (qi + 1) * d];
+                    let dq_row = &mut dq_head[qi * d..(qi + 1) * d];
+
+                    let max_kv = if is_causal { (qi + 1).min(s_kv) } else { s_kv };
+                    for kj in 0..max_kv {
+                        let k_row = &ks[kv_base + kj * d..kv_base + (kj + 1) * d];
+                        let v_row = &vs[kv_base + kj * d..kv_base + (kj + 1) * d];
+                        let mut dot = 0.0f32;
+                        let mut dp = 0.0f32;
+                        for x in 0..d {
+                            dot += q_row[x] * k_row[x];
+                            dp += do_row[x] * v_row[x];
+                        }
+                        let p = (dot * scale - lse_i).exp();
+                        let ds = scale * p * (dp - d_i);
+
+                        let dk_row = &mut dk_head[kj * d..(kj + 1) * d];
+                        let dv_row = &mut dv_head[kj * d..(kj + 1) * d];
+                        for x in 0..d {
+                            dq_row[x] += ds * k_row[x];
+                            dk_row[x] += ds * q_row[x];
+                            dv_row[x] += p * do_row[x];
+                        }
+                    }
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Numerically stable Fused Cross-Entropy Forward + Backward:
+/// `logits[N, V]`, `targets[N] (U32)` -> `(mean_loss, dlogits[N, V])`.
+pub fn cpu_cross_entropy_fwd_bwd_f32(
+    cpu: &CpuDevice,
+    logits: &DenseTensor,
+    targets: &DenseTensor,
+    dlogits: &mut DenseTensor,
+) -> ComputeResult<f32> {
+    let dims = logits.dims();
+    let (n, vocab) = (dims[0], dims[1]);
+    let ls = logits.as_host_f32()?;
+    let ts = targets.as_host_u32()?;
+    let dls = dlogits.as_host_f32_mut()?;
+    let dl_ptr = dls.as_mut_ptr() as usize;
+
+    let mut row_losses = vec![0.0f32; n];
+    let rl_ptr = row_losses.as_mut_ptr() as usize;
+    let inv_n = 1.0f32 / (n as f32);
+
+    cpu.pool().parallel_for(n, 8, move |r0, r1| {
+        for r in r0..r1 {
+            let base = r * vocab;
+            let row = &ls[base..base + vocab];
+            let mut max_v = f32::NEG_INFINITY;
+            for &v in row {
+                if v > max_v {
+                    max_v = v;
+                }
+            }
+            let mut sum_e = 0.0f32;
+            let out_row =
+                unsafe { core::slice::from_raw_parts_mut((dl_ptr as *mut f32).add(base), vocab) };
+            for j in 0..vocab {
+                let e = (row[j] - max_v).exp();
+                out_row[j] = e;
+                sum_e += e;
+            }
+            let inv_sum = 1.0f32 / sum_e;
+            let tgt = ts[r] as usize;
+            let loss_r = -(row[tgt] - max_v - sum_e.ln());
+            unsafe { *(rl_ptr as *mut f32).add(r) = loss_r };
+            for j in 0..vocab {
+                let mut g = out_row[j] * inv_sum;
+                if j == tgt {
+                    g -= 1.0f32;
+                }
+                out_row[j] = g * inv_n;
+            }
+        }
+    });
+
+    let mean_loss = row_losses.iter().sum::<f32>() * inv_n;
+    Ok(mean_loss)
+}
+
+/// Fused Decoupled Weight-Decay AdamW Parameter Update (in-place on CPU).
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_adamw_step_f32(
+    cpu: &CpuDevice,
+    param: &mut DenseTensor,
+    grad: &DenseTensor,
+    m: &mut DenseTensor,
+    v: &mut DenseTensor,
+    lr: f32,
+    beta1: f32,
+    beta2: f32,
+    eps: f32,
+    weight_decay: f32,
+    step: u32,
+) -> ComputeResult<()> {
+    let n = param.numel();
+    let gs = grad.as_host_f32()?;
+    let p_ptr = param.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let m_ptr = m.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let v_ptr = v.as_host_f32_mut()?.as_mut_ptr() as usize;
+
+    let bc1 = 1.0f32 - beta1.powi(step as i32);
+    let bc2 = 1.0f32 - beta2.powi(step as i32);
+    let decay_mul = 1.0f32 - lr * weight_decay;
+
+    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
+        for i in i0..i1 {
+            unsafe {
+                let p = (p_ptr as *mut f32).add(i);
+                let mp = (m_ptr as *mut f32).add(i);
+                let vp = (v_ptr as *mut f32).add(i);
+                let g = gs[i];
+                let m_new = beta1 * (*mp) + (1.0f32 - beta1) * g;
+                let v_new = beta2 * (*vp) + (1.0f32 - beta2) * g * g;
+                *mp = m_new;
+                *vp = v_new;
+                let m_hat = m_new / bc1;
+                let v_hat = v_new / bc2;
+                *p = (*p) * decay_mul - lr * m_hat / (v_hat.sqrt() + eps);
+            }
+        }
+    });
+    Ok(())
+}
