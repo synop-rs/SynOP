@@ -1,0 +1,198 @@
+//! Core L4 neural network layers (`Embedding`, `Linear`, `RmsNorm`) with deterministic
+//! cross-device initialization and unified autograd training / zero-tape inference paths.
+
+use synop_autograd::{Tape, TrackedTensor};
+use synop_compute::{
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, embedding, matmul, rmsnorm,
+};
+
+/// Deterministic SplitMix64 PRNG for bit-identical initial weights across CPU and GPU.
+pub struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    pub const fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform float in `(0, 1)`.
+    pub fn next_f32_open(&mut self) -> f32 {
+        let bits = (self.next_u64() >> 40) as u32;
+        ((bits as f32) + 0.5) / ((1u32 << 24) as f32)
+    }
+
+    /// Standard normal sample via Box-Muller transform.
+    pub fn next_normal(&mut self, std: f32) -> f32 {
+        let u1 = self.next_f32_open();
+        let u2 = self.next_f32_open();
+        let r = (-2.0 * u1.ln()).sqrt();
+        let theta = 2.0 * core::f32::consts::PI * u2;
+        std * r * theta.cos()
+    }
+
+    pub fn normal_vec(&mut self, len: usize, std: f32) -> Vec<f32> {
+        (0..len).map(|_| self.next_normal(std)).collect()
+    }
+}
+
+/// Token Embedding lookup table (`[vocab_size, d_model]`).
+pub struct Embedding {
+    pub weight: DenseTensor,
+}
+
+impl Embedding {
+    pub fn new(
+        ctx: &ComputeContext,
+        vocab_size: usize,
+        d_model: usize,
+        rng: &mut SplitMix64,
+    ) -> ComputeResult<Self> {
+        let std = 1.0 / (d_model as f32).sqrt();
+        let data = rng.normal_vec(vocab_size * d_model, std);
+        let weight = DenseTensor::from_f32_slice(ctx, &[vocab_size as i64, d_model as i64], &data)?;
+        Ok(Self { weight })
+    }
+
+    /// Training forward pass: registers `weight` leaf into `param_leaves` and records `embedding`.
+    pub fn forward_train(
+        &self,
+        tape: &mut Tape,
+        ids: &DenseTensor,
+        param_leaves: &mut Vec<TrackedTensor>,
+    ) -> ComputeResult<TrackedTensor> {
+        let w = tape.leaf(self.weight.clone(), true);
+        param_leaves.push(w.clone());
+        tape.embedding(&w, ids)
+    }
+
+    /// Zero-tape inference forward pass.
+    pub fn forward_infer(
+        &self,
+        ctx: &ComputeContext,
+        ids: &DenseTensor,
+    ) -> ComputeResult<DenseTensor> {
+        embedding(ctx, &self.weight, ids)
+    }
+}
+
+/// Bias-free Linear projection (`weight: [out_features, in_features]`, computes `x @ weight^T`).
+/// Accepts 2D `[N, D_in]` or 3D `[B, S, D_in]` inputs seamlessly.
+pub struct Linear {
+    pub weight: DenseTensor,
+    pub in_features: usize,
+    pub out_features: usize,
+}
+
+impl Linear {
+    pub fn new(
+        ctx: &ComputeContext,
+        in_features: usize,
+        out_features: usize,
+        rng: &mut SplitMix64,
+    ) -> ComputeResult<Self> {
+        let std = 1.0 / (in_features as f32).sqrt();
+        let data = rng.normal_vec(out_features * in_features, std);
+        let weight =
+            DenseTensor::from_f32_slice(ctx, &[out_features as i64, in_features as i64], &data)?;
+        Ok(Self {
+            weight,
+            in_features,
+            out_features,
+        })
+    }
+
+    /// Training forward pass: flattens 3D `[B, S, D_in]` -> 2D `[B*S, D_in]` so `dW` is exact 2D
+    /// `[D_out, D_in]` and `MixedBf16` AMP executes on `cuBLASLt` BF16 Tensor Cores.
+    pub fn forward_train(
+        &self,
+        tape: &mut Tape,
+        x: &TrackedTensor,
+        param_leaves: &mut Vec<TrackedTensor>,
+    ) -> ComputeResult<TrackedTensor> {
+        let w = tape.leaf(self.weight.clone(), true);
+        param_leaves.push(w.clone());
+        match x.data().rank() {
+            2 => tape.matmul(x, &w, true),
+            3 => {
+                let d = x.data().dims();
+                let (b, s, k) = (d[0], d[1], d[2]);
+                if k != self.in_features {
+                    return Err(ComputeError::InvalidArgument("Linear in_features mismatch"));
+                }
+                let x2d = tape.reshape(x, &[(b * s) as i64, k as i64])?;
+                let y2d = tape.matmul(&x2d, &w, true)?;
+                tape.reshape(&y2d, &[b as i64, s as i64, self.out_features as i64])
+            }
+            _ => Err(ComputeError::InvalidArgument(
+                "Linear expects 2D [N, D] or 3D [B, S, D] input",
+            )),
+        }
+    }
+
+    /// Zero-tape inference forward pass.
+    pub fn forward_infer(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+    ) -> ComputeResult<DenseTensor> {
+        match x.rank() {
+            2 => matmul(ctx, x, &self.weight, true),
+            3 => {
+                let d = x.dims();
+                let (b, s, k) = (d[0], d[1], d[2]);
+                if k != self.in_features {
+                    return Err(ComputeError::InvalidArgument("Linear in_features mismatch"));
+                }
+                let x2d = x.reshape(&[(b * s) as i64, k as i64])?;
+                let y2d = matmul(ctx, &x2d, &self.weight, true)?;
+                y2d.reshape(&[b as i64, s as i64, self.out_features as i64])
+            }
+            _ => Err(ComputeError::InvalidArgument(
+                "Linear expects 2D [N, D] or 3D [B, S, D] input",
+            )),
+        }
+    }
+}
+
+/// Root Mean Square Layer Normalization (`weight: [d_model]`).
+pub struct RmsNorm {
+    pub weight: DenseTensor,
+    pub eps: f32,
+}
+
+impl RmsNorm {
+    pub fn new(ctx: &ComputeContext, d_model: usize, eps: f32) -> ComputeResult<Self> {
+        let ones = vec![1.0f32; d_model];
+        let weight = DenseTensor::from_f32_slice(ctx, &[d_model as i64], &ones)?;
+        Ok(Self { weight, eps })
+    }
+
+    pub fn forward_train(
+        &self,
+        tape: &mut Tape,
+        x: &TrackedTensor,
+        param_leaves: &mut Vec<TrackedTensor>,
+    ) -> ComputeResult<TrackedTensor> {
+        let w = tape.leaf(self.weight.clone(), true);
+        param_leaves.push(w.clone());
+        tape.rmsnorm(x, &w, self.eps)
+    }
+
+    pub fn forward_infer(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+    ) -> ComputeResult<DenseTensor> {
+        let (y, _rstd) = rmsnorm(ctx, x, &self.weight, self.eps)?;
+        Ok(y)
+    }
+}

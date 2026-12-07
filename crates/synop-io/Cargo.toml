@@ -1,0 +1,12 @@
+[package]
+name = "synop-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP v1.3 native zero-dependency Safetensors v1 and GGUF v3 checkpoint/weight I/O"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype" }
+synop-compute = { path = "../synop-compute" }

@@ -452,3 +452,82 @@ pub fn adamw_step(
         _ => Err(ComputeError::InvalidArgument("unsupported device for adamw_step")),
     }
 }
+
+
+/// Token Embedding lookup validated against `core::embedding_lookup` (`0x0D00`).
+pub fn embedding(
+    ctx: &ComputeContext,
+    table: &DenseTensor,
+    ids: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    let outs = infer_and_validate(
+        ctx,
+        synop_opschema::ops::ragged_embed::opcodes::EMBEDDING_LOOKUP,
+        &[table.meta(), ids.meta()],
+        &[],
+    )?;
+    let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), table.dtype())?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_embedding_f32(ctx.cpu_device().unwrap(), table, ids, &mut y)?,
+        DeviceKind::CUDA => cuda::cuda_embedding_f32(ctx, table, ids, &mut y)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for embedding")),
+    }
+    Ok(y)
+}
+
+/// Embedding Backward scatter-add into `[vocab, d]`.
+pub fn embedding_bwd(
+    ctx: &ComputeContext,
+    dout: &DenseTensor,
+    ids: &DenseTensor,
+    vocab: usize,
+) -> ComputeResult<DenseTensor> {
+    let d = dout.dims()[dout.rank() - 1];
+    let mut dtable = DenseTensor::zeros_f32(ctx, &[vocab as i64, d as i64])?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_embedding_bwd_f32(ctx.cpu_device().unwrap(), dout, ids, &mut dtable)?
+        }
+        DeviceKind::CUDA => cuda::cuda_embedding_bwd_f32(ctx, dout, ids, &mut dtable)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for embedding_bwd")),
+    }
+    Ok(dtable)
+}
+
+/// In-place KV-Cache append: `cache[:, :, pos_offset..pos_offset+s_new, :] = new_kv`.
+pub fn kv_cache_update(
+    ctx: &ComputeContext,
+    cache: &mut DenseTensor,
+    new_kv: &DenseTensor,
+    pos_offset: usize,
+) -> ComputeResult<()> {
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_kv_cache_update_f32(ctx.cpu_device().unwrap(), cache, new_kv, pos_offset)
+        }
+        DeviceKind::CUDA => cuda::cuda_kv_cache_update_f32(ctx, cache, new_kv, pos_offset),
+        _ => Err(ComputeError::InvalidArgument("unsupported device for kv_cache_update")),
+    }
+}
+
+/// Extracts contiguous prefix `[B, H_kv, valid_len, D]` from `cache[B, H_kv, MaxSeq, D]`.
+pub fn kv_cache_slice(
+    ctx: &ComputeContext,
+    cache: &DenseTensor,
+    valid_len: usize,
+) -> ComputeResult<DenseTensor> {
+    let cd = cache.dims();
+    let mut out = DenseTensor::allocate(
+        ctx,
+        &[cd[0] as i64, cd[1] as i64, valid_len as i64, cd[3] as i64],
+        cache.dtype(),
+    )?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_kv_cache_slice_f32(ctx.cpu_device().unwrap(), cache, valid_len, &mut out)?
+        }
+        DeviceKind::CUDA => cuda::cuda_kv_cache_slice_f32(ctx, cache, valid_len, &mut out)?,
+        _ => return Err(ComputeError::InvalidArgument("unsupported device for kv_cache_slice")),
+    }
+    Ok(out)
+}

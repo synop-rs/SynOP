@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use synop_hal::{AllocHint, DeviceBuffer, DeviceHandle, HalResult, HardwareDevice};
 
 const MIN_BUCKET_BYTES: usize = 256;
-const MAX_CACHED_PER_BUCKET: usize = 32;
+const MAX_CACHED_PER_BUCKET: usize = 256;
 
 /// Device-agnostic power-of-two caching block allocator.
 pub struct CachingAllocator {

@@ -775,6 +775,79 @@ __global__ void synop_adamw_step_f32(
     param[i] = param[i] * decay_mul - lr * m_hat / (sqrtf(v_hat) + eps);
 }
 
+// 19. Embedding lookup: table[V, D], ids[N] -> out[N, D].
+__global__ void synop_embedding_f32(
+    const float* __restrict__ table,
+    const unsigned int* __restrict__ ids,
+    float* __restrict__ out,
+    unsigned long long n,
+    unsigned long long d
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n * d) return;
+    unsigned long long i = idx / d;
+    unsigned long long j = idx % d;
+    unsigned long long tok = (unsigned long long)ids[i];
+    out[idx] = table[tok * d + j];
+}
+
+// 20. Embedding backward scatter-add: dout[N, D], ids[N] -> dtable[V, D] (pre-zeroed).
+__global__ void synop_embedding_bwd_f32(
+    const float* __restrict__ dout,
+    const unsigned int* __restrict__ ids,
+    float* __restrict__ dtable,
+    unsigned long long n,
+    unsigned long long d
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n * d) return;
+    unsigned long long i = idx / d;
+    unsigned long long j = idx % d;
+    unsigned long long tok = (unsigned long long)ids[i];
+    atomicAdd(&dtable[tok * d + j], dout[idx]);
+}
+
+// 21. In-place KV-Cache update: cache[B, H_kv, MaxSeq, D][:, :, pos_offset..pos_offset+S_new, :] = new_kv.
+__global__ void synop_kv_cache_update_f32(
+    float* __restrict__ cache,
+    const float* __restrict__ new_kv,
+    unsigned long long bh_total,
+    unsigned long long max_seq,
+    unsigned long long s_new,
+    unsigned long long head_dim,
+    unsigned long long pos_offset
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total = bh_total * s_new * head_dim;
+    if (idx >= total) return;
+    unsigned long long d = idx % head_dim;
+    unsigned long long t = idx / head_dim;
+    unsigned long long si = t % s_new;
+    unsigned long long bh = t / s_new;
+    unsigned long long dst_idx = ((bh * max_seq + pos_offset + si) * head_dim) + d;
+    cache[dst_idx] = new_kv[idx];
+}
+
+// 22. Contiguous KV-Cache prefix slice: out[B, H_kv, valid_len, D] = cache[:, :, 0..valid_len, :].
+__global__ void synop_kv_cache_slice_f32(
+    const float* __restrict__ cache,
+    float* __restrict__ out,
+    unsigned long long bh_total,
+    unsigned long long max_seq,
+    unsigned long long valid_len,
+    unsigned long long head_dim
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total = bh_total * valid_len * head_dim;
+    if (idx >= total) return;
+    unsigned long long d = idx % head_dim;
+    unsigned long long t = idx / head_dim;
+    unsigned long long si = t % valid_len;
+    unsigned long long bh = t / valid_len;
+    unsigned long long src_idx = ((bh * max_seq + si) * head_dim) + d;
+    out[idx] = cache[src_idx];
+}
+
 } // extern "C"
 "#;
 
@@ -1354,6 +1427,92 @@ pub fn cuda_adamw_step_f32(
         decay_mul.to_bits() as u64,
     ];
     let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+
+pub fn cuda_embedding_f32(
+    ctx: &ComputeContext,
+    table: &DenseTensor,
+    ids: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = ids.numel();
+    let d = table.dims()[1];
+    let kern = compile_cuda_fn(ctx, "synop_embedding_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [table.buffer(), ids.buffer(), out.buffer()];
+    let scalars = [n as u64, d as u64];
+    let grid = (n * d).div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_embedding_bwd_f32(
+    ctx: &ComputeContext,
+    dout: &DenseTensor,
+    ids: &DenseTensor,
+    dtable: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let n = ids.numel();
+    let d = dtable.dims()[1];
+    let kern = compile_cuda_fn(ctx, "synop_embedding_bwd_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [dout.buffer(), ids.buffer(), dtable.buffer()];
+    let scalars = [n as u64, d as u64];
+    let grid = (n * d).div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_kv_cache_update_f32(
+    ctx: &ComputeContext,
+    cache: &mut DenseTensor,
+    new_kv: &DenseTensor,
+    pos_offset: usize,
+) -> ComputeResult<()> {
+    let cd = cache.dims();
+    let nd = new_kv.dims();
+    let (b, h_kv, max_s, d) = (cd[0], cd[1], cd[2], cd[3]);
+    let s_new = nd[2];
+    if pos_offset + s_new > max_s {
+        return Err(ComputeError::InvalidArgument("KV cache overflow"));
+    }
+    let bh = b * h_kv;
+    let kern = compile_cuda_fn(ctx, "synop_kv_cache_update_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [cache.buffer(), new_kv.buffer()];
+    let scalars = [
+        bh as u64,
+        max_s as u64,
+        s_new as u64,
+        d as u64,
+        pos_offset as u64,
+    ];
+    let grid = (bh * s_new * d).div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_kv_cache_slice_f32(
+    ctx: &ComputeContext,
+    cache: &DenseTensor,
+    valid_len: usize,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let cd = cache.dims();
+    let (b, h_kv, max_s, d) = (cd[0], cd[1], cd[2], cd[3]);
+    let bh = b * h_kv;
+    let kern = compile_cuda_fn(ctx, "synop_kv_cache_slice_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [cache.buffer(), out.buffer()];
+    let scalars = [bh as u64, max_s as u64, valid_len as u64, d as u64];
+    let grid = (bh * valid_len * d).div_ceil(256) as u32;
     let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
     ctx.device()
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;

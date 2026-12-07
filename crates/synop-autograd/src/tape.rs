@@ -6,10 +6,12 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    ComputeContext, ComputeResult, DenseTensor, add, cross_entropy_fwd_bwd, matmul_ex, rmsnorm,
-    rmsnorm_bwd, rope, rope_bwd, sdpa, sdpa_bwd, softmax, softmax_bwd, swiglu, swiglu_bwd,
-    transpose_12,
+    ComputeContext, ComputeResult, DenseTensor, add, cast_bf16_to_f32, cast_f32_to_bf16,
+    cross_entropy_fwd_bwd, embedding, embedding_bwd, matmul_ex, rmsnorm, rmsnorm_bwd, rope,
+    rope_bwd, sdpa, sdpa_bwd, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12,
 };
+use synop_dtype::ScalarDType;
+use synop_opschema::PrecisionPolicy;
 
 /// Dense topological node index inside a [`Tape`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -88,6 +90,11 @@ enum OpRecord {
         lse_val: DenseTensor,
         is_causal: bool,
     },
+    Embedding {
+        table: NodeId,
+        ids: DenseTensor,
+        vocab: usize,
+    },
     CrossEntropy {
         logits: NodeId,
         dlogits: DenseTensor,
@@ -131,18 +138,29 @@ impl GradStore {
     }
 }
 
-/// Dynamic reverse-mode autograd tape bound to a [`ComputeContext`] (CPU or GPU).
+/// Dynamic reverse-mode autograd tape bound to a [`ComputeContext`] (CPU or GPU),
+/// with optional Automatic Mixed-Precision (`PrecisionPolicy::MixedBf16`).
 pub struct Tape {
     ctx: Arc<ComputeContext>,
+    precision: PrecisionPolicy,
     nodes: Vec<TapeNode>,
 }
 
 impl Tape {
     pub fn new(ctx: Arc<ComputeContext>) -> Self {
+        Self::with_precision(ctx, PrecisionPolicy::Fp32Strict)
+    }
+
+    pub fn with_precision(ctx: Arc<ComputeContext>, precision: PrecisionPolicy) -> Self {
         Self {
             ctx,
+            precision,
             nodes: Vec::with_capacity(64),
         }
+    }
+
+    pub const fn precision(&self) -> PrecisionPolicy {
+        self.precision
     }
 
     pub fn ctx(&self) -> &Arc<ComputeContext> {
@@ -200,7 +218,20 @@ impl Tape {
         b: &TrackedTensor,
         transpose_b: bool,
     ) -> ComputeResult<TrackedTensor> {
-        let out = matmul_ex(&self.ctx, &a.data, &b.data, false, transpose_b)?;
+        // Automatic Mixed-Precision (AMP): when `MixedBf16` is active and master weights are F32,
+        // cast operands to BF16 -> execute cuBLASLt BF16 Tensor Core GEMM -> cast output to F32!
+        let out = if self.precision == PrecisionPolicy::MixedBf16
+            && a.data.dtype() == ScalarDType::F32
+            && b.data.dtype() == ScalarDType::F32
+            && b.data.rank() == 2
+        {
+            let a_bf = cast_f32_to_bf16(&self.ctx, &a.data)?;
+            let b_bf = cast_f32_to_bf16(&self.ctx, &b.data)?;
+            let y_bf = matmul_ex(&self.ctx, &a_bf, &b_bf, false, transpose_b)?;
+            cast_bf16_to_f32(&self.ctx, &y_bf)?
+        } else {
+            matmul_ex(&self.ctx, &a.data, &b.data, false, transpose_b)?
+        };
         let req = a.requires_grad || b.requires_grad;
         let op = if req {
             OpRecord::MatMul {
@@ -214,6 +245,25 @@ impl Tape {
             OpRecord::Leaf
         };
         Ok(self.push(out, req, op))
+    }
+
+    pub fn embedding(
+        &mut self,
+        table: &TrackedTensor,
+        ids: &DenseTensor,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = embedding(&self.ctx, &table.data, ids)?;
+        let vocab = table.data.dims()[0];
+        let op = if table.requires_grad {
+            OpRecord::Embedding {
+                table: table.id,
+                ids: ids.clone(),
+                vocab,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, table.requires_grad, op))
     }
 
     pub fn rmsnorm(
@@ -482,6 +532,12 @@ impl Tape {
                     }
                     if self.nodes[v.0].requires_grad {
                         store.accumulate(&self.ctx, *v, dv)?;
+                    }
+                }
+                OpRecord::Embedding { table, ids, vocab } => {
+                    if self.nodes[table.0].requires_grad {
+                        let dt = embedding_bwd(&self.ctx, &dy, ids, *vocab)?;
+                        store.accumulate(&self.ctx, *table, dt)?;
                     }
                 }
             }

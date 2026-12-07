@@ -7,6 +7,8 @@ members = [
     "crates/synop-xtask",
     "crates/synop-compute",
     "crates/synop-autograd",
+    "crates/synop-io",
+    "crates/synop-nn",
 ]
 resolver = "2"
 

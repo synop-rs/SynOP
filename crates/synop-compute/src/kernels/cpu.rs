@@ -837,3 +837,106 @@ pub fn cpu_adamw_step_f32(
     });
     Ok(())
 }
+
+
+/// Embedding lookup: `table[V, D]`, `ids[N] (U32)` -> `out[N, D]`.
+pub fn cpu_embedding_f32(
+    cpu: &CpuDevice,
+    table: &DenseTensor,
+    ids: &DenseTensor,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let d = table.dims()[1];
+    let n = ids.numel();
+    let ts = table.as_host_f32()?;
+    let id_s = ids.as_host_u32()?;
+    let y_ptr = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+
+    cpu.pool().parallel_for(n, 16, move |i0, i1| {
+        for i in i0..i1 {
+            let tok = id_s[i] as usize;
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    ts.as_ptr().add(tok * d),
+                    (y_ptr as *mut f32).add(i * d),
+                    d,
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Embedding Backward scatter-add: `dout[N, D]`, `ids[N] (U32)` -> `dtable[V, D]`.
+pub fn cpu_embedding_bwd_f32(
+    _cpu: &CpuDevice,
+    dout: &DenseTensor,
+    ids: &DenseTensor,
+    dtable: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let d = dtable.dims()[1];
+    let n = ids.numel();
+    let gs = dout.as_host_f32()?;
+    let id_s = ids.as_host_u32()?;
+    let dt = dtable.as_host_f32_mut()?;
+    dt.fill(0.0f32);
+    for i in 0..n {
+        let tok = id_s[i] as usize;
+        let dst = &mut dt[tok * d..(tok + 1) * d];
+        let src = &gs[i * d..(i + 1) * d];
+        for j in 0..d {
+            dst[j] += src[j];
+        }
+    }
+    Ok(())
+}
+
+/// In-place KV-Cache append: writes `new_kv[B, H_kv, S_new, D]` into `cache[B, H_kv, MaxSeq, D]` at `pos_offset`.
+pub fn cpu_kv_cache_update_f32(
+    _cpu: &CpuDevice,
+    cache: &mut DenseTensor,
+    new_kv: &DenseTensor,
+    pos_offset: usize,
+) -> ComputeResult<()> {
+    let cd = cache.dims();
+    let nd = new_kv.dims();
+    let (b, h_kv, max_s, d) = (cd[0], cd[1], cd[2], cd[3]);
+    let s_new = nd[2];
+    if pos_offset + s_new > max_s {
+        return Err(ComputeError::InvalidArgument("KV cache overflow"));
+    }
+    let src = new_kv.as_host_f32()?;
+    let dst = cache.as_host_f32_mut()?;
+    for bi in 0..b {
+        for hi in 0..h_kv {
+            let bh = bi * h_kv + hi;
+            let dst_off = (bh * max_s + pos_offset) * d;
+            let src_off = (bh * s_new) * d;
+            dst[dst_off..dst_off + s_new * d].copy_from_slice(&src[src_off..src_off + s_new * d]);
+        }
+    }
+    Ok(())
+}
+
+/// Extracts contiguous prefix `[B, H_kv, valid_len, D]` from `cache[B, H_kv, MaxSeq, D]`.
+pub fn cpu_kv_cache_slice_f32(
+    _cpu: &CpuDevice,
+    cache: &DenseTensor,
+    valid_len: usize,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let cd = cache.dims();
+    let (b, h_kv, max_s, d) = (cd[0], cd[1], cd[2], cd[3]);
+    let src = cache.as_host_f32()?;
+    let dst = out.as_host_f32_mut()?;
+    for bi in 0..b {
+        for hi in 0..h_kv {
+            let bh = bi * h_kv + hi;
+            let src_off = (bh * max_s) * d;
+            let dst_off = (bh * valid_len) * d;
+            dst[dst_off..dst_off + valid_len * d]
+                .copy_from_slice(&src[src_off..src_off + valid_len * d]);
+        }
+    }
+    Ok(())
+}
