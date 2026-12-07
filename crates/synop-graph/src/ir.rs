@@ -1,4 +1,5 @@
-//! Dense Arena Static SSA Graph IR (`ValueId`, `NodeId`, `IrOp`, `IrGraph`, `GraphBuilder`).
+//! Dense Arena Static SSA Graph IR (`ValueId`, `NodeId`, `IrOp`, `IrGraph`, `GraphBuilder`)
+//! with Forward, Reverse-Mode Backward, Checkpoint Group, and Rematerialization Epoch support.
 
 use synop_compute::{ActivationOp, ComputeError, ComputeResult, DenseTensor};
 use synop_dtype::ScalarDType;
@@ -21,27 +22,55 @@ pub struct ValueMeta {
     pub producer: Option<NodeId>,
 }
 
-/// Static SSA operations supported by `synop-graph`.
+/// Static SSA operations supported by `synop-graph` (forward, fused, loss, and backward).
 #[derive(Clone, Debug)]
 pub enum IrOp {
     /// External graph input bound to input slot `slot`.
     Input { slot: usize },
-    /// Immutable device-resident weight/parameter bound to `params[param_idx]`.
+    /// Mutable/trainable device-resident weight bound to `params[param_idx]`.
     Param { param_idx: usize, name: String },
     /// Elementwise `a + b`.
     Add { a: ValueId, b: ValueId },
+    /// Elementwise `a - b`.
+    Sub { a: ValueId, b: ValueId },
     /// Elementwise `a * b`.
     Mul { a: ValueId, b: ValueId },
-    /// Elementwise unary activation (`ReLU`/`GELU`/`SiLU`/`Sigmoid`/`Tanh`).
+    /// Elementwise `x * factor`.
+    Scale { x: ValueId, factor_bits: u32 },
+    /// Elementwise unary activation (`Relu`/`Gelu`/`Silu`/`Sigmoid`/`Tanh`).
     Activation { x: ValueId, op: ActivationOp },
+    /// Elementwise unary activation backward: `dy * act'(x)`.
+    ActivationBwd { dy: ValueId, x: ValueId, op: ActivationOp },
     /// RMSNorm: `y = x * rsqrt(mean(x^2) + eps) * w`.
     RmsNorm { x: ValueId, w: ValueId, eps_bits: u32 },
-    /// Matrix multiplication (`a @ b` or `a @ b^T`).
-    MatMul { a: ValueId, b: ValueId, transpose_b: bool },
+    /// RMSNorm backward (`outputs = [dx, dw]`, recomputes `rstd` on-the-fly with zero saved state).
+    RmsNormBwd {
+        dy: ValueId,
+        x: ValueId,
+        w: ValueId,
+        eps_bits: u32,
+    },
+    /// General matrix multiplication `op(a) @ op(b)`.
+    MatMul {
+        a: ValueId,
+        b: ValueId,
+        transpose_a: bool,
+        transpose_b: bool,
+    },
     /// Channel/feature broadcast bias addition `x + bias` along `axis`.
     AddBias { x: ValueId, bias: ValueId, axis: usize },
+    /// Bias gradient reduction over all axes except `axis`.
+    BiasBwd { dy: ValueId, axis: usize, dim: usize },
     /// SwiGLU gated activation `silu(gate) * up`.
     SwiGlu { gate: ValueId, up: ValueId },
+    /// SwiGLU backward (`outputs = [dgate, dup]`).
+    SwiGluBwd {
+        dy: ValueId,
+        gate: ValueId,
+        up: ValueId,
+    },
+    /// MSE loss + gradient (`outputs = [loss_scalar(1), dpred]`).
+    MseLossGrad { pred: ValueId, target: ValueId },
     /// **Fused** multi-output residual + RMSNorm (`outputs = [residual, normed]`):
     /// single-pass read of `(a, b, w)` writing both `a + b` and `rmsnorm(a + b, w, eps)`.
     FusedAddRmsNorm {
@@ -67,11 +96,19 @@ impl IrOp {
     pub fn inputs(&self) -> Vec<ValueId> {
         match *self {
             Self::Input { .. } | Self::Param { .. } => Vec::new(),
-            Self::Add { a, b } | Self::Mul { a, b } | Self::MatMul { a, b, .. } => vec![a, b],
-            Self::Activation { x, .. } => vec![x],
+            Self::Add { a, b }
+            | Self::Sub { a, b }
+            | Self::Mul { a, b }
+            | Self::MatMul { a, b, .. } => vec![a, b],
+            Self::Scale { x, .. } | Self::Activation { x, .. } => vec![x],
+            Self::ActivationBwd { dy, x, .. } => vec![dy, x],
             Self::RmsNorm { x, w, .. } => vec![x, w],
+            Self::RmsNormBwd { dy, x, w, .. } => vec![dy, x, w],
             Self::AddBias { x, bias, .. } | Self::FusedBiasAct { x, bias, .. } => vec![x, bias],
+            Self::BiasBwd { dy, .. } => vec![dy],
             Self::SwiGlu { gate, up } => vec![gate, up],
+            Self::SwiGluBwd { dy, gate, up } => vec![dy, gate, up],
+            Self::MseLossGrad { pred, target } => vec![pred, target],
             Self::FusedAddRmsNorm { a, b, w, .. } => vec![a, b, w],
         }
     }
@@ -82,12 +119,24 @@ impl IrOp {
         };
         match self {
             Self::Input { .. } | Self::Param { .. } => {}
-            Self::Add { a, b } | Self::Mul { a, b } | Self::MatMul { a, b, .. } => {
+            Self::Add { a, b }
+            | Self::Sub { a, b }
+            | Self::Mul { a, b }
+            | Self::MatMul { a, b, .. } => {
                 r(a);
                 r(b);
             }
-            Self::Activation { x, .. } => r(x),
+            Self::Scale { x, .. } | Self::Activation { x, .. } => r(x),
+            Self::ActivationBwd { dy, x, .. } => {
+                r(dy);
+                r(x);
+            }
             Self::RmsNorm { x, w, .. } => {
+                r(x);
+                r(w);
+            }
+            Self::RmsNormBwd { dy, x, w, .. } => {
+                r(dy);
                 r(x);
                 r(w);
             }
@@ -95,9 +144,19 @@ impl IrOp {
                 r(x);
                 r(bias);
             }
+            Self::BiasBwd { dy, .. } => r(dy),
             Self::SwiGlu { gate, up } => {
                 r(gate);
                 r(up);
+            }
+            Self::SwiGluBwd { dy, gate, up } => {
+                r(dy);
+                r(gate);
+                r(up);
+            }
+            Self::MseLossGrad { pred, target } => {
+                r(pred);
+                r(target);
             }
             Self::FusedAddRmsNorm { a, b, w, .. } => {
                 r(a);
@@ -108,13 +167,19 @@ impl IrOp {
     }
 }
 
-/// A single SSA graph node (supports multi-output fused ops like `FusedAddRmsNorm`).
+/// A single SSA graph node (supports multi-output ops, checkpoint segments, and remat epochs).
 #[derive(Clone, Debug)]
 pub struct IrNode {
     pub id: NodeId,
     pub op: IrOp,
     pub outputs: Vec<ValueId>,
     pub alive: bool,
+    /// Optional gradient-checkpointing segment ID assigned during tracing/building.
+    pub checkpoint_group: Option<u32>,
+    /// Rematerialization epoch (`0` = original forward/backward; `> 0` = rematerialized segment).
+    /// CSE is strictly scoped by `remat_epoch` so rematerialized activations are never merged
+    /// back into original forward nodes (which would defeat checkpoint VRAM savings).
+    pub remat_epoch: u32,
 }
 
 /// Static SSA computation graph owned in dense contiguous arenas.
@@ -135,9 +200,55 @@ impl IrGraph {
             .filter(|n| n.alive && !n.op.is_source())
             .count()
     }
+
+    /// Appends a new SSA value into the arena and returns its [`ValueId`].
+    pub fn push_value(
+        &mut self,
+        dims: Vec<i64>,
+        dtype: ScalarDType,
+        producer: Option<NodeId>,
+    ) -> ComputeResult<ValueId> {
+        let spec = TensorShapeSpec::from_concrete(&dims)?;
+        let numel = spec
+            .checked_concrete_numel()
+            .ok_or(ComputeError::InvalidArgument("graph tensor numel overflow"))?
+            as usize;
+        let id = ValueId(self.values.len() as u32);
+        self.values.push(ValueMeta {
+            dims,
+            dtype,
+            numel,
+            producer,
+        });
+        Ok(id)
+    }
+
+    /// Appends a new SSA node with one or more outputs into the arena.
+    pub fn push_node(
+        &mut self,
+        op: IrOp,
+        out_specs: &[(Vec<i64>, ScalarDType)],
+        checkpoint_group: Option<u32>,
+        remat_epoch: u32,
+    ) -> ComputeResult<Vec<ValueId>> {
+        let nid = NodeId(self.nodes.len() as u32);
+        let mut outputs = Vec::with_capacity(out_specs.len());
+        for (dims, dtype) in out_specs {
+            outputs.push(self.push_value(dims.clone(), *dtype, Some(nid))?);
+        }
+        self.nodes.push(IrNode {
+            id: nid,
+            op,
+            outputs: outputs.clone(),
+            alive: true,
+            checkpoint_group,
+            remat_epoch,
+        });
+        Ok(outputs)
+    }
 }
 
-/// Ergonomic SSA Graph Builder with automatic shape & dtype validation.
+/// Ergonomic SSA Graph Builder with automatic shape/dtype validation and checkpoint scoping.
 #[derive(Default)]
 pub struct GraphBuilder {
     values: Vec<ValueMeta>,
@@ -145,11 +256,26 @@ pub struct GraphBuilder {
     inputs: Vec<ValueId>,
     outputs: Vec<ValueId>,
     params: Vec<DenseTensor>,
+    active_checkpoint: Option<u32>,
+    next_checkpoint_id: u32,
 }
 
 impl GraphBuilder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Begins a gradient checkpointing segment; all nodes emitted until [`end_checkpoint`]
+    /// are eligible for activation rematerialization during reverse-mode autodiff.
+    pub fn begin_checkpoint(&mut self) -> u32 {
+        let gid = self.next_checkpoint_id;
+        self.next_checkpoint_id += 1;
+        self.active_checkpoint = Some(gid);
+        gid
+    }
+
+    pub fn end_checkpoint(&mut self) {
+        self.active_checkpoint = None;
     }
 
     fn alloc_value(
@@ -181,11 +307,18 @@ impl GraphBuilder {
     ) -> ComputeResult<ValueId> {
         let nid = NodeId(self.nodes.len() as u32);
         let vid = self.alloc_value(dims, dtype, Some(nid))?;
+        let ckpt = if op.is_source() {
+            None
+        } else {
+            self.active_checkpoint
+        };
         self.nodes.push(IrNode {
             id: nid,
             op,
             outputs: vec![vid],
             alive: true,
+            checkpoint_group: ckpt,
+            remat_epoch: 0,
         });
         Ok(vid)
     }
@@ -225,6 +358,15 @@ impl GraphBuilder {
         self.push_unary_out(IrOp::Add { a, b }, ma.dims, ma.dtype)
     }
 
+    pub fn sub(&mut self, a: ValueId, b: ValueId) -> ComputeResult<ValueId> {
+        let ma = self.value_meta(a).clone();
+        let mb = self.value_meta(b);
+        if ma.dims != mb.dims || ma.dtype != mb.dtype {
+            return Err(ComputeError::InvalidArgument("graph sub shape/dtype mismatch"));
+        }
+        self.push_unary_out(IrOp::Sub { a, b }, ma.dims, ma.dtype)
+    }
+
     pub fn mul(&mut self, a: ValueId, b: ValueId) -> ComputeResult<ValueId> {
         let ma = self.value_meta(a).clone();
         let mb = self.value_meta(b);
@@ -232,6 +374,18 @@ impl GraphBuilder {
             return Err(ComputeError::InvalidArgument("graph mul shape/dtype mismatch"));
         }
         self.push_unary_out(IrOp::Mul { a, b }, ma.dims, ma.dtype)
+    }
+
+    pub fn scale(&mut self, x: ValueId, factor: f32) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(
+            IrOp::Scale {
+                x,
+                factor_bits: factor.to_bits(),
+            },
+            mx.dims,
+            mx.dtype,
+        )
     }
 
     pub fn activation(&mut self, x: ValueId, op: ActivationOp) -> ComputeResult<ValueId> {
@@ -257,15 +411,29 @@ impl GraphBuilder {
     }
 
     pub fn matmul(&mut self, a: ValueId, b: ValueId, transpose_b: bool) -> ComputeResult<ValueId> {
+        self.matmul_ex(a, b, false, transpose_b)
+    }
+
+    pub fn matmul_ex(
+        &mut self,
+        a: ValueId,
+        b: ValueId,
+        transpose_a: bool,
+        transpose_b: bool,
+    ) -> ComputeResult<ValueId> {
         let ma = self.value_meta(a).clone();
         let mb = self.value_meta(b);
-        if ma.dims.len() < 2 || mb.dims.len() != 2 {
+        if ma.dims.len() != 2 || mb.dims.len() != 2 {
             return Err(ComputeError::InvalidArgument(
-                "graph matmul expects rank>=2 LHS and 2D RHS",
+                "graph matmul_ex expects 2D matrices",
             ));
         }
-        let k_a = *ma.dims.last().unwrap();
-        let (k_b, n_out) = if transpose_b {
+        let (m, k_a) = if transpose_a {
+            (ma.dims[1], ma.dims[0])
+        } else {
+            (ma.dims[0], ma.dims[1])
+        };
+        let (k_b, n) = if transpose_b {
             (mb.dims[1], mb.dims[0])
         } else {
             (mb.dims[0], mb.dims[1])
@@ -273,11 +441,14 @@ impl GraphBuilder {
         if k_a != k_b {
             return Err(ComputeError::InvalidArgument("graph matmul K dimension mismatch"));
         }
-        let mut out_dims = ma.dims.clone();
-        *out_dims.last_mut().unwrap() = n_out;
         self.push_unary_out(
-            IrOp::MatMul { a, b, transpose_b },
-            out_dims,
+            IrOp::MatMul {
+                a,
+                b,
+                transpose_a,
+                transpose_b,
+            },
+            vec![m, n],
             ma.dtype,
         )
     }

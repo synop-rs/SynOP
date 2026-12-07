@@ -74,12 +74,19 @@ pub fn dce_pass(graph: &mut IrGraph) -> usize {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum CseKey {
     Add(ValueId, ValueId),
+    Sub(ValueId, ValueId),
     Mul(ValueId, ValueId),
+    Scale(ValueId, u32),
     Activation(ValueId, u8),
+    ActivationBwd(ValueId, ValueId, u8),
     RmsNorm(ValueId, ValueId, u32),
-    MatMul(ValueId, ValueId, bool),
+    RmsNormBwd(ValueId, ValueId, ValueId, u32),
+    MatMul(ValueId, ValueId, bool, bool),
     AddBias(ValueId, ValueId, usize),
+    BiasBwd(ValueId, usize, usize),
     SwiGlu(ValueId, ValueId),
+    SwiGluBwd(ValueId, ValueId, ValueId),
+    MseLossGrad(ValueId, ValueId),
     FusedAddRmsNorm(ValueId, ValueId, ValueId, u32),
     FusedBiasAct(ValueId, ValueId, usize, u8),
 }
@@ -98,12 +105,24 @@ fn op_to_cse_key(op: &IrOp) -> Option<CseKey> {
     match *op {
         IrOp::Input { .. } | IrOp::Param { .. } => None,
         IrOp::Add { a, b } => Some(CseKey::Add(a.min(b), a.max(b))),
+        IrOp::Sub { a, b } => Some(CseKey::Sub(a, b)),
         IrOp::Mul { a, b } => Some(CseKey::Mul(a.min(b), a.max(b))),
+        IrOp::Scale { x, factor_bits } => Some(CseKey::Scale(x, factor_bits)),
         IrOp::Activation { x, op } => Some(CseKey::Activation(x, act_tag(op))),
+        IrOp::ActivationBwd { dy, x, op } => Some(CseKey::ActivationBwd(dy, x, act_tag(op))),
         IrOp::RmsNorm { x, w, eps_bits } => Some(CseKey::RmsNorm(x, w, eps_bits)),
-        IrOp::MatMul { a, b, transpose_b } => Some(CseKey::MatMul(a, b, transpose_b)),
+        IrOp::RmsNormBwd { dy, x, w, eps_bits } => Some(CseKey::RmsNormBwd(dy, x, w, eps_bits)),
+        IrOp::MatMul {
+            a,
+            b,
+            transpose_a,
+            transpose_b,
+        } => Some(CseKey::MatMul(a, b, transpose_a, transpose_b)),
         IrOp::AddBias { x, bias, axis } => Some(CseKey::AddBias(x, bias, axis)),
+        IrOp::BiasBwd { dy, axis, dim } => Some(CseKey::BiasBwd(dy, axis, dim)),
         IrOp::SwiGlu { gate, up } => Some(CseKey::SwiGlu(gate, up)),
+        IrOp::SwiGluBwd { dy, gate, up } => Some(CseKey::SwiGluBwd(dy, gate, up)),
+        IrOp::MseLossGrad { pred, target } => Some(CseKey::MseLossGrad(pred, target)),
         IrOp::FusedAddRmsNorm { a, b, w, eps_bits } => {
             Some(CseKey::FusedAddRmsNorm(a.min(b), a.max(b), w, eps_bits))
         }
@@ -113,10 +132,12 @@ fn op_to_cse_key(op: &IrOp) -> Option<CseKey> {
     }
 }
 
-/// Common Subexpression Elimination (CSE) with commutative canonicalization on `Add`/`Mul`.
+/// Common Subexpression Elimination (CSE) with commutative canonicalization on `Add`/`Mul`,
+/// strictly scoped by `remat_epoch` so rematerialized checkpoint segments are never merged back
+/// into original forward activations.
 pub fn cse_pass(graph: &mut IrGraph) -> usize {
     let mut remap: Vec<ValueId> = (0..graph.values.len()).map(|i| ValueId(i as u32)).collect();
-    let mut seen: HashMap<CseKey, Vec<ValueId>> = HashMap::new();
+    let mut seen: HashMap<(u32, CseKey), Vec<ValueId>> = HashMap::new();
     let mut deduped = 0usize;
 
     for node in &mut graph.nodes {
@@ -127,7 +148,8 @@ pub fn cse_pass(graph: &mut IrGraph) -> usize {
         let Some(key) = op_to_cse_key(&node.op) else {
             continue;
         };
-        if let Some(prev_outs) = seen.get(&key) {
+        let scoped_key = (node.remat_epoch, key);
+        if let Some(prev_outs) = seen.get(&scoped_key) {
             if prev_outs.len() == node.outputs.len() {
                 for (&cur, &prev) in node.outputs.iter().zip(prev_outs.iter()) {
                     remap[cur.0 as usize] = prev;
@@ -137,7 +159,7 @@ pub fn cse_pass(graph: &mut IrGraph) -> usize {
                 continue;
             }
         }
-        seen.insert(key, node.outputs.clone());
+        seen.insert(scoped_key, node.outputs.clone());
     }
 
     for out_v in &mut graph.outputs {
@@ -178,7 +200,9 @@ pub fn fusion_pass(graph: &mut IrGraph) -> (usize, usize) {
             continue;
         };
         let add_idx = add_nid.0 as usize;
-        if !graph.nodes[add_idx].alive {
+        if !graph.nodes[add_idx].alive
+            || graph.nodes[add_idx].remat_epoch != graph.nodes[rms_idx].remat_epoch
+        {
             continue;
         }
         let IrOp::Add { a, b } = graph.nodes[add_idx].op else {
@@ -236,7 +260,9 @@ pub fn fusion_pass(graph: &mut IrGraph) -> (usize, usize) {
             continue;
         };
         let bias_idx = bias_nid.0 as usize;
-        if !graph.nodes[bias_idx].alive {
+        if !graph.nodes[bias_idx].alive
+            || graph.nodes[bias_idx].remat_epoch != graph.nodes[act_idx].remat_epoch
+        {
             continue;
         }
         let IrOp::AddBias { x, bias, axis } = graph.nodes[bias_idx].op else {

@@ -1,21 +1,28 @@
 //! # `synop-graph`
 //!
-//! SynOP v1.3 L2 Static SSA Graph IR, Compiler Passes, Static Memory Planner & CUDA Graph Replay:
-//! - [`ir`]: Dense Arena SSA IR (`IrGraph`, `GraphBuilder`, `IrOp`, `ValueId`, `NodeId`)
-//! - [`passes`]: `dce_pass`, `cse_pass`, `fusion_pass` (`FusedAddRmsNorm`, `FusedBiasAct`),
+//! SynOP v1.3 L2 Static SSA Graph IR, Dynamic Tracer, Reverse-Mode Graph Autodiff & Gradient
+//! Checkpointing, Compiler Passes, Static Memory Planner & CUDA Graph Capture/Replay:
+//! - [`ir`]: Dense Arena SSA IR (`IrGraph`, `GraphBuilder`, `IrOp`, checkpoint groups & remat epochs)
+//! - [`tracer`]: Dynamic tracing frontend (`GraphTracer`, `TracedTensor`, `checkpoint` scopes)
+//! - [`autodiff`]: Static reverse-mode graph autodiff + activation rematerialization pass
+//! - [`passes`]: `dce_pass`, epoch-scoped `cse_pass`, `fusion_pass` (`FusedAddRmsNorm`, `FusedBiasAct`),
 //!   and linear-scan best-fit [`MemoryPlanner`]
-//! - [`fused_kernels`]: Real single-pass CPU + CUDA NVRTC fused kernels with zero runtime allocations
-//! - [`executor`]: [`GraphExecutor`] with pre-allocated static slot buffers and real
+//! - [`fused_kernels`]: Zero-allocation CPU + CUDA NVRTC forward/fused/backward kernels
+//! - [`executor`]: [`GraphExecutor`] with static slot buffers, in-place training hooks, and real
 //!   `synop-hal::CudaGraphService` stream capture + `cuGraphLaunch` replay.
 
+pub mod autodiff;
 pub mod executor;
 pub mod fused_kernels;
 pub mod ir;
 pub mod passes;
+pub mod tracer;
 
+pub use autodiff::{GradGraphResult, build_mse_backward_graph};
 pub use executor::GraphExecutor;
 pub use ir::{GraphBuilder, IrGraph, IrNode, IrOp, NodeId, ValueId, ValueMeta};
 pub use passes::{
     MemoryPlan, MemoryPlanner, PassReport, SlotSpec, StorageLoc, cse_pass, dce_pass, fusion_pass,
     optimize_graph,
 };
+pub use tracer::{GraphTracer, TracedTensor};

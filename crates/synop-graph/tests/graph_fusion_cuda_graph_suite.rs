@@ -9,9 +9,10 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use synop_autograd::{AdamW, AdamWConfig, Tape};
 use synop_compute::{ActivationOp, ComputeContext, DenseTensor};
 use synop_dtype::ScalarDType;
-use synop_graph::{GraphBuilder, GraphExecutor, IrGraph};
+use synop_graph::{GraphBuilder, GraphExecutor, GraphTracer, IrGraph, build_mse_backward_graph};
 use synop_hal::CudaDevice;
 
 fn pick_best_cuda_device() -> Option<Arc<CudaDevice>> {
@@ -320,4 +321,294 @@ fn test_cuda_graph_capture_and_single_launch_replay_on_rtx6000_ada() {
         fused_us / cgraph_us
     );
     gpu.allocator().empty_cache();
+}
+
+// ============================================================================
+// 3. Dynamic GraphTracer + Static Graph Autodiff vs Dynamic Tape + Checkpointing
+// ============================================================================
+
+struct LayerWeights {
+    norm_w: DenseTensor,
+    w1: DenseTensor,
+    b1: DenseTensor,
+    w_up: DenseTensor,
+    b_up: DenseTensor,
+    w2: DenseTensor,
+    b2: DenseTensor,
+}
+
+fn make_layer_weights(ctx: &ComputeContext, n_layers: usize, d: usize, h: usize) -> Vec<LayerWeights> {
+    (0..n_layers)
+        .map(|l| {
+            let s = (l as u64 + 1) * 777;
+            LayerWeights {
+                norm_w: DenseTensor::from_f32_slice(ctx, &[d as i64], &synth(d, s + 1, 1.0)).unwrap(),
+                w1: DenseTensor::from_f32_slice(ctx, &[h as i64, d as i64], &synth(h * d, s + 2, 0.12)).unwrap(),
+                b1: DenseTensor::from_f32_slice(ctx, &[h as i64], &synth(h, s + 3, 0.08)).unwrap(),
+                w_up: DenseTensor::from_f32_slice(ctx, &[h as i64, d as i64], &synth(h * d, s + 4, 0.12)).unwrap(),
+                b_up: DenseTensor::from_f32_slice(ctx, &[h as i64], &synth(h, s + 5, 0.08)).unwrap(),
+                w2: DenseTensor::from_f32_slice(ctx, &[d as i64, h as i64], &synth(d * h, s + 6, 0.12)).unwrap(),
+                b2: DenseTensor::from_f32_slice(ctx, &[d as i64], &synth(d, s + 7, 0.05)).unwrap(),
+            }
+        })
+        .collect()
+}
+
+/// Traces an N-layer Residual SwiGLU Transformer-FFN model with per-block `checkpoint` scopes!
+fn trace_deep_residual_ffn(
+    layers: &[LayerWeights],
+    rows: usize,
+    d: usize,
+) -> (IrGraph, synop_graph::ValueId, synop_graph::ValueId) {
+    let mut t = GraphTracer::new();
+    let x_in = t.input(&[rows as i64, d as i64], ScalarDType::F32).unwrap();
+    let target = t.input(&[rows as i64, d as i64], ScalarDType::F32).unwrap();
+
+    // Register parameters outside checkpoint scopes so weights stay pinned.
+    let mut traced_layers = Vec::with_capacity(layers.len());
+    for (i, lw) in layers.iter().enumerate() {
+        traced_layers.push((
+            t.param(format!("l{i}.norm_w"), lw.norm_w.clone()).unwrap(),
+            t.param(format!("l{i}.w1"), lw.w1.clone()).unwrap(),
+            t.param(format!("l{i}.b1"), lw.b1.clone()).unwrap(),
+            t.param(format!("l{i}.w_up"), lw.w_up.clone()).unwrap(),
+            t.param(format!("l{i}.b_up"), lw.b_up.clone()).unwrap(),
+            t.param(format!("l{i}.w2"), lw.w2.clone()).unwrap(),
+            t.param(format!("l{i}.b2"), lw.b2.clone()).unwrap(),
+        ));
+    }
+
+    let mut h = x_in;
+    for (i, (wn, w1, b1, w_up, b_up, w2, b2)) in traced_layers.iter().enumerate() {
+        let h_in = h.clone();
+        h = t
+            .checkpoint(|tr| {
+                let norm = tr.rmsnorm(&h_in, wn, 1e-5)?;
+                let g_pre = tr.linear(&norm, w1, Some(b1))?;
+                let gate = if i % 2 == 0 {
+                    tr.gelu(&g_pre)?
+                } else {
+                    tr.silu(&g_pre)?
+                };
+                let up = tr.linear(&norm, w_up, Some(b_up))?;
+                let swi = tr.swiglu(&gate, &up)?;
+                let delta = tr.linear(&swi, w2, Some(b2))?;
+                tr.add(&h_in, &delta)
+            })
+            .unwrap();
+    }
+
+    let pred_id = h.id();
+    let target_id = target.id();
+    let graph = t.finish(&[&h]).unwrap();
+    (graph, pred_id, target_id)
+}
+
+#[test]
+fn test_graph_tracer_autodiff_matches_dynamic_tape_and_checkpoint_vram_savings() {
+    let (n_layers, rows, d, h) = (8usize, 64usize, 64usize, 256usize);
+    let x_v = synth(rows * d, 4001, 0.6);
+    let y_v = synth(rows * d, 4002, 0.5);
+
+    let run_autodiff_verify = |ctx: &Arc<ComputeContext>, label: &str| -> (f32, Vec<Vec<f32>>) {
+        let layers = make_layer_weights(ctx, n_layers, d, h);
+
+        // 1. Dynamic eager `synop-autograd::Tape` reference pass
+        let mut tape = Tape::new(Arc::clone(ctx));
+        let x_leaf = tape.leaf(DenseTensor::from_f32_slice(ctx, &[rows as i64, d as i64], &x_v).unwrap(), true);
+        let y_ref = DenseTensor::from_f32_slice(ctx, &[rows as i64, d as i64], &y_v).unwrap();
+        let mut param_leaves = Vec::new();
+        let mut cur = x_leaf.clone();
+        for (i, lw) in layers.iter().enumerate() {
+            let wn = tape.leaf(lw.norm_w.clone(), true);
+            let w1 = tape.leaf(lw.w1.clone(), true);
+            let b1 = tape.leaf(lw.b1.clone(), true);
+            let w_up = tape.leaf(lw.w_up.clone(), true);
+            let b_up = tape.leaf(lw.b_up.clone(), true);
+            let w2 = tape.leaf(lw.w2.clone(), true);
+            let b2 = tape.leaf(lw.b2.clone(), true);
+            param_leaves.extend([wn.clone(), w1.clone(), b1.clone(), w_up.clone(), b_up.clone(), w2.clone(), b2.clone()]);
+
+            let norm = tape.rmsnorm(&cur, &wn, 1e-5).unwrap();
+            let mm1 = tape.matmul(&norm, &w1, true).unwrap();
+            let ba1 = tape.add_bias(&mm1, &b1, 1).unwrap();
+            let gate = if i % 2 == 0 { tape.gelu(&ba1).unwrap() } else { tape.silu(&ba1).unwrap() };
+            let mm_up = tape.matmul(&norm, &w_up, true).unwrap();
+            let up = tape.add_bias(&mm_up, &b_up, 1).unwrap();
+            let swi = tape.swiglu(&gate, &up).unwrap();
+            let mm2 = tape.matmul(&swi, &w2, true).unwrap();
+            let delta = tape.add_bias(&mm2, &b2, 1).unwrap();
+            cur = tape.add(&cur, &delta).unwrap();
+        }
+        let (tape_loss, lid) = tape.mse_loss(&cur, &y_ref).unwrap();
+        let tape_gs = tape.backward_from_loss(lid).unwrap();
+        let tape_dx = tape_gs.get(&x_leaf).unwrap().to_f32_vec(ctx).unwrap();
+        let tape_pgrads: Vec<Vec<f32>> = param_leaves
+            .iter()
+            .map(|l| tape_gs.get(l).unwrap().to_f32_vec(ctx).unwrap())
+            .collect();
+
+        // 2. Dynamic `GraphTracer` -> Static Standard Autodiff vs Checkpointed Autodiff
+        let (fwd_graph, pred_id, target_id) = trace_deep_residual_ffn(&layers, rows, d);
+        let grad_std = build_mse_backward_graph(&fwd_graph, pred_id, target_id, false).unwrap();
+        let grad_ckpt = build_mse_backward_graph(&fwd_graph, pred_id, target_id, true).unwrap();
+        assert_eq!(grad_std.rematerialized_nodes, 0);
+        assert!(grad_ckpt.rematerialized_nodes >= n_layers * 8);
+
+        let exec_std = GraphExecutor::compile(Arc::clone(ctx), grad_std.graph, true).unwrap();
+        let exec_ckpt = GraphExecutor::compile(Arc::clone(ctx), grad_ckpt.graph, true).unwrap();
+
+        let std_bytes = exec_std.memory_plan().planned_intermediate_bytes;
+        let ckpt_bytes = exec_ckpt.memory_plan().planned_intermediate_bytes;
+        let vram_saved_pct = (1.0 - (ckpt_bytes as f64 / std_bytes as f64)) * 100.0;
+        assert!(
+            ckpt_bytes < std_bytes / 2,
+            "{label} expected >50% activation VRAM reduction from gradient checkpointing: std={std_bytes} ckpt={ckpt_bytes}"
+        );
+
+        exec_std.set_input_f32(0, &x_v).unwrap();
+        exec_std.set_input_f32(1, &y_v).unwrap();
+        exec_std.execute().unwrap();
+
+        exec_ckpt.set_input_f32(0, &x_v).unwrap();
+        exec_ckpt.set_input_f32(1, &y_v).unwrap();
+        exec_ckpt.execute().unwrap();
+
+        let std_loss = exec_std.read_output_f32(grad_std.loss_output_idx).unwrap()[0];
+        let ckpt_loss = exec_ckpt.read_output_f32(grad_ckpt.loss_output_idx).unwrap()[0];
+        assert!((tape_loss - std_loss).abs() < 1e-5, "{label} loss mismatch: tape={tape_loss} std={std_loss}");
+        assert!((std_loss - ckpt_loss).abs() < 1e-6, "{label} ckpt loss mismatch: std={std_loss} ckpt={ckpt_loss}");
+
+        // Compare ALL 56 parameter gradients + dX across Tape, Graph(Std), and Graph(Ckpt)!
+        let mut max_tape_vs_std = 0.0f32;
+        let mut max_std_vs_ckpt = 0.0f32;
+        let mut ckpt_grads_out = Vec::with_capacity(grad_ckpt.param_grad_outputs.len());
+        for (idx, (_, _, out_std)) in grad_std.param_grad_outputs.iter().enumerate() {
+            let out_ckpt = grad_ckpt.param_grad_outputs[idx].2;
+            let gs_v = exec_std.read_output_f32(*out_std).unwrap();
+            let gc_v = exec_ckpt.read_output_f32(out_ckpt).unwrap();
+            max_tape_vs_std = max_tape_vs_std.max(max_diff(&tape_pgrads[idx], &gs_v));
+            max_std_vs_ckpt = max_std_vs_ckpt.max(max_diff(&gs_v, &gc_v));
+            ckpt_grads_out.push(gc_v);
+        }
+        let dx_std = exec_std.read_output_f32(grad_std.input_grad_outputs[0].1).unwrap();
+        let dx_ckpt = exec_ckpt.read_output_f32(grad_ckpt.input_grad_outputs[0].1).unwrap();
+        let dx_tape_err = max_diff(&tape_dx, &dx_std);
+        let dx_ckpt_err = max_diff(&dx_std, &dx_ckpt);
+
+        println!(
+            "[GraphAutodiff+Ckpt {label}] 8-layer ({} params) | Intermediate VRAM: Std={} KiB -> Ckpt={} KiB (-{vram_saved_pct:.1}%, remat_nodes={}) | Tape vs Graph={max_tape_vs_std:.2e} (dX={dx_tape_err:.2e}) | Std vs Ckpt={max_std_vs_ckpt:.2e} (dX={dx_ckpt_err:.2e})",
+            grad_std.param_grad_outputs.len(),
+            std_bytes / 1024,
+            ckpt_bytes / 1024,
+            grad_ckpt.rematerialized_nodes,
+        );
+        assert!(max_tape_vs_std < 1e-4 && dx_tape_err < 1e-4, "{label} Tape vs Graph grad mismatch");
+        assert!(max_std_vs_ckpt < 1e-6 && dx_ckpt_err < 1e-6, "{label} Std vs Ckpt grad mismatch");
+        (ckpt_loss, ckpt_grads_out)
+    };
+
+    let cpu = ComputeContext::cpu(8).unwrap();
+    let (c_loss, c_grads) = run_autodiff_verify(&cpu, "CPU");
+    if let Some(cuda_dev) = pick_best_cuda_device() {
+        let gpu = ComputeContext::cuda(cuda_dev, 2 * 1024 * 1024).unwrap();
+        let (g_loss, g_grads) = run_autodiff_verify(&gpu, "RTX6000-Ada");
+        let max_cg = c_grads
+            .iter()
+            .zip(g_grads.iter())
+            .map(|(a, b)| max_diff(a, b))
+            .fold(0.0f32, f32::max);
+        println!(
+            "[GraphAutodiff CPU vs RTX6000-Ada] loss_diff={:.2e} | max_param_grad_diff={max_cg:.2e}",
+            (c_loss - g_loss).abs()
+        );
+        assert!((c_loss - g_loss).abs() < 1e-5 && max_cg < 1e-5);
+        gpu.allocator().empty_cache();
+    }
+}
+
+// ============================================================================
+// 4. Live 30-Step Full Training Loop Captured in a Single `CUgraphExec`!
+// ============================================================================
+
+#[test]
+fn test_live_30step_cuda_graph_checkpointed_training_convergence_rtx6000_ada() {
+    let (n_layers, rows, d, h) = (6usize, 32usize, 32usize, 128usize);
+    let x_v = synth(rows * d, 5001, 0.6);
+    let y_v = synth(rows * d, 5002, 0.4);
+
+    let run_train = |ctx: &Arc<ComputeContext>, use_cuda_graph: bool, label: &str| -> (f32, f32) {
+        let layers = make_layer_weights(ctx, n_layers, d, h);
+        let (fwd, pred_id, target_id) = trace_deep_residual_ffn(&layers, rows, d);
+        let grad_res = build_mse_backward_graph(&fwd, pred_id, target_id, true).unwrap();
+        let mut exec = GraphExecutor::compile(Arc::clone(ctx), grad_res.graph, true).unwrap();
+
+        exec.set_input_f32(0, &x_v).unwrap();
+        exec.set_input_f32(1, &y_v).unwrap();
+
+        let mut opt = AdamW::new(
+            Arc::clone(ctx),
+            &exec.param_refs(),
+            AdamWConfig {
+                lr: 1e-2,
+                weight_decay: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        if use_cuda_graph {
+            exec.capture_cuda_graph().unwrap();
+        } else {
+            // Fair warmup (NVRTC compile & cuBLASLt LRU) before timing; pure functional, does not mutate weights.
+            exec.execute().unwrap();
+            ctx.synchronize().unwrap();
+        }
+
+        // Pre-clone output gradient handles (point directly to static GPU/CPU output buffers!).
+        let grad_tensors: Vec<DenseTensor> = grad_res
+            .param_grad_outputs
+            .iter()
+            .map(|&(_, _, out_idx)| exec.output_tensor(out_idx).unwrap())
+            .collect();
+
+        let (mut l0, mut lf) = (0.0f32, 0.0f32);
+        let t_start = Instant::now();
+        for step in 0..30 {
+            if use_cuda_graph {
+                exec.replay_cuda_graph().unwrap();
+            } else {
+                exec.execute().unwrap();
+            }
+            let loss = exec.read_output_f32(grad_res.loss_output_idx).unwrap()[0];
+            if step == 0 {
+                l0 = loss;
+            }
+            lf = loss;
+            let grefs: Vec<&DenseTensor> = grad_tensors.iter().collect();
+            let mut pmuts = exec.param_muts();
+            opt.step(&mut pmuts, &grefs).unwrap();
+        }
+        ctx.synchronize().unwrap();
+        let us_per_step = t_start.elapsed().as_secs_f64() * 1e6 / 30.0;
+        println!(
+            "[30-Step Checkpointed Training {label}] MSE: {l0:.5} -> {lf:.6} | {us_per_step:.1}us/step (kernels={}, cuda_graph_replays={})",
+            exec.live_kernel_count(),
+            exec.cuda_graph_replays()
+        );
+        assert!(lf < l0 * 0.05, "{label} training failed to converge: {l0} -> {lf}");
+        (l0, lf)
+    };
+
+    let cpu = ComputeContext::cpu(8).unwrap();
+    let (c0, cf) = run_train(&cpu, false, "CPU Graph");
+
+    if let Some(cuda_dev) = pick_best_cuda_device() {
+        let gpu = ComputeContext::cuda(cuda_dev, 2 * 1024 * 1024).unwrap();
+        let (ge0, gef) = run_train(&gpu, false, "RTX6000 Eager-Graph");
+        let (gc0, gcf) = run_train(&gpu, true, "RTX6000 CUgraphExec");
+        assert!((c0 - gc0).abs() < 1e-5 && (cf - gcf).abs() < 1e-4, "CPU vs CUDA Graph training diverged: cpu=({c0},{cf}) gpu=({gc0},{gcf})");
+        assert!((ge0 - gc0).abs() < 1e-6 && (gef - gcf).abs() < 1e-5, "GPU Eager vs CUgraphExec training diverged");
+        gpu.allocator().empty_cache();
+    }
 }
