@@ -67,15 +67,16 @@ impl KvCache {
         }
     }
 
-    /// Appends `k_new, v_new` (`[B, H_kv, S_new, D]`) at `layer.seq_len`, updates `seq_len`,
-    /// and returns contiguous prefix views `(K_all, V_all)` of shape `[B, H_kv, seq_len, D]`.
-    pub fn append_and_view(
+    /// Appends `k_new, v_new` (`[B, H_kv, S_new, D]`) in-place at `layer.seq_len` and returns
+    /// zero-copy references `(&K_cache, &V_cache, valid_len)` directly into the pre-allocated
+    /// `[B, H_kv, MaxSeq, D]` buffers (eliminating O(S^2) per-token slice copies!).
+    pub fn append_zero_copy(
         &mut self,
         ctx: &ComputeContext,
         layer_idx: usize,
         k_new: &DenseTensor,
         v_new: &DenseTensor,
-    ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    ) -> ComputeResult<(&DenseTensor, &DenseTensor, usize)> {
         let layer = self
             .layers
             .get_mut(layer_idx)
@@ -90,8 +91,21 @@ impl KvCache {
         kv_cache_update(ctx, &mut layer.k, k_new, pos_offset)?;
         kv_cache_update(ctx, &mut layer.v, v_new, pos_offset)?;
         layer.seq_len = pos_offset + s_new;
-        let k_all = kv_cache_slice(ctx, &layer.k, layer.seq_len)?;
-        let v_all = kv_cache_slice(ctx, &layer.v, layer.seq_len)?;
+        Ok((&layer.k, &layer.v, layer.seq_len))
+    }
+
+    /// Appends `k_new, v_new` (`[B, H_kv, S_new, D]`) at `layer.seq_len`, updates `seq_len`,
+    /// and returns contiguous prefix views `(K_all, V_all)` of shape `[B, H_kv, seq_len, D]`.
+    pub fn append_and_view(
+        &mut self,
+        ctx: &ComputeContext,
+        layer_idx: usize,
+        k_new: &DenseTensor,
+        v_new: &DenseTensor,
+    ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+        let (k_ref, v_ref, valid_len) = self.append_zero_copy(ctx, layer_idx, k_new, v_new)?;
+        let k_all = kv_cache_slice(ctx, k_ref, valid_len)?;
+        let v_all = kv_cache_slice(ctx, v_ref, valid_len)?;
         Ok((k_all, v_all))
     }
 }

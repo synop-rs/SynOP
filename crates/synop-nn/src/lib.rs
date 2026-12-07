@@ -7,7 +7,9 @@
 pub mod kv_cache;
 pub mod layers;
 pub mod llama;
+pub mod quantized_llama;
 
 pub use kv_cache::{KvCache, LayerKvCache};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
 pub use llama::{LlamaBlock, LlamaConfig, LlamaForCausalLM};
+pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};

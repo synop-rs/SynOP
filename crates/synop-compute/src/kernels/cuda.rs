@@ -172,7 +172,8 @@ __global__ void synop_add_f32(
     if (i < n) out[i] = a[i] + b[i];
 }
 
-// 6. Fused Online-Softmax FlashAttention SDPA (zero-copy GQA + causal mask + ln LSE).
+// 6. Fused Online-Softmax FlashAttention SDPA (zero-copy GQA, zero-copy KV-Cache striding,
+//    bottom-right causal mask for chunked prefill & decode, and FP32 ln LSE).
 //    1 warp (32 threads) per (batch, head_q, q_pos) row; threads cooperate along head_dim D!
 __global__ void synop_flash_sdpa_f32(
     const float* __restrict__ Q,
@@ -185,6 +186,7 @@ __global__ void synop_flash_sdpa_f32(
     unsigned long long h_kv,
     unsigned long long s_q,
     unsigned long long s_kv,
+    unsigned long long kv_stride,
     unsigned long long head_dim,
     unsigned long long scale_bits,
     unsigned long long is_causal,
@@ -204,11 +206,12 @@ __global__ void synop_flash_sdpa_f32(
     float scale = __uint_as_float((unsigned int)scale_bits);
 
     const float* q_ptr = Q + ((bi * h_q + hq) * s_q + qi) * head_dim;
-    const float* k_head = K + (bi * h_kv + hkv) * s_kv * head_dim;
-    const float* v_head = V + (bi * h_kv + hkv) * s_kv * head_dim;
+    const float* k_head = K + (bi * h_kv + hkv) * kv_stride * head_dim;
+    const float* v_head = V + (bi * h_kv + hkv) * kv_stride * head_dim;
     float* o_ptr = O + ((bi * h_q + hq) * s_q + qi) * head_dim;
 
-    unsigned long long max_kv = is_causal ? ((qi + 1 < s_kv) ? (qi + 1) : s_kv) : s_kv;
+    unsigned long long causal_offset = (s_kv >= s_q) ? (s_kv - s_q) : 0ULL;
+    unsigned long long max_kv = is_causal ? ((qi + 1 + causal_offset < s_kv) ? (qi + 1 + causal_offset) : s_kv) : s_kv;
 
     // Support head_dim up to 256 (8 registers per lane in a 32-thread warp!).
     float q_reg[8];
@@ -561,7 +564,8 @@ __global__ void synop_flash_sdpa_bwd_dq_f32(
     float d_i = warp_reduce_sum(d_partial);
     d_i = __shfl_sync(0xFFFFFFFFu, d_i, 0);
 
-    unsigned long long max_kv = is_causal ? ((qi + 1 < s_kv) ? (qi + 1) : s_kv) : s_kv;
+    unsigned long long causal_offset = (s_kv >= s_q) ? (s_kv - s_q) : 0ULL;
+    unsigned long long max_kv = is_causal ? ((qi + 1 + causal_offset < s_kv) ? (qi + 1 + causal_offset) : s_kv) : s_kv;
     for (unsigned long long kj = 0; kj < max_kv; kj++) {
         const float* k_ptr = k_head + kj * head_dim;
         const float* v_ptr = v_head + kj * head_dim;
@@ -633,7 +637,8 @@ __global__ void synop_flash_sdpa_bwd_dkv_f32(
         dv_acc[s] = 0.0f;
     }
 
-    unsigned long long q_start = is_causal ? kj : 0;
+    unsigned long long causal_offset = (s_kv >= s_q) ? (s_kv - s_q) : 0ULL;
+    unsigned long long q_start = is_causal ? ((kj > causal_offset) ? (kj - causal_offset) : 0ULL) : 0ULL;
     for (unsigned long long g = 0; g < gqa; g++) {
         unsigned long long hq = hkv * gqa + g;
         unsigned long long bhq = bi * h_q + hq;
@@ -848,6 +853,102 @@ __global__ void synop_kv_cache_slice_f32(
     out[idx] = cache[src_idx];
 }
 
+// 23. Device-side Zero Fill (eliminates H2D copy + stream sync on GPU).
+__global__ void synop_zero_f32(float* __restrict__ dst, unsigned long long n) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) dst[i] = 0.0f;
+}
+
+// 24. In-place Tensor Scaling (for GPU-resident clip_grad_norm_ & micro-batch averaging).
+__global__ void synop_scale_inplace_f32(
+    float* __restrict__ dst,
+    unsigned long long n,
+    unsigned long long scale_bits
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) dst[i] *= __uint_as_float((unsigned int)scale_bits);
+}
+
+// 25. Partial Sum-of-Squares Block Reduction (for GPU-resident L2 norm).
+__global__ void synop_sum_sq_f32(
+    const float* __restrict__ src,
+    float* __restrict__ partial,
+    unsigned long long n
+) {
+    unsigned long long tid = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long stride = (unsigned long long)gridDim.x * blockDim.x;
+    float local = 0.0f;
+    for (unsigned long long i = tid; i < n; i += stride) {
+        float v = src[i];
+        local = fmaf(v, v, local);
+    }
+    local = warp_reduce_sum(local);
+    __shared__ float smem[8];
+    int lane = threadIdx.x & 31;
+    int wid = threadIdx.x >> 5;
+    if (lane == 0) smem[wid] = local;
+    __syncthreads();
+    float tot = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
+    if (wid == 0) {
+        tot = warp_reduce_sum(tot);
+        if (lane == 0) partial[blockIdx.x] = tot;
+    }
+}
+
+__device__ __forceinline__ float decode_f16_le_q4(unsigned char lo, unsigned char hi) {
+    unsigned int bits = (unsigned int)lo | ((unsigned int)hi << 8);
+    unsigned int sign32 = (bits & 0x8000u) << 16;
+    unsigned int exp16 = (bits >> 10) & 0x1Fu;
+    unsigned int mant16 = bits & 0x03FFu;
+    if (exp16 != 0u && exp16 != 31u) {
+        return __int_as_float(sign32 | ((exp16 + 112u) << 23) | (mant16 << 13));
+    }
+    if (exp16 == 0u) {
+        if (mant16 == 0u) return __int_as_float(sign32);
+        unsigned int lz = __clz(mant16) - 21u;
+        return __int_as_float(sign32 | ((113u - lz) << 23) | ((mant16 << (lz + 13u)) & 0x007FFFFFu));
+    }
+    if (mant16 == 0u) return __int_as_float(sign32 | 0x7F800000u);
+    return __int_as_float(0x7FC00000u);
+}
+
+// 26. Batched Weight-Only GGUF Q4_0 Linear: y[m_rows, out_features] = x[m_rows, K] @ W_q4[out_features, K]^T.
+__global__ void synop_gemm_q4_0_f32(
+    const unsigned char* __restrict__ w_q4,
+    const float* __restrict__ x,
+    float* __restrict__ y,
+    unsigned long long m_rows,
+    unsigned long long out_features,
+    unsigned long long blocks_per_row
+) {
+    unsigned int warp_id = threadIdx.x >> 5;
+    unsigned int lane = threadIdx.x & 31u;
+    unsigned long long out_col = (unsigned long long)blockIdx.x * 4ULL + warp_id;
+    unsigned long long tok_row = (unsigned long long)blockIdx.y;
+    if (out_col >= out_features || tok_row >= m_rows) return;
+
+    const unsigned char* row_ptr = w_q4 + out_col * blocks_per_row * 18ULL;
+    const float* x_row = x + tok_row * blocks_per_row * 32ULL;
+    float acc = 0.0f;
+    for (unsigned long long b = lane; b < blocks_per_row; b += 32ULL) {
+        const unsigned char* bp = row_ptr + b * 18ULL;
+        float d = decode_f16_le_q4(bp[0], bp[1]);
+        const float* xp = x_row + b * 32ULL;
+        float local = 0.0f;
+        #pragma unroll
+        for (int j = 0; j < 16; ++j) {
+            unsigned char byte = bp[2 + j];
+            float q0 = (float)((int)(byte & 0x0Fu) - 8);
+            float q1 = (float)((int)((byte >> 4) & 0x0Fu) - 8);
+            local = fmaf(q0, xp[j], local);
+            local = fmaf(q1, xp[j + 16], local);
+        }
+        acc = fmaf(d, local, acc);
+    }
+    acc = warp_reduce_sum(acc);
+    if (lane == 0u) y[tok_row * out_features + out_col] = acc;
+}
+
 } // extern "C"
 "#;
 
@@ -1020,12 +1121,15 @@ pub fn cuda_matmul_f32(
     Ok(())
 }
 
-/// Fused GPU FlashAttention Online-Softmax SDPA with zero-copy GQA, causal mask, and FP32 `ln` LSE.
-pub fn cuda_flash_sdpa_f32(
+/// Fused GPU FlashAttention Online-Softmax SDPA with zero-copy GQA, zero-copy KV-Cache striding,
+/// bottom-right causal mask for chunked prefill & decode, and FP32 `ln` LSE.
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_flash_sdpa_f32_strided(
     ctx: &ComputeContext,
     q: &DenseTensor,
     k: &DenseTensor,
     v: &DenseTensor,
+    valid_kv_len: usize,
     is_causal: bool,
     scale: f32,
     out: &mut DenseTensor,
@@ -1034,7 +1138,10 @@ pub fn cuda_flash_sdpa_f32(
     let qd = q.dims();
     let kd = k.dims();
     let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
-    let (h_kv, s_kv) = (kd[1], kd[2]);
+    let (h_kv, kv_stride) = (kd[1], kd[2]);
+    if valid_kv_len > kv_stride {
+        return Err(ComputeError::InvalidArgument("valid_kv_len exceeds KV cache stride"));
+    }
     if d > 256 {
         return Err(ComputeError::InvalidArgument(
             "cuda_flash_sdpa_f32 supports head_dim <= 256",
@@ -1057,7 +1164,8 @@ pub fn cuda_flash_sdpa_f32(
         h_q as u64,
         h_kv as u64,
         s_q as u64,
-        s_kv as u64,
+        valid_kv_len as u64,
+        kv_stride as u64,
         d as u64,
         scale.to_bits() as u64,
         if is_causal { 1 } else { 0 },
@@ -1514,6 +1622,77 @@ pub fn cuda_kv_cache_slice_f32(
     let scalars = [bh as u64, max_s as u64, valid_len as u64, d as u64];
     let grid = (bh * valid_len * d).div_ceil(256) as u32;
     let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
+    let n = dst.numel();
+    let kern = compile_cuda_fn(ctx, "synop_zero_f32")?;
+    let bufs: [&dyn DeviceBuffer; 1] = [dst.buffer()];
+    let scalars = [n as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_scale_inplace_f32(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    scale: f32,
+) -> ComputeResult<()> {
+    let n = dst.numel();
+    let kern = compile_cuda_fn(ctx, "synop_scale_inplace_f32")?;
+    let bufs: [&dyn DeviceBuffer; 1] = [dst.buffer()];
+    let scalars = [n as u64, scale.to_bits() as u64];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    Ok(())
+}
+
+pub fn cuda_l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
+    let n = x.numel();
+    if n == 0 {
+        return Ok(0.0);
+    }
+    let blocks = n.div_ceil(256).min(64);
+    let partial = DenseTensor::allocate(ctx, &[blocks as i64], synop_dtype::ScalarDType::F32)?;
+    let kern = compile_cuda_fn(ctx, "synop_sum_sq_f32")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [x.buffer(), partial.buffer()];
+    let scalars = [n as u64];
+    let args = KernelArgs::new(LaunchGrid::new_1d(blocks as u32, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    let host = partial.to_f32_vec(ctx)?;
+    Ok(host.into_iter().map(|v| v as f64).sum())
+}
+
+pub fn cuda_quantized_linear_q4_0(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w: &crate::tensor::QuantizedTensorQ4_0,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let k = w.in_features();
+    let n = w.out_features();
+    let m_rows = x.numel() / k;
+    let blocks_per_row = k / 32;
+    let kern = compile_cuda_fn(ctx, "synop_gemm_q4_0_f32")?;
+    let bufs: [&dyn DeviceBuffer; 3] = [w.buffer(), x.buffer(), out.buffer()];
+    let scalars = [m_rows as u64, n as u64, blocks_per_row as u64];
+    let grid = LaunchGrid {
+        grid: [n.div_ceil(4) as u32, m_rows as u32, 1],
+        block: [128, 1, 1],
+        cluster_dims: [1, 1, 1],
+        shared_mem_bytes: 0,
+        flags: 0,
+    };
+    let args = KernelArgs::new(grid, &bufs, &scalars);
     ctx.device()
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
     Ok(())

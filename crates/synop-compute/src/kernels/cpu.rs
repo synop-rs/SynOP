@@ -217,15 +217,16 @@ pub fn cpu_matmul_f32(
     Ok(())
 }
 
-/// Multi-core FlashAttention-style Online Softmax SDPA with zero-copy GQA + causal mask + FP32 `ln` LSE.
-///
-/// Shapes: `Q[B, H_q, S_q, D]`, `K[B, H_kv, S_kv, D]`, `V[B, H_kv, S_kv, D]`
-/// -> `O[B, H_q, S_q, D]`, `LSE[B, H_q, S_q]`.
-pub fn cpu_flash_sdpa_f32(
+/// Multi-core FlashAttention-style Online Softmax SDPA with zero-copy GQA, zero-copy KV-Cache
+/// striding (`kv_stride = k.dims()[2]`, `valid_kv_len <= kv_stride`), bottom-right aligned causal
+/// mask (`j <= i + (valid_kv_len - s_q)` for chunked prefill & decode), and FP32 `ln` LSE.
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_flash_sdpa_f32_strided(
     cpu: &CpuDevice,
     q: &DenseTensor,
     k: &DenseTensor,
     v: &DenseTensor,
+    valid_kv_len: usize,
     is_causal: bool,
     scale: f32,
     out: &mut DenseTensor,
@@ -234,8 +235,13 @@ pub fn cpu_flash_sdpa_f32(
     let qd = q.dims();
     let kd = k.dims();
     let (b, h_q, s_q, d) = (qd[0], qd[1], qd[2], qd[3]);
-    let (h_kv, s_kv) = (kd[1], kd[2]);
+    let (h_kv, kv_stride) = (kd[1], kd[2]);
+    let s_kv = valid_kv_len;
+    if s_kv > kv_stride {
+        return Err(ComputeError::InvalidArgument("valid_kv_len exceeds KV cache stride"));
+    }
     let gqa_ratio = h_q / h_kv;
+    let causal_offset = s_kv.saturating_sub(s_q);
 
     let qs = q.as_host_f32()?;
     let ks = k.as_host_f32()?;
@@ -258,11 +264,11 @@ pub fn cpu_flash_sdpa_f32(
             let hkv = hq / gqa_ratio;
 
             let q_base = ((bi * h_q + hq) * s_q + qi) * d;
-            let kv_head_base = (bi * h_kv + hkv) * s_kv * d;
+            let kv_head_base = (bi * h_kv + hkv) * kv_stride * d;
             let q_row = &qs[q_base..q_base + d];
 
             let max_kv = if is_causal {
-                (qi + 1).min(s_kv)
+                (qi + 1 + causal_offset).min(s_kv)
             } else {
                 s_kv
             };
@@ -677,6 +683,7 @@ pub fn cpu_flash_sdpa_bwd_f32(
     // Parallel over (b, h_kv) groups so each worker exclusively owns its dK[b, h_kv], dV[b, h_kv]
     // and its group of dQ[b, h_kv*gqa .. (h_kv+1)*gqa] -> ZERO atomics, 100% deterministic!
     let total_kv_heads = b * h_kv;
+    let causal_offset = s_kv.saturating_sub(s_q);
     let d_vec_ref = &d_vec;
     cpu.pool().parallel_for(total_kv_heads, 1, move |g0, g1| {
         for bhkv in g0..g1 {
@@ -710,7 +717,11 @@ pub fn cpu_flash_sdpa_bwd_f32(
                     let do_row = &dos[q_head_base + qi * d..q_head_base + (qi + 1) * d];
                     let dq_row = &mut dq_head[qi * d..(qi + 1) * d];
 
-                    let max_kv = if is_causal { (qi + 1).min(s_kv) } else { s_kv };
+                    let max_kv = if is_causal {
+                        (qi + 1 + causal_offset).min(s_kv)
+                    } else {
+                        s_kv
+                    };
                     for kj in 0..max_kv {
                         let k_row = &ks[kv_base + kj * d..kv_base + (kj + 1) * d];
                         let v_row = &vs[kv_base + kj * d..kv_base + (kj + 1) * d];
@@ -937,6 +948,63 @@ pub fn cpu_kv_cache_slice_f32(
             dst[dst_off..dst_off + valid_len * d]
                 .copy_from_slice(&src[src_off..src_off + valid_len * d]);
         }
+    }
+    Ok(())
+}
+
+/// Fills an F32 tensor with zeros on CPU.
+pub fn cpu_zero_f32(_cpu: &CpuDevice, dst: &mut DenseTensor) -> ComputeResult<()> {
+    dst.as_host_f32_mut()?.fill(0.0f32);
+    Ok(())
+}
+
+/// Scales an F32 tensor in-place (`dst[i] *= scale`) on CPU.
+pub fn cpu_scale_inplace_f32(
+    cpu: &CpuDevice,
+    dst: &mut DenseTensor,
+    scale: f32,
+) -> ComputeResult<()> {
+    let n = dst.numel();
+    let ptr = dst.as_host_f32_mut()?.as_mut_ptr() as usize;
+    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
+        for i in i0..i1 {
+            unsafe {
+                let p = (ptr as *mut f32).add(i);
+                *p *= scale;
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Computes exact FP64-accumulated sum of squares (`sum(x[i]^2)`) on CPU.
+pub fn cpu_l2_norm_sq_f32(_cpu: &CpuDevice, x: &DenseTensor) -> ComputeResult<f64> {
+    let xs = x.as_host_f32()?;
+    let mut sum = 0.0f64;
+    for &v in xs {
+        let vf = v as f64;
+        sum += vf * vf;
+    }
+    Ok(sum)
+}
+
+/// Multi-core AVX2+FMA Weight-Only GGUF `Q4_0` Linear: `x[..., K] @ W_q4[N, K]^T -> y[..., N]`.
+pub fn cpu_quantized_linear_q4_0(
+    cpu: &CpuDevice,
+    x: &DenseTensor,
+    w: &crate::tensor::QuantizedTensorQ4_0,
+    out: &mut DenseTensor,
+) -> ComputeResult<()> {
+    let k = w.in_features();
+    let n = w.out_features();
+    let m_rows = x.numel() / k;
+    let xs = x.as_host_f32()?;
+    let wb = w.as_host_bytes()?;
+    let ys = out.as_host_f32_mut()?;
+    for r in 0..m_rows {
+        let x_row = &xs[r * k..(r + 1) * k];
+        let y_row = &mut ys[r * n..(r + 1) * n];
+        cpu.gemv_q4_0_f32_parallel(n, k, wb, x_row, y_row);
     }
     Ok(())
 }

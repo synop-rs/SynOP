@@ -10,7 +10,7 @@ use synop_opschema::{
 };
 
 use crate::kernels::{cpu, cuda};
-use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0};
 
 fn infer_and_validate<'a>(
     ctx: &ComputeContext,
@@ -168,10 +168,24 @@ pub fn sdpa(
     v: &DenseTensor,
     is_causal: bool,
 ) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    sdpa_cached(ctx, q, k, v, k.dims()[2], is_causal)
+}
+
+/// Zero-copy KV-Cache Strided Flash SDPA: reads `k_cache[B, H_kv, MaxSeq, D]` & `v_cache`
+/// directly up to `valid_kv_len` (NO `kv_cache_slice` copy!) with bottom-right aligned causal
+/// masking (`j <= i + (valid_kv_len - s_q)`) supporting full prefill, chunked prefill, and 1-token decode!
+pub fn sdpa_cached(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k_cache: &DenseTensor,
+    v_cache: &DenseTensor,
+    valid_kv_len: usize,
+    is_causal: bool,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
     let outs = infer_and_validate(
         ctx,
         linalg::opcodes::SDPA,
-        &[q.meta(), k.meta(), v.meta()],
+        &[q.meta(), k_cache.meta(), v_cache.meta()],
         &[("emit_lse", AttrValueSpec::Bool(true))],
     )?;
     let head_dim = q.dims()[3] as f32;
@@ -179,19 +193,28 @@ pub fn sdpa(
     let mut o = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), q.dtype())?;
     let mut lse = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
     match ctx.device_kind() {
-        DeviceKind::CPU => cpu::cpu_flash_sdpa_f32(
+        DeviceKind::CPU => cpu::cpu_flash_sdpa_f32_strided(
             ctx.cpu_device().unwrap(),
             q,
-            k,
-            v,
+            k_cache,
+            v_cache,
+            valid_kv_len,
             is_causal,
             scale,
             &mut o,
             Some(&mut lse),
         )?,
-        DeviceKind::CUDA => {
-            cuda::cuda_flash_sdpa_f32(ctx, q, k, v, is_causal, scale, &mut o, Some(&mut lse))?
-        }
+        DeviceKind::CUDA => cuda::cuda_flash_sdpa_f32_strided(
+            ctx,
+            q,
+            k_cache,
+            v_cache,
+            valid_kv_len,
+            is_causal,
+            scale,
+            &mut o,
+            Some(&mut lse),
+        )?,
         _ => return Err(ComputeError::InvalidArgument("unsupported device for sdpa")),
     }
     Ok((o, lse))
@@ -475,7 +498,7 @@ pub fn embedding(
     Ok(y)
 }
 
-/// Embedding Backward scatter-add into `[vocab, d]`.
+/// Embedding Backward scatter-add into `[vocab, d]` using async device-side `zero_f32` (zero H2D sync!).
 pub fn embedding_bwd(
     ctx: &ComputeContext,
     dout: &DenseTensor,
@@ -483,7 +506,8 @@ pub fn embedding_bwd(
     vocab: usize,
 ) -> ComputeResult<DenseTensor> {
     let d = dout.dims()[dout.rank() - 1];
-    let mut dtable = DenseTensor::zeros_f32(ctx, &[vocab as i64, d as i64])?;
+    let mut dtable = DenseTensor::allocate(ctx, &[vocab as i64, d as i64], ScalarDType::F32)?;
+    zero_f32(ctx, &mut dtable)?;
     match ctx.device_kind() {
         DeviceKind::CPU => {
             cpu::cpu_embedding_bwd_f32(ctx.cpu_device().unwrap(), dout, ids, &mut dtable)?
@@ -528,6 +552,73 @@ pub fn kv_cache_slice(
         }
         DeviceKind::CUDA => cuda::cuda_kv_cache_slice_f32(ctx, cache, valid_len, &mut out)?,
         _ => return Err(ComputeError::InvalidArgument("unsupported device for kv_cache_slice")),
+    }
+    Ok(out)
+}
+
+/// Async device-side zero fill (`dst = 0.0`) on CPU or CUDA GPU (zero H2D copy / stream sync).
+pub fn zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_zero_f32(ctx.cpu_device().unwrap(), dst),
+        DeviceKind::CUDA => cuda::cuda_zero_f32(ctx, dst),
+        _ => Err(ComputeError::InvalidArgument("unsupported device for zero_f32")),
+    }
+}
+
+/// In-place scalar multiply (`dst *= scale`) on CPU or CUDA GPU.
+pub fn scale_inplace_f32(
+    ctx: &ComputeContext,
+    dst: &mut DenseTensor,
+    scale: f32,
+) -> ComputeResult<()> {
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_scale_inplace_f32(ctx.cpu_device().unwrap(), dst, scale),
+        DeviceKind::CUDA => cuda::cuda_scale_inplace_f32(ctx, dst, scale),
+        _ => Err(ComputeError::InvalidArgument("unsupported device for scale_inplace_f32")),
+    }
+}
+
+/// Device-resident sum-of-squares (`sum(x^2)`) returning FP64 scalar for `clip_grad_norm_`.
+pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
+    match ctx.device_kind() {
+        DeviceKind::CPU => cpu::cpu_l2_norm_sq_f32(ctx.cpu_device().unwrap(), x),
+        DeviceKind::CUDA => cuda::cuda_l2_norm_sq_f32(ctx, x),
+        _ => Err(ComputeError::InvalidArgument("unsupported device for l2_norm_sq_f32")),
+    }
+}
+
+/// Weight-Only GGUF `Q4_0` Quantized Linear (`x[..., K] @ W_q4[N, K]^T -> y[..., N]`),
+/// dispatching to AVX2+FMA multi-core CPU GEMV or fused CUDA warp-shuffle `Q4_0` kernel!
+pub fn quantized_linear_q4_0(
+    ctx: &ComputeContext,
+    x: &DenseTensor,
+    w: &QuantizedTensorQ4_0,
+) -> ComputeResult<DenseTensor> {
+    let rank = x.rank();
+    if rank < 2 {
+        return Err(ComputeError::InvalidArgument(
+            "quantized_linear_q4_0 expects 2D or 3D input",
+        ));
+    }
+    let xd = x.dims();
+    if xd[rank - 1] != w.in_features() {
+        return Err(ComputeError::InvalidArgument(
+            "quantized_linear_q4_0 in_features mismatch",
+        ));
+    }
+    let mut out_dims: Vec<i64> = (0..rank).map(|i| xd[i] as i64).collect();
+    out_dims[rank - 1] = w.out_features() as i64;
+    let mut out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
+    match ctx.device_kind() {
+        DeviceKind::CPU => {
+            cpu::cpu_quantized_linear_q4_0(ctx.cpu_device().unwrap(), x, w, &mut out)?
+        }
+        DeviceKind::CUDA => cuda::cuda_quantized_linear_q4_0(ctx, x, w, &mut out)?,
+        _ => {
+            return Err(ComputeError::InvalidArgument(
+                "unsupported device for quantized_linear_q4_0",
+            ))
+        }
     }
     Ok(out)
 }

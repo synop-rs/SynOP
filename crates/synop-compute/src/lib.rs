@@ -14,7 +14,8 @@ pub mod tensor;
 pub use allocator::{CachingAllocator, PooledBuffer};
 pub use ops::{
     adamw_step, add, cast_bf16_to_f32, cast_f32_to_bf16, cross_entropy_fwd_bwd, embedding,
-    embedding_bwd, kv_cache_slice, kv_cache_update, matmul, matmul_ex, rmsnorm, rmsnorm_bwd, rope,
-    rope_bwd, sdpa, sdpa_bwd, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12,
+    embedding_bwd, kv_cache_slice, kv_cache_update, l2_norm_sq_f32, matmul, matmul_ex,
+    quantized_linear_q4_0, rmsnorm, rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32, sdpa,
+    sdpa_bwd, sdpa_cached, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12, zero_f32,
 };
-pub use tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+pub use tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0};

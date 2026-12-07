@@ -446,7 +446,18 @@ impl Tape {
                     // - transpose_b == true:  Y = A @ B^T  => dA = dY @ B,      dB = dY^T @ A
                     // - transpose_b == false: Y = A @ B    => dA = dY @ B^T,    dB = A^T @ dY
                     if self.nodes[a.0].requires_grad {
-                        let da = matmul_ex(&self.ctx, &dy, b_val, false, !*transpose_b)?;
+                        let da = if self.precision == PrecisionPolicy::MixedBf16
+                            && dy.dtype() == ScalarDType::F32
+                            && b_val.dtype() == ScalarDType::F32
+                            && b_val.rank() == 2
+                        {
+                            let dy_bf = cast_f32_to_bf16(&self.ctx, &dy)?;
+                            let b_bf = cast_f32_to_bf16(&self.ctx, b_val)?;
+                            let da_bf = matmul_ex(&self.ctx, &dy_bf, &b_bf, false, !*transpose_b)?;
+                            cast_bf16_to_f32(&self.ctx, &da_bf)?
+                        } else {
+                            matmul_ex(&self.ctx, &dy, b_val, false, !*transpose_b)?
+                        };
                         store.accumulate(&self.ctx, *a, da)?;
                     }
                     if self.nodes[b.0].requires_grad {

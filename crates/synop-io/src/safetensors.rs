@@ -6,7 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use synop_compute::{ComputeContext, ComputeError, DenseTensor};
-use synop_dtype::ScalarDType;
+use synop_dtype::{F16, ScalarCodec, ScalarDType};
+
+use crate::mmap::MmapFile;
 
 #[derive(Debug)]
 pub enum IoError {
@@ -72,13 +74,34 @@ pub fn serialize_safetensors(
     tensors: &[(&str, &DenseTensor)],
     ctx: &ComputeContext,
 ) -> IoResult<Vec<u8>> {
+    serialize_safetensors_with_metadata(tensors, &[], ctx)
+}
+
+/// Serializes named `DenseTensor`s with optional HuggingFace `"__metadata__"` key-value pairs.
+pub fn serialize_safetensors_with_metadata(
+    tensors: &[(&str, &DenseTensor)],
+    metadata: &[(&str, &str)],
+    ctx: &ComputeContext,
+) -> IoResult<Vec<u8>> {
     // Sort by name for deterministic checkpoint output.
     let mut sorted: Vec<(&str, &DenseTensor)> = tensors.to_vec();
     sorted.sort_by_key(|(k, _)| *k);
 
     let mut payload = Vec::new();
     let mut header = String::from("{");
-    for (idx, (name, tensor)) in sorted.iter().enumerate() {
+    let mut wrote_any = false;
+    if !metadata.is_empty() {
+        header.push_str("\"__metadata__\":{");
+        for (mi, (mk, mv)) in metadata.iter().enumerate() {
+            if mi > 0 {
+                header.push(',');
+            }
+            let _ = write!(header, "\"{mk}\":\"{mv}\"");
+        }
+        header.push('}');
+        wrote_any = true;
+    }
+    for (name, tensor) in sorted.iter() {
         let dt_str = dtype_to_st_str(tensor.dtype())?;
         let start = payload.len();
         match tensor.dtype() {
@@ -101,9 +124,10 @@ pub fn serialize_safetensors(
             }
         }
         let end = payload.len();
-        if idx > 0 {
+        if wrote_any {
             header.push(',');
         }
+        wrote_any = true;
         let dims = tensor.dims();
         let rank = tensor.rank();
         let _ = write!(header, "\"{name}\":{{\"dtype\":\"{dt_str}\",\"shape\":[");
@@ -394,6 +418,17 @@ pub fn deserialize_safetensors(
                     }
                     DenseTensor::from_bf16_slice(ctx, &dims, &vals)?
                 }
+                ScalarDType::F16 => {
+                    if slice.len() % 2 != 0 {
+                        return Err(IoError::InvalidFormat("F16 byte len not multiple of 2".into()));
+                    }
+                    let mut vals = Vec::with_capacity(slice.len() / 2);
+                    for c in slice.chunks_exact(2) {
+                        let bits = u16::from_le_bytes(c.try_into().unwrap());
+                        vals.push(F16::from_bits(bits).to_f32());
+                    }
+                    DenseTensor::from_f32_slice(ctx, &dims, &vals)?
+                }
                 other => {
                     return Err(IoError::InvalidFormat(format!(
                         "load_safetensors unsupported dtype {other:?}"
@@ -412,10 +447,12 @@ pub fn deserialize_safetensors(
     Ok(out)
 }
 
+/// Opens a `Safetensors` v1 checkpoint via zero-copy OS `mmap` (`MAP_PRIVATE | PROT_READ`)
+/// and uploads tensors directly onto `ctx` (CPU or CUDA GPU) without duplicating the file on heap.
 pub fn load_safetensors(
     path: impl AsRef<Path>,
     ctx: &ComputeContext,
 ) -> IoResult<HashMap<String, DenseTensor>> {
-    let bytes = fs::read(path)?;
-    deserialize_safetensors(&bytes, ctx)
+    let mmap = MmapFile::open(path)?;
+    deserialize_safetensors(mmap.as_bytes(), ctx)
 }

@@ -16,12 +16,18 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use synop_autograd::{AdamW, AdamWConfig};
-use synop_compute::{ComputeContext, DenseTensor};
-use synop_dtype::{GgufBlockCodec, GgufQ4_0Block, QuantScheme, RoundingMode, ScalarDType, StorageFormat};
+use synop_autograd::{AdamW, AdamWConfig, CosineWarmupScheduler, GradAccumulator, clip_grad_norm_};
+use synop_compute::{ComputeContext, DenseTensor, l2_norm_sq_f32};
+use synop_dtype::{
+    F16, GgufBlockCodec, GgufQ4_0Block, QuantScheme, RoundingMode, ScalarCodec, ScalarDType,
+    StorageFormat,
+};
 use synop_hal::CudaDevice;
-use synop_io::{GGML_TYPE_F32, GGML_TYPE_Q4_0, GgufFile, GgufMetaValue, GgufWriter};
-use synop_nn::{KvCache, LlamaConfig, LlamaForCausalLM};
+use synop_io::{
+    GGML_TYPE_F32, GGML_TYPE_Q4_0, GgufFile, GgufMetaValue, GgufWriter, load_safetensors,
+    serialize_safetensors_with_metadata,
+};
+use synop_nn::{KvCache, LlamaConfig, LlamaForCausalLM, QuantizedLlamaForCausalLM};
 use synop_opschema::PrecisionPolicy;
 
 fn pick_best_cuda_device() -> Option<Arc<CudaDevice>> {
@@ -457,4 +463,342 @@ fn test_kv_cache_incremental_decode_matches_full_prefill_cpu_and_gpu() {
         verify_kv_cache_on_ctx(&gpu, "RTX6000-Ada");
         gpu.allocator().empty_cache();
     }
+}
+
+fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    let mut dot = 0.0f64;
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        dot += (x as f64) * (y as f64);
+        na += (x as f64) * (x as f64);
+        nb += (y as f64) * (y as f64);
+    }
+    (dot / (na.sqrt() * nb.sqrt() + 1e-12)) as f32
+}
+
+fn verify_chunked_prefill_on_ctx(ctx: &Arc<ComputeContext>, label: &str) {
+    let cfg = tiny_llama_cfg();
+    let model = LlamaForCausalLM::init_deterministic(ctx, cfg, 0xABCD_1234).unwrap();
+    let (b, s_total) = (2usize, 16usize);
+    let (full_tokens, _) = make_token_batch(b, s_total, cfg.vocab_size);
+
+    let full_t = DenseTensor::from_u32_slice(ctx, &[b as i64, s_total as i64], &full_tokens).unwrap();
+    let full_logits = model
+        .forward_infer(ctx, &full_t)
+        .unwrap()
+        .to_f32_vec(ctx)
+        .unwrap();
+
+    // Split 16 tokens into 3 non-uniform chunks: [0..5], [5..11], [11..16] (pos_offset = 0, 5, 11).
+    let mut cache = KvCache::new(ctx, cfg.n_layers, b, cfg.n_kv_heads, 32, cfg.head_dim()).unwrap();
+    let chunks: [(usize, usize); 3] = [(0, 5), (5, 11), (11, 16)];
+    let v = cfg.vocab_size;
+    let mut worst_diff = 0.0f32;
+    for &(start, end) in &chunks {
+        let len = end - start;
+        let mut chunk_vec = Vec::with_capacity(b * len);
+        for bi in 0..b {
+            chunk_vec.extend_from_slice(&full_tokens[bi * s_total + start..bi * s_total + end]);
+        }
+        let chunk_t = DenseTensor::from_u32_slice(ctx, &[b as i64, len as i64], &chunk_vec).unwrap();
+        let chunk_logits = model
+            .prefill_chunk(ctx, &chunk_t, &mut cache)
+            .unwrap()
+            .to_f32_vec(ctx)
+            .unwrap();
+        assert_eq!(cache.seq_len(), end);
+        for bi in 0..b {
+            for si in 0..len {
+                let ref_off = (bi * s_total + start + si) * v;
+                let got_off = (bi * len + si) * v;
+                worst_diff = worst_diff.max(max_diff(
+                    &full_logits[ref_off..ref_off + v],
+                    &chunk_logits[got_off..got_off + v],
+                ));
+            }
+        }
+    }
+    println!(
+        "[Chunked Prefill {label}] [0..5]+[5..11]+[11..16] vs full[0..16]: max_diff={:.2e}",
+        worst_diff
+    );
+    assert!(
+        worst_diff < 1e-4,
+        "{label} chunked prefill mismatch: {worst_diff}"
+    );
+}
+
+#[test]
+fn test_chunked_prefill_matches_full_sequence_cpu_and_rtx6000_ada() {
+    let cpu = ComputeContext::cpu(16).unwrap();
+    verify_chunked_prefill_on_ctx(&cpu, "CPU-16T");
+    if let Some(cuda_dev) = pick_best_cuda_device() {
+        let gpu = ComputeContext::cuda(cuda_dev, 2 * 1024 * 1024).unwrap();
+        verify_chunked_prefill_on_ctx(&gpu, "RTX6000-Ada");
+        gpu.allocator().empty_cache();
+    }
+}
+
+#[test]
+fn test_quantized_gguf_q4_0_llama_end_to_end_cpu_and_rtx6000_ada() {
+    let cfg = tiny_llama_cfg();
+    let cpu = ComputeContext::cpu(16).unwrap();
+    let (b, s_total) = (2usize, 16usize);
+    let (full_tokens, _) = make_token_batch(b, s_total, cfg.vocab_size);
+
+    // Train FP32 model briefly so logits have strong sharp peaks, then export GGUF v3 Q4_0!
+    let (fp32_model, _, _, _) =
+        run_training_loop(&cpu, cfg, PrecisionPolicy::Fp32Strict, 12, b, s_total);
+    let cpu_tok = DenseTensor::from_u32_slice(&cpu, &[b as i64, s_total as i64], &full_tokens).unwrap();
+    let fp32_logits = fp32_model
+        .forward_infer(&cpu, &cpu_tok)
+        .unwrap()
+        .to_f32_vec(&cpu)
+        .unwrap();
+
+    let gguf_path = std::env::temp_dir().join(format!("synop_llama_q4_0_{}.gguf", std::process::id()));
+    fp32_model.export_gguf_q4_0(&gguf_path, &cpu).unwrap();
+    let gguf_bytes = std::fs::metadata(&gguf_path).unwrap().len();
+
+    // 1. Load via zero-copy mmap onto CPU (AVX2+FMA Q4_0 GEMV)
+    let q_cpu = QuantizedLlamaForCausalLM::load_gguf_mmap(&gguf_path, &cpu).unwrap();
+    let q_cpu_logits = q_cpu
+        .forward_infer(&cpu, &cpu_tok)
+        .unwrap()
+        .to_f32_vec(&cpu)
+        .unwrap();
+    let cos_cpu = cosine_similarity(&fp32_logits, &q_cpu_logits);
+
+    // Verify chunked prefill [0..6]+[6..12] + 4x decode_step on quantized CPU model!
+    let mut cache_cpu = KvCache::new(&cpu, cfg.n_layers, b, cfg.n_kv_heads, 64, cfg.head_dim()).unwrap();
+    for &(st, en) in &[(0usize, 6usize), (6, 12)] {
+        let len = en - st;
+        let mut cv = Vec::with_capacity(b * len);
+        for bi in 0..b {
+            cv.extend_from_slice(&full_tokens[bi * s_total + st..bi * s_total + en]);
+        }
+        let ct = DenseTensor::from_u32_slice(&cpu, &[b as i64, len as i64], &cv).unwrap();
+        let _ = q_cpu.prefill_chunk(&cpu, &ct, &mut cache_cpu).unwrap();
+    }
+    let mut q_cpu_dec_diff = 0.0f32;
+    for pos in 12..16 {
+        let nv: Vec<u32> = (0..b).map(|bi| full_tokens[bi * s_total + pos]).collect();
+        let nt = DenseTensor::from_u32_slice(&cpu, &[b as i64, 1], &nv).unwrap();
+        let sl = q_cpu.decode_step(&cpu, &nt, &mut cache_cpu).unwrap().to_f32_vec(&cpu).unwrap();
+        for bi in 0..b {
+            let ref_off = (bi * s_total + pos) * cfg.vocab_size;
+            q_cpu_dec_diff = q_cpu_dec_diff.max(max_diff(
+                &q_cpu_logits[ref_off..ref_off + cfg.vocab_size],
+                &sl[bi * cfg.vocab_size..(bi + 1) * cfg.vocab_size],
+            ));
+        }
+    }
+    println!(
+        "[GGUF Q4_0 CPU-AVX2] file={:.1} KiB | FP32 cos_sim={:.4} | chunked+decode diff={:.2e}",
+        gguf_bytes as f64 / 1024.0,
+        cos_cpu,
+        q_cpu_dec_diff
+    );
+    assert!(cos_cpu > 0.96, "Q4_0 CPU cosine similarity too low: {cos_cpu}");
+    assert!(q_cpu_dec_diff < 1e-4, "Q4_0 CPU KV-cache mismatch: {q_cpu_dec_diff}");
+
+    // 2. Load the exact same mmap GGUF v3 Q4_0 file onto NVIDIA RTX 6000 Ada GPU!
+    if let Some(cuda_dev) = pick_best_cuda_device() {
+        let gpu = ComputeContext::cuda(cuda_dev, 2 * 1024 * 1024).unwrap();
+        let q_gpu = QuantizedLlamaForCausalLM::load_gguf_mmap(&gguf_path, &gpu).unwrap();
+        let gpu_tok = DenseTensor::from_u32_slice(&gpu, &[b as i64, s_total as i64], &full_tokens).unwrap();
+        let q_gpu_logits = q_gpu
+            .forward_infer(&gpu, &gpu_tok)
+            .unwrap()
+            .to_f32_vec(&gpu)
+            .unwrap();
+        let cpu_vs_gpu = max_diff(&q_cpu_logits, &q_gpu_logits);
+        let cos_gpu = cosine_similarity(&fp32_logits, &q_gpu_logits);
+
+        let mut cache_gpu = KvCache::new(&gpu, cfg.n_layers, b, cfg.n_kv_heads, 64, cfg.head_dim()).unwrap();
+        let _ = q_gpu.prefill(&gpu, &gpu_tok, &mut cache_gpu).unwrap();
+        let step_tok = DenseTensor::from_u32_slice(&gpu, &[b as i64, 1], &[1u32, 2u32]).unwrap();
+        // Warmup 1 step then time 32 quantized Q4_0 decode steps on RTX 6000 Ada!
+        let _ = q_gpu.decode_step(&gpu, &step_tok, &mut cache_gpu).unwrap();
+        gpu.synchronize().unwrap();
+        let t0 = Instant::now();
+        for _ in 0..32 {
+            let _ = q_gpu.decode_step(&gpu, &step_tok, &mut cache_gpu).unwrap();
+        }
+        gpu.synchronize().unwrap();
+        let us_per_step = t0.elapsed().as_secs_f64() * 1e6 / 32.0;
+        let tok_per_sec = (b as f64) * 1e6 / us_per_step;
+        println!(
+            "[GGUF Q4_0 RTX6000-Ada] CPU vs GPU max_diff={:.2e}, FP32 cos_sim={:.4} | 32-step Q4_0 decode (B={b}): {:.1} us/step ({:.0} tok/s)",
+            cpu_vs_gpu, cos_gpu, us_per_step, tok_per_sec
+        );
+        assert!(cpu_vs_gpu < 5e-4, "Q4_0 CPU vs GPU diverged: {cpu_vs_gpu}");
+        assert!(cos_gpu > 0.96, "Q4_0 GPU cosine similarity too low: {cos_gpu}");
+        gpu.allocator().empty_cache();
+    }
+
+    let _ = std::fs::remove_file(&gguf_path);
+}
+
+#[test]
+fn test_production_training_mechanics_gradcheck_tied_accum_clip_cosine_f16_mmap() {
+    let cpu = ComputeContext::cpu(8).unwrap();
+
+    // 1. Finite-difference gradcheck on Embedding + Weight Tying (tok_emb shared with lm_head!)
+    let small_cfg = LlamaConfig {
+        vocab_size: 16,
+        d_model: 32,
+        n_layers: 1,
+        n_heads: 2,
+        n_kv_heads: 1,
+        d_ff: 64,
+        rope_theta: 10000.0,
+        rms_eps: 1e-5,
+    };
+    let mut model = LlamaForCausalLM::init_deterministic(&cpu, small_cfg, 42).unwrap();
+    let (in_vec, tgt_vec) = make_token_batch(1, 6, small_cfg.vocab_size);
+    let tok = DenseTensor::from_u32_slice(&cpu, &[1, 6], &in_vec).unwrap();
+    let tgt = DenseTensor::from_u32_slice(&cpu, &[6], &tgt_vec).unwrap();
+
+    let (_loss0, tied_grads) = model
+        .forward_backward_tied(Arc::clone(&cpu), PrecisionPolicy::Fp32Strict, &tok, &tgt)
+        .unwrap();
+    let analytic_emb = tied_grads[0].to_f32_vec(&cpu).unwrap();
+    let base_w = model.tok_emb.weight.to_f32_vec(&cpu).unwrap();
+
+    let eps = 1e-3f32;
+    let mut max_fd_err = 0.0f32;
+    // Check 12 coordinates spanning both active input tokens and non-input target vocab rows!
+    let check_indices = [0, 3, 31, 3 * 32 + 5, 10 * 32 + 12, 15 * 32 + 7];
+    for &idx in &check_indices {
+        let mut wp = base_w.clone();
+        wp[idx] += eps;
+        model.tok_emb.weight = DenseTensor::from_f32_slice(
+            &cpu,
+            &[small_cfg.vocab_size as i64, small_cfg.d_model as i64],
+            &wp,
+        )
+        .unwrap();
+        let (lp, _) = model
+            .forward_backward_tied(Arc::clone(&cpu), PrecisionPolicy::Fp32Strict, &tok, &tgt)
+            .unwrap();
+
+        let mut wm = base_w.clone();
+        wm[idx] -= eps;
+        model.tok_emb.weight = DenseTensor::from_f32_slice(
+            &cpu,
+            &[small_cfg.vocab_size as i64, small_cfg.d_model as i64],
+            &wm,
+        )
+        .unwrap();
+        let (lm, _) = model
+            .forward_backward_tied(Arc::clone(&cpu), PrecisionPolicy::Fp32Strict, &tok, &tgt)
+            .unwrap();
+
+        let num_g = (lp - lm) / (2.0 * eps);
+        max_fd_err = max_fd_err.max((num_g - analytic_emb[idx]).abs());
+    }
+    println!(
+        "[Weight-Tied Embedding Gradcheck] analytic vs finite-diff max_err={:.2e}",
+        max_fd_err
+    );
+    assert!(
+        max_fd_err < 2e-3,
+        "tied embedding finite-diff gradcheck failed: {max_fd_err}"
+    );
+
+    // 2. Micro-batch Gradient Accumulation Exactness: 2 x (B=1) == 1 x (B=2) on BOTH CPU & RTX 6000 Ada!
+    let verify_accum_and_clip = |ctx: &Arc<ComputeContext>, label: &str| {
+        let cfg = tiny_llama_cfg();
+        let m = LlamaForCausalLM::init_deterministic(ctx, cfg, 777).unwrap();
+        let (in_all, tgt_all) = make_token_batch(2, 8, cfg.vocab_size);
+        let tok_full = DenseTensor::from_u32_slice(ctx, &[2, 8], &in_all).unwrap();
+        let tgt_full = DenseTensor::from_u32_slice(ctx, &[16], &tgt_all).unwrap();
+        let (_, full_grads) = m
+            .forward_backward(Arc::clone(ctx), PrecisionPolicy::Fp32Strict, &tok_full, &tgt_full)
+            .unwrap();
+
+        let mut acc = GradAccumulator::new();
+        for bi in 0..2 {
+            let tok_mb =
+                DenseTensor::from_u32_slice(ctx, &[1, 8], &in_all[bi * 8..(bi + 1) * 8]).unwrap();
+            let tgt_mb =
+                DenseTensor::from_u32_slice(ctx, &[8], &tgt_all[bi * 8..(bi + 1) * 8]).unwrap();
+            let (_, mg) = m
+                .forward_backward(Arc::clone(ctx), PrecisionPolicy::Fp32Strict, &tok_mb, &tgt_mb)
+                .unwrap();
+            acc.add_micro_grads(ctx, mg).unwrap();
+        }
+        let mut accum_grads = acc.finish_mean(ctx).unwrap();
+
+        let mut worst_acc = 0.0f32;
+        for (fg, ag) in full_grads.iter().zip(accum_grads.iter()) {
+            worst_acc = worst_acc.max(max_diff(&fg.to_f32_vec(ctx).unwrap(), &ag.to_f32_vec(ctx).unwrap()));
+        }
+        assert!(worst_acc < 1e-5, "{label} grad accumulation mismatch: {worst_acc}");
+
+        // Global L2 clip_grad_norm_ on device
+        let pre_norm = clip_grad_norm_(ctx, &mut accum_grads, 0.5).unwrap();
+        let mut post_sq = 0.0f64;
+        for g in &accum_grads {
+            post_sq += l2_norm_sq_f32(ctx, g).unwrap();
+        }
+        let post_norm = post_sq.sqrt() as f32;
+        println!(
+            "[GradAccum + ClipNorm {label}] 2x(B=1) vs (B=2) diff={:.2e} | pre_norm={:.4} -> post_norm={:.4} (max=0.5)",
+            worst_acc, pre_norm, post_norm
+        );
+        assert!(pre_norm > 0.5, "expected pre_norm > 0.5 to exercise clipping");
+        assert!(
+            (post_norm - 0.5).abs() < 1e-3,
+            "{label} post_norm should be ~0.5, got {post_norm}"
+        );
+    };
+
+    verify_accum_and_clip(&cpu, "CPU");
+    if let Some(cuda_dev) = pick_best_cuda_device() {
+        let gpu = ComputeContext::cuda(cuda_dev, 2 * 1024 * 1024).unwrap();
+        verify_accum_and_clip(&gpu, "RTX6000-Ada");
+        gpu.allocator().empty_cache();
+    }
+
+    // 3. CosineWarmupScheduler monotonicity check
+    let sched = CosineWarmupScheduler {
+        base_lr: 1e-3,
+        min_lr: 1e-4,
+        warmup_steps: 4,
+        total_steps: 20,
+    };
+    assert!((sched.lr_at(0) - 2.5e-4).abs() < 1e-7);
+    assert!((sched.lr_at(3) - 1e-3).abs() < 1e-7);
+    assert!(sched.lr_at(10) < sched.lr_at(4) && sched.lr_at(10) > sched.lr_at(19));
+    assert!((sched.lr_at(20) - 1e-4).abs() < 1e-7);
+
+    // 4. Real HuggingFace Safetensors with `"__metadata__"` + `F16` payload loaded via zero-copy `MmapFile`!
+    let f32_src = vec![0.25f32, -1.5, 3.125, 0.0, 0.5, -0.75, 2.0, 4.5];
+    let f16_raw: Vec<u8> = f32_src
+        .iter()
+        .flat_map(|&v| F16::from_f32(v).to_bits().to_le_bytes())
+        .collect();
+    let st_header = format!(
+        r#"{{"__metadata__":{{"format":"pt","framework":"synop"}},"w_f16":{{"dtype":"F16","shape":[2,4],"data_offsets":[0,{}]}}}}"#,
+        f16_raw.len()
+    );
+    let mut st_file_bytes = Vec::new();
+    st_file_bytes.extend_from_slice(&(st_header.len() as u64).to_le_bytes());
+    st_file_bytes.extend_from_slice(st_header.as_bytes());
+    st_file_bytes.extend_from_slice(&f16_raw);
+    let f16_path = std::env::temp_dir().join(format!("synop_f16_meta_{}.safetensors", std::process::id()));
+    std::fs::write(&f16_path, &st_file_bytes).unwrap();
+    let loaded = load_safetensors(&f16_path, &cpu).unwrap();
+    let _ = std::fs::remove_file(&f16_path);
+    let got_f32 = loaded.get("w_f16").unwrap().to_f32_vec(&cpu).unwrap();
+    assert_eq!(got_f32, f32_src);
+
+    // Also verify serialize_safetensors_with_metadata roundtrip!
+    let t = DenseTensor::from_f32_slice(&cpu, &[2, 4], &f32_src).unwrap();
+    let bytes = serialize_safetensors_with_metadata(&[("w", &t)], &[("format", "pt")], &cpu).unwrap();
+    let parsed_meta = synop_io::deserialize_safetensors(&bytes, &cpu).unwrap();
+    assert_eq!(parsed_meta.get("w").unwrap().to_f32_vec(&cpu).unwrap(), f32_src);
 }

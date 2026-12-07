@@ -445,3 +445,101 @@ impl DenseTensor {
         Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u32, self.numel) })
     }
 }
+
+/// Device-resident Weight-Only GGUF `Q4_0` Quantized 2D Matrix (`[out_features, in_features]`),
+/// stored as packed 18-byte blocks (32 elements per block) directly in `CachingAllocator` RAM/VRAM.
+#[derive(Clone)]
+pub struct QuantizedTensorQ4_0 {
+    out_features: usize,
+    in_features: usize,
+    byte_len: usize,
+    storage: Arc<PooledBuffer>,
+}
+
+impl QuantizedTensorQ4_0 {
+    /// Uploads pre-packed GGUF `Q4_0` block bytes onto `ctx`'s device (CPU or CUDA GPU).
+    pub fn from_q4_0_bytes(
+        ctx: &ComputeContext,
+        out_features: usize,
+        in_features: usize,
+        raw_bytes: &[u8],
+    ) -> ComputeResult<Self> {
+        if in_features == 0 || in_features % 32 != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "Q4_0 requires in_features to be a non-zero multiple of 32",
+            ));
+        }
+        let expected_bytes = out_features * (in_features / 32) * 18;
+        if raw_bytes.len() != expected_bytes {
+            return Err(ComputeError::InvalidArgument(
+                "Q4_0 raw byte slice length does not match [out_features, in_features]",
+            ));
+        }
+        let storage = ctx.allocator().allocate(expected_bytes, 256)?;
+        if expected_bytes > 0 {
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(raw_bytes, false),
+                CopyEndpoint::device_buf(storage.inner_buf(), 0),
+                expected_bytes,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(Self {
+            out_features,
+            in_features,
+            byte_len: expected_bytes,
+            storage,
+        })
+    }
+
+    /// Quantizes row-major FP32 weights `[out_features, in_features]` into GGUF `Q4_0` blocks
+    /// using `synop_dtype::GgufQ4_0Block` and uploads them onto `ctx`'s device.
+    pub fn quantize_from_f32(
+        ctx: &ComputeContext,
+        out_features: usize,
+        in_features: usize,
+        weights: &[f32],
+    ) -> ComputeResult<Self> {
+        use synop_dtype::{GgufBlockCodec, GgufQ4_0Block, RoundingMode};
+        if in_features == 0 || in_features % 32 != 0 || weights.len() != out_features * in_features {
+            return Err(ComputeError::InvalidArgument(
+                "Q4_0 quantize_from_f32 invalid shape or length",
+            ));
+        }
+        let blocks_per_row = in_features / 32;
+        let mut raw = Vec::with_capacity(out_features * blocks_per_row * 18);
+        for (bi, chunk) in weights.chunks_exact(32).enumerate() {
+            let blk = GgufQ4_0Block::encode_block(chunk, RoundingMode::NearestEven, bi as u64)
+                .map_err(|_| ComputeError::InvalidArgument("Q4_0 block encode failed"))?;
+            raw.extend_from_slice(blk.as_bytes());
+        }
+        Self::from_q4_0_bytes(ctx, out_features, in_features, &raw)
+    }
+
+    pub const fn out_features(&self) -> usize {
+        self.out_features
+    }
+
+    pub const fn in_features(&self) -> usize {
+        self.in_features
+    }
+
+    pub const fn byte_len(&self) -> usize {
+        self.byte_len
+    }
+
+    pub fn buffer(&self) -> &dyn DeviceBuffer {
+        self.storage.inner_buf()
+    }
+
+    pub fn as_host_bytes(&self) -> ComputeResult<&[u8]> {
+        let bytes = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("Q4_0 tensor is not host-accessible"))?;
+        Ok(&bytes[..self.byte_len])
+    }
+}

@@ -1,8 +1,11 @@
-//! Device-resident Decoupled Weight-Decay `AdamW` optimizer backed by fused CPU/GPU `adamw_step`.
+//! Device-resident Decoupled Weight-Decay `AdamW`, global gradient norm clipping (`clip_grad_norm_`),
+//! `CosineWarmupScheduler`, and micro-batch `GradAccumulator` on CPU & CUDA GPU.
 
 use std::sync::Arc;
 
-use synop_compute::{ComputeContext, ComputeResult, DenseTensor, adamw_step};
+use synop_compute::{
+    ComputeContext, ComputeResult, DenseTensor, adamw_step, add, l2_norm_sq_f32, scale_inplace_f32,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct AdamWConfig {
@@ -65,6 +68,14 @@ impl AdamW {
         self.step_count
     }
 
+    pub const fn lr(&self) -> f32 {
+        self.cfg.lr
+    }
+
+    pub fn set_lr(&mut self, lr: f32) {
+        self.cfg.lr = lr;
+    }
+
     /// Applies one fused AdamW update step in-place to every parameter tensor.
     pub fn step(
         &mut self,
@@ -91,5 +102,106 @@ impl AdamW {
             )?;
         }
         Ok(())
+    }
+}
+
+/// Global L2 gradient norm clipping on device (`CPU` or `CUDA`) without full-tensor D2H copies.
+/// Returns the pre-clip global L2 norm (`f32`).
+pub fn clip_grad_norm_(
+    ctx: &ComputeContext,
+    grads: &mut [DenseTensor],
+    max_norm: f32,
+) -> ComputeResult<f32> {
+    let mut total_sq = 0.0f64;
+    for g in grads.iter() {
+        total_sq += l2_norm_sq_f32(ctx, g)?;
+    }
+    let total_norm = total_sq.sqrt() as f32;
+    if total_norm.is_finite() && total_norm > max_norm && max_norm > 0.0 {
+        let clip_coef = max_norm / (total_norm + 1e-6);
+        for g in grads.iter_mut() {
+            scale_inplace_f32(ctx, g, clip_coef)?;
+        }
+    }
+    Ok(total_norm)
+}
+
+/// Linear warmup followed by cosine decay learning rate schedule.
+#[derive(Clone, Copy, Debug)]
+pub struct CosineWarmupScheduler {
+    pub base_lr: f32,
+    pub min_lr: f32,
+    pub warmup_steps: usize,
+    pub total_steps: usize,
+}
+
+impl CosineWarmupScheduler {
+    pub fn lr_at(&self, step: usize) -> f32 {
+        if self.warmup_steps > 0 && step < self.warmup_steps {
+            return self.base_lr * ((step + 1) as f32 / self.warmup_steps as f32);
+        }
+        if step >= self.total_steps {
+            return self.min_lr;
+        }
+        let decay_steps = self.total_steps.saturating_sub(self.warmup_steps).max(1);
+        let progress = ((step - self.warmup_steps) as f32 / decay_steps as f32).clamp(0.0, 1.0);
+        let cosine = 0.5 * (1.0 + (core::f32::consts::PI * progress).cos());
+        self.min_lr + (self.base_lr - self.min_lr) * cosine
+    }
+}
+
+/// Device-resident micro-batch gradient accumulator (`sum(micro_grads) / micro_steps`).
+pub struct GradAccumulator {
+    accum: Vec<DenseTensor>,
+    count: usize,
+}
+
+impl GradAccumulator {
+    pub fn new() -> Self {
+        Self {
+            accum: Vec::new(),
+            count: 0,
+        }
+    }
+
+    pub const fn micro_steps(&self) -> usize {
+        self.count
+    }
+
+    pub fn add_micro_grads(
+        &mut self,
+        ctx: &ComputeContext,
+        micro_grads: Vec<DenseTensor>,
+    ) -> ComputeResult<()> {
+        if self.accum.is_empty() {
+            self.accum = micro_grads;
+        } else {
+            assert_eq!(self.accum.len(), micro_grads.len());
+            for (acc, g) in self.accum.iter_mut().zip(micro_grads.iter()) {
+                *acc = add(ctx, acc, g)?;
+            }
+        }
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Finalizes by dividing accumulated gradients by `micro_steps` in-place on device and resetting.
+    pub fn finish_mean(&mut self, ctx: &ComputeContext) -> ComputeResult<Vec<DenseTensor>> {
+        let mut out = core::mem::take(&mut self.accum);
+        let c = self.count;
+        self.count = 0;
+        if c > 1 {
+            let inv = 1.0f32 / (c as f32);
+            for g in &mut out {
+                scale_inplace_f32(ctx, g, inv)?;
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Default for GradAccumulator {
+    fn default() -> Self {
+        Self::new()
     }
 }

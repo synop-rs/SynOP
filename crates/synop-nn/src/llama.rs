@@ -9,9 +9,14 @@ use std::sync::Arc;
 
 use synop_autograd::{Tape, TrackedTensor};
 use synop_compute::{
-    ComputeContext, ComputeError, ComputeResult, DenseTensor, add, rope, sdpa, swiglu, transpose_12,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, add, rope, sdpa, sdpa_cached,
+    swiglu, transpose_12,
 };
-use synop_io::{IoError, IoResult, load_safetensors, save_safetensors};
+use synop_dtype::{GgufBlockCodec, GgufQ4_0Block, RoundingMode};
+use synop_io::{
+    GGML_TYPE_F32, GGML_TYPE_Q4_0, GgufWriter, IoError, IoResult, load_safetensors,
+    save_safetensors,
+};
 use synop_opschema::PrecisionPolicy;
 
 use crate::kv_cache::KvCache;
@@ -186,7 +191,9 @@ impl LlamaBlock {
         tape.add(&res1, &mlp_out)
     }
 
-    /// Zero-tape inference forward pass with optional KV-Cache.
+    /// Zero-tape inference forward pass with optional zero-copy KV-Cache.
+    /// Supports full prefill (`pos_offset == 0`), arbitrary chunked prefill (`pos_offset > 0, s > 1`),
+    /// and 1-token autoregressive decode (`s == 1`) via bottom-right aligned causal `sdpa_cached`.
     pub fn forward_infer(
         &self,
         ctx: &ComputeContext,
@@ -196,11 +203,6 @@ impl LlamaBlock {
     ) -> ComputeResult<DenseTensor> {
         let xd = x.dims();
         let (b, s, d_model) = (xd[0], xd[1], xd[2]);
-        if pos_offset > 0 && s > 1 {
-            return Err(ComputeError::InvalidArgument(
-                "chunked prefill with pos_offset > 0 and s_q > 1 not yet supported; use prefill(pos=0) + 1-token decode_step",
-            ));
-        }
 
         let h1 = self.norm1.forward_infer(ctx, x)?;
         let q = self.wq.forward_infer(ctx, &h1)?;
@@ -218,15 +220,14 @@ impl LlamaBlock {
         let qr = rope(ctx, &qt, self.rope_theta, pos_offset)?;
         let kr = rope(ctx, &kt, self.rope_theta, pos_offset)?;
 
-        let (k_eff, v_eff) = match cache {
-            Some((kv_cache, layer_idx)) => kv_cache.append_and_view(ctx, layer_idx, &kr, &vt)?,
-            None => (kr, vt),
+        let (attn, _lse) = match cache {
+            Some((kv_cache, layer_idx)) => {
+                let (k_buf, v_buf, valid_len) =
+                    kv_cache.append_zero_copy(ctx, layer_idx, &kr, &vt)?;
+                sdpa_cached(ctx, &qr, k_buf, v_buf, valid_len, true)?
+            }
+            None => sdpa(ctx, &qr, &kr, &vt, true)?,
         };
-
-        // For 1-token autoregressive decode (s == 1), all cached keys 0..=pos_offset are valid past+present.
-        // For multi-token prefill (pos_offset == 0, s > 1), apply causal mask.
-        let is_causal = s > 1;
-        let (attn, _lse) = sdpa(ctx, &qr, &k_eff, &v_eff, is_causal)?;
         let attn_t = transpose_12(ctx, &attn)?;
         let attn_flat = attn_t.reshape(&[b as i64, s as i64, d_model as i64])?;
         let o_proj = self.wo.forward_infer(ctx, &attn_flat)?;
@@ -392,6 +393,144 @@ impl LlamaForCausalLM {
         Ok((loss, grads))
     }
 
+    /// Full differentiable training forward + backward with **Weight Tying** (`lm_head` shares
+    /// the exact `tok_emb.weight` leaf node, verifying fan-out gradient accumulation `dW_emb + dW_lm_head`).
+    /// Returns `(mean_loss, grads)` in `param_refs()[..len-1]` order (omitting separate `lm_head`).
+    pub fn forward_backward_tied(
+        &self,
+        ctx: Arc<ComputeContext>,
+        precision: PrecisionPolicy,
+        token_ids: &DenseTensor,
+        targets: &DenseTensor,
+    ) -> ComputeResult<(f32, Vec<DenseTensor>)> {
+        let mut tape = Tape::with_precision(ctx, precision);
+        let mut leaves = Vec::with_capacity(2 + self.layers.len() * 9);
+
+        let mut x = self.tok_emb.forward_train(&mut tape, token_ids, &mut leaves)?;
+        let shared_emb_leaf = leaves[0].clone();
+        for layer in &self.layers {
+            x = layer.forward_train(&mut tape, &x, &mut leaves)?;
+        }
+        let h = self.norm_f.forward_train(&mut tape, &x, &mut leaves)?;
+        let hd = h.data().dims();
+        let (b, s, d) = (hd[0], hd[1], hd[2]);
+        let h2d = tape.reshape(&h, &[(b * s) as i64, d as i64])?;
+        let logits2d = tape.matmul(&h2d, &shared_emb_leaf, true)?;
+
+        let (loss, loss_id) = tape.cross_entropy_loss(&logits2d, targets)?;
+        let grad_store = tape.backward_from_loss(loss_id)?;
+
+        let mut grads = Vec::with_capacity(leaves.len());
+        for leaf in &leaves {
+            let g = grad_store
+                .get(leaf)
+                .ok_or(ComputeError::InvalidArgument(
+                    "missing gradient for tied trainable parameter",
+                ))?
+                .clone();
+            grads.push(g);
+        }
+        Ok((loss, grads))
+    }
+
+    /// Exports this `LlamaForCausalLM` to an official `llama.cpp`-compatible **GGUF v3** file
+    /// with `F32` embeddings/norms and `Q4_0`-quantized Linear projections (encoded via `synop-dtype`).
+    pub fn export_gguf_q4_0(&self, path: impl AsRef<Path>, ctx: &ComputeContext) -> IoResult<()> {
+        fn f32_to_le_bytes(v: &[f32]) -> Vec<u8> {
+            let mut out = Vec::with_capacity(v.len() * 4);
+            for &x in v {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+            out
+        }
+        fn quantize_q4_0_bytes(v: &[f32]) -> IoResult<Vec<u8>> {
+            if v.len() % 32 != 0 {
+                return Err(IoError::InvalidFormat(
+                    "Q4_0 weight element count must be divisible by 32".into(),
+                ));
+            }
+            let mut out = Vec::with_capacity((v.len() / 32) * GgufQ4_0Block::BLOCK_BYTES);
+            for (bi, chunk) in v.chunks_exact(32).enumerate() {
+                let blk = GgufQ4_0Block::encode_block(chunk, RoundingMode::NearestEven, bi as u64)
+                    .map_err(|_| IoError::InvalidFormat("Q4_0 encode failed".into()))?;
+                out.extend_from_slice(blk.as_bytes());
+            }
+            Ok(out)
+        }
+
+        let mut w = GgufWriter::new();
+        w.add_meta_str("general.architecture", "llama");
+        w.add_meta_u32("llama.vocab_size", self.cfg.vocab_size as u32);
+        w.add_meta_u32("llama.embedding_length", self.cfg.d_model as u32);
+        w.add_meta_u32("llama.block_count", self.cfg.n_layers as u32);
+        w.add_meta_u32("llama.attention.head_count", self.cfg.n_heads as u32);
+        w.add_meta_u32("llama.attention.head_count_kv", self.cfg.n_kv_heads as u32);
+        w.add_meta_u32("llama.feed_forward_length", self.cfg.d_ff as u32);
+        w.add_meta_f32("llama.rope.freq_base", self.cfg.rope_theta);
+        w.add_meta_f32("llama.attention.layer_norm_rms_epsilon", self.cfg.rms_eps);
+
+        let emb = self.tok_emb.weight.to_f32_vec(ctx)?;
+        w.add_tensor(
+            "token_embd.weight",
+            vec![self.cfg.d_model as u64, self.cfg.vocab_size as u64],
+            GGML_TYPE_F32,
+            f32_to_le_bytes(&emb),
+        );
+
+        for (i, blk) in self.layers.iter().enumerate() {
+            let n1 = blk.norm1.weight.to_f32_vec(ctx)?;
+            w.add_tensor(
+                format!("blk.{i}.attn_norm.weight"),
+                vec![self.cfg.d_model as u64],
+                GGML_TYPE_F32,
+                f32_to_le_bytes(&n1),
+            );
+            let kv_dim = self.cfg.n_kv_heads * self.cfg.head_dim();
+            let linear_specs: [(&str, &Linear, usize, usize); 7] = [
+                ("attn_q.weight", &blk.wq, self.cfg.d_model, self.cfg.d_model),
+                ("attn_k.weight", &blk.wk, kv_dim, self.cfg.d_model),
+                ("attn_v.weight", &blk.wv, kv_dim, self.cfg.d_model),
+                ("attn_output.weight", &blk.wo, self.cfg.d_model, self.cfg.d_model),
+                ("ffn_gate.weight", &blk.w_gate, self.cfg.d_ff, self.cfg.d_model),
+                ("ffn_up.weight", &blk.w_up, self.cfg.d_ff, self.cfg.d_model),
+                ("ffn_down.weight", &blk.w_down, self.cfg.d_model, self.cfg.d_ff),
+            ];
+            for (suffix, lin, out_f, in_f) in linear_specs {
+                let vals = lin.weight.to_f32_vec(ctx)?;
+                w.add_tensor(
+                    format!("blk.{i}.{suffix}"),
+                    vec![in_f as u64, out_f as u64],
+                    GGML_TYPE_Q4_0,
+                    quantize_q4_0_bytes(&vals)?,
+                );
+            }
+            let n2 = blk.norm2.weight.to_f32_vec(ctx)?;
+            w.add_tensor(
+                format!("blk.{i}.ffn_norm.weight"),
+                vec![self.cfg.d_model as u64],
+                GGML_TYPE_F32,
+                f32_to_le_bytes(&n2),
+            );
+        }
+
+        let nf = self.norm_f.weight.to_f32_vec(ctx)?;
+        w.add_tensor(
+            "output_norm.weight",
+            vec![self.cfg.d_model as u64],
+            GGML_TYPE_F32,
+            f32_to_le_bytes(&nf),
+        );
+        let lm = self.lm_head.weight.to_f32_vec(ctx)?;
+        w.add_tensor(
+            "output.weight",
+            vec![self.cfg.d_model as u64, self.cfg.vocab_size as u64],
+            GGML_TYPE_Q4_0,
+            quantize_q4_0_bytes(&lm)?,
+        );
+
+        w.save(path)
+    }
+
     /// Full-sequence inference without KV-Cache (`token_ids: [B, S] -> logits: [B, S, V]`).
     pub fn forward_infer(
         &self,
@@ -414,9 +553,21 @@ impl LlamaForCausalLM {
         cache: &mut KvCache,
     ) -> ComputeResult<DenseTensor> {
         cache.reset();
-        let mut x = self.tok_emb.forward_infer(ctx, token_ids)?;
+        self.prefill_chunk(ctx, token_ids, cache)
+    }
+
+    /// Chunked prefill: appends `[B, S_chunk]` tokens starting at `pos_offset = cache.seq_len()`
+    /// using zero-copy strided KV-Cache + bottom-right aligned causal FlashAttention-2!
+    pub fn prefill_chunk(
+        &self,
+        ctx: &ComputeContext,
+        chunk_token_ids: &DenseTensor,
+        cache: &mut KvCache,
+    ) -> ComputeResult<DenseTensor> {
+        let pos_offset = cache.seq_len();
+        let mut x = self.tok_emb.forward_infer(ctx, chunk_token_ids)?;
         for (i, layer) in self.layers.iter().enumerate() {
-            x = layer.forward_infer(ctx, &x, 0, Some((cache, i)))?;
+            x = layer.forward_infer(ctx, &x, pos_offset, Some((cache, i)))?;
         }
         let h = self.norm_f.forward_infer(ctx, &x)?;
         self.lm_head.forward_infer(ctx, &h)
@@ -435,12 +586,6 @@ impl LlamaForCausalLM {
                 "decode_step expects next_token_ids of shape [B, 1]",
             ));
         }
-        let pos_offset = cache.seq_len();
-        let mut x = self.tok_emb.forward_infer(ctx, next_token_ids)?;
-        for (i, layer) in self.layers.iter().enumerate() {
-            x = layer.forward_infer(ctx, &x, pos_offset, Some((cache, i)))?;
-        }
-        let h = self.norm_f.forward_infer(ctx, &x)?;
-        self.lm_head.forward_infer(ctx, &h)
+        self.prefill_chunk(ctx, next_token_ids, cache)
     }
 }

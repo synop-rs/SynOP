@@ -266,6 +266,20 @@ impl GgufWriter {
         self.kvs.push((key.into(), GgufMetaValue::U32(val)));
     }
 
+    pub fn add_meta_f32(&mut self, key: impl Into<String>, val: f32) {
+        self.kvs.push((key.into(), GgufMetaValue::F32(val)));
+    }
+
+    pub fn add_meta_bool(&mut self, key: impl Into<String>, val: bool) {
+        self.kvs.push((key.into(), GgufMetaValue::Bool(val)));
+    }
+
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> IoResult<()> {
+        let bytes = self.finish_bytes();
+        std::fs::write(path, bytes)?;
+        Ok(())
+    }
+
     pub fn add_tensor(
         &mut self,
         name: impl Into<String>,
