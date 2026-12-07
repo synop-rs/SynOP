@@ -372,6 +372,8 @@ impl<'a> KernelSpec<'a> {
     pub const FMT_OOT_CUSTOM: u8 = 10;
     /// Runtime CUDA C source compiled on-device via `libnvrtc`.
     pub const FMT_CUDA_NVRTC_SRC: u8 = 11;
+    /// Runtime AMD HIP C++ source compiled on-device via `libhiprtc`.
+    pub const FMT_ROCM_HIPRTC_SRC: u8 = 12;
 
     pub const fn new(
         name: &'a str,

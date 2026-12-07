@@ -558,15 +558,35 @@ impl HardwareDevice for RocmDevice {
     fn compile_kernel(&self, spec: &KernelSpec<'_>) -> HalResult<Box<dyn CompiledKernel>> {
         self.bind_device()?;
         spec.validate()?;
-        if spec.format_tag != KernelSpec::FMT_ROCM_HSACO {
-            return Err(HalError::InvalidArgument {
-                op: "RocmDevice::compile_kernel",
-                reason: "expected FMT_ROCM_HSACO binary",
-            });
-        }
+        let owned_hsaco: Vec<u8>;
+        let hsaco_bytes: &[u8] = match spec.format_tag {
+            KernelSpec::FMT_ROCM_HSACO => spec.binary,
+            KernelSpec::FMT_ROCM_HIPRTC_SRC => {
+                let src_str = core::str::from_utf8(spec.binary).map_err(|_| {
+                    HalError::InvalidArgument {
+                        op: "RocmDevice::compile_kernel",
+                        reason: "HIPRTC source is not valid UTF-8",
+                    }
+                })?;
+                let hiprtc = HiprtcCompiler::probe_and_load().ok_or(
+                    HalError::UnsupportedCapability {
+                        device: self.handle,
+                        capability: "libhiprtc_not_found",
+                    },
+                )?;
+                owned_hsaco = hiprtc.compile_to_hsaco(self.handle, spec.name, src_str, &[])?;
+                &owned_hsaco
+            }
+            _ => {
+                return Err(HalError::InvalidArgument {
+                    op: "RocmDevice::compile_kernel",
+                    reason: "expected FMT_ROCM_HSACO or FMT_ROCM_HIPRTC_SRC",
+                });
+            }
+        };
         let mut raw_module: usize = 0;
         let rc = unsafe {
-            (self.vtable.hip_module_load_data)(&mut raw_module, spec.binary.as_ptr() as *const c_void)
+            (self.vtable.hip_module_load_data)(&mut raw_module, hsaco_bytes.as_ptr() as *const c_void)
         };
         self.vtable.check(self.handle, rc, "hipModuleLoadData")?;
         let c_entry = CString::new(spec.entry_point).map_err(|_| HalError::InvalidArgument {
@@ -716,5 +736,189 @@ impl HardwareDevice for RocmDevice {
         self.is_shutdown.store(true, Ordering::Release);
         self.events.write().expect("rocm events poisoned").clear();
         Ok(())
+    }
+}
+
+
+// ============================================================================
+// Runtime-loaded AMD `libhiprtc.so` JIT Compiler (HIP C++ -> HSACO)
+// ============================================================================
+
+const HIPRTC_SUCCESS: c_int = 0;
+
+type HiprtcCreateProgramFn = unsafe extern "C" fn(
+    *mut *mut c_void,
+    *const c_char,
+    *const c_char,
+    c_int,
+    *const *const c_char,
+    *const *const c_char,
+) -> c_int;
+type HiprtcCompileProgramFn =
+    unsafe extern "C" fn(*mut c_void, c_int, *const *const c_char) -> c_int;
+type HiprtcGetCodeSizeFn = unsafe extern "C" fn(*mut c_void, *mut usize) -> c_int;
+type HiprtcGetCodeFn = unsafe extern "C" fn(*mut c_void, *mut c_char) -> c_int;
+type HiprtcGetProgramLogSizeFn = unsafe extern "C" fn(*mut c_void, *mut usize) -> c_int;
+type HiprtcGetProgramLogFn = unsafe extern "C" fn(*mut c_void, *mut c_char) -> c_int;
+type HiprtcDestroyProgramFn = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
+
+/// Runtime-loaded AMD `libhiprtc` JIT compiler (`HIP C++ source -> HSACO binary`).
+pub struct HiprtcCompiler {
+    create_program: HiprtcCreateProgramFn,
+    compile_program: HiprtcCompileProgramFn,
+    get_code_size: HiprtcGetCodeSizeFn,
+    get_code: HiprtcGetCodeFn,
+    get_log_size: HiprtcGetProgramLogSizeFn,
+    get_log: HiprtcGetProgramLogFn,
+    destroy_program: HiprtcDestroyProgramFn,
+    _lib: Arc<DynamicLib>,
+}
+
+// SAFETY: `libhiprtc` symbols are process-global immutable function pointers.
+unsafe impl Send for HiprtcCompiler {}
+unsafe impl Sync for HiprtcCompiler {}
+
+impl HiprtcCompiler {
+    pub const PROBE_SPEC: DriverProbeSpec = DriverProbeSpec {
+        driver_name: "rocm_hiprtc",
+        linux_candidates: &[
+            "libhiprtc.so.6",
+            "/opt/rocm/lib/libhiprtc.so.6",
+            "libhiprtc.so",
+            "/opt/rocm/lib/libhiprtc.so",
+        ],
+        windows_candidates: &["hiprtc0600.dll", "hiprtc.dll"],
+        macos_candidates: &[],
+        required_symbols: &[
+            c"hiprtcCreateProgram",
+            c"hiprtcCompileProgram",
+            c"hiprtcGetCodeSize",
+            c"hiprtcGetCode",
+            c"hiprtcDestroyProgram",
+        ],
+        abi_probe_fn: None,
+        min_abi_version: 1,
+        policy: LibrarySearchPolicy::SystemAndBundled,
+    };
+
+    pub fn probe_and_load() -> Option<Arc<Self>> {
+        let lib = match Self::PROBE_SPEC.probe() {
+            DriverProbeResult::Found { lib, .. } => lib,
+            _ => return None,
+        };
+        let r = lib.resolver();
+        unsafe {
+            Some(Arc::new(Self {
+                create_program: r.resolve_fn(c"hiprtcCreateProgram").ok()?,
+                compile_program: r.resolve_fn(c"hiprtcCompileProgram").ok()?,
+                get_code_size: r.resolve_fn(c"hiprtcGetCodeSize").ok()?,
+                get_code: r.resolve_fn(c"hiprtcGetCode").ok()?,
+                get_log_size: r.resolve_fn(c"hiprtcGetProgramLogSize").ok()?,
+                get_log: r.resolve_fn(c"hiprtcGetProgramLog").ok()?,
+                destroy_program: r.resolve_fn(c"hiprtcDestroyProgram").ok()?,
+                _lib: lib,
+            }))
+        }
+    }
+
+    /// Compiles HIP C++ source into a loadable HSACO ELF binary.
+    pub fn compile_to_hsaco(
+        &self,
+        dev: DeviceHandle,
+        name: &str,
+        source: &str,
+        options: &[&str],
+    ) -> HalResult<Vec<u8>> {
+        let c_src = CString::new(source).map_err(|_| HalError::InvalidArgument {
+            op: "HiprtcCompiler::compile_to_hsaco",
+            reason: "source contains interior NUL",
+        })?;
+        let c_name = CString::new(name).map_err(|_| HalError::InvalidArgument {
+            op: "HiprtcCompiler::compile_to_hsaco",
+            reason: "name contains interior NUL",
+        })?;
+        let c_opts: Vec<CString> = options
+            .iter()
+            .map(|o| {
+                CString::new(*o).map_err(|_| HalError::InvalidArgument {
+                    op: "HiprtcCompiler::compile_to_hsaco",
+                    reason: "option contains interior NUL",
+                })
+            })
+            .collect::<HalResult<_>>()?;
+        let opt_ptrs: Vec<*const c_char> = c_opts.iter().map(|s| s.as_ptr()).collect();
+
+        let mut prog: *mut c_void = ptr::null_mut();
+        let rc = unsafe {
+            (self.create_program)(
+                &mut prog,
+                c_src.as_ptr(),
+                c_name.as_ptr(),
+                0,
+                ptr::null(),
+                ptr::null(),
+            )
+        };
+        if rc != HIPRTC_SUCCESS || prog.is_null() {
+            return Err(HalError::DriverBackendError {
+                device: dev,
+                backend: "rocm_hiprtc",
+                raw_code: rc as i64,
+                message: format!("hiprtcCreateProgram failed ({rc})").into_boxed_str(),
+            });
+        }
+
+        let res = (|| -> HalResult<Vec<u8>> {
+            let crc = unsafe {
+                (self.compile_program)(
+                    prog,
+                    opt_ptrs.len() as c_int,
+                    if opt_ptrs.is_empty() {
+                        ptr::null()
+                    } else {
+                        opt_ptrs.as_ptr()
+                    },
+                )
+            };
+            if crc != HIPRTC_SUCCESS {
+                let mut log_sz: usize = 0;
+                unsafe { (self.get_log_size)(prog, &mut log_sz) };
+                let mut log = vec![0u8; log_sz.max(1)];
+                if log_sz > 0 {
+                    unsafe { (self.get_log)(prog, log.as_mut_ptr() as *mut c_char) };
+                }
+                let msg = String::from_utf8_lossy(&log).trim_end_matches('\0').to_owned();
+                return Err(HalError::DriverBackendError {
+                    device: dev,
+                    backend: "rocm_hiprtc",
+                    raw_code: crc as i64,
+                    message: format!("hiprtcCompileProgram failed ({crc}): {msg}").into_boxed_str(),
+                });
+            }
+            let mut code_sz: usize = 0;
+            let s_rc = unsafe { (self.get_code_size)(prog, &mut code_sz) };
+            if s_rc != HIPRTC_SUCCESS || code_sz == 0 {
+                return Err(HalError::DriverBackendError {
+                    device: dev,
+                    backend: "rocm_hiprtc",
+                    raw_code: s_rc as i64,
+                    message: format!("hiprtcGetCodeSize failed ({s_rc})").into_boxed_str(),
+                });
+            }
+            let mut code = vec![0u8; code_sz];
+            let g_rc = unsafe { (self.get_code)(prog, code.as_mut_ptr() as *mut c_char) };
+            if g_rc != HIPRTC_SUCCESS {
+                return Err(HalError::DriverBackendError {
+                    device: dev,
+                    backend: "rocm_hiprtc",
+                    raw_code: g_rc as i64,
+                    message: format!("hiprtcGetCode failed ({g_rc})").into_boxed_str(),
+                });
+            }
+            Ok(code)
+        })();
+
+        unsafe { (self.destroy_program)(&mut prog) };
+        res
     }
 }
