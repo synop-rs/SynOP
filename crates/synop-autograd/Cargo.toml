@@ -12,3 +12,4 @@ synop-dtype = { path = "../synop-dtype" }
 synop-opschema = { path = "../synop-opschema" }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
+synop-tensor = { path = "../synop-tensor" }

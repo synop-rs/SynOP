@@ -7,6 +7,7 @@ members = [
     "crates/synop-xtask",
     "crates/synop-compute",
     "crates/synop-dist",
+    "crates/synop-tensor",
     "crates/synop-graph",
     "crates/synop-autograd",
     "crates/synop-io",

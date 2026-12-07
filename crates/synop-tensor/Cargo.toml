@@ -1,0 +1,14 @@
+[package]
+name = "synop-tensor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP Layer 2: Standalone Matrix, Einsum, ScaledBlas/GroupedMM, Exact/Iterative/Randomized Linear Algebra (cuSOLVER + CPU), Sparse CSR/COO & Spatial kNN (Zero-NN-Dep)"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype" }
+synop-opschema = { path = "../synop-opschema" }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }

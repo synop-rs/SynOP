@@ -11,14 +11,19 @@
 //! - [`executor`]: [`GraphExecutor`] with static slot buffers, in-place training hooks, and real
 //!   `synop-hal::CudaGraphService` stream capture + `cuGraphLaunch` replay.
 
+pub mod alias_guard_aot;
 pub mod autodiff;
 pub mod backend_compiler;
 pub mod executor;
 pub mod fused_kernels;
 pub mod ir;
 pub mod passes;
+pub mod sym_engine;
 pub mod tracer;
 
+pub use alias_guard_aot::{
+    GuardKey7Layer, PointsToAliasDb, SymbolicGuardCache, SynopModelContainer, ValueLiveInterval,
+};
 pub use autodiff::{GradGraphResult, build_ce_backward_graph, build_mse_backward_graph};
 pub use backend_compiler::{
     CpuGraphBackend, CudaGraphBackend, GraphBackendCompiler, GraphBackendRegistry,
@@ -30,4 +35,5 @@ pub use passes::{
     MemoryPlan, MemoryPlanner, PassReport, SlotSpec, StorageLoc, cse_pass, dce_pass, fusion_pass,
     optimize_graph,
 };
+pub use sym_engine::{SymConstraint, SymEngine, SymExpr, SymVarId};
 pub use tracer::{GraphTracer, TracedTensor};
