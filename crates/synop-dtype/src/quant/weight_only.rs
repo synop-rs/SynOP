@@ -224,21 +224,73 @@ impl QuantBlockRegistry {
 // 3. Nf4DoubleQuantCodec (8B repr(C), align 4, F8E4M3FN default + bnb 256-LUT)
 // ============================================================================
 
-const fn build_bnb_dynamic_fp8_lut() -> [f32; 256] {
-    // Monotonic bitsandbytes dynamic exponent-tree mapping in [-1.0, +1.0].
-    let mut lut = [0.0f32; 256];
-    let mut i = 0usize;
-    while i < 256 {
-        let sign = if i < 128 { -1.0f32 } else { 1.0f32 };
-        let mag_idx = if i < 128 { 127 - i } else { i - 128 };
-        // Piecewise dynamic spacing: dense near 0, wider toward 1.0.
-        let t = (mag_idx as f32) / 127.0;
-        lut[i] = sign * (t * t);
-        i += 1;
-    }
-    lut[128] = 0.0;
-    lut
-}
+/// Exact `bitsandbytes` `create_dynamic_map(signed=True, max_exponent_bits=7, total_bits=8)` 256-entry LUT.
+const EXACT_BNB_DYNAMIC_FP8_LUT: [f32; 256] = [
+    f32::from_bits(0xBF7E3333), f32::from_bits(0xBF7A999A), f32::from_bits(0xBF770000), f32::from_bits(0xBF736666),
+    f32::from_bits(0xBF6FCCCD), f32::from_bits(0xBF6C3333), f32::from_bits(0xBF68999A), f32::from_bits(0xBF650000),
+    f32::from_bits(0xBF616666), f32::from_bits(0xBF5DCCCD), f32::from_bits(0xBF5A3333), f32::from_bits(0xBF56999A),
+    f32::from_bits(0xBF530000), f32::from_bits(0xBF4F6666), f32::from_bits(0xBF4BCCCD), f32::from_bits(0xBF483333),
+    f32::from_bits(0xBF44999A), f32::from_bits(0xBF410000), f32::from_bits(0xBF3D6666), f32::from_bits(0xBF39CCCD),
+    f32::from_bits(0xBF363333), f32::from_bits(0xBF32999A), f32::from_bits(0xBF2F0000), f32::from_bits(0xBF2B6666),
+    f32::from_bits(0xBF27CCCD), f32::from_bits(0xBF243333), f32::from_bits(0xBF20999A), f32::from_bits(0xBF1D0000),
+    f32::from_bits(0xBF196666), f32::from_bits(0xBF15CCCD), f32::from_bits(0xBF123333), f32::from_bits(0xBF0E999A),
+    f32::from_bits(0xBF0B0000), f32::from_bits(0xBF076666), f32::from_bits(0xBF03CCCD), f32::from_bits(0xBF003333),
+    f32::from_bits(0xBEF93334), f32::from_bits(0xBEF20000), f32::from_bits(0xBEEACCCC), f32::from_bits(0xBEE3999A),
+    f32::from_bits(0xBEDC6666), f32::from_bits(0xBED53334), f32::from_bits(0xBECE0000), f32::from_bits(0xBEC6CCCC),
+    f32::from_bits(0xBEBF999A), f32::from_bits(0xBEB86666), f32::from_bits(0xBEB13334), f32::from_bits(0xBEAA0000),
+    f32::from_bits(0xBEA2CCCC), f32::from_bits(0xBE9B999A), f32::from_bits(0xBE946666), f32::from_bits(0xBE8D3334),
+    f32::from_bits(0xBE860000), f32::from_bits(0xBE7D9999), f32::from_bits(0xBE6F3333), f32::from_bits(0xBE60CCCD),
+    f32::from_bits(0xBE526666), f32::from_bits(0xBE440000), f32::from_bits(0xBE35999A), f32::from_bits(0xBE273333),
+    f32::from_bits(0xBE18CCCD), f32::from_bits(0xBE0A6666), f32::from_bits(0xBDF80000), f32::from_bits(0xBDDB3334),
+    f32::from_bits(0xBDC9EB85), f32::from_bits(0xBDC428F6), f32::from_bits(0xBDBE6666), f32::from_bits(0xBDB8A3D6),
+    f32::from_bits(0xBDB2E148), f32::from_bits(0xBDAD1EB8), f32::from_bits(0xBDA75C2A), f32::from_bits(0xBDA1999A),
+    f32::from_bits(0xBD9BD70A), f32::from_bits(0xBD96147B), f32::from_bits(0xBD9051EB), f32::from_bits(0xBD8A8F5D),
+    f32::from_bits(0xBD84CCCD), f32::from_bits(0xBD7E147A), f32::from_bits(0xBD728F5D), f32::from_bits(0xBD670A3D),
+    f32::from_bits(0xBD5B8520), f32::from_bits(0xBD500000), f32::from_bits(0xBD447AE2), f32::from_bits(0xBD38F5C2),
+    f32::from_bits(0xBD2D70A4), f32::from_bits(0xBD21EB85), f32::from_bits(0xBD166666), f32::from_bits(0xBD0AE148),
+    f32::from_bits(0xBCFEB852), f32::from_bits(0xBCE7AE15), f32::from_bits(0xBCD0A3D6), f32::from_bits(0xBCB9999A),
+    f32::from_bits(0xBCA28F5D), f32::from_bits(0xBC8B851E), f32::from_bits(0xBC68F5C3), f32::from_bits(0xBC3AE148),
+    f32::from_bits(0xBC1F3B64), f32::from_bits(0xBC160418), f32::from_bits(0xBC0CCCCD), f32::from_bits(0xBC039581),
+    f32::from_bits(0xBBF4BC6A), f32::from_bits(0xBBE24DD3), f32::from_bits(0xBBCFDF3B), f32::from_bits(0xBBBD70A4),
+    f32::from_bits(0xBBAB020D), f32::from_bits(0xBB989374), f32::from_bits(0xBB8624DD), f32::from_bits(0xBB676C8A),
+    f32::from_bits(0xBB428F5C), f32::from_bits(0xBB1DB22D), f32::from_bits(0xBAF1A9FC), f32::from_bits(0xBAA7EF9D),
+    f32::from_bits(0xBA7765FE), f32::from_bits(0xBA59E83D), f32::from_bits(0xBA3C6A7F), f32::from_bits(0xBA1EECC1),
+    f32::from_bits(0xBA016F01), f32::from_bits(0xB9C7E282), f32::from_bits(0xB98CE704), f32::from_bits(0xB923D70A),
+    f32::from_bits(0xB8BA1F4B), f32::from_bits(0xB88AEFB3), f32::from_bits(0xB8378034), f32::from_bits(0xB7B24207),
+    f32::from_bits(0xB70205FF), f32::from_bits(0xB65A1A94), f32::from_bits(0xB513A3B7), f32::from_bits(0x00000000),
+    f32::from_bits(0x3513A3B7), f32::from_bits(0x365A1A94), f32::from_bits(0x370205FF), f32::from_bits(0x37B24207),
+    f32::from_bits(0x38378034), f32::from_bits(0x388AEFB3), f32::from_bits(0x38BA1F4B), f32::from_bits(0x3923D70A),
+    f32::from_bits(0x398CE704), f32::from_bits(0x39C7E282), f32::from_bits(0x3A016F01), f32::from_bits(0x3A1EECC1),
+    f32::from_bits(0x3A3C6A7F), f32::from_bits(0x3A59E83D), f32::from_bits(0x3A7765FE), f32::from_bits(0x3AA7EF9D),
+    f32::from_bits(0x3AF1A9FC), f32::from_bits(0x3B1DB22D), f32::from_bits(0x3B428F5C), f32::from_bits(0x3B676C8A),
+    f32::from_bits(0x3B8624DD), f32::from_bits(0x3B989374), f32::from_bits(0x3BAB020D), f32::from_bits(0x3BBD70A4),
+    f32::from_bits(0x3BCFDF3B), f32::from_bits(0x3BE24DD3), f32::from_bits(0x3BF4BC6A), f32::from_bits(0x3C039581),
+    f32::from_bits(0x3C0CCCCD), f32::from_bits(0x3C160418), f32::from_bits(0x3C1F3B64), f32::from_bits(0x3C3AE148),
+    f32::from_bits(0x3C68F5C3), f32::from_bits(0x3C8B851E), f32::from_bits(0x3CA28F5D), f32::from_bits(0x3CB9999A),
+    f32::from_bits(0x3CD0A3D6), f32::from_bits(0x3CE7AE15), f32::from_bits(0x3CFEB852), f32::from_bits(0x3D0AE148),
+    f32::from_bits(0x3D166666), f32::from_bits(0x3D21EB85), f32::from_bits(0x3D2D70A4), f32::from_bits(0x3D38F5C2),
+    f32::from_bits(0x3D447AE2), f32::from_bits(0x3D500000), f32::from_bits(0x3D5B8520), f32::from_bits(0x3D670A3D),
+    f32::from_bits(0x3D728F5D), f32::from_bits(0x3D7E147A), f32::from_bits(0x3D84CCCD), f32::from_bits(0x3D8A8F5D),
+    f32::from_bits(0x3D9051EB), f32::from_bits(0x3D96147B), f32::from_bits(0x3D9BD70A), f32::from_bits(0x3DA1999A),
+    f32::from_bits(0x3DA75C2A), f32::from_bits(0x3DAD1EB8), f32::from_bits(0x3DB2E148), f32::from_bits(0x3DB8A3D6),
+    f32::from_bits(0x3DBE6666), f32::from_bits(0x3DC428F6), f32::from_bits(0x3DC9EB85), f32::from_bits(0x3DDB3334),
+    f32::from_bits(0x3DF80000), f32::from_bits(0x3E0A6666), f32::from_bits(0x3E18CCCD), f32::from_bits(0x3E273333),
+    f32::from_bits(0x3E35999A), f32::from_bits(0x3E440000), f32::from_bits(0x3E526666), f32::from_bits(0x3E60CCCD),
+    f32::from_bits(0x3E6F3333), f32::from_bits(0x3E7D9999), f32::from_bits(0x3E860000), f32::from_bits(0x3E8D3334),
+    f32::from_bits(0x3E946666), f32::from_bits(0x3E9B999A), f32::from_bits(0x3EA2CCCC), f32::from_bits(0x3EAA0000),
+    f32::from_bits(0x3EB13334), f32::from_bits(0x3EB86666), f32::from_bits(0x3EBF999A), f32::from_bits(0x3EC6CCCC),
+    f32::from_bits(0x3ECE0000), f32::from_bits(0x3ED53334), f32::from_bits(0x3EDC6666), f32::from_bits(0x3EE3999A),
+    f32::from_bits(0x3EEACCCC), f32::from_bits(0x3EF20000), f32::from_bits(0x3EF93334), f32::from_bits(0x3F003333),
+    f32::from_bits(0x3F03CCCD), f32::from_bits(0x3F076666), f32::from_bits(0x3F0B0000), f32::from_bits(0x3F0E999A),
+    f32::from_bits(0x3F123333), f32::from_bits(0x3F15CCCD), f32::from_bits(0x3F196666), f32::from_bits(0x3F1D0000),
+    f32::from_bits(0x3F20999A), f32::from_bits(0x3F243333), f32::from_bits(0x3F27CCCD), f32::from_bits(0x3F2B6666),
+    f32::from_bits(0x3F2F0000), f32::from_bits(0x3F32999A), f32::from_bits(0x3F363333), f32::from_bits(0x3F39CCCD),
+    f32::from_bits(0x3F3D6666), f32::from_bits(0x3F410000), f32::from_bits(0x3F44999A), f32::from_bits(0x3F483333),
+    f32::from_bits(0x3F4BCCCD), f32::from_bits(0x3F4F6666), f32::from_bits(0x3F530000), f32::from_bits(0x3F56999A),
+    f32::from_bits(0x3F5A3333), f32::from_bits(0x3F5DCCCD), f32::from_bits(0x3F616666), f32::from_bits(0x3F650000),
+    f32::from_bits(0x3F68999A), f32::from_bits(0x3F6C3333), f32::from_bits(0x3F6FCCCD), f32::from_bits(0x3F736666),
+    f32::from_bits(0x3F770000), f32::from_bits(0x3F7A999A), f32::from_bits(0x3F7E3333), f32::from_bits(0x3F800000),
+];
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -296,7 +348,7 @@ impl Nf4DoubleQuantCodec {
         0.861_478_4,
     ];
 
-    pub const BNB_DYNAMIC_FP8_LUT: [f32; 256] = build_bnb_dynamic_fp8_lut();
+    pub const BNB_DYNAMIC_FP8_LUT: [f32; 256] = EXACT_BNB_DYNAMIC_FP8_LUT;
 
     pub const fn new(
         blk: u32,
@@ -599,15 +651,25 @@ impl Nf4DoubleQuantCodec {
                     }
                 }
                 let unit = ((amax - mean_off) * inv_s2).clamp(-1.0, 1.0);
-                let mut best_idx = 0u8;
-                let mut best_err = f32::INFINITY;
-                for (i, &lv) in Self::BNB_DYNAMIC_FP8_LUT.iter().enumerate() {
-                    let err = f32_abs(unit - lv);
-                    if err < best_err {
-                        best_err = err;
-                        best_idx = i as u8;
+                // O(log2 256) = 8-step binary search over sorted BNB_DYNAMIC_FP8_LUT.
+                let mut lo = 0usize;
+                let mut hi = 255usize;
+                while lo < hi {
+                    let mid = (lo + hi) >> 1;
+                    if Self::BNB_DYNAMIC_FP8_LUT[mid] < unit {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
                     }
                 }
+                let best_idx = if lo > 0
+                    && f32_abs(unit - Self::BNB_DYNAMIC_FP8_LUT[lo - 1])
+                        < f32_abs(unit - Self::BNB_DYNAMIC_FP8_LUT[lo])
+                {
+                    (lo - 1) as u8
+                } else {
+                    lo as u8
+                };
                 qa[b] = best_idx;
                 let eff_absmax = Self::BNB_DYNAMIC_FP8_LUT[best_idx as usize] * s2 + mean_off;
                 let inv_a = if eff_absmax != 0.0 {
@@ -1750,7 +1812,8 @@ impl BitNet158Codec {
         }
     }
 
-    /// Add-only ternary dot product (zero floating-point weight multiplications inside inner loop).
+    /// Add-only ternary dot product (zero floating-point weight multiplications inside inner loop,
+    /// SWAR `0b11` validation + branchless 4-accumulator reduction).
     pub fn dot_f32_add_only(
         &self,
         packed: &[u8],
@@ -1779,22 +1842,114 @@ impl BitNet158Codec {
                 actual: scales.len(),
             });
         }
-        let mut total = 0.0f32;
-        for b in 0..n_blocks {
-            let mut b_acc = 0.0f32;
-            for pos in 0..blk {
-                let (byte_idx, lane) = self.elem_byte_lane(b, pos);
-                let code = (packed[byte_idx] >> (lane * 2)) & 0x03;
-                match code {
-                    Self::CODE_NEG_ONE => b_acc -= rhs[b * blk + pos],
-                    Self::CODE_ZERO => {}
-                    Self::CODE_POS_ONE => b_acc += rhs[b * blk + pos],
-                    _ => {
-                        return Err(QuantCodecError::InvalidTernaryCode { byte_idx, lane });
-                    }
+
+        // Cold error locator called only when SWAR validation detects a reserved 0b11 code.
+        #[cold]
+        #[inline(never)]
+        fn find_reserved_trit(slice: &[u8], base_byte: usize) -> QuantCodecError {
+            for (i, &byte) in slice.iter().enumerate() {
+                let bad = byte & (byte >> 1) & 0x55;
+                if bad != 0 {
+                    return QuantCodecError::InvalidTernaryCode {
+                        byte_idx: base_byte + i,
+                        lane: (bad.trailing_zeros() >> 1) as u8,
+                    };
                 }
             }
-            total += b_acc * scales[b];
+            QuantCodecError::InvalidTernaryCode {
+                byte_idx: base_byte,
+                lane: 0,
+            }
+        }
+
+        // Branchless add-only helper: +r for 0b10, -r for 0b00, 0.0 for 0b01 (0 FP multiplies).
+        #[inline(always)]
+        fn apply_trit(code: u8, r: f32) -> f32 {
+            let pos = if code == BitNet158Codec::CODE_POS_ONE { r } else { 0.0 };
+            let neg = if code == BitNet158Codec::CODE_NEG_ONE { r } else { 0.0 };
+            pos - neg
+        }
+
+        let mut total = 0.0f32;
+        if self.interleaved_i2s {
+            let chunks_per_blk = blk / 128;
+            let bytes_per_blk = blk / 4;
+            for b in 0..n_blocks {
+                let mut a0 = 0.0f32;
+                let mut a1 = 0.0f32;
+                let mut a2 = 0.0f32;
+                let mut a3 = 0.0f32;
+                let b_byte_base = b * bytes_per_blk;
+                let b_rhs_base = b * blk;
+                for c in 0..chunks_per_blk {
+                    let p_base = b_byte_base + c * 32;
+                    let r_base = b_rhs_base + c * 128;
+                    let p32 = &packed[p_base..p_base + 32];
+                    let r128 = &rhs[r_base..r_base + 128];
+
+                    // 4x 64-bit SWAR check validates all 128 trits before entering the vector loop.
+                    let mut any_bad = 0u64;
+                    for q in 0..4 {
+                        let w = u64::from_le_bytes([
+                            p32[q * 8],
+                            p32[q * 8 + 1],
+                            p32[q * 8 + 2],
+                            p32[q * 8 + 3],
+                            p32[q * 8 + 4],
+                            p32[q * 8 + 5],
+                            p32[q * 8 + 6],
+                            p32[q * 8 + 7],
+                        ]);
+                        any_bad |= w & (w >> 1) & 0x5555_5555_5555_5555;
+                    }
+                    if any_bad != 0 {
+                        return Err(find_reserved_trit(p32, p_base));
+                    }
+
+                    // Bounds-check-free, early-exit-free branchless inner loop (LLVM AVX2-friendly).
+                    let (r0, r1, r2, r3) = (
+                        &r128[0..32],
+                        &r128[32..64],
+                        &r128[64..96],
+                        &r128[96..128],
+                    );
+                    for i in 0..32 {
+                        let byte = p32[i];
+                        a0 += apply_trit(byte & 0x03, r0[i]);
+                        a1 += apply_trit((byte >> 2) & 0x03, r1[i]);
+                        a2 += apply_trit((byte >> 4) & 0x03, r2[i]);
+                        a3 += apply_trit((byte >> 6) & 0x03, r3[i]);
+                    }
+                }
+                total += ((a0 + a1) + (a2 + a3)) * scales[b];
+            }
+        } else {
+            let bytes_per_blk = blk / 4;
+            for b in 0..n_blocks {
+                let mut a0 = 0.0f32;
+                let mut a1 = 0.0f32;
+                let mut a2 = 0.0f32;
+                let mut a3 = 0.0f32;
+                let b_byte_base = b * bytes_per_blk;
+                let b_rhs_base = b * blk;
+                let p_blk = &packed[b_byte_base..b_byte_base + bytes_per_blk];
+                let r_blk = &rhs[b_rhs_base..b_rhs_base + blk];
+                let mut any_bad = 0u8;
+                for &byte in p_blk {
+                    any_bad |= byte & (byte >> 1) & 0x55;
+                }
+                if any_bad != 0 {
+                    return Err(find_reserved_trit(p_blk, b_byte_base));
+                }
+                for (i, &byte) in p_blk.iter().enumerate() {
+                    let r_off = i * 4;
+                    a0 += apply_trit(byte & 0x03, r_blk[r_off]);
+                    a1 += apply_trit((byte >> 2) & 0x03, r_blk[r_off + 1]);
+                    a2 += apply_trit((byte >> 4) & 0x03, r_blk[r_off + 2]);
+                    a3 += apply_trit((byte >> 6) & 0x03, r_blk[r_off + 3]);
+                }
+                total += ((a0 + a1) + (a2 + a3)) * scales[b];
+            }
         }
         Ok(total)
     }

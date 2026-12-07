@@ -143,24 +143,70 @@ impl F16 {
     pub const NEG_INFINITY: Self = Self(0xFC00);
     pub const NAN: Self = Self(0x7E00);
 
+    #[inline(always)]
     pub const fn from_bits(bits: u16) -> Self {
         Self(bits)
     }
 
+    #[inline(always)]
     pub const fn to_bits(self) -> u16 {
         self.0
     }
 
+    /// Fast IEEE-754 binary32 -> binary16 RNE conversion (pure integer, 0 `libm`, bit-exact).
+    #[inline(always)]
     pub const fn from_f32_const(val: f32) -> Self {
-        Self(GenericSoftFloatEngine::encode_validated_f32_bits(
-            FloatSpec::F16,
-            val.to_bits(),
-            RoundingMode::NearestEven,
-            0,
-        ) as u16)
+        let bits = val.to_bits();
+        let sign16 = (bits >> 16) & 0x8000;
+        let exp32 = ((bits >> 23) & 0xFF) as i32;
+        let frac32 = bits & 0x007F_FFFF;
+
+        if exp32 >= 113 && exp32 <= 142 {
+            // Fast path: normal F16 range [-14..=15].
+            let h_exp = ((exp32 - 112) as u32) << 10;
+            let mant = frac32 >> 13;
+            let rem = frac32 & 0x1FFF;
+            let inc = if rem > 0x1000 || (rem == 0x1000 && (mant & 1) != 0) {
+                1u32
+            } else {
+                0u32
+            };
+            return Self((sign16 | (h_exp + mant + inc)) as u16);
+        }
+        if exp32 == 255 {
+            // Inf or NaN
+            if frac32 != 0 {
+                return Self(0x7E00);
+            }
+            return Self((sign16 | 0x7C00) as u16);
+        }
+        if exp32 > 142 {
+            // Overflow -> +-Inf
+            return Self((sign16 | 0x7C00) as u16);
+        }
+        // Underflow / F16 subnormal (exp32 < 113)
+        if exp32 < 102 {
+            return Self(sign16 as u16);
+        }
+        let sig = 0x0080_0000u32 | frac32;
+        let shift = (126 - exp32) as u32; // in 14..=24
+        let half = 1u32 << (shift - 1);
+        let mask = (1u32 << shift) - 1;
+        let mant = sig >> shift;
+        let rem = sig & mask;
+        let inc = if rem > half || (rem == half && (mant & 1) != 0) {
+            1u32
+        } else {
+            0u32
+        };
+        Self((sign16 | (mant + inc)) as u16)
     }
 
+    #[inline]
     pub const fn from_f32_rounded(val: f32, mode: RoundingMode, idx: u64) -> Self {
+        if matches!(mode, RoundingMode::NearestEven) {
+            return Self::from_f32_const(val);
+        }
         Self(GenericSoftFloatEngine::encode_validated_f32_bits(
             FloatSpec::F16,
             val.to_bits(),
@@ -169,17 +215,41 @@ impl F16 {
         ) as u16)
     }
 
+    /// Fast IEEE-754 binary16 -> binary32 conversion (pure integer, 0 `libm`, bit-exact).
+    #[inline(always)]
     pub const fn to_f32_const(self) -> f32 {
-        f32::from_bits(GenericSoftFloatEngine::decode_validated_to_f32_bits(
-            FloatSpec::F16,
-            self.0 as u32,
-        ))
+        let bits = self.0 as u32;
+        let sign32 = (bits & 0x8000) << 16;
+        let exp16 = (bits >> 10) & 0x1F;
+        let mant16 = bits & 0x03FF;
+
+        if exp16 != 0 && exp16 != 31 {
+            // Normal F16 fast path: 4 integer ops, zero loops.
+            return f32::from_bits(sign32 | ((exp16 + 112) << 23) | (mant16 << 13));
+        }
+        if exp16 == 0 {
+            if mant16 == 0 {
+                return f32::from_bits(sign32);
+            }
+            // Subnormal F16 -> normal F32 via leading_zeros (single lzcnt/bsr instruction).
+            let lz = mant16.leading_zeros() - 21; // in 1..=10
+            let exp32 = 113 - lz;
+            let frac32 = (mant16 << (lz + 13)) & 0x007F_FFFF;
+            return f32::from_bits(sign32 | (exp32 << 23) | frac32);
+        }
+        // exp16 == 31: Inf or canonical qNaN
+        if mant16 == 0 {
+            f32::from_bits(sign32 | 0x7F80_0000)
+        } else {
+            f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS)
+        }
     }
 
     pub const fn abs(self) -> Self {
         Self(self.0 & 0x7FFF)
     }
 
+    #[inline(always)]
     pub const fn is_nan(self) -> bool {
         (self.0 & 0x7C00) == 0x7C00 && (self.0 & 0x03FF) != 0
     }
@@ -219,21 +289,27 @@ impl ScalarCodec for F16 {
     const SPEC: Option<FloatSpec> = Some(FloatSpec::F16);
     const ROUNDS_THROUGH_F32: bool = true;
 
+    #[inline(always)]
     fn to_bits(self) -> u16 {
         self.0
     }
+    #[inline(always)]
     fn from_bits(bits: u16) -> Self {
         Self(bits)
     }
+    #[inline(always)]
     fn to_f32(self) -> f32 {
         self.to_f32_const()
     }
+    #[inline(always)]
     fn to_f64(self) -> f64 {
         self.to_f32_const() as f64
     }
+    #[inline(always)]
     fn from_f32(val: f32) -> Self {
         Self::from_f32_const(val)
     }
+    #[inline(always)]
     fn from_f32_rounded(val: f32, mode: RoundingMode, elem_idx: u64) -> Self {
         Self::from_f32_rounded(val, mode, elem_idx)
     }
@@ -306,24 +382,31 @@ impl BF16 {
     pub const NEG_INFINITY: Self = Self(0xFF80);
     pub const NAN: Self = Self(0x7FC0);
 
+    #[inline(always)]
     pub const fn from_bits(bits: u16) -> Self {
         Self(bits)
     }
 
+    #[inline(always)]
     pub const fn to_bits(self) -> u16 {
         self.0
     }
 
+    /// Fast IEEE-754 binary32 -> BF16 RNE conversion (branchless, auto-vectorizes to AVX2).
+    #[inline(always)]
     pub const fn from_f32_const(val: f32) -> Self {
-        Self(GenericSoftFloatEngine::encode_validated_f32_bits(
-            FloatSpec::BF16,
-            val.to_bits(),
-            RoundingMode::NearestEven,
-            0,
-        ) as u16)
+        let bits = val.to_bits();
+        let rounding_bias = 0x0000_7FFFu32.wrapping_add((bits >> 16) & 1);
+        let rounded = (bits.wrapping_add(rounding_bias) >> 16) as u16;
+        let is_nan = (bits & 0x7FFF_FFFF) > 0x7F80_0000;
+        Self(if is_nan { 0x7FC0 } else { rounded })
     }
 
+    #[inline]
     pub const fn from_f32_rounded(val: f32, mode: RoundingMode, idx: u64) -> Self {
+        if matches!(mode, RoundingMode::NearestEven) {
+            return Self::from_f32_const(val);
+        }
         Self(GenericSoftFloatEngine::encode_validated_f32_bits(
             FloatSpec::BF16,
             val.to_bits(),
@@ -332,17 +415,21 @@ impl BF16 {
         ) as u16)
     }
 
+    #[inline(always)]
     pub const fn to_f32_const(self) -> f32 {
-        if self.is_nan() {
-            return f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS);
-        }
-        f32::from_bits((self.0 as u32) << 16)
+        let raw = if self.is_nan() {
+            GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS
+        } else {
+            (self.0 as u32) << 16
+        };
+        f32::from_bits(raw)
     }
 
     pub const fn abs(self) -> Self {
         Self(self.0 & 0x7FFF)
     }
 
+    #[inline(always)]
     pub const fn is_nan(self) -> bool {
         (self.0 & 0x7F80) == 0x7F80 && (self.0 & 0x007F) != 0
     }
@@ -382,21 +469,27 @@ impl ScalarCodec for BF16 {
     const SPEC: Option<FloatSpec> = Some(FloatSpec::BF16);
     const ROUNDS_THROUGH_F32: bool = true;
 
+    #[inline(always)]
     fn to_bits(self) -> u16 {
         self.0
     }
+    #[inline(always)]
     fn from_bits(bits: u16) -> Self {
         Self(bits)
     }
+    #[inline(always)]
     fn to_f32(self) -> f32 {
         self.to_f32_const()
     }
+    #[inline(always)]
     fn to_f64(self) -> f64 {
         self.to_f32_const() as f64
     }
+    #[inline(always)]
     fn from_f32(val: f32) -> Self {
         Self::from_f32_const(val)
     }
+    #[inline(always)]
     fn from_f32_rounded(val: f32, mode: RoundingMode, elem_idx: u64) -> Self {
         Self::from_f32_rounded(val, mode, elem_idx)
     }
@@ -482,8 +575,14 @@ impl TF32 {
         self.0
     }
 
+    /// Fast IEEE-754 binary32 -> TF32 RNE conversion (branchless, bits `[12:0] == 0`).
+    #[inline(always)]
     pub const fn from_f32_const(val: f32) -> Self {
-        Self::from_f32_rounded(val, RoundingMode::NearestEven, 0)
+        let bits = val.to_bits();
+        let rounding_bias = 0x0000_0FFFu32.wrapping_add((bits >> 13) & 1);
+        let rounded = bits.wrapping_add(rounding_bias) & Self::CANONICAL_MASK;
+        let is_nan = (bits & 0x7FFF_FFFF) > 0x7F80_0000;
+        Self(if is_nan { 0x7FC0_0000 } else { rounded })
     }
 
     pub const fn from_f32_rounded(val: f32, mode: RoundingMode, idx: u64) -> Self {

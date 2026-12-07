@@ -9,17 +9,17 @@ use crate::quant::weight_only::{QuantCodecError, QuantCodecPair};
 use crate::scalar::ScalarCodec;
 use crate::softfloat::{FloatSpec, GenericSoftFloatEngine, RoundingMode, SoftFloatError};
 
-#[inline]
+#[inline(always)]
 fn f32_abs(x: f32) -> f32 {
     f32::from_bits(x.to_bits() & 0x7FFF_FFFF)
 }
 
-#[inline]
+#[inline(always)]
 fn encode_validated(val: f32, spec: FloatSpec, rnd: RoundingMode, idx: u64) -> u8 {
     GenericSoftFloatEngine::encode_validated_f32_bits(spec, val.to_bits(), rnd, idx) as u8
 }
 
-#[inline]
+#[inline(always)]
 fn decode_validated(raw: u8, spec: FloatSpec) -> f32 {
     f32::from_bits(GenericSoftFloatEngine::decode_validated_to_f32_bits(
         spec,
@@ -27,8 +27,56 @@ fn decode_validated(raw: u8, spec: FloatSpec) -> f32 {
     ))
 }
 
+const fn build_lut_16(spec: FloatSpec) -> [f32; 16] {
+    let mut lut = [0.0f32; 16];
+    let mut i = 0usize;
+    while i < 16 {
+        lut[i] = f32::from_bits(GenericSoftFloatEngine::decode_validated_to_f32_bits(
+            spec, i as u32,
+        ));
+        i += 1;
+    }
+    lut
+}
+
+const fn build_lut_64(spec: FloatSpec) -> [f32; 64] {
+    let mut lut = [0.0f32; 64];
+    let mut i = 0usize;
+    while i < 64 {
+        lut[i] = f32::from_bits(GenericSoftFloatEngine::decode_validated_to_f32_bits(
+            spec, i as u32,
+        ));
+        i += 1;
+    }
+    lut
+}
+
+const fn build_lut_256(spec: FloatSpec) -> [f32; 256] {
+    let mut lut = [0.0f32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        lut[i] = f32::from_bits(GenericSoftFloatEngine::decode_validated_to_f32_bits(
+            spec, i as u32,
+        ));
+        i += 1;
+    }
+    lut
+}
+
+/// Branchless L1-resident decode LUTs derived at compile time from `GenericSoftFloatEngine`.
+const FP4_E2M1_LUT: [f32; 16] = build_lut_16(FloatSpec::FP4_E2M1FN);
+const FP6_E2M3_LUT: [f32; 64] = build_lut_64(FloatSpec::FP6_E2M3FN);
+const FP6_E3M2_LUT: [f32; 64] = build_lut_64(FloatSpec::FP6_E3M2FN);
+const FP8_E4M3FN_LUT: [f32; 256] = build_lut_256(FloatSpec::F8_E4M3FN);
+const FP8_E5M2_LUT: [f32; 256] = build_lut_256(FloatSpec::F8_E5M2);
+
 #[inline]
-fn compute_mx_e8m0_scale(blk: &[f32; 32], emax_elem: i32, _ties_away: bool, preserve_inf: bool) -> F8E8M0FNU {
+fn compute_mx_e8m0_scale(
+    blk: &[f32; 32],
+    emax_elem: i32,
+    ties_away: bool,
+    preserve_inf: bool,
+) -> F8E8M0FNU {
     let mut amax = 0.0f32;
     let mut has_inf = false;
     for &v in blk {
@@ -54,8 +102,15 @@ fn compute_mx_e8m0_scale(blk: &[f32; 32], emax_elem: i32, _ties_away: bool, pres
     if amax == 0.0 {
         return F8E8M0FNU::ZERO_EXPONENT_MIN; // 0x00 (2^-127)
     }
-    let exp_amax = ((amax.to_bits() >> 23) & 0xFF) as i32 - 127;
-    let target = (exp_amax - emax_elem).clamp(-127, 127) as i16;
+    let bits = amax.to_bits();
+    let exp_amax = ((bits >> 23) & 0xFF) as i32 - 127;
+    // OCP MX optional ties-away/ceiling bump when mantissa >= 1.5 (upper half of binade).
+    let bump = if ties_away && (bits & 0x0040_0000) != 0 {
+        1
+    } else {
+        0
+    };
+    let target = (exp_amax + bump - emax_elem).clamp(-127, 127) as i16;
     F8E8M0FNU::from_unbiased_exp(target)
 }
 
@@ -117,6 +172,7 @@ impl Mxfp4Codec {
         s
     }
 
+    #[inline]
     pub fn decode_block(src: &[u8; 16], s: F8E8M0FNU, dst: &mut [f32; 32]) {
         if s.is_nan() {
             let nan = f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS);
@@ -126,8 +182,8 @@ impl Mxfp4Codec {
         let sf = s.to_f32_pow2();
         for i in 0..16 {
             let b = src[i];
-            dst[i * 2] = decode_validated(b & 0x0F, Self::ELEM_SPEC) * sf;
-            dst[i * 2 + 1] = decode_validated((b >> 4) & 0x0F, Self::ELEM_SPEC) * sf;
+            dst[i * 2] = FP4_E2M1_LUT[(b & 0x0F) as usize] * sf;
+            dst[i * 2 + 1] = FP4_E2M1_LUT[(b >> 4) as usize] * sf;
         }
     }
 
@@ -188,14 +244,25 @@ impl Mxfp4Codec {
         Ok(())
     }
 
+    #[inline]
     pub fn dot_f32_block(src: &[u8; 16], s: F8E8M0FNU, rhs: &[f32; 32]) -> f32 {
-        let mut tmp = [0.0f32; 32];
-        Self::decode_block(src, s, &mut tmp);
-        let mut acc = 0.0f32;
-        for i in 0..32 {
-            acc += tmp[i] * rhs[i];
+        if s.is_nan() {
+            return f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS);
         }
-        acc
+        let mut a0 = 0.0f32;
+        let mut a1 = 0.0f32;
+        let mut a2 = 0.0f32;
+        let mut a3 = 0.0f32;
+        for g in 0..8 {
+            let b0 = src[g * 2];
+            let b1 = src[g * 2 + 1];
+            let base = g * 4;
+            a0 += FP4_E2M1_LUT[(b0 & 0x0F) as usize] * rhs[base];
+            a1 += FP4_E2M1_LUT[(b0 >> 4) as usize] * rhs[base + 1];
+            a2 += FP4_E2M1_LUT[(b1 & 0x0F) as usize] * rhs[base + 2];
+            a3 += FP4_E2M1_LUT[(b1 >> 4) as usize] * rhs[base + 3];
+        }
+        ((a0 + a1) + (a2 + a3)) * s.to_f32_pow2()
     }
 }
 
@@ -307,12 +374,13 @@ impl Nvfp4TwoLevelCodec {
         Ok(s_global)
     }
 
+    #[inline]
     pub fn decode_block(src: &[u8; 8], s_blk: F8E4M3FN, s_g: f32, dst: &mut [f32; 16]) {
         let s_eff = s_blk.to_f32() * s_g;
         for i in 0..8 {
             let byte = src[i];
-            dst[i * 2] = decode_validated(byte & 0x0F, Self::ELEM_SPEC) * s_eff;
-            dst[i * 2 + 1] = decode_validated((byte >> 4) & 0x0F, Self::ELEM_SPEC) * s_eff;
+            dst[i * 2] = FP4_E2M1_LUT[(byte & 0x0F) as usize] * s_eff;
+            dst[i * 2 + 1] = FP4_E2M1_LUT[(byte >> 4) as usize] * s_eff;
         }
     }
 
@@ -344,14 +412,23 @@ impl Nvfp4TwoLevelCodec {
         Ok(())
     }
 
+    #[inline]
     pub fn dot_f32_block(src: &[u8; 8], s_blk: F8E4M3FN, s_g: f32, rhs: &[f32; 16]) -> f32 {
-        let mut tmp = [0.0f32; 16];
-        Self::decode_block(src, s_blk, s_g, &mut tmp);
-        let mut acc = 0.0f32;
-        for i in 0..16 {
-            acc += tmp[i] * rhs[i];
+        let s_eff = s_blk.to_f32() * s_g;
+        let mut a0 = 0.0f32;
+        let mut a1 = 0.0f32;
+        let mut a2 = 0.0f32;
+        let mut a3 = 0.0f32;
+        for g in 0..4 {
+            let b0 = src[g * 2];
+            let b1 = src[g * 2 + 1];
+            let base = g * 4;
+            a0 += FP4_E2M1_LUT[(b0 & 0x0F) as usize] * rhs[base];
+            a1 += FP4_E2M1_LUT[(b0 >> 4) as usize] * rhs[base + 1];
+            a2 += FP4_E2M1_LUT[(b1 & 0x0F) as usize] * rhs[base + 2];
+            a3 += FP4_E2M1_LUT[(b1 >> 4) as usize] * rhs[base + 3];
         }
-        acc
+        ((a0 + a1) + (a2 + a3)) * s_eff
     }
 }
 
@@ -527,7 +604,7 @@ impl PackedSubByteCodec {
 // ============================================================================
 
 macro_rules! impl_mxfp6_codec {
-    ($name:ident, $scheme:expr, $spec:expr, $emax:expr, $max_f32:expr) => {
+    ($name:ident, $scheme:expr, $spec:expr, $lut:ident, $emax:expr, $max_f32:expr) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         pub struct $name;
 
@@ -539,6 +616,7 @@ macro_rules! impl_mxfp6_codec {
             pub const EMAX_ELEM: i32 = $emax;
             pub const MAX_ELEM_F32: f32 = $max_f32;
 
+            #[inline(always)]
             pub const fn pack_4_to_3(vals: [u8; 4]) -> [u8; 3] {
                 let v0 = vals[0] & 0x3F;
                 let v1 = vals[1] & 0x3F;
@@ -551,6 +629,7 @@ macro_rules! impl_mxfp6_codec {
                 ]
             }
 
+            #[inline(always)]
             pub const fn unpack_3_to_4(bytes: [u8; 3]) -> [u8; 4] {
                 let b0 = bytes[0];
                 let b1 = bytes[1];
@@ -596,6 +675,7 @@ macro_rules! impl_mxfp6_codec {
                 s
             }
 
+            #[inline]
             pub fn decode_block(src: &[u8; 24], s: F8E8M0FNU, dst: &mut [f32; 32]) {
                 if s.is_nan() {
                     let nan = f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS);
@@ -605,9 +685,11 @@ macro_rules! impl_mxfp6_codec {
                 let sf = s.to_f32_pow2();
                 for g in 0..8 {
                     let vals = Self::unpack_3_to_4([src[g * 3], src[g * 3 + 1], src[g * 3 + 2]]);
-                    for k in 0..4 {
-                        dst[g * 4 + k] = decode_validated(vals[k], Self::ELEM_SPEC) * sf;
-                    }
+                    let base = g * 4;
+                    dst[base] = $lut[vals[0] as usize] * sf;
+                    dst[base + 1] = $lut[vals[1] as usize] * sf;
+                    dst[base + 2] = $lut[vals[2] as usize] * sf;
+                    dst[base + 3] = $lut[vals[3] as usize] * sf;
                 }
             }
 
@@ -670,14 +752,24 @@ macro_rules! impl_mxfp6_codec {
                 Ok(())
             }
 
+            #[inline]
             pub fn dot_f32_block(src: &[u8; 24], s: F8E8M0FNU, rhs: &[f32; 32]) -> f32 {
-                let mut tmp = [0.0f32; 32];
-                Self::decode_block(src, s, &mut tmp);
-                let mut acc = 0.0f32;
-                for i in 0..32 {
-                    acc += tmp[i] * rhs[i];
+                if s.is_nan() {
+                    return f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS);
                 }
-                acc
+                let mut a0 = 0.0f32;
+                let mut a1 = 0.0f32;
+                let mut a2 = 0.0f32;
+                let mut a3 = 0.0f32;
+                for g in 0..8 {
+                    let vals = Self::unpack_3_to_4([src[g * 3], src[g * 3 + 1], src[g * 3 + 2]]);
+                    let base = g * 4;
+                    a0 += $lut[vals[0] as usize] * rhs[base];
+                    a1 += $lut[vals[1] as usize] * rhs[base + 1];
+                    a2 += $lut[vals[2] as usize] * rhs[base + 2];
+                    a3 += $lut[vals[3] as usize] * rhs[base + 3];
+                }
+                ((a0 + a1) + (a2 + a3)) * s.to_f32_pow2()
             }
         }
     };
@@ -687,6 +779,7 @@ impl_mxfp6_codec!(
     Mxfp6E2M3Codec,
     QuantScheme::Mxfp6E2M3,
     FloatSpec::FP6_E2M3FN,
+    FP6_E2M3_LUT,
     2,
     7.5
 );
@@ -694,6 +787,7 @@ impl_mxfp6_codec!(
     Mxfp6E3M2Codec,
     QuantScheme::Mxfp6E3M2,
     FloatSpec::FP6_E3M2FN,
+    FP6_E3M2_LUT,
     4,
     28.0
 );
@@ -703,7 +797,7 @@ impl_mxfp6_codec!(
 // ============================================================================
 
 macro_rules! impl_mxfp8_codec {
-    ($name:ident, $scheme:expr, $spec:expr, $emax:expr, $max_f32:expr, $preserve_inf:expr) => {
+    ($name:ident, $scheme:expr, $spec:expr, $lut:ident, $emax:expr, $max_f32:expr, $preserve_inf:expr) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         pub struct $name;
 
@@ -742,6 +836,7 @@ macro_rules! impl_mxfp8_codec {
                 s
             }
 
+            #[inline]
             pub fn decode_block(src: &[u8; 32], s: F8E8M0FNU, dst: &mut [f32; 32]) {
                 if s.is_nan() {
                     let nan = f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS);
@@ -750,7 +845,7 @@ macro_rules! impl_mxfp8_codec {
                 }
                 let sf = s.to_f32_pow2();
                 for i in 0..32 {
-                    dst[i] = decode_validated(src[i], Self::ELEM_SPEC) * sf;
+                    dst[i] = $lut[src[i] as usize] * sf;
                 }
             }
 
@@ -813,14 +908,23 @@ macro_rules! impl_mxfp8_codec {
                 Ok(())
             }
 
+            #[inline]
             pub fn dot_f32_block(src: &[u8; 32], s: F8E8M0FNU, rhs: &[f32; 32]) -> f32 {
-                let mut tmp = [0.0f32; 32];
-                Self::decode_block(src, s, &mut tmp);
-                let mut acc = 0.0f32;
-                for i in 0..32 {
-                    acc += tmp[i] * rhs[i];
+                if s.is_nan() {
+                    return f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS);
                 }
-                acc
+                let mut a0 = 0.0f32;
+                let mut a1 = 0.0f32;
+                let mut a2 = 0.0f32;
+                let mut a3 = 0.0f32;
+                for g in 0..8 {
+                    let base = g * 4;
+                    a0 += $lut[src[base] as usize] * rhs[base];
+                    a1 += $lut[src[base + 1] as usize] * rhs[base + 1];
+                    a2 += $lut[src[base + 2] as usize] * rhs[base + 2];
+                    a3 += $lut[src[base + 3] as usize] * rhs[base + 3];
+                }
+                ((a0 + a1) + (a2 + a3)) * s.to_f32_pow2()
             }
         }
     };
@@ -830,6 +934,7 @@ impl_mxfp8_codec!(
     Mxfp8E4M3Codec,
     QuantScheme::Mxfp8E4M3,
     FloatSpec::F8_E4M3FN,
+    FP8_E4M3FN_LUT,
     8,
     448.0,
     false
@@ -838,6 +943,7 @@ impl_mxfp8_codec!(
     Mxfp8E5M2Codec,
     QuantScheme::Mxfp8E5M2,
     FloatSpec::F8_E5M2,
+    FP8_E5M2_LUT,
     15,
     57344.0,
     true

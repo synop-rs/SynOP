@@ -84,6 +84,18 @@ const fn swar_has_abs_gt(w: u64, threshold: u8) -> bool {
     (bumped & 0x8080_8080_8080_8080) != 0
 }
 
+const fn build_fp8_decode_lut(spec: FloatSpec) -> [f32; 256] {
+    let mut lut = [0.0f32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        lut[i] = f32::from_bits(GenericSoftFloatEngine::decode_validated_to_f32_bits(
+            spec, i as u32,
+        ));
+        i += 1;
+    }
+    lut
+}
+
 macro_rules! impl_fp8_common {
     (
         $name:ident,
@@ -109,15 +121,25 @@ macro_rules! impl_fp8_common {
         impl $name {
             pub const MAX: Self = Self($max);
             pub const NAN: Self = Self($nan);
+            /// Compile-time 256-entry L1-resident decode LUT (branchless, bit-exact with `GenericSoftFloatEngine`).
+            pub const DECODE_LUT: [f32; 256] = build_fp8_decode_lut($spec);
 
+            #[inline(always)]
             pub const fn from_bits(b: u8) -> Self {
                 Self(b)
             }
 
+            #[inline(always)]
             pub const fn to_bits(self) -> u8 {
                 self.0
             }
 
+            #[inline(always)]
+            pub const fn to_f32_fast(self) -> f32 {
+                Self::DECODE_LUT[self.0 as usize]
+            }
+
+            #[inline(always)]
             pub const fn swar_has_nan_u64(w: u64) -> bool {
                 let f: fn(u64) -> bool = $swar_expr;
                 let _ = f;
@@ -132,21 +154,27 @@ macro_rules! impl_fp8_common {
             const SPEC: Option<FloatSpec> = Some($spec);
             const ROUNDS_THROUGH_F32: bool = true;
 
+            #[inline(always)]
             fn to_bits(self) -> u8 {
                 self.0
             }
+            #[inline(always)]
             fn from_bits(bits: u8) -> Self {
                 Self(bits)
             }
+            #[inline(always)]
             fn to_f32(self) -> f32 {
-                <Self as Fp8Codec>::decode_f32(self)
+                Self::DECODE_LUT[self.0 as usize]
             }
+            #[inline(always)]
             fn to_f64(self) -> f64 {
-                <Self as Fp8Codec>::decode_f32(self) as f64
+                Self::DECODE_LUT[self.0 as usize] as f64
             }
+            #[inline]
             fn from_f32(val: f32) -> Self {
                 <Self as Fp8Codec>::encode_f32(val, $spec.default_rounding(), 0)
             }
+            #[inline]
             fn from_f32_rounded(val: f32, mode: RoundingMode, elem_idx: u64) -> Self {
                 <Self as Fp8Codec>::encode_f32(val, mode, elem_idx)
             }
@@ -166,12 +194,15 @@ macro_rules! impl_fp8_common {
                 }
                 Ok(Self::from_f64_rounded(val, $spec.default_rounding(), 0))
             }
+            #[inline(always)]
             fn is_nan(self) -> bool {
                 GenericSoftFloatEngine::is_nan_bits($spec, self.0 as u32)
             }
+            #[inline(always)]
             fn is_infinite(self) -> bool {
                 GenericSoftFloatEngine::is_inf_bits($spec, self.0 as u32)
             }
+            #[inline(always)]
             fn is_finite(self) -> bool {
                 !self.is_nan() && !self.is_infinite()
             }
@@ -205,6 +236,12 @@ macro_rules! impl_fp8_common {
             const HAS_NEGATIVE_ZERO: bool = $has_neg_zero;
             const IS_SCALE_EXPONENT_ONLY: bool = $scale_only;
 
+            #[inline(always)]
+            fn decode_f32(self) -> f32 {
+                Self::DECODE_LUT[self.0 as usize]
+            }
+
+            #[inline(always)]
             fn swar_has_nan_u64(packed_8x: u64) -> bool {
                 $name::swar_has_nan_u64(packed_8x)
             }
@@ -410,6 +447,11 @@ impl F8E8M0FNU {
     /// Unit scale `2^0 = 1.0`.
     pub const ONE: Self = Self(127);
 
+    #[inline(always)]
+    pub const fn is_nan(self) -> bool {
+        self.0 == 0xFF
+    }
+
     /// Constructs an `F8E8M0FNU` from an unbiased exponent in `-127..=127` (clamped).
     pub const fn from_unbiased_exp(exp: i16) -> Self {
         if exp < -127 {
@@ -430,12 +472,14 @@ impl F8E8M0FNU {
         }
     }
 
-    /// Exact pure-integer conversion to `f32` (`2^exp` or canonical `qNaN`).
+    /// Exact pure-integer conversion to `f32` (`2^exp` or canonical `qNaN`, 2 ALU ops).
+    #[inline(always)]
     pub const fn to_f32_pow2(self) -> f32 {
-        f32::from_bits(GenericSoftFloatEngine::decode_validated_to_f32_bits(
-            FloatSpec::F8_E8M0FNU,
-            self.0 as u32,
-        ))
+        match self.0 {
+            0x00 => f32::from_bits(0x0040_0000), // 2^-127 (f32 subnormal)
+            0xFF => f32::from_bits(GenericSoftFloatEngine::CANONICAL_QNAN_F32_BITS),
+            e => f32::from_bits((e as u32) << 23),
+        }
     }
 
     /// Computes ceiling power-of-two scale for a positive `amax`.

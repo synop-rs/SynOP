@@ -160,27 +160,73 @@ const fn build_ksigns_iq2xs() -> [u8; 128] {
     table
 }
 
-const fn build_iq2xxs_grid() -> [u64; 256] {
-    // 256 deterministic 8-lane positive magnitude vectors in {1, 3, 5, 7} packed into u64 LE.
-    let mags: [u8; 4] = [1, 3, 5, 7];
-    let mut grid = [0u64; 256];
-    let mut idx = 0usize;
-    while idx < 256 {
-        let mut word = 0u64;
-        let mut lane = 0usize;
-        while lane < 8 {
-            // Mix index bits deterministically across 8 lanes so all 4 magnitudes are represented.
-            let shift = (lane * 2) % 8;
-            let code = ((idx >> shift) ^ (idx >> ((shift + 3) % 8)) ^ lane) & 0x3;
-            let v = mags[code] as u64;
-            word |= v << (lane * 8);
-            lane += 1;
-        }
-        grid[idx] = word;
-        idx += 1;
-    }
-    grid
-}
+/// Exact 256-entry GGML E8-lattice magnitude grid (`iq2xxs_grid` from `llama.cpp`).
+const GGML_IQ2XXS_GRID: [u64; 256] = [
+    0x0808080808080808, 0x080808080808082b, 0x0808080808081919, 0x0808080808082b08,
+    0x0808080808082b2b, 0x0808080808190819, 0x0808080808191908, 0x08080808082b0808,
+    0x08080808082b082b, 0x08080808082b2b08, 0x08080808082b2b2b, 0x0808080819080819,
+    0x0808080819081908, 0x0808080819190808, 0x0808080819192b08, 0x08080808192b0819,
+    0x08080808192b1908, 0x080808082b080808, 0x080808082b08082b, 0x080808082b082b2b,
+    0x080808082b2b082b, 0x0808081908080819, 0x0808081908081908, 0x0808081908190808,
+    0x0808081908191919, 0x0808081919080808, 0x080808192b081908, 0x080808192b192b08,
+    0x0808082b08080808, 0x0808082b0808082b, 0x0808082b082b082b, 0x0808082b2b08082b,
+    0x0808190808080819, 0x0808190808081908, 0x0808190808190808, 0x08081908082b0819,
+    0x08081908082b1908, 0x0808190819080808, 0x080819081908082b, 0x0808190819082b08,
+    0x08081908192b0808, 0x080819082b080819, 0x080819082b081908, 0x080819082b190808,
+    0x080819082b2b1908, 0x0808191908080808, 0x080819190808082b, 0x0808191908082b08,
+    0x08081919082b0808, 0x080819191908192b, 0x08081919192b2b19, 0x080819192b080808,
+    0x080819192b190819, 0x0808192b08082b19, 0x0808192b08190808, 0x0808192b19080808,
+    0x0808192b2b081908, 0x0808192b2b2b1908, 0x08082b0808080808, 0x08082b0808081919,
+    0x08082b0808082b08, 0x08082b0808191908, 0x08082b08082b2b08, 0x08082b0819080819,
+    0x08082b0819081908, 0x08082b0819190808, 0x08082b081919082b, 0x08082b082b082b08,
+    0x08082b1908081908, 0x08082b1919080808, 0x08082b2b0808082b, 0x08082b2b08191908,
+    0x0819080808080819, 0x0819080808081908, 0x0819080808190808, 0x08190808082b0819,
+    0x0819080819080808, 0x08190808192b0808, 0x081908082b081908, 0x081908082b190808,
+    0x081908082b191919, 0x0819081908080808, 0x0819081908082b08, 0x08190819082b0808,
+    0x0819081919190808, 0x0819081919192b2b, 0x081908192b080808, 0x0819082b082b1908,
+    0x0819082b19081919, 0x0819190808080808, 0x0819190808082b08, 0x08191908082b0808,
+    0x08191908082b1919, 0x0819190819082b19, 0x081919082b080808, 0x0819191908192b08,
+    0x08191919192b082b, 0x0819192b08080808, 0x0819192b0819192b, 0x08192b0808080819,
+    0x08192b0808081908, 0x08192b0808190808, 0x08192b0819080808, 0x08192b082b080819,
+    0x08192b1908080808, 0x08192b1908081919, 0x08192b192b2b0808, 0x08192b2b19190819,
+    0x082b080808080808, 0x082b08080808082b, 0x082b080808082b2b, 0x082b080819081908,
+    0x082b0808192b0819, 0x082b08082b080808, 0x082b08082b08082b, 0x082b0819082b2b19,
+    0x082b081919082b08, 0x082b082b08080808, 0x082b082b0808082b, 0x082b190808080819,
+    0x082b190808081908, 0x082b190808190808, 0x082b190819080808, 0x082b19081919192b,
+    0x082b191908080808, 0x082b191919080819, 0x082b1919192b1908, 0x082b192b2b190808,
+    0x082b2b0808082b08, 0x082b2b08082b0808, 0x082b2b082b191908, 0x082b2b2b19081908,
+    0x1908080808080819, 0x1908080808081908, 0x1908080808190808, 0x1908080808192b08,
+    0x19080808082b0819, 0x19080808082b1908, 0x1908080819080808, 0x1908080819082b08,
+    0x190808081919192b, 0x19080808192b0808, 0x190808082b080819, 0x190808082b081908,
+    0x190808082b190808, 0x1908081908080808, 0x19080819082b0808, 0x19080819192b0819,
+    0x190808192b080808, 0x190808192b081919, 0x1908082b08080819, 0x1908082b08190808,
+    0x1908082b19082b08, 0x1908082b1919192b, 0x1908082b192b2b08, 0x1908190808080808,
+    0x1908190808082b08, 0x19081908082b0808, 0x190819082b080808, 0x190819082b192b19,
+    0x190819190819082b, 0x19081919082b1908, 0x1908192b08080808, 0x19082b0808080819,
+    0x19082b0808081908, 0x19082b0808190808, 0x19082b0819080808, 0x19082b0819081919,
+    0x19082b1908080808, 0x19082b1919192b08, 0x19082b19192b0819, 0x19082b192b08082b,
+    0x19082b2b19081919, 0x19082b2b2b190808, 0x1919080808080808, 0x1919080808082b08,
+    0x1919080808190819, 0x1919080808192b19, 0x19190808082b0808, 0x191908082b080808,
+    0x191908082b082b08, 0x1919081908081908, 0x191908191908082b, 0x191908192b2b1908,
+    0x1919082b2b190819, 0x191919082b190808, 0x191919082b19082b, 0x1919191908082b2b,
+    0x1919192b08080819, 0x1919192b19191908, 0x19192b0808080808, 0x19192b0808190819,
+    0x19192b0808192b19, 0x19192b08192b1908, 0x19192b1919080808, 0x19192b2b08082b08,
+    0x192b080808081908, 0x192b080808190808, 0x192b080819080808, 0x192b0808192b2b08,
+    0x192b081908080808, 0x192b081919191919, 0x192b082b08192b08, 0x192b082b192b0808,
+    0x192b190808080808, 0x192b190808081919, 0x192b191908190808, 0x192b19190819082b,
+    0x192b19192b081908, 0x192b2b081908082b, 0x2b08080808080808, 0x2b0808080808082b,
+    0x2b08080808082b2b, 0x2b08080819080819, 0x2b0808082b08082b, 0x2b08081908081908,
+    0x2b08081908192b08, 0x2b08081919080808, 0x2b08082b08190819, 0x2b08190808080819,
+    0x2b08190808081908, 0x2b08190808190808, 0x2b08190808191919, 0x2b08190819080808,
+    0x2b081908192b0808, 0x2b08191908080808, 0x2b0819191908192b, 0x2b0819192b191908,
+    0x2b08192b08082b19, 0x2b08192b19080808, 0x2b08192b192b0808, 0x2b082b080808082b,
+    0x2b082b1908081908, 0x2b082b2b08190819, 0x2b19080808081908, 0x2b19080808190808,
+    0x2b190808082b1908, 0x2b19080819080808, 0x2b1908082b2b0819, 0x2b1908190819192b,
+    0x2b1908192b080808, 0x2b19082b19081919, 0x2b19190808080808, 0x2b191908082b082b,
+    0x2b19190819081908, 0x2b19191919190819, 0x2b192b082b080819, 0x2b192b19082b0808,
+    0x2b2b08080808082b, 0x2b2b080819190808, 0x2b2b08082b081919, 0x2b2b081908082b19,
+    0x2b2b082b08080808, 0x2b2b190808192b08, 0x2b2b2b0819190808, 0x2b2b2b1908081908,
+];
 
 impl GgufScaleUnpacker {
     /// Exact GGML `kvalues_iq4nl` non-linear 4-bit quantization table.
@@ -191,8 +237,8 @@ impl GgufScaleUnpacker {
     /// 128-entry even-parity 8-lane sign table (`ksigns_iq2xs`).
     pub const KSIGNS_IQ2XS: [u8; 128] = build_ksigns_iq2xs();
 
-    /// 256-entry 8-lane magnitude grid (`iq2xxs_grid`).
-    pub const IQ2XXS_GRID: [u64; 256] = build_iq2xxs_grid();
+    /// Exact 256-entry GGML E8-lattice 8-lane magnitude grid (`iq2xxs_grid`).
+    pub const IQ2XXS_GRID: [u64; 256] = GGML_IQ2XXS_GRID;
 
     /// Exact GGML `get_scale_min_k4(j, q, &sc, &m)`.
     pub const fn unpack_k4(sub_idx: usize, scales: &[u8; 12]) -> (u8, u8) {
@@ -318,9 +364,9 @@ impl GgufQ4_0Block {
         let mut blk = Self::ZEROED;
         blk.set_d(F16::from_f32_rounded(d_f32, RoundingMode::NearestEven, 0));
         for j in 0..16 {
-            let q0 = round_f32_to_i32(src[j] * inv_d + 8.5, rnd, idx * 32 + j as u64).clamp(0, 15)
+            let q0 = round_f32_to_i32(src[j] * inv_d + 8.0, rnd, idx * 32 + j as u64).clamp(0, 15)
                 as u8;
-            let q1 = round_f32_to_i32(src[j + 16] * inv_d + 8.5, rnd, idx * 32 + (j + 16) as u64)
+            let q1 = round_f32_to_i32(src[j + 16] * inv_d + 8.0, rnd, idx * 32 + (j + 16) as u64)
                 .clamp(0, 15) as u8;
             blk.0[2 + j] = (q0 & 0x0F) | ((q1 & 0x0F) << 4);
         }
@@ -336,16 +382,29 @@ impl GgufQ4_0Block {
         }
     }
 
+    #[inline]
     pub fn dot_f32_array(&self, rhs: &[f32; 32]) -> f32 {
-        let d = self.d().to_f32();
-        let mut acc = 0.0f32;
-        for j in 0..16 {
-            let byte = self.0[2 + j];
-            let q0 = (((byte & 0x0F) as i32) - 8) as f32;
-            let q1 = ((((byte >> 4) & 0x0F) as i32) - 8) as f32;
-            acc += q0 * rhs[j] + q1 * rhs[j + 16];
+        let d = self.d().to_f32_const();
+        let mut s0 = 0.0f32;
+        let mut s1 = 0.0f32;
+        let mut s2 = 0.0f32;
+        let mut s3 = 0.0f32;
+        for g in 0..4 {
+            let j = g * 4;
+            let b0 = self.0[2 + j];
+            let b1 = self.0[2 + j + 1];
+            let b2 = self.0[2 + j + 2];
+            let b3 = self.0[2 + j + 3];
+            s0 += (((b0 & 0x0F) as i32) - 8) as f32 * rhs[j]
+                + (((b0 >> 4) as i32) - 8) as f32 * rhs[j + 16];
+            s1 += (((b1 & 0x0F) as i32) - 8) as f32 * rhs[j + 1]
+                + (((b1 >> 4) as i32) - 8) as f32 * rhs[j + 17];
+            s2 += (((b2 & 0x0F) as i32) - 8) as f32 * rhs[j + 2]
+                + (((b2 >> 4) as i32) - 8) as f32 * rhs[j + 18];
+            s3 += (((b3 & 0x0F) as i32) - 8) as f32 * rhs[j + 3]
+                + (((b3 >> 4) as i32) - 8) as f32 * rhs[j + 19];
         }
-        acc * d
+        ((s0 + s1) + (s2 + s3)) * d
     }
 }
 
@@ -473,13 +532,21 @@ impl GgufQ8_0Block {
         }
     }
 
+    #[inline]
     pub fn dot_f32_array(&self, rhs: &[f32; 32]) -> f32 {
-        let d = self.d().to_f32();
-        let mut acc = 0.0f32;
-        for (i, &r) in rhs.iter().enumerate() {
-            acc += (self.quant_at(i) as f32) * r;
+        let d = self.d().to_f32_const();
+        let mut s0 = 0.0f32;
+        let mut s1 = 0.0f32;
+        let mut s2 = 0.0f32;
+        let mut s3 = 0.0f32;
+        for g in 0..8 {
+            let i = g * 4;
+            s0 += (self.0[2 + i] as i8 as f32) * rhs[i];
+            s1 += (self.0[2 + i + 1] as i8 as f32) * rhs[i + 1];
+            s2 += (self.0[2 + i + 2] as i8 as f32) * rhs[i + 2];
+            s3 += (self.0[2 + i + 3] as i8 as f32) * rhs[i + 3];
         }
-        acc * d
+        ((s0 + s1) + (s2 + s3)) * d
     }
 
     pub fn dot_q8_0_i32(&self, rhs: &Self) -> f32 {
@@ -832,12 +899,42 @@ impl GgufQ4KBlock {
         }
     }
 
+    #[inline]
     pub fn dot_f32_array(&self, rhs: &[f32; 256]) -> f32 {
-        let mut tmp = [0.0f32; 256];
-        self.decode_array(&mut tmp);
+        let d = self.d().to_f32_const();
+        let dmin = self.dmin().to_f32_const();
+        let (sc, mn) = GgufScaleUnpacker::unpack_k4_all(self.packed_scales());
         let mut acc = 0.0f32;
-        for i in 0..256 {
-            acc += tmp[i] * rhs[i];
+        for g in 0..4 {
+            let d0 = d * (sc[g * 2] as f32);
+            let m0 = dmin * (mn[g * 2] as f32);
+            let d1 = d * (sc[g * 2 + 1] as f32);
+            let m1 = dmin * (mn[g * 2 + 1] as f32);
+            let q_base = 16 + g * 32;
+            let r0_base = g * 64;
+            let r1_base = g * 64 + 32;
+            let (mut qd0_a, mut qd0_b, mut sr0_a, mut sr0_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let (mut qd1_a, mut qd1_b, mut sr1_a, mut sr1_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for k in 0..16 {
+                let l = k * 2;
+                let qa = self.0[q_base + l];
+                let qb = self.0[q_base + l + 1];
+                let r0a = rhs[r0_base + l];
+                let r0b = rhs[r0_base + l + 1];
+                let r1a = rhs[r1_base + l];
+                let r1b = rhs[r1_base + l + 1];
+                qd0_a += ((qa & 0x0F) as f32) * r0a;
+                qd0_b += ((qb & 0x0F) as f32) * r0b;
+                sr0_a += r0a;
+                sr0_b += r0b;
+                qd1_a += ((qa >> 4) as f32) * r1a;
+                qd1_b += ((qb >> 4) as f32) * r1b;
+                sr1_a += r1a;
+                sr1_b += r1b;
+            }
+            acc += d0 * (qd0_a + qd0_b) - m0 * (sr0_a + sr0_b)
+                + d1 * (qd1_a + qd1_b)
+                - m1 * (sr1_a + sr1_b);
         }
         acc
     }
@@ -1055,12 +1152,52 @@ impl GgufQ5KBlock {
         }
     }
 
+    #[inline]
     pub fn dot_f32_array(&self, rhs: &[f32; 256]) -> f32 {
-        let mut tmp = [0.0f32; 256];
-        self.decode_array(&mut tmp);
+        let d = self.d().to_f32_const();
+        let dmin = self.dmin().to_f32_const();
+        let (sc, mn) = GgufScaleUnpacker::unpack_k4_all(self.packed_scales());
         let mut acc = 0.0f32;
-        for i in 0..256 {
-            acc += tmp[i] * rhs[i];
+        for g in 0..4 {
+            let is0 = g * 2;
+            let is1 = g * 2 + 1;
+            let d0 = d * (sc[is0] as f32);
+            let m0 = dmin * (mn[is0] as f32);
+            let d1 = d * (sc[is1] as f32);
+            let m1 = dmin * (mn[is1] as f32);
+            let u0 = 1u8 << is0;
+            let u1 = 1u8 << is1;
+            let q_base = 48 + g * 32;
+            let r0_base = g * 64;
+            let r1_base = g * 64 + 32;
+            let (mut qd0_a, mut qd0_b, mut sr0_a, mut sr0_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let (mut qd1_a, mut qd1_b, mut sr1_a, mut sr1_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for k in 0..16 {
+                let l = k * 2;
+                let qa = self.0[q_base + l];
+                let qb = self.0[q_base + l + 1];
+                let ha = self.0[16 + l];
+                let hb = self.0[16 + l + 1];
+                let q0a = (qa & 0x0F) + if (ha & u0) != 0 { 16 } else { 0 };
+                let q0b = (qb & 0x0F) + if (hb & u0) != 0 { 16 } else { 0 };
+                let q1a = (qa >> 4) + if (ha & u1) != 0 { 16 } else { 0 };
+                let q1b = (qb >> 4) + if (hb & u1) != 0 { 16 } else { 0 };
+                let r0a = rhs[r0_base + l];
+                let r0b = rhs[r0_base + l + 1];
+                let r1a = rhs[r1_base + l];
+                let r1b = rhs[r1_base + l + 1];
+                qd0_a += (q0a as f32) * r0a;
+                qd0_b += (q0b as f32) * r0b;
+                sr0_a += r0a;
+                sr0_b += r0b;
+                qd1_a += (q1a as f32) * r1a;
+                qd1_b += (q1b as f32) * r1b;
+                sr1_a += r1a;
+                sr1_b += r1b;
+            }
+            acc += d0 * (qd0_a + qd0_b) - m0 * (sr0_a + sr0_b)
+                + d1 * (qd1_a + qd1_b)
+                - m1 * (sr1_a + sr1_b);
         }
         acc
     }
@@ -1257,14 +1394,40 @@ impl GgufQ6KBlock {
         }
     }
 
+    #[inline]
     pub fn dot_f32_array(&self, rhs: &[f32; 256]) -> f32 {
-        let mut tmp = [0.0f32; 256];
-        self.decode_array(&mut tmp);
-        let mut acc = 0.0f32;
-        for i in 0..256 {
-            acc += tmp[i] * rhs[i];
+        let d = self.d().to_f32_const();
+        let mut total = 0.0f32;
+        for half in 0..2 {
+            let y_base = half * 128;
+            let ql_base = half * 64;
+            let qh_base = 128 + half * 32;
+            let sc_base = 192 + half * 8;
+            for is in 0..2 {
+                let l_start = is * 16;
+                let sc0 = self.0[sc_base + is] as i8 as f32;
+                let sc1 = self.0[sc_base + is + 2] as i8 as f32;
+                let sc2 = self.0[sc_base + is + 4] as i8 as f32;
+                let sc3 = self.0[sc_base + is + 6] as i8 as f32;
+                let (mut a0, mut a1, mut a2, mut a3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                for k in 0..16 {
+                    let l = l_start + k;
+                    let ql0 = self.0[ql_base + l];
+                    let ql1 = self.0[ql_base + 32 + l];
+                    let qh = self.0[qh_base + l];
+                    let q1 = (((ql0 & 0x0F) | ((qh & 0x03) << 4)) as i32) - 32;
+                    let q2 = (((ql1 & 0x0F) | (((qh >> 2) & 0x03) << 4)) as i32) - 32;
+                    let q3 = (((ql0 >> 4) | (((qh >> 4) & 0x03) << 4)) as i32) - 32;
+                    let q4 = (((ql1 >> 4) | (((qh >> 6) & 0x03) << 4)) as i32) - 32;
+                    a0 += (q1 as f32) * rhs[y_base + l];
+                    a1 += (q2 as f32) * rhs[y_base + l + 32];
+                    a2 += (q3 as f32) * rhs[y_base + l + 64];
+                    a3 += (q4 as f32) * rhs[y_base + l + 96];
+                }
+                total += sc0 * a0 + sc1 * a1 + sc2 * a2 + sc3 * a3;
+            }
         }
-        acc
+        total * d
     }
 }
 
@@ -1382,8 +1545,9 @@ impl GgufIq2XxsBlock {
                 amax = av;
             }
         }
-        // Max representable magnitude = d * (0.5 + 15) * 0.25 * 7 = d * 27.125.
-        let d_h = F16::from_f32_rounded(amax / 27.125, RoundingMode::NearestEven, 0);
+        // Max representable magnitude in exact GGML iq2xxs_grid:
+        // d * (0.5 + 15.0) * 0.25 * 43.0 (0x2b) = d * 166.625.
+        let d_h = F16::from_f32_rounded(amax / 166.625, RoundingMode::NearestEven, 0);
         let d_eff = d_h.to_f32();
         blk.set_d(d_h);
 
@@ -1397,7 +1561,7 @@ impl GgufIq2XxsBlock {
                 }
             }
             let sc_nibble = if d_eff > 0.0 {
-                let raw = (sub_amax / (d_eff * 0.25 * 7.0) - 0.5).clamp(0.0, 15.0);
+                let raw = (sub_amax / (d_eff * 0.25 * 43.0) - 0.5).clamp(0.0, 15.0);
                 (raw + 0.5) as u32
             } else {
                 0u32
@@ -1465,14 +1629,39 @@ impl GgufIq2XxsBlock {
         }
     }
 
+    #[inline]
     pub fn dot_f32_array(&self, rhs: &[f32; 256]) -> f32 {
-        let mut tmp = [0.0f32; 256];
-        self.decode_array(&mut tmp);
-        let mut acc = 0.0f32;
-        for i in 0..256 {
-            acc += tmp[i] * rhs[i];
+        let d = self.d().to_f32_const();
+        let mut total = 0.0f32;
+        for ib32 in 0..8 {
+            let off = 2 + ib32 * 8;
+            let aux = u32::from_le_bytes([
+                self.0[off + 4],
+                self.0[off + 5],
+                self.0[off + 6],
+                self.0[off + 7],
+            ]);
+            let db = (0.5 + ((aux >> 28) as f32)) * 0.25;
+            let mut sub_acc = 0.0f32;
+            for g in 0..4 {
+                let mags = GgufScaleUnpacker::iq2xxs_grid_entry(self.0[off + g]);
+                let sign7 = ((aux >> (g * 7)) & 0x7F) as u8;
+                let signs = GgufScaleUnpacker::iq2xs_sign_mask(sign7);
+                let base = ib32 * 32 + g * 8;
+                let mut g0 = 0.0f32;
+                let mut g1 = 0.0f32;
+                for l in 0..4 {
+                    let s0 = (((signs >> (l * 2)) & 1) as u32) << 31;
+                    let s1 = (((signs >> (l * 2 + 1)) & 1) as u32) << 31;
+                    g0 += (mags[l * 2] as f32) * f32::from_bits(rhs[base + l * 2].to_bits() ^ s0);
+                    g1 += (mags[l * 2 + 1] as f32)
+                        * f32::from_bits(rhs[base + l * 2 + 1].to_bits() ^ s1);
+                }
+                sub_acc += g0 + g1;
+            }
+            total += db * sub_acc;
         }
-        acc
+        total * d
     }
 }
 

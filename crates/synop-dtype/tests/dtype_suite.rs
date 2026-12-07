@@ -601,3 +601,157 @@ fn test_009_nf4_awq_gptq_bitnet_specifics() {
         }
     );
 }
+
+// ============================================================================
+// Exhaustive Bit-Exactness Proofs (Fast Paths == GenericSoftFloatEngine)
+// ============================================================================
+
+#[test]
+fn test_exhaustive_f16_bf16_tf32_fp8_bit_exactness() {
+    // 1. ALL 65,536 F16 bit patterns: fast F16::to_f32_const == GenericSoftFloatEngine
+    for raw in 0..=u16::MAX {
+        let fast = F16::from_bits(raw).to_f32_const().to_bits();
+        let ref_bits = GenericSoftFloatEngine::decode_to_f32(FloatSpec::F16, raw as u32)
+            .unwrap()
+            .to_bits();
+        assert_eq!(
+            fast, ref_bits,
+            "F16::to_f32 mismatch at 0x{raw:04X}: fast=0x{fast:08X} ref=0x{ref_bits:08X}"
+        );
+    }
+
+    // 2. ALL 65,536 BF16 bit patterns: fast BF16::to_f32_const == GenericSoftFloatEngine
+    for raw in 0..=u16::MAX {
+        let fast = BF16::from_bits(raw).to_f32_const().to_bits();
+        let ref_bits = GenericSoftFloatEngine::decode_to_f32(FloatSpec::BF16, raw as u32)
+            .unwrap()
+            .to_bits();
+        assert_eq!(
+            fast, ref_bits,
+            "BF16::to_f32 mismatch at 0x{raw:04X}: fast=0x{fast:08X} ref=0x{ref_bits:08X}"
+        );
+    }
+
+    // 3. Critical F32 -> F16 / BF16 / TF32 RNE boundary patterns (halfway ties, subnormals, overflow, Inf, NaN)
+    let mut test_bits: Vec<u32> = vec![
+        0x0000_0000, 0x8000_0000, // +-0.0
+        0x0000_0001, 0x007F_FFFF, // f32 subnormals
+        0x3300_0000, 0x3300_0001, 0x337F_FFFF, 0x3380_0000, 0x3380_0001, // F16 min subnormal halfway
+        0x387F_EFFF, 0x387F_F000, 0x387F_F001, 0x3880_0000, // F16 subnormal->normal boundary
+        0x3F80_0000, 0x3F80_1000, 0x3F80_1001, 0x3F80_3000, // F16 RNE ties (even vs odd)
+        0x3F80_7FFF, 0x3F80_8000, 0x3F80_8001, 0x3F81_8000, // BF16 RNE ties
+        0x477F_E000, 0x477F_EFFF, 0x477F_F000, 0x4780_0000, // F16 max finite -> Inf overflow
+        0x7F7F_7FFF, 0x7F7F_8000, 0x7F7F_FFFF, // BF16/TF32 max finite -> Inf
+        0x7F80_0000, 0xFF80_0000, // +-Inf
+        0x7F80_0001, 0x7FC0_0000, 0xFFFF_FFFF, // sNaN / qNaN
+    ];
+    // Add all F16 values decoded to f32 +/- 1 ULP in F16 halfway spots
+    for raw in (0..=u16::MAX).step_by(13) {
+        let f = F16::from_bits(raw).to_f32_const().to_bits();
+        test_bits.push(f);
+        if (f & 0x7F80_0000) != 0x7F80_0000 {
+            test_bits.push(f.wrapping_add(0x1000));
+            test_bits.push(f.wrapping_add(0x0FFF));
+            test_bits.push(f.wrapping_add(0x1001));
+        }
+    }
+    for bits in test_bits {
+        let f = f32::from_bits(bits);
+        let fast_f16 = F16::from_f32_const(f).to_bits();
+        let ref_f16 = GenericSoftFloatEngine::encode_from_f32(
+            FloatSpec::F16,
+            f,
+            RoundingMode::NearestEven,
+            0,
+        )
+        .unwrap() as u16;
+        assert_eq!(
+            fast_f16, ref_f16,
+            "F16::from_f32 mismatch at f32=0x{bits:08X}: fast=0x{fast_f16:04X} ref=0x{ref_f16:04X}"
+        );
+
+        let fast_bf16 = BF16::from_f32_const(f).to_bits();
+        let ref_bf16 = GenericSoftFloatEngine::encode_from_f32(
+            FloatSpec::BF16,
+            f,
+            RoundingMode::NearestEven,
+            0,
+        )
+        .unwrap() as u16;
+        assert_eq!(
+            fast_bf16, ref_bf16,
+            "BF16::from_f32 mismatch at f32=0x{bits:08X}: fast=0x{fast_bf16:04X} ref=0x{ref_bf16:04X}"
+        );
+
+        let fast_tf32 = TF32::from_f32_const(f).to_bits();
+        let ref_tf32 = (GenericSoftFloatEngine::encode_from_f32(
+            FloatSpec::TF32,
+            f,
+            RoundingMode::NearestEven,
+            0,
+        )
+        .unwrap())
+            << 13;
+        assert_eq!(
+            fast_tf32, ref_tf32,
+            "TF32::from_f32 mismatch at f32=0x{bits:08X}: fast=0x{fast_tf32:08X} ref=0x{ref_tf32:08X}"
+        );
+    }
+
+    // 4. ALL 256 values of F8E8M0FNU::to_f32_pow2 and F8E4M3FN/F8E5M2 LUTs == GenericSoftFloatEngine
+    for b in 0..=255u8 {
+        assert_eq!(
+            F8E8M0FNU::from_bits(b).to_f32_pow2().to_bits(),
+            GenericSoftFloatEngine::decode_to_f32(FloatSpec::F8_E8M0FNU, b as u32)
+                .unwrap()
+                .to_bits(),
+            "F8E8M0FNU mismatch at 0x{b:02X}"
+        );
+        assert_eq!(
+            F8E4M3FN::from_bits(b).to_f32().to_bits(),
+            GenericSoftFloatEngine::decode_to_f32(FloatSpec::F8_E4M3FN, b as u32)
+                .unwrap()
+                .to_bits(),
+            "F8E4M3FN LUT mismatch at 0x{b:02X}"
+        );
+        assert_eq!(
+            F8E5M2::from_bits(b).to_f32().to_bits(),
+            GenericSoftFloatEngine::decode_to_f32(FloatSpec::F8_E5M2, b as u32)
+                .unwrap()
+                .to_bits(),
+            "F8E5M2 LUT mismatch at 0x{b:02X}"
+        );
+    }
+}
+
+#[test]
+fn test_exact_ggml_iq2xxs_bnb_lut_and_q4_0_unbiased() {
+    // Exact llama.cpp GGML iq2xxs_grid wire constants
+    assert_eq!(GgufScaleUnpacker::IQ2XXS_GRID[0], 0x0808_0808_0808_0808);
+    assert_eq!(GgufScaleUnpacker::IQ2XXS_GRID[1], 0x0808_0808_0808_082b);
+    assert_eq!(GgufScaleUnpacker::IQ2XXS_GRID[255], 0x2b2b_2b19_0808_1908);
+
+    // Exact bitsandbytes create_dynamic_map(signed=True, max_exponent_bits=7, total_bits=8)
+    assert_eq!(Nf4DoubleQuantCodec::BNB_DYNAMIC_FP8_LUT[127], 0.0);
+    assert_eq!(Nf4DoubleQuantCodec::BNB_DYNAMIC_FP8_LUT[255], 1.0);
+    for w in Nf4DoubleQuantCodec::BNB_DYNAMIC_FP8_LUT.windows(2) {
+        assert!(w[0] < w[1], "BNB_DYNAMIC_FP8_LUT must be strictly ascending");
+    }
+
+    // Q4_0 unbiased encoding: exact integer multiples of d in [-8..7] must roundtrip with 0 error!
+    let mut exact_q4 = [0.0f32; 32];
+    for i in 0..32 {
+        exact_q4[i] = ((i % 16) as i32 - 8) as f32 * 0.25;
+    }
+    let blk = GgufQ4_0Block::encode_array(&exact_q4, RoundingMode::NearestEven, 0);
+    let mut dec = [0.0f32; 32];
+    blk.decode_array(&mut dec);
+    for i in 0..32 {
+        assert!(
+            (dec[i] - exact_q4[i]).abs() < 1e-5,
+            "Q4_0 bias at idx {i}: expected {}, got {}",
+            exact_q4[i],
+            dec[i]
+        );
+    }
+}
