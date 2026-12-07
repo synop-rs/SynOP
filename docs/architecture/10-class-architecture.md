@@ -1,7 +1,7 @@
 # 10. Class Architecture Specification (10-Part · 206-View Implementation-Ready Rust/C99/4-Language Type Blueprint)
 
 > **Status**: **206 / 206 Complete (100% — Parts 1–10 `001`–`206` 100% Complete & Visually Verified · 1,872 Concrete Types · Full Core Workspace L0–L6 + `synop` Facade + Interop-1 `synop-translate` + Interop-2 `synop-ffi` Core + 4-Language & WASM32/WebGPU Bindings 100% Complete · Legacy 0/2 Retired)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — `206 / 206` 100% Complete · 레거시 0건)** → State/Activity (2)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64, 100% Complete) → Sequence (62, 100% Complete) → **Class (206 Atomic Source-Module Views — `206 / 206` 100% Complete · 레거시 0건)**
 > **Diagram Directory**: `diagrams/06-class/{puml,rendered}/`
 
 ---

@@ -1,7 +1,7 @@
 # 08. Object Architecture Specification (64-View Atomic Runtime Instance Suite)
 
 > **Status**: **100% Complete (`01`–`64` / 64 Atomic Views — Waves 1–21 ALL Complete across 12 Crates, 4 Host Languages & 19 ADRs)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — `01`–`64` 100% 완료)** → Sequence (4) → Class (2) → State/Activity (2)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → **Object (64 Atomic Views — `01`–`64` 100% 완료)** → Sequence (62, 100% Complete) → Class (206, 100% Complete)
 > **Diagram Directory**: `diagrams/04-object/{puml,rendered}/`
 
 ---

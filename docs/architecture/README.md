@@ -26,8 +26,7 @@ docs/architecture/
     ├── 03-component/{puml,rendered}/       # 정밀 UML2 컴포넌트도 (22: 00, 01, 01b, 02..20)
     ├── 04-object/{puml,rendered}/          # 정밀 UML 2.5 원자 객체도 — 런타임 스냅샷 (64: 01–64, 100% 완료)
     ├── 05-sequence/{puml,rendered}/        # 정밀 UML 2.5 원자 시퀀스도 (62: 01–62, 100% 완료)
-    ├── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (206/206 완료: Parts 1–10 001–206 100% · 레거시 0건)
-    └── 07-state-activity/{puml,rendered}/  # 상태 머신 & 액티비티도 (2)
+    └── 06-class/{puml,rendered}/           # 정밀 UML 2.5 원자 클래스도 (206/206 완료: Parts 1–10 001–206 100% · 레거시 0건)
 ```
 
 ---
@@ -349,7 +348,3 @@ docs/architecture/
     - Python & Java: [198-py-core-pep703](diagrams/06-class/puml/198-binding-py-core-pep703.puml) ([PNG](diagrams/06-class/rendered/198-binding-py-core-pep703.png)) · [199-py-jit-zerocopy](diagrams/06-class/puml/199-binding-py-jit-zerocopy.puml) ([PNG](diagrams/06-class/rendered/199-binding-py-jit-zerocopy.png)) · [200-java-ffm-linker](diagrams/06-class/puml/200-binding-java-ffm-linker.puml) ([PNG](diagrams/06-class/rendered/200-binding-java-ffm-linker.png)) · [201-java-memory-reflect](diagrams/06-class/puml/201-binding-java-memory-reflection.puml) ([PNG](diagrams/06-class/rendered/201-binding-java-memory-reflection.png))
     - C/C++20 · Node/TS · WASM32: [202-cpp-c99-raii](diagrams/06-class/puml/202-binding-cpp-c99-and-raii.puml) ([PNG](diagrams/06-class/rendered/202-binding-cpp-c99-and-raii.png)) · [203-cpp-expr-llvm](diagrams/06-class/puml/203-binding-cpp-expr-invoker-llvm.puml) ([PNG](diagrams/06-class/rendered/203-binding-cpp-expr-invoker-llvm.png)) · [204-node-napi-memory](diagrams/06-class/puml/204-binding-node-napi-memory.puml) ([PNG](diagrams/06-class/rendered/204-binding-node-napi-memory.png)) · [205-node-ts-builder](diagrams/06-class/puml/205-binding-node-ts-builder.puml) ([PNG](diagrams/06-class/rendered/205-binding-node-ts-builder.png)) · [206-web-wasm-webgpu](diagrams/06-class/puml/206-binding-web-wasm-webgpu.puml) ([PNG](diagrams/06-class/rendered/206-binding-web-wasm-webgpu.png))
 - **Legacy Baseline Views**: **0 Remaining** (`01-dtype-and-quantization` → Part 1 `001`–`009`, `02-inspect-platform-class` → Part 8 `142`–`154` 모두 정식 퇴역 완료)
-
-### 07. State & Activity Diagrams (`diagrams/07-state-activity/`) — 2 Views
-- [01-unified-processor-lifecycle](diagrams/07-state-activity/puml/01-unified-processor-lifecycle.puml) ([PNG](diagrams/07-state-activity/rendered/01-unified-processor-lifecycle.png))
-- [02-jit-and-probe-weaving](diagrams/07-state-activity/puml/02-jit-and-probe-weaving.puml) ([PNG](diagrams/07-state-activity/rendered/02-jit-and-probe-weaving.png))

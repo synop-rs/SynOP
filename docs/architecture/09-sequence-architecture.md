@@ -1,7 +1,7 @@
 # 09. Sequence Architecture Specification (62-View Atomic Interaction Protocol Suite)
 
 > **Status**: **100% Complete (`01`–`62` / 62 Atomic Sequence Views — Parts A–D All Complete; 4 Legacy Views Decomposed)**
-> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64 Atomic Views, 100% Complete) → **Sequence (62 Atomic Views — 100% Complete)** → Class (2) → State/Activity (2)
+> **UML 위치**: Architecture (4) → Deployment (13) → Component (22) → Object (64 Atomic Views, 100% Complete) → **Sequence (62 Atomic Views — 100% Complete)** → Class (206, 100% Complete)
 > **Diagram Directory**: `diagrams/05-sequence/{puml,rendered}/`
 
 ---
