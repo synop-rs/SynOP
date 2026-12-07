@@ -294,6 +294,7 @@ impl PathPrecisionEntry {
         let is_discrete_quant = matches!(
             self.weight_format,
             StorageFormat::BlockQuantized(_)
+                | StorageFormat::CustomQuant(_)
                 | StorageFormat::PackedSubByte(_)
                 | StorageFormat::BitPacked1
         ) || matches!(

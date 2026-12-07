@@ -196,13 +196,52 @@ impl Linear {
         })
     }
 
-    fn linear_mm_infer(&self, ctx: &ComputeContext, x2d: &DenseTensor) -> ComputeResult<DenseTensor> {
-        if !self.weight.is_dense() {
-            quant_matmul(ctx, x2d, &self.weight)
-        } else if x2d.dtype() == ScalarDType::F32 && self.weight.dtype() == ScalarDType::F32 {
-            matmul(ctx, x2d, &self.weight, true)
+    fn linear_mm_with_weight(
+        ctx: &ComputeContext,
+        x2d: &DenseTensor,
+        weight: &DenseTensor,
+    ) -> ComputeResult<DenseTensor> {
+        if !weight.is_dense() {
+            quant_matmul(ctx, x2d, weight)
+        } else if x2d.dtype() == ScalarDType::F32 && weight.dtype() == ScalarDType::F32 {
+            matmul(ctx, x2d, weight, true)
         } else {
-            matmul_typed(ctx, x2d, &self.weight, true)
+            matmul_typed(ctx, x2d, weight, true)
+        }
+    }
+
+    /// Zero-tape inference forward pass using explicitly resolved `weight` & optional `bias`
+    /// (used by Layer 3 `UnaryModule::forward_infer_with_overlay` and Layer 4 `AdapterBank`/`WeightBank`).
+    /// Seamlessly dispatches dense F32, typed multi-DType F64/BF16/F16, 26× `BlockQuantized`, and OOT `CustomQuant`!
+    pub fn forward_infer_with_weights(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        weight: &DenseTensor,
+        bias: Option<&DenseTensor>,
+    ) -> ComputeResult<DenseTensor> {
+        let y = match x.rank() {
+            2 => Self::linear_mm_with_weight(ctx, x, weight)?,
+            3 => {
+                let d = x.dims();
+                let (b, s, k) = (d[0], d[1], d[2]);
+                if k != self.in_features {
+                    return Err(ComputeError::InvalidArgument("Linear in_features mismatch"));
+                }
+                let x2d = x.reshape(&[(b * s) as i64, k as i64])?;
+                let y2d = Self::linear_mm_with_weight(ctx, &x2d, weight)?;
+                y2d.reshape(&[b as i64, s as i64, self.out_features as i64])?
+            }
+            _ => {
+                return Err(ComputeError::InvalidArgument(
+                    "Linear expects 2D [N, D] or 3D [B, S, D] input",
+                ))
+            }
+        };
+        if let Some(b) = bias {
+            add_bias(ctx, &y, b, y.rank() - 1)
+        } else {
+            Ok(y)
         }
     }
 
@@ -213,29 +252,7 @@ impl Linear {
         ctx: &ComputeContext,
         x: &DenseTensor,
     ) -> ComputeResult<DenseTensor> {
-        let y = match x.rank() {
-            2 => self.linear_mm_infer(ctx, x)?,
-            3 => {
-                let d = x.dims();
-                let (b, s, k) = (d[0], d[1], d[2]);
-                if k != self.in_features {
-                    return Err(ComputeError::InvalidArgument("Linear in_features mismatch"));
-                }
-                let x2d = x.reshape(&[(b * s) as i64, k as i64])?;
-                let y2d = self.linear_mm_infer(ctx, &x2d)?;
-                y2d.reshape(&[b as i64, s as i64, self.out_features as i64])?
-            }
-            _ => {
-                return Err(ComputeError::InvalidArgument(
-                    "Linear expects 2D [N, D] or 3D [B, S, D] input",
-                ))
-            }
-        };
-        if let Some(b) = &self.bias {
-            add_bias(ctx, &y, b, y.rank() - 1)
-        } else {
-            Ok(y)
-        }
+        self.forward_infer_with_weights(ctx, x, &self.weight, self.bias.as_ref())
     }
 }
 

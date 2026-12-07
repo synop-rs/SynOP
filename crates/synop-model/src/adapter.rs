@@ -166,6 +166,22 @@ pub struct AdapterLayerWeights {
     pub dora_magnitude: Option<DenseTensor>,
 }
 
+/// Materializes an ephemeral dense FP32 view of a frozen base weight for on-the-fly adapter
+/// composition (`QLoRA` / `LoRA` / `DoRA` / `Steering` / `ParamTransform`) without ever mutating
+/// the frozen quantized or low-precision base storage (INV-5)!
+fn ensure_dense_f32_for_compose(
+    ctx: &ComputeContext,
+    base: &DenseTensor,
+) -> ModelResult<DenseTensor> {
+    if !base.is_dense() {
+        return Ok(base.dequantize(ctx, ScalarDType::F32)?);
+    }
+    if base.dtype() != ScalarDType::F32 {
+        return Ok(base.cast(ctx, ScalarDType::F32)?);
+    }
+    Ok(base.clone())
+}
+
 impl AdapterLayerWeights {
     pub fn new_lora(
         spec: AdapterWeightSpec,
@@ -252,6 +268,7 @@ impl AdapterLayerWeights {
         ctx: &ComputeContext,
         base: &DenseTensor,
     ) -> ModelResult<DenseTensor> {
+        let base_f32 = ensure_dense_f32_for_compose(ctx, base)?;
         let scale = self.spec.scaling();
         match self.spec.kind {
             AdapterKind::LoRa | AdapterKind::QLoRa => {
@@ -264,7 +281,7 @@ impl AdapterLayerWeights {
                 if (scale - 1.0).abs() > 1e-7 {
                     scale_inplace_f32(ctx, &mut delta, scale)?;
                 }
-                Ok(add(ctx, base, &delta)?)
+                Ok(add(ctx, &base_f32, &delta)?)
             }
             AdapterKind::DoRa => {
                 let b = self
@@ -279,7 +296,7 @@ impl AdapterLayerWeights {
                 if (scale - 1.0).abs() > 1e-7 {
                     scale_inplace_f32(ctx, &mut delta, scale)?;
                 }
-                let merged = add(ctx, base, &delta)?;
+                let merged = add(ctx, &base_f32, &delta)?;
                 // 100% GPU-resident DoRA row-wise L2 normalization + magnitude rescale (0 host copy!):
                 // W_eff[o, i] = m[o] * merged[o, i] / max(||merged[o, :]||_2, 1e-12)
                 let rows = merged.dims()[0] as i64;
@@ -296,7 +313,7 @@ impl AdapterLayerWeights {
                 // 100% GPU-resident steering vector add (0 host copy!)
                 let s_t = DenseTensor::from_f32_slice(ctx, &[1], &[scale])?;
                 let sv = binary_broadcast(ctx, &self.lora_a, &s_t, BinaryBroadcastOp::Mul)?;
-                Ok(binary_broadcast(ctx, base, &sv, BinaryBroadcastOp::Add)?)
+                Ok(binary_broadcast(ctx, &base_f32, &sv, BinaryBroadcastOp::Add)?)
             }
         }
     }
@@ -345,6 +362,7 @@ impl ParamTransform {
     pub const MAX_INLINE_TRANSFORMS: usize = 2;
 
     pub fn apply(&self, ctx: &ComputeContext, weight: &DenseTensor) -> ModelResult<DenseTensor> {
+        let weight = &ensure_dense_f32_for_compose(ctx, weight)?;
         match self {
             Self::WeightNorm { eps, magnitude_g, .. } => {
                 // 100% GPU-resident WeightNorm (0 host roundtrip!)

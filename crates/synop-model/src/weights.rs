@@ -68,6 +68,7 @@ const _: () = {
 impl WeightShardEntry {
     pub const FLAG_BLOCK_QUANTIZED: u8 = 1 << 0;
     pub const FLAG_CANONICAL_TIE: u8 = 1 << 1;
+    pub const FLAG_CUSTOM_QUANT: u8 = 1 << 2;
 
     pub const fn new(
         path_id: ParamPathId,
@@ -78,6 +79,11 @@ impl WeightShardEntry {
         storage_format: StorageFormat,
         rank: u8,
     ) -> Self {
+        let flags = match storage_format {
+            StorageFormat::BlockQuantized(_) => Self::FLAG_BLOCK_QUANTIZED,
+            StorageFormat::CustomQuant(_) => Self::FLAG_BLOCK_QUANTIZED | Self::FLAG_CUSTOM_QUANT,
+            _ => 0,
+        };
         Self {
             byte_offset,
             byte_len,
@@ -86,11 +92,7 @@ impl WeightShardEntry {
             shard_index,
             storage_format,
             rank,
-            flags: if matches!(storage_format, StorageFormat::BlockQuantized(_)) {
-                Self::FLAG_BLOCK_QUANTIZED
-            } else {
-                0
-            },
+            flags,
             _pad: [0u8; 6],
         }
     }

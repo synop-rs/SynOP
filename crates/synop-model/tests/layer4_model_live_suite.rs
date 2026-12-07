@@ -22,8 +22,12 @@ use synop_model::{
 use synop_nn::{Linear, Module};
 
 fn cuda_ctx() -> Arc<ComputeContext> {
-    let dev = CudaDevice::open_device(0).expect("RTX 6000 Ada GPU 0 required");
-    ComputeContext::cuda(dev, 2 * 1024 * 1024).expect("ComputeContext::cuda")
+    let gpu_id: u32 = std::env::var("SYNOP_SAFE_GPU_ID")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let dev = CudaDevice::open_device(gpu_id).expect("RTX 6000 Ada GPU required");
+    ComputeContext::cuda(dev, 1024 * 1024).expect("ComputeContext::cuda")
 }
 
 fn det_vec(n: usize, seed: u64, scale: f32) -> Vec<f32> {
@@ -996,5 +1000,312 @@ fn test_l3b_to_l4_quant_sqnr_feedback_bridge_and_gate07_pin_cpu() {
     println!(
         "[L3b -> L4 Bridge CPU] BACKBONE={:?} | POINT_CLOUD_ENCODER={:?} (GATE-07 pinned_preserved={})",
         bb_entry.weight_format, pc_entry.weight_format, receipt_pc.pinned_coord_preserved
+    );
+}
+
+#[test]
+fn test_l3_param_overlay_spi_recursive_sequential_qlora_and_custom_quant_l3b_to_l4() {
+    use synop_dtype::{
+        CustomQuantId, CustomQuantRegistry, QuantCodecError, QuantCodecPair, RoundingMode,
+        ScaleStorageMode,
+    };
+    use synop_nn::{RmsNorm, Sequential};
+
+    struct ModelSym8Codec {
+        id: CustomQuantId,
+    }
+    impl QuantCodecPair for ModelSym8Codec {
+        fn storage_format(&self) -> StorageFormat {
+            StorageFormat::CustomQuant(self.id)
+        }
+        fn block_elements(&self) -> usize { 16 }
+        fn block_bytes(&self) -> usize { 16 }
+        fn scale_storage_mode(&self) -> ScaleStorageMode { ScaleStorageMode::SplitScaleBuffer }
+        fn required_dst_bytes(&self, numel: usize) -> Result<usize, QuantCodecError> { Ok(numel) }
+        fn required_scale_f32s(&self, numel: usize) -> Result<usize, QuantCodecError> { Ok(numel / 16) }
+        fn encode_from_f32(&self, src: &[f32], dst: &mut [u8], s_out: &mut [f32], _r: RoundingMode) -> Result<(), QuantCodecError> {
+            for b in 0..(src.len() / 16) {
+                let ch = &src[b * 16..(b + 1) * 16];
+                let amax = ch.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+                let sc = if amax > 1e-12 { amax / 127.0 } else { 1.0 };
+                s_out[b] = sc;
+                for i in 0..16 {
+                    dst[b * 16 + i] = ((ch[i] / sc).round().clamp(-127.0, 127.0) as i8) as u8;
+                }
+            }
+            Ok(())
+        }
+        fn decode_to_f32(&self, src: &[u8], scale: &[f32], dst: &mut [f32]) -> Result<(), QuantCodecError> {
+            for b in 0..(dst.len() / 16) {
+                let sc = scale[b];
+                for i in 0..16 {
+                    dst[b * 16 + i] = (src[b * 16 + i] as i8 as f32) * sc;
+                }
+            }
+            Ok(())
+        }
+        fn dot_f32(&self, q_lhs: &[u8], s_lhs: &[f32], rhs: &[f32]) -> Result<f32, QuantCodecError> {
+            let mut dec = vec![0.0f32; rhs.len()];
+            self.decode_to_f32(q_lhs, s_lhs, &mut dec)?;
+            Ok(dec.iter().zip(rhs.iter()).map(|(&a, &b)| a * b).sum())
+        }
+    }
+
+    let cq_id = CustomQuantId::oot(0x0071).unwrap();
+    CustomQuantRegistry::register(
+        cq_id,
+        "l4_sym8_b16",
+        QuantScheme::GgufQ8_0.block_spec(),
+        Arc::new(ModelSym8Codec { id: cq_id }),
+    )
+    .unwrap();
+
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let gpu = cuda_ctx();
+    let cfg = ModelConfig::simple_decoder(16, 16, 2, 2);
+
+    // =========================================================================
+    // 1. Recursive Layer 3 ParamOverlay SPI inside ModelInstance:
+    //    Sequential([Linear(16->16), RmsNorm(16), Linear(16->8)]) with ZERO concrete downcasting!
+    // =========================================================================
+    let make_seq = |c: &ComputeContext| {
+        let l0 = Linear {
+            weight: DenseTensor::from_f32_slice(c, &[16, 16], &det_vec(256, 8101, 0.25)).unwrap(),
+            bias: Some(DenseTensor::from_f32_slice(c, &[16], &det_vec(16, 8102, 0.05)).unwrap()),
+            in_features: 16,
+            out_features: 16,
+        };
+        let rn = RmsNorm::new(c, 16, 1e-5).unwrap();
+        let l2 = Linear {
+            weight: DenseTensor::from_f32_slice(c, &[8, 16], &det_vec(128, 8103, 0.25)).unwrap(),
+            bias: None,
+            in_features: 16,
+            out_features: 8,
+        };
+        Arc::new(Sequential::new(vec![]).push(l0).push(rn).push(l2))
+    };
+
+    let seq_gpu = make_seq(&gpu);
+    let model_seq = ModelGraphBuilder::new(cfg, gpu.device().handle())
+        .unwrap()
+        .add_unary_subnet(NetRole::BACKBONE, seq_gpu)
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let w0_id = model_seq.unified_paths().id_of("backbone::0.weight").unwrap();
+    let w2_id = model_seq.unified_paths().id_of("backbone::2.weight").unwrap();
+    let bank_seq = Arc::new(
+        WeightBufferBinder::new(Arc::clone(model_seq.registry()))
+            .with_full_coverage(false)
+            .bind_batch_tensors(&[], Vec::new(), 1)
+            .unwrap(),
+    );
+    let ab_seq = AdapterBank::new(Arc::clone(model_seq.registry()), bank_seq, None, 8).unwrap();
+
+    let aid_seq = AdapterId::new(10).unwrap();
+    let a0 = DenseTensor::from_f32_slice(&gpu, &[4, 16], &det_vec(64, 8104, 0.4)).unwrap();
+    let b0 = DenseTensor::from_f32_slice(&gpu, &[16, 4], &det_vec(64, 8105, 0.4)).unwrap();
+    let a2 = DenseTensor::from_f32_slice(&gpu, &[2, 16], &det_vec(32, 8106, 0.4)).unwrap();
+    let b2 = DenseTensor::from_f32_slice(&gpu, &[8, 2], &det_vec(16, 8107, 0.4)).unwrap();
+    ab_seq
+        .register_adapter(
+            AdapterSlot::new(
+                aid_seq,
+                "recursive-seq-lora",
+                AdapterKind::LoRa,
+                NetRole::BACKBONE,
+                vec![
+                    AdapterLayerWeights::new_lora(
+                        AdapterWeightSpec::lora(w0_id, 4, 16, 16, 8.0, ScalarDType::F32),
+                        a0,
+                        b0,
+                    )
+                    .unwrap(),
+                    AdapterLayerWeights::new_lora(
+                        AdapterWeightSpec::lora(w2_id, 2, 16, 8, 4.0, ScalarDType::F32),
+                        a2,
+                        b2,
+                    )
+                    .unwrap(),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+    let x_seq = DenseTensor::from_f32_slice(&gpu, &[3, 16], &det_vec(48, 8108, 1.0)).unwrap();
+    let y_seq_base = model_seq
+        .forward_role_unary_with_overlay(&gpu, NetRole::BACKBONE, &x_seq, Some(&ab_seq))
+        .unwrap()
+        .to_f32_vec(&gpu)
+        .unwrap();
+    ab_seq.swap_active_adapter(Some(aid_seq)).unwrap();
+    let y_seq_lora = model_seq
+        .forward_role_unary_with_overlay(&gpu, NetRole::BACKBONE, &x_seq, Some(&ab_seq))
+        .unwrap()
+        .to_f32_vec(&gpu)
+        .unwrap();
+    let seq_delta = max_abs_diff(&y_seq_base, &y_seq_lora);
+    assert!(
+        seq_delta > 0.1,
+        "Recursive Sequential LoRA overlay had no effect! delta={seq_delta:e}"
+    );
+
+    // =========================================================================
+    // 2. Real QLoRA over frozen BlockQuantized(Q8_0) & OOT CustomQuant(0x8071) base weights!
+    // =========================================================================
+    let lin_f32_cpu = Linear {
+        weight: DenseTensor::from_f32_slice(&cpu, &[16, 32], &det_vec(512, 8110, 0.35)).unwrap(),
+        bias: Some(DenseTensor::from_f32_slice(&cpu, &[16], &det_vec(16, 8111, 0.1)).unwrap()),
+        in_features: 32,
+        out_features: 16,
+    };
+    let lin_cq_cpu = Arc::new(lin_f32_cpu.quantize_custom(&cpu, cq_id).unwrap());
+    let lin_cq_gpu = Arc::new(Linear {
+        weight: lin_cq_cpu.weight.to_device(&cpu, &gpu).unwrap(),
+        bias: lin_cq_cpu.bias.as_ref().map(|b| b.to_device(&cpu, &gpu).unwrap()),
+        in_features: 32,
+        out_features: 16,
+    });
+    let lin_cq_gpu_mod: Arc<dyn synop_nn::UnaryModule> = lin_cq_gpu.clone();
+    let model_q = ModelGraphBuilder::new(cfg, gpu.device().handle())
+        .unwrap()
+        .add_unary_subnet(NetRole::BACKBONE, lin_cq_gpu_mod)
+        .unwrap()
+        .build()
+        .unwrap();
+    let qw_id = model_q.unified_paths().id_of("backbone::weight").unwrap();
+    let bank_q = Arc::new(
+        WeightBufferBinder::new(Arc::clone(model_q.registry()))
+            .bind_batch_tensors(
+                &[
+                    (qw_id, lin_cq_gpu.weight.clone()),
+                    (
+                        model_q.unified_paths().id_of("backbone::bias").unwrap(),
+                        lin_cq_gpu.bias.as_ref().unwrap().clone(),
+                    ),
+                ],
+                Vec::new(),
+                1,
+            )
+            .unwrap(),
+    );
+    let ab_q = AdapterBank::new(Arc::clone(model_q.registry()), Arc::clone(&bank_q), None, 8).unwrap();
+    let aid_q = AdapterId::new(11).unwrap();
+    let qa = DenseTensor::from_f32_slice(&gpu, &[4, 32], &det_vec(128, 8112, 0.3)).unwrap();
+    let qb = DenseTensor::from_f32_slice(&gpu, &[16, 4], &det_vec(64, 8113, 0.3)).unwrap();
+    let mut qlora_spec = AdapterWeightSpec::lora(qw_id, 4, 32, 16, 8.0, ScalarDType::F32);
+    qlora_spec.kind = AdapterKind::QLoRa;
+    ab_q.register_adapter(
+        AdapterSlot::new(
+            aid_q,
+            "custom-quant-qlora",
+            AdapterKind::QLoRa,
+            NetRole::BACKBONE,
+            vec![AdapterLayerWeights::new_lora(qlora_spec, qa, qb).unwrap()],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    let x_q = DenseTensor::from_f32_slice(&gpu, &[2, 32], &det_vec(64, 8114, 1.0)).unwrap();
+    // Without active adapter -> runs directly through Layer 3 Linear -> Layer 1 quant_matmul(CustomQuant)!
+    let y_q_base = model_q
+        .forward_role_unary_with_overlay(&gpu, NetRole::BACKBONE, &x_q, Some(&ab_q))
+        .unwrap()
+        .to_f32_vec(&gpu)
+        .unwrap();
+    // Activate QLoRA -> ephemeral Layer 1 dequantize(CustomQuant) + (alpha/r) B @ A (0B base mutation!)
+    ab_q.swap_active_adapter(Some(aid_q)).unwrap();
+    let y_q_qlora = model_q
+        .forward_role_unary_with_overlay(&gpu, NetRole::BACKBONE, &x_q, Some(&ab_q))
+        .unwrap()
+        .to_f32_vec(&gpu)
+        .unwrap();
+    let qlora_delta = max_abs_diff(&y_q_base, &y_q_qlora);
+    assert!(qlora_delta > 0.05, "QLoRA over CustomQuant had no effect!");
+    // Frozen base weight in WeightBank MUST remain untouched CustomQuant (INV-5)!
+    assert_eq!(
+        bank_q.require(qw_id).unwrap().storage_format(),
+        StorageFormat::CustomQuant(cq_id)
+    );
+
+    // =========================================================================
+    // 3. L3b CustomQuant SQNR -> L4 PrecisionMapManager + R6 Guard + GATE-07 Pin!
+    // =========================================================================
+    let m_pin = ModelGraphBuilder::new(cfg, cpu.device().handle())
+        .unwrap()
+        .add_unary_subnet(NetRole::BACKBONE, make_linear(&cpu, 32, 16, 8120))
+        .unwrap()
+        .add_unary_subnet(NetRole::POINT_CLOUD_ENCODER, make_linear(&cpu, 3, 16, 8121))
+        .unwrap()
+        .build()
+        .unwrap();
+    let bb_id = m_pin.unified_paths().id_of("backbone::weight").unwrap();
+    let pc_id = m_pin.unified_paths().id_of("point_cloud_encoder::weight").unwrap();
+
+    let qf = synop_inspect::QuantSensitivityForensics::new(
+        vec![QuantScheme::GgufQ8_0],
+        ScalarDType::BF16,
+        35.0,
+    )
+    .unwrap()
+    .with_custom_quants(vec![cq_id]);
+    let sample = DenseTensor::from_f32_slice(&cpu, &[16, 32], &det_vec(512, 8122, 1.0)).unwrap();
+    qf.observe_n_shadow_dense_tap(&cpu, bb_id.raw(), &sample).unwrap();
+    qf.observe_n_shadow_dense_tap(&cpu, pc_id.raw(), &sample).unwrap();
+    let rep_bb = qf.recommend_precision_map(Some(35.0), 1);
+
+    let mut defaults = BTreeMap::new();
+    defaults.insert(
+        NetRole::BACKBONE,
+        QuantRecipePreset::Fp32Strict
+            .into_entry(NetRole::BACKBONE, None, None, None)
+            .unwrap(),
+    );
+    defaults.insert(
+        NetRole::POINT_CLOUD_ENCODER,
+        QuantRecipePreset::Fp32Strict
+            .into_entry(NetRole::POINT_CLOUD_ENCODER, None, None, None)
+            .unwrap(),
+    );
+    let pm = PrecisionMapManager::new(Arc::clone(m_pin.registry()), defaults, vec![]).unwrap();
+    pm.apply_inspect_sqnr_report(NetRole::BACKBONE, &rep_bb).unwrap();
+    let bb_entry = pm.resolve_4domain(NetRole::BACKBONE, bb_id).unwrap();
+    assert_eq!(bb_entry.weight_format, StorageFormat::CustomQuant(cq_id));
+
+    // R6 Hard Grad-Disconnect Gate MUST reject trainable CustomQuant without QatStePolicy!
+    assert!(matches!(
+        bb_entry.validate_grad_contract("backbone::weight", true),
+        Err(ModelError::GradContractViolation { .. })
+    ));
+
+    // GATE-07 MUST still pin POINT_CLOUD_ENCODER to Dense(F32) even against CustomQuant feedback!
+    let rep_pc = qf.recommend_precision_map(Some(35.0), 2);
+    let receipt_pc = pm
+        .apply_inspect_sqnr_report(NetRole::POINT_CLOUD_ENCODER, &rep_pc)
+        .unwrap();
+    assert!(receipt_pc.pinned_coord_preserved >= 1);
+    assert_eq!(
+        pm.resolve_4domain(NetRole::POINT_CLOUD_ENCODER, pc_id).unwrap().weight_format,
+        StorageFormat::Dense(ScalarDType::F32)
+    );
+
+    // WeightShardEntry FLAG_CUSTOM_QUANT check (48B layout preserved)
+    let shard_entry = synop_model::WeightShardEntry::new(
+        qw_id,
+        0,
+        0,
+        512,
+        512,
+        StorageFormat::CustomQuant(cq_id),
+        2,
+    );
+    assert_ne!(shard_entry.flags & synop_model::WeightShardEntry::FLAG_CUSTOM_QUANT, 0);
+
+    gpu.allocator().empty_cache();
+    println!(
+        "[L3->L4 Unified Interop CPU+GPU] Recursive Sequential LoRA delta={seq_delta:.4} | QLoRA-over-CustomQuant(0x8071) delta={qlora_delta:.4} | L3b->L4 CustomQuant SQNR + R6 + GATE-07 OK"
     );
 }

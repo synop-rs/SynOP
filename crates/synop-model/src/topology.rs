@@ -13,10 +13,10 @@ use core::num::{NonZeroU16, NonZeroU32};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use synop_compute::{add_bias, matmul_ex, rmsnorm, ComputeContext, ComputeError, DenseTensor};
+use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::DeviceHandle;
-use synop_nn::{Linear, Module, RmsNorm, UnaryModule};
+use synop_nn::{Module, ParamOverlay, UnaryModule};
 
 use crate::blake2b::Blake2b256;
 use crate::weights::ParamOverlayResolver;
@@ -1054,8 +1054,10 @@ impl ModelInstance {
     }
 
     /// Executes a single subnet with optional live [`ParamOverlayResolver`] (`WeightBank` or
-    /// `AdapterBank`), resolving LoRA / DoRA / Steering / ParamTransform overlays onto weights
-    /// on-the-fly with ZERO mutation of base weights (INV-5)!
+    /// `AdapterBank`), resolving LoRA / DoRA / QLoRA / Steering / ParamTransform overlays onto
+    /// ANY `UnaryModule` (including recursive `Sequential`/`ResidualBlock`, `Conv2d`, `LayerNorm`,
+    /// quantized `Linear`, and custom user modules) via Layer 3's open `synop_nn::ParamOverlay` SPI
+    /// with ZERO concrete downcasting and ZERO mutation of base weights (INV-5)!
     pub fn forward_role_unary_with_overlay(
         &self,
         ctx: &ComputeContext,
@@ -1064,43 +1066,39 @@ impl ModelInstance {
         overlay: Option<&dyn ParamOverlayResolver>,
     ) -> ModelResult<DenseTensor> {
         let desc = self.registry.require_subnet(role)?;
-        if let Some(resolver) = overlay {
-            let prefix = desc.role_prefix.as_ref();
-            if let Some(any) = desc.module.as_any() {
-                if let Some(lin) = any.downcast_ref::<Linear>() {
-                    let w_path = format!("{prefix}::weight");
-                    let w_eff = if let Some(wid) = self.unified_paths().id_of(&w_path) {
-                        resolver.resolve_param(ctx, wid, &lin.weight)?
-                    } else {
-                        lin.weight.clone()
-                    };
-                    let mut y = matmul_ex(ctx, input, &w_eff, false, true)?;
-                    if let Some(b) = &lin.bias {
-                        let b_path = format!("{prefix}::bias");
-                        let b_eff = if let Some(bid) = self.unified_paths().id_of(&b_path) {
-                            resolver.resolve_param(ctx, bid, b)?
-                        } else {
-                            b.clone()
-                        };
-                        let axis = y.rank().saturating_sub(1);
-                        y = add_bias(ctx, &y, &b_eff, axis)?;
-                    }
-                    return Ok(y);
-                }
-                if let Some(rn) = any.downcast_ref::<RmsNorm>() {
-                    let w_path = format!("{prefix}::weight");
-                    let w_eff = if let Some(wid) = self.unified_paths().id_of(&w_path) {
-                        resolver.resolve_param(ctx, wid, &rn.weight)?
-                    } else {
-                        rn.weight.clone()
-                    };
-                    return Ok(rmsnorm(ctx, input, &w_eff, rn.eps)?.0);
-                }
-            }
-        }
         let unary = desc.unary_entry.as_ref().ok_or(ModelError::InvalidArgument(
             "subnet does not implement UnaryModule",
         ))?;
+        if let Some(resolver) = overlay {
+            struct RoleParamOverlayAdapter<'a> {
+                role_prefix: &'a str,
+                paths: &'a PathRegistry,
+                resolver: &'a dyn ParamOverlayResolver,
+            }
+            impl ParamOverlay for RoleParamOverlayAdapter<'_> {
+                fn resolve(
+                    &self,
+                    ctx: &ComputeContext,
+                    rel_path: &str,
+                    base: &DenseTensor,
+                ) -> ComputeResult<DenseTensor> {
+                    let full = format!("{}::{rel_path}", self.role_prefix);
+                    if let Some(pid) = self.paths.id_of(&full) {
+                        self.resolver.resolve_param(ctx, pid, base).map_err(|_| {
+                            ComputeError::InvalidArgument("Layer 4 ParamOverlayResolver failed")
+                        })
+                    } else {
+                        Ok(base.clone())
+                    }
+                }
+            }
+            let adapter = RoleParamOverlayAdapter {
+                role_prefix: desc.role_prefix.as_ref(),
+                paths: self.unified_paths(),
+                resolver,
+            };
+            return Ok(unary.forward_infer_with_overlay(ctx, input, "", &adapter)?);
+        }
         Ok(unary.forward_infer(ctx, input)?)
     }
 

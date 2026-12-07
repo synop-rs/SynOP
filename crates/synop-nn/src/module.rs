@@ -35,6 +35,46 @@ impl ForwardCtx {
     }
 }
 
+/// Joins a hierarchical module path prefix with a local parameter name (matching `Module::named_parameters`).
+#[inline]
+pub fn join_param_path(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{prefix}.{name}")
+    }
+}
+
+/// Dyn-compatible (`0 E0191`) Layer 3 Parameter Overlay SPI.
+/// Enables upper layers (`synop-model::WeightBank`, `AdapterBank` LoRA/DoRA/QLoRA/Steering,
+/// `ParamTransform`, or custom user parameter providers) to inject effective parameter tensors
+/// into ANY `UnaryModule` (including recursive `Sequential`/`ResidualBlock`) with ZERO concrete downcasting!
+pub trait ParamOverlay: Send + Sync {
+    fn resolve(
+        &self,
+        ctx: &ComputeContext,
+        rel_path: &str,
+        base: &DenseTensor,
+    ) -> ComputeResult<DenseTensor>;
+}
+
+const _: Option<&dyn ParamOverlay> = None;
+
+/// Zero-overhead identity [`ParamOverlay`] that returns base weights unchanged.
+pub struct NoopParamOverlay;
+
+impl ParamOverlay for NoopParamOverlay {
+    #[inline]
+    fn resolve(
+        &self,
+        _ctx: &ComputeContext,
+        _rel_path: &str,
+        base: &DenseTensor,
+    ) -> ComputeResult<DenseTensor> {
+        Ok(base.clone())
+    }
+}
+
 /// Core structural Module trait (0 associated types -> 100% dyn-compatible, `0 E0191`).
 pub trait Module: Send + Sync {
     fn param_refs(&self) -> Vec<&DenseTensor>;
@@ -45,7 +85,8 @@ pub trait Module: Send + Sync {
     }
 }
 
-/// Single-tensor forward Module trait enabling `Sequential` (`Vec<Box<dyn UnaryModule>>`) and `ResidualBlock`.
+/// Single-tensor forward Module trait enabling `Sequential` (`Vec<Box<dyn UnaryModule>>`),
+/// `ResidualBlock`, and zero-downcast Layer 4 `ModelInstance` execution with live [`ParamOverlay`].
 pub trait UnaryModule: Module {
     fn forward_train(
         &mut self,
@@ -56,6 +97,19 @@ pub trait UnaryModule: Module {
     ) -> ComputeResult<TrackedTensor>;
 
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor>;
+
+    /// Zero-tape inference forward pass resolving every named parameter through `overlay`
+    /// under `prefix` (0 concrete downcasting, 0 mutation of frozen base weights!).
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let _ = (prefix, overlay);
+        self.forward_infer(ctx, x)
+    }
 }
 
 // Implement `Module` & `UnaryModule` for `Linear` and `RmsNorm`.
@@ -105,6 +159,21 @@ impl UnaryModule for Linear {
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         Linear::forward_infer(self, ctx, x)
     }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = match &self.bias {
+            Some(bv) => Some(overlay.resolve(ctx, &join_param_path(prefix, "bias"), bv)?),
+            None => None,
+        };
+        self.forward_infer_with_weights(ctx, x, &w, b.as_ref())
+    }
 }
 
 impl Module for RmsNorm {
@@ -139,6 +208,17 @@ impl UnaryModule for RmsNorm {
     }
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         RmsNorm::forward_infer(self, ctx, x)
+    }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        Ok(synop_compute::rmsnorm(ctx, x, &w, self.eps)?.0)
     }
 }
 
@@ -212,6 +292,21 @@ impl UnaryModule for Sequential {
         }
         Ok(cur)
     }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let mut cur = x.clone();
+        for (i, l) in self.layers.iter().enumerate() {
+            let sub = join_param_path(prefix, &i.to_string());
+            cur = l.forward_infer_with_overlay(ctx, &cur, &sub, overlay)?;
+        }
+        Ok(cur)
+    }
 }
 
 /// Residual skip wrapper (`out = x + inner(x)`).
@@ -252,6 +347,17 @@ impl UnaryModule for ResidualBlock {
     }
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         let fx = self.inner.forward_infer(ctx, x)?;
+        add(ctx, x, &fx)
+    }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let fx = self.inner.forward_infer_with_overlay(ctx, x, prefix, overlay)?;
         add(ctx, x, &fx)
     }
 }
@@ -438,5 +544,16 @@ impl UnaryModule for PReLU {
     }
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         synop_compute::prelu(ctx, x, &self.weight)
+    }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        synop_compute::prelu(ctx, x, &w)
     }
 }

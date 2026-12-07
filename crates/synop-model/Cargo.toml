@@ -8,7 +8,7 @@ repository.workspace = true
 description = "SynOP Layer 4: Model Organization, Frozen Multi-Net Topology, Zero-Copy WeightBank, CoW StateBank, 4-Domain PrecisionMap, Orthogonal AdapterBank & 6-Family ModalityRouter"
 
 [dependencies]
-synop-dtype = { path = "../synop-dtype" }
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
 synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-io = { path = "../synop-io" }

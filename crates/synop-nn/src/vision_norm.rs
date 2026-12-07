@@ -9,7 +9,7 @@ use synop_compute::{
 };
 
 use crate::layers::SplitMix64;
-use crate::module::{ExecMode, ForwardCtx, Module, UnaryModule};
+use crate::module::{ExecMode, ForwardCtx, Module, ParamOverlay, UnaryModule, join_param_path};
 
 /// Standard affine LayerNorm (`[*, normalized_shape]`).
 pub struct LayerNorm {
@@ -61,6 +61,18 @@ impl UnaryModule for LayerNorm {
     }
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         let (y, _, _) = layernorm(ctx, x, &self.weight, &self.bias, self.eps)?;
+        Ok(y)
+    }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = overlay.resolve(ctx, &join_param_path(prefix, "bias"), &self.bias)?;
+        let (y, _, _) = layernorm(ctx, x, &w, &b, self.eps)?;
         Ok(y)
     }
 }
@@ -117,6 +129,18 @@ impl UnaryModule for GroupNorm {
     }
     fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
         let (y, _, _) = groupnorm(ctx, x, &self.weight, &self.bias, self.num_groups, self.eps)?;
+        Ok(y)
+    }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = overlay.resolve(ctx, &join_param_path(prefix, "bias"), &self.bias)?;
+        let (y, _, _) = groupnorm(ctx, x, &w, &b, self.num_groups, self.eps)?;
         Ok(y)
     }
 }
@@ -332,6 +356,29 @@ impl UnaryModule for Conv2d {
             x,
             &self.weight,
             self.bias.as_ref(),
+            self.stride,
+            self.padding,
+            self.dilation,
+            self.groups,
+        )
+    }
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        let b = match &self.bias {
+            Some(bv) => Some(overlay.resolve(ctx, &join_param_path(prefix, "bias"), bv)?),
+            None => None,
+        };
+        conv2d(
+            ctx,
+            x,
+            &w,
+            b.as_ref(),
             self.stride,
             self.padding,
             self.dilation,
