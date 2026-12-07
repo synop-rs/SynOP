@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/synop-dtype",
+    "crates/synop-opschema",
     "crates/synop-hal",
 ]
 resolver = "2"

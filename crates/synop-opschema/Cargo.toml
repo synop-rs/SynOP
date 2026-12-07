@@ -1,0 +1,51 @@
+[package]
+name = "synop-opschema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP v1.3 L0 operator schema, 64B OpDescriptor, symbolic shape inference, and 14 domain op specs (no_std, zero external deps)"
+
+[features]
+default = [
+    "ops-linalg",
+    "ops-sdpa",
+    "ops-sparse-graph",
+    "ops-spatial-index",
+    "ops-deformable",
+    "ops-event-driven",
+    "ops-spectral",
+    "ops-temporal-scan",
+    "ops-scan-sort",
+    "ops-ragged-embed",
+    "ops-comm",
+    "dtype-fp8",
+    "dtype-quant-gguf",
+    "dtype-quant-mxfp4",
+    "dtype-bitpacked1",
+    "dtype-complex",
+]
+ops-linalg = []
+ops-sdpa = []
+ops-sparse-graph = []
+ops-spatial-index = []
+ops-deformable = []
+ops-event-driven = []
+ops-spectral = []
+ops-temporal-scan = []
+ops-scan-sort = []
+ops-ragged-embed = []
+ops-comm = []
+dtype-fp8 = []
+dtype-quant-gguf = []
+dtype-quant-mxfp4 = []
+dtype-bitpacked1 = []
+dtype-complex = []
+train = []
+inspect = []
+aot-export = []
+schema-export = []
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype", default-features = false }
