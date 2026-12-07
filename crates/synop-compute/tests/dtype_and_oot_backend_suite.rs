@@ -338,6 +338,7 @@ impl ComputeBackend for CustomOotBackend {
             supports_graph_capture: false,
             supports_mixed_f32_accum: true,
             supports_tensor_cores: false,
+            ..Default::default()
         }
     }
     fn matmul_typed(
@@ -465,4 +466,269 @@ fn test_external_oot_custom_device_plugin_bringup_and_live_mlp_training() {
         bc_calls.load(Ordering::Relaxed),
         (c1 - o1).abs()
     );
+}
+
+// ============================================================================
+// Layer 0 + Layer 1 Unification Verification:
+// - OOT CustomQuantId + CustomQuantRegistry (external symmetric 4-bit codec!)
+// - OpDomainTag::oot + OpCode::domain + FeatureGateMask::DTYPE_CUSTOM_QUANT
+// - ComputeContext open ServiceMap (zero vendor fields!) + DomainRoute routing
+// - CPU + OOT + Safe Minimal-VRAM GPU (< 2 MiB) parity check
+// ============================================================================
+
+struct CustomOotSym4Codec {
+    id: synop_dtype::CustomQuantId,
+}
+
+impl synop_dtype::QuantCodecPair for CustomOotSym4Codec {
+    fn storage_format(&self) -> StorageFormat {
+        StorageFormat::CustomQuant(self.id)
+    }
+    fn block_elements(&self) -> usize {
+        8
+    }
+    fn block_bytes(&self) -> usize {
+        4 // 8 elements * 4 bits = 4 bytes
+    }
+    fn scale_storage_mode(&self) -> synop_dtype::ScaleStorageMode {
+        synop_dtype::ScaleStorageMode::SplitScaleBuffer
+    }
+    fn required_dst_bytes(&self, numel: usize) -> Result<usize, synop_dtype::QuantCodecError> {
+        if numel % 8 != 0 {
+            return Err(synop_dtype::QuantCodecError::UnalignedElementCount {
+                scheme: None,
+                block_elems: 8,
+                actual: numel,
+            });
+        }
+        Ok((numel / 8) * 4)
+    }
+    fn required_scale_f32s(&self, numel: usize) -> Result<usize, synop_dtype::QuantCodecError> {
+        if numel % 8 != 0 {
+            return Err(synop_dtype::QuantCodecError::UnalignedElementCount {
+                scheme: None,
+                block_elems: 8,
+                actual: numel,
+            });
+        }
+        Ok(numel / 8)
+    }
+    fn encode_from_f32(
+        &self,
+        src: &[f32],
+        dst: &mut [u8],
+        s_out: &mut [f32],
+        _rnd: synop_dtype::RoundingMode,
+    ) -> Result<(), synop_dtype::QuantCodecError> {
+        let blocks = src.len() / 8;
+        for b in 0..blocks {
+            let chunk = &src[b * 8..(b + 1) * 8];
+            let amax = chunk.iter().fold(0.0f32, |m, &v| m.max(v.abs()));
+            let scale = if amax > 0.0 { amax / 7.0 } else { 1.0 };
+            s_out[b] = scale;
+            for pair in 0..4 {
+                let q0 = ((chunk[pair * 2] / scale).round().clamp(-7.0, 7.0) as i8 + 8) as u8;
+                let q1 = ((chunk[pair * 2 + 1] / scale).round().clamp(-7.0, 7.0) as i8 + 8) as u8;
+                dst[b * 4 + pair] = (q0 & 0x0F) | ((q1 & 0x0F) << 4);
+            }
+        }
+        Ok(())
+    }
+    fn decode_to_f32(
+        &self,
+        src: &[u8],
+        scale: &[f32],
+        dst: &mut [f32],
+    ) -> Result<(), synop_dtype::QuantCodecError> {
+        let blocks = dst.len() / 8;
+        for b in 0..blocks {
+            let sc = scale[b];
+            for pair in 0..4 {
+                let byte = src[b * 4 + pair];
+                let q0 = ((byte & 0x0F) as i8) - 8;
+                let q1 = (((byte >> 4) & 0x0F) as i8) - 8;
+                dst[b * 8 + pair * 2] = (q0 as f32) * sc;
+                dst[b * 8 + pair * 2 + 1] = (q1 as f32) * sc;
+            }
+        }
+        Ok(())
+    }
+    fn dot_f32(
+        &self,
+        q_lhs: &[u8],
+        s_lhs: &[f32],
+        rhs: &[f32],
+    ) -> Result<f32, synop_dtype::QuantCodecError> {
+        let mut dec = vec![0.0f32; rhs.len()];
+        self.decode_to_f32(q_lhs, s_lhs, &mut dec)?;
+        Ok(dec.iter().zip(rhs.iter()).map(|(&a, &b)| a * b).sum())
+    }
+}
+
+struct LazyOotService {
+    tag: u64,
+}
+
+#[test]
+fn test_layer0_layer1_custom_quant_oot_domain_service_map_and_safe_gpu() {
+    use synop_compute::{resolve_domain_route, DomainRoute, ServiceInitMap};
+    use synop_dtype::{CustomQuantId, CustomQuantRegistry, QuantScheme};
+    use synop_opschema::{FeatureGateMask, OpCode, OpDomainTag};
+
+    // 1. Layer 0 Open OOT Contracts: OpDomainTag::oot, OpCode::domain, CustomQuantId
+    assert!(OpDomainTag::oot(0).is_err());
+    let oot_dom = OpDomainTag::oot(0x0007).unwrap();
+    assert!(oot_dom.is_oot());
+    assert_eq!(oot_dom.oot_vendor_domain(), Some(0x0007));
+    assert_eq!(
+        OpCode(OpCode::OOT_BASE + 9).domain(),
+        Some(OpDomainTag::OOT_GENERIC)
+    );
+    assert_eq!(OpCode(0x0201).domain(), Some(OpDomainTag::LINALG));
+
+    assert!(CustomQuantId::oot(0).is_err());
+    let cq_id = CustomQuantId::oot(0x0042).unwrap();
+    assert!(cq_id.is_oot());
+    assert_eq!(cq_id.vendor_scheme_id(), 0x0042);
+    let cq_fmt = StorageFormat::CustomQuant(cq_id);
+    assert_eq!(core::mem::size_of::<StorageFormat>(), 8);
+    assert_eq!(
+        cq_fmt.abi_tag().raw(),
+        synop_dtype::SynopStorageFormatTag::CUSTOM_QUANT
+    );
+
+    // 2. Register external OOT 4-bit symmetric quant codec WITHOUT editing synop-dtype core!
+    let base_spec = QuantScheme::GgufQ4_0.block_spec();
+    CustomQuantRegistry::register(
+        cq_id,
+        "oot_sym4_b8",
+        base_spec,
+        Arc::new(CustomOotSym4Codec { id: cq_id }),
+    )
+    .unwrap();
+    assert_eq!(cq_fmt.checked_byte_size_runtime(64).unwrap(), 32);
+
+    // 3. ComputeContext open ServiceMap (zero-lock init_services + lazy dynamic_services)
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let init_calls = Arc::new(AtomicUsize::new(0));
+    let ic1 = Arc::clone(&init_calls);
+    let s1 = cpu
+        .get_or_init_service::<LazyOotService, _>(move |_| {
+            ic1.fetch_add(1, Ordering::Relaxed);
+            Ok(Arc::new(LazyOotService { tag: 0xC0FFEE }))
+        })
+        .unwrap();
+    let ic2 = Arc::clone(&init_calls);
+    let s2 = cpu
+        .get_or_init_service::<LazyOotService, _>(move |_| {
+            ic2.fetch_add(1, Ordering::Relaxed);
+            Ok(Arc::new(LazyOotService { tag: 0xBAD }))
+        })
+        .unwrap();
+    assert_eq!(init_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(s1.tag, 0xC0FFEE);
+    assert_eq!(s2.tag, 0xC0FFEE);
+
+    let oot_kind = DeviceKind::oot(0x5055).unwrap();
+    let oot_dev: Arc<dyn HardwareDevice> = CustomOotDevice::new(oot_kind);
+    let mut init_map = ServiceInitMap::new();
+    init_map.insert(Arc::new(LazyOotService { tag: 0x1234 }));
+    let oot_ctx =
+        ComputeContext::from_device_with_services(oot_dev, StreamPriority::Normal, init_map)
+            .unwrap();
+    assert_eq!(oot_ctx.service_ref::<LazyOotService>().unwrap().tag, 0x1234);
+
+    // 4. Layer 0 -> Layer 1 DomainRoute & FeatureGateMask verification on CPU
+    let cpu_backend = BackendRegistry::global().get(DeviceKind::CPU).unwrap();
+    assert_eq!(
+        cpu_backend
+            .feature_gates()
+            .intersect(FeatureGateMask::DTYPE_CUSTOM_QUANT),
+        FeatureGateMask::DTYPE_CUSTOM_QUANT
+    );
+    assert_eq!(
+        resolve_domain_route(&cpu, OpDomainTag::QUANT, cq_fmt).unwrap(),
+        DomainRoute::NativeHost
+    );
+    assert_eq!(
+        resolve_domain_route(&cpu, oot_dom, StorageFormat::Dense(ScalarDType::F32)).unwrap(),
+        DomainRoute::HostBridged
+    );
+
+    // 5. End-to-End OOT CustomQuant quantize -> dequantize -> quant_matmul on CPU
+    let x_vals: Vec<f32> = (0..(4 * 16)).map(|i| ((i as f32) * 0.13).sin()).collect();
+    let w_vals: Vec<f32> = (0..(8 * 16)).map(|i| ((i as f32) * 0.19).cos()).collect();
+    let x_cpu = DenseTensor::from_f32_slice(&cpu, &[4, 16], &x_vals).unwrap();
+    let w_cpu = DenseTensor::from_f32_slice(&cpu, &[8, 16], &w_vals).unwrap();
+    let w_cq_cpu = w_cpu.quantize_custom(&cpu, cq_id).unwrap();
+    assert_eq!(w_cq_cpu.storage_format(), cq_fmt);
+    let w_dec_cpu = w_cq_cpu.dequantize(&cpu, ScalarDType::F32).unwrap();
+    let y_ref = matmul(&cpu, &x_cpu, &w_dec_cpu, true)
+        .unwrap()
+        .to_f32_vec(&cpu)
+        .unwrap();
+    let y_cq_cpu = quant_matmul(&cpu, &x_cpu, &w_cq_cpu)
+        .unwrap()
+        .to_f32_vec(&cpu)
+        .unwrap();
+    let max_err_cpu = y_ref
+        .iter()
+        .zip(y_cq_cpu.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(max_err_cpu < 1e-5, "CustomQuant CPU quant_matmul err={max_err_cpu:e}");
+
+    // 6. Safe Minimal-VRAM GPU Check (< 2 MiB VRAM, 256 KiB workspace, immediately empty_cache!)
+    let gpu_id: u32 = std::env::var("SYNOP_SAFE_GPU_ID")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    if let Ok(cdev) = CudaDevice::open_device(gpu_id) {
+        let gpu = ComputeContext::cuda(cdev, 256 * 1024).unwrap();
+        assert_eq!(
+            resolve_domain_route(&gpu, OpDomainTag::LINALG, StorageFormat::Dense(ScalarDType::F32))
+                .unwrap(),
+            DomainRoute::NativeDevice
+        );
+        assert_eq!(
+            resolve_domain_route(
+                &gpu,
+                OpDomainTag::QUANT,
+                StorageFormat::BlockQuantized(QuantScheme::Nvfp4E2M1)
+            )
+            .unwrap(),
+            DomainRoute::NativeDevice
+        );
+        // CustomQuant & F128 auto-route via HostBridged without ANY vendor hardcoding!
+        assert_eq!(
+            resolve_domain_route(&gpu, OpDomainTag::QUANT, cq_fmt).unwrap(),
+            DomainRoute::HostBridged
+        );
+        assert_eq!(
+            resolve_domain_route(&gpu, OpDomainTag::LINALG, StorageFormat::Dense(ScalarDType::F128))
+                .unwrap(),
+            DomainRoute::HostBridged
+        );
+
+        let x_gpu = x_cpu.to_device(&cpu, &gpu).unwrap();
+        let w_cq_gpu = w_cq_cpu.to_device(&cpu, &gpu).unwrap();
+        let y_cq_gpu = quant_matmul(&gpu, &x_gpu, &w_cq_gpu)
+            .unwrap()
+            .to_f32_vec(&gpu)
+            .unwrap();
+        let gpu_diff = y_cq_cpu
+            .iter()
+            .zip(y_cq_gpu.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert_eq!(gpu_diff, 0.0, "CustomQuant CPU vs GPU diff={gpu_diff:e}");
+        gpu.allocator().empty_cache();
+        println!(
+            "[L0+L1 Unification CPU+GPU dev={gpu_id}] CustomQuant(0x8042) quant_matmul CPU err={max_err_cpu:e} | CPU↔GPU diff={gpu_diff:e} | ServiceMap+DomainRoute+OOT OpDomainTag OK"
+        );
+    } else {
+        println!(
+            "[L0+L1 Unification CPU-only] CustomQuant(0x8042) quant_matmul err={max_err_cpu:e} | ServiceMap+DomainRoute+OOT OpDomainTag OK"
+        );
+    }
 }

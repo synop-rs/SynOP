@@ -6,6 +6,46 @@ use core::fmt;
 use crate::quant::{QuantBlockSpec, QuantScheme};
 use crate::softfloat::{FloatSpec, NanEncoding, OverflowPolicy, SoftFloatError, ZeroPolicy};
 
+/// 2-byte open OOT custom quantization scheme identifier (`0x8000..=0xFFFF`).
+/// Mirrors `DeviceKind::OOT_BASE` and `OpCode::OOT_BASE` so external quantization formats
+/// (QuIP#, AQLM, NVFP6, custom 3-bit codecs) can plug into [`StorageFormat::CustomQuant`]
+/// without modifying `synop-dtype` core!
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CustomQuantId(pub u16);
+
+impl CustomQuantId {
+    pub const OOT_BASE: u16 = 0x8000;
+
+    pub const fn oot(vendor_scheme_id: u16) -> Result<Self, DTypeFormatError> {
+        if vendor_scheme_id == 0 || vendor_scheme_id >= Self::OOT_BASE {
+            Err(DTypeFormatError::InvalidCustomQuantId(vendor_scheme_id))
+        } else {
+            Ok(Self(Self::OOT_BASE | vendor_scheme_id))
+        }
+    }
+
+    pub const fn from_raw(raw: u16) -> Result<Self, DTypeFormatError> {
+        if raw < Self::OOT_BASE {
+            Err(DTypeFormatError::InvalidCustomQuantId(raw))
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    pub const fn vendor_scheme_id(self) -> u16 {
+        self.0 & !Self::OOT_BASE
+    }
+
+    pub const fn is_oot(self) -> bool {
+        self.0 >= Self::OOT_BASE
+    }
+}
+
 /// 8-byte canonical tensor storage format (Gate 0 §2.1 #1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StorageFormat {
@@ -14,9 +54,11 @@ pub enum StorageFormat {
     PackedSubByte(CompactFloatSpec),
     BitPacked1,
     CustomFloat(CompactFloatSpec),
+    CustomQuant(CustomQuantId),
 }
 
 const _: () = {
+    assert!(core::mem::size_of::<CustomQuantId>() == 2);
     assert!(core::mem::size_of::<StorageFormat>() == 8);
     assert!(core::mem::align_of::<StorageFormat>() == 4);
     assert!(core::mem::size_of::<ScalarDType>() == 1);
@@ -37,6 +79,7 @@ impl StorageFormat {
             Self::PackedSubByte(_) => SynopStorageFormatTag(SynopStorageFormatTag::PACKED_SUBBYTE),
             Self::BitPacked1 => SynopStorageFormatTag(SynopStorageFormatTag::BIT_PACKED1),
             Self::CustomFloat(_) => SynopStorageFormatTag(SynopStorageFormatTag::CUSTOM_FLOAT),
+            Self::CustomQuant(_) => SynopStorageFormatTag(SynopStorageFormatTag::CUSTOM_QUANT),
         }
     }
 
@@ -50,6 +93,13 @@ impl StorageFormat {
     pub const fn as_quant_scheme(self) -> Option<QuantScheme> {
         match self {
             Self::BlockQuantized(scheme) => Some(scheme),
+            _ => None,
+        }
+    }
+
+    pub const fn as_custom_quant(self) -> Option<CustomQuantId> {
+        match self {
+            Self::CustomQuant(id) => Some(id),
             _ => None,
         }
     }
@@ -89,7 +139,10 @@ impl StorageFormat {
         match self {
             Self::Dense(_) => true,
             Self::CustomFloat(spec) => !spec.is_sub_byte(),
-            Self::BlockQuantized(_) | Self::PackedSubByte(_) | Self::BitPacked1 => false,
+            Self::BlockQuantized(_)
+            | Self::PackedSubByte(_)
+            | Self::BitPacked1
+            | Self::CustomQuant(_) => false,
         }
     }
 
@@ -102,7 +155,7 @@ impl StorageFormat {
             Self::Dense(dt) => Some((dt.byte_size() * 8) as u8),
             Self::PackedSubByte(spec) | Self::CustomFloat(spec) => Some(spec.total_bits()),
             Self::BitPacked1 => Some(1),
-            Self::BlockQuantized(_) => None,
+            Self::BlockQuantized(_) | Self::CustomQuant(_) => None,
         }
     }
 
@@ -168,6 +221,17 @@ impl StorageFormat {
                     None => Err(DTypeFormatError::ByteSizeOverflow { numel }),
                 }
             }
+            Self::CustomQuant(id) => Err(DTypeFormatError::UnregisteredCustomQuant(id.raw())),
+        }
+    }
+
+    /// Runtime-aware byte size calculation supporting dynamically registered [`Self::CustomQuant`]
+    /// codecs via [`crate::quant::CustomQuantRegistry`] (with `std`), falling back to [`Self::checked_byte_size`].
+    #[cfg(any(test, feature = "std"))]
+    pub fn checked_byte_size_runtime(self, numel: u64) -> Result<u64, DTypeFormatError> {
+        match self {
+            Self::CustomQuant(id) => crate::quant::CustomQuantRegistry::checked_byte_size(id, numel),
+            other => other.checked_byte_size(numel),
         }
     }
 }
@@ -619,6 +683,7 @@ impl SynopStorageFormatTag {
     pub const BIT_PACKED1: u32 = 3;
     pub const CUSTOM_FLOAT: u32 = 4;
     pub const PACKED_SUBBYTE: u32 = 5;
+    pub const CUSTOM_QUANT: u32 = 6;
 
     pub const fn raw(self) -> u32 {
         self.0
@@ -994,6 +1059,8 @@ pub enum DTypeFormatError {
         numel: u64,
         align_elems: u64,
     },
+    InvalidCustomQuantId(u16),
+    UnregisteredCustomQuant(u16),
 }
 
 impl fmt::Display for DTypeFormatError {
@@ -1025,6 +1092,12 @@ impl fmt::Display for DTypeFormatError {
                     f,
                     "element count {numel} is not a multiple of alignment {align_elems}"
                 )
+            }
+            Self::InvalidCustomQuantId(raw) => {
+                write!(f, "invalid CustomQuantId: 0x{raw:04X} (expected OOT 0x8001..=0xFFFF)")
+            }
+            Self::UnregisteredCustomQuant(raw) => {
+                write!(f, "unregistered CustomQuantId: 0x{raw:04X}")
             }
         }
     }

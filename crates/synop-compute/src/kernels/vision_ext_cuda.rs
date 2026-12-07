@@ -1,6 +1,6 @@
 //! Priority 3A CUDA NVRTC Kernels for Vision Extensions (`interpolate_2d`, `pad_2d`, `grouped_dropout`).
 
-use synop_hal::{DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::kernels::cuda::cuda_zero_f32;
 use crate::kernels::vision_ext_cpu::{InterpolateMode, PadMode};
@@ -190,16 +190,12 @@ fn compile_v_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
-    ctx.get_or_compile_kernel(entry, |dev| {
-        let spec = KernelSpec::new(
-            entry,
-            entry,
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_VISION_EXT_SRC.as_bytes(),
-        );
-        dev.compile_kernel(&spec)
-    })
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_VISION_EXT_SRC.as_bytes(),
+    )
 }
 
 pub fn cuda_interpolate_2d_fwd_f32(

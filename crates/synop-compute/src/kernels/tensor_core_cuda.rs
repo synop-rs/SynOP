@@ -3,7 +3,7 @@
 //! `tril`/`triu`, Axis Reductions (`sum`/`mean`/`max`/`min`/`var`/`logsumexp`/`cumsum`/`topk`),
 //! and N-D `permute`, `cat`, `slice`, `gather`, `scatter_add`, `index_select` (Forward + Backward).
 
-use synop_hal::{DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::kernels::cuda::cuda_zero_f32;
 use crate::kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan, CmpOp, UnaryMathOp};
@@ -588,16 +588,12 @@ fn compile_tc_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
-    ctx.get_or_compile_kernel(entry, |dev| {
-        let spec = KernelSpec::new(
-            entry,
-            entry,
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_TENSOR_CORE_SRC.as_bytes(),
-        );
-        dev.compile_kernel(&spec)
-    })
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_TENSOR_CORE_SRC.as_bytes(),
+    )
 }
 
 fn upload_bcast_meta(ctx: &ComputeContext, plan: &BroadcastPlan) -> ComputeResult<DenseTensor> {

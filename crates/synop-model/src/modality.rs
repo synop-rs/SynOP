@@ -105,6 +105,10 @@ impl ModalityHash {
                 h.update_u32(5);
                 h.update_u32(cf.total_bits() as u32);
             }
+            StorageFormat::CustomQuant(cq) => {
+                h.update_u32(6);
+                h.update_u32(cq.raw() as u32);
+            }
         }
         h.update(raw_bytes);
         Self {

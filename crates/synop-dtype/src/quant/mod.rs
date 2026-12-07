@@ -1,10 +1,14 @@
 //! Quantization specifications, block codecs, microscaling, weight-only formats, and golden oracle (`006`–`009`).
 
+pub mod custom;
 pub mod extended_llm;
 pub mod gguf;
 pub mod microscaling;
 pub mod spec;
 pub mod weight_only;
+
+#[cfg(any(test, feature = "std"))]
+pub use custom::{CustomQuantEntry, CustomQuantRegistry};
 
 pub use extended_llm::{
     decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, BnbFp4Codec, GgufIq1SCodec, GgufIq3XxsCodec,

@@ -29,8 +29,8 @@ pub use bitpacked::{
     SurrogateKind, SurrogateParams,
 };
 pub use format::{
-    AccumulationPolicyTable, CastKind, CompactFloatSpec, DTypeCategory, DTypeFormatError,
-    ScalarDType, StorageFormat, SynopDTypeTag, SynopStorageFormatTag,
+    AccumulationPolicyTable, CastKind, CompactFloatSpec, CustomQuantId, DTypeCategory,
+    DTypeFormatError, ScalarDType, StorageFormat, SynopDTypeTag, SynopStorageFormatTag,
 };
 pub use fp8::{
     F8E3M4, F8E4M3, F8E4M3B11FNUZ, F8E4M3FN, F8E4M3FNUZ, F8E5M2, F8E5M2FNUZ, F8E5M3FNU, F8E8M0FNU,
@@ -40,6 +40,8 @@ pub use quad_and_element::{
     cast_dense_bytes, read_dense_elem_c128, write_dense_elem_c128, Complex256, Complex32, QInt32,
     QInt8, QUInt8, ScalarElement, F128,
 };
+#[cfg(any(test, feature = "std"))]
+pub use quant::{CustomQuantEntry, CustomQuantRegistry};
 pub use quant::{
     decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, AmaxComputeAlgo, AwqInt4Codec, BitNet158Codec,
     BlockAlignmentGuard, BnbFp4Codec, DelayedAmaxCalculator, GgufBlockCodec, GgufCodecError,

@@ -20,9 +20,9 @@ pub mod vision_ext_ops;
 
 pub use allocator::{CachingAllocator, PooledBuffer};
 pub use backend::{
-    copy_back_inplace, matmul_typed, quant_matmul, resolve_dispatch_mode, shared_cpu_bridge_ctx,
-    BackendCapabilities, BackendRegistry, ComputeBackend, CpuBackend, CudaBackend,
-    DomainDispatchMode,
+    copy_back_inplace, matmul_typed, quant_matmul, resolve_dispatch_mode, resolve_domain_route,
+    shared_cpu_bridge_ctx, BackendCapabilities, BackendRegistry, ComputeBackend, CpuBackend,
+    CudaBackend, DomainDispatchMode, DomainRoute,
 };
 pub use dtype_ops::promote_dtypes;
 pub use kernels::optim_cpu::LossReduction;
@@ -48,7 +48,9 @@ pub use specialized_ops::{
     sparse_conv3d_rulebook_bwd, spectral_conv1d, spectral_conv1d_bwd, spherical_harmonics_l012,
     ssm_scan, ssm_scan_bwd, triplet_margin_loss_fwd_bwd,
 };
-pub use tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0};
+pub use tensor::{
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0, ServiceInitMap,
+};
 pub use tensor_core_ops::{
     argmax_dim, binary_broadcast, binary_broadcast_bwd, cat_dim, cmp_broadcast, cumsum_dim,
     gather_dim, index_select, index_select_bwd, logsumexp_dim, logsumexp_dim_bwd, masked_fill,

@@ -3,7 +3,7 @@
 //! - GPU `unscale_and_check_finite` (`GradScaler` overflow guard)
 //! - GPU `PReLU`, `LogSoftmax`, `GeGLU` (Forward + Backward)
 
-use synop_hal::{DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::kernels::cuda::cuda_zero_f32;
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
@@ -363,16 +363,12 @@ fn compile_opt_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
-    ctx.get_or_compile_kernel(entry, |dev| {
-        let spec = KernelSpec::new(
-            entry,
-            entry,
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_OPTIM_EXT_SRC.as_bytes(),
-        );
-        dev.compile_kernel(&spec)
-    })
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_OPTIM_EXT_SRC.as_bytes(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

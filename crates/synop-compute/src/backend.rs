@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use synop_dtype::{QuantScheme, ScalarDType, StorageFormat};
 use synop_hal::{CopyEndpoint, DeviceKind};
+use synop_opschema::{FeatureGateMask, OpDomainTag};
 
 use crate::dtype_ops::{
     cpu_binary_broadcast_typed, cpu_cast_dense, cpu_matmul_typed, cpu_quant_matmul,
@@ -29,16 +30,20 @@ use crate::kernels::tensor_core_cpu::{
 use crate::kernels::tensor_core_cuda::{cuda_binary_bcast_fwd_f32, cuda_reduce_sum_mean_f32};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
-/// Compact capability bitmask advertised by a [`ComputeBackend`].
+/// Compact capability summary advertised by a [`ComputeBackend`], directly coupled to
+/// Layer 0 [`synop_opschema::FeatureGateMask`] and [`ScalarDType`]/[`QuantScheme`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BackendCapabilities {
     /// Bitmask over `ScalarDType as u8` (`0..=63`) natively accelerated without cast fallback.
     pub native_dtypes: u64,
     /// Bitmask over supported quantized schemes (`1u64 << (scheme_idx)`).
     pub native_quants: u64,
+    /// Layer 0 orthogonal feature gates supported natively by this backend.
+    pub feature_gates: FeatureGateMask,
     pub supports_graph_capture: bool,
     pub supports_mixed_f32_accum: bool,
     pub supports_tensor_cores: bool,
+    pub supports_custom_quant: bool,
 }
 
 impl BackendCapabilities {
@@ -56,12 +61,23 @@ impl BackendCapabilities {
     }
 }
 
-/// Dispatch routing mode for high-level domain ops (`conv2d`, `sdpa`, `rmsnorm`, `optim`, `fft`, etc.).
+/// Vendor-neutral Layer 0-driven domain dispatch decision for `(DeviceKind, OpDomainTag, StorageFormat)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DomainRoute {
+    /// Execute natively on host CPU memory.
+    NativeHost,
+    /// Execute natively on the accelerator device (CUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT).
+    NativeDevice,
+    /// Transparent Host-Bridge fallback for unsupported `(OpDomainTag, StorageFormat)` combinations.
+    HostBridged,
+}
+
+/// Legacy compatibility dispatch mode for internal ops (projected directly from [`DomainRoute`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DomainDispatchMode {
     /// Execute via built-in multi-core CPU kernels directly on host memory.
     NativeCpu,
-    /// Execute via built-in CUDA NVRTC / cuBLASLt / cuFFT kernels directly on GPU VRAM.
+    /// Execute via built-in accelerator GPU kernels directly on device VRAM.
     NativeCuda,
     /// External / OOT backend fallback: transparently bridge tensors to the shared CPU bridge,
     /// run the op, and copy results back to the target device.
@@ -111,6 +127,30 @@ pub trait ComputeBackend: Send + Sync + 'static {
     fn device_kind(&self) -> DeviceKind;
     fn name(&self) -> &'static str;
     fn capabilities(&self) -> BackendCapabilities;
+
+    /// Layer 0 feature gate mask advertised by this backend.
+    fn feature_gates(&self) -> FeatureGateMask {
+        self.capabilities().feature_gates
+    }
+
+    /// Declares whether this backend natively accelerates `(domain, format)` without Host-Bridge.
+    /// Defaults to `false` so OOT plugins only need to advertise the exact pairs they accelerate!
+    fn supports_domain(&self, _domain: OpDomainTag, _format: StorageFormat) -> bool {
+        false
+    }
+
+    /// Vendor-neutral Layer 0-driven dispatch route for `(domain, format)`.
+    fn dispatch_route(&self, domain: OpDomainTag, format: StorageFormat) -> DomainRoute {
+        if self.supports_domain(domain, format) {
+            if self.device_kind() == DeviceKind::CPU {
+                DomainRoute::NativeHost
+            } else {
+                DomainRoute::NativeDevice
+            }
+        } else {
+            DomainRoute::HostBridged
+        }
+    }
 
     /// High-level domain op routing (`NativeCpu`, `NativeCuda`, or `HostBridged` for external plugins).
     fn domain_dispatch_mode(&self) -> DomainDispatchMode {
@@ -211,10 +251,31 @@ impl ComputeBackend for CpuBackend {
         BackendCapabilities {
             native_dtypes: dt_mask,
             native_quants: (1u64 << QuantScheme::ALL.len()) - 1,
+            feature_gates: FeatureGateMask::OPS_CORE
+                .union(FeatureGateMask::OPS_LINALG)
+                .union(FeatureGateMask::OPS_SDPA)
+                .union(FeatureGateMask::OPS_SPARSE_GRAPH)
+                .union(FeatureGateMask::OPS_SPATIAL_INDEX)
+                .union(FeatureGateMask::OPS_DEFORMABLE)
+                .union(FeatureGateMask::OPS_EVENT_DRIVEN)
+                .union(FeatureGateMask::OPS_SPECTRAL)
+                .union(FeatureGateMask::OPS_TEMPORAL_SCAN)
+                .union(FeatureGateMask::OPS_SCAN_SORT)
+                .union(FeatureGateMask::OPS_RAGGED_EMBED)
+                .union(FeatureGateMask::DTYPE_FP8)
+                .union(FeatureGateMask::DTYPE_QUANT_GGUF)
+                .union(FeatureGateMask::DTYPE_QUANT_MXFP4)
+                .union(FeatureGateMask::DTYPE_BITPACKED1)
+                .union(FeatureGateMask::DTYPE_COMPLEX)
+                .union(FeatureGateMask::DTYPE_CUSTOM_QUANT),
             supports_graph_capture: false,
             supports_mixed_f32_accum: true,
             supports_tensor_cores: false,
+            supports_custom_quant: true,
         }
+    }
+    fn supports_domain(&self, domain: OpDomainTag, _format: StorageFormat) -> bool {
+        domain.is_core()
     }
     fn domain_dispatch_mode(&self) -> DomainDispatchMode {
         DomainDispatchMode::NativeCpu
@@ -344,9 +405,42 @@ impl ComputeBackend for CudaBackend {
         BackendCapabilities {
             native_dtypes: dt_mask,
             native_quants: 0b11111, // NVFP4, MXFP4, NF4, BnbFp4, HqqInt4 native GPU fused
+            feature_gates: FeatureGateMask::OPS_CORE
+                .union(FeatureGateMask::OPS_LINALG)
+                .union(FeatureGateMask::OPS_SDPA)
+                .union(FeatureGateMask::OPS_SPARSE_GRAPH)
+                .union(FeatureGateMask::OPS_SPATIAL_INDEX)
+                .union(FeatureGateMask::OPS_DEFORMABLE)
+                .union(FeatureGateMask::OPS_EVENT_DRIVEN)
+                .union(FeatureGateMask::OPS_SPECTRAL)
+                .union(FeatureGateMask::OPS_TEMPORAL_SCAN)
+                .union(FeatureGateMask::OPS_SCAN_SORT)
+                .union(FeatureGateMask::OPS_RAGGED_EMBED)
+                .union(FeatureGateMask::DTYPE_QUANT_MXFP4),
             supports_graph_capture: true,
             supports_mixed_f32_accum: true,
             supports_tensor_cores: true,
+            supports_custom_quant: false, // OOT CustomQuant auto-routes via Host-Bridge!
+        }
+    }
+    fn supports_domain(&self, domain: OpDomainTag, format: StorageFormat) -> bool {
+        if !domain.is_core() {
+            return false;
+        }
+        match format {
+            StorageFormat::Dense(dt) => self.capabilities().supports_dtype(dt),
+            StorageFormat::BlockQuantized(qs) => matches!(
+                qs,
+                QuantScheme::Nvfp4E2M1
+                    | QuantScheme::Mxfp4E2M1
+                    | QuantScheme::Nf4
+                    | QuantScheme::BnbFp4
+                    | QuantScheme::HqqInt4
+            ),
+            StorageFormat::PackedSubByte(_) => true,
+            StorageFormat::BitPacked1 | StorageFormat::CustomFloat(_) | StorageFormat::CustomQuant(_) => {
+                false
+            }
         }
     }
     fn domain_dispatch_mode(&self) -> DomainDispatchMode {
@@ -534,6 +628,18 @@ impl BackendRegistry {
             .map(|g| g.keys().copied().collect())
             .unwrap_or_default()
     }
+}
+
+/// Resolves the vendor-neutral Layer 0-driven [`DomainRoute`] for `(ctx, domain, format)`.
+#[inline]
+pub fn resolve_domain_route(
+    ctx: &ComputeContext,
+    domain: OpDomainTag,
+    format: StorageFormat,
+) -> ComputeResult<DomainRoute> {
+    Ok(BackendRegistry::global()
+        .get(ctx.device_kind())?
+        .dispatch_route(domain, format))
 }
 
 /// Resolves the [`DomainDispatchMode`] for `ctx` via [`BackendRegistry`] (zero hardcoded `DeviceKind::CUDA`).

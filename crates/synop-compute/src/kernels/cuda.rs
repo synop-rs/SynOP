@@ -2,7 +2,7 @@
 //! + `cuBLASLt` Tensor Core GEMM dispatch.
 
 use synop_dtype::ScalarDType;
-use synop_hal::{DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
@@ -956,16 +956,12 @@ fn compile_cuda_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
-    ctx.get_or_compile_kernel(entry, |dev| {
-        let spec = KernelSpec::new(
-            entry,
-            entry,
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_L1_KERNELS_SRC.as_bytes(),
-        );
-        dev.compile_kernel(&spec)
-    })
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_L1_KERNELS_SRC.as_bytes(),
+    )
 }
 
 pub fn cuda_rmsnorm_f32(

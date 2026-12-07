@@ -2518,6 +2518,7 @@ pub enum QuantCodecError {
         numel: u64,
     },
     EncodeUnsupported(QuantScheme),
+    UnregisteredCustomQuant(u16),
 }
 
 impl From<QuantSpecError> for QuantCodecError {
@@ -2591,6 +2592,9 @@ impl fmt::Display for QuantCodecError {
                 write!(f, "quantized byte size overflow for {numel} elements")
             }
             Self::EncodeUnsupported(s) => write!(f, "encoding unsupported for {s:?}"),
+            Self::UnregisteredCustomQuant(id) => {
+                write!(f, "unregistered OOT CustomQuantId(0x{id:04X})")
+            }
         }
     }
 }

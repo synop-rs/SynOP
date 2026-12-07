@@ -68,6 +68,18 @@ impl OpCode {
             None
         }
     }
+
+    /// Computes the domain tag for ANY valid [`OpCode`] (core `1..=14` OR [`OpDomainTag::OOT_GENERIC`]
+    /// for out-of-tree operators `>= 0x8000`).
+    pub const fn domain(self) -> Option<OpDomainTag> {
+        if self.is_core() {
+            self.core_domain()
+        } else if self.is_oot() {
+            Some(OpDomainTag::OOT_GENERIC)
+        } else {
+            None
+        }
+    }
 }
 
 /// 2/9 — Immutable fixed-bit operator semantics bitmask (bits `0..=16`).
@@ -156,6 +168,23 @@ impl OpDomainTag {
     pub const SCAN_SORT: Self = Self(13);
     pub const RAGGED_EMBED: Self = Self(14);
     pub const OOT_BASE: u16 = 0x8000;
+    pub const OOT_GENERIC: Self = Self(0x8000);
+
+    pub const fn oot(vendor_domain: u16) -> Result<Self, OpSchemaError> {
+        if vendor_domain == 0 || vendor_domain >= Self::OOT_BASE {
+            Err(OpSchemaError::InvalidDomainTag(vendor_domain))
+        } else {
+            Ok(Self(Self::OOT_BASE | vendor_domain))
+        }
+    }
+
+    pub const fn oot_vendor_domain(self) -> Option<u16> {
+        if self.is_oot() {
+            Some(self.0 & !Self::OOT_BASE)
+        } else {
+            None
+        }
+    }
 
     pub const fn raw(self) -> u16 {
         self.0
@@ -214,6 +243,7 @@ impl FeatureGateMask {
     pub const DTYPE_QUANT_MXFP4: Self = Self(1 << 18);
     pub const DTYPE_BITPACKED1: Self = Self(1 << 19);
     pub const DTYPE_COMPLEX: Self = Self(1 << 20);
+    pub const DTYPE_CUSTOM_QUANT: Self = Self(1 << 21);
     // Mode Axis [32..47]
     pub const MODE_TRAIN: Self = Self(1 << 32);
     pub const MODE_INSPECT: Self = Self(1 << 33);
@@ -481,6 +511,7 @@ pub enum OpSchemaError {
     UnknownFlagsBits(u64),
     InvalidHandleZero(&'static str),
     InvalidDeviceKind(u32),
+    InvalidDomainTag(u16),
     NegativeConcreteDim(i64),
     InvalidSymDimTag(i64),
     SymDimOverflow,
@@ -519,6 +550,7 @@ impl fmt::Display for OpSchemaError {
             Self::UnknownFlagsBits(bits) => write!(f, "unknown OpFlags bits: 0x{bits:016x}"),
             Self::InvalidHandleZero(ty) => write!(f, "{ty} handle cannot be zero"),
             Self::InvalidDeviceKind(k) => write!(f, "invalid DeviceKind({k})"),
+            Self::InvalidDomainTag(d) => write!(f, "invalid OpDomainTag(0x{d:04x})"),
             Self::NegativeConcreteDim(v) => write!(f, "negative concrete SymDim({v})"),
             Self::InvalidSymDimTag(v) => write!(f, "invalid SymDim tag bits: 0x{:016x}", v as u64),
             Self::SymDimOverflow => write!(f, "SymDim arithmetic overflow"),

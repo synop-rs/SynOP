@@ -425,6 +425,22 @@ pub fn cpu_quant_matmul(
                 }
             }
         }
+        StorageFormat::CustomQuant(id) => {
+            let raw = w_quant.to_raw_bytes(ctx)?;
+            let scales = w_quant.quant_scales_to_vec(ctx)?;
+            let mut dec = vec![0.0f32; n * k];
+            synop_dtype::CustomQuantRegistry::decode_to_f32(id, &raw, &scales, &mut dec)
+                .map_err(|_| ComputeError::InvalidArgument("custom quant_matmul decode failed"))?;
+            for row in 0..m {
+                for col in 0..n {
+                    let mut acc = 0.0f64;
+                    for p in 0..k {
+                        acc += x_f32[row * k + p] as f64 * dec[col * k + p] as f64;
+                    }
+                    y[row * n + col] = acc as f32;
+                }
+            }
+        }
         StorageFormat::Dense(_) => {
             return cpu_matmul_typed(ctx, x, w_quant, true);
         }

@@ -1,7 +1,7 @@
 //! Universal CUDA NVRTC Kernels (Forward + Backward) matching `universal_cpu.rs` bit-for-bit
 //! on NVIDIA GPUs (RTX 6000 Ada SM 8.9+), with zero host fallbacks.
 
-use synop_hal::{DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::kernels::universal_cpu::ActivationOp;
 use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
@@ -989,16 +989,12 @@ fn compile_u_fn(
     ctx: &ComputeContext,
     entry: &'static str,
 ) -> ComputeResult<std::sync::Arc<dyn synop_hal::CompiledKernel>> {
-    ctx.get_or_compile_kernel(entry, |dev| {
-        let spec = KernelSpec::new(
-            entry,
-            entry,
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_UNIVERSAL_KERNELS_SRC.as_bytes(),
-        );
-        dev.compile_kernel(&spec)
-    })
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_UNIVERSAL_KERNELS_SRC.as_bytes(),
+    )
 }
 
 pub fn cuda_activation_fwd_f32(

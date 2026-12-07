@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use synop_dtype::{QuantScheme, ScalarDType};
-use synop_hal::{CompiledKernel, DeviceBuffer, DeviceKind, KernelArgs, KernelSpec, LaunchGrid};
+use synop_hal::{CompiledKernel, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan};
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
@@ -347,16 +347,12 @@ __global__ void synop_dt_quant_matmul_f32(
 "#;
 
 fn compile_dt_fn(ctx: &ComputeContext, entry: &'static str) -> ComputeResult<Arc<dyn CompiledKernel>> {
-    ctx.get_or_compile_kernel(entry, |dev| {
-        let spec = KernelSpec::new(
-            entry,
-            entry,
-            DeviceKind::CUDA,
-            KernelSpec::FMT_CUDA_NVRTC_SRC,
-            CUDA_MULTI_DTYPE_SRC.as_bytes(),
-        );
-        dev.compile_kernel(&spec)
-    })
+    ctx.get_or_compile_source(
+        entry,
+        entry,
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        CUDA_MULTI_DTYPE_SRC.as_bytes(),
+    )
 }
 
 /// Maps GPU-native scalar types to the NVRTC kernel type code (`0..=12`).

@@ -1,18 +1,20 @@
 //! L1 `ComputeContext` & `DenseTensor`:
 //! Device-agnostic tensor storage backed by `CachingAllocator` + `synop-opschema` `TensorMetaSpec`
-//! with cached `CudaBlasService` and compiled NVRTC kernel cache.
+//! with an open `TypeId`-keyed `ServiceMap` (zero vendor-locked struct fields) and unified multi-IR
+//! compiled kernel cache.
 
+use core::any::{Any, TypeId};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 use synop_dtype::{
-    cast_dense_bytes, decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, QuantBlockRegistry, QuantScheme,
-    RoundingMode, ScalarDType, ScalarElement, StorageFormat,
+    cast_dense_bytes, decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, CustomQuantId, CustomQuantRegistry,
+    QuantBlockRegistry, QuantScheme, RoundingMode, ScalarDType, ScalarElement, StorageFormat,
 };
 use synop_hal::{
     CompiledKernel, CopyEndpoint, CpuDevice, CudaBlasService, CudaDevice, CudaFftService,
     DeviceBuffer, DeviceHandle, DeviceKind, ExecutionContext, ExecutionStream, HalError,
-    HardwareDevice, StreamLeaseKind, StreamPriority,
+    HardwareDevice, KernelSpec, StreamLeaseKind, StreamPriority,
 };
 use synop_opschema::{LayoutContract, OpSchemaError, TensorMetaSpec, TensorShapeSpec};
 
@@ -52,36 +54,60 @@ impl std::error::Error for ComputeError {}
 
 pub type ComputeResult<T> = Result<T, ComputeError>;
 
-/// Per-device execution context owning stream, caching block allocator, optional `CudaBlasService`,
-/// and compiled GPU kernel cache.
+/// Per-device execution context owning stream, caching block allocator, open `TypeId`-keyed
+/// `ServiceMap` (zero vendor-specific fields!), and unified multi-IR kernel cache.
 pub struct ComputeContext {
     device: Arc<dyn HardwareDevice>,
-    cpu_dev: Option<Arc<CpuDevice>>,
-    cuda_dev: Option<Arc<CudaDevice>>,
-    cuda_blas: Option<Arc<CudaBlasService>>,
-    cuda_fft: Option<Arc<CudaFftService>>,
+    /// Immutable construction-time services: 0-lock O(1) `&Arc<T>` access for hot-path BLAS/FFT/Device services.
+    init_services: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    /// Runtime-extensible service map for lazy vendor/OOT services (`CudaSolverHandle`, `RocBlas`, `MetalMps`, OOT).
+    dynamic_services: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     stream: Arc<dyn ExecutionStream>,
     allocator: Arc<CachingAllocator>,
     exec: ExecutionContext,
-    kernel_cache: Mutex<HashMap<&'static str, Arc<dyn CompiledKernel>>>,
+    /// Unified multi-IR compiled kernel cache keyed by `(name, format_tag)` (NVRTC, HIPRTC, MSL, SPIR-V, OOT).
+    kernel_cache: RwLock<HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>>,
+}
+
+/// Builder helper for registering immutable construction-time services on [`ComputeContext`].
+#[derive(Default)]
+pub struct ServiceInitMap {
+    inner: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+}
+
+impl ServiceInitMap {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert<T: Send + Sync + 'static>(&mut self, service: Arc<T>) {
+        self.inner.insert(TypeId::of::<T>(), Box::new(service));
+    }
 }
 
 impl ComputeContext {
     /// Creates a device-agnostic compute context for ANY [`HardwareDevice`] — including
     /// ROCm, Metal, Vulkan, TPU, NPU, or external developer OOT custom accelerators (`DeviceKind::Oot`).
     pub fn from_device(dev: Arc<dyn HardwareDevice>) -> ComputeResult<Arc<Self>> {
-        let stream = dev.create_stream(StreamPriority::Normal, StreamLeaseKind::Dedicated, None)?;
+        Self::from_device_with_services(dev, StreamPriority::Normal, ServiceInitMap::new())
+    }
+
+    /// Creates a device-agnostic compute context with pre-registered 0-lock vendor/OOT services.
+    pub fn from_device_with_services(
+        dev: Arc<dyn HardwareDevice>,
+        priority: StreamPriority,
+        services: ServiceInitMap,
+    ) -> ComputeResult<Arc<Self>> {
+        let stream = dev.create_stream(priority, StreamLeaseKind::Dedicated, None)?;
         let allocator = CachingAllocator::new(Arc::clone(&dev));
         Ok(Arc::new(Self {
             device: dev,
-            cpu_dev: None,
-            cuda_dev: None,
-            cuda_blas: None,
-            cuda_fft: None,
+            init_services: services.inner,
+            dynamic_services: RwLock::new(HashMap::new()),
             stream,
             allocator,
             exec: ExecutionContext::DEFAULT,
-            kernel_cache: Mutex::new(HashMap::new()),
+            kernel_cache: RwLock::new(HashMap::new()),
         }))
     }
 
@@ -89,40 +115,26 @@ impl ComputeContext {
     pub fn cpu(num_threads: usize) -> ComputeResult<Arc<Self>> {
         let cpu = CpuDevice::with_threads(0, num_threads);
         let dev: Arc<dyn HardwareDevice> = Arc::clone(&cpu) as Arc<dyn HardwareDevice>;
-        let stream = dev.create_stream(StreamPriority::Normal, StreamLeaseKind::Dedicated, None)?;
-        let allocator = CachingAllocator::new(Arc::clone(&dev));
-        Ok(Arc::new(Self {
-            device: dev,
-            cpu_dev: Some(cpu),
-            cuda_dev: None,
-            cuda_blas: None,
-            cuda_fft: None,
-            stream,
-            allocator,
-            exec: ExecutionContext::DEFAULT,
-            kernel_cache: Mutex::new(HashMap::new()),
-        }))
+        let mut services = ServiceInitMap::new();
+        services.insert(cpu);
+        Self::from_device_with_services(dev, StreamPriority::Normal, services)
     }
 
     /// Creates a CUDA GPU compute context with a lightweight cuBLASLt workspace (default 2 MiB)
-    /// and a cached `CudaFftService` (`libcufft.so.11`) for `O(L log L)` spectral operators.
+    /// and a cached `CudaFftService` (`libcufft.so.11`), stored inside the open `ServiceMap`.
     pub fn cuda(cuda_dev: Arc<CudaDevice>, blas_workspace_bytes: usize) -> ComputeResult<Arc<Self>> {
         let cuda_blas = CudaBlasService::new(&cuda_dev, blas_workspace_bytes)?;
         let cuda_fft = CudaFftService::new(&cuda_dev).ok().flatten();
         let dev: Arc<dyn HardwareDevice> = Arc::clone(&cuda_dev) as Arc<dyn HardwareDevice>;
-        let stream = dev.create_stream(StreamPriority::High, StreamLeaseKind::Dedicated, None)?;
-        let allocator = CachingAllocator::new(Arc::clone(&dev));
-        Ok(Arc::new(Self {
-            device: dev,
-            cpu_dev: None,
-            cuda_dev: Some(cuda_dev),
-            cuda_blas,
-            cuda_fft,
-            stream,
-            allocator,
-            exec: ExecutionContext::DEFAULT,
-            kernel_cache: Mutex::new(HashMap::new()),
-        }))
+        let mut services = ServiceInitMap::new();
+        services.insert(cuda_dev);
+        if let Some(blas) = cuda_blas {
+            services.insert(blas);
+        }
+        if let Some(fft) = cuda_fft {
+            services.insert(fft);
+        }
+        Self::from_device_with_services(dev, StreamPriority::High, services)
     }
 
     pub fn device(&self) -> &Arc<dyn HardwareDevice> {
@@ -137,20 +149,74 @@ impl ComputeContext {
         self.device.handle().kind
     }
 
+    /// Zero-lock O(1) lookup of an immutable construction-time service by concrete type `T`.
+    #[inline]
+    pub fn service_ref<T: Send + Sync + 'static>(&self) -> Option<&Arc<T>> {
+        self.init_services
+            .get(&TypeId::of::<T>())
+            .and_then(|b| b.downcast_ref::<Arc<T>>())
+    }
+
+    /// Looks up a service by concrete type `T` across both construction-time and dynamic services.
+    pub fn service<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        if let Some(s) = self.service_ref::<T>() {
+            return Some(Arc::clone(s));
+        }
+        self.dynamic_services
+            .read()
+            .expect("dynamic_services poisoned")
+            .get(&TypeId::of::<T>())
+            .and_then(|a| Arc::clone(a).downcast::<T>().ok())
+    }
+
+    /// Registers or replaces a runtime-extensible service on this context (zero vendor coupling!).
+    pub fn register_service<T: Send + Sync + 'static>(&self, service: Arc<T>) {
+        self.dynamic_services
+            .write()
+            .expect("dynamic_services poisoned")
+            .insert(TypeId::of::<T>(), service);
+    }
+
+    /// Returns an existing service `T` or lazily initializes and caches it once on this context.
+    pub fn get_or_init_service<T, F>(&self, init: F) -> ComputeResult<Arc<T>>
+    where
+        T: Send + Sync + 'static,
+        F: FnOnce(&ComputeContext) -> ComputeResult<Arc<T>>,
+    {
+        if let Some(hit) = self.service::<T>() {
+            return Ok(hit);
+        }
+        let created = init(self)?;
+        let mut guard = self
+            .dynamic_services
+            .write()
+            .expect("dynamic_services poisoned");
+        let entry = guard
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::clone(&created) as Arc<dyn Any + Send + Sync>);
+        Ok(Arc::clone(entry)
+            .downcast::<T>()
+            .expect("TypeId mismatch in dynamic_services"))
+    }
+
+    #[inline]
     pub fn cpu_device(&self) -> Option<&Arc<CpuDevice>> {
-        self.cpu_dev.as_ref()
+        self.service_ref::<CpuDevice>()
     }
 
+    #[inline]
     pub fn cuda_device(&self) -> Option<&Arc<CudaDevice>> {
-        self.cuda_dev.as_ref()
+        self.service_ref::<CudaDevice>()
     }
 
+    #[inline]
     pub fn cuda_blas(&self) -> Option<&Arc<CudaBlasService>> {
-        self.cuda_blas.as_ref()
+        self.service_ref::<CudaBlasService>()
     }
 
+    #[inline]
     pub fn cuda_fft(&self) -> Option<&Arc<CudaFftService>> {
-        self.cuda_fft.as_ref()
+        self.service_ref::<CudaFftService>()
     }
 
     pub fn stream(&self) -> &Arc<dyn ExecutionStream> {
@@ -170,6 +236,29 @@ impl ComputeContext {
         Ok(())
     }
 
+    /// Unified multi-IR kernel cache: compiles `src` for `self.device_kind()` + `format_tag`
+    /// (NVRTC, HIPRTC, Metal MSL, SPIR-V, PTX, or OOT binary) once and reuses it across calls.
+    pub fn get_or_compile_source(
+        &self,
+        name: &'static str,
+        entry: &'static str,
+        format_tag: u8,
+        src: &[u8],
+    ) -> ComputeResult<Arc<dyn CompiledKernel>> {
+        let key = (name, format_tag);
+        {
+            let guard = self.kernel_cache.read().expect("kernel_cache poisoned");
+            if let Some(k) = guard.get(&key) {
+                return Ok(Arc::clone(k));
+            }
+        }
+        let spec = KernelSpec::new(name, entry, self.device_kind(), format_tag, src);
+        let compiled: Arc<dyn CompiledKernel> = Arc::from(self.device.compile_kernel(&spec)?);
+        let mut guard = self.kernel_cache.write().expect("kernel_cache poisoned");
+        let entry_ref = guard.entry(key).or_insert_with(|| Arc::clone(&compiled));
+        Ok(Arc::clone(entry_ref))
+    }
+
     pub fn get_or_compile_kernel<F>(
         &self,
         key: &'static str,
@@ -178,15 +267,18 @@ impl ComputeContext {
     where
         F: FnOnce(&dyn HardwareDevice) -> HalErrorOrKernel,
     {
+        let cache_key = (key, 0u8);
         {
-            let guard = self.kernel_cache.lock().expect("kernel_cache poisoned");
-            if let Some(k) = guard.get(key) {
+            let guard = self.kernel_cache.read().expect("kernel_cache poisoned");
+            if let Some(k) = guard.get(&cache_key) {
                 return Ok(Arc::clone(k));
             }
         }
         let compiled: Arc<dyn CompiledKernel> = Arc::from(build(self.device.as_ref())?);
-        let mut guard = self.kernel_cache.lock().expect("kernel_cache poisoned");
-        let entry = guard.entry(key).or_insert_with(|| Arc::clone(&compiled));
+        let mut guard = self.kernel_cache.write().expect("kernel_cache poisoned");
+        let entry = guard
+            .entry(cache_key)
+            .or_insert_with(|| Arc::clone(&compiled));
         Ok(Arc::clone(entry))
     }
 }
@@ -261,7 +353,7 @@ impl DenseTensor {
             .contiguous_strides()
             .ok_or(ComputeError::InvalidArgument("symbolic shape unsupported"))?;
         let byte_len = format
-            .checked_byte_size(numel as u64)
+            .checked_byte_size_runtime(numel as u64)
             .map_err(|_| ComputeError::InvalidArgument("unaligned or overflowing StorageFormat byte size"))?
             as usize;
         let storage = ctx.allocator().allocate(byte_len, 256)?;
@@ -519,7 +611,46 @@ impl DenseTensor {
         Self::from_raw_bytes(ctx, &dims_v, StorageFormat::fp4_e2m1_x2(), &packed)
     }
 
-    /// Dequantizes ANY `BlockQuantized(QuantScheme)` or `PackedSubByte(FP4_E2M1)` tensor to ANY dense `ScalarDType`.
+    /// Quantizes any dense tensor into an externally registered OOT [`CustomQuantId`] format
+    /// via Layer 0 [`CustomQuantRegistry`] (zero modifications to core crates required!).
+    pub fn quantize_custom(&self, ctx: &ComputeContext, id: CustomQuantId) -> ComputeResult<Self> {
+        let entry = CustomQuantRegistry::lookup(id)
+            .ok_or(ComputeError::InvalidArgument("unregistered CustomQuantId"))?;
+        let f32_vals = self.to_f32_lossy_vec(ctx)?;
+        let codec = &entry.codec;
+        let q_len = codec
+            .required_dst_bytes(self.numel)
+            .map_err(|_| ComputeError::InvalidArgument("tensor numel not aligned to CustomQuant block_elements"))?;
+        let s_len = codec
+            .required_scale_f32s(self.numel)
+            .map_err(|_| ComputeError::InvalidArgument("custom quant scale count error"))?;
+        let mut qbuf = vec![0u8; q_len];
+        let mut sbuf_host = vec![0.0f32; s_len];
+        codec
+            .encode_from_f32(&f32_vals, &mut qbuf, &mut sbuf_host, RoundingMode::NearestEven)
+            .map_err(|_| ComputeError::InvalidArgument("custom quantization encode failed"))?;
+        let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
+        let mut out = Self::from_raw_bytes(ctx, &dims_v, StorageFormat::CustomQuant(id), &qbuf)?;
+        if s_len > 0 {
+            let sbytes_len = s_len * 4;
+            let dev_s = ctx.allocator().allocate(sbytes_len, 256)?;
+            let src_b = unsafe { std::slice::from_raw_parts(sbuf_host.as_ptr() as *const u8, sbytes_len) };
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::device_buf(dev_s.inner_buf(), 0),
+                sbytes_len,
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+            out.quant_scales = Some(dev_s);
+            out.quant_scale_count = s_len;
+        }
+        Ok(out)
+    }
+
+    /// Dequantizes ANY `BlockQuantized(QuantScheme)`, `CustomQuant(CustomQuantId)`, or `PackedSubByte(FP4_E2M1)` tensor to ANY dense `ScalarDType`.
     pub fn dequantize(&self, ctx: &ComputeContext, out_dtype: ScalarDType) -> ComputeResult<Self> {
         let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
         let f32_vals = match self.format {
@@ -532,6 +663,14 @@ impl DenseTensor {
                 codec
                     .decode_to_f32(&raw, &scales, &mut dec)
                     .map_err(|_| ComputeError::InvalidArgument("quantization decode failed"))?;
+                dec
+            }
+            StorageFormat::CustomQuant(id) => {
+                let raw = self.to_raw_bytes(ctx)?;
+                let scales = self.quant_scales_to_vec(ctx)?;
+                let mut dec = vec![0.0f32; self.numel];
+                CustomQuantRegistry::decode_to_f32(id, &raw, &scales, &mut dec)
+                    .map_err(|_| ComputeError::InvalidArgument("custom quantization decode failed"))?;
                 dec
             }
             StorageFormat::PackedSubByte(_) => {
