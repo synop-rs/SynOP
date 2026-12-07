@@ -900,3 +900,101 @@ fn test_p1_p2_model_instance_live_adapter_overlay_gguf_source_and_all_6_modaliti
 
     gpu.allocator().empty_cache();
 }
+
+#[test]
+fn test_l3b_to_l4_quant_sqnr_feedback_bridge_and_gate07_pin_cpu() {
+    // 100% CPU End-to-End test (0 bytes GPU VRAM):
+    // Layer 3b QuantSensitivityForensics -> QuantRecommendationReport -> Layer 4 PrecisionMapManager!
+    let cpu = ComputeContext::cpu(2).expect("CPU context");
+    let cfg = ModelConfig::simple_decoder(64, 16, 1, 4);
+    let backbone = make_linear(&cpu, 32, 16, 801);
+    let pc_enc = make_linear(&cpu, 32, 16, 802);
+
+    let model = Arc::new(
+        ModelGraphBuilder::new(cfg, cpu.device().handle())
+            .unwrap()
+            .add_unary_subnet(NetRole::BACKBONE, backbone.clone())
+            .unwrap()
+            .add_unary_subnet(NetRole::POINT_CLOUD_ENCODER, pc_enc.clone())
+            .unwrap()
+            .build()
+            .unwrap(),
+    );
+
+    let bb_w_id = model.unified_paths().require_id("backbone::weight").unwrap();
+    let pc_w_id = model
+        .unified_paths()
+        .require_id("point_cloud_encoder::weight")
+        .unwrap();
+
+    // 1. Run Layer 3b N-Shadow SQNR forensics on BOTH BACKBONE and POINT_CLOUD_ENCODER weights!
+    let qf = synop_inspect::QuantSensitivityForensics::new(
+        vec![
+            QuantScheme::Nvfp4E2M1,
+            QuantScheme::GgufQ4_0,
+            QuantScheme::GgufQ8_0,
+        ],
+        ScalarDType::BF16,
+        20.0,
+    )
+    .unwrap();
+    qf.observe_n_shadow_dense_tap(&cpu, bb_w_id.raw(), &backbone.weight)
+        .unwrap();
+    qf.observe_n_shadow_dense_tap(&cpu, pc_w_id.raw(), &pc_enc.weight)
+        .unwrap();
+    let inspect_report = qf.recommend_precision_map(Some(20.0), 10);
+    assert_eq!(inspect_report.recommendations.len(), 2);
+
+    // 2. Feed L3b QuantRecommendationReport directly downward into L4 PrecisionMapManager!
+    let mut defaults = BTreeMap::new();
+    defaults.insert(
+        NetRole::BACKBONE,
+        QuantRecipePreset::MixedBf16
+            .into_entry(NetRole::BACKBONE, None, None, None)
+            .unwrap(),
+    );
+    defaults.insert(
+        NetRole::POINT_CLOUD_ENCODER,
+        QuantRecipePreset::MixedBf16
+            .into_entry(NetRole::POINT_CLOUD_ENCODER, None, None, None)
+            .unwrap(),
+    );
+    let pm = PrecisionMapManager::new(Arc::clone(model.registry()), defaults, vec![]).unwrap();
+    // First apply to BACKBONE -> updates backbone::weight to SQNR-recommended BlockQuantized scheme!
+    let receipt_bb = pm
+        .apply_inspect_sqnr_report(NetRole::BACKBONE, &inspect_report)
+        .unwrap();
+    assert!(receipt_bb.updated_param_count >= 1);
+    let bb_entry = pm.resolve_4domain(NetRole::BACKBONE, bb_w_id).unwrap();
+    assert!(
+        matches!(bb_entry.weight_format, StorageFormat::BlockQuantized(_)),
+        "expected BACKBONE weight quantized by L3b SQNR feedback, got {:?}",
+        bb_entry.weight_format
+    );
+
+    // Stale/duplicate epoch MUST be rejected (monotonic feedback epoch guard)!
+    assert!(matches!(
+        pm.apply_inspect_sqnr_report(NetRole::POINT_CLOUD_ENCODER, &inspect_report),
+        Err(ModelError::EpochMismatch { .. })
+    ));
+
+    // Next apply with monotonic report_epoch=11 to POINT_CLOUD_ENCODER -> GATE-07 MUST preserve FP32 coordinate pin!
+    let inspect_report_ep11 = qf.recommend_precision_map(Some(20.0), 11);
+    let receipt_pc = pm
+        .apply_inspect_sqnr_report(NetRole::POINT_CLOUD_ENCODER, &inspect_report_ep11)
+        .unwrap();
+    assert!(
+        receipt_pc.pinned_coord_preserved >= 1,
+        "GATE-07 FP32 coordinate pin was NOT preserved!"
+    );
+    let pc_entry = pm
+        .resolve_4domain(NetRole::POINT_CLOUD_ENCODER, pc_w_id)
+        .unwrap();
+    assert_eq!(pc_entry.weight_format, StorageFormat::Dense(ScalarDType::F32));
+    assert!(pc_entry.fp32_coord_pinned);
+
+    println!(
+        "[L3b -> L4 Bridge CPU] BACKBONE={:?} | POINT_CLOUD_ENCODER={:?} (GATE-07 pinned_preserved={})",
+        bb_entry.weight_format, pc_entry.weight_format, receipt_pc.pinned_coord_preserved
+    );
+}

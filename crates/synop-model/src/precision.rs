@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use synop_dtype::{QuantScheme, ScalarDType, StorageFormat};
+use synop_inspect::QuantRecommendationReport;
 
 use crate::topology::{
     ModelError, ModelResult, NetRegistry, NetRole, ParamDescriptor, ParamPathId, PathGlobMatcher,
@@ -660,6 +661,36 @@ impl PrecisionMapManager {
             pinned_coord_preserved: pinned_preserved,
             role_raw: role.raw(),
         })
+    }
+
+    /// Downward L4 <- L3b bridge: ingests a live [`synop_inspect::QuantRecommendationReport`]
+    /// produced by `QuantSensitivityForensics` directly into `PrecisionMapManager`, preserving
+    /// all `GATE-07` FP32 coordinate pins!
+    pub fn apply_inspect_sqnr_report(
+        &self,
+        role: NetRole,
+        inspect_report: &QuantRecommendationReport,
+    ) -> ModelResult<PrecisionUpdateReceipt> {
+        let snap = self.snapshot_table();
+        let mut overrides = Vec::with_capacity(inspect_report.recommendations.len());
+        for rec in &inspect_report.recommendations {
+            let Some(dense_idx) = rec.path_id.checked_sub(1) else {
+                continue;
+            };
+            if let Some(pid) = ParamPathId::from_dense_index(dense_idx as usize) {
+                if let Some(base_entry) = snap.get(pid.dense_index()).copied() {
+                    let mut proposed = base_entry;
+                    proposed.weight_format = rec.recommended_format;
+                    overrides.push((pid, proposed));
+                }
+            }
+        }
+        let fb = QuantFeedbackReport {
+            feedback_epoch: inspect_report.report_epoch,
+            fingerprint: inspect_report.fingerprint,
+            overrides,
+        };
+        self.apply_quant_feedback(role, &fb)
     }
 
     pub fn guard_epoch(&self) -> u64 {
