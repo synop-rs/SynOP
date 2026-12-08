@@ -308,3 +308,106 @@ int synop_ext_flash_attn_fwd_v1(
 
     println!("[ExternalFlashAttnPort + Real C-ABI dlopen .so] Priority Dispatch + Native Fallback + C-ABI Parity(diff={c_diff:e}) OK");
 }
+
+#[test]
+fn test_live_sm89_physical_gpu_flash_attn_fa2_cp_async_and_fa1_cpu_parity() {
+    let gpu_ctx = match synop_hal::CudaDevice::open_device(0) {
+        Ok(dev) => ComputeContext::cuda(dev, 1024 * 1024).expect("ComputeContext::cuda"),
+        Err(_) => {
+            println!("[Live SM89 FlashAttn GPU] Skipped (no CUDA GPU visible)");
+            return;
+        }
+    };
+    let cpu_ctx = ComputeContext::cpu(2).unwrap();
+
+    // 1. Verify live physical GPU auto-detection -> SM89 Ada -> FA2 Warp MMA (`cp.async` enabled!)
+    let engine_gpu = DefaultServingAttentionEngine::for_context(&gpu_ctx);
+    let profile = engine_gpu.arch_profile;
+    assert!(profile.sm_arch >= 80, "expected SM80+ GPU, got SM{}", profile.sm_arch);
+    assert_eq!(profile.preferred_fa, FlashAttentionVersion::Fa2WarpMma);
+
+    // 2. Non-trivial GQA + Causal + Sliding Window + Logit Softcap test case (`B=2, Hq=8, Hkv=2, Sq=24, Sk=40, D=32`)
+    let (b, h_q, h_kv, s_q, s_k, d) = (2usize, 8usize, 2usize, 24usize, 40usize, 32usize);
+    let q_data: Vec<f32> = (0..b * h_q * s_q * d)
+        .map(|i| (((i * 29 + 7) % 113) as f32 / 113.0 - 0.5) * 0.9)
+        .collect();
+    let k_data: Vec<f32> = (0..b * h_kv * s_k * d)
+        .map(|i| (((i * 43 + 11) % 109) as f32 / 109.0 - 0.5) * 0.9)
+        .collect();
+    let v_data: Vec<f32> = (0..b * h_kv * s_k * d)
+        .map(|i| (((i * 53 + 17) % 107) as f32 / 107.0 - 0.5) * 0.9)
+        .collect();
+
+    let q_cpu = DenseTensor::from_f32_slice(&cpu_ctx, &[b as i64, h_q as i64, s_q as i64, d as i64], &q_data).unwrap();
+    let k_cpu = DenseTensor::from_f32_slice(&cpu_ctx, &[b as i64, h_kv as i64, s_k as i64, d as i64], &k_data).unwrap();
+    let v_cpu = DenseTensor::from_f32_slice(&cpu_ctx, &[b as i64, h_kv as i64, s_k as i64, d as i64], &v_data).unwrap();
+
+    let q_gpu = DenseTensor::from_f32_slice(&gpu_ctx, &[b as i64, h_q as i64, s_q as i64, d as i64], &q_data).unwrap();
+    let k_gpu = DenseTensor::from_f32_slice(&gpu_ctx, &[b as i64, h_kv as i64, s_k as i64, d as i64], &k_data).unwrap();
+    let v_gpu = DenseTensor::from_f32_slice(&gpu_ctx, &[b as i64, h_kv as i64, s_k as i64, d as i64], &v_data).unwrap();
+
+    let engine_cpu = DefaultServingAttentionEngine::for_context(&cpu_ctx);
+    let scale = 1.0f32 / (d as f32).sqrt();
+
+    for (case_name, is_causal, swa, softcap) in [
+        ("non-causal-full", false, None, None),
+        ("causal-gqa-swa-softcap", true, Some(16usize), Some(30.0f32)),
+    ] {
+        let desc_cpu = FlashAttnCallDesc {
+            q: &q_cpu,
+            k: &k_cpu,
+            v: &v_cpu,
+            is_causal,
+            sliding_window: swa,
+            scale,
+            logit_softcap: softcap,
+            requested_version: None,
+        };
+        let (out_cpu, lse_cpu, _) = engine_cpu.run_versioned_flash_attn(&cpu_ctx, &desc_cpu).unwrap();
+        let out_cpu_v = out_cpu.to_f32_vec(&cpu_ctx).unwrap();
+        let lse_cpu_v = lse_cpu.to_f32_vec(&cpu_ctx).unwrap();
+
+        // Launch REAL SM89 FA2 (`cp.async` SMEM-tiled NVRTC kernel) AND FA1 SMEM-tiled kernel on physical GPU!
+        for req_ver in [
+            None, // Auto-selected (FA2 Warp MMA on SM89 Ada)
+            Some(FlashAttentionVersion::Fa1Tiled),
+        ] {
+            let desc_gpu = FlashAttnCallDesc {
+                q: &q_gpu,
+                k: &k_gpu,
+                v: &v_gpu,
+                is_causal,
+                sliding_window: swa,
+                scale,
+                logit_softcap: softcap,
+                requested_version: req_ver,
+            };
+            let (out_gpu, lse_gpu, receipt) =
+                engine_gpu.run_versioned_flash_attn(&gpu_ctx, &desc_gpu).unwrap();
+            let out_gpu_v = out_gpu.to_f32_vec(&gpu_ctx).unwrap();
+            let lse_gpu_v = lse_gpu.to_f32_vec(&gpu_ctx).unwrap();
+
+            let out_err: f32 = out_cpu_v
+                .iter()
+                .zip(out_gpu_v.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            let lse_err: f32 = lse_cpu_v
+                .iter()
+                .zip(lse_gpu_v.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+
+            assert!(
+                out_err < 1e-5 && lse_err < 1e-4,
+                "Physical SM{} {:?} ({case_name}) mismatch: out_err={out_err:e}, lse_err={lse_err:e}",
+                profile.sm_arch,
+                receipt.version
+            );
+            println!(
+                "[Live SM{} GPU FlashAttn] {case_name} {:?} ({}) -> out_err={out_err:e}, lse_err={lse_err:e} OK",
+                profile.sm_arch, receipt.version, receipt.backend_name
+            );
+        }
+    }
+}

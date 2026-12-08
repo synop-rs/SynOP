@@ -14,8 +14,8 @@ use synop_compute::{adamw_step, ComputeContext, DenseTensor};
 use synop_dist::{
     distribute_tensor, fully_shard, init_device_mesh, CpuOffloadPolicy, FullyShardConfig,
     FullyShardedModel, InProcessCollectiveBackend, MixedPrecisionPolicy, MlpBlockUnit,
-    MoEAllToAllDispatcher, NcclApiVTable, PipelineSchedule1F1B, Placement, ReduceOp,
-    ReshardAfterForwardPolicy, RingAttentionCp, ShardableUnit, TensorParallelMlp,
+    MoEAllToAllDispatcher, NcclApiVTable, NcclCollectiveBackend, PipelineSchedule1F1B, Placement,
+    ReduceOp, ReshardAfterForwardPolicy, RingAttentionCp, ShardableUnit, TensorParallelMlp,
     UlyssesAllToAllCp,
 };
 
@@ -848,4 +848,207 @@ fn test_real_host_nccl_vtable_symbols_safe_cpu_only() {
             println!("[Host NCCL ABI] Skipped (libnccl.so.2 not in default search path: {e})");
         }
     }
+}
+
+#[test]
+fn test_live_4gpu_nccl_2d_hsdp_fully_shard_dtensor_alltoall_and_ring_cp() {
+    // Probe 4 physical CUDA GPUs (graceful skip when <4 GPUs are visible).
+    let mut gpu_ctxs = Vec::new();
+    for idx in 0..4u32 {
+        match synop_hal::CudaDevice::open_device(idx) {
+            Ok(dev) => {
+                gpu_ctxs.push(
+                    ComputeContext::cuda(dev, 1024 * 1024).expect("ComputeContext::cuda"),
+                );
+            }
+            Err(_) => {
+                println!("[Live 4-GPU NCCL FSDP2/HSDP] Skipped (fewer than 4 CUDA GPUs available)");
+                return;
+            }
+        }
+    }
+    let nccl_root = match NcclCollectiveBackend::from_cuda_contexts(&gpu_ctxs) {
+        Ok(b) => b,
+        Err(e) => {
+            println!("[Live 4-GPU NCCL FSDP2/HSDP] Skipped (NCCL init unavailable: {e:?})");
+            return;
+        }
+    };
+    let nccl_ver = nccl_root.nccl_version();
+    let comm_split = nccl_root.api().supports_comm_split();
+
+    // 1. Live 4-GPU 2D HSDP DeviceMesh `(2, 2)` = `("replicate", "shard")` via real `ncclCommSplit`!
+    let mesh_2d = init_device_mesh(
+        &gpu_ctxs,
+        &[2, 2],
+        &["replicate", "shard"],
+        nccl_root.clone(),
+    )
+    .expect("live 4-GPU NCCL init_device_mesh(2, 2)");
+
+    // 2. Live 4-GPU VRAM DTensor uneven `[7, 13]` + `AllToAll` (`ncclSend`/`ncclRecv`) parity!
+    let orig_data = det_vec(7 * 13, 41, 1.5);
+    let global_gpu = DenseTensor::from_f32_slice(&gpu_ctxs[0], &[7, 13], &orig_data).unwrap();
+    let dt_gpu = distribute_tensor(
+        mesh_2d.clone(),
+        &gpu_ctxs,
+        &global_gpu,
+        &[Placement::Replicate, Placement::Shard(0)],
+    )
+    .unwrap();
+    let dt_gpu_2d = dt_gpu
+        .redistribute(&gpu_ctxs, &[Placement::Shard(1), Placement::Shard(0)])
+        .unwrap();
+    let rec_gpu = dt_gpu_2d
+        .full_tensor(&gpu_ctxs)
+        .unwrap()
+        .to_f32_vec(&gpu_ctxs[0])
+        .unwrap();
+    let dt_err = max_abs_diff(&orig_data, &rec_gpu);
+    assert!(dt_err == 0.0, "Live 4-GPU DTensor uneven recovery err={dt_err:e}");
+
+    // 3. Live 4-GPU 2D HSDP `(2, 2)` `fully_shard` (Coalesced AG/RS + Async CommStreamPool Prefetch/Overlap + BF16 MP)
+    let (hidden, ffn, batch_per_rank, n_blocks) = (8usize, 13usize, 2usize, 3usize);
+    let w1_inits: Vec<Vec<f32>> = (0..n_blocks)
+        .map(|b| det_vec(hidden * ffn, 900 + b * 2, 0.35))
+        .collect();
+    let w2_inits: Vec<Vec<f32>> = (0..n_blocks)
+        .map(|b| det_vec(ffn * hidden, 901 + b * 2, 0.35))
+        .collect();
+    let rank_batches: Vec<Vec<f32>> = (0..4)
+        .map(|r| det_vec(batch_per_rank * hidden, 950 + r, 0.9))
+        .collect();
+    let gpu_inputs: Vec<DenseTensor> = (0..4)
+        .map(|r| {
+            DenseTensor::from_f32_slice(
+                &gpu_ctxs[r],
+                &[batch_per_rank as i64, hidden as i64],
+                &rank_batches[r],
+            )
+            .unwrap()
+        })
+        .collect();
+
+    let (lr, beta1, beta2, eps, wd) = (1e-2, 0.9, 0.999, 1e-8, 0.01);
+    let golden = golden_single_device_train(
+        &w1_inits,
+        &w2_inits,
+        hidden,
+        ffn,
+        &rank_batches,
+        batch_per_rank,
+        2,
+        lr,
+        beta1,
+        beta2,
+        eps,
+        wd,
+    );
+
+    let cfg_hsdp = FullyShardConfig::default();
+    let mut model = FullyShardedModel::new(mesh_2d.clone(), cfg_hsdp).unwrap();
+    for b in 0..n_blocks {
+        let block = MlpBlockUnit::new(
+            format!("gpu_block_{b}"),
+            hidden,
+            ffn,
+            w1_inits[b].clone(),
+            w2_inits[b].clone(),
+        )
+        .unwrap();
+        fully_shard(&mut model, &gpu_ctxs, block, cfg_hsdp).unwrap();
+    }
+    model.finalize_root().unwrap();
+
+    let make_loss_grad =
+        |slot: usize, out: &DenseTensor| -> synop_compute::ComputeResult<DenseTensor> {
+            let v = out.to_f32_vec(&gpu_ctxs[slot])?;
+            let denom = (batch_per_rank * hidden) as f32;
+            let g: Vec<f32> = v.iter().map(|&x| x / denom).collect();
+            DenseTensor::from_f32_slice(&gpu_ctxs[slot], &[batch_per_rank as i64, hidden as i64], &g)
+        };
+
+    let mut last_tel = Default::default();
+    for _ in 0..2 {
+        let (_, tel) = model
+            .forward_backward_step(
+                &gpu_ctxs,
+                &gpu_inputs,
+                make_loss_grad,
+                false,
+                true,
+                lr,
+                beta1,
+                beta2,
+                eps,
+                wd,
+            )
+            .unwrap();
+        last_tel = tel;
+    }
+    let hsdp_gpu_w = model.gather_full_master_weights_f32(&gpu_ctxs).unwrap();
+    let mut hsdp_err = 0.0f32;
+    for (g_w, (_, h_w)) in golden.iter().zip(hsdp_gpu_w.iter()) {
+        hsdp_err = hsdp_err.max(max_abs_diff(g_w, h_w));
+    }
+    assert!(hsdp_err < 1e-5, "Live 4-GPU NCCL 2D HSDP mismatch: {hsdp_err:e}");
+    assert_eq!(last_tel.forward_prefetched_units, n_blocks - 1);
+    assert_eq!(last_tel.backward_prefetched_units, n_blocks - 1);
+    assert!(last_tel.hsdp_all_reduce_launches > 0);
+
+    // 4. Live 4-GPU NCCL `RingAttentionCp` (real `ncclSend`/`ncclRecv` ring!) & `UlyssesAllToAllCp` (real P2P AllToAll!)
+    let mesh_cp = init_device_mesh(&gpu_ctxs, &[4], &["cp"], nccl_root.clone()).unwrap();
+    let (b, s_full, h, d) = (1usize, 16usize, 4usize, 8usize);
+    let s_loc = s_full / 4;
+    let q_full = det_vec(b * s_full * h * d, 61, 0.8);
+    let k_full = det_vec(b * s_full * h * d, 62, 0.8);
+    let v_full = det_vec(b * s_full * h * d, 63, 0.8);
+
+    let split_gpu = |full: &[f32]| -> Vec<DenseTensor> {
+        (0..4)
+            .map(|r| {
+                let st = r * s_loc * h * d;
+                DenseTensor::from_f32_slice(
+                    &gpu_ctxs[r],
+                    &[b as i64, s_loc as i64, h as i64, d as i64],
+                    &full[st..st + s_loc * h * d],
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    let q_c = split_gpu(&q_full);
+    let k_c = split_gpu(&k_full);
+    let v_c = split_gpu(&v_full);
+
+    let ring = RingAttentionCp::new(mesh_cp.clone(), "cp", true).unwrap();
+    let ring_out = ring.forward(&gpu_ctxs, &q_c, &k_c, &v_c).unwrap();
+    let ulysses = UlyssesAllToAllCp::new(mesh_cp.clone(), "cp", true).unwrap();
+    let uly_out = ulysses.forward(&gpu_ctxs, &q_c, &k_c, &v_c).unwrap();
+    let mut ring_v = Vec::new();
+    let mut uly_v = Vec::new();
+    for r in 0..4 {
+        ring_v.extend_from_slice(&ring_out[r].to_f32_vec(&gpu_ctxs[r]).unwrap());
+        uly_v.extend_from_slice(&uly_out[r].to_f32_vec(&gpu_ctxs[r]).unwrap());
+    }
+    let cp_diff = max_abs_diff(&ring_v, &uly_v);
+    assert!(cp_diff < 1e-5, "Live 4-GPU NCCL Ring vs Ulysses CP diff={cp_diff:e}");
+
+    // 5. Live 4-GPU NCCL `MoEAllToAllDispatcher` (real `ncclSend`/`ncclRecv` EP!)
+    let moe_h = 6usize;
+    let expert_ws: Vec<Vec<f32>> = (0..8).map(|e| det_vec(moe_h * moe_h, 700 + e, 0.6)).collect();
+    let disp = MoEAllToAllDispatcher::from_all_expert_weights(mesh_cp, "cp", &expert_ws, moe_h).unwrap();
+    let mut toks = Vec::new();
+    let mut routes = Vec::new();
+    for r in 0..4 {
+        toks.push(DenseTensor::from_f32_slice(&gpu_ctxs[r], &[2, moe_h as i64], &det_vec(2 * moe_h, 750 + r, 1.0)).unwrap());
+        routes.push(vec![vec![(r, 0.6), ((r + 4) % 8, 0.4)], vec![((r + 2) % 8, 0.7), ((r + 5) % 8, 0.3)]]);
+    }
+    let ep_out = disp.forward(&gpu_ctxs, &toks, &routes).unwrap();
+    assert_eq!(ep_out.len(), 4);
+
+    println!(
+        "[LIVE 4x RTX 6000 Ada NCCL v{nccl_ver}] comm_split={comm_split} | DTensor(err={dt_err:e}) | 2D-HSDP fully_shard(err={hsdp_err:e}, ag={}, rs={}, hsdp_ar={}) | RingCP<->UlyssesCP(err={cp_diff:e}) | MoE-EP AllToAll OK",
+        last_tel.all_gather_launches, last_tel.reduce_scatter_launches, last_tel.hsdp_all_reduce_launches
+    );
 }

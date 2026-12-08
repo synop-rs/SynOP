@@ -12,7 +12,6 @@ use synop_hal::{
 };
 
 use crate::backend::{resolve_dispatch_mode, DomainDispatchMode};
-use crate::ops::sdpa;
 use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
 // ============================================================================
@@ -726,7 +725,7 @@ pub fn flash_attn_dispatch(
             ))
         }
         DomainDispatchMode::NativeCpu => {
-            let (out, lse) = sdpa(ctx, desc.q, desc.k, desc.v, desc.is_causal)?;
+            let (out, lse) = cpu_flash_attn_exact(ctx, desc)?;
             Ok((
                 out,
                 lse,
@@ -743,4 +742,85 @@ pub fn flash_attn_dispatch(
             "unsupported device for flash_attn_dispatch",
         )),
     }
+}
+
+/// Exact CPU FlashAttention reference matching `FLASH_ATTN_TILED_CUDA_SRC` bit-for-bit across
+/// GQA (`h_q / h_kv`), `s_k - s_q` causal shift, `sliding_window`, custom `scale`, and `logit_softcap`.
+fn cpu_flash_attn_exact(
+    ctx: &ComputeContext,
+    desc: &FlashAttnCallDesc<'_>,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    let qd = desc.q.dims();
+    let (b, h_q, s_q, head_dim) = (qd[0], qd[1], qd[2], qd[3]);
+    let (h_kv, s_k) = (desc.k.dims()[1], desc.k.dims()[2]);
+    if h_kv == 0 || h_q % h_kv != 0 {
+        return Err(ComputeError::InvalidArgument(
+            "cpu_flash_attn_exact requires h_q divisible by h_kv",
+        ));
+    }
+    let group = h_q / h_kv;
+    let q_v = desc.q.to_f32_vec(ctx)?;
+    let k_v = desc.k.to_f32_vec(ctx)?;
+    let v_v = desc.v.to_f32_vec(ctx)?;
+
+    let mut out_v = vec![0.0f32; b * h_q * s_q * head_dim];
+    let mut lse_v = vec![0.0f32; b * h_q * s_q];
+    let shift = s_k.saturating_sub(s_q);
+    let swa = desc.sliding_window.unwrap_or(0);
+    let softcap = desc.logit_softcap.unwrap_or(0.0);
+
+    for bi in 0..b {
+        for hi in 0..h_q {
+            let bh = bi * h_q + hi;
+            let kv_hi = hi / group;
+            let kv_base = (bi * h_kv + kv_hi) * s_k * head_dim;
+            for qi in 0..s_q {
+                let max_k = if desc.is_causal {
+                    (qi + shift + 1).min(s_k)
+                } else {
+                    s_k
+                };
+                let min_k = if swa > 0 && max_k > swa {
+                    max_k - swa
+                } else {
+                    0
+                };
+                let q_off = (bh * s_q + qi) * head_dim;
+                let mut m = f32::NEG_INFINITY;
+                let mut l = 0.0f32;
+                let mut acc = vec![0.0f32; head_dim];
+                for ki in min_k..max_k {
+                    let k_off = kv_base + ki * head_dim;
+                    let mut dot = 0.0f32;
+                    for d in 0..head_dim {
+                        dot += q_v[q_off + d] * k_v[k_off + d];
+                    }
+                    let mut score = dot * desc.scale;
+                    if softcap > 0.0 {
+                        score = softcap * (score / softcap).tanh();
+                    }
+                    let m_new = m.max(score);
+                    let alpha = if l > 0.0 { (m - m_new).exp() } else { 0.0 };
+                    let p = (score - m_new).exp();
+                    l = l * alpha + p;
+                    for d in 0..head_dim {
+                        acc[d] = acc[d] * alpha + p * v_v[k_off + d];
+                    }
+                    m = m_new;
+                }
+                let inv = if l > 0.0 { 1.0 / l } else { 0.0 };
+                for d in 0..head_dim {
+                    out_v[q_off + d] = acc[d] * inv;
+                }
+                lse_v[bh * s_q + qi] = if l > 0.0 { m + l.ln() } else { -1.0e38 };
+            }
+        }
+    }
+    let out_t = DenseTensor::from_f32_slice(
+        ctx,
+        &[b as i64, h_q as i64, s_q as i64, head_dim as i64],
+        &out_v,
+    )?;
+    let lse_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h_q as i64, s_q as i64], &lse_v)?;
+    Ok((out_t, lse_t))
 }
