@@ -25,7 +25,7 @@ impl Default for NcclUniqueId {
     }
 }
 
-/// Official NCCL 2.x `ncclDataType_t` enum values (frozen ABI).
+/// Official NCCL 2.x `ncclDataType_t` enum values (frozen ABI; FP8 added in NCCL 2.24+).
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NcclDataType {
@@ -39,6 +39,8 @@ pub enum NcclDataType {
     Float32 = 7,
     Float64 = 8,
     Bfloat16 = 9,
+    Float8e4m3 = 10,
+    Float8e5m2 = 11,
 }
 
 impl NcclDataType {
@@ -54,6 +56,8 @@ impl NcclDataType {
             ScalarDType::F32 => Some(Self::Float32),
             ScalarDType::F64 => Some(Self::Float64),
             ScalarDType::BF16 => Some(Self::Bfloat16),
+            ScalarDType::F8E4M3FN => Some(Self::Float8e4m3),
+            ScalarDType::F8E5M2 => Some(Self::Float8e5m2),
             _ => None,
         }
     }
@@ -119,6 +123,32 @@ type FnNcclBroadcast = unsafe extern "C" fn(
     comm: NcclComm,
     stream: CudaStreamRaw,
 ) -> c_int;
+type FnNcclCommSplit = unsafe extern "C" fn(
+    comm: NcclComm,
+    color: c_int,
+    key: c_int,
+    newcomm: *mut NcclComm,
+    config: *const c_void,
+) -> c_int;
+type FnNcclSend = unsafe extern "C" fn(
+    sendbuff: *const c_void,
+    count: usize,
+    datatype: c_int,
+    peer: c_int,
+    comm: NcclComm,
+    stream: CudaStreamRaw,
+) -> c_int;
+type FnNcclRecv = unsafe extern "C" fn(
+    recvbuff: *mut c_void,
+    count: usize,
+    datatype: c_int,
+    peer: c_int,
+    comm: NcclComm,
+    stream: CudaStreamRaw,
+) -> c_int;
+
+/// Official NCCL 2.18+ `NCCL_SPLIT_NOCOLOR` sentinel (`-1`) to exclude a rank from a split subgroup.
+pub const NCCL_SPLIT_NOCOLOR: c_int = -1;
 
 /// Runtime-loaded NCCL 2.x function pointer table (`_lib` strictly LAST per RFC 1857).
 pub struct NcclApiVTable {
@@ -135,6 +165,12 @@ pub struct NcclApiVTable {
     pub nccl_all_gather: FnNcclAllGather,
     pub nccl_reduce_scatter: FnNcclReduceScatter,
     pub nccl_broadcast: FnNcclBroadcast,
+    /// Optional NCCL 2.18+ sub-communicator split (`ncclCommSplit`) for N-D `DeviceMesh` axes.
+    pub nccl_comm_split: Option<FnNcclCommSplit>,
+    /// Optional NCCL 2.7+ point-to-point send (`ncclSend`) for PP / Ring-Attention CP / AllToAll EP.
+    pub nccl_send: Option<FnNcclSend>,
+    /// Optional NCCL 2.7+ point-to-point recv (`ncclRecv`) for PP / Ring-Attention CP / AllToAll EP.
+    pub nccl_recv: Option<FnNcclRecv>,
     _lib: Arc<DynamicLib>,
 }
 
@@ -149,9 +185,26 @@ unsafe fn load_sym<F: Copy>(lib: &DynamicLib, name: &'static CStr) -> Result<F, 
     Ok(unsafe { raw.transmute_fn::<F>() })
 }
 
+unsafe fn load_opt_sym<F: Copy>(lib: &DynamicLib, name: &'static CStr) -> Option<F> {
+    let raw = lib.get_symbol(name).ok()?;
+    Some(unsafe { raw.transmute_fn::<F>() })
+}
+
 impl NcclApiVTable {
     /// Dynamically probes and loads `libnccl.so.2` (zero compile-time vendor links).
+    /// Honors `SYNOP_NCCL_PATH` first when set (e.g., to point at a newer CUDA 12.8 / NCCL 2.25+ wheel).
     pub fn probe_and_load() -> Result<Arc<Self>, String> {
+        let mut loaded = None;
+        if let Ok(explicit_path) = std::env::var("SYNOP_NCCL_PATH") {
+            let trimmed = explicit_path.trim();
+            if !trimmed.is_empty() {
+                if let Ok(lib) =
+                    DynamicLib::open_arc(trimmed, LibrarySearchPolicy::ExplicitAbsPathOnly)
+                {
+                    loaded = Some(lib);
+                }
+            }
+        }
         let candidates = [
             ("libnccl.so.2", LibrarySearchPolicy::SystemOnly),
             (
@@ -164,11 +217,12 @@ impl NcclApiVTable {
             ),
             ("libnccl.so", LibrarySearchPolicy::SystemOnly),
         ];
-        let mut loaded = None;
-        for (cand, policy) in candidates {
-            if let Ok(lib) = DynamicLib::open_arc(cand, policy) {
-                loaded = Some(lib);
-                break;
+        if loaded.is_none() {
+            for (cand, policy) in candidates {
+                if let Ok(lib) = DynamicLib::open_arc(cand, policy) {
+                    loaded = Some(lib);
+                    break;
+                }
             }
         }
         let lib = loaded.ok_or_else(|| "libnccl.so.2 not found on host".to_string())?;
@@ -186,6 +240,9 @@ impl NcclApiVTable {
             let nccl_all_gather: FnNcclAllGather = load_sym(&lib, c"ncclAllGather")?;
             let nccl_reduce_scatter: FnNcclReduceScatter = load_sym(&lib, c"ncclReduceScatter")?;
             let nccl_broadcast: FnNcclBroadcast = load_sym(&lib, c"ncclBroadcast")?;
+            let nccl_comm_split: Option<FnNcclCommSplit> = load_opt_sym(&lib, c"ncclCommSplit");
+            let nccl_send: Option<FnNcclSend> = load_opt_sym(&lib, c"ncclSend");
+            let nccl_recv: Option<FnNcclRecv> = load_opt_sym(&lib, c"ncclRecv");
             let mut ver: c_int = 0;
             let rc = (nccl_get_version)(&mut ver);
             if rc != 0 {
@@ -205,9 +262,34 @@ impl NcclApiVTable {
                 nccl_all_gather,
                 nccl_reduce_scatter,
                 nccl_broadcast,
+                nccl_comm_split,
+                nccl_send,
+                nccl_recv,
                 _lib: lib,
             }))
         }
+    }
+
+    /// Returns `(major, minor, patch)` decoded from NCCL's `MAJOR*10000 + MINOR*100 + PATCH` version code.
+    pub fn version_tuple(&self) -> (i32, i32, i32) {
+        let major = self.version / 10_000;
+        let minor = (self.version % 10_000) / 100;
+        let patch = self.version % 100;
+        (major, minor, patch)
+    }
+
+    pub fn supports_comm_split(&self) -> bool {
+        self.nccl_comm_split.is_some()
+    }
+
+    pub fn supports_p2p(&self) -> bool {
+        self.nccl_send.is_some() && self.nccl_recv.is_some()
+    }
+
+    /// NCCL 2.24+ natively supports `ncclFloat8e4m3` and `ncclFloat8e5m2`.
+    pub fn supports_fp8(&self) -> bool {
+        let (maj, min, _) = self.version_tuple();
+        maj > 2 || (maj == 2 && min >= 24)
     }
 
     pub fn check_rc(&self, rc: c_int, op: &'static str) -> Result<(), String> {

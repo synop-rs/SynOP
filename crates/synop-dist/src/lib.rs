@@ -1,19 +1,47 @@
 //! # `synop-dist`
 //!
-//! SynOP L1.5 Multi-GPU Distributed Collectives, DDP & ZeRO-3 FSDP:
-//! - [`nccl_sys`]: Zero-compile-time-link runtime `libnccl.so.2` dynamic loader (RFC 1857 drop order)
-//! - [`backend`]: Pluggable [`CollectiveBackend`] SPI (`NcclCollectiveBackend` + `InProcessCollectiveBackend`)
-//! - [`ddp`]: Multi-GPU [`DdpGroup`] weight broadcast & gradient AllReduce
-//! - [`fsdp`]: Multi-GPU ZeRO-3 [`FsdpShardedParam`] (`AllGather` + `ReduceScatter` + sharded `AdamW`)
+//! SynOP L1.5 Multi-GPU / Multi-Device Distributed Collectives, N-D `DeviceMesh`, `DTensor`,
+//! PyTorch 2.x FSDP2 / 2D HSDP (`fully_shard`), and Composable N-D Parallelism (TP/SP, CP, EP, PP):
+//! - [`nccl_sys`]: Zero-compile-time-link runtime `libnccl.so.2` dynamic loader (`ncclCommSplit`,
+//!   `ncclSend`/`ncclRecv`, FP8 dtypes, `SYNOP_NCCL_PATH` override, RFC 1857 drop order)
+//! - [`backend`]: Pluggable async [`CollectiveBackend`] SPI (`NcclCollectiveBackend`,
+//!   `InProcessCollectiveBackend`), dedicated [`CommStreamPool`], non-blocking [`CommWorkHandle`],
+//!   coalesced `AllGather`/`ReduceScatter`, `AllToAll`, and ring P2P
+//! - [`mesh`]: N-D [`DeviceMesh`] (`init_device_mesh`, `submesh`, `flatten`, per-axis subgroups)
+//! - [`dtensor`]: Per-parameter [`DTensor`] (`Placement::{Shard, Replicate, Partial}`,
+//!   `distribute_tensor`, uneven-dim auto-padding, minimum-comm `redistribute`)
+//! - [`fsdp2`]: PyTorch 2.x [`fully_shard`] / [`FullyShardedModel`] (1D FSDP2 & 2D HSDP,
+//!   forward/backward async prefetch & ReduceScatter overlap, coalesced bucketing,
+//!   [`MixedPrecisionPolicy`], [`ReshardAfterForwardPolicy`], [`CpuOffloadPolicy`], `no_sync`)
+//! - [`parallel`]: Composable N-D parallelism — Tensor/Sequence Parallel ([`TensorParallelMlp`]),
+//!   Context Parallel ([`RingAttentionCp`], [`UlyssesAllToAllCp`]), Expert Parallel
+//!   ([`MoEAllToAllDispatcher`]), and Pipeline Parallel ([`PipelineSchedule1F1B`])
+//! - [`ddp`] & [`fsdp`]: Legacy 1D [`DdpGroup`] & [`FsdpShardedParam`] preserved for full compatibility
 
 pub mod backend;
 pub mod ddp;
+pub mod dtensor;
 pub mod fsdp;
+pub mod fsdp2;
+pub mod mesh;
 pub mod nccl_sys;
+pub mod parallel;
 
 pub use backend::{
-    CollectiveBackend, InProcessCollectiveBackend, NcclCollectiveBackend, ReduceOp,
+    CollectiveBackend, CommStreamPool, CommWorkHandle, InProcessCollectiveBackend,
+    NcclCollectiveBackend, ReduceOp,
 };
 pub use ddp::DdpGroup;
+pub use dtensor::{distribute_tensor, DTensor, DTensorSpec, Placement};
 pub use fsdp::FsdpShardedParam;
-pub use nccl_sys::{NcclApiVTable, NcclDataType, NcclRedOp, NcclUniqueId};
+pub use fsdp2::{
+    fully_shard, CpuOffloadPolicy, Fsdp2StepTelemetry, Fsdp2UnitState, FullyShardConfig,
+    FullyShardedModel, MixedPrecisionPolicy, MlpBlockUnit, ReshardAfterForwardPolicy,
+    ShardableUnit, UnitParamSpec, UnitSavedCtx,
+};
+pub use mesh::{init_device_mesh, DeviceMesh, MeshAxisGroup};
+pub use nccl_sys::{NcclApiVTable, NcclDataType, NcclRedOp, NcclUniqueId, NCCL_SPLIT_NOCOLOR};
+pub use parallel::{
+    ColwiseParallelLinear, MoEAllToAllDispatcher, PipelineAction, PipelineSchedule1F1B,
+    RingAttentionCp, RowwiseParallelLinear, TensorParallelMlp, UlyssesAllToAllCp,
+};
