@@ -134,6 +134,7 @@ type NvrtcGetProgramLogSizeFn = unsafe extern "C" fn(usize, *mut usize) -> c_int
 type NvrtcGetProgramLogFn = unsafe extern "C" fn(usize, *mut c_char) -> c_int;
 type NvrtcGetPtxSizeFn = unsafe extern "C" fn(usize, *mut usize) -> c_int;
 type NvrtcGetPtxFn = unsafe extern "C" fn(usize, *mut c_char) -> c_int;
+type NvrtcVersionFn = unsafe extern "C" fn(*mut c_int, *mut c_int) -> c_int;
 
 // ============================================================================
 // CudaError
@@ -498,6 +499,8 @@ pub struct NvrtcCompiler {
     get_log: NvrtcGetProgramLogFn,
     get_ptx_size: NvrtcGetPtxSizeFn,
     get_ptx: NvrtcGetPtxFn,
+    nvrtc_major: i32,
+    nvrtc_minor: i32,
     _lib: Arc<DynamicLib>,
 }
 
@@ -509,12 +512,14 @@ impl NvrtcCompiler {
     pub const PROBE_SPEC: DriverProbeSpec = DriverProbeSpec {
         driver_name: "nvrtc",
         linux_candidates: &[
+            "libnvrtc.so.13",
+            "/usr/local/cuda/lib64/libnvrtc.so.13",
             "libnvrtc.so.12",
             "/usr/local/cuda/lib64/libnvrtc.so.12",
             "libnvrtc.so",
             "/usr/local/cuda/lib64/libnvrtc.so",
         ],
-        windows_candidates: &["nvrtc64_120_0.dll"],
+        windows_candidates: &["nvrtc64_130_0.dll", "nvrtc64_120_0.dll"],
         macos_candidates: &[],
         required_symbols: &[
             c"nvrtcCreateProgram",
@@ -532,6 +537,11 @@ impl NvrtcCompiler {
         let r = lib.resolver();
         // SAFETY: exact NVRTC C ABI signatures.
         unsafe {
+            let version_fn: Option<NvrtcVersionFn> = r.resolve_optional_fn(c"nvrtcVersion");
+            let (mut major, mut minor) = (12i32, 0i32);
+            if let Some(vf) = version_fn {
+                let _ = vf(&mut major, &mut minor);
+            }
             Some(Arc::new(Self {
                 create_program: r.resolve_fn(c"nvrtcCreateProgram").ok()?,
                 destroy_program: r.resolve_fn(c"nvrtcDestroyProgram").ok()?,
@@ -540,9 +550,16 @@ impl NvrtcCompiler {
                 get_log: r.resolve_fn(c"nvrtcGetProgramLog").ok()?,
                 get_ptx_size: r.resolve_fn(c"nvrtcGetPTXSize").ok()?,
                 get_ptx: r.resolve_fn(c"nvrtcGetPTX").ok()?,
+                nvrtc_major: major,
+                nvrtc_minor: minor,
                 _lib: lib,
             }))
         }
+    }
+
+    /// Returns `(major, minor)` of the loaded `libnvrtc` toolkit (e.g., `(12, 4)` or `(12, 8)`).
+    pub const fn toolkit_version(&self) -> (i32, i32) {
+        (self.nvrtc_major, self.nvrtc_minor)
     }
 
     pub fn compile_to_ptx(
@@ -575,9 +592,64 @@ impl NvrtcCompiler {
             });
         }
 
-        let arch_opt = CString::new(format!("--gpu-architecture=compute_{sm_arch}")).unwrap();
+        let res = crate::core::NvrtcTargetResolver::resolve_for_nvrtc(
+            sm_arch,
+            self.nvrtc_major,
+            self.nvrtc_minor,
+        );
+        let profile = crate::core::GpuArchProfile::from_cuda_sm(
+            (res.resolved_sm / 10) as u16,
+            (res.resolved_sm % 10) as u16,
+        );
+        let arch_opt = CString::new(res.arch_flag).unwrap();
         let fast_opt = CString::new("--use_fast_math").unwrap();
-        let opts = [arch_opt.as_ptr(), fast_opt.as_ptr()];
+        let mut owned_defs = vec![
+            CString::new(format!("-DSYNOP_SM_ARCH={}", res.resolved_sm)).unwrap(),
+            CString::new(format!("-DSYNOP_REQ_SM_ARCH={sm_arch}")).unwrap(),
+            CString::new(format!(
+                "-DSYNOP_HAS_CP_ASYNC={}",
+                if profile.supports_cp_async { 1 } else { 0 }
+            ))
+            .unwrap(),
+            CString::new(format!(
+                "-DSYNOP_HAS_TMA={}",
+                if profile.supports_tma && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))
+            .unwrap(),
+            CString::new(format!(
+                "-DSYNOP_HAS_WGMMA={}",
+                if profile.supports_wgmma && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))
+            .unwrap(),
+            CString::new(format!(
+                "-DSYNOP_HAS_TCGEN05_TMEM={}",
+                if profile.supports_tcgen05_tmem && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))
+            .unwrap(),
+            CString::new(format!(
+                "-DSYNOP_HAS_SM120_MMA={}",
+                if profile.supports_sm120_block_scaled_mma && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))
+            .unwrap(),
+            CString::new(format!(
+                "-DSYNOP_HAS_FP8_TC={}",
+                if profile.supports_fp8_tensorcore { 1 } else { 0 }
+            ))
+            .unwrap(),
+            CString::new(format!(
+                "-DSYNOP_HAS_NVFP4_HW={}",
+                if profile.supports_nvfp4_hw && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))
+            .unwrap(),
+        ];
+        let mut opts: Vec<*const c_char> = Vec::with_capacity(2 + owned_defs.len());
+        opts.push(arch_opt.as_ptr());
+        opts.push(fast_opt.as_ptr());
+        for d in &owned_defs {
+            opts.push(d.as_ptr());
+        }
+        // Keep `owned_defs` alive through `compile_program`!
+        let _ = &mut owned_defs;
         // SAFETY: valid `prog` and option pointers.
         let crc = unsafe { (self.compile_program)(prog, opts.len() as c_int, opts.as_ptr()) };
         if crc != 0 {

@@ -9,6 +9,7 @@
 pub mod allocator;
 pub mod backend;
 pub mod dtype_ops;
+pub mod flash_attn_port;
 pub mod kernels;
 pub mod ops;
 pub mod optim_ops;
@@ -26,6 +27,11 @@ pub use backend::{
     CudaBackend, DomainDispatchMode, DomainRoute,
 };
 pub use dtype_ops::promote_dtypes;
+pub use flash_attn_port::{
+    flash_attn_dispatch, resolve_flash_attention_version, DynamicLibFlashAttnPort,
+    ExternalFlashAttnCFn, ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc,
+    FlashAttnExecReceipt, FlashAttnTileConfig, FLASH_ATTN_TILED_CUDA_SRC,
+};
 pub use kernels::optim_cpu::LossReduction;
 pub use kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan, CmpOp, UnaryMathOp};
 pub use kernels::universal_cpu::ActivationOp;

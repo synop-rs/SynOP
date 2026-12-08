@@ -43,9 +43,10 @@ pub use accel::{enumerate_all_devices, HalDeviceRegistry};
 pub use core::{
     AllocHint, CompiledKernel, CopyEndpoint, DeviceBufMut, DeviceBufRef, DeviceBuffer,
     DeviceCapabilitiesSummary, DeviceCapabilitiesTable, DeviceExtensionSet, DeviceHandle, DeviceId,
-    DeviceKind, EventFlags, ExecutionContext, ExecutionStream, HalError, HalEventToken, HalResult,
-    HardwareDevice, KernelArgs, KernelSpec, LaunchGrid, MemoryCopyKind, PartitionId, StreamGenId,
-    StreamId, StreamKey, StreamLeaseKind, StreamPriority,
+    DeviceKind, EventFlags, ExecutionContext, ExecutionStream, FlashAttentionVersion,
+    GpuArchFamily, GpuArchProfile, HalError, HalEventToken, HalResult, HardwareDevice, KernelArgs,
+    KernelSpec, LaunchGrid, MemoryCopyKind, NvrtcTargetResolution, NvrtcTargetResolver,
+    PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };
 pub use cpu::{
     blis_gemm_f32, Avx2FmaBackend, CpuBuffer, CpuDevice, CpuIsaLevel, CpuStream,

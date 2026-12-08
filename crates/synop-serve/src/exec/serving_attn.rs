@@ -13,10 +13,12 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use synop_compute::{
-    absorbed_mla_paged_attention, cascade_merge_lse, flash_attn_varlen, i32_tensor_from_slice,
-    paged_attention_splitk, paged_kv_scatter, ComputeContext, DenseTensor, KvCacheStorageMode,
+    absorbed_mla_paged_attention, cascade_merge_lse, flash_attn_dispatch, flash_attn_varlen,
+    i32_tensor_from_slice, paged_attention_splitk, paged_kv_scatter, ComputeContext, DenseTensor,
+    FlashAttnCallDesc, FlashAttnExecReceipt, FlashAttnTileConfig, KvCacheStorageMode,
     PagedAttentionParams, VarlenFlashAttnParams,
 };
+use synop_hal::{FlashAttentionVersion, GpuArchProfile};
 
 use crate::core::sched::{ServeError, ServeResult};
 
@@ -115,6 +117,12 @@ const _: Option<&dyn ServingAttentionBackend> = None;
 /// `absorbed_mla_paged_attention`) with automatic Split-K & Cascade heuristic planning.
 #[derive(Debug, Clone)]
 pub struct DefaultServingAttentionEngine {
+    /// Hardware microarchitecture profile (SM70..SM121 / ROCm / Metal / CPU / OOT).
+    pub arch_profile: GpuArchProfile,
+    /// SM-tuned FlashAttention tile & pipeline parameters (FA1 / FA2 / FA2-SM120 / FA3 / FA4).
+    pub tile_config: FlashAttnTileConfig,
+    /// Recommended KV cache quantization mode for this hardware profile.
+    pub recommended_kv_mode: KvCacheStorageMode,
     /// Minimum KV context length to trigger FlashDecoding Split-K parallelism.
     pub splitk_min_ctx: usize,
     /// Maximum Split-K partitions per (batch, head).
@@ -125,11 +133,50 @@ pub struct DefaultServingAttentionEngine {
 
 impl Default for DefaultServingAttentionEngine {
     fn default() -> Self {
+        Self::for_arch_profile(GpuArchProfile::cpu_default())
+    }
+}
+
+impl DefaultServingAttentionEngine {
+    /// Builds a hardware-tuned serving attention engine directly from a Layer 0 [`GpuArchProfile`]
+    /// (automatically separating SM80/86, SM89 Ada, SM90 Hopper FA3, SM100/103 Blackwell DC FA4,
+    /// and SM120/121 Blackwell Workstation FA2-SM120!).
+    pub const fn for_arch_profile(profile: GpuArchProfile) -> Self {
+        let tile_config = FlashAttnTileConfig::for_profile(profile);
+        let recommended_kv_mode = if profile.supports_fp8_tensorcore {
+            KvCacheStorageMode::Fp8E4M3PerToken
+        } else if profile.supports_cp_async {
+            KvCacheStorageMode::Int8PerToken
+        } else {
+            KvCacheStorageMode::F32
+        };
         Self {
-            splitk_min_ctx: 64,
+            arch_profile: profile,
+            tile_config,
+            recommended_kv_mode,
+            splitk_min_ctx: tile_config.splitk_min_ctx,
             max_splits: 8,
             cascade_min_prefix: 4,
         }
+    }
+
+    /// Auto-probes the active [`ComputeContext`] device profile (zero hardcoded vendor branches!).
+    pub fn for_context(ctx: &ComputeContext) -> Self {
+        Self::for_arch_profile(ctx.device().capabilities().arch_profile())
+    }
+
+    pub const fn preferred_flash_attention(&self) -> FlashAttentionVersion {
+        self.arch_profile.preferred_fa
+    }
+
+    /// Dispatches versioned FlashAttention (`FA1` / `FA2` / `FA2-SM120` / `FA3` / `FA4` / External Port)
+    /// via Layer 1 `flash_attn_dispatch` with strict ISA safety enforcement.
+    pub fn run_versioned_flash_attn(
+        &self,
+        ctx: &ComputeContext,
+        desc: &FlashAttnCallDesc<'_>,
+    ) -> ServeResult<(DenseTensor, DenseTensor, FlashAttnExecReceipt)> {
+        Ok(flash_attn_dispatch(ctx, desc)?)
     }
 }
 

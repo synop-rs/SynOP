@@ -37,13 +37,13 @@ package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep, Zero Hardcode
 }
 
 package "Layer 1: All-Processor Virtualization & Multi-GPU Collectives (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
-  component "synop-compute & synop-graph\n(ComputeContext 2-Tier Open ServiceMap — 0 Vendor Fields | Unified get_or_compile_source Cache\nFused CUDA NVRTC: linear_attention_recurrence [KDA/GDN/GDN-2] + Serving Attn [PagedSplitK/KV-Quant/Varlen/Cascade/AbsorbedMLA]\nPluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT Equal Plugins] | DomainRoute\nStorageFormat-Unified Tensor [Dense + BlockQuantized + CustomQuant(0x8000+) + PackedSubByte + BitPacked1]\nGraphBackendCompiler SPI [CpuGraphRuntime / CudaGraphCompiler / OOT] | VMM / PinnedRing / DeviceMesh)" as COMPUTE
+  component "synop-compute & synop-graph\n(ComputeContext 2-Tier Open ServiceMap — 0 Vendor Fields | Unified get_or_compile_source Cache\nFlashAttentionVersion [FA1/FA2/FA2-SM120/FA3/FA4] SMEM-Tiled NVRTC + ExternalFlashAttnPort C-ABI dlopen SPI\nCUDA NVRTC: linear_attention_recurrence [KDA/GDN/GDN-2] + Serving Attn [PagedSplitK/KV-Quant/Varlen/Cascade/AbsorbedMLA]\nPluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT] | StorageFormat-Unified Tensor | GraphBackendCompiler SPI)" as COMPUTE
   component "synop-dist\n(Pluggable CollectiveBackend SPI: NcclCollectiveBackend [Runtime libnccl.so.2]\n+ InProcessCollectiveBackend [CPU/OOT] | Zero Compile-Time -lnccl Link\nDdpGroup [Broadcast + AllReduce(Avg)] | FsdpShardedParam [ZeRO-3 AllGather + ReduceScatter])" as DIST
   DIST --> COMPUTE
 }
 
 package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9 {
-  component "synop-hal\n(Parallel-CPU SyncBarrier & SVE-RVV VLA | CUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT\nDeviceRegistry + allocate_oot_kind() -> ComputeContext::from_device()\nIVmm / IGraphCapture / ISymmetricMemoryBackend / IRdmaTransportBackend\n13-Row Cross-Platform PAL incl. ForkGuard — 0 #[cfg(target_os)] Outside PAL)" as HAL
+  component "synop-hal\n(GpuArchProfile [SM70..SM121: Hopper 90a wgmma | Blackwell DC 100a/103a tcgen05+TMEM | BW WS 120a/121a mma.sync+NVFP4]\nNvrtcTargetResolver [nvrtcVersion() Toolkit Clamping + Feature Macros] | Parallel-CPU SyncBarrier & SVE-RVV VLA\nCUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT | DeviceRegistry + IVmm / IGraphCapture / IRdmaTransportBackend\n13-Row Cross-Platform PAL incl. ForkGuard — 0 #[cfg(target_os)] Outside PAL)" as HAL
 }
 
 package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
