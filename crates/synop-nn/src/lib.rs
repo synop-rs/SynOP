@@ -5,6 +5,7 @@
 //! (zero external crates).
 
 pub mod data;
+pub mod diffusion_flow;
 pub mod domains;
 pub mod init;
 pub mod kv_cache;
@@ -13,12 +14,17 @@ pub mod llama;
 pub mod module;
 pub mod quantized_llama;
 pub mod specialized;
+pub mod universal_attn;
 pub mod vision_ext;
 pub mod vision_norm;
+pub mod world_physical;
 
 pub use data::{
     Batch, BatchPrefetchIter, DataLoader, DataLoaderCursor, Dataset, RandomSampler, Sampler,
     SequentialSampler, TensorDataset, WeightedRandomSampler,
+};
+pub use diffusion_flow::{
+    ConditionedDiTBlock, ConditionedDiTConfig, NoiseFlowScheduler, NoiseScheduleKind,
 };
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
 pub use kv_cache::{KvCache, LayerKvCache};
@@ -34,6 +40,10 @@ pub use specialized::{
     Conv3d, ConvTranspose2d, DeformConv2d, EquivariantTpLayer, LstmCell, SpectralConv1d, SsmBlock,
     SubmanifoldSparseConv3d,
 };
+pub use universal_attn::{
+    AttentionMaskMode, AttentionProjectionKind, PositionEncodingKind, UniversalAttention,
+    UniversalAttentionConfig,
+};
 pub use vision_ext::{
     BatchNorm1d, DropPath, Dropout2d, InstanceNorm2d, Pad2d, PixelShuffle, PixelUnshuffle,
     Upsample2d,
@@ -41,4 +51,8 @@ pub use vision_ext::{
 pub use vision_norm::{
     AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, Conv1d, Conv2d, GroupNorm, LayerNorm, MaxPool2d,
     RunningNormStats,
+};
+pub use world_physical::{
+    ActionConditionedDynamics, ActionConditionedDynamicsConfig, ActionHeadMode,
+    ActionSafetyConfig, ContinuousActionHead,
 };
