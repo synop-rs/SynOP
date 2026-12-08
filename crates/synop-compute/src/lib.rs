@@ -43,10 +43,11 @@ pub use ops::{
     sdpa_bwd, sdpa_cached, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12, zero_f32,
 };
 pub use specialized_ops::{
-    VoxelRulebook, conv3d, conv3d_bwd, conv_transpose2d, conv_transpose2d_bwd, ctc_loss_fwd_bwd,
-    deform_conv2d, deform_conv2d_bwd, e3_cg_tp, e3_cg_tp_bwd, sparse_conv3d_rulebook,
-    sparse_conv3d_rulebook_bwd, spectral_conv1d, spectral_conv1d_bwd, spherical_harmonics_l012,
-    ssm_scan, ssm_scan_bwd, triplet_margin_loss_fwd_bwd,
+    LinearAttnRecurrenceMode, VoxelRulebook, conv3d, conv3d_bwd, conv_transpose2d,
+    conv_transpose2d_bwd, ctc_loss_fwd_bwd, deform_conv2d, deform_conv2d_bwd, e3_cg_tp,
+    e3_cg_tp_bwd, linear_attention_recurrence, sparse_conv3d_rulebook, sparse_conv3d_rulebook_bwd,
+    spectral_conv1d, spectral_conv1d_bwd, spherical_harmonics_l012, ssm_scan, ssm_scan_bwd,
+    triplet_margin_loss_fwd_bwd,
 };
 pub use tensor::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0, ServiceInitMap,

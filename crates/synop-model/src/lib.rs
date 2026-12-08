@@ -43,9 +43,9 @@ pub use precision::{
 };
 pub use recipe::{
     ArchitectureRegistry, BuiltArchitecture, CausalGqaDecoderRecipe, DeepSeekMlaRecipe,
-    DiffusionFlowDiTRecipe, HfConfig, HybridSsmRecipe, ModelArchitectureRecipe,
-    MultilingualEncDecRecipe, MultilingualEncoderRecipe, MultimodalVlmRecipe, PhysicalVlaRecipe,
-    WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
+    DiffusionFlowDiTRecipe, HfConfig, HybridSsmRecipe, LinearAttentionHybridRecipe,
+    ModelArchitectureRecipe, MultilingualEncDecRecipe, MultilingualEncoderRecipe,
+    MultimodalVlmRecipe, PhysicalVlaRecipe, WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
 };
 pub use runtime::{BoundModelRuntime, ModelExecutor};
 pub use state::{

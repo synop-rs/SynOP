@@ -1609,3 +1609,107 @@ pub fn cpu_sparse_conv3d_bwd_f32(
     }
     Ok(())
 }
+
+/// Unified CPU kernel for Linear Attention / GLA / Mamba-2 SSD / DeltaNet / GDN / GDN-2 / KDA.
+///
+/// Parallelizes across all `B * H * D_v` independent state columns `S[b, h, :, vi]`:
+/// - `q, k, k_erase`: `[B, H, T, D_k]`
+/// - `v, y_out`:      `[B, H, T, D_v]`
+/// - `alpha`:         `[B, H, T, 1]` (scalar decay) or `[B, H, T, D_k]` (vector channel decay: KDA/GLA/GDN-2)
+/// - `beta`:          `[B, H, T]` (write/delta step size)
+/// - `init_state`:    optional `[B, H, D_k, D_v]`
+/// - `final_state`:   `[B, H, D_k, D_v]`
+#[allow(clippy::too_many_arguments)]
+pub fn cpu_linear_attn_recurrence_fwd_f32(
+    cpu: &CpuDevice,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    k_erase: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+    init_state: Option<&DenseTensor>,
+    y_out: &mut DenseTensor,
+    final_state: &mut DenseTensor,
+    decay_is_vec: bool,
+    use_delta: bool,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let (b, h, t_len, d_k) = (qd[0], qd[1], qd[2], qd[3]);
+    let d_v = v.dims()[3];
+
+    let qs = q.as_host_f32()?;
+    let ks = k.as_host_f32()?;
+    let kes = k_erase.as_host_f32()?;
+    let vs = v.as_host_f32()?;
+    let als = alpha.as_host_f32()?;
+    let bts = beta.as_host_f32()?;
+    let init_ptr = match init_state {
+        Some(st) => st.as_host_f32()?.as_ptr() as usize,
+        None => 0usize,
+    };
+    let yp = y_out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let sp = final_state.as_host_f32_mut()?.as_mut_ptr() as usize;
+
+    let total_cols = b * h * d_v;
+    cpu.pool().parallel_for(total_cols, 8, move |i0, i1| {
+        let mut col = vec![0.0f32; d_k];
+        for idx in i0..i1 {
+            let vi = idx % d_v;
+            let bh = idx / d_v;
+            let state_bh_base = bh * d_k * d_v;
+            if init_ptr != 0 {
+                for di in 0..d_k {
+                    col[di] = unsafe { *(init_ptr as *const f32).add(state_bh_base + di * d_v + vi) };
+                }
+            } else {
+                col.fill(0.0);
+            }
+
+            for t in 0..t_len {
+                let bht = bh * t_len + t;
+                let k_base = bht * d_k;
+                let v_val = vs[bht * d_v + vi];
+                let beta_t = bts[bht];
+
+                // 1. Decay S <- Diag(alpha_t) * S
+                if decay_is_vec {
+                    let a_base = bht * d_k;
+                    for di in 0..d_k {
+                        col[di] *= als[a_base + di];
+                    }
+                } else {
+                    let g = als[bht];
+                    for di in 0..d_k {
+                        col[di] *= g;
+                    }
+                }
+
+                // 2. Delta erasure u = (S_dec)^T k_erase, delta = beta * (v - u)
+                let delta = if use_delta {
+                    let mut u = 0.0f32;
+                    for di in 0..d_k {
+                        u += kes[k_base + di] * col[di];
+                    }
+                    beta_t * (v_val - u)
+                } else {
+                    beta_t * v_val
+                };
+
+                // 3. Rank-1 write S <- S + k * delta, and readout y = q^T S
+                let mut yv = 0.0f32;
+                for di in 0..d_k {
+                    let s_new = col[di] + ks[k_base + di] * delta;
+                    col[di] = s_new;
+                    yv += qs[k_base + di] * s_new;
+                }
+                unsafe { *(yp as *mut f32).add(bht * d_v + vi) = yv };
+            }
+
+            for di in 0..d_k {
+                unsafe { *(sp as *mut f32).add(state_bh_base + di * d_v + vi) = col[di] };
+            }
+        }
+    });
+    Ok(())
+}

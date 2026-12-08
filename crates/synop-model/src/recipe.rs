@@ -10,7 +10,8 @@ use synop_compute::ComputeContext;
 use synop_nn::{
     ActionConditionedDynamics, ActionConditionedDynamicsConfig, ActionHeadMode,
     ActionSafetyConfig, AttentionMaskMode, ConditionedDiTBlock, ConditionedDiTConfig,
-    ContinuousActionHead, Linear, PortModule, PositionEncodingKind, SplitMix64, SsmBlock,
+    ContinuousActionHead, HybridSequenceBlock, Linear, LinearAttention, LinearAttentionConfig,
+    LinearAttentionVariant, PortModule, PositionEncodingKind, SequenceMixer, SplitMix64, SsmBlock,
     TensorPacket, UniversalAttention, UniversalAttentionConfig,
 };
 
@@ -291,13 +292,14 @@ impl ArchitectureRegistry {
         }
     }
 
-    /// Creates a registry preloaded with all 9 built-in universal HF architecture recipes
-    /// spanning 35+ `model_type`s across Language, Multilingual, Multimodal/VLM, Diffusion/Flow,
-    /// World Models, Physical AI / VLA Robotics, and SSM/Hybrid.
+    /// Creates a registry preloaded with all 10 built-in universal HF architecture recipes
+    /// spanning 45+ `model_type`s across Language, Multilingual, Linear Attention (KDA/GDN/GDN-2/GLA/DeltaNet/SSD),
+    /// Multimodal/VLM, Diffusion/Flow, World Models, Physical AI / VLA Robotics, and SSM/Hybrid.
     pub fn with_builtin_recipes() -> Self {
         let mut reg = Self::empty();
         reg.register(Arc::new(CausalGqaDecoderRecipe));
         reg.register(Arc::new(DeepSeekMlaRecipe));
+        reg.register(Arc::new(LinearAttentionHybridRecipe));
         reg.register(Arc::new(MultilingualEncoderRecipe));
         reg.register(Arc::new(MultilingualEncDecRecipe));
         reg.register(Arc::new(MultimodalVlmRecipe));
@@ -1081,6 +1083,111 @@ impl ModelArchitectureRecipe for HybridSsmRecipe {
 
         let mut km = WeightKeyMapper::new();
         km.add_prefix("backbone.layers.0.mixer.", "backbone::");
+        km.add_prefix("lm_head.", "lm_head::");
+        Ok(BuiltArchitecture {
+            instance,
+            key_mapper: km,
+            family_name: self.family_name(),
+            model_type: cfg.model_type.clone(),
+        })
+    }
+}
+
+/// 10. Unified Linear Attention & Hybrid Attention-SSM Equivalence Recipe
+/// (`linear_attention`, `kda`, `kimi_linear`, `gdn`, `gdn2`, `qwen3_next`, `deltanet`, `gla`, `retnet`, `rwkv7`).
+/// Instantiates [`HybridSequenceBlock`] holding a class-equivalent `Arc<dyn SequenceMixer>`
+/// ([`LinearAttention`] backed by Layer 1 CPU + fused CUDA NVRTC `linear_attention_recurrence`!).
+pub struct LinearAttentionHybridRecipe;
+
+impl ModelArchitectureRecipe for LinearAttentionHybridRecipe {
+    fn family_name(&self) -> &'static str {
+        "linear_attention"
+    }
+
+    fn supported_model_types(&self) -> &[&'static str] {
+        &[
+            "linear_attention",
+            "kda",
+            "kimi_linear",
+            "gdn",
+            "gdn2",
+            "qwen3_next",
+            "deltanet",
+            "gla",
+            "retnet",
+            "rwkv7",
+            "mamba2_ssd",
+        ]
+    }
+
+    fn build(
+        &self,
+        ctx: &ComputeContext,
+        cfg: &HfConfig,
+        seed: u64,
+    ) -> ModelResult<BuiltArchitecture> {
+        let mut rng = SplitMix64::new(seed);
+        let variant = match cfg.model_type.as_str() {
+            "kda" | "kimi_linear" => LinearAttentionVariant::Kda,
+            "gdn" | "qwen3_next" => LinearAttentionVariant::Gdn,
+            "gdn2" | "rwkv7" => LinearAttentionVariant::Gdn2,
+            "deltanet" => LinearAttentionVariant::DeltaNet,
+            "gla" => LinearAttentionVariant::Gla,
+            "retnet" => LinearAttentionVariant::RetNet,
+            "mamba2_ssd" => LinearAttentionVariant::Mamba2Ssd,
+            _ => match cfg.raw.get_str("linear_attn_variant").unwrap_or("gdn") {
+                "kda" => LinearAttentionVariant::Kda,
+                "gdn2" => LinearAttentionVariant::Gdn2,
+                "deltanet" => LinearAttentionVariant::DeltaNet,
+                "gla" => LinearAttentionVariant::Gla,
+                "retnet" => LinearAttentionVariant::RetNet,
+                "mamba2_ssd" => LinearAttentionVariant::Mamba2Ssd,
+                "standard" => LinearAttentionVariant::StandardLinear,
+                _ => LinearAttentionVariant::Gdn,
+            },
+        };
+        let mut la_cfg =
+            LinearAttentionConfig::for_variant(variant, cfg.hidden_size, cfg.num_attention_heads);
+        la_cfg.norm_eps = cfg.rms_norm_eps;
+        if let Some(dk) = cfg.raw.get_usize("head_k_dim") {
+            la_cfg.head_k_dim = dk;
+        }
+        if let Some(dv) = cfg.raw.get_usize("head_v_dim") {
+            la_cfg.head_v_dim = dv;
+        }
+
+        let mixer: Arc<dyn SequenceMixer> = Arc::new(LinearAttention::new(ctx, &la_cfg, &mut rng)?);
+        let block: Arc<dyn PortModule> = Arc::new(HybridSequenceBlock::new(
+            ctx,
+            mixer,
+            cfg.intermediate_size,
+            cfg.rms_norm_eps,
+            &mut rng,
+        )?);
+        let lm_head = Arc::new(Linear::new(ctx, cfg.hidden_size, cfg.vocab_size, &mut rng)?);
+
+        let synop_cfg = cfg.to_synop_model_config(
+            ModelArchFamily::HybridSsmAttention,
+            ModelRoleCapabilities::CAUSAL_LM
+                .union(ModelRoleCapabilities::SSM_STATEFUL)
+                .union(ModelRoleCapabilities::MULTILINGUAL)
+                .union(ModelRoleCapabilities::MULTI_LORA),
+        );
+        let instance = ModelGraphBuilder::new(synop_cfg, ctx.device().handle())?
+            .add_port_subnet(NetRole::BACKBONE, block)?
+            .add_unary_subnet(NetRole::LM_HEAD, lm_head)?
+            .connect_ports(
+                NetRole::BACKBONE,
+                TensorPacket::PORT_OUTPUT,
+                NetRole::LM_HEAD,
+                TensorPacket::PORT_INPUT,
+            )?
+            .build()?;
+
+        let mut km = WeightKeyMapper::new();
+        km.add_prefix("model.layers.0.linear_attn.", "backbone::mixer.");
+        km.add_prefix("model.layers.0.self_attn.", "backbone::mixer.");
+        km.add_prefix("model.layers.0.mlp.", "backbone::mlp.");
         km.add_prefix("lm_head.", "lm_head::");
         Ok(BuiltArchitecture {
             instance,

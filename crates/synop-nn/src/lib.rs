@@ -10,6 +10,7 @@ pub mod domains;
 pub mod init;
 pub mod kv_cache;
 pub mod layers;
+pub mod linear_attn;
 pub mod llama;
 pub mod module;
 pub mod quantized_llama;
@@ -29,6 +30,10 @@ pub use diffusion_flow::{
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
 pub use kv_cache::{KvCache, LayerKvCache};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
+pub use linear_attn::{
+    HybridSequenceBlock, LinearAttention, LinearAttentionConfig, LinearAttentionVariant,
+    SequenceMixer, SequenceMixerKind,
+};
 pub use llama::{LlamaBlock, LlamaConfig, LlamaForCausalLM};
 pub use module::{
     Activation, Dropout, ExecMode, Flatten, ForwardCtx, Module, NoopParamOverlay, PReLU,

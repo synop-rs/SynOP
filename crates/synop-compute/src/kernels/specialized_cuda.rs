@@ -1095,6 +1095,93 @@ __global__ void synop_s_spconv3d_bwd_db(
     if (threadIdx.x == 0) dbias[oc] = tot;
 }
 
+// ============================================================================
+// Unified Linear Attention / GLA / Mamba-2 SSD / DeltaNet / GDN / GDN-2 / KDA
+// Fused CUDA Recurrence Kernel (1 thread per (b, h, vi) state column in registers)
+// ============================================================================
+__global__ void synop_s_linear_attn_fwd(
+    const float* __restrict__ q,
+    const float* __restrict__ k,
+    const float* __restrict__ k_erase,
+    const float* __restrict__ v,
+    const float* __restrict__ alpha,
+    const float* __restrict__ beta,
+    const float* __restrict__ state_in,
+    float* __restrict__ y_out,
+    float* __restrict__ state_out,
+    unsigned long long b,
+    unsigned long long h,
+    unsigned long long t_len,
+    unsigned long long d_k,
+    unsigned long long d_v,
+    unsigned long long decay_is_vec,
+    unsigned long long use_delta,
+    unsigned long long has_init
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long total = b * h * d_v;
+    if (idx >= total) return;
+
+    unsigned long long vi = idx % d_v;
+    unsigned long long bh = idx / d_v;
+    unsigned long long state_bh_base = bh * d_k * d_v;
+
+    float col[256];
+    if (has_init != 0ULL) {
+        for (unsigned long long di = 0; di < d_k; ++di) {
+            col[di] = state_in[state_bh_base + di * d_v + vi];
+        }
+    } else {
+        for (unsigned long long di = 0; di < d_k; ++di) {
+            col[di] = 0.0f;
+        }
+    }
+
+    for (unsigned long long t = 0; t < t_len; ++t) {
+        unsigned long long bht = bh * t_len + t;
+        unsigned long long k_base = bht * d_k;
+        float v_val = v[bht * d_v + vi];
+        float beta_t = beta[bht];
+
+        // 1. Decay S <- Diag(alpha_t) * S (scalar gate or channel-wise vector decay for KDA/GLA/GDN-2)
+        if (decay_is_vec != 0ULL) {
+            for (unsigned long long di = 0; di < d_k; ++di) {
+                col[di] *= alpha[k_base + di];
+            }
+        } else {
+            float g = alpha[bht];
+            for (unsigned long long di = 0; di < d_k; ++di) {
+                col[di] *= g;
+            }
+        }
+
+        // 2. Delta-rule erasure (GDN / GDN-2 / KDA / DeltaNet) or additive write (GLA / SSD)
+        float delta;
+        if (use_delta != 0ULL) {
+            float u = 0.0f;
+            for (unsigned long long di = 0; di < d_k; ++di) {
+                u = fmaf(k_erase[k_base + di], col[di], u);
+            }
+            delta = beta_t * (v_val - u);
+        } else {
+            delta = beta_t * v_val;
+        }
+
+        // 3. Rank-1 state update + query readout in registers
+        float yv = 0.0f;
+        for (unsigned long long di = 0; di < d_k; ++di) {
+            float s_new = fmaf(k[k_base + di], delta, col[di]);
+            col[di] = s_new;
+            yv = fmaf(q[k_base + di], s_new, yv);
+        }
+        y_out[bht * d_v + vi] = yv;
+    }
+
+    for (unsigned long long di = 0; di < d_k; ++di) {
+        state_out[state_bh_base + di * d_v + vi] = col[di];
+    }
+}
+
 } // extern "C"
 "#;
 
@@ -1813,5 +1900,57 @@ pub fn cuda_sparse_conv3d_bwd_f32(
             &ctx.exec_ctx(),
         )?;
     }
+    Ok(())
+}
+
+/// Launches fused NVRTC CUDA kernel `synop_s_linear_attn_fwd` for Linear Attention / GLA /
+/// Mamba-2 SSD / DeltaNet / GDN / GDN-2 / KDA.
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_linear_attn_recurrence_fwd_f32(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    k_erase: &DenseTensor,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+    init_state: Option<&DenseTensor>,
+    y_out: &mut DenseTensor,
+    final_state: &mut DenseTensor,
+    decay_is_vec: bool,
+    use_delta: bool,
+) -> ComputeResult<()> {
+    let qd = q.dims();
+    let (b, h, t_len, d_k) = (qd[0], qd[1], qd[2], qd[3]);
+    let d_v = v.dims()[3];
+    let kern = compile_s_fn(ctx, "synop_s_linear_attn_fwd")?;
+    let state_in_buf: &dyn DeviceBuffer = match init_state {
+        Some(st) => st.buffer(),
+        None => final_state.buffer(), // unread when has_init == 0
+    };
+    let bufs: [&dyn DeviceBuffer; 9] = [
+        q.buffer(),
+        k.buffer(),
+        k_erase.buffer(),
+        v.buffer(),
+        alpha.buffer(),
+        beta.buffer(),
+        state_in_buf,
+        y_out.buffer(),
+        final_state.buffer(),
+    ];
+    let scalars = [
+        b as u64,
+        h as u64,
+        t_len as u64,
+        d_k as u64,
+        d_v as u64,
+        if decay_is_vec { 1u64 } else { 0u64 },
+        if use_delta { 1u64 } else { 0u64 },
+        if init_state.is_some() { 1u64 } else { 0u64 },
+    ];
+    let total = b * h * d_v;
+    let args = KernelArgs::new(LaunchGrid::new_1d(total.div_ceil(128) as u32, 128), &bufs, &scalars);
+    ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
     Ok(())
 }

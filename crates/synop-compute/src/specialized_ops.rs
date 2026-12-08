@@ -746,3 +746,144 @@ pub fn sparse_conv3d_rulebook_bwd(
     }
     Ok((dfeats, dweight, dbias))
 }
+
+/// Recurrence update rule for [`linear_attention_recurrence`] (CPU + fused CUDA NVRTC).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LinearAttnRecurrenceMode {
+    /// Additive linear attention / RetNet / GLA / Mamba-2 SSD:
+    /// `S_t = Diag(alpha_t) * S_{t-1} + beta_t * k_t v_t^T`.
+    Additive,
+    /// Householder / Delta-rule erasure (DeltaNet / GDN / KDA / GDN-2):
+    /// `S_dec = Diag(alpha_t) * S_{t-1}`, `u_t = S_dec^T k_erase_t`,
+    /// `S_t = S_dec + beta_t * k_t (v_t - u_t)^T`.
+    GatedDelta,
+}
+
+/// Unified Layer 1 Linear Attention / GLA / Mamba-2 SSD / DeltaNet / GDN / GDN-2 / KDA recurrence
+/// executing natively on CPU or fused CUDA NVRTC (`synop_s_linear_attn_fwd`).
+///
+/// Tensor shapes:
+/// - `q`, `k`:       `[B, H, T, D_k]` (`D_k <= 256`)
+/// - `k_erase`:      optional `[B, H, T, D_k]` (defaults to `k` when `None`; decoupled for GDN-2 / RWKV-7)
+/// - `v`:            `[B, H, T, D_v]`
+/// - `alpha`:        `[B, H, T, 1]` (scalar head decay: GDN/RetNet/SSD) or `[B, H, T, D_k]` (channel decay: KDA/GLA/GDN-2)
+/// - `beta`:         `[B, H, T]` (delta step size / write weight)
+/// - `init_state`:   optional `[B, H, D_k, D_v]` recurrent state from prior chunk/step
+///
+/// Returns `(y: [B, H, T, D_v], final_state: [B, H, D_k, D_v])`.
+#[allow(clippy::too_many_arguments)]
+pub fn linear_attention_recurrence(
+    ctx: &ComputeContext,
+    q: &DenseTensor,
+    k: &DenseTensor,
+    k_erase: Option<&DenseTensor>,
+    v: &DenseTensor,
+    alpha: &DenseTensor,
+    beta: &DenseTensor,
+    init_state: Option<&DenseTensor>,
+    mode: LinearAttnRecurrenceMode,
+) -> ComputeResult<(DenseTensor, DenseTensor)> {
+    if q.rank() != 4 || k.rank() != 4 || v.rank() != 4 || beta.rank() != 3 {
+        return Err(ComputeError::InvalidArgument(
+            "linear_attention_recurrence expects q/k/v [B,H,T,D] and beta [B,H,T]",
+        ));
+    }
+    let qd = q.dims();
+    let kd = k.dims();
+    let vd = v.dims();
+    let bd = beta.dims();
+    let (b, h, t_len, d_k) = (qd[0], qd[1], qd[2], qd[3]);
+    let d_v = vd[3];
+    if d_k == 0 || d_k > 256 || d_v == 0 {
+        return Err(ComputeError::InvalidArgument(
+            "linear_attention_recurrence requires 1 <= d_k <= 256 and d_v >= 1",
+        ));
+    }
+    if kd[0] != b || kd[1] != h || kd[2] != t_len || kd[3] != d_k
+        || vd[0] != b || vd[1] != h || vd[2] != t_len
+        || bd[0] != b || bd[1] != h || bd[2] != t_len
+    {
+        return Err(ComputeError::InvalidArgument(
+            "linear_attention_recurrence shape mismatch across q/k/v/beta",
+        ));
+    }
+
+    let ke_ref = k_erase.unwrap_or(k);
+    if ke_ref.rank() != 4 || &ke_ref.dims()[..4] != &[b, h, t_len, d_k] {
+        return Err(ComputeError::InvalidArgument(
+            "linear_attention_recurrence k_erase must match [B, H, T, D_k]",
+        ));
+    }
+
+    let ad = alpha.dims();
+    let decay_is_vec = if alpha.rank() == 4 && ad[0] == b && ad[1] == h && ad[2] == t_len {
+        if ad[3] == 1 {
+            false
+        } else if ad[3] == d_k {
+            true
+        } else {
+            return Err(ComputeError::InvalidArgument(
+                "linear_attention_recurrence alpha last dim must be 1 or d_k",
+            ));
+        }
+    } else if alpha.rank() == 3 && ad[0] == b && ad[1] == h && ad[2] == t_len {
+        false
+    } else {
+        return Err(ComputeError::InvalidArgument(
+            "linear_attention_recurrence alpha must be [B,H,T], [B,H,T,1], or [B,H,T,D_k]",
+        ));
+    };
+
+    if let Some(st) = init_state {
+        if st.rank() != 4 || &st.dims()[..4] != &[b, h, d_k, d_v] {
+            return Err(ComputeError::InvalidArgument(
+                "linear_attention_recurrence init_state must be [B, H, D_k, D_v]",
+            ));
+        }
+    }
+
+    let mut y = DenseTensor::allocate(ctx, &[b as i64, h as i64, t_len as i64, d_v as i64], q.dtype())?;
+    let mut final_state = DenseTensor::allocate(
+        ctx,
+        &[b as i64, h as i64, d_k as i64, d_v as i64],
+        q.dtype(),
+    )?;
+    let use_delta = matches!(mode, LinearAttnRecurrenceMode::GatedDelta);
+
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCpu => scpu::cpu_linear_attn_recurrence_fwd_f32(
+            ctx.cpu_device().unwrap(),
+            q,
+            k,
+            ke_ref,
+            v,
+            alpha,
+            beta,
+            init_state,
+            &mut y,
+            &mut final_state,
+            decay_is_vec,
+            use_delta,
+        )?,
+        DomainDispatchMode::NativeCuda => scuda::cuda_linear_attn_recurrence_fwd_f32(
+            ctx,
+            q,
+            k,
+            ke_ref,
+            v,
+            alpha,
+            beta,
+            init_state,
+            &mut y,
+            &mut final_state,
+            decay_is_vec,
+            use_delta,
+        )?,
+        DomainDispatchMode::HostBridged => {
+            return Err(ComputeError::InvalidArgument(
+                "unsupported device for linear_attention_recurrence",
+            ))
+        }
+    }
+    Ok((y, final_state))
+}

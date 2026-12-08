@@ -73,7 +73,7 @@ fn test_phase3_rfc8259_json_parser_multilingual_and_surrogates() {
 fn test_phase3_all_9_builtin_hf_recipes_and_open_custom_recipe() {
     let (ctx, backend) = pick_ctx();
     let mut reg = ArchitectureRegistry::with_builtin_recipes();
-    assert_eq!(reg.recipe_count(), 9);
+    assert_eq!(reg.recipe_count(), 10);
 
     let mut rng = SplitMix64::new(3001);
     let h16 = DenseTensor::from_f32_slice(&ctx, &[2, 4, 16], &rng.normal_vec(2 * 4 * 16, 0.4)).unwrap();
@@ -256,10 +256,30 @@ fn test_phase3_all_9_builtin_hf_recipes_and_open_custom_recipe() {
     let built_mamba = reg.build_from_json(&ctx, mamba_json, 109).unwrap();
     assert_eq!(built_mamba.family_name, "hybrid_ssm");
     let mut in_mamba = BTreeMap::new();
-    in_mamba.insert(NetRole::BACKBONE, TensorPacket::single(TensorPacket::PORT_INPUT, h16));
+    in_mamba.insert(NetRole::BACKBONE, TensorPacket::single(TensorPacket::PORT_INPUT, h16.clone()));
     let out_mamba = built_mamba.instance.forward_dag_ports_with_overlay(&ctx, &in_mamba, None).unwrap();
     let mamba_logits = out_mamba[&NetRole::LM_HEAD].require(TensorPacket::PORT_OUTPUT).unwrap();
     assert_eq!(&mamba_logits.dims()[..mamba_logits.rank()], &[2, 4, 20]);
+
+    // 10. Unified Linear Attention Family (`kimi_linear` KDA, `qwen3_next` GDN, `gdn2`)
+    for (mt, seed_i) in [("kimi_linear", 111u64), ("qwen3_next", 112), ("gdn2", 113)] {
+        let la_json = format!(
+            r#"{{"model_type": "{mt}", "vocab_size": 24, "hidden_size": 16, "num_attention_heads": 4, "intermediate_size": 32}}"#
+        );
+        let built_la = reg.build_from_json(&ctx, &la_json, seed_i).unwrap();
+        assert_eq!(built_la.family_name, "linear_attention");
+        let mapped_q = built_la
+            .key_mapper
+            .map_hf_to_synop("model.layers.0.linear_attn.q_proj.weight")
+            .unwrap();
+        assert_eq!(mapped_q, "backbone::mixer.q_proj.weight");
+        assert!(built_la.instance.unified_paths().id_of(&mapped_q).is_some());
+        let mut in_la = BTreeMap::new();
+        in_la.insert(NetRole::BACKBONE, TensorPacket::single(TensorPacket::PORT_HIDDEN, h16.clone()));
+        let out_la = built_la.instance.forward_dag_ports_with_overlay(&ctx, &in_la, None).unwrap();
+        let la_logits = out_la[&NetRole::LM_HEAD].require(TensorPacket::PORT_OUTPUT).unwrap();
+        assert_eq!(&la_logits.dims()[..la_logits.rank()], &[2, 4, 24]);
+    }
 
     // 10. Open Custom User Recipe SPI (`custom_humanoid_2027`) with ZERO edits to SynOP core!
     struct CustomHumanoidRecipe;
