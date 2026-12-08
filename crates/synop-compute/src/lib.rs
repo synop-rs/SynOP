@@ -10,6 +10,7 @@ pub mod allocator;
 pub mod backend;
 pub mod dtype_ops;
 pub mod flash_attn_port;
+pub mod frontier_ops;
 pub mod kernels;
 pub mod ops;
 pub mod optim_ops;
@@ -31,6 +32,12 @@ pub use flash_attn_port::{
     flash_attn_dispatch, resolve_flash_attention_version, DynamicLibFlashAttnPort,
     ExternalFlashAttnCFn, ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc,
     FlashAttnExecReceipt, FlashAttnTileConfig, FLASH_ATTN_TILED_CUDA_SRC,
+};
+pub use frontier_ops::{
+    engram_multihead_lookup_fwd, mhc_branch_mix_fwd, moe_topk_permute_fwd,
+    moe_unpermute_combine_fwd, msa2_exp_free_block_score_topk, msa2_shared_kv_sparse_attn_bwd,
+    msa2_shared_kv_sparse_attn_fwd, msa2_shared_lse_window_kl_loss, msa2_softmax_pool_keys_fwd,
+    pack_msa2_score_block_u32, unpack_msa2_block_id,
 };
 pub use kernels::optim_cpu::LossReduction;
 pub use kernels::tensor_core_cpu::{BinaryBroadcastOp, BroadcastPlan, CmpOp, UnaryMathOp};

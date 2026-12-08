@@ -4,9 +4,11 @@
 //! with FP32 / `MixedBf16` AMP training, `Safetensors` v1 checkpointing, and incremental decode
 //! (zero external crates).
 
+pub mod connections;
 pub mod data;
 pub mod diffusion_flow;
 pub mod domains;
+pub mod engram;
 pub mod hnet;
 pub mod init;
 pub mod kv_cache;
@@ -15,13 +17,21 @@ pub mod linear_attn;
 pub mod llama;
 pub mod looped_transformer;
 pub mod module;
+pub mod moe;
 pub mod quantized_llama;
+pub mod sparse_attn;
 pub mod specialized;
+pub mod speculative_draft;
 pub mod universal_attn;
 pub mod vision_ext;
 pub mod vision_norm;
 pub mod world_physical;
 
+pub use connections::{
+    build_helmert_basis, AttentionResidualConnection, BirkhoffProjector, GatedResidualConnection,
+    HyperConnection, ManifoldHyperConnection, RaonHelmertRadialProjector, ResidualConnection,
+    ResidualStreamState, SinkhornKnoppProjector, StandardResidual,
+};
 pub use data::{
     Batch, BatchPrefetchIter, DataLoader, DataLoaderCursor, Dataset, RandomSampler, Sampler,
     SequentialSampler, TensorDataset, WeightedRandomSampler,
@@ -30,6 +40,10 @@ pub use diffusion_flow::{
     ConditionedDiTBlock, ConditionedDiTConfig, NoiseFlowScheduler, NoiseScheduleKind,
 };
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
+pub use engram::{
+    EngramConfig, EngramMemoryBlock, LutTokenCanonicalizer, MemoryTableResidency,
+    MultiHeadNgramHasher, TokenCanonicalizer,
+};
 pub use hnet::{DynamicChunkRouter, HNetBlock, HNetConfig, HNetRaggedBackbone};
 pub use kv_cache::{KvCache, LayerKvCache};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
@@ -46,10 +60,27 @@ pub use module::{
     ParamOverlay, PortCrossFusionBlock, PortModule, ResidualBlock, Sequential, TensorPacket,
     UnaryModule, UnaryPortAdapter, join_param_path,
 };
+pub use moe::{
+    AffinityKind, AuxLossFreeBiasState, IdentityProjector, LatentBottleneckProjector,
+    MoeBalancePolicy, MoeDispatchPolicy, MoeRoutingPlan, MoeRoutingTelemetry, MoeTokenProjector,
+    RoutingSelection, SharedExpertBranch, SwiGluExpert, SwiGluExpertBank, TokenDropPolicy,
+    UniversalMoeBlock, UniversalMoeConfig, UniversalMoeRouter,
+};
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
+pub use sparse_attn::{
+    sparse_attn_forward, AvgPoolCompressor, FpsL2KMeansCompressor, HeavyKvCompressor,
+    IdentityCompressor, KvSequenceCompressor, SoftmaxPoolCompressor, SparseAttentionBlock,
+    SparseAttentionConfig, SparseAttentionVariant, PORT_AUX_KL_LOSS, PORT_LOOKAHEAD_HIDDEN,
+    PORT_PRECOMPUTED_TOPK, PORT_SELECTED_TOPK,
+};
 pub use specialized::{
     Conv3d, ConvTranspose2d, DeformConv2d, EquivariantTpLayer, LstmCell, SpectralConv1d, SsmBlock,
     SubmanifoldSparseConv3d,
+};
+pub use speculative_draft::{
+    DFlashBlockDiffusionDrafter, DSparkConfidenceDrafter, DraftContext, DraftProposal, DrafterKind,
+    HardwareAwareConfidenceScheduler, MtpDepthHead, MtpModuleChain, SpeculativeDrafter,
+    StaticVerificationScheduler, VerificationLengthScheduler,
 };
 pub use universal_attn::{
     AttentionMaskMode, AttentionProjectionKind, PositionEncodingKind, UniversalAttention,

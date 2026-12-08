@@ -43,10 +43,12 @@ pub use precision::{
 };
 pub use recipe::{
     ArchitectureRegistry, BuiltArchitecture, CausalGqaDecoderRecipe, DeepSeekMlaRecipe,
-    DiffusionFlowDiTRecipe, HNetRecipe, HfConfig, HybridSsmRecipe, LinearAttentionHybridRecipe,
-    LoopedTransformerRecipe, ModelArchitectureRecipe, MultilingualEncDecRecipe,
-    MultilingualEncoderRecipe, MultimodalVlmRecipe, PhysicalVlaRecipe, WeightKeyMapper,
-    WeightKeyRule, WorldModelRecipe,
+    DeepSeekV4Recipe, DiffusionFlowDiTRecipe, FrontierCompositeLayer, FrontierCompositeStack,
+    HNetRecipe, HfConfig, HybridSsmRecipe, KimiK3Recipe, LinearAttentionHybridRecipe,
+    LoopedTransformerRecipe, MiniMaxM4Msa2Recipe, ModelArchitectureRecipe,
+    MultilingualEncDecRecipe, MultilingualEncoderRecipe, MultimodalVlmRecipe,
+    NemotronLatentMoeRecipe, PhysicalVlaRecipe, Qwen4FrontierRecipe, RaonHelmertMhcRecipe,
+    WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
 };
 pub use runtime::{BoundModelRuntime, ModelExecutor};
 pub use state::{

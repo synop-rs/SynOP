@@ -15,6 +15,14 @@
 
 pub mod core;
 pub mod exec;
+pub mod offload_kv;
+pub mod speculative_bridge;
+
+pub use crate::offload_kv::{
+    LookaheadPrefetchTicket, OffloadPrefetchStats, OffloadedKvPage, OffloadedSparseKvPrefetcher,
+    MSA2_OFFLOAD_BLOCK_TOKENS, MSA2_OFFLOAD_HEAD_DIM, MSA2_OFFLOAD_PAGE_BYTES,
+};
+pub use crate::speculative_bridge::FrontierSpeculativeBridge;
 
 pub use crate::core::decode::{
     ByteVocabDetokenizer, GrammarBitmaskFsm, LogitProcessor, LogitProcessorChain,

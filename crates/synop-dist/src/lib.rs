@@ -23,6 +23,7 @@ pub mod ddp;
 pub mod dtensor;
 pub mod fsdp;
 pub mod fsdp2;
+pub mod magisparse;
 pub mod mesh;
 pub mod nccl_sys;
 pub mod parallel;
@@ -39,9 +40,15 @@ pub use fsdp2::{
     FullyShardedModel, MixedPrecisionPolicy, MlpBlockUnit, ReshardAfterForwardPolicy,
     ShardableUnit, UnitParamSpec, UnitSavedCtx,
 };
+pub use magisparse::{
+    FragmentCausalBound, HierarchicalExchangeMode, HierarchicalExchangeStats,
+    HierarchicalKvExchange, KvClipStats, MagiSparseBalancePolicy, MagiSparseCpEngine,
+    MagiSparseDispatchPlan, MagiSparseDispatcher, MaskAwareKvClipper, SeqChunkSlice,
+};
 pub use mesh::{init_device_mesh, DeviceMesh, MeshAxisGroup};
 pub use nccl_sys::{NcclApiVTable, NcclDataType, NcclRedOp, NcclUniqueId, NCCL_SPLIT_NOCOLOR};
 pub use parallel::{
-    ColwiseParallelLinear, MoEAllToAllDispatcher, PipelineAction, PipelineSchedule1F1B,
-    RingAttentionCp, RowwiseParallelLinear, TensorParallelMlp, UlyssesAllToAllCp,
+    ColwiseParallelLinear, LatentEpCommStats, LatentMoEAllToAllDispatcher, MoEAllToAllDispatcher,
+    PipelineAction, PipelineSchedule1F1B, RingAttentionCp, RowwiseParallelLinear,
+    TensorParallelMlp, UlyssesAllToAllCp,
 };

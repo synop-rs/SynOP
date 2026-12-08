@@ -1131,6 +1131,135 @@ impl PipelineSchedule1F1B {
     }
 }
 
+// ============================================================================
+// 5. Latent MoE Expert Parallel (`ep` axis): Compress -> AllToAll -> Experts -> AllToAll -> Expand
+// ============================================================================
+
+/// Communication savings telemetry for [`LatentMoEAllToAllDispatcher`].
+#[derive(Debug, Clone, Copy)]
+pub struct LatentEpCommStats {
+    pub d_model: usize,
+    pub d_latent: usize,
+    /// Payload bytes transferred per rank in standard (uncompressed) EP `All-to-All`.
+    pub standard_payload_bytes_per_rank: usize,
+    /// Actual payload bytes transferred per rank in Latent EP `All-to-All`.
+    pub latent_payload_bytes_per_rank: usize,
+    pub compression_ratio: f32,
+}
+
+/// NVIDIA Nemotron / Latent MoE Expert-Parallel Dispatcher over the `ep` mesh axis:
+/// Runs `W_down` (`D -> d_latent`) on GPU BEFORE `All-to-All` dispatch, executes local experts in
+/// `d_latent` space, and runs `W_up` (`d_latent -> D`) on GPU AFTER `All-to-All` combine — slashing
+/// cross-GPU `All-to-All` token payload traffic by `d_model / d_latent` (e.g., 4x)!
+pub struct LatentMoEAllToAllDispatcher {
+    mesh: Arc<DeviceMesh>,
+    d_model: usize,
+    d_latent: usize,
+    /// Per global rank down-projection `[d_latent, d_model]`.
+    w_down_per_rank: Vec<DenseTensor>,
+    /// Per global rank up-projection `[d_model, d_latent]`.
+    w_up_per_rank: Vec<DenseTensor>,
+    inner_ep: MoEAllToAllDispatcher,
+}
+
+impl LatentMoEAllToAllDispatcher {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        mesh: Arc<DeviceMesh>,
+        ep_dim_name: &str,
+        ctxs: &[Arc<ComputeContext>],
+        d_model: usize,
+        d_latent: usize,
+        w_down: &[f32],
+        w_up: &[f32],
+        latent_expert_weights: &[Vec<f32>],
+    ) -> ComputeResult<Self> {
+        if d_latent == 0 || d_latent > d_model {
+            return Err(ComputeError::InvalidArgument(
+                "LatentMoEAllToAllDispatcher requires 0 < d_latent <= d_model",
+            ));
+        }
+        if w_down.len() != d_latent * d_model || w_up.len() != d_model * d_latent {
+            return Err(ComputeError::InvalidArgument(
+                "LatentMoEAllToAllDispatcher w_down/w_up shape mismatch",
+            ));
+        }
+        let mut w_down_per_rank = Vec::with_capacity(mesh.world_size());
+        let mut w_up_per_rank = Vec::with_capacity(mesh.world_size());
+        for &gr in mesh.global_ranks() {
+            w_down_per_rank.push(DenseTensor::from_f32_slice(
+                &ctxs[gr],
+                &[d_latent as i64, d_model as i64],
+                w_down,
+            )?);
+            w_up_per_rank.push(DenseTensor::from_f32_slice(
+                &ctxs[gr],
+                &[d_model as i64, d_latent as i64],
+                w_up,
+            )?);
+        }
+        let inner_ep = MoEAllToAllDispatcher::from_all_expert_weights(
+            Arc::clone(&mesh),
+            ep_dim_name,
+            latent_expert_weights,
+            d_latent,
+        )?;
+        Ok(Self {
+            mesh,
+            d_model,
+            d_latent,
+            w_down_per_rank,
+            w_up_per_rank,
+            inner_ep,
+        })
+    }
+
+    /// Runs GPU `W_down` -> 4-GPU NCCL `All-to-All` in `d_latent` -> Local Experts -> `All-to-All` -> GPU `W_up`.
+    pub fn forward(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        tokens_per_rank: &[DenseTensor],
+        topk_routes_per_rank: &[Vec<Vec<(usize, f32)>>],
+    ) -> ComputeResult<(Vec<DenseTensor>, LatentEpCommStats)> {
+        let w = self.mesh.world_size();
+        let mut z_tokens = Vec::with_capacity(w);
+        for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
+            z_tokens.push(matmul_ex(
+                &ctxs[gr],
+                &tokens_per_rank[slot],
+                &self.w_down_per_rank[slot],
+                false,
+                true,
+            )?);
+        }
+
+        let z_out = self
+            .inner_ep
+            .forward(ctxs, &z_tokens, topk_routes_per_rank)?;
+
+        let mut y_out = Vec::with_capacity(w);
+        for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
+            y_out.push(matmul_ex(
+                &ctxs[gr],
+                &z_out[slot],
+                &self.w_up_per_rank[slot],
+                false,
+                true,
+            )?);
+        }
+
+        let total_routed_per_rank: usize = topk_routes_per_rank[0].iter().map(|r| r.len()).sum();
+        let stats = LatentEpCommStats {
+            d_model: self.d_model,
+            d_latent: self.d_latent,
+            standard_payload_bytes_per_rank: total_routed_per_rank * self.d_model * 4 * 2,
+            latent_payload_bytes_per_rank: total_routed_per_rank * self.d_latent * 4 * 2,
+            compression_ratio: self.d_model as f32 / self.d_latent as f32,
+        };
+        Ok((y_out, stats))
+    }
+}
+
 fn mesh_slot(mesh: &DeviceMesh, global_rank: usize) -> usize {
     mesh.global_ranks()
         .iter()
