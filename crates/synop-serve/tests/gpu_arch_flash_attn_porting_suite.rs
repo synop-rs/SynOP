@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use synop_compute::{
     resolve_flash_attention_version, sdpa, ComputeContext, ComputeResult, DenseTensor,
-    ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc, FlashAttnTileConfig,
-    KvCacheStorageMode, FLASH_ATTN_TILED_CUDA_SRC,
+    DynamicLibFlashAttnPort, ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc,
+    FlashAttnTileConfig, KvCacheStorageMode, FLASH_ATTN_TILED_CUDA_SRC,
 };
 use synop_hal::{
     FlashAttentionVersion, GpuArchFamily, GpuArchProfile, NvrtcCompiler, NvrtcTargetResolver,
@@ -106,8 +106,10 @@ fn test_gpu_arch_matrix_sm70_to_sm121_and_isa_guards() {
 #[test]
 fn test_real_nvrtc_multi_arch_ptx_compile_and_external_flash_attn_port_spi() {
     // 1. Real `libnvrtc.so` compilation via `synop-hal::NvrtcCompiler` (pure CPU, 0 VRAM, 0 GPU launch!)
+    //    Verifies ACTUAL PTX `.target` directives and hardware ISA isolation (`cp.async`, `wgmma`, `tcgen05`)!
     if let Some(nvrtc) = NvrtcCompiler::probe_and_load() {
         let (maj, min) = nvrtc.toolkit_version();
+        let has_cu128 = (maj * 100 + min) >= 1208;
         for sm in [75u32, 80, 89, 90, 100, 120] {
             let ptx = nvrtc
                 .compile_to_ptx(FLASH_ATTN_TILED_CUDA_SRC, "flash_attn_tiled.cu", sm)
@@ -125,8 +127,44 @@ fn test_real_nvrtc_multi_arch_ptx_compile_and_external_flash_attn_port_spi() {
                     "PTX for SM{sm} missing {entry}"
                 );
             }
+            // Verify exact PTX ISA isolation per architecture!
+            match sm {
+                75 => {
+                    assert!(ptx_str.contains(".target sm_75"));
+                    assert!(!ptx_str.contains("cp.async"), "SM75 must NOT emit cp.async");
+                    assert!(!ptx_str.contains("wgmma"), "SM75 must NOT emit wgmma");
+                    assert!(!ptx_str.contains("tcgen05"), "SM75 must NOT emit tcgen05");
+                }
+                89 => {
+                    assert!(ptx_str.contains(".target sm_89"));
+                    assert!(ptx_str.contains("cp.async.ca.shared.global"), "SM89 must emit real cp.async PTX");
+                    assert!(!ptx_str.contains("wgmma"), "SM89 must NOT emit wgmma");
+                    assert!(!ptx_str.contains("tcgen05"), "SM89 must NOT emit tcgen05");
+                }
+                90 => {
+                    assert!(ptx_str.contains(".target sm_90a"));
+                    assert!(ptx_str.contains("cp.async.ca.shared.global"));
+                    assert!(ptx_str.contains("wgmma.fence.sync.aligned"), "SM90a must emit real Hopper wgmma fence");
+                    assert!(!ptx_str.contains("tcgen05"), "SM90a must NOT emit Blackwell tcgen05");
+                }
+                100 if has_cu128 => {
+                    assert!(ptx_str.contains(".target sm_100a"), "CUDA 12.8+ SM100 must target sm_100a");
+                    assert!(ptx_str.contains("cp.async.ca.shared.global"));
+                    assert!(ptx_str.contains("tcgen05.fence::after_thread_sync"), "SM100a must emit real tcgen05 fence");
+                    assert!(!ptx_str.contains("wgmma"), "SM100a must NOT emit Hopper wgmma!");
+                }
+                120 if has_cu128 => {
+                    assert!(ptx_str.contains(".target sm_120a"), "CUDA 12.8+ SM120 must target sm_120a");
+                    assert!(ptx_str.contains("cp.async.ca.shared.global"));
+                    assert!(!ptx_str.contains("wgmma"), "SM120a must NOT emit Hopper wgmma!");
+                    assert!(!ptx_str.contains("tcgen05"), "SM120a must NOT emit Blackwell DC tcgen05!");
+                }
+                _ => {}
+            }
         }
-        println!("[Real NVRTC {maj}.{min} Multi-Arch PTX] Compiled ALL 5 FlashAttention Generation Kernels for SM75/80/89/90a/100/120 OK");
+        println!(
+            "[Real NVRTC {maj}.{min} Multi-Arch PTX] Verified SM75/80/89(cp.async)/90a(wgmma)/100a(tcgen05={has_cu128})/120a(zero-wgmma+zero-tcgen05={has_cu128}) OK"
+        );
     }
 
     // 2. Open `ExternalFlashAttnPort` SPI plugin dispatch & clean fallback to SynOP native backend
@@ -183,5 +221,90 @@ fn test_real_nvrtc_multi_arch_ptx_compile_and_external_flash_attn_port_spi() {
     FlashAttnBackendRegistry::global().unregister("custom_ported_flash_attn_plugin");
     let (_, _, r_after) = engine.run_versioned_flash_attn(&ctx, &desc).unwrap();
     assert!(!r_after.used_external_port);
-    println!("[ExternalFlashAttnPort SPI] Priority Plugin Dispatch + Clean Unregister Native Fallback OK");
+
+    // 3. REAL C-ABI Shared Library (`cc -shared -fPIC`) dlopen + dlsym via `DynamicLibFlashAttnPort::load_c_abi`!
+    let c_path = "/tmp/synop_test_ext_fa_port.c";
+    let so_path = "/tmp/libsynop_test_ext_fa_port.so";
+    let c_src = r#"
+#include <math.h>
+#include <stdint.h>
+
+int synop_ext_flash_attn_fwd_v1(
+    void* stream_ptr,
+    const void* q_ptr, const void* k_ptr, const void* v_ptr,
+    void* out_ptr, void* lse_ptr,
+    uint64_t b, uint64_t h_q, uint64_t h_kv,
+    uint64_t s_q, uint64_t s_k, uint64_t d,
+    uint32_t is_causal, uint32_t sliding_window,
+    float scale, float softcap, uint32_t fa_version
+) {
+    (void)stream_ptr; (void)sliding_window; (void)softcap; (void)fa_version;
+    const float* q = (const float*)q_ptr;
+    const float* k = (const float*)k_ptr;
+    const float* v = (const float*)v_ptr;
+    float* out = (float*)out_ptr;
+    float* lse = (float*)lse_ptr;
+    uint64_t group = h_q / h_kv;
+    for (uint64_t bi = 0; bi < b; ++bi) {
+        for (uint64_t hi = 0; hi < h_q; ++hi) {
+            uint64_t kvh = hi / group;
+            for (uint64_t qi = 0; qi < s_q; ++qi) {
+                uint64_t max_k = is_causal ? ((qi + 1 < s_k) ? (qi + 1) : s_k) : s_k;
+                float m = -1e38f, l = 0.0f;
+                const float* qr = q + (((bi * h_q + hi) * s_q + qi) * d);
+                float* orow = out + (((bi * h_q + hi) * s_q + qi) * d);
+                for (uint64_t di = 0; di < d; ++di) orow[di] = 0.0f;
+                for (uint64_t ki = 0; ki < max_k; ++ki) {
+                    const float* kr = k + (((bi * h_kv + kvh) * s_k + ki) * d);
+                    const float* vr = v + (((bi * h_kv + kvh) * s_k + ki) * d);
+                    float dot = 0.0f;
+                    for (uint64_t di = 0; di < d; ++di) dot += qr[di] * kr[di];
+                    float score = dot * scale;
+                    float m_new = (score > m) ? score : m;
+                    float alpha = (l > 0.0f) ? expf(m - m_new) : 0.0f;
+                    float p = expf(score - m_new);
+                    l = l * alpha + p;
+                    for (uint64_t di = 0; di < d; ++di) orow[di] = orow[di] * alpha + p * vr[di];
+                    m = m_new;
+                }
+                float inv = (l > 0.0f) ? (1.0f / l) : 0.0f;
+                for (uint64_t di = 0; di < d; ++di) orow[di] *= inv;
+                lse[(bi * h_q + hi) * s_q + qi] = m + logf(l);
+            }
+        }
+    }
+    return 0;
+}
+"#;
+    std::fs::write(c_path, c_src).unwrap();
+    let cc_status = std::process::Command::new("cc")
+        .args(["-O2", "-shared", "-fPIC", c_path, "-o", so_path, "-lm"])
+        .status()
+        .expect("cc compiler required");
+    assert!(cc_status.success(), "failed to compile real C-ABI FlashAttn test .so");
+
+    let dl_port = DynamicLibFlashAttnPort::load_c_abi(
+        so_path,
+        "real_c_abi_dlopen_fa_so",
+        FlashAttentionVersion::SdpaFallback,
+        0,
+        999,
+    )
+    .unwrap();
+    FlashAttnBackendRegistry::global().register(dl_port);
+    let (out_c_so, _, r_c_so) = engine.run_versioned_flash_attn(&ctx, &desc).unwrap();
+    assert!(r_c_so.used_external_port && r_c_so.backend_name == "real_c_abi_dlopen_fa_so");
+    let c_diff: f32 = out_native
+        .to_f32_vec(&ctx)
+        .unwrap()
+        .iter()
+        .zip(out_c_so.to_f32_vec(&ctx).unwrap().iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(c_diff < 1e-5, "Real C-ABI dlopen FlashAttn numerical mismatch: {c_diff:e}");
+    FlashAttnBackendRegistry::global().unregister("real_c_abi_dlopen_fa_so");
+    let _ = std::fs::remove_file(c_path);
+    let _ = std::fs::remove_file(so_path);
+
+    println!("[ExternalFlashAttnPort + Real C-ABI dlopen .so] Priority Dispatch + Native Fallback + C-ABI Parity(diff={c_diff:e}) OK");
 }

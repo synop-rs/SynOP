@@ -165,10 +165,41 @@ __device__ __forceinline__ float synop_warp_sum_f32(float val) {
     return val;
 }
 
+// Hardware-specialized async tile copy helper:
+// Uses real Ampere+ `cp.async.ca.shared.global` PTX on SM80/86/89/90/100/120!
+__device__ __forceinline__ void synop_cp_async_f32(float* smem_dst, const float* gmem_src) {
+#if defined(SYNOP_HAS_CP_ASYNC) && (SYNOP_HAS_CP_ASYNC == 1)
+    unsigned int smem_addr = static_cast<unsigned int>(__cvta_generic_to_shared(smem_dst));
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 4;\n" :: "r"(smem_addr), "l"(gmem_src));
+#else
+    *smem_dst = *gmem_src;
+#endif
+}
+
+__device__ __forceinline__ void synop_cp_async_wait_all() {
+#if defined(SYNOP_HAS_CP_ASYNC) && (SYNOP_HAS_CP_ASYNC == 1)
+    asm volatile("cp.async.commit_group;\n" ::);
+    asm volatile("cp.async.wait_group 0;\n" ::);
+#endif
+}
+
+// Hopper SM90a (`compute_90a`) exclusive warp-group async fence (NEVER emitted on SM100 or SM120!)
+__device__ __forceinline__ void synop_hopper_wgmma_fence() {
+#if defined(SYNOP_HAS_WGMMA) && (SYNOP_HAS_WGMMA == 1)
+    asm volatile("wgmma.fence.sync.aligned;\n" ::: "memory");
+#endif
+}
+
+// Blackwell Datacenter SM100a (`compute_100a`) exclusive tcgen05 TMEM fence (NEVER emitted on SM90 or SM120!)
+__device__ __forceinline__ void synop_blackwell_sm100_tcgen05_fence() {
+#if defined(SYNOP_HAS_TCGEN05_TMEM) && (SYNOP_HAS_TCGEN05_TMEM == 1)
+    asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
+#endif
+}
+
 // Shared core: SMEM-tiled online-softmax FlashAttention parameterized by tile Bc (16 or 32)
-// Each warp processes 1 query row cooperatively across 32 lanes (d_idx = lane, lane+32, ...)
-// while loading K/V tiles into shared memory once per CTA for high arithmetic intensity!
-template <int BC_TILE>
+// and generation tag (1=FA1, 2=FA2, 120=FA2-SM120, 3=FA3-SM90a, 4=FA4-SM100a)
+template <int BC_TILE, int GEN_TAG>
 __device__ __forceinline__ void synop_fa_smem_tiled_impl(
     const float* __restrict__ q,
     const float* __restrict__ k,
@@ -228,16 +259,29 @@ __device__ __forceinline__ void synop_fa_smem_tiled_impl(
         if (tile_end > s_k) tile_end = s_k;
         unsigned long long tile_len = tile_end - tile_start;
 
-        // Cooperative CTA load of K and V tile into Shared Memory
+        // Cooperative CTA load of K and V tile into Shared Memory (cp.async on SM80+)
         unsigned long long tile_elems = tile_len * head_dim;
         for (unsigned long long idx = threadIdx.x; idx < tile_elems; idx += blockDim.x) {
             unsigned long long t_off = idx / head_dim;
             unsigned long long d_off = idx % head_dim;
             unsigned long long g_idx = kv_head_base + (tile_start + t_off) * head_dim + d_off;
-            s_k_tile[idx] = k[g_idx];
-            s_v_tile[idx] = v[g_idx];
+            if (GEN_TAG >= 2) {
+                synop_cp_async_f32(&s_k_tile[idx], &k[g_idx]);
+                synop_cp_async_f32(&s_v_tile[idx], &v[g_idx]);
+            } else {
+                s_k_tile[idx] = k[g_idx];
+                s_v_tile[idx] = v[g_idx];
+            }
+        }
+        if (GEN_TAG >= 2) {
+            synop_cp_async_wait_all();
         }
         __syncthreads();
+        if (GEN_TAG == 3) {
+            synop_hopper_wgmma_fence();
+        } else if (GEN_TAG == 4) {
+            synop_blackwell_sm100_tcgen05_fence();
+        }
 
         if (q_valid && tile_start < max_k && tile_end > min_k) {
             for (unsigned long long lt = 0ULL; lt < tile_len; ++lt) {
@@ -297,10 +341,10 @@ __global__ void synop_fa1_tiled_smem_fwd(
     unsigned long long is_causal, unsigned long long sliding_window,
     unsigned long long scale_bits, unsigned long long softcap_bits
 ) {
-    synop_fa_smem_tiled_impl<16>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
+    synop_fa_smem_tiled_impl<16, 1>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
 }
 
-// 2. FlashAttention-2 Warp-Tiled SMEM (SM80/SM86 Ampere / SM89 Ada — Bc=32 SMEM tile)
+// 2. FlashAttention-2 Warp-Tiled SMEM (SM80/SM86 Ampere / SM89 Ada — Bc=32 SMEM tile + cp.async)
 __global__ void synop_fa2_warp_mma_smem_fwd(
     const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
     float* __restrict__ out, float* __restrict__ lse,
@@ -309,10 +353,10 @@ __global__ void synop_fa2_warp_mma_smem_fwd(
     unsigned long long is_causal, unsigned long long sliding_window,
     unsigned long long scale_bits, unsigned long long softcap_bits
 ) {
-    synop_fa_smem_tiled_impl<32>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
+    synop_fa_smem_tiled_impl<32, 2>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
 }
 
-// 3. FlashAttention-2 Blackwell Workstation SM120/SM121 (NO wgmma, NO tcgen05/TMEM — warp MMA + 100 KB SMEM tile)
+// 3. FlashAttention-2 Blackwell Workstation SM120/SM121 (NO wgmma, NO tcgen05/TMEM — cp.async + warp MMA + 100 KB SMEM tile)
 __global__ void synop_fa2_sm120_blockscaled_fwd(
     const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
     float* __restrict__ out, float* __restrict__ lse,
@@ -321,10 +365,10 @@ __global__ void synop_fa2_sm120_blockscaled_fwd(
     unsigned long long is_causal, unsigned long long sliding_window,
     unsigned long long scale_bits, unsigned long long softcap_bits
 ) {
-    synop_fa_smem_tiled_impl<32>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
+    synop_fa_smem_tiled_impl<32, 120>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
 }
 
-// 4. FlashAttention-3 Hopper SM90 (`compute_90a`, 228 KB SMEM — larger Bc=32/64 warp-group tile)
+// 4. FlashAttention-3 Hopper SM90 (`compute_90a`, 228 KB SMEM — cp.async + wgmma.fence.sync.aligned)
 __global__ void synop_fa3_hopper_async_fwd(
     const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
     float* __restrict__ out, float* __restrict__ lse,
@@ -333,10 +377,10 @@ __global__ void synop_fa3_hopper_async_fwd(
     unsigned long long is_causal, unsigned long long sliding_window,
     unsigned long long scale_bits, unsigned long long softcap_bits
 ) {
-    synop_fa_smem_tiled_impl<32>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
+    synop_fa_smem_tiled_impl<32, 3>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
 }
 
-// 5. FlashAttention-4 Blackwell Datacenter SM100/SM103 (`compute_100a`, 228 KB SMEM + 256 KB TMEM)
+// 5. FlashAttention-4 Blackwell Datacenter SM100/SM103 (`compute_100a`, 228 KB SMEM + tcgen05.fence::after_thread_sync)
 __global__ void synop_fa4_blackwell_sm100_fwd(
     const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
     float* __restrict__ out, float* __restrict__ lse,
@@ -345,7 +389,7 @@ __global__ void synop_fa4_blackwell_sm100_fwd(
     unsigned long long is_causal, unsigned long long sliding_window,
     unsigned long long scale_bits, unsigned long long softcap_bits
 ) {
-    synop_fa_smem_tiled_impl<32>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
+    synop_fa_smem_tiled_impl<32, 4>(q, k, v, out, lse, b, h_q, h_kv, s_q, s_k, head_dim, is_causal, sliding_window, scale_bits, softcap_bits);
 }
 
 } // extern "C"

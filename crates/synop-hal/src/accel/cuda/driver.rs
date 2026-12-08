@@ -533,7 +533,17 @@ impl NvrtcCompiler {
     };
 
     pub fn probe_and_load() -> Option<Arc<Self>> {
-        let (lib, _) = Self::PROBE_SPEC.probe().into_lib()?;
+        let lib = if let Ok(custom_path) = std::env::var("SYNOP_NVRTC_PATH") {
+            if !custom_path.is_empty() {
+                DynamicLib::open(&custom_path, LibrarySearchPolicy::SystemAndBundled)
+                    .ok()
+                    .map(Arc::new)?
+            } else {
+                Self::PROBE_SPEC.probe().into_lib()?.0
+            }
+        } else {
+            Self::PROBE_SPEC.probe().into_lib()?.0
+        };
         let r = lib.resolver();
         // SAFETY: exact NVRTC C ABI signatures.
         unsafe {
