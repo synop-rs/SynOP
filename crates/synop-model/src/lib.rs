@@ -15,10 +15,13 @@
 
 pub mod adapter;
 pub mod blake2b;
+pub mod json;
 pub mod modality;
 pub mod precision;
+pub mod recipe;
 pub mod runtime;
 pub mod state;
+pub mod tokenizer;
 pub mod topology;
 pub mod weights;
 
@@ -27,6 +30,7 @@ pub use adapter::{
     AdapterSlotId, AdapterWeightSpec, ParamTransform, ParamTransformOp, ScopedAdapterOverlay,
 };
 pub use blake2b::Blake2b256;
+pub use json::JsonValue;
 pub use modality::{
     ActionSafetyBounds, DenseF32ModalityCodec, EncodedModalityBatch, EncoderProjectorBridge,
     ModalityCodecRegistry, ModalityHash, ModalityId, ModalityInputCodec, ModalityKind,
@@ -37,12 +41,22 @@ pub use precision::{
     PrecisionRule, PrecisionScope, PrecisionUpdateReceipt, QatStePolicy, QuantFeedbackReport,
     QuantRecipePreset, ScalingType, SurrogateKind,
 };
+pub use recipe::{
+    ArchitectureRegistry, BuiltArchitecture, CausalGqaDecoderRecipe, DeepSeekMlaRecipe,
+    DiffusionFlowDiTRecipe, HfConfig, HybridSsmRecipe, ModelArchitectureRecipe,
+    MultilingualEncDecRecipe, MultilingualEncoderRecipe, MultimodalVlmRecipe, PhysicalVlaRecipe,
+    WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
+};
 pub use runtime::{BoundModelRuntime, ModelExecutor};
 pub use state::{
     CalibrationStatsSlot, ControlWindowSlot, DenoisingTrajectorySlot, KvCacheStateRef,
     ModelStateContainer, ModelStateSlot, ModelStateSlotKind, RuntimeStatePayload, SpikingStateSlot,
     SsmRecurrentState, StateBank, StateBranchId, StateEpochStamp, StateForkPolicy, StateSlotId,
     StateSlotKey, WorldLatentSlot,
+};
+pub use tokenizer::{
+    gpt2_byte_to_unicode, ByteLevelBpeTokenizer, SpecialTokenIds, TokenizerBackend,
+    TokenizerLoader, TokenizerRegistry, UnigramTokenizer, WordPieceTokenizer,
 };
 pub use topology::{
     AliasGroupId, ModelArchFamily, ModelCard, ModelConfig, ModelError, ModelGraphBuilder,
