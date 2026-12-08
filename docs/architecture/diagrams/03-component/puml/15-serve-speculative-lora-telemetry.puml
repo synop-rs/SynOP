@@ -26,8 +26,8 @@ package "synop-serve::execution (Layer 5 — Transports, Accelerators, Disaggreg
     T_GRPC -[hidden]-> T_INP
   }
 
-  package "2. Multi-Adapter, Speculative & Disaggregated Execution" #DBEAFE {
-    component "MultiLoraBatchDispatcher\n(Per-Request AdapterId Routing via\nSegmented Gather-MatMul / SGMV Batched Kernel)" as MLORA
+  package "2. Serving Attention Engine, Multi-Adapter, Speculative & Disaggregated Execution" #DBEAFE {
+    component "ServingAttentionBackend SPI & DecodeGraphBucketRunner\n(PagedAttention + Split-K FlashDecoding [F32/INT8/FP8_E4M3FN On-the-Fly]\nZero-Padding Varlen FlashAttn | Cascade Shared-Prefix 2-Stage LSE Merge\nDeepSeek Absorbed MLA Paged | Static Batch Buckets [1..64] + MultiLoRA SGMV)" as MLORA
     component "SpeculativeDecodeCoordinator\n(Draft Net K-Token Proposal -> Single Target Verify\nPageLeaseGuard-Aware Atomic KV BlockTable Rewind\nBlocks Early Rewind While DMA_READ/WRITE Active)" as SPEC
     component "DisaggregatedKvTransferPort\n(1x cache_peer_endpoint(&VerifiedRemoteSlabGrant) [mTLS + HMAC]\nContiguous Physical Page Coalescing -> Single submit_batch SG-WR\nDual-Side PageLeaseGuard + CQ SeqLayerReady(HalEventToken)\nQP ERR Reset -> HalError::TransportAborted Peer-Isolated Recovery)" as DKV
     MLORA -[hidden]-> SPEC

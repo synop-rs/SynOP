@@ -12,6 +12,7 @@ pub mod dtype_ops;
 pub mod kernels;
 pub mod ops;
 pub mod optim_ops;
+pub mod serving_attn;
 pub mod specialized_ops;
 pub mod tensor;
 pub mod tensor_core_ops;
@@ -41,6 +42,11 @@ pub use ops::{
     embedding_bwd, kv_cache_slice, kv_cache_update, l2_norm_sq_f32, matmul, matmul_ex,
     quantized_linear_q4_0, rmsnorm, rmsnorm_bwd, rope, rope_bwd, scale_inplace_f32, sdpa,
     sdpa_bwd, sdpa_cached, softmax, softmax_bwd, swiglu, swiglu_bwd, transpose_12, zero_f32,
+};
+pub use serving_attn::{
+    absorbed_mla_paged_attention, cascade_merge_lse, flash_attn_varlen, i32_tensor_from_slice,
+    paged_attention_splitk, paged_kv_scatter, KvCacheStorageMode, PagedAttentionParams,
+    VarlenFlashAttnParams,
 };
 pub use specialized_ops::{
     LinearAttnRecurrenceMode, VoxelRulebook, conv3d, conv3d_bwd, conv_transpose2d,

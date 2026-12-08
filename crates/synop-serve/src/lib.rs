@@ -54,6 +54,10 @@ pub use crate::exec::pipeline::{
     PipelineKind, PipelineRegistry, RealtimeControlPipeline, ServingPipeline, ServingRequest,
     ServingResponse, WorldRolloutPipeline,
 };
+pub use crate::exec::serving_attn::{
+    DecodeBucketStats, DecodeGraphBucketRunner, DefaultServingAttentionEngine, PagedDecodeRequest,
+    ServingAttentionBackend, ServingAttnStrategy,
+};
 pub use crate::exec::spec_and_lora::{
     MultiLoraBatchDispatcher, SgmvBatchDescriptor, SgmvSegmentEntry, SpecDraftStrategy,
     SpecTreeCandidate, SpecVerifyOutcome, SpeculativeDecodeCoordinator,

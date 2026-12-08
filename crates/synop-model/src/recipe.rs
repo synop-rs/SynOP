@@ -10,8 +10,9 @@ use synop_compute::ComputeContext;
 use synop_nn::{
     ActionConditionedDynamics, ActionConditionedDynamicsConfig, ActionHeadMode,
     ActionSafetyConfig, AttentionMaskMode, ConditionedDiTBlock, ConditionedDiTConfig,
-    ContinuousActionHead, HybridSequenceBlock, Linear, LinearAttention, LinearAttentionConfig,
-    LinearAttentionVariant, PortModule, PositionEncodingKind, SequenceMixer, SplitMix64, SsmBlock,
+    ContinuousActionHead, HNetBlock, HNetConfig, HybridSequenceBlock, InputInjectionMode, Linear,
+    LinearAttention, LinearAttentionConfig, LinearAttentionVariant, LoopedTransformerBlock,
+    LoopedTransformerConfig, PortModule, PositionEncodingKind, SequenceMixer, SplitMix64, SsmBlock,
     TensorPacket, UniversalAttention, UniversalAttentionConfig,
 };
 
@@ -292,14 +293,17 @@ impl ArchitectureRegistry {
         }
     }
 
-    /// Creates a registry preloaded with all 10 built-in universal HF architecture recipes
-    /// spanning 45+ `model_type`s across Language, Multilingual, Linear Attention (KDA/GDN/GDN-2/GLA/DeltaNet/SSD),
-    /// Multimodal/VLM, Diffusion/Flow, World Models, Physical AI / VLA Robotics, and SSM/Hybrid.
+    /// Creates a registry preloaded with all 12 built-in universal HF architecture recipes
+    /// spanning 52+ `model_type`s across Language, Multilingual, Linear Attention (KDA/GDN/GDN-2/GLA/DeltaNet/SSD),
+    /// Looped Transformers (Inkling Mini/Ouro/Huginn), H-Net Dynamic Chunking, Multimodal/VLM,
+    /// Diffusion/Flow, World Models, Physical AI / VLA Robotics, and SSM/Hybrid.
     pub fn with_builtin_recipes() -> Self {
         let mut reg = Self::empty();
         reg.register(Arc::new(CausalGqaDecoderRecipe));
         reg.register(Arc::new(DeepSeekMlaRecipe));
         reg.register(Arc::new(LinearAttentionHybridRecipe));
+        reg.register(Arc::new(LoopedTransformerRecipe));
+        reg.register(Arc::new(HNetRecipe));
         reg.register(Arc::new(MultilingualEncoderRecipe));
         reg.register(Arc::new(MultilingualEncDecRecipe));
         reg.register(Arc::new(MultimodalVlmRecipe));
@@ -1188,6 +1192,158 @@ impl ModelArchitectureRecipe for LinearAttentionHybridRecipe {
         km.add_prefix("model.layers.0.linear_attn.", "backbone::mixer.");
         km.add_prefix("model.layers.0.self_attn.", "backbone::mixer.");
         km.add_prefix("model.layers.0.mlp.", "backbone::mlp.");
+        km.add_prefix("lm_head.", "lm_head::");
+        Ok(BuiltArchitecture {
+            instance,
+            key_mapper: km,
+            family_name: self.family_name(),
+            model_type: cfg.model_type.clone(),
+        })
+    }
+}
+
+/// 11. Looped Transformer Recipe (`inkling_mini`, `ouro`, `huginn`, `looped_transformer`)
+/// with weight-tied recurrent depth, input anchoring, sinusoidal step embedding, and ACT early-exit!
+pub struct LoopedTransformerRecipe;
+
+impl ModelArchitectureRecipe for LoopedTransformerRecipe {
+    fn family_name(&self) -> &'static str {
+        "looped_transformer"
+    }
+
+    fn supported_model_types(&self) -> &[&'static str] {
+        &["inkling_mini", "ouro", "huginn", "looped_transformer"]
+    }
+
+    fn build(
+        &self,
+        ctx: &ComputeContext,
+        cfg: &HfConfig,
+        seed: u64,
+    ) -> ModelResult<BuiltArchitecture> {
+        let mut rng = SplitMix64::new(seed);
+        let max_loops = cfg
+            .raw
+            .get_usize("num_loops")
+            .or_else(|| cfg.raw.get_usize("max_loops"))
+            .unwrap_or(6);
+        let min_loops = cfg.raw.get_usize("min_loops").unwrap_or(1).min(max_loops);
+        let halting_threshold = cfg.raw.get_f32("halting_threshold");
+        let injection = match cfg.model_type.as_str() {
+            "huginn" | "ouro" => InputInjectionMode::Gated,
+            _ => InputInjectionMode::Additive,
+        };
+
+        let attn_cfg = UniversalAttentionConfig::causal_gqa(
+            cfg.hidden_size,
+            cfg.num_attention_heads,
+            cfg.num_key_value_heads,
+            cfg.rope_theta,
+        );
+        let mixer: Arc<dyn SequenceMixer> =
+            Arc::new(UniversalAttention::new_gqa(ctx, &attn_cfg, &mut rng)?);
+        let loop_cfg = LoopedTransformerConfig {
+            d_model: cfg.hidden_size,
+            d_ff: cfg.intermediate_size,
+            min_loops,
+            max_loops,
+            input_injection: injection,
+            use_step_embedding: true,
+            halting_threshold,
+            norm_eps: cfg.rms_norm_eps,
+        };
+        let core: Arc<dyn PortModule> =
+            Arc::new(LoopedTransformerBlock::new(ctx, loop_cfg, vec![mixer], &mut rng)?);
+        let lm_head = Arc::new(Linear::new(ctx, cfg.hidden_size, cfg.vocab_size, &mut rng)?);
+
+        let synop_cfg = cfg.to_synop_model_config(
+            ModelArchFamily::DecoderOnlyLlm,
+            ModelRoleCapabilities::CAUSAL_LM
+                .union(ModelRoleCapabilities::KV_CACHE)
+                .union(ModelRoleCapabilities::MULTILINGUAL)
+                .union(ModelRoleCapabilities::MULTI_LORA),
+        );
+        let instance = ModelGraphBuilder::new(synop_cfg, ctx.device().handle())?
+            .add_port_subnet(NetRole::BACKBONE, core)?
+            .add_unary_subnet(NetRole::LM_HEAD, lm_head)?
+            .connect_ports(
+                NetRole::BACKBONE,
+                TensorPacket::PORT_OUTPUT,
+                NetRole::LM_HEAD,
+                TensorPacket::PORT_INPUT,
+            )?
+            .build()?;
+
+        let mut km = WeightKeyMapper::new();
+        km.add_prefix("model.loop_body.", "backbone::recurrent_body.");
+        km.add_prefix("model.prelude.", "backbone::prelude_proj.");
+        km.add_prefix("lm_head.", "lm_head::");
+        Ok(BuiltArchitecture {
+            instance,
+            key_mapper: km,
+            family_name: self.family_name(),
+            model_type: cfg.model_type.clone(),
+        })
+    }
+}
+
+/// 12. H-Net Dynamic Chunking Byte-Level Hierarchical Recipe (`hnet`, `hnet_byte`, `dynamic_chunk_hnet`)
+/// operating tokenizer-free on raw UTF-8 bytes with Track A1 `flash_attn_varlen` ragged main backbone!
+pub struct HNetRecipe;
+
+impl ModelArchitectureRecipe for HNetRecipe {
+    fn family_name(&self) -> &'static str {
+        "hnet_dynamic_chunking"
+    }
+
+    fn supported_model_types(&self) -> &[&'static str] {
+        &["hnet", "hnet_byte", "dynamic_chunk_hnet"]
+    }
+
+    fn build(
+        &self,
+        ctx: &ComputeContext,
+        cfg: &HfConfig,
+        seed: u64,
+    ) -> ModelResult<BuiltArchitecture> {
+        let mut rng = SplitMix64::new(seed);
+        let d_byte = cfg.raw.get_usize("d_byte").unwrap_or(cfg.hidden_size);
+        let d_main = cfg.raw.get_usize("d_main").unwrap_or(cfg.hidden_size);
+        let boundary_threshold = cfg.raw.get_f32("boundary_threshold").unwrap_or(0.5);
+        let hnet_cfg = HNetConfig {
+            d_byte,
+            d_main,
+            n_main_heads: cfg.num_attention_heads,
+            n_main_kv_heads: cfg.num_key_value_heads,
+            d_ff_byte: d_byte * 2,
+            d_ff_main: cfg.intermediate_size,
+            boundary_threshold,
+            norm_eps: cfg.rms_norm_eps,
+        };
+        let block: Arc<dyn PortModule> = Arc::new(HNetBlock::new(ctx, hnet_cfg, &mut rng)?);
+        let byte_lm_head = Arc::new(Linear::new(ctx, d_byte, cfg.vocab_size.min(256).max(256), &mut rng)?);
+
+        let synop_cfg = cfg.to_synop_model_config(
+            ModelArchFamily::HybridSsmAttention,
+            ModelRoleCapabilities::CAUSAL_LM
+                .union(ModelRoleCapabilities::SSM_STATEFUL)
+                .union(ModelRoleCapabilities::MULTILINGUAL)
+                .union(ModelRoleCapabilities::MULTI_LORA),
+        );
+        let instance = ModelGraphBuilder::new(synop_cfg, ctx.device().handle())?
+            .add_port_subnet(NetRole::BACKBONE, block)?
+            .add_unary_subnet(NetRole::LM_HEAD, byte_lm_head)?
+            .connect_ports(
+                NetRole::BACKBONE,
+                TensorPacket::PORT_OUTPUT,
+                NetRole::LM_HEAD,
+                TensorPacket::PORT_INPUT,
+            )?
+            .build()?;
+
+        let mut km = WeightKeyMapper::new();
+        km.add_prefix("hnet.main_backbone.", "backbone::main_backbone.");
+        km.add_prefix("hnet.router.", "backbone::router.");
         km.add_prefix("lm_head.", "lm_head::");
         Ok(BuiltArchitecture {
             instance,

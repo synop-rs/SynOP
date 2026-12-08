@@ -7,11 +7,13 @@
 pub mod data;
 pub mod diffusion_flow;
 pub mod domains;
+pub mod hnet;
 pub mod init;
 pub mod kv_cache;
 pub mod layers;
 pub mod linear_attn;
 pub mod llama;
+pub mod looped_transformer;
 pub mod module;
 pub mod quantized_llama;
 pub mod specialized;
@@ -28,6 +30,7 @@ pub use diffusion_flow::{
     ConditionedDiTBlock, ConditionedDiTConfig, NoiseFlowScheduler, NoiseScheduleKind,
 };
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
+pub use hnet::{DynamicChunkRouter, HNetBlock, HNetConfig, HNetRaggedBackbone};
 pub use kv_cache::{KvCache, LayerKvCache};
 pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
 pub use linear_attn::{
@@ -35,6 +38,9 @@ pub use linear_attn::{
     SequenceMixer, SequenceMixerKind,
 };
 pub use llama::{LlamaBlock, LlamaConfig, LlamaForCausalLM};
+pub use looped_transformer::{
+    InputInjectionMode, LoopedTransformerBlock, LoopedTransformerConfig,
+};
 pub use module::{
     Activation, Dropout, ExecMode, Flatten, ForwardCtx, Module, NoopParamOverlay, PReLU,
     ParamOverlay, PortCrossFusionBlock, PortModule, ResidualBlock, Sequential, TensorPacket,

@@ -5,6 +5,8 @@ pub mod cuda;
 pub mod dtype_cuda;
 pub mod optim_cpu;
 pub mod optim_cuda;
+pub mod serving_attn_cpu;
+pub mod serving_attn_cuda;
 pub mod specialized_cpu;
 pub mod specialized_cuda;
 pub mod tensor_core_cpu;

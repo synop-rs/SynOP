@@ -7,5 +7,6 @@
 pub mod disagg;
 pub mod gov_and_transport;
 pub mod pipeline;
+pub mod serving_attn;
 pub mod spec_and_lora;
 pub mod telemetry;
