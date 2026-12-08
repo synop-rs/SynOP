@@ -92,22 +92,42 @@ package "crates/synop-dtype/src/softfloat.rs (#![no_std], 0 external deps, 0 MXC
     --
     +{static} new(key: [u32; 2], nonce: [u32; 2]): Self
     +{static} from_u64(seed: u64, nonce: u64): Self
+    +{static} from_seed_domain(seed: u64, domain: u64): Self
+    +{static} from_seed_domain_stream(seed: u64, domain: u64, stream: u64): Self
     +with_nonce(self, nonce: u64): Self
     +fold_in(self, tag: u64): Self
   }
 
-  class Philox4x32 <<rust, const, ZST, SC11 10-Round>> #ECFDF5 {
+  class Philox4x32 <<rust, const, ZST, SC11 10-Round + L0 RNG SSOT>> #ECFDF5 {
     +{static} ROUNDS: u32 = 10
-    +{static} M0: u32 = 0xD251_1F53
-    +{static} M1: u32 = 0xCD9E_8D57
-    +{static} W0: u32 = 0x9E37_79B9
-    +{static} W1: u32 = 0xBB67_AE85
+    +{static} M0: u32 = 0xD251_1F53 | M1: u32 = 0xCD9E_8D57
+    +{static} W0: u32 = 0x9E37_79B9 | W1: u32 = 0xBB67_AE85
     --
     +{static} round(ctr: [u32; 4], key: [u32; 2]): [u32; 4]
     +{static} eval_10(key: [u32; 2], ctr: [u32; 4]): [u32; 4]
     +{static} sample_4(pk: PhiloxKey, block_idx: u64): [u32; 4]
     +{static} sample_u32(pk: PhiloxKey, elem_idx: u64): u32
-    +{static} sample_unit_f32(pk: PhiloxKey, elem_idx: u64): f32
+    +{static} sample_u64(pk: PhiloxKey, elem_idx: u64): u64
+    +{static} sample_unit_f32 / sample_open01_f32(pk, idx): f32
+    +{static} sample_unit_f64 / sample_open01_f64(pk, idx): f64
+    +{static} sample_bounded_u32 / sample_bounded_u64(pk, stream, bound)  [Lemire unbiased]
+    +{static} sample_rademacher_f64(pk: PhiloxKey, elem_idx: u64): f64
+  }
+
+  class RngDomain <<rust, const, ZST, 13x Domain Separation Tags>> #FEF9C3 {
+    +{static} WEIGHT_INIT | DROPOUT | DIFFUSION_INIT | DIFFUSION_STEP
+    +{static} DIFFUSION_TIMESTEP | DLM_CORRUPT | DLM_SAMPLE | DLM_REMASK
+    +{static} TOKEN_SAMPLE | SPEC_VERIFY | DATA_SHUFFLE | SKETCH_LINALG | TELEMETRY
+  }
+
+  class PhiloxRng <<rust, value, Copy, #![no_std] Forkable Block-Cached Stream>> #ECFDF5 {
+    -key: PhiloxKey | -block_idx: u64 | -buf: [u32; 4] | -lane: u8
+    --
+    +{static} from_key(key: PhiloxKey): Self | from_seed(seed: u64, domain: u64): Self
+    +fork(&self, sub_tag: u64): Self
+    +next_u32 / next_u64 / next_unit_f64 / next_open01_f64
+    +next_bounded_u32 / next_bounded_u64  [Lemire unbiased]
+    +shuffle<T>(&mut self, slice: &mut [T])  [unbiased Fisher-Yates]
   }
 
   class FloatSpecLimits <<rust, value, Copy>> #FFFFFF {

@@ -5,6 +5,8 @@ use synop_compute::{ActivationOp, ComputeError, ComputeResult, DenseTensor};
 use synop_dtype::ScalarDType;
 use synop_opschema::TensorShapeSpec;
 
+use crate::fusion::FusedRegionIr;
+
 /// Dense SSA value identifier inside an [`IrGraph`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ValueId(pub u32);
@@ -128,6 +130,38 @@ pub enum IrOp {
         axis: usize,
         op: ActivationOp,
     },
+    /// Elementwise `a / b`.
+    Div { a: ValueId, b: ValueId },
+    /// Elementwise `x + val`.
+    AddConst { x: ValueId, val_bits: u32 },
+    /// Elementwise fused multiply-add `a * b + c`.
+    MulAdd { a: ValueId, b: ValueId, c: ValueId },
+    /// Elementwise `-x`.
+    Neg { x: ValueId },
+    /// Elementwise `|x|`.
+    Abs { x: ValueId },
+    /// Elementwise `sqrt(x)`.
+    Sqrt { x: ValueId },
+    /// Elementwise `1 / sqrt(x + eps)`.
+    Rsqrt { x: ValueId, eps_bits: u32 },
+    /// Elementwise `exp(x)`.
+    Exp { x: ValueId },
+    /// Gemma2 / DiffusionGemma logit softcapping: `cap * tanh(x / cap)`.
+    Softcap { x: ValueId, cap_bits: u32 },
+    /// Elementwise clamp `[min, max]`.
+    Clamp {
+        x: ValueId,
+        min_bits: u32,
+        max_bits: u32,
+    },
+    /// Frontier Pillar 1 Gated Residual mix: `h + sigmoid(gate_raw) * f_x`.
+    GatedResidualMix {
+        h: ValueId,
+        f_x: ValueId,
+        gate_raw: ValueId,
+    },
+    /// Generalized arbitrary-DAG fused subgraph compiled by Phase J1/J2.
+    FusedRegion { region: Box<FusedRegionIr> },
 }
 
 impl IrOp {
@@ -136,29 +170,42 @@ impl IrOp {
     }
 
     pub fn inputs(&self) -> Vec<ValueId> {
-        match *self {
+        match self {
             Self::Input { .. } | Self::Param { .. } => Vec::new(),
             Self::Add { a, b }
             | Self::Sub { a, b }
             | Self::Mul { a, b }
-            | Self::MatMul { a, b, .. } => vec![a, b],
-            Self::Scale { x, .. } | Self::Activation { x, .. } => vec![x],
-            Self::ActivationBwd { dy, x, .. } => vec![dy, x],
-            Self::RmsNorm { x, w, .. } => vec![x, w],
-            Self::RmsNormBwd { dy, x, w, .. } => vec![dy, x, w],
-            Self::AddBias { x, bias, .. } | Self::FusedBiasAct { x, bias, .. } => vec![x, bias],
-            Self::BiasBwd { dy, .. } => vec![dy],
-            Self::SwiGlu { gate, up } => vec![gate, up],
-            Self::SwiGluBwd { dy, gate, up } => vec![dy, gate, up],
-            Self::MseLossGrad { pred, target } => vec![pred, target],
-            Self::CrossEntropyLossGrad { logits, targets } => vec![logits, targets],
-            Self::Embedding { table, ids } => vec![table, ids],
-            Self::EmbeddingBwd { dy, ids, .. } => vec![dy, ids],
-            Self::Rope { x, .. } => vec![x],
-            Self::RopeBwd { dy, .. } => vec![dy],
-            Self::CausalSdpa { q, k, v, .. } => vec![q, k, v],
-            Self::CausalSdpaBwd { dy, q, k, v, o, .. } => vec![dy, q, k, v, o],
-            Self::FusedAddRmsNorm { a, b, w, .. } => vec![a, b, w],
+            | Self::Div { a, b }
+            | Self::MatMul { a, b, .. } => vec![*a, *b],
+            Self::Scale { x, .. }
+            | Self::AddConst { x, .. }
+            | Self::Neg { x }
+            | Self::Abs { x }
+            | Self::Sqrt { x }
+            | Self::Rsqrt { x, .. }
+            | Self::Exp { x }
+            | Self::Softcap { x, .. }
+            | Self::Clamp { x, .. }
+            | Self::Activation { x, .. } => vec![*x],
+            Self::MulAdd { a, b, c } => vec![*a, *b, *c],
+            Self::GatedResidualMix { h, f_x, gate_raw } => vec![*h, *f_x, *gate_raw],
+            Self::ActivationBwd { dy, x, .. } => vec![*dy, *x],
+            Self::RmsNorm { x, w, .. } => vec![*x, *w],
+            Self::RmsNormBwd { dy, x, w, .. } => vec![*dy, *x, *w],
+            Self::AddBias { x, bias, .. } | Self::FusedBiasAct { x, bias, .. } => vec![*x, *bias],
+            Self::BiasBwd { dy, .. } => vec![*dy],
+            Self::SwiGlu { gate, up } => vec![*gate, *up],
+            Self::SwiGluBwd { dy, gate, up } => vec![*dy, *gate, *up],
+            Self::MseLossGrad { pred, target } => vec![*pred, *target],
+            Self::CrossEntropyLossGrad { logits, targets } => vec![*logits, *targets],
+            Self::Embedding { table, ids } => vec![*table, *ids],
+            Self::EmbeddingBwd { dy, ids, .. } => vec![*dy, *ids],
+            Self::Rope { x, .. } => vec![*x],
+            Self::RopeBwd { dy, .. } => vec![*dy],
+            Self::CausalSdpa { q, k, v, .. } => vec![*q, *k, *v],
+            Self::CausalSdpaBwd { dy, q, k, v, o, .. } => vec![*dy, *q, *k, *v, *o],
+            Self::FusedAddRmsNorm { a, b, w, .. } => vec![*a, *b, *w],
+            Self::FusedRegion { region } => region.external_inputs.clone(),
         }
     }
 
@@ -171,11 +218,31 @@ impl IrOp {
             Self::Add { a, b }
             | Self::Sub { a, b }
             | Self::Mul { a, b }
+            | Self::Div { a, b }
             | Self::MatMul { a, b, .. } => {
                 r(a);
                 r(b);
             }
-            Self::Scale { x, .. } | Self::Activation { x, .. } => r(x),
+            Self::Scale { x, .. }
+            | Self::AddConst { x, .. }
+            | Self::Neg { x }
+            | Self::Abs { x }
+            | Self::Sqrt { x }
+            | Self::Rsqrt { x, .. }
+            | Self::Exp { x }
+            | Self::Softcap { x, .. }
+            | Self::Clamp { x, .. }
+            | Self::Activation { x, .. } => r(x),
+            Self::MulAdd { a, b, c } => {
+                r(a);
+                r(b);
+                r(c);
+            }
+            Self::GatedResidualMix { h, f_x, gate_raw } => {
+                r(h);
+                r(f_x);
+                r(gate_raw);
+            }
             Self::ActivationBwd { dy, x, .. } => {
                 r(dy);
                 r(x);
@@ -237,6 +304,11 @@ impl IrOp {
                 r(a);
                 r(b);
                 r(w);
+            }
+            Self::FusedRegion { region } => {
+                for v in &mut region.external_inputs {
+                    r(v);
+                }
             }
         }
     }
@@ -460,6 +532,115 @@ impl GraphBuilder {
             },
             mx.dims,
             mx.dtype,
+        )
+    }
+
+    pub fn div(&mut self, a: ValueId, b: ValueId) -> ComputeResult<ValueId> {
+        let ma = self.value_meta(a).clone();
+        let mb = self.value_meta(b);
+        if ma.dims != mb.dims || ma.dtype != mb.dtype {
+            return Err(ComputeError::InvalidArgument("graph div shape/dtype mismatch"));
+        }
+        self.push_unary_out(IrOp::Div { a, b }, ma.dims, ma.dtype)
+    }
+
+    pub fn add_const(&mut self, x: ValueId, val: f32) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(
+            IrOp::AddConst {
+                x,
+                val_bits: val.to_bits(),
+            },
+            mx.dims,
+            mx.dtype,
+        )
+    }
+
+    pub fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ComputeResult<ValueId> {
+        let ma = self.value_meta(a).clone();
+        let mb = self.value_meta(b);
+        let mc = self.value_meta(c);
+        if ma.dims != mb.dims || ma.dims != mc.dims || ma.dtype != mb.dtype || ma.dtype != mc.dtype {
+            return Err(ComputeError::InvalidArgument("graph mul_add shape/dtype mismatch"));
+        }
+        self.push_unary_out(IrOp::MulAdd { a, b, c }, ma.dims, ma.dtype)
+    }
+
+    pub fn neg(&mut self, x: ValueId) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(IrOp::Neg { x }, mx.dims, mx.dtype)
+    }
+
+    pub fn abs(&mut self, x: ValueId) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(IrOp::Abs { x }, mx.dims, mx.dtype)
+    }
+
+    pub fn sqrt(&mut self, x: ValueId) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(IrOp::Sqrt { x }, mx.dims, mx.dtype)
+    }
+
+    pub fn rsqrt(&mut self, x: ValueId, eps: f32) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(
+            IrOp::Rsqrt {
+                x,
+                eps_bits: eps.to_bits(),
+            },
+            mx.dims,
+            mx.dtype,
+        )
+    }
+
+    pub fn exp(&mut self, x: ValueId) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(IrOp::Exp { x }, mx.dims, mx.dtype)
+    }
+
+    pub fn softcap(&mut self, x: ValueId, cap: f32) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(
+            IrOp::Softcap {
+                x,
+                cap_bits: cap.to_bits(),
+            },
+            mx.dims,
+            mx.dtype,
+        )
+    }
+
+    pub fn clamp(&mut self, x: ValueId, min_val: f32, max_val: f32) -> ComputeResult<ValueId> {
+        let mx = self.value_meta(x).clone();
+        self.push_unary_out(
+            IrOp::Clamp {
+                x,
+                min_bits: min_val.to_bits(),
+                max_bits: max_val.to_bits(),
+            },
+            mx.dims,
+            mx.dtype,
+        )
+    }
+
+    pub fn gated_residual_mix(
+        &mut self,
+        h: ValueId,
+        f_x: ValueId,
+        gate_raw: ValueId,
+    ) -> ComputeResult<ValueId> {
+        let mh = self.value_meta(h).clone();
+        let mf = self.value_meta(f_x);
+        let mg = self.value_meta(gate_raw);
+        if mh.dims != mf.dims || mh.dims != mg.dims || mh.dtype != mf.dtype || mh.dtype != mg.dtype {
+            return Err(ComputeError::InvalidArgument(
+                "graph gated_residual_mix shape/dtype mismatch",
+            ));
+        }
+        self.push_unary_out(
+            IrOp::GatedResidualMix { h, f_x, gate_raw },
+            mh.dims,
+            mh.dtype,
         )
     }
 

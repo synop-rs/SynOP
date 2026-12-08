@@ -570,13 +570,18 @@ impl ServingPipeline for DenoisingFlowPipeline {
                     reason: "DenoisingFlowPipeline missing denoiser_role output",
                 })?;
 
+            let step_stream_ctr = req
+                .request_id
+                .raw()
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(step_idx as u64);
             x_t = self.scheduler.step(
                 ctx,
                 model_pred,
                 t_curr,
                 t_next,
                 &x_t,
-                Some((req.seed, step_idx as u64)),
+                Some((req.seed, step_stream_ctr)),
             )?;
             slot.noisy_latent = x_t.clone();
             slot.prev_model_outputs.push(model_pred.clone());

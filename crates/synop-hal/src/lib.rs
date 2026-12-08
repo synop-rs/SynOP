@@ -49,10 +49,10 @@ pub use core::{
     PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };
 pub use cpu::{
-    blis_gemm_f32, Avx2FmaBackend, CpuBuffer, CpuDevice, CpuIsaLevel, CpuStream,
-    CpuWorkStealingPool, DenormalGuard, DenormalMode, IsaCapabilityProbe, MaskedTailPolicy,
-    NumaSlabAllocator, ScalarIsaBackend, SimdKernelVTable, SlabAllocation, SlabBacking,
-    WorkStealingDeque, THP_THRESHOLD_BYTES,
+    blis_gemm_f32, Avx2FmaBackend, CpuBuffer, CpuCompiledKernel, CpuDevice, CpuIsaLevel,
+    CpuJitEntryFn, CpuStream, CpuWorkStealingPool, DenormalGuard, DenormalMode,
+    IsaCapabilityProbe, MaskedTailPolicy, NumaSlabAllocator, ScalarIsaBackend, SimdKernelVTable,
+    SlabAllocation, SlabBacking, WorkStealingDeque, WxCodeBuffer, THP_THRESHOLD_BYTES,
 };
 pub use pal::{
     DriverProbeResult, DriverProbeSpec, DynamicLib, ForkEpochStamp, HugePagePolicy,

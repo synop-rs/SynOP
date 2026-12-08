@@ -16,7 +16,7 @@ package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpo
 }
 
 package "Layer 5: Pure Inference Serving Engine (Zero Training Logic — INV-5, 0 Hardcoded DeviceKind)" as L5 #E0F2FE {
-  component "synop-serve\n(Universal ServingPipeline SPI [AR/Enc/Flow/DiscreteDiffusion (LLaDA/TiDAR/DiffusionGemma)/World/Control 10-500Hz]\nPagedAttn+SplitK [F32/INT8/FP8 KV] | Varlen FlashAttn | Cascade 2-Stage LSE | Absorbed MLA Paged | OffloadedSparseKvPrefetcher [4KB FP8 D2D]\nContinuousBatchScheduler | PagedKvPool + PageLeaseGuard | 4-Tuple PrefixRadixCache | PagedStatePool + L2 CsrMatrix\nStateless L0 Philox4x32 + BitPackedWord GrammarFSM | Unified SpecDraftStrategy [MTP/DFlash/DSpark/TiDAR] + ParamOverlay | MultiLoRA SGMV)" as SERVE
+  component "synop-serve\n(Universal ServingPipeline SPI [AR/Enc/Flow/DiscreteDiffusion (LLaDA/TiDAR/DiffusionGemma)/World/Control 10-500Hz]\nPagedAttn+SplitK [F32/INT8/FP8 KV] | Varlen FlashAttn | Cascade 2-Stage LSE | Absorbed MLA Paged | OffloadedSparseKvPrefetcher [4KB FP8 D2D]\nContinuousBatchScheduler | PagedKvPool + PageLeaseGuard | 4-Tuple PrefixRadixCache | PagedStatePool + L2 CsrMatrix\n53-bit Philox4x32 + BitPackedWord GrammarFSM + HF Warpers [NoRepeatNGram/Typical/Eta/Epsilon] | SpecDraftStrategy [MTP/DFlash/DSpark/TiDAR] + MultiLoRA)" as SERVE
 }
 
 package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #FEF3C7 {
@@ -28,7 +28,7 @@ package "Layer 4: Model Organization & Runtime State (Open SPIs + Zero-Downcast 
 }
 
 package "Layer 3: Neural Computation & General Introspection (Unified L0/L1/L2 Interop)" as L3 #ECFCCB {
-  component "synop-nn\n(Connections SPI [Standard / HC / mHC (Sinkhorn & Raon Helmert-Radial) / GatedResidual / AttnRes + ParamOverlay] | EngramMemoryBlock\nSparseAttentionBlock [MSA2/DSA/CSA/HCA/QSA/GatedMla + 2-Layer Lookahead] | UniversalAttention [BlockDiffusion + TiDAR Hybrid]\nDiscreteDiffusionScheduler [LLaDA ELBO / TiDAR Joint Loss & 1-Pass Dual / DiffusionGemma Semi-AR Block & Margin/Entropy Remask]\n6-SPI UniversalMoeBlock [Latent 4x / GroupLimitedTopK / AuxLossFreeBias / ParamOverlay] | SpeculativeDrafter [MTP/DFlash/DSpark]\nLinearAttention [KDA/GDN/GDN-2] | LoopedTransformerBlock | HNetBlock | ConditionedDiTBlock | ActionConditionedDynamics)" as NN
+  component "synop-nn\n(Connections SPI [Standard / HC / mHC (Sinkhorn & Raon Helmert-Radial) / GatedResidual / AttnRes + ParamOverlay] | EngramMemoryBlock\nSparseAttentionBlock [MSA2/DSA/CSA/HCA/QSA/GatedMla + 2-Layer Lookahead] | UniversalAttention [BlockDiffusion + TiDAR Hybrid]\nDiscreteDiffusionScheduler [LLaDA f64 Gumbel-Max & get_num_transfer_tokens / TiDAR Lossless Residual / DiffusionGemma Semi-AR]\nNoiseFlowScheduler [Diffusers OffsetNoise + InputPerturbation + add_noise_batch + VPrediction/FixedLarge/FlowChurn + LogitNormal]\n6-SPI UniversalMoeBlock [Latent 4x / GroupLimitedTopK / AuxLossFreeBias] | SpeculativeDrafter | Unbiased Philox DataLoader Samplers)" as NN
   component "synop-inspect\n(ActiveSessionRegistry / Early HES & CuspyBuffers / RCU DWARF\nFLAG_ALLOW_EXPLICIT_DEQUANT -> L1 dequantize() | PreSync-PostSync GradTap / MTA ReduceOp::Max\nN-Shadow SQNR [with_custom_quants -> CustomQuant] / 08::RematCostProfile DIP / Plugin VTable)" as INSP
 }
 
@@ -37,17 +37,17 @@ package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep, Zero Hardcode
 }
 
 package "Layer 1: All-Processor Virtualization & Multi-GPU Collectives (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
-  component "synop-compute & synop-graph\n(ComputeContext 2-Tier Open ServiceMap — 0 Vendor Fields | Unified get_or_compile_source Cache\nFlashAttentionVersion [FA1/FA2/FA2-SM120/FA3/FA4] SMEM-Tiled NVRTC + ExternalFlashAttnPort C-ABI dlopen SPI\nCUDA NVRTC: frontier_ops [mHC/Engram/MoE-Permute/MSA2-SoftmaxPool-ExpFree-Fwd-Bwd-dKVAccm] + linear_attn + Serving Attn\nPluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT] | StorageFormat-Unified Tensor | GraphBackendCompiler SPI)" as COMPUTE
+  component "synop-compute & synop-graph\n(ComputeContext Open ServiceMap | Unified get_or_compile_source | FlashAttn [FA1..FA4] + ExternalFlashAttnPort SPI\nUnified RNG Engine: PyTorch Generator/with_forked_rng | diffusers::randn_tensor [Single/Batch] | torch.multinomial | f64 Gumbel-Max\nPhase J1-J4 JIT Stack: general_fusion_pass [Convex DAG + compact_vregs] | Pure-Rust x86_64 AVX2+FMA W^X Native JIT [3.95x-12.14x]\n8-Target CodegenRegistry [x86_64/CUDA/PTX/HIP/MSL/WGSL/SPIR-V 1.5/C99] | SymbolicJitExecutor | 4-Tier TieredJitEngine + SYNPAOT3 | LoopedGraphRunner)" as COMPUTE
   component "synop-dist\n(Async CollectiveBackend SPI: NcclCollectiveBackend [libnccl.so.2 ncclCommSplit/Send/Recv/FP8 + SYNOP_NCCL_PATH] + InProcess\nCommStreamPool + CommWorkHandle [HalEventToken Zero-Host-Stall Overlap] | Coalesced AllGather/ReduceScatter | AllToAll | Ring P2P\nN-D DeviceMesh [init_device_mesh / submesh / flatten] | Per-Param DTensor [Shard/Replicate/Partial + Uneven Auto-Pad + redistribute]\nFSDP2 / 2D HSDP fully_shard | MagiSparseCpEngine [Zero-Pad Eq.27/MaskClip/2-3 Stage] | LatentMoEAllToAllDispatcher [4x EP] | TP/SP, CP, PP-1F1B)" as DIST
   DIST --> COMPUTE
 }
 
 package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9 {
-  component "synop-hal\n(GpuArchProfile [SM70..SM121: Hopper 90a wgmma | Blackwell DC 100a/103a tcgen05+TMEM | BW WS 120a/121a mma.sync+NVFP4]\nNvrtcTargetResolver [nvrtcVersion() Toolkit Clamping + Feature Macros] | Parallel-CPU SyncBarrier & SVE-RVV VLA\nCUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT | DeviceRegistry + IVmm / IGraphCapture / IRdmaTransportBackend\n13-Row Cross-Platform PAL incl. ForkGuard — 0 #[cfg(target_os)] Outside PAL)" as HAL
+  component "synop-hal\n(GpuArchProfile [SM70..SM121: Hopper 90a wgmma | Blackwell DC 100a/103a tcgen05+TMEM | BW WS 120a/121a mma.sync+NVFP4]\nCpuDevice W^X JIT: WxCodeBuffer [mmap RW -> mprotect RX] | CpuCompiledKernel [FMT_CPU_JIT_WX / FMT_CPU_STATIC_FN] | Parallel Launch\nNvrtcTargetResolver [nvrtcVersion() Toolkit Clamping] | Parallel-CPU SyncBarrier & SVE-RVV VLA\nCUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT | DeviceRegistry + IVmm / IGraphCapture / IRdmaTransportBackend | 13-Row PAL)" as HAL
 }
 
 package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
-  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n8B StorageFormat [Dense | BlockQuantized(26x) | CustomQuant(CustomQuantId 0x8000+) | PackedSubByte | BitPacked1]\nstd-Gated CustomQuantRegistry [#![no_std]+#![forbid(unsafe_code)] Preserved] | AccumulationPolicyTable)" as DTYPE
+  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n8B StorageFormat [Dense | BlockQuantized(26x) | CustomQuant(0x8000+) | PackedSubByte | BitPacked1] | CustomQuantRegistry\nL0 Counter PRNG SSOT: Philox4x32 + RngDomain(13x) + PhiloxRng [53-bit f64 open/unit | Lemire Unbiased Bounded Int | Fisher-Yates])" as DTYPE
   component "synop-opschema\n(define_opset! SSOT | IOpSchemaSpec | OpFlags(u64) | OpDomainTag::oot() & OpCode::domain()\nFeatureGateMask::DTYPE_CUSTOM_QUANT | 5-Axis Numeric Safety | const CORE_OP_TABLE | Feature Pruning)" as OPSCHEMA
   OPSCHEMA --> DTYPE
 }

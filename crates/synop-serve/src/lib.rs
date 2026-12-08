@@ -25,9 +25,10 @@ pub use crate::offload_kv::{
 pub use crate::speculative_bridge::FrontierSpeculativeBridge;
 
 pub use crate::core::decode::{
-    ByteVocabDetokenizer, GrammarBitmaskFsm, LogitProcessor, LogitProcessorChain,
-    SampledTokenOutcome, SamplingParams, StatelessTokenSampler, StopCriteriaEvaluator, StopReason,
-    StreamingDetokenizer,
+    ByteVocabDetokenizer, EpsilonLogitsWarper, EtaLogitsWarper, GrammarBitmaskFsm, LogitProcessor,
+    LogitProcessorChain, NoRepeatNGramLogitsProcessor, SampledTokenOutcome, SamplingParams,
+    StatelessTokenSampler, StopCriteriaEvaluator, StopReason, StreamingDetokenizer,
+    TypicalLogitsWarper,
 };
 pub use crate::core::kv::{
     KvBlockQuantDesc, KvBlockTable, KvCacheManager, KvPageEntry, KvQuantKind, KvRewindReceipt,

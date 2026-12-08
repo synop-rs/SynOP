@@ -34,7 +34,7 @@ package "synop-hal::cpu (100% OS-Agnostic Parallel Processor Engine — Zero Ope
   package "3. Cache-Blocked SIMD, CPU Attention & Quantized Compute Kernels" #FEE2E2 {
     component "Blis3LevelTilerAndAttention\n(L1/L2/L3 MCxKCxNC Blocking + Worker Arena Pack Reuse\n2D Tiled Online-Softmax CPU Attention | 2D Tile Ownership\nDegree-Aware gSpMM/gSDDMM (Merge-Path/SegRed) & RadixSort)" as C_BLIS
     component "RuntimeSimdMicroKernels\n(#[target_feature]: AVX-512 F/BF16/VNNI | AVX2+FMA |\nNEON+BF16 | SVE/RVV VLA [svcntw/vsetvl] | Scalar\nRAII DenormalGuard [MXCSR / 64b FPCR+FZ16] | Pure-Int FP8 SIMD\nMasked Tail [1.0 Pad] & 128B Tree Reduce | Stockham SIMD FFT\nNHWC/NDHWC Deform 4/8-Pt FMA | Bitmask Add-Only spike_matmul)" as C_SIMD
-    component "FusedDequantGemmKernels\n(In-Register GGUF Q4_K/Q8_0 & FP8 Dequant-FMA\nZero Intermediate Materialization)" as C_FUSED
+    component "FusedDequantGemmKernels & CpuWxJitExecutor\n(In-Register GGUF Q4_K/Q8_0 & FP8 Dequant-FMA\nWxCodeBuffer [mmap RW -> mprotect RX] + CpuCompiledKernel\nFMT_CPU_JIT_WX / FMT_CPU_STATIC_FN + CpuJitEntryFn Parallel Launch)" as C_FUSED
     C_POOL --> C_BLIS
     C_BLIS --> C_SIMD
     C_BLIS --> C_FUSED

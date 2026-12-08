@@ -77,14 +77,19 @@ package "crates/synop-nn/src/jit/codegen.rs (11 Concrete Types · 7 Targets · 0
   }
 
   class CpuSimdCodegenEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 0>> #E0E7FF;line:4F46E5 {
-    +emit_wx_trampoline_header: bool  [default true; 039 JitWxRegion RX]
+    +emit_wx_trampoline_header: bool  [default true; 039 WxCodeBuffer RX]
     +enable_vla_predication: bool  [default true; 048 SVE/RVV VLA tails]
     +enable_fused_dequant_microkernel: bool  [default true; 049 BLIS L2]
     +opt_level: u8  [0..=3, default 2]
+    .. Phase J2/J3 Zero-Crate Native Emitters (synop-graph::x86_jit & codegen) ..
+    +emit_x86_64_avx2_kernel(&FusedRegionIr): Vec<u8>  [3-byte VEX AVX2+FMA3, inline f32 exp/tanh/gelu/softcap]
+    +CodegenRegistry::global().emit(region, CodegenTarget[8x]): EmittedKernelArtifact
+    +Targets: X86_64Avx2Wx | CudaC | CudaPtx | RocmHip | MetalMsl | WebGpuWgsl | VulkanSpirv(1.5) | PortableC99
+    +AttentionMaskPredicate::emit_score_epilogue [5x zero-branch mask modes + Softcap]
     --
     +{static} new(): Self
     +select_isa_vector_bytes(&self, target: &TargetArchSpec): Result<u16, NnError>
-    .. FMT_CPU_JIT_WX / FMT_CPU_STATIC_FN ..
+    .. FMT_CPU_JIT_WX / FMT_CPU_STATIC_FN / FMT_VULKAN_SPIRV ..
   }
 
   class CudaPtxCubinEmitter <<rust, struct, Copy + Eq, impl TargetCodegenBackend, Tag 1>> #E0E7FF;line:4F46E5 {

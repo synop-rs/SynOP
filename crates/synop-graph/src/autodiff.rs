@@ -506,6 +506,44 @@ fn build_backward_graph_inner(
                 )?[0];
                 accum_grad(&mut joint, &mut grad_map, bias, db)?;
             }
+
+            IrOp::AddConst { x, .. } => {
+                let dy = grad_map[&node.outputs[0]];
+                accum_grad(&mut joint, &mut grad_map, x, dy)?;
+            }
+
+            IrOp::Neg { x } => {
+                let dy = grad_map[&node.outputs[0]];
+                let mx = joint.values[x.0 as usize].clone();
+                let dx = joint.push_node(IrOp::Neg { x: dy }, &[(mx.dims, mx.dtype)], None, 0)?[0];
+                accum_grad(&mut joint, &mut grad_map, x, dx)?;
+            }
+
+            IrOp::MulAdd { a, b, c } => {
+                let dy = grad_map[&node.outputs[0]];
+                let af = resolve_fwd(a, &val_remat_map);
+                let bf = resolve_fwd(b, &val_remat_map);
+                let ma = joint.values[a.0 as usize].clone();
+                let da = joint.push_node(IrOp::Mul { a: dy, b: bf }, &[(ma.dims.clone(), ma.dtype)], None, 0)?[0];
+                let db = joint.push_node(IrOp::Mul { a: dy, b: af }, &[(ma.dims, ma.dtype)], None, 0)?[0];
+                accum_grad(&mut joint, &mut grad_map, a, da)?;
+                accum_grad(&mut joint, &mut grad_map, b, db)?;
+                accum_grad(&mut joint, &mut grad_map, c, dy)?;
+            }
+
+            IrOp::Div { .. }
+            | IrOp::Abs { .. }
+            | IrOp::Sqrt { .. }
+            | IrOp::Rsqrt { .. }
+            | IrOp::Exp { .. }
+            | IrOp::Softcap { .. }
+            | IrOp::Clamp { .. }
+            | IrOp::GatedResidualMix { .. }
+            | IrOp::FusedRegion { .. } => {
+                return Err(ComputeError::InvalidArgument(
+                    "autodiff must run before general FusedRegion lowering (or op lacks VJP)",
+                ));
+            }
         }
     }
 

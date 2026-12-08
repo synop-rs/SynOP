@@ -21,6 +21,7 @@ pub mod format;
 pub mod fp8;
 pub mod quad_and_element;
 pub mod quant;
+pub mod rng;
 pub mod scalar;
 pub mod softfloat;
 
@@ -54,6 +55,7 @@ pub use quant::{
     QuantSpecError, QuantizedDotF32, ScaleGranularity, ScaleStorageMode, SliceAlignmentVerdict,
     SliceFallbackPolicy,
 };
+pub use rng::{PhiloxRng, RngDomain};
 pub use scalar::{Complex128, Complex64, ComplexScalar, ScalarCastError, ScalarCodec, BF16, F16, TF32};
 pub use softfloat::{
     FloatSpec, FloatSpecLimits, GenericSoftFloatEngine, NanEncoding, OverflowPolicy, Philox4x32,

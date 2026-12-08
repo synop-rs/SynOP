@@ -151,6 +151,43 @@ package "crates/synop-compute/src/graph/prng.rs (9 Concrete Types · Zero Global
   }
 }
 
+package "crates/synop-compute/src/rng.rs (PyTorch Generator · Diffusers GeneratorArg · LLaDA Gumbel-Max)" #F0FDF4;line:16A34A {
+  class PhiloxSampler <<rust, struct, Clone, Debug, 53-bit Box-Muller Cached Spare>> #DCFCE7;line:15803D {
+    -rng: PhiloxRng  [002::synop-dtype::rng]
+    -spare_normal: Option<f64>  [exact Box-Muller sin spare]
+    --
+    +{static} new(seed: u64, domain: RngDomain): Self
+    +{static} with_stream(seed: u64, domain: RngDomain, stream_id: u64): Self
+    +next_unit_f64(&mut self): f64 | +next_open01_f64(&mut self): f64
+    +next_normal_f64(&mut self): f64 | +next_gumbel_f64(&mut self): f64
+    +next_exp1_f64(&mut self): f64 | +next_logit_normal_f64(&mut self, m: f64, s: f64): f64
+    +next_rademacher_f32(&mut self): f32 | +next_bounded_usize(&mut self, bound: usize): usize
+    +sample_without_replacement_weighted(&mut self, weights: &[f64], k: usize): Vec<usize>
+  }
+
+  class Generator <<rust, struct, Clone, PyTorch torch.Generator Parity>> #DCFCE7;line:15803D {
+    -seed: u64 | -domain: RngDomain | -offset: u64
+    --
+    +{static} new(seed: u64): Self | +manual_seed(&mut self, seed: u64): &mut Self
+    +get_state(&self): GeneratorState | +set_state(&mut self, st: GeneratorState)
+    +fork(&self, stream_id: u64): Self | +next_sampler(&mut self, domain: RngDomain): PhiloxSampler
+    +{static} with_forked_rng&#60;T, F&#62;(gen: &mut Generator, f: F): T
+  }
+
+  enum GeneratorArg <<rust, enum, Diffusers Single/Batch Parity>> #ECFDF5;line:059669 {
+    {field} DefaultSeed(u64)
+    {field} Single(&'a mut Generator)
+    {field} Batch(&'a mut [Generator])
+    --
+    +{static} randn_tensor(shape: &[usize], gen: GeneratorArg): Vec<f32>
+    +{static} rand_tensor(shape: &[usize], gen: GeneratorArg): Vec<f32>
+    +{static} bernoulli_tensor(probs: &[f32], gen: GeneratorArg): Vec<f32>
+    +{static} multinomial_rows(probs: &[f32], cols: usize, k: usize, replacement: bool, gen: GeneratorArg): Vec<usize>
+    +{static} add_gumbel_noise_f64(logits: &[f32], temp: f64, gen: GeneratorArg): Vec<f64>
+    +{static} sample_lossless_residual_f64(target: &[f64], draft: &[f64], u: f64): usize
+  }
+}
+
 class "001 / 002 / 005 DType & Philox4x32 Core\n002::Philox4x32::{eval_10, sample_4} (10-round SC11) | 002::PhiloxKey (16B repr(C))\n005::{BitPackedWord, BitPackedSliceCodec::{required_bytes, tail_mask}, BitPackError}\n001::StorageFormat (BitPacked1 / Float / Int)" as EXT_DTYPE <<external, synop-dtype>> #F8FAFC;line:64748B
 class "042 PAL CSPRNG & Fork Defense\n042::pal::Csprng::next_philox_key() -> Result<[u32; 2], PalError>\n042::pal::{ForkGuard, ForkEpochStamp (8B), PalError}" as EXT_PAL <<external, synop-hal::pal>> #F8FAFC;line:64748B
 class "011 / 012 OpSchema Geometry & Regions\n011::RegionId (4B) | 012::TensorShapeSpec (72B, symbolic numel check)" as EXT_SCHEMA <<external, synop-opschema>> #F8FAFC;line:64748B
@@ -201,15 +238,21 @@ PrngError -[hidden]down-> EXT_SCHEMA
 EXT_DTYPE -[hidden]right-> EXT_PAL
 EXT_PAL -[hidden]right-> EXT_SCHEMA
 
+PhiloxSampler -right-> EXT_DTYPE : "PhiloxRng + RngDomain\n(53-bit f64 & Lemire)"
+Generator ..> PhiloxSampler : "next_sampler(domain)"
+GeneratorArg ..> Generator : "Single / Batch"
+GeneratorArg ..> PhiloxSampler : "randn_tensor / add_gumbel_noise_f64"
+
 legend bottom
-  **Class 074 Invariants (crates/synop-compute/src/graph/prng.rs — 9 Concrete Types · ADR-002 Zero Global RNG · 6 Fixed repr(C) Layouts)**
+  **Class 074 Invariants (crates/synop-compute/src/graph/prng.rs + src/rng.rs — Stateless Philox Planner + PyTorch/Diffusers/LLaDA Runtime Samplers)**
   • **Bit-Exact Counter-Based Determinism (ADR-002)**: Every random op consumes an immutable value-typed PrngKeyHandle(24B) + PrngCounterSpan(24B);
     0 global mutable RNG state. Identical output across CPU worker splitting, GPU warps, kernel fusion, SplitUntil32Bit (079), remat, and GraphCapture branches.
+  • **PyTorch / Diffusers / LLaDA Parity (`src/rng.rs`)**: `PhiloxSampler` caches 53-bit paired Box-Muller `sin` spares & Efraimidis-Spirakis WOR; `Generator` + `with_forked_rng`
+    provide state save/restore; `GeneratorArg` (`DefaultSeed`/`Single`/`Batch`) drives per-batch Diffusers `randn_tensor` & official LLaDA 64-bit `add_gumbel_noise_f64`.
   • **OS CSPRNG Boot & Post-Fork Defense (042)**: PrngBootSeed::from_os_csprng() draws 042::pal::Csprng::next_philox_key() twice (key + nonce) and pins
     ForkEpochStamp; PrngEpochGuard(32B) rejects stale post-fork streams (ForkedChildRngStale) and folds capture_replay_epoch per replay without graph recapture.
   • **32x HBM Dropout Compression (005::BitPacked1)**: DropoutMaskPlan(56B) selects either MODE_BITPACKED1_MATERIALIZED (1 bit/elem, u64 word-packed with
     BitPackedSliceCodec::tail_mask zeroing, 32x smaller than FP32) or MODE_SEED_ONLY_REMAT (0B saved HBM, exact Philox backward recompute).
-  • **Canonical Float Hashing**: PrngDistributionSpec(24B repr(C, u8)) normalizes -0.0 -> +0.0 and CANONICAL_QNAN for deterministic ProgramCache (080) keys.
 endlegend
 
 @enduml

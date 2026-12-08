@@ -26,7 +26,7 @@ package "synop-dtype (Foundation Crate #1 — Zero External Dependencies, no_std
 
   package "2. Rounding, Microscaling & Surrogate Rules" #FEF9C3 {
     component "RoundingKernel\n(NearestEven / TowardZero /\nRoundToOdd [No Double-Round] / TiesAway [OCP E8M0])" as RND_IEEE
-    component "StochasticRounder\n(Stateless Counter PRNG PhiloxKey Input)" as RND_STOC
+    component "StochasticRounder & L0 Counter PRNG SSOT\n(Philox4x32-10 + PhiloxKey + RngDomain(13x) + PhiloxRng\n53-bit f64 unit/open01 | Lemire Unbiased Bounded u32/u64\nUnbiased Fisher-Yates shuffle | Rademacher — #![no_std])" as RND_STOC
     component "ScaleGranularityEngine\n(PerTensor / PerChannel / PerGroup /\nOCP MX E8M0 & NVFP4 2-Level 1x16 + TensorWise)" as SCL_ENG
     component "DelayedAmaxCalculator\n(FP8 History Window -> Scale Factor)" as AMAX_C
     component "SurrogateKindEnum\n(Non-Smooth SNN/QAT Surrogate Metadata:\nATan / FastSigmoid / SuperSpike /\nTriangular / SteIdentity / SteClipped)" as SURR_K

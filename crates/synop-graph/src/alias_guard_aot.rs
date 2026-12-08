@@ -14,6 +14,7 @@ use synop_dtype::{
 use synop_hal::DeviceHandle;
 
 use crate::executor::GraphExecutor;
+use crate::fusion::{FusedMicroOp, FusedRegionIr, FusedRegionKind};
 use crate::ir::{IrGraph, IrNode, IrOp, NodeId, ValueId, ValueMeta};
 use crate::passes::{MemoryPlan, StorageLoc};
 
@@ -297,6 +298,329 @@ fn decode_act(tag: u8) -> ActivationOp {
     }
 }
 
+fn push_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn read_u16(cur: &mut Cursor<'_>) -> ComputeResult<u16> {
+    Ok(u16::from_le_bytes(cur.read_bytes(2)?.try_into().unwrap()))
+}
+
+fn encode_fused_region(out: &mut Vec<u8>, region: &FusedRegionIr) {
+    match region.kind {
+        FusedRegionKind::Elementwise1D { total_elems } => {
+            out.push(0);
+            push_u64(out, total_elems as u64);
+        }
+        FusedRegionKind::Elementwise2D { rows, cols } => {
+            out.push(1);
+            push_u64(out, rows as u64);
+            push_u64(out, cols as u64);
+        }
+        FusedRegionKind::RowRmsNormFused { rows, cols } => {
+            out.push(2);
+            push_u64(out, rows as u64);
+            push_u64(out, cols as u64);
+        }
+    }
+    push_u32(out, region.external_inputs.len() as u32);
+    for (&v, &bc) in region
+        .external_inputs
+        .iter()
+        .zip(region.input_broadcast_last_dim.iter())
+    {
+        push_u32(out, v.0);
+        out.push(if bc { 1 } else { 0 });
+    }
+    push_u32(out, region.num_outputs as u32);
+    push_u16(out, region.num_vregs);
+    push_u32(out, region.fused_node_count as u32);
+    push_u32(out, region.ops.len() as u32);
+    for op in &region.ops {
+        match *op {
+            FusedMicroOp::LoadInput {
+                dst,
+                in_idx,
+                broadcast_last_dim,
+            } => {
+                out.push(0);
+                push_u16(out, dst);
+                push_u16(out, in_idx);
+                out.push(if broadcast_last_dim { 1 } else { 0 });
+            }
+            FusedMicroOp::ConstF32 { dst, bits } => {
+                out.push(1);
+                push_u16(out, dst);
+                push_u32(out, bits);
+            }
+            FusedMicroOp::Add { dst, a, b } => {
+                out.push(2);
+                push_u16(out, dst);
+                push_u16(out, a);
+                push_u16(out, b);
+            }
+            FusedMicroOp::Sub { dst, a, b } => {
+                out.push(3);
+                push_u16(out, dst);
+                push_u16(out, a);
+                push_u16(out, b);
+            }
+            FusedMicroOp::Mul { dst, a, b } => {
+                out.push(4);
+                push_u16(out, dst);
+                push_u16(out, a);
+                push_u16(out, b);
+            }
+            FusedMicroOp::Div { dst, a, b } => {
+                out.push(5);
+                push_u16(out, dst);
+                push_u16(out, a);
+                push_u16(out, b);
+            }
+            FusedMicroOp::Fma { dst, a, b, c } => {
+                out.push(6);
+                push_u16(out, dst);
+                push_u16(out, a);
+                push_u16(out, b);
+                push_u16(out, c);
+            }
+            FusedMicroOp::Neg { dst, x } => {
+                out.push(7);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Abs { dst, x } => {
+                out.push(8);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Sqrt { dst, x } => {
+                out.push(9);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Rsqrt { dst, x, eps_bits } => {
+                out.push(10);
+                push_u16(out, dst);
+                push_u16(out, x);
+                push_u32(out, eps_bits);
+            }
+            FusedMicroOp::Exp { dst, x } => {
+                out.push(11);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Tanh { dst, x } => {
+                out.push(12);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Sigmoid { dst, x } => {
+                out.push(13);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Relu { dst, x } => {
+                out.push(14);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Silu { dst, x } => {
+                out.push(15);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Gelu { dst, x } => {
+                out.push(16);
+                push_u16(out, dst);
+                push_u16(out, x);
+            }
+            FusedMicroOp::Softcap { dst, x, cap_bits } => {
+                out.push(17);
+                push_u16(out, dst);
+                push_u16(out, x);
+                push_u32(out, cap_bits);
+            }
+            FusedMicroOp::Clamp {
+                dst,
+                x,
+                min_bits,
+                max_bits,
+            } => {
+                out.push(18);
+                push_u16(out, dst);
+                push_u16(out, x);
+                push_u32(out, min_bits);
+                push_u32(out, max_bits);
+            }
+            FusedMicroOp::ActBwd { dst, dy, x, op_tag } => {
+                out.push(19);
+                push_u16(out, dst);
+                push_u16(out, dy);
+                push_u16(out, x);
+                out.push(op_tag);
+            }
+            FusedMicroOp::RowRmsRstd { dst, x, eps_bits } => {
+                out.push(20);
+                push_u16(out, dst);
+                push_u16(out, x);
+                push_u32(out, eps_bits);
+            }
+            FusedMicroOp::StoreOutput { out_idx, src } => {
+                out.push(21);
+                push_u16(out, out_idx);
+                push_u16(out, src);
+            }
+        }
+    }
+}
+
+fn decode_fused_region(cur: &mut Cursor<'_>) -> ComputeResult<FusedRegionIr> {
+    let kind = match cur.read_u8()? {
+        0 => FusedRegionKind::Elementwise1D {
+            total_elems: cur.read_u64()? as usize,
+        },
+        1 => FusedRegionKind::Elementwise2D {
+            rows: cur.read_u64()? as usize,
+            cols: cur.read_u64()? as usize,
+        },
+        2 => FusedRegionKind::RowRmsNormFused {
+            rows: cur.read_u64()? as usize,
+            cols: cur.read_u64()? as usize,
+        },
+        _ => return Err(ComputeError::InvalidArgument("unknown FusedRegionKind tag")),
+    };
+    let n_in = cur.read_u32()? as usize;
+    let mut external_inputs = Vec::with_capacity(n_in);
+    let mut input_broadcast_last_dim = Vec::with_capacity(n_in);
+    for _ in 0..n_in {
+        external_inputs.push(ValueId(cur.read_u32()?));
+        input_broadcast_last_dim.push(cur.read_u8()? != 0);
+    }
+    let num_outputs = cur.read_u32()? as usize;
+    let num_vregs = read_u16(cur)?;
+    let fused_node_count = cur.read_u32()? as usize;
+    let n_ops = cur.read_u32()? as usize;
+    let mut ops = Vec::with_capacity(n_ops);
+    for _ in 0..n_ops {
+        let op = match cur.read_u8()? {
+            0 => FusedMicroOp::LoadInput {
+                dst: read_u16(cur)?,
+                in_idx: read_u16(cur)?,
+                broadcast_last_dim: cur.read_u8()? != 0,
+            },
+            1 => FusedMicroOp::ConstF32 {
+                dst: read_u16(cur)?,
+                bits: cur.read_u32()?,
+            },
+            2 => FusedMicroOp::Add {
+                dst: read_u16(cur)?,
+                a: read_u16(cur)?,
+                b: read_u16(cur)?,
+            },
+            3 => FusedMicroOp::Sub {
+                dst: read_u16(cur)?,
+                a: read_u16(cur)?,
+                b: read_u16(cur)?,
+            },
+            4 => FusedMicroOp::Mul {
+                dst: read_u16(cur)?,
+                a: read_u16(cur)?,
+                b: read_u16(cur)?,
+            },
+            5 => FusedMicroOp::Div {
+                dst: read_u16(cur)?,
+                a: read_u16(cur)?,
+                b: read_u16(cur)?,
+            },
+            6 => FusedMicroOp::Fma {
+                dst: read_u16(cur)?,
+                a: read_u16(cur)?,
+                b: read_u16(cur)?,
+                c: read_u16(cur)?,
+            },
+            7 => FusedMicroOp::Neg {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            8 => FusedMicroOp::Abs {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            9 => FusedMicroOp::Sqrt {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            10 => FusedMicroOp::Rsqrt {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+                eps_bits: cur.read_u32()?,
+            },
+            11 => FusedMicroOp::Exp {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            12 => FusedMicroOp::Tanh {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            13 => FusedMicroOp::Sigmoid {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            14 => FusedMicroOp::Relu {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            15 => FusedMicroOp::Silu {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            16 => FusedMicroOp::Gelu {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+            },
+            17 => FusedMicroOp::Softcap {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+                cap_bits: cur.read_u32()?,
+            },
+            18 => FusedMicroOp::Clamp {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+                min_bits: cur.read_u32()?,
+                max_bits: cur.read_u32()?,
+            },
+            19 => FusedMicroOp::ActBwd {
+                dst: read_u16(cur)?,
+                dy: read_u16(cur)?,
+                x: read_u16(cur)?,
+                op_tag: cur.read_u8()?,
+            },
+            20 => FusedMicroOp::RowRmsRstd {
+                dst: read_u16(cur)?,
+                x: read_u16(cur)?,
+                eps_bits: cur.read_u32()?,
+            },
+            21 => FusedMicroOp::StoreOutput {
+                out_idx: read_u16(cur)?,
+                src: read_u16(cur)?,
+            },
+            _ => return Err(ComputeError::InvalidArgument("unknown FusedMicroOp tag")),
+        };
+        ops.push(op);
+    }
+    Ok(FusedRegionIr {
+        kind,
+        external_inputs,
+        input_broadcast_last_dim,
+        num_outputs,
+        num_vregs,
+        ops,
+        fused_node_count,
+    })
+}
+
 /// Class `140` Zero-Pickle Standalone AOT Container: serializes an optimized [`IrGraph`] +
 /// all parameter weights into a self-verifying binary blob (`SYNPAOT1` + 64-bit integrity digest)
 /// and reloads it onto ANY target device (CPU or NVIDIA RTX 6000 Ada GPU)!
@@ -450,6 +774,68 @@ impl SynopModelContainer {
                     out.push(18);
                     push_u32(&mut out, logits.0);
                     push_u32(&mut out, targets.0);
+                }
+                IrOp::Div { a, b } => {
+                    out.push(19);
+                    push_u32(&mut out, a.0);
+                    push_u32(&mut out, b.0);
+                }
+                IrOp::AddConst { x, val_bits } => {
+                    out.push(20);
+                    push_u32(&mut out, x.0);
+                    push_u32(&mut out, *val_bits);
+                }
+                IrOp::MulAdd { a, b, c } => {
+                    out.push(21);
+                    push_u32(&mut out, a.0);
+                    push_u32(&mut out, b.0);
+                    push_u32(&mut out, c.0);
+                }
+                IrOp::Neg { x } => {
+                    out.push(22);
+                    push_u32(&mut out, x.0);
+                }
+                IrOp::Abs { x } => {
+                    out.push(23);
+                    push_u32(&mut out, x.0);
+                }
+                IrOp::Sqrt { x } => {
+                    out.push(24);
+                    push_u32(&mut out, x.0);
+                }
+                IrOp::Rsqrt { x, eps_bits } => {
+                    out.push(25);
+                    push_u32(&mut out, x.0);
+                    push_u32(&mut out, *eps_bits);
+                }
+                IrOp::Exp { x } => {
+                    out.push(26);
+                    push_u32(&mut out, x.0);
+                }
+                IrOp::Softcap { x, cap_bits } => {
+                    out.push(27);
+                    push_u32(&mut out, x.0);
+                    push_u32(&mut out, *cap_bits);
+                }
+                IrOp::Clamp {
+                    x,
+                    min_bits,
+                    max_bits,
+                } => {
+                    out.push(28);
+                    push_u32(&mut out, x.0);
+                    push_u32(&mut out, *min_bits);
+                    push_u32(&mut out, *max_bits);
+                }
+                IrOp::GatedResidualMix { h, f_x, gate_raw } => {
+                    out.push(29);
+                    push_u32(&mut out, h.0);
+                    push_u32(&mut out, f_x.0);
+                    push_u32(&mut out, gate_raw.0);
+                }
+                IrOp::FusedRegion { region } => {
+                    out.push(30);
+                    encode_fused_region(&mut out, region);
                 }
                 _ => {
                     return Err(ComputeError::InvalidArgument(
@@ -658,6 +1044,52 @@ impl SynopModelContainer {
                 18 => IrOp::CrossEntropyLossGrad {
                     logits: ValueId(cur.read_u32()?),
                     targets: ValueId(cur.read_u32()?),
+                },
+                19 => IrOp::Div {
+                    a: ValueId(cur.read_u32()?),
+                    b: ValueId(cur.read_u32()?),
+                },
+                20 => IrOp::AddConst {
+                    x: ValueId(cur.read_u32()?),
+                    val_bits: cur.read_u32()?,
+                },
+                21 => IrOp::MulAdd {
+                    a: ValueId(cur.read_u32()?),
+                    b: ValueId(cur.read_u32()?),
+                    c: ValueId(cur.read_u32()?),
+                },
+                22 => IrOp::Neg {
+                    x: ValueId(cur.read_u32()?),
+                },
+                23 => IrOp::Abs {
+                    x: ValueId(cur.read_u32()?),
+                },
+                24 => IrOp::Sqrt {
+                    x: ValueId(cur.read_u32()?),
+                },
+                25 => IrOp::Rsqrt {
+                    x: ValueId(cur.read_u32()?),
+                    eps_bits: cur.read_u32()?,
+                },
+                26 => IrOp::Exp {
+                    x: ValueId(cur.read_u32()?),
+                },
+                27 => IrOp::Softcap {
+                    x: ValueId(cur.read_u32()?),
+                    cap_bits: cur.read_u32()?,
+                },
+                28 => IrOp::Clamp {
+                    x: ValueId(cur.read_u32()?),
+                    min_bits: cur.read_u32()?,
+                    max_bits: cur.read_u32()?,
+                },
+                29 => IrOp::GatedResidualMix {
+                    h: ValueId(cur.read_u32()?),
+                    f_x: ValueId(cur.read_u32()?),
+                    gate_raw: ValueId(cur.read_u32()?),
+                },
+                30 => IrOp::FusedRegion {
+                    region: Box::new(decode_fused_region(&mut cur)?),
                 },
                 _ => return Err(ComputeError::InvalidArgument("unknown AOT op tag")),
             };

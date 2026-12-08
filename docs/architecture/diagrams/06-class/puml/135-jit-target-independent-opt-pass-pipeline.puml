@@ -97,6 +97,11 @@ package "crates/synop-nn/src/jit/passes.rs (9 Concrete Types Â· 0 E0191 IrPass Â
     +enable_quant_dequant_fusion: bool  [default true; OpFlags::QUANT_FUSIBLE]
     +broadcast_guard: BroadcastFusionGuard  [077 anti-recompute Copy]
     +max_cluster_nodes: u16  [default 32]
+    .. Phase J1 General DAG Partitioner (synop-graph::fusion) ..
+    +general_fusion_pass(graph, FusionPolicy): GeneralFusionReport
+    +FusedRegionIr: Elementwise1D | Elementwise2D | RowRmsNormFused (Multi-Output)
+    +compact_vregs(&mut self): Linear-Scan VReg Coloring (0 spills, rstd loop-invariant)
+    +structural_fingerprint(&self): u64  [cross-layer W^X kernel deduplication]
     --
     +{static} new(): Self
     +validate_fusion_legality(&self, prod: &IrNode, cons: &IrNode,\n    ctx: &PassContext<'_>): Result<FusionPatternKind, FusionBarrierReason>

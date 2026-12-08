@@ -3,42 +3,11 @@
 //!
 //! Preserves full `F64` precision for `ScalarDType::F64` operators as well as `F32`!
 
-use synop_compute::ComputeContext;
-use synop_dtype::ScalarDType;
+use synop_compute::{ComputeContext, PhiloxSampler};
+use synop_dtype::{RngDomain, ScalarDType};
 
 use crate::linalg::exact::{EighResult, ExactDecompositionEngine, LinearOperator, SvdResult};
 use crate::meta::{Tensor, TensorError, TensorResult};
-
-/// Deterministic SplitMix64 PRNG for reproducible Gaussian / Rademacher sketches (zero external crates).
-struct SketchRng(u64);
-
-impl SketchRng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_add(0x9E37_79B9_7F4A_7C15))
-    }
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    fn next_uniform(&mut self) -> f64 {
-        ((self.next_u64() >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
-    }
-    fn next_normal(&mut self) -> f64 {
-        let u1 = self.next_uniform().max(1e-15);
-        let u2 = self.next_uniform();
-        (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos()
-    }
-    fn next_rademacher(&mut self) -> f64 {
-        if (self.next_u64() & 1) == 0 {
-            1.0
-        } else {
-            -1.0
-        }
-    }
-}
 
 fn tensor_from_f64_dtype(
     ctx: &ComputeContext,
@@ -97,8 +66,8 @@ impl RandomizedSpectralEngine {
         }
         let dt = op.dtype();
         let l = (k + self.oversampling).min(m).min(n);
-        let mut rng = SketchRng::new(self.seed);
-        let omega_data: Vec<f64> = (0..(n * l)).map(|_| rng.next_normal()).collect();
+        let mut rng = PhiloxSampler::from_seed(self.seed, RngDomain::SKETCH_LINALG).fork(1);
+        let omega_data: Vec<f64> = (0..(n * l)).map(|_| rng.next_normal_f64()).collect();
         let omega = tensor_from_f64_dtype(ctx, &[n as i64, l as i64], &omega_data, dt)?;
 
         let exact = ExactDecompositionEngine::new();
@@ -153,8 +122,8 @@ impl RandomizedSpectralEngine {
         let dt = op.dtype();
         let k = target_rank.min(n);
         let l = (k + self.oversampling).min(n);
-        let mut rng = SketchRng::new(self.seed);
-        let omega_data: Vec<f64> = (0..(n * l)).map(|_| rng.next_normal()).collect();
+        let mut rng = PhiloxSampler::from_seed(self.seed, RngDomain::SKETCH_LINALG).fork(1);
+        let omega_data: Vec<f64> = (0..(n * l)).map(|_| rng.next_normal_f64()).collect();
         let omega = tensor_from_f64_dtype(ctx, &[n as i64, l as i64], &omega_data, dt)?;
         let exact = ExactDecompositionEngine::new();
         let mut q = exact.qr(ctx, &op.matmat(ctx, &omega)?, false)?.q;
@@ -196,10 +165,10 @@ impl RandomizedSpectralEngine {
             ));
         }
         let dt = op.dtype();
-        let mut rng = SketchRng::new(self.seed);
+        let mut rng = PhiloxSampler::from_seed(self.seed, RngDomain::SKETCH_LINALG).fork(3);
         let mut acc = 0.0f64;
         for _ in 0..num_samples {
-            let z: Vec<f64> = (0..n).map(|_| rng.next_rademacher()).collect();
+            let z: Vec<f64> = (0..n).map(|_| rng.next_rademacher_f64()).collect();
             let z_t = tensor_from_f64_dtype(ctx, &[n as i64], &z, dt)?;
             let az = op.matvec(ctx, &z_t)?.to_f64_vec(ctx)?;
             let sample: f64 = z.iter().zip(az.iter()).map(|(&zi, &azi)| zi * azi).sum();

@@ -27,30 +27,31 @@ package "crates/synop-serve/src/core/decode.rs (EXACT 9 Concrete Types · 2 Dyn-
     +is_noop_for(&self, params: &SamplingParams): bool
   }
 
-  class LogitProcessorChain <<rust, service, Default, Ordered FP32 Logit Pipeline, 0 Fast-Path Alloc>> #CCFBF1;line:0D9488 {
-    -custom_stages: SmallVec<[Box<dyn LogitProcessor>; 4]>
+  class LogitProcessorChain <<rust, service, Default, Ordered FP32 Logit Pipeline, HF 4.57 Parity>> #CCFBF1;line:0D9488 {
+    -custom_stages: Vec<Box<dyn LogitProcessor>>  [pre-temperature]
+    -post_temp_warpers: Vec<Box<dyn LogitProcessor>>  [post-temperature]
     --
     +{static} new(): Self
     +push_stage(&mut self, stage: Box<dyn LogitProcessor>)
+    +push_warper(&mut self, warper: Box<dyn LogitProcessor>)
     +process_host_logits(&self, seq_id: SeqId, history_tokens: &[u32],\n    params: &SamplingParams, grammar: Option<(&GrammarBitmaskFsm, u32)>,\n    logits: &mut [f32]): ServeResult<()>
     +custom_stage_count(&self): usize
-    .. Deterministic Pipeline Order ..
+    .. Deterministic HF Transformers Pipeline Order ..
     1. Repetition / Presence / Frequency penalties
-    2. 005::BitPackedWord Grammar Mask (BEFORE softmax / top-p!)
-    3. Custom dyn LogitProcessor stages -> 4. Temperature scaling
+    2. 005::BitPackedWord Grammar Mask -> 3. Pre-Temp (NoRepeatNGramLogitsProcessor)
+    4. Temperature scaling -> 5. Post-Temp Warpers (Typical / Eta / Epsilon)
   }
 
-  class StatelessTokenSampler <<rust, service, Send + Sync, ADR-002 Stateless Philox4x32-10, 0 Global RNG, Batch-Invariant>> #CCFBF1;line:0D9488 {
-    -root_key: PrngKeyHandle  [074 DOMAIN_SAMPLING = 5]
-    -epoch_guard: PrngEpochGuard  [074 fork-safety guard]
+  class StatelessTokenSampler <<rust, service, Send + Sync, 53-bit f64 Philox4x32-10, Batch-Invariant>> #CCFBF1;line:0D9488 {
+    -root_key: PrngKeyHandle  [DOMAIN_SAMPLING = 5]
+    -epoch_guard: PrngEpochGuard  [fork-safety guard]
     -logit_chain: LogitProcessorChain
     --
     +{static} new(root_seed: PhiloxKey, logit_chain: LogitProcessorChain): Self
-    +derive_step_key(&self, seq_id: SeqId, step_index: u64,\n    request_seed: u64): PrngKeyHandle  [fold_in(seed, seq, step)]
-    +sample_host_step(&self, seq_id: SeqId, step_index: u64,\n    generated_len: u32, prev_cum_logprob: f32, history_tokens: &[u32],\n    params: &SamplingParams, grammar: Option<(&GrammarBitmaskFsm, u32)>,\n    stop_eval: &StopCriteriaEvaluator, logits: &mut [f32])\n    : ServeResult<SampledTokenOutcome>
-    +verify_speculative_draft_batch(&self, seq_id: SeqId,\n    base_step_index: u64, base_generated_len: u32, prev_cum_logprob: f32,\n    draft_tokens: &[u32], draft_probs: &[f32], target_probs_at_draft: &[f32],\n    bonus_target_logits: &mut [f32], params: &SamplingParams,\n    stop_eval: &StopCriteriaEvaluator)\n    : ServeResult<(Vec<SampledTokenOutcome>, u32)>  [167 lossless accept + bonus]
+    +derive_step_key(&self, seq_id: SeqId, step_index: u64,\n    request_seed: u64): PhiloxKey  [fold_in(seed, seq, step)]
+    +sample_host_step(...): ServeResult<SampledTokenOutcome>  [53-bit sample_unit_f64]
+    +verify_speculative_draft_batch(...): ServeResult<(Vec<SampledTokenOutcome>, u32)>  [53-bit sample_lossless_residual_f64]
     +logit_chain(&self): &LogitProcessorChain
-    +device_hint_check(&self, dev: DeviceHandle): ServeResult<()>
   }
 
   ' Row 2: BitPacked Grammar FSM (left), Stop Criteria Evaluator (center) & Zero-Python Detokenizer Trait (right) (3 types)

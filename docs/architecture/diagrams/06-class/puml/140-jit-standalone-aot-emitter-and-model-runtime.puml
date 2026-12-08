@@ -64,9 +64,11 @@ package "crates/synop-nn/src/jit/aot_runtime.rs (10 Concrete Types · Gate 0 §2
     +{static} new(opt_pipeline: OptPassPipeline, loop_lowerer: LoopScheduleLowerer,\n    codegen_registry: Arc<CodegenDispatchRegistry>, probe_weaver: ProbeIrWeaver): Self
     +emit_shared_lib(&self, ir_module: &IrModule, registry: &PathRegistry,\n    probe_slot: Option<&#38;dyn ProbeExtensionSlot>, sym_manifest: SymExportManifest,\n    cfg: &AotEmitConfig, out_lib_path: &Path,\n    out_manifest_path: &Path): Result<AotSidecarManifest, AotRuntimeError>
     +emit_split_vjp_shared_lib(&self, bundle: &SplitVjpBundle, ir_store: &SsaIrStore,\n    registry: &PathRegistry, probe_slot: Option<&#38;dyn ProbeExtensionSlot>,\n    sym_manifest: SymExportManifest, cfg: &AotEmitConfig,\n    out_lib_path: &Path, out_manifest_path: &Path): Result<AotSidecarManifest, AotRuntimeError>
-    .. L1 ServiceMap + OOT DomainRoute Unification (synop-graph) ..
-    +compile_g_fn -> L1 ComputeContext::get_or_compile_source (0 private NVRTC caches)
-    +GraphRuntime -> L1 ServiceMap (CpuDevice/CudaBlasService/CudaGraphService) + OOT host_bridge
+    .. L1 ServiceMap + Phase J4 Symbolic / Tiered / Loop / SYNPAOT3 (synop-graph::tiered_jit) ..
+    +SymbolicJitExecutor: SymEngine guards + 0-recompile dynamic rows + HWM slot reuse
+    +TieredJitEngine: Tier0 Eager -> Tier1 Fused W^X -> Tier2 Multi-Target -> Tier3 SYNPAOT3
+    +SYNPAOT3 Bundle: SynopModelContainer + Pre-Compiled W^X/Target Blobs + FNV-1a Checksum
+    +LoopedGraphRunner: Ouro/DLM static ping-pong fixed-point iteration with early exit
   }
 
   enum ModelPoolSlotState <<rust, enum, Copy + Eq, 3-State Async Execution Slot Lifecycle>> #EDE9FE;line:7C3AED {

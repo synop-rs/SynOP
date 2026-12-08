@@ -496,7 +496,12 @@ impl LiveTelemetrySidecar {
         if ppm >= 1_000_000 {
             return true;
         }
-        let r = Philox4x32::sample_u32(self.config.sample_prng_key, req_id_raw) % 1_000_000;
+        // Unbiased Lemire bounded integer draw in [0, 1_000_000) — zero modulo bias!
+        let r = Philox4x32::sample_bounded_u32(
+            self.config.sample_prng_key,
+            req_id_raw,
+            1_000_000,
+        );
         r < ppm
     }
 

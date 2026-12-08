@@ -7,8 +7,6 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use crate::layers::SplitMix64;
-
 /// A single collated mini-batch (`features[B, *]`, `targets[B, *]`).
 #[derive(Clone, Debug)]
 pub struct Batch {
@@ -77,42 +75,72 @@ impl Sampler for SequentialSampler {
     }
 }
 
-/// Fisher-Yates deterministic epoch-shuffled sampler.
+/// Unbiased Fisher-Yates deterministic epoch-shuffled sampler powered by L0 `PhiloxRng`
+/// (Lemire multiply-high rejection — zero modulo bias and cryptographic epoch domain separation).
 pub struct RandomSampler {
     pub seed: u64,
 }
 impl Sampler for RandomSampler {
     fn indices(&self, dataset_len: usize, epoch: usize) -> Vec<usize> {
         let mut idx: Vec<usize> = (0..dataset_len).collect();
-        let mut rng = SplitMix64::new(self.seed ^ (epoch as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        for i in (1..idx.len()).rev() {
-            let j = (rng.next_u64() as usize) % (i + 1);
-            idx.swap(i, j);
-        }
+        let mut rng = synop_dtype::PhiloxRng::from_seed(self.seed, synop_dtype::RngDomain::DATA_SHUFFLE)
+            .fork(epoch as u64);
+        rng.shuffle(&mut idx);
         idx
     }
 }
 
-/// Weighted sampling with replacement (`torch.utils.data.WeightedRandomSampler`).
+/// Weighted sampling with replacement (`torch.utils.data.WeightedRandomSampler`) using 53-bit
+/// `f64` L0 `PhiloxRng` CDF inversion (plus [`Self::sample_without_replacement`] via exact
+/// Efraimidis-Spirakis / Gumbel-Top-k).
 pub struct WeightedRandomSampler {
     pub weights: Vec<f64>,
     pub num_samples: usize,
     pub seed: u64,
 }
+impl WeightedRandomSampler {
+    /// Weighted sampling WITHOUT replacement using exact Efraimidis-Spirakis / Gumbel-Top-k keys
+    /// (`ln(w_i) + Gumbel_i`). Returns up to `self.num_samples` distinct positive-weight indices.
+    pub fn sample_without_replacement(&self, epoch: usize) -> Vec<usize> {
+        let mut sampler = synop_compute::PhiloxSampler::from_seed(
+            self.seed,
+            synop_dtype::RngDomain::DATA_SHUFFLE,
+        )
+        .fork(0x574F_5200 ^ (epoch as u64));
+        sampler.weighted_sample_without_replacement(&self.weights, self.num_samples)
+    }
+}
 impl Sampler for WeightedRandomSampler {
     fn indices(&self, _dataset_len: usize, epoch: usize) -> Vec<usize> {
+        if self.weights.is_empty() || self.num_samples == 0 {
+            return Vec::new();
+        }
         let mut cdf = Vec::with_capacity(self.weights.len());
         let mut acc = 0.0f64;
-        for &w in &self.weights {
-            acc += w.max(0.0);
+        let mut last_positive: Option<usize> = None;
+        for (i, &w) in self.weights.iter().enumerate() {
+            let pw = if w.is_finite() && w > 0.0 {
+                last_positive = Some(i);
+                w
+            } else {
+                0.0
+            };
+            acc += pw;
             cdf.push(acc);
         }
-        let mut rng = SplitMix64::new(self.seed ^ (epoch as u64).wrapping_mul(0xBF58_476D));
+        let Some(fallback) = last_positive else {
+            return Vec::new();
+        };
+        let mut rng = synop_dtype::PhiloxRng::from_seed(
+            self.seed,
+            synop_dtype::RngDomain::DATA_SHUFFLE,
+        )
+        .fork(0x5745_4947_4854_0000 ^ (epoch as u64));
         let mut out = Vec::with_capacity(self.num_samples);
         for _ in 0..self.num_samples {
-            let u = (rng.next_f32_open() as f64) * acc;
-            let pos = cdf.partition_point(|&v| v < u).min(self.weights.len() - 1);
-            out.push(pos);
+            let u = rng.next_unit_f64() * acc;
+            let pos = cdf.partition_point(|&v| v <= u);
+            out.push(if pos < self.weights.len() { pos } else { fallback });
         }
         out
     }

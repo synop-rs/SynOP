@@ -15,6 +15,7 @@ pub mod frontier_ops;
 pub mod kernels;
 pub mod ops;
 pub mod optim_ops;
+pub mod rng;
 pub mod serving_attn;
 pub mod specialized_ops;
 pub mod tensor;
@@ -77,6 +78,12 @@ pub use specialized_ops::{
 };
 pub use tensor::{
     ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0, ServiceInitMap,
+};
+pub use rng::{
+    Generator, GeneratorArg, GeneratorState, PhiloxSampler, add_gumbel_noise_f64, bernoulli_tensor,
+    multinomial_rows, rand_like, rand_rademacher_philox, rand_tensor, rand_uniform_philox,
+    randint_vec, randn_like, randn_philox, randn_tensor, sample_categorical_probs_f64,
+    sample_gumbel_max_logits, sample_logit_normal_timesteps, sample_lossless_residual_f64,
 };
 pub use tensor_core_ops::{
     argmax_dim, binary_broadcast, binary_broadcast_bwd, cat_dim, cmp_broadcast, cumsum_dim,

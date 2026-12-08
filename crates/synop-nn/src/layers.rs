@@ -8,14 +8,29 @@ use synop_compute::{
 };
 use synop_dtype::{CustomQuantId, QuantScheme, ScalarDType};
 
-/// Deterministic SplitMix64 PRNG for bit-identical initial weights across CPU and GPU.
+/// Deterministic PRNG for bit-identical initial weights across CPU and GPU.
+/// Backed by SplitMix64 state with cached 53-bit paired Box-Muller Gaussian and unbiased Lemire
+/// bounded integers (preserves backward-compatible API while eliminating 50% Box-Muller waste).
 pub struct SplitMix64 {
     state: u64,
+    normal_spare: Option<f64>,
 }
 
 impl SplitMix64 {
     pub const fn new(seed: u64) -> Self {
-        Self { state: seed }
+        Self {
+            state: seed,
+            normal_spare: None,
+        }
+    }
+
+    /// Creates a `SplitMix64` seeded cleanly from a domain-separated L0 `PhiloxKey`.
+    pub const fn from_philox_key(pk: synop_dtype::PhiloxKey) -> Self {
+        let s = synop_dtype::Philox4x32::sample_u64(pk, 0);
+        Self {
+            state: s,
+            normal_spare: None,
+        }
     }
 
     pub fn next_u64(&mut self) -> u64 {
@@ -26,23 +41,54 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
-    /// Uniform float in `(0, 1)`.
+    /// Strict open-interval `(0, 1)` uniform `f32` (24-bit).
     pub fn next_f32_open(&mut self) -> f32 {
         let bits = (self.next_u64() >> 40) as u32;
         ((bits as f32) + 0.5) / ((1u32 << 24) as f32)
     }
 
-    /// Standard normal sample via Box-Muller transform.
+    /// Strict open-interval `(0, 1)` uniform `f64` (full 53-bit IEEE-754 mantissa).
+    pub fn next_f64_open(&mut self) -> f64 {
+        let bits = self.next_u64() >> 11;
+        ((bits as f64) + 0.5) * (1.0f64 / 9_007_199_254_740_992.0f64)
+    }
+
+    /// Unbiased bounded `u64` in `[0, bound)` via Lemire's exact 128-bit rejection method.
+    pub fn next_bounded_u64(&mut self, bound: u64) -> u64 {
+        if bound <= 1 {
+            return 0;
+        }
+        let threshold = bound.wrapping_neg() % bound;
+        loop {
+            let x = self.next_u64() as u128;
+            let m = x.wrapping_mul(bound as u128);
+            if (m as u64) >= threshold {
+                return (m >> 64) as u64;
+            }
+        }
+    }
+
+    /// Standard normal sample scaled by `std` via 53-bit paired Box-Muller (caches `sin` spare).
     pub fn next_normal(&mut self, std: f32) -> f32 {
-        let u1 = self.next_f32_open();
-        let u2 = self.next_f32_open();
-        let r = (-2.0 * u1.ln()).sqrt();
-        let theta = 2.0 * core::f32::consts::PI * u2;
-        std * r * theta.cos()
+        let z = if let Some(spare) = self.normal_spare.take() {
+            spare
+        } else {
+            let u1 = self.next_f64_open();
+            let u2 = self.next_f64_open();
+            let r = (-2.0 * u1.ln()).sqrt();
+            let theta = core::f64::consts::TAU * u2;
+            self.normal_spare = Some(r * theta.sin());
+            r * theta.cos()
+        };
+        (z * (std as f64)) as f32
     }
 
     pub fn normal_vec(&mut self, len: usize, std: f32) -> Vec<f32> {
-        (0..len).map(|_| self.next_normal(std)).collect()
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            out.push(self.next_normal(std));
+        }
+        out
     }
 }
 

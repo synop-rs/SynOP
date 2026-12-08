@@ -9,8 +9,9 @@ use synop_compute::{
 };
 use synop_hal::{CopyEndpoint, CudaDevice, CudaGraphExec, CudaGraphService};
 
+use crate::alias_guard_aot::PointsToAliasDb;
 use crate::backend_compiler::{GraphBackendRegistry, resolve_graph_domain_route};
-
+use crate::fusion::{FusedRegionIr, FusionPolicy};
 use crate::fused_kernels::{
     activation_bwd_into, activation_into, adamw_in_graph_into, add_bias_into, add_into,
     bias_bwd_into, causal_sdpa_bwd_into, causal_sdpa_into, ce_loss_grad_into, embedding_bwd_into,
@@ -19,7 +20,10 @@ use crate::fused_kernels::{
     swiglu_bwd_into, swiglu_into,
 };
 use crate::ir::{IrGraph, IrOp, ValueId};
-use crate::passes::{MemoryPlan, MemoryPlanner, PassReport, StorageLoc, optimize_graph};
+use crate::passes::{
+    MemoryPlan, MemoryPlanner, PassReport, StorageLoc, optimize_graph, optimize_graph_general,
+};
+use crate::x86_jit::{CompiledJitKernelInfo, CpuJitKernelCache};
 
 struct InGraphAdamWState {
     param_grad_pairs: Vec<(usize, usize)>, // (param_idx, grad_output_idx)
@@ -53,6 +57,12 @@ pub struct GraphExecutor {
     cuda_graph: Option<CudaGraphExec>,
     /// Cached CPU bridge executor for OOT/HostBridged devices (1x graph-level bridge, 0 per-op ping-pong!).
     host_bridge: Option<Box<GraphExecutor>>,
+    /// Whether `IrOp::FusedRegion` executes via native x86_64 AVX2+FMA W^X JIT when available.
+    native_jit_enabled: bool,
+    /// Whether native CPU JIT kernels dispatch multi-core across `CpuWorkStealingPool`.
+    jit_parallel: bool,
+    /// Metadata for pre-compiled native CPU JIT kernels in this executor.
+    jit_kernel_infos: Vec<CompiledJitKernelInfo>,
 }
 
 impl GraphExecutor {
@@ -63,7 +73,6 @@ impl GraphExecutor {
         mut graph: IrGraph,
         optimize: bool,
     ) -> ComputeResult<Self> {
-        let domain_route = resolve_graph_domain_route(ctx.device_kind())?;
         let pass_report = if optimize {
             optimize_graph(&mut graph)
         } else {
@@ -74,7 +83,30 @@ impl GraphExecutor {
                 ..Default::default()
             }
         };
+        Self::compile_prepared(ctx, graph, pass_report, false)
+    }
+
+    /// Compiles `graph` with Phase J1 generalized DAG subgraph fusion (`optimize_graph_general`)
+    /// + Phase J2 native `x86_64` AVX2+FMA W^X CPU JIT pre-compilation & `PointsToAliasDb`
+    /// hazard verification.
+    pub fn compile_jit(
+        ctx: Arc<ComputeContext>,
+        mut graph: IrGraph,
+        policy: FusionPolicy,
+    ) -> ComputeResult<Self> {
+        let pass_report = optimize_graph_general(&mut graph, policy);
+        Self::compile_prepared(ctx, graph, pass_report, true)
+    }
+
+    fn compile_prepared(
+        ctx: Arc<ComputeContext>,
+        graph: IrGraph,
+        pass_report: PassReport,
+        enable_native_jit: bool,
+    ) -> ComputeResult<Self> {
+        let domain_route = resolve_graph_domain_route(ctx.device_kind())?;
         let mem_plan = MemoryPlanner::plan(&graph);
+        PointsToAliasDb::analyze(&graph, &mem_plan)?.verify_hazard_free()?;
 
         let live_nodes: Vec<usize> = graph
             .nodes
@@ -83,6 +115,20 @@ impl GraphExecutor {
             .filter(|(_, n)| n.alive && !n.op.is_source())
             .map(|(i, _)| i)
             .collect();
+
+        // Pre-compile all `FusedRegion` nodes into W^X native CPU JIT pages once at compile time!
+        let mut jit_kernel_infos = Vec::new();
+        if enable_native_jit
+            && domain_route == DomainRoute::NativeHost
+            && CpuJitKernelCache::host_supports_native_jit()
+        {
+            for &nidx in &live_nodes {
+                if let IrOp::FusedRegion { ref region } = graph.nodes[nidx].op {
+                    let (_, info) = CpuJitKernelCache::global().get_or_compile(&ctx, region)?;
+                    jit_kernel_infos.push(info);
+                }
+            }
+        }
 
         let mut input_buffers = Vec::with_capacity(graph.inputs.len());
         for &vid in &graph.inputs {
@@ -111,7 +157,12 @@ impl GraphExecutor {
                 cpu_params.push(p.to_device(&ctx, &cpu_ctx)?);
             }
             cpu_graph.params = cpu_params;
-            Some(Box::new(GraphExecutor::compile(cpu_ctx, cpu_graph, false)?))
+            Some(Box::new(GraphExecutor::compile_prepared(
+                cpu_ctx,
+                cpu_graph,
+                pass_report.clone(),
+                enable_native_jit,
+            )?))
         } else {
             None
         };
@@ -129,7 +180,26 @@ impl GraphExecutor {
             in_graph_adamw: None,
             cuda_graph: None,
             host_bridge,
+            native_jit_enabled: enable_native_jit,
+            jit_parallel: true,
+            jit_kernel_infos,
         })
+    }
+
+    pub fn graph(&self) -> &IrGraph {
+        &self.graph
+    }
+
+    pub fn jit_kernel_infos(&self) -> &[CompiledJitKernelInfo] {
+        &self.jit_kernel_infos
+    }
+
+    pub fn set_native_jit_enabled(&mut self, enabled: bool) {
+        self.native_jit_enabled = enabled;
+    }
+
+    pub fn set_jit_parallel(&mut self, parallel: bool) {
+        self.jit_parallel = parallel;
     }
 
     /// Attaches a fused in-graph `AdamW` optimizer directly onto the compiled training graph.
@@ -320,9 +390,10 @@ impl GraphExecutor {
         }
         for &nidx in &self.live_nodes {
             let node = &self.graph.nodes[nidx];
-            match node.op {
+            match &node.op {
                 IrOp::Input { .. } | IrOp::Param { .. } => {}
                 IrOp::Add { a, b } => {
+                    let (a, b) = (*a, *b);
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     add_into(
@@ -334,6 +405,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::Sub { a, b } => {
+                    let (a, b) = (*a, *b);
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     sub_into(
@@ -345,6 +417,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::Mul { a, b } => {
+                    let (a, b) = (*a, *b);
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     mul_into(
@@ -356,6 +429,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::Scale { x, factor_bits } => {
+                    let (x, factor_bits) = (*x, *factor_bits);
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     scale_into(
@@ -367,6 +441,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::Activation { x, op } => {
+                    let (x, op) = (*x, *op);
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     activation_into(
@@ -378,6 +453,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::ActivationBwd { dy, x, op } => {
+                    let (dy, x, op) = (*dy, *x, *op);
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     activation_bwd_into(
@@ -390,6 +466,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::AddBias { x, bias, axis } => {
+                    let (x, bias, axis) = (*x, *bias, *axis);
                     let out_v = node.outputs[0];
                     let dims = &self.graph.values[out_v.0 as usize].dims;
                     add_bias_into(
@@ -402,6 +479,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::BiasBwd { dy, axis, dim } => {
+                    let (dy, axis, dim) = (*dy, *axis, *dim);
                     let out_v = node.outputs[0];
                     let dy_dims = &self.graph.values[dy.0 as usize].dims;
                     bias_bwd_into(
@@ -414,6 +492,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::RmsNorm { x, w, eps_bits } => {
+                    let (x, w, eps_bits) = (*x, *w, *eps_bits);
                     let out_v = node.outputs[0];
                     let meta = &self.graph.values[out_v.0 as usize];
                     let cols = *meta.dims.last().unwrap() as usize;
@@ -429,6 +508,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::RmsNormBwd { dy, x, w, eps_bits } => {
+                    let (dy, x, w, eps_bits) = (*dy, *x, *w, *eps_bits);
                     let dx_v = node.outputs[0];
                     let dw_v = node.outputs[1];
                     let meta = &self.graph.values[dx_v.0 as usize];
@@ -447,6 +527,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::SwiGlu { gate, up } => {
+                    let (gate, up) = (*gate, *up);
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     swiglu_into(
@@ -458,6 +539,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::SwiGluBwd { dy, gate, up } => {
+                    let (dy, gate, up) = (*dy, *gate, *up);
                     let dg_v = node.outputs[0];
                     let du_v = node.outputs[1];
                     let numel = self.graph.values[dg_v.0 as usize].numel;
@@ -472,6 +554,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::MseLossGrad { pred, target } => {
+                    let (pred, target) = (*pred, *target);
                     let loss_v = node.outputs[0];
                     let dpred_v = node.outputs[1];
                     let numel = self.graph.values[pred.0 as usize].numel;
@@ -485,6 +568,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::CrossEntropyLossGrad { logits, targets } => {
+                    let (logits, targets) = (*logits, *targets);
                     let loss_v = node.outputs[0];
                     let dlogits_v = node.outputs[1];
                     let ml = &self.graph.values[logits.0 as usize];
@@ -501,6 +585,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::Embedding { table, ids } => {
+                    let (table, ids) = (*table, *ids);
                     let out_v = node.outputs[0];
                     let mo = &self.graph.values[out_v.0 as usize];
                     embedding_into(
@@ -513,6 +598,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::EmbeddingBwd { dy, ids, vocab } => {
+                    let (dy, ids, vocab) = (*dy, *ids, *vocab);
                     let out_v = node.outputs[0];
                     let mdy = &self.graph.values[dy.0 as usize];
                     embedding_bwd_into(
@@ -526,6 +612,8 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::Rope { x, num_heads, head_dim, theta_bits } => {
+                    let (x, num_heads, head_dim, theta_bits) =
+                        (*x, *num_heads, *head_dim, *theta_bits);
                     let out_v = node.outputs[0];
                     let seq = self.graph.values[x.0 as usize].dims[0] as usize;
                     rope_into(
@@ -540,6 +628,8 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::RopeBwd { dy, num_heads, head_dim, theta_bits } => {
+                    let (dy, num_heads, head_dim, theta_bits) =
+                        (*dy, *num_heads, *head_dim, *theta_bits);
                     let out_v = node.outputs[0];
                     let seq = self.graph.values[dy.0 as usize].dims[0] as usize;
                     rope_into(
@@ -554,6 +644,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::CausalSdpa { q, k, v, num_heads, head_dim } => {
+                    let (q, k, v, num_heads, head_dim) = (*q, *k, *v, *num_heads, *head_dim);
                     let out_v = node.outputs[0];
                     let seq = self.graph.values[q.0 as usize].dims[0] as usize;
                     causal_sdpa_into(
@@ -568,6 +659,8 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::CausalSdpaBwd { dy, q, k, v, o, num_heads, head_dim } => {
+                    let (dy, q, k, v, o, num_heads, head_dim) =
+                        (*dy, *q, *k, *v, *o, *num_heads, *head_dim);
                     let seq = self.graph.values[q.0 as usize].dims[0] as usize;
                     causal_sdpa_bwd_into(
                         &self.ctx,
@@ -590,6 +683,7 @@ impl GraphExecutor {
                     transpose_a,
                     transpose_b,
                 } => {
+                    let (a, b, transpose_a, transpose_b) = (*a, *b, *transpose_a, *transpose_b);
                     let out_v = node.outputs[0];
                     let ma = &self.graph.values[a.0 as usize];
                     let mo = &self.graph.values[out_v.0 as usize];
@@ -613,6 +707,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::FusedAddRmsNorm { a, b, w, eps_bits } => {
+                    let (a, b, w, eps_bits) = (*a, *b, *w, *eps_bits);
                     let res_v = node.outputs[0];
                     let norm_v = node.outputs[1];
                     let meta = &self.graph.values[res_v.0 as usize];
@@ -631,6 +726,7 @@ impl GraphExecutor {
                     )?;
                 }
                 IrOp::FusedBiasAct { x, bias, axis, op } => {
+                    let (x, bias, axis, op) = (*x, *bias, *axis, *op);
                     let out_v = node.outputs[0];
                     let dims = &self.graph.values[out_v.0 as usize].dims;
                     fused_bias_act_into(
@@ -642,6 +738,150 @@ impl GraphExecutor {
                         op,
                         self.resolve_tensor(out_v)?,
                     )?;
+                }
+                IrOp::Div { a, b } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*a)?,
+                        Some(self.resolve_tensor(*b)?),
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |va, vb, _| va / vb,
+                    )?;
+                }
+                IrOp::AddConst { x, val_bits } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    let c = f32::from_bits(*val_bits);
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| vx + c,
+                    )?;
+                }
+                IrOp::MulAdd { a, b, c } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*a)?,
+                        Some(self.resolve_tensor(*b)?),
+                        Some(self.resolve_tensor(*c)?),
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |va, vb, vc| va.mul_add(vb, vc),
+                    )?;
+                }
+                IrOp::Neg { x } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| -vx,
+                    )?;
+                }
+                IrOp::Abs { x } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| vx.abs(),
+                    )?;
+                }
+                IrOp::Sqrt { x } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| vx.sqrt(),
+                    )?;
+                }
+                IrOp::Rsqrt { x, eps_bits } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    let eps = f32::from_bits(*eps_bits);
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| 1.0 / (vx + eps).sqrt(),
+                    )?;
+                }
+                IrOp::Exp { x } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| vx.exp(),
+                    )?;
+                }
+                IrOp::Softcap { x, cap_bits } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    let cap = f32::from_bits(*cap_bits);
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| cap * (vx / cap).tanh(),
+                    )?;
+                }
+                IrOp::Clamp {
+                    x,
+                    min_bits,
+                    max_bits,
+                } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    let lo = f32::from_bits(*min_bits);
+                    let hi = f32::from_bits(*max_bits);
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*x)?,
+                        None,
+                        None,
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vx, _, _| vx.clamp(lo, hi),
+                    )?;
+                }
+                IrOp::GatedResidualMix { h, f_x, gate_raw } => {
+                    let out_v = node.outputs[0];
+                    let numel = self.graph.values[out_v.0 as usize].numel;
+                    exec_cpu_unary_or_binary_f32(
+                        self.resolve_tensor(*h)?,
+                        Some(self.resolve_tensor(*f_x)?),
+                        Some(self.resolve_tensor(*gate_raw)?),
+                        self.resolve_tensor(out_v)?,
+                        numel,
+                        |vh, vf, vg| vh + (1.0 / (1.0 + (-vg).exp())) * vf,
+                    )?;
+                }
+                IrOp::FusedRegion { region } => {
+                    self.execute_fused_region(region, &node.outputs)?;
                 }
             }
         }
@@ -725,4 +965,76 @@ impl GraphExecutor {
         exec.launch_on(self.ctx.stream().as_ref())?;
         Ok(())
     }
+
+    fn execute_fused_region(
+        &self,
+        region: &FusedRegionIr,
+        outputs: &[ValueId],
+    ) -> ComputeResult<()> {
+        let mut in_tensors: Vec<&DenseTensor> = Vec::with_capacity(region.external_inputs.len());
+        for &vid in &region.external_inputs {
+            in_tensors.push(self.resolve_tensor(vid)?);
+        }
+        let mut out_tensors: Vec<&DenseTensor> = Vec::with_capacity(outputs.len());
+        for &vid in outputs {
+            out_tensors.push(self.resolve_tensor(vid)?);
+        }
+        if self.native_jit_enabled {
+            CpuJitKernelCache::global().execute_region(
+                &self.ctx,
+                region,
+                &in_tensors,
+                &out_tensors,
+                self.jit_parallel,
+            )?;
+        } else {
+            region.eval_cpu_tensors(&in_tensors, &out_tensors)?;
+        }
+        Ok(())
+    }
+}
+
+fn exec_cpu_unary_or_binary_f32<F>(
+    a: &DenseTensor,
+    b: Option<&DenseTensor>,
+    c: Option<&DenseTensor>,
+    out: &DenseTensor,
+    numel: usize,
+    f: F,
+) -> ComputeResult<()>
+where
+    F: Fn(f32, f32, f32) -> f32,
+{
+    let a_bytes = a.buffer().as_host_slice().ok_or(ComputeError::InvalidArgument(
+        "CPU elementwise op expects host-accessible input",
+    ))?;
+    // SAFETY: f32 DenseTensor buffers are 64-byte aligned.
+    let a_sl = unsafe { core::slice::from_raw_parts(a_bytes.as_ptr() as *const f32, numel) };
+    let b_sl = match b {
+        Some(tb) => {
+            let bb = tb.buffer().as_host_slice().ok_or(ComputeError::InvalidArgument(
+                "CPU elementwise op expects host-accessible input",
+            ))?;
+            Some(unsafe { core::slice::from_raw_parts(bb.as_ptr() as *const f32, numel) })
+        }
+        None => None,
+    };
+    let c_sl = match c {
+        Some(tc) => {
+            let cb = tc.buffer().as_host_slice().ok_or(ComputeError::InvalidArgument(
+                "CPU elementwise op expects host-accessible input",
+            ))?;
+            Some(unsafe { core::slice::from_raw_parts(cb.as_ptr() as *const f32, numel) })
+        }
+        None => None,
+    };
+    let out_ptr = out.buffer().raw_ptr() as *mut f32;
+    // SAFETY: `GraphExecutor` guarantees output slot is disjoint from inputs.
+    let out_sl = unsafe { core::slice::from_raw_parts_mut(out_ptr, numel) };
+    for i in 0..numel {
+        let vb = b_sl.map(|s| s[i]).unwrap_or(0.0);
+        let vc = c_sl.map(|s| s[i]).unwrap_or(0.0);
+        out_sl[i] = f(a_sl[i], vb, vc);
+    }
+    Ok(())
 }

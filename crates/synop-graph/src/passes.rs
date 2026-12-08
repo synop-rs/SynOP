@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use synop_compute::ActivationOp;
 use synop_dtype::ScalarDType;
 
+use crate::fusion::{FusionPolicy, GeneralFusionReport, general_fusion_pass};
 use crate::ir::{IrGraph, IrOp, NodeId, ValueId};
 
 /// Summary metrics produced by running the optimization pipeline on an [`IrGraph`].
@@ -19,10 +20,11 @@ pub struct PassReport {
     pub cse_deduped: usize,
     pub fused_add_rmsnorm: usize,
     pub fused_bias_act: usize,
+    pub general_fusion: GeneralFusionReport,
     pub opt_live_ops: usize,
 }
 
-/// Runs the full canonical optimization pipeline: `DCE -> CSE -> Fusion -> DCE`.
+/// Runs the canonical optimization pipeline: `DCE -> CSE -> Fusion -> DCE`.
 pub fn optimize_graph(graph: &mut IrGraph) -> PassReport {
     let orig_live_ops = graph.live_compute_ops();
     let dce1 = dce_pass(graph);
@@ -36,6 +38,27 @@ pub fn optimize_graph(graph: &mut IrGraph) -> PassReport {
         cse_deduped: cse,
         fused_add_rmsnorm: f_add_rms,
         fused_bias_act: f_bias_act,
+        general_fusion: GeneralFusionReport::default(),
+        opt_live_ops,
+    }
+}
+
+/// Runs the Phase J1 generalized optimization pipeline:
+/// `DCE -> CSE -> General DAG Subgraph Fusion -> DCE`.
+pub fn optimize_graph_general(graph: &mut IrGraph, policy: FusionPolicy) -> PassReport {
+    let orig_live_ops = graph.live_compute_ops();
+    let dce1 = dce_pass(graph);
+    let cse = cse_pass(graph);
+    let general_fusion = general_fusion_pass(graph, policy);
+    let dce2 = dce_pass(graph);
+    let opt_live_ops = graph.live_compute_ops();
+    PassReport {
+        orig_live_ops,
+        dce_removed: dce1 + dce2,
+        cse_deduped: cse,
+        fused_add_rmsnorm: 0,
+        fused_bias_act: 0,
+        general_fusion,
         opt_live_ops,
     }
 }
@@ -96,6 +119,17 @@ enum CseKey {
     CausalSdpaBwd(ValueId, ValueId, ValueId, ValueId, ValueId, usize, usize),
     FusedAddRmsNorm(ValueId, ValueId, ValueId, u32),
     FusedBiasAct(ValueId, ValueId, usize, u32, u32, u32),
+    Div(ValueId, ValueId),
+    AddConst(ValueId, u32),
+    MulAdd(ValueId, ValueId, ValueId),
+    Neg(ValueId),
+    Abs(ValueId),
+    Sqrt(ValueId),
+    Rsqrt(ValueId, u32),
+    Exp(ValueId),
+    Softcap(ValueId, u32),
+    Clamp(ValueId, u32, u32),
+    GatedResidualMix(ValueId, ValueId, ValueId),
 }
 
 fn act_key(op: ActivationOp) -> (u32, u32, u32) {
@@ -104,56 +138,69 @@ fn act_key(op: ActivationOp) -> (u32, u32, u32) {
 }
 
 fn op_to_cse_key(op: &IrOp) -> Option<CseKey> {
-    match *op {
-        IrOp::Input { .. } | IrOp::Param { .. } => None,
-        IrOp::Add { a, b } => Some(CseKey::Add(a.min(b), a.max(b))),
-        IrOp::Sub { a, b } => Some(CseKey::Sub(a, b)),
-        IrOp::Mul { a, b } => Some(CseKey::Mul(a.min(b), a.max(b))),
-        IrOp::Scale { x, factor_bits } => Some(CseKey::Scale(x, factor_bits)),
+    match op {
+        IrOp::Input { .. } | IrOp::Param { .. } | IrOp::FusedRegion { .. } => None,
+        IrOp::Add { a, b } => Some(CseKey::Add((*a).min(*b), (*a).max(*b))),
+        IrOp::Sub { a, b } => Some(CseKey::Sub(*a, *b)),
+        IrOp::Mul { a, b } => Some(CseKey::Mul((*a).min(*b), (*a).max(*b))),
+        IrOp::Div { a, b } => Some(CseKey::Div(*a, *b)),
+        IrOp::Scale { x, factor_bits } => Some(CseKey::Scale(*x, *factor_bits)),
+        IrOp::AddConst { x, val_bits } => Some(CseKey::AddConst(*x, *val_bits)),
+        IrOp::MulAdd { a, b, c } => Some(CseKey::MulAdd((*a).min(*b), (*a).max(*b), *c)),
+        IrOp::Neg { x } => Some(CseKey::Neg(*x)),
+        IrOp::Abs { x } => Some(CseKey::Abs(*x)),
+        IrOp::Sqrt { x } => Some(CseKey::Sqrt(*x)),
+        IrOp::Rsqrt { x, eps_bits } => Some(CseKey::Rsqrt(*x, *eps_bits)),
+        IrOp::Exp { x } => Some(CseKey::Exp(*x)),
+        IrOp::Softcap { x, cap_bits } => Some(CseKey::Softcap(*x, *cap_bits)),
+        IrOp::Clamp { x, min_bits, max_bits } => Some(CseKey::Clamp(*x, *min_bits, *max_bits)),
+        IrOp::GatedResidualMix { h, f_x, gate_raw } => {
+            Some(CseKey::GatedResidualMix(*h, *f_x, *gate_raw))
+        }
         IrOp::Activation { x, op } => {
-            let (t, p1, p2) = act_key(op);
-            Some(CseKey::Activation(x, t, p1, p2))
+            let (t, p1, p2) = act_key(*op);
+            Some(CseKey::Activation(*x, t, p1, p2))
         }
         IrOp::ActivationBwd { dy, x, op } => {
-            let (t, p1, p2) = act_key(op);
-            Some(CseKey::ActivationBwd(dy, x, t, p1, p2))
+            let (t, p1, p2) = act_key(*op);
+            Some(CseKey::ActivationBwd(*dy, *x, t, p1, p2))
         }
-        IrOp::RmsNorm { x, w, eps_bits } => Some(CseKey::RmsNorm(x, w, eps_bits)),
-        IrOp::RmsNormBwd { dy, x, w, eps_bits } => Some(CseKey::RmsNormBwd(dy, x, w, eps_bits)),
+        IrOp::RmsNorm { x, w, eps_bits } => Some(CseKey::RmsNorm(*x, *w, *eps_bits)),
+        IrOp::RmsNormBwd { dy, x, w, eps_bits } => Some(CseKey::RmsNormBwd(*dy, *x, *w, *eps_bits)),
         IrOp::MatMul {
             a,
             b,
             transpose_a,
             transpose_b,
-        } => Some(CseKey::MatMul(a, b, transpose_a, transpose_b)),
-        IrOp::AddBias { x, bias, axis } => Some(CseKey::AddBias(x, bias, axis)),
-        IrOp::BiasBwd { dy, axis, dim } => Some(CseKey::BiasBwd(dy, axis, dim)),
-        IrOp::SwiGlu { gate, up } => Some(CseKey::SwiGlu(gate, up)),
-        IrOp::SwiGluBwd { dy, gate, up } => Some(CseKey::SwiGluBwd(dy, gate, up)),
-        IrOp::MseLossGrad { pred, target } => Some(CseKey::MseLossGrad(pred, target)),
+        } => Some(CseKey::MatMul(*a, *b, *transpose_a, *transpose_b)),
+        IrOp::AddBias { x, bias, axis } => Some(CseKey::AddBias(*x, *bias, *axis)),
+        IrOp::BiasBwd { dy, axis, dim } => Some(CseKey::BiasBwd(*dy, *axis, *dim)),
+        IrOp::SwiGlu { gate, up } => Some(CseKey::SwiGlu(*gate, *up)),
+        IrOp::SwiGluBwd { dy, gate, up } => Some(CseKey::SwiGluBwd(*dy, *gate, *up)),
+        IrOp::MseLossGrad { pred, target } => Some(CseKey::MseLossGrad(*pred, *target)),
         IrOp::CrossEntropyLossGrad { logits, targets } => {
-            Some(CseKey::CrossEntropyLossGrad(logits, targets))
+            Some(CseKey::CrossEntropyLossGrad(*logits, *targets))
         }
-        IrOp::Embedding { table, ids } => Some(CseKey::Embedding(table, ids)),
-        IrOp::EmbeddingBwd { dy, ids, vocab } => Some(CseKey::EmbeddingBwd(dy, ids, vocab)),
+        IrOp::Embedding { table, ids } => Some(CseKey::Embedding(*table, *ids)),
+        IrOp::EmbeddingBwd { dy, ids, vocab } => Some(CseKey::EmbeddingBwd(*dy, *ids, *vocab)),
         IrOp::Rope { x, num_heads, head_dim, theta_bits } => {
-            Some(CseKey::Rope(x, num_heads, head_dim, theta_bits))
+            Some(CseKey::Rope(*x, *num_heads, *head_dim, *theta_bits))
         }
         IrOp::RopeBwd { dy, num_heads, head_dim, theta_bits } => {
-            Some(CseKey::RopeBwd(dy, num_heads, head_dim, theta_bits))
+            Some(CseKey::RopeBwd(*dy, *num_heads, *head_dim, *theta_bits))
         }
         IrOp::CausalSdpa { q, k, v, num_heads, head_dim } => {
-            Some(CseKey::CausalSdpa(q, k, v, num_heads, head_dim))
+            Some(CseKey::CausalSdpa(*q, *k, *v, *num_heads, *head_dim))
         }
         IrOp::CausalSdpaBwd { dy, q, k, v, o, num_heads, head_dim } => {
-            Some(CseKey::CausalSdpaBwd(dy, q, k, v, o, num_heads, head_dim))
+            Some(CseKey::CausalSdpaBwd(*dy, *q, *k, *v, *o, *num_heads, *head_dim))
         }
         IrOp::FusedAddRmsNorm { a, b, w, eps_bits } => {
-            Some(CseKey::FusedAddRmsNorm(a.min(b), a.max(b), w, eps_bits))
+            Some(CseKey::FusedAddRmsNorm((*a).min(*b), (*a).max(*b), *w, *eps_bits))
         }
         IrOp::FusedBiasAct { x, bias, axis, op } => {
-            let (t, p1, p2) = act_key(op);
-            Some(CseKey::FusedBiasAct(x, bias, axis, t, p1, p2))
+            let (t, p1, p2) = act_key(*op);
+            Some(CseKey::FusedBiasAct(*x, *bias, *axis, t, p1, p2))
         }
     }
 }

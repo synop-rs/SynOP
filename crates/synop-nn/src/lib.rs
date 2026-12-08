@@ -38,7 +38,8 @@ pub use data::{
     SequentialSampler, TensorDataset, WeightedRandomSampler,
 };
 pub use diffusion_flow::{
-    ConditionedDiTBlock, ConditionedDiTConfig, NoiseFlowScheduler, NoiseScheduleKind,
+    ConditionedDiTBlock, ConditionedDiTConfig, DiffusionStepOptions, FlowChurnConfig,
+    NoiseFlowScheduler, NoiseInjectionConfig, NoiseScheduleKind, PredictionType, VarianceType,
 };
 pub use discrete_diffusion::{
     DiscreteDiffusionScheduler, DiscreteNoiseSchedule, RemaskPolicy, TiDarDualStepOutcome,

@@ -34,14 +34,14 @@ package "synop-nn::jit (Dense Arena Region SSA Compiler & Standalone Dual JIT/AO
 
   package "3. Zero-Cost Probe Weaving, Alias DB & ScheduleIR Passes" #FEF9C3 {
     component "ProbeIrWeaver\n(ActiveProbeSignature == 0 -> Skipped = 0.0% Overhead\nActive -> Weave ValueTap / GradTap / Patch / Steer /\nGradMask / GradProjectOut with PROBE_TRANSPARENT Anchor\nBlocks DCE/Overwrite — Zero AOTAutograd / CompiledAutograd)" as WEAVE
-    component "TargetIndependentOptPasses\n(Tarjan SCC Fixed-Point PointsToAliasDb + Explicit WAW Check\nPure Rust Decomp & Fusion (gSDDMM+gSpMM / Deform) + Probe-Safe DCE\nRoofline BackendCaps Cost Model (TargetArchSpec + Fallback Guard)\nNeutral Host ScheduleIR: Alloc / Free / Reuse / Launch / Event)" as OPT
+    component "TargetIndependentOptPasses & GeneralFusionPartitioner\n(Tarjan SCC Fixed-Point PointsToAliasDb + Explicit WAW/WAR Proof\ngeneral_fusion_pass: Convex Acyclic DAG + Multi-Output RowRmsNormFused\nAlgebraic FMA Rewrite + compact_vregs Linear-Scan Coloring [0 Spills]\nStructural Fingerprint Dedup across Layers + Probe-Safe DCE)" as OPT
     WEAVE --> OPT
   }
 
   package "4. Stateless Guard Cache & Dual Native Codegen (JIT + Standalone AOT)" #DCFCE7 {
     component "SymbolicGuardCache\n(Stateless Arc<GuardProgram> + Stack EvalScratch + ArcSwap\nLock-Free / Zero-Alloc / Zero-GIL Lookup + CompileStance\n7-Layer Deterministic blake2b GuardKey:\nIrBody / InputMeta(BufferId) / CuTe MeshLayout+ShardingSpec /\nActiveProbeSignature / Precision+Sdpa / Remat+Quant / TargetArch\nZero-Recompile Symbolic (N_b, E_b, H_l, W_l) Guards [Graphs/Pyramids]\n2-Phase Cross-Rank all_reduce(MIN) Consensus + KernelConstraintPred)" as GCACHE
-    component "InMemoryJitEmitter\n(compile_g_fn -> L1 ComputeContext::get_or_compile_source Kernel Cache\nL1 ServiceMap Lookup [CpuDevice / CudaBlasService / CudaGraphService]\nDomainRoute + Graph-Level Cached OOT host_bridge [Zero Hardcoded DeviceKind]\nSplitVjpBundle JIT Parity -> L1 ExecutableProgram + extern C Ptr)" as JIT_EM
-    component "AotSharedLibEmitter\n(1-Stage OS-Agnostic Emit | GPU-Less TargetArchSpec | SHA-256 Sidecar\nStandalone SynopModelContainer v2 [Full L0 StorageFormat + Split Scales]\n  -> DenseTensor::from_raw_bytes_with_scales Hydration | 3-State ModelPool\nWrite-Priority RwLock Dual-Weight Hot-Swap | SplitVjpBundle AOT Parity)" as AOT_EM
+    component "InMemoryJitEmitter & 8-Target CodegenRegistry\n(Pure-Rust x86_64 AVX2+FMA Native Machine-Code JIT [FMT_CPU_JIT_WX]\n8-Target Codegen SPI: x86_64/CUDA-C/PTX/HIP/MSL/WGSL/SPIR-V 1.5/C99\nZero-Branch AttentionMaskPredicate [5x Modes + Softcap] & TileScheduleSpec\nSymbolicJitExecutor [0-Recompile Dynamic Rows] + LoopedGraphRunner [Ouro/DLM])" as JIT_EM
+    component "TieredJitEngine & SYNPAOT3 Frozen Container\n(4-Tier Promotion: Tier0 Eager -> Tier1 Fused W^X -> Tier2 Multi-Target -> Tier3 AOT\nSYNPAOT3 Binary Bundle: IrGraph + Weights + Pre-Compiled W^X/Target Artifacts\n64-bit FNV-1a Integrity + Instant L0 W^X Load | SynopModelContainer v2/v3)" as AOT_EM
     GCACHE --> JIT_EM
     GCACHE --> AOT_EM
   }

@@ -13,6 +13,7 @@ use crate::core::{
     StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };
 use crate::cpu::allocator::{NumaSlabAllocator, SlabAllocation};
+use crate::cpu::jit::{CpuCompiledKernel, CpuJitEntryFn};
 use crate::cpu::pool::CpuWorkStealingPool;
 use crate::cpu::simd::{blis_gemm_f32, IsaCapabilityProbe, SimdKernelVTable};
 use crate::pal::NumaNodeId;
@@ -433,24 +434,141 @@ impl HardwareDevice for CpuDevice {
         Ok((t1.saturating_duration_since(t0).as_secs_f64() * 1000.0) as f32)
     }
 
-    fn compile_kernel(&self, _spec: &KernelSpec<'_>) -> HalResult<Box<dyn CompiledKernel>> {
-        Err(HalError::UnsupportedCapability {
-            device: self.handle,
-            capability: "cpu_jit_compile",
-        })
+    fn compile_kernel(&self, spec: &KernelSpec<'_>) -> HalResult<Box<dyn CompiledKernel>> {
+        spec.validate()?;
+        if spec.target_kind != crate::core::DeviceKind::CPU {
+            return Err(HalError::InvalidArgument {
+                op: "CpuDevice::compile_kernel",
+                reason: "KernelSpec target_kind is not DeviceKind::CPU",
+            });
+        }
+        match spec.format_tag {
+            KernelSpec::FMT_CPU_JIT_WX => {
+                let k = CpuCompiledKernel::from_wx_code(
+                    self.handle,
+                    spec.name,
+                    spec.binary,
+                    spec.max_args,
+                    spec.compile_flags,
+                )?;
+                Ok(Box::new(k))
+            }
+            KernelSpec::FMT_CPU_STATIC_FN => {
+                let ptr_sz = core::mem::size_of::<usize>();
+                if spec.binary.len() != ptr_sz {
+                    return Err(HalError::InvalidArgument {
+                        op: "CpuDevice::compile_kernel",
+                        reason: "FMT_CPU_STATIC_FN binary must contain a single native pointer",
+                    });
+                }
+                let mut raw = [0u8; core::mem::size_of::<usize>()];
+                raw.copy_from_slice(spec.binary);
+                let addr = usize::from_ne_bytes(raw);
+                if addr == 0 {
+                    return Err(HalError::InvalidArgument {
+                        op: "CpuDevice::compile_kernel",
+                        reason: "FMT_CPU_STATIC_FN entry pointer is null",
+                    });
+                }
+                // SAFETY: caller passed a valid `CpuJitEntryFn` function pointer encoded in `spec.binary`.
+                let entry: CpuJitEntryFn = unsafe { core::mem::transmute(addr) };
+                Ok(Box::new(CpuCompiledKernel::from_static_fn(
+                    spec.name,
+                    entry,
+                    spec.max_args,
+                    spec.compile_flags,
+                )))
+            }
+            _ => Err(HalError::UnsupportedCapability {
+                device: self.handle,
+                capability: "cpu_jit_compile_format",
+            }),
+        }
     }
 
     fn launch(
         &self,
-        _stream: &dyn ExecutionStream,
-        _kernel: &dyn CompiledKernel,
-        _args: &KernelArgs<'_>,
+        stream: &dyn ExecutionStream,
+        kernel: &dyn CompiledKernel,
+        args: &KernelArgs<'_>,
         _ctx: &ExecutionContext,
     ) -> HalResult<()> {
-        Err(HalError::UnsupportedCapability {
-            device: self.handle,
-            capability: "cpu_kernel_launch",
-        })
+        if stream.device() != self.handle {
+            return Err(HalError::DeviceMismatch {
+                expected: self.handle,
+                actual: stream.device(),
+            });
+        }
+        args.grid.validate()?;
+        let cpu_kernel = kernel
+            .downcast_ref::<CpuCompiledKernel>()
+            .ok_or(HalError::InvalidArgument {
+                op: "CpuDevice::launch",
+                reason: "kernel is not a CpuCompiledKernel",
+            })?;
+
+        let total_work = if args.total_elems > 0 {
+            args.total_elems
+        } else {
+            (args.grid.grid[0] as usize).saturating_mul(args.grid.block[0] as usize)
+        };
+        if total_work == 0 {
+            return Ok(());
+        }
+
+        // Pack buffer raw pointers without heap allocation for <= 32 buffers.
+        let mut stack_ptrs = [core::ptr::null_mut::<u8>(); 32];
+        let mut heap_ptrs: Vec<*mut u8>;
+        let ptrs_slice: &[*mut u8] = if args.buffers.len() <= stack_ptrs.len() {
+            for (dst, buf) in stack_ptrs.iter_mut().zip(args.buffers.iter()) {
+                if buf.device() != self.handle {
+                    return Err(HalError::DeviceMismatch {
+                        expected: self.handle,
+                        actual: buf.device(),
+                    });
+                }
+                *dst = buf.raw_ptr() as *mut u8;
+            }
+            &stack_ptrs[..args.buffers.len()]
+        } else {
+            heap_ptrs = Vec::with_capacity(args.buffers.len());
+            for buf in args.buffers {
+                if buf.device() != self.handle {
+                    return Err(HalError::DeviceMismatch {
+                        expected: self.handle,
+                        actual: buf.device(),
+                    });
+                }
+                heap_ptrs.push(buf.raw_ptr() as *mut u8);
+            }
+            &heap_ptrs
+        };
+
+        let grain = (args.grid.block[0] as usize).max(1);
+        let entry = cpu_kernel.entry_fn();
+        let bufs_addr = ptrs_slice.as_ptr() as usize;
+        let scalars_addr = args.scalars_u64.as_ptr() as usize;
+
+        if args.grid.grid[0] > 1 && total_work >= grain.saturating_mul(2) {
+            self.pool.parallel_for(total_work, grain, |begin, end| {
+                // SAFETY: `ptrs_slice` and `args.scalars_u64` outlive the scoped `parallel_for`,
+                // and every worker operates on a disjoint `[begin, end)` work slice.
+                unsafe {
+                    entry(
+                        bufs_addr as *const *mut u8,
+                        scalars_addr as *const u64,
+                        begin,
+                        end,
+                    );
+                }
+            });
+        } else {
+            // SAFETY: single-range synchronous invocation on validated buffers.
+            unsafe {
+                entry(ptrs_slice.as_ptr(), args.scalars_u64.as_ptr(), 0, total_work);
+            }
+        }
+        Ok(())
     }
 
     fn copy_async(

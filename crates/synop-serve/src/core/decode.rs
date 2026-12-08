@@ -371,28 +371,38 @@ const _: Option<&dyn LogitProcessor> = None;
 #[derive(Default)]
 pub struct LogitProcessorChain {
     custom_stages: Vec<Box<dyn LogitProcessor>>,
+    post_temp_warpers: Vec<Box<dyn LogitProcessor>>,
 }
 
 impl LogitProcessorChain {
     pub fn new() -> Self {
         Self {
             custom_stages: Vec::new(),
+            post_temp_warpers: Vec::new(),
         }
     }
 
+    /// Appends a pre-temperature `LogitProcessor` (e.g., `NoRepeatNGramLogitsProcessor`, bias).
     pub fn push_stage(&mut self, stage: Box<dyn LogitProcessor>) {
         self.custom_stages.push(stage);
     }
 
-    pub fn custom_stage_count(&self) -> usize {
-        self.custom_stages.len()
+    /// Appends a post-temperature HuggingFace `transformers`-style `LogitsWarper`
+    /// (e.g., [`TypicalLogitsWarper`], [`EtaLogitsWarper`], [`EpsilonLogitsWarper`]).
+    pub fn push_warper(&mut self, warper: Box<dyn LogitProcessor>) {
+        self.post_temp_warpers.push(warper);
     }
 
-    /// Deterministic FP32 pipeline:
+    pub fn custom_stage_count(&self) -> usize {
+        self.custom_stages.len() + self.post_temp_warpers.len()
+    }
+
+    /// Deterministic FP32 pipeline matching HuggingFace `transformers` generation order:
     /// 1. Repetition / Presence / Frequency penalties
     /// 2. 1-bit `GrammarBitmaskFsm` mask (BEFORE softmax / top-p!)
-    /// 3. Custom `dyn LogitProcessor` stages
+    /// 3. Custom pre-temperature `dyn LogitProcessor` stages (e.g. NoRepeatNGram)
     /// 4. Temperature scaling
+    /// 5. Post-temperature `dyn LogitsWarper` stages (Typical / Eta / Epsilon)
     pub fn process_host_logits(
         &self,
         seq_id: SeqId,
@@ -433,7 +443,7 @@ impl LogitProcessorChain {
         if let Some((fsm, state)) = grammar {
             fsm.apply_mask_to_logits(seq_id, state, logits)?;
         }
-        // 3. Custom dyn stages
+        // 3. Custom pre-temperature dyn stages
         for st in &self.custom_stages {
             if !st.is_noop_for(params) {
                 st.apply_host_logits(seq_id, history_tokens, params, logits)?;
@@ -446,6 +456,259 @@ impl LogitProcessorChain {
                 if l.is_finite() {
                     *l *= inv_t;
                 }
+            }
+        }
+        // 5. Post-temperature HuggingFace-style logits warpers (skipped in greedy mode)
+        if !params.is_greedy() {
+            for w in &self.post_temp_warpers {
+                if !w.is_noop_for(params) {
+                    w.apply_host_logits(seq_id, history_tokens, params, logits)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// HuggingFace `transformers::NoRepeatNGramLogitsProcessor`: bans any token that would complete
+/// an n-gram already present in `history_tokens` (runs pre-temperature).
+pub struct NoRepeatNGramLogitsProcessor {
+    pub ngram_size: usize,
+}
+
+impl LogitProcessor for NoRepeatNGramLogitsProcessor {
+    fn processor_name(&self) -> &'static str {
+        "no_repeat_ngram"
+    }
+
+    fn is_noop_for(&self, _params: &SamplingParams) -> bool {
+        self.ngram_size == 0
+    }
+
+    fn apply_host_logits(
+        &self,
+        _seq_id: SeqId,
+        history_tokens: &[u32],
+        _params: &SamplingParams,
+        logits: &mut [f32],
+    ) -> ServeResult<()> {
+        let n = self.ngram_size;
+        if n == 0 || history_tokens.len() + 1 < n {
+            return Ok(());
+        }
+        if n == 1 {
+            for &tok in history_tokens {
+                if (tok as usize) < logits.len() {
+                    logits[tok as usize] = f32::NEG_INFINITY;
+                }
+            }
+            return Ok(());
+        }
+        let prefix = &history_tokens[history_tokens.len() - (n - 1)..];
+        for win in history_tokens.windows(n) {
+            if &win[..n - 1] == prefix {
+                let banned = win[n - 1] as usize;
+                if banned < logits.len() {
+                    logits[banned] = f32::NEG_INFINITY;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// HuggingFace `transformers::TypicalLogitsWarper` (Meister et al. 2023):
+/// keeps tokens whose information content `-log p(v)` is closest to Shannon entropy `H(p)`
+/// until cumulative probability reaches `mass`, preserving at least `min_tokens_to_keep`.
+pub struct TypicalLogitsWarper {
+    pub mass: f32,
+    pub min_tokens_to_keep: usize,
+}
+
+impl LogitProcessor for TypicalLogitsWarper {
+    fn processor_name(&self) -> &'static str {
+        "typical_logits_warper"
+    }
+
+    fn is_noop_for(&self, params: &SamplingParams) -> bool {
+        params.is_greedy() || self.mass >= 1.0 || self.mass <= 0.0
+    }
+
+    fn apply_host_logits(
+        &self,
+        _seq_id: SeqId,
+        _history_tokens: &[u32],
+        _params: &SamplingParams,
+        logits: &mut [f32],
+    ) -> ServeResult<()> {
+        let max_l = logits
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
+        if !max_l.is_finite() {
+            return Ok(());
+        }
+        let mut sum_exp = 0.0f64;
+        for &v in logits.iter() {
+            if v.is_finite() {
+                sum_exp += ((v - max_l) as f64).exp();
+            }
+        }
+        let log_z = (max_l as f64) + sum_exp.ln();
+        let mut ent = 0.0f64;
+        let mut items: Vec<(usize, f64, f64)> = Vec::new(); // (idx, prob, neg_log_p)
+        for (i, &v) in logits.iter().enumerate() {
+            if v.is_finite() {
+                let lp = (v as f64) - log_z;
+                let p = lp.exp();
+                ent -= p * lp;
+                items.push((i, p, -lp));
+            }
+        }
+        if items.len() <= self.min_tokens_to_keep.max(1) {
+            return Ok(());
+        }
+        // Sort ascending by `|(-log p) - H(p)|` (exact HF `TypicalLogitsWarper`!).
+        let mut shifted: Vec<(usize, f64, f64)> = items
+            .into_iter()
+            .map(|(i, p, nlp)| (i, p, (nlp - ent).abs()))
+            .collect();
+        shifted.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+
+        let min_keep = self.min_tokens_to_keep.max(1);
+        let mut cum = 0.0f64;
+        let mut cutoff = shifted.len();
+        for (rank, &(_, p, _)) in shifted.iter().enumerate() {
+            cum += p;
+            if cum >= self.mass as f64 {
+                cutoff = (rank + 1).max(min_keep);
+                break;
+            }
+        }
+        for &(idx, _, _) in &shifted[cutoff.min(shifted.len())..] {
+            logits[idx] = f32::NEG_INFINITY;
+        }
+        Ok(())
+    }
+}
+
+/// HuggingFace `transformers::EtaLogitsWarper` (Hewitt et al. 2022):
+/// removes tokens with `p(v) < min(epsilon, sqrt(epsilon) * exp(-H(p)))`, always preserving
+/// the top `min_tokens_to_keep` highest-logit tokens.
+pub struct EtaLogitsWarper {
+    pub epsilon: f32,
+    pub min_tokens_to_keep: usize,
+}
+
+impl LogitProcessor for EtaLogitsWarper {
+    fn processor_name(&self) -> &'static str {
+        "eta_logits_warper"
+    }
+
+    fn is_noop_for(&self, params: &SamplingParams) -> bool {
+        params.is_greedy() || self.epsilon <= 0.0
+    }
+
+    fn apply_host_logits(
+        &self,
+        _seq_id: SeqId,
+        _history_tokens: &[u32],
+        _params: &SamplingParams,
+        logits: &mut [f32],
+    ) -> ServeResult<()> {
+        let max_l = logits
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
+        if !max_l.is_finite() {
+            return Ok(());
+        }
+        let mut sum_exp = 0.0f64;
+        for &v in logits.iter() {
+            if v.is_finite() {
+                sum_exp += ((v - max_l) as f64).exp();
+            }
+        }
+        let log_z = (max_l as f64) + sum_exp.ln();
+        let mut ent = 0.0f64;
+        let mut ranked: Vec<(usize, f64)> = Vec::new();
+        for (i, &v) in logits.iter().enumerate() {
+            if v.is_finite() {
+                let lp = (v as f64) - log_z;
+                let p = lp.exp();
+                ent -= p * lp;
+                ranked.push((i, p));
+            }
+        }
+        let eps = self.epsilon as f64;
+        let eta = eps.min(eps.sqrt() * (-ent).exp());
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let min_keep = self.min_tokens_to_keep.max(1);
+        for (rank, &(idx, p)) in ranked.iter().enumerate() {
+            if rank >= min_keep && p < eta {
+                logits[idx] = f32::NEG_INFINITY;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// HuggingFace `transformers::EpsilonLogitsWarper`:
+/// removes tokens with `p(v) < epsilon`, preserving at least `min_tokens_to_keep`.
+pub struct EpsilonLogitsWarper {
+    pub epsilon: f32,
+    pub min_tokens_to_keep: usize,
+}
+
+impl LogitProcessor for EpsilonLogitsWarper {
+    fn processor_name(&self) -> &'static str {
+        "epsilon_logits_warper"
+    }
+
+    fn is_noop_for(&self, params: &SamplingParams) -> bool {
+        params.is_greedy() || self.epsilon <= 0.0
+    }
+
+    fn apply_host_logits(
+        &self,
+        _seq_id: SeqId,
+        _history_tokens: &[u32],
+        _params: &SamplingParams,
+        logits: &mut [f32],
+    ) -> ServeResult<()> {
+        let max_l = logits
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
+        if !max_l.is_finite() {
+            return Ok(());
+        }
+        let mut sum_exp = 0.0f64;
+        for &v in logits.iter() {
+            if v.is_finite() {
+                sum_exp += ((v - max_l) as f64).exp();
+            }
+        }
+        let log_z = (max_l as f64) + sum_exp.ln();
+        let mut ranked: Vec<(usize, f64)> = logits
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| {
+                if v.is_finite() {
+                    Some((i, ((v as f64) - log_z).exp()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let min_keep = self.min_tokens_to_keep.max(1);
+        for (rank, &(idx, p)) in ranked.iter().enumerate() {
+            if rank >= min_keep && p < self.epsilon as f64 {
+                logits[idx] = f32::NEG_INFINITY;
             }
         }
         Ok(())
@@ -650,7 +913,8 @@ impl StatelessTokenSampler {
             }
             let total_p: f64 = cands.iter().map(|&(_, p)| p as f64).sum();
             let key = self.derive_step_key(seq_id, step_index, params.seed);
-            let u = (Philox4x32::sample_unit_f32(key, 0) as f64) * total_p;
+            // Full 53-bit IEEE-754 uniform draw eliminates 24-bit tail quantization on 128K+ vocabs.
+            let u = Philox4x32::sample_unit_f64(key, 0) * total_p;
             let mut acc = 0.0f64;
             let mut picked = cands.last().unwrap().0;
             for &(tok, p) in &cands {
@@ -720,9 +984,9 @@ impl StatelessTokenSampler {
             let p_vec = &target_probs_per_pos[i];
             let p_tok = p_vec.get(tok as usize).copied().unwrap_or(0.0).max(0.0);
             let q_tok = draft_probs[i].max(1e-12);
-            let accept_prob = (p_tok / q_tok).min(1.0);
+            let accept_prob = ((p_tok as f64) / (q_tok as f64)).min(1.0);
             let key = self.derive_step_key(seq_id, base_step_index + i as u64, params.seed);
-            let u = Philox4x32::sample_unit_f32(key, 0);
+            let u = Philox4x32::sample_unit_f64(key, 0);
             if u < accept_prob {
                 let lp = p_tok.max(1e-30).ln();
                 cum_logprob += lp;
@@ -755,34 +1019,18 @@ impl StatelessTokenSampler {
         let bonus_step = base_step_index + (accepted_count as u64);
         let bonus_gen_len = base_generated_len + accepted_count + 1;
         let bonus_outcome = if let Some(rej_i) = rejected_at {
-            // Residual distribution: norm(max(0, p - q_draft_spike))
-            let mut residual = target_probs_per_pos[rej_i].clone();
-            let rej_tok = draft_tokens[rej_i] as usize;
-            if rej_tok < residual.len() {
-                residual[rej_tok] = (residual[rej_tok] - draft_probs[rej_i]).max(0.0);
-            }
-            let sum: f32 = residual.iter().sum();
-            let picked = if sum > 1e-12 {
-                let key = self.derive_step_key(seq_id, bonus_step, params.seed);
-                let u = Philox4x32::sample_unit_f32(key, 1) * sum;
-                let mut acc = 0.0f32;
-                let mut idx = 0u32;
-                for (t, &pr) in residual.iter().enumerate() {
-                    acc += pr;
-                    if u < acc {
-                        idx = t as u32;
-                        break;
-                    }
-                }
-                idx
-            } else {
-                target_probs_per_pos[rej_i]
-                    .iter()
-                    .enumerate()
-                    .max_by(|a, b| a.1.total_cmp(b.1))
-                    .map(|(i, _)| i as u32)
-                    .unwrap_or(0)
-            };
+            // Exact 53-bit Leviathan residual distribution: norm(max(0, p - q)) with tail-safe fallback.
+            let key = self
+                .derive_step_key(seq_id, bonus_step, params.seed)
+                .fold_in(synop_dtype::RngDomain::SPEC_VERIFY);
+            let mut rng = synop_dtype::PhiloxRng::from_key(key);
+            let picked = synop_compute::sample_lossless_residual_f64(
+                &target_probs_per_pos[rej_i],
+                None,
+                draft_tokens[rej_i] as usize,
+                draft_probs[rej_i],
+                &mut rng,
+            );
             let lp = target_probs_per_pos[rej_i]
                 .get(picked as usize)
                 .copied()

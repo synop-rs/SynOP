@@ -12,23 +12,11 @@
 //!
 //! Powered by Layer 0 stateless `Philox4x32` PRNG and Layer 1 GPU `dlm_token_confidence_fwd`.
 
-use synop_compute::{dlm_token_confidence_fwd, softmax, ComputeContext, ComputeError, ComputeResult, DenseTensor};
-use synop_dtype::{Philox4x32, PhiloxKey};
-
-#[inline]
-fn philox_u32(seed: u64, stream: u64, idx: u64) -> u32 {
-    let key = PhiloxKey::from_u64(seed, stream);
-    let blk = idx >> 2;
-    let lane = (idx & 3) as usize;
-    let ctr = [blk as u32, (blk >> 32) as u32, key.nonce[0], key.nonce[1]];
-    Philox4x32::eval_10(key.key, ctr)[lane]
-}
-
-#[inline]
-fn philox_unit(seed: u64, stream: u64, idx: u64) -> f32 {
-    let bits = philox_u32(seed, stream, idx) >> 8;
-    ((bits as f32) + 0.5) / ((1u32 << 24) as f32)
-}
+use synop_compute::{
+    dlm_token_confidence_fwd, sample_gumbel_max_logits, sample_lossless_residual_f64, softmax,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor,
+};
+use synop_dtype::{Philox4x32, PhiloxKey, PhiloxRng, RngDomain};
 
 // ============================================================================
 // 1. Noise Schedule & Remasking Policy SPIs
@@ -178,8 +166,19 @@ impl DiscreteDiffusionScheduler {
         }
     }
 
-    /// Forward absorbing-state corruption using stateless L0 `Philox4x32`:
-    /// masks each non-prompt position (`pos >= prompt_len`) independently with probability `mask_prob(t)`.
+    /// Official `ML-GSAI/LLaDA` `get_num_transfer_tokens(n_masked, steps)` uniform integer
+    /// quotient+remainder transfer budget (`base = n_masked / steps`, `rem = n_masked % steps`,
+    /// first `rem` steps unmask `base + 1`, remaining steps unmask `base`).
+    pub fn get_num_transfer_tokens(n_masked: usize, steps: usize) -> Vec<usize> {
+        let s = steps.max(1);
+        let base = n_masked / s;
+        let rem = n_masked % s;
+        (0..s).map(|i| base + usize::from(i < rem)).collect()
+    }
+
+    /// Forward absorbing-state corruption using domain-separated L0 `Philox4x32` (53-bit uniform
+    /// + Lemire unbiased guaranteed-mask fallback): masks each non-prompt position (`pos >= prompt_len`)
+    /// independently with probability `mask_prob(t)`.
     /// Returns `(corrupted_ids, is_masked_flags)`.
     pub fn forward_corrupt_tokens(
         &self,
@@ -188,21 +187,62 @@ impl DiscreteDiffusionScheduler {
         t: f32,
         seed: u64,
     ) -> (Vec<u32>, Vec<bool>) {
-        let p_mask = self.schedule.mask_prob(t);
+        self.forward_corrupt_tokens_with_key(
+            clean_ids,
+            prompt_len,
+            t,
+            PhiloxKey::from_seed_domain(seed, RngDomain::DLM_CORRUPT),
+        )
+    }
+
+    /// Batch-independent forward absorbing-state corruption: folds `(step_idx, batch_idx)` into
+    /// each sequence's [`PhiloxKey`] so distinct samples in a batch never share a mask pattern!
+    pub fn forward_corrupt_batch(
+        &self,
+        clean_batch: &[Vec<u32>],
+        prompt_lens: &[usize],
+        t_per_sample: &[f32],
+        seed: u64,
+        step_idx: u64,
+    ) -> Vec<(Vec<u32>, Vec<bool>)> {
+        let base = PhiloxKey::from_seed_domain_stream(seed, RngDomain::DLM_CORRUPT, step_idx);
+        clean_batch
+            .iter()
+            .enumerate()
+            .map(|(bi, ids)| {
+                let plen = prompt_lens.get(bi).copied().unwrap_or(0);
+                let t = t_per_sample.get(bi).copied().unwrap_or(0.5);
+                self.forward_corrupt_tokens_with_key(ids, plen, t, base.fold_in(bi as u64))
+            })
+            .collect()
+    }
+
+    fn forward_corrupt_tokens_with_key(
+        &self,
+        clean_ids: &[u32],
+        prompt_len: usize,
+        t: f32,
+        key: PhiloxKey,
+    ) -> (Vec<u32>, Vec<bool>) {
+        let p_mask = self.schedule.mask_prob(t) as f64;
         let mut noisy = clean_ids.to_vec();
         let mut mask_flags = vec![false; clean_ids.len()];
         for pos in prompt_len..clean_ids.len() {
-            let u = philox_unit(seed, 0, pos as u64);
+            let u = Philox4x32::sample_unit_f64(key, pos as u64);
             if u < p_mask {
                 noisy[pos] = self.mask_token_id;
                 mask_flags[pos] = true;
             }
         }
-        // Guarantee at least 1 masked token when `t > 0` and suffix is non-empty (prevents zero-mask batches).
+        // Guarantee at least 1 masked token when `t > 0` and suffix is non-empty (unbiased Lemire draw).
         if t > 0.0 && prompt_len < clean_ids.len() && !mask_flags[prompt_len..].iter().any(|&m| m) {
-            let pick = prompt_len
-                + ((philox_u32(seed, 1, clean_ids.len() as u64) as usize)
-                    % (clean_ids.len() - prompt_len));
+            let span = (clean_ids.len() - prompt_len) as u64;
+            let offset = Philox4x32::sample_bounded_u64(
+                key.fold_in(0xF02C_E001),
+                clean_ids.len() as u64,
+                span,
+            ) as usize;
+            let pick = prompt_len + offset;
             noisy[pick] = self.mask_token_id;
             mask_flags[pick] = true;
         }
@@ -339,17 +379,39 @@ impl DiscreteDiffusionScheduler {
                 "reverse_unmask_step expects logits[B, S, V]",
             ));
         }
-        let (b, s) = (logits.dims()[0], logits.dims()[1]);
-        let (pred_t, conf_t, margin_t, ent_t) =
+        let (b, s, v) = (logits.dims()[0], logits.dims()[1], logits.dims()[2]);
+        let (_, conf_t, margin_t, ent_t) =
             dlm_token_confidence_fwd(ctx, logits, self.temperature)?;
-        let pred_bytes = pred_t.to_raw_bytes(ctx)?;
-        let pred_ids: Vec<u32> = pred_bytes
-            .chunks_exact(4)
-            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u32)
-            .collect();
-        let conf_v = conf_t.to_f32_vec(ctx)?;
+        let mut conf_v = conf_t.to_f32_vec(ctx)?;
         let margin_v = margin_t.to_f32_vec(ctx)?;
         let ent_v = ent_t.to_f32_vec(ctx)?;
+
+        // Exact LLaDA / MDLM / DiffusionGemma stochastic Gumbel-Max sampling (or greedy when T <= 1e-6)
+        // with pre-softmax `[MASK]` token suppression so `mask_token_id` is never emitted and
+        // confidence reflects the *actually sampled* token!
+        let logits_host = logits.to_f32_vec(ctx)?;
+        let sample_step_key = PhiloxKey::from_seed_domain_stream(
+            seed,
+            RngDomain::DLM_SAMPLE,
+            step_idx as u64,
+        );
+        let mut sampled_ids = vec![0u32; b * s];
+        for bi in 0..b {
+            let b_key = sample_step_key.fold_in(bi as u64);
+            for pos in 0..s {
+                let idx = bi * s + pos;
+                let row_logits = &logits_host[idx * v..(idx + 1) * v];
+                let forbid = if v > 1 { Some(self.mask_token_id) } else { None };
+                let (tok, tok_prob) = sample_gumbel_max_logits(
+                    row_logits,
+                    self.temperature,
+                    forbid,
+                    b_key.fold_in(pos as u64),
+                )?;
+                sampled_ids[idx] = tok;
+                conf_v[idx] = tok_prob;
+            }
+        }
 
         let steps_left = total_steps.saturating_sub(step_idx).max(1);
         let mut next_tokens = cur_tokens.to_vec();
@@ -405,7 +467,8 @@ impl DiscreteDiffusionScheduler {
             let target_unmask = if steps_for_win <= 1 {
                 n_masked
             } else {
-                n_masked.div_ceil(steps_for_win).max(1)
+                // Exact LLaDA `get_num_transfer_tokens` schedule: uniform quotient+remainder budget.
+                Self::get_num_transfer_tokens(n_masked, steps_for_win)[0].max(1)
             };
 
             let chosen: Vec<usize> = match self.remask_policy {
@@ -450,10 +513,15 @@ impl DiscreteDiffusionScheduler {
                     }
                 }
                 RemaskPolicy::Random => {
-                    let s_seed = seed ^ ((step_idx as u64 + 1) << 32);
-                    let mut ranked: Vec<(usize, f32)> = masked_positions
+                    let remask_key = PhiloxKey::from_seed_domain_stream(
+                        seed,
+                        RngDomain::DLM_REMASK,
+                        step_idx as u64,
+                    )
+                    .fold_in(bi as u64);
+                    let mut ranked: Vec<(usize, f64)> = masked_positions
                         .iter()
-                        .map(|&p| (p, philox_unit(s_seed, bi as u64, p as u64)))
+                        .map(|&p| (p, Philox4x32::sample_unit_f64(remask_key, p as u64)))
                         .collect();
                     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
                     ranked.into_iter().take(target_unmask).map(|(p, _)| p).collect()
@@ -461,12 +529,7 @@ impl DiscreteDiffusionScheduler {
             };
 
             for p in chosen {
-                // Avoid re-emitting mask_token_id if argmax happened to hit mask_token_id.
-                let mut tok = pred_ids[bi * s + p];
-                if tok == self.mask_token_id {
-                    tok = (tok + 1) % (self.vocab_size as u32).max(1);
-                }
-                next_tokens[bi][p] = tok;
+                next_tokens[bi][p] = sampled_ids[bi * s + p];
                 newly_unmasked_total += 1;
             }
             remaining_masks_total += next_tokens[bi][prompt_len..]
@@ -513,49 +576,94 @@ impl DiscreteDiffusionScheduler {
             ));
         }
 
-        // GPU decode argmax + confidence for all positions in one launch!
-        let (pred_t, conf_t, _, _) = dlm_token_confidence_fwd(ctx, logits, self.temperature)?;
-        let pred_bytes = pred_t.to_raw_bytes(ctx)?;
-        let pred_ids: Vec<u32> = pred_bytes
-            .chunks_exact(4)
-            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u32)
-            .collect();
-        let conf_v = conf_t.to_f32_vec(ctx)?;
+        // Temperature-consistent host logits & probabilities for exact lossless verification + drafting.
+        let logits_host = logits.to_f32_vec(ctx)?;
+        let inv_t = if self.temperature > 1e-6 {
+            1.0f64 / (self.temperature as f64)
+        } else {
+            1.0f64
+        };
+        let forbid_mask = if v > 1 { Some(self.mask_token_id as usize) } else { None };
+        let row_probs = |pos: usize| -> Vec<f32> {
+            let row = &logits_host[pos * v..(pos + 1) * v];
+            let max_s = row
+                .iter()
+                .enumerate()
+                .filter(|&(idx, _)| forbid_mask != Some(idx))
+                .map(|(_, &x)| (x as f64) * inv_t)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let mut exps = Vec::with_capacity(v);
+            let mut sum = 0.0f64;
+            for (idx, &x) in row.iter().enumerate() {
+                let e = if forbid_mask == Some(idx) {
+                    0.0
+                } else {
+                    ((x as f64) * inv_t - max_s).exp()
+                };
+                sum += e;
+                exps.push(e);
+            }
+            let inv_sum = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+            exps.into_iter().map(|e| (e * inv_sum) as f32).collect()
+        };
 
-        // 1. Lossless Philox4x32 AR verification of `prev_draft_tokens` against target distribution.
-        let probs = softmax(ctx, logits)?.to_f32_vec(ctx)?;
+        // 1. Lossless 53-bit Philox4x32 AR verification of `prev_draft_tokens` against target distribution
+        //    with exact Leviathan residual sampling on rejection and temperature-consistent bonus token!
+        let verify_key = PhiloxKey::from_seed_domain_stream(seed, RngDomain::SPEC_VERIFY, 0x71DA);
         let mut committed = Vec::with_capacity(draft_len + 1);
         let mut accepted = 0usize;
         let verify_start = prefix_len.saturating_sub(draft_len + 1);
         for (k, &dtok) in prev_draft_tokens.iter().enumerate() {
             let pos = (verify_start + k).min(prefix_len - 1);
-            let p_tgt = probs[pos * v + (dtok as usize).min(v - 1)];
-            let q_dft = prev_draft_probs.get(k).copied().unwrap_or(1.0).max(1e-6);
+            let p_row = row_probs(pos);
+            let p_tgt = p_row[(dtok as usize).min(v - 1)] as f64;
+            let q_dft = (prev_draft_probs.get(k).copied().unwrap_or(1.0) as f64).max(1e-12);
             let accept_prob = (p_tgt / q_dft).min(1.0);
-            if philox_unit(seed, 0x71DA, k as u64) < accept_prob {
+            let u = Philox4x32::sample_unit_f64(verify_key, k as u64);
+            if u < accept_prob {
                 committed.push(dtok);
                 accepted += 1;
             } else {
-                // Sample corrected token from target argmax at rejection position.
-                committed.push(pred_ids[pos]);
+                // Exact lossless residual draw: norm(max(0, p_target - q_draft)).
+                let mut res_rng = PhiloxRng::from_key(verify_key.fold_in(0x5245_5300 + k as u64));
+                let corrected = sample_lossless_residual_f64(
+                    &p_row,
+                    None,
+                    (dtok as usize).min(v - 1),
+                    q_dft as f32,
+                    &mut res_rng,
+                );
+                committed.push(corrected);
                 break;
             }
         }
         if accepted == draft_len {
-            // All draft tokens accepted -> emit bonus token from final verified prefix position!
-            committed.push(pred_ids[prefix_len - 1]);
+            // All draft tokens accepted -> emit temperature-consistent bonus token from final verified position!
+            let bonus_pos = prefix_len - 1;
+            let forbid = if v > 1 { Some(self.mask_token_id) } else { None };
+            let (bonus_tok, _) = sample_gumbel_max_logits(
+                &logits_host[bonus_pos * v..(bonus_pos + 1) * v],
+                self.temperature,
+                forbid,
+                verify_key.fold_in(0xB040_5000),
+            )?;
+            committed.push(bonus_tok);
         }
 
         // 2. Parallel diffusion draft block from suffix `[prefix_len..s]` in the SAME forward pass!
+        let draft_key = PhiloxKey::from_seed_domain_stream(seed, RngDomain::DLM_SAMPLE, 0x71DA);
         let mut next_draft_block = Vec::with_capacity(s.saturating_sub(prefix_len));
         let mut next_draft_confidences = Vec::with_capacity(s.saturating_sub(prefix_len));
         for pos in prefix_len..s {
-            let mut tok = pred_ids[pos];
-            if tok == self.mask_token_id {
-                tok = (tok + 1) % (self.vocab_size as u32).max(1);
-            }
+            let forbid = if v > 1 { Some(self.mask_token_id) } else { None };
+            let (tok, prob) = sample_gumbel_max_logits(
+                &logits_host[pos * v..(pos + 1) * v],
+                self.temperature,
+                forbid,
+                draft_key.fold_in(pos as u64),
+            )?;
             next_draft_block.push(tok);
-            next_draft_confidences.push(conf_v[pos].clamp(1e-6, 1.0));
+            next_draft_confidences.push(prob.clamp(1e-6, 1.0));
         }
 
         Ok(TiDarDualStepOutcome {
