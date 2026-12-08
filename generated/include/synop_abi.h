@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 #define SYNOP_SCHEMA_ABI_VERSION 0x00010300u
-#define SYNOP_CORE_OP_COUNT 46u
+#define SYNOP_CORE_OP_COUNT 53u
 #define SYNOP_OPCODE_OOT_BASE 0x00008000u
 
 typedef uint32_t SynopDeviceKind;
@@ -176,6 +176,9 @@ enum {
     SYNOP_OP_MATMUL = 0x0200u, /* core::matmul (in=2, out=1, flags=0x00000201) */
     SYNOP_OP_CONV_ND = 0x0202u, /* core::conv_nd (in=2, out=1, flags=0x00010001) */
     SYNOP_OP_SDPA = 0x0203u, /* core::sdpa (in=3, out=2, flags=0x00000081) */
+    SYNOP_OP_MSA2_SPARSE_ATTN = 0x0207u, /* core::msa2_sparse_attn (in=3, out=2, flags=0x00000201) */
+    SYNOP_OP_BLOCK_DIFFUSION_ATTN = 0x0208u, /* core::block_diffusion_attn (in=3, out=2, flags=0x00000201) */
+    SYNOP_OP_MHC_BRANCH_MIX = 0x0209u, /* core::mhc_branch_mix (in=4, out=1, flags=0x00000001) */
     SYNOP_OP_QUANTIZE_BLOCK = 0x0300u, /* core::quantize_block (in=1, out=1, flags=0x00000201) */
     SYNOP_OP_DEQUANTIZE = 0x0301u, /* core::dequantize (in=1, out=1, flags=0x00000201) */
     SYNOP_OP_SCALED_MATMUL = 0x0302u, /* core::scaled_matmul (in=2, out=1, flags=0x00000201) */
@@ -187,6 +190,8 @@ enum {
     SYNOP_OP_PERMUTE = 0x0501u, /* core::permute (in=1, out=1, flags=0x00000009) */
     SYNOP_OP_SLICE = 0x0502u, /* core::slice (in=1, out=1, flags=0x00000009) */
     SYNOP_OP_NONZERO = 0x0507u, /* core::nonzero (in=1, out=1, flags=0x00000011) */
+    SYNOP_OP_MOE_TOPK_PERMUTE = 0x0508u, /* core::moe_topk_permute (in=2, out=1, flags=0x00004001) */
+    SYNOP_OP_MOE_UNPERMUTE_COMBINE = 0x0509u, /* core::moe_unpermute_combine (in=3, out=1, flags=0x00004001) */
     SYNOP_OP_SPMM = 0x0600u, /* core::spmm (in=3, out=1, flags=0x00004801) */
     SYNOP_OP_SDDMM = 0x0601u, /* core::sddmm (in=4, out=1, flags=0x00004801) */
     SYNOP_OP_KNN = 0x0700u, /* core::knn (in=2, out=2, flags=0x0000C001) */
@@ -202,8 +207,10 @@ enum {
     SYNOP_OP_RADIX_SORT = 0x0C00u, /* core::radix_sort (in=1, out=2, flags=0x00000081) */
     SYNOP_OP_TOPK = 0x0C02u, /* core::topk (in=1, out=2, flags=0x00000081) */
     SYNOP_OP_BOX_NMS = 0x0C03u, /* core::box_nms (in=2, out=1, flags=0x00000011) */
+    SYNOP_OP_DLM_REMASK_STEP = 0x0C05u, /* core::dlm_remask_step (in=2, out=2, flags=0x00000041) */
     SYNOP_OP_EMBEDDING_LOOKUP = 0x0D00u, /* core::embedding_lookup (in=2, out=1, flags=0x00004001) */
     SYNOP_OP_RAGGED_EMBEDDING_BAG = 0x0D01u, /* core::ragged_embedding_bag (in=3, out=1, flags=0x00004001) */
+    SYNOP_OP_ENGRAM_MULTIHEAD_LOOKUP = 0x0D02u, /* core::engram_multihead_lookup (in=2, out=1, flags=0x00004001) */
     SYNOP_OP_OOT_BASE = 0x8000u
 };
 

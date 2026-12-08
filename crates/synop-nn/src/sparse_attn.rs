@@ -17,10 +17,10 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    activation, add, binary_broadcast, msa2_exp_free_block_score_topk,
+    activation, add, avg_pool_keys_fwd, binary_broadcast, msa2_exp_free_block_score_topk,
     msa2_shared_kv_sparse_attn_fwd, msa2_shared_lse_window_kl_loss, msa2_softmax_pool_keys_fwd,
-    transpose_12, ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult,
-    DenseTensor,
+    partial_rope_fwd, transpose_12, ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeError,
+    ComputeResult, DenseTensor,
 };
 
 use crate::layers::{Linear, RmsNorm, SplitMix64};
@@ -107,25 +107,7 @@ impl KvSequenceCompressor for AvgPoolCompressor {
                 "AvgPoolCompressor expects keys[B, S, D]",
             ));
         }
-        let (b, s, d) = (keys.dims()[0], keys.dims()[1], keys.dims()[2]);
-        let s_c = s.div_ceil(self.window);
-        let data = keys.to_f32_vec(ctx)?;
-        let mut out = vec![0.0f32; b * s_c * d];
-        for bi in 0..b {
-            for g in 0..s_c {
-                let start = g * self.window;
-                let end = (start + self.window).min(s);
-                let inv = 1.0 / ((end - start) as f32);
-                let o_off = (bi * s_c + g) * d;
-                for t in start..end {
-                    let i_off = (bi * s + t) * d;
-                    for j in 0..d {
-                        out[o_off + j] += data[i_off + j] * inv;
-                    }
-                }
-            }
-        }
-        DenseTensor::from_f32_slice(ctx, &[b as i64, s_c as i64, d as i64], &out)
+        avg_pool_keys_fwd(ctx, keys, self.window)
     }
 }
 
@@ -525,46 +507,14 @@ impl SparseAttentionConfig {
     }
 }
 
-/// Applies partial RoPE in-place to the first `d_r` dims of `[B, H, S, D]` (must have even `d_r`).
+/// Applies device-resident partial RoPE to the first `d_r` dims of `[B, S, D]` or `[B, H, S, D]`.
 fn apply_partial_rope(
     ctx: &ComputeContext,
     x: &DenseTensor,
     d_r: usize,
     theta: f32,
 ) -> ComputeResult<DenseTensor> {
-    if d_r < 2 {
-        return Ok(x.clone());
-    }
-    let dims = x.dims()[..x.rank()].to_vec();
-    let (b, h, s, d) = if dims.len() == 4 {
-        (dims[0], dims[1], dims[2], dims[3])
-    } else if dims.len() == 3 {
-        (dims[0], 1, dims[1], dims[2])
-    } else {
-        return Err(ComputeError::InvalidArgument(
-            "apply_partial_rope expects rank 3 or 4",
-        ));
-    };
-    let half = (d_r / 2).min(d / 2);
-    let mut v = x.to_f32_vec(ctx)?;
-    for bi in 0..b {
-        for hi in 0..h {
-            for ti in 0..s {
-                let off = (((bi * h + hi) * s) + ti) * d;
-                for p in 0..half {
-                    let freq = 1.0f32 / theta.powf((2 * p) as f32 / (2 * half) as f32);
-                    let ang = (ti as f32) * freq;
-                    let (sa, ca) = ang.sin_cos();
-                    let x0 = v[off + 2 * p];
-                    let x1 = v[off + 2 * p + 1];
-                    v[off + 2 * p] = x0 * ca - x1 * sa;
-                    v[off + 2 * p + 1] = x0 * sa + x1 * ca;
-                }
-            }
-        }
-    }
-    let shape_i64: Vec<i64> = dims.iter().map(|&u| u as i64).collect();
-    DenseTensor::from_f32_slice(ctx, &shape_i64, &v)
+    partial_rope_fwd(ctx, x, d_r, theta)
 }
 
 // ============================================================================

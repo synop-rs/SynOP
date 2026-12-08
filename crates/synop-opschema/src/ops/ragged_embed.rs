@@ -12,6 +12,7 @@ pub mod opcodes {
     use crate::descriptor::OpCode;
     pub const EMBEDDING_LOOKUP: OpCode = OpCode(0x0D00);
     pub const RAGGED_EMBEDDING_BAG: OpCode = OpCode(0x0D01);
+    pub const ENGRAM_MULTIHEAD_LOOKUP: OpCode = OpCode(0x0D02);
 }
 
 #[repr(u8)]
@@ -117,6 +118,23 @@ impl RaggedEmbedMetaRule {
             LayoutContract::Contiguous,
         ))
     }
+    /// Engram O(1) Multi-Head N-Gram Lookup: `table[TotalEntries, D_mem]`, `slot_indices[N_tok, K_heads]` -> `[N_tok, D_mem]`.
+    pub fn infer_engram_lookup(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let table = *ctx.input(0)?;
+        let slots = *ctx.input(1)?;
+        if table.shape.rank() != 2 || slots.shape.rank() != 2 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 2,
+                actual: slots.shape.rank(),
+            });
+        }
+        let out_shape = TensorShapeSpec::from_slice(&[slots.shape.dims[0], table.shape.dims[1]])?;
+        ctx.push_output(TensorMetaSpec::new(
+            out_shape,
+            table.format,
+            LayoutContract::Contiguous,
+        ))
+    }
 }
 
 impl OpMeta for RaggedEmbedMetaRule {
@@ -131,6 +149,7 @@ impl OpMeta for RaggedEmbedMetaRule {
     fn infer_meta(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
         match ctx.opcode {
             opcodes::EMBEDDING_LOOKUP => Self::infer_lookup(ctx),
+            opcodes::ENGRAM_MULTIHEAD_LOOKUP => Self::infer_engram_lookup(ctx),
             _ => Self::infer_ragged_bag(ctx),
         }
     }

@@ -51,6 +51,24 @@ pub enum SpecDraftStrategy {
         max_ngram: u8,
         max_draft_tokens: u16,
     },
+    /// DeepSeek-V3 / KRAFTON Raon native Multi-Token Prediction chain (`L3 MtpModuleChain`).
+    MtpChain {
+        depth: u8,
+    },
+    /// 1-Pass Non-Causal Block Diffusion drafter with Target Multi-Layer KV Injection (`L3 DFlashBlockDiffusionDrafter`).
+    DFlashBlockDiffusion {
+        block_len: u16,
+        injected_layers: u8,
+    },
+    /// Semi-AR Low-Rank Gated-RNN drafter with Hardware-Aware Confidence Scheduler (`L3 DSparkConfidenceDrafter`).
+    DSparkConfidence {
+        min_draft_tokens: u16,
+        max_draft_tokens: u16,
+    },
+    /// TiDAR 1-pass self-drafting via `HybridPrefixBidirectional` attention (AR verify + Diffusion draft in 1 pass).
+    TiDarSelfDraft {
+        draft_block_len: u16,
+    },
 }
 
 impl SpecDraftStrategy {
@@ -99,6 +117,40 @@ impl SpecDraftStrategy {
                     ));
                 }
             }
+            Self::MtpChain { depth } => {
+                if depth == 0 {
+                    return Err(ServeError::SpeculativeFailed(
+                        "MtpChain depth must be > 0".to_owned(),
+                    ));
+                }
+            }
+            Self::DFlashBlockDiffusion {
+                block_len,
+                injected_layers,
+            } => {
+                if block_len == 0 || injected_layers == 0 {
+                    return Err(ServeError::SpeculativeFailed(
+                        "DFlashBlockDiffusion block_len and injected_layers must be > 0".to_owned(),
+                    ));
+                }
+            }
+            Self::DSparkConfidence {
+                min_draft_tokens,
+                max_draft_tokens,
+            } => {
+                if min_draft_tokens == 0 || max_draft_tokens < min_draft_tokens {
+                    return Err(ServeError::SpeculativeFailed(
+                        "invalid DSparkConfidence min/max range".to_owned(),
+                    ));
+                }
+            }
+            Self::TiDarSelfDraft { draft_block_len } => {
+                if draft_block_len == 0 {
+                    return Err(ServeError::SpeculativeFailed(
+                        "TiDarSelfDraft draft_block_len must be > 0".to_owned(),
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -113,6 +165,12 @@ impl SpecDraftStrategy {
             Self::PromptNgram {
                 max_draft_tokens, ..
             } => max_draft_tokens,
+            Self::MtpChain { depth } => depth as u16,
+            Self::DFlashBlockDiffusion { block_len, .. } => block_len,
+            Self::DSparkConfidence {
+                max_draft_tokens, ..
+            } => max_draft_tokens,
+            Self::TiDarSelfDraft { draft_block_len } => draft_block_len,
         }
     }
 }

@@ -21,6 +21,8 @@ pub mod opcodes {
     pub const GATHER: OpCode = OpCode(0x0505);
     pub const SCATTER: OpCode = OpCode(0x0506);
     pub const NONZERO: OpCode = OpCode(0x0507);
+    pub const MOE_TOPK_PERMUTE: OpCode = OpCode(0x0508);
+    pub const MOE_UNPERMUTE_COMBINE: OpCode = OpCode(0x0509);
 }
 
 #[repr(u8)]
@@ -209,6 +211,48 @@ impl ViewMetaRule {
             LayoutContract::Contiguous,
         ))
     }
+
+    /// Dropless MoE token permute: `x[T, D]`, `packed_src_tokens[M]` -> `permuted[M, D]`.
+    pub fn infer_moe_permute(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let x = *ctx.input(0)?;
+        let idx = *ctx.input(1)?;
+        if x.shape.rank() != 2 || idx.shape.rank() != 1 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 2,
+                actual: x.shape.rank(),
+            });
+        }
+        let out_shape = TensorShapeSpec::from_slice(&[idx.shape.dims[0], x.shape.dims[1]])?;
+        ctx.push_output(TensorMetaSpec::new(
+            out_shape,
+            x.format,
+            LayoutContract::Contiguous,
+        ))
+    }
+
+    /// Weighted MoE token unpermute-combine: `expert_out[M, D]`, `packed_src_tokens[M]`, `weights[M]` -> `out[num_tokens, D]`.
+    pub fn infer_moe_unpermute_combine(
+        ctx: &mut MetaInferenceContext<'_>,
+    ) -> Result<(), OpSchemaError> {
+        let y = *ctx.input(0)?;
+        let idx = *ctx.input(1)?;
+        let w = *ctx.input(2)?;
+        if y.shape.rank() != 2 || idx.shape.rank() != 1 || w.shape.rank() != 1 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 2,
+                actual: y.shape.rank(),
+            });
+        }
+        let _m = ctx.resolver.guard_equal(y.shape.dims[0], idx.shape.dims[0])?;
+        let _m2 = ctx.resolver.guard_equal(idx.shape.dims[0], w.shape.dims[0])?;
+        let n_tok = ctx.attr_i64("num_tokens")?;
+        let out_shape = TensorShapeSpec::from_slice(&[SymDim::concrete(n_tok)?, y.shape.dims[1]])?;
+        ctx.push_output(TensorMetaSpec::new(
+            out_shape,
+            y.format,
+            LayoutContract::Contiguous,
+        ))
+    }
 }
 
 impl OpMeta for ViewMetaRule {
@@ -226,6 +270,8 @@ impl OpMeta for ViewMetaRule {
             opcodes::PERMUTE => Self::infer_permute(ctx),
             opcodes::SLICE => Self::infer_slice(ctx),
             opcodes::NONZERO => Self::infer_nonzero(ctx),
+            opcodes::MOE_TOPK_PERMUTE => Self::infer_moe_permute(ctx),
+            opcodes::MOE_UNPERMUTE_COMBINE => Self::infer_moe_unpermute_combine(ctx),
             _ => ctx.push_output(*ctx.input(0)?),
         }
     }

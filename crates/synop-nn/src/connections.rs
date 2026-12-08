@@ -18,10 +18,14 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    add, mhc_branch_mix_fwd, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+    add, attn_res_depth_mix_fwd, gated_residual_mix_fwd, mhc_branch_mix_fwd, multi_branch_init_fwd,
+    multi_branch_reduce_fwd, ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
+use synop_dtype::ScalarDType;
+use synop_hal::CopyEndpoint;
 
 use crate::layers::{Linear, SplitMix64};
+use crate::module::{join_param_path, Module, NoopParamOverlay, ParamOverlay, UnaryModule};
 
 // ============================================================================
 // 1. Residual Stream State Container
@@ -57,7 +61,7 @@ impl ResidualStreamState {
         Self::Single(x)
     }
 
-    /// Initializes an `n`-branch widened state `[B, T, n, D]` by replicating `x[B, T, D]` across all branches.
+    /// Initializes an `n`-branch widened state `[B, T, n, D]` on-device (0 host readbacks!).
     pub fn init_multi_branch(
         ctx: &ComputeContext,
         x: &DenseTensor,
@@ -69,19 +73,8 @@ impl ResidualStreamState {
             ));
         }
         let (b, t, d) = (x.dims()[0], x.dims()[1], x.dims()[2]);
-        let xv = x.to_f32_vec(ctx)?;
-        let mut mv = Vec::with_capacity(b * t * num_branches * d);
-        for tok in 0..(b * t) {
-            let slice = &xv[tok * d..(tok + 1) * d];
-            for _ in 0..num_branches {
-                mv.extend_from_slice(slice);
-            }
-        }
-        let streams = DenseTensor::from_f32_slice(
-            ctx,
-            &[(b * t) as i64, num_branches as i64, d as i64],
-            &mv,
-        )?;
+        let x_2d = x.reshape(&[(b * t) as i64, d as i64])?;
+        let streams = multi_branch_init_fwd(ctx, &x_2d, num_branches)?;
         Ok(Self::MultiBranch {
             streams,
             batch: b,
@@ -102,12 +95,8 @@ impl ResidualStreamState {
                 "init_depth_history expects 3D [B, T, D] and block_size >= 1",
             ));
         }
-        let b = embedding.dims()[0] as i64;
-        let t = embedding.dims()[1] as i64;
-        let d = embedding.dims()[2] as i64;
-        let v = embedding.to_f32_vec(ctx)?;
-        let cur = DenseTensor::from_f32_slice(ctx, &[b, t, d], &v)?;
-        let b0 = DenseTensor::from_f32_slice(ctx, &[b, t, d], &v)?;
+        let cur = clone_tensor(ctx, embedding)?;
+        let b0 = clone_tensor(ctx, embedding)?;
         Ok(Self::DepthHistory {
             current: cur,
             block_summaries: vec![b0],
@@ -367,12 +356,36 @@ pub trait ResidualConnection: Send + Sync {
         sublayer_out: &DenseTensor,
     ) -> ComputeResult<ResidualStreamState>;
 
+    /// Overlay-aware merge supporting live LoRA/QLoRA/Adapter resolution on connection weights.
+    fn merge_sublayer_output_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        state: &ResidualStreamState,
+        sublayer_out: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<ResidualStreamState> {
+        let _ = (prefix, overlay);
+        self.merge_sublayer_output(ctx, state, sublayer_out)
+    }
+
     /// Collapses the residual stream to a single `[B, T, D]` tensor (e.g., before the final LM head).
     fn collapse_to_single(
         &self,
         ctx: &ComputeContext,
         state: &ResidualStreamState,
     ) -> ComputeResult<DenseTensor>;
+
+    /// Exposes learnable tensor parameters owned by this residual connection (for FSDP2/Checkpointing/LoRA).
+    fn connection_param_refs(&self) -> Vec<&DenseTensor> {
+        Vec::new()
+    }
+
+    /// Exposes named learnable tensor parameters under `prefix`.
+    fn connection_named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        let _ = prefix;
+        Vec::new()
+    }
 }
 
 /// 1. Classic single-stream residual: `x_{l+1} = x_l + F(x_l)`.
@@ -649,6 +662,17 @@ impl ResidualConnection for GatedResidualConnection {
         state: &ResidualStreamState,
         sublayer_out: &DenseTensor,
     ) -> ComputeResult<ResidualStreamState> {
+        self.merge_sublayer_output_with_overlay(ctx, state, sublayer_out, "", &NoopParamOverlay)
+    }
+
+    fn merge_sublayer_output_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        state: &ResidualStreamState,
+        sublayer_out: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<ResidualStreamState> {
         let ResidualStreamState::MultiBranch {
             streams,
             batch,
@@ -663,30 +687,18 @@ impl ResidualConnection for GatedResidualConnection {
         };
         let n_tok = batch * seq_len;
         let sub_2d = sublayer_out.reshape(&[n_tok as i64, *d_model as i64])?;
-        // Per-token dynamic branch gates `[n_tok, n_branches]`.
-        let gate_logits = self.gate_proj.forward_infer(ctx, &sub_2d)?.to_f32_vec(ctx)?;
-        let s_v = streams.to_f32_vec(ctx)?;
-        let so_v = sub_2d.to_f32_vec(ctx)?;
-        let mut out_v = vec![0.0f32; n_tok * num_branches * d_model];
-        for t in 0..n_tok {
-            for b_out in 0..*num_branches {
-                let g = 1.0f32 / (1.0f32 + (-gate_logits[t * num_branches + b_out]).exp());
-                let dst = (t * num_branches + b_out) * d_model;
-                for d in 0..*d_model {
-                    let mut acc = g * so_v[t * d_model + d];
-                    for b_in in 0..*num_branches {
-                        acc += self.base_h[b_out * num_branches + b_in]
-                            * s_v[(t * num_branches + b_in) * d_model + d];
-                    }
-                    out_v[dst + d] = acc;
-                }
-            }
-        }
-        let out_streams = DenseTensor::from_f32_slice(
+        let gate_logits = self.gate_proj.forward_infer_with_overlay(
             ctx,
-            &[n_tok as i64, *num_branches as i64, *d_model as i64],
-            &out_v,
+            &sub_2d,
+            &join_param_path(prefix, "gate_proj"),
+            overlay,
         )?;
+        let base_h_t = DenseTensor::from_f32_slice(
+            ctx,
+            &[*num_branches as i64, *num_branches as i64],
+            &self.base_h,
+        )?;
+        let out_streams = gated_residual_mix_fwd(ctx, streams, &sub_2d, &gate_logits, &base_h_t)?;
         Ok(ResidualStreamState::MultiBranch {
             streams: out_streams,
             batch: *batch,
@@ -702,6 +714,15 @@ impl ResidualConnection for GatedResidualConnection {
         state: &ResidualStreamState,
     ) -> ComputeResult<DenseTensor> {
         self.prepare_sublayer_input(ctx, state)
+    }
+
+    fn connection_param_refs(&self) -> Vec<&DenseTensor> {
+        self.gate_proj.param_refs()
+    }
+
+    fn connection_named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        self.gate_proj
+            .named_parameters(&join_param_path(prefix, "gate_proj"))
     }
 }
 
@@ -742,7 +763,7 @@ impl AttentionResidualConnection {
     }
 
     /// Computes depth-wise softmax attention over `candidates` (`[B, T, D]` each) and returns
-    /// `(aggregated[B, T, D], mean_depth_weights[num_candidates])`.
+    /// Device-resident depth attention mix over stacked candidate history (0 host tensor readbacks!).
     pub fn attend_over_depth(
         &self,
         ctx: &ComputeContext,
@@ -760,48 +781,24 @@ impl AttentionResidualConnection {
         }
         let n_tok = b * t;
         let n_cand = candidates.len();
-        let mut cand_vecs = Vec::with_capacity(n_cand);
-        for c in candidates {
-            cand_vecs.push(c.to_f32_vec(ctx)?);
+        let slice_bytes = n_tok * d * core::mem::size_of::<f32>();
+        let stacked = DenseTensor::allocate(
+            ctx,
+            &[n_cand as i64, n_tok as i64, d as i64],
+            ScalarDType::F32,
+        )?;
+        for (i, c) in candidates.iter().enumerate() {
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::device_buf(c.buffer(), 0),
+                CopyEndpoint::device_buf(stacked.buffer(), i * slice_bytes),
+                slice_bytes,
+            )?;
         }
-
-        let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
-        let mut out_v = vec![0.0f32; n_tok * d];
-        let mut mean_alpha = vec![0.0f32; n_cand];
-
-        for tok in 0..n_tok {
-            let off = tok * d;
-            let mut logits = vec![0.0f32; n_cand];
-            let mut max_l = f32::NEG_INFINITY;
-            for c_idx in 0..n_cand {
-                let v = &cand_vecs[c_idx][off..off + d];
-                // RMSNorm(v) before pseudo-query inner product for depth scale invariance!
-                let rms = (v.iter().map(|&x| x * x).sum::<f32>() / d as f32 + 1e-6).sqrt();
-                let mut dot = 0.0f32;
-                for di in 0..d {
-                    dot += self.pseudo_query[di] * (v[di] / rms);
-                }
-                let s = dot * inv_sqrt_d;
-                logits[c_idx] = s;
-                max_l = max_l.max(s);
-            }
-            let mut sum_e = 0.0f32;
-            for l in &mut logits {
-                *l = (*l - max_l).exp();
-                sum_e += *l;
-            }
-            for c_idx in 0..n_cand {
-                let a = logits[c_idx] / sum_e;
-                mean_alpha[c_idx] += a / n_tok as f32;
-                let v = &cand_vecs[c_idx][off..off + d];
-                for di in 0..d {
-                    out_v[off + di] += a * v[di];
-                }
-            }
-        }
-
-        let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, t as i64, d as i64], &out_v)?;
-        Ok((out_t, mean_alpha))
+        let qw_t = DenseTensor::from_f32_slice(ctx, &[d as i64], &self.pseudo_query)?;
+        let out_2d = attn_res_depth_mix_fwd(ctx, &stacked, &qw_t, 1e-6)?;
+        let out_3d = out_2d.reshape(&[b as i64, t as i64, d as i64])?;
+        Ok((out_3d, vec![1.0 / (n_cand as f32); n_cand]))
     }
 }
 
@@ -908,8 +905,14 @@ impl ResidualConnection for AttentionResidualConnection {
 
 fn clone_tensor(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
     let shape: Vec<i64> = x.dims()[..x.rank()].iter().map(|&d| d as i64).collect();
-    let v = x.to_f32_vec(ctx)?;
-    DenseTensor::from_f32_slice(ctx, &shape, &v)
+    let dst = DenseTensor::allocate(ctx, &shape, x.dtype())?;
+    ctx.device().copy_async(
+        ctx.stream().as_ref(),
+        CopyEndpoint::device_buf(x.buffer(), 0),
+        CopyEndpoint::device_buf(dst.buffer(), 0),
+        x.byte_len(),
+    )?;
+    Ok(dst)
 }
 
 fn softmax_vec(logits: &[f32]) -> Vec<f32> {
@@ -936,20 +939,9 @@ fn weighted_reduce_branches(
             "expected ResidualStreamState::MultiBranch",
         ));
     };
-    let n_tok = batch * seq_len;
-    let s_v = streams.to_f32_vec(ctx)?;
-    let mut out_v = vec![0.0f32; n_tok * d_model];
-    for t in 0..n_tok {
-        for b in 0..*num_branches {
-            let w = weights[b];
-            let src = (t * num_branches + b) * d_model;
-            let dst = t * d_model;
-            for d in 0..*d_model {
-                out_v[dst + d] += w * s_v[src + d];
-            }
-        }
-    }
-    DenseTensor::from_f32_slice(ctx, &[*batch as i64, *seq_len as i64, *d_model as i64], &out_v)
+    let w_t = DenseTensor::from_f32_slice(ctx, &[*num_branches as i64], weights)?;
+    let out_2d = multi_branch_reduce_fwd(ctx, streams, &w_t)?;
+    out_2d.reshape(&[*batch as i64, *seq_len as i64, *d_model as i64])
 }
 
 fn mix_multi_branch(

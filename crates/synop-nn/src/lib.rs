@@ -7,6 +7,7 @@
 pub mod connections;
 pub mod data;
 pub mod diffusion_flow;
+pub mod discrete_diffusion;
 pub mod domains;
 pub mod engram;
 pub mod hnet;
@@ -38,6 +39,10 @@ pub use data::{
 };
 pub use diffusion_flow::{
     ConditionedDiTBlock, ConditionedDiTConfig, NoiseFlowScheduler, NoiseScheduleKind,
+};
+pub use discrete_diffusion::{
+    DiscreteDiffusionScheduler, DiscreteNoiseSchedule, RemaskPolicy, TiDarDualStepOutcome,
+    TiDarJointLossReport, UnmaskStepOutcome,
 };
 pub use domains::{GcnConv, GruCell, LifNeuron, MoeExpert, MoeLayer, MultiHeadAttention};
 pub use engram::{

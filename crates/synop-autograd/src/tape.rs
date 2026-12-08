@@ -19,7 +19,8 @@ use synop_compute::{
     index_select_bwd, interpolate_2d, interpolate_2d_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd,
     layernorm, layernorm_bwd, lif_step, lif_step_bwd, log_softmax, log_softmax_bwd, logsumexp_dim,
     logsumexp_dim_bwd, margin_ranking_loss_fwd_bwd, masked_fill, matmul_ex, max_min_dim,
-    max_min_dim_bwd, max_pool2d, max_pool2d_bwd, mean_dim, mse_loss_fwd_bwd, mul, nll_loss_fwd_bwd,
+    max_min_dim_bwd, max_pool2d, max_pool2d_bwd, mean_dim, msa2_shared_kv_sparse_attn_bwd,
+    msa2_shared_kv_sparse_attn_fwd, mse_loss_fwd_bwd, mul, nll_loss_fwd_bwd,
     pad_2d, pad_2d_bwd, permute_nd, prelu, prelu_bwd, rmsnorm, rmsnorm_bwd, rope, rope_bwd,
     scale_inplace_f32, scatter_add_dim, sdpa, sdpa_bwd, slice_dim, slice_dim_bwd,
     smooth_l1_loss_fwd_bwd, softmax, softmax_bwd, sparse_conv3d_rulebook,
@@ -107,6 +108,17 @@ enum OpRecord {
         o_val: DenseTensor,
         lse_val: DenseTensor,
         is_causal: bool,
+    },
+    Msa2SparseAttn {
+        q: NodeId,
+        kv_shared: NodeId,
+        q_val: DenseTensor,
+        kv_val: DenseTensor,
+        o_val: DenseTensor,
+        lse_val: DenseTensor,
+        topk_blocks: DenseTensor,
+        d_r: usize,
+        block_tokens: usize,
     },
     Embedding {
         table: NodeId,
@@ -1950,6 +1962,44 @@ impl Tape {
         Ok(self.push(out, x.requires_grad, rec))
     }
 
+    /// Differentiable MSA2 Shared-KV Rotary-Free-Value Sparse Attention (`OpCode 0x0207`),
+    /// backed by device-resident GPU `msa2_shared_kv_sparse_attn_fwd` and `msa2_shared_kv_sparse_attn_bwd`
+    /// (`dQ` + merged on-chip `dKVAccm`).
+    pub fn msa2_sparse_attn(
+        &mut self,
+        q: &TrackedTensor,
+        kv_shared: &TrackedTensor,
+        topk_blocks: &DenseTensor,
+        d_r: usize,
+        block_tokens: usize,
+    ) -> ComputeResult<TrackedTensor> {
+        let (out, lse) = msa2_shared_kv_sparse_attn_fwd(
+            &self.ctx,
+            &q.data,
+            &kv_shared.data,
+            topk_blocks,
+            d_r,
+            block_tokens,
+        )?;
+        let req = q.requires_grad || kv_shared.requires_grad;
+        let rec = if req {
+            OpRecord::Msa2SparseAttn {
+                q: q.id,
+                kv_shared: kv_shared.id,
+                q_val: q.data.clone(),
+                kv_val: kv_shared.data.clone(),
+                o_val: out.clone(),
+                lse_val: lse,
+                topk_blocks: topk_blocks.clone(),
+                d_r,
+                block_tokens,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, rec))
+    }
+
     /// Runs reverse-mode automatic differentiation starting from any scalar loss node
     /// (`CrossEntropy`, `MSE`, `L1`, `Huber`, `BCEWithLogits`, `KLDiv`, `CTC`, `TripletMargin`).
     pub fn backward_from_loss(&self, loss_id: NodeId) -> ComputeResult<GradStore> {
@@ -2764,6 +2814,35 @@ impl Tape {
                     if self.nodes[x.0].requires_grad {
                         let dx = grouped_dropout(&self.ctx, &dy, *group_size, *p, *seed)?;
                         store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                }
+                OpRecord::Msa2SparseAttn {
+                    q,
+                    kv_shared,
+                    q_val,
+                    kv_val,
+                    o_val,
+                    lse_val,
+                    topk_blocks,
+                    d_r,
+                    block_tokens,
+                } => {
+                    let (dq, dkv) = msa2_shared_kv_sparse_attn_bwd(
+                        &self.ctx,
+                        q_val,
+                        kv_val,
+                        o_val,
+                        lse_val,
+                        &dy,
+                        topk_blocks,
+                        *d_r,
+                        *block_tokens,
+                    )?;
+                    if self.nodes[q.0].requires_grad {
+                        store.accumulate(&self.ctx, *q, dq)?;
+                    }
+                    if self.nodes[kv_shared.0].requires_grad {
+                        store.accumulate(&self.ctx, *kv_shared, dkv)?;
                     }
                 }
             }

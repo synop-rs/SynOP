@@ -8,6 +8,7 @@
 
 pub mod allocator;
 pub mod backend;
+pub mod dlm_and_device_ops;
 pub mod dtype_ops;
 pub mod flash_attn_port;
 pub mod frontier_ops;
@@ -26,6 +27,12 @@ pub use backend::{
     copy_back_inplace, matmul_typed, quant_matmul, resolve_dispatch_mode, resolve_domain_route,
     shared_cpu_bridge_ctx, BackendCapabilities, BackendRegistry, ComputeBackend, CpuBackend,
     CudaBackend, DomainDispatchMode, DomainRoute,
+};
+pub use dlm_and_device_ops::{
+    attn_res_depth_mix_fwd, avg_pool_keys_fwd, block_diffusion_attn_fwd, concat_last_dim_2d_fwd,
+    dlm_token_confidence_fwd, engram_context_gate_fwd, gated_residual_mix_fwd,
+    magisparse_fragment_attn_fwd, multi_branch_init_fwd, multi_branch_reduce_fwd,
+    partial_rope_fwd, row_sigmoid_scale_fwd, BlockDiffMaskTag,
 };
 pub use dtype_ops::promote_dtypes;
 pub use flash_attn_port::{

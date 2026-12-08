@@ -20,8 +20,9 @@
 //!      (`alpha_target_ratio`, memory-bandwidth roof) drops below the optimal threshold!
 
 use synop_compute::{
-    activation, add, binary_broadcast, i32_tensor_from_slice, matmul, softmax, ActivationOp,
-    BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+    activation, add, binary_broadcast, block_diffusion_attn_fwd, cat_dim, concat_last_dim_2d_fwd,
+    dlm_token_confidence_fwd, i32_tensor_from_slice, slice_dim, softmax, ActivationOp,
+    BinaryBroadcastOp, BlockDiffMaskTag, ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
 
 use crate::layers::{Embedding, Linear, RmsNorm, SplitMix64};
@@ -217,51 +218,33 @@ pub trait SpeculativeDrafter: Send + Sync {
 
 const _: Option<&dyn SpeculativeDrafter> = None;
 
-/// Helper: argmax + softmax max probability from logits `[B, V]`.
+/// Device-resident argmax + softmax confidence over logits `[B, V]` using GPU `dlm_token_confidence_fwd`
+/// (reads back only compact `[B]` scalars instead of full `[B, V]` vocab distribution!).
 fn greedy_token_and_prob(
     ctx: &ComputeContext,
     logits_bv: &DenseTensor,
 ) -> ComputeResult<(Vec<u32>, Vec<f32>)> {
-    let probs = softmax(ctx, logits_bv)?;
-    let pv = probs.to_f32_vec(ctx)?;
-    let b = logits_bv.dims()[0];
-    let v = logits_bv.dims()[1];
-    let mut toks = Vec::with_capacity(b);
-    let mut ps = Vec::with_capacity(b);
-    for bi in 0..b {
-        let row = &pv[bi * v..(bi + 1) * v];
-        let mut best_i = 0usize;
-        let mut best_p = -1.0f32;
-        for (i, &p) in row.iter().enumerate() {
-            if p > best_p {
-                best_p = p;
-                best_i = i;
-            }
-        }
-        toks.push(best_i as u32);
-        ps.push(best_p.clamp(1e-6, 1.0));
-    }
+    let (pred_t, conf_t, _, _) = dlm_token_confidence_fwd(ctx, logits_bv, 1.0)?;
+    let pred_bytes = pred_t.to_raw_bytes(ctx)?;
+    let toks: Vec<u32> = pred_bytes
+        .chunks_exact(4)
+        .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u32)
+        .collect();
+    let ps: Vec<f32> = conf_t
+        .to_f32_vec(ctx)?
+        .into_iter()
+        .map(|p| p.clamp(1e-6, 1.0))
+        .collect();
     Ok((toks, ps))
 }
 
-/// Helper: concatenate two `[B, D]` tensors along last dim -> `[B, 2D]`.
+/// Device-resident 2D last-dim concat `[B, Da] + [B, Db] -> [B, Da + Db]` (0 host readbacks!).
 fn concat_last_dim_2d(
     ctx: &ComputeContext,
     a: &DenseTensor,
     b: &DenseTensor,
 ) -> ComputeResult<DenseTensor> {
-    let batch = a.dims()[0];
-    let da = a.dims()[1];
-    let db = b.dims()[1];
-    let av = a.to_f32_vec(ctx)?;
-    let bv = b.to_f32_vec(ctx)?;
-    let mut out = vec![0.0f32; batch * (da + db)];
-    for bi in 0..batch {
-        out[bi * (da + db)..bi * (da + db) + da].copy_from_slice(&av[bi * da..(bi + 1) * da]);
-        out[bi * (da + db) + da..(bi + 1) * (da + db)]
-            .copy_from_slice(&bv[bi * db..(bi + 1) * db]);
-    }
-    DenseTensor::from_f32_slice(ctx, &[batch as i64, (da + db) as i64], &out)
+    concat_last_dim_2d_fwd(ctx, a, b)
 }
 
 // ============================================================================
@@ -654,22 +637,15 @@ impl SpeculativeDrafter for DFlashBlockDiffusionDrafter {
         };
         let s_ctx = injected_kv_ctx.dims()[1];
 
-        // 2. Build parallel masked draft queries `[B, K, D]` = anchor_hidden[:, None, :] + mask_slot_emb[:K, :].
-        let anchor_v = draft_ctx.last_hidden.to_f32_vec(ctx)?;
-        let slots_v = self.mask_slot_emb.to_f32_vec(ctx)?;
-        let mut q_in = vec![0.0f32; b * k_len * d];
-        for bi in 0..b {
-            for ki in 0..k_len {
-                let dst = (bi * k_len + ki) * d;
-                for j in 0..d {
-                    q_in[dst + j] = anchor_v[bi * d + j] + slots_v[ki * d + j];
-                }
-            }
-        }
-        let q_in_t = DenseTensor::from_f32_slice(ctx, &[b as i64, k_len as i64, d as i64], &q_in)?;
+        // 2. Build parallel masked draft queries `[B, K, D]` = anchor_hidden[:, None, :] + mask_slot_emb[:K, :] on GPU!
+        let anchor_3d = draft_ctx
+            .last_hidden
+            .reshape(&[b as i64, 1, d as i64])?;
+        let slots_k = slice_dim(ctx, &self.mask_slot_emb, 0, 0, k_len)?;
+        let slots_3d = slots_k.reshape(&[1, k_len as i64, d as i64])?;
+        let q_in_t = binary_broadcast(ctx, &anchor_3d, &slots_3d, BinaryBroadcastOp::Add)?;
 
-        // 3. SINGLE Non-Causal Block-Diffusion Attention Pass (`Q: [B, K, D]` attends bidirectionally
-        //    to BOTH `[Target Multi-Layer KV: S_ctx]` AND `[Parallel Block Tokens: K]`).
+        // 3. SINGLE Device-Resident Non-Causal Block-Diffusion Attention Pass via L1 `block_diffusion_attn_fwd`!
         let q_proj = self.q_proj.forward_infer_with_overlay(
             ctx,
             &q_in_t,
@@ -702,53 +678,22 @@ impl SpeculativeDrafter for DFlashBlockDiffusionDrafter {
         )?;
 
         let s_tot = s_ctx + k_len;
-        let qv = q_proj.to_f32_vec(ctx)?;
-        let ktv = k_tgt.to_f32_vec(ctx)?;
-        let vtv = v_tgt.to_f32_vec(ctx)?;
-        let kbv = k_blk.to_f32_vec(ctx)?;
-        let vbv = v_blk.to_f32_vec(ctx)?;
-        let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
-
-        // Full non-causal bidirectional attention across `s_tot = s_ctx + k_len` keys!
-        let mut attn_v = vec![0.0f32; b * k_len * d];
-        for bi in 0..b {
-            let mut scores = vec![0.0f32; s_tot];
-            for qi in 0..k_len {
-                let q_off = (bi * k_len + qi) * d;
-                let mut mx = f32::NEG_INFINITY;
-                for kj in 0..s_tot {
-                    let k_sl = if kj < s_ctx {
-                        &ktv[(bi * s_ctx + kj) * d..(bi * s_ctx + kj + 1) * d]
-                    } else {
-                        &kbv[(bi * k_len + (kj - s_ctx)) * d..(bi * k_len + (kj - s_ctx) + 1) * d]
-                    };
-                    let mut dot = 0.0f32;
-                    for j in 0..d {
-                        dot += qv[q_off + j] * k_sl[j];
-                    }
-                    scores[kj] = dot * inv_sqrt_d;
-                    mx = mx.max(scores[kj]);
-                }
-                let mut sum_e = 0.0f32;
-                for s in &mut scores {
-                    *s = (*s - mx).exp();
-                    sum_e += *s;
-                }
-                let dst = (bi * k_len + qi) * d;
-                for kj in 0..s_tot {
-                    let w = scores[kj] / sum_e;
-                    let v_sl = if kj < s_ctx {
-                        &vtv[(bi * s_ctx + kj) * d..(bi * s_ctx + kj + 1) * d]
-                    } else {
-                        &vbv[(bi * k_len + (kj - s_ctx)) * d..(bi * k_len + (kj - s_ctx) + 1) * d]
-                    };
-                    for j in 0..d {
-                        attn_v[dst + j] += w * v_sl[j];
-                    }
-                }
-            }
-        }
-        let attn_t = DenseTensor::from_f32_slice(ctx, &[b as i64, k_len as i64, d as i64], &attn_v)?;
+        let k_all = cat_dim(ctx, &[&k_tgt, &k_blk], 1)?;
+        let v_all = cat_dim(ctx, &[&v_tgt, &v_blk], 1)?;
+        let q_4d = q_proj.reshape(&[b as i64, 1, k_len as i64, d as i64])?;
+        let k_4d = k_all.reshape(&[b as i64, 1, s_tot as i64, d as i64])?;
+        let v_4d = v_all.reshape(&[b as i64, 1, s_tot as i64, d as i64])?;
+        let (attn_4d, _lse) = block_diffusion_attn_fwd(
+            ctx,
+            &q_4d,
+            &k_4d,
+            &v_4d,
+            BlockDiffMaskTag::Bidirectional,
+            0,
+            0,
+            0.0,
+        )?;
+        let attn_t = attn_4d.reshape(&[b as i64, k_len as i64, d as i64])?;
         let o = self.o_proj.forward_infer_with_overlay(
             ctx,
             &attn_t,
@@ -774,33 +719,31 @@ impl SpeculativeDrafter for DFlashBlockDiffusionDrafter {
         )?;
         let h_final = add(ctx, &h1, &down)?;
 
-        // Parallel logits `[B, K, V]` in ONE pass!
+        // Parallel logits `[B, K, V]` in ONE pass, decoded on-GPU via `dlm_token_confidence_fwd`!
         let logits_bkv = self.lm_head.forward_infer_with_overlay(
             ctx,
             &h_final,
             &join_param_path(prefix, "lm_head"),
             overlay,
         )?;
-        let probs_bkv = softmax(ctx, &logits_bkv)?.to_f32_vec(ctx)?;
+        let (pred_t, conf_t, _, _) = dlm_token_confidence_fwd(ctx, &logits_bkv, 1.0)?;
+        let pred_bytes = pred_t.to_raw_bytes(ctx)?;
+        let pred_ids: Vec<u32> = pred_bytes
+            .chunks_exact(4)
+            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u32)
+            .collect();
+        let conf_v = conf_t.to_f32_vec(ctx)?;
 
         let mut draft_tokens = vec![Vec::with_capacity(k_len); b];
         let mut draft_probs = vec![Vec::with_capacity(k_len); b];
         let mut step_confidences = vec![Vec::with_capacity(k_len); b];
         for bi in 0..b {
             for ki in 0..k_len {
-                let row =
-                    &probs_bkv[(bi * k_len + ki) * self.vocab_size..(bi * k_len + ki + 1) * self.vocab_size];
-                let mut best_i = 0usize;
-                let mut best_p = -1.0f32;
-                for (vi, &p) in row.iter().enumerate() {
-                    if p > best_p {
-                        best_p = p;
-                        best_i = vi;
-                    }
-                }
-                draft_tokens[bi].push(best_i as u32);
-                draft_probs[bi].push(best_p.clamp(1e-6, 1.0));
-                step_confidences[bi].push(best_p.clamp(1e-6, 1.0));
+                let idx = bi * k_len + ki;
+                let p = conf_v[idx].clamp(1e-6, 1.0);
+                draft_tokens[bi].push(pred_ids[idx]);
+                draft_probs[bi].push(p);
+                step_confidences[bi].push(p);
             }
         }
 
@@ -1005,7 +948,6 @@ impl SpeculativeDrafter for DSparkConfidenceDrafter {
             }
         }
 
-        let _ = matmul;
         Ok(DraftProposal {
             kind: DrafterKind::DSparkConfidence,
             draft_tokens,

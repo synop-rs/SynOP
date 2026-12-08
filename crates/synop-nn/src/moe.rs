@@ -15,14 +15,16 @@
 //! 6. [`UniversalMoeBlock`] (`impl PortModule`): composes all 5 SPIs cleanly.
 
 use synop_compute::{
-    add, i32_tensor_from_slice, matmul, moe_topk_permute_fwd, moe_unpermute_combine_fwd, rmsnorm,
-    swiglu, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+    add, i32_tensor_from_slice, moe_topk_permute_fwd, moe_unpermute_combine_fwd,
+    row_sigmoid_scale_fwd, swiglu, ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
 use synop_dtype::ScalarDType;
 use synop_hal::CopyEndpoint;
 
 use crate::layers::{Linear, RmsNorm, SplitMix64};
-use crate::module::{Module, PortModule, TensorPacket};
+use crate::module::{
+    join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
+};
 
 // ============================================================================
 // SPI 1: MoeTokenProjector (Standard vs Latent MoE)
@@ -36,8 +38,30 @@ pub trait MoeTokenProjector: Send + Sync {
 
     /// Compresses `[T, model_dim]` -> `[T, expert_dim]` (call BEFORE EP `All-to-All` for $D/d_{\text{lat}}$ savings!).
     fn compress(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor>;
+    /// Overlay-aware compress supporting LoRA/QLoRA/Adapter on `w_down` / `latent_norm`.
+    fn compress_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let _ = (prefix, overlay);
+        self.compress(ctx, x)
+    }
     /// Expands `[T, expert_dim]` -> `[T, model_dim]` (call AFTER EP `All-to-All` combine!).
     fn expand(&self, ctx: &ComputeContext, z: &DenseTensor) -> ComputeResult<DenseTensor>;
+    /// Overlay-aware expand supporting LoRA/QLoRA/Adapter on `w_up`.
+    fn expand_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        z: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let _ = (prefix, overlay);
+        self.expand(ctx, z)
+    }
 
     fn param_refs(&self) -> Vec<&DenseTensor> {
         Vec::new()
@@ -136,16 +160,48 @@ impl MoeTokenProjector for LatentBottleneckProjector {
         self.d_latent
     }
     fn compress(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        let z = self.w_down.forward_infer(ctx, x)?;
+        self.compress_with_overlay(ctx, x, "", &NoopParamOverlay)
+    }
+    fn compress_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let z = self.w_down.forward_infer_with_overlay(
+            ctx,
+            x,
+            &join_param_path(prefix, "w_down"),
+            overlay,
+        )?;
         if let Some(ref norm) = self.latent_norm {
-            let (yn, _) = rmsnorm(ctx, &z, &norm.weight, norm.eps)?;
-            Ok(yn)
+            norm.forward_infer_with_overlay(
+                ctx,
+                &z,
+                &join_param_path(prefix, "latent_norm"),
+                overlay,
+            )
         } else {
             Ok(z)
         }
     }
     fn expand(&self, ctx: &ComputeContext, z: &DenseTensor) -> ComputeResult<DenseTensor> {
-        self.w_up.forward_infer(ctx, z)
+        self.expand_with_overlay(ctx, z, "", &NoopParamOverlay)
+    }
+    fn expand_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        z: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        self.w_up.forward_infer_with_overlay(
+            ctx,
+            z,
+            &join_param_path(prefix, "w_up"),
+            overlay,
+        )
     }
     fn param_refs(&self) -> Vec<&DenseTensor> {
         let mut v = self.w_down.param_refs();
@@ -387,9 +443,26 @@ impl UniversalMoeRouter {
         batch_size: usize,
         seq_len: usize,
     ) -> ComputeResult<MoeRoutingPlan> {
+        self.route_with_overlay(ctx, x_2d, batch_size, seq_len, "", &NoopParamOverlay)
+    }
+
+    pub fn route_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x_2d: &DenseTensor,
+        batch_size: usize,
+        seq_len: usize,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<MoeRoutingPlan> {
         let n_tok = batch_size * seq_len;
         let e_cnt = self.num_experts;
-        let logits_t = self.gate.forward_infer(ctx, x_2d)?;
+        let logits_t = self.gate.forward_infer_with_overlay(
+            ctx,
+            x_2d,
+            &join_param_path(prefix, "gate"),
+            overlay,
+        )?;
         let logits = logits_t.to_f32_vec(ctx)?;
 
         let mut affinities = vec![0.0f32; n_tok * e_cnt];
@@ -630,10 +703,31 @@ impl SwiGluExpert {
     }
 
     pub fn forward(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        let g = self.w_gate.forward_infer(ctx, x)?;
-        let u = self.w_up.forward_infer(ctx, x)?;
+        self.forward_with_overlay(ctx, x, "", &NoopParamOverlay)
+    }
+
+    pub fn forward_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let g = self.w_gate.forward_infer_with_overlay(
+            ctx,
+            x,
+            &join_param_path(prefix, "w_gate"),
+            overlay,
+        )?;
+        let u = self.w_up.forward_infer_with_overlay(
+            ctx,
+            x,
+            &join_param_path(prefix, "w_up"),
+            overlay,
+        )?;
         let h = swiglu(ctx, &g, &u)?;
-        self.w_down.forward_infer(ctx, &h)
+        self.w_down
+            .forward_infer_with_overlay(ctx, &h, &join_param_path(prefix, "w_down"), overlay)
     }
 }
 
@@ -671,6 +765,17 @@ impl SwiGluExpertBank {
         permuted_x: &DenseTensor,
         group_ends: &[usize],
     ) -> ComputeResult<DenseTensor> {
+        self.forward_grouped_with_overlay(ctx, permuted_x, group_ends, "", &NoopParamOverlay)
+    }
+
+    pub fn forward_grouped_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        permuted_x: &DenseTensor,
+        group_ends: &[usize],
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
         let total = permuted_x.dims()[0];
         let d = self.d_io;
         if total == 0 {
@@ -689,7 +794,8 @@ impl SwiGluExpertBank {
                     CopyEndpoint::device_buf(slice_x.buffer(), 0),
                     count * row_bytes,
                 )?;
-                let y = self.experts[e].forward(ctx, &slice_x)?;
+                let exp_prefix = join_param_path(prefix, &format!("experts.{e}"));
+                let y = self.experts[e].forward_with_overlay(ctx, &slice_x, &exp_prefix, overlay)?;
                 ctx.device().copy_async(
                     ctx.stream().as_ref(),
                     CopyEndpoint::device_buf(y.buffer(), 0),
@@ -736,26 +842,46 @@ impl SharedExpertBranch {
     }
 
     pub fn forward(&self, ctx: &ComputeContext, x_2d: &DenseTensor) -> ComputeResult<DenseTensor> {
+        self.forward_with_overlay(ctx, x_2d, "", &NoopParamOverlay)
+    }
+
+    pub fn forward_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x_2d: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
         let n_tok = x_2d.dims()[0];
         let d = x_2d.dims()[1];
         if self.experts.is_empty() {
             return DenseTensor::zeros_f32(ctx, &[n_tok as i64, d as i64]);
         }
-        let mut acc = self.experts[0].forward(ctx, x_2d)?;
-        for exp in self.experts.iter().skip(1) {
-            let y = exp.forward(ctx, x_2d)?;
+        let mut acc = self.experts[0].forward_with_overlay(
+            ctx,
+            x_2d,
+            &join_param_path(prefix, "shared_experts.0"),
+            overlay,
+        )?;
+        for (i, exp) in self.experts.iter().enumerate().skip(1) {
+            let y = exp.forward_with_overlay(
+                ctx,
+                x_2d,
+                &join_param_path(prefix, &format!("shared_experts.{i}")),
+                overlay,
+            )?;
             acc = add(ctx, &acc, &y)?;
         }
         if let Some(ref sg) = self.shared_gate {
-            let g_logits = matmul(ctx, x_2d, &sg.weight, true)?.to_f32_vec(ctx)?;
-            let mut av = acc.to_f32_vec(ctx)?;
-            for t in 0..n_tok {
-                let g = 1.0f32 / (1.0f32 + (-g_logits[t]).exp());
-                for di in 0..d {
-                    av[t * d + di] *= g;
-                }
-            }
-            return DenseTensor::from_f32_slice(ctx, &[n_tok as i64, d as i64], &av);
+            // Device-resident GPU row sigmoid gate scaling (0 host readbacks!).
+            let g_logits = sg.forward_infer_with_overlay(
+                ctx,
+                x_2d,
+                &join_param_path(prefix, "shared_gate"),
+                overlay,
+            )?;
+            let g_1d = g_logits.reshape(&[n_tok as i64])?;
+            return row_sigmoid_scale_fwd(ctx, &acc, &g_1d);
         }
         Ok(acc)
     }
@@ -863,6 +989,18 @@ impl UniversalMoeBlock {
         ctx: &ComputeContext,
         x: &DenseTensor,
     ) -> ComputeResult<(DenseTensor, MoeRoutingTelemetry)> {
+        self.forward_moe_with_overlay(ctx, x, "", &NoopParamOverlay)
+    }
+
+    /// Overlay-aware MoE forward pass propagating live LoRA/QLoRA/Adapter overrides through
+    /// Router, Latent Projector, Routed SwiGLU Experts, and Shared Expert Branch!
+    pub fn forward_moe_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<(DenseTensor, MoeRoutingTelemetry)> {
         if x.rank() != 3 {
             return Err(ComputeError::InvalidArgument(
                 "UniversalMoeBlock expects 3D input [B, T, d_model]",
@@ -873,10 +1011,22 @@ impl UniversalMoeBlock {
         let x_2d = x.reshape(&[n_tok as i64, d as i64])?;
 
         // 1. Router
-        let plan = self.router.route(ctx, &x_2d, b, t)?;
+        let plan = self.router.route_with_overlay(
+            ctx,
+            &x_2d,
+            b,
+            t,
+            &join_param_path(prefix, "router"),
+            overlay,
+        )?;
 
         // 2. Latent Compression (identity if standard MoE, `D -> d_latent` if Latent MoE!)
-        let z_2d = self.projector.compress(ctx, &x_2d)?;
+        let z_2d = self.projector.compress_with_overlay(
+            ctx,
+            &x_2d,
+            &join_param_path(prefix, "projector"),
+            overlay,
+        )?;
 
         // 3. GPU Sparse Permute -> Grouped Expert SwiGLU -> GPU Weighted Unpermute-Combine
         let src_t = i32_tensor_from_slice(
@@ -890,15 +1040,26 @@ impl UniversalMoeBlock {
             &plan.packed_weights,
         )?;
         let permuted = moe_topk_permute_fwd(ctx, &z_2d, &src_t)?;
-        let expert_out = self.expert_bank.forward_grouped(ctx, &permuted, &plan.group_ends)?;
+        let expert_out = self.expert_bank.forward_grouped_with_overlay(
+            ctx,
+            &permuted,
+            &plan.group_ends,
+            prefix,
+            overlay,
+        )?;
         let combined_latent = moe_unpermute_combine_fwd(ctx, &expert_out, &src_t, &w_t, n_tok)?;
 
         // 4. Latent Expansion (`d_latent -> D`)
-        let mut routed_out = self.projector.expand(ctx, &combined_latent)?;
+        let mut routed_out = self.projector.expand_with_overlay(
+            ctx,
+            &combined_latent,
+            &join_param_path(prefix, "projector"),
+            overlay,
+        )?;
 
-        // 5. Add Shared Expert Branch (can execute concurrently on an aux stream!)
+        // 5. Add Shared Expert Branch
         if let Some(ref shared) = self.shared_branch {
-            let sh_out = shared.forward(ctx, &x_2d)?;
+            let sh_out = shared.forward_with_overlay(ctx, &x_2d, prefix, overlay)?;
             routed_out = add(ctx, &routed_out, &sh_out)?;
         }
 
@@ -1000,13 +1161,23 @@ impl PortModule for UniversalMoeBlock {
         ctx: &ComputeContext,
         inputs: &TensorPacket,
     ) -> ComputeResult<TensorPacket> {
+        self.forward_ports_with_overlay(ctx, inputs, "", &NoopParamOverlay)
+    }
+
+    fn forward_ports_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<TensorPacket> {
         let x = inputs
             .get(TensorPacket::PORT_HIDDEN)
             .or_else(|| inputs.get(TensorPacket::PORT_INPUT))
             .ok_or(ComputeError::InvalidArgument(
                 "UniversalMoeBlock requires 'hidden' or 'input' port",
             ))?;
-        let (out, _) = self.forward_moe(ctx, x)?;
+        let (out, _) = self.forward_moe_with_overlay(ctx, x, prefix, overlay)?;
         Ok(TensorPacket::single(TensorPacket::PORT_OUTPUT, out))
     }
 }

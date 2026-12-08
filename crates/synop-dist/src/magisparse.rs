@@ -16,7 +16,9 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use synop_compute::{
+    magisparse_fragment_attn_fwd, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+};
 
 use crate::mesh::DeviceMesh;
 
@@ -505,8 +507,6 @@ impl MagiSparseCpEngine {
 
             let s_slot = kv_locals[slots[0]].dims()[0];
             let d_h = kv_locals[slots[0]].dims()[1];
-            let d_v = d_h - self.d_r;
-            let h_q = q_locals[slots[0]].dims()[0];
 
             // 1. Real Collective AllGather of Shared-KV across this CP subgroup (NCCL D2D on GPUs!).
             let send_kv: Vec<DenseTensor> = slots.iter().map(|&s| kv_locals[s].clone()).collect();
@@ -520,71 +520,35 @@ impl MagiSparseCpEngine {
             }
             g.backend.all_gather(&sub_ctxs, &send_kv, &mut recv_kv)?;
 
-            let inv_sqrt_d = 1.0f32 / (d_h as f32).sqrt();
-
-            // 2. Exact fragmented online-softmax causal attention per CP rank via Eq. 27 `fragment_indices`.
+            // 2. Device-resident GPU CUDA Eq. 27 fragmented causal attention (ZERO host tensor readback!).
             for (cp_rank, &slot) in slots.iter().enumerate() {
                 let ctx = &sub_ctxs[cp_rank];
                 let valid_q = plan.rank_tokens[cp_rank];
-                let q_v = q_locals[slot].to_f32_vec(ctx)?;
-                let kv_all = recv_kv[cp_rank].to_f32_vec(ctx)?;
-
-                let mut out = vec![0.0f32; h_q * valid_q * d_v];
-                for h in 0..h_q {
-                    let mut m = vec![f32::NEG_INFINITY; valid_q];
-                    let mut l = vec![0.0f32; valid_q];
-                    let mut acc = vec![0.0f32; valid_q * d_v];
-
-                    for k_rank in 0..cp_size {
-                        let frags = plan.fragment_indices(cp_rank, k_rank);
-                        let k_rank_base = k_rank * s_slot;
-                        for frag in frags {
-                            let max_k = frag.max_needed_k_exclusive();
-                            for qi_rel in 0..frag.q_len {
-                                let qi = frag.q_local_start + qi_rel;
-                                let q_off = (h * s_slot + qi) * d_h;
-                                for kj_rel in 0..max_k {
-                                    if !frag.is_visible(qi_rel, kj_rel) {
-                                        continue;
-                                    }
-                                    let kj = k_rank_base + frag.k_local_start + kj_rel;
-                                    let k_off = kj * d_h;
-                                    let mut dot = 0.0f32;
-                                    for d in 0..d_h {
-                                        dot += q_v[q_off + d] * kv_all[k_off + d];
-                                    }
-                                    let sc = dot * inv_sqrt_d;
-                                    let new_m = m[qi].max(sc);
-                                    let alpha = if m[qi].is_finite() {
-                                        (m[qi] - new_m).exp()
-                                    } else {
-                                        0.0
-                                    };
-                                    let p = (sc - new_m).exp();
-                                    l[qi] = l[qi] * alpha + p;
-                                    for d in 0..d_v {
-                                        acc[qi * d_v + d] = acc[qi * d_v + d] * alpha
-                                            + p * kv_all[k_off + self.d_r + d];
-                                    }
-                                    m[qi] = new_m;
-                                }
-                            }
+                let mut frag_table = Vec::new();
+                for k_rank in 0..cp_size {
+                    let frags = plan.fragment_indices(cp_rank, k_rank);
+                    let k_rank_base = k_rank * s_slot;
+                    for frag in frags {
+                        let max_k = frag.max_needed_k_exclusive();
+                        if max_k == 0 {
+                            continue;
                         }
-                    }
-
-                    for qi in 0..valid_q {
-                        let inv_l = if l[qi] > 0.0 { 1.0 / l[qi] } else { 0.0 };
-                        for d in 0..d_v {
-                            out[(h * valid_q + qi) * d_v + d] = acc[qi * d_v + d] * inv_l;
-                        }
+                        frag_table.push(frag.q_local_start as i32);
+                        frag_table.push(frag.q_len as i32);
+                        frag_table.push((k_rank_base + frag.k_local_start) as i32);
+                        frag_table.push(max_k as i32);
+                        frag_table.push(frag.causal_offset as i32);
                     }
                 }
-
-                outputs[slot] = Some(DenseTensor::from_f32_slice(
+                let out_t = magisparse_fragment_attn_fwd(
                     ctx,
-                    &[h_q as i64, valid_q as i64, d_v as i64],
-                    &out,
-                )?);
+                    &q_locals[slot],
+                    &recv_kv[cp_rank],
+                    &frag_table,
+                    valid_q,
+                    self.d_r,
+                )?;
+                outputs[slot] = Some(out_t);
             }
         }
 

@@ -14,12 +14,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use synop_compute::{
-    add, engram_multihead_lookup_fwd, i32_tensor_from_slice, rmsnorm, ComputeContext, ComputeError,
-    ComputeResult, DenseTensor,
+    engram_context_gate_fwd, engram_multihead_lookup_fwd, i32_tensor_from_slice, mean_dim,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
 
 use crate::layers::{Linear, RmsNorm, SplitMix64};
-use crate::module::{Module, PortModule, TensorPacket};
+use crate::module::{
+    join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
+};
 
 /// Open SPI mapping raw tokenizer IDs / surface forms into compressed canonical IDs.
 pub trait TokenCanonicalizer: Send + Sync {
@@ -305,11 +307,25 @@ impl EngramMemoryBlock {
     /// - `hidden`: `[B, T, d_model]`
     /// - `raw_token_ids`: flat `[B * T]` token IDs
     /// Returns `(updated_hidden[B, T, d_model], mean_gate_openness)`.
+    /// Executes Engram conditional memory lookup + device-resident Context-Aware Gate (`NoopParamOverlay`).
     pub fn forward_engram(
         &self,
         ctx: &ComputeContext,
         hidden: &DenseTensor,
         raw_token_ids: &[u32],
+    ) -> ComputeResult<(DenseTensor, f32)> {
+        self.forward_engram_with_overlay(ctx, hidden, raw_token_ids, "", &NoopParamOverlay)
+    }
+
+    /// Overlay-aware Engram forward pass supporting LoRA/QLoRA/Adapter on `w_k`, `w_v`, `norm_h`, `norm_k`
+    /// with 100% device-resident GPU gating (`engram_context_gate_fwd`, ZERO host activation readbacks!).
+    pub fn forward_engram_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        hidden: &DenseTensor,
+        raw_token_ids: &[u32],
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
     ) -> ComputeResult<(DenseTensor, f32)> {
         if hidden.rank() != 3 {
             return Err(ComputeError::InvalidArgument(
@@ -363,34 +379,38 @@ impl EngramMemoryBlock {
             }
         };
 
-        // 3. Context-Aware Gating: alpha_t = sigmoid(<RMSNorm(h_t), RMSNorm(W_k e_t)> / sqrt(D))
+        // 3. Device-resident Context-Aware Gating + ParamOverlay propagation!
         let h_2d = hidden.reshape(&[(b * t) as i64, d as i64])?;
-        let k_proj = self.w_k.forward_infer(ctx, &mem_vecs)?;
-        let v_proj = self.w_v.forward_infer(ctx, &mem_vecs)?;
-        let (h_norm, _) = rmsnorm(ctx, &h_2d, &self.norm_h.weight, self.norm_h.eps)?;
-        let (k_norm, _) = rmsnorm(ctx, &k_proj, &self.norm_k.weight, self.norm_k.eps)?;
+        let k_proj = self.w_k.forward_infer_with_overlay(
+            ctx,
+            &mem_vecs,
+            &join_param_path(prefix, "w_k"),
+            overlay,
+        )?;
+        let v_proj = self.w_v.forward_infer_with_overlay(
+            ctx,
+            &mem_vecs,
+            &join_param_path(prefix, "w_v"),
+            overlay,
+        )?;
+        let h_norm = self.norm_h.forward_infer_with_overlay(
+            ctx,
+            &h_2d,
+            &join_param_path(prefix, "norm_h"),
+            overlay,
+        )?;
+        let k_norm = self.norm_k.forward_infer_with_overlay(
+            ctx,
+            &k_proj,
+            &join_param_path(prefix, "norm_k"),
+            overlay,
+        )?;
 
-        let hn = h_norm.to_f32_vec(ctx)?;
-        let kn = k_norm.to_f32_vec(ctx)?;
-        let vv = v_proj.to_f32_vec(ctx)?;
-        let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
-        let mut gated_v = vec![0.0f32; b * t * d];
-        let mut gate_sum = 0.0f32;
-        for tok in 0..(b * t) {
-            let off = tok * d;
-            let mut dot = 0.0f32;
-            for di in 0..d {
-                dot += hn[off + di] * kn[off + di];
-            }
-            let alpha = 1.0f32 / (1.0f32 + (-(dot * inv_sqrt_d)).exp());
-            gate_sum += alpha;
-            for di in 0..d {
-                gated_v[off + di] = alpha * vv[off + di];
-            }
-        }
-        let gated_t = DenseTensor::from_f32_slice(ctx, &[b as i64, t as i64, d as i64], &gated_v)?;
-        let updated = add(ctx, hidden, &gated_t)?;
-        Ok((updated, gate_sum / (b * t) as f32))
+        let (updated_2d, gates_1d) = engram_context_gate_fwd(ctx, &h_2d, &h_norm, &k_norm, &v_proj)?;
+        let mean_gate_t = mean_dim(ctx, &gates_1d, 0, false)?;
+        let mean_gate = mean_gate_t.to_f32_vec(ctx)?[0];
+        let updated = updated_2d.reshape(&[b as i64, t as i64, d as i64])?;
+        Ok((updated, mean_gate))
     }
 }
 
@@ -451,6 +471,16 @@ impl PortModule for EngramMemoryBlock {
         ctx: &ComputeContext,
         inputs: &TensorPacket,
     ) -> ComputeResult<TensorPacket> {
+        self.forward_ports_with_overlay(ctx, inputs, "", &NoopParamOverlay)
+    }
+
+    fn forward_ports_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<TensorPacket> {
         let hidden = inputs
             .get(Self::PORT_HIDDEN)
             .or_else(|| inputs.get(TensorPacket::PORT_INPUT))
@@ -463,7 +493,7 @@ impl PortModule for EngramMemoryBlock {
             .chunks_exact(4)
             .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u32)
             .collect();
-        let (out, _) = self.forward_engram(ctx, hidden, &ids)?;
+        let (out, _) = self.forward_engram_with_overlay(ctx, hidden, &ids, prefix, overlay)?;
         Ok(TensorPacket::single(TensorPacket::PORT_OUTPUT, out))
     }
 }

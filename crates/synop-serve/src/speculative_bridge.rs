@@ -1,18 +1,21 @@
-//! Layer 5 Bridge connecting L3 [`SpeculativeDrafter`] (`MTP` / `DFlash` / `DSpark`) and
-//! [`VerificationLengthScheduler`] directly into `synop-serve`'s [`SpecTreeCandidate`] and
-//! lossless rejection verification / KV+State rollback pipeline!
+//! Layer 5 Unified Speculative Adapter connecting L3 [`SpeculativeDrafter`] (`MTP` / `DFlash` /
+//! `DSpark`) and [`VerificationLengthScheduler`] directly into L5 [`SpecDraftStrategy`],
+//! [`SpecTreeCandidate`], and `ParamOverlay` (LoRA/QLoRA) verification/rollback!
 
 use std::sync::Arc;
 
 use synop_compute::ComputeContext;
-use synop_nn::{DraftContext, DraftProposal, NoopParamOverlay, SpeculativeDrafter, VerificationLengthScheduler};
+use synop_nn::{
+    DraftContext, DraftProposal, DrafterKind, NoopParamOverlay, ParamOverlay, SpeculativeDrafter,
+    VerificationLengthScheduler,
+};
 
 use crate::core::sched::{RequestId, SeqId, ServeError, ServeResult};
 use crate::core::state_and_online::StateSnapshotToken;
-use crate::exec::spec_and_lora::SpecTreeCandidate;
+use crate::exec::spec_and_lora::{SpecDraftStrategy, SpecTreeCandidate};
 
 /// Bridges any L3 [`SpeculativeDrafter`] (`MTP` / `DFlash` / `DSpark`) + [`VerificationLengthScheduler`]
-/// into L5 [`SpecTreeCandidate`] for `SpeculativeDecodeCoordinator` verification & rollback.
+/// into L5 [`SpecDraftStrategy`] and [`SpecTreeCandidate`] with full `ParamOverlay` propagation.
 pub struct FrontierSpeculativeBridge {
     pub drafter: Arc<dyn SpeculativeDrafter>,
     pub scheduler: Arc<dyn VerificationLengthScheduler>,
@@ -26,8 +29,28 @@ impl FrontierSpeculativeBridge {
         Self { drafter, scheduler }
     }
 
-    /// Executes the configured L3 drafter and builds a linear-chain [`SpecTreeCandidate`] per batch
-    /// entry along with the raw [`DraftProposal`] telemetry (pass count, confidences, verify length).
+    /// Returns the canonical L5 [`SpecDraftStrategy`] descriptor matching this drafter & scheduler.
+    pub fn strategy_descriptor(&self) -> SpecDraftStrategy {
+        match self.drafter.drafter_kind() {
+            DrafterKind::MtpChain => SpecDraftStrategy::MtpChain {
+                depth: self.drafter.max_draft_tokens().min(255).max(1) as u8,
+            },
+            DrafterKind::DFlashBlockDiffusion => SpecDraftStrategy::DFlashBlockDiffusion {
+                block_len: self.drafter.max_draft_tokens().max(1) as u16,
+                injected_layers: 1,
+            },
+            DrafterKind::DSparkConfidence => SpecDraftStrategy::DSparkConfidence {
+                min_draft_tokens: self.scheduler.min_draft_len().max(1) as u16,
+                max_draft_tokens: self
+                    .scheduler
+                    .max_draft_len()
+                    .min(self.drafter.max_draft_tokens())
+                    .max(1) as u16,
+            },
+        }
+    }
+
+    /// Executes the configured L3 drafter with a no-op overlay.
     pub fn draft_candidates(
         &self,
         ctx: &ComputeContext,
@@ -37,9 +60,36 @@ impl FrontierSpeculativeBridge {
         kv_lens_before: &[u32],
         state_snapshots: &[Option<StateSnapshotToken>],
     ) -> ServeResult<(Vec<SpecTreeCandidate>, DraftProposal, usize)> {
+        self.draft_candidates_with_overlay(
+            ctx,
+            draft_ctx,
+            req_ids,
+            seq_ids,
+            kv_lens_before,
+            state_snapshots,
+            "drafter",
+            &NoopParamOverlay,
+        )
+    }
+
+    /// Overlay-aware drafting propagating live LoRA/QLoRA/Adapter weights through the L3 drafter
+    /// and validating the resulting [`SpecDraftStrategy`] & [`SpecTreeCandidate`]s!
+    #[allow(clippy::too_many_arguments)]
+    pub fn draft_candidates_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        draft_ctx: &DraftContext,
+        req_ids: &[RequestId],
+        seq_ids: &[SeqId],
+        kv_lens_before: &[u32],
+        state_snapshots: &[Option<StateSnapshotToken>],
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ServeResult<(Vec<SpecTreeCandidate>, DraftProposal, usize)> {
+        self.strategy_descriptor().validate()?;
         let proposal = self
             .drafter
-            .propose_draft(ctx, draft_ctx, self.scheduler.as_ref(), "drafter", &NoopParamOverlay)
+            .propose_draft(ctx, draft_ctx, self.scheduler.as_ref(), prefix, overlay)
             .map_err(|e| ServeError::SpeculativeFailed(format!("L3 drafter failed: {e:?}")))?;
         let batch = proposal.draft_tokens.len();
         if req_ids.len() != batch

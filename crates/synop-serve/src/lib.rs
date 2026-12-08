@@ -58,9 +58,9 @@ pub use crate::exec::gov_and_transport::{
     TenantSlaPolicy, TokenStreamFrame, WeightHotSwapCoordinator, WeightSwapReceipt,
 };
 pub use crate::exec::pipeline::{
-    AutoregressivePipeline, DenoisingFlowPipeline, EncoderPipeline, EncoderPoolingMode,
-    PipelineKind, PipelineRegistry, RealtimeControlPipeline, ServingPipeline, ServingRequest,
-    ServingResponse, WorldRolloutPipeline,
+    AutoregressivePipeline, DenoisingFlowPipeline, DiscreteDiffusionMode,
+    DiscreteDiffusionPipeline, EncoderPipeline, EncoderPoolingMode, PipelineKind, PipelineRegistry,
+    RealtimeControlPipeline, ServingPipeline, ServingRequest, ServingResponse, WorldRolloutPipeline,
 };
 pub use crate::exec::serving_attn::{
     DecodeBucketStats, DecodeGraphBucketRunner, DefaultServingAttentionEngine, PagedDecodeRequest,

@@ -19,10 +19,13 @@ use std::sync::{Arc, Mutex};
 use synop_compute::{mean_dim, slice_dim, ComputeContext, DenseTensor};
 use synop_dtype::PhiloxKey;
 use synop_model::{
-    ActionSafetyBounds, AdapterId, ControlWindowSlot, DenoisingTrajectorySlot, ModelExecutor,
-    NetRole, TokenizerBackend, WorldLatentSlot,
+    ActionSafetyBounds, AdapterId, ControlWindowSlot, DenoisingTrajectorySlot,
+    DiscreteDiffusionStateSlot, ModelExecutor, NetRole, TokenizerBackend, WorldLatentSlot,
 };
-use synop_nn::{ActionConditionedDynamics, LinearAttention, NoiseFlowScheduler, TensorPacket};
+use synop_nn::{
+    ActionConditionedDynamics, DiscreteDiffusionScheduler, Embedding, LinearAttention,
+    NoiseFlowScheduler, TensorPacket,
+};
 
 use crate::core::decode::{
     LogitProcessorChain, SamplingParams, StatelessTokenSampler, StopCriteriaEvaluator, StopReason,
@@ -40,6 +43,7 @@ pub enum PipelineKind {
     Autoregressive,
     Encoder,
     DenoisingFlow,
+    DiscreteDiffusion,
     WorldRollout,
     RealtimeControl,
     Custom(&'static str),
@@ -962,6 +966,228 @@ impl ServingPipeline for RealtimeControlPipeline {
             deadline_met,
             safety_clamped: any_clamped,
             emergency_fallback: any_emergency,
+        })
+    }
+}
+
+// ============================================================================
+// 6. DiscreteDiffusionPipeline (`LLaDA` / `TiDAR` / `DiffusionGemma`)
+// ============================================================================
+
+/// Serving mode for [`DiscreteDiffusionPipeline`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscreteDiffusionMode {
+    /// Full-Bidirectional or Semi-AR Block Masked Diffusion (`LLaDA`, `DiffusionGemma`).
+    MaskedRemasking,
+    /// `TiDAR` 1-Pass Dual Autoregressive-Verify + Parallel-Diffusion-Draft serving.
+    TiDarHybridDual { draft_block_len: usize },
+}
+
+/// First-class Layer 5 [`ServingPipeline`] for Discrete Diffusion Language Models
+/// (`LLaDA`, `TiDAR`, `DiffusionGemma`) powered by L3 [`DiscreteDiffusionScheduler`],
+/// L4 [`ModelExecutor`] (with full `AdapterId` Multi-LoRA overlay propagation!) &
+/// [`DiscreteDiffusionStateSlot`], and L5 [`LockFreeHdrHistogram`] telemetry.
+pub struct DiscreteDiffusionPipeline {
+    runtime: Arc<dyn ModelExecutor>,
+    embed: Embedding,
+    scheduler: DiscreteDiffusionScheduler,
+    mode: DiscreteDiffusionMode,
+    tokenizer: Option<Arc<dyn TokenizerBackend>>,
+    gen_len: usize,
+    last_state: Mutex<Option<DiscreteDiffusionStateSlot>>,
+    latency_hist: LockFreeHdrHistogram,
+}
+
+impl DiscreteDiffusionPipeline {
+    pub fn new(
+        runtime: Arc<dyn ModelExecutor>,
+        embed: Embedding,
+        scheduler: DiscreteDiffusionScheduler,
+        mode: DiscreteDiffusionMode,
+        gen_len: usize,
+        tokenizer: Option<Arc<dyn TokenizerBackend>>,
+    ) -> Self {
+        Self {
+            runtime,
+            embed,
+            scheduler,
+            mode,
+            tokenizer,
+            gen_len: gen_len.max(1),
+            last_state: Mutex::new(None),
+            latency_hist: LockFreeHdrHistogram::new(),
+        }
+    }
+
+    pub fn last_state(&self) -> Option<DiscreteDiffusionStateSlot> {
+        self.last_state.lock().unwrap().clone()
+    }
+
+    pub fn latency_histogram(&self) -> &LockFreeHdrHistogram {
+        &self.latency_hist
+    }
+}
+
+impl ServingPipeline for DiscreteDiffusionPipeline {
+    fn name(&self) -> &'static str {
+        "discrete_diffusion_dlm"
+    }
+
+    fn kind(&self) -> PipelineKind {
+        PipelineKind::DiscreteDiffusion
+    }
+
+    fn execute(
+        &self,
+        ctx: &ComputeContext,
+        req: &ServingRequest,
+    ) -> ServeResult<ServingResponse> {
+        let t0 = monotonic_now_ns();
+        let prompt_tokens: Vec<u32> = if !req.prompt_tokens.is_empty() {
+            req.prompt_tokens.clone()
+        } else if let (Some(tok), Some(txt)) = (&self.tokenizer, &req.prompt_text) {
+            tok.encode(txt, false).map_err(ServeError::Model)?
+        } else {
+            vec![1, 2, 3, 4]
+        };
+
+        let steps = req.max_steps.max(1);
+        let prompt_len = prompt_tokens.len();
+        let mut state = DiscreteDiffusionStateSlot::new(
+            &prompt_tokens,
+            self.gen_len,
+            self.scheduler.mask_token_id,
+            steps as u32,
+            ctx.device().handle(),
+        )?;
+
+        let mut last_outs = BTreeMap::new();
+        let mut steps_executed = 0usize;
+
+        match self.mode {
+            DiscreteDiffusionMode::MaskedRemasking => {
+                let mut cur_batch = vec![state.token_ids.clone()];
+                for step in 0..steps {
+                    let s = cur_batch[0].len();
+                    let ids_i32: Vec<i32> = cur_batch[0].iter().map(|&u| u as i32).collect();
+                    let ids_t = synop_compute::i32_tensor_from_slice(ctx, &[1, s as i64], &ids_i32)
+                        .map_err(ServeError::Compute)?;
+                    let emb = self.embed.forward_infer(ctx, &ids_t).map_err(ServeError::Compute)?;
+                    let mut in_map = BTreeMap::new();
+                    in_map.insert(NetRole::BACKBONE, TensorPacket::single(TensorPacket::PORT_INPUT, emb));
+                    let outs = self
+                        .runtime
+                        .forward_dag_ports_for_adapter(ctx, &in_map, req.adapter_id)?;
+                    let logits = outs[&NetRole::LM_HEAD]
+                        .require(TensorPacket::PORT_OUTPUT)
+                        .map_err(ServeError::Compute)?;
+                    let outcome = self
+                        .scheduler
+                        .reverse_unmask_step(
+                            ctx,
+                            logits,
+                            &cur_batch,
+                            prompt_len,
+                            step,
+                            steps,
+                            req.seed,
+                        )
+                        .map_err(ServeError::Compute)?;
+                    cur_batch = outcome.next_tokens;
+                    state.token_ids = cur_batch[0].clone();
+                    state.confidences = outcome.confidences[0].clone();
+                    state.mask_flags = state
+                        .token_ids
+                        .iter()
+                        .map(|&t| t == self.scheduler.mask_token_id)
+                        .collect();
+                    state.step_idx = (step + 1) as u32;
+                    last_outs = outs;
+                    steps_executed = step + 1;
+                    if outcome.remaining_masks_total == 0 {
+                        break;
+                    }
+                }
+            }
+            DiscreteDiffusionMode::TiDarHybridDual { draft_block_len } => {
+                let blk = draft_block_len.max(1);
+                let mut prefix = prompt_tokens.clone();
+                let mut prev_draft = vec![self.scheduler.mask_token_id; blk];
+                let mut prev_probs = vec![0.5f32; blk];
+                for step in 0..steps {
+                    // Build 1-pass TiDAR hybrid sequence: `[clean prefix | masked suffix block(blk)]`.
+                    let mut seq = prefix.clone();
+                    seq.extend(core::iter::repeat(self.scheduler.mask_token_id).take(blk));
+                    let s = seq.len();
+                    let ids_i32: Vec<i32> = seq.iter().map(|&u| u as i32).collect();
+                    let ids_t = synop_compute::i32_tensor_from_slice(ctx, &[1, s as i64], &ids_i32)
+                        .map_err(ServeError::Compute)?;
+                    let emb = self.embed.forward_infer(ctx, &ids_t).map_err(ServeError::Compute)?;
+                    let mut in_map = BTreeMap::new();
+                    in_map.insert(NetRole::BACKBONE, TensorPacket::single(TensorPacket::PORT_INPUT, emb));
+                    let outs = self
+                        .runtime
+                        .forward_dag_ports_for_adapter(ctx, &in_map, req.adapter_id)?;
+                    let logits = outs[&NetRole::LM_HEAD]
+                        .require(TensorPacket::PORT_OUTPUT)
+                        .map_err(ServeError::Compute)?;
+                    let dual = self
+                        .scheduler
+                        .tidar_verify_and_draft_step(
+                            ctx,
+                            logits,
+                            &prev_draft,
+                            &prev_probs,
+                            prefix.len(),
+                            req.seed ^ (step as u64 + 1),
+                        )
+                        .map_err(ServeError::Compute)?;
+                    prefix.extend_from_slice(&dual.committed_tokens);
+                    prev_draft = dual.next_draft_block;
+                    prev_probs = dual.next_draft_confidences;
+                    state.token_ids = prefix.clone();
+                    state.committed_prefix_len = prefix.len();
+                    state.kv_block_cursor = prefix.len();
+                    state.mask_flags = vec![false; prefix.len()];
+                    state.confidences = vec![1.0f32; prefix.len()];
+                    state.step_idx = (step + 1) as u32;
+                    last_outs = outs;
+                    steps_executed = step + 1;
+                    if prefix.len() >= prompt_len + self.gen_len {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let generated = if state.token_ids.len() > prompt_len {
+            state.token_ids[prompt_len..].to_vec()
+        } else {
+            Vec::new()
+        };
+        let decoded_text = if let Some(ref tok) = self.tokenizer {
+            Some(tok.decode(&generated, true).map_err(ServeError::Model)?)
+        } else {
+            None
+        };
+        *self.last_state.lock().unwrap() = Some(state);
+
+        let latency_us = monotonic_now_ns().saturating_sub(t0) / 1_000;
+        self.latency_hist.record_us(latency_us);
+        let deadline_met = req.deadline_us.map_or(true, |d| latency_us <= d);
+
+        Ok(ServingResponse {
+            request_id: req.request_id,
+            pipeline_kind: PipelineKind::DiscreteDiffusion,
+            generated_tokens: generated,
+            decoded_text,
+            outputs: last_outs,
+            trajectory: Vec::new(),
+            steps_executed,
+            latency_us,
+            deadline_met,
+            safety_clamped: false,
+            emergency_fallback: false,
         })
     }
 }

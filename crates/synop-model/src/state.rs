@@ -64,6 +64,7 @@ pub enum ModelStateSlotKind {
     WorldLatent = 4,
     ControlWindow = 5,
     DenoisingTrajectory = 6,
+    DiscreteDiffusion = 7,
     Custom = 255,
 }
 
@@ -538,6 +539,62 @@ impl DenoisingTrajectorySlot {
     }
 }
 
+/// Discrete Diffusion Language Model (`LLaDA` / `TiDAR` / `DiffusionGemma`) CoW runtime state slot:
+/// tracks current token buffer, remaining `[MASK]` flags, per-position confidences, committed AR
+/// prefix length (for TiDAR/DiffusionGemma KV-cache reuse), and step counter.
+#[derive(Clone, Debug)]
+pub struct DiscreteDiffusionStateSlot {
+    pub token_ids: Vec<u32>,
+    pub mask_flags: Vec<bool>,
+    pub confidences: Vec<f32>,
+    pub mask_token_id: u32,
+    pub committed_prefix_len: usize,
+    pub kv_block_cursor: usize,
+    pub step_idx: u32,
+    pub total_steps: u32,
+    pub device: DeviceHandle,
+}
+
+impl DiscreteDiffusionStateSlot {
+    pub fn new(
+        prompt_tokens: &[u32],
+        gen_len: usize,
+        mask_token_id: u32,
+        total_steps: u32,
+        device: DeviceHandle,
+    ) -> ModelResult<Self> {
+        if total_steps == 0 {
+            return Err(ModelError::InvalidArgument(
+                "DiscreteDiffusionStateSlot total_steps must be > 0",
+            ));
+        }
+        let mut token_ids = prompt_tokens.to_vec();
+        token_ids.resize(prompt_tokens.len() + gen_len, mask_token_id);
+        let mut mask_flags = vec![false; prompt_tokens.len()];
+        mask_flags.resize(prompt_tokens.len() + gen_len, true);
+        let confidences = vec![1.0f32; prompt_tokens.len() + gen_len];
+        Ok(Self {
+            token_ids,
+            mask_flags,
+            confidences,
+            mask_token_id,
+            committed_prefix_len: prompt_tokens.len(),
+            kv_block_cursor: prompt_tokens.len(),
+            step_idx: 0,
+            total_steps,
+            device,
+        })
+    }
+
+    pub fn device(&self) -> DeviceHandle {
+        self.device
+    }
+
+    pub fn remaining_masks(&self) -> usize {
+        self.mask_flags.iter().filter(|&&m| m).count()
+    }
+}
+
 /// Strictly non-training runtime state slots (0 Optimizer / 0 EMA — INV-5) + open `Custom` SPI.
 #[derive(Clone)]
 pub enum ModelStateSlot {
@@ -548,6 +605,7 @@ pub enum ModelStateSlot {
     WorldLatent(WorldLatentSlot),
     ControlWindow(ControlWindowSlot),
     DenoisingTrajectory(DenoisingTrajectorySlot),
+    DiscreteDiffusion(DiscreteDiffusionStateSlot),
     Custom(Arc<dyn RuntimeStatePayload>),
 }
 
@@ -561,6 +619,7 @@ impl ModelStateSlot {
             Self::WorldLatent(_) => ModelStateSlotKind::WorldLatent,
             Self::ControlWindow(_) => ModelStateSlotKind::ControlWindow,
             Self::DenoisingTrajectory(_) => ModelStateSlotKind::DenoisingTrajectory,
+            Self::DiscreteDiffusion(_) => ModelStateSlotKind::DiscreteDiffusion,
             Self::Custom(_) => ModelStateSlotKind::Custom,
         }
     }
@@ -574,6 +633,7 @@ impl ModelStateSlot {
             Self::WorldLatent(w) => Ok(w.device()),
             Self::ControlWindow(c) => Ok(c.device()),
             Self::DenoisingTrajectory(d) => Ok(d.device()),
+            Self::DiscreteDiffusion(d) => Ok(d.device()),
             Self::Custom(c) => Ok(c.device()),
         }
     }
@@ -586,6 +646,7 @@ impl ModelStateSlot {
             | Self::WorldLatent(_)
             | Self::ControlWindow(_)
             | Self::DenoisingTrajectory(_)
+            | Self::DiscreteDiffusion(_)
             | Self::Custom(_) => Ok(()),
             Self::CalibrationAndStats(c) => {
                 let _ = c.device()?;
@@ -640,6 +701,13 @@ impl ModelStateSlot {
         match self {
             Self::DenoisingTrajectory(d) => Ok(d),
             _ => Err(ModelError::StateSlotMismatch("expected DenoisingTrajectory slot")),
+        }
+    }
+
+    pub fn as_discrete_diffusion(&self) -> ModelResult<&DiscreteDiffusionStateSlot> {
+        match self {
+            Self::DiscreteDiffusion(d) => Ok(d),
+            _ => Err(ModelError::StateSlotMismatch("expected DiscreteDiffusion slot")),
         }
     }
 
@@ -847,6 +915,9 @@ impl ModelStateContainer {
                         }
                         ModelStateSlot::DenoisingTrajectory(d) => {
                             ModelStateSlot::DenoisingTrajectory(d.deep_clone(ctx)?)
+                        }
+                        ModelStateSlot::DiscreteDiffusion(d) => {
+                            ModelStateSlot::DiscreteDiffusion(d.clone())
                         }
                         ModelStateSlot::Custom(c) => {
                             ModelStateSlot::Custom(c.deep_detach(ctx)?)

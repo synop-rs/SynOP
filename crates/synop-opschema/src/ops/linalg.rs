@@ -20,6 +20,9 @@ pub mod opcodes {
     pub const DECOMP_EXACT: OpCode = OpCode(0x0204);
     pub const EINSUM: OpCode = OpCode(0x0205);
     pub const SPECTRAL_LINALG: OpCode = OpCode(0x0206);
+    pub const MSA2_SPARSE_ATTN: OpCode = OpCode(0x0207);
+    pub const BLOCK_DIFFUSION_ATTN: OpCode = OpCode(0x0208);
+    pub const MHC_BRANCH_MIX: OpCode = OpCode(0x0209);
 }
 
 #[repr(C)]
@@ -279,6 +282,62 @@ impl LinalgMetaRule {
         }
         Ok(())
     }
+
+    /// MSA2 Shared-KV Rotary-Free Value Sparse Attention:
+    /// `q[B, H_q, S_q, d_h]`, `kv_shared[B, S_k, d_h]`, `topk_blocks[B, S_q, K]` -> `(out[B, H_q, S_q, d_v], lse[B, H_q, S_q])`.
+    pub fn infer_msa2_sparse_attn(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let q = *ctx.input(0)?;
+        let kv = *ctx.input(1)?;
+        let topk = *ctx.input(2)?;
+        if q.shape.rank() != 4 || kv.shape.rank() != 3 || topk.shape.rank() != 3 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 4,
+                actual: q.shape.rank(),
+            });
+        }
+        let b = ctx.resolver.guard_equal(q.shape.dims[0], kv.shape.dims[0])?;
+        let b = ctx.resolver.guard_equal(b, topk.shape.dims[0])?;
+        let s_q = ctx.resolver.guard_equal(q.shape.dims[2], topk.shape.dims[1])?;
+        let d_h = ctx.resolver.guard_equal(q.shape.dims[3], kv.shape.dims[2])?;
+        let d_r = ctx.attr_i64_or("rotary_dim", 0)?;
+        let d_v = if d_r > 0 {
+            ctx.resolver.sub(d_h, SymDim::concrete(d_r)?)?
+        } else {
+            d_h
+        };
+        let out_shape = TensorShapeSpec::from_slice(&[b, q.shape.dims[1], s_q, d_v])?;
+        ctx.push_output(TensorMetaSpec::new(
+            out_shape,
+            q.format,
+            LayoutContract::Contiguous,
+        ))?;
+        let lse_shape = TensorShapeSpec::from_slice(&[b, q.shape.dims[1], s_q])?;
+        ctx.push_output(TensorMetaSpec::dense(
+            lse_shape,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))
+    }
+
+    /// Multi-Branch Manifold Hyper-Connection mixing:
+    /// `streams[N, n_branches, D]`, `sublayer_out[N, D]`, `h[n_branches, n_branches]`, `beta[n_branches]` -> `streams_next[N, n_branches, D]`.
+    pub fn infer_mhc_branch_mix(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let streams = *ctx.input(0)?;
+        let sub = *ctx.input(1)?;
+        if streams.shape.rank() != 3 || sub.shape.rank() != 2 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 3,
+                actual: streams.shape.rank(),
+            });
+        }
+        let _n = ctx.resolver.guard_equal(streams.shape.dims[0], sub.shape.dims[0])?;
+        let _d = ctx.resolver.guard_equal(streams.shape.dims[2], sub.shape.dims[1])?;
+        ctx.push_output(TensorMetaSpec::new(
+            streams.shape,
+            streams.format,
+            LayoutContract::Contiguous,
+        ))
+    }
 }
 
 impl OpMeta for LinalgMetaRule {
@@ -293,7 +352,9 @@ impl OpMeta for LinalgMetaRule {
     fn infer_meta(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
         match ctx.opcode {
             opcodes::CONV_ND => Self::infer_conv_nd(ctx),
-            opcodes::SDPA => Self::infer_sdpa(ctx),
+            opcodes::SDPA | opcodes::BLOCK_DIFFUSION_ATTN => Self::infer_sdpa(ctx),
+            opcodes::MSA2_SPARSE_ATTN => Self::infer_msa2_sparse_attn(ctx),
+            opcodes::MHC_BRANCH_MIX => Self::infer_mhc_branch_mix(ctx),
             _ => Self::infer_matmul(ctx),
         }
     }

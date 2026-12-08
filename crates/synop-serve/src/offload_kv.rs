@@ -10,7 +10,8 @@
 use std::collections::{HashMap, VecDeque};
 
 use synop_compute::{ComputeContext, DenseTensor};
-use synop_dtype::{ScalarCodec, F8E4M3};
+use synop_dtype::{ScalarCodec, ScalarDType, F8E4M3};
+use synop_hal::CopyEndpoint;
 
 use crate::core::sched::{ServeError, ServeResult};
 
@@ -222,20 +223,28 @@ impl OffloadedSparseKvPrefetcher {
                 self.pending_tickets.pop_front();
             }
         }
-        let mut combined = Vec::with_capacity(block_ids.len() * self.block_tokens * self.head_dim);
-        for &bid in block_ids {
+        // Device-to-Device direct assembly (ZERO host `to_f32_vec` roundtrip!).
+        let out = DenseTensor::allocate(
+            ctx,
+            &[(block_ids.len() * self.block_tokens) as i64, self.head_dim as i64],
+            ScalarDType::F32,
+        )
+        .map_err(ServeError::Compute)?;
+        let block_bytes = self.block_tokens * self.head_dim * core::mem::size_of::<f32>();
+        for (i, &bid) in block_ids.iter().enumerate() {
             let t = self.hbm_cache.get(&(layer_idx, bid)).ok_or(
                 ServeError::InvalidPageRange("prefetched block missing from HBM cache"),
             )?;
-            let host = t.to_f32_vec(ctx).map_err(ServeError::Compute)?;
-            combined.extend_from_slice(&host);
+            ctx.device()
+                .copy_async(
+                    ctx.stream().as_ref(),
+                    CopyEndpoint::device_buf(t.buffer(), 0),
+                    CopyEndpoint::device_buf(out.buffer(), i * block_bytes),
+                    block_bytes,
+                )
+                .map_err(|e| ServeError::Compute(synop_compute::ComputeError::Hal(e)))?;
         }
-        DenseTensor::from_f32_slice(
-            ctx,
-            &[(block_ids.len() * self.block_tokens) as i64, self.head_dim as i64],
-            &combined,
-        )
-        .map_err(ServeError::Compute)
+        Ok(out)
     }
 
     pub fn stats(&self) -> OffloadPrefetchStats {

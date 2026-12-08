@@ -43,19 +43,19 @@ pub use precision::{
 };
 pub use recipe::{
     ArchitectureRegistry, BuiltArchitecture, CausalGqaDecoderRecipe, DeepSeekMlaRecipe,
-    DeepSeekV4Recipe, DiffusionFlowDiTRecipe, FrontierCompositeLayer, FrontierCompositeStack,
-    HNetRecipe, HfConfig, HybridSsmRecipe, KimiK3Recipe, LinearAttentionHybridRecipe,
-    LoopedTransformerRecipe, MiniMaxM4Msa2Recipe, ModelArchitectureRecipe,
-    MultilingualEncDecRecipe, MultilingualEncoderRecipe, MultimodalVlmRecipe,
-    NemotronLatentMoeRecipe, PhysicalVlaRecipe, Qwen4FrontierRecipe, RaonHelmertMhcRecipe,
-    WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
+    DeepSeekV4Recipe, DiffusionFlowDiTRecipe, DiffusionGemmaRecipe, FrontierCompositeLayer,
+    FrontierCompositeStack, HNetRecipe, HfConfig, HybridSsmRecipe, KimiK3Recipe, LLaDARecipe,
+    LinearAttentionHybridRecipe, LoopedTransformerRecipe, MiniMaxM4Msa2Recipe,
+    ModelArchitectureRecipe, MultilingualEncDecRecipe, MultilingualEncoderRecipe,
+    MultimodalVlmRecipe, NemotronLatentMoeRecipe, PhysicalVlaRecipe, Qwen4FrontierRecipe,
+    RaonHelmertMhcRecipe, TiDARRecipe, WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
 };
 pub use runtime::{BoundModelRuntime, ModelExecutor};
 pub use state::{
-    CalibrationStatsSlot, ControlWindowSlot, DenoisingTrajectorySlot, KvCacheStateRef,
-    ModelStateContainer, ModelStateSlot, ModelStateSlotKind, RuntimeStatePayload, SpikingStateSlot,
-    SsmRecurrentState, StateBank, StateBranchId, StateEpochStamp, StateForkPolicy, StateSlotId,
-    StateSlotKey, WorldLatentSlot,
+    CalibrationStatsSlot, ControlWindowSlot, DenoisingTrajectorySlot, DiscreteDiffusionStateSlot,
+    KvCacheStateRef, ModelStateContainer, ModelStateSlot, ModelStateSlotKind, RuntimeStatePayload,
+    SpikingStateSlot, SsmRecurrentState, StateBank, StateBranchId, StateEpochStamp,
+    StateForkPolicy, StateSlotId, StateSlotKey, WorldLatentSlot,
 };
 pub use tokenizer::{
     gpt2_byte_to_unicode, ByteLevelBpeTokenizer, SpecialTokenIds, TokenizerBackend,

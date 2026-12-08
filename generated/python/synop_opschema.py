@@ -4,7 +4,7 @@ import ctypes
 from enum import IntEnum, IntFlag
 
 SCHEMA_ABI_VERSION: int = 0x00010300
-CORE_OP_COUNT: int = 46
+CORE_OP_COUNT: int = 53
 
 class DeviceKind(IntEnum):
     INVALID = 0
@@ -58,6 +58,9 @@ class OpCode(IntEnum):
     MATMUL = 0x0200
     CONV_ND = 0x0202
     SDPA = 0x0203
+    MSA2_SPARSE_ATTN = 0x0207
+    BLOCK_DIFFUSION_ATTN = 0x0208
+    MHC_BRANCH_MIX = 0x0209
     QUANTIZE_BLOCK = 0x0300
     DEQUANTIZE = 0x0301
     SCALED_MATMUL = 0x0302
@@ -69,6 +72,8 @@ class OpCode(IntEnum):
     PERMUTE = 0x0501
     SLICE = 0x0502
     NONZERO = 0x0507
+    MOE_TOPK_PERMUTE = 0x0508
+    MOE_UNPERMUTE_COMBINE = 0x0509
     SPMM = 0x0600
     SDDMM = 0x0601
     KNN = 0x0700
@@ -84,8 +89,10 @@ class OpCode(IntEnum):
     RADIX_SORT = 0x0C00
     TOPK = 0x0C02
     BOX_NMS = 0x0C03
+    DLM_REMASK_STEP = 0x0C05
     EMBEDDING_LOOKUP = 0x0D00
     RAGGED_EMBEDDING_BAG = 0x0D01
+    ENGRAM_MULTIHEAD_LOOKUP = 0x0D02
     OOT_BASE = 0x8000
 
 class DeviceHandle(ctypes.Structure):
@@ -169,6 +176,9 @@ OP_META_REGISTRY: dict[int, tuple[str, int, int, int, int]] = {
     0x0200: ("core::matmul", 3, 2, 1, 0x00000201),
     0x0202: ("core::conv_nd", 3, 2, 1, 0x00010001),
     0x0203: ("core::sdpa", 3, 3, 2, 0x00000081),
+    0x0207: ("core::msa2_sparse_attn", 3, 3, 2, 0x00000201),
+    0x0208: ("core::block_diffusion_attn", 3, 3, 2, 0x00000201),
+    0x0209: ("core::mhc_branch_mix", 3, 4, 1, 0x00000001),
     0x0300: ("core::quantize_block", 4, 1, 1, 0x00000201),
     0x0301: ("core::dequantize", 4, 1, 1, 0x00000201),
     0x0302: ("core::scaled_matmul", 4, 2, 1, 0x00000201),
@@ -180,6 +190,8 @@ OP_META_REGISTRY: dict[int, tuple[str, int, int, int, int]] = {
     0x0501: ("core::permute", 6, 1, 1, 0x00000009),
     0x0502: ("core::slice", 6, 1, 1, 0x00000009),
     0x0507: ("core::nonzero", 6, 1, 1, 0x00000011),
+    0x0508: ("core::moe_topk_permute", 6, 2, 1, 0x00004001),
+    0x0509: ("core::moe_unpermute_combine", 6, 3, 1, 0x00004001),
     0x0600: ("core::spmm", 7, 3, 1, 0x00004801),
     0x0601: ("core::sddmm", 7, 4, 1, 0x00004801),
     0x0700: ("core::knn", 8, 2, 2, 0x0000C001),
@@ -195,6 +207,8 @@ OP_META_REGISTRY: dict[int, tuple[str, int, int, int, int]] = {
     0x0C00: ("core::radix_sort", 13, 1, 2, 0x00000081),
     0x0C02: ("core::topk", 13, 1, 2, 0x00000081),
     0x0C03: ("core::box_nms", 13, 2, 1, 0x00000011),
+    0x0C05: ("core::dlm_remask_step", 13, 2, 2, 0x00000041),
     0x0D00: ("core::embedding_lookup", 14, 2, 1, 0x00004001),
     0x0D01: ("core::ragged_embedding_bag", 14, 3, 1, 0x00004001),
+    0x0D02: ("core::engram_multihead_lookup", 14, 2, 1, 0x00004001),
 }

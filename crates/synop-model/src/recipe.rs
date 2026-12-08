@@ -324,6 +324,10 @@ impl ArchitectureRegistry {
         reg.register(Arc::new(KimiK3Recipe));
         reg.register(Arc::new(RaonHelmertMhcRecipe));
         reg.register(Arc::new(NemotronLatentMoeRecipe));
+        // Discrete Diffusion Language Model (DLM) Frontier Recipes (19-21)
+        reg.register(Arc::new(LLaDARecipe));
+        reg.register(Arc::new(TiDARRecipe));
+        reg.register(Arc::new(DiffusionGemmaRecipe));
         reg
     }
 
@@ -1398,7 +1402,9 @@ impl Module for FrontierCompositeStack {
         let mut out = Vec::new();
         for l in &self.layers {
             out.extend(l.mixer.param_refs());
+            out.extend(l.conn_attn.connection_param_refs());
             out.extend(l.moe.param_refs());
+            out.extend(l.conn_ffn.connection_param_refs());
             if let Some(ref eng) = l.engram {
                 out.extend(eng.param_refs());
             }
@@ -1426,7 +1432,15 @@ impl Module for FrontierCompositeStack {
         let mut out = Vec::new();
         for (i, l) in self.layers.iter().enumerate() {
             out.extend(l.mixer.named_parameters(&format!("{p}layers.{i}.mixer")));
+            out.extend(
+                l.conn_attn
+                    .connection_named_parameters(&format!("{p}layers.{i}.conn_attn")),
+            );
             out.extend(l.moe.named_parameters(&format!("{p}layers.{i}.moe")));
+            out.extend(
+                l.conn_ffn
+                    .connection_named_parameters(&format!("{p}layers.{i}.conn_ffn")),
+            );
             if let Some(ref eng) = l.engram {
                 out.extend(eng.named_parameters(&format!("{p}layers.{i}.engram")));
             }
@@ -1478,6 +1492,12 @@ impl PortModule for FrontierCompositeStack {
             Vec::with_capacity(self.layers.len() + 1);
         lookahead_ring.push(x0.clone());
 
+        let lp = if prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{prefix}.")
+        };
+
         for (idx, layer) in self.layers.iter().enumerate() {
             let attn_in = layer.conn_attn.prepare_sublayer_input(ctx, &state)?;
             let mut pkt = TensorPacket::single(TensorPacket::PORT_INPUT, attn_in);
@@ -1488,7 +1508,7 @@ impl PortModule for FrontierCompositeStack {
                 ctx,
                 &pkt,
                 None,
-                &format!("{prefix}.layers.{idx}.mixer"),
+                &format!("{lp}layers.{idx}.mixer"),
                 overlay,
             )?;
             let attn_out = out_pkt
@@ -1496,18 +1516,58 @@ impl PortModule for FrontierCompositeStack {
                 .ok_or(synop_compute::ComputeError::InvalidArgument(
                     "mixer missing output port",
                 ))?;
-            state = layer.conn_attn.merge_sublayer_output(ctx, &state, attn_out)?;
+            state = layer.conn_attn.merge_sublayer_output_with_overlay(
+                ctx,
+                &state,
+                attn_out,
+                &format!("{lp}layers.{idx}.conn_attn"),
+                overlay,
+            )?;
 
+            // Actually inject Engram conditional memory delta into the active residual stream!
             if let Some(ref engram) = layer.engram {
-                let cur_h = layer.conn_attn.collapse_to_single(ctx, &state)?;
+                let cur_h = layer.conn_attn.prepare_sublayer_input(ctx, &state)?;
                 let n_tok = cur_h.dims()[0] * cur_h.dims()[1];
-                let token_ids: Vec<u32> = (0..n_tok).map(|t| (t as u32 % 128) + 1).collect();
-                let (_eng_out, _) = engram.forward_engram(ctx, &cur_h, &token_ids)?;
+                let token_ids: Vec<u32> = if let Some(tid_t) = inputs.get(EngramMemoryBlock::PORT_TOKEN_IDS) {
+                    tid_t
+                        .to_raw_bytes(ctx)?
+                        .chunks_exact(4)
+                        .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u32)
+                        .collect()
+                } else {
+                    (0..n_tok).map(|t| (t as u32 % 128) + 1).collect()
+                };
+                let (eng_updated, _) = engram.forward_engram_with_overlay(
+                    ctx,
+                    &cur_h,
+                    &token_ids,
+                    &format!("{lp}layers.{idx}.engram"),
+                    overlay,
+                )?;
+                let eng_delta = synop_compute::sub(ctx, &eng_updated, &cur_h)?;
+                state = layer.conn_attn.merge_sublayer_output_with_overlay(
+                    ctx,
+                    &state,
+                    &eng_delta,
+                    &format!("{lp}layers.{idx}.conn_attn"),
+                    overlay,
+                )?;
             }
 
             let ffn_in = layer.conn_ffn.prepare_sublayer_input(ctx, &state)?;
-            let (ffn_out, _) = layer.moe.forward_moe(ctx, &ffn_in)?;
-            state = layer.conn_ffn.merge_sublayer_output(ctx, &state, &ffn_out)?;
+            let (ffn_out, _) = layer.moe.forward_moe_with_overlay(
+                ctx,
+                &ffn_in,
+                &format!("{lp}layers.{idx}.moe"),
+                overlay,
+            )?;
+            state = layer.conn_ffn.merge_sublayer_output_with_overlay(
+                ctx,
+                &state,
+                &ffn_out,
+                &format!("{lp}layers.{idx}.conn_ffn"),
+                overlay,
+            )?;
 
             lookahead_ring.push(layer.conn_ffn.collapse_to_single(ctx, &state)?);
         }
@@ -2011,6 +2071,186 @@ impl ModelArchitectureRecipe for NemotronLatentMoeRecipe {
                 ctx,
                 default_frontier_moe_cfg(cfg, Some(d_latent)),
                 seed ^ ((i as u64 + 50) * 0x29),
+            )?;
+            layers.push(FrontierCompositeLayer {
+                mixer,
+                moe,
+                conn_attn: Arc::new(StandardResidual),
+                conn_ffn: Arc::new(StandardResidual),
+                engram: None,
+            });
+        }
+        build_frontier_instance(
+            ctx,
+            cfg,
+            FrontierCompositeStack {
+                layers,
+                num_branches: 1,
+                use_block_history: false,
+                use_two_layer_lookahead: false,
+            },
+            self.family_name(),
+            seed,
+        )
+    }
+}
+
+/// 19. LLaDA / Dream Bidirectional Masked Discrete Diffusion LLM Recipe (`llada`, `llada_moe`, `dream`):
+/// Full-Bidirectional GQA (`AttentionMaskMode::Bidirectional`) + RoPE + `UniversalMoeBlock` / FFN.
+pub struct LLaDARecipe;
+
+impl ModelArchitectureRecipe for LLaDARecipe {
+    fn family_name(&self) -> &'static str {
+        "llada_discrete_diffusion"
+    }
+
+    fn supported_model_types(&self) -> &[&'static str] {
+        &["llada", "llada_moe", "dream"]
+    }
+
+    fn build(&self, ctx: &ComputeContext, cfg: &HfConfig, seed: u64) -> ModelResult<BuiltArchitecture> {
+        let mut rng = SplitMix64::new(seed ^ 0x11AD);
+        let d = cfg.hidden_size;
+        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let mut layers = Vec::with_capacity(n_layers);
+        for i in 0..n_layers {
+            let mut attn_cfg = UniversalAttentionConfig::causal_gqa(
+                d,
+                cfg.num_attention_heads,
+                cfg.num_key_value_heads,
+                cfg.rope_theta,
+            );
+            attn_cfg.mask_mode = AttentionMaskMode::Bidirectional;
+            let mixer: Arc<dyn SequenceMixer> =
+                Arc::new(UniversalAttention::new_gqa(ctx, &attn_cfg, &mut rng)?);
+            let moe = UniversalMoeBlock::new(
+                ctx,
+                default_frontier_moe_cfg(cfg, None),
+                seed ^ ((i as u64 + 60) * 0x2F),
+            )?;
+            layers.push(FrontierCompositeLayer {
+                mixer,
+                moe,
+                conn_attn: Arc::new(StandardResidual),
+                conn_ffn: Arc::new(StandardResidual),
+                engram: None,
+            });
+        }
+        build_frontier_instance(
+            ctx,
+            cfg,
+            FrontierCompositeStack {
+                layers,
+                num_branches: 1,
+                use_block_history: false,
+                use_two_layer_lookahead: false,
+            },
+            self.family_name(),
+            seed,
+        )
+    }
+}
+
+/// 20. TiDAR ("Think in Diffusion, Talk in Autoregression") Hybrid Recipe (`tidar`, `tidar_hybrid`):
+/// Uses `AttentionMaskMode::HybridPrefixBidirectional { prefix_len, block_len }` so ONE forward
+/// pass simultaneously performs causal AR verification on the clean prefix AND bidirectional
+/// block diffusion drafting on the suffix!
+pub struct TiDARRecipe;
+
+impl ModelArchitectureRecipe for TiDARRecipe {
+    fn family_name(&self) -> &'static str {
+        "tidar_hybrid_dlm"
+    }
+
+    fn supported_model_types(&self) -> &[&'static str] {
+        &["tidar", "tidar_hybrid"]
+    }
+
+    fn build(&self, ctx: &ComputeContext, cfg: &HfConfig, seed: u64) -> ModelResult<BuiltArchitecture> {
+        let mut rng = SplitMix64::new(seed ^ 0x71DA);
+        let d = cfg.hidden_size;
+        let prefix_len = cfg.raw.get_usize("tidar_prefix_len").unwrap_or(4);
+        let block_len = cfg.raw.get_usize("tidar_block_len").unwrap_or(4).max(1);
+        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let mut layers = Vec::with_capacity(n_layers);
+        for i in 0..n_layers {
+            let mut attn_cfg = UniversalAttentionConfig::causal_gqa(
+                d,
+                cfg.num_attention_heads,
+                cfg.num_key_value_heads,
+                cfg.rope_theta,
+            );
+            attn_cfg.mask_mode = AttentionMaskMode::HybridPrefixBidirectional {
+                prefix_len,
+                block_len,
+            };
+            let mixer: Arc<dyn SequenceMixer> =
+                Arc::new(UniversalAttention::new_gqa(ctx, &attn_cfg, &mut rng)?);
+            let moe = UniversalMoeBlock::new(
+                ctx,
+                default_frontier_moe_cfg(cfg, None),
+                seed ^ ((i as u64 + 70) * 0x35),
+            )?;
+            layers.push(FrontierCompositeLayer {
+                mixer,
+                moe,
+                conn_attn: Arc::new(StandardResidual),
+                conn_ffn: Arc::new(StandardResidual),
+                engram: None,
+            });
+        }
+        build_frontier_instance(
+            ctx,
+            cfg,
+            FrontierCompositeStack {
+                layers,
+                num_branches: 1,
+                use_block_history: false,
+                use_two_layer_lookahead: false,
+            },
+            self.family_name(),
+            seed,
+        )
+    }
+}
+
+/// 21. DiffusionGemma / BD3-LM Block-Diffusion Recipe (`diffusion_gemma`, `gemma_dlm`):
+/// Combines Gemma QK-RMSNorm + Logit Softcap (`30.0`) with `AttentionMaskMode::BlockDiffusion { block_size }`
+/// for exact prefix KV-cache reuse across semi-AR diffusion blocks!
+pub struct DiffusionGemmaRecipe;
+
+impl ModelArchitectureRecipe for DiffusionGemmaRecipe {
+    fn family_name(&self) -> &'static str {
+        "diffusion_gemma_block_dlm"
+    }
+
+    fn supported_model_types(&self) -> &[&'static str] {
+        &["diffusion_gemma", "gemma_dlm"]
+    }
+
+    fn build(&self, ctx: &ComputeContext, cfg: &HfConfig, seed: u64) -> ModelResult<BuiltArchitecture> {
+        let mut rng = SplitMix64::new(seed ^ 0x6E3A);
+        let d = cfg.hidden_size;
+        let block_size = cfg.raw.get_usize("diffusion_block_size").unwrap_or(4).max(1);
+        let softcap = cfg.raw.get_f32("attn_logit_softcapping").unwrap_or(30.0);
+        let n_layers = cfg.num_hidden_layers.min(4).max(1);
+        let mut layers = Vec::with_capacity(n_layers);
+        for i in 0..n_layers {
+            let mut attn_cfg = UniversalAttentionConfig::causal_gqa(
+                d,
+                cfg.num_attention_heads,
+                cfg.num_key_value_heads,
+                cfg.rope_theta,
+            );
+            attn_cfg.mask_mode = AttentionMaskMode::BlockDiffusion { block_size };
+            attn_cfg.qk_norm = true;
+            attn_cfg.logit_softcap = Some(softcap);
+            let mixer: Arc<dyn SequenceMixer> =
+                Arc::new(UniversalAttention::new_gqa(ctx, &attn_cfg, &mut rng)?);
+            let moe = UniversalMoeBlock::new(
+                ctx,
+                default_frontier_moe_cfg(cfg, None),
+                seed ^ ((i as u64 + 80) * 0x3B),
             )?;
             layers.push(FrontierCompositeLayer {
                 mixer,

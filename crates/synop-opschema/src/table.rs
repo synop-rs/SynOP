@@ -345,8 +345,45 @@ def_op!(OP_RAGGED_EMBED, code: ragged_embed::opcodes::RAGGED_EMBEDDING_BAG, doma
     layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
     infer: ragged_embed::RaggedEmbedMetaRule::infer_ragged_bag, policy: &FiveAxisNumericPolicy::STANDARD_MIXED,
     name: "ragged_embedding_bag", qname: "core::ragged_embedding_bag", doc: "CSR-offset ragged embedding bag reduction.");
+def_op!(OP_ENGRAM_LOOKUP, code: ragged_embed::opcodes::ENGRAM_MULTIHEAD_LOOKUP, domain: OpDomainTag::RAGGED_EMBED, in: 2, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::IRREGULAR_GATHER), gates: FeatureGateMask::OPS_RAGGED_EMBED,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: ragged_embed::RaggedEmbedMetaRule::infer_engram_lookup, policy: &FiveAxisNumericPolicy::STANDARD_MIXED,
+    name: "engram_multihead_lookup", qname: "core::engram_multihead_lookup", doc: "O(1) Multi-head N-gram conditional memory lookup.");
 
-const ALL_CORE_OPS: [OpDescriptor; 46] = [
+// ---- Frontier / DLM Core Extensions (within canonical 14 domains) ----
+def_op!(OP_MSA2_SPARSE_ATTN, code: linalg::opcodes::MSA2_SPARSE_ATTN, domain: OpDomainTag::LINALG, in: 3, out: 2,
+    flags: OpFlags::PURE.union(OpFlags::QUANT_FUSIBLE), gates: FeatureGateMask::OPS_LINALG,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: linalg::LinalgMetaRule::infer_msa2_sparse_attn, policy: &FiveAxisNumericPolicy::STANDARD_MIXED,
+    name: "msa2_sparse_attn", qname: "core::msa2_sparse_attn", doc: "Shared-KV rotary-free-value sparse attention.");
+def_op!(OP_BLOCK_DIFFUSION_ATTN, code: linalg::opcodes::BLOCK_DIFFUSION_ATTN, domain: OpDomainTag::LINALG, in: 3, out: 2,
+    flags: OpFlags::PURE.union(OpFlags::QUANT_FUSIBLE), gates: FeatureGateMask::OPS_LINALG,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: linalg::LinalgMetaRule::infer_sdpa, policy: &FiveAxisNumericPolicy::STANDARD_MIXED,
+    name: "block_diffusion_attn", qname: "core::block_diffusion_attn", doc: "Block-diffusion & hybrid prefix-causal/block-bidirectional attention (LLaDA/TiDAR/DiffusionGemma/DFlash).");
+def_op!(OP_MHC_BRANCH_MIX, code: linalg::opcodes::MHC_BRANCH_MIX, domain: OpDomainTag::LINALG, in: 4, out: 1,
+    flags: OpFlags::PURE, gates: FeatureGateMask::OPS_LINALG,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: linalg::LinalgMetaRule::infer_mhc_branch_mix, policy: &FiveAxisNumericPolicy::STANDARD_MIXED,
+    name: "mhc_branch_mix", qname: "core::mhc_branch_mix", doc: "Birkhoff/Helmert doubly-stochastic multi-branch residual mixing.");
+def_op!(OP_MOE_TOPK_PERMUTE, code: view::opcodes::MOE_TOPK_PERMUTE, domain: OpDomainTag::VIEW, in: 2, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::IRREGULAR_GATHER), gates: FeatureGateMask::OPS_CORE,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::LinearSelf,
+    infer: view::ViewMetaRule::infer_moe_permute, policy: &FiveAxisNumericPolicy::PRESERVE_EXACT,
+    name: "moe_topk_permute", qname: "core::moe_topk_permute", doc: "Dropless MoE token permute to expert-contiguous buffer.");
+def_op!(OP_MOE_UNPERMUTE_COMBINE, code: view::opcodes::MOE_UNPERMUTE_COMBINE, domain: OpDomainTag::VIEW, in: 3, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::IRREGULAR_GATHER), gates: FeatureGateMask::OPS_CORE,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: view::ViewMetaRule::infer_moe_unpermute_combine, policy: &FiveAxisNumericPolicy::STANDARD_MIXED,
+    name: "moe_unpermute_combine", qname: "core::moe_unpermute_combine", doc: "Weighted MoE token unpermute-combine.");
+def_op!(OP_DLM_REMASK_STEP, code: scan_sort::opcodes::DLM_REMASK_STEP, domain: OpDomainTag::SCAN_SORT, in: 2, out: 2,
+    flags: OpFlags::PURE.union(OpFlags::PRNG_KEYED), gates: FeatureGateMask::OPS_SCAN_SORT,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::NonDifferentiable,
+    infer: scan_sort::ScanSortMetaRule::infer_dlm_remask_step, policy: &FiveAxisNumericPolicy::STRICT_FP32,
+    name: "dlm_remask_step", qname: "core::dlm_remask_step", doc: "Discrete diffusion stateless Philox unmask/remask step.");
+
+const ALL_CORE_OPS: [OpDescriptor; 53] = [
     OP_UNARY,
     OP_BINARY,
     OP_WHERE,
@@ -365,6 +402,9 @@ const ALL_CORE_OPS: [OpDescriptor; 46] = [
     OP_MATMUL,
     OP_CONV_ND,
     OP_SDPA,
+    OP_MSA2_SPARSE_ATTN,
+    OP_BLOCK_DIFFUSION_ATTN,
+    OP_MHC_BRANCH_MIX,
     OP_QUANTIZE_BLOCK,
     OP_DEQUANTIZE,
     OP_SCALED_MATMUL,
@@ -376,6 +416,8 @@ const ALL_CORE_OPS: [OpDescriptor; 46] = [
     OP_PERMUTE,
     OP_SLICE,
     OP_NONZERO,
+    OP_MOE_TOPK_PERMUTE,
+    OP_MOE_UNPERMUTE_COMBINE,
     OP_SPMM,
     OP_SDDMM,
     OP_KNN,
@@ -391,8 +433,10 @@ const ALL_CORE_OPS: [OpDescriptor; 46] = [
     OP_RADIX_SORT,
     OP_TOPK,
     OP_BOX_NMS,
+    OP_DLM_REMASK_STEP,
     OP_EMBED_LOOKUP,
     OP_RAGGED_EMBED,
+    OP_ENGRAM_LOOKUP,
 ];
 
 pub const TOTAL_DEFINED_CORE_OPS: u16 = ALL_CORE_OPS.len() as u16;

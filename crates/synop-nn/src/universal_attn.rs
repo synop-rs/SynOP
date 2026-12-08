@@ -8,8 +8,8 @@
 //! - Full Layer 3 `PortModule` SPI + `ParamOverlay` (LoRA/Quant/Adapter) support, zero HAL leaks.
 
 use synop_compute::{
-    add, binary_broadcast, rope, sdpa, softmax, transpose_12, BinaryBroadcastOp, ComputeContext,
-    ComputeError, ComputeResult, DenseTensor,
+    add, binary_broadcast, block_diffusion_attn_fwd, rope, sdpa, softmax, transpose_12,
+    BinaryBroadcastOp, BlockDiffMaskTag, ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
 
 use crate::layers::{Linear, RmsNorm, SplitMix64};
@@ -40,13 +40,20 @@ pub enum PositionEncodingKind {
 pub enum AttentionMaskMode {
     /// Lower-triangular autoregressive mask (`k_pos <= q_pos`).
     Causal,
-    /// Full unmasked self-attention (BERT, XLM-R, T5 Encoder, ViT, DiT, World Encoder).
+    /// Full unmasked self-attention (LLaDA, BERT, XLM-R, T5 Encoder, ViT, DiT, World Encoder).
     Bidirectional,
     /// Causal sliding-window attention (`q_pos - window_size < k_pos <= q_pos`, Mistral/Gemma2).
     SlidingWindow { window_size: usize },
     /// Cross-attention: queries from `PORT_HIDDEN`/`PORT_INPUT`, keys & values from
     /// `PORT_ENCODER_KV` (or `PORT_COND`).
     CrossAttention,
+    /// Block-Diffusion attention (DiffusionGemma / BD3-LM / DFlash):
+    /// causal across blocks (`k_pos / block_size <= q_pos / block_size`), bidirectional inside each block!
+    BlockDiffusion { block_size: usize },
+    /// TiDAR Hybrid Prefix-Causal + Block-Bidirectional attention:
+    /// causal inside clean prefix `[0..prefix_len)`, bidirectional inside suffix draft/verify blocks
+    /// of size `block_len` while attending to the entire clean prefix in ONE forward pass!
+    HybridPrefixBidirectional { prefix_len: usize, block_len: usize },
 }
 
 /// Attention Q/K/V projection architecture.
@@ -481,6 +488,42 @@ impl UniversalAttention {
             return Ok(out);
         }
 
+        // Device-resident L1 GPU fast path for SWA, Softcap, BlockDiffusion (DiffusionGemma/DFlash),
+        // and TiDAR HybridPrefixBidirectional when no custom additive mask or ALiBi is active!
+        if mask.is_none() && !alibi {
+            let (tag, p0, p1) = match mask_mode {
+                AttentionMaskMode::Causal => (BlockDiffMaskTag::Causal, 0, 0),
+                AttentionMaskMode::Bidirectional | AttentionMaskMode::CrossAttention => {
+                    (BlockDiffMaskTag::Bidirectional, 0, 0)
+                }
+                AttentionMaskMode::SlidingWindow { window_size } => {
+                    (BlockDiffMaskTag::SlidingWindow, window_size, 0)
+                }
+                AttentionMaskMode::BlockDiffusion { block_size } => {
+                    (BlockDiffMaskTag::BlockDiffusion, block_size, 0)
+                }
+                AttentionMaskMode::HybridPrefixBidirectional {
+                    prefix_len,
+                    block_len,
+                } => (
+                    BlockDiffMaskTag::HybridPrefixBidirectional,
+                    prefix_len,
+                    block_len,
+                ),
+            };
+            let (out, _lse) = block_diffusion_attn_fwd(
+                ctx,
+                q,
+                k,
+                v,
+                tag,
+                p0,
+                p1,
+                logit_softcap.unwrap_or(0.0),
+            )?;
+            return Ok(out);
+        }
+
         // General Layer-1 tensor-op attention path (works identically on CPU and CUDA GPU).
         let scale = 1.0f32 / (dk as f32).sqrt();
         let q_vec = q.to_f32_vec(ctx)?;
@@ -511,6 +554,23 @@ impl UniversalAttention {
                             AttentionMaskMode::Causal => ki > qi,
                             AttentionMaskMode::SlidingWindow { window_size } => {
                                 ki > qi || qi.saturating_sub(ki) >= window_size
+                            }
+                            AttentionMaskMode::BlockDiffusion { block_size } => {
+                                let b = block_size.max(1);
+                                (ki / b) > (qi / b)
+                            }
+                            AttentionMaskMode::HybridPrefixBidirectional {
+                                prefix_len,
+                                block_len,
+                            } => {
+                                let b = block_len.max(1);
+                                if qi < prefix_len {
+                                    ki > qi
+                                } else if ki < prefix_len {
+                                    false
+                                } else {
+                                    ((ki - prefix_len) / b) > ((qi - prefix_len) / b)
+                                }
                             }
                             AttentionMaskMode::Bidirectional
                             | AttentionMaskMode::CrossAttention => false,

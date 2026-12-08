@@ -18,6 +18,7 @@ pub mod opcodes {
     pub const TOPK: OpCode = OpCode(0x0C02);
     pub const BOX_NMS: OpCode = OpCode(0x0C03);
     pub const DIFF_TILE_RASTER: OpCode = OpCode(0x0C04);
+    pub const DLM_REMASK_STEP: OpCode = OpCode(0x0C05);
 }
 
 #[repr(u8)]
@@ -151,6 +152,36 @@ impl ScanSortMetaRule {
         }
         Ok(())
     }
+
+    /// Discrete Diffusion (LLaDA / TiDAR / DiffusionGemma) Unmask/Remask Step:
+    /// `logits[B, S, V]`, `cur_tokens[B, S] (I32)` -> `(next_tokens[B, S] I32, confidences[B, S] F32)`.
+    pub fn infer_dlm_remask_step(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let logits = *ctx.input(0)?;
+        let cur_toks = *ctx.input(1)?;
+        if logits.shape.rank() != 3 || cur_toks.shape.rank() != 2 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 3,
+                actual: logits.shape.rank(),
+            });
+        }
+        let b = ctx
+            .resolver
+            .guard_equal(logits.shape.dims[0], cur_toks.shape.dims[0])?;
+        let s = ctx
+            .resolver
+            .guard_equal(logits.shape.dims[1], cur_toks.shape.dims[1])?;
+        let bs = TensorShapeSpec::from_slice(&[b, s])?;
+        ctx.push_output(TensorMetaSpec::dense(
+            bs,
+            ScalarDType::I32,
+            LayoutContract::Contiguous,
+        ))?;
+        ctx.push_output(TensorMetaSpec::dense(
+            bs,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))
+    }
 }
 
 impl OpMeta for ScanSortMetaRule {
@@ -167,6 +198,7 @@ impl OpMeta for ScanSortMetaRule {
             opcodes::TOPK => Self::infer_topk(ctx),
             opcodes::BOX_NMS => Self::infer_box_nms(ctx),
             opcodes::RADIX_SORT => Self::infer_sort(ctx),
+            opcodes::DLM_REMASK_STEP => Self::infer_dlm_remask_step(ctx),
             _ => ctx.push_output(*ctx.input(0)?),
         }
     }

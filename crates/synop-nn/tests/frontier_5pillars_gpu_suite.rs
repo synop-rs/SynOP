@@ -597,3 +597,46 @@ fn pillar5_mtp_dflash_dspark_speculative_drafters_gpu() {
         df_prop.drafter_forward_passes
     );
 }
+
+#[test]
+fn autograd_tape_msa2_sparse_attn_vjp_gpu() {
+    let cpu = cpu_ctx();
+    let gpu = try_gpu_ctx();
+    let ctx = gpu.clone().unwrap_or(cpu);
+    let mut rng = SplitMix64::new(3030);
+    let q_t =
+        DenseTensor::from_f32_slice(&ctx, &[1, 2, 8, 12], &rng.normal_vec(2 * 8 * 12, 0.4))
+            .unwrap();
+    let kv_t =
+        DenseTensor::from_f32_slice(&ctx, &[1, 8, 12], &rng.normal_vec(8 * 12, 0.4)).unwrap();
+    let topk_t = synop_compute::i32_tensor_from_slice(
+        &ctx,
+        &[1, 8, 2],
+        &[0, -1, 0, -1, 0, -1, 0, -1, 1, 0, 1, 0, 1, 0, 1, 0],
+    )
+    .unwrap();
+    let dout_t =
+        DenseTensor::from_f32_slice(&ctx, &[1, 2, 8, 8], &rng.normal_vec(2 * 8 * 8, 0.3)).unwrap();
+
+    let mut tape = synop_autograd::Tape::new(Arc::clone(&ctx));
+    let q_leaf = tape.leaf(q_t, true);
+    let kv_leaf = tape.leaf(kv_t, true);
+    let out = tape.msa2_sparse_attn(&q_leaf, &kv_leaf, &topk_t, 4, 4).unwrap();
+    let grads = tape.backward(&out, dout_t).unwrap();
+    let dq = grads
+        .get(&q_leaf)
+        .expect("dQ missing")
+        .to_f32_vec(&ctx)
+        .unwrap();
+    let dkv = grads
+        .get(&kv_leaf)
+        .expect("dKVAccm missing")
+        .to_f32_vec(&ctx)
+        .unwrap();
+    assert!(dq.iter().any(|&v| v.abs() > 1e-5) && dq.iter().all(|v| v.is_finite()));
+    assert!(dkv.iter().any(|&v| v.abs() > 1e-5) && dkv.iter().all(|v| v.is_finite()));
+    println!(
+        "[Autograd Tape::msa2_sparse_attn GPU={} OK] dQ & merged dKVAccm live VJP verified",
+        gpu.is_some()
+    );
+}

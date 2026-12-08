@@ -72,7 +72,7 @@ fn test_abi_sizes_symdim_tbi_safety_and_core_table() {
 
     // O(1) CoreOpTableView lookup & domain band consistency
     let table = CoreOpTableView::pin_core_op_table();
-    assert_eq!(table.len(), 46);
+    assert_eq!(table.len(), 53);
     assert_eq!(table.pruned_ops, 0);
     for op in table.ops {
         let fetched = table.get_by_opcode(op.opcode).unwrap();
