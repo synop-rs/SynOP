@@ -5,10 +5,12 @@
 //! behind an open, zero-downcast execution interface consumed by Layer 5 (`synop-serve`) and
 //! Layer 6 (`synop-framework`) with zero upward dependencies.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use synop_compute::{ComputeContext, DenseTensor};
 use synop_inspect::{ActiveSessionRegistry, ProbeSession, ProbeWeavePlan};
+use synop_nn::TensorPacket;
 
 use crate::adapter::{AdapterBank, AdapterId};
 use crate::modality::{EncodedModalityBatch, ModalityHash, ModalityPayload, ModalityRouter};
@@ -58,6 +60,13 @@ pub trait ModelExecutor: Send + Sync {
         input: &DenseTensor,
         adapter_override: Option<AdapterId>,
     ) -> ModelResult<DenseTensor>;
+
+    fn forward_dag_ports_for_adapter(
+        &self,
+        ctx: &ComputeContext,
+        initial_inputs: &BTreeMap<NetRole, TensorPacket>,
+        adapter_override: Option<AdapterId>,
+    ) -> ModelResult<BTreeMap<NetRole, TensorPacket>>;
 }
 
 const _: Option<&dyn ModelExecutor> = None;
@@ -129,6 +138,20 @@ impl ModelExecutor for ModelInstance {
             ));
         }
         self.forward_dag_unary(ctx, entry_role, input)
+    }
+
+    fn forward_dag_ports_for_adapter(
+        &self,
+        ctx: &ComputeContext,
+        initial_inputs: &BTreeMap<NetRole, TensorPacket>,
+        adapter_override: Option<AdapterId>,
+    ) -> ModelResult<BTreeMap<NetRole, TensorPacket>> {
+        if adapter_override.is_some() {
+            return Err(ModelError::InvalidArgument(
+                "bare ModelInstance has no AdapterBank; use BoundModelRuntime for adapter overrides",
+            ));
+        }
+        self.forward_dag_ports_with_overlay(ctx, initial_inputs, None)
     }
 }
 
@@ -308,5 +331,16 @@ impl ModelExecutor for BoundModelRuntime {
         let scoped = self.adapter_bank.scoped_overlay(adapter_override)?;
         self.instance
             .forward_dag_unary_with_overlay(ctx, entry_role, input, Some(&scoped))
+    }
+
+    fn forward_dag_ports_for_adapter(
+        &self,
+        ctx: &ComputeContext,
+        initial_inputs: &BTreeMap<NetRole, TensorPacket>,
+        adapter_override: Option<AdapterId>,
+    ) -> ModelResult<BTreeMap<NetRole, TensorPacket>> {
+        let scoped = self.adapter_bank.scoped_overlay(adapter_override)?;
+        self.instance
+            .forward_dag_ports_with_overlay(ctx, initial_inputs, Some(&scoped))
     }
 }

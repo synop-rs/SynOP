@@ -16,7 +16,7 @@ use std::sync::Arc;
 use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 use synop_dtype::{ScalarDType, StorageFormat};
 use synop_hal::DeviceHandle;
-use synop_nn::{Module, ParamOverlay, UnaryModule};
+use synop_nn::{Module, ParamOverlay, PortModule, TensorPacket, UnaryModule, UnaryPortAdapter};
 
 use crate::blake2b::Blake2b256;
 use crate::weights::ParamOverlayResolver;
@@ -146,6 +146,20 @@ impl NetRole {
     pub const VAE_ENCODER: Self = Self(NonZeroU16::new(14).unwrap());
     pub const VAE_DECODER: Self = Self(NonZeroU16::new(15).unwrap());
     pub const DIFFUSION_UNET: Self = Self(NonZeroU16::new(16).unwrap());
+    // Universal HF (Language / Multilingual / Enc-Dec / Diffusion-Flow / World / Physical AI) roles:
+    pub const TEXT_ENCODER: Self = Self(NonZeroU16::new(17).unwrap());
+    pub const CROSS_ATTN_DECODER: Self = Self(NonZeroU16::new(18).unwrap());
+    pub const EMBEDDING: Self = Self(NonZeroU16::new(19).unwrap());
+    pub const DYNAMICS_MODEL: Self = Self(NonZeroU16::new(20).unwrap());
+    pub const WORLD_DECODER: Self = Self(NonZeroU16::new(21).unwrap());
+    pub const NOISE_PREDICTOR: Self = Self(NonZeroU16::new(22).unwrap());
+    pub const FLOW_VELOCITY_NET: Self = Self(NonZeroU16::new(23).unwrap());
+    pub const PROPRIO_ENCODER: Self = Self(NonZeroU16::new(24).unwrap());
+    pub const TACTILE_ENCODER: Self = Self(NonZeroU16::new(25).unwrap());
+    pub const ACTION_EXPERT: Self = Self(NonZeroU16::new(26).unwrap());
+    pub const ACTION_HEAD: Self = Self(NonZeroU16::new(27).unwrap());
+    pub const PHYSICS_OPERATOR: Self = Self(NonZeroU16::new(28).unwrap());
+    pub const CUSTOM_BASE: u16 = 0x8000;
 
     pub const fn new(raw: u16) -> Option<Self> {
         match NonZeroU16::new(raw) {
@@ -154,8 +168,19 @@ impl NetRole {
         }
     }
 
+    pub const fn custom(offset: u16) -> Option<Self> {
+        match Self::CUSTOM_BASE.checked_add(offset) {
+            Some(v) => Self::new(v),
+            None => None,
+        }
+    }
+
     pub const fn raw(self) -> u16 {
         self.0.get()
+    }
+
+    pub const fn is_custom(self) -> bool {
+        self.0.get() >= Self::CUSTOM_BASE
     }
 
     pub fn canonical_prefix(self) -> String {
@@ -176,6 +201,18 @@ impl NetRole {
             Self::VAE_ENCODER => "vae_encoder".to_string(),
             Self::VAE_DECODER => "vae_decoder".to_string(),
             Self::DIFFUSION_UNET => "diffusion_unet".to_string(),
+            Self::TEXT_ENCODER => "text_encoder".to_string(),
+            Self::CROSS_ATTN_DECODER => "cross_attn_decoder".to_string(),
+            Self::EMBEDDING => "embedding".to_string(),
+            Self::DYNAMICS_MODEL => "dynamics_model".to_string(),
+            Self::WORLD_DECODER => "world_decoder".to_string(),
+            Self::NOISE_PREDICTOR => "noise_predictor".to_string(),
+            Self::FLOW_VELOCITY_NET => "flow_velocity_net".to_string(),
+            Self::PROPRIO_ENCODER => "proprio_encoder".to_string(),
+            Self::TACTILE_ENCODER => "tactile_encoder".to_string(),
+            Self::ACTION_EXPERT => "action_expert".to_string(),
+            Self::ACTION_HEAD => "action_head".to_string(),
+            Self::PHYSICS_OPERATOR => "physics_operator".to_string(),
             other => format!("role_{}", other.raw()),
         }
     }
@@ -187,7 +224,7 @@ impl fmt::Display for NetRole {
     }
 }
 
-/// 1B architecture family tag.
+/// 1B architecture family tag covering all HF, World Model, and Physical AI paradigms.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelArchFamily {
@@ -201,6 +238,11 @@ pub enum ModelArchFamily {
     GeometricEquivariant3d = 7,
     SpikingNeuralNet = 8,
     CustomDag = 9,
+    WorldModel = 10,
+    PhysicalVlaPolicy = 11,
+    NeuralOperatorPde = 12,
+    AudioSpeech = 13,
+    EmbeddingReranker = 14,
 }
 
 /// 4B role capability bitflags.
@@ -219,6 +261,13 @@ impl ModelRoleCapabilities {
     pub const SPIKING_STATE: Self = Self(1 << 6);
     pub const SPECULATIVE_DRAFT: Self = Self(1 << 7);
     pub const MULTI_LORA: Self = Self(1 << 8);
+    pub const ENCODER_ONLY: Self = Self(1 << 9);
+    pub const ENCODER_DECODER: Self = Self(1 << 10);
+    pub const MULTILINGUAL: Self = Self(1 << 11);
+    pub const DIFFUSION_FLOW: Self = Self(1 << 12);
+    pub const WORLD_ROLLOUT: Self = Self(1 << 13);
+    pub const PHYSICAL_CONTROL: Self = Self(1 << 14);
+    pub const ACTION_CHUNKING: Self = Self(1 << 15);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -615,6 +664,15 @@ impl ModelCard {
     }
 }
 
+/// Named multi-port edge binding (`src_role.src_port -> dst_role.dst_port`) for multi-input/output DAGs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortEdgeBinding {
+    pub src_role: NetRole,
+    pub src_port: Arc<str>,
+    pub dst_role: NetRole,
+    pub dst_port: Arc<str>,
+}
+
 /// Frozen registered subnet descriptor inside [`NetRegistry`].
 #[derive(Clone)]
 pub struct SubnetDescriptor {
@@ -622,6 +680,7 @@ pub struct SubnetDescriptor {
     pub role_prefix: Arc<str>,
     pub module: Arc<dyn Module>,
     pub unary_entry: Option<Arc<dyn UnaryModule>>,
+    pub port_entry: Option<Arc<dyn PortModule>>,
     pub param_range: core::ops::Range<usize>,
 }
 
@@ -631,6 +690,7 @@ impl fmt::Debug for SubnetDescriptor {
             .field("role", &self.role)
             .field("role_prefix", &self.role_prefix)
             .field("has_unary", &self.unary_entry.is_some())
+            .field("has_port", &self.port_entry.is_some())
             .field("param_range", &self.param_range)
             .finish()
     }
@@ -641,6 +701,7 @@ impl fmt::Debug for SubnetDescriptor {
 pub struct NetRegistry {
     subnets: Box<[SubnetDescriptor]>,
     edges: Box<[TopologyEdge]>,
+    port_bindings: Box<[PortEdgeBinding]>,
     topo_order: Box<[NetRole]>,
     path_registry: Arc<PathRegistry>,
     param_to_role: Box<[NetRole]>,
@@ -665,6 +726,14 @@ impl NetRegistry {
 
     pub fn edges(&self) -> &[TopologyEdge] {
         &self.edges
+    }
+
+    pub fn port_bindings(&self) -> &[PortEdgeBinding] {
+        &self.port_bindings
+    }
+
+    pub fn outgoing_port_bindings(&self, role: NetRole) -> impl Iterator<Item = &PortEdgeBinding> {
+        self.port_bindings.iter().filter(move |b| b.src_role == role)
     }
 
     pub fn topo_order(&self) -> &[NetRole] {
@@ -706,8 +775,16 @@ pub struct ModelGraphBuilder {
     config: ModelConfig,
     card_draft: Option<ModelCard>,
     device: DeviceHandle,
-    subnets: BTreeMap<NetRole, (Arc<dyn Module>, Option<Arc<dyn UnaryModule>>)>,
+    subnets: BTreeMap<
+        NetRole,
+        (
+            Arc<dyn Module>,
+            Option<Arc<dyn UnaryModule>>,
+            Option<Arc<dyn PortModule>>,
+        ),
+    >,
     edges: Vec<TopologyEdge>,
+    port_bindings: Vec<PortEdgeBinding>,
     pending_ties: Vec<(String, String)>,
     fp32_coord_paths: BTreeSet<String>,
 }
@@ -721,6 +798,7 @@ impl ModelGraphBuilder {
             device,
             subnets: BTreeMap::new(),
             edges: Vec::new(),
+            port_bindings: Vec::new(),
             pending_ties: Vec::new(),
             fp32_coord_paths: BTreeSet::new(),
         })
@@ -735,7 +813,7 @@ impl ModelGraphBuilder {
         if self.subnets.contains_key(&role) {
             return Err(ModelError::DuplicateNetRole(role));
         }
-        self.subnets.insert(role, (module, None));
+        self.subnets.insert(role, (module, None, None));
         Ok(self)
     }
 
@@ -748,7 +826,23 @@ impl ModelGraphBuilder {
             return Err(ModelError::DuplicateNetRole(role));
         }
         let as_mod: Arc<dyn Module> = module.clone();
-        self.subnets.insert(role, (as_mod, Some(module)));
+        let as_port: Arc<dyn PortModule> = Arc::new(UnaryPortAdapter::new(Arc::clone(&module)));
+        self.subnets.insert(role, (as_mod, Some(module), Some(as_port)));
+        Ok(self)
+    }
+
+    /// Registers a multi-input / multi-output [`PortModule`] subnet (Enc-Dec cross-attention,
+    /// DiT conditioning, World action-latent dynamics, VLA multi-sensor fusion, etc.).
+    pub fn add_port_subnet(
+        mut self,
+        role: NetRole,
+        module: Arc<dyn PortModule>,
+    ) -> ModelResult<Self> {
+        if self.subnets.contains_key(&role) {
+            return Err(ModelError::DuplicateNetRole(role));
+        }
+        let as_mod: Arc<dyn Module> = module.clone();
+        self.subnets.insert(role, (as_mod, None, Some(module)));
         Ok(self)
     }
 
@@ -759,6 +853,32 @@ impl ModelGraphBuilder {
             });
         }
         self.edges.push(edge);
+        Ok(self)
+    }
+
+    /// Connects a named output port of `src_role` to a named input port of `dst_role`
+    /// and registers the directed edge for Kahn DAG acyclicity verification.
+    pub fn connect_ports(
+        mut self,
+        src_role: NetRole,
+        src_port: impl Into<Arc<str>>,
+        dst_role: NetRole,
+        dst_port: impl Into<Arc<str>>,
+    ) -> ModelResult<Self> {
+        if src_role == dst_role {
+            return Err(ModelError::TopologyCycle {
+                remaining_roles: vec![src_role],
+            });
+        }
+        if !self.edges.iter().any(|e| e.src == src_role && e.dst == dst_role) {
+            self.edges.push(TopologyEdge::dataflow(src_role, dst_role));
+        }
+        self.port_bindings.push(PortEdgeBinding {
+            src_role,
+            src_port: src_port.into(),
+            dst_role,
+            dst_port: dst_port.into(),
+        });
         Ok(self)
     }
 
@@ -835,7 +955,7 @@ impl ModelGraphBuilder {
         let mut param_to_role = Vec::new();
         let mut subnet_descs = Vec::with_capacity(self.subnets.len());
 
-        for (role, (module, unary_entry)) in self.subnets {
+        for (role, (module, unary_entry, port_entry)) in self.subnets {
             let prefix: Arc<str> = Arc::from(role.canonical_prefix());
             let start = params.len();
             for (local_name, tensor) in module.named_parameters("") {
@@ -844,6 +964,9 @@ impl ModelGraphBuilder {
                     .ok_or(ModelError::InvalidArgument("ParamPathId overflow"))?;
                 let auto_coord_pin = role == NetRole::POINT_CLOUD_ENCODER
                     || role == NetRole::MOLECULAR_ENCODER
+                    || role == NetRole::PROPRIO_ENCODER
+                    || role == NetRole::TACTILE_ENCODER
+                    || role == NetRole::ACTION_HEAD
                     || local_name.contains("offset_proj")
                     || local_name.contains("coord")
                     || self.fp32_coord_paths.contains(canonical.as_ref());
@@ -868,6 +991,7 @@ impl ModelGraphBuilder {
                 role_prefix: prefix,
                 module,
                 unary_entry,
+                port_entry,
                 param_range: start..end,
             });
         }
@@ -980,6 +1104,7 @@ impl ModelGraphBuilder {
         let registry = Arc::new(NetRegistry {
             subnets: subnet_descs.into_boxed_slice(),
             edges: self.edges.into_boxed_slice(),
+            port_bindings: self.port_bindings.into_boxed_slice(),
             topo_order: topo_order.into_boxed_slice(),
             path_registry,
             param_to_role: param_to_role.into_boxed_slice(),
@@ -1136,5 +1261,98 @@ impl ModelInstance {
                 self.forward_role_unary_with_overlay(ctx, cur_role, &cur_tensor, overlay)?;
         }
         Ok(cur_tensor)
+    }
+
+    /// Executes a single subnet through Layer 3's open [`PortModule`] SPI with optional live
+    /// [`ParamOverlayResolver`] (zero concrete downcasting; works for ALL unary and multi-port modules!).
+    pub fn forward_role_ports_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        role: NetRole,
+        inputs: &TensorPacket,
+        overlay: Option<&dyn ParamOverlayResolver>,
+    ) -> ModelResult<TensorPacket> {
+        let desc = self.registry.require_subnet(role)?;
+        let port_mod = desc.port_entry.as_ref().ok_or(ModelError::InvalidArgument(
+            "subnet does not implement PortModule or UnaryModule",
+        ))?;
+        if let Some(resolver) = overlay {
+            struct RolePortOverlayAdapter<'a> {
+                role_prefix: &'a str,
+                paths: &'a PathRegistry,
+                resolver: &'a dyn ParamOverlayResolver,
+            }
+            impl ParamOverlay for RolePortOverlayAdapter<'_> {
+                fn resolve(
+                    &self,
+                    ctx: &ComputeContext,
+                    rel_path: &str,
+                    base: &DenseTensor,
+                ) -> ComputeResult<DenseTensor> {
+                    let full = format!("{}::{rel_path}", self.role_prefix);
+                    if let Some(pid) = self.paths.id_of(&full) {
+                        self.resolver.resolve_param(ctx, pid, base).map_err(|_| {
+                            ComputeError::InvalidArgument("Layer 4 ParamOverlayResolver failed")
+                        })
+                    } else {
+                        Ok(base.clone())
+                    }
+                }
+            }
+            let adapter = RolePortOverlayAdapter {
+                role_prefix: desc.role_prefix.as_ref(),
+                paths: self.unified_paths(),
+                resolver,
+            };
+            return Ok(port_mod.forward_ports_with_overlay(ctx, inputs, "", &adapter)?);
+        }
+        Ok(port_mod.forward_ports(ctx, inputs)?)
+    }
+
+    /// Executes the full multi-input / multi-output Kahn topological DAG across all reachable subnets
+    /// (Language Enc-Dec cross-attention, Multimodal/Omni, Diffusion/Flow, World Models, Physical VLA)
+    /// with live [`ParamOverlayResolver`]. Returns the output [`TensorPacket`] of every executed subnet.
+    pub fn forward_dag_ports_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        initial_inputs: &BTreeMap<NetRole, TensorPacket>,
+        overlay: Option<&dyn ParamOverlayResolver>,
+    ) -> ModelResult<BTreeMap<NetRole, TensorPacket>> {
+        let mut mailboxes: BTreeMap<NetRole, TensorPacket> = initial_inputs.clone();
+        let mut outputs: BTreeMap<NetRole, TensorPacket> = BTreeMap::new();
+
+        for &role in self.registry.topo_order() {
+            let Some(pkt) = mailboxes.get(&role).cloned() else {
+                continue; // Unreachable optional branch (e.g. inactive modality or draft subnet)
+            };
+            if pkt.is_empty() {
+                continue;
+            }
+            let out_pkt = self.forward_role_ports_with_overlay(ctx, role, &pkt, overlay)?;
+            // Route named PortEdgeBindings first (multi-input fan-in & multi-output fan-out).
+            let mut routed_pairs: BTreeSet<(NetRole, NetRole)> = BTreeSet::new();
+            for pb in self.registry.outgoing_port_bindings(role) {
+                if let Some(t) = out_pkt.get(pb.src_port.as_ref()) {
+                    mailboxes
+                        .entry(pb.dst_role)
+                        .or_default()
+                        .insert(pb.dst_port.as_ref(), t.clone());
+                    routed_pairs.insert((pb.src_role, pb.dst_role));
+                }
+            }
+            // Also propagate default unary dataflow edges ("output" -> "input") if no explicit port binding.
+            for e in self.registry.outgoing_edges(role) {
+                if e.is_dataflow() && !routed_pairs.contains(&(e.src, e.dst)) {
+                    if let Some(t) = out_pkt.get(TensorPacket::PORT_OUTPUT) {
+                        mailboxes
+                            .entry(e.dst)
+                            .or_default()
+                            .insert(TensorPacket::PORT_INPUT, t.clone());
+                    }
+                }
+            }
+            outputs.insert(role, out_pkt);
+        }
+        Ok(outputs)
     }
 }

@@ -557,3 +557,314 @@ impl UnaryModule for PReLU {
         synop_compute::prelu(ctx, x, &w)
     }
 }
+
+// ============================================================================
+// Multi-Port Tensor Packet & Open `PortModule` SPI (`0 E0191`)
+// Covers Causal LM, Enc-Dec Cross-Attention, Multimodal/Omni, Diffusion/Flow,
+// Action-Conditioned World Models, and Physical AI / VLA Multi-Sensor DAGs!
+// ============================================================================
+
+/// Named multi-tensor packet routed along multi-input / multi-output DAG edges.
+#[derive(Clone, Default)]
+pub struct TensorPacket {
+    ports: std::collections::BTreeMap<String, DenseTensor>,
+}
+
+impl TensorPacket {
+    pub const PORT_INPUT: &'static str = "input";
+    pub const PORT_OUTPUT: &'static str = "output";
+    pub const PORT_TOKENS: &'static str = "tokens";
+    pub const PORT_HIDDEN: &'static str = "hidden";
+    pub const PORT_ENCODER_KV: &'static str = "encoder_kv";
+    pub const PORT_MASK: &'static str = "mask";
+    pub const PORT_POSITION_IDS: &'static str = "position_ids";
+    pub const PORT_TIMESTEP: &'static str = "timestep";
+    pub const PORT_COND: &'static str = "cond";
+    pub const PORT_ACTION: &'static str = "action";
+    pub const PORT_PROPRIO: &'static str = "proprio";
+    pub const PORT_LATENT: &'static str = "latent";
+    pub const PORT_LOGITS: &'static str = "logits";
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn single(port: impl Into<String>, tensor: DenseTensor) -> Self {
+        let mut p = Self::new();
+        p.insert(port, tensor);
+        p
+    }
+
+    pub fn with_port(mut self, port: impl Into<String>, tensor: DenseTensor) -> Self {
+        self.insert(port, tensor);
+        self
+    }
+
+    pub fn insert(&mut self, port: impl Into<String>, tensor: DenseTensor) {
+        self.ports.insert(port.into(), tensor);
+    }
+
+    pub fn get(&self, port: &str) -> Option<&DenseTensor> {
+        self.ports.get(port)
+    }
+
+    pub fn require(&self, port: &str) -> ComputeResult<&DenseTensor> {
+        self.ports.get(port).ok_or_else(|| {
+            synop_compute::ComputeError::InvalidArgument(
+                "missing required input port in TensorPacket",
+            )
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.ports.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ports.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &DenseTensor)> {
+        self.ports.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    pub fn merge_from(&mut self, other: &TensorPacket) {
+        for (k, v) in &other.ports {
+            self.ports.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+/// Dyn-compatible (`0 E0191`) multi-input / multi-output Module SPI enabling arbitrary
+/// Language (Enc-Dec/Cross-Attn/Mask/RoPE), Multimodal/Omni, Diffusion/Flow (latent + timestep + cond),
+/// World Model (latent + action -> next_latent + obs), and Physical AI / VLA DAG execution
+/// with full Layer 3 [`ParamOverlay`] support and zero downcasting.
+pub trait PortModule: Module {
+    fn input_ports(&self) -> &[&'static str];
+    fn output_ports(&self) -> &[&'static str];
+
+    fn forward_ports(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+    ) -> ComputeResult<TensorPacket>;
+
+    fn forward_ports_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<TensorPacket> {
+        let _ = (prefix, overlay);
+        self.forward_ports(ctx, inputs)
+    }
+}
+
+const _: Option<&dyn PortModule> = None;
+
+/// Zero-duplication adapter lifting ANY `Arc<dyn UnaryModule>` (all 17/17 built-in modules
+/// or custom user modules) into a [`PortModule`] with configurable input/output port names.
+pub struct UnaryPortAdapter {
+    inner: std::sync::Arc<dyn UnaryModule>,
+    in_ports: [&'static str; 1],
+    out_ports: [&'static str; 1],
+}
+
+impl UnaryPortAdapter {
+    pub fn new(inner: std::sync::Arc<dyn UnaryModule>) -> Self {
+        Self::with_ports(inner, TensorPacket::PORT_INPUT, TensorPacket::PORT_OUTPUT)
+    }
+
+    pub fn with_ports(
+        inner: std::sync::Arc<dyn UnaryModule>,
+        in_port: &'static str,
+        out_port: &'static str,
+    ) -> Self {
+        Self {
+            inner,
+            in_ports: [in_port],
+            out_ports: [out_port],
+        }
+    }
+
+    pub fn inner(&self) -> &std::sync::Arc<dyn UnaryModule> {
+        &self.inner
+    }
+}
+
+impl Module for UnaryPortAdapter {
+    fn param_refs(&self) -> Vec<&DenseTensor> {
+        self.inner.param_refs()
+    }
+    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+        Vec::new()
+    }
+    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        self.inner.named_parameters(prefix)
+    }
+    fn as_any(&self) -> Option<&dyn core::any::Any> {
+        self.inner.as_any()
+    }
+}
+
+impl PortModule for UnaryPortAdapter {
+    fn input_ports(&self) -> &[&'static str] {
+        &self.in_ports
+    }
+
+    fn output_ports(&self) -> &[&'static str] {
+        &self.out_ports
+    }
+
+    fn forward_ports(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+    ) -> ComputeResult<TensorPacket> {
+        let x = inputs
+            .get(self.in_ports[0])
+            .or_else(|| inputs.get(TensorPacket::PORT_INPUT))
+            .ok_or(synop_compute::ComputeError::InvalidArgument(
+                "UnaryPortAdapter missing input port",
+            ))?;
+        let y = self.inner.forward_infer(ctx, x)?;
+        Ok(TensorPacket::single(self.out_ports[0], y))
+    }
+
+    fn forward_ports_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<TensorPacket> {
+        let x = inputs
+            .get(self.in_ports[0])
+            .or_else(|| inputs.get(TensorPacket::PORT_INPUT))
+            .ok_or(synop_compute::ComputeError::InvalidArgument(
+                "UnaryPortAdapter missing input port",
+            ))?;
+        let y = self
+            .inner
+            .forward_infer_with_overlay(ctx, x, prefix, overlay)?;
+        Ok(TensorPacket::single(self.out_ports[0], y))
+    }
+}
+
+/// Real multi-input conditioning/fusion [`PortModule`] (`"hidden"` + `"cond"` -> `"output"`),
+/// supporting Enc-Dec cross-conditioning, DiT conditioning, World action-latent transitions,
+/// and VLA vision-language-proprio fusion with full [`ParamOverlay`] support.
+pub struct PortCrossFusionBlock {
+    pub hidden_proj: Linear,
+    pub cond_proj: Linear,
+    pub out_proj: Linear,
+    in_ports: [&'static str; 2],
+    out_ports: [&'static str; 1],
+}
+
+impl PortCrossFusionBlock {
+    pub fn new(
+        hidden_proj: Linear,
+        cond_proj: Linear,
+        out_proj: Linear,
+        primary_port: &'static str,
+        cond_port: &'static str,
+        out_port: &'static str,
+    ) -> Self {
+        Self {
+            hidden_proj,
+            cond_proj,
+            out_proj,
+            in_ports: [primary_port, cond_port],
+            out_ports: [out_port],
+        }
+    }
+}
+
+impl Module for PortCrossFusionBlock {
+    fn param_refs(&self) -> Vec<&DenseTensor> {
+        let mut v = self.hidden_proj.param_refs();
+        v.extend(self.cond_proj.param_refs());
+        v.extend(self.out_proj.param_refs());
+        v
+    }
+
+    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+        let mut v = self.hidden_proj.param_muts();
+        v.extend(self.cond_proj.param_muts());
+        v.extend(self.out_proj.param_muts());
+        v
+    }
+
+    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        let mut v = self
+            .hidden_proj
+            .named_parameters(&join_param_path(prefix, "hidden_proj"));
+        v.extend(
+            self.cond_proj
+                .named_parameters(&join_param_path(prefix, "cond_proj")),
+        );
+        v.extend(
+            self.out_proj
+                .named_parameters(&join_param_path(prefix, "out_proj")),
+        );
+        v
+    }
+}
+
+impl PortModule for PortCrossFusionBlock {
+    fn input_ports(&self) -> &[&'static str] {
+        &self.in_ports
+    }
+
+    fn output_ports(&self) -> &[&'static str] {
+        &self.out_ports
+    }
+
+    fn forward_ports(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+    ) -> ComputeResult<TensorPacket> {
+        self.forward_ports_with_overlay(ctx, inputs, "", &NoopParamOverlay)
+    }
+
+    fn forward_ports_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        inputs: &TensorPacket,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<TensorPacket> {
+        let h_in = inputs.require(self.in_ports[0])?;
+        let c_in = inputs.require(self.in_ports[1])?;
+        let hp = self.hidden_proj.forward_infer_with_overlay(
+            ctx,
+            h_in,
+            &join_param_path(prefix, "hidden_proj"),
+            overlay,
+        )?;
+        let cp = self.cond_proj.forward_infer_with_overlay(
+            ctx,
+            c_in,
+            &join_param_path(prefix, "cond_proj"),
+            overlay,
+        )?;
+        // Broadcast-add conditioned representation (supports `[B, D] + [1, D]` or `[B, D] + [B, D]`)
+        let fused = synop_compute::binary_broadcast(
+            ctx,
+            &hp,
+            &cp,
+            synop_compute::BinaryBroadcastOp::Add,
+        )?;
+        let act = activation(ctx, &fused, ActivationOp::Silu)?;
+        let out = self.out_proj.forward_infer_with_overlay(
+            ctx,
+            &act,
+            &join_param_path(prefix, "out_proj"),
+            overlay,
+        )?;
+        Ok(TensorPacket::single(self.out_ports[0], out))
+    }
+}

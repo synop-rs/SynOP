@@ -28,9 +28,9 @@ pub use adapter::{
 };
 pub use blake2b::Blake2b256;
 pub use modality::{
-    DenseF32ModalityCodec, EncodedModalityBatch, EncoderProjectorBridge, ModalityCodecRegistry,
-    ModalityHash, ModalityInputCodec, ModalityKind, ModalityOutputCodec, ModalityPayload,
-    ModalityRouter, ModalitySpanHeader,
+    ActionSafetyBounds, DenseF32ModalityCodec, EncodedModalityBatch, EncoderProjectorBridge,
+    ModalityCodecRegistry, ModalityHash, ModalityId, ModalityInputCodec, ModalityKind,
+    ModalityOutputCodec, ModalityPayload, ModalityRouter, ModalitySpanHeader,
 };
 pub use precision::{
     AttnDescaleGranularity, KvCachePrecisionSpec, PathPrecisionEntry, PrecisionMapManager,
@@ -39,14 +39,16 @@ pub use precision::{
 };
 pub use runtime::{BoundModelRuntime, ModelExecutor};
 pub use state::{
-    CalibrationStatsSlot, KvCacheStateRef, ModelStateContainer, ModelStateSlot, ModelStateSlotKind,
-    SpikingStateSlot, SsmRecurrentState, StateBank, StateBranchId, StateEpochStamp,
-    StateForkPolicy, StateSlotId, StateSlotKey,
+    CalibrationStatsSlot, ControlWindowSlot, DenoisingTrajectorySlot, KvCacheStateRef,
+    ModelStateContainer, ModelStateSlot, ModelStateSlotKind, RuntimeStatePayload, SpikingStateSlot,
+    SsmRecurrentState, StateBank, StateBranchId, StateEpochStamp, StateForkPolicy, StateSlotId,
+    StateSlotKey, WorldLatentSlot,
 };
 pub use topology::{
     AliasGroupId, ModelArchFamily, ModelCard, ModelConfig, ModelError, ModelGraphBuilder,
     ModelInstance, ModelResult, ModelRoleCapabilities, ModelRuntime, NetRegistry, NetRole,
-    ParamDescriptor, ParamPathId, PathGlobMatcher, PathRegistry, SubnetDescriptor, TopologyEdge,
+    ParamDescriptor, ParamPathId, PathGlobMatcher, PathRegistry, PortEdgeBinding, SubnetDescriptor,
+    TopologyEdge,
 };
 pub use weights::{
     AliasGroupVerifier, BoundWeightView, GgufWeightSource, ParamOverlayResolver,

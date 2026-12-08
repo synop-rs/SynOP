@@ -26,7 +26,8 @@ pub use layers::{Embedding, Linear, RmsNorm, SplitMix64};
 pub use llama::{LlamaBlock, LlamaConfig, LlamaForCausalLM};
 pub use module::{
     Activation, Dropout, ExecMode, Flatten, ForwardCtx, Module, NoopParamOverlay, PReLU,
-    ParamOverlay, ResidualBlock, Sequential, UnaryModule, join_param_path,
+    ParamOverlay, PortCrossFusionBlock, PortModule, ResidualBlock, Sequential, TensorPacket,
+    UnaryModule, UnaryPortAdapter, join_param_path,
 };
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
 pub use specialized::{

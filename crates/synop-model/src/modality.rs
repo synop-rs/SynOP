@@ -19,7 +19,8 @@ use crate::weights::ParamOverlayResolver;
 // 1B ModalityKind, HERO 32B BLAKE2b ModalityHash, 48B ModalitySpanHeader
 // ============================================================================
 
-/// 6 modality families (1B Pure C99 POD).
+/// Universal modality families covering Language/Multilingual, Multimodal/Omni,
+/// World Models, Physical AI / Robotics, and open user-defined `Custom` sensors (1B Pure C99 POD).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ModalityKind {
@@ -29,6 +30,16 @@ pub enum ModalityKind {
     PointCloudVoxel3d = 3,
     MolecularGraphE3 = 4,
     SpikeAerStream = 5,
+    // Physical AI & World Model first-class modalities:
+    Proprioception = 6,
+    ActionChunk = 7,
+    TactileForce = 8,
+    DepthRgbd = 9,
+    CameraPoseSe3 = 10,
+    GaussianSplat3d = 11,
+    SpatialFieldPde = 12,
+    /// Open extension sentinel paired with `custom_modality_id: u16` in `ModalityId` / `ModalitySpanHeader`.
+    Custom = 255,
 }
 
 impl ModalityKind {
@@ -40,23 +51,153 @@ impl ModalityKind {
             Self::PointCloudVoxel3d => "point_cloud_voxel_3d",
             Self::MolecularGraphE3 => "molecular_graph_e3",
             Self::SpikeAerStream => "spike_aer_stream",
+            Self::Proprioception => "proprioception",
+            Self::ActionChunk => "action_chunk",
+            Self::TactileForce => "tactile_force",
+            Self::DepthRgbd => "depth_rgbd",
+            Self::CameraPoseSe3 => "camera_pose_se3",
+            Self::GaussianSplat3d => "gaussian_splat_3d",
+            Self::SpatialFieldPde => "spatial_field_pde",
+            Self::Custom => "custom_modality",
         }
     }
 
-    /// GATE-07: 3D geometric / E(3) molecular coordinates MUST remain Dense(F32).
+    /// GATE-07: 3D geometric, E(3) molecular, robot kinematics (`Proprioception`, `ActionChunk`),
+    /// `SE(3)` camera poses, tactile force/torque, and 3D Gaussian coordinates MUST stay FP32/FP64.
     pub const fn requires_fp32_coords(self) -> bool {
-        matches!(self, Self::PointCloudVoxel3d | Self::MolecularGraphE3)
+        matches!(
+            self,
+            Self::PointCloudVoxel3d
+                | Self::MolecularGraphE3
+                | Self::Proprioception
+                | Self::ActionChunk
+                | Self::TactileForce
+                | Self::CameraPoseSe3
+                | Self::GaussianSplat3d
+        )
     }
 
     pub const fn default_encoder_role(self) -> NetRole {
         match self {
-            Self::TextToken => NetRole::BACKBONE,
-            Self::VisionPatchVideo => NetRole::VISION_ENCODER,
+            Self::TextToken => NetRole::TEXT_ENCODER,
+            Self::VisionPatchVideo | Self::DepthRgbd => NetRole::VISION_ENCODER,
             Self::AudioSpectral => NetRole::AUDIO_ENCODER,
-            Self::PointCloudVoxel3d => NetRole::POINT_CLOUD_ENCODER,
+            Self::PointCloudVoxel3d | Self::GaussianSplat3d => NetRole::POINT_CLOUD_ENCODER,
             Self::MolecularGraphE3 => NetRole::MOLECULAR_ENCODER,
             Self::SpikeAerStream => NetRole::SPIKE_ENCODER,
+            Self::Proprioception | Self::CameraPoseSe3 => NetRole::PROPRIO_ENCODER,
+            Self::ActionChunk => NetRole::ACTION_EXPERT,
+            Self::TactileForce => NetRole::TACTILE_ENCODER,
+            Self::SpatialFieldPde => NetRole::PHYSICS_OPERATOR,
+            Self::Custom => NetRole::BACKBONE,
         }
+    }
+}
+
+/// Open modality identifier pairing built-in [`ModalityKind`] with an optional `u16` custom sensor ID.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ModalityId {
+    pub kind: ModalityKind,
+    pub _pad: u8,
+    pub custom_id: u16,
+}
+
+impl ModalityId {
+    pub const fn builtin(kind: ModalityKind) -> Self {
+        Self {
+            kind,
+            _pad: 0,
+            custom_id: 0,
+        }
+    }
+
+    pub const fn custom(custom_id: u16) -> Self {
+        Self {
+            kind: ModalityKind::Custom,
+            _pad: 0,
+            custom_id,
+        }
+    }
+}
+
+/// Physical AI / Robotics continuous action safety bounds (joint limits & max step delta clamp).
+#[derive(Debug, Clone)]
+pub struct ActionSafetyBounds {
+    pub lower: Vec<f32>,
+    pub upper: Vec<f32>,
+    pub max_abs_delta: Option<f32>,
+}
+
+impl ActionSafetyBounds {
+    pub fn new(lower: Vec<f32>, upper: Vec<f32>, max_abs_delta: Option<f32>) -> ModelResult<Self> {
+        if lower.is_empty() || lower.len() != upper.len() {
+            return Err(ModelError::InvalidArgument(
+                "ActionSafetyBounds lower/upper must be non-empty and equal length",
+            ));
+        }
+        for (&lo, &hi) in lower.iter().zip(upper.iter()) {
+            if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                return Err(ModelError::InvalidArgument(
+                    "ActionSafetyBounds requires finite lower <= upper",
+                ));
+            }
+        }
+        Ok(Self {
+            lower,
+            upper,
+            max_abs_delta,
+        })
+    }
+
+    /// Clamps a `[horizon, action_dim]` FP32 action chunk tensor safely on CPU/GPU,
+    /// rejecting any NaN/Inf values before reaching robot actuators.
+    pub fn clamp_action_chunk(
+        &self,
+        ctx: &ComputeContext,
+        chunk: &DenseTensor,
+        prev_action: Option<&[f32]>,
+    ) -> ModelResult<DenseTensor> {
+        if chunk.storage_format() != StorageFormat::Dense(ScalarDType::F32) {
+            return Err(ModelError::Fp32CoordPinViolation {
+                path: "action_chunk::safety_clamp".to_owned(),
+                format: chunk.storage_format(),
+            });
+        }
+        let shape = tensor_shape_i64(chunk);
+        let act_dim = self.lower.len();
+        if shape.is_empty() || (*shape.last().unwrap() as usize) != act_dim {
+            return Err(ModelError::InvalidArgument(
+                "action_chunk trailing dim != ActionSafetyBounds dim",
+            ));
+        }
+        let mut vals = chunk.to_f32_vec(ctx)?;
+        for &v in &vals {
+            if !v.is_finite() {
+                return Err(ModelError::InvalidArgument(
+                    "non-finite value detected in physical action chunk",
+                ));
+            }
+        }
+        let horizon = vals.len() / act_dim;
+        for h in 0..horizon {
+            for d in 0..act_dim {
+                let idx = h * act_dim + d;
+                let mut v = vals[idx];
+                if let Some(max_d) = self.max_abs_delta {
+                    let prev_v = if h > 0 {
+                        vals[(h - 1) * act_dim + d]
+                    } else if let Some(pa) = prev_action {
+                        pa.get(d).copied().unwrap_or(v)
+                    } else {
+                        v
+                    };
+                    v = v.clamp(prev_v - max_d, prev_v + max_d);
+                }
+                vals[idx] = v.clamp(self.lower[d], self.upper[d]);
+            }
+        }
+        Ok(DenseTensor::from_f32_slice(ctx, &shape, &vals)?)
     }
 }
 
@@ -144,11 +285,13 @@ pub struct ModalitySpanHeader {
     pub encoder_role: NetRole,
     pub kind: ModalityKind,
     pub flags: u8,
-    pub _pad: [u8; 4],
+    pub custom_modality_id: u16,
+    pub _pad: [u8; 2],
 }
 
 const _: () = {
     assert!(core::mem::size_of::<ModalityKind>() == 1);
+    assert!(core::mem::size_of::<ModalityId>() == 4);
     assert!(core::mem::size_of::<ModalityHash>() == 32);
     assert!(core::mem::align_of::<ModalityHash>() == 8);
     assert!(core::mem::size_of::<ModalitySpanHeader>() == 48);
@@ -156,13 +299,14 @@ const _: () = {
 };
 
 // ============================================================================
-// 6-Family ModalityPayload & GATE-07 Coordinate Validation
+// Universal ModalityPayload (Built-In 13 Families + Custom(u16)) & GATE-07 Guard
 // ============================================================================
 
-/// Structured multimodal payload carrying primary tensor + optional 3D FP32 coordinates.
+/// Structured multimodal/physical/world payload carrying primary tensor + optional FP32/FP64 coordinates.
 #[derive(Clone)]
 pub struct ModalityPayload {
     pub kind: ModalityKind,
+    pub custom_modality_id: u16,
     pub primary: DenseTensor,
     pub coords_fp32: Option<DenseTensor>,
 }
@@ -171,6 +315,18 @@ impl ModalityPayload {
     pub fn new(kind: ModalityKind, primary: DenseTensor) -> ModelResult<Self> {
         let p = Self {
             kind,
+            custom_modality_id: 0,
+            primary,
+            coords_fp32: None,
+        };
+        p.validate()?;
+        Ok(p)
+    }
+
+    pub fn new_custom(custom_modality_id: u16, primary: DenseTensor) -> ModelResult<Self> {
+        let p = Self {
+            kind: ModalityKind::Custom,
+            custom_modality_id,
             primary,
             coords_fp32: None,
         };
@@ -185,6 +341,7 @@ impl ModalityPayload {
     ) -> ModelResult<Self> {
         let p = Self {
             kind,
+            custom_modality_id: 0,
             primary,
             coords_fp32: Some(coords),
         };
@@ -192,17 +349,32 @@ impl ModalityPayload {
         Ok(p)
     }
 
-    /// Enforces `GATE-07`: 3D PointCloud / E(3) Molecular coordinates MUST be `Dense(F32)`.
+    pub const fn modality_id(&self) -> ModalityId {
+        ModalityId {
+            kind: self.kind,
+            _pad: 0,
+            custom_id: self.custom_modality_id,
+        }
+    }
+
+    /// Enforces `GATE-07`: 3D PointCloud, E(3) Molecular, Proprioception, ActionChunk, TactileForce,
+    /// CameraPoseSe3, and GaussianSplat3d tensors MUST be `Dense(F32)` or `Dense(F64)`.
     pub fn validate(&self) -> ModelResult<()> {
         if self.kind.requires_fp32_coords() {
+            let is_high_prec = |fmt: StorageFormat| {
+                matches!(
+                    fmt,
+                    StorageFormat::Dense(ScalarDType::F32) | StorageFormat::Dense(ScalarDType::F64)
+                )
+            };
             if let Some(c) = &self.coords_fp32 {
-                if c.storage_format() != StorageFormat::Dense(ScalarDType::F32) {
+                if !is_high_prec(c.storage_format()) {
                     return Err(ModelError::Fp32CoordPinViolation {
                         path: format!("{}::coords", self.kind.canonical_name()),
                         format: c.storage_format(),
                     });
                 }
-            } else if self.primary.storage_format() != StorageFormat::Dense(ScalarDType::F32) {
+            } else if !is_high_prec(self.primary.storage_format()) {
                 return Err(ModelError::Fp32CoordPinViolation {
                     path: format!("{}::primary_coords", self.kind.canonical_name()),
                     format: self.primary.storage_format(),
@@ -405,6 +577,7 @@ impl ModalityCodecRegistry {
 #[derive(Debug, Clone)]
 pub struct EncoderProjectorBridge {
     pub kind: ModalityKind,
+    pub custom_modality_id: u16,
     pub encoder_role: NetRole,
     pub projector_role: Option<NetRole>,
     pub target_role: NetRole,
@@ -426,6 +599,7 @@ impl EncoderProjectorBridge {
         }
         Ok(Self {
             kind,
+            custom_modality_id: 0,
             encoder_role,
             projector_role,
             target_role,
@@ -433,6 +607,20 @@ impl EncoderProjectorBridge {
             requires_state_slot: None,
             requires_fp32_coords: kind.requires_fp32_coords(),
         })
+    }
+
+    pub const fn with_custom_modality_id(mut self, custom_id: u16) -> Self {
+        self.kind = ModalityKind::Custom;
+        self.custom_modality_id = custom_id;
+        self
+    }
+
+    pub const fn modality_id(&self) -> ModalityId {
+        ModalityId {
+            kind: self.kind,
+            _pad: 0,
+            custom_id: self.custom_modality_id,
+        }
     }
 
     pub const fn with_state_slot(mut self, key: StateSlotKey) -> Self {
@@ -508,7 +696,8 @@ impl EncoderProjectorBridge {
             encoder_role: self.encoder_role,
             kind: self.kind,
             flags: if self.requires_fp32_coords { 1 } else { 0 },
-            _pad: [0u8; 4],
+            custom_modality_id: payload.custom_modality_id,
+            _pad: [0u8; 2],
         };
         Ok((projected, header))
     }
@@ -548,7 +737,7 @@ impl ModalityRouter {
         for b in &bridges {
             b.validate_against_registry(instance.registry())?;
         }
-        bridges.sort_by_key(|b| b.kind);
+        bridges.sort_by_key(|b| b.modality_id());
         Ok(Self {
             instance,
             codecs,
@@ -558,8 +747,12 @@ impl ModalityRouter {
     }
 
     pub fn bridge_for(&self, kind: ModalityKind) -> Option<&EncoderProjectorBridge> {
+        self.bridge_for_id(ModalityId::builtin(kind))
+    }
+
+    pub fn bridge_for_id(&self, id: ModalityId) -> Option<&EncoderProjectorBridge> {
         self.bridges
-            .binary_search_by_key(&kind, |b| b.kind)
+            .binary_search_by_key(&id, |b| b.modality_id())
             .ok()
             .map(|idx| &self.bridges[idx])
     }
@@ -591,7 +784,7 @@ impl ModalityRouter {
 
         for (payload, mm_hash) in items {
             let bridge = self
-                .bridge_for(payload.kind)
+                .bridge_for_id(payload.modality_id())
                 .ok_or(ModelError::MissingModalityBridge(payload.kind as u8))?;
             let (proj, hdr) = bridge.execute_with_overlay(
                 ctx,

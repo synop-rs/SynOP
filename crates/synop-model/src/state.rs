@@ -53,7 +53,7 @@ impl StateBranchId {
     }
 }
 
-/// Gate 0 §2.2 #6: Strictly 4 non-training runtime state variants (1B Pure C99 POD).
+/// Non-training runtime state discriminants (1B Pure C99 POD — 0 optimizer/EMA state, INV-5).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ModelStateSlotKind {
@@ -61,6 +61,10 @@ pub enum ModelStateSlotKind {
     SsmRecurrent = 1,
     Spiking = 2,
     CalibrationAndStats = 3,
+    WorldLatent = 4,
+    ControlWindow = 5,
+    DenoisingTrajectory = 6,
+    Custom = 255,
 }
 
 /// Class 157 `StateSlotKey`: `#[repr(C)]`, **EXACT 8B**, `align(4)`, 0-pad.
@@ -373,13 +377,178 @@ impl CalibrationStatsSlot {
     }
 }
 
-/// Gate 0 §2.2 #6: Strictly 4 Non-Training Variants ONLY (0 Optimizer / 0 EMA).
+/// Open dyn-compatible (`0 E0191`) SPI for custom non-training runtime state payloads
+/// (e.g., 3D Gaussian scene cache, Kalman/radar tracker state, custom physics integrator state).
+pub trait RuntimeStatePayload: Send + Sync {
+    fn state_kind_name(&self) -> &'static str;
+    fn device(&self) -> DeviceHandle;
+    fn step_position(&self) -> u64;
+    fn deep_detach(&self, ctx: &ComputeContext) -> ModelResult<Arc<dyn RuntimeStatePayload>>;
+    fn as_any(&self) -> &dyn core::any::Any;
+}
+
+const _: Option<&dyn RuntimeStatePayload> = None;
+
+/// World Model latent dynamics & 3D scene memory slot (Cosmos / Genie / V-JEPA / Dreamer).
+#[derive(Clone)]
+pub struct WorldLatentSlot {
+    pub latent_z: DenseTensor,
+    pub scene_memory: Option<DenseTensor>,
+    pub action_history: Option<DenseTensor>,
+    pub world_step: u64,
+}
+
+impl WorldLatentSlot {
+    pub fn new(
+        latent_z: DenseTensor,
+        scene_memory: Option<DenseTensor>,
+        action_history: Option<DenseTensor>,
+        world_step: u64,
+    ) -> Self {
+        Self {
+            latent_z,
+            scene_memory,
+            action_history,
+            world_step,
+        }
+    }
+
+    pub fn device(&self) -> DeviceHandle {
+        self.latent_z.device()
+    }
+
+    pub fn deep_clone(&self, ctx: &ComputeContext) -> ModelResult<Self> {
+        let clone_t = |t: &DenseTensor| -> ModelResult<DenseTensor> {
+            let b = t.to_raw_bytes(ctx)?;
+            let sh = tensor_shape_i64(t);
+            Ok(DenseTensor::from_raw_bytes(ctx, &sh, t.storage_format(), &b)?)
+        };
+        Ok(Self {
+            latent_z: clone_t(&self.latent_z)?,
+            scene_memory: match &self.scene_memory {
+                Some(t) => Some(clone_t(t)?),
+                None => None,
+            },
+            action_history: match &self.action_history {
+                Some(t) => Some(clone_t(t)?),
+                None => None,
+            },
+            world_step: self.world_step,
+        })
+    }
+}
+
+/// Physical AI / Robotics closed-loop observation & action chunking window (`10–500 Hz`, Temporal Ensemble).
+#[derive(Clone)]
+pub struct ControlWindowSlot {
+    pub obs_window: DenseTensor,
+    pub action_chunk_buffer: DenseTensor,
+    pub temporal_weights: Option<DenseTensor>,
+    pub control_hz: u32,
+    pub tick: u64,
+}
+
+impl ControlWindowSlot {
+    pub fn new(
+        obs_window: DenseTensor,
+        action_chunk_buffer: DenseTensor,
+        temporal_weights: Option<DenseTensor>,
+        control_hz: u32,
+        tick: u64,
+    ) -> ModelResult<Self> {
+        if control_hz == 0 {
+            return Err(ModelError::InvalidArgument("ControlWindowSlot control_hz must be > 0"));
+        }
+        Ok(Self {
+            obs_window,
+            action_chunk_buffer,
+            temporal_weights,
+            control_hz,
+            tick,
+        })
+    }
+
+    pub fn device(&self) -> DeviceHandle {
+        self.action_chunk_buffer.device()
+    }
+
+    pub fn deep_clone(&self, ctx: &ComputeContext) -> ModelResult<Self> {
+        let clone_t = |t: &DenseTensor| -> ModelResult<DenseTensor> {
+            let b = t.to_raw_bytes(ctx)?;
+            let sh = tensor_shape_i64(t);
+            Ok(DenseTensor::from_raw_bytes(ctx, &sh, t.storage_format(), &b)?)
+        };
+        Ok(Self {
+            obs_window: clone_t(&self.obs_window)?,
+            action_chunk_buffer: clone_t(&self.action_chunk_buffer)?,
+            temporal_weights: match &self.temporal_weights {
+                Some(t) => Some(clone_t(t)?),
+                None => None,
+            },
+            control_hz: self.control_hz,
+            tick: self.tick,
+        })
+    }
+}
+
+/// Iterative Diffusion / Flow-Matching ODE-SDE trajectory state slot (FLUX / DiT / Wan / π0).
+#[derive(Clone)]
+pub struct DenoisingTrajectorySlot {
+    pub noisy_latent: DenseTensor,
+    pub prev_model_outputs: Vec<DenseTensor>,
+    pub timestep_idx: u32,
+    pub total_steps: u32,
+}
+
+impl DenoisingTrajectorySlot {
+    pub fn new(noisy_latent: DenseTensor, total_steps: u32) -> ModelResult<Self> {
+        if total_steps == 0 {
+            return Err(ModelError::InvalidArgument(
+                "DenoisingTrajectorySlot total_steps must be > 0",
+            ));
+        }
+        Ok(Self {
+            noisy_latent,
+            prev_model_outputs: Vec::new(),
+            timestep_idx: 0,
+            total_steps,
+        })
+    }
+
+    pub fn device(&self) -> DeviceHandle {
+        self.noisy_latent.device()
+    }
+
+    pub fn deep_clone(&self, ctx: &ComputeContext) -> ModelResult<Self> {
+        let clone_t = |t: &DenseTensor| -> ModelResult<DenseTensor> {
+            let b = t.to_raw_bytes(ctx)?;
+            let sh = tensor_shape_i64(t);
+            Ok(DenseTensor::from_raw_bytes(ctx, &sh, t.storage_format(), &b)?)
+        };
+        let mut prevs = Vec::with_capacity(self.prev_model_outputs.len());
+        for t in &self.prev_model_outputs {
+            prevs.push(clone_t(t)?);
+        }
+        Ok(Self {
+            noisy_latent: clone_t(&self.noisy_latent)?,
+            prev_model_outputs: prevs,
+            timestep_idx: self.timestep_idx,
+            total_steps: self.total_steps,
+        })
+    }
+}
+
+/// Strictly non-training runtime state slots (0 Optimizer / 0 EMA — INV-5) + open `Custom` SPI.
 #[derive(Clone)]
 pub enum ModelStateSlot {
     KvCache(KvCacheStateRef),
     SsmRecurrent(SsmRecurrentState),
     Spiking(SpikingStateSlot),
     CalibrationAndStats(CalibrationStatsSlot),
+    WorldLatent(WorldLatentSlot),
+    ControlWindow(ControlWindowSlot),
+    DenoisingTrajectory(DenoisingTrajectorySlot),
+    Custom(Arc<dyn RuntimeStatePayload>),
 }
 
 impl ModelStateSlot {
@@ -389,6 +558,10 @@ impl ModelStateSlot {
             Self::SsmRecurrent(_) => ModelStateSlotKind::SsmRecurrent,
             Self::Spiking(_) => ModelStateSlotKind::Spiking,
             Self::CalibrationAndStats(_) => ModelStateSlotKind::CalibrationAndStats,
+            Self::WorldLatent(_) => ModelStateSlotKind::WorldLatent,
+            Self::ControlWindow(_) => ModelStateSlotKind::ControlWindow,
+            Self::DenoisingTrajectory(_) => ModelStateSlotKind::DenoisingTrajectory,
+            Self::Custom(_) => ModelStateSlotKind::Custom,
         }
     }
 
@@ -398,13 +571,22 @@ impl ModelStateSlot {
             Self::SsmRecurrent(s) => Ok(s.device()),
             Self::Spiking(s) => Ok(s.device()),
             Self::CalibrationAndStats(c) => c.device(),
+            Self::WorldLatent(w) => Ok(w.device()),
+            Self::ControlWindow(c) => Ok(c.device()),
+            Self::DenoisingTrajectory(d) => Ok(d.device()),
+            Self::Custom(c) => Ok(c.device()),
         }
     }
 
     pub fn validate(&self) -> ModelResult<()> {
         match self {
             Self::KvCache(k) => k.validate(),
-            Self::SsmRecurrent(_) | Self::Spiking(_) => Ok(()),
+            Self::SsmRecurrent(_)
+            | Self::Spiking(_)
+            | Self::WorldLatent(_)
+            | Self::ControlWindow(_)
+            | Self::DenoisingTrajectory(_)
+            | Self::Custom(_) => Ok(()),
             Self::CalibrationAndStats(c) => {
                 let _ = c.device()?;
                 Ok(())
@@ -437,6 +619,34 @@ impl ModelStateSlot {
         match self {
             Self::CalibrationAndStats(c) => Ok(c),
             _ => Err(ModelError::StateSlotMismatch("expected CalibrationAndStats slot")),
+        }
+    }
+
+    pub fn as_world_latent(&self) -> ModelResult<&WorldLatentSlot> {
+        match self {
+            Self::WorldLatent(w) => Ok(w),
+            _ => Err(ModelError::StateSlotMismatch("expected WorldLatent slot")),
+        }
+    }
+
+    pub fn as_control_window(&self) -> ModelResult<&ControlWindowSlot> {
+        match self {
+            Self::ControlWindow(c) => Ok(c),
+            _ => Err(ModelError::StateSlotMismatch("expected ControlWindow slot")),
+        }
+    }
+
+    pub fn as_denoising_trajectory(&self) -> ModelResult<&DenoisingTrajectorySlot> {
+        match self {
+            Self::DenoisingTrajectory(d) => Ok(d),
+            _ => Err(ModelError::StateSlotMismatch("expected DenoisingTrajectory slot")),
+        }
+    }
+
+    pub fn as_custom(&self) -> ModelResult<&Arc<dyn RuntimeStatePayload>> {
+        match self {
+            Self::Custom(c) => Ok(c),
+            _ => Err(ModelError::StateSlotMismatch("expected Custom RuntimeStatePayload slot")),
         }
     }
 }
@@ -628,6 +838,18 @@ impl ModelStateContainer {
                         }
                         ModelStateSlot::CalibrationAndStats(c) => {
                             ModelStateSlot::CalibrationAndStats(c.clone())
+                        }
+                        ModelStateSlot::WorldLatent(w) => {
+                            ModelStateSlot::WorldLatent(w.deep_clone(ctx)?)
+                        }
+                        ModelStateSlot::ControlWindow(c) => {
+                            ModelStateSlot::ControlWindow(c.deep_clone(ctx)?)
+                        }
+                        ModelStateSlot::DenoisingTrajectory(d) => {
+                            ModelStateSlot::DenoisingTrajectory(d.deep_clone(ctx)?)
+                        }
+                        ModelStateSlot::Custom(c) => {
+                            ModelStateSlot::Custom(c.deep_detach(ctx)?)
                         }
                     };
                     detached.insert(*k, cloned);
