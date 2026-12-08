@@ -501,3 +501,76 @@ fn test_phase3_multilingual_tokenizers_bpe_unigram_wordpiece_and_custom_spi() {
 
     println!("[Phase 3 Multilingual TokenizerBackend SPI] ByteLevelBPE + UnigramViterbi + WordPiece + Custom Plugin OK");
 }
+
+#[test]
+fn test_phase3_real_hf_model_dir_config_and_tokenizer_e2e() {
+    let model_dir = match std::env::var("SYNOP_HF_MODEL_DIR") {
+        Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+        _ => {
+            println!("[Real HF Checkpoint E2E] Skipped (set SYNOP_HF_MODEL_DIR to run against a local HF model)");
+            return;
+        }
+    };
+
+    // 1. Parse real HuggingFace `config.json` via SynOP's zero-dep Pure-Rust RFC 8259 JSON parser
+    let cfg_path = model_dir.join("config.json");
+    let cfg_text = std::fs::read_to_string(&cfg_path).expect("read config.json");
+    let hf_cfg = HfConfig::from_json_str(&cfg_text).expect("parse real HF config.json");
+    let reg = ArchitectureRegistry::with_builtin_recipes();
+    assert!(
+        reg.find_for(&hf_cfg).is_some(),
+        "ArchitectureRegistry must recognize real HF model_type '{}'",
+        hf_cfg.model_type
+    );
+
+    // 2. Load real HuggingFace `tokenizer.json` (multi-MB BPE or WordPiece!) and verify multilingual roundtrip
+    let tok_path = model_dir.join("tokenizer.json");
+    let tok_text = std::fs::read_to_string(&tok_path).expect("read tokenizer.json");
+    let t0 = std::time::Instant::now();
+    let tok = TokenizerLoader::from_hf_tokenizer_json(&tok_text)
+        .expect("load real HF tokenizer.json");
+    let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    assert!(tok.vocab_size() > 1000, "real HF vocab should exceed 1000 tokens");
+
+    let sample = "Hello SynOP! 한국어 토큰화 검증 2026: x^2 + y^2 = 1";
+    let ids = tok.encode(sample, false).expect("encode real HF text");
+    assert!(!ids.is_empty());
+    let decoded = tok.decode(&ids, true).expect("decode real HF text");
+    assert!(
+        decoded.to_lowercase().contains("synop") && decoded.contains("2026"),
+        "unexpected real HF roundtrip decode: '{decoded}'"
+    );
+
+    // 3. Zero-copy mmap real `.safetensors` shard header and parse tensor inventory via SynOP's JSON parser
+    let mut safetensor_tensors = 0usize;
+    if let Ok(rd) = std::fs::read_dir(&model_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("safetensors") {
+                let mf = synop_io::MmapFile::open(&p).expect("mmap real safetensors");
+                let bytes = mf.as_bytes();
+                assert!(bytes.len() > 8);
+                let hdr_len = u64::from_le_bytes(bytes[0..8].try_into().unwrap()) as usize;
+                let hdr_str = std::str::from_utf8(&bytes[8..8 + hdr_len]).expect("safetensors utf8 header");
+                let hdr_json = JsonValue::parse(hdr_str).expect("parse real safetensors header json");
+                if let Some(obj) = hdr_json.as_object() {
+                    safetensor_tensors += obj.iter().filter(|(k, _)| *k != "__metadata__").count();
+                }
+                break;
+            }
+        }
+    }
+
+    println!(
+        "[Real HF Checkpoint E2E] model_type={} hidden={} layers={} vocab={} algo={} tok_load={:.1}ms ids={} safetensors_keys={} decoded='{}' OK",
+        hf_cfg.model_type,
+        hf_cfg.hidden_size,
+        hf_cfg.num_hidden_layers,
+        tok.vocab_size(),
+        tok.algorithm_name(),
+        load_ms,
+        ids.len(),
+        safetensor_tensors,
+        decoded
+    );
+}

@@ -46,14 +46,16 @@ impl ReduceOp {
 }
 
 /// Non-blocking completion handle returned by async collective operations (`all_gather_async`,
-/// `reduce_scatter_async`, `all_reduce_async`).
+/// `reduce_scatter_async`, `all_reduce_async`, `all_gather_coalesced`, `reduce_scatter_coalesced`).
 ///
 /// Tracks per-rank [`HalEventToken`]s recorded on the communication stream so compute streams can
-/// enqueue GPU-side `wait_event` dependencies without stalling the host CPU.
+/// enqueue GPU-side `wait_event` dependencies without stalling the host CPU, and retains any
+/// temporary coalesced staging buffers until this handle is dropped (zero use-after-free).
 pub struct CommWorkHandle {
     events: Vec<HalEventToken>,
     comm_streams: Vec<Arc<dyn ExecutionStream>>,
     completed_inline: bool,
+    _staging_keep_alive: Vec<DenseTensor>,
 }
 
 impl CommWorkHandle {
@@ -71,6 +73,7 @@ impl CommWorkHandle {
             events,
             comm_streams,
             completed_inline: true,
+            _staging_keep_alive: Vec::new(),
         })
     }
 
@@ -83,7 +86,15 @@ impl CommWorkHandle {
             events,
             comm_streams,
             completed_inline: false,
+            _staging_keep_alive: Vec::new(),
         }
+    }
+
+    /// Attaches temporary device staging tensors so their allocations stay alive until the
+    /// async communication stream finishes using them.
+    pub fn with_staging_buffers(mut self, bufs: Vec<DenseTensor>) -> Self {
+        self._staging_keep_alive.extend(bufs);
+        self
     }
 
     /// Enqueues a non-blocking device-side stream dependency (`compute_stream.wait_event(comm_event)`)
@@ -351,6 +362,39 @@ pub trait CollectiveBackend: Send + Sync + 'static {
     }
 }
 
+/// Device-to-device asynchronous copy directly on `stream` (zero host CPU roundtrip!).
+pub(crate) fn copy_d2d_on_stream(
+    ctx: &ComputeContext,
+    stream: &dyn ExecutionStream,
+    src: &DenseTensor,
+    src_byte_offset: usize,
+    dst: &DenseTensor,
+    dst_byte_offset: usize,
+    bytes: usize,
+) -> ComputeResult<()> {
+    if bytes == 0 {
+        return Ok(());
+    }
+    ctx.device().copy_async(
+        stream,
+        CopyEndpoint::device_buf(src.buffer(), src_byte_offset),
+        CopyEndpoint::device_buf(dst.buffer(), dst_byte_offset),
+        bytes,
+    )?;
+    Ok(())
+}
+
+/// Device-to-device tensor clone on `ctx.stream()` (zero host CPU roundtrip!).
+pub(crate) fn clone_device_tensor(
+    ctx: &ComputeContext,
+    src: &DenseTensor,
+) -> ComputeResult<DenseTensor> {
+    let shape: Vec<i64> = src.dims()[..src.rank()].iter().map(|&d| d as i64).collect();
+    let dst = DenseTensor::allocate(ctx, &shape, src.dtype())?;
+    copy_d2d_on_stream(ctx, ctx.stream().as_ref(), src, 0, &dst, 0, src.byte_len())?;
+    Ok(dst)
+}
+
 fn coalesced_all_gather_impl<B: CollectiveBackend + ?Sized>(
     backend: &B,
     ctxs: &[Arc<ComputeContext>],
@@ -389,16 +433,28 @@ fn coalesced_all_gather_impl<B: CollectiveBackend + ?Sized>(
         bucket_shard_numel += n;
     }
 
-    // Pack rank `r`'s parameter shards into a single contiguous bucket `[bucket_shard_numel]`.
+    // 1. Device-side event handshake so `comm_streams` see prior compute writes (zero host stall!).
+    CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+
+    // 2. Pack rank `r`'s parameter shards into one contiguous device bucket via async D2D copies!
     let mut packed_shards = Vec::with_capacity(w);
     let mut packed_fulls = Vec::with_capacity(w);
     for r in 0..w {
-        let mut buf = Vec::with_capacity(bucket_shard_numel * bsz);
-        for ps in param_shards {
-            buf.extend_from_slice(&ps[r].to_raw_bytes(&ctxs[r])?);
+        let st = DenseTensor::allocate(&ctxs[r], &[bucket_shard_numel as i64], dt)?;
+        let mut off_bytes = 0usize;
+        for (p_idx, ps) in param_shards.iter().enumerate() {
+            let chunk_bytes = shard_numels[p_idx] * bsz;
+            copy_d2d_on_stream(
+                &ctxs[r],
+                comm_streams[r].as_ref(),
+                &ps[r],
+                0,
+                &st,
+                off_bytes,
+                chunk_bytes,
+            )?;
+            off_bytes += chunk_bytes;
         }
-        let mut st = DenseTensor::allocate(&ctxs[r], &[bucket_shard_numel as i64], dt)?;
-        upload_raw_bytes(&ctxs[r], &mut st, &buf)?;
         packed_shards.push(st);
         packed_fulls.push(DenseTensor::allocate(
             &ctxs[r],
@@ -407,25 +463,45 @@ fn coalesced_all_gather_impl<B: CollectiveBackend + ?Sized>(
         )?);
     }
 
-    let handle = backend.all_gather_async(ctxs, comm_streams, &packed_shards, &mut packed_fulls)?;
-    handle.synchronize_host(ctxs)?;
+    // 3. Launch single coalesced async `AllGather` on `comm_streams` (zero host stall!).
+    let _inner_handle =
+        backend.all_gather_async(ctxs, comm_streams, &packed_shards, &mut packed_fulls)?;
 
-    // Unpack: in `packed_fulls[r]`, rank `src` occupies `[src * bucket_shard_numel .. (src+1) * bucket_shard_numel]`.
+    // 4. Unpack from `packed_fulls[r]` into `out_param_fulls[p_idx][r]` directly on `comm_streams[r]` via D2D!
     for r in 0..w {
-        let full_raw = packed_fulls[r].to_raw_bytes(&ctxs[r])?;
         let mut p_off = 0usize;
         for (p_idx, &sn) in shard_numels.iter().enumerate() {
-            let mut param_bytes = Vec::with_capacity(sn * w * bsz);
+            let chunk_bytes = sn * bsz;
             for src in 0..w {
-                let start = (src * bucket_shard_numel + p_off) * bsz;
-                let end = start + sn * bsz;
-                param_bytes.extend_from_slice(&full_raw[start..end]);
+                let src_off_bytes = (src * bucket_shard_numel + p_off) * bsz;
+                let dst_off_bytes = src * chunk_bytes;
+                copy_d2d_on_stream(
+                    &ctxs[r],
+                    comm_streams[r].as_ref(),
+                    &packed_fulls[r],
+                    src_off_bytes,
+                    &out_param_fulls[p_idx][r],
+                    dst_off_bytes,
+                    chunk_bytes,
+                )?;
             }
-            upload_raw_bytes(&ctxs[r], &mut out_param_fulls[p_idx][r], &param_bytes)?;
             p_off += sn;
         }
     }
-    CommWorkHandle::completed_inline(ctxs)
+
+    // 5. Record completion events on `comm_streams` and keep staging buffers alive until handle drops!
+    let mut events = Vec::with_capacity(w);
+    for r in 0..w {
+        events.push(
+            ctxs[r]
+                .device()
+                .record_event(comm_streams[r].as_ref(), EventFlags::DEFAULT)?,
+        );
+    }
+    let mut keep_alive = packed_shards;
+    keep_alive.extend(packed_fulls);
+    Ok(CommWorkHandle::from_stream_events(events, comm_streams.to_vec())
+        .with_staging_buffers(keep_alive))
 }
 
 fn coalesced_reduce_scatter_impl<B: CollectiveBackend + ?Sized>(
@@ -471,47 +547,75 @@ fn coalesced_reduce_scatter_impl<B: CollectiveBackend + ?Sized>(
         bucket_shard_numel += sn;
     }
 
-    // Interleave by target rank `dst`: bucket[r] = concat_{dst=0..w} concat_{p} grad[p][r][dst*sn .. (dst+1)*sn]
+    // 1. Device-side event handshake so `comm_streams` see backward gradients without host stall!
+    CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+
+    // 2. Interleave by target rank `dst` directly on `comm_streams` via async D2D copies!
     let mut packed_fulls = Vec::with_capacity(w);
     let mut packed_shards = Vec::with_capacity(w);
     for r in 0..w {
-        let mut param_raws = Vec::with_capacity(param_full_grads.len());
-        for pg in param_full_grads {
-            param_raws.push(pg[r].to_raw_bytes(&ctxs[r])?);
-        }
-        let mut bucket = Vec::with_capacity(bucket_shard_numel * w * bsz);
+        let ft = DenseTensor::allocate(&ctxs[r], &[(bucket_shard_numel * w) as i64], dt)?;
+        let mut dst_off_bytes = 0usize;
         for dst in 0..w {
             for (p_idx, &sn) in shard_numels.iter().enumerate() {
-                let start = dst * sn * bsz;
-                let end = start + sn * bsz;
-                bucket.extend_from_slice(&param_raws[p_idx][start..end]);
+                let chunk_bytes = sn * bsz;
+                let src_off_bytes = dst * chunk_bytes;
+                copy_d2d_on_stream(
+                    &ctxs[r],
+                    comm_streams[r].as_ref(),
+                    &param_full_grads[p_idx][r],
+                    src_off_bytes,
+                    &ft,
+                    dst_off_bytes,
+                    chunk_bytes,
+                )?;
+                dst_off_bytes += chunk_bytes;
             }
         }
-        let mut ft = DenseTensor::allocate(&ctxs[r], &[(bucket_shard_numel * w) as i64], dt)?;
-        upload_raw_bytes(&ctxs[r], &mut ft, &bucket)?;
         packed_fulls.push(ft);
         packed_shards.push(DenseTensor::allocate(&ctxs[r], &[bucket_shard_numel as i64], dt)?);
     }
 
-    let handle = backend.reduce_scatter_async(
+    // 3. Launch single coalesced async `ReduceScatter(op)` on `comm_streams`!
+    let _inner_handle = backend.reduce_scatter_async(
         ctxs,
         comm_streams,
         &packed_fulls,
         &mut packed_shards,
         op,
     )?;
-    handle.synchronize_host(ctxs)?;
 
+    // 4. Unpack rank `r`'s reduced shards into `out_param_shards[p_idx][r]` directly via async D2D!
     for r in 0..w {
-        let shard_raw = packed_shards[r].to_raw_bytes(&ctxs[r])?;
-        let mut off = 0usize;
+        let mut off_bytes = 0usize;
         for (p_idx, &sn) in shard_numels.iter().enumerate() {
-            let bytes = &shard_raw[off * bsz..(off + sn) * bsz];
-            upload_raw_bytes(&ctxs[r], &mut out_param_shards[p_idx][r], bytes)?;
-            off += sn;
+            let chunk_bytes = sn * bsz;
+            copy_d2d_on_stream(
+                &ctxs[r],
+                comm_streams[r].as_ref(),
+                &packed_shards[r],
+                off_bytes,
+                &out_param_shards[p_idx][r],
+                0,
+                chunk_bytes,
+            )?;
+            off_bytes += chunk_bytes;
         }
     }
-    CommWorkHandle::completed_inline(ctxs)
+
+    // 5. Record completion events on `comm_streams` and keep staging buffers alive!
+    let mut events = Vec::with_capacity(w);
+    for r in 0..w {
+        events.push(
+            ctxs[r]
+                .device()
+                .record_event(comm_streams[r].as_ref(), EventFlags::DEFAULT)?,
+        );
+    }
+    let mut keep_alive = packed_fulls;
+    keep_alive.extend(packed_shards);
+    Ok(CommWorkHandle::from_stream_events(events, comm_streams.to_vec())
+        .with_staging_buffers(keep_alive))
 }
 
 pub(crate) fn upload_raw_bytes(
@@ -743,7 +847,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
                 ));
             }
         }
-        let nccl_dt = NcclDataType::from_scalar_dtype(dt)
+        let nccl_dt = NcclDataType::for_raw_transfer(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL broadcast"))?;
         Self::sync_all(ctxs)?;
         unsafe {
@@ -863,7 +967,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
         let chunk = total / w;
         let dt = send_bufs[0].dtype();
         let bsz = dt.byte_size();
-        let nccl_dt = NcclDataType::from_scalar_dtype(dt)
+        let nccl_dt = NcclDataType::for_raw_transfer(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL all_to_all"))?;
         Self::sync_all(ctxs)?;
         unsafe {
@@ -912,7 +1016,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
         ))?;
         let count = send_bufs[0].numel();
         let dt = send_bufs[0].dtype();
-        let nccl_dt = NcclDataType::from_scalar_dtype(dt)
+        let nccl_dt = NcclDataType::for_raw_transfer(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL ring P2P"))?;
         let step = shift % w;
         Self::sync_all(ctxs)?;
@@ -954,7 +1058,7 @@ impl CollectiveBackend for NcclCollectiveBackend {
         }
         let sendcount = shards[0].numel();
         let dt = shards[0].dtype();
-        let nccl_dt = NcclDataType::from_scalar_dtype(dt)
+        let nccl_dt = NcclDataType::for_raw_transfer(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL all_gather"))?;
         for r in 0..w {
             if shards[r].numel() != sendcount

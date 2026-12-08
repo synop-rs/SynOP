@@ -410,4 +410,171 @@ fn test_live_sm89_physical_gpu_flash_attn_fa2_cp_async_and_fa1_cpu_parity() {
             );
         }
     }
+
+    // 3. REAL GPU C-ABI Shared Library (`DynamicLibFlashAttnPort`) receiving NON-NULL `CUstream` + VRAM device pointers!
+    let c_gpu_path = "/tmp/synop_test_gpu_ext_fa_port.c";
+    let so_gpu_path = "/tmp/libsynop_test_gpu_ext_fa_port.so";
+    let c_gpu_src = r#"
+#include <dlfcn.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+typedef int (*fn_cuPointerGetAttribute)(void*, int, unsigned long long);
+typedef int (*fn_cuMemcpyDtoHAsync_v2)(void*, unsigned long long, size_t, void*);
+typedef int (*fn_cuMemcpyHtoDAsync_v2)(unsigned long long, const void*, size_t, void*);
+typedef int (*fn_cuStreamSynchronize)(void*);
+
+int synop_ext_flash_attn_fwd_v1(
+    void* stream_ptr,
+    const void* q_ptr, const void* k_ptr, const void* v_ptr,
+    void* out_ptr, void* lse_ptr,
+    uint64_t b, uint64_t h_q, uint64_t h_kv,
+    uint64_t s_q, uint64_t s_k, uint64_t d,
+    uint32_t is_causal, uint32_t sliding_window,
+    float scale, float softcap, uint32_t fa_version
+) {
+    (void)fa_version;
+    if (stream_ptr == NULL) return -10; // MUST receive real non-null CUstream!
+    void* lib = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) return -11;
+    fn_cuPointerGetAttribute p_attr = (fn_cuPointerGetAttribute)dlsym(lib, "cuPointerGetAttribute");
+    fn_cuMemcpyDtoHAsync_v2 p_d2h = (fn_cuMemcpyDtoHAsync_v2)dlsym(lib, "cuMemcpyDtoHAsync_v2");
+    fn_cuMemcpyHtoDAsync_v2 p_h2d = (fn_cuMemcpyHtoDAsync_v2)dlsym(lib, "cuMemcpyHtoDAsync_v2");
+    fn_cuStreamSynchronize p_sync = (fn_cuStreamSynchronize)dlsym(lib, "cuStreamSynchronize");
+    if (!p_attr || !p_d2h || !p_h2d || !p_sync) return -12;
+
+    // Verify q_ptr & out_ptr are genuine CUDA device pointers (CU_MEMORYTYPE_DEVICE == 2)!
+    unsigned int mem_type = 0;
+    if (p_attr(&mem_type, 2 /* CU_POINTER_ATTRIBUTE_MEMORY_TYPE */, (unsigned long long)(uintptr_t)q_ptr) != 0 || mem_type != 2) {
+        return -13;
+    }
+    mem_type = 0;
+    if (p_attr(&mem_type, 2, (unsigned long long)(uintptr_t)out_ptr) != 0 || mem_type != 2) {
+        return -14;
+    }
+
+    size_t q_n = (size_t)(b * h_q * s_q * d);
+    size_t kv_n = (size_t)(b * h_kv * s_k * d);
+    size_t lse_n = (size_t)(b * h_q * s_q);
+    float* q = (float*)malloc(q_n * sizeof(float));
+    float* k = (float*)malloc(kv_n * sizeof(float));
+    float* v = (float*)malloc(kv_n * sizeof(float));
+    float* out = (float*)malloc(q_n * sizeof(float));
+    float* lse = (float*)malloc(lse_n * sizeof(float));
+
+    if (p_d2h(q, (unsigned long long)(uintptr_t)q_ptr, q_n * sizeof(float), stream_ptr) != 0) return -15;
+    if (p_d2h(k, (unsigned long long)(uintptr_t)k_ptr, kv_n * sizeof(float), stream_ptr) != 0) return -16;
+    if (p_d2h(v, (unsigned long long)(uintptr_t)v_ptr, kv_n * sizeof(float), stream_ptr) != 0) return -17;
+    if (p_sync(stream_ptr) != 0) return -18;
+
+    uint64_t group = h_q / h_kv;
+    uint64_t shift = (s_k > s_q) ? (s_k - s_q) : 0;
+    for (uint64_t bi = 0; bi < b; ++bi) {
+        for (uint64_t hi = 0; hi < h_q; ++hi) {
+            uint64_t kvh = hi / group;
+            for (uint64_t qi = 0; qi < s_q; ++qi) {
+                uint64_t max_k = is_causal ? ((qi + shift + 1 < s_k) ? (qi + shift + 1) : s_k) : s_k;
+                uint64_t min_k = (sliding_window > 0 && max_k > sliding_window) ? (max_k - sliding_window) : 0;
+                float m = -1e38f, l = 0.0f;
+                const float* qr = q + (((bi * h_q + hi) * s_q + qi) * d);
+                float* orow = out + (((bi * h_q + hi) * s_q + qi) * d);
+                for (uint64_t di = 0; di < d; ++di) orow[di] = 0.0f;
+                for (uint64_t ki = min_k; ki < max_k; ++ki) {
+                    const float* kr = k + (((bi * h_kv + kvh) * s_k + ki) * d);
+                    const float* vr = v + (((bi * h_kv + kvh) * s_k + ki) * d);
+                    float dot = 0.0f;
+                    for (uint64_t di = 0; di < d; ++di) dot += qr[di] * kr[di];
+                    float score = dot * scale;
+                    if (softcap > 0.0f) score = softcap * tanhf(score / softcap);
+                    float m_new = (score > m) ? score : m;
+                    float alpha = (l > 0.0f) ? expf(m - m_new) : 0.0f;
+                    float p = expf(score - m_new);
+                    l = l * alpha + p;
+                    for (uint64_t di = 0; di < d; ++di) orow[di] = orow[di] * alpha + p * vr[di];
+                    m = m_new;
+                }
+                float inv = (l > 0.0f) ? (1.0f / l) : 0.0f;
+                for (uint64_t di = 0; di < d; ++di) orow[di] *= inv;
+                lse[(bi * h_q + hi) * s_q + qi] = m + logf(l);
+            }
+        }
+    }
+
+    if (p_h2d((unsigned long long)(uintptr_t)out_ptr, out, q_n * sizeof(float), stream_ptr) != 0) return -19;
+    if (p_h2d((unsigned long long)(uintptr_t)lse_ptr, lse, lse_n * sizeof(float), stream_ptr) != 0) return -20;
+    if (p_sync(stream_ptr) != 0) return -21;
+
+    free(q); free(k); free(v); free(out); free(lse);
+    return 0;
+}
+"#;
+    std::fs::write(c_gpu_path, c_gpu_src).unwrap();
+    let cc_status = std::process::Command::new("cc")
+        .args(["-O2", "-shared", "-fPIC", c_gpu_path, "-o", so_gpu_path, "-lm", "-ldl"])
+        .status()
+        .expect("cc compiler required");
+    assert!(cc_status.success(), "failed to compile GPU C-ABI .so");
+
+    let gpu_dl_port = DynamicLibFlashAttnPort::load_c_abi(
+        so_gpu_path,
+        "real_gpu_custream_c_abi_so",
+        FlashAttentionVersion::Fa2WarpMma,
+        80,
+        121,
+    )
+    .unwrap();
+    FlashAttnBackendRegistry::global().register(gpu_dl_port);
+
+    let desc_gpu_c = FlashAttnCallDesc {
+        q: &q_gpu,
+        k: &k_gpu,
+        v: &v_gpu,
+        is_causal: true,
+        sliding_window: Some(16),
+        scale,
+        logit_softcap: Some(30.0),
+        requested_version: Some(FlashAttentionVersion::Fa2WarpMma),
+    };
+    let (out_c_gpu, _, rec_c_gpu) = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &desc_gpu_c).unwrap();
+    assert!(rec_c_gpu.used_external_port && rec_c_gpu.backend_name == "real_gpu_custream_c_abi_so");
+
+    FlashAttnBackendRegistry::global().unregister("real_gpu_custream_c_abi_so");
+    let (out_native_gpu, _, _) = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &desc_gpu_c).unwrap();
+    let gpu_c_diff: f32 = out_c_gpu
+        .to_f32_vec(&gpu_ctx)
+        .unwrap()
+        .iter()
+        .zip(out_native_gpu.to_f32_vec(&gpu_ctx).unwrap().iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(gpu_c_diff < 1e-5, "GPU C-ABI .so vs SM89 native FA2 diff={gpu_c_diff:e}");
+    let _ = std::fs::remove_file(c_gpu_path);
+    let _ = std::fs::remove_file(so_gpu_path);
+    println!("[Live SM{} GPU C-ABI dlopen .so (Non-Null CUstream + CU_MEMORYTYPE_DEVICE Verified)] diff={gpu_c_diff:e} OK", profile.sm_arch);
+
+    // 4. Real SM89 GPU FlashAttention Latency & Throughput Benchmark (`B=2, Hq=32, Hkv=8, Sq=256, Sk=256, D=64`)
+    let (bb, bhq, bhkv, bsq, bsk, bd) = (2usize, 32usize, 8usize, 256usize, 256usize, 64usize);
+    let bq = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bsq as i64, bd as i64], &vec![0.1f32; bb * bhq * bsq * bd]).unwrap();
+    let bk = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhkv as i64, bsk as i64, bd as i64], &vec![0.1f32; bb * bhkv * bsk * bd]).unwrap();
+    let bv = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhkv as i64, bsk as i64, bd as i64], &vec![0.1f32; bb * bhkv * bsk * bd]).unwrap();
+    let bscale = 1.0f32 / (bd as f32).sqrt();
+    let flops = (2.0 * 2.0 * (bb * bhq) as f64 * (bsq * bsk * bd) as f64) * 0.5; // causal ~50% flops
+    for (label, ver) in [("FA2-cp.async", Some(FlashAttentionVersion::Fa2WarpMma)), ("FA1-SMEM", Some(FlashAttentionVersion::Fa1Tiled))] {
+        let d_bench = FlashAttnCallDesc {
+            q: &bq, k: &bk, v: &bv, is_causal: true, sliding_window: None, scale: bscale, logit_softcap: None, requested_version: ver,
+        };
+        // Warmup
+        let _ = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &d_bench).unwrap();
+        gpu_ctx.synchronize().unwrap();
+        let iters = 10usize;
+        let t0 = std::time::Instant::now();
+        for _ in 0..iters {
+            let _ = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &d_bench).unwrap();
+        }
+        gpu_ctx.synchronize().unwrap();
+        let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+        let gflops = (flops / (avg_ms * 1e-3)) / 1e9;
+        println!("[Live SM{} GPU FlashAttn Bench B=2 Hq=32 S=256 D=64] {label}: {:.3} ms/iter ({:.1} GFLOP/s)", profile.sm_arch, avg_ms, gflops);
+    }
 }

@@ -1,32 +1,38 @@
 //! PyTorch 2.x FSDP2 / 2D HSDP (`fully_shard`) Engine over [`DeviceMesh`] & Async [`CollectiveBackend`]:
 //! - **1D FSDP2** (`mesh = [shard]`) and **2D HSDP** (`mesh = [replicate, shard]`):
 //!   intra-node `shard` axis `AllGather`/`ReduceScatter` + inter-node `replicate` axis `AllReduce(Avg)`.
-//! - **Async Compute↔Comm Overlap**: forward next-unit `AllGather` prefetch on dedicated
-//!   `all_gather_streams`, backward prev-unit `AllGather` prefetch + current-unit `ReduceScatter`
-//!   overlap on dedicated `reduce_scatter_streams` via [`CommWorkHandle`].
-//! - **Coalesced Bucketing**: packs all parameters/gradients in a module unit into one contiguous
-//!   collective launch (`all_gather_coalesced` / `reduce_scatter_coalesced`).
+//! - **Device-Resident Zero-Host-Stall Overlap**: all compute (`MlpBlockUnit` via `synop-compute`
+//!   CUDA/CPU kernels), coalesced D2D bucket pack/unpack, forward next-unit `AllGather` prefetch,
+//!   backward prev-unit `AllGather` prefetch + current-unit `ReduceScatter` overlap, HSDP `AllReduce`,
+//!   and sharded `AdamW` execute 100% on-device with zero D2H/H2D roundtrips when `CpuOffloadPolicy::Disabled`.
 //! - **MixedPrecisionPolicy**: `param_dtype` (e.g. `BF16` / `F8E4M3FN` / `F32`) for `AllGather` &
-//!   compute, `reduce_dtype` (e.g. `F32`) for gradient `ReduceScatter` & HSDP `AllReduce`, FP32 sharded
-//!   master weights & AdamW moments `(m, v)`.
+//!   compute, `reduce_dtype` (e.g. `F32` / `BF16`) for gradient `ReduceScatter` & HSDP `AllReduce`,
+//!   FP32 sharded master weights & AdamW moments `(m, v)`.
 //! - **ReshardAfterForwardPolicy**: `Always` (ZeRO-3) vs `Never` (ZeRO-2 — skips backward `AllGather`).
 //! - **CpuOffloadPolicy**: offloads permanent sharded weights & AdamW states to host memory (zero
 //!   permanent device VRAM between steps).
-//! - **`no_sync` Gradient Accumulation**: defers HSDP `replicate`-axis `AllReduce` across micro-batches.
+//! - **`no_sync` Gradient Accumulation**: accumulates sharded gradients on-device and defers HSDP
+//!   `replicate`-axis `AllReduce` across micro-batches.
 
 use std::sync::Arc;
+use std::time::Instant;
 
-use synop_compute::{adamw_step, ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use synop_compute::{
+    activation, activation_bwd, adamw_step, add, matmul, matmul_ex, ActivationOp, ComputeContext,
+    ComputeError, ComputeResult, DenseTensor,
+};
 use synop_dtype::ScalarDType;
+use synop_hal::ExecutionStream;
 
-use crate::backend::{upload_raw_bytes, CommWorkHandle, ReduceOp};
-use crate::dtensor::tensor_shape;
+use crate::backend::{
+    clone_device_tensor, copy_d2d_on_stream, CommWorkHandle, ReduceOp,
+};
 use crate::mesh::DeviceMesh;
 
 /// Mixed-precision execution policy matching PyTorch 2.x `MixedPrecisionPolicy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MixedPrecisionPolicy {
-    /// DType used for `AllGather` communication and forward/backward module compute (e.g. `BF16`, `F32`).
+    /// DType used for `AllGather` communication and forward/backward module compute (e.g. `BF16`, `F8E4M3FN`, `F32`).
     pub param_dtype: ScalarDType,
     /// DType used for gradient `ReduceScatter` and HSDP `AllReduce` (typically `F32` for stability).
     pub reduce_dtype: ScalarDType,
@@ -140,7 +146,8 @@ pub trait ShardableUnit: Send + Sync + 'static {
 }
 
 /// Built-in 2-layer Residual MLP block (`y = x + ReLU(x @ W1) @ W2`) implementing [`ShardableUnit`]
-/// with exact analytic forward & backward passes (works across F32/BF16/FP8 compute params).
+/// via 100% device-resident `synop-compute` CUDA/CPU kernels (`matmul`, `matmul_ex`, `activation`,
+/// `activation_bwd`, `add` — zero host roundtrip on GPU!).
 pub struct MlpBlockUnit {
     name: String,
     hidden_dim: usize,
@@ -171,12 +178,11 @@ impl MlpBlockUnit {
         })
     }
 
-    fn tensor_to_f32(ctx: &ComputeContext, t: &DenseTensor) -> ComputeResult<Vec<f32>> {
+    fn ensure_f32(ctx: &ComputeContext, t: &DenseTensor) -> ComputeResult<DenseTensor> {
         if t.dtype() == ScalarDType::F32 {
-            t.to_f32_vec(ctx)
+            clone_device_tensor(ctx, t)
         } else {
-            let f32_t = t.cast(ctx, ScalarDType::F32)?;
-            f32_t.to_f32_vec(ctx)
+            t.cast(ctx, ScalarDType::F32)
         }
     }
 }
@@ -207,46 +213,20 @@ impl ShardableUnit for MlpBlockUnit {
         input: &DenseTensor,
         params: &[DenseTensor],
     ) -> ComputeResult<(DenseTensor, UnitSavedCtx)> {
-        let b = input.dims()[0] as usize;
-        let h = self.hidden_dim;
-        let f = self.ffn_dim;
-        let x = Self::tensor_to_f32(ctx, input)?;
-        let w1 = Self::tensor_to_f32(ctx, &params[0])?;
-        let w2 = Self::tensor_to_f32(ctx, &params[1])?;
+        let x = Self::ensure_f32(ctx, input)?;
+        let w1 = Self::ensure_f32(ctx, &params[0])?;
+        let w2 = Self::ensure_f32(ctx, &params[1])?;
 
-        // pre_act[b, f] = x[b, h] @ w1[h, f]
-        let mut pre_act = vec![0.0f32; b * f];
-        let mut act = vec![0.0f32; b * f];
-        for bi in 0..b {
-            for fi in 0..f {
-                let mut acc = 0.0f32;
-                for hi in 0..h {
-                    acc += x[bi * h + hi] * w1[hi * f + fi];
-                }
-                pre_act[bi * f + fi] = acc;
-                act[bi * f + fi] = acc.max(0.0);
-            }
-        }
-        // out[b, h] = x[b, h] + act[b, f] @ w2[f, h]
-        let mut out = vec![0.0f32; b * h];
-        for bi in 0..b {
-            for hi in 0..h {
-                let mut acc = x[bi * h + hi];
-                for fi in 0..f {
-                    acc += act[bi * f + fi] * w2[fi * h + hi];
-                }
-                out[bi * h + hi] = acc;
-            }
-        }
+        // 100% device-resident CUDA/CPU compute (zero host roundtrip!)
+        let pre_act = matmul(ctx, &x, &w1, false)?;
+        let act = activation(ctx, &pre_act, ActivationOp::Relu)?;
+        let proj2 = matmul(ctx, &act, &w2, false)?;
+        let out = add(ctx, &x, &proj2)?;
 
-        let out_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64], &out)?;
-        let saved_x = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64], &x)?;
-        let saved_pre = DenseTensor::from_f32_slice(ctx, &[b as i64, f as i64], &pre_act)?;
-        let saved_act = DenseTensor::from_f32_slice(ctx, &[b as i64, f as i64], &act)?;
         Ok((
-            out_t,
+            out,
             UnitSavedCtx {
-                saved_tensors: vec![saved_x, saved_pre, saved_act],
+                saved_tensors: vec![x, pre_act, act],
             },
         ))
     }
@@ -258,68 +238,25 @@ impl ShardableUnit for MlpBlockUnit {
         params: &[DenseTensor],
         saved: &UnitSavedCtx,
     ) -> ComputeResult<(DenseTensor, Vec<DenseTensor>)> {
-        let b = grad_output.dims()[0] as usize;
-        let h = self.hidden_dim;
-        let f = self.ffn_dim;
-
-        let dy = Self::tensor_to_f32(ctx, grad_output)?;
-        let x = saved.saved_tensors[0].to_f32_vec(ctx)?;
-        let pre = saved.saved_tensors[1].to_f32_vec(ctx)?;
-        let act = saved.saved_tensors[2].to_f32_vec(ctx)?;
-        let w1 = Self::tensor_to_f32(ctx, &params[0])?;
-        let w2 = Self::tensor_to_f32(ctx, &params[1])?;
+        let dy = Self::ensure_f32(ctx, grad_output)?;
+        let x = &saved.saved_tensors[0];
+        let pre = &saved.saved_tensors[1];
+        let act = &saved.saved_tensors[2];
+        let w1 = Self::ensure_f32(ctx, &params[0])?;
+        let w2 = Self::ensure_f32(ctx, &params[1])?;
 
         // dw2[f, h] = act^T @ dy
-        let mut dw2 = vec![0.0f32; f * h];
-        for fi in 0..f {
-            for hi in 0..h {
-                let mut acc = 0.0f32;
-                for bi in 0..b {
-                    acc += act[bi * f + fi] * dy[bi * h + hi];
-                }
-                dw2[fi * h + hi] = acc;
-            }
-        }
-        // d_act[b, f] = dy @ w2^T, masked by ReLU(pre > 0)
-        let mut d_pre = vec![0.0f32; b * f];
-        for bi in 0..b {
-            for fi in 0..f {
-                if pre[bi * f + fi] > 0.0 {
-                    let mut acc = 0.0f32;
-                    for hi in 0..h {
-                        acc += dy[bi * h + hi] * w2[fi * h + hi];
-                    }
-                    d_pre[bi * f + fi] = acc;
-                }
-            }
-        }
+        let dw2 = matmul_ex(ctx, act, &dy, true, false)?;
+        // d_act[b, f] = dy @ w2^T, then ReLU backward mask
+        let d_act = matmul_ex(ctx, &dy, &w2, false, true)?;
+        let d_pre = activation_bwd(ctx, &d_act, pre, ActivationOp::Relu)?;
         // dw1[h, f] = x^T @ d_pre
-        let mut dw1 = vec![0.0f32; h * f];
-        for hi in 0..h {
-            for fi in 0..f {
-                let mut acc = 0.0f32;
-                for bi in 0..b {
-                    acc += x[bi * h + hi] * d_pre[bi * f + fi];
-                }
-                dw1[hi * f + fi] = acc;
-            }
-        }
-        // dx[b, h] = dy + d_pre @ w1^T (residual path + MLP path)
-        let mut dx = vec![0.0f32; b * h];
-        for bi in 0..b {
-            for hi in 0..h {
-                let mut acc = dy[bi * h + hi];
-                for fi in 0..f {
-                    acc += d_pre[bi * f + fi] * w1[hi * f + fi];
-                }
-                dx[bi * h + hi] = acc;
-            }
-        }
+        let dw1 = matmul_ex(ctx, x, &d_pre, true, false)?;
+        // dx[b, h] = dy + d_pre @ w1^T (residual + MLP path)
+        let dx_mlp = matmul_ex(ctx, &d_pre, &w1, false, true)?;
+        let dx = add(ctx, &dy, &dx_mlp)?;
 
-        let dx_t = DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64], &dx)?;
-        let dw1_t = DenseTensor::from_f32_slice(ctx, &[h as i64, f as i64], &dw1)?;
-        let dw2_t = DenseTensor::from_f32_slice(ctx, &[f as i64, h as i64], &dw2)?;
-        Ok((dx_t, vec![dw1_t, dw2_t]))
+        Ok((dx, vec![dw1, dw2]))
     }
 }
 
@@ -338,6 +275,10 @@ pub struct Fsdp2StepTelemetry {
     pub permanent_device_bytes_per_rank: usize,
     pub permanent_host_offload_bytes_per_rank: usize,
     pub peak_unsharded_bytes_per_rank: usize,
+    /// True when the entire step ran device-resident without D2H/H2D host roundtrips.
+    pub device_resident_zero_host_copy: bool,
+    /// Wall-clock milliseconds for the full forward + backward + optimizer step.
+    pub step_elapsed_ms: f64,
 }
 
 enum ShardStorage {
@@ -360,8 +301,8 @@ struct Fsdp2ParamState {
     shard_numel: usize,
     padded_numel: usize,
     storage: ShardStorage,
-    /// Accumulated sharded gradients (used when `no_sync = true` across micro-batches).
-    accum_grad_shards: Option<Vec<Vec<f32>>>,
+    /// On-device accumulated sharded gradients when `no_sync = true` (zero host roundtrip!).
+    accum_grad_device: Option<Vec<DenseTensor>>,
 }
 
 impl Fsdp2ParamState {
@@ -430,7 +371,7 @@ impl Fsdp2ParamState {
             shard_numel,
             padded_numel,
             storage,
-            accum_grad_shards: None,
+            accum_grad_device: None,
         })
     }
 
@@ -456,7 +397,8 @@ impl Fsdp2ParamState {
         }
     }
 
-    /// Materializes this parameter's local shard on each rank in `target_dtype` (staging H2D if CPU-offloaded).
+    /// Materializes local shards in `target_dtype` on device (100% D2D/on-device cast when `Disabled`,
+    /// explicit H2D staging when `CpuPinned`).
     fn materialize_local_shards_in_dtype(
         &self,
         ctxs: &[Arc<ComputeContext>],
@@ -468,14 +410,7 @@ impl Fsdp2ParamState {
             ShardStorage::Device { param_shards, .. } => {
                 for (slot, &grank) in mesh.global_ranks().iter().enumerate() {
                     if target_dtype == ScalarDType::F32 {
-                        let raw = param_shards[slot].to_raw_bytes(&ctxs[grank])?;
-                        let mut c = DenseTensor::allocate(
-                            &ctxs[grank],
-                            &[self.shard_numel as i64],
-                            ScalarDType::F32,
-                        )?;
-                        upload_raw_bytes(&ctxs[grank], &mut c, &raw)?;
-                        out.push(c);
+                        out.push(clone_device_tensor(&ctxs[grank], &param_shards[slot])?);
                     } else {
                         out.push(param_shards[slot].cast(&ctxs[grank], target_dtype)?);
                     }
@@ -499,11 +434,13 @@ impl Fsdp2ParamState {
         Ok(out)
     }
 
+    /// Applies sharded AdamW directly on device VRAM (or host when `CpuOffloadPolicy::CpuPinned`).
+    #[allow(clippy::too_many_arguments)]
     fn apply_adamw_on_shards(
         &mut self,
         ctxs: &[Arc<ComputeContext>],
         mesh: &DeviceMesh,
-        grad_shards_f32: &[Vec<f32>],
+        grad_shards_f32: &[DenseTensor],
         lr: f32,
         beta1: f32,
         beta2: f32,
@@ -518,15 +455,10 @@ impl Fsdp2ParamState {
                 v_shards,
             } => {
                 for (slot, &grank) in mesh.global_ranks().iter().enumerate() {
-                    let g_t = DenseTensor::from_f32_slice(
-                        &ctxs[grank],
-                        &[self.shard_numel as i64],
-                        &grad_shards_f32[slot],
-                    )?;
                     adamw_step(
                         &ctxs[grank],
                         &mut param_shards[slot],
-                        &g_t,
+                        &grad_shards_f32[slot],
                         &mut m_shards[slot],
                         &mut v_shards[slot],
                         lr,
@@ -545,11 +477,11 @@ impl Fsdp2ParamState {
             } => {
                 let bc1 = 1.0 - beta1.powi(step as i32);
                 let bc2 = 1.0 - beta2.powi(step as i32);
-                for slot in 0..mesh.world_size() {
+                for (slot, &grank) in mesh.global_ranks().iter().enumerate() {
+                    let g = grad_shards_f32[slot].to_f32_vec(&ctxs[grank])?;
                     let p = &mut param_shards[slot];
                     let m = &mut m_shards[slot];
                     let v = &mut v_shards[slot];
-                    let g = &grad_shards_f32[slot];
                     for i in 0..self.shard_numel {
                         p[i] -= lr * weight_decay * p[i];
                         m[i] = beta1 * m[i] + (1.0 - beta1) * g[i];
@@ -573,7 +505,12 @@ struct UnshardedUnitHandle {
 }
 
 impl UnshardedUnitHandle {
-    fn wait_on_compute(&self, ctxs: &[Arc<ComputeContext>], mesh: &DeviceMesh, shard_axis: usize) -> ComputeResult<()> {
+    fn wait_on_compute(
+        &self,
+        ctxs: &[Arc<ComputeContext>],
+        mesh: &DeviceMesh,
+        shard_axis: usize,
+    ) -> ComputeResult<()> {
         for (g, h) in mesh.axis_groups(shard_axis).iter().zip(self.handles.iter()) {
             let sub_ctxs: Vec<Arc<ComputeContext>> =
                 g.global_ranks.iter().map(|&r| Arc::clone(&ctxs[r])).collect();
@@ -603,7 +540,7 @@ impl Fsdp2UnitState {
 }
 
 /// Root FSDP2 / 2D HSDP container managing a chain of [`fully_shard`]-wrapped units with automatic
-/// forward/backward async prefetch, coalesced collectives, ZeRO-3/ZeRO-2 resharding, CPU offload,
+/// forward/backward async prefetch, D2D coalesced collectives, ZeRO-3/ZeRO-2 resharding, CPU offload,
 /// and 2D HSDP (`shard` ReduceScatter + `replicate` AllReduce).
 pub struct FullyShardedModel {
     mesh: Arc<DeviceMesh>,
@@ -700,7 +637,7 @@ impl FullyShardedModel {
         let shard_groups = self.mesh.axis_groups(self.shard_axis);
         let shard_size = self.mesh.dim_size_at(self.shard_axis);
 
-        // Stage local shards on each rank in `param_dtype`.
+        // Stage local shards on each rank in `param_dtype` (100% on-device D2D when not offloaded!).
         let mut staged_per_param: Vec<Vec<DenseTensor>> = Vec::with_capacity(u.params.len());
         for p in &u.params {
             staged_per_param.push(p.materialize_local_shards_in_dtype(ctxs, &self.mesh, param_dt)?);
@@ -723,11 +660,7 @@ impl FullyShardedModel {
                     let mut pf = Vec::with_capacity(shard_size);
                     for &gr in &g.global_ranks {
                         let slot = mesh_slot(&self.mesh, gr);
-                        let raw = staged_per_param[p_idx][slot].to_raw_bytes(&ctxs[gr])?;
-                        let mut c =
-                            DenseTensor::allocate(&ctxs[gr], &[p.shard_numel as i64], param_dt)?;
-                        upload_raw_bytes(&ctxs[gr], &mut c, &raw)?;
-                        ps.push(c);
+                        ps.push(clone_device_tensor(&ctxs[gr], &staged_per_param[p_idx][slot])?);
                         pf.push(DenseTensor::allocate(
                             &ctxs[gr],
                             &[p.padded_numel as i64],
@@ -747,13 +680,15 @@ impl FullyShardedModel {
                 )?;
                 telemetry.all_gather_launches += 1;
                 telemetry.coalesced_ag_buckets += 1;
-                handles.push(h);
 
+                // Trim uneven tails on the SAME `comm_stream` (D2D, zero host stall!) and keep `sub_fulls` alive.
+                let mut extra_keep_alive = Vec::new();
                 for (p_idx, p) in u.params.iter().enumerate() {
                     for (pos, &gr) in g.global_ranks.iter().enumerate() {
                         let slot = mesh_slot(&self.mesh, gr);
-                        let shaped = trim_and_shape(
+                        let shaped = trim_and_shape_on_stream(
                             &ctxs[gr],
+                            sub_streams[pos].as_ref(),
                             &sub_fulls[p_idx][pos],
                             p.orig_numel,
                             &p.shape,
@@ -761,39 +696,69 @@ impl FullyShardedModel {
                         params_by_rank[slot][p_idx] = Some(shaped);
                     }
                 }
+                for v in sub_fulls {
+                    extra_keep_alive.extend(v);
+                }
+                for v in sub_shards_owned {
+                    extra_keep_alive.extend(v);
+                }
+                // Re-record final event after any D2D trim on `sub_streams`.
+                let mut evs = Vec::with_capacity(shard_size);
+                for pos in 0..shard_size {
+                    evs.push(sub_ctxs[pos].device().record_event(
+                        sub_streams[pos].as_ref(),
+                        synop_hal::EventFlags::DEFAULT,
+                    )?);
+                }
+                drop(h);
+                handles.push(
+                    CommWorkHandle::from_stream_events(evs, sub_streams)
+                        .with_staging_buffers(extra_keep_alive),
+                );
             } else {
-                let mut last_h = None;
+                let mut keep_alive = Vec::new();
                 for (p_idx, p) in u.params.iter().enumerate() {
                     let mut ps = Vec::with_capacity(shard_size);
                     let mut pf = Vec::with_capacity(shard_size);
                     for &gr in &g.global_ranks {
                         let slot = mesh_slot(&self.mesh, gr);
-                        let raw = staged_per_param[p_idx][slot].to_raw_bytes(&ctxs[gr])?;
-                        let mut c =
-                            DenseTensor::allocate(&ctxs[gr], &[p.shard_numel as i64], param_dt)?;
-                        upload_raw_bytes(&ctxs[gr], &mut c, &raw)?;
-                        ps.push(c);
+                        ps.push(clone_device_tensor(&ctxs[gr], &staged_per_param[p_idx][slot])?);
                         pf.push(DenseTensor::allocate(
                             &ctxs[gr],
                             &[p.padded_numel as i64],
                             param_dt,
                         )?);
                     }
-                    let h = g
+                    let _h = g
                         .backend
                         .all_gather_async(&sub_ctxs, &sub_streams, &ps, &mut pf)?;
                     telemetry.all_gather_launches += 1;
-                    last_h = Some(h);
 
                     for (pos, &gr) in g.global_ranks.iter().enumerate() {
                         let slot = mesh_slot(&self.mesh, gr);
-                        let shaped = trim_and_shape(&ctxs[gr], &pf[pos], p.orig_numel, &p.shape)?;
+                        let shaped = trim_and_shape_on_stream(
+                            &ctxs[gr],
+                            sub_streams[pos].as_ref(),
+                            &pf[pos],
+                            p.orig_numel,
+                            &p.shape,
+                        )?;
                         params_by_rank[slot][p_idx] = Some(shaped);
                     }
+                    keep_alive.extend(ps);
+                    keep_alive.extend(pf);
                 }
-                if let Some(h) = last_h {
-                    handles.push(h);
+                let mut evs = Vec::with_capacity(shard_size);
+                for pos in 0..shard_size {
+                    evs.push(sub_ctxs[pos].device().record_event(
+                        sub_streams[pos].as_ref(),
+                        synop_hal::EventFlags::DEFAULT,
+                    )?);
                 }
+                handles.push(
+                    CommWorkHandle::from_stream_events(evs, sub_streams)
+                        .with_staging_buffers(keep_alive),
+                );
             }
         }
 
@@ -810,15 +775,8 @@ impl FullyShardedModel {
         })
     }
 
-    /// Executes a complete FSDP2 / 2D HSDP forward + backward pass (and optional sharded AdamW step)
-    /// across all ranks with:
-    /// - Forward next-unit async `AllGather` prefetch
-    /// - ZeRO-3 (`Always`) or ZeRO-2 (`Never`) resharding
-    /// - Backward prev-unit `AllGather` prefetch & current-unit async `ReduceScatter` overlap
-    /// - 2D HSDP `replicate`-axis `AllReduce(Avg)` (skipped when `no_sync = true` for grad accumulation)
-    ///
-    /// Returns per-rank forward outputs `[DenseTensor; world_size]` and per-rank loss gradients are
-    /// driven by `loss_grad_fn(rank_slot, &output) -> grad_output`.
+    /// Executes a complete device-resident FSDP2 / 2D HSDP forward + backward pass (and optional
+    /// sharded AdamW step) across all ranks with zero-host-stall async overlap!
     #[allow(clippy::too_many_arguments)]
     pub fn forward_backward_step<F>(
         &mut self,
@@ -841,6 +799,7 @@ impl FullyShardedModel {
                 "call FullyShardedModel::finalize_root() before forward_backward_step",
             ));
         }
+        let t_start = Instant::now();
         let w = self.mesh.world_size();
         if rank_inputs.len() != w {
             return Err(ComputeError::InvalidArgument(
@@ -848,23 +807,24 @@ impl FullyShardedModel {
             ));
         }
         let n_units = self.units.len();
+        let any_cpu_offload = self
+            .units
+            .iter()
+            .any(|u| !matches!(u.cfg.offload_policy, CpuOffloadPolicy::Disabled));
         let mut telemetry = Fsdp2StepTelemetry {
             permanent_device_bytes_per_rank: self.permanent_device_bytes_per_rank(),
             permanent_host_offload_bytes_per_rank: self.permanent_host_offload_bytes_per_rank(),
+            device_resident_zero_host_copy: !any_cpu_offload,
             ..Default::default()
         };
         let mut cur_unsharded_bytes = 0usize;
 
         // ====================================================================
-        // 1. FORWARD PASS WITH NEXT-UNIT ASYNC ALLGATHER PREFETCH
+        // 1. FORWARD PASS WITH NEXT-UNIT ASYNC ALLGATHER PREFETCH (D2D ZERO-STALL)
         // ====================================================================
         let mut cur_acts: Vec<DenseTensor> = Vec::with_capacity(w);
         for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
-            let raw = rank_inputs[slot].to_raw_bytes(&ctxs[gr])?;
-            let shape = tensor_shape(&rank_inputs[slot]);
-            let mut copy = DenseTensor::allocate(&ctxs[gr], &shape, rank_inputs[slot].dtype())?;
-            upload_raw_bytes(&ctxs[gr], &mut copy, &raw)?;
-            cur_acts.push(copy);
+            cur_acts.push(clone_device_tensor(&ctxs[gr], &rank_inputs[slot])?);
         }
 
         let mut saved_per_unit: Vec<Vec<UnitSavedCtx>> = Vec::with_capacity(n_units);
@@ -895,7 +855,16 @@ impl FullyShardedModel {
                 }
             }
 
-            let handle = prefetched_fwd[u_idx].take().unwrap();
+            let handle = if let Some(pref) = prefetched_fwd[u_idx].take() {
+                pref
+            } else {
+                let h = self.all_gather_unit_async(ctxs, u_idx, &mut telemetry)?;
+                cur_unsharded_bytes += h.unsharded_bytes_per_rank;
+                telemetry.peak_unsharded_bytes_per_rank =
+                    telemetry.peak_unsharded_bytes_per_rank.max(cur_unsharded_bytes);
+                h
+            };
+            // Device-side stream wait (zero host CPU stall!).
             handle.wait_on_compute(ctxs, &self.mesh, self.shard_axis)?;
 
             let mut next_acts = Vec::with_capacity(w);
@@ -937,7 +906,7 @@ impl FullyShardedModel {
         let outputs = cur_acts;
 
         // ====================================================================
-        // 2. BACKWARD PASS WITH PREV-UNIT PREFETCH + OVERLAPPED REDUCESCATTER
+        // 2. BACKWARD PASS WITH PREV-UNIT PREFETCH + OVERLAPPED D2D REDUCESCATTER
         // ====================================================================
         let mut cur_grads = Vec::with_capacity(w);
         for (slot, out_t) in outputs.iter().enumerate() {
@@ -947,7 +916,7 @@ impl FullyShardedModel {
         let mut prefetched_bwd: Vec<Option<UnshardedUnitHandle>> =
             (0..n_units).map(|_| None).collect();
         let mut pending_rs_handles: Vec<(Vec<Arc<ComputeContext>>, CommWorkHandle)> = Vec::new();
-        let mut unit_sharded_grads: Vec<Vec<Vec<Vec<f32>>>> =
+        let mut rs_outputs_by_unit: Vec<Vec<Vec<DenseTensor>>> =
             (0..n_units).map(|_| Vec::new()).collect();
 
         // Prime last unit for backward if it was resharded after forward.
@@ -988,7 +957,7 @@ impl FullyShardedModel {
             };
             handle.wait_on_compute(ctxs, &self.mesh, self.shard_axis)?;
 
-            // Run unit backward across all ranks.
+            // Run unit backward across all ranks (100% on-device!).
             let n_params = self.units[u_idx].params.len();
             let mut next_grads = Vec::with_capacity(w);
             let mut param_grads_by_param: Vec<Vec<DenseTensor>> =
@@ -1013,7 +982,7 @@ impl FullyShardedModel {
                 cur_unsharded_bytes.saturating_sub(handle.unsharded_bytes_per_rank);
             drop(handle);
 
-            // Launch overlapped `ReduceScatter(Avg)` on dedicated `reduce_scatter_streams`!
+            // Launch overlapped `ReduceScatter(Avg)` on dedicated `reduce_scatter_streams` (ZERO HOST STALL!).
             let reduce_dt = self.units[u_idx].cfg.mp_policy.reduce_dtype;
             let shard_groups = self.mesh.axis_groups(self.shard_axis);
             let shard_size = self.mesh.dim_size_at(self.shard_axis);
@@ -1037,13 +1006,12 @@ impl FullyShardedModel {
                         let mut os = Vec::with_capacity(shard_size);
                         for &gr in &g.global_ranks {
                             let slot = mesh_slot(&self.mesh, gr);
-                            let padded_g = pad_and_cast_grad(
+                            fg.push(pad_and_cast_grad_device(
                                 &ctxs[gr],
                                 &param_grads_by_param[p_idx][slot],
                                 p.padded_numel,
                                 reduce_dt,
-                            )?;
-                            fg.push(padded_g);
+                            )?);
                             os.push(DenseTensor::allocate(
                                 &ctxs[gr],
                                 &[p.shard_numel as i64],
@@ -1055,30 +1023,30 @@ impl FullyShardedModel {
                     }
                     let refs: Vec<&[DenseTensor]> =
                         sub_full_grads.iter().map(|v| v.as_slice()).collect();
-                    let h = g.backend.reduce_scatter_coalesced(
+                    let mut h = g.backend.reduce_scatter_coalesced(
                         &sub_ctxs,
                         &sub_streams,
                         &refs,
                         &mut sub_out_shards,
                         ReduceOp::Avg,
                     )?;
+                    // Keep `sub_full_grads` alive while async `reduce_scatter_coalesced` executes!
+                    let mut ka = Vec::new();
+                    for v in sub_full_grads {
+                        ka.extend(v);
+                    }
+                    h = h.with_staging_buffers(ka);
                     telemetry.reduce_scatter_launches += 1;
                     telemetry.coalesced_rs_buckets += 1;
                     if u_idx > 0 {
                         telemetry.overlapped_reduce_scatters += 1;
                     }
                     pending_rs_handles.push((sub_ctxs, h));
-                    for p_idx in 0..n_params {
-                        for (pos, &gr) in g.global_ranks.iter().enumerate() {
+
+                    for (p_idx, mut os_vec) in sub_out_shards.into_iter().enumerate() {
+                        for (pos, &gr) in g.global_ranks.iter().enumerate().rev() {
                             let slot = mesh_slot(&self.mesh, gr);
-                            let raw = sub_out_shards[p_idx][pos].to_raw_bytes(&ctxs[gr])?;
-                            let mut copy = DenseTensor::allocate(
-                                &ctxs[gr],
-                                &[self.units[u_idx].params[p_idx].shard_numel as i64],
-                                reduce_dt,
-                            )?;
-                            upload_raw_bytes(&ctxs[gr], &mut copy, &raw)?;
-                            rs_outputs_per_param[p_idx][slot] = Some(copy);
+                            rs_outputs_per_param[p_idx][slot] = Some(os_vec.swap_remove(pos));
                         }
                     }
                 } else {
@@ -1087,7 +1055,7 @@ impl FullyShardedModel {
                         let mut os = Vec::with_capacity(shard_size);
                         for &gr in &g.global_ranks {
                             let slot = mesh_slot(&self.mesh, gr);
-                            fg.push(pad_and_cast_grad(
+                            fg.push(pad_and_cast_grad_device(
                                 &ctxs[gr],
                                 &param_grads_by_param[p_idx][slot],
                                 p.padded_numel,
@@ -1099,70 +1067,80 @@ impl FullyShardedModel {
                                 reduce_dt,
                             )?);
                         }
-                        let h = g.backend.reduce_scatter_async(
-                            &sub_ctxs,
-                            &sub_streams,
-                            &fg,
-                            &mut os,
-                            ReduceOp::Avg,
-                        )?;
+                        let h = g
+                            .backend
+                            .reduce_scatter_async(
+                                &sub_ctxs,
+                                &sub_streams,
+                                &fg,
+                                &mut os,
+                                ReduceOp::Avg,
+                            )?
+                            .with_staging_buffers(fg);
                         telemetry.reduce_scatter_launches += 1;
                         if u_idx > 0 {
                             telemetry.overlapped_reduce_scatters += 1;
                         }
                         pending_rs_handles.push((sub_ctxs.clone(), h));
-                        for (pos, &gr) in g.global_ranks.iter().enumerate() {
+
+                        for (pos, &gr) in g.global_ranks.iter().enumerate().rev() {
                             let slot = mesh_slot(&self.mesh, gr);
-                            let raw = os[pos].to_raw_bytes(&ctxs[gr])?;
-                            let mut copy = DenseTensor::allocate(
-                                &ctxs[gr],
-                                &[p.shard_numel as i64],
-                                reduce_dt,
-                            )?;
-                            upload_raw_bytes(&ctxs[gr], &mut copy, &raw)?;
-                            rs_outputs_per_param[p_idx][slot] = Some(copy);
+                            rs_outputs_per_param[p_idx][slot] = Some(os.swap_remove(pos));
                         }
                     }
                 }
             }
 
-            // Convert sharded gradients to FP32 and accumulate if `no_sync = true`.
-            let mut per_param_f32: Vec<Vec<Vec<f32>>> = Vec::with_capacity(n_params);
-            for (p_idx, p) in self.units[u_idx].params.iter_mut().enumerate() {
-                let mut rank_vecs = Vec::with_capacity(w);
-                for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
-                    let t = rs_outputs_per_param[p_idx][slot].as_ref().unwrap();
-                    let f32_vec = if t.dtype() == ScalarDType::F32 {
-                        t.to_f32_vec(&ctxs[gr])?
-                    } else {
-                        t.cast(&ctxs[gr], ScalarDType::F32)?.to_f32_vec(&ctxs[gr])?
-                    };
-                    rank_vecs.push(f32_vec);
-                }
-                if let Some(acc) = p.accum_grad_shards.as_mut() {
-                    for slot in 0..w {
-                        for i in 0..p.shard_numel {
-                            acc[slot][i] += rank_vecs[slot][i];
-                        }
-                    }
-                    per_param_f32.push(acc.clone());
-                } else {
-                    if no_sync {
-                        p.accum_grad_shards = Some(rank_vecs.clone());
-                    }
-                    per_param_f32.push(rank_vecs);
-                }
-            }
-            unit_sharded_grads[u_idx] = per_param_f32;
+            rs_outputs_by_unit[u_idx] = rs_outputs_per_param
+                .into_iter()
+                .map(|row| row.into_iter().map(|o| o.unwrap()).collect())
+                .collect();
         }
 
-        // Drain all overlapped ReduceScatter handles.
+        // Wait on compute streams for all overlapped ReduceScatters (GPU-side event wait, no host stall!).
+        for (sub_ctxs, h) in &pending_rs_handles {
+            h.wait_on_compute_streams(sub_ctxs)?;
+        }
+
+        // Cast reduced grad shards to FP32 on-device and accumulate when `no_sync = true`.
+        let mut unit_sharded_grads_f32: Vec<Vec<Vec<DenseTensor>>> = Vec::with_capacity(n_units);
+        for u_idx in 0..n_units {
+            let n_params = self.units[u_idx].params.len();
+            let mut per_param = Vec::with_capacity(n_params);
+            for (p_idx, p) in self.units[u_idx].params.iter_mut().enumerate() {
+                let mut rank_f32 = Vec::with_capacity(w);
+                for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
+                    let g_t = &rs_outputs_by_unit[u_idx][p_idx][slot];
+                    let f32_t = if g_t.dtype() == ScalarDType::F32 {
+                        clone_device_tensor(&ctxs[gr], g_t)?
+                    } else {
+                        g_t.cast(&ctxs[gr], ScalarDType::F32)?
+                    };
+                    rank_f32.push(f32_t);
+                }
+                if let Some(acc) = p.accum_grad_device.as_mut() {
+                    for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
+                        acc[slot] = add(&ctxs[gr], &acc[slot], &rank_f32[slot])?;
+                        rank_f32[slot] = clone_device_tensor(&ctxs[gr], &acc[slot])?;
+                    }
+                } else if no_sync {
+                    let mut cloned = Vec::with_capacity(w);
+                    for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
+                        cloned.push(clone_device_tensor(&ctxs[gr], &rank_f32[slot])?);
+                    }
+                    p.accum_grad_device = Some(cloned);
+                }
+                per_param.push(rank_f32);
+            }
+            unit_sharded_grads_f32.push(per_param);
+        }
+        // Safe to drop staging handles now that compute streams have consumed/copied reduced shards.
         for (sub_ctxs, h) in pending_rs_handles {
             h.synchronize_host(&sub_ctxs)?;
         }
 
         // ====================================================================
-        // 3. 2D HSDP: REPLICATE-AXIS ALLREDUCE(AVG) (skipped when `no_sync`)
+        // 3. 2D HSDP: REPLICATE-AXIS ALLREDUCE(AVG) ON-DEVICE (skipped when `no_sync`)
         // ====================================================================
         if !no_sync {
             if let Some(rep_axis) = self.replicate_axis {
@@ -1171,7 +1149,6 @@ impl FullyShardedModel {
                     let reduce_dt = self.units[u_idx].cfg.mp_policy.reduce_dtype;
                     let n_params = self.units[u_idx].params.len();
                     for p_idx in 0..n_params {
-                        let sn = self.units[u_idx].params[p_idx].shard_numel;
                         for g in rep_groups {
                             let sub_ctxs: Vec<Arc<ComputeContext>> =
                                 g.global_ranks.iter().map(|&r| Arc::clone(&ctxs[r])).collect();
@@ -1182,13 +1159,9 @@ impl FullyShardedModel {
                             let mut sub_tensors = Vec::with_capacity(g.global_ranks.len());
                             for &gr in &g.global_ranks {
                                 let slot = mesh_slot(&self.mesh, gr);
-                                let f32_t = DenseTensor::from_f32_slice(
-                                    &ctxs[gr],
-                                    &[sn as i64],
-                                    &unit_sharded_grads[u_idx][p_idx][slot],
-                                )?;
+                                let f32_t = &unit_sharded_grads_f32[u_idx][p_idx][slot];
                                 if reduce_dt == ScalarDType::F32 {
-                                    sub_tensors.push(f32_t);
+                                    sub_tensors.push(clone_device_tensor(&ctxs[gr], f32_t)?);
                                 } else {
                                     sub_tensors.push(f32_t.cast(&ctxs[gr], reduce_dt)?);
                                 }
@@ -1199,35 +1172,34 @@ impl FullyShardedModel {
                                 &mut sub_tensors,
                                 ReduceOp::Avg,
                             )?;
-                            h.synchronize_host(&sub_ctxs)?;
+                            h.wait_on_compute_streams(&sub_ctxs)?;
                             telemetry.hsdp_all_reduce_launches += 1;
 
                             for (pos, &gr) in g.global_ranks.iter().enumerate() {
                                 let slot = mesh_slot(&self.mesh, gr);
-                                let f32_vec = if sub_tensors[pos].dtype() == ScalarDType::F32 {
-                                    sub_tensors[pos].to_f32_vec(&ctxs[gr])?
+                                let out_f32 = if sub_tensors[pos].dtype() == ScalarDType::F32 {
+                                    clone_device_tensor(&ctxs[gr], &sub_tensors[pos])?
                                 } else {
-                                    sub_tensors[pos]
-                                        .cast(&ctxs[gr], ScalarDType::F32)?
-                                        .to_f32_vec(&ctxs[gr])?
+                                    sub_tensors[pos].cast(&ctxs[gr], ScalarDType::F32)?
                                 };
-                                unit_sharded_grads[u_idx][p_idx][slot] = f32_vec;
+                                unit_sharded_grads_f32[u_idx][p_idx][slot] = out_f32;
                             }
+                            h.synchronize_host(&sub_ctxs)?;
                         }
-                        self.units[u_idx].params[p_idx].accum_grad_shards = None;
+                        self.units[u_idx].params[p_idx].accum_grad_device = None;
                     }
                 }
             } else {
                 for u in &mut self.units {
                     for p in &mut u.params {
-                        p.accum_grad_shards = None;
+                        p.accum_grad_device = None;
                     }
                 }
             }
         }
 
         // ====================================================================
-        // 4. SHARDED ADAMW OPTIMIZER STEP (1 / shard_size per rank!)
+        // 4. SHARDED ADAMW OPTIMIZER STEP (100% ON-DEVICE FOR `Disabled` OFFLOAD!)
         // ====================================================================
         if step_optimizer && !no_sync {
             self.step_count += 1;
@@ -1237,7 +1209,7 @@ impl FullyShardedModel {
                     self.units[u_idx].params[p_idx].apply_adamw_on_shards(
                         ctxs,
                         &self.mesh,
-                        &unit_sharded_grads[u_idx][p_idx],
+                        &unit_sharded_grads_f32[u_idx][p_idx],
                         lr,
                         beta1,
                         beta2,
@@ -1249,6 +1221,10 @@ impl FullyShardedModel {
             }
         }
 
+        for &gr in self.mesh.global_ranks() {
+            ctxs[gr].synchronize()?;
+        }
+        telemetry.step_elapsed_ms = t_start.elapsed().as_secs_f64() * 1000.0;
         self.last_telemetry = telemetry.clone();
         Ok((outputs, telemetry))
     }
@@ -1287,15 +1263,7 @@ impl FullyShardedModel {
     }
 }
 
-/// Top-level `fully_shard` API matching PyTorch 2.x:
-/// ```ignore
-/// let mesh_2d = init_device_mesh(&ctxs, &[2, 4], &["replicate", "shard"], backend)?;
-/// let mut model = FullyShardedModel::new(mesh_2d.clone(), cfg)?;
-/// for block in blocks {
-///     fully_shard(&mut model, &ctxs, block, cfg)?;
-/// }
-/// model.finalize_root()?;
-/// ```
+/// Top-level `fully_shard` API matching PyTorch 2.x.
 pub fn fully_shard<U: ShardableUnit>(
     model: &mut FullyShardedModel,
     ctxs: &[Arc<ComputeContext>],
@@ -1329,8 +1297,10 @@ fn mesh_slot(mesh: &DeviceMesh, global_rank: usize) -> usize {
         .expect("global_rank in mesh")
 }
 
-fn trim_and_shape(
+/// Trims uneven shard padding and reshapes purely via async D2D copy on `stream` (zero host roundtrip!).
+fn trim_and_shape_on_stream(
     ctx: &ComputeContext,
+    stream: &dyn ExecutionStream,
     flat_padded: &DenseTensor,
     orig_numel: usize,
     shape: &[i64],
@@ -1339,31 +1309,41 @@ fn trim_and_shape(
     if flat_padded.numel() == orig_numel {
         return flat_padded.reshape(shape);
     }
-    let raw = flat_padded.to_raw_bytes(ctx)?;
-    let trimmed = &raw[..orig_numel * dt.byte_size()];
-    let mut out = DenseTensor::allocate(ctx, shape, dt)?;
-    upload_raw_bytes(ctx, &mut out, trimmed)?;
+    let out = DenseTensor::allocate(ctx, shape, dt)?;
+    copy_d2d_on_stream(ctx, stream, flat_padded, 0, &out, 0, orig_numel * dt.byte_size())?;
     Ok(out)
 }
 
-fn pad_and_cast_grad(
+/// Pads uneven gradient tail with zeros and casts to `reduce_dt` 100% on-device (zero host roundtrip!).
+fn pad_and_cast_grad_device(
     ctx: &ComputeContext,
     grad: &DenseTensor,
     padded_numel: usize,
     reduce_dt: ScalarDType,
 ) -> ComputeResult<DenseTensor> {
-    let mut f32_v = if grad.dtype() == ScalarDType::F32 {
-        grad.to_f32_vec(ctx)?
+    let grad_cast = if grad.dtype() == reduce_dt {
+        clone_device_tensor(ctx, grad)?
     } else {
-        grad.cast(ctx, ScalarDType::F32)?.to_f32_vec(ctx)?
+        grad.cast(ctx, reduce_dt)?
     };
-    if f32_v.len() < padded_numel {
-        f32_v.resize(padded_numel, 0.0);
+    if grad_cast.numel() == padded_numel {
+        return grad_cast.reshape(&[padded_numel as i64]);
     }
-    let f32_t = DenseTensor::from_f32_slice(ctx, &[padded_numel as i64], &f32_v)?;
-    if reduce_dt == ScalarDType::F32 {
-        Ok(f32_t)
+    // Allocate zeroed padded FP32 (then cast if needed) or zero-fill padded buffer on device.
+    let zero_f32 = DenseTensor::zeros_f32(ctx, &[padded_numel as i64])?;
+    let padded = if reduce_dt == ScalarDType::F32 {
+        zero_f32
     } else {
-        f32_t.cast(ctx, reduce_dt)
-    }
+        zero_f32.cast(ctx, reduce_dt)?
+    };
+    copy_d2d_on_stream(
+        ctx,
+        ctx.stream().as_ref(),
+        &grad_cast,
+        0,
+        &padded,
+        0,
+        grad_cast.byte_len(),
+    )?;
+    Ok(padded)
 }

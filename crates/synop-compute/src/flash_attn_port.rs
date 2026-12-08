@@ -7,8 +7,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 use synop_dtype::ScalarDType;
 use synop_hal::pal::{DynamicLib, LibrarySearchPolicy};
 use synop_hal::{
-    DeviceBuffer, FlashAttentionVersion, GpuArchFamily, GpuArchProfile, KernelArgs, KernelSpec,
-    LaunchGrid,
+    CudaStream, DeviceBuffer, FlashAttentionVersion, GpuArchFamily, GpuArchProfile, KernelArgs,
+    KernelSpec, LaunchGrid,
 };
 
 use crate::backend::{resolve_dispatch_mode, DomainDispatchMode};
@@ -542,9 +542,15 @@ impl ExternalFlashAttnPort for DynamicLibFlashAttnPort {
             &[b as i64, h_q as i64, s_q as i64],
             ScalarDType::F32,
         )?;
+        let stream_ptr = ctx
+            .stream()
+            .as_any()
+            .downcast_ref::<CudaStream>()
+            .map(|cs| cs.raw_stream() as *mut core::ffi::c_void)
+            .unwrap_or(core::ptr::null_mut());
         let rc = unsafe {
             (self.func)(
-                core::ptr::null_mut(),
+                stream_ptr,
                 desc.q.buffer().raw_ptr() as *const core::ffi::c_void,
                 desc.k.buffer().raw_ptr() as *const core::ffi::c_void,
                 desc.v.buffer().raw_ptr() as *const core::ffi::c_void,

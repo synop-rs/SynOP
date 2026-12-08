@@ -10,10 +10,12 @@
 
 use std::sync::Arc;
 
-use synop_compute::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use synop_compute::{
+    activation, matmul_ex, ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+};
 use synop_dtype::ScalarDType;
 
-use crate::backend::{upload_raw_bytes, ReduceOp};
+use crate::backend::{clone_device_tensor, upload_raw_bytes, ReduceOp};
 use crate::dtensor::tensor_shape;
 use crate::fsdp2::{ShardableUnit, UnitSavedCtx};
 use crate::mesh::DeviceMesh;
@@ -74,6 +76,10 @@ impl ColwiseParallelLinear {
         })
     }
 
+    pub fn out_features_local(&self) -> usize {
+        self.out_features_local
+    }
+
     pub fn forward(
         &self,
         ctxs: &[Arc<ComputeContext>],
@@ -118,36 +124,16 @@ impl ColwiseParallelLinear {
         } else {
             let mut clones = Vec::with_capacity(w_world);
             for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
-                let raw = inputs[slot].to_raw_bytes(&ctxs[gr])?;
-                let shape = tensor_shape(&inputs[slot]);
-                let mut c = DenseTensor::allocate(&ctxs[gr], &shape, inputs[slot].dtype())?;
-                upload_raw_bytes(&ctxs[gr], &mut c, &raw)?;
-                clones.push(c);
+                clones.push(clone_device_tensor(&ctxs[gr], &inputs[slot])?);
             }
             clones
         };
 
-        // Local projection: Y_local[T, out_local] = X[T, in] @ W_local[out_local, in]^T
+        // 100% device-resident CUDA/CPU projection: Y_local[T, out_local] = X[T, in] @ W_local[out_local, in]^T
         let mut outs = Vec::with_capacity(w_world);
         for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
-            let tokens = gathered_inputs[slot].dims()[0] as usize;
-            let x = gathered_inputs[slot].to_f32_vec(&ctxs[gr])?;
-            let w_mat = self.w_shards[slot].to_f32_vec(&ctxs[gr])?;
-            let mut y = vec![0.0f32; tokens * self.out_features_local];
-            for t in 0..tokens {
-                for o in 0..self.out_features_local {
-                    let mut acc = 0.0f32;
-                    for i in 0..self.in_features {
-                        acc += x[t * self.in_features + i] * w_mat[o * self.in_features + i];
-                    }
-                    y[t * self.out_features_local + o] = acc;
-                }
-            }
-            outs.push(DenseTensor::from_f32_slice(
-                &ctxs[gr],
-                &[tokens as i64, self.out_features_local as i64],
-                &y,
-            )?);
+            let y = matmul_ex(&ctxs[gr], &gathered_inputs[slot], &self.w_shards[slot], false, true)?;
+            outs.push(y);
         }
         Ok(outs)
     }
@@ -209,6 +195,10 @@ impl RowwiseParallelLinear {
         })
     }
 
+    pub fn in_features_local(&self) -> usize {
+        self.in_features_local
+    }
+
     pub fn forward(
         &self,
         ctxs: &[Arc<ComputeContext>],
@@ -218,26 +208,11 @@ impl RowwiseParallelLinear {
         let tp_size = self.mesh.dim_size_at(self.tp_axis);
         let tokens = sharded_inputs[0].dims()[0] as usize;
 
-        // Compute partial matmul per rank: partial[T, out] = X_local[T, in_local] @ W_local[out, in_local]^T
+        // 100% device-resident partial matmul per rank: partial[T, out] = X_local[T, in_local] @ W_local[out, in_local]^T
         let mut partials = Vec::with_capacity(w_world);
         for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
-            let x = sharded_inputs[slot].to_f32_vec(&ctxs[gr])?;
-            let w_mat = self.w_shards[slot].to_f32_vec(&ctxs[gr])?;
-            let mut y = vec![0.0f32; tokens * self.out_features];
-            for t in 0..tokens {
-                for o in 0..self.out_features {
-                    let mut acc = 0.0f32;
-                    for i in 0..self.in_features_local {
-                        acc += x[t * self.in_features_local + i] * w_mat[o * self.in_features_local + i];
-                    }
-                    y[t * self.out_features + o] = acc;
-                }
-            }
-            partials.push(DenseTensor::from_f32_slice(
-                &ctxs[gr],
-                &[tokens as i64, self.out_features as i64],
-                &y,
-            )?);
+            let y = matmul_ex(&ctxs[gr], &sharded_inputs[slot], &self.w_shards[slot], false, true)?;
+            partials.push(y);
         }
 
         if self.sequence_parallel_output {
@@ -280,26 +255,12 @@ impl RowwiseParallelLinear {
                 let mut sub_t = Vec::with_capacity(tp_size);
                 for &gr in &g.global_ranks {
                     let slot = mesh_slot(&self.mesh, gr);
-                    let raw = partials[slot].to_raw_bytes(&ctxs[gr])?;
-                    let mut c = DenseTensor::allocate(
-                        &ctxs[gr],
-                        &[tokens as i64, self.out_features as i64],
-                        ScalarDType::F32,
-                    )?;
-                    upload_raw_bytes(&ctxs[gr], &mut c, &raw)?;
-                    sub_t.push(c);
+                    sub_t.push(clone_device_tensor(&ctxs[gr], &partials[slot])?);
                 }
                 g.backend.all_reduce(&sub_ctxs, &mut sub_t, ReduceOp::Sum)?;
-                for (pos, &gr) in g.global_ranks.iter().enumerate() {
+                for (pos, &gr) in g.global_ranks.iter().enumerate().rev() {
                     let slot = mesh_slot(&self.mesh, gr);
-                    let raw = sub_t[pos].to_raw_bytes(&ctxs[gr])?;
-                    let mut c = DenseTensor::allocate(
-                        &ctxs[gr],
-                        &[tokens as i64, self.out_features as i64],
-                        ScalarDType::F32,
-                    )?;
-                    upload_raw_bytes(&ctxs[gr], &mut c, &raw)?;
-                    out_by_slot[slot] = Some(c);
+                    out_by_slot[slot] = Some(sub_t.swap_remove(pos));
                 }
             }
             Ok(out_by_slot.into_iter().map(|o| o.unwrap()).collect())
@@ -308,7 +269,7 @@ impl RowwiseParallelLinear {
 }
 
 /// Complete Megatron-LM Tensor-Parallel (+ optional Sequence-Parallel) MLP block:
-/// `Colwise(in -> ffn) -> ReLU -> Rowwise(ffn -> out)`.
+/// `Colwise(in -> ffn) -> ReLU -> Rowwise(ffn -> out)` (100% device-resident CUDA/CPU kernels!).
 pub struct TensorParallelMlp {
     col: ColwiseParallelLinear,
     row: RowwiseParallelLinear,
@@ -355,14 +316,7 @@ impl TensorParallelMlp {
         let h_sharded = self.col.forward(ctxs, inputs)?;
         let mut act_sharded = Vec::with_capacity(h_sharded.len());
         for (slot, &gr) in self.col.mesh.global_ranks().iter().enumerate() {
-            let mut v = h_sharded[slot].to_f32_vec(&ctxs[gr])?;
-            for x in &mut v {
-                if *x < 0.0 {
-                    *x = 0.0;
-                }
-            }
-            let shape = tensor_shape(&h_sharded[slot]);
-            act_sharded.push(DenseTensor::from_f32_slice(&ctxs[gr], &shape, &v)?);
+            act_sharded.push(activation(&ctxs[gr], &h_sharded[slot], ActivationOp::Relu)?);
         }
         self.row.forward(ctxs, &act_sharded)
     }

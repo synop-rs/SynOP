@@ -61,6 +61,16 @@ impl NcclDataType {
             _ => None,
         }
     }
+
+    /// Maps a [`ScalarDType`] for non-reduction collectives (`AllGather`, `Broadcast`, `AllToAll`,
+    /// `Send`/`Recv`): uses 1-byte `Uint8` for FP8 formats so FP8 weight AllGather works across
+    /// SM80/SM89 Ada as well as SM90/SM100/SM120 (NCCL restricts `ncclFloat8*` reduction enum to SM90+).
+    pub fn for_raw_transfer(dt: ScalarDType) -> Option<Self> {
+        match dt {
+            ScalarDType::F8E4M3FN | ScalarDType::F8E5M2 => Some(Self::Uint8),
+            other => Self::from_scalar_dtype(other),
+        }
+    }
 }
 
 /// Official NCCL 2.x `ncclRedOp_t` enum values (frozen ABI).

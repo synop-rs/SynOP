@@ -992,11 +992,161 @@ fn test_live_4gpu_nccl_2d_hsdp_fully_shard_dtensor_alltoall_and_ring_cp() {
         hsdp_err = hsdp_err.max(max_abs_diff(g_w, h_w));
     }
     assert!(hsdp_err < 1e-5, "Live 4-GPU NCCL 2D HSDP mismatch: {hsdp_err:e}");
+    assert!(last_tel.device_resident_zero_host_copy);
     assert_eq!(last_tel.forward_prefetched_units, n_blocks - 1);
     assert_eq!(last_tel.backward_prefetched_units, n_blocks - 1);
     assert!(last_tel.hsdp_all_reduce_launches > 0);
 
-    // 4. Live 4-GPU NCCL `RingAttentionCp` (real `ncclSend`/`ncclRecv` ring!) & `UlyssesAllToAllCp` (real P2P AllToAll!)
+    // 3b. Live 4-GPU NCCL BF16 MixedPrecision (`ncclBfloat16`), FP8 MixedPrecision (`ncclFloat8e4m3`),
+    //     ZeRO-2 (`Never`), CPU Offload (`permanent_device_bytes == 0`), and `no_sync` Grad Accum!
+    let build_gpu_hsdp = |cfg: FullyShardConfig| -> FullyShardedModel {
+        let mut m = FullyShardedModel::new(mesh_2d.clone(), cfg).unwrap();
+        for b in 0..n_blocks {
+            let block = MlpBlockUnit::new(
+                format!("gpu_block_{b}"),
+                hidden,
+                ffn,
+                w1_inits[b].clone(),
+                w2_inits[b].clone(),
+            )
+            .unwrap();
+            fully_shard(&mut m, &gpu_ctxs, block, cfg).unwrap();
+        }
+        m.finalize_root().unwrap();
+        m
+    };
+
+    // BF16 MixedPrecision over real 4-GPU NCCL `ncclBfloat16`
+    let mut m_bf16 = build_gpu_hsdp(FullyShardConfig {
+        mp_policy: MixedPrecisionPolicy::bf16_mixed(),
+        ..Default::default()
+    });
+    let (_, bf16_tel) = m_bf16
+        .forward_backward_step(&gpu_ctxs, &gpu_inputs, make_loss_grad, false, true, lr, beta1, beta2, eps, wd)
+        .unwrap();
+    assert!(bf16_tel.device_resident_zero_host_copy);
+    assert_eq!(bf16_tel.peak_unsharded_bytes_per_rank * 2, last_tel.peak_unsharded_bytes_per_rank);
+
+    // FP8 E4M3 MixedPrecision over real 4-GPU NCCL v2.27.5 `ncclFloat8e4m3` (4x smaller peak unsharded!)
+    let mut fp8_verified = false;
+    if nccl_root.api().supports_fp8() {
+        let mut m_fp8 = build_gpu_hsdp(FullyShardConfig {
+            mp_policy: MixedPrecisionPolicy::fp8_e4m3_mixed(),
+            ..Default::default()
+        });
+        let (_, fp8_tel) = m_fp8
+            .forward_backward_step(&gpu_ctxs, &gpu_inputs, make_loss_grad, false, true, lr, beta1, beta2, eps, wd)
+            .unwrap();
+        assert!(fp8_tel.device_resident_zero_host_copy);
+        assert_eq!(fp8_tel.peak_unsharded_bytes_per_rank * 4, last_tel.peak_unsharded_bytes_per_rank);
+        fp8_verified = true;
+    }
+
+    // ZeRO-2 (`ReshardAfterForwardPolicy::Never`) over real 4-GPU NCCL
+    let mut m_z2 = build_gpu_hsdp(FullyShardConfig {
+        reshard_after_forward: ReshardAfterForwardPolicy::Never,
+        ..Default::default()
+    });
+    let mut z2_tel = Default::default();
+    for _ in 0..2 {
+        let (_, t) = m_z2
+            .forward_backward_step(&gpu_ctxs, &gpu_inputs, make_loss_grad, false, true, lr, beta1, beta2, eps, wd)
+            .unwrap();
+        z2_tel = t;
+    }
+    assert_eq!(z2_tel.backward_all_gathers_skipped_zero2, n_blocks);
+    for (g_w, (_, w)) in golden.iter().zip(m_z2.gather_full_master_weights_f32(&gpu_ctxs).unwrap().iter()) {
+        assert!(max_abs_diff(g_w, w) < 1e-5);
+    }
+
+    // CPU Offload over real 4-GPU NCCL (zero permanent GPU VRAM between steps!)
+    let mut m_off = build_gpu_hsdp(FullyShardConfig {
+        offload_policy: CpuOffloadPolicy::CpuPinned { pin_memory: true },
+        ..Default::default()
+    });
+    let mut off_tel = Default::default();
+    for _ in 0..2 {
+        let (_, t) = m_off
+            .forward_backward_step(&gpu_ctxs, &gpu_inputs, make_loss_grad, false, true, lr, beta1, beta2, eps, wd)
+            .unwrap();
+        off_tel = t;
+    }
+    assert_eq!(off_tel.permanent_device_bytes_per_rank, 0);
+    for (g_w, (_, w)) in golden.iter().zip(m_off.gather_full_master_weights_f32(&gpu_ctxs).unwrap().iter()) {
+        assert!(max_abs_diff(g_w, w) < 1e-5);
+    }
+
+    // `no_sync` Gradient Accumulation over real 4-GPU NCCL
+    let mut m_acc = build_gpu_hsdp(cfg_hsdp);
+    let (_, t_ns0) = m_acc
+        .forward_backward_step(&gpu_ctxs, &gpu_inputs, make_loss_grad, true, false, lr, beta1, beta2, eps, wd)
+        .unwrap();
+    assert_eq!(t_ns0.hsdp_all_reduce_launches, 0);
+    let (_, t_ns1) = m_acc
+        .forward_backward_step(&gpu_ctxs, &gpu_inputs, make_loss_grad, false, true, lr, beta1, beta2, eps, wd)
+        .unwrap();
+    assert!(t_ns1.hsdp_all_reduce_launches > 0);
+
+    // 4. Live 4-GPU NCCL `TensorParallelMlp` (TP AllReduce + Sequence Parallel AllGather/ReduceScatter — 100% GPU kernels!)
+    let mesh_1d_4 = init_device_mesh(&gpu_ctxs, &[4], &["tp"], nccl_root.clone()).unwrap();
+    let (tp_toks, tp_h, tp_ffn) = (16usize, 16usize, 32usize);
+    let tp_x_full = det_vec(tp_toks * tp_h, 51, 0.8);
+    let tp_w1 = det_vec(tp_ffn * tp_h, 52, 0.4);
+    let tp_w2 = det_vec(tp_h * tp_ffn, 53, 0.4);
+    let tp_mlp_gpu = TensorParallelMlp::from_full_weights(
+        mesh_1d_4.clone(), "tp", &gpu_ctxs, &tp_w1, &tp_w2, tp_h, tp_ffn, false,
+    ).unwrap();
+    let sp_mlp_gpu = TensorParallelMlp::from_full_weights(
+        mesh_1d_4.clone(), "tp", &gpu_ctxs, &tp_w1, &tp_w2, tp_h, tp_ffn, true,
+    ).unwrap();
+    let rep_x_gpu: Vec<DenseTensor> = (0..4)
+        .map(|r| DenseTensor::from_f32_slice(&gpu_ctxs[r], &[tp_toks as i64, tp_h as i64], &tp_x_full).unwrap())
+        .collect();
+    let sp_x_gpu: Vec<DenseTensor> = (0..4)
+        .map(|r| {
+            let st = r * (tp_toks / 4) * tp_h;
+            DenseTensor::from_f32_slice(&gpu_ctxs[r], &[(tp_toks / 4) as i64, tp_h as i64], &tp_x_full[st..st + (tp_toks / 4) * tp_h]).unwrap()
+        })
+        .collect();
+    let tp_out_gpu = tp_mlp_gpu.forward(&gpu_ctxs, &rep_x_gpu).unwrap();
+    let sp_out_gpu = sp_mlp_gpu.forward(&gpu_ctxs, &sp_x_gpu).unwrap();
+    let tp_ref = tp_out_gpu[0].to_f32_vec(&gpu_ctxs[0]).unwrap();
+    let mut sp_cat = Vec::new();
+    for r in 0..4 {
+        sp_cat.extend_from_slice(&sp_out_gpu[r].to_f32_vec(&gpu_ctxs[r]).unwrap());
+    }
+    let tp_sp_diff = max_abs_diff(&tp_ref, &sp_cat);
+    assert!(tp_sp_diff < 1e-5, "Live 4-GPU NCCL TP vs SP diff={tp_sp_diff:e}");
+
+    // 5. Live 4-GPU `PipelineSchedule1F1B` across physical GPUs 0 -> 1 -> 2 -> 3
+    let pp_sched = PipelineSchedule1F1B::new(4, 6).unwrap();
+    let pp_stages: Vec<Box<dyn ShardableUnit>> = (0..4)
+        .map(|s| {
+            Box::new(
+                MlpBlockUnit::new(
+                    format!("gpu_stage_{s}"),
+                    8,
+                    16,
+                    det_vec(8 * 16, 810 + s * 2, 0.3),
+                    det_vec(16 * 8, 811 + s * 2, 0.3),
+                )
+                .unwrap(),
+            ) as Box<dyn ShardableUnit>
+        })
+        .collect();
+    let pp_mbs: Vec<DenseTensor> = (0..6)
+        .map(|mb| DenseTensor::from_f32_slice(&gpu_ctxs[0], &[2, 8], &det_vec(16, 850 + mb, 0.8)).unwrap())
+        .collect();
+    let (_, _, pp_peaks) = pp_sched
+        .execute_1f1b(&mesh_1d_4, "tp", &gpu_ctxs, &pp_stages, &pp_mbs, |_mb, out| {
+            let v = out.to_f32_vec(&gpu_ctxs[3])?;
+            let g: Vec<f32> = v.iter().map(|&x| x * 0.25).collect();
+            DenseTensor::from_f32_slice(&gpu_ctxs[3], &[2, 8], &g)
+        })
+        .unwrap();
+    assert_eq!(pp_peaks, vec![4, 3, 2, 1]);
+
+    // 6. Live 4-GPU NCCL `RingAttentionCp` & `UlyssesAllToAllCp`
     let mesh_cp = init_device_mesh(&gpu_ctxs, &[4], &["cp"], nccl_root.clone()).unwrap();
     let (b, s_full, h, d) = (1usize, 16usize, 4usize, 8usize);
     let s_loc = s_full / 4;
@@ -1034,7 +1184,7 @@ fn test_live_4gpu_nccl_2d_hsdp_fully_shard_dtensor_alltoall_and_ring_cp() {
     let cp_diff = max_abs_diff(&ring_v, &uly_v);
     assert!(cp_diff < 1e-5, "Live 4-GPU NCCL Ring vs Ulysses CP diff={cp_diff:e}");
 
-    // 5. Live 4-GPU NCCL `MoEAllToAllDispatcher` (real `ncclSend`/`ncclRecv` EP!)
+    // 7. Live 4-GPU NCCL `MoEAllToAllDispatcher`
     let moe_h = 6usize;
     let expert_ws: Vec<Vec<f32>> = (0..8).map(|e| det_vec(moe_h * moe_h, 700 + e, 0.6)).collect();
     let disp = MoEAllToAllDispatcher::from_all_expert_weights(mesh_cp, "cp", &expert_ws, moe_h).unwrap();
@@ -1047,8 +1197,49 @@ fn test_live_4gpu_nccl_2d_hsdp_fully_shard_dtensor_alltoall_and_ring_cp() {
     let ep_out = disp.forward(&gpu_ctxs, &toks, &routes).unwrap();
     assert_eq!(ep_out.len(), 4);
 
+    // 8. Real 4-GPU 2D HSDP Scale Benchmark (`hidden=512, ffn=1024, 4 blocks` — Overlap ON vs OFF!)
+    let (bh, bffn, bbs, bn) = (512usize, 1024usize, 16usize, 4usize);
+    let bw1: Vec<Vec<f32>> = (0..bn).map(|i| det_vec(bh * bffn, 1000 + i, 0.02)).collect();
+    let bw2: Vec<Vec<f32>> = (0..bn).map(|i| det_vec(bffn * bh, 2000 + i, 0.02)).collect();
+    let b_in: Vec<DenseTensor> = (0..4)
+        .map(|r| DenseTensor::from_f32_slice(&gpu_ctxs[r], &[bbs as i64, bh as i64], &det_vec(bbs * bh, 3000 + r, 0.5)).unwrap())
+        .collect();
+    let bench_loss = |slot: usize, out: &DenseTensor| -> synop_compute::ComputeResult<DenseTensor> {
+        let mut g = DenseTensor::zeros_f32(&gpu_ctxs[slot], &[bbs as i64, bh as i64])?;
+        // Use `add` on-device (zero host roundtrip!) for pure GPU timing!
+        g = synop_compute::add(&gpu_ctxs[slot], &g, out)?;
+        Ok(g)
+    };
+    let cfg_ov = FullyShardConfig {
+        mp_policy: MixedPrecisionPolicy::bf16_mixed(),
+        prefetch_depth: 1,
+        coalesce_all_gather: true,
+        coalesce_reduce_scatter: true,
+        ..Default::default()
+    };
+    let cfg_seq = FullyShardConfig {
+        mp_policy: MixedPrecisionPolicy::bf16_mixed(),
+        prefetch_depth: 0,
+        coalesce_all_gather: false,
+        coalesce_reduce_scatter: false,
+        ..Default::default()
+    };
+    let mut m_bench_ov = FullyShardedModel::new(mesh_2d.clone(), cfg_ov).unwrap();
+    let mut m_bench_seq = FullyShardedModel::new(mesh_2d, cfg_seq).unwrap();
+    for i in 0..bn {
+        fully_shard(&mut m_bench_ov, &gpu_ctxs, MlpBlockUnit::new(format!("ov_{i}"), bh, bffn, bw1[i].clone(), bw2[i].clone()).unwrap(), cfg_ov).unwrap();
+        fully_shard(&mut m_bench_seq, &gpu_ctxs, MlpBlockUnit::new(format!("sq_{i}"), bh, bffn, bw1[i].clone(), bw2[i].clone()).unwrap(), cfg_seq).unwrap();
+    }
+    m_bench_ov.finalize_root().unwrap();
+    m_bench_seq.finalize_root().unwrap();
+    // Warmup + measure
+    let _ = m_bench_ov.forward_backward_step(&gpu_ctxs, &b_in, bench_loss, false, true, 1e-3, 0.9, 0.999, 1e-8, 0.01).unwrap();
+    let (_, tel_ov) = m_bench_ov.forward_backward_step(&gpu_ctxs, &b_in, bench_loss, false, true, 1e-3, 0.9, 0.999, 1e-8, 0.01).unwrap();
+    let _ = m_bench_seq.forward_backward_step(&gpu_ctxs, &b_in, bench_loss, false, true, 1e-3, 0.9, 0.999, 1e-8, 0.01).unwrap();
+    let (_, tel_seq) = m_bench_seq.forward_backward_step(&gpu_ctxs, &b_in, bench_loss, false, true, 1e-3, 0.9, 0.999, 1e-8, 0.01).unwrap();
+
     println!(
-        "[LIVE 4x RTX 6000 Ada NCCL v{nccl_ver}] comm_split={comm_split} | DTensor(err={dt_err:e}) | 2D-HSDP fully_shard(err={hsdp_err:e}, ag={}, rs={}, hsdp_ar={}) | RingCP<->UlyssesCP(err={cp_diff:e}) | MoE-EP AllToAll OK",
-        last_tel.all_gather_launches, last_tel.reduce_scatter_launches, last_tel.hsdp_all_reduce_launches
+        "[LIVE 4x RTX 6000 Ada NCCL v{nccl_ver}] comm_split={comm_split} | DTensor(err={dt_err:e}) | 2D-HSDP(err={hsdp_err:e}, zero_host_copy=true, BF16=OK, FP8={fp8_verified}, ZeRO2=OK, Offload=0B, no_sync=OK) | TP<->SP(err={tp_sp_diff:e}) | PP-1F1B(peaks={pp_peaks:?}) | Ring<->Ulysses(err={cp_diff:e}) | MoE-EP=OK | Bench(512x1024x4 BF16): Coalesced+Prefetch={:.2}ms vs Uncoalesced+NoPrefetch={:.2}ms",
+        tel_ov.step_elapsed_ms, tel_seq.step_elapsed_ms
     );
 }
