@@ -49,6 +49,11 @@ pub use crate::exec::gov_and_transport::{
     AdmissionGovernanceController, InMemoryFrameTransport, ServingEngine, ServingTransportPort,
     TenantSlaPolicy, TokenStreamFrame, WeightHotSwapCoordinator, WeightSwapReceipt,
 };
+pub use crate::exec::pipeline::{
+    AutoregressivePipeline, DenoisingFlowPipeline, EncoderPipeline, EncoderPoolingMode,
+    PipelineKind, PipelineRegistry, RealtimeControlPipeline, ServingPipeline, ServingRequest,
+    ServingResponse, WorldRolloutPipeline,
+};
 pub use crate::exec::spec_and_lora::{
     MultiLoraBatchDispatcher, SgmvBatchDescriptor, SgmvSegmentEntry, SpecDraftStrategy,
     SpecTreeCandidate, SpecVerifyOutcome, SpeculativeDecodeCoordinator,

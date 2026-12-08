@@ -8,7 +8,7 @@ skinparam defaultFontName "DejaVu Sans"
 skinparam nodesep 55
 skinparam ranksep 55
 
-rectangle "IServingTransport\n(Open ServingTransportPort SPI / InMemoryFrameTransport /\n32B LE TokenStreamFrame — 0 HTTP/JSON in Core)" <<interface>> as I_TRN #FFFFFF
+rectangle "IServingTransport & IServingPipelineSpi\n(ServingPipeline SPI + PipelineRegistry [AR/Enc/Flow/World/Control500Hz]\nOpen ServingTransportPort / 32B LE TokenStreamFrame)" <<interface>> as I_TRN #FFFFFF
 rectangle "IServingGovernancePort\n(AdmissionGovernanceController WFQ / WeightHotSwapCoordinator\n48B WeightSwapReceipt / LiveTelemetrySidecar)" <<interface>> as I_GOV #FFFFFF
 rectangle "IDisaggregatedKvTransfer\n(Open KvTransferBackend SPI / CoalescedPageRun 32B /\ntransfer_kv_layer_async / handle_peer_abort)" <<interface>> as I_DKV #FFFFFF
 rectangle "IServingCore & IKvCacheControl\n(from Component 14)" <<interface>> as I_SC_KVC #E0F2FE
@@ -18,9 +18,9 @@ rectangle "IKvTransferBackend / IRdmaTransport\n(Open KvTransferBackend SPI: RDM
 
 package "synop-serve::execution (Layer 5 — Transports, Accelerators, Disaggregated RDMA KV & Telemetry)" #E0F2FE {
 
-  package "1. Decoupled Transport & Invocation Adapters" #FFFFFF {
-    component "OpenAiHttpSseAdapter\n(OpenAI-Compatible REST + SSE Token Streaming)" as T_HTTP
-    component "GrpcStreamingAdapter\n(Low-Latency Bidirectional gRPC Stream)" as T_GRPC
+  package "1. Universal ServingPipeline SPI & Decoupled Transport Adapters" #FFFFFF {
+    component "PipelineRegistry & 5 Universal Pipelines\n(Autoregressive [KDA/GDN O(1) State + Philox] | Encoder [L2 Pool]\nDenoisingFlow [Flux/DiT Philox4x32] | WorldRollout [Cosmos H-Step]\nRealtimeControl [10-500Hz ActionChunk + ActionSafetyBounds + E-Stop])" as T_HTTP
+    component "ServingTransportPort & InMemoryFrameTransport\n(32B LE TokenStreamFrame | Open HTTP-SSE / gRPC / ROS2 / Robot IPC SPI)" as T_GRPC
     component "InProcessNativeCallPort\n(Direct Zero-Copy Rust / C-ABI DLL / PyO3 / Panama Entry)" as T_INP
     T_HTTP -[hidden]-> T_GRPC
     T_GRPC -[hidden]-> T_INP

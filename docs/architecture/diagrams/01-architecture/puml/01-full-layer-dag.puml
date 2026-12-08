@@ -16,7 +16,7 @@ package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpo
 }
 
 package "Layer 5: Pure Inference Serving Engine (Zero Training Logic — INV-5, 0 Hardcoded DeviceKind)" as L5 #E0F2FE {
-  component "synop-serve\n(ContinuousBatchScheduler + 48B TokenBudgetPlanner | Real CPU/GPU PagedKvPool + RAII PageLeaseGuard + 64B SeqLayerReady\n4-Tuple PrefixRadixCache [32B ModalityHash + AdapterSlot + QuantFP] | PagedStatePool [L4 ModelStateSlot] + L2 CsrMatrix OnlineGNN\nStateless L0 Philox4x32 + 1-Bit BitPackedWord GrammarFSM | Open KvTransferBackend SPI + 32B CoalescedPageRun\nSpeculative Dual KV/SSM Rollback | MultiLoRA SGMV [Q8_0/CustomQuant] | Zero-Stall Telemetry -> L3b Inspect | ServingEngine + HotSwap)" as SERVE
+  component "synop-serve\n(Universal ServingPipeline SPI + PipelineRegistry [AR / Encoder / DenoisingFlow / WorldRollout / RealtimeControl 10-500Hz]\nContinuousBatchScheduler + 48B TokenBudgetPlanner | Real CPU/GPU PagedKvPool + RAII PageLeaseGuard + 64B SeqLayerReady\n4-Tuple PrefixRadixCache [32B ModalityHash + AdapterSlot + QuantFP] | PagedStatePool [L4 ModelStateSlot] + L2 CsrMatrix\nStateless L0 Philox4x32 + 1-Bit BitPackedWord GrammarFSM | Open KvTransferBackend SPI + 32B CoalescedPageRun\nSpeculative Dual KV/SSM Rollback | MultiLoRA SGMV | Zero-Stall Telemetry -> L3b Inspect | ServingEngine + HotSwap)" as SERVE
 }
 
 package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #FEF3C7 {
@@ -24,11 +24,11 @@ package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #F
 }
 
 package "Layer 4: Model Organization & Runtime State (Open SPIs + Zero-Downcast Interop)" as L4 #DCFCE7 {
-  component "synop-model\n(Open ModelExecutor SPI + BoundModelRuntime [Topology + AdapterBank + Precision + Modality + L3b Inspect]\nNetRegistry Zero-Downcast -> L3 ParamOverlay SPI | WeightSourceRegistry [Safetensors/GGUF/OOT] + Split-Scale Hydration\nStateBank | 4-Domain PrecisionMapManager [from_layer0_policy -> L0 AccumPolicy + CustomQuant + L3b SQNR]\nAdapterBank [swap_base_weights / ScopedAdapterOverlay / Open ParamTransformOp SPI / QLoRA] | ModalityRouter Overlay SPI)" as MODEL
+  component "synop-model\n(Open ModelExecutor SPI + BoundModelRuntime | Multi-Port Kahn DAG [PortEdgeBinding, NetRole 1..28+Custom]\nPure-Rust RFC8259 JSON | Open ModelArchitectureRecipe SPI + ArchitectureRegistry [10 HF Families / 45+ Types] + KeyMapper\nMultilingual TokenizerBackend SPI [ByteLevelBPE / UnigramViterbi / WordPiece / Custom] | WeightSourceRegistry\nOpen RuntimeStatePayload SPI [Kv/SSM/Spike/WorldLatent/ControlWindow/DenoisingTrajectory/Custom] | GATE-07\nAdapterBank [swap_base_weights / ScopedAdapterOverlay / ParamTransformOp] | Physical/World/Custom ModalityRouter)" as MODEL
 }
 
 package "Layer 3: Neural Computation & General Introspection (Unified L0/L1/L2 Interop)" as L3 #ECFCCB {
-  component "synop-nn\n(Immutable PathRegistry | Open ParamOverlay SPI [17/17 UnaryModules] | BlockMaskSpec / ForwardHints\nL2 FP64 Householder QR init::orthogonal | Linear::quantize_block / quantize_custom [quant_matmul]\nDual Autograd + SplitVjpBundle + F64 IftSolver | Dense Arena Region SSA IR / Pure Rust SymEngine\nsynop-graph: L1 ServiceMap + get_or_compile_source + OOT DomainRoute/host_bridge + AOT Container v2 Split-Scale)" as NN
+  component "synop-nn\n(TensorPacket + Open PortModule SPI [17/17 UnaryPortAdapter] | SequenceMixer SPI [Attention === LinearAttention === SSM]\nUniversalAttention [GQA/MLA/CrossAttn/M-RoPE/ALiBi/SWA/QKNorm] | LinearAttention [KDA/GDN/GDN-2/GLA/DeltaNet/SSD -> CUDA]\nHybridSequenceBlock | ConditionedDiTBlock [AdaLN-Zero] + L0 Philox4x32 NoiseFlowScheduler\nActionConditionedDynamics | ContinuousActionHead [GATE-07] | PathRegistry | Dual Autograd | synop-graph AOT v2)" as NN
   component "synop-inspect\n(ActiveSessionRegistry / Early HES & CuspyBuffers / RCU DWARF\nFLAG_ALLOW_EXPLICIT_DEQUANT -> L1 dequantize() | PreSync-PostSync GradTap / MTA ReduceOp::Max\nN-Shadow SQNR [with_custom_quants -> CustomQuant] / 08::RematCostProfile DIP / Plugin VTable)" as INSP
 }
 
@@ -37,7 +37,7 @@ package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep, Zero Hardcode
 }
 
 package "Layer 1: All-Processor Virtualization & Multi-GPU Collectives (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
-  component "synop-compute & synop-graph\n(ComputeContext 2-Tier Open ServiceMap [0-Lock init + RwLock get_or_init_service] — 0 Vendor Fields\nUnified ComputeContext::get_or_compile_source Kernel Cache | DomainRoute [NativeHost/NativeDevice/HostBridged]\nPluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT Equal Plugins]\nStorageFormat-Unified Tensor [Dense + BlockQuantized + CustomQuant(0x8000+) + PackedSubByte + BitPacked1]\nGraphBackendCompiler SPI [CpuGraphRuntime / CudaGraphCompiler / OOT] | VMM / PinnedRing / DeviceMesh)" as COMPUTE
+  component "synop-compute & synop-graph\n(ComputeContext 2-Tier Open ServiceMap [0-Lock init + RwLock get_or_init_service] — 0 Vendor Fields\nUnified get_or_compile_source Cache | Fused CUDA NVRTC linear_attention_recurrence [KDA/GDN/GDN-2/GLA/SSD]\nPluggable ComputeBackend SPI + BackendRegistry [CPU/CUDA/OOT Equal Plugins] | DomainRoute\nStorageFormat-Unified Tensor [Dense + BlockQuantized + CustomQuant(0x8000+) + PackedSubByte + BitPacked1]\nGraphBackendCompiler SPI [CpuGraphRuntime / CudaGraphCompiler / OOT] | VMM / PinnedRing / DeviceMesh)" as COMPUTE
   component "synop-dist\n(Pluggable CollectiveBackend SPI: NcclCollectiveBackend [Runtime libnccl.so.2]\n+ InProcessCollectiveBackend [CPU/OOT] | Zero Compile-Time -lnccl Link\nDdpGroup [Broadcast + AllReduce(Avg)] | FsdpShardedParam [ZeRO-3 AllGather + ReduceScatter])" as DIST
   DIST --> COMPUTE
 }

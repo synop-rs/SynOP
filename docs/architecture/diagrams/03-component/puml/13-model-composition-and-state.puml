@@ -8,7 +8,7 @@ skinparam defaultFontName "DejaVu Sans"
 skinparam nodesep 55
 skinparam ranksep 55
 
-rectangle "IModelRuntime & ModelExecutor SPI\n(BoundModelRuntime / forward_role_for_adapter / swap_base_weights\nfrom_layer0_policy / encode_modalities_for_adapter)" <<interface>> as I_MR #FFFFFF
+rectangle "IModelExecutor, IArchRecipe & ITokenizerSpi\n(BoundModelRuntime / forward_dag_ports_for_adapter / ArchitectureRegistry [10 HF]\nPure-Rust RFC8259 JSON / WeightKeyMapper / BPE-Unigram-WordPiece)" <<interface>> as I_MR #FFFFFF
 rectangle "IInspectableModel\n(unified_paths / attach_probe_session / param_views)" <<interface>> as I_IM #FFFFFF
 rectangle "IWeightBufferView & WeightSourceRegistry\n(bind_weight_buffers [AliasGroupId O(1)+O(K)] /\nOpen WeightSourceLoader SPI + Split-Scale Safetensors/GGUF)" <<interface>> as I_WB #FFFFFF
 rectangle "INeuralJit & IParamOverlaySpi\n(UnaryModule::forward_infer_with_overlay [Zero Downcast]\nPathRegistry / AliasGroupId from synop-nn L3a)" <<interface>> as I_NN #ECFCCB
@@ -18,25 +18,25 @@ rectangle "INumericSpec & AccumPolicy\n(StorageFormat::CustomQuant / Accumulatio
 
 package "synop-model (Layer 4 — Pure Model Runtime Entity; Strict 3-Way Split, INV-5 Zero Train/Checkpoint)" #DCFCE7 {
 
-  package "1. Multi-Net Topology & Role Contracts (Topology Owner)" #FFFFFF {
-    component "ModelSpecAndTopology\n(Declarative Multi-Net Dataflow:\nembed->backbone->head | vision->proj->lm |\nencoder->decoder | draft+target)" as MSPEC
-    component "NetRegistry\n(Named NetRole Table + Immutable Namespace '{net_role}::{param_path}'\nZero-Downcast RoleParamOverlayAdapter -> L3 synop_nn::ParamOverlay SPI\nWorks Recursively on Sequential / ResidualBlock / All 17/17 UnaryModules\nStrict Split: Topology <-> Weights <-> State)" as NREG
-    component "RoleContractAdapters\n(GenerativeModel / EmbeddingModel /\nMultimodalModel / ScoringModel)" as ROLES
+  package "1. Multi-Port Kahn DAG, HF Architecture Recipes & Tokenizers" #FFFFFF {
+    component "ArchitectureRegistry & WeightKeyMapper\n(Pure-Rust RFC8259 JSON Parser | Open ModelArchitectureRecipe SPI\n10 Built-in HF Families / 45+ model_types: GQA, DeepSeek MLA,\nLinearAttention [KDA/GDN/GDN-2], XLM-R, mT5, Qwen2.5-VL, Flux,\nCosmos World, OpenVLA/Pi0, Mamba2 | Multilingual TokenizerBackend SPI)" as MSPEC
+    component "NetRegistry & Multi-Port Kahn DAG\n(NetRole 1..28 + Custom(0x8000+) | PortEdgeBinding Multi-Port Fan-Out\nZero-Downcast RoleParamOverlayAdapter -> L3 PortModule/ParamOverlay SPI\nAuto GATE-07 FP32 Pin on PROPRIO/TACTILE/ACTION_HEAD\nStrict Split: Topology <-> Weights <-> State)" as NREG
+    component "RoleContractAdapters\n(Generative / Multilingual Enc-Dec / VLM /\nDiffusionFlow / WorldRollout / PhysicalVLA)" as ROLES
     MSPEC --> NREG
     ROLES --> NREG
   }
 
-  package "2. Runtime State, Orthogonal Overlays & 4-Domain Precision SSOT" #DBEAFE {
-    component "StateBank\n(Explicit Non-Trainable StateSlots — ADR-003:\nKV-Cache Ref [14::PagedBlockMaskView] | SSM Recurrent\nFP8 AmaxHistory | Online Block Scales | RunningStats)" as SBANK
+  package "2. Open RuntimeStatePayload, Overlays & 4-Domain Precision SSOT" #DBEAFE {
+    component "StateBank & RuntimeStatePayload SPI\n(Pure Functional CoW StateSlots + DeepDetachSequence:\nKV-Cache | SSM/LinearAttn Recurrent | Spiking | CalibrationStats\nWorldLatentSlot | ControlWindowSlot | DenoisingTrajectorySlot | Custom SPI)" as SBANK
     component "AdapterBank & ScopedAdapterOverlay\n(Open ParamTransformOp SPI + WeightNorm / SpectralNorm / 2:4 / ScaleShift\n+ Orthogonal AdapterOverlayBinding [LoRA / DoRA / Steering] + swap_base_weights()\nScopedAdapterOverlay [Concurrent Per-Request Adapter Pin, 0 Global Mut]\nensure_dense_f32_for_compose -> QLoRA over Frozen BlockQuantized & CustomQuant)" as ABANK
     component "PrecisionMapManager\n(Unified 4-Domain PathPrecisionEntry SSOT + PrecisionScope::from_layer0_policy()\nPathPrecisionEntry::custom_quant(CustomQuantId) | NetRole Scope Isolation\nR6 Gate: BlockQuantized/CustomQuant + qat_ste==None + requires_grad -> Hard Error\nAtomic 12::IQuantFeedback [apply_inspect_sqnr_report] -> GuardKey Recompile)" as PMAP
     SBANK -[hidden]-> ABANK
     ABANK -[hidden]-> PMAP
   }
 
-  package "3. Pure Weight Binding & Modality Codecs" #FEF3C7 {
+  package "3. Pure Weight Binding & Physical/World/Custom Modality Codecs" #FEF3C7 {
     component "WeightBufferBinder\n(07::AliasGroupId O(1) Tying Verification + O(K) Batch Binding\nWeightShardEntry [48B] FLAG_CUSTOM_QUANT (1<<2) | QuantizedMemoryWeightSource\nSafetensorsWeightSource Split-Scale Hydration -> from_raw_bytes_with_scales)" as WBIND
-    component "ModalityCodecRegistry & ModalityRouter\n(Pluggable InputCodec / OutputCodec: Text/Vision/Audio/3D/MolE3/Spike\nEncoderProjectorBridge::execute_with_overlay &\nModalityRouter::encode_and_project_with_overlay -> L3 ParamOverlay SPI)" as MCOD
+    component "ModalityCodecRegistry & ModalityRouter\n(48B ModalitySpanHeader [custom_modality_id] + ModalityId Routing\n13 Built-in [Vision/Audio/3D/Proprio/ActionChunk/Tactile/SE3/3DGS/PDE] + Custom(255)\nActionSafetyBounds::clamp_action_chunk + Extended GATE-07 FP32/FP64 Guard)" as MCOD
     WBIND -[hidden]-> MCOD
   }
 }

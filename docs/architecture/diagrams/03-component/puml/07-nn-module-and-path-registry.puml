@@ -8,7 +8,7 @@ skinparam defaultFontName "DejaVu Sans"
 skinparam nodesep 55
 skinparam ranksep 55
 
-rectangle "IModuleApi & IParamOverlaySpi\n(UnaryModule::forward_infer_with_overlay [17/17]\nParamOverlay / NoopParamOverlay / join_param_path)" <<interface>> as I_MOD #FFFFFF
+rectangle "IModuleApi, IPortModule & ISequenceMixerSpi\n(TensorPacket / PortModule [17/17 UnaryPortAdapter + ParamOverlay]\nSequenceMixer Equivalence: UniversalAttention === LinearAttention === SsmBlock)" <<interface>> as I_MOD #FFFFFF
 rectangle "IPathRegistry\n(resolve_glob / PathId / AliasGroupId /\nparam_meta / grad_path / node_path)" <<interface>> as I_PATH #FFFFFF
 rectangle "ITensorApi\n(L2 FP64 Householder QR init::orthogonal\nfrom 06::synop-tensor L2)" <<interface>> as I_TENS #FFEDD5
 rectangle "INumericSpec\n(StorageFormat / CustomQuantId\nfrom 01::synop-dtype)" <<interface>> as I_DT #E2E8F0
@@ -36,11 +36,11 @@ package "synop-nn::module (Define-by-Run Neural Primitives — Zero Checkpoint /
     L_DEFORM -[hidden]-> L_NORM
   }
 
-  package "3. Sequence, Attention, Graph, Spiking & Sparse Routing Blocks" #DBEAFE {
-    component "AttentionAndSdpaBlock\n(FlexAttention: 1st-Class BlockMaskSpec [Partial/Full KV&Q + dq_write_order]\nscore_mod / mask_mod: Option<RegionId> — Zero Closure Reflection\nUnified Natural-Log (ln) AttentionAuxRequest / AuxOutput (lse / max_scores)\nDevice-Resident PagedBlockMaskView + 03 KernelCapabilitySpec)" as L_ATTN
-    component "SsmRecurrentBlock\n(State-Space / Linear-Attention: Mamba-2 SSD / DeltaNet / TTT\n3-Mode TemporalScanOps RegionId & StateSlot Friendly)" as L_SSM
-    component "SpikingNeuronBlock\n(Pure Functional SpikingNeuron: LIF / ALIF / PLIF\nMembrane V_t & Current I_t Strictly in StateSlot —\nZero self.v Mutation / Zero reset_net() Bugs | BitPacked1)" as L_SPIKE
-    component "MessagePassingAndHeteroConv\n(Declarative MessagePassing / HeteroConv [Grouped SGMV]\nFused gSDDMM+gSpMM [0 [|E|,d] HBM] | E(3) STP & SparseConv3D)" as L_GNN
+  package "3. Universal Sequence Mixers (Attention === LinearAttention === SSM), DiT, World & VLA Blocks" #DBEAFE {
+    component "UniversalAttention [SequenceMixer]\n(GQA/MHA/MQA + DeepSeek MLA [asymmetric qk/v] + CrossAttention\nCausal / Bidirectional / SlidingWindow / Additive Mask\n1D RoPE / 3D M-RoPE [T,H,W] / ALiBi | QK-RMSNorm + Gemma Softcap)" as L_ATTN
+    component "LinearAttention & SsmBlock [SequenceMixer Peers]\n(Unified LinearAttention: Standard / RetNet / GLA / Mamba-2 SSD\nDeltaNet / GDN / GDN-2 [decoupled k_erase] / KDA [low-rank decay]\nFused L1 CPU + CUDA NVRTC linear_attention_recurrence [O(1) State]\nHybridSequenceBlock swaps Arc<dyn SequenceMixer> polymorphically!)" as L_SSM
+    component "DiffusionWorldAndPhysicalVla\n(ConditionedDiTBlock [AdaLN-Zero + CrossAttn + SwiGLU/GELU]\nNoiseFlowScheduler [L0 Philox4x32 + DDPM/DDIM/RectifiedFlow]\nActionConditionedDynamics [World Rollout + Reward Head]\nContinuousActionHead [Direct / FlowVelocity + GATE-07 Safety Bounds])" as L_SPIKE
+    component "MessagePassingAndHeteroConv\n(Declarative MessagePassing / HeteroConv [Grouped SGMV]\nFused gSDDMM+gSpMM | E(3) STP & SparseConv3D | Spiking LIF)" as L_GNN
     component "MoeRouterAndExperts\n(RaggedOffsets(i32) grouped_mm / scaled_grouped_mm\nHost/Meta Pre-Validation: 16B Group Alignment Guard\nUnified EP (Flat | ExpertMajor) Routing IR Boundary)" as L_MOE
     L_ATTN -[hidden]-> L_SSM
     L_SSM -[hidden]-> L_SPIKE
