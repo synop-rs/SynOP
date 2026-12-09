@@ -22,6 +22,8 @@ const CUDA_R_16F: c_int = 2;
 const CUDA_R_16BF: c_int = 14;
 const CUDA_R_8F_E4M3: c_int = 28;
 const CUDA_R_8F_E5M2: c_int = 29;
+const CUDA_R_8F_UE8M0: c_int = 30;
+const CUDA_R_4F_E2M1: c_int = 33;
 const CUBLAS_COMPUTE_32F: c_int = 68;
 const CUBLAS_COMPUTE_32F_FAST_TF32: c_int = 77;
 const CUBLAS_OP_N: i32 = 0;
@@ -30,8 +32,23 @@ const CUBLASLT_MATMUL_DESC_TRANSA: c_int = 3;
 const CUBLASLT_MATMUL_DESC_TRANSB: c_int = 4;
 const CUBLASLT_MATMUL_DESC_A_SCALE_POINTER: c_int = 17;
 const CUBLASLT_MATMUL_DESC_B_SCALE_POINTER: c_int = 18;
+const CUBLASLT_MATMUL_DESC_FAST_ACCUM: c_int = 25;
+const CUBLASLT_MATMUL_DESC_A_SCALE_MODE: c_int = 31;
+const CUBLASLT_MATMUL_DESC_B_SCALE_MODE: c_int = 32;
 const CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES: c_int = 1;
 const CU_STREAM_CAPTURE_MODE_THREAD_LOCAL: c_int = 1;
+
+/// Scaling mode for `cuBLASLt` FP8 / NVFP4 / MXFP4 Tensor Core GEMMs (CUDA 12.8+ ABI).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CublasLtScaleMode {
+    /// Per-tensor `f32` scalar scale (`CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F = 0`).
+    Scalar32F = 0,
+    /// Blackwell NVFP4 block-16 `UE4M3` vector scale (`CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3 = 1`).
+    Vec16Ue4m3 = 1,
+    /// OCP MXFP4 / MXFP8 block-32 `UE8M0` vector scale (`CUBLASLT_MATMUL_MATRIX_SCALE_VEC32_UE8M0 = 2`).
+    Vec32Ue8m0 = 2,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -147,6 +164,17 @@ impl CublasLtApiVTable {
     };
 
     pub fn probe_and_load() -> Result<Option<Arc<Self>>, CudaError> {
+        static CACHED: std::sync::OnceLock<Option<Arc<CublasLtApiVTable>>> =
+            std::sync::OnceLock::new();
+        if let Some(cached) = CACHED.get() {
+            return Ok(cached.clone());
+        }
+        let loaded = Self::probe_and_load_uncached()?;
+        let _ = CACHED.set(loaded.clone());
+        Ok(loaded)
+    }
+
+    fn probe_and_load_uncached() -> Result<Option<Arc<Self>>, CudaError> {
         let lib = match Self::PROBE_SPEC.probe() {
             DriverProbeResult::Found { lib, .. } => lib,
             DriverProbeResult::NotInstalled { .. } => return Ok(None),
@@ -214,6 +242,7 @@ fn scalar_dtype_to_cuda_data_type(dt: ScalarDType) -> Result<c_int, HalError> {
         ScalarDType::BF16 => Ok(CUDA_R_16BF),
         ScalarDType::F8E4M3FN => Ok(CUDA_R_8F_E4M3),
         ScalarDType::F8E5M2 => Ok(CUDA_R_8F_E5M2),
+        ScalarDType::F8E8M0FNU => Ok(CUDA_R_8F_UE8M0),
         _ => Err(HalError::InvalidArgument {
             op: "CudaBlasService",
             reason: "unsupported ScalarDType for cuBLASLt GEMM",
@@ -286,7 +315,7 @@ impl CudaBlasService {
     /// Executes row-major GEMM `D[M, N] = alpha * A[M, K] * B_mat + beta * D[M, N]` via cuBLASLt.
     ///
     /// - When `b_row_major_transposed == false`: `B_mat = B[K, N]` (row-major).
-    /// - When `b_row_major_transposed == true`: `B_mat = B_t[N, K]^T` (required for Ada SM 8.9 FP8 `TN` Tensor Cores!).
+    /// - When `b_row_major_transposed == true`: `B_mat = B_t[N, K]^T` (required for Ada/Hopper/Blackwell FP8 `TN` Tensor Cores!).
     /// - Optional `a_scale_dev` & `b_scale_dev`: single `f32` device pointers for FP8 per-tensor scaling.
     #[allow(clippy::too_many_arguments)]
     pub fn gemm_row_major(
@@ -308,6 +337,139 @@ impl CudaBlasService {
         a_scale_dev: Option<&dyn DeviceBuffer>,
         b_scale_dev: Option<&dyn DeviceBuffer>,
     ) -> HalResult<()> {
+        self.gemm_row_major_ex(
+            stream,
+            m,
+            n,
+            k,
+            scalar_dtype_to_cuda_data_type(a_dtype)?,
+            scalar_dtype_to_cuda_data_type(b_dtype)?,
+            scalar_dtype_to_cuda_data_type(d_dtype)?,
+            b_row_major_transposed,
+            allow_tf32 && a_dtype == ScalarDType::F32 && b_dtype == ScalarDType::F32,
+            false,
+            alpha,
+            a,
+            b,
+            beta,
+            d,
+            a_scale_dev,
+            b_scale_dev,
+            CublasLtScaleMode::Scalar32F,
+            CublasLtScaleMode::Scalar32F,
+        )
+    }
+
+    /// Extended row-major cuBLASLt GEMM supporting Hopper/Blackwell FP8 `FAST_ACCUM` and
+    /// Blackwell `VEC16_UE4M3` (NVFP4) / `VEC32_UE8M0` (MXFP4/MXFP8) block-scaled Tensor Cores.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gemm_row_major_fp8(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        a_dtype: ScalarDType,
+        b_dtype: ScalarDType,
+        d_dtype: ScalarDType,
+        fast_accum: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b_t: &dyn DeviceBuffer,
+        beta: f32,
+        d: &dyn DeviceBuffer,
+        a_scale_dev: Option<&dyn DeviceBuffer>,
+        b_scale_dev: Option<&dyn DeviceBuffer>,
+    ) -> HalResult<()> {
+        self.gemm_row_major_ex(
+            stream,
+            m,
+            n,
+            k,
+            scalar_dtype_to_cuda_data_type(a_dtype)?,
+            scalar_dtype_to_cuda_data_type(b_dtype)?,
+            scalar_dtype_to_cuda_data_type(d_dtype)?,
+            true, // TN layout required for FP8 Tensor Core GEMM
+            false,
+            fast_accum,
+            alpha,
+            a,
+            b_t,
+            beta,
+            d,
+            a_scale_dev,
+            b_scale_dev,
+            CublasLtScaleMode::Scalar32F,
+            CublasLtScaleMode::Scalar32F,
+        )
+    }
+
+    /// Blackwell (SM100a / SM120a) packed FP4 `E2M1` (`CUDA_R_4F_E2M1`) block-scaled Tensor Core GEMM
+    /// via `cuBLASLt` (CUDA 12.8+): `D[M, N] = A_fp4[M, K] * B_fp4[N, K]^T` with `Vec16Ue4m3` (NVFP4)
+    /// or `Vec32Ue8m0` (MXFP4) scale factors.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gemm_row_major_fp4(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        d_dtype: ScalarDType,
+        scale_mode: CublasLtScaleMode,
+        alpha: f32,
+        a_fp4: &dyn DeviceBuffer,
+        b_fp4_t: &dyn DeviceBuffer,
+        beta: f32,
+        d: &dyn DeviceBuffer,
+        a_scale_dev: &dyn DeviceBuffer,
+        b_scale_dev: &dyn DeviceBuffer,
+    ) -> HalResult<()> {
+        self.gemm_row_major_ex(
+            stream,
+            m,
+            n,
+            k,
+            CUDA_R_4F_E2M1,
+            CUDA_R_4F_E2M1,
+            scalar_dtype_to_cuda_data_type(d_dtype)?,
+            true,
+            false,
+            false,
+            alpha,
+            a_fp4,
+            b_fp4_t,
+            beta,
+            d,
+            Some(a_scale_dev),
+            Some(b_scale_dev),
+            scale_mode,
+            scale_mode,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gemm_row_major_ex(
+        &self,
+        stream: &dyn ExecutionStream,
+        m: usize,
+        n: usize,
+        k: usize,
+        ta: c_int,
+        tb: c_int,
+        td: c_int,
+        b_row_major_transposed: bool,
+        use_fast_tf32: bool,
+        fast_accum: bool,
+        alpha: f32,
+        a: &dyn DeviceBuffer,
+        b: &dyn DeviceBuffer,
+        beta: f32,
+        d: &dyn DeviceBuffer,
+        a_scale_dev: Option<&dyn DeviceBuffer>,
+        b_scale_dev: Option<&dyn DeviceBuffer>,
+        a_scale_mode: CublasLtScaleMode,
+        b_scale_mode: CublasLtScaleMode,
+    ) -> HalResult<()> {
         self.primary_ctx
             .bind_current()
             .map_err(|e| e.into_hal(self.device))?;
@@ -318,10 +480,7 @@ impl CudaBlasService {
                 reason: "stream is not a CudaStream",
             })?;
 
-        let ta = scalar_dtype_to_cuda_data_type(a_dtype)?;
-        let tb = scalar_dtype_to_cuda_data_type(b_dtype)?;
-        let td = scalar_dtype_to_cuda_data_type(d_dtype)?;
-        let compute_type = if allow_tf32 && a_dtype == ScalarDType::F32 && b_dtype == ScalarDType::F32 {
+        let compute_type = if use_fast_tf32 {
             CUBLAS_COMPUTE_32F_FAST_TF32
         } else {
             CUBLAS_COMPUTE_32F
@@ -375,6 +534,19 @@ impl CudaBlasService {
                     "SetAttr(TRANSB)",
                 )?;
 
+                if fast_accum {
+                    let fa_flag: i8 = 1;
+                    self.lt_vtable.check_status(
+                        (self.lt_vtable.matmul_desc_set_attr)(
+                            op_desc,
+                            CUBLASLT_MATMUL_DESC_FAST_ACCUM,
+                            (&fa_flag as *const i8) as *const c_void,
+                            core::mem::size_of::<i8>(),
+                        ),
+                        "SetAttr(FAST_ACCUM)",
+                    )?;
+                }
+
                 // Note: cuBLASLt's A is our B, cuBLASLt's B is our A!
                 if let Some(sb) = b_scale_dev {
                     let p = sb.raw_ptr() as *const c_void;
@@ -387,6 +559,18 @@ impl CudaBlasService {
                         ),
                         "SetAttr(A_SCALE_POINTER)",
                     )?;
+                    if b_scale_mode != CublasLtScaleMode::Scalar32F {
+                        let mode_i32 = b_scale_mode as i32;
+                        self.lt_vtable.check_status(
+                            (self.lt_vtable.matmul_desc_set_attr)(
+                                op_desc,
+                                CUBLASLT_MATMUL_DESC_A_SCALE_MODE,
+                                (&mode_i32 as *const i32) as *const c_void,
+                                core::mem::size_of::<i32>(),
+                            ),
+                            "SetAttr(A_SCALE_MODE)",
+                        )?;
+                    }
                 }
                 if let Some(sa) = a_scale_dev {
                     let p = sa.raw_ptr() as *const c_void;
@@ -399,6 +583,18 @@ impl CudaBlasService {
                         ),
                         "SetAttr(B_SCALE_POINTER)",
                     )?;
+                    if a_scale_mode != CublasLtScaleMode::Scalar32F {
+                        let mode_i32 = a_scale_mode as i32;
+                        self.lt_vtable.check_status(
+                            (self.lt_vtable.matmul_desc_set_attr)(
+                                op_desc,
+                                CUBLASLT_MATMUL_DESC_B_SCALE_MODE,
+                                (&mode_i32 as *const i32) as *const c_void,
+                                core::mem::size_of::<i32>(),
+                            ),
+                            "SetAttr(B_SCALE_MODE)",
+                        )?;
+                    }
                 }
 
                 self.lt_vtable.check_status(
@@ -428,6 +624,9 @@ impl CudaBlasService {
                     ^ ((tb as u64) << 51)
                     ^ ((td as u64) << 46)
                     ^ ((b_row_major_transposed as u64) << 63)
+                    ^ ((fast_accum as u64) << 62)
+                    ^ (((a_scale_mode as u64) & 3) << 60)
+                    ^ (((b_scale_mode as u64) & 3) << 58)
                     ^ ((compute_type as u64) << 36);
 
                 let algo = {
@@ -960,6 +1159,17 @@ impl CufftApiVTable {
     };
 
     pub fn probe_and_load() -> Result<Option<Arc<Self>>, CudaError> {
+        static CACHED: std::sync::OnceLock<Option<Arc<CufftApiVTable>>> =
+            std::sync::OnceLock::new();
+        if let Some(cached) = CACHED.get() {
+            return Ok(cached.clone());
+        }
+        let loaded = Self::probe_and_load_uncached()?;
+        let _ = CACHED.set(loaded.clone());
+        Ok(loaded)
+    }
+
+    fn probe_and_load_uncached() -> Result<Option<Arc<Self>>, CudaError> {
         let lib = match Self::PROBE_SPEC.probe() {
             DriverProbeResult::Found { lib, .. } => lib,
             _ => return Ok(None),

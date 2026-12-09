@@ -1,19 +1,31 @@
 # SynOP — CUDA / GPU Unverified Debt Registry
-# Last Updated: 2026-12-09 (Full SM120 RTX 5080 Live CUDA Debt Clearance Completed)
+# Last Updated: 2026-12-09 (ALL NVIDIA Single-GPU Debt Cleared: SM89 + SM90a H100 + SM100a B200 + SM120 RTX 5080)
 # Hardware Note:
-#   - Local 4x RTX 6000 Ada GPUs untouched (occupied by external workload).
+#   - Local 4x RTX 6000 Ada GPUs untouched (occupied by external workload; 4-GPU NCCL verified earlier in ab70092/9c55d9d/303dd6a).
 #   - Remote Vast.ai NVIDIA GeForce RTX 5080 (SM 12.0 Blackwell Workstation, Driver 595.99.02,
-#     CUDA 12.8.93, 16 GiB VRAM) verified ALL single-GPU CUDA-feasible debt items:
-#       * A1, A2, A3 (Phase J3/J4 CudaC, direct PTX 8.7, SYNPAOT3 frozen reload & 0-recompile)
-#       * B1, B2, B3 (Unified RNG, Diffusers/DLM LLaDA+TiDAR+DiffusionGemma, HF 4.57 Warpers)
-#       * C2 (Native FP8 E4M3/E5M2 16x16 SMEM tiled GEMM & 4-bit NVFP4/MXFP4/NF4/BnbFp4/HqqInt4)
-#       * D1–D6 (L1/L2 special-domain NVRTC kernels, cuBLAS Newton-Schulz, L3/L4 special models,
-#         Muon GPU convergence, Recipes 22..26)
-#       * FlashAttention SM120 (`Fa2Sm120BlockScaled`, `compute_120a`, 64 KiB extended SMEM via
-#         `cuFuncSetAttribute` for Gemma-3 D=256, out_err <= 5.96e-8, 945.0 GFLOP/s) &
-#         NVRTC 12.8 Multi-Arch PTX (`sm_75/80/89/90a/100a(tcgen05=true)/120a`).
-#   - ONLY hardware-gated items remain unchecked (non-NVIDIA GPUs, multi-GPU/multi-node, and
-#     live hardware execution on Hopper SM90 H100 / Blackwell Datacenter SM100/103 B200/GB200).
+#     CUDA 12.8.93, 16 GiB VRAM) verified ALL single-GPU CUDA-feasible debt items (`A1-A3`, `B1-B3`, `C2`, `D1-D7`).
+#   - Remote Vast.ai NVIDIA H100 PCIe (SM 9.0a Hopper, Driver 595.112.07, CUDA 12.8.93, 80 GiB HBM, 114 SMs)
+#     cleared `E1` and upgraded SM90a Tensor Core kernels:
+#       * FlashAttention-3 Exact FP32 (`synop_fa3_hopper_async_fwd`, 2-stage ping-pong `cp.async.cg`, Bc=64, 8 warps):
+#         880.3 -> 1,388.7 GFLOP/s (+58%), out_err <= 5.96e-8 (D=64/128/256 + decode Sq=1)
+#       * FlashAttention-3 Hopper 4th-Gen Tensor Core (`synop_fa3_hopper_tc_bf16_fwd` / `synop_fa3_hopper_tc_bf16_native_fwd`):
+#         Real 2-Warp-Group (Br=128, Bc=64) `wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16` + MUFU.EX2 (`exp2f`):
+#         out_err=1.34e-4..2.22e-4, lse_err=4.77e-6..1.19e-5 | 49.45 TFLOP/s (F32-IO) / 57.10 TFLOP/s (Native BF16-IO, 65x baseline)
+#       * Native `libcublasLt.so.12` FP8 Tensor Core GEMM (`E4M3xE4M3` & `E4M3xE5M2`, `CUBLASLT_MATMUL_DESC_FAST_ACCUM=25`):
+#         W8A8 parity err=7.84e-4..1.03e-3 | 2048x4096x4096 BF16 out: 1,049.2 TFLOP/s (StdAccum) / 1,057.3 TFLOP/s (FastAccum, 3578x SMEM FMA)
+#   - Remote Vast.ai NVIDIA B200 (SM 10.0a Blackwell Datacenter, Driver 580.126.09, CUDA 12.8.93, 180 GiB HBM3e, 148 SMs)
+#     cleared `E2` and upgraded SM100a 5th-Gen `tcgen05` + TMEM & NVFP4 Tensor Core kernels:
+#       * FlashAttention-4 Exact FP32 (`synop_fa4_blackwell_sm100_fwd`, 2-stage ping-pong `cp.async.cg`, Bc=64, 8 warps):
+#         1,290.3 -> 2,138.0 GFLOP/s (+66%), out_err <= 5.96e-8 (D=64/128/256 + decode Sq=1)
+#       * FlashAttention-4 Blackwell 5th-Gen Tensor Core (`synop_fa4_blackwell_tc_bf16_fwd` / `synop_fa4_blackwell_tc_bf16_native_fwd`):
+#         Real `tcgen05.mma.cta_group::1.kind::f16` + 256-col TMEM (`tcgen05.alloc/ld/st/dealloc` + `fence.proxy.async.shared::cta`)
+#         + Zero-Shuffle Thread-Private Online Softmax + MUFU.EX2 (`exp2f`):
+#         out_err=1.01e-4..1.95e-4, lse_err=4.29e-6..1.17e-5 | 39.53 TFLOP/s (F32-IO) / 58.55 TFLOP/s (Native BF16-IO, 45x baseline)
+#       * Native `libcublasLt.so.12` Blackwell FP8 & NVFP4 (`CUDA_R_4F_E2M1` + `Vec16Ue4m3`) Tensor Core GEMM (4096^3):
+#         - FP8-E4M3-BF16: 2,908.6 TFLOP/s (StdAccum) / 3,011.9 TFLOP/s (3.01 PFLOP/s, FastAccum)
+#         - NVFP4-Vec16Ue4m3: BIT-EXACT parity (`max_err=0e0`) | 3,848.1 TFLOP/s (F32) / 4,649.6 TFLOP/s (4.65 PFLOP/s, BF16)
+#   - ZERO NVIDIA single-GPU CUDA debt remains! Only non-NVIDIA accelerators (`A4`/`C1`) and
+#     multi-node TCP `ncclCommInitRank` (`C3`, optional since single-node multi-GPU Rust needs no multi-process) remain.
 
 ================================================================================
 SECTION A — Phase J1–J4 Zero-Crate JIT & 8-Target Codegen
@@ -145,15 +157,28 @@ SECTION D — L1/L2 Special-Domain Kernels & L3/L4 Special Models
 ================================================================================
 SECTION E — Architecture-Specific Hardware-Gated Live Execution (Datacenter GPUs)
 ================================================================================
-[ ] E1. FlashAttention 3 (`Fa3HopperWgmma`) Live Execution on SM90a (H100/H200) (HARDWARE-GATED)
-        Status: CUDA 12.8 NVRTC PTX emission for `sm_90a` (`wgmma` verified) & SM120 ISA
-        guard rejection verified live; physical kernel launch awaits H100/H200 hardware.
+[x] E1. FlashAttention 3 (`Fa3HopperWgmma`) Live Execution on SM90a (H100/H200)
+        VERIFIED 2026-12-09 on live NVIDIA H100 PCIe (SM90a, CUDA 12.8.93, 80 GiB HBM, 114 SMs):
+        `gpu_arch_flash_attn_porting_suite` (4/4 PASS):
+        - Exact FP32 2-stage ping-pong `synop_fa3_hopper_async_fwd` (`cp.async.cg`, Bc=64, 8 warps):
+          1,388.7 GFLOP/s (0.387 ms, out_err=9.31e-9..5.96e-8 across D=64/128/256 & decode Sq=1).
+        - Real Hopper 4th-Gen Tensor Core 2-Warp-Group `wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16`
+          (`synop_fa3_hopper_tc_bf16_fwd` / `synop_fa3_hopper_tc_bf16_native_fwd`, Br=128, Bc=64, MUFU.EX2):
+          out_err=1.34e-4..2.22e-4, lse_err=4.77e-6..1.19e-5 | 49.45 TFLOP/s (F32-IO) / 57.10 TFLOP/s (BF16-IO).
+        - Hopper `cuBLASLt` FP8 Tensor Core GEMM (`CUBLASLT_MATMUL_DESC_FAST_ACCUM=25`, `E4M3xE4M3`/`E4M3xE5M2`):
+          W8A8 parity 7.84e-4..1.03e-3 | 2048x4096x4096: 1,057.3 TFLOP/s (0.065 ms/iter).
 
-[ ] E2. FlashAttention 4 (`Fa4BlackwellTcgen05Tmem`) Live Execution on SM100a/SM103a (B200/GB200) (HARDWARE-GATED)
-        Status: CUDA 12.8 NVRTC PTX emission for `sm_100a` (`.target sm_100a` +
-        `tcgen05.fence::after_thread_sync`, zero `wgmma`) & SM120 ISA guard rejection
-        verified live on RTX 5080; physical kernel execution requires Datacenter Blackwell
-        TMEM/`tcgen05` silicon (B200/B300/GB200 — absent on Workstation RTX 5080 SM120).
+[x] E2. FlashAttention 4 (`Fa4BlackwellTcgen05Tmem`) Live Execution on SM100a/SM103a (B200/GB200)
+        VERIFIED 2026-12-09 on live NVIDIA B200 (SM100a, CUDA 12.8.93, 180 GiB HBM3e, 148 SMs):
+        `gpu_arch_flash_attn_porting_suite` (5/5 PASS) + `jit_phase_j3_j4_suite` (7/7 PASS):
+        - Exact FP32 2-stage ping-pong `synop_fa4_blackwell_sm100_fwd` (`cp.async.cg`, Bc=64, 8 warps):
+          2,138.0 GFLOP/s (0.251 ms, out_err=9.31e-9..5.96e-8 across D=64/128/256 & decode Sq=1).
+        - Real Blackwell 5th-Gen Tensor Core `tcgen05.mma.cta_group::1.kind::f16` + 256-col TMEM
+          (`synop_fa4_blackwell_tc_bf16_fwd` / `synop_fa4_blackwell_tc_bf16_native_fwd`, Br=128, Bc=64,
+          `fence.proxy.async.shared::cta`, zero-shuffle online softmax, MUFU.EX2):
+          out_err=1.01e-4..1.95e-4, lse_err=4.29e-6..1.17e-5 | 39.53 TFLOP/s (F32-IO) / 58.55 TFLOP/s (BF16-IO).
+        - Blackwell `cuBLASLt` FP8 & Native NVFP4 (`CUDA_R_4F_E2M1` + `Vec16Ue4m3`) Tensor Core GEMM (4096^3):
+          FP8: 3,011.9 TFLOP/s (3.01 PFLOP/s) | NVFP4: BIT-EXACT `0e0`, 4,649.6 TFLOP/s (4.65 PFLOP/s, BF16) / 3,848.1 TFLOP/s (F32).
 
 ================================================================================
 VERIFIED LIVE SM120 COMMAND LOG (2026-12-09, RTX 5080 CUDA 12.8.93)

@@ -411,6 +411,69 @@ __global__ void synop_dt_fp8_gemm_f32(
     }
 }
 
+__device__ __forceinline__ unsigned char d_f32_to_fp8_e4m3fn(float v) {
+    unsigned int bits = __float_as_uint(v);
+    unsigned char sign = (unsigned char)((bits >> 24) & 0x80U);
+    float av = fabsf(v);
+    if (isnan(av)) return sign | 0x7FU;
+    if (av >= 448.0f) return sign | 0x7EU; // max finite E4M3FN = 448.0
+    if (av < 0.0009765625f) return sign;   // < 2^-10 rounds to 0
+    // Subnormal range: [2^-9, 2^-6) = [1/512, 1/64)
+    if (av < 0.015625f) {
+        int m = __float2int_rn(av * 512.0f);
+        if (m <= 0) return sign;
+        if (m >= 8) return sign | 0x08U;
+        return sign | (unsigned char)(m & 7);
+    }
+    unsigned int ab = __float_as_uint(av);
+    int exp_unbiased = (int)((ab >> 23) & 0xFFU) - 127;
+    int e_fp8 = exp_unbiased + 7; // in [1..15]
+    unsigned int mant23 = ab & 0x7FFFFFU;
+    // Round-to-nearest-even from 23-bit mantissa to 3-bit mantissa (shift 20)
+    unsigned int m3 = mant23 >> 20;
+    unsigned int rem = mant23 & 0xFFFFFU;
+    if (rem > 0x80000U || (rem == 0x80000U && (m3 & 1U))) {
+        m3 += 1U;
+        if (m3 == 8U) {
+            m3 = 0U;
+            e_fp8 += 1;
+        }
+    }
+    if (e_fp8 > 15 || (e_fp8 == 15 && m3 == 7U)) {
+        return sign | 0x7EU;
+    }
+    return sign | (unsigned char)((e_fp8 << 3) | (int)m3);
+}
+
+// Fast GPU F32 -> FP8 E4M3FN quantization with scalar inv_scale (x_fp8 = quant(x * inv_scale))
+__global__ void synop_dt_f32_to_fp8_e4m3_scaled(
+    const float* __restrict__ src,
+    unsigned char* __restrict__ dst,
+    unsigned long long n,
+    unsigned long long inv_scale_bits
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * (unsigned long long)blockDim.x + (unsigned long long)threadIdx.x;
+    if (idx < n) {
+        float inv_scale = __uint_as_float((unsigned int)inv_scale_bits);
+        dst[idx] = d_f32_to_fp8_e4m3fn(src[idx] * inv_scale);
+    }
+}
+
+// Fast GPU per-output-channel (column) scale epilogue: Y[r, c] *= scales[c]
+__global__ void synop_dt_scale_cols_f32(
+    float* __restrict__ y,
+    const float* __restrict__ scales_n,
+    unsigned long long m,
+    unsigned long long n
+) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * (unsigned long long)blockDim.x + (unsigned long long)threadIdx.x;
+    unsigned long long total = m * n;
+    if (idx < total) {
+        unsigned long long c = idx % n;
+        y[idx] *= scales_n[c];
+    }
+}
+
 } // extern "C"
 "#;
 
@@ -694,6 +757,175 @@ pub fn cuda_fp8_gemm_f32_native(
             &[m as u64, n as u64, k as u64, u64::from(is_e5m2), per_row_scale],
         ),
         &ctx.exec_ctx(),
+    )?;
+    Ok(out)
+}
+
+/// Native **Hopper / Ada / Blackwell Tensor Core FP8 GEMM** via `libcublasLt.so.12`:
+/// `D[M, N] = (x_scale * X_fp8[M, K]) @ (w_scale * W_fp8[N, K])^T`.
+///
+/// - Requires `M, N, K` to be multiples of 16 and `arch_profile.supports_fp8_tensorcore`.
+/// - Supports `E4M3 x E4M3`, `E4M3 x E5M2`, and `E5M2 x E4M3` with optional Hopper `FAST_ACCUM`.
+/// - Outputs `ScalarDType::F32` or `ScalarDType::BF16`.
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_fp8_tensorcore_gemm_raw(
+    ctx: &ComputeContext,
+    x_fp8: &DenseTensor,
+    w_fp8_t: &DenseTensor,
+    x_dtype: ScalarDType,
+    w_dtype: ScalarDType,
+    out_dtype: ScalarDType,
+    x_scale_dev: Option<&DenseTensor>,
+    w_scale_dev: Option<&DenseTensor>,
+    fast_accum: bool,
+) -> ComputeResult<DenseTensor> {
+    if x_fp8.rank() != 2 || w_fp8_t.rank() != 2 {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_fp8_tensorcore_gemm_raw requires 2D X[M,K] and W[N,K]",
+        ));
+    }
+    let (m, k) = (x_fp8.dims()[0], x_fp8.dims()[1]);
+    let (n, kw) = (w_fp8_t.dims()[0], w_fp8_t.dims()[1]);
+    if k != kw || (m % 16 != 0) || (n % 16 != 0) || (k % 16 != 0) {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_fp8_tensorcore_gemm_raw requires matching K and M,N,K multiples of 16",
+        ));
+    }
+    let blas = ctx
+        .cuda_blas()
+        .ok_or(ComputeError::InvalidArgument("cuBLASLt unavailable on CUDA context"))?;
+    let out = DenseTensor::allocate(ctx, &[m as i64, n as i64], out_dtype)?;
+    blas.gemm_row_major_fp8(
+        ctx.stream().as_ref(),
+        m,
+        n,
+        k,
+        x_dtype,
+        w_dtype,
+        out_dtype,
+        fast_accum,
+        1.0,
+        x_fp8.buffer(),
+        w_fp8_t.buffer(),
+        0.0,
+        out.buffer(),
+        x_scale_dev.map(|t| t.buffer()),
+        w_scale_dev.map(|t| t.buffer()),
+    )?;
+    Ok(out)
+}
+
+/// High-throughput **FP8 Tensor Core Linear** (`F32` input -> GPU FP8 E4M3FN quant -> `cuBLASLt`
+/// FP8 Tensor Core GEMM -> optional per-output-channel scale epilogue).
+///
+/// Automatically falls back to [`cuda_fp8_gemm_f32_native`] when dimensions are not 16-aligned
+/// or when the GPU lacks FP8 Tensor Cores (SM < 89).
+pub fn cuda_fp8_tensorcore_linear_f32(
+    ctx: &ComputeContext,
+    x_f32: &DenseTensor,
+    w_fp8_bytes: &DenseTensor,
+    scales_f32: &DenseTensor,
+    is_e5m2: bool,
+    x_absmax_hint: f32,
+    fast_accum: bool,
+) -> ComputeResult<DenseTensor> {
+    if x_f32.rank() != 2 || w_fp8_bytes.rank() != 2 {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_fp8_tensorcore_linear_f32 requires 2D X[M,K] and W_fp8[N,K]",
+        ));
+    }
+    let (m, k) = (x_f32.dims()[0], x_f32.dims()[1]);
+    let (n, kw) = (w_fp8_bytes.dims()[0], w_fp8_bytes.dims()[1]);
+    if k != kw {
+        return Err(ComputeError::InvalidArgument("cuda_fp8_tensorcore_linear_f32 K mismatch"));
+    }
+    let prof = ctx.device().capabilities().arch_profile();
+    if !prof.supports_fp8_tensorcore || ctx.cuda_blas().is_none() || (m % 16 != 0) || (n % 16 != 0) || (k % 16 != 0) {
+        return cuda_fp8_gemm_f32_native(ctx, x_f32, w_fp8_bytes, scales_f32, is_e5m2);
+    }
+
+    // 1. Dynamic scalar scale for X_f32 -> FP8 E4M3FN (max representable = 448.0)
+    let x_scale = (x_absmax_hint.max(1e-6) / 448.0f32).max(1e-6);
+    let x_inv_scale = 1.0f32 / x_scale;
+    let x_fp8 = DenseTensor::allocate(ctx, &[m as i64, k as i64], ScalarDType::F8E4M3FN)?;
+    let q_kern = compile_dt_fn(ctx, "synop_dt_f32_to_fp8_e4m3_scaled")?;
+    let total_x = m * k;
+    let q_grid = LaunchGrid::new_1d(total_x.div_ceil(256) as u32, 256);
+    let q_bufs: [&dyn DeviceBuffer; 2] = [x_f32.buffer(), x_fp8.buffer()];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        q_kern.as_ref(),
+        &KernelArgs::new(q_grid, &q_bufs, &[total_x as u64, x_inv_scale.to_bits() as u64]),
+        &ctx.exec_ctx(),
+    )?;
+
+    // 2. cuBLASLt FP8 Tensor Core GEMM (E4M3 x E4M3 or E4M3 x E5M2)
+    let x_scale_dev = DenseTensor::from_f32_slice(ctx, &[1], &[x_scale])?;
+    let is_per_row = scales_f32.numel() == n;
+    let one_dev = DenseTensor::from_f32_slice(ctx, &[1], &[1.0f32])?;
+    let w_scale_dev = if is_per_row { &one_dev } else { scales_f32 };
+    let w_dtype = if is_e5m2 { ScalarDType::F8E5M2 } else { ScalarDType::F8E4M3FN };
+    let out = cuda_fp8_tensorcore_gemm_raw(
+        ctx,
+        &x_fp8,
+        w_fp8_bytes,
+        ScalarDType::F8E4M3FN,
+        w_dtype,
+        ScalarDType::F32,
+        Some(&x_scale_dev),
+        Some(w_scale_dev),
+        fast_accum,
+    )?;
+
+    // 3. Apply per-output-channel scale epilogue on GPU when scales_f32 is [N]
+    if is_per_row {
+        let sc_kern = compile_dt_fn(ctx, "synop_dt_scale_cols_f32")?;
+        let total_y = m * n;
+        let sc_grid = LaunchGrid::new_1d(total_y.div_ceil(256) as u32, 256);
+        let sc_bufs: [&dyn DeviceBuffer; 2] = [out.buffer(), scales_f32.buffer()];
+        ctx.device().launch(
+            ctx.stream().as_ref(),
+            sc_kern.as_ref(),
+            &KernelArgs::new(sc_grid, &sc_bufs, &[m as u64, n as u64]),
+            &ctx.exec_ctx(),
+        )?;
+    }
+    Ok(out)
+}
+
+/// Blackwell (SM100a / SM120a) native packed FP4 (`CUDA_R_4F_E2M1`) block-scaled Tensor Core GEMM
+/// via `libcublasLt.so.12` (`CublasLtScaleMode::Vec16Ue4m3` for NVFP4 or `Vec32Ue8M0` for MXFP4).
+#[allow(clippy::too_many_arguments)]
+pub fn cuda_nvfp4_tensorcore_gemm_raw(
+    ctx: &ComputeContext,
+    a_fp4_packed: &DenseTensor,
+    b_fp4_packed_t: &DenseTensor,
+    a_scales_block: &DenseTensor,
+    b_scales_block: &DenseTensor,
+    m: usize,
+    n: usize,
+    k: usize,
+    out_dtype: ScalarDType,
+    scale_mode: synop_hal::CublasLtScaleMode,
+) -> ComputeResult<DenseTensor> {
+    let blas = ctx
+        .cuda_blas()
+        .ok_or(ComputeError::InvalidArgument("cuBLASLt unavailable on CUDA context"))?;
+    let out = DenseTensor::allocate(ctx, &[m as i64, n as i64], out_dtype)?;
+    blas.gemm_row_major_fp4(
+        ctx.stream().as_ref(),
+        m,
+        n,
+        k,
+        out_dtype,
+        scale_mode,
+        1.0,
+        a_fp4_packed.buffer(),
+        b_fp4_packed_t.buffer(),
+        0.0,
+        out.buffer(),
+        a_scales_block.buffer(),
+        b_scales_block.buffer(),
     )?;
     Ok(out)
 }

@@ -348,6 +348,17 @@ impl CudaDriverApiVTable {
     };
 
     pub fn probe_and_load() -> Result<Option<Arc<Self>>, CudaError> {
+        static CACHED: std::sync::OnceLock<Option<Arc<CudaDriverApiVTable>>> =
+            std::sync::OnceLock::new();
+        if let Some(cached) = CACHED.get() {
+            return Ok(cached.clone());
+        }
+        let loaded = Self::probe_and_load_uncached()?;
+        let _ = CACHED.set(loaded.clone());
+        Ok(loaded)
+    }
+
+    fn probe_and_load_uncached() -> Result<Option<Arc<Self>>, CudaError> {
         let (lib, abi_ver) = match Self::PROBE_SPEC.probe() {
             DriverProbeResult::Found {
                 lib, abi_version, ..
@@ -537,14 +548,34 @@ impl NvrtcCompiler {
     };
 
     pub fn probe_and_load() -> Option<Arc<Self>> {
-        let lib = if let Ok(custom_path) = std::env::var("SYNOP_NVRTC_PATH") {
+        static CACHED_DEFAULT: std::sync::OnceLock<Option<Arc<NvrtcCompiler>>> =
+            std::sync::OnceLock::new();
+        static PINNED_CUSTOM: std::sync::Mutex<Vec<(String, Arc<NvrtcCompiler>)>> =
+            std::sync::Mutex::new(Vec::new());
+        if let Ok(custom_path) = std::env::var("SYNOP_NVRTC_PATH") {
             if !custom_path.is_empty() {
-                DynamicLib::open(&custom_path, LibrarySearchPolicy::SystemAndBundled)
-                    .ok()
-                    .map(Arc::new)?
-            } else {
-                Self::PROBE_SPEC.probe().into_lib()?.0
+                if let Ok(g) = PINNED_CUSTOM.lock() {
+                    if let Some((_, c)) = g.iter().find(|(p, _)| *p == custom_path) {
+                        return Some(c.clone());
+                    }
+                }
+                let loaded = Self::probe_and_load_uncached(Some(&custom_path))?;
+                if let Ok(mut g) = PINNED_CUSTOM.lock() {
+                    g.push((custom_path, loaded.clone()));
+                }
+                return Some(loaded);
             }
+        }
+        CACHED_DEFAULT
+            .get_or_init(|| Self::probe_and_load_uncached(None))
+            .clone()
+    }
+
+    fn probe_and_load_uncached(custom_path: Option<&str>) -> Option<Arc<Self>> {
+        let lib = if let Some(p) = custom_path {
+            DynamicLib::open(p, LibrarySearchPolicy::SystemAndBundled)
+                .ok()
+                .map(Arc::new)?
         } else {
             Self::PROBE_SPEC.probe().into_lib()?.0
         };
@@ -1135,7 +1166,7 @@ impl CudaCompiledKernel {
             raw_module,
             tma_entry,
             non_tma_fallback,
-            max_dynamic_smem: AtomicU32::new(49_152),
+            max_dynamic_smem: AtomicU32::new(32_768),
             fork_epoch: primary_ctx.fork_epoch,
             primary_ctx,
             vtable,

@@ -11,6 +11,7 @@ pub use driver::{
 };
 pub use quant_kernels::CudaQuantGemvEngine;
 pub use services::{
-    CublasLtApiVTable, CudaBlasService, CudaFftService, CudaGraphExec, CudaGraphService,
+    CublasLtApiVTable, CublasLtScaleMode, CudaBlasService, CudaFftService, CudaGraphExec,
+    CudaGraphService,
     CudaGreenContextCarveout, CudaVmmService, CufftApiVTable, VmmPhysHandle, VmmVaRange,
 };

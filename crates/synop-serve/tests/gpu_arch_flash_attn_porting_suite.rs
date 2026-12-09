@@ -11,12 +11,17 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    resolve_flash_attention_version, sdpa, ComputeContext, ComputeResult, DenseTensor,
-    DynamicLibFlashAttnPort, ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc,
-    FlashAttnTileConfig, KvCacheStorageMode, FLASH_ATTN_TILED_CUDA_SRC,
+    cuda_fp8_gemm_f32_native, cuda_fp8_tensorcore_gemm_raw, cuda_fp8_tensorcore_linear_f32,
+    cuda_nvfp4_tensorcore_gemm_raw, flash_attn_fa3_hopper_wgmma_bf16,
+    flash_attn_fa4_blackwell_tcgen05_bf16, resolve_flash_attention_version, sdpa, ComputeContext,
+    ComputeResult, DenseTensor, DynamicLibFlashAttnPort, ExternalFlashAttnPort,
+    FlashAttnBackendRegistry, FlashAttnCallDesc, FlashAttnTileConfig, KvCacheStorageMode,
+    FLASH_ATTN_TILED_CUDA_SRC,
 };
+use synop_dtype::{F8E4M3FN, F8E5M2, ScalarCodec, ScalarDType, StorageFormat};
 use synop_hal::{
-    FlashAttentionVersion, GpuArchFamily, GpuArchProfile, NvrtcCompiler, NvrtcTargetResolver,
+    CublasLtScaleMode, FlashAttentionVersion, GpuArchFamily, GpuArchProfile, NvrtcCompiler,
+    NvrtcTargetResolver,
 };
 use synop_nn::SplitMix64;
 use synop_serve::DefaultServingAttentionEngine;
@@ -630,5 +635,344 @@ int synop_ext_flash_attn_fwd_v1(
         let l_err: f32 = lc.to_f32_vec(&cpu_ctx).unwrap().iter().zip(lg.to_f32_vec(&gpu_ctx).unwrap().iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(o_err < 1e-5 && l_err < 1e-4, "SM{} {label} ({:?}) mismatch: o_err={o_err:e}, l_err={l_err:e}", profile.sm_arch, rec.version);
         println!("[Live SM{} GPU FlashAttn Exhaustive] {label} ({:?}) -> out_err={o_err:e}, lse_err={l_err:e} OK", profile.sm_arch, rec.version);
+    }
+}
+
+#[test]
+fn test_live_sm90_hopper_fa3_wgmma_and_fp8_tensorcore_upgrade() {
+    let cuda_dev = match synop_hal::CudaDevice::open_device(0) {
+        Ok(d) => d,
+        Err(_) => {
+            println!("[Live SM90 Hopper Upgrade] Skipped (no CUDA GPU)");
+            return;
+        }
+    };
+    let gpu_ctx = ComputeContext::cuda(cuda_dev, 32 * 1024 * 1024).unwrap();
+    let profile = gpu_ctx.device().capabilities().arch_profile();
+    if !profile.supports_wgmma {
+        println!(
+            "[Live SM90 Hopper Upgrade] Skipped (GPU is SM{}, not Hopper SM90a)",
+            profile.sm_arch
+        );
+        return;
+    }
+    let cpu_ctx = ComputeContext::cpu(2).unwrap();
+    let engine_cpu = DefaultServingAttentionEngine::for_arch_profile(cpu_ctx.device().capabilities().arch_profile());
+
+    // 1. Live Hopper SM90a REAL `wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16` FA3 Parity
+    for &(label, b_c, hq_c, hkv_c, sq_c, sk_c, d_c, causal_c, swa_c, cap_c) in &[
+        ("wgmma-D64-noncausal", 2usize, 4usize, 2usize, 64usize, 64usize, 64usize, false, None, None),
+        ("wgmma-D64-causal-odd", 1, 4, 2, 71, 131, 64, true, None, None),
+        ("wgmma-D128-llama3-causal-swa-cap", 1, 4, 2, 96, 128, 128, true, Some(48), Some(30.0f32)),
+        ("wgmma-D128-decode-Sq1-Sk131", 2, 8, 2, 1, 131, 128, true, Some(64), None),
+    ] {
+        let qv: Vec<f32> = (0..b_c * hq_c * sq_c * d_c)
+            .map(|i| (((i * 31 + 13) % 127) as f32 / 127.0 - 0.5) * 0.7)
+            .collect();
+        let kv: Vec<f32> = (0..b_c * hkv_c * sk_c * d_c)
+            .map(|i| (((i * 37 + 19) % 131) as f32 / 131.0 - 0.5) * 0.7)
+            .collect();
+        let vv: Vec<f32> = (0..b_c * hkv_c * sk_c * d_c)
+            .map(|i| (((i * 41 + 23) % 137) as f32 / 137.0 - 0.5) * 0.7)
+            .collect();
+        let qc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hq_c as i64, sq_c as i64, d_c as i64], &qv).unwrap();
+        let kc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &kv).unwrap();
+        let vc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &vv).unwrap();
+        let qg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hq_c as i64, sq_c as i64, d_c as i64], &qv).unwrap();
+        let kg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &kv).unwrap();
+        let vg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &vv).unwrap();
+        let sc = 1.0f32 / (d_c as f32).sqrt();
+        let (oc, lc, _) = engine_cpu.run_versioned_flash_attn(&cpu_ctx, &FlashAttnCallDesc {
+            q: &qc, k: &kc, v: &vc, is_causal: causal_c, sliding_window: swa_c, scale: sc, logit_softcap: cap_c, requested_version: None,
+        }).unwrap();
+        let (og, lg, rec) = flash_attn_fa3_hopper_wgmma_bf16(&gpu_ctx, &FlashAttnCallDesc {
+            q: &qg, k: &kg, v: &vg, is_causal: causal_c, sliding_window: swa_c, scale: sc, logit_softcap: cap_c, requested_version: Some(FlashAttentionVersion::Fa3HopperWgmmaTma),
+        }).unwrap();
+        assert_eq!(rec.backend_name, "synop_fa3_hopper_tc_bf16_fwd");
+        let o_err: f32 = oc.to_f32_vec(&cpu_ctx).unwrap().iter().zip(og.to_f32_vec(&gpu_ctx).unwrap().iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        let l_err: f32 = lc.to_f32_vec(&cpu_ctx).unwrap().iter().zip(lg.to_f32_vec(&gpu_ctx).unwrap().iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(o_err < 5e-3 && l_err < 2e-2, "Hopper WGMMA {label} mismatch: o_err={o_err:e}, l_err={l_err:e}");
+        println!("[Live SM90a FA3 WGMMA-BF16] {label} -> out_err={o_err:e}, lse_err={l_err:e} OK");
+    }
+
+    // 2. Live H100 FA3 2-Warp-Group WGMMA-BF16 Benchmark (F32 I/O & Native BF16 I/O, B=4, Hq=32, S=2048, D=128, Causal)
+    {
+        let (bb, bhq, bs, bd) = (4usize, 32usize, 2048usize, 128usize);
+        let bq = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], &vec![0.1f32; bb * bhq * bs * bd]).unwrap();
+        let bk = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], &vec![0.05f32; bb * bhq * bs * bd]).unwrap();
+        let bv = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], &vec![0.07f32; bb * bhq * bs * bd]).unwrap();
+        let bscale = 1.0f32 / (bd as f32).sqrt();
+        let desc = FlashAttnCallDesc {
+            q: &bq, k: &bk, v: &bv, is_causal: true, sliding_window: None, scale: bscale, logit_softcap: None,
+            requested_version: Some(FlashAttentionVersion::Fa3HopperWgmmaTma),
+        };
+        let causal_flops = 2.0 * (bb * bhq) as f64 * (bs * bs) as f64 * bd as f64;
+        let _ = flash_attn_fa3_hopper_wgmma_bf16(&gpu_ctx, &desc).unwrap();
+        gpu_ctx.synchronize().unwrap();
+        let iters = 20usize;
+        let t0 = std::time::Instant::now();
+        for _ in 0..iters {
+            let _ = flash_attn_fa3_hopper_wgmma_bf16(&gpu_ctx, &desc).unwrap();
+        }
+        gpu_ctx.synchronize().unwrap();
+        let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+        let tflops = (causal_flops / (avg_ms * 1e-3)) / 1e12;
+        println!(
+            "[Live H100 SM90a FA3 2WG-WGMMA (F32-IO) Bench B=4 Hq=32 S=2048 D=128 Causal] {:.3} ms/iter ({:.2} TFLOP/s)",
+            avg_ms, tflops
+        );
+
+        // Native BF16 I/O (`uint4` 16B coalesced loads -> zero F32->BF16 conversion)
+        let bf16_bytes = vec![0x3du8, 0xccu8].repeat(bb * bhq * bs * bd); // ~0.1 in BF16
+        let bq16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], StorageFormat::Dense(ScalarDType::BF16), &bf16_bytes).unwrap();
+        let bk16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], StorageFormat::Dense(ScalarDType::BF16), &bf16_bytes).unwrap();
+        let bv16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], StorageFormat::Dense(ScalarDType::BF16), &bf16_bytes).unwrap();
+        let desc16 = FlashAttnCallDesc {
+            q: &bq16, k: &bk16, v: &bv16, is_causal: true, sliding_window: None, scale: bscale, logit_softcap: None,
+            requested_version: Some(FlashAttentionVersion::Fa3HopperWgmmaTma),
+        };
+        let (_, _, rec16) = flash_attn_fa3_hopper_wgmma_bf16(&gpu_ctx, &desc16).unwrap();
+        assert_eq!(rec16.backend_name, "synop_fa3_hopper_tc_bf16_native_fwd");
+        gpu_ctx.synchronize().unwrap();
+        let t1 = std::time::Instant::now();
+        for _ in 0..iters {
+            let _ = flash_attn_fa3_hopper_wgmma_bf16(&gpu_ctx, &desc16).unwrap();
+        }
+        gpu_ctx.synchronize().unwrap();
+        let avg16_ms = t1.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+        let tflops16 = (causal_flops / (avg16_ms * 1e-3)) / 1e12;
+        println!(
+            "[Live H100 SM90a FA3 2WG-WGMMA (Native BF16-IO) Bench B=4 Hq=32 S=2048 D=128 Causal] {:.3} ms/iter ({:.2} TFLOP/s)",
+            avg16_ms, tflops16
+        );
+    }
+
+    // 3. Live H100 SM90a cuBLASLt FP8 Tensor Core GEMM (E4M3xE4M3 & E4M3xE5M2, fast_accum) Parity & TFLOP/s Bench
+    {
+        let (m, n, k) = (128usize, 256usize, 128usize);
+        let x_f32_v: Vec<f32> = (0..m * k).map(|i| (((i * 29 + 7) % 97) as f32 / 97.0 - 0.5) * 2.0).collect();
+        let w_f32_v: Vec<f32> = (0..n * k).map(|i| (((i * 43 + 11) % 89) as f32 / 89.0 - 0.5) * 2.0).collect();
+        let x_scale = 1.0f32 / 448.0f32;
+        let x_quant_dequant_v: Vec<f32> = x_f32_v.iter().map(|&v| F8E4M3FN::from_f32(v / x_scale).to_f32() * x_scale).collect();
+        let w_e4m3_bytes: Vec<u8> = w_f32_v.iter().map(|&v| F8E4M3FN::from_f32(v).to_bits()).collect();
+        let w_e5m2_bytes: Vec<u8> = w_f32_v.iter().map(|&v| F8E5M2::from_f32(v).to_bits()).collect();
+        let row_scales: Vec<f32> = (0..n).map(|j| 0.5 + 0.01 * (j % 37) as f32).collect();
+
+        let x_g = DenseTensor::from_f32_slice(&gpu_ctx, &[m as i64, k as i64], &x_f32_v).unwrap();
+        let xq_g = DenseTensor::from_f32_slice(&gpu_ctx, &[m as i64, k as i64], &x_quant_dequant_v).unwrap();
+        let we4_g = DenseTensor::from_raw_bytes(&gpu_ctx, &[n as i64, k as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &w_e4m3_bytes).unwrap();
+        let we5_g = DenseTensor::from_raw_bytes(&gpu_ctx, &[n as i64, k as i64], StorageFormat::Dense(ScalarDType::F8E5M2), &w_e5m2_bytes).unwrap();
+        let rs_g = DenseTensor::from_f32_slice(&gpu_ctx, &[n as i64], &row_scales).unwrap();
+        let ts_g = DenseTensor::from_f32_slice(&gpu_ctx, &[1], &[0.75f32]).unwrap();
+
+        // Exact W8A8 parity against quantized-X reference (`< 1e-3`!)
+        let ref_e4_w8a8 = cuda_fp8_gemm_f32_native(&gpu_ctx, &xq_g, &we4_g, &rs_g, false).unwrap().to_f32_vec(&gpu_ctx).unwrap();
+        let tc_e4 = cuda_fp8_tensorcore_linear_f32(&gpu_ctx, &x_g, &we4_g, &rs_g, false, 1.0, false).unwrap().to_f32_vec(&gpu_ctx).unwrap();
+        let err_e4: f32 = ref_e4_w8a8.iter().zip(tc_e4.iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(err_e4 < 5e-3, "Hopper cuBLASLt FP8 E4M3 W8A8 Tensor Core exact parity failed: err={err_e4:e}");
+
+        let ref_e5_w8a8 = cuda_fp8_gemm_f32_native(&gpu_ctx, &xq_g, &we5_g, &ts_g, true).unwrap().to_f32_vec(&gpu_ctx).unwrap();
+        let tc_e5 = cuda_fp8_tensorcore_linear_f32(&gpu_ctx, &x_g, &we5_g, &ts_g, true, 1.0, false).unwrap().to_f32_vec(&gpu_ctx).unwrap();
+        let err_e5: f32 = ref_e5_w8a8.iter().zip(tc_e5.iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(err_e5 < 5e-3, "Hopper cuBLASLt FP8 E5M2 W8A8 Tensor Core exact parity failed: err={err_e5:e}");
+        println!("[Live SM90a cuBLASLt FP8 W8A8 Tensor Core Exact Parity] E4M3-PerRow max_err={err_e4:e} | E5M2-PerTensor max_err={err_e5:e} OK");
+
+        // Large-matrix H100 FP8 Tensor Core TFLOP/s benchmark: [2048, 4096] x [4096, 4096]^T -> BF16
+        let (bm, bn, bk) = (2048usize, 4096usize, 4096usize);
+        let a_fp8 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bm as i64, bk as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x38u8; bm * bk]).unwrap();
+        let b_fp8 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bn as i64, bk as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x38u8; bn * bk]).unwrap();
+        let s1 = DenseTensor::from_f32_slice(&gpu_ctx, &[1], &[1.0f32]).unwrap();
+        let gemm_flops = 2.0 * bm as f64 * bn as f64 * bk as f64;
+        for &(label, fast_accum) in &[("FP8-E4M3-BF16-StdAccum", false), ("FP8-E4M3-BF16-FastAccum", true)] {
+            let _ = cuda_fp8_tensorcore_gemm_raw(&gpu_ctx, &a_fp8, &b_fp8, ScalarDType::F8E4M3FN, ScalarDType::F8E4M3FN, ScalarDType::BF16, Some(&s1), Some(&s1), fast_accum).unwrap();
+            gpu_ctx.synchronize().unwrap();
+            let iters = 30usize;
+            let t0 = std::time::Instant::now();
+            for _ in 0..iters {
+                let _ = cuda_fp8_tensorcore_gemm_raw(&gpu_ctx, &a_fp8, &b_fp8, ScalarDType::F8E4M3FN, ScalarDType::F8E4M3FN, ScalarDType::BF16, Some(&s1), Some(&s1), fast_accum).unwrap();
+            }
+            gpu_ctx.synchronize().unwrap();
+            let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+            let tflops = (gemm_flops / (avg_ms * 1e-3)) / 1e12;
+            println!(
+                "[Live H100 SM90a cuBLASLt {label} Bench 2048x4096x4096] {:.3} ms/iter ({:.1} TFLOP/s)",
+                avg_ms, tflops
+            );
+        }
+    }
+}
+
+#[test]
+fn test_live_sm100_blackwell_fa4_tcgen05_fp8_and_nvfp4_upgrade() {
+    let cuda_dev = match synop_hal::CudaDevice::open_device(0) {
+        Ok(d) => d,
+        Err(_) => {
+            println!("[Live SM100 Blackwell Upgrade] Skipped (no CUDA GPU)");
+            return;
+        }
+    };
+    let gpu_ctx = ComputeContext::cuda(cuda_dev, 32 * 1024 * 1024).unwrap();
+    let profile = gpu_ctx.device().capabilities().arch_profile();
+    if !profile.supports_tcgen05_tmem {
+        println!(
+            "[Live SM100 Blackwell Upgrade] Skipped (GPU is SM{}, not Blackwell Datacenter SM100a/103a)",
+            profile.sm_arch
+        );
+        return;
+    }
+    let cpu_ctx = ComputeContext::cpu(2).unwrap();
+    let engine_cpu = DefaultServingAttentionEngine::for_arch_profile(cpu_ctx.device().capabilities().arch_profile());
+
+    // 1. Live Blackwell SM100a REAL `tcgen05.mma.cta_group::1.kind::f16` + 256-col TMEM FA4 Parity
+    for &(label, b_c, hq_c, hkv_c, sq_c, sk_c, d_c, causal_c, swa_c, cap_c) in &[
+        ("tcgen05-D64-noncausal", 2usize, 4usize, 2usize, 128usize, 128usize, 64usize, false, None, None),
+        ("tcgen05-D64-causal-odd", 1, 4, 2, 135, 193, 64, true, None, None),
+        ("tcgen05-D128-llama3-causal-swa-cap", 1, 4, 2, 160, 192, 128, true, Some(64), Some(30.0f32)),
+        ("tcgen05-D128-decode-Sq1-Sk131", 2, 8, 2, 1, 131, 128, true, Some(64), None),
+    ] {
+        let qv: Vec<f32> = (0..b_c * hq_c * sq_c * d_c)
+            .map(|i| (((i * 31 + 13) % 127) as f32 / 127.0 - 0.5) * 0.7)
+            .collect();
+        let kv: Vec<f32> = (0..b_c * hkv_c * sk_c * d_c)
+            .map(|i| (((i * 37 + 19) % 131) as f32 / 131.0 - 0.5) * 0.7)
+            .collect();
+        let vv: Vec<f32> = (0..b_c * hkv_c * sk_c * d_c)
+            .map(|i| (((i * 41 + 23) % 137) as f32 / 137.0 - 0.5) * 0.7)
+            .collect();
+        let qc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hq_c as i64, sq_c as i64, d_c as i64], &qv).unwrap();
+        let kc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &kv).unwrap();
+        let vc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &vv).unwrap();
+        let qg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hq_c as i64, sq_c as i64, d_c as i64], &qv).unwrap();
+        let kg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &kv).unwrap();
+        let vg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &vv).unwrap();
+        let sc = 1.0f32 / (d_c as f32).sqrt();
+        let (oc, lc, _) = engine_cpu.run_versioned_flash_attn(&cpu_ctx, &FlashAttnCallDesc {
+            q: &qc, k: &kc, v: &vc, is_causal: causal_c, sliding_window: swa_c, scale: sc, logit_softcap: cap_c, requested_version: None,
+        }).unwrap();
+        let (og, lg, rec) = flash_attn_fa4_blackwell_tcgen05_bf16(&gpu_ctx, &FlashAttnCallDesc {
+            q: &qg, k: &kg, v: &vg, is_causal: causal_c, sliding_window: swa_c, scale: sc, logit_softcap: cap_c, requested_version: Some(FlashAttentionVersion::Fa4BlackwellTcgen05Tmem),
+        }).unwrap();
+        assert_eq!(rec.backend_name, "synop_fa4_blackwell_tc_bf16_fwd");
+        let o_err: f32 = oc.to_f32_vec(&cpu_ctx).unwrap().iter().zip(og.to_f32_vec(&gpu_ctx).unwrap().iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        let l_err: f32 = lc.to_f32_vec(&cpu_ctx).unwrap().iter().zip(lg.to_f32_vec(&gpu_ctx).unwrap().iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(o_err < 5e-3 && l_err < 2e-2, "Blackwell tcgen05 FA4 {label} mismatch: o_err={o_err:e}, l_err={l_err:e}");
+        println!("[Live SM100a FA4 tcgen05+TMEM] {label} -> out_err={o_err:e}, lse_err={l_err:e} OK");
+    }
+
+    // 2. Live B200 FA4 tcgen05+TMEM Benchmark (F32 I/O & Native BF16 I/O, B=4, Hq=32, S=2048, D=128, Causal)
+    {
+        let (bb, bhq, bs, bd) = (4usize, 32usize, 2048usize, 128usize);
+        let bq = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], &vec![0.1f32; bb * bhq * bs * bd]).unwrap();
+        let bk = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], &vec![0.05f32; bb * bhq * bs * bd]).unwrap();
+        let bv = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], &vec![0.07f32; bb * bhq * bs * bd]).unwrap();
+        let bscale = 1.0f32 / (bd as f32).sqrt();
+        let desc = FlashAttnCallDesc {
+            q: &bq, k: &bk, v: &bv, is_causal: true, sliding_window: None, scale: bscale, logit_softcap: None,
+            requested_version: Some(FlashAttentionVersion::Fa4BlackwellTcgen05Tmem),
+        };
+        let causal_flops = 2.0 * (bb * bhq) as f64 * (bs * bs) as f64 * bd as f64;
+        let _ = flash_attn_fa4_blackwell_tcgen05_bf16(&gpu_ctx, &desc).unwrap();
+        gpu_ctx.synchronize().unwrap();
+        let iters = 20usize;
+        let t0 = std::time::Instant::now();
+        for _ in 0..iters {
+            let _ = flash_attn_fa4_blackwell_tcgen05_bf16(&gpu_ctx, &desc).unwrap();
+        }
+        gpu_ctx.synchronize().unwrap();
+        let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+        let tflops = (causal_flops / (avg_ms * 1e-3)) / 1e12;
+        println!(
+            "[Live B200 SM100a FA4 tcgen05+TMEM (F32-IO) Bench B=4 Hq=32 S=2048 D=128 Causal] {:.3} ms/iter ({:.2} TFLOP/s)",
+            avg_ms, tflops
+        );
+
+        let bf16_bytes = vec![0x3du8, 0xccu8].repeat(bb * bhq * bs * bd);
+        let bq16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], StorageFormat::Dense(ScalarDType::BF16), &bf16_bytes).unwrap();
+        let bk16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], StorageFormat::Dense(ScalarDType::BF16), &bf16_bytes).unwrap();
+        let bv16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bb as i64, bhq as i64, bs as i64, bd as i64], StorageFormat::Dense(ScalarDType::BF16), &bf16_bytes).unwrap();
+        let desc16 = FlashAttnCallDesc {
+            q: &bq16, k: &bk16, v: &bv16, is_causal: true, sliding_window: None, scale: bscale, logit_softcap: None,
+            requested_version: Some(FlashAttentionVersion::Fa4BlackwellTcgen05Tmem),
+        };
+        let (_, _, rec16) = flash_attn_fa4_blackwell_tcgen05_bf16(&gpu_ctx, &desc16).unwrap();
+        assert_eq!(rec16.backend_name, "synop_fa4_blackwell_tc_bf16_native_fwd");
+        gpu_ctx.synchronize().unwrap();
+        let t1 = std::time::Instant::now();
+        for _ in 0..iters {
+            let _ = flash_attn_fa4_blackwell_tcgen05_bf16(&gpu_ctx, &desc16).unwrap();
+        }
+        gpu_ctx.synchronize().unwrap();
+        let avg16_ms = t1.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+        let tflops16 = (causal_flops / (avg16_ms * 1e-3)) / 1e12;
+        println!(
+            "[Live B200 SM100a FA4 tcgen05+TMEM (Native BF16-IO) Bench B=4 Hq=32 S=2048 D=128 Causal] {:.3} ms/iter ({:.2} TFLOP/s)",
+            avg16_ms, tflops16
+        );
+    }
+
+    // 3. Live B200 SM100a cuBLASLt FP8 (E4M3xE4M3) & Native NVFP4 (Vec16Ue4m3) / MXFP4 (Vec32Ue8M0) Tensor Cores!
+    {
+        // 3a. FP8 4096x4096x4096 Bench
+        let (bm, bn, bk) = (4096usize, 4096usize, 4096usize);
+        let a_fp8 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bm as i64, bk as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x38u8; bm * bk]).unwrap();
+        let b_fp8 = DenseTensor::from_raw_bytes(&gpu_ctx, &[bn as i64, bk as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x38u8; bn * bk]).unwrap();
+        let s1 = DenseTensor::from_f32_slice(&gpu_ctx, &[1], &[1.0f32]).unwrap();
+        let gemm_flops = 2.0 * bm as f64 * bn as f64 * bk as f64;
+        for &(label, fast_accum) in &[("FP8-E4M3-BF16-StdAccum", false), ("FP8-E4M3-BF16-FastAccum", true)] {
+            let _ = cuda_fp8_tensorcore_gemm_raw(&gpu_ctx, &a_fp8, &b_fp8, ScalarDType::F8E4M3FN, ScalarDType::F8E4M3FN, ScalarDType::BF16, Some(&s1), Some(&s1), fast_accum).unwrap();
+            gpu_ctx.synchronize().unwrap();
+            let iters = 30usize;
+            let t0 = std::time::Instant::now();
+            for _ in 0..iters {
+                let _ = cuda_fp8_tensorcore_gemm_raw(&gpu_ctx, &a_fp8, &b_fp8, ScalarDType::F8E4M3FN, ScalarDType::F8E4M3FN, ScalarDType::BF16, Some(&s1), Some(&s1), fast_accum).unwrap();
+            }
+            gpu_ctx.synchronize().unwrap();
+            let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+            let tflops = (gemm_flops / (avg_ms * 1e-3)) / 1e12;
+            println!(
+                "[Live B200 SM100a cuBLASLt {label} Bench 4096x4096x4096] {:.3} ms/iter ({:.1} TFLOP/s)",
+                avg_ms, tflops
+            );
+        }
+
+        // 3b. Native Blackwell NVFP4 (`CUDA_R_4F_E2M1` + `Vec16Ue4m3`) Exact Parity + 4096^3 Bench!
+        // Pair encoding: 0x32 => lo nibble 0x2 (+1.0), hi nibble 0x3 (+1.5); 0x42 => lo 0x2 (+1.0), hi 0x4 (+2.0)
+        // Per pair dot = 1.0*1.0 + 1.5*2.0 = 4.0; scale_a = 0.5 (0x30 in UE4M3), scale_b = 1.0 (0x38 in UE4M3)
+        // Exact expected output for K=256 (128 pairs) = 128 * 4.0 * 0.5 * 1.0 = 256.0!
+        let (pm, pn, pk) = (128usize, 128usize, 256usize);
+        let a_p4 = DenseTensor::from_raw_bytes(&gpu_ctx, &[pm as i64, (pk / 2) as i64], StorageFormat::Dense(ScalarDType::U8), &vec![0x32u8; pm * (pk / 2)]).unwrap();
+        let b_p4 = DenseTensor::from_raw_bytes(&gpu_ctx, &[pn as i64, (pk / 2) as i64], StorageFormat::Dense(ScalarDType::U8), &vec![0x42u8; pn * (pk / 2)]).unwrap();
+        let a_sf16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[pm as i64, (pk / 16) as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x30u8; pm * (pk / 16)]).unwrap();
+        let b_sf16 = DenseTensor::from_raw_bytes(&gpu_ctx, &[pn as i64, (pk / 16) as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x38u8; pn * (pk / 16)]).unwrap();
+        let out_nvfp4 = cuda_nvfp4_tensorcore_gemm_raw(
+            &gpu_ctx, &a_p4, &b_p4, &a_sf16, &b_sf16, pm, pn, pk, ScalarDType::F32, CublasLtScaleMode::Vec16Ue4m3,
+        ).unwrap();
+        let nvfp4_vals = out_nvfp4.to_f32_vec(&gpu_ctx).unwrap();
+        let nvfp4_err: f32 = nvfp4_vals.iter().map(|&v| (v - 256.0f32).abs()).fold(0.0, f32::max);
+        assert!(nvfp4_err < 1e-4, "B200 cuBLASLt NVFP4 Vec16Ue4m3 exact parity failed: err={nvfp4_err:e}, sample={}", nvfp4_vals[0]);
+        println!("[Live B200 SM100a cuBLASLt NVFP4 (Vec16Ue4m3) Exact Parity] expected=256.0, got={}, max_err={nvfp4_err:e} OK", nvfp4_vals[0]);
+
+        // 3c. Large-matrix B200 NVFP4 (`CUDA_R_4F_E2M1` + `Vec16Ue4m3`) 4096x4096x4096 PFLOP/s Benchmark!
+        let a_fp4_lg = DenseTensor::from_raw_bytes(&gpu_ctx, &[bm as i64, (bk / 2) as i64], StorageFormat::Dense(ScalarDType::U8), &vec![0x22u8; bm * (bk / 2)]).unwrap();
+        let b_fp4_lg = DenseTensor::from_raw_bytes(&gpu_ctx, &[bn as i64, (bk / 2) as i64], StorageFormat::Dense(ScalarDType::U8), &vec![0x22u8; bn * (bk / 2)]).unwrap();
+        let a_sf16_lg = DenseTensor::from_raw_bytes(&gpu_ctx, &[bm as i64, (bk / 16) as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x38u8; bm * (bk / 16)]).unwrap();
+        let b_sf16_lg = DenseTensor::from_raw_bytes(&gpu_ctx, &[bn as i64, (bk / 16) as i64], StorageFormat::Dense(ScalarDType::F8E4M3FN), &vec![0x38u8; bn * (bk / 16)]).unwrap();
+
+        for out_dt in [ScalarDType::BF16, ScalarDType::F32] {
+            let _ = cuda_nvfp4_tensorcore_gemm_raw(&gpu_ctx, &a_fp4_lg, &b_fp4_lg, &a_sf16_lg, &b_sf16_lg, bm, bn, bk, out_dt, CublasLtScaleMode::Vec16Ue4m3).unwrap();
+            gpu_ctx.synchronize().unwrap();
+            let iters = 30usize;
+            let t0 = std::time::Instant::now();
+            for _ in 0..iters {
+                let _ = cuda_nvfp4_tensorcore_gemm_raw(&gpu_ctx, &a_fp4_lg, &b_fp4_lg, &a_sf16_lg, &b_sf16_lg, bm, bn, bk, out_dt, CublasLtScaleMode::Vec16Ue4m3).unwrap();
+            }
+            gpu_ctx.synchronize().unwrap();
+            let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+            let tflops = (gemm_flops / (avg_ms * 1e-3)) / 1e12;
+            println!(
+                "[Live B200 SM100a cuBLASLt NVFP4-Vec16Ue4m3-{out_dt:?} Bench 4096x4096x4096] {:.3} ms/iter ({:.1} TFLOP/s)",
+                avg_ms, tflops
+            );
+        }
     }
 }

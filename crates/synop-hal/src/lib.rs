@@ -12,7 +12,8 @@ pub mod cpu;
 pub mod pal;
 
 pub use accel::cuda::{
-    CublasLtApiVTable, CudaBlasService, CudaBuffer, CudaCompiledKernel, CudaDevice,
+    CublasLtApiVTable, CublasLtScaleMode, CudaBlasService, CudaBuffer, CudaCompiledKernel,
+    CudaDevice,
     CudaDriverApiVTable, CudaError, CudaEventSlot, CudaFftService, CudaGraphExec,
     CudaGraphService, CudaGreenContextCarveout, CudaPrimaryContext, CudaQuantGemvEngine,
     CudaStream, CudaVmmService, CufftApiVTable, NvrtcCompiler, VmmPhysHandle, VmmVaRange,

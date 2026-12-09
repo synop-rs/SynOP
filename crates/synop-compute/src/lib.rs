@@ -48,11 +48,15 @@ pub use dlm_and_device_ops::{
     partial_rope_fwd, row_sigmoid_scale_fwd, BlockDiffMaskTag,
 };
 pub use dtype_ops::promote_dtypes;
-pub use kernels::dtype_cuda::{cuda_fp8_gemm_f32_native, cuda_quant_matmul_f32_native};
+pub use kernels::dtype_cuda::{
+    cuda_fp8_gemm_f32_native, cuda_fp8_tensorcore_gemm_raw, cuda_fp8_tensorcore_linear_f32,
+    cuda_nvfp4_tensorcore_gemm_raw, cuda_quant_matmul_f32_native,
+};
 pub use flash_attn_port::{
-    flash_attn_dispatch, resolve_flash_attention_version, DynamicLibFlashAttnPort,
-    ExternalFlashAttnCFn, ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc,
-    FlashAttnExecReceipt, FlashAttnTileConfig, FLASH_ATTN_TILED_CUDA_SRC,
+    flash_attn_dispatch, flash_attn_fa3_hopper_wgmma_bf16, flash_attn_fa4_blackwell_tcgen05_bf16,
+    resolve_flash_attention_version, DynamicLibFlashAttnPort, ExternalFlashAttnCFn,
+    ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc, FlashAttnExecReceipt,
+    FlashAttnTileConfig, FLASH_ATTN_TILED_CUDA_SRC,
 };
 pub use frontier_ops::{
     engram_multihead_lookup_fwd, mhc_branch_mix_fwd, moe_topk_permute_fwd,
