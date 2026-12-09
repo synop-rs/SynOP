@@ -13,4 +13,7 @@ synop-hal = { path = "../synop-hal" }
 synop-compute = { path = "../synop-compute" }
 synop-io = { path = "../synop-io" }
 synop-nn = { path = "../synop-nn" }
+synop-vision = { path = "../synop-vision" }
+synop-audio = { path = "../synop-audio" }
+synop-3d = { path = "../synop-3d" }
 synop-inspect = { path = "../synop-inspect" }

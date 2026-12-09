@@ -20,9 +20,8 @@ pub mod llama;
 pub mod looped_transformer;
 pub mod module;
 pub mod moe;
-pub mod neural_rendering_audio;
 pub mod quantized_llama;
-pub mod scientific_audio;
+pub mod scientific;
 pub mod snn;
 pub mod sparse_attn;
 pub mod specialized;
@@ -30,7 +29,6 @@ pub mod speculative_draft;
 pub mod universal_attn;
 pub mod vision_ext;
 pub mod vision_norm;
-pub mod vision_timm;
 pub mod world_physical;
 
 pub use connections::{
@@ -81,15 +79,8 @@ pub use moe::{
     RoutingSelection, SharedExpertBranch, SwiGluExpert, SwiGluExpertBank, TokenDropPolicy,
     UniversalMoeBlock, UniversalMoeConfig, UniversalMoeRouter,
 };
-pub use neural_rendering_audio::{
-    GaussianSplat3dScene, GriffinLimVocoder, InstantNgpNerfModel, MfccFrontend, MuLawCodec,
-    RnntTransducerModel, SincResampler, SpecAugmentTransform,
-};
 pub use quantized_llama::{QuantizedLinearQ4_0, QuantizedLlamaBlock, QuantizedLlamaForCausalLM};
-pub use scientific_audio::{
-    ConformerBlock, Fno2dBlock, FsqQuantizer, LogMelFrontend, PointNet2SetAbstraction,
-    ResidualVectorQuantizer, SpectralConv2d, TttLinearBlock,
-};
+pub use scientific::{Fno2dBlock, SpectralConv2d, TttLinearBlock};
 pub use snn::{
     AelifNeuron, AelifSpikingBlock, AlifNeuron, BitPackedSpikeLinear, EpropLinear,
     IzhikevichNeuron, PlifNeuron, SpikformerBlock, SpikformerConfig, StdpSynapse,
@@ -120,10 +111,6 @@ pub use vision_ext::{
 pub use vision_norm::{
     AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, Conv1d, Conv2d, GroupNorm, LayerNorm, MaxPool2d,
     RunningNormStats,
-};
-pub use vision_timm::{
-    ConvNeXtBlock, FeaturePyramidNetwork, LayerScale2d, MbConvBlock, PatchEmbed2d,
-    SqueezeExcite2d, SwinTransformerBlock, VisionTransforms, VitVisionBlock,
 };
 pub use world_physical::{
     ActionConditionedDynamics, ActionConditionedDynamicsConfig, ActionHeadMode,

@@ -1,22 +1,12 @@
-//! Scientific Computing, Audio/Speech, 3D Point-Cloud, Quantized Latent & TTT Modules
-//! (`synop-nn::scientific_audio`).
-//!
-//! Built directly on L1 `synop-compute::special_domain_ops` and L2 `synop-tensor::sparse_spatial`:
-//! - [`SpectralConv2d`] & [`Fno2dBlock`]: 2D Fourier Neural Operator for PDEs & fluid/weather grids.
-//! - [`LogMelFrontend`] & [`ConformerBlock`]: Speech/audio Macaron Conformer (FFN/2 + MHSA + Conv + FFN/2).
-//! - [`ResidualVectorQuantizer`] (RVQ, EnCodec/SoundStream) & [`FsqQuantizer`] (Finite Scalar Quantization).
-//! - [`PointNet2SetAbstraction`]: 3D point cloud hierarchical FPS + BallQuery + PointNet MLP.
-//! - [`TttLinearBlock`]: Test-Time Training (`TTT-Linear` / Titans) fast-weight sequence layer (`PortModule`).
+//! Speech & Audio Sequence Models (`synop-audio::models`: Conformer, RNN-T, RVQ, FSQ).
 
+#![allow(unused_imports)]
 use synop_compute::{
-    activation, add, log_mel_spectrogram, permute_nd, scale_inplace_f32, sdpa,
-    spectral_conv2d_bwd, spectral_conv2d_fwd, transpose_12, ttt_linear_inner_step, ActivationOp,
-    ComputeContext, ComputeError, ComputeResult, DenseTensor,
+    activation, add, permute_nd, rnnt_loss_fwd_bwd, scale_inplace_f32, sdpa, transpose_12,
+    ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
-use synop_tensor::{ball_query, farthest_point_sampling, Tensor};
-
-use crate::layers::{Linear, RmsNorm, SplitMix64};
-use crate::module::{
+use synop_nn::layers::{Embedding, Linear, RmsNorm, SplitMix64};
+use synop_nn::module::{
     join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
 };
 
@@ -25,169 +15,171 @@ fn silu_f32(x: f32) -> f32 {
     x / (1.0 + (-x).exp())
 }
 
+
 // ============================================================================
-// 1. 2D Fourier Neural Operator (`SpectralConv2d` + `Fno2dBlock`)
+// 2. RNN-Transducer ASR Model (`RnntTransducerModel` + Joint + Greedy Decode)
 // ============================================================================
 
-/// 2D Fourier Spectral Convolution Layer (`[B, C_in, H, W] -> [B, C_out, H, W]`).
-pub struct SpectralConv2d {
-    pub c_in: usize,
-    pub c_out: usize,
-    pub modes_h: usize,
-    pub modes_w: usize,
-    pub weight_re: DenseTensor,
-    pub weight_im: DenseTensor,
+/// Complete RNN-Transducer (RNN-T) Speech Recognition Head:
+/// Acoustic Encoder projection + Label Prediction Network + Additive-Tanh Joint Network +
+/// live GPU/CPU `rnnt_loss_fwd_bwd` & greedy streaming decode.
+pub struct RnntTransducerModel {
+    pub d_model: usize,
+    pub joint_dim: usize,
+    pub vocab_size: usize,
+    pub blank_id: usize,
+    pub enc_proj: Linear,
+    pub pred_embed: Embedding,
+    pub pred_proj: Linear,
+    pub joint_out: Linear,
 }
 
-impl SpectralConv2d {
+impl RnntTransducerModel {
     pub fn new(
         ctx: &ComputeContext,
-        c_in: usize,
-        c_out: usize,
-        modes_h: usize,
-        modes_w: usize,
-        rng: &mut SplitMix64,
-    ) -> ComputeResult<Self> {
-        let scale = 1.0 / ((c_in * c_out) as f32).sqrt();
-        let n = c_in * c_out * modes_h * modes_w;
-        let wr: Vec<f32> = (0..n).map(|_| rng.next_normal(scale)).collect();
-        let wi: Vec<f32> = (0..n).map(|_| rng.next_normal(scale)).collect();
-        let sh = [c_in as i64, c_out as i64, modes_h as i64, modes_w as i64];
-        Ok(Self {
-            c_in,
-            c_out,
-            modes_h,
-            modes_w,
-            weight_re: DenseTensor::from_f32_slice(ctx, &sh, &wr)?,
-            weight_im: DenseTensor::from_f32_slice(ctx, &sh, &wi)?,
-        })
-    }
-
-    pub fn forward(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        spectral_conv2d_fwd(ctx, x, &self.weight_re, &self.weight_im, self.modes_h, self.modes_w)
-    }
-
-    pub fn backward(
-        &self,
-        ctx: &ComputeContext,
-        dy: &DenseTensor,
-        x: &DenseTensor,
-    ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
-        spectral_conv2d_bwd(
-            ctx,
-            dy,
-            x,
-            &self.weight_re,
-            &self.weight_im,
-            self.modes_h,
-            self.modes_w,
-        )
-    }
-}
-
-impl Module for SpectralConv2d {
-    fn param_refs(&self) -> Vec<&DenseTensor> {
-        vec![&self.weight_re, &self.weight_im]
-    }
-    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
-        vec![&mut self.weight_re, &mut self.weight_im]
-    }
-    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
-        vec![
-            (join_param_path(prefix, "weight_re"), &self.weight_re),
-            (join_param_path(prefix, "weight_im"), &self.weight_im),
-        ]
-    }
-}
-
-/// Complete 2D FNO Block: `y = GELU(SpectralConv2d(x) + Pointwise1x1(x))`.
-pub struct Fno2dBlock {
-    pub channels: usize,
-    pub grid_h: usize,
-    pub grid_w: usize,
-    pub spectral: SpectralConv2d,
-    pub skip_proj: Linear,
-}
-
-impl Fno2dBlock {
-    pub fn new(
-        ctx: &ComputeContext,
-        channels: usize,
-        grid_h: usize,
-        grid_w: usize,
-        modes_h: usize,
-        modes_w: usize,
+        d_model: usize,
+        joint_dim: usize,
+        vocab_size: usize,
+        blank_id: usize,
         rng: &mut SplitMix64,
     ) -> ComputeResult<Self> {
         Ok(Self {
-            channels,
-            grid_h,
-            grid_w,
-            spectral: SpectralConv2d::new(ctx, channels, channels, modes_h, modes_w, rng)?,
-            skip_proj: Linear::new_with_bias(ctx, channels, channels, rng)?,
+            d_model,
+            joint_dim,
+            vocab_size,
+            blank_id,
+            enc_proj: Linear::new_with_bias(ctx, d_model, joint_dim, rng)?,
+            pred_embed: Embedding::new(ctx, vocab_size, d_model, rng)?,
+            pred_proj: Linear::new_with_bias(ctx, d_model, joint_dim, rng)?,
+            joint_out: Linear::new_with_bias(ctx, joint_dim, vocab_size, rng)?,
         })
     }
 
-    pub fn forward_grid(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
-        self.forward_grid_with_overlay(ctx, x, "", &NoopParamOverlay)
-    }
-
-    /// 100% device-resident 2D FNO forward pass with live [`ParamOverlay`] support.
-    pub fn forward_grid_with_overlay(
+    /// Computes `[B, T, U, V]` joint logits from encoder frames `[B, T, D]` and label prefix `[B, U]`.
+    pub fn forward_joint(
         &self,
         ctx: &ComputeContext,
-        x: &DenseTensor,
-        prefix: &str,
-        overlay: &dyn ParamOverlay,
+        enc_frames: &DenseTensor,
+        pred_tokens: &[u32],
+        batch: usize,
+        u_len: usize,
     ) -> ComputeResult<DenseTensor> {
-        let d = x.dims();
-        let (b, c, h, w) = (d[0], d[1], d[2], d[3]);
-        let hw = h * w;
-        let sp_prefix = join_param_path(prefix, "spectral");
-        let wre = overlay.resolve(ctx, &join_param_path(&sp_prefix, "weight_re"), &self.spectral.weight_re)?;
-        let wim = overlay.resolve(ctx, &join_param_path(&sp_prefix, "weight_im"), &self.spectral.weight_im)?;
-        let spec_y = spectral_conv2d_fwd(
-            ctx,
-            x,
-            &wre,
-            &wim,
-            self.spectral.modes_h,
-            self.spectral.modes_w,
-        )?;
-        let x_nhwc = permute_nd(ctx, x, &[0, 2, 3, 1])?;
-        let x_flat = x_nhwc.reshape(&[(b * hw) as i64, c as i64])?;
-        let skip_flat = self.skip_proj.forward_infer_with_overlay(
-            ctx,
-            &x_flat,
-            &join_param_path(prefix, "skip_proj"),
-            overlay,
-        )?;
-        let skip_nhwc = skip_flat.reshape(&[b as i64, h as i64, w as i64, c as i64])?;
-        let skip_nchw = permute_nd(ctx, &skip_nhwc, &[0, 3, 1, 2])?;
-        let sum = add(ctx, &spec_y, &skip_nchw)?;
-        activation(ctx, &sum, ActivationOp::Gelu)
+        let ed = enc_frames.dims();
+        let t_len = if enc_frames.rank() == 3 { ed[1] } else { ed[0] / batch };
+        let enc_flat = enc_frames.reshape(&[(batch * t_len) as i64, self.d_model as i64])?;
+        let eh = self.enc_proj.forward_infer(ctx, &enc_flat)?.to_vec::<f32>(ctx)?;
+
+        let p_ids = DenseTensor::from_slice::<u32>(ctx, &[pred_tokens.len() as i64], pred_tokens)?;
+        let p_emb = self.pred_embed.forward_infer(ctx, &p_ids)?;
+        let ph = self.pred_proj.forward_infer(ctx, &p_emb)?.to_vec::<f32>(ctx)?;
+
+        let jd = self.joint_dim;
+        let mut joint_in = vec![0.0f32; batch * t_len * u_len * jd];
+        for b in 0..batch {
+            for t in 0..t_len {
+                let e_off = (b * t_len + t) * jd;
+                for u in 0..u_len {
+                    let p_off = (b * u_len + u) * jd;
+                    let dst = ((b * t_len + t) * u_len + u) * jd;
+                    for j in 0..jd {
+                        joint_in[dst + j] = (eh[e_off + j] + ph[p_off + j]).tanh();
+                    }
+                }
+            }
+        }
+        let jin_t = DenseTensor::from_f32_slice(ctx, &[(batch * t_len * u_len) as i64, jd as i64], &joint_in)?;
+        let logits2d = self.joint_out.forward_infer(ctx, &jin_t)?;
+        logits2d.reshape(&[batch as i64, t_len as i64, u_len as i64, self.vocab_size as i64])
+    }
+
+    /// Computes exact RNN-T loss and joint logit gradients on CPU or GPU VRAM.
+    pub fn compute_rnnt_loss(
+        &self,
+        ctx: &ComputeContext,
+        enc_frames: &DenseTensor,
+        targets: &[i32],
+        logit_lens: &[i32],
+        target_lens: &[i32],
+        u_max: usize,
+    ) -> ComputeResult<(f32, DenseTensor)> {
+        let batch = logit_lens.len();
+        let mut pred_tokens = vec![self.blank_id as u32; batch * u_max];
+        for b in 0..batch {
+            for u in 1..u_max {
+                pred_tokens[b * u_max + u] = targets[b * (u_max - 1) + (u - 1)] as u32;
+            }
+        }
+        let logits = self.forward_joint(ctx, enc_frames, &pred_tokens, batch, u_max)?;
+        rnnt_loss_fwd_bwd(ctx, &logits, targets, logit_lens, target_lens, self.blank_id as i32)
+    }
+
+    /// Streaming greedy RNN-T decoder on single utterance `[T, D]`.
+    pub fn greedy_decode(
+        &self,
+        ctx: &ComputeContext,
+        enc_frames: &DenseTensor,
+        max_symbols_per_step: usize,
+    ) -> ComputeResult<Vec<u32>> {
+        let t_len = enc_frames.dims()[0];
+        let eh = self.enc_proj.forward_infer(ctx, enc_frames)?.to_vec::<f32>(ctx)?;
+        let jd = self.joint_dim;
+        let mut hyp: Vec<u32> = Vec::new();
+        let mut last_tok = self.blank_id as u32;
+
+        for t in 0..t_len {
+            let e_off = t * jd;
+            for _ in 0..max_symbols_per_step.max(1) {
+                let p_id = DenseTensor::from_slice::<u32>(ctx, &[1], &[last_tok])?;
+                let p_emb = self.pred_embed.forward_infer(ctx, &p_id)?;
+                let ph = self.pred_proj.forward_infer(ctx, &p_emb)?.to_vec::<f32>(ctx)?;
+                let mut jin = vec![0.0f32; jd];
+                for j in 0..jd {
+                    jin[j] = (eh[e_off + j] + ph[j]).tanh();
+                }
+                let jt = DenseTensor::from_f32_slice(ctx, &[1, jd as i64], &jin)?;
+                let lv = self.joint_out.forward_infer(ctx, &jt)?.to_vec::<f32>(ctx)?;
+                let best = lv
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(core::cmp::Ordering::Equal))
+                    .map(|(i, _)| i as u32)
+                    .unwrap_or(self.blank_id as u32);
+                if best == self.blank_id as u32 {
+                    break;
+                }
+                hyp.push(best);
+                last_tok = best;
+            }
+        }
+        Ok(hyp)
     }
 }
 
-impl Module for Fno2dBlock {
+impl Module for RnntTransducerModel {
     fn param_refs(&self) -> Vec<&DenseTensor> {
-        let mut p = self.spectral.param_refs();
-        p.extend(self.skip_proj.param_refs());
+        let mut p = self.enc_proj.param_refs();
+        p.extend(self.pred_embed.param_refs());
+        p.extend(self.pred_proj.param_refs());
+        p.extend(self.joint_out.param_refs());
         p
     }
     fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
-        let mut p = self.spectral.param_muts();
-        p.extend(self.skip_proj.param_muts());
+        let mut p = self.enc_proj.param_muts();
+        p.extend(self.pred_embed.param_muts());
+        p.extend(self.pred_proj.param_muts());
+        p.extend(self.joint_out.param_muts());
         p
     }
     fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
-        let mut p = self.spectral.named_parameters(&join_param_path(prefix, "spectral"));
-        p.extend(self.skip_proj.named_parameters(&join_param_path(prefix, "skip_proj")));
+        let mut p = self.enc_proj.named_parameters(&join_param_path(prefix, "enc_proj"));
+        p.extend(self.pred_embed.named_parameters(&join_param_path(prefix, "pred_embed")));
+        p.extend(self.pred_proj.named_parameters(&join_param_path(prefix, "pred_proj")));
+        p.extend(self.joint_out.named_parameters(&join_param_path(prefix, "joint_out")));
         p
     }
 }
 
-impl PortModule for Fno2dBlock {
+impl PortModule for RnntTransducerModel {
     fn input_ports(&self) -> &[&'static str] {
         &[TensorPacket::PORT_INPUT]
     }
@@ -201,6 +193,7 @@ impl PortModule for Fno2dBlock {
     ) -> ComputeResult<TensorPacket> {
         self.forward_ports_with_overlay(ctx, inputs, "", &NoopParamOverlay)
     }
+
     fn forward_ports_with_overlay(
         &self,
         ctx: &ComputeContext,
@@ -209,65 +202,41 @@ impl PortModule for Fno2dBlock {
         overlay: &dyn ParamOverlay,
     ) -> ComputeResult<TensorPacket> {
         let x = inputs.require(TensorPacket::PORT_INPUT)?;
-        let y = if x.rank() == 4 {
-            self.forward_grid_with_overlay(ctx, x, prefix, overlay)?
-        } else {
-            let hw = self.grid_h * self.grid_w;
-            if x.numel() != hw * self.channels {
-                return Err(ComputeError::InvalidArgument(
-                    "Fno2dBlock::forward_ports: expected [B,C,H,W] or [H*W, C]",
-                ));
-            }
-            let nhwc = x.reshape(&[1, self.grid_h as i64, self.grid_w as i64, self.channels as i64])?;
-            let nchw = permute_nd(ctx, &nhwc, &[0, 3, 1, 2])?;
-            let out_grid = self.forward_grid_with_overlay(ctx, &nchw, prefix, overlay)?;
-            let out_nhwc = permute_nd(ctx, &out_grid, &[0, 2, 3, 1])?;
-            out_nhwc.reshape(&[hw as i64, self.channels as i64])?
-        };
-        Ok(TensorPacket::single(TensorPacket::PORT_OUTPUT, y))
-    }
-}
-
-// ============================================================================
-// 2. Audio / Speech: LogMelFrontend, ConformerBlock, RVQ & FSQ Quantizers
-// ============================================================================
-
-/// Whisper / Conformer audio frontend turning raw mono PCM into Log-Mel frames `[T, n_mels]`.
-#[derive(Debug, Clone, Copy)]
-pub struct LogMelFrontend {
-    pub sample_rate: f64,
-    pub n_fft: usize,
-    pub hop_length: usize,
-    pub n_mels: usize,
-    pub eps: f32,
-}
-
-impl LogMelFrontend {
-    pub const fn whisper_default() -> Self {
-        Self {
-            sample_rate: 16_000.0,
-            n_fft: 400,
-            hop_length: 160,
-            n_mels: 80,
-            eps: 1e-6,
-        }
-    }
-
-    pub fn extract(&self, ctx: &ComputeContext, pcm: &[f32]) -> ComputeResult<DenseTensor> {
-        log_mel_spectrogram(
+        let rows = x.dims()[0];
+        let eh = self
+            .enc_proj
+            .forward_infer_with_overlay(ctx, x, &join_param_path(prefix, "enc_proj"), overlay)?
+            .to_vec::<f32>(ctx)?;
+        let p_id = DenseTensor::from_slice::<u32>(ctx, &[1], &[self.blank_id as u32])?;
+        let p_emb = self.pred_embed.forward_infer_with_overlay(
             ctx,
-            pcm,
-            self.sample_rate,
-            self.n_fft,
-            self.hop_length,
-            self.n_mels,
-            self.eps,
-        )
+            &p_id,
+            &join_param_path(prefix, "pred_embed"),
+            overlay,
+        )?;
+        let ph = self
+            .pred_proj
+            .forward_infer_with_overlay(ctx, &p_emb, &join_param_path(prefix, "pred_proj"), overlay)?
+            .to_vec::<f32>(ctx)?;
+        let jd = self.joint_dim;
+        let mut jin = vec![0.0f32; rows * jd];
+        for r in 0..rows {
+            for j in 0..jd {
+                jin[r * jd + j] = (eh[r * jd + j] + ph[j]).tanh();
+            }
+        }
+        let jt = DenseTensor::from_f32_slice(ctx, &[rows as i64, jd as i64], &jin)?;
+        let logits = self.joint_out.forward_infer_with_overlay(
+            ctx,
+            &jt,
+            &join_param_path(prefix, "joint_out"),
+            overlay,
+        )?;
+        Ok(TensorPacket::single(TensorPacket::PORT_OUTPUT, logits))
     }
 }
 
-/// Conformer Block (Gulati et al., Interspeech 2020):
-/// `x -> + 0.5*FFN1 -> + MHSA -> + ConvModule(PW-GLU -> DWConv1d -> SiLU -> PW) -> + 0.5*FFN2 -> Norm`.
+
 pub struct ConformerBlock {
     pub d_model: usize,
     pub num_heads: usize,
@@ -795,354 +764,3 @@ impl Module for FsqQuantizer {
     fn named_parameters(&self, _prefix: &str) -> Vec<(String, &DenseTensor)> { Vec::new() }
 }
 
-// ============================================================================
-// 3. 3D Point Cloud: PointNet++ Set Abstraction (FPS + BallQuery + MLP + MaxPool)
-// ============================================================================
-
-/// PointNet++ Set Abstraction Layer (Qi et al., NeurIPS 2017):
-/// 1. Selects `num_centroids` via deterministic L2 `farthest_point_sampling`
-/// 2. Groups `max_samples` neighbors within `radius` via L2 `ball_query`
-/// 3. Applies shared PointNet MLP to `[p_j - p_c || f_j]` and max-pools per centroid.
-pub struct PointNet2SetAbstraction {
-    pub num_centroids: usize,
-    pub radius: f32,
-    pub max_samples: usize,
-    pub coord_dim: usize,
-    pub in_feat_dim: usize,
-    pub out_dim: usize,
-    pub mlp_1: Linear,
-    pub mlp_2: Linear,
-}
-
-impl PointNet2SetAbstraction {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        ctx: &ComputeContext,
-        num_centroids: usize,
-        radius: f32,
-        max_samples: usize,
-        coord_dim: usize,
-        in_feat_dim: usize,
-        hidden_dim: usize,
-        out_dim: usize,
-        rng: &mut SplitMix64,
-    ) -> ComputeResult<Self> {
-        Ok(Self {
-            num_centroids,
-            radius,
-            max_samples,
-            coord_dim,
-            in_feat_dim,
-            out_dim,
-            mlp_1: Linear::new_with_bias(ctx, coord_dim + in_feat_dim, hidden_dim, rng)?,
-            mlp_2: Linear::new_with_bias(ctx, hidden_dim, out_dim, rng)?,
-        })
-    }
-
-    /// Forward pass taking `coords [N, coord_dim]` and optional `features [N, in_feat_dim]`.
-    /// Returns `(centroid_coords [S, coord_dim], pooled_features [S, out_dim], centroid_indices)`.
-    pub fn forward_infer(
-        &self,
-        ctx: &ComputeContext,
-        coords: &DenseTensor,
-        features: Option<&DenseTensor>,
-    ) -> ComputeResult<(DenseTensor, DenseTensor, Vec<usize>)> {
-        let coords_t = Tensor::from_dense(coords.clone());
-        let centroids = farthest_point_sampling(ctx, &coords_t, self.num_centroids, 0)
-            .map_err(|_| ComputeError::InvalidArgument("PointNet2 FPS failed"))?;
-        let ch = coords.to_vec::<f32>(ctx)?;
-        let fh = match features {
-            Some(f) => f.to_vec::<f32>(ctx)?,
-            None => Vec::new(),
-        };
-
-        let s = centroids.len();
-        let mut cent_coords = vec![0.0f32; s * self.coord_dim];
-        for (ci, &pt_idx) in centroids.iter().enumerate() {
-            cent_coords[ci * self.coord_dim..(ci + 1) * self.coord_dim]
-                .copy_from_slice(&ch[pt_idx * self.coord_dim..(pt_idx + 1) * self.coord_dim]);
-        }
-        let queries_t = Tensor::from_f32(ctx, &[s as i64, self.coord_dim as i64], &cent_coords)
-            .map_err(|_| ComputeError::InvalidArgument("PointNet2 query tensor failed"))?;
-        let groups = ball_query(ctx, &coords_t, &queries_t, self.radius, self.max_samples)
-            .map_err(|_| ComputeError::InvalidArgument("PointNet2 ball_query failed"))?;
-
-        let in_cat = self.coord_dim + self.in_feat_dim;
-        let mut grouped = vec![0.0f32; s * self.max_samples * in_cat];
-        for ci in 0..s {
-            let c_row = &cent_coords[ci * self.coord_dim..(ci + 1) * self.coord_dim];
-            for (ki, &nb) in groups[ci].iter().enumerate() {
-                let pt = if nb == usize::MAX { centroids[ci] } else { nb };
-                let dst = &mut grouped[(ci * self.max_samples + ki) * in_cat..(ci * self.max_samples + ki + 1) * in_cat];
-                for j in 0..self.coord_dim {
-                    dst[j] = ch[pt * self.coord_dim + j] - c_row[j];
-                }
-                if self.in_feat_dim > 0 {
-                    dst[self.coord_dim..].copy_from_slice(
-                        &fh[pt * self.in_feat_dim..(pt + 1) * self.in_feat_dim],
-                    );
-                }
-            }
-        }
-
-        let g_t = DenseTensor::from_f32_slice(
-            ctx,
-            &[(s * self.max_samples) as i64, in_cat as i64],
-            &grouped,
-        )?;
-        let h1 = self.mlp_1.forward_infer(ctx, &g_t)?.to_vec::<f32>(ctx)?;
-        let h1_relu: Vec<f32> = h1.into_iter().map(|v| v.max(0.0)).collect();
-        let h1_dim = h1_relu.len() / (s * self.max_samples);
-        let h1_t = DenseTensor::from_f32_slice(
-            ctx,
-            &[(s * self.max_samples) as i64, h1_dim as i64],
-            &h1_relu,
-        )?;
-        let h2 = self.mlp_2.forward_infer(ctx, &h1_t)?.to_vec::<f32>(ctx)?;
-
-        // Symmetric max-pooling over each local ball group
-        let mut pooled = vec![f32::NEG_INFINITY; s * self.out_dim];
-        for ci in 0..s {
-            for ki in 0..self.max_samples {
-                let row = &h2[(ci * self.max_samples + ki) * self.out_dim..(ci * self.max_samples + ki + 1) * self.out_dim];
-                let dst = &mut pooled[ci * self.out_dim..(ci + 1) * self.out_dim];
-                for j in 0..self.out_dim {
-                    if row[j] > dst[j] {
-                        dst[j] = row[j];
-                    }
-                }
-            }
-        }
-
-        Ok((
-            DenseTensor::from_f32_slice(ctx, &[s as i64, self.coord_dim as i64], &cent_coords)?,
-            DenseTensor::from_f32_slice(ctx, &[s as i64, self.out_dim as i64], &pooled)?,
-            centroids,
-        ))
-    }
-}
-
-impl Module for PointNet2SetAbstraction {
-    fn param_refs(&self) -> Vec<&DenseTensor> {
-        let mut p = self.mlp_1.param_refs();
-        p.extend(self.mlp_2.param_refs());
-        p
-    }
-    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
-        let mut p = self.mlp_1.param_muts();
-        p.extend(self.mlp_2.param_muts());
-        p
-    }
-    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
-        let mut p = self.mlp_1.named_parameters(&join_param_path(prefix, "mlp_1"));
-        p.extend(self.mlp_2.named_parameters(&join_param_path(prefix, "mlp_2")));
-        p
-    }
-}
-
-// ============================================================================
-// 4. Test-Time Training (`TttLinearBlock`, Sun et al. 2024 / Titans Fast-Weight)
-// ============================================================================
-
-/// Test-Time Training sequence layer (`TTT-Linear` / Titans):
-/// compresses sequence context directly into fast-weight matrices `(W_fast, b_fast)` via
-/// mini-batch self-supervised inner-loop gradient descent (`ttt_linear_inner_step`).
-pub struct TttLinearBlock {
-    pub hidden_size: usize,
-    pub mini_batch_size: usize,
-    pub base_lr: f32,
-    pub wk: Linear,
-    pub wv: Linear,
-    pub wq: Linear,
-    pub w_lr: Linear,
-    pub wo: Linear,
-    pub w_fast_init: DenseTensor,
-    pub b_fast_init: DenseTensor,
-    pub norm: RmsNorm,
-}
-
-impl TttLinearBlock {
-    pub fn new(
-        ctx: &ComputeContext,
-        hidden_size: usize,
-        mini_batch_size: usize,
-        base_lr: f32,
-        rng: &mut SplitMix64,
-    ) -> ComputeResult<Self> {
-        let std = (1.0 / (hidden_size as f32)).sqrt() * 0.1;
-        let wf: Vec<f32> = (0..hidden_size * hidden_size)
-            .map(|_| rng.next_normal(std))
-            .collect();
-        Ok(Self {
-            hidden_size,
-            mini_batch_size: mini_batch_size.max(1),
-            base_lr,
-            wk: Linear::new(ctx, hidden_size, hidden_size, rng)?,
-            wv: Linear::new(ctx, hidden_size, hidden_size, rng)?,
-            wq: Linear::new(ctx, hidden_size, hidden_size, rng)?,
-            w_lr: Linear::new_with_bias(ctx, hidden_size, 1, rng)?,
-            wo: Linear::new(ctx, hidden_size, hidden_size, rng)?,
-            w_fast_init: DenseTensor::from_f32_slice(
-                ctx,
-                &[hidden_size as i64, hidden_size as i64],
-                &wf,
-            )?,
-            b_fast_init: DenseTensor::zeros_f32(ctx, &[hidden_size as i64])?,
-            norm: RmsNorm::new(ctx, hidden_size, 1e-6)?,
-        })
-    }
-
-    /// Runs chunked TTT fast-weight adaptation over `[seq_len, hidden_size]` and returns
-    /// `(output [seq_len, hidden_size], final_w_fast, final_b_fast)`.
-    pub fn forward_adapt(
-        &self,
-        ctx: &ComputeContext,
-        x: &DenseTensor,
-    ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
-        self.forward_adapt_with_overlay(ctx, x, "", &NoopParamOverlay)
-    }
-
-    pub fn forward_adapt_with_overlay(
-        &self,
-        ctx: &ComputeContext,
-        x: &DenseTensor,
-        prefix: &str,
-        overlay: &dyn ParamOverlay,
-    ) -> ComputeResult<(DenseTensor, DenseTensor, DenseTensor)> {
-        let dims = x.dims();
-        let seq = dims[0];
-        let d = self.hidden_size;
-        let xn = self.norm.forward_infer_with_overlay(
-            ctx,
-            x,
-            &join_param_path(prefix, "norm"),
-            overlay,
-        )?;
-        let xk_all = self
-            .wk
-            .forward_infer_with_overlay(ctx, &xn, &join_param_path(prefix, "wk"), overlay)?
-            .to_vec::<f32>(ctx)?;
-        let xv_all = self
-            .wv
-            .forward_infer_with_overlay(ctx, &xn, &join_param_path(prefix, "wv"), overlay)?
-            .to_vec::<f32>(ctx)?;
-        let xq_all = self
-            .wq
-            .forward_infer_with_overlay(ctx, &xn, &join_param_path(prefix, "wq"), overlay)?
-            .to_vec::<f32>(ctx)?;
-        let lr_logits = self
-            .w_lr
-            .forward_infer_with_overlay(ctx, &xn, &join_param_path(prefix, "w_lr"), overlay)?
-            .to_vec::<f32>(ctx)?;
-
-        let mut w_fast = overlay.resolve(ctx, &join_param_path(prefix, "w_fast_init"), &self.w_fast_init)?;
-        let mut b_fast = overlay.resolve(ctx, &join_param_path(prefix, "b_fast_init"), &self.b_fast_init)?;
-        let mut ttt_out = vec![0.0f32; seq * d];
-
-        let mut start = 0usize;
-        while start < seq {
-            let end = (start + self.mini_batch_size).min(seq);
-            let m = end - start;
-            let xk_c = DenseTensor::from_f32_slice(
-                ctx,
-                &[m as i64, d as i64],
-                &xk_all[start * d..end * d],
-            )?;
-            let xv_c = DenseTensor::from_f32_slice(
-                ctx,
-                &[m as i64, d as i64],
-                &xv_all[start * d..end * d],
-            )?;
-            let xq_c = DenseTensor::from_f32_slice(
-                ctx,
-                &[m as i64, d as i64],
-                &xq_all[start * d..end * d],
-            )?;
-            let eta: Vec<f32> = (start..end)
-                .map(|t| self.base_lr / (1.0 + (-lr_logits[t]).exp()))
-                .collect();
-            let (out_c, w_next, b_next) =
-                ttt_linear_inner_step(ctx, &xk_c, &xv_c, &xq_c, &w_fast, &b_fast, &eta, 1e-6)?;
-            let out_v = out_c.to_vec::<f32>(ctx)?;
-            ttt_out[start * d..end * d].copy_from_slice(&out_v);
-            w_fast = w_next;
-            b_fast = b_next;
-            start = end;
-        }
-
-        let ttt_t = DenseTensor::from_f32_slice(ctx, &[seq as i64, d as i64], &ttt_out)?;
-        let proj = self.wo.forward_infer_with_overlay(
-            ctx,
-            &ttt_t,
-            &join_param_path(prefix, "wo"),
-            overlay,
-        )?;
-        let res = add(ctx, x, &proj)?;
-        Ok((res, w_fast, b_fast))
-    }
-}
-
-impl Module for TttLinearBlock {
-    fn param_refs(&self) -> Vec<&DenseTensor> {
-        let mut p = self.wk.param_refs();
-        p.extend(self.wv.param_refs());
-        p.extend(self.wq.param_refs());
-        p.extend(self.w_lr.param_refs());
-        p.extend(self.wo.param_refs());
-        p.push(&self.w_fast_init);
-        p.push(&self.b_fast_init);
-        p.extend(self.norm.param_refs());
-        p
-    }
-    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
-        let mut p = self.wk.param_muts();
-        p.extend(self.wv.param_muts());
-        p.extend(self.wq.param_muts());
-        p.extend(self.w_lr.param_muts());
-        p.extend(self.wo.param_muts());
-        p.push(&mut self.w_fast_init);
-        p.push(&mut self.b_fast_init);
-        p.extend(self.norm.param_muts());
-        p
-    }
-    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
-        let mut p = self.wk.named_parameters(&join_param_path(prefix, "wk"));
-        p.extend(self.wv.named_parameters(&join_param_path(prefix, "wv")));
-        p.extend(self.wq.named_parameters(&join_param_path(prefix, "wq")));
-        p.extend(self.w_lr.named_parameters(&join_param_path(prefix, "w_lr")));
-        p.extend(self.wo.named_parameters(&join_param_path(prefix, "wo")));
-        p.push((join_param_path(prefix, "w_fast_init"), &self.w_fast_init));
-        p.push((join_param_path(prefix, "b_fast_init"), &self.b_fast_init));
-        p.extend(self.norm.named_parameters(&join_param_path(prefix, "norm")));
-        p
-    }
-}
-
-impl PortModule for TttLinearBlock {
-    fn input_ports(&self) -> &[&'static str] {
-        &[TensorPacket::PORT_INPUT]
-    }
-    fn output_ports(&self) -> &[&'static str] {
-        &[TensorPacket::PORT_OUTPUT]
-    }
-    fn forward_ports(
-        &self,
-        ctx: &ComputeContext,
-        inputs: &TensorPacket,
-    ) -> ComputeResult<TensorPacket> {
-        let x = inputs.require(TensorPacket::PORT_INPUT)?;
-        let (y, _, _) = self.forward_adapt(ctx, x)?;
-        Ok(TensorPacket::single(TensorPacket::PORT_OUTPUT, y))
-    }
-    fn forward_ports_with_overlay(
-        &self,
-        ctx: &ComputeContext,
-        inputs: &TensorPacket,
-        prefix: &str,
-        overlay: &dyn ParamOverlay,
-    ) -> ComputeResult<TensorPacket> {
-        let x = inputs.require(TensorPacket::PORT_INPUT)?;
-        let (y, _, _) = self.forward_adapt_with_overlay(ctx, x, prefix, overlay)?;
-        Ok(TensorPacket::single(TensorPacket::PORT_OUTPUT, y))
-    }
-}

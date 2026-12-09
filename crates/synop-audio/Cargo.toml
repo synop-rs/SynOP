@@ -1,0 +1,15 @@
+[package]
+name = "synop-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models — zero external crates"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }
+synop-autograd = { path = "../synop-autograd" }
+synop-nn = { path = "../synop-nn" }

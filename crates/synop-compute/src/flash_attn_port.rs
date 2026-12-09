@@ -1817,6 +1817,22 @@ pub fn flash_attn_dispatch(
             let qd = desc.q.dims();
             let (b, h_q, s_q, head_dim) = (qd[0], qd[1], qd[2], qd[3]);
             let (h_kv, s_k) = (desc.k.dims()[1], desc.k.dims()[2]);
+            // Auto-dispatch native BF16 inputs (head_dim <= 128) to Hopper SM90a WGMMA / Blackwell SM100a tcgen05+TMEM Tensor Cores!
+            let is_bf16_io = desc.q.dtype() == ScalarDType::BF16
+                && desc.k.dtype() == ScalarDType::BF16
+                && desc.v.dtype() == ScalarDType::BF16
+                && head_dim > 0
+                && head_dim <= 128;
+            if is_bf16_io {
+                if version == FlashAttentionVersion::Fa3HopperWgmmaTma && profile.supports_wgmma {
+                    return flash_attn_fa3_hopper_wgmma_bf16(ctx, desc);
+                }
+                if version == FlashAttentionVersion::Fa4BlackwellTcgen05Tmem
+                    && profile.supports_tcgen05_tmem
+                {
+                    return flash_attn_fa4_blackwell_tcgen05_bf16(ctx, desc);
+                }
+            }
             let out = DenseTensor::allocate(
                 ctx,
                 &[b as i64, h_q as i64, s_q as i64, head_dim as i64],

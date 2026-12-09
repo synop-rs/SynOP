@@ -15,13 +15,15 @@ use synop_compute::{
 use synop_dtype::{
     F8E4M3FN, F8E5M2, Fp8Codec, PhiloxKey, QuantScheme, RngDomain, RoundingMode,
 };
+use synop_3d::PointNet2SetAbstraction;
+use synop_audio::{ConformerBlock, FsqQuantizer, ResidualVectorQuantizer};
 use synop_model::{ArchitectureRegistry, HfConfig, NetRole};
 use synop_nn::{
-    AlifNeuron, BitPackedSpikeLinear, ConformerBlock, DiffusionStepOptions,
-    DiscreteDiffusionScheduler, FlowChurnConfig, Fno2dBlock, FsqQuantizer, GatV2Conv, GinConv,
+    AlifNeuron, BitPackedSpikeLinear, DiffusionStepOptions,
+    DiscreteDiffusionScheduler, FlowChurnConfig, Fno2dBlock, GatV2Conv, GinConv,
     GlobalGraphPool, GraphBatch, GraphSageConv, GraphTransformerGpsBlock, MpnnEdgeConv,
-    NoiseFlowScheduler, NoiseInjectionConfig, PlifNeuron, PointNet2SetAbstraction, PredictionType,
-    RGcnConv, ResidualVectorQuantizer, SpikformerBlock, SpikformerConfig,
+    NoiseFlowScheduler, NoiseInjectionConfig, PlifNeuron, PredictionType,
+    RGcnConv, SpikformerBlock, SpikformerConfig,
     SplitMix64, TensorPacket, TttLinearBlock, VarianceType,
 };
 use synop_serve::{

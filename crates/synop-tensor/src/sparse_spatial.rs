@@ -1179,13 +1179,20 @@ pub fn scatter_softmax(
         }
     }
     let mut out = vec![0.0f32; e_cnt * num_heads];
-    for e in 0..e_cnt {
-        let dst = dst_indices[e];
-        for h in 0..num_heads {
-            let denom = sum_per_dst[dst * num_heads + h].max(1e-30);
-            out[e * num_heads + h] = (exp_vals[e * num_heads + h] / denom) as f32;
+    let out_ptr = out.as_mut_ptr() as usize;
+    synop_compute::parallel_for_range(e_cnt, 256, |e0, e1| {
+        let dst_p = out_ptr as *mut f32;
+        for e in e0..e1 {
+            let dst = dst_indices[e];
+            for h in 0..num_heads {
+                let denom = sum_per_dst[dst * num_heads + h].max(1e-30);
+                // SAFETY: disjoint edge ranges `e in e0..e1`.
+                unsafe {
+                    *dst_p.add(e * num_heads + h) = (exp_vals[e * num_heads + h] / denom) as f32;
+                }
+            }
         }
-    }
+    });
     Ok(out)
 }
 
@@ -1210,29 +1217,36 @@ pub fn ball_query(
     let (n, q) = (sp[0], sq[0]);
     let r2 = radius * radius;
     let dists = pairwise_l2_sq_matrix(ctx, queries, points)?;
-    let mut out = Vec::with_capacity(q);
-    for qi in 0..q {
-        let mut hits: Vec<(f32, usize)> = (0..n)
-            .filter_map(|pi| {
-                let d2 = dists[qi * n + pi];
-                if d2 <= r2 { Some((d2, pi)) } else { None }
-            })
-            .collect();
-        hits.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        let mut row = Vec::with_capacity(max_samples);
-        if hits.is_empty() {
-            row.resize(max_samples, usize::MAX);
-        } else {
-            let first = hits[0].1;
-            for &( _, pi ) in hits.iter().take(max_samples) {
-                row.push(pi);
+    let mut out: Vec<Vec<usize>> = (0..q).map(|_| Vec::new()).collect();
+    let out_ptr = out.as_mut_ptr() as usize;
+    synop_compute::parallel_for_ctx(ctx, q, 16, |q0, q1| {
+        let dst_p = out_ptr as *mut Vec<usize>;
+        for qi in q0..q1 {
+            let mut hits: Vec<(f32, usize)> = (0..n)
+                .filter_map(|pi| {
+                    let d2 = dists[qi * n + pi];
+                    if d2 <= r2 { Some((d2, pi)) } else { None }
+                })
+                .collect();
+            hits.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut row = Vec::with_capacity(max_samples);
+            if hits.is_empty() {
+                row.resize(max_samples, usize::MAX);
+            } else {
+                let first = hits[0].1;
+                for &(_, pi) in hits.iter().take(max_samples) {
+                    row.push(pi);
+                }
+                while row.len() < max_samples {
+                    row.push(first);
+                }
             }
-            while row.len() < max_samples {
-                row.push(first);
+            // SAFETY: disjoint query indices `qi in q0..q1`.
+            unsafe {
+                *dst_p.add(qi) = row;
             }
         }
-        out.push(row);
-    }
+    });
     Ok(out)
 }
 

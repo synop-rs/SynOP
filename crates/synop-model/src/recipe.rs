@@ -6,24 +6,27 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use synop_3d::{GaussianSplat3dScene, InstantNgpNerfModel};
+use synop_audio::{ConformerBlock, RnntTransducerModel};
 use synop_compute::{AelifParams, ComputeContext, HashGridConfig};
 use synop_dtype::{PhiloxKey, RngDomain};
 use synop_nn::{
     ActionConditionedDynamics, ActionConditionedDynamicsConfig, ActionHeadMode,
     ActionSafetyConfig, AelifSpikingBlock, AffinityKind, AttentionMaskMode,
-    AttentionResidualConnection, ConditionedDiTBlock, ConditionedDiTConfig, ConformerBlock,
-    ContinuousActionHead, ConvNeXtBlock, EngramConfig, EngramMemoryBlock, Fno2dBlock,
-    GatedResidualConnection, GaussianSplat3dScene, GraphTransformerGpsBlock, HNetBlock, HNetConfig,
-    HybridSequenceBlock, InputInjectionMode, InstantNgpNerfModel, Linear, LinearAttention,
+    AttentionResidualConnection, ConditionedDiTBlock, ConditionedDiTConfig,
+    ContinuousActionHead, EngramConfig, EngramMemoryBlock, Fno2dBlock,
+    GatedResidualConnection, GraphTransformerGpsBlock, HNetBlock, HNetConfig,
+    HybridSequenceBlock, InputInjectionMode, Linear, LinearAttention,
     LinearAttentionConfig, LinearAttentionVariant, LoopedTransformerBlock, LoopedTransformerConfig,
     LutTokenCanonicalizer, ManifoldHyperConnection, MemoryTableResidency, MoeBalancePolicy,
     MoeDispatchPolicy, Module, NoopParamOverlay, ParamOverlay, PortModule, PositionEncodingKind,
-    ResidualConnection, ResidualStreamState, RnntTransducerModel, RoutingSelection, SequenceMixer,
+    ResidualConnection, ResidualStreamState, RoutingSelection, SequenceMixer,
     SparseAttentionBlock, SparseAttentionConfig, SparseAttentionVariant, SpikformerBlock,
     SpikformerConfig, SplitMix64, SsmBlock, StandardResidual, TensorPacket, TttLinearBlock,
     UniversalAttention, UniversalAttentionConfig, UniversalMoeBlock, UniversalMoeConfig,
     PORT_LOOKAHEAD_HIDDEN,
 };
+use synop_vision::ConvNeXtBlock;
 
 use crate::json::JsonValue;
 use crate::topology::{

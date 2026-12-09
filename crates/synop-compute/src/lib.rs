@@ -7,9 +7,9 @@
 //! - [`ops`]: `synop-opschema`-validated `rmsnorm`, `rope`, `softmax`, `swiglu`, `add`, `matmul`, `sdpa`
 
 pub mod allocator;
-pub mod audio_vision_special_ops;
 pub mod backend;
 pub mod dlm_and_device_ops;
+pub mod domains;
 pub mod dtype_ops;
 pub mod flash_attn_port;
 pub mod frontier_ops;
@@ -26,15 +26,20 @@ pub mod universal_ops;
 pub mod vision_ext_ops;
 
 pub use allocator::{CachingAllocator, PooledBuffer};
-pub use audio_vision_special_ops::{
+pub use domains::{
     AelifParams, CameraIntrinsics, DbScaleKind, GridPaddingMode, HashGridConfig, MelScaleKind,
-    ProjectedSplatSet, AUDIO_VISION_3D_CUDA_SRC, aelif_step, aelif_step_bwd, amplitude_to_db,
-    box_iou_matrix, compute_deltas, cyclic_shift_2d, dct_ii_matrix, gaussian_3d_project_splats,
-    gaussian_splat_rasterize_bwd, gaussian_splat_rasterize_fwd, giou_loss_boxes, grid_sample_2d,
-    griffin_lim, hash_grid_encode_bwd, hash_grid_encode_fwd, mel_filterbank_ex, mfcc,
-    mu_law_decode, mu_law_encode, nerf_volume_render_bwd, nerf_volume_render_fwd, nms_2d,
-    preemphasis, resample_sinc, rnnt_loss_fwd_bwd, roi_align_2d, spec_augment,
-    window_partition_2d, window_reverse_2d,
+    ProjectedSplatSet, StftConfig, StftPadMode, AUDIO_VISION_3D_CUDA_SRC, aelif_step,
+    aelif_step_bwd, amplitude_to_db, ball_query_gpu, box_iou_matrix, box_iou_matrix_tensor,
+    cmvn_normalize, compute_deltas, cyclic_shift_2d, cyclic_shift_2d_tensor, dct_ii_matrix,
+    flip_nchw_tensor, gaussian_3d_project_splats, gaussian_splat_rasterize_bwd,
+    gaussian_splat_rasterize_bwd_tensor, gaussian_splat_rasterize_fwd, giou_loss_boxes,
+    grid_sample_2d, griffin_lim, hash_grid_encode_bwd, hash_grid_encode_fwd, istft_batch, istft_ex,
+    mel_filterbank_ex, mfcc, mu_law_decode, mu_law_encode, nerf_volume_render_bwd,
+    nerf_volume_render_bwd_tensor, nerf_volume_render_fwd, nerf_volume_render_fwd_tensor, nms_2d,
+    normalize_nchw_tensor, parallel_for_ctx, parallel_for_range, pitch_shift_waveform, preemphasis,
+    resample_sinc, rnnt_loss_fwd_bwd, roi_align_2d, scatter_sum_gpu, spec_augment,
+    spec_augment_batch, stft_batch, stft_ex, time_stretch_complex, window_partition_2d,
+    window_partition_2d_tensor, window_reverse_2d, window_reverse_2d_tensor,
 };
 pub use backend::{
     copy_back_inplace, matmul_typed, quant_matmul, resolve_dispatch_mode, resolve_domain_route,

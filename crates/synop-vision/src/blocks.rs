@@ -1,36 +1,19 @@
-//! `torchvision` & `timm` Vision Ecosystem Modules (`synop-nn::vision_timm`).
-//!
-//! Modern CNN, Hierarchical Vision Transformer, Detection FPN, and Augmentation primitives:
-//! - [`LayerScale2d`]: Channel-wise learnable `gamma` scaling (`timm`).
-//! - [`SqueezeExcite2d`]: Global-pool channel attention (`timm.layers.SqueezeExcite`).
-//! - [`MbConvBlock`]: MobileNetV3 / EfficientNet inverted residual (expand -> DW -> SE -> project).
-//! - [`ConvNeXtBlock`]: Depthwise 7x7 -> channels-last LayerNorm -> 4x GELU MLP -> LayerScale (`PortModule`).
-//! - [`SwinTransformerBlock`]: Cyclic shift -> Window Partition -> W-MSA / SW-MSA with 2D relative
-//!   position bias -> Window Reverse -> MLP (`PortModule`).
-//! - [`PatchEmbed2d`] & [`VitVisionBlock`]: Patchify + pre-norm MHSA + LayerScale + MLP (`PortModule`).
-//! - [`FeaturePyramidNetwork`]: `torchvision.ops.FeaturePyramidNetwork` top-down lateral 1x1 +
-//!   2x bilinear upsample + 3x3 smooth pyramid (`P2..P5`).
-//! - [`VisionTransforms`]: `normalize_image_nchw`, `random_resized_crop_nchw`, and Philox Beta
-//!   `mixup_cutmix_batch` (`timm.data.mixup`).
+//! `timm` & `torchvision` Vision Building Blocks (`synop-vision::blocks`).
 
+#![allow(unused_imports)]
 use synop_compute::{
-    activation, add, cyclic_shift_2d, interpolate_2d, permute_nd, sdpa, slice_dim, transpose_12,
-    window_partition_2d, window_reverse_2d, ActivationOp, ComputeContext, ComputeError,
+    activation, add, cyclic_shift_2d, cyclic_shift_2d_tensor, interpolate_2d, parallel_for_ctx,
+    permute_nd, sdpa, slice_dim, transpose_12, window_partition_2d, window_partition_2d_tensor,
+    window_reverse_2d, window_reverse_2d_tensor, ActivationOp, ComputeContext, ComputeError,
     ComputeResult, DenseTensor, InterpolateMode, PhiloxSampler,
 };
 use synop_dtype::{PhiloxKey, RngDomain};
 
-use crate::layers::{Linear, SplitMix64};
-use crate::module::{
+use synop_nn::layers::{Linear, SplitMix64};
+use synop_nn::module::{
     join_param_path, Module, NoopParamOverlay, ParamOverlay, PortModule, TensorPacket, UnaryModule,
 };
-use crate::vision_norm::{Conv2d, LayerNorm};
-
-#[inline]
-fn gelu_f32(x: f32) -> f32 {
-    let c = (0.797_884_56 * (x + 0.044_715 * x * x * x)).tanh();
-    0.5 * x * (1.0 + c)
-}
+use synop_nn::vision_norm::{Conv2d, LayerNorm};
 
 #[inline]
 fn silu_f32(x: f32) -> f32 {
@@ -41,6 +24,7 @@ fn silu_f32(x: f32) -> f32 {
 fn sigmoid_f32(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
+
 
 // ============================================================================
 // 1. LayerScale2d & SqueezeExcite2d (`timm.layers`)
@@ -627,30 +611,37 @@ impl SwinTransformerBlock {
         let scale = 1.0 / (head_dim as f32).sqrt();
 
         let x_flat = x.reshape(&[(b * h * w) as i64, c as i64])?;
-        let xh = x_flat.to_vec::<f32>(ctx)?;
-        let n1 = self.norm1.forward_infer(ctx, &x_flat)?.to_vec::<f32>(ctx)?;
+        let n1_t = self
+            .norm1
+            .forward_infer(ctx, &x_flat)?
+            .reshape(&[b as i64, h as i64, w as i64, c as i64])?;
 
-        let shifted = if self.shift_size > 0 {
+        let shifted_t = if self.shift_size > 0 {
             let s = self.shift_size as isize;
-            cyclic_shift_2d(&n1, b, h, w, c, -s, -s)
+            cyclic_shift_2d_tensor(ctx, &n1_t, b, h, w, c, -s, -s)?
         } else {
-            n1
+            n1_t
         };
-        let wins = window_partition_2d(&shifted, b, h, w, c, ws)?;
+        let wins_t = window_partition_2d_tensor(ctx, &shifted_t, b, h, w, c, ws)?;
         let n_wins = (b * (h / ws) * (w / ws)).max(1);
-        let win_t = DenseTensor::from_f32_slice(ctx, &[(n_wins * ws2) as i64, c as i64], &wins)?;
-        let qkv = self.qkv.forward_infer(ctx, &win_t)?.to_vec::<f32>(ctx)?;
+        let win_2d = wins_t.reshape(&[(n_wins * ws2) as i64, c as i64])?;
+        let qkv = self.qkv.forward_infer(ctx, &win_2d)?.to_vec::<f32>(ctx)?;
         let rpb = self.rel_pos_bias_table.to_vec::<f32>(ctx)?;
         let rel_w = 2 * ws - 1;
+        let num_heads = self.num_heads;
 
         let mut attn_out = vec![0.0f32; n_wins * ws2 * c];
-        for wi in 0..n_wins {
-            for hd in 0..self.num_heads {
+        let ao_ptr = attn_out.as_mut_ptr() as usize;
+        parallel_for_ctx(ctx, n_wins * num_heads, 4, |wh0, wh1| {
+            let dst = ao_ptr as *mut f32;
+            let mut scores = vec![0.0f32; ws2];
+            for wh in wh0..wh1 {
+                let wi = wh / num_heads;
+                let hd = wh % num_heads;
                 for qi in 0..ws2 {
                     let qy = qi / ws;
                     let qx = qi % ws;
                     let q_off = (wi * ws2 + qi) * 3 * c + hd * head_dim;
-                    let mut scores = vec![0.0f32; ws2];
                     let mut max_s = f32::NEG_INFINITY;
                     for ki in 0..ws2 {
                         let ky = ki / ws;
@@ -662,7 +653,7 @@ impl SwinTransformerBlock {
                         }
                         let ry = (qy + ws - 1) - ky;
                         let rx = (qx + ws - 1) - kx;
-                        let bias = rpb[(ry * rel_w + rx) * self.num_heads + hd];
+                        let bias = rpb[(ry * rel_w + rx) * num_heads + hd];
                         let s = dot * scale + bias;
                         scores[ki] = s;
                         if s > max_s {
@@ -680,37 +671,37 @@ impl SwinTransformerBlock {
                         let p = scores[ki] * inv;
                         let v_off = (wi * ws2 + ki) * 3 * c + 2 * c + hd * head_dim;
                         for d_i in 0..head_dim {
-                            attn_out[out_off + d_i] += p * qkv[v_off + d_i];
+                            // SAFETY: disjoint `(wi, hd)` slices of `attn_out`.
+                            unsafe {
+                                *dst.add(out_off + d_i) += p * qkv[v_off + d_i];
+                            }
                         }
                     }
                 }
             }
-        }
+        });
 
         let ao_t = DenseTensor::from_f32_slice(ctx, &[(n_wins * ws2) as i64, c as i64], &attn_out)?;
-        let proj_w = self.proj.forward_infer(ctx, &ao_t)?.to_vec::<f32>(ctx)?;
-        let rev = window_reverse_2d(&proj_w, b, h, w, c, ws)?;
-        let unshifted = if self.shift_size > 0 {
+        let proj_t = self
+            .proj
+            .forward_infer(ctx, &ao_t)?
+            .reshape(&[n_wins as i64, ws2 as i64, c as i64])?;
+        let rev_t = window_reverse_2d_tensor(ctx, &proj_t, b, h, w, c, ws)?;
+        let unshifted_t = if self.shift_size > 0 {
             let s = self.shift_size as isize;
-            cyclic_shift_2d(&rev, b, h, w, c, s, s)
+            cyclic_shift_2d_tensor(ctx, &rev_t, b, h, w, c, s, s)?
         } else {
-            rev
+            rev_t
         };
 
-        let h1: Vec<f32> = xh.iter().zip(unshifted.iter()).map(|(a, b)| a + b).collect();
-        let h1_t = DenseTensor::from_f32_slice(ctx, &[(b * h * w) as i64, c as i64], &h1)?;
+        let unshifted_flat = unshifted_t.reshape(&[(b * h * w) as i64, c as i64])?;
+        let h1_t = add(ctx, &x_flat, &unshifted_flat)?;
         let n2 = self.norm2.forward_infer(ctx, &h1_t)?;
-        let m1: Vec<f32> = self
-            .fc1
-            .forward_infer(ctx, &n2)?
-            .to_vec::<f32>(ctx)?
-            .into_iter()
-            .map(gelu_f32)
-            .collect();
-        let m1_t = DenseTensor::from_f32_slice(ctx, &[(b * h * w) as i64, self.fc1.out_features as i64], &m1)?;
-        let m2 = self.fc2.forward_infer(ctx, &m1_t)?.to_vec::<f32>(ctx)?;
-        let out: Vec<f32> = h1.iter().zip(m2.iter()).map(|(a, b)| a + b).collect();
-        DenseTensor::from_f32_slice(ctx, &[b as i64, h as i64, w as i64, c as i64], &out)
+        let fc1_out = self.fc1.forward_infer(ctx, &n2)?;
+        let m1_t = activation(ctx, &fc1_out, ActivationOp::Gelu)?;
+        let m2_t = self.fc2.forward_infer(ctx, &m1_t)?;
+        let out_flat = add(ctx, &h1_t, &m2_t)?;
+        out_flat.reshape(&[b as i64, h as i64, w as i64, c as i64])
     }
 }
 
@@ -1181,109 +1172,3 @@ impl PortModule for FeaturePyramidNetwork {
     }
 }
 
-// ============================================================================
-// 7. VisionTransforms (`torchvision.transforms.v2` & `timm.data.mixup`)
-// ============================================================================
-
-/// Stateless `torchvision` / `timm` image preprocessing & Mixup/CutMix augmentation utilities.
-pub struct VisionTransforms;
-
-impl VisionTransforms {
-    /// Channel-wise ImageNet normalization on `[N, C, H, W]`.
-    pub fn normalize_image_nchw(
-        ctx: &ComputeContext,
-        x: &DenseTensor,
-        mean: &[f32],
-        std: &[f32],
-    ) -> ComputeResult<DenseTensor> {
-        let d = x.dims();
-        let (n, c, h, w) = (d[0], d[1], d[2], d[3]);
-        if mean.len() != c || std.len() != c {
-            return Err(ComputeError::InvalidArgument("normalize_image_nchw: mean/std len != C"));
-        }
-        let hw = h * w;
-        let xh = x.to_vec::<f32>(ctx)?;
-        let mut out = vec![0.0f32; xh.len()];
-        for b in 0..n {
-            for ch in 0..c {
-                let m = mean[ch];
-                let inv_s = 1.0 / std[ch].max(1e-8);
-                let base = (b * c + ch) * hw;
-                for p in 0..hw {
-                    out[base + p] = (xh[base + p] - m) * inv_s;
-                }
-            }
-        }
-        DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, h as i64, w as i64], &out)
-    }
-
-    /// Deterministic Philox-seeded Mixup / CutMix (`timm.data.Mixup`) on `[N, C, H, W]` + soft labels `[N, num_classes]`.
-    /// Returns `(mixed_images, mixed_soft_labels, effective_lambda)`.
-    pub fn mixup_cutmix_batch(
-        ctx: &ComputeContext,
-        images: &DenseTensor,
-        labels: &[usize],
-        num_classes: usize,
-        use_cutmix: bool,
-        seed: u64,
-    ) -> ComputeResult<(DenseTensor, DenseTensor, f32)> {
-        let d = images.dims();
-        let (n, c, h, w) = (d[0], d[1], d[2], d[3]);
-        if labels.len() != n {
-            return Err(ComputeError::InvalidArgument("mixup_cutmix_batch: labels len != batch"));
-        }
-        let mut rng = PhiloxSampler::from_key(PhiloxKey::from_seed_domain(seed, RngDomain::DROPOUT));
-        let lam_raw = (0.2 + 0.6 * rng.next_unit_f64()) as f32;
-        let ih = images.to_vec::<f32>(ctx)?;
-        let mut out_img = ih.clone();
-        let hw = h * w;
-
-        let eff_lam = if use_cutmix {
-            let cut_rat = (1.0 - lam_raw).sqrt();
-            let cw = ((w as f32) * cut_rat).round().max(1.0) as usize;
-            let ch_sz = ((h as f32) * cut_rat).round().max(1.0) as usize;
-            let cx = rng.next_bounded_u64(w as u64) as usize;
-            let cy = rng.next_bounded_u64(h as u64) as usize;
-            let x1 = cx.saturating_sub(cw / 2);
-            let y1 = cy.saturating_sub(ch_sz / 2);
-            let x2 = (x1 + cw).min(w);
-            let y2 = (y1 + ch_sz).min(h);
-            for b in 0..n {
-                let partner = (b + 1) % n;
-                for ch in 0..c {
-                    for y in y1..y2 {
-                        for xp in x1..x2 {
-                            out_img[(b * c + ch) * hw + y * w + xp] =
-                                ih[(partner * c + ch) * hw + y * w + xp];
-                        }
-                    }
-                }
-            }
-            1.0 - (((x2 - x1) * (y2 - y1)) as f32) / ((h * w) as f32)
-        } else {
-            for b in 0..n {
-                let partner = (b + 1) % n;
-                for ch in 0..c {
-                    let b1 = (b * c + ch) * hw;
-                    let b2 = (partner * c + ch) * hw;
-                    for p in 0..hw {
-                        out_img[b1 + p] = lam_raw * ih[b1 + p] + (1.0 - lam_raw) * ih[b2 + p];
-                    }
-                }
-            }
-            lam_raw
-        };
-
-        let mut soft = vec![0.0f32; n * num_classes];
-        for b in 0..n {
-            let partner = (b + 1) % n;
-            soft[b * num_classes + labels[b].min(num_classes - 1)] += eff_lam;
-            soft[b * num_classes + labels[partner].min(num_classes - 1)] += 1.0 - eff_lam;
-        }
-        Ok((
-            DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, h as i64, w as i64], &out_img)?,
-            DenseTensor::from_f32_slice(ctx, &[n as i64, num_classes as i64], &soft)?,
-            eff_lam,
-        ))
-    }
-}

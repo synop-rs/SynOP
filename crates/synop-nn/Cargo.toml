@@ -14,3 +14,7 @@ synop-compute = { path = "../synop-compute" }
 synop-tensor = { path = "../synop-tensor" }
 synop-autograd = { path = "../synop-autograd" }
 synop-io = { path = "../synop-io" }
+
+[dev-dependencies]
+synop-audio = { path = "../synop-audio" }
+synop-3d = { path = "../synop-3d" }

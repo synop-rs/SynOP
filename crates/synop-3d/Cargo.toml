@@ -1,0 +1,16 @@
+[package]
+name = "synop-3d"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP 3D & Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers — zero external crates"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }
+synop-tensor = { path = "../synop-tensor" }
+synop-autograd = { path = "../synop-autograd" }
+synop-nn = { path = "../synop-nn" }

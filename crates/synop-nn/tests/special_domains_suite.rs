@@ -10,6 +10,8 @@
 //! 6. L3 Scientific/Audio/3D/TTT (`Fno2dBlock`, `ConformerBlock`, `RVQ`, `FSQ`, `PointNet2SetAbstraction`, `TttLinearBlock`)
 //!    + `Muon` & `Lbfgs` optimizers (Rosenbrock convergence!)
 
+use synop_3d::PointNet2SetAbstraction;
+use synop_audio::{ConformerBlock, FsqQuantizer, LogMelFrontend, ResidualVectorQuantizer};
 use synop_autograd::{Lbfgs, LbfgsConfig, Muon, MuonConfig};
 use synop_compute::{
     bitpacked_spike_matmul, fft_1d, fft_2d, istft, log_semiring_dp_scan, pack_spikes_bitpacked1,
@@ -19,10 +21,10 @@ use synop_compute::{
 };
 use synop_hal::pal::{Csprng, OsPal};
 use synop_nn::{
-    AlifNeuron, BitPackedSpikeLinear, ConformerBlock, EpropLinear, Fno2dBlock, FsqQuantizer,
+    AlifNeuron, BitPackedSpikeLinear, EpropLinear, Fno2dBlock,
     GatV2Conv, GinConv, GlobalGraphPool, GraphBatch, GraphSageConv, GraphTransformerGpsBlock,
-    IzhikevichNeuron, LogMelFrontend, MpnnEdgeConv, PlifNeuron, PointNet2SetAbstraction, RGcnConv,
-    ResidualVectorQuantizer, SpikformerBlock, SpikformerConfig, SplitMix64, StdpSynapse,
+    IzhikevichNeuron, MpnnEdgeConv, PlifNeuron, RGcnConv,
+    SpikformerBlock, SpikformerConfig, SplitMix64, StdpSynapse,
     TttLinearBlock,
 };
 use synop_tensor::{

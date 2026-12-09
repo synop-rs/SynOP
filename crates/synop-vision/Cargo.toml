@@ -1,0 +1,14 @@
+[package]
+name = "synop-vision"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP Vision Ecosystem (torchvision & timm): RoIAlign/GridSample/NMS/GIoU/SwinWindow ops, VisionTransforms (Mixup/CutMix/Augment), and ConvNeXt/Swin/ViT/MBConv/FPN/SE backbones — zero external crates"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype", features = ["std"] }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }
+synop-nn = { path = "../synop-nn" }

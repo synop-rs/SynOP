@@ -7,6 +7,11 @@
 
 use std::sync::Arc;
 
+use synop_3d::{GaussianSplat3dScene, InstantNgpNerfModel};
+use synop_audio::{
+    GriffinLimVocoder, MfccFrontend, MuLawCodec, RnntTransducerModel, SincResampler,
+    SpecAugmentTransform,
+};
 use synop_compute::{
     aelif_step, aelif_step_bwd, amplitude_to_db, box_iou_matrix, cyclic_shift_2d, dct_ii_matrix,
     gaussian_splat_rasterize_bwd, gaussian_splat_rasterize_fwd, giou_loss_boxes, grid_sample_2d,
@@ -16,11 +21,10 @@ use synop_compute::{
     GridPaddingMode, HashGridConfig, MelScaleKind, SurrogateGradKind, WindowKind,
 };
 use synop_model::{ArchitectureRegistry, HfConfig, NetRole};
-use synop_nn::{
-    AelifNeuron, AelifSpikingBlock, ConvNeXtBlock, FeaturePyramidNetwork, GaussianSplat3dScene,
-    GriffinLimVocoder, InstantNgpNerfModel, MbConvBlock, MfccFrontend, MuLawCodec, PatchEmbed2d,
-    RnntTransducerModel, SincResampler, SpecAugmentTransform, SplitMix64,
-    SqueezeExcite2d, SwinTransformerBlock, TensorPacket, VisionTransforms, VitVisionBlock,
+use synop_nn::{AelifNeuron, AelifSpikingBlock, SplitMix64, TensorPacket};
+use synop_vision::{
+    ConvNeXtBlock, FeaturePyramidNetwork, MbConvBlock, PatchEmbed2d, SqueezeExcite2d,
+    SwinTransformerBlock, VisionTransforms, VitVisionBlock,
 };
 
 fn try_gpu_ctx() -> Option<Arc<ComputeContext>> {
@@ -565,8 +569,9 @@ impl synop_nn::ParamOverlay for ScaleAllParamOverlay {
 #[test]
 fn test_abstraction_invariants_zero_dot_paths_full_dag_and_param_overlay() {
     use std::collections::BTreeMap;
+    use synop_audio::ConformerBlock;
     use synop_model::{ModelArchFamily, ModelRoleCapabilities};
-    use synop_nn::{ConformerBlock, Fno2dBlock, Module, PortModule};
+    use synop_nn::{Fno2dBlock, Module, PortModule};
 
     let cpu = ComputeContext::cpu(2).unwrap();
     let reg = ArchitectureRegistry::with_builtin_recipes();
@@ -736,4 +741,209 @@ fn test_abstraction_invariants_zero_dot_paths_full_dag_and_param_overlay() {
     assert!(max_diff(&cf0, &cf1) > 1e-4, "ConformerBlock must respect ParamOverlay");
 
     println!("[Abstraction Invariants] 0 malformed `::.` paths | 10/10 Full-DAG Recipes 22..31 | All ParamOverlay live OK!");
+}
+
+#[test]
+fn test_new_parallel_cuda_kernels_cpu_gpu_parity() {
+    use synop_compute::{
+        ball_query_gpu, box_iou_matrix_tensor, cyclic_shift_2d_tensor,
+        gaussian_splat_rasterize_bwd_tensor, hash_grid_encode_bwd, nerf_volume_render_bwd_tensor,
+        nerf_volume_render_fwd_tensor, scatter_sum_gpu, window_partition_2d_tensor,
+        window_reverse_2d_tensor,
+    };
+
+    let cpu = ComputeContext::cpu(4).unwrap();
+    let Some(gpu) = try_gpu_ctx() else {
+        println!("[New Parallel CUDA Kernels] CPU-only mode (no CUDA GPU visible), verifying CPU parallel paths...");
+        // Verify CPU parallel paths still produce exact outputs
+        let x_win = DenseTensor::from_f32_slice(&cpu, &[1, 4, 4, 2], &(0..32).map(|i| i as f32).collect::<Vec<_>>()).unwrap();
+        let wp = window_partition_2d_tensor(&cpu, &x_win, 1, 4, 4, 2, 2).unwrap();
+        let wr = window_reverse_2d_tensor(&cpu, &wp, 1, 4, 4, 2, 2).unwrap();
+        assert!(max_diff(&x_win.to_vec::<f32>(&cpu).unwrap(), &wr.to_vec::<f32>(&cpu).unwrap()) < 1e-6);
+        return;
+    };
+
+    // 1. AELIF Backward CUDA vs CPU parity
+    let params = AelifParams::adapting();
+    let n = 512usize;
+    let ds_v: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.13).sin()).collect();
+    let dvn_v: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.07).cos()).collect();
+    let dwn_v: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.19).sin() * 0.5).collect();
+    let vp_v: Vec<f32> = (0..n).map(|i| 0.3 + ((i as f32) * 0.11).sin() * 0.6).collect();
+    let vpre_v: Vec<f32> = (0..n).map(|i| 0.6 + ((i as f32) * 0.17).cos() * 0.8).collect();
+    for sk in [
+        SurrogateGradKind::FastSigmoid,
+        SurrogateGradKind::Atan,
+        SurrogateGradKind::SuperSpike,
+        SurrogateGradKind::Triangular,
+    ] {
+        let (dc_c, dv_c, dw_c) = aelif_step_bwd(
+            &cpu,
+            &DenseTensor::from_f32_slice(&cpu, &[n as i64], &ds_v).unwrap(),
+            &DenseTensor::from_f32_slice(&cpu, &[n as i64], &dvn_v).unwrap(),
+            &DenseTensor::from_f32_slice(&cpu, &[n as i64], &dwn_v).unwrap(),
+            &DenseTensor::from_f32_slice(&cpu, &[n as i64], &vp_v).unwrap(),
+            &DenseTensor::from_f32_slice(&cpu, &[n as i64], &vpre_v).unwrap(),
+            params,
+            sk,
+            2.0,
+        ).unwrap();
+        let (dc_g, dv_g, dw_g) = aelif_step_bwd(
+            &gpu,
+            &DenseTensor::from_f32_slice(&gpu, &[n as i64], &ds_v).unwrap(),
+            &DenseTensor::from_f32_slice(&gpu, &[n as i64], &dvn_v).unwrap(),
+            &DenseTensor::from_f32_slice(&gpu, &[n as i64], &dwn_v).unwrap(),
+            &DenseTensor::from_f32_slice(&gpu, &[n as i64], &vp_v).unwrap(),
+            &DenseTensor::from_f32_slice(&gpu, &[n as i64], &vpre_v).unwrap(),
+            params,
+            sk,
+            2.0,
+        ).unwrap();
+        assert!(max_diff(&dc_c.to_vec::<f32>(&cpu).unwrap(), &dc_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+        assert!(max_diff(&dv_c.to_vec::<f32>(&cpu).unwrap(), &dv_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+        assert!(max_diff(&dw_c.to_vec::<f32>(&cpu).unwrap(), &dw_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+    }
+
+    // 2. Instant-NGP HashGrid Backward CUDA (atomicAdd) vs CPU parity
+    let cfg = HashGridConfig { num_levels: 4, table_size: 256, feat_dim: 2, base_resolution: 4, per_level_scale: 1.5 };
+    let n_pts = 128usize;
+    let coords_v: Vec<f32> = (0..n_pts * 3).map(|i| (((i * 37) % 100) as f32) / 100.0).collect();
+    let dout_v: Vec<f32> = (0..n_pts * cfg.out_dim()).map(|i| ((i as f32) * 0.23).sin()).collect();
+    let dt_c = hash_grid_encode_bwd(
+        &cpu,
+        &DenseTensor::from_f32_slice(&cpu, &[n_pts as i64, 3], &coords_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[n_pts as i64, cfg.out_dim() as i64], &dout_v).unwrap(),
+        cfg,
+    ).unwrap();
+    let dt_g = hash_grid_encode_bwd(
+        &gpu,
+        &DenseTensor::from_f32_slice(&gpu, &[n_pts as i64, 3], &coords_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[n_pts as i64, cfg.out_dim() as i64], &dout_v).unwrap(),
+        cfg,
+    ).unwrap();
+    assert!(max_diff(&dt_c.to_vec::<f32>(&cpu).unwrap(), &dt_g.to_vec::<f32>(&gpu).unwrap()) < 1e-4);
+
+    // 3. 3DGS Rasterizer Backward CUDA (atomicAdd) vs CPU parity
+    let (h, w, ns) = (16usize, 16usize, 8usize);
+    let m2_v: Vec<f32> = (0..ns).flat_map(|i| [2.5 + (i as f32) * 1.5, 3.0 + (i as f32) * 1.2]).collect();
+    let cn_v: Vec<f32> = (0..ns).flat_map(|_| [0.4f32, 0.05, 0.35]).collect();
+    let col_v: Vec<f32> = (0..ns * 3).map(|i| 0.2 + ((i * 19) % 7) as f32 * 0.1).collect();
+    let op_v: Vec<f32> = (0..ns).map(|i| 0.3 + (i as f32) * 0.05).collect();
+    let dimg_v: Vec<f32> = (0..h * w * 3).map(|i| ((i as f32) * 0.11).cos()).collect();
+    let bg = [0.1f32, 0.2, 0.3];
+    let (dm2_c, dcn_c, dcol_c, dop_c) = gaussian_splat_rasterize_bwd_tensor(
+        &cpu,
+        &DenseTensor::from_f32_slice(&cpu, &[h as i64, w as i64, 3], &dimg_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[ns as i64, 2], &m2_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[ns as i64, 3], &cn_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[ns as i64, 3], &col_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[ns as i64], &op_v).unwrap(),
+        bg,
+        h,
+        w,
+    ).unwrap();
+    let (dm2_g, dcn_g, dcol_g, dop_g) = gaussian_splat_rasterize_bwd_tensor(
+        &gpu,
+        &DenseTensor::from_f32_slice(&gpu, &[h as i64, w as i64, 3], &dimg_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[ns as i64, 2], &m2_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[ns as i64, 3], &cn_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[ns as i64, 3], &col_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[ns as i64], &op_v).unwrap(),
+        bg,
+        h,
+        w,
+    ).unwrap();
+    assert!(max_diff(&dm2_c.to_vec::<f32>(&cpu).unwrap(), &dm2_g.to_vec::<f32>(&gpu).unwrap()) < 1e-3);
+    assert!(max_diff(&dcn_c.to_vec::<f32>(&cpu).unwrap(), &dcn_g.to_vec::<f32>(&gpu).unwrap()) < 1e-3);
+    assert!(max_diff(&dcol_c.to_vec::<f32>(&cpu).unwrap(), &dcol_g.to_vec::<f32>(&gpu).unwrap()) < 1e-3);
+    assert!(max_diff(&dop_c.to_vec::<f32>(&cpu).unwrap(), &dop_g.to_vec::<f32>(&gpu).unwrap()) < 1e-3);
+
+    // 4. NeRF Volume Render Fwd + Bwd CUDA vs CPU parity
+    let (n_rays, n_samples) = (32usize, 16usize);
+    let sig_v: Vec<f32> = (0..n_rays * n_samples).map(|i| 0.5 + ((i as f32) * 0.21).sin().abs()).collect();
+    let rgb_v: Vec<f32> = (0..n_rays * n_samples * 3).map(|i| 0.1 + ((i * 13) % 9) as f32 * 0.1).collect();
+    let del_v = vec![0.15f32; n_rays * n_samples];
+    let zv_v: Vec<f32> = (0..n_rays).flat_map(|_| (0..n_samples).map(|s| 0.5 + (s as f32) * 0.15)).collect();
+    let drgb_v: Vec<f32> = (0..n_rays * 3).map(|i| ((i as f32) * 0.31).sin()).collect();
+
+    let (ro_c, do_c, ao_c, wo_c) = nerf_volume_render_fwd_tensor(
+        &cpu,
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, n_samples as i64], &sig_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, n_samples as i64, 3], &rgb_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, n_samples as i64], &del_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, n_samples as i64], &zv_v).unwrap(),
+        n_rays, n_samples, bg,
+    ).unwrap();
+    let (ro_g, do_g, ao_g, wo_g) = nerf_volume_render_fwd_tensor(
+        &gpu,
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, n_samples as i64], &sig_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, n_samples as i64, 3], &rgb_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, n_samples as i64], &del_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, n_samples as i64], &zv_v).unwrap(),
+        n_rays, n_samples, bg,
+    ).unwrap();
+    assert!(max_diff(&ro_c.to_vec::<f32>(&cpu).unwrap(), &ro_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+    assert!(max_diff(&do_c.to_vec::<f32>(&cpu).unwrap(), &do_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+    assert!(max_diff(&ao_c.to_vec::<f32>(&cpu).unwrap(), &ao_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+    assert!(max_diff(&wo_c.to_vec::<f32>(&cpu).unwrap(), &wo_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+
+    let (dsig_c, dcol_c) = nerf_volume_render_bwd_tensor(
+        &cpu,
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, 3], &drgb_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, n_samples as i64], &sig_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, n_samples as i64, 3], &rgb_v).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[n_rays as i64, n_samples as i64], &del_v).unwrap(),
+        n_rays, n_samples, bg,
+    ).unwrap();
+    let (dsig_g, dcol_g) = nerf_volume_render_bwd_tensor(
+        &gpu,
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, 3], &drgb_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, n_samples as i64], &sig_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, n_samples as i64, 3], &rgb_v).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[n_rays as i64, n_samples as i64], &del_v).unwrap(),
+        n_rays, n_samples, bg,
+    ).unwrap();
+    assert!(max_diff(&dsig_c.to_vec::<f32>(&cpu).unwrap(), &dsig_g.to_vec::<f32>(&gpu).unwrap()) < 1e-4);
+    assert!(max_diff(&dcol_c.to_vec::<f32>(&cpu).unwrap(), &dcol_g.to_vec::<f32>(&gpu).unwrap()) < 1e-5);
+
+    // 5. Swin Window Partition/Reverse + Cyclic Shift + Box IoU CUDA vs CPU parity
+    let swin_v: Vec<f32> = (0..2 * 8 * 8 * 4).map(|i| (i as f32) * 0.01).collect();
+    let sw_c = DenseTensor::from_f32_slice(&cpu, &[2, 8, 8, 4], &swin_v).unwrap();
+    let sw_g = DenseTensor::from_f32_slice(&gpu, &[2, 8, 8, 4], &swin_v).unwrap();
+    let wp_c = window_partition_2d_tensor(&cpu, &sw_c, 2, 8, 8, 4, 4).unwrap();
+    let wp_g = window_partition_2d_tensor(&gpu, &sw_g, 2, 8, 8, 4, 4).unwrap();
+    assert!(max_diff(&wp_c.to_vec::<f32>(&cpu).unwrap(), &wp_g.to_vec::<f32>(&gpu).unwrap()) < 1e-6);
+    let wr_g = window_reverse_2d_tensor(&gpu, &wp_g, 2, 8, 8, 4, 4).unwrap();
+    assert!(max_diff(&swin_v, &wr_g.to_vec::<f32>(&gpu).unwrap()) < 1e-6);
+    let cs_c = cyclic_shift_2d_tensor(&cpu, &sw_c, 2, 8, 8, 4, -2, -2).unwrap();
+    let cs_g = cyclic_shift_2d_tensor(&gpu, &sw_g, 2, 8, 8, 4, -2, -2).unwrap();
+    assert!(max_diff(&cs_c.to_vec::<f32>(&cpu).unwrap(), &cs_g.to_vec::<f32>(&gpu).unwrap()) < 1e-6);
+
+    let b1 = [0.0f32, 0.0, 2.0, 2.0, 1.0, 1.0, 3.0, 3.0];
+    let b2 = [0.5f32, 0.5, 2.5, 2.5, 2.0, 2.0, 4.0, 4.0, 0.0, 0.0, 1.0, 1.0];
+    let iou_c = box_iou_matrix_tensor(
+        &cpu,
+        &DenseTensor::from_f32_slice(&cpu, &[2, 4], &b1).unwrap(),
+        &DenseTensor::from_f32_slice(&cpu, &[3, 4], &b2).unwrap(),
+    ).unwrap();
+    let iou_g = box_iou_matrix_tensor(
+        &gpu,
+        &DenseTensor::from_f32_slice(&gpu, &[2, 4], &b1).unwrap(),
+        &DenseTensor::from_f32_slice(&gpu, &[3, 4], &b2).unwrap(),
+    ).unwrap();
+    assert!(max_diff(&iou_c.to_vec::<f32>(&cpu).unwrap(), &iou_g.to_vec::<f32>(&gpu).unwrap()) < 1e-6);
+
+    // 6. BallQuery GPU & ScatterSum GPU smoke + parity
+    let pts = DenseTensor::from_f32_slice(&gpu, &[1, 4, 3], &[0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 5.0, 5.0, 5.0, 0.2, 0.0, 0.0]).unwrap();
+    let qrs = DenseTensor::from_f32_slice(&gpu, &[1, 2, 3], &[0.0, 0.0, 0.0, 5.0, 5.0, 5.0]).unwrap();
+    let bq = ball_query_gpu(&gpu, &pts, &qrs, 1, 4, 2, 3, 0.5, 3).unwrap().unwrap();
+    let bq_h = bq.to_vec::<i32>(&gpu).unwrap();
+    assert_eq!(&bq_h[0..3], &[0, 1, 3]);
+    assert_eq!(&bq_h[3..6], &[2, 2, 2]);
+
+    let src_s = DenseTensor::from_f32_slice(&gpu, &[3, 2], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    let ssum = scatter_sum_gpu(&gpu, &src_s, &[0, 1, 0], 2).unwrap().unwrap();
+    assert!(max_diff(&ssum.to_vec::<f32>(&gpu).unwrap(), &[6.0, 8.0, 3.0, 4.0]) < 1e-6);
+
+    println!("[Live CUDA 10 New Parallel Kernels] AELIF-bwd + HashGrid-bwd + 3DGS-bwd + NeRF-fwd/bwd + Swin-Win/Shift + BoxIoU + BallQuery + ScatterSum ALL PARITY OK!");
 }
