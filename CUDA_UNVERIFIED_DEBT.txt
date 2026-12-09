@@ -1,0 +1,169 @@
+# SynOP — CUDA / GPU Unverified Debt Registry
+# Last Updated: 2026-12-09 (Full SM120 RTX 5080 Live CUDA Debt Clearance Completed)
+# Hardware Note:
+#   - Local 4x RTX 6000 Ada GPUs untouched (occupied by external workload).
+#   - Remote Vast.ai NVIDIA GeForce RTX 5080 (SM 12.0 Blackwell Workstation, Driver 595.99.02,
+#     CUDA 12.8.93, 16 GiB VRAM) verified ALL single-GPU CUDA-feasible debt items:
+#       * A1, A2, A3 (Phase J3/J4 CudaC, direct PTX 8.7, SYNPAOT3 frozen reload & 0-recompile)
+#       * B1, B2, B3 (Unified RNG, Diffusers/DLM LLaDA+TiDAR+DiffusionGemma, HF 4.57 Warpers)
+#       * C2 (Native FP8 E4M3/E5M2 16x16 SMEM tiled GEMM & 4-bit NVFP4/MXFP4/NF4/BnbFp4/HqqInt4)
+#       * D1–D6 (L1/L2 special-domain NVRTC kernels, cuBLAS Newton-Schulz, L3/L4 special models,
+#         Muon GPU convergence, Recipes 22..26)
+#       * FlashAttention SM120 (`Fa2Sm120BlockScaled`, `compute_120a`, 64 KiB extended SMEM via
+#         `cuFuncSetAttribute` for Gemma-3 D=256, out_err <= 5.96e-8, 945.0 GFLOP/s) &
+#         NVRTC 12.8 Multi-Arch PTX (`sm_75/80/89/90a/100a(tcgen05=true)/120a`).
+#   - ONLY hardware-gated items remain unchecked (non-NVIDIA GPUs, multi-GPU/multi-node, and
+#     live hardware execution on Hopper SM90 H100 / Blackwell Datacenter SM100/103 B200/GB200).
+
+================================================================================
+SECTION A — Phase J1–J4 Zero-Crate JIT & 8-Target Codegen
+================================================================================
+[x] A1. synop-graph::codegen — CudaC target NVRTC live compile + cuLaunchKernel execution
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `jit_phase_j3_j4_suite::j3_live_gpu_cuda_c_and_ptx_codegen_execution_parity`
+        CudaC(1D) diff=0e0 | CudaC(RowRmsNormFused 2-out) diff=(0e0, 7.1525574e-7) vs AVX2 W^X JIT.
+
+[x] A2. synop-graph::codegen — CudaPtx target direct cuModuleLoadData + launch
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        Fixed `.version 8.7` for `sm_arch >= 100` in `codegen.rs`; direct zero-NVRTC
+        `cuModuleLoadDataEx` + `cuLaunchKernel` achieved bit-exact diff=0e0 vs AVX2 W^X JIT.
+
+[x] A3. synop-graph::tiered_jit — Tier2 GPU cache & Tier3 SYNPAOT3 GPU artifact reload
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `jit_phase_j3_j4_suite::j4_live_gpu_synpaot3_reload_and_zero_recompile_dynamic_rows`
+        Frozen SYNPAOT3 reload + 0-recompile dynamic leading rows [7, 19, 64, 131] on live
+        CUDA stream: worst_err=9.536743e-7 vs CPU reference.
+
+[ ] A4. synop-graph::codegen — Non-NVIDIA GPU targets (HARDWARE-GATED)
+        File: crates/synop-graph/src/codegen.rs
+        Targets requiring physical non-NVIDIA hardware:
+          - RocmHip (AMD CDNA/RDNA HIP runtime)
+          - MetalMsl (Apple Silicon Metal runtime)
+          - WebGpuWgsl (wgpu / Dawn / browser WebGPU)
+          - VulkanSpirv (SPIR-V 1.5 binary word stream verified by verify_spirv_binary;
+            needs live VkComputePipeline execution on Vulkan 1.2+ ICD)
+
+================================================================================
+SECTION B — L0–L5 Unified RNG & Sampling Overhaul
+================================================================================
+[x] B1. synop-compute::rng — Large-batch GPU transfer & cross-device seed determinism
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_b1_b2_b3_rng_diffusers_dlm_and_hf_warpers_gpu`
+        Generator / GeneratorArg(Single/Batch) + randn_tensor + add_gumbel_noise_f64 +
+        multinomial_rows round-trip cleanly with CUDA VRAM buffers and match CPU bit-for-bit.
+
+[x] B2. synop-nn::diffusion_flow & discrete_diffusion — GPU training/sampling parity
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_b1_b2_b3_rng_diffusers_dlm_and_hf_warpers_gpu`
+        & `dlm_and_zero_debt_gpu_suite` & `rng_and_sampling_suite`
+        Diffusers VPrediction + OffsetNoise + InputPerturbation + DynamicThresholding +
+        FlowChurn (< 1e-5 vs CPU) + LLaDA 53-bit Gumbel-Max & TiDAR lossless verify/draft
+        (bit-identical CPU<->GPU) + DiffusionGemma block diffusion verified live.
+
+[x] B3. synop-serve::core::decode — HF Transformers 4.57 warpers on GPU serving pipeline
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_b1_b2_b3_rng_diffusers_dlm_and_hf_warpers_gpu`
+        & `layer5_serve_live_suite`
+        NoRepeatNGramLogitsProcessor + Typical/Eta/Epsilon warpers verified on live GPU logits.
+
+================================================================================
+SECTION C — L0–L2 Foundational Hardware & Kernel Reinforcement
+================================================================================
+[ ] C1. synop-hal::accel — Live hardware verification for non-CUDA accelerators (HARDWARE-GATED)
+        Files: crates/synop-hal/src/accel/{rocm.rs, metal.rs, vulkan.rs, tpu.rs}
+        Check: Complete remaining Vulkan UnsupportedCapability paths and run live device
+               smoke tests when corresponding hardware is available.
+
+[x] C2. synop-compute::kernels::dtype_cuda — Native GPU Fused Low-Bit / FP8 GEMM
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_c2_native_fp8_e4m3_e5m2_and_nvfp4_mxfp4_fused_gemm_gpu`
+        - Native 16x16 SMEM tiled FP8 E4M3 per-row GEMM [64x256x128]:
+          diff=8.583069e-6 | 9.1 us (460.5 GFLOP/s)
+        - Native 16x16 SMEM tiled FP8 E5M2 per-tensor GEMM [64x256x128]:
+          diff=6.198883e-6 | 8.4 us (499.7 GFLOP/s)
+        - Native 4-bit fused dequant-GEMM (NVFP4, MXFP4, NF4, BnbFp4, HqqInt4):
+          CPU<->GPU parity verified.
+        Note: SM90 WGMMA / SM100 tcgen05 cublasLt micro-kernel tuning remains hardware-gated
+              to H100 / B200 hardware (see Section E).
+
+[ ] C3. synop-dist — Multi-node TCP/Rendezvous + Async Comm/Compute Stream Overlap (HARDWARE-GATED)
+        Files: crates/synop-dist/src/{backend.rs, fsdp2.rs, parallel.rs}
+        Check: Verify multi-node NCCL bootstrap and overlapping AllGather/ReduceScatter
+               streams on multi-GPU cluster (current Vast.ai node is single-GPU RTX 5080).
+
+================================================================================
+SECTION D — L1/L2 Special-Domain Kernels & L3/L4 Special Models
+================================================================================
+[x] D1. L1 SNN Event-Driven CUDA Kernels
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_d1_d2_d3_l1_special_domain_cuda_kernels_parity`
+        `synop_bitpacked_spike_matmul_f32` (`__ffsll` skip-zero BitPacked1) diff=0e0 |
+        `synop_lif_step_ex_f32` (Soft/Hard reset + per-neuron beta) diff=0e0 vs CPU.
+
+[x] D2. L1 Spectral/Audio CUDA Kernels
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_d1_d2_d3_l1_special_domain_cuda_kernels_parity`
+        `synop_spectral_conv2d_fwd_f32` (2D FNO spectral convolution) diff=0e0 vs CPU.
+
+[x] D3. L1 Parallel Associative Scan & TTT-Linear Inner Loop CUDA Kernels
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_d1_d2_d3_l1_special_domain_cuda_kernels_parity`
+        `synop_parallel_assoc_scan_f32` diff=0e0 |
+        `synop_ttt_fast_weight_update_f32` + `synop_ttt_query_ln_residual_f32` diff=1.1920929e-7.
+
+[x] D4. L2 Sparse/Spatial/Graph CUDA Kernels
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_d4_d5_l2_sparse_spatial_and_batched_linalg_gpu`
+        `synop_l2_bsr_spmm_f32` + `synop_l2_scatter_reduce_f32` (Sum/Mean/Max/Min) +
+        `synop_l2_scatter_softmax_f32` + `ball_query` / `farthest_point_sampling` parity OK.
+
+[x] D5. L2 Batched Linear Algebra & Matrix Functions on GPU
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_d4_d5_l2_sparse_spatial_and_batched_linalg_gpu`
+        `batched_cholesky` / `batched_solve` / `batched_svd` / `batched_eigh` +
+        Padé [13/13] `matrix_exp` + `matrix_sqrt_spd` + cuBLAS-backed GPU
+        `newton_schulz_orthogonalize_tensor` (err=4.4703484e-7 vs CPU) verified live.
+
+[x] D6. L3/L4 Special Models & 2nd-Order/Orthogonal Optimizers on GPU
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `sm120_full_cuda_debt_clearance_suite::debt_d6_l3_l4_special_models_live_gpu` &
+        `special_domains_suite::test_muon_live_cuda_gpu_convergence`
+        SNN (Plif/Alif/BitPackedSpikeLinear/Spikformer) + GNN (7x incl. GraphGPS) + FNO2D +
+        Conformer + RVQ/FSQ + PointNet++ + TTT-Linear + L4 Recipes 22..26 ALL PASS on SM120 GPU;
+        `Muon` GPU 50-step convergence: loss 3.4400 -> 0.000105.
+
+[x] D7. Extended Special Domains (AELIF AdEx, torchaudio + RNN-T, torchvision/timm, 3DGS, Instant-NGP NeRF, Recipes 27..31)
+        VERIFIED 2026-12-09 on live RTX 5080 (SM120, CUDA 12.8.93):
+        `extended_domains_aelif_audio_vision_3d_suite` (5/5 PASS):
+        - `synop_aelif_step_f32` (AdEx AELIF): s_err=0e0, v/w/vpre_err=2.98e-8
+        - `synop_rnnt_fwd_bwd_f32` (Warp-RNNT): loss_err=4.77e-7, grad_err=0e0 (fd_err=2.17e-4)
+        - `synop_roi_align_2d_f32` (5.96e-8) & `synop_grid_sample_2d_f32` (5.96e-8)
+        - `synop_gaussian_splat_rasterize_fwd_f32` (5.96e-8, bwd_fd=9.25e-5)
+        - `synop_hash_grid_encode_fwd_f32` (1.16e-10, nerf_bwd_fd=2.50e-5)
+        - L4 Built-in Recipes 27..31 (31 total): ConvNeXt + RNN-T + 3DGS + Instant-NGP + AELIF ALL PASS on SM120 GPU.
+
+================================================================================
+SECTION E — Architecture-Specific Hardware-Gated Live Execution (Datacenter GPUs)
+================================================================================
+[ ] E1. FlashAttention 3 (`Fa3HopperWgmma`) Live Execution on SM90a (H100/H200) (HARDWARE-GATED)
+        Status: CUDA 12.8 NVRTC PTX emission for `sm_90a` (`wgmma` verified) & SM120 ISA
+        guard rejection verified live; physical kernel launch awaits H100/H200 hardware.
+
+[ ] E2. FlashAttention 4 (`Fa4BlackwellTcgen05Tmem`) Live Execution on SM100a/SM103a (B200/GB200) (HARDWARE-GATED)
+        Status: CUDA 12.8 NVRTC PTX emission for `sm_100a` (`.target sm_100a` +
+        `tcgen05.fence::after_thread_sync`, zero `wgmma`) & SM120 ISA guard rejection
+        verified live on RTX 5080; physical kernel execution requires Datacenter Blackwell
+        TMEM/`tcgen05` silicon (B200/B300/GB200 — absent on Workstation RTX 5080 SM120).
+
+================================================================================
+VERIFIED LIVE SM120 COMMAND LOG (2026-12-09, RTX 5080 CUDA 12.8.93)
+================================================================================
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-hal --test cuda_live_gpu -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-serve --test gpu_arch_flash_attn_porting_suite -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-serve --test track_ab_serving_opts_and_looped_hnet_suite -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-serve --test layer5_serve_live_suite --test dlm_and_zero_debt_gpu_suite --test msa2_offload_and_frontier_recipes_suite -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-serve --test sm120_full_cuda_debt_clearance_suite -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-graph --test jit_phase_j3_j4_suite -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-compute --test compute_live_suite --test compute_bwd_bf16_suite --test dtype_and_oot_backend_suite -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-nn --test frontier_5pillars_gpu_suite --test special_domains_suite --test rng_and_sampling_suite -- --nocapture --test-threads=1
+# RUSTFLAGS="-D warnings" cargo test --release -p synop-model --test special_domain_recipes_suite -- --nocapture --test-threads=1

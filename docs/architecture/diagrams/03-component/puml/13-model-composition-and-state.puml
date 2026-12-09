@@ -8,7 +8,7 @@ skinparam defaultFontName "DejaVu Sans"
 skinparam nodesep 55
 skinparam ranksep 55
 
-rectangle "IModelExecutor, IArchRecipe & ITokenizerSpi\n(BoundModelRuntime / forward_dag_ports_for_adapter / ArchitectureRegistry [10 HF]\nPure-Rust RFC8259 JSON / WeightKeyMapper / BPE-Unigram-WordPiece)" <<interface>> as I_MR #FFFFFF
+rectangle "IModelExecutor, IArchRecipe & ITokenizerSpi\n(BoundModelRuntime / forward_dag_ports_for_adapter / ArchitectureRegistry [31 Built-in Recipes]\nPure-Rust RFC8259 JSON / WeightKeyMapper / PhiloxKey Init / BPE-Unigram-WordPiece)" <<interface>> as I_MR #FFFFFF
 rectangle "IInspectableModel\n(unified_paths / attach_probe_session / param_views)" <<interface>> as I_IM #FFFFFF
 rectangle "IWeightBufferView & WeightSourceRegistry\n(bind_weight_buffers [AliasGroupId O(1)+O(K)] /\nOpen WeightSourceLoader SPI + Split-Scale Safetensors/GGUF)" <<interface>> as I_WB #FFFFFF
 rectangle "INeuralJit & IParamOverlaySpi\n(UnaryModule::forward_infer_with_overlay [Zero Downcast]\nPathRegistry / AliasGroupId from synop-nn L3a)" <<interface>> as I_NN #ECFCCB
@@ -19,8 +19,8 @@ rectangle "INumericSpec & AccumPolicy\n(StorageFormat::CustomQuant / Accumulatio
 package "synop-model (Layer 4 — Pure Model Runtime Entity; Strict 3-Way Split, INV-5 Zero Train/Checkpoint)" #DCFCE7 {
 
   package "1. Multi-Port Kahn DAG, HF Architecture Recipes & Tokenizers" #FFFFFF {
-    component "ArchitectureRegistry & WeightKeyMapper\n(Pure-Rust RFC8259 JSON Parser | Open ModelArchitectureRecipe SPI\n10 Built-in HF Families / 45+ model_types: GQA, DeepSeek MLA,\nLinearAttention [KDA/GDN/GDN-2], XLM-R, mT5, Qwen2.5-VL, Flux,\nCosmos World, OpenVLA/Pi0, Mamba2 | Multilingual TokenizerBackend SPI)" as MSPEC
-    component "NetRegistry & Multi-Port Kahn DAG\n(NetRole 1..28 + Custom(0x8000+) | PortEdgeBinding Multi-Port Fan-Out\nZero-Downcast RoleParamOverlayAdapter -> L3 PortModule/ParamOverlay SPI\nAuto GATE-07 FP32 Pin on PROPRIO/TACTILE/ACTION_HEAD\nStrict Split: Topology <-> Weights <-> State)" as NREG
+    component "ArchitectureRegistry & WeightKeyMapper\n(Pure-Rust RFC8259 JSON Parser | Open ModelArchitectureRecipe SPI | PhiloxKey Weight Init\n31 Built-in Recipes / 95+ model_types: GQA, DeepSeek MLA/V4, LinearAttn [KDA/GDN2], Looped, H-Net, Qwen4,\nKimiK3, Raon(Helmert-mHC), Nemotron, DLM [LLaDA/TiDAR/DiffGemma], VLM, DiT, World, VLA, Mamba2,\nSNN [Spikformer/AELIF], GNN-GPS, FNO2D, Conformer, RNN-T ASR, ConvNeXt, 3DGS, Instant-NGP NeRF, TTT/Titans)" as MSPEC
+    component "NetRegistry & Multi-Port Kahn DAG\n(NetRole 1..28 + Custom(0x8000+) | PortEdgeBinding Multi-Port Fan-Out | 0 Malformed `::.` Paths\nStandalone Domain-Native DAGs (no spurious LM_HEAD on RNN-T/3DGS/NeRF) + Exact ModelRoleCapabilities\nZero-Downcast RoleParamOverlayAdapter -> L3 PortModule/ParamOverlay SPI | Auto GATE-07 FP32 Pin)" as NREG
     component "RoleContractAdapters\n(Generative / Multilingual Enc-Dec / VLM /\nDiffusionFlow / WorldRollout / PhysicalVLA)" as ROLES
     MSPEC --> NREG
     ROLES --> NREG

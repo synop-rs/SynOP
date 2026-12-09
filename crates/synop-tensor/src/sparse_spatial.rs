@@ -809,3 +809,631 @@ pub fn radius_search(
     }
     Ok(edges)
 }
+
+// ============================================================================
+// L2 Sparse & Graph Extensions: CSC, BSR, Scatter-Reduce/Softmax, BallQuery, FPS
+// ============================================================================
+
+/// Compressed Sparse Column (`CSC`) matrix representation for column-sliced graph & linear ops.
+#[derive(Debug, Clone)]
+pub struct CscMatrix {
+    pub nrows: usize,
+    pub ncols: usize,
+    pub col_ptr: Vec<usize>,
+    pub row_idx: Vec<usize>,
+    pub values: Vec<f32>,
+}
+
+impl CsrMatrix {
+    /// Converts this CSR matrix into CSC format in O(nnz + ncols).
+    pub fn to_csc(&self) -> CscMatrix {
+        let mut col_counts = vec![0usize; self.cols];
+        for &c in &self.col_indices {
+            col_counts[c as usize] += 1;
+        }
+        let mut col_ptr = vec![0usize; self.cols + 1];
+        for c in 0..self.cols {
+            col_ptr[c + 1] = col_ptr[c] + col_counts[c];
+        }
+        let nnz = self.values.len();
+        let mut row_idx = vec![0usize; nnz];
+        let mut values = vec![0.0f32; nnz];
+        let mut cursor = col_ptr[..self.cols].to_vec();
+        for r in 0..self.rows {
+            let start = self.crow_indices[r] as usize;
+            let end = self.crow_indices[r + 1] as usize;
+            for idx in start..end {
+                let c = self.col_indices[idx] as usize;
+                let dst = cursor[c];
+                row_idx[dst] = r;
+                values[dst] = self.values[idx];
+                cursor[c] += 1;
+            }
+        }
+        CscMatrix {
+            nrows: self.rows,
+            ncols: self.cols,
+            col_ptr,
+            row_idx,
+            values,
+        }
+    }
+}
+
+impl CscMatrix {
+    pub fn nnz(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Computes `Y = A_csc @ X` where `A` is `[nrows, ncols]` and `X` is `[ncols, k]`.
+    pub fn spmm(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
+        let xs = x.shape();
+        if xs.len() != 2 || xs[0] != self.ncols {
+            return Err(TensorError::ShapeMismatch(format!(
+                "CscMatrix::spmm expected X [{}, K], got {xs:?}",
+                self.ncols
+            )));
+        }
+        let k = xs[1];
+        let xh = x.to_f32_vec(ctx)?;
+        let mut out = vec![0.0f32; self.nrows * k];
+        for c in 0..self.ncols {
+            let x_row = &xh[c * k..(c + 1) * k];
+            for idx in self.col_ptr[c]..self.col_ptr[c + 1] {
+                let r = self.row_idx[idx];
+                let v = self.values[idx];
+                let y_row = &mut out[r * k..(r + 1) * k];
+                for j in 0..k {
+                    y_row[j] += v * x_row[j];
+                }
+            }
+        }
+        Tensor::from_f32(ctx, &[self.nrows as i64, k as i64], &out)
+    }
+}
+
+/// Block Sparse Row (`BSR`) matrix with dense `block_r x block_c` tiles for block-sparse
+/// attention & structured sparsity.
+#[derive(Debug, Clone)]
+pub struct BsrMatrix {
+    pub block_rows: usize,
+    pub block_cols: usize,
+    pub block_r: usize,
+    pub block_c: usize,
+    pub row_ptr: Vec<usize>,
+    pub col_idx: Vec<usize>,
+    /// Row-major packed dense blocks of length `num_blocks * block_r * block_c`.
+    pub blocks: Vec<f32>,
+}
+
+impl BsrMatrix {
+    pub fn new(
+        block_rows: usize,
+        block_cols: usize,
+        block_r: usize,
+        block_c: usize,
+        row_ptr: Vec<usize>,
+        col_idx: Vec<usize>,
+        blocks: Vec<f32>,
+    ) -> TensorResult<Self> {
+        if block_r == 0 || block_c == 0 || row_ptr.len() != block_rows + 1 {
+            return Err(TensorError::InvalidArgument("BsrMatrix: invalid block geometry"));
+        }
+        let num_blocks = col_idx.len();
+        if blocks.len() != num_blocks * block_r * block_c || row_ptr[block_rows] != num_blocks {
+            return Err(TensorError::ShapeMismatch(
+                "BsrMatrix: blocks/row_ptr length mismatch".into(),
+            ));
+        }
+        Ok(Self {
+            block_rows,
+            block_cols,
+            block_r,
+            block_c,
+            row_ptr,
+            col_idx,
+            blocks,
+        })
+    }
+
+    pub fn spmm(&self, ctx: &ComputeContext, x: &Tensor) -> TensorResult<Tensor> {
+        let nrows = self.block_rows * self.block_r;
+        let ncols = self.block_cols * self.block_c;
+        let xs = x.shape();
+        if xs.len() != 2 || xs[0] != ncols {
+            return Err(TensorError::ShapeMismatch(format!(
+                "BsrMatrix::spmm expected X [{ncols}, K], got {xs:?}"
+            )));
+        }
+        let k = xs[1];
+        if ctx.device().handle().kind == DeviceKind::CUDA {
+            let rp_i32: Vec<i32> = self.row_ptr.iter().map(|&v| v as i32).collect();
+            let ci_i32: Vec<i32> = self.col_idx.iter().map(|&v| v as i32).collect();
+            let rp_t = DenseTensor::from_slice::<i32>(ctx, &[rp_i32.len() as i64], &rp_i32)?;
+            let ci_t = DenseTensor::from_slice::<i32>(
+                ctx,
+                &[ci_i32.len().max(1) as i64],
+                if ci_i32.is_empty() { &[0i32][..] } else { &ci_i32 },
+            )?;
+            let blk_t = DenseTensor::from_f32_slice(
+                ctx,
+                &[self.blocks.len().max(1) as i64],
+                if self.blocks.is_empty() { &[0.0f32][..] } else { &self.blocks },
+            )?;
+            let out_d = DenseTensor::allocate(ctx, &[nrows as i64, k as i64], ScalarDType::F32)?;
+            let kern = ctx.get_or_compile_source(
+                "synop_l2_bsr_spmm_f32",
+                "synop_l2_bsr_spmm_f32",
+                KernelSpec::FMT_CUDA_NVRTC_SRC,
+                L2_SPARSE_GRAPH_CUDA_SRC.as_bytes(),
+            )?;
+            let total = nrows * k;
+            let bufs: [&dyn DeviceBuffer; 5] = [
+                rp_t.buffer(),
+                ci_t.buffer(),
+                blk_t.buffer(),
+                x.as_dense().buffer(),
+                out_d.buffer(),
+            ];
+            ctx.device()
+                .launch(
+                    ctx.stream().as_ref(),
+                    kern.as_ref(),
+                    &KernelArgs::new(
+                        LaunchGrid::new_1d(total.div_ceil(128) as u32, 128),
+                        &bufs,
+                        &[
+                            self.block_rows as u64,
+                            self.block_r as u64,
+                            self.block_c as u64,
+                            k as u64,
+                        ],
+                    ),
+                    &ctx.exec_ctx(),
+                )
+                .map_err(synop_compute::ComputeError::Hal)?;
+            return Ok(Tensor::from_dense(out_d));
+        }
+        let xh = x.to_f32_vec(ctx)?;
+        let mut out = vec![0.0f32; nrows * k];
+        let blk_size = self.block_r * self.block_c;
+
+        for br in 0..self.block_rows {
+            let r0 = br * self.block_r;
+            for b_idx in self.row_ptr[br]..self.row_ptr[br + 1] {
+                let bc = self.col_idx[b_idx];
+                let c0 = bc * self.block_c;
+                let blk = &self.blocks[b_idx * blk_size..(b_idx + 1) * blk_size];
+                for i in 0..self.block_r {
+                    let y_row = &mut out[(r0 + i) * k..(r0 + i + 1) * k];
+                    for j in 0..self.block_c {
+                        let a = blk[i * self.block_c + j];
+                        let x_row = &xh[(c0 + j) * k..(c0 + j + 1) * k];
+                        for col in 0..k {
+                            y_row[col] += a * x_row[col];
+                        }
+                    }
+                }
+            }
+        }
+        Tensor::from_f32(ctx, &[nrows as i64, k as i64], &out)
+    }
+}
+
+/// Reduction mode for segmented graph scatter aggregation (`scatter_reduce`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScatterReduceOp {
+    Sum,
+    Mean,
+    Max,
+    Min,
+}
+
+/// Segmented scatter-reduce over edge/source rows `[E, D]` into `[num_dst, D]` by `dst_indices`.
+pub fn scatter_reduce(
+    ctx: &ComputeContext,
+    src: &Tensor,
+    dst_indices: &[usize],
+    num_dst: usize,
+    op: ScatterReduceOp,
+) -> TensorResult<Tensor> {
+    let ss = src.shape();
+    if ss.len() != 2 || ss[0] != dst_indices.len() || num_dst == 0 {
+        return Err(TensorError::ShapeMismatch(
+            "scatter_reduce: expected src [E, D] matching dst_indices.len()".into(),
+        ));
+    }
+    let (e_cnt, d) = (ss[0], ss[1]);
+    if dst_indices.iter().any(|&dst| dst >= num_dst) {
+        return Err(TensorError::InvalidArgument("scatter_reduce: dst index out of bounds"));
+    }
+    if ctx.device().handle().kind == DeviceKind::CUDA {
+        let dst_i32: Vec<i32> = dst_indices.iter().map(|&v| v as i32).collect();
+        let dst_t = DenseTensor::from_slice::<i32>(
+            ctx,
+            &[dst_i32.len().max(1) as i64],
+            if dst_i32.is_empty() { &[0i32][..] } else { &dst_i32 },
+        )?;
+        let out_d = DenseTensor::allocate(ctx, &[num_dst as i64, d as i64], ScalarDType::F32)?;
+        let kern = ctx.get_or_compile_source(
+            "synop_l2_scatter_reduce_f32",
+            "synop_l2_scatter_reduce_f32",
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            L2_SPARSE_GRAPH_CUDA_SRC.as_bytes(),
+        )?;
+        let op_tag: u64 = match op {
+            ScatterReduceOp::Sum => 0,
+            ScatterReduceOp::Mean => 1,
+            ScatterReduceOp::Max => 2,
+            ScatterReduceOp::Min => 3,
+        };
+        let total = num_dst * d;
+        let bufs: [&dyn DeviceBuffer; 3] = [src.as_dense().buffer(), dst_t.buffer(), out_d.buffer()];
+        ctx.device()
+            .launch(
+                ctx.stream().as_ref(),
+                kern.as_ref(),
+                &KernelArgs::new(
+                    LaunchGrid::new_1d(total.div_ceil(128) as u32, 128),
+                    &bufs,
+                    &[e_cnt as u64, num_dst as u64, d as u64, op_tag],
+                ),
+                &ctx.exec_ctx(),
+            )
+            .map_err(synop_compute::ComputeError::Hal)?;
+        return Ok(Tensor::from_dense(out_d));
+    }
+    let sh = src.to_f32_vec(ctx)?;
+    let init = match op {
+        ScatterReduceOp::Sum | ScatterReduceOp::Mean => 0.0f32,
+        ScatterReduceOp::Max => f32::NEG_INFINITY,
+        ScatterReduceOp::Min => f32::INFINITY,
+    };
+    let mut out = vec![init; num_dst * d];
+    let mut counts = vec![0usize; num_dst];
+
+    for e in 0..e_cnt {
+        let dst = dst_indices[e];
+        if dst >= num_dst {
+            return Err(TensorError::InvalidArgument("scatter_reduce: dst index out of bounds"));
+        }
+        counts[dst] += 1;
+        let s_row = &sh[e * d..(e + 1) * d];
+        let o_row = &mut out[dst * d..(dst + 1) * d];
+        match op {
+            ScatterReduceOp::Sum | ScatterReduceOp::Mean => {
+                for j in 0..d {
+                    o_row[j] += s_row[j];
+                }
+            }
+            ScatterReduceOp::Max => {
+                for j in 0..d {
+                    if s_row[j] > o_row[j] {
+                        o_row[j] = s_row[j];
+                    }
+                }
+            }
+            ScatterReduceOp::Min => {
+                for j in 0..d {
+                    if s_row[j] < o_row[j] {
+                        o_row[j] = s_row[j];
+                    }
+                }
+            }
+        }
+    }
+
+    for dst in 0..num_dst {
+        let o_row = &mut out[dst * d..(dst + 1) * d];
+        if counts[dst] == 0 {
+            if matches!(op, ScatterReduceOp::Max | ScatterReduceOp::Min) {
+                o_row.fill(0.0);
+            }
+        } else if op == ScatterReduceOp::Mean {
+            let inv = 1.0 / (counts[dst] as f32);
+            for v in o_row.iter_mut() {
+                *v *= inv;
+            }
+        }
+    }
+
+    Tensor::from_f32(ctx, &[num_dst as i64, d as i64], &out)
+}
+
+/// Numerically stable per-destination-node edge softmax (`[E, H]` -> `[E, H]`),
+/// the core normalization primitive for GAT / GATv2 / GraphTransformer attention.
+pub fn scatter_softmax(
+    edge_logits: &[f32],
+    dst_indices: &[usize],
+    num_dst: usize,
+    num_heads: usize,
+) -> TensorResult<Vec<f32>> {
+    let e_cnt = dst_indices.len();
+    if edge_logits.len() != e_cnt * num_heads || num_dst == 0 || num_heads == 0 {
+        return Err(TensorError::ShapeMismatch(
+            "scatter_softmax: logits length mismatch".into(),
+        ));
+    }
+    let mut max_per_dst = vec![f64::NEG_INFINITY; num_dst * num_heads];
+    for e in 0..e_cnt {
+        let dst = dst_indices[e];
+        if dst >= num_dst {
+            return Err(TensorError::InvalidArgument("scatter_softmax: dst index out of bounds"));
+        }
+        for h in 0..num_heads {
+            let v = edge_logits[e * num_heads + h] as f64;
+            let slot = &mut max_per_dst[dst * num_heads + h];
+            if v > *slot {
+                *slot = v;
+            }
+        }
+    }
+    let mut exp_vals = vec![0.0f64; e_cnt * num_heads];
+    let mut sum_per_dst = vec![0.0f64; num_dst * num_heads];
+    for e in 0..e_cnt {
+        let dst = dst_indices[e];
+        for h in 0..num_heads {
+            let ex = (edge_logits[e * num_heads + h] as f64 - max_per_dst[dst * num_heads + h]).exp();
+            exp_vals[e * num_heads + h] = ex;
+            sum_per_dst[dst * num_heads + h] += ex;
+        }
+    }
+    let mut out = vec![0.0f32; e_cnt * num_heads];
+    for e in 0..e_cnt {
+        let dst = dst_indices[e];
+        for h in 0..num_heads {
+            let denom = sum_per_dst[dst * num_heads + h].max(1e-30);
+            out[e * num_heads + h] = (exp_vals[e * num_heads + h] / denom) as f32;
+        }
+    }
+    Ok(out)
+}
+
+/// PointNet++ capped-K ball query: for each query point, returns up to `max_samples` point
+/// indices within Euclidean `radius`, sorted by distance (pads remaining slots with the first
+/// matched neighbor or `usize::MAX` if no points fall in the ball).
+pub fn ball_query(
+    ctx: &ComputeContext,
+    points: &Tensor,
+    queries: &Tensor,
+    radius: f32,
+    max_samples: usize,
+) -> TensorResult<Vec<Vec<usize>>> {
+    if max_samples == 0 || radius < 0.0 {
+        return Err(TensorError::InvalidArgument("ball_query: invalid radius or max_samples"));
+    }
+    let sp = points.shape();
+    let sq = queries.shape();
+    if sp.len() != 2 || sq.len() != 2 || sp[1] != sq[1] {
+        return Err(TensorError::ShapeMismatch("ball_query: expected 2D [N,D] and [Q,D]".into()));
+    }
+    let (n, q) = (sp[0], sq[0]);
+    let r2 = radius * radius;
+    let dists = pairwise_l2_sq_matrix(ctx, queries, points)?;
+    let mut out = Vec::with_capacity(q);
+    for qi in 0..q {
+        let mut hits: Vec<(f32, usize)> = (0..n)
+            .filter_map(|pi| {
+                let d2 = dists[qi * n + pi];
+                if d2 <= r2 { Some((d2, pi)) } else { None }
+            })
+            .collect();
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let mut row = Vec::with_capacity(max_samples);
+        if hits.is_empty() {
+            row.resize(max_samples, usize::MAX);
+        } else {
+            let first = hits[0].1;
+            for &( _, pi ) in hits.iter().take(max_samples) {
+                row.push(pi);
+            }
+            while row.len() < max_samples {
+                row.push(first);
+            }
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
+/// Deterministic Farthest Point Sampling (FPS) over `[N, D]` coordinates, selecting `num_samples`
+/// maximally spread centroids starting from `start_idx`.
+pub fn farthest_point_sampling(
+    ctx: &ComputeContext,
+    points: &Tensor,
+    num_samples: usize,
+    start_idx: usize,
+) -> TensorResult<Vec<usize>> {
+    let sp = points.shape();
+    if sp.len() != 2 || num_samples == 0 || num_samples > sp[0] || start_idx >= sp[0] {
+        return Err(TensorError::InvalidArgument(
+            "farthest_point_sampling: invalid points shape, num_samples, or start_idx",
+        ));
+    }
+    let (n, d) = (sp[0], sp[1]);
+    let pv = points.to_f32_vec(ctx)?;
+    let mut selected = Vec::with_capacity(num_samples);
+    let mut min_dist = vec![f32::INFINITY; n];
+    let mut cur = start_idx;
+    for _ in 0..num_samples {
+        selected.push(cur);
+        let c_row = &pv[cur * d..(cur + 1) * d];
+        let mut best_next = cur;
+        let mut best_d2 = -1.0f32;
+        for i in 0..n {
+            let p_row = &pv[i * d..(i + 1) * d];
+            let mut d2 = 0.0f32;
+            for j in 0..d {
+                let diff = p_row[j] - c_row[j];
+                d2 += diff * diff;
+            }
+            if d2 < min_dist[i] {
+                min_dist[i] = d2;
+            }
+            if min_dist[i] > best_d2 {
+                best_d2 = min_dist[i];
+                best_next = i;
+            }
+        }
+        cur = best_next;
+    }
+    Ok(selected)
+}
+
+/// GPU-accelerated segmented edge softmax (`[E, H]` -> `[E, H]`) for GAT/GATv2/GraphTransformer.
+pub fn scatter_softmax_gpu(
+    ctx: &ComputeContext,
+    edge_logits: &Tensor,
+    dst_indices: &[usize],
+    num_dst: usize,
+) -> TensorResult<Tensor> {
+    let sh = edge_logits.shape();
+    if sh.len() != 2 || sh[0] != dst_indices.len() || num_dst == 0 {
+        return Err(TensorError::ShapeMismatch(
+            "scatter_softmax_gpu: expected edge_logits [E, H] matching dst_indices".into(),
+        ));
+    }
+    let (e_cnt, h) = (sh[0], sh[1]);
+    if ctx.device().handle().kind != DeviceKind::CUDA {
+        let host = edge_logits.to_f32_vec(ctx)?;
+        let out = scatter_softmax(&host, dst_indices, num_dst, h)?;
+        return Tensor::from_f32(ctx, &[e_cnt as i64, h as i64], &out);
+    }
+    let dst_i32: Vec<i32> = dst_indices.iter().map(|&v| v as i32).collect();
+    let dst_t = DenseTensor::from_slice::<i32>(
+        ctx,
+        &[dst_i32.len().max(1) as i64],
+        if dst_i32.is_empty() { &[0i32][..] } else { &dst_i32 },
+    )?;
+    let out_d = DenseTensor::allocate(ctx, &[e_cnt as i64, h as i64], ScalarDType::F32)?;
+    let kern = ctx.get_or_compile_source(
+        "synop_l2_scatter_softmax_f32",
+        "synop_l2_scatter_softmax_f32",
+        KernelSpec::FMT_CUDA_NVRTC_SRC,
+        L2_SPARSE_GRAPH_CUDA_SRC.as_bytes(),
+    )?;
+    let total = e_cnt * h;
+    let bufs: [&dyn DeviceBuffer; 3] = [edge_logits.as_dense().buffer(), dst_t.buffer(), out_d.buffer()];
+    ctx.device()
+        .launch(
+            ctx.stream().as_ref(),
+            kern.as_ref(),
+            &KernelArgs::new(
+                LaunchGrid::new_1d(total.div_ceil(128) as u32, 128),
+                &bufs,
+                &[e_cnt as u64, num_dst as u64, h as u64],
+            ),
+            &ctx.exec_ctx(),
+        )
+        .map_err(synop_compute::ComputeError::Hal)?;
+    Ok(Tensor::from_dense(out_d))
+}
+
+const L2_SPARSE_GRAPH_CUDA_SRC: &str = r#"
+extern "C" {
+
+// D4-a: BSR Block-Sparse Row SpMM on GPU VRAM
+__global__ void synop_l2_bsr_spmm_f32(
+    const int* __restrict__ row_ptr,
+    const int* __restrict__ col_idx,
+    const float* __restrict__ blocks,
+    const float* __restrict__ x,
+    float* __restrict__ out,
+    unsigned long long block_rows,
+    unsigned long long block_r,
+    unsigned long long block_c,
+    unsigned long long k
+) {
+    unsigned long long tid = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long nrows = block_rows * block_r;
+    if (tid >= nrows * k) return;
+    unsigned long long row = tid / k;
+    unsigned long long col = tid % k;
+    unsigned long long br = row / block_r;
+    unsigned long long bi = row % block_r;
+    unsigned long long blk_size = block_r * block_c;
+    float acc = 0.0f;
+    int start = row_ptr[br];
+    int end = row_ptr[br + 1];
+    for (int b_idx = start; b_idx < end; ++b_idx) {
+        unsigned long long bc = (unsigned long long)col_idx[b_idx];
+        unsigned long long c0 = bc * block_c;
+        const float* blk = blocks + (unsigned long long)b_idx * blk_size + bi * block_c;
+        for (unsigned long long j = 0ULL; j < block_c; ++j) {
+            acc = fmaf(blk[j], x[(c0 + j) * k + col], acc);
+        }
+    }
+    out[tid] = acc;
+}
+
+// D4-b: Deterministic Segmented Scatter-Reduce (0=Sum, 1=Mean, 2=Max, 3=Min) on GPU VRAM
+__global__ void synop_l2_scatter_reduce_f32(
+    const float* __restrict__ src,
+    const int* __restrict__ dst_idx,
+    float* __restrict__ out,
+    unsigned long long e_cnt,
+    unsigned long long num_dst,
+    unsigned long long d,
+    unsigned long long op_tag
+) {
+    unsigned long long tid = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= num_dst * d) return;
+    unsigned long long dst = tid / d;
+    unsigned long long feat = tid % d;
+    float acc = (op_tag == 2ULL) ? -1.0e38f : ((op_tag == 3ULL) ? 1.0e38f : 0.0f);
+    unsigned int cnt = 0u;
+    for (unsigned long long e = 0ULL; e < e_cnt; ++e) {
+        if ((unsigned long long)dst_idx[e] == dst) {
+            float v = src[e * d + feat];
+            if (op_tag == 0ULL || op_tag == 1ULL) {
+                acc += v;
+            } else if (op_tag == 2ULL) {
+                if (v > acc) acc = v;
+            } else {
+                if (v < acc) acc = v;
+            }
+            cnt += 1u;
+        }
+    }
+    if (cnt == 0u) {
+        out[tid] = 0.0f;
+    } else if (op_tag == 1ULL) {
+        out[tid] = acc / (float)cnt;
+    } else {
+        out[tid] = acc;
+    }
+}
+
+// D4-c: Numerically Stable Segmented Scatter-Softmax on GPU VRAM
+__global__ void synop_l2_scatter_softmax_f32(
+    const float* __restrict__ logits,
+    const int* __restrict__ dst_idx,
+    float* __restrict__ out,
+    unsigned long long e_cnt,
+    unsigned long long num_dst,
+    unsigned long long num_heads
+) {
+    unsigned long long tid = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= e_cnt * num_heads) return;
+    unsigned long long e = tid / num_heads;
+    unsigned long long h = tid % num_heads;
+    int target = dst_idx[e];
+    double max_v = -1.0e300;
+    for (unsigned long long i = 0ULL; i < e_cnt; ++i) {
+        if (dst_idx[i] == target) {
+            double v = (double)logits[i * num_heads + h];
+            if (v > max_v) max_v = v;
+        }
+    }
+    double denom = 0.0;
+    for (unsigned long long i = 0ULL; i < e_cnt; ++i) {
+        if (dst_idx[i] == target) {
+            denom += exp((double)logits[i * num_heads + h] - max_v);
+        }
+    }
+    double num = exp((double)logits[tid] - max_v);
+    out[tid] = (float)(num / (denom > 1.0e-30 ? denom : 1.0e-30));
+}
+
+} // extern "C"
+"#;

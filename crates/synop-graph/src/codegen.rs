@@ -577,7 +577,8 @@ fn emit_cuda_ptx_source(
     let fp = region.structural_fingerprint();
     let entry = format!("synop_ptx_{fp:016x}");
     let mut s = String::with_capacity(1024);
-    let _ = writeln!(s, ".version 8.0\n.target sm_{sm_arch}\n.address_size 64\n");
+    let ptx_ver = if sm_arch >= 100 { "8.7" } else { "8.0" };
+    let _ = writeln!(s, ".version {ptx_ver}\n.target sm_{sm_arch}\n.address_size 64\n");
     let _ = write!(s, ".visible .entry {entry}(\n");
     for i in 0..region.external_inputs.len() {
         let _ = writeln!(s, "\t.param .u64 p_in{i},");

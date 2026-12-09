@@ -42,13 +42,16 @@ pub use precision::{
     QuantRecipePreset, ScalingType, SurrogateKind,
 };
 pub use recipe::{
-    ArchitectureRegistry, BuiltArchitecture, CausalGqaDecoderRecipe, DeepSeekMlaRecipe,
-    DeepSeekV4Recipe, DiffusionFlowDiTRecipe, DiffusionGemmaRecipe, FrontierCompositeLayer,
-    FrontierCompositeStack, HNetRecipe, HfConfig, HybridSsmRecipe, KimiK3Recipe, LLaDARecipe,
+    AelifNeuromorphicRecipe, ArchitectureRegistry, BuiltArchitecture, CausalGqaDecoderRecipe,
+    ConformerAudioRecipe, ConvNeXtVisionRecipe, DeepSeekMlaRecipe, DeepSeekV4Recipe,
+    DiffusionFlowDiTRecipe, DiffusionGemmaRecipe, Fno2dPdeRecipe, FrontierCompositeLayer,
+    FrontierCompositeStack, GaussianSplatting3dRecipe, GraphTransformerGpsRecipe, HNetRecipe,
+    HfConfig, HybridSsmRecipe, InstantNgpNerfRecipe, KimiK3Recipe, LLaDARecipe,
     LinearAttentionHybridRecipe, LoopedTransformerRecipe, MiniMaxM4Msa2Recipe,
     ModelArchitectureRecipe, MultilingualEncDecRecipe, MultilingualEncoderRecipe,
     MultimodalVlmRecipe, NemotronLatentMoeRecipe, PhysicalVlaRecipe, Qwen4FrontierRecipe,
-    RaonHelmertMhcRecipe, TiDARRecipe, WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
+    RaonHelmertMhcRecipe, RnntConformerAsrRecipe, SpikformerRecipe, TiDARRecipe, TttTitansRecipe,
+    WeightKeyMapper, WeightKeyRule, WorldModelRecipe,
 };
 pub use runtime::{BoundModelRuntime, ModelExecutor};
 pub use state::{

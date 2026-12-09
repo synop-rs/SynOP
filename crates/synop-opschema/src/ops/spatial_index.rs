@@ -17,6 +17,9 @@ pub mod opcodes {
     pub const BALL_QUERY: OpCode = OpCode(0x0701);
     pub const FPS: OpCode = OpCode(0x0702);
     pub const VOXEL_HASH: OpCode = OpCode(0x0703);
+    pub const GAUSSIAN_SPLAT_RASTERIZE: OpCode = OpCode(0x0704);
+    pub const HASH_GRID_ENCODE: OpCode = OpCode(0x0705);
+    pub const NERF_VOLUME_RENDER: OpCode = OpCode(0x0706);
 }
 
 #[repr(u8)]
@@ -128,6 +131,78 @@ impl SpatialIndexMetaRule {
             ))?;
         }
         Ok(())
+    }
+
+    /// 3D Gaussian Splatting rasterizer: enforces FP32 2D means & conics (`GATE-07`).
+    pub fn infer_gaussian_splat_rasterize(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let means2d = *ctx.input(0)?;
+        let dt = means2d.as_dense_dtype().ok_or(OpSchemaError::UnsupportedDType {
+            opcode: ctx.opcode,
+            format: means2d.format,
+        })?;
+        FiveAxisNumericPolicy::SPATIAL_FP32_COORD.validate_coord_dtype(ctx.opcode, 0, dt)?;
+        let h = SymDim::concrete(ctx.attr_i64_or("height", 16)?)?;
+        let w = SymDim::concrete(ctx.attr_i64_or("width", 16)?)?;
+        let c3 = SymDim::concrete(3)?;
+        ctx.push_output(TensorMetaSpec::dense(
+            TensorShapeSpec::from_slice(&[h, w, c3])?,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))?;
+        ctx.push_output(TensorMetaSpec::dense(
+            TensorShapeSpec::from_slice(&[h, w])?,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))
+    }
+
+    /// Instant-NGP Multi-Resolution HashGrid encoding: enforces FP32 3D coordinates (`GATE-07`).
+    pub fn infer_hash_grid_encode(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let coords = *ctx.input(0)?;
+        if coords.shape.rank() != 2 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 2,
+                actual: coords.shape.rank(),
+            });
+        }
+        let dt = coords.as_dense_dtype().ok_or(OpSchemaError::UnsupportedDType {
+            opcode: ctx.opcode,
+            format: coords.format,
+        })?;
+        FiveAxisNumericPolicy::SPATIAL_FP32_COORD.validate_coord_dtype(ctx.opcode, 0, dt)?;
+        let out_dim = SymDim::concrete(ctx.attr_i64_or("out_dim", 16)?)?;
+        ctx.push_output(TensorMetaSpec::dense(
+            TensorShapeSpec::from_slice(&[coords.shape.dims[0], out_dim])?,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))
+    }
+
+    /// NeRF emission-absorption volumetric ray rendering: `(sigmas [R,S], rgbs [R,S,3]) -> (rgb [R,3], depth [R])`.
+    pub fn infer_nerf_volume_render(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let sigmas = *ctx.input(0)?;
+        if sigmas.shape.rank() != 2 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 2,
+                actual: sigmas.shape.rank(),
+            });
+        }
+        let dt = sigmas.as_dense_dtype().ok_or(OpSchemaError::UnsupportedDType {
+            opcode: ctx.opcode,
+            format: sigmas.format,
+        })?;
+        FiveAxisNumericPolicy::SPATIAL_FP32_COORD.validate_coord_dtype(ctx.opcode, 0, dt)?;
+        let c3 = SymDim::concrete(3)?;
+        ctx.push_output(TensorMetaSpec::dense(
+            TensorShapeSpec::from_slice(&[sigmas.shape.dims[0], c3])?,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))?;
+        ctx.push_output(TensorMetaSpec::dense(
+            TensorShapeSpec::from_slice(&[sigmas.shape.dims[0]])?,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))
     }
 }
 

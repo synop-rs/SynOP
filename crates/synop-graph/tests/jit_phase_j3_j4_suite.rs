@@ -430,3 +430,271 @@ fn j4_looped_graph_runner_fixed_point_convergence_ouro_style() {
         max_abs_diff(&report.final_state, &expected)
     );
 }
+
+#[test]
+fn j3_live_gpu_cuda_c_and_ptx_codegen_execution_parity() {
+    let gpu_ctx = match synop_hal::CudaDevice::open_device(0) {
+        Ok(dev) => ComputeContext::cuda(dev, 1024 * 1024).expect("ComputeContext::cuda"),
+        Err(_) => {
+            println!("[Phase J3 Live GPU Codegen] Skipped (no CUDA GPU visible)");
+            return;
+        }
+    };
+    let cpu_ctx = ComputeContext::cpu(2).unwrap();
+    let sm = gpu_ctx.device().capabilities().arch_profile().sm_arch;
+    let reg = CodegenRegistry::global();
+
+    // 1. Elementwise1D fused region: compare Native x86_64 AVX2 JIT vs Live GPU CudaC (NVRTC) AND Live GPU CudaPtx!
+    let n = 1024usize;
+    let mut gb1 = GraphBuilder::new();
+    let a = gb1.input(&[n as i64], ScalarDType::F32).unwrap();
+    let b = gb1.input(&[n as i64], ScalarDType::F32).unwrap();
+    let c = gb1.input(&[n as i64], ScalarDType::F32).unwrap();
+    let m = gb1.mul(a, b).unwrap();
+    let fma = gb1.add(m, c).unwrap();
+    let r = gb1.activation(fma, ActivationOp::Relu).unwrap();
+    let cl = gb1.clamp(r, 0.0, 5.0).unwrap();
+    gb1.set_outputs(&[cl]);
+    let mut g1 = gb1.build().unwrap();
+    optimize_graph_general(&mut g1, FusionPolicy::default());
+    let region1 = g1
+        .nodes
+        .iter()
+        .find_map(|nd| match &nd.op {
+            IrOp::FusedRegion { region } if nd.alive => Some(region.as_ref().clone()),
+            _ => None,
+        })
+        .expect("fused elementwise1d");
+
+    let va = det_vec(n, 701, -2.0, 2.0);
+    let vb = det_vec(n, 702, -2.0, 2.0);
+    let vc = det_vec(n, 703, -1.0, 2.0);
+    let cpu_exec = GraphExecutor::compile_jit(Arc::clone(&cpu_ctx), g1.clone(), FusionPolicy::default()).unwrap();
+    cpu_exec.set_input_f32(0, &va).unwrap();
+    cpu_exec.set_input_f32(1, &vb).unwrap();
+    cpu_exec.set_input_f32(2, &vc).unwrap();
+    cpu_exec.execute().unwrap();
+    let ref_out = cpu_exec.read_output_f32(0).unwrap();
+
+    let da = DenseTensor::from_f32_slice(&gpu_ctx, &[n as i64], &va).unwrap();
+    let db = DenseTensor::from_f32_slice(&gpu_ctx, &[n as i64], &vb).unwrap();
+    let dc = DenseTensor::from_f32_slice(&gpu_ctx, &[n as i64], &vc).unwrap();
+
+    // 1a. Live GPU CudaC via NVRTC
+    let art_cu = reg.emit(&region1, CodegenTarget::CudaC { sm_arch: sm }, None).unwrap();
+    let k_cu = gpu_ctx
+        .device()
+        .compile_kernel(&KernelSpec::new(
+            &art_cu.entry_point,
+            &art_cu.entry_point,
+            DeviceKind::CUDA,
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            &art_cu.payload,
+        ))
+        .expect("NVRTC compile of emitted CudaC failed");
+    let d_out_cu = DenseTensor::zeros_f32(&gpu_ctx, &[n as i64]).unwrap();
+    let grid_1d = LaunchGrid::new_1d(n.div_ceil(256) as u32, 256);
+    let bufs_cu: [&dyn synop_hal::DeviceBuffer; 4] = [da.buffer(), db.buffer(), dc.buffer(), d_out_cu.buffer()];
+    gpu_ctx
+        .device()
+        .launch(
+            gpu_ctx.stream().as_ref(),
+            k_cu.as_ref(),
+            &KernelArgs::new(grid_1d, &bufs_cu, &[n as u64, 1u64]),
+            &ExecutionContext::default(),
+        )
+        .expect("launch emitted CudaC failed");
+    let gpu_cu_out = d_out_cu.to_vec::<f32>(&gpu_ctx).unwrap();
+    let diff_cu = max_abs_diff(&ref_out, &gpu_cu_out);
+    assert!(diff_cu < 1e-5, "SM{sm} CudaC elementwise mismatch: {diff_cu:e}");
+
+    // 1b. Live GPU CudaPtx direct cuModuleLoadDataEx (zero NVRTC!)
+    let art_ptx = reg.emit(&region1, CodegenTarget::CudaPtx { sm_arch: sm }, None).unwrap();
+    let k_ptx = gpu_ctx
+        .device()
+        .compile_kernel(&KernelSpec::new(
+            &art_ptx.entry_point,
+            &art_ptx.entry_point,
+            DeviceKind::CUDA,
+            KernelSpec::FMT_CUDA_PTX,
+            &art_ptx.payload,
+        ))
+        .expect("cuModuleLoadDataEx of emitted CudaPtx failed");
+    let d_out_ptx = DenseTensor::zeros_f32(&gpu_ctx, &[n as i64]).unwrap();
+    let bufs_ptx: [&dyn synop_hal::DeviceBuffer; 4] = [da.buffer(), db.buffer(), dc.buffer(), d_out_ptx.buffer()];
+    gpu_ctx
+        .device()
+        .launch(
+            gpu_ctx.stream().as_ref(),
+            k_ptx.as_ref(),
+            &KernelArgs::new(grid_1d, &bufs_ptx, &[n as u64]),
+            &ExecutionContext::default(),
+        )
+        .expect("launch emitted CudaPtx failed");
+    let gpu_ptx_out = d_out_ptx.to_vec::<f32>(&gpu_ctx).unwrap();
+    let diff_ptx = max_abs_diff(&ref_out, &gpu_ptx_out);
+    assert!(diff_ptx < 1e-5, "SM{sm} CudaPtx elementwise mismatch: {diff_ptx:e}");
+
+    // 2. Multi-Output RowRmsNormFused (Pass 1 + block warp reduction + Pass 2) Live GPU CudaC!
+    let (rows, cols) = (17usize, 96usize);
+    let mut gb2 = GraphBuilder::new();
+    let x = gb2.input(&[rows as i64, cols as i64], ScalarDType::F32).unwrap();
+    let y = gb2.input(&[rows as i64, cols as i64], ScalarDType::F32).unwrap();
+    let w = gb2.input(&[cols as i64], ScalarDType::F32).unwrap();
+    let sum_xy = gb2.add(x, y).unwrap();
+    let rn = gb2.rmsnorm(sum_xy, w, 1e-5).unwrap();
+    let act = gb2.activation(rn, ActivationOp::Silu).unwrap();
+    gb2.set_outputs(&[sum_xy, act]);
+    let mut g2 = gb2.build().unwrap();
+    optimize_graph_general(&mut g2, FusionPolicy::default());
+    let region2 = g2
+        .nodes
+        .iter()
+        .find_map(|nd| match &nd.op {
+            IrOp::FusedRegion { region } if nd.alive => Some(region.as_ref().clone()),
+            _ => None,
+        })
+        .expect("fused RowRmsNormFused");
+
+    let vx = det_vec(rows * cols, 711, -1.5, 1.5);
+    let vy = det_vec(rows * cols, 712, -1.5, 1.5);
+    let vw = det_vec(cols, 713, 0.5, 1.5);
+    let cpu_exec2 = GraphExecutor::compile_jit(Arc::clone(&cpu_ctx), g2, FusionPolicy::default()).unwrap();
+    cpu_exec2.set_input_f32(0, &vx).unwrap();
+    cpu_exec2.set_input_f32(1, &vy).unwrap();
+    cpu_exec2.set_input_f32(2, &vw).unwrap();
+    cpu_exec2.execute().unwrap();
+    let ref2 = [
+        cpu_exec2.read_output_f32(0).unwrap(),
+        cpu_exec2.read_output_f32(1).unwrap(),
+    ];
+
+    let art_rms = reg.emit(&region2, CodegenTarget::CudaC { sm_arch: sm }, None).unwrap();
+    let k_rms = gpu_ctx
+        .device()
+        .compile_kernel(&KernelSpec::new(
+            &art_rms.entry_point,
+            &art_rms.entry_point,
+            DeviceKind::CUDA,
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            &art_rms.payload,
+        ))
+        .expect("NVRTC compile of RowRmsNormFused failed");
+    let dx = DenseTensor::from_f32_slice(&gpu_ctx, &[rows as i64, cols as i64], &vx).unwrap();
+    let dy = DenseTensor::from_f32_slice(&gpu_ctx, &[rows as i64, cols as i64], &vy).unwrap();
+    let dw = DenseTensor::from_f32_slice(&gpu_ctx, &[cols as i64], &vw).unwrap();
+    let do0 = DenseTensor::zeros_f32(&gpu_ctx, &[rows as i64, cols as i64]).unwrap();
+    let do1 = DenseTensor::zeros_f32(&gpu_ctx, &[rows as i64, cols as i64]).unwrap();
+    let grid_2d = LaunchGrid::new_1d(rows as u32, 128);
+    let bufs_rms: [&dyn synop_hal::DeviceBuffer; 5] =
+        [dx.buffer(), dy.buffer(), dw.buffer(), do0.buffer(), do1.buffer()];
+    gpu_ctx
+        .device()
+        .launch(
+            gpu_ctx.stream().as_ref(),
+            k_rms.as_ref(),
+            &KernelArgs::new(grid_2d, &bufs_rms, &[rows as u64, cols as u64]),
+            &ExecutionContext::default(),
+        )
+        .expect("launch RowRmsNormFused failed");
+    let diff_o0 = max_abs_diff(&ref2[0], &do0.to_vec::<f32>(&gpu_ctx).unwrap());
+    let diff_o1 = max_abs_diff(&ref2[1], &do1.to_vec::<f32>(&gpu_ctx).unwrap());
+    assert!(diff_o0 < 1e-5 && diff_o1 < 1e-5, "SM{sm} RowRmsNormFused mismatch: {diff_o0:e}, {diff_o1:e}");
+    println!(
+        "[Phase J3 Live SM{sm} GPU Codegen] CudaC(1D) diff={diff_cu:e} | CudaPtx(1D direct) diff={diff_ptx:e} | CudaC(RowRmsNormFused 2-out) diff=({diff_o0:e}, {diff_o1:e}) OK"
+    );
+}
+
+#[test]
+fn j4_live_gpu_synpaot3_reload_and_zero_recompile_dynamic_rows() {
+    let gpu_ctx = match synop_hal::CudaDevice::open_device(0) {
+        Ok(dev) => ComputeContext::cuda(dev, 1024 * 1024).expect("ComputeContext::cuda"),
+        Err(_) => {
+            println!("[Phase J4 A3 Live GPU SYNPAOT3] Skipped (no CUDA GPU visible)");
+            return;
+        }
+    };
+    let cpu_ctx = ComputeContext::cpu(2).unwrap();
+    let sm = gpu_ctx.device().capabilities().arch_profile().sm_arch;
+    let cols = 64usize;
+
+    // Build a 2D fused graph (Add -> RmsNorm -> Silu), promote through Tier 0 -> 1 -> 2 -> Tier 3 SYNPAOT3
+    let mut gb = GraphBuilder::new();
+    let x = gb.input(&[8, cols as i64], ScalarDType::F32).unwrap();
+    let w = gb.input(&[cols as i64], ScalarDType::F32).unwrap();
+    let rn = gb.rmsnorm(x, w, 1e-5).unwrap();
+    let act = gb.activation(rn, ActivationOp::Silu).unwrap();
+    gb.set_outputs(&[act]);
+    let graph = gb.build().unwrap();
+
+    let mut engine = TieredJitEngine::new(Arc::clone(&cpu_ctx), graph, FusionPolicy::default(), 1, 2).unwrap();
+    let vx8 = det_vec(8 * cols, 801, -1.5, 1.5);
+    let vw = det_vec(cols, 802, 0.5, 1.5);
+    let _ = engine.run_f32(&[&vx8, &vw]).unwrap(); // Tier 0 -> Tier 1
+    let _ = engine.run_f32(&[&vx8, &vw]).unwrap(); // Tier 1 -> Tier 2 (emits CudaC + others)
+    assert_eq!(engine.current_tier(), JitTier::Tier2SpecializedCached);
+
+    // Freeze to SYNPAOT3 binary bundle & reload into fresh engine
+    let bundle = engine.freeze_to_aot_v3_bytes().unwrap();
+    let reloaded = TieredJitEngine::load_frozen_aot_v3(Arc::clone(&cpu_ctx), &bundle).unwrap();
+    assert_eq!(reloaded.current_tier(), JitTier::Tier3AotFrozen);
+
+    // Extract the frozen CudaC artifact directly from reloaded SYNPAOT3 bundle & compile ONCE on GPU!
+    let cuda_art = reloaded
+        .artifacts()
+        .iter()
+        .find(|a| matches!(a.target, CodegenTarget::CudaC { .. }))
+        .expect("SYNPAOT3 bundle must contain pre-emitted CudaC artifact");
+    let gpu_kernel = gpu_ctx
+        .device()
+        .compile_kernel(&KernelSpec::new(
+            &cuda_art.entry_point,
+            &cuda_art.entry_point,
+            DeviceKind::CUDA,
+            KernelSpec::FMT_CUDA_NVRTC_SRC,
+            &cuda_art.payload,
+        ))
+        .expect("compile frozen SYNPAOT3 CudaC artifact on live GPU");
+
+    // Run 0-recompile across 4 dynamic leading row counts on the live CUDA stream!
+    let dw = DenseTensor::from_f32_slice(&gpu_ctx, &[cols as i64], &vw).unwrap();
+    let mut worst_err = 0.0f32;
+    for &dyn_rows in &[7usize, 19, 64, 131] {
+        let vx = det_vec(dyn_rows * cols, 810 + dyn_rows as u64, -1.5, 1.5);
+        let dx = DenseTensor::from_f32_slice(&gpu_ctx, &[dyn_rows as i64, cols as i64], &vx).unwrap();
+        let dout = DenseTensor::zeros_f32(&gpu_ctx, &[dyn_rows as i64, cols as i64]).unwrap();
+        let bufs: [&dyn synop_hal::DeviceBuffer; 3] = [dx.buffer(), dw.buffer(), dout.buffer()];
+        gpu_ctx
+            .device()
+            .launch(
+                gpu_ctx.stream().as_ref(),
+                gpu_kernel.as_ref(),
+                &KernelArgs::new(
+                    LaunchGrid::new_1d(dyn_rows as u32, 64),
+                    &bufs,
+                    &[dyn_rows as u64, cols as u64],
+                ),
+                &ExecutionContext::default(),
+            )
+            .expect("launch frozen SYNPAOT3 GPU kernel");
+        let gpu_y = dout.to_vec::<f32>(&gpu_ctx).unwrap();
+
+        // Exact scalar CPU oracle for dynamic rows
+        let mut ref_y = vec![0.0f32; dyn_rows * cols];
+        for r in 0..dyn_rows {
+            let row = &vx[r * cols..(r + 1) * cols];
+            let ms: f32 = row.iter().map(|v| v * v).sum::<f32>() / (cols as f32);
+            let rstd = 1.0f32 / (ms + 1e-5).sqrt();
+            for c in 0..cols {
+                let z = row[c] * rstd * vw[c];
+                ref_y[r * cols + c] = z / (1.0 + (-z).exp());
+            }
+        }
+        let err = max_abs_diff(&ref_y, &gpu_y);
+        worst_err = worst_err.max(err);
+        assert!(err < 1e-5, "A3 SYNPAOT3 dynamic rows={dyn_rows} mismatch: {err:e}");
+    }
+    println!(
+        "[Debt A3 Live SM{sm} GPU SYNPAOT3] Frozen Reload + 0-Recompile Dynamic Rows [7,19,64,131] worst_err={worst_err:e} OK"
+    );
+}

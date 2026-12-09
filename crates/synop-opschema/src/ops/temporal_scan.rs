@@ -16,6 +16,7 @@ pub mod opcodes {
     pub const ASSOCIATIVE_SCAN: OpCode = OpCode(0x0B01);
     pub const TTT_INNER_STEP: OpCode = OpCode(0x0B02);
     pub const DP_SEMIRING_SCAN: OpCode = OpCode(0x0B03);
+    pub const RNNT_LOSS: OpCode = OpCode(0x0B04);
 }
 
 #[repr(u8)]
@@ -120,6 +121,27 @@ impl TemporalScanMetaRule {
             ))?;
         }
         Ok(())
+    }
+
+    /// RNN-T 2D log-semiring loss: `logits [B, T, U, V]` -> `(scalar_loss [], grad_logits [B, T, U, V])`.
+    pub fn infer_rnnt_loss(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let logits = *ctx.input(0)?;
+        if logits.shape.rank() != 4 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 4,
+                actual: logits.shape.rank(),
+            });
+        }
+        ctx.push_output(TensorMetaSpec::dense(
+            TensorShapeSpec::from_slice(&[])?,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))?;
+        ctx.push_output(TensorMetaSpec::dense(
+            logits.shape,
+            ScalarDType::F32,
+            LayoutContract::Contiguous,
+        ))
     }
 }
 

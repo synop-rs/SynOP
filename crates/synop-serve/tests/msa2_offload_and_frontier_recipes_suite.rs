@@ -163,7 +163,7 @@ fn l5_frontier_speculative_bridge_mtp_dflash_dspark_gpu() {
 fn l4_all_6_frontier_recipes_live_execution_gpu() {
     let (ctx, is_gpu) = active_ctx();
     let reg = ArchitectureRegistry::with_builtin_recipes();
-    assert_eq!(reg.recipe_count(), 21);
+    assert_eq!(reg.recipe_count(), 31);
 
     let mut rng = SplitMix64::new(808);
     let x_data = rng.normal_vec(1 * 8 * 32, 0.4);

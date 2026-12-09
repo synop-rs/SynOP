@@ -55,7 +55,7 @@ package "synop-hal::pal (Single OS Firewall — 11 Modules = 13-Row Matrix, Only
   package "Core Execution, Memory, Loader & IPC (Rows 1-8)" #FFFBEB {
     component "pal::FutexWord\n(Linux futex | Win WaitOnAddress |\nmacOS ulock — SyncBarrier Backing)" as P_FUT
     component "pal::TopologyAndPin\n(Linux sched_setaffinity + sysfs |\nWin SetThreadGroupAffinity >64c |\nmacOS pthread_set_qos_class P/E-Core)" as P_PIN
-    component "pal::MemoryAndMmap\n(2 MiB THP + Apple 128B / x86 64B Align |\nWin 64b LARGE_INTEGER + UTF-16 CreateFileW | UMA)" as P_MEM
+    component "pal::MemoryAndMmap\n(os_page_size() Runtime Query | 2 MiB THP + Apple 128B / x86 64B Align |\nWin 64b LARGE_INTEGER + UTF-16 CreateFileW | UMA)" as P_MEM
     component "pal::JitCodeBuffer\n(W^X RAII: mprotect | VirtualProtect |\nmacOS MAP_JIT + pthread_jit_write_protect_np + icache)" as P_JIT
     component "pal::DynamicLib\n(Win SYSTEM32 Driver & DLL_LOAD_DIR Sidecar [Zero PATH] |\nLinux $ORIGIN | macOS @loader_path &\n-weak_framework Metal* + include_bytes! MSL)" as P_LIB
     component "pal::SharedMemIpc & HandleTransfer\n(SHM + GPU VMM IPC: pidfd_open/getfd or SCM_RIGHTS |\nWin DuplicateHandle / NT Handle | MNNVL Fabric)" as P_IPC

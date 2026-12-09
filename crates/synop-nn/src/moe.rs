@@ -220,10 +220,10 @@ impl MoeTokenProjector for LatentBottleneckProjector {
         v
     }
     fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
-        let mut v = self.w_down.named_parameters(&format!("{prefix}.w_down"));
-        v.extend(self.w_up.named_parameters(&format!("{prefix}.w_up")));
+        let mut v = self.w_down.named_parameters(&join_param_path(prefix, "w_down"));
+        v.extend(self.w_up.named_parameters(&join_param_path(prefix, "w_up")));
         if let Some(ref n) = self.latent_norm {
-            v.extend(n.named_parameters(&format!("{prefix}.latent_norm")));
+            v.extend(n.named_parameters(&join_param_path(prefix, "latent_norm")));
         }
         v
     }

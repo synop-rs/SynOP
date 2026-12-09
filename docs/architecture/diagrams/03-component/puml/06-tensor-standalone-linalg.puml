@@ -23,7 +23,7 @@ package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd
     component "TensorHandleAndMeta\n(InlineShapeStrides [<=5D Inline | >5D Box<[i64]>]\n1B LayoutFlags(u8) | TensorMeta <= 128B (const_assert!)\nConcrete i64 Dims Only [8B SymDim in 04/09 IR]\nFully-Init Invariant | Optional 4B ShardingSpecId\nZero synop-nn / AutogradMeta / PyObjectSlot)" as TMETA
     component "ZeroCopyViewEngine\n(transpose / permute / reshape / slice / narrow / broadcast\ncollapse_dims(exclude_dim) [dims==0 Guard] |\n0->i64::MAX Physical Dim Preservation | GQA Broadcast)" as TVIEW
     component "QuantLayoutDescriptor & SlicePolicy\n(Logical Shape (M, K) — Zero K_multiplier=2 Hack\nBlock-Aligned 0-Copy Slices | Reject Unaligned (lazy_dequant)\nHardware Swizzle Layout Delegated to 04/HAL)" as QSLICE
-    component "SparseTensor, CsrMatrix Device Cache & SparseSpatialBackend SPI\n(Open SparseSpatialBackendRegistry [Cpu / Cuda / OOT] — 0 ctx.cuda_device() Branches\n1x-Upload Per-DeviceHandle CsrDeviceBuffers Cache [to_device / ensure_device_buffers]\nL1 get_or_compile_source NVRTC CSR-SpMM/SDDMM | Dual CSR/CSC / COO / BCSR / Voxel3D)" as SPARSE
+    component "SparseTensor, Csr/Csc/BsrMatrix & SparseSpatialBackend SPI\n(Open SparseSpatialBackendRegistry [Cpu / Cuda / OOT] — 0 ctx.cuda_device() Branches\n1x-Upload Device-Resident CsrMatrix + CscMatrix + BsrMatrix::spmm (NVRTC CUDA)\nGPU scatter_reduce (Sum/Mean/Max/Min) & scatter_softmax_gpu | ball_query & farthest_point_sampling)" as SPARSE
     TMETA --> TVIEW
     TVIEW --> QSLICE
     QSLICE -[hidden]down-> SPARSE
@@ -42,7 +42,7 @@ package "synop-tensor (Layer 2 — Strict Zero Dependency on synop-nn / Autograd
   }
 
   package "3. Standalone Linalg, FFT & Spectral Engine (Reused by L3b)" #DCFCE7 {
-    component "ExactDecompositionEngine & LinalgBackend SPI\n(Open LinalgBackendRegistry [Cpu / Cuda / OOT] — 0 ctx.cuda_device() Branches\nL1 ServiceMap 1x-Cached CudaSolverHandle [FP32 S* + FP64 Dpotrf/Dsyevd/Dgetrs/Dqr/Dgesvd]\nL1 get_or_compile_source Generalized Device-Resident Krylov 5x [CG/PCG/GMRES/BiCGSTAB/MINRES]\nReusable Workspace | LAPACK f32::next_up() +1 ULP)" as L_EXACT
+    component "ExactDecompositionEngine & LinalgBackend SPI\n(Open LinalgBackendRegistry [Cpu / Cuda / OOT] — 0 ctx.cuda_device() Branches\nL1 ServiceMap 1x-Cached CudaSolverHandle [FP32 S* + FP64 D*] | Batched Cholesky/Solve/SVD/Eigh\nMatrix Functions: Pade[13/13] matrix_exp | matrix_sqrt_spd | cuBLAS newton_schulz_orthogonalize_tensor\nL1 get_or_compile_source Generalized Device-Resident Krylov 5x [CG/PCG/GMRES/BiCGSTAB/MINRES])" as L_EXACT
     component "RandomizedSpectralEngine (Native L2, F32 & F64 Lossless)\n(HMT randomized_svd | Lanczos top_singular_values | FP64 Precision Preserved\nHutch++ Trace — Large-Matrix Spectral Analysis\nStandalone Graph Laplacian / PageRank / Spectral GNN)" as L_RAND
     component "MatrixGeometryMetrics\n(spectral_norm / frobenius_norm / cond /\neffective_rank / stable_rank / orthogonality_err /\nsubspace_principal_angles)" as L_GEOM
     component "SpectralFftOps (synop-tensor::fft)\n(fft_nd / rfft_nd / irfft_nd / stft [c64/c128]\nCPU Stockham SIMD | cuFFT/hipFFT pal::DynamicLib\nNative Metal/Vulkan FFT — Zero synop-nn Dep)" as L_FFT

@@ -82,6 +82,8 @@ type CuModuleLoadDataExFn =
     unsafe extern "C" fn(*mut usize, *const c_void, c_uint, *mut c_int, *mut *mut c_void) -> c_int;
 type CuModuleUnloadFn = unsafe extern "C" fn(usize) -> c_int;
 type CuModuleGetFunctionFn = unsafe extern "C" fn(*mut usize, usize, *const c_char) -> c_int;
+type CuFuncSetAttributeFn = unsafe extern "C" fn(usize, c_int, c_int) -> c_int;
+const CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES: c_int = 8;
 type CuLaunchKernelFn = unsafe extern "C" fn(
     usize,
     c_uint,
@@ -303,6 +305,7 @@ pub struct CudaDriverApiVTable {
     pub(crate) cu_module_load_data_ex: CuModuleLoadDataExFn,
     pub(crate) cu_module_unload: CuModuleUnloadFn,
     pub(crate) cu_module_get_function: CuModuleGetFunctionFn,
+    pub(crate) cu_func_set_attribute: Option<CuFuncSetAttributeFn>,
     pub(crate) cu_launch_kernel: CuLaunchKernelFn,
     pub(crate) cu_stream_begin_capture_v2: CuStreamBeginCaptureV2Fn,
     pub(crate) cu_stream_end_capture: CuStreamEndCaptureFn,
@@ -437,6 +440,7 @@ impl CudaDriverApiVTable {
             cu_module_load_data_ex: load_fn!(c"cuModuleLoadDataEx", c"cuModuleLoadDataEx", CuModuleLoadDataExFn),
             cu_module_unload: load_fn!(c"cuModuleUnload", c"cuModuleUnload", CuModuleUnloadFn),
             cu_module_get_function: load_fn!(c"cuModuleGetFunction", c"cuModuleGetFunction", CuModuleGetFunctionFn),
+            cu_func_set_attribute: unsafe { resolver.resolve_optional_fn(c"cuFuncSetAttribute") },
             cu_launch_kernel: load_fn!(c"cuLaunchKernel", c"cuLaunchKernel", CuLaunchKernelFn),
             cu_stream_begin_capture_v2: load_fn!(c"cuStreamBeginCapture", c"cuStreamBeginCapture_v2", CuStreamBeginCaptureV2Fn),
             cu_stream_end_capture: load_fn!(c"cuStreamEndCapture", c"cuStreamEndCapture", CuStreamEndCaptureFn),
@@ -1054,6 +1058,8 @@ pub struct CudaCompiledKernel {
     raw_module: usize,
     tma_entry: Option<usize>,
     non_tma_fallback: usize,
+    /// High-water mark of dynamic shared memory opted in via `cuFuncSetAttribute` (default 48 KiB).
+    max_dynamic_smem: AtomicU32,
     fork_epoch: ForkEpochStamp,
     primary_ctx: Arc<CudaPrimaryContext>,
     vtable: Arc<CudaDriverApiVTable>,
@@ -1129,6 +1135,7 @@ impl CudaCompiledKernel {
             raw_module,
             tma_entry,
             non_tma_fallback,
+            max_dynamic_smem: AtomicU32::new(49_152),
             fork_epoch: primary_ctx.fork_epoch,
             primary_ctx,
             vtable,
@@ -1666,6 +1673,30 @@ impl HardwareDevice for CudaDevice {
             && self.capabilities.supports_tma
             && (args.grid.flags & crate::core::LaunchGrid::FLAG_USE_NON_TMA_FALLBACK) == 0;
         let func = cu_kernel.select_entry(tma_ok);
+
+        // Opt into extended dynamic shared memory (> 48 KiB, e.g. Gemma-3 head_dim=256 FlashAttn
+        // requiring 64 KiB SMEM on SM80/86/89/90/100/120!) at most once per high-water mark.
+        let req_smem = args.grid.shared_mem_bytes;
+        if req_smem > cu_kernel.max_dynamic_smem.load(Ordering::Relaxed) {
+            if let Some(set_attr) = self.vtable.cu_func_set_attribute {
+                // SAFETY: `func` is a valid CUfunction in the current primary CUDA context.
+                let attr_rc = unsafe {
+                    set_attr(
+                        func,
+                        CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+                        req_smem as c_int,
+                    )
+                };
+                if attr_rc != CUDA_SUCCESS {
+                    return Err(HalError::KernelLaunchFailed {
+                        device: self.handle,
+                        kernel_name: Box::from(cu_kernel.name()),
+                        code: attr_rc as i64,
+                    });
+                }
+                cu_kernel.max_dynamic_smem.fetch_max(req_smem, Ordering::Relaxed);
+            }
+        }
 
         // SAFETY: `func`, `cu_stream`, and `param_ptrs` point to live values for the duration of `cuLaunchKernel`.
         let rc = unsafe {

@@ -2,9 +2,9 @@
 //! `ExecMode`, `ForwardCtx`, `Sequential`, `ResidualBlock`, `Flatten`, `Activation`, and `Dropout`.
 
 use synop_autograd::{Tape, TrackedTensor};
-use synop_compute::{ActivationOp, ComputeContext, ComputeResult, DenseTensor, activation, add};
+use synop_compute::{ActivationOp, ComputeContext, ComputeResult, DenseTensor, activation, add, embedding};
 
-use crate::layers::{Linear, RmsNorm};
+use crate::layers::{Embedding, Linear, RmsNorm};
 
 /// Explicit execution mode passed by value (zero TLS `torch.no_grad()` / `model.training` races).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +112,49 @@ pub trait UnaryModule: Module {
     }
 }
 
-// Implement `Module` & `UnaryModule` for `Linear` and `RmsNorm`.
+// Implement `Module` & `UnaryModule` for `Embedding`, `Linear`, and `RmsNorm`.
+impl Module for Embedding {
+    fn param_refs(&self) -> Vec<&DenseTensor> {
+        vec![&self.weight]
+    }
+    fn param_muts(&mut self) -> Vec<&mut DenseTensor> {
+        vec![&mut self.weight]
+    }
+    fn named_parameters(&self, prefix: &str) -> Vec<(String, &DenseTensor)> {
+        vec![(join_param_path(prefix, "weight"), &self.weight)]
+    }
+    fn as_any(&self) -> Option<&dyn core::any::Any> {
+        Some(self)
+    }
+}
+
+impl UnaryModule for Embedding {
+    fn forward_train(
+        &mut self,
+        tape: &mut Tape,
+        x: &TrackedTensor,
+        _fctx: ForwardCtx,
+        param_leaves: &mut Vec<TrackedTensor>,
+    ) -> ComputeResult<TrackedTensor> {
+        Embedding::forward_train(self, tape, x.data(), param_leaves)
+    }
+
+    fn forward_infer(&self, ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTensor> {
+        Embedding::forward_infer(self, ctx, x)
+    }
+
+    fn forward_infer_with_overlay(
+        &self,
+        ctx: &ComputeContext,
+        x: &DenseTensor,
+        prefix: &str,
+        overlay: &dyn ParamOverlay,
+    ) -> ComputeResult<DenseTensor> {
+        let w = overlay.resolve(ctx, &join_param_path(prefix, "weight"), &self.weight)?;
+        embedding(ctx, &w, x)
+    }
+}
+
 impl Module for Linear {
     fn param_refs(&self) -> Vec<&DenseTensor> {
         let mut v = vec![&self.weight];

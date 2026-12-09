@@ -233,4 +233,70 @@ impl OsPal {
         let meta = std::fs::symlink_metadata(path).map_err(|_| PalError::NotFound { raw: 2 })?;
         Ok(meta.file_type().is_symlink())
     }
+
+    /// Queries the OS virtual memory page size in bytes (POSIX `sysconf(_SC_PAGESIZE)`).
+    pub fn os_page_size() -> usize {
+        #[cfg(unix)]
+        {
+            extern "C" {
+                fn sysconf(name: c_int) -> isize;
+            }
+            #[cfg(target_os = "linux")]
+            const SC_PAGESIZE: c_int = 30;
+            #[cfg(target_os = "macos")]
+            const SC_PAGESIZE: c_int = 29;
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            const SC_PAGESIZE: c_int = 30;
+            // SAFETY: `sysconf(_SC_PAGESIZE)` is async-signal-safe and takes no pointers.
+            let sz = unsafe { sysconf(SC_PAGESIZE) };
+            if sz > 0 { sz as usize } else { 4096 }
+        }
+        #[cfg(not(unix))]
+        {
+            4096
+        }
+    }
+}
+
+/// Zero-crate OS CSPRNG facade (`042::pal::Csprng`) backed by `/dev/urandom` on Unix.
+pub struct Csprng;
+
+impl Csprng {
+    /// Fills `buf` with cryptographically secure random bytes from the OS.
+    pub fn fill_bytes(buf: &mut [u8]) -> Result<(), PalError> {
+        if buf.is_empty() {
+            return Ok(());
+        }
+        #[cfg(unix)]
+        {
+            use std::io::Read;
+            let mut f = std::fs::File::open("/dev/urandom")
+                .map_err(|e| PalError::OsRaw { raw: e.raw_os_error().unwrap_or(5) })?;
+            f.read_exact(buf)
+                .map_err(|e| PalError::OsRaw { raw: e.raw_os_error().unwrap_or(5) })?;
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = buf;
+            Err(PalError::NotFound { raw: 38 })
+        }
+    }
+
+    /// Draws an unbiased 64-bit seed from OS entropy.
+    pub fn next_u64() -> Result<u64, PalError> {
+        let mut bytes = [0u8; 8];
+        Self::fill_bytes(&mut bytes)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    /// Draws a 64-bit Philox4x32 key pair `[u32; 2]` from OS entropy.
+    pub fn next_philox_key() -> Result<[u32; 2], PalError> {
+        let mut bytes = [0u8; 8];
+        Self::fill_bytes(&mut bytes)?;
+        Ok([
+            u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+            u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+        ])
+    }
 }

@@ -15,6 +15,8 @@ pub use linalg::{
 };
 pub use meta::{InlineShapeStrides, Tensor, TensorError, TensorMeta, TensorResult};
 pub use sparse_spatial::{
-    knn_search, radius_search, CooMatrix, CpuSparseSpatialBackend, CsrDeviceBuffers, CsrMatrix,
-    CudaSparseSpatialBackend, KnnResult, SparseSpatialBackend, SparseSpatialBackendRegistry,
+    ball_query, farthest_point_sampling, knn_search, radius_search, scatter_reduce,
+    scatter_softmax, scatter_softmax_gpu, BsrMatrix, CooMatrix, CpuSparseSpatialBackend, CscMatrix,
+    CsrDeviceBuffers, CsrMatrix, CudaSparseSpatialBackend, KnnResult, ScatterReduceOp,
+    SparseSpatialBackend, SparseSpatialBackendRegistry,
 };

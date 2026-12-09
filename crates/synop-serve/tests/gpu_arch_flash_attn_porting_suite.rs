@@ -320,11 +320,22 @@ fn test_live_sm89_physical_gpu_flash_attn_fa2_cp_async_and_fa1_cpu_parity() {
     };
     let cpu_ctx = ComputeContext::cpu(2).unwrap();
 
-    // 1. Verify live physical GPU auto-detection -> SM89 Ada -> FA2 Warp MMA (`cp.async` enabled!)
+    // 1. Verify live physical GPU auto-detection across SM80/86/89 (FA2), SM90 (FA3), SM100/103 (FA4), SM120/121 (FA2-SM120)
     let engine_gpu = DefaultServingAttentionEngine::for_context(&gpu_ctx);
     let profile = engine_gpu.arch_profile;
     assert!(profile.sm_arch >= 80, "expected SM80+ GPU, got SM{}", profile.sm_arch);
-    assert_eq!(profile.preferred_fa, FlashAttentionVersion::Fa2WarpMma);
+    let expected_fa = match profile.sm_arch {
+        120.. => FlashAttentionVersion::Fa2Sm120BlockScaled,
+        100..=119 => FlashAttentionVersion::Fa4BlackwellTcgen05Tmem,
+        90..=99 => FlashAttentionVersion::Fa3HopperWgmmaTma,
+        _ => FlashAttentionVersion::Fa2WarpMma,
+    };
+    assert_eq!(profile.preferred_fa, expected_fa);
+    if profile.sm_arch >= 120 {
+        // SM120/SM121 live hardware guard: MUST reject Hopper FA3 (wgmma) & Blackwell DC FA4 (tcgen05/TMEM)!
+        assert!(resolve_flash_attention_version(&profile, Some(FlashAttentionVersion::Fa3HopperWgmmaTma)).is_err());
+        assert!(resolve_flash_attention_version(&profile, Some(FlashAttentionVersion::Fa4BlackwellTcgen05Tmem)).is_err());
+    }
 
     // 2. Non-trivial GQA + Causal + Sliding Window + Logit Softcap test case (`B=2, Hq=8, Hkv=2, Sq=24, Sk=40, D=32`)
     let (b, h_q, h_kv, s_q, s_k, d) = (2usize, 8usize, 2usize, 24usize, 40usize, 32usize);
@@ -553,21 +564,29 @@ int synop_ext_flash_attn_fwd_v1(
     let _ = std::fs::remove_file(so_gpu_path);
     println!("[Live SM{} GPU C-ABI dlopen .so (Non-Null CUstream + CU_MEMORYTYPE_DEVICE Verified)] diff={gpu_c_diff:e} OK", profile.sm_arch);
 
-    // 4. Real SM89 GPU FlashAttention Latency & Throughput Benchmark (`B=2, Hq=32, Hkv=8, Sq=256, Sk=256, D=64`)
+    // 4. Real GPU FlashAttention Latency & Throughput Benchmark (`B=2, Hq=32, Hkv=8, Sq=256, Sk=256, D=64`)
     let (bb, bhq, bhkv, bsq, bsk, bd) = (2usize, 32usize, 8usize, 256usize, 256usize, 64usize);
     let bq = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhq as i64, bsq as i64, bd as i64], &vec![0.1f32; bb * bhq * bsq * bd]).unwrap();
     let bk = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhkv as i64, bsk as i64, bd as i64], &vec![0.1f32; bb * bhkv * bsk * bd]).unwrap();
     let bv = DenseTensor::from_f32_slice(&gpu_ctx, &[bb as i64, bhkv as i64, bsk as i64, bd as i64], &vec![0.1f32; bb * bhkv * bsk * bd]).unwrap();
     let bscale = 1.0f32 / (bd as f32).sqrt();
     let flops = (2.0 * 2.0 * (bb * bhq) as f64 * (bsq * bsk * bd) as f64) * 0.5; // causal ~50% flops
-    for (label, ver) in [("FA2-cp.async", Some(FlashAttentionVersion::Fa2WarpMma)), ("FA1-SMEM", Some(FlashAttentionVersion::Fa1Tiled))] {
+    let mut bench_cases: Vec<(&str, Option<FlashAttentionVersion>)> = vec![
+        ("Auto-Preferred", None),
+        ("FA2-cp.async", Some(FlashAttentionVersion::Fa2WarpMma)),
+        ("FA1-SMEM", Some(FlashAttentionVersion::Fa1Tiled)),
+    ];
+    if profile.sm_arch >= 120 {
+        bench_cases[0] = ("FA2-SM120-BlockScaled", Some(FlashAttentionVersion::Fa2Sm120BlockScaled));
+    }
+    for (label, ver) in bench_cases {
         let d_bench = FlashAttnCallDesc {
             q: &bq, k: &bk, v: &bv, is_causal: true, sliding_window: None, scale: bscale, logit_softcap: None, requested_version: ver,
         };
         // Warmup
         let _ = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &d_bench).unwrap();
         gpu_ctx.synchronize().unwrap();
-        let iters = 10usize;
+        let iters = 20usize;
         let t0 = std::time::Instant::now();
         for _ in 0..iters {
             let _ = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &d_bench).unwrap();
@@ -576,5 +595,40 @@ int synop_ext_flash_attn_fwd_v1(
         let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
         let gflops = (flops / (avg_ms * 1e-3)) / 1e9;
         println!("[Live SM{} GPU FlashAttn Bench B=2 Hq=32 S=256 D=64] {label}: {:.3} ms/iter ({:.1} GFLOP/s)", profile.sm_arch, avg_ms, gflops);
+    }
+
+    // 5. Exhaustive Multi-HeadDim (D=32/64/128/256), Decode (Sq=1), and Odd-Length Prefill Parity on Live GPU
+    for &(label, b_c, hq_c, hkv_c, sq_c, sk_c, d_c, causal_c, swa_c, cap_c) in &[
+        ("prefill-D64-odd", 1usize, 4usize, 2usize, 65usize, 65usize, 64usize, true, None, None),
+        ("prefill-D128-llama3", 1, 4, 2, 48, 48, 128, true, Some(32), Some(30.0f32)),
+        ("prefill-D256-gemma3", 1, 2, 1, 33, 33, 256, true, Some(16), Some(50.0)),
+        ("decode-Sq1-Sk131-D128", 2, 8, 2, 1, 131, 128, true, Some(64), None),
+    ] {
+        let qv: Vec<f32> = (0..b_c * hq_c * sq_c * d_c)
+            .map(|i| (((i * 31 + 13) % 127) as f32 / 127.0 - 0.5) * 0.7)
+            .collect();
+        let kv: Vec<f32> = (0..b_c * hkv_c * sk_c * d_c)
+            .map(|i| (((i * 37 + 19) % 131) as f32 / 131.0 - 0.5) * 0.7)
+            .collect();
+        let vv: Vec<f32> = (0..b_c * hkv_c * sk_c * d_c)
+            .map(|i| (((i * 41 + 23) % 137) as f32 / 137.0 - 0.5) * 0.7)
+            .collect();
+        let qc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hq_c as i64, sq_c as i64, d_c as i64], &qv).unwrap();
+        let kc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &kv).unwrap();
+        let vc = DenseTensor::from_f32_slice(&cpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &vv).unwrap();
+        let qg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hq_c as i64, sq_c as i64, d_c as i64], &qv).unwrap();
+        let kg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &kv).unwrap();
+        let vg = DenseTensor::from_f32_slice(&gpu_ctx, &[b_c as i64, hkv_c as i64, sk_c as i64, d_c as i64], &vv).unwrap();
+        let sc = 1.0f32 / (d_c as f32).sqrt();
+        let (oc, lc, _) = engine_cpu.run_versioned_flash_attn(&cpu_ctx, &FlashAttnCallDesc {
+            q: &qc, k: &kc, v: &vc, is_causal: causal_c, sliding_window: swa_c, scale: sc, logit_softcap: cap_c, requested_version: None,
+        }).unwrap();
+        let (og, lg, rec) = engine_gpu.run_versioned_flash_attn(&gpu_ctx, &FlashAttnCallDesc {
+            q: &qg, k: &kg, v: &vg, is_causal: causal_c, sliding_window: swa_c, scale: sc, logit_softcap: cap_c, requested_version: None,
+        }).unwrap();
+        let o_err: f32 = oc.to_f32_vec(&cpu_ctx).unwrap().iter().zip(og.to_f32_vec(&gpu_ctx).unwrap().iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        let l_err: f32 = lc.to_f32_vec(&cpu_ctx).unwrap().iter().zip(lg.to_f32_vec(&gpu_ctx).unwrap().iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(o_err < 1e-5 && l_err < 1e-4, "SM{} {label} ({:?}) mismatch: o_err={o_err:e}, l_err={l_err:e}", profile.sm_arch, rec.version);
+        println!("[Live SM{} GPU FlashAttn Exhaustive] {label} ({:?}) -> out_err={o_err:e}, lse_err={l_err:e} OK", profile.sm_arch, rec.version);
     }
 }

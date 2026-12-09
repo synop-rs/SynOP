@@ -7,6 +7,7 @@
 //! - [`ops`]: `synop-opschema`-validated `rmsnorm`, `rope`, `softmax`, `swiglu`, `add`, `matmul`, `sdpa`
 
 pub mod allocator;
+pub mod audio_vision_special_ops;
 pub mod backend;
 pub mod dlm_and_device_ops;
 pub mod dtype_ops;
@@ -17,6 +18,7 @@ pub mod ops;
 pub mod optim_ops;
 pub mod rng;
 pub mod serving_attn;
+pub mod special_domain_ops;
 pub mod specialized_ops;
 pub mod tensor;
 pub mod tensor_core_ops;
@@ -24,6 +26,16 @@ pub mod universal_ops;
 pub mod vision_ext_ops;
 
 pub use allocator::{CachingAllocator, PooledBuffer};
+pub use audio_vision_special_ops::{
+    AelifParams, CameraIntrinsics, DbScaleKind, GridPaddingMode, HashGridConfig, MelScaleKind,
+    ProjectedSplatSet, AUDIO_VISION_3D_CUDA_SRC, aelif_step, aelif_step_bwd, amplitude_to_db,
+    box_iou_matrix, compute_deltas, cyclic_shift_2d, dct_ii_matrix, gaussian_3d_project_splats,
+    gaussian_splat_rasterize_bwd, gaussian_splat_rasterize_fwd, giou_loss_boxes, grid_sample_2d,
+    griffin_lim, hash_grid_encode_bwd, hash_grid_encode_fwd, mel_filterbank_ex, mfcc,
+    mu_law_decode, mu_law_encode, nerf_volume_render_bwd, nerf_volume_render_fwd, nms_2d,
+    preemphasis, resample_sinc, rnnt_loss_fwd_bwd, roi_align_2d, spec_augment,
+    window_partition_2d, window_reverse_2d,
+};
 pub use backend::{
     copy_back_inplace, matmul_typed, quant_matmul, resolve_dispatch_mode, resolve_domain_route,
     shared_cpu_bridge_ctx, BackendCapabilities, BackendRegistry, ComputeBackend, CpuBackend,
@@ -36,6 +48,7 @@ pub use dlm_and_device_ops::{
     partial_rope_fwd, row_sigmoid_scale_fwd, BlockDiffMaskTag,
 };
 pub use dtype_ops::promote_dtypes;
+pub use kernels::dtype_cuda::{cuda_fp8_gemm_f32_native, cuda_quant_matmul_f32_native};
 pub use flash_attn_port::{
     flash_attn_dispatch, resolve_flash_attention_version, DynamicLibFlashAttnPort,
     ExternalFlashAttnCFn, ExternalFlashAttnPort, FlashAttnBackendRegistry, FlashAttnCallDesc,
@@ -68,6 +81,14 @@ pub use serving_attn::{
     absorbed_mla_paged_attention, cascade_merge_lse, flash_attn_varlen, i32_tensor_from_slice,
     paged_attention_splitk, paged_kv_scatter, KvCacheStorageMode, PagedAttentionParams,
     VarlenFlashAttnParams,
+};
+pub use special_domain_ops::{
+    C64, LogSemiringMode, SpikeResetMode, SurrogateGradKind, WindowKind, bitpacked_spike_matmul,
+    eligibility_trace_update, fft_1d, fft_2d, istft, lif_step_ex, lif_step_ex_bwd,
+    log_mel_spectrogram, log_semiring_dp_scan, make_window, mel_filterbank_matrix,
+    pack_spikes_bitpacked1, parallel_associative_scan, parallel_associative_scan_bwd,
+    spectral_conv2d_bwd, spectral_conv2d_fwd, stft, ttt_linear_inner_step,
+    unpack_spikes_bitpacked1,
 };
 pub use specialized_ops::{
     LinearAttnRecurrenceMode, VoxelRulebook, conv3d, conv3d_bwd, conv_transpose2d,

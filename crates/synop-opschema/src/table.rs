@@ -383,7 +383,63 @@ def_op!(OP_DLM_REMASK_STEP, code: scan_sort::opcodes::DLM_REMASK_STEP, domain: O
     infer: scan_sort::ScanSortMetaRule::infer_dlm_remask_step, policy: &FiveAxisNumericPolicy::STRICT_FP32,
     name: "dlm_remask_step", qname: "core::dlm_remask_step", doc: "Discrete diffusion stateless Philox unmask/remask step.");
 
-const ALL_CORE_OPS: [OpDescriptor; 53] = [
+// ---- Extended Special-Domain Ops (AELIF, Audio/RNN-T, RoIAlign, 3DGS, Instant-NGP NeRF) ----
+def_op!(OP_AELIF_STEP, code: event_driven::opcodes::AELIF_STEP, domain: OpDomainTag::EVENT_DRIVEN, in: 3, out: 4,
+    flags: OpFlags::PURE.union(OpFlags::SURROGATE_ADJOINT), gates: FeatureGateMask::OPS_EVENT_DRIVEN,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::Surrogate(SurrogateKind::ATan),
+    infer: event_driven::EventDrivenMetaRule::infer_aelif_step, policy: &FiveAxisNumericPolicy::STRICT_FP32,
+    name: "aelif_step", qname: "core::aelif_step", doc: "Brette-Gerstner Adaptive Exponential LIF (AdEx) step with coupled (V, w) adaptation.");
+def_op!(OP_STFT, code: spectral::opcodes::STFT, domain: OpDomainTag::SPECTRAL, in: 1, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::LAYOUT_CONTIGUOUS), gates: FeatureGateMask::OPS_SPECTRAL,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::ElementwiseWirtinger,
+    infer: spectral::SpectralMetaRule::infer_audio_spectral, policy: &FiveAxisNumericPolicy::SPECTRAL_COMPLEX,
+    name: "stft", qname: "core::stft", doc: "Short-Time Fourier Transform with Hann/Hamming/Blackman window.");
+def_op!(OP_FNO_SPECTRAL_CONV, code: spectral::opcodes::FNO_SPECTRAL_CONV, domain: OpDomainTag::SPECTRAL, in: 2, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::LAYOUT_CONTIGUOUS), gates: FeatureGateMask::OPS_SPECTRAL,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::ElementwiseWirtinger,
+    infer: spectral::SpectralMetaRule::infer_fno_spectral_conv, policy: &FiveAxisNumericPolicy::SPECTRAL_COMPLEX,
+    name: "fno_spectral_conv", qname: "core::fno_spectral_conv", doc: "2D Fourier Neural Operator mode-truncated spectral convolution.");
+def_op!(OP_MFCC_EXTRACT, code: spectral::opcodes::MFCC_EXTRACT, domain: OpDomainTag::SPECTRAL, in: 1, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::LAYOUT_CONTIGUOUS), gates: FeatureGateMask::OPS_SPECTRAL,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::NonDifferentiable,
+    infer: spectral::SpectralMetaRule::infer_audio_spectral, policy: &FiveAxisNumericPolicy::STRICT_FP32,
+    name: "mfcc_extract", qname: "core::mfcc_extract", doc: "torchaudio-parity Slaney/HTK Mel + dB + orthonormal DCT-II MFCC extraction.");
+def_op!(OP_GRIFFIN_LIM, code: spectral::opcodes::GRIFFIN_LIM, domain: OpDomainTag::SPECTRAL, in: 1, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::PRNG_KEYED), gates: FeatureGateMask::OPS_SPECTRAL,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::NonDifferentiable,
+    infer: spectral::SpectralMetaRule::infer_audio_spectral, policy: &FiveAxisNumericPolicy::STRICT_FP32,
+    name: "griffin_lim", qname: "core::griffin_lim", doc: "Momentum Griffin-Lim iterative spectrogram phase reconstruction.");
+def_op!(OP_RNNT_LOSS, code: temporal_scan::opcodes::RNNT_LOSS, domain: OpDomainTag::TEMPORAL_SCAN, in: 4, out: 2,
+    flags: OpFlags::PURE.union(OpFlags::LAYOUT_CONTIGUOUS), gates: FeatureGateMask::OPS_TEMPORAL_SCAN,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: temporal_scan::TemporalScanMetaRule::infer_rnnt_loss, policy: &FiveAxisNumericPolicy::STRICT_FP32,
+    name: "rnnt_loss", qname: "core::rnnt_loss", doc: "Warp-RNNT 2D log-semiring forward-backward lattice loss & exact logit gradients.");
+def_op!(OP_ROI_ALIGN_2D, code: deformable::opcodes::ROI_ALIGN_2D, domain: OpDomainTag::DEFORMABLE, in: 2, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::IRREGULAR_GATHER).union(OpFlags::FP32_COORD_REQUIRED),
+    gates: FeatureGateMask::OPS_DEFORMABLE,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: deformable::DeformableMetaRule::infer_roi_align_2d, policy: &FiveAxisNumericPolicy::DEFORMABLE_FP32_COORD,
+    name: "roi_align_2d", qname: "core::roi_align_2d", doc: "torchvision.ops.roi_align bilinear sub-pixel RoI pooling with FP32 coordinate pin.");
+def_op!(OP_GAUSSIAN_SPLAT_RASTERIZE, code: spatial_index::opcodes::GAUSSIAN_SPLAT_RASTERIZE, domain: OpDomainTag::SPATIAL_INDEX, in: 4, out: 2,
+    flags: OpFlags::PURE.union(OpFlags::IRREGULAR_GATHER).union(OpFlags::FP32_COORD_REQUIRED),
+    gates: FeatureGateMask::OPS_SPATIAL_INDEX,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: spatial_index::SpatialIndexMetaRule::infer_gaussian_splat_rasterize, policy: &FiveAxisNumericPolicy::SPATIAL_FP32_COORD,
+    name: "gaussian_splat_rasterize", qname: "core::gaussian_splat_rasterize", doc: "3D Gaussian Splatting front-to-back alpha-compositing rasterizer (FP32 coords).");
+def_op!(OP_HASH_GRID_ENCODE, code: spatial_index::opcodes::HASH_GRID_ENCODE, domain: OpDomainTag::SPATIAL_INDEX, in: 2, out: 1,
+    flags: OpFlags::PURE.union(OpFlags::IRREGULAR_GATHER).union(OpFlags::FP32_COORD_REQUIRED),
+    gates: FeatureGateMask::OPS_SPATIAL_INDEX,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: spatial_index::SpatialIndexMetaRule::infer_hash_grid_encode, policy: &FiveAxisNumericPolicy::SPATIAL_FP32_COORD,
+    name: "hash_grid_encode", qname: "core::hash_grid_encode", doc: "Instant-NGP multi-resolution spatial prime XOR hash grid trilinear encoding.");
+def_op!(OP_NERF_VOLUME_RENDER, code: spatial_index::opcodes::NERF_VOLUME_RENDER, domain: OpDomainTag::SPATIAL_INDEX, in: 4, out: 2,
+    flags: OpFlags::PURE.union(OpFlags::FP32_COORD_REQUIRED),
+    gates: FeatureGateMask::OPS_SPATIAL_INDEX,
+    layout: LayoutContract::Contiguous, adjoint: AdjointPolicy::AlgebraicVjp,
+    infer: spatial_index::SpatialIndexMetaRule::infer_nerf_volume_render, policy: &FiveAxisNumericPolicy::SPATIAL_FP32_COORD,
+    name: "nerf_volume_render", qname: "core::nerf_volume_render", doc: "NeRF volumetric emission-absorption quadrature rendering.");
+
+const ALL_CORE_OPS: [OpDescriptor; 63] = [
     OP_UNARY,
     OP_BINARY,
     OP_WHERE,
@@ -437,6 +493,16 @@ const ALL_CORE_OPS: [OpDescriptor; 53] = [
     OP_EMBED_LOOKUP,
     OP_RAGGED_EMBED,
     OP_ENGRAM_LOOKUP,
+    OP_AELIF_STEP,
+    OP_STFT,
+    OP_FNO_SPECTRAL_CONV,
+    OP_MFCC_EXTRACT,
+    OP_GRIFFIN_LIM,
+    OP_RNNT_LOSS,
+    OP_ROI_ALIGN_2D,
+    OP_GAUSSIAN_SPLAT_RASTERIZE,
+    OP_HASH_GRID_ENCODE,
+    OP_NERF_VOLUME_RENDER,
 ];
 
 pub const TOTAL_DEFINED_CORE_OPS: u16 = ALL_CORE_OPS.len() as u16;

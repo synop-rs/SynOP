@@ -28,7 +28,7 @@ package "synop-nn::module (Define-by-Run Neural Primitives — Zero Checkpoint /
 
   package "2. Core Parameterized Layers (Define-by-Run — 17/17 ParamOverlay SPI)" #DCFCE7 {
     component "LinearAndQuantLinear\n(Single StorageFormat-Parameterized Impl — Zero 21-Class Clone\nLinear::quantize_block / quantize_custom [0x8000+] -> quant_matmul / matmul_typed\nforward_infer_with_weights & forward_infer_with_overlay [Zero Downcast for L4]\nChunked Fused LinearCrossEntropy O(B_chunk * V) + Single-Pass DualAxisQuantizeOp)" as L_LIN
-    component "EmbeddingConvAndSpectral\n(Token/Pos + FusedRaggedEmbedding [RecSys/DLRM embedding_bag\n  + Sparse Row-Wise Update + HBM/Host/NVMe Tiered Cache]\nConv1d/2d/3d / ConvTranspose2d / SpectralConv1d [All ParamOverlay-Aware])" as L_EMB
+    component "EmbeddingConvAndSpectral\n(Embedding [Module+UnaryModule+ParamOverlay] + FusedRaggedEmbedding\nConv1d/2d/3d / ConvTranspose2d / SpectralConv1d & SpectralConv2d (2D FNO)\nVision (timm/torchvision): ConvNeXt / Swin (W-SW-MSA) / ViT / MBConv / SE / FPN / LayerScale / Mixup-CutMix)" as L_EMB
     component "DeformConvAndMsDeformAttn\n(DeformConv2d/3d [DCNv2-v4] & 2D/3D MSDeformAttn [Ragged Pyramids]\nZero-im2col NHWC/NDHWC | FP32_COORD_REQUIRED Mixed Precision\nPathRegistry Splits offset_proj / mask_proj / value_proj | ParamOverlay-Aware)" as L_DEFORM
     component "NormAndActivation\n(RMSNorm / LayerNorm / GroupNorm / BatchNorm1d-2d / InstanceNorm2d / PReLU\nAll Implement UnaryModule::forward_infer_with_overlay | L2 FP64 QR init::orthogonal)" as L_NORM
     L_LIN -[hidden]-> L_EMB
@@ -40,7 +40,7 @@ package "synop-nn::module (Define-by-Run Neural Primitives — Zero Checkpoint /
     component "UniversalAttention [SequenceMixer]\n(GQA/MHA/MQA + DeepSeek MLA [asymmetric qk/v] + CrossAttention\nCausal / Bidirectional / SlidingWindow / Additive Mask\n1D RoPE / 3D M-RoPE [T,H,W] / ALiBi | QK-RMSNorm + Gemma Softcap)" as L_ATTN
     component "LinearAttention & SsmBlock [SequenceMixer Peers]\n(Unified LinearAttention: Standard / RetNet / GLA / Mamba-2 SSD\nDeltaNet / GDN / GDN-2 [decoupled k_erase] / KDA [low-rank decay]\nFused L1 CPU + CUDA NVRTC linear_attention_recurrence [O(1) State]\nHybridSequenceBlock swaps Arc<dyn SequenceMixer> polymorphically!)" as L_SSM
     component "DiffusionWorldLoopedAndHNet\n(ConditionedDiTBlock [AdaLN-Zero] + NoiseFlowScheduler [L0 Philox4x32]\nLoopedTransformerBlock [Inkling Mini/Ouro/Huginn Weight-Tied + ACT Halting]\nHNetBlock [Tokenizer-Free UTF-8 Dynamic Chunking -> L1 flash_attn_varlen]\nActionConditionedDynamics + ContinuousActionHead [GATE-07 Safety])" as L_SPIKE
-    component "MessagePassingAndHeteroConv\n(Declarative MessagePassing / HeteroConv [Grouped SGMV]\nFused gSDDMM+gSpMM | E(3) STP & SparseConv3D | Spiking LIF)" as L_GNN
+    component "MessagePassingSnnAudioAnd3D\n(SNN Full-Stack: PLIF / ALIF / AELIF(AdEx) / Izhikevich / BitPackedSpikeLinear / Eprop / STDP / Spikformer\nGNN 7x: GATv2 / GraphSAGE / GIN / MPNN / R-GCN / GlobalGraphPool / GraphTransformerGPS [L1 SDPA + ParamOverlay]\nAudio (torchaudio): LogMel / MFCC+ΔΔ / SpecAugment / GriffinLim / SincResampler / MuLaw / Conformer / RNN-T / RVQ / FSQ\n3D & SciML: 3DGS Scene (EWA+Raster+Densify) | Instant-NGP HashGrid NeRF | FNO2D | PointNet++ | TTT-Linear)" as L_GNN
     component "MoeRouterAndExperts\n(RaggedOffsets(i32) grouped_mm / scaled_grouped_mm\nHost/Meta Pre-Validation: 16B Group Alignment Guard\nUnified EP (Flat | ExpertMajor) Routing IR Boundary)" as L_MOE
     L_ATTN -[hidden]-> L_SSM
     L_SSM -[hidden]-> L_SPIKE

@@ -13,6 +13,7 @@ pub mod opcodes {
     pub const DEFORM_SAMPLE_AGGREGATE: OpCode = OpCode(0x0800);
     pub const MS_DEFORM_ATTN: OpCode = OpCode(0x0801);
     pub const GRID_SAMPLE: OpCode = OpCode(0x0802);
+    pub const ROI_ALIGN_2D: OpCode = OpCode(0x0803);
 }
 
 #[repr(u8)]
@@ -130,6 +131,33 @@ impl DeformableMetaRule {
             feat.format,
             LayoutContract::ChannelLast,
         ))
+    }
+
+    /// RoIAlign 2D: `(feat [N, C, H, W], rois [R, 5] FP32) -> [R, C, pooled_h, pooled_w]`.
+    pub fn infer_roi_align_2d(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let feat = *ctx.input(0)?;
+        let rois = *ctx.input(1)?;
+        if feat.shape.rank() != 4 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 4,
+                actual: feat.shape.rank(),
+            });
+        }
+        if rois.shape.rank() != 2 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 2,
+                actual: rois.shape.rank(),
+            });
+        }
+        let coord_dt = rois.as_dense_dtype().ok_or(OpSchemaError::UnsupportedDType {
+            opcode: ctx.opcode,
+            format: rois.format,
+        })?;
+        FiveAxisNumericPolicy::DEFORMABLE_FP32_COORD.validate_coord_dtype(ctx.opcode, 1, coord_dt)?;
+        let ph = crate::handles::SymDim::concrete(ctx.attr_i64_or("pooled_h", 7)?)?;
+        let pw = crate::handles::SymDim::concrete(ctx.attr_i64_or("pooled_w", 7)?)?;
+        let out_shape = TensorShapeSpec::from_slice(&[rois.shape.dims[0], feat.shape.dims[1], ph, pw])?;
+        ctx.push_output(TensorMetaSpec::new(out_shape, feat.format, LayoutContract::Contiguous))
     }
 }
 

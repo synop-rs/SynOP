@@ -343,6 +343,74 @@ __global__ void synop_dt_quant_matmul_f32(
     y[row * n + col] = acc;
 }
 
+__device__ __forceinline__ float d_fp8_e4m3_to_f32(unsigned char bits) {
+    unsigned int s = (bits >> 7) & 1u;
+    unsigned int e = (bits >> 3) & 0xFu;
+    unsigned int m = bits & 0x7u;
+    if (e == 15u && m == 7u) return 0.0f; // NaN -> 0 safe guard
+    float val;
+    if (e == 0u) {
+        val = ldexpf((float)m, -9); // subnormal: 2^-6 * (m / 8)
+    } else {
+        val = ldexpf(1.0f + (float)m * 0.125f, (int)e - 7);
+    }
+    return s ? -val : val;
+}
+
+__device__ __forceinline__ float d_fp8_e5m2_to_f32(unsigned char bits) {
+    unsigned int s = (bits >> 7) & 1u;
+    unsigned int e = (bits >> 2) & 0x1Fu;
+    unsigned int m = bits & 0x3u;
+    if (e == 31u) return 0.0f;
+    float val;
+    if (e == 0u) {
+        val = ldexpf((float)m, -16);
+    } else {
+        val = ldexpf(1.0f + (float)m * 0.25f, (int)e - 15);
+    }
+    return s ? -val : val;
+}
+
+// 16x16 shared-memory tiled fused FP8 (E4M3 or E5M2) dequant-GEMM: Y[M, N] = X[M, K] @ (scale * dequant(W_fp8[N, K]))^T
+__global__ void synop_dt_fp8_gemm_f32(
+    const float* __restrict__ x,
+    const unsigned char* __restrict__ w_fp8,
+    const float* __restrict__ row_scales,
+    float* __restrict__ y,
+    unsigned long long m,
+    unsigned long long n,
+    unsigned long long k,
+    unsigned long long is_e5m2,
+    unsigned long long per_row_scale
+) {
+    __shared__ float sx[16][16];
+    __shared__ float sw[16][16];
+    unsigned long long row = (unsigned long long)blockIdx.y * 16ULL + threadIdx.y;
+    unsigned long long col = (unsigned long long)blockIdx.x * 16ULL + threadIdx.x;
+    float acc = 0.0f;
+    for (unsigned long long t = 0ULL; t < k; t += 16ULL) {
+        unsigned long long kx = t + threadIdx.x;
+        unsigned long long kw = t + threadIdx.y;
+        sx[threadIdx.y][threadIdx.x] = (row < m && kx < k) ? x[row * k + kx] : 0.0f;
+        if (col < n && kw < k) {
+            unsigned char b = w_fp8[col * k + kw];
+            sw[threadIdx.y][threadIdx.x] = is_e5m2 ? d_fp8_e5m2_to_f32(b) : d_fp8_e4m3_to_f32(b);
+        } else {
+            sw[threadIdx.y][threadIdx.x] = 0.0f;
+        }
+        __syncthreads();
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) {
+            acc = fmaf(sx[threadIdx.y][i], sw[i][threadIdx.x], acc);
+        }
+        __syncthreads();
+    }
+    if (row < m && col < n) {
+        float sc = per_row_scale ? row_scales[col] : row_scales[0];
+        y[row * n + col] = acc * sc;
+    }
+}
+
 } // extern "C"
 "#;
 
@@ -580,4 +648,52 @@ pub fn cuda_quant_matmul_f32_native(
         &ctx.exec_ctx(),
     )?;
     Ok(Some(out))
+}
+
+/// Native GPU 16x16 shared-memory tiled fused FP8 (`E4M3` / `E5M2`) dequant-GEMM:
+/// `Y[M, N] = X_f32[M, K] @ (scales * dequant_fp8(W_u8[N, K]))^T`.
+pub fn cuda_fp8_gemm_f32_native(
+    ctx: &ComputeContext,
+    x_f32: &DenseTensor,
+    w_fp8_bytes: &DenseTensor,
+    scales_f32: &DenseTensor,
+    is_e5m2: bool,
+) -> ComputeResult<DenseTensor> {
+    if x_f32.rank() != 2 || w_fp8_bytes.rank() != 2 {
+        return Err(ComputeError::InvalidArgument(
+            "cuda_fp8_gemm_f32_native requires 2D X[M,K] and W_fp8[N,K]",
+        ));
+    }
+    let (m, k) = (x_f32.dims()[0], x_f32.dims()[1]);
+    let (n, kw) = (w_fp8_bytes.dims()[0], w_fp8_bytes.dims()[1]);
+    if k != kw {
+        return Err(ComputeError::InvalidArgument("cuda_fp8_gemm_f32_native K mismatch"));
+    }
+    let per_row_scale = u64::from(scales_f32.numel() == n);
+    let out = DenseTensor::allocate(ctx, &[m as i64, n as i64], ScalarDType::F32)?;
+    let kern = compile_dt_fn(ctx, "synop_dt_fp8_gemm_f32")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [
+        x_f32.buffer(),
+        w_fp8_bytes.buffer(),
+        scales_f32.buffer(),
+        out.buffer(),
+    ];
+    let grid = LaunchGrid {
+        grid: [n.div_ceil(16) as u32, m.div_ceil(16) as u32, 1],
+        block: [16, 16, 1],
+        shared_mem_bytes: 0,
+        cluster_dims: [1, 1, 1],
+        flags: 0,
+    };
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        kern.as_ref(),
+        &KernelArgs::new(
+            grid,
+            &bufs,
+            &[m as u64, n as u64, k as u64, u64::from(is_e5m2), per_row_scale],
+        ),
+        &ctx.exec_ctx(),
+    )?;
+    Ok(out)
 }

@@ -20,6 +20,8 @@ pub mod opcodes {
     pub const IRFFT_ND: OpCode = OpCode(0x0A03);
     pub const STFT: OpCode = OpCode(0x0A04);
     pub const FNO_SPECTRAL_CONV: OpCode = OpCode(0x0A05);
+    pub const MFCC_EXTRACT: OpCode = OpCode(0x0A06);
+    pub const GRIFFIN_LIM: OpCode = OpCode(0x0A07);
 }
 
 #[repr(u8)]
@@ -132,6 +134,35 @@ impl SpectralMetaRule {
         ctx.push_output(TensorMetaSpec::dense(
             out_shape,
             out_dt,
+            LayoutContract::Contiguous,
+        ))
+    }
+
+    /// 2D FNO spectral convolution: preserves `[B, C_out, H, W]` spatial grid in real precision.
+    pub fn infer_fno_spectral_conv(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let x = *ctx.input(0)?;
+        let w = *ctx.input(1)?;
+        if x.shape.rank() != 4 || w.shape.rank() != 4 {
+            return Err(OpSchemaError::ShapeRankMismatch {
+                expected: 4,
+                actual: x.shape.rank(),
+            });
+        }
+        let out_shape = TensorShapeSpec::from_slice(&[
+            x.shape.dims[0],
+            w.shape.dims[1],
+            x.shape.dims[2],
+            x.shape.dims[3],
+        ])?;
+        ctx.push_output(TensorMetaSpec::new(out_shape, x.format, LayoutContract::Contiguous))
+    }
+
+    /// Audio spectral frontend (`STFT` / `MFCC_EXTRACT` / `GRIFFIN_LIM`): emits dense F32 output.
+    pub fn infer_audio_spectral(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let x = *ctx.input(0)?;
+        ctx.push_output(TensorMetaSpec::dense(
+            x.shape,
+            ScalarDType::F32,
             LayoutContract::Contiguous,
         ))
     }

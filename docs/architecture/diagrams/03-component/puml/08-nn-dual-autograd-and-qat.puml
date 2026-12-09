@@ -17,7 +17,7 @@ interface "IUnifiedCompute & IUnifiedMemoryPool\n(StatelessPrngSplitter / FSDP2 
 package "synop-nn::autograd (Dual-Mode Differentiation — Acyclic: Zero Dependency on L3b synop-inspect)" #ECFCCB {
 
   package "1. Define-by-Run Dynamic Differentiation (Compact Arena Tape & Lock-Free Dual)" #FFFFFF {
-    component "DynamicReverseTape\n(32-48B Compact Arena TapeNode — Zero 40B mutex_ / 128B Hooks\ntopo_depth: u32 O(1) Pruning & 2-Pass exec_info Partial Diff\nLeak-Free Scoped Re-Entry + Non-Recursive Heap-Stack Drop\nUnique-Owner Leaf Stealing (Arc==1 / Move) & Layout Contract\nScoped no_grad() / inference_mode() + Explicit Accum Guard)" as D_TAPE
+    component "DynamicReverseTape & Optimizers\n(32-48B Compact Arena TapeNode — Zero 40B mutex_ / 128B Hooks\nDevice-Resident Reverse VJP + Multi-Output LIF/AELIF BPTT\nSpecial-Domain Tape VJPs (6x): AELIF(V,w) / SpectralConv2d(Wirtinger) / RNN-T / HashGrid / 3DGS(4-in) / NeRF\nOptimizers: Muon (cuBLAS Newton-Schulz 5-Step) | L-BFGS (2-Loop Armijo) | AdamW | Lion | Adafactor)" as D_TAPE
     component "DynamicForwardDual\n(Scoped Lock-Free Immutable DualTensor:\nSmallVec<[(DiffLevelId(u32), Tensor); 2]> Arbitrary Nesting\nhas_same_meta 1-Pass View + Non-Virtual Rust Enum Dispatch)" as D_DUAL
     component "SavedTensorPolicy\n(Versionless NodeId Refs — Zero Version Counter / View Rebase\nLightweight SymShape/StorageFormat Meta Hoisting + Cond DCE\nSingle-Use SavedSlot::take() + StateSlot Separation\nPure scatter_slice Diff + Option 2 Post-Cast/Quant Low-Prec Save)" as D_SAVE
     D_TAPE --> D_SAVE

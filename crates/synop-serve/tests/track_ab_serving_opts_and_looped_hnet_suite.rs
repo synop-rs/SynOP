@@ -398,7 +398,7 @@ fn test_track_b_looped_transformer_inkling_and_hnet_dynamic_chunking() {
     // 3. Layer 4 ArchitectureRegistry Integration (`inkling_mini`, `huginn`, `hnet`)
     // ------------------------------------------------------------------------
     let reg = ArchitectureRegistry::with_builtin_recipes();
-    assert_eq!(reg.recipe_count(), 21);
+    assert_eq!(reg.recipe_count(), 31);
     for (mt, expected_family, out_vocab) in [
         ("inkling_mini", "looped_transformer", 32usize),
         ("huginn", "looped_transformer", 32usize),

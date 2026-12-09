@@ -6,28 +6,31 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    ActivationOp, BinaryBroadcastOp, ComputeContext, ComputeResult, DenseTensor, InterpolateMode,
-    LossReduction, PadMode, UnaryMathOp, VoxelRulebook, activation, activation_bwd,
-    adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add, add_bias, avg_pool2d, avg_pool2d_bwd,
-    batchnorm2d, batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd, binary_broadcast,
-    binary_broadcast_bwd, cast_bf16_to_f32, cast_f32_to_bf16, cat_dim, conv1d, conv1d_bwd, conv2d,
-    conv2d_bwd, conv3d, conv3d_bwd, conv_transpose2d, conv_transpose2d_bwd,
-    cosine_embedding_loss_fwd_bwd, cross_entropy_ex_fwd_bwd, cross_entropy_fwd_bwd,
-    ctc_loss_fwd_bwd, cumsum_dim, deform_conv2d, deform_conv2d_bwd, dropout, e3_cg_tp,
-    e3_cg_tp_bwd, embedding, embedding_bwd, gather_dim, gcn_aggregate, gcn_aggregate_bwd, geglu,
-    geglu_bwd, grouped_dropout, groupnorm, groupnorm_bwd, huber_loss_fwd_bwd, index_select,
-    index_select_bwd, interpolate_2d, interpolate_2d_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd,
-    layernorm, layernorm_bwd, lif_step, lif_step_bwd, log_softmax, log_softmax_bwd, logsumexp_dim,
-    logsumexp_dim_bwd, margin_ranking_loss_fwd_bwd, masked_fill, matmul_ex, max_min_dim,
-    max_min_dim_bwd, max_pool2d, max_pool2d_bwd, mean_dim, msa2_shared_kv_sparse_attn_bwd,
-    msa2_shared_kv_sparse_attn_fwd, mse_loss_fwd_bwd, mul, nll_loss_fwd_bwd,
-    pad_2d, pad_2d_bwd, permute_nd, prelu, prelu_bwd, rmsnorm, rmsnorm_bwd, rope, rope_bwd,
-    scale_inplace_f32, scatter_add_dim, sdpa, sdpa_bwd, slice_dim, slice_dim_bwd,
-    smooth_l1_loss_fwd_bwd, softmax, softmax_bwd, sparse_conv3d_rulebook,
-    sparse_conv3d_rulebook_bwd, spectral_conv1d, spectral_conv1d_bwd, ssm_scan, ssm_scan_bwd,
-    stack_dim, sub, sum_dim, sum_mean_dim_bwd, swiglu, swiglu_bwd, topk_dim, transpose_12,
-    tril_triu, triplet_margin_loss_fwd_bwd, unary_math, unary_math_bwd, var_dim, var_dim_bwd,
-    where_select, where_select_bwd, zero_f32,
+    ActivationOp, AelifParams, BinaryBroadcastOp, ComputeContext, ComputeResult, DenseTensor,
+    HashGridConfig, InterpolateMode, LossReduction, PadMode, SurrogateGradKind, UnaryMathOp,
+    VoxelRulebook, activation, activation_bwd, adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add,
+    add_bias, aelif_step, aelif_step_bwd, avg_pool2d, avg_pool2d_bwd, batchnorm2d,
+    batchnorm2d_bwd, bce_with_logits_fwd_bwd, bias_bwd, binary_broadcast, binary_broadcast_bwd,
+    cast_bf16_to_f32, cast_f32_to_bf16, cat_dim, conv1d, conv1d_bwd, conv2d, conv2d_bwd, conv3d,
+    conv3d_bwd, conv_transpose2d, conv_transpose2d_bwd, cosine_embedding_loss_fwd_bwd,
+    cross_entropy_ex_fwd_bwd, cross_entropy_fwd_bwd, ctc_loss_fwd_bwd, cumsum_dim, deform_conv2d,
+    deform_conv2d_bwd, dropout, e3_cg_tp, e3_cg_tp_bwd, embedding, embedding_bwd, gather_dim,
+    gaussian_splat_rasterize_bwd, gaussian_splat_rasterize_fwd, gcn_aggregate, gcn_aggregate_bwd,
+    geglu, geglu_bwd, grouped_dropout, groupnorm, groupnorm_bwd, hash_grid_encode_bwd,
+    hash_grid_encode_fwd, huber_loss_fwd_bwd, index_select, index_select_bwd, interpolate_2d,
+    interpolate_2d_bwd, kl_div_fwd_bwd, l1_loss_fwd_bwd, layernorm, layernorm_bwd, lif_step,
+    lif_step_bwd, log_softmax, log_softmax_bwd, logsumexp_dim, logsumexp_dim_bwd,
+    margin_ranking_loss_fwd_bwd, masked_fill, matmul_ex, max_min_dim, max_min_dim_bwd,
+    max_pool2d, max_pool2d_bwd, mean_dim, msa2_shared_kv_sparse_attn_bwd,
+    msa2_shared_kv_sparse_attn_fwd, mse_loss_fwd_bwd, mul, nerf_volume_render_bwd,
+    nerf_volume_render_fwd, nll_loss_fwd_bwd, pad_2d, pad_2d_bwd, permute_nd, prelu, prelu_bwd,
+    rmsnorm, rmsnorm_bwd, rnnt_loss_fwd_bwd, rope, rope_bwd, scale_inplace_f32, scatter_add_dim,
+    sdpa, sdpa_bwd, slice_dim, slice_dim_bwd, smooth_l1_loss_fwd_bwd, softmax, softmax_bwd,
+    sparse_conv3d_rulebook, sparse_conv3d_rulebook_bwd, spectral_conv1d, spectral_conv1d_bwd,
+    spectral_conv2d_bwd, spectral_conv2d_fwd, ssm_scan, ssm_scan_bwd, stack_dim, sub, sum_dim,
+    sum_mean_dim_bwd, swiglu, swiglu_bwd, topk_dim, transpose_12, tril_triu,
+    triplet_margin_loss_fwd_bwd, unary_math, unary_math_bwd, var_dim, var_dim_bwd, where_select,
+    where_select_bwd, zero_f32,
 };
 use synop_dtype::ScalarDType;
 use synop_opschema::PrecisionPolicy;
@@ -449,6 +452,57 @@ enum OpRecord {
         group_size: usize,
         p: f32,
         seed: u64,
+    },
+    AelifSpikes {
+        current: NodeId,
+        v_prev: NodeId,
+        w_prev: NodeId,
+        v_prev_val: DenseTensor,
+        v_pre: DenseTensor,
+        v_next_id: NodeId,
+        w_next_id: NodeId,
+        params: AelifParams,
+        surrogate: SurrogateGradKind,
+        surrogate_alpha: f32,
+    },
+    AelifStateOut,
+    SpectralConv2d {
+        x: NodeId,
+        w_re: NodeId,
+        w_im: NodeId,
+        x_val: DenseTensor,
+        w_re_val: DenseTensor,
+        w_im_val: DenseTensor,
+        modes_h: usize,
+        modes_w: usize,
+    },
+    HashGridEncode {
+        table: NodeId,
+        coords_val: DenseTensor,
+        cfg: HashGridConfig,
+    },
+    GaussianSplatRasterize {
+        means2d: NodeId,
+        conics: NodeId,
+        colors: NodeId,
+        opacities: NodeId,
+        means2d_val: DenseTensor,
+        conics_val: DenseTensor,
+        colors_val: DenseTensor,
+        opacities_val: DenseTensor,
+        bg_rgb: [f32; 3],
+        height: usize,
+        width: usize,
+    },
+    NerfVolumeRender {
+        sigmas: NodeId,
+        rgbs: NodeId,
+        sigmas_val: DenseTensor,
+        rgbs_val: DenseTensor,
+        deltas: Vec<f32>,
+        n_rays: usize,
+        n_samples: usize,
+        bg_rgb: [f32; 3],
     },
 }
 
@@ -1165,6 +1219,210 @@ impl Tape {
         let v_next_t = self.push(v_next, req, OpRecord::LifVNext);
         debug_assert_eq!(v_next_t.id, v_next_id);
         Ok((spikes_t, v_next_t))
+    }
+
+    /// Pure-functional AELIF (AdEx) Spiking Neuron step with exact coupled 2D `(V, w)` BPTT adjoint.
+    /// Returns `(spikes, v_next, w_next)`.
+    pub fn aelif_step(
+        &mut self,
+        current: &TrackedTensor,
+        v_prev: &TrackedTensor,
+        w_prev: &TrackedTensor,
+        params: AelifParams,
+        surrogate: SurrogateGradKind,
+        surrogate_alpha: f32,
+    ) -> ComputeResult<(TrackedTensor, TrackedTensor, TrackedTensor)> {
+        let (spikes, v_next, w_next, v_pre) =
+            aelif_step(&self.ctx, &current.data, &v_prev.data, &w_prev.data, params)?;
+        let req = current.requires_grad || v_prev.requires_grad || w_prev.requires_grad;
+        let v_next_id = NodeId(self.nodes.len() + 1);
+        let w_next_id = NodeId(self.nodes.len() + 2);
+        let spikes_t = self.push(
+            spikes,
+            req,
+            OpRecord::AelifSpikes {
+                current: current.id,
+                v_prev: v_prev.id,
+                w_prev: w_prev.id,
+                v_prev_val: v_prev.data.clone(),
+                v_pre,
+                v_next_id,
+                w_next_id,
+                params,
+                surrogate,
+                surrogate_alpha,
+            },
+        );
+        let v_next_t = self.push(v_next, req, OpRecord::AelifStateOut);
+        let w_next_t = self.push(w_next, req, OpRecord::AelifStateOut);
+        debug_assert_eq!(v_next_t.id, v_next_id);
+        debug_assert_eq!(w_next_t.id, w_next_id);
+        Ok((spikes_t, v_next_t, w_next_t))
+    }
+
+    /// Differentiable 2D FNO Spectral Convolution (`[B, C_in, H, W] -> [B, C_out, H, W]`)
+    /// with exact Wirtinger backward into `(x, weight_re, weight_im)`.
+    pub fn spectral_conv2d(
+        &mut self,
+        x: &TrackedTensor,
+        weight_re: &TrackedTensor,
+        weight_im: &TrackedTensor,
+        modes_h: usize,
+        modes_w: usize,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = spectral_conv2d_fwd(
+            &self.ctx,
+            &x.data,
+            &weight_re.data,
+            &weight_im.data,
+            modes_h,
+            modes_w,
+        )?;
+        let req = x.requires_grad || weight_re.requires_grad || weight_im.requires_grad;
+        let op = if req {
+            OpRecord::SpectralConv2d {
+                x: x.id,
+                w_re: weight_re.id,
+                w_im: weight_im.id,
+                x_val: x.data.clone(),
+                w_re_val: weight_re.data.clone(),
+                w_im_val: weight_im.data.clone(),
+                modes_h,
+                modes_w,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, req, op))
+    }
+
+    /// Differentiable Warp-RNNT 2D log-semiring loss returning `(loss_f32, loss_node_id)`
+    /// compatible with [`Tape::backward_from_loss`].
+    pub fn rnnt_loss(
+        &mut self,
+        logits: &TrackedTensor,
+        targets: &[i32],
+        logit_lens: &[i32],
+        target_lens: &[i32],
+        blank_id: i32,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, dlogits) =
+            rnnt_loss_fwd_bwd(&self.ctx, &logits.data, targets, logit_lens, target_lens, blank_id)?;
+        let loss_t = DenseTensor::from_f32_slice(&self.ctx, &[1], &[loss])?;
+        let node = self.push(
+            loss_t,
+            logits.requires_grad,
+            OpRecord::CrossEntropy {
+                logits: logits.id,
+                dlogits,
+            },
+        );
+        Ok((loss, node.id))
+    }
+
+    /// Differentiable Instant-NGP Multi-Resolution HashGrid trilinear encoding with scatter-add backward into `table`.
+    pub fn hash_grid_encode(
+        &mut self,
+        coords: &DenseTensor,
+        table: &TrackedTensor,
+        cfg: HashGridConfig,
+    ) -> ComputeResult<TrackedTensor> {
+        let out = hash_grid_encode_fwd(&self.ctx, coords, &table.data, cfg)?;
+        let op = if table.requires_grad {
+            OpRecord::HashGridEncode {
+                table: table.id,
+                coords_val: coords.clone(),
+                cfg,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok(self.push(out, table.requires_grad, op))
+    }
+
+    /// Differentiable 3D Gaussian Splatting rasterizer returning `(rgb [H,W,3], transmittance [H,W])`
+    /// with analytical backward into `(means2d, conics, colors, opacities)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gaussian_splat_rasterize(
+        &mut self,
+        means2d: &TrackedTensor,
+        conics: &TrackedTensor,
+        colors: &TrackedTensor,
+        opacities: &TrackedTensor,
+        bg_rgb: [f32; 3],
+        height: usize,
+        width: usize,
+    ) -> ComputeResult<(TrackedTensor, DenseTensor)> {
+        let (img, trans) = gaussian_splat_rasterize_fwd(
+            &self.ctx,
+            &means2d.data,
+            &conics.data,
+            &colors.data,
+            &opacities.data,
+            bg_rgb,
+            height,
+            width,
+        )?;
+        let req = means2d.requires_grad
+            || conics.requires_grad
+            || colors.requires_grad
+            || opacities.requires_grad;
+        let op = if req {
+            OpRecord::GaussianSplatRasterize {
+                means2d: means2d.id,
+                conics: conics.id,
+                colors: colors.id,
+                opacities: opacities.id,
+                means2d_val: means2d.data.clone(),
+                conics_val: conics.data.clone(),
+                colors_val: colors.data.clone(),
+                opacities_val: opacities.data.clone(),
+                bg_rgb,
+                height,
+                width,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok((self.push(img, req, op), trans))
+    }
+
+    /// Differentiable NeRF volumetric emission-absorption quadrature returning
+    /// `(rgb_tracked [N_rays, 3], depth [N_rays], acc_opacity [N_rays])`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn nerf_volume_render(
+        &mut self,
+        sigmas: &TrackedTensor,
+        rgbs: &TrackedTensor,
+        deltas: &[f32],
+        z_vals: &[f32],
+        n_rays: usize,
+        n_samples: usize,
+        bg_rgb: [f32; 3],
+    ) -> ComputeResult<(TrackedTensor, DenseTensor, DenseTensor)> {
+        let sig_h = sigmas.data.to_vec::<f32>(&self.ctx)?;
+        let rgb_h = rgbs.data.to_vec::<f32>(&self.ctx)?;
+        let (rgb_out, depth_out, acc_out, _) =
+            nerf_volume_render_fwd(&sig_h, &rgb_h, deltas, z_vals, n_rays, n_samples, bg_rgb);
+        let rgb_t = DenseTensor::from_f32_slice(&self.ctx, &[n_rays as i64, 3], &rgb_out)?;
+        let depth_t = DenseTensor::from_f32_slice(&self.ctx, &[n_rays as i64], &depth_out)?;
+        let acc_t = DenseTensor::from_f32_slice(&self.ctx, &[n_rays as i64], &acc_out)?;
+        let req = sigmas.requires_grad || rgbs.requires_grad;
+        let op = if req {
+            OpRecord::NerfVolumeRender {
+                sigmas: sigmas.id,
+                rgbs: rgbs.id,
+                sigmas_val: sigmas.data.clone(),
+                rgbs_val: rgbs.data.clone(),
+                deltas: deltas.to_vec(),
+                n_rays,
+                n_samples,
+                bg_rgb,
+            }
+        } else {
+            OpRecord::Leaf
+        };
+        Ok((self.push(rgb_t, req, op), depth_t, acc_t))
     }
 
     pub fn conv3d(
@@ -2101,6 +2359,62 @@ impl Tape {
                 continue;
             }
 
+            // Special handling for multi-output AELIF (AdEx) step (gradients from spikes, v_next, w_next).
+            if let OpRecord::AelifSpikes {
+                current,
+                v_prev,
+                w_prev,
+                v_prev_val,
+                v_pre,
+                v_next_id,
+                w_next_id,
+                params,
+                surrogate,
+                surrogate_alpha,
+            } = &self.nodes[idx].op
+            {
+                let ds_opt = store.grads[idx].clone();
+                let dvn_opt = store.grads[v_next_id.0].clone();
+                let dwn_opt = store.grads[w_next_id.0].clone();
+                if ds_opt.is_none() && dvn_opt.is_none() && dwn_opt.is_none() {
+                    continue;
+                }
+                let dims = tensor_dims_i64(v_pre);
+                let ds = match ds_opt {
+                    Some(t) => t,
+                    None => DenseTensor::zeros_f32(&self.ctx, &dims)?,
+                };
+                let dvn = match dvn_opt {
+                    Some(t) => t,
+                    None => DenseTensor::zeros_f32(&self.ctx, &dims)?,
+                };
+                let dwn = match dwn_opt {
+                    Some(t) => t,
+                    None => DenseTensor::zeros_f32(&self.ctx, &dims)?,
+                };
+                let (dcurr, dvp, dwp) = aelif_step_bwd(
+                    &self.ctx,
+                    &ds,
+                    &dvn,
+                    &dwn,
+                    v_prev_val,
+                    v_pre,
+                    *params,
+                    *surrogate,
+                    *surrogate_alpha,
+                )?;
+                if self.nodes[current.0].requires_grad {
+                    store.accumulate(&self.ctx, *current, dcurr)?;
+                }
+                if self.nodes[v_prev.0].requires_grad {
+                    store.accumulate(&self.ctx, *v_prev, dvp)?;
+                }
+                if self.nodes[w_prev.0].requires_grad {
+                    store.accumulate(&self.ctx, *w_prev, dwp)?;
+                }
+                continue;
+            }
+
             let Some(dy) = store.grads[idx].clone() else {
                 continue;
             };
@@ -2110,7 +2424,9 @@ impl Tape {
                 | OpRecord::TripletLoss { .. }
                 | OpRecord::PairLoss { .. }
                 | OpRecord::LifVNext
-                | OpRecord::LifSpikes { .. } => {}
+                | OpRecord::LifSpikes { .. }
+                | OpRecord::AelifStateOut
+                | OpRecord::AelifSpikes { .. } => {}
                 OpRecord::Add { a, b } => {
                     if self.nodes[a.0].requires_grad {
                         store.accumulate(&self.ctx, *a, dy.clone())?;
@@ -2843,6 +3159,117 @@ impl Tape {
                     }
                     if self.nodes[kv_shared.0].requires_grad {
                         store.accumulate(&self.ctx, *kv_shared, dkv)?;
+                    }
+                }
+                OpRecord::SpectralConv2d {
+                    x,
+                    w_re,
+                    w_im,
+                    x_val,
+                    w_re_val,
+                    w_im_val,
+                    modes_h,
+                    modes_w,
+                } => {
+                    let (dx, dwr, dwi) = spectral_conv2d_bwd(
+                        &self.ctx,
+                        &dy,
+                        x_val,
+                        w_re_val,
+                        w_im_val,
+                        *modes_h,
+                        *modes_w,
+                    )?;
+                    if self.nodes[x.0].requires_grad {
+                        store.accumulate(&self.ctx, *x, dx)?;
+                    }
+                    if self.nodes[w_re.0].requires_grad {
+                        store.accumulate(&self.ctx, *w_re, dwr)?;
+                    }
+                    if self.nodes[w_im.0].requires_grad {
+                        store.accumulate(&self.ctx, *w_im, dwi)?;
+                    }
+                }
+                OpRecord::HashGridEncode {
+                    table,
+                    coords_val,
+                    cfg,
+                } => {
+                    if self.nodes[table.0].requires_grad {
+                        let dtab = hash_grid_encode_bwd(&self.ctx, coords_val, &dy, *cfg)?;
+                        store.accumulate(&self.ctx, *table, dtab)?;
+                    }
+                }
+                OpRecord::GaussianSplatRasterize {
+                    means2d,
+                    conics,
+                    colors,
+                    opacities,
+                    means2d_val,
+                    conics_val,
+                    colors_val,
+                    opacities_val,
+                    bg_rgb,
+                    height,
+                    width,
+                } => {
+                    let dy_h = dy.to_vec::<f32>(&self.ctx)?;
+                    let m2_h = means2d_val.to_vec::<f32>(&self.ctx)?;
+                    let cn_h = conics_val.to_vec::<f32>(&self.ctx)?;
+                    let col_h = colors_val.to_vec::<f32>(&self.ctx)?;
+                    let op_h = opacities_val.to_vec::<f32>(&self.ctx)?;
+                    let (dm2, dcn, dcol, dop) = gaussian_splat_rasterize_bwd(
+                        &dy_h, &m2_h, &cn_h, &col_h, &op_h, *bg_rgb, *height, *width,
+                    );
+                    let n = op_h.len() as i64;
+                    if self.nodes[means2d.0].requires_grad {
+                        let g = DenseTensor::from_f32_slice(&self.ctx, &[n, 2], &dm2)?;
+                        store.accumulate(&self.ctx, *means2d, g)?;
+                    }
+                    if self.nodes[conics.0].requires_grad {
+                        let g = DenseTensor::from_f32_slice(&self.ctx, &[n, 3], &dcn)?;
+                        store.accumulate(&self.ctx, *conics, g)?;
+                    }
+                    if self.nodes[colors.0].requires_grad {
+                        let g = DenseTensor::from_f32_slice(&self.ctx, &[n, 3], &dcol)?;
+                        store.accumulate(&self.ctx, *colors, g)?;
+                    }
+                    if self.nodes[opacities.0].requires_grad {
+                        let g = DenseTensor::from_f32_slice(&self.ctx, &[n], &dop)?;
+                        store.accumulate(&self.ctx, *opacities, g)?;
+                    }
+                }
+                OpRecord::NerfVolumeRender {
+                    sigmas,
+                    rgbs,
+                    sigmas_val,
+                    rgbs_val,
+                    deltas,
+                    n_rays,
+                    n_samples,
+                    bg_rgb,
+                } => {
+                    let dy_h = dy.to_vec::<f32>(&self.ctx)?;
+                    let sig_h = sigmas_val.to_vec::<f32>(&self.ctx)?;
+                    let rgb_h = rgbs_val.to_vec::<f32>(&self.ctx)?;
+                    let (dsig, dcol) = nerf_volume_render_bwd(
+                        &dy_h, &sig_h, &rgb_h, deltas, *n_rays, *n_samples, *bg_rgb,
+                    );
+                    if self.nodes[sigmas.0].requires_grad {
+                        let g = DenseTensor::from_f32_slice(
+                            &self.ctx,
+                            &tensor_dims_i64(sigmas_val),
+                            &dsig,
+                        )?;
+                        store.accumulate(&self.ctx, *sigmas, g)?;
+                    }
+                    if self.nodes[rgbs.0].requires_grad {
+                        let g = DenseTensor::from_f32_slice(
+                            &self.ctx,
+                            &tensor_dims_i64(rgbs_val),
+                            &dcol,
+                        )?;
+                        store.accumulate(&self.ctx, *rgbs, g)?;
                     }
                 }
             }

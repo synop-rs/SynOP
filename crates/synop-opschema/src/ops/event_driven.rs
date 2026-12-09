@@ -16,6 +16,7 @@ pub mod opcodes {
     pub const HEAVISIDE_SURROGATE: OpCode = OpCode(0x0901);
     pub const LIF_STEP: OpCode = OpCode(0x0902);
     pub const ELIGIBILITY_TRACE: OpCode = OpCode(0x0903);
+    pub const AELIF_STEP: OpCode = OpCode(0x0904);
 }
 
 #[repr(u8)]
@@ -95,6 +96,19 @@ impl EventDrivenMetaRule {
             v_mem.format,
             LayoutContract::Contiguous,
         ))
+    }
+
+    /// AELIF (AdEx) step: `(current, v_prev, w_prev) -> (spikes, v_next, w_next, v_pre)`.
+    pub fn infer_aelif_step(ctx: &mut MetaInferenceContext<'_>) -> Result<(), OpSchemaError> {
+        let curr = *ctx.input(0)?;
+        let v_mem = *ctx.input(1)?;
+        let w_adapt = *ctx.input(2)?;
+        let s1 = curr.shape.broadcast_with(&v_mem.shape, ctx.resolver)?;
+        let out_shape = s1.broadcast_with(&w_adapt.shape, ctx.resolver)?;
+        ctx.push_output(TensorMetaSpec::new(out_shape, v_mem.format, LayoutContract::Contiguous))?;
+        ctx.push_output(TensorMetaSpec::new(out_shape, v_mem.format, LayoutContract::Contiguous))?;
+        ctx.push_output(TensorMetaSpec::new(out_shape, w_adapt.format, LayoutContract::Contiguous))?;
+        ctx.push_output(TensorMetaSpec::new(out_shape, v_mem.format, LayoutContract::Contiguous))
     }
 }
 

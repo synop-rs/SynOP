@@ -3,7 +3,7 @@
 pub mod backend;
 pub mod loader;
 
-pub use backend::{ForkEpochStamp, HugePagePolicy, NumaNodeId, OsPal, PalError, RawLibHandle};
+pub use backend::{Csprng, ForkEpochStamp, HugePagePolicy, NumaNodeId, OsPal, PalError, RawLibHandle};
 pub use loader::{
     DriverProbeResult, DriverProbeSpec, DynamicLib, LibrarySearchPolicy, LoaderError,
     PathNormalizer, RawSymbolPtr, SymbolResolver,

@@ -73,7 +73,7 @@ fn test_phase3_rfc8259_json_parser_multilingual_and_surrogates() {
 fn test_phase3_all_9_builtin_hf_recipes_and_open_custom_recipe() {
     let (ctx, backend) = pick_ctx();
     let mut reg = ArchitectureRegistry::with_builtin_recipes();
-    assert_eq!(reg.recipe_count(), 21);
+    assert_eq!(reg.recipe_count(), 31);
 
     let mut rng = SplitMix64::new(3001);
     let h16 = DenseTensor::from_f32_slice(&ctx, &[2, 4, 16], &rng.normal_vec(2 * 4 * 16, 0.4)).unwrap();

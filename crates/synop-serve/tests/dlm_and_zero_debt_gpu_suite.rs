@@ -419,7 +419,7 @@ fn test_zero_debt_param_overlay_and_engram_residual_live_gpu() {
 fn test_dlm_llada_tidar_diffusion_gemma_training_and_l5_serving_gpu() {
     let (ctx, is_gpu) = gpu_or_cpu();
     let reg = ArchitectureRegistry::with_builtin_recipes();
-    assert_eq!(reg.recipe_count(), 21);
+    assert_eq!(reg.recipe_count(), 31);
     let mut rng = SplitMix64::new(5050);
 
     let vocab = 64usize;
