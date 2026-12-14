@@ -16,13 +16,14 @@ on:
 
 env:
   ANNEAL_COMMIT: f0489d845663878455604fc70e83fcebf484de7a
-  XDG_CACHE_HOME: ${{ runner.temp }}/cache
 
 jobs:
   verify:
     name: Untainted Kernel Replay (27 functions, 0 sorry)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      XDG_CACHE_HOME: ${{ runner.temp }}/cache
 
     steps:
       - name: Checkout SynOP
