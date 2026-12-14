@@ -26,7 +26,36 @@ private theorem nat_max_zero (n : Nat) : Nat.max n 0 = n := by
     change (if k + 1 ≤ 0 then 0 else k + 1) = k + 1
     exact ite_eq_right hGt
 
-private theorem loadPackedWord_ok (cm : CallerMemory) (pv : PtrVal) (aid : AllocId)
+private theorem list_drop_take_eight_len (off : Nat) (bs : List AllocByte)
+    (hLe : off + 8 ≤ bs.length) :
+    ((bs.drop off).take 8).length = 8 :=
+  list_drop_take_len off 8 bs hLe
+
+private theorem isSliceAllInit_take_eight (bs : List AllocByte)
+    (hLen : bs.length = 8) (hInit : isSliceAllInit bs = true) :
+    ∃ (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) (p0 p1 p2 p3 p4 p5 p6 p7 : Option AllocId),
+      bs = [.init b0 p0, .init b1 p1, .init b2 p2, .init b3 p3,
+            .init b4 p4, .init b5 p5, .init b6 p6, .init b7 p7] := by
+  match bs, hLen, hInit with
+  | [.init b0 p0, .init b1 p1, .init b2 p2, .init b3 p3,
+     .init b4 p4, .init b5 p5, .init b6 p6, .init b7 p7], _, _ =>
+    exact ⟨b0, b1, b2, b3, b4, b5, b6, b7, p0, p1, p2, p3, p4, p5, p6, p7, rfl⟩
+
+private theorem decodeUInt_little_eight_lt (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
+    decodeUInt TargetEndian.little [b0, b1, b2, b3, b4, b5, b6, b7] < Nat.pow 2 64 := by
+  unfold decodeUInt
+  have hLt := natOfLeBytes_lt [b0, b1, b2, b3, b4, b5, b6, b7]
+  have hEq : Nat.pow 256 [b0, b1, b2, b3, b4, b5, b6, b7].length = Nat.pow 2 64 := by
+    change Nat.pow 256 8 = Nat.pow 2 64
+    decide
+  rw [hEq] at hLt
+  exact hLt
+
+-- ============================================================================
+-- Body 0: `load_packed_u32_word(p: *const u32) -> u32`
+-- ============================================================================
+
+private theorem loadU32_ok (cm : CallerMemory) (pv : PtrVal) (aid : AllocId)
     (a : Allocation)
     (hFind : findAllocation aid cm.allocations = some a)
     (hLive : a.live = true)
@@ -78,7 +107,7 @@ private theorem loadPackedWord_ok (cm : CallerMemory) (pv : PtrVal) (aid : Alloc
     unfold checkValV2 checkVal Val.ty?
     dsimp only
     rw [hTrunc]
-    have hEq :
+    have hEq' :
         (truncateBits .i32
             (BitVec.ofNat 128 (decodeUInt TargetEndian.little [b0, b1, b2, b3])) ==
           BitVec.ofNat 128 (decodeUInt TargetEndian.little [b0, b1, b2, b3])) = true := by
@@ -89,11 +118,11 @@ private theorem loadPackedWord_ok (cm : CallerMemory) (pv : PtrVal) (aid : Alloc
           some (MirTy.int .i32 false) else none) with
       | some vTy => MirTy.beq vTy (.int .i32 false)
       | none => false) = true
-    rw [hEq]; rfl
+    rw [hEq']; rfl
 
-private theorem loadPackedWord_correct (q : Query)
+private theorem loadU32_correct (q : Query)
     (hValid : ValidEntryArgsV2 Captured.body_0 q)
-    (hSafe : Spec.loadPackedWordSafety q) :
+    (hSafe : Spec.loadU32Safety q) :
     WellFormedV2 (entryProgForBody Captured.program 0) q ∧
     match q.args with
     | [.ptr pv] =>
@@ -113,7 +142,7 @@ private theorem loadPackedWord_correct (q : Query)
   cases q with
   | mk args cm =>
     dsimp only at hCallerValid hArgsMatch hRefs hDisj
-    unfold Spec.loadPackedWordSafety at hSafe
+    unfold Spec.loadU32Safety at hSafe
     dsimp only at hSafe
     cases args with
     | nil => exact False.elim hSafe
@@ -135,7 +164,7 @@ private theorem loadPackedWord_correct (q : Query)
             dsimp only at hSafe
             match hSafe with
             | ⟨a, hFind, hLive, hBounds, hAlign, hInit⟩ =>
-              match loadPackedWord_ok cm pv aid a hFind hLive hBounds hAlign hInit with
+              match loadU32_ok cm pv aid a hFind hLive hBounds hAlign hInit with
               | ⟨sv, hLoad, hVWf⟩ =>
                 have hEntryEq0 :
                     entryMemoryForArgsV2 cm
@@ -145,8 +174,7 @@ private theorem loadPackedWord_correct (q : Query)
                   dsimp only [maxValPtrAllocIdList, maxValPtrAllocId]
                   rw [hAid]
                   dsimp only [Option.getD]
-                  have hMax0 : Nat.max aid 0 = aid := nat_max_zero aid
-                  rw [hMax0]
+                  rw [nat_max_zero aid]
                   exact entryMemoryWithCaller_nextAllocId_ge_succ hFind
                 have hStep0 :
                     initStateV2 (entryProgForBody Captured.program 0) ⟨[.ptr pv], cm⟩ =
@@ -175,9 +203,7 @@ private theorem loadPackedWord_correct (q : Query)
                         Except.ok (MirTy.int IntWidth.i32 false, optVal,
                           [LocalSlot.immediate none, LocalSlot.immediate (some (Val.ptr pv))],
                           entryMemoryWithCaller cm)) = _
-                  rw [hAid]
-                  dsimp only
-                  rw [hLoad]
+                  rw [hAid]; dsimp only; rw [hLoad]
                 have hStep1 : evalStepV2 (entryProgForBody Captured.program 0)
                     (stateV2
                       (frameV2 0 0 0 [.immediate none, .immediate (some (.ptr pv))])
@@ -189,9 +215,7 @@ private theorem loadPackedWord_correct (q : Query)
                   refine evalStepV2_assign_local rfl rfl rfl rfl ?_
                     (writePlaceDestV2_immediate_ok
                       (locals := [.immediate none, .immediate (some (.ptr pv))]) hVWf rfl rfl)
-                  unfold evalRvalueV2 evalOperandToSlotV2
-                  dsimp only
-                  rw [hReadP]; rfl
+                  unfold evalRvalueV2 evalOperandToSlotV2; dsimp only; rw [hReadP]; rfl
                 have hStep2 : evalStepV2 (entryProgForBody Captured.program 0)
                     (stateV2
                       (frameV2 0 0 1
@@ -206,8 +230,177 @@ private theorem loadPackedWord_correct (q : Query)
                 have hRes := wellFormed_and_behaviorV2_of_runsV2 hStep0
                   (runsV2_step hStep1 (runsV2_done hStep2 rfl))
                 refine ⟨hRes.1, ?_⟩
-                dsimp only
-                rw [hAid]
+                dsimp only; rw [hAid]
+                exact ⟨.scalar sv, hLoad, hRes.2⟩
+
+-- ============================================================================
+-- Body 1: `load_bitpacked_u64_word(p: *const u64) -> u64`
+-- ============================================================================
+
+private theorem loadU64_ok (cm : CallerMemory) (pv : PtrVal) (aid : AllocId)
+    (a : Allocation)
+    (hFind : findAllocation aid cm.allocations = some a)
+    (hLive : a.live = true)
+    (hBounds : isInBounds a pv.offsetBytes.toNat 8 = true)
+    (hAlign : isAligned a pv.offsetBytes.toNat 3 = true)
+    (hInit : isSliceAllInit ((a.bytes.drop pv.offsetBytes.toNat).take 8) = true) :
+    ∃ sv : ScalarVal,
+      loadIndirectV2 (entryMemoryWithCaller cm) (.int .i64 false)
+        ⟨aid, pv.offsetBytes.toNat⟩ = .ok (some (.scalar sv)) ∧
+      checkValV2 (.scalar sv) (.int .i64 false) = true := by
+  unfold loadIndirectV2
+  rw [show layoutOfTyV2 (.int .i64 false) = some ⟨8, 3⟩ from rfl]
+  dsimp only
+  have hRead : readBytes (entryMemoryWithCaller cm) ⟨aid, pv.offsetBytes.toNat⟩ 8 3 =
+      .ok ((a.bytes.drop pv.offsetBytes.toNat).take 8) :=
+    readBytes_ok_of_alloc (m := entryMemoryWithCaller cm) hFind hLive hBounds hAlign
+  rw [hRead]
+  have hLe : pv.offsetBytes.toNat + 8 ≤ a.bytes.length := by
+    unfold isInBounds at hBounds
+    exact Nat.le_of_ble_eq_true hBounds
+  have hTakeLen := list_drop_take_eight_len pv.offsetBytes.toNat a.bytes hLe
+  match isSliceAllInit_take_eight _ hTakeLen hInit with
+  | ⟨b0, b1, b2, b3, b4, b5, b6, b7, p0, p1, p2, p3, p4, p5, p6, p7, hEq⟩ =>
+    rw [hEq]
+    have hTrunc := truncateBits_i64_ofNat_lt (decodeUInt_little_eight_lt b0 b1 b2 b3 b4 b5 b6 b7)
+    have hBne :
+        (truncateBits IntWidth.i64
+            (BitVec.ofNat 128 (decodeUInt TargetEndian.little [b0, b1, b2, b3, b4, b5, b6, b7])) !=
+          BitVec.ofNat 128 (decodeUInt TargetEndian.little [b0, b1, b2, b3, b4, b5, b6, b7])) = false := by
+      rw [hTrunc]
+      exact bne_self_eq_false _
+    have hDec : decodeValV2 profileV2TargetEndian (.int .i64 false)
+        [.init b0 p0, .init b1 p1, .init b2 p2, .init b3 p3,
+         .init b4 p4, .init b5 p5, .init b6 p6, .init b7 p7] =
+        .ok (some (.scalar ⟨.i64, false,
+          truncateBits .i64
+            (BitVec.ofNat 128 (decodeUInt TargetEndian.little [b0, b1, b2, b3, b4, b5, b6, b7]))⟩)) := by
+      unfold decodeValV2 decodeVal evalConstLit
+      dsimp only [layoutOfTyV2, profileV2TargetEndian, initBytes?, IntWidth.byteSize]
+      rw [ite_bool_false hBne]
+      rfl
+    refine ⟨_, hDec, ?_⟩
+    unfold checkValV2 checkVal Val.ty? ScalarVal.wf
+    dsimp only
+    rw [hTrunc]
+    have hEq' :
+        (truncateBits .i64
+            (BitVec.ofNat 128 (decodeUInt TargetEndian.little [b0, b1, b2, b3, b4, b5, b6, b7])) ==
+          BitVec.ofNat 128 (decodeUInt TargetEndian.little [b0, b1, b2, b3, b4, b5, b6, b7])) = true := by
+      rw [hTrunc]; exact beq_self_eq_true _
+    rw [hEq']; rfl
+
+private theorem loadU64_correct (q : Query)
+    (hValid : ValidEntryArgsV2 Captured.body_1 q)
+    (hSafe : Spec.loadU64Safety q) :
+    WellFormedV2 (entryProgForBody Captured.program 1) q ∧
+    match q.args with
+    | [.ptr pv] =>
+      match pv.allocId with
+      | none => False
+      | some aid =>
+        ∃ v : Val,
+          loadIndirectV2 (entryMemoryWithCaller q.callerMem) (.int .i64 false)
+            ⟨aid, pv.offsetBytes.toNat⟩ = .ok (some v) ∧
+          BehaviorV2 (entryProgForBody Captured.program 1) q
+            (TerminalOut.returned ⟨v, q.callerMem⟩)
+    | _ => False := by
+  have hCallerValid := hValid.1
+  have hArgsMatch := hValid.2.1
+  have hRefs := hValid.2.2.1
+  have hDisj := hValid.2.2.2.1
+  cases q with
+  | mk args cm =>
+    dsimp only at hCallerValid hArgsMatch hRefs hDisj
+    unfold Spec.loadU64Safety at hSafe
+    dsimp only at hSafe
+    cases args with
+    | nil => exact False.elim hSafe
+    | cons a0 rest =>
+      cases rest with
+      | cons _ _ => cases a0 <;> (change False at hSafe; exact False.elim hSafe)
+      | nil =>
+        cases a0 with
+        | scalar _ | slicePtr _ _ | vec _ _ _ | boxPtr _ | rangeTo _
+        | rangeFrom _ | range _ _
+        | optionVal _ | bool _ | char _ | ordering _ | unit | enumVal _ _
+        | tuple _ | array _ | bytes _ | adtVal _ _ | dynPtr _ _ | dynMeta _ => exact False.elim hSafe
+        | ptr pv =>
+          dsimp only at hSafe
+          cases hAid : pv.allocId with
+          | none => rw [hAid] at hSafe; exact False.elim hSafe
+          | some aid =>
+            rw [hAid] at hSafe
+            dsimp only at hSafe
+            match hSafe with
+            | ⟨a, hFind, hLive, hBounds, hAlign, hInit⟩ =>
+              match loadU64_ok cm pv aid a hFind hLive hBounds hAlign hInit with
+              | ⟨sv, hLoad, hVWf⟩ =>
+                have hEntryEq1 :
+                    entryMemoryForArgsV2 cm
+                      ((Captured.body_1.locals.drop 1).take Captured.body_1.argumentCount)
+                      [.ptr pv] = entryMemoryWithCaller cm := by
+                  apply entryMemoryForArgsV2_eq_entryMemoryWithCaller
+                  dsimp only [maxValPtrAllocIdList, maxValPtrAllocId]
+                  rw [hAid]
+                  dsimp only [Option.getD]
+                  rw [nat_max_zero aid]
+                  exact entryMemoryWithCaller_nextAllocId_ge_succ hFind
+                have hStep0 :
+                    initStateV2 (entryProgForBody Captured.program 1) ⟨[.ptr pv], cm⟩ =
+                      .ok (stateV2
+                        (frameV2 1 0 0 [.immediate none, .immediate (some (.ptr pv))])
+                        cm (entryMemoryWithCaller cm)) := by
+                  rw [← hEntryEq1]
+                  exact initStateV2_ok_of (p := entryProgForBody Captured.program 1)
+                    (q := ⟨[.ptr pv], cm⟩) (body := Captured.body_1)
+                    rfl rfl hCallerValid rfl rfl rfl rfl rfl rfl rfl rfl
+                    hArgsMatch hRefs hDisj
+                have hReadP : readPlaceV2 Captured.body_1.locals
+                    [.immediate none, .immediate (some (.ptr pv))]
+                    (entryMemoryWithCaller cm) false ⟨1, [.deref]⟩ =
+                    .ok (.int .i64 false, some (.scalar sv),
+                      [.immediate none, .immediate (some (.ptr pv))],
+                      entryMemoryWithCaller cm) := by
+                  unfold readPlaceV2
+                  change (match pv.allocId with
+                    | none => _
+                    | some aid =>
+                      match loadIndirectV2 (entryMemoryWithCaller cm)
+                          (MirTy.int IntWidth.i64 false) ⟨aid, pv.offsetBytes.toNat⟩ with
+                      | Except.error k => Except.error k
+                      | Except.ok optVal =>
+                        Except.ok (MirTy.int IntWidth.i64 false, optVal,
+                          [LocalSlot.immediate none, LocalSlot.immediate (some (Val.ptr pv))],
+                          entryMemoryWithCaller cm)) = _
+                  rw [hAid]; dsimp only; rw [hLoad]
+                have hStep1 : evalStepV2 (entryProgForBody Captured.program 1)
+                    (stateV2
+                      (frameV2 1 0 0 [.immediate none, .immediate (some (.ptr pv))])
+                      cm (entryMemoryWithCaller cm)) =
+                    .step (stateV2
+                      (frameV2 1 0 1
+                        [.immediate (some (Val.scalar sv)), .immediate (some (.ptr pv))])
+                      cm (entryMemoryWithCaller cm)) := by
+                  refine evalStepV2_assign_local rfl rfl rfl rfl ?_
+                    (writePlaceDestV2_immediate_ok
+                      (locals := [.immediate none, .immediate (some (.ptr pv))]) hVWf rfl rfl)
+                  unfold evalRvalueV2 evalOperandToSlotV2; dsimp only; rw [hReadP]; rfl
+                have hStep2 : evalStepV2 (entryProgForBody Captured.program 1)
+                    (stateV2
+                      (frameV2 1 0 1
+                        [.immediate (some (Val.scalar sv)), .immediate (some (.ptr pv))])
+                      cm (entryMemoryWithCaller cm)) =
+                    .done (.returned ⟨.scalar sv, cm⟩) := by
+                  change StepResult.done
+                    (TerminalOut.returned
+                      ⟨.scalar sv,
+                        extractReturnMemoryV2 cm (entryMemoryWithCaller cm) _⟩) = _
+                  rw [extractReturnMemoryV2_entry_eq _ hCallerValid]
+                have hRes := wellFormed_and_behaviorV2_of_runsV2 hStep0
+                  (runsV2_step hStep1 (runsV2_done hStep2 rfl))
+                refine ⟨hRes.1, ?_⟩
+                dsimp only; rw [hAid]
                 exact ⟨.scalar sv, hLoad, hRes.2⟩
 
 public theorem verify : Expected.claim := by
@@ -218,9 +411,19 @@ public theorem verify : Expected.claim := by
       have hEq : Captured.body_0 = body := Option.some.inj hFound
       subst hEq
       refine ⟨hFound, rfl, fun q hValid hSafe => ?_⟩
-      exact (loadPackedWord_correct q hValid (hSafe rfl)).1
-    | succ _ => cases hFound
-  · intro q hValid hSafe
-    exact (loadPackedWord_correct q hValid hSafe).2
+      exact (loadU32_correct q hValid (hSafe rfl)).1
+    | succ id =>
+      cases id with
+      | zero =>
+        have hEq : Captured.body_1 = body := Option.some.inj hFound
+        subst hEq
+        refine ⟨hFound, rfl, fun q hValid hSafe => ?_⟩
+        exact (loadU64_correct q hValid (hSafe rfl)).1
+      | succ _ => cases hFound
+  · refine ⟨?_, ?_⟩
+    · intro q hValid hSafe
+      exact (loadU32_correct q hValid hSafe).2
+    · intro q hValid hSafe
+      exact (loadU64_correct q hValid hSafe).2
 
 end Proof

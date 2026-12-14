@@ -17,7 +17,13 @@
       "philox_mulhilo32_hi",
       "philox_mulhilo32_lo",
       "fp4_e2m1_pack_pair",
-      "fp4_e2m1_unpack_hi"
+      "fp4_e2m1_unpack_hi",
+      "fp4_e2m1_unpack_lo",
+      "bf16_to_f32_bits",
+      "f32_to_bf16_rne_bits",
+      "bitpacked_apply_tail_mask",
+      "fp8_abs_bits",
+      "fp8_neg_bits"
     ]
   },
   "proof": {
