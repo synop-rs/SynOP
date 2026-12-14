@@ -22,8 +22,6 @@ jobs:
     name: Untainted Kernel Replay (27 functions, 0 sorry)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      XDG_CACHE_HOME: ${{ runner.temp }}/cache
 
     steps:
       - name: Checkout SynOP
@@ -48,18 +46,20 @@ jobs:
 
       - name: Build cargo-anneal (pinned commit)
         run: |
-          mkdir -p "${{ runner.temp }}/anneal-bin" "${XDG_CACHE_HOME}"
-          if [ ! -x "${{ runner.temp }}/anneal-bin/cargo-anneal" ]; then
-            git clone --filter=blob:none --no-checkout https://github.com/google/anneal.git "${{ runner.temp }}/anneal-src"
-            git -C "${{ runner.temp }}/anneal-src" checkout "${ANNEAL_COMMIT}"
-            cargo build --manifest-path "${{ runner.temp }}/anneal-src/Cargo.toml" --release -p cargo-anneal
-            cp "${{ runner.temp }}/anneal-src/target/release/cargo-anneal" "${{ runner.temp }}/anneal-bin/cargo-anneal"
+          export XDG_CACHE_HOME="${RUNNER_TEMP}/cache"
+          mkdir -p "${RUNNER_TEMP}/anneal-bin" "${XDG_CACHE_HOME}"
+          if [ ! -x "${RUNNER_TEMP}/anneal-bin/cargo-anneal" ]; then
+            git clone --filter=blob:none --no-checkout https://github.com/google/anneal.git "${RUNNER_TEMP}/anneal-src"
+            git -C "${RUNNER_TEMP}/anneal-src" checkout "${ANNEAL_COMMIT}"
+            cargo build --manifest-path "${RUNNER_TEMP}/anneal-src/Cargo.toml" --release -p cargo-anneal
+            cp "${RUNNER_TEMP}/anneal-src/target/release/cargo-anneal" "${RUNNER_TEMP}/anneal-bin/cargo-anneal"
           fi
-          "${{ runner.temp }}/anneal-bin/cargo-anneal" --version
+          "${RUNNER_TEMP}/anneal-bin/cargo-anneal" --version
 
       - name: Verify all 4 suites (UNTAINTED, 0 sorry)
         run: |
-          mkdir -p "${{ runner.temp }}/clean-receipts"
+          export XDG_CACHE_HOME="${RUNNER_TEMP}/cache"
+          mkdir -p "${RUNNER_TEMP}/clean-receipts"
           for suite in \
             anneal_dtype_scalar \
             anneal_dtype_v2 \
@@ -67,11 +67,11 @@ jobs:
             anneal_dtype_v2_mut_slice_ptr
           do
             echo "=== Verifying ${suite} ==="
-            mkdir -p "${{ runner.temp }}/clean-receipts/${suite}"
-            "${{ runner.temp }}/anneal-bin/cargo-anneal" verify \
+            mkdir -p "${RUNNER_TEMP}/clean-receipts/${suite}"
+            "${RUNNER_TEMP}/anneal-bin/cargo-anneal" verify \
               --verbose \
-              --receipt-out "${{ runner.temp }}/clean-receipts/${suite}/receipt.json" \
-              --artifacts "${{ runner.temp }}/artifacts_${suite}" \
+              --receipt-out "${RUNNER_TEMP}/clean-receipts/${suite}/receipt.json" \
+              --artifacts "${RUNNER_TEMP}/artifacts_${suite}" \
               --overwrite-artifacts \
               --request "verification/${suite}/request.json"
           done
