@@ -74,10 +74,14 @@ const fn swar_has_byte_eq(w: u64, target: u8) -> bool {
     has_zero != 0
 }
 
-/// Branchless SWAR helper: returns true iff any byte `b` in `w` satisfies `(b & 0x7F) > threshold`
-/// where `threshold < 0x7F`.
+/// Branchless SWAR helper: returns true iff any byte `b` in `w` satisfies `(b & 0x7F) > threshold`.
+/// Returns `false` safely for `threshold >= 0x7F` (since `(b & 0x7F) <= 0x7F` always holds),
+/// preventing `u8` subtraction underflow / silent wrap-around.
 #[inline]
 const fn swar_has_abs_gt(w: u64, threshold: u8) -> bool {
+    if threshold >= 0x7F {
+        return false;
+    }
     let mag = w & 0x7F7F_7F7F_7F7F_7F7F;
     let add = 0x7F - threshold;
     let bumped = mag.wrapping_add(u64::from_ne_bytes([add; 8]));

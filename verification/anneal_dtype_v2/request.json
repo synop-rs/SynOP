@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": ".",
+    "crate_root": "lib.rs",
+    "crate_name": "synop_dtype_v2",
+    "source_files": ["lib.rs"]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": ["load_packed_u32_word"]
+  },
+  "proof": {
+    "source_root": ".",
+    "sources": [
+      { "module": "Spec", "path": "Spec.lean", "role": "specification" },
+      { "module": "Proof", "path": "Proof.lean", "role": "proof" }
+    ]
+  }
+}
