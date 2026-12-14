@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": ".",
+    "crate_root": "lib.rs",
+    "crate_name": "synop_dtype_v2_mut_slice_ptr",
+    "source_files": ["lib.rs"]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "bitpacked_write_word_checked",
+      "fp8_write_byte_checked",
+      "load_bitpacked_u64_at",
+      "store_bitpacked_u64_at"
+    ]
+  },
+  "proof": {
+    "source_root": ".",
+    "sources": [
+      { "module": "Spec", "path": "Spec.lean", "role": "specification" },
+      { "module": "Proof", "path": "Proof.lean", "role": "proof" }
+    ]
+  }
+}
