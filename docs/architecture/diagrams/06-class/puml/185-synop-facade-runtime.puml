@@ -92,8 +92,11 @@ package "crates/synop/src/runtime.rs (EXACT 7 Concrete Types · 0 .init_array GA
     +const default_execution_context(self): ExecutionContext
   }
 
-  class PreludeExports <<rust, value, ZST, Copy + Default, Ergonomic synop::prelude Descriptor>> #DBEAFE;line:2563EB {
-    .. Zero-Size Compile-Time Surface Manifest ..
+  class PreludeExports <<rust, value, ZST, Copy + Default, Ergonomic synop::* Top-Level Facade>> #DBEAFE;line:2563EB {
+    .. Top-Level Re-Exported Layer Modules (src/lib.rs) ..
+    +synop::{dtype, opschema, hal, compute, dist, tensor, graph, autograd, io}
+    +synop::{nn, vision, audio, three_d, inspect, model, serve}
+    +synop::framework  [synop-framework::core] | +synop::rl  [synop-framework::rl]
     --
     +{static} COMPILE_REPORT: CompileTimeFeatureReport = CURRENT
     +{static} BUILD: BuildMetadata = CURRENT

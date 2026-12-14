@@ -11,6 +11,26 @@
 
 use std::fmt;
 
+// Unified top-level facade re-exporting Layers 0–6 (`synop::rl`, `synop::framework`, etc.).
+pub use synop_3d as three_d;
+pub use synop_audio as audio;
+pub use synop_autograd as autograd;
+pub use synop_compute as compute;
+pub use synop_dist as dist;
+pub use synop_dtype as dtype;
+pub use synop_framework as framework;
+pub use synop_framework::rl;
+pub use synop_graph as graph;
+pub use synop_hal as hal;
+pub use synop_inspect as inspect;
+pub use synop_io as io;
+pub use synop_model as model;
+pub use synop_nn as nn;
+pub use synop_opschema as opschema;
+pub use synop_serve as serve;
+pub use synop_tensor as tensor;
+pub use synop_vision as vision;
+
 /// Crate version string matching `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -108,5 +128,19 @@ mod tests {
         assert!(backends.contains(&"cuda"));
         assert!(backends.contains(&"tpu"));
         assert!(backends.contains(&"npu"));
+    }
+
+    #[test]
+    fn synop_rl_facade_exposes_universal_rl_api() {
+        let norm = crate::rl::GrpoGroupNormalizer::standard();
+        let adv = norm.compute(&[1, 1, 2, 2], &[1.0, 0.0, 0.2, 0.8]).unwrap();
+        assert!(adv[0] > 0.0 && adv[1] < 0.0);
+        assert!(adv[3] > 0.0 && adv[2] < 0.0);
+        assert_eq!(crate::rl::FlowGrpoConfig::default().group_size, 4);
+        assert_eq!(crate::rl::OpdConfig::default().divergence, crate::rl::OpdDivergenceKind::ReverseKl);
+        assert_eq!(crate::rl::DmdConfig::default().fake_score_steps_per_gen_step, 2);
+        assert_eq!(crate::rl::VideoGrpoConfig::default().group_size, 4);
+        assert_eq!(crate::rl::AudioLmGrpoConfig::default().codebook_weights.len(), 4);
+        assert_eq!(crate::rl::DreamerConfig::default().imagination_horizon, 8);
     }
 }

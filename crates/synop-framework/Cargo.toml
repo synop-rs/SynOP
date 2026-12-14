@@ -1,0 +1,17 @@
+[package]
+name = "synop-framework"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion & Flow RL, General On/Off-Policy Control RL)"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype" }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }
+synop-tensor = { path = "../synop-tensor" }
+synop-nn = { path = "../synop-nn" }
+synop-model = { path = "../synop-model" }
+synop-serve = { path = "../synop-serve" }

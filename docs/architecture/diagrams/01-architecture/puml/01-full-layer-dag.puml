@@ -1,5 +1,5 @@
 @startuml SynOP_Full_Layer_Architecture
-title SynOP — Full Layered Architecture & Strict Acyclic DAG (v1.3, 12 Workspace Crates + synop Facade)
+title SynOP — Full Layered Architecture & Strict Acyclic DAG (v1.3, 19 Workspace Crates + synop Facade)
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -11,8 +11,8 @@ package "Interop Axis 2: Compiler-Level Cross-Language ABI (Pure C99 cdylib / JI
   component "synop-ffi\n(Pure C99 synop.h <=512 Ordinals | 0 L6 Symbols in Core DSO\nAOT .dll/.so/.dylib | In-Memory JIT extern C Fn Ptr | O(1) IR Builder\n256B SynopTensorDesc / DLPack v1.3 + Exchange API / ExternalDeleterLifecycleGuard\nPyO3 PEP 703 No-GIL | Java Panama FFM | C++20 8B RAII\nTypeScript N-API v9 (+ opt wasm32/WebGPU))" as FFI
 }
 
-package "Layer 6: Framework Control Plane (Sole Owner of Training / RL / Checkpointing — INV-5)" as L6 #DBEAFE {
-  component "synop-framework\n(mTLS/UDS ControlPlaneRuntime | Zero-Pickle Atomic CAS DCP\nStepAction Multi-Dim Orchestrator | DynamicLossScaler | OrderedSequencer\nElasticRendezvousPlugin | WorkerWatchdogPlugin | OptionalRlWorkflowPlugin)" as FW
+package "Layer 6: Thin Composable Framework & Universal RL (Zero External Crates — INV-5)" as L6 #DBEAFE {
+  component "synop-framework (synop::framework & synop::rl)\n(Thin Core: TrainConfig / Callback SPI / CheckpointPort SPI / GradAccum & L2 Clip\n10 Open Service SPIs: PolicyBackend | RolloutBackend | RewardFn+CompositeReward | ReferencePolicy | TeacherPolicy\n  GeneratorBackend | ScoreCriticBackend | WorldModelBackend | WeightSyncPort | Env/VecEnv & Uniform/PER ReplayBuffer\nL4/L5 Adapters: LocalServeRollout [169::ServingEngine] | HotSwapWeightSync [169::WeightHotSwapCoordinator] | LoraDisableRef [159::AdapterBank]\n7 Trainer Families: LLM/TRL [SFT/RM/DPO/IPO/cDPO/SimPO/KTO/ORPO/GRPO/Dr.GRPO/RLOO/PPO]\n  Distill [OPD/GKD (4x Div + OPD+RLVR) | DMD/DMD2 (2-TS + GAN) | sCM (TrigFlow)]\n  Diffusion/Flow [Flow-GRPO/DDPO/Diffusion-DPO/ReFL] | Video-Native [Video-GRPO (DiffusionForcing+Flicker) | CausVid/Self-Forcing]\n  Audio LM RVQ [AudioLm-GRPO/DPO/OPD (S2S + Text->Audio Cross-Modal)] | Control & World [EnvPPO/SAC/Double-DQN/DreamerV3 + CQL/IQL])" as FW
 }
 
 package "Layer 5: Pure Inference Serving Engine (Zero Training Logic — INV-5, 0 Hardcoded DeviceKind)" as L5 #E0F2FE {

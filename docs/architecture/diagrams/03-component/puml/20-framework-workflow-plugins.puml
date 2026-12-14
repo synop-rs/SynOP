@@ -23,19 +23,19 @@ package "synop-framework::workflows (L6 Sole Owner of Training, Data, Elastic & 
     WREG --> DORCH
   }
 
-  package "2. Built-In Pluggable Workflows" #ECFCCB {
-    component "SupervisedTrainWorkflow\n(Pretrain / Fine-Tune / Mixed-Precision + L6-Exclusive QAT & Gradual Pruning\nOrderedSequencer Data Loader + Continuous Param & Grad Diagnostics)" as WF_TR
-    component "DistillationWorkflow\n(Teacher + Student Multi-Model Alignment:\nLogit KL + Intermediate Spectral/CKA Matching)" as WF_DS
-    component "BioPlasticityWorkflow\n(L6-Exclusive Neuromorphic / SNN Training — ADR-018:\nSTDP / 3-Factor Neuromodulated / Online e-prop [08 Trace] / TBPTT)" as WF_BIO
-    component "DiffusionFlowWorkflow\n(L6-Exclusive Generative Flow Matching & Diffusion — ADR-019:\nODE/SDE Samplers [08 Adjoint ODE] / CFG / EMA Weights)" as WF_DIFF
-    component "GraphNeighborSampler\n(L6-Exclusive Distributed GNN Sampler on OrderedSequencer — ADR-018:\nMETIS Partition / Halo-Node Exchange + 05 UVA/RDMA Feature Fetch)" as WF_GNS
-    component "OptionalRlWorkflowPlugin\n(Composes Multi-Models + L5 14/15 Batch RDMA Disaggregated Rollouts\nAtomic Weight Sync via 19::CKPTM Under L6 Control Only)" as WF_RL
+  package "2. Universal RL & Distillation Trainers (synop::rl — Thin Open SPIs, Zero External Crates)" #ECFCCB {
+    component "LLM / Multimodal TRL Trainers\n(SftTrainer [Masked CE] | RewardTrainer [Bradley-Terry]\nDpoTrainer [DPO/IPO/cDPO/SimPO/KTO/ORPO]\nGrpoTrainer [GRPO/Dr.GRPO/RLOO] | PpoTrainer [RLHF GAE+KL])" as WF_TR
+    component "Policy & Generative Distillation (distill/)\n(OpdTrainer [Forward/Reverse-KL, JSD, Skew-KL + Hybrid OPD+RLVR]\nDmdTrainer [DMD/DMD2 2-Time-Scale Fake Score + GAN + ODE Anchor]\nScmTrainer [TrigFlow Continuous-Time sCM + Tangent Warmup])" as WF_DS
+    component "Image & Video Diffusion / Flow RL (diffusion/ & video/)\n(FlowGrpoTrainer [DDPO/Flow-GRPO/DanceGRPO 5D [B,T,C,H,W]]\nDiffusionDpoTrainer | ReflTrainer [Differentiable Reward + Anchor]\nVideoGrpoTrainer [Diffusion Forcing + Temporal/Flicker Penalty]\nSelfForcingVideoTrainer [CausVid Autoregressive Chunk DMD])" as WF_DIFF
+    component "Audio Language Model / Speech Codec-LM RL (audio_lm/)\n(AudioLmGrpoTrainer [Text + Multi-Codebook RVQ + Duplex Alignment]\nAudioLmDpoTrainer [Joint Text+RVQ Preference Pairs]\nAudioLmOpdTrainer [Speech-to-Speech & Text-Teacher->Audio Cross-Modal OPD])" as WF_BIO
+    component "General Control & Model-Based World RL (control/ & world/)\n(EnvPpoTrainer [SyncVecEnv GAE + PPO-Clip Discrete/Continuous]\nSacTrainer [Twin-Q + Auto-Alpha + Polyak] | DqnTrainer [Double-DQN + PER]\nDreamerTrainer [Dyna/DreamerV3 Latent Imagination + Lambda-Returns] | CQL/IQL)" as WF_RL
+    component "Open External-Service SPIs & L4/L5 Bridges (spi.rs & adapters.rs)\n(PolicyBackend | RolloutBackend | RewardFn+CompositeReward | ReferencePolicy\nTeacherPolicy | GeneratorBackend | ScoreCriticBackend | WorldModelBackend\nWeightSyncPort | Env/VecEnv | Uniform/PER ReplayBuffer | Callback | CheckpointPort\nFirst-Party Bridges: LocalServeRollout | HotSwapWeightSync | LoraDisableRef)" as WF_GNS
     component "InterpretabilityWorkflow\n(12 Single-Pass N-Shadow SQNR & 08::IDiffOracle linearize_jvp / chunk_vmap_vjp\nAutomated Param/Grad Geometry Sweep & Causal Steering)" as WF_IN
     component "ServeGovernanceWorkflow\n(15::LiveTelemetrySidecar-Driven Multi-LoRA Routing, SLA Quota,\nLive Precision Drift Detection & Auto-Recovery)" as WF_SV
 
     WF_TR -[hidden]down-> WF_DS
-    WF_DS -[hidden]down-> WF_BIO
-    WF_BIO -[hidden]down-> WF_DIFF
+    WF_DS -[hidden]down-> WF_DIFF
+    WF_DIFF -[hidden]down-> WF_BIO
     WF_GNS -[hidden]down-> WF_RL
     WF_RL -[hidden]down-> WF_IN
     WF_IN -[hidden]down-> WF_SV
@@ -70,11 +70,11 @@ DORCH ..> I_AG : "SplitVjpBundle (I dX / W dW)"
 DORCH ..> I_MOD : "Multi-Model Forward"
 DORCH ..> I_MESH : "StepAction Lowering & Arena Bind"
 DORCH ..> I_INSP_RO : "StepBoundaryMarker Push / non_finite_flag RO"
-WF_BIO ..> I_AG : "LocalEligibilityTrace /\nSurrogate Adjoint"
+WF_BIO ..> I_MOD : "RVQ Audio Codec / AdapterBank"
 WF_DIFF ..> I_AG : "08::ImplicitAndOdeAdjoint"
-WF_GNS ..> I_MESH : "METIS / Halo &\nRDMA Feature Store"
-WF_RL ..> I_SRV : "Batch RDMA Rollout Pool"
-WF_RL ..> I_FWC : "Atomic Weight Sync (CKPTM)"
+WF_GNS ..> I_SRV : "LocalServeRollout &\nHotSwapWeightSync"
+WF_GNS ..> I_MOD : "LoraDisableRef (0B Base)"
+WF_RL ..> I_FWC : "CheckpointPort & WeightSyncPort"
 WF_SV ..> I_SRV : "Serve Governance & Telemetry"
 WF_IN ..> I_FWC : "Automated Probe Loop"
 WF_IN ..> I_AG : "IDiffOracle (linearize_jvp / chunk_vmap_vjp)"

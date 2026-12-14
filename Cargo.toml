@@ -18,6 +18,7 @@ members = [
     "crates/synop-inspect",
     "crates/synop-model",
     "crates/synop-serve",
+    "crates/synop-framework",
 ]
 resolver = "2"
 
@@ -55,4 +56,20 @@ extension-module = ["python", "pyo3/extension-module"]
 
 [dependencies]
 synop-dtype = { path = "crates/synop-dtype" }
+synop-opschema = { path = "crates/synop-opschema" }
+synop-hal = { path = "crates/synop-hal" }
+synop-compute = { path = "crates/synop-compute" }
+synop-dist = { path = "crates/synop-dist" }
+synop-tensor = { path = "crates/synop-tensor" }
+synop-graph = { path = "crates/synop-graph" }
+synop-autograd = { path = "crates/synop-autograd" }
+synop-io = { path = "crates/synop-io" }
+synop-nn = { path = "crates/synop-nn" }
+synop-vision = { path = "crates/synop-vision" }
+synop-audio = { path = "crates/synop-audio" }
+synop-3d = { path = "crates/synop-3d" }
+synop-inspect = { path = "crates/synop-inspect" }
+synop-model = { path = "crates/synop-model" }
+synop-serve = { path = "crates/synop-serve" }
+synop-framework = { path = "crates/synop-framework" }
 pyo3 = { version = "0.23", optional = true }

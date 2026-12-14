@@ -46,6 +46,23 @@ L0~L5가 순수 하드웨어·연산·뉴럴넷·분석·모델·서빙에만 �
   - **`WorkerWatchdogPlugin`**: `02::pal::SharedMemIpc` 3-OS 공용 단조 `Instant` 링(L6 내 OS 시스콜 0줄, INV-9), Linux `/proc/<pid>/stat` D-state 감지, 구조화 `ProcessFailure`/`TerminatedBySupervisor` 태깅, **에이전트 비자폭 원칙**(행 워커만 격리 종료 후 생존 에이전트가 `19::CheckpointLifecycleManager` 직전 검증 버전으로 롤백·리랑데부·재시작).
 - **영구 금지 스택 (`[REJECT]`)**: Legacy `torch.distributed.rpc` · `RRef` · `DistEngine` 스택, `ZeroRedundancyOptimizer`($O(W)$ 피클 브로드캐스트), 평문 `WorkerServer` + `popen("py-spy")`, `FileTimerServer` 에이전트 `SIGKILL` 자폭, EOL etcd v2, 및 L0–L5로의 학습·체크포인트 역침투를 영구 금지한다.
 
+### 1.3 얇은 서비스 조합형 `synop::rl` 범용 강화학습·증류 아키텍처 (`crates/synop-framework/src/{core,rl}`)
+
+실제 서비스와 외부 생태계(원격 vLLM/SGLang 샘플러, HTTP/gRPC 교사·보상 서버, ASR/UTMOS/화자유사도/VQA 채점기, Gymnasium/MuJoCo/IsaacLab 시뮬레이터, W&B/OTel, S3/NFS 체크포인트 저장소)가 벤더 락인 없이 참여할 수 있도록, Layer 6 구현체 `synop-framework`는 **외부 크레이트 의존성 0건**의 얇은 코어(`core/`)와 10대 오픈 SPI 기반 범용 RL·증류 서브시스템(`synop::rl`)으로 구성한다(`182-fw-workflows-rl.puml`).
+
+- **얇은 코어 (`core/`)**: `TrainConfig`, `FrameworkError`, `MetricMap`, `GradAccumController`, `clip_grad_norm_l2`, `Callback` SPI(`CallbackChain`/`HistoryCallback`), `CheckpointPort` SPI(`InMemoryCheckpointStore`).
+- **10대 오픈 SPI (`rl/spi.rs`) 및 L4/L5 1차 어댑터 (`rl/adapters.rs`)**:
+  - `PolicyBackend`, `RolloutBackend`, `RewardFn` + `CompositeReward`, `ReferencePolicy`, `TeacherPolicy`, `GeneratorBackend`, `ScoreCriticBackend`, `WorldModelBackend`, `WeightSyncPort`, `Env`/`VecEnv`(`SyncVecEnv`) & `ReplayBuffer`(`UniformReplayBuffer`/`PrioritizedReplayBuffer`).
+  - L4/L5 무복사 브리지: `LocalServeRollout`(`169::ServingEngine::generate_rollout_batch`), `HotSwapWeightSync`(`169::WeightHotSwapCoordinator` + `156::WeightBank::cow_replace`), `LoraDisableRef`(`159::AdapterBank` 0B 복사 참조 정책).
+- **7개 트레이너 패밀리 (`rl/trainers/`)**:
+  1. **LLM / TRL (`llm/`)**: `SftTrainer`(완료 토큰 마스킹 CE), `RewardTrainer`(Bradley-Terry), `DpoTrainer`(DPO/IPO/cDPO/SimPO/ORPO/KTO), `GrpoTrainer`(GRPO/Dr.GRPO/RLOO), `PpoTrainer`(RLHF KL-shaping + GAE).
+  2. **정책·생성 증류 (`distill/`)**: `OpdTrainer`(Forward/Reverse-KL · Generalized JSD · Skew-KL + 하이브리드 OPD+RLVR), `DmdTrainer`(DMD/DMD2 2-time-scale 온라인 Fake Score 비평가 + 선택적 GAN/ODE 앵커), `ScmTrainer`(TrigFlow 연속시간 sCM + Pseudo-Huber + tangent warmup).
+  3. **이미지·비디오 디퓨전/플로우 (`diffusion/`)**: `FlowGrpoTrainer`(DDPO/Flow-GRPO/DanceGRPO 5D `[B, T, C, H, W]`), `DiffusionDpoTrainer`, `ReflTrainer`(미분 가능 보상 `DifferentiableReward` + 앵커 정규화).
+  4. **비디오 전용 RL·인과 증류 (`video/`)**: `VideoGrpoTrainer`(Diffusion Forcing 프레임별 독립 타임스텝 + 1차 변분/2차 플리커 시간 일관성 패널티 + 초기 청크 가중치), `SelfForcingVideoTrainer`(CausVid / Self-Forcing 청크별 자기조건 롤아웃 + 인과 DMD + 경계 연속성 정규화).
+  5. **오디오 언어모델 / Speech Codec-LM (`audio_lm/`)**: `AudioLmGrpoTrainer`(텍스트 + 다중 RVQ 시맨틱/어쿠스틱 코드북 차등 가중 GRPO + 듀플렉스 정렬 패널티), `AudioLmDpoTrainer`(텍스트+RVQ 결합 선호 쌍), `AudioLmOpdTrainer`(`SpeechToSpeech` OPD 및 `TextTeacherToAudioStudent` 교차모달 OPD).
+  6. **일반 온/오프폴리시 제어 (`control/`)**: `EnvPpoTrainer`(`VecEnv` GAE + PPO-clip), `SacTrainer`(Twin-Q + 자동 엔트로피 온도 $\alpha$ + Polyak 타겟), `DqnTrainer`(Double-DQN Huber + PER 우선순위 피드백 + $\epsilon$-감쇠), 오프라인 RL 손실 커널(`cql_conservative_penalty`, `iql_expectile_loss`).
+  7. **모델 기반 월드모델 (`world/`)**: `DreamerTrainer`(Dyna/DreamerV3 잠재 상상 롤아웃 + `symlog`/`symexp` + `dreamer_lambda_returns` + free-bits 동역학 KL).
+
 ---
 
 ## 2. 전 계층 교차 무결성 감사 결과 (v1.3 Audit — `GATE-01`..`GATE-10`)

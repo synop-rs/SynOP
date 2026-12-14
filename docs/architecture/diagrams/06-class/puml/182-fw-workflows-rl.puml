@@ -1,5 +1,5 @@
 @startuml SynOP_Class_182_Fw_Workflows_Rl
-title SynOP Class 182 — crates/synop-framework/src/workflows/rl.rs (Online RL/RLVR GRPO/PPO/DPO/RLOO, 0-E0191 RewardOracle & L6-to-L5 WeightSyncBridge P9-R12)
+title SynOP Class 182 — crates/synop-framework/src/rl (Universal Thin-SPI RL & Distillation: LLM/TRL · OPD/DMD2/sCM · Diffusion/Video/Self-Forcing · Audio LM RVQ · Control/Dreamer)
 
 set separator none
 skinparam shadowing false
@@ -16,171 +16,146 @@ skinparam note {
   BorderColor #D97706
 }
 
-package "crates/synop-framework/src/workflows/rl.rs (EXACT 7 Concrete Types · Pure-RO L5 Rollout Pool · 0B RL in L5 INV-5 · L6-to-L5 WeightSyncBridge P9-R12)" #EFF6FF;line:1D4ED8 {
+package "crates/synop-framework/src/rl (Zero External Crates · 10 Open External-Service SPIs · 7 Trainer Families · Strict L6 -> L5 -> L4 DAG INV-5)" #EFF6FF;line:1D4ED8 {
 
-  ' Row 1: Top RL Orchestrator & Zero-Stall L6-to-L5 WeightSyncBridge
-  class RlPostTrainingWorkflow <<rust, orchestrator, L6-Sole RL/RLVR Host, INV-5, Stale-Mix == 0>> #CCFBF1;line:0D9488 {
-    -config: RlPolicyConfig
-    -policy_model: Arc<ModelInstance>  [155 canonical; alias ModelRuntime P9-R2]
-    -ref_model: Option<Arc<ModelInstance>>  [KL reference policy]
-    -critic_model: Option<Arc<ModelInstance>>  [required iff RlAlgorithmKind::Ppo]
-    -rollout_engine: Arc<ServingEngine>  [169 pure-RO L5; 0B RL in L5 INV-5]
-    -orchestrator: Arc<StepOrchestrator>  [176]
-    -optimizer: Box<dyn Optimizer>  [177 0-E0191]
-    -loss_scaler: Option<DynamicLossScaler>  [177 L6-only]
-    -lr_scheduler: LrScheduleController  [179]
-    -prompt_loader: DataLoader  [180 yields DataBatch P9-R11]
-    -reward_oracle: Arc<dyn RewardOracle>  [0-E0191 verifiable judge]
-    -advantage_estimator: AdvantageEstimator
-    -weight_sync: WeightSyncBridge
-    -control_plane: Arc<ControlPlane>  [170]
-    -probe_session: Option<Arc<ProbeSession>>  [142]
-    -current_iteration: u64 | -global_policy_step: u64
-    -comm_epoch: CommEpoch | -fork_epoch: ForkEpochStamp
-    --
-    +{static} new(config, policy_model, ref_model, critic_model, rollout_engine,\n    orchestrator, optimizer, loss_scaler, lr_scheduler, prompt_loader,\n    reward_oracle, weight_sync, control_plane, probe_session): FrameworkResult<Self>
-    +collect_rollouts(&self, prompts: &DataBatch): FrameworkResult<RolloutBatch>
-    +run_rl_iteration(&mut self, prompts: &DataBatch,\n    fence_stream: &dyn ExecutionStream): FrameworkResult<StepMetricsRecord>
-    +run(&mut self, fence_stream: &dyn ExecutionStream): FrameworkResult<WorkflowRunReport>
+  ' Row 1: Domain-Polymorphic Spaces & Payloads + Open External-Service SPIs
+  class "Universal Spaces & Payloads (space.rs)" as RL_SPACE <<rust, value, Multi-Modal Trajectory Payloads>> #DBEAFE;line:2563EB {
+    +ActionSpace: Discrete | Box | TokenSequence | LatentTensor([B,T,C,H,W])
+    +ObservationSpace: Vector | Image | Video | Tokens | Hybrid
+    +RolloutSample { sample_id, group_id, payload: SamplePayload, metadata }
+    +SamplePayload::Tokens(TokenRollout)  [LLM RLHF/RLVR]
+    +SamplePayload::Denoising(DenoisingTrajectory)  [Image T=1 / Video T>1]
+    +SamplePayload::Video(VideoTrajectory)  [Diffusion Forcing per_frame_t + chunks]
+    +SamplePayload::AudioLm(AudioLmRollout)  [Text + Multi-Codebook RVQ + AlignmentSpan]
+    +SamplePayload::Control(EnvTransition)  [Discrete/Continuous Gym/MuJoCo]
+    +SamplePayload::WorldImagination(WorldImaginationRollout)  [Dreamer/Dyna]
+    +PreferencePair<T> | KtoSample<T> | SftSample
   }
 
-  class WeightSyncBridge <<rust, bridge, Send + Sync, L6-to-L5 Atomic Dual-Slot Cutover, P9-R12>> #CCFBF1;line:0D9488 {
-    -checkpoint_engine: Arc<AsyncCheckpointEngine>  [174 CAS CheckpointVersionId]
-    -serving_engine: Arc<ServingEngine>  [169 -> WeightHotSwapCoordinator]
-    -staging_ring: Option<Arc<PinnedStagingRing>>  [087 pinned host ring]
-    -rdma_transport: Option<Arc<RdmaTransport>>  [070 RDMA direct push]
-    -collective_driver: Option<Arc<dyn CollectiveDriver>>  [065]
-    -local_ipc: Option<Mutex<LocalSecureIpcStream>>  [041 IPC wake]
-    -published_generation: AtomicU64
-    -last_committed_version: RwLock<Option<CheckpointVersionId>>  [174 P9-R10]
-    -last_drain_fence: RwLock<HalEventToken>  [051 24B drain fence]
-    -verify_post_sync_probe: bool
-    -fork_epoch: ForkEpochStamp  [042]
-    --
-    +{static} new(checkpoint_engine, serving_engine, staging_ring, rdma_transport,\n    collective_driver, local_ipc, verify_post_sync_probe): FrameworkResult<Self>
-    +publish_weights_atomic(&self, trainer_weights: &WeightBank,\n    fence_stream: &dyn ExecutionStream, probe_inputs: Option<&#38;[Tensor]>,\n    max_kl_drift: f64): FrameworkResult<(u64, CheckpointVersionId, WeightSwapReceipt)>
-    +rollback_to_previous_generation(&self, prev_ver: CheckpointVersionId,\n    fence_stream: &dyn ExecutionStream): FrameworkResult<WeightSwapReceipt>
-    +wait_previous_generation_drained(&self, device: &dyn HardwareDevice): FrameworkResult<()>
-    +published_generation(&self): u64 | +last_drain_fence(&self): HalEventToken
-    .. Seq 50 Phase 3 Atomic Cutover (P9-R12) ..
-    1. 174 CAS ckpt_v{ver} -> 2. 070 RDMA / 087 StagingRing transfer
-    3. 169::WeightHotSwapCoordinator::push_weight_cutover -> 48B WeightSwapReceipt
-    4. Post-sync probe: commit_weight_cutover or rollback_weight_cutover
+  interface "Open RL & Distillation SPIs (spi.rs)" as RL_SPI <<rust, trait, 0-Lock-In External Service Ports>> #FEF3C7;line:D97706 {
+    +PolicyBackend::{compute_log_probs, compute_values, apply_step, snapshot_params}
+    +RolloutBackend::generate(prompts, group_size) -> Vec<RolloutSample>
+    +RewardFn::score(samples) -> Vec<RewardOutcome>  [+ CompositeReward weighted sum]
+    +ReferencePolicy::ref_log_probs(samples) | TeacherPolicy::teacher_log_probs(samples)
+    +GeneratorBackend::{generate, apply_generator_step}  [1-step/few-step DMD2 & sCM]
+    +ScoreCriticBackend::{predict_real_score, predict_fake_score, update_fake_score, gan_logit}
+    +WorldModelBackend::{update_world_model, imagine_rollouts, update_actor_critic_imagined}
+    +WeightSyncPort::sync_weights(gen, params) -> WeightSyncReceipt
+    +Env / VecEnv (+ SyncVecEnv) | ReplayBuffer (+ UniformReplayBuffer / PrioritizedReplayBuffer)
   }
 
-  ' Row 2: Hyperparameter Config, Advantage Estimator & Dyn-Compatible Reward Oracle Trait
-  class RlPolicyConfig <<rust, config, Clone, Validated RL / RLVR Hyperparameters>> #DBEAFE;line:2563EB {
-    +run_name: Box<str>
-    +algorithm: RlAlgorithmKind  [1B]
-    +prompts_per_iteration: u32 | +group_size: u32  [GRPO/RLOO ge 2; DPO == 2]
-    +max_prompt_tokens: u32 | +max_response_tokens: u32
-    +ppo_epochs: u32 | +minibatch_size: u32
-    +clip_ratio_low: f32 | +clip_ratio_high: f32
-    +kl_coef_beta: f32 | +entropy_bonus_coef: f32 | +dpo_beta: f32
-    +value_loss_coef: f32 | +gae_gamma: f32 | +gae_lambda: f32
-    +group_norm_eps: f32  [gt 0 prevents 0/0 NaN]
-    +max_kl_divergence_guard: f64 | +sync_every_n_steps: u32
-    +max_iterations: u64 | +verify_post_sync_probe: bool
-    +exec_ctx: ExecutionContext  [013]
-    --
-    +validate(&self): FrameworkResult<()>
+  class "First-Party L4/L5 Adapters (adapters.rs)" as RL_ADAPT <<rust, bridge, Send + Sync, Zero-Copy L4/L5 Wiring>> #CCFBF1;line:0D9488 {
+    +LocalServeRollout  [impl RolloutBackend -> 169::ServingEngine::generate_rollout_batch]
+    +HotSwapWeightSync  [impl WeightSyncPort -> 169::WeightHotSwapCoordinator + 156::cow_replace]
+    +LoraDisableRef<F>  [impl ReferencePolicy -> 159::AdapterBank 0B base copy]
+    +CachedRefPolicy | NoOpWeightSync | FnReward<F>
   }
 
-  class AdvantageEstimator <<rust, component, Copy, GRPO / RLOO / PPO-GAE / DPO>> #DBEAFE;line:2563EB {
-    +algorithm: RlAlgorithmKind  [1B]
-    +gamma: f32 | +gae_lambda: f32
-    +group_norm_eps: f32
-    +kl_penalty_in_reward: f32
-    +normalize_advantages: bool
-    --
-    +{static} from_config(cfg: &RlPolicyConfig): FrameworkResult<Self>
-    +compute_advantages(&self, batch: &mut RolloutBatch,\n    exec_ctx: &ExecutionContext): FrameworkResult<(f64, f64)>  [(mean_reward, approx_kl)]
+  ' Row 2: Advantage Estimators & Pure-Functional Loss Kernels
+  class "Advantage Estimators (advantage.rs)" as RL_ADV <<rust, math, Guarded Zero-NaN Estimators>> #E0E7FF;line:4F46E5 {
+    +GrpoGroupNormalizer::{standard(), dr_grpo()}  [GRPO vs Dr.GRPO]
+    +RlooEstimator::compute(group_ids, rewards)  [Leave-One-Out]
+    +GaeEstimator::compute(rewards, values, dones, last_v) -> GaeOutput
+    +monte_carlo_returns() | n_step_td_targets()
   }
 
-  interface RewardOracle <<rust, trait, 0 E0191 / 0 E0038, Send + Sync + 'static, Verifiable Judge>> #FEF3C7;line:D97706 {
-    +oracle_name(&self): &'static str
-    +is_verifiable_deterministic(&self): bool
-    +supports_token_level_rewards(&self): bool  [default false]
-    +score_rollouts(&self, batch: &RolloutBatch,\n    exec_ctx: &ExecutionContext): FrameworkResult<Tensor>  [F32 B*G or B*G x S]
+  class "Pure-Functional RL & Distillation Losses (losses.rs)" as RL_LOSS <<rust, math, Guarded Zero-NaN Kernels>> #E0E7FF;line:4F46E5 {
+    {field} +LLM/TRL: sft_masked_ce | bradley_terry_reward | dpo_loss [Sigmoid/IPO/cDPO/SimPO]
+    {field}   kto_loss | orpo_loss | grpo_loss | ppo_clip_loss | kl_divergence [K1/K2/K3]
+    {field} +Distill: opd_divergence_loss [FwdKL/RevKL/JSD/SkewKL] | opd_hybrid_advantage
+    {field}   dmd_score_matching_grad | fake_score_denoising | dmd2_gan_{critic,gen} | scm_consistency
+    {field} +Gen/Video/Audio: ddpo_flow_grpo | diffusion_dpo | refl_direct_reward
+    {field}   video_temporal_consistency [1st-order + flicker] | rvq_multi_codebook_grpo | audio_text_alignment
+    {field} +Control/World/Offline: sac_{critic,actor,alpha} | td3_actor | double_dqn_huber
+    {field}   cql_conservative_penalty | iql_expectile | symlog/symexp | dreamer_lambda_returns | world_dynamics_kl
   }
 
-  ' Row 3: Zero-Copy RolloutBatch & 1B RlAlgorithmKind Enum
-  class RolloutBatch <<rust, value, Clone, Generation-Tagged L5 Trajectories>> #DBEAFE;line:2563EB {
-    +iteration: u64 | +policy_generation: u64  [stale_mix_count == 0]
-    +prompt_count: u32 | +group_size: u32
-    +token_ids: Tensor | +attention_mask: Tensor | +response_mask: Tensor
-    +old_logprobs: Tensor | +ref_logprobs: Option<Tensor>
-    +values: Option<Tensor>  [PPO critic] | +rewards: Option<Tensor>
-    +advantages: Option<Tensor> | +returns: Option<Tensor>
-    +prompt_ids: Box<[u64]>
-    +rollout_fence: HalEventToken  [051 24B GPU completion fence]
-    --
-    +total_sequences(&self): usize
-    +validate_generation(&self, expected_gen: u64): FrameworkResult<()>
-    +set_rewards(&mut self, rewards: Tensor): FrameworkResult<()>
-    +set_advantages(&mut self, advantages: Tensor, returns: Option<Tensor>): FrameworkResult<()>
+  ' Row 3: 7 Trainer Families (LLM, Distill, Diffusion/Video, Audio LM, Control/World)
+  class "LLM / TRL Trainers (trainers/llm/)" as TR_LLM <<rust, trainer, TRL-Compatible>> #CCFBF1;line:0D9488 {
+    +SftTrainer<P>  [completion-only masked CE]
+    +RewardTrainer<P>  [Bradley-Terry pairwise RM]
+    +DpoTrainer<P>  [DPO / IPO / cDPO / SimPO / ORPO / KTO]
+    +GrpoTrainer<P>  [GRPO / Dr.GRPO / RLOO + CompositeReward]
+    +PpoTrainer<P>  [RLHF per-token KL + GAE + VF]
   }
 
-  enum RlAlgorithmKind <<rust, enum, repr(u8), EXACT 1B, align(1), Copy + Eq + Hash>> #F3E8FF;line:7C3AED {
-    Grpo = 0  [Group Relative Policy Optimization, critic-free, G ge 2]
-    Ppo = 1   [Proximal Policy Optimization, actor + critic + GAE]
-    Dpo = 2   [Direct Preference Optimization, chosen/rejected G == 2]
-    Rloo = 3  [REINFORCE Leave-One-Out unbiased baseline, G ge 2]
-    --
-    +const requires_critic(self): bool
-    +const requires_ref_model(self): bool
-    +const requires_group_rollouts(self): bool
-    +const is_preference_pair(self): bool
+  class "Distillation Trainers (trainers/distill/)" as TR_DISTILL <<rust, trainer, OPD / DMD2 / sCM>> #CCFBF1;line:0D9488 {
+    +OpdTrainer<P>  [On-Policy Distillation + Hybrid OPD+RLVR]
+    +DmdTrainer<G, S>  [DMD/DMD2 2-Time-Scale Fake Score + GAN + Anchor]
+    +ScmTrainer<G>  [Continuous-Time TrigFlow sCM + Tangent Warmup]
+  }
+
+  class "Diffusion & Video Trainers (diffusion/ & video/)" as TR_VID <<rust, trainer, Image T=1 & Video T>1>> #CCFBF1;line:0D9488 {
+    +FlowGrpoTrainer<P>  [DDPO / Flow-GRPO / DanceGRPO]
+    +DiffusionDpoTrainer<P> | +ReflTrainer<P>  [DifferentiableReward]
+    +VideoGrpoTrainer<P>  [Diffusion Forcing + Temporal/Flicker Penalty]
+    +SelfForcingVideoTrainer<G, S>  [CausVid Autoregressive Chunk DMD]
+  }
+
+  class "Audio LM & Control / World Trainers" as TR_AUD_CTL <<rust, trainer, RVQ Speech + Control + World>> #CCFBF1;line:0D9488 {
+    +AudioLmGrpoTrainer<P>  [Text + Multi-Codebook RVQ + Duplex Align]
+    +AudioLmDpoTrainer<P>  [Joint Text+RVQ Preference Pairs]
+    +AudioLmOpdTrainer<P>  [SpeechToSpeech & Text->Audio Cross-Modal OPD]
+    +EnvPpoTrainer<A, E> | +SacTrainer<A, E, B> | +DqnTrainer<A, E, B>
+    +DreamerTrainer<W, E, B>  [Dyna/DreamerV3 Imagination + Lambda-Returns]
   }
 }
 
-class "L5 Pure-RO Serving & Hot-Swap (169 — P9-R12 · INV-5)\n169::ServingEngine::{submit_request, step_once, hot_swap_coordinator()}\n169::WeightHotSwapCoordinator::{push_weight_cutover,\n  commit_weight_cutover, rollback_weight_cutover} [140::WritePriorityRwLock]\n169::WeightSwapReceipt (48B C99 POD, 24B drain_fence, stale_mix=0)" as EXT_169_L5_SERVE <<external, synop-serve 169>> #F8FAFC;line:64748B
-class "L6 Control, Checkpoint & Workflows (170..181)\n170::{ControlPlane, FrameworkError, FrameworkResult<T>}\n174::{AsyncCheckpointEngine, CheckpointVersionId (P9-R10)}\n176::StepOrchestrator | 177::{Optimizer, DynamicLossScaler}\n179::LrScheduleController | 180::{DataLoader, DataBatch (P9-R11)}\n181::{StepMetricsRecord (128B), WorkflowRunReport, RunStopReason}" as EXT_170_181_L6 <<external, synop-framework 170..181>> #F8FAFC;line:64748B
-class "L4 Model, Weights & Inspect (142 / 155 / 156)\n155::ModelInstance [canonical; alias ModelRuntime P9-R2]\n156::WeightBank [canonical; alias WeightBufferView P9-R2]\n142::ProbeSession" as EXT_155_156_L4 <<external, synop-model + inspect>> #F8FAFC;line:64748B
-class "L0..L2 Transports, Staging & HAL (013..092)\n070::RdmaTransport | 087::PinnedStagingRing\n065::{CollectiveDriver, CommEpoch} | 041::LocalSecureIpcStream\n042::{ForkEpochStamp, MonotonicClock} | 051::HalEventToken (24B)\n052::{ExecutionStream, HardwareDevice} | 013::ExecutionContext | 092::Tensor" as EXT_HAL_MEM <<external, hal + compute + tensor>> #F8FAFC;line:64748B
+class "L6 Thin Core (crates/synop-framework/src/core/)\nTrainConfig | FrameworkError | MetricMap | GradAccumController | clip_grad_norm_l2\nCallback SPI (CallbackChain, HistoryCallback) | CheckpointPort SPI (InMemoryCheckpointStore)" as EXT_L6_CORE <<external, synop-framework::core>> #F8FAFC;line:64748B
+class "L5 Pure-RO Serving & Hot-Swap (169 — INV-5)\n169::ServingEngine::generate_rollout_batch()\n169::WeightHotSwapCoordinator::{push_weight_cutover,\n  commit_weight_cutover, rollback_weight_cutover}" as EXT_169_L5_SERVE <<external, synop-serve 169>> #F8FAFC;line:64748B
+class "L4 Model & Zero-Copy Adapters (156 / 159)\n156::WeightBank::cow_replace()\n159::AdapterBank::base_weights() (0B copy ref policy)" as EXT_156_159_L4 <<external, synop-model 156/159>> #F8FAFC;line:64748B
+class "External Services & Ecosystem Plugins (Zero Lock-In)\nRemote vLLM/SGLang Rollout | HTTP/gRPC Reward & Teacher Servers\nASR(WER)/UTMOS/SpeakerSim/VQA Judges | Gymnasium/MuJoCo/IsaacLab\nW&B/OpenTelemetry Callbacks | S3/GCS/NFS CheckpointPort" as EXT_SERVICES <<external, external services>> #FFFBEB;line:D97706
 
-' Strict 2 / 3 / 2 Grid Layout
-RlPostTrainingWorkflow *-right- WeightSyncBridge : "weight_sync"
+' Clean Grid Layout
+RL_SPACE -[hidden]right-> RL_SPI
+RL_SPI -[hidden]right-> RL_ADAPT
 
-RlPolicyConfig -[hidden]right-> AdvantageEstimator
-AdvantageEstimator -[hidden]right-> RewardOracle
+RL_ADV -[hidden]right-> RL_LOSS
 
-RlAlgorithmKind -[hidden]right-> RolloutBatch
+TR_LLM -[hidden]right-> TR_DISTILL
+TR_DISTILL -[hidden]right-> TR_VID
+TR_VID -[hidden]right-> TR_AUD_CTL
 
-' Internal Vertical Relationships (Top -> Down)
-RlPostTrainingWorkflow *-down- RlPolicyConfig : "config"
-RlPostTrainingWorkflow *-down- AdvantageEstimator : "advantage_estimator"
-RlPostTrainingWorkflow o-down- RewardOracle : "reward_oracle:\nArc<dyn>"
-WeightSyncBridge -[hidden]down-> RewardOracle
+' Vertical Relationships
+RL_SPI .left.> RL_SPACE : "exchanges RolloutSample\n& PreferencePair"
+RL_ADAPT .left.|> RL_SPI : "implements RolloutBackend,\nWeightSyncPort, ReferencePolicy"
 
-RlPolicyConfig *-down- RlAlgorithmKind : "algorithm (1B)"
-AdvantageEstimator *-down- RlAlgorithmKind : "algorithm (1B)"
-AdvantageEstimator .down.> RolloutBatch : "compute_advantages(&mut)"
-RewardOracle .down.> RolloutBatch : "score_rollouts(&batch)"
-RlPostTrainingWorkflow .down.> RolloutBatch : "collect_rollouts() +\nvalidate_generation()"
+RL_SPACE -[hidden]down-> RL_ADV
+RL_SPI -[hidden]down-> RL_LOSS
 
-' Anchor All 4 External Boxes Strictly Below Row 3
-RlAlgorithmKind -[hidden]down-> EXT_169_L5_SERVE
-RolloutBatch -[hidden]down-> EXT_170_181_L6
-EXT_169_L5_SERVE -[hidden]right-> EXT_170_181_L6
-EXT_170_181_L6 -[hidden]right-> EXT_155_156_L4
-EXT_155_156_L4 -[hidden]right-> EXT_HAL_MEM
+TR_LLM .up.> RL_SPI
+TR_LLM .up.> RL_ADV
+TR_LLM .up.> RL_LOSS
+TR_DISTILL .up.> RL_SPI
+TR_DISTILL .up.> RL_LOSS
+TR_VID .up.> RL_SPI
+TR_VID .up.> RL_LOSS
+TR_AUD_CTL .up.> RL_SPI
+TR_AUD_CTL .up.> RL_ADV
+TR_AUD_CTL .up.> RL_LOSS
 
-' External Downward Dependencies (Strictly Acyclic L6 -> L5 -> L4 -> L0..L3)
-WeightSyncBridge o-down- EXT_169_L5_SERVE : "169::WeightHotSwapCoordinator\n-> 48B WeightSwapReceipt (P9-R12)"
-RlPostTrainingWorkflow o-down- EXT_169_L5_SERVE : "rollout_engine: Arc<169::ServingEngine>\n(pure-RO; 0B RL in L5 INV-5)"
-RlPostTrainingWorkflow *-down- EXT_170_181_L6 : "ControlPlane + StepOrchestrator\n+ Optimizer + DataLoader + 181 metrics"
-WeightSyncBridge o-down- EXT_170_181_L6 : "174::AsyncCheckpointEngine\nCAS CheckpointVersionId"
-RlPostTrainingWorkflow o-down- EXT_155_156_L4 : "policy / ref / critic\nArc<155::ModelInstance> (P9-R2)"
-WeightSyncBridge .down.> EXT_HAL_MEM : "070::RdmaTransport / 087::PinnedStagingRing\n/ 065::CollectiveDriver / 041 IPC"
+' External Anchors Strictly Below Row 3
+TR_LLM -[hidden]down-> EXT_L6_CORE
+TR_DISTILL -[hidden]down-> EXT_169_L5_SERVE
+TR_VID -[hidden]down-> EXT_156_159_L4
+TR_AUD_CTL -[hidden]down-> EXT_SERVICES
+EXT_L6_CORE -[hidden]right-> EXT_169_L5_SERVE
+EXT_169_L5_SERVE -[hidden]right-> EXT_156_159_L4
+EXT_156_159_L4 -[hidden]right-> EXT_SERVICES
+
+' External Dependencies (Strictly Acyclic L6 -> L5 -> L4)
+RL_ADAPT o-down- EXT_169_L5_SERVE : "ServingEngine & WeightHotSwapCoordinator"
+RL_ADAPT o-down- EXT_156_159_L4 : "WeightBank::cow_replace & AdapterBank"
+TR_LLM .down.> EXT_L6_CORE : "TrainConfig / Callback / CheckpointPort"
+TR_DISTILL .down.> EXT_L6_CORE : "TrainConfig / Callback / StepSummary"
+EXT_SERVICES .up.|> RL_SPI : "plug in via open SPI traits"
 
 legend bottom
-  **Class 182 Invariants (crates/synop-framework/src/workflows/rl.rs — EXACT 7 Concrete Types · P9-R2 / P9-R10 / P9-R11 / P9-R12 · INV-5)**
-  • **Strict L5 / L6 Separation (INV-5 & P9-R12)**: L5 169::ServingEngine executes pure read-only inference and exposes 169::WeightHotSwapCoordinator (140::WritePriorityRwLock,
-    48B Pure C99 WeightSwapReceipt, stale_mix_count == 0) with ZERO RL/training bytes or L6 imports. All rollout generation checks, reward scoring, advantage computation,
-    KL guard enforcement, and weight publishing live exclusively in L6 RlPostTrainingWorkflow & WeightSyncBridge.
-  • **Zero-Stale-Mix & 0-E0191 Verifiable Oracle**: RolloutBatch::validate_generation rejects any stale policy_generation (Seq 50). RewardOracle is 100% dyn-compatible (0 E0191).
-    WeightSyncBridge commits immutable 174 CAS CheckpointVersionId, transfers via 070 RDMA / 087 PinnedStagingRing, and commits or rolls back under 169 hot-swap fencing.
+  **Class 182 Invariants (crates/synop-framework/src/rl — Zero External Crates · Thin Service-Composable SPIs · INV-5)**
+  • **Strict L5 / L6 Separation (INV-5)**: All training loops, RL/distillation objectives, advantage estimators, replay buffers, and weight-sync triggers reside solely in L6.
+    L5 synop-serve remains 100% pure inference; L6 bridges into L5 solely via LocalServeRollout & HotSwapWeightSync.
+  • **Universal 7-Family Coverage**: Single synop::rl namespace spans LLM/TRL, OPD/GKD (+OPD+RLVR), DMD/DMD2/sCM, Image/Video Diffusion & CausVid Self-Forcing,
+    Audio LM Multi-Codebook RVQ (S2S + Text->Audio Cross-Modal OPD), General On/Off-Policy Control (EnvPPO/SAC/Double-DQN), and DreamerV3 World Models.
 endlegend
 
 @enduml
