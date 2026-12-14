@@ -403,6 +403,318 @@ private theorem loadU64_correct (q : Query)
                 dsimp only; rw [hAid]
                 exact ⟨.scalar sv, hLoad, hRes.2⟩
 
+-- ============================================================================
+-- Bodies 2 & 3: `store_packed_u32_word` & `store_bitpacked_u64_word`
+-- ============================================================================
+
+private theorem bool_and_true_inv {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a with
+  | false => cases h
+  | true => exact ⟨rfl, h⟩
+
+private theorem encodeValV2_scalar_ok {w : IntWidth} {sv : ScalarVal}
+    (hCheck : checkValV2 (.scalar sv) (.int w false) = true) :
+    encodeValV2 profileV2TargetEndian (.int w false) (.scalar sv) =
+      .ok ((encodeUInt TargetEndian.little w.byteSize sv.bits.toNat).map
+        (fun b => AllocByte.init b none)) := by
+  unfold encodeValV2
+  rw [ite_bool_false (by rw [hCheck]; rfl)]
+  dsimp only [profileV2TargetEndian]
+  unfold encodeVal
+  have hCheck1 : checkVal (.scalar sv) (.int w false) = true := hCheck
+  rw [ite_bool_false (by rw [hCheck1]; rfl)]
+
+private theorem storeWord_ok {w : IntWidth} {nBytes alignLog2 : Nat}
+    (cm : CallerMemory) (pv : PtrVal) (aid : AllocId) (a : Allocation) (sv : ScalarVal)
+    (hLay : layoutOfTyV2 (.int w false) = some ⟨nBytes, alignLog2⟩)
+    (hLen : ((encodeUInt TargetEndian.little w.byteSize sv.bits.toNat).map
+      (fun b => AllocByte.init b none)).length = nBytes)
+    (hPos : Nat.beq nBytes 0 = false)
+    (hCheck : checkValV2 (.scalar sv) (.int w false) = true)
+    (hFind : findAllocation aid cm.allocations = some a)
+    (hLive : a.live = true)
+    (hMut : a.mutability = .mut)
+    (hBounds : isInBounds a pv.offsetBytes.toNat nBytes = true)
+    (hAlign : isAligned a pv.offsetBytes.toNat alignLog2 = true) :
+    ∃ m' : MemoryState,
+      storeIndirectV2 (entryMemoryWithCaller cm) (.int w false)
+        ⟨aid, pv.offsetBytes.toNat⟩ (.scalar sv) = .ok m' := by
+  unfold storeIndirectV2
+  rw [hLay]
+  dsimp only
+  rw [encodeValV2_scalar_ok hCheck]
+  dsimp only
+  have hB : isInBounds a pv.offsetBytes.toNat
+      ((encodeUInt TargetEndian.little w.byteSize sv.bits.toNat).map
+        (fun b => AllocByte.init b none)).length = true := by
+    rw [hLen]; exact hBounds
+  have hP : Nat.beq
+      ((encodeUInt TargetEndian.little w.byteSize sv.bits.toNat).map
+        (fun b => AllocByte.init b none)).length 0 = false := by
+    rw [hLen]; exact hPos
+  rw [writeBytes_nonempty_ok_of_alloc (m := entryMemoryWithCaller cm) hP hFind hLive hMut hB hAlign]
+  exact ⟨_, rfl⟩
+
+private theorem storeU32_correct (q : Query)
+    (hValid : ValidEntryArgsV2 Captured.body_2 q)
+    (hSafe : Spec.storeU32Safety q) :
+    WellFormedV2 (entryProgForBody Captured.program 2) q ∧
+    match q.args with
+    | [.ptr pv, .scalar sv] =>
+      match pv.allocId with
+      | none => False
+      | some aid =>
+        ∃ m' : MemoryState,
+          storeIndirectV2 (entryMemoryWithCaller q.callerMem) (.int .i32 false)
+            ⟨aid, pv.offsetBytes.toNat⟩ (.scalar sv) = .ok m' ∧
+          BehaviorV2 (entryProgForBody Captured.program 2) q
+            (TerminalOut.returned ⟨.unit, extractReturnMemoryV2 q.callerMem m' []⟩)
+    | _ => False := by
+  have hCallerValid := hValid.1
+  have hArgsMatch := hValid.2.1
+  have hRefs := hValid.2.2.1
+  have hDisj := hValid.2.2.2.1
+  cases q with
+  | mk args cm =>
+    dsimp only at hCallerValid hArgsMatch hRefs hDisj
+    unfold Spec.storeU32Safety at hSafe
+    dsimp only at hSafe
+    cases args with
+    | nil => exact False.elim hSafe
+    | cons a0 rest =>
+      cases rest with
+      | nil => cases a0 <;> (change False at hSafe; exact False.elim hSafe)
+      | cons a1 rest2 =>
+        cases rest2 with
+        | cons _ _ => cases a0 <;> cases a1 <;> (change False at hSafe; exact False.elim hSafe)
+        | nil =>
+          cases a0 with
+          | ptr pv =>
+            cases a1 with
+            | scalar sv =>
+              dsimp only at hSafe
+              cases hAid : pv.allocId with
+              | none => rw [hAid] at hSafe; exact False.elim hSafe
+              | some aid =>
+                rw [hAid] at hSafe
+                dsimp only at hSafe
+                match hSafe with
+                | ⟨a, hFind, hLive, hMut, hBounds, hAlign⟩ =>
+                  have hCheckV : checkValV2 (.scalar sv) (.int .i32 false) = true := by
+                    have hM : checkArgsMatchV2 [.ptr pv, .scalar sv]
+                        [.rawPtr .mut (.int .i32 false), .int .i32 false] = true := hArgsMatch
+                    dsimp only [checkArgsMatchV2] at hM
+                    let ⟨_, hM1⟩ := bool_and_true_inv hM
+                    exact (bool_and_true_inv hM1).1
+                  have hLen4 : ((encodeUInt TargetEndian.little IntWidth.i32.byteSize sv.bits.toNat).map
+                      (fun b => AllocByte.init b none)).length = 4 := rfl
+                  match storeWord_ok (w := .i32) (nBytes := 4) (alignLog2 := 2)
+                      cm pv aid a sv rfl hLen4 rfl hCheckV hFind hLive hMut hBounds hAlign with
+                  | ⟨m', hStore⟩ =>
+                    have hEntryEq :
+                        entryMemoryForArgsV2 cm
+                          ((Captured.body_2.locals.drop 1).take Captured.body_2.argumentCount)
+                          [.ptr pv, .scalar sv] = entryMemoryWithCaller cm := by
+                      apply entryMemoryForArgsV2_eq_entryMemoryWithCaller
+                      dsimp only [maxValPtrAllocIdList, maxValPtrAllocId]
+                      rw [hAid]; dsimp only [Option.getD]
+                      rw [nat_max_zero 0, nat_max_zero aid]
+                      exact entryMemoryWithCaller_nextAllocId_ge_succ hFind
+                    let l0 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .dead]
+                    let l1 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .immediate none]
+                    let l2 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .immediate (some (.scalar sv))]
+                    let l3 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .immediate none]
+                    let l4 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .dead]
+                    let l5 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .dead]
+                    let p2 := entryProgForBody Captured.program 2
+                    have hStep0 : initStateV2 p2 ⟨[.ptr pv, .scalar sv], cm⟩ =
+                        .ok (stateV2 (frameV2 2 0 0 l0) cm (entryMemoryWithCaller cm)) := by
+                      rw [← hEntryEq]
+                      exact initStateV2_ok_of (p := p2) (q := ⟨[.ptr pv, .scalar sv], cm⟩)
+                        (body := Captured.body_2)
+                        rfl rfl hCallerValid rfl rfl rfl rfl rfl rfl rfl rfl
+                        hArgsMatch hRefs hDisj
+                    have hStep1 : evalStepV2 p2 (stateV2 (frameV2 2 0 0 l0) cm (entryMemoryWithCaller cm)) =
+                        .step (stateV2 (frameV2 2 0 1 l1) cm (entryMemoryWithCaller cm)) := by
+                      exact (evalStepV2_stmt rfl rfl rfl).trans
+                        (evalStatementV2_storageLive rfl rfl rfl rfl)
+                    have hStep2 : evalStepV2 p2 (stateV2 (frameV2 2 0 1 l1) cm (entryMemoryWithCaller cm)) =
+                        .step (stateV2 (frameV2 2 0 2 l2) cm (entryMemoryWithCaller cm)) := by
+                      refine evalStepV2_assign_local rfl rfl rfl rfl rfl
+                        (writePlaceDestV2_immediate_ok (locals := l1) hCheckV rfl rfl)
+                    have hStep3 : evalStepV2 p2 (stateV2 (frameV2 2 0 2 l2) cm (entryMemoryWithCaller cm)) =
+                        .step (stateV2 (frameV2 2 0 3 l3) cm m') := by
+                      refine (evalStepV2_stmt rfl rfl rfl).trans ?_
+                      unfold evalStatementV2
+                      dsimp only
+                      rw [show placeStaticTyV2 Captured.body_2.locals ⟨1, [.deref]⟩ = some (.int .i32 false) from rfl]
+                      dsimp only
+                      rw [show resolvePlaceDestV2 Captured.body_2.locals l2 (entryMemoryWithCaller cm)
+                            ⟨1, [.deref]⟩ (.int .i32 false) = .ok (.deref (.int .i32 false) ⟨4, 2⟩ pv) from rfl]
+                      dsimp only
+                      rw [show evalRvalueV2 Captured.body_2.locals l2 (entryMemoryWithCaller cm)
+                            (.int .i32 false) (.use (.move ⟨3, []⟩)) Captured.body_2.vtables =
+                            .ok (.scalar sv, l3, entryMemoryWithCaller cm) from rfl]
+                      dsimp only
+                      rw [writePlaceDestV2_deref_ok hCheckV hAid hFind hLive hMut hStore]
+                      dsimp only
+                      rfl
+                    have hStep4 : evalStepV2 p2 (stateV2 (frameV2 2 0 3 l3) cm m') =
+                        .step (stateV2 (frameV2 2 0 4 l4) cm m') := by
+                      refine (evalStepV2_stmt rfl rfl rfl).trans ?_
+                      unfold evalStatementV2; dsimp only [deallocateLocal]; rfl
+                    have hStep5 : evalStepV2 p2 (stateV2 (frameV2 2 0 4 l4) cm m') =
+                        .step (stateV2 (frameV2 2 0 5 l5) cm m') := by
+                      refine evalStepV2_assign_local rfl rfl rfl rfl rfl
+                        (writePlaceDestV2_immediate_ok (locals := l4) rfl rfl rfl)
+                    have hStep6 : evalStepV2 p2 (stateV2 (frameV2 2 0 5 l5) cm m') =
+                        .done (.returned ⟨.unit, extractReturnMemoryV2 cm m' []⟩) := by
+                      rfl
+                    have hRes := wellFormed_and_behaviorV2_of_runsV2 hStep0
+                      (runsV2_step hStep1 (runsV2_step hStep2 (runsV2_step hStep3
+                        (runsV2_step hStep4 (runsV2_step hStep5 (runsV2_done hStep6 rfl))))))
+                    refine ⟨hRes.1, ?_⟩
+                    dsimp only; rw [hAid]
+                    exact ⟨m', hStore, hRes.2⟩
+            | _ => exact False.elim hSafe
+          | _ => exact False.elim hSafe
+
+private theorem storeU64_correct (q : Query)
+    (hValid : ValidEntryArgsV2 Captured.body_3 q)
+    (hSafe : Spec.storeU64Safety q) :
+    WellFormedV2 (entryProgForBody Captured.program 3) q ∧
+    match q.args with
+    | [.ptr pv, .scalar sv] =>
+      match pv.allocId with
+      | none => False
+      | some aid =>
+        ∃ m' : MemoryState,
+          storeIndirectV2 (entryMemoryWithCaller q.callerMem) (.int .i64 false)
+            ⟨aid, pv.offsetBytes.toNat⟩ (.scalar sv) = .ok m' ∧
+          BehaviorV2 (entryProgForBody Captured.program 3) q
+            (TerminalOut.returned ⟨.unit, extractReturnMemoryV2 q.callerMem m' []⟩)
+    | _ => False := by
+  have hCallerValid := hValid.1
+  have hArgsMatch := hValid.2.1
+  have hRefs := hValid.2.2.1
+  have hDisj := hValid.2.2.2.1
+  cases q with
+  | mk args cm =>
+    dsimp only at hCallerValid hArgsMatch hRefs hDisj
+    unfold Spec.storeU64Safety at hSafe
+    dsimp only at hSafe
+    cases args with
+    | nil => exact False.elim hSafe
+    | cons a0 rest =>
+      cases rest with
+      | nil => cases a0 <;> (change False at hSafe; exact False.elim hSafe)
+      | cons a1 rest2 =>
+        cases rest2 with
+        | cons _ _ => cases a0 <;> cases a1 <;> (change False at hSafe; exact False.elim hSafe)
+        | nil =>
+          cases a0 with
+          | ptr pv =>
+            cases a1 with
+            | scalar sv =>
+              dsimp only at hSafe
+              cases hAid : pv.allocId with
+              | none => rw [hAid] at hSafe; exact False.elim hSafe
+              | some aid =>
+                rw [hAid] at hSafe
+                dsimp only at hSafe
+                match hSafe with
+                | ⟨a, hFind, hLive, hMut, hBounds, hAlign⟩ =>
+                  have hCheckV : checkValV2 (.scalar sv) (.int .i64 false) = true := by
+                    have hM : checkArgsMatchV2 [.ptr pv, .scalar sv]
+                        [.rawPtr .mut (.int .i64 false), .int .i64 false] = true := hArgsMatch
+                    dsimp only [checkArgsMatchV2] at hM
+                    let ⟨_, hM1⟩ := bool_and_true_inv hM
+                    exact (bool_and_true_inv hM1).1
+                  have hLen8 : ((encodeUInt TargetEndian.little IntWidth.i64.byteSize sv.bits.toNat).map
+                      (fun b => AllocByte.init b none)).length = 8 := rfl
+                  match storeWord_ok (w := .i64) (nBytes := 8) (alignLog2 := 3)
+                      cm pv aid a sv rfl hLen8 rfl hCheckV hFind hLive hMut hBounds hAlign with
+                  | ⟨m', hStore⟩ =>
+                    have hEntryEq :
+                        entryMemoryForArgsV2 cm
+                          ((Captured.body_3.locals.drop 1).take Captured.body_3.argumentCount)
+                          [.ptr pv, .scalar sv] = entryMemoryWithCaller cm := by
+                      apply entryMemoryForArgsV2_eq_entryMemoryWithCaller
+                      dsimp only [maxValPtrAllocIdList, maxValPtrAllocId]
+                      rw [hAid]; dsimp only [Option.getD]
+                      rw [nat_max_zero 0, nat_max_zero aid]
+                      exact entryMemoryWithCaller_nextAllocId_ge_succ hFind
+                    let l0 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .dead]
+                    let l1 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .immediate none]
+                    let l2 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .immediate (some (.scalar sv))]
+                    let l3 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .immediate none]
+                    let l4 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .dead]
+                    let l5 : List LocalSlot :=
+                      [.immediate (some .unit), .immediate (some (.ptr pv)), .immediate (some (.scalar sv)), .dead]
+                    let p3 := entryProgForBody Captured.program 3
+                    have hStep0 : initStateV2 p3 ⟨[.ptr pv, .scalar sv], cm⟩ =
+                        .ok (stateV2 (frameV2 3 0 0 l0) cm (entryMemoryWithCaller cm)) := by
+                      rw [← hEntryEq]
+                      exact initStateV2_ok_of (p := p3) (q := ⟨[.ptr pv, .scalar sv], cm⟩)
+                        (body := Captured.body_3)
+                        rfl rfl hCallerValid rfl rfl rfl rfl rfl rfl rfl rfl
+                        hArgsMatch hRefs hDisj
+                    have hStep1 : evalStepV2 p3 (stateV2 (frameV2 3 0 0 l0) cm (entryMemoryWithCaller cm)) =
+                        .step (stateV2 (frameV2 3 0 1 l1) cm (entryMemoryWithCaller cm)) := by
+                      exact (evalStepV2_stmt rfl rfl rfl).trans
+                        (evalStatementV2_storageLive rfl rfl rfl rfl)
+                    have hStep2 : evalStepV2 p3 (stateV2 (frameV2 3 0 1 l1) cm (entryMemoryWithCaller cm)) =
+                        .step (stateV2 (frameV2 3 0 2 l2) cm (entryMemoryWithCaller cm)) := by
+                      refine evalStepV2_assign_local rfl rfl rfl rfl rfl
+                        (writePlaceDestV2_immediate_ok (locals := l1) hCheckV rfl rfl)
+                    have hStep3 : evalStepV2 p3 (stateV2 (frameV2 3 0 2 l2) cm (entryMemoryWithCaller cm)) =
+                        .step (stateV2 (frameV2 3 0 3 l3) cm m') := by
+                      refine (evalStepV2_stmt rfl rfl rfl).trans ?_
+                      unfold evalStatementV2
+                      dsimp only
+                      rw [show placeStaticTyV2 Captured.body_3.locals ⟨1, [.deref]⟩ = some (.int .i64 false) from rfl]
+                      dsimp only
+                      rw [show resolvePlaceDestV2 Captured.body_3.locals l2 (entryMemoryWithCaller cm)
+                            ⟨1, [.deref]⟩ (.int .i64 false) = .ok (.deref (.int .i64 false) ⟨8, 3⟩ pv) from rfl]
+                      dsimp only
+                      rw [show evalRvalueV2 Captured.body_3.locals l2 (entryMemoryWithCaller cm)
+                            (.int .i64 false) (.use (.move ⟨3, []⟩)) Captured.body_3.vtables =
+                            .ok (.scalar sv, l3, entryMemoryWithCaller cm) from rfl]
+                      dsimp only
+                      rw [writePlaceDestV2_deref_ok hCheckV hAid hFind hLive hMut hStore]
+                      dsimp only
+                      rfl
+                    have hStep4 : evalStepV2 p3 (stateV2 (frameV2 3 0 3 l3) cm m') =
+                        .step (stateV2 (frameV2 3 0 4 l4) cm m') := by
+                      refine (evalStepV2_stmt rfl rfl rfl).trans ?_
+                      unfold evalStatementV2; dsimp only [deallocateLocal]; rfl
+                    have hStep5 : evalStepV2 p3 (stateV2 (frameV2 3 0 4 l4) cm m') =
+                        .step (stateV2 (frameV2 3 0 5 l5) cm m') := by
+                      refine evalStepV2_assign_local rfl rfl rfl rfl rfl
+                        (writePlaceDestV2_immediate_ok (locals := l4) rfl rfl rfl)
+                    have hStep6 : evalStepV2 p3 (stateV2 (frameV2 3 0 5 l5) cm m') =
+                        .done (.returned ⟨.unit, extractReturnMemoryV2 cm m' []⟩) := by
+                      rfl
+                    have hRes := wellFormed_and_behaviorV2_of_runsV2 hStep0
+                      (runsV2_step hStep1 (runsV2_step hStep2 (runsV2_step hStep3
+                        (runsV2_step hStep4 (runsV2_step hStep5 (runsV2_done hStep6 rfl))))))
+                    refine ⟨hRes.1, ?_⟩
+                    dsimp only; rw [hAid]
+                    exact ⟨m', hStore, hRes.2⟩
+            | _ => exact False.elim hSafe
+          | _ => exact False.elim hSafe
+
 public theorem verify : Expected.claim := by
   refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
   · intro defId body hFound
@@ -419,11 +731,29 @@ public theorem verify : Expected.claim := by
         subst hEq
         refine ⟨hFound, rfl, fun q hValid hSafe => ?_⟩
         exact (loadU64_correct q hValid (hSafe rfl)).1
-      | succ _ => cases hFound
-  · refine ⟨?_, ?_⟩
+      | succ id =>
+        cases id with
+        | zero =>
+          have hEq : Captured.body_2 = body := Option.some.inj hFound
+          subst hEq
+          refine ⟨hFound, rfl, fun q hValid hSafe => ?_⟩
+          exact (storeU32_correct q hValid (hSafe rfl)).1
+        | succ id =>
+          cases id with
+          | zero =>
+            have hEq : Captured.body_3 = body := Option.some.inj hFound
+            subst hEq
+            refine ⟨hFound, rfl, fun q hValid hSafe => ?_⟩
+            exact (storeU64_correct q hValid (hSafe rfl)).1
+          | succ _ => cases hFound
+  · refine ⟨?_, ?_, ?_, ?_⟩
     · intro q hValid hSafe
       exact (loadU32_correct q hValid hSafe).2
     · intro q hValid hSafe
       exact (loadU64_correct q hValid hSafe).2
+    · intro q hValid hSafe
+      exact (storeU32_correct q hValid hSafe).2
+    · intro q hValid hSafe
+      exact (storeU64_correct q hValid hSafe).2
 
 end Proof

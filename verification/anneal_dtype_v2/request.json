@@ -8,7 +8,12 @@
   },
   "scope": {
     "kind": "selected_unit",
-    "roots": ["load_packed_u32_word", "load_bitpacked_u64_word"]
+    "roots": [
+      "load_packed_u32_word",
+      "load_bitpacked_u64_word",
+      "store_packed_u32_word",
+      "store_bitpacked_u64_word"
+    ]
   },
   "proof": {
     "source_root": ".",
