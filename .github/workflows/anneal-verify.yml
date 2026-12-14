@@ -44,7 +44,7 @@ jobs:
             ${{ runner.temp }}/cache/anneal
           key: anneal-v0.2.0-alpha.18-${{ env.ANNEAL_COMMIT }}
 
-      - name: Build cargo-anneal (pinned commit)
+      - name: Build cargo-anneal and install pinned toolchain
         run: |
           export XDG_CACHE_HOME="${RUNNER_TEMP}/cache"
           mkdir -p "${RUNNER_TEMP}/anneal-bin" "${XDG_CACHE_HOME}"
@@ -55,6 +55,7 @@ jobs:
             cp "${RUNNER_TEMP}/anneal-src/target/release/cargo-anneal" "${RUNNER_TEMP}/anneal-bin/cargo-anneal"
           fi
           "${RUNNER_TEMP}/anneal-bin/cargo-anneal" --version
+          "${RUNNER_TEMP}/anneal-bin/cargo-anneal" setup --verbose
 
       - name: Verify all 4 suites (UNTAINTED, 0 sorry)
         run: |
