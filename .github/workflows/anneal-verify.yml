@@ -1,0 +1,83 @@
+name: Anneal Formal Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/synop-dtype/**"
+      - "verification/**"
+      - ".github/workflows/anneal-verify.yml"
+  pull_request:
+    paths:
+      - "crates/synop-dtype/**"
+      - "verification/**"
+      - ".github/workflows/anneal-verify.yml"
+  workflow_dispatch:
+
+env:
+  ANNEAL_COMMIT: f0489d845663878455604fc70e83fcebf484de7a
+  XDG_CACHE_HOME: ${{ runner.temp }}/cache
+
+jobs:
+  verify:
+    name: Untainted Kernel Replay (27 functions, 0 sorry)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout SynOP
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & bubblewrap
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          uname -r
+          bwrap --version
+
+      - name: Cache Anneal binary and pinned toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/anneal-bin
+            ${{ runner.temp }}/cache/anneal
+          key: anneal-v0.2.0-alpha.18-${{ env.ANNEAL_COMMIT }}
+
+      - name: Build cargo-anneal (pinned commit)
+        run: |
+          mkdir -p "${{ runner.temp }}/anneal-bin" "${XDG_CACHE_HOME}"
+          if [ ! -x "${{ runner.temp }}/anneal-bin/cargo-anneal" ]; then
+            git clone --filter=blob:none --no-checkout https://github.com/google/anneal.git "${{ runner.temp }}/anneal-src"
+            git -C "${{ runner.temp }}/anneal-src" checkout "${ANNEAL_COMMIT}"
+            cargo build --manifest-path "${{ runner.temp }}/anneal-src/Cargo.toml" --release -p cargo-anneal
+            cp "${{ runner.temp }}/anneal-src/target/release/cargo-anneal" "${{ runner.temp }}/anneal-bin/cargo-anneal"
+          fi
+          "${{ runner.temp }}/anneal-bin/cargo-anneal" --version
+
+      - name: Verify all 4 suites (UNTAINTED, 0 sorry)
+        run: |
+          mkdir -p "${{ runner.temp }}/clean-receipts"
+          for suite in \
+            anneal_dtype_scalar \
+            anneal_dtype_v2 \
+            anneal_dtype_v2_ref_slice \
+            anneal_dtype_v2_mut_slice_ptr
+          do
+            echo "=== Verifying ${suite} ==="
+            mkdir -p "${{ runner.temp }}/clean-receipts/${suite}"
+            "${{ runner.temp }}/anneal-bin/cargo-anneal" verify \
+              --verbose \
+              --receipt-out "${{ runner.temp }}/clean-receipts/${suite}/receipt.json" \
+              --artifacts "${{ runner.temp }}/artifacts_${suite}" \
+              --overwrite-artifacts \
+              --request "verification/${suite}/request.json"
+          done
+
+      - name: Upload clean untainted receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: anneal-clean-receipts
+          path: ${{ runner.temp }}/clean-receipts/*/receipt.json
+          retention-days: 30
