@@ -4,7 +4,7 @@ import ctypes
 from enum import IntEnum, IntFlag
 
 SCHEMA_ABI_VERSION: int = 0x00010300
-CORE_OP_COUNT: int = 53
+CORE_OP_COUNT: int = 63
 
 class DeviceKind(IntEnum):
     INVALID = 0
@@ -93,6 +93,16 @@ class OpCode(IntEnum):
     EMBEDDING_LOOKUP = 0x0D00
     RAGGED_EMBEDDING_BAG = 0x0D01
     ENGRAM_MULTIHEAD_LOOKUP = 0x0D02
+    AELIF_STEP = 0x0904
+    STFT = 0x0A04
+    FNO_SPECTRAL_CONV = 0x0A05
+    MFCC_EXTRACT = 0x0A06
+    GRIFFIN_LIM = 0x0A07
+    RNNT_LOSS = 0x0B04
+    ROI_ALIGN_2D = 0x0803
+    GAUSSIAN_SPLAT_RASTERIZE = 0x0704
+    HASH_GRID_ENCODE = 0x0705
+    NERF_VOLUME_RENDER = 0x0706
     OOT_BASE = 0x8000
 
 class DeviceHandle(ctypes.Structure):
@@ -211,4 +221,14 @@ OP_META_REGISTRY: dict[int, tuple[str, int, int, int, int]] = {
     0x0D00: ("core::embedding_lookup", 14, 2, 1, 0x00004001),
     0x0D01: ("core::ragged_embedding_bag", 14, 3, 1, 0x00004001),
     0x0D02: ("core::engram_multihead_lookup", 14, 2, 1, 0x00004001),
+    0x0904: ("core::aelif_step", 10, 3, 4, 0x00001001),
+    0x0A04: ("core::stft", 11, 1, 1, 0x00000081),
+    0x0A05: ("core::fno_spectral_conv", 11, 2, 1, 0x00000081),
+    0x0A06: ("core::mfcc_extract", 11, 1, 1, 0x00000081),
+    0x0A07: ("core::griffin_lim", 11, 1, 1, 0x00000041),
+    0x0B04: ("core::rnnt_loss", 12, 4, 2, 0x00000081),
+    0x0803: ("core::roi_align_2d", 9, 2, 1, 0x0000C001),
+    0x0704: ("core::gaussian_splat_rasterize", 8, 4, 2, 0x0000C001),
+    0x0705: ("core::hash_grid_encode", 8, 2, 1, 0x0000C001),
+    0x0706: ("core::nerf_volume_render", 8, 4, 2, 0x00008001),
 }

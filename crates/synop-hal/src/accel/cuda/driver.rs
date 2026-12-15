@@ -408,6 +408,10 @@ impl CudaDriverApiVTable {
         let cu_init: CuInitFn = load_fn!(c"cuInit", c"cuInit", CuInitFn);
         // SAFETY: initialize CUDA driver before calling device/context queries.
         let rc_init = unsafe { cu_init(0) };
+        const CUDA_ERROR_NO_DEVICE: i32 = 100;
+        if rc_init == CUDA_ERROR_NO_DEVICE {
+            return Ok(None);
+        }
         if rc_init != CUDA_SUCCESS {
             return Err(CudaError::ApiError {
                 op: "cuInit",

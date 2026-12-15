@@ -19,7 +19,7 @@ interface "INumericSpec\n(from synop-dtype)" as I_DT #E2E8F0
 package "synop-translate (Interop Axis 1 — Hub-and-Spoke Compiler IR, Zero-Pickle Weights & DLPack v1.3)" #FEF3C7 {
 
   package "1. Bidirectional Compiler IR Dialect Bridges, Upgrader & Structural Gate" #FFFFFF {
-    component "StableHloDialectBridge\n(JAX jaxpr/StableHLO & TF StableHLO <-> SynOP SSA IR\n1:1 Cond/While/Scan -> RegionId + NamedSharding <-> DeviceMesh)" as D_SHLO
+    component "StableHloDialectBridge\n(JAX jaxpr/StableHLO <-> SynOP SSA IR\n1:1 Cond/While/Scan -> RegionId + NamedSharding <-> DeviceMesh)" as D_SHLO
     component "TorchAtenFxDialectBridge\n(PyTorch ExportedProgram / ATen core[193] / FX <-> SynOP SSA IR\nExportGraphSignature 6-InputKind / 8-OutputKind 1:1 Mapping\nFX HOP {cond,while_loop,scan} -> RegionId / BlockArg\nunbacked_bindings -> 09::SymEngine | Stateful RNG -> Philox Key\nStreaming Monomorphic Rust serde Parser)" as D_ATEN
     component "OnnxDialectBridge\n(ONNX Opset Normalization + QDQ -> Quantized Ops)" as D_ONNX
     component "DialectRuleAndDecompTable\n(NHWC<->NCHW | Dense Transpose | SDPA Mask | RoPE)" as D_RULE
@@ -37,7 +37,7 @@ package "synop-translate (Interop Axis 1 — Hub-and-Spoke Compiler IR, Zero-Pic
 
   package "2. Zero-Copy, Zero-Pickle Binary Weight & Blueprint Translators" #DCFCE7 {
     component "GgufV3ZeroCopyMapper\n(GGUF v3 64b mmap + Embedded Tokenizer\nchecked_add / checked_sub Bounds Guard\nDirect Q4_K..Q8_0 -> BlockQuantized, Zero Dequant)" as W_GGUF
-    component "SafetensorsAndMultiFormatIO\n(HF Sharded safetensors | Zero-Pickle .pt2 Raw mmap + as_strided\nRefuses 5 Pickle Fallbacks | OS-Agnostic '/' ZIP-Slip Guard\n(device_id, storage_id, dtype) Tied Dedup | checked_add Bounds\nis_param / is_buffer / tied_alias Check | Zero-JIT C/C++ Weight I/O\nTF SavedModel Variables | JAX Orbax PyTree)" as W_ST
+    component "SafetensorsAndMultiFormatIO\n(HF Sharded safetensors | Zero-Pickle .pt2 Raw mmap + as_strided\nRefuses 5 Pickle Fallbacks | OS-Agnostic '/' ZIP-Slip Guard\n(device_id, storage_id, dtype) Tied Dedup | checked_add Bounds\nis_param / is_buffer / tied_alias Check | Zero-JIT C/C++ Weight I/O\nJAX Orbax PyTree)" as W_ST
     component "DeclarativeKeyAndLayoutMapper\n(Key Rename / Fused QKV Split-Merge / Tied AliasGroupId Check)" as W_KEY
     component "ArchBlueprintRegistry\n(HF config.json & GGUF meta -> ModelSpec + ModalityCodec)" as W_ARCH
     W_GGUF -[hidden]-> W_ST

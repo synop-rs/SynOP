@@ -1,0 +1,83 @@
+"""SynOP Layer 3a (`synop-autograd`): Reverse/Forward-Mode AD, 12 Optimizers, 9 LR Schedulers & Implicit/ODE."""
+
+from synop._core import autograd as _ag
+
+Tape = _ag.Tape
+TrackedTensor = _ag.TrackedTensor
+GradStore = _ag.GradStore
+ParamGroup = _ag.ParamGroup
+OptimizerStateDict = _ag.OptimizerStateDict
+ForwardDualGuard = _ag.ForwardDualGuard
+hvp = _ag.hvp
+AdamW = _ag.AdamW
+Adam = _ag.Adam
+Sgd = _ag.Sgd
+Rmsprop = _ag.Rmsprop
+Adagrad = _ag.Adagrad
+Adadelta = _ag.Adadelta
+NAdam = _ag.NAdam
+RAdam = _ag.RAdam
+Lion = _ag.Lion
+Adafactor = _ag.Adafactor
+Muon = _ag.Muon
+Lbfgs = _ag.Lbfgs
+GradScaler = _ag.GradScaler
+GradAccumulator = _ag.GradAccumulator
+clip_grad_norm = _ag.clip_grad_norm
+muon_newton_schulz_5 = _ag.muon_newton_schulz_5
+CosineWarmupScheduler = _ag.CosineWarmupScheduler
+StepLR = _ag.StepLR
+MultiStepLR = _ag.MultiStepLR
+ExponentialLR = _ag.ExponentialLR
+LinearLR = _ag.LinearLR
+PolynomialLR = _ag.PolynomialLR
+OneCycleLR = _ag.OneCycleLR
+CosineAnnealingWarmRestarts = _ag.CosineAnnealingWarmRestarts
+ReduceLROnPlateau = _ag.ReduceLROnPlateau
+DualTensor = _ag.DualTensor
+jvp = _ag.jvp
+kth_directional_derivative = _ag.kth_directional_derivative
+pinn_pde_derivatives = _ag.pinn_pde_derivatives
+ImplicitIftSolver = _ag.ImplicitIftSolver
+NeuralOdeAdjoint = _ag.NeuralOdeAdjoint
+
+__all__ = [
+    "Tape",
+    "TrackedTensor",
+    "GradStore",
+    "ParamGroup",
+    "OptimizerStateDict",
+    "ForwardDualGuard",
+    "hvp",
+    "AdamW",
+    "Adam",
+    "Sgd",
+    "Rmsprop",
+    "Adagrad",
+    "Adadelta",
+    "NAdam",
+    "RAdam",
+    "Lion",
+    "Adafactor",
+    "Muon",
+    "Lbfgs",
+    "GradScaler",
+    "GradAccumulator",
+    "clip_grad_norm",
+    "muon_newton_schulz_5",
+    "CosineWarmupScheduler",
+    "StepLR",
+    "MultiStepLR",
+    "ExponentialLR",
+    "LinearLR",
+    "PolynomialLR",
+    "OneCycleLR",
+    "CosineAnnealingWarmRestarts",
+    "ReduceLROnPlateau",
+    "DualTensor",
+    "jvp",
+    "kth_directional_derivative",
+    "pinn_pde_derivatives",
+    "ImplicitIftSolver",
+    "NeuralOdeAdjoint",
+]

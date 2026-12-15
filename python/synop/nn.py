@@ -1,0 +1,169 @@
+"""SynOP Layer 3 (`synop-nn`): Neural Layers, Frontier Sequence/MoE/DLM/Speculative/GNN/SNN/World Blocks."""
+
+from synop._core import nn as _nn
+
+# Core & spatial layers
+Linear = _nn.Linear
+Embedding = _nn.Embedding
+RmsNorm = _nn.RmsNorm
+LayerNorm = _nn.LayerNorm
+GroupNorm = _nn.GroupNorm
+BatchNorm1d = _nn.BatchNorm1d
+BatchNorm2d = _nn.BatchNorm2d
+InstanceNorm2d = _nn.InstanceNorm2d
+Conv1d = _nn.Conv1d
+Conv2d = _nn.Conv2d
+Conv3d = _nn.Conv3d
+ConvTranspose2d = _nn.ConvTranspose2d
+MaxPool2d = _nn.MaxPool2d
+AvgPool2d = _nn.AvgPool2d
+AdaptiveAvgPool2d = _nn.AdaptiveAvgPool2d
+Upsample2d = _nn.Upsample2d
+PixelShuffle = _nn.PixelShuffle
+PixelUnshuffle = _nn.PixelUnshuffle
+Pad2d = _nn.Pad2d
+Dropout = _nn.Dropout
+Dropout2d = _nn.Dropout2d
+DropPath = _nn.DropPath
+PReLU = _nn.PReLU
+Flatten = _nn.Flatten
+
+# Residual highways & Birkhoff polytope
+build_helmert_basis = _nn.build_helmert_basis
+RaonHelmertRadialProjector = _nn.RaonHelmertRadialProjector
+SinkhornKnoppProjector = _nn.SinkhornKnoppProjector
+ManifoldHyperConnection = _nn.ManifoldHyperConnection
+
+# Frontier sequence, attention, MoE, LLM, SSM, Engram, HNet, Scientific
+MultiHeadAttention = _nn.MultiHeadAttention
+UniversalAttention = _nn.UniversalAttention
+SparseAttentionBlock = _nn.SparseAttentionBlock
+LinearAttention = _nn.LinearAttention
+UniversalMoeBlock = _nn.UniversalMoeBlock
+LlamaConfig = _nn.LlamaConfig
+KvCache = _nn.KvCache
+LlamaForCausalLM = _nn.LlamaForCausalLM
+SsmBlock = _nn.SsmBlock
+EngramMemoryBlock = _nn.EngramMemoryBlock
+HNetBlock = _nn.HNetBlock
+Fno2dBlock = _nn.Fno2dBlock
+TttLinearBlock = _nn.TttLinearBlock
+
+# Diffusion / Flow / Discrete Diffusion
+NoiseFlowScheduler = _nn.NoiseFlowScheduler
+ConditionedDiTBlock = _nn.ConditionedDiTBlock
+DiscreteDiffusionScheduler = _nn.DiscreteDiffusionScheduler
+
+# Speculative drafters
+MtpModuleChain = _nn.MtpModuleChain
+DFlashBlockDiffusionDrafter = _nn.DFlashBlockDiffusionDrafter
+DSparkConfidenceDrafter = _nn.DSparkConfidenceDrafter
+
+# GNN
+GraphBatch = _nn.GraphBatch
+GcnConv = _nn.GcnConv
+GatV2Conv = _nn.GatV2Conv
+GraphSageConv = _nn.GraphSageConv
+GinConv = _nn.GinConv
+GraphTransformerGpsBlock = _nn.GraphTransformerGpsBlock
+
+# Neuromorphic SNN
+LifNeuron = _nn.LifNeuron
+PlifNeuron = _nn.PlifNeuron
+AlifNeuron = _nn.AlifNeuron
+AelifNeuron = _nn.AelifNeuron
+IzhikevichNeuron = _nn.IzhikevichNeuron
+SpikformerBlock = _nn.SpikformerBlock
+BitPackedSpikeLinear = _nn.BitPackedSpikeLinear
+EpropLinear = _nn.EpropLinear
+StdpSynapse = _nn.StdpSynapse
+
+# Embodied / World
+ActionConditionedDynamics = _nn.ActionConditionedDynamics
+ContinuousActionHead = _nn.ContinuousActionHead
+DeformConv2d = _nn.DeformConv2d
+SpectralConv1d = _nn.SpectralConv1d
+SpectralConv2d = _nn.SpectralConv2d
+EquivariantTpLayer = _nn.EquivariantTpLayer
+AelifSpikingBlock = _nn.AelifSpikingBlock
+MpnnEdgeConv = _nn.MpnnEdgeConv
+RGcnConv = _nn.RGcnConv
+GlobalGraphPool = _nn.GlobalGraphPool
+MultiHeadNgramHasher = _nn.MultiHeadNgramHasher
+DynamicChunkRouter = _nn.DynamicChunkRouter
+HardwareAwareConfidenceScheduler = _nn.HardwareAwareConfidenceScheduler
+HyperConnection = _nn.HyperConnection
+GatedResidualConnection = _nn.GatedResidualConnection
+AttentionResidualConnection = _nn.AttentionResidualConnection
+join_param_path = _nn.join_param_path
+GruCell = _nn.GruCell
+LstmCell = _nn.LstmCell
+LoopedTransformerBlock = _nn.LoopedTransformerBlock
+QuantizedLinearQ4_0 = _nn.QuantizedLinearQ4_0
+SwiGluExpert = _nn.SwiGluExpert
+LatentBottleneckProjector = _nn.LatentBottleneckProjector
+AuxLossFreeBiasState = _nn.AuxLossFreeBiasState
+AvgPoolCompressor = _nn.AvgPoolCompressor
+SoftmaxPoolCompressor = _nn.SoftmaxPoolCompressor
+FpsL2KMeansCompressor = _nn.FpsL2KMeansCompressor
+StandardResidual = _nn.StandardResidual
+TensorDataset = _nn.TensorDataset
+DataLoader = _nn.DataLoader
+VoxelRulebook = _nn.VoxelRulebook
+SubmanifoldSparseConv3d = _nn.SubmanifoldSparseConv3d
+MoeLayer = _nn.MoeLayer
+SharedExpertBranch = _nn.SharedExpertBranch
+HeavyKvCompressor = _nn.HeavyKvCompressor
+RunningNormStats = _nn.RunningNormStats
+PORT_AUX_KL_LOSS = _nn.PORT_AUX_KL_LOSS
+PORT_LOOKAHEAD_HIDDEN = _nn.PORT_LOOKAHEAD_HIDDEN
+PORT_PRECOMPUTED_TOPK = _nn.PORT_PRECOMPUTED_TOPK
+PORT_SELECTED_TOPK = _nn.PORT_SELECTED_TOPK
+nn_enum_catalog = _nn.nn_enum_catalog
+LlamaBlock = _nn.LlamaBlock
+QuantizedLlamaForCausalLM = _nn.QuantizedLlamaForCausalLM
+HNetRaggedBackbone = _nn.HNetRaggedBackbone
+MtpDepthHead = _nn.MtpDepthHead
+UniversalMoeRouter = _nn.UniversalMoeRouter
+HybridSequenceBlock = _nn.HybridSequenceBlock
+ResidualBlock = _nn.ResidualBlock
+UnaryPortAdapter = _nn.UnaryPortAdapter
+PortCrossFusionBlock = _nn.PortCrossFusionBlock
+LutTokenCanonicalizer = _nn.LutTokenCanonicalizer
+NoiseInjectionConfig = _nn.NoiseInjectionConfig
+FlowChurnConfig = _nn.FlowChurnConfig
+DiffusionStepOptions = _nn.DiffusionStepOptions
+
+__all__ = [
+    "Linear", "Embedding", "RmsNorm", "LayerNorm", "GroupNorm", "BatchNorm1d",
+    "BatchNorm2d", "InstanceNorm2d", "Conv1d", "Conv2d", "Conv3d", "ConvTranspose2d",
+    "MaxPool2d", "AvgPool2d", "AdaptiveAvgPool2d", "Upsample2d", "PixelShuffle",
+    "PixelUnshuffle", "Pad2d", "Dropout", "Dropout2d", "DropPath", "PReLU", "Flatten",
+    "build_helmert_basis", "RaonHelmertRadialProjector", "SinkhornKnoppProjector",
+    "ManifoldHyperConnection",
+    "MultiHeadAttention", "UniversalAttention", "SparseAttentionBlock", "LinearAttention",
+    "UniversalMoeBlock", "LlamaConfig", "KvCache", "LlamaForCausalLM", "SsmBlock",
+    "EngramMemoryBlock", "HNetBlock", "Fno2dBlock", "TttLinearBlock",
+    "NoiseFlowScheduler", "ConditionedDiTBlock", "DiscreteDiffusionScheduler",
+    "MtpModuleChain", "DFlashBlockDiffusionDrafter", "DSparkConfidenceDrafter",
+    "GraphBatch", "GcnConv", "GatV2Conv", "GraphSageConv", "GinConv",
+    "GraphTransformerGpsBlock",
+    "LifNeuron", "PlifNeuron", "AlifNeuron", "AelifNeuron", "IzhikevichNeuron",
+    "SpikformerBlock", "BitPackedSpikeLinear", "EpropLinear", "StdpSynapse",
+    "ActionConditionedDynamics", "ContinuousActionHead",
+    "DeformConv2d", "SpectralConv1d", "SpectralConv2d", "EquivariantTpLayer",
+    "AelifSpikingBlock", "MpnnEdgeConv", "RGcnConv", "GlobalGraphPool",
+    "MultiHeadNgramHasher", "DynamicChunkRouter", "HardwareAwareConfidenceScheduler",
+    "HyperConnection", "GatedResidualConnection", "AttentionResidualConnection",
+    "join_param_path", "GruCell", "LstmCell", "LoopedTransformerBlock",
+    "QuantizedLinearQ4_0", "SwiGluExpert", "LatentBottleneckProjector",
+    "AuxLossFreeBiasState", "AvgPoolCompressor", "SoftmaxPoolCompressor",
+    "FpsL2KMeansCompressor", "StandardResidual", "TensorDataset", "DataLoader",
+    "VoxelRulebook", "SubmanifoldSparseConv3d", "MoeLayer",
+    "SharedExpertBranch", "HeavyKvCompressor", "RunningNormStats",
+    "PORT_AUX_KL_LOSS", "PORT_LOOKAHEAD_HIDDEN", "PORT_PRECOMPUTED_TOPK",
+    "PORT_SELECTED_TOPK", "nn_enum_catalog", "LlamaBlock", "QuantizedLlamaForCausalLM",
+    "HNetRaggedBackbone", "MtpDepthHead", "UniversalMoeRouter", "HybridSequenceBlock",
+    "ResidualBlock", "UnaryPortAdapter", "PortCrossFusionBlock", "LutTokenCanonicalizer",
+    "NoiseInjectionConfig", "FlowChurnConfig", "DiffusionStepOptions",
+]

@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 #define SYNOP_SCHEMA_ABI_VERSION 0x00010300u
-#define SYNOP_CORE_OP_COUNT 53u
+#define SYNOP_CORE_OP_COUNT 63u
 #define SYNOP_OPCODE_OOT_BASE 0x00008000u
 
 typedef uint32_t SynopDeviceKind;
@@ -211,6 +211,16 @@ enum {
     SYNOP_OP_EMBEDDING_LOOKUP = 0x0D00u, /* core::embedding_lookup (in=2, out=1, flags=0x00004001) */
     SYNOP_OP_RAGGED_EMBEDDING_BAG = 0x0D01u, /* core::ragged_embedding_bag (in=3, out=1, flags=0x00004001) */
     SYNOP_OP_ENGRAM_MULTIHEAD_LOOKUP = 0x0D02u, /* core::engram_multihead_lookup (in=2, out=1, flags=0x00004001) */
+    SYNOP_OP_AELIF_STEP = 0x0904u, /* core::aelif_step (in=3, out=4, flags=0x00001001) */
+    SYNOP_OP_STFT = 0x0A04u, /* core::stft (in=1, out=1, flags=0x00000081) */
+    SYNOP_OP_FNO_SPECTRAL_CONV = 0x0A05u, /* core::fno_spectral_conv (in=2, out=1, flags=0x00000081) */
+    SYNOP_OP_MFCC_EXTRACT = 0x0A06u, /* core::mfcc_extract (in=1, out=1, flags=0x00000081) */
+    SYNOP_OP_GRIFFIN_LIM = 0x0A07u, /* core::griffin_lim (in=1, out=1, flags=0x00000041) */
+    SYNOP_OP_RNNT_LOSS = 0x0B04u, /* core::rnnt_loss (in=4, out=2, flags=0x00000081) */
+    SYNOP_OP_ROI_ALIGN_2D = 0x0803u, /* core::roi_align_2d (in=2, out=1, flags=0x0000C001) */
+    SYNOP_OP_GAUSSIAN_SPLAT_RASTERIZE = 0x0704u, /* core::gaussian_splat_rasterize (in=4, out=2, flags=0x0000C001) */
+    SYNOP_OP_HASH_GRID_ENCODE = 0x0705u, /* core::hash_grid_encode (in=2, out=1, flags=0x0000C001) */
+    SYNOP_OP_NERF_VOLUME_RENDER = 0x0706u, /* core::nerf_volume_render (in=4, out=2, flags=0x00008001) */
     SYNOP_OP_OOT_BASE = 0x8000u
 };
 

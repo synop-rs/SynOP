@@ -1,0 +1,416 @@
+//! PyO3 native extension module (`synop._core`) organized bottom-up by SynOP layer:
+//! - `foundation`: Foundation Layer (`synop-dtype` + `synop-opschema`)
+//! - `rl`: Layer 6 (`synop-framework::rl`)
+
+mod audio;
+mod autograd;
+mod compute;
+mod dist;
+mod foundation;
+mod framework;
+mod graph;
+mod hal;
+mod inspect;
+mod io;
+mod model;
+mod nn;
+mod rl;
+mod serve;
+mod tensor;
+mod three_d;
+mod vision;
+
+use std::sync::{Arc, OnceLock};
+
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+
+use synop_compute::ops::{add as compute_add, matmul as compute_matmul, softmax as compute_softmax};
+use synop_compute::{ComputeContext, DenseTensor};
+use synop_dtype::ScalarDType;
+use synop_opschema::{CoreOpTableView, SCHEMA_ABI_VERSION};
+
+use crate::Device;
+
+pub(crate) fn cpu_ctx() -> PyResult<Arc<ComputeContext>> {
+    static CTX: OnceLock<Arc<ComputeContext>> = OnceLock::new();
+    if let Some(c) = CTX.get() {
+        return Ok(Arc::clone(c));
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().min(8))
+        .unwrap_or(1);
+    let created = ComputeContext::cpu(threads)
+        .map_err(|e| PyRuntimeError::new_err(format!("ComputeContext::cpu failed: {e:?}")))?;
+    Ok(Arc::clone(CTX.get_or_init(|| created)))
+}
+
+/// Python-facing target compute device (`synop.Device`).
+#[pyclass(name = "Device", frozen)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PyDevice {
+    inner: Device,
+}
+
+#[pymethods]
+impl PyDevice {
+    #[staticmethod]
+    fn cpu() -> Self {
+        Self { inner: Device::Cpu }
+    }
+    #[staticmethod]
+    #[pyo3(signature = (index=0))]
+    fn cuda(index: usize) -> Self {
+        Self {
+            inner: Device::Cuda(index),
+        }
+    }
+    #[staticmethod]
+    #[pyo3(signature = (index=0))]
+    fn rocm(index: usize) -> Self {
+        Self {
+            inner: Device::Rocm(index),
+        }
+    }
+    #[staticmethod]
+    #[pyo3(signature = (index=0))]
+    fn metal(index: usize) -> Self {
+        Self {
+            inner: Device::Metal(index),
+        }
+    }
+    #[staticmethod]
+    #[pyo3(signature = (index=0))]
+    fn vulkan(index: usize) -> Self {
+        Self {
+            inner: Device::Vulkan(index),
+        }
+    }
+    #[staticmethod]
+    #[pyo3(signature = (index=0))]
+    fn tpu(index: usize) -> Self {
+        Self {
+            inner: Device::Tpu(index),
+        }
+    }
+    #[staticmethod]
+    #[pyo3(signature = (index=0))]
+    fn npu(index: usize) -> Self {
+        Self {
+            inner: Device::Npu(index),
+        }
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            Device::Cpu => "cpu",
+            Device::Cuda(_) => "cuda",
+            Device::Rocm(_) => "rocm",
+            Device::Metal(_) => "metal",
+            Device::Vulkan(_) => "vulkan",
+            Device::Tpu(_) => "tpu",
+            Device::Npu(_) => "npu",
+        }
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+    fn __repr__(&self) -> String {
+        format!("Device('{}')", self.inner)
+    }
+    fn __eq__(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+}
+
+/// Native Rust `DenseTensor` exposed to Python (`synop.Tensor`).
+#[pyclass(name = "Tensor")]
+#[derive(Clone)]
+pub struct PyTensor {
+    pub(crate) inner: DenseTensor,
+}
+
+#[pymethods]
+impl PyTensor {
+    #[staticmethod]
+    fn from_list(data: Vec<f32>, shape: Vec<i64>) -> PyResult<Self> {
+        let expected: i64 = shape.iter().product();
+        if expected < 0 || (expected as usize) != data.len() {
+            return Err(PyValueError::new_err(format!(
+                "data length {} does not match shape {shape:?}",
+                data.len()
+            )));
+        }
+        let ctx = cpu_ctx()?;
+        let t = DenseTensor::from_f32_slice(&ctx, &shape, &data)
+            .map_err(|e| PyRuntimeError::new_err(format!("DenseTensor::from_f32_slice: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    #[staticmethod]
+    fn from_i32_list(data: Vec<i32>, shape: Vec<i64>) -> PyResult<Self> {
+        let expected: i64 = shape.iter().product();
+        if expected < 0 || (expected as usize) != data.len() {
+            return Err(PyValueError::new_err(format!(
+                "data length {} does not match shape {shape:?}",
+                data.len()
+            )));
+        }
+        let ctx = cpu_ctx()?;
+        let t = DenseTensor::from_slice::<i32>(&ctx, &shape, &data)
+            .map_err(|e| PyRuntimeError::new_err(format!("from_i32_list: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    #[staticmethod]
+    fn from_u32_list(data: Vec<u32>, shape: Vec<i64>) -> PyResult<Self> {
+        let expected: i64 = shape.iter().product();
+        if expected < 0 || (expected as usize) != data.len() {
+            return Err(PyValueError::new_err(format!(
+                "data length {} does not match shape {shape:?}",
+                data.len()
+            )));
+        }
+        let ctx = cpu_ctx()?;
+        let t = DenseTensor::from_slice::<u32>(&ctx, &shape, &data)
+            .map_err(|e| PyRuntimeError::new_err(format!("from_u32_list: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    #[staticmethod]
+    fn from_f64_list(data: Vec<f64>, shape: Vec<i64>) -> PyResult<Self> {
+        let expected: i64 = shape.iter().product();
+        if expected < 0 || (expected as usize) != data.len() {
+            return Err(PyValueError::new_err(format!(
+                "data length {} does not match shape {shape:?}",
+                data.len()
+            )));
+        }
+        let ctx = cpu_ctx()?;
+        let mut bytes = Vec::with_capacity(data.len() * 8);
+        for v in data {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        let t = DenseTensor::from_raw_bytes(
+            &ctx,
+            &shape,
+            synop_dtype::StorageFormat::Dense(ScalarDType::F64),
+            &bytes,
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("from_f64_list: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    #[staticmethod]
+    fn zeros(shape: Vec<i64>) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let t = DenseTensor::zeros(&ctx, &shape, ScalarDType::F32)
+            .map_err(|e| PyRuntimeError::new_err(format!("DenseTensor::zeros: {e:?}")))?;
+        Ok(Self { inner: t })
+    }
+
+    #[staticmethod]
+    fn ones(shape: Vec<i64>) -> PyResult<Self> {
+        let numel: i64 = shape.iter().product();
+        if numel < 0 {
+            return Err(PyValueError::new_err(format!("invalid shape {shape:?}")));
+        }
+        Self::from_list(vec![1.0f32; numel as usize], shape)
+    }
+
+    #[getter]
+    fn shape(&self) -> Vec<i64> {
+        self.inner.dims()[..self.inner.rank()]
+            .iter()
+            .map(|&d| d as i64)
+            .collect()
+    }
+
+    #[getter]
+    fn numel(&self) -> usize {
+        self.inner.numel()
+    }
+
+    #[getter]
+    fn dtype(&self) -> foundation::PyDType {
+        foundation::PyDType {
+            inner: self.inner.dtype(),
+        }
+    }
+
+    fn tolist(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let ctx = cpu_ctx()?;
+        let to_err = |e: synop_compute::ComputeError| PyRuntimeError::new_err(format!("tolist: {e:?}"));
+        match self.inner.dtype() {
+            ScalarDType::F32 => Ok(self.inner.to_f32_vec(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::F64 => Ok(self.inner.to_vec::<f64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::I64 => Ok(self.inner.to_vec::<i64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::I32 => Ok(self.inner.to_vec::<i32>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::U32 => Ok(self.inner.to_vec::<u32>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::U64 => Ok(self.inner.to_vec::<u64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::U8 => Ok(self.inner.to_vec::<u8>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::I8 => Ok(self.inner.to_vec::<i8>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::Bool => Ok(self.inner.to_vec::<bool>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            other => Err(PyRuntimeError::new_err(format!(
+                "tolist() not yet implemented for dtype {:?}",
+                other
+            ))),
+        }
+    }
+
+    fn add(&self, other: &Self) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = compute_add(&ctx, &self.inner, &other.inner)
+            .map_err(|e| PyRuntimeError::new_err(format!("add: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    #[pyo3(signature = (other, transpose_b=false))]
+    fn matmul(&self, other: &Self, transpose_b: bool) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = compute_matmul(&ctx, &self.inner, &other.inner, transpose_b)
+            .map_err(|e| PyRuntimeError::new_err(format!("matmul: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn softmax(&self) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = compute_softmax(&ctx, &self.inner)
+            .map_err(|e| PyRuntimeError::new_err(format!("softmax: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn reshape(&self, new_shape: Vec<i64>) -> PyResult<Self> {
+        let out = self
+            .inner
+            .reshape(&new_shape)
+            .map_err(|e| PyValueError::new_err(format!("reshape: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn permute(&self, perm: Vec<usize>) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = synop_compute::permute_nd(&ctx, &self.inner, &perm)
+            .map_err(|e| PyValueError::new_err(format!("permute: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn slice(&self, dim: usize, start: usize, end: usize) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = synop_compute::slice_dim(&ctx, &self.inner, dim, start, end)
+            .map_err(|e| PyValueError::new_err(format!("slice: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn quantize(&self, scheme: &foundation::PyQuantScheme) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = self
+            .inner
+            .quantize(&ctx, scheme.inner)
+            .map_err(|e| PyRuntimeError::new_err(format!("quantize: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    #[pyo3(signature = (dtype=None))]
+    fn dequantize(&self, dtype: Option<&foundation::PyDType>) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let dt = dtype.map_or(ScalarDType::F32, |d| d.inner);
+        let out = self
+            .inner
+            .dequantize(&ctx, dt)
+            .map_err(|e| PyRuntimeError::new_err(format!("dequantize: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn sub(&self, other: &Self) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = synop_compute::sub(&ctx, &self.inner, &other.inner)
+            .map_err(|e| PyRuntimeError::new_err(format!("sub: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn mul(&self, other: &Self) -> PyResult<Self> {
+        let ctx = cpu_ctx()?;
+        let out = synop_compute::mul(&ctx, &self.inner, &other.inner)
+            .map_err(|e| PyRuntimeError::new_err(format!("mul: {e:?}")))?;
+        Ok(Self { inner: out })
+    }
+
+    fn __add__(&self, other: &Self) -> PyResult<Self> {
+        self.add(other)
+    }
+
+    fn __sub__(&self, other: &Self) -> PyResult<Self> {
+        self.sub(other)
+    }
+
+    fn __mul__(&self, other: &Self) -> PyResult<Self> {
+        self.mul(other)
+    }
+
+    fn __matmul__(&self, other: &Self) -> PyResult<Self> {
+        self.matmul(other, false)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Tensor(shape={:?}, dtype={})",
+            self.shape(),
+            self.inner.dtype().canonical_name()
+        )
+    }
+}
+
+#[pyfunction]
+fn version() -> &'static str {
+    crate::version()
+}
+
+#[pyfunction]
+fn target_backends() -> Vec<&'static str> {
+    crate::target_backends().to_vec()
+}
+
+#[pyfunction]
+fn abi_version() -> u32 {
+    SCHEMA_ABI_VERSION
+}
+
+#[pyfunction]
+fn core_op_count() -> usize {
+    CoreOpTableView::pin_core_op_table().len()
+}
+
+/// Native PyO3 extension module loaded as `synop._core`.
+#[pymodule]
+fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("__version__", crate::VERSION)?;
+    m.add_class::<PyDevice>()?;
+    m.add_class::<PyTensor>()?;
+    m.add_function(wrap_pyfunction!(version, m)?)?;
+    m.add_function(wrap_pyfunction!(target_backends, m)?)?;
+    m.add_function(wrap_pyfunction!(abi_version, m)?)?;
+    m.add_function(wrap_pyfunction!(core_op_count, m)?)?;
+
+    foundation::register_dtype_module(py, m)?;
+    foundation::register_opschema_module(py, m)?;
+    hal::register_hal_module(py, m)?;
+    compute::register_compute_module(py, m)?;
+    dist::register_dist_module(py, m)?;
+    graph::register_graph_module(py, m)?;
+    tensor::register_tensor_module(py, m)?;
+    io::register_io_module(py, m)?;
+    autograd::register_autograd_module(py, m)?;
+    nn::register_nn_module(py, m)?;
+    vision::register_vision_module(py, m)?;
+    audio::register_audio_module(py, m)?;
+    three_d::register_three_d_module(py, m)?;
+    inspect::register_inspect_module(py, m)?;
+    model::register_model_module(py, m)?;
+    serve::register_serve_module(py, m)?;
+    framework::register_framework_module(py, m)?;
+    rl::register_rl_module(py, m)?;
+    Ok(())
+}

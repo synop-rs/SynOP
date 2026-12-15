@@ -8,15 +8,14 @@ skinparam defaultFontName "DejaVu Sans"
 
 package "External ML Ecosystems (Axis 1: IR & Binary Weight Formats)" #FEF3C7 {
   component "PyTorch\n(ExportedProgram / .pt2 Zero-Pickle Raw Storage\nExportGraphSignature 6/8 / ATen / FX / safetensors)" as PT
-  component "TensorFlow / Keras\n(StableHLO / SavedModel /\nGraphDef / TFLite)" as TF
   component "JAX / Flax / Orbax\n(StableHLO / jaxpr / PyTree)" as JAX
   component "HuggingFace / GGUF / ONNX\n(config.json / safetensors /\nGGUF v3 Q4_K..Q8_0 / ONNX IR)" as HF
-  PT -[hidden]down-> JAX
-  TF -[hidden]down-> HF
+  PT -[hidden]right-> JAX
+  JAX -[hidden]right-> HF
 }
 
 package "synop-translate (Canonical Compiler IR Hub-and-Spoke)" #FDE68A {
-  component "GraphTranslator\n(StableHLO / ATen / TF / ONNX / HOP->RegionId\n<-> SynOP Canonical Dense Arena SSA IR)" as GTR
+  component "GraphTranslator\n(StableHLO / ATen / ONNX / HOP->RegionId\n<-> SynOP Canonical Dense Arena SSA IR)" as GTR
   component "IrVersionUpgrader\n(Pure-Rust Deterministic v -> v+1 Schema Migration)" as UPG
   component "DialectVerifier\n(Structural Purity, SSA Dominance & OpFlags(u64) Gate)" as D_VER
   component "WeightTranslator\n(Zero-Pickle .pt2 / ZIP-Slip Guard / checked_add\nKeyMapper / (device_id,storage_id,dtype) Dedup\nSafetensors & GGUF mmap)" as WTR
@@ -55,9 +54,6 @@ package "Host Language Compiler Frontends & Native Consumers (4 First-Class Lang
 PT <--> WTR
 PT <--> GTR
 PT <--> TBR
-TF <--> WTR
-TF <--> GTR
-TF <--> TBR
 JAX <--> WTR
 JAX <--> GTR
 JAX <--> TBR

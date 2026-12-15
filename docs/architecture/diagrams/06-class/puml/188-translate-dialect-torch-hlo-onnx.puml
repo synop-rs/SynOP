@@ -35,14 +35,12 @@ package "crates/synop-translate/src/dialect/{torch_aten_fx,stablehlo,onnx}.rs (E
     +lower_to_synop_ir(&self, payload, importer, rules, cfg): TranslateResult<TranslationReport>
   }
 
-  class StableHloDialectBridge <<rust, service, Send + Sync, impl 187::GraphDialectTranslator, Bidirectional JAX / TF StableHLO + TPU PJRT>> #CCFBF1;line:0D9488 {
-    -source_variant: DialectKind  [StableHloJax | StableHloTf]
+  class StableHloDialectBridge <<rust, service, Send + Sync, impl 187::GraphDialectTranslator, Bidirectional JAX StableHLO + TPU PJRT>> #CCFBF1;line:0D9488 {
+    -source_variant: DialectKind  [StableHloJax]
     -sharding_bridge: StableHloShardingBridge
-    -expand_tf_same_padding: bool  [true for StableHloTf]
     -rewrite_nhwc_to_nchw: bool  [disabled for CHANNEL_LAST_PREFERRED ops]
     --
     +{static} for_jax(sharding_bridge: StableHloShardingBridge): Self
-    +{static} for_tensorflow(sharding_bridge: StableHloShardingBridge): Self
     +lower_stablehlo_region(&self, op_name: &str, parent: RegionId,\n    sig: RegionSignature, importer: &mut DirectIrImporter): TranslateResult<(RegionId, BlockId)>
     +emit_pjrt_stablehlo_bytecode(&self, module: &IrModule,\n    sym_engine: &PureRustSymEngine,\n    out_mlir_bytecode: &mut Vec<u8>): TranslateResult<TranslationReport>
     .. impl 187::GraphDialectTranslator (supports_export = true) ..

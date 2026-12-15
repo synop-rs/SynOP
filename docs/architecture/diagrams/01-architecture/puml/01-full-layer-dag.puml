@@ -20,7 +20,7 @@ package "Layer 5: Pure Inference Serving Engine (Zero Training Logic — INV-5, 
 }
 
 package "Interop Axis 1: ML Compiler IR & Binary Format Translator" as TR_PKG #FEF3C7 {
-  component "synop-translate\n(DialectVerifier / IrVersionUpgrader / Zero-Pickle .pt2\nATen-FX / TensorFlow / JAX-StableHLO / ONNX\nSafetensors & GGUF mmap / DLPack v1.3 + DlPackQuantPair)" as TR
+  component "synop-translate\n(DialectVerifier / IrVersionUpgrader / Zero-Pickle .pt2\nATen-FX / JAX-StableHLO / ONNX\nSafetensors & GGUF mmap / DLPack v1.3 + DlPackQuantPair)" as TR
 }
 
 package "Layer 4: Model Organization & Runtime State (Open SPIs + Zero-Downcast Interop)" as L4 #DCFCE7 {

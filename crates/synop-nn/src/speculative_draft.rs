@@ -21,8 +21,8 @@
 
 use synop_compute::{
     activation, add, binary_broadcast, block_diffusion_attn_fwd, cat_dim, concat_last_dim_2d_fwd,
-    dlm_token_confidence_fwd, i32_tensor_from_slice, slice_dim, softmax, ActivationOp,
-    BinaryBroadcastOp, BlockDiffMaskTag, ComputeContext, ComputeError, ComputeResult, DenseTensor,
+    dlm_token_confidence_fwd, slice_dim, softmax, ActivationOp, BinaryBroadcastOp, BlockDiffMaskTag,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor,
 };
 
 use crate::layers::{Embedding, Linear, RmsNorm, SplitMix64};
@@ -394,8 +394,7 @@ impl MtpModuleChain {
             for (k, head) in self.heads.iter().enumerate() {
                 let in_toks: Vec<u32> = (0..b).map(|bi| token_ids[bi][t + k + 1]).collect();
                 let target_toks: Vec<u32> = (0..b).map(|bi| token_ids[bi][t + k + 2]).collect();
-                let in_i32: Vec<i32> = in_toks.iter().map(|&u| u as i32).collect();
-                let ids_t = i32_tensor_from_slice(ctx, &[b as i64, 1], &in_i32)?;
+                let ids_t = DenseTensor::from_slice::<u32>(ctx, &[b as i64, 1], &in_toks)?;
                 let emb_3d = self.shared_embed.forward_infer(ctx, &ids_t)?;
                 let emb_2d = emb_3d.reshape(&[b as i64, d as i64])?;
                 h_cur = head.step(ctx, &h_cur, &emb_2d, &format!("mtp.{k}"), &NoopParamOverlay)?;
@@ -466,8 +465,7 @@ impl SpeculativeDrafter for MtpModuleChain {
         let mut passes = 0usize;
 
         for k in 0..k_max {
-            let in_i32: Vec<i32> = tok_cur.iter().map(|&u| u as i32).collect();
-            let ids_t = i32_tensor_from_slice(ctx, &[b as i64, 1], &in_i32)?;
+            let ids_t = DenseTensor::from_slice::<u32>(ctx, &[b as i64, 1], &tok_cur)?;
             let emb_3d = self.shared_embed.forward_infer(ctx, &ids_t)?;
             let emb_2d = emb_3d.reshape(&[b as i64, self.d_model as i64])?;
             h_cur = self.heads[k].step(
@@ -881,8 +879,7 @@ impl SpeculativeDrafter for DSparkConfidenceDrafter {
         let bias_t = DenseTensor::from_f32_slice(ctx, &[1], &[self.confidence_bias])?;
 
         for _step in 0..k_max {
-            let in_i32: Vec<i32> = tok_cur.iter().map(|&u| u as i32).collect();
-            let ids_t = i32_tensor_from_slice(ctx, &[b as i64, 1], &in_i32)?;
+            let ids_t = DenseTensor::from_slice::<u32>(ctx, &[b as i64, 1], &tok_cur)?;
             let emb_3d = self.embed.forward_infer(ctx, &ids_t)?;
             let emb_2d = emb_3d.reshape(&[b as i64, self.d_model as i64])?;
             let e_low = self.emb_down.forward_infer_with_overlay(

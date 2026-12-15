@@ -67,7 +67,7 @@ package "crates/synop-translate/src/dialect/core.rs (EXACT 8 Concrete Types · I
   ' Row 2 (3): 1B Dialect Enum, 24B Rule Entry & 48B Report
   enum DialectKind <<rust, enum, repr(u8) Pure C99 POD, EXACT 1B, align(1), 0B pad, Copy + Ord + Hash>> #F3E8FF;line:7C3AED {
     TorchAtenFx = 0
-    StableHloJax = 1 | StableHloTf = 2
+    StableHloJax = 1
     Onnx = 3
     DomainPyG = 4 | DomainDgl = 5
     DomainSpikingJelly = 6 | DomainDcnV4 = 7

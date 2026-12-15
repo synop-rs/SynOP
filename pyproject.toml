@@ -5,9 +5,9 @@ build-backend = "maturin"
 [project]
 name = "synop-rs"
 version = "0.0.1"
-description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework"
+description = "Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning & universal RL framework"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = { text = "MIT OR Apache-2.0" }
 authors = [
     { name = "SynOP Contributors" },
@@ -15,6 +15,7 @@ authors = [
 keywords = [
     "deep-learning",
     "machine-learning",
+    "reinforcement-learning",
     "pytorch",
     "rust",
     "tensor",
@@ -23,7 +24,7 @@ keywords = [
     "npu",
 ]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
@@ -31,13 +32,17 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: Implementation :: CPython",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+dev = [
+    "maturin>=1.7,<2.0",
+    "pytest>=8.0",
 ]
 
 [project.urls]
@@ -46,5 +51,9 @@ Repository = "https://github.com/synop-rs/SynOP"
 Issues = "https://github.com/synop-rs/SynOP/issues"
 
 [tool.maturin]
+python-source = "python"
+module-name = "synop._core"
 features = ["extension-module"]
-module-name = "synop"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]

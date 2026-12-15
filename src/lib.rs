@@ -79,30 +79,7 @@ pub fn target_backends() -> &'static [&'static str] {
 }
 
 #[cfg(feature = "python")]
-mod python {
-    use pyo3::prelude::*;
-
-    /// Return the installed SynOP package version.
-    #[pyfunction]
-    fn version() -> &'static str {
-        crate::version()
-    }
-
-    /// Return the list of target hardware backend families.
-    #[pyfunction]
-    fn target_backends() -> Vec<&'static str> {
-        crate::target_backends().to_vec()
-    }
-
-    /// Python extension module for SynOP.
-    #[pymodule]
-    fn synop(m: &Bound<'_, PyModule>) -> PyResult<()> {
-        m.add("__version__", crate::VERSION)?;
-        m.add_function(wrap_pyfunction!(version, m)?)?;
-        m.add_function(wrap_pyfunction!(target_backends, m)?)?;
-        Ok(())
-    }
-}
+mod python;
 
 #[cfg(test)]
 mod tests {

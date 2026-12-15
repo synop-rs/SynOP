@@ -46,7 +46,6 @@
 | 대상 생태계 | 가중치 / 바이너리 포맷 | 컴파일러 IR 경로 | 핵심 변환 및 보안 규칙 |
 | :--- | :--- | :--- | :--- |
 | **PyTorch** | `safetensors`, **Zero-Pickle `.pt2` 원시 바이트 `mmap` + `as_strided` 리더**(5대 Pickle 폴백 기본 거부) | `torch.export` (`ExportedProgram` / ATen `core` 193 op) ↔ `SynopIR` | **`ExportGraphSignature` 6-`InputKind` / 8-`OutputKind` 1:1 사상**, FX `higher_order.{cond,while_loop,scan}` → `09::RegionId`/`BlockArg`, `unbacked_bindings` → `09::SymEngine`, OS 무관 `/` **ZIP-Slip 방어**, `(device_id, storage_id, dtype)` 타이드 중복 제거, Stateful RNG → Stateless PRNG, `dim∈{0,1,2,N}` 검증 |
-| **TensorFlow / Keras** | `SavedModel` variables, `.h5` | **`StableHLO`** / TF GraphDef ↔ `SynopIR` | `NHWC ↔ NCHW`, Dense kernel 전치, `SAME` 패딩 전개, `DialectVerifier` 검증 |
 | **JAX / Flax / Orbax** | Orbax / PyTree 평탄화 ↔ `ParamPath` | **`StableHLO` ↔ `SynopIR`** (TPU PJRT 직결) | `cond`/`scan` → `RegionId` 1:1 매핑, `NamedSharding` ↔ `DeviceMesh`/`ShardingSpec` |
 | **HuggingFace** | 샤딩 `safetensors` 64-bit `pal::MappedFile` mmap, `config.json`, `tokenizer.json` | `ArchTranslator` 그래프 조립 | **`checked_add`/`checked_sub`** 바이트 범위 방어, `is_param`/`is_buffer`/`tied_alias` 역할 검증, Fused QKV 분리/병합, RoPE 변환, **Zero-JIT · Zero-Pickle C/C++ 순수 바이너리 가중치 I/O** |
 | **GGUF (llama.cpp)** | **`GGUF v3` Zero-Copy 64-bit mmap 파서/라이터** (`checked_add`/`checked_sub` 방어) | GGUF 메타데이터 → `ModelSpec` + 내장 토크나이저 | **사전 역양자화 없이 `BlockQuantized`로 직접 매핑** |

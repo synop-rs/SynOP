@@ -8,7 +8,7 @@ skinparam defaultFontName "DejaVu Sans"
 
 package "External Model & Weight Binary Sources (Read-Only / Imported Artifacts)" #DCFCE7 {
   database "HuggingFace Hub / Object Store (S3 / GCS)\n- config.json + tokenizer.json\n- model.safetensors.index.json (Sharded)" as S_HF
-  database "Local NVMe / Lustre / Shared FS\n- model-Q4_K_M.gguf / Q6_K.gguf / Q8_0.gguf (GGUF v3)\n- Zero-Pickle .pt2 Raw Storage (use_pickle=false, ZIP-Slip Guard)\n- TF SavedModel / JAX Orbax / ONNX\n- Standalone AOT SynopModelContainer (.so / .dll / .dylib)" as S_FS
+  database "Local NVMe / Lustre / Shared FS\n- model-Q4_K_M.gguf / Q6_K.gguf / Q8_0.gguf (GGUF v3)\n- Zero-Pickle .pt2 Raw Storage (use_pickle=false, ZIP-Slip Guard)\n- JAX Orbax / ONNX\n- Standalone AOT SynopModelContainer (.so / .dll / .dylib)" as S_FS
 }
 
 node "Host Binary Storage & Translation I/O Subsystem" <<server>> as IO_NODE #FEF3C7 {
