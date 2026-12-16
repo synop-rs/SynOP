@@ -329,30 +329,35 @@ impl ScalarIsaBackend {
 
 unsafe fn scalar_f16_to_f32(src: *const u16, dst: *mut f32, len: usize) {
     for i in 0..len {
+        // SAFETY: caller guarantees `src` and `dst` are valid for `len` elements and non-overlapping.
         unsafe { *dst.add(i) = F16::from_bits(*src.add(i)).to_f32_const() };
     }
 }
 
 unsafe fn scalar_f32_to_f16(src: *const f32, dst: *mut u16, len: usize) {
     for i in 0..len {
+        // SAFETY: caller guarantees `src` and `dst` are valid for `len` elements and non-overlapping.
         unsafe { *dst.add(i) = F16::from_f32_const(*src.add(i)).to_bits() };
     }
 }
 
 unsafe fn scalar_bf16_to_f32(src: *const u16, dst: *mut f32, len: usize) {
     for i in 0..len {
+        // SAFETY: caller guarantees `src` and `dst` are valid for `len` elements and non-overlapping.
         unsafe { *dst.add(i) = BF16::from_bits(*src.add(i)).to_f32_const() };
     }
 }
 
 unsafe fn scalar_f32_to_bf16(src: *const f32, dst: *mut u16, len: usize) {
     for i in 0..len {
+        // SAFETY: caller guarantees `src` and `dst` are valid for `len` elements and non-overlapping.
         unsafe { *dst.add(i) = BF16::from_f32_const(*src.add(i)).to_bits() };
     }
 }
 
 unsafe fn scalar_fp8_e4m3fn_decode(src: *const u8, dst: *mut f32, len: usize) {
     for i in 0..len {
+        // SAFETY: caller guarantees `src` and `dst` are valid for `len` elements and non-overlapping.
         unsafe { *dst.add(i) = F8E4M3FN::from_bits(*src.add(i)).to_f32() };
     }
 }
@@ -365,6 +370,7 @@ unsafe fn scalar_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
     let chunks = len / 4;
     for c in 0..chunks {
         let i = c * 4;
+        // SAFETY: `i + 3 < chunks * 4 <= len`, and caller guarantees `a`/`b` are valid for `len` f32s.
         unsafe {
             s0 += *a.add(i) * *b.add(i);
             s1 += *a.add(i + 1) * *b.add(i + 1);
@@ -374,6 +380,7 @@ unsafe fn scalar_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
     }
     let mut acc = (s0 + s1) + (s2 + s3);
     for i in (chunks * 4)..len {
+        // SAFETY: `i < len`, and caller guarantees `a`/`b` are valid for `len` f32s.
         unsafe { acc += *a.add(i) * *b.add(i) };
     }
     acc
@@ -381,6 +388,7 @@ unsafe fn scalar_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
 
 unsafe fn scalar_axpy_f32(alpha: f32, x: *const f32, y: *mut f32, len: usize) {
     for i in 0..len {
+        // SAFETY: `i < len`, and caller guarantees `x`/`y` are valid for `len` f32s.
         unsafe { *y.add(i) += alpha * *x.add(i) };
     }
 }
@@ -396,6 +404,7 @@ unsafe fn scalar_gemm_ukernel_4x4(
 ) {
     let mut acc = [[0.0f32; 4]; 4];
     for p in 0..kc {
+        // SAFETY: caller guarantees packed panels `ap` and `bp` contain `kc * 4` valid f32s.
         unsafe {
             let a0 = *ap.add(p * 4);
             let a1 = *ap.add(p * 4 + 1);
@@ -425,6 +434,7 @@ unsafe fn scalar_gemm_ukernel_4x4(
     }
     for r in 0..4 {
         for col in 0..4 {
+            // SAFETY: caller guarantees `c` has 4 rows with stride `ldc >= 4` of valid writable f32s.
             unsafe {
                 let ptr = c.add(r * ldc + col);
                 *ptr = if beta == 0.0 {
@@ -440,12 +450,11 @@ unsafe fn scalar_gemm_ukernel_4x4(
 unsafe fn scalar_dot_q4_0_f32(blocks: *const u8, rhs: *const f32, n_blocks: usize) -> f32 {
     let mut acc = 0.0f32;
     for b in 0..n_blocks {
+        // SAFETY: caller guarantees `blocks` has `n_blocks * 18` readable bytes and `rhs` has `n_blocks * 32` aligned readable f32s.
         unsafe {
-            let raw = core::slice::from_raw_parts(blocks.add(b * 18), 18);
-            let arr: [u8; 18] = raw.try_into().unwrap();
+            let arr: [u8; 18] = core::ptr::read_unaligned(blocks.add(b * 18) as *const [u8; 18]);
             let blk = GgufQ4_0Block::from_raw(arr);
-            let r = core::slice::from_raw_parts(rhs.add(b * 32), 32);
-            let r_arr: &[f32; 32] = r.try_into().unwrap();
+            let r_arr: &[f32; 32] = &*(rhs.add(b * 32) as *const [f32; 32]);
             acc += blk.dot_f32_array(r_arr);
         }
     }
@@ -460,14 +469,11 @@ unsafe fn scalar_dot_mxfp4_f32(
 ) -> f32 {
     let mut acc = 0.0f32;
     for b in 0..n_blocks {
+        // SAFETY: caller guarantees `q_data` (`n_blocks * 16` bytes), `scales` (`n_blocks` bytes), and `rhs` (`n_blocks * 32` f32s) are valid.
         unsafe {
-            let d: &[u8; 16] = core::slice::from_raw_parts(q_data.add(b * 16), 16)
-                .try_into()
-                .unwrap();
+            let d: &[u8; 16] = &*(q_data.add(b * 16) as *const [u8; 16]);
             let s = F8E8M0FNU::from_bits(*scales.add(b));
-            let r: &[f32; 32] = core::slice::from_raw_parts(rhs.add(b * 32), 32)
-                .try_into()
-                .unwrap();
+            let r: &[f32; 32] = &*(rhs.add(b * 32) as *const [f32; 32]);
             acc += Mxfp4Codec::dot_f32_block(d, s, r);
         }
     }
@@ -513,6 +519,7 @@ unsafe fn avx2_f16c_f16_to_f32(src: *const u16, dst: *mut f32, len: usize) {
     use core::arch::x86_64::*;
     let mut i = 0usize;
     while i + 8 <= len {
+        // SAFETY: `i + 8 <= len`, AVX2+F16C enabled via `#[target_feature]`, unaligned loads/stores within caller bounds.
         unsafe {
             let v16 = _mm_loadu_si128(src.add(i) as *const __m128i);
             let vf32 = _mm256_cvtph_ps(v16);
@@ -521,6 +528,7 @@ unsafe fn avx2_f16c_f16_to_f32(src: *const u16, dst: *mut f32, len: usize) {
         i += 8;
     }
     while i < len {
+        // SAFETY: `i < len`, within caller-guaranteed `src`/`dst` bounds.
         unsafe { *dst.add(i) = F16::from_bits(*src.add(i)).to_f32_const() };
         i += 1;
     }
@@ -532,6 +540,7 @@ unsafe fn avx2_f16c_f32_to_f16(src: *const f32, dst: *mut u16, len: usize) {
     use core::arch::x86_64::*;
     let mut i = 0usize;
     while i + 8 <= len {
+        // SAFETY: `i + 8 <= len`, AVX2+F16C enabled via `#[target_feature]`, unaligned loads/stores within caller bounds.
         unsafe {
             let vf32 = _mm256_loadu_ps(src.add(i));
             // _MM_FROUND_TO_NEAREST_INT = 0x00 (exact IEEE-754 RNE)
@@ -541,6 +550,7 @@ unsafe fn avx2_f16c_f32_to_f16(src: *const f32, dst: *mut u16, len: usize) {
         i += 8;
     }
     while i < len {
+        // SAFETY: `i < len`, within caller-guaranteed `src`/`dst` bounds.
         unsafe { *dst.add(i) = F16::from_f32_const(*src.add(i)).to_bits() };
         i += 1;
     }
@@ -552,6 +562,7 @@ unsafe fn avx2_bf16_to_f32(src: *const u16, dst: *mut f32, len: usize) {
     use core::arch::x86_64::*;
     let mut i = 0usize;
     while i + 8 <= len {
+        // SAFETY: `i + 8 <= len`, AVX2 enabled via `#[target_feature]`, unaligned loads/stores within caller bounds.
         unsafe {
             let v16 = _mm_loadu_si128(src.add(i) as *const __m128i);
             let v32 = _mm256_cvtepu16_epi32(v16);
@@ -561,6 +572,7 @@ unsafe fn avx2_bf16_to_f32(src: *const u16, dst: *mut f32, len: usize) {
         i += 8;
     }
     while i < len {
+        // SAFETY: `i < len`, within caller-guaranteed `src`/`dst` bounds.
         unsafe { *dst.add(i) = BF16::from_bits(*src.add(i)).to_f32_const() };
         i += 1;
     }
@@ -577,6 +589,7 @@ unsafe fn avx2_f32_to_bf16_rne(src: *const f32, dst: *mut u16, len: usize) {
     let qnan_bf16 = _mm256_set1_epi32(0x7FC0);
     let mut i = 0usize;
     while i + 8 <= len {
+        // SAFETY: `i + 8 <= len`, AVX2 enabled via `#[target_feature]`, unaligned loads/stores within caller bounds.
         unsafe {
             let bits = _mm256_loadu_si256(src.add(i) as *const __m256i);
             let lsb = _mm256_and_si256(_mm256_srli_epi32(bits, 16), one);
@@ -593,6 +606,7 @@ unsafe fn avx2_f32_to_bf16_rne(src: *const f32, dst: *mut u16, len: usize) {
         i += 8;
     }
     while i < len {
+        // SAFETY: `i < len`, within caller-guaranteed `src`/`dst` bounds.
         unsafe { *dst.add(i) = BF16::from_f32_const(*src.add(i)).to_bits() };
         i += 1;
     }
@@ -605,6 +619,7 @@ unsafe fn avx2_fp8_e4m3fn_decode(src: *const u8, dst: *mut f32, len: usize) {
     let lut_ptr = F8E4M3FN::DECODE_LUT.as_ptr();
     let mut i = 0usize;
     while i + 8 <= len {
+        // SAFETY: `i + 8 <= len`, `idx` lanes are in `0..256` indexing 256-entry `DECODE_LUT`, AVX2 enabled.
         unsafe {
             // Load 8 bytes -> zero-extend to 8x i32 indices -> AVX2 vgatherdps from 1 KiB L1 LUT!
             let raw64 = core::ptr::read_unaligned(src.add(i) as *const u64);
@@ -616,6 +631,7 @@ unsafe fn avx2_fp8_e4m3fn_decode(src: *const u8, dst: *mut f32, len: usize) {
         i += 8;
     }
     while i < len {
+        // SAFETY: `i < len`, within caller-guaranteed `src`/`dst` bounds.
         unsafe { *dst.add(i) = F8E4M3FN::DECODE_LUT[*src.add(i) as usize] };
         i += 1;
     }
@@ -644,6 +660,7 @@ unsafe fn avx2_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
     let mut acc3 = _mm256_setzero_ps();
     let mut i = 0usize;
     while i + 32 <= len {
+        // SAFETY: `i + 32 <= len`, AVX2+FMA enabled via `#[target_feature]`, unaligned loads within caller bounds.
         unsafe {
             acc0 = _mm256_fmadd_ps(_mm256_loadu_ps(a.add(i)), _mm256_loadu_ps(b.add(i)), acc0);
             acc1 = _mm256_fmadd_ps(
@@ -665,14 +682,17 @@ unsafe fn avx2_dot_f32(a: *const f32, b: *const f32, len: usize) -> f32 {
         i += 32;
     }
     while i + 8 <= len {
+        // SAFETY: `i + 8 <= len`, AVX2+FMA enabled via `#[target_feature]`, unaligned loads within caller bounds.
         unsafe {
             acc0 = _mm256_fmadd_ps(_mm256_loadu_ps(a.add(i)), _mm256_loadu_ps(b.add(i)), acc0);
         }
         i += 8;
     }
     let sum_vec = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
+    // SAFETY: AVX2+FMA is active on this function via `#[target_feature]`.
     let mut sum = unsafe { hsum256_ps(sum_vec) };
     while i < len {
+        // SAFETY: `i < len`, within caller-guaranteed `a`/`b` bounds.
         unsafe { sum += *a.add(i) * *b.add(i) };
         i += 1;
     }
@@ -686,6 +706,7 @@ unsafe fn avx2_axpy_f32(alpha: f32, x: *const f32, y: *mut f32, len: usize) {
     let va = _mm256_set1_ps(alpha);
     let mut i = 0usize;
     while i + 8 <= len {
+        // SAFETY: `i + 8 <= len`, AVX2+FMA enabled via `#[target_feature]`, unaligned loads/stores within caller bounds.
         unsafe {
             let vx = _mm256_loadu_ps(x.add(i));
             let vy = _mm256_loadu_ps(y.add(i));
@@ -694,6 +715,7 @@ unsafe fn avx2_axpy_f32(alpha: f32, x: *const f32, y: *mut f32, len: usize) {
         i += 8;
     }
     while i < len {
+        // SAFETY: `i < len`, within caller-guaranteed `x`/`y` bounds.
         unsafe { *y.add(i) += alpha * *x.add(i) };
         i += 1;
     }
@@ -730,6 +752,7 @@ unsafe fn avx2_gemm_ukernel_6x16(
     let mut c51 = _mm256_setzero_ps();
 
     for p in 0..kc {
+        // SAFETY: caller guarantees packed panels `ap` (`kc * 6` f32s) and `bp` (`kc * 16` f32s) are valid.
         unsafe {
             let bp_row = bp.add(p * 16);
             let b0 = _mm256_loadu_ps(bp_row);
@@ -774,6 +797,7 @@ unsafe fn avx2_gemm_ukernel_6x16(
     ];
     if beta == 0.0 {
         for (r, (v0, v1)) in rows.into_iter().enumerate() {
+            // SAFETY: caller guarantees `c` has 6 rows with stride `ldc >= 16` writable f32s.
             unsafe {
                 let row_ptr = c.add(r * ldc);
                 _mm256_storeu_ps(row_ptr, _mm256_mul_ps(va, v0));
@@ -782,6 +806,7 @@ unsafe fn avx2_gemm_ukernel_6x16(
         }
     } else {
         for (r, (v0, v1)) in rows.into_iter().enumerate() {
+            // SAFETY: caller guarantees `c` has 6 rows with stride `ldc >= 16` readable/writable f32s.
             unsafe {
                 let row_ptr = c.add(r * ldc);
                 let old0 = _mm256_loadu_ps(row_ptr);
@@ -806,6 +831,7 @@ unsafe fn avx2_dot_q4_0_f32(blocks: *const u8, rhs: *const f32, n_blocks: usize)
     let mut total = _mm256_setzero_ps();
 
     for b in 0..n_blocks {
+        // SAFETY: caller guarantees `blocks` has `n_blocks * 18` bytes and `rhs` has `n_blocks * 32` f32s.
         unsafe {
             let bp = blocks.add(b * 18);
             let d_bits = u16::from_le_bytes([*bp, *bp.add(1)]);
@@ -827,6 +853,7 @@ unsafe fn avx2_dot_q4_0_f32(blocks: *const u8, rhs: *const f32, n_blocks: usize)
             total = _mm256_fmadd_ps(d, p3, total);
         }
     }
+    // SAFETY: AVX2+FMA is active on this function via `#[target_feature]`.
     unsafe { hsum256_ps(total) }
 }
 
@@ -861,6 +888,7 @@ unsafe fn avx2_dot_mxfp4_f32(
     }
 
     for b in 0..n_blocks {
+        // SAFETY: caller guarantees `q_data` (`n_blocks * 16` bytes), `scales` (`n_blocks` bytes), and `rhs` (`n_blocks * 32` f32s) are valid.
         unsafe {
             let s_raw = *scales.add(b);
             if s_raw == 0xFF {
@@ -892,6 +920,7 @@ unsafe fn avx2_dot_mxfp4_f32(
             total = _mm256_fmadd_ps(sf, blk_acc, total);
         }
     }
+    // SAFETY: AVX2+FMA is active on this function via `#[target_feature]`.
     unsafe { hsum256_ps(total) }
 }
 
@@ -966,12 +995,15 @@ pub fn blis_gemm_f32(
                 let mut b_panel_idx = 0usize;
                 for jr in (0..nc).step_by(nr) {
                     let nr_eff = (nc - jr).min(nr);
+                    // SAFETY: `b_pack` has capacity `kc_max * nc_max` and `b_panel_idx * kc * nr` is in-bounds for the packed B micro-panel.
                     let bp_ptr = unsafe { b_pack.as_ptr().add(b_panel_idx * kc * nr) };
                     let mut a_panel_idx = 0usize;
                     for ir in (0..mc).step_by(mr) {
                         let mr_eff = (mc - ir).min(mr);
+                        // SAFETY: `a_pack` has capacity `mc_max * kc_max` and `a_panel_idx * kc * mr` is in-bounds for the packed A micro-panel.
                         let ap_ptr = unsafe { a_pack.as_ptr().add(a_panel_idx * kc * mr) };
                         if mr_eff == mr && nr_eff == nr {
+                            // SAFETY: full `(mr x nr)` interior tile fits inside `c[ic+ir..ic+ir+mr, jc+jr..jc+jr+nr]` with packed panels of `kc` depth.
                             unsafe {
                                 let c_ptr = c.as_mut_ptr().add((ic + ir) * ldc + jc + jr);
                                 (vt.gemm_ukernel_f32)(kc, alpha, ap_ptr, bp_ptr, cur_beta, c_ptr, ldc);
@@ -985,6 +1017,7 @@ pub fn blis_gemm_f32(
                                         .copy_from_slice(&c[src_row..src_row + nr_eff]);
                                 }
                             }
+                            // SAFETY: `c_tile` has `mr * nr` f32s with row stride `nr`, matching `vt.gemm_ukernel_f32` micro-tile bounds.
                             unsafe {
                                 (vt.gemm_ukernel_f32)(
                                     kc,

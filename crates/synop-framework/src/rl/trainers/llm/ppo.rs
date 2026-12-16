@@ -7,7 +7,10 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::GaeEstimator;
-use crate::rl::losses::{kl_divergence, ppo_clip_loss, KlEstimator};
+use crate::rl::losses::{
+    ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar,
+    kl_divergence, ppo_clip_loss, KlEstimator,
+};
 use crate::rl::space::RolloutPrompt;
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 
@@ -129,7 +132,7 @@ impl<P: PolicyBackend> PpoTrainer<P> {
                     token_rewards[t] = (-self.config.kl_coef * kl) as f32;
                 }
             }
-            token_rewards[t_len - 1] += outcomes[i].score;
+            token_rewards[t_len - 1] += ensure_finite_scalar("PpoTrainer::reward", outcomes[i].score)?;
             reward_mean += outcomes[i].score as f64;
 
             let vals = if old_values[i].len() == t_len {
@@ -161,7 +164,11 @@ impl<P: PolicyBackend> PpoTrainer<P> {
             let mut grads = Vec::with_capacity(samples.len());
 
             for (i, sample) in samples.iter().enumerate() {
-                let tok = sample.as_tokens().unwrap();
+                let tok = sample.as_tokens().ok_or_else(|| {
+                    FrameworkError::InvalidConfig(
+                        "PpoTrainer requires TokenRollout samples".to_owned(),
+                    )
+                })?;
                 let out = ppo_clip_loss(
                     &new_lps[i],
                     &tok.old_log_probs,
@@ -174,6 +181,7 @@ impl<P: PolicyBackend> PpoTrainer<P> {
                     self.config.kl_estimator,
                 )?;
                 let vf_loss = if new_vals[i].len() == per_sample_ret[i].len() {
+                    ensure_finite_f32("PpoTrainer::new_vals", &new_vals[i])?;
                     let s: f64 = new_vals[i]
                         .iter()
                         .zip(per_sample_ret[i].iter())
@@ -182,7 +190,10 @@ impl<P: PolicyBackend> PpoTrainer<P> {
                             0.5 * d * d
                         })
                         .sum();
-                    s / (per_sample_ret[i].len().max(1) as f64)
+                    ensure_finite_f64(
+                        "PpoTrainer::vf_loss",
+                        s / (per_sample_ret[i].len().max(1) as f64),
+                    )?
                 } else {
                     0.0
                 };
@@ -193,19 +204,22 @@ impl<P: PolicyBackend> PpoTrainer<P> {
             }
 
             let inv_n = 1.0 / (samples.len() as f64);
-            last_total = total_loss * inv_n;
-            last_vf_loss = vf_loss_acc * inv_n;
-            last_clip = clip_acc * inv_n;
+            last_total = ensure_finite_f64("PpoTrainer::total_loss", total_loss * inv_n)?;
+            last_vf_loss = ensure_finite_f64("PpoTrainer::vf_loss_mean", vf_loss_acc * inv_n)?;
+            last_clip = ensure_finite_f64("PpoTrainer::clip_fraction", clip_acc * inv_n)?;
             for g in &mut grads {
                 for v in g.iter_mut() {
                     *v *= inv_n as f32;
                 }
             }
-            last_grad_norm = self.policy.apply_step(
-                &samples,
-                &grads,
-                self.config.train.learning_rate,
-                self.config.train.max_grad_norm,
+            last_grad_norm = ensure_finite_f64(
+                "PpoTrainer::grad_norm",
+                self.policy.apply_step(
+                    &samples,
+                    &grads,
+                    self.config.train.learning_rate,
+                    self.config.train.max_grad_norm,
+                )?,
             )?;
         }
 
@@ -229,6 +243,7 @@ impl<P: PolicyBackend> PpoTrainer<P> {
         metrics.insert("ppo/clip_fraction", last_clip);
         metrics.insert("ppo/reward_mean", reward_mean);
         metrics.insert("train/grad_norm", last_grad_norm);
+        ensure_finite_metrics("PpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

@@ -192,11 +192,13 @@ unsafe fn load_sym<F: Copy>(lib: &DynamicLib, name: &'static CStr) -> Result<F, 
     let raw = lib
         .get_symbol(name)
         .map_err(|e| format!("failed to resolve NCCL symbol {}: {e:?}", name.to_string_lossy()))?;
+    // SAFETY: Caller guarantees `F` matches the C-ABI signature of NCCL symbol `name` in `lib`.
     Ok(unsafe { raw.transmute_fn::<F>() })
 }
 
 unsafe fn load_opt_sym<F: Copy>(lib: &DynamicLib, name: &'static CStr) -> Option<F> {
     let raw = lib.get_symbol(name).ok()?;
+    // SAFETY: Caller guarantees `F` matches the C-ABI signature of optional NCCL symbol `name` in `lib`.
     Some(unsafe { raw.transmute_fn::<F>() })
 }
 
@@ -306,6 +308,8 @@ impl NcclApiVTable {
         if rc == 0 {
             return Ok(());
         }
+        // SAFETY: `ncclGetErrorString` returns either null or a static NUL-terminated C string
+        // valid for the lifetime of `self._lib`.
         let msg = unsafe {
             let p = (self.nccl_get_error_string)(rc);
             if p.is_null() {

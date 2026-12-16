@@ -42,7 +42,7 @@ pub use accel::vulkan::{
 };
 pub use accel::{enumerate_all_devices, HalDeviceRegistry};
 pub use core::{
-    AllocHint, CompiledKernel, CopyEndpoint, DeviceBufMut, DeviceBufRef, DeviceBuffer,
+    AllocHint, CompiledKernel, CopyEndpoint, DeviceAddr, DeviceBufMut, DeviceBufRef, DeviceBuffer,
     DeviceCapabilitiesSummary, DeviceCapabilitiesTable, DeviceExtensionSet, DeviceHandle, DeviceId,
     DeviceKind, EventFlags, ExecutionContext, ExecutionStream, FlashAttentionVersion,
     GpuArchFamily, GpuArchProfile, HalError, HalEventToken, HalResult, HardwareDevice, KernelArgs,

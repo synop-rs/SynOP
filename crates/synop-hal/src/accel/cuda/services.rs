@@ -1265,8 +1265,11 @@ impl CudaFftService {
             })?;
         let key = (nx, batch, CUFFT_C2C);
         let mut cache = self.plan_cache.lock().expect("cufft plan_cache poisoned");
-        let plan = if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
-            let entry = cache.remove(pos).unwrap();
+        let plan = if let Some(entry) = cache
+            .iter()
+            .position(|(k, _)| *k == key)
+            .and_then(|pos| cache.remove(pos))
+        {
             cache.push_front(entry);
             self.cache_hits.fetch_add(1, Ordering::Relaxed);
             entry.1

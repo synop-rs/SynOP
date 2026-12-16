@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{opd_divergence_loss, OpdDivergenceKind};
+use crate::rl::losses::{ensure_finite_metrics, opd_divergence_loss, OpdDivergenceKind};
 use crate::rl::space::RolloutPrompt;
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RolloutBackend, TeacherPolicy, WeightSyncPort};
 use crate::rl::trainers::audio_lm::audio_grpo::unflatten_audio_log_probs;
@@ -269,6 +269,7 @@ impl<P: PolicyBackend> AudioLmOpdTrainer<P> {
         metrics.insert("audio_lm_opd/text_loss", text_loss_acc * inv_n);
         metrics.insert("audio_lm_opd/audio_loss", audio_loss_acc * inv_n);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("AudioLmOpdTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

@@ -760,6 +760,40 @@ pub fn dtype_float_spec_limits(preset: String) -> Result<FloatSpecLimitsInfo> {
     })
 }
 
+#[napi]
+pub fn dtype_validate_slice_f32(values: Float32Array) -> Result<()> {
+    synop_dtype::validate_slice_f32(values.as_ref()).map_err(|(idx, err)| {
+        Error::new(
+            Status::InvalidArg,
+            format!("non-finite f32 at index {idx}: {err}"),
+        )
+    })
+}
+
+#[napi]
+pub fn dtype_validate_slice_f64(values: Float64Array) -> Result<()> {
+    synop_dtype::validate_slice_f64(values.as_ref()).map_err(|(idx, err)| {
+        Error::new(
+            Status::InvalidArg,
+            format!("non-finite f64 at index {idx}: {err}"),
+        )
+    })
+}
+
+#[napi]
+pub fn dtype_finite_f32(v: f64) -> Result<f64> {
+    synop_dtype::FiniteF32::try_new(v as f32)
+        .map(|f| f.get() as f64)
+        .map_err(|err| Error::new(Status::InvalidArg, format!("non-finite f32: {err}")))
+}
+
+#[napi]
+pub fn dtype_finite_f64(v: f64) -> Result<f64> {
+    synop_dtype::FiniteF64::try_new(v)
+        .map(synop_dtype::FiniteF64::get)
+        .map_err(|err| Error::new(Status::InvalidArg, format!("non-finite f64: {err}")))
+}
+
 #[napi(object)]
 pub struct DTypeCodecCatalog {
     pub complex32_bytes: u32,
@@ -777,7 +811,7 @@ pub struct DTypeCodecCatalog {
     pub storage_format_tag_bytes: u32,
 }
 
-/// Runtime catalog & compile-time type-coverage witness for all 107 `synop-dtype` `pub use` symbols.
+/// Runtime catalog & compile-time type-coverage witness for all 112 `synop-dtype` `pub use` symbols.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn dtype_codec_catalog() -> DTypeCodecCatalog {
@@ -803,6 +837,8 @@ pub fn dtype_codec_catalog() -> DTypeCodecCatalog {
         synop_dtype::F8E5M2FNUZ,
         synop_dtype::F8E5M3FNU,
         synop_dtype::F8E8M0FNU,
+        synop_dtype::FiniteF32,
+        synop_dtype::FiniteF64,
         synop_dtype::GgufCodecError,
         synop_dtype::GgufIq1SCodec,
         synop_dtype::GgufIq3XxsCodec,
@@ -823,6 +859,7 @@ pub fn dtype_codec_catalog() -> DTypeCodecCatalog {
         synop_dtype::Mxfp8E5M2Codec,
         synop_dtype::NanEncoding,
         synop_dtype::Nf4DoubleQuantCodec,
+        synop_dtype::NonFiniteError,
         synop_dtype::Nvfp4TwoLevelCodec,
         synop_dtype::OverflowPolicy,
         synop_dtype::PackedSubByteCodec,

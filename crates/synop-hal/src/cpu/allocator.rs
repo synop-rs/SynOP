@@ -160,12 +160,14 @@ impl NumaSlabAllocator {
                 HugePagePolicy::PreferTransparent | HugePagePolicy::Explicit2MiB
                     if mapped_len >= THP_THRESHOLD_BYTES =>
                 {
+                    // SAFETY: `p` is a valid non-null anonymous mapping of `mapped_len` bytes from `mmap`.
                     unsafe {
                         linux_mmap::madvise(p, mapped_len, linux_mmap::MADV_HUGEPAGE);
                     }
                     true
                 }
                 HugePagePolicy::Never => {
+                    // SAFETY: `p` is a valid non-null anonymous mapping of `mapped_len` bytes from `mmap`.
                     unsafe {
                         linux_mmap::madvise(p, mapped_len, linux_mmap::MADV_NOHUGEPAGE);
                     }
@@ -179,6 +181,7 @@ impl NumaSlabAllocator {
         {
             let _ = huge;
             let layout = std::alloc::Layout::from_size_align(mapped_len, 64).ok()?;
+            // SAFETY: `layout` has non-zero size (`mapped_len` >= page size) and valid power-of-two alignment 64.
             let p = unsafe { std::alloc::alloc_zeroed(layout) };
             if p.is_null() {
                 None
@@ -199,6 +202,7 @@ impl NumaSlabAllocator {
         #[cfg(not(target_os = "linux"))]
         {
             if let Ok(layout) = std::alloc::Layout::from_size_align(mapped_len, 64) {
+                // SAFETY: `ptr` was allocated by `std::alloc::alloc_zeroed` with identical `(mapped_len, 64)` layout.
                 unsafe { std::alloc::dealloc(ptr, layout) };
             }
         }

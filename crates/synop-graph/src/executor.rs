@@ -252,12 +252,13 @@ impl GraphExecutor {
         if data.len() != buf.numel() {
             return Err(ComputeError::InvalidArgument("u32 input slice length mismatch"));
         }
-        let bytes = unsafe {
-            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4)
-        };
+        let mut bytes = Vec::with_capacity(data.len() * 4);
+        for &v in data {
+            bytes.extend_from_slice(&v.to_ne_bytes());
+        }
         self.ctx.device().copy_async(
             self.ctx.stream().as_ref(),
-            CopyEndpoint::host_slice(bytes, false),
+            CopyEndpoint::host_slice(&bytes, false),
             CopyEndpoint::device_buf(buf.buffer(), 0),
             bytes.len(),
         )?;
@@ -312,12 +313,13 @@ impl GraphExecutor {
         if data.len() != buf.numel() {
             return Err(ComputeError::InvalidArgument("input slice length mismatch"));
         }
-        let bytes = unsafe {
-            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4)
-        };
+        let mut bytes = Vec::with_capacity(data.len() * 4);
+        for &v in data {
+            bytes.extend_from_slice(&v.to_ne_bytes());
+        }
         self.ctx.device().copy_async(
             self.ctx.stream().as_ref(),
-            CopyEndpoint::host_slice(bytes, false),
+            CopyEndpoint::host_slice(&bytes, false),
             CopyEndpoint::device_buf(buf.buffer(), 0),
             bytes.len(),
         )?;
@@ -495,7 +497,12 @@ impl GraphExecutor {
                     let (x, w, eps_bits) = (*x, *w, *eps_bits);
                     let out_v = node.outputs[0];
                     let meta = &self.graph.values[out_v.0 as usize];
-                    let cols = *meta.dims.last().unwrap() as usize;
+                    let cols = meta
+                        .dims
+                        .last()
+                        .copied()
+                        .ok_or(ComputeError::InvalidArgument("RmsNorm requires rank >= 1"))?
+                        as usize;
                     let rows = meta.numel / cols;
                     rmsnorm_into(
                         &self.ctx,
@@ -512,7 +519,12 @@ impl GraphExecutor {
                     let dx_v = node.outputs[0];
                     let dw_v = node.outputs[1];
                     let meta = &self.graph.values[dx_v.0 as usize];
-                    let cols = *meta.dims.last().unwrap() as usize;
+                    let cols = meta
+                        .dims
+                        .last()
+                        .copied()
+                        .ok_or(ComputeError::InvalidArgument("RmsNormBwd requires rank >= 1"))?
+                        as usize;
                     let rows = meta.numel / cols;
                     rmsnorm_bwd_into(
                         &self.ctx,
@@ -711,7 +723,13 @@ impl GraphExecutor {
                     let res_v = node.outputs[0];
                     let norm_v = node.outputs[1];
                     let meta = &self.graph.values[res_v.0 as usize];
-                    let cols = *meta.dims.last().unwrap() as usize;
+                    let cols = meta
+                        .dims
+                        .last()
+                        .copied()
+                        .ok_or(ComputeError::InvalidArgument(
+                            "FusedAddRmsNorm requires rank >= 1",
+                        ))? as usize;
                     let rows = meta.numel / cols;
                     fused_add_rmsnorm_into(
                         &self.ctx,
@@ -743,6 +761,7 @@ impl GraphExecutor {
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*a)?,
                         Some(self.resolve_tensor(*b)?),
                         None,
@@ -756,6 +775,7 @@ impl GraphExecutor {
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     let c = f32::from_bits(*val_bits);
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -768,6 +788,7 @@ impl GraphExecutor {
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*a)?,
                         Some(self.resolve_tensor(*b)?),
                         Some(self.resolve_tensor(*c)?),
@@ -780,6 +801,7 @@ impl GraphExecutor {
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -792,6 +814,7 @@ impl GraphExecutor {
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -804,6 +827,7 @@ impl GraphExecutor {
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -817,6 +841,7 @@ impl GraphExecutor {
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     let eps = f32::from_bits(*eps_bits);
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -829,6 +854,7 @@ impl GraphExecutor {
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -842,6 +868,7 @@ impl GraphExecutor {
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     let cap = f32::from_bits(*cap_bits);
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -860,6 +887,7 @@ impl GraphExecutor {
                     let lo = f32::from_bits(*min_bits);
                     let hi = f32::from_bits(*max_bits);
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*x)?,
                         None,
                         None,
@@ -872,6 +900,7 @@ impl GraphExecutor {
                     let out_v = node.outputs[0];
                     let numel = self.graph.values[out_v.0 as usize].numel;
                     exec_cpu_unary_or_binary_f32(
+                        &self.ctx,
                         self.resolve_tensor(*h)?,
                         Some(self.resolve_tensor(*f_x)?),
                         Some(self.resolve_tensor(*gate_raw)?),
@@ -995,6 +1024,7 @@ impl GraphExecutor {
 }
 
 fn exec_cpu_unary_or_binary_f32<F>(
+    ctx: &ComputeContext,
     a: &DenseTensor,
     b: Option<&DenseTensor>,
     c: Option<&DenseTensor>,
@@ -1005,36 +1035,34 @@ fn exec_cpu_unary_or_binary_f32<F>(
 where
     F: Fn(f32, f32, f32) -> f32,
 {
-    let a_bytes = a.buffer().as_host_slice().ok_or(ComputeError::InvalidArgument(
-        "CPU elementwise op expects host-accessible input",
-    ))?;
-    // SAFETY: f32 DenseTensor buffers are 64-byte aligned.
-    let a_sl = unsafe { core::slice::from_raw_parts(a_bytes.as_ptr() as *const f32, numel) };
+    let a_sl = &a.as_host_f32()?[..numel];
     let b_sl = match b {
-        Some(tb) => {
-            let bb = tb.buffer().as_host_slice().ok_or(ComputeError::InvalidArgument(
-                "CPU elementwise op expects host-accessible input",
-            ))?;
-            Some(unsafe { core::slice::from_raw_parts(bb.as_ptr() as *const f32, numel) })
-        }
+        Some(tb) => Some(&tb.as_host_f32()?[..numel]),
         None => None,
     };
     let c_sl = match c {
-        Some(tc) => {
-            let cb = tc.buffer().as_host_slice().ok_or(ComputeError::InvalidArgument(
-                "CPU elementwise op expects host-accessible input",
-            ))?;
-            Some(unsafe { core::slice::from_raw_parts(cb.as_ptr() as *const f32, numel) })
-        }
+        Some(tc) => Some(&tc.as_host_f32()?[..numel]),
         None => None,
     };
-    let out_ptr = out.buffer().raw_ptr() as *mut f32;
-    // SAFETY: `GraphExecutor` guarantees output slot is disjoint from inputs.
-    let out_sl = unsafe { core::slice::from_raw_parts_mut(out_ptr, numel) };
+    if out.buffer().as_host_slice().is_none() {
+        return Err(ComputeError::InvalidArgument(
+            "CPU elementwise op expects host-accessible output",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(numel * 4);
     for i in 0..numel {
         let vb = b_sl.map(|s| s[i]).unwrap_or(0.0);
         let vc = c_sl.map(|s| s[i]).unwrap_or(0.0);
-        out_sl[i] = f(a_sl[i], vb, vc);
+        let v = f(a_sl[i], vb, vc);
+        bytes.extend_from_slice(&v.to_ne_bytes());
+    }
+    if !bytes.is_empty() {
+        ctx.device().copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::host_slice(&bytes, false),
+            CopyEndpoint::device_buf(out.buffer(), 0),
+            bytes.len(),
+        )?;
     }
     Ok(())
 }

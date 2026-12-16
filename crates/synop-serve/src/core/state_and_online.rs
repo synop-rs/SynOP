@@ -234,7 +234,7 @@ impl PagedStatePool {
                 actual_epoch,
             })?;
         let kind_tag = initial_state.kind() as u8;
-        let mut s = self.slots.lock().unwrap();
+        let mut s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         let idx = s.free_indices.pop().ok_or(ServeError::StateSlotExhausted {
             capacity: self.max_slots,
         })?;
@@ -258,7 +258,7 @@ impl PagedStatePool {
         next_state: HybridSequenceState,
     ) -> ServeResult<()> {
         let old = {
-            let mut s = self.slots.lock().unwrap();
+            let mut s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
             let slot = s
                 .entries
                 .get_mut(handle.slot_index as usize)
@@ -276,7 +276,7 @@ impl PagedStatePool {
     }
 
     pub fn get_state(&self, handle: StateSlotHandle) -> ServeResult<HybridSequenceState> {
-        let s = self.slots.lock().unwrap();
+        let s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         let Some((g, st)) = s
             .entries
             .get(handle.slot_index as usize)
@@ -296,7 +296,7 @@ impl PagedStatePool {
         handle: StateSlotHandle,
         reason_tag: u8,
     ) -> ServeResult<StateSnapshotToken> {
-        let mut s = self.slots.lock().unwrap();
+        let mut s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         let (captured_pos, snap_state) = {
             let Some((g, st)) = s
                 .entries
@@ -323,7 +323,7 @@ impl PagedStatePool {
         };
         self.snapshots
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(sid, (token, snap_state));
         Ok(token)
     }
@@ -331,8 +331,8 @@ impl PagedStatePool {
     /// Atomically rolls back a sequence's SSM/SNN state to a previously captured CoW snapshot.
     pub fn rollback_to_snapshot(&self, token: StateSnapshotToken) -> ServeResult<()> {
         let old = {
-            let mut s = self.slots.lock().unwrap();
-            let snaps = self.snapshots.lock().unwrap();
+            let mut s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            let snaps = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
             let (_, saved) = snaps
                 .get(&token.snapshot_id)
                 .ok_or(ServeError::SnapshotNotFound {
@@ -361,7 +361,7 @@ impl PagedStatePool {
         child_seq_id: SeqId,
     ) -> ServeResult<StateSlotHandle> {
         let cloned = {
-            let snaps = self.snapshots.lock().unwrap();
+            let snaps = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
             let (_, saved) = snaps
                 .get(&token.snapshot_id)
                 .ok_or(ServeError::SnapshotNotFound {
@@ -430,12 +430,12 @@ impl PagedStatePool {
     }
 
     pub fn release_snapshot(&self, snapshot_id: u64) -> bool {
-        self.snapshots.lock().unwrap().remove(&snapshot_id).is_some()
+        self.snapshots.lock().unwrap_or_else(|e| e.into_inner()).remove(&snapshot_id).is_some()
     }
 
     pub fn free_slot(&self, handle: StateSlotHandle) -> ServeResult<()> {
         let removed = {
-            let mut s = self.slots.lock().unwrap();
+            let mut s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
             let slot = s
                 .entries
                 .get_mut(handle.slot_index as usize)
@@ -455,7 +455,7 @@ impl PagedStatePool {
     }
 
     pub fn available_slots(&self) -> u32 {
-        self.slots.lock().unwrap().free_indices.len() as u32
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).free_indices.len() as u32
     }
 
     pub const fn max_slots(&self) -> u32 {
@@ -498,7 +498,7 @@ impl OnlineSequenceStateTable {
         adapter_slot_id: Option<u64>,
         disagg_peer_id: Option<u32>,
     ) -> ServeResult<()> {
-        self.entries.write().unwrap().insert(
+        self.entries.write().unwrap_or_else(|e| e.into_inner()).insert(
             seq_id,
             OnlineSeqRecord {
                 req_id,
@@ -517,7 +517,7 @@ impl OnlineSequenceStateTable {
         seq_id: SeqId,
         reason_tag: u8,
     ) -> ServeResult<Option<StateSnapshotToken>> {
-        let mut entries = self.entries.write().unwrap();
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
         let rec = entries
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -535,7 +535,7 @@ impl OnlineSequenceStateTable {
         token: StateSnapshotToken,
     ) -> ServeResult<()> {
         self.state_pool.rollback_to_snapshot(token)?;
-        if let Some(rec) = self.entries.write().unwrap().get_mut(&seq_id) {
+        if let Some(rec) = self.entries.write().unwrap_or_else(|e| e.into_inner()).get_mut(&seq_id) {
             rec.seq_pos = token.captured_seq_pos;
         }
         Ok(())
@@ -545,7 +545,7 @@ impl OnlineSequenceStateTable {
         let rec = self
             .entries
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
         for snap in rec.snapshots {
@@ -562,7 +562,7 @@ impl OnlineSequenceStateTable {
         let victim_ids: Vec<SeqId> = self
             .entries
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|(_, r)| r.disagg_peer_id == Some(peer_id))
             .map(|(k, _)| *k)

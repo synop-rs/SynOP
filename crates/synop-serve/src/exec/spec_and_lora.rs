@@ -565,7 +565,10 @@ pub struct SgmvBatchDescriptor {
 impl SgmvBatchDescriptor {
     pub fn validate(&self) -> ServeResult<()> {
         for seg in self.segments_meta.iter() {
-            if !seg.is_base_only_skip() && seg.rank > 0 && (seg.a_dev_ptr == 0 || seg.b_dev_ptr == 0)
+            if !seg.is_base_only_skip()
+                && seg.rank > 0
+                && (synop_hal::DeviceAddr::new(seg.a_dev_ptr).is_none()
+                    || synop_hal::DeviceAddr::new(seg.b_dev_ptr).is_none())
             {
                 return Err(ServeError::AdapterDispatchFailed(
                     "non-BaseOnly LoRA segment has null A/B device pointer".to_owned(),

@@ -1,16 +1,22 @@
 //! Hardware-specialized compute kernels (CPU multi-core AVX2+FMA & GPU CUDA NVRTC+cuBLASLt).
 
+#[forbid(unsafe_code)]
 pub mod cpu;
 pub mod cuda;
 pub mod dtype_cuda;
+#[forbid(unsafe_code)]
 pub mod optim_cpu;
 pub mod optim_cuda;
+#[forbid(unsafe_code)]
 pub mod serving_attn_cpu;
 pub mod serving_attn_cuda;
+#[forbid(unsafe_code)]
 pub mod specialized_cpu;
 pub mod specialized_cuda;
+#[forbid(unsafe_code)]
 pub mod tensor_core_cpu;
 pub mod tensor_core_cuda;
+#[forbid(unsafe_code)]
 pub mod universal_cpu;
 pub mod universal_cuda;
 pub mod vision_ext_cpu;

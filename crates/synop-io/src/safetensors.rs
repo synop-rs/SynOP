@@ -326,7 +326,11 @@ pub fn deserialize_safetensors(
     if bytes.len() < 8 {
         return Err(IoError::InvalidFormat("safetensors file < 8 bytes".into()));
     }
-    let header_len = u64::from_le_bytes(bytes[0..8].try_into().unwrap()) as usize;
+    let header_len_bytes: [u8; 8] = bytes
+        .get(0..8)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| IoError::InvalidFormat("safetensors file < 8 bytes".into()))?;
+    let header_len = u64::from_le_bytes(header_len_bytes) as usize;
     if 8 + header_len > bytes.len() {
         return Err(IoError::InvalidFormat(
             "safetensors header_len exceeds file size".into(),
@@ -404,7 +408,7 @@ pub fn deserialize_safetensors(
                     }
                     let mut vals = Vec::with_capacity(slice.len() / 4);
                     for c in slice.chunks_exact(4) {
-                        vals.push(f32::from_le_bytes(c.try_into().unwrap()));
+                        vals.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
                     }
                     DenseTensor::from_f32_slice(ctx, &dims, &vals)?
                 }
@@ -414,7 +418,7 @@ pub fn deserialize_safetensors(
                     }
                     let mut vals = Vec::with_capacity(slice.len() / 2);
                     for c in slice.chunks_exact(2) {
-                        vals.push(u16::from_le_bytes(c.try_into().unwrap()));
+                        vals.push(u16::from_le_bytes([c[0], c[1]]));
                     }
                     DenseTensor::from_bf16_slice(ctx, &dims, &vals)?
                 }
@@ -424,7 +428,7 @@ pub fn deserialize_safetensors(
                     }
                     let mut vals = Vec::with_capacity(slice.len() / 2);
                     for c in slice.chunks_exact(2) {
-                        let bits = u16::from_le_bytes(c.try_into().unwrap());
+                        let bits = u16::from_le_bytes([c[0], c[1]]);
                         vals.push(F16::from_bits(bits).to_f32());
                     }
                     DenseTensor::from_f32_slice(ctx, &dims, &vals)?

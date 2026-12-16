@@ -718,7 +718,7 @@ impl AdapterBank {
     }
 
     pub fn register_adapter(&self, slot: AdapterSlot) -> ModelResult<u64> {
-        let _guard = self.write_lock.lock().unwrap();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let paths = self.registry.path_registry();
         for pid in slot.target_paths() {
             let desc = paths.require(pid)?;
@@ -734,7 +734,7 @@ impl AdapterBank {
         if let Some(prec) = &self.precision {
             slot.validate_precision(prec)?;
         }
-        let mut next = (**self.overlay.read().unwrap()).clone();
+        let mut next = (**self.overlay.read().unwrap_or_else(|e| e.into_inner())).clone();
         if !next.adapters.contains_key(&slot.id)
             && next.adapters.len() >= self.max_resident_adapters
         {
@@ -746,14 +746,14 @@ impl AdapterBank {
         next.epoch += 1;
         next.recompute_fingerprint();
         let ep = next.epoch;
-        *self.overlay.write().unwrap() = Arc::new(next);
+        *self.overlay.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
         Ok(ep)
     }
 
     /// O(1) hot-swap of active tenant adapter (`0B` base weight copy!).
     pub fn swap_active_adapter(&self, id: Option<AdapterId>) -> ModelResult<u64> {
-        let _guard = self.write_lock.lock().unwrap();
-        let mut next = (**self.overlay.read().unwrap()).clone();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = (**self.overlay.read().unwrap_or_else(|e| e.into_inner())).clone();
         if let Some(aid) = id {
             if !next.adapters.contains_key(&aid) {
                 return Err(ModelError::UnknownAdapter(aid.get()));
@@ -763,13 +763,13 @@ impl AdapterBank {
         next.epoch += 1;
         next.recompute_fingerprint();
         let ep = next.epoch;
-        *self.overlay.write().unwrap() = Arc::new(next);
+        *self.overlay.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
         Ok(ep)
     }
 
     pub fn unload_adapter(&self, id: AdapterId) -> ModelResult<u64> {
-        let _guard = self.write_lock.lock().unwrap();
-        let mut next = (**self.overlay.read().unwrap()).clone();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = (**self.overlay.read().unwrap_or_else(|e| e.into_inner())).clone();
         if next.adapters.remove(&id).is_none() {
             return Err(ModelError::UnknownAdapter(id.get()));
         }
@@ -779,14 +779,14 @@ impl AdapterBank {
         next.epoch += 1;
         next.recompute_fingerprint();
         let ep = next.epoch;
-        *self.overlay.write().unwrap() = Arc::new(next);
+        *self.overlay.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
         Ok(ep)
     }
 
     pub fn attach_transform(&self, path_id: ParamPathId, tf: ParamTransform) -> ModelResult<u64> {
-        let _guard = self.write_lock.lock().unwrap();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.registry.path_registry().require(path_id)?;
-        let mut next = (**self.overlay.read().unwrap()).clone();
+        let mut next = (**self.overlay.read().unwrap_or_else(|e| e.into_inner())).clone();
         let entry = next.param_transforms.entry(path_id).or_default();
         if entry.len() >= ParamTransform::MAX_INLINE_TRANSFORMS {
             return Err(ModelError::InvalidArgument(
@@ -797,44 +797,44 @@ impl AdapterBank {
         next.epoch += 1;
         next.recompute_fingerprint();
         let ep = next.epoch;
-        *self.overlay.write().unwrap() = Arc::new(next);
+        *self.overlay.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
         Ok(ep)
     }
 
     pub fn clear_transforms(&self, path_id: ParamPathId) -> ModelResult<u64> {
-        let _guard = self.write_lock.lock().unwrap();
-        let mut next = (**self.overlay.read().unwrap()).clone();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = (**self.overlay.read().unwrap_or_else(|e| e.into_inner())).clone();
         next.param_transforms.remove(&path_id);
         next.epoch += 1;
         next.recompute_fingerprint();
         let ep = next.epoch;
-        *self.overlay.write().unwrap() = Arc::new(next);
+        *self.overlay.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
         Ok(ep)
     }
 
     pub fn load_snapshot(&self) -> Arc<AdapterOverlayBinding> {
-        Arc::clone(&self.overlay.read().unwrap())
+        Arc::clone(&self.overlay.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub fn base_weights(&self) -> Arc<WeightBank> {
-        Arc::clone(&self.base_weights.read().unwrap())
+        Arc::clone(&self.base_weights.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Atomically swaps the underlying frozen [`WeightBank`] (e.g., Layer 5 weight hot-swap)
     /// while preserving all resident multi-tenant adapters and orthogonal transforms with 0B adapter copy.
     pub fn swap_base_weights(&self, new_bank: Arc<WeightBank>) -> ModelResult<u64> {
-        let _guard = self.write_lock.lock().unwrap();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         if new_bank.registry().topology_fingerprint() != self.registry.topology_fingerprint() {
             return Err(ModelError::InvalidArgument(
                 "swap_base_weights topology_fingerprint mismatch",
             ));
         }
-        let mut next = (**self.overlay.read().unwrap()).clone();
+        let mut next = (**self.overlay.read().unwrap_or_else(|e| e.into_inner())).clone();
         next.epoch = next.epoch.max(new_bank.epoch()).saturating_add(1);
         next.recompute_fingerprint();
         let ep = next.epoch;
-        *self.base_weights.write().unwrap() = new_bank;
-        *self.overlay.write().unwrap() = Arc::new(next);
+        *self.base_weights.write().unwrap_or_else(|e| e.into_inner()) = new_bank;
+        *self.overlay.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
         Ok(ep)
     }
 

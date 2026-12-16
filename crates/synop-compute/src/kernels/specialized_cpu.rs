@@ -5,6 +5,8 @@
 //! - `SsmScan` (`Mamba2`-style selective state-space scan with exact reverse-time BPTT adjoint)
 //! - `CtcLoss` (pure-Rust FP64 log-space forward-backward DP) & `TripletMarginLoss`
 
+#![forbid(unsafe_code)]
+
 use synop_hal::CpuDevice;
 
 use crate::kernels::universal_cpu::cpu_bias_bwd_f32;
@@ -37,14 +39,14 @@ pub fn cpu_conv3d_fwd_f32(
         Some(b) => Some(b.as_host_f32()?),
         None => None,
     };
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
+    let out_vol = d_out * h_out * w_out;
 
-    cpu.pool().parallel_for(n * c_out, 2, move |i0, i1| {
-        for idx in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..n * c_out * out_vol], out_vol, 2, |idx, y_chunk| {
             let ni = idx / c_out;
             let oc = idx % c_out;
             let bv = bs.map(|b| b[oc]).unwrap_or(0.0);
-            let y_base = (ni * c_out + oc) * d_out * h_out * w_out;
             for odi in 0..d_out {
                 for ohi in 0..h_out {
                     for owi in 0..w_out {
@@ -75,15 +77,11 @@ pub fn cpu_conv3d_fwd_f32(
                                 }
                             }
                         }
-                        unsafe {
-                            *(yp as *mut f32).add(y_base + (odi * h_out + ohi) * w_out + owi) =
-                                acc as f32;
-                        }
+                        y_chunk[(odi * h_out + ohi) * w_out + owi] = acc as f32;
                     }
                 }
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -109,22 +107,23 @@ pub fn cpu_conv3d_bwd_f32(
     let dys = dy.as_host_f32()?;
     let xs = x.as_host_f32()?;
     let ws = w.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dwp = dw.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let dws = dw.as_host_f32_mut()?;
+    let in_vol = d_in * h_in * w_in;
+    let k_vol = kd * kh * kw;
 
     // dX
-    cpu.pool().parallel_for(n * c_in, 2, move |i0, i1| {
-        for idx in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..n * c_in * in_vol], in_vol, 2, |idx, dx_chunk| {
             let ni = idx / c_in;
             let ic = idx % c_in;
-            let dx_base = (ni * c_in + ic) * d_in * h_in * w_in;
             for id in 0..d_in {
                 for ih in 0..h_in {
                     for iw in 0..w_in {
                         let mut acc = 0.0f64;
                         for oc in 0..c_out {
                             let dy_b = (ni * c_out + oc) * d_out * h_out * w_out;
-                            let w_b = (oc * c_in + ic) * kd * kh * kw;
+                            let w_b = (oc * c_in + ic) * k_vol;
                             for r0 in 0..kd {
                                 let nd = id as isize + padding[0] as isize - r0 as isize;
                                 if nd < 0 || nd % stride[0] as isize != 0 {
@@ -159,21 +158,18 @@ pub fn cpu_conv3d_bwd_f32(
                                 }
                             }
                         }
-                        unsafe {
-                            *(dxp as *mut f32).add(dx_base + (id * h_in + ih) * w_in + iw) =
-                                acc as f32;
-                        }
+                        dx_chunk[(id * h_in + ih) * w_in + iw] = acc as f32;
                     }
                 }
             }
-        }
-    });
+        });
 
     // dW
-    cpu.pool().parallel_for(c_out, 1, move |oc0, oc1| {
-        for oc in oc0..oc1 {
+    let dw_oc_len = c_in * k_vol;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dws[..c_out * dw_oc_len], dw_oc_len, 1, |oc, dw_oc| {
             for ic in 0..c_in {
-                let dw_b = (oc * c_in + ic) * kd * kh * kw;
+                let dw_ic = ic * k_vol;
                 for r0 in 0..kd {
                     for r1 in 0..kh {
                         for r2 in 0..kw {
@@ -208,16 +204,12 @@ pub fn cpu_conv3d_bwd_f32(
                                     }
                                 }
                             }
-                            unsafe {
-                                *(dwp as *mut f32).add(dw_b + (r0 * kh + r1) * kw + r2) =
-                                    acc as f32;
-                            }
+                            dw_oc[dw_ic + (r0 * kh + r1) * kw + r2] = acc as f32;
                         }
                     }
                 }
             }
-        }
-    });
+        });
 
     if let Some(db) = dbias {
         cpu_bias_bwd_f32(cpu, dy, c_out, d_out * h_out * w_out, db)?;
@@ -252,14 +244,14 @@ pub fn cpu_conv_transpose2d_fwd_f32(
         Some(b) => Some(b.as_host_f32()?),
         None => None,
     };
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
+    let out_hw = h_out * w_out;
 
-    cpu.pool().parallel_for(n * c_out, 2, move |i0, i1| {
-        for idx in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..n * c_out * out_hw], out_hw, 2, |idx, y_chunk| {
             let ni = idx / c_out;
             let oc = idx % c_out;
             let bv = bs.map(|b| b[oc]).unwrap_or(0.0);
-            let y_b = (ni * c_out + oc) * h_out * w_out;
             for oh in 0..h_out {
                 for ow in 0..w_out {
                     let mut acc = bv as f64;
@@ -289,11 +281,10 @@ pub fn cpu_conv_transpose2d_fwd_f32(
                             }
                         }
                     }
-                    unsafe { *(yp as *mut f32).add(y_b + oh * w_out + ow) = acc as f32 };
+                    y_chunk[oh * w_out + ow] = acc as f32;
                 }
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -319,21 +310,22 @@ pub fn cpu_conv_transpose2d_bwd_f32(
     let dys = dy.as_host_f32()?;
     let xs = x.as_host_f32()?;
     let ws = w.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dwp = dw.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let dws = dw.as_host_f32_mut()?;
+    let in_hw = h_in * w_in;
+    let k_hw = kh * kw;
 
     // dX (is forward Conv2d of dy with w!)
-    cpu.pool().parallel_for(n * c_in, 2, move |i0, i1| {
-        for idx in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..n * c_in * in_hw], in_hw, 2, |idx, dx_chunk| {
             let ni = idx / c_in;
             let ic = idx % c_in;
-            let dx_b = (ni * c_in + ic) * h_in * w_in;
             for ih in 0..h_in {
                 for iw in 0..w_in {
                     let mut acc = 0.0f64;
                     for oc in 0..c_out {
                         let dy_b = (ni * c_out + oc) * h_out * w_out;
-                        let w_b = (ic * c_out + oc) * kh * kw;
+                        let w_b = (ic * c_out + oc) * k_hw;
                         for r in 0..kh {
                             let oh = (ih * stride[0] + r) as isize - padding[0] as isize;
                             if oh < 0 || oh >= h_out as isize {
@@ -349,18 +341,16 @@ pub fn cpu_conv_transpose2d_bwd_f32(
                             }
                         }
                     }
-                    unsafe { *(dxp as *mut f32).add(dx_b + ih * w_in + iw) = acc as f32 };
+                    dx_chunk[ih * w_in + iw] = acc as f32;
                 }
             }
-        }
-    });
+        });
 
     // dW[ic, oc, r, s]
-    cpu.pool().parallel_for(c_in * c_out, 2, move |i0, i1| {
-        for idx in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dws[..c_in * c_out * k_hw], k_hw, 2, |idx, dw_chunk| {
             let ic = idx / c_out;
             let oc = idx % c_out;
-            let dw_b = (ic * c_out + oc) * kh * kw;
             for r in 0..kh {
                 for s in 0..kw {
                     let mut acc = 0.0f64;
@@ -382,11 +372,10 @@ pub fn cpu_conv_transpose2d_bwd_f32(
                             }
                         }
                     }
-                    unsafe { *(dwp as *mut f32).add(dw_b + r * kw + s) = acc as f32 };
+                    dw_chunk[r * kw + s] = acc as f32;
                 }
             }
-        }
-    });
+        });
 
     if let Some(db) = dbias {
         cpu_bias_bwd_f32(cpu, dy, c_out, h_out * w_out, db)?;
@@ -456,13 +445,13 @@ pub fn cpu_deform_conv2d_fwd_f32(
     let ws = w.as_host_f32()?;
     let offs = offset.as_host_f32()?;
     let masks = mask.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
+    let out_hw = h_out * w_out;
 
-    cpu.pool().parallel_for(n * c_out, 2, move |i0, i1| {
-        for idx in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..n * c_out * out_hw], out_hw, 2, |idx, y_chunk| {
             let ni = idx / c_out;
             let oc = idx % c_out;
-            let y_b = (ni * c_out + oc) * h_out * w_out;
             for oh in 0..h_out {
                 for ow in 0..w_out {
                     let mut acc = 0.0f64;
@@ -482,11 +471,10 @@ pub fn cpu_deform_conv2d_fwd_f32(
                             }
                         }
                     }
-                    unsafe { *(yp as *mut f32).add(y_b + oh * w_out + ow) = acc as f32 };
+                    y_chunk[oh * w_out + ow] = acc as f32;
                 }
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -659,19 +647,20 @@ pub fn cpu_spectral_conv1d_fwd_f32(
     let xs = x.as_host_f32()?;
     let wr = w_real.as_host_f32()?;
     let wi = w_imag.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
     let two_pi_over_l = 2.0 * core::f64::consts::PI / (len as f64);
     let use_fft = len.is_power_of_two() && len >= 4;
+    let out_b_len = c_out * len;
 
-    cpu.pool().parallel_for(b, 1, move |b0, b1| {
-        let mut xr = vec![0.0f64; c_in * modes];
-        let mut xi = vec![0.0f64; c_in * modes];
-        let mut yr = vec![0.0f64; c_out * modes];
-        let mut yi = vec![0.0f64; c_out * modes];
-        let mut fft_r = if use_fft { vec![0.0f64; len] } else { Vec::new() };
-        let mut fft_i = if use_fft { vec![0.0f64; len] } else { Vec::new() };
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..b * out_b_len], out_b_len, 1, |bi, y_batch| {
+            let mut xr = vec![0.0f64; c_in * modes];
+            let mut xi = vec![0.0f64; c_in * modes];
+            let mut yr = vec![0.0f64; c_out * modes];
+            let mut yi = vec![0.0f64; c_out * modes];
+            let mut fft_r = if use_fft { vec![0.0f64; len] } else { Vec::new() };
+            let mut fft_i = if use_fft { vec![0.0f64; len] } else { Vec::new() };
 
-        for bi in b0..b1 {
             // 1. O(L log L) Radix-2 FFT (or direct DFT for non-power-of-two L)
             for ic in 0..c_in {
                 let x_row = &xs[(bi * c_in + ic) * len..(bi * c_in + ic + 1) * len];
@@ -719,7 +708,7 @@ pub fn cpu_spectral_conv1d_fwd_f32(
             // 3. O(L log L) Hermitian IFFT back to real signal
             let inv_l = 1.0 / (len as f64);
             for oc in 0..c_out {
-                let y_base = (bi * c_out + oc) * len;
+                let y_oc = &mut y_batch[oc * len..(oc + 1) * len];
                 if use_fft {
                     fft_r.fill(0.0);
                     fft_i.fill(0.0);
@@ -730,7 +719,7 @@ pub fn cpu_spectral_conv1d_fwd_f32(
                     }
                     radix2_fft_inplace(&mut fft_r, &mut fft_i, true);
                     for t in 0..len {
-                        unsafe { *(yp as *mut f32).add(y_base + t) = (fft_r[t] * inv_l) as f32 };
+                        y_oc[t] = (fft_r[t] * inv_l) as f32;
                     }
                 } else {
                     for t in 0..len {
@@ -741,12 +730,11 @@ pub fn cpu_spectral_conv1d_fwd_f32(
                             acc += ck
                                 * (yr[oc * modes + k] * ang.cos() - yi[oc * modes + k] * ang.sin());
                         }
-                        unsafe { *(yp as *mut f32).add(y_base + t) = (acc * inv_l) as f32 };
+                        y_oc[t] = (acc * inv_l) as f32;
                     }
                 }
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -913,32 +901,40 @@ pub fn cpu_ssm_scan_fwd_f32(
     let as_ = a.as_host_f32()?;
     let bs = b_in.as_host_f32()?;
     let cs = c_out.as_host_f32()?;
-    let yp = y_out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let hp = h_states.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = y_out.as_host_f32_mut()?;
+    let hs = h_states.as_host_f32_mut()?;
+    let y_b_len = t_len * d;
+    let h_b_len = t_len * d * n_state;
 
-    cpu.pool().parallel_for(b * d, 4, move |i0, i1| {
-        let mut h = vec![0.0f32; n_state];
-        for bd in i0..i1 {
-            let bi = bd / d;
-            let di = bd % d;
-            h.fill(0.0);
-            for t in 0..t_len {
-                let x_idx = (bi * t_len + t) * d + di;
-                let xv = xs[x_idx];
-                let av = as_[x_idx];
-                let bc_base = (bi * t_len + t) * n_state;
-                let h_base = ((bi * t_len + t) * d + di) * n_state;
-                let mut yv = 0.0f32;
-                for n in 0..n_state {
-                    let hn = av * h[n] + bs[bc_base + n] * xv;
-                    h[n] = hn;
-                    unsafe { *(hp as *mut f32).add(h_base + n) = hn };
-                    yv += cs[bc_base + n] * hn;
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut ys[..b * y_b_len],
+        y_b_len,
+        &mut hs[..b * h_b_len],
+        h_b_len,
+        1,
+        |bi, y_b, h_b| {
+            let mut h = vec![0.0f32; n_state];
+            for di in 0..d {
+                h.fill(0.0);
+                for t in 0..t_len {
+                    let local_td = t * d + di;
+                    let x_idx = bi * y_b_len + local_td;
+                    let xv = xs[x_idx];
+                    let av = as_[x_idx];
+                    let bc_base = (bi * t_len + t) * n_state;
+                    let h_local = local_td * n_state;
+                    let mut yv = 0.0f32;
+                    for n in 0..n_state {
+                        let hn = av * h[n] + bs[bc_base + n] * xv;
+                        h[n] = hn;
+                        h_b[h_local + n] = hn;
+                        yv += cs[bc_base + n] * hn;
+                    }
+                    y_b[local_td] = yv;
                 }
-                unsafe { *(yp as *mut f32).add(x_idx) = yv };
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -1259,15 +1255,15 @@ pub fn cpu_e3_cg_tp_fwd_f32(
     let xs = x.as_host_f32()?;
     let ys = y_sh.as_host_f32()?;
     let ws = w.as_host_f32()?;
-    let op = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let os = out.as_host_f32_mut()?;
 
     let inv_s2 = 1.0f32 / 2.0f32.sqrt();
     let inv_s3 = 1.0f32 / 3.0f32.sqrt();
     let inv_s5 = 1.0f32 / 5.0f32.sqrt();
     let inv_s6 = 1.0f32 / 6.0f32.sqrt();
 
-    cpu.pool().parallel_for(n * c_out, 16, move |i0, i1| {
-        for no in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut os[..n * c_out * 9], 9, 16, |no, out_9| {
             let ni = no / c_out;
             let oc = no % c_out;
             let yb = ni * 9;
@@ -1330,12 +1326,8 @@ pub fn cpu_e3_cg_tp_fwd_f32(
                 acc[7] += w6 * (x0 * y7) + w7 * (x7 * y0) + w8 * t7;
                 acc[8] += w6 * (x0 * y8) + w7 * (x8 * y0) + w8 * t8;
             }
-            let ob = no * 9;
-            for k in 0..9 {
-                unsafe { *(op as *mut f32).add(ob + k) = acc[k] };
-            }
-        }
-    });
+            out_9.copy_from_slice(&acc);
+        });
     Ok(())
 }
 
@@ -1498,13 +1490,12 @@ pub fn cpu_sparse_conv3d_fwd_f32(
     let ptrs = out_ptr.as_host_u32()?;
     let ins = out_in.as_host_u32()?;
     let taps = out_tap.as_host_u32()?;
-    let op = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let os = out.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(n_active, 8, move |i0, i1| {
-        for oi in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut os[..n_active * c_out], c_out, 8, |oi, out_row| {
             let start = ptrs[oi] as usize;
             let end = ptrs[oi + 1] as usize;
-            let ob = oi * c_out;
             for oc in 0..c_out {
                 let mut acc = bs.map(|b| b[oc]).unwrap_or(0.0f32);
                 for r in start..end {
@@ -1516,10 +1507,9 @@ pub fn cpu_sparse_conv3d_fwd_f32(
                         acc += fs[fb + ic] * ws[wb + ic * c_out + oc];
                     }
                 }
-                unsafe { *(op as *mut f32).add(ob + oc) = acc };
+                out_row[oc] = acc;
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -1552,12 +1542,11 @@ pub fn cpu_sparse_conv3d_bwd_f32(
     let i_ptrs = in_ptr.as_host_u32()?;
     let i_outs = in_out.as_host_u32()?;
     let i_taps = in_tap.as_host_u32()?;
-    let dfp = dfeats.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(n_active, 8, move |i0, i1| {
-        for ii in i0..i1 {
+    let dfs = dfeats.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dfs[..n_active * c_in], c_in, 8, |ii, df_row| {
             let start = i_ptrs[ii] as usize;
             let end = i_ptrs[ii + 1] as usize;
-            let fb = ii * c_in;
             for ic in 0..c_in {
                 let mut acc = 0.0f32;
                 for r in start..end {
@@ -1569,32 +1558,34 @@ pub fn cpu_sparse_conv3d_bwd_f32(
                         acc += dys[dyb + oc] * ws[wb + oc];
                     }
                 }
-                unsafe { *(dfp as *mut f32).add(fb + ic) = acc };
+                df_row[ic] = acc;
             }
-        }
-    });
+        });
 
     // 2. dWeight via tap-grouped rules
     let t_ptrs = tap_ptr.as_host_u32()?;
     let t_ins = tap_in.as_host_u32()?;
     let t_outs = tap_out.as_host_u32()?;
-    let dwp = dweight.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(k_vol * c_in * c_out, 16, move |i0, i1| {
-        for idx in i0..i1 {
-            let oc = idx % c_out;
-            let ic = (idx / c_out) % c_in;
-            let tap = idx / (c_in * c_out);
-            let start = t_ptrs[tap] as usize;
-            let end = t_ptrs[tap + 1] as usize;
-            let mut acc = 0.0f32;
-            for r in start..end {
-                let ii = t_ins[r] as usize;
-                let oi = t_outs[r] as usize;
-                acc += fs[ii * c_in + ic] * dys[oi * c_out + oc];
+    let dws = dweight.as_host_f32_mut()?;
+    let total_w = k_vol * c_in * c_out;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut dws[..total_w], 16, |i0, dw_chunk| {
+            for (k, slot) in dw_chunk.iter_mut().enumerate() {
+                let idx = i0 + k;
+                let oc = idx % c_out;
+                let ic = (idx / c_out) % c_in;
+                let tap = idx / (c_in * c_out);
+                let start = t_ptrs[tap] as usize;
+                let end = t_ptrs[tap + 1] as usize;
+                let mut acc = 0.0f32;
+                for r in start..end {
+                    let ii = t_ins[r] as usize;
+                    let oi = t_outs[r] as usize;
+                    acc += fs[ii * c_in + ic] * dys[oi * c_out + oc];
+                }
+                *slot = acc;
             }
-            unsafe { *(dwp as *mut f32).add(idx) = acc };
-        }
-    });
+        });
 
     // 3. dBias
     if let Some(db) = dbias {
@@ -1644,72 +1635,87 @@ pub fn cpu_linear_attn_recurrence_fwd_f32(
     let vs = v.as_host_f32()?;
     let als = alpha.as_host_f32()?;
     let bts = beta.as_host_f32()?;
-    let init_ptr = match init_state {
-        Some(st) => st.as_host_f32()?.as_ptr() as usize,
-        None => 0usize,
+    let init_s = match init_state {
+        Some(st) => Some(st.as_host_f32()?),
+        None => None,
     };
-    let yp = y_out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let sp = final_state.as_host_f32_mut()?.as_mut_ptr() as usize;
-
-    let total_cols = b * h * d_v;
-    cpu.pool().parallel_for(total_cols, 8, move |i0, i1| {
-        let mut col = vec![0.0f32; d_k];
-        for idx in i0..i1 {
-            let vi = idx % d_v;
-            let bh = idx / d_v;
-            let state_bh_base = bh * d_k * d_v;
-            if init_ptr != 0 {
-                for di in 0..d_k {
-                    col[di] = unsafe { *(init_ptr as *const f32).add(state_bh_base + di * d_v + vi) };
-                }
-            } else {
-                col.fill(0.0);
-            }
-
-            for t in 0..t_len {
-                let bht = bh * t_len + t;
-                let k_base = bht * d_k;
-                let v_val = vs[bht * d_v + vi];
-                let beta_t = bts[bht];
-
-                // 1. Decay S <- Diag(alpha_t) * S
-                if decay_is_vec {
-                    let a_base = bht * d_k;
-                    for di in 0..d_k {
-                        col[di] *= als[a_base + di];
-                    }
-                } else {
-                    let g = als[bht];
-                    for di in 0..d_k {
-                        col[di] *= g;
-                    }
-                }
-
-                // 2. Delta erasure u = (S_dec)^T k_erase, delta = beta * (v - u)
-                let delta = if use_delta {
-                    let mut u = 0.0f32;
-                    for di in 0..d_k {
-                        u += kes[k_base + di] * col[di];
-                    }
-                    beta_t * (v_val - u)
-                } else {
-                    beta_t * v_val
-                };
-
-                // 3. Rank-1 write S <- S + k * delta, and readout y = q^T S
-                let mut yv = 0.0f32;
-                for di in 0..d_k {
-                    let s_new = col[di] + ks[k_base + di] * delta;
-                    col[di] = s_new;
-                    yv += qs[k_base + di] * s_new;
-                }
-                unsafe { *(yp as *mut f32).add(bht * d_v + vi) = yv };
-            }
-
-            for di in 0..d_k {
-                unsafe { *(sp as *mut f32).add(state_bh_base + di * d_v + vi) = col[di] };
-            }
+    let ys = y_out.as_host_f32_mut()?;
+    let ss = final_state.as_host_f32_mut()?;
+    let total_bh = b * h;
+    let state_bh_len = d_k * d_v;
+    if t_len == 0 {
+        if let Some(init) = init_s {
+            ss[..total_bh * state_bh_len].copy_from_slice(&init[..total_bh * state_bh_len]);
+        } else {
+            ss[..total_bh * state_bh_len].fill(0.0);
         }
-    });
+        return Ok(());
+    }
+    let y_bh_len = t_len * d_v;
+
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut ys[..total_bh * y_bh_len],
+        y_bh_len,
+        &mut ss[..total_bh * state_bh_len],
+        state_bh_len,
+        1,
+        |bh, y_bh, s_bh| {
+            let mut col = vec![0.0f32; d_k];
+            let state_bh_base = bh * state_bh_len;
+            for vi in 0..d_v {
+                if let Some(init) = init_s {
+                    for di in 0..d_k {
+                        col[di] = init[state_bh_base + di * d_v + vi];
+                    }
+                } else {
+                    col.fill(0.0);
+                }
+
+                for t in 0..t_len {
+                    let bht = bh * t_len + t;
+                    let k_base = bht * d_k;
+                    let v_val = vs[bht * d_v + vi];
+                    let beta_t = bts[bht];
+
+                    // 1. Decay S <- Diag(alpha_t) * S
+                    if decay_is_vec {
+                        let a_base = bht * d_k;
+                        for di in 0..d_k {
+                            col[di] *= als[a_base + di];
+                        }
+                    } else {
+                        let g = als[bht];
+                        for di in 0..d_k {
+                            col[di] *= g;
+                        }
+                    }
+
+                    // 2. Delta erasure u = (S_dec)^T k_erase, delta = beta * (v - u)
+                    let delta = if use_delta {
+                        let mut u = 0.0f32;
+                        for di in 0..d_k {
+                            u += kes[k_base + di] * col[di];
+                        }
+                        beta_t * (v_val - u)
+                    } else {
+                        beta_t * v_val
+                    };
+
+                    // 3. Rank-1 write S <- S + k * delta, and readout y = q^T S
+                    let mut yv = 0.0f32;
+                    for di in 0..d_k {
+                        let s_new = col[di] + ks[k_base + di] * delta;
+                        col[di] = s_new;
+                        yv += qs[k_base + di] * s_new;
+                    }
+                    y_bh[t * d_v + vi] = yv;
+                }
+
+                for di in 0..d_k {
+                    s_bh[di * d_v + vi] = col[di];
+                }
+            }
+        },
+    );
     Ok(())
 }

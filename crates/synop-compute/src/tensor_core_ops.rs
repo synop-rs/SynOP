@@ -100,7 +100,7 @@ pub fn binary_broadcast_bwd(
             let mut da_full = DenseTensor::allocate(ctx, &plan.out_dims, a.dtype())?;
             let mut db_full = DenseTensor::allocate(ctx, &plan.out_dims, b.dtype())?;
             tcpu::cpu_binary_bcast_bwd_full_f32(
-                ctx.cpu_device().unwrap(),
+                ctx.require_cpu_device()?,
                 dy,
                 a,
                 b,
@@ -144,7 +144,7 @@ pub fn cmp_broadcast(
     let plan = BroadcastPlan::compute(&dims_slice(a), &dims_slice(b))?;
     let mut out = DenseTensor::allocate(ctx, &plan.out_dims, ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => tcpu::cpu_cmp_bcast_f32(ctx.cpu_device().unwrap(), a, b, &plan, op, &mut out)?,
+        DomainDispatchMode::NativeCpu => tcpu::cpu_cmp_bcast_f32(ctx.require_cpu_device()?, a, b, &plan, op, &mut out)?,
         DomainDispatchMode::NativeCuda => tcuda::cuda_cmp_bcast_f32(ctx, a, b, &plan, op, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for cmp_broadcast")),
     }
@@ -162,7 +162,7 @@ pub fn unary_math(
 ) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => tcpu::cpu_unary_math_fwd_f32(ctx.cpu_device().unwrap(), x, op, &mut out)?,
+        DomainDispatchMode::NativeCpu => tcpu::cpu_unary_math_fwd_f32(ctx.require_cpu_device()?, x, op, &mut out)?,
         DomainDispatchMode::NativeCuda => tcuda::cuda_unary_math_fwd_f32(ctx, x, op, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for unary_math")),
     }
@@ -177,7 +177,7 @@ pub fn unary_math_bwd(
 ) -> ComputeResult<DenseTensor> {
     let mut dx = DenseTensor::allocate(ctx, &dims_i64(x), x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => tcpu::cpu_unary_math_bwd_f32(ctx.cpu_device().unwrap(), dy, x, op, &mut dx)?,
+        DomainDispatchMode::NativeCpu => tcpu::cpu_unary_math_bwd_f32(ctx.require_cpu_device()?, dy, x, op, &mut dx)?,
         DomainDispatchMode::NativeCuda => tcuda::cuda_unary_math_bwd_f32(ctx, dy, x, op, &mut dx)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for unary_math_bwd")),
     }
@@ -474,7 +474,7 @@ pub fn permute_nd(
     let od: Vec<i64> = perm.iter().map(|&p| x.dims()[p] as i64).collect();
     let mut out = DenseTensor::allocate(ctx, &od, x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => tcpu::cpu_permute_nd_f32(ctx.cpu_device().unwrap(), x, perm, &mut out)?,
+        DomainDispatchMode::NativeCpu => tcpu::cpu_permute_nd_f32(ctx.require_cpu_device()?, x, perm, &mut out)?,
         DomainDispatchMode::NativeCuda => tcuda::cuda_permute_nd_f32(ctx, x, perm, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for permute_nd")),
     }

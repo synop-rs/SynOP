@@ -429,9 +429,14 @@ impl TieredJitEngine {
         }
 
         let exec = match self.tier {
-            JitTier::Tier0Eager => self.eager_exec.as_ref().unwrap(),
+            JitTier::Tier0Eager => self
+                .eager_exec
+                .as_ref()
+                .ok_or(ComputeError::InvalidArgument("Tier0 eager executor not initialized"))?,
             JitTier::Tier1FusedJit | JitTier::Tier2SpecializedCached | JitTier::Tier3AotFrozen => {
-                self.jit_exec.as_ref().unwrap()
+                self.jit_exec
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument("JIT executor not initialized"))?
             }
         };
         for (i, slice) in inputs.iter().enumerate() {
@@ -488,10 +493,10 @@ impl TieredJitEngine {
         }
         self.tier = JitTier::Tier3AotFrozen;
 
-        let graph_blob = SynopModelContainer::save_bytes(
-            self.jit_exec.as_ref().unwrap().graph(),
-            &self.ctx,
-        )?;
+        let jit_exec = self.jit_exec.as_ref().ok_or(ComputeError::InvalidArgument(
+            "JIT executor not initialized for AOT v3 freeze",
+        ))?;
+        let graph_blob = SynopModelContainer::save_bytes(jit_exec.graph(), &self.ctx)?;
         let mut out = Vec::with_capacity(graph_blob.len() + 4096);
         out.extend_from_slice(AOT3_MAGIC);
         out.extend_from_slice(&3u32.to_le_bytes()); // format version 3
@@ -526,46 +531,74 @@ impl TieredJitEngine {
         if bytes.len() < 28 {
             return Err(ComputeError::InvalidArgument("SYNPAOT3 bundle too small"));
         }
+        let read_u8_at = |buf: &[u8], pos: &mut usize| -> ComputeResult<u8> {
+            let b = *buf
+                .get(*pos)
+                .ok_or(ComputeError::InvalidArgument("SYNPAOT3 bundle truncated reading u8"))?;
+            *pos += 1;
+            Ok(b)
+        };
+        let read_u32_at = |buf: &[u8], pos: &mut usize| -> ComputeResult<u32> {
+            let arr: [u8; 4] = buf
+                .get(*pos..*pos + 4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or(ComputeError::InvalidArgument("SYNPAOT3 bundle truncated reading u32"))?;
+            *pos += 4;
+            Ok(u32::from_le_bytes(arr))
+        };
+        let read_u64_at = |buf: &[u8], pos: &mut usize| -> ComputeResult<u64> {
+            let arr: [u8; 8] = buf
+                .get(*pos..*pos + 8)
+                .and_then(|s| s.try_into().ok())
+                .ok_or(ComputeError::InvalidArgument("SYNPAOT3 bundle truncated reading u64"))?;
+            *pos += 8;
+            Ok(u64::from_le_bytes(arr))
+        };
+
         let payload = &bytes[..bytes.len() - 8];
-        let expected_sum = u64::from_le_bytes(bytes[bytes.len() - 8..].try_into().unwrap());
+        let expected_sum_bytes: [u8; 8] = bytes
+            .get(bytes.len() - 8..)
+            .and_then(|s| s.try_into().ok())
+            .ok_or(ComputeError::InvalidArgument("SYNPAOT3 checksum truncated"))?;
+        let expected_sum = u64::from_le_bytes(expected_sum_bytes);
         if fnv1a_64(payload) != expected_sum {
             return Err(ComputeError::InvalidArgument("SYNPAOT3 checksum mismatch"));
         }
         if &payload[0..8] != AOT3_MAGIC {
             return Err(ComputeError::InvalidArgument("SYNPAOT3 invalid magic"));
         }
-        let ver = u32::from_le_bytes(payload[8..12].try_into().unwrap());
+        let mut hdr_pos = 8usize;
+        let ver = read_u32_at(payload, &mut hdr_pos)?;
         if ver != 3 {
             return Err(ComputeError::InvalidArgument("SYNPAOT3 unsupported version"));
         }
-        let g_len = u64::from_le_bytes(payload[12..20].try_into().unwrap()) as usize;
-        if 20 + g_len + 4 > payload.len() {
+        let g_len = read_u64_at(payload, &mut hdr_pos)? as usize;
+        if 20usize.saturating_add(g_len).saturating_add(4) > payload.len() {
             return Err(ComputeError::InvalidArgument("SYNPAOT3 graph blob truncated"));
         }
         let graph = SynopModelContainer::load_bytes(&payload[20..20 + g_len], &ctx)?;
 
         let mut pos = 20 + g_len;
-        let n_art = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap()) as usize;
-        pos += 4;
+        let n_art = read_u32_at(payload, &mut pos)? as usize;
         let mut artifacts = Vec::with_capacity(n_art);
         for _ in 0..n_art {
-            let tag = payload[pos];
-            pos += 1;
-            let sm = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap());
-            pos += 4;
-            let fp = u64::from_le_bytes(payload[pos..pos + 8].try_into().unwrap());
-            pos += 8;
-            let hal_fmt = payload[pos];
-            pos += 1;
-            let ep_len = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap()) as usize;
-            pos += 4;
-            let entry_point = core::str::from_utf8(&payload[pos..pos + ep_len])
+            let tag = read_u8_at(payload, &mut pos)?;
+            let sm = read_u32_at(payload, &mut pos)?;
+            let fp = read_u64_at(payload, &mut pos)?;
+            let hal_fmt = read_u8_at(payload, &mut pos)?;
+            let ep_len = read_u32_at(payload, &mut pos)? as usize;
+            let ep_slice = payload
+                .get(pos..pos.saturating_add(ep_len))
+                .ok_or(ComputeError::InvalidArgument("SYNPAOT3 entry_point truncated"))?;
+            let entry_point = core::str::from_utf8(ep_slice)
                 .map_err(|_| ComputeError::InvalidArgument("SYNPAOT3 invalid entry_point UTF-8"))?
                 .to_owned();
             pos += ep_len;
-            let p_len = u64::from_le_bytes(payload[pos..pos + 8].try_into().unwrap()) as usize;
-            pos += 8;
-            let art_payload = payload[pos..pos + p_len].to_vec();
+            let p_len = read_u64_at(payload, &mut pos)? as usize;
+            let art_payload = payload
+                .get(pos..pos.saturating_add(p_len))
+                .ok_or(ComputeError::InvalidArgument("SYNPAOT3 artifact payload truncated"))?
+                .to_vec();
             pos += p_len;
 
             let target = match tag {

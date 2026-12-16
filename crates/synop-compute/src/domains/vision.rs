@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! L1 Vision Domain Ops (`torchvision` & `timm`: RoIAlign2D, GridSample2D, NMS, GIoU, Swin Windows).
 
 #![allow(unused_imports)]
@@ -15,6 +17,7 @@ use super::cuda_src::{
     is_cuda_ctx, log_add_exp_f64, parallel_for_ctx, parallel_for_range, tensor_dims, to_i64_dims,
     AUDIO_VISION_3D_CUDA_SRC,
 };
+use super::{parallel_chunks_mut_ctx, parallel_chunks_mut_scoped};
 
 // ============================================================================
 // 3. torchvision / timm Vision Ops (RoIAlign, GridSample, NMS, GIoU, Swin Windows)
@@ -75,80 +78,74 @@ pub fn roi_align_2d(
 
     let fh = feat.to_vec::<f32>(ctx)?;
     let rh = rois.to_vec::<f32>(ctx)?;
-    let mut out = vec![0.0f32; num_rois * c * pooled_h * pooled_w];
+    let plane_out = pooled_h * pooled_w;
+    let mut out = vec![0.0f32; num_rois * c * plane_out];
     let offset = if aligned { 0.5f32 } else { 0.0f32 };
-    let out_ptr = out.as_mut_ptr() as usize;
 
-    parallel_for_ctx(ctx, num_rois * c, 4, |rc0, rc1| {
-        let dst = out_ptr as *mut f32;
-        for rc in rc0..rc1 {
-            let r = rc / c;
-            let ch = rc % c;
-            let b = rh[r * 5] as usize;
-            let x1 = rh[r * 5 + 1] * spatial_scale - offset;
-            let y1 = rh[r * 5 + 2] * spatial_scale - offset;
-            let x2 = rh[r * 5 + 3] * spatial_scale - offset;
-            let y2 = rh[r * 5 + 4] * spatial_scale - offset;
-            let rw = if aligned { x2 - x1 } else { (x2 - x1).max(1.0) };
-            let rh_sz = if aligned { y2 - y1 } else { (y2 - y1).max(1.0) };
-            let bin_h = rh_sz / (pooled_h as f32);
-            let bin_w = rw / (pooled_w as f32);
-            let gh = if sampling_ratio > 0 {
-                sampling_ratio as usize
-            } else {
-                (rh_sz / (pooled_h as f32)).ceil().max(1.0) as usize
-            };
-            let gw = if sampling_ratio > 0 {
-                sampling_ratio as usize
-            } else {
-                (rw / (pooled_w as f32)).ceil().max(1.0) as usize
-            };
-            let count = (gh * gw) as f32;
+    parallel_chunks_mut_ctx(ctx, &mut out, plane_out, 4, |rc, dst_plane| {
+        let r = rc / c;
+        let ch = rc % c;
+        let b = rh[r * 5] as usize;
+        let x1 = rh[r * 5 + 1] * spatial_scale - offset;
+        let y1 = rh[r * 5 + 2] * spatial_scale - offset;
+        let x2 = rh[r * 5 + 3] * spatial_scale - offset;
+        let y2 = rh[r * 5 + 4] * spatial_scale - offset;
+        let rw = if aligned { x2 - x1 } else { (x2 - x1).max(1.0) };
+        let rh_sz = if aligned { y2 - y1 } else { (y2 - y1).max(1.0) };
+        let bin_h = rh_sz / (pooled_h as f32);
+        let bin_w = rw / (pooled_w as f32);
+        let gh = if sampling_ratio > 0 {
+            sampling_ratio as usize
+        } else {
+            (rh_sz / (pooled_h as f32)).ceil().max(1.0) as usize
+        };
+        let gw = if sampling_ratio > 0 {
+            sampling_ratio as usize
+        } else {
+            (rw / (pooled_w as f32)).ceil().max(1.0) as usize
+        };
+        let count = (gh * gw) as f32;
 
-            let plane = &fh[(b * c + ch) * h * w..(b * c + ch + 1) * h * w];
-            for ph in 0..pooled_h {
-                for pw in 0..pooled_w {
-                    let mut acc = 0.0f32;
-                    for iy in 0..gh {
-                        let y = y1 + (ph as f32) * bin_h + ((iy as f32) + 0.5) * bin_h / (gh as f32);
-                        for ix in 0..gw {
-                            let x = x1 + (pw as f32) * bin_w + ((ix as f32) + 0.5) * bin_w / (gw as f32);
-                            if y < -1.0 || y > h as f32 || x < -1.0 || x > w as f32 {
-                                continue;
-                            }
-                            let mut yc = y.max(0.0);
-                            let mut xc = x.max(0.0);
-                            let mut yl = yc.floor() as usize;
-                            let mut xl = xc.floor() as usize;
-                            let yh = if yl >= h - 1 {
-                                yl = h - 1;
-                                yc = yl as f32;
-                                yl
-                            } else {
-                                yl + 1
-                            };
-                            let xh = if xl >= w - 1 {
-                                xl = w - 1;
-                                xc = xl as f32;
-                                xl
-                            } else {
-                                xl + 1
-                            };
-                            let ly = yc - (yl as f32);
-                            let lx = xc - (xl as f32);
-                            let hy = 1.0 - ly;
-                            let hx = 1.0 - lx;
-                            acc += hy * hx * plane[yl * w + xl]
-                                + hy * lx * plane[yl * w + xh]
-                                + ly * hx * plane[yh * w + xl]
-                                + ly * lx * plane[yh * w + xh];
+        let plane = &fh[(b * c + ch) * h * w..(b * c + ch + 1) * h * w];
+        for ph in 0..pooled_h {
+            for pw in 0..pooled_w {
+                let mut acc = 0.0f32;
+                for iy in 0..gh {
+                    let y = y1 + (ph as f32) * bin_h + ((iy as f32) + 0.5) * bin_h / (gh as f32);
+                    for ix in 0..gw {
+                        let x = x1 + (pw as f32) * bin_w + ((ix as f32) + 0.5) * bin_w / (gw as f32);
+                        if y < -1.0 || y > h as f32 || x < -1.0 || x > w as f32 {
+                            continue;
                         }
-                    }
-                    // SAFETY: disjoint `(r, ch)` planes.
-                    unsafe {
-                        *dst.add((rc * pooled_h + ph) * pooled_w + pw) = acc / count;
+                        let mut yc = y.max(0.0);
+                        let mut xc = x.max(0.0);
+                        let mut yl = yc.floor() as usize;
+                        let mut xl = xc.floor() as usize;
+                        let yh = if yl >= h - 1 {
+                            yl = h - 1;
+                            yc = yl as f32;
+                            yl
+                        } else {
+                            yl + 1
+                        };
+                        let xh = if xl >= w - 1 {
+                            xl = w - 1;
+                            xc = xl as f32;
+                            xl
+                        } else {
+                            xl + 1
+                        };
+                        let ly = yc - (yl as f32);
+                        let lx = xc - (xl as f32);
+                        let hy = 1.0 - ly;
+                        let hx = 1.0 - lx;
+                        acc += hy * hx * plane[yl * w + xl]
+                            + hy * lx * plane[yl * w + xh]
+                            + ly * hx * plane[yh * w + xl]
+                            + ly * lx * plane[yh * w + xh];
                     }
                 }
+                dst_plane[ph * pooled_w + pw] = acc / count;
             }
         }
     });
@@ -261,53 +258,46 @@ pub fn grid_sample_2d(
 
     let ih = input.to_vec::<f32>(ctx)?;
     let gh = grid.to_vec::<f32>(ctx)?;
-    let mut out = vec![0.0f32; n * c * out_h * out_w];
-    let out_ptr = out.as_mut_ptr() as usize;
+    let plane_out = out_h * out_w;
+    let mut out = vec![0.0f32; n * c * plane_out];
 
-    parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-        let dst = out_ptr as *mut f32;
-        for bc in bc0..bc1 {
-            let b = bc / c;
-            let plane = &ih[bc * in_h * in_w..(bc + 1) * in_h * in_w];
-            for oh in 0..out_h {
-                for ow in 0..out_w {
-                    let g_off = ((b * out_h + oh) * out_w + ow) * 2;
-                    let gx = gh[g_off];
-                    let gy = gh[g_off + 1];
-                    let (ix, iy) = if align_corners {
-                        (
-                            (gx + 1.0) * 0.5 * ((in_w - 1) as f32),
-                            (gy + 1.0) * 0.5 * ((in_h - 1) as f32),
-                        )
-                    } else {
-                        (
-                            ((gx + 1.0) * (in_w as f32) - 1.0) * 0.5,
-                            ((gy + 1.0) * (in_h as f32) - 1.0) * 0.5,
-                        )
-                    };
-                    let dst_idx = (bc * out_h + oh) * out_w + ow;
-                    let val = if nearest {
-                        let x0 = (ix + 0.5).floor() as isize;
-                        let y0 = (iy + 0.5).floor() as isize;
-                        sample_plane_cpu(plane, in_h, in_w, y0, x0, pad_mode)
-                    } else {
-                        let x0 = ix.floor() as isize;
-                        let y0 = iy.floor() as isize;
-                        let wx1 = ix - (x0 as f32);
-                        let wy1 = iy - (y0 as f32);
-                        let wx0 = 1.0 - wx1;
-                        let wy0 = 1.0 - wy1;
-                        let v00 = sample_plane_cpu(plane, in_h, in_w, y0, x0, pad_mode);
-                        let v01 = sample_plane_cpu(plane, in_h, in_w, y0, x0 + 1, pad_mode);
-                        let v10 = sample_plane_cpu(plane, in_h, in_w, y0 + 1, x0, pad_mode);
-                        let v11 = sample_plane_cpu(plane, in_h, in_w, y0 + 1, x0 + 1, pad_mode);
-                        wy0 * (wx0 * v00 + wx1 * v01) + wy1 * (wx0 * v10 + wx1 * v11)
-                    };
-                    // SAFETY: disjoint `(b, ch)` planes.
-                    unsafe {
-                        *dst.add(dst_idx) = val;
-                    }
-                }
+    parallel_chunks_mut_ctx(ctx, &mut out, plane_out, 4, |bc, dst_plane| {
+        let b = bc / c;
+        let plane = &ih[bc * in_h * in_w..(bc + 1) * in_h * in_w];
+        for oh in 0..out_h {
+            for ow in 0..out_w {
+                let g_off = ((b * out_h + oh) * out_w + ow) * 2;
+                let gx = gh[g_off];
+                let gy = gh[g_off + 1];
+                let (ix, iy) = if align_corners {
+                    (
+                        (gx + 1.0) * 0.5 * ((in_w - 1) as f32),
+                        (gy + 1.0) * 0.5 * ((in_h - 1) as f32),
+                    )
+                } else {
+                    (
+                        ((gx + 1.0) * (in_w as f32) - 1.0) * 0.5,
+                        ((gy + 1.0) * (in_h as f32) - 1.0) * 0.5,
+                    )
+                };
+                let val = if nearest {
+                    let x0 = (ix + 0.5).floor() as isize;
+                    let y0 = (iy + 0.5).floor() as isize;
+                    sample_plane_cpu(plane, in_h, in_w, y0, x0, pad_mode)
+                } else {
+                    let x0 = ix.floor() as isize;
+                    let y0 = iy.floor() as isize;
+                    let wx1 = ix - (x0 as f32);
+                    let wy1 = iy - (y0 as f32);
+                    let wx0 = 1.0 - wx1;
+                    let wy0 = 1.0 - wy1;
+                    let v00 = sample_plane_cpu(plane, in_h, in_w, y0, x0, pad_mode);
+                    let v01 = sample_plane_cpu(plane, in_h, in_w, y0, x0 + 1, pad_mode);
+                    let v10 = sample_plane_cpu(plane, in_h, in_w, y0 + 1, x0, pad_mode);
+                    let v11 = sample_plane_cpu(plane, in_h, in_w, y0 + 1, x0 + 1, pad_mode);
+                    wy0 * (wx0 * v00 + wx1 * v01) + wy1 * (wx0 * v10 + wx1 * v11)
+                };
+                dst_plane[oh * out_w + ow] = val;
             }
         }
     });
@@ -332,10 +322,15 @@ pub fn box_iou_matrix(boxes1: &[[f32; 4]], boxes2: &[[f32; 4]]) -> Vec<Vec<f32>>
 }
 
 /// Greedy Non-Maximum Suppression (`torchvision.ops.nms`).
+///
+/// Boxes with non-finite (`NaN`/`±Inf`) scores are rejected before sorting, and remaining scores
+/// are ordered via IEEE-754 total order (`f32::total_cmp`) so NaN inputs cannot violate sort
+/// transitivity. Use [`try_nms_2d`] to return `Err(ComputeError::InvalidArgument)` on non-finite scores.
 pub fn nms_2d(boxes: &[[f32; 4]], scores: &[f32], iou_threshold: f32) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..boxes.len()).collect();
-    order.sort_by(|&i, &j| scores[j].partial_cmp(&scores[i]).unwrap_or(core::cmp::Ordering::Equal));
-    let mut suppressed = vec![false; boxes.len()];
+    let n = boxes.len().min(scores.len());
+    let mut order: Vec<usize> = (0..n).filter(|&i| scores[i].is_finite()).collect();
+    order.sort_by(|&i, &j| scores[j].total_cmp(&scores[i]));
+    let mut suppressed = vec![false; n];
     let mut keep = Vec::new();
     for idx_pos in 0..order.len() {
         let i = order[idx_pos];
@@ -363,6 +358,21 @@ pub fn nms_2d(boxes: &[[f32; 4]], scores: &[f32], iou_threshold: f32) -> Vec<usi
     keep
 }
 
+/// Fallible variant of [`nms_2d`] that rejects non-finite scores or threshold with
+/// `Err(ComputeError::InvalidArgument)` before sorting via `f32::total_cmp`.
+pub fn try_nms_2d(boxes: &[[f32; 4]], scores: &[f32], iou_threshold: f32) -> ComputeResult<Vec<usize>> {
+    if boxes.len() != scores.len() {
+        return Err(ComputeError::InvalidArgument("nms_2d: boxes and scores length mismatch"));
+    }
+    if !iou_threshold.is_finite() {
+        return Err(ComputeError::InvalidArgument("nms_2d: iou_threshold must be finite"));
+    }
+    if scores.iter().any(|s| !s.is_finite()) {
+        return Err(ComputeError::InvalidArgument("nms_2d: scores contain non-finite value"));
+    }
+    Ok(nms_2d(boxes, scores, iou_threshold))
+}
+
 /// Generalized IoU loss (`torchvision.ops.generalized_box_iou_loss`) for paired xyxy boxes.
 pub fn giou_loss_boxes(pred: &[[f32; 4]], target: &[[f32; 4]]) -> f32 {
     if pred.is_empty() || pred.len() != target.len() {
@@ -388,38 +398,31 @@ pub fn giou_loss_boxes(pred: &[[f32; 4]], target: &[[f32; 4]]) -> f32 {
 /// Swin Transformer 2D window partition: `[B, H, W, C]` -> `[B * (H/Ws) * (W/Ws), Ws * Ws, C]`.
 pub fn window_partition_2d(
     x: &[f32],
-    b: usize,
+    _b: usize,
     h: usize,
     w: usize,
     c: usize,
     ws: usize,
 ) -> ComputeResult<Vec<f32>> {
-    if h % ws != 0 || w % ws != 0 {
+    if ws == 0 || h % ws != 0 || w % ws != 0 {
         return Err(ComputeError::InvalidArgument("window_partition_2d: H and W must be divisible by window_size"));
     }
     let nh = h / ws;
     let nw = w / ws;
-    let total_wins = b * nh * nw;
+    let win_stride = ws * ws * c;
     let mut out = vec![0.0f32; x.len()];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_range(total_wins, 8, |w0, w1| {
-        let dst_base = out_ptr as *mut f32;
-        for win_idx in w0..w1 {
-            let ww = win_idx % nw;
-            let tmp = win_idx / nw;
-            let wh = tmp % nh;
-            let bi = tmp / nh;
-            for dy in 0..ws {
-                for dx in 0..ws {
-                    let y = wh * ws + dy;
-                    let x_pos = ww * ws + dx;
-                    let src = ((bi * h + y) * w + x_pos) * c;
-                    let dst = ((win_idx * ws + dy) * ws + dx) * c;
-                    // SAFETY: disjoint window indices `win_idx in w0..w1`.
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(x.as_ptr().add(src), dst_base.add(dst), c);
-                    }
-                }
+    parallel_chunks_mut_scoped(&mut out, win_stride, 8, |win_idx, dst_win| {
+        let ww = win_idx % nw;
+        let tmp = win_idx / nw;
+        let wh = tmp % nh;
+        let bi = tmp / nh;
+        for dy in 0..ws {
+            for dx in 0..ws {
+                let y = wh * ws + dy;
+                let x_pos = ww * ws + dx;
+                let src = ((bi * h + y) * w + x_pos) * c;
+                let dst = (dy * ws + dx) * c;
+                dst_win[dst..dst + c].copy_from_slice(&x[src..src + c]);
             }
         }
     });
@@ -429,43 +432,30 @@ pub fn window_partition_2d(
 /// Inverse of [`window_partition_2d`]: `[B * (H/Ws) * (W/Ws), Ws * Ws, C]` -> `[B, H, W, C]`.
 pub fn window_reverse_2d(
     windows: &[f32],
-    b: usize,
+    _b: usize,
     h: usize,
     w: usize,
     c: usize,
     ws: usize,
 ) -> ComputeResult<Vec<f32>> {
-    if h % ws != 0 || w % ws != 0 {
+    if ws == 0 || h % ws != 0 || w % ws != 0 {
         return Err(ComputeError::InvalidArgument("window_reverse_2d: H and W must be divisible by window_size"));
     }
     let nh = h / ws;
     let nw = w / ws;
-    let total_wins = b * nh * nw;
+    let row_stride = w * c;
     let mut out = vec![0.0f32; windows.len()];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_range(total_wins, 8, |w0, w1| {
-        let dst_base = out_ptr as *mut f32;
-        for win_idx in w0..w1 {
-            let ww = win_idx % nw;
-            let tmp = win_idx / nw;
-            let wh = tmp % nh;
-            let bi = tmp / nh;
-            for dy in 0..ws {
-                for dx in 0..ws {
-                    let y = wh * ws + dy;
-                    let x_pos = ww * ws + dx;
-                    let src = ((win_idx * ws + dy) * ws + dx) * c;
-                    let dst = ((bi * h + y) * w + x_pos) * c;
-                    // SAFETY: disjoint `(bi, wh, ww)` spatial tiles.
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            windows.as_ptr().add(src),
-                            dst_base.add(dst),
-                            c,
-                        );
-                    }
-                }
-            }
+    parallel_chunks_mut_scoped(&mut out, row_stride, 8, |bh, dst_row| {
+        let bi = bh / h;
+        let y = bh % h;
+        let wh = y / ws;
+        let dy = y % ws;
+        let tile_row_elems = ws * c;
+        for ww in 0..nw {
+            let win_idx = (bi * nh + wh) * nw + ww;
+            let src = (win_idx * ws + dy) * tile_row_elems;
+            let dst = ww * tile_row_elems;
+            dst_row[dst..dst + tile_row_elems].copy_from_slice(&windows[src..src + tile_row_elems]);
         }
     });
     Ok(out)
@@ -482,24 +472,21 @@ pub fn cyclic_shift_2d(
     shift_w: isize,
 ) -> Vec<f32> {
     let mut out = vec![0.0f32; x.len()];
+    if b == 0 || h == 0 || w == 0 || c == 0 {
+        return out;
+    }
     let hi = h as isize;
     let wi = w as isize;
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_range(b * h, 8, |bh0, bh1| {
-        let dst_base = out_ptr as *mut f32;
-        for bh in bh0..bh1 {
-            let bi = bh / h;
-            let y = bh % h;
-            let ny = (((y as isize + shift_h) % hi + hi) % hi) as usize;
-            for xp in 0..w {
-                let nx = (((xp as isize + shift_w) % wi + wi) % wi) as usize;
-                let src = ((bi * h + y) * w + xp) * c;
-                let dst = ((bi * h + ny) * w + nx) * c;
-                // SAFETY: bijection on `(bi, y) -> (bi, ny)`.
-                unsafe {
-                    core::ptr::copy_nonoverlapping(x.as_ptr().add(src), dst_base.add(dst), c);
-                }
-            }
+    let row_stride = w * c;
+    parallel_chunks_mut_scoped(&mut out, row_stride, 8, |bh, dst_row| {
+        let bi = bh / h;
+        let ny = bh % h;
+        let y = (((ny as isize - shift_h) % hi + hi) % hi) as usize;
+        for xp in 0..w {
+            let nx = (((xp as isize + shift_w) % wi + wi) % wi) as usize;
+            let src = ((bi * h + y) * w + xp) * c;
+            let dst = nx * c;
+            dst_row[dst..dst + c].copy_from_slice(&x[src..src + c]);
         }
     });
     out
@@ -674,29 +661,23 @@ pub fn box_iou_matrix_tensor(
     let b1 = boxes1.to_vec::<f32>(ctx)?;
     let b2 = boxes2.to_vec::<f32>(ctx)?;
     let mut out = vec![0.0f32; n * m];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_ctx(ctx, n, 16, |i0, i1| {
-        let dst = out_ptr as *mut f32;
-        for i in i0..i1 {
-            let ax0 = b1[i * 4];
-            let ay0 = b1[i * 4 + 1];
-            let ax1 = b1[i * 4 + 2];
-            let ay1 = b1[i * 4 + 3];
-            let area_a = (ax1 - ax0).max(0.0) * (ay1 - ay0).max(0.0);
-            for j in 0..m {
-                let bx0 = b2[j * 4];
-                let by0 = b2[j * 4 + 1];
-                let bx1 = b2[j * 4 + 2];
-                let by1 = b2[j * 4 + 3];
-                let area_b = (bx1 - bx0).max(0.0) * (by1 - by0).max(0.0);
-                let iw = (ax1.min(bx1) - ax0.max(bx0)).max(0.0);
-                let ih = (ay1.min(by1) - ay0.max(by0)).max(0.0);
-                let inter = iw * ih;
-                let uni = (area_a + area_b - inter).max(1e-9);
-                unsafe {
-                    *dst.add(i * m + j) = inter / uni;
-                }
-            }
+    parallel_chunks_mut_ctx(ctx, &mut out, m, 16, |i, dst_row| {
+        let ax0 = b1[i * 4];
+        let ay0 = b1[i * 4 + 1];
+        let ax1 = b1[i * 4 + 2];
+        let ay1 = b1[i * 4 + 3];
+        let area_a = (ax1 - ax0).max(0.0) * (ay1 - ay0).max(0.0);
+        for j in 0..m {
+            let bx0 = b2[j * 4];
+            let by0 = b2[j * 4 + 1];
+            let bx1 = b2[j * 4 + 2];
+            let by1 = b2[j * 4 + 3];
+            let area_b = (bx1 - bx0).max(0.0) * (by1 - by0).max(0.0);
+            let iw = (ax1.min(bx1) - ax0.max(bx0)).max(0.0);
+            let ih = (ay1.min(by1) - ay0.max(by0)).max(0.0);
+            let inter = iw * ih;
+            let uni = (area_a + area_b - inter).max(1e-9);
+            dst_row[j] = inter / uni;
         }
     });
     DenseTensor::from_f32_slice(ctx, &out_shape, &out)
@@ -738,21 +719,14 @@ pub fn flip_nchw_tensor(
     }
     let xh = x.to_vec::<f32>(ctx)?;
     let mut out = vec![0.0f32; xh.len()];
-    let out_ptr = out.as_mut_ptr() as usize;
     let hw = h * w;
-    parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-        let dst = out_ptr as *mut f32;
-        for bc in bc0..bc1 {
-            let base = bc * hw;
-            for y in 0..h {
-                let sy = if vertical { h - 1 - y } else { y };
-                for xp in 0..w {
-                    let sx = if vertical { xp } else { w - 1 - xp };
-                    // SAFETY: disjoint `(b, c)` planes.
-                    unsafe {
-                        *dst.add(base + y * w + xp) = xh[base + sy * w + sx];
-                    }
-                }
+    parallel_chunks_mut_ctx(ctx, &mut out, hw, 4, |bc, dst_plane| {
+        let base = bc * hw;
+        for y in 0..h {
+            let sy = if vertical { h - 1 - y } else { y };
+            for xp in 0..w {
+                let sx = if vertical { xp } else { w - 1 - xp };
+                dst_plane[y * w + xp] = xh[base + sy * w + sx];
             }
         }
     });
@@ -803,19 +777,13 @@ pub fn normalize_nchw_tensor(
     }
     let xh = x.to_vec::<f32>(ctx)?;
     let mut out = vec![0.0f32; xh.len()];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-        let dst = out_ptr as *mut f32;
-        for bc in bc0..bc1 {
-            let ch = bc % c;
-            let m = mean[ch];
-            let inv = inv_std[ch];
-            let base = bc * hw;
-            for p in 0..hw {
-                unsafe {
-                    *dst.add(base + p) = (xh[base + p] - m) * inv;
-                }
-            }
+    parallel_chunks_mut_ctx(ctx, &mut out, hw, 4, |bc, dst_plane| {
+        let ch = bc % c;
+        let m = mean[ch];
+        let inv = inv_std[ch];
+        let base = bc * hw;
+        for p in 0..hw {
+            dst_plane[p] = (xh[base + p] - m) * inv;
         }
     });
     DenseTensor::from_f32_slice(ctx, &out_shape, &out)

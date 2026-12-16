@@ -5,6 +5,8 @@
 //! `ParamGroup`, `OptimizerStateDict`, `GradScaler`, 9 LR Schedulers, `clip_grad_norm_`,
 //! and `GradAccumulator` (zero external crates).
 
+#![forbid(unsafe_code)]
+
 pub mod forward_dual;
 pub mod implicit;
 pub mod optim;

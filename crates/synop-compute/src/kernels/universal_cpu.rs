@@ -5,6 +5,8 @@
 //! - Losses (`MSE`, `L1`, `Huber`, `BCEWithLogits`, `KLDiv`)
 //! - Non-LLM Domains (`GcnAggregate` sparse message passing, `LifStep` spiking neuron with FastSigmoid surrogate)
 
+#![forbid(unsafe_code)]
+
 use synop_dtype::{Philox4x32, PhiloxKey};
 use synop_hal::CpuDevice;
 
@@ -216,12 +218,13 @@ pub fn cpu_activation_fwd_f32(
 ) -> ComputeResult<()> {
     let n = x.numel();
     let xs = x.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            unsafe { *(yp as *mut f32).add(i) = op.eval_fwd(xs[i]) };
-        }
-    });
+    let ys = out.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ys[..n], 4096, |i0, chunk| {
+            for (k, dst) in chunk.iter_mut().enumerate() {
+                *dst = op.eval_fwd(xs[i0 + k]);
+            }
+        });
     Ok(())
 }
 
@@ -235,12 +238,14 @@ pub fn cpu_activation_bwd_f32(
     let n = x.numel();
     let dys = dy.as_host_f32()?;
     let xs = x.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            unsafe { *(dxp as *mut f32).add(i) = op.eval_bwd(xs[i], dys[i]) };
-        }
-    });
+    let dxs = dx.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut dxs[..n], 4096, |i0, chunk| {
+            for (k, dst) in chunk.iter_mut().enumerate() {
+                let i = i0 + k;
+                *dst = op.eval_bwd(xs[i], dys[i]);
+            }
+        });
     Ok(())
 }
 
@@ -253,12 +258,14 @@ pub fn cpu_sub_f32(
     let n = a.numel();
     let as_ = a.as_host_f32()?;
     let bs = b.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            unsafe { *(yp as *mut f32).add(i) = as_[i] - bs[i] };
-        }
-    });
+    let ys = out.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ys[..n], 4096, |i0, chunk| {
+            for (k, dst) in chunk.iter_mut().enumerate() {
+                let i = i0 + k;
+                *dst = as_[i] - bs[i];
+            }
+        });
     Ok(())
 }
 
@@ -271,12 +278,14 @@ pub fn cpu_mul_f32(
     let n = a.numel();
     let as_ = a.as_host_f32()?;
     let bs = b.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            unsafe { *(yp as *mut f32).add(i) = as_[i] * bs[i] };
-        }
-    });
+    let ys = out.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ys[..n], 4096, |i0, chunk| {
+            for (k, dst) in chunk.iter_mut().enumerate() {
+                let i = i0 + k;
+                *dst = as_[i] * bs[i];
+            }
+        });
     Ok(())
 }
 
@@ -294,13 +303,15 @@ pub fn cpu_add_bias_f32(
     let n = x.numel();
     let xs = x.as_host_f32()?;
     let bs = bias.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            let c = (i / spatial_stride) % channel_dim;
-            unsafe { *(yp as *mut f32).add(i) = xs[i] + bs[c] };
-        }
-    });
+    let ys = out.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ys[..n], 4096, |i0, chunk| {
+            for (k, dst) in chunk.iter_mut().enumerate() {
+                let i = i0 + k;
+                let c = (i / spatial_stride) % channel_dim;
+                *dst = xs[i] + bs[c];
+            }
+        });
     Ok(())
 }
 
@@ -314,19 +325,21 @@ pub fn cpu_bias_bwd_f32(
     let n = dy.numel();
     let outer = n / (channel_dim * spatial_stride);
     let dys = dy.as_host_f32()?;
-    let dbp = dbias.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(channel_dim, 8, move |c0, c1| {
-        for c in c0..c1 {
-            let mut acc = 0.0f64;
-            for o in 0..outer {
-                let base = (o * channel_dim + c) * spatial_stride;
-                for s in 0..spatial_stride {
-                    acc += dys[base + s] as f64;
+    let dbs = dbias.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut dbs[..channel_dim], 8, |c0, chunk| {
+            for (k, dst) in chunk.iter_mut().enumerate() {
+                let c = c0 + k;
+                let mut acc = 0.0f64;
+                for o in 0..outer {
+                    let base = (o * channel_dim + c) * spatial_stride;
+                    for s in 0..spatial_stride {
+                        acc += dys[base + s] as f64;
+                    }
                 }
+                *dst = acc as f32;
             }
-            unsafe { *(dbp as *mut f32).add(c) = acc as f32 };
-        }
-    });
+        });
     Ok(())
 }
 
@@ -340,16 +353,17 @@ pub fn cpu_dropout_f32(
 ) -> ComputeResult<()> {
     let n = x.numel();
     let xs = x.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
     let scale = if p < 1.0 { 1.0 / (1.0 - p) } else { 0.0 };
     let key = PhiloxKey::from_u64(seed, 0xD00D_F00D);
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            let u = Philox4x32::sample_unit_f32(key, i as u64);
-            let v = if u >= p { xs[i] * scale } else { 0.0 };
-            unsafe { *(yp as *mut f32).add(i) = v };
-        }
-    });
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ys[..n], 4096, |i0, chunk| {
+            for (k, dst) in chunk.iter_mut().enumerate() {
+                let i = i0 + k;
+                let u = Philox4x32::sample_unit_f32(key, i as u64);
+                *dst = if u >= p { xs[i] * scale } else { 0.0 };
+            }
+        });
     Ok(())
 }
 
@@ -369,12 +383,19 @@ pub fn cpu_layernorm_fwd_f32(
     let xs = x.as_host_f32()?;
     let gs = gamma.as_host_f32()?;
     let bs = beta.as_host_f32()?;
-    let yp = y.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let mp = mean_out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let rp = rstd_out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = y.as_host_f32_mut()?;
+    let ms = mean_out.as_host_f32_mut()?;
+    let rs = rstd_out.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(rows, 16, move |r0, r1| {
-        for r in r0..r1 {
+    cpu.pool().parallel_for_3_chunks_mut(
+        &mut ys[..rows * d],
+        d,
+        &mut ms[..rows],
+        1,
+        &mut rs[..rows],
+        1,
+        16,
+        |r, y_row, m_slot, r_slot| {
             let base = r * d;
             let mut sum = 0.0f64;
             for j in 0..d {
@@ -387,16 +408,14 @@ pub fn cpu_layernorm_fwd_f32(
                 var_sum += diff * diff;
             }
             let rstd = 1.0f32 / ((var_sum / d as f64) as f32 + eps).sqrt();
-            unsafe {
-                *(mp as *mut f32).add(r) = mean;
-                *(rp as *mut f32).add(r) = rstd;
-                for j in 0..d {
-                    let norm = (xs[base + j] - mean) * rstd;
-                    *(yp as *mut f32).add(base + j) = norm * gs[j] + bs[j];
-                }
+            m_slot[0] = mean;
+            r_slot[0] = rstd;
+            for j in 0..d {
+                let norm = (xs[base + j] - mean) * rstd;
+                y_row[j] = norm * gs[j] + bs[j];
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -419,12 +438,12 @@ pub fn cpu_layernorm_bwd_f32(
     let gs = gamma.as_host_f32()?;
     let ms = mean.as_host_f32()?;
     let rs = rstd.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dgp = dgamma.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dbp = dbeta.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let dgs = dgamma.as_host_f32_mut()?;
+    let dbs = dbeta.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(rows, 16, move |r0, r1| {
-        for r in r0..r1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..rows * d], d, 16, |r, dx_row| {
             let base = r * d;
             let m = ms[r];
             let inv = rs[r];
@@ -438,18 +457,20 @@ pub fn cpu_layernorm_bwd_f32(
             }
             let c1 = (sum_dy_g / d as f64) as f32;
             let c2 = (sum_dy_g_xhat / d as f64) as f32;
-            unsafe {
-                for j in 0..d {
-                    let xhat = (xs[base + j] - m) * inv;
-                    let dy_g = dys[base + j] * gs[j];
-                    *(dxp as *mut f32).add(base + j) = inv * (dy_g - c1 - xhat * c2);
-                }
+            for j in 0..d {
+                let xhat = (xs[base + j] - m) * inv;
+                let dy_g = dys[base + j] * gs[j];
+                dx_row[j] = inv * (dy_g - c1 - xhat * c2);
             }
-        }
-    });
+        });
 
-    cpu.pool().parallel_for(d, 16, move |j0, j1| {
-        for j in j0..j1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut dgs[..d],
+        1,
+        &mut dbs[..d],
+        1,
+        16,
+        |j, dg_slot, db_slot| {
             let mut dg = 0.0f64;
             let mut db = 0.0f64;
             for r in 0..rows {
@@ -458,12 +479,10 @@ pub fn cpu_layernorm_bwd_f32(
                 dg += (dys[idx] * xhat) as f64;
                 db += dys[idx] as f64;
             }
-            unsafe {
-                *(dgp as *mut f32).add(j) = dg as f32;
-                *(dbp as *mut f32).add(j) = db as f32;
-            }
-        }
-    });
+            dg_slot[0] = dg as f32;
+            db_slot[0] = db as f32;
+        },
+    );
     Ok(())
 }
 
@@ -489,13 +508,20 @@ pub fn cpu_groupnorm_fwd_f32(
     let xs = x.as_host_f32()?;
     let gs = gamma.as_host_f32()?;
     let bs = beta.as_host_f32()?;
-    let yp = y.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let mp = mean_out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let rp = rstd_out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = y.as_host_f32_mut()?;
+    let ms = mean_out.as_host_f32_mut()?;
+    let rs = rstd_out.as_host_f32_mut()?;
 
     let total_groups = n * num_groups;
-    cpu.pool().parallel_for(total_groups, 4, move |ng0, ng1| {
-        for ng in ng0..ng1 {
+    cpu.pool().parallel_for_3_chunks_mut(
+        &mut ys[..total_groups * group_elems],
+        group_elems,
+        &mut ms[..total_groups],
+        1,
+        &mut rs[..total_groups],
+        1,
+        4,
+        |ng, y_grp, m_slot, r_slot| {
             let ni = ng / num_groups;
             let gi = ng % num_groups;
             let c_start = gi * c_per_g;
@@ -516,22 +542,21 @@ pub fn cpu_groupnorm_fwd_f32(
                 }
             }
             let rstd = 1.0f32 / ((var / group_elems as f64) as f32 + eps).sqrt();
-            unsafe {
-                *(mp as *mut f32).add(ng) = mean;
-                *(rp as *mut f32).add(ng) = rstd;
-                for ci in 0..c_per_g {
-                    let ch = c_start + ci;
-                    let g = gs[ch];
-                    let b = bs[ch];
-                    let base = (ni * c + ch) * spatial;
-                    for s in 0..spatial {
-                        let norm = (xs[base + s] - mean) * rstd;
-                        *(yp as *mut f32).add(base + s) = norm * g + b;
-                    }
+            m_slot[0] = mean;
+            r_slot[0] = rstd;
+            for ci in 0..c_per_g {
+                let ch = c_start + ci;
+                let g = gs[ch];
+                let b = bs[ch];
+                let x_base = (ni * c + ch) * spatial;
+                let y_off = ci * spatial;
+                for s in 0..spatial {
+                    let norm = (xs[x_base + s] - mean) * rstd;
+                    y_grp[y_off + s] = norm * g + b;
                 }
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -559,13 +584,16 @@ pub fn cpu_groupnorm_bwd_f32(
     let gs = gamma.as_host_f32()?;
     let ms = mean.as_host_f32()?;
     let rs = rstd.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dgp = dgamma.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dbp = dbeta.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let dgs = dgamma.as_host_f32_mut()?;
+    let dbs = dbeta.as_host_f32_mut()?;
 
     let total_groups = n * num_groups;
-    cpu.pool().parallel_for(total_groups, 4, move |ng0, ng1| {
-        for ng in ng0..ng1 {
+    cpu.pool().parallel_for_chunks_mut(
+        &mut dxs[..total_groups * group_elems],
+        group_elems,
+        4,
+        |ng, dx_grp| {
             let ni = ng / num_groups;
             let gi = ng % num_groups;
             let c_start = gi * c_per_g;
@@ -586,23 +614,27 @@ pub fn cpu_groupnorm_bwd_f32(
             }
             let c1 = (s1 / group_elems as f64) as f32;
             let c2 = (s2 / group_elems as f64) as f32;
-            unsafe {
-                for ci in 0..c_per_g {
-                    let ch = c_start + ci;
-                    let g = gs[ch];
-                    let base = (ni * c + ch) * spatial;
-                    for s in 0..spatial {
-                        let dy_g = dys[base + s] * g;
-                        let xhat = (xs[base + s] - m) * inv;
-                        *(dxp as *mut f32).add(base + s) = inv * (dy_g - c1 - xhat * c2);
-                    }
+            for ci in 0..c_per_g {
+                let ch = c_start + ci;
+                let g = gs[ch];
+                let base = (ni * c + ch) * spatial;
+                let dx_off = ci * spatial;
+                for s in 0..spatial {
+                    let dy_g = dys[base + s] * g;
+                    let xhat = (xs[base + s] - m) * inv;
+                    dx_grp[dx_off + s] = inv * (dy_g - c1 - xhat * c2);
                 }
             }
-        }
-    });
+        },
+    );
 
-    cpu.pool().parallel_for(c, 8, move |c0, c1| {
-        for ch in c0..c1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut dgs[..c],
+        1,
+        &mut dbs[..c],
+        1,
+        8,
+        |ch, dg_slot, db_slot| {
             let gi = ch / c_per_g;
             let mut dg = 0.0f64;
             let mut db = 0.0f64;
@@ -617,12 +649,10 @@ pub fn cpu_groupnorm_bwd_f32(
                     db += dys[base + s] as f64;
                 }
             }
-            unsafe {
-                *(dgp as *mut f32).add(ch) = dg as f32;
-                *(dbp as *mut f32).add(ch) = db as f32;
-            }
-        }
-    });
+            dg_slot[0] = dg as f32;
+            db_slot[0] = db as f32;
+        },
+    );
     Ok(())
 }
 
@@ -655,15 +685,23 @@ pub fn cpu_batchnorm2d_fwd_f32(
     let bs = beta.as_host_f32()?;
     let rms = running_mean.as_host_f32()?;
     let rvs = running_var.as_host_f32()?;
-    let yp = y.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let smp = save_mean.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let srp = save_rstd.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let nrmp = new_running_mean.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let nrvp = new_running_var.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = y.as_host_f32_mut()?;
+    let sms = save_mean.as_host_f32_mut()?;
+    let srs = save_rstd.as_host_f32_mut()?;
+    let nrms = new_running_mean.as_host_f32_mut()?;
+    let nrvs = new_running_var.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(c, 4, move |c0, c1| {
-        for ch in c0..c1 {
-            let (mean, rstd, next_rm, next_rv) = if is_train {
+    // Pass 1: per-channel statistics & running variance in parallel.
+    cpu.pool().parallel_for_3_chunks_mut(
+        &mut sms[..c],
+        1,
+        &mut srs[..c],
+        1,
+        &mut nrvs[..c],
+        1,
+        4,
+        |ch, sm_slot, sr_slot, nrv_slot| {
+            if is_train {
                 let mut sum = 0.0f64;
                 for ni in 0..n {
                     let base = (ni * c + ch) * hw;
@@ -686,33 +724,41 @@ pub fn cpu_batchnorm2d_fwd_f32(
                 } else {
                     var
                 };
-                let rstd = 1.0f32 / (var + eps).sqrt();
-                let nrm = (1.0 - momentum) * rms[ch] + momentum * mean;
-                let nrv = (1.0 - momentum) * rvs[ch] + momentum * unbiased;
-                (mean, rstd, nrm, nrv)
+                sm_slot[0] = mean;
+                sr_slot[0] = 1.0f32 / (var + eps).sqrt();
+                nrv_slot[0] = (1.0 - momentum) * rvs[ch] + momentum * unbiased;
             } else {
-                let mean = rms[ch];
-                let rstd = 1.0f32 / (rvs[ch] + eps).sqrt();
-                (mean, rstd, rms[ch], rvs[ch])
-            };
+                sm_slot[0] = rms[ch];
+                sr_slot[0] = 1.0f32 / (rvs[ch] + eps).sqrt();
+                nrv_slot[0] = rvs[ch];
+            }
+        },
+    );
 
+    for ch in 0..c {
+        nrms[ch] = if is_train {
+            (1.0 - momentum) * rms[ch] + momentum * sms[ch]
+        } else {
+            rms[ch]
+        };
+    }
+
+    // Pass 2: normalize contiguous `(ni, ch)` spatial planes in parallel.
+    let sms_ref: &[f32] = sms;
+    let srs_ref: &[f32] = srs;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..n * c * hw], hw, 4, |nc, y_hw| {
+            let ch = nc % c;
+            let mean = sms_ref[ch];
+            let rstd = srs_ref[ch];
             let g = gs[ch];
             let b = bs[ch];
-            unsafe {
-                *(smp as *mut f32).add(ch) = mean;
-                *(srp as *mut f32).add(ch) = rstd;
-                *(nrmp as *mut f32).add(ch) = next_rm;
-                *(nrvp as *mut f32).add(ch) = next_rv;
-                for ni in 0..n {
-                    let base = (ni * c + ch) * hw;
-                    for s in 0..hw {
-                        let norm = (xs[base + s] - mean) * rstd;
-                        *(yp as *mut f32).add(base + s) = norm * g + b;
-                    }
-                }
+            let base = nc * hw;
+            for s in 0..hw {
+                let norm = (xs[base + s] - mean) * rstd;
+                y_hw[s] = norm * g + b;
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -738,15 +784,20 @@ pub fn cpu_batchnorm2d_bwd_f32(
     let gs = gamma.as_host_f32()?;
     let ms = save_mean.as_host_f32()?;
     let rs = save_rstd.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dgp = dgamma.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dbp = dbeta.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let dgs = dgamma.as_host_f32_mut()?;
+    let dbs = dbeta.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(c, 4, move |c0, c1| {
-        for ch in c0..c1 {
+    // Pass 1: parallel per-channel dgamma & dbeta reduction.
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut dgs[..c],
+        1,
+        &mut dbs[..c],
+        1,
+        4,
+        |ch, dg_slot, db_slot| {
             let m = ms[ch];
             let inv = rs[ch];
-            let g = gs[ch];
             let mut sum_dy = 0.0f64;
             let mut sum_dy_xhat = 0.0f64;
             for ni in 0..n {
@@ -758,21 +809,28 @@ pub fn cpu_batchnorm2d_bwd_f32(
                     sum_dy_xhat += (d * xhat) as f64;
                 }
             }
-            let c1_v = (sum_dy / m_elems as f64) as f32;
-            let c2_v = (sum_dy_xhat / m_elems as f64) as f32;
-            unsafe {
-                *(dgp as *mut f32).add(ch) = sum_dy_xhat as f32;
-                *(dbp as *mut f32).add(ch) = sum_dy as f32;
-                for ni in 0..n {
-                    let base = (ni * c + ch) * hw;
-                    for s in 0..hw {
-                        let xhat = (xs[base + s] - m) * inv;
-                        *(dxp as *mut f32).add(base + s) = g * inv * (dys[base + s] - c1_v - xhat * c2_v);
-                    }
-                }
+            dg_slot[0] = sum_dy_xhat as f32;
+            db_slot[0] = sum_dy as f32;
+        },
+    );
+
+    // Pass 2: parallel dx across contiguous `(ni, ch)` spatial planes.
+    let dgs_ref: &[f32] = dgs;
+    let dbs_ref: &[f32] = dbs;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..n * c * hw], hw, 4, |nc, dx_hw| {
+            let ch = nc % c;
+            let m = ms[ch];
+            let inv = rs[ch];
+            let g = gs[ch];
+            let c1_v = (dbs_ref[ch] as f64 / m_elems as f64) as f32;
+            let c2_v = (dgs_ref[ch] as f64 / m_elems as f64) as f32;
+            let base = nc * hw;
+            for s in 0..hw {
+                let xhat = (xs[base + s] - m) * inv;
+                dx_hw[s] = g * inv * (dys[base + s] - c1_v - xhat * c2_v);
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -803,18 +861,18 @@ pub fn cpu_conv2d_fwd_f32(
         Some(b) => Some(b.as_host_f32()?),
         None => None,
     };
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
+    let out_hw = h_out * w_out;
 
     let total_nc = n * c_out;
-    cpu.pool().parallel_for(total_nc, 4, move |idx0, idx1| {
-        for idx in idx0..idx1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..total_nc * out_hw], out_hw, 4, |idx, y_hw| {
             let ni = idx / c_out;
             let oc = idx % c_out;
             let grp = oc / c_out_g;
             let ic_base = grp * c_in_g;
             let b_val = bs.map(|b| b[oc]).unwrap_or(0.0);
             let w_oc_base = oc * c_in_g * kh * kw;
-            let y_base = (ni * c_out + oc) * h_out * w_out;
 
             for oh in 0..h_out {
                 for ow in 0..w_out {
@@ -839,11 +897,10 @@ pub fn cpu_conv2d_fwd_f32(
                             }
                         }
                     }
-                    unsafe { *(yp as *mut f32).add(y_base + oh * w_out + ow) = acc as f32 };
+                    y_hw[oh * w_out + ow] = acc as f32;
                 }
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -873,19 +930,19 @@ pub fn cpu_conv2d_bwd_f32(
     let dys = dy.as_host_f32()?;
     let xs = x.as_host_f32()?;
     let ws = w.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dwp = dw.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let dws = dw.as_host_f32_mut()?;
+    let in_hw = h_in * w_in;
 
     // 1. dX (parallel over (n, c_in))
     let total_nin = n * c_in;
-    cpu.pool().parallel_for(total_nin, 4, move |i0, i1| {
-        for idx in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..total_nin * in_hw], in_hw, 4, |idx, dx_hw| {
             let ni = idx / c_in;
             let ic_abs = idx % c_in;
             let grp = ic_abs / c_in_g;
             let ic = ic_abs % c_in_g;
             let oc_base = grp * c_out_g;
-            let dx_base = (ni * c_in + ic_abs) * h_in * w_in;
 
             for ih in 0..h_in {
                 for iw in 0..w_in {
@@ -917,18 +974,17 @@ pub fn cpu_conv2d_bwd_f32(
                             }
                         }
                     }
-                    unsafe { *(dxp as *mut f32).add(dx_base + ih * w_in + iw) = acc as f32 };
+                    dx_hw[ih * w_in + iw] = acc as f32;
                 }
             }
-        }
-    });
+        });
 
     // 2. dW (parallel over c_out)
-    cpu.pool().parallel_for(c_out, 2, move |oc0, oc1| {
-        for oc in oc0..oc1 {
+    let dw_oc_len = c_in_g * kh * kw;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dws[..c_out * dw_oc_len], dw_oc_len, 2, |oc, dw_oc| {
             let grp = oc / c_out_g;
             let ic_base = grp * c_in_g;
-            let dw_oc_base = oc * c_in_g * kh * kw;
             for ic in 0..c_in_g {
                 for r in 0..kh {
                     for s in 0..kw {
@@ -952,14 +1008,11 @@ pub fn cpu_conv2d_bwd_f32(
                                 }
                             }
                         }
-                        unsafe {
-                            *(dwp as *mut f32).add(dw_oc_base + (ic * kh + r) * kw + s) = acc as f32;
-                        }
+                        dw_oc[(ic * kh + r) * kw + s] = acc as f32;
                     }
                 }
             }
-        }
-    });
+        });
 
     if let Some(db) = dbias {
         cpu_bias_bwd_f32(cpu, dy, c_out, h_out * w_out, db)?;
@@ -983,13 +1036,18 @@ pub fn cpu_max_pool2d_fwd_f32(
     let (n, c, h_in, w_in) = (xd[0], xd[1], xd[2], xd[3]);
     let (h_out, w_out) = (od[2], od[3]);
     let xs = x.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let ap = argmax.as_host_u32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
+    let ams = argmax.as_host_u32_mut()?;
+    let out_hw = h_out * w_out;
 
-    cpu.pool().parallel_for(n * c, 4, move |i0, i1| {
-        for nc in i0..i1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut ys[..n * c * out_hw],
+        out_hw,
+        &mut ams[..n * c * out_hw],
+        out_hw,
+        4,
+        |nc, y_hw, a_hw| {
             let x_base = nc * h_in * w_in;
-            let y_base = nc * h_out * w_out;
             for oh in 0..h_out {
                 for ow in 0..w_out {
                     let mut best = f32::NEG_INFINITY;
@@ -1012,14 +1070,13 @@ pub fn cpu_max_pool2d_fwd_f32(
                             }
                         }
                     }
-                    unsafe {
-                        *(yp as *mut f32).add(y_base + oh * w_out + ow) = best;
-                        *(ap as *mut u32).add(y_base + oh * w_out + ow) = best_idx;
-                    }
+                    let pos = oh * w_out + ow;
+                    y_hw[pos] = best;
+                    a_hw[pos] = best_idx;
                 }
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -1035,22 +1092,18 @@ pub fn cpu_max_pool2d_bwd_f32(
     let (h_out, w_out) = (od[2], od[3]);
     let dys = dy.as_host_f32()?;
     let ams = argmax.as_host_u32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let in_hw = h_in * w_in;
 
-    cpu.pool().parallel_for(n * c, 4, move |i0, i1| {
-        for nc in i0..i1 {
-            let x_base = nc * h_in * w_in;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..n * c * in_hw], in_hw, 4, |nc, dst| {
             let y_base = nc * h_out * w_out;
-            unsafe {
-                let dst = core::slice::from_raw_parts_mut((dxp as *mut f32).add(x_base), h_in * w_in);
-                dst.fill(0.0);
-                for k in 0..(h_out * w_out) {
-                    let hw_idx = ams[y_base + k] as usize;
-                    dst[hw_idx] += dys[y_base + k];
-                }
+            dst.fill(0.0);
+            for k in 0..(h_out * w_out) {
+                let hw_idx = ams[y_base + k] as usize;
+                dst[hw_idx] += dys[y_base + k];
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -1070,12 +1123,12 @@ pub fn cpu_avg_pool2d_fwd_f32(
     let (n, c, h_in, w_in) = (xd[0], xd[1], xd[2], xd[3]);
     let (h_out, w_out) = (od[2], od[3]);
     let xs = x.as_host_f32()?;
-    let yp = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
+    let out_hw = h_out * w_out;
 
-    cpu.pool().parallel_for(n * c, 4, move |i0, i1| {
-        for nc in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..n * c * out_hw], out_hw, 4, |nc, y_hw| {
             let x_base = nc * h_in * w_in;
-            let y_base = nc * h_out * w_out;
             for oh in 0..h_out {
                 let (h0, h1) = if adaptive {
                     ((oh * h_in) / h_out, ((oh + 1) * h_in).div_ceil(h_out))
@@ -1100,12 +1153,10 @@ pub fn cpu_avg_pool2d_fwd_f32(
                             cnt += 1;
                         }
                     }
-                    let val = if cnt > 0 { (acc / cnt as f64) as f32 } else { 0.0 };
-                    unsafe { *(yp as *mut f32).add(y_base + oh * w_out + ow) = val };
+                    y_hw[oh * w_out + ow] = if cnt > 0 { (acc / cnt as f64) as f32 } else { 0.0 };
                 }
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -1124,46 +1175,42 @@ pub fn cpu_avg_pool2d_bwd_f32(
     let (n, c, h_in, w_in) = (xd[0], xd[1], xd[2], xd[3]);
     let (h_out, w_out) = (od[2], od[3]);
     let dys = dy.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dxs = dx.as_host_f32_mut()?;
+    let in_hw = h_in * w_in;
 
-    cpu.pool().parallel_for(n * c, 4, move |i0, i1| {
-        for nc in i0..i1 {
-            let x_base = nc * h_in * w_in;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..n * c * in_hw], in_hw, 4, |nc, dst| {
             let y_base = nc * h_out * w_out;
-            unsafe {
-                let dst = core::slice::from_raw_parts_mut((dxp as *mut f32).add(x_base), h_in * w_in);
-                dst.fill(0.0);
-                for oh in 0..h_out {
-                    let (h0, h1) = if adaptive {
-                        ((oh * h_in) / h_out, ((oh + 1) * h_in).div_ceil(h_out))
+            dst.fill(0.0);
+            for oh in 0..h_out {
+                let (h0, h1) = if adaptive {
+                    ((oh * h_in) / h_out, ((oh + 1) * h_in).div_ceil(h_out))
+                } else {
+                    let s = (oh * stride[0]) as isize - padding[0] as isize;
+                    let e = s + kernel[0] as isize;
+                    (s.max(0) as usize, (e.min(h_in as isize).max(0)) as usize)
+                };
+                for ow in 0..w_out {
+                    let (w0, w1) = if adaptive {
+                        ((ow * w_in) / w_out, ((ow + 1) * w_in).div_ceil(w_out))
                     } else {
-                        let s = (oh * stride[0]) as isize - padding[0] as isize;
-                        let e = s + kernel[0] as isize;
-                        (s.max(0) as usize, (e.min(h_in as isize).max(0)) as usize)
+                        let s = (ow * stride[1]) as isize - padding[1] as isize;
+                        let e = s + kernel[1] as isize;
+                        (s.max(0) as usize, (e.min(w_in as isize).max(0)) as usize)
                     };
-                    for ow in 0..w_out {
-                        let (w0, w1) = if adaptive {
-                            ((ow * w_in) / w_out, ((ow + 1) * w_in).div_ceil(w_out))
-                        } else {
-                            let s = (ow * stride[1]) as isize - padding[1] as isize;
-                            let e = s + kernel[1] as isize;
-                            (s.max(0) as usize, (e.min(w_in as isize).max(0)) as usize)
-                        };
-                        let cnt = (h1.saturating_sub(h0)) * (w1.saturating_sub(w0));
-                        if cnt == 0 {
-                            continue;
-                        }
-                        let g = dys[y_base + oh * w_out + ow] / (cnt as f32);
-                        for ih in h0..h1 {
-                            for iw in w0..w1 {
-                                dst[ih * w_in + iw] += g;
-                            }
+                    let cnt = (h1.saturating_sub(h0)) * (w1.saturating_sub(w0));
+                    if cnt == 0 {
+                        continue;
+                    }
+                    let g = dys[y_base + oh * w_out + ow] / (cnt as f32);
+                    for ih in h0..h1 {
+                        for iw in w0..w1 {
+                            dst[ih * w_in + iw] += g;
                         }
                     }
                 }
             }
-        }
-    });
+        });
     Ok(())
 }
 

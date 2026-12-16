@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::bradley_terry_reward_loss;
+use crate::rl::losses::{bradley_terry_reward_loss, ensure_finite_metrics};
 use crate::rl::space::{PreferencePair, RolloutSample, TokenRollout};
 use crate::rl::spi::PolicyBackend;
 
@@ -126,6 +126,7 @@ impl<P: PolicyBackend> RewardTrainer<P> {
         metrics.insert("rm/chosen_mean", out.chosen_reward_mean);
         metrics.insert("rm/rejected_mean", out.rejected_reward_mean);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("RewardTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

@@ -271,7 +271,9 @@ impl KvSequenceCompressor for FpsL2KMeansCompressor {
                 chosen.push(first);
                 let mut min_dist = vec![f32::INFINITY; n];
                 while chosen.len() < k_c {
-                    let last = *chosen.last().unwrap();
+                    let Some(&last) = chosen.last() else {
+                        break;
+                    };
                     let lv = &data[(bi * s + start + last) * d..(bi * s + start + last + 1) * d];
                     let mut far_idx = 0usize;
                     let mut far_d = -1.0f32;

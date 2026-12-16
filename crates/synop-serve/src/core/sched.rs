@@ -258,13 +258,13 @@ impl AsyncWakeHandle {
 
     pub fn notify_one(&self) {
         self.signaled.store(true, Ordering::Release);
-        let _g = self.lock.lock().unwrap();
+        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.cvar.notify_one();
     }
 
     pub fn notify_all(&self) {
         self.signaled.store(true, Ordering::Release);
-        let _g = self.lock.lock().unwrap();
+        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.cvar.notify_all();
     }
 
@@ -272,7 +272,7 @@ impl AsyncWakeHandle {
         if self.signaled.swap(false, Ordering::AcqRel) {
             return WaitOutcome::Signaled;
         }
-        let guard = self.lock.lock().unwrap();
+        let guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.signaled.swap(false, Ordering::AcqRel) {
             return WaitOutcome::Signaled;
         }
@@ -280,12 +280,15 @@ impl AsyncWakeHandle {
             None => {
                 let mut g = guard;
                 while !self.signaled.swap(false, Ordering::AcqRel) {
-                    g = self.cvar.wait(g).unwrap();
+                    g = self.cvar.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
                 WaitOutcome::Signaled
             }
             Some(dur) => {
-                let (_g, res) = self.cvar.wait_timeout(guard, dur).unwrap();
+                let (_g, res) = self
+                    .cvar
+                    .wait_timeout(guard, dur)
+                    .unwrap_or_else(|e| e.into_inner());
                 if self.signaled.swap(false, Ordering::AcqRel) {
                     WaitOutcome::Signaled
                 } else if res.timed_out() {
@@ -651,11 +654,14 @@ impl EngineCoreQueue {
     pub fn alloc_request_and_seq_id(&self) -> (RequestId, SeqId) {
         let r = self.next_req_id.fetch_add(1, Ordering::Relaxed);
         let s = self.next_seq_id.fetch_add(1, Ordering::Relaxed);
-        (RequestId::new(r).unwrap(), SeqId::new(s).unwrap())
+        (
+            RequestId::from_nonzero(NonZeroU64::new(r).unwrap_or(NonZeroU64::MIN)),
+            SeqId::from_nonzero(NonZeroU64::new(s).unwrap_or(NonZeroU64::MIN)),
+        )
     }
 
     pub fn set_tenant_quota(&self, tenant_id: u32, limit: u32) {
-        self.tenant_quotas.write().unwrap().insert(tenant_id, limit);
+        self.tenant_quotas.write().unwrap_or_else(|e| e.into_inner()).insert(tenant_id, limit);
     }
 
     pub fn submit(&self, req: AdmissionRequest) -> ServeResult<RequestId> {
@@ -664,13 +670,13 @@ impl EngineCoreQueue {
         let limit = self
             .tenant_quotas
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&req.tenant_id)
             .copied()
             .unwrap_or(self.default_tenant_quota);
 
         {
-            let mut inflight = self.tenant_inflight.lock().unwrap();
+            let mut inflight = self.tenant_inflight.lock().unwrap_or_else(|e| e.into_inner());
             let cur = inflight.get(&req.tenant_id).copied().unwrap_or(0);
             if cur >= limit {
                 return Err(ServeError::TenantQuotaExceeded {
@@ -678,7 +684,7 @@ impl EngineCoreQueue {
                     limit,
                 });
             }
-            let mut q = self.pending.lock().unwrap();
+            let mut q = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             if q.len() >= self.max_queue_depth {
                 return Err(ServeError::QueueFull {
                     capacity: self.max_queue_depth,
@@ -695,8 +701,8 @@ impl EngineCoreQueue {
     }
 
     pub fn cancel(&self, req_id: RequestId) -> bool {
-        let inserted = self.cancelled_reqs.lock().unwrap().insert(req_id);
-        let mut q = self.pending.lock().unwrap();
+        let inserted = self.cancelled_reqs.lock().unwrap_or_else(|e| e.into_inner()).insert(req_id);
+        let mut q = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let before = q.len();
         q.retain(|r| r.req_id != req_id);
         let removed_from_pending = q.len() < before;
@@ -705,15 +711,15 @@ impl EngineCoreQueue {
     }
 
     pub fn release_tenant_slot(&self, tenant_id: u32) {
-        let mut inflight = self.tenant_inflight.lock().unwrap();
+        let mut inflight = self.tenant_inflight.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = inflight.get_mut(&tenant_id) {
             *c = c.saturating_sub(1);
         }
     }
 
     pub fn drain_pending(&self, max_count: usize, out: &mut Vec<AdmissionRequest>) -> usize {
-        let mut q = self.pending.lock().unwrap();
-        let cancelled = self.cancelled_reqs.lock().unwrap();
+        let mut q = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let cancelled = self.cancelled_reqs.lock().unwrap_or_else(|e| e.into_inner());
         let mut taken = 0usize;
         while taken < max_count {
             let Some(req) = q.pop_front() else {
@@ -733,7 +739,7 @@ impl EngineCoreQueue {
         _peer_id: u32,
         affected: Vec<AdmissionRequest>,
     ) -> ServeResult<usize> {
-        let mut q = self.pending.lock().unwrap();
+        let mut q = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0usize;
         for mut req in affected {
             if q.len() >= self.max_queue_depth {
@@ -751,11 +757,11 @@ impl EngineCoreQueue {
     }
 
     pub fn is_cancelled(&self, req_id: RequestId) -> bool {
-        self.cancelled_reqs.lock().unwrap().contains(&req_id)
+        self.cancelled_reqs.lock().unwrap_or_else(|e| e.into_inner()).contains(&req_id)
     }
 
     pub fn pending_len(&self) -> usize {
-        self.pending.lock().unwrap().len()
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn wakeup_handle(&self) -> &Arc<AsyncWakeHandle> {
@@ -892,7 +898,7 @@ impl ContinuousBatchScheduler {
                 total_layers,
             });
         }
-        let mut seqs = self.seqs.lock().unwrap();
+        let mut seqs = self.seqs.lock().unwrap_or_else(|e| e.into_inner());
         let st = seqs
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -917,7 +923,7 @@ impl ContinuousBatchScheduler {
     }
 
     pub fn set_seq_dma_pin_count(&self, seq_id: SeqId, pin_count: u32) -> ServeResult<()> {
-        let mut seqs = self.seqs.lock().unwrap();
+        let mut seqs = self.seqs.lock().unwrap_or_else(|e| e.into_inner());
         let st = seqs
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -926,17 +932,17 @@ impl ContinuousBatchScheduler {
     }
 
     pub fn get_request(&self, seq_id: SeqId) -> Option<AdmissionRequest> {
-        self.seqs.lock().unwrap().get(&seq_id).map(|s| s.req.clone())
+        self.seqs.lock().unwrap_or_else(|e| e.into_inner()).get(&seq_id).map(|s| s.req.clone())
     }
 
     pub fn sequence_phase(&self, seq_id: SeqId) -> Option<SeqExecPhase> {
-        self.seqs.lock().unwrap().get(&seq_id).map(|s| s.phase)
+        self.seqs.lock().unwrap_or_else(|e| e.into_inner()).get(&seq_id).map(|s| s.phase)
     }
 
     pub fn active_sequence_count(&self) -> usize {
         self.seqs
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .filter(|s| !s.phase.is_terminal())
             .count()
@@ -950,7 +956,7 @@ impl ContinuousBatchScheduler {
         mut available_state_slots: u32,
     ) -> ServeResult<StepSchedulePlan> {
         let iteration_id = self.iteration_counter.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut seqs = self.seqs.lock().unwrap();
+        let mut seqs = self.seqs.lock().unwrap_or_else(|e| e.into_inner());
 
         // 1. Prune cancelled requests from active map.
         for st in seqs.values_mut() {
@@ -1021,7 +1027,9 @@ impl ContinuousBatchScheduler {
             if rem_budget == 0 {
                 break;
             }
-            let st = seqs.get_mut(&sid).unwrap();
+            let Some(st) = seqs.get_mut(&sid) else {
+                continue;
+            };
             if st.phase != SeqExecPhase::Decoding {
                 continue;
             }
@@ -1088,7 +1096,9 @@ impl ContinuousBatchScheduler {
             if rem_budget == 0 || batched_prefills >= self.planner.max_num_batched_prefills {
                 break;
             }
-            let st = seqs.get(&sid).unwrap();
+            let Some(st) = seqs.get(&sid) else {
+                continue;
+            };
             if st.phase != SeqExecPhase::PrefillChunked {
                 continue;
             }
@@ -1141,7 +1151,7 @@ impl ContinuousBatchScheduler {
         allocated_kv_pages: u32,
         finished: bool,
     ) -> ServeResult<()> {
-        let mut seqs = self.seqs.lock().unwrap();
+        let mut seqs = self.seqs.lock().unwrap_or_else(|e| e.into_inner());
         let st = seqs
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1165,7 +1175,7 @@ impl ContinuousBatchScheduler {
     /// Isolates a failed disaggregated peer: cancels ONLY sequences waiting on `peer_id`
     /// and requeues them for local prefill with 0.0ms blast radius to surviving sequences.
     pub fn peer_abort_reschedule(&self, peer_id: u32) -> ServeResult<Vec<(RequestId, SeqId)>> {
-        let mut seqs = self.seqs.lock().unwrap();
+        let mut seqs = self.seqs.lock().unwrap_or_else(|e| e.into_inner());
         let mut affected_ids = Vec::new();
         let mut affected_reqs = Vec::new();
         for st in seqs.values_mut() {

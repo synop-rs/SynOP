@@ -334,7 +334,9 @@ impl DeviceMesh {
             }
         }
         let first = indices[0];
-        let last = *indices.last().unwrap();
+        let last = *indices
+            .last()
+            .ok_or(ComputeError::InvalidArgument("flatten requires >= 1 mesh dimension"))?;
         let merged_size: usize = indices.iter().map(|&i| self.mesh_shape[i]).product();
 
         let mut new_shape = Vec::new();

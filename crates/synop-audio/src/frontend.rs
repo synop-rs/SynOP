@@ -255,24 +255,42 @@ impl SpectrogramController {
     ) -> ComputeResult<DenseTensor> {
         let (nf, nb, cspec) = synop_compute::stft_batch(waveforms, batch, sig_len, self.stft)?;
         let mut mag = vec![0.0f32; cspec.len()];
-        let mag_ptr = mag.as_mut_ptr() as usize;
         let pwr = self.power;
-        synop_compute::parallel_for_range(cspec.len(), 2048, |i0, i1| {
-            let dst = mag_ptr as *mut f32;
-            for i in i0..i1 {
-                let p2 = (cspec[i].re * cspec[i].re + cspec[i].im * cspec[i].im) as f32;
-                let v = if (pwr - 2.0).abs() < 1e-6 {
+        let fill_slice = |i0: usize, dst: &mut [f32]| {
+            for (rel, slot) in dst.iter_mut().enumerate() {
+                let c = cspec[i0 + rel];
+                let p2 = (c.re * c.re + c.im * c.im) as f32;
+                *slot = if (pwr - 2.0).abs() < 1e-6 {
                     p2
                 } else if (pwr - 1.0).abs() < 1e-6 {
                     p2.sqrt()
                 } else {
                     p2.max(0.0).powf(0.5 * pwr)
                 };
-                unsafe {
-                    *dst.add(i) = v;
-                }
             }
-        });
+        };
+        if let Some(cpu) = ctx.cpu_device() {
+            cpu.pool().parallel_for_slice_mut(&mut mag, 2048, fill_slice);
+        } else if mag.len() <= 2048 {
+            fill_slice(0, &mut mag);
+        } else {
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .min(mag.len().div_ceil(2048));
+            if threads <= 1 {
+                fill_slice(0, &mut mag);
+            } else {
+                let stride = mag.len().div_ceil(threads);
+                let fill_ref = &fill_slice;
+                std::thread::scope(|s| {
+                    for (t_idx, band) in mag.chunks_mut(stride).enumerate() {
+                        let start = t_idx * stride;
+                        s.spawn(move || fill_ref(start, band));
+                    }
+                });
+            }
+        }
         DenseTensor::from_f32_slice(ctx, &[batch as i64, nf as i64, nb as i64], &mag)
     }
 }

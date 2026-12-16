@@ -7,6 +7,8 @@
 //!   `SincResampler`, `MuLawCodec`
 //! - [`models`]: `ConformerBlock`, `RnntTransducerModel`, `ResidualVectorQuantizer`, `FsqQuantizer`
 
+#![forbid(unsafe_code)]
+
 pub mod dsp;
 pub mod frontend;
 pub mod models;

@@ -7,6 +7,8 @@
 //! - `cpu_cascade_merge_lse` (Exact 2-stage FlashAttention-2 shared-prefix LSE merge)
 //! - `cpu_absorbed_mla_paged` (DeepSeek Absorbed MLA directly over paged compressed `c_KV` latents)
 
+#![forbid(unsafe_code)]
+
 use synop_dtype::{F8E4M3FN, Fp8Codec, RoundingMode, ScalarDType};
 use synop_hal::CpuDevice;
 
@@ -25,29 +27,79 @@ fn read_i32_vec(t: &DenseTensor) -> ComputeResult<Vec<i32>> {
         .collect())
 }
 
-#[inline]
-fn decode_kv_elem(
-    raw: &[u8],
-    f32_slice: Option<&[f32]>,
-    scales: Option<&[f32]>,
-    elem_idx: usize,
-    scale_idx: usize,
-    mode: KvCacheStorageMode,
-) -> f32 {
-    match mode {
-        KvCacheStorageMode::F32 => f32_slice.unwrap()[elem_idx],
-        KvCacheStorageMode::Int8PerToken => {
-            let q = raw[elem_idx] as i8;
-            let sc = scales.unwrap()[scale_idx];
-            (q as f32) * sc
-        }
-        KvCacheStorageMode::Fp8E4M3PerToken => {
-            let b = raw[elem_idx];
-            let v = F8E4M3FN::from_bits(b).decode_f32();
-            let sc = scales.unwrap()[scale_idx];
-            v * sc
+#[derive(Clone, Copy)]
+enum KvCacheReader<'a> {
+    F32(&'a [f32]),
+    Int8PerToken { raw: &'a [u8], scales: &'a [f32] },
+    Fp8E4M3PerToken { raw: &'a [u8], scales: &'a [f32] },
+}
+
+impl<'a> KvCacheReader<'a> {
+    fn new(
+        cache: &'a DenseTensor,
+        scales: Option<&'a DenseTensor>,
+        mode: KvCacheStorageMode,
+    ) -> ComputeResult<Self> {
+        match mode {
+            KvCacheStorageMode::F32 => Ok(Self::F32(cache.as_host_f32()?)),
+            KvCacheStorageMode::Int8PerToken => Ok(Self::Int8PerToken {
+                raw: cache.as_host_bytes()?,
+                scales: scales
+                    .ok_or(ComputeError::InvalidArgument(
+                        "Int8PerToken KV attention requires scales tensor",
+                    ))?
+                    .as_host_f32()?,
+            }),
+            KvCacheStorageMode::Fp8E4M3PerToken => Ok(Self::Fp8E4M3PerToken {
+                raw: cache.as_host_bytes()?,
+                scales: scales
+                    .ok_or(ComputeError::InvalidArgument(
+                        "Fp8E4M3PerToken KV attention requires scales tensor",
+                    ))?
+                    .as_host_f32()?,
+            }),
         }
     }
+
+    #[inline]
+    fn decode(self, elem_idx: usize, scale_idx: usize) -> f32 {
+        match self {
+            Self::F32(s) => s[elem_idx],
+            Self::Int8PerToken { raw, scales } => (raw[elem_idx] as i8 as f32) * scales[scale_idx],
+            Self::Fp8E4M3PerToken { raw, scales } => {
+                F8E4M3FN::from_bits(raw[elem_idx]).decode_f32() * scales[scale_idx]
+            }
+        }
+    }
+}
+
+#[inline]
+fn quantize_kv_head(
+    src: &[f32],
+    dst: &mut [u8],
+    max_code: f32,
+    mode: KvCacheStorageMode,
+) -> f32 {
+    let mut amax = 0.0f32;
+    for &v in src {
+        amax = amax.max(v.abs());
+    }
+    let sc = (amax / max_code).max(1e-8);
+    let inv = 1.0 / sc;
+    match mode {
+        KvCacheStorageMode::Int8PerToken => {
+            for (v, out) in src.iter().zip(dst.iter_mut()) {
+                *out = ((v * inv).round().clamp(-127.0, 127.0) as i8) as u8;
+            }
+        }
+        KvCacheStorageMode::Fp8E4M3PerToken => {
+            for (d, (v, out)) in src.iter().zip(dst.iter_mut()).enumerate() {
+                *out = F8E4M3FN::encode_f32(v * inv, RoundingMode::NearestEven, d as u64).to_bits();
+            }
+        }
+        KvCacheStorageMode::F32 => {}
+    }
+    sc
 }
 
 /// Scatters `k_new`, `v_new` (`[num_tokens, H_kv, D]`, F32) into physical paged caches
@@ -83,24 +135,17 @@ pub fn cpu_paged_kv_scatter(
         KvCacheStorageMode::F32 => {
             let kc = k_cache.as_host_f32_mut()?;
             let vc = v_cache.as_host_f32_mut()?;
-            let kp = kc.as_mut_ptr() as usize;
-            let vp = vc.as_mut_ptr() as usize;
-            cpu.pool().parallel_for(num_tokens, 4, move |i0, i1| {
-                for tok in i0..i1 {
-                    let slot = slots[tok];
-                    if slot < 0 || (slot as usize) >= max_slots {
-                        continue;
-                    }
-                    let dst_base = (slot as usize) * h_kv * head_dim;
-                    let src_base = tok * h_kv * head_dim;
-                    for i in 0..(h_kv * head_dim) {
-                        unsafe {
-                            *(kp as *mut f32).add(dst_base + i) = kn[src_base + i];
-                            *(vp as *mut f32).add(dst_base + i) = vn[src_base + i];
-                        }
-                    }
+            let stride = h_kv * head_dim;
+            for tok in 0..num_tokens {
+                let slot = slots[tok];
+                if slot < 0 || (slot as usize) >= max_slots {
+                    continue;
                 }
-            });
+                let dst_base = (slot as usize) * stride;
+                let src_base = tok * stride;
+                kc[dst_base..dst_base + stride].copy_from_slice(&kn[src_base..src_base + stride]);
+                vc[dst_base..dst_base + stride].copy_from_slice(&vn[src_base..src_base + stride]);
+            }
         }
         KvCacheStorageMode::Int8PerToken | KvCacheStorageMode::Fp8E4M3PerToken => {
             let ks = k_scales
@@ -113,77 +158,97 @@ pub fn cpu_paged_kv_scatter(
                 .as_host_f32_mut()?;
             let kc_raw = k_cache.as_host_bytes_mut()?;
             let vc_raw = v_cache.as_host_bytes_mut()?;
-            let kp = kc_raw.as_mut_ptr() as usize;
-            let vp = vc_raw.as_mut_ptr() as usize;
-            let ksp = ks.as_mut_ptr() as usize;
-            let vsp = vs.as_mut_ptr() as usize;
             let max_code = match mode {
                 KvCacheStorageMode::Int8PerToken => 127.0f32,
                 KvCacheStorageMode::Fp8E4M3PerToken => 448.0f32,
                 KvCacheStorageMode::F32 => unreachable!(),
             };
-            cpu.pool().parallel_for(num_tokens * h_kv, 8, move |i0, i1| {
-                for th in i0..i1 {
-                    let tok = th / h_kv;
-                    let hi = th % h_kv;
+            let total_heads = num_tokens * h_kv;
+            if total_heads >= 32 {
+                // Parallel quantization into disjoint buffers, followed by race-free scatter copy.
+                let mut qk_buf = vec![0u8; total_heads * head_dim];
+                let mut qv_buf = vec![0u8; total_heads * head_dim];
+                let mut sk_buf = vec![0.0f32; total_heads];
+                let mut sv_buf = vec![0.0f32; total_heads];
+                cpu.pool().parallel_for_2_chunks_mut(
+                    &mut qk_buf,
+                    head_dim,
+                    &mut sk_buf,
+                    1,
+                    8,
+                    |th, dst_k, sc_slot| {
+                        let tok = th / h_kv;
+                        let slot = slots[tok];
+                        if slot < 0 || (slot as usize) >= max_slots {
+                            return;
+                        }
+                        let src_off = th * head_dim;
+                        sc_slot[0] =
+                            quantize_kv_head(&kn[src_off..src_off + head_dim], dst_k, max_code, mode);
+                    },
+                );
+                cpu.pool().parallel_for_2_chunks_mut(
+                    &mut qv_buf,
+                    head_dim,
+                    &mut sv_buf,
+                    1,
+                    8,
+                    |th, dst_v, sc_slot| {
+                        let tok = th / h_kv;
+                        let slot = slots[tok];
+                        if slot < 0 || (slot as usize) >= max_slots {
+                            return;
+                        }
+                        let src_off = th * head_dim;
+                        sc_slot[0] =
+                            quantize_kv_head(&vn[src_off..src_off + head_dim], dst_v, max_code, mode);
+                    },
+                );
+                for tok in 0..num_tokens {
                     let slot = slots[tok];
                     if slot < 0 || (slot as usize) >= max_slots {
                         continue;
                     }
-                    let src_off = (tok * h_kv + hi) * head_dim;
-                    let dst_off = ((slot as usize) * h_kv + hi) * head_dim;
-                    let sc_idx = (slot as usize) * h_kv + hi;
-
-                    let mut amax_k = 0.0f32;
-                    let mut amax_v = 0.0f32;
-                    for d in 0..head_dim {
-                        amax_k = amax_k.max(kn[src_off + d].abs());
-                        amax_v = amax_v.max(vn[src_off + d].abs());
-                    }
-                    let sc_k = (amax_k / max_code).max(1e-8);
-                    let sc_v = (amax_v / max_code).max(1e-8);
-                    unsafe {
-                        *(ksp as *mut f32).add(sc_idx) = sc_k;
-                        *(vsp as *mut f32).add(sc_idx) = sc_v;
-                    }
-                    let inv_k = 1.0 / sc_k;
-                    let inv_v = 1.0 / sc_v;
-                    for d in 0..head_dim {
-                        let qk_byte = match mode {
-                            KvCacheStorageMode::Int8PerToken => {
-                                ((kn[src_off + d] * inv_k).round().clamp(-127.0, 127.0) as i8) as u8
-                            }
-                            KvCacheStorageMode::Fp8E4M3PerToken => {
-                                F8E4M3FN::encode_f32(
-                                    kn[src_off + d] * inv_k,
-                                    RoundingMode::NearestEven,
-                                    d as u64,
-                                )
-                                .to_bits()
-                            }
-                            KvCacheStorageMode::F32 => unreachable!(),
-                        };
-                        let qv_byte = match mode {
-                            KvCacheStorageMode::Int8PerToken => {
-                                ((vn[src_off + d] * inv_v).round().clamp(-127.0, 127.0) as i8) as u8
-                            }
-                            KvCacheStorageMode::Fp8E4M3PerToken => {
-                                F8E4M3FN::encode_f32(
-                                    vn[src_off + d] * inv_v,
-                                    RoundingMode::NearestEven,
-                                    d as u64,
-                                )
-                                .to_bits()
-                            }
-                            KvCacheStorageMode::F32 => unreachable!(),
-                        };
-                        unsafe {
-                            *(kp as *mut u8).add(dst_off + d) = qk_byte;
-                            *(vp as *mut u8).add(dst_off + d) = qv_byte;
-                        }
+                    let slot_u = slot as usize;
+                    for hi in 0..h_kv {
+                        let th = tok * h_kv + hi;
+                        let src_off = th * head_dim;
+                        let dst_off = (slot_u * h_kv + hi) * head_dim;
+                        let sc_idx = slot_u * h_kv + hi;
+                        ks[sc_idx] = sk_buf[th];
+                        vs[sc_idx] = sv_buf[th];
+                        kc_raw[dst_off..dst_off + head_dim]
+                            .copy_from_slice(&qk_buf[src_off..src_off + head_dim]);
+                        vc_raw[dst_off..dst_off + head_dim]
+                            .copy_from_slice(&qv_buf[src_off..src_off + head_dim]);
                     }
                 }
-            });
+            } else {
+                for tok in 0..num_tokens {
+                    let slot = slots[tok];
+                    if slot < 0 || (slot as usize) >= max_slots {
+                        continue;
+                    }
+                    let slot_u = slot as usize;
+                    for hi in 0..h_kv {
+                        let src_off = (tok * h_kv + hi) * head_dim;
+                        let dst_off = (slot_u * h_kv + hi) * head_dim;
+                        let sc_idx = slot_u * h_kv + hi;
+                        ks[sc_idx] = quantize_kv_head(
+                            &kn[src_off..src_off + head_dim],
+                            &mut kc_raw[dst_off..dst_off + head_dim],
+                            max_code,
+                            mode,
+                        );
+                        vs[sc_idx] = quantize_kv_head(
+                            &vn[src_off..src_off + head_dim],
+                            &mut vc_raw[dst_off..dst_off + head_dim],
+                            max_code,
+                            mode,
+                        );
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -220,35 +285,21 @@ pub fn cpu_paged_attn_splitk(
     let qs = q.as_host_f32()?;
     let bt = read_i32_vec(block_tables)?;
     let clens = read_i32_vec(context_lens)?;
-    let k_raw = k_cache.as_host_bytes()?;
-    let v_raw = v_cache.as_host_bytes()?;
-    let k_f32 = if mode == KvCacheStorageMode::F32 {
-        Some(k_cache.as_host_f32()?)
-    } else {
-        None
-    };
-    let v_f32 = if mode == KvCacheStorageMode::F32 {
-        Some(v_cache.as_host_f32()?)
-    } else {
-        None
-    };
-    let ks = match k_scales {
-        Some(t) => Some(t.as_host_f32()?),
-        None => None,
-    };
-    let vs = match v_scales {
-        Some(t) => Some(t.as_host_f32()?),
-        None => None,
-    };
+    let k_reader = KvCacheReader::new(k_cache, k_scales, mode)?;
+    let v_reader = KvCacheReader::new(v_cache, v_scales, mode)?;
 
-    let op = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let lp = lse_out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let os = out.as_host_f32_mut()?;
+    let ls = lse_out.as_host_f32_mut()?;
+    let total_bh = b * h_q;
 
     // Parallelize across all (b, h_q) while executing exact Split-K partitioning + LSE reduction
-    cpu.pool().parallel_for(b * h_q, 4, move |i0, i1| {
-        let mut part_o = vec![0.0f32; num_splits * head_dim];
-        let mut part_lse = vec![f32::NEG_INFINITY; num_splits];
-        for bh in i0..i1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut os[..total_bh * head_dim],
+        head_dim,
+        &mut ls[..total_bh],
+        1,
+        4,
+        |bh, out_row, lse_slot| {
             let bi = bh / h_q;
             let hi = bh % h_q;
             let kv_hi = hi / group;
@@ -256,11 +307,9 @@ pub fn cpu_paged_attn_splitk(
             let q_off = bh * head_dim;
 
             if ctx_len == 0 {
-                for d in 0..head_dim {
-                    unsafe { *(op as *mut f32).add(q_off + d) = 0.0 };
-                }
-                unsafe { *(lp as *mut f32).add(bh) = f32::NEG_INFINITY };
-                continue;
+                out_row.fill(0.0);
+                lse_slot[0] = f32::NEG_INFINITY;
+                return;
             }
 
             let win_start = match sw {
@@ -270,6 +319,8 @@ pub fn cpu_paged_attn_splitk(
             let active_len = ctx_len - win_start;
             let eff_splits = num_splits.min(active_len.max(1));
             let chunk = active_len.div_ceil(eff_splits);
+            let mut part_o = vec![0.0f32; eff_splits * head_dim];
+            let mut part_lse = vec![f32::NEG_INFINITY; eff_splits];
 
             // Stage 1: per-split online FlashDecoding pass
             for sp in 0..eff_splits {
@@ -278,9 +329,6 @@ pub fn cpu_paged_attn_splitk(
                 let mut m_val = f32::NEG_INFINITY;
                 let mut l_val = 0.0f32;
                 let po_base = sp * head_dim;
-                for d in 0..head_dim {
-                    part_o[po_base + d] = 0.0;
-                }
                 for pos in t_start..t_end {
                     let logical_blk = pos / block_size;
                     let blk_off = pos % block_size;
@@ -291,7 +339,7 @@ pub fn cpu_paged_attn_splitk(
 
                     let mut dot = 0.0f32;
                     for d in 0..head_dim {
-                        let kv_val = decode_kv_elem(k_raw, k_f32, ks, kv_base + d, sc_idx, mode);
+                        let kv_val = k_reader.decode(kv_base + d, sc_idx);
                         dot += qs[q_off + d] * kv_val;
                     }
                     let mut score = dot * scale;
@@ -300,18 +348,21 @@ pub fn cpu_paged_attn_splitk(
                             score = cap * (score / cap).tanh();
                         }
                     }
+                    if score == f32::NEG_INFINITY {
+                        continue;
+                    }
 
                     let m_new = m_val.max(score);
                     let alpha = if m_val.is_finite() { (m_val - m_new).exp() } else { 0.0 };
                     let p = (score - m_new).exp();
                     l_val = l_val * alpha + p;
                     for d in 0..head_dim {
-                        let vv = decode_kv_elem(v_raw, v_f32, vs, kv_base + d, sc_idx, mode);
+                        let vv = v_reader.decode(kv_base + d, sc_idx);
                         part_o[po_base + d] = part_o[po_base + d] * alpha + p * vv;
                     }
                     m_val = m_new;
                 }
-                if l_val > 0.0 {
+                if l_val > 0.0 && l_val.is_finite() {
                     let inv_l = 1.0 / l_val;
                     for d in 0..head_dim {
                         part_o[po_base + d] *= inv_l;
@@ -324,13 +375,15 @@ pub fn cpu_paged_attn_splitk(
 
             // Stage 2: Exact FlashDecoding Split-K LSE reduction
             let mut max_lse = f32::NEG_INFINITY;
-            for sp in 0..eff_splits {
-                max_lse = max_lse.max(part_lse[sp]);
+            for &lse_v in &part_lse {
+                max_lse = max_lse.max(lse_v);
+            }
+            out_row.fill(0.0);
+            if !max_lse.is_finite() {
+                lse_slot[0] = f32::NEG_INFINITY;
+                return;
             }
             let mut sum_w = 0.0f32;
-            for d in 0..head_dim {
-                unsafe { *(op as *mut f32).add(q_off + d) = 0.0 };
-            }
             for sp in 0..eff_splits {
                 if !part_lse[sp].is_finite() {
                     continue;
@@ -339,23 +392,21 @@ pub fn cpu_paged_attn_splitk(
                 sum_w += w;
                 let po_base = sp * head_dim;
                 for d in 0..head_dim {
-                    unsafe {
-                        let ptr = (op as *mut f32).add(q_off + d);
-                        *ptr += w * part_o[po_base + d];
-                    }
+                    out_row[d] += w * part_o[po_base + d];
                 }
             }
-            if sum_w > 0.0 {
+            if sum_w > 0.0 && sum_w.is_finite() {
                 let inv_w = 1.0 / sum_w;
-                for d in 0..head_dim {
-                    unsafe { *(op as *mut f32).add(q_off + d) *= inv_w };
+                for v in out_row.iter_mut() {
+                    *v *= inv_w;
                 }
-                unsafe { *(lp as *mut f32).add(bh) = max_lse + sum_w.ln() };
+                lse_slot[0] = max_lse + sum_w.ln();
             } else {
-                unsafe { *(lp as *mut f32).add(bh) = f32::NEG_INFINITY };
+                out_row.fill(0.0);
+                lse_slot[0] = f32::NEG_INFINITY;
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -404,12 +455,17 @@ pub fn cpu_flash_attn_varlen(
         }
     }
 
-    let op = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let lp = lse_out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let os = out.as_host_f32_mut()?;
+    let ls = lse_out.as_host_f32_mut()?;
+    let total_th = total_q * h_q;
 
-    cpu.pool().parallel_for(total_q * h_q, 8, move |i0, i1| {
-        let mut acc = vec![0.0f32; head_dim];
-        for th in i0..i1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut os[..total_th * head_dim],
+        head_dim,
+        &mut ls[..total_th],
+        1,
+        8,
+        |th, out_row, lse_slot| {
             let tok = th / h_q;
             let hi = th % h_q;
             let kv_hi = hi / group;
@@ -433,7 +489,7 @@ pub fn cpu_flash_attn_varlen(
             let q_off = th * head_dim;
             let mut m_val = f32::NEG_INFINITY;
             let mut l_val = 0.0f32;
-            acc.fill(0.0);
+            out_row.fill(0.0);
 
             for lk in min_k..max_k {
                 let k_tok = k_start + lk;
@@ -448,30 +504,31 @@ pub fn cpu_flash_attn_varlen(
                         score = cap * (score / cap).tanh();
                     }
                 }
+                if score == f32::NEG_INFINITY {
+                    continue;
+                }
                 let m_new = m_val.max(score);
                 let alpha = if m_val.is_finite() { (m_val - m_new).exp() } else { 0.0 };
                 let p = (score - m_new).exp();
                 l_val = l_val * alpha + p;
                 for d in 0..head_dim {
-                    acc[d] = acc[d] * alpha + p * vs[k_off + d];
+                    out_row[d] = out_row[d] * alpha + p * vs[k_off + d];
                 }
                 m_val = m_new;
             }
 
-            if l_val > 0.0 {
+            if l_val > 0.0 && l_val.is_finite() {
                 let inv_l = 1.0 / l_val;
-                for d in 0..head_dim {
-                    unsafe { *(op as *mut f32).add(q_off + d) = acc[d] * inv_l };
+                for v in out_row.iter_mut() {
+                    *v *= inv_l;
                 }
-                unsafe { *(lp as *mut f32).add(th) = m_val + l_val.ln() };
+                lse_slot[0] = m_val + l_val.ln();
             } else {
-                for d in 0..head_dim {
-                    unsafe { *(op as *mut f32).add(q_off + d) = 0.0 };
-                }
-                unsafe { *(lp as *mut f32).add(th) = f32::NEG_INFINITY };
+                out_row.fill(0.0);
+                lse_slot[0] = f32::NEG_INFINITY;
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -492,36 +549,42 @@ pub fn cpu_cascade_merge_lse(
     let l1s = lse1.as_host_f32()?;
     let o2s = o2.as_host_f32()?;
     let l2s = lse2.as_host_f32()?;
-    let op = o_out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let lp = lse_out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let os = o_out.as_host_f32_mut()?;
+    let ls = lse_out.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(n, 16, move |i0, i1| {
-        for r in i0..i1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut os[..n * d],
+        d,
+        &mut ls[..n],
+        1,
+        16,
+        |r, out_row, lse_slot| {
             let a = l1s[r];
             let b = l2s[r];
             let base = r * d;
             if !a.is_finite() && !b.is_finite() {
-                for di in 0..d {
-                    unsafe { *(op as *mut f32).add(base + di) = 0.0 };
-                }
-                unsafe { *(lp as *mut f32).add(r) = f32::NEG_INFINITY };
-                continue;
+                out_row.fill(0.0);
+                lse_slot[0] = f32::NEG_INFINITY;
+                return;
             }
             let m = a.max(b);
             let wa = if a.is_finite() { (a - m).exp() } else { 0.0 };
             let wb = if b.is_finite() { (b - m).exp() } else { 0.0 };
             let denom = wa + wb;
-            let inv = 1.0 / denom;
-            let fa = wa * inv;
-            let fb = wb * inv;
-            for di in 0..d {
-                unsafe {
-                    *(op as *mut f32).add(base + di) = fa * o1s[base + di] + fb * o2s[base + di];
+            if denom > 0.0 && denom.is_finite() {
+                let inv = 1.0 / denom;
+                let fa = wa * inv;
+                let fb = wb * inv;
+                for di in 0..d {
+                    out_row[di] = fa * o1s[base + di] + fb * o2s[base + di];
                 }
+                lse_slot[0] = m + denom.ln();
+            } else {
+                out_row.fill(0.0);
+                lse_slot[0] = f32::NEG_INFINITY;
             }
-            unsafe { *(lp as *mut f32).add(r) = m + denom.ln() };
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -548,18 +611,23 @@ pub fn cpu_absorbed_mla_paged(
     let cs = c_kv_cache.as_host_f32()?;
     let bt = read_i32_vec(block_tables)?;
     let clens = read_i32_vec(context_lens)?;
-    let op = out_latent.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let lp = lse_out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let os = out_latent.as_host_f32_mut()?;
+    let ls = lse_out.as_host_f32_mut()?;
+    let total_bh = b * h;
 
-    cpu.pool().parallel_for(b * h, 4, move |i0, i1| {
-        let mut acc = vec![0.0f32; r];
-        for bh in i0..i1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut os[..total_bh * r],
+        r,
+        &mut ls[..total_bh],
+        1,
+        4,
+        |bh, out_row, lse_slot| {
             let bi = bh / h;
             let ctx_len = (clens[bi].max(0)) as usize;
             let q_off = bh * r;
             let mut m_val = f32::NEG_INFINITY;
             let mut l_val = 0.0f32;
-            acc.fill(0.0);
+            out_row.fill(0.0);
 
             for pos in 0..ctx_len {
                 let logical_blk = pos / block_size;
@@ -572,29 +640,30 @@ pub fn cpu_absorbed_mla_paged(
                     dot += qs[q_off + d] * cs[c_off + d];
                 }
                 let score = dot * scale;
+                if score == f32::NEG_INFINITY {
+                    continue;
+                }
                 let m_new = m_val.max(score);
                 let alpha = if m_val.is_finite() { (m_val - m_new).exp() } else { 0.0 };
                 let p = (score - m_new).exp();
                 l_val = l_val * alpha + p;
                 for d in 0..r {
-                    acc[d] = acc[d] * alpha + p * cs[c_off + d];
+                    out_row[d] = out_row[d] * alpha + p * cs[c_off + d];
                 }
                 m_val = m_new;
             }
-            if l_val > 0.0 {
+            if l_val > 0.0 && l_val.is_finite() {
                 let inv_l = 1.0 / l_val;
-                for d in 0..r {
-                    unsafe { *(op as *mut f32).add(q_off + d) = acc[d] * inv_l };
+                for v in out_row.iter_mut() {
+                    *v *= inv_l;
                 }
-                unsafe { *(lp as *mut f32).add(bh) = m_val + l_val.ln() };
+                lse_slot[0] = m_val + l_val.ln();
             } else {
-                for d in 0..r {
-                    unsafe { *(op as *mut f32).add(q_off + d) = 0.0 };
-                }
-                unsafe { *(lp as *mut f32).add(bh) = f32::NEG_INFINITY };
+                out_row.fill(0.0);
+                lse_slot[0] = f32::NEG_INFINITY;
             }
-        }
-    });
+        },
+    );
     let _ = ScalarDType::F32;
     Ok(())
 }

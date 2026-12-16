@@ -12,7 +12,8 @@ use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfi
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::{GrpoGroupNormalizer, RlooEstimator};
 use crate::rl::losses::{
-    audio_text_alignment_loss, rvq_multi_codebook_grpo_loss, KlEstimator,
+    audio_text_alignment_loss, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar,
+    rvq_multi_codebook_grpo_loss, KlEstimator,
 };
 use crate::rl::space::{AudioLmRollout, RolloutPrompt};
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
@@ -167,12 +168,16 @@ impl<P: PolicyBackend> AudioLmGrpoTrainer<P> {
                     "AudioLmGrpoTrainer requires SamplePayload::AudioLm samples".to_owned(),
                 )
             })?;
-            let align_pen = audio_text_alignment_loss(
-                &aud.alignment_spans,
-                self.config.min_frames_per_tok,
-                self.config.max_frames_per_tok,
-            );
-            let r = (out.score as f64) - self.config.alignment_penalty_weight * align_pen;
+            let align_pen = ensure_finite_f64(
+                "AudioLmGrpoTrainer::align_pen",
+                audio_text_alignment_loss(
+                    &aud.alignment_spans,
+                    self.config.min_frames_per_tok,
+                    self.config.max_frames_per_tok,
+                ),
+            )?;
+            let raw_score = ensure_finite_scalar("AudioLmGrpoTrainer::reward", out.score)?;
+            let r = (raw_score as f64) - self.config.alignment_penalty_weight * align_pen;
             group_ids.push(s.group_id);
             shaped_rewards.push(r as f32);
             raw_reward_sum += out.score as f64;
@@ -210,7 +215,11 @@ impl<P: PolicyBackend> AudioLmGrpoTrainer<P> {
             let mut grads = Vec::with_capacity(samples.len());
 
             for (i, s) in samples.iter().enumerate() {
-                let aud = s.as_audio_lm().unwrap();
+                let aud = s.as_audio_lm().ok_or_else(|| {
+                    FrameworkError::InvalidConfig(
+                        "AudioLmGrpoTrainer requires SamplePayload::AudioLm samples".to_owned(),
+                    )
+                })?;
                 let (new_text, new_cbs) = unflatten_audio_log_probs(aud, &new_lps[i])?;
                 let (ref_text_opt, ref_cbs_opt) = if let Some(ref_all) = &ref_lps {
                     let (rt, rc) = unflatten_audio_log_probs(aud, &ref_all[i])?;
@@ -251,11 +260,14 @@ impl<P: PolicyBackend> AudioLmGrpoTrainer<P> {
                     *v *= inv_n as f32;
                 }
             }
-            last_grad_norm = self.policy.apply_step(
-                &samples,
-                &grads,
-                self.config.train.learning_rate,
-                self.config.train.max_grad_norm,
+            last_grad_norm = ensure_finite_f64(
+                "AudioLmGrpoTrainer::grad_norm",
+                self.policy.apply_step(
+                    &samples,
+                    &grads,
+                    self.config.train.learning_rate,
+                    self.config.train.max_grad_norm,
+                )?,
             )?;
         }
 
@@ -282,6 +294,7 @@ impl<P: PolicyBackend> AudioLmGrpoTrainer<P> {
         metrics.insert("audio_lm_grpo/mean_duration_sec", mean_duration * inv_n);
         metrics.insert("audio_lm_grpo/mean_codebooks", mean_codebooks * inv_n);
         metrics.insert("train/grad_norm", last_grad_norm);
+        ensure_finite_metrics("AudioLmGrpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

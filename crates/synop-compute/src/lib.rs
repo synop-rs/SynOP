@@ -107,7 +107,8 @@ pub use specialized_ops::{
     triplet_margin_loss_fwd_bwd,
 };
 pub use tensor::{
-    ComputeContext, ComputeError, ComputeResult, DenseTensor, QuantizedTensorQ4_0, ServiceInitMap,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, FiniteGuardPolicy,
+    QuantizedTensorQ4_0, ServiceInitMap,
 };
 pub use rng::{
     Generator, GeneratorArg, GeneratorState, PhiloxSampler, add_gumbel_noise_f64, bernoulli_tensor,

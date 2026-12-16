@@ -765,8 +765,16 @@ impl FullyShardedModel {
         let unsharded_bytes_per_rank: usize = u.params.iter().map(|p| p.padded_numel * bsz).sum();
         let finalized_params: Vec<Vec<DenseTensor>> = params_by_rank
             .into_iter()
-            .map(|row| row.into_iter().map(|o| o.unwrap()).collect())
-            .collect();
+            .map(|row| {
+                row.into_iter()
+                    .map(|o| {
+                        o.ok_or(ComputeError::InvalidArgument(
+                            "FSDP2 unshard missing parameter slot",
+                        ))
+                    })
+                    .collect::<ComputeResult<Vec<_>>>()
+            })
+            .collect::<ComputeResult<Vec<_>>>()?;
 
         Ok(UnshardedUnitHandle {
             params_by_rank: finalized_params,
@@ -1093,8 +1101,16 @@ impl FullyShardedModel {
 
             rs_outputs_by_unit[u_idx] = rs_outputs_per_param
                 .into_iter()
-                .map(|row| row.into_iter().map(|o| o.unwrap()).collect())
-                .collect();
+                .map(|row| {
+                    row.into_iter()
+                        .map(|o| {
+                            o.ok_or(ComputeError::InvalidArgument(
+                                "FSDP2 reduce_scatter missing gradient slot",
+                            ))
+                        })
+                        .collect::<ComputeResult<Vec<_>>>()
+                })
+                .collect::<ComputeResult<Vec<_>>>()?;
         }
 
         // Wait on compute streams for all overlapped ReduceScatters (GPU-side event wait, no host stall!).

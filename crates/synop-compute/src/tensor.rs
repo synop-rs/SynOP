@@ -4,12 +4,14 @@
 //! compiled kernel cache.
 
 use core::any::{Any, TypeId};
+use core::sync::atomic::{AtomicU8, Ordering};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use synop_dtype::{
-    cast_dense_bytes, decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, CustomQuantId, CustomQuantRegistry,
-    QuantBlockRegistry, QuantScheme, RoundingMode, ScalarDType, ScalarElement, StorageFormat,
+    cast_dense_bytes, decode_fp4_e2m1_x2, encode_fp4_e2m1_x2, validate_slice_f32,
+    validate_slice_f64, CustomQuantId, CustomQuantRegistry, NonFiniteError, QuantBlockRegistry,
+    QuantScheme, RoundingMode, ScalarDType, ScalarElement, StorageFormat,
 };
 use synop_hal::{
     CompiledKernel, CopyEndpoint, CpuDevice, CudaBlasService, CudaDevice, CudaFftService,
@@ -20,12 +22,18 @@ use synop_opschema::{LayoutContract, OpSchemaError, TensorMetaSpec, TensorShapeS
 
 use crate::allocator::{CachingAllocator, PooledBuffer};
 
-/// Unified L1 compute error combining schema validation (`synop-opschema`) and hardware (`synop-hal`).
+/// Unified L1 compute error combining schema validation (`synop-opschema`), hardware (`synop-hal`),
+/// and IEEE-754 finite-value invariants (`synop-dtype::NonFiniteError`).
 #[derive(Debug)]
 pub enum ComputeError {
     Schema(OpSchemaError),
     Hal(HalError),
     InvalidArgument(&'static str),
+    NonFinite {
+        op: &'static str,
+        index: usize,
+        kind: NonFiniteError,
+    },
 }
 
 impl From<OpSchemaError> for ComputeError {
@@ -46,6 +54,9 @@ impl core::fmt::Display for ComputeError {
             Self::Schema(e) => write!(f, "schema error: {e}"),
             Self::Hal(e) => write!(f, "hal error: {e:?}"),
             Self::InvalidArgument(msg) => write!(f, "invalid argument: {msg}"),
+            Self::NonFinite { op, index, kind } => {
+                write!(f, "non-finite value in {op} at index {index}: {kind}")
+            }
         }
     }
 }
@@ -53,6 +64,76 @@ impl core::fmt::Display for ComputeError {
 impl std::error::Error for ComputeError {}
 
 pub type ComputeResult<T> = Result<T, ComputeError>;
+
+/// Policy controlling whether numerical ops enforce strict finite-value invariants
+/// (rejecting `NaN` / `±Inf` at guarded boundaries).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FiniteGuardPolicy {
+    /// Reject any `NaN` or `±Inf` values at guarded boundaries (default).
+    #[default]
+    StrictFinite = 0,
+    /// Permit non-finite IEEE-754 values (e.g., masked `-Inf` logits or overflow testing).
+    AllowNonFinite = 1,
+}
+
+impl FiniteGuardPolicy {
+    #[inline]
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::AllowNonFinite,
+            _ => Self::StrictFinite,
+        }
+    }
+}
+
+fn f32_slice_to_ne_bytes(data: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() * 4);
+    for &v in data {
+        out.extend_from_slice(&v.to_ne_bytes());
+    }
+    out
+}
+
+fn f32_vec_from_ne_bytes(bytes: &[u8]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(bytes.len() / 4);
+    for c in bytes.chunks_exact(4) {
+        out.push(f32::from_ne_bytes([c[0], c[1], c[2], c[3]]));
+    }
+    out
+}
+
+fn u16_slice_to_ne_bytes(data: &[u16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() * 2);
+    for &v in data {
+        out.extend_from_slice(&v.to_ne_bytes());
+    }
+    out
+}
+
+fn u16_vec_from_ne_bytes(bytes: &[u8]) -> Vec<u16> {
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for c in bytes.chunks_exact(2) {
+        out.push(u16::from_ne_bytes([c[0], c[1]]));
+    }
+    out
+}
+
+fn u32_slice_to_ne_bytes(data: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() * 4);
+    for &v in data {
+        out.extend_from_slice(&v.to_ne_bytes());
+    }
+    out
+}
+
+fn u32_vec_from_ne_bytes(bytes: &[u8]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(bytes.len() / 4);
+    for c in bytes.chunks_exact(4) {
+        out.push(u32::from_ne_bytes([c[0], c[1], c[2], c[3]]));
+    }
+    out
+}
 
 /// Per-device execution context owning stream, caching block allocator, open `TypeId`-keyed
 /// `ServiceMap` (zero vendor-specific fields!), and unified multi-IR kernel cache.
@@ -67,6 +148,8 @@ pub struct ComputeContext {
     exec: ExecutionContext,
     /// Unified multi-IR compiled kernel cache keyed by `(name, format_tag)` (NVRTC, HIPRTC, MSL, SPIR-V, OOT).
     kernel_cache: RwLock<HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>>,
+    /// Guard policy controlling finite-value enforcement (`StrictFinite` by default).
+    finite_guard: AtomicU8,
 }
 
 /// Builder helper for registering immutable construction-time services on [`ComputeContext`].
@@ -108,6 +191,7 @@ impl ComputeContext {
             allocator,
             exec: ExecutionContext::DEFAULT,
             kernel_cache: RwLock::new(HashMap::new()),
+            finite_guard: AtomicU8::new(FiniteGuardPolicy::StrictFinite as u8),
         }))
     }
 
@@ -205,8 +289,20 @@ impl ComputeContext {
     }
 
     #[inline]
+    pub fn require_cpu_device(&self) -> ComputeResult<&Arc<CpuDevice>> {
+        self.cpu_device()
+            .ok_or(ComputeError::InvalidArgument("expected CPU compute context"))
+    }
+
+    #[inline]
     pub fn cuda_device(&self) -> Option<&Arc<CudaDevice>> {
         self.service_ref::<CudaDevice>()
+    }
+
+    #[inline]
+    pub fn require_cuda_device(&self) -> ComputeResult<&Arc<CudaDevice>> {
+        self.cuda_device()
+            .ok_or(ComputeError::InvalidArgument("expected CUDA compute context"))
     }
 
     #[inline]
@@ -229,6 +325,40 @@ impl ComputeContext {
 
     pub fn exec_ctx(&self) -> ExecutionContext {
         self.exec
+    }
+
+    /// Returns the active [`FiniteGuardPolicy`] for this compute context.
+    #[inline]
+    pub fn finite_guard_policy(&self) -> FiniteGuardPolicy {
+        FiniteGuardPolicy::from_u8(self.finite_guard.load(Ordering::Relaxed))
+    }
+
+    /// Updates the [`FiniteGuardPolicy`] for this compute context.
+    #[inline]
+    pub fn set_finite_guard_policy(&self, policy: FiniteGuardPolicy) {
+        self.finite_guard.store(policy as u8, Ordering::Relaxed);
+    }
+
+    /// Builder-style setter configuring [`FiniteGuardPolicy`] on an `Arc<ComputeContext>`.
+    #[inline]
+    pub fn with_finite_guard(self: Arc<Self>, policy: FiniteGuardPolicy) -> Arc<Self> {
+        self.set_finite_guard_policy(policy);
+        self
+    }
+
+    /// Validates that a scalar `f32` value is finite when [`FiniteGuardPolicy::StrictFinite`] is active.
+    #[inline]
+    pub fn assert_finite_f32_if_strict(&self, value: f32, op: &'static str) -> ComputeResult<()> {
+        if self.finite_guard_policy() == FiniteGuardPolicy::StrictFinite {
+            if let Some(kind) = NonFiniteError::classify_f32(value) {
+                return Err(ComputeError::NonFinite {
+                    op,
+                    index: 0,
+                    kind,
+                });
+            }
+        }
+        Ok(())
     }
 
     pub fn synchronize(&self) -> ComputeResult<()> {
@@ -495,12 +625,12 @@ impl DenseTensor {
     ) -> ComputeResult<Self> {
         let mut t = Self::from_raw_bytes(ctx, dims, format, bytes)?;
         if !scales.is_empty() {
-            let sbytes_len = scales.len() * 4;
+            let src_b = f32_slice_to_ne_bytes(scales);
+            let sbytes_len = src_b.len();
             let sbuf = ctx.allocator().allocate(sbytes_len, 256)?;
-            let src_b = unsafe { std::slice::from_raw_parts(scales.as_ptr() as *const u8, sbytes_len) };
             ctx.device().copy_async(
                 ctx.stream().as_ref(),
-                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::host_slice(&src_b, false),
                 CopyEndpoint::device_buf(sbuf.inner_buf(), 0),
                 sbytes_len,
             )?;
@@ -534,20 +664,19 @@ impl DenseTensor {
         let Some(ref sbuf) = self.quant_scales else {
             return Ok(Vec::new());
         };
-        let n = self.quant_scale_count;
-        let mut out = vec![0.0f32; n];
-        let byte_len = n * 4;
-        if byte_len > 0 {
-            let dst = unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
-            ctx.device().copy_async(
-                ctx.stream().as_ref(),
-                CopyEndpoint::device_buf(sbuf.inner_buf(), 0),
-                CopyEndpoint::host_slice_mut(dst, false),
-                byte_len,
-            )?;
-            ctx.synchronize()?;
+        let byte_len = self.quant_scale_count * 4;
+        if byte_len == 0 {
+            return Ok(Vec::new());
         }
-        Ok(out)
+        let mut raw = vec![0u8; byte_len];
+        ctx.device().copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::device_buf(sbuf.inner_buf(), 0),
+            CopyEndpoint::host_slice_mut(&mut raw, false),
+            byte_len,
+        )?;
+        ctx.synchronize()?;
+        Ok(f32_vec_from_ne_bytes(&raw))
     }
 
     /// Transfers this tensor (any [`StorageFormat`], including split quant scales) across ANY two devices.
@@ -557,12 +686,12 @@ impl DenseTensor {
         let mut dst = Self::from_raw_bytes(dst_ctx, &dims_v, self.format, &raw)?;
         if self.quant_scales.is_some() && self.quant_scale_count > 0 {
             let scales = self.quant_scales_to_vec(src_ctx)?;
-            let sbytes_len = scales.len() * 4;
+            let src_b = f32_slice_to_ne_bytes(&scales);
+            let sbytes_len = src_b.len();
             let sbuf = dst_ctx.allocator().allocate(sbytes_len, 256)?;
-            let src_b = unsafe { std::slice::from_raw_parts(scales.as_ptr() as *const u8, sbytes_len) };
             dst_ctx.device().copy_async(
                 dst_ctx.stream().as_ref(),
-                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::host_slice(&src_b, false),
                 CopyEndpoint::device_buf(sbuf.inner_buf(), 0),
                 sbytes_len,
             )?;
@@ -607,12 +736,12 @@ impl DenseTensor {
         let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
         let mut out = Self::from_raw_bytes(ctx, &dims_v, StorageFormat::BlockQuantized(scheme), &qbuf)?;
         if s_len > 0 {
-            let sbytes_len = s_len * 4;
+            let src_b = f32_slice_to_ne_bytes(&sbuf_host);
+            let sbytes_len = src_b.len();
             let dev_s = ctx.allocator().allocate(sbytes_len, 256)?;
-            let src_b = unsafe { std::slice::from_raw_parts(sbuf_host.as_ptr() as *const u8, sbytes_len) };
             ctx.device().copy_async(
                 ctx.stream().as_ref(),
-                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::host_slice(&src_b, false),
                 CopyEndpoint::device_buf(dev_s.inner_buf(), 0),
                 sbytes_len,
             )?;
@@ -663,12 +792,12 @@ impl DenseTensor {
         let dims_v: Vec<i64> = self.dims()[..self.rank()].iter().map(|&d| d as i64).collect();
         let mut out = Self::from_raw_bytes(ctx, &dims_v, StorageFormat::CustomQuant(id), &qbuf)?;
         if s_len > 0 {
-            let sbytes_len = s_len * 4;
+            let src_b = f32_slice_to_ne_bytes(&sbuf_host);
+            let sbytes_len = src_b.len();
             let dev_s = ctx.allocator().allocate(sbytes_len, 256)?;
-            let src_b = unsafe { std::slice::from_raw_parts(sbuf_host.as_ptr() as *const u8, sbytes_len) };
             ctx.device().copy_async(
                 ctx.stream().as_ref(),
-                CopyEndpoint::host_slice(src_b, false),
+                CopyEndpoint::host_slice(&src_b, false),
                 CopyEndpoint::device_buf(dev_s.inner_buf(), 0),
                 sbytes_len,
             )?;
@@ -749,11 +878,10 @@ impl DenseTensor {
         }
         let byte_len = data.len() * 4;
         if byte_len > 0 {
-            let src_bytes =
-                unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, byte_len) };
+            let src_bytes = f32_slice_to_ne_bytes(data);
             ctx.device().copy_async(
                 ctx.stream().as_ref(),
-                CopyEndpoint::host_slice(src_bytes, false),
+                CopyEndpoint::host_slice(&src_bytes, false),
                 CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
                 byte_len,
             )?;
@@ -764,24 +892,74 @@ impl DenseTensor {
         Ok(t)
     }
 
+    /// Constructs a dense `F32` tensor after verifying every element is finite (no `NaN` or `±Inf`).
+    pub fn from_f32_slice_finite(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        data: &[f32],
+    ) -> ComputeResult<Self> {
+        validate_slice_f32(data).map_err(|(index, kind)| ComputeError::NonFinite {
+            op: "DenseTensor::from_f32_slice_finite",
+            index,
+            kind,
+        })?;
+        Self::from_f32_slice(ctx, dims, data)
+    }
+
+    /// Validates that all host-accessible `F32` / `F64` elements of this tensor are finite
+    /// (`!is_nan() && !is_infinite()`), returning `Err(ComputeError::NonFinite { op, index, kind })`
+    /// on the first offending element.
+    pub fn assert_finite(&self, op: &'static str) -> ComputeResult<()> {
+        match self.format {
+            StorageFormat::Dense(ScalarDType::F32) => {
+                if let Ok(vals) = self.as_host_f32() {
+                    validate_slice_f32(vals)
+                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })?;
+                }
+            }
+            StorageFormat::Dense(ScalarDType::F64) => {
+                if let Ok(bytes) = self.as_host_bytes() {
+                    let mut vals = Vec::with_capacity(self.numel);
+                    for c in bytes.chunks_exact(8) {
+                        vals.push(f64::from_ne_bytes([
+                            c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+                        ]));
+                    }
+                    validate_slice_f64(&vals)
+                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Runs [`Self::assert_finite`] only when `ctx.finite_guard_policy() == FiniteGuardPolicy::StrictFinite`.
+    #[inline]
+    pub fn assert_finite_if_strict(&self, ctx: &ComputeContext, op: &'static str) -> ComputeResult<()> {
+        if ctx.finite_guard_policy() == FiniteGuardPolicy::StrictFinite {
+            self.assert_finite(op)?;
+        }
+        Ok(())
+    }
+
     pub fn to_f32_vec(&self, ctx: &ComputeContext) -> ComputeResult<Vec<f32>> {
         if self.dtype != ScalarDType::F32 {
             return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::F32"));
         }
-        let mut out = vec![0.0f32; self.numel];
         let byte_len = self.numel * 4;
-        if byte_len > 0 {
-            let dst_bytes =
-                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
-            ctx.device().copy_async(
-                ctx.stream().as_ref(),
-                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
-                CopyEndpoint::host_slice_mut(dst_bytes, false),
-                byte_len,
-            )?;
-            ctx.synchronize()?;
+        if byte_len == 0 {
+            return Ok(Vec::new());
         }
-        Ok(out)
+        let mut raw = vec![0u8; byte_len];
+        ctx.device().copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+            CopyEndpoint::host_slice_mut(&mut raw, false),
+            byte_len,
+        )?;
+        ctx.synchronize()?;
+        Ok(f32_vec_from_ne_bytes(&raw))
     }
 
     pub fn zeros_f32(ctx: &ComputeContext, dims: &[i64]) -> ComputeResult<Self> {
@@ -803,11 +981,10 @@ impl DenseTensor {
         }
         let byte_len = data.len() * 2;
         if byte_len > 0 {
-            let src_bytes =
-                unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, byte_len) };
+            let src_bytes = u16_slice_to_ne_bytes(data);
             ctx.device().copy_async(
                 ctx.stream().as_ref(),
-                CopyEndpoint::host_slice(src_bytes, false),
+                CopyEndpoint::host_slice(&src_bytes, false),
                 CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
                 byte_len,
             )?;
@@ -822,20 +999,19 @@ impl DenseTensor {
         if self.dtype != ScalarDType::BF16 {
             return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::BF16"));
         }
-        let mut out = vec![0u16; self.numel];
         let byte_len = self.numel * 2;
-        if byte_len > 0 {
-            let dst_bytes =
-                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
-            ctx.device().copy_async(
-                ctx.stream().as_ref(),
-                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
-                CopyEndpoint::host_slice_mut(dst_bytes, false),
-                byte_len,
-            )?;
-            ctx.synchronize()?;
+        if byte_len == 0 {
+            return Ok(Vec::new());
         }
-        Ok(out)
+        let mut raw = vec![0u8; byte_len];
+        ctx.device().copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+            CopyEndpoint::host_slice_mut(&mut raw, false),
+            byte_len,
+        )?;
+        ctx.synchronize()?;
+        Ok(u16_vec_from_ne_bytes(&raw))
     }
 
     pub fn from_u32_slice(ctx: &ComputeContext, dims: &[i64], data: &[u32]) -> ComputeResult<Self> {
@@ -847,11 +1023,10 @@ impl DenseTensor {
         }
         let byte_len = data.len() * 4;
         if byte_len > 0 {
-            let src_bytes =
-                unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, byte_len) };
+            let src_bytes = u32_slice_to_ne_bytes(data);
             ctx.device().copy_async(
                 ctx.stream().as_ref(),
-                CopyEndpoint::host_slice(src_bytes, false),
+                CopyEndpoint::host_slice(&src_bytes, false),
                 CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
                 byte_len,
             )?;
@@ -866,20 +1041,19 @@ impl DenseTensor {
         if self.dtype != ScalarDType::U32 {
             return Err(ComputeError::InvalidArgument("tensor is not ScalarDType::U32"));
         }
-        let mut out = vec![0u32; self.numel];
         let byte_len = self.numel * 4;
-        if byte_len > 0 {
-            let dst_bytes =
-                unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, byte_len) };
-            ctx.device().copy_async(
-                ctx.stream().as_ref(),
-                CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
-                CopyEndpoint::host_slice_mut(dst_bytes, false),
-                byte_len,
-            )?;
-            ctx.synchronize()?;
+        if byte_len == 0 {
+            return Ok(Vec::new());
         }
-        Ok(out)
+        let mut raw = vec![0u8; byte_len];
+        ctx.device().copy_async(
+            ctx.stream().as_ref(),
+            CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+            CopyEndpoint::host_slice_mut(&mut raw, false),
+            byte_len,
+        )?;
+        ctx.synchronize()?;
+        Ok(u32_vec_from_ne_bytes(&raw))
     }
 
     /// Zero-copy view reshape sharing the exact underlying `Arc<PooledBuffer>`.
@@ -955,10 +1129,29 @@ impl DenseTensor {
 
     pub(crate) fn as_host_bytes_mut(&mut self) -> ComputeResult<&mut [u8]> {
         let len = self.byte_len;
-        let ptr = self.storage.raw_ptr() as *mut u8;
-        if self.storage.as_host_slice().is_none() {
-            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        let host_len = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?
+            .len();
+        if host_len < len {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer shorter than tensor byte_len",
+            ));
         }
+        if len == 0 {
+            return Ok(&mut []);
+        }
+        let ptr = self.storage.raw_ptr() as *mut u8;
+        if ptr.is_null() {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer returned null pointer for non-empty tensor",
+            ));
+        }
+        // SAFETY: `self.storage.as_host_slice()` verified the underlying CPU/UMA buffer is valid
+        // host memory of at least `len` bytes, `ptr` is non-null, and `as_host_bytes_mut` is
+        // crate-internal to kernels holding exclusive `&mut DenseTensor` write access for the
+        // lifetime of the returned borrow.
         Ok(unsafe { std::slice::from_raw_parts_mut(ptr, len) })
     }
 
@@ -1007,22 +1200,63 @@ impl DenseTensor {
             .storage
             .as_host_slice()
             .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
-        // SAFETY: `CachingAllocator` guarantees >= 256B alignment and exact `numel * 4` bytes.
-        Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const f32, self.numel) })
+        let expected_bytes = self
+            .numel
+            .checked_mul(core::mem::size_of::<f32>())
+            .ok_or(ComputeError::InvalidArgument("f32 byte length overflow"))?;
+        if bytes.len() < expected_bytes || bytes.len() % core::mem::size_of::<f32>() != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer byte length invalid for f32 slice",
+            ));
+        }
+        if self.numel == 0 {
+            return Ok(&[]);
+        }
+        let ptr = bytes.as_ptr();
+        if ptr.align_offset(core::mem::align_of::<f32>()) != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer is not 4-byte aligned for f32 slice",
+            ));
+        }
+        // SAFETY: `ptr` comes from a live `&[u8]` slice of at least `self.numel * 4` initialized
+        // bytes, `ptr` is verified 4-byte aligned (`align_offset == 0`), `bytes.len() % 4 == 0`,
+        // and all bit patterns are valid `f32` values.
+        Ok(unsafe { std::slice::from_raw_parts(ptr as *const f32, self.numel) })
     }
 
-    /// Direct zero-copy `&mut [f32]` host view for uniquely owned CPU/UMA output tensors.
+    /// Direct zero-copy `&mut [f32]` host view for CPU/UMA output/in-place tensors.
     pub(crate) fn as_host_f32_mut(&mut self) -> ComputeResult<&mut [f32]> {
         if self.dtype != ScalarDType::F32 {
             return Err(ComputeError::InvalidArgument("expected F32 tensor"));
         }
         let numel = self.numel;
-        let ptr = self.storage.raw_ptr() as *mut f32;
-        if self.storage.as_host_slice().is_none() {
-            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        let expected_bytes = numel
+            .checked_mul(core::mem::size_of::<f32>())
+            .ok_or(ComputeError::InvalidArgument("f32 byte length overflow"))?;
+        let host_len = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?
+            .len();
+        if host_len < expected_bytes || host_len % core::mem::size_of::<f32>() != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer byte length invalid for mutable f32 slice",
+            ));
         }
-        // SAFETY: freshly allocated output tensor is uniquely written by the kernel.
-        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, numel) })
+        if numel == 0 {
+            return Ok(&mut []);
+        }
+        let ptr = self.storage.raw_ptr() as *mut u8;
+        if ptr.is_null() || ptr.align_offset(core::mem::align_of::<f32>()) != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer pointer is null or not 4-byte aligned for mutable f32 slice",
+            ));
+        }
+        // SAFETY: `self.storage.as_host_slice()` verified valid host memory of at least
+        // `numel * 4` bytes with `host_len % 4 == 0`, `ptr` is non-null and 4-byte aligned,
+        // every bit pattern is valid `f32`, and crate-internal callers hold `&mut DenseTensor`
+        // without concurrent readers during the kernel execution.
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr as *mut f32, numel) })
     }
 
     pub fn as_host_u16(&self) -> ComputeResult<&[u16]> {
@@ -1033,7 +1267,28 @@ impl DenseTensor {
             .storage
             .as_host_slice()
             .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
-        Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u16, self.numel) })
+        let expected_bytes = self
+            .numel
+            .checked_mul(core::mem::size_of::<u16>())
+            .ok_or(ComputeError::InvalidArgument("u16 byte length overflow"))?;
+        if bytes.len() < expected_bytes || bytes.len() % core::mem::size_of::<u16>() != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer byte length invalid for u16 slice",
+            ));
+        }
+        if self.numel == 0 {
+            return Ok(&[]);
+        }
+        let ptr = bytes.as_ptr();
+        if ptr.align_offset(core::mem::align_of::<u16>()) != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer is not 2-byte aligned for u16 slice",
+            ));
+        }
+        // SAFETY: `ptr` comes from a live `&[u8]` slice of at least `self.numel * 2` initialized
+        // bytes, `ptr` is verified 2-byte aligned (`align_offset == 0`), `bytes.len() % 2 == 0`,
+        // and all bit patterns are valid `u16` values.
+        Ok(unsafe { std::slice::from_raw_parts(ptr as *const u16, self.numel) })
     }
 
     pub(crate) fn as_host_u16_mut(&mut self) -> ComputeResult<&mut [u16]> {
@@ -1041,11 +1296,33 @@ impl DenseTensor {
             return Err(ComputeError::InvalidArgument("expected BF16 tensor"));
         }
         let numel = self.numel;
-        let ptr = self.storage.raw_ptr() as *mut u16;
-        if self.storage.as_host_slice().is_none() {
-            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        let expected_bytes = numel
+            .checked_mul(core::mem::size_of::<u16>())
+            .ok_or(ComputeError::InvalidArgument("u16 byte length overflow"))?;
+        let host_len = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?
+            .len();
+        if host_len < expected_bytes || host_len % core::mem::size_of::<u16>() != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer byte length invalid for mutable u16 slice",
+            ));
         }
-        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, numel) })
+        if numel == 0 {
+            return Ok(&mut []);
+        }
+        let ptr = self.storage.raw_ptr() as *mut u8;
+        if ptr.is_null() || ptr.align_offset(core::mem::align_of::<u16>()) != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer pointer is null or not 2-byte aligned for mutable u16 slice",
+            ));
+        }
+        // SAFETY: `self.storage.as_host_slice()` verified valid host memory of at least
+        // `numel * 2` bytes with `host_len % 2 == 0`, `ptr` is non-null and 2-byte aligned,
+        // every bit pattern is valid `u16`, and crate-internal callers hold `&mut DenseTensor`
+        // without concurrent readers during the kernel execution.
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr as *mut u16, numel) })
     }
 
     pub fn as_host_u32(&self) -> ComputeResult<&[u32]> {
@@ -1056,7 +1333,28 @@ impl DenseTensor {
             .storage
             .as_host_slice()
             .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?;
-        Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u32, self.numel) })
+        let expected_bytes = self
+            .numel
+            .checked_mul(core::mem::size_of::<u32>())
+            .ok_or(ComputeError::InvalidArgument("u32 byte length overflow"))?;
+        if bytes.len() < expected_bytes || bytes.len() % core::mem::size_of::<u32>() != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer byte length invalid for u32 slice",
+            ));
+        }
+        if self.numel == 0 {
+            return Ok(&[]);
+        }
+        let ptr = bytes.as_ptr();
+        if ptr.align_offset(core::mem::align_of::<u32>()) != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer is not 4-byte aligned for u32 slice",
+            ));
+        }
+        // SAFETY: `ptr` comes from a live `&[u8]` slice of at least `self.numel * 4` initialized
+        // bytes, `ptr` is verified 4-byte aligned (`align_offset == 0`), `bytes.len() % 4 == 0`,
+        // and all bit patterns are valid `u32` values.
+        Ok(unsafe { std::slice::from_raw_parts(ptr as *const u32, self.numel) })
     }
 
     pub(crate) fn as_host_u32_mut(&mut self) -> ComputeResult<&mut [u32]> {
@@ -1064,11 +1362,33 @@ impl DenseTensor {
             return Err(ComputeError::InvalidArgument("expected U32 tensor"));
         }
         let numel = self.numel;
-        let ptr = self.storage.raw_ptr() as *mut u32;
-        if self.storage.as_host_slice().is_none() {
-            return Err(ComputeError::InvalidArgument("tensor buffer is not host-accessible"));
+        let expected_bytes = numel
+            .checked_mul(core::mem::size_of::<u32>())
+            .ok_or(ComputeError::InvalidArgument("u32 byte length overflow"))?;
+        let host_len = self
+            .storage
+            .as_host_slice()
+            .ok_or(ComputeError::InvalidArgument("tensor buffer is not host-accessible"))?
+            .len();
+        if host_len < expected_bytes || host_len % core::mem::size_of::<u32>() != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer byte length invalid for mutable u32 slice",
+            ));
         }
-        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, numel) })
+        if numel == 0 {
+            return Ok(&mut []);
+        }
+        let ptr = self.storage.raw_ptr() as *mut u8;
+        if ptr.is_null() || ptr.align_offset(core::mem::align_of::<u32>()) != 0 {
+            return Err(ComputeError::InvalidArgument(
+                "host buffer pointer is null or not 4-byte aligned for mutable u32 slice",
+            ));
+        }
+        // SAFETY: `self.storage.as_host_slice()` verified valid host memory of at least
+        // `numel * 4` bytes with `host_len % 4 == 0`, `ptr` is non-null and 4-byte aligned,
+        // every bit pattern is valid `u32`, and crate-internal callers hold `&mut DenseTensor`
+        // without concurrent readers during the kernel execution.
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr as *mut u32, numel) })
     }
 }
 

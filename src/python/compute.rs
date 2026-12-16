@@ -2799,6 +2799,14 @@ fn py_parallel_sum_squares(values: Vec<f32>, min_chunk: usize) -> PyResult<f64> 
     Ok(0.5 * (v1 + v2))
 }
 
+#[pyfunction(name = "assert_finite")]
+#[pyo3(signature = (t, op_name="assert_finite"))]
+fn py_assert_finite(t: &PyTensor, op_name: &str) -> PyResult<()> {
+    t.inner.assert_finite("assert_finite").map_err(|e| {
+        PyRuntimeError::new_err(format!("synop-compute error ({op_name}): {e:?}"))
+    })
+}
+
 #[pyfunction(name = "compute_kernel_catalog")]
 fn py_compute_kernel_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
@@ -2826,6 +2834,7 @@ fn py_compute_kernel_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict
         synop_compute::DomainRoute,
         synop_compute::DynamicLibFlashAttnPort,
         synop_compute::ExternalFlashAttnCFn,
+        synop_compute::tensor::FiniteGuardPolicy,
         synop_compute::FlashAttnTileConfig,
         synop_compute::GeneratorState,
         synop_compute::PhiloxSampler,
@@ -3038,6 +3047,7 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(py_ball_query_gpu, &m)?)?;
     m.add_function(wrap_pyfunction!(py_scatter_sum_gpu, &m)?)?;
     m.add_function(wrap_pyfunction!(py_parallel_sum_squares, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_assert_finite, &m)?)?;
     m.add_function(wrap_pyfunction!(py_compute_kernel_catalog, &m)?)?;
 
     for (alias, raw) in [

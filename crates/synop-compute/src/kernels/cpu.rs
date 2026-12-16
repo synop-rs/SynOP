@@ -1,6 +1,8 @@
 //! Multi-core CPU compute kernels powered by `synop-hal`'s `CpuWorkStealingPool` (`044`)
 //! and AVX2+FMA BLIS 6×16 GEMM (`048`).
 
+#![forbid(unsafe_code)]
+
 use synop_hal::CpuDevice;
 
 use crate::tensor::{ComputeError, ComputeResult, DenseTensor};
@@ -20,14 +22,18 @@ pub fn cpu_rmsnorm_f32(
     let xs = x.as_host_f32()?;
     let ws = weight.as_host_f32()?;
     let ys = out.as_host_f32_mut()?;
-    let y_ptr = ys.as_mut_ptr() as usize;
-    let rstd_ptr = match rstd_out {
-        Some(rt) => rt.as_host_f32_mut()?.as_mut_ptr() as usize,
-        None => 0usize,
+    let rstd_s = match rstd_out {
+        Some(rt) => Some(&mut rt.as_host_f32_mut()?[..rows]),
+        None => None,
     };
 
-    cpu.pool().parallel_for(rows, 8, move |r0, r1| {
-        for r in r0..r1 {
+    cpu.pool().parallel_for_opt_2_chunks_mut(
+        &mut ys[..rows * hidden],
+        hidden,
+        rstd_s,
+        1,
+        8,
+        |r, out_row, rstd_slot| {
             let base = r * hidden;
             let row = &xs[base..base + hidden];
             let mut ss = 0.0f32;
@@ -35,16 +41,14 @@ pub fn cpu_rmsnorm_f32(
                 ss += v * v;
             }
             let inv = 1.0f32 / (ss / (hidden as f32) + eps).sqrt();
-            if rstd_ptr != 0 {
-                unsafe { *(rstd_ptr as *mut f32).add(r) = inv };
+            if let Some(rs) = rstd_slot {
+                rs[0] = inv;
             }
-            let out_row =
-                unsafe { core::slice::from_raw_parts_mut((y_ptr as *mut f32).add(base), hidden) };
             for j in 0..hidden {
                 out_row[j] = row[j] * inv * ws[j];
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -65,14 +69,12 @@ pub fn cpu_rope_f32(
     let total_vecs = b * h * s;
     let xs = x.as_host_f32()?;
     let ys = out.as_host_f32_mut()?;
-    let y_ptr = ys.as_mut_ptr() as usize;
 
-    cpu.pool().parallel_for(total_vecs, 16, move |v0, v1| {
-        for v in v0..v1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..total_vecs * d], d, 16, |v, dst| {
             let pos = (v % s) + pos_offset;
             let base = v * d;
             let src = &xs[base..base + d];
-            let dst = unsafe { core::slice::from_raw_parts_mut((y_ptr as *mut f32).add(base), d) };
             for i in 0..half {
                 let freq = 1.0f32 / theta.powf((2 * i) as f32 / (d as f32));
                 let angle = (pos as f32) * freq;
@@ -82,8 +84,7 @@ pub fn cpu_rope_f32(
                 dst[i] = x0 * cs - x1 * sn;
                 dst[i + half] = x0 * sn + x1 * cs;
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -97,19 +98,20 @@ pub fn cpu_softmax_f32(
     let rows = x.numel() / cols;
     let xs = x.as_host_f32()?;
     let ys = out.as_host_f32_mut()?;
-    let y_ptr = ys.as_mut_ptr() as usize;
 
-    cpu.pool().parallel_for(rows, 8, move |r0, r1| {
-        for r in r0..r1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..rows * cols], cols, 8, |r, dst| {
             let base = r * cols;
             let row = &xs[base..base + cols];
-            let dst =
-                unsafe { core::slice::from_raw_parts_mut((y_ptr as *mut f32).add(base), cols) };
             let mut max_v = f32::NEG_INFINITY;
             for &v in row {
                 if v > max_v {
                     max_v = v;
                 }
+            }
+            if max_v == f32::NEG_INFINITY {
+                dst.fill(0.0);
+                return;
             }
             let mut sum = 0.0f32;
             for j in 0..cols {
@@ -117,12 +119,15 @@ pub fn cpu_softmax_f32(
                 dst[j] = e;
                 sum += e;
             }
-            let inv = 1.0f32 / sum;
-            for j in 0..cols {
-                dst[j] *= inv;
+            if sum > 0.0 && sum.is_finite() {
+                let inv = 1.0f32 / sum;
+                for j in 0..cols {
+                    dst[j] *= inv;
+                }
+            } else {
+                dst.fill(0.0);
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -137,16 +142,15 @@ pub fn cpu_swiglu_f32(
     let gs = gate.as_host_f32()?;
     let us = up.as_host_f32()?;
     let ys = out.as_host_f32_mut()?;
-    let y_ptr = ys.as_mut_ptr() as usize;
 
-    cpu.pool().parallel_for(n, 2048, move |i0, i1| {
-        let dst = unsafe { core::slice::from_raw_parts_mut((y_ptr as *mut f32).add(i0), i1 - i0) };
-        for k in 0..(i1 - i0) {
-            let g = gs[i0 + k];
-            let silu = g / (1.0f32 + (-g).exp());
-            dst[k] = silu * us[i0 + k];
-        }
-    });
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ys[..n], 2048, |i0, dst| {
+            for (k, slot) in dst.iter_mut().enumerate() {
+                let g = gs[i0 + k];
+                let silu = g / (1.0f32 + (-g).exp());
+                *slot = silu * us[i0 + k];
+            }
+        });
     Ok(())
 }
 
@@ -161,14 +165,13 @@ pub fn cpu_add_f32(
     let a_s = a.as_host_f32()?;
     let b_s = b.as_host_f32()?;
     let ys = out.as_host_f32_mut()?;
-    let y_ptr = ys.as_mut_ptr() as usize;
 
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        let dst = unsafe { core::slice::from_raw_parts_mut((y_ptr as *mut f32).add(i0), i1 - i0) };
-        for k in 0..(i1 - i0) {
-            dst[k] = a_s[i0 + k] + b_s[i0 + k];
-        }
-    });
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ys[..n], 4096, |i0, dst| {
+            for (k, slot) in dst.iter_mut().enumerate() {
+                *slot = a_s[i0 + k] + b_s[i0 + k];
+            }
+        });
     Ok(())
 }
 
@@ -247,16 +250,19 @@ pub fn cpu_flash_sdpa_f32_strided(
     let ks = k.as_host_f32()?;
     let vs = v.as_host_f32()?;
     let os = out.as_host_f32_mut()?;
-    let o_ptr = os.as_mut_ptr() as usize;
-    let lse_ptr = match lse_out {
-        Some(lt) => lt.as_host_f32_mut()?.as_mut_ptr() as usize,
-        None => 0usize,
+    let total_rows = b * h_q * s_q;
+    let lse_s = match lse_out {
+        Some(lt) => Some(&mut lt.as_host_f32_mut()?[..total_rows]),
+        None => None,
     };
 
-    let total_rows = b * h_q * s_q;
-    cpu.pool().parallel_for(total_rows, 8, move |r0, r1| {
-        let mut acc = vec![0.0f32; d];
-        for r in r0..r1 {
+    cpu.pool().parallel_for_opt_2_chunks_mut(
+        &mut os[..total_rows * d],
+        d,
+        lse_s,
+        1,
+        8,
+        |r, out_row, lse_slot| {
             let qi = r % s_q;
             let bh = r / s_q;
             let hq = bh % h_q;
@@ -275,7 +281,7 @@ pub fn cpu_flash_sdpa_f32_strided(
 
             let mut m_i = f32::NEG_INFINITY;
             let mut l_i = 0.0f32;
-            acc.fill(0.0f32);
+            out_row.fill(0.0f32);
 
             for kj in 0..max_kv {
                 let k_row = &ks[kv_head_base + kj * d..kv_head_base + (kj + 1) * d];
@@ -284,6 +290,9 @@ pub fn cpu_flash_sdpa_f32_strided(
                     dot += q_row[x] * k_row[x];
                 }
                 let score = dot * scale;
+                if score == f32::NEG_INFINITY {
+                    continue;
+                }
                 let m_new = m_i.max(score);
                 let alpha = if m_i.is_finite() {
                     (m_i - m_new).exp()
@@ -293,28 +302,28 @@ pub fn cpu_flash_sdpa_f32_strided(
                 let p = (score - m_new).exp();
                 let v_row = &vs[kv_head_base + kj * d..kv_head_base + (kj + 1) * d];
                 for x in 0..d {
-                    acc[x] = acc[x] * alpha + p * v_row[x];
+                    out_row[x] = out_row[x] * alpha + p * v_row[x];
                 }
                 l_i = l_i * alpha + p;
                 m_i = m_new;
             }
 
-            let inv_l = if l_i > 0.0 { 1.0f32 / l_i } else { 0.0f32 };
-            let out_row =
-                unsafe { core::slice::from_raw_parts_mut((o_ptr as *mut f32).add(q_base), d) };
-            for x in 0..d {
-                out_row[x] = acc[x] * inv_l;
+            if l_i > 0.0 && l_i.is_finite() {
+                let inv_l = 1.0f32 / l_i;
+                for v in out_row.iter_mut() {
+                    *v *= inv_l;
+                }
+                if let Some(ls) = lse_slot {
+                    ls[0] = m_i + l_i.ln();
+                }
+            } else {
+                out_row.fill(0.0f32);
+                if let Some(ls) = lse_slot {
+                    ls[0] = f32::NEG_INFINITY;
+                }
             }
-            if lse_ptr != 0 {
-                let lse = if l_i > 0.0 {
-                    m_i + l_i.ln()
-                } else {
-                    f32::NEG_INFINITY
-                };
-                unsafe { *(lse_ptr as *mut f32).add(r) = lse };
-            }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -329,30 +338,52 @@ pub fn cpu_transpose_12_f32(
     let (b, d1, d2, d3) = (d[0], d[1], d[2], d[3]);
     let xs = x.as_host_f32()?;
     let ys = out.as_host_f32_mut()?;
-    let y_ptr = ys.as_mut_ptr() as usize;
     let total = b * d1 * d2;
-    cpu.pool().parallel_for(total, 16, move |i0, i1| {
-        for idx in i0..i1 {
-            let j2 = idx % d2;
-            let t = idx / d2;
-            let j1 = t % d1;
-            let bi = t / d1;
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..total * d3], d3, 16, |out_idx, dst_chunk| {
+            let j1 = out_idx % d1;
+            let t = out_idx / d1;
+            let j2 = t % d2;
+            let bi = t / d2;
             let src_off = ((bi * d1 + j1) * d2 + j2) * d3;
-            let dst_off = ((bi * d2 + j2) * d1 + j1) * d3;
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    xs.as_ptr().add(src_off),
-                    (y_ptr as *mut f32).add(dst_off),
-                    d3,
-                );
-            }
-        }
-    });
+            dst_chunk.copy_from_slice(&xs[src_off..src_off + d3]);
+        });
     Ok(())
 }
 
+#[inline]
+fn convert_f32_to_bf16_slice(cpu: &CpuDevice, src: &[f32], dst: &mut [u16]) {
+    let n = src.len().min(dst.len());
+    if n >= 8192 {
+        cpu.pool().parallel_for_slice_mut(&mut dst[..n], 4096, |i0, out| {
+            for (k, slot) in out.iter_mut().enumerate() {
+                *slot = synop_dtype::BF16::from_f32_const(src[i0 + k]).to_bits();
+            }
+        });
+    } else {
+        for (s, d) in src[..n].iter().zip(dst[..n].iter_mut()) {
+            *d = synop_dtype::BF16::from_f32_const(*s).to_bits();
+        }
+    }
+}
 
-/// AVX2+F16C-accelerated F32 -> BF16 cast via `CpuDevice::vtable()`.
+#[inline]
+fn convert_bf16_to_f32_slice(cpu: &CpuDevice, src: &[u16], dst: &mut [f32]) {
+    let n = src.len().min(dst.len());
+    if n >= 8192 {
+        cpu.pool().parallel_for_slice_mut(&mut dst[..n], 4096, |i0, out| {
+            for (k, slot) in out.iter_mut().enumerate() {
+                *slot = synop_dtype::BF16::from_bits(src[i0 + k]).to_f32_const();
+            }
+        });
+    } else {
+        for (s, d) in src[..n].iter().zip(dst[..n].iter_mut()) {
+            *d = synop_dtype::BF16::from_bits(*s).to_f32_const();
+        }
+    }
+}
+
+/// Safe parallel F32 -> BF16 RNE cast (branchless auto-vectorized AVX2 via `synop_dtype::BF16`).
 pub fn cpu_cast_f32_to_bf16(
     cpu: &CpuDevice,
     src: &DenseTensor,
@@ -360,11 +391,11 @@ pub fn cpu_cast_f32_to_bf16(
 ) -> ComputeResult<()> {
     let s = src.as_host_f32()?;
     let d = dst.as_host_u16_mut()?;
-    unsafe { (cpu.vtable().f32_to_bf16_slice)(s.as_ptr(), d.as_mut_ptr(), s.len()) };
+    convert_f32_to_bf16_slice(cpu, s, d);
     Ok(())
 }
 
-/// AVX2-accelerated BF16 -> F32 cast via `CpuDevice::vtable()`.
+/// Safe parallel BF16 -> F32 cast (branchless auto-vectorized AVX2 via `synop_dtype::BF16`).
 pub fn cpu_cast_bf16_to_f32(
     cpu: &CpuDevice,
     src: &DenseTensor,
@@ -372,7 +403,7 @@ pub fn cpu_cast_bf16_to_f32(
 ) -> ComputeResult<()> {
     let s = src.as_host_u16()?;
     let d = dst.as_host_f32_mut()?;
-    unsafe { (cpu.vtable().bf16_to_f32_slice)(s.as_ptr(), d.as_mut_ptr(), s.len()) };
+    convert_bf16_to_f32_slice(cpu, s, d);
     Ok(())
 }
 
@@ -400,13 +431,13 @@ pub fn cpu_matmul_general(
     let batch_b = b.numel() / (k * n);
     let batch_out = out.numel() / (m * n);
 
-    // Promote BF16 inputs on CPU via AVX2 bf16->f32 if needed.
+    // Promote BF16 inputs on CPU via safe auto-vectorized bf16->f32 if needed.
     let a_f32_owned: Vec<f32>;
     let a_s: &[f32] = if a.dtype() == synop_dtype::ScalarDType::BF16 {
         let raw = a.as_host_u16()?;
         a_f32_owned = {
             let mut v = vec![0.0f32; raw.len()];
-            unsafe { (cpu.vtable().bf16_to_f32_slice)(raw.as_ptr(), v.as_mut_ptr(), raw.len()) };
+            convert_bf16_to_f32_slice(cpu, raw, &mut v);
             v
         };
         &a_f32_owned
@@ -419,7 +450,7 @@ pub fn cpu_matmul_general(
         let raw = b.as_host_u16()?;
         b_f32_owned = {
             let mut v = vec![0.0f32; raw.len()];
-            unsafe { (cpu.vtable().bf16_to_f32_slice)(raw.as_ptr(), v.as_mut_ptr(), raw.len()) };
+            convert_bf16_to_f32_slice(cpu, raw, &mut v);
             v
         };
         &b_f32_owned
@@ -478,7 +509,7 @@ pub fn cpu_matmul_general(
 
     if out.dtype() == synop_dtype::ScalarDType::BF16 {
         let dst = out.as_host_u16_mut()?;
-        unsafe { (cpu.vtable().f32_to_bf16_slice)(c_f32_tmp.as_ptr(), dst.as_mut_ptr(), dst.len()) };
+        convert_f32_to_bf16_slice(cpu, &c_f32_tmp, dst);
     }
     Ok(())
 }
@@ -500,11 +531,10 @@ pub fn cpu_rmsnorm_bwd_f32(
     let ws = weight.as_host_f32()?;
     let rs = rstd.as_host_f32()?;
     let dxs = dx.as_host_f32_mut()?;
-    let dx_ptr = dxs.as_mut_ptr() as usize;
 
     // 1. Parallel dx across rows.
-    cpu.pool().parallel_for(rows, 8, move |r0, r1| {
-        for r in r0..r1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..rows * hidden], hidden, 8, |r, out_row| {
             let base = r * hidden;
             let inv = rs[r];
             let inv2 = inv * inv;
@@ -513,27 +543,25 @@ pub fn cpu_rmsnorm_bwd_f32(
                 dot_gx += (dys[base + j] * ws[j]) * xs[base + j];
             }
             let c = dot_gx / (hidden as f32);
-            let out_row =
-                unsafe { core::slice::from_raw_parts_mut((dx_ptr as *mut f32).add(base), hidden) };
             for j in 0..hidden {
                 out_row[j] = inv * (dys[base + j] * ws[j] - inv2 * c * xs[base + j]);
             }
-        }
-    });
+        });
 
     // 2. Parallel dweight reduction over hidden columns.
     let dws = dweight.as_host_f32_mut()?;
-    let dw_ptr = dws.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(hidden, 32, move |j0, j1| {
-        for j in j0..j1 {
-            let mut acc = 0.0f32;
-            for r in 0..rows {
-                let idx = r * hidden + j;
-                acc += dys[idx] * xs[idx] * rs[r];
+    cpu.pool()
+        .parallel_for_slice_mut(&mut dws[..hidden], 32, |j0, dw_chunk| {
+            for (k, slot) in dw_chunk.iter_mut().enumerate() {
+                let j = j0 + k;
+                let mut acc = 0.0f32;
+                for r in 0..rows {
+                    let idx = r * hidden + j;
+                    acc += dys[idx] * xs[idx] * rs[r];
+                }
+                *slot = acc;
             }
-            unsafe { *(dw_ptr as *mut f32).add(j) = acc };
-        }
-    });
+        });
     Ok(())
 }
 
@@ -551,14 +579,12 @@ pub fn cpu_rope_bwd_f32(
     let total_vecs = b * h * s;
     let dys = dy.as_host_f32()?;
     let dxs = dx.as_host_f32_mut()?;
-    let dx_ptr = dxs.as_mut_ptr() as usize;
 
-    cpu.pool().parallel_for(total_vecs, 16, move |v0, v1| {
-        for v in v0..v1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..total_vecs * d], d, 16, |v, dst| {
             let pos = (v % s) + pos_offset;
             let base = v * d;
             let src = &dys[base..base + d];
-            let dst = unsafe { core::slice::from_raw_parts_mut((dx_ptr as *mut f32).add(base), d) };
             for i in 0..half {
                 let freq = 1.0f32 / theta.powf((2 * i) as f32 / (d as f32));
                 let angle = (pos as f32) * freq;
@@ -568,8 +594,7 @@ pub fn cpu_rope_bwd_f32(
                 dst[i] = g0 * cs + g1 * sn;
                 dst[i + half] = -g0 * sn + g1 * cs;
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -585,22 +610,18 @@ pub fn cpu_softmax_bwd_f32(
     let dys = dy.as_host_f32()?;
     let ys = y.as_host_f32()?;
     let dxs = dx.as_host_f32_mut()?;
-    let dx_ptr = dxs.as_mut_ptr() as usize;
 
-    cpu.pool().parallel_for(rows, 8, move |r0, r1| {
-        for r in r0..r1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut dxs[..rows * cols], cols, 8, |r, out_row| {
             let base = r * cols;
             let mut dot = 0.0f32;
             for j in 0..cols {
                 dot += dys[base + j] * ys[base + j];
             }
-            let out_row =
-                unsafe { core::slice::from_raw_parts_mut((dx_ptr as *mut f32).add(base), cols) };
             for j in 0..cols {
                 out_row[j] = ys[base + j] * (dys[base + j] - dot);
             }
-        }
-    });
+        });
     Ok(())
 }
 
@@ -617,22 +638,25 @@ pub fn cpu_swiglu_bwd_f32(
     let dys = dy.as_host_f32()?;
     let gs = gate.as_host_f32()?;
     let us = up.as_host_f32()?;
-    let dg_ptr = dgate.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let du_ptr = dup.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dgs = dgate.as_host_f32_mut()?;
+    let dus = dup.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(n, 2048, move |i0, i1| {
-        for i in i0..i1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut dgs[..n],
+        1,
+        &mut dus[..n],
+        1,
+        2048,
+        |i, dg_slot, du_slot| {
             let g = gs[i];
             let sig = 1.0f32 / (1.0f32 + (-g).exp());
             let silu = g * sig;
             let dsilu = sig * (1.0f32 + g * (1.0f32 - sig));
             let go = dys[i];
-            unsafe {
-                *(dg_ptr as *mut f32).add(i) = go * us[i] * dsilu;
-                *(du_ptr as *mut f32).add(i) = go * silu;
-            }
-        }
-    });
+            dg_slot[0] = go * us[i] * dsilu;
+            du_slot[0] = go * silu;
+        },
+    );
     Ok(())
 }
 
@@ -665,9 +689,19 @@ pub fn cpu_flash_sdpa_bwd_f32(
     let os = o.as_host_f32()?;
     let lses = lse.as_host_f32()?;
 
-    let dq_ptr = dq.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dk_ptr = dk.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dv_ptr = dv.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let dq_s = dq.as_host_f32_mut()?;
+    let dk_s = dk.as_host_f32_mut()?;
+    let dv_s = dv.as_host_f32_mut()?;
+
+    if s_kv == 0 {
+        dq_s.fill(0.0f32);
+        return Ok(());
+    }
+    if s_q == 0 {
+        dk_s.fill(0.0f32);
+        dv_s.fill(0.0f32);
+        return Ok(());
+    }
 
     // Precompute D_i = rowsum(dO_i * O_i) for every (b, h_q, q_i)
     let mut d_vec = vec![0.0f32; b * h_q * s_q];
@@ -684,34 +718,38 @@ pub fn cpu_flash_sdpa_bwd_f32(
     // and its group of dQ[b, h_kv*gqa .. (h_kv+1)*gqa] -> ZERO atomics, 100% deterministic!
     let total_kv_heads = b * h_kv;
     let causal_offset = s_kv.saturating_sub(s_q);
+    let q_group_len = gqa * s_q * d;
+    let kv_head_len = s_kv * d;
     let d_vec_ref = &d_vec;
-    cpu.pool().parallel_for(total_kv_heads, 1, move |g0, g1| {
-        for bhkv in g0..g1 {
+    cpu.pool().parallel_for_3_chunks_mut(
+        &mut dq_s[..total_kv_heads * q_group_len],
+        q_group_len,
+        &mut dk_s[..total_kv_heads * kv_head_len],
+        kv_head_len,
+        &mut dv_s[..total_kv_heads * kv_head_len],
+        kv_head_len,
+        1,
+        |bhkv, dq_group, dk_head, dv_head| {
             let bi = bhkv / h_kv;
             let hkv = bhkv % h_kv;
-            let kv_base = bhkv * s_kv * d;
+            let kv_base = bhkv * kv_head_len;
 
-            let dk_head = unsafe {
-                core::slice::from_raw_parts_mut((dk_ptr as *mut f32).add(kv_base), s_kv * d)
-            };
-            let dv_head = unsafe {
-                core::slice::from_raw_parts_mut((dv_ptr as *mut f32).add(kv_base), s_kv * d)
-            };
             dk_head.fill(0.0f32);
             dv_head.fill(0.0f32);
+            dq_group.fill(0.0f32);
 
             for g in 0..gqa {
                 let hq = hkv * gqa + g;
                 let bhq = bi * h_q + hq;
                 let q_head_base = bhq * s_q * d;
-                let dq_head = unsafe {
-                    core::slice::from_raw_parts_mut((dq_ptr as *mut f32).add(q_head_base), s_q * d)
-                };
-                dq_head.fill(0.0f32);
+                let dq_head = &mut dq_group[g * s_q * d..(g + 1) * s_q * d];
 
                 for qi in 0..s_q {
                     let row_idx = bhq * s_q + qi;
                     let lse_i = lses[row_idx];
+                    if !lse_i.is_finite() {
+                        continue;
+                    }
                     let d_i = d_vec_ref[row_idx];
                     let q_row = &qs[q_head_base + qi * d..q_head_base + (qi + 1) * d];
                     let do_row = &dos[q_head_base + qi * d..q_head_base + (qi + 1) * d];
@@ -744,8 +782,8 @@ pub fn cpu_flash_sdpa_bwd_f32(
                     }
                 }
             }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -762,14 +800,17 @@ pub fn cpu_cross_entropy_fwd_bwd_f32(
     let ls = logits.as_host_f32()?;
     let ts = targets.as_host_u32()?;
     let dls = dlogits.as_host_f32_mut()?;
-    let dl_ptr = dls.as_mut_ptr() as usize;
 
     let mut row_losses = vec![0.0f32; n];
-    let rl_ptr = row_losses.as_mut_ptr() as usize;
     let inv_n = 1.0f32 / (n as f32);
 
-    cpu.pool().parallel_for(n, 8, move |r0, r1| {
-        for r in r0..r1 {
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut dls[..n * vocab],
+        vocab,
+        &mut row_losses[..n],
+        1,
+        8,
+        |r, out_row, loss_slot| {
             let base = r * vocab;
             let row = &ls[base..base + vocab];
             let mut max_v = f32::NEG_INFINITY;
@@ -778,18 +819,25 @@ pub fn cpu_cross_entropy_fwd_bwd_f32(
                     max_v = v;
                 }
             }
+            if max_v == f32::NEG_INFINITY {
+                out_row.fill(0.0);
+                loss_slot[0] = 0.0;
+                return;
+            }
             let mut sum_e = 0.0f32;
-            let out_row =
-                unsafe { core::slice::from_raw_parts_mut((dl_ptr as *mut f32).add(base), vocab) };
             for j in 0..vocab {
                 let e = (row[j] - max_v).exp();
                 out_row[j] = e;
                 sum_e += e;
             }
+            if !(sum_e > 0.0 && sum_e.is_finite()) {
+                out_row.fill(0.0);
+                loss_slot[0] = 0.0;
+                return;
+            }
             let inv_sum = 1.0f32 / sum_e;
             let tgt = ts[r] as usize;
-            let loss_r = -(row[tgt] - max_v - sum_e.ln());
-            unsafe { *(rl_ptr as *mut f32).add(r) = loss_r };
+            loss_slot[0] = -(row[tgt] - max_v - sum_e.ln());
             for j in 0..vocab {
                 let mut g = out_row[j] * inv_sum;
                 if j == tgt {
@@ -797,8 +845,8 @@ pub fn cpu_cross_entropy_fwd_bwd_f32(
                 }
                 out_row[j] = g * inv_n;
             }
-        }
-    });
+        },
+    );
 
     let mean_loss = row_losses.iter().sum::<f32>() * inv_n;
     Ok(mean_loss)
@@ -821,31 +869,33 @@ pub fn cpu_adamw_step_f32(
 ) -> ComputeResult<()> {
     let n = param.numel();
     let gs = grad.as_host_f32()?;
-    let p_ptr = param.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let m_ptr = m.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let v_ptr = v.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ps = param.as_host_f32_mut()?;
+    let ms = m.as_host_f32_mut()?;
+    let vs = v.as_host_f32_mut()?;
 
     let bc1 = 1.0f32 - beta1.powi(step as i32);
     let bc2 = 1.0f32 - beta2.powi(step as i32);
     let decay_mul = 1.0f32 - lr * weight_decay;
 
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            unsafe {
-                let p = (p_ptr as *mut f32).add(i);
-                let mp = (m_ptr as *mut f32).add(i);
-                let vp = (v_ptr as *mut f32).add(i);
-                let g = gs[i];
-                let m_new = beta1 * (*mp) + (1.0f32 - beta1) * g;
-                let v_new = beta2 * (*vp) + (1.0f32 - beta2) * g * g;
-                *mp = m_new;
-                *vp = v_new;
-                let m_hat = m_new / bc1;
-                let v_hat = v_new / bc2;
-                *p = (*p) * decay_mul - lr * m_hat / (v_hat.sqrt() + eps);
-            }
-        }
-    });
+    cpu.pool().parallel_for_3_chunks_mut(
+        &mut ps[..n],
+        1,
+        &mut ms[..n],
+        1,
+        &mut vs[..n],
+        1,
+        4096,
+        |i, p_slot, m_slot, v_slot| {
+            let g = gs[i];
+            let m_new = beta1 * m_slot[0] + (1.0f32 - beta1) * g;
+            let v_new = beta2 * v_slot[0] + (1.0f32 - beta2) * g * g;
+            m_slot[0] = m_new;
+            v_slot[0] = v_new;
+            let m_hat = m_new / bc1;
+            let v_hat = v_new / bc2;
+            p_slot[0] = p_slot[0] * decay_mul - lr * m_hat / (v_hat.sqrt() + eps);
+        },
+    );
     Ok(())
 }
 
@@ -861,20 +911,13 @@ pub fn cpu_embedding_f32(
     let n = ids.numel();
     let ts = table.as_host_f32()?;
     let id_s = ids.as_host_u32()?;
-    let y_ptr = out.as_host_f32_mut()?.as_mut_ptr() as usize;
+    let ys = out.as_host_f32_mut()?;
 
-    cpu.pool().parallel_for(n, 16, move |i0, i1| {
-        for i in i0..i1 {
+    cpu.pool()
+        .parallel_for_chunks_mut(&mut ys[..n * d], d, 16, |i, dst_row| {
             let tok = id_s[i] as usize;
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    ts.as_ptr().add(tok * d),
-                    (y_ptr as *mut f32).add(i * d),
-                    d,
-                );
-            }
-        }
-    });
+            dst_row.copy_from_slice(&ts[tok * d..(tok + 1) * d]);
+        });
     Ok(())
 }
 
@@ -965,15 +1008,13 @@ pub fn cpu_scale_inplace_f32(
     scale: f32,
 ) -> ComputeResult<()> {
     let n = dst.numel();
-    let ptr = dst.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(n, 4096, move |i0, i1| {
-        for i in i0..i1 {
-            unsafe {
-                let p = (ptr as *mut f32).add(i);
-                *p *= scale;
+    let ds = dst.as_host_f32_mut()?;
+    cpu.pool()
+        .parallel_for_slice_mut(&mut ds[..n], 4096, |_i0, chunk| {
+            for v in chunk.iter_mut() {
+                *v *= scale;
             }
-        }
-    });
+        });
     Ok(())
 }
 

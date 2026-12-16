@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::diffusion_dpo_loss;
+use crate::rl::losses::{diffusion_dpo_loss, ensure_finite_metrics};
 use crate::rl::space::{DenoisingTrajectory, PreferencePair, RolloutSample};
 use crate::rl::spi::PolicyBackend;
 
@@ -152,6 +152,7 @@ impl<P: PolicyBackend> DiffusionDpoTrainer<P> {
         metrics.insert("diffusion_dpo/margin", mean_margin);
         metrics.insert("diffusion_dpo/accuracy", accuracy);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("DiffusionDpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

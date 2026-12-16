@@ -64,7 +64,7 @@ pub fn rmsnorm(
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
             let mut rstd = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
-            cpu::cpu_rmsnorm_f32(ctx.cpu_device().unwrap(), x, weight, eps, &mut y, Some(&mut rstd))?;
+            cpu::cpu_rmsnorm_f32(ctx.require_cpu_device()?, x, weight, eps, &mut y, Some(&mut rstd))?;
             Ok((y, rstd))
         }
         DomainDispatchMode::NativeCuda => {
@@ -96,7 +96,7 @@ pub fn rope(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &dims, x.dtype())?;
-            cpu::cpu_rope_f32(ctx.cpu_device().unwrap(), x, theta, pos_offset, &mut y)?;
+            cpu::cpu_rope_f32(ctx.require_cpu_device()?, x, theta, pos_offset, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -122,7 +122,7 @@ pub fn softmax(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<DenseTens
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
-            cpu::cpu_softmax_f32(ctx.cpu_device().unwrap(), x, &mut y)?;
+            cpu::cpu_softmax_f32(ctx.require_cpu_device()?, x, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -147,7 +147,7 @@ pub fn swiglu(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), gate.dtype())?;
-            cpu::cpu_swiglu_f32(ctx.cpu_device().unwrap(), gate, up, &mut y)?;
+            cpu::cpu_swiglu_f32(ctx.require_cpu_device()?, gate, up, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -180,7 +180,7 @@ pub fn add(
     let outs = infer_and_validate(ctx, eltwise::opcodes::BINARY, &[a.meta(), b.meta()], &[])?;
     let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_add_f32(ctx.cpu_device().unwrap(), a, b, &mut y)?,
+        DomainDispatchMode::NativeCpu => cpu::cpu_add_f32(ctx.require_cpu_device()?, a, b, &mut y)?,
         DomainDispatchMode::NativeCuda => cuda::cuda_add_f32(ctx, a, b, &mut y)?,
         DomainDispatchMode::HostBridged => unreachable!(),
     }
@@ -208,7 +208,7 @@ pub fn matmul(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
-            cpu::cpu_matmul_f32(ctx.cpu_device().unwrap(), a, b, transpose_b, &mut y)?;
+            cpu::cpu_matmul_f32(ctx.require_cpu_device()?, a, b, transpose_b, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -257,7 +257,7 @@ pub fn sdpa_cached(
             let mut o = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), q.dtype())?;
             let mut lse = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[1]), ScalarDType::F32)?;
             cpu::cpu_flash_sdpa_f32_strided(
-                ctx.cpu_device().unwrap(),
+                ctx.require_cpu_device()?,
                 q,
                 k_cache,
                 v_cache,
@@ -311,7 +311,7 @@ pub fn transpose_12(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<Dens
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), x.dtype())?;
-            cpu::cpu_transpose_12_f32(ctx.cpu_device().unwrap(), x, &mut y)?;
+            cpu::cpu_transpose_12_f32(ctx.require_cpu_device()?, x, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -331,7 +331,7 @@ pub fn cast_f32_to_bf16(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::BF16)?;
-            cpu::cpu_cast_f32_to_bf16(ctx.cpu_device().unwrap(), x, &mut y)?;
+            cpu::cpu_cast_f32_to_bf16(ctx.require_cpu_device()?, x, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -348,7 +348,7 @@ pub fn cast_bf16_to_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), ScalarDType::F32)?;
-            cpu::cpu_cast_bf16_to_f32(ctx.cpu_device().unwrap(), x, &mut y)?;
+            cpu::cpu_cast_bf16_to_f32(ctx.require_cpu_device()?, x, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -385,7 +385,7 @@ pub fn matmul_ex(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), a.dtype())?;
-            cpu::cpu_matmul_general(ctx.cpu_device().unwrap(), a, b, transpose_a, transpose_b, &mut y)?;
+            cpu::cpu_matmul_general(ctx.require_cpu_device()?, a, b, transpose_a, transpose_b, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -413,7 +413,7 @@ pub fn rmsnorm_bwd(
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&x.meta()), x.dtype())?;
             let mut dw = DenseTensor::allocate(ctx, &shape_to_i64_vec(&weight.meta()), weight.dtype())?;
-            cpu::cpu_rmsnorm_bwd_f32(ctx.cpu_device().unwrap(), dy, x, weight, rstd, &mut dx, &mut dw)?;
+            cpu::cpu_rmsnorm_bwd_f32(ctx.require_cpu_device()?, dy, x, weight, rstd, &mut dx, &mut dw)?;
             Ok((dx, dw))
         }
         DomainDispatchMode::NativeCuda => {
@@ -446,7 +446,7 @@ pub fn rope_bwd(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&dy.meta()), dy.dtype())?;
-            cpu::cpu_rope_bwd_f32(ctx.cpu_device().unwrap(), dy, theta, pos_offset, &mut dx)?;
+            cpu::cpu_rope_bwd_f32(ctx.require_cpu_device()?, dy, theta, pos_offset, &mut dx)?;
             Ok(dx)
         }
         DomainDispatchMode::NativeCuda => {
@@ -470,7 +470,7 @@ pub fn softmax_bwd(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dx = DenseTensor::allocate(ctx, &shape_to_i64_vec(&y.meta()), y.dtype())?;
-            cpu::cpu_softmax_bwd_f32(ctx.cpu_device().unwrap(), dy, y, &mut dx)?;
+            cpu::cpu_softmax_bwd_f32(ctx.require_cpu_device()?, dy, y, &mut dx)?;
             Ok(dx)
         }
         DomainDispatchMode::NativeCuda => {
@@ -496,7 +496,7 @@ pub fn swiglu_bwd(
         DomainDispatchMode::NativeCpu => {
             let mut dgate = DenseTensor::allocate(ctx, &shape_to_i64_vec(&gate.meta()), gate.dtype())?;
             let mut dup = DenseTensor::allocate(ctx, &shape_to_i64_vec(&up.meta()), up.dtype())?;
-            cpu::cpu_swiglu_bwd_f32(ctx.cpu_device().unwrap(), dy, gate, up, &mut dgate, &mut dup)?;
+            cpu::cpu_swiglu_bwd_f32(ctx.require_cpu_device()?, dy, gate, up, &mut dgate, &mut dup)?;
             Ok((dgate, dup))
         }
         DomainDispatchMode::NativeCuda => {
@@ -536,7 +536,7 @@ pub fn sdpa_bwd(
             let mut dk = DenseTensor::allocate(ctx, &shape_to_i64_vec(&k.meta()), k.dtype())?;
             let mut dv = DenseTensor::allocate(ctx, &shape_to_i64_vec(&v.meta()), v.dtype())?;
             cpu::cpu_flash_sdpa_bwd_f32(
-                ctx.cpu_device().unwrap(),
+                ctx.require_cpu_device()?,
                 do_t, q, k, v, o, lse, is_causal, scale, &mut dq, &mut dk, &mut dv,
             )?;
             Ok((dq, dk, dv))
@@ -578,16 +578,16 @@ pub fn cross_entropy_fwd_bwd(
             "cross_entropy expects logits[N, V] and targets[N]",
         ));
     }
-    match resolve_dispatch_mode(ctx)? {
+    let (loss, dlogits) = match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut dlogits = DenseTensor::allocate(ctx, &shape_to_i64_vec(&logits.meta()), logits.dtype())?;
-            let loss = cpu::cpu_cross_entropy_fwd_bwd_f32(ctx.cpu_device().unwrap(), logits, targets, &mut dlogits)?;
-            Ok((loss, dlogits))
+            let loss = cpu::cpu_cross_entropy_fwd_bwd_f32(ctx.require_cpu_device()?, logits, targets, &mut dlogits)?;
+            (loss, dlogits)
         }
         DomainDispatchMode::NativeCuda => {
             let mut dlogits = DenseTensor::allocate(ctx, &shape_to_i64_vec(&logits.meta()), logits.dtype())?;
             let loss = cuda::cuda_cross_entropy_fwd_bwd_f32(ctx, logits, targets, &mut dlogits)?;
-            Ok((loss, dlogits))
+            (loss, dlogits)
         }
         DomainDispatchMode::HostBridged => {
             let cpu = shared_cpu_bridge_ctx()?;
@@ -596,9 +596,12 @@ pub fn cross_entropy_fwd_bwd(
                 &logits.to_device(ctx, &cpu)?,
                 &targets.to_device(ctx, &cpu)?,
             )?;
-            Ok((loss, dlh.to_device(&cpu, ctx)?))
+            (loss, dlh.to_device(&cpu, ctx)?)
         }
-    }
+    };
+    ctx.assert_finite_f32_if_strict(loss, "cross_entropy_fwd_bwd")?;
+    dlogits.assert_finite_if_strict(ctx, "cross_entropy_fwd_bwd")?;
+    Ok((loss, dlogits))
 }
 
 /// Fused Decoupled Weight-Decay AdamW Parameter Update (in-place on CPU, GPU, or Host-Bridged OOT device).
@@ -616,9 +619,10 @@ pub fn adamw_step(
     weight_decay: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "adamw_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => cpu::cpu_adamw_step_f32(
-            ctx.cpu_device().unwrap(), param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step,
+            ctx.require_cpu_device()?, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step,
         ),
         DomainDispatchMode::NativeCuda => cuda::cuda_adamw_step_f32(
             ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step,
@@ -653,7 +657,7 @@ pub fn embedding(
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
             let mut y = DenseTensor::allocate(ctx, &shape_to_i64_vec(&outs[0]), table.dtype())?;
-            cpu::cpu_embedding_f32(ctx.cpu_device().unwrap(), table, ids, &mut y)?;
+            cpu::cpu_embedding_f32(ctx.require_cpu_device()?, table, ids, &mut y)?;
             Ok(y)
         }
         DomainDispatchMode::NativeCuda => {
@@ -681,7 +685,7 @@ pub fn embedding_bwd(
         DomainDispatchMode::NativeCpu => {
             let mut dtable = DenseTensor::allocate(ctx, &[vocab as i64, d as i64], ScalarDType::F32)?;
             zero_f32(ctx, &mut dtable)?;
-            cpu::cpu_embedding_bwd_f32(ctx.cpu_device().unwrap(), dout, ids, &mut dtable)?;
+            cpu::cpu_embedding_bwd_f32(ctx.require_cpu_device()?, dout, ids, &mut dtable)?;
             Ok(dtable)
         }
         DomainDispatchMode::NativeCuda => {
@@ -707,7 +711,7 @@ pub fn kv_cache_update(
 ) -> ComputeResult<()> {
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
-            cpu::cpu_kv_cache_update_f32(ctx.cpu_device().unwrap(), cache, new_kv, pos_offset)
+            cpu::cpu_kv_cache_update_f32(ctx.require_cpu_device()?, cache, new_kv, pos_offset)
         }
         DomainDispatchMode::NativeCuda => cuda::cuda_kv_cache_update_f32(ctx, cache, new_kv, pos_offset),
         DomainDispatchMode::HostBridged => {
@@ -733,7 +737,7 @@ pub fn kv_cache_slice(
                 &[cd[0] as i64, cd[1] as i64, valid_len as i64, cd[3] as i64],
                 cache.dtype(),
             )?;
-            cpu::cpu_kv_cache_slice_f32(ctx.cpu_device().unwrap(), cache, valid_len, &mut out)?;
+            cpu::cpu_kv_cache_slice_f32(ctx.require_cpu_device()?, cache, valid_len, &mut out)?;
             Ok(out)
         }
         DomainDispatchMode::NativeCuda => {
@@ -755,7 +759,7 @@ pub fn kv_cache_slice(
 /// Async device-side zero fill (`dst = 0.0`).
 pub fn zero_f32(ctx: &ComputeContext, dst: &mut DenseTensor) -> ComputeResult<()> {
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_zero_f32(ctx.cpu_device().unwrap(), dst),
+        DomainDispatchMode::NativeCpu => cpu::cpu_zero_f32(ctx.require_cpu_device()?, dst),
         DomainDispatchMode::NativeCuda => cuda::cuda_zero_f32(ctx, dst),
         DomainDispatchMode::HostBridged => {
             let cpu = shared_cpu_bridge_ctx()?;
@@ -773,7 +777,7 @@ pub fn scale_inplace_f32(
     scale: f32,
 ) -> ComputeResult<()> {
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_scale_inplace_f32(ctx.cpu_device().unwrap(), dst, scale),
+        DomainDispatchMode::NativeCpu => cpu::cpu_scale_inplace_f32(ctx.require_cpu_device()?, dst, scale),
         DomainDispatchMode::NativeCuda => cuda::cuda_scale_inplace_f32(ctx, dst, scale),
         DomainDispatchMode::HostBridged => {
             let cpu = shared_cpu_bridge_ctx()?;
@@ -787,7 +791,7 @@ pub fn scale_inplace_f32(
 /// Device-resident sum-of-squares (`sum(x^2)`) returning FP64 scalar for `clip_grad_norm_`.
 pub fn l2_norm_sq_f32(ctx: &ComputeContext, x: &DenseTensor) -> ComputeResult<f64> {
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => cpu::cpu_l2_norm_sq_f32(ctx.cpu_device().unwrap(), x),
+        DomainDispatchMode::NativeCpu => cpu::cpu_l2_norm_sq_f32(ctx.require_cpu_device()?, x),
         DomainDispatchMode::NativeCuda => cuda::cuda_l2_norm_sq_f32(ctx, x),
         DomainDispatchMode::HostBridged => {
             let cpu = shared_cpu_bridge_ctx()?;
@@ -819,7 +823,7 @@ pub fn quantized_linear_q4_0(
     let mut out = DenseTensor::allocate(ctx, &out_dims, ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
-            cpu::cpu_quantized_linear_q4_0(ctx.cpu_device().unwrap(), x, w, &mut out)?
+            cpu::cpu_quantized_linear_q4_0(ctx.require_cpu_device()?, x, w, &mut out)?
         }
         DomainDispatchMode::NativeCuda => cuda::cuda_quantized_linear_q4_0(ctx, x, w, &mut out)?,
         DomainDispatchMode::HostBridged => {

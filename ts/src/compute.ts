@@ -678,6 +678,10 @@ export function kernelCatalog(): ComputeKernelCatalog {
   return native.computeKernelCatalog();
 }
 
+export function assertFinite(t: Tensor): void {
+  native.computeAssertFinite(unwrapNativeTensor(t));
+}
+
 // ============================================================================
 // Dispatch & Naming Parity Helpers
 // ============================================================================

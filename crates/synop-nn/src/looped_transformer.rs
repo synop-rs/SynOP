@@ -207,7 +207,13 @@ impl LoopedTransformerBlock {
                     if k == 0 {
                         h.clone()
                     } else {
-                        let g_raw = self.injection_gate.as_ref().unwrap().forward_infer_with_overlay(
+                        let g_raw = self
+                            .injection_gate
+                            .as_ref()
+                            .ok_or(ComputeError::InvalidArgument(
+                                "LoopedTransformerBlock Gated mode missing injection_gate",
+                            ))?
+                            .forward_infer_with_overlay(
                             ctx,
                             &h,
                             &join_param_path(prefix, "injection_gate"),

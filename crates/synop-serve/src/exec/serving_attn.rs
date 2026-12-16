@@ -370,7 +370,23 @@ pub struct DecodeGraphBucketRunner {
 
 impl Default for DecodeGraphBucketRunner {
     fn default() -> Self {
-        Self::new(vec![1, 2, 4, 8, 16, 32, 64]).unwrap()
+        let buckets = vec![1, 2, 4, 8, 16, 32, 64];
+        let mut map = BTreeMap::new();
+        for &b in &buckets {
+            map.insert(
+                b,
+                DecodeBucketStats {
+                    bucket_size: b,
+                    captured: false,
+                    replay_count: 0,
+                    eager_fallback_count: 0,
+                },
+            );
+        }
+        Self {
+            buckets,
+            stats: Mutex::new(map),
+        }
     }
 }
 
@@ -408,7 +424,7 @@ impl DecodeGraphBucketRunner {
 
     /// Marks a bucket as captured (e.g. after L0 `IGraphCapture` warmup pass).
     pub fn mark_captured(&self, bucket: usize) -> ServeResult<()> {
-        let mut g = self.stats.lock().unwrap();
+        let mut g = self.stats.lock().unwrap_or_else(|e| e.into_inner());
         let st = g.get_mut(&bucket).ok_or(ServeError::InvalidConfig {
             reason: "unknown decode graph bucket",
         })?;
@@ -424,21 +440,30 @@ impl DecodeGraphBucketRunner {
     {
         if let Some(bucket) = self.select_bucket(actual_batch) {
             let is_captured = {
-                let g = self.stats.lock().unwrap();
+                let g = self.stats.lock().unwrap_or_else(|e| e.into_inner());
                 g.get(&bucket).map_or(false, |s| s.captured)
             };
             if is_captured {
                 let out = f(bucket)?;
-                self.stats.lock().unwrap().get_mut(&bucket).unwrap().replay_count += 1;
+                if let Some(st) = self
+                    .stats
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&bucket)
+                {
+                    st.replay_count += 1;
+                }
                 return Ok((out, Some(bucket)));
             } else {
                 let out = f(actual_batch)?;
-                self.stats
+                if let Some(st) = self
+                    .stats
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&bucket)
-                    .unwrap()
-                    .eager_fallback_count += 1;
+                {
+                    st.eager_fallback_count += 1;
+                }
                 return Ok((out, None));
             }
         }
@@ -447,6 +472,6 @@ impl DecodeGraphBucketRunner {
     }
 
     pub fn snapshot_stats(&self) -> Vec<DecodeBucketStats> {
-        self.stats.lock().unwrap().values().copied().collect()
+        self.stats.lock().unwrap_or_else(|e| e.into_inner()).values().copied().collect()
     }
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::refl_direct_reward_loss;
+use crate::rl::losses::{ensure_finite_f32, ensure_finite_metrics, refl_direct_reward_loss};
 use crate::rl::space::{DenoisingTrajectory, RolloutSample};
 use crate::rl::spi::PolicyBackend;
 
@@ -96,6 +96,7 @@ impl<P: PolicyBackend> ReflTrainer<P> {
                 preds[i].as_slice()
             };
             let (rew, d_rew_d_pred) = self.diff_reward.score_and_grad(traj, pred)?;
+            ensure_finite_f32("ReflTrainer::d_rew_d_pred", &d_rew_d_pred)?;
             let (loss_i, mut anchor_g) = refl_direct_reward_loss(
                 rew,
                 self.config.reward_scale,
@@ -113,6 +114,7 @@ impl<P: PolicyBackend> ReflTrainer<P> {
             for (g, &dr) in anchor_g.iter_mut().zip(d_rew_d_pred.iter()) {
                 *g = ((*g as f64 - self.config.reward_scale * (dr as f64)) * inv_n) as f32;
             }
+            ensure_finite_f32("ReflTrainer::combined_grad", &anchor_g)?;
             loss_acc += loss_i;
             reward_acc += rew as f64;
             grads.push(anchor_g);
@@ -133,6 +135,7 @@ impl<P: PolicyBackend> ReflTrainer<P> {
         metrics.insert("refl/reward_mean", mean_reward);
         metrics.insert("refl/trunc_steps", self.config.trunc_backprop_steps as f64);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("ReflTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

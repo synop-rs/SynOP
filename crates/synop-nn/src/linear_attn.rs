@@ -542,7 +542,13 @@ impl LinearAttention {
                 )?
             }
             LinearAttentionVariant::Gdn => {
-                let raw = self.w_alpha_out.as_ref().unwrap().forward_infer_with_overlay(
+                let raw = self
+                    .w_alpha_out
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_alpha_out projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     hidden,
                     &join_param_path(prefix, "a_proj"),
@@ -553,7 +559,13 @@ impl LinearAttention {
                 g4
             }
             LinearAttentionVariant::Mamba2Ssd => {
-                let raw = self.w_alpha_out.as_ref().unwrap().forward_infer_with_overlay(
+                let raw = self
+                    .w_alpha_out
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_alpha_out projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     hidden,
                     &join_param_path(prefix, "a_proj"),
@@ -563,7 +575,13 @@ impl LinearAttention {
                 transpose_12(ctx, &g_dec.reshape(&[b as i64, t_len as i64, h as i64, 1])?)?
             }
             LinearAttentionVariant::Gla | LinearAttentionVariant::Gdn2 => {
-                let raw = self.w_alpha_out.as_ref().unwrap().forward_infer_with_overlay(
+                let raw = self
+                    .w_alpha_out
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_alpha_out projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     hidden,
                     &join_param_path(prefix, "a_proj"),
@@ -576,14 +594,26 @@ impl LinearAttention {
                 )?
             }
             LinearAttentionVariant::Kda => {
-                let low = self.w_alpha_in.as_ref().unwrap().forward_infer_with_overlay(
+                let low = self
+                    .w_alpha_in
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_alpha_in projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     hidden,
                     &join_param_path(prefix, "a_a_proj"),
                     overlay,
                 )?;
                 let low_act = activation(ctx, &low, ActivationOp::Silu)?;
-                let raw = self.w_alpha_out.as_ref().unwrap().forward_infer_with_overlay(
+                let raw = self
+                    .w_alpha_out
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_alpha_out projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     &low_act,
                     &join_param_path(prefix, "a_b_proj"),
@@ -607,7 +637,13 @@ impl LinearAttention {
                 &vec![1.0f32; b * h * t_len],
             )?,
             LinearAttentionVariant::Mamba2Ssd => {
-                let raw = self.w_beta.as_ref().unwrap().forward_infer_with_overlay(
+                let raw = self
+                    .w_beta
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_beta projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     hidden,
                     &join_param_path(prefix, "b_proj"),
@@ -621,7 +657,13 @@ impl LinearAttention {
             | LinearAttentionVariant::Gdn
             | LinearAttentionVariant::Gdn2 => {
                 // beta in (0, 2) enables full Householder reflections (`beta=2`) and erasure (`beta=1`)!
-                let raw = self.w_beta.as_ref().unwrap().forward_infer_with_overlay(
+                let raw = self
+                    .w_beta
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_beta projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     hidden,
                     &join_param_path(prefix, "b_proj"),
@@ -636,7 +678,13 @@ impl LinearAttention {
             }
             LinearAttentionVariant::Kda => {
                 // KDA delta step beta in (0, 1)
-                let raw = self.w_beta.as_ref().unwrap().forward_infer_with_overlay(
+                let raw = self
+                    .w_beta
+                    .as_ref()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "LinearAttention missing w_beta projection",
+                    ))?
+                    .forward_infer_with_overlay(
                     ctx,
                     hidden,
                     &join_param_path(prefix, "b_proj"),

@@ -117,7 +117,7 @@ pub fn paged_kv_scatter(
     }
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_paged_kv_scatter(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             k_new,
             v_new,
             slot_mapping,
@@ -176,7 +176,7 @@ pub fn paged_attention_splitk(
     let mut lse = DenseTensor::allocate(ctx, &[b as i64, h_q as i64], ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_paged_attn_splitk(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             q,
             k_cache,
             v_cache,
@@ -242,7 +242,7 @@ pub fn flash_attn_varlen(
     let mut lse = DenseTensor::allocate(ctx, &[total_q as i64, h_q as i64], ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_flash_attn_varlen(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             q,
             k,
             v,
@@ -292,7 +292,7 @@ pub fn cascade_merge_lse(
     let mut l_out = DenseTensor::allocate(ctx, &l_shape, ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_cascade_merge_lse(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             o1,
             lse1,
             o2,
@@ -339,7 +339,7 @@ pub fn absorbed_mla_paged_attention(
     let mut lse = DenseTensor::allocate(ctx, &[b as i64, h as i64], ScalarDType::F32)?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_absorbed_mla_paged(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             q_absorbed,
             c_kv_cache,
             block_tables,

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{dpo_loss, DpoLossKind};
+use crate::rl::losses::{dpo_loss, ensure_finite_metrics, DpoLossKind};
 use crate::rl::space::{AudioLmRollout, PreferencePair, RolloutSample};
 use crate::rl::spi::{PolicyBackend, ReferencePolicy};
 use crate::rl::trainers::audio_lm::audio_grpo::unflatten_audio_log_probs;
@@ -208,6 +208,7 @@ impl<P: PolicyBackend> AudioLmDpoTrainer<P> {
         metrics.insert("audio_lm_dpo/accuracy", out.accuracy);
         metrics.insert("audio_lm_dpo/margin", out.margin_mean);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("AudioLmDpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

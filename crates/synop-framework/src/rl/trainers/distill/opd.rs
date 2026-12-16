@@ -11,7 +11,8 @@ use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfi
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::GrpoGroupNormalizer;
 use crate::rl::losses::{
-    grpo_loss, opd_divergence_loss, opd_hybrid_advantage, KlEstimator, OpdDivergenceKind,
+    ensure_finite_metrics, grpo_loss, opd_divergence_loss, opd_hybrid_advantage, KlEstimator,
+    OpdDivergenceKind,
 };
 use crate::rl::space::{RolloutPrompt, SamplePayload};
 use crate::rl::spi::{PolicyBackend, RewardFn, RolloutBackend, TeacherPolicy, WeightSyncPort};
@@ -236,6 +237,7 @@ impl<P: PolicyBackend> OpdTrainer<P> {
             metrics.insert("opd/reward_mean", rm);
         }
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("OpdTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

@@ -60,8 +60,12 @@ impl EinsumSpec {
         }
         // Synthetic unique batch chars for ellipsis dimensions (outside ASCII letters)
         let ellipsis_chars: Vec<char> = (0..ellipsis_ndim)
-            .map(|i| char::from_u32(0xE000 + i as u32).unwrap())
-            .collect();
+            .map(|i| {
+                char::from_u32(0xE000 + i as u32).ok_or(TensorError::InvalidArgument(
+                    "einsum ellipsis dimension count exceeds Unicode PUA range",
+                ))
+            })
+            .collect::<TensorResult<Vec<_>>>()?;
 
         let expand = |s: &str, rank_opt: Option<usize>| -> TensorResult<Vec<char>> {
             if let Some((pre, post)) = s.split_once("...") {
@@ -207,7 +211,7 @@ fn preprocess_unary(
                     let raw = cur.to_raw_bytes(ctx)?;
                     let s: f64 = raw
                         .chunks_exact(8)
-                        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                        .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
                         .sum();
                     cur = DenseTensor::from_raw_bytes(
                         ctx,
@@ -269,15 +273,18 @@ fn contract_pair(
         }
     }
 
-    let dim_of = |t: &DenseTensor, labels: &[char], c: char| -> usize {
-        let pos = labels.iter().position(|&x| x == c).unwrap();
-        t.dims()[pos]
+    let dim_of = |t: &DenseTensor, labels: &[char], c: char| -> TensorResult<usize> {
+        let pos = labels
+            .iter()
+            .position(|&x| x == c)
+            .ok_or(TensorError::InvalidArgument("einsum subscript label missing from operand"))?;
+        Ok(t.dims()[pos])
     };
 
     // Validate shared dim sizes
     for &c in batch_chars.iter().chain(contract_chars.iter()) {
-        let da = dim_of(a, la, c);
-        let db = dim_of(b, lb, c);
+        let da = dim_of(a, la, c)?;
+        let db = dim_of(b, lb, c)?;
         if da != db {
             return Err(TensorError::ShapeMismatch(format!(
                 "einsum dim mismatch on '{c}': {da} != {db}"
@@ -294,8 +301,12 @@ fn contract_pair(
         .collect();
     let perm_a: Vec<usize> = order_a
         .iter()
-        .map(|c| la.iter().position(|x| x == c).unwrap())
-        .collect();
+        .map(|c| {
+            la.iter()
+                .position(|x| x == c)
+                .ok_or(TensorError::InvalidArgument("einsum subscript missing from operand A"))
+        })
+        .collect::<TensorResult<Vec<_>>>()?;
     let a_perm = if perm_a.iter().enumerate().all(|(i, &p)| i == p) || la.is_empty() {
         a.clone()
     } else {
@@ -311,18 +322,34 @@ fn contract_pair(
         .collect();
     let perm_b: Vec<usize> = order_b
         .iter()
-        .map(|c| lb.iter().position(|x| x == c).unwrap())
-        .collect();
+        .map(|c| {
+            lb.iter()
+                .position(|x| x == c)
+                .ok_or(TensorError::InvalidArgument("einsum subscript missing from operand B"))
+        })
+        .collect::<TensorResult<Vec<_>>>()?;
     let b_perm = if perm_b.iter().enumerate().all(|(i, &p)| i == p) || lb.is_empty() {
         b.clone()
     } else {
         permute_nd(ctx, b, &perm_b)?
     };
 
-    let b_size: usize = batch_chars.iter().map(|&c| dim_of(a, la, c)).product::<usize>().max(1);
-    let m_size: usize = free_a.iter().map(|&c| dim_of(a, la, c)).product::<usize>().max(1);
-    let k_size: usize = contract_chars.iter().map(|&c| dim_of(a, la, c)).product::<usize>().max(1);
-    let n_size: usize = free_b.iter().map(|&c| dim_of(b, lb, c)).product::<usize>().max(1);
+    let b_size: usize = batch_chars
+        .iter()
+        .try_fold(1usize, |acc, &c| Ok::<usize, TensorError>(acc * dim_of(a, la, c)?))?
+        .max(1);
+    let m_size: usize = free_a
+        .iter()
+        .try_fold(1usize, |acc, &c| Ok::<usize, TensorError>(acc * dim_of(a, la, c)?))?
+        .max(1);
+    let k_size: usize = contract_chars
+        .iter()
+        .try_fold(1usize, |acc, &c| Ok::<usize, TensorError>(acc * dim_of(a, la, c)?))?
+        .max(1);
+    let n_size: usize = free_b
+        .iter()
+        .try_fold(1usize, |acc, &c| Ok::<usize, TensorError>(acc * dim_of(b, lb, c)?))?
+        .max(1);
 
     // Execute via real 3D BMM or 2D GEMM (preserving full F64 precision via `matmul_typed`!).
     let is_f64 = a_perm.dtype() == ScalarDType::F64 || b_perm.dtype() == ScalarDType::F64;
@@ -363,10 +390,10 @@ fn contract_pair(
     } else {
         batch_chars
             .iter()
-            .map(|&c| dim_of(a, la, c) as i64)
-            .chain(free_a.iter().map(|&c| dim_of(a, la, c) as i64))
-            .chain(free_b.iter().map(|&c| dim_of(b, lb, c) as i64))
-            .collect()
+            .map(|&c| dim_of(a, la, c).map(|d| d as i64))
+            .chain(free_a.iter().map(|&c| dim_of(a, la, c).map(|d| d as i64)))
+            .chain(free_b.iter().map(|&c| dim_of(b, lb, c).map(|d| d as i64)))
+            .collect::<TensorResult<Vec<i64>>>()?
     };
     let reshaped = prod.reshape(&out_shape)?;
     Ok((reshaped, out_labels))
@@ -439,7 +466,9 @@ pub fn einsum(ctx: &ComputeContext, equation: &str, operands: &[&Tensor]) -> Ten
         active.push((res, res_lbls));
     }
 
-    let (mut final_t, final_lbls) = active.pop().unwrap();
+    let (mut final_t, final_lbls) = active
+        .pop()
+        .ok_or(TensorError::InvalidArgument("einsum contraction produced no output tensor"))?;
     if spec.output.is_empty() {
         return Ok(Tensor::from_dense(final_t));
     }
@@ -550,10 +579,13 @@ pub fn grouped_mm(
     }
     let total_tokens = x_packed.shape()[0];
     let k_dim = x_packed.shape()[1];
-    if *group_ends.last().unwrap() != total_tokens {
+    let last_end = group_ends
+        .last()
+        .copied()
+        .ok_or(TensorError::InvalidArgument("grouped_mm group_ends must be non-empty"))?;
+    if last_end != total_tokens {
         return Err(TensorError::ShapeMismatch(format!(
-            "grouped_mm last offset {} != total_tokens {total_tokens}",
-            group_ends.last().unwrap()
+            "grouped_mm last offset {last_end} != total_tokens {total_tokens}"
         )));
     }
 
@@ -586,7 +618,9 @@ pub fn grouped_mm(
             return Tensor::zeros(ctx, &[0, out_n as i64], x_packed.dtype());
         }
         if chunks.len() == 1 {
-            return Ok(Tensor::from_dense(chunks.pop().unwrap()));
+            if let Some(only) = chunks.pop() {
+                return Ok(Tensor::from_dense(only));
+            }
         }
         let refs: Vec<&DenseTensor> = chunks.iter().collect();
         return Ok(Tensor::from_dense(cat_dim(ctx, &refs, 0)?));

@@ -4,6 +4,8 @@
 //! with zero external crates so external libraries, research pipelines, and production services
 //! plug in cleanly via open SPI traits without vendor lock-in.
 
+#![forbid(unsafe_code)]
+
 pub mod core;
 pub mod rl;
 

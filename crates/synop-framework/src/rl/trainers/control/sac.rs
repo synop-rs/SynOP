@@ -6,7 +6,10 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{sac_actor_loss, sac_alpha_loss, sac_critic_loss};
+use crate::rl::losses::{
+    ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar, sac_actor_loss, sac_alpha_loss,
+    sac_critic_loss,
+};
 use crate::rl::space::{Action, EnvTransition};
 use crate::rl::spi::{Env, ReplayBuffer};
 
@@ -134,7 +137,8 @@ impl<A: SacAgentBackend, E: Env, B: ReplayBuffer> SacTrainer<A, E, B> {
             let sampled = self.agent.sample_action(&self.current_obs, false)?;
             let action = Action::Continuous(sampled.action);
             let out = self.env.step(&action)?;
-            reward_acc += out.reward as f64;
+            let rew = ensure_finite_scalar("SacTrainer::env_reward", out.reward)?;
+            reward_acc += rew as f64;
             let tr = EnvTransition {
                 obs: self.current_obs.clone(),
                 action,
@@ -199,20 +203,26 @@ impl<A: SacAgentBackend, E: Env, B: ReplayBuffer> SacTrainer<A, E, B> {
             critic_loss = c_loss;
             let _ = self.replay.update_priorities(&batch.indices, &td_errors);
 
-            let c_gn = self.agent.update_critics(
-                &batch.transitions,
-                &q_targets,
-                &batch.weights,
-                self.config.train.learning_rate,
+            let c_gn = ensure_finite_f64(
+                "SacTrainer::critic_grad_norm",
+                self.agent.update_critics(
+                    &batch.transitions,
+                    &q_targets,
+                    &batch.weights,
+                    self.config.train.learning_rate,
+                )?,
             )?;
 
             actor_loss = sac_actor_loss(&cur_log_probs, &cur_min_qs, alpha)?;
-            let a_gn = self.agent.update_actor(
-                &obs_batch,
-                alpha,
-                self.config.train.learning_rate,
+            let a_gn = ensure_finite_f64(
+                "SacTrainer::actor_grad_norm",
+                self.agent.update_actor(
+                    &obs_batch,
+                    alpha,
+                    self.config.train.learning_rate,
+                )?,
             )?;
-            grad_norm = (c_gn * c_gn + a_gn * a_gn).sqrt();
+            grad_norm = ensure_finite_f64("SacTrainer::grad_norm", (c_gn * c_gn + a_gn * a_gn).sqrt())?;
 
             if self.config.auto_alpha {
                 let (al, g_log_alpha) =
@@ -233,6 +243,7 @@ impl<A: SacAgentBackend, E: Env, B: ReplayBuffer> SacTrainer<A, E, B> {
         metrics.insert("sac/mean_step_reward", reward_acc / (collect_steps.max(1) as f64));
         metrics.insert("sac/env_steps", self.env_steps as f64);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("SacTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.grad_steps,

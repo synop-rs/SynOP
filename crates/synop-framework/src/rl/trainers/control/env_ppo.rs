@@ -7,7 +7,10 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::GaeEstimator;
-use crate::rl::losses::{ppo_clip_loss, KlEstimator};
+use crate::rl::losses::{
+    ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar,
+    ppo_clip_loss, KlEstimator,
+};
 use crate::rl::space::{Action, EnvTransition};
 use crate::rl::spi::VecEnv;
 
@@ -146,7 +149,8 @@ impl<A: ControlActorCritic, E: VecEnv> EnvPpoTrainer<A, E> {
             let step_outs = self.env.step_all(&actions)?;
             for i in 0..num_envs {
                 let st = &step_outs[i];
-                reward_sum += st.reward as f64;
+                let rew = ensure_finite_scalar("EnvPpoTrainer::env_reward", st.reward)?;
+                reward_sum += rew as f64;
                 if st.done() {
                     episodes_completed += 1;
                 }
@@ -218,26 +222,36 @@ impl<A: ControlActorCritic, E: VecEnv> EnvPpoTrainer<A, E> {
                 KlEstimator::K3,
             )?;
 
-            let vf_loss: f64 = new_vals
-                .iter()
-                .zip(flat_returns.iter())
-                .map(|(&v, &r)| {
-                    let d = (v as f64) - (r as f64);
-                    0.5 * d * d
-                })
-                .sum::<f64>()
-                / (flat_returns.len().max(1) as f64);
+            ensure_finite_f32("EnvPpoTrainer::new_vals", &new_vals)?;
+            let vf_loss: f64 = ensure_finite_f64(
+                "EnvPpoTrainer::vf_loss",
+                new_vals
+                    .iter()
+                    .zip(flat_returns.iter())
+                    .map(|(&v, &r)| {
+                        let d = (v as f64) - (r as f64);
+                        0.5 * d * d
+                    })
+                    .sum::<f64>()
+                    / (flat_returns.len().max(1) as f64),
+            )?;
 
-            last_loss = out.total_loss + self.config.vf_coef * vf_loss;
+            last_loss = ensure_finite_f64(
+                "EnvPpoTrainer::total_loss",
+                out.total_loss + self.config.vf_coef * vf_loss,
+            )?;
             last_vf = vf_loss;
             last_clip = out.clip_fraction;
-            last_grad_norm = self.agent.update(
-                &flat_transitions,
-                &out.log_prob_grads,
-                &flat_returns,
-                self.config.vf_coef,
-                self.config.train.learning_rate,
-                self.config.train.max_grad_norm,
+            last_grad_norm = ensure_finite_f64(
+                "EnvPpoTrainer::grad_norm",
+                self.agent.update(
+                    &flat_transitions,
+                    &out.log_prob_grads,
+                    &flat_returns,
+                    self.config.vf_coef,
+                    self.config.train.learning_rate,
+                    self.config.train.max_grad_norm,
+                )?,
             )?;
         }
 
@@ -251,6 +265,7 @@ impl<A: ControlActorCritic, E: VecEnv> EnvPpoTrainer<A, E> {
         metrics.insert("env_ppo/episodes_completed", episodes_completed as f64);
         metrics.insert("env_ppo/env_steps_total", self.env_steps_total as f64);
         metrics.insert("train/grad_norm", last_grad_norm);
+        ensure_finite_metrics("EnvPpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

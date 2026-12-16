@@ -330,7 +330,7 @@ impl PagedKvPool {
     }
 
     pub fn free_blocks(&self) -> u32 {
-        self.free_list.lock().unwrap().len() as u32
+        self.free_list.lock().unwrap_or_else(|e| e.into_inner()).len() as u32
     }
 
     pub fn pinned_blocks(&self) -> u32 {
@@ -342,7 +342,7 @@ impl PagedKvPool {
 
     pub fn alloc_block(self: &Arc<Self>) -> ServeResult<PagedBlockLease> {
         let idx = {
-            let mut fl = self.free_list.lock().unwrap();
+            let mut fl = self.free_list.lock().unwrap_or_else(|e| e.into_inner());
             fl.pop().ok_or(ServeError::KvPoolExhausted {
                 requested: 1,
                 free: 0,
@@ -412,8 +412,8 @@ impl PagedKvPool {
         if idx >= self.total_blocks as usize {
             return Err(ServeError::InvalidPageRange("block_id out of bounds"));
         }
-        self.k_pages.write().unwrap()[idx] = Some(k_page);
-        self.v_pages.write().unwrap()[idx] = Some(v_page);
+        self.k_pages.write().unwrap_or_else(|e| e.into_inner())[idx] = Some(k_page);
+        self.v_pages.write().unwrap_or_else(|e| e.into_inner())[idx] = Some(v_page);
         Ok(())
     }
 
@@ -425,8 +425,8 @@ impl PagedKvPool {
         if idx >= self.total_blocks as usize {
             return Err(ServeError::InvalidPageRange("block_id out of bounds"));
         }
-        let k = self.k_pages.read().unwrap()[idx].clone();
-        let v = self.v_pages.read().unwrap()[idx].clone();
+        let k = self.k_pages.read().unwrap_or_else(|e| e.into_inner())[idx].clone();
+        let v = self.v_pages.read().unwrap_or_else(|e| e.into_inner())[idx].clone();
         Ok(match (k, v) {
             (Some(kt), Some(vt)) => Some((kt, vt)),
             _ => None,
@@ -448,16 +448,16 @@ impl PagedKvPool {
             });
         }
         let idx = block_id.0 as usize;
-        let k_vec = match self.k_pages.write().unwrap()[idx].take() {
+        let k_vec = match self.k_pages.write().unwrap_or_else(|e| e.into_inner())[idx].take() {
             Some(t) => t.to_f32_vec(ctx)?,
             None => Vec::new(),
         };
-        let v_vec = match self.v_pages.write().unwrap()[idx].take() {
+        let v_vec = match self.v_pages.write().unwrap_or_else(|e| e.into_inner())[idx].take() {
             Some(t) => t.to_f32_vec(ctx)?,
             None => Vec::new(),
         };
         let swap_id = self.next_swap_slot.fetch_add(1, Ordering::Relaxed);
-        self.host_swap.lock().unwrap().insert(swap_id, (k_vec, v_vec));
+        self.host_swap.lock().unwrap_or_else(|e| e.into_inner()).insert(swap_id, (k_vec, v_vec));
         Ok(swap_id)
     }
 
@@ -472,7 +472,7 @@ impl PagedKvPool {
         let (k_vec, v_vec) = self
             .host_swap
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&swap_slot_id)
             .ok_or(ServeError::InvalidPageRange("unknown swap_slot_id"))?;
         if !k_vec.is_empty() && !v_vec.is_empty() {
@@ -500,10 +500,10 @@ impl PagedKvPool {
         let new_pins = (new_val & PIN_MASK) >> PIN_SHIFT;
         if new_refs == 0 && new_pins == 0 {
             // Clear page tensors out-of-lock and recycle block to free list.
-            self.k_pages.write().unwrap()[idx] = None;
-            self.v_pages.write().unwrap()[idx] = None;
+            self.k_pages.write().unwrap_or_else(|e| e.into_inner())[idx] = None;
+            self.v_pages.write().unwrap_or_else(|e| e.into_inner())[idx] = None;
             slot.fetch_and(!(FLAG_PREFIX_CACHED | FLAG_DEFERRED_RECLAIM), Ordering::AcqRel);
-            self.free_list.lock().unwrap().push(block_id.0);
+            self.free_list.lock().unwrap_or_else(|e| e.into_inner()).push(block_id.0);
         }
     }
 }
@@ -787,8 +787,10 @@ impl KvBlockTable {
         let mut reclaimed_bytes = 0u64;
 
         while self.leases.len() > keep_pages {
-            let lease = self.leases.pop().unwrap();
-            let _entry = self.entries.pop().unwrap();
+            let Some(lease) = self.leases.pop() else {
+                break;
+            };
+            let _entry = self.entries.pop();
             let b_bytes = lease.byte_len();
             if lease.pool.mark_deferred_reclaim_if_pinned(lease.block_id()) {
                 deferred_pinned += 1;
@@ -904,7 +906,7 @@ impl KvCacheManager {
                 Err(_) => break,
             }
         }
-        self.reserve_pool.write().unwrap().extend(buf);
+        self.reserve_pool.write().unwrap_or_else(|e| e.into_inner()).extend(buf);
         Ok(gained)
     }
 
@@ -913,7 +915,7 @@ impl KvCacheManager {
         let block_bytes = self.quant_desc.block_bytes.max(1);
         let need_pages = target_bytes.div_ceil(block_bytes) as usize;
         let detached: Vec<PagedBlockLease> = {
-            let mut r = self.reserve_pool.write().unwrap();
+            let mut r = self.reserve_pool.write().unwrap_or_else(|e| e.into_inner());
             let take = need_pages.min(r.len());
             let split_at = r.len() - take;
             r.split_off(split_at)
@@ -941,12 +943,12 @@ impl KvCacheManager {
         }
         let mut tbl = KvBlockTable::new(req_id, seq_id, self.quant_desc.page_size_tokens);
         tbl.append_private_leases(leases);
-        self.tables.write().unwrap().insert(seq_id, tbl);
+        self.tables.write().unwrap_or_else(|e| e.into_inner()).insert(seq_id, tbl);
         Ok(())
     }
 
     fn alloc_one_page(&self) -> ServeResult<PagedBlockLease> {
-        if let Some(l) = self.reserve_pool.write().unwrap().pop() {
+        if let Some(l) = self.reserve_pool.write().unwrap_or_else(|e| e.into_inner()).pop() {
             return Ok(l);
         }
         self.pool.alloc_block()
@@ -961,7 +963,7 @@ impl KvCacheManager {
     ) -> ServeResult<()> {
         let mut tbl = KvBlockTable::new(req_id, seq_id, self.quant_desc.page_size_tokens);
         tbl.attach_prefix_leases(prefix_leases, prefix_tokens)?;
-        self.tables.write().unwrap().insert(seq_id, tbl);
+        self.tables.write().unwrap_or_else(|e| e.into_inner()).insert(seq_id, tbl);
         Ok(())
     }
 
@@ -970,7 +972,7 @@ impl KvCacheManager {
         for _ in 0..add_pages {
             new_leases.push(self.alloc_one_page()?);
         }
-        let mut tables = self.tables.write().unwrap();
+        let mut tables = self.tables.write().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -979,7 +981,7 @@ impl KvCacheManager {
     }
 
     pub fn set_sequence_token_len(&self, seq_id: SeqId, token_len: u32) -> ServeResult<()> {
-        let mut tables = self.tables.write().unwrap();
+        let mut tables = self.tables.write().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -995,7 +997,7 @@ impl KvCacheManager {
         v_page: DenseTensor,
     ) -> ServeResult<PagedBlockId> {
         let block_id = {
-            let tables = self.tables.read().unwrap();
+            let tables = self.tables.read().unwrap_or_else(|e| e.into_inner());
             let tbl = tables
                 .get(&seq_id)
                 .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1014,7 +1016,7 @@ impl KvCacheManager {
         logical_page_idx: usize,
     ) -> ServeResult<Option<(DenseTensor, DenseTensor)>> {
         let block_id = {
-            let tables = self.tables.read().unwrap();
+            let tables = self.tables.read().unwrap_or_else(|e| e.into_inner());
             let tbl = tables
                 .get(&seq_id)
                 .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1033,7 +1035,7 @@ impl KvCacheManager {
         page_range: Range<usize>,
         peer_id: Option<u32>,
     ) -> ServeResult<PageLeaseGuard> {
-        let tables = self.tables.read().unwrap();
+        let tables = self.tables.read().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1045,7 +1047,7 @@ impl KvCacheManager {
         seq_id: SeqId,
         new_token_len: u32,
     ) -> ServeResult<KvRewindReceipt> {
-        let mut tables = self.tables.write().unwrap();
+        let mut tables = self.tables.write().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1057,7 +1059,7 @@ impl KvCacheManager {
         ctx: &ComputeContext,
         seq_id: SeqId,
     ) -> ServeResult<usize> {
-        let mut tables = self.tables.write().unwrap();
+        let mut tables = self.tables.write().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1084,7 +1086,7 @@ impl KvCacheManager {
         seq_id: SeqId,
         page_shape: &[i64],
     ) -> ServeResult<usize> {
-        let mut tables = self.tables.write().unwrap();
+        let mut tables = self.tables.write().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get_mut(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1102,7 +1104,7 @@ impl KvCacheManager {
     }
 
     pub fn clone_sequence_leases(&self, seq_id: SeqId) -> ServeResult<Vec<PagedBlockLease>> {
-        let tables = self.tables.read().unwrap();
+        let tables = self.tables.read().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1110,7 +1112,7 @@ impl KvCacheManager {
     }
 
     pub fn sequence_page_ids(&self, seq_id: SeqId) -> ServeResult<Vec<PagedBlockId>> {
-        let tables = self.tables.read().unwrap();
+        let tables = self.tables.read().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1118,7 +1120,7 @@ impl KvCacheManager {
     }
 
     pub fn sequence_token_len(&self, seq_id: SeqId) -> ServeResult<u32> {
-        let tables = self.tables.read().unwrap();
+        let tables = self.tables.read().unwrap_or_else(|e| e.into_inner());
         let tbl = tables
             .get(&seq_id)
             .ok_or(ServeError::UnknownSequence(seq_id))?;
@@ -1126,7 +1128,7 @@ impl KvCacheManager {
     }
 
     pub fn free_sequence(&self, seq_id: SeqId) -> ServeResult<usize> {
-        let removed = self.tables.write().unwrap().remove(&seq_id);
+        let removed = self.tables.write().unwrap_or_else(|e| e.into_inner()).remove(&seq_id);
         match removed {
             Some(tbl) => {
                 let n = tbl.num_pages();
@@ -1150,7 +1152,7 @@ impl KvCacheManager {
     }
 
     pub fn free_pages(&self) -> u32 {
-        self.pool.free_blocks() + self.reserve_pool.read().unwrap().len() as u32
+        self.pool.free_blocks() + self.reserve_pool.read().unwrap_or_else(|e| e.into_inner()).len() as u32
     }
 
     pub fn used_pages(&self) -> u32 {

@@ -218,8 +218,8 @@ impl SymEngine {
     }
 
     pub fn new_var(&mut self, name: &str, min_val: i64, max_val: i64) -> SymVarId {
-        self.next_id += 1;
-        let id = SymVarId::new(self.next_id).unwrap();
+        self.next_id = self.next_id.saturating_add(1).max(1);
+        let id = SymVarId(NonZeroU32::new(self.next_id).unwrap_or(NonZeroU32::MIN));
         self.names.insert(id, name.to_string());
         self.bounds.insert(id, (min_val, max_val));
         id
@@ -241,13 +241,14 @@ impl SymEngine {
             SymExpr::Mul(a, b) => {
                 let (al, ah) = self.bounds_of(a);
                 let (bl, bh) = self.bounds_of(b);
-                let prods = [
-                    al.saturating_mul(bl),
-                    al.saturating_mul(bh),
-                    ah.saturating_mul(bl),
-                    ah.saturating_mul(bh),
-                ];
-                (*prods.iter().min().unwrap(), *prods.iter().max().unwrap())
+                let p0 = al.saturating_mul(bl);
+                let p1 = al.saturating_mul(bh);
+                let p2 = ah.saturating_mul(bl);
+                let p3 = ah.saturating_mul(bh);
+                (
+                    p0.min(p1).min(p2).min(p3),
+                    p0.max(p1).max(p2).max(p3),
+                )
             }
             SymExpr::FloorDiv(a, b) => {
                 let (al, ah) = self.bounds_of(a);

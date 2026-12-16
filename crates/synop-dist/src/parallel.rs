@@ -120,7 +120,14 @@ impl ColwiseParallelLinear {
                     ])?);
                 }
             }
-            out_by_slot.into_iter().map(|o| o.unwrap()).collect()
+            out_by_slot
+                .into_iter()
+                .map(|o| {
+                    o.ok_or(ComputeError::InvalidArgument(
+                        "ColwiseParallelLinear missing gathered input slot",
+                    ))
+                })
+                .collect::<ComputeResult<Vec<_>>>()?
         } else {
             let mut clones = Vec::with_capacity(w_world);
             for (slot, &gr) in self.mesh.global_ranks().iter().enumerate() {
@@ -247,7 +254,14 @@ impl RowwiseParallelLinear {
                     );
                 }
             }
-            Ok(out_by_slot.into_iter().map(|o| o.unwrap()).collect())
+            out_by_slot
+                .into_iter()
+                .map(|o| {
+                    o.ok_or(ComputeError::InvalidArgument(
+                        "RowwiseParallelLinear sequence-parallel missing output slot",
+                    ))
+                })
+                .collect()
         } else {
             let mut out_by_slot: Vec<Option<DenseTensor>> = (0..w_world).map(|_| None).collect();
             for g in self.mesh.axis_groups(self.tp_axis) {
@@ -263,7 +277,14 @@ impl RowwiseParallelLinear {
                     out_by_slot[slot] = Some(sub_t.swap_remove(pos));
                 }
             }
-            Ok(out_by_slot.into_iter().map(|o| o.unwrap()).collect())
+            out_by_slot
+                .into_iter()
+                .map(|o| {
+                    o.ok_or(ComputeError::InvalidArgument(
+                        "RowwiseParallelLinear missing output slot",
+                    ))
+                })
+                .collect()
         }
     }
 }
@@ -515,7 +536,14 @@ impl RingAttentionCp {
             }
         }
 
-        Ok(out_by_slot.into_iter().map(|o| o.unwrap()).collect())
+        out_by_slot
+            .into_iter()
+            .map(|o| {
+                o.ok_or(ComputeError::InvalidArgument(
+                    "RingAttentionCp missing output slot",
+                ))
+            })
+            .collect()
     }
 }
 
@@ -732,7 +760,14 @@ impl UlyssesAllToAllCp {
             }
         }
 
-        Ok(out_by_slot.into_iter().map(|o| o.unwrap()).collect())
+        out_by_slot
+            .into_iter()
+            .map(|o| {
+                o.ok_or(ComputeError::InvalidArgument(
+                    "UlyssesAllToAllCp missing output slot",
+                ))
+            })
+            .collect()
     }
 }
 
@@ -927,7 +962,14 @@ impl MoEAllToAllDispatcher {
             }
         }
 
-        Ok(out_by_slot.into_iter().map(|o| o.unwrap()).collect())
+        out_by_slot
+            .into_iter()
+            .map(|o| {
+                o.ok_or(ComputeError::InvalidArgument(
+                    "MoEAllToAllDispatcher missing output slot",
+                ))
+            })
+            .collect()
     }
 }
 
@@ -1098,12 +1140,20 @@ impl PipelineSchedule1F1B {
 
         let mut final_outputs = Vec::with_capacity(m);
         for mb in 0..m {
-            let out_t = stage_outputs_fwd[pp_size - 1][mb].take().unwrap();
+            let out_t = stage_outputs_fwd[pp_size - 1][mb]
+                .take()
+                .ok_or(ComputeError::InvalidArgument(
+                    "1F1B pipeline missing final stage forward output",
+                ))?;
             let mut grad = loss_grad_fn(mb, &out_t)?;
             final_outputs.push(out_t);
 
             for s in (0..pp_size).rev() {
-                let saved = saved_ctxs[s][mb].take().unwrap();
+                let saved = saved_ctxs[s][mb]
+                    .take()
+                    .ok_or(ComputeError::InvalidArgument(
+                        "1F1B pipeline missing saved forward context",
+                    ))?;
                 let (dx, pgrads) = stages[s].backward_with_params(
                     &stage_ctxs[s],
                     &grad,

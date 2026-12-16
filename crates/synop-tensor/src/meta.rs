@@ -319,11 +319,11 @@ impl Tensor {
         match self.dtype() {
             ScalarDType::F64 => Ok(raw
                 .chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
                 .collect()),
             ScalarDType::F32 => Ok(raw
                 .chunks_exact(4)
-                .map(|c| f32::from_le_bytes(c.try_into().unwrap()) as f64)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f64)
                 .collect()),
             _ => {
                 let f32v = self.inner.to_f32_vec(ctx)?;

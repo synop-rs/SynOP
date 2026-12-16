@@ -209,7 +209,7 @@ impl ParamMatrixSpectralAnalyzer {
             mp_lambda_plus: mp_plus,
             mp_outlier_count: mp_outliers,
         };
-        self.collected.write().unwrap().push(metrics);
+        self.collected.write().unwrap_or_else(|e| e.into_inner()).push(metrics);
         Ok(metrics)
     }
 
@@ -248,7 +248,7 @@ impl ParamMatrixSpectralAnalyzer {
     }
 
     pub fn drain_metrics(&self) -> Vec<ParamSpectralMetrics> {
-        core::mem::take(&mut *self.collected.write().unwrap())
+        core::mem::take(&mut *self.collected.write().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -467,13 +467,13 @@ impl GradConflictAnalyzer {
             return Ok(());
         }
         let v = grad.to_f64_vec(ctx)?;
-        self.pending.write().unwrap().insert((task_id, path_id), v);
+        self.pending.write().unwrap_or_else(|e| e.into_inner()).insert((task_id, path_id), v);
         Ok(())
     }
 
     /// Joins all arrived gradients for `task_id`, computes all pairwise cosines, and frees pending buffers!
     pub fn finalize_task(&self, task_id: u64) -> Vec<GradConflictMetrics> {
-        let mut map = self.pending.write().unwrap();
+        let mut map = self.pending.write().unwrap_or_else(|e| e.into_inner());
         let mut entries: Vec<(u32, Vec<f64>)> = Vec::new();
         let keys: Vec<(u64, u32)> = map.keys().copied().filter(|&(t, _)| t == task_id).collect();
         for k in keys {
@@ -544,7 +544,7 @@ impl GradScaleAndSnrAnalyzer {
         grad: &Tensor,
     ) -> InspectResult<()> {
         let g = grad.to_f64_vec(ctx)?;
-        let mut map = self.accum.write().unwrap();
+        let mut map = self.accum.write().unwrap_or_else(|e| e.into_inner());
         let entry = map
             .entry(path_id)
             .or_insert_with(|| (0, vec![0.0; g.len()], vec![0.0; g.len()]));
@@ -568,7 +568,7 @@ impl GradScaleAndSnrAnalyzer {
         param_l2_norm: f64,
         lr_hint: f64,
     ) -> InspectResult<GradSnrMetrics> {
-        let mut map = self.accum.write().unwrap();
+        let mut map = self.accum.write().unwrap_or_else(|e| e.into_inner());
         let (cnt, mean, m2) = map
             .remove(&path_id)
             .ok_or(InspectError::EmptyObservation("no microbatch gradients observed"))?;

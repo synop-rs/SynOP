@@ -363,7 +363,9 @@ pub fn gpu_dot_f32(
     ctx.synchronize()?;
     let mut sum = 0.0f64;
     for chunk in host_bytes.chunks_exact(8) {
-        sum += f64::from_le_bytes(chunk.try_into().unwrap());
+        sum += f64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
     }
     Ok(sum)
 }

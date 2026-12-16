@@ -23,6 +23,36 @@ fn dims_of(t: &DenseTensor) -> Vec<i64> {
     (0..t.rank()).map(|i| t.dims()[i] as i64).collect()
 }
 
+/// NumericFirewall: rejects any host-accessible FP32 gradient containing NaN/Inf
+/// BEFORE mutating model weights or advancing optimizer step state.
+#[inline]
+fn validate_finite_grads(grads: &[&DenseTensor]) -> ComputeResult<()> {
+    for g in grads {
+        if let Ok(slice) = g.as_host_f32() {
+            synop_dtype::validate_slice_f32(slice).map_err(|_| {
+                ComputeError::InvalidArgument(
+                    "Optimizer::step: non-finite gradient (NaN/Inf) rejected before weight update",
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn validate_param_grad_len(
+    params_len: usize,
+    grads_len: usize,
+    state_len: usize,
+) -> ComputeResult<()> {
+    if params_len != state_len || grads_len != state_len {
+        return Err(ComputeError::InvalidArgument(
+            "Optimizer::step: params/grads/state length mismatch",
+        ));
+    }
+    Ok(())
+}
+
 /// Per-parameter-group hyperparameter override (`torch.optim` `param_groups`).
 #[derive(Clone, Debug)]
 pub struct ParamGroup {
@@ -143,8 +173,8 @@ impl AdamW {
     }
 
     pub fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
-        assert_eq!(params.len(), self.states.len());
-        assert_eq!(grads.len(), self.states.len());
+        validate_param_grad_len(params.len(), grads.len(), self.states.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             let (lr, wd) = resolve_param_lr_wd(i, self.cfg.lr, self.cfg.weight_decay, &self.param_groups);
@@ -255,6 +285,8 @@ impl Adam {
 
 impl Optimizer for Adam {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.states.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             let (lr, wd) = resolve_param_lr_wd(i, self.cfg.lr, self.cfg.weight_decay, &self.param_groups);
@@ -328,6 +360,8 @@ impl Sgd {
     pub fn with_param_groups(mut self, groups: Vec<ParamGroup>) -> Self { self.param_groups = groups; self }
     pub fn set_lr(&mut self, lr: f32) { self.cfg.lr = lr; }
     pub fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.velocities.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             let (lr, wd) = resolve_param_lr_wd(i, self.cfg.lr, self.cfg.weight_decay, &self.param_groups);
@@ -402,6 +436,8 @@ impl Rmsprop {
 }
 impl Optimizer for Rmsprop {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.v.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             rmsprop_fused_step(
@@ -456,6 +492,8 @@ impl Adagrad {
 }
 impl Optimizer for Adagrad {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.sum_sq.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             adagrad_fused_step(&self.ctx, params[i], grads[i], &mut self.sum_sq[i], self.cfg.lr, self.cfg.lr_decay, self.cfg.weight_decay, self.cfg.eps, self.step_count)?;
@@ -512,6 +550,8 @@ impl Adadelta {
 }
 impl Optimizer for Adadelta {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.sq_avg.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             adadelta_fused_step(&self.ctx, params[i], grads[i], &mut self.sq_avg[i], &mut self.acc_delta[i], self.cfg.lr, self.cfg.rho, self.cfg.eps, self.cfg.weight_decay)?;
@@ -562,6 +602,8 @@ impl NAdam {
 }
 impl Optimizer for NAdam {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.m.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         let t = self.step_count as f32;
         let mu_t = self.cfg.beta1 * (1.0 - 0.5 * 0.96f32.powf(t * self.cfg.momentum_decay));
@@ -619,6 +661,8 @@ impl RAdam {
 }
 impl Optimizer for RAdam {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.m.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             radam_fused_step(
@@ -664,6 +708,8 @@ impl Lion {
 }
 impl Optimizer for Lion {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.m.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         for i in 0..params.len() {
             lion_fused_step(&self.ctx, params[i], grads[i], &mut self.m[i], self.cfg.lr, self.cfg.beta1, self.cfg.beta2, self.cfg.weight_decay)?;
@@ -721,6 +767,8 @@ impl Adafactor {
 }
 impl Optimizer for Adafactor {
     fn step(&mut self, params: &mut [&mut DenseTensor], grads: &[&DenseTensor]) -> ComputeResult<()> {
+        validate_param_grad_len(params.len(), grads.len(), self.v_row.len())?;
+        validate_finite_grads(grads)?;
         self.step_count += 1;
         let beta2_t = 1.0f32 - (self.step_count as f32).powf(self.cfg.decay_rate);
         for i in 0..params.len() {
@@ -860,7 +908,11 @@ impl GradAccumulator {
         if self.accum.is_empty() {
             self.accum = micro_grads;
         } else {
-            assert_eq!(self.accum.len(), micro_grads.len());
+            if self.accum.len() != micro_grads.len() {
+                return Err(ComputeError::InvalidArgument(
+                    "GradAccumulator::add_micro_grads: micro_grads length mismatch",
+                ));
+            }
             for (acc, g) in self.accum.iter_mut().zip(micro_grads.iter()) {
                 *acc = add(ctx, acc, g)?;
             }
@@ -1017,6 +1069,19 @@ impl Muon {
                 "Muon::step_params: params/grads length mismatch",
             ));
         }
+        // NumericFirewall: validate every incoming gradient BEFORE mutating any weights or momentum.
+        validate_finite_grads(grads)?;
+        let mut g_vecs = Vec::with_capacity(grads.len());
+        for g in grads {
+            let gv = g.to_vec::<f32>(ctx)?;
+            synop_dtype::validate_slice_f32(&gv).map_err(|_| {
+                ComputeError::InvalidArgument(
+                    "Muon::step_params: non-finite gradient (NaN/Inf) rejected before weight update",
+                )
+            })?;
+            g_vecs.push(gv);
+        }
+
         self.step_count += 1;
         if self.momentum_bufs.len() != params.len() {
             self.momentum_bufs = params
@@ -1035,7 +1100,7 @@ impl Muon {
             let dims = p_ref.dims();
             let i64_d: Vec<i64> = dims[..r].iter().map(|&d| d as i64).collect();
             let mut p_vec = p_ref.to_vec::<f32>(ctx)?;
-            let g_vec = grads[idx].to_vec::<f32>(ctx)?;
+            let g_vec = &g_vecs[idx];
             let buf = &mut self.momentum_bufs[idx];
 
             for i in 0..p_vec.len() {
@@ -1173,19 +1238,25 @@ impl Lbfgs {
 
     /// Performs one L-BFGS iteration given a closure returning `(loss, grad)` at parameter vector `x`.
     /// Returns the updated `(loss, grad_norm)`.
+    ///
+    /// NumericFirewall: rejects non-finite `(loss, grad)` evaluations without mutating `x` or
+    /// corrupting curvature history.
     pub fn step_closure<F>(&mut self, x: &mut [f64], mut eval: F) -> (f64, f64)
     where
         F: FnMut(&[f64]) -> (f64, Vec<f64>),
     {
         let (f0, g0) = eval(x);
+        if !f0.is_finite() || g0.len() != x.len() || synop_dtype::validate_slice_f64(&g0).is_err() {
+            return (f0, f64::NAN);
+        }
         let g_norm = Self::dot(&g0, &g0).sqrt();
-        if g_norm <= self.cfg.tol_grad {
+        if !g_norm.is_finite() || g_norm <= self.cfg.tol_grad {
             return (f0, g_norm);
         }
 
         let mut dir = self.two_loop_direction(&g0);
         let mut dg = Self::dot(&dir, &g0);
-        if dg >= 0.0 {
+        if !dg.is_finite() || dg >= 0.0 || synop_dtype::validate_slice_f64(&dir).is_err() {
             // Reset to steepest descent if curvature broke positive-definiteness.
             self.reset();
             dir = g0.iter().map(|&v| -v).collect();
@@ -1198,30 +1269,40 @@ impl Lbfgs {
             self.cfg.lr
         };
         let mut x_cand = vec![0.0f64; x.len()];
-        let mut f_new = f0;
-        let mut g_new = g0.clone();
+        let mut accepted: Option<(Vec<f64>, f64, Vec<f64>)> = None;
 
         for _ in 0..self.cfg.max_line_search {
             for i in 0..x.len() {
                 x_cand[i] = x[i] + step * dir[i];
             }
+            if synop_dtype::validate_slice_f64(&x_cand).is_err() {
+                step *= 0.5;
+                continue;
+            }
             let (fc, gc) = eval(&x_cand);
-            if fc.is_finite() && fc <= f0 + self.cfg.c1_armijo * step * dg {
-                f_new = fc;
-                g_new = gc;
+            let finite = fc.is_finite()
+                && gc.len() == x.len()
+                && synop_dtype::validate_slice_f64(&gc).is_ok();
+            if finite && fc <= f0 + self.cfg.c1_armijo * step * dg {
+                accepted = Some((x_cand.clone(), fc, gc));
                 break;
             }
+            if finite {
+                accepted = Some((x_cand.clone(), fc, gc));
+            }
             step *= 0.5;
-            f_new = fc;
-            g_new = gc;
         }
 
-        let s: Vec<f64> = x_cand.iter().zip(x.iter()).map(|(&xn, &xo)| xn - xo).collect();
+        let Some((x_next, f_new, g_new)) = accepted else {
+            return (f0, g_norm);
+        };
+
+        let s: Vec<f64> = x_next.iter().zip(x.iter()).map(|(&xn, &xo)| xn - xo).collect();
         let y: Vec<f64> = g_new.iter().zip(g0.iter()).map(|(&gn, &go)| gn - go).collect();
-        x.copy_from_slice(&x_cand);
+        x.copy_from_slice(&x_next);
 
         let sy = Self::dot(&s, &y);
-        if sy > 1e-14 {
+        if sy.is_finite() && sy > 1e-14 {
             if self.s_hist.len() == self.cfg.history_size.max(1) {
                 self.s_hist.remove(0);
                 self.y_hist.remove(0);
@@ -1233,5 +1314,25 @@ impl Lbfgs {
         }
         let gn = Self::dot(&g_new, &g_new).sqrt();
         (f_new, gn)
+    }
+
+    /// Fallible variant of [`Lbfgs::step_closure`] returning `Err(ComputeError::InvalidArgument)`
+    /// if the initial loss/gradient or all line-search candidates are non-finite.
+    pub fn try_step_closure<F>(&mut self, x: &mut [f64], mut eval: F) -> ComputeResult<(f64, f64)>
+    where
+        F: FnMut(&[f64]) -> (f64, Vec<f64>),
+    {
+        if synop_dtype::validate_slice_f64(x).is_err() {
+            return Err(ComputeError::InvalidArgument(
+                "Lbfgs::try_step_closure: non-finite parameter vector (NaN/Inf)",
+            ));
+        }
+        let (f_new, gn) = self.step_closure(x, &mut eval);
+        if !f_new.is_finite() || !gn.is_finite() {
+            return Err(ComputeError::InvalidArgument(
+                "Lbfgs::try_step_closure: non-finite loss or gradient (NaN/Inf) rejected",
+            ));
+        }
+        Ok((f_new, gn))
     }
 }

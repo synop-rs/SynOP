@@ -447,7 +447,7 @@ impl HNetBlock {
             cu_seqlens.push(cu_seqlens[bi] + cnt);
             chunk_ratios.push((cnt as f32) / (s as f32));
         }
-        let total_chunks = *cu_seqlens.last().unwrap() as usize;
+        let total_chunks = cu_seqlens.last().copied().unwrap_or(0) as usize;
 
         let packed_in = DenseTensor::from_f32_slice(
             ctx,

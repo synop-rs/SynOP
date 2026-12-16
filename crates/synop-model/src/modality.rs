@@ -166,7 +166,7 @@ impl ActionSafetyBounds {
         }
         let shape = tensor_shape_i64(chunk);
         let act_dim = self.lower.len();
-        if shape.is_empty() || (*shape.last().unwrap() as usize) != act_dim {
+        if shape.last().map_or(true, |&d| (d as usize) != act_dim) {
             return Err(ModelError::InvalidArgument(
                 "action_chunk trailing dim != ActionSafetyBounds dim",
             ));
@@ -537,7 +537,7 @@ impl ModalityCodecRegistry {
     pub fn register_input(&self, codec: Arc<dyn ModalityInputCodec>) -> ModelResult<()> {
         self.input_codecs
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(codec.modality_kind(), codec);
         Ok(())
     }
@@ -545,7 +545,7 @@ impl ModalityCodecRegistry {
     pub fn register_output(&self, codec: Arc<dyn ModalityOutputCodec>) -> ModelResult<()> {
         self.output_codecs
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(codec.modality_kind(), codec);
         Ok(())
     }
@@ -553,7 +553,7 @@ impl ModalityCodecRegistry {
     pub fn input_codec(&self, kind: ModalityKind) -> ModelResult<Arc<dyn ModalityInputCodec>> {
         self.input_codecs
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&kind)
             .cloned()
             .ok_or(ModelError::MissingModalityCodec(kind as u8))
@@ -562,7 +562,7 @@ impl ModalityCodecRegistry {
     pub fn output_codec(&self, kind: ModalityKind) -> ModelResult<Arc<dyn ModalityOutputCodec>> {
         self.output_codecs
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&kind)
             .cloned()
             .ok_or(ModelError::MissingModalityCodec(kind as u8))
@@ -802,7 +802,9 @@ impl ModalityRouter {
         }
 
         let embeddings = if projected_tensors.len() == 1 {
-            projected_tensors.pop().unwrap()
+            projected_tensors.pop().ok_or(ModelError::InvalidArgument(
+                "projected_tensors unexpectedly empty",
+            ))?
         } else {
             let refs: Vec<&DenseTensor> = projected_tensors.iter().collect();
             cat_dim(ctx, &refs, 0)?

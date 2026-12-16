@@ -176,7 +176,13 @@ impl SymbolicGuardCache {
     where
         F: FnOnce() -> ComputeResult<GraphExecutor>,
     {
-        if let Some(hit) = self.entries.read().unwrap().get(&key).cloned() {
+        if let Some(hit) = self
+            .entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+        {
             self.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(hit);
         }
@@ -184,20 +190,20 @@ impl SymbolicGuardCache {
         let exec = Arc::new(Mutex::new(compile_fn()?));
         self.entries
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(key, Arc::clone(&exec));
         Ok(exec)
     }
 
     pub fn invalidate_precision_epoch(&self, old_epoch: u64) -> usize {
-        let mut map = self.entries.write().unwrap();
+        let mut map = self.entries.write().unwrap_or_else(|e| e.into_inner());
         let before = map.len();
         map.retain(|k, _| k.precision_epoch != old_epoch);
         before - map.len()
     }
 
     pub fn invalidate_adapter(&self, adapter_tag: u64) -> usize {
-        let mut map = self.entries.write().unwrap();
+        let mut map = self.entries.write().unwrap_or_else(|e| e.into_inner());
         let before = map.len();
         map.retain(|k, _| k.adapter_tag != adapter_tag);
         before - map.len()
@@ -212,7 +218,7 @@ impl SymbolicGuardCache {
     }
 
     pub fn len(&self) -> usize {
-        self.entries.read().unwrap().len()
+        self.entries.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -266,13 +272,25 @@ impl<'a> Cursor<'a> {
         Ok(self.read_bytes(1)?[0])
     }
     fn read_u32(&mut self) -> ComputeResult<u32> {
-        Ok(u32::from_le_bytes(self.read_bytes(4)?.try_into().unwrap()))
+        let arr: [u8; 4] = self
+            .read_bytes(4)?
+            .try_into()
+            .map_err(|_| ComputeError::InvalidArgument("AOT container truncated reading u32"))?;
+        Ok(u32::from_le_bytes(arr))
     }
     fn read_u64(&mut self) -> ComputeResult<u64> {
-        Ok(u64::from_le_bytes(self.read_bytes(8)?.try_into().unwrap()))
+        let arr: [u8; 8] = self
+            .read_bytes(8)?
+            .try_into()
+            .map_err(|_| ComputeError::InvalidArgument("AOT container truncated reading u64"))?;
+        Ok(u64::from_le_bytes(arr))
     }
     fn read_i64(&mut self) -> ComputeResult<i64> {
-        Ok(i64::from_le_bytes(self.read_bytes(8)?.try_into().unwrap()))
+        let arr: [u8; 8] = self
+            .read_bytes(8)?
+            .try_into()
+            .map_err(|_| ComputeError::InvalidArgument("AOT container truncated reading i64"))?;
+        Ok(i64::from_le_bytes(arr))
     }
 }
 
@@ -303,7 +321,11 @@ fn push_u16(out: &mut Vec<u8>, v: u16) {
 }
 
 fn read_u16(cur: &mut Cursor<'_>) -> ComputeResult<u16> {
-    Ok(u16::from_le_bytes(cur.read_bytes(2)?.try_into().unwrap()))
+    let arr: [u8; 2] = cur
+        .read_bytes(2)?
+        .try_into()
+        .map_err(|_| ComputeError::InvalidArgument("AOT container truncated reading u16"))?;
+    Ok(u16::from_le_bytes(arr))
 }
 
 fn encode_fused_region(out: &mut Vec<u8>, region: &FusedRegionIr) {
@@ -900,7 +922,11 @@ impl SynopModelContainer {
             return Err(ComputeError::InvalidArgument("AOT container too small"));
         }
         let payload = &bytes[..bytes.len() - 8];
-        let expected_sum = u64::from_le_bytes(bytes[bytes.len() - 8..].try_into().unwrap());
+        let sum_bytes: [u8; 8] = bytes
+            .get(bytes.len() - 8..)
+            .and_then(|s| s.try_into().ok())
+            .ok_or(ComputeError::InvalidArgument("AOT container checksum truncated"))?;
+        let expected_sum = u64::from_le_bytes(sum_bytes);
         if fnv1a_64(payload) != expected_sum {
             return Err(ComputeError::InvalidArgument("AOT container checksum mismatch"));
         }

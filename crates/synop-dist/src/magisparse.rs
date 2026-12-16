@@ -184,7 +184,9 @@ impl MagiSparseDispatcher {
                 let mut heap: BinaryHeap<Reverse<(u64, usize)>> =
                     (0..cp_size).map(|r| Reverse((0u64, r))).collect();
                 for ch in chunks {
-                    let Reverse((cur_f, r)) = heap.pop().unwrap();
+                    let Reverse((cur_f, r)) = heap.pop().ok_or(ComputeError::InvalidArgument(
+                        "MagiSparse MinHeap unexpectedly empty",
+                    ))?;
                     let next_f = cur_f + ch.flop_weight;
                     rank_flops[r] = next_f;
                     rank_tokens[r] += ch.len;
@@ -211,7 +213,9 @@ impl MagiSparseDispatcher {
                     (0..num_nodes).map(|n| Reverse((0u64, n))).collect();
                 let mut node_chunks = vec![Vec::new(); num_nodes];
                 for (w, mut grp) in doc_groups {
-                    let Reverse((nf, nid)) = node_heap.pop().unwrap();
+                    let Reverse((nf, nid)) = node_heap.pop().ok_or(ComputeError::InvalidArgument(
+                        "MagiSparse node heap unexpectedly empty",
+                    ))?;
                     node_chunks[nid].append(&mut grp);
                     node_heap.push(Reverse((nf + w, nid)));
                 }
@@ -224,7 +228,9 @@ impl MagiSparseDispatcher {
                     let mut local_heap: BinaryHeap<Reverse<(u64, usize)>> =
                         (r_start..r_end).map(|r| Reverse((0u64, r))).collect();
                     for ch in n_chs {
-                        let Reverse((rf, r)) = local_heap.pop().unwrap();
+                        let Reverse((rf, r)) = local_heap.pop().ok_or(ComputeError::InvalidArgument(
+                            "MagiSparse local rank heap unexpectedly empty",
+                        ))?;
                         let next_f = rf + ch.flop_weight;
                         rank_flops[r] = next_f;
                         rank_tokens[r] += ch.len;
@@ -502,8 +508,15 @@ impl MagiSparseCpEngine {
             let slots: Vec<usize> = g
                 .global_ranks
                 .iter()
-                .map(|&gr| global_ranks.iter().position(|&r| r == gr).unwrap())
-                .collect();
+                .map(|&gr| {
+                    global_ranks
+                        .iter()
+                        .position(|&r| r == gr)
+                        .ok_or(ComputeError::InvalidArgument(
+                            "MagiSparse CP rank missing from DeviceMesh",
+                        ))
+                })
+                .collect::<ComputeResult<Vec<_>>>()?;
 
             let s_slot = kv_locals[slots[0]].dims()[0];
             let d_h = kv_locals[slots[0]].dims()[1];
@@ -552,7 +565,14 @@ impl MagiSparseCpEngine {
             }
         }
 
-        let out_vec: Vec<DenseTensor> = outputs.into_iter().map(|o| o.unwrap()).collect();
+        let out_vec: Vec<DenseTensor> = outputs
+            .into_iter()
+            .map(|o| {
+                o.ok_or(ComputeError::InvalidArgument(
+                    "MagiSparse CP missing output rank slot",
+                ))
+            })
+            .collect::<ComputeResult<Vec<_>>>()?;
         let clip_stats = MaskAwareKvClipper::analyze_plan(plan);
         Ok((out_vec, clip_stats))
     }

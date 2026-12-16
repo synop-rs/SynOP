@@ -8,8 +8,8 @@ pub use device::{
     ExecutionStream, HardwareDevice, KernelArgs, KernelSpec, LaunchGrid, MemoryCopyKind,
 };
 pub use types::{
-    AllocHint, DeviceCapabilitiesSummary, DeviceCapabilitiesTable, DeviceHandle, DeviceId,
-    DeviceKind, EventFlags, ExecutionContext, FlashAttentionVersion, GpuArchFamily, GpuArchProfile,
-    HalError, HalEventToken, HalResult, NvrtcTargetResolution, NvrtcTargetResolver, PartitionId,
-    StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
+    AllocHint, DeviceAddr, DeviceCapabilitiesSummary, DeviceCapabilitiesTable, DeviceHandle,
+    DeviceId, DeviceKind, EventFlags, ExecutionContext, FlashAttentionVersion, GpuArchFamily,
+    GpuArchProfile, HalError, HalEventToken, HalResult, NvrtcTargetResolution, NvrtcTargetResolver,
+    PartitionId, StreamGenId, StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };

@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use synop_compute::{
-    ActivationOp, AelifParams, BinaryBroadcastOp, ComputeContext, ComputeResult, DenseTensor,
+    ActivationOp, AelifParams, BinaryBroadcastOp, ComputeContext, ComputeError, ComputeResult,
+    DenseTensor,
     HashGridConfig, InterpolateMode, LossReduction, PadMode, SurrogateGradKind, UnaryMathOp,
     VoxelRulebook, activation, activation_bwd, adaptive_avg_pool2d, adaptive_avg_pool2d_bwd, add,
     add_bias, aelif_step, aelif_step_bwd, avg_pool2d, avg_pool2d_bwd, batchnorm2d,
@@ -2258,19 +2259,52 @@ impl Tape {
         Ok(self.push(out, req, rec))
     }
 
+    /// NumericFirewall: validates that a host-accessible FP32 tensor contains no NaN/Inf.
+    #[inline]
+    fn validate_host_f32_finite(t: &DenseTensor, msg: &'static str) -> ComputeResult<()> {
+        if let Ok(slice) = t.as_host_f32() {
+            synop_dtype::validate_slice_f32(slice)
+                .map_err(|_| ComputeError::InvalidArgument(msg))?;
+        }
+        Ok(())
+    }
+
     /// Runs reverse-mode automatic differentiation starting from any scalar loss node
     /// (`CrossEntropy`, `MSE`, `L1`, `Huber`, `BCEWithLogits`, `KLDiv`, `CTC`, `TripletMargin`).
+    ///
+    /// NumericFirewall: rejects non-finite initial loss gradients (NaN/Inf) before sweeping the tape.
     pub fn backward_from_loss(&self, loss_id: NodeId) -> ComputeResult<GradStore> {
+        if loss_id.0 >= self.nodes.len() {
+            return Err(ComputeError::InvalidArgument(
+                "Tape::backward_from_loss: loss_id out of bounds",
+            ));
+        }
         let mut store = GradStore {
             grads: vec![None; self.nodes.len()],
         };
         match &self.nodes[loss_id.0].op {
             OpRecord::CrossEntropy { logits, dlogits } => {
+                Self::validate_host_f32_finite(
+                    dlogits,
+                    "Tape::backward_from_loss: non-finite loss gradient (NaN/Inf)",
+                )?;
                 if self.nodes[logits.0].requires_grad {
                     store.accumulate(&self.ctx, *logits, dlogits.clone())?;
                 }
             }
             OpRecord::TripletLoss { a, p, n, da, dp, dn } => {
+                Self::validate_host_f32_finite(
+                    da,
+                    "Tape::backward_from_loss: non-finite triplet anchor gradient (NaN/Inf)",
+                )?;
+                Self::validate_host_f32_finite(
+                    dp,
+                    "Tape::backward_from_loss: non-finite triplet positive gradient (NaN/Inf)",
+                )?;
+                Self::validate_host_f32_finite(
+                    dn,
+                    "Tape::backward_from_loss: non-finite triplet negative gradient (NaN/Inf)",
+                )?;
                 if self.nodes[a.0].requires_grad {
                     store.accumulate(&self.ctx, *a, da.clone())?;
                 }
@@ -2282,6 +2316,14 @@ impl Tape {
                 }
             }
             OpRecord::PairLoss { x1, x2, dx1, dx2 } => {
+                Self::validate_host_f32_finite(
+                    dx1,
+                    "Tape::backward_from_loss: non-finite pair loss x1 gradient (NaN/Inf)",
+                )?;
+                Self::validate_host_f32_finite(
+                    dx2,
+                    "Tape::backward_from_loss: non-finite pair loss x2 gradient (NaN/Inf)",
+                )?;
                 if self.nodes[x1.0].requires_grad {
                     store.accumulate(&self.ctx, *x1, dx1.clone())?;
                 }
@@ -2296,7 +2338,23 @@ impl Tape {
     }
 
     /// Runs reverse-mode automatic differentiation from any tensor node with an explicit upstream `grad_out`.
+    ///
+    /// NumericFirewall: rejects non-finite root loss/output tensor or `grad_out` (NaN/Inf)
+    /// before propagating gradients through the backward graph.
     pub fn backward(&self, root: &TrackedTensor, grad_out: DenseTensor) -> ComputeResult<GradStore> {
+        if root.id.0 >= self.nodes.len() {
+            return Err(ComputeError::InvalidArgument(
+                "Tape::backward: root node out of bounds",
+            ));
+        }
+        Self::validate_host_f32_finite(
+            &root.data,
+            "Tape::backward: non-finite root tensor/loss (NaN/Inf)",
+        )?;
+        Self::validate_host_f32_finite(
+            &grad_out,
+            "Tape::backward: non-finite root grad_out (NaN/Inf)",
+        )?;
         let mut store = GradStore {
             grads: vec![None; self.nodes.len()],
         };

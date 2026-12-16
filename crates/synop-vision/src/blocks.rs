@@ -2,11 +2,12 @@
 
 #![allow(unused_imports)]
 use synop_compute::{
-    activation, add, cyclic_shift_2d, cyclic_shift_2d_tensor, interpolate_2d, parallel_for_ctx,
-    permute_nd, sdpa, slice_dim, transpose_12, window_partition_2d, window_partition_2d_tensor,
-    window_reverse_2d, window_reverse_2d_tensor, ActivationOp, ComputeContext, ComputeError,
-    ComputeResult, DenseTensor, InterpolateMode, PhiloxSampler,
+    activation, add, cyclic_shift_2d, cyclic_shift_2d_tensor, interpolate_2d, permute_nd, sdpa,
+    slice_dim, transpose_12, window_partition_2d, window_partition_2d_tensor, window_reverse_2d,
+    window_reverse_2d_tensor, ActivationOp, ComputeContext, ComputeError, ComputeResult,
+    DenseTensor, InterpolateMode, PhiloxSampler,
 };
+use crate::parallel_chunks_mut_ctx;
 use synop_dtype::{PhiloxKey, RngDomain};
 
 use synop_nn::layers::{Linear, SplitMix64};
@@ -631,51 +632,44 @@ impl SwinTransformerBlock {
         let num_heads = self.num_heads;
 
         let mut attn_out = vec![0.0f32; n_wins * ws2 * c];
-        let ao_ptr = attn_out.as_mut_ptr() as usize;
-        parallel_for_ctx(ctx, n_wins * num_heads, 4, |wh0, wh1| {
-            let dst = ao_ptr as *mut f32;
+        parallel_chunks_mut_ctx(ctx, &mut attn_out, c, 4, |wq, out_row| {
+            let wi = wq / ws2;
+            let qi = wq % ws2;
+            let qy = qi / ws;
+            let qx = qi % ws;
             let mut scores = vec![0.0f32; ws2];
-            for wh in wh0..wh1 {
-                let wi = wh / num_heads;
-                let hd = wh % num_heads;
-                for qi in 0..ws2 {
-                    let qy = qi / ws;
-                    let qx = qi % ws;
-                    let q_off = (wi * ws2 + qi) * 3 * c + hd * head_dim;
-                    let mut max_s = f32::NEG_INFINITY;
-                    for ki in 0..ws2 {
-                        let ky = ki / ws;
-                        let kx = ki % ws;
-                        let k_off = (wi * ws2 + ki) * 3 * c + c + hd * head_dim;
-                        let mut dot = 0.0f32;
-                        for d_i in 0..head_dim {
-                            dot += qkv[q_off + d_i] * qkv[k_off + d_i];
-                        }
-                        let ry = (qy + ws - 1) - ky;
-                        let rx = (qx + ws - 1) - kx;
-                        let bias = rpb[(ry * rel_w + rx) * num_heads + hd];
-                        let s = dot * scale + bias;
-                        scores[ki] = s;
-                        if s > max_s {
-                            max_s = s;
-                        }
+            for hd in 0..num_heads {
+                let q_off = (wi * ws2 + qi) * 3 * c + hd * head_dim;
+                let mut max_s = f32::NEG_INFINITY;
+                for ki in 0..ws2 {
+                    let ky = ki / ws;
+                    let kx = ki % ws;
+                    let k_off = (wi * ws2 + ki) * 3 * c + c + hd * head_dim;
+                    let mut dot = 0.0f32;
+                    for d_i in 0..head_dim {
+                        dot += qkv[q_off + d_i] * qkv[k_off + d_i];
                     }
-                    let mut denom = 0.0f32;
-                    for s in scores.iter_mut() {
-                        *s = (*s - max_s).exp();
-                        denom += *s;
+                    let ry = (qy + ws - 1) - ky;
+                    let rx = (qx + ws - 1) - kx;
+                    let bias = rpb[(ry * rel_w + rx) * num_heads + hd];
+                    let s = dot * scale + bias;
+                    scores[ki] = s;
+                    if s > max_s {
+                        max_s = s;
                     }
-                    let inv = 1.0 / denom.max(1e-9);
-                    let out_off = (wi * ws2 + qi) * c + hd * head_dim;
-                    for ki in 0..ws2 {
-                        let p = scores[ki] * inv;
-                        let v_off = (wi * ws2 + ki) * 3 * c + 2 * c + hd * head_dim;
-                        for d_i in 0..head_dim {
-                            // SAFETY: disjoint `(wi, hd)` slices of `attn_out`.
-                            unsafe {
-                                *dst.add(out_off + d_i) += p * qkv[v_off + d_i];
-                            }
-                        }
+                }
+                let mut denom = 0.0f32;
+                for s in scores.iter_mut() {
+                    *s = (*s - max_s).exp();
+                    denom += *s;
+                }
+                let inv = 1.0 / denom.max(1e-9);
+                let head_out = &mut out_row[hd * head_dim..(hd + 1) * head_dim];
+                for ki in 0..ws2 {
+                    let p = scores[ki] * inv;
+                    let v_off = (wi * ws2 + ki) * 3 * c + 2 * c + hd * head_dim;
+                    for d_i in 0..head_dim {
+                        head_out[d_i] += p * qkv[v_off + d_i];
                     }
                 }
             }

@@ -46,8 +46,10 @@ impl RadixEdgeKey {
         }
         h = (h ^ adapter_slot_id).wrapping_mul(0x0100_0000_01B3);
         for chunk in mm_hash.digest.chunks_exact(8) {
-            let w = u64::from_le_bytes(chunk.try_into().unwrap());
-            h = (h ^ w).wrapping_mul(0x0100_0000_01B3);
+            if let Ok(arr) = chunk.try_into() {
+                let w = u64::from_le_bytes(arr);
+                h = (h ^ w).wrapping_mul(0x0100_0000_01B3);
+            }
         }
         h = (h ^ (quant_fingerprint as u64)).wrapping_mul(0x0100_0000_01B3);
         Ok(Self {
@@ -318,7 +320,7 @@ impl PrefixRadixCache {
         let now = monotonic_now_ns();
 
         {
-            let mut inner = self.tree.write().unwrap();
+            let mut inner = self.tree.write().unwrap_or_else(|e| e.into_inner());
             for page_idx in 0..full_pages {
                 let slice = &prompt_tokens[page_idx * ps..(page_idx + 1) * ps];
                 let key =
@@ -390,7 +392,7 @@ impl PrefixRadixCache {
         let mut cur_id = 0u64;
         let mut newly_cached = 0u32;
         {
-            let mut inner = self.tree.write().unwrap();
+            let mut inner = self.tree.write().unwrap_or_else(|e| e.into_inner());
             for page_idx in 0..full_pages {
                 let slice = &prompt_tokens[page_idx * ps..(page_idx + 1) * ps];
                 let key =
@@ -422,12 +424,9 @@ impl PrefixRadixCache {
                             last_access_ns: now,
                         },
                     );
-                    inner
-                        .nodes
-                        .get_mut(&cur_id)
-                        .unwrap()
-                        .children
-                        .insert(key, nid);
+                    if let Some(cur_node) = inner.nodes.get_mut(&cur_id) {
+                        cur_node.children.insert(key, nid);
+                    }
                     inner.lru_order.push_back(nid);
                     newly_cached += 1;
                     cur_id = nid;
@@ -446,7 +445,7 @@ impl PrefixRadixCache {
     }
 
     pub fn release_sequence_prefix_refs(&self, mut node_id: u64) {
-        let mut inner = self.tree.write().unwrap();
+        let mut inner = self.tree.write().unwrap_or_else(|e| e.into_inner());
         while node_id != 0 {
             let parent = if let Some(n) = inner.nodes.get_mut(&node_id) {
                 n.active_seq_refs = n.active_seq_refs.saturating_sub(1);
@@ -467,7 +466,7 @@ impl PrefixRadixCache {
     }
 
     fn release_eviction_guard_branch(&self, mut node_id: u64, depth: u32) {
-        let mut inner = self.tree.write().unwrap();
+        let mut inner = self.tree.write().unwrap_or_else(|e| e.into_inner());
         let mut rem = depth;
         while node_id != 0 && rem > 0 {
             let parent = if let Some(n) = inner.nodes.get_mut(&node_id) {
@@ -499,7 +498,7 @@ impl PrefixRadixCache {
         let mut detached_leases = Vec::new();
         let mut blocked_by_dma = 0u64;
         {
-            let mut inner = self.tree.write().unwrap();
+            let mut inner = self.tree.write().unwrap_or_else(|e| e.into_inner());
             let mut scanned = 0usize;
             let max_scan = inner.lru_order.len().saturating_mul(2).max(1);
             while (detached_leases.len() as u32) < target_pages && scanned < max_scan {
@@ -520,7 +519,9 @@ impl PrefixRadixCache {
                         continue;
                     }
                 }
-                let removed = inner.nodes.remove(&nid).unwrap();
+                let Some(removed) = inner.nodes.remove(&nid) else {
+                    continue;
+                };
                 if let (Some(pid), Some(key)) = (removed.parent_id, removed.edge_key) {
                     if let Some(parent) = inner.nodes.get_mut(&pid) {
                         parent.children.remove(&key);
@@ -564,7 +565,7 @@ impl PrefixRadixCache {
 
     pub fn metrics_snapshot(&self) -> PrefixCacheMetrics {
         let (active_nodes, evictable_leaves) = {
-            let inner = self.tree.read().unwrap();
+            let inner = self.tree.read().unwrap_or_else(|e| e.into_inner());
             let ev = inner
                 .nodes
                 .values()

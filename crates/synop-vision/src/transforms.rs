@@ -10,10 +10,12 @@
 //! - Composable Pipeline: `VisionTransformOp` & `VisionPipeline` (`Compose`)
 
 use synop_compute::{
-    flip_nchw_tensor, normalize_nchw_tensor, parallel_for_ctx, ComputeContext, ComputeError,
-    ComputeResult, DenseTensor, PhiloxSampler,
+    flip_nchw_tensor, normalize_nchw_tensor, ComputeContext, ComputeError, ComputeResult,
+    DenseTensor, PhiloxSampler,
 };
 use synop_dtype::{PhiloxKey, RngDomain};
+
+use crate::parallel_chunks_mut_ctx;
 
 /// Border padding mode for [`VisionTransforms::pad_nchw`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -218,22 +220,16 @@ impl VisionTransforms {
         }
         let xh = x.to_vec::<f32>(ctx)?;
         let mut out = vec![0.0f32; xh.len()];
-        let out_ptr = out.as_mut_ptr() as usize;
         let hw = h * w;
-        parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-            let dst = out_ptr as *mut f32;
-            for bc in bc0..bc1 {
-                let b = bc / c;
-                let base = bc * hw;
-                let do_flip = flags[b];
-                for y in 0..h {
-                    let sy = if do_flip && vertical { h - 1 - y } else { y };
-                    for xp in 0..w {
-                        let sx = if do_flip && !vertical { w - 1 - xp } else { xp };
-                        unsafe {
-                            *dst.add(base + y * w + xp) = xh[base + sy * w + sx];
-                        }
-                    }
+        parallel_chunks_mut_ctx(ctx, &mut out, hw, 4, |bc, dst_plane| {
+            let b = bc / c;
+            let base = bc * hw;
+            let do_flip = flags[b];
+            for y in 0..h {
+                let sy = if do_flip && vertical { h - 1 - y } else { y };
+                for xp in 0..w {
+                    let sx = if do_flip && !vertical { w - 1 - xp } else { xp };
+                    dst_plane[y * w + xp] = xh[base + sy * w + sx];
                 }
             }
         });
@@ -260,7 +256,6 @@ impl VisionTransforms {
         let ow = w + pad_left + pad_right;
         let xh = x.to_vec::<f32>(ctx)?;
         let mut out = vec![0.0f32; n * c * oh * ow];
-        let out_ptr = out.as_mut_ptr() as usize;
         let in_hw = h * w;
         let out_hw = oh * ow;
 
@@ -296,23 +291,17 @@ impl VisionTransforms {
             _ => 0.0,
         };
 
-        parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-            let dst = out_ptr as *mut f32;
-            for bc in bc0..bc1 {
-                let in_base = bc * in_hw;
-                let out_base = bc * out_hw;
-                for y in 0..oh {
-                    let sy = map_coord(y as isize - pad_top as isize, h);
-                    for xp in 0..ow {
-                        let sx = map_coord(xp as isize - pad_left as isize, w);
-                        let v = match (sy, sx) {
-                            (Some(iy), Some(ix)) => xh[in_base + iy * w + ix],
-                            _ => fill_val,
-                        };
-                        unsafe {
-                            *dst.add(out_base + y * ow + xp) = v;
-                        }
-                    }
+        parallel_chunks_mut_ctx(ctx, &mut out, out_hw, 4, |bc, dst_plane| {
+            let in_base = bc * in_hw;
+            for y in 0..oh {
+                let sy = map_coord(y as isize - pad_top as isize, h);
+                for xp in 0..ow {
+                    let sx = map_coord(xp as isize - pad_left as isize, w);
+                    let v = match (sy, sx) {
+                        (Some(iy), Some(ix)) => xh[in_base + iy * w + ix],
+                        _ => fill_val,
+                    };
+                    dst_plane[y * ow + xp] = v;
                 }
             }
         });
@@ -384,27 +373,16 @@ impl VisionTransforms {
         let (n, c, h, w) = (d[0], d[1], d[2], d[3]);
         let xh = x.to_vec::<f32>(ctx)?;
         let mut out = vec![0.0f32; n * c * out_h * out_w];
-        let out_ptr = out.as_mut_ptr() as usize;
         let in_hw = h * w;
         let out_hw = out_h * out_w;
-        parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-            let dst = out_ptr as *mut f32;
-            for bc in bc0..bc1 {
-                let b = bc / c;
-                let (top, left) = coords[b];
-                let in_base = bc * in_hw;
-                let out_base = bc * out_hw;
-                for y in 0..out_h {
-                    let src_row = in_base + (top + y) * w + left;
-                    let dst_row = out_base + y * out_w;
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            xh.as_ptr().add(src_row),
-                            dst.add(dst_row),
-                            out_w,
-                        );
-                    }
-                }
+        parallel_chunks_mut_ctx(ctx, &mut out, out_hw, 4, |bc, dst_plane| {
+            let b = bc / c;
+            let (top, left) = coords[b];
+            let in_base = bc * in_hw;
+            for y in 0..out_h {
+                let src_row = in_base + (top + y) * w + left;
+                let dst_row = y * out_w;
+                dst_plane[dst_row..dst_row + out_w].copy_from_slice(&xh[src_row..src_row + out_w]);
             }
         });
         DenseTensor::from_f32_slice(ctx, &[n as i64, c as i64, out_h as i64, out_w as i64], &out)
@@ -445,39 +423,32 @@ impl VisionTransforms {
 
         let xh = x.to_vec::<f32>(ctx)?;
         let mut out = vec![0.0f32; n * c * out_h * out_w];
-        let out_ptr = out.as_mut_ptr() as usize;
         let in_hw = h * w;
         let out_hw = out_h * out_w;
 
-        parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-            let dst = out_ptr as *mut f32;
-            for bc in bc0..bc1 {
-                let b = bc / c;
-                let (y0, x0, ch, cw) = boxes[b];
-                let in_base = bc * in_hw;
-                let out_base = bc * out_hw;
-                for oy in 0..out_h {
-                    let sy = (y0 + ((oy as f32) + 0.5) * ch / (out_h as f32) - 0.5)
-                        .clamp(0.0, (h - 1) as f32);
-                    let yl = sy.floor() as usize;
-                    let yh = (yl + 1).min(h - 1);
-                    let wy = sy - (yl as f32);
-                    for ox in 0..out_w {
-                        let sx = (x0 + ((ox as f32) + 0.5) * cw / (out_w as f32) - 0.5)
-                            .clamp(0.0, (w - 1) as f32);
-                        let xl = sx.floor() as usize;
-                        let xh_i = (xl + 1).min(w - 1);
-                        let wx = sx - (xl as f32);
-                        let v00 = xh[in_base + yl * w + xl];
-                        let v01 = xh[in_base + yl * w + xh_i];
-                        let v10 = xh[in_base + yh * w + xl];
-                        let v11 = xh[in_base + yh * w + xh_i];
-                        let val = (1.0 - wy) * ((1.0 - wx) * v00 + wx * v01)
-                            + wy * ((1.0 - wx) * v10 + wx * v11);
-                        unsafe {
-                            *dst.add(out_base + oy * out_w + ox) = val;
-                        }
-                    }
+        parallel_chunks_mut_ctx(ctx, &mut out, out_hw, 4, |bc, dst_plane| {
+            let b = bc / c;
+            let (y0, x0, ch, cw) = boxes[b];
+            let in_base = bc * in_hw;
+            for oy in 0..out_h {
+                let sy = (y0 + ((oy as f32) + 0.5) * ch / (out_h as f32) - 0.5)
+                    .clamp(0.0, (h - 1) as f32);
+                let yl = sy.floor() as usize;
+                let yh = (yl + 1).min(h - 1);
+                let wy = sy - (yl as f32);
+                for ox in 0..out_w {
+                    let sx = (x0 + ((ox as f32) + 0.5) * cw / (out_w as f32) - 0.5)
+                        .clamp(0.0, (w - 1) as f32);
+                    let xl = sx.floor() as usize;
+                    let xh_i = (xl + 1).min(w - 1);
+                    let wx = sx - (xl as f32);
+                    let v00 = xh[in_base + yl * w + xl];
+                    let v01 = xh[in_base + yl * w + xh_i];
+                    let v10 = xh[in_base + yh * w + xl];
+                    let v11 = xh[in_base + yh * w + xh_i];
+                    let val = (1.0 - wy) * ((1.0 - wx) * v00 + wx * v01)
+                        + wy * ((1.0 - wx) * v10 + wx * v11);
+                    dst_plane[oy * out_w + ox] = val;
                 }
             }
         });
@@ -535,55 +506,51 @@ impl VisionTransforms {
 
         let xh = x.to_vec::<f32>(ctx)?;
         let mut out = vec![0.0f32; xh.len()];
-        let out_ptr = out.as_mut_ptr() as usize;
 
-        parallel_for_ctx(ctx, n, 1, |b0, b1| {
-            let dst = out_ptr as *mut f32;
-            for b in b0..b1 {
-                let (bf, cf, sf, hf) = factors[b];
-                let r_base = (b * 3) * hw;
-                let g_base = (b * 3 + 1) * hw;
-                let b_base = (b * 3 + 2) * hw;
+        parallel_chunks_mut_ctx(ctx, &mut out, 3 * hw, 1, |b, dst_img| {
+            let (bf, cf, sf, hf) = factors[b];
+            let r_base = (b * 3) * hw;
+            let g_base = (b * 3 + 1) * hw;
+            let b_base = (b * 3 + 2) * hw;
 
-                // Mean luma for contrast adjustment (matching torchvision BT.601 weights)
-                let mut luma_sum = 0.0f64;
-                for p in 0..hw {
-                    let r = (xh[r_base + p] * bf).clamp(0.0, 1.0);
-                    let g = (xh[g_base + p] * bf).clamp(0.0, 1.0);
-                    let bl = (xh[b_base + p] * bf).clamp(0.0, 1.0);
-                    luma_sum += (0.2989 * r + 0.5870 * g + 0.1140 * bl) as f64;
+            // Mean luma for contrast adjustment (matching torchvision BT.601 weights)
+            let mut luma_sum = 0.0f64;
+            for p in 0..hw {
+                let r = (xh[r_base + p] * bf).clamp(0.0, 1.0);
+                let g = (xh[g_base + p] * bf).clamp(0.0, 1.0);
+                let bl = (xh[b_base + p] * bf).clamp(0.0, 1.0);
+                luma_sum += (0.2989 * r + 0.5870 * g + 0.1140 * bl) as f64;
+            }
+            let mean_luma = (luma_sum / (hw.max(1) as f64)) as f32;
+
+            let (dst_r, rest) = dst_img.split_at_mut(hw);
+            let (dst_g, dst_b) = rest.split_at_mut(hw);
+            for p in 0..hw {
+                // 1. Brightness
+                let mut r = (xh[r_base + p] * bf).clamp(0.0, 1.0);
+                let mut g = (xh[g_base + p] * bf).clamp(0.0, 1.0);
+                let mut bl = (xh[b_base + p] * bf).clamp(0.0, 1.0);
+                // 2. Contrast
+                r = (mean_luma + cf * (r - mean_luma)).clamp(0.0, 1.0);
+                g = (mean_luma + cf * (g - mean_luma)).clamp(0.0, 1.0);
+                bl = (mean_luma + cf * (bl - mean_luma)).clamp(0.0, 1.0);
+                // 3. Saturation
+                let gray = 0.2989 * r + 0.5870 * g + 0.1140 * bl;
+                r = (gray + sf * (r - gray)).clamp(0.0, 1.0);
+                g = (gray + sf * (g - gray)).clamp(0.0, 1.0);
+                bl = (gray + sf * (bl - gray)).clamp(0.0, 1.0);
+                // 4. Hue shift via exact RGB <-> HSV
+                if hf.abs() > 1e-7 {
+                    let (mut hh, ss, vv) = rgb_to_hsv(r, g, bl);
+                    hh = (hh + hf).rem_euclid(1.0);
+                    let (nr, ng, nb) = hsv_to_rgb(hh, ss, vv);
+                    r = nr.clamp(0.0, 1.0);
+                    g = ng.clamp(0.0, 1.0);
+                    bl = nb.clamp(0.0, 1.0);
                 }
-                let mean_luma = (luma_sum / (hw.max(1) as f64)) as f32;
-
-                for p in 0..hw {
-                    // 1. Brightness
-                    let mut r = (xh[r_base + p] * bf).clamp(0.0, 1.0);
-                    let mut g = (xh[g_base + p] * bf).clamp(0.0, 1.0);
-                    let mut bl = (xh[b_base + p] * bf).clamp(0.0, 1.0);
-                    // 2. Contrast
-                    r = (mean_luma + cf * (r - mean_luma)).clamp(0.0, 1.0);
-                    g = (mean_luma + cf * (g - mean_luma)).clamp(0.0, 1.0);
-                    bl = (mean_luma + cf * (bl - mean_luma)).clamp(0.0, 1.0);
-                    // 3. Saturation
-                    let gray = 0.2989 * r + 0.5870 * g + 0.1140 * bl;
-                    r = (gray + sf * (r - gray)).clamp(0.0, 1.0);
-                    g = (gray + sf * (g - gray)).clamp(0.0, 1.0);
-                    bl = (gray + sf * (bl - gray)).clamp(0.0, 1.0);
-                    // 4. Hue shift via exact RGB <-> HSV
-                    if hf.abs() > 1e-7 {
-                        let (mut hh, ss, vv) = rgb_to_hsv(r, g, bl);
-                        hh = (hh + hf).rem_euclid(1.0);
-                        let (nr, ng, nb) = hsv_to_rgb(hh, ss, vv);
-                        r = nr.clamp(0.0, 1.0);
-                        g = ng.clamp(0.0, 1.0);
-                        bl = nb.clamp(0.0, 1.0);
-                    }
-                    unsafe {
-                        *dst.add(r_base + p) = r;
-                        *dst.add(g_base + p) = g;
-                        *dst.add(b_base + p) = bl;
-                    }
-                }
+                dst_r[p] = r;
+                dst_g[p] = g;
+                dst_b[p] = bl;
             }
         });
         DenseTensor::from_f32_slice(ctx, &[n as i64, 3, h as i64, w as i64], &out)
@@ -627,21 +594,12 @@ impl VisionTransforms {
 
         let xh = x.to_vec::<f32>(ctx)?;
         let mut out = xh.clone();
-        let out_ptr = out.as_mut_ptr() as usize;
         let hw = h * w;
-        parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-            let dst = out_ptr as *mut f32;
-            for bc in bc0..bc1 {
-                let b = bc / c;
-                if let Some((y0, y1, x0, x1)) = rects[b] {
-                    let base = bc * hw;
-                    for y in y0..y1 {
-                        for xp in x0..x1 {
-                            unsafe {
-                                *dst.add(base + y * w + xp) = value;
-                            }
-                        }
-                    }
+        parallel_chunks_mut_ctx(ctx, &mut out, hw, 4, |bc, dst_plane| {
+            let b = bc / c;
+            if let Some((y0, y1, x0, x1)) = rects[b] {
+                for y in y0..y1 {
+                    dst_plane[y * w + x0..y * w + x1].fill(value);
                 }
             }
         });
@@ -677,7 +635,6 @@ impl VisionTransforms {
         let lam_raw = (0.2 + 0.6 * rng.next_unit_f64()) as f32;
         let ih = images.to_vec::<f32>(ctx)?;
         let mut out_img = ih.clone();
-        let out_ptr = out_img.as_mut_ptr() as usize;
         let hw = h * w;
 
         let eff_lam = if use_cutmix {
@@ -690,38 +647,26 @@ impl VisionTransforms {
             let y1 = cy.saturating_sub(ch_sz / 2);
             let x2 = (x1 + cw).min(w);
             let y2 = (y1 + ch_sz).min(h);
-            parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-                let dst = out_ptr as *mut f32;
-                for bc in bc0..bc1 {
-                    let b = bc / c;
-                    let ch = bc % c;
-                    let partner = (b + 1) % n;
-                    let b_base = bc * hw;
-                    let p_base = (partner * c + ch) * hw;
-                    for y in y1..y2 {
-                        for xp in x1..x2 {
-                            unsafe {
-                                *dst.add(b_base + y * w + xp) = ih[p_base + y * w + xp];
-                            }
-                        }
-                    }
+            parallel_chunks_mut_ctx(ctx, &mut out_img, hw, 4, |bc, dst_plane| {
+                let b = bc / c;
+                let ch = bc % c;
+                let partner = (b + 1) % n;
+                let p_base = (partner * c + ch) * hw;
+                for y in y1..y2 {
+                    dst_plane[y * w + x1..y * w + x2]
+                        .copy_from_slice(&ih[p_base + y * w + x1..p_base + y * w + x2]);
                 }
             });
             1.0 - (((x2 - x1) * (y2 - y1)) as f32) / ((h * w) as f32)
         } else {
-            parallel_for_ctx(ctx, n * c, 4, |bc0, bc1| {
-                let dst = out_ptr as *mut f32;
-                for bc in bc0..bc1 {
-                    let b = bc / c;
-                    let ch = bc % c;
-                    let partner = (b + 1) % n;
-                    let b1 = bc * hw;
-                    let b2 = (partner * c + ch) * hw;
-                    for p in 0..hw {
-                        unsafe {
-                            *dst.add(b1 + p) = lam_raw * ih[b1 + p] + (1.0 - lam_raw) * ih[b2 + p];
-                        }
-                    }
+            parallel_chunks_mut_ctx(ctx, &mut out_img, hw, 4, |bc, dst_plane| {
+                let b = bc / c;
+                let ch = bc % c;
+                let partner = (b + 1) % n;
+                let b1 = bc * hw;
+                let b2 = (partner * c + ch) * hw;
+                for p in 0..hw {
+                    dst_plane[p] = lam_raw * ih[b1 + p] + (1.0 - lam_raw) * ih[b2 + p];
                 }
             });
             lam_raw

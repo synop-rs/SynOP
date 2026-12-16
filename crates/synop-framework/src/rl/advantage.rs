@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::core::config::{FrameworkError, FrameworkResult};
+use crate::rl::losses::{ensure_finite_f32, ensure_finite_f64, ensure_finite_scalar};
 
 /// Group-relative advantage normalizer supporting both standard GRPO and Dr.GRPO.
 ///
@@ -48,15 +49,11 @@ impl GrpoGroupNormalizer {
         if rewards.is_empty() {
             return Err(FrameworkError::EmptyBatch("GrpoGroupNormalizer::compute"));
         }
+        ensure_finite_f64("GrpoGroupNormalizer::eps", self.eps)?;
+        ensure_finite_f32("GrpoGroupNormalizer::rewards", rewards)?;
 
         let mut buckets: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
         for (i, &gid) in group_ids.iter().enumerate() {
-            if !rewards[i].is_finite() {
-                return Err(FrameworkError::NumericalError(format!(
-                    "non-finite reward at index {i}: {}",
-                    rewards[i]
-                )));
-            }
             buckets.entry(gid).or_default().push(i);
         }
 
@@ -83,6 +80,7 @@ impl GrpoGroupNormalizer {
                 }
             }
         }
+        ensure_finite_f32("GrpoGroupNormalizer::advantages", &advantages)?;
         Ok(advantages)
     }
 }
@@ -106,6 +104,7 @@ impl RlooEstimator {
         if rewards.is_empty() {
             return Err(FrameworkError::EmptyBatch("RlooEstimator::compute"));
         }
+        ensure_finite_f32("RlooEstimator::rewards", rewards)?;
 
         let mut buckets: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
         for (i, &gid) in group_ids.iter().enumerate() {
@@ -126,6 +125,7 @@ impl RlooEstimator {
                 advantages[i] = (r - loo_baseline) as f32;
             }
         }
+        ensure_finite_f32("RlooEstimator::advantages", &advantages)?;
         Ok(advantages)
     }
 }
@@ -175,6 +175,11 @@ impl GaeEstimator {
                 actual: format!("values={}, dones={}", values.len(), dones.len()),
             });
         }
+        ensure_finite_f64("GaeEstimator::gamma", self.gamma)?;
+        ensure_finite_f64("GaeEstimator::lambda", self.lambda)?;
+        ensure_finite_f32("GaeEstimator::rewards", rewards)?;
+        ensure_finite_f32("GaeEstimator::values", values)?;
+        ensure_finite_scalar("GaeEstimator::last_value", last_value)?;
 
         let mut advantages = vec![0.0f64; n];
         let mut returns = vec![0.0f32; n];
@@ -210,6 +215,8 @@ impl GaeEstimator {
             }
         }
 
+        ensure_finite_f32("GaeEstimator::advantages", &adv_f32)?;
+        ensure_finite_f32("GaeEstimator::returns", &returns)?;
         Ok(GaeOutput {
             advantages: adv_f32,
             returns,
@@ -228,6 +235,8 @@ pub fn monte_carlo_returns(rewards: &[f32], dones: &[bool], gamma: f64) -> Frame
     if rewards.is_empty() {
         return Err(FrameworkError::EmptyBatch("monte_carlo_returns"));
     }
+    ensure_finite_f64("monte_carlo_returns::gamma", gamma)?;
+    ensure_finite_f32("monte_carlo_returns::rewards", rewards)?;
     let mut out = vec![0.0f32; rewards.len()];
     let mut running = 0.0f64;
     for t in (0..rewards.len()).rev() {
@@ -235,6 +244,7 @@ pub fn monte_carlo_returns(rewards: &[f32], dones: &[bool], gamma: f64) -> Frame
         running = (rewards[t] as f64) + gamma * mask * running;
         out[t] = running as f32;
     }
+    ensure_finite_f32("monte_carlo_returns::out", &out)?;
     Ok(out)
 }
 
@@ -256,6 +266,9 @@ pub fn n_step_td_targets(
             actual: format!("dones={}, bootstrap={}", dones.len(), bootstrap_values.len()),
         });
     }
+    ensure_finite_f64("n_step_td_targets::gamma", gamma)?;
+    ensure_finite_f32("n_step_td_targets::rewards", rewards)?;
+    ensure_finite_f32("n_step_td_targets::bootstrap_values", bootstrap_values)?;
     let n_step = n_step.max(1);
     let mut targets = vec![0.0f32; len];
     for t in 0..len {
@@ -277,5 +290,6 @@ pub fn n_step_td_targets(
         }
         targets[t] = g as f32;
     }
+    ensure_finite_f32("n_step_td_targets::targets", &targets)?;
     Ok(targets)
 }

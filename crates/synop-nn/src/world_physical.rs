@@ -552,8 +552,15 @@ impl ContinuousActionHead {
                 let t_emb = timestep_emb.ok_or(ComputeError::InvalidArgument(
                     "FlowVelocity mode requires 'timestep' embedding [B, d_hidden]",
                 ))?;
-                let a_proj = self.action_in_proj.as_ref().unwrap();
-                let t_proj = self.time_proj.as_ref().unwrap();
+                let a_proj =
+                    self.action_in_proj
+                        .as_ref()
+                        .ok_or(ComputeError::InvalidArgument(
+                            "FlowVelocity mode missing action_in_proj",
+                        ))?;
+                let t_proj = self.time_proj.as_ref().ok_or(ComputeError::InvalidArgument(
+                    "FlowVelocity mode missing time_proj",
+                ))?;
 
                 let ax = a_proj.forward_infer_with_overlay(
                     ctx,

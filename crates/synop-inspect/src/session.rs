@@ -250,19 +250,19 @@ impl ProbeSessionStream {
     }
 
     pub fn active_signature(&self) -> ActiveProbeSignature {
-        self.weave_plan.read().unwrap().signature
+        self.weave_plan.read().unwrap_or_else(|e| e.into_inner()).signature
     }
 
     pub fn weave_plan_snapshot(&self) -> Arc<ProbeWeavePlan> {
-        Arc::clone(&self.weave_plan.read().unwrap())
+        Arc::clone(&self.weave_plan.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub fn register_sink(&self, sink_tag: u64, sink: Arc<dyn ProbeTapSink>) {
-        self.sinks.write().unwrap().insert(sink_tag, sink);
+        self.sinks.write().unwrap_or_else(|e| e.into_inner()).insert(sink_tag, sink);
     }
 
     pub fn set_default_sink(&self, sink: Option<Arc<dyn ProbeTapSink>>) {
-        *self.default_sink.write().unwrap() = sink;
+        *self.default_sink.write().unwrap_or_else(|e| e.into_inner()) = sink;
     }
 
     /// Non-blocking bounded drop-on-full publish: NEVER stalls the training/inference hot path!
@@ -274,14 +274,14 @@ impl ProbeSessionStream {
         rec.seq = seq;
 
         // Notify registered sink if any
-        if let Some(sink) = self.sinks.read().unwrap().get(&rec.sink_tag).cloned() {
+        if let Some(sink) = self.sinks.read().unwrap_or_else(|e| e.into_inner()).get(&rec.sink_tag).cloned() {
             sink.on_record(&rec);
-        } else if let Some(sink) = self.default_sink.read().unwrap().clone() {
+        } else if let Some(sink) = self.default_sink.read().unwrap_or_else(|e| e.into_inner()).clone() {
             sink.on_record(&rec);
         }
 
         let rec_bytes = (core::mem::size_of::<ProbeStreamRecord>() + rec.payload_bytes) as u64;
-        let mut ring = self.record_ring.lock().unwrap();
+        let mut ring = self.record_ring.lock().unwrap_or_else(|e| e.into_inner());
         let cur_bytes = self.buffered_bytes.load(Ordering::Relaxed);
         if ring.len() >= self.max_buffered_records
             || cur_bytes.saturating_add(rec_bytes) > self.max_buffered_bytes as u64
@@ -295,7 +295,7 @@ impl ProbeSessionStream {
     }
 
     pub fn drain_records(&self) -> Vec<ProbeStreamRecord> {
-        let mut ring = self.record_ring.lock().unwrap();
+        let mut ring = self.record_ring.lock().unwrap_or_else(|e| e.into_inner());
         let out: Vec<ProbeStreamRecord> = ring.drain(..).collect();
         self.buffered_bytes.store(0, Ordering::Release);
         out
@@ -355,14 +355,11 @@ impl ActiveSessionRegistry {
     pub const DEFAULT_MAX_SESSIONS: usize = 64;
 
     pub fn new() -> Arc<Self> {
-        Self::with_max_sessions(Self::DEFAULT_MAX_SESSIONS).unwrap()
+        Self::new_with_valid_limit(Self::DEFAULT_MAX_SESSIONS)
     }
 
-    pub fn with_max_sessions(max_sessions: usize) -> InspectResult<Arc<Self>> {
-        if max_sessions == 0 {
-            return Err(InspectError::InvalidArgument("max_sessions must be > 0"));
-        }
-        Ok(Arc::new(Self {
+    fn new_with_valid_limit(max_sessions: usize) -> Arc<Self> {
+        Arc::new(Self {
             combined_active_sig: AtomicU64::new(0),
             global_active_sig: AtomicU64::new(0),
             tls_scoped_count: AtomicU32::new(0),
@@ -379,7 +376,14 @@ impl ActiveSessionRegistry {
                 AtomicU64::new(0),
             ],
             step_write_lock: Mutex::new(()),
-        }))
+        })
+    }
+
+    pub fn with_max_sessions(max_sessions: usize) -> InspectResult<Arc<Self>> {
+        if max_sessions == 0 {
+            return Err(InspectError::InvalidArgument("max_sessions must be > 0"));
+        }
+        Ok(Self::new_with_valid_limit(max_sessions))
     }
 
     /// Hot-path 1-load check: returns `ActiveProbeSignature::EMPTY` (0) with 0 locks and 0 TLS when idle!
@@ -392,7 +396,7 @@ impl ActiveSessionRegistry {
         let mut sig = self.global_active_sig.load(Ordering::Acquire);
         if self.tls_scoped_count.load(Ordering::Acquire) > 0 {
             let tk = current_thread_key();
-            if let Some(list) = self.thread_sessions.read().unwrap().get(&tk) {
+            if let Some(list) = self.thread_sessions.read().unwrap_or_else(|e| e.into_inner()).get(&tk) {
                 for s in list {
                     sig |= s.active_signature().0;
                 }
@@ -407,11 +411,11 @@ impl ActiveSessionRegistry {
     }
 
     pub fn active_session_count(&self) -> usize {
-        let g = self.global_sessions.read().unwrap().len();
+        let g = self.global_sessions.read().unwrap_or_else(|e| e.into_inner()).len();
         let t: usize = self
             .thread_sessions
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .map(|v| v.len())
             .sum();
@@ -424,15 +428,16 @@ impl ActiveSessionRegistry {
         max_rec: usize,
         max_bytes: usize,
     ) -> InspectResult<ProbeSession> {
-        let _guard = self.attach_lock.lock().unwrap();
+        let _guard = self.attach_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.active_session_count() >= self.max_sessions {
             return Err(InspectError::SessionLimitExceeded {
                 limit: self.max_sessions,
             });
         }
-        let id = ProbeSessionId::new(self.next_session_id.fetch_add(1, Ordering::Relaxed)).unwrap();
+        let id = ProbeSessionId::new(self.next_session_id.fetch_add(1, Ordering::Relaxed))
+            .ok_or(InspectError::InvalidArgument("ProbeSessionId counter overflow"))?;
         let stream = ProbeSessionStream::new(id, plan, max_rec, max_bytes);
-        self.global_sessions.write().unwrap().push(Arc::clone(&stream));
+        self.global_sessions.write().unwrap_or_else(|e| e.into_inner()).push(Arc::clone(&stream));
         self.recompute_active_signatures();
         Ok(ProbeSession {
             session_id: id,
@@ -449,18 +454,19 @@ impl ActiveSessionRegistry {
         max_rec: usize,
         max_bytes: usize,
     ) -> InspectResult<ProbeSession> {
-        let _guard = self.attach_lock.lock().unwrap();
+        let _guard = self.attach_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.active_session_count() >= self.max_sessions {
             return Err(InspectError::SessionLimitExceeded {
                 limit: self.max_sessions,
             });
         }
-        let id = ProbeSessionId::new(self.next_session_id.fetch_add(1, Ordering::Relaxed)).unwrap();
+        let id = ProbeSessionId::new(self.next_session_id.fetch_add(1, Ordering::Relaxed))
+            .ok_or(InspectError::InvalidArgument("ProbeSessionId counter overflow"))?;
         let tk = current_thread_key();
         let stream = ProbeSessionStream::new(id, plan, max_rec, max_bytes);
         self.thread_sessions
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(tk)
             .or_default()
             .push(Arc::clone(&stream));
@@ -476,9 +482,9 @@ impl ActiveSessionRegistry {
     }
 
     fn detach_session(&self, id: ProbeSessionId, owner_thread_key: Option<u64>) {
-        let _guard = self.attach_lock.lock().unwrap();
+        let _guard = self.attach_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tk) = owner_thread_key {
-            let mut map = self.thread_sessions.write().unwrap();
+            let mut map = self.thread_sessions.write().unwrap_or_else(|e| e.into_inner());
             if let Some(list) = map.get_mut(&tk) {
                 let before = list.len();
                 list.retain(|s| s.session_id() != id);
@@ -492,7 +498,7 @@ impl ActiveSessionRegistry {
         } else {
             self.global_sessions
                 .write()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .retain(|s| s.session_id() != id);
         }
         self.recompute_active_signatures();
@@ -500,11 +506,11 @@ impl ActiveSessionRegistry {
 
     fn recompute_active_signatures(&self) {
         let mut g_sig = 0u64;
-        for s in self.global_sessions.read().unwrap().iter() {
+        for s in self.global_sessions.read().unwrap_or_else(|e| e.into_inner()).iter() {
             g_sig |= s.active_signature().0;
         }
         let mut combined = g_sig;
-        for list in self.thread_sessions.read().unwrap().values() {
+        for list in self.thread_sessions.read().unwrap_or_else(|e| e.into_inner()).values() {
             for s in list {
                 combined |= s.active_signature().0;
             }
@@ -515,7 +521,7 @@ impl ActiveSessionRegistry {
 
     /// 0-unsafe Seqlock write of [`StepBoundaryMarker`] (unidirectional L6 -> L3b).
     pub fn push_step_boundary(&self, marker: StepBoundaryMarker) {
-        let _w = self.step_write_lock.lock().unwrap();
+        let _w = self.step_write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let s = self.step_seq.load(Ordering::Relaxed);
         self.step_seq.store(s.wrapping_add(1), Ordering::Release); // odd: writer active
         self.step_words[0].store(marker.step_index, Ordering::Relaxed);
@@ -556,14 +562,14 @@ impl ActiveSessionRegistry {
             return 0;
         }
         let mut delivered = 0usize;
-        for s in self.global_sessions.read().unwrap().iter() {
+        for s in self.global_sessions.read().unwrap_or_else(|e| e.into_inner()).iter() {
             if s.active_signature().intersects(required_sig) && s.publish_record(record.clone()) {
                 delivered += 1;
             }
         }
         if self.tls_scoped_count.load(Ordering::Acquire) > 0 {
             let tk = current_thread_key();
-            if let Some(list) = self.thread_sessions.read().unwrap().get(&tk) {
+            if let Some(list) = self.thread_sessions.read().unwrap_or_else(|e| e.into_inner()).get(&tk) {
                 for s in list {
                     if s.active_signature().intersects(required_sig)
                         && s.publish_record(record.clone())

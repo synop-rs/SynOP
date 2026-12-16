@@ -6,9 +6,69 @@
 //! - [`blocks`]: `ConvNeXtBlock`, `SwinTransformerBlock`, `VitVisionBlock`, `MbConvBlock`,
 //!   `SqueezeExcite2d`, `LayerScale2d`, `PatchEmbed2d`, `FeaturePyramidNetwork`
 
+#![forbid(unsafe_code)]
+
 pub mod blocks;
 pub mod ops;
 pub mod transforms;
+
+/// Safe parallel chunked mutation using `ctx`'s `CpuWorkStealingPool` when available,
+/// or scoped OS threads over disjoint `chunks_mut` bands otherwise (e.g. host staging for GPU).
+pub(crate) fn parallel_chunks_mut_ctx<T: Send, F>(
+    ctx: &synop_compute::ComputeContext,
+    data: &mut [T],
+    chunk_len: usize,
+    grain_chunks: usize,
+    f: F,
+) where
+    F: Fn(usize, &mut [T]) + Sync,
+{
+    if chunk_len == 0 || data.is_empty() {
+        return;
+    }
+    if let Some(cpu) = ctx.cpu_device() {
+        cpu.pool()
+            .parallel_for_chunks_mut(data, chunk_len, grain_chunks, f);
+        return;
+    }
+    let n_chunks = data.len() / chunk_len;
+    if n_chunks == 0 {
+        return;
+    }
+    let grain = grain_chunks.max(1);
+    if n_chunks <= grain {
+        for (idx, chunk) in data.chunks_exact_mut(chunk_len).enumerate() {
+            f(idx, chunk);
+        }
+        return;
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(n_chunks.div_ceil(grain));
+    if threads <= 1 {
+        for (idx, chunk) in data.chunks_exact_mut(chunk_len).enumerate() {
+            f(idx, chunk);
+        }
+        return;
+    }
+    let chunks_per_thread = n_chunks.div_ceil(threads);
+    let elems_per_thread = chunks_per_thread * chunk_len;
+    let f_ref = &f;
+    std::thread::scope(|s| {
+        for (t_idx, band) in data[..n_chunks * chunk_len]
+            .chunks_mut(elems_per_thread)
+            .enumerate()
+        {
+            let base_chunk = t_idx * chunks_per_thread;
+            s.spawn(move || {
+                for (rel, chunk) in band.chunks_exact_mut(chunk_len).enumerate() {
+                    f_ref(base_chunk + rel, chunk);
+                }
+            });
+        }
+    });
+}
 
 pub use blocks::{
     ConvNeXtBlock, FeaturePyramidNetwork, LayerScale2d, MbConvBlock, PatchEmbed2d,

@@ -7,7 +7,85 @@
 //! 3. **General Control & Offline RL**: SAC (critic, actor, auto-alpha), TD3, Double-DQN Huber,
 //!    CQL conservative penalty, and IQL expectile regression.
 
-use crate::core::config::{FrameworkError, FrameworkResult};
+use crate::core::config::{FrameworkError, FrameworkResult, MetricMap};
+
+/// NumericFirewall: validates that every `f32` element in `xs` is finite (no NaN/Inf).
+#[inline]
+pub fn ensure_finite_f32(name: &str, xs: &[f32]) -> FrameworkResult<()> {
+    synop_dtype::validate_slice_f32(xs).map_err(|(idx, err)| {
+        FrameworkError::NumericalError(format!("non-finite {name} at index {idx}: {err}"))
+    })
+}
+
+/// NumericFirewall: validates that a scalar `f32` is finite (no NaN/Inf).
+#[inline]
+pub fn ensure_finite_scalar(name: &str, v: f32) -> FrameworkResult<f32> {
+    if !v.is_finite() {
+        return Err(FrameworkError::NumericalError(format!(
+            "non-finite {name}: {v}"
+        )));
+    }
+    Ok(v)
+}
+
+/// NumericFirewall: validates that a scalar `f64` is finite (no NaN/Inf).
+#[inline]
+pub fn ensure_finite_f64(name: &str, v: f64) -> FrameworkResult<f64> {
+    if !v.is_finite() {
+        return Err(FrameworkError::NumericalError(format!(
+            "non-finite {name}: {v}"
+        )));
+    }
+    Ok(v)
+}
+
+/// NumericFirewall: validates that every `f64` element in `xs` is finite (no NaN/Inf).
+#[inline]
+pub fn ensure_finite_f64_slice(name: &str, xs: &[f64]) -> FrameworkResult<()> {
+    synop_dtype::validate_slice_f64(xs).map_err(|(idx, err)| {
+        FrameworkError::NumericalError(format!("non-finite {name} at index {idx}: {err}"))
+    })
+}
+
+/// NumericFirewall: validates that every metric scalar recorded in `metrics` is finite (no NaN/Inf).
+#[inline]
+pub fn ensure_finite_metrics(context: &str, metrics: &MetricMap) -> FrameworkResult<()> {
+    for (k, &v) in &metrics.scalars {
+        if !v.is_finite() {
+            return Err(FrameworkError::NumericalError(format!(
+                "{context}: non-finite metric '{k}': {v}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn validate_policy_loss_output(ctx: &str, out: PolicyLossOutput) -> FrameworkResult<PolicyLossOutput> {
+    ensure_finite_f64(&format!("{ctx}::total_loss"), out.total_loss)?;
+    ensure_finite_f64(&format!("{ctx}::policy_loss"), out.policy_loss)?;
+    ensure_finite_f64(&format!("{ctx}::kl_loss"), out.kl_loss)?;
+    ensure_finite_f64(&format!("{ctx}::entropy_bonus"), out.entropy_bonus)?;
+    ensure_finite_f64(&format!("{ctx}::clip_fraction"), out.clip_fraction)?;
+    ensure_finite_f64(&format!("{ctx}::approx_kl"), out.approx_kl)?;
+    ensure_finite_f32(&format!("{ctx}::log_prob_grads"), &out.log_prob_grads)?;
+    Ok(out)
+}
+
+#[inline]
+fn validate_preference_loss_output(
+    ctx: &str,
+    out: PreferenceLossOutput,
+) -> FrameworkResult<PreferenceLossOutput> {
+    ensure_finite_f64(&format!("{ctx}::loss"), out.loss)?;
+    ensure_finite_f64(&format!("{ctx}::chosen_reward_mean"), out.chosen_reward_mean)?;
+    ensure_finite_f64(&format!("{ctx}::rejected_reward_mean"), out.rejected_reward_mean)?;
+    ensure_finite_f64(&format!("{ctx}::margin_mean"), out.margin_mean)?;
+    ensure_finite_f64(&format!("{ctx}::accuracy"), out.accuracy)?;
+    ensure_finite_f32(&format!("{ctx}::chosen_grads"), &out.chosen_grads)?;
+    ensure_finite_f32(&format!("{ctx}::rejected_grads"), &out.rejected_grads)?;
+    Ok(out)
+}
 
 #[inline]
 fn log_sigmoid(x: f64) -> f64 {
@@ -102,7 +180,15 @@ pub fn ppo_clip_loss(
                 actual: format!("{}", ref_lp.len()),
             });
         }
+        ensure_finite_f32("ppo_clip_loss::ref_log_probs", ref_lp)?;
     }
+    ensure_finite_f32("ppo_clip_loss::new_log_probs", new_log_probs)?;
+    ensure_finite_f32("ppo_clip_loss::old_log_probs", old_log_probs)?;
+    ensure_finite_f32("ppo_clip_loss::advantages", advantages)?;
+    ensure_finite_f64("ppo_clip_loss::clip_low", clip_low)?;
+    ensure_finite_f64("ppo_clip_loss::clip_high", clip_high)?;
+    ensure_finite_f64("ppo_clip_loss::entropy_coef", entropy_coef)?;
+    ensure_finite_f64("ppo_clip_loss::kl_coef", kl_coef)?;
 
     let inv_n = 1.0 / (n as f64);
     let mut pol_sum = 0.0;
@@ -158,15 +244,18 @@ pub fn ppo_clip_loss(
     let entropy_bonus = ent_sum * inv_n;
     let total_loss = policy_loss + kl_coef * kl_loss - entropy_coef * entropy_bonus;
 
-    Ok(PolicyLossOutput {
-        total_loss,
-        policy_loss,
-        kl_loss,
-        entropy_bonus,
-        clip_fraction: (clipped_count as f64) * inv_n,
-        approx_kl: approx_kl_sum * inv_n,
-        log_prob_grads: grads,
-    })
+    validate_policy_loss_output(
+        "ppo_clip_loss",
+        PolicyLossOutput {
+            total_loss,
+            policy_loss,
+            kl_loss,
+            entropy_bonus,
+            clip_fraction: (clipped_count as f64) * inv_n,
+            approx_kl: approx_kl_sum * inv_n,
+            log_prob_grads: grads,
+        },
+    )
 }
 
 /// GRPO / Dr.GRPO per-token clipped surrogate loss with reference KL penalty.
@@ -209,6 +298,7 @@ pub fn sft_masked_ce_loss(
     if active == 0 {
         return Err(FrameworkError::EmptyBatch("sft_masked_ce_loss (0 masked tokens)"));
     }
+    ensure_finite_f32("sft_masked_ce_loss::token_log_probs", token_log_probs)?;
     let inv = 1.0 / (active as f64);
     let mut sum = 0.0;
     let mut grads = vec![0.0f32; token_log_probs.len()];
@@ -218,7 +308,9 @@ pub fn sft_masked_ce_loss(
             grads[i] = (-inv) as f32;
         }
     }
-    Ok((sum * inv, grads))
+    let loss = ensure_finite_f64("sft_masked_ce_loss::loss", sum * inv)?;
+    ensure_finite_f32("sft_masked_ce_loss::grads", &grads)?;
+    Ok((loss, grads))
 }
 
 /// Preference optimization loss family (TRL `DPOTrainer` loss types + SimPO).
@@ -273,7 +365,21 @@ pub fn dpo_loss(
                     actual: format!("chosen={}, rejected={}", rc.len(), rr.len()),
                 });
             }
+            ensure_finite_f32("dpo_loss::ref_chosen_logp", rc)?;
+            ensure_finite_f32("dpo_loss::ref_rejected_logp", rr)?;
         }
+    }
+    ensure_finite_f32("dpo_loss::policy_chosen_logp", policy_chosen_logp)?;
+    ensure_finite_f32("dpo_loss::policy_rejected_logp", policy_rejected_logp)?;
+    ensure_finite_f64("dpo_loss::beta", beta)?;
+    match kind {
+        DpoLossKind::Cdpo { label_smoothing } => {
+            ensure_finite_f64("dpo_loss::label_smoothing", label_smoothing)?;
+        }
+        DpoLossKind::SimPo { gamma } => {
+            ensure_finite_f64("dpo_loss::gamma", gamma)?;
+        }
+        _ => {}
     }
 
     let inv_n = 1.0 / (n as f64);
@@ -340,15 +446,18 @@ pub fn dpo_loss(
         rejected_grads[i] = (-d_loss_d_logit * inv_n) as f32;
     }
 
-    Ok(PreferenceLossOutput {
-        loss: loss_sum * inv_n,
-        chosen_reward_mean: r_chosen_sum * inv_n,
-        rejected_reward_mean: r_rejected_sum * inv_n,
-        margin_mean: margin_sum * inv_n,
-        accuracy: (correct as f64) * inv_n,
-        chosen_grads,
-        rejected_grads,
-    })
+    validate_preference_loss_output(
+        "dpo_loss",
+        PreferenceLossOutput {
+            loss: loss_sum * inv_n,
+            chosen_reward_mean: r_chosen_sum * inv_n,
+            rejected_reward_mean: r_rejected_sum * inv_n,
+            margin_mean: margin_sum * inv_n,
+            accuracy: (correct as f64) * inv_n,
+            chosen_grads,
+            rejected_grads,
+        },
+    )
 }
 
 /// Kahneman-Tversky Optimization (KTO) loss for unpaired binary feedback.
@@ -370,6 +479,11 @@ pub fn kto_loss(
             actual: format!("ref={}, desirable={}", ref_logp.len(), desirable.len()),
         });
     }
+    ensure_finite_f32("kto_loss::policy_logp", policy_logp)?;
+    ensure_finite_f32("kto_loss::ref_logp", ref_logp)?;
+    ensure_finite_f64("kto_loss::beta", beta)?;
+    ensure_finite_f64("kto_loss::desirable_weight", desirable_weight)?;
+    ensure_finite_f64("kto_loss::undesirable_weight", undesirable_weight)?;
     // Batch KL baseline z_0 = max(0, mean(log_pi - log_ref))
     let z0: f64 = (policy_logp
         .iter()
@@ -394,7 +508,9 @@ pub fn kto_loss(
         // d(w * (1 - sig(sign * beta * (kl_i - z0)))) / d(log_pi) = -w * sig * (1 - sig) * sign * beta
         grads[i] = (-w * sig * (1.0 - sig) * sign * beta * inv_n) as f32;
     }
-    Ok((sum * inv_n, grads))
+    let loss = ensure_finite_f64("kto_loss::loss", sum * inv_n)?;
+    ensure_finite_f32("kto_loss::grads", &grads)?;
+    Ok((loss, grads))
 }
 
 /// Odds Ratio Preference Optimization (ORPO): reference-free SFT + odds-ratio penalty.
@@ -413,6 +529,9 @@ pub fn orpo_loss(
             actual: format!("{}", rejected_avg_logp.len()),
         });
     }
+    ensure_finite_f32("orpo_loss::chosen_avg_logp", chosen_avg_logp)?;
+    ensure_finite_f32("orpo_loss::rejected_avg_logp", rejected_avg_logp)?;
+    ensure_finite_f64("orpo_loss::lambda", lambda)?;
     let inv_n = 1.0 / (n as f64);
     let mut loss_sum = 0.0;
     let mut chosen_sum = 0.0;
@@ -448,15 +567,18 @@ pub fn orpo_loss(
         rejected_grads[i] = ((-lambda * d_or_d_logor * d_logodds_r) * inv_n) as f32;
     }
 
-    Ok(PreferenceLossOutput {
-        loss: loss_sum * inv_n,
-        chosen_reward_mean: chosen_sum * inv_n,
-        rejected_reward_mean: rejected_sum * inv_n,
-        margin_mean: margin_sum * inv_n,
-        accuracy: (correct as f64) * inv_n,
-        chosen_grads,
-        rejected_grads,
-    })
+    validate_preference_loss_output(
+        "orpo_loss",
+        PreferenceLossOutput {
+            loss: loss_sum * inv_n,
+            chosen_reward_mean: chosen_sum * inv_n,
+            rejected_reward_mean: rejected_sum * inv_n,
+            margin_mean: margin_sum * inv_n,
+            accuracy: (correct as f64) * inv_n,
+            chosen_grads,
+            rejected_grads,
+        },
+    )
 }
 
 /// Pairwise Bradley-Terry Reward Model loss `-log sigmoid(r_chosen - r_rejected - margin)`.
@@ -475,6 +597,9 @@ pub fn bradley_terry_reward_loss(
             actual: format!("{}", rejected_scores.len()),
         });
     }
+    ensure_finite_f32("bradley_terry_reward_loss::chosen_scores", chosen_scores)?;
+    ensure_finite_f32("bradley_terry_reward_loss::rejected_scores", rejected_scores)?;
+    ensure_finite_f64("bradley_terry_reward_loss::margin", margin)?;
     let inv_n = 1.0 / (n as f64);
     let mut loss_sum = 0.0;
     let mut c_sum = 0.0;
@@ -500,15 +625,18 @@ pub fn bradley_terry_reward_loss(
         r_grads[i] = (-g) as f32;
     }
 
-    Ok(PreferenceLossOutput {
-        loss: loss_sum * inv_n,
-        chosen_reward_mean: c_sum * inv_n,
-        rejected_reward_mean: r_sum * inv_n,
-        margin_mean: m_sum * inv_n,
-        accuracy: (correct as f64) * inv_n,
-        chosen_grads: c_grads,
-        rejected_grads: r_grads,
-    })
+    validate_preference_loss_output(
+        "bradley_terry_reward_loss",
+        PreferenceLossOutput {
+            loss: loss_sum * inv_n,
+            chosen_reward_mean: c_sum * inv_n,
+            rejected_reward_mean: r_sum * inv_n,
+            margin_mean: m_sum * inv_n,
+            accuracy: (correct as f64) * inv_n,
+            chosen_grads: c_grads,
+            rejected_grads: r_grads,
+        },
+    )
 }
 
 /// Per-denoising-step DDPO / Flow-GRPO / DanceGRPO clipped surrogate loss for
@@ -545,6 +673,7 @@ pub fn ddpo_flow_grpo_loss(
                 actual: format!("{}", ref_lp.len()),
             });
         }
+        ensure_finite_f32("ddpo_flow_grpo_loss::ref_step_log_probs", ref_lp)?;
     }
     if let Some(w) = step_weights {
         if w.len() != steps {
@@ -553,7 +682,14 @@ pub fn ddpo_flow_grpo_loss(
                 actual: format!("{}", w.len()),
             });
         }
+        ensure_finite_f32("ddpo_flow_grpo_loss::step_weights", w)?;
     }
+    ensure_finite_f32("ddpo_flow_grpo_loss::new_step_log_probs", new_step_log_probs)?;
+    ensure_finite_f32("ddpo_flow_grpo_loss::old_step_log_probs", old_step_log_probs)?;
+    ensure_finite_scalar("ddpo_flow_grpo_loss::advantage", advantage)?;
+    ensure_finite_f64("ddpo_flow_grpo_loss::clip_low", clip_low)?;
+    ensure_finite_f64("ddpo_flow_grpo_loss::clip_high", clip_high)?;
+    ensure_finite_f64("ddpo_flow_grpo_loss::kl_beta", kl_beta)?;
 
     let weight_sum: f64 = match step_weights {
         Some(w) => w.iter().map(|&v| (v as f64).max(0.0)).sum::<f64>().max(1e-12),
@@ -599,15 +735,18 @@ pub fn ddpo_flow_grpo_loss(
         grads[t] = g as f32;
     }
 
-    Ok(PolicyLossOutput {
-        total_loss: pol_sum + kl_beta * kl_sum,
-        policy_loss: pol_sum,
-        kl_loss: kl_sum,
-        entropy_bonus: 0.0,
-        clip_fraction: (clipped as f64) / (steps as f64),
-        approx_kl: approx_kl_sum,
-        log_prob_grads: grads,
-    })
+    validate_policy_loss_output(
+        "ddpo_flow_grpo_loss",
+        PolicyLossOutput {
+            total_loss: pol_sum + kl_beta * kl_sum,
+            policy_loss: pol_sum,
+            kl_loss: kl_sum,
+            entropy_bonus: 0.0,
+            clip_fraction: (clipped as f64) / (steps as f64),
+            approx_kl: approx_kl_sum,
+            log_prob_grads: grads,
+        },
+    )
 }
 
 /// Diffusion-DPO / Flow-DPO loss comparing velocity/noise MSE of preferred (`w`)
@@ -646,6 +785,13 @@ pub fn diffusion_dpo_loss(
             ),
         });
     }
+    ensure_finite_f32("diffusion_dpo_loss::model_pred_w", model_pred_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::target_w", target_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::ref_pred_w", ref_pred_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::model_pred_l", model_pred_l)?;
+    ensure_finite_f32("diffusion_dpo_loss::target_l", target_l)?;
+    ensure_finite_f32("diffusion_dpo_loss::ref_pred_l", ref_pred_l)?;
+    ensure_finite_f64("diffusion_dpo_loss::beta", beta)?;
 
     let inv_n = 1.0 / (n as f64);
     let mse = |a: &[f32], b: &[f32]| -> f64 {
@@ -685,6 +831,10 @@ pub fn diffusion_dpo_loss(
         .map(|(&p, &t)| (scale_l * ((p as f64) - (t as f64))) as f32)
         .collect();
 
+    ensure_finite_f64("diffusion_dpo_loss::loss", loss)?;
+    ensure_finite_f64("diffusion_dpo_loss::margin", margin)?;
+    ensure_finite_f32("diffusion_dpo_loss::grad_w", &grad_w)?;
+    ensure_finite_f32("diffusion_dpo_loss::grad_l", &grad_l)?;
     Ok((loss, margin, grad_w, grad_l))
 }
 
@@ -697,11 +847,10 @@ pub fn refl_direct_reward_loss(
     anchor_pred: Option<&[f32]>,
     anchor_weight: f64,
 ) -> FrameworkResult<(f64, Vec<f32>)> {
-    if !reward_score.is_finite() {
-        return Err(FrameworkError::NumericalError(format!(
-            "non-finite ReFL reward_score: {reward_score}"
-        )));
-    }
+    ensure_finite_scalar("refl_direct_reward_loss::reward_score", reward_score)?;
+    ensure_finite_f64("refl_direct_reward_loss::reward_scale", reward_scale)?;
+    ensure_finite_f64("refl_direct_reward_loss::anchor_weight", anchor_weight)?;
+    ensure_finite_f32("refl_direct_reward_loss::model_pred", model_pred)?;
     let n = model_pred.len();
     let mut reg_loss = 0.0;
     let mut anchor_grads = vec![0.0f32; n];
@@ -713,6 +862,7 @@ pub fn refl_direct_reward_loss(
                 actual: format!("{}", anchor.len()),
             });
         }
+        ensure_finite_f32("refl_direct_reward_loss::anchor_pred", anchor)?;
         if n > 0 {
             let inv_n = 1.0 / (n as f64);
             for i in 0..n {
@@ -723,7 +873,11 @@ pub fn refl_direct_reward_loss(
         }
     }
 
-    let total = -reward_scale * (reward_score as f64) + anchor_weight * reg_loss;
+    let total = ensure_finite_f64(
+        "refl_direct_reward_loss::total",
+        -reward_scale * (reward_score as f64) + anchor_weight * reg_loss,
+    )?;
+    ensure_finite_f32("refl_direct_reward_loss::anchor_grads", &anchor_grads)?;
     Ok((total, anchor_grads))
 }
 
@@ -743,6 +897,17 @@ pub fn sac_critic_loss(
             actual: format!("{}", q_target.len()),
         });
     }
+    if let Some(ws) = is_weights {
+        if ws.len() != n {
+            return Err(FrameworkError::ShapeMismatch {
+                expected: format!("{n} is_weights"),
+                actual: format!("{}", ws.len()),
+            });
+        }
+        ensure_finite_f32("sac_critic_loss::is_weights", ws)?;
+    }
+    ensure_finite_f32("sac_critic_loss::q_pred", q_pred)?;
+    ensure_finite_f32("sac_critic_loss::q_target", q_target)?;
     let inv_n = 1.0 / (n as f64);
     let mut loss = 0.0;
     let mut td_errors = Vec::with_capacity(n);
@@ -752,6 +917,8 @@ pub fn sac_critic_loss(
         loss += 0.5 * w * td * td * inv_n;
         td_errors.push(td as f32);
     }
+    let loss = ensure_finite_f64("sac_critic_loss::loss", loss)?;
+    ensure_finite_f32("sac_critic_loss::td_errors", &td_errors)?;
     Ok((loss, td_errors))
 }
 
@@ -771,12 +938,15 @@ pub fn sac_actor_loss(
             actual: format!("{}", min_q_values.len()),
         });
     }
+    ensure_finite_f32("sac_actor_loss::log_probs", log_probs)?;
+    ensure_finite_f32("sac_actor_loss::min_q_values", min_q_values)?;
+    ensure_finite_f64("sac_actor_loss::alpha", alpha)?;
     let sum: f64 = log_probs
         .iter()
         .zip(min_q_values.iter())
         .map(|(&lp, &q)| alpha * (lp as f64) - (q as f64))
         .sum();
-    Ok(sum / (n as f64))
+    ensure_finite_f64("sac_actor_loss::loss", sum / (n as f64))
 }
 
 /// SAC automatic entropy temperature loss: `mean(-log_alpha * (log_pi + target_entropy))`.
@@ -788,14 +958,17 @@ pub fn sac_alpha_loss(
     if log_probs.is_empty() {
         return Err(FrameworkError::EmptyBatch("sac_alpha_loss"));
     }
+    ensure_finite_f64("sac_alpha_loss::log_alpha", log_alpha)?;
+    ensure_finite_f32("sac_alpha_loss::log_probs", log_probs)?;
+    ensure_finite_f64("sac_alpha_loss::target_entropy", target_entropy)?;
     let n = log_probs.len() as f64;
     let mean_gap: f64 = log_probs
         .iter()
         .map(|&lp| (lp as f64) + target_entropy)
         .sum::<f64>()
         / n;
-    let loss = -log_alpha * mean_gap;
-    let grad_log_alpha = -mean_gap;
+    let loss = ensure_finite_f64("sac_alpha_loss::loss", -log_alpha * mean_gap)?;
+    let grad_log_alpha = ensure_finite_f64("sac_alpha_loss::grad_log_alpha", -mean_gap)?;
     Ok((loss, grad_log_alpha))
 }
 
@@ -804,7 +977,11 @@ pub fn td3_actor_loss(q1_values: &[f32]) -> FrameworkResult<f64> {
     if q1_values.is_empty() {
         return Err(FrameworkError::EmptyBatch("td3_actor_loss"));
     }
-    Ok(-q1_values.iter().map(|&q| q as f64).sum::<f64>() / (q1_values.len() as f64))
+    ensure_finite_f32("td3_actor_loss::q1_values", q1_values)?;
+    ensure_finite_f64(
+        "td3_actor_loss::loss",
+        -q1_values.iter().map(|&q| q as f64).sum::<f64>() / (q1_values.len() as f64),
+    )
 }
 
 /// Double-DQN smooth L1 (Huber) loss with optional PER importance-sampling weights.
@@ -824,6 +1001,18 @@ pub fn double_dqn_huber_loss(
             actual: format!("{}", targets.len()),
         });
     }
+    if let Some(ws) = is_weights {
+        if ws.len() != n {
+            return Err(FrameworkError::ShapeMismatch {
+                expected: format!("{n} is_weights"),
+                actual: format!("{}", ws.len()),
+            });
+        }
+        ensure_finite_f32("double_dqn_huber_loss::is_weights", ws)?;
+    }
+    ensure_finite_f32("double_dqn_huber_loss::q_taken", q_taken)?;
+    ensure_finite_f32("double_dqn_huber_loss::targets", targets)?;
+    ensure_finite_f64("double_dqn_huber_loss::delta", delta)?;
     let delta = delta.max(1e-6);
     let inv_n = 1.0 / (n as f64);
     let mut sum = 0.0;
@@ -840,7 +1029,9 @@ pub fn double_dqn_huber_loss(
         sum += w * huber * inv_n;
         td_errors.push(diff as f32);
     }
-    Ok((sum, td_errors))
+    let loss = ensure_finite_f64("double_dqn_huber_loss::loss", sum)?;
+    ensure_finite_f32("double_dqn_huber_loss::td_errors", &td_errors)?;
+    Ok((loss, td_errors))
 }
 
 /// Conservative Q-Learning (CQL) offline RL penalty:
@@ -860,11 +1051,14 @@ pub fn cql_conservative_penalty(
             actual: format!("{}", q_dataset.len()),
         });
     }
+    ensure_finite_f32("cql_conservative_penalty::q_dataset", q_dataset)?;
+    ensure_finite_f64("cql_conservative_penalty::cql_alpha", cql_alpha)?;
     let mut sum = 0.0;
     for (qs, &q_data) in q_all_actions.iter().zip(q_dataset.iter()) {
         if qs.is_empty() {
             return Err(FrameworkError::EmptyBatch("cql_conservative_penalty row"));
         }
+        ensure_finite_f32("cql_conservative_penalty::q_all_actions", qs)?;
         let max_q = qs
             .iter()
             .copied()
@@ -876,7 +1070,7 @@ pub fn cql_conservative_penalty(
                 .ln();
         sum += lse - (q_data as f64);
     }
-    Ok(cql_alpha * sum / (n as f64))
+    ensure_finite_f64("cql_conservative_penalty::loss", cql_alpha * sum / (n as f64))
 }
 
 /// Implicit Q-Learning (IQL) asymmetric expectile regression loss for value function `V(s)`.
@@ -895,11 +1089,13 @@ pub fn iql_expectile_loss(
             actual: format!("{}", v_values.len()),
         });
     }
-    if !(0.0..1.0).contains(&tau) {
+    if !tau.is_finite() || !(0.0..1.0).contains(&tau) {
         return Err(FrameworkError::InvalidConfig(
             "IQL expectile tau must be in (0, 1)".to_owned(),
         ));
     }
+    ensure_finite_f32("iql_expectile_loss::q_values", q_values)?;
+    ensure_finite_f32("iql_expectile_loss::v_values", v_values)?;
     let sum: f64 = q_values
         .iter()
         .zip(v_values.iter())
@@ -909,7 +1105,7 @@ pub fn iql_expectile_loss(
             weight * diff * diff
         })
         .sum();
-    Ok(sum / (n as f64))
+    ensure_finite_f64("iql_expectile_loss::loss", sum / (n as f64))
 }
 
 // ============================================================================
@@ -972,6 +1168,18 @@ pub fn opd_divergence_loss(
                 actual: format!("{}", w.len()),
             });
         }
+        ensure_finite_f32("opd_divergence_loss::weights", w)?;
+    }
+    ensure_finite_f32("opd_divergence_loss::student_log_probs", student_log_probs)?;
+    ensure_finite_f32("opd_divergence_loss::teacher_log_probs", teacher_log_probs)?;
+    match kind {
+        OpdDivergenceKind::GeneralizedJsd { beta } => {
+            ensure_finite_f64("opd_divergence_loss::jsd_beta", beta)?;
+        }
+        OpdDivergenceKind::SkewKl { alpha } => {
+            ensure_finite_f64("opd_divergence_loss::skew_alpha", alpha)?;
+        }
+        _ => {}
     }
 
     let w_sum: f64 = match weights {
@@ -1041,9 +1249,12 @@ pub fn opd_divergence_loss(
         grads[i] = (wt * grad_ls) as f32;
     }
 
+    let loss = ensure_finite_f64("opd_divergence_loss::loss", loss_sum)?;
+    let mean_log_ratio = ensure_finite_f64("opd_divergence_loss::mean_log_ratio", ratio_sum)?;
+    ensure_finite_f32("opd_divergence_loss::student_log_prob_grads", &grads)?;
     Ok(OpdLossOutput {
-        loss: loss_sum,
-        mean_log_ratio: ratio_sum,
+        loss,
+        mean_log_ratio,
         student_log_prob_grads: grads,
     })
 }
@@ -1063,14 +1274,21 @@ pub fn opd_hybrid_advantage(
             actual: format!("{}", teacher_log_probs.len()),
         });
     }
-    Ok(student_log_probs
+    ensure_finite_f32("opd_hybrid_advantage::student_log_probs", student_log_probs)?;
+    ensure_finite_f32("opd_hybrid_advantage::teacher_log_probs", teacher_log_probs)?;
+    ensure_finite_scalar("opd_hybrid_advantage::rl_advantage", rl_advantage)?;
+    ensure_finite_f64("opd_hybrid_advantage::rl_weight", rl_weight)?;
+    ensure_finite_f64("opd_hybrid_advantage::opd_weight", opd_weight)?;
+    let out: Vec<f32> = student_log_probs
         .iter()
         .zip(teacher_log_probs.iter())
         .map(|(&ls, &lt)| {
             let density_ratio = ((lt as f64) - (ls as f64)).clamp(-10.0, 10.0);
             (rl_weight * (rl_advantage as f64) + opd_weight * density_ratio) as f32
         })
-        .collect())
+        .collect();
+    ensure_finite_f32("opd_hybrid_advantage::out", &out)?;
+    Ok(out)
 }
 
 /// Distribution Matching Distillation (DMD / DMD2) generator gradient kernel.
@@ -1095,6 +1313,10 @@ pub fn dmd_score_matching_grad(
             actual: format!("real={}, fake={}", real_score_pred.len(), fake_score_pred.len()),
         });
     }
+    ensure_finite_f32("dmd_score_matching_grad::x_fake", x_fake)?;
+    ensure_finite_f32("dmd_score_matching_grad::real_score_pred", real_score_pred)?;
+    ensure_finite_f32("dmd_score_matching_grad::fake_score_pred", fake_score_pred)?;
+    ensure_finite_f64("dmd_score_matching_grad::timestep_weight", timestep_weight)?;
     let inv_n = 1.0 / (n as f64);
     let norm_factor = if normalize {
         let mean_abs: f64 = x_fake
@@ -1118,6 +1340,8 @@ pub fn dmd_score_matching_grad(
         proxy_loss += 0.5 * diff * diff * inv_n;
         grads.push(g as f32);
     }
+    let proxy_loss = ensure_finite_f64("dmd_score_matching_grad::proxy_loss", proxy_loss)?;
+    ensure_finite_f32("dmd_score_matching_grad::grads", &grads)?;
     Ok((proxy_loss, grads))
 }
 
@@ -1137,6 +1361,9 @@ pub fn fake_score_denoising_loss(
             actual: format!("{}", target.len()),
         });
     }
+    ensure_finite_f32("fake_score_denoising_loss::fake_score_pred", fake_score_pred)?;
+    ensure_finite_f32("fake_score_denoising_loss::target", target)?;
+    ensure_finite_f64("fake_score_denoising_loss::weight", weight)?;
     let mse: f64 = fake_score_pred
         .iter()
         .zip(target.iter())
@@ -1146,7 +1373,7 @@ pub fn fake_score_denoising_loss(
         })
         .sum::<f64>()
         / (n as f64);
-    Ok(weight * mse)
+    ensure_finite_f64("fake_score_denoising_loss::loss", weight * mse)
 }
 
 /// DMD2 non-saturating GAN discriminator loss: `-log(sigmoid(real)) - log(sigmoid(-fake))`.
@@ -1158,12 +1385,14 @@ pub fn dmd2_gan_critic_loss(real_logits: &[f32], fake_logits: &[f32]) -> Framewo
             actual: format!("fake={}", fake_logits.len()),
         });
     }
+    ensure_finite_f32("dmd2_gan_critic_loss::real_logits", real_logits)?;
+    ensure_finite_f32("dmd2_gan_critic_loss::fake_logits", fake_logits)?;
     let sum: f64 = real_logits
         .iter()
         .zip(fake_logits.iter())
         .map(|(&r, &f)| -log_sigmoid(r as f64) - log_sigmoid(-(f as f64)))
         .sum();
-    Ok(sum / (n as f64))
+    ensure_finite_f64("dmd2_gan_critic_loss::loss", sum / (n as f64))
 }
 
 /// DMD2 non-saturating GAN generator loss: `-mean(log(sigmoid(fake_logits)))`.
@@ -1171,8 +1400,12 @@ pub fn dmd2_gan_generator_loss(fake_logits: &[f32]) -> FrameworkResult<f64> {
     if fake_logits.is_empty() {
         return Err(FrameworkError::EmptyBatch("dmd2_gan_generator_loss"));
     }
+    ensure_finite_f32("dmd2_gan_generator_loss::fake_logits", fake_logits)?;
     let sum: f64 = fake_logits.iter().map(|&f| -log_sigmoid(f as f64)).sum();
-    Ok(sum / (fake_logits.len() as f64))
+    ensure_finite_f64(
+        "dmd2_gan_generator_loss::loss",
+        sum / (fake_logits.len() as f64),
+    )
 }
 
 /// DMD regression anchor loss `0.5 * weight * mean((x_fake - x_teacher_ode)^2)`.
@@ -1191,6 +1424,9 @@ pub fn dmd_regression_anchor_loss(
             actual: format!("{}", x_anchor.len()),
         });
     }
+    ensure_finite_f32("dmd_regression_anchor_loss::x_fake", x_fake)?;
+    ensure_finite_f32("dmd_regression_anchor_loss::x_anchor", x_anchor)?;
+    ensure_finite_f64("dmd_regression_anchor_loss::weight", weight)?;
     let inv_n = 1.0 / (n as f64);
     let mut loss = 0.0;
     let mut grads = Vec::with_capacity(n);
@@ -1199,6 +1435,8 @@ pub fn dmd_regression_anchor_loss(
         loss += 0.5 * weight * d * d * inv_n;
         grads.push((weight * d * inv_n) as f32);
     }
+    let loss = ensure_finite_f64("dmd_regression_anchor_loss::loss", loss)?;
+    ensure_finite_f32("dmd_regression_anchor_loss::grads", &grads)?;
     Ok((loss, grads))
 }
 
@@ -1220,6 +1458,10 @@ pub fn scm_consistency_loss(
             actual: format!("{}", target_t_minus_dt.len()),
         });
     }
+    ensure_finite_f32("scm_consistency_loss::pred_t", pred_t)?;
+    ensure_finite_f32("scm_consistency_loss::target_t_minus_dt", target_t_minus_dt)?;
+    ensure_finite_f64("scm_consistency_loss::huber_c", huber_c)?;
+    ensure_finite_f64("scm_consistency_loss::weight", weight)?;
     let c = huber_c.max(1e-5);
     let c2 = c * c;
     let inv_n = 1.0 / (n as f64);
@@ -1231,6 +1473,8 @@ pub fn scm_consistency_loss(
         loss += weight * (root - c) * inv_n;
         grads.push((weight * (d / root) * inv_n) as f32);
     }
+    let loss = ensure_finite_f64("scm_consistency_loss::loss", loss)?;
+    ensure_finite_f32("scm_consistency_loss::grads", &grads)?;
     Ok((loss, grads))
 }
 
@@ -1241,6 +1485,17 @@ pub fn video_temporal_consistency_loss(
     first_order_weight: f64,
     flicker_weight: f64,
 ) -> FrameworkResult<f64> {
+    ensure_finite_f64(
+        "video_temporal_consistency_loss::first_order_weight",
+        first_order_weight,
+    )?;
+    ensure_finite_f64(
+        "video_temporal_consistency_loss::flicker_weight",
+        flicker_weight,
+    )?;
+    for f in frame_latents {
+        ensure_finite_f32("video_temporal_consistency_loss::frame_latents", f)?;
+    }
     let t = frame_latents.len();
     if t < 2 {
         return Ok(0.0);
@@ -1285,7 +1540,10 @@ pub fn video_temporal_consistency_loss(
         flicker_mean = second_sum / ((t - 2) as f64);
     }
 
-    Ok(first_order_weight * first_mean + flicker_weight * flicker_mean)
+    ensure_finite_f64(
+        "video_temporal_consistency_loss::loss",
+        first_order_weight * first_mean + flicker_weight * flicker_mean,
+    )
 }
 
 /// Multi-codebook RVQ + Text GRPO loss for Audio Language Models (Speech Codec-LM / Omni).
@@ -1315,6 +1573,27 @@ pub fn rvq_multi_codebook_grpo_loss(
             expected: format!("{} RVQ codebooks", old_cb_lps.len()),
             actual: format!("{} RVQ codebooks", new_cb_lps.len()),
         });
+    }
+    ensure_finite_f64("rvq_multi_codebook_grpo_loss::text_weight", text_weight)?;
+    ensure_finite_f64_slice(
+        "rvq_multi_codebook_grpo_loss::codebook_weights",
+        codebook_weights,
+    )?;
+    ensure_finite_scalar("rvq_multi_codebook_grpo_loss::advantage", advantage)?;
+    ensure_finite_f64("rvq_multi_codebook_grpo_loss::clip_low", clip_low)?;
+    ensure_finite_f64("rvq_multi_codebook_grpo_loss::clip_high", clip_high)?;
+    ensure_finite_f64("rvq_multi_codebook_grpo_loss::kl_beta", kl_beta)?;
+    ensure_finite_f32("rvq_multi_codebook_grpo_loss::new_text_lp", new_text_lp)?;
+    ensure_finite_f32("rvq_multi_codebook_grpo_loss::old_text_lp", old_text_lp)?;
+    if let Some(rt) = ref_text_lp {
+        ensure_finite_f32("rvq_multi_codebook_grpo_loss::ref_text_lp", rt)?;
+    }
+    for q in 0..new_cb_lps.len() {
+        ensure_finite_f32("rvq_multi_codebook_grpo_loss::new_cb_lps", &new_cb_lps[q])?;
+        ensure_finite_f32("rvq_multi_codebook_grpo_loss::old_cb_lps", &old_cb_lps[q])?;
+        if let Some(rc) = ref_cb_lps.and_then(|r| r.get(q)) {
+            ensure_finite_f32("rvq_multi_codebook_grpo_loss::ref_cb_lps", rc)?;
+        }
     }
 
     let mut total_weight = 0.0;
@@ -1383,15 +1662,18 @@ pub fn rvq_multi_codebook_grpo_loss(
         *g *= inv_w as f32;
     }
 
-    Ok(PolicyLossOutput {
-        total_loss: total_loss * inv_w,
-        policy_loss: policy_loss * inv_w,
-        kl_loss: kl_loss * inv_w,
-        entropy_bonus: 0.0,
-        clip_fraction: clip_acc * inv_w,
-        approx_kl: approx_kl_acc * inv_w,
-        log_prob_grads: flat_grads,
-    })
+    validate_policy_loss_output(
+        "rvq_multi_codebook_grpo_loss",
+        PolicyLossOutput {
+            total_loss: total_loss * inv_w,
+            policy_loss: policy_loss * inv_w,
+            kl_loss: kl_loss * inv_w,
+            entropy_bonus: 0.0,
+            clip_fraction: clip_acc * inv_w,
+            approx_kl: approx_kl_acc * inv_w,
+            log_prob_grads: flat_grads,
+        },
+    )
 }
 
 /// Duplex audio-text alignment regularization penalty (penalizes speech-rate drift
@@ -1451,6 +1733,11 @@ pub fn dreamer_lambda_returns(
             actual: format!("values={}, continues={}", values.len(), continues.len()),
         });
     }
+    ensure_finite_f32("dreamer_lambda_returns::rewards", rewards)?;
+    ensure_finite_f32("dreamer_lambda_returns::values", values)?;
+    ensure_finite_f32("dreamer_lambda_returns::continues", continues)?;
+    ensure_finite_f64("dreamer_lambda_returns::gamma", gamma)?;
+    ensure_finite_f64("dreamer_lambda_returns::lambda", lambda)?;
     let mut returns = vec![0.0f32; h];
     let mut next_ret = values[h - 1] as f64;
     for t in (0..h).rev() {
@@ -1461,6 +1748,7 @@ pub fn dreamer_lambda_returns(
         returns[t] = ret as f32;
         next_ret = ret;
     }
+    ensure_finite_f32("dreamer_lambda_returns::returns", &returns)?;
     Ok(returns)
 }
 
@@ -1478,10 +1766,13 @@ pub fn world_dynamics_kl_loss(
             actual: format!("prior={}", prior_log_probs.len()),
         });
     }
+    ensure_finite_f32("world_dynamics_kl_loss::post_log_probs", post_log_probs)?;
+    ensure_finite_f32("world_dynamics_kl_loss::prior_log_probs", prior_log_probs)?;
+    ensure_finite_f64("world_dynamics_kl_loss::free_bits", free_bits)?;
     let mut kl = 0.0;
     for (&lp_post, &lp_prior) in post_log_probs.iter().zip(prior_log_probs.iter()) {
         let p = (lp_post as f64).clamp(-30.0, 0.0).exp();
         kl += p * ((lp_post as f64) - (lp_prior as f64));
     }
-    Ok(kl.max(free_bits))
+    ensure_finite_f64("world_dynamics_kl_loss::loss", kl.max(free_bits))
 }

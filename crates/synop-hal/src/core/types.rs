@@ -1199,3 +1199,40 @@ impl NvrtcTargetResolver {
         }
     }
 }
+
+/// Non-zero device memory address (`NonZeroU64`), physically excluding `0` (NULL) at the type level.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeviceAddr(core::num::NonZeroU64);
+
+impl DeviceAddr {
+    /// Wraps a raw device address, returning `None` if `raw == 0` (NULL).
+    #[inline]
+    pub const fn new(raw: u64) -> Option<Self> {
+        match core::num::NonZeroU64::new(raw) {
+            Some(nz) => Some(Self(nz)),
+            None => None,
+        }
+    }
+
+    /// Returns the underlying guaranteed non-zero `u64` address.
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+
+    /// Checked byte-offset addition that rejects overflow.
+    #[inline]
+    pub const fn checked_add(self, offset: u64) -> Option<Self> {
+        match self.0.get().checked_add(offset) {
+            Some(v) => Self::new(v),
+            None => None,
+        }
+    }
+}
+
+impl core::fmt::Display for DeviceAddr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "0x{:016x}", self.0.get())
+    }
+}

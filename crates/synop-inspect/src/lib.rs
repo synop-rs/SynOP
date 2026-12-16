@@ -11,6 +11,8 @@
 //!   `RepresentationSimilarityProbe` (Linear CKA & Orthogonal Procrustes), `QuantSensitivityForensics`
 //!   (N-Shadow O(1) SQNR across all 26 `QuantScheme`s), Domain Forensics (Attention/MoE/SNN), `AnalyzerPlugin`
 
+#![forbid(unsafe_code)]
+
 pub mod ext;
 pub mod param_grad;
 pub mod session;

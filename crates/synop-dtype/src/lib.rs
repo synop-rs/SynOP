@@ -17,6 +17,7 @@
 extern crate std;
 
 pub mod bitpacked;
+pub mod finite;
 pub mod format;
 pub mod fp8;
 pub mod quad_and_element;
@@ -28,6 +29,9 @@ pub mod softfloat;
 pub use bitpacked::{
     ActiveBitIter, BitPackError, BitPackedSliceCodec, BitPackedWord, SurrogateEvaluator,
     SurrogateKind, SurrogateParams,
+};
+pub use finite::{
+    validate_slice_f32, validate_slice_f64, FiniteF32, FiniteF64, NonFiniteError,
 };
 pub use format::{
     AccumulationPolicyTable, CastKind, CompactFloatSpec, CustomQuantId, DTypeCategory,

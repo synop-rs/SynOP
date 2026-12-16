@@ -1256,7 +1256,44 @@ fn complex_mul_f64(a_re: f64, a_im: f64, b_re: f64, b_im: f64) -> (f64, f64) {
     (re, im)
 }
 
+/// Validates that all `f32` values are finite (`!NaN && !Inf`).
+#[pyfunction(name = "validate_slice_f32")]
+fn validate_slice_f32_py(values: Vec<f32>) -> PyResult<()> {
+    synop_dtype::validate_slice_f32(&values).map_err(|(idx, err): (usize, synop_dtype::NonFiniteError)| {
+        PyValueError::new_err(format!("non-finite f32 at index {idx}: {err}"))
+    })
+}
+
+/// Validates that all `f64` values are finite (`!NaN && !Inf`).
+#[pyfunction(name = "validate_slice_f64")]
+fn validate_slice_f64_py(values: Vec<f64>) -> PyResult<()> {
+    synop_dtype::validate_slice_f64(&values).map_err(|(idx, err): (usize, synop_dtype::NonFiniteError)| {
+        PyValueError::new_err(format!("non-finite f64 at index {idx}: {err}"))
+    })
+}
+
+/// Checks that a scalar `f32` is finite via `synop_dtype::FiniteF32::try_new`.
 #[pyfunction]
+fn finite_f32_check(v: f32) -> PyResult<f32> {
+    synop_dtype::FiniteF32::try_new(v)
+        .map(synop_dtype::FiniteF32::get)
+        .map_err(|e: synop_dtype::NonFiniteError| {
+            PyValueError::new_err(format!("non-finite f32: {e}"))
+        })
+}
+
+/// Checks that a scalar `f64` is finite via `synop_dtype::FiniteF64::try_new`.
+#[pyfunction]
+fn finite_f64_check(v: f64) -> PyResult<f64> {
+    synop_dtype::FiniteF64::try_new(v)
+        .map(synop_dtype::FiniteF64::get)
+        .map_err(|e: synop_dtype::NonFiniteError| {
+            PyValueError::new_err(format!("non-finite f64: {e}"))
+        })
+}
+
+#[pyfunction]
+#[allow(clippy::type_complexity)]
 fn dtype_codec_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("complex32_bytes", std::mem::size_of::<synop_dtype::Complex32>())?;
@@ -1280,6 +1317,8 @@ fn dtype_codec_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         synop_dtype::BnbFp4Codec,
         synop_dtype::CustomQuantEntry,
         synop_dtype::DTypeFormatError,
+        synop_dtype::FiniteF32,
+        synop_dtype::FiniteF64,
         synop_dtype::GgufCodecError,
         synop_dtype::GgufIq1SCodec,
         synop_dtype::GgufIq3XxsCodec,
@@ -1299,6 +1338,7 @@ fn dtype_codec_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         synop_dtype::Mxfp8E4M3Codec,
         synop_dtype::Mxfp8E5M2Codec,
         synop_dtype::Nf4DoubleQuantCodec,
+        synop_dtype::NonFiniteError,
         synop_dtype::Nvfp4TwoLevelCodec,
         synop_dtype::PackedSubByteCodec,
         synop_dtype::QuantCodecError,
@@ -1308,6 +1348,14 @@ fn dtype_codec_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         synop_dtype::SoftFloatError,
         fn() -> synop_dtype::Complex64,
     )> = None;
+    let _finite_fns: (
+        fn(&[f32]) -> Result<(), (usize, synop_dtype::NonFiniteError)>,
+        fn(&[f64]) -> Result<(), (usize, synop_dtype::NonFiniteError)>,
+    ) = (
+        synop_dtype::validate_slice_f32,
+        synop_dtype::validate_slice_f64,
+    );
+    let _ = _finite_fns;
     fn _assert_dtype_traits<
         A: synop_dtype::ScalarCodec,
         B: synop_dtype::ComplexScalar,
@@ -1381,6 +1429,10 @@ pub fn register_dtype_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> Py
     m.add_function(wrap_pyfunction!(validate_quant_slice, &m)?)?;
     m.add_function(wrap_pyfunction!(quantized_dot_f32, &m)?)?;
     m.add_function(wrap_pyfunction!(complex_mul_f64, &m)?)?;
+    m.add_function(wrap_pyfunction!(validate_slice_f32_py, &m)?)?;
+    m.add_function(wrap_pyfunction!(validate_slice_f64_py, &m)?)?;
+    m.add_function(wrap_pyfunction!(finite_f32_check, &m)?)?;
+    m.add_function(wrap_pyfunction!(finite_f64_check, &m)?)?;
     m.add_function(wrap_pyfunction!(dtype_codec_catalog, &m)?)?;
 
     // Expose all 33 canonical ScalarDType singletons (PyTorch canonical name + short Rust alias).

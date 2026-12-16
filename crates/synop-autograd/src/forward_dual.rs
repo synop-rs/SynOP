@@ -67,7 +67,9 @@ impl ForwardDualGuard {
 
     pub fn enter() -> ComputeResult<Self> {
         let raw = NEXT_DIFF_LEVEL.fetch_add(1, Ordering::Relaxed);
-        let level = DiffLevelId::new(raw.max(1)).unwrap();
+        let level = DiffLevelId::new(raw.max(1)).ok_or(ComputeError::InvalidArgument(
+            "DiffLevelId must be non-zero",
+        ))?;
         let (parent_level, nesting_depth) = ACTIVE_LEVEL_STACK.with(|st| {
             let mut v = st.borrow_mut();
             if v.len() >= Self::MAX_NESTING_DEPTH as usize {
@@ -618,7 +620,9 @@ impl DualTensor {
                 base = base.mul(ctx, &base)?;
             }
         }
-        Ok(acc.unwrap())
+        acc.ok_or(ComputeError::InvalidArgument(
+            "pow_u32 accumulator unexpectedly empty",
+        ))
     }
 
     /// 100% device-resident sum of all elements into a `[1]` scalar `DualTensor` (zero GPU->CPU roundtrip!).
@@ -653,9 +657,10 @@ where
     let guard = ForwardDualGuard::enter()?;
     let x_dual = guard.make_dual(primal.clone(), tangent.clone())?;
     let y_dual = f(ctx, &x_dual)?;
-    let tang = guard.unpack_tangent(&y_dual).unwrap_or_else(|| {
-        DenseTensor::zeros_f32(ctx, &shape_i64(y_dual.primal())).unwrap()
-    });
+    let tang = match guard.unpack_tangent(&y_dual) {
+        Some(t) => t,
+        None => DenseTensor::zeros_f32(ctx, &shape_i64(y_dual.primal()))?,
+    };
     Ok((y_dual.into_primal(), tang))
 }
 
@@ -686,10 +691,10 @@ where
         guards.push(g);
     }
     let y = f(ctx, &dual)?;
-    let out = y
-        .mixed_derivative(&levels)
-        .cloned()
-        .unwrap_or_else(|| DenseTensor::zeros_f32(ctx, &shape_i64(y.primal())).unwrap());
+    let out = match y.mixed_derivative(&levels) {
+        Some(t) => t.clone(),
+        None => DenseTensor::zeros_f32(ctx, &shape_i64(y.primal()))?,
+    };
     Ok(out)
 }
 

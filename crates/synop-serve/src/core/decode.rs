@@ -916,7 +916,7 @@ impl StatelessTokenSampler {
             // Full 53-bit IEEE-754 uniform draw eliminates 24-bit tail quantization on 128K+ vocabs.
             let u = Philox4x32::sample_unit_f64(key, 0) * total_p;
             let mut acc = 0.0f64;
-            let mut picked = cands.last().unwrap().0;
+            let mut picked = cands.last().map(|&(tok, _)| tok).unwrap_or(argmax as u32);
             for &(tok, p) in &cands {
                 acc += p as f64;
                 if u < acc {

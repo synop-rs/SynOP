@@ -33,6 +33,9 @@ export type {
 const toF32 = (v: Float32Array | readonly number[]): Float32Array =>
   v instanceof Float32Array ? v : Float32Array.from(v);
 
+const toF64 = (v: Float64Array | readonly number[]): Float64Array =>
+  v instanceof Float64Array ? v : Float64Array.from(v);
+
 const _rawDomains = native.dtypeRngDomains();
 export const RngDomain = Object.freeze({
   WEIGHT_INIT: _rawDomains.weightInit,
@@ -210,6 +213,22 @@ export function dtypeCategory(dtype: string): string {
 
 export function floatSpecLimits(preset: string): FloatSpecLimitsInfo {
   return native.dtypeFloatSpecLimits(preset);
+}
+
+export function validateSliceF32(values: Float32Array | readonly number[]): void {
+  native.dtypeValidateSliceF32(toF32(values));
+}
+
+export function validateSliceF64(values: Float64Array | readonly number[]): void {
+  native.dtypeValidateSliceF64(toF64(values));
+}
+
+export function finiteF32(v: number): number {
+  return native.dtypeFiniteF32(v);
+}
+
+export function finiteF64(v: number): number {
+  return native.dtypeFiniteF64(v);
 }
 
 export function dtypeCodecCatalog(): DTypeCodecCatalog {

@@ -75,6 +75,8 @@ mod imp {
     impl Drop for MmapInner {
         fn drop(&mut self) {
             if self.len > 0 && !self.ptr.is_null() {
+                // SAFETY: `self.ptr` and `self.len` were returned by a successful `mmap` call in
+                // `from_file` and are unmapped at most once when `MmapInner` is dropped.
                 unsafe {
                     let _ = munmap(self.ptr, self.len);
                 }

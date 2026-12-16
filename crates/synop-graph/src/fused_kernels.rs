@@ -9,7 +9,7 @@ use synop_compute::{
     ActivationOp, ComputeContext, ComputeError, ComputeResult, DenseTensor, DomainDispatchMode,
 };
 use synop_dtype::ScalarDType;
-use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid, blis_gemm_f32};
+use synop_hal::{CopyEndpoint, DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid, blis_gemm_f32};
 
 use crate::backend_compiler::resolve_graph_dispatch_mode;
 
@@ -625,19 +625,56 @@ fn cpu_apply_act_deriv(v: f32, op: ActivationOp) -> f32 {
     op.eval_bwd(v, 1.0)
 }
 
-/// SAFETY helper: returns mutable slice over the first `numel` f32 elements of a CPU `DenseTensor`.
-/// Caller (`GraphExecutor`) guarantees via `MemoryPlanner` liveness intervals that output buffers
-/// are strictly disjoint from all input buffers of the current node.
-#[inline]
-unsafe fn cpu_f32_mut(t: &DenseTensor, numel: usize) -> &'static mut [f32] {
-    debug_assert!(t.buffer().byte_len() >= numel * 4);
-    std::slice::from_raw_parts_mut(t.buffer().raw_ptr() as *mut f32, numel)
-}
-
 #[inline]
 fn cpu_f32_ref(t: &DenseTensor, numel: usize) -> ComputeResult<&[f32]> {
     let s = t.as_host_f32()?;
     Ok(&s[..numel])
+}
+
+#[inline]
+fn write_cpu_f32(ctx: &ComputeContext, out: &DenseTensor, data: &[f32]) -> ComputeResult<()> {
+    if out.buffer().as_host_slice().is_none() {
+        return Err(ComputeError::InvalidArgument(
+            "expected host-accessible output tensor",
+        ));
+    }
+    if data.is_empty() {
+        return Ok(());
+    }
+    let mut bytes = Vec::with_capacity(data.len() * 4);
+    for &v in data {
+        bytes.extend_from_slice(&v.to_ne_bytes());
+    }
+    ctx.device().copy_async(
+        ctx.stream().as_ref(),
+        CopyEndpoint::host_slice(&bytes, false),
+        CopyEndpoint::device_buf(out.buffer(), 0),
+        bytes.len(),
+    )?;
+    Ok(())
+}
+
+#[inline]
+fn write_cpu_u32(ctx: &ComputeContext, out: &DenseTensor, data: &[u32]) -> ComputeResult<()> {
+    if out.buffer().as_host_slice().is_none() {
+        return Err(ComputeError::InvalidArgument(
+            "expected host-accessible output tensor",
+        ));
+    }
+    if data.is_empty() {
+        return Ok(());
+    }
+    let mut bytes = Vec::with_capacity(data.len() * 4);
+    for &v in data {
+        bytes.extend_from_slice(&v.to_ne_bytes());
+    }
+    ctx.device().copy_async(
+        ctx.stream().as_ref(),
+        CopyEndpoint::host_slice(&bytes, false),
+        CopyEndpoint::device_buf(out.buffer(), 0),
+        bytes.len(),
+    )?;
+    Ok(())
 }
 
 pub fn add_into(
@@ -651,10 +688,11 @@ pub fn add_into(
         DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, numel)?;
             let bs_ = cpu_f32_ref(b, numel)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = as_[i] + bs_[i];
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_add")?;
@@ -682,10 +720,11 @@ pub fn sub_into(
         DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, numel)?;
             let bs_ = cpu_f32_ref(b, numel)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = as_[i] - bs_[i];
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_sub")?;
@@ -713,10 +752,11 @@ pub fn mul_into(
         DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, numel)?;
             let bs_ = cpu_f32_ref(b, numel)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = as_[i] * bs_[i];
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_mul")?;
@@ -744,10 +784,11 @@ pub fn scale_into(
         DomainDispatchMode::NativeCpu => {
             let factor = f32::from_bits(factor_bits);
             let xs = cpu_f32_ref(x, numel)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = xs[i] * factor;
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_scale")?;
@@ -778,10 +819,11 @@ pub fn activation_into(
     match resolve_graph_dispatch_mode(ctx.device_kind())? {
         DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, numel)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = cpu_apply_act(xs[i], op);
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_act")?;
@@ -814,10 +856,11 @@ pub fn activation_bwd_into(
         DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, numel)?;
             let xs = cpu_f32_ref(x, numel)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = dys[i] * cpu_apply_act_deriv(xs[i], op);
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_act_bwd")?;
@@ -853,10 +896,11 @@ pub fn add_bias_into(
         DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, numel)?;
             let bs = cpu_f32_ref(bias, dim)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = xs[i] + bs[(i / inner) % dim];
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_add_bias")?;
@@ -891,8 +935,7 @@ pub fn bias_bwd_into(
     match resolve_graph_dispatch_mode(ctx.device_kind())? {
         DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, numel)?;
-            let os = unsafe { cpu_f32_mut(out, dim) };
-            os.fill(0.0);
+            let mut os = vec![0.0f32; dim];
             for o in 0..outer {
                 for c in 0..dim {
                     let base = (o * dim + c) * inner;
@@ -903,6 +946,7 @@ pub fn bias_bwd_into(
                     os[c] += acc;
                 }
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_bias_bwd")?;
@@ -941,10 +985,11 @@ pub fn fused_bias_act_into(
         DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, numel)?;
             let bs = cpu_f32_ref(bias, dim)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 os[i] = cpu_apply_act(xs[i] + bs[(i / inner) % dim], op);
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_fused_bias_act")?;
@@ -979,7 +1024,7 @@ pub fn rmsnorm_into(
         DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, rows * cols)?;
             let ws = cpu_f32_ref(w, cols)?;
-            let os = unsafe { cpu_f32_mut(out, rows * cols) };
+            let mut os = vec![0.0f32; rows * cols];
             for r in 0..rows {
                 let base = r * cols;
                 let mut ss = 0.0f32;
@@ -992,6 +1037,7 @@ pub fn rmsnorm_into(
                     os[base + j] = xs[base + j] * rstd * ws[j];
                 }
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_rmsnorm")?;
@@ -1030,9 +1076,8 @@ pub fn rmsnorm_bwd_into(
             let dys = cpu_f32_ref(dy, rows * cols)?;
             let xs = cpu_f32_ref(x, rows * cols)?;
             let ws = cpu_f32_ref(w, cols)?;
-            let dxs = unsafe { cpu_f32_mut(out_dx, rows * cols) };
-            let dws = unsafe { cpu_f32_mut(out_dw, cols) };
-            dws.fill(0.0);
+            let mut dxs = vec![0.0f32; rows * cols];
+            let mut dws = vec![0.0f32; cols];
             for r in 0..rows {
                 let base = r * cols;
                 let mut ss = 0.0f32;
@@ -1051,6 +1096,8 @@ pub fn rmsnorm_bwd_into(
                     dws[j] += g * xv * rstd;
                 }
             }
+            write_cpu_f32(ctx, out_dx, &dxs)?;
+            write_cpu_f32(ctx, out_dw, &dws)?;
         }
         DomainDispatchMode::NativeCuda => {
             let kz = compile_g_fn(ctx, "synop_g_zero")?;
@@ -1107,8 +1154,8 @@ pub fn fused_add_rmsnorm_into(
             let as_ = cpu_f32_ref(a, rows * cols)?;
             let bs_ = cpu_f32_ref(b, rows * cols)?;
             let ws = cpu_f32_ref(w, cols)?;
-            let res = unsafe { cpu_f32_mut(out_res, rows * cols) };
-            let norm = unsafe { cpu_f32_mut(out_norm, rows * cols) };
+            let mut res = vec![0.0f32; rows * cols];
+            let mut norm = vec![0.0f32; rows * cols];
             for r in 0..rows {
                 let base = r * cols;
                 let mut ss = 0.0f32;
@@ -1122,6 +1169,8 @@ pub fn fused_add_rmsnorm_into(
                     norm[base + j] = res[base + j] * rstd * ws[j];
                 }
             }
+            write_cpu_f32(ctx, out_res, &res)?;
+            write_cpu_f32(ctx, out_norm, &norm)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_fused_add_rmsnorm")?;
@@ -1159,11 +1208,12 @@ pub fn swiglu_into(
         DomainDispatchMode::NativeCpu => {
             let gs = cpu_f32_ref(gate, numel)?;
             let us = cpu_f32_ref(up, numel)?;
-            let os = unsafe { cpu_f32_mut(out, numel) };
+            let mut os = vec![0.0f32; numel];
             for i in 0..numel {
                 let g = gs[i];
                 os[i] = (g / (1.0 + (-g).exp())) * us[i];
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_swiglu")?;
@@ -1194,8 +1244,8 @@ pub fn swiglu_bwd_into(
             let dys = cpu_f32_ref(dy, numel)?;
             let gs = cpu_f32_ref(gate, numel)?;
             let us = cpu_f32_ref(up, numel)?;
-            let dg = unsafe { cpu_f32_mut(out_dgate, numel) };
-            let du = unsafe { cpu_f32_mut(out_dup, numel) };
+            let mut dg = vec![0.0f32; numel];
+            let mut du = vec![0.0f32; numel];
             for i in 0..numel {
                 let g = gs[i];
                 let u = us[i];
@@ -1206,6 +1256,8 @@ pub fn swiglu_bwd_into(
                 dg[i] = go * u * dsilu_g;
                 du[i] = go * silu_g;
             }
+            write_cpu_f32(ctx, out_dgate, &dg)?;
+            write_cpu_f32(ctx, out_dup, &du)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_swiglu_bwd")?;
@@ -1240,8 +1292,7 @@ pub fn mse_loss_grad_into(
         DomainDispatchMode::NativeCpu => {
             let ps = cpu_f32_ref(pred, numel)?;
             let ts = cpu_f32_ref(target, numel)?;
-            let ls = unsafe { cpu_f32_mut(out_loss, 1) };
-            let dp = unsafe { cpu_f32_mut(out_dpred, numel) };
+            let mut dp = vec![0.0f32; numel];
             let inv_n = 1.0f32 / numel as f32;
             let two_inv_n = 2.0f32 * inv_n;
             let mut sq = 0.0f64;
@@ -1250,7 +1301,9 @@ pub fn mse_loss_grad_into(
                 dp[i] = two_inv_n * d;
                 sq += (d as f64) * (d as f64);
             }
-            ls[0] = (sq / numel as f64) as f32;
+            let loss = (sq / numel as f64) as f32;
+            write_cpu_f32(ctx, out_loss, &[loss])?;
+            write_cpu_f32(ctx, out_dpred, &dp)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_mse_loss_grad")?;
@@ -1288,28 +1341,26 @@ pub fn matmul_into(
         DomainDispatchMode::NativeCpu => {
             let as_ = cpu_f32_ref(a, m * k)?;
             let bs_ = cpu_f32_ref(b, n * k)?;
-            let os = unsafe { cpu_f32_mut(out, m * n) };
+            let mut os = vec![0.0f32; m * n];
             if !transpose_a && !transpose_b {
-                blis_gemm_f32(m, n, k, 1.0, as_, k, bs_, n, 0.0, os, n);
+                blis_gemm_f32(m, n, k, 1.0, as_, k, bs_, n, 0.0, &mut os, n);
             } else {
                 let cpu = ctx
                     .service::<synop_hal::CpuDevice>()
                     .ok_or(ComputeError::InvalidArgument("CpuDevice service required for CPU graph matmul"))?;
-                let op = os.as_mut_ptr() as usize;
-                cpu.pool().parallel_for(m, 4, move |r0, r1| {
-                    for r in r0..r1 {
-                        for c in 0..n {
-                            let mut acc = 0.0f32;
-                            for p in 0..k {
-                                let av = if transpose_a { as_[p * m + r] } else { as_[r * k + p] };
-                                let bv = if transpose_b { bs_[c * k + p] } else { bs_[p * n + c] };
-                                acc += av * bv;
-                            }
-                            unsafe { *(op as *mut f32).add(r * n + c) = acc };
+                cpu.pool().parallel_for_chunks_mut(&mut os, n, 4, |r, out_row| {
+                    for c in 0..n {
+                        let mut acc = 0.0f32;
+                        for p in 0..k {
+                            let av = if transpose_a { as_[p * m + r] } else { as_[r * k + p] };
+                            let bv = if transpose_b { bs_[c * k + p] } else { bs_[p * n + c] };
+                            acc += av * bv;
                         }
+                        out_row[c] = acc;
                     }
                 });
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             if !transpose_a {
@@ -1359,11 +1410,6 @@ pub fn matmul_into(
 // Priority 3C: Full LLM + In-Graph AdamW Static-Buffer Dispatch
 // ============================================================================
 
-#[inline]
-unsafe fn cpu_u32_mut(t: &DenseTensor, numel: usize) -> &'static mut [u32] {
-    std::slice::from_raw_parts_mut(t.buffer().raw_ptr() as *mut u32, numel)
-}
-
 pub fn embedding_into(
     ctx: &ComputeContext,
     table: &DenseTensor,
@@ -1376,11 +1422,12 @@ pub fn embedding_into(
         DomainDispatchMode::NativeCpu => {
             let ts = table.as_host_f32()?;
             let is = ids.as_host_u32()?;
-            let os = unsafe { cpu_f32_mut(out, seq * dim) };
+            let mut os = vec![0.0f32; seq * dim];
             for s in 0..seq {
                 let tok = is[s] as usize;
                 os[s * dim..(s + 1) * dim].copy_from_slice(&ts[tok * dim..(tok + 1) * dim]);
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_embedding")?;
@@ -1410,14 +1457,14 @@ pub fn embedding_bwd_into(
         DomainDispatchMode::NativeCpu => {
             let dys = cpu_f32_ref(dy, seq * dim)?;
             let is = ids.as_host_u32()?;
-            let dt = unsafe { cpu_f32_mut(dtable, vocab * dim) };
-            dt.fill(0.0);
+            let mut dt = vec![0.0f32; vocab * dim];
             for s in 0..seq {
                 let tok = is[s] as usize;
                 for d in 0..dim {
                     dt[tok * dim + d] += dys[s * dim + d];
                 }
             }
+            write_cpu_f32(ctx, dtable, &dt)?;
         }
         DomainDispatchMode::NativeCuda => {
             let kz = compile_g_fn(ctx, "synop_g_zero")?;
@@ -1457,7 +1504,7 @@ pub fn rope_into(
     match resolve_graph_dispatch_mode(ctx.device_kind())? {
         DomainDispatchMode::NativeCpu => {
             let xs = cpu_f32_ref(x, seq * n_heads * head_dim)?;
-            let os = unsafe { cpu_f32_mut(out, seq * n_heads * head_dim) };
+            let mut os = vec![0.0f32; seq * n_heads * head_dim];
             for s in 0..seq {
                 for h in 0..n_heads {
                     let base = (s * n_heads + h) * head_dim;
@@ -1473,6 +1520,7 @@ pub fn rope_into(
                     }
                 }
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_rope")?;
@@ -1511,7 +1559,7 @@ pub fn causal_sdpa_into(
             let qs = cpu_f32_ref(q, seq * stride)?;
             let ks = cpu_f32_ref(k_t, seq * stride)?;
             let vs = cpu_f32_ref(v, seq * stride)?;
-            let os = unsafe { cpu_f32_mut(out, seq * stride) };
+            let mut os = vec![0.0f32; seq * stride];
             let scale = 1.0f32 / (head_dim as f32).sqrt();
             for h in 0..n_heads {
                 for i in 0..seq {
@@ -1541,6 +1589,7 @@ pub fn causal_sdpa_into(
                     }
                 }
             }
+            write_cpu_f32(ctx, out, &os)?;
         }
         DomainDispatchMode::NativeCuda => {
             let kern = compile_g_fn(ctx, "synop_g_causal_sdpa_fwd")?;
@@ -1585,12 +1634,9 @@ pub fn causal_sdpa_bwd_into(
             let ks = cpu_f32_ref(k_t, total)?;
             let vs = cpu_f32_ref(v, total)?;
             let os = cpu_f32_ref(o, total)?;
-            let dqs = unsafe { cpu_f32_mut(dq, total) };
-            let dks = unsafe { cpu_f32_mut(dk, total) };
-            let dvs = unsafe { cpu_f32_mut(dv, total) };
-            dqs.fill(0.0);
-            dks.fill(0.0);
-            dvs.fill(0.0);
+            let mut dqs = vec![0.0f32; total];
+            let mut dks = vec![0.0f32; total];
+            let mut dvs = vec![0.0f32; total];
             let scale = 1.0f32 / (head_dim as f32).sqrt();
             for h in 0..n_heads {
                 for i in 0..seq {
@@ -1632,6 +1678,9 @@ pub fn causal_sdpa_bwd_into(
                     }
                 }
             }
+            write_cpu_f32(ctx, dq, &dqs)?;
+            write_cpu_f32(ctx, dk, &dks)?;
+            write_cpu_f32(ctx, dv, &dvs)?;
         }
         DomainDispatchMode::NativeCuda => {
             let kz = compile_g_fn(ctx, "synop_g_zero")?;
@@ -1677,8 +1726,7 @@ pub fn ce_loss_grad_into(
         DomainDispatchMode::NativeCpu => {
             let ls = cpu_f32_ref(logits, rows * vocab)?;
             let ts = targets.as_host_u32()?;
-            let ol = unsafe { cpu_f32_mut(out_loss, 1) };
-            let dl = unsafe { cpu_f32_mut(dlogits, rows * vocab) };
+            let mut dl = vec![0.0f32; rows * vocab];
             let inv_r = 1.0f64 / rows as f64;
             let mut sum_l = 0.0f64;
             for r in 0..rows {
@@ -1695,7 +1743,9 @@ pub fn ce_loss_grad_into(
                     dl[base + c] = ((p - if c == tgt { 1.0 } else { 0.0 }) * inv_r) as f32;
                 }
             }
-            ol[0] = (sum_l * inv_r) as f32;
+            let loss = (sum_l * inv_r) as f32;
+            write_cpu_f32(ctx, out_loss, &[loss])?;
+            write_cpu_f32(ctx, dlogits, &dl)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_ce_loss_grad")?;
@@ -1715,8 +1765,8 @@ pub fn ce_loss_grad_into(
 pub fn inc_u32_into(ctx: &ComputeContext, counter: &DenseTensor) -> ComputeResult<()> {
     match resolve_graph_dispatch_mode(ctx.device_kind())? {
         DomainDispatchMode::NativeCpu => {
-            let c = unsafe { cpu_u32_mut(counter, 1) };
-            c[0] += 1;
+            let next = counter.as_host_u32()?[0] + 1;
+            write_cpu_u32(ctx, counter, &[next])?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_inc_u32")?;
@@ -1752,19 +1802,24 @@ pub fn adamw_in_graph_into(
             let step = step_buf.as_host_u32()?[0] as i32;
             let bc1 = 1.0 - beta1.powi(step);
             let bc2 = 1.0 - beta2.powi(step);
-            let ps = unsafe { cpu_f32_mut(param, numel) };
-            let gs = cpu_f32_ref(grad, numel)?;
-            let ms = unsafe { cpu_f32_mut(m, numel) };
-            let vs = unsafe { cpu_f32_mut(v, numel) };
-            for i in 0..numel {
-                let pv = ps[i] * (1.0 - lr * weight_decay);
-                let gv = gs[i];
-                let mi = beta1 * ms[i] + (1.0 - beta1) * gv;
-                let vi = beta2 * vs[i] + (1.0 - beta2) * gv * gv;
-                ms[i] = mi;
-                vs[i] = vi;
-                ps[i] = pv - lr * (mi / bc1) / ((vi / bc2).sqrt() + eps);
+            let mut ps = cpu_f32_ref(param, numel)?.to_vec();
+            let mut ms = cpu_f32_ref(m, numel)?.to_vec();
+            let mut vs = cpu_f32_ref(v, numel)?.to_vec();
+            {
+                let gs = cpu_f32_ref(grad, numel)?;
+                for i in 0..numel {
+                    let pv = ps[i] * (1.0 - lr * weight_decay);
+                    let gv = gs[i];
+                    let mi = beta1 * ms[i] + (1.0 - beta1) * gv;
+                    let vi = beta2 * vs[i] + (1.0 - beta2) * gv * gv;
+                    ms[i] = mi;
+                    vs[i] = vi;
+                    ps[i] = pv - lr * (mi / bc1) / ((vi / bc2).sqrt() + eps);
+                }
             }
+            write_cpu_f32(ctx, m, &ms)?;
+            write_cpu_f32(ctx, v, &vs)?;
+            write_cpu_f32(ctx, param, &ps)?;
         }
         DomainDispatchMode::NativeCuda => {
             let k = compile_g_fn(ctx, "synop_g_adamw_in_graph")?;

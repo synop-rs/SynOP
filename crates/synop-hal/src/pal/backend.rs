@@ -63,8 +63,9 @@ impl ForkEpochStamp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawLibHandle(pub NonNull<c_void>);
 
-// SAFETY: OS library handles (`dlopen` / `HMODULE`) are process-global opaque handles.
+// SAFETY: OS library handles (`dlopen` / `HMODULE`) are process-global opaque handles safe to send across threads.
 unsafe impl Send for RawLibHandle {}
+// SAFETY: OS library handles (`dlopen` / `HMODULE`) are safe to share across threads for concurrent symbol lookup.
 unsafe impl Sync for RawLibHandle {}
 
 /// Compact 24-byte PAL error enum (`Copy`).

@@ -10,7 +10,10 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::{GrpoGroupNormalizer, RlooEstimator};
-use crate::rl::losses::{ddpo_flow_grpo_loss, video_temporal_consistency_loss, KlEstimator};
+use crate::rl::losses::{
+    ddpo_flow_grpo_loss, ensure_finite_f64, ensure_finite_metrics, ensure_finite_scalar,
+    video_temporal_consistency_loss, KlEstimator,
+};
 use crate::rl::space::RolloutPrompt;
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 use crate::rl::trainers::llm::GrpoAdvantageKind;
@@ -142,7 +145,8 @@ impl<P: PolicyBackend> VideoGrpoTrainer<P> {
                 self.config.temporal_smoothness_penalty,
                 self.config.flicker_penalty,
             )?;
-            let r_shaped = (out.score as f64) - temp_pen;
+            let raw_score = ensure_finite_scalar("VideoGrpoTrainer::reward", out.score)?;
+            let r_shaped = (raw_score as f64) - temp_pen;
             group_ids.push(s.group_id);
             shaped_rewards.push(r_shaped as f32);
             raw_reward_sum += out.score as f64;
@@ -180,7 +184,11 @@ impl<P: PolicyBackend> VideoGrpoTrainer<P> {
             let mut grads = Vec::with_capacity(samples.len());
 
             for (i, s) in samples.iter().enumerate() {
-                let vid = s.as_video().unwrap();
+                let vid = s.as_video().ok_or_else(|| {
+                    FrameworkError::InvalidConfig(
+                        "VideoGrpoTrainer requires SamplePayload::Video samples".to_owned(),
+                    )
+                })?;
                 let n_steps = vid.chunk_log_probs.len().max(1);
                 let half = n_steps / 2;
                 let chunk_weights: Vec<f32> = (0..n_steps)
@@ -223,11 +231,14 @@ impl<P: PolicyBackend> VideoGrpoTrainer<P> {
                     *v *= inv_n as f32;
                 }
             }
-            last_grad_norm = self.policy.apply_step(
-                &samples,
-                &grads,
-                self.config.train.learning_rate,
-                self.config.train.max_grad_norm,
+            last_grad_norm = ensure_finite_f64(
+                "VideoGrpoTrainer::grad_norm",
+                self.policy.apply_step(
+                    &samples,
+                    &grads,
+                    self.config.train.learning_rate,
+                    self.config.train.max_grad_norm,
+                )?,
             )?;
         }
 
@@ -254,6 +265,7 @@ impl<P: PolicyBackend> VideoGrpoTrainer<P> {
         metrics.insert("video_grpo/mean_frames", mean_frames * inv_n);
         metrics.insert("video_grpo/mean_chunks", mean_chunks * inv_n);
         metrics.insert("train/grad_norm", last_grad_norm);
+        ensure_finite_metrics("VideoGrpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

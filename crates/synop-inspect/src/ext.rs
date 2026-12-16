@@ -56,17 +56,17 @@ impl PluginRegistry {
         Self::default()
     }
     pub fn register(&self, plugin: Arc<dyn AnalyzerPlugin>) {
-        self.plugins.write().unwrap().push(plugin);
+        self.plugins.write().unwrap_or_else(|e| e.into_inner()).push(plugin);
     }
     pub fn dispatch_record(&self, record: &ProbeStreamRecord) {
-        for p in self.plugins.read().unwrap().iter() {
+        for p in self.plugins.read().unwrap_or_else(|e| e.into_inner()).iter() {
             p.on_record(record);
         }
     }
     pub fn summaries(&self) -> Vec<(&'static str, String)> {
         self.plugins
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|p| (p.name(), p.summary()))
             .collect()
@@ -187,7 +187,7 @@ impl ActivationDistributionProbe {
         let channels = *shp.last().unwrap_or(&1);
 
         {
-            let mut map = self.welford.write().unwrap();
+            let mut map = self.welford.write().unwrap_or_else(|e| e.into_inner());
             let entry = map.entry(path_id).or_insert((OnlineWelfordState::new(), 0));
             entry.0.update_slice(&vals);
             let mean = entry.0.mean;
@@ -202,7 +202,7 @@ impl ActivationDistributionProbe {
             }
         }
         {
-            let mut amax_map = self.channel_amax.write().unwrap();
+            let mut amax_map = self.channel_amax.write().unwrap_or_else(|e| e.into_inner());
             let amax = amax_map
                 .entry(path_id)
                 .or_insert_with(|| vec![0.0f32; channels]);
@@ -220,7 +220,7 @@ impl ActivationDistributionProbe {
     }
 
     pub fn finalize_path(&self, path_id: u32) -> InspectResult<ActivationStatsRecord> {
-        let map = self.welford.read().unwrap();
+        let map = self.welford.read().unwrap_or_else(|e| e.into_inner());
         let (wf, outliers) = map
             .get(&path_id)
             .ok_or(InspectError::EmptyObservation("activation path not observed"))?;
@@ -251,7 +251,7 @@ impl ActivationDistributionProbe {
         if !matches!(weight.storage_format(), StorageFormat::Dense(_)) {
             return Err(InspectError::ExplicitDequantRequired { path_id });
         }
-        let amax_map = self.channel_amax.read().unwrap();
+        let amax_map = self.channel_amax.read().unwrap_or_else(|e| e.into_inner());
         let act_amax = amax_map
             .get(&path_id)
             .ok_or(InspectError::EmptyObservation("no activation amax observed"))?;
@@ -531,7 +531,7 @@ impl QuantSensitivityForensics {
             return Ok(());
         }
         {
-            let mut acc_map = self.accumulators.write().unwrap();
+            let mut acc_map = self.accumulators.write().unwrap_or_else(|e| e.into_inner());
             for &scheme in self.candidate_schemes.iter() {
                 let codec = QuantBlockRegistry::codec(scheme);
                 let (sig_e, noise_e, max_err) = measure_codec_shadow_sqnr(codec, &src)?;
@@ -554,7 +554,7 @@ impl QuantSensitivityForensics {
             }
         }
         if !self.candidate_custom_quants.is_empty() {
-            let mut c_map = self.custom_accumulators.write().unwrap();
+            let mut c_map = self.custom_accumulators.write().unwrap_or_else(|e| e.into_inner());
             for &cid in &self.candidate_custom_quants {
                 let entry_reg = CustomQuantRegistry::lookup(cid).ok_or_else(|| {
                     InspectError::InvalidArgumentDetail(format!(
@@ -588,7 +588,7 @@ impl QuantSensitivityForensics {
     pub fn metrics_for(&self, path_id: u32, scheme: QuantScheme) -> Option<LayerQuantMetrics> {
         self.accumulators
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&(path_id, scheme as u16))
             .copied()
     }
@@ -596,7 +596,7 @@ impl QuantSensitivityForensics {
     pub fn custom_metrics_for(&self, path_id: u32, id: CustomQuantId) -> Option<CustomQuantMetrics> {
         self.custom_accumulators
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&(path_id, id.raw()))
             .copied()
     }
@@ -610,8 +610,8 @@ impl QuantSensitivityForensics {
         report_epoch: u64,
     ) -> QuantRecommendationReport {
         let min_db = min_safe_sqnr_db.unwrap_or(self.default_min_safe_sqnr_db) as f64;
-        let map = self.accumulators.read().unwrap();
-        let cmap = self.custom_accumulators.read().unwrap();
+        let map = self.accumulators.read().unwrap_or_else(|e| e.into_inner());
+        let cmap = self.custom_accumulators.read().unwrap_or_else(|e| e.into_inner());
         let mut by_path: HashMap<u32, Vec<(StorageFormat, f64, f64)>> = HashMap::new();
         for m in map.values() {
             let c = QuantBlockRegistry::codec(m.scheme);

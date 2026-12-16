@@ -5,6 +5,8 @@
 //! - Enhanced Losses (`LossReduction`, `NLLLoss`, `CrossEntropyEx(ignore_index, label_smoothing)`,
 //!   `SmoothL1Loss`, `CosineEmbeddingLoss`, `MarginRankingLoss`)
 
+#![forbid(unsafe_code)]
+
 use synop_hal::CpuDevice;
 
 use crate::tensor::{ComputeError, ComputeResult, DenseTensor};
@@ -470,9 +472,17 @@ pub fn cpu_log_softmax_fwd_f32(x: &DenseTensor, out: &mut DenseTensor) -> Comput
         for c in 0..cols {
             mx = mx.max(xs[base + c] as f64);
         }
+        if mx == f64::NEG_INFINITY {
+            os[base..base + cols].fill(0.0);
+            continue;
+        }
         let mut se = 0.0f64;
         for c in 0..cols {
             se += (xs[base + c] as f64 - mx).exp();
+        }
+        if se <= 0.0 || !se.is_finite() {
+            os[base..base + cols].fill(0.0);
+            continue;
         }
         let lse = mx + se.ln();
         for c in 0..cols {
@@ -513,11 +523,13 @@ pub fn cpu_geglu_fwd_f32(
 ) -> ComputeResult<()> {
     let gs = gate.as_host_f32()?;
     let us = up.as_host_f32()?;
-    let op = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(gs.len(), 4096, move |i0, i1| {
-        for i in i0..i1 {
+    let os = out.as_host_f32_mut()?;
+    let n = gs.len();
+    cpu.pool().parallel_for_slice_mut(&mut os[..n], 4096, |i0, out_chunk| {
+        for (k, dst) in out_chunk.iter_mut().enumerate() {
+            let i = i0 + k;
             let g = crate::kernels::universal_cpu::ActivationOp::Gelu.eval_fwd(gs[i]);
-            unsafe { *(op as *mut f32).add(i) = g * us[i] };
+            *dst = g * us[i];
         }
     });
     Ok(())
@@ -534,20 +546,22 @@ pub fn cpu_geglu_bwd_f32(
     let dys = dy.as_host_f32()?;
     let gs = gate.as_host_f32()?;
     let us = up.as_host_f32()?;
-    let dgp = dgate.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dupp = dup.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(gs.len(), 4096, move |i0, i1| {
-        for i in i0..i1 {
+    let dgs = dgate.as_host_f32_mut()?;
+    let dus = dup.as_host_f32_mut()?;
+    let n = gs.len();
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut dgs[..n],
+        1,
+        &mut dus[..n],
+        1,
+        4096,
+        |i, dg_slot, du_slot| {
             let act = crate::kernels::universal_cpu::ActivationOp::Gelu;
             let gv = act.eval_fwd(gs[i]);
-            let dg = act.eval_bwd(gs[i], dys[i] * us[i]);
-            let du = dys[i] * gv;
-            unsafe {
-                *(dgp as *mut f32).add(i) = dg;
-                *(dupp as *mut f32).add(i) = du;
-            }
-        }
-    });
+            dg_slot[0] = act.eval_bwd(gs[i], dys[i] * us[i]);
+            du_slot[0] = dys[i] * gv;
+        },
+    );
     Ok(())
 }
 
@@ -625,6 +639,9 @@ pub fn compute_cross_entropy_ex_host(
         let mut mx = f64::NEG_INFINITY;
         for c in 0..vocab {
             mx = mx.max(logits[base + c] as f64);
+        }
+        if mx == f64::NEG_INFINITY {
+            continue;
         }
         let mut se = 0.0f64;
         for c in 0..vocab {

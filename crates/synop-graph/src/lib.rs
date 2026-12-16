@@ -11,6 +11,8 @@
 //! - [`executor`]: [`GraphExecutor`] with static slot buffers, in-place training hooks, and real
 //!   `synop-hal::CudaGraphService` stream capture + `cuGraphLaunch` replay.
 
+#![forbid(unsafe_code)]
+
 pub mod alias_guard_aot;
 pub mod autodiff;
 pub mod backend_compiler;

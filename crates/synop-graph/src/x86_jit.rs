@@ -49,7 +49,7 @@ impl CpuJitKernelCache {
     }
 
     pub fn len(&self) -> usize {
-        self.entries.read().unwrap().len()
+        self.entries.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -57,7 +57,7 @@ impl CpuJitKernelCache {
     }
 
     pub fn clear(&self) {
-        self.entries.write().unwrap().clear();
+        self.entries.write().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// Returns whether the host CPU supports native `x86_64` AVX2+FMA W^X JIT execution.
@@ -89,7 +89,13 @@ impl CpuJitKernelCache {
             ));
         }
         let fp = region.structural_fingerprint();
-        if let Some(hit) = self.entries.read().unwrap().get(&fp).cloned() {
+        if let Some(hit) = self
+            .entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&fp)
+            .cloned()
+        {
             let (code_bytes, mapped_bytes) = hit
                 .downcast_ref::<CpuCompiledKernel>()
                 .map(|k| (k.code_len(), k.mapped_len()))
@@ -126,7 +132,10 @@ impl CpuJitKernelCache {
             .map(|k| (k.code_len(), k.mapped_len()))
             .unwrap_or((code.len(), 0));
         let arc = Arc::new(compiled);
-        self.entries.write().unwrap().insert(fp, Arc::clone(&arc));
+        self.entries
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(fp, Arc::clone(&arc));
 
         let spill_slots = (region.num_vregs as usize).saturating_sub(FAST_VREG_COUNT);
         Ok((

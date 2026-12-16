@@ -303,6 +303,7 @@ impl CpuCompiledKernel {
             return;
         }
         let f = self.entry_fn();
+        // SAFETY: `self.entry_fn()` points to live RX machine code and caller upholds buffer/scalar bounds for `[begin, end)`.
         unsafe { f(bufs.as_ptr(), scalars.as_ptr(), begin, end) };
     }
 }

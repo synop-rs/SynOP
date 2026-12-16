@@ -502,6 +502,11 @@ pub fn hal_pjrt_buffer_types() -> PjrtBufferTypes {
     }
 }
 
+#[napi]
+pub fn hal_is_valid_device_addr(addr: BigInt) -> bool {
+    synop_hal::DeviceAddr::new(addr.get_u64().1).is_some()
+}
+
 #[napi(object)]
 pub struct HalAbiCatalog {
     pub pjrt_buffer_type_f32: i32,
@@ -519,7 +524,7 @@ pub struct HalAbiCatalog {
     pub simd_vtable_bytes: u32,
 }
 
-/// Full HAL driver/PJRT/SIMD/stream/VMM ABI catalog & compile-time type-coverage witness (all 147 `synop-hal` `pub use` symbols).
+/// Full HAL driver/PJRT/SIMD/stream/VMM ABI catalog & compile-time type-coverage witness (all 148 `synop-hal` `pub use` symbols).
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn hal_abi_catalog() -> HalAbiCatalog {
@@ -547,6 +552,7 @@ pub fn hal_abi_catalog() -> HalAbiCatalog {
         synop_hal::CudaQuantGemvEngine,
         synop_hal::CudaStream,
         synop_hal::CudaVmmService,
+        synop_hal::DeviceAddr,
         synop_hal::DeviceBufMut<'static>,
         synop_hal::DeviceBufRef<'static>,
         synop_hal::DeviceCapabilitiesSummary,

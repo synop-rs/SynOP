@@ -626,7 +626,7 @@ impl WeightSourceRegistry {
     pub fn register_loader(&self, loader: Arc<dyn WeightSourceLoader>) {
         self.loaders
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(loader.format_family().to_owned(), loader);
     }
 
@@ -641,7 +641,7 @@ impl WeightSourceRegistry {
         let loader = self
             .loaders
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(format_family)
             .cloned()
             .ok_or(ModelError::InvalidArgument("unregistered weight format_family"))?;
@@ -649,7 +649,7 @@ impl WeightSourceRegistry {
     }
 
     pub fn registered_formats(&self) -> Vec<String> {
-        self.loaders.read().unwrap().keys().cloned().collect()
+        self.loaders.read().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
     }
 }
 
@@ -934,11 +934,12 @@ impl WeightBufferBinder {
         let manifest = source.manifest();
         manifest.validate_against_registry(&self.registry)?;
         let paths = self.registry.path_registry();
-        let reqs: Vec<(&WeightShardEntry, &[i64])> = manifest
-            .entries()
-            .iter()
-            .map(|e| (e, paths.get(e.path_id).unwrap().shape.as_ref()))
-            .collect();
+        let mut reqs: Vec<(&WeightShardEntry, &[i64])> =
+            Vec::with_capacity(manifest.entries().len());
+        for e in manifest.entries() {
+            let desc = paths.require(e.path_id)?;
+            reqs.push((e, desc.shape.as_ref()));
+        }
         let mut hydrated = Vec::with_capacity(reqs.len());
         source.hydrate_batch(ctx, &reqs, &mut hydrated)?;
         self.bind_batch_tensors(&hydrated, Vec::new(), epoch)

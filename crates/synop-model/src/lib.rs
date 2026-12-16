@@ -13,6 +13,8 @@
 //! 6. [`modality`] (`160`): 6-family `ModalityRouter`, 32B RFC 7693 BLAKE2b-256 `ModalityHash`, 48B `ModalitySpanHeader`,
 //!    pluggable `ModalityInputCodec`/`ModalityOutputCodec`, `GATE-07` 3D FP32 coordinate enforcement
 
+#![forbid(unsafe_code)]
+
 pub mod adapter;
 pub mod blake2b;
 pub mod json;

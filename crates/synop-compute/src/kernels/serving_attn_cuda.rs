@@ -9,7 +9,7 @@
 use synop_hal::{DeviceBuffer, KernelArgs, KernelSpec, LaunchGrid};
 
 use crate::serving_attn::{KvCacheStorageMode, PagedAttentionParams, VarlenFlashAttnParams};
-use crate::tensor::{ComputeContext, ComputeResult, DenseTensor};
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 
 pub const SERVING_ATTN_CUDA_SRC: &str = r#"
 extern "C" {
@@ -507,8 +507,12 @@ pub fn cuda_paged_kv_scatter(
             ctx.device().launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
         }
         KvCacheStorageMode::Int8PerToken | KvCacheStorageMode::Fp8E4M3PerToken => {
-            let ks = k_scales.unwrap();
-            let vs = v_scales.unwrap();
+            let ks = k_scales.ok_or(ComputeError::InvalidArgument(
+                "quantized paged_kv_scatter requires k_scales tensor",
+            ))?;
+            let vs = v_scales.ok_or(ComputeError::InvalidArgument(
+                "quantized paged_kv_scatter requires v_scales tensor",
+            ))?;
             let qmode = if mode == KvCacheStorageMode::Int8PerToken { 1u64 } else { 2u64 };
             let kern = compile_srv_fn(ctx, "synop_paged_kv_scatter_quant")?;
             let bufs: [&dyn DeviceBuffer; 7] = [

@@ -732,6 +732,10 @@ export interface NativeWaveAAddon {
   dtypeCustomQuantExists(id: number): boolean;
   dtypeCategory(dtype: string): string;
   dtypeFloatSpecLimits(preset: string): FloatSpecLimitsInfo;
+  dtypeValidateSliceF32(values: Float32Array): void;
+  dtypeValidateSliceF64(values: Float64Array): void;
+  dtypeFiniteF32(v: number): number;
+  dtypeFiniteF64(v: number): number;
   dtypeCodecCatalog(): DTypeCodecCatalog;
 
   // Foundation #2: synop-opschema
@@ -741,8 +745,10 @@ export interface NativeWaveAAddon {
   // Layer 0: synop-hal
   halCpuSupportsTensorCore(dtypeName: string): boolean;
   halPjrtBufferTypes(): PjrtBufferTypes;
+  halIsValidDeviceAddr(addr: bigint): boolean;
 
   // Layer 1: synop-compute
+  computeAssertFinite(t: NativeTensorHandle): void;
   computeResolveFlashAttentionVersion(major: number, minor: number): string;
   computeResolveComputeDispatch(): ComputeDispatchInfo;
   computeRandRademacherPhilox(shape: number[], seed?: bigint | null): NativeTensorHandle;

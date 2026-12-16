@@ -197,6 +197,10 @@ export function halPjrtBufferTypes(): PjrtBufferTypes {
   return native.halPjrtBufferTypes();
 }
 
+export function isValidDeviceAddr(addr: bigint | number): boolean {
+  return native.halIsValidDeviceAddr(BigInt(addr));
+}
+
 export function halAbiCatalog(): HalAbiCatalog {
   return native.halAbiCatalog();
 }

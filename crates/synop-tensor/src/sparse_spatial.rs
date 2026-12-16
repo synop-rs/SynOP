@@ -393,7 +393,9 @@ impl CooMatrix {
         let mut prev: Option<(usize, usize)> = None;
         for (r, c, v) in triples {
             if prev == Some((r, c)) {
-                *values.last_mut().unwrap() += v;
+                if let Some(last) = values.last_mut() {
+                    *last += v;
+                }
             } else {
                 col_indices.push(c as i32);
                 values.push(v);
@@ -505,7 +507,13 @@ impl CsrMatrix {
     /// Returns (uploading once lazily) device-resident `crow`/`col`/`val` tensors for `ctx`.
     pub fn ensure_device_buffers(&self, ctx: &ComputeContext) -> TensorResult<Arc<CsrDeviceBuffers>> {
         let dev = ctx.device().handle();
-        if let Some(hit) = self.device_cache.read().unwrap().get(&dev).cloned() {
+        if let Some(hit) = self
+            .device_cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&dev)
+            .cloned()
+        {
             return Ok(hit);
         }
         let crow_t = DenseTensor::from_raw_bytes(
@@ -537,7 +545,7 @@ impl CsrMatrix {
             col_t,
             val_t,
         });
-        let mut guard = self.device_cache.write().unwrap();
+        let mut guard = self.device_cache.write().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(dev).or_insert_with(|| {
             self.upload_count.fetch_add(1, Ordering::Relaxed);
             Arc::clone(&built)
@@ -1179,20 +1187,42 @@ pub fn scatter_softmax(
         }
     }
     let mut out = vec![0.0f32; e_cnt * num_heads];
-    let out_ptr = out.as_mut_ptr() as usize;
-    synop_compute::parallel_for_range(e_cnt, 256, |e0, e1| {
-        let dst_p = out_ptr as *mut f32;
-        for e in e0..e1 {
-            let dst = dst_indices[e];
-            for h in 0..num_heads {
-                let denom = sum_per_dst[dst * num_heads + h].max(1e-30);
-                // SAFETY: disjoint edge ranges `e in e0..e1`.
-                unsafe {
-                    *dst_p.add(e * num_heads + h) = (exp_vals[e * num_heads + h] / denom) as f32;
-                }
-            }
+    let fill_edge = |e: usize, out_row: &mut [f32]| {
+        let dst = dst_indices[e];
+        for h in 0..num_heads {
+            let denom = sum_per_dst[dst * num_heads + h].max(1e-30);
+            out_row[h] = (exp_vals[e * num_heads + h] / denom) as f32;
         }
-    });
+    };
+    if e_cnt <= 256 {
+        for (e, row) in out.chunks_exact_mut(num_heads).enumerate() {
+            fill_edge(e, row);
+        }
+    } else {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(e_cnt.div_ceil(256));
+        if threads <= 1 {
+            for (e, row) in out.chunks_exact_mut(num_heads).enumerate() {
+                fill_edge(e, row);
+            }
+        } else {
+            let edges_per_thread = e_cnt.div_ceil(threads);
+            let elems_per_thread = edges_per_thread * num_heads;
+            let fill_ref = &fill_edge;
+            std::thread::scope(|s| {
+                for (t_idx, band) in out.chunks_mut(elems_per_thread).enumerate() {
+                    let base_e = t_idx * edges_per_thread;
+                    s.spawn(move || {
+                        for (rel, row) in band.chunks_exact_mut(num_heads).enumerate() {
+                            fill_ref(base_e + rel, row);
+                        }
+                    });
+                }
+            });
+        }
+    }
     Ok(out)
 }
 
@@ -1218,10 +1248,9 @@ pub fn ball_query(
     let r2 = radius * radius;
     let dists = pairwise_l2_sq_matrix(ctx, queries, points)?;
     let mut out: Vec<Vec<usize>> = (0..q).map(|_| Vec::new()).collect();
-    let out_ptr = out.as_mut_ptr() as usize;
-    synop_compute::parallel_for_ctx(ctx, q, 16, |q0, q1| {
-        let dst_p = out_ptr as *mut Vec<usize>;
-        for qi in q0..q1 {
+    let compute_queries = |q0: usize, sub: &mut [Vec<usize>]| {
+        for (rel, slot) in sub.iter_mut().enumerate() {
+            let qi = q0 + rel;
             let mut hits: Vec<(f32, usize)> = (0..n)
                 .filter_map(|pi| {
                     let d2 = dists[qi * n + pi];
@@ -1241,12 +1270,31 @@ pub fn ball_query(
                     row.push(first);
                 }
             }
-            // SAFETY: disjoint query indices `qi in q0..q1`.
-            unsafe {
-                *dst_p.add(qi) = row;
-            }
+            *slot = row;
         }
-    });
+    };
+    if let Some(cpu) = ctx.cpu_device() {
+        cpu.pool().parallel_for_slice_mut(&mut out, 16, compute_queries);
+    } else if out.len() <= 16 {
+        compute_queries(0, &mut out);
+    } else {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(out.len().div_ceil(16));
+        if threads <= 1 {
+            compute_queries(0, &mut out);
+        } else {
+            let stride = out.len().div_ceil(threads);
+            let compute_ref = &compute_queries;
+            std::thread::scope(|s| {
+                for (t_idx, band) in out.chunks_mut(stride).enumerate() {
+                    let start = t_idx * stride;
+                    s.spawn(move || compute_ref(start, band));
+                }
+            });
+        }
+    }
     Ok(out)
 }
 

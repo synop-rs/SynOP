@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! L1 Unified Counter-Based Distribution & Stochastic Sampling Engine (`synop-compute::rng`).
 //!
 //! Single source of truth for all continuous & discrete random sampling across SynOP:
@@ -350,44 +352,45 @@ pub fn randn_philox(
     std: f32,
 ) -> ComputeResult<DenseTensor> {
     let numel = checked_shape_numel(shape)?;
-    let n_pairs = numel.div_ceil(2);
+    let full_pairs = numel / 2;
+    let even_len = full_pairs * 2;
     let mean64 = mean as f64;
     let std64 = std as f64;
     let mut out = vec![0.0f32; numel];
 
-    let fill_pair_range = |out_ptr: usize, p_start: usize, p_end: usize| {
-        let base = out_ptr as *mut f32;
-        for pair_idx in p_start..p_end {
-            // Each pair draws 4x u32 (1 Philox4x32 block!) -> two 53-bit-equivalent or two
-            // 64-bit draws? Use 2 Philox blocks (2x u64 -> full 53-bit f64 u1, u2!) so tails
-            // reach +-8.6 sigma cleanly with zero truncation artifacts.
-            let u1 = Philox4x32::sample_open01_f64(key, (pair_idx as u64) * 2);
-            let u2 = Philox4x32::sample_open01_f64(key, (pair_idx as u64) * 2 + 1);
-            let r = (-2.0 * u1.ln()).sqrt() * std64;
-            let theta = core::f64::consts::TAU * u2;
-            let i0 = pair_idx * 2;
-            let i1 = i0 + 1;
-            // SAFETY: disjoint element indices `[p_start*2 .. (p_end*2).min(numel))`.
-            unsafe {
-                *base.add(i0) = (mean64 + r * theta.cos()) as f32;
-                if i1 < numel {
-                    *base.add(i1) = (mean64 + r * theta.sin()) as f32;
-                }
-            }
-        }
+    let fill_pair = |pair_idx: usize, pair: &mut [f32]| {
+        // Use 2 Philox blocks (2x u64 -> full 53-bit f64 u1, u2!) so tails
+        // reach +-8.6 sigma cleanly with zero truncation artifacts.
+        let u1 = Philox4x32::sample_open01_f64(key, (pair_idx as u64) * 2);
+        let u2 = Philox4x32::sample_open01_f64(key, (pair_idx as u64) * 2 + 1);
+        let r = (-2.0 * u1.ln()).sqrt() * std64;
+        let theta = core::f64::consts::TAU * u2;
+        pair[0] = (mean64 + r * theta.cos()) as f32;
+        pair[1] = (mean64 + r * theta.sin()) as f32;
     };
 
     if let Some(cpu) = ctx.cpu_device() {
-        if n_pairs >= 4096 {
-            let ptr = out.as_mut_ptr() as usize;
-            cpu.pool().parallel_for(n_pairs, 2048, move |p0, p1| {
-                fill_pair_range(ptr, p0, p1);
-            });
+        if full_pairs >= 4096 {
+            cpu.pool()
+                .parallel_for_chunks_mut(&mut out[..even_len], 2, 2048, fill_pair);
         } else {
-            fill_pair_range(out.as_mut_ptr() as usize, 0, n_pairs);
+            for (pair_idx, pair) in out[..even_len].chunks_exact_mut(2).enumerate() {
+                fill_pair(pair_idx, pair);
+            }
         }
     } else {
-        fill_pair_range(out.as_mut_ptr() as usize, 0, n_pairs);
+        for (pair_idx, pair) in out[..even_len].chunks_exact_mut(2).enumerate() {
+            fill_pair(pair_idx, pair);
+        }
+    }
+
+    if numel % 2 == 1 {
+        let pair_idx = full_pairs;
+        let u1 = Philox4x32::sample_open01_f64(key, (pair_idx as u64) * 2);
+        let u2 = Philox4x32::sample_open01_f64(key, (pair_idx as u64) * 2 + 1);
+        let r = (-2.0 * u1.ln()).sqrt() * std64;
+        let theta = core::f64::consts::TAU * u2;
+        out[numel - 1] = (mean64 + r * theta.cos()) as f32;
     }
 
     DenseTensor::from_f32_slice(ctx, shape, &out)

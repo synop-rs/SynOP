@@ -248,7 +248,9 @@ impl ServingPipeline for AutoregressivePipeline {
         }
 
         let steps = req.max_steps.max(1);
-        let seq_id = SeqId::new(req.request_id.raw()).unwrap();
+        let seq_id = SeqId::new(req.request_id.raw()).ok_or(ServeError::InvalidConfig {
+            reason: "request_id must be non-zero",
+        })?;
         let mut generated = Vec::with_capacity(steps);
         let mut cur_inputs = req.inputs.clone();
         let mut last_outputs = BTreeMap::new();
@@ -839,7 +841,7 @@ impl RealtimeControlPipeline {
     }
 
     pub fn stats(&self) -> (u64, u64, u64) {
-        let g = self.state.lock().unwrap();
+        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         (g.ticks_served, g.deadline_misses, g.emergency_stops)
     }
 }
@@ -871,7 +873,7 @@ impl ServingPipeline for RealtimeControlPipeline {
         let mut any_emergency = false;
 
         for _ in 0..ticks {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let need_replan = match &guard.pending_chunk {
                 Some(ch) => guard.chunk_cursor >= ch.dims()[1],
                 None => true,
@@ -913,7 +915,7 @@ impl ServingPipeline for RealtimeControlPipeline {
                 };
                 last_outs = outs;
 
-                guard = self.state.lock().unwrap();
+                guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if any_emergency {
                     guard.emergency_stops += 1;
                 }
@@ -934,7 +936,12 @@ impl ServingPipeline for RealtimeControlPipeline {
                 guard.chunk_cursor = 0;
             }
 
-            let chunk = guard.pending_chunk.as_ref().unwrap();
+            let chunk = guard
+                .pending_chunk
+                .as_ref()
+                .ok_or(ServeError::InvalidConfig {
+                    reason: "RealtimeControlPipeline missing pending_chunk",
+                })?;
             let b = chunk.dims()[0];
             let d = chunk.dims()[2];
             let cur = guard.chunk_cursor;
@@ -956,7 +963,7 @@ impl ServingPipeline for RealtimeControlPipeline {
         self.latency_hist.record_us(latency_us);
         let deadline_met = latency_us <= deadline_us;
         if !deadline_met {
-            self.state.lock().unwrap().deadline_misses += 1;
+            self.state.lock().unwrap_or_else(|e| e.into_inner()).deadline_misses += 1;
         }
 
         Ok(ServingResponse {
@@ -1025,7 +1032,7 @@ impl DiscreteDiffusionPipeline {
     }
 
     pub fn last_state(&self) -> Option<DiscreteDiffusionStateSlot> {
-        self.last_state.lock().unwrap().clone()
+        self.last_state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn latency_histogram(&self) -> &LockFreeHdrHistogram {
@@ -1175,7 +1182,7 @@ impl ServingPipeline for DiscreteDiffusionPipeline {
         } else {
             None
         };
-        *self.last_state.lock().unwrap() = Some(state);
+        *self.last_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
 
         let latency_us = monotonic_now_ns().saturating_sub(t0) / 1_000;
         self.latency_hist.record_us(latency_us);

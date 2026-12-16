@@ -5,6 +5,8 @@
 //! - Axis Reductions & Scan/Sort (`sum`, `mean`, `max`, `min`, `var`, `logsumexp`, `cumsum`, `topk`) + backward
 //! - N-D `permute`, `cat`, `slice`, `gather`, `scatter_add`, `index_select` + backward
 
+#![forbid(unsafe_code)]
+
 use synop_hal::CpuDevice;
 
 use crate::tensor::{ComputeError, ComputeResult, DenseTensor};
@@ -155,14 +157,13 @@ pub fn cpu_binary_bcast_fwd_f32(
 ) -> ComputeResult<()> {
     let as_ = a.as_host_f32()?;
     let bs_ = b.as_host_f32()?;
-    let op_ptr = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let p = plan.clone();
-    cpu.pool().parallel_for(plan.numel, 1024, move |i0, i1| {
-        for i in i0..i1 {
-            let (ia, ib) = map_bcast_idx(i, &p);
+    let os = out.as_host_f32_mut()?;
+    cpu.pool().parallel_for_slice_mut(&mut os[..plan.numel], 1024, |i0, out_chunk| {
+        for (k, dst) in out_chunk.iter_mut().enumerate() {
+            let (ia, ib) = map_bcast_idx(i0 + k, plan);
             let av = as_[ia];
             let bv = bs_[ib];
-            let r = match op {
+            *dst = match op {
                 BinaryBroadcastOp::Add => av + bv,
                 BinaryBroadcastOp::Sub => av - bv,
                 BinaryBroadcastOp::Mul => av * bv,
@@ -170,7 +171,6 @@ pub fn cpu_binary_bcast_fwd_f32(
                 BinaryBroadcastOp::Max => av.max(bv),
                 BinaryBroadcastOp::Min => av.min(bv),
             };
-            unsafe { *(op_ptr as *mut f32).add(i) = r };
         }
     });
     Ok(())
@@ -189,12 +189,16 @@ pub fn cpu_binary_bcast_bwd_full_f32(
     let dys = dy.as_host_f32()?;
     let as_ = a.as_host_f32()?;
     let bs_ = b.as_host_f32()?;
-    let dap = da_full.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let dbp = db_full.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let p = plan.clone();
-    cpu.pool().parallel_for(plan.numel, 1024, move |i0, i1| {
-        for i in i0..i1 {
-            let (ia, ib) = map_bcast_idx(i, &p);
+    let das = da_full.as_host_f32_mut()?;
+    let dbs = db_full.as_host_f32_mut()?;
+    cpu.pool().parallel_for_2_chunks_mut(
+        &mut das[..plan.numel],
+        1,
+        &mut dbs[..plan.numel],
+        1,
+        1024,
+        |i, da_slot, db_slot| {
+            let (ia, ib) = map_bcast_idx(i, plan);
             let g = dys[i];
             let av = as_[ia];
             let bv = bs_[ib];
@@ -222,12 +226,10 @@ pub fn cpu_binary_bcast_bwd_full_f32(
                     }
                 }
             };
-            unsafe {
-                *(dap as *mut f32).add(i) = ga;
-                *(dbp as *mut f32).add(i) = gb;
-            }
-        }
-    });
+            da_slot[0] = ga;
+            db_slot[0] = gb;
+        },
+    );
     Ok(())
 }
 
@@ -241,11 +243,10 @@ pub fn cpu_cmp_bcast_f32(
 ) -> ComputeResult<()> {
     let as_ = a.as_host_f32()?;
     let bs_ = b.as_host_f32()?;
-    let op_ptr = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    let p = plan.clone();
-    cpu.pool().parallel_for(plan.numel, 1024, move |i0, i1| {
-        for i in i0..i1 {
-            let (ia, ib) = map_bcast_idx(i, &p);
+    let os = out.as_host_f32_mut()?;
+    cpu.pool().parallel_for_slice_mut(&mut os[..plan.numel], 1024, |i0, out_chunk| {
+        for (k, dst) in out_chunk.iter_mut().enumerate() {
+            let (ia, ib) = map_bcast_idx(i0 + k, plan);
             let av = as_[ia];
             let bv = bs_[ib];
             let cond = match op {
@@ -256,7 +257,7 @@ pub fn cpu_cmp_bcast_f32(
                 CmpOp::Gt => av > bv,
                 CmpOp::Ge => av >= bv,
             };
-            unsafe { *(op_ptr as *mut f32).add(i) = if cond { 1.0 } else { 0.0 } };
+            *dst = if cond { 1.0 } else { 0.0 };
         }
     });
     Ok(())
@@ -269,11 +270,12 @@ pub fn cpu_unary_math_fwd_f32(
     out: &mut DenseTensor,
 ) -> ComputeResult<()> {
     let xs = x.as_host_f32()?;
-    let op_ptr = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(xs.len(), 1024, move |i0, i1| {
-        for i in i0..i1 {
-            let v = xs[i];
-            let r = match op {
+    let os = out.as_host_f32_mut()?;
+    let n = xs.len();
+    cpu.pool().parallel_for_slice_mut(&mut os[..n], 1024, |i0, out_chunk| {
+        for (k, dst) in out_chunk.iter_mut().enumerate() {
+            let v = xs[i0 + k];
+            *dst = match op {
                 UnaryMathOp::Exp => v.exp(),
                 UnaryMathOp::Log => v.ln(),
                 UnaryMathOp::Sqrt => v.sqrt(),
@@ -285,7 +287,6 @@ pub fn cpu_unary_math_fwd_f32(
                 UnaryMathOp::PowScalar(p) => v.powf(p),
                 UnaryMathOp::Clamp(lo, hi) => v.clamp(lo, hi),
             };
-            unsafe { *(op_ptr as *mut f32).add(i) = r };
         }
     });
     Ok(())
@@ -300,12 +301,14 @@ pub fn cpu_unary_math_bwd_f32(
 ) -> ComputeResult<()> {
     let dys = dy.as_host_f32()?;
     let xs = x.as_host_f32()?;
-    let dxp = dx.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(xs.len(), 1024, move |i0, i1| {
-        for i in i0..i1 {
+    let dxs = dx.as_host_f32_mut()?;
+    let n = xs.len();
+    cpu.pool().parallel_for_slice_mut(&mut dxs[..n], 1024, |i0, dx_chunk| {
+        for (k, dst) in dx_chunk.iter_mut().enumerate() {
+            let i = i0 + k;
             let g = dys[i];
             let v = xs[i];
-            let r = match op {
+            *dst = match op {
                 UnaryMathOp::Exp => g * v.exp(),
                 UnaryMathOp::Log => g / v,
                 UnaryMathOp::Sqrt => g / (2.0 * v.sqrt()),
@@ -331,7 +334,6 @@ pub fn cpu_unary_math_bwd_f32(
                     }
                 }
             };
-            unsafe { *(dxp as *mut f32).add(i) = r };
         }
     });
     Ok(())
@@ -598,6 +600,10 @@ pub fn cpu_logsumexp_dim_fwd_f32(
             for d in 0..dim_size {
                 mx = mx.max(xs[(o * dim_size + d) * inner + i] as f64);
             }
+            if mx == f64::NEG_INFINITY {
+                os[o * inner + i] = f32::NEG_INFINITY;
+                continue;
+            }
             let mut se = 0.0f64;
             for d in 0..dim_size {
                 se += ((xs[(o * dim_size + d) * inner + i] as f64) - mx).exp();
@@ -725,18 +731,19 @@ pub fn cpu_permute_nd_f32(
         mapped_strides[d] = in_strides[perm[d]];
         out_shape[d] = out_dims[d];
     }
+    let n = out.numel();
     let xs = x.as_host_f32()?;
-    let op_ptr = out.as_host_f32_mut()?.as_mut_ptr() as usize;
-    cpu.pool().parallel_for(out.numel(), 1024, move |i0, i1| {
-        for i in i0..i1 {
-            let mut rem = i;
+    let os = out.as_host_f32_mut()?;
+    cpu.pool().parallel_for_slice_mut(&mut os[..n], 1024, |i0, out_chunk| {
+        for (k, dst) in out_chunk.iter_mut().enumerate() {
+            let mut rem = i0 + k;
             let mut src_idx = 0usize;
             for d in (0..rank).rev() {
                 let c = rem % out_shape[d];
                 rem /= out_shape[d];
                 src_idx += c * mapped_strides[d];
             }
-            unsafe { *(op_ptr as *mut f32).add(i) = xs[src_idx] };
+            *dst = xs[src_idx];
         }
     });
     Ok(())

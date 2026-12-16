@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! L1 Audio & Speech Domain Ops (`torchaudio` DSP + Warp-RNNT).
 
 #![allow(unused_imports)]
@@ -15,6 +17,7 @@ use super::cuda_src::{
     is_cuda_ctx, log_add_exp_f64, parallel_for_range, tensor_dims, to_i64_dims,
     AUDIO_VISION_3D_CUDA_SRC,
 };
+use super::{parallel_chunks_mut_scoped, parallel_slice_mut_scoped};
 
 // ============================================================================
 // 2. torchaudio Primitives & RNN-T Loss (Warp-RNNT)
@@ -167,38 +170,26 @@ pub fn mfcc(
     let dct = dct_ii_matrix(n_mfcc, n_mels);
 
     let mut mel_pow = vec![0.0f32; n_frames * n_mels];
-    let mp_ptr = mel_pow.as_mut_ptr() as usize;
-    parallel_for_range(n_frames, 16, |t0, t1| {
-        let dst = mp_ptr as *mut f32;
-        for t in t0..t1 {
-            for m in 0..n_mels {
-                let mut acc = 0.0f32;
-                for k in 0..n_bins {
-                    let c = spec[t * n_bins + k];
-                    let p = (c.re * c.re + c.im * c.im) as f32;
-                    acc += fb[m * n_bins + k] * p;
-                }
-                unsafe {
-                    *dst.add(t * n_mels + m) = acc;
-                }
+    parallel_chunks_mut_scoped(&mut mel_pow, n_mels, 16, |t, row| {
+        for m in 0..n_mels {
+            let mut acc = 0.0f32;
+            for k in 0..n_bins {
+                let c = spec[t * n_bins + k];
+                let p = (c.re * c.re + c.im * c.im) as f32;
+                acc += fb[m * n_bins + k] * p;
             }
+            row[m] = acc;
         }
     });
     let mel_db = amplitude_to_db(&mel_pow, DbScaleKind::Power, 1e-10, top_db);
     let mut out = vec![0.0f32; n_frames * n_mfcc];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_range(n_frames, 16, |t0, t1| {
-        let dst = out_ptr as *mut f32;
-        for t in t0..t1 {
-            for k in 0..n_mfcc {
-                let mut acc = 0.0f32;
-                for m in 0..n_mels {
-                    acc += dct[k * n_mels + m] * mel_db[t * n_mels + m];
-                }
-                unsafe {
-                    *dst.add(t * n_mfcc + k) = acc;
-                }
+    parallel_chunks_mut_scoped(&mut out, n_mfcc, 16, |t, row| {
+        for k in 0..n_mfcc {
+            let mut acc = 0.0f32;
+            for m in 0..n_mels {
+                acc += dct[k * n_mels + m] * mel_db[t * n_mels + m];
             }
+            row[k] = acc;
         }
     });
     Ok((out, n_frames))
@@ -209,21 +200,15 @@ pub fn compute_deltas(feats: &[f32], n_frames: usize, feat_dim: usize, win_lengt
     let n = (win_length.max(3) - 1) / 2;
     let denom: f32 = 2.0 * (1..=n).map(|k| (k * k) as f32).sum::<f32>().max(1.0);
     let mut out = vec![0.0f32; n_frames * feat_dim];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_range(n_frames, 32, |t0, t1| {
-        let dst = out_ptr as *mut f32;
-        for t in t0..t1 {
-            for f in 0..feat_dim {
-                let mut acc = 0.0f32;
-                for k in 1..=n {
-                    let tp = (t + k).min(n_frames - 1);
-                    let tm = t.saturating_sub(k);
-                    acc += (k as f32) * (feats[tp * feat_dim + f] - feats[tm * feat_dim + f]);
-                }
-                unsafe {
-                    *dst.add(t * feat_dim + f) = acc / denom;
-                }
+    parallel_chunks_mut_scoped(&mut out, feat_dim, 32, |t, row| {
+        for f in 0..feat_dim {
+            let mut acc = 0.0f32;
+            for k in 1..=n {
+                let tp = (t + k).min(n_frames - 1);
+                let tm = t.saturating_sub(k);
+                acc += (k as f32) * (feats[tp * feat_dim + f] - feats[tm * feat_dim + f]);
             }
+            row[f] = acc / denom;
         }
     });
     out
@@ -322,10 +307,9 @@ pub fn resample_sinc(
     let inv_i0_beta = 1.0 / bessel_i0(kaiser_beta as f64);
 
     let mut out = vec![0.0f32; out_len];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_range(out_len, 512, |o0, o1| {
-        let dst = out_ptr as *mut f32;
-        for o in o0..o1 {
+    parallel_slice_mut_scoped(&mut out, 512, |o0, dst| {
+        for (rel, slot) in dst.iter_mut().enumerate() {
+            let o = o0 + rel;
             let center = (o as f64) / ratio;
             let left = (center - half_width).floor() as isize;
             let right = (center + half_width).ceil() as isize;
@@ -349,9 +333,7 @@ pub fn resample_sinc(
                 acc += (signal[idx as usize] as f64) * w;
                 w_sum += w;
             }
-            unsafe {
-                *dst.add(o) = if w_sum.abs() > 1e-12 { (acc / w_sum) as f32 } else { 0.0 };
-            }
+            *slot = if w_sum.abs() > 1e-12 { (acc / w_sum) as f32 } else { 0.0 };
         }
     });
     Ok(out)
@@ -769,17 +751,12 @@ pub fn stft_batch(
     let stride = n_frames * n_bins;
     let mut out = vec![crate::special_domain_ops::C64::default(); batch * stride];
     out[..stride].copy_from_slice(&first);
-    if batch > 1 {
-        let out_ptr = out.as_mut_ptr() as usize;
-        parallel_for_range(batch - 1, 1, |bi0, bi1| {
-            let dst = out_ptr as *mut crate::special_domain_ops::C64;
-            for offset in bi0..bi1 {
-                let b = offset + 1;
-                if let Ok((_, _, sp)) = stft_ex(&signals[b * sig_len..(b + 1) * sig_len], cfg) {
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(sp.as_ptr(), dst.add(b * stride), stride);
-                    }
-                }
+    if batch > 1 && stride > 0 {
+        parallel_chunks_mut_scoped(&mut out[stride..], stride, 1, |offset, dst| {
+            let b = offset + 1;
+            if let Ok((_, _, sp)) = stft_ex(&signals[b * sig_len..(b + 1) * sig_len], cfg) {
+                let n = sp.len().min(stride);
+                dst[..n].copy_from_slice(&sp[..n]);
             }
         });
     }
@@ -800,16 +777,10 @@ pub fn istft_batch(
         return Err(ComputeError::InvalidArgument("istft_batch: specs length mismatch"));
     }
     let mut out = vec![0.0f32; batch * orig_len];
-    let out_ptr = out.as_mut_ptr() as usize;
-    parallel_for_range(batch, 1, |b0, b1| {
-        let dst = out_ptr as *mut f32;
-        for b in b0..b1 {
-            if let Ok(wav) = istft_ex(&specs[b * stride..(b + 1) * stride], n_frames, cfg, Some(orig_len)) {
-                let copy_n = wav.len().min(orig_len);
-                unsafe {
-                    core::ptr::copy_nonoverlapping(wav.as_ptr(), dst.add(b * orig_len), copy_n);
-                }
-            }
+    parallel_chunks_mut_scoped(&mut out, orig_len, 1, |b, dst| {
+        if let Ok(wav) = istft_ex(&specs[b * stride..(b + 1) * stride], n_frames, cfg, Some(orig_len)) {
+            let copy_n = wav.len().min(orig_len);
+            dst[..copy_n].copy_from_slice(&wav[..copy_n]);
         }
     });
     Ok(out)
@@ -835,42 +806,42 @@ pub fn time_stretch_complex(
     let n_fft = (n_bins - 1) * 2;
     let rate64 = rate as f64;
     let out_frames = ((n_frames as f64) / rate64).ceil().max(1.0) as usize;
-    let mut out = vec![crate::special_domain_ops::C64::default(); out_frames * n_bins];
-    let out_ptr = out.as_mut_ptr() as usize;
+    let mut cols = vec![crate::special_domain_ops::C64::default(); n_bins * out_frames];
     let two_pi = 2.0 * PI;
 
-    // Parallelize across independent frequency bins `k in 0..n_bins`
-    parallel_for_range(n_bins, 8, |k0, k1| {
-        let dst = out_ptr as *mut crate::special_domain_ops::C64;
-        for k in k0..k1 {
-            let phase_advance = two_pi * (k as f64) * (hop_length as f64) / (n_fft as f64);
-            let mut phase_acc = spec[k].im.atan2(spec[k].re);
-            for ot in 0..out_frames {
-                let t_pos = (ot as f64) * rate64;
-                let t0 = (t_pos.floor() as usize).min(n_frames - 1);
-                let t1 = (t0 + 1).min(n_frames - 1);
-                let alpha = (t_pos - (t0 as f64)).clamp(0.0, 1.0);
+    // Parallelize across independent frequency bins `k in 0..n_bins` with contiguous column writes
+    parallel_chunks_mut_scoped(&mut cols, out_frames, 8, |k, col| {
+        let phase_advance = two_pi * (k as f64) * (hop_length as f64) / (n_fft as f64);
+        let mut phase_acc = spec[k].im.atan2(spec[k].re);
+        for ot in 0..out_frames {
+            let t_pos = (ot as f64) * rate64;
+            let t0 = (t_pos.floor() as usize).min(n_frames - 1);
+            let t1 = (t0 + 1).min(n_frames - 1);
+            let alpha = (t_pos - (t0 as f64)).clamp(0.0, 1.0);
 
-                let c0 = spec[t0 * n_bins + k];
-                let c1 = spec[t1 * n_bins + k];
-                let m0 = (c0.re * c0.re + c0.im * c0.im).sqrt();
-                let m1 = (c1.re * c1.re + c1.im * c1.im).sqrt();
-                let mag = (1.0 - alpha) * m0 + alpha * m1;
+            let c0 = spec[t0 * n_bins + k];
+            let c1 = spec[t1 * n_bins + k];
+            let m0 = (c0.re * c0.re + c0.im * c0.im).sqrt();
+            let m1 = (c1.re * c1.re + c1.im * c1.im).sqrt();
+            let mag = (1.0 - alpha) * m0 + alpha * m1;
 
-                unsafe {
-                    *dst.add(ot * n_bins + k) = crate::special_domain_ops::C64::new(
-                        mag * phase_acc.cos(),
-                        mag * phase_acc.sin(),
-                    );
-                }
+            col[ot] = crate::special_domain_ops::C64::new(
+                mag * phase_acc.cos(),
+                mag * phase_acc.sin(),
+            );
 
-                let p0 = c0.im.atan2(c0.re);
-                let p1 = c1.im.atan2(c1.re);
-                let mut dphase = (p1 - p0) - phase_advance;
-                // Wrap principal phase difference into (-pi, pi]
-                dphase -= two_pi * (dphase / two_pi).round();
-                phase_acc += phase_advance + dphase;
-            }
+            let p0 = c0.im.atan2(c0.re);
+            let p1 = c1.im.atan2(c1.re);
+            let mut dphase = (p1 - p0) - phase_advance;
+            // Wrap principal phase difference into (-pi, pi]
+            dphase -= two_pi * (dphase / two_pi).round();
+            phase_acc += phase_advance + dphase;
+        }
+    });
+    let mut out = vec![crate::special_domain_ops::C64::default(); out_frames * n_bins];
+    parallel_chunks_mut_scoped(&mut out, n_bins, 16, |ot, row| {
+        for k in 0..n_bins {
+            row[k] = cols[k * out_frames + ot];
         }
     });
     Ok((out_frames, out))
@@ -921,62 +892,56 @@ pub fn spec_augment_batch(
         return Err(ComputeError::InvalidArgument("spec_augment_batch: length mismatch"));
     }
     let mut out = vec![0.0f32; specs.len()];
-    let out_ptr = out.as_mut_ptr() as usize;
 
-    parallel_for_range(batch, 1, |b0, b1| {
-        let dst = out_ptr as *mut f32;
-        for b in b0..b1 {
-            let sub_seed = seed.wrapping_add((b as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let mut rng = PhiloxSampler::from_key(PhiloxKey::from_seed_domain(sub_seed, RngDomain::DROPOUT));
-            let src_slice = &specs[b * stride..(b + 1) * stride];
+    parallel_chunks_mut_scoped(&mut out, stride, 1, |b, dst| {
+        let sub_seed = seed.wrapping_add((b as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut rng = PhiloxSampler::from_key(PhiloxKey::from_seed_domain(sub_seed, RngDomain::DROPOUT));
+        let src_slice = &specs[b * stride..(b + 1) * stride];
 
-            // 1. Optional TimeWarping (piecewise-linear warp of time axis around anchor t0 -> t0 + delta)
-            let warped = if time_warp_w > 0 && n_frames > 2 * time_warp_w + 1 {
-                let t0 = time_warp_w
-                    + rng.next_bounded_u64((n_frames - 2 * time_warp_w) as u64) as usize;
-                let delta = (rng.next_bounded_u64((2 * time_warp_w + 1) as u64) as isize)
-                    - (time_warp_w as isize);
-                let t_dst = ((t0 as isize) + delta).clamp(1, (n_frames - 2) as isize) as f32;
-                let t0_f = t0 as f32;
-                let max_t = (n_frames - 1) as f32;
-                let mut w_buf = vec![0.0f32; stride];
-                for t in 0..n_frames {
-                    let tf = t as f32;
-                    let src_t = if tf <= t_dst {
-                        (tf / t_dst.max(1e-6)) * t0_f
-                    } else {
-                        t0_f + ((tf - t_dst) / (max_t - t_dst).max(1e-6)) * (max_t - t0_f)
-                    }
-                    .clamp(0.0, max_t);
-                    let tl = src_t.floor() as usize;
-                    let th = (tl + 1).min(n_frames - 1);
-                    let alpha = src_t - (tl as f32);
-                    for f in 0..n_bins {
-                        w_buf[t * n_bins + f] = (1.0 - alpha) * src_slice[tl * n_bins + f]
-                            + alpha * src_slice[th * n_bins + f];
-                    }
+        // 1. Optional TimeWarping (piecewise-linear warp of time axis around anchor t0 -> t0 + delta)
+        let warped = if time_warp_w > 0 && n_frames > 2 * time_warp_w + 1 {
+            let t0 = time_warp_w
+                + rng.next_bounded_u64((n_frames - 2 * time_warp_w) as u64) as usize;
+            let delta = (rng.next_bounded_u64((2 * time_warp_w + 1) as u64) as isize)
+                - (time_warp_w as isize);
+            let t_dst = ((t0 as isize) + delta).clamp(1, (n_frames - 2) as isize) as f32;
+            let t0_f = t0 as f32;
+            let max_t = (n_frames - 1) as f32;
+            let mut w_buf = vec![0.0f32; stride];
+            for t in 0..n_frames {
+                let tf = t as f32;
+                let src_t = if tf <= t_dst {
+                    (tf / t_dst.max(1e-6)) * t0_f
+                } else {
+                    t0_f + ((tf - t_dst) / (max_t - t_dst).max(1e-6)) * (max_t - t0_f)
                 }
-                w_buf
-            } else {
-                src_slice.to_vec()
-            };
-
-            // 2. Frequency & Time Masking
-            let masked = spec_augment(
-                &warped,
-                n_frames,
-                n_bins,
-                freq_mask_param,
-                num_freq_masks,
-                time_mask_param,
-                num_time_masks,
-                mask_value,
-                sub_seed ^ 0xA5A5_5A5A,
-            );
-            unsafe {
-                core::ptr::copy_nonoverlapping(masked.as_ptr(), dst.add(b * stride), stride);
+                .clamp(0.0, max_t);
+                let tl = src_t.floor() as usize;
+                let th = (tl + 1).min(n_frames - 1);
+                let alpha = src_t - (tl as f32);
+                for f in 0..n_bins {
+                    w_buf[t * n_bins + f] = (1.0 - alpha) * src_slice[tl * n_bins + f]
+                        + alpha * src_slice[th * n_bins + f];
+                }
             }
-        }
+            w_buf
+        } else {
+            src_slice.to_vec()
+        };
+
+        // 2. Frequency & Time Masking
+        let masked = spec_augment(
+            &warped,
+            n_frames,
+            n_bins,
+            freq_mask_param,
+            num_freq_masks,
+            time_mask_param,
+            num_time_masks,
+            mask_value,
+            sub_seed ^ 0xA5A5_5A5A,
+        );
+        dst.copy_from_slice(&masked);
     });
     Ok(out)
 }
@@ -995,13 +960,12 @@ pub fn cmvn_normalize(
     if batch == 0 || n_frames == 0 || feat_dim == 0 || feats.len() != batch * stride {
         return Err(ComputeError::InvalidArgument("cmvn_normalize: shape mismatch"));
     }
-    let mut out = vec![0.0f32; feats.len()];
-    let out_ptr = out.as_mut_ptr() as usize;
+    let mut stats = vec![(0.0f64, 1.0f64); batch * feat_dim];
     let eps64 = eps.max(1e-12) as f64;
 
-    parallel_for_range(batch * feat_dim, 8, |bf0, bf1| {
-        let dst = out_ptr as *mut f32;
-        for bf in bf0..bf1 {
+    parallel_slice_mut_scoped(&mut stats, 8, |bf0, dst_stats| {
+        for (rel, slot) in dst_stats.iter_mut().enumerate() {
+            let bf = bf0 + rel;
             let b = bf / feat_dim;
             let f = bf % feat_dim;
             let base = b * stride;
@@ -1021,12 +985,18 @@ pub fn cmvn_normalize(
             } else {
                 1.0
             };
-            for t in 0..n_frames {
-                let v = (((feats[base + t * feat_dim + f] as f64) - mean) * inv_std) as f32;
-                unsafe {
-                    *dst.add(base + t * feat_dim + f) = v;
-                }
-            }
+            *slot = (mean, inv_std);
+        }
+    });
+
+    let mut out = vec![0.0f32; feats.len()];
+    parallel_chunks_mut_scoped(&mut out, feat_dim, 16, |bt, dst_frame| {
+        let b = bt / n_frames;
+        let src_base = bt * feat_dim;
+        let stat_base = b * feat_dim;
+        for f in 0..feat_dim {
+            let (mean, inv_std) = stats[stat_base + f];
+            dst_frame[f] = (((feats[src_base + f] as f64) - mean) * inv_std) as f32;
         }
     });
     Ok(out)

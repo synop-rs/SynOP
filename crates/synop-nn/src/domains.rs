@@ -207,10 +207,13 @@ impl MoeLayer {
                 None => weighted,
             });
         }
-        let out = acc.unwrap_or_else(|| {
-            let z = DenseTensor::zeros_f32(tape.ctx(), &[n as i64, d as i64]).unwrap();
-            tape.leaf(z, false)
-        });
+        let out = match acc {
+            Some(a) => a,
+            None => {
+                let z = DenseTensor::zeros_f32(tape.ctx(), &[n as i64, d as i64])?;
+                tape.leaf(z, false)
+            }
+        };
         Ok((out, probs))
     }
 }

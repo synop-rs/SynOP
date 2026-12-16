@@ -6,6 +6,8 @@
 //! - [`nerf`]: `InstantNgpNerfModel`
 //! - [`pointnet`]: `PointNet2SetAbstraction`
 
+#![forbid(unsafe_code)]
+
 pub mod gs3d;
 pub mod nerf;
 pub mod ops;

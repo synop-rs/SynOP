@@ -154,7 +154,9 @@ pub struct CusolverDnVTable {
     _lib: Arc<DynamicLib>,
 }
 
+// SAFETY: `CusolverDnVTable` stores immutable C-ABI function pointers backed by `_lib` for its entire lifetime.
 unsafe impl Send for CusolverDnVTable {}
+// SAFETY: `CusolverDnVTable` is immutable after initialization and safe to share across threads.
 unsafe impl Sync for CusolverDnVTable {}
 
 static CACHED_CUSOLVER: OnceLock<Option<Arc<CusolverDnVTable>>> = OnceLock::new();
@@ -163,6 +165,7 @@ unsafe fn load_sym<F: Copy>(lib: &DynamicLib, name: &'static CStr) -> Result<F, 
     let raw = lib
         .get_symbol(name)
         .map_err(|e| format!("missing cuSOLVER symbol {}: {e:?}", name.to_string_lossy()))?;
+    // SAFETY: Caller guarantees `F` matches the C-ABI signature of cuSOLVER symbol `name` in `lib`.
     Ok(unsafe { raw.transmute_fn::<F>() })
 }
 
@@ -186,6 +189,8 @@ impl CusolverDnVTable {
                     }
                 }
                 let lib = lib?;
+                // SAFETY: `lib` is a valid loaded `libcusolver` shared library kept alive inside `_lib`,
+                // and every symbol name matches its declared cuSOLVER C-ABI function pointer typedef.
                 unsafe {
                     Some(Arc::new(Self {
                         create: load_sym(&lib, c"cusolverDnCreate").ok()?,
@@ -248,7 +253,9 @@ pub struct CudaSolverHandle {
     vt: Arc<CusolverDnVTable>,
 }
 
+// SAFETY: `CudaSolverHandle` owns a valid `cusolverDnHandle_t` and binds the CUDA context before FFI calls.
 unsafe impl Send for CudaSolverHandle {}
+// SAFETY: Methods bind the CUDA context and synchronize via the associated stream; `_vt` outlives `raw`.
 unsafe impl Sync for CudaSolverHandle {}
 
 impl CudaSolverHandle {
@@ -268,11 +275,13 @@ impl CudaSolverHandle {
         cdev.bind_current_ctx().ok()?;
         let vt = CusolverDnVTable::probe_and_load()?;
         let mut raw: CusolverDnHandle = core::ptr::null_mut();
+        // SAFETY: CUDA context is bound on this thread and `&mut raw` is a valid out-pointer for `cusolverDnCreate`.
         let rc = unsafe { (vt.create)(&mut raw) };
         if rc != 0 || raw.is_null() {
             return None;
         }
         if let Some(cs) = ctx.stream().as_any().downcast_ref::<CudaStream>() {
+            // SAFETY: `raw` is a newly created valid `cusolverDnHandle_t` and `cs.raw_stream()` is a live CUstream.
             let _ = unsafe { (vt.set_stream)(raw, cs.raw_stream() as CudaStreamRaw) };
         }
         CUSOLVER_HANDLE_CREATES.fetch_add(1, Ordering::Relaxed);
@@ -281,7 +290,13 @@ impl CudaSolverHandle {
 
     fn read_dev_info(ctx: &ComputeContext, dev_info: &DenseTensor) -> TensorResult<i32> {
         let info_bytes = dev_info.to_raw_bytes(ctx)?;
-        Ok(i32::from_le_bytes(info_bytes[0..4].try_into().unwrap()))
+        let arr: [u8; 4] = info_bytes
+            .get(0..4)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                TensorError::Compute("cuSOLVER dev_info buffer shorter than 4 bytes".into())
+            })?;
+        Ok(i32::from_le_bytes(arr))
     }
 
     /// 100% GPU-resident `cusolverDnSpotrf` Cholesky + GPU `tril_triu` masking (0 host matrix copy!).
@@ -295,6 +310,7 @@ impl CudaSolverHandle {
         let a_work = clone_device_tensor(ctx, a.as_dense())?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, `a_work` is an `n x n` F32 device buffer, and `&mut lwork` is valid.
         unsafe {
             let rc = (self.vt.spotrf_buf_size)(
                 self.raw,
@@ -309,6 +325,7 @@ impl CudaSolverHandle {
             }
         }
         let work = DenseTensor::allocate(ctx, &[(lwork.max(1)) as i64], ScalarDType::F32)?;
+        // SAFETY: `self.raw`, `a_work`, `work` (sized to `lwork`), and `dev_info` are valid device allocations on the bound CUDA context.
         unsafe {
             let rc = (self.vt.spotrf)(
                 self.raw,
@@ -347,6 +364,7 @@ impl CudaSolverHandle {
         let w_buf = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::F32)?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, `a_work` (`n x n`) and `w_buf` (`n`) are live F32 device buffers.
         unsafe {
             let rc = (self.vt.ssyevd_buf_size)(
                 self.raw,
@@ -363,6 +381,7 @@ impl CudaSolverHandle {
             }
         }
         let work = DenseTensor::allocate(ctx, &[(lwork.max(1)) as i64], ScalarDType::F32)?;
+        // SAFETY: `self.raw`, `a_work`, `w_buf`, `work` (`>= lwork`), and `dev_info` are valid device allocations on the bound CUDA context.
         unsafe {
             let rc = (self.vt.ssyevd)(
                 self.raw,
@@ -419,6 +438,7 @@ impl CudaSolverHandle {
         let ipiv = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::I32)?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `a_col_at` is an `n x n` F32 device matrix.
         unsafe {
             let rc = (self.vt.sgetrf_buf_size)(
                 self.raw,
@@ -433,6 +453,7 @@ impl CudaSolverHandle {
             }
         }
         let work = DenseTensor::allocate(ctx, &[(lwork.max(1)) as i64], ScalarDType::F32)?;
+        // SAFETY: `self.raw`, `a_col_at`, `work` (`>= lwork`), `ipiv` (`n` i32), and `dev_info` are valid device allocations.
         unsafe {
             let rc = (self.vt.sgetrf)(
                 self.raw,
@@ -453,6 +474,7 @@ impl CudaSolverHandle {
         if info > 0 {
             return Err(TensorError::SingularMatrix("cusolverDnSgetrf: singular matrix"));
         }
+        // SAFETY: `a_col_at` and `ipiv` contain valid LU factors from `sgetrf`, and `b_col` holds `n x nrhs` F32 elements.
         unsafe {
             // Solve `(A^T)^T X = B` == `A X = B`!
             let rc = (self.vt.sgetrs)(
@@ -501,6 +523,7 @@ impl CudaSolverHandle {
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork_qr: c_int = 0;
         let mut lwork_org: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `a_col` (`m x n`) / `tau` (`n`) are live F32 device buffers.
         unsafe {
             let rc1 = (self.vt.sgeqrf_buf_size)(
                 self.raw,
@@ -526,6 +549,7 @@ impl CudaSolverHandle {
         }
         let lwork = lwork_qr.max(lwork_org).max(1);
         let work = DenseTensor::allocate(ctx, &[lwork as i64], ScalarDType::F32)?;
+        // SAFETY: `self.raw`, `a_col`, `tau`, `work` (`>= lwork`), and `dev_info` are valid device allocations on the bound CUDA context.
         unsafe {
             let rc = (self.vt.sgeqrf)(
                 self.raw,
@@ -549,6 +573,7 @@ impl CudaSolverHandle {
         let r_upper = Tensor::from_dense(tril_triu(ctx, r_row_raw.as_dense(), 0, true)?);
 
         // Now materialize orthonormal Q in-place in `a_col` via `cusolverDnSorgqr`!
+        // SAFETY: `a_col` and `tau` hold valid Householder reflectors from `sgeqrf`, and `work` has `>= lwork_org` F32 elements.
         unsafe {
             let rc = (self.vt.sorgqr)(
                 self.raw,
@@ -615,6 +640,7 @@ impl CudaSolverHandle {
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
 
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `&mut lwork` is a valid out-pointer.
         unsafe {
             let rc = (self.vt.sgesvd_buf_size)(self.raw, m as c_int, n as c_int, &mut lwork);
             if rc != 0 {
@@ -624,6 +650,7 @@ impl CudaSolverHandle {
             }
         }
         let work = DenseTensor::allocate(ctx, &[lwork.max(1) as i64], ScalarDType::F32)?;
+        // SAFETY: All matrix, singular-value, workspace (`>= lwork`), `rwork`, and `dev_info` buffers are valid device allocations matching `(m, n, u_cols)`.
         unsafe {
             let rc = (self.vt.sgesvd)(
                 self.raw,
@@ -815,6 +842,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
         let a_work = clone_device_tensor(ctx, a.as_dense())?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `a_work` is an `n x n` F64 device buffer.
         unsafe {
             let rc = buf_fn(
                 self.raw,
@@ -829,6 +857,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
             }
         }
         let work = DenseTensor::allocate(ctx, &[(lwork.max(1)) as i64], ScalarDType::F64)?;
+        // SAFETY: `self.raw`, `a_work`, `work` (`>= lwork` F64), and `dev_info` are valid device allocations on the bound CUDA context.
         unsafe {
             let rc = potrf_fn(
                 self.raw,
@@ -872,6 +901,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
         let w_buf = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::F64)?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `a_work` (`n x n`) / `w_buf` (`n`) are live F64 device buffers.
         unsafe {
             let rc = buf_fn(
                 self.raw,
@@ -888,6 +918,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
             }
         }
         let work = DenseTensor::allocate(ctx, &[(lwork.max(1)) as i64], ScalarDType::F64)?;
+        // SAFETY: `self.raw`, `a_work`, `w_buf`, `work` (`>= lwork` F64), and `dev_info` are valid device allocations.
         unsafe {
             let rc = syevd_fn(
                 self.raw,
@@ -949,6 +980,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
         let ipiv = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::I32)?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `a_col_at` is an `n x n` F64 device matrix.
         unsafe {
             let rc = buf_fn(
                 self.raw,
@@ -963,6 +995,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
             }
         }
         let work = DenseTensor::allocate(ctx, &[(lwork.max(1)) as i64], ScalarDType::F64)?;
+        // SAFETY: `self.raw`, `a_col_at`, `work` (`>= lwork` F64), `ipiv` (`n` i32), and `dev_info` are valid device allocations.
         unsafe {
             let rc = getrf_fn(
                 self.raw,
@@ -982,6 +1015,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
         if Self::read_dev_info(ctx, &dev_info)? > 0 {
             return Err(TensorError::SingularMatrix("cusolverDnDgetrf: singular matrix"));
         }
+        // SAFETY: `a_col_at` and `ipiv` hold valid LU factors from `dgetrf`, and `b_col` holds `n x nrhs` F64 elements.
         unsafe {
             let rc = getrs_fn(
                 self.raw,
@@ -1036,6 +1070,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
         let tau = DenseTensor::allocate(ctx, &[n as i64], ScalarDType::F64)?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let (mut lw1, mut lw2): (c_int, c_int) = (0, 0);
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `a_col` (`m x n`) / `tau` (`n`) are live F64 device buffers.
         unsafe {
             let rc1 = b1(self.raw, m as c_int, n as c_int, a_col.buffer().raw_ptr() as *mut f64, m as c_int, &mut lw1);
             let rc2 = b2(self.raw, m as c_int, n as c_int, n as c_int, a_col.buffer().raw_ptr() as *const f64, m as c_int, tau.buffer().raw_ptr() as *const f64, &mut lw2);
@@ -1045,6 +1080,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
         }
         let lwork = lw1.max(lw2).max(1);
         let work = DenseTensor::allocate(ctx, &[lwork as i64], ScalarDType::F64)?;
+        // SAFETY: `self.raw`, `a_col`, `tau`, `work` (`>= lwork` F64), and `dev_info` are valid device allocations.
         unsafe {
             let rc = geqrf(
                 self.raw,
@@ -1062,6 +1098,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
             }
         }
         let r_upper = Self::gpu_extract_upper_r_from_col_f64(ctx, &a_col, m, n)?;
+        // SAFETY: `a_col` and `tau` hold valid Householder reflectors from `dgeqrf`, and `work` has `>= lw2` F64 elements.
         unsafe {
             let rc = orgqr(
                 self.raw,
@@ -1111,6 +1148,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
         let rwork = DenseTensor::allocate(ctx, &[n.saturating_sub(1).max(1) as i64], ScalarDType::F64)?;
         let dev_info = DenseTensor::allocate(ctx, &[1], ScalarDType::I32)?;
         let mut lwork: c_int = 0;
+        // SAFETY: CUDA context is bound, `self.raw` is valid, and `&mut lwork` is a valid out-pointer.
         unsafe {
             let rc = buf_fn(self.raw, m as c_int, n as c_int, &mut lwork);
             if rc != 0 {
@@ -1118,6 +1156,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
             }
         }
         let work = DenseTensor::allocate(ctx, &[lwork.max(1) as i64], ScalarDType::F64)?;
+        // SAFETY: All F64 matrix, singular-value, workspace (`>= lwork`), `rwork`, and `dev_info` buffers are valid device allocations matching `(m, n, u_cols)`.
         unsafe {
             let rc = svd_fn(
                 self.raw,
@@ -1160,6 +1199,7 @@ extern "C" __global__ void synop_extract_upper_r_col_f64(
 impl Drop for CudaSolverHandle {
     fn drop(&mut self) {
         if !self.raw.is_null() {
+            // SAFETY: `self.raw` was created by `cusolverDnCreate` and `_vt` keeps `libcusolver` loaded until after `Drop`.
             unsafe {
                 let _ = (self.vt.destroy)(self.raw);
             }

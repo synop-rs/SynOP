@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Unified CPU/CUDA Dispatch for Priority 2 Fused Optimizers, `GradScaler` finite check,
 //! `PReLU`, `LogSoftmax`, `GeGLU`, and Enhanced Losses (`NLLLoss`, `CrossEntropyEx`, `SmoothL1`,
 //! `CosineEmbedding`, `MarginRanking`).
@@ -7,7 +9,7 @@ use crate::backend::{copy_back_inplace, resolve_dispatch_mode, shared_cpu_bridge
 
 use crate::kernels::optim_cpu::{self as ocpu, LossReduction};
 use crate::kernels::optim_cuda as ocuda;
-use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
+use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor, FiniteGuardPolicy};
 
 fn dims_i64(t: &DenseTensor) -> Vec<i64> {
     (0..t.rank()).map(|i| t.dims()[i] as i64).collect()
@@ -26,6 +28,7 @@ pub fn sgd_fused_step(
     nesterov: bool,
     step: u32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "sgd_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_sgd_fused_step(param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
         DomainDispatchMode::NativeCuda => ocuda::cuda_sgd_fused_step(ctx, param, grad, vel, lr, momentum, dampening, weight_decay, nesterov, step),
@@ -58,6 +61,7 @@ pub fn adam_fused_step(
     decoupled_wd: bool,
     step: u32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "adam_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_adam_fused_step(param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
         DomainDispatchMode::NativeCuda => ocuda::cuda_adam_fused_step(ctx, param, grad, m, v, v_max, lr, beta1, beta2, eps, weight_decay, decoupled_wd, step),
@@ -98,6 +102,7 @@ pub fn rmsprop_fused_step(
     momentum: f32,
     centered: bool,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "rmsprop_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_rmsprop_fused_step(param, grad, v, buf, g_avg, lr, alpha, eps, weight_decay, momentum, centered),
         DomainDispatchMode::NativeCuda => ocuda::cuda_rmsprop_fused_step(ctx, param, grad, v, buf, g_avg, lr, alpha, eps, weight_decay, momentum, centered),
@@ -117,6 +122,7 @@ pub fn adagrad_fused_step(
     eps: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "adagrad_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_adagrad_fused_step(param, grad, sum_sq, lr, lr_decay, weight_decay, eps, step),
         DomainDispatchMode::NativeCuda => ocuda::cuda_adagrad_fused_step(ctx, param, grad, sum_sq, lr, lr_decay, weight_decay, eps, step),
@@ -136,6 +142,7 @@ pub fn adadelta_fused_step(
     eps: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "adadelta_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_adadelta_fused_step(param, grad, sq_avg, acc_delta, lr, rho, eps, weight_decay),
         DomainDispatchMode::NativeCuda => ocuda::cuda_adadelta_fused_step(ctx, param, grad, sq_avg, acc_delta, lr, rho, eps, weight_decay),
@@ -161,6 +168,7 @@ pub fn nadam_fused_step(
     prod_mu_next: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "nadam_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_nadam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step),
         DomainDispatchMode::NativeCuda => ocuda::cuda_nadam_fused_step(ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, mu_t, mu_next, prod_mu_t, prod_mu_next, step),
@@ -182,6 +190,7 @@ pub fn radam_fused_step(
     weight_decay: f32,
     step: u32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "radam_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_radam_fused_step(param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step),
         DomainDispatchMode::NativeCuda => ocuda::cuda_radam_fused_step(ctx, param, grad, m, v, lr, beta1, beta2, eps, weight_decay, step),
@@ -200,6 +209,7 @@ pub fn lion_fused_step(
     beta2: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "lion_fused_step")?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => ocpu::cpu_lion_fused_step(param, grad, m, lr, beta1, beta2, weight_decay),
         DomainDispatchMode::NativeCuda => ocuda::cuda_lion_fused_step(ctx, param, grad, m, lr, beta1, beta2, weight_decay),
@@ -220,12 +230,20 @@ pub fn adafactor_step(
     clip_threshold: f32,
     weight_decay: f32,
 ) -> ComputeResult<()> {
+    grad.assert_finite_if_strict(ctx, "adafactor_step")?;
     if resolve_dispatch_mode(ctx)? == DomainDispatchMode::NativeCpu {
         return ocpu::cpu_adafactor_step(param, grad, v_row, v_col, lr, beta2_t, eps1, clip_threshold, weight_decay);
     }
     // Exact FP64-accumulated Adafactor factored row/col moment update on CUDA (writes updated tensors back in-place).
     let mut p_h = param.to_f32_vec(ctx)?;
     let g_h = grad.to_f32_vec(ctx)?;
+    if ctx.finite_guard_policy() == FiniteGuardPolicy::StrictFinite {
+        synop_dtype::validate_slice_f32(&g_h).map_err(|(index, kind)| ComputeError::NonFinite {
+            op: "adafactor_step",
+            index,
+            kind,
+        })?;
+    }
     let mut vr_h = v_row.to_f32_vec(ctx)?;
     let n = p_h.len();
     let mut u = vec![0.0f32; n];
@@ -274,10 +292,13 @@ pub fn adafactor_step(
 }
 
 fn copy_f32_into_device(ctx: &ComputeContext, data: &[f32], dst: &mut DenseTensor) -> ComputeResult<()> {
-    let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
+    let mut bytes = Vec::with_capacity(data.len() * 4);
+    for &v in data {
+        bytes.extend_from_slice(&v.to_ne_bytes());
+    }
     ctx.device().copy_async(
         ctx.stream().as_ref(),
-        CopyEndpoint::host_slice(bytes, false),
+        CopyEndpoint::host_slice(&bytes, false),
         CopyEndpoint::device_buf(dst.buffer(), 0),
         bytes.len(),
     )?;
@@ -350,7 +371,7 @@ pub fn log_softmax_bwd(
 pub fn geglu(ctx: &ComputeContext, gate: &DenseTensor, up: &DenseTensor) -> ComputeResult<DenseTensor> {
     let mut out = DenseTensor::allocate(ctx, &dims_i64(gate), gate.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => ocpu::cpu_geglu_fwd_f32(ctx.cpu_device().unwrap(), gate, up, &mut out)?,
+        DomainDispatchMode::NativeCpu => ocpu::cpu_geglu_fwd_f32(ctx.require_cpu_device()?, gate, up, &mut out)?,
         DomainDispatchMode::NativeCuda => ocuda::cuda_geglu_fwd_f32(ctx, gate, up, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for geglu")),
     }
@@ -366,7 +387,7 @@ pub fn geglu_bwd(
     let mut dgate = DenseTensor::allocate(ctx, &dims_i64(gate), gate.dtype())?;
     let mut dup = DenseTensor::allocate(ctx, &dims_i64(up), up.dtype())?;
     match resolve_dispatch_mode(ctx)? {
-        DomainDispatchMode::NativeCpu => ocpu::cpu_geglu_bwd_f32(ctx.cpu_device().unwrap(), dy, gate, up, &mut dgate, &mut dup)?,
+        DomainDispatchMode::NativeCpu => ocpu::cpu_geglu_bwd_f32(ctx.require_cpu_device()?, dy, gate, up, &mut dgate, &mut dup)?,
         DomainDispatchMode::NativeCuda => ocuda::cuda_geglu_bwd_f32(ctx, dy, gate, up, &mut dgate, &mut dup)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for geglu_bwd")),
     }
@@ -385,7 +406,10 @@ pub fn nll_loss_fwd_bwd(
     let lp_h = log_probs.to_f32_vec(ctx)?;
     let tgt_h = targets.to_u32_vec(ctx)?;
     let (loss, dlp_h) = ocpu::compute_nll_loss_host(&lp_h, &tgt_h, rows, cols, ignore_index, reduction)?;
-    Ok((loss, DenseTensor::from_f32_slice(ctx, &dims_i64(log_probs), &dlp_h)?))
+    ctx.assert_finite_f32_if_strict(loss, "nll_loss_fwd_bwd")?;
+    let dlp = DenseTensor::from_f32_slice(ctx, &dims_i64(log_probs), &dlp_h)?;
+    dlp.assert_finite_if_strict(ctx, "nll_loss_fwd_bwd")?;
+    Ok((loss, dlp))
 }
 
 pub fn cross_entropy_ex_fwd_bwd(
@@ -409,7 +433,10 @@ pub fn cross_entropy_ex_fwd_bwd(
         label_smoothing,
         reduction,
     )?;
-    Ok((loss, DenseTensor::from_f32_slice(ctx, &dims_i64(logits), &dl_h)?))
+    ctx.assert_finite_f32_if_strict(loss, "cross_entropy_ex_fwd_bwd")?;
+    let dl = DenseTensor::from_f32_slice(ctx, &dims_i64(logits), &dl_h)?;
+    dl.assert_finite_if_strict(ctx, "cross_entropy_ex_fwd_bwd")?;
+    Ok((loss, dl))
 }
 
 pub fn smooth_l1_loss_fwd_bwd(
@@ -422,7 +449,10 @@ pub fn smooth_l1_loss_fwd_bwd(
     let p_h = pred.to_f32_vec(ctx)?;
     let t_h = target.to_f32_vec(ctx)?;
     let (loss, dp_h) = ocpu::compute_smooth_l1_loss_host(&p_h, &t_h, beta, reduction);
-    Ok((loss, DenseTensor::from_f32_slice(ctx, &dims_i64(pred), &dp_h)?))
+    ctx.assert_finite_f32_if_strict(loss, "smooth_l1_loss_fwd_bwd")?;
+    let dp = DenseTensor::from_f32_slice(ctx, &dims_i64(pred), &dp_h)?;
+    dp.assert_finite_if_strict(ctx, "smooth_l1_loss_fwd_bwd")?;
+    Ok((loss, dp))
 }
 
 pub fn cosine_embedding_loss_fwd_bwd(
@@ -439,11 +469,12 @@ pub fn cosine_embedding_loss_fwd_bwd(
     let ys_h = y_sign.to_f32_vec(ctx)?;
     let (loss, dx1_h, dx2_h) =
         ocpu::compute_cosine_embedding_loss_host(&x1_h, &x2_h, &ys_h, batch, dim, margin, eps);
-    Ok((
-        loss,
-        DenseTensor::from_f32_slice(ctx, &dims_i64(x1), &dx1_h)?,
-        DenseTensor::from_f32_slice(ctx, &dims_i64(x2), &dx2_h)?,
-    ))
+    ctx.assert_finite_f32_if_strict(loss, "cosine_embedding_loss_fwd_bwd")?;
+    let dx1 = DenseTensor::from_f32_slice(ctx, &dims_i64(x1), &dx1_h)?;
+    let dx2 = DenseTensor::from_f32_slice(ctx, &dims_i64(x2), &dx2_h)?;
+    dx1.assert_finite_if_strict(ctx, "cosine_embedding_loss_fwd_bwd")?;
+    dx2.assert_finite_if_strict(ctx, "cosine_embedding_loss_fwd_bwd")?;
+    Ok((loss, dx1, dx2))
 }
 
 pub fn margin_ranking_loss_fwd_bwd(
@@ -457,9 +488,10 @@ pub fn margin_ranking_loss_fwd_bwd(
     let x2_h = x2.to_f32_vec(ctx)?;
     let ys_h = y_sign.to_f32_vec(ctx)?;
     let (loss, dx1_h, dx2_h) = ocpu::compute_margin_ranking_loss_host(&x1_h, &x2_h, &ys_h, margin);
-    Ok((
-        loss,
-        DenseTensor::from_f32_slice(ctx, &dims_i64(x1), &dx1_h)?,
-        DenseTensor::from_f32_slice(ctx, &dims_i64(x2), &dx2_h)?,
-    ))
+    ctx.assert_finite_f32_if_strict(loss, "margin_ranking_loss_fwd_bwd")?;
+    let dx1 = DenseTensor::from_f32_slice(ctx, &dims_i64(x1), &dx1_h)?;
+    let dx2 = DenseTensor::from_f32_slice(ctx, &dims_i64(x2), &dx2_h)?;
+    dx1.assert_finite_if_strict(ctx, "margin_ranking_loss_fwd_bwd")?;
+    dx2.assert_finite_if_strict(ctx, "margin_ranking_loss_fwd_bwd")?;
+    Ok((loss, dx1, dx2))
 }

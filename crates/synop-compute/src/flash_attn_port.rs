@@ -1633,6 +1633,8 @@ impl DynamicLibFlashAttnPort {
                 ComputeError::InvalidArgument("failed to dlopen external FlashAttention library")
             })?,
         );
+        // SAFETY: `lib` was successfully opened via `DynamicLib::open` and stays alive in `_lib`;
+        // the resolved symbol is required to match `ExternalFlashAttnCFn`'s C-ABI signature.
         let func: ExternalFlashAttnCFn = unsafe {
             lib.resolver()
                 .resolve_fn(c"synop_ext_flash_attn_fwd_v1")
@@ -1692,6 +1694,8 @@ impl ExternalFlashAttnPort for DynamicLibFlashAttnPort {
             .downcast_ref::<CudaStream>()
             .map(|cs| cs.raw_stream() as *mut core::ffi::c_void)
             .unwrap_or(core::ptr::null_mut());
+        // SAFETY: `self.func` is valid for the lifetime of `self._lib`; all input/output device
+        // pointers come from live `DenseTensor` buffers whose dimensions match `(b, h_q, h_kv, s_q, s_k, head_dim)`.
         let rc = unsafe {
             (self.func)(
                 stream_ptr,
@@ -1738,12 +1742,18 @@ impl FlashAttnBackendRegistry {
 
     /// Registers an external FlashAttention port with highest dispatch priority.
     pub fn register(&self, port: Arc<dyn ExternalFlashAttnPort>) {
-        self.ports.write().unwrap().insert(0, port);
+        self.ports
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(0, port);
     }
 
     /// Removes all external ports matching `name` (useful for clean test teardown / hot-swap).
     pub fn unregister(&self, name: &str) {
-        self.ports.write().unwrap().retain(|p| p.port_name() != name);
+        self.ports
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| p.port_name() != name);
     }
 
     pub fn find_matching(
@@ -1751,7 +1761,7 @@ impl FlashAttnBackendRegistry {
         profile: &GpuArchProfile,
         requested: Option<FlashAttentionVersion>,
     ) -> Option<Arc<dyn ExternalFlashAttnPort>> {
-        let g = self.ports.read().unwrap();
+        let g = self.ports.read().unwrap_or_else(|e| e.into_inner());
         g.iter()
             .find(|p| {
                 p.supports_profile(profile)

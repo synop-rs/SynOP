@@ -108,8 +108,9 @@ pub struct DynamicLib {
     close_on_drop: bool,
 }
 
-// SAFETY: `RawLibHandle` is Send + Sync and `DynamicLib` performs read-only `dlsym` lookups.
+// SAFETY: `RawLibHandle` is Send and `DynamicLib` transfers exclusive ownership of the handle.
 unsafe impl Send for DynamicLib {}
+// SAFETY: `RawLibHandle` is Sync and `DynamicLib` performs read-only `dlsym` lookups on shared references.
 unsafe impl Sync for DynamicLib {}
 
 impl fmt::Debug for DynamicLib {

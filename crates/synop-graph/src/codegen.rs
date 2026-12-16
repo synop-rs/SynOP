@@ -1472,7 +1472,7 @@ impl CodegenRegistry {
     pub fn register(&self, backend: Arc<dyn RegionCodegenBackend>) {
         self.backends
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(backend.target().tag_u8(), backend);
     }
 
@@ -1487,7 +1487,7 @@ impl CodegenRegistry {
         if matches!(target, CodegenTarget::CudaPtx { .. } | CodegenTarget::CudaC { .. }) {
             return BuiltinCodegen(target).emit_region(region, schedule);
         }
-        let guard = self.backends.read().unwrap();
+        let guard = self.backends.read().unwrap_or_else(|e| e.into_inner());
         let backend = guard
             .get(&target.tag_u8())
             .cloned()

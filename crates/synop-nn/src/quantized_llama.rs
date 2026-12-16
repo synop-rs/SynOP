@@ -137,7 +137,9 @@ fn load_f32_tensor(
     }
     let mut vals = Vec::with_capacity(raw.len() / 4);
     for c in raw.chunks_exact(4) {
-        vals.push(f32::from_le_bytes(c.try_into().unwrap()));
+        if let Ok(arr) = c.try_into() {
+            vals.push(f32::from_le_bytes(arr));
+        }
     }
     Ok(DenseTensor::from_f32_slice(ctx, dims, &vals)?)
 }

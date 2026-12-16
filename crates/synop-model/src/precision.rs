@@ -622,11 +622,10 @@ impl PrecisionMapManager {
         let params = registry.path_registry().params();
         let mut out = Vec::with_capacity(params.len());
         for desc in params {
-            let mut entry = role_defaults.get(&desc.role).copied().unwrap_or_else(|| {
-                QuantRecipePreset::Fp32Strict
-                    .into_entry(desc.role, None, None, None)
-                    .unwrap()
-            });
+            let mut entry = match role_defaults.get(&desc.role).copied() {
+                Some(e) => e,
+                None => QuantRecipePreset::Fp32Strict.into_entry(desc.role, None, None, None)?,
+            };
             for rule in rules {
                 if rule.role == desc.role && rule.matcher.matches(&desc.local_path) {
                     entry = rule.entry;
@@ -689,7 +688,7 @@ impl PrecisionMapManager {
                 actual: report.feedback_epoch,
             });
         }
-        let mut table_guard = self.resolved.write().unwrap();
+        let mut table_guard = self.resolved.write().unwrap_or_else(|e| e.into_inner());
         let mut next: Vec<PathPrecisionEntry> = table_guard.iter().copied().collect();
         let mut updated = 0u32;
         let mut pinned_preserved = 0u16;
@@ -760,14 +759,14 @@ impl PrecisionMapManager {
     }
 
     pub fn snapshot_table(&self) -> Arc<Box<[PathPrecisionEntry]>> {
-        Arc::clone(&self.resolved.read().unwrap())
+        Arc::clone(&self.resolved.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub fn rule_count(&self) -> usize {
-        self.rules.read().unwrap().len()
+        self.rules.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn role_default_count(&self) -> usize {
-        self.role_defaults.read().unwrap().len()
+        self.role_defaults.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 }

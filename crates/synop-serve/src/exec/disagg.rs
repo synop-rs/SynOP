@@ -183,7 +183,7 @@ impl InProcessKvTransferBackend {
     }
 
     pub fn register_peer_pool(&self, peer_id: u32, dst_pool: Arc<PagedKvPool>) {
-        self.peer_pools.write().unwrap().insert(peer_id, dst_pool);
+        self.peer_pools.write().unwrap_or_else(|e| e.into_inner()).insert(peer_id, dst_pool);
     }
 }
 
@@ -201,7 +201,7 @@ impl KvTransferBackend for InProcessKvTransferBackend {
         let dst_pool = self
             .peer_pools
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&peer_id)
             .cloned()
             .ok_or(DisaggError::PeerNotCached { peer_id })?;
@@ -214,10 +214,10 @@ impl KvTransferBackend for InProcessKvTransferBackend {
                 }
             }
         }
-        self.completed_wrs.lock().unwrap().push(wr_id);
+        self.completed_wrs.lock().unwrap_or_else(|e| e.into_inner()).push(wr_id);
         self.pending_peer_wrs
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(peer_id)
             .or_default()
             .push(wr_id);
@@ -231,7 +231,7 @@ impl KvTransferBackend for InProcessKvTransferBackend {
     }
 
     fn poll_completions(&self, out_wr_ids: &mut Vec<u64>) -> Result<usize, DisaggError> {
-        let mut q = self.completed_wrs.lock().unwrap();
+        let mut q = self.completed_wrs.lock().unwrap_or_else(|e| e.into_inner());
         let n = q.len();
         out_wr_ids.extend(q.drain(..));
         Ok(n)
@@ -241,7 +241,7 @@ impl KvTransferBackend for InProcessKvTransferBackend {
         let flushed = self
             .pending_peer_wrs
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&peer_id)
             .map(|v| v.len())
             .unwrap_or(0);
@@ -489,7 +489,7 @@ impl DisaggregatedKvTransferPort {
         grant.remote_slab_bytes()?;
         self.peer_grants
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(grant.peer_id, grant);
         Ok(())
     }
@@ -553,7 +553,7 @@ impl DisaggregatedKvTransferPort {
         let grant = self
             .peer_grants
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&req.peer_id)
             .cloned()
             .ok_or(DisaggError::PeerNotCached {
@@ -598,7 +598,7 @@ impl DisaggregatedKvTransferPort {
             dma_fence: fence,
             lease_guard: Some(guard),
         };
-        self.in_flight.lock().unwrap().insert(wr_id, transfer);
+        self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).insert(wr_id, transfer);
         self.cq_wake.notify_one();
         Ok((wr_id, fence))
     }
@@ -622,7 +622,7 @@ impl DisaggregatedKvTransferPort {
         }
         // Extract completed transfers under lock, then drop guards & notify scheduler OUT-OF-LOCK!
         let completed: Vec<InFlightKvTransfer> = {
-            let mut map = self.in_flight.lock().unwrap();
+            let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             done_wrs
                 .into_iter()
                 .filter_map(|wid| map.remove(&wid))
@@ -677,7 +677,7 @@ impl DisaggregatedKvTransferPort {
     pub fn handle_peer_abort(&self, peer_id: u32) -> Result<PeerAbortReport, DisaggError> {
         let qp_flushed = self.backend.abort_peer(peer_id)?;
         let victim_transfers: Vec<InFlightKvTransfer> = {
-            let mut map = self.in_flight.lock().unwrap();
+            let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             let keys: Vec<u64> = map
                 .iter()
                 .filter(|(_, tr)| tr.peer_id == peer_id)
@@ -710,6 +710,6 @@ impl DisaggregatedKvTransferPort {
     }
 
     pub fn in_flight_count(&self) -> usize {
-        self.in_flight.lock().unwrap().len()
+        self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 }

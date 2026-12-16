@@ -76,19 +76,19 @@ impl HistoryCallback {
     }
 
     pub fn step_history(&self) -> Vec<(usize, MetricMap)> {
-        self.steps.lock().unwrap().clone()
+        self.steps.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn rollout_history(&self) -> Vec<(usize, usize, MetricMap)> {
-        self.rollouts.lock().unwrap().clone()
+        self.rollouts.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn sync_history(&self) -> Vec<(usize, u64)> {
-        self.syncs.lock().unwrap().clone()
+        self.syncs.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn checkpoint_history(&self) -> Vec<(usize, String)> {
-        self.checkpoints.lock().unwrap().clone()
+        self.checkpoints.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -96,7 +96,7 @@ impl Callback for HistoryCallback {
     fn on_event(&self, event: TrainEvent<'_>) -> FrameworkResult<CallbackAction> {
         match event {
             TrainEvent::StepEnd { step, metrics } => {
-                self.steps.lock().unwrap().push((step, metrics.clone()));
+                self.steps.lock().unwrap_or_else(|e| e.into_inner()).push((step, metrics.clone()));
             }
             TrainEvent::RolloutEnd {
                 step,
@@ -105,16 +105,16 @@ impl Callback for HistoryCallback {
             } => {
                 self.rollouts
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .push((step, sample_count, metrics.clone()));
             }
             TrainEvent::WeightSync { step, generation } => {
-                self.syncs.lock().unwrap().push((step, generation));
+                self.syncs.lock().unwrap_or_else(|e| e.into_inner()).push((step, generation));
             }
             TrainEvent::CheckpointSaved { step, tag } => {
                 self.checkpoints
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .push((step, tag.to_owned()));
             }
             _ => {}

@@ -10,7 +10,10 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::dreamer_lambda_returns;
+use crate::rl::losses::{
+    dreamer_lambda_returns, ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics,
+    ensure_finite_scalar,
+};
 use crate::rl::space::EnvTransition;
 use crate::rl::spi::{Env, ReplayBuffer, WorldModelBackend};
 
@@ -85,7 +88,8 @@ impl<W: WorldModelBackend, E: Env, B: ReplayBuffer> DreamerTrainer<W, E, B> {
         for _ in 0..collect_steps.max(1) {
             let (action, log_prob, value) = self.world.act_real(&self.current_obs)?;
             let step_out = self.env.step(&action)?;
-            real_reward_acc += step_out.reward as f64;
+            let rew = ensure_finite_scalar("DreamerTrainer::env_reward", step_out.reward)?;
+            real_reward_acc += rew as f64;
             self.replay.push(EnvTransition {
                 obs: self.current_obs.clone(),
                 action,
@@ -116,11 +120,15 @@ impl<W: WorldModelBackend, E: Env, B: ReplayBuffer> DreamerTrainer<W, E, B> {
             let wm_stats = self
                 .world
                 .update_world_model(&batch.transitions, self.config.world_model_lr)?;
-            dyn_kl = wm_stats.dynamics_kl;
-            wm_total = wm_stats.dynamics_kl
-                + wm_stats.recon_loss
-                + wm_stats.reward_loss
-                + wm_stats.continue_loss;
+            dyn_kl = ensure_finite_f64("DreamerTrainer::dynamics_kl", wm_stats.dynamics_kl)?;
+            wm_total = ensure_finite_f64(
+                "DreamerTrainer::world_model_loss",
+                wm_stats.dynamics_kl
+                    + wm_stats.recon_loss
+                    + wm_stats.reward_loss
+                    + wm_stats.continue_loss,
+            )?;
+            ensure_finite_f64("DreamerTrainer::wm_grad_norm", wm_stats.grad_norm)?;
 
             let start_obs: Vec<Vec<f32>> = batch.transitions.iter().map(|t| t.obs.clone()).collect();
             let imaginations = self
@@ -142,6 +150,7 @@ impl<W: WorldModelBackend, E: Env, B: ReplayBuffer> DreamerTrainer<W, E, B> {
                     .zip(im.values.iter())
                     .map(|(&r, &v)| r - v)
                     .collect();
+                ensure_finite_f32("DreamerTrainer::imagined_advantages", &advs)?;
                 all_returns.push(rets);
                 all_advs.push(advs);
             }
@@ -152,9 +161,13 @@ impl<W: WorldModelBackend, E: Env, B: ReplayBuffer> DreamerTrainer<W, E, B> {
                 &all_advs,
                 self.config.train.learning_rate,
             )?;
-            actor_loss = a_loss;
-            critic_loss = c_loss;
-            grad_norm = (wm_stats.grad_norm.powi(2) + ac_gn.powi(2)).sqrt();
+            actor_loss = ensure_finite_f64("DreamerTrainer::actor_loss", a_loss)?;
+            critic_loss = ensure_finite_f64("DreamerTrainer::critic_loss", c_loss)?;
+            ensure_finite_f64("DreamerTrainer::ac_grad_norm", ac_gn)?;
+            grad_norm = ensure_finite_f64(
+                "DreamerTrainer::grad_norm",
+                (wm_stats.grad_norm.powi(2) + ac_gn.powi(2)).sqrt(),
+            )?;
             self.grad_steps += 1;
         }
 
@@ -168,6 +181,7 @@ impl<W: WorldModelBackend, E: Env, B: ReplayBuffer> DreamerTrainer<W, E, B> {
         metrics.insert("dreamer/real_step_reward", real_reward_acc / (collect_steps.max(1) as f64));
         metrics.insert("dreamer/env_steps", self.env_steps as f64);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("DreamerTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.grad_steps,

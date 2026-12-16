@@ -52,7 +52,7 @@ impl CustomQuantRegistry {
         if !id.is_oot() {
             return Err(DTypeFormatError::InvalidCustomQuantId(id.raw()));
         }
-        Self::table().write().unwrap().insert(
+        Self::table().write().unwrap_or_else(|e| e.into_inner()).insert(
             id,
             CustomQuantEntry {
                 id,
@@ -66,14 +66,14 @@ impl CustomQuantRegistry {
 
     /// Looks up a previously registered custom quantization codec.
     pub fn lookup(id: CustomQuantId) -> Option<CustomQuantEntry> {
-        Self::table().read().unwrap().get(&id).cloned()
+        Self::table().read().unwrap_or_else(|e| e.into_inner()).get(&id).cloned()
     }
 
     /// Looks up a registered custom quantization codec by canonical name.
     pub fn lookup_by_name(name: &str) -> Option<CustomQuantEntry> {
         Self::table()
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .find(|e| e.name == name)
             .cloned()

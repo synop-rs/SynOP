@@ -673,6 +673,8 @@ impl NcclCollectiveBackend {
 
     fn init_all_from_ordinals(api: Arc<NcclApiVTable>, ordinals: Vec<i32>) -> ComputeResult<Arc<Self>> {
         let mut comms: Vec<NcclComm> = vec![core::ptr::null_mut(); ordinals.len()];
+        // SAFETY: `comms` and `ordinals` both have length `ordinals.len()`, and `api.nccl_comm_init_all`
+        // is a valid NCCL symbol backed by `api._lib`.
         let rc = unsafe {
             (api.nccl_comm_init_all)(
                 comms.as_mut_ptr(),
@@ -742,6 +744,8 @@ impl Drop for NcclCollectiveBackend {
     fn drop(&mut self) {
         for &comm in &self.comms {
             if !comm.is_null() {
+                // SAFETY: Each non-null `comm` was initialized by `ncclCommInitAll` or `ncclCommSplit`
+                // and `self.api` keeps `libnccl.so.2` loaded until after `Drop`.
                 unsafe {
                     let _ = (self.api.nccl_comm_destroy)(comm);
                 }
@@ -775,6 +779,7 @@ impl<'a> NcclGroupGuard<'a> {
 impl Drop for NcclGroupGuard<'_> {
     fn drop(&mut self) {
         if self.active {
+            // SAFETY: `self.active == true` guarantees `ncclGroupStart` succeeded and has not yet been closed.
             unsafe {
                 let _ = (self.api.nccl_group_end)();
             }
@@ -850,10 +855,12 @@ impl CollectiveBackend for NcclCollectiveBackend {
         let nccl_dt = NcclDataType::for_raw_transfer(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL broadcast"))?;
         Self::sync_all(ctxs)?;
+        // SAFETY: All `w` communicators, CUDA contexts, streams, and device pointers are validated
+        // to match `count` and `nccl_dt`; `NcclGroupGuard` pairs `ncclGroupStart`/`ncclGroupEnd`.
         unsafe {
             let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
-                ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
+                ctxs[r].require_cuda_device()?.bind_current_ctx()?;
                 let ptr = tensors[r].buffer().raw_ptr() as *mut c_void;
                 let stream = Self::raw_cuda_stream(&ctxs[r])?;
                 let rc = (self.api.nccl_broadcast)(
@@ -902,6 +909,8 @@ impl CollectiveBackend for NcclCollectiveBackend {
             for (pos, &r) in subgroup_ranks.iter().enumerate() {
                 rank_pos[r] = Some(pos);
             }
+            // SAFETY: All `w` communicators in `self.comms` are valid and `new_comms_all` has length `w`;
+            // `NcclGroupGuard` ensures `ncclGroupEnd` runs even on early error.
             let split_res = unsafe {
                 let group = NcclGroupGuard::start(&self.api)?;
                 for r in 0..w {
@@ -970,10 +979,12 @@ impl CollectiveBackend for NcclCollectiveBackend {
         let nccl_dt = NcclDataType::for_raw_transfer(dt)
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL all_to_all"))?;
         Self::sync_all(ctxs)?;
+        // SAFETY: `send_bufs[r]` and `recv_bufs[r]` each hold `chunk * w` elements of size `bsz`,
+        // so `peer * chunk * bsz` stays strictly within allocation bounds for `peer in 0..w`.
         unsafe {
             let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
-                ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
+                ctxs[r].require_cuda_device()?.bind_current_ctx()?;
                 let stream = Self::raw_cuda_stream(&ctxs[r])?;
                 let sbase = send_bufs[r].buffer().raw_ptr() as *const u8;
                 let rbase = recv_bufs[r].buffer().raw_ptr() as *mut u8;
@@ -1020,10 +1031,12 @@ impl CollectiveBackend for NcclCollectiveBackend {
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL ring P2P"))?;
         let step = shift % w;
         Self::sync_all(ctxs)?;
+        // SAFETY: All `w` communicators, streams, and `count`-element device buffers are valid
+        // and synchronized prior to launching grouped ring `ncclSend`/`ncclRecv`.
         unsafe {
             let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
-                ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
+                ctxs[r].require_cuda_device()?.bind_current_ctx()?;
                 let stream = Self::raw_cuda_stream(&ctxs[r])?;
                 let dst_peer = (r + step) % w;
                 let src_peer = (r + w - step) % w;
@@ -1073,10 +1086,12 @@ impl CollectiveBackend for NcclCollectiveBackend {
         }
         // Device-side stream handshake (zero host CPU stall!).
         CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+        // SAFETY: `shards[r]` has `sendcount` elements and `out_full[r]` has `sendcount * w` elements
+        // of matching `nccl_dt`; `comm_streams[r]` is synchronized with compute via event handshake.
         unsafe {
             let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
-                ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
+                ctxs[r].require_cuda_device()?.bind_current_ctx()?;
                 let sptr = shards[r].buffer().raw_ptr() as *const c_void;
                 let rptr = out_full[r].buffer().raw_ptr() as *mut c_void;
                 let stream = Self::raw_cuda_stream_from_exec(comm_streams[r].as_ref())?;
@@ -1133,10 +1148,12 @@ impl CollectiveBackend for NcclCollectiveBackend {
             }
         }
         CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+        // SAFETY: `full_inputs[r]` has `recvcount * w` elements and `out_shards[r]` has `recvcount`
+        // elements of matching `nccl_dt`; `comm_streams[r]` is ordered after compute via event handshake.
         unsafe {
             let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
-                ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
+                ctxs[r].require_cuda_device()?.bind_current_ctx()?;
                 let sptr = full_inputs[r].buffer().raw_ptr() as *const c_void;
                 let rptr = out_shards[r].buffer().raw_ptr() as *mut c_void;
                 let stream = Self::raw_cuda_stream_from_exec(comm_streams[r].as_ref())?;
@@ -1184,10 +1201,12 @@ impl CollectiveBackend for NcclCollectiveBackend {
             .ok_or(ComputeError::InvalidArgument("unsupported DType for NCCL"))?;
         let nccl_op = op.to_nccl();
         CommStreamPool::handshake_compute_to_comm(ctxs, comm_streams)?;
+        // SAFETY: Each `tensors[r]` has `count` elements of `nccl_dt` on its bound CUDA device,
+        // and `comm_streams[r]` is ordered after compute via device-side event handshake.
         unsafe {
             let group = NcclGroupGuard::start(&self.api)?;
             for r in 0..w {
-                ctxs[r].cuda_device().unwrap().bind_current_ctx()?;
+                ctxs[r].require_cuda_device()?.bind_current_ctx()?;
                 let ptr = tensors[r].buffer().raw_ptr() as *mut c_void;
                 let stream = Self::raw_cuda_stream_from_exec(comm_streams[r].as_ref())?;
                 let rc = (self.api.nccl_all_reduce)(

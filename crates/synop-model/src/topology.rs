@@ -130,35 +130,42 @@ pub(crate) fn tensor_shape_i64(t: &DenseTensor) -> Vec<i64> {
 pub struct NetRole(NonZeroU16);
 
 impl NetRole {
-    pub const BACKBONE: Self = Self(NonZeroU16::new(1).unwrap());
-    pub const VISION_ENCODER: Self = Self(NonZeroU16::new(2).unwrap());
-    pub const AUDIO_ENCODER: Self = Self(NonZeroU16::new(3).unwrap());
-    pub const POINT_CLOUD_ENCODER: Self = Self(NonZeroU16::new(4).unwrap());
-    pub const MOLECULAR_ENCODER: Self = Self(NonZeroU16::new(5).unwrap());
-    pub const SPIKE_ENCODER: Self = Self(NonZeroU16::new(6).unwrap());
-    pub const PROJECTOR: Self = Self(NonZeroU16::new(7).unwrap());
-    pub const LM_HEAD: Self = Self(NonZeroU16::new(8).unwrap());
-    pub const DRAFT: Self = Self(NonZeroU16::new(9).unwrap());
-    pub const POLICY: Self = Self(NonZeroU16::new(10).unwrap());
-    pub const REF_POLICY: Self = Self(NonZeroU16::new(11).unwrap());
-    pub const CRITIC: Self = Self(NonZeroU16::new(12).unwrap());
-    pub const REWARD_HEAD: Self = Self(NonZeroU16::new(13).unwrap());
-    pub const VAE_ENCODER: Self = Self(NonZeroU16::new(14).unwrap());
-    pub const VAE_DECODER: Self = Self(NonZeroU16::new(15).unwrap());
-    pub const DIFFUSION_UNET: Self = Self(NonZeroU16::new(16).unwrap());
+    const fn const_new(raw: u16) -> Self {
+        match NonZeroU16::new(raw) {
+            Some(v) => Self(v),
+            None => Self(NonZeroU16::MIN),
+        }
+    }
+
+    pub const BACKBONE: Self = Self::const_new(1);
+    pub const VISION_ENCODER: Self = Self::const_new(2);
+    pub const AUDIO_ENCODER: Self = Self::const_new(3);
+    pub const POINT_CLOUD_ENCODER: Self = Self::const_new(4);
+    pub const MOLECULAR_ENCODER: Self = Self::const_new(5);
+    pub const SPIKE_ENCODER: Self = Self::const_new(6);
+    pub const PROJECTOR: Self = Self::const_new(7);
+    pub const LM_HEAD: Self = Self::const_new(8);
+    pub const DRAFT: Self = Self::const_new(9);
+    pub const POLICY: Self = Self::const_new(10);
+    pub const REF_POLICY: Self = Self::const_new(11);
+    pub const CRITIC: Self = Self::const_new(12);
+    pub const REWARD_HEAD: Self = Self::const_new(13);
+    pub const VAE_ENCODER: Self = Self::const_new(14);
+    pub const VAE_DECODER: Self = Self::const_new(15);
+    pub const DIFFUSION_UNET: Self = Self::const_new(16);
     // Universal HF (Language / Multilingual / Enc-Dec / Diffusion-Flow / World / Physical AI) roles:
-    pub const TEXT_ENCODER: Self = Self(NonZeroU16::new(17).unwrap());
-    pub const CROSS_ATTN_DECODER: Self = Self(NonZeroU16::new(18).unwrap());
-    pub const EMBEDDING: Self = Self(NonZeroU16::new(19).unwrap());
-    pub const DYNAMICS_MODEL: Self = Self(NonZeroU16::new(20).unwrap());
-    pub const WORLD_DECODER: Self = Self(NonZeroU16::new(21).unwrap());
-    pub const NOISE_PREDICTOR: Self = Self(NonZeroU16::new(22).unwrap());
-    pub const FLOW_VELOCITY_NET: Self = Self(NonZeroU16::new(23).unwrap());
-    pub const PROPRIO_ENCODER: Self = Self(NonZeroU16::new(24).unwrap());
-    pub const TACTILE_ENCODER: Self = Self(NonZeroU16::new(25).unwrap());
-    pub const ACTION_EXPERT: Self = Self(NonZeroU16::new(26).unwrap());
-    pub const ACTION_HEAD: Self = Self(NonZeroU16::new(27).unwrap());
-    pub const PHYSICS_OPERATOR: Self = Self(NonZeroU16::new(28).unwrap());
+    pub const TEXT_ENCODER: Self = Self::const_new(17);
+    pub const CROSS_ATTN_DECODER: Self = Self::const_new(18);
+    pub const EMBEDDING: Self = Self::const_new(19);
+    pub const DYNAMICS_MODEL: Self = Self::const_new(20);
+    pub const WORLD_DECODER: Self = Self::const_new(21);
+    pub const NOISE_PREDICTOR: Self = Self::const_new(22);
+    pub const FLOW_VELOCITY_NET: Self = Self::const_new(23);
+    pub const PROPRIO_ENCODER: Self = Self::const_new(24);
+    pub const TACTILE_ENCODER: Self = Self::const_new(25);
+    pub const ACTION_EXPERT: Self = Self::const_new(26);
+    pub const ACTION_HEAD: Self = Self::const_new(27);
+    pub const PHYSICS_OPERATOR: Self = Self::const_new(28);
     pub const CUSTOM_BASE: u16 = 0x8000;
 
     pub const fn new(raw: u16) -> Option<Self> {
@@ -922,7 +929,9 @@ impl ModelGraphBuilder {
                 return Err(ModelError::UnknownNetRole(e.dst));
             }
             adj.entry(e.src).or_default().push(e.dst);
-            *indegree.get_mut(&e.dst).unwrap() += 1;
+            if let Some(deg) = indegree.get_mut(&e.dst) {
+                *deg += 1;
+            }
         }
         let mut queue: VecDeque<NetRole> = indegree
             .iter()
@@ -933,10 +942,11 @@ impl ModelGraphBuilder {
             topo_order.push(u);
             if let Some(nexts) = adj.get(&u) {
                 for &v in nexts {
-                    let deg = indegree.get_mut(&v).unwrap();
-                    *deg -= 1;
-                    if *deg == 0 {
-                        queue.push_back(v);
+                    if let Some(deg) = indegree.get_mut(&v) {
+                        *deg -= 1;
+                        if *deg == 0 {
+                            queue.push_back(v);
+                        }
                     }
                 }
             }
@@ -1046,7 +1056,8 @@ impl ModelGraphBuilder {
         }
         let mut alias_members: BTreeMap<AliasGroupId, Box<[ParamPathId]>> = BTreeMap::new();
         for (gid_idx, (_, members)) in grouped.into_iter().enumerate() {
-            let gid = AliasGroupId::new((gid_idx + 1) as u32).unwrap();
+            let gid = AliasGroupId::new((gid_idx + 1) as u32)
+                .ok_or(ModelError::InvalidArgument("AliasGroupId overflow"))?;
             for (pos, &pid) in members.iter().enumerate() {
                 params[pid.dense_index()].alias_group = Some(gid);
                 params[pid.dense_index()].is_canonical_tie_owner = pos == 0;

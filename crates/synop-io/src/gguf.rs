@@ -111,16 +111,32 @@ impl<'a> BinReader<'a> {
         Ok(s)
     }
     fn u32(&mut self) -> IoResult<u32> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+        let arr: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| IoError::InvalidFormat("GGUF unexpected EOF reading u32".into()))?;
+        Ok(u32::from_le_bytes(arr))
     }
     fn i32(&mut self) -> IoResult<i32> {
-        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+        let arr: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| IoError::InvalidFormat("GGUF unexpected EOF reading i32".into()))?;
+        Ok(i32::from_le_bytes(arr))
     }
     fn u64(&mut self) -> IoResult<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        let arr: [u8; 8] = self
+            .take(8)?
+            .try_into()
+            .map_err(|_| IoError::InvalidFormat("GGUF unexpected EOF reading u64".into()))?;
+        Ok(u64::from_le_bytes(arr))
     }
     fn f32(&mut self) -> IoResult<f32> {
-        Ok(f32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+        let arr: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| IoError::InvalidFormat("GGUF unexpected EOF reading f32".into()))?;
+        Ok(f32::from_le_bytes(arr))
     }
     fn string(&mut self) -> IoResult<String> {
         let len = self.u64()? as usize;

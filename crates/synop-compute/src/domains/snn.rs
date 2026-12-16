@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! L1 Neuromorphic SNN Domain Ops (AELIF AdEx).
 
 #![allow(unused_imports)]
@@ -15,6 +17,7 @@ use super::cuda_src::{
     is_cuda_ctx, log_add_exp_f64, parallel_for_ctx, tensor_dims, to_i64_dims,
     AUDIO_VISION_3D_CUDA_SRC,
 };
+use super::{parallel_3_chunks_mut_ctx, parallel_4_slices_mut_ctx};
 
 // ============================================================================
 // 1. SNN AELIF (Adaptive Exponential LIF / AdEx, Brette & Gerstner 2005)
@@ -161,34 +164,32 @@ pub fn aelif_step(
     let mut w_next = vec![0.0f32; n];
     let mut v_pre_out = vec![0.0f32; n];
 
-    let sp_ptr = spikes.as_mut_ptr() as usize;
-    let vn_ptr = v_next.as_mut_ptr() as usize;
-    let wn_ptr = w_next.as_mut_ptr() as usize;
-    let vp_ptr = v_pre_out.as_mut_ptr() as usize;
-    parallel_for_ctx(ctx, n, 2048, |i0, i1| {
-        let sp = sp_ptr as *mut f32;
-        let vn = vn_ptr as *mut f32;
-        let wn = wn_ptr as *mut f32;
-        let vpo = vp_ptr as *mut f32;
-        for i in i0..i1 {
-            let v = vh[i];
-            let w = wh[i];
-            let exp_arg = ((v - params.v_thresh) / params.delta_t).clamp(-20.0, params.exp_clamp);
-            let exp_term = params.g_leak * params.delta_t * exp_arg.exp();
-            let dv = (-params.g_leak * (v - params.e_leak) + exp_term - w + xh[i]) / params.c_mem;
-            let vp = v + params.dt * dv;
-            let dw = (params.a_subthresh * (v - params.e_leak) - w) / params.tau_w;
-            let wp = w + params.dt * dw;
-            let spk = if vp >= params.v_peak { 1.0 } else { 0.0 };
-            // SAFETY: disjoint element indices `i in i0..i1`.
-            unsafe {
-                *vpo.add(i) = vp;
-                *sp.add(i) = spk;
-                *vn.add(i) = if spk > 0.5 { params.v_reset } else { vp };
-                *wn.add(i) = wp + spk * params.b_spike_adapt;
+    parallel_4_slices_mut_ctx(
+        ctx,
+        &mut spikes,
+        &mut v_next,
+        &mut w_next,
+        &mut v_pre_out,
+        2048,
+        |i0, sp, vn, wn, vpo| {
+            for rel in 0..sp.len() {
+                let i = i0 + rel;
+                let v = vh[i];
+                let w = wh[i];
+                let exp_arg = ((v - params.v_thresh) / params.delta_t).clamp(-20.0, params.exp_clamp);
+                let exp_term = params.g_leak * params.delta_t * exp_arg.exp();
+                let dv = (-params.g_leak * (v - params.e_leak) + exp_term - w + xh[i]) / params.c_mem;
+                let vp = v + params.dt * dv;
+                let dw = (params.a_subthresh * (v - params.e_leak) - w) / params.tau_w;
+                let wp = w + params.dt * dw;
+                let spk = if vp >= params.v_peak { 1.0 } else { 0.0 };
+                vpo[rel] = vp;
+                sp[rel] = spk;
+                vn[rel] = if spk > 0.5 { params.v_reset } else { vp };
+                wn[rel] = wp + spk * params.b_spike_adapt;
             }
-        }
-    });
+        },
+    );
 
     Ok((
         DenseTensor::from_f32_slice(ctx, &i64_d, &spikes)?,
@@ -285,14 +286,16 @@ pub fn aelif_step_bwd(
     let dt_over_c = params.dt / params.c_mem;
     let dt_over_tau = params.dt / params.tau_w;
 
-    let dc_ptr = d_curr.as_mut_ptr() as usize;
-    let dvp_ptr = d_vp.as_mut_ptr() as usize;
-    let dwp_ptr = d_wp.as_mut_ptr() as usize;
-    parallel_for_ctx(ctx, n, 2048, |i0, i1| {
-        let dc = dc_ptr as *mut f32;
-        let dvp = dvp_ptr as *mut f32;
-        let dwp = dwp_ptr as *mut f32;
-        for i in i0..i1 {
+    parallel_3_chunks_mut_ctx(
+        ctx,
+        &mut d_curr,
+        1,
+        &mut d_vp,
+        1,
+        &mut d_wp,
+        1,
+        2048,
+        |i, dc, dvp, dwp| {
             let v = vp_prev[i];
             let vp = vpre[i];
             let spk = if vp >= params.v_peak { 1.0f32 } else { 0.0f32 };
@@ -313,14 +316,11 @@ pub fn aelif_step_bwd(
             let dwpre_dv = dt_over_tau * params.a_subthresh;
             let dwpre_dw = 1.0 - dt_over_tau;
 
-            // SAFETY: disjoint element indices `i in i0..i1`.
-            unsafe {
-                *dc.add(i) = d_vpre * dt_over_c;
-                *dvp.add(i) = d_vpre * dvpre_dv + d_wpre * dwpre_dv;
-                *dwp.add(i) = d_vpre * dvpre_dw + d_wpre * dwpre_dw;
-            }
-        }
-    });
+            dc[0] = d_vpre * dt_over_c;
+            dvp[0] = d_vpre * dvpre_dv + d_wpre * dwpre_dv;
+            dwp[0] = d_vpre * dvpre_dw + d_wpre * dwpre_dw;
+        },
+    );
 
     Ok((
         DenseTensor::from_f32_slice(ctx, &i64_d, &d_curr)?,

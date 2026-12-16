@@ -9,7 +9,7 @@ use crate::core::checkpoint::{CheckpointMeta, CheckpointPort, CheckpointSnapshot
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::{StepSummary, TrainRunSummary};
 use crate::rl::advantage::{GrpoGroupNormalizer, RlooEstimator};
-use crate::rl::losses::{grpo_loss, KlEstimator};
+use crate::rl::losses::{ensure_finite_f64, ensure_finite_metrics, grpo_loss, KlEstimator};
 use crate::rl::space::{RolloutPrompt, SamplePayload};
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 
@@ -232,11 +232,14 @@ impl<P: PolicyBackend> GrpoTrainer<P> {
                 }
             }
 
-            last_grad_norm = self.policy.apply_step(
-                &samples,
-                &sample_grads,
-                self.config.train.learning_rate,
-                self.config.train.max_grad_norm,
+            last_grad_norm = ensure_finite_f64(
+                "GrpoTrainer::grad_norm",
+                self.policy.apply_step(
+                    &samples,
+                    &sample_grads,
+                    self.config.train.learning_rate,
+                    self.config.train.max_grad_norm,
+                )?,
             )?;
         }
 
@@ -261,6 +264,7 @@ impl<P: PolicyBackend> GrpoTrainer<P> {
         metrics.insert("grpo/clip_fraction", last_clip_frac);
         metrics.insert("grpo/reward_mean", reward_mean);
         metrics.insert("train/grad_norm", last_grad_norm);
+        ensure_finite_metrics("GrpoTrainer::train_step", &metrics)?;
 
         let action = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

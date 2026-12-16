@@ -4,6 +4,8 @@
 //! with FP32 / `MixedBf16` AMP training, `Safetensors` v1 checkpointing, and incremental decode
 //! (zero external crates).
 
+#![forbid(unsafe_code)]
+
 pub mod connections;
 pub mod data;
 pub mod diffusion_flow;

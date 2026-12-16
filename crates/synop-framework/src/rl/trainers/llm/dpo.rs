@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::{dpo_loss, kto_loss, orpo_loss, DpoLossKind};
+use crate::rl::losses::{dpo_loss, ensure_finite_metrics, kto_loss, orpo_loss, DpoLossKind};
 use crate::rl::space::{KtoSample, PreferencePair, RolloutSample, TokenRollout};
 use crate::rl::spi::{PolicyBackend, ReferencePolicy};
 
@@ -189,6 +189,7 @@ impl<P: PolicyBackend> DpoTrainer<P> {
         metrics.insert("dpo/chosen_reward", out.chosen_reward_mean);
         metrics.insert("dpo/rejected_reward", out.rejected_reward_mean);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("DpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,
@@ -266,6 +267,7 @@ impl<P: PolicyBackend> DpoTrainer<P> {
         let mut metrics = MetricMap::new();
         metrics.insert("kto/loss", loss);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("DpoTrainer::train_kto_step", &metrics)?;
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,
             metrics: &metrics,

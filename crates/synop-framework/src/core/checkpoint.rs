@@ -49,7 +49,7 @@ impl CheckpointPort for InMemoryCheckpointStore {
         let tag = snapshot.meta.tag.clone();
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(tag.clone(), snapshot.clone());
         Ok(tag)
     }
@@ -57,13 +57,13 @@ impl CheckpointPort for InMemoryCheckpointStore {
     fn load(&self, tag: &str) -> FrameworkResult<CheckpointSnapshot> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(tag)
             .cloned()
             .ok_or_else(|| FrameworkError::CheckpointError(format!("checkpoint '{tag}' not found")))
     }
 
     fn list_tags(&self) -> FrameworkResult<Vec<String>> {
-        Ok(self.inner.lock().unwrap().keys().cloned().collect())
+        Ok(self.inner.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect())
     }
 }

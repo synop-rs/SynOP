@@ -623,6 +623,54 @@ impl NvrtcCompiler {
         let c_name = CString::new(name).map_err(|_| CudaError::InvalidKernelBinary {
             detail: Box::from("NVRTC program name contains interior NUL"),
         })?;
+        let mk_opt = |s: String| -> Result<CString, CudaError> {
+            CString::new(s).map_err(|_| CudaError::InvalidKernelBinary {
+                detail: Box::from("NVRTC compile option contains interior NUL"),
+            })
+        };
+        let res = crate::core::NvrtcTargetResolver::resolve_for_nvrtc(
+            sm_arch,
+            self.nvrtc_major,
+            self.nvrtc_minor,
+        );
+        let profile = crate::core::GpuArchProfile::from_cuda_sm(
+            (res.resolved_sm / 10) as u16,
+            (res.resolved_sm % 10) as u16,
+        );
+        let arch_opt = mk_opt(res.arch_flag.to_string())?;
+        let fast_opt = mk_opt("--use_fast_math".to_owned())?;
+        let mut owned_defs = vec![
+            mk_opt(format!("-DSYNOP_SM_ARCH={}", res.resolved_sm))?,
+            mk_opt(format!("-DSYNOP_REQ_SM_ARCH={sm_arch}"))?,
+            mk_opt(format!(
+                "-DSYNOP_HAS_CP_ASYNC={}",
+                if profile.supports_cp_async { 1 } else { 0 }
+            ))?,
+            mk_opt(format!(
+                "-DSYNOP_HAS_TMA={}",
+                if profile.supports_tma && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))?,
+            mk_opt(format!(
+                "-DSYNOP_HAS_WGMMA={}",
+                if profile.supports_wgmma && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))?,
+            mk_opt(format!(
+                "-DSYNOP_HAS_TCGEN05_TMEM={}",
+                if profile.supports_tcgen05_tmem && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))?,
+            mk_opt(format!(
+                "-DSYNOP_HAS_SM120_MMA={}",
+                if profile.supports_sm120_block_scaled_mma && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))?,
+            mk_opt(format!(
+                "-DSYNOP_HAS_FP8_TC={}",
+                if profile.supports_fp8_tensorcore { 1 } else { 0 }
+            ))?,
+            mk_opt(format!(
+                "-DSYNOP_HAS_NVFP4_HW={}",
+                if profile.supports_nvfp4_hw && !res.clamped_by_toolkit { 1 } else { 0 }
+            ))?,
+        ];
         let mut prog: usize = 0;
         // SAFETY: valid CStrings; no headers passed.
         let rc = unsafe {
@@ -640,57 +688,6 @@ impl NvrtcCompiler {
                 detail: format!("nvrtcCreateProgram failed (rc={rc})").into_boxed_str(),
             });
         }
-
-        let res = crate::core::NvrtcTargetResolver::resolve_for_nvrtc(
-            sm_arch,
-            self.nvrtc_major,
-            self.nvrtc_minor,
-        );
-        let profile = crate::core::GpuArchProfile::from_cuda_sm(
-            (res.resolved_sm / 10) as u16,
-            (res.resolved_sm % 10) as u16,
-        );
-        let arch_opt = CString::new(res.arch_flag).unwrap();
-        let fast_opt = CString::new("--use_fast_math").unwrap();
-        let mut owned_defs = vec![
-            CString::new(format!("-DSYNOP_SM_ARCH={}", res.resolved_sm)).unwrap(),
-            CString::new(format!("-DSYNOP_REQ_SM_ARCH={sm_arch}")).unwrap(),
-            CString::new(format!(
-                "-DSYNOP_HAS_CP_ASYNC={}",
-                if profile.supports_cp_async { 1 } else { 0 }
-            ))
-            .unwrap(),
-            CString::new(format!(
-                "-DSYNOP_HAS_TMA={}",
-                if profile.supports_tma && !res.clamped_by_toolkit { 1 } else { 0 }
-            ))
-            .unwrap(),
-            CString::new(format!(
-                "-DSYNOP_HAS_WGMMA={}",
-                if profile.supports_wgmma && !res.clamped_by_toolkit { 1 } else { 0 }
-            ))
-            .unwrap(),
-            CString::new(format!(
-                "-DSYNOP_HAS_TCGEN05_TMEM={}",
-                if profile.supports_tcgen05_tmem && !res.clamped_by_toolkit { 1 } else { 0 }
-            ))
-            .unwrap(),
-            CString::new(format!(
-                "-DSYNOP_HAS_SM120_MMA={}",
-                if profile.supports_sm120_block_scaled_mma && !res.clamped_by_toolkit { 1 } else { 0 }
-            ))
-            .unwrap(),
-            CString::new(format!(
-                "-DSYNOP_HAS_FP8_TC={}",
-                if profile.supports_fp8_tensorcore { 1 } else { 0 }
-            ))
-            .unwrap(),
-            CString::new(format!(
-                "-DSYNOP_HAS_NVFP4_HW={}",
-                if profile.supports_nvfp4_hw && !res.clamped_by_toolkit { 1 } else { 0 }
-            ))
-            .unwrap(),
-        ];
         let mut opts: Vec<*const c_char> = Vec::with_capacity(2 + owned_defs.len());
         opts.push(arch_opt.as_ptr());
         opts.push(fast_opt.as_ptr());

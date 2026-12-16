@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! L1 3D & Neural Rendering Domain Ops (3DGS EWA/Rasterizer, Instant-NGP HashGrid, NeRF Volume Render).
 
 #![allow(unused_imports)]
@@ -14,6 +16,10 @@ use crate::tensor::{ComputeContext, ComputeError, ComputeResult, DenseTensor};
 use super::cuda_src::{
     is_cuda_ctx, log_add_exp_f64, parallel_for_ctx, parallel_for_range, tensor_dims, to_i64_dims,
     AUDIO_VISION_3D_CUDA_SRC,
+};
+use super::{
+    parallel_2_bands_mut_scoped, parallel_2_chunks_mut_ctx, parallel_4_chunks_mut_scoped,
+    parallel_chunks_mut_ctx,
 };
 
 // ============================================================================
@@ -61,6 +67,10 @@ pub struct ProjectedSplatSet {
 
 /// Projects 3D Gaussians `(means, log_scales, quats, sh_dc, opacity_logits)` to depth-sorted 2D splats
 /// using EWA perspective covariance projection `Sigma_2D = J W Sigma_3D W^T J^T + 0.3 I` and SH-0 RGB.
+///
+/// Non-finite depths or degenerate covariances are safely skipped, and depths are sorted with IEEE-754
+/// total order (`f32::total_cmp`) so NaN hazards cannot panic or violate strict weak ordering.
+/// Use [`try_gaussian_3d_project_splats`] to reject non-finite inputs with `Err(ComputeError::InvalidArgument)`.
 pub fn gaussian_3d_project_splats(
     means3d: &[f32],
     log_scales: &[f32],
@@ -69,6 +79,43 @@ pub fn gaussian_3d_project_splats(
     opacity_logits: &[f32],
     cam: &CameraIntrinsics,
 ) -> ProjectedSplatSet {
+    project_splats_inner(means3d, log_scales, quats_wxyz, sh_dc, opacity_logits, cam, false)
+        .expect("infallible splat projection never returns Err")
+}
+
+/// Fallible variant of [`gaussian_3d_project_splats`] that validates all projected depths and
+/// inputs are finite (returning `Err(ComputeError::InvalidArgument)` on `NaN`/`Inf`) before sorting
+/// with `f32::total_cmp`.
+pub fn try_gaussian_3d_project_splats(
+    means3d: &[f32],
+    log_scales: &[f32],
+    quats_wxyz: &[f32],
+    sh_dc: &[f32],
+    opacity_logits: &[f32],
+    cam: &CameraIntrinsics,
+) -> ComputeResult<ProjectedSplatSet> {
+    let n = opacity_logits.len();
+    if means3d.len() != n * 3
+        || log_scales.len() != n * 3
+        || quats_wxyz.len() != n * 4
+        || sh_dc.len() != n * 3
+    {
+        return Err(ComputeError::InvalidArgument(
+            "gaussian_3d_project_splats: input slice length mismatch",
+        ));
+    }
+    project_splats_inner(means3d, log_scales, quats_wxyz, sh_dc, opacity_logits, cam, true)
+}
+
+fn project_splats_inner(
+    means3d: &[f32],
+    log_scales: &[f32],
+    quats_wxyz: &[f32],
+    sh_dc: &[f32],
+    opacity_logits: &[f32],
+    cam: &CameraIntrinsics,
+    strict_finite: bool,
+) -> ComputeResult<ProjectedSplatSet> {
     let n = opacity_logits.len();
     const SH_C0: f32 = 0.282_094_8;
     let mut items: Vec<(f32, usize, [f32; 2], [f32; 3], [f32; 3], f32)> = Vec::with_capacity(n);
@@ -79,6 +126,14 @@ pub fn gaussian_3d_project_splats(
         let tx = r[0] * px + r[1] * py + r[2] * pz + cam.view_t[0];
         let ty = r[3] * px + r[4] * py + r[5] * pz + cam.view_t[1];
         let tz = r[6] * px + r[7] * py + r[8] * pz + cam.view_t[2];
+        if !tz.is_finite() {
+            if strict_finite {
+                return Err(ComputeError::InvalidArgument(
+                    "gaussian_3d_project_splats: non-finite projected depth",
+                ));
+            }
+            continue;
+        }
         if tz <= 0.1 {
             continue;
         }
@@ -134,6 +189,14 @@ pub fn gaussian_3d_project_splats(
         let cov_b = ts[0][0] * t23[1][0] + ts[0][1] * t23[1][1] + ts[0][2] * t23[1][2];
         let cov_c = ts[1][0] * t23[1][0] + ts[1][1] * t23[1][1] + ts[1][2] * t23[1][2] + 0.3;
         let det = cov_a * cov_c - cov_b * cov_b;
+        if !det.is_finite() {
+            if strict_finite {
+                return Err(ComputeError::InvalidArgument(
+                    "gaussian_3d_project_splats: non-finite 2D covariance determinant",
+                ));
+            }
+            continue;
+        }
         if det <= 1e-8 {
             continue;
         }
@@ -148,10 +211,18 @@ pub fn gaussian_3d_project_splats(
             (sh_dc[i * 3 + 2] * SH_C0 + 0.5).clamp(0.0, 1.0),
         ];
         let op = 1.0 / (1.0 + (-opacity_logits[i]).exp());
+        if !u.is_finite() || !v.is_finite() || !op.is_finite() {
+            if strict_finite {
+                return Err(ComputeError::InvalidArgument(
+                    "gaussian_3d_project_splats: non-finite projected screen coordinate or opacity",
+                ));
+            }
+            continue;
+        }
         items.push((tz, i, [u, v], conic, rgb, op));
     }
 
-    items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let k = items.len();
     let mut indices = Vec::with_capacity(k);
@@ -168,14 +239,14 @@ pub fn gaussian_3d_project_splats(
         opacities.push(op);
         depths.push(z);
     }
-    ProjectedSplatSet {
+    Ok(ProjectedSplatSet {
         indices,
         means2d,
         conics,
         colors,
         opacities,
         depths,
-    }
+    })
 }
 
 /// 3DGS front-to-back alpha-compositing rasterizer forward (`[H, W, 3]` image + `[H, W]` transmittance).
@@ -233,49 +304,39 @@ pub fn gaussian_splat_rasterize_fwd(
     let mut img = vec![0.0f32; height * width * 3];
     let mut trans = vec![1.0f32; height * width];
 
-    let img_ptr = img.as_mut_ptr() as usize;
-    let tr_ptr = trans.as_mut_ptr() as usize;
-    parallel_for_ctx(ctx, height, 4, |y0, y1| {
-        let im = img_ptr as *mut f32;
-        let tr = tr_ptr as *mut f32;
-        for py in y0..y1 {
-            let fy = (py as f32) + 0.5;
-            for px in 0..width {
-                let fx = (px as f32) + 0.5;
-                let mut t_rem = 1.0f32;
-                let mut acc = [0.0f32; 3];
-                for i in 0..num_splats {
-                    let dx = fx - m2[i * 2];
-                    let dy = fy - m2[i * 2 + 1];
-                    let a = cn[i * 3];
-                    let b = cn[i * 3 + 1];
-                    let c = cn[i * 3 + 2];
-                    let power = -0.5 * (a * dx * dx + 2.0 * b * dx * dy + c * dy * dy);
-                    if power > 0.0 || power < -20.0 {
-                        continue;
-                    }
-                    let alpha = (op[i] * power.exp()).min(0.99);
-                    if alpha < (1.0 / 255.0) {
-                        continue;
-                    }
-                    let w = t_rem * alpha;
-                    acc[0] += w * col[i * 3];
-                    acc[1] += w * col[i * 3 + 1];
-                    acc[2] += w * col[i * 3 + 2];
-                    t_rem *= 1.0 - alpha;
-                    if t_rem < 1e-4 {
-                        break;
-                    }
+    parallel_2_chunks_mut_ctx(ctx, &mut img, width * 3, &mut trans, width, 4, |py, im_row, tr_row| {
+        let fy = (py as f32) + 0.5;
+        for px in 0..width {
+            let fx = (px as f32) + 0.5;
+            let mut t_rem = 1.0f32;
+            let mut acc = [0.0f32; 3];
+            for i in 0..num_splats {
+                let dx = fx - m2[i * 2];
+                let dy = fy - m2[i * 2 + 1];
+                let a = cn[i * 3];
+                let b = cn[i * 3 + 1];
+                let c = cn[i * 3 + 2];
+                let power = -0.5 * (a * dx * dx + 2.0 * b * dx * dy + c * dy * dy);
+                if power > 0.0 || power < -20.0 {
+                    continue;
                 }
-                let pid = py * width + px;
-                // SAFETY: disjoint pixel rows `py in y0..y1`.
-                unsafe {
-                    *im.add(pid * 3) = acc[0] + t_rem * bg_rgb[0];
-                    *im.add(pid * 3 + 1) = acc[1] + t_rem * bg_rgb[1];
-                    *im.add(pid * 3 + 2) = acc[2] + t_rem * bg_rgb[2];
-                    *tr.add(pid) = t_rem;
+                let alpha = (op[i] * power.exp()).min(0.99);
+                if alpha < (1.0 / 255.0) {
+                    continue;
+                }
+                let w = t_rem * alpha;
+                acc[0] += w * col[i * 3];
+                acc[1] += w * col[i * 3 + 1];
+                acc[2] += w * col[i * 3 + 2];
+                t_rem *= 1.0 - alpha;
+                if t_rem < 1e-4 {
+                    break;
                 }
             }
+            im_row[px * 3] = acc[0] + t_rem * bg_rgb[0];
+            im_row[px * 3 + 1] = acc[1] + t_rem * bg_rgb[1];
+            im_row[px * 3 + 2] = acc[2] + t_rem * bg_rgb[2];
+            tr_row[px] = t_rem;
         }
     });
     Ok((
@@ -538,37 +599,30 @@ pub fn hash_grid_encode_fwd(
 
     let ch = coords.to_vec::<f32>(ctx)?;
     let th = table.to_vec::<f32>(ctx)?;
-    let mut out = vec![0.0f32; n_pts * cfg.out_dim()];
-    let out_ptr = out.as_mut_ptr() as usize;
+    let out_dim = cfg.out_dim();
+    let mut out = vec![0.0f32; n_pts * out_dim];
 
-    parallel_for_ctx(ctx, n_pts, 64, |pt0, pt1| {
-        let dst = out_ptr as *mut f32;
-        for pt in pt0..pt1 {
-            let cx = ch[pt * 3].clamp(0.0, 1.0);
-            let cy = ch[pt * 3 + 1].clamp(0.0, 1.0);
-            let cz = ch[pt * 3 + 2].clamp(0.0, 1.0);
-            for (lvl, &res_u) in ress.iter().enumerate() {
-                let res = res_u as f32;
-                let (sx, sy, sz) = (cx * res, cy * res, cz * res);
-                let (x0, y0, z0) = (sx.floor() as u32, sy.floor() as u32, sz.floor() as u32);
-                let (tx, ty, tz) = (sx - x0 as f32, sy - y0 as f32, sz - z0 as f32);
-                let lvl_base = lvl * cfg.table_size * cfg.feat_dim;
-                let out_base = (pt * cfg.num_levels + lvl) * cfg.feat_dim;
-                for dz in 0..2u32 {
-                    let wz = if dz == 1 { tz } else { 1.0 - tz };
-                    for dy in 0..2u32 {
-                        let wy = if dy == 1 { ty } else { 1.0 - ty };
-                        for dx in 0..2u32 {
-                            let wx = if dx == 1 { tx } else { 1.0 - tx };
-                            let w = wx * wy * wz;
-                            let slot = ngp_spatial_hash(x0 + dx, y0 + dy, z0 + dz, cfg.table_size);
-                            for f in 0..cfg.feat_dim {
-                                // SAFETY: disjoint point ranges `pt in pt0..pt1`.
-                                unsafe {
-                                    *dst.add(out_base + f) +=
-                                        w * th[lvl_base + slot * cfg.feat_dim + f];
-                                }
-                            }
+    parallel_chunks_mut_ctx(ctx, &mut out, out_dim, 64, |pt, dst_pt| {
+        let cx = ch[pt * 3].clamp(0.0, 1.0);
+        let cy = ch[pt * 3 + 1].clamp(0.0, 1.0);
+        let cz = ch[pt * 3 + 2].clamp(0.0, 1.0);
+        for (lvl, &res_u) in ress.iter().enumerate() {
+            let res = res_u as f32;
+            let (sx, sy, sz) = (cx * res, cy * res, cz * res);
+            let (x0, y0, z0) = (sx.floor() as u32, sy.floor() as u32, sz.floor() as u32);
+            let (tx, ty, tz) = (sx - x0 as f32, sy - y0 as f32, sz - z0 as f32);
+            let lvl_base = lvl * cfg.table_size * cfg.feat_dim;
+            let dst_lvl = &mut dst_pt[lvl * cfg.feat_dim..(lvl + 1) * cfg.feat_dim];
+            for dz in 0..2u32 {
+                let wz = if dz == 1 { tz } else { 1.0 - tz };
+                for dy in 0..2u32 {
+                    let wy = if dy == 1 { ty } else { 1.0 - ty };
+                    for dx in 0..2u32 {
+                        let wx = if dx == 1 { tx } else { 1.0 - tx };
+                        let w = wx * wy * wz;
+                        let slot = ngp_spatial_hash(x0 + dx, y0 + dy, z0 + dz, cfg.table_size);
+                        for f in 0..cfg.feat_dim {
+                            dst_lvl[f] += w * th[lvl_base + slot * cfg.feat_dim + f];
                         }
                     }
                 }
@@ -626,38 +680,31 @@ pub fn hash_grid_encode_bwd(
 
     let ch = coords.to_vec::<f32>(ctx)?;
     let doh = d_out.to_vec::<f32>(ctx)?;
-    let mut d_table = vec![0.0f32; cfg.num_levels * cfg.table_size * cfg.feat_dim];
-    let dt_ptr = d_table.as_mut_ptr() as usize;
+    let lvl_stride = cfg.table_size * cfg.feat_dim;
+    let mut d_table = vec![0.0f32; cfg.num_levels * lvl_stride];
 
     // Parallelize across levels: each level owns a completely disjoint slice of `d_table` (lock-free!).
-    parallel_for_ctx(ctx, cfg.num_levels, 1, |l0, l1| {
-        let dt = dt_ptr as *mut f32;
-        for lvl in l0..l1 {
-            let res = ress[lvl] as f32;
-            let lvl_base = lvl * cfg.table_size * cfg.feat_dim;
-            for pt in 0..n_pts {
-                let cx = ch[pt * 3].clamp(0.0, 1.0);
-                let cy = ch[pt * 3 + 1].clamp(0.0, 1.0);
-                let cz = ch[pt * 3 + 2].clamp(0.0, 1.0);
-                let (sx, sy, sz) = (cx * res, cy * res, cz * res);
-                let (x0, y0, z0) = (sx.floor() as u32, sy.floor() as u32, sz.floor() as u32);
-                let (tx, ty, tz) = (sx - x0 as f32, sy - y0 as f32, sz - z0 as f32);
-                let out_base = (pt * cfg.num_levels + lvl) * cfg.feat_dim;
-                for dz in 0..2u32 {
-                    let wz = if dz == 1 { tz } else { 1.0 - tz };
-                    for dy in 0..2u32 {
-                        let wy = if dy == 1 { ty } else { 1.0 - ty };
-                        for dx in 0..2u32 {
-                            let wx = if dx == 1 { tx } else { 1.0 - tx };
-                            let w = wx * wy * wz;
-                            let slot = ngp_spatial_hash(x0 + dx, y0 + dy, z0 + dz, cfg.table_size);
-                            for f in 0..cfg.feat_dim {
-                                // SAFETY: disjoint level slices `lvl in l0..l1`.
-                                unsafe {
-                                    *dt.add(lvl_base + slot * cfg.feat_dim + f) +=
-                                        w * doh[out_base + f];
-                                }
-                            }
+    parallel_chunks_mut_ctx(ctx, &mut d_table, lvl_stride, 1, |lvl, dt_lvl| {
+        let res = ress[lvl] as f32;
+        for pt in 0..n_pts {
+            let cx = ch[pt * 3].clamp(0.0, 1.0);
+            let cy = ch[pt * 3 + 1].clamp(0.0, 1.0);
+            let cz = ch[pt * 3 + 2].clamp(0.0, 1.0);
+            let (sx, sy, sz) = (cx * res, cy * res, cz * res);
+            let (x0, y0, z0) = (sx.floor() as u32, sy.floor() as u32, sz.floor() as u32);
+            let (tx, ty, tz) = (sx - x0 as f32, sy - y0 as f32, sz - z0 as f32);
+            let out_base = (pt * cfg.num_levels + lvl) * cfg.feat_dim;
+            for dz in 0..2u32 {
+                let wz = if dz == 1 { tz } else { 1.0 - tz };
+                for dy in 0..2u32 {
+                    let wy = if dy == 1 { ty } else { 1.0 - ty };
+                    for dx in 0..2u32 {
+                        let wx = if dx == 1 { tx } else { 1.0 - tx };
+                        let w = wx * wy * wz;
+                        let slot = ngp_spatial_hash(x0 + dx, y0 + dy, z0 + dz, cfg.table_size);
+                        let slot_base = slot * cfg.feat_dim;
+                        for f in 0..cfg.feat_dim {
+                            dt_lvl[slot_base + f] += w * doh[out_base + f];
                         }
                     }
                 }
@@ -812,16 +859,24 @@ pub fn nerf_volume_render_fwd(
     let mut acc_out = vec![0.0f32; n_rays];
     let mut weights = vec![0.0f32; n_rays * n_samples];
 
-    let rgb_ptr = rgb_out.as_mut_ptr() as usize;
-    let dep_ptr = depth_out.as_mut_ptr() as usize;
-    let acc_ptr = acc_out.as_mut_ptr() as usize;
-    let w_ptr = weights.as_mut_ptr() as usize;
-    parallel_for_range(n_rays, 32, |r0, r1| {
-        let ro = rgb_ptr as *mut f32;
-        let do_ = dep_ptr as *mut f32;
-        let ao = acc_ptr as *mut f32;
-        let wo = w_ptr as *mut f32;
-        for r in r0..r1 {
+    if n_samples == 0 {
+        for rgb in rgb_out.chunks_exact_mut(3) {
+            rgb.copy_from_slice(&bg_rgb);
+        }
+        return (rgb_out, depth_out, acc_out, weights);
+    }
+
+    parallel_4_chunks_mut_scoped(
+        &mut rgb_out,
+        3,
+        &mut depth_out,
+        1,
+        &mut acc_out,
+        1,
+        &mut weights,
+        n_samples,
+        32,
+        |r, ro, do_, ao, wo| {
             let mut t_rem = 1.0f32;
             let mut c_acc = [0.0f32; 3];
             let mut d_acc = 0.0f32;
@@ -830,10 +885,7 @@ pub fn nerf_volume_render_fwd(
                 let idx = r * n_samples + s;
                 let alpha = 1.0 - (-sigmas[idx].max(0.0) * deltas[idx].max(0.0)).exp();
                 let w = t_rem * alpha;
-                // SAFETY: disjoint ray ranges `r in r0..r1`.
-                unsafe {
-                    *wo.add(idx) = w;
-                }
+                wo[s] = w;
                 c_acc[0] += w * rgbs[idx * 3];
                 c_acc[1] += w * rgbs[idx * 3 + 1];
                 c_acc[2] += w * rgbs[idx * 3 + 2];
@@ -841,15 +893,13 @@ pub fn nerf_volume_render_fwd(
                 w_acc += w;
                 t_rem *= 1.0 - alpha;
             }
-            unsafe {
-                *ro.add(r * 3) = c_acc[0] + t_rem * bg_rgb[0];
-                *ro.add(r * 3 + 1) = c_acc[1] + t_rem * bg_rgb[1];
-                *ro.add(r * 3 + 2) = c_acc[2] + t_rem * bg_rgb[2];
-                *do_.add(r) = d_acc;
-                *ao.add(r) = w_acc;
-            }
-        }
-    });
+            ro[0] = c_acc[0] + t_rem * bg_rgb[0];
+            ro[1] = c_acc[1] + t_rem * bg_rgb[1];
+            ro[2] = c_acc[2] + t_rem * bg_rgb[2];
+            do_[0] = d_acc;
+            ao[0] = w_acc;
+        },
+    );
     (rgb_out, depth_out, acc_out, weights)
 }
 
@@ -866,51 +916,57 @@ pub fn nerf_volume_render_bwd(
 ) -> (Vec<f32>, Vec<f32>) {
     let mut d_sig = vec![0.0f32; n_rays * n_samples];
     let mut d_col = vec![0.0f32; n_rays * n_samples * 3];
+    if n_samples == 0 {
+        return (d_sig, d_col);
+    }
 
-    let ds_ptr = d_sig.as_mut_ptr() as usize;
-    let dc_ptr = d_col.as_mut_ptr() as usize;
-    parallel_for_range(n_rays, 32, |r0, r1| {
-        let ds = ds_ptr as *mut f32;
-        let dc = dc_ptr as *mut f32;
-        let mut t_arr = vec![0.0f32; n_samples];
-        let mut a_arr = vec![0.0f32; n_samples];
-        for r in r0..r1 {
-            let dl = [d_rgb[r * 3], d_rgb[r * 3 + 1], d_rgb[r * 3 + 2]];
-            let mut t_rem = 1.0f32;
-            for s in 0..n_samples {
-                let idx = r * n_samples + s;
-                let alpha = 1.0 - (-sigmas[idx].max(0.0) * deltas[idx].max(0.0)).exp();
-                t_arr[s] = t_rem;
-                a_arr[s] = alpha;
-                t_rem *= 1.0 - alpha;
-            }
-            let mut c_suffix = bg_rgb;
-            for s in (0..n_samples).rev() {
-                let idx = r * n_samples + s;
-                let alpha = a_arr[s];
-                let t_i = t_arr[s];
-                let w = t_i * alpha;
-                // SAFETY: disjoint ray ranges `r in r0..r1`.
-                unsafe {
-                    *dc.add(idx * 3) = dl[0] * w;
-                    *dc.add(idx * 3 + 1) = dl[1] * w;
-                    *dc.add(idx * 3 + 2) = dl[2] * w;
+    parallel_2_bands_mut_scoped(
+        &mut d_sig,
+        n_samples,
+        &mut d_col,
+        n_samples * 3,
+        32,
+        |r0, ds_band, dc_band| {
+            let mut t_arr = vec![0.0f32; n_samples];
+            let mut a_arr = vec![0.0f32; n_samples];
+            for (rel, (ds_ray, dc_ray)) in ds_band
+                .chunks_exact_mut(n_samples)
+                .zip(dc_band.chunks_exact_mut(n_samples * 3))
+                .enumerate()
+            {
+                let r = r0 + rel;
+                let dl = [d_rgb[r * 3], d_rgb[r * 3 + 1], d_rgb[r * 3 + 2]];
+                let mut t_rem = 1.0f32;
+                for s in 0..n_samples {
+                    let idx = r * n_samples + s;
+                    let alpha = 1.0 - (-sigmas[idx].max(0.0) * deltas[idx].max(0.0)).exp();
+                    t_arr[s] = t_rem;
+                    a_arr[s] = alpha;
+                    t_rem *= 1.0 - alpha;
                 }
-                let d_alpha = t_i
-                    * (dl[0] * (rgbs[idx * 3] - c_suffix[0])
-                        + dl[1] * (rgbs[idx * 3 + 1] - c_suffix[1])
-                        + dl[2] * (rgbs[idx * 3 + 2] - c_suffix[2]));
-                if sigmas[idx] > 0.0 {
-                    unsafe {
-                        *ds.add(idx) = d_alpha * (1.0 - alpha) * deltas[idx].max(0.0);
+                let mut c_suffix = bg_rgb;
+                for s in (0..n_samples).rev() {
+                    let idx = r * n_samples + s;
+                    let alpha = a_arr[s];
+                    let t_i = t_arr[s];
+                    let w = t_i * alpha;
+                    dc_ray[s * 3] = dl[0] * w;
+                    dc_ray[s * 3 + 1] = dl[1] * w;
+                    dc_ray[s * 3 + 2] = dl[2] * w;
+                    let d_alpha = t_i
+                        * (dl[0] * (rgbs[idx * 3] - c_suffix[0])
+                            + dl[1] * (rgbs[idx * 3 + 1] - c_suffix[1])
+                            + dl[2] * (rgbs[idx * 3 + 2] - c_suffix[2]));
+                    if sigmas[idx] > 0.0 {
+                        ds_ray[s] = d_alpha * (1.0 - alpha) * deltas[idx].max(0.0);
                     }
+                    c_suffix[0] = alpha * rgbs[idx * 3] + (1.0 - alpha) * c_suffix[0];
+                    c_suffix[1] = alpha * rgbs[idx * 3 + 1] + (1.0 - alpha) * c_suffix[1];
+                    c_suffix[2] = alpha * rgbs[idx * 3 + 2] + (1.0 - alpha) * c_suffix[2];
                 }
-                c_suffix[0] = alpha * rgbs[idx * 3] + (1.0 - alpha) * c_suffix[0];
-                c_suffix[1] = alpha * rgbs[idx * 3 + 1] + (1.0 - alpha) * c_suffix[1];
-                c_suffix[2] = alpha * rgbs[idx * 3 + 2] + (1.0 - alpha) * c_suffix[2];
             }
-        }
-    });
+        },
+    );
     (d_sig, d_col)
 }
 

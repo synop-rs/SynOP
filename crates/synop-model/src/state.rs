@@ -41,7 +41,7 @@ impl StateSlotId {
 pub struct StateBranchId(NonZeroU64);
 
 impl StateBranchId {
-    pub const ROOT: Self = Self(NonZeroU64::new(1).unwrap());
+    pub const ROOT: Self = Self(NonZeroU64::MIN);
     pub const fn new(raw: u64) -> Option<Self> {
         match NonZeroU64::new(raw) {
             Some(v) => Some(Self(v)),

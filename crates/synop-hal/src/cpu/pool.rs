@@ -20,19 +20,31 @@ impl<T> WorkStealingDeque<T> {
     }
 
     pub fn push_local(&self, item: T) {
-        self.inner.lock().expect("deque poisoned").push_back(item);
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(item);
     }
 
     pub fn pop_local(&self) -> Option<T> {
-        self.inner.lock().expect("deque poisoned").pop_back()
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_back()
     }
 
     pub fn steal(&self) -> Option<T> {
-        self.inner.lock().expect("deque poisoned").pop_front()
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
     }
 
     pub fn len(&self) -> usize {
-        self.inner.lock().expect("deque poisoned").len()
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -137,13 +149,13 @@ impl CpuWorkStealingPool {
                         if found {
                             continue;
                         }
-                        let mut g = sh.epoch.lock().expect("pool epoch poisoned");
+                        let mut g = sh.epoch.lock().unwrap_or_else(|e| e.into_inner());
                         sh.sleeping_workers.fetch_add(1, Ordering::SeqCst);
                         while *g == seen_epoch
                             && sh.active_tasks.load(Ordering::SeqCst) == 0
                             && !sh.shutdown.load(Ordering::SeqCst)
                         {
-                            g = sh.wake_cv.wait(g).expect("pool cv poisoned");
+                            g = sh.wake_cv.wait(g).unwrap_or_else(|e| e.into_inner());
                         }
                         sh.sleeping_workers.fetch_sub(1, Ordering::SeqCst);
                         seen_epoch = *g;
@@ -187,7 +199,10 @@ impl CpuWorkStealingPool {
             return;
         }
 
-        let _guard = self.dispatch_lock.lock().expect("dispatch_lock poisoned");
+        let _guard = self
+            .dispatch_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         // Split into up to `2 * n_threads` chunks for fine work-stealing load balance.
         let max_chunks = (n_threads * 2).min(total.div_ceil(eff_grain));
@@ -227,7 +242,7 @@ impl CpuWorkStealingPool {
             .fetch_add(num_chunks, Ordering::SeqCst);
 
         if self.shared.sleeping_workers.load(Ordering::SeqCst) > 0 {
-            let mut ep = self.shared.epoch.lock().expect("epoch poisoned");
+            let mut ep = self.shared.epoch.lock().unwrap_or_else(|e| e.into_inner());
             *ep = ep.wrapping_add(1);
             self.shared.wake_cv.notify_all();
         }
@@ -235,6 +250,7 @@ impl CpuWorkStealingPool {
         // Caller participates as worker 0 until all chunks complete.
         while remaining.load(Ordering::Acquire) > 0 {
             if let Some(task) = self.shared.try_fetch(0) {
+                // SAFETY: `parallel_for` keeps `f` and `remaining` alive until `remaining == 0`.
                 unsafe {
                     (task.fn_ptr)(task.env_ptr, task.start, task.end);
                     (*task.done_counter).fetch_sub(1, Ordering::Release);
@@ -245,13 +261,204 @@ impl CpuWorkStealingPool {
             }
         }
     }
+
+    /// Safe parallel element-range mutation over `data`: invokes `f(start_idx, subslice)` on
+    /// strictly disjoint mutable sub-slices, completely eliminating caller-side `unsafe` pointers.
+    pub fn parallel_for_slice_mut<T: Send, F>(&self, data: &mut [T], grain: usize, f: F)
+    where
+        F: Fn(usize, &mut [T]) + Sync,
+    {
+        let total = data.len();
+        if total == 0 {
+            return;
+        }
+        let base_addr = data.as_mut_ptr() as usize;
+        self.parallel_for(total, grain, move |s, e| {
+            // SAFETY: `parallel_for` partitions `[0, total)` into strictly disjoint half-open
+            // ranges `[s, e)` and joins all worker threads before returning `&mut [T]` to caller.
+            // `T: Send` guarantees transferring unique mutable access across threads is sound.
+            let sub = unsafe { core::slice::from_raw_parts_mut((base_addr as *mut T).add(s), e - s) };
+            f(s, sub);
+        });
+    }
+
+    /// Safe parallel chunked mutation over `data` where each logical item occupies `chunk_len`
+    /// elements: invokes `f(chunk_idx, chunk_slice)` for each disjoint chunk.
+    pub fn parallel_for_chunks_mut<T: Send, F>(
+        &self,
+        data: &mut [T],
+        chunk_len: usize,
+        grain_chunks: usize,
+        f: F,
+    ) where
+        F: Fn(usize, &mut [T]) + Sync,
+    {
+        if chunk_len == 0 || data.is_empty() {
+            return;
+        }
+        let n_chunks = data.len() / chunk_len;
+        if n_chunks == 0 {
+            return;
+        }
+        let base_addr = data.as_mut_ptr() as usize;
+        self.parallel_for(n_chunks, grain_chunks, move |c0, c1| {
+            // SAFETY: `[c0, c1)` ranges are strictly disjoint across workers and bounded by
+            // `n_chunks * chunk_len <= data.len()`; all threads join before `data` is accessible.
+            let span = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (base_addr as *mut T).add(c0 * chunk_len),
+                    (c1 - c0) * chunk_len,
+                )
+            };
+            for (rel, chunk) in span.chunks_exact_mut(chunk_len).enumerate() {
+                f(c0 + rel, chunk);
+            }
+        });
+    }
+
+    /// Safe parallel chunked mutation over two independent mutable slices (`a` and `b`) that
+    /// share the same logical item count `n_chunks`.
+    pub fn parallel_for_2_chunks_mut<T: Send, U: Send, F>(
+        &self,
+        a: &mut [T],
+        chunk_a: usize,
+        b: &mut [U],
+        chunk_b: usize,
+        grain_chunks: usize,
+        f: F,
+    ) where
+        F: Fn(usize, &mut [T], &mut [U]) + Sync,
+    {
+        if chunk_a == 0 || chunk_b == 0 {
+            return;
+        }
+        let n_chunks = (a.len() / chunk_a).min(b.len() / chunk_b);
+        if n_chunks == 0 {
+            return;
+        }
+        let base_a = a.as_mut_ptr() as usize;
+        let base_b = b.as_mut_ptr() as usize;
+        self.parallel_for(n_chunks, grain_chunks, move |c0, c1| {
+            // SAFETY: `a` and `b` are distinct `&mut` borrows passed into this call (no aliasing
+            // between `a` and `b`), and `[c0, c1)` partitions are strictly disjoint across workers.
+            let span_a = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (base_a as *mut T).add(c0 * chunk_a),
+                    (c1 - c0) * chunk_a,
+                )
+            };
+            // SAFETY: `b` is a distinct `&mut` borrow from `a` and `[c0, c1)` partitions are disjoint across workers.
+            let span_b = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (base_b as *mut U).add(c0 * chunk_b),
+                    (c1 - c0) * chunk_b,
+                )
+            };
+            for (rel, (ca, cb)) in span_a
+                .chunks_exact_mut(chunk_a)
+                .zip(span_b.chunks_exact_mut(chunk_b))
+                .enumerate()
+            {
+                f(c0 + rel, ca, cb);
+            }
+        });
+    }
+
+    /// Safe parallel chunked mutation over one required mutable slice `a` and one optional
+    /// mutable slice `b`, physically eliminating `None => 0usize` NULL pointer sentinels.
+    pub fn parallel_for_opt_2_chunks_mut<T: Send, U: Send, F>(
+        &self,
+        a: &mut [T],
+        chunk_a: usize,
+        b: Option<&mut [U]>,
+        chunk_b: usize,
+        grain_chunks: usize,
+        f: F,
+    ) where
+        F: Fn(usize, &mut [T], Option<&mut [U]>) + Sync,
+    {
+        match b {
+            Some(bs) => self.parallel_for_2_chunks_mut(
+                a,
+                chunk_a,
+                bs,
+                chunk_b,
+                grain_chunks,
+                |idx, ca, cb| f(idx, ca, Some(cb)),
+            ),
+            None => self.parallel_for_chunks_mut(a, chunk_a, grain_chunks, |idx, ca| {
+                f(idx, ca, None);
+            }),
+        }
+    }
+
+    /// Safe parallel chunked mutation over three independent mutable slices (`a`, `b`, `c`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn parallel_for_3_chunks_mut<T: Send, U: Send, V: Send, F>(
+        &self,
+        a: &mut [T],
+        chunk_a: usize,
+        b: &mut [U],
+        chunk_b: usize,
+        c: &mut [V],
+        chunk_c: usize,
+        grain_chunks: usize,
+        f: F,
+    ) where
+        F: Fn(usize, &mut [T], &mut [U], &mut [V]) + Sync,
+    {
+        if chunk_a == 0 || chunk_b == 0 || chunk_c == 0 {
+            return;
+        }
+        let n_chunks = (a.len() / chunk_a)
+            .min(b.len() / chunk_b)
+            .min(c.len() / chunk_c);
+        if n_chunks == 0 {
+            return;
+        }
+        let base_a = a.as_mut_ptr() as usize;
+        let base_b = b.as_mut_ptr() as usize;
+        let base_c = c.as_mut_ptr() as usize;
+        self.parallel_for(n_chunks, grain_chunks, move |c0, c1| {
+            // SAFETY: `a`, `b`, `c` are distinct `&mut` borrows and `[c0, c1)` partitions are
+            // strictly disjoint across workers; all threads join before returning.
+            let span_a = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (base_a as *mut T).add(c0 * chunk_a),
+                    (c1 - c0) * chunk_a,
+                )
+            };
+            // SAFETY: `b` is disjoint from `a`/`c` and `[c0, c1)` partitions are disjoint across workers.
+            let span_b = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (base_b as *mut U).add(c0 * chunk_b),
+                    (c1 - c0) * chunk_b,
+                )
+            };
+            // SAFETY: `c` is disjoint from `a`/`b` and `[c0, c1)` partitions are disjoint across workers.
+            let span_c = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (base_c as *mut V).add(c0 * chunk_c),
+                    (c1 - c0) * chunk_c,
+                )
+            };
+            for (rel, ((ca, cb), cc)) in span_a
+                .chunks_exact_mut(chunk_a)
+                .zip(span_b.chunks_exact_mut(chunk_b))
+                .zip(span_c.chunks_exact_mut(chunk_c))
+                .enumerate()
+            {
+                f(c0 + rel, ca, cb, cc);
+            }
+        });
+    }
 }
 
 impl Drop for CpuWorkStealingPool {
     fn drop(&mut self) {
         self.shared.shutdown.store(true, Ordering::Release);
         {
-            let mut ep = self.shared.epoch.lock().expect("epoch poisoned");
+            let mut ep = self.shared.epoch.lock().unwrap_or_else(|e| e.into_inner());
             *ep = ep.wrapping_add(1);
             self.shared.wake_cv.notify_all();
         }

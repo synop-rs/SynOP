@@ -170,9 +170,9 @@ pub fn gpt2_byte_to_unicode() -> ([char; 256], HashMap<char, u8>) {
     let mut extra = 0u32;
     for b in 0u16..=255u16 {
         let ch = if is_direct[b as usize] {
-            char::from_u32(b as u32).unwrap()
+            char::from_u32(b as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
         } else {
-            let c = char::from_u32(256 + extra).unwrap();
+            let c = char::from_u32(256 + extra).unwrap_or(char::REPLACEMENT_CHARACTER);
             extra += 1;
             c
         };

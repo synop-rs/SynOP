@@ -7,7 +7,10 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::double_dqn_huber_loss;
+use crate::rl::losses::{
+    double_dqn_huber_loss, ensure_finite_f32, ensure_finite_f64, ensure_finite_metrics,
+    ensure_finite_scalar,
+};
 use crate::rl::space::{Action, ActionSpace, EnvTransition};
 use crate::rl::spi::{DeterministicRng, Env, ReplayBuffer};
 
@@ -139,7 +142,8 @@ impl<A: DqnAgentBackend, E: Env, B: ReplayBuffer> DqnTrainer<A, E, B> {
             let a_idx = self.select_action(&obs)?;
             let action = Action::Discrete(a_idx);
             let out = self.env.step(&action)?;
-            reward_acc += out.reward as f64;
+            let rew = ensure_finite_scalar("DqnTrainer::env_reward", out.reward)?;
+            reward_acc += rew as f64;
             self.replay.push(EnvTransition {
                 obs: self.current_obs.clone(),
                 action,
@@ -173,10 +177,12 @@ impl<A: DqnAgentBackend, E: Env, B: ReplayBuffer> DqnTrainer<A, E, B> {
                     FrameworkError::InvalidConfig("DqnTrainer requires Discrete actions".to_owned())
                 })?;
                 let qs = self.agent.q_values(&tr.obs)?;
+                ensure_finite_f32("DqnTrainer::q_values", &qs)?;
                 q_taken.push(qs[act]);
 
                 // Double-DQN: online argmax action evaluated by target Q-network.
                 let next_online_qs = self.agent.q_values(&tr.next_obs)?;
+                ensure_finite_f32("DqnTrainer::next_online_q_values", &next_online_qs)?;
                 let best_next_a = next_online_qs
                     .iter()
                     .enumerate()
@@ -184,6 +190,7 @@ impl<A: DqnAgentBackend, E: Env, B: ReplayBuffer> DqnTrainer<A, E, B> {
                     .map(|(i, _)| i)
                     .unwrap_or(0);
                 let next_target_qs = self.agent.target_q_values(&tr.next_obs)?;
+                ensure_finite_f32("DqnTrainer::next_target_q_values", &next_target_qs)?;
                 let non_term = if tr.terminated { 0.0 } else { 1.0 };
                 let target = (tr.reward as f64)
                     + self.config.gamma * non_term * (next_target_qs[best_next_a] as f64);
@@ -199,12 +206,15 @@ impl<A: DqnAgentBackend, E: Env, B: ReplayBuffer> DqnTrainer<A, E, B> {
             loss = huber;
             let _ = self.replay.update_priorities(&batch.indices, &td_errors);
 
-            grad_norm = self.agent.update_q_network(
-                &batch.transitions,
-                &targets,
-                &batch.weights,
-                self.config.huber_delta,
-                self.config.train.learning_rate,
+            grad_norm = ensure_finite_f64(
+                "DqnTrainer::grad_norm",
+                self.agent.update_q_network(
+                    &batch.transitions,
+                    &targets,
+                    &batch.weights,
+                    self.config.huber_delta,
+                    self.config.train.learning_rate,
+                )?,
             )?;
             self.grad_steps += 1;
 
@@ -221,6 +231,7 @@ impl<A: DqnAgentBackend, E: Env, B: ReplayBuffer> DqnTrainer<A, E, B> {
         metrics.insert("dqn/mean_step_reward", reward_acc / (collect_steps.max(1) as f64));
         metrics.insert("dqn/env_steps", self.env_steps as f64);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("DqnTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.grad_steps,

@@ -49,8 +49,8 @@ impl Blake2b256 {
         // Parameter block word 0: digest_len=32, key_len=0, fanout=1, depth=1 -> 0x01010020
         h[0] ^= 0x0000_0000_0101_0020;
         if let Some(p) = personal {
-            let p0 = u64::from_le_bytes(p[0..8].try_into().unwrap());
-            let p1 = u64::from_le_bytes(p[8..16].try_into().unwrap());
+            let p0 = u64::from_le_bytes([p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]]);
+            let p1 = u64::from_le_bytes([p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]]);
             h[6] ^= p0;
             h[7] ^= p1;
         }
@@ -102,7 +102,7 @@ impl Blake2b256 {
     /// Convenience truncated 64-bit structural fingerprint from BLAKE2b-256.
     pub fn finalize_u64(self) -> u64 {
         let d = self.finalize();
-        u64::from_le_bytes(d[0..8].try_into().unwrap())
+        u64::from_le_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]])
     }
 
     #[inline]
@@ -129,7 +129,17 @@ impl Blake2b256 {
     fn compress(&mut self, block: &[u8; 128], last: bool) {
         let mut m = [0u64; 16];
         for i in 0..16 {
-            m[i] = u64::from_le_bytes(block[i * 8..(i + 1) * 8].try_into().unwrap());
+            let o = i * 8;
+            m[i] = u64::from_le_bytes([
+                block[o],
+                block[o + 1],
+                block[o + 2],
+                block[o + 3],
+                block[o + 4],
+                block[o + 5],
+                block[o + 6],
+                block[o + 7],
+            ]);
         }
         let mut v = [0u64; 16];
         v[0..8].copy_from_slice(&self.h);

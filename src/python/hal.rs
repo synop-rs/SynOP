@@ -642,6 +642,12 @@ fn probe_wx_code_buffer<'py>(py: Python<'py>, machine_code: &[u8]) -> PyResult<B
     Ok(d)
 }
 
+/// Returns `true` if `addr` is a valid non-zero device address (`synop_hal::DeviceAddr`).
+#[pyfunction]
+fn is_valid_device_addr(addr: u64) -> bool {
+    synop_hal::DeviceAddr::new(addr).is_some()
+}
+
 /// Wave 8 Batch 8C: Full HAL driver/PJRT/SIMD/stream/VMM ABI catalog (100% synop-hal coverage).
 #[pyfunction]
 fn hal_abi_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -687,6 +693,7 @@ fn hal_abi_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         synop_hal::CudaQuantGemvEngine,
         synop_hal::CudaStream,
         synop_hal::CudaVmmService,
+        synop_hal::DeviceAddr,
         synop_hal::DeviceBufMut<'static>,
         synop_hal::DeviceBufRef<'static>,
         synop_hal::DeviceExtensionSet,
@@ -796,6 +803,7 @@ pub fn register_hal_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRe
     m.add_function(wrap_pyfunction!(verify_denormal_guard, &m)?)?;
     m.add_function(wrap_pyfunction!(hal_registry_device_count, &m)?)?;
     m.add_function(wrap_pyfunction!(probe_wx_code_buffer, &m)?)?;
+    m.add_function(wrap_pyfunction!(is_valid_device_addr, &m)?)?;
     m.add_function(wrap_pyfunction!(hal_abi_catalog, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())

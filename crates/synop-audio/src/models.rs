@@ -138,10 +138,15 @@ impl RnntTransducerModel {
                 }
                 let jt = DenseTensor::from_f32_slice(ctx, &[1, jd as i64], &jin)?;
                 let lv = self.joint_out.forward_infer(ctx, &jt)?.to_vec::<f32>(ctx)?;
+                if lv.iter().any(|v| !v.is_finite()) {
+                    return Err(ComputeError::InvalidArgument(
+                        "RnntTransducerModel::greedy_decode: non-finite logits encountered",
+                    ));
+                }
                 let best = lv
                     .iter()
                     .enumerate()
-                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(core::cmp::Ordering::Equal))
+                    .max_by(|a, b| a.1.total_cmp(b.1))
                     .map(|(i, _)| i as u32)
                     .unwrap_or(self.blank_id as u32);
                 if best == self.blank_id as u32 {

@@ -11,7 +11,8 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::losses::{
-    dmd_score_matching_grad, fake_score_denoising_loss, video_temporal_consistency_loss,
+    dmd_score_matching_grad, ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar,
+    fake_score_denoising_loss, video_temporal_consistency_loss,
 };
 use crate::rl::spi::{GeneratorBackend, ScoreCriticBackend, WeightSyncPort};
 
@@ -105,12 +106,17 @@ impl<G: GeneratorBackend, S: ScoreCriticBackend> SelfForcingVideoTrainer<G, S> {
                 actual: format!("{}", eps.len()),
             });
         }
-        let t = t.clamp(1e-4, 1.0 - 1e-4);
-        Ok(x0
+        ensure_finite_f32("SelfForcingVideoTrainer::renoise::x0", x0)?;
+        ensure_finite_f32("SelfForcingVideoTrainer::renoise::eps", eps)?;
+        let t = ensure_finite_scalar("SelfForcingVideoTrainer::renoise::t", t)?
+            .clamp(1e-4, 1.0 - 1e-4);
+        let out: Vec<f32> = x0
             .iter()
             .zip(eps.iter())
             .map(|(&x, &e)| (1.0 - t) * x + t * e)
-            .collect())
+            .collect();
+        ensure_finite_f32("SelfForcingVideoTrainer::renoise::out", &out)?;
+        Ok(out)
     }
 
     /// Executes one Self-Forcing causal video distillation step:
@@ -284,6 +290,7 @@ impl<G: GeneratorBackend, S: ScoreCriticBackend> SelfForcingVideoTrainer<G, S> {
         metrics.insert("self_forcing/boundary_loss", boundary_loss);
         metrics.insert("self_forcing/total_chunks", total_chunks as f64);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("SelfForcingVideoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

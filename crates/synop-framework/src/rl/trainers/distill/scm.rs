@@ -8,7 +8,9 @@ use std::sync::Arc;
 use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
-use crate::rl::losses::scm_consistency_loss;
+use crate::rl::losses::{
+    ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar, scm_consistency_loss,
+};
 use crate::rl::spi::GeneratorBackend;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,14 +81,19 @@ impl<G: GeneratorBackend> ScmTrainer<G> {
                 actual: format!("{}", eps.len()),
             });
         }
+        ensure_finite_f32("ScmTrainer::trigflow_state::x0", x0)?;
+        ensure_finite_f32("ScmTrainer::trigflow_state::eps", eps)?;
+        let t = ensure_finite_scalar("ScmTrainer::trigflow_state::t", t)?;
         let theta = (t.clamp(0.0, 1.0) as f64) * std::f64::consts::FRAC_PI_2;
         let c = theta.cos() as f32;
         let s = theta.sin() as f32;
-        Ok(x0
+        let out: Vec<f32> = x0
             .iter()
             .zip(eps.iter())
             .map(|(&x, &e)| c * x + s * e)
-            .collect())
+            .collect();
+        ensure_finite_f32("ScmTrainer::trigflow_state::out", &out)?;
+        Ok(out)
     }
 
     pub fn train_step(&mut self, batch: &[ScmBatchItem]) -> FrameworkResult<StepSummary> {
@@ -147,6 +154,7 @@ impl<G: GeneratorBackend> ScmTrainer<G> {
         metrics.insert("scm/loss", mean_loss);
         metrics.insert("scm/warmup_scale", warmup);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("ScmTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

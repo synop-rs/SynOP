@@ -500,24 +500,49 @@ impl FusedRegionIr {
     ) -> ComputeResult<()> {
         let mut in_slices: Vec<&[f32]> = Vec::with_capacity(inputs.len());
         for t in inputs {
-            let bytes = t.buffer().as_host_slice().ok_or(ComputeError::InvalidArgument(
-                "FusedRegionIr::eval_cpu_tensors expects host-accessible input",
-            ))?;
-            // SAFETY: DenseTensor f32 buffers are 64-byte aligned.
-            let sl = unsafe {
-                core::slice::from_raw_parts(bytes.as_ptr() as *const f32, bytes.len() / 4)
-            };
-            in_slices.push(sl);
+            in_slices.push(t.as_host_f32()?);
         }
-        let mut out_slices: Vec<&mut [f32]> = Vec::with_capacity(outputs.len());
+        let region_elems = match self.kind {
+            FusedRegionKind::Elementwise1D { total_elems } => total_elems,
+            FusedRegionKind::Elementwise2D { rows, cols }
+            | FusedRegionKind::RowRmsNormFused { rows, cols } => rows * cols,
+        };
+        let mut out_vecs: Vec<Vec<f32>> = Vec::with_capacity(outputs.len());
         for t in outputs {
-            let ptr = t.buffer().raw_ptr() as *mut f32;
-            let len = t.buffer().byte_len() / 4;
-            // SAFETY: `GraphExecutor` guarantees disjoint output buffers (proven by `PointsToAliasDb`).
-            let sl = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
-            out_slices.push(sl);
+            if t.buffer().as_host_slice().is_none() {
+                return Err(ComputeError::InvalidArgument(
+                    "FusedRegionIr::eval_cpu_tensors expects host-accessible output",
+                ));
+            }
+            if t.buffer().byte_len() < region_elems * 4 {
+                return Err(ComputeError::InvalidArgument(
+                    "FusedRegionIr::eval_cpu_tensors output buffer smaller than region",
+                ));
+            }
+            out_vecs.push(vec![0.0f32; region_elems]);
         }
-        self.eval_cpu_slices(&in_slices, &mut out_slices)
+        {
+            let mut out_slices: Vec<&mut [f32]> =
+                out_vecs.iter_mut().map(|v| v.as_mut_slice()).collect();
+            self.eval_cpu_slices(&in_slices, &mut out_slices)?;
+        }
+        if region_elems > 0 {
+            let cpu_ctx = synop_compute::shared_cpu_bridge_ctx()?;
+            let mut byte_buf = Vec::with_capacity(region_elems * 4);
+            for (t, vals) in outputs.iter().zip(out_vecs.iter()) {
+                byte_buf.clear();
+                for &v in vals {
+                    byte_buf.extend_from_slice(&v.to_ne_bytes());
+                }
+                cpu_ctx.device().copy_async(
+                    cpu_ctx.stream().as_ref(),
+                    synop_hal::CopyEndpoint::host_slice(&byte_buf, false),
+                    synop_hal::CopyEndpoint::device_buf(t.buffer(), 0),
+                    byte_buf.len(),
+                )?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1043,7 +1068,9 @@ pub fn general_fusion_pass(graph: &mut IrGraph, policy: FusionPolicy) -> General
     // Lower each cluster into a `FusedRegionIr` and replace its anchor node.
     for (cluster, has_rms, has_bc) in clusters {
         let cluster_set: HashSet<usize> = cluster.iter().copied().collect();
-        let anchor = *cluster.last().unwrap();
+        let Some(&anchor) = cluster.last() else {
+            continue;
+        };
         let first_meta = &graph.values[graph.nodes[cluster[0]].outputs[0].0 as usize];
         let total_elems = first_meta.numel;
         let cols = *first_meta.dims.last().unwrap_or(&1) as usize;
@@ -1085,10 +1112,12 @@ pub fn general_fusion_pass(graph: &mut IrGraph, policy: FusionPolicy) -> General
         // If `has_rms`, partition into `(pre_nodes, rms_node, post_nodes)` so all pre-ops execute
         // strictly before `RowRmsRstd` and all post-ops strictly after!
         let ordered_nodes: Vec<usize> = if has_rms {
-            let rms_nidx = *cluster
+            let Some(&rms_nidx) = cluster
                 .iter()
                 .find(|&&i| matches!(graph.nodes[i].op, IrOp::RmsNorm { .. }))
-                .unwrap();
+            else {
+                continue;
+            };
             // Compute transitive dependencies of `rms_nidx` inside `cluster` -> strictly pre.
             let mut dep_of_rms: HashSet<usize> = HashSet::new();
             let mut st = vec![rms_nidx];
@@ -1549,9 +1578,11 @@ fn topological_compact_nodes(graph: &mut IrGraph) {
     // keeps `NodeId` dense!).
     let mut old_nodes: Vec<Option<IrNode>> = graph.nodes.drain(..).map(Some).collect();
     let mut new_nodes = Vec::with_capacity(order.len());
-    for (new_idx, old_idx) in order.into_iter().enumerate() {
-        let mut node = old_nodes[old_idx].take().unwrap();
-        node.id = NodeId(new_idx as u32);
+    for old_idx in order {
+        let Some(mut node) = old_nodes[old_idx].take() else {
+            continue;
+        };
+        node.id = NodeId(new_nodes.len() as u32);
         for &ov in &node.outputs {
             graph.values[ov.0 as usize].producer = Some(node.id);
         }

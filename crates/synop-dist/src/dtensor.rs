@@ -182,7 +182,14 @@ impl DTensor {
                             next_shards[m_idx] = Some(out);
                         }
                     }
-                    cur_shards = next_shards.into_iter().map(|o| o.unwrap()).collect();
+                    cur_shards = next_shards
+                        .into_iter()
+                        .map(|o| {
+                            o.ok_or(ComputeError::InvalidArgument(
+                                "DTensor Replicate->Shard missing shard slot",
+                            ))
+                        })
+                        .collect::<ComputeResult<Vec<_>>>()?;
                     cur_placements[axis] = dst;
                     cur_logical_dim_limits =
                         logical_limits_for(&self.spec.global_shape, &self.mesh, &cur_placements);
@@ -212,9 +219,9 @@ impl DTensor {
                             .iter()
                             .map(|&gr| {
                                 let m_idx = mesh_slot(&self.mesh, gr);
-                                cur_shards[m_idx].reshape(&[shard_numel as i64]).unwrap()
+                                cur_shards[m_idx].reshape(&[shard_numel as i64])
                             })
-                            .collect();
+                            .collect::<ComputeResult<Vec<_>>>()?;
                         let mut sub_out = Vec::with_capacity(group_size);
                         for c in &sub_ctxs {
                             sub_out.push(DenseTensor::allocate(
@@ -240,7 +247,14 @@ impl DTensor {
                             next_shards[mesh_slot(&self.mesh, grank)] = Some(t);
                         }
                     }
-                    cur_shards = next_shards.into_iter().map(|o| o.unwrap()).collect();
+                    cur_shards = next_shards
+                        .into_iter()
+                        .map(|o| {
+                            o.ok_or(ComputeError::InvalidArgument(
+                                "DTensor Shard->Replicate missing shard slot",
+                            ))
+                        })
+                        .collect::<ComputeResult<Vec<_>>>()?;
                     cur_placements = next_placements;
                     cur_logical_dim_limits = target_limits;
                 }
@@ -253,9 +267,9 @@ impl DTensor {
                             .iter()
                             .map(|&gr| {
                                 let m_idx = mesh_slot(&self.mesh, gr);
-                                clone_one(&ctxs[gr], &cur_shards[m_idx]).unwrap()
+                                clone_one(&ctxs[gr], &cur_shards[m_idx])
                             })
-                            .collect();
+                            .collect::<ComputeResult<Vec<_>>>()?;
                         g.backend.all_reduce(&sub_ctxs, &mut sub_tensors, op)?;
                         for (pos, &grank) in g.global_ranks.iter().enumerate() {
                             cur_shards[mesh_slot(&self.mesh, grank)] = sub_tensors[pos].clone_handle()?;
@@ -316,7 +330,14 @@ impl DTensor {
                             next_shards[mesh_slot(&self.mesh, grank)] = Some(shaped);
                         }
                     }
-                    cur_shards = next_shards.into_iter().map(|o| o.unwrap()).collect();
+                    cur_shards = next_shards
+                        .into_iter()
+                        .map(|o| {
+                            o.ok_or(ComputeError::InvalidArgument(
+                                "DTensor Partial->Shard missing shard slot",
+                            ))
+                        })
+                        .collect::<ComputeResult<Vec<_>>>()?;
                     cur_placements[axis] = Placement::Shard(tdim);
                     cur_logical_dim_limits =
                         logical_limits_for(&self.spec.global_shape, &self.mesh, &cur_placements);
@@ -395,7 +416,14 @@ impl DTensor {
                             next_shards[mesh_slot(&self.mesh, grank)] = Some(out);
                         }
                     }
-                    cur_shards = next_shards.into_iter().map(|o| o.unwrap()).collect();
+                    cur_shards = next_shards
+                        .into_iter()
+                        .map(|o| {
+                            o.ok_or(ComputeError::InvalidArgument(
+                                "DTensor Shard->Shard missing shard slot",
+                            ))
+                        })
+                        .collect::<ComputeResult<Vec<_>>>()?;
                     cur_placements = next_placements;
                     cur_logical_dim_limits = target_limits;
                 }

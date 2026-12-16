@@ -4402,6 +4402,13 @@ pub struct ComputeKernelCatalog {
 }
 
 #[napi]
+pub fn compute_assert_finite(t: &NativeTensor) -> Result<()> {
+    t.tensor_ref()?
+        .assert_finite("compute_assert_finite")
+        .map_err(compute_err)
+}
+
+#[napi]
 #[allow(clippy::type_complexity)]
 pub fn compute_kernel_catalog() -> ComputeKernelCatalog {
     // Compile-time anchor for CUDA / TensorCore / FA3 / FA4 backend entry points.
@@ -4499,6 +4506,7 @@ pub fn compute_kernel_catalog() -> ComputeKernelCatalog {
         synop_compute::MelScaleKind,
     )> = None;
     let _: Option<(
+        synop_compute::tensor::FiniteGuardPolicy,
         synop_compute::PhiloxSampler,
         synop_compute::PooledBuffer,
         synop_compute::ProjectedSplatSet,

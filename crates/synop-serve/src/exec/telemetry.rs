@@ -113,12 +113,7 @@ impl LockFreeHdrHistogram {
     pub const BUCKET_COUNT: usize = 256;
 
     pub fn new() -> Self {
-        let arr: Box<[AtomicU64; 256]> = (0..256)
-            .map(|_| AtomicU64::new(0))
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-            .try_into()
-            .unwrap();
+        let arr: Box<[AtomicU64; 256]> = Box::new(core::array::from_fn(|_| AtomicU64::new(0)));
         Self {
             buckets: arr,
             total_count: AtomicU64::new(0),
@@ -245,6 +240,8 @@ pub struct BoundedTelemetryRing {
 // SAFETY: Vyukov bounded MPSC sequence-stamp protocol synchronizes exclusive slot ownership
 // between producers (CAS on `write_tail` + Release on `slot_seqs`) and single serialized consumer.
 unsafe impl Send for BoundedTelemetryRing {}
+// SAFETY: Shared references only access `slots` through the synchronized Vyukov ticket protocol
+// and serialize consumer reads via `consumer_head: Mutex<u64>`.
 unsafe impl Sync for BoundedTelemetryRing {}
 
 impl BoundedTelemetryRing {
@@ -305,7 +302,7 @@ impl BoundedTelemetryRing {
     }
 
     pub fn drain_batch(&self, out: &mut Vec<KvLayerTelemetryRec>, max_batch: usize) -> usize {
-        let mut head = self.consumer_head.lock().unwrap();
+        let mut head = self.consumer_head.lock().unwrap_or_else(|e| e.into_inner());
         let mut drained = 0usize;
         while drained < max_batch {
             let pos = *head;
@@ -580,13 +577,13 @@ impl LiveTelemetrySidecar {
 
     pub fn attach_inspect_stream(&self, stream: Arc<ProbeSessionStream>, sink_tag: u64) {
         self.inspect_sink_tag.store(sink_tag, Ordering::Release);
-        *self.inspect_stream.write().unwrap() = Some(stream);
+        *self.inspect_stream.write().unwrap_or_else(|e| e.into_inner()) = Some(stream);
         self.inspect_attached.store(true, Ordering::Release);
     }
 
     pub fn detach_inspect_stream(&self) -> Option<Arc<ProbeSessionStream>> {
         self.inspect_attached.store(false, Ordering::Release);
-        self.inspect_stream.write().unwrap().take()
+        self.inspect_stream.write().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Drains bounded telemetry ring and optionally forwards summaries to attached Layer 3b
@@ -612,7 +609,7 @@ impl LiveTelemetrySidecar {
 
         // 1-cycle fast bypass when no L3b inspect session is attached!
         if self.inspect_attached.load(Ordering::Acquire) {
-            if let Some(stream) = self.inspect_stream.read().unwrap().as_ref() {
+            if let Some(stream) = self.inspect_stream.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 let tag = self.inspect_sink_tag.load(Ordering::Acquire);
                 for r in scratch.iter() {
                     let _ = stream.publish_record(ProbeStreamRecord {

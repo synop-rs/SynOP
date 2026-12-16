@@ -33,7 +33,7 @@ pub fn conv3d(
     )?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
-            scpu::cpu_conv3d_fwd_f32(ctx.cpu_device().unwrap(), x, w, bias, stride, padding, &mut out)?
+            scpu::cpu_conv3d_fwd_f32(ctx.require_cpu_device()?, x, w, bias, stride, padding, &mut out)?
         }
         DomainDispatchMode::NativeCuda => scuda::cuda_conv3d_fwd_f32(ctx, x, w, bias, stride, padding, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for conv3d")),
@@ -60,7 +60,7 @@ pub fn conv3d_bwd(
     };
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_conv3d_bwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             dy,
             x,
             w,
@@ -105,7 +105,7 @@ pub fn conv_transpose2d(
     )?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_conv_transpose2d_fwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             x,
             w,
             bias,
@@ -140,7 +140,7 @@ pub fn conv_transpose2d_bwd(
     };
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_conv_transpose2d_bwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             dy,
             x,
             w,
@@ -191,7 +191,7 @@ pub fn deform_conv2d(
     )?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_deform_conv2d_fwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             x,
             w,
             offset,
@@ -225,7 +225,7 @@ pub fn deform_conv2d_bwd(
     let mut dmask = DenseTensor::allocate(ctx, &dims_vec(mask), mask.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_deform_conv2d_bwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             dy,
             x,
             w,
@@ -272,7 +272,7 @@ pub fn spectral_conv1d(
     )?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_spectral_conv1d_fwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             x,
             w_real,
             w_imag,
@@ -296,7 +296,7 @@ pub fn spectral_conv1d_bwd(
     let mut dwi = DenseTensor::allocate(ctx, &dims_vec(w_imag), w_imag.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_spectral_conv1d_bwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             dy,
             x,
             w_real,
@@ -345,7 +345,7 @@ pub fn ssm_scan(
     )?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_ssm_scan_fwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             x,
             a,
             b_in,
@@ -375,7 +375,7 @@ pub fn ssm_scan_bwd(
     let mut dc = DenseTensor::allocate(ctx, &dims_vec(c_out), c_out.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_ssm_scan_bwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             dy,
             x,
             a,
@@ -419,7 +419,9 @@ pub fn ctc_loss_fwd_bwd(
     let host_logits = logits.to_f32_vec(ctx)?;
     let (loss, dlogits_host) =
         scpu::compute_ctc_loss_host(&host_logits, ld[0], ld[1], ld[2], targets, blank)?;
+    ctx.assert_finite_f32_if_strict(loss, "ctc_loss_fwd_bwd")?;
     let dlogits = DenseTensor::from_f32_slice(ctx, &dims_vec(logits), &dlogits_host)?;
+    dlogits.assert_finite_if_strict(ctx, "ctc_loss_fwd_bwd")?;
     Ok((loss, dlogits))
 }
 
@@ -449,6 +451,10 @@ pub fn triplet_margin_loss_fwd_bwd(
             ))
         }
     };
+    ctx.assert_finite_f32_if_strict(loss, "triplet_margin_loss_fwd_bwd")?;
+    da.assert_finite_if_strict(ctx, "triplet_margin_loss_fwd_bwd")?;
+    dp.assert_finite_if_strict(ctx, "triplet_margin_loss_fwd_bwd")?;
+    dn.assert_finite_if_strict(ctx, "triplet_margin_loss_fwd_bwd")?;
     Ok((loss, da, dp, dn))
 }
 
@@ -494,7 +500,7 @@ pub fn e3_cg_tp(
     let mut out = DenseTensor::allocate(ctx, &[xd[0] as i64, wd[0] as i64, 9], x.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => {
-            scpu::cpu_e3_cg_tp_fwd_f32(ctx.cpu_device().unwrap(), x, y_sh, w, &mut out)?
+            scpu::cpu_e3_cg_tp_fwd_f32(ctx.require_cpu_device()?, x, y_sh, w, &mut out)?
         }
         DomainDispatchMode::NativeCuda => scuda::cuda_e3_cg_tp_fwd_f32(ctx, x, y_sh, w, &mut out)?,
         DomainDispatchMode::HostBridged => return Err(ComputeError::InvalidArgument("unsupported device for e3_cg_tp")),
@@ -515,7 +521,7 @@ pub fn e3_cg_tp_bwd(
     let mut dw = DenseTensor::allocate(ctx, &dims_vec(w), w.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_e3_cg_tp_bwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             dy,
             x,
             y_sh,
@@ -663,7 +669,7 @@ pub fn sparse_conv3d_rulebook(
     let mut out = DenseTensor::allocate(ctx, &[fd[0] as i64, wd[2] as i64], feats.dtype())?;
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_sparse_conv3d_fwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             feats,
             weight,
             bias,
@@ -709,7 +715,7 @@ pub fn sparse_conv3d_rulebook_bwd(
     };
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_sparse_conv3d_bwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             dy,
             feats,
             weight,
@@ -852,7 +858,7 @@ pub fn linear_attention_recurrence(
 
     match resolve_dispatch_mode(ctx)? {
         DomainDispatchMode::NativeCpu => scpu::cpu_linear_attn_recurrence_fwd_f32(
-            ctx.cpu_device().unwrap(),
+            ctx.require_cpu_device()?,
             q,
             k,
             ke_ref,

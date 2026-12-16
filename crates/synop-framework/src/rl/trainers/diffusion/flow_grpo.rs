@@ -8,7 +8,9 @@ use crate::core::callback::{Callback, CallbackChain, TrainEvent};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::StepSummary;
 use crate::rl::advantage::{GrpoGroupNormalizer, RlooEstimator};
-use crate::rl::losses::{ddpo_flow_grpo_loss, KlEstimator};
+use crate::rl::losses::{
+    ddpo_flow_grpo_loss, ensure_finite_f64, ensure_finite_metrics, KlEstimator,
+};
 use crate::rl::space::RolloutPrompt;
 use crate::rl::spi::{PolicyBackend, ReferencePolicy, RewardFn, RolloutBackend, WeightSyncPort};
 use crate::rl::trainers::llm::GrpoAdvantageKind;
@@ -164,7 +166,11 @@ impl<P: PolicyBackend> FlowGrpoTrainer<P> {
             let mut sample_grads = Vec::with_capacity(samples.len());
 
             for (i, s) in samples.iter().enumerate() {
-                let traj = s.as_denoising().unwrap();
+                let traj = s.as_denoising().ok_or_else(|| {
+                    FrameworkError::InvalidConfig(
+                        "FlowGrpoTrainer requires DenoisingTrajectory samples".to_owned(),
+                    )
+                })?;
                 let ref_slice = ref_lps
                     .as_ref()
                     .map(|r| r[i].as_slice())
@@ -218,11 +224,14 @@ impl<P: PolicyBackend> FlowGrpoTrainer<P> {
                     *v *= inv_n as f32;
                 }
             }
-            last_grad_norm = self.policy.apply_step(
-                &samples,
-                &sample_grads,
-                self.config.train.learning_rate,
-                self.config.train.max_grad_norm,
+            last_grad_norm = ensure_finite_f64(
+                "FlowGrpoTrainer::grad_norm",
+                self.policy.apply_step(
+                    &samples,
+                    &sample_grads,
+                    self.config.train.learning_rate,
+                    self.config.train.max_grad_norm,
+                )?,
             )?;
         }
 
@@ -248,6 +257,7 @@ impl<P: PolicyBackend> FlowGrpoTrainer<P> {
         metrics.insert("flow_grpo/video_ratio", (video_count as f64) / (samples.len() as f64));
         metrics.insert("flow_grpo/mean_frames", mean_frames);
         metrics.insert("train/grad_norm", last_grad_norm);
+        ensure_finite_metrics("FlowGrpoTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

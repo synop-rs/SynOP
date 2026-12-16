@@ -6,7 +6,7 @@ use crate::core::callback::{Callback, CallbackAction, CallbackChain, TrainEvent}
 use crate::core::checkpoint::{CheckpointMeta, CheckpointPort, CheckpointSnapshot};
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfig};
 use crate::core::trainer::{StepSummary, TrainRunSummary};
-use crate::rl::losses::sft_masked_ce_loss;
+use crate::rl::losses::{ensure_finite_metrics, sft_masked_ce_loss};
 use crate::rl::space::{RolloutSample, SftSample, TokenRollout};
 use crate::rl::spi::PolicyBackend;
 
@@ -134,6 +134,7 @@ impl<P: PolicyBackend> SftTrainer<P> {
         metrics.insert("sft/perplexity", mean_loss.min(20.0).exp());
         metrics.insert("sft/active_tokens", total_active_tokens as f64);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("SftTrainer::train_step", &metrics)?;
 
         let action = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

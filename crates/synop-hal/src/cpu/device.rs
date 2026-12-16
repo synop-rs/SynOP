@@ -342,6 +342,23 @@ impl CpuDevice {
             (self.vtable.dot_mxfp4_f32)(q_data.as_ptr(), scales.as_ptr(), rhs.as_ptr(), n_blocks)
         }
     }
+
+    /// Finite-checked MXFP4 dot product: rejects E8M0 NaN scale sentinels (`0xFF`),
+    /// non-finite `rhs` inputs, and non-finite outputs at the hardware kernel boundary.
+    pub fn try_dot_mxfp4_f32(
+        &self,
+        q_data: &[u8],
+        scales: &[u8],
+        rhs: &[f32],
+    ) -> Result<synop_dtype::FiniteF32, synop_dtype::NonFiniteError> {
+        if scales.contains(&0xFF) {
+            return Err(synop_dtype::NonFiniteError::Nan);
+        }
+        if let Err((_, err)) = synop_dtype::validate_slice_f32(rhs) {
+            return Err(err);
+        }
+        synop_dtype::FiniteF32::try_new(self.dot_mxfp4_f32(q_data, scales, rhs))
+    }
 }
 
 impl HardwareDevice for CpuDevice {

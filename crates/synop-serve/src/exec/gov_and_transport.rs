@@ -204,14 +204,14 @@ impl TokenStreamFrame {
 
     pub fn from_le_bytes(b: &[u8; 32]) -> Self {
         Self {
-            req_id_raw: u64::from_le_bytes(b[0..8].try_into().unwrap()),
-            timestamp_ns: u64::from_le_bytes(b[8..16].try_into().unwrap()),
-            token_id: u32::from_le_bytes(b[16..20].try_into().unwrap()),
-            logprob_bits: u32::from_le_bytes(b[20..24].try_into().unwrap()),
-            seq_pos: u32::from_le_bytes(b[24..28].try_into().unwrap()),
+            req_id_raw: u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]),
+            timestamp_ns: u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]),
+            token_id: u32::from_le_bytes([b[16], b[17], b[18], b[19]]),
+            logprob_bits: u32::from_le_bytes([b[20], b[21], b[22], b[23]]),
+            seq_pos: u32::from_le_bytes([b[24], b[25], b[26], b[27]]),
             frame_kind: b[28],
             flags: b[29],
-            finish_or_err_code: u16::from_le_bytes(b[30..32].try_into().unwrap()),
+            finish_or_err_code: u16::from_le_bytes([b[30], b[31]]),
         }
     }
 }
@@ -270,14 +270,14 @@ impl InMemoryFrameTransport {
     }
 
     pub fn inject_inbound(&self, frame: TokenStreamFrame) {
-        self.inbound.lock().unwrap().push_back(frame.to_le_bytes());
+        self.inbound.lock().unwrap_or_else(|e| e.into_inner()).push_back(frame.to_le_bytes());
         self.wake.notify_one();
     }
 
     pub fn drain_outbound(&self) -> Vec<TokenStreamFrame> {
         self.outbound
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .drain(..)
             .map(|b| TokenStreamFrame::from_le_bytes(&b))
             .collect()
@@ -300,7 +300,7 @@ impl ServingTransportPort for InMemoryFrameTransport {
         timeout: Duration,
     ) -> ServeResult<usize> {
         let mut take_fn = || {
-            let mut q = self.inbound.lock().unwrap();
+            let mut q = self.inbound.lock().unwrap_or_else(|e| e.into_inner());
             let mut n = 0usize;
             while n < max_frames {
                 let Some(raw) = q.pop_front() else { break };
@@ -321,7 +321,7 @@ impl ServingTransportPort for InMemoryFrameTransport {
         if self.closed.load(Ordering::Acquire) {
             return Err(ServeError::TransportFailed("transport closed".to_owned()));
         }
-        self.outbound.lock().unwrap().push_back(frame.to_le_bytes());
+        self.outbound.lock().unwrap_or_else(|e| e.into_inner()).push_back(frame.to_le_bytes());
         Ok(())
     }
 
@@ -387,7 +387,7 @@ impl AdmissionGovernanceController {
         policy.validate()?;
         self.tenant_policies
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(policy.tenant_id, policy);
         Ok(())
     }
@@ -395,7 +395,7 @@ impl AdmissionGovernanceController {
     pub fn policy_for(&self, tenant_id: u64) -> TenantSlaPolicy {
         self.tenant_policies
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&tenant_id)
             .copied()
             .unwrap_or(self.default_policy)
@@ -436,7 +436,7 @@ impl AdmissionGovernanceController {
             });
         }
         let pol = self.policy_for(tenant_id);
-        let mut usage = self.tenant_usage.lock().unwrap();
+        let mut usage = self.tenant_usage.lock().unwrap_or_else(|e| e.into_inner());
         let entry = usage.entry(tenant_id).or_insert((0, 0, 0));
         if entry.0 >= pol.max_in_flight_reqs {
             self.rejected_overload_total.fetch_add(1, Ordering::Relaxed);
@@ -458,7 +458,7 @@ impl AdmissionGovernanceController {
     }
 
     pub fn release_admission(&self, tenant_id: u64, rel_kv_pages: u32, gen_tokens: u64) {
-        let mut usage = self.tenant_usage.lock().unwrap();
+        let mut usage = self.tenant_usage.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(e) = usage.get_mut(&tenant_id) {
             e.0 = e.0.saturating_sub(1);
             e.1 = e.1.saturating_sub(rel_kv_pages);
@@ -477,7 +477,7 @@ impl AdmissionGovernanceController {
         let active_tokens = self
             .tenant_usage
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&tenant_id)
             .map(|e| e.2)
             .unwrap_or(0);
@@ -558,12 +558,12 @@ impl WeightHotSwapCoordinator {
     }
 
     pub fn current_weight_gen(&self) -> u64 {
-        self.cutover_lock.read().unwrap().active_gen
+        self.cutover_lock.read().unwrap_or_else(|e| e.into_inner()).active_gen
     }
 
     /// Executes a decode/prefill step pinned to a single consistent weight generation (`stale_mix_count == 0`).
     pub fn with_pinned_weight_gen<R>(&self, f: impl FnOnce(u64) -> R) -> R {
-        let guard = self.cutover_lock.read().unwrap();
+        let guard = self.cutover_lock.read().unwrap_or_else(|e| e.into_inner());
         f(guard.active_gen)
     }
 
@@ -573,7 +573,7 @@ impl WeightHotSwapCoordinator {
         new_bank: Arc<WeightBank>,
         expected_prev_gen: Option<u64>,
     ) -> ServeResult<WeightSwapReceipt> {
-        let mut st = self.cutover_lock.write().unwrap();
+        let mut st = self.cutover_lock.write().unwrap_or_else(|e| e.into_inner());
         if let Some(exp) = expected_prev_gen {
             if st.active_gen != exp {
                 return Err(ServeError::WeightSwapFailed(format!(
@@ -608,7 +608,7 @@ impl WeightHotSwapCoordinator {
     }
 
     pub fn commit_weight_cutover(&self, expected_active_gen: u64) -> ServeResult<()> {
-        let mut st = self.cutover_lock.write().unwrap();
+        let mut st = self.cutover_lock.write().unwrap_or_else(|e| e.into_inner());
         if st.active_gen != expected_active_gen {
             return Err(ServeError::WeightSwapFailed(format!(
                 "commit expected active_gen {expected_active_gen}, actual {}",
@@ -623,7 +623,7 @@ impl WeightHotSwapCoordinator {
     }
 
     pub fn rollback_weight_cutover(&self) -> ServeResult<WeightSwapReceipt> {
-        let mut st = self.cutover_lock.write().unwrap();
+        let mut st = self.cutover_lock.write().unwrap_or_else(|e| e.into_inner());
         let prev_bank = st.prev_bank.take().ok_or_else(|| {
             ServeError::WeightSwapFailed("no retained previous WeightBank for rollback".to_owned())
         })?;
@@ -655,7 +655,7 @@ impl WeightHotSwapCoordinator {
         slot: AdapterSlot,
         activate: bool,
     ) -> ServeResult<WeightSwapReceipt> {
-        let mut st = self.cutover_lock.write().unwrap();
+        let mut st = self.cutover_lock.write().unwrap_or_else(|e| e.into_inner());
         let prev_gen = st.active_gen;
         let aid = slot.id;
         let mut next_gen = self.adapter_bank.register_adapter(slot)?;
@@ -828,7 +828,7 @@ impl ServingEngine {
             self.kv_manager
                 .allocate_sequence(req.req_id, req.seq_id, init_pages)?;
         }
-        self.active_seqs.lock().unwrap().insert(
+        self.active_seqs.lock().unwrap_or_else(|e| e.into_inner()).insert(
             req.seq_id,
             ActiveSeqDecodeCtx {
                 req,
@@ -876,7 +876,7 @@ impl ServingEngine {
             // 1. Execute Prefill Chunks
             for chunk in &plan.prefill_chunks {
                 let (adapter_override, prompt_tokens, end_pos) = {
-                    let map = self.active_seqs.lock().unwrap();
+                    let map = self.active_seqs.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(sctx) = map.get(&chunk.seq_id) else { continue };
                     let aid = sctx
                         .req
@@ -918,7 +918,7 @@ impl ServingEngine {
                 // Insert full prompt pages into `PrefixRadixCache` once prefill finishes.
                 if end_pos >= prompt_tokens.len() as u32 {
                     if let Ok(leases) = self.kv_manager.clone_sequence_leases(chunk.seq_id) {
-                        let map = self.active_seqs.lock().unwrap();
+                        let map = self.active_seqs.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(sctx) = map.get(&chunk.seq_id) {
                             let _ = self.prefix_cache.insert_committed_prefix(
                                 &sctx.req.prompt_tokens,
@@ -938,7 +938,7 @@ impl ServingEngine {
             for dec in &plan.decode_seqs {
                 let step_t0 = monotonic_now_ns();
                 let (req, prev_gen, cum_lp, adapter_override) = {
-                    let map = self.active_seqs.lock().unwrap();
+                    let map = self.active_seqs.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(sctx) = map.get(&dec.seq_id) else { continue };
                     let aid = sctx
                         .req
@@ -1019,7 +1019,7 @@ impl ServingEngine {
                     .set_sequence_token_len(dec.seq_id, new_total_len);
 
                 let (finished_tenant, finished_est_pages, finished_leaf) = {
-                    let mut map = self.active_seqs.lock().unwrap();
+                    let mut map = self.active_seqs.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(sctx) = map.get_mut(&dec.seq_id) {
                         sctx.generated.push(outcome.token_id);
                         sctx.cum_logprob = outcome.cumulative_logprob;
@@ -1090,7 +1090,7 @@ impl ServingEngine {
         }
         let mut all_frames = Vec::new();
         for _ in 0..max_steps {
-            if self.active_seqs.lock().unwrap().is_empty() && self.core_queue.pending_len() == 0 {
+            if self.active_seqs.lock().unwrap_or_else(|e| e.into_inner()).is_empty() && self.core_queue.pending_len() == 0 {
                 break;
             }
             let _ = self.step_once(ctx, hidden_dim, &mut all_frames)?;

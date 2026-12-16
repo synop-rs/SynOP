@@ -13,7 +13,8 @@ use crate::core::config::{FrameworkError, FrameworkResult, MetricMap, TrainConfi
 use crate::core::trainer::StepSummary;
 use crate::rl::losses::{
     dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss,
-    dmd_score_matching_grad, fake_score_denoising_loss,
+    dmd_score_matching_grad, ensure_finite_f32, ensure_finite_metrics, ensure_finite_scalar,
+    fake_score_denoising_loss,
 };
 use crate::rl::spi::{GeneratorBackend, ScoreCriticBackend, WeightSyncPort};
 
@@ -115,12 +116,16 @@ impl<G: GeneratorBackend, S: ScoreCriticBackend> DmdTrainer<G, S> {
                 actual: format!("{}", eps.len()),
             });
         }
-        let t = t.clamp(1e-4, 1.0 - 1e-4);
-        Ok(x0
+        ensure_finite_f32("DmdTrainer::renoise::x0", x0)?;
+        ensure_finite_f32("DmdTrainer::renoise::eps", eps)?;
+        let t = ensure_finite_scalar("DmdTrainer::renoise::t", t)?.clamp(1e-4, 1.0 - 1e-4);
+        let out: Vec<f32> = x0
             .iter()
             .zip(eps.iter())
             .map(|(&x, &e)| (1.0 - t) * x + t * e)
-            .collect())
+            .collect();
+        ensure_finite_f32("DmdTrainer::renoise::out", &out)?;
+        Ok(out)
     }
 
     pub fn train_step(&mut self, batch: &[DmdBatchItem]) -> FrameworkResult<StepSummary> {
@@ -178,7 +183,11 @@ impl<G: GeneratorBackend, S: ScoreCriticBackend> DmdTrainer<G, S> {
             let mut real_logits = Vec::with_capacity(batch.len());
             let mut fake_logits = Vec::with_capacity(batch.len());
             for (i, item) in batch.iter().enumerate() {
-                let r = item.real_sample.as_deref().unwrap();
+                let r = item.real_sample.as_deref().ok_or_else(|| {
+                    FrameworkError::InvalidConfig(
+                        "DmdTrainer: real_sample missing despite has_real_samples".to_owned(),
+                    )
+                })?;
                 let r_t = Self::renoise(r, &item.diffusion_noise, item.timestep)?;
                 if let (Some(rl), Some(fl)) = (
                     self.score_critic.gan_logit(&r_t, &conds[i], timesteps[i])?,
@@ -281,6 +290,7 @@ impl<G: GeneratorBackend, S: ScoreCriticBackend> DmdTrainer<G, S> {
         metrics.insert("dmd/gan_critic_loss", gan_critic_loss);
         metrics.insert("dmd/gan_gen_loss", gan_gen_loss);
         metrics.insert("train/grad_norm", grad_norm);
+        ensure_finite_metrics("DmdTrainer::train_step", &metrics)?;
 
         let _ = self.callbacks.emit(TrainEvent::StepEnd {
             step: self.step,

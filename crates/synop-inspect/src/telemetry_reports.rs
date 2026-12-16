@@ -56,7 +56,7 @@ impl TelemetryCollector {
             kernel_launches,
             elapsed_us,
         };
-        let mut r = self.ring.lock().unwrap();
+        let mut r = self.ring.lock().unwrap_or_else(|e| e.into_inner());
         if r.len() >= self.max_samples {
             r.pop_front();
         }
@@ -65,13 +65,13 @@ impl TelemetryCollector {
     }
 
     pub fn snapshot(&self) -> Vec<HwTelemetrySample> {
-        self.ring.lock().unwrap().iter().copied().collect()
+        self.ring.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect()
     }
 
     pub fn max_peak_bytes(&self) -> u64 {
         self.ring
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|s| s.peak_bytes)
             .max()
