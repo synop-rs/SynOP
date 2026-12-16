@@ -4401,6 +4401,60 @@ pub struct ComputeKernelCatalog {
     pub audio_vision_3d_cuda_src_bytes: u32,
 }
 
+#[napi(object)]
+pub struct NumericStatusInfo {
+    pub raw_bits: u32,
+    pub is_clean: bool,
+    pub has_nan: bool,
+    pub has_pos_inf: bool,
+    pub has_neg_inf: bool,
+    pub first_op_tag: u32,
+}
+
+#[napi]
+pub fn compute_numeric_status_snapshot() -> Result<NumericStatusInfo> {
+    let ctx = cpu_ctx()?;
+    let snap = ctx.numeric_status().snapshot();
+    Ok(NumericStatusInfo {
+        raw_bits: snap.raw_bits,
+        is_clean: snap.is_clean(),
+        has_nan: snap.has_nan,
+        has_pos_inf: snap.has_pos_inf,
+        has_neg_inf: snap.has_neg_inf,
+        first_op_tag: snap.first_op_tag,
+    })
+}
+
+#[napi]
+pub fn compute_numeric_status_clear() -> Result<()> {
+    let ctx = cpu_ctx()?;
+    ctx.numeric_status().clear();
+    Ok(())
+}
+
+#[napi]
+pub fn compute_causal_mask_f32(seq_len: u32) -> Result<NativeTensor> {
+    let ctx = cpu_ctx()?;
+    let m = synop_compute::TypedTensor::<synop_compute::MaskSafe>::causal_mask_f32(
+        &ctx,
+        seq_len as usize,
+    )
+    .map_err(compute_err)?;
+    Ok(NativeTensor::from_inner(m.into_dense()))
+}
+
+#[napi]
+pub fn compute_softmax_mask_safe(logits: &NativeTensor) -> Result<NativeTensor> {
+    let ctx = cpu_ctx()?;
+    let ms = synop_compute::TypedTensor::<synop_compute::Unverified>::from_raw(
+        logits.tensor_ref()?.clone(),
+    )
+    .verify_mask_safe(&ctx, "compute_softmax_mask_safe")
+    .map_err(compute_err)?;
+    let out = synop_compute::softmax_mask_safe(&ctx, &ms).map_err(compute_err)?;
+    Ok(NativeTensor::from_inner(out.into_dense()))
+}
+
 #[napi]
 pub fn compute_assert_finite(t: &NativeTensor) -> Result<()> {
     t.tensor_ref()?
@@ -4506,7 +4560,15 @@ pub fn compute_kernel_catalog() -> ComputeKernelCatalog {
         synop_compute::MelScaleKind,
     )> = None;
     let _: Option<(
-        synop_compute::tensor::FiniteGuardPolicy,
+        synop_compute::DeviceNumericStatus,
+        synop_compute::Finite,
+        synop_compute::FiniteGuardPolicy,
+        synop_compute::MaskSafe,
+        synop_compute::NumericStatusSnapshot,
+        synop_compute::TypedTensor<synop_compute::Finite>,
+        synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        synop_compute::TypedTensor<synop_compute::Unverified>,
+        synop_compute::Unverified,
         synop_compute::PhiloxSampler,
         synop_compute::PooledBuffer,
         synop_compute::ProjectedSplatSet,
@@ -4517,6 +4579,34 @@ pub fn compute_kernel_catalog() -> ComputeKernelCatalog {
         Box<dyn synop_compute::ExternalFlashAttnPort>,
     )> = None;
 
+    let _typed_ops: (
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::Finite>,
+            &synop_compute::TypedTensor<synop_compute::Finite>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::Finite>>,
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::Finite>,
+            &synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::MaskSafe>>,
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::Finite>>,
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::Finite>>,
+        &'static str,
+    ) = (
+        synop_compute::add_finite,
+        synop_compute::apply_additive_mask,
+        synop_compute::softmax_mask_safe,
+        synop_compute::log_softmax_mask_safe,
+        <synop_compute::Finite as synop_compute::NumericState>::NAME,
+    );
+    let _ = _typed_ops;
     ComputeKernelCatalog {
         flash_attn_tiled_cuda_src_bytes: FLASH_ATTN_TILED_CUDA_SRC.len() as u32,
         audio_vision_3d_cuda_src_bytes: AUDIO_VISION_3D_CUDA_SRC.len() as u32,

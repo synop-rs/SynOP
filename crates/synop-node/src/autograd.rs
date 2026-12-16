@@ -3288,10 +3288,26 @@ pub struct AutogradRuntimeCatalog {
     pub schedulers: Vec<String>,
 }
 
-/// Live Layer 3a autograd capability catalog with compile-time witness over all 54 `synop_autograd` `pub use` symbols.
+/// Zero-extra-pass fused gradient L2 norm + finite verification + optional in-place clipping.
+#[napi]
+pub fn autograd_clip_and_verify_grads(grads: Vec<&NativeTensor>, max_norm: f64) -> Result<f64> {
+    let ctx = cpu_ctx()?;
+    let max_pos = synop_dtype::PositiveF32::try_new(max_norm as f32)
+        .map_err(|e| Error::new(Status::InvalidArg, format!("max_norm: {e}")))?;
+    let mut owned = Vec::with_capacity(grads.len());
+    for g in &grads {
+        owned.push(g.tensor_ref()?.clone());
+    }
+    let verified = synop_autograd::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
+        .map_err(compute_err)?;
+    Ok(verified.total_norm().get() as f64)
+}
+
+/// Live Layer 3a autograd capability catalog with compile-time witness over all `synop_autograd` `pub use` symbols.
 #[napi]
 #[allow(clippy::type_complexity)]
 pub fn autograd_runtime_catalog() -> AutogradRuntimeCatalog {
+    let _verified_witness: Option<synop_autograd::VerifiedGrads<'static>> = None;
     let _type_witness: Option<(
         (
             DiffLevelId,

@@ -31,7 +31,8 @@ pub use bitpacked::{
     SurrogateKind, SurrogateParams,
 };
 pub use finite::{
-    validate_slice_f32, validate_slice_f64, FiniteF32, FiniteF64, NonFiniteError,
+    validate_slice_f32, validate_slice_f64, DomainScalarError, FiniteF32, FiniteF64, LogProbF32,
+    NonFiniteError, NonNegativeF32, PositiveF32, UnitIntervalF32,
 };
 pub use format::{
     AccumulationPolicyTable, CastKind, CompactFloatSpec, CustomQuantId, DTypeCategory,

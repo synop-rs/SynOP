@@ -1560,3 +1560,10 @@ export class NeuralOdeAdjoint {
 export function autogradRuntimeCatalog(): AutogradRuntimeCatalog {
   return native.autogradRuntimeCatalog();
 }
+
+export function clipAndVerifyGrads(grads: readonly Tensor[], maxNorm: number): number {
+  return native.autogradClipAndVerifyGrads(
+    grads.map((g) => unwrapNativeTensor(g)),
+    maxNorm,
+  );
+}

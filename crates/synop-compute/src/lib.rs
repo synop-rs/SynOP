@@ -22,6 +22,7 @@ pub mod special_domain_ops;
 pub mod specialized_ops;
 pub mod tensor;
 pub mod tensor_core_ops;
+pub mod typed_tensor;
 pub mod universal_ops;
 pub mod vision_ext_ops;
 
@@ -107,8 +108,12 @@ pub use specialized_ops::{
     triplet_margin_loss_fwd_bwd,
 };
 pub use tensor::{
-    ComputeContext, ComputeError, ComputeResult, DenseTensor, FiniteGuardPolicy,
-    QuantizedTensorQ4_0, ServiceInitMap,
+    ComputeContext, ComputeError, ComputeResult, DenseTensor, DeviceNumericStatus,
+    FiniteGuardPolicy, NumericStatusSnapshot, QuantizedTensorQ4_0, ServiceInitMap,
+};
+pub use typed_tensor::{
+    add_finite, apply_additive_mask, log_softmax_mask_safe, softmax_mask_safe, Finite, MaskSafe,
+    NumericState, TypedTensor, Unverified,
 };
 pub use rng::{
     Generator, GeneratorArg, GeneratorState, PhiloxSampler, add_gumbel_noise_f64, bernoulli_tensor,

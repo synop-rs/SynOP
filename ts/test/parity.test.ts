@@ -360,4 +360,34 @@ describe("Full 17-Crate Rust/Python Parity — Layer 4–6", () => {
     const fCat = synop.framework.frameworkRuntimeCatalog();
     assert.equal(fCat.exportedSymbolCount, 17);
   });
+
+  it("enforces Step 1–3 Rust numeric & null safety across TS boundary", () => {
+    assert.ok(synop.dtype.positiveF32(1e-5) > 0);
+    assert.throws(() => synop.dtype.positiveF32(0));
+    assert.throws(() => synop.dtype.positiveF32(Number.NaN));
+    assert.equal(synop.dtype.unitIntervalF32(0.5), 0.5);
+    assert.throws(() => synop.dtype.unitIntervalF32(1.5));
+    assert.equal(synop.dtype.logProbF32(-0.5), -0.5);
+    assert.throws(() => synop.dtype.logProbF32(0.1));
+    assert.equal(synop.hal.isValidDeviceAddr(0n), false);
+    assert.equal(synop.hal.isValidDeviceAddr(4096n), true);
+
+    synop.compute.numericStatusClear();
+    assert.equal(synop.compute.numericStatusSnapshot().isClean, true);
+
+    using cmask = synop.compute.causalMaskF32(3);
+    using probs = synop.compute.softmaxMaskSafe(cmask);
+    synop.compute.assertFinite(probs);
+    const pArr = probs.toFloat32Array();
+    assert.ok(Math.abs(pArr[0]! - 1.0) < 1e-5 && pArr[1] === 0 && pArr[2] === 0);
+
+    using gClean = Tensor.fromFloat32Array(new Float32Array([3.0, 4.0]), [2]);
+    const clippedNorm = synop.autograd.clipAndVerifyGrads([gClean], 1.0);
+    assert.ok(Math.abs(clippedNorm - 1.0) < 1e-5);
+
+    using gNan = Tensor.fromFloat32Array(new Float32Array([1.0, Number.NaN]), [2]);
+    assert.throws(() => synop.autograd.clipAndVerifyGrads([gNan], 1.0));
+    assert.equal(synop.compute.numericStatusSnapshot().hasNan, true);
+    synop.compute.numericStatusClear();
+  });
 });

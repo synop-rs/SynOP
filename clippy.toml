@@ -1,0 +1,6 @@
+# Workspace-wide compile-time safety gates for SynOP.
+# Enforces total ordering over validated finite floats instead of NaN-silent partial_cmp.
+
+disallowed-methods = [
+    { path = "core::cmp::PartialOrd::partial_cmp", reason = "Use FiniteF32/FiniteF64::cmp or validate finiteness + f32/f64::total_cmp to prevent silent NaN ordering corruption" },
+]

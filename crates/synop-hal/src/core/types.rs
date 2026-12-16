@@ -520,6 +520,9 @@ pub enum HalError {
         op: &'static str,
         reason: &'static str,
     },
+    NullPointer {
+        op: &'static str,
+    },
     InvalidPartitionId {
         device: DeviceHandle,
         partition: PartitionId,
@@ -639,6 +642,9 @@ impl fmt::Display for HalError {
             ),
             Self::InvalidArgument { op, reason } => {
                 write!(f, "invalid argument in {op}: {reason}")
+            }
+            Self::NullPointer { op } => {
+                write!(f, "null pointer rejected at HAL boundary in {op}")
             }
             Self::InvalidPartitionId { device, partition } => {
                 write!(f, "invalid partition {partition:?} on {device:?}")
@@ -1234,5 +1240,73 @@ impl DeviceAddr {
 impl core::fmt::Display for DeviceAddr {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "0x{:016x}", self.0.get())
+    }
+}
+
+/// Structurally non-null backing representation for a hardware buffer.
+///
+/// Eliminates the `0`-address NULL sentinel by construction: zero-byte buffers have no address
+/// field at all (`Empty`), while non-empty buffers carry both a guaranteed non-zero [`DeviceAddr`]
+/// and a guaranteed non-zero byte length (`NonZeroUsize`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceBacking {
+    /// Zero-byte buffer with no backing device address.
+    Empty,
+    /// Non-empty buffer backed by a guaranteed non-zero device address and non-zero byte length.
+    Allocated {
+        addr: DeviceAddr,
+        len: core::num::NonZeroUsize,
+    },
+}
+
+impl DeviceBacking {
+    /// Constructs a validated `DeviceBacking` from a raw pointer integer and byte length.
+    /// Returns `Err(HalError::NullPointer)` if `byte_len > 0` while `raw_ptr == 0`.
+    #[inline]
+    pub const fn from_raw(
+        raw_ptr: u64,
+        byte_len: usize,
+        op: &'static str,
+    ) -> HalResult<Self> {
+        match core::num::NonZeroUsize::new(byte_len) {
+            None => Ok(Self::Empty),
+            Some(len) => match DeviceAddr::new(raw_ptr) {
+                Some(addr) => Ok(Self::Allocated { addr, len }),
+                None => Err(HalError::NullPointer { op }),
+            },
+        }
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    #[inline]
+    pub const fn byte_len(&self) -> usize {
+        match *self {
+            Self::Empty => 0,
+            Self::Allocated { len, .. } => len.get(),
+        }
+    }
+
+    #[inline]
+    pub const fn addr(&self) -> Option<DeviceAddr> {
+        match *self {
+            Self::Empty => None,
+            Self::Allocated { addr, .. } => Some(addr),
+        }
+    }
+
+    /// Requires a non-empty, non-null allocation, failing with `HalError::NullPointer` if empty.
+    #[inline]
+    pub const fn require_allocated(
+        &self,
+        op: &'static str,
+    ) -> HalResult<(DeviceAddr, core::num::NonZeroUsize)> {
+        match *self {
+            Self::Allocated { addr, len } => Ok((addr, len)),
+            Self::Empty => Err(HalError::NullPointer { op }),
+        }
     }
 }

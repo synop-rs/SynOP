@@ -4,9 +4,9 @@ use core::any::Any;
 use std::sync::Arc;
 
 use crate::core::types::{
-    AllocHint, DeviceCapabilitiesTable, DeviceHandle, DeviceKind, EventFlags, ExecutionContext,
-    HalError, HalEventToken, HalResult, PartitionId, StreamGenId, StreamId, StreamKey,
-    StreamLeaseKind, StreamPriority,
+    AllocHint, DeviceAddr, DeviceBacking, DeviceCapabilitiesTable, DeviceHandle, DeviceKind,
+    EventFlags, ExecutionContext, HalError, HalEventToken, HalResult, PartitionId, StreamGenId,
+    StreamId, StreamKey, StreamLeaseKind, StreamPriority,
 };
 
 pub type DeviceBufRef<'a> = &'a dyn DeviceBuffer;
@@ -111,6 +111,17 @@ impl dyn DeviceBuffer {
     pub fn is_host_accessible(&self) -> bool {
         self.as_host_slice().is_some()
     }
+
+    /// Returns a structurally non-null [`DeviceBacking`] (`Empty` or `Allocated { addr, len }`).
+    /// Rejects corrupted non-empty buffers whose raw pointer is `0` with `HalError::NullPointer`.
+    pub fn backing(&self) -> HalResult<DeviceBacking> {
+        DeviceBacking::from_raw(self.raw_ptr() as u64, self.byte_len(), "DeviceBuffer::backing")
+    }
+
+    /// Requires a non-zero [`DeviceAddr`] for non-empty buffer kernel dispatch.
+    pub fn require_device_addr(&self, op: &'static str) -> HalResult<DeviceAddr> {
+        self.backing()?.require_allocated(op).map(|(addr, _)| addr)
+    }
 }
 
 /// Zero-allocation DMA copy endpoint (`Copy`).
@@ -139,6 +150,15 @@ pub enum CopyEndpoint<'a> {
 impl<'a> CopyEndpoint<'a> {
     pub const fn device_buf(buf: &'a dyn DeviceBuffer, offset_bytes: usize) -> Self {
         Self::DeviceBuf { buf, offset_bytes }
+    }
+
+    /// # Safety
+    /// Caller guarantees `addr` is a valid device address on `device` for the transfer length.
+    pub const unsafe fn device_addr(device: DeviceHandle, addr: DeviceAddr) -> Self {
+        Self::DeviceRawPtr {
+            device,
+            ptr: addr.get() as usize,
+        }
     }
 
     /// # Safety

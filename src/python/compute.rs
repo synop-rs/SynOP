@@ -2799,6 +2799,28 @@ fn py_parallel_sum_squares(values: Vec<f32>, min_chunk: usize) -> PyResult<f64> 
     Ok(0.5 * (v1 + v2))
 }
 
+#[pyfunction(name = "causal_mask_f32")]
+fn py_causal_mask_f32(seq_len: usize) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let m = synop_compute::TypedTensor::<synop_compute::MaskSafe>::causal_mask_f32(&ctx, seq_len)
+        .map_err(compute_err)?;
+    Ok(PyTensor {
+        inner: m.into_dense(),
+    })
+}
+
+#[pyfunction(name = "softmax_mask_safe")]
+fn py_softmax_mask_safe(logits: &PyTensor) -> PyResult<PyTensor> {
+    let ctx = cpu_ctx()?;
+    let ms = synop_compute::TypedTensor::<synop_compute::Unverified>::from_raw(logits.inner.clone())
+        .verify_mask_safe(&ctx, "softmax_mask_safe")
+        .map_err(compute_err)?;
+    let out = synop_compute::softmax_mask_safe(&ctx, &ms).map_err(compute_err)?;
+    Ok(PyTensor {
+        inner: out.into_dense(),
+    })
+}
+
 #[pyfunction(name = "assert_finite")]
 #[pyo3(signature = (t, op_name="assert_finite"))]
 fn py_assert_finite(t: &PyTensor, op_name: &str) -> PyResult<()> {
@@ -2830,11 +2852,49 @@ fn py_compute_kernel_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict
         synop_compute::ComputeResult<()>,
         synop_compute::CpuBackend,
         synop_compute::CudaBackend,
+        synop_compute::DeviceNumericStatus,
         synop_compute::DomainDispatchMode,
         synop_compute::DomainRoute,
         synop_compute::DynamicLibFlashAttnPort,
         synop_compute::ExternalFlashAttnCFn,
-        synop_compute::tensor::FiniteGuardPolicy,
+        synop_compute::Finite,
+        synop_compute::FiniteGuardPolicy,
+        synop_compute::MaskSafe,
+        synop_compute::NumericStatusSnapshot,
+        synop_compute::TypedTensor<synop_compute::Finite>,
+        synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        synop_compute::TypedTensor<synop_compute::Unverified>,
+        synop_compute::Unverified,
+    )> = None;
+    let _typed_ops: (
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::Finite>,
+            &synop_compute::TypedTensor<synop_compute::Finite>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::Finite>>,
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::Finite>,
+            &synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::MaskSafe>>,
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::Finite>>,
+        fn(
+            &synop_compute::ComputeContext,
+            &synop_compute::TypedTensor<synop_compute::MaskSafe>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::Finite>>,
+        &'static str,
+    ) = (
+        synop_compute::add_finite,
+        synop_compute::apply_additive_mask,
+        synop_compute::softmax_mask_safe,
+        synop_compute::log_softmax_mask_safe,
+        <synop_compute::Finite as synop_compute::NumericState>::NAME,
+    );
+    let _ = _typed_ops;
+    let _: Option<(
         synop_compute::FlashAttnTileConfig,
         synop_compute::GeneratorState,
         synop_compute::PhiloxSampler,
@@ -3048,6 +3108,8 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(py_scatter_sum_gpu, &m)?)?;
     m.add_function(wrap_pyfunction!(py_parallel_sum_squares, &m)?)?;
     m.add_function(wrap_pyfunction!(py_assert_finite, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_causal_mask_f32, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_softmax_mask_safe, &m)?)?;
     m.add_function(wrap_pyfunction!(py_compute_kernel_catalog, &m)?)?;
 
     for (alias, raw) in [

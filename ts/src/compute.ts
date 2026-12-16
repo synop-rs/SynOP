@@ -9,6 +9,7 @@ import type {
   FftComplexResult,
   LogSemiringDpScanResult,
   Msa2WindowKlLossResult,
+  NumericStatusInfo,
   SampleGumbelMaxResult,
 } from "./native_wave_a.js";
 import { Tensor, unwrapNativeTensor, wrapNativeTensor } from "./tensor_core.js";
@@ -20,6 +21,7 @@ export type {
   FftComplexResult,
   LogSemiringDpScanResult,
   Msa2WindowKlLossResult,
+  NumericStatusInfo,
   SampleGumbelMaxResult,
 };
 
@@ -680,6 +682,22 @@ export function kernelCatalog(): ComputeKernelCatalog {
 
 export function assertFinite(t: Tensor): void {
   native.computeAssertFinite(unwrapNativeTensor(t));
+}
+
+export function causalMaskF32(seqLen: number): Tensor {
+  return wrapNativeTensor(native.computeCausalMaskF32(seqLen));
+}
+
+export function softmaxMaskSafe(logits: Tensor): Tensor {
+  return wrapNativeTensor(native.computeSoftmaxMaskSafe(unwrapNativeTensor(logits)));
+}
+
+export function numericStatusSnapshot(): NumericStatusInfo {
+  return native.computeNumericStatusSnapshot();
+}
+
+export function numericStatusClear(): void {
+  native.computeNumericStatusClear();
 }
 
 // ============================================================================

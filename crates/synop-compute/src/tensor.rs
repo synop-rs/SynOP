@@ -4,7 +4,7 @@
 //! compiled kernel cache.
 
 use core::any::{Any, TypeId};
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -137,6 +137,166 @@ fn u32_vec_from_ne_bytes(bytes: &[u8]) -> Vec<u32> {
 
 /// Per-device execution context owning stream, caching block allocator, open `TypeId`-keyed
 /// `ServiceMap` (zero vendor-specific fields!), and unified multi-IR kernel cache.
+/// Immutable snapshot of a [`DeviceNumericStatus`] 4-byte latch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NumericStatusSnapshot {
+    pub raw_bits: u32,
+    pub has_nan: bool,
+    pub has_pos_inf: bool,
+    pub has_neg_inf: bool,
+    pub first_op_tag: u32,
+}
+
+impl NumericStatusSnapshot {
+    #[inline]
+    pub const fn is_clean(self) -> bool {
+        self.raw_bits == 0
+    }
+
+    /// Classifies the highest-priority recorded non-finite fault (`NaN` > `+Inf` > `-Inf`).
+    #[inline]
+    pub const fn primary_error(self) -> Option<NonFiniteError> {
+        if self.has_nan {
+            Some(NonFiniteError::Nan)
+        } else if self.has_pos_inf {
+            Some(NonFiniteError::PosInfinity)
+        } else if self.has_neg_inf {
+            Some(NonFiniteError::NegInfinity)
+        } else {
+            None
+        }
+    }
+}
+
+/// Zero-sync 4-byte lock-free numeric status latch (`AtomicU32`) for CPU/GPU step boundaries.
+///
+/// Bit layout (identical on CPU host atomic and GPU `atomicOr` 4-byte device flag):
+/// - Bit 31 (`0x8000_0000`): `FLAG_NAN`
+/// - Bit 30 (`0x4000_0000`): `FLAG_POS_INF`
+/// - Bit 29 (`0x2000_0000`): `FLAG_NEG_INF`
+/// - Bits 0..=28 (`0x1FFF_FFFF`): first offending `op_tag` / `OpCode`
+///
+/// Hot kernels latch faults with a single relaxed atomic write (zero host/device sync),
+/// and step boundaries (`VerifiedGrads`, `Optimizer::step_verified`, `GradScaler`) inspect
+/// and reset the latch once per step via [`Self::check_and_clear`].
+#[derive(Debug, Default)]
+pub struct DeviceNumericStatus {
+    bits: AtomicU32,
+}
+
+impl DeviceNumericStatus {
+    pub const FLAG_NAN: u32 = 1u32 << 31;
+    pub const FLAG_POS_INF: u32 = 1u32 << 30;
+    pub const FLAG_NEG_INF: u32 = 1u32 << 29;
+    pub const OP_TAG_MASK: u32 = 0x1FFF_FFFFu32;
+
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            bits: AtomicU32::new(0),
+        }
+    }
+
+    #[inline]
+    const fn flag_for(kind: NonFiniteError) -> u32 {
+        match kind {
+            NonFiniteError::Nan => Self::FLAG_NAN,
+            NonFiniteError::PosInfinity => Self::FLAG_POS_INF,
+            NonFiniteError::NegInfinity => Self::FLAG_NEG_INF,
+        }
+    }
+
+    /// Lock-free latch of a non-finite fault. Preserves the first non-zero `op_tag` while
+    /// accumulating all observed fault-kind flags (`NaN`, `+Inf`, `-Inf`).
+    #[inline]
+    pub fn record(&self, op_tag: u32, kind: NonFiniteError) {
+        let flag = Self::flag_for(kind);
+        let tag = op_tag & Self::OP_TAG_MASK;
+        let mut cur = self.bits.load(Ordering::Relaxed);
+        loop {
+            let next_tag = if (cur & Self::OP_TAG_MASK) != 0 {
+                cur & Self::OP_TAG_MASK
+            } else {
+                tag
+            };
+            let next = (cur & !Self::OP_TAG_MASK) | flag | next_tag;
+            if next == cur {
+                return;
+            }
+            match self
+                .bits
+                .compare_exchange_weak(cur, next, Ordering::Release, Ordering::Relaxed)
+            {
+                Ok(_) => return,
+                Err(observed) => cur = observed,
+            }
+        }
+    }
+
+    /// Checks a single `f32`, latching any non-finite fault. Returns `true` if finite.
+    #[inline]
+    pub fn record_f32(&self, op_tag: u32, v: f32) -> bool {
+        if let Some(kind) = NonFiniteError::classify_f32(v) {
+            self.record(op_tag, kind);
+            return false;
+        }
+        true
+    }
+
+    /// Scans a slice of `f32`, latching the first non-finite fault. Returns `true` if all finite.
+    #[inline]
+    pub fn record_slice_f32(&self, op_tag: u32, data: &[f32]) -> bool {
+        if let Err((_, kind)) = validate_slice_f32(data) {
+            self.record(op_tag, kind);
+            return false;
+        }
+        true
+    }
+
+    #[inline]
+    pub fn is_clean(&self) -> bool {
+        self.bits.load(Ordering::Acquire) == 0
+    }
+
+    #[inline]
+    pub fn snapshot(&self) -> NumericStatusSnapshot {
+        Self::decode(self.bits.load(Ordering::Acquire))
+    }
+
+    #[inline]
+    pub fn clear(&self) {
+        self.bits.store(0, Ordering::Release);
+    }
+
+    /// Atomically reads and clears the status latch. Returns `Err(ComputeError::NonFinite)`
+    /// if any non-finite fault was recorded since the last clear.
+    #[inline]
+    pub fn check_and_clear(&self) -> ComputeResult<()> {
+        let raw = self.bits.swap(0, Ordering::AcqRel);
+        if raw == 0 {
+            return Ok(());
+        }
+        let snap = Self::decode(raw);
+        let kind = snap.primary_error().unwrap_or(NonFiniteError::Nan);
+        Err(ComputeError::NonFinite {
+            op: "DeviceNumericStatus",
+            index: snap.first_op_tag as usize,
+            kind,
+        })
+    }
+
+    #[inline]
+    const fn decode(raw_bits: u32) -> NumericStatusSnapshot {
+        NumericStatusSnapshot {
+            raw_bits,
+            has_nan: (raw_bits & Self::FLAG_NAN) != 0,
+            has_pos_inf: (raw_bits & Self::FLAG_POS_INF) != 0,
+            has_neg_inf: (raw_bits & Self::FLAG_NEG_INF) != 0,
+            first_op_tag: raw_bits & Self::OP_TAG_MASK,
+        }
+    }
+}
+
 pub struct ComputeContext {
     device: Arc<dyn HardwareDevice>,
     /// Immutable construction-time services: 0-lock O(1) `&Arc<T>` access for hot-path BLAS/FFT/Device services.
@@ -150,6 +310,8 @@ pub struct ComputeContext {
     kernel_cache: RwLock<HashMap<(&'static str, u8), Arc<dyn CompiledKernel>>>,
     /// Guard policy controlling finite-value enforcement (`StrictFinite` by default).
     finite_guard: AtomicU8,
+    /// Zero-sync 4-byte lock-free non-finite status latch checked at step boundaries.
+    numeric_status: DeviceNumericStatus,
 }
 
 /// Builder helper for registering immutable construction-time services on [`ComputeContext`].
@@ -192,6 +354,7 @@ impl ComputeContext {
             exec: ExecutionContext::DEFAULT,
             kernel_cache: RwLock::new(HashMap::new()),
             finite_guard: AtomicU8::new(FiniteGuardPolicy::StrictFinite as u8),
+            numeric_status: DeviceNumericStatus::new(),
         }))
     }
 
@@ -346,11 +509,18 @@ impl ComputeContext {
         self
     }
 
+    /// Returns the zero-sync 4-byte [`DeviceNumericStatus`] latch for this compute context.
+    #[inline]
+    pub fn numeric_status(&self) -> &DeviceNumericStatus {
+        &self.numeric_status
+    }
+
     /// Validates that a scalar `f32` value is finite when [`FiniteGuardPolicy::StrictFinite`] is active.
     #[inline]
     pub fn assert_finite_f32_if_strict(&self, value: f32, op: &'static str) -> ComputeResult<()> {
         if self.finite_guard_policy() == FiniteGuardPolicy::StrictFinite {
             if let Some(kind) = NonFiniteError::classify_f32(value) {
+                self.numeric_status.record(0, kind);
                 return Err(ComputeError::NonFinite {
                     op,
                     index: 0,
@@ -938,7 +1108,12 @@ impl DenseTensor {
     #[inline]
     pub fn assert_finite_if_strict(&self, ctx: &ComputeContext, op: &'static str) -> ComputeResult<()> {
         if ctx.finite_guard_policy() == FiniteGuardPolicy::StrictFinite {
-            self.assert_finite(op)?;
+            if let Err(err) = self.assert_finite(op) {
+                if let ComputeError::NonFinite { kind, .. } = err {
+                    ctx.numeric_status().record(0, kind);
+                }
+                return Err(err);
+            }
         }
         Ok(())
     }

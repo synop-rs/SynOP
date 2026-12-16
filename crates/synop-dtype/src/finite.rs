@@ -247,6 +247,202 @@ pub fn validate_slice_f64(data: &[f64]) -> Result<(), (usize, NonFiniteError)> {
     Ok(())
 }
 
+/// Error returned when constructing a domain-constrained finite scalar
+/// (`PositiveF32`, `NonNegativeF32`, `UnitIntervalF32`, `LogProbF32`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DomainScalarError {
+    /// Value was `NaN`, `+Inf`, or `-Inf`.
+    NonFinite(NonFiniteError),
+    /// Value was finite but violated the domain predicate (e.g., `eps <= 0.0`).
+    OutOfDomain(&'static str),
+}
+
+impl From<NonFiniteError> for DomainScalarError {
+    #[inline]
+    fn from(e: NonFiniteError) -> Self {
+        Self::NonFinite(e)
+    }
+}
+
+impl fmt::Display for DomainScalarError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NonFinite(e) => write!(f, "non-finite scalar: {e}"),
+            Self::OutOfDomain(msg) => write!(f, "scalar out of domain: {msg}"),
+        }
+    }
+}
+
+/// Strictly positive finite `f32` (`v > 0.0 && v.is_finite()`).
+///
+/// Designed for `eps` (RMSNorm/LayerNorm/Adam), sampling `temperature`, and `std_dev`:
+/// makes division-by-zero (`1 / sqrt(var + eps)` or `logits / temperature`) impossible by type.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PositiveF32(FiniteF32);
+
+impl PositiveF32 {
+    /// Typical normalization epsilon (`1e-5`).
+    pub const EPS_1E5: Self = Self(FiniteF32(1e-5));
+    /// Typical Adam epsilon (`1e-8`).
+    pub const EPS_1E8: Self = Self(FiniteF32(1e-8));
+    pub const ONE: Self = Self(FiniteF32::ONE);
+
+    #[inline]
+    pub fn try_new(v: f32) -> Result<Self, DomainScalarError> {
+        let fin = FiniteF32::try_new(v)?;
+        if fin.get() > 0.0 {
+            Ok(Self(fin))
+        } else {
+            Err(DomainScalarError::OutOfDomain("expected finite value > 0.0"))
+        }
+    }
+
+    #[inline]
+    pub const fn as_finite(self) -> FiniteF32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn get(self) -> f32 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for PositiveF32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Non-negative finite `f32` (`v >= 0.0 && v.is_finite()`).
+///
+/// Designed for learning rates, weight decay, clip norms, and loss weights.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NonNegativeF32(FiniteF32);
+
+impl NonNegativeF32 {
+    pub const ZERO: Self = Self(FiniteF32::ZERO);
+    pub const ONE: Self = Self(FiniteF32::ONE);
+
+    #[inline]
+    pub fn try_new(v: f32) -> Result<Self, DomainScalarError> {
+        let fin = FiniteF32::try_new(v)?;
+        if fin.get() >= 0.0 {
+            Ok(Self(fin))
+        } else {
+            Err(DomainScalarError::OutOfDomain(
+                "expected finite value >= 0.0",
+            ))
+        }
+    }
+
+    #[inline]
+    pub const fn as_finite(self) -> FiniteF32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn get(self) -> f32 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for NonNegativeF32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Unit-interval finite `f32` (`0.0 <= v <= 1.0`).
+///
+/// Designed for probabilities, `dropout_p`, `top_p`, `beta1`/`beta2`, `gamma`, and `gae_lambda`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnitIntervalF32(FiniteF32);
+
+impl UnitIntervalF32 {
+    pub const ZERO: Self = Self(FiniteF32::ZERO);
+    pub const ONE: Self = Self(FiniteF32::ONE);
+
+    #[inline]
+    pub fn try_new(v: f32) -> Result<Self, DomainScalarError> {
+        let fin = FiniteF32::try_new(v)?;
+        let x = fin.get();
+        if (0.0..=1.0).contains(&x) {
+            Ok(Self(fin))
+        } else {
+            Err(DomainScalarError::OutOfDomain(
+                "expected finite value in [0.0, 1.0]",
+            ))
+        }
+    }
+
+    #[inline]
+    pub const fn as_finite(self) -> FiniteF32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn get(self) -> f32 {
+        self.0.get()
+    }
+
+    /// Returns `1.0 - self` (guaranteed still in `[0.0, 1.0]`).
+    #[inline]
+    pub fn complement(self) -> Self {
+        let c = (1.0 - self.0.get()).clamp(0.0, 1.0);
+        Self(FiniteF32(if c == 0.0 { 0.0 } else { c }))
+    }
+}
+
+impl fmt::Display for UnitIntervalF32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Finite log-probability `f32` (`v <= 0.0 && v.is_finite()`).
+///
+/// Designed for RL policy/reference log-probabilities so corrupted positive log-probs (`p > 1`)
+/// or `NaN`/`±Inf` are rejected at construction.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LogProbF32(FiniteF32);
+
+impl LogProbF32 {
+    pub const ZERO: Self = Self(FiniteF32::ZERO);
+
+    #[inline]
+    pub fn try_new(v: f32) -> Result<Self, DomainScalarError> {
+        let fin = FiniteF32::try_new(v)?;
+        if fin.get() <= 0.0 {
+            Ok(Self(fin))
+        } else {
+            Err(DomainScalarError::OutOfDomain(
+                "expected finite log-probability <= 0.0",
+            ))
+        }
+    }
+
+    #[inline]
+    pub const fn as_finite(self) -> FiniteF32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn get(self) -> f32 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for LogProbF32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +474,33 @@ mod tests {
             validate_slice_f32(&[1.0, 2.0, f32::NAN, 4.0]),
             Err((2, NonFiniteError::Nan))
         );
+    }
+
+    #[test]
+    fn domain_scalars_enforce_bounds_and_zero_cost_layout() {
+        assert_eq!(core::mem::size_of::<PositiveF32>(), 4);
+        assert_eq!(core::mem::size_of::<NonNegativeF32>(), 4);
+        assert_eq!(core::mem::size_of::<UnitIntervalF32>(), 4);
+        assert_eq!(core::mem::size_of::<LogProbF32>(), 4);
+
+        assert!(PositiveF32::try_new(1e-5).is_ok());
+        assert!(PositiveF32::try_new(0.0).is_err());
+        assert!(PositiveF32::try_new(-1.0).is_err());
+        assert!(PositiveF32::try_new(f32::INFINITY).is_err());
+
+        assert!(NonNegativeF32::try_new(0.0).is_ok());
+        assert!(NonNegativeF32::try_new(-0.0).is_ok());
+        assert!(NonNegativeF32::try_new(-1e-6).is_err());
+
+        let u = UnitIntervalF32::try_new(0.25).unwrap();
+        assert!((u.complement().get() - 0.75).abs() < 1e-6);
+        assert!(UnitIntervalF32::try_new(-0.01).is_err());
+        assert!(UnitIntervalF32::try_new(1.01).is_err());
+        assert!(UnitIntervalF32::try_new(f32::NAN).is_err());
+
+        assert!(LogProbF32::try_new(-0.693).is_ok());
+        assert!(LogProbF32::try_new(0.0).is_ok());
+        assert!(LogProbF32::try_new(0.001).is_err());
+        assert!(LogProbF32::try_new(f32::NEG_INFINITY).is_err());
     }
 }

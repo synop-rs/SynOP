@@ -794,6 +794,34 @@ pub fn dtype_finite_f64(v: f64) -> Result<f64> {
         .map_err(|err| Error::new(Status::InvalidArg, format!("non-finite f64: {err}")))
 }
 
+#[napi]
+pub fn dtype_positive_f32(v: f64) -> Result<f64> {
+    synop_dtype::PositiveF32::try_new(v as f32)
+        .map(|p| p.get() as f64)
+        .map_err(|err| Error::new(Status::InvalidArg, format!("{err}")))
+}
+
+#[napi]
+pub fn dtype_non_negative_f32(v: f64) -> Result<f64> {
+    synop_dtype::NonNegativeF32::try_new(v as f32)
+        .map(|p| p.get() as f64)
+        .map_err(|err| Error::new(Status::InvalidArg, format!("{err}")))
+}
+
+#[napi]
+pub fn dtype_unit_interval_f32(v: f64) -> Result<f64> {
+    synop_dtype::UnitIntervalF32::try_new(v as f32)
+        .map(|p| p.get() as f64)
+        .map_err(|err| Error::new(Status::InvalidArg, format!("{err}")))
+}
+
+#[napi]
+pub fn dtype_log_prob_f32(v: f64) -> Result<f64> {
+    synop_dtype::LogProbF32::try_new(v as f32)
+        .map(|p| p.get() as f64)
+        .map_err(|err| Error::new(Status::InvalidArg, format!("{err}")))
+}
+
 #[napi(object)]
 pub struct DTypeCodecCatalog {
     pub complex32_bytes: u32,
@@ -837,8 +865,13 @@ pub fn dtype_codec_catalog() -> DTypeCodecCatalog {
         synop_dtype::F8E5M2FNUZ,
         synop_dtype::F8E5M3FNU,
         synop_dtype::F8E8M0FNU,
+        synop_dtype::DomainScalarError,
         synop_dtype::FiniteF32,
         synop_dtype::FiniteF64,
+        synop_dtype::LogProbF32,
+        synop_dtype::NonNegativeF32,
+        synop_dtype::PositiveF32,
+        synop_dtype::UnitIntervalF32,
         synop_dtype::GgufCodecError,
         synop_dtype::GgufIq1SCodec,
         synop_dtype::GgufIq3XxsCodec,

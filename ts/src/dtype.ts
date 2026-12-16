@@ -231,6 +231,22 @@ export function finiteF64(v: number): number {
   return native.dtypeFiniteF64(v);
 }
 
+export function positiveF32(v: number): number {
+  return native.dtypePositiveF32(v);
+}
+
+export function nonNegativeF32(v: number): number {
+  return native.dtypeNonNegativeF32(v);
+}
+
+export function unitIntervalF32(v: number): number {
+  return native.dtypeUnitIntervalF32(v);
+}
+
+export function logProbF32(v: number): number {
+  return native.dtypeLogProbF32(v);
+}
+
 export function dtypeCodecCatalog(): DTypeCodecCatalog {
   return native.dtypeCodecCatalog();
 }

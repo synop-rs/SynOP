@@ -694,6 +694,7 @@ fn hal_abi_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         synop_hal::CudaStream,
         synop_hal::CudaVmmService,
         synop_hal::DeviceAddr,
+        synop_hal::DeviceBacking,
         synop_hal::DeviceBufMut<'static>,
         synop_hal::DeviceBufRef<'static>,
         synop_hal::DeviceExtensionSet,

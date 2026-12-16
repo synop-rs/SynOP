@@ -909,6 +909,7 @@ export interface NativeWaveBAddon {
     vector: NativeTensorHandle,
   ): NativeTensorHandle;
   autogradRuntimeCatalog(): AutogradRuntimeCatalog;
+  autogradClipAndVerifyGrads(grads: NativeTensorHandle[], maxNorm: number): number;
 
   // synop-nn
   nnJoinParamPath(prefix: string, name: string): string;

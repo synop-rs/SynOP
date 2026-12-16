@@ -723,6 +723,15 @@ declare module "./native.js" {
 // Wave A N-API Addon Extension Surface
 // ============================================================================
 
+export interface NumericStatusInfo {
+  rawBits: number;
+  isClean: boolean;
+  hasNan: boolean;
+  hasPosInf: boolean;
+  hasNegInf: boolean;
+  firstOpTag: number;
+}
+
 export interface NativeWaveAAddon {
   // Foundation #1: synop-dtype
   dtypeComplexMulF64(aRe: number, aIm: number, bRe: number, bIm: number): Complex128Pair;
@@ -736,6 +745,10 @@ export interface NativeWaveAAddon {
   dtypeValidateSliceF64(values: Float64Array): void;
   dtypeFiniteF32(v: number): number;
   dtypeFiniteF64(v: number): number;
+  dtypePositiveF32(v: number): number;
+  dtypeNonNegativeF32(v: number): number;
+  dtypeUnitIntervalF32(v: number): number;
+  dtypeLogProbF32(v: number): number;
   dtypeCodecCatalog(): DTypeCodecCatalog;
 
   // Foundation #2: synop-opschema
@@ -749,6 +762,10 @@ export interface NativeWaveAAddon {
 
   // Layer 1: synop-compute
   computeAssertFinite(t: NativeTensorHandle): void;
+  computeCausalMaskF32(seqLen: number): NativeTensorHandle;
+  computeSoftmaxMaskSafe(logits: NativeTensorHandle): NativeTensorHandle;
+  computeNumericStatusSnapshot(): NumericStatusInfo;
+  computeNumericStatusClear(): void;
   computeResolveFlashAttentionVersion(major: number, minor: number): string;
   computeResolveComputeDispatch(): ComputeDispatchInfo;
   computeRandRademacherPhilox(shape: number[], seed?: bigint | null): NativeTensorHandle;

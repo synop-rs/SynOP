@@ -1826,6 +1826,22 @@ fn hvp(
     })
 }
 
+/// Zero-extra-pass fused gradient L2 norm + finite verification + optional in-place clipping.
+#[pyfunction]
+fn clip_and_verify_grads(grads: Vec<PyRefMut<'_, PyTensor>>, max_norm: f32) -> PyResult<f32> {
+    let ctx = cpu_ctx()?;
+    let max_pos = synop_dtype::PositiveF32::try_new(max_norm)
+        .map_err(|e| PyValueError::new_err(format!("clip_and_verify_grads max_norm: {e}")))?;
+    let mut owned: Vec<synop_compute::DenseTensor> = grads.iter().map(|g| g.inner.clone()).collect();
+    let verified = synop_autograd::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
+        .map_err(|e| PyRuntimeError::new_err(format!("clip_and_verify_grads: {e}")))?;
+    let total_norm = verified.total_norm().get();
+    for (mut py_g, new_g) in grads.into_iter().zip(owned.into_iter()) {
+        py_g.inner = new_g;
+    }
+    Ok(total_norm)
+}
+
 pub fn register_autograd_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "autograd")?;
     m.add_class::<PyTrackedTensor>()?;
@@ -1861,6 +1877,7 @@ pub fn register_autograd_module(py: Python<'_>, parent: &Bound<'_, PyModule>) ->
     m.add_class::<PyImplicitIftSolver>()?;
     m.add_class::<PyNeuralOdeAdjoint>()?;
     m.add_function(wrap_pyfunction!(clip_grad_norm, &m)?)?;
+    m.add_function(wrap_pyfunction!(clip_and_verify_grads, &m)?)?;
     m.add_function(wrap_pyfunction!(muon_newton_schulz_5, &m)?)?;
     m.add_function(wrap_pyfunction!(jvp, &m)?)?;
     m.add_function(wrap_pyfunction!(kth_directional_derivative, &m)?)?;

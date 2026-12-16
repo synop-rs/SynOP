@@ -553,6 +553,7 @@ pub fn hal_abi_catalog() -> HalAbiCatalog {
         synop_hal::CudaStream,
         synop_hal::CudaVmmService,
         synop_hal::DeviceAddr,
+        synop_hal::DeviceBacking,
         synop_hal::DeviceBufMut<'static>,
         synop_hal::DeviceBufRef<'static>,
         synop_hal::DeviceCapabilitiesSummary,
