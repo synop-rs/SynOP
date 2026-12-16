@@ -1,0 +1,59 @@
+import { native, type GrpoLossResult } from "./native.js";
+import { Tensor } from "./tensor_core.js";
+import * as dtype from "./dtype.js";
+import * as opschema from "./opschema.js";
+import * as hal from "./hal.js";
+import * as compute from "./compute.js";
+import * as dist from "./dist.js";
+import * as graph from "./graph.js";
+import * as tensor from "./tensor.js";
+import * as io from "./io.js";
+import * as autograd from "./autograd.js";
+import * as nn from "./nn.js";
+import * as vision from "./vision.js";
+import * as audio from "./audio.js";
+import * as threeD from "./three_d.js";
+import * as inspect from "./inspect.js";
+import * as model from "./model.js";
+import * as serve from "./serve.js";
+import * as framework from "./framework.js";
+import * as rl from "./rl.js";
+
+export {
+  Tensor,
+  dtype,
+  opschema,
+  hal,
+  compute,
+  dist,
+  graph,
+  tensor,
+  io,
+  autograd,
+  nn,
+  vision,
+  audio,
+  threeD,
+  inspect,
+  model,
+  serve,
+  framework,
+  rl,
+};
+export type { GrpoLossResult };
+
+export function version(): string {
+  return native.version();
+}
+
+export function abiVersion(): number {
+  return native.abiVersion();
+}
+
+export function coreOpCount(): number {
+  return native.coreOpCount();
+}
+
+export function targetBackends(): string[] {
+  return native.targetBackends();
+}

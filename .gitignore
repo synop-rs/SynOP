@@ -20,6 +20,12 @@ wheels/
 .mypy_cache/
 .ruff_cache/
 
+# TypeScript / Node-API artifacts
+node_modules/
+*.node
+ts/dist/
+*.tsbuildinfo
+
 # Editor & OS files
 .DS_Store
 Thumbs.db

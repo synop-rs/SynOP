@@ -1,0 +1,566 @@
+//! Layer 6 (`synop-framework::core`) Node-API v9 bindings (100% Rust `pub use` & Python parity):
+//! - `NativeTrainConfig`, `NativeGradAccumController`, `framework_clip_grad_norm_l2`
+//! - `NativeInMemoryCheckpointStore`, `NativeHistoryCallback`, `NativeCallbackChain`
+//! - `NativeStepSummary`, `NativeTrainRunSummary`, `framework_runtime_catalog`
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+
+use synop_framework::{
+    clip_grad_norm_l2 as rust_clip_grad_norm_l2, Callback, CallbackAction, CallbackChain,
+    CheckpointMeta, CheckpointPort, CheckpointSnapshot, FrameworkError, FrameworkResult,
+    GradAccumController, HistoryCallback, InMemoryCheckpointStore, MetricMap, StepSummary,
+    TrainConfig, TrainEvent, TrainRunSummary,
+};
+
+fn fw_err(e: FrameworkError) -> Error {
+    Error::new(Status::InvalidArg, e.to_string())
+}
+
+#[napi]
+pub struct NativeTrainConfig {
+    inner: TrainConfig,
+}
+
+#[napi]
+impl NativeTrainConfig {
+    #[napi(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        max_steps: Option<u32>,
+        grad_accum_steps: Option<u32>,
+        learning_rate: Option<f64>,
+        max_grad_norm: Option<f64>,
+        seed: Option<BigInt>,
+        log_every: Option<u32>,
+        eval_every: Option<u32>,
+        checkpoint_every: Option<u32>,
+        weight_sync_every: Option<u32>,
+    ) -> Result<Self> {
+        let inner = TrainConfig {
+            max_steps: max_steps.unwrap_or(100) as usize,
+            grad_accum_steps: grad_accum_steps.unwrap_or(1) as usize,
+            learning_rate: learning_rate.unwrap_or(1e-4),
+            max_grad_norm,
+            seed: seed.map_or(42u64, |b| b.get_u64().1),
+            log_every: log_every.unwrap_or(1) as usize,
+            eval_every: eval_every.map(|v| v as usize),
+            checkpoint_every: checkpoint_every.map(|v| v as usize),
+            weight_sync_every: weight_sync_every.map(|v| v as usize),
+        };
+        inner.validate().map_err(fw_err)?;
+        Ok(Self { inner })
+    }
+
+    #[napi(getter)]
+    pub fn max_steps(&self) -> u32 {
+        self.inner.max_steps as u32
+    }
+    #[napi(getter)]
+    pub fn grad_accum_steps(&self) -> u32 {
+        self.inner.grad_accum_steps as u32
+    }
+    #[napi(getter)]
+    pub fn learning_rate(&self) -> f64 {
+        self.inner.learning_rate
+    }
+    #[napi(getter)]
+    pub fn max_grad_norm(&self) -> Option<f64> {
+        self.inner.max_grad_norm
+    }
+    #[napi(getter)]
+    pub fn seed(&self) -> BigInt {
+        BigInt::from(self.inner.seed)
+    }
+    #[napi(getter)]
+    pub fn log_every(&self) -> u32 {
+        self.inner.log_every as u32
+    }
+    #[napi(getter)]
+    pub fn eval_every(&self) -> Option<u32> {
+        self.inner.eval_every.map(|v| v as u32)
+    }
+    #[napi(getter)]
+    pub fn checkpoint_every(&self) -> Option<u32> {
+        self.inner.checkpoint_every.map(|v| v as u32)
+    }
+    #[napi(getter)]
+    pub fn weight_sync_every(&self) -> Option<u32> {
+        self.inner.weight_sync_every.map(|v| v as u32)
+    }
+    #[napi]
+    pub fn validate(&self) -> Result<()> {
+        self.inner.validate().map_err(fw_err)
+    }
+}
+
+#[napi]
+pub struct NativeGradAccumController {
+    inner: GradAccumController,
+}
+
+#[napi]
+impl NativeGradAccumController {
+    #[napi(constructor)]
+    pub fn new(accum_steps: u32) -> Self {
+        Self {
+            inner: GradAccumController::new(accum_steps as usize),
+        }
+    }
+    #[napi]
+    pub fn record_micro_step(&mut self) -> bool {
+        self.inner.record_micro_step()
+    }
+    #[napi(getter)]
+    pub fn optimizer_step(&self) -> u32 {
+        self.inner.optimizer_step() as u32
+    }
+    #[napi(getter)]
+    pub fn accum_scale(&self) -> f64 {
+        self.inner.accum_scale() as f64
+    }
+}
+
+#[napi(object)]
+pub struct ClipL2Result {
+    pub norm: f64,
+    pub grads: Float32Array,
+}
+
+#[napi]
+pub fn framework_clip_grad_norm_l2(grads: Float32Array, max_norm: f64) -> ClipL2Result {
+    let mut g = grads.as_ref().to_vec();
+    let norm = rust_clip_grad_norm_l2(&mut g, max_norm);
+    ClipL2Result {
+        norm,
+        grads: Float32Array::new(g),
+    }
+}
+
+#[napi(object)]
+pub struct CheckpointParamEntry {
+    pub name: String,
+    pub values: Float32Array,
+}
+
+#[napi(object)]
+pub struct CheckpointMetricEntry {
+    pub key: String,
+    pub value: f64,
+}
+
+#[napi(object)]
+pub struct CheckpointSnapshotObj {
+    pub tag: String,
+    pub step: u32,
+    pub weight_generation: BigInt,
+    pub params: Vec<CheckpointParamEntry>,
+    pub metrics: Vec<CheckpointMetricEntry>,
+}
+
+#[napi]
+pub struct NativeInMemoryCheckpointStore {
+    inner: Arc<InMemoryCheckpointStore>,
+}
+
+#[napi]
+impl NativeInMemoryCheckpointStore {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self {
+            inner: InMemoryCheckpointStore::new(),
+        }
+    }
+
+    #[napi]
+    pub fn save(
+        &self,
+        tag: String,
+        step: u32,
+        weight_generation: BigInt,
+        param_names: Vec<String>,
+        param_values: Vec<Float32Array>,
+        metric_keys: Option<Vec<String>>,
+        metric_vals: Option<Vec<f64>>,
+    ) -> Result<String> {
+        if param_names.len() != param_values.len() {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "paramNames and paramValues length mismatch",
+            ));
+        }
+        let mut params = BTreeMap::new();
+        for (k, v) in param_names.into_iter().zip(param_values.into_iter()) {
+            params.insert(k, v.as_ref().to_vec());
+        }
+        let mut mm = MetricMap::new();
+        if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
+            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+                mm.insert(k, v);
+            }
+        }
+        let snap = CheckpointSnapshot {
+            meta: CheckpointMeta {
+                step: step as usize,
+                tag,
+                weight_generation: weight_generation.get_u64().1,
+                metrics: mm,
+            },
+            params,
+            extras: BTreeMap::new(),
+        };
+        self.inner.save(&snap).map_err(fw_err)
+    }
+
+    #[napi]
+    pub fn load(&self, tag: String) -> Result<CheckpointSnapshotObj> {
+        let snap = self.inner.load(&tag).map_err(fw_err)?;
+        Ok(CheckpointSnapshotObj {
+            tag: snap.meta.tag,
+            step: snap.meta.step as u32,
+            weight_generation: BigInt::from(snap.meta.weight_generation),
+            params: snap
+                .params
+                .into_iter()
+                .map(|(name, vals)| CheckpointParamEntry {
+                    name,
+                    values: Float32Array::new(vals),
+                })
+                .collect(),
+            metrics: snap
+                .meta
+                .metrics
+                .scalars
+                .into_iter()
+                .map(|(key, value)| CheckpointMetricEntry { key, value })
+                .collect(),
+        })
+    }
+
+    #[napi]
+    pub fn list_tags(&self) -> Result<Vec<String>> {
+        self.inner.list_tags().map_err(fw_err)
+    }
+}
+
+#[napi(object)]
+pub struct StepHistoryItem {
+    pub step: u32,
+    pub metrics: Vec<CheckpointMetricEntry>,
+}
+
+#[napi]
+pub struct NativeHistoryCallback {
+    inner: Arc<HistoryCallback>,
+}
+
+#[napi]
+impl NativeHistoryCallback {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self {
+            inner: HistoryCallback::new(),
+        }
+    }
+
+    #[napi]
+    pub fn record_step(
+        &self,
+        step: u32,
+        loss: f64,
+        metric_keys: Option<Vec<String>>,
+        metric_vals: Option<Vec<f64>>,
+    ) -> Result<()> {
+        let mut mm = MetricMap::new();
+        mm.insert("loss", loss);
+        if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
+            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+                mm.insert(k, v);
+            }
+        }
+        let _ = self
+            .inner
+            .on_event(TrainEvent::StepEnd {
+                step: step as usize,
+                metrics: &mm,
+            })
+            .map_err(fw_err)?;
+        Ok(())
+    }
+
+    #[napi]
+    pub fn step_history(&self) -> Vec<StepHistoryItem> {
+        self.inner
+            .step_history()
+            .into_iter()
+            .map(|(s, m)| StepHistoryItem {
+                step: s as u32,
+                metrics: m
+                    .scalars
+                    .into_iter()
+                    .map(|(key, value)| CheckpointMetricEntry { key, value })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+#[napi]
+pub struct NativeCallbackChain {
+    inner: CallbackChain,
+}
+
+#[napi]
+impl NativeCallbackChain {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self {
+            inner: CallbackChain::new(),
+        }
+    }
+    #[napi]
+    pub fn push_history(&mut self, hist: &NativeHistoryCallback) {
+        self.inner.push(Arc::clone(&hist.inner) as Arc<dyn Callback>);
+    }
+    #[napi(getter)]
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+    #[napi]
+    pub fn emit_step_end(
+        &self,
+        step: u32,
+        loss: f64,
+        metric_keys: Option<Vec<String>>,
+        metric_vals: Option<Vec<f64>>,
+    ) -> Result<String> {
+        let mut mm = MetricMap::new();
+        mm.insert("loss", loss);
+        if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
+            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+                mm.insert(k, v);
+            }
+        }
+        let act = self
+            .inner
+            .emit(TrainEvent::StepEnd {
+                step: step as usize,
+                metrics: &mm,
+            })
+            .map_err(fw_err)?;
+        Ok(match act {
+            CallbackAction::Continue => "continue".to_string(),
+            CallbackAction::StopTraining => "stop".to_string(),
+        })
+    }
+}
+
+#[napi(object)]
+pub struct StepSummaryInfo {
+    pub step: u32,
+    pub loss: f64,
+    pub grad_norm: f64,
+    pub weight_generation: BigInt,
+    pub metrics: Vec<CheckpointMetricEntry>,
+}
+
+#[napi]
+pub struct NativeStepSummary {
+    inner: StepSummary,
+}
+
+#[napi]
+impl NativeStepSummary {
+    #[napi(constructor)]
+    pub fn new(
+        step: u32,
+        loss: f64,
+        grad_norm: Option<f64>,
+        weight_generation: Option<BigInt>,
+        metric_keys: Option<Vec<String>>,
+        metric_vals: Option<Vec<f64>>,
+    ) -> Self {
+        let mut mm = MetricMap::new();
+        if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
+            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+                mm.insert(k, v);
+            }
+        }
+        Self {
+            inner: StepSummary {
+                step: step as usize,
+                loss,
+                grad_norm: grad_norm.unwrap_or(0.0),
+                weight_generation: weight_generation.map_or(0u64, |b| b.get_u64().1),
+                metrics: mm,
+            },
+        }
+    }
+
+    #[napi(getter)]
+    pub fn step(&self) -> u32 {
+        self.inner.step as u32
+    }
+    #[napi(getter)]
+    pub fn loss(&self) -> f64 {
+        self.inner.loss
+    }
+    #[napi(getter)]
+    pub fn grad_norm(&self) -> f64 {
+        self.inner.grad_norm
+    }
+    #[napi(getter)]
+    pub fn weight_generation(&self) -> BigInt {
+        BigInt::from(self.inner.weight_generation)
+    }
+    #[napi(getter)]
+    pub fn metrics(&self) -> Vec<CheckpointMetricEntry> {
+        self.inner
+            .metrics
+            .scalars
+            .iter()
+            .map(|(key, &value)| CheckpointMetricEntry {
+                key: key.clone(),
+                value,
+            })
+            .collect()
+    }
+    #[napi]
+    pub fn to_info(&self) -> StepSummaryInfo {
+        StepSummaryInfo {
+            step: self.inner.step as u32,
+            loss: self.inner.loss,
+            grad_norm: self.inner.grad_norm,
+            weight_generation: BigInt::from(self.inner.weight_generation),
+            metrics: self.metrics(),
+        }
+    }
+}
+
+#[napi(object)]
+pub struct TrainRunSummaryInfo {
+    pub total_steps: u32,
+    pub stopped_early: bool,
+    pub final_loss: f64,
+    pub final_weight_generation: BigInt,
+    pub last_metrics: Vec<CheckpointMetricEntry>,
+}
+
+#[napi]
+pub struct NativeTrainRunSummary {
+    inner: TrainRunSummary,
+}
+
+#[napi]
+impl NativeTrainRunSummary {
+    #[napi(constructor)]
+    pub fn new(
+        total_steps: u32,
+        stopped_early: bool,
+        final_loss: f64,
+        final_weight_generation: Option<BigInt>,
+        metric_keys: Option<Vec<String>>,
+        metric_vals: Option<Vec<f64>>,
+    ) -> Self {
+        let mut mm = MetricMap::new();
+        if let (Some(ks), Some(vs)) = (metric_keys, metric_vals) {
+            for (k, v) in ks.into_iter().zip(vs.into_iter()) {
+                mm.insert(k, v);
+            }
+        }
+        Self {
+            inner: TrainRunSummary {
+                total_steps: total_steps as usize,
+                stopped_early,
+                final_loss,
+                final_weight_generation: final_weight_generation.map_or(0u64, |b| b.get_u64().1),
+                last_metrics: mm,
+            },
+        }
+    }
+
+    #[napi(getter)]
+    pub fn total_steps(&self) -> u32 {
+        self.inner.total_steps as u32
+    }
+    #[napi(getter)]
+    pub fn stopped_early(&self) -> bool {
+        self.inner.stopped_early
+    }
+    #[napi(getter)]
+    pub fn final_loss(&self) -> f64 {
+        self.inner.final_loss
+    }
+    #[napi(getter)]
+    pub fn final_weight_generation(&self) -> BigInt {
+        BigInt::from(self.inner.final_weight_generation)
+    }
+    #[napi(getter)]
+    pub fn last_metrics(&self) -> Vec<CheckpointMetricEntry> {
+        self.inner
+            .last_metrics
+            .scalars
+            .iter()
+            .map(|(key, &value)| CheckpointMetricEntry {
+                key: key.clone(),
+                value,
+            })
+            .collect()
+    }
+    #[napi]
+    pub fn to_info(&self) -> TrainRunSummaryInfo {
+        TrainRunSummaryInfo {
+            total_steps: self.inner.total_steps as u32,
+            stopped_early: self.inner.stopped_early,
+            final_loss: self.inner.final_loss,
+            final_weight_generation: BigInt::from(self.inner.final_weight_generation),
+            last_metrics: self.last_metrics(),
+        }
+    }
+}
+
+#[napi(object)]
+pub struct FrameworkRuntimeCatalogInfo {
+    pub callback_actions: Vec<String>,
+    pub train_event_kinds: Vec<String>,
+    pub exported_symbol_count: u32,
+}
+
+/// Enumerates `synop-framework` core runtime types and compile-time anchors all 17 `pub use` symbols.
+#[napi]
+#[allow(clippy::type_complexity)]
+pub fn framework_runtime_catalog() -> FrameworkRuntimeCatalogInfo {
+    let _: Option<(
+        FrameworkResult<StepSummary>,
+        FrameworkResult<TrainRunSummary>,
+        FrameworkResult<CallbackAction>,
+        Box<dyn Callback>,
+        Box<dyn CheckpointPort>,
+        CheckpointMeta,
+        CheckpointSnapshot,
+        TrainConfig,
+        GradAccumController,
+        HistoryCallback,
+        InMemoryCheckpointStore,
+        MetricMap,
+    )> = None;
+    FrameworkRuntimeCatalogInfo {
+        callback_actions: vec![
+            format!("{:?}", CallbackAction::Continue),
+            format!("{:?}", CallbackAction::StopTraining),
+        ],
+        train_event_kinds: vec![
+            "TrainStart".to_string(),
+            "StepStart".to_string(),
+            "StepEnd".to_string(),
+            "EvalEnd".to_string(),
+            "CheckpointSaved".to_string(),
+            "WeightsSynced".to_string(),
+            "TrainEnd".to_string(),
+        ],
+        exported_symbol_count: 17,
+    }
+}

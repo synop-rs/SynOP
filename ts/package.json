@@ -1,0 +1,101 @@
+{
+  "name": "@synop-rs/synop",
+  "version": "0.0.1",
+  "description": "Pure Rust-native multi-hardware deep learning & universal RL framework for TypeScript/Node.js (Node-API v9)",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./dtype": {
+      "types": "./dist/src/dtype.d.ts",
+      "import": "./dist/src/dtype.js"
+    },
+    "./opschema": {
+      "types": "./dist/src/opschema.d.ts",
+      "import": "./dist/src/opschema.js"
+    },
+    "./hal": {
+      "types": "./dist/src/hal.d.ts",
+      "import": "./dist/src/hal.js"
+    },
+    "./compute": {
+      "types": "./dist/src/compute.d.ts",
+      "import": "./dist/src/compute.js"
+    },
+    "./dist": {
+      "types": "./dist/src/dist.d.ts",
+      "import": "./dist/src/dist.js"
+    },
+    "./graph": {
+      "types": "./dist/src/graph.d.ts",
+      "import": "./dist/src/graph.js"
+    },
+    "./tensor": {
+      "types": "./dist/src/tensor.d.ts",
+      "import": "./dist/src/tensor.js"
+    },
+    "./io": {
+      "types": "./dist/src/io.d.ts",
+      "import": "./dist/src/io.js"
+    },
+    "./autograd": {
+      "types": "./dist/src/autograd.d.ts",
+      "import": "./dist/src/autograd.js"
+    },
+    "./nn": {
+      "types": "./dist/src/nn.d.ts",
+      "import": "./dist/src/nn.js"
+    },
+    "./vision": {
+      "types": "./dist/src/vision.d.ts",
+      "import": "./dist/src/vision.js"
+    },
+    "./audio": {
+      "types": "./dist/src/audio.d.ts",
+      "import": "./dist/src/audio.js"
+    },
+    "./three_d": {
+      "types": "./dist/src/three_d.d.ts",
+      "import": "./dist/src/three_d.js"
+    },
+    "./inspect": {
+      "types": "./dist/src/inspect.d.ts",
+      "import": "./dist/src/inspect.js"
+    },
+    "./model": {
+      "types": "./dist/src/model.d.ts",
+      "import": "./dist/src/model.js"
+    },
+    "./serve": {
+      "types": "./dist/src/serve.d.ts",
+      "import": "./dist/src/serve.js"
+    },
+    "./framework": {
+      "types": "./dist/src/framework.d.ts",
+      "import": "./dist/src/framework.js"
+    },
+    "./rl": {
+      "types": "./dist/src/rl.d.ts",
+      "import": "./dist/src/rl.js"
+    }
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build:native": "cargo build -p synop-node --manifest-path ../Cargo.toml && node ./scripts/stage-native.mjs",
+    "build:ts": "tsc -p tsconfig.json",
+    "build": "npm run build:native && npm run build:ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build:ts && node --test dist/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.7.0"
+  },
+  "license": "MIT OR Apache-2.0"
+}

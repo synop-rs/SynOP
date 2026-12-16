@@ -1,0 +1,35 @@
+[package]
+name = "synop-node"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.80"
+license.workspace = true
+description = "Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "2.16", default-features = false, features = ["napi9", "async", "error_anyhow"] }
+napi-derive = "2.16"
+synop = { path = "../.." }
+synop-dtype = { path = "../synop-dtype" }
+synop-opschema = { path = "../synop-opschema" }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }
+synop-dist = { path = "../synop-dist" }
+synop-graph = { path = "../synop-graph" }
+synop-tensor = { path = "../synop-tensor" }
+synop-io = { path = "../synop-io" }
+synop-autograd = { path = "../synop-autograd" }
+synop-nn = { path = "../synop-nn" }
+synop-vision = { path = "../synop-vision" }
+synop-audio = { path = "../synop-audio" }
+synop-3d = { path = "../synop-3d" }
+synop-inspect = { path = "../synop-inspect" }
+synop-model = { path = "../synop-model" }
+synop-serve = { path = "../synop-serve" }
+synop-framework = { path = "../synop-framework" }
+
+[build-dependencies]
+napi-build = "2.1"

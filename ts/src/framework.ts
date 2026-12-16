@@ -1,0 +1,282 @@
+import {
+  native,
+  type CheckpointMetricEntry,
+  type CheckpointParamEntry,
+  type CheckpointSnapshotObj,
+  type ClipL2Result,
+  type NativeCallbackChainHandle,
+  type NativeGradAccumControllerHandle,
+  type NativeHistoryCallbackHandle,
+  type NativeInMemoryCheckpointStoreHandle,
+  type NativeTrainConfigHandle,
+  type StepHistoryItem,
+} from "./native.js";
+import type {
+  FrameworkRuntimeCatalogInfo,
+  NativeStepSummaryHandle,
+  NativeTrainRunSummaryHandle,
+  StepSummaryInfo,
+  TrainRunSummaryInfo,
+} from "./native_wave_c.js";
+
+export type {
+  CheckpointMetricEntry,
+  CheckpointParamEntry,
+  CheckpointSnapshotObj,
+  ClipL2Result,
+  FrameworkRuntimeCatalogInfo,
+  StepHistoryItem,
+  StepSummaryInfo,
+  TrainRunSummaryInfo,
+};
+
+const HIST_CB_HANDLE = Symbol("synop.framework.historyCb");
+
+function toF32(v: Float32Array | readonly number[]): Float32Array {
+  return v instanceof Float32Array ? v : Float32Array.from(v);
+}
+
+export class TrainConfig {
+  readonly #inner: NativeTrainConfigHandle;
+  constructor(opts?: {
+    maxSteps?: number;
+    gradAccumSteps?: number;
+    learningRate?: number;
+    maxGradNorm?: number | null;
+    seed?: bigint | number;
+    logEvery?: number;
+    evalEvery?: number | null;
+    checkpointEvery?: number | null;
+    weightSyncEvery?: number | null;
+  }) {
+    this.#inner = new native.NativeTrainConfig(
+      opts?.maxSteps ?? null,
+      opts?.gradAccumSteps ?? null,
+      opts?.learningRate ?? null,
+      opts?.maxGradNorm ?? null,
+      opts?.seed === undefined ? null : BigInt(opts.seed),
+      opts?.logEvery ?? null,
+      opts?.evalEvery ?? null,
+      opts?.checkpointEvery ?? null,
+      opts?.weightSyncEvery ?? null,
+    );
+  }
+  get maxSteps(): number {
+    return this.#inner.maxSteps;
+  }
+  get gradAccumSteps(): number {
+    return this.#inner.gradAccumSteps;
+  }
+  get learningRate(): number {
+    return this.#inner.learningRate;
+  }
+  get maxGradNorm(): number | null {
+    return this.#inner.maxGradNorm;
+  }
+  get seed(): bigint {
+    return this.#inner.seed;
+  }
+  get logEvery(): number {
+    return this.#inner.logEvery;
+  }
+  get evalEvery(): number | null {
+    return this.#inner.evalEvery;
+  }
+  get checkpointEvery(): number | null {
+    return this.#inner.checkpointEvery;
+  }
+  get weightSyncEvery(): number | null {
+    return this.#inner.weightSyncEvery;
+  }
+  validate(): void {
+    this.#inner.validate();
+  }
+}
+
+export class GradAccumController {
+  readonly #inner: NativeGradAccumControllerHandle;
+  constructor(accumSteps: number) {
+    this.#inner = new native.NativeGradAccumController(accumSteps);
+  }
+  recordMicroStep(): boolean {
+    return this.#inner.recordMicroStep();
+  }
+  get optimizerStep(): number {
+    return this.#inner.optimizerStep;
+  }
+  get accumScale(): number {
+    return this.#inner.accumScale;
+  }
+}
+
+export function clipGradNormL2(
+  grads: Float32Array | readonly number[],
+  maxNorm: number,
+): ClipL2Result {
+  return native.frameworkClipGradNormL2(toF32(grads), maxNorm);
+}
+
+export class InMemoryCheckpointStore {
+  readonly #inner: NativeInMemoryCheckpointStoreHandle;
+  constructor() {
+    this.#inner = new native.NativeInMemoryCheckpointStore();
+  }
+  save(
+    tag: string,
+    step: number,
+    weightGeneration: bigint | number,
+    params: Record<string, Float32Array | readonly number[]>,
+    metrics?: Record<string, number>,
+  ): string {
+    const pEntries = Object.entries(params);
+    const mEntries = metrics ? Object.entries(metrics) : [];
+    return this.#inner.save(
+      tag,
+      step,
+      BigInt(weightGeneration),
+      pEntries.map(([k]) => k),
+      pEntries.map(([, v]) => toF32(v)),
+      mEntries.length > 0 ? mEntries.map(([k]) => k) : null,
+      mEntries.length > 0 ? mEntries.map(([, v]) => v) : null,
+    );
+  }
+  load(tag: string): CheckpointSnapshotObj {
+    return this.#inner.load(tag);
+  }
+  listTags(): string[] {
+    return this.#inner.listTags();
+  }
+}
+
+export class HistoryCallback {
+  readonly [HIST_CB_HANDLE]: NativeHistoryCallbackHandle;
+  constructor() {
+    this[HIST_CB_HANDLE] = new native.NativeHistoryCallback();
+  }
+  recordStep(step: number, loss: number, metrics?: Record<string, number>): void {
+    const mEntries = metrics ? Object.entries(metrics) : [];
+    this[HIST_CB_HANDLE].recordStep(
+      step,
+      loss,
+      mEntries.length > 0 ? mEntries.map(([k]) => k) : null,
+      mEntries.length > 0 ? mEntries.map(([, v]) => v) : null,
+    );
+  }
+  stepHistory(): StepHistoryItem[] {
+    return this[HIST_CB_HANDLE].stepHistory();
+  }
+}
+
+export class CallbackChain {
+  readonly #inner: NativeCallbackChainHandle;
+  constructor() {
+    this.#inner = new native.NativeCallbackChain();
+  }
+  pushHistory(hist: HistoryCallback): void {
+    this.#inner.pushHistory(hist[HIST_CB_HANDLE]);
+  }
+  get isEmpty(): boolean {
+    return this.#inner.isEmpty;
+  }
+  emitStepEnd(
+    step: number,
+    loss: number,
+    metrics?: Record<string, number>,
+  ): "continue" | "stop" {
+    const mEntries = metrics ? Object.entries(metrics) : [];
+    return this.#inner.emitStepEnd(
+      step,
+      loss,
+      mEntries.length > 0 ? mEntries.map(([k]) => k) : null,
+      mEntries.length > 0 ? mEntries.map(([, v]) => v) : null,
+    ) === "stop"
+      ? "stop"
+      : "continue";
+  }
+}
+
+export class StepSummary {
+  readonly #inner: NativeStepSummaryHandle;
+  constructor(
+    step: number,
+    loss: number,
+    opts?: {
+      gradNorm?: number;
+      weightGeneration?: bigint | number;
+      metrics?: Record<string, number>;
+    },
+  ) {
+    const mEntries = opts?.metrics ? Object.entries(opts.metrics) : [];
+    this.#inner = new native.NativeStepSummary(
+      step,
+      loss,
+      opts?.gradNorm ?? null,
+      opts?.weightGeneration === undefined ? null : BigInt(opts.weightGeneration),
+      mEntries.length > 0 ? mEntries.map(([k]) => k) : null,
+      mEntries.length > 0 ? mEntries.map(([, v]) => v) : null,
+    );
+  }
+  get step(): number {
+    return this.#inner.step;
+  }
+  get loss(): number {
+    return this.#inner.loss;
+  }
+  get gradNorm(): number {
+    return this.#inner.gradNorm;
+  }
+  get weightGeneration(): bigint {
+    return this.#inner.weightGeneration;
+  }
+  get metrics(): CheckpointMetricEntry[] {
+    return this.#inner.metrics;
+  }
+  toInfo(): StepSummaryInfo {
+    return this.#inner.toInfo();
+  }
+}
+
+export class TrainRunSummary {
+  readonly #inner: NativeTrainRunSummaryHandle;
+  constructor(
+    totalSteps: number,
+    stoppedEarly: boolean,
+    finalLoss: number,
+    opts?: {
+      finalWeightGeneration?: bigint | number;
+      metrics?: Record<string, number>;
+    },
+  ) {
+    const mEntries = opts?.metrics ? Object.entries(opts.metrics) : [];
+    this.#inner = new native.NativeTrainRunSummary(
+      totalSteps,
+      stoppedEarly,
+      finalLoss,
+      opts?.finalWeightGeneration === undefined ? null : BigInt(opts.finalWeightGeneration),
+      mEntries.length > 0 ? mEntries.map(([k]) => k) : null,
+      mEntries.length > 0 ? mEntries.map(([, v]) => v) : null,
+    );
+  }
+  get totalSteps(): number {
+    return this.#inner.totalSteps;
+  }
+  get stoppedEarly(): boolean {
+    return this.#inner.stoppedEarly;
+  }
+  get finalLoss(): number {
+    return this.#inner.finalLoss;
+  }
+  get finalWeightGeneration(): bigint {
+    return this.#inner.finalWeightGeneration;
+  }
+  get lastMetrics(): CheckpointMetricEntry[] {
+    return this.#inner.lastMetrics;
+  }
+  toInfo(): TrainRunSummaryInfo {
+    return this.#inner.toInfo();
+  }
+}
+
+export function frameworkRuntimeCatalog(): FrameworkRuntimeCatalogInfo {
+  return native.frameworkRuntimeCatalog();
+}
