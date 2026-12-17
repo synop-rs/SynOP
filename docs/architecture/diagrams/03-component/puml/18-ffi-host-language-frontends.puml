@@ -40,7 +40,7 @@ package "synop-ffi::frontends (Single-AST 5-Language Frontends — 100% 17-Crate
 
   package "3. Native C / C++20 Frontend (synop.h / synop.hpp)" #DCFCE7 {
     component "ClangLlvmIrOptionalBridge\n(Optional LLVM/MLIR Dialect Bridge\nfor Native C++ Kernels)" as CP_LLVM
-    component "CppRaiiAndExprTemplates\n(1,680/1,680 C99 Symbols Wrapped | -fno-rtti -fno-exceptions Expected<T>\n8B Move-Only RAII Tensor + 0B Phantom TypedTensor<Finite/MaskSafe/Unverified>\n4B/8B Domain Scalars | Zero-Heap CRTP BinaryExpr | Zero-Alloc Stack RL Callbacks)" as CP_ET
+    component "CppRaiiAndExprTemplates\n(1,722/1,722 C99 Symbols Wrapped | -fno-rtti -fno-exceptions Expected<T>\n8B Move-Only RAII Tensor + 0B Phantom TypedTensor<Finite/MaskSafe/Unverified>\n4B/8B Domain Scalars | Zero-Heap CRTP BinaryExpr | 20/20 Live Callback RL Trainers)" as CP_ET
     component "DirectDllAndJitInvoker\n(Direct Link Pure C99 libsynop &\nAOT SynopModelContainer External Weight Binding\nDirect extern C JIT FnPtr Invocation)" as CP_INV
     CP_LLVM -[hidden]-> CP_ET
     CP_ET --> CP_INV
@@ -97,13 +97,13 @@ TS_IR ..> I_IR
 TS_NAPI ..> I_CG
 TS_MEM ..> I_BM : "napi_ref JS_BUFFER_PINNED -> 17::EDEL"
 
-CS_CORE ..> I_CG : "1,680 Pure C99 Symbols\n(cdylib / __Internal staticlib)"
+CS_CORE ..> I_CG : "1,722 Pure C99 Symbols\n(cdylib / __Internal staticlib)"
 CS_CB ..> I_BM : "Span<T> / NativeArray<T> &\nGCHandle Trampoline"
 
 legend bottom
   **Note — ADR-008, ADR-015 & INV-3/5/6/9 5-Language Frontend Boundary Invariants**
   • All 5 frontends (Python, Java/Kotlin, C/C++20, TypeScript, C#/Unity) are unidirectional outer wrappers (0 language slots in L2 **TensorHandle**), synced in 1-pass from **IOpSchemaSpec**
-  • C99/C++20 and C#/Unity share the exact same **1,680-symbol** **libsynop_ffi** Pure C99 ABI (**cdylib** + **staticlib**); Unity IL2CPP enforces static **[MonoPInvokeCallback]** trampolines + **GCHandle** cleanup and zero-GC **Span<T>** / **NativeArray<T>** frame loops
+  • C99/C++20 and C#/Unity share the exact same **1,722-symbol** (**172 POD**, **20/20 RL trainers**) **libsynop_ffi** Pure C99 ABI (**cdylib** + **staticlib**); Unity IL2CPP enforces static **[MonoPInvokeCallback]** trampolines + **GCHandle** cleanup and zero-GC **Span<T>** / **NativeArray<T>** frame loops
   • TypeScript enforces Pure C Node-API v9 (**napi-rs**), TC39 **using** / **[Symbol.dispose]()** RAII, and zero V8 C++ ABI headers
 endlegend
 

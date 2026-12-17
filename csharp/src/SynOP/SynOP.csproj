@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
+    <LangVersion>9.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>SynOP</RootNamespace>
+    <AssemblyName>SynOP</AssemblyName>
+    <Version>0.0.1</Version>
+    <Description>Pure C99 P/Invoke + Unity (netstandard2.1 / IL2CPP AOT) + .NET 8+ bindings for SynOP</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\generated\csharp\SynopOpSchema.g.cs" Link="Generated\SynopOpSchema.g.cs" />
+  </ItemGroup>
+</Project>

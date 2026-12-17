@@ -1,0 +1,17 @@
+{
+  "name": "com.synop.runtime",
+  "version": "0.0.1",
+  "displayName": "SynOP Native Runtime (Rust C99 ABI + Unity IL2CPP)",
+  "description": "Pure Rust multi-hardware deep learning, inference serving, and universal RL runtime for Unity (Mono & IL2CPP AOT, zero-GC Span/NativeArray interop).",
+  "unity": "2022.3",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "synop",
+    "rust",
+    "machine-learning",
+    "reinforcement-learning",
+    "inference",
+    "il2cpp",
+    "native"
+  ]
+}

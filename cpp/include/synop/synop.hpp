@@ -22,6 +22,7 @@
 #include "synop/nn.hpp"
 #include "synop/opschema.hpp"
 #include "synop/rl.hpp"
+#include "synop/rl_trainers.hpp"
 #include "synop/safety.hpp"
 #include "synop/serve.hpp"
 #include "synop/synop_c.h"

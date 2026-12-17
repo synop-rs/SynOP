@@ -284,11 +284,519 @@ static void test_rl() {
     std::printf("[PASS] synop::rl (141/141 RL pub use + live callback trainers)\n");
 }
 
+static void test_rl_trainers_all_14_promoted() {
+    using namespace synop;
+    namespace rl = synop::rl;
+
+    auto env_reset = [](size_t, std::optional<uint64_t>, std::span<float> out_obs) -> Expected<void> {
+        for (size_t i = 0; i < out_obs.size(); ++i) out_obs[i] = 0.25f * static_cast<float>(i + 1);
+        return {};
+    };
+    auto env_step = [](size_t, std::span<const float>, std::span<float> out_obs) -> Expected<rl::EnvStepOutput> {
+        for (float& v : out_obs) v = 0.5f;
+        return rl::EnvStepOutput{1.0f, false, false};
+    };
+
+    // 1. EnvPpoTrainer (+ RAII drop tracker)
+    int env_ppo_dropped = 0;
+    {
+        struct DropTracker {
+            int* counter;
+            ~DropTracker() noexcept {
+                if (counter != nullptr) ++(*counter);
+            }
+            DropTracker(int* c) noexcept : counter(c) {}
+            DropTracker(DropTracker&& o) noexcept : counter(std::exchange(o.counter, nullptr)) {}
+            DropTracker(const DropTracker&) = delete;
+            DropTracker& operator=(const DropTracker&) = delete;
+            DropTracker& operator=(DropTracker&&) = delete;
+        };
+        auto cfg = rl::default_env_ppo_config();
+        cfg.num_envs = 2;
+        cfg.obs_dim = 4;
+        cfg.action_dim = 2;
+        cfg.rollout_steps = 4;
+        cfg.ppo_epochs = 2;
+        uint64_t wgen = 0;
+        auto trainer = rl::EnvPpoTrainer::create(
+            cfg,
+            [dt = DropTracker(&env_ppo_dropped)](std::span<const float>, std::span<float> act) -> Expected<rl::ControlActResult> {
+                (void)dt;
+                for (float& a : act) a = 0.1f;
+                return rl::ControlActResult{-0.5f, 0.4f};
+            },
+            [](std::span<const float>) -> Expected<float> { return 0.4f; },
+            [](std::span<const float>, std::span<const float>) -> Expected<rl::ControlEvalResult> {
+                return rl::ControlEvalResult{-0.45f, 0.5f, 0.2f};
+            },
+            [&wgen](const rl::ControlUpdateInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.3, wgen};
+            },
+            env_reset,
+            env_step
+        );
+        REQUIRE(trainer.has_value() && trainer.value().valid());
+        auto sum = trainer.value().step();
+        REQUIRE(sum.has_value());
+        REQUIRE(sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation >= 1);
+    }
+    REQUIRE(env_ppo_dropped == 1);
+
+    // 2. SacTrainer (PER enabled)
+    {
+        auto cfg = rl::default_sac_config();
+        cfg.obs_dim = 3;
+        cfg.action_dim = 2;
+        cfg.batch_size = 4;
+        cfg.learning_starts = 4;
+        cfg.use_prioritized_replay = 1;
+        uint64_t wgen = 0;
+        auto trainer = rl::SacTrainer::create(
+            cfg,
+            [](std::span<const float>, bool, std::span<float> act) -> Expected<float> {
+                for (float& a : act) a = 0.2f;
+                return -0.7f;
+            },
+            [](std::span<const float>, std::span<const float>) -> Expected<rl::SacQPair> {
+                return rl::SacQPair{1.2f, 1.1f};
+            },
+            [](std::span<const float>, std::span<const float>) -> Expected<rl::SacQPair> {
+                return rl::SacQPair{1.15f, 1.05f};
+            },
+            [&wgen](const rl::SacCriticsUpdateInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.2, wgen};
+            },
+            [&wgen](std::span<const float>, size_t, double, double) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.15, wgen};
+            },
+            [](double) -> Expected<void> { return {}; },
+            env_reset,
+            env_step
+        );
+        REQUIRE(trainer.has_value());
+        auto sum = trainer.value().step(4);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation >= 1);
+    }
+
+    // 3. DqnTrainer
+    {
+        auto cfg = rl::default_dqn_config();
+        cfg.obs_dim = 3;
+        cfg.num_actions = 4;
+        cfg.batch_size = 4;
+        cfg.learning_starts = 4;
+        cfg.target_update_every = 1;
+        uint64_t wgen = 0;
+        auto q_fn = [](std::span<const float>, std::span<float> out_q) -> Expected<void> {
+            for (size_t i = 0; i < out_q.size(); ++i) out_q[i] = 0.5f + 0.1f * static_cast<float>(i);
+            return {};
+        };
+        auto trainer = rl::DqnTrainer::create(
+            cfg,
+            q_fn,
+            q_fn,
+            [&wgen](const rl::DqnUpdateInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.25, wgen};
+            },
+            [](double) -> Expected<void> { return {}; },
+            env_reset,
+            env_step
+        );
+        REQUIRE(trainer.has_value());
+        auto sum = trainer.value().step(4);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation >= 1);
+    }
+
+    // 4. DreamerTrainer
+    {
+        auto cfg = rl::default_dreamer_config();
+        cfg.obs_dim = 3;
+        cfg.action_dim = 2;
+        cfg.latent_dim = 4;
+        cfg.batch_size = 4;
+        cfg.learning_starts = 4;
+        cfg.imagination_horizon = 3;
+        uint64_t wgen = 0;
+        auto trainer = rl::DreamerTrainer::create(
+            cfg,
+            [](const rl::WorldUpdateInput&) -> Expected<SynopRlWorldModelUpdateStats> {
+                return SynopRlWorldModelUpdateStats{0.1, 0.2, 0.05, 0.02, 0.4};
+            },
+            [](const rl::WorldImagineViews& v) -> Expected<void> {
+                for (float& x : v.out_latents_flat) x = 0.1f;
+                for (float& x : v.out_actions_flat) x = 0.05f;
+                for (float& x : v.out_rewards_flat) x = 0.5f;
+                for (float& x : v.out_continues_flat) x = 0.99f;
+                for (float& x : v.out_values_flat) x = 1.0f;
+                for (float& x : v.out_log_probs_flat) x = -0.3f;
+                return {};
+            },
+            [&wgen](const rl::WorldUpdateAcInput&) -> Expected<rl::WorldUpdateAcResult> {
+                ++wgen;
+                return rl::WorldUpdateAcResult{0.2, 0.15, 0.3, wgen};
+            },
+            [](std::span<const float>, std::span<float> act) -> Expected<rl::ControlActResult> {
+                for (float& a : act) a = 0.1f;
+                return rl::ControlActResult{-0.4f, 0.5f};
+            },
+            env_reset,
+            env_step
+        );
+        REQUIRE(trainer.has_value());
+        auto sum = trainer.value().step(4);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation >= 1);
+    }
+
+    // 5. FlowGrpoTrainer
+    {
+        auto cfg = rl::default_flow_grpo_config();
+        cfg.group_size = 2;
+        cfg.video_early_step_boost = 1.25f;
+        uint64_t wgen = 0;
+        auto trainer = rl::FlowGrpoTrainer::create(
+            cfg,
+            [](const rl::DenoisingSampleView&, std::span<float> out) -> Expected<void> {
+                for (float& v : out) v = -0.6f;
+                return {};
+            },
+            [&wgen](const rl::ApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.2, wgen};
+            },
+            [](uint64_t, std::span<const float>, size_t gi) -> Expected<rl::DenoisingRolloutOutput> {
+                rl::DenoisingRolloutOutput o{};
+                o.latent_shape = {1, 2, 1, 2, 2};
+                o.timesteps = {1.0f, 0.5f, 0.1f};
+                o.step_log_probs = {-0.7f, -0.65f, -0.6f};
+                o.step_ref_log_probs = {-0.72f, -0.66f, -0.61f};
+                o.final_sample = {0.1f * static_cast<float>(gi + 1), 0.2f, 0.3f, 0.4f};
+                return o;
+            },
+            [](uint64_t, uint64_t, std::span<const float> fs, std::span<const float>) -> Expected<float> {
+                return fs.empty() ? 0.0f : fs[0] * 10.0f;
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::ConditioningPrompt> cprompts = {{1, {0.5f, 0.25f}}};
+        auto sum = trainer.value().step(cprompts);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 6. DiffusionDpoTrainer
+    {
+        uint64_t wgen = 0;
+        auto trainer = rl::DiffusionDpoTrainer::create(
+            rl::default_diffusion_dpo_config(),
+            [](const rl::DenoisingSampleView& v, std::span<float> out) -> Expected<void> {
+                for (size_t i = 0; i < out.size(); ++i) {
+                    out[i] = (i < v.final_sample.size()) ? v.final_sample[i] * 0.9f : 0.0f;
+                }
+                return {};
+            },
+            [&wgen](const rl::ApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.18, wgen};
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::DiffusionDpoPairInput> pairs = {{
+            1,
+            {0.5f, 0.4f, 0.3f},
+            {0.5f, 0.4f, 0.3f},
+            {0.4f, 0.3f, 0.2f},
+            {0.1f, -0.2f, 0.0f},
+            {0.5f, 0.4f, 0.3f},
+            {0.2f, -0.1f, 0.1f},
+        }};
+        auto sum = trainer.value().step(pairs);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 7. ReflTrainer
+    {
+        uint64_t wgen = 0;
+        auto trainer = rl::ReflTrainer::create(
+            rl::default_refl_config(),
+            [](const rl::DenoisingSampleView& v, std::span<float> out) -> Expected<void> {
+                for (size_t i = 0; i < out.size(); ++i) {
+                    out[i] = (i < v.final_sample.size()) ? v.final_sample[i] : 0.1f;
+                }
+                return {};
+            },
+            [&wgen](const rl::ApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.12, wgen};
+            },
+            [](std::span<const float> pred, std::span<const float>, std::span<const float>, std::span<float> grad) -> Expected<float> {
+                float r = 0.0f;
+                for (size_t i = 0; i < pred.size(); ++i) {
+                    r += pred[i];
+                    grad[i] = 1.0f;
+                }
+                return r;
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::ReflTrajectoryInput> trajs = {{
+            {0.3f, 0.4f, 0.5f},
+            {0.25f, 0.35f, 0.45f},
+            {0.3f, 0.4f, 0.5f},
+            {1.0f, 0.0f},
+        }};
+        auto sum = trainer.value().step(trajs);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 8. VideoGrpoTrainer
+    {
+        auto cfg = rl::default_video_grpo_config();
+        cfg.group_size = 2;
+        cfg.frame_latent_dim = 4;
+        uint64_t wgen = 0;
+        auto trainer = rl::VideoGrpoTrainer::create(
+            cfg,
+            [](const rl::VideoSampleView&, std::span<float> out) -> Expected<void> {
+                for (float& v : out) v = -0.55f;
+                return {};
+            },
+            [&wgen](const rl::ApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.22, wgen};
+            },
+            [](uint64_t, std::span<const float>, size_t gi, size_t fdim) -> Expected<rl::VideoRolloutOutput> {
+                rl::VideoRolloutOutput o{};
+                o.latent_shape = {1, 3, 1, 2, 2};
+                o.chunk_log_probs = {-0.6f, -0.5f};
+                o.chunk_ref_log_probs = {-0.62f, -0.52f};
+                o.num_frames = 3;
+                o.frame_latents_flat.assign(3 * fdim, 0.1f * static_cast<float>(gi + 1));
+                o.fps = 24.0f;
+                return o;
+            },
+            [](uint64_t, uint64_t, std::span<const float> fl, size_t, size_t, std::span<const float>, float) -> Expected<float> {
+                return fl.empty() ? 0.0f : fl[0] * 5.0f;
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::ConditioningPrompt> cprompts = {{2, {0.2f, 0.8f}}};
+        auto sum = trainer.value().step(cprompts);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 9. SelfForcingVideoTrainer
+    {
+        uint64_t wgen = 0;
+        auto gen_fwd = [](std::span<const float> inp, std::span<const float>, float t, std::span<float> out) -> Expected<void> {
+            for (size_t i = 0; i < out.size(); ++i) out[i] = inp[i] * (1.0f - 0.1f * t);
+            return {};
+        };
+        auto trainer = rl::SelfForcingVideoTrainer::create(
+            rl::default_self_forcing_config(),
+            gen_fwd,
+            [&wgen](const rl::GeneratorApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.19, wgen};
+            },
+            gen_fwd,
+            gen_fwd,
+            [](const rl::ScoreCriticUpdateInput&) -> Expected<double> { return 0.11; }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::SelfForcingVideoItemInput> items = {{
+            {{0.1f, 0.2f, 0.3f}, {0.2f, 0.3f, 0.4f}},
+            {{0.05f, -0.05f, 0.1f}, {-0.05f, 0.05f, 0.0f}},
+            {0.4f, 0.6f},
+            {0.5f, 0.5f},
+        }};
+        auto sum = trainer.value().step(items);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 10. AudioLmGrpoTrainer
+    {
+        auto cfg = rl::default_audio_lm_grpo_config();
+        cfg.num_codebooks = 2;
+        cfg.group_size = 2;
+        uint64_t wgen = 0;
+        auto trainer = rl::AudioLmGrpoTrainer::create(
+            cfg,
+            [](const rl::AudioLmSampleView&, std::span<float> out) -> Expected<void> {
+                for (float& v : out) v = -0.5f;
+                return {};
+            },
+            [&wgen](const rl::ApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.17, wgen};
+            },
+            [](uint64_t, std::span<const uint32_t>, size_t gi, size_t ncb) -> Expected<rl::AudioLmRolloutOutput> {
+                rl::AudioLmRolloutOutput o{};
+                o.text_ids = {10u + static_cast<uint32_t>(gi), 11u};
+                o.text_old_log_probs = {-0.6f, -0.55f};
+                o.text_ref_log_probs = {-0.58f, -0.54f};
+                o.codebook_tokens.assign(ncb, {1u, 2u, 3u});
+                o.codebook_old_log_probs.assign(ncb, {-0.7f, -0.65f, -0.6f});
+                o.codebook_ref_log_probs.assign(ncb, {-0.68f, -0.64f, -0.59f});
+                return o;
+            },
+            [](const rl::AudioLmSampleView& v, uint32_t, float) -> Expected<float> {
+                return v.text_ids.empty() ? 0.0f : static_cast<float>(v.text_ids[0] - 9u);
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::RolloutPrompt> aprompts = {{1, {5, 6}}};
+        auto sum = trainer.value().step(aprompts);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 11. AudioLmDpoTrainer (with ref)
+    {
+        auto cfg = rl::default_audio_lm_dpo_config();
+        cfg.num_codebooks = 2;
+        uint64_t wgen = 0;
+        auto trainer = rl::AudioLmDpoTrainer::create_with_ref(
+            cfg,
+            [](const rl::AudioLmSampleView& v, std::span<float> out) -> Expected<void> {
+                const float val = (v.sample_id % 2 == 0) ? -0.3f : -1.2f;
+                for (float& x : out) x = val;
+                return {};
+            },
+            [&wgen](const rl::ApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.14, wgen};
+            },
+            [](const rl::AudioLmSampleView&, std::span<float> out) -> Expected<void> {
+                for (float& x : out) x = -0.7f;
+                return {};
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::AudioLmDpoPairInput> pairs = {{
+            1,
+            {10, 11},
+            {1, 2, 3, 4, 5, 6},
+            3,
+            {20, 21},
+            {7, 8, 9, 10, 11, 12},
+            3,
+        }};
+        auto sum = trainer.value().step(pairs);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 12. AudioLmOpdTrainer (both SpeechToSpeech & TextTeacherToAudioStudent)
+    for (uint32_t mode : {SYNOP_RL_AUDIO_OPD_SPEECH_TO_SPEECH, SYNOP_RL_AUDIO_OPD_TEXT_TO_AUDIO}) {
+        auto cfg = rl::default_audio_lm_opd_config();
+        cfg.mode = mode;
+        cfg.num_codebooks = 2;
+        cfg.group_size = 2;
+        uint64_t wgen = 0;
+        auto trainer = rl::AudioLmOpdTrainer::create(
+            cfg,
+            [](const rl::AudioLmSampleView&, std::span<float> out) -> Expected<void> {
+                for (float& v : out) v = -0.6f;
+                return {};
+            },
+            [&wgen](const rl::ApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.16, wgen};
+            },
+            [](uint64_t, std::span<const uint32_t>, size_t, size_t ncb) -> Expected<rl::AudioLmRolloutOutput> {
+                rl::AudioLmRolloutOutput o{};
+                o.text_ids = {10, 11};
+                o.text_old_log_probs = {-0.6f, -0.55f};
+                o.codebook_tokens.assign(ncb, {1, 2, 3});
+                o.codebook_old_log_probs.assign(ncb, {-0.7f, -0.65f, -0.6f});
+                return o;
+            },
+            [](const rl::AudioLmSampleView&, std::span<float> out) -> Expected<void> {
+                for (float& v : out) v = -0.45f;
+                return {};
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::RolloutPrompt> aprompts = {{1, {5, 6}}};
+        auto sum = trainer.value().step(aprompts);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 13. DmdTrainer (with DMD2 GAN critic + ODE anchor)
+    {
+        auto cfg = rl::default_dmd_config();
+        cfg.gan_weight = 0.05;
+        cfg.regression_anchor_weight = 0.1;
+        uint64_t wgen = 0;
+        auto gen_fwd = [](std::span<const float> inp, std::span<const float>, float t, std::span<float> out) -> Expected<void> {
+            for (size_t i = 0; i < out.size(); ++i) out[i] = inp[i] * (1.0f - 0.1f * t);
+            return {};
+        };
+        auto trainer = rl::DmdTrainer::create_with_gan(
+            cfg,
+            gen_fwd,
+            [&wgen](const rl::GeneratorApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.21, wgen};
+            },
+            gen_fwd,
+            gen_fwd,
+            [](const rl::ScoreCriticUpdateInput&) -> Expected<double> { return 0.12; },
+            [](std::span<const float> nx, std::span<const float>, float) -> Expected<float> {
+                return nx.empty() ? 0.0f : nx[0];
+            },
+            [](const rl::GanUpdateInput&) -> Expected<double> { return 0.09; }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::DmdBatchItemInput> batch = {{
+            {0.5f, -0.3f, 0.2f, 0.1f},
+            {0.1f, 0.2f, -0.1f, 0.05f},
+            {1.0f, 0.5f},
+            0.5f,
+            std::vector<float>{0.45f, -0.25f, 0.15f, 0.08f},
+            std::vector<float>{0.4f, -0.2f, 0.1f, 0.0f},
+        }};
+        auto sum = trainer.value().step(batch);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    // 14. ScmTrainer
+    {
+        uint64_t wgen = 0;
+        auto gen_fwd = [](std::span<const float> inp, std::span<const float>, float t, std::span<float> out) -> Expected<void> {
+            for (size_t i = 0; i < out.size(); ++i) out[i] = inp[i] * (1.0f - 0.1f * t);
+            return {};
+        };
+        auto trainer = rl::ScmTrainer::create(
+            rl::default_scm_config(),
+            gen_fwd,
+            [&wgen](const rl::GeneratorApplyStepInput&) -> Expected<rl::ApplyStepResult> {
+                ++wgen;
+                return rl::ApplyStepResult{0.13, wgen};
+            }
+        );
+        REQUIRE(trainer.has_value());
+        const std::vector<rl::ScmBatchItemInput> batch = {{
+            {0.4f, -0.2f, 0.1f, 0.0f},
+            {0.5f, -0.3f, 0.2f, 0.1f},
+            {1.0f, 0.5f},
+            0.6f,
+            0.4f,
+        }};
+        auto sum = trainer.value().step(batch);
+        REQUIRE(sum.has_value() && sum.value().step == 1 && std::isfinite(sum.value().loss) && sum.value().weight_generation == 1);
+    }
+
+    std::printf("[PASS] synop::rl 20/20 live callback-bridged RL trainers (all 14 promoted)\n");
+}
+
 int main() {
     test_model();
     test_serve();
     test_framework();
     test_rl();
-    std::printf("ALL STAGE 4 LAYER 4-6 TESTS PASSED (17/17 CRATES COMPLETE)!\n");
+    test_rl_trainers_all_14_promoted();
+    std::printf("ALL STAGE 4 LAYER 4-6 TESTS PASSED (17/17 CRATES + 20/20 LIVE RL TRAINERS)!\n");
     return 0;
 }

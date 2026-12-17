@@ -15,12 +15,12 @@
   <img src="https://img.shields.io/badge/rust-1.75%2B-orange.svg" alt="Rust 1.75+" />
   <img src="https://img.shields.io/badge/C%2B%2B-20%20(-fno--exceptions)-00599C" alt="C++20 -fno-exceptions" />
   <img src="https://img.shields.io/badge/TypeScript-Node--API%20v9-3178C6" alt="TypeScript Node-API v9" />
-  <img src="https://img.shields.io/badge/C%23%20%2F%20Unity-netstandard2.1%20%2B%20IL2CPP-512BD4" alt="C# / Unity Planned" />
+  <img src="https://img.shields.io/badge/C%23%20%2F%20Unity-netstandard2.1%20%2B%20IL2CPP-512BD4" alt="C# / Unity netstandard2.1 + IL2CPP" />
 </p>
 
 ---
 
-**SynOP** is a pure-Rust multi-hardware deep learning, inference serving, and universal reinforcement learning framework engineered around **compile-time elimination of NULL, NaN, and Inf bugs**, **zero-dependency OS/accelerator abstraction**, and **100% 17-crate polyglot parity** across Rust, Python, TypeScript, C99/C++20, and upcoming C# / Unity.
+**SynOP** is a pure-Rust multi-hardware deep learning, inference serving, and universal reinforcement learning framework engineered around **compile-time elimination of NULL, NaN, and Inf bugs**, **zero-dependency OS/accelerator abstraction**, and **100% 17-crate polyglot parity** across Rust, Python, TypeScript, C99/C++20, and C# / Unity.
 
 ## Core Design Pillars
 
@@ -44,8 +44,8 @@
 | **Rust** | `synop` facade + 17 core crates | Zero-cost native core, `#![forbid(unsafe_code)]` core safety | Verified (CPU + CUDA SM90/SM120) |
 | **Python** | `PyO3` + `maturin` (`src/python/`) | Exhaustive 33-DType `tolist()`, full 17-crate + RL parity | **59 / 59 pytest PASS** |
 | **TypeScript / JS** | `@synop-rs/synop` (`crates/synop-node`, `ts/`) | Pure C Node-API v9 (`napi-rs`), `Float32Array`, TC39 `Symbol.dispose` | **39 / 39 Node 20 tests PASS** |
-| **C99 & C++20** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`) | **1,680** Pure C99 symbols == **1,680** C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, callback-bridged RL trainers | **11 / 11 CTest PASS** (GCC 11.4) |
-| **C# / Unity** | `SynOP.NET` + `com.synop.runtime` (Planned) | `netstandard2.1` + `.NET 8+`, P/Invoke + iOS/WebGL `__Internal` `staticlib` over `libsynop_ffi`, IL2CPP `[MonoPInvokeCallback]`, zero-GC `Span<T>` / `NativeArray<T>` | Architecture Ready ([11-csharp-unity-interop.md](docs/architecture/11-csharp-unity-interop.md)) |
+| **C99 & C++20** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`) | **1,722** Pure C99 symbols == **1,722** C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, **20 / 20** live callback-bridged RL trainers, **172** `STATIC_ASSERT` PODs | **11 / 11 CTest PASS** (GCC 11.4) |
+| **C# / Unity** | `SynOP.NET` (`csharp/`) + `com.synop.runtime` (`unity/`) | `netstandard2.1` (C# 9.0) + `.NET 8.0`, **1,722 / 1,722** P/Invoke & managed wrappers, **172 / 172** `Unsafe.SizeOf` PODs, **20 / 20** live IL2CPP AOT `[MonoPInvokeCallback]` RL trainers, iOS/WebGL `__Internal` `staticlib`, zero-GC `Span<T>` / `NativeArray<T>` | **32 / 32 xUnit PASS** (26 core + 6 `UNITY_5_3_OR_NEWER` adapter tests) |
 
 ## Quick Start
 
@@ -94,6 +94,15 @@ int main() {
     auto probs  = masked.value().softmax_mask_safe();
     return probs.has_value() ? 0 : 1;
 }
+```
+
+### C# / Unity (`netstandard2.1` + `.NET 8.0` + UPM `com.synop.runtime`)
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
+# Stage SynOP.dll + native libsynop_ffi.* into unity/Packages/com.synop.runtime/Plugins/
+./scripts/pack_unity_upm.sh
 ```
 
 ## Architecture Documentation

@@ -177,7 +177,7 @@ pub type SynopRlEnvStepFn = unsafe extern "C" fn(
 ) -> SynopStatus;
 
 #[inline]
-fn map_rl_err(e: FrameworkError) -> (SynopStatus, String) {
+pub(crate) fn map_rl_err(e: FrameworkError) -> (SynopStatus, String) {
     let code = match &e {
         FrameworkError::InvalidConfig(_)
         | FrameworkError::ShapeMismatch { .. }
@@ -189,7 +189,7 @@ fn map_rl_err(e: FrameworkError) -> (SynopStatus, String) {
 }
 
 #[inline]
-fn parse_kl_kind(kind: u32) -> FfiResult<KlEstimator> {
+pub(crate) fn parse_kl_kind(kind: u32) -> FfiResult<KlEstimator> {
     match kind {
         SYNOP_RL_KL_K1 => Ok(KlEstimator::K1),
         SYNOP_RL_KL_K2 => Ok(KlEstimator::K2),
@@ -490,11 +490,11 @@ fn pref_to_summary(out: &PreferenceLossOutput) -> SynopRlPreferenceLossSummary {
 // ============================================================================
 
 pub struct SynopUniformReplayBufferHandle {
-    inner: UniformReplayBuffer,
+    pub(crate) inner: UniformReplayBuffer,
 }
 
 pub struct SynopPrioritizedReplayBufferHandle {
-    inner: PrioritizedReplayBuffer,
+    pub(crate) inner: PrioritizedReplayBuffer,
 }
 
 pub struct SynopReplayBatchHandle {
@@ -531,7 +531,7 @@ pub struct SynopCompositeRewardHandle {
 }
 
 pub struct SynopSyncVecEnvHandle {
-    inner: SyncVecEnv,
+    pub(crate) inner: SyncVecEnv,
     obs_dim: usize,
     action_dim: usize,
 }
@@ -2142,7 +2142,7 @@ fn copy_tag_bytes<const N: usize>(src: &str) -> [c_char; N] {
 }
 
 #[inline]
-fn cb_status_to_framework_err(st: SynopStatus, ctx: &str) -> FrameworkError {
+pub(crate) fn cb_status_to_framework_err(st: SynopStatus, ctx: &str) -> FrameworkError {
     match st {
         SYNOP_ERR_INVALID_ARG => {
             FrameworkError::InvalidConfig(format!("{ctx}: C callback returned INVALID_ARG ({st})"))
@@ -2157,7 +2157,7 @@ fn cb_status_to_framework_err(st: SynopStatus, ctx: &str) -> FrameworkError {
 }
 
 #[inline]
-fn resolve_max_response_len(raw: u32) -> FfiResult<usize> {
+pub(crate) fn resolve_max_response_len(raw: u32) -> FfiResult<usize> {
     let v = if raw == 0 {
         DEFAULT_MAX_RESPONSE_LEN
     } else {
@@ -2173,7 +2173,7 @@ fn resolve_max_response_len(raw: u32) -> FfiResult<usize> {
 }
 
 #[inline]
-fn make_train_config(learning_rate: f64, max_grad_norm: f64, weight_sync_every: u32) -> TrainConfig {
+pub(crate) fn make_train_config(learning_rate: f64, max_grad_norm: f64, weight_sync_every: u32) -> TrainConfig {
     let mut tc = TrainConfig {
         learning_rate,
         max_grad_norm: if max_grad_norm > 0.0 {
@@ -2195,14 +2195,14 @@ fn make_train_config(learning_rate: f64, max_grad_norm: f64, weight_sync_every: 
 }
 
 #[inline]
-fn checked_sum_lens(lens: &[usize], name: &str) -> FfiResult<usize> {
+pub(crate) fn checked_sum_lens(lens: &[usize], name: &str) -> FfiResult<usize> {
     lens.iter().try_fold(0usize, |acc, &l| {
         acc.checked_add(l)
             .ok_or_else(|| (SYNOP_ERR_INVALID_ARG, format!("{name} length sum overflow")))
     })
 }
 
-fn step_summary_to_pod(s: &StepSummary, keys: [&str; 4]) -> SynopRlStepSummary {
+pub(crate) fn step_summary_to_pod(s: &StepSummary, keys: [&str; 4]) -> SynopRlStepSummary {
     SynopRlStepSummary {
         step: s.step as u64,
         loss: s.loss,
@@ -2236,7 +2236,7 @@ fn step_summary_to_pod(s: &StepSummary, keys: [&str; 4]) -> SynopRlStepSummary {
 /// Shared lifetime guard for a C/C++ callback context (`user_data` + optional `drop_fn`).
 /// Starts disarmed and is armed only once constructor succeeds so failed constructors never
 /// double-free caller-owned context.
-struct CxxCallbackOwner {
+pub(crate) struct CxxCallbackOwner {
     user_data: *mut c_void,
     drop_fn: Option<SynopRlDropFn>,
     armed: AtomicBool,
@@ -2249,7 +2249,7 @@ unsafe impl Send for CxxCallbackOwner {}
 unsafe impl Sync for CxxCallbackOwner {}
 
 impl CxxCallbackOwner {
-    fn new(user_data: *mut c_void, drop_fn: Option<SynopRlDropFn>) -> Self {
+    pub(crate) fn new(user_data: *mut c_void, drop_fn: Option<SynopRlDropFn>) -> Self {
         Self {
             user_data,
             drop_fn,
@@ -2257,11 +2257,11 @@ impl CxxCallbackOwner {
         }
     }
 
-    fn arm(&self) {
+    pub(crate) fn arm(&self) {
         self.armed.store(true, Ordering::Release);
     }
 
-    fn ptr(&self) -> *mut c_void {
+    pub(crate) fn ptr(&self) -> *mut c_void {
         self.user_data
     }
 }
@@ -2327,12 +2327,12 @@ fn eval_sample_vec_cb(
 }
 
 /// Real `PolicyBackend` bridged to C99/C++20 callbacks.
-struct CxxPolicyBackend {
-    log_probs_fn: SynopRlSampleVecFn,
-    values_fn: Option<SynopRlSampleVecFn>,
-    apply_step_fn: SynopRlApplyStepFn,
-    owner: Arc<CxxCallbackOwner>,
-    weight_gen: u64,
+pub(crate) struct CxxPolicyBackend {
+    pub(crate) log_probs_fn: SynopRlSampleVecFn,
+    pub(crate) values_fn: Option<SynopRlSampleVecFn>,
+    pub(crate) apply_step_fn: SynopRlApplyStepFn,
+    pub(crate) owner: Arc<CxxCallbackOwner>,
+    pub(crate) weight_gen: u64,
 }
 
 impl PolicyBackend for CxxPolicyBackend {
@@ -2416,9 +2416,9 @@ impl PolicyBackend for CxxPolicyBackend {
 }
 
 /// Real `ReferencePolicy` bridged to a C99/C++20 callback.
-struct CxxReferencePolicy {
-    ref_fn: SynopRlSampleVecFn,
-    owner: Arc<CxxCallbackOwner>,
+pub(crate) struct CxxReferencePolicy {
+    pub(crate) ref_fn: SynopRlSampleVecFn,
+    pub(crate) owner: Arc<CxxCallbackOwner>,
 }
 
 impl ReferencePolicy for CxxReferencePolicy {
@@ -2433,9 +2433,9 @@ impl ReferencePolicy for CxxReferencePolicy {
 }
 
 /// Real `TeacherPolicy` bridged to a C99/C++20 callback.
-struct CxxTeacherPolicy {
-    teacher_fn: SynopRlSampleVecFn,
-    owner: Arc<CxxCallbackOwner>,
+pub(crate) struct CxxTeacherPolicy {
+    pub(crate) teacher_fn: SynopRlSampleVecFn,
+    pub(crate) owner: Arc<CxxCallbackOwner>,
 }
 
 impl TeacherPolicy for CxxTeacherPolicy {
@@ -2450,11 +2450,11 @@ impl TeacherPolicy for CxxTeacherPolicy {
 }
 
 /// Real `RolloutBackend` bridged to a C99/C++20 per-sample rollout generator callback.
-struct CxxRolloutBackend {
-    rollout_fn: SynopRlRolloutSampleFn,
-    max_response_len: usize,
-    owner: Arc<CxxCallbackOwner>,
-    next_sample_id: AtomicU64,
+pub(crate) struct CxxRolloutBackend {
+    pub(crate) rollout_fn: SynopRlRolloutSampleFn,
+    pub(crate) max_response_len: usize,
+    pub(crate) owner: Arc<CxxCallbackOwner>,
+    pub(crate) next_sample_id: AtomicU64,
 }
 
 impl RolloutBackend for CxxRolloutBackend {
@@ -2540,7 +2540,7 @@ impl RolloutBackend for CxxRolloutBackend {
 }
 
 /// Wraps a C99 `SynopRlRewardSampleFn` inside real `synop_framework::rl::FnReward`.
-fn make_cxx_reward_fn(
+pub(crate) fn make_cxx_reward_fn(
     name: String,
     cb: SynopRlRewardSampleFn,
     owner: Arc<CxxCallbackOwner>,
@@ -2577,13 +2577,13 @@ fn make_cxx_reward_fn(
 }
 
 /// Real `Env` bridged to C99/C++20 callbacks for `SyncVecEnv`.
-struct CxxEnv {
-    env_idx: usize,
-    obs_dim: usize,
-    action_dim: usize,
-    reset_fn: SynopRlEnvResetFn,
-    step_fn: SynopRlEnvStepFn,
-    owner: Arc<CxxCallbackOwner>,
+pub(crate) struct CxxEnv {
+    pub(crate) env_idx: usize,
+    pub(crate) obs_dim: usize,
+    pub(crate) action_dim: usize,
+    pub(crate) reset_fn: SynopRlEnvResetFn,
+    pub(crate) step_fn: SynopRlEnvStepFn,
+    pub(crate) owner: Arc<CxxCallbackOwner>,
 }
 
 impl Env for CxxEnv {
@@ -2660,7 +2660,7 @@ impl Env for CxxEnv {
     }
 }
 
-fn build_prompts_from_flat(
+pub(crate) fn build_prompts_from_flat(
     prompt_ids: *const u64,
     prompt_tokens_flat: *const u32,
     prompt_token_lens: *const usize,
@@ -2684,7 +2684,7 @@ fn build_prompts_from_flat(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_pref_pairs_from_flat(
+pub(crate) fn build_pref_pairs_from_flat(
     prompt_ids: *const u64,
     prompt_tokens_flat: *const u32,
     prompt_token_lens: *const usize,

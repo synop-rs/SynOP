@@ -25,6 +25,8 @@ pub mod model;
 pub mod nn;
 #[cfg(feature = "framework")]
 pub mod rl;
+#[cfg(feature = "framework")]
+pub mod rl_trainers;
 pub mod serve;
 pub mod tensor;
 pub mod three_d;

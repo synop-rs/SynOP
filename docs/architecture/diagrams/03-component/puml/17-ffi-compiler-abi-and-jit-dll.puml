@@ -1,5 +1,5 @@
 @startuml SynOP_Component_17_FFI_Compiler_ABI_And_JIT_DLL
-title SynOP Component 17 — synop-ffi: Pure C99 Stable ABI (1,680 Symbols, cdylib+staticlib), Safety Firewall & Callback Bridges (v1.4)
+title SynOP Component 17 — synop-ffi: Pure C99 Stable ABI (1,722 Symbols, 20/20 RL Trainers, cdylib+staticlib), Safety Firewall & Callback Bridges (v1.4)
 
 skinparam shadowing false
 skinparam roundcorner 6
@@ -20,7 +20,7 @@ interface "IPalJitCodeBuffer, IPalDynamicLib &\nIPalMappedFile (W^X / 64b LARGE_
 package "synop-ffi::core (Single cdylib libsynop — Pure C99, Zero JSON, Zero Python.h, Zero msvcp140, 0 L6 Symbols)" #F3E8FF {
 
   package "1. Safety Firewall, RefCount & Pure C99 Golden ABI" #FFFFFF {
-    component "FixedWidthCHeaderSurface\n(Pure ISO C99 Modular Headers synop_c.h + 17 Subheaders\n1,680 Exported Symbols [cdylib + staticlib for Unity iOS/WebGL __Internal]\ngcc -std=c99 -Wall -Wextra -Werror -pedantic Verified | Exact SYNOP_STATIC_ASSERT PODs\nStep 1-3 Safety Surface: Domain Scalars, DeviceNumericStatus, VerifiedGrads, TypedTensor)" as CHDR
+    component "FixedWidthCHeaderSurface\n(Pure ISO C99 Modular Headers synop_c.h + 18 Subheaders\n1,722 Exported Symbols [cdylib + staticlib for Unity iOS/WebGL __Internal]\ngcc -std=c99 -Wall -Wextra -Werror -pedantic Verified | 172 SYNOP_STATIC_ASSERT PODs\n20/20 Live Callback RL Trainers | Step 1-3 Safety Surface: Domain Scalars, DeviceNumericStatus, VerifiedGrads, TypedTensor)" as CHDR
     component "OpaqueHandleRefCounter\n(Single Arc<T> [into_raw / increment_strong_count / from_raw]\nNull-Safe Non-Throwing retain / release [noexcept Drop Safe]\nDefault Immutable Borrow — Zero Ownership Theft)" as HREF
     component "PanicFirewallAndErrorTls\n(100% Bidirectional catch_unwind Incl. Autograd/RL Reverse Callbacks\nUnconditional NonNull Ptr Guard on All *mut [SYNOP_ERR_NULL_POINTER]\n1032B Trivially-Destructible Copy TLS ErrorSlot [dlclose Safe]\nvoid* user_data + SynopRlDropFn Lifecycle Guard [C++20 / C# IL2CPP GCHandle Safe])" as PFW
     CHDR -[hidden]-> HREF

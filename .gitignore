@@ -29,6 +29,16 @@ ts/dist/
 # C / C++20 CMake build artifacts
 cpp/build/
 
+# C# / .NET / Unity build artifacts
+csharp/**/bin/
+csharp/**/obj/
+*.user
+unity/Packages/com.synop.runtime/Plugins/**/*.so
+unity/Packages/com.synop.runtime/Plugins/**/*.a
+unity/Packages/com.synop.runtime/Plugins/**/*.dll
+unity/Packages/com.synop.runtime/Plugins/**/*.dylib
+unity/Packages/com.synop.runtime/Plugins/**/*.xml
+
 # Editor & OS files
 .DS_Store
 Thumbs.db
