@@ -2,7 +2,7 @@
 
 이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.3**: 12 Workspace Crates (+ `synop` Facade) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views (`00`, `01`, `01b`, `02`–`20`) · 13 Detailed Deployment Views (`01`–`13`) · 64 Atomic Object Views (`01`–`64`, 100% Complete) · 62 Atomic Sequence Views (`01`–`62`, 100% Complete) · 206 Atomic Class Views (`206/206`, **100% Complete**: Parts 1–10 `001`–`206` · 1,872 Concrete Types · Legacy 0/2 Retired)
+> **Baseline v1.4**: 21 Workspace Crates (17 Core + `synop` Facade + `synop-xtask` + `synop-node` + `synop-ffi`) · Rust Type-Level Safety (`DeviceBacking`/`DeviceAddr` · Domain Scalars · `DeviceNumericStatus` · `VerifiedGrads` · 0B `TypedTensor<S>`) · 100% 17-Crate Polyglot Parity (`1,496/1,496` + `141/141` RL across Python / TypeScript / C99-C++20 `1,680` FFI symbols + C# / Unity `netstandard2.1` + IL2CPP Ready) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views · 13 Detailed Deployment Views · 64 Atomic Object Views · 62 Atomic Sequence Views · 206 Atomic Class Views
 
 ## Directory Layout (UML Layer Separation)
 
@@ -20,6 +20,7 @@ docs/architecture/
 ├── 08-object-architecture.md        # UML Object View (64 Atomic Runtime Instance Snapshots: 01..64, 100% Complete)
 ├── 09-sequence-architecture.md      # UML Sequence View (62 Atomic Interaction Protocols: 01..62, 100% Complete)
 ├── 10-class-architecture.md         # UML Class View (10-Part · 206 Atomic Source-Module Views: 001..206, 100% Complete · 1,872 Types)
+├── 11-csharp-unity-interop.md       # C# (.NET Standard 2.1 / .NET 8+) & Unity (Mono / IL2CPP AOT / UPM) 바인딩 아키텍처 청사진
 └── diagrams/
     ├── 01-architecture/{puml,rendered}/    # 최상위 시스템 아키텍처 개요 (4)
     ├── 02-deployment/{puml,rendered}/      # 정밀 UML 배치도 (13)
@@ -37,7 +38,7 @@ docs/architecture/
 
 ### Baseline v1.3 Key Structural Pillars
 - **12-Crate Acyclic Workspace (+ `synop` Facade)**: Foundation #1 `synop-dtype` (의존성 0, `no_std`)와 Foundation #2 `synop-opschema` (`define_opset!` SSOT · 고정 비트 `OpFlags(u64)` · 5축 수치 안전 정책 · `const CORE_OP_TABLE` · 단일 AST 4-언어 코드젠 Python/Java/C-C++20/TypeScript · `ops-core` 경량 추론 프루닝, `no_std`) 위에 L0–L6 및 Interop-1/2를 단방향 DAG로 배치한다.
-- **Pure C99 ABI & 4-Language Modern Interop**: `synop-ffi` 코어 `cdylib` (`libsynop`, ≤512 오디널, 무-`msvcp140`, `Python.h`·V8 C++ 헤더 0줄)은 `synop-framework`를 `<<optional feature: framework>>`로 격리하여 기본 코어 DSO 내 L6 심볼 0건을 보장하며, 단일 AST 4-언어 코드젠(`cargo xtask codegen --check` · `tsc --noEmit --strict`)으로 **Python** (`CPython 3.11–3.14t` PEP 703 No-GIL · **DLPack v1.3 + `DLPackExchangeAPI`**), **Java/Kotlin** (JDK 22+ Panama FFM · `synop-java.jar`), **C/C++20** (순수 C99 `synop.h` · 8B `-fno-rtti -fno-exceptions` `synop.hpp`), **TypeScript/JS** (네이티브 npm `@synop-rs/synop` Pure C Node-API v9 `napi-rs` `.node` Zero-Copy `ArrayBuffer`/`SharedArrayBuffer` + `Symbol.dispose` `using` RAII 및 선택적 브라우저/엣지 추론 전용 `@synop-rs/synop-web` `wasm32`+WebGPU)을 제공한다.
+- **Pure C99 ABI & 5-Language Modern Interop**: `synop-ffi` (`libsynop_ffi` `cdylib` + `staticlib`, **1,680** Pure C99 심볼 == **1,680** C++20 래퍼, 무-`msvcp140`, `Python.h`·V8 C++ 헤더 0줄, 1032B `Copy` `dlclose`-safe TLS `PanicFirewall`)은 `synop-framework`를 `<<optional feature: framework>>`로 격리하며, **Python** (`PyO3 + maturin`, 33-DType `tolist()`), **TypeScript/JS** (`@synop-rs/synop` Node-API v9 `napi-rs` + `Symbol.dispose`), **C/C++20** (Pure C99 `synop_c.h` + `-fno-exceptions -fno-rtti` 8B RAII `synop.hpp` + 0B `TypedTensor<S>` + 콜백 RL 트레이너), **Java/Kotlin** (JDK 22+ Panama FFM), 그리고 **C# / Unity** (`netstandard2.1` + `.NET 8+`, Unity Mono/IL2CPP AOT `[DllImport("__Internal")]` `staticlib` + `[MonoPInvokeCallback]` + Zero-GC `Span<T>`/`NativeArray<T>` + `com.synop.runtime` UPM)을 단일 네이티브 코어로 제공한다.
 - **13-Row Cross-Platform PAL & Zero-OpenMP**: Windows · Linux · macOS 커널 차이를 `synop-hal::pal` 13행 매트릭스(`pal::ForkGuard` 포함)에 완전 격리하고, PAL 외부 `#[cfg(target_os)]` 0줄 및 외부 OpenMP/벤더 SDK/정적 NUMA 라이브러리 링크 0건을 CI 게이트로 강제한다.
 - **Universal DL & Scientific AI Compute Primitives (`ADR-018` · `ADR-019`)**: 기존 12-크레이트·22-컴포넌트·9대 불변식 경계를 100% 보존한 채 **SNN**(`BitPacked1` · `SurrogateKind` · 순수 함수형 `SpikingNeuron`/`StateSlot` · add-only `spike_matmul` · `e-prop`/`OTTT` · Neuromorphic OOT), **GNN & 3D 공간**(`SparseLayout` · Degree-Aware `gSpMM`/`gSDDMM` 퓨전 · 3D Submanifold `implicit_sparse_gemm` · Equivariant `E(3)/SE(3)` `segmented_tp` · `SpatialIndexOps`), **Deformable CNN/Attention**(Zero-`im2col` `NHWC`/`NDHWC` `DCNv2–v4`/`MSDeformAttn` · `FP32_COORD_REQUIRED`), **Spectral/PDE**(`SpectralOps` FFT/FNO), **3-모드 `TemporalScanOps`**(순차 `fused_scan` + Binomial Revolve · `parallel_associative_scan` SSD/Gated DeltaNet/RWKV-7/TTT · Log-Semiring `dp_scan`), **공용 `ScanSortOps`/3DGS**(`radix_sort`/`topk`/`box_nms`/선택 `DiffTileRaster`), **음함수·연속시간 ODE·$k$-차 PINN 미분**(`ImplicitAndOdeAdjoint` + `DiffusionFlowWorkflow`) 및 **DLRM 3계층 Ragged 임베딩**(`FusedRaggedEmbedding`)까지 단일 아키텍처로 통합 커버한다.
 

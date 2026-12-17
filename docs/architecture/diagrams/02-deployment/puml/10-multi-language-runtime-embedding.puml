@@ -1,5 +1,5 @@
 @startuml SynOP_Deploy_10_Multi_Language_Runtime_Embedding
-title SynOP Deployment 10 — Compiler-Level 4-Language Runtime (Pure C99 cdylib / AOT / JIT FnPtr / N-API v9 / Zero JSON) (v1.3)
+title SynOP Deployment 10 — Compiler-Level 5-Language Runtime (Python / JVM / C++20 / TypeScript / C# & Unity) (v1.4)
 
 skinparam shadowing false
 skinparam roundcorner 6
@@ -33,7 +33,7 @@ node "Process B: JVM Runtime (JDK 22+ HotSpot / GraalVM)" <<executionEnvironment
 }
 
 node "Process C: Native C / C++20 Runtime" <<executionEnvironment>> as P_CPP #DCFCE7 {
-  component "C / C++20 Application\n(C++20 _MSVC_LANG Guard | 8B Move-Only -fno-rtti -fno-exceptions synop.hpp\nDesignated Initializers + Expression Templates | No LibTorch Mirror)" as CP_USR
+  component "C / C++20 Application\n(1,680 C99 Symbols == 1,680 C++20 RAII Wrappers | -fno-rtti -fno-exceptions\n8B Tensor + 0B TypedTensor<Finite/MaskSafe> + Domain Scalars + Callback RL Trainers)" as CP_USR
   storage "64B/128B-Aligned C Heap / Custom Allocator\n(256B repr(C) SynopTensorDesc + 24B SynopScalar\nExternalDeleterLifecycleGuard HalEventToken + DeferredFreeQueue)" as CP_MEM
   artifact "libsynop.dll / .so / .dylib (Pure ucrt / SRWLOCK — 0 msvcp140)\n+ Standalone AOT SynopModelContainer & synop_plugin_init\n+ Pure C99 synop.h (<=512 Ordinals, 0 Python.h, 0 L6 Symbols)\n+ In-Memory JIT extern C FnPtr" as CP_LIB
   component "SynOP Native Core & JIT Machine Code\n(L0..L5 Static rlib Monolith | <<optional feature: framework>>)" as CP_CORE
@@ -60,9 +60,23 @@ node "Process D: TypeScript / JS Runtime (Node.js 20+ / Bun / Deno — N-API v9 
   TS_USR ..> TS_WASM : "Opt Browser\nEdge Target"
 }
 
+node "Process E: C# (.NET Standard 2.1 / .NET 8+) & Unity Engine (Mono / IL2CPP AOT)" <<executionEnvironment>> as P_CS #E0F2FE {
+  component "C# / Unity Application (SynOP + com.synop.runtime UPM)\n(Zero-GC readonly struct Domain Scalars & SynopResult<T> | TypedTensor<TState>\nUnity NativeArray<T> / Texture2D / AudioClip / Vector3-Quaternion / SynopVecEnvBehaviour)" as CS_USR
+  storage "Zero-GC Span<T> / NativeArray<T> & IL2CPP AOT Callback Bridge\n(fixed Span<float> Pinning | [AOT.MonoPInvokeCallback] / [UnmanagedCallersOnly]\nGCHandle IntPtr userData + SynopRlDropFn Lifecycle Guard — Zero Closure Marshaling)" as CS_MEM
+  artifact "libsynop_ffi (.dll/.so/.dylib cdylib | iOS/WebGL __Internal .a staticlib)\n- Exact 1,680 Pure C99 Symbols Shared with C++20 (0 Extra Rust Crate)\n- 1032B Copy TLS PanicFirewall | [StructLayout(Sequential)] Blittable PODs" as CS_LIB
+  component "SynOP Native Core & Universal RL\n(17-Crate Static rlib Monolith | 100% 1,496/1,496 + 141 RL Parity)" as CS_CORE
+
+  CS_USR --> CS_LIB : "P/Invoke (netstandard2.1)\n/ LibraryImport (.NET 8+)"
+  CS_USR <--> CS_MEM
+  CS_LIB <--> CS_MEM : "Pinned Span / NativeArray &\nStatic AOT Trampolines"
+  CS_LIB --> CS_CORE
+}
+
 P_PY -[hidden]down-> P_CPP
 P_JVM -[hidden]down-> P_TS
+P_CPP -[hidden]down-> P_CS
 PY_MEM -[hidden]down-> CP_USR
 JV_ARENA -[hidden]down-> TS_USR
+CP_CORE -[hidden]down-> CS_USR
 
 @enduml

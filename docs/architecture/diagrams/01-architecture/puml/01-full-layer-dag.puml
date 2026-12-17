@@ -1,5 +1,5 @@
 @startuml SynOP_Full_Layer_Architecture
-title SynOP — Full Layered Architecture & Strict Acyclic DAG (v1.3, 19 Workspace Crates + synop Facade)
+title SynOP — Full Layered Architecture & Strict Acyclic DAG (v1.4, 21 Workspace Crates: 17 Core + synop + xtask + node + ffi)
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -8,7 +8,7 @@ skinparam linetype polyline
 skinparam defaultFontName "DejaVu Sans"
 
 package "Interop Axis 2: Compiler-Level Cross-Language ABI (Pure C99 cdylib / JIT / IR Builder)" as FFI_PKG #F3E8FF {
-  component "synop-ffi\n(Pure C99 synop.h <=512 Ordinals | 0 L6 Symbols in Core DSO\nAOT .dll/.so/.dylib | In-Memory JIT extern C Fn Ptr | O(1) IR Builder\n256B SynopTensorDesc / DLPack v1.3 + Exchange API / ExternalDeleterLifecycleGuard\nPyO3 PEP 703 No-GIL | Java Panama FFM | C++20 8B RAII\nTypeScript N-API v9 (+ opt wasm32/WebGPU))" as FFI
+  component "synop-ffi & synop-node (100% 17-Crate 1,496/1,496 + 141 RL Polyglot Parity)\n(Pure C99 libsynop_ffi [cdylib + staticlib]: 1,680 C99 Symbols == 1,680 C++20 Wrappers | 1032B Copy TLS PanicFirewall\nPython PyO3 + maturin [33-DType tolist()] | TypeScript @synop-rs/synop [Node-API v9 + Symbol.dispose]\nC99/C++20 [synop_c.h / synop.hpp -fno-exceptions -fno-rtti + 0B TypedTensor<S> + Callback RL Trainers]\nC# / Unity [netstandard2.1 + .NET 8+ | __Internal staticlib + IL2CPP MonoPInvokeCallback + Zero-GC Span/NativeArray] | Java Panama FFM)" as FFI
 }
 
 package "Layer 6: Thin Composable Framework & Universal RL (Zero External Crates — INV-5)" as L6 #DBEAFE {
@@ -37,17 +37,17 @@ package "Layer 2: Standalone Matrix & Linear Algebra (Zero-NN-Dep, Zero Hardcode
 }
 
 package "Layer 1: All-Processor Virtualization & Multi-GPU Collectives (Zero Hardcoded Device Branches)" as L1 #FEE2E2 {
-  component "synop-compute & synop-graph\n(ComputeContext Open ServiceMap | Unified get_or_compile_source | FlashAttn [FA1..FA4, SM120 Fa2Sm120BlockScaled 945 GFLOP/s] + ExternalFlashAttnPort SPI\nNative GPU Fused Low-Bit GEMM [16x16 SMEM Tiled FP8 E4M3/E5M2 460-500 GFLOP/s + 4-bit NVFP4/MXFP4/NF4/HQQ]\nSpecial-Domain NVRTC Kernels (12x): SpikeMatMul/LIF_Ex/AELIF/FNO2D/AssocScan/TTT/RNN-T/RoIAlign2D/GridSample2D/3DGS/HashGrid + torchaudio/NMS/GIoU/NeRF\nUnified RNG [Generator/GeneratorArg/f64 Gumbel-Max/multinomial] | Phase J1-J4 JIT [x86_64 AVX2 W^X + 8-Target Codegen (PTX 8.7 sm_120) + TieredJit SYNPAOT3])" as COMPUTE
+  component "synop-compute & synop-graph\n(Type-Level Safety: 4B Lock-Free DeviceNumericStatus | 0B Phantom TypedTensor<Finite/MaskSafe/Unverified> | VerifiedGrads<'a>\nComputeContext Open ServiceMap | Unified get_or_compile_source | FlashAttn [FA1..FA4, SM120 Fa2Sm120BlockScaled 945 GFLOP/s] + ExternalFlashAttnPort SPI\nNative GPU Fused Low-Bit GEMM [16x16 SMEM Tiled FP8 E4M3/E5M2 460-500 GFLOP/s + 4-bit NVFP4/MXFP4/NF4/HQQ]\nSpecial-Domain NVRTC Kernels (12x): SpikeMatMul/LIF_Ex/AELIF/FNO2D/AssocScan/TTT/RNN-T/RoIAlign2D/GridSample2D/3DGS/HashGrid + torchaudio/NMS/GIoU/NeRF\nUnified RNG [Generator/GeneratorArg/f64 Gumbel-Max/multinomial] | Phase J1-J4 JIT [x86_64 AVX2 W^X + 8-Target Codegen (PTX 8.7 sm_120) + TieredJit SYNPAOT3])" as COMPUTE
   component "synop-dist\n(Async CollectiveBackend SPI: NcclCollectiveBackend [libnccl.so.2 ncclCommSplit/Send/Recv/FP8 + SYNOP_NCCL_PATH] + InProcess\nCommStreamPool + CommWorkHandle [HalEventToken Zero-Host-Stall Overlap] | Coalesced AllGather/ReduceScatter | AllToAll | Ring P2P\nN-D DeviceMesh [init_device_mesh / submesh / flatten] | Per-Param DTensor [Shard/Replicate/Partial + Uneven Auto-Pad + redistribute]\nFSDP2 / 2D HSDP fully_shard | MagiSparseCpEngine [Zero-Pad Eq.27/MaskClip/2-3 Stage] | LatentMoEAllToAllDispatcher [4x EP] | TP/SP, CP, PP-1F1B)" as DIST
   DIST --> COMPUTE
 }
 
 package "Layer 0: Independent Physical Processors & 13-Row OS PAL" as L0 #F1F5F9 {
-  component "synop-hal\n(GpuArchProfile [SM70..SM121: Hopper 90a wgmma | Blackwell DC 100a/103a tcgen05+TMEM | BW WS 120a/121a mma.sync+NVFP4]\nCUDA Driver: cuFuncSetAttribute (>48 KiB Dynamic SMEM Opt-In, Gemma-3 D=256 64 KiB Verified on SM120) | NvrtcTargetResolver (CUDA 12.8)\nCpuDevice W^X JIT: WxCodeBuffer [mmap RW -> mprotect RX] | CpuCompiledKernel | Parallel-CPU SyncBarrier & SVE-RVV VLA\nCUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT | DeviceRegistry + IVmm / IGraphCapture / IRdmaTransportBackend | 13-Row PAL [Csprng / os_page_size])" as HAL
+  component "synop-hal\n(Physical NULL Exclusion: DeviceAddr(NonZeroU64) + DeviceBacking::{Empty, Allocated} | HalError::NullPointer\nGpuArchProfile [SM70..SM121: Hopper 90a wgmma | Blackwell DC 100a/103a tcgen05+TMEM | BW WS 120a/121a mma.sync+NVFP4]\nCUDA Driver: cuFuncSetAttribute (>48 KiB Dynamic SMEM Opt-In, Gemma-3 D=256 64 KiB Verified on SM120) | NvrtcTargetResolver (CUDA 12.8)\nCpuDevice W^X JIT: WxCodeBuffer [mmap RW -> mprotect RX] | CpuCompiledKernel | Parallel-CPU SyncBarrier & SVE-RVV VLA\nCUDA / ROCm / Metal / Vulkan / TPU / NPU / OOT | DeviceRegistry + IVmm / IGraphCapture / IRdmaTransportBackend | 13-Row PAL [Csprng / os_page_size])" as HAL
 }
 
 package "Foundation Layer (no_std, 12-Crate Workspace Base)" as FND #E2E8F0 {
-  component "synop-dtype\n(33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n8B StorageFormat [Dense | BlockQuantized(26x) | CustomQuant(0x8000+) | PackedSubByte | BitPacked1] | CustomQuantRegistry\nL0 Counter PRNG SSOT: Philox4x32 + RngDomain(13x) + PhiloxRng [53-bit f64 open/unit | Lemire Unbiased Bounded Int | Fisher-Yates])" as DTYPE
+  component "synop-dtype\n(Domain Scalars: FiniteF32/F64 | PositiveF32 | NonNegativeF32 | UnitIntervalF32 | LogProbF32 | #![forbid(unsafe_code)]\n33x ScalarDType incl. F128/C32/C256/I128/U128/QInt + 9x FP8 | ScalarElement Trait\n8B StorageFormat [Dense | BlockQuantized(26x) | CustomQuant(0x8000+) | PackedSubByte | BitPacked1] | CustomQuantRegistry\nL0 Counter PRNG SSOT: Philox4x32 + RngDomain(13x) + PhiloxRng [53-bit f64 open/unit | Lemire Unbiased Bounded Int | Fisher-Yates])" as DTYPE
   component "synop-opschema\n(define_opset! SSOT | 63 Const Core Ops [incl. AELIF/STFT/FNO2D/MFCC/GriffinLim/RNN-T/RoIAlign2D/3DGS/HashGrid/NeRF] | O(1) LUT 0.64ns\nOpFlags(u64) + FP32_COORD_REQUIRED Compile-Time Guard | OpDomainTag::oot() | 5-Axis Numeric Safety | Feature Pruning)" as OPSCHEMA
   OPSCHEMA --> DTYPE
 }
