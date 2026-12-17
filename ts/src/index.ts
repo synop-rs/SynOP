@@ -40,6 +40,29 @@ export {
   framework,
   rl,
 };
+export {
+  GrpoTrainer,
+  PpoTrainer,
+  DpoTrainer,
+  SftTrainer,
+  OpdTrainer,
+  RewardTrainer,
+  EnvPpoTrainer,
+  SacTrainer,
+  DqnTrainer,
+  DreamerTrainer,
+  FlowGrpoTrainer,
+  DiffusionDpoTrainer,
+  ReflTrainer,
+  VideoGrpoTrainer,
+  SelfForcingVideoTrainer,
+  AudioLmGrpoTrainer,
+  AudioLmDpoTrainer,
+  AudioLmOpdTrainer,
+  DmdTrainer,
+  ScmTrainer,
+  type RlStepSummary,
+} from "./rl_trainers.js";
 export type { GrpoLossResult };
 
 export function version(): string {

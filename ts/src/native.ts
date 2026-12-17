@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { NativeWaveAAddon } from "./native_wave_a.js";
 import type { NativeWaveBAddon } from "./native_wave_b.js";
 import type { NativeWaveCAddon } from "./native_wave_c.js";
+import type { NativeRlTrainersAddon } from "./native_rl_trainers.js";
 
 export interface GrpoLossResult {
   totalLoss: number;
@@ -2045,7 +2046,8 @@ export interface NativeTensorCtor {
 export interface SynopNativeAddon
   extends NativeWaveAAddon,
     NativeWaveBAddon,
-    NativeWaveCAddon {
+    NativeWaveCAddon,
+    NativeRlTrainersAddon {
   version(): string;
   abiVersion(): number;
   coreOpCount(): number;

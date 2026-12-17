@@ -19,6 +19,7 @@ pub mod io;
 pub mod model;
 pub mod nn;
 pub mod rl;
+pub mod rl_trainers;
 pub mod serve;
 pub mod tensor;
 pub mod three_d;

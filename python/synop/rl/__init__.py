@@ -10,6 +10,28 @@ from synop._core import rl as _rl
 UniformReplayBuffer = _rl.UniformReplayBuffer
 PrioritizedReplayBuffer = _rl.PrioritizedReplayBuffer
 
+# Live callback-bridged RL trainers (all 20 native Rust trainers)
+GrpoTrainer = _rl.GrpoTrainer
+PpoTrainer = _rl.PpoTrainer
+DpoTrainer = _rl.DpoTrainer
+SftTrainer = _rl.SftTrainer
+OpdTrainer = _rl.OpdTrainer
+RewardTrainer = _rl.RewardTrainer
+EnvPpoTrainer = _rl.EnvPpoTrainer
+SacTrainer = _rl.SacTrainer
+DqnTrainer = _rl.DqnTrainer
+DreamerTrainer = _rl.DreamerTrainer
+FlowGrpoTrainer = _rl.FlowGrpoTrainer
+DiffusionDpoTrainer = _rl.DiffusionDpoTrainer
+ReflTrainer = _rl.ReflTrainer
+VideoGrpoTrainer = _rl.VideoGrpoTrainer
+SelfForcingVideoTrainer = _rl.SelfForcingVideoTrainer
+AudioLmGrpoTrainer = _rl.AudioLmGrpoTrainer
+AudioLmDpoTrainer = _rl.AudioLmDpoTrainer
+AudioLmOpdTrainer = _rl.AudioLmOpdTrainer
+DmdTrainer = _rl.DmdTrainer
+ScmTrainer = _rl.ScmTrainer
+
 # Advantage, return & KL estimators (native Rust)
 grpo_advantages = _rl.grpo_advantages
 rloo_advantages = _rl.rloo_advantages
@@ -506,6 +528,26 @@ class DreamerStepRunner:
 __all__ = [
     "UniformReplayBuffer",
     "PrioritizedReplayBuffer",
+    "GrpoTrainer",
+    "PpoTrainer",
+    "DpoTrainer",
+    "SftTrainer",
+    "OpdTrainer",
+    "RewardTrainer",
+    "EnvPpoTrainer",
+    "SacTrainer",
+    "DqnTrainer",
+    "DreamerTrainer",
+    "FlowGrpoTrainer",
+    "DiffusionDpoTrainer",
+    "ReflTrainer",
+    "VideoGrpoTrainer",
+    "SelfForcingVideoTrainer",
+    "AudioLmGrpoTrainer",
+    "AudioLmDpoTrainer",
+    "AudioLmOpdTrainer",
+    "DmdTrainer",
+    "ScmTrainer",
     "grpo_advantages",
     "rloo_advantages",
     "gae_advantages",

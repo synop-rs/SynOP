@@ -1,6 +1,8 @@
 //! PyO3 bindings for Layer 6 `synop::rl` (`synop._core.rl`).
 
-use pyo3::exceptions::PyValueError;
+use std::sync::{Arc, Mutex};
+
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -546,9 +548,19 @@ fn replay_batch_to_dict<'py>(
     Ok(d)
 }
 
+fn parse_replay_action(action: &Bound<'_, PyAny>) -> PyResult<Action> {
+    if !action.is_instance_of::<pyo3::types::PyBool>() {
+        if let Ok(idx) = action.extract::<usize>() {
+            return Ok(Action::Discrete(idx));
+        }
+    }
+    let vals: Vec<f32> = action.extract()?;
+    Ok(Action::Continuous(vals))
+}
+
 #[pyclass(name = "UniformReplayBuffer")]
 pub struct PyUniformReplayBuffer {
-    inner: UniformReplayBuffer,
+    pub(crate) inner: Arc<Mutex<UniformReplayBuffer>>,
 }
 
 #[pymethods]
@@ -557,16 +569,26 @@ impl PyUniformReplayBuffer {
     #[pyo3(signature = (capacity, seed=42))]
     fn new(capacity: usize, seed: u64) -> PyResult<Self> {
         let inner = UniformReplayBuffer::new(capacity, seed).map_err(to_py_err)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner: Arc::new(Mutex::new(inner)),
+        })
     }
 
     #[getter]
-    fn capacity(&self) -> usize {
-        self.inner.capacity()
+    fn capacity(&self) -> PyResult<usize> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("UniformReplayBuffer lock poisoned"))?;
+        Ok(guard.capacity())
     }
 
-    fn __len__(&self) -> usize {
-        self.inner.len()
+    fn __len__(&self) -> PyResult<usize> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("UniformReplayBuffer lock poisoned"))?;
+        Ok(guard.len())
     }
 
     #[pyo3(signature = (obs, action, reward, next_obs, terminated=false, truncated=false, log_prob=0.0, value=0.0))]
@@ -574,17 +596,22 @@ impl PyUniformReplayBuffer {
     fn push(
         &mut self,
         obs: Vec<f32>,
-        action: Vec<f32>,
+        action: &Bound<'_, PyAny>,
         reward: f32,
         next_obs: Vec<f32>,
         terminated: bool,
         truncated: bool,
         log_prob: f32,
         value: f32,
-    ) {
-        self.inner.push(EnvTransition {
+    ) -> PyResult<()> {
+        let act = parse_replay_action(action)?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("UniformReplayBuffer lock poisoned"))?;
+        guard.push(EnvTransition {
             obs,
-            action: Action::Continuous(action),
+            action: act,
             reward,
             next_obs,
             terminated,
@@ -592,17 +619,24 @@ impl PyUniformReplayBuffer {
             log_prob,
             value,
         });
+        Ok(())
     }
 
     fn sample<'py>(&mut self, py: Python<'py>, batch_size: usize) -> PyResult<Bound<'py, PyDict>> {
-        let batch = self.inner.sample(batch_size).map_err(to_py_err)?;
+        let batch = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("UniformReplayBuffer lock poisoned"))?;
+            guard.sample(batch_size).map_err(to_py_err)?
+        };
         replay_batch_to_dict(py, batch)
     }
 }
 
 #[pyclass(name = "PrioritizedReplayBuffer")]
 pub struct PyPrioritizedReplayBuffer {
-    inner: PrioritizedReplayBuffer,
+    pub(crate) inner: Arc<Mutex<PrioritizedReplayBuffer>>,
 }
 
 #[pymethods]
@@ -611,20 +645,35 @@ impl PyPrioritizedReplayBuffer {
     #[pyo3(signature = (capacity, alpha=0.6, beta=0.4, seed=42))]
     fn new(capacity: usize, alpha: f64, beta: f64, seed: u64) -> PyResult<Self> {
         let inner = PrioritizedReplayBuffer::new(capacity, alpha, beta, seed).map_err(to_py_err)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner: Arc::new(Mutex::new(inner)),
+        })
     }
 
     #[getter]
-    fn capacity(&self) -> usize {
-        self.inner.capacity()
+    fn capacity(&self) -> PyResult<usize> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("PrioritizedReplayBuffer lock poisoned"))?;
+        Ok(guard.capacity())
     }
 
-    fn __len__(&self) -> usize {
-        self.inner.len()
+    fn __len__(&self) -> PyResult<usize> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("PrioritizedReplayBuffer lock poisoned"))?;
+        Ok(guard.len())
     }
 
-    fn set_beta(&mut self, beta: f64) {
-        self.inner.set_beta(beta);
+    fn set_beta(&mut self, beta: f64) -> PyResult<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("PrioritizedReplayBuffer lock poisoned"))?;
+        guard.set_beta(beta);
+        Ok(())
     }
 
     #[pyo3(signature = (obs, action, reward, next_obs, terminated=false, truncated=false, log_prob=0.0, value=0.0))]
@@ -632,17 +681,22 @@ impl PyPrioritizedReplayBuffer {
     fn push(
         &mut self,
         obs: Vec<f32>,
-        action: Vec<f32>,
+        action: &Bound<'_, PyAny>,
         reward: f32,
         next_obs: Vec<f32>,
         terminated: bool,
         truncated: bool,
         log_prob: f32,
         value: f32,
-    ) {
-        self.inner.push(EnvTransition {
+    ) -> PyResult<()> {
+        let act = parse_replay_action(action)?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("PrioritizedReplayBuffer lock poisoned"))?;
+        guard.push(EnvTransition {
             obs,
-            action: Action::Continuous(action),
+            action: act,
             reward,
             next_obs,
             terminated,
@@ -650,15 +704,26 @@ impl PyPrioritizedReplayBuffer {
             log_prob,
             value,
         });
+        Ok(())
     }
 
     fn sample<'py>(&mut self, py: Python<'py>, batch_size: usize) -> PyResult<Bound<'py, PyDict>> {
-        let batch = self.inner.sample(batch_size).map_err(to_py_err)?;
+        let batch = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("PrioritizedReplayBuffer lock poisoned"))?;
+            guard.sample(batch_size).map_err(to_py_err)?
+        };
         replay_batch_to_dict(py, batch)
     }
 
     fn update_priorities(&mut self, indices: Vec<usize>, td_errors: Vec<f32>) -> PyResult<()> {
-        self.inner
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("PrioritizedReplayBuffer lock poisoned"))?;
+        guard
             .update_priorities(&indices, &td_errors)
             .map_err(to_py_err)
     }
@@ -862,6 +927,7 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
     ] {
         m.add(alias, m.getattr(py_fn)?)?;
     }
+    super::rl_trainers::register_rl_trainers(&m)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

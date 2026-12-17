@@ -583,3 +583,5 @@ export class PrioritizedReplayBuffer {
     this.#inner.updatePriorities([...indices], toF32(tdErrors));
   }
 }
+
+export * from "./rl_trainers.js";

@@ -42,8 +42,8 @@
 | Language | Binding Layer | Key Characteristics | Verification Status |
 | :--- | :--- | :--- | :--- |
 | **Rust** | `synop` facade + 17 core crates | Zero-cost native core, `#![forbid(unsafe_code)]` core safety | Verified (CPU + CUDA SM90/SM120) |
-| **Python** | `PyO3` + `maturin` (`src/python/`) | Exhaustive 33-DType `tolist()`, full 17-crate + RL parity | **59 / 59 pytest PASS** |
-| **TypeScript / JS** | `@synop-rs/synop` (`crates/synop-node`, `ts/`) | Pure C Node-API v9 (`napi-rs`), `Float32Array`, TC39 `Symbol.dispose` | **39 / 39 Node 20 tests PASS** |
+| **Python** | `PyO3` + `maturin` (`src/python/`) | Exhaustive 33-DType `tolist()`, full 17-crate parity, **20 / 20** live callback RL trainers | **81 / 81 pytest PASS** |
+| **TypeScript / JS** | `@synop-rs/synop` (`crates/synop-node`, `ts/`) | Pure C Node-API v9 (`napi-rs`), `Float32Array`, TC39 `Symbol.dispose`, **20 / 20** live callback RL trainers | **61 / 61 Node 20 tests PASS** |
 | **C99 & C++20** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`) | **1,722** Pure C99 symbols == **1,722** C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, **20 / 20** live callback-bridged RL trainers, **172** `STATIC_ASSERT` PODs | **11 / 11 CTest PASS** (GCC 11.4) |
 | **C# / Unity** | `SynOP.NET` (`csharp/`) + `com.synop.runtime` (`unity/`) | `netstandard2.1` (C# 9.0) + `.NET 8.0`, **1,722 / 1,722** P/Invoke & managed wrappers, **172 / 172** `Unsafe.SizeOf` PODs, **20 / 20** live IL2CPP AOT `[MonoPInvokeCallback]` RL trainers, iOS/WebGL `__Internal` `staticlib`, zero-GC `Span<T>` / `NativeArray<T>` | **32 / 32 xUnit PASS** (26 core + 6 `UNITY_5_3_OR_NEWER` adapter tests) |
 

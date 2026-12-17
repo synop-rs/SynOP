@@ -15,6 +15,7 @@ mod io;
 mod model;
 mod nn;
 mod rl;
+mod rl_trainers;
 mod serve;
 mod tensor;
 mod three_d;
