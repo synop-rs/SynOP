@@ -247,16 +247,205 @@ impl PyTensor {
             ScalarDType::F32 => Ok(self.inner.to_f32_vec(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
             ScalarDType::F64 => Ok(self.inner.to_vec::<f64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
             ScalarDType::I64 => Ok(self.inner.to_vec::<i64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
-            ScalarDType::I32 => Ok(self.inner.to_vec::<i32>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::I32 | ScalarDType::QInt32 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<i32> = raw
+                    .chunks_exact(4)
+                    .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
             ScalarDType::U32 => Ok(self.inner.to_vec::<u32>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
             ScalarDType::U64 => Ok(self.inner.to_vec::<u64>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
-            ScalarDType::U8 => Ok(self.inner.to_vec::<u8>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
-            ScalarDType::I8 => Ok(self.inner.to_vec::<i8>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
+            ScalarDType::U16 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<u16> = raw
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::I16 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<i16> = raw
+                    .chunks_exact(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::U128 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<u128> = raw
+                    .chunks_exact(16)
+                    .map(|c| {
+                        let mut b = [0u8; 16];
+                        b.copy_from_slice(c);
+                        u128::from_le_bytes(b)
+                    })
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::I128 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<i128> = raw
+                    .chunks_exact(16)
+                    .map(|c| {
+                        let mut b = [0u8; 16];
+                        b.copy_from_slice(c);
+                        i128::from_le_bytes(b)
+                    })
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::U8 | ScalarDType::QUInt8 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                Ok(raw.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::I8 | ScalarDType::QInt8 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<i8> = raw.into_iter().map(|b| b as i8).collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
             ScalarDType::Bool => Ok(self.inner.to_vec::<bool>(&ctx).map_err(to_err)?.into_pyobject(py)?.into_any().unbind()),
-            other => Err(PyRuntimeError::new_err(format!(
-                "tolist() not yet implemented for dtype {:?}",
-                other
-            ))),
+            ScalarDType::F16 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<f32> = raw
+                    .chunks_exact(2)
+                    .map(|c| synop_dtype::ScalarCodec::to_f32(synop_dtype::F16::from_bits(u16::from_le_bytes([c[0], c[1]]))))
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::BF16 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<f32> = raw
+                    .chunks_exact(2)
+                    .map(|c| synop_dtype::ScalarCodec::to_f32(synop_dtype::BF16::from_bits(u16::from_le_bytes([c[0], c[1]]))))
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::TF32 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<f32> = raw
+                    .chunks_exact(4)
+                    .map(|c| synop_dtype::ScalarCodec::to_f32(synop_dtype::TF32::from_bits_canonicalized(u32::from_le_bytes([c[0], c[1], c[2], c[3]]))))
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::F128 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let vals: Vec<f64> = raw
+                    .chunks_exact(16)
+                    .map(|c| {
+                        let mut b = [0u8; 16];
+                        b.copy_from_slice(c);
+                        let bits = u128::from_le_bytes(b);
+                        let sign = ((bits >> 127) & 1) as u64;
+                        let exp = ((bits >> 112) & 0x7FFF) as i32;
+                        let mant = bits & ((1u128 << 112) - 1);
+                        let f64_bits: u64 = if exp == 0x7FFF {
+                            (sign << 63) | (0x7FFu64 << 52) | if mant != 0 { 1 } else { 0 }
+                        } else if exp == 0 && mant == 0 {
+                            sign << 63
+                        } else {
+                            let unbiased = exp - 16383;
+                            let f64_exp = unbiased + 1023;
+                            if f64_exp >= 2047 {
+                                (sign << 63) | (0x7FFu64 << 52)
+                            } else if f64_exp <= 0 {
+                                sign << 63
+                            } else {
+                                (sign << 63) | ((f64_exp as u64) << 52) | ((mant >> 60) as u64)
+                            }
+                        };
+                        f64::from_bits(f64_bits)
+                    })
+                    .collect();
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            dt @ (ScalarDType::F8E4M3FN
+            | ScalarDType::F8E5M2
+            | ScalarDType::F8E4M3FNUZ
+            | ScalarDType::F8E5M2FNUZ
+            | ScalarDType::F8E8M0FNU
+            | ScalarDType::F8E5M3FNU
+            | ScalarDType::F8E3M4
+            | ScalarDType::F8E4M3
+            | ScalarDType::F8E4M3B11FNUZ) => {
+                let spec = dt
+                    .float_spec()
+                    .ok_or_else(|| PyRuntimeError::new_err(format!("missing float_spec for {dt:?}")))?;
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let mut vals = Vec::with_capacity(raw.len());
+                for b in raw {
+                    let v = synop_dtype::GenericSoftFloatEngine::decode_to_f32(spec, u32::from(b))
+                        .map_err(|e| PyRuntimeError::new_err(format!("tolist {dt:?}: {e:?}")))?;
+                    vals.push(v);
+                }
+                Ok(vals.into_pyobject(py)?.into_any().unbind())
+            }
+            ScalarDType::C32 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let list = pyo3::types::PyList::empty(py);
+                for c in raw.chunks_exact(4) {
+                    let re = synop_dtype::ScalarCodec::to_f32(synop_dtype::F16::from_bits(u16::from_le_bytes([c[0], c[1]])));
+                    let im = synop_dtype::ScalarCodec::to_f32(synop_dtype::F16::from_bits(u16::from_le_bytes([c[2], c[3]])));
+                    list.append(pyo3::types::PyComplex::from_doubles(py, f64::from(re), f64::from(im)))?;
+                }
+                Ok(list.into_any().unbind())
+            }
+            ScalarDType::C64 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let list = pyo3::types::PyList::empty(py);
+                for c in raw.chunks_exact(8) {
+                    let re = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                    let im = f32::from_le_bytes([c[4], c[5], c[6], c[7]]);
+                    list.append(pyo3::types::PyComplex::from_doubles(py, f64::from(re), f64::from(im)))?;
+                }
+                Ok(list.into_any().unbind())
+            }
+            ScalarDType::C128 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let list = pyo3::types::PyList::empty(py);
+                for c in raw.chunks_exact(16) {
+                    let re = f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+                    let im = f64::from_le_bytes([c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]);
+                    list.append(pyo3::types::PyComplex::from_doubles(py, re, im))?;
+                }
+                Ok(list.into_any().unbind())
+            }
+            ScalarDType::C256 => {
+                let raw = self.inner.to_raw_bytes(&ctx).map_err(to_err)?;
+                let decode_f128 = |slice: &[u8]| -> f64 {
+                    let mut b = [0u8; 16];
+                    b.copy_from_slice(slice);
+                    let bits = u128::from_le_bytes(b);
+                    let sign = ((bits >> 127) & 1) as u64;
+                    let exp = ((bits >> 112) & 0x7FFF) as i32;
+                    let mant = bits & ((1u128 << 112) - 1);
+                    let f64_bits: u64 = if exp == 0x7FFF {
+                        (sign << 63) | (0x7FFu64 << 52) | if mant != 0 { 1 } else { 0 }
+                    } else if exp == 0 && mant == 0 {
+                        sign << 63
+                    } else {
+                        let f64_exp = (exp - 16383) + 1023;
+                        if f64_exp >= 2047 {
+                            (sign << 63) | (0x7FFu64 << 52)
+                        } else if f64_exp <= 0 {
+                            sign << 63
+                        } else {
+                            (sign << 63) | ((f64_exp as u64) << 52) | ((mant >> 60) as u64)
+                        }
+                    };
+                    f64::from_bits(f64_bits)
+                };
+                let list = pyo3::types::PyList::empty(py);
+                for c in raw.chunks_exact(32) {
+                    let re = decode_f128(&c[0..16]);
+                    let im = decode_f128(&c[16..32]);
+                    list.append(pyo3::types::PyComplex::from_doubles(py, re, im))?;
+                }
+                Ok(list.into_any().unbind())
+            }
         }
     }
 

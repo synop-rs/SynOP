@@ -2884,7 +2884,7 @@ fn py_compute_kernel_catalog<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict
         fn(
             &synop_compute::ComputeContext,
             &synop_compute::TypedTensor<synop_compute::MaskSafe>,
-        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::Finite>>,
+        ) -> synop_compute::ComputeResult<synop_compute::TypedTensor<synop_compute::MaskSafe>>,
         &'static str,
     ) = (
         synop_compute::add_finite,

@@ -1,0 +1,35 @@
+[package]
+name = "synop-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP"
+
+[lib]
+name = "synop_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = ["framework"]
+framework = ["dep:synop-framework"]
+
+[dependencies]
+synop = { path = "../.." }
+synop-dtype = { path = "../synop-dtype" }
+synop-opschema = { path = "../synop-opschema" }
+synop-hal = { path = "../synop-hal" }
+synop-compute = { path = "../synop-compute" }
+synop-dist = { path = "../synop-dist" }
+synop-graph = { path = "../synop-graph" }
+synop-tensor = { path = "../synop-tensor" }
+synop-io = { path = "../synop-io" }
+synop-autograd = { path = "../synop-autograd" }
+synop-nn = { path = "../synop-nn" }
+synop-vision = { path = "../synop-vision" }
+synop-audio = { path = "../synop-audio" }
+synop-3d = { path = "../synop-3d" }
+synop-inspect = { path = "../synop-inspect" }
+synop-model = { path = "../synop-model" }
+synop-serve = { path = "../synop-serve" }
+synop-framework = { path = "../synop-framework", optional = true }

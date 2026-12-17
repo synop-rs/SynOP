@@ -26,6 +26,9 @@ node_modules/
 ts/dist/
 *.tsbuildinfo
 
+# C / C++20 CMake build artifacts
+cpp/build/
+
 # Editor & OS files
 .DS_Store
 Thumbs.db

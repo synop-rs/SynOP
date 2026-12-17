@@ -73,8 +73,8 @@ fn emit_c99_header(table: &CoreOpTableView) -> String {
     ] {
         let _ = writeln!(s, "    SYNOP_DEVICE_{name} = {}u,", kind.raw());
     }
-    let _ = writeln!(s, "    SYNOP_DEVICE_OOT_BASE = 0x{:08X}u", DeviceKind::OOT_BASE);
     let _ = writeln!(s, "}};");
+    let _ = writeln!(s, "#define SYNOP_DEVICE_OOT_BASE 0x{:08X}u", DeviceKind::OOT_BASE);
     let _ = writeln!(s);
     let _ = writeln!(s, "typedef struct SynopDeviceHandle {{");
     let _ = writeln!(s, "    SynopDeviceKind kind;");

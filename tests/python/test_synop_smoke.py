@@ -37,6 +37,10 @@ def test_native_rust_tensor_ops_cpu() -> None:
     probs = Tensor.from_list([0.0, 0.0], [1, 2]).softmax().tolist()
     assert probs == pytest.approx([0.5, 0.5])
 
+    # Exhaustive ScalarDType tolist() (including BF16 cast)
+    bf16_t = synop.compute.cast_f32_to_bf16(a)
+    assert bf16_t.tolist() == pytest.approx([1.0, 2.0, 3.0, 4.0], rel=1e-2)
+
 
 def test_universal_rl_and_distillation_kernels_from_python() -> None:
     # 1. GRPO / Dr.GRPO / RLOO / GAE

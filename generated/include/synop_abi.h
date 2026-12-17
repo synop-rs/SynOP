@@ -28,8 +28,8 @@ enum {
     SYNOP_DEVICE_TPU = 6u,
     SYNOP_DEVICE_NPU = 7u,
     SYNOP_DEVICE_WEBGPU = 8u,
-    SYNOP_DEVICE_OOT_BASE = 0x80000000u
 };
+#define SYNOP_DEVICE_OOT_BASE 0x80000000u
 
 typedef struct SynopDeviceHandle {
     SynopDeviceKind kind;

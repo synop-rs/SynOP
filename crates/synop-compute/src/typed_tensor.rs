@@ -306,13 +306,15 @@ pub fn softmax_mask_safe(
     })
 }
 
-/// Purifying log-softmax (`MaskSafe -> Finite`): consumes masked logits and guarantees finite output.
+/// Mask-preserving log-softmax (`MaskSafe -> MaskSafe`): consumes masked logits (where masked
+/// entries are `-Inf`, yielding `-Inf` log-probabilities) while rejecting any `NaN` (e.g., an
+/// all-`-Inf` row) or `+Inf`.
 pub fn log_softmax_mask_safe(
     ctx: &ComputeContext,
     logits: &TypedTensor<MaskSafe>,
-) -> ComputeResult<TypedTensor<Finite>> {
+) -> ComputeResult<TypedTensor<MaskSafe>> {
     let out = log_softmax(ctx, logits.as_dense())?;
-    validate_finite_dense(ctx, &out, "log_softmax_mask_safe")?;
+    validate_mask_safe_dense(ctx, &out, "log_softmax_mask_safe")?;
     Ok(TypedTensor {
         inner: out,
         _marker: PhantomData,
