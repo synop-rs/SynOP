@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/C%2B%2B-20%20(-fno--exceptions)-00599C" alt="C++20 -fno-exceptions" />
   <img src="https://img.shields.io/badge/TypeScript-Node--API%20v9-3178C6" alt="TypeScript Node-API v9" />
   <img src="https://img.shields.io/badge/C%23%20%2F%20Unity-netstandard2.1%20%2B%20IL2CPP-512BD4" alt="C# / Unity netstandard2.1 + IL2CPP" />
+  <img src="https://img.shields.io/badge/Java%20%2F%20Kotlin-Panama%20FFM%20%2B%20Android%20%2B%20iOS-7F52FF" alt="Java / Kotlin / Android / iOS Verified" />
 </p>
 
 ---
@@ -46,6 +47,7 @@
 | **TypeScript / JS** | `@synop-rs/synop` (`crates/synop-node`, `ts/`) | Pure C Node-API v9 (`napi-rs`), `Float32Array`, TC39 `Symbol.dispose`, **20 / 20** live callback RL trainers | **61 / 61 Node 20 tests PASS** |
 | **C99 & C++20** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`) | **1,722** Pure C99 symbols == **1,722** C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, **20 / 20** live callback-bridged RL trainers, **172** `STATIC_ASSERT` PODs | **11 / 11 CTest PASS** (GCC 11.4) |
 | **C# / Unity** | `SynOP.NET` (`csharp/`) + `com.synop.runtime` (`unity/`) | `netstandard2.1` (C# 9.0) + `.NET 8.0`, **1,722 / 1,722** P/Invoke & managed wrappers, **172 / 172** `Unsafe.SizeOf` PODs, **20 / 20** live IL2CPP AOT `[MonoPInvokeCallback]` RL trainers, iOS/WebGL `__Internal` `staticlib`, zero-GC `Span<T>` / `NativeArray<T>` | **32 / 32 xUnit PASS** (26 core + 6 `UNITY_5_3_OR_NEWER` adapter tests) |
+| **Java / Kotlin / Android / iOS** | Panama FFM (`jvm/synop-java`) + Android ART JNI (`jvm/synop-jni`) + KMP (`jvm/synop-kmp`) + iOS `cinterop` (`ios/`) | JDK 23 Panama FFM (**1,722 / 1,722** symbols, **172 / 172** `StructLayout` PODs, **20 / 20** `Linker.upcallStub` RL trainers), Android ART Java 17 C99 JNI (**70 / 70** methods + `DirectByteBuffer`), KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` (`@JvmInline value class`), iOS `synop_ffi.def`/`Package.swift` | **186 / 186 Gradle JUnit 5 PASS** (137 Java + 21 JNI + 28 KMP; `androidMain` `kotlinc -Werror` PASS) |
 
 ## Quick Start
 
@@ -105,6 +107,16 @@ CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
 ./scripts/pack_unity_upm.sh
 ```
 
+### Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS
+
+```bash
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= gradle -p jvm check
+# Mobile packaging (requires Android NDK / macOS Xcode respectively)
+./scripts/pack_android_aar.sh
+./scripts/pack_ios_xcframework.sh
+```
+
 ## Architecture Documentation
 
 Detailed UML specifications and PlantUML diagrams live in [docs/architecture/README.md](docs/architecture/README.md):
@@ -114,6 +126,7 @@ Detailed UML specifications and PlantUML diagrams live in [docs/architecture/REA
 - [05-deployment-architecture.md](docs/architecture/05-deployment-architecture.md) — Multi-hardware & multi-language deployment topologies
 - [06-component-architecture.md](docs/architecture/06-component-architecture.md) — Component boundaries (`synop-ffi::core` & language frontends)
 - [11-csharp-unity-interop.md](docs/architecture/11-csharp-unity-interop.md) — C# (.NET Standard 2.1 / .NET 8+) & Unity (Mono / IL2CPP / UPM) design blueprint
+- [12-java-kotlin-mobile-interop.md](docs/architecture/12-java-kotlin-mobile-interop.md) — Java 22+ (Panama FFM), Kotlin Multiplatform, Android (JNI/AAR) & iOS (`cinterop` / `XCFramework`) architecture blueprint
 
 ## License
 

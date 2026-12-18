@@ -1,0 +1,5 @@
+module SynOPFFI {
+    umbrella header "synop/synop_c.h"
+    export *
+    link "synop_ffi"
+}

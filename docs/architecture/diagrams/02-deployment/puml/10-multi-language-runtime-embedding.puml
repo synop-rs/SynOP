@@ -18,17 +18,17 @@ node "Process A: Python ML Runtime (CPython 3.11-3.14t, PEP 703 Free-Threaded)" 
   PY_SO --> PY_CORE : "py.allow_threads() Handle Release\n+ Direct JIT/AOT FnPtr"
 }
 
-node "Process B: JVM Runtime (JDK 22+ HotSpot / GraalVM)" <<executionEnvironment>> as P_JVM #FEF3C7 {
-  component "Java / Kotlin Frontend\n(Babylon Code Reflection / Native IR Builder API)" as JV_USR
-  artifact "synop-java.jar (PanamaFfmSymbolLinker)\n(Direct Pure C99 synop.h SymbolLookup + Linker.downcallHandle\n64-bit synop_abi_handshake Version Gate)" as JV_JAR
-  storage "Off-Heap MemorySegment Arena & Lifecycle Fence\n(java.lang.foreign.Arena.close() <->\nExternalDeleterLifecycleGuard HalEventToken Pinning\n256B repr(C) SynopTensorDesc — Zero GC / Zero Copy)" as JV_ARENA
-  artifact "libsynop.dll / .so / .dylib + AOT SynopModelContainer\n- Bidirectional catch_unwind PanicFirewall + Trivial [u8;1024] TLS\n- External Zero-Copy Weight Binding & <=512 C99 Export Symbols\n- Core DSO: 0 L6 Symbols (Pure ucrt / Zero msvcp140)" as JV_SO
-  component "SynOP Native Core & JIT Machine Code\n(L0..L5 Static rlib Monolith | 0 L6 Symbols in Core DSO)" as JV_CORE
+node "Process B: JVM (JDK 22+ Panama) & Mobile (Android ART JNI / iOS KMP cinterop)" <<executionEnvironment>> as P_JVM #FEF3C7 {
+  component "Java 22+ / Kotlin Multiplatform Frontend\n(commonMain: @JvmInline Domain Scalars + SynopResult<T> + 20/20 RL\nAndroid: Bitmap/AudioRecord/Camera2 | iOS: UIImage/AVAudio/ARKit)" as JV_USR
+  artifact "synop-java (Panama FFM) | synop-android (JNI AAR) | SynOPFFI.xcframework (iOS)\n(Desktop: Linker.downcallHandle/upcallStub | Android: DirectByteBuffer JNI\niOS: Kotlin/Native cinterop synop_c.h + StableRef + Swift Package.swift)" as JV_JAR
+  storage "Zero-Copy Native Buffers & Callback Bridges\n(JVM: MemorySegment Arena | Android: GetDirectBufferAddress + GlobalRef\niOS: usePinned CPointer + staticCFunction + StableRef)" as JV_ARENA
+  artifact "libsynop_ffi (1,722 Pure C99 Symbols | 172 PODs | 20/20 RL Trainers)\n- cdylib (.so/.dylib/.dll + Android jniLibs) + staticlib (.a for iOS XCFramework)\n- 1032B Copy TLS PanicFirewall | 0 Duplicated ML Logic" as JV_SO
+  component "SynOP Native Core & Universal RL\n(17-Crate Static rlib Monolith | 100% 1,496/1,496 + 141 RL Parity)" as JV_CORE
 
   JV_USR --> JV_JAR
   JV_JAR <--> JV_ARENA
-  JV_JAR --> JV_SO : "Direct Native MethodHandle\n(Zero JNI / Zero Serialization)"
-  JV_SO <--> JV_ARENA : "MemorySegment Ptr &\nArena.close() Fence"
+  JV_JAR --> JV_SO : "Panama FFM (JVM) / JNI (Android)\n/ cinterop staticlib (iOS)"
+  JV_SO <--> JV_ARENA : "Zero-Copy Ptr &\nCallback Lifecycle Guard"
   JV_SO --> JV_CORE
 }
 

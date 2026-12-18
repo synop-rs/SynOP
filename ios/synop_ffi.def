@@ -1,0 +1,6 @@
+headers = synop/synop_c.h
+headerFilter = synop/*
+package = rs.synop.cinterop
+staticLibraries = libsynop_ffi.a
+compilerOpts = -I../cpp/include
+linkerOpts.ios = -framework Accelerate -framework Security -framework Foundation

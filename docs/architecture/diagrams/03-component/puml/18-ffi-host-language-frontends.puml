@@ -29,10 +29,10 @@ package "synop-ffi::frontends (Single-AST 5-Language Frontends — 100% 17-Crate
     PY_MEM --> PY_EXT
   }
 
-  package "2. Java / Kotlin JVM Frontend (synop-java.jar)" #FEF3C7 {
-    component "JvmCodeReflectionFrontend\n(Babylon @Reflect Code Reflection &\nFluent Native IR Builder -> 17::ICAbiIrBuilder)" as JV_IR
-    component "OffHeapMemorySegmentBridge\n(java.lang.foreign.Arena + MemorySegment <->\n256B SynopTensorDesc | Arena.close() <-> 17::EDEL\n[JVM_ARENA_PINNED HalEventToken Pinning]\nBlocks Premature Arena.close() GPU UAF)" as JV_MEM
-    component "PanamaFfmSymbolLinker\n(JDK 22+ SymbolLookup + Linker.downcallHandle\nDirect Pure C99 synop.h & SynopModelContainer\nAuto-Gen FunctionDescriptor & record\nZero JNI Overhead; Optional Legacy JNI Shim)" as JV_FFM
+  package "2. Java 22+ / Kotlin Multiplatform & Mobile (JVM Panama + Android JNI + iOS cinterop)" #FEF3C7 {
+    component "KotlinMultiplatformCommonDsl\n(commonMain: @JvmInline value class Domain Scalars\nsealed interface SynopResult<T> | TypedTensor<S>\nAutoCloseable .use {} | 20/20 Live RL Trainer DSL)" as JV_IR
+    component "MobileNativeAdapters\n(Android ART: JNI DirectByteBuffer + GlobalRef Upcalls\nAAR jniLibs/{arm64-v8a,x86_64} | Bitmap/AudioRecord/Camera2\niOS: Kotlin/Native cinterop [synop_c.h + libsynop_ffi.a]\nStableRef + staticCFunction | SynOPFFI.xcframework + Swift SPM)" as JV_MEM
+    component "PanamaFfmSymbolLinker\n(JDK 22+ SymbolLookup + Linker.downcallHandle & upcallStub\nDirect 1,722 Pure C99 Symbols + 172 StructLayout PODs\nOff-Heap MemorySegment Arena | Zero JNI Overhead on Desktop/Server)" as JV_FFM
     JV_IR -[hidden]-> JV_MEM
     JV_IR --> JV_FFM
     JV_MEM --> JV_FFM
@@ -75,7 +75,7 @@ package "synop-ffi::frontends (Single-AST 5-Language Frontends — 100% 17-Crate
 
 ' Single-AST Schema Sync (cargo xtask codegen --check)
 PY_EXT ..> I_OPSCHEMA : "cargo xtask codegen --check\n(.pyi / PyO3 / NamedTuple)"
-JV_FFM ..> I_OPSCHEMA : "FunctionDescriptor / record"
+JV_FFM ..> I_OPSCHEMA : "SynopOpSchema.java /\nSynopOpSchema.kt (KMP)"
 CP_ET ..> I_OPSCHEMA : "synop_abi.h / synop.hpp"
 TS_NAPI ..> I_OPSCHEMA : ".d.ts / napi-rs / tsc --strict"
 CS_CORE ..> I_OPSCHEMA : "SynopOpSchema.g.cs (netstandard2.1)"

@@ -39,6 +39,14 @@ unity/Packages/com.synop.runtime/Plugins/**/*.dll
 unity/Packages/com.synop.runtime/Plugins/**/*.dylib
 unity/Packages/com.synop.runtime/Plugins/**/*.xml
 
+# Java / Kotlin / Android / iOS build artifacts
+jvm/.gradle/
+jvm/**/build/
+jvm/synop-android/src/main/jniLibs/**/*.so
+ios/build/
+ios/.build/
+*.xcframework/
+
 # Editor & OS files
 .DS_Store
 Thumbs.db
