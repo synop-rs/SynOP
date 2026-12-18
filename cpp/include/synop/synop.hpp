@@ -58,3 +58,5 @@ namespace synop {
 }
 
 } // namespace synop
+
+#include "synop/diagnostics.hpp"

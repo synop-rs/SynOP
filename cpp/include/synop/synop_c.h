@@ -251,5 +251,6 @@ SynopStatus synop_rl_opd_divergence_loss(
 #include "synop/synop_c_framework.h"
 #include "synop/synop_c_rl.h"
 #include "synop/synop_c_rl_trainers.h"
+#include "synop/synop_c_diagnostics.h"
 
 #endif /* SYNOP_C_H_ */

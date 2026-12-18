@@ -2022,6 +2022,261 @@ export interface NativePrioritizedReplayBufferHandle extends NativeUniformReplay
   updatePriorities(indices: number[], tdErrors: Float32Array): void;
 }
 
+// ============================================================================
+// Layer 3b: synop-inspect Deep Diagnostics Suite Interfaces
+// ============================================================================
+
+export type FiniteDiffMethodName = "forward1st" | "central2nd" | "richardson4th";
+
+export interface JacobianLensConfigInput {
+  powerIters?: number | undefined;
+  topK?: number | undefined;
+  hutchinsonProbes?: number | undefined;
+  seed?: bigint | number | undefined;
+  vanishingThreshold?: number | undefined;
+  explodingThreshold?: number | undefined;
+  illConditionedThreshold?: number | undefined;
+  rankCollapseRatio?: number | undefined;
+}
+
+export interface JacobianSpectrumInfo {
+  inDim: number;
+  outDim: number;
+  singularValues: number[];
+  sigmaMax: number;
+  sigmaMin: number;
+  conditionNumber: number;
+  frobeniusNormSq: number;
+  frobeniusNorm: number;
+  meanSquaredGainChi1: number;
+  stableRank: number;
+  effectiveRank: number;
+  isExact: boolean;
+}
+
+export interface NativeDynamicalIsometryLayerSpec {
+  layerName: string;
+  inDim: number;
+  outDim: number;
+  jvpFn: (v: number[]) => readonly number[] | Float64Array | Float32Array;
+  vjpFn: (u: number[]) => readonly number[] | Float64Array | Float32Array;
+}
+
+export interface LayerIsometryRecordInfo {
+  layerIndex: number;
+  layerName: string;
+  inDim: number;
+  outDim: number;
+  sigmaMax: number;
+  sigmaMin: number;
+  conditionNumber: number;
+  meanSquaredGainChi1: number;
+  stableRank: number;
+  logSigmaMax: number;
+  cumulativeLogGain: number;
+}
+
+export interface DynamicalIsometryProfileInfo {
+  layers: LayerIsometryRecordInfo[];
+  totalLogGain: number;
+  worstVanishingLayer?: number | null;
+  worstExplodingLayer?: number | null;
+  worstRankCollapseLayer?: number | null;
+}
+
+export interface TopInfluentialInputInfo {
+  inputIndex: number;
+  l2Sensitivity: number;
+}
+
+export interface SensitivityMapInfo {
+  inDim: number;
+  outDim: number;
+  inputL2Sensitivities: number[];
+  outputL2Sensitivities: number[];
+  topInfluentialInputs: TopInfluentialInputInfo[];
+}
+
+export interface GradCheckConfigInput {
+  method?: FiniteDiffMethodName | string | undefined;
+  eps?: number | undefined;
+  rtol?: number | undefined;
+  atol?: number | undefined;
+  adjointProbes?: number | undefined;
+  determinismTrials?: number | undefined;
+  seed?: bigint | number | undefined;
+}
+
+export interface GradCheckReportInfo {
+  method: string;
+  numElements: number;
+  passed: boolean;
+  maxAbsErr: number;
+  maxRelErr: number;
+  meanAbsErr: number;
+  worstIndex: number;
+  analyticAtWorst: number;
+  numericAtWorst: number;
+  nonFiniteCount: number;
+  numericGrad: number[];
+}
+
+export interface AdjointCheckReportInfo {
+  numProbes: number;
+  passed: boolean;
+  maxAbsErr: number;
+  maxRelErr: number;
+  worstProbe: number;
+  jvpDotAtWorst: number;
+  vjpDotAtWorst: number;
+  nonFiniteCount: number;
+}
+
+export interface HessianSymmetryReportInfo {
+  numProbes: number;
+  passed: boolean;
+  maxAbsErr: number;
+  maxRelErr: number;
+  worstProbe: number;
+  uHvAtWorst: number;
+  vHuAtWorst: number;
+}
+
+export interface DeterminismCheckReportInfo {
+  trials: number;
+  bitwiseDeterministic: boolean;
+  maxDrift: number;
+  nonFiniteCount: number;
+  subnormalCount: number;
+}
+
+export interface NormCheckerConfigInput {
+  updateWeightRatioMin?: number | undefined;
+  updateWeightRatioMax?: number | undefined;
+  updateWeightRatioCritical?: number | undefined;
+  gradWeightRatioWarn?: number | undefined;
+  gradWeightRatioCritical?: number | undefined;
+  crestFactorWarn?: number | undefined;
+  crestFactorCritical?: number | undefined;
+  layerFlowRatioMin?: number | undefined;
+  layerFlowRatioMax?: number | undefined;
+  deadFractionWarn?: number | undefined;
+  zScoreSpikeThreshold?: number | undefined;
+  spectralPowerIters?: number | undefined;
+  eps?: number | undefined;
+}
+
+export interface TensorNormMetricsInfo {
+  numel: number;
+  l1Norm: number;
+  l2Norm: number;
+  linfNorm: number;
+  rmsNorm: number;
+  crestFactor: number;
+  zeroFraction: number;
+  subnormalFraction: number;
+  nanCount: number;
+  posInfCount: number;
+  negInfCount: number;
+  fp8E4m3HeadroomDb: number;
+  bf16MinNormalMargin: number;
+  spectralNorm?: number | null;
+  stableRank?: number | null;
+  hasNonFinite: boolean;
+}
+
+export interface DiagnosticFindingInfo {
+  severity: "INFO" | "WARN" | "CRITICAL" | string;
+  category: string;
+  pathId: number;
+  message: string;
+}
+
+export interface LayerNormHealthInfo {
+  pathId: number;
+  layerName: string;
+  weightNorms: TensorNormMetricsInfo;
+  gradNorms?: TensorNormMetricsInfo | null;
+  activationNorms?: TensorNormMetricsInfo | null;
+  updateNorms?: TensorNormMetricsInfo | null;
+  updateToWeightRatio?: number | null;
+  gradToWeightRatio?: number | null;
+  gradNormZScore?: number | null;
+  clipSaturated: boolean;
+}
+
+export interface LayerFlowRatioInfo {
+  fromLayer: string;
+  toLayer: string;
+  gradNormRatio: number;
+}
+
+export interface NormCheckReportInfo {
+  step: number;
+  layers: LayerNormHealthInfo[];
+  flowRatios: LayerFlowRatioInfo[];
+  globalParamL2: number;
+  globalGradL2: number;
+  clipSaturationRate: number;
+  findings: DiagnosticFindingInfo[];
+  hasCritical: boolean;
+}
+
+export interface NativeLayerNormInputObj {
+  layerName: string;
+  pathId?: number | undefined;
+  weights: Float32Array | Float64Array | readonly number[];
+  rows?: number | undefined;
+  cols?: number | undefined;
+  grads?: Float32Array | Float64Array | readonly number[] | null | undefined;
+  activations?: Float32Array | Float64Array | readonly number[] | null | undefined;
+  updates?: Float32Array | Float64Array | readonly number[] | null | undefined;
+}
+
+export interface NativeNormCheckerHandle {
+  readonly isDisposed: boolean;
+  computeTensorNorms(
+    data: Float32Array | Float64Array | readonly number[],
+    rows?: number | null,
+    cols?: number | null,
+  ): TensorNormMetricsInfo;
+  observeStep(
+    step: number,
+    layers: readonly NativeLayerNormInputObj[],
+    gradClipThreshold?: number | null,
+  ): NormCheckReportInfo;
+  globalClipSaturationRate(): number;
+  reset(): void;
+  dispose(): void;
+}
+
+export interface NativeDiagnosticsSuiteHandle {
+  readonly modelName: string;
+  readonly isDisposed: boolean;
+  setStep(step: number): void;
+  setGradClipThreshold(threshold?: number | null): void;
+  observeLayer(
+    layerName: string,
+    weights: Float32Array | Float64Array | readonly number[],
+    pathId?: number | null,
+    rows?: number | null,
+    cols?: number | null,
+    grads?: Float32Array | Float64Array | readonly number[] | null,
+    activations?: Float32Array | Float64Array | readonly number[] | null,
+    updates?: Float32Array | Float64Array | readonly number[] | null,
+  ): void;
+  recordJacobian(layerName: string, spectrum: JacobianSpectrumInfo, pathId?: number | null): void;
+  recordIsometryProfile(profile: DynamicalIsometryProfileInfo, startPathId?: number | null): void;
+  recordGradCheck(name: string, report: GradCheckReportInfo, pathId?: number | null): void;
+  recordAdjointCheck(name: string, report: AdjointCheckReportInfo, pathId?: number | null): void;
+  flushStep(nextStep?: number | null): void;
+  toJson(): string;
+  toMarkdown(): string;
+  toHtml(): string;
+  hasCritical(): boolean;
+  dispose(): void;
+}
+
 export interface NativeTensorHandle {
   readonly isDisposed: boolean;
   readonly shape: number[];
@@ -3340,6 +3595,79 @@ export interface SynopNativeAddon
   NativeTelemetryCollector: new (maxSamples?: number | null) => NativeTelemetryCollectorHandle;
   NativeInspectReport: new (stepIndex: bigint) => NativeInspectReportHandle;
   NativeActiveSessionRegistry: new () => NativeActiveSessionRegistryHandle;
+
+  // Layer 3b: synop-inspect Deep Diagnostics Suite
+  diagJacobianExactMatrix(
+    jacRowMajor: number[],
+    outDim: number,
+    inDim: number,
+  ): JacobianSpectrumInfo;
+  diagJacobianMatrixFree(
+    inDim: number,
+    outDim: number,
+    jvpFn: (v: number[]) => readonly number[] | Float64Array | Float32Array,
+    vjpFn: (u: number[]) => readonly number[] | Float64Array | Float32Array,
+    config?: JacobianLensConfigInput | null,
+  ): JacobianSpectrumInfo;
+  diagJacobianDynamicalIsometry(
+    layers: readonly NativeDynamicalIsometryLayerSpec[],
+    config?: JacobianLensConfigInput | null,
+  ): DynamicalIsometryProfileInfo;
+  diagJacobianSensitivity(
+    jacRowMajor: number[],
+    outDim: number,
+    inDim: number,
+    topK?: number | null,
+  ): SensitivityMapInfo;
+  diagGradCheckScalar(
+    x: number[],
+    analyticGrad: number[],
+    fFn: (x: number[]) => number,
+    config?: GradCheckConfigInput | null,
+  ): GradCheckReportInfo;
+  diagGradCheckJacobian(
+    x: number[],
+    outDim: number,
+    analyticJacRowMajor: number[],
+    fVecFn: (x: number[]) => readonly number[] | Float64Array | Float32Array,
+    config?: GradCheckConfigInput | null,
+  ): GradCheckReportInfo;
+  diagGradCheckAdjoint(
+    inDim: number,
+    outDim: number,
+    jvpFn: (v: number[]) => readonly number[] | Float64Array | Float32Array,
+    vjpFn: (u: number[]) => readonly number[] | Float64Array | Float32Array,
+    config?: GradCheckConfigInput | null,
+  ): AdjointCheckReportInfo;
+  diagGradCheckHessianSymmetry(
+    dim: number,
+    hvpFn: (v: number[]) => readonly number[] | Float64Array | Float32Array,
+    config?: GradCheckConfigInput | null,
+  ): HessianSymmetryReportInfo;
+  diagGradCheckGradgrad(
+    x: number[],
+    v: number[],
+    analyticHvp: number[],
+    gradFn: (x: number[]) => readonly number[] | Float64Array | Float32Array,
+    config?: GradCheckConfigInput | null,
+  ): GradCheckReportInfo;
+  diagGradCheckDeterminism(
+    evalFn: () => readonly number[] | Float64Array | Float32Array,
+    config?: GradCheckConfigInput | null,
+  ): DeterminismCheckReportInfo;
+  diagTensorNorms(
+    data: Float32Array | Float64Array | readonly number[],
+    rows?: number | null,
+    cols?: number | null,
+    powerIters?: number | null,
+  ): TensorNormMetricsInfo;
+  NativeNormChecker: new (config?: NormCheckerConfigInput | null) => NativeNormCheckerHandle;
+  NativeDiagnosticsSuite: new (
+    modelName: string,
+    normConfig?: NormCheckerConfigInput | null,
+    jacConfig?: JacobianLensConfigInput | null,
+    gradConfig?: GradCheckConfigInput | null,
+  ) => NativeDiagnosticsSuiteHandle;
 
   // Layer 4: synop-model
   NativeHfConfig: NativeHfConfigCtor;

@@ -14,6 +14,7 @@ import * as vision from "./vision.js";
 import * as audio from "./audio.js";
 import * as threeD from "./three_d.js";
 import * as inspect from "./inspect.js";
+import * as diagnostics from "./diagnostics.js";
 import * as model from "./model.js";
 import * as serve from "./serve.js";
 import * as framework from "./framework.js";
@@ -35,6 +36,7 @@ export {
   audio,
   threeD,
   inspect,
+  diagnostics,
   model,
   serve,
   framework,
@@ -63,6 +65,43 @@ export {
   ScmTrainer,
   type RlStepSummary,
 } from "./rl_trainers.js";
+export {
+  JacobianLens,
+  GradientChecker,
+  NormChecker,
+  DiagnosticsSuite,
+  diagJacobianExactMatrix,
+  diagJacobianMatrixFree,
+  diagJacobianDynamicalIsometry,
+  diagJacobianSensitivity,
+  diagGradCheckScalar,
+  diagGradCheckAdjoint,
+  diagGradCheckHessianSymmetry,
+  diagTensorNorms,
+  type FiniteDiffMethodName,
+  type JacobianLensConfigInput,
+  type JacobianSpectrumInfo,
+  type DynamicalIsometryLayerSpec,
+  type LayerIsometryRecordInfo,
+  type DynamicalIsometryProfileInfo,
+  type TopInfluentialInputInfo,
+  type SensitivityMapInfo,
+  type GradCheckConfigInput,
+  type GradCheckReportInfo,
+  type AdjointCheckReportInfo,
+  type HessianSymmetryReportInfo,
+  type DeterminismCheckReportInfo,
+  type NormCheckerConfigInput,
+  type TensorNormMetricsInfo,
+  type DiagnosticFindingInfo,
+  type LayerNormHealthInfo,
+  type LayerFlowRatioInfo,
+  type NormCheckReportInfo,
+  type LayerNormSpec,
+  type TensorNormOptions,
+  type ObserveLayerOptions,
+  type DiagnosticsSuiteOptions,
+} from "./diagnostics.js";
 export type { GrpoLossResult };
 
 export function version(): string {

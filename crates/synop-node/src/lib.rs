@@ -9,6 +9,7 @@
 pub mod audio;
 pub mod autograd;
 pub mod compute;
+pub mod diagnostics;
 pub mod dist;
 pub mod foundation;
 pub mod framework;

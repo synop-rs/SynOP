@@ -27,6 +27,10 @@ orthogonal_procrustes = _inspect.orthogonal_procrustes
 analyze_attention_weights = _inspect.analyze_attention_weights
 analyze_moe_routing = _inspect.analyze_moe_routing
 analyze_spike_rates = _inspect.analyze_spike_rates
+JacobianLens = _inspect.JacobianLens
+GradientChecker = _inspect.GradientChecker
+NormChecker = _inspect.NormChecker
+DiagnosticsSuite = _inspect.DiagnosticsSuite
 
 __all__ = [
     "QuantSensitivityForensics",
@@ -54,4 +58,8 @@ __all__ = [
     "analyze_attention_weights",
     "analyze_moe_routing",
     "analyze_spike_rates",
+    "JacobianLens",
+    "GradientChecker",
+    "NormChecker",
+    "DiagnosticsSuite",
 ]

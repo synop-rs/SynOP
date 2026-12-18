@@ -11,13 +11,29 @@
 //!   `RepresentationSimilarityProbe` (Linear CKA & Orthogonal Procrustes), `QuantSensitivityForensics`
 //!   (N-Shadow O(1) SQNR across all 26 `QuantScheme`s), Domain Forensics (Attention/MoE/SNN), `AnalyzerPlugin`
 
+//! - [`jacobian_lens`]: Exact Jacobi SVD & matrix-free JVP/VJP `JacobianLens`, dynamical isometry
+//!   profiles, Hutchinson Frobenius/stable-rank estimation, and directional sensitivity maps
+//! - [`grad_checker`]: 4-mode `GradientChecker` (Forward 1st, Central 2nd, Richardson 4th finite
+//!   differences, $O(1)$ matrix-free VJP-JVP adjoint test, Hessian symmetry & `gradgradcheck`, determinism)
+//! - [`norm_checker`]: Multi-norm `NormChecker` (L1/L2/Linf/RMS/Spectral/StableRank, update-to-weight &
+//!   grad-to-weight ratios, adjacent-layer flow ratios, FP8/BF16 headroom, Welford spike alerts)
+//! - [`diagnostics`]: Unified `DiagnosticsSuite` & zero-dep RFC 8259 JSON / Markdown / interactive SVG HTML exporters
+
 #![forbid(unsafe_code)]
 
+pub mod diagnostics;
 pub mod ext;
+pub mod grad_checker;
+pub mod jacobian_lens;
+pub mod norm_checker;
 pub mod param_grad;
 pub mod session;
 pub mod telemetry_reports;
 
+pub use diagnostics::{
+    DiagnosticsSnapshot, DiagnosticsSuite, GradCheckSummary, JacobianLayerSummary,
+    NormLayerSummary,
+};
 pub use ext::{
     analyze_attention_weights, analyze_moe_routing, analyze_spike_rates, ActivationDistributionProbe,
     ActivationStatsRecord, AnalyzerPlugin, AnalyzerPluginId, AttentionForensics,
@@ -25,6 +41,18 @@ pub use ext::{
     LayerQuantMetrics, MoeRoutingForensics, PluginRegistry, QuantPathRecommendation,
     QuantRecommendationReport, QuantSensitivityForensics, RepresentationSimilarityProbe,
     SpikeForensics,
+};
+pub use grad_checker::{
+    AdjointCheckReport, DeterminismCheckReport, FiniteDiffMethod, GradCheckConfig,
+    GradCheckReport, GradientChecker, HessianSymmetryReport,
+};
+pub use jacobian_lens::{
+    DynamicalIsometryProfile, JacobianLens, JacobianLensConfig, JacobianSpectrumReport,
+    LayerIsometryRecord, LayerJacobianSpec, LinearMapFn, SensitivityMap,
+};
+pub use norm_checker::{
+    LayerFlowRatio, LayerNormHealth, LayerNormInput, NormCheckReport, NormChecker,
+    NormCheckerConfig, TensorNormMetrics, BF16_MIN_NORMAL, FP8_E4M3_MAX_FINITE,
 };
 pub use param_grad::{
     scan_non_finite, GradConflictAnalyzer, GradConflictMetrics, GradScaleAndSnrAnalyzer,

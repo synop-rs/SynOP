@@ -5,6 +5,7 @@
 mod audio;
 mod autograd;
 mod compute;
+mod diagnostics;
 mod dist;
 mod foundation;
 mod framework;
@@ -598,6 +599,8 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     audio::register_audio_module(py, m)?;
     three_d::register_three_d_module(py, m)?;
     inspect::register_inspect_module(py, m)?;
+    let inspect_mod = m.getattr("inspect")?.downcast_into::<PyModule>()?;
+    diagnostics::register_diagnostics_into(py, &inspect_mod)?;
     model::register_model_module(py, m)?;
     serve::register_serve_module(py, m)?;
     framework::register_framework_module(py, m)?;
