@@ -19,6 +19,7 @@ members = [
     "crates/synop-model",
     "crates/synop-serve",
     "crates/synop-framework",
+    "crates/synop-translate",
     "crates/synop-ffi",
     "crates/synop-node",
 ]
@@ -74,4 +75,5 @@ synop-inspect = { path = "crates/synop-inspect" }
 synop-model = { path = "crates/synop-model" }
 synop-serve = { path = "crates/synop-serve" }
 synop-framework = { path = "crates/synop-framework" }
+synop-translate = { path = "crates/synop-translate" }
 pyo3 = { version = "0.23", optional = true }

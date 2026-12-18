@@ -1,0 +1,18 @@
+[package]
+name = "synop-translate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle"
+
+[dependencies]
+synop-dtype = { path = "../synop-dtype" }
+synop-opschema = { path = "../synop-opschema" }
+synop-compute = { path = "../synop-compute" }
+synop-io = { path = "../synop-io" }
+synop-autograd = { path = "../synop-autograd" }
+synop-nn = { path = "../synop-nn" }
+synop-inspect = { path = "../synop-inspect" }
+synop-model = { path = "../synop-model" }

@@ -29,6 +29,7 @@ pub use synop_nn as nn;
 pub use synop_opschema as opschema;
 pub use synop_serve as serve;
 pub use synop_tensor as tensor;
+pub use synop_translate as translate;
 pub use synop_vision as vision;
 
 /// Crate version string matching `Cargo.toml`.

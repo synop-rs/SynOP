@@ -1,8 +1,10 @@
-# SynOP Architecture Documentation (UML Layered Repository — v1.3)
+# SynOP Architecture Documentation (UML Layered Repository — v1.5)
 
-이 디렉터리는 **SynOP v1.3** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
+이 디렉터리는 **SynOP** Pure Rust 멀티 하드웨어(Parallel-CPU · GPU · TPU · NPU) 딥러닝 프레임워크의 아키텍처 기준 명세서와 **UML 계층별 다이어그램 저장소**다.
 
-> **Baseline v1.4**: 21 Workspace Crates (17 Core + `synop` Facade + `synop-xtask` + `synop-node` + `synop-ffi`) · Rust Type-Level Safety (`DeviceBacking`/`DeviceAddr` · Domain Scalars · `DeviceNumericStatus` · `VerifiedGrads` · 0B `TypedTensor<S>`) · 100% 17-Crate Polyglot Parity (`1,496/1,496` + `141/141` RL across Python / TypeScript / C99-C++20 / C#-Unity `1,722` FFI symbols · `172` PODs · `20/20` Live RL Trainers) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views · 13 Detailed Deployment Views · 64 Atomic Object Views · 62 Atomic Sequence Views · 206 Atomic Class Views
+> **Developer Guides**: 실용 사용자·개발자 가이드(안전성, 코어 스택, 모델/서빙, 20개 RL 트레이너, Deep Diagnostics, SynOP Central Hub Transpiler & Hybrid Source Rewriter, 6개 언어 및 Unity/UE5/Android/iOS 연동)는 [docs/README.md](../README.md)에서 확인할 수 있다.
+
+> **Baseline v1.5**: 22 Workspace Crates (18 Core incl. `synop-translate` Central Hub Transpiler + `synop` Facade + `synop-xtask` + `synop-node` + `synop-ffi`) · Rust Type-Level Safety (`DeviceBacking`/`DeviceAddr` · Domain Scalars · `DeviceNumericStatus` · `VerifiedGrads` · 0B `TypedTensor<S>`) · Deep Diagnostics Suite (`JacobianLens` · 4-Mode `GradientChecker` · `NormChecker` · `DiagnosticsSuite`) · SynOP Central Hub Transpiler (`SynopCanonicalModel` · `DialectVerifier` · 11 HF Families · `WeightTranslator` · `HubOracle` · 7-Target `CodeEmitter` · 58-Op `RewriteRegistry` & Surgical AST `SourceRewriter`) · 100% Polyglot Parity (`1,738` FFI symbols · `177` PODs · `20/20` Live RL Trainers across Python / TypeScript / C99-C++20-UE5 / C#-Unity / Java 23 Panama FFM / KMP / Android JNI-AAR / iOS `cinterop`) · 9대 시스템 불변식 (`INV-1`..`INV-9`) · 19대 동결 ADR (`ADR-001`..`ADR-019`) · 10대 CI 거버넌스 게이트 (`GATE-01`..`GATE-10`) · 22 Detailed Component Views · 13 Detailed Deployment Views · 64 Atomic Object Views · 62 Atomic Sequence Views · 206 Atomic Class Views
 
 ## Directory Layout (UML Layer Separation)
 

@@ -21,6 +21,7 @@ from synop import (
     serve,
     tensor,
     three_d,
+    translate,
     vision,
 )
 from synop._core import (
@@ -96,6 +97,7 @@ __all__ = [
     "serve",
     "tensor",
     "three_d",
+    "translate",
     "vision",
     "_core",
 ]

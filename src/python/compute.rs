@@ -269,38 +269,59 @@ fn py_unary_math(x: &PyTensor, op: &str, p1: f32, p2: f32) -> PyResult<PyTensor>
     })
 }
 
-#[pyfunction]
-#[pyo3(signature = (x, dim, keepdim=false))]
-fn py_sum_dim(x: &PyTensor, dim: usize, keepdim: bool) -> PyResult<PyTensor> {
-    let ctx = cpu_ctx()?;
-    Ok(PyTensor {
-        inner: sum_dim(&ctx, &x.inner, dim, keepdim).map_err(compute_err)?,
-    })
+fn resolve_py_dim(rank: usize, dim: isize) -> PyResult<usize> {
+    let resolved = if dim < 0 {
+        rank as isize + dim
+    } else {
+        dim
+    };
+    if resolved < 0 || (resolved as usize) >= rank {
+        return Err(PyValueError::new_err(format!(
+            "dimension {dim} out of range for rank {rank}"
+        )));
+    }
+    Ok(resolved as usize)
 }
 
 #[pyfunction]
 #[pyo3(signature = (x, dim, keepdim=false))]
-fn py_mean_dim(x: &PyTensor, dim: usize, keepdim: bool) -> PyResult<PyTensor> {
+fn py_sum_dim(x: &PyTensor, dim: isize, keepdim: bool) -> PyResult<PyTensor> {
     let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(x.inner.rank(), dim)?;
     Ok(PyTensor {
-        inner: mean_dim(&ctx, &x.inner, dim, keepdim).map_err(compute_err)?,
+        inner: sum_dim(&ctx, &x.inner, d, keepdim).map_err(compute_err)?,
     })
 }
 
 #[pyfunction]
-fn py_argmax_dim(x: &PyTensor, dim: usize) -> PyResult<PyTensor> {
+#[pyo3(signature = (x, dim, keepdim=false))]
+fn py_mean_dim(x: &PyTensor, dim: isize, keepdim: bool) -> PyResult<PyTensor> {
     let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(x.inner.rank(), dim)?;
     Ok(PyTensor {
-        inner: argmax_dim(&ctx, &x.inner, dim).map_err(compute_err)?,
+        inner: mean_dim(&ctx, &x.inner, d, keepdim).map_err(compute_err)?,
     })
 }
 
 #[pyfunction]
-fn py_cat_dim(tensors: Vec<PyRef<'_, PyTensor>>, dim: usize) -> PyResult<PyTensor> {
+fn py_argmax_dim(x: &PyTensor, dim: isize) -> PyResult<PyTensor> {
     let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(x.inner.rank(), dim)?;
+    Ok(PyTensor {
+        inner: argmax_dim(&ctx, &x.inner, d).map_err(compute_err)?,
+    })
+}
+
+#[pyfunction]
+fn py_cat_dim(tensors: Vec<PyRef<'_, PyTensor>>, dim: isize) -> PyResult<PyTensor> {
+    if tensors.is_empty() {
+        return Err(PyValueError::new_err("cat_dim requires at least one tensor"));
+    }
+    let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(tensors[0].inner.rank(), dim)?;
     let refs: Vec<&synop_compute::DenseTensor> = tensors.iter().map(|t| &t.inner).collect();
     Ok(PyTensor {
-        inner: cat_dim(&ctx, &refs, dim).map_err(compute_err)?,
+        inner: cat_dim(&ctx, &refs, d).map_err(compute_err)?,
     })
 }
 
@@ -532,11 +553,15 @@ fn py_slice_dim(x: &PyTensor, dim: usize, start: usize, end: usize) -> PyResult<
 }
 
 #[pyfunction]
-fn py_stack_dim(tensors: Vec<PyRef<'_, PyTensor>>, dim: usize) -> PyResult<PyTensor> {
+fn py_stack_dim(tensors: Vec<PyRef<'_, PyTensor>>, dim: isize) -> PyResult<PyTensor> {
+    if tensors.is_empty() {
+        return Err(PyValueError::new_err("stack_dim requires at least one tensor"));
+    }
     let ctx = cpu_ctx()?;
+    let d = resolve_py_dim(tensors[0].inner.rank() + 1, dim)?;
     let refs: Vec<&synop_compute::DenseTensor> = tensors.iter().map(|t| &t.inner).collect();
     Ok(PyTensor {
-        inner: stack_dim(&ctx, &refs, dim).map_err(compute_err)?,
+        inner: stack_dim(&ctx, &refs, d).map_err(compute_err)?,
     })
 }
 
