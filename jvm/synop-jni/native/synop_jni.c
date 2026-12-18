@@ -2364,3 +2364,498 @@ Java_rs_synop_jni_SynopJniBridge_rlUniformReplayFree(
         synop_rl_uniform_replay_free(synop_jlong_to_replay_ptr(handle));
     }
 }
+
+/* =========================================================================
+ * SyncVecEnv JavaVM Callback Bridge
+ * ========================================================================= */
+
+static JavaVM *g_synop_jvm = NULL;
+
+JNIEXPORT jint JNICALL
+JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)reserved;
+    g_synop_jvm = vm;
+    return JNI_VERSION_1_6;
+}
+
+typedef struct JniVecEnvCtx {
+    JavaVM *jvm;
+    jobject callback_global_ref;
+    jmethodID reset_mid;
+    jmethodID step_mid;
+} JniVecEnvCtx;
+
+static inline jlong synop_vec_env_ptr_to_jlong(const SynopSyncVecEnvHandle *ptr) {
+    return (jlong)(uint64_t)(uintptr_t)ptr;
+}
+
+static inline SynopSyncVecEnvHandle *synop_jlong_to_vec_env_ptr(jlong handle) {
+    return (SynopSyncVecEnvHandle *)(uintptr_t)(uint64_t)handle;
+}
+
+static JNIEnv *synop_jni_get_env(JavaVM *jvm, bool *out_attached) {
+    if (jvm == NULL || out_attached == NULL) {
+        return NULL;
+    }
+    *out_attached = false;
+    void *raw_env = NULL;
+    jint rc = (*jvm)->GetEnv(jvm, &raw_env, JNI_VERSION_1_6);
+    if (rc == JNI_OK && raw_env != NULL) {
+        return (JNIEnv *)raw_env;
+    }
+    if (rc == JNI_EDETACHED) {
+#ifdef __ANDROID__
+        JNIEnv *attached_env = NULL;
+        if ((*jvm)->AttachCurrentThread(jvm, &attached_env, NULL) == JNI_OK && attached_env != NULL) {
+            *out_attached = true;
+            return attached_env;
+        }
+#else
+        if ((*jvm)->AttachCurrentThread(jvm, &raw_env, NULL) == JNI_OK && raw_env != NULL) {
+            *out_attached = true;
+            return (JNIEnv *)raw_env;
+        }
+#endif
+    }
+    return NULL;
+}
+
+static SynopStatus jni_vec_env_reset_thunk(
+    size_t env_idx,
+    bool has_seed,
+    uint64_t seed,
+    void *user_data,
+    float *out_obs,
+    size_t obs_dim
+) {
+    JniVecEnvCtx *ctx = (JniVecEnvCtx *)user_data;
+    if (ctx == NULL || ctx->jvm == NULL || ctx->callback_global_ref == NULL || out_obs == NULL) {
+        return SYNOP_ERR_NULL_POINTER;
+    }
+    if (obs_dim > (size_t)INT32_MAX || env_idx > (size_t)INT32_MAX) {
+        return SYNOP_ERR_INVALID_ARG;
+    }
+
+    bool attached = false;
+    JNIEnv *env = synop_jni_get_env(ctx->jvm, &attached);
+    if (env == NULL) {
+        return SYNOP_ERR_RL;
+    }
+
+    SynopStatus result = SYNOP_OK;
+    jfloatArray j_out_obs = (*env)->NewFloatArray(env, (jsize)obs_dim);
+    if (j_out_obs == NULL) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        result = SYNOP_ERR_RL;
+    } else {
+        jint rc = (*env)->CallIntMethod(
+            env,
+            ctx->callback_global_ref,
+            ctx->reset_mid,
+            (jint)env_idx,
+            has_seed ? JNI_TRUE : JNI_FALSE,
+            (jlong)seed,
+            j_out_obs
+        );
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            result = SYNOP_ERR_RL;
+        } else if (rc != (jint)SYNOP_OK) {
+            result = (SynopStatus)rc;
+        } else {
+            (*env)->GetFloatArrayRegion(env, j_out_obs, 0, (jsize)obs_dim, (jfloat *)out_obs);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                result = SYNOP_ERR_RL;
+            }
+        }
+        (*env)->DeleteLocalRef(env, j_out_obs);
+    }
+
+    if (attached) {
+        (*ctx->jvm)->DetachCurrentThread(ctx->jvm);
+    }
+    return result;
+}
+
+static SynopStatus jni_vec_env_step_thunk(
+    size_t env_idx,
+    const float *action,
+    size_t action_dim,
+    void *user_data,
+    float *out_obs,
+    size_t obs_dim,
+    float *out_reward,
+    bool *out_terminated,
+    bool *out_truncated
+) {
+    JniVecEnvCtx *ctx = (JniVecEnvCtx *)user_data;
+    if (ctx == NULL || ctx->jvm == NULL || ctx->callback_global_ref == NULL ||
+        action == NULL || out_obs == NULL ||
+        out_reward == NULL || out_terminated == NULL || out_truncated == NULL) {
+        return SYNOP_ERR_NULL_POINTER;
+    }
+    if (obs_dim > (size_t)INT32_MAX || action_dim > (size_t)INT32_MAX || env_idx > (size_t)INT32_MAX) {
+        return SYNOP_ERR_INVALID_ARG;
+    }
+
+    bool attached = false;
+    JNIEnv *env = synop_jni_get_env(ctx->jvm, &attached);
+    if (env == NULL) {
+        return SYNOP_ERR_RL;
+    }
+
+    SynopStatus result = SYNOP_OK;
+    jfloatArray j_action = (*env)->NewFloatArray(env, (jsize)action_dim);
+    jfloatArray j_out_obs = (j_action != NULL) ? (*env)->NewFloatArray(env, (jsize)obs_dim) : NULL;
+    jfloatArray j_out_rf = (j_out_obs != NULL) ? (*env)->NewFloatArray(env, 3) : NULL;
+
+    if (j_action == NULL || j_out_obs == NULL || j_out_rf == NULL) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        result = SYNOP_ERR_RL;
+    } else {
+        (*env)->SetFloatArrayRegion(env, j_action, 0, (jsize)action_dim, (const jfloat *)action);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            result = SYNOP_ERR_RL;
+        } else {
+            jint rc = (*env)->CallIntMethod(
+                env,
+                ctx->callback_global_ref,
+                ctx->step_mid,
+                (jint)env_idx,
+                j_action,
+                j_out_obs,
+                j_out_rf
+            );
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                result = SYNOP_ERR_RL;
+            } else if (rc != (jint)SYNOP_OK) {
+                result = (SynopStatus)rc;
+            } else {
+                jfloat rf[3] = { 0.0f, 0.0f, 0.0f };
+                (*env)->GetFloatArrayRegion(env, j_out_obs, 0, (jsize)obs_dim, (jfloat *)out_obs);
+                (*env)->GetFloatArrayRegion(env, j_out_rf, 0, 3, rf);
+                if ((*env)->ExceptionCheck(env)) {
+                    (*env)->ExceptionClear(env);
+                    result = SYNOP_ERR_RL;
+                } else {
+                    *out_reward = (float)rf[0];
+                    *out_terminated = (rf[1] != 0.0f);
+                    *out_truncated = (rf[2] != 0.0f);
+                }
+            }
+        }
+    }
+
+    if (j_out_rf != NULL) (*env)->DeleteLocalRef(env, j_out_rf);
+    if (j_out_obs != NULL) (*env)->DeleteLocalRef(env, j_out_obs);
+    if (j_action != NULL) (*env)->DeleteLocalRef(env, j_action);
+
+    if (attached) {
+        (*ctx->jvm)->DetachCurrentThread(ctx->jvm);
+    }
+    return result;
+}
+
+static void jni_vec_env_drop_thunk(void *user_data) {
+    JniVecEnvCtx *ctx = (JniVecEnvCtx *)user_data;
+    if (ctx == NULL) {
+        return;
+    }
+    if (ctx->jvm != NULL && ctx->callback_global_ref != NULL) {
+        bool attached = false;
+        JNIEnv *env = synop_jni_get_env(ctx->jvm, &attached);
+        if (env != NULL) {
+            (*env)->DeleteGlobalRef(env, ctx->callback_global_ref);
+            if (attached) {
+                (*ctx->jvm)->DetachCurrentThread(ctx->jvm);
+            }
+        }
+    }
+    free(ctx);
+}
+
+JNIEXPORT jint JNICALL
+Java_rs_synop_jni_SynopJniBridge_rlSyncVecEnvCreate(
+    JNIEnv *env,
+    jclass cls,
+    jint num_envs,
+    jint obs_dim,
+    jint action_dim,
+    jobject callback,
+    jlongArray out_handle
+) {
+    (void)cls;
+    SynopStatus out_st = synop_validate_out_handle_array(env, out_handle);
+    if (out_st != SYNOP_OK) {
+        return (jint)out_st;
+    }
+    jlong zero = 0;
+    if (callback == NULL) {
+        (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+        return (jint)SYNOP_ERR_NULL_POINTER;
+    }
+    if (num_envs <= 0 || obs_dim <= 0 || action_dim <= 0) {
+        (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+        return (jint)SYNOP_ERR_INVALID_ARG;
+    }
+
+    JavaVM *jvm = g_synop_jvm;
+    if (jvm == NULL) {
+        if ((*env)->GetJavaVM(env, &jvm) != JNI_OK || jvm == NULL) {
+            (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+            return (jint)SYNOP_ERR_RL;
+        }
+    }
+
+    jclass cb_cls = (*env)->GetObjectClass(env, callback);
+    if (cb_cls == NULL) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+        return (jint)SYNOP_ERR_RL;
+    }
+
+    jmethodID reset_mid = (*env)->GetMethodID(env, cb_cls, "onReset", "(IZJ[F)I");
+    jmethodID step_mid = (reset_mid != NULL)
+        ? (*env)->GetMethodID(env, cb_cls, "onStep", "(I[F[F[F)I")
+        : NULL;
+    (*env)->DeleteLocalRef(env, cb_cls);
+    if (reset_mid == NULL || step_mid == NULL) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+        return (jint)SYNOP_ERR_RL;
+    }
+
+    JniVecEnvCtx *ctx = (JniVecEnvCtx *)calloc(1u, sizeof(JniVecEnvCtx));
+    if (ctx == NULL) {
+        (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+        return (jint)SYNOP_ERR_COMPUTE;
+    }
+    ctx->jvm = jvm;
+    ctx->reset_mid = reset_mid;
+    ctx->step_mid = step_mid;
+    ctx->callback_global_ref = (*env)->NewGlobalRef(env, callback);
+    if (ctx->callback_global_ref == NULL) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        free(ctx);
+        (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+        return (jint)SYNOP_ERR_RL;
+    }
+
+    SynopSyncVecEnvHandle *handle = NULL;
+    SynopStatus st = synop_rl_sync_vec_env_new(
+        (size_t)num_envs,
+        (size_t)obs_dim,
+        (size_t)action_dim,
+        jni_vec_env_reset_thunk,
+        jni_vec_env_step_thunk,
+        (void *)ctx,
+        jni_vec_env_drop_thunk,
+        &handle
+    );
+    if (st != SYNOP_OK || handle == NULL) {
+        (*env)->DeleteGlobalRef(env, ctx->callback_global_ref);
+        free(ctx);
+        (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &zero);
+        return (jint)((st == SYNOP_OK) ? SYNOP_ERR_RL : st);
+    }
+
+    jlong hval = synop_vec_env_ptr_to_jlong(handle);
+    (*env)->SetLongArrayRegion(env, out_handle, 0, 1, &hval);
+    return (jint)SYNOP_OK;
+}
+
+JNIEXPORT jint JNICALL
+Java_rs_synop_jni_SynopJniBridge_rlSyncVecEnvResetAll(
+    JNIEnv *env,
+    jclass cls,
+    jlong handle,
+    jboolean has_seed,
+    jlong seed,
+    jfloatArray out_obs_flat
+) {
+    (void)cls;
+    if (handle == 0 || out_obs_flat == NULL) {
+        return (jint)SYNOP_ERR_NULL_POINTER;
+    }
+
+    SynopSyncVecEnvHandle *venv = synop_jlong_to_vec_env_ptr(handle);
+    size_t num_envs = 0u;
+    size_t obs_dim = 0u;
+    SynopStatus st = synop_rl_sync_vec_env_num_envs(venv, &num_envs);
+    if (st == SYNOP_OK) {
+        st = synop_rl_sync_vec_env_obs_dim(venv, &obs_dim);
+    }
+    if (st != SYNOP_OK) {
+        return (jint)st;
+    }
+    if (num_envs == 0u || obs_dim == 0u || obs_dim > (size_t)INT32_MAX / num_envs) {
+        return (jint)SYNOP_ERR_INVALID_ARG;
+    }
+    size_t expected_obs = num_envs * obs_dim;
+
+    jsize out_len = (*env)->GetArrayLength(env, out_obs_flat);
+    if (out_len < 0 || (size_t)out_len < expected_obs) {
+        return (jint)SYNOP_ERR_INVALID_ARG;
+    }
+
+    float stack_obs[64];
+    float *obs_buf = (expected_obs <= 64u)
+        ? stack_obs
+        : (float *)malloc(expected_obs * sizeof(float));
+    if (obs_buf == NULL) {
+        return (jint)SYNOP_ERR_COMPUTE;
+    }
+
+    st = synop_rl_sync_vec_env_reset_all(
+        venv,
+        has_seed != JNI_FALSE,
+        (uint64_t)seed,
+        obs_buf,
+        expected_obs
+    );
+    if (st == SYNOP_OK) {
+        (*env)->SetFloatArrayRegion(env, out_obs_flat, 0, (jsize)expected_obs, (const jfloat *)obs_buf);
+    }
+
+    if (obs_buf != stack_obs) {
+        free(obs_buf);
+    }
+    return (jint)st;
+}
+
+JNIEXPORT jint JNICALL
+Java_rs_synop_jni_SynopJniBridge_rlSyncVecEnvStepAll(
+    JNIEnv *env,
+    jclass cls,
+    jlong handle,
+    jfloatArray actions_flat,
+    jfloatArray out_obs_flat,
+    jfloatArray out_rewards,
+    jbyteArray out_terminated,
+    jbyteArray out_truncated
+) {
+    (void)cls;
+    if (handle == 0 || actions_flat == NULL || out_obs_flat == NULL ||
+        out_rewards == NULL || out_terminated == NULL || out_truncated == NULL) {
+        return (jint)SYNOP_ERR_NULL_POINTER;
+    }
+
+    SynopSyncVecEnvHandle *venv = synop_jlong_to_vec_env_ptr(handle);
+    size_t num_envs = 0u;
+    size_t obs_dim = 0u;
+    size_t action_dim = 0u;
+    SynopStatus st = synop_rl_sync_vec_env_num_envs(venv, &num_envs);
+    if (st == SYNOP_OK) st = synop_rl_sync_vec_env_obs_dim(venv, &obs_dim);
+    if (st == SYNOP_OK) st = synop_rl_sync_vec_env_action_dim(venv, &action_dim);
+    if (st != SYNOP_OK) {
+        return (jint)st;
+    }
+    if (num_envs == 0u || obs_dim == 0u || action_dim == 0u ||
+        num_envs > (size_t)INT32_MAX ||
+        obs_dim > (size_t)INT32_MAX / num_envs ||
+        action_dim > (size_t)INT32_MAX / num_envs) {
+        return (jint)SYNOP_ERR_INVALID_ARG;
+    }
+
+    size_t expected_act = num_envs * action_dim;
+    size_t expected_obs = num_envs * obs_dim;
+
+    jsize act_len = (*env)->GetArrayLength(env, actions_flat);
+    jsize obs_len = (*env)->GetArrayLength(env, out_obs_flat);
+    jsize rew_len = (*env)->GetArrayLength(env, out_rewards);
+    jsize term_len = (*env)->GetArrayLength(env, out_terminated);
+    jsize trunc_len = (*env)->GetArrayLength(env, out_truncated);
+    if (act_len < 0 || (size_t)act_len != expected_act ||
+        obs_len < 0 || (size_t)obs_len < expected_obs ||
+        rew_len < 0 || (size_t)rew_len < num_envs ||
+        term_len < 0 || (size_t)term_len < num_envs ||
+        trunc_len < 0 || (size_t)trunc_len < num_envs) {
+        return (jint)SYNOP_ERR_INVALID_ARG;
+    }
+
+    float stack_act[64];
+    float stack_obs[64];
+    SynopRlEnvStepInfo stack_steps[16];
+    jfloat stack_rew[16];
+    jbyte stack_term[16];
+    jbyte stack_trunc[16];
+
+    float *act_buf = (expected_act <= 64u) ? stack_act : (float *)malloc(expected_act * sizeof(float));
+    float *obs_buf = (expected_obs <= 64u) ? stack_obs : (float *)malloc(expected_obs * sizeof(float));
+    SynopRlEnvStepInfo *steps_buf = (num_envs <= 16u)
+        ? stack_steps
+        : (SynopRlEnvStepInfo *)malloc(num_envs * sizeof(SynopRlEnvStepInfo));
+    jfloat *rew_buf = (num_envs <= 16u) ? stack_rew : (jfloat *)malloc(num_envs * sizeof(jfloat));
+    jbyte *term_buf = (num_envs <= 16u) ? stack_term : (jbyte *)malloc(num_envs * sizeof(jbyte));
+    jbyte *trunc_buf = (num_envs <= 16u) ? stack_trunc : (jbyte *)malloc(num_envs * sizeof(jbyte));
+
+    if (act_buf == NULL || obs_buf == NULL || steps_buf == NULL ||
+        rew_buf == NULL || term_buf == NULL || trunc_buf == NULL) {
+        if (trunc_buf != NULL && trunc_buf != stack_trunc) free(trunc_buf);
+        if (term_buf != NULL && term_buf != stack_term) free(term_buf);
+        if (rew_buf != NULL && rew_buf != stack_rew) free(rew_buf);
+        if (steps_buf != NULL && steps_buf != stack_steps) free(steps_buf);
+        if (obs_buf != NULL && obs_buf != stack_obs) free(obs_buf);
+        if (act_buf != NULL && act_buf != stack_act) free(act_buf);
+        return (jint)SYNOP_ERR_COMPUTE;
+    }
+
+    (*env)->GetFloatArrayRegion(env, actions_flat, 0, (jsize)expected_act, (jfloat *)act_buf);
+    memset(steps_buf, 0, num_envs * sizeof(SynopRlEnvStepInfo));
+
+    st = synop_rl_sync_vec_env_step_all(
+        venv,
+        act_buf,
+        expected_act,
+        obs_buf,
+        expected_obs,
+        steps_buf,
+        num_envs
+    );
+
+    if (st == SYNOP_OK) {
+        for (size_t i = 0u; i < num_envs; ++i) {
+            rew_buf[i] = (jfloat)steps_buf[i].reward;
+            term_buf[i] = (jbyte)(steps_buf[i].terminated != 0u ? 1 : 0);
+            trunc_buf[i] = (jbyte)(steps_buf[i].truncated != 0u ? 1 : 0);
+        }
+        (*env)->SetFloatArrayRegion(env, out_obs_flat, 0, (jsize)expected_obs, (const jfloat *)obs_buf);
+        (*env)->SetFloatArrayRegion(env, out_rewards, 0, (jsize)num_envs, rew_buf);
+        (*env)->SetByteArrayRegion(env, out_terminated, 0, (jsize)num_envs, term_buf);
+        (*env)->SetByteArrayRegion(env, out_truncated, 0, (jsize)num_envs, trunc_buf);
+    }
+
+    if (trunc_buf != stack_trunc) free(trunc_buf);
+    if (term_buf != stack_term) free(term_buf);
+    if (rew_buf != stack_rew) free(rew_buf);
+    if (steps_buf != stack_steps) free(steps_buf);
+    if (obs_buf != stack_obs) free(obs_buf);
+    if (act_buf != stack_act) free(act_buf);
+    return (jint)st;
+}
+
+JNIEXPORT void JNICALL
+Java_rs_synop_jni_SynopJniBridge_rlSyncVecEnvFree(
+    JNIEnv *env,
+    jclass cls,
+    jlong handle
+) {
+    (void)env;
+    (void)cls;
+    if (handle != 0) {
+        synop_rl_sync_vec_env_free(synop_jlong_to_vec_env_ptr(handle));
+    }
+}

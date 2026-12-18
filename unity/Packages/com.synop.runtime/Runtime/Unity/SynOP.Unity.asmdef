@@ -1,14 +1,14 @@
 {
   "name": "SynOP.Unity",
   "rootNamespace": "SynOP.Unity",
-  "references": [
-    "SynOP.Runtime"
-  ],
+  "references": [],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": true,
-  "overrideReferences": false,
-  "precompiledReferences": [],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "SynOP.dll"
+  ],
   "autoReferenced": true,
   "defineConstraints": [
     "UNITY_5_3_OR_NEWER"

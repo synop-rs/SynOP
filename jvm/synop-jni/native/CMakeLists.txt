@@ -53,6 +53,7 @@ if(DEFINED SYNOP_FFI_LIBRARY AND EXISTS "${SYNOP_FFI_LIBRARY}")
     set(SYNOP_FFI_LIB "${SYNOP_FFI_LIBRARY}")
 elseif(ANDROID)
     set(_android_candidates
+        "${SYNOP_REPO_ROOT}/jvm/synop-android/src/main/jniLibs/${ANDROID_ABI}/libsynop_ffi.so"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src/main/jniLibs/${ANDROID_ABI}/libsynop_ffi.so"
         "${SYNOP_REPO_ROOT}/jvm/synop-jni/src/main/jniLibs/${ANDROID_ABI}/libsynop_ffi.so"
     )

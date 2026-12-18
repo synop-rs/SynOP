@@ -47,6 +47,11 @@ ios/build/
 ios/.build/
 *.xcframework/
 
+# Unreal Engine plugin staged third-party headers & binaries
+unreal/Plugins/SynOP/Source/ThirdParty/SynOPFFI/Include/
+unreal/Plugins/SynOP/Source/ThirdParty/SynOPFFI/GeneratedInclude/
+unreal/Plugins/SynOP/Source/ThirdParty/SynOPFFI/Lib/
+
 # Editor & OS files
 .DS_Store
 Thumbs.db

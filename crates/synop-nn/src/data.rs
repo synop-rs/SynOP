@@ -217,7 +217,7 @@ impl DataLoader {
             }
         });
         BatchPrefetchIter {
-            rx,
+            rx: Some(rx),
             handle: Some(handle),
             epoch: cursor.epoch,
             last_yielded_batch: cursor.next_batch_idx,
@@ -233,7 +233,7 @@ impl DataLoader {
 }
 
 pub struct BatchPrefetchIter {
-    rx: Receiver<Batch>,
+    rx: Option<Receiver<Batch>>,
     handle: Option<JoinHandle<()>>,
     epoch: usize,
     last_yielded_batch: usize,
@@ -252,7 +252,7 @@ impl Iterator for BatchPrefetchIter {
     type Item = Batch;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let item = self.rx.recv().ok()?;
+        let item = self.rx.as_ref()?.recv().ok()?;
         self.last_yielded_batch = item.batch_idx + 1;
         Some(item)
     }
@@ -260,8 +260,31 @@ impl Iterator for BatchPrefetchIter {
 
 impl Drop for BatchPrefetchIter {
     fn drop(&mut self) {
+        // Close receiver BEFORE joining producer so a blocked bounded `sync_channel::send`
+        // wakes immediately with `SendError` instead of deadlocking on early drop.
+        drop(self.rx.take());
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod prefetch_drop_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn early_drop_of_prefetch_iter_does_not_deadlock() {
+        let features: Vec<f32> = (0..128).map(|i| i as f32).collect();
+        let targets: Vec<f32> = (0..64).map(|i| (i % 4) as f32).collect();
+        let ds = Arc::new(TensorDataset::new(features, targets, 2, 1));
+        let sampler = Arc::new(SequentialSampler);
+        let loader = DataLoader::new(ds, sampler, 2, false, 1);
+        let mut iter = loader.iter_epoch(0);
+        let first = iter.next().expect("first batch");
+        assert_eq!(first.batch_idx, 0);
+        // Drop with 31 remaining batches and prefetch_factor=1 (would deadlock if rx weren't dropped first).
+        drop(iter);
     }
 }

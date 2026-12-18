@@ -499,15 +499,9 @@ final class Stage3NnTest {
             cache.reset().unwrap();
             assertEquals(0L, cache.info().unwrap().seqLen());
 
-            var lossRes = model.forwardBackwardLoss(
-                    new int[] {1, 2, 3, 4}, new int[] {2, 3, 4, 5}, 1L, 4L);
-            if (lossRes.isOk()) {
-                double loss = lossRes.unwrap();
-                assertTrue(Double.isFinite(loss) && loss > 0.0);
-            } else {
-                // Known upstream Rust FFI 2D target-shape mismatch in synop_nn_llama_forward_backward_loss
-                assertNotNull(lossRes.error());
-            }
+            double loss = model.forwardBackwardLoss(
+                    new int[] {1, 2, 3, 4}, new int[] {2, 3, 4, 5}, 1L, 4L).unwrap();
+            assertTrue(Double.isFinite(loss) && loss > 0.0);
 
             model.saveSafetensors(sfPath).unwrap();
             model.loadSafetensors(sfPath).unwrap();

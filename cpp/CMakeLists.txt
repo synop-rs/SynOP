@@ -164,4 +164,21 @@ if(BUILD_TESTING)
         -Wall -Wextra -Werror -fno-exceptions -fno-rtti
     )
     add_test(NAME synop_layer4_6_no_except_test COMMAND synop_layer4_6_no_except_test)
+
+    # 8. Unreal Engine 5 (UE 5.3+) native C++20 adapter test (macro-polluted -fno-exceptions -fno-rtti)
+    add_executable(synop_ue5_adapter_no_except_test tests/ue5_adapter_test.cpp)
+    target_include_directories(synop_ue5_adapter_no_except_test PRIVATE
+        "${SYNOP_REPO_ROOT}/unreal/Plugins/SynOP/Source/SynOPRuntime/Public"
+    )
+    target_link_libraries(synop_ue5_adapter_no_except_test PRIVATE SynOP::synop)
+    set_target_properties(synop_ue5_adapter_no_except_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+        BUILD_RPATH "${SYNOP_FFI_LIB_DIR}"
+    )
+    target_compile_options(synop_ue5_adapter_no_except_test PRIVATE
+        -Wall -Wextra -Werror -fno-exceptions -fno-rtti
+    )
+    add_test(NAME synop_ue5_adapter_no_except_test COMMAND synop_ue5_adapter_no_except_test)
 endif()

@@ -332,6 +332,32 @@ public final class SynopJniBridge {
 
     public static native void rlUniformReplayFree(long handle);
 
+    public static native int rlSyncVecEnvCreate(
+            int numEnvs,
+            int obsDim,
+            int actionDim,
+            SynopEnvCallback callback,
+            long[] outHandle
+    );
+
+    public static native int rlSyncVecEnvResetAll(
+            long handle,
+            boolean hasSeed,
+            long seed,
+            float[] outObsFlat
+    );
+
+    public static native int rlSyncVecEnvStepAll(
+            long handle,
+            float[] actionsFlat,
+            float[] outObsFlat,
+            float[] outRewards,
+            byte[] outTerminated,
+            byte[] outTruncated
+    );
+
+    public static native void rlSyncVecEnvFree(long handle);
+
     // -------------------------------------------------------------------------
     // Ergonomic DirectByteBuffer Helpers (Android ART & JVM native-order safe)
     // -------------------------------------------------------------------------

@@ -45,9 +45,9 @@
 | **Rust** | `synop` facade + 17 core crates | Zero-cost native core, `#![forbid(unsafe_code)]` core safety | Verified (CPU + CUDA SM90/SM120) |
 | **Python** | `PyO3` + `maturin` (`src/python/`) | Exhaustive 33-DType `tolist()`, full 17-crate parity, **20 / 20** live callback RL trainers | **81 / 81 pytest PASS** |
 | **TypeScript / JS** | `@synop-rs/synop` (`crates/synop-node`, `ts/`) | Pure C Node-API v9 (`napi-rs`), `Float32Array`, TC39 `Symbol.dispose`, **20 / 20** live callback RL trainers | **61 / 61 Node 20 tests PASS** |
-| **C99 & C++20** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`) | **1,722** Pure C99 symbols == **1,722** C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, **20 / 20** live callback-bridged RL trainers, **172** `STATIC_ASSERT` PODs | **11 / 11 CTest PASS** (GCC 11.4) |
+| **C99 & C++20 / UE5** | `libsynop_ffi` (`crates/synop-ffi`, `cpp/`, `unreal/Plugins/SynOP/`) | **1,722** Pure C99 symbols == **1,722** C++20 RAII wrappers, `-fno-exceptions -fno-rtti`, 0B `TypedTensor<S>`, **20 / 20** live callback-bridged RL trainers, **172** `STATIC_ASSERT` PODs, UE 5.3+ plugin (`TArrayView`/LWC Spatial/`BGRA8`/PCM/`SyncVecEnv`) | **12 / 12 CTest PASS** (GCC 11.4, incl. UE5 macro-polluted adapter test) |
 | **C# / Unity** | `SynOP.NET` (`csharp/`) + `com.synop.runtime` (`unity/`) | `netstandard2.1` (C# 9.0) + `.NET 8.0`, **1,722 / 1,722** P/Invoke & managed wrappers, **172 / 172** `Unsafe.SizeOf` PODs, **20 / 20** live IL2CPP AOT `[MonoPInvokeCallback]` RL trainers, iOS/WebGL `__Internal` `staticlib`, zero-GC `Span<T>` / `NativeArray<T>` | **32 / 32 xUnit PASS** (26 core + 6 `UNITY_5_3_OR_NEWER` adapter tests) |
-| **Java / Kotlin / Android / iOS** | Panama FFM (`jvm/synop-java`) + Android ART JNI (`jvm/synop-jni`) + KMP (`jvm/synop-kmp`) + iOS `cinterop` (`ios/`) | JDK 23 Panama FFM (**1,722 / 1,722** symbols, **172 / 172** `StructLayout` PODs, **20 / 20** `Linker.upcallStub` RL trainers), Android ART Java 17 C99 JNI (**70 / 70** methods + `DirectByteBuffer`), KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` (`@JvmInline value class`), iOS `synop_ffi.def`/`Package.swift` | **186 / 186 Gradle JUnit 5 PASS** (137 Java + 21 JNI + 28 KMP; `androidMain` `kotlinc -Werror` PASS) |
+| **Java / Kotlin / Android / iOS** | Panama FFM (`jvm/synop-java`) + Android ART JNI & AAR (`jvm/synop-jni`, `jvm/synop-android`) + KMP (`jvm/synop-kmp`) + iOS `cinterop` (`ios/`) | JDK 23 Panama FFM (**1,722 / 1,722** symbols, **172 / 172** `StructLayout` PODs, **20 / 20** `Linker.upcallStub` RL trainers), Android ART Java 17 C99 JNI (**74 / 74** methods + `DirectByteBuffer` + `JavaVM` `GlobalRef` `SyncVecEnv`), KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` (`@JvmInline value class`), iOS `synop_ffi.def`/`Package.swift` | **187 / 187 Gradle JUnit 5 PASS** (137 Java + 22 JNI + 28 KMP; `androidMain` `kotlinc -Werror` PASS) |
 
 ## Quick Start
 
@@ -71,13 +71,15 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/
 cd ts && CUDA_VISIBLE_DEVICES= npm test
 ```
 
-### C99 & C++20 (`libsynop_ffi` + CMake/CTest)
+### C99 & C++20 / Unreal Engine 5 (`libsynop_ffi` + CMake/CTest + `unreal/Plugins/SynOP/`)
 
 ```bash
 CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build
 CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j
 CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V
+# Stage C99/C++20 headers + libsynop_ffi.* into unreal/Plugins/SynOP/Source/ThirdParty/SynOPFFI/
+./scripts/pack_unreal_plugin.sh
 ```
 
 ```cpp

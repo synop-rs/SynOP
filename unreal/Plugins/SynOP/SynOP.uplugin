@@ -1,0 +1,32 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "0.1.0",
+    "FriendlyName": "SynOP",
+    "Description": "Native C++20 runtime integration for SynOP: finite-verified tensors, 3DGS/NeRF spatial interop, BGRA8/PCM media interop, and vectorized RL.",
+    "Category": "AI",
+    "CreatedBy": "SynOP",
+    "CreatedByURL": "",
+    "DocsURL": "",
+    "MarketplaceURL": "",
+    "SupportURL": "",
+    "EngineVersion": "5.3.0",
+    "CanContainContent": false,
+    "IsBetaVersion": false,
+    "IsExperimentalVersion": false,
+    "Installed": false,
+    "Modules": [
+        {
+            "Name": "SynOPRuntime",
+            "Type": "Runtime",
+            "LoadingPhase": "Default",
+            "PlatformAllowList": [
+                "Win64",
+                "Linux",
+                "Mac",
+                "Android",
+                "IOS"
+            ]
+        }
+    ]
+}

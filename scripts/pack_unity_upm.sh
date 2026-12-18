@@ -81,7 +81,15 @@ if [[ "${ASMDEF_COUNT}" -eq 0 ]]; then
     echo "ERROR: No .asmdef files found under ${RUNTIME_DIR}" >&2
     exit 1
 fi
-echo "[pack_unity_upm] OK: ${ASMDEF_COUNT} .asmdef files, zero same-directory collisions."
+while IFS= read -r asmdef_file; do
+    asmdef_dir="$(dirname "${asmdef_file}")"
+    cs_count="$(find "${asmdef_dir}" -maxdepth 1 -type f -name '*.cs' | wc -l | tr -d ' ')"
+    if [[ "${cs_count}" -eq 0 ]]; then
+        echo "ERROR: Empty .asmdef directory (0 .cs files): ${asmdef_file}" >&2
+        exit 1
+    fi
+done < <(find "${RUNTIME_DIR}" -type f -name '*.asmdef')
+echo "[pack_unity_upm] OK: ${ASMDEF_COUNT} .asmdef file(s), zero collisions, zero empty directories."
 
 # ---------------------------------------------------------------------------
 # 2. Build managed netstandard2.1 assembly & native Rust FFI library

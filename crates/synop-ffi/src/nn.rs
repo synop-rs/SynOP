@@ -3385,7 +3385,9 @@ pub extern "C" fn synop_nn_llama_forward_backward_loss(
         let ctx = cpu_ctx()?;
         let id_t = DenseTensor::from_slice::<u32>(&ctx, &[batch as i64, seq_len as i64], ids)
             .map_err(map_compute_err)?;
-        let tgt_t = DenseTensor::from_slice::<u32>(&ctx, &[batch as i64, seq_len as i64], tgts)
+        // `LlamaModel::forward_backward` reshapes logits to 2D `[batch * seq_len, vocab]`
+        // before calling `tape.cross_entropy_loss(&logits2d, targets)`, which expects 1D `[N]`.
+        let tgt_t = DenseTensor::from_slice::<u32>(&ctx, &[total as i64], tgts)
             .map_err(map_compute_err)?;
         let (loss, _grads) = h
             .inner
