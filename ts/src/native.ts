@@ -3984,6 +3984,90 @@ export interface SynopNativeAddon
     beta?: number | null,
     seed?: bigint | null,
   ) => NativePrioritizedReplayBufferHandle;
+
+  // ============================================================================
+  // Interop Axis 1: synop-translate Central Hub Transpiler & Equivalence Oracle
+  // ============================================================================
+  translateSupportedDialects(): string[];
+  translateSupportedHfFamilies(): string[];
+  translateIngestHfConfigJson(configJson: string, modelName?: string | null): string;
+  translatePurifyAndVerifyJson(irJson: string): string;
+  translateTranspileIrJson(irJson: string, target: string): string;
+  translateTranspileHfConfigJson(
+    configJson: string,
+    target: string,
+    modelName?: string | null,
+  ): string;
+  translateWeaveAllJson(irJson: string): string;
+  translateBuildWeightRemapPlanJson(irJson: string, target: string): string;
+  translateTranspose2dF32(data: Float32Array, rows: number, cols: number): Float32Array;
+  translateTransposeOihwToHwioF32(
+    data: Float32Array,
+    o: number,
+    i: number,
+    kh: number,
+    kw: number,
+  ): Float32Array;
+  translateTransposeHwioToOihwF32(
+    data: Float32Array,
+    kh: number,
+    kw: number,
+    i: number,
+    o: number,
+  ): Float32Array;
+  translateSplitFusedQkvF32(
+    data: Float32Array,
+    qDim: number,
+    kDim: number,
+    vDim: number,
+    inDim: number,
+  ): Float32Array[];
+  translateFuseQkvF32(
+    q: Float32Array,
+    k: Float32Array,
+    v: Float32Array,
+    qDim: number,
+    kDim: number,
+    vDim: number,
+    inDim: number,
+  ): Float32Array;
+  translateRopeInterleavedToHalfF32(
+    data: Float32Array,
+    numHeads: number,
+    headDim: number,
+    inDim: number,
+  ): Float32Array;
+  translateRopeHalfToInterleavedF32(
+    data: Float32Array,
+    numHeads: number,
+    headDim: number,
+    inDim: number,
+  ): Float32Array;
+  translateVerifyEquivalenceF32(
+    sourceOut: Float32Array,
+    targetOut: Float32Array,
+    rtol?: number | null,
+    atol?: number | null,
+  ): string;
+  translateCertifyModelHubJson(
+    irJson: string,
+    batchDims?: number[] | null,
+    seed?: number | null,
+  ): string;
+  translateListCanonicalRewriteOps(): string[];
+  translateResolveCanonicalOp(sourceDialect: string, symbol: string): string | null;
+  translateSymbolThroughHubJson(
+    sourceDialect: string,
+    symbol: string,
+    targetDialect: string,
+  ): string | null;
+  translateKwargThroughHubJson(
+    sourceDialect: string,
+    canonicalOp: string,
+    kwarg: string,
+    targetDialect: string,
+  ): string;
+  translateDialectPreambleJson(targetDialect: string): string;
 }
 
 const require = createRequire(import.meta.url);

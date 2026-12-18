@@ -60,3 +60,4 @@ namespace synop {
 } // namespace synop
 
 #include "synop/diagnostics.hpp"
+#include "synop/translate.hpp"

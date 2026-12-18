@@ -31,6 +31,7 @@ pub mod rl_trainers;
 pub mod serve;
 pub mod tensor;
 pub mod three_d;
+pub mod translate;
 pub mod vision;
 
 use core::ffi::c_char;
@@ -519,6 +520,18 @@ pub extern "C" fn synop_tensor_free(handle: *mut SynopTensorHandle) {
         // SAFETY: `nn` was created by `Box::into_raw` in `SynopTensorHandle::into_raw` and is freed at most once.
         unsafe {
             drop(Box::from_raw(nn.as_ptr()));
+        }
+    }
+}
+
+/// Frees a heap-allocated NUL-terminated UTF-8 string returned by `synop_*` C99 APIs
+/// (NULL-safe no-op, like C `free`).
+#[no_mangle]
+pub extern "C" fn synop_string_free(ptr: *mut c_char) {
+    if let Some(nn) = NonNull::new(ptr) {
+        // SAFETY: `nn` was created by `std::ffi::CString::into_raw` in `libsynop_ffi` and is freed at most once.
+        unsafe {
+            drop(std::ffi::CString::from_raw(nn.as_ptr()));
         }
     }
 }

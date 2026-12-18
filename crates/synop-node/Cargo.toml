@@ -30,6 +30,7 @@ synop-inspect = { path = "../synop-inspect" }
 synop-model = { path = "../synop-model" }
 synop-serve = { path = "../synop-serve" }
 synop-framework = { path = "../synop-framework" }
+synop-translate = { path = "../synop-translate" }
 
 [build-dependencies]
 napi-build = "2.1"

@@ -19,6 +19,7 @@ import * as model from "./model.js";
 import * as serve from "./serve.js";
 import * as framework from "./framework.js";
 import * as rl from "./rl.js";
+import * as translate from "./translate.js";
 
 export {
   Tensor,
@@ -41,6 +42,7 @@ export {
   serve,
   framework,
   rl,
+  translate,
 };
 export {
   GrpoTrainer,
@@ -102,6 +104,25 @@ export {
   type ObserveLayerOptions,
   type DiagnosticsSuiteOptions,
 } from "./diagnostics.js";
+export {
+  SynopTranslateHub,
+  type FrameworkDialectName,
+  type RewriteRecord,
+  type VerificationFinding,
+  type VerificationSummary,
+  type WeaveVerificationSummary,
+  type TranslationReceipt,
+  type WeaveAllReport,
+  type WeightRemapPlanBundle,
+  type EquivalenceReport,
+  type HubDimL2,
+  type HubCertificationReport,
+  type TargetRewriteRule,
+  type KwargProjection,
+  type DialectPreamble,
+  type EquivalenceOptions,
+  type CertifyHubOptions,
+} from "./translate.js";
 export type { GrpoLossResult };
 
 export function version(): string {

@@ -81,6 +81,10 @@
     "./rl": {
       "types": "./dist/src/rl.d.ts",
       "import": "./dist/src/rl.js"
+    },
+    "./translate": {
+      "types": "./dist/src/translate.d.ts",
+      "import": "./dist/src/translate.js"
     }
   },
   "engines": {

@@ -32,4 +32,5 @@ synop-3d = { path = "../synop-3d" }
 synop-inspect = { path = "../synop-inspect" }
 synop-model = { path = "../synop-model" }
 synop-serve = { path = "../synop-serve" }
+synop-translate = { path = "../synop-translate" }
 synop-framework = { path = "../synop-framework", optional = true }

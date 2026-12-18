@@ -6,7 +6,7 @@ SynOP is organized as a **22-crate acyclic Rust workspace** built around three e
 
 1. **Compile-Time & Runtime Elimination of NULL / NaN / Inf Bugs**: `#![forbid(unsafe_code)]` across pure-Rust core crates, zero production `.unwrap()`, `DeviceAddr(NonZeroU64)`, domain numeric newtypes (`FiniteF32`, `PositiveF32`, `LogProbF32`), zero-byte phantom typestate `TypedTensor<Finite | MaskSafe | Unverified>`, and affine `VerifiedGrads<'a>`.
 2. **SynOP Central Hub Cross-Framework Interoperability (`synop-translate`)**: Hub-and-Spoke architecture (`N -> SynOP Canonical Hub -> N`) bridging PyTorch, HuggingFace `transformers`, JAX (`flax.linen`, `flax.nnx`, pure JAX), and SynOP Rust/Python — with both **Canonical IR + Live Oracle Certification** for static models and **Surgical AST Source Rewriting** for dynamic control-flow code (`if`/`for`/`while`/KV-cache/MoE).
-3. **100% Polyglot Native Parity**: A single pure-Rust engine exposed across **6 host languages** (**Rust, Python, TypeScript, C99/C++20, C#, Java/Kotlin**) and **4 deployment targets** (**Unreal Engine 5.3+**, **Unity Mono/IL2CPP UPM**, **Android JNI/AAR**, **iOS `cinterop` XCFramework**) with **1,738 / 1,738** C99 FFI symbols, **177 / 177** fixed-layout PODs, and **20 / 20** live callback-bridged RL trainers.
+3. **100% Polyglot Native Parity**: A single pure-Rust engine exposed across **6 host languages** (**Rust, Python, TypeScript, C99/C++20, C#, Java/Kotlin**) and **4 deployment targets** (**Unreal Engine 5.3+**, **Unity Mono/IL2CPP UPM**, **Android JNI/AAR**, **iOS `cinterop` XCFramework**) with **1,759 / 1,759** C99 FFI symbols, **179 / 179** fixed-layout PODs, **20 / 20** live callback-bridged RL trainers, and 6-language **`synop-translate`** parity.
 
 ---
 
@@ -100,7 +100,7 @@ flowchart TD
 
     subgraph Interop["Interop Axes 1 & 2"]
         TR["synop-translate (Central Hub Transpiler)"]
-        FFI["synop-ffi (1,738 C99 Symbols, 177 PODs)"]
+        FFI["synop-ffi (1,759 C99 Symbols, 179 PODs)"]
         NODE["synop-node (Node-API v9)"]
         FAC["synop (Root Facade + PyO3)"]
         TR --> MOD

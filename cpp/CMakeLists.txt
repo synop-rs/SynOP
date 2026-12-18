@@ -181,4 +181,29 @@ if(BUILD_TESTING)
         -Wall -Wextra -Werror -fno-exceptions -fno-rtti
     )
     add_test(NAME synop_ue5_adapter_no_except_test COMMAND synop_ue5_adapter_no_except_test)
+
+    # 9. Interop Axis 1 (`synop-translate`) C99 FFI + C++20 RAII tests (standard + no-except/no-rtti)
+    add_executable(synop_translate_test tests/translate_test.cpp)
+    target_link_libraries(synop_translate_test PRIVATE SynOP::synop)
+    set_target_properties(synop_translate_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+        BUILD_RPATH "${SYNOP_FFI_LIB_DIR}"
+    )
+    target_compile_options(synop_translate_test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME synop_translate_test COMMAND synop_translate_test)
+
+    add_executable(synop_translate_no_except_test tests/translate_test.cpp)
+    target_link_libraries(synop_translate_no_except_test PRIVATE SynOP::synop)
+    set_target_properties(synop_translate_no_except_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+        BUILD_RPATH "${SYNOP_FFI_LIB_DIR}"
+    )
+    target_compile_options(synop_translate_no_except_test PRIVATE
+        -Wall -Wextra -Werror -fno-exceptions -fno-rtti
+    )
+    add_test(NAME synop_translate_no_except_test COMMAND synop_translate_no_except_test)
 endif()

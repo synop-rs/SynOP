@@ -6,17 +6,17 @@ SynOP exposes its pure-Rust core across **6 host languages** and **4 game/mobile
 
 ## 1. Polyglot Parity Matrix
 
-| Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live RL Trainers | Diagnostics |
+| Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live RL Trainers | Diagnostics & Translate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API | 20 / 20 | Full |
-| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Full 18-crate + `translate` | 20 / 20 | Full + Jupyter HTML |
-| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 17-crate + `Symbol.dispose` | 20 / 20 | Full |
-| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,738 / 1,738** · **177 / 177** PODs | 20 / 20 | Full |
-| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,738 / 1,738** + `USynopVecEnvComponent` | 20 / 20 | Full |
-| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | **1,738 / 1,738** · **177 / 177** `Unsafe.SizeOf` | 20 / 20 | Full |
-| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | **1,738 / 1,738** · **177 / 177** `StructLayout` | 20 / 20 | Full |
-| **Android (Java 17 / Kotlin)** | `jvm/synop-jni` + `jvm/synop-android` | C99 JNI + `DirectByteBuffer` + `JavaVM` `GlobalRef` | **74 / 74** JNI parity + AAR | `SyncVecEnv` live bridge | Core |
-| **Kotlin Multiplatform & iOS** | `jvm/synop-kmp` + `ios/` | KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` + `cinterop` | Unified KMP API + `SynOPFFI.xcframework` | Unified KMP API | Full |
+| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Full 18-crate + `translate` | 20 / 20 | Full + Jupyter HTML + AST Rewriter |
+| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` | 20 / 20 | Full (22 Translate N-API ops) |
+| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,759 / 1,759** · **179 / 179** PODs | 20 / 20 | Full (20 Translate C99 ops) |
+| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,759 / 1,759** + `USynopVecEnvComponent` | 20 / 20 | Full |
+| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | **1,759 / 1,759** · **179 / 179** `Unsafe.SizeOf` | 20 / 20 | Full (`SynopTranslationHub`) |
+| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | **1,759 / 1,759** · **179 / 179** `StructLayout` | 20 / 20 | Full (`SynopTranslate`) |
+| **Android (Java 17 / Kotlin)** | `jvm/synop-jni` + `jvm/synop-android` | C99 JNI + `DirectByteBuffer` + `JavaVM` `GlobalRef` | **74 / 74** JNI parity + AAR | `SyncVecEnv` live bridge | Core + KMP Fallback |
+| **Kotlin Multiplatform & iOS** | `jvm/synop-kmp` + `ios/` | KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` + `cinterop` | Unified KMP API + `SynOPFFI.xcframework` | Unified KMP API | Full (`SynopTranslateKmp`) |
 
 ---
 
@@ -25,7 +25,7 @@ SynOP exposes its pure-Rust core across **6 host languages** and **4 game/mobile
 `libsynop_ffi` (`cdylib` + `staticlib`) serves as the single binary foundation for C, C++20, Unreal Engine 5, C#, Unity IL2CPP, Java 23 Panama FFM, Android JNI, and iOS `cinterop`:
 
 - **Panic Firewall**: Every `extern "C"` entry point wraps execution in `catch_unwind` backed by a 1032-byte `Copy`, `dlclose`-safe thread-local error buffer (`synop_last_error_code()`, `synop_last_error_message()`). Rust panics never unwind across FFI.
-- **Exact POD Layout Contracts**: All **177** `#[repr(C)]` POD structs are verified simultaneously by:
+- **Exact POD Layout Contracts**: All **179** `#[repr(C)]` POD structs are verified simultaneously by:
   - Rust `const _: () = assert!(size_of::<T>() == ...)`
   - C99/C++20 `STATIC_ASSERT(sizeof(...))` (`cpp/include/synop/synop_c*.h`)
   - C# `Unsafe.SizeOf<T>()` (`csharp/SynOP.Tests/`)
@@ -67,7 +67,7 @@ SynOP exposes its pure-Rust core across **6 host languages** and **4 game/mobile
 ## 4. JVM, Kotlin Multiplatform & Mobile Integrations
 
 ### Java 23 Panama FFM (`jvm/synop-java`)
-- Zero JNI boilerplate on desktop/server JVMs: binds all **1,738** C99 symbols directly via `java.lang.foreign.Linker` and `MemorySegment`, with deterministic off-heap lifecycle via `Arena` (`AutoCloseable`) and live RL/diagnostics callbacks via `Linker.upcallStub`.
+- Zero JNI boilerplate on desktop/server JVMs: binds all **1,759** C99 symbols directly via `java.lang.foreign.Linker` and `MemorySegment`, with deterministic off-heap lifecycle via `Arena` (`AutoCloseable`) and live RL/diagnostics callbacks via `Linker.upcallStub`.
 
 ### Android ART JNI & AAR (`jvm/synop-jni`, `jvm/synop-android`)
 - Targets Java 17 / Android ART (which does not ship Panama FFM) via a lightweight C99 JNI shim (`74 / 74` methods) using zero-copy `DirectByteBuffer` and a live `JavaVM` `GlobalRef` `SyncVecEnv` RL callback bridge.

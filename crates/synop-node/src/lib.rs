@@ -24,6 +24,7 @@ pub mod rl_trainers;
 pub mod serve;
 pub mod tensor;
 pub mod three_d;
+pub mod translate;
 pub mod vision;
 
 use std::sync::{Arc, OnceLock};

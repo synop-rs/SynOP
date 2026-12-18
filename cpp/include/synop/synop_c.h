@@ -115,6 +115,9 @@ SynopStatus synop_tensor_clone(
 );
 void synop_tensor_free(SynopTensorHandle* handle);
 
+/* Heap-allocated UTF-8 string release (NULL-safe no-op, matching C `free`). */
+void synop_string_free(char* ptr);
+
 SynopStatus synop_tensor_rank(const SynopTensorHandle* handle, size_t* out_rank);
 SynopStatus synop_tensor_numel(const SynopTensorHandle* handle, size_t* out_numel);
 SynopStatus synop_tensor_shape(
@@ -252,5 +255,6 @@ SynopStatus synop_rl_opd_divergence_loss(
 #include "synop/synop_c_rl.h"
 #include "synop/synop_c_rl_trainers.h"
 #include "synop/synop_c_diagnostics.h"
+#include "synop/synop_c_translate.h"
 
 #endif /* SYNOP_C_H_ */

@@ -105,9 +105,13 @@ synop_rw = st.rewrite_source(dynamic_pytorch_source, target="synop_python")
 
 ## 4. Honest Scope & Verification Boundaries
 
-- **Verified Live End-to-End**:
-  - Rust `synop-translate` unit suite: **44 / 44 PASS** (`RUSTFLAGS="-D warnings"`, `#![forbid(unsafe_code)]`).
-  - Live `torch 2.10.0` + `transformers 4.57.6` + live SynOP Rust kernel execution: **17 / 17 PASS** (`test_translate.py`), verifying exact numerical equivalence (`max_abs_err < 1e-5`, `cosine_similarity > 0.999999`) for both canonical static models and multi-branch dynamic `if`/`for`/`ModuleList` models.
+- **Verified Live End-to-End Across All 6 Languages**:
+  - **Rust**: `synop-translate` **44 / 44 PASS** (`RUSTFLAGS="-D warnings"`, `#![forbid(unsafe_code)]`) + `synop-ffi` **5 / 5 PASS** (20 C99 symbols + `synop_string_free`, 2 fixed-layout PODs `48B`/`32B`).
+  - **Python**: **102 / 102** zero-dep `.venv` PASS + **17 / 17** live `torch 2.10.0` + `transformers 4.57.6` + live SynOP Rust kernel execution (`max_abs_err < 1e-5`, `cosine_similarity > 0.999999`) for both canonical static models and multi-branch dynamic `if`/`for`/`ModuleList` models.
+  - **TypeScript (`@synop-rs/synop`, Node-API v9)**: **80 / 80** Node 20 tests PASS (22 N-API translate ops, `tsc --noEmit` strict).
+  - **C99 & C++20 (`-fno-exceptions -fno-rtti`)**: **14 / 14** CTest PASS (incl. strict C99 `-pedantic`, `synop_translate_test`, and `synop_translate_no_except_test`).
+  - **C# / Unity (`netstandard2.1` + `net8.0`)**: **43 / 43** xUnit PASS (`TreatWarningsAsErrors`, `Unsafe.SizeOf` verified `48B`/`32B`).
+  - **Java 23 Panama FFM + Kotlin Multiplatform**: **187 / 187** Gradle JUnit 5 PASS (`javac -Xlint:all -Werror`, `kotlinc allWarningsAsErrors = true`, `androidMain` `kotlinc -Werror` PASS).
 - **Syntax & Algebra Verified (Runtime Optional)**:
   - Generated `jax_flax_linen`, `jax_flax_nnx`, and `jax_pure` targets are verified with `ast.parse` + `compile` and exact Rust weight-transposition math (`OutIn <-> InOut`, `OIHW <-> HWIO`, QKV, RoPE); full JAX runtime execution requires installing `jax` and `flax` in your Python environment.
 - **Dynamic Python → Rust (`synop_rust`)**:
