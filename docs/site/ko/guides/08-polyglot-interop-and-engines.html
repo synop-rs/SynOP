@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../../" data-page="guides/08-polyglot-interop-and-engines.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
@@ -68,37 +69,278 @@
     </aside>
 
     <main class="content">
-      <h1 id="08-다중-언어-네이티브-상호운용-및-게임-모바일-엔진">08 — 다중 언어 네이티브 상호운용 및 게임 / 모바일 엔진<a class="anchor" href="#08-다중-언어-네이티브-상호운용-및-게임-모바일-엔진" aria-label="Link to section">#</a></h1>
-<p>SynOP은 단일 컴파일 네이티브 코어를 통해 순수 Rust 엔진을 <strong>6개 호스트 언어</strong>와 <strong>4개 게임/모바일 배포 플랫폼</strong>에 노출합니다. <strong><code>Python.h</code> 없음</strong>, <strong>V8 C++ 헤더 없음</strong>, <strong><code>msvcp140</code> 런타임 의존성 없음</strong>, 그리고 <strong>100% 심볼 및 POD 레이아웃 정합성</strong>을 달성합니다.</p>
+      <h1 id="08-폴리글롯-네이티브-상호운용성-및-게임모바일-엔진">08 — 폴리글롯 네이티브 상호운용성 및 게임·모바일 엔진<a class="anchor" href="#08-폴리글롯-네이티브-상호운용성-및-게임모바일-엔진" aria-label="Link to section">#</a></h1>
+<p>SynOP은 순수 Rust 기반의 연산, 수치 안전성, 진단, RL, 센트럴 허브 트랜스파일러 코어를 단 하나의 컴파일된 네이티브 엔진에서 <strong>6개 호스트 언어</strong>와 <strong>4개 게임·모바일 배포 플랫폼</strong>으로 노출합니다. <strong><code>Python.h</code> 제로</strong>, <strong>V8 C++ 헤더 제로</strong>, <strong><code>msvcp140</code> 런타임 의존성 제로</strong>, 그리고 <strong>100% 심볼 및 POD 레이아웃 동등성</strong>을 달성합니다.</p>
+<p>이 매뉴얼은 SynOP의 심장부인 C99 ABI 방화벽을 살펴본 뒤, 지원하는 모든 언어와 엔진별 빌드, 메모리 수명주기, 오류 처리, 콜백, 패키징 및 문제 해결 절차를 단계별로 안내합니다.</p>
 <hr />
-<h2 id="1-다중-언어-정합성-매트릭스">1. 다중 언어 정합성 매트릭스<a class="anchor" href="#1-다중-언어-정합성-매트릭스" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>언어 / 플랫폼</th><th>바인딩 크레이트 / 디렉터리</th><th>ABI / 전송 계층</th><th>심볼 / POD</th><th>라이브 RL 트레이너</th><th>진단 및 트랜스파일</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td><code>synop</code> + 21개 크레이트</td><td>직접 Rust API</td><td>네이티브 22개 크레이트 API</td><td>20 / 20</td><td>전체 지원</td></tr><tr><td><strong>Python</strong></td><td><code>src/python/</code> + <code>python/synop/</code></td><td><code>PyO3 0.23</code> + <code>maturin</code></td><td>전체 18개 크레이트 + <code>translate</code></td><td>20 / 20</td><td>전체 지원 + Jupyter HTML + AST Rewriter</td></tr><tr><td><strong>TypeScript / JS</strong></td><td><code>crates/synop-node</code> + <code>ts/</code></td><td>순수 C Node-API v9 (<code>napi-rs</code>)</td><td>전체 18개 크레이트 + <code>Symbol.dispose</code></td><td>20 / 20</td><td>전체 지원 (Translate N-API 연산 22개)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td><code>crates/synop-ffi</code> + <code>cpp/</code></td><td>순수 C99 <code>libsynop_ffi</code></td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> POD</td><td>20 / 20</td><td>전체 지원 (Translate C99 연산 20개)</td></tr><tr><td><strong>Unreal Engine 5.3+</strong></td><td><code>unreal/Plugins/SynOP/</code></td><td>C++20 <code>-fno-exceptions -fno-rtti</code> + UHT 분리</td><td><strong>1,759 / 1,759</strong> + <code>USynopVecEnvComponent</code></td><td>20 / 20</td><td>전체 지원</td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td><code>csharp/</code> + <code>unity/Packages/com.synop.runtime/</code></td><td>P/Invoke (<code>netstandard2.1</code> + <code>net8.0</code>, IL2CPP <code>__Internal</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>Unsafe.SizeOf</code></td><td>20 / 20</td><td>전체 지원 (<code>SynopTranslationHub</code>)</td></tr><tr><td><strong>Java 23 (데스크톱/서버)</strong></td><td><code>jvm/synop-java</code></td><td>JDK 23 Panama FFM (<code>MethodHandle</code> + <code>Linker.upcallStub</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>StructLayout</code></td><td>20 / 20</td><td>전체 지원 (<code>SynopTranslate</code>)</td></tr><tr><td><strong>Android (Java 17 / Kotlin)</strong></td><td><code>jvm/synop-jni</code> + <code>jvm/synop-android</code></td><td>C99 JNI + <code>DirectByteBuffer</code> + <code>JavaVM</code> <code>GlobalRef</code></td><td><strong>74 / 74</strong> JNI 정합 + AAR</td><td><code>SyncVecEnv</code> 라이브 브리지</td><td>코어 + KMP 폴백</td></tr><tr><td><strong>Kotlin Multiplatform &amp; iOS</strong></td><td><code>jvm/synop-kmp</code> + <code>ios/</code></td><td>KMP <code>commonMain</code>/<code>jvmMain</code>/<code>androidMain</code>/<code>iosMain</code> + <code>cinterop</code></td><td>통합 KMP API + <code>SynOPFFI.xcframework</code></td><td>통합 KMP API</td><td>전체 지원 (<code>SynopTranslateKmp</code>)</td></tr></tbody></table></div>
+<h2 id="1-완전한-6개-언어-4개-엔진-동등성-매트릭스">1. 완전한 6개 언어 + 4개 엔진 동등성 매트릭스<a class="anchor" href="#1-완전한-6개-언어-4개-엔진-동등성-매트릭스" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>언어 / 플랫폼</th><th>바인딩 크레이트 / 디렉터리</th><th>ABI / 전송 계층</th><th>심볼 / POD</th><th>라이브 RL 트레이너</th><th>진단 및 트랜스파일</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td><code>synop</code> + 21개 크레이트</td><td>직접 Rust API</td><td>네이티브 22개 크레이트 API</td><td>20 / 20</td><td>전체 지원</td></tr><tr><td><strong>Python</strong></td><td><code>src/python/</code> + <code>python/synop/</code></td><td><code>PyO3 0.23</code> + <code>maturin</code></td><td>전체 18개 크레이트 + <code>translate</code></td><td>20 / 20</td><td>전체 + Jupyter HTML + AST 재작성기</td></tr><tr><td><strong>TypeScript / JS</strong></td><td><code>crates/synop-node</code> + <code>ts/</code></td><td>순수 C Node-API v9 (<code>napi-rs</code>)</td><td>전체 18개 크레이트 + <code>Symbol.dispose</code></td><td>20 / 20</td><td>전체 (Translate N-API 연산 22개)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td><code>crates/synop-ffi</code> + <code>cpp/</code></td><td>순수 C99 <code>libsynop_ffi</code></td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> POD</td><td>20 / 20</td><td>전체 (Translate C99 연산 20개)</td></tr><tr><td><strong>Unreal Engine 5.3+</strong></td><td><code>unreal/Plugins/SynOP/</code></td><td>C++20 <code>-fno-exceptions -fno-rtti</code> + UHT 분리</td><td><strong>1,759 / 1,759</strong> + <code>USynopVecEnvComponent</code></td><td>20 / 20</td><td>전체 지원</td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td><code>csharp/</code> + <code>unity/Packages/com.synop.runtime/</code></td><td>P/Invoke (<code>netstandard2.1</code> + <code>net8.0</code>, IL2CPP <code>__Internal</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>Unsafe.SizeOf</code></td><td>20 / 20</td><td>전체 (<code>SynopTranslationHub</code>)</td></tr><tr><td><strong>Java 23 (데스크톱/서버)</strong></td><td><code>jvm/synop-java</code></td><td>JDK 23 Panama FFM (<code>MethodHandle</code> + <code>Linker.upcallStub</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>StructLayout</code></td><td>20 / 20</td><td>전체 (<code>SynopTranslate</code>)</td></tr><tr><td><strong>Android (Java 17 / Kotlin)</strong></td><td><code>jvm/synop-jni</code> + <code>jvm/synop-android</code></td><td>C99 JNI + <code>DirectByteBuffer</code> + <code>JavaVM</code> <code>GlobalRef</code></td><td><strong>74 / 74</strong> JNI 동등성 + AAR</td><td><code>SyncVecEnv</code> 라이브 브리지</td><td>코어 + KMP 폴백</td></tr><tr><td><strong>Kotlin Multiplatform 및 iOS</strong></td><td><code>jvm/synop-kmp</code> + <code>ios/</code></td><td>KMP <code>commonMain</code>/<code>jvmMain</code>/<code>androidMain</code>/<code>iosMain</code> + <code>cinterop</code></td><td>통합 KMP API + <code>SynOPFFI.xcframework</code></td><td>통합 KMP API</td><td>전체 (<code>SynopTranslateKmp</code>)</td></tr></tbody></table></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1245.7 419.0" width="1246" height="419" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 303.7 209.5 C 347.3 209.5, 356.9 121.2, 400.4 121.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 303.7 209.5 C 337.3 209.5, 344.7 200.2, 378.2 200.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 303.7 209.5 C 328.9 209.5, 334.5 288.5, 359.7 288.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 631.9 288.5 C 663.8 288.5, 670.9 51.5, 702.7 51.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 930.5 51.5 C 975.7 51.5, 985.8 170.0, 1030.9 170.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 631.9 288.5 C 662.1 288.5, 668.9 130.5, 699.0 130.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 631.9 288.5 C 678.8 288.5, 689.2 209.5, 736.0 209.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 631.9 288.5 C 657.1 288.5, 662.7 288.5, 687.9 288.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 631.9 288.5 C 663.8 288.5, 670.9 367.5, 702.7 367.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 897.2 209.5 C 944.1 209.5, 954.5 249.0, 1001.3 249.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 945.3 288.5 C 970.5 288.5, 976.1 249.0, 1001.3 249.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 930.5 367.5 C 962.4 367.5, 969.5 249.0, 1001.3 249.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="24.0" y="183.5" width="279.7" height="52.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="184.5" width="277.7" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="163.9" y="213.5" text-anchor="middle" class="dg-title">순수 Rust SynOP 코어 (22개 크레이트)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="400.4" y="93.8" width="190.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="401.4" y="94.8" width="188.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="495.8" y="116.0" text-anchor="middle" class="dg-title">PyO3 0.23</text>
+    <text x="495.8" y="134.5" text-anchor="middle" class="dg-sub">Python (.venv / torch)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="378.2" y="172.8" width="235.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="379.2" y="173.8" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="495.8" y="195.0" text-anchor="middle" class="dg-title">Node-API v9</text>
+    <text x="495.8" y="213.5" text-anchor="middle" class="dg-sub">TypeScript (@synop-rs/synop)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="359.7" y="251.8" width="272.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="360.7" y="252.8" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="495.8" y="274.0" text-anchor="middle" class="dg-title">순수 C99 ABI 방화벽</text>
+    <text x="495.8" y="292.5" text-anchor="middle" class="dg-sub">libsynop_ffi (cdylib + staticlib)</text>
+    <text x="495.8" y="311.0" text-anchor="middle" class="dg-sub">1,759 심볼 · 179 POD</text>
+  </g>
+  <g class="dg-node">
+    <rect x="702.7" y="24.0" width="227.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="703.7" y="25.0" width="225.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="816.6" y="46.2" text-anchor="middle" class="dg-title">C99 &amp; C++20</text>
+    <text x="816.6" y="64.8" text-anchor="middle" class="dg-sub">(-fno-exceptions -fno-rtti)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1030.9" y="142.5" width="161.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="1031.9" y="143.5" width="159.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1111.5" y="164.8" text-anchor="middle" class="dg-title">Unreal Engine 5.3+</text>
+    <text x="1111.5" y="183.2" text-anchor="middle" class="dg-sub">SynOP.uplugin</text>
+  </g>
+  <g class="dg-node">
+    <rect x="699.0" y="103.0" width="235.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="700.0" y="104.0" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="816.6" y="125.2" text-anchor="middle" class="dg-title">C# / .NET 8 &amp; netstandard2.1</text>
+    <text x="816.6" y="143.8" text-anchor="middle" class="dg-sub">Unity UPM (Mono + IL2CPP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="736.0" y="182.0" width="161.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="737.0" y="183.0" width="159.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="816.6" y="204.2" text-anchor="middle" class="dg-title">Java 23 Panama FFM</text>
+    <text x="816.6" y="222.8" text-anchor="middle" class="dg-sub">(jvm/synop-java)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="687.9" y="261.0" width="257.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="688.9" y="262.0" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="816.6" y="283.2" text-anchor="middle" class="dg-title">Android ART JNI + AAR</text>
+    <text x="816.6" y="301.8" text-anchor="middle" class="dg-sub">(jvm/synop-jni / synop-android)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="702.7" y="340.0" width="227.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="703.7" y="341.0" width="225.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="816.6" y="362.2" text-anchor="middle" class="dg-title">iOS XCFramework</text>
+    <text x="816.6" y="380.8" text-anchor="middle" class="dg-sub">(cinterop + libsynop_ffi.a)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1001.3" y="221.5" width="220.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="1002.3" y="222.5" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1111.5" y="243.8" text-anchor="middle" class="dg-title">Kotlin Multiplatform</text>
+    <text x="1111.5" y="262.2" text-anchor="middle" class="dg-sub">(jvm/synop-kmp commonMain)</text>
+  </g>
+</svg></figure>
 <hr />
-<h2 id="2-순수-c99-abi-방화벽-cratessynop-ffi">2. 순수 C99 ABI 방화벽 (<code>crates/synop-ffi</code>)<a class="anchor" href="#2-순수-c99-abi-방화벽-cratessynop-ffi" aria-label="Link to section">#</a></h2>
-<p><code>libsynop_ffi</code>(<code>cdylib</code> + <code>staticlib</code>)는 C, C++20, Unreal Engine 5, C#, Unity IL2CPP, Java 23 Panama FFM, Android JNI, iOS <code>cinterop</code> 전체를 뒷받침하는 단일 바이너리 기반입니다:</p>
-<ul><li><strong>패닉 방화벽(Panic Firewall)</strong>: 모든 <code>extern &quot;C&quot;</code> 진입점은 1032바이트 <code>Copy</code>, <code>dlclose</code> 안전한 스레드 로컬 오류 버퍼(<code>synop_last_error_code()</code>, <code>synop_last_error_message()</code>)로 뒷받침되는 <code>catch_unwind</code> 내부에서 실행됩니다. Rust 패닉이 FFI 경계를 넘어 언와인드되는 일은 결코 발생하지 않습니다.</li><li><strong>정밀 POD 레이아웃 계약</strong>: 전체 <strong>179개</strong>의 <code>#[repr(C)]</code> POD 구조체는 다음 4곳에서 동시에 크기가 검증됩니다:</li><li>Rust <code>const _: () = assert!(size_of::&lt;T&gt;() == ...)</code></li><li>C99/C++20 <code>STATIC_ASSERT(sizeof(...))</code> (<code>cpp/include/synop/synop_c*.h</code>)</li><li>C# <code>Unsafe.SizeOf&lt;T&gt;()</code> (<code>csharp/SynOP.Tests/</code>)</li><li>Java 23 <code>MemoryLayout.byteSize()</code> (<code>jvm/synop-java/</code>)</li><li><strong>무예외(Zero-Exception) C++20 RAII (<code>cpp/include/synop/</code>)</strong>:</li><li>Unreal Engine 및 임베디드/게임 빌드에 필수적인 <code>-fno-exceptions -fno-rtti</code> 옵션으로 경고 없이 컴파일됩니다.</li><li>모든 핸들은 <code>synop::Expected&lt;T, Error&gt;</code>를 반환하는 8바이트 이동 전용(move-only) RAII 래퍼입니다.</li><li>컴파일 타임 0바이트 <code>synop::TypedTensor&lt;FiniteState | MaskSafeState | UnverifiedState&gt;</code>를 포함합니다.</li></ul>
+<h2 id="2-순수-c99-abi-방화벽-심층-분석-cratessynop-ffi">2. 순수 C99 ABI 방화벽 심층 분석 (<code>crates/synop-ffi</code>)<a class="anchor" href="#2-순수-c99-abi-방화벽-심층-분석-cratessynop-ffi" aria-label="Link to section">#</a></h2>
+<p><code>libsynop_ffi</code>(<code>cdylib</code>와 <code>staticlib</code>으로 동시 빌드됨)는 C99, C++20, Unreal Engine 5, C#/.NET, Unity IL2CPP, Java 23 Panama FFM, Android JNI, iOS <code>cinterop</code> 전체를 뒷받침하는 단일 네이티브 바이너리입니다. 타협 없는 세 가지 엔지니어링 보장이 게임 엔진, JVM 및 모바일 샌드박스 내부에서의 안전성을 담보합니다.</p>
+<h3 id="21-panicfirewall-및-dlclose-안전-tls-오류-슬롯-cratessynop-ffisrcfirewallrs">2.1 <code>PanicFirewall</code> 및 <code>dlclose</code> 안전 TLS 오류 슬롯 (<code>crates/synop-ffi/src/firewall.rs</code>)<a class="anchor" href="#21-panicfirewall-및-dlclose-안전-tls-오류-슬롯-cratessynop-ffisrcfirewallrs" aria-label="Link to section">#</a></h3>
+<p>Rust 패닉이 <code>extern &quot;C&quot;</code> 경계를 넘어 언와인딩되면 즉시 미정의 동작(UB)이 됩니다. 노출된 <strong>1,759</strong>개 C 심볼은 단 하나도 예외 없이 <code>ffi_guard(...)</code> 안에서 실행됩니다.</p>
+<ol><li><strong>초기화 및 포획</strong>: 호출 스레드의 오류 슬롯을 비운 뒤 <code>std::panic::catch_unwind(AssertUnwindSafe(...))</code> 내부에서 FFI 본문을 실행합니다.</li><li><strong>고정 폭 <code>SynopStatus</code> (<code>uint32_t</code>)</strong>: <code>Ok(())</code>, 도메인 오류, NULL 포인터, 비유한 부동소수점, 포획된 패닉을 결정론적 상태 코드로 매핑합니다.</li><li><code>SYNOP_OK = 0</code> · <code>SYNOP_ERR_NULL_POINTER = 1</code> · <code>SYNOP_ERR_INVALID_ARG = 2</code> · <code>SYNOP_ERR_NON_FINITE = 3</code> · <code>SYNOP_ERR_OUT_OF_DOMAIN = 4</code> · <code>SYNOP_ERR_COMPUTE = 5</code> · <code>SYNOP_ERR_RL = 6</code> · <code>SYNOP_ERR_PANIC = 255</code>.</li><li><strong>1032바이트 <code>dlclose</code> 안전 <code>Copy</code> TLS 버퍼</strong>: 오류 컨텍스트는 <code>#[repr(C)]</code> <code>Copy</code> 구조체(<code>!needs_drop</code>, 컴파일 타임 단언 <code>size_of::&lt;ErrorSlot&gt;() == 1032</code>: <code>code: u32</code>, <code>len: u32</code>, <code>msg: [u8; 1024]</code>)에 저장됩니다. 워커 스레드 종료 시 TLS 소멸자가 전혀 실행되지 않으므로, Unreal Editor 핫 리로드나 Unity Editor 도메인 리로드처럼 <code>dlclose</code>/<code>FreeLibrary</code>로 <code>libsynop_ffi.so</code>를 동적 언로드해도 세그폴트가 절대 발생하지 않습니다.</li><li><strong>C99 오류 조회 심볼</strong>:</li><li><code>SynopStatus synop_last_error_code(void)</code> — 현재 스레드의 마지막 상태 코드를 반환합니다.</li><li><code>const char* synop_last_error_utf8(size_t* out_len)</code> — 해당 스레드에서 다음 FFI 오류가 발생하기 전까지 유효한 NUL 종단 UTF-8 진단 메시지 포인터를 반환합니다(고수준 바인딩은 이를 <code>.message</code> / <code>ErrorInfo</code>로 노출합니다).</li><li><code>void synop_clear_last_error(void)</code> — 호출 스레드의 오류 슬롯을 비웁니다.</li></ol>
+<div class="table-wrap"><table><thead><tr><th><code>SynopStatus</code> 상수</th><th>코드</th><th>발생 조건</th><th>권장 호스트 조치</th></tr></thead><tbody><tr><td><code>SYNOP_OK</code></td><td><code>0</code></td><td>호출 성공</td><td>출력 버퍼 / 핸들을 안전하게 읽기</td></tr><tr><td><code>SYNOP_ERR_NULL_POINTER</code></td><td><code>1</code></td><td>필수 포인터 또는 비어 있지 않은 슬라이스에 <code>NULL</code> 전달</td><td>호출자 마샬링 / 버퍼 할당 수정</td></tr><tr><td><code>SYNOP_ERR_INVALID_ARG</code></td><td><code>2</code></td><td>잘못된 형상, 랭크, 방언 이름 또는 손상된 JSON</td><td><code>synop_last_error_utf8</code>을 사용자에게 표시</td></tr><tr><td><code>SYNOP_ERR_NON_FINITE</code></td><td><code>3</code></td><td>유한 입력 / 수학 경계에서 <code>NaN</code> 또는 <code>±Inf</code> 거부됨</td><td>상위 입력 점검 또는 <code>MaskSafe</code> 입력 사용</td></tr><tr><td><code>SYNOP_ERR_OUT_OF_DOMAIN</code></td><td><code>4</code></td><td>도메인 스칼라 위반 (<code>PositiveF32</code>, <code>UnitIntervalF32</code>, <code>LogProbF32</code>)</td><td>FFI 호출 전 하이퍼파라미터 클램핑/검증</td></tr><tr><td><code>SYNOP_ERR_COMPUTE</code></td><td><code>5</code></td><td>커널 또는 HAL 실행 오류</td><td><code>synop_numeric_status_snapshot</code> 및 오류 텍스트 점검</td></tr><tr><td><code>SYNOP_ERR_RL</code></td><td><code>6</code></td><td>RL 트레이너, 롤아웃 버퍼 또는 환경 콜백 실패</td><td>콜백 반환 코드 및 환경 차원 점검</td></tr><tr><td><code>SYNOP_ERR_PANIC</code></td><td><code>255</code></td><td><code>PanicFirewall</code> 경계에서 Rust 패닉 포획됨</td><td>버그 리포트 기록; 호스트 프로세스는 안전하게 생존</td></tr></tbody></table></div>
+<h3 id="22-4계층-pod-레이아웃-검증">2.2 4계층 POD 레이아웃 검증<a class="anchor" href="#22-4계층-pod-레이아웃-검증" aria-label="Link to section">#</a></h3>
+<p><strong>179</strong>개의 <code>#[repr(C)]</code> POD 구조체 전체가 네 개 언어에서 동시에 크기가 잠겨 있으므로 필드나 정렬이 조금이라도 어긋나면 컴파일/테스트 시점에 즉시 실패합니다.</p>
+<div class="table-wrap"><table><thead><tr><th>검증 계층</th><th>정확한 메커니즘</th><th>고정된 주요 POD 크기 예시</th></tr></thead><tbody><tr><td><strong>Rust (<code>crates/synop-ffi</code>)</strong></td><td><code>const _: () = assert!(core::mem::size_of::&lt;T&gt;() == N);</code></td><td><code>SynopNumericStatusInfo</code> = <code>12B</code> · <code>ErrorSlot</code> = <code>1032B</code></td></tr><tr><td><strong>C99 / C++20 (<code>cpp/include/synop/</code>)</strong></td><td><code>SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)</code></td><td><code>SynopHubCertSummary</code> = <code>32B</code> · <code>SynopGrpoLossResult</code> = <code>40B</code></td></tr><tr><td><strong>C# / Unity (<code>csharp/SynOP.Tests/</code>)</strong></td><td><code>Unsafe.SizeOf&lt;T&gt;()</code> 단언 (<code>netstandard2.1</code> + <code>net8.0</code>)</td><td><code>SynopEquivalenceReport</code> = <code>48B</code> (179개 POD 전체)</td></tr><tr><td><strong>Java 23 Panama (<code>jvm/synop-java/</code>)</strong></td><td><code>MemoryLayout.byteSize()</code> 단언</td><td>C99 헤더 대비 179개 <code>StructLayout</code> 전체 검증</td></tr></tbody></table></div>
+<h3 id="23-메모리-소유권-및-결정론적-해제-계약">2.3 메모리 소유권 및 결정론적 해제 계약<a class="anchor" href="#23-메모리-소유권-및-결정론적-해제-계약" aria-label="Link to section">#</a></h3>
+<ul><li><strong>물리적 NULL 거부</strong>: 모든 포인터 파라미터는 역참조 전에 <code>NonNull::new</code>를 통과하며, <code>NULL</code>이면 깔끔하게 <code>SYNOP_ERR_NULL_POINTER</code>를 반환합니다.</li><li><strong>Rust 소유 UTF-8 문자열</strong>: Rust가 할당한 모든 <code>char** out_*</code> 문자열은 호스트 <code>free()</code>가 아니라 <strong>반드시</strong> <code>synop_string_free(char* ptr)</code>로 해제해야 합니다.</li><li><strong>불투명 8바이트 핸들</strong>: 모든 불투명 핸들(<code>SynopTensorHandle*</code>, <code>SynopSyncVecEnvHandle*</code>, 트레이너 핸들, 진단 모니터)은 짝을 이루는 <code>*_free</code> 함수로 해제합니다(<code>NULL</code> 전달 시 안전한 no-op).</li></ul>
+<div class="code-block"><div class="code-bar"><span class="code-lang">c</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-c">#include &lt;stdio.h&gt;
+#include &quot;synop/synop_c.h&quot;
+#include &quot;synop/synop_c_translate.h&quot;
+
+int main(void) {
+    char* dialects_json = NULL;
+    SynopStatus st = synop_translate_supported_dialects_json(&amp;dialects_json);
+    if (st != SYNOP_OK) {
+        size_t err_len = 0;
+        const char* msg = synop_last_error_utf8(&amp;err_len);
+        fprintf(stderr, &quot;SynOP error %u: %.*s\n&quot;, st, (int)err_len, msg);
+        return 1;
+    }
+    printf(&quot;Dialects: %s\n&quot;, dialects_json);
+    synop_string_free(dialects_json); /* Always release Rust heap strings via synop_string_free */
+    return 0;
+}</code></pre></div>
 <hr />
-<h2 id="3-게임-엔진-통합">3. 게임 엔진 통합<a class="anchor" href="#3-게임-엔진-통합" aria-label="Link to section">#</a></h2>
-<h3 id="unreal-engine-53-unrealpluginssynop">Unreal Engine 5.3+ (<code>unreal/Plugins/SynOP/</code>)<a class="anchor" href="#unreal-engine-53-unrealpluginssynop" aria-label="Link to section">#</a></h3>
-<ul><li><strong>매크로 안전 헤더 위생</strong>: <code>cpp/tests/ue5_adapter_test.cpp</code>에서 시뮬레이션된 Unreal 매크로 오염(<code>check</code>, <code>verify</code>, <code>TEXT</code>, <code>PI</code>, <code>MIN</code>, <code>MAX</code>, <code>UE_LOG</code>) 환경 하에 검증되었습니다.</li><li><strong>명확한 UHT 분리</strong>:</li><li><code>SynopVecEnvBridge.h</code>: 순수 C++20 브리지(Unreal Header Tool 외부에서 컴파일 가능)</li><li><code>SynopVecEnvComponent.h</code>: Blueprint/C++ RL 환경을 위한 최상위 <code>UCLASS()</code> <code>USynopVecEnvComponent</code> ActorComponent</li><li><strong>패키징</strong>: ``<code>bash CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release ./scripts/pack_unreal_plugin.sh </code>``</li></ul>
-<h3 id="unity-unitypackagescomsynopruntime">Unity (<code>unity/Packages/com.synop.runtime/</code>)<a class="anchor" href="#unity-unitypackagescomsynopruntime" aria-label="Link to section">#</a></h3>
-<ul><li><strong>이중 타깃</strong>: <code>netstandard2.1</code>(C# 9.0, Unity 2021.3+ Mono 및 IL2CPP AOT)과 <code>.NET 8.0</code>을 모두 지원합니다.</li><li><strong>IL2CPP AOT 대응</strong>:</li><li>iOS 및 WebGL은 <code>[DllImport(&quot;__Internal&quot;)]</code>을 통해 <code>libsynop_ffi.a</code>(<code>staticlib</code>)를 정적 링크합니다.</li><li>모든 RL 및 진단 콜백은 정적 <code>[MonoPInvokeCallback]</code> 델리게이트와 <code>GCHandle</code> 컨텍스트 피닝을 사용합니다(런타임 JIT emit 0건).</li><li><code>Runtime/Unity/</code> 아래에 제로 GC <code>Span&lt;float&gt;</code> / <code>NativeArray&lt;float&gt;</code> 어댑터를 제공합니다(<code>#define UNITY_5_3_OR_NEWER</code> 조건에서 검증 완료).</li><li><strong>패키징</strong>: ``<code>bash CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release ./scripts/pack_unity_upm.sh </code>``</li></ul>
-<hr />
-<h2 id="4-jvm-kotlin-multiplatform-및-모바일-통합">4. JVM, Kotlin Multiplatform 및 모바일 통합<a class="anchor" href="#4-jvm-kotlin-multiplatform-및-모바일-통합" aria-label="Link to section">#</a></h2>
-<h3 id="java-23-panama-ffm-jvmsynop-java">Java 23 Panama FFM (<code>jvm/synop-java</code>)<a class="anchor" href="#java-23-panama-ffm-jvmsynop-java" aria-label="Link to section">#</a></h3>
-<ul><li>데스크톱/서버 JVM에서 JNI 보일러플레이트를 완전히 제거했습니다. <code>java.lang.foreign.Linker</code>와 <code>MemorySegment</code>를 통해 전체 <strong>1,759개</strong> C99 심볼을 직접 바인딩하며, <code>Arena</code>(<code>AutoCloseable</code>)로 결정적 오프힙 수명을 관리하고 <code>Linker.upcallStub</code>으로 라이브 RL/진단 콜백을 연결합니다.</li></ul>
-<h3 id="android-art-jni-aar-jvmsynop-jni-jvmsynop-android">Android ART JNI &amp; AAR (<code>jvm/synop-jni</code>, <code>jvm/synop-android</code>)<a class="anchor" href="#android-art-jni-aar-jvmsynop-jni-jvmsynop-android" aria-label="Link to section">#</a></h3>
-<ul><li>Panama FFM을 제공하지 않는 Java 17 / Android ART 환경을 위해 제로 카피 <code>DirectByteBuffer</code>와 라이브 <code>JavaVM</code> <code>GlobalRef</code> <code>SyncVecEnv</code> RL 콜백 브리지를 갖춘 경량 C99 JNI 심(shim, <code>74 / 74</code> 메서드)을 제공합니다.</li><li>패키징(Android NDK 필요): <code>./scripts/pack_android_aar.sh</code></li></ul>
-<h3 id="kotlin-multiplatform-ios-jvmsynop-kmp-ios">Kotlin Multiplatform &amp; iOS (<code>jvm/synop-kmp</code>, <code>ios/</code>)<a class="anchor" href="#kotlin-multiplatform-ios-jvmsynop-kmp-ios" aria-label="Link to section">#</a></h3>
-<ul><li><code>jvmMain</code>(Panama FFM), <code>androidMain</code>(JNI), <code>iosMain</code>(<code>synop_c.h</code> + <code>libsynop_ffi.a</code> 대상 Kotlin/Native <code>cinterop</code>)으로 뒷받침되는 공통 <code>commonMain</code> Kotlin API를 제공합니다.</li><li>패키징(macOS Xcode 필요): <code>./scripts/pack_ios_xcframework.sh</code></li></ul>
-<hr />
-<h2 id="5-ssot-연산자-스키마-코드-생성-synop-xtask">5. SSOT 연산자 스키마 코드 생성 (<code>synop-xtask</code>)<a class="anchor" href="#5-ssot-연산자-스키마-코드-생성-synop-xtask" aria-label="Link to section">#</a></h2>
-<p>모든 6개 언어는 다음 명령을 통해 <code>synop-opschema::CORE_OP_TABLE</code>과 동기화 상태를 유지합니다:</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen
-CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
-<p>생성된 아티팩트는 <code>generated/</code>(<code>python/</code>, <code>typescript/</code>, <code>cpp/</code>, <code>csharp/</code>, <code>java/</code>, <code>kotlin/</code>)에 위치합니다.</p><nav class="pager"><a href="07-synop-central-hub-transpiler.html">&larr; 07. SynOP Central Hub 트랜스파일러</a><a href="../api-explorer.html">API 탐색기 &rarr;</a></nav>
+<h2 id="3-언어-및-게임모바일-엔진별-단계별-가이드">3. 언어 및 게임·모바일 엔진별 단계별 가이드<a class="anchor" href="#3-언어-및-게임모바일-엔진별-단계별-가이드" aria-label="Link to section">#</a></h2>
+<h3 id="31-python-pyo3-023-maturin">3.1 Python (<code>PyO3 0.23</code> + <code>maturin</code>)<a class="anchor" href="#31-python-pyo3-023-maturin" aria-label="Link to section">#</a></h3>
+<ul><li><strong>빌드 및 설치</strong>: ``<code>bash CUDA_VISIBLE_DEVICES= uv run maturin develop --release </code>``</li><li><strong>GIL 관리 및 33-DType 상호운용</strong>: 연산 집약적인 Rust 진입점은 Python GIL을 해제(<code>py.allow_threads(...)</code>)하므로 멀티스레드 Python 워커가 멀티코어로 확장됩니다. <code>Tensor.tolist()</code>와 버퍼 입력은 엄격한 유한성 검증과 함께 <strong>33종 SynOP DType 전체</strong>(<code>F32</code>, <code>F64</code>, <code>F16</code>, <code>BF16</code>, <code>FP8</code>, 정수, 양자화 포맷)를 지원합니다.</li><li><strong>무의존성 코어 vs 라이브 ML 통합</strong>:</li><li>무의존성 <code>.venv</code>는 <code>torch</code>나 <code>transformers</code> 없이도 <strong>SynOP 기능 100%</strong> — 코어 연산, 진단, 20개 RL 트레이너 전체, <code>synop.translate</code> 표준 허브, <code>HubOracle</code>, <code>SourceRewriter</code> — 를 모두 실행합니다.</li><li><code>torch</code>와 <code>transformers</code>를 설치하면 라이브 <code>verify_pytorch_equivalence</code> 및 <code>verify_huggingface_live</code> 동치성 게이트가 활성화됩니다. ```python import synop from synop import translate as st</li></ul>
+<p>t = synop.Tensor.from_f32_finite([1.0, 2.0, 3.0, 4.0], [2, 2]) assert t.tolist() == [[1.0, 2.0], [3.0, 4.0]]  # Supports all 33 SynOP DTypes dialects = st.supported_dialects()             # Zero external ML deps required</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **메모리 및 오류 수명주기**: PyO3 `#[pyclass]` 래퍼는 네이티브 Rust `Arc`/박스 해제를 Python 객체 소멸에 연결하며, Rust 오류는 원시 세그폴트 없이 타입 지정 Python 예외(`ValueError`, `RuntimeError`)로 매핑됩니다.
+- **자주 겪는 주의사항**:
+  - `uv` 관리 환경에 `pip install`을 섞지 마십시오. 항상 `uv run maturin develop`을 사용합니다.
+  - 같은 머신에서 GPU 학습 작업이 돌고 있을 때는 CPU 테스트 명령 앞에 `CUDA_VISIBLE_DEVICES=`를 붙입니다.
+
+### 3.2 TypeScript / JavaScript (`@synop-rs/synop`, Node-API v9)
+
+- **빌드 및 네이티브 스테이징**:</code></pre></div>
+<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-node --release SYNOP_PROFILE=release node ts/scripts/stage-native.mjs cd ts &amp;&amp; npm run build &amp;&amp; npm test</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">  `ts/scripts/stage-native.mjs`는 `target/&lt;profile&gt;/libsynop_node.{so,dylib,dll}`을 `ts/synop_node.node`로 복사하고 `generated/ts/synop_opschema.ts`를 `ts/src/_opschema_generated.ts`로 동기화합니다.
+- **제로 카피 `Float32Array` 및 TC39 `using` / `Symbol.dispose`**: 수치 API는 Node-API v9 타입 배열 버퍼 위에서 `Float32Array`를 직접 입출력합니다(V8 C++ 헤더 결합 제로). 모든 네이티브 핸들(`Tensor`, 진단 모니터, RL 트레이너)은 결정론적 오프힙 해제를 위해 `[Symbol.dispose]()`를 구현합니다.</code></pre></div>
+<p>import { Tensor, compute, translate } from &quot;@synop-rs/synop&quot;;</p>
+<p>{ using a = Tensor.fromF32Finite(new Float32Array([1, 2, 3, 4]), [2, 2]); using b = Tensor.fromF32Finite(new Float32Array([5, 6, 7, 8]), [2, 2]); using c = compute.matmul(a, b); console.log(&quot;matmul:&quot;, c.toFloat32Array()); } // Deterministic Rust drop on block exit — zero GC lag</p>
+<p>const dialects = translate.SynopTranslateHub.supportedDialects();</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **오류 처리 및 타이핑**: 모든 `SynopStatus` 실패는 Rust 진단 메시지를 담은 표준 JS `Error` 객체를 던지며, 패키지 전체가 엄격한 `tsc --noEmit`을 통과합니다.
+- **자주 겪는 주의사항**:
+  - 블록을 벗어난 뒤(또는 `.dispose()` 호출 후) `using` 핸들을 참조하지 마십시오. SynOP은 use-after-free를 방어하며 즉시 예외를 던집니다.
+  - 릴리스 바이너리를 스테이징할 때는 `stage-native.mjs`에 `SYNOP_PROFILE=release`를 전달하십시오(기본값은 `debug`입니다).
+
+### 3.3 C99 &amp; C++20 (`cpp/include/synop/`)
+
+- **빌드 및 CMake 통합**:</code></pre></div>
+<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release cmake --build cpp/build &amp;&amp; ctest --test-dir cpp/build --output-on-failure</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">  임의의 CMake 프로젝트 통합 방법:</code></pre></div>
+<p>target_include_directories(my_app PRIVATE <span class="math">${SYNOP_ROOT}/cpp/include $</span>{SYNOP_ROOT}/generated/include) target_link_libraries(my_app PRIVATE ${SYNOP_ROOT}/target/release/libsynop_ffi.so)</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **`-fno-exceptions -fno-rtti` RAII, `Expected&lt;T&gt;` 및 0바이트 `TypedTensor`**:
+  - 모든 C99 헤더는 `gcc -std=c99 -Wall -Wextra -Werror -pedantic`을 통과하며, 모든 C++20 헤더는 `g++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti`를 통과합니다.
+  - 모든 핸들(`synop::Tensor`, `synop::translate::OwnedCString`)은 8바이트 이동 전용(move-only) RAII 래퍼입니다.
+  - 실패 가능한 함수는 `synop::Expected&lt;T&gt;`(값 `T` 또는 `synop_last_error_utf8`로 채워진 고정 288바이트 `synop::ErrorInfo`)를 반환합니다.
+  - `synop::TypedTensor&lt;FiniteState | MaskSafeState | UnverifiedState&gt;`는 **런타임 오버헤드 0바이트**(`sizeof(TypedTensor&lt;S&gt;) == 8`)로 컴파일 타임에 수치 안전성을 인코딩합니다.</code></pre></div>
+<p>#include &quot;synop/tensor.hpp&quot;</p>
+<p>auto logits = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(raw_logits, dims); auto mask   = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(seq_len); if (!logits || !mask) { std::fprintf(stderr, &quot;SynOP error %u: %s\n&quot;, logits.error().code, logits.error().message); }</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **자주 겪는 주의사항**: `libsynop_ffi`에 전달한 C 콜백 바깥으로 C++ 예외가 언와인딩되지 않도록 절대 금지하십시오. 콜백은 `noexcept`로 표시하고 `SynopStatus` 오류 코드를 반환해야 합니다.
+
+### 3.4 Unreal Engine 5.3+ (`unreal/Plugins/SynOP/`)
+
+- **매크로 위생(Macro Hygiene)**: Unreal의 `CoreMinimal.h`와 `Windows.h`는 악명 높은 침습적 매크로 15개(`check`, `verify`, `ensure`, `checkf`, `TEXT`, `PI`, `TRUE`, `FALSE`, `ERROR`, `near`, `far`, `small`, `interface`, `min`, `max`)를 정의합니다. `cpp/tests/ue5_adapter_test.cpp`는 이 15개 매크로 전부를 헤더 포함 전에 미리 정의한 상태에서 4개 UE5 플러그인 헤더 전체를 컴파일하고 실행 검증합니다.
+- **깔끔한 UHT 분리 (`Source/SynOPRuntime/Public/`)**:
+  - `SynopVecEnvBridge.h`: 순수 C++20 `synop::unreal::ISynopVecEnvHandler` 및 `FSynopVecEnvBridge`(Unreal Header Tool 없이 독립 컴파일 가능하며, 숨겨진 스레드 없이 게임/시뮬레이션 스레드에서 동기적으로 콜백을 실행합니다).
+  - `SynopVecEnvComponent.h`: Blueprint/C++ 액터에 바로 부착 가능한 최상위 `UCLASS()` `USynopVecEnvComponent : public UActorComponent, public synop::unreal::ISynopVecEnvHandler`:</code></pre></div>
+<p>UCLASS(ClassGroup = (SynOP), meta = (BlueprintSpawnableComponent)) class UMyAgentEnvComponent : public USynopVecEnvComponent { GENERATED_BODY() public: synop::Expected&lt;void&gt; OnResetEnv(size_t EnvIndex, std::optional&lt;uint64_t&gt; Seed, std::span&lt;float&gt; OutObs) noexcept override { std::fill(OutObs.begin(), OutObs.end(), 0.0f); return {}; } synop::Expected&lt;synop::rl::EnvStepOutput&gt; OnStepEnv(size_t EnvIndex, std::span&lt;const float&gt; Action, std::span&lt;float&gt; OutObs) noexcept override { // Step Unreal simulation on game thread and fill OutObs + reward/terminated/truncated return synop::rl::EnvStepOutput{/<em>reward=</em>/1.0f, /<em>terminated=</em>/false, /<em>truncated=</em>/false}; } };</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **패키징 및 설치**:</code></pre></div>
+<p># Validates SynOP.uplugin, builds synop-ffi (release), stages C/C++20 headers + synop_abi.h + native libs CUDA_VISIBLE_DEVICES= ./scripts/pack_unreal_plugin.sh</p>
+<p># Optional flags: --skip-rust (re-stage existing libs) | --debug (stage target/debug)</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">  이 스크립트는 `unreal/Plugins/SynOP/Source/ThirdParty/SynOPFFI/`(`Include/synop/`, `GeneratedInclude/synop_abi.h`, `Lib/`)를 채웁니다. `unreal/Plugins/SynOP/`을 `&lt;YourUE5Project&gt;/Plugins/SynOP/`에 복사하고 `.uproject`에서 `&quot;SynOP&quot;`을 활성화한 뒤 Visual Studio / Rider / Xcode 프로젝트 파일을 재생성합니다.
+- **자주 겪는 주의사항**: UHT 헤더에서 `*.generated.h`를 항상 마지막 `#include`로 유지하고, PIE(Play-In-Editor) 종료 전에 `EndPlay()`가 `Bridge.Shutdown()`을 호출하도록 합니다.
+
+### 3.5 C# / .NET (`netstandard2.1` + `net8.0`) 및 Unity UPM (`com.synop.runtime`)
+
+- **이중 타깃 및 IL2CPP AOT 링크**:
+  - `netstandard2.1`(C# 9.0, Unity 2021.3+ Mono 및 IL2CPP AOT)과 `.NET 8.0` 양쪽 모두에서 깔끔하게 컴파일됩니다.
+  - `SynopNativeLib.LibName`은 `(UNITY_IOS || UNITY_TVOS || UNITY_VISIONOS || UNITY_WEBGL) &amp;&amp; !UNITY_EDITOR` 환경에서 자동으로 `[DllImport(&quot;__Internal&quot;)]`을 선택해 `libsynop_ffi.a`를 IL2CPP 빌드에 정적 링크하며, 그 외 모든 환경에서는 `&quot;synop_ffi&quot;`를 사용합니다.
+- **IL2CPP 안전 콜백 및 제로 GC `Span&lt;float&gt;` / `NativeArray&lt;float&gt;`**:
+  - 모든 RL/진단 콜백은 `GCHandle` 컨텍스트 고정과 짝을 이룬 정적 `[AOT.MonoPInvokeCallback(typeof(...))]` 트램펄린을 통해 라우팅됩니다(런타임 JIT 방출 제로, `drop_fn` 내부에서 `GCHandle.Free()` 자동 실행).
+  - 즉석 Unity RL 환경에는 `SynopVecEnvBehaviour`(`Runtime/Unity/SynopVecEnvBehaviour.cs`)를 상속하고, 제로 GC Burst/Jobs `NativeArray&lt;float&gt;` 전송에는 `SynopUnityExtensions`(`#if UNITY_5_3_OR_NEWER`)를 사용합니다.</code></pre></div>
+<p>using SynOP.Core; using SynOP.Rl; using SynOP.Safety; using SynOP.Unity; using Unity.Collections;</p>
+<p>public sealed class CartPoleEnv : SynopVecEnvBehaviour { protected override SynopUnitResult OnResetEnv(int envIndex, ulong? seed, Span&lt;float&gt; obsOut) { obsOut.Clear(); return SynopUnitResult.Ok(); } protected override SynopResult&lt;EnvStepOutput&gt; OnStepEnv(int envIndex, ReadOnlySpan&lt;float&gt; action, Span&lt;float&gt; nextObsOut) { nextObsOut.Clear(); return SynopResult&lt;EnvStepOutput&gt;.Ok(new EnvStepOutput(reward: 1.0f, terminated: false, truncated: false)); } }</p>
+<p>// Zero-GC Unity NativeArray&lt;float&gt; round-trip (Unity Jobs / Burst friendly) using var obsTensor = SynopUnityExtensions.FromNativeArrayFinite(nativeObs, stackalloc long[] { 1, 8 }).Unwrap(); obsTensor.CopyF32ToNativeArray(nativeOut);</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **패키징 및 Unity 설치**:</code></pre></div>
+<p># Checks zero .asmdef same-directory collisions, builds synop-ffi + SynOP.dll, stages into UPM CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh</p>
+<p># Optional flags: --skip-rust | --skip-dotnet | --debug</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">  Unity Package Manager에서 **Add package from disk…**를 클릭하고 `unity/Packages/com.synop.runtime/package.json`을 선택합니다.
+- **자주 겪는 주의사항**: IL2CPP 아래에서는 인스턴스 람다를 네이티브 함수 포인터로 직접 전달하지 마십시오. 또한 `SynOP.dll`과의 `.asmdef` 충돌을 막기 위해 Unity 전용 스크립트는 `Runtime/Unity/`(`SynOP.Unity.asmdef` 포함) 안에 유지하십시오.
+
+### 3.6 Java 23 Panama FFM (`jvm/synop-java`)
+
+- **빌드 및 테스트**:</code></pre></div>
+<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release cd jvm &amp;&amp; ./gradlew :synop-java:test</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **제로 JNI 아키텍처 및 결정론적 수명주기**:
+  - C JNI 보일러플레이트 없이 `java.lang.foreign.Linker`, `MethodHandle`, `MemorySegment`를 통해 **1,759**개 C99 심볼과 **179**개 `StructLayout` 전체를 직접 바인딩합니다.
+  - 단기 호출은 `try (Arena arena = Arena.ofConfined())` 안에서 할당하고 `finally` 블록에서 `synop_string_free`로 Rust 힙 문자열을 해제합니다.
+  - `SyncVecEnv`는 자체 소유 `Arena.ofShared()` 안에 `Linker.upcallStub` 콜백을 고정합니다. `close()` 시 **먼저 네이티브 Rust 핸들을 해제하여**(업콜 스텁이 아직 유효할 때 Rust가 `drop_fn`을 호출하도록) **그다음에** 콜백 `Arena`를 닫습니다.</code></pre></div>
+<p>// 1. Live RL SyncVecEnv with Linker.upcallStub callbacks try (SyncVecEnv env = SyncVecEnv.create(4, 8, 2, resetFn, stepFn).unwrap()) { VecEnvStepResult step = env.step(actions).unwrap(); System.out.println(&quot;rewards=&quot; + step.rewards().length); }</p>
+<p>// 2. Central Hub Transpiler (uses Arena.ofConfined() + synop_string_free internally) SynopResult&lt;String&gt; dialects = SynopTranslate.supportedDialectsJson(); if (!dialects.isOk()) { throw new IllegalStateException(&quot;SynOP FFI error: &quot; + dialects.error().message()); }</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **자주 겪는 주의사항**: JDK 23+에서는 `--enable-native-access=ALL-UNNAMED`를 전달하고, 소유 네이티브 핸들을 닫기 전에 공유 콜백 `Arena`를 먼저 닫지 마십시오.
+
+### 3.7 Android ART JNI 및 AAR (`jvm/synop-jni`, `jvm/synop-android`)
+
+- **Android에서 JNI를 사용하는 이유**: Android ART는 Java 17을 타깃으로 하며 JDK 23 Panama FFM을 포함하지 않습니다. `jvm/synop-jni`는 간결한 C99 JNI 브리지(**74 / 74** 동등성 메서드)로 `libsynop_ffi.so`를 래핑합니다.
+  - **제로 카피 `DirectByteBuffer`**: `ByteBuffer.allocateDirect(...).order(ByteOrder.nativeOrder())`(`GetDirectBufferAddress`)를 사용해 스텝당 배열 복사 없이 부동소수점을 교환합니다.
+  - **라이브 `JavaVM` + `GlobalRef` `SyncVecEnv` 브리지**: `SynopJniBridge`는 `SynopEnvCallback`(`onReset`, `onStep`)에 JNI `GlobalRef`를 부착하고 네이티브 환경 핸들이 해제될 때 깔끔하게 반환합니다.</code></pre></div>
+<p>SynopEnvCallback cb = new SynopEnvCallback() { @Override public int onReset(int envIdx, boolean hasSeed, long seed, float[] outObs) { java.util.Arrays.fill(outObs, 0.0f); return SynopJniBridge.SYNOP_OK; } @Override public int onStep(int envIdx, float[] action, float[] outObs, float[] outRewardAndFlags) { outRewardAndFlags[OUT_REWARD_INDEX] = 1.0f; outRewardAndFlags[OUT_TERMINATED_INDEX] = 0.0f; outRewardAndFlags[OUT_TRUNCATED_INDEX] = 0.0f; return SynopJniBridge.SYNOP_OK; } };</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **Android AAR 패키징**:</code></pre></div>
+<p># Prerequisites: ANDROID_NDK_HOME set, rustup targets aarch64-linux-android + x86_64-linux-android, <code>cargo install cargo-ndk</code> ./scripts/pack_android_aar.sh                 # Builds arm64-v8a + x86_64 (API 26) -&gt; jvm/synop-android/src/main/jniLibs/ cd jvm &amp;&amp; ./gradlew :synop-android:assembleRelease</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **자주 겪는 주의사항**: 힙 기반 `ByteBuffer.allocate(...)`는 직접 주소 추출에 실패하므로 항상 `allocateDirect(...)`를 사용하십시오. 빠른 기기 빌드를 원하면 `pack_android_aar.sh`에 `--arm64-only`를 전달하고, `Activity.onDestroy`에서 `SyncVecEnv`를 반드시 닫으십시오.
+
+### 3.8 Kotlin Multiplatform 및 iOS (`jvm/synop-kmp`, `ios/`)
+
+- **`commonMain` `expect` / `actual` 아키텍처**:
+  `jvm/synop-kmp/src/commonMain/kotlin/rs/synop/kmp/`가 단일 공유 Kotlin API(`SynopTranslateKmp`, 텐서, 진단, RL)를 선언하고 세 플랫폼 `actual`이 이를 구현합니다.
+  - `jvmMain` → `:synop-java`(Java 23 Panama FFM)로 위임합니다.
+  - `androidMain` → `:synop-jni` + `SynopTranslateKmp`용 순수 Kotlin 레이아웃·동치성 커널로 위임합니다.
+  - `iosMain` → Kotlin/Native `cinterop`을 통해 `libsynop_ffi.a`와 18개 ISO C99 헤더 전체(`cpp/include/synop/synop_c*.h`)를 직접 바인딩합니다.</code></pre></div>
+<p>// Shared commonMain code — compiles identically for JVM, Android, and iOS val receipt = SynopTranslateKmp.transpileHfConfig(configJson, targetDialect = &quot;pytorch&quot;) val transposed = SynopTranslateKmp.transpose2dF32(weights, rows = 32, cols = 16)</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **`SynOPFFI.xcframework` 패키징 (macOS + Xcode 필수)**:</code></pre></div>
+<p># Prerequisites: macOS Xcode (<code>xcodebuild</code>), rustup targets aarch64-apple-ios &amp; aarch64-apple-ios-sim ./scripts/pack_ios_xcframework.sh</p>
+<p># Outputs: ios/build/SynOPFFI.xcframework (device arm64 + simulator arm64 + ios/module.modulemap)</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">- **자주 겪는 주의사항**: `xcodebuild -create-xcframework`는 macOS 전용입니다(Linux CI에서는 `kotlinc -Werror`로 `jvmMain`과 `androidMain`을 컴파일·검증합니다). `iosMain` C 콜백에 전달하는 Kotlin 객체는 `kotlinx.cinterop.StableRef.create(obj)`로 감싸고 `drop_fn`에서 해제하십시오.
+
+---
+
+## 4. SSOT 6개 언어 연산자 스키마 코드 생성 (`synop-xtask`)
+
+6개 호스트 언어 모두 `crates/synop-xtask`를 통해 단일 진실 공급원인 `synop-opschema::CORE_OP_TABLE`과 `SCHEMA_ABI_VERSION`에 고정되어 있습니다. `generated/` 아래의 파일은 절대 수동 편집하지 마십시오.
+
+### 새 연산자 추가 단계별 워크플로
+
+1. **연산자를 한 번만 등록**: `crates/synop-opschema/`(`CORE_OP_TABLE`)에 등록하고, 와이어 레이아웃이 바뀌면 `SCHEMA_ABI_VERSION`을 올립니다.
+2. **6개 언어 생성기 실행**:</code></pre></div>
+<p>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">   이 명령은 6개 언어 스키마 아티팩트 전체를 원자적으로 재생성합니다.
+   - `generated/include/synop_abi.h` — C99, C++20, Unreal Engine 5, iOS `cinterop`
+   - `generated/python/synop_opschema.py` — Python
+   - `generated/ts/synop_opschema.ts` — TypeScript (`stage-native.mjs`가 `ts/src/_opschema_generated.ts`로 동기화)
+   - `generated/csharp/SynopOpSchema.g.cs` — C# / .NET / Unity UPM
+   - `generated/java/SynopOpSchema.java` — Java 23 / Android JNI
+   - `generated/kotlin/SynopOpSchema.kt` — Kotlin Multiplatform
+3. **스테이징된 엔진 패키지 갱신**: 필요에 따라 `node ts/scripts/stage-native.mjs`, `./scripts/pack_unreal_plugin.sh`, `./scripts/pack_unity_upm.sh`를 실행합니다.
+4. **드리프트 제로 검증 (CI 게이트)**:</code></pre></div>
+<p>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">   생성된 스키마 파일 중 하나라도 `CORE_OP_TABLE`과 달라지면 하위 언어 테스트 스위트가 실행되기 전에 `--check`가 즉시 0이 아닌 종료 코드로 실패합니다.
+
+---
+
+## 5. 엔드투엔드 폴리글롯 검증 체크리스트
+
+릴리스를 생성하거나 C99 심볼·POD를 수정하기 전에는 로컬에서 전체 폴리글롯 검증 스위트를 실행합니다(GPU 런이 활성화된 경우 `CUDA_VISIBLE_DEVICES=`를 유지합니다).
+</code></pre></div>
+<h1 id="1-ssot-schema-drift-gate-rust-core-ffi-crates">1. SSOT schema drift gate &amp; Rust core + FFI crates<a class="anchor" href="#1-ssot-schema-drift-gate-rust-core-ffi-crates" aria-label="Link to section">#</a></h1>
+<p>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-ffi -p synop-translate</p>
+<h1 id="2-c99--pedantic-c20--fno-exceptions--fno-rtti-ue5-macro-pollution-tests">2. C99 (-pedantic) &amp; C++20 (-fno-exceptions -fno-rtti) + UE5 macro-pollution tests<a class="anchor" href="#2-c99--pedantic-c20--fno-exceptions--fno-rtti-ue5-macro-pollution-tests" aria-label="Link to section">#</a></h1>
+<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build cpp/build ctest --test-dir cpp/build --output-on-failure</p>
+<h1 id="3-python-zero-dep-venv">3. Python (zero-dep .venv)<a class="anchor" href="#3-python-zero-dep-venv" aria-label="Link to section">#</a></h1>
+<p>CUDA_VISIBLE_DEVICES= uv run pytest</p>
+<h1 id="4-typescript-node-api-v9-strict-tsc">4. TypeScript (Node-API v9 + strict tsc)<a class="anchor" href="#4-typescript-node-api-v9-strict-tsc" aria-label="Link to section">#</a></h1>
+<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-node --release SYNOP_PROFILE=release node ts/scripts/stage-native.mjs (cd ts &amp;&amp; npm run build &amp;&amp; npm test)</p>
+<h1 id="5-c-net-unity-netstandard21-net80-unsafesizeof-pod-checks">5. C# / .NET / Unity (netstandard2.1 + net8.0 + Unsafe.SizeOf POD checks)<a class="anchor" href="#5-c-net-unity-netstandard21-net80-unsafesizeof-pod-checks" aria-label="Link to section">#</a></h1>
+<p>CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release</p>
+<h1 id="6-java-23-panama-ffm-kotlin-multiplatform-jvmmain-androidmain--werror">6. Java 23 Panama FFM + Kotlin Multiplatform (jvmMain + androidMain -Werror)<a class="anchor" href="#6-java-23-panama-ffm-kotlin-multiplatform-jvmmain-androidmain--werror" aria-label="Link to section">#</a></h1>
+<p>(cd jvm &amp;&amp; ./gradlew :synop-java:test :synop-kmp:jvmTest :synop-kmp:compileDebugKotlinAndroid)</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">
+모든 계층이 정확히 동일한 컴파일된 Rust 코어를 검증하므로, 여섯 개 게이트가 모두 통과하면 데스크톱, 서버, 웹, Unreal Engine 5, Unity, Android 및 iOS 전반에서 엔드투엔드 ABI, 레이아웃, 메모리 안전성 및 수치 동치성이 완전히 보장됩니다.</code></pre></div><nav class="pager"><a href="07-synop-central-hub-transpiler.html">&larr; 07. SynOP Central Hub 트랜스파일러</a><a href="../api-explorer.html">API 탐색기 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-다중-언어-정합성-매트릭스">1. 다중 언어 정합성 매트릭스</a><a class="lvl-2" href="#2-순수-c99-abi-방화벽-cratessynop-ffi">2. 순수 C99 ABI 방화벽 (crates/synop-ffi)</a><a class="lvl-2" href="#3-게임-엔진-통합">3. 게임 엔진 통합</a><a class="lvl-3" href="#unreal-engine-53-unrealpluginssynop">Unreal Engine 5.3+ (unreal/Plugins/SynOP/)</a><a class="lvl-3" href="#unity-unitypackagescomsynopruntime">Unity (unity/Packages/com.synop.runtime/)</a><a class="lvl-2" href="#4-jvm-kotlin-multiplatform-및-모바일-통합">4. JVM, Kotlin Multiplatform 및 모바일 통합</a><a class="lvl-3" href="#java-23-panama-ffm-jvmsynop-java">Java 23 Panama FFM (jvm/synop-java)</a><a class="lvl-3" href="#android-art-jni-aar-jvmsynop-jni-jvmsynop-android">Android ART JNI &amp; AAR (jvm/synop-jni, jvm/synop-android)</a><a class="lvl-3" href="#kotlin-multiplatform-ios-jvmsynop-kmp-ios">Kotlin Multiplatform &amp; iOS (jvm/synop-kmp, ios/)</a><a class="lvl-2" href="#5-ssot-연산자-스키마-코드-생성-synop-xtask">5. SSOT 연산자 스키마 코드 생성 (synop-xtask)</a></aside>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-완전한-6개-언어-4개-엔진-동등성-매트릭스">1. 완전한 6개 언어 + 4개 엔진 동등성 매트릭스</a><a class="lvl-2" href="#2-순수-c99-abi-방화벽-심층-분석-cratessynop-ffi">2. 순수 C99 ABI 방화벽 심층 분석 (crates/synop-ffi)</a><a class="lvl-3" href="#21-panicfirewall-및-dlclose-안전-tls-오류-슬롯-cratessynop-ffisrcfirewallrs">2.1 PanicFirewall 및 dlclose 안전 TLS 오류 슬롯 (crates/synop-ffi/src/firewall.rs)</a><a class="lvl-3" href="#22-4계층-pod-레이아웃-검증">2.2 4계층 POD 레이아웃 검증</a><a class="lvl-3" href="#23-메모리-소유권-및-결정론적-해제-계약">2.3 메모리 소유권 및 결정론적 해제 계약</a><a class="lvl-2" href="#3-언어-및-게임모바일-엔진별-단계별-가이드">3. 언어 및 게임·모바일 엔진별 단계별 가이드</a><a class="lvl-3" href="#31-python-pyo3-023-maturin">3.1 Python (PyO3 0.23 + maturin)</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -109,6 +351,8 @@ CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></
   </div>
 
   <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

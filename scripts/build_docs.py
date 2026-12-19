@@ -419,7 +419,8 @@ def render_inline(text: str, page_is_guide: bool = True) -> str:
     s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _link, s)
     s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
     s = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", s)
-    s = re.sub(r"\$([^$]+)\$", r'<span class="math">\1</span>', s)
+    # Keep inline $...$ intact for KaTeX auto-render (outside code spans)
+    s = re.sub(r"\$([^$\n]+)\$", r'<span class="math">$\1$</span>', s)
 
     for idx, tok in enumerate(code_tokens):
         s = s.replace(f"\x00CODE{idx}\x00", tok)
@@ -770,6 +771,29 @@ def render_markdown(
         if re.match(r"^-{3,}$|^\*{3,}$", stripped):
             out.append("<hr />")
             i += 1
+            continue
+
+        # Display math block $$ ... $$
+        if stripped.startswith("$$"):
+            if stripped.endswith("$$") and len(stripped) > 4:
+                math_expr = stripped[2:-2].strip()
+                out.append(f'<div class="math-block">$${html.escape(math_expr)}$$</div>')
+                i += 1
+                continue
+            math_lines: list[str] = []
+            rest_first = stripped[2:].strip()
+            if rest_first:
+                math_lines.append(rest_first)
+            i += 1
+            while i < n and not lines[i].strip().endswith("$$"):
+                math_lines.append(lines[i])
+                i += 1
+            if i < n:
+                tail = lines[i].strip()[:-2].strip()
+                if tail:
+                    math_lines.append(tail)
+                i += 1
+            out.append(f'<div class="math-block">$${html.escape(chr(10).join(math_lines))}$$</div>')
             continue
 
         if stripped.startswith("```"):
@@ -1296,6 +1320,22 @@ tbody tr:hover { background: var(--accent-soft); }
   border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
+.math-block {
+  margin: 1.1rem 0;
+  padding: 0.95rem 1.2rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+}
+.math {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: var(--text);
+}
 .diagram-card {
   background: var(--bg-surface);
   background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
@@ -1636,6 +1676,7 @@ def render_shell(
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="{root_base}assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="{locale_base}" data-root="{root_base}" data-page="{html.escape(page_rel)}" data-copied="{html.escape(ui['copied_btn'])}" data-search-empty="{html.escape(ui['search_empty'])}" data-search-no-hits="{html.escape(ui['search_no_hits'])}">
   <header class="topbar">
@@ -1697,6 +1738,8 @@ def render_shell(
   </div>
 
   <script src="{root_base}assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){{renderMathInElement(document.querySelector('main.content'),{{delimiters:[{{left:'$$',right:'$$',display:true}},{{left:'$',right:'$',display:false}}],ignoredTags:['script','noscript','style','textarea','pre','code']}});}}"></script>
   {extra_scripts}
 </body>
 </html>

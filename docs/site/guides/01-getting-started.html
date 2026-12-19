@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../" data-page="guides/01-getting-started.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
@@ -69,115 +70,269 @@
 
     <main class="content">
       <h1 id="01-getting-started-multi-language-build-matrix">01 — Getting Started &amp; Multi-Language Build Matrix<a class="anchor" href="#01-getting-started-multi-language-build-matrix" aria-label="Link to section">#</a></h1>
-<p>This guide covers environment prerequisites, build commands, verification suites, and minimal working examples across every language and engine supported by <strong>SynOP</strong>.</p>
-<blockquote class="callout"><p><strong>GPU Isolation Convention</strong>: All CPU unit and integration tests can be executed safely without touching local GPUs by prefixing commands with <code>CUDA_VISIBLE_DEVICES=</code>.</p></blockquote>
+<p>Welcome to <strong>SynOP</strong> — a pure Rust-native, multi-hardware (CPU, CUDA, ROCm, Metal, Vulkan, TPU/PJRT, and custom OOT/NPU) deep learning, inference serving, and universal reinforcement learning framework.</p>
+<p>This manual walks you step by step through how the workspace is organized, how to install and build SynOP in every supported language and game engine, how to write and run your first end-to-end program in six languages, and how to troubleshoot common environment snags.</p>
+<blockquote class="callout"><p><strong>GPU Isolation Convention</strong>: Every CPU unit test, integration test, and codegen check in this guide can run safely on a workstation with active GPU workloads by prefixing commands with <code>CUDA_VISIBLE_DEVICES=</code>.</p></blockquote>
 <hr />
-<h2 id="1-prerequisites-matrix">1. Prerequisites Matrix<a class="anchor" href="#1-prerequisites-matrix" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>Target</th><th>Minimum Toolchain</th><th>Build / Test Tool</th><th>Packaging Artifact</th></tr></thead><tbody><tr><td><strong>Rust Core</strong></td><td>Rust 1.75+ (2021 edition)</td><td><code>cargo</code></td><td><code>crates.io</code> (<code>synop</code>, 22 workspace crates)</td></tr><tr><td><strong>Python</strong></td><td>Python 3.10+ (tested 3.11)</td><td><code>uv</code> + <code>maturin</code> + <code>pytest</code></td><td>PyPI wheel (<code>synop-rs</code>)</td></tr><tr><td><strong>TypeScript / JS</strong></td><td>Node.js 18+ (tested 20.20)</td><td><code>npm</code> + <code>napi-rs</code></td><td><code>@synop-rs/synop</code> (<code>.node</code> addon)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td>GCC 11+ / Clang 14+ / MSVC 2022, CMake 3.20+</td><td><code>cargo</code> + <code>cmake</code> + <code>ctest</code></td><td><code>libsynop_ffi.{so,dylib,dll,a}</code> + <code>cpp/include/synop/</code></td></tr><tr><td><strong>Unreal Engine 5</strong></td><td>UE 5.3+ (C++20)</td><td><code>./scripts/pack_unreal_plugin.sh</code></td><td><code>unreal/Plugins/SynOP/</code></td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td>.NET 8 SDK (<code>netstandard2.1</code> + <code>net8.0</code>), Unity 2021.3+</td><td><code>dotnet test</code> + <code>./scripts/pack_unity_upm.sh</code></td><td>NuGet <code>SynOP.NET</code> &amp; UPM <code>com.synop.runtime</code></td></tr><tr><td><strong>Java / Kotlin / Mobile</strong></td><td>JDK 23 (Panama FFM), Gradle 8.12+, Android NDK / Xcode</td><td><code>gradle -p jvm check</code> + <code>pack_android_aar.sh</code> / <code>pack_ios_xcframework.sh</code></td><td>Maven JAR, Android AAR, iOS <code>SynOPFFI.xcframework</code></td></tr></tbody></table></div>
+<h2 id="1-who-this-guide-is-for-how-synop-is-structured">1. Who This Guide Is For &amp; How SynOP Is Structured<a class="anchor" href="#1-who-this-guide-is-for-how-synop-is-structured" aria-label="Link to section">#</a></h2>
+<p>Whether you are a <strong>systems engineer</strong> writing zero-allocation Rust or C++20 kernels, an <strong>ML researcher</strong> iterating in Python with PyTorch/HuggingFace interoperability, a <strong>full-stack TypeScript engineer</strong> running diagnostics in Node.js, or a <strong>game/mobile developer</strong> shipping inference inside Unreal Engine 5, Unity, Android, or iOS — you interact with the exact same Rust execution engine.</p>
+<p>SynOP enforces three structural rules across the entire repository:</p>
+<ol><li><strong>Zero external runtime dependencies in the core stack</strong>: Everything from FP8/GGUF quantization and BLIS GEMM to autograd, neural layers, serving, diagnostics, and the cross-framework transpiler lives inside 22 modular workspace crates.</li><li><strong>Single Source of Truth (SSOT) ABI codegen</strong>: <code>synop-opschema</code> defines the canonical 63 core operators and schema constants; <code>synop-xtask</code> deterministically generates synchronized headers and bindings for <strong>6 languages</strong> (<code>generated/{include,python,ts,csharp,java,kotlin}</code>).</li><li><strong>Compile-time safety first</strong>: Numeric finiteness, physical NULL exclusion, and FFI panic firewalls are shared invariants across every language binding (see <a href="02-safety-and-numeric-integrity.html">02 — Safety &amp; Numeric Integrity</a>).</li></ol>
+<h3 id="the-22-workspace-crates-at-a-glance">The 22 Workspace Crates at a Glance<a class="anchor" href="#the-22-workspace-crates-at-a-glance" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Layer</th><th>Crate</th><th>What It Does</th><th>When You Touch It</th></tr></thead><tbody><tr><td><strong>Root Facade</strong></td><td><code>synop</code> (<code>.</code>)</td><td>Unified Rust facade re-exporting all layers plus optional PyO3 Python extension (<code>src/python/</code>)</td><td>Importing SynOP in Rust apps or building the Python wheel via <code>maturin</code></td></tr><tr><td><strong>Foundation</strong></td><td><code>synop-dtype</code></td><td><code>#![no_std]</code> formats, SoftFloat, FP8 (9 types), BitPacked1, 17 quantization schemes, domain scalars (<code>FiniteF32</code>..<code>LogProbF32</code>), and <code>PhiloxRng</code></td><td>Adding quantization codecs, dtypes, domain scalars, or deterministic RNG logic</td></tr><tr><td><strong>Foundation</strong></td><td><code>synop-opschema</code></td><td><code>#![no_std]</code> 64B <code>OpDescriptor</code>, 63 core op schemas, symbolic shape inference, and 14 domain op specs</td><td>Adding or modifying canonical operator signatures before running <code>synop-xtask</code></td></tr><tr><td><strong>Layer 0 (HAL)</strong></td><td><code>synop-hal</code></td><td>OS PAL dynamic driver loader (<code>dlopen</code>), <code>DeviceAddr</code>/<code>DeviceBacking</code>, AVX2+FMA CPU BLIS GEMM, and runtime-loaded CUDA/ROCm/Metal/Vulkan/TPU-PJRT backends</td><td>Porting to new hardware, tuning SIMD/GPU drivers, or debugging device discovery</td></tr><tr><td><strong>Layer 1</strong></td><td><code>synop-compute</code></td><td>Caching block allocator, <code>DenseTensor</code>, zero-byte <code>TypedTensor&lt;S&gt;</code>, <code>DeviceNumericStatus</code> latch, and fused CPU/GPU compute kernels</td><td>Implementing or optimizing tensor kernels, FlashAttention, or typestate transitions</td></tr><tr><td><strong>Layer 1.5</strong></td><td><code>synop-dist</code></td><td>Runtime <code>libnccl.so.2</code> loader, pluggable <code>CollectiveBackend</code> SPI, DDP, and FSDP ZeRO-3</td><td>Configuring multi-GPU collectives or sharded distributed training</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-tensor</code></td><td>Standalone matrix math, einsum, scaled/grouped BLAS, exact/iterative/randomized linear algebra (cuSOLVER + CPU), sparse CSR/COO, and spatial kNN</td><td>Running numerical linear algebra or sparse/spatial ops without neural-net deps</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-graph</code></td><td>Static SSA Graph IR, compiler passes (DCE/CSE/fusion), static memory planner, and CUDA Graph capture/replay</td><td>Compiling static execution graphs or reducing kernel launch overhead</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-io</code></td><td>Zero-dependency Safetensors v1 and GGUF v3 checkpoint readers/writers</td><td>Loading HuggingFace <code>.safetensors</code> or quantized <code>.gguf</code> weights</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-autograd</code></td><td>Reverse-mode Tape/VJP engine, 10 fused optimizers (<code>AdamW</code>, <code>Lion</code>, <code>Adafactor</code>, etc.), <code>VerifiedGrads&lt;&#x27;a&gt;</code>, and <code>GradScaler</code></td><td>Writing custom backward passes, optimizers, or mixed-precision training loops</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-nn</code></td><td>Core layers (<code>Linear</code>, <code>RmsNorm</code>, <code>Embedding</code>, <code>Conv</code>), KV-cache, <code>LlamaForCausalLM</code>, MoE, SSM, DiT, DLM, and speculative drafters</td><td>Building model architectures or training neural network modules</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-vision</code></td><td><code>RoIAlign</code>, <code>GridSample</code>, NMS, GIoU, Swin windows, Mixup/CutMix, and ConvNeXt/Swin/ViT/MBConv/FPN backbones</td><td>Computer vision preprocessing, detection, or backbone models</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-audio</code></td><td>STFT, Mel, MFCC, Griffin-Lim, SincResample, SpecAugment, and Conformer/RNN-T/RVQ/FSQ speech modules</td><td>Audio DSP frontends or speech/acoustic modeling</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-3d</code></td><td>3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF, and PointNet++ layers</td><td>Neural rendering, point clouds, or 3D spatial game-engine integration</td></tr><tr><td><strong>Layer 3b</strong></td><td><code>synop-inspect</code></td><td>Zero-overhead <code>ActiveSessionRegistry</code>, <code>JacobianLens</code>, <code>GradientChecker</code>, <code>NormChecker</code>, <code>DiagnosticsSuite</code>, CKA, and quantization SQNR forensics</td><td>Debugging NaN/exploding gradients, checking VJP/JVP adjoints, or profiling layer health</td></tr><tr><td><strong>Layer 4</strong></td><td><code>synop-model</code></td><td>Frozen multi-net topology, zero-copy <code>WeightBank</code>, CoW <code>StateBank</code>, 4-domain <code>PrecisionMap</code>, <code>AdapterBank</code>, and <code>ModalityRouter</code></td><td>Managing multi-adapter models, LoRA banks, or mixed-precision plans</td></tr><tr><td><strong>Layer 5</strong></td><td><code>synop-serve</code></td><td>Pure inference engine: continuous batching, paged KV pool, prefix radix cache, stateless Philox decode, speculative + multi-LoRA SGMV</td><td>Deploying low-latency LLM/multimodal serving without training overhead</td></tr><tr><td><strong>Layer 6</strong></td><td><code>synop-framework</code></td><td>Thin composable training &amp; universal RL framework (<code>GRPO</code>, <code>Dr.GRPO</code>, <code>RLOO</code>, <code>PPO</code>, <code>DPO</code>, <code>SimPO</code>, <code>OPD</code>, diffusion/flow RL, control RL)</td><td>Running post-training RLVR, distillation, or control RL loops</td></tr><tr><td><strong>Interop Axis</strong></td><td><code>synop-translate</code></td><td>Central Hub Canonical IR, <code>DialectVerifier</code>, <code>SourceRewriter</code>, weight/layout translator, multi-target emitters (PyTorch/HF/JAX/SynOP), and equivalence oracle</td><td>Importing PyTorch/HuggingFace/JAX models into SynOP or exporting across frameworks</td></tr><tr><td><strong>FFI Bridge</strong></td><td><code>synop-ffi</code></td><td>Pure C99 ABI (<code>libsynop_ffi</code>), 1032B <code>dlclose</code>-safe TLS <code>PanicFirewall</code>, and C++20/C#/Java/UE5/Unity/mobile native target</td><td>Exposing new Rust APIs to C99, C++20, C#, Java, Kotlin, Swift, UE5, or Unity</td></tr><tr><td><strong>Node Bridge</strong></td><td><code>synop-node</code></td><td>Pure C Node-API v9 (<code>napi-rs</code>) native addon (<code>synop_node.node</code>) backing <code>@synop-rs/synop</code></td><td>Exposing new Rust APIs to TypeScript and Node.js</td></tr><tr><td><strong>Codegen Tool</strong></td><td><code>synop-xtask</code></td><td>Deterministic SSOT code generator emitting ABI headers and op tables into <code>generated/</code></td><td>Regenerating or verifying (<code>--check</code>) 6-language schema artifacts after editing <code>synop-opschema</code></td></tr></tbody></table></div>
 <hr />
-<h2 id="2-build-verify-by-language">2. Build &amp; Verify by Language<a class="anchor" href="#2-build-verify-by-language" aria-label="Link to section">#</a></h2>
-<h3 id="rust-all-22-workspace-crates">Rust (All 22 Workspace Crates)<a class="anchor" href="#rust-all-22-workspace-crates" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Verify core typestate and numeric safety
+<h2 id="2-prerequisites-matrix">2. Prerequisites Matrix<a class="anchor" href="#2-prerequisites-matrix" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Target</th><th>Minimum Toolchain</th><th>Build / Test Command</th><th>Packaged Artifact</th></tr></thead><tbody><tr><td><strong>Rust Core</strong></td><td>Rust 1.75+ (2021 edition)</td><td><code>cargo test</code></td><td>Workspace crates (<code>synop</code> + 21 crates)</td></tr><tr><td><strong>Python</strong></td><td>Python 3.10+ (tested 3.11)</td><td><code>uv</code> + <code>maturin</code> + <code>pytest</code></td><td>PyPI wheel (<code>synop</code>)</td></tr><tr><td><strong>TypeScript / JS</strong></td><td>Node.js 20.0+ (ESM + TC39 <code>using</code>)</td><td><code>cargo</code> + <code>node ./scripts/stage-native.mjs</code> + <code>npm test</code></td><td><code>@synop-rs/synop</code> (<code>synop_node.node</code> + <code>dist/</code>)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td>GCC 11+ / Clang 14+ / MSVC 2022, CMake 3.20+</td><td><code>cargo</code> + <code>cmake</code> + <code>ctest</code></td><td><code>libsynop_ffi.{so,dylib,dll,a}</code> + <code>cpp/include/synop/</code></td></tr><tr><td><strong>Unreal Engine 5</strong></td><td>UE 5.3+ (C++20)</td><td><code>./scripts/pack_unreal_plugin.sh</code></td><td><code>unreal/Plugins/SynOP/</code></td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td>.NET 8 SDK (<code>netstandard2.1</code> + <code>net8.0</code>), Unity 2022.3+</td><td><code>dotnet test csharp/SynOP.sln</code> + <code>./scripts/pack_unity_upm.sh</code></td><td><code>SynOP.dll</code> &amp; UPM <code>unity/Packages/com.synop.runtime/</code></td></tr><tr><td><strong>Java / KMP / Mobile</strong></td><td>JDK 23 (Panama FFM), Gradle 8.12+, Android NDK / Xcode</td><td><code>gradle -p jvm check</code> + <code>pack_android_aar.sh</code> / <code>pack_ios_xcframework.sh</code></td><td>Maven JARs, Android <code>jniLibs</code> AAR, iOS <code>SynOPFFI.xcframework</code></td></tr></tbody></table></div>
+<hr />
+<h2 id="3-step-by-step-installation-environment-setup">3. Step-by-Step Installation &amp; Environment Setup<a class="anchor" href="#3-step-by-step-installation-environment-setup" aria-label="Link to section">#</a></h2>
+<p>Clone the repository and enter the workspace root first:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">git clone https://github.com/synop-rs/SynOP.git
+cd SynOP</code></pre></div>
+<h3 id="31-rust-core-all-22-workspace-crates">3.1 Rust Core (All 22 Workspace Crates)<a class="anchor" href="#31-rust-core-all-22-workspace-crates" aria-label="Link to section">#</a></h3>
+<p>Ensure <code>rustc --version</code> reports <code>1.75.0</code> or newer (<code>rustup update stable</code>). No system C libraries are required for CPU builds:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Verify TypedTensor typestate safety, Deep Diagnostics Suite, Transpiler, and SSOT codegen
 CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor
-
-# Verify Deep Diagnostics Suite (JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite)
 CUDA_VISIBLE_DEVICES= cargo test -p synop-inspect
-
-# Verify SynOP Central Hub Transpiler &amp; Source Rewriter Registry
 CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-translate
-
-# Verify SSOT 6-language OpSchema codegen is up to date
 CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
-<h3 id="python-pyo3-maturin">Python (<code>PyO3</code> + <code>maturin</code>)<a class="anchor" href="#python-pyo3-maturin" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Editable native extension build (uv-managed venv recommended)
-CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv
-
-# Full zero-dependency Python test suite (102 core tests)
-CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/
-
-# Optional: run live PyTorch + HuggingFace numerical equivalence tests in an env with torch &amp; transformers
-CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div>
-<p>Minimal Python quickstart:</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop
-import synop.nn as snn
-import synop.compute as sc
-
-x = synop.Tensor.from_list([1.0, -0.5, 0.25, 2.0, 0.1, -1.2, 0.8, 0.3], [2, 4])
-norm = snn.RmsNorm(4, eps=1e-6)
-proj = snn.Linear(4, 2, bias=True)
-
-h = sc.activation(norm(x), &quot;silu&quot;)
-out = proj(h)
-print(out.shape, out.tolist())</code></pre></div>
-<h3 id="typescript-synop-rssynop-node-api-v9">TypeScript (<code>@synop-rs/synop</code>, Node-API v9)<a class="anchor" href="#typescript-synop-rssynop-node-api-v9" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node
-cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test</code></pre></div>
-<p>Minimal TypeScript quickstart:</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-ts">import { Tensor, inspect } from &quot;@synop-rs/synop&quot;;
-
-using x = Tensor.fromF32([1.0, 2.0, 3.0, 4.0], [2, 2]);
-const checker = new inspect.NormChecker();
-const stats = checker.computeTensorNorms([1.0, 2.0, 3.0, 4.0], 2, 2);
-console.log({ l2: stats.l2, spectralNorm: stats.spectralNorm });</code></pre></div>
-<h3 id="c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">C99 &amp; C++20 (<code>libsynop_ffi</code>, <code>-fno-exceptions -fno-rtti</code>)<a class="anchor" href="#c99-c20-libsynop-ffi--fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
+<h3 id="32-python-uv-maturin-optional-pytorchhf-equivalence-env">3.2 Python (<code>uv</code> + <code>maturin</code> + Optional PyTorch/HF Equivalence Env)<a class="anchor" href="#32-python-uv-maturin-optional-pytorchhf-equivalence-env" aria-label="Link to section">#</a></h3>
+<p>SynOP uses <code>uv</code> for fast, reproducible Python environments and <code>maturin</code> to compile the PyO3 native module (<code>synop._core</code>):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python maturin pytest
+CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv      # Editable PyO3 build into .venv
+CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/   # Full zero-dep Python suite</code></pre></div>
+<p><strong>Optional Live PyTorch + HuggingFace Numerical Equivalence</strong>: Keep <code>torch</code> and <code>transformers</code> in a separate environment so <code>.venv</code> stays zero-dependency, then run:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div>
+<h3 id="33-typescript-nodejs-synop-rssynop-node-api-v9">3.3 TypeScript / Node.js (<code>@synop-rs/synop</code>, Node-API v9)<a class="anchor" href="#33-typescript-nodejs-synop-rssynop-node-api-v9" aria-label="Link to section">#</a></h3>
+<p>Verify <code>node --version</code> is <code>&gt;=20.0.0</code> (required by <code>ts/package.json</code> for native ESM, <code>node:test</code>, and TC39 <code>using</code> / <code>Symbol.dispose</code>):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">(cd ts &amp;&amp; npm install)
+CUDA_VISIBLE_DEVICES= cargo build -p synop-node
+# Stage target/debug/libsynop_node.{so,dylib,dll} -&gt; ts/synop_node.node and sync _opschema_generated.ts
+node ts/scripts/stage-native.mjs
+# (Release: cargo build -p synop-node --release &amp;&amp; SYNOP_PROFILE=release node ts/scripts/stage-native.mjs)
+(cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test)</code></pre></div>
+<p>Or run <code>(cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm run build &amp;&amp; npm test)</code> in one shot.</p>
+<h3 id="34-c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">3.4 C99 &amp; C++20 (<code>libsynop_ffi</code>, <code>-fno-exceptions -fno-rtti</code>)<a class="anchor" href="#34-c99-c20-libsynop-ffi--fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
+<p>Every C++20 header in <code>cpp/include/synop/</code> is tested under <strong>both</strong> standard C++20 and strict <code>-fno-exceptions -fno-rtti</code> (returning <code>synop::Expected&lt;T&gt;</code> instead of throwing):</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+# Defaults SYNOP_FFI_LIB_DIR to target/debug; pass -DSYNOP_FFI_LIB_DIR=$PWD/target/release for release
 CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build
 CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j
 CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V</code></pre></div>
-<p>Minimal C++20 quickstart (zero exceptions, zero RTTI, compile-time <code>TypedTensor</code> typestate):</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+<p>In your own CMake project, link against <code>SynOP::synop</code> (exports <code>cpp/include</code>, <code>generated/include</code>, <code>cxx_std_20</code>, and <code>libsynop_ffi</code>).</p>
+<h3 id="35-unreal-engine-53-native-plugin">3.5 Unreal Engine 5.3+ Native Plugin<a class="anchor" href="#35-unreal-engine-53-native-plugin" aria-label="Link to section">#</a></h3>
+<p>SynOP ships a UE5 plugin descriptor (<code>unreal/Plugins/SynOP/SynOP.uplugin</code>, UE <code>5.3.0+</code>, supporting <code>Win64</code>, <code>Linux</code>, <code>Mac</code>, <code>Android</code>, and <code>IOS</code>):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Validates SynOP.uplugin, builds release synop-ffi, and stages headers + synop_abi.h + native lib
+CUDA_VISIBLE_DEVICES= ./scripts/pack_unreal_plugin.sh   # Optional flags: --debug, --skip-rust
+cp -r unreal/Plugins/SynOP /path/to/YourUEProject/Plugins/SynOP</code></pre></div>
+<p>Then enable <code>&quot;SynOP&quot;</code> in your <code>.uproject</code>, add <code>&quot;SynOPRuntime&quot;</code> to <code>PublicDependencyModuleNames</code> in <code>&lt;YourGame&gt;.Build.cs</code>, regenerate project files, and <code>#include &quot;synop/synop.hpp&quot;</code> (compiles cleanly with Unreal&#x27;s <code>-fno-exceptions -fno-rtti</code> defaults).</p>
+<h3 id="36-c-net-unity-netstandard21-net80-upm-il2cpp">3.6 C# / .NET / Unity (<code>netstandard2.1</code> + <code>net8.0</code> + UPM + IL2CPP)<a class="anchor" href="#36-c-net-unity-netstandard21-net80-upm-il2cpp" aria-label="Link to section">#</a></h3>
+<p><code>csharp/src/SynOP/SynOP.csproj</code> multi-targets <code>netstandard2.1</code> (Unity Mono + IL2CPP) and <code>net8.0</code> (desktop/server .NET):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
+CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh       # Optional flags: --debug, --skip-rust, --skip-dotnet</code></pre></div>
+<p><code>pack_unity_upm.sh</code> verifies zero <code>.asmdef</code> same-directory collisions or empty <code>.asmdef</code> folders in <code>unity/Packages/com.synop.runtime/Runtime/</code>, then stages <code>SynOP.dll</code> into <code>Plugins/Managed/</code> and <code>libsynop_ffi.*</code> into <code>Plugins/&lt;OS&gt;/&lt;Arch&gt;/</code>. Import into Unity 2022.3+ via <strong>Package Manager → Add package from disk... → <code>unity/Packages/com.synop.runtime/package.json</code></strong>.</p>
+<blockquote class="callout"><p><strong>Unity IL2CPP AOT Notes</strong>: All P/Invoke structs (<code>FiniteF32</code>, <code>DeviceAddr</code>, <code>SynopNumericStatusInfoNative</code>, <code>SynopGrpoLossResultNative</code>) are strictly blittable with layout assertions matching C99. Hot-path APIs accept <code>ReadOnlySpan&lt;float&gt;</code> / <code>Span&lt;float&gt;</code> (<code>stackalloc</code> and <code>NativeArray&lt;T&gt;</code>) for <strong>zero-GC</strong> frame updates under IL2CPP.</p></blockquote>
+<h3 id="37-java-23-panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework">3.7 Java 23 (Panama FFM) / Kotlin Multiplatform / Android AAR / iOS XCFramework<a class="anchor" href="#37-java-23-panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework" aria-label="Link to section">#</a></h3>
+<p><code>jvm/</code> contains <code>:synop-java</code> (JDK 23 Panama FFM — zero JNI boilerplate), <code>:synop-jni</code> (Android/legacy JVM), <code>:synop-kmp</code> (Kotlin Multiplatform), and <code>:synop-android</code> (auto-enabled when <code>ANDROID_HOME</code> or <code>ANDROID_SDK_ROOT</code> is set):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Ensure JDK 23 is active (`java -version`); use GRADLE_OPTS if Gradle needs extra heap or no daemon
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= GRADLE_OPTS=&quot;-Xmx2g -Dorg.gradle.daemon=false&quot; gradle -p jvm check
+
+# Android AAR (requires ANDROID_NDK_HOME, `cargo install cargo-ndk`, and Android rustup targets)
+ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-only, --api 28, --debug
+
+# iOS XCFramework (macOS + Xcode + aarch64-apple-ios / aarch64-apple-ios-sim targets)
+./scripts/pack_ios_xcframework.sh   # Outputs ios/build/SynOPFFI.xcframework</code></pre></div>
+<hr />
+<h2 id="4-first-complete-programs-line-by-line-walkthroughs">4. First Complete Programs (Line-by-Line Walkthroughs)<a class="anchor" href="#4-first-complete-programs-line-by-line-walkthroughs" aria-label="Link to section">#</a></h2>
+<p>Each example below builds a real, end-to-end SynOP pipeline using verified APIs from the repository test suites.</p>
+<h3 id="41-rust-compile-time-safe-causal-attention-softmax">4.1 Rust — Compile-Time-Safe Causal Attention Softmax<a class="anchor" href="#41-rust-compile-time-safe-causal-attention-softmax" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_compute::{
+    apply_additive_mask, softmax_mask_safe, ComputeContext, ComputeResult, Finite, MaskSafe,
+    TypedTensor,
+};
+
+fn main() -&gt; ComputeResult&lt;()&gt; {
+    // 1. Create a 2-thread CPU compute context (owns allocator + 4B DeviceNumericStatus latch).
+    let ctx = ComputeContext::cpu(2)?;
+
+    // 2. Construct proven-Finite attention scores [2, 2]; rejects NaN / ±Inf immediately.
+    let scores = TypedTensor::&lt;Finite&gt;::from_f32_slice(&amp;ctx, &amp;[2, 2], &amp;[1.0, 2.0, 0.5, 1.5])?;
+
+    // 3. Build an upper-triangular causal mask [2, 2] with 0.0 on/below diagonal and -Inf above.
+    let mask = TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(&amp;ctx, 2)?;
+
+    // 4. Add Finite + MaskSafe -&gt; MaskSafe (compile-time state transition).
+    let masked = apply_additive_mask(&amp;ctx, &amp;scores, &amp;mask)?;
+
+    // 5. Purify MaskSafe -&gt; Finite via softmax (maps -Inf -&gt; 0.0 safely).
+    let probs: TypedTensor&lt;Finite&gt; = softmax_mask_safe(&amp;ctx, &amp;masked)?;
+
+    // 6. Copy result back to host Vec&lt;f32&gt; and print.
+    let values = probs.as_dense().to_f32_vec(&amp;ctx)?;
+    println!(&quot;shape={:?} probs={:?}&quot;, probs.shape(), values);
+    Ok(())
+}
+// Expected output:
+// shape=[2, 2] probs=[1.0, 0.0, 0.26894143, 0.7310586]</code></pre></div>
+<h3 id="42-python-native-rmsnorm-silu-linear-projection">4.2 Python — Native RMSNorm + SiLU + Linear Projection<a class="anchor" href="#42-python-native-rmsnorm-silu-linear-projection" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop
+import synop.compute as sc
+import synop.nn as snn
+
+# 1. Allocate a native Rust-backed FP32 tensor of shape [2, 4] on CPU.
+x = synop.Tensor.from_list([1.0, -0.5, 0.25, 2.0, 0.1, -1.2, 0.8, 0.3], [2, 4])
+
+# 2. Instantiate native Rust modules (deterministic Philox seed on Linear).
+norm = snn.RmsNorm(4, eps=1e-5)
+proj = snn.Linear(4, 2, bias=True, seed=42)
+
+# 3. Run RMSNorm -&gt; SiLU activation -&gt; Linear projection entirely in Rust.
+h = sc.activation(norm.forward(x), &quot;silu&quot;)
+out = proj.forward(h)
+
+# 4. Inspect shape and host Python list.
+print(&quot;shape:&quot;, out.shape)
+print(&quot;values:&quot;, [round(v, 4) for v in out.tolist()])
+# Expected output:
+# shape: [2, 2]
+# values: [&lt;4 deterministic finite floats for seed=42&gt;]</code></pre></div>
+<h3 id="43-typescript-deterministic-raii-using-matmul-norm-diagnostics">4.3 TypeScript — Deterministic RAII (<code>using</code>) + MatMul + Norm Diagnostics<a class="anchor" href="#43-typescript-deterministic-raii-using-matmul-norm-diagnostics" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-ts">import { NormChecker, Tensor } from &quot;@synop-rs/synop&quot;;
+
+// 1. Allocate native Rust tensors backed by TC39 Symbol.dispose (`using` frees deterministically).
+using a = Tensor.fromFloat32Array(new Float32Array([1, 2, 3, 4]), [2, 2]);
+using b = Tensor.fromFloat32Array([5, 6, 7, 8], [2, 2]);
+
+// 2. Execute native Rust matrix multiplication: [[1,2],[3,4]] @ [[5,6],[7,8]].
+using prod = a.matmul(b);
+const values = prod.toFloat32Array();
+console.log(&quot;matmul:&quot;, Array.from(values));
+
+// 3. Compute spectral norm, stable rank, and FP8 E4M3 overflow headroom via synop-inspect.
+const stats = NormChecker.computeTensorNorms(values, { rows: 2, cols: 2, powerIters: 40 });
+console.log({
+  l2Norm: Number(stats.l2Norm.toFixed(4)),
+  spectralNorm: Number((stats.spectralNorm ?? 0).toFixed(4)),
+  fp8HeadroomDb: Number(stats.fp8E4m3HeadroomDb.toFixed(2)),
+  hasNonFinite: stats.hasNonFinite,
+});
+// Expected output:
+// matmul: [ 19, 22, 43, 50 ]
+// { l2Norm: 72.0694, spectralNorm: 72.0659, fp8HeadroomDb: 19.04, hasNonFinite: false }</code></pre></div>
+<h3 id="44-c20--fno-exceptions--fno-rtti-zero-overhead-typedtensor-pipeline">4.4 C++20 (<code>-fno-exceptions -fno-rtti</code>) — Zero-Overhead <code>TypedTensor</code> Pipeline<a class="anchor" href="#44-c20--fno-exceptions--fno-rtti-zero-overhead-typedtensor-pipeline" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include &quot;synop/synop.hpp&quot;
 
 int main() {
+    // 1. Stack-allocated shape and scores (zero heap allocations on input).
     const int64_t dims[2] = {2, 2};
     const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
 
+    // 2. Construct compile-time TypedTensor&lt;FiniteState&gt; and causal TypedTensor&lt;MaskSafeState&gt;.
     auto fin  = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(scores, dims);
     auto mask = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(2);
-    if (!fin || !mask) return 1;
+    if (!fin || !mask) {
+        std::fprintf(stderr, &quot;init failed: %s\n&quot;, (!fin ? fin.error() : mask.error()).message.c_str());
+        return 1;
+    }
 
+    // 3. Apply additive mask (Finite + MaskSafe -&gt; MaskSafe) and purify via softmax (-&gt; Finite).
     auto masked = fin.value().apply_additive_mask(mask.value());
-    auto probs  = masked.value().softmax_mask_safe(); // returns TypedTensor&lt;FiniteState&gt;
-    return probs.has_value() ? 0 : 1;
-}</code></pre></div>
-<h3 id="c-net-unity-netstandard21-net-80-upm">C# / .NET / Unity (<code>netstandard2.1</code> + <code>.NET 8.0</code> + UPM)<a class="anchor" href="#c-net-unity-netstandard21-net-80-upm" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
-CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
-# Stage managed DLL + native library into unity/Packages/com.synop.runtime/Plugins/
-./scripts/pack_unity_upm.sh</code></pre></div>
-<h3 id="java-23-panama-ffm-kotlin-multiplatform-android-jni-ios">Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS<a class="anchor" href="#java-23-panama-ffm-kotlin-multiplatform-android-jni-ios" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
-CUDA_VISIBLE_DEVICES= gradle -p jvm check
+    if (!masked) return 1;
+    auto probs = masked.value().softmax_mask_safe();
+    if (!probs) return 1;
 
-# Mobile packaging (requires Android NDK or macOS Xcode respectively)
-./scripts/pack_android_aar.sh
-./scripts/pack_ios_xcframework.sh</code></pre></div>
-<h3 id="unreal-engine-53-native-plugin">Unreal Engine 5.3+ Native Plugin<a class="anchor" href="#unreal-engine-53-native-plugin" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
-./scripts/pack_unreal_plugin.sh
-# Copy unreal/Plugins/SynOP/ into &lt;YourUEProject&gt;/Plugins/SynOP/</code></pre></div>
+    // 4. Read back proven-finite probabilities; RAII destructors free all handles automatically.
+    auto vec = probs.value().as_tensor().to_vec_f32();
+    if (!vec) return 1;
+    std::printf(&quot;probs = [%.4f, %.4f, %.4f, %.4f]\n&quot;,
+                vec.value()[0], vec.value()[1], vec.value()[2], vec.value()[3]);
+    return 0;
+}
+// Expected output:
+// probs = [1.0000, 0.0000, 0.2689, 0.7311]</code></pre></div>
+<h3 id="45-c-net-zero-gc-span-causal-softmax">4.5 C# / .NET — Zero-GC <code>Span</code> Causal Softmax<a class="anchor" href="#45-c-net-zero-gc-span-causal-softmax" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-csharp">using System;
+using SynOP.Core;
+
+// 1. Allocate input buffers on the stack (zero GC allocations — Unity IL2CPP friendly).
+ReadOnlySpan&lt;long&gt; dims = stackalloc long[] { 2, 2 };
+ReadOnlySpan&lt;float&gt; scores = stackalloc float[] { 1.0f, 2.0f, 0.5f, 1.5f };
+
+// 2. Create compile-time-tagged FiniteState and MaskSafeState tensors with deterministic Dispose.
+using TypedTensor&lt;FiniteState&gt; tFin = TypedTensorOps.FromF32Finite(scores, dims).Unwrap();
+using TypedTensor&lt;MaskSafeState&gt; tMask = TypedTensorOps.CausalMaskF32(2).Unwrap();
+
+// 3. Transition Finite + MaskSafe -&gt; MaskSafe -&gt; Finite via purifying softmax.
+using TypedTensor&lt;MaskSafeState&gt; tMasked = tFin.ApplyAdditiveMask(tMask).Unwrap();
+using TypedTensor&lt;FiniteState&gt; tProbs = tMasked.SoftmaxMaskSafe().Unwrap();
+
+// 4. Copy proven-finite results into a stack buffer with zero heap allocation.
+Span&lt;float&gt; outBuf = stackalloc float[4];
+tProbs.AsTensor.CopyF32To(outBuf).Unwrap();
+Console.WriteLine($&quot;probs = [{outBuf[0]:F4}, {outBuf[1]:F4}, {outBuf[2]:F4}, {outBuf[3]:F4}]&quot;);
+// Expected output:
+// probs = [1.0000, 0.0000, 0.2689, 0.7311]</code></pre></div>
+<h3 id="46-java-23-panama-ffm-zero-jni-native-typedtensor-pipeline">4.6 Java 23 (Panama FFM) — Zero-JNI Native <code>TypedTensor</code> Pipeline<a class="anchor" href="#46-java-23-panama-ffm-zero-jni-native-typedtensor-pipeline" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-java">import java.util.Arrays;
+import rs.synop.SynopRuntime;
+import rs.synop.core.TypedTensor;
+import rs.synop.core.TypedTensor.FiniteState;
+import rs.synop.core.TypedTensor.MaskSafeState;
+
+public final class QuickStart {
+    public static void main(String[] args) {
+        System.out.println(&quot;SynOP &quot; + SynopRuntime.version() + &quot; ops=&quot; + SynopRuntime.coreOpCount());
+        long[] dims = {2L, 2L};
+        float[] scores = {1.0f, 2.0f, 0.5f, 1.5f};
+
+        // Try-with-resources deterministically frees Rust handles through Panama FFM.
+        try (TypedTensor&lt;FiniteState&gt; tFin = TypedTensor.fromF32Finite(scores, dims).unwrap();
+             TypedTensor&lt;MaskSafeState&gt; tMask = TypedTensor.causalMaskF32(2L).unwrap();
+             TypedTensor&lt;MaskSafeState&gt; tMasked = TypedTensor.applyAdditiveMask(tFin, tMask).unwrap();
+             TypedTensor&lt;FiniteState&gt; tProbs = TypedTensor.softmaxMaskSafe(tMasked).unwrap()) {
+
+            float[] probs = tProbs.asTensor().toF32Array().unwrap();
+            System.out.println(&quot;probs = &quot; + Arrays.toString(probs));
+        }
+    }
+}
+// Expected output:
+// SynOP 0.0.1 ops=63
+// probs = [1.0, 0.0, 0.26894143, 0.7310586]</code></pre></div>
 <hr />
-<h2 id="3-repository-layout-overview">3. Repository Layout Overview<a class="anchor" href="#3-repository-layout-overview" aria-label="Link to section">#</a></h2>
+<h2 id="5-workspace-directory-tour">5. Workspace Directory Tour<a class="anchor" href="#5-workspace-directory-tour" aria-label="Link to section">#</a></h2>
 <div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-text">SynOP/
-├── Cargo.toml                 # 22-crate workspace manifest
-├── src/                       # Root `synop` facade + PyO3 native extension (`src/python/`)
-├── crates/                    # 21 modular crates (Foundation, L0–L6, Translate, FFI, Node)
-├── python/synop/              # Pythonic wrapper package (incl. `synop.translate`, `synop.inspect`)
-├── ts/                        # TypeScript package (`@synop-rs/synop`, Node-API v9)
-├── cpp/                       # Pure C99 headers + C++20 RAII headers + CTest suite
-├── csharp/                    # SynOP.NET (`netstandard2.1` + `net8.0`) + xUnit tests
+├── Cargo.toml                         # 22-crate workspace manifest &amp; root `synop` package
+├── clippy.toml                        # Workspace-wide lint gates (bans NaN-unsafe partial_cmp)
+├── src/                               # Root Rust facade + PyO3 Python bindings (`src/python/`)
+├── crates/                            # 21 modular crates (Foundation, L0–L6, Translate, FFI, Node, xtask)
+├── python/synop/                      # Pythonic wrapper package (`nn`, `compute`, `inspect`, `translate`, `rl`)
+├── ts/                                # `@synop-rs/synop` TypeScript package (Node-API v9 + `scripts/stage-native.mjs`)
+├── cpp/                               # Pure C99 headers + C++20 RAII headers + CMake/CTest suite
+├── csharp/                            # `SynOP.sln` (`netstandard2.1` + `net8.0`) + xUnit tests
 ├── unity/Packages/com.synop.runtime/  # Unity UPM package (Mono + IL2CPP AOT)
-├── unreal/Plugins/SynOP/      # Unreal Engine 5.3+ native plugin
-├── jvm/                       # `synop-java` (Panama FFM), `synop-jni`, `synop-android` (AAR), `synop-kmp`
-├── ios/                       # Swift / Kotlin/Native iOS `cinterop` bindings
-├── generated/                 # SSOT 6-language schema artifacts emitted by `synop-xtask`
-├── scripts/                   # UPM / UE5 / Android AAR / iOS XCFramework packaging scripts
-├── tests/python/              # Python pytest suite (102 core + live PyTorch/HF/SynOP equivalence)
-└── docs/                      # Developer guides (`docs/guides/`) + UML architecture (`docs/architecture/`)</code></pre></div>
+├── unreal/Plugins/SynOP/              # Unreal Engine 5.3+ native plugin (`SynOP.uplugin`)
+├── jvm/                               # `synop-java` (JDK 23 Panama FFM), `synop-jni`, `synop-kmp`, `synop-android`
+├── ios/                               # `module.modulemap` &amp; iOS XCFramework build output
+├── generated/                         # SSOT 6-language schema artifacts (`include`, `python`, `ts`, `csharp`, `java`, `kotlin`)
+├── scripts/                           # `pack_unreal_plugin.sh`, `pack_unity_upm.sh`, `pack_android_aar.sh`, `pack_ios_xcframework.sh`
+├── tests/python/                      # Pytest suite (core, diagnostics, RL trainers, translate parity)
+└── docs/guides/                       # Engineering manuals 01–08</code></pre></div>
 <hr />
-<h2 id="4-next-steps">4. Next Steps<a class="anchor" href="#4-next-steps" aria-label="Link to section">#</a></h2>
-<ul><li>Understand how SynOP eliminates NULL, NaN, and Inf bugs at compile time: <a href="02-safety-and-numeric-integrity.html">02 — Safety &amp; Numeric Integrity</a></li><li>Translate PyTorch / HuggingFace / JAX models through SynOP: <a href="07-synop-central-hub-transpiler.html">07 — SynOP Central Hub Transpiler &amp; Source Rewriter</a></li><li>Inspect Jacobians, finite-difference gradients, and norm health: <a href="06-deep-diagnostics-suite.html">06 — Deep Diagnostics Suite</a></li></ul><nav class="pager"><span></span><a href="02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity &rarr;</a></nav>
+<h2 id="6-ci-verification-checklist">6. CI Verification Checklist<a class="anchor" href="#6-ci-verification-checklist" aria-label="Link to section">#</a></h2>
+<p>Run these commands from the workspace root before opening a pull request or cutting a release:</p>
+<ul><li>[ ] <strong>Rust Core &amp; Safety</strong>: <code>CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd</code></li><li>[ ] <strong>Diagnostics &amp; Transpiler</strong>: <code>CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-inspect -p synop-translate</code></li><li>[ ] <strong>SSOT 6-Language Codegen</strong>: <code>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></li><li>[ ] <strong>Python Suite</strong>: <code>CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv &amp;&amp; CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/</code></li><li>[ ] <strong>TypeScript Suite</strong>: <code>CUDA_VISIBLE_DEVICES= cargo build -p synop-node &amp;&amp; node ts/scripts/stage-native.mjs &amp;&amp; (cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test)</code></li><li>[ ] <strong>C99 &amp; C++20 (<code>-fno-exceptions -fno-rtti</code>)</strong>: <code>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi &amp;&amp; cmake -S cpp -B cpp/build &amp;&amp; cmake --build cpp/build -j &amp;&amp; ctest --test-dir cpp/build --output-on-failure</code></li><li>[ ] <strong>C# / .NET</strong>: <code>CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln</code></li><li>[ ] <strong>Java 23 / KMP</strong>: <code>CUDA_VISIBLE_DEVICES= gradle -p jvm check</code></li></ul>
+<hr />
+<h2 id="7-common-setup-troubleshooting">7. Common Setup Troubleshooting<a class="anchor" href="#7-common-setup-troubleshooting" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Likely Cause</th><th>Fix</th></tr></thead><tbody><tr><td>Tests accidentally allocate GPU memory on a busy server</td><td><code>CUDA_VISIBLE_DEVICES</code> not cleared</td><td>Prefix commands with <code>CUDA_VISIBLE_DEVICES=</code> to force CPU-only execution.</td></tr><tr><td><code>maturin develop</code> fails to find Python or uses system <code>pip</code></td><td>Missing <code>--uv</code> flag or wrong venv</td><td>Run <code>.venv/bin/maturin develop --uv</code> after creating <code>.venv</code> via <code>uv venv --python 3.11 .venv</code>.</td></tr><tr><td><code>ts/npm test</code> fails with <code>Cannot find module &#x27;.../synop_node.node&#x27;</code></td><td>Native addon built but not staged</td><td>Run <code>cargo build -p synop-node &amp;&amp; node ts/scripts/stage-native.mjs</code> (use <code>SYNOP_PROFILE=release</code> for release builds).</td></tr><tr><td>C++/C#/Java cannot load <code>libsynop_ffi.so</code> at runtime</td><td>Shared library not built or not on loader path</td><td>Run <code>cargo build -p synop-ffi</code>; for custom binaries outside CTest, set <code>LD_LIBRARY_PATH=$PWD/target/debug</code> (Linux) or <code>DYLD_LIBRARY_PATH</code> (macOS).</td></tr><tr><td>CMake cannot find <code>synop_ffi</code> after <code>--release</code> build</td><td><code>SYNOP_FFI_LIB_DIR</code> defaults to <code>target/debug</code></td><td>Reconfigure with <code>cmake -S cpp -B cpp/build -DSYNOP_FFI_LIB_DIR=$PWD/target/release</code>.</td></tr><tr><td><code>gradle -p jvm check</code> hits OOM, wrong JDK, or Panama error</td><td>JDK &lt; 23 active or tight daemon heap</td><td>Point <code>JAVA_HOME</code> to JDK 23 and run <code>GRADLE_OPTS=&quot;-Xmx2g -Dorg.gradle.daemon=false&quot; gradle -p jvm check</code>.</td></tr><tr><td><code>synop-xtask -- codegen --check</code> fails</td><td><code>synop-opschema</code> changed without regenerating</td><td>Run <code>cargo run -p synop-xtask -- codegen</code> and commit the updated files under <code>generated/</code>.</td></tr><tr><td><code>pack_android_aar.sh</code> exits immediately</td><td>Missing <code>ANDROID_NDK_HOME</code> or <code>cargo-ndk</code></td><td>Export <code>ANDROID_NDK_HOME=/path/to/ndk</code>, install <code>cargo install cargo-ndk</code>, and add <code>aarch64-linux-android</code> / <code>x86_64-linux-android</code> via <code>rustup target add</code>.</td></tr></tbody></table></div>
+<hr />
+<h2 id="8-next-steps">8. Next Steps<a class="anchor" href="#8-next-steps" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Understand SynOP&#x27;s 5-layer compile-time safety guarantees</strong>: <a href="02-safety-and-numeric-integrity.html">02 — Safety &amp; Numeric Integrity</a></li><li><strong>Explore Compute, NN, Vision, Audio, and 3D stacks</strong>: <a href="03-core-stack-compute-nn-domains.html">03 — Core Stack: Compute, NN &amp; Domains</a></li><li><strong>Inspect Jacobians, finite-difference gradients, and norm health</strong>: <a href="06-deep-diagnostics-suite.html">06 — Deep Diagnostics Suite</a></li><li><strong>Translate PyTorch / HuggingFace / JAX models through SynOP</strong>: <a href="07-synop-central-hub-transpiler.html">07 — SynOP Central Hub Transpiler</a></li><li><strong>Dive deeper into C++/C#/Unity/UE5/Java/Mobile FFI</strong>: <a href="08-polyglot-interop-and-engines.html">08 — Polyglot Interop &amp; Game Engines</a></li></ul><nav class="pager"><span></span><a href="02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-prerequisites-matrix">1. Prerequisites Matrix</a><a class="lvl-2" href="#2-build-verify-by-language">2. Build &amp; Verify by Language</a><a class="lvl-3" href="#rust-all-22-workspace-crates">Rust (All 22 Workspace Crates)</a><a class="lvl-3" href="#python-pyo3-maturin">Python (PyO3 + maturin)</a><a class="lvl-3" href="#typescript-synop-rssynop-node-api-v9">TypeScript (@synop-rs/synop, Node-API v9)</a><a class="lvl-3" href="#c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">C99 &amp; C++20 (libsynop_ffi, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#c-net-unity-netstandard21-net-80-upm">C# / .NET / Unity (netstandard2.1 + .NET 8.0 + UPM)</a><a class="lvl-3" href="#java-23-panama-ffm-kotlin-multiplatform-android-jni-ios">Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS</a><a class="lvl-3" href="#unreal-engine-53-native-plugin">Unreal Engine 5.3+ Native Plugin</a><a class="lvl-2" href="#3-repository-layout-overview">3. Repository Layout Overview</a><a class="lvl-2" href="#4-next-steps">4. Next Steps</a></aside>
+    <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-who-this-guide-is-for-how-synop-is-structured">1. Who This Guide Is For &amp; How SynOP Is Structured</a><a class="lvl-3" href="#the-22-workspace-crates-at-a-glance">The 22 Workspace Crates at a Glance</a><a class="lvl-2" href="#2-prerequisites-matrix">2. Prerequisites Matrix</a><a class="lvl-2" href="#3-step-by-step-installation-environment-setup">3. Step-by-Step Installation &amp; Environment Setup</a><a class="lvl-3" href="#31-rust-core-all-22-workspace-crates">3.1 Rust Core (All 22 Workspace Crates)</a><a class="lvl-3" href="#32-python-uv-maturin-optional-pytorchhf-equivalence-env">3.2 Python (uv + maturin + Optional PyTorch/HF Equivalence Env)</a><a class="lvl-3" href="#33-typescript-nodejs-synop-rssynop-node-api-v9">3.3 TypeScript / Node.js (@synop-rs/synop, Node-API v9)</a><a class="lvl-3" href="#34-c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">3.4 C99 &amp; C++20 (libsynop_ffi, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#35-unreal-engine-53-native-plugin">3.5 Unreal Engine 5.3+ Native Plugin</a><a class="lvl-3" href="#36-c-net-unity-netstandard21-net80-upm-il2cpp">3.6 C# / .NET / Unity (netstandard2.1 + net8.0 + UPM + IL2CPP)</a><a class="lvl-3" href="#37-java-23-panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework">3.7 Java 23 (Panama FFM) / Kotlin Multiplatform / Android AAR / iOS XCFramework</a><a class="lvl-2" href="#4-first-complete-programs-line-by-line-walkthroughs">4. First Complete Programs (Line-by-Line Walkthroughs)</a><a class="lvl-3" href="#41-rust-compile-time-safe-causal-attention-softmax">4.1 Rust — Compile-Time-Safe Causal Attention Softmax</a><a class="lvl-3" href="#42-python-native-rmsnorm-silu-linear-projection">4.2 Python — Native RMSNorm + SiLU + Linear Projection</a><a class="lvl-3" href="#43-typescript-deterministic-raii-using-matmul-norm-diagnostics">4.3 TypeScript — Deterministic RAII (using) + MatMul + Norm Diagnostics</a><a class="lvl-3" href="#44-c20--fno-exceptions--fno-rtti-zero-overhead-typedtensor-pipeline">4.4 C++20 (-fno-exceptions -fno-rtti) — Zero-Overhead TypedTensor Pipeline</a><a class="lvl-3" href="#45-c-net-zero-gc-span-causal-softmax">4.5 C# / .NET — Zero-GC Span Causal Softmax</a><a class="lvl-3" href="#46-java-23-panama-ffm-zero-jni-native-typedtensor-pipeline">4.6 Java 23 (Panama FFM) — Zero-JNI Native TypedTensor Pipeline</a><a class="lvl-2" href="#5-workspace-directory-tour">5. Workspace Directory Tour</a><a class="lvl-2" href="#6-ci-verification-checklist">6. CI Verification Checklist</a><a class="lvl-2" href="#7-common-setup-troubleshooting">7. Common Setup Troubleshooting</a><a class="lvl-2" href="#8-next-steps">8. Next Steps</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -188,6 +343,8 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
   </div>
 
   <script src="../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

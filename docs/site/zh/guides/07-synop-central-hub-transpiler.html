@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../../" data-page="guides/07-synop-central-hub-transpiler.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
@@ -69,14 +70,18 @@
 
     <main class="content">
       <h1 id="07-synop-中心枢纽转译器与精准源码重写器synop-translate">07 — SynOP 中心枢纽转译器与精准源码重写器（<code>synop-translate</code>）<a class="anchor" href="#07-synop-中心枢纽转译器与精准源码重写器synop-translate" aria-label="Link to section">#</a></h1>
-<p><code>synop-translate</code>（<strong>互操作轴 1</strong>，<code>#![forbid(unsafe_code)]</code>，<strong>零外部 crate 依赖</strong>）将 <strong>SynOP 确立为必经中心枢纽</strong>，在 <strong>7 种目标方言</strong>之间实现自动化跨框架代码转换、权重布局转置与数值等价性认证：</p>
+<p><code>synop-translate</code>（<strong>互操作轴 1</strong>，强制 <code>#![forbid(unsafe_code)]</code>，<strong>0 个外部 crate 依赖</strong>，生产路径零 <code>.unwrap()</code>）使 <strong>SynOP 成为强制中心枢纽</strong>，覆盖 <strong>7 大机器学习方言</strong>，提供自主跨框架代码转换、双向权重布局翻译以及实机数值等价性认证：</p>
 <p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
-<p>与脆弱的 <span class="math">N \times N</span> 两两互转不同，<strong>所有源框架都必须经由 SynOP 中心枢纽中转</strong>（<code>N -&gt; SynOP Hub -&gt; N</code>），从而统一保障副作用净化、布局代数变换与数值校验。</p>
+<p>无论你是将 HuggingFace LLM 的 <code>config.json</code> 转换为 JAX Flax NNX、将包含动态 KV 缓存分支的 PyTorch 研究原型移植到 SynOP Rust/Python，还是认证重映射后的权重在不同框架中产出数值一致的激活值，所有产物都流经同一个可审计的 Rust 中心枢纽。</p>
 <hr />
-<h2 id="1-中心辐射hub-and-spoke双模架构">1. 中心辐射（Hub-and-Spoke）双模架构<a class="anchor" href="#1-中心辐射hub-and-spoke双模架构" aria-label="Link to section">#</a></h2>
-<p>真实世界中的机器学习代码主要分为两类：<strong>静态架构模型</strong>（配置驱动的 LLM/ViT、残差 MLP、标准网络块）与<strong>动态宿主逻辑模型</strong>（<code>if use_cache:</code>、<code>for layer in self.layers:</code>、KV 缓存切片、MoE 路由、多元组返回值）。</p>
-<p>SynOP 通过单一统一接口（<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>）同时处理<strong>两类场景</strong>：</p>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 797.5 778.0" width="797" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<h2 id="1-为什么中心辐射n---synop---n完胜两两直连n-n转译器">1. 为什么中心辐射（<code>N -&gt; SynOP -&gt; N</code>）完胜两两直连（<code>N × N</code>）转译器<a class="anchor" href="#1-为什么中心辐射n---synop---n完胜两两直连n-n转译器" aria-label="Link to section">#</a></h2>
+<p>朴素的跨框架转换工具会为每对框架编写直接桥接（<code>PyTorch -&gt; Flax Linen</code>、<code>Flax Linen -&gt; PyTorch</code>、<code>PyTorch -&gt; Flax NNX</code>、<code>HF -&gt; Pure JAX</code>……）。对于 <span class="math">$N = 7$</span> 种方言，全连接网状结构需要维护 <span class="math">$N(N - 1) = 42$</span> 套独立转译器：</p>
+<ul><li><strong>平方级漂移</strong>：在 <code>PyTorch -&gt; Flax Linen</code> 中修复了一个 RoPE 行置换缺陷或 GELU 近似差异后，<code>HF -&gt; Flax NNX</code>、<code>Flax NNX -&gt; PyTorch</code> 与 <code>PyTorch -&gt; Pure JAX</code> 仍会静默失步。</li><li><strong>重复的安全检查</strong>：原地修改检测、有状态 RNG 提升、因果掩码污点追踪以及 4D Conv2d 布局规则不得不在每对桥接中反复实现且难以保持一致。</li><li><strong>缺乏共享数值预言机</strong>：没有单一的规范参考实现，每条两两桥接都不得不临时拼凑各自的等价性测试框架——两个框架共有的缺陷根本无从发现。</li></ul>
+<p>SynOP 用<strong>中心辐射架构</strong>（围绕单一 Rust 事实来源的 <span class="math">$2N = 14$</span> 条辐射路径）彻底取代了 <span class="math">$N \times N$</span> 两两桥接：</p>
+<ol><li><strong>接入（Ingest）</strong>：将任意受支持的源（Python AST、HuggingFace <code>config.json</code> 或规范 IR JSON）导入中心枢纽。</li><li><strong>一次性净化、校验与认证</strong>：在纯 Rust 中一次性完成校验与认证（<code>DialectVerifier</code> + <code>WeightTranslator</code> + <code>HubOracle</code>）。</li><li><strong>投影（Project）</strong>：干净地输出至任意一种——或全部 7 种——目标方言，保证精确数学对等，并附带可审计的 <code>MigrationReceipt</code> 与独立可运行的 safetensors 权重重映射脚本。</li></ol>
+<h3 id="双模式中心辐射架构">双模式中心辐射架构<a class="anchor" href="#双模式中心辐射架构" aria-label="Link to section">#</a></h3>
+<p>现实世界的机器学习代码清晰地分为两类：<strong>静态架构模型</strong>（配置驱动的 LLM/ViT、残差 MLP、标准编码器/解码器块）与<strong>动态宿主逻辑模型</strong>（<code>if use_cache:</code>、<code>for layer in self.layers:</code>、<code>while</code>、KV 缓存切片、MoE 路由、多元组/字典返回值）。SynOP 通过单一统一 API（<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>）无缝覆盖两类模型：</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 828.0 778.0" width="828" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -85,131 +90,246 @@
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 398.7 97.5 C 398.7 123.4, 398.7 125.6, 398.7 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 398.7 210.5 C 398.7 248.9, 243.2 252.1, 243.2 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 243.2 345.5 C 243.2 383.9, 120.7 387.1, 120.7 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 120.7 517.5 C 120.7 543.4, 285.6 545.6, 285.6 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 120.7 517.5 C 120.7 543.4, 534.0 545.6, 534.0 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 285.6 645.0 C 285.6 670.9, 398.7 673.1, 398.7 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 534.0 645.0 C 534.0 670.9, 398.7 673.1, 398.7 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 398.7 210.5 C 398.7 248.9, 577.7 252.1, 577.7 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 577.7 345.5 C 577.7 388.3, 374.0 391.9, 374.0 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
-  <path d="M 577.7 345.5 C 577.7 392.8, 652.1 396.7, 652.1 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 414.0 97.5 C 414.0 123.4, 414.0 125.6, 414.0 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 414.0 210.5 C 414.0 248.9, 258.5 252.1, 258.5 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 258.5 345.5 C 258.5 383.9, 120.7 387.1, 120.7 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 120.7 517.5 C 120.7 543.4, 300.9 545.6, 300.9 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 120.7 517.5 C 120.7 543.4, 551.0 545.6, 551.0 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 300.9 645.0 C 300.9 670.9, 414.0 673.1, 414.0 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 551.0 645.0 C 551.0 670.9, 414.0 673.1, 414.0 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 414.0 210.5 C 414.0 248.9, 593.0 252.1, 593.0 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 593.0 345.5 C 593.0 388.3, 389.3 391.9, 389.3 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
+  <path d="M 593.0 345.5 C 593.0 392.8, 682.6 396.7, 682.6 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="233.7" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
-    <rect x="234.7" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="398.7" y="46.2" text-anchor="middle" class="dg-title">源码输入</text>
-    <text x="398.7" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
-    <text x="398.7" y="83.2" text-anchor="middle" class="dg-sub">或 HuggingFace config.json</text>
+    <rect x="249.0" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="250.0" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="414.0" y="46.2" text-anchor="middle" class="dg-title">源输入</text>
+    <text x="414.0" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
+    <text x="414.0" y="83.2" text-anchor="middle" class="dg-sub">或 HuggingFace config.json</text>
   </g>
   <g class="dg-node dg-node-decision">
-    <polygon points="341.0,151.5 456.4,151.5 468.4,163.5 468.4,198.5 456.4,210.5 341.0,210.5 329.0,198.5 329.0,163.5" class="dg-box-decision" />
-    <text x="398.7" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
-    <text x="398.7" y="194.2" text-anchor="middle" class="dg-sub">包含动态控制流？</text>
+    <polygon points="343.1,151.5 484.8,151.5 496.8,163.5 496.8,198.5 484.8,210.5 343.1,210.5 331.1,198.5 331.1,163.5" class="dg-box-decision" />
+    <text x="414.0" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
+    <text x="414.0" y="194.2" text-anchor="middle" class="dg-sub">是否包含动态控制流？</text>
   </g>
   <g class="dg-node">
-    <rect x="78.2" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="79.2" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="243.2" y="312.8" text-anchor="middle" class="dg-title">规范模式 (Canonical Mode)</text>
-    <text x="243.2" y="331.2" text-anchor="middle" class="dg-sub">AST 导入 / HF 导入 -&gt; SynopCanonicalModel IR</text>
+    <rect x="93.5" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="94.5" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="258.5" y="312.8" text-anchor="middle" class="dg-title">规范模式 (Canonical Mode)</text>
+    <text x="258.5" y="331.2" text-anchor="middle" class="dg-sub">AST 接入 / HF 接入 -&gt; SynopCanonicalModel IR</text>
   </g>
   <g class="dg-node">
     <rect x="24.0" y="425.5" width="193.3" height="92.0" rx="9" class="dg-box" />
     <rect x="25.0" y="426.5" width="191.3" height="3" rx="1.5" class="dg-bar-teal" />
     <text x="120.7" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
-    <text x="120.7" y="466.2" text-anchor="middle" class="dg-sub">原地修改 -&gt; SSA</text>
+    <text x="120.7" y="466.2" text-anchor="middle" class="dg-sub">原地操作 -&gt; SSA</text>
     <text x="120.7" y="484.8" text-anchor="middle" class="dg-sub">有状态 RNG -&gt; PhiloxRng</text>
-    <text x="120.7" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe 与超参数审计</text>
+    <text x="120.7" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe &amp; 超参数审计</text>
   </g>
   <g class="dg-node">
-    <rect x="164.3" y="571.5" width="242.6" height="73.5" rx="9" class="dg-box" />
-    <rect x="165.3" y="572.5" width="240.6" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="285.6" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
-    <text x="285.6" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng 权重 + f64 黄金参考</text>
-    <text x="285.6" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
+    <rect x="177.9" y="571.5" width="246.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="178.9" y="572.5" width="244.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="300.9" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
+    <text x="300.9" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng 权重 + f64 黄金预言机</text>
+    <text x="300.9" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
   </g>
   <g class="dg-node">
-    <rect x="434.9" y="571.5" width="198.2" height="73.5" rx="9" class="dg-box" />
-    <rect x="435.9" y="572.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="534.0" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
-    <text x="534.0" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
-    <text x="534.0" y="630.8" text-anchor="middle" class="dg-sub">QKV 拆分/融合, RoPE 置换</text>
+    <rect x="451.9" y="571.5" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="452.9" y="572.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="551.0" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
+    <text x="551.0" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
+    <text x="551.0" y="630.8" text-anchor="middle" class="dg-sub">QKV 拆分/融合, RoPE 置换</text>
   </g>
   <g class="dg-node">
-    <rect x="279.0" y="699.0" width="239.5" height="55.0" rx="9" class="dg-box" />
-    <rect x="280.0" y="700.0" width="237.5" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="398.7" y="721.2" text-anchor="middle" class="dg-title">7 目标 CodeEmitter</text>
-    <text x="398.7" y="739.8" text-anchor="middle" class="dg-sub">(一份规范源码 -&gt; 全部 7 种目标)</text>
+    <rect x="294.7" y="699.0" width="238.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="295.7" y="700.0" width="236.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="414.0" y="721.2" text-anchor="middle" class="dg-title">7 目标代码生成器 (CodeEmitter)</text>
+    <text x="414.0" y="739.8" text-anchor="middle" class="dg-sub">(一份规范源 -&gt; 全部 7 大目标)</text>
   </g>
   <g class="dg-node">
-    <rect x="436.2" y="290.5" width="283.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="437.2" y="291.5" width="281.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="577.7" y="312.8" text-anchor="middle" class="dg-title">精准 AST 源码重写器 (SourceRewriter)</text>
-    <text x="577.7" y="331.2" text-anchor="middle" class="dg-sub">保留宿主控制流与业务逻辑</text>
+    <rect x="451.5" y="290.5" width="283.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="452.5" y="291.5" width="281.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="593.0" y="312.8" text-anchor="middle" class="dg-title">精准 AST 源码重写器 (SourceRewriter)</text>
+    <text x="593.0" y="331.2" text-anchor="middle" class="dg-sub">完整保留宿主控制流与业务逻辑</text>
   </g>
   <g class="dg-node">
-    <rect x="245.3" y="434.8" width="257.4" height="73.5" rx="9" class="dg-box" />
-    <rect x="246.3" y="435.8" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="374.0" y="457.0" text-anchor="middle" class="dg-title">Rust Hub RewriteRegistry (SSOT)</text>
-    <text x="374.0" y="475.5" text-anchor="middle" class="dg-sub">58 个 CanonicalOpKeys</text>
-    <text x="374.0" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
+    <rect x="245.3" y="434.8" width="287.9" height="73.5" rx="9" class="dg-box" />
+    <rect x="246.3" y="435.8" width="285.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="389.3" y="457.0" text-anchor="middle" class="dg-title">Rust 中心枢纽 RewriteRegistry (SSOT)</text>
+    <text x="389.3" y="475.5" text-anchor="middle" class="dg-sub">58 个 CanonicalOpKey</text>
+    <text x="389.3" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
   </g>
   <g class="dg-node">
-    <rect x="530.7" y="444.0" width="242.7" height="55.0" rx="9" class="dg-box" />
-    <rect x="531.7" y="445.0" width="240.7" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="652.1" y="466.2" text-anchor="middle" class="dg-title">重写后目标源码 + Unified Diff</text>
-    <text x="652.1" y="484.8" text-anchor="middle" class="dg-sub">+ 权重重映射脚本 + JAX JIT 告警</text>
+    <rect x="561.2" y="444.0" width="242.7" height="55.0" rx="9" class="dg-box" />
+    <rect x="562.2" y="445.0" width="240.7" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="682.6" y="466.2" text-anchor="middle" class="dg-title">重写后目标源码 + 统一 Diff</text>
+    <text x="682.6" y="484.8" text-anchor="middle" class="dg-sub">+ 权重重映射脚本 + JAX JIT 警告</text>
   </g>
-  <g class="dg-edge-label"><rect x="241.5" y="240.5" width="158.9" height="20.0" rx="9" /><text x="321.0" y="254.3" text-anchor="middle">否（静态模型 / HF 配置）</text></g>
-  <g class="dg-edge-label"><rect x="334.1" y="240.5" width="308.2" height="20.0" rx="9" /><text x="488.2" y="254.3" text-anchor="middle">是（if / for / while / KV-Cache / ModuleList）</text></g>
-  <g class="dg-edge-label"><rect x="404.2" y="380.1" width="143.3" height="20.0" rx="9" /><text x="475.9" y="393.9" text-anchor="middle">逐符号与关键字参数查询</text></g>
+  <g class="dg-edge-label"><rect x="258.6" y="240.5" width="155.3" height="20.0" rx="9" /><text x="336.2" y="254.3" text-anchor="middle">否 (静态模型 / HF 配置)</text></g>
+  <g class="dg-edge-label"><rect x="355.8" y="240.5" width="295.4" height="20.0" rx="9" /><text x="503.5" y="254.3" text-anchor="middle">是 (if / for / while / KV 缓存 / ModuleList)</text></g>
+  <g class="dg-edge-label"><rect x="413.8" y="380.1" width="154.7" height="20.0" rx="9" /><text x="491.1" y="393.9" text-anchor="middle">每次符号与关键字参数查询</text></g>
 </svg></figure>
+<h3 id="模式选型对照">模式选型对照<a class="anchor" href="#模式选型对照" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>模式</th><th>选择规则</th><th>最佳适用场景</th><th>核心输出</th></tr></thead><tbody><tr><td><code>mode=&quot;auto&quot;</code> <em>（默认）</em></td><td>调用 <code>has_dynamic_control_flow(source)</code></td><td>通用迁移流水线</td><td>自动选择 <code>canonical</code> 或 <code>rewrite</code></td></tr><tr><td><code>mode=&quot;canonical&quot;</code></td><td>显式静态 IR 转换或任意 HF <code>config.json</code></td><td>7 目标一键编织、<code>HubOracle</code> 认证、实机 PyTorch/HF 等价性验证</td><td>经校验 IR JSON、目标代码、<code>WeightRemapPlan</code>、<code>HubCertificationReport</code></td></tr><tr><td><code>mode=&quot;rewrite&quot;</code></td><td>原样保留宿主 Python 控制流</td><td>KV 缓存解码器、<code>nn.ModuleList</code> 循环、MoE 门控、元组/字典返回</td><td>重写后源码、统一 <code>diff</code>、<code>rewrite_log</code>、JAX JIT 警告、权重脚本</td></tr></tbody></table></div>
 <hr />
-<h2 id="2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical">2. 模式 1 — 规范 IR 枢纽与 7 目标编织（<code>mode=&quot;canonical&quot;</code>）<a class="anchor" href="#2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical" aria-label="Link to section">#</a></h2>
-<h3 id="rust-核心组件cratessynop-translatesrc">Rust 核心组件（<code>crates/synop-translate/src/</code>）<a class="anchor" href="#rust-核心组件cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>模块</th><th>核心职责</th></tr></thead><tbody><tr><td><code>ir.rs</code></td><td><code>SynopCanonicalModel</code> 中间表示（<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>），涵盖 7 种 <code>FrameworkDialect</code>、15 种 <code>LayerKind</code>（<code>Linear</code>、<code>Embedding</code>、<code>RmsNorm</code>、<code>LayerNorm</code>、<code>GroupNorm</code>、<code>Conv2d</code>、<code>MultiHeadAttention</code>、<code>MlaAttention</code>、<code>SwiGluMlp</code>、<code>GeluMlp</code>、<code>MoeBlock</code>、<code>SsmMamba</code>、<code>TransformerBlock</code>、<code>Dropout</code>、<code>Custom</code>）、20 种 SSA <code>GraphOp</code> 以及零依赖 RFC 8259 JSON 往返序列化。</td></tr><tr><td><code>verifier.rs</code></td><td><code>DialectVerifier::purify_and_verify</code> — 自动将 <code>InPlaceFlagged</code>（<code>+=</code>、<code>relu_</code> 等）净化为纯 SSA 形式，将空 <code>RandomNormal</code> 密钥自动提升为 <code>synop_philox_key_*</code>，校验无环 SSA 定义先于使用（def-before-use），审核超参数与 <code>tied_to</code> 共享权重别名，追踪 <code>MaskSafe</code> 传播，并对任何 <code>Custom</code> 算子输出显式 <code>Warn</code> 告警及 <code>coverage_pct</code> 覆盖率。</td></tr><tr><td><code>hf_ingest.rs</code></td><td>解析 <strong>11 大 HuggingFace <code>config.json</code> 家族</strong>（<code>llama</code>、<code>qwen2</code>/<code>qwen3</code>、<code>mistral</code>、<code>gemma</code>/<code>gemma2</code>/<code>gemma3</code>、<code>deepseek_v2</code>/<code>deepseek_v3</code> MLA+MoE、<code>mixtral</code>、<code>mamba</code>/<code>mamba2</code>、<code>gpt2</code>/<code>gpt_neox</code>、<code>vit</code>/<code>dinov2</code>/<code>siglip</code>、<code>whisper</code>、<code>dit</code>/<code>flux</code>）。</td></tr><tr><td><code>weights.rs</code></td><td><code>WeightTranslator</code> — 执行经过校验的精确张量布局变换（<code>OutIn &lt;-&gt; InOut</code>、<code>OIHW &lt;-&gt; HWIO</code>、<code>SplitFusedQkv</code> / <code>FuseQkv</code>、<code>RopeInterleavedToHalf</code> / <code>RopeHalfToInterleaved</code>、<code>TiedAlias</code>），支持导出 JSON 计划并生成独立可执行的 NumPy/Safetensors 权重重映射脚本。</td></tr><tr><td><code>oracle.rs</code></td><td><code>HubOracle</code> — 确定性 <code>PhiloxRng</code> 权重初始化、纯 Rust <code>f64</code> 累加的规范前向黄金参考、<code>verify_numerical_equivalence</code>，以及依托 <code>synop-inspect::NormChecker</code> + <code>GradientChecker</code> 的多批次 <code>certify_model_hub</code> 认证。</td></tr><tr><td><code>emitter.rs</code></td><td><code>CodeEmitter</code> — 将一份通过验证的 <code>SynopCanonicalModel</code> 同步投影为全部 <strong>7 种目标代码</strong>（<code>synop_rust</code>、<code>synop_python</code>、<code>pytorch</code>、<code>huggingface</code> 及配套 <code>config.json</code>、<code>jax_flax_linen</code>、<code>jax_flax_nnx</code>、<code>jax_pure</code>），严格保持跨框架数学一致性（包括 PyTorch <code>F.gelu(..., approximate=&quot;tanh&quot;)</code> 与 JAX/SynOP 对齐）。</td></tr></tbody></table></div>
-<h3 id="示例单源编织至全部-7-种目标并执行实时认证">示例：单源编织至全部 7 种目标并执行实时认证<a class="anchor" href="#示例单源编织至全部-7-种目标并执行实时认证" aria-label="Link to section">#</a></h3>
+<h2 id="2-模式-1-深入解析规范-ir-中心枢纽modecanonical">2. 模式 1 — 深入解析规范 IR 中心枢纽（<code>mode=&quot;canonical&quot;</code>）<a class="anchor" href="#2-模式-1-深入解析规范-ir-中心枢纽modecanonical" aria-label="Link to section">#</a></h2>
+<h3 id="步骤-21synopcanonicalmodel-ir-解剖cratessynop-translatesrcirrs">步骤 2.1：<code>SynopCanonicalModel</code> IR 解剖（<code>crates/synop-translate/src/ir.rs</code>）<a class="anchor" href="#步骤-21synopcanonicalmodel-ir-解剖cratessynop-translatesrcirrs" aria-label="Link to section">#</a></h3>
+<p>模式 1 的核心是 <code>SynopCanonicalModel</code>（<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>），这是一个零外部依赖的纯 Rust 中间表示，支持严格 RFC 8259 JSON 往返序列化（<code>SynopCanonicalModel::to_json()</code> / <code>from_json()</code>）。</p>
+<p>每个规范模型包含五个结构化部分：</p>
+<ul><li><strong>方言与强类型端口</strong>：<code>source_dialect</code>（7 种 <code>FrameworkDialect</code> 变体之一：<code>SynopRust</code>、<code>SynopPython</code>、<code>PyTorch</code>、<code>HuggingFace</code>、<code>JaxFlaxLinen</code>、<code>JaxFlaxNnx</code>、<code>JaxPure</code>）、<code>architecture_family</code>、强类型 <code>inputs</code> 与 <code>outputs</code>（覆盖 <code>F32 | F16 | BF16 | F64 | I64 | I32 | U32 | Bool</code> 的 <code>TensorPort { name, shape, dtype }</code>）以及 <code>metadata</code>。</li><li><strong>15 种高层 <code>LayerKind</code></strong>（<code>layers: Vec&lt;LayerSpec&gt;</code>）：</li><li>核心投影与嵌入：<code>Linear</code>、<code>Embedding</code>、<code>Conv2d</code>、<code>Dropout</code></li><li>归一化：<code>RmsNorm</code>、<code>LayerNorm</code>、<code>GroupNorm</code></li><li>注意力与序列：<code>MultiHeadAttention</code>（MHA/GQA/MQA + RoPE）、<code>MlaAttention</code>（多头潜变量注意力）、<code>SsmMamba</code></li><li>前馈与路由：<code>SwiGluMlp</code>、<code>GeluMlp</code>、<code>MoeBlock</code>、<code>TransformerBlock</code></li><li>诚实逃生舱：<code>Custom { op_name, attrs }</code>（绝不静默丢弃；始终由 <code>DialectVerifier</code> 显式上报）</li><li><strong>20 种纯 SSA <code>GraphOp</code></strong>（<code>nodes: Vec&lt;IrNode&gt;</code>）：</li><li><code>CallLayer</code>、<code>Add</code>、<code>Sub</code>、<code>Mul</code>、<code>MatMul</code>、<code>Scale</code>、<code>Silu</code>、<code>Gelu</code>、<code>Relu</code>、<code>Tanh</code>、<code>Sigmoid</code>、<code>Softmax</code>、<code>LogSoftmax</code>、<code>Reshape</code>、<code>Transpose</code>、<code>CausalMask</code>、<code>ResidualAdd</code>、<code>RandomNormal</code>、<code>InPlaceFlagged</code>、<code>CustomOp</code>。</li><li><strong>规范参数清单</strong>（<code>params: Vec&lt;ParamSpec&gt;</code>）：</li><li>每个参数都统一归一化至 SynOP 规范内存布局（线性层权重 <code>[out, in]</code> 即 <code>OutIn</code>、Conv2d 权重 <code>[O, I, kH, kW]</code> 即 <code>Oihw</code>、拆分后的独立 Q/K/V），标注 <code>ParamRole</code>（<code>Weight | Bias | Buffer | TiedAlias</code>）与可选的 <code>tied_to: Option&lt;String&gt;</code>。</li><li><strong>净化审计轨迹</strong>（<code>rewrites: Vec&lt;RewriteRecord&gt;</code>）：</li><li>完整记录中心枢纽执行的每一条自动净化操作（<code>kind</code>、<code>location</code>、<code>detail</code>）。</li></ul>
+<div class="code-block"><div class="code-bar"><span class="code-lang">json</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-json">{
+  &quot;schema_version&quot;: 1,
+  &quot;name&quot;: &quot;ResidualMlp&quot;,
+  &quot;source_dialect&quot;: &quot;pytorch&quot;,
+  &quot;architecture_family&quot;: &quot;mlp&quot;,
+  &quot;inputs&quot;:  [{ &quot;name&quot;: &quot;x&quot;, &quot;shape&quot;: [-1, 32], &quot;dtype&quot;: &quot;f32&quot; }],
+  &quot;outputs&quot;: [{ &quot;name&quot;: &quot;n3&quot;, &quot;shape&quot;: [-1, 32], &quot;dtype&quot;: &quot;f32&quot; }],
+  &quot;layers&quot;: [
+    { &quot;name&quot;: &quot;norm&quot;, &quot;kind&quot;: { &quot;type&quot;: &quot;RmsNorm&quot;, &quot;dim&quot;: 32, &quot;eps&quot;: 1e-6 } },
+    { &quot;name&quot;: &quot;fc1&quot;,  &quot;kind&quot;: { &quot;type&quot;: &quot;Linear&quot;, &quot;in_features&quot;: 32, &quot;out_features&quot;: 32, &quot;bias&quot;: true } }
+  ],
+  &quot;nodes&quot;: [
+    { &quot;id&quot;: &quot;n1&quot;, &quot;op&quot;: { &quot;type&quot;: &quot;CallLayer&quot;, &quot;layer_name&quot;: &quot;norm&quot; }, &quot;inputs&quot;: [&quot;x&quot;], &quot;mask_safe&quot;: false },
+    { &quot;id&quot;: &quot;n2&quot;, &quot;op&quot;: { &quot;type&quot;: &quot;CallLayer&quot;, &quot;layer_name&quot;: &quot;fc1&quot; },  &quot;inputs&quot;: [&quot;n1&quot;], &quot;mask_safe&quot;: false },
+    { &quot;id&quot;: &quot;n3&quot;, &quot;op&quot;: { &quot;type&quot;: &quot;Add&quot; }, &quot;inputs&quot;: [&quot;x&quot;, &quot;n2&quot;], &quot;mask_safe&quot;: false }
+  ],
+  &quot;params&quot;: [
+    { &quot;name&quot;: &quot;fc1.weight&quot;, &quot;shape&quot;: [32, 32], &quot;dtype&quot;: &quot;f32&quot;, &quot;role&quot;: &quot;weight&quot;, &quot;layout&quot;: &quot;out_in&quot;, &quot;tied_to&quot;: null }
+  ],
+  &quot;rewrites&quot;: [
+    { &quot;kind&quot;: &quot;inplace_to_ssa&quot;, &quot;location&quot;: &quot;node:n3&quot;, &quot;detail&quot;: &quot;purified in-place op `+=` on node `n3` to pure SSA `Add`&quot; }
+  ]
+}</code></pre></div>
+<h3 id="步骤-22dialectverifier-自动净化与结构审计verifierrs">步骤 2.2：<code>DialectVerifier</code> — 自动净化与结构审计（<code>verifier.rs</code>）<a class="anchor" href="#步骤-22dialectverifier-自动净化与结构审计verifierrs" aria-label="Link to section">#</a></h3>
+<p>在生成任何目标代码或权重迁移计划之前，<code>DialectVerifier::purify_and_verify(&amp;mut model)</code> 会依次执行七趟确定性 Pass，并产出由 <code>synop-inspect::InspectReport</code> 支撑的 <code>VerificationReport</code>：</p>
+<ol><li><strong>原地修改净化（<code>inplace_to_ssa</code>）</strong>：从 PyTorch AST 捕获的所有 <code>GraphOp::InPlaceFlagged</code> 均会自动重写为纯 SSA 并记录至 <code>model.rewrites</code>：</li><li><code>+=</code> / <code>add_</code> → <code>GraphOp::Add</code></li><li><code>-=</code> / <code>sub_</code> → <code>GraphOp::Sub</code></li><li><code>*=</code> / <code>mul_</code> → <code>GraphOp::Mul</code></li><li><code>relu_</code> → <code>GraphOp::Relu</code> · <code>silu_</code> → <code>GraphOp::Silu</code> · <code>gelu_</code> → <code>GraphOp::Gelu</code> · <code>tanh_</code> → <code>GraphOp::Tanh</code> · <code>sigmoid_</code> → <code>GraphOp::Sigmoid</code></li><li>任何无法安全净化的未知原地操作会触发 <code>SeverityLevel::Critical</code>（<code>inplace_unpurifiable</code>）并阻断代码生成。</li><li><strong>有状态 RNG 提升（<code>stateful_rng_to_philox</code>）</strong>：任何 <code>prng_key</code> 为空的 <code>GraphOp::RandomNormal</code> 都会自动提升为确定性密钥流（<code>synop_philox_key_{idx}</code>），确保 JAX 纯函数性与跨框架可复现性。</li><li><strong>无环 SSA 先定义后使用（Def-Before-Use）</strong>：验证层/节点/输入 ID 的唯一性、拓扑先定义后使用顺序以及合法的 <code>CallLayer</code> 引用。</li><li><strong>超参数不变量校验</strong>：拒绝非正维度（<code>dim == 0</code>）、非有限或非正 <code>eps</code>、不合法的 GQA 整除关系（<code>num_heads % num_kv_heads != 0</code>）、越界 dropout 概率（<code>p &lt; 0</code> 或 <code>p &gt;= 1</code>）以及非有限的 <code>Scale::factor</code>。</li><li><strong><code>MaskSafe</code> 污点传播</strong>：追踪 <code>GraphOp::CausalMask</code> 引入的 <code>-inf</code> 因果掩码流经后续节点的路径，并验证 Softmax 净化（<code>MaskSafe -&gt; Finite</code>），确保被掩码的 logit 绝不会将 <code>-inf</code> 泄漏至下游有限层。</li><li><strong>规范参数合成与 <code>tied_to</code> 别名审计</strong>：按规范布局补全缺失的 <code>ParamSpec</code>，并确认每个 <code>tied_to</code> 目标均存在于 <code>model.params</code> 中。</li><li><strong>诚实的 <code>Custom</code> 算子警告与 <code>coverage_pct</code></strong>：每个 <code>LayerKind::Custom</code> 或 <code>GraphOp::CustomOp</code> 都会发出显式 <code>SeverityLevel::Warn</code> 并更新 <code>coverage_pct = 100.0 * known_op_count / (known_op_count + custom_op_count)</code>——绝无静默占位符。</li></ol>
+<h3 id="步骤-23hfingest-11-大-huggingface-架构家族20-种-model-typehf-ingestrs">步骤 2.3：<code>HfIngest</code> — 11 大 HuggingFace 架构家族（20 种 <code>model_type</code>）（<code>hf_ingest.rs</code>）<a class="anchor" href="#步骤-23hfingest-11-大-huggingface-架构家族20-种-model-typehf-ingestrs" aria-label="Link to section">#</a></h3>
+<p><code>ingest_hf_config_json(config_json, model_name_override)</code> 在纯 Rust（零 <code>serde_json</code>）中直接解析 HuggingFace <code>config.json</code> 文件，自动识别嵌套的多模态子配置（Gemma 的 <code>text_config</code>、ViT/DINOv2/SigLIP 的 <code>vision_config</code>），并干净地展开最多 <code>DEFAULT_MAX_EXPANDED_LAYERS = 64</code> 个模块：</p>
+<div class="table-wrap"><table><thead><tr><th>编号</th><th>家族</th><th><code>model_type</code> 字符串</th><th>在 <code>SynopCanonicalModel</code> 中展开的规范层</th></tr></thead><tbody><tr><td>1</td><td><strong>Llama</strong></td><td><code>llama</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span>（<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + RoPE] + <code>RmsNorm</code> + <code>SwiGluMlp</code>）+ 末尾 <code>RmsNorm</code> + <code>Linear</code>（<code>lm_head</code>，可选 <code>tied_to</code>）</td></tr><tr><td>2</td><td><strong>Qwen</strong></td><td><code>qwen2</code>、<code>qwen3</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span>（<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + RoPE + QKV 偏置 / QK-norm 元数据] + <code>RmsNorm</code> + <code>SwiGluMlp</code>）+ 末尾 <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>3</td><td><strong>Mistral</strong></td><td><code>mistral</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span>（<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + 滑动窗口元数据 + RoPE] + <code>RmsNorm</code> + <code>SwiGluMlp</code>）+ 末尾 <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>4</td><td><strong>Gemma</strong></td><td><code>gemma</code>、<code>gemma2</code>、<code>gemma3</code></td><td><code>Embedding</code>（读取嵌套 <code>text_config</code>）+ <span class="math">$L \times$</span>（<code>RmsNorm</code> + <code>MultiHeadAttention</code> + <code>RmsNorm</code> + <code>GeluMlp</code>/<code>SwiGluMlp</code>）+ 末尾 <code>RmsNorm</code> + 共享 <code>lm_head</code></td></tr><tr><td>5</td><td><strong>DeepSeek</strong></td><td><code>deepseek_v2</code>、<code>deepseek_v3</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span>（<code>RmsNorm</code> + <code>MlaAttention</code> [KV/Q LoRA 秩 + RoPE 头维度] + <code>RmsNorm</code> + 稠密 <code>SwiGluMlp</code> 或稀疏 <code>MoeBlock</code>）+ <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>6</td><td><strong>Mixtral</strong></td><td><code>mixtral</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span>（<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + RoPE] + <code>RmsNorm</code> + <code>MoeBlock</code> [<code>num_experts</code>, <code>top_k</code>]）+ <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>7</td><td><strong>Mamba</strong></td><td><code>mamba</code>、<code>mamba2</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span>（<code>RmsNorm</code> + <code>SsmMamba</code> [<code>hidden_size</code>, <code>state_size</code>, <code>conv_kernel</code>]）+ 末尾 <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>8</td><td><strong>GPT</strong></td><td><code>gpt2</code>、<code>gpt_neox</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span>（<code>LayerNorm</code> + <code>MultiHeadAttention</code> + <code>LayerNorm</code> + <code>GeluMlp</code>）+ 末尾 <code>LayerNorm</code> + <code>lm_head</code></td></tr><tr><td>9</td><td><strong>Vision Transformer</strong></td><td><code>vit</code>、<code>dinov2</code>、<code>siglip</code></td><td><code>Conv2d</code> 块嵌入（读取嵌套 <code>vision_config</code>）+ <span class="math">$L \times$</span>（<code>LayerNorm</code> + <code>MultiHeadAttention</code> [非因果] + <code>LayerNorm</code> + <code>GeluMlp</code>）+ 末尾 <code>LayerNorm</code></td></tr><tr><td>10</td><td><strong>Whisper</strong></td><td><code>whisper</code></td><td>2 层 <code>Conv2d</code> 音频特征主干 + <span class="math">$L \times$</span> 编码器块（<code>LayerNorm</code> + <code>MultiHeadAttention</code> + <code>LayerNorm</code> + <code>GeluMlp</code>）+ 末尾 <code>LayerNorm</code></td></tr><tr><td>11</td><td><strong>Diffusion Transformer</strong></td><td><code>dit</code>、<code>flux</code></td><td>Patch/潜变量 <code>Linear</code> 投影 + <span class="math">$L \times$</span>（<code>LayerNorm</code>/<code>RmsNorm</code> + <code>MultiHeadAttention</code> [非因果] + <code>GeluMlp</code>/<code>SwiGluMlp</code>）+ 末尾 <code>Linear</code> 投影</td></tr></tbody></table></div>
+<p>当输出目标设为 <code>target=&quot;huggingface&quot;</code> 时，<code>CodeEmitter</code> 会同时生成可直接运行的 <code>PretrainedConfig</code> + <code>PreTrainedModel</code> Python 模块（<code>receipt.code</code>）<strong>以及</strong>可直接供 <code>AutoConfig.from_pretrained(...)</code> 加载的配套 <code>receipt.extra_files[&quot;config.json&quot;]</code>。</p>
+<h3 id="步骤-24weighttranslator-精确双向布局代数weightsrs">步骤 2.4：<code>WeightTranslator</code> — 精确双向布局代数（<code>weights.rs</code>）<a class="anchor" href="#步骤-24weighttranslator-精确双向布局代数weightsrs" aria-label="Link to section">#</a></h3>
+<p>由于 <code>SynopCanonicalModel</code> 中的所有参数均采用统一规范内存布局（<code>OutIn</code>、<code>Oihw</code>、拆分 Q/K/V），<code>WeightTranslator</code> 可构建可审计的 <code>WeightRemapPlan</code>（JSON），并生成一份自带防溢出索引运算的<strong>独立可执行 Python 3 safetensors 权重重映射脚本</strong>：</p>
+<div class="table-wrap"><table><thead><tr><th><code>WeightTransform</code> 变体</th><th>框架边界</th><th>精确数学置换</th><th>Rust / Python / C99 内核</th></tr></thead><tbody><tr><td><code>Identity</code></td><td>同布局拷贝（<code>Bias</code>、<code>Norm</code>、<code>Embedding</code>）</td><td><span class="math">$W_{\text{dst}} = W_{\text{src}}$</span></td><td><code>copy</code></td></tr><tr><td><code>Transpose2d</code></td><td>PyTorch/SynOP <code>OutIn</code> <span class="math">$[O, I]$</span> ↔ Flax/JAX <code>InOut</code> <span class="math">$[I, O]$</span></td><td><span class="math">$W_{\text{dst}} = W_{\text{src}}^T$</span>（<code>W.T</code>）</td><td><code>transpose_2d_f32</code></td></tr><tr><td><code>Transpose4dOihwToHwio</code></td><td>PyTorch/SynOP <code>OIHW</code> → Flax/JAX <code>HWIO</code></td><td><code>W.transpose(2, 3, 1, 0)</code>（<span class="math">$[O, I, k_H, k_W] \to [k_H, k_W, I, O]$</span>）</td><td><code>transpose_oihw_to_hwio_f32</code></td></tr><tr><td><code>Transpose4dHwioToOihw</code></td><td>Flax/JAX <code>HWIO</code> → PyTorch/SynOP <code>OIHW</code></td><td><code>W.transpose(3, 2, 0, 1)</code>（<span class="math">$[k_H, k_W, I, O] \to [O, I, k_H, k_W]$</span>）</td><td><code>transpose_hwio_to_oihw_f32</code></td></tr><tr><td><code>SplitFusedQkv</code> / <code>FuseQkv</code></td><td>融合 <code>c_attn</code> / <code>qkv_proj</code> ↔ 独立 <code>q_proj</code>、<code>k_proj</code>、<code>v_proj</code></td><td>沿 <code>[q_dim + k_dim + v_dim, in_dim]</code> 按行切片 / 按行拼接</td><td><code>split_fused_qkv_f32</code> / <code>fuse_qkv_f32</code></td></tr><tr><td><code>RopeInterleavedToHalf</code></td><td>Meta Llama 交错式 <code>(re₀, im₀, …)</code> → HuggingFace 对半式</td><td><code>w.reshape(H, D//2, 2, I).transpose(0, 2, 1, 3).reshape(H*D, I)</code></td><td><code>rope_interleaved_to_half_f32</code></td></tr><tr><td><code>RopeHalfToInterleaved</code></td><td>HuggingFace 对半式 → Meta Llama 交错式</td><td><code>w.reshape(H, 2, D//2, I).transpose(0, 2, 1, 3).reshape(H*D, I)</code></td><td><code>rope_half_to_interleaved_f32</code></td></tr><tr><td><code>TiedAlias</code></td><td>共享 <code>lm_head.weight</code> ↔ <code>embed_tokens.weight</code></td><td>拷贝规范源张量并校验有限性</td><td><code>TiedAlias { source_key }</code></td></tr></tbody></table></div>
+<h4 id="运行生成的权重重映射脚本">运行生成的权重重映射脚本<a class="anchor" href="#运行生成的权重重映射脚本" aria-label="Link to section">#</a></h4>
+<p>每份 <code>MigrationReceipt</code> 都内嵌 <code>receipt.weight_remap_script</code>——一个仅依赖 <code>numpy</code> 与 <code>safetensors.numpy</code> 的独立 Python 3 脚本，内置 <code>_check_finite(...)</code> 守卫，在写出目标检查点前自动拦截 <code>NaN</code>/<code>Inf</code>：</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash"># 1. Extract the emitted weight remapping script from a MigrationReceipt
+python -c &#x27;
+from synop import translate as st
+receipt = st.transpile_hf_config(open(&quot;config.json&quot;).read(), target=&quot;jax_flax_nnx&quot;)
+open(&quot;remap_to_flax.py&quot;, &quot;w&quot;).write(receipt.weight_remap_script)
+&#x27;
+
+# 2. Convert a PyTorch/HF safetensors checkpoint into Flax NNX layout
+python remap_to_flax.py model_pytorch.safetensors model_flax_nnx.safetensors</code></pre></div>
+<h3 id="步骤-25huboracle-与实机等价性认证oraclers-transpilerpy">步骤 2.5：<code>HubOracle</code> 与实机等价性认证（<code>oracle.rs</code> + <code>transpiler.py</code>）<a class="anchor" href="#步骤-25huboracle-与实机等价性认证oraclers-transpilerpy" aria-label="Link to section">#</a></h3>
+<p>仅仅翻译语法远远不够——少写一个转置或写错一个 <code>eps</code> 就会静默破坏模型质量。SynOP 提供两级验证流水线：</p>
+<ol><li><strong>纯 Rust <code>HubOracle</code>（<code>certify_hub=True</code>）</strong>：</li><li>通过 <code>PhiloxRng</code>（<code>init_deterministic_params(model, seed)</code>）确定性地初始化每个规范参数。</li><li>在纯 Rust 中使用 <strong><code>f64</code> 累加的点积与归约</strong>（<code>execute_canonical_f32</code>）执行规范图，彻底消除灾难性抵消误差。</li><li>跨多个批次大小（<code>batch_dims=(1, 2, 4)</code>）运行 <code>certify_model_hub</code>，调用 <code>synop-inspect::NormChecker</code>（检测爆炸/消失的参数或激活范数）与 <code>synop-inspect::GradientChecker</code>（最多 64 维坐标的中心有限差分校验）。</li><li><strong>实机跨框架执行（<code>verify_live_torch=True</code> / <code>verify_huggingface_live</code>）</strong>：</li><li><code>verify_pytorch_equivalence</code> 在内存中即时编译生成的 PyTorch 模块、加载完全一致的 <code>PhiloxRng</code> 权重，并在 <code>batch_dims=(1, 2, 4)</code> 的确定性探针输入上同时运行真实 PyTorch 模型与 Rust <code>HubOracle</code>，严格核验 <code>max_abs_err</code>、<code>max_rel_err</code>、<code>cosine_similarity</code> 与 <code>non_finite_count</code>。</li><li><code>verify_huggingface_live</code> 编译生成的 <code>PretrainedConfig</code> + <code>PreTrainedModel</code> 代码并运行真实的 <code>transformers</code> + <code>torch</code> 前向传播，验证 logits 全部有限且输出形状完全匹配。</li></ol>
 <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop import translate as st
 
-# 1. Translate Flax NNX -&gt; SynOP Hub -&gt; PyTorch with full Hub Certification &amp; Live PyTorch Equivalence
+# Full Hub Certification + Live PyTorch vs Rust HubOracle verification
 receipt = st.transpile_code(
     flax_nnx_source,
     target=&quot;pytorch&quot;,
-    certify_hub=True,         # Rust HubOracle + NormChecker + GradientChecker across batch={1,2,4}
+    certify_hub=True,         # PhiloxRng + f64 HubOracle + NormChecker + GradientChecker
     verify_live_torch=True,   # Compiles &amp; runs emitted PyTorch live vs Rust HubOracle
     batch_dims=(1, 2, 4),
+    seed=42,
 )
 print(receipt.to_markdown())
-print(receipt.code)
-print(receipt.weight_remap_script)
+assert receipt.certification[&quot;certified&quot;] is True
+assert receipt.live_equivalence[&quot;all_passed&quot;] is True
+assert receipt.live_equivalence[&quot;worst_max_abs_err&quot;] &lt; 1e-5
 
-# 2. Weave ONE SynOP / PyTorch / HF config source into ALL 7 targets at once
+# Weave ONE HuggingFace config.json into ALL 7 targets at once, then verify HF live
 woven = st.weave_all_targets(llama_config_json, is_hf_config=True)
-rust_code = woven[&quot;synop_rust&quot;].code
-flax_code = woven[&quot;jax_flax_linen&quot;].code
-hf_code   = woven[&quot;huggingface&quot;].code
-hf_config = woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;]</code></pre></div>
+hf_check = st.verify_huggingface_live(
+    woven[&quot;huggingface&quot;].code,
+    woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;],
+    batch_size=2,
+    seq_len=4,
+)
+assert hf_check[&quot;all_finite&quot;] is True</code></pre></div>
+<blockquote class="callout"><p><strong>真实数值对齐案例剖析 — PyTorch <code>F.gelu(x)</code>（精确 <code>erf</code>）vs <code>approximate=&quot;tanh&quot;</code>（JAX &amp; SynOP）</strong>  每当把包含 GELU 的模型在 PyTorch 与 JAX/Flax 之间转换时，都会遇到一个臭名昭著的静默数值差异： - <strong>PyTorch 默认</strong>的 <code>F.gelu(x)</code> 通过 <span class="math">$\operatorname{erf}(x / \sqrt{2})$</span> 计算精确高斯累积分布函数。 - <strong>JAX 默认</strong>的 <code>jax.nn.gelu(x)</code>（<code>approximate=True</code>）与 <strong>SynOP</strong> 计算的是 Hendrycks &amp; Gimpel 的 tanh 近似公式：   $<span class="math">$\operatorname{GELU}_{\text{tanh}}(x) = \frac{x}{2}\left(1 + \tanh\!\left(\sqrt{\frac{2}{\pi}}\left(x + 0.044715\,x^3\right)\right)\right)$</span><span class="math">$  在 $</span>x \approx \pm 0.8$ 附近，这两条曲线<strong>每层</strong>就相差约 <code>~2.1e-4</code>——经过 24 层 Transformer 累积后会突破 <code>1e-3</code> 并破坏 logit 对齐。SynOP 在中心枢纽彻底消除了这一分歧：<code>CodeEmitter</code>（模式 1）与 <code>RewriteRegistry</code>（模式 2）均会为 PyTorch 显式生成 <code>F.gelu(x, approximate=&quot;tanh&quot;)</code>，为 JAX/Flax 显式生成 <code>jax.nn.gelu(x, approximate=True)</code>，从而稳定达成 <code>max_abs_err &lt; 1e-5</code> 与 <code>cosine_similarity &gt; 0.999999</code>。</p></blockquote>
 <hr />
-<h2 id="3-模式-2-混合精准源码重写器moderewrite-auto">3. 模式 2 — 混合精准源码重写器（<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>）<a class="anchor" href="#3-模式-2-混合精准源码重写器moderewrite-auto" aria-label="Link to section">#</a></h2>
-<p>当模型包含动态宿主控制流（<code>if</code>、<code>for</code>、<code>while</code>、<code>ModuleList</code>、KV 缓存切片、MoE 路由、字典/元组返回）时，<code>has_dynamic_control_flow(source)</code> 会返回 <code>True</code>，<code>mode=&quot;auto&quot;</code> 将自动切换至<strong>精准 AST 源码重写器</strong>（<code>python/synop/translate/source_rewriter.py</code>）：</p>
-<ul><li><strong>Rust SSOT 规则引擎（<code>crates/synop-translate/src/rewriter.rs</code>）</strong>：每一个网络层、算子、方法调用与关键字参数均通过 <strong>58 个 <code>CanonicalOpKey</code></strong> 经由枢纽转译（<code>N -&gt; SynOP Canonical -&gt; N</code>）。</li><li><code>torch.cat([h, x], dim=-1)</code> → <code>synop::op::concat</code> → JAX <code>jnp.concatenate([h, x], axis=-1)</code> / SynOP Python <code>sc.cat_dim([h, x], dim=-1)</code></li><li><code>h.mean(dim=-1, keepdim=True)</code> → <code>synop::op::mean</code> → JAX <code>jnp.mean(h, axis=-1, keepdims=True)</code> / SynOP Python <code>sc.mean_dim(h, dim=-1, keepdim=True)</code></li><li><code>nn.Linear(in, out, bias=True)</code> → <code>synop::layer::linear</code> → Flax Linen <code>nn.Dense(out, use_bias=True)</code> / Flax NNX <code>nnx.Linear(in, out, use_bias=True, rngs=rngs)</code> / SynOP Python <code>snn.Linear(in, out, bias=True)</code></li><li><strong>循环内部的原地操作与 RNG 净化</strong>：</li><li><code>for</code>/<code>if</code> 代码块内的 <code>h += delta</code> 与 <code>delta.relu_()</code> 会就地净化为纯 SSA 表达（<code>h = h + delta</code>、<code>delta = jnn.relu(delta)</code>）。</li><li>动态分支内的有状态 <code>torch.randn_like(h)</code> 会自动提升为 <code>rng_key, _synop_subkey_1 = jax.random.split(rng_key)</code> + <code>jax.random.normal(_synop_subkey_1, h.shape)</code>（自动向方法签名注入 <code>rng_key=None</code>），或转换为 SynOP <code>sc.randn_like(..., seed=...)</code>。</li><li><strong>JAX JIT 安全告警</strong>：对于 <code>if h.sum() &gt; 0:</code> 等数据依赖条件分支，工具会保留原逻辑并显式标注 <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code>。</li><li><strong>完整审计追踪</strong>：返回 <code>receipt.diff</code>（统一补丁）、<code>receipt.rewrite_log</code>、<code>receipt.warnings</code> 以及 Rust 生成的 <code>weight_remap_script</code>。</li></ul>
-<h3 id="示例重写动态-kv-cache-循环模型">示例：重写动态 KV-Cache / 循环模型<a class="anchor" href="#示例重写动态-kv-cache-循环模型" aria-label="Link to section">#</a></h3>
+<h2 id="3-模式-2-深入解析精准源码重写器moderewrite-auto">3. 模式 2 — 深入解析精准源码重写器（<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>）<a class="anchor" href="#3-模式-2-深入解析精准源码重写器moderewrite-auto" aria-label="Link to section">#</a></h2>
+<h3 id="为什么不应拍平动态控制流">为什么不应拍平动态控制流<a class="anchor" href="#为什么不应拍平动态控制流" aria-label="Link to section">#</a></h3>
+<p>一旦模型包含真实的推理或训练逻辑，静态图追踪就会力不从心：</p>
+<ul><li>自回归 KV 缓存分支（<code>if use_cache:</code> / <code>if past_key_value is not None:</code>）</li><li><code>nn.ModuleList</code> 循环（<code>for idx, block in enumerate(self.layers):</code>）</li><li>动态 <code>while</code> 循环、混合专家路由，或返回元组/字典的辅助方法（<code>return logits, new_cache</code>）</li></ul>
+<p>把这些结构强行拍平成单一静态 DAG，要么丢弃分支，要么把单次追踪路径写死。当 <code>has_dynamic_control_flow(source)</code> 检测到上述任意结构时，<code>mode=&quot;auto&quot;</code> 会自动启用<strong>精准 AST 源码重写器</strong>（<code>python/synop/translate/source_rewriter.py</code>）。</p>
+<h3 id="58-算子-rust-rewriteregistry-ssotcratessynop-translatesrcrewriterrs">58 算子 Rust <code>RewriteRegistry</code> SSOT（<code>crates/synop-translate/src/rewriter.rs</code>）<a class="anchor" href="#58-算子-rust-rewriteregistry-ssotcratessynop-translatesrcrewriterrs" aria-label="Link to section">#</a></h3>
+<p>即使在模式 2 中，<strong>依然严禁任何框架到框架的捷径直连</strong>。每一个 AST 网络层、张量算子、方法调用与关键字参数都必须经由 Rust 的 <code>RewriteRegistry</code> 完成 <code>N -&gt; CanonicalOpKey -&gt; N</code> 映射：</p>
+<ul><li><strong>覆盖 8 大类别的 58 个 <code>CanonicalOpKey</code></strong>：</li><li><strong>10 个网络层 / 容器</strong>：<code>linear</code>、<code>embedding</code>、<code>rmsnorm</code>、<code>layernorm</code>、<code>groupnorm</code>、<code>conv2d</code>、<code>dropout</code>、<code>mha</code>、<code>module_list</code>、<code>sequential</code></li><li><strong>7 个激活函数</strong>：<code>silu</code>、<code>gelu</code>、<code>relu</code>、<code>tanh</code>、<code>sigmoid</code>、<code>softmax</code>、<code>log_softmax</code></li><li><strong>11 个算术与逐元素算子</strong>：<code>add</code>、<code>sub</code>、<code>mul</code>、<code>matmul</code>、<code>sqrt</code>、<code>rsqrt</code>、<code>exp</code>、<code>log</code>、<code>abs</code>、<code>where</code>、<code>clip</code></li><li><strong>4 个归约算子</strong>：<code>sum</code>、<code>mean</code>、<code>max</code>、<code>argmax</code></li><li><strong>13 个形状与构造算子</strong>：<code>concat</code>、<code>stack</code>、<code>reshape</code>、<code>transpose</code>、<code>permute</code>、<code>squeeze</code>、<code>unsqueeze</code>、<code>zeros</code>、<code>ones</code>、<code>full</code>、<code>arange</code>、<code>zeros_like</code>、<code>ones_like</code></li><li><strong>2 个注意力 / 缩并算子</strong>：<code>sdpa</code>、<code>einsum</code></li><li><strong>3 个有状态 RNG</strong>：<code>randn</code>、<code>randn_like</code>、<code>rand</code></li><li><strong>8 个原地修改操作</strong>：<code>inplace_add</code>、<code>inplace_sub</code>、<code>inplace_mul</code>、<code>inplace_relu</code>、<code>inplace_silu</code>、<code>inplace_gelu</code>、<code>inplace_tanh</code>、<code>inplace_sigmoid</code></li></ul>
+<h4 id="中心枢纽符号与关键字参数投影dimaxiskeepdimkeepdimsbiasuse-biasepsepsilon">中心枢纽符号与关键字参数投影（<code>dim↔axis</code>、<code>keepdim↔keepdims</code>、<code>bias↔use_bias</code>、<code>eps↔epsilon</code>）<a class="anchor" href="#中心枢纽符号与关键字参数投影dimaxiskeepdimkeepdimsbiasuse-biasepsepsilon" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>源表达式（PyTorch）</th><th>SynOP 枢纽键</th><th>投影至 <code>jax_flax_nnx</code></th><th>投影至 <code>synop_python</code></th></tr></thead><tbody><tr><td><code>nn.Linear(d, d, bias=True)</code></td><td><code>synop::layer::linear</code></td><td><code>nnx.Linear(d, d, use_bias=True, rngs=rngs)</code></td><td><code>snn.Linear(d, d, bias=True)</code></td></tr><tr><td><code>nn.LayerNorm(d, eps=1e-5)</code></td><td><code>synop::layer::layernorm</code></td><td><code>nnx.LayerNorm(d, epsilon=1e-5, rngs=rngs)</code></td><td><code>snn.LayerNorm(d, eps=1e-5)</code></td></tr><tr><td><code>torch.cat([h, x], dim=-1)</code></td><td><code>synop::op::concat</code></td><td><code>jnp.concatenate([h, x], axis=-1)</code></td><td><code>sc.cat_dim([h, x], dim=-1)</code></td></tr><tr><td><code>h.mean(dim=-1, keepdim=True)</code></td><td><code>synop::op::mean</code></td><td><code>jnp.mean(h, axis=-1, keepdims=True)</code></td><td><code>sc.mean_dim(h, dim=-1, keepdim=True)</code></td></tr><tr><td><code>F.gelu(h)</code></td><td><code>synop::op::gelu</code></td><td><code>jnn.gelu(h, approximate=True)</code></td><td><code>sc.gelu(h)</code></td></tr></tbody></table></div>
+<blockquote class="callout"><p><strong>真实 PyTorch 别名陷阱案例剖析 — 为什么 <code>h = x; h += delta</code> 会静默破坏 <code>x</code></strong>  观察一段 PyTorch 中常见的残差循环写法： ``<code>python h = x for layer in self.layers:     delta = layer(h)     delta.relu_()     h += delta  # &lt;-- BUG: mutates caller&#x27;s </code>x<code> in place through alias </code>h<code>! </code>`<code> 在 PyTorch 中，</code>h = x<code> 只是把第二个变量名绑定到完全相同的底层存储。执行 </code>h += delta<code> 会静默覆写 </code>x<code>——破坏残差跳跃连接、已缓存的 KV 张量，或者触发 </code>RuntimeError: one of the variables needed for gradient computation has been modified by an inplace operation<code>。而在 JAX 中，原地修改更是被彻底禁止。  SynOP 的 </code>SourceRewriter<code> 在完整保留 </code>for<code> 循环结构的同时，将循环内的两处原地修改精准净化为纯 SSA： </code>`<code>python delta = jnn.relu(delta) h = h + delta </code>`<code> </code>x` 永远不会被修改，每个中间张量都是不可变 SSA，重写后的模块同时满足 JAX 纯函数要求与 PyTorch 自动微分安全要求。</p></blockquote>
+<h3 id="有状态-rng-提升jax-jit-警告diff-审计与-synop-rust-结构骨架">有状态 RNG 提升、JAX JIT 警告、Diff 审计与 <code>synop_rust</code> 结构骨架<a class="anchor" href="#有状态-rng-提升jax-jit-警告diff-审计与-synop-rust-结构骨架" aria-label="Link to section">#</a></h3>
+<ul><li><strong><code>jax.random.split</code> 提升</strong>：在动态分支或循环内部，<code>torch.randn_like(h)</code> 会被重写为： ``<code>python rng_key, _synop_subkey_1 = jax.random.split(rng_key) noise = jax.random.normal(_synop_subkey_1, h.shape) </code>`<code> 并且 </code>SourceRewriter<code> 会自动在所属方法签名中注入 </code>rng_key=None<code>（若目标为 </code>synop_python<code>，则重写为确定性的 </code>sc.randn_like(h, seed=...)`）。</li><li><strong>JAX JIT 数据依赖分支警告</strong>：当目标为 JAX/Flax 时，读取张量归约结果的条件分支（<code>if h.sum() &gt; 0:</code>、<code>mean</code>、<code>any</code>、<code>all</code>、<code>item</code>、<code>norm</code>）会在不破坏宿主逻辑的前提下原样保留，同时在行内标注 <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code> 并汇入 <code>receipt.warnings</code>。</li><li><strong>完整审计轨迹</strong>：每次重写都会返回 <code>receipt.diff</code>（标准统一补丁）、<code>receipt.rewrite_log</code>（结构化逐节点规则日志）、<code>receipt.warnings</code> 以及由 Rust 生成的 <code>receipt.weight_remap_script</code>。</li><li><strong>动态 Python → <code>synop_rust</code> 结构骨架</strong>：静态模型会生成完整可编译的 Rust 结构体与前向方法；面向 <code>synop_rust</code> 的动态 Python 控制流重写则会生成带结构化 <code>struct</code> + <code>if</code>/<code>for</code> 的 Rust 骨架，并在动态 Python 表达式需要静态 Rust 类型标注处放置显式 <code>// TODO(synop-hub)</code> 标记。</li></ul>
 <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop import translate as st
 
-# Automatically detects `for` / `if use_cache:` and uses surgical hub-backed rewriting
-receipt = st.transpile_code(dynamic_pytorch_source, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
+receipt = st.transpile_code(dynamic_kv_cache_pytorch, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
 assert receipt.mode == &quot;rewrite&quot;
-print(receipt.diff)       # Unified diff of exact changes
-print(receipt.code)       # Runnable Flax NNX preserving every `if`/`for`/KV-cache branch
-print(receipt.warnings)   # Includes any JAX JIT data-dependent branch notices
+print(receipt.diff)          # Exact unified diff of surgical rewrites
+print(receipt.warnings)      # JAX JIT data-dependent branch notices (if any)
+print(receipt.rewrite_log)   # Every CanonicalOpKey applied
 
-# Or rewrite directly to live SynOP Python (runs natively on Rust `snn`/`sc` kernels!)
-synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&quot;)</code></pre></div>
+# Or target SynOP Python directly (runs natively on Rust `snn`/`sc` kernels!)
+synop_rw = st.rewrite_source(dynamic_kv_cache_pytorch, target=&quot;synop_python&quot;)</code></pre></div>
 <hr />
-<h2 id="4-真实范围与验证边界">4. 真实范围与验证边界<a class="anchor" href="#4-真实范围与验证边界" aria-label="Link to section">#</a></h2>
-<ul><li><strong>跨全部 6 种语言的端到端实测验证</strong>：</li><li><strong>Rust</strong>：<code>synop-translate</code> <strong>44 / 44 PASS</strong>（<code>RUSTFLAGS=&quot;-D warnings&quot;</code>，<code>#![forbid(unsafe_code)]</code>）+ <code>synop-ffi</code> <strong>5 / 5 PASS</strong>（20 个 C99 符号 + <code>synop_string_free</code>，2 个定长布局 POD <code>48B</code>/<code>32B</code>）。</li><li><strong>Python</strong>：零依赖 <code>.venv</code> <strong>102 / 102 PASS</strong> + 实时 <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + SynOP Rust 内核端到端执行 <strong>17 / 17 PASS</strong>（<code>max_abs_err &lt; 1e-5</code>，<code>cosine_similarity &gt; 0.999999</code>），同时覆盖静态规范模型与多分支动态 <code>if</code>/<code>for</code>/<code>ModuleList</code> 模型。</li><li><strong>TypeScript（<code>@synop-rs/synop</code>，Node-API v9）</strong>：Node 20 测试 <strong>80 / 80 PASS</strong>（22 个 N-API 转译算子，严格 <code>tsc --noEmit</code> 通过）。</li><li><strong>C99 &amp; C++20（<code>-fno-exceptions -fno-rtti</code>）</strong>：CTest <strong>14 / 14 PASS</strong>（含严格 C99 <code>-pedantic</code>、<code>synop_translate_test</code> 与 <code>synop_translate_no_except_test</code>）。</li><li><strong>C# / Unity（<code>netstandard2.1</code> + <code>net8.0</code>）</strong>：xUnit <strong>43 / 43 PASS</strong>（启用 <code>TreatWarningsAsErrors</code>，<code>Unsafe.SizeOf</code> 验证 <code>48B</code>/<code>32B</code>）。</li><li><strong>Java 23 Panama FFM + Kotlin Multiplatform</strong>：Gradle JUnit 5 <strong>187 / 187 PASS</strong>（<code>javac -Xlint:all -Werror</code>、<code>kotlinc allWarningsAsErrors = true</code>、<code>androidMain</code> <code>kotlinc -Werror</code> 全部通过）。</li><li><strong>语法与代数已验证（运行时按需安装）</strong>：</li><li>生成的 <code>jax_flax_linen</code>、<code>jax_flax_nnx</code> 与 <code>jax_pure</code> 目标代码均已通过 <code>ast.parse</code> + <code>compile</code> 校验以及精确的 Rust 权重转置数学验证（<code>OutIn &lt;-&gt; InOut</code>、<code>OIHW &lt;-&gt; HWIO</code>、QKV、RoPE）；若需执行完整的 JAX 运行时测试，请在 Python 环境中自行安装 <code>jax</code> 与 <code>flax</code>。</li><li><strong>动态 Python → Rust（<code>synop_rust</code>）</strong>：</li><li>静态模型会生成完整可编译的 Rust 结构体与前向函数。包含动态控制流的 Python 代码在重写至 <code>synop_rust</code> 时，会生成结构化的 <code>struct</code> 与 <code>if</code>/<code>for</code> 代码骨架，并在需要静态 Rust 类型标注的 Python 表达式处标记显式 <code>// TODO(synop-hub)</code> 注释。</li></ul><nav class="pager"><a href="06-deep-diagnostics-suite.html">&larr; 06. 深度诊断套件</a><a href="08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎 &rarr;</a></nav>
+<h2 id="4-在全部-6-种语言中调用-synop-translate">4. 在全部 6 种语言中调用 <code>synop-translate</code><a class="anchor" href="#4-在全部-6-种语言中调用-synop-translate" aria-label="Link to section">#</a></h2>
+<p>由于 <code>synop-translate</code> 通过 <code>crates/synop-ffi</code>（<strong>20 个纯 C99 符号</strong> + <strong>2 个定长布局 POD</strong>：<code>SynopEquivalenceReport</code> <code>48B</code>、<code>SynopHubCertSummary</code> <code>32B</code>）与 <code>crates/synop-node</code>（<strong>22 个 N-API 算子</strong>）导出，所有宿主语言调用的都是同一个 Rust 中心枢纽。</p>
+<h3 id="1-pythonsynoptranslate">1. Python（<code>synop.translate</code>）<a class="anchor" href="#1-pythonsynoptranslate" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop import translate as st
+
+receipt = st.transpile_hf_config(llama_cfg_json, target=&quot;jax_flax_linen&quot;, certify_hub=True)
+w_flax = st.transpose_2d_f32(w_pytorch_out_in, rows=64, cols=32)</code></pre></div>
+<h3 id="2-rustsynop-translate">2. Rust（<code>synop_translate</code>）<a class="anchor" href="#2-rustsynop-translate" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_translate::{FrameworkDialect, HubOracle, SynopTranslationHub};
+
+let receipt = SynopTranslationHub::transpile_hf_config(
+    llama_cfg_json,
+    FrameworkDialect::JaxFlaxNnx,
+    Some(&quot;TinyLlama&quot;),
+)?;
+let cert = HubOracle::certify_model_hub(&amp;receipt.canonical_model, &amp;[1, 2, 4], 42)?;
+assert!(cert.is_certified());</code></pre></div>
+<h3 id="3-typescriptsynop-rssynopsynoptranslatehub">3. TypeScript（<code>@synop-rs/synop</code>，<code>SynopTranslateHub</code>）<a class="anchor" href="#3-typescriptsynop-rssynopsynoptranslatehub" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-ts">import { translate } from &quot;@synop-rs/synop&quot;;
+
+const receipt = translate.SynopTranslateHub.transpileHfConfig(llamaCfg, &quot;jax_flax_nnx&quot;);
+const wFlax: Float32Array = translate.SynopTranslateHub.transpose2dF32(wTorch, 64, 32);
+const rule = translate.SynopTranslateHub.translateSymbolThroughHub(&quot;pytorch&quot;, &quot;torch.cat&quot;, &quot;jax_flax_nnx&quot;);
+console.log(receipt.weight_entry_count, rule?.target_symbol);</code></pre></div>
+<h3 id="4-c20synoptranslatehpp-fno-exceptions--fno-rtti">4. C++20（<code>synop/translate.hpp</code>，<code>-fno-exceptions -fno-rtti</code>）<a class="anchor" href="#4-c20synoptranslatehpp-fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-cpp">#include &quot;synop/translate.hpp&quot;
+
+auto receipt = synop::translate::transpile_hf_config(llama_cfg_json, &quot;pytorch&quot;, &quot;TinyLlama&quot;);
+if (!receipt) {
+    std::fprintf(stderr, &quot;translate failed: %.*s\n&quot;,
+                 static_cast&lt;int&gt;(receipt.error().len), receipt.error().message);
+    return 1;
+}
+auto plan = synop::translate::build_weight_plan(ir_json, &quot;jax_flax_linen&quot;);</code></pre></div>
+<h3 id="5-c-net-unitysynoptranslatesynoptranslationhub">5. C# / .NET / Unity（<code>SynOP.Translate.SynopTranslationHub</code>）<a class="anchor" href="#5-c-net-unitysynoptranslatesynoptranslationhub" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-csharp">using SynOP.Translate;
+
+var receipt = SynopTranslationHub.TranspileHfConfig(llamaCfgJson, &quot;jax_flax_nnx&quot;, &quot;TinyLlama&quot;);
+if (!receipt.IsOk) throw new InvalidOperationException(receipt.Error.Message);
+var hwio = SynopTranslationHub.TransposeOihwToHwioF32(oihwWeights, o: 16, i: 3, kh: 3, kw: 3);</code></pre></div>
+<h3 id="6-java-23-panama-ffmsynoptranslate与-kotlin-multiplatformsynoptranslatekmp">6. Java 23 Panama FFM（<code>SynopTranslate</code>）与 Kotlin Multiplatform（<code>SynopTranslateKmp</code>）<a class="anchor" href="#6-java-23-panama-ffmsynoptranslate与-kotlin-multiplatformsynoptranslatekmp" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-java">// Java 23 (jvm/synop-java) — confined Arena + automatic synop_string_free in finally
+SynopResult&lt;String&gt; receiptJson = SynopTranslate.transpileHfConfig(llamaCfgJson, &quot;pytorch&quot;, &quot;TinyLlama&quot;);
+if (!receiptJson.isOk()) throw new IllegalStateException(receiptJson.error().message());</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">kotlin</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-kotlin">// Kotlin Multiplatform commonMain (jvm/synop-kmp) — runs on JVM, Android, and iOS
+val receipt = SynopTranslateKmp.transpileHfConfig(llamaCfgJson, targetDialect = &quot;jax_flax_nnx&quot;)
+val plan = SynopTranslateKmp.buildWeightPlan(irJson, targetDialect = &quot;jax_flax_nnx&quot;)</code></pre></div>
+<hr />
+<h2 id="5-覆盖范围验证矩阵与诚实边界">5. 覆盖范围、验证矩阵与诚实边界<a class="anchor" href="#5-覆盖范围验证矩阵与诚实边界" aria-label="Link to section">#</a></h2>
+<h3 id="端到端实测验证矩阵">端到端实测验证矩阵<a class="anchor" href="#端到端实测验证矩阵" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>语言 / 目标</th><th>Crate / 测试套件</th><th>已验证覆盖情况</th></tr></thead><tbody><tr><td><strong>Rust 核心</strong></td><td><code>crates/synop-translate</code></td><td><strong>44 / 44 PASS</strong>（<code>RUSTFLAGS=&quot;-D warnings&quot;</code>，<code>#![forbid(unsafe_code)]</code>，0 个外部 crate）</td></tr><tr><td><strong>纯 C99 FFI</strong></td><td><code>crates/synop-ffi</code></td><td><strong>5 / 5 PASS</strong>（20 个 C99 符号 + <code>synop_string_free</code>，静态断言 <code>48B</code>/<code>32B</code> POD）</td></tr><tr><td><strong>Python（零依赖 + 实机 ML）</strong></td><td><code>python/synop/translate</code></td><td><strong>102 / 102</strong> 零依赖 <code>.venv</code> PASS + <strong>17 / 17</strong> 实机 <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + 实机 SynOP Rust 内核执行（<code>max_abs_err &lt; 1e-5</code>，<code>cosine_similarity &gt; 0.999999</code>），覆盖静态规范模型与动态 <code>if</code>/<code>for</code>/<code>ModuleList</code> 模型</td></tr><tr><td><strong>TypeScript（Node-API v9）</strong></td><td><code>@synop-rs/synop</code></td><td><strong>80 / 80</strong> Node 20 测试 PASS（22 个 N-API 转译算子，严格 <code>tsc --noEmit</code>）</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td><code>cpp/</code>（CTest）</td><td><strong>14 / 14</strong> CTest PASS（严格 C99 <code>-pedantic</code>，以及 <code>-fno-exceptions -fno-rtti</code> 下的 <code>synop_translate_test</code> 与 <code>synop_translate_no_except_test</code>）</td></tr><tr><td><strong>C# / Unity</strong></td><td><code>csharp/</code>（<code>netstandard2.1</code> + <code>net8.0</code>）</td><td><strong>43 / 43</strong> xUnit PASS（<code>TreatWarningsAsErrors</code>，<code>Unsafe.SizeOf</code> 验证 <code>48B</code>/<code>32B</code>）</td></tr><tr><td><strong>Java 23 + KMP</strong></td><td><code>jvm/synop-java</code> + <code>jvm/synop-kmp</code></td><td><strong>187 / 187</strong> Gradle JUnit 5 PASS（<code>javac -Xlint:all -Werror</code>，<code>kotlinc allWarningsAsErrors = true</code>，<code>androidMain</code> <code>kotlinc -Werror</code> PASS）</td></tr></tbody></table></div>
+<h3 id="诚实边界与实用建议">诚实边界与实用建议<a class="anchor" href="#诚实边界与实用建议" aria-label="Link to section">#</a></h3>
+<ul><li><strong>JAX 运行时执行为可选项</strong>：生成的 <code>jax_flax_linen</code>、<code>jax_flax_nnx</code> 与 <code>jax_pure</code> 目标代码均经过 <code>ast.parse</code> + <code>compile</code> 语法编译检查与精确 Rust 权重转置代数验证（<code>OutIn &lt;-&gt; InOut</code>、<code>OIHW &lt;-&gt; HWIO</code>、QKV 拆分/融合、RoPE 置换）。如需实机执行 JAX，需在 Python 环境中自行安装 <code>jax</code> 与 <code>flax</code>。</li><li><strong>动态 Python → <code>synop_rust</code></strong>：静态规范模型输出完整可编译的 Rust 结构体与前向函数；动态 Python 控制流重写至 <code>synop_rust</code> 时，会生成结构化 <code>struct</code> + <code>if</code>/<code>for</code> 骨架，并在动态 Python 表达式需要静态 Rust 类型标注的位置保留显式 <code>// TODO(synop-hub)</code> 标记。</li><li><strong>自定义算子绝不静默丢弃</strong>：未识别的层或算子会显式保留为 <code>LayerKind::Custom</code> / <code>GraphOp::CustomOp</code>，发出 <code>SeverityLevel::Warn</code> 并如实扣减 <code>verification.coverage_pct</code>，方便你在部署前逐一审视每处缺口。</li><li><strong>部署到 JAX 前务必检查 <code>receipt.warnings</code></strong>：在为重写后的代码套上 <code>@jax.jit</code> 之前，请先审阅所有 <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code> 提示。</li></ul><nav class="pager"><a href="06-deep-diagnostics-suite.html">&larr; 06. 深度诊断套件</a><a href="08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-中心辐射hub-and-spoke双模架构">1. 中心辐射（Hub-and-Spoke）双模架构</a><a class="lvl-2" href="#2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical">2. 模式 1 — 规范 IR 枢纽与 7 目标编织（mode=&quot;canonical&quot;）</a><a class="lvl-3" href="#rust-核心组件cratessynop-translatesrc">Rust 核心组件（crates/synop-translate/src/）</a><a class="lvl-3" href="#示例单源编织至全部-7-种目标并执行实时认证">示例：单源编织至全部 7 种目标并执行实时认证</a><a class="lvl-2" href="#3-模式-2-混合精准源码重写器moderewrite-auto">3. 模式 2 — 混合精准源码重写器（mode=&quot;rewrite&quot; / &quot;auto&quot;）</a><a class="lvl-3" href="#示例重写动态-kv-cache-循环模型">示例：重写动态 KV-Cache / 循环模型</a><a class="lvl-2" href="#4-真实范围与验证边界">4. 真实范围与验证边界</a></aside>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-为什么中心辐射n---synop---n完胜两两直连n-n转译器">1. 为什么中心辐射（N -&gt; SynOP -&gt; N）完胜两两直连（N × N）转译器</a><a class="lvl-3" href="#双模式中心辐射架构">双模式中心辐射架构</a><a class="lvl-3" href="#模式选型对照">模式选型对照</a><a class="lvl-2" href="#2-模式-1-深入解析规范-ir-中心枢纽modecanonical">2. 模式 1 — 深入解析规范 IR 中心枢纽（mode=&quot;canonical&quot;）</a><a class="lvl-3" href="#步骤-21synopcanonicalmodel-ir-解剖cratessynop-translatesrcirrs">步骤 2.1：SynopCanonicalModel IR 解剖（crates/synop-translate/src/ir.rs）</a><a class="lvl-3" href="#步骤-22dialectverifier-自动净化与结构审计verifierrs">步骤 2.2：DialectVerifier — 自动净化与结构审计（verifier.rs）</a><a class="lvl-3" href="#步骤-23hfingest-11-大-huggingface-架构家族20-种-model-typehf-ingestrs">步骤 2.3：HfIngest — 11 大 HuggingFace 架构家族（20 种 model_type）（hf_ingest.rs）</a><a class="lvl-3" href="#步骤-24weighttranslator-精确双向布局代数weightsrs">步骤 2.4：WeightTranslator — 精确双向布局代数（weights.rs）</a><a class="lvl-3" href="#步骤-25huboracle-与实机等价性认证oraclers-transpilerpy">步骤 2.5：HubOracle 与实机等价性认证（oracle.rs + transpiler.py）</a><a class="lvl-2" href="#3-模式-2-深入解析精准源码重写器moderewrite-auto">3. 模式 2 — 深入解析精准源码重写器（mode=&quot;rewrite&quot; / &quot;auto&quot;）</a><a class="lvl-3" href="#为什么不应拍平动态控制流">为什么不应拍平动态控制流</a><a class="lvl-3" href="#58-算子-rust-rewriteregistry-ssotcratessynop-translatesrcrewriterrs">58 算子 Rust RewriteRegistry SSOT（crates/synop-translate/src/rewriter.rs）</a><a class="lvl-3" href="#有状态-rng-提升jax-jit-警告diff-审计与-synop-rust-结构骨架">有状态 RNG 提升、JAX JIT 警告、Diff 审计与 synop_rust 结构骨架</a><a class="lvl-2" href="#4-在全部-6-种语言中调用-synop-translate">4. 在全部 6 种语言中调用 synop-translate</a><a class="lvl-3" href="#1-pythonsynoptranslate">1. Python（synop.translate）</a><a class="lvl-3" href="#2-rustsynop-translate">2. Rust（synop_translate）</a><a class="lvl-3" href="#3-typescriptsynop-rssynopsynoptranslatehub">3. TypeScript（@synop-rs/synop，SynopTranslateHub）</a><a class="lvl-3" href="#4-c20synoptranslatehpp-fno-exceptions--fno-rtti">4. C++20（synop/translate.hpp，-fno-exceptions -fno-rtti）</a><a class="lvl-3" href="#5-c-net-unitysynoptranslatesynoptranslationhub">5. C# / .NET / Unity（SynOP.Translate.SynopTranslationHub）</a><a class="lvl-3" href="#6-java-23-panama-ffmsynoptranslate与-kotlin-multiplatformsynoptranslatekmp">6. Java 23 Panama FFM（SynopTranslate）与 Kotlin Multiplatform（SynopTranslateKmp）</a><a class="lvl-2" href="#5-覆盖范围验证矩阵与诚实边界">5. 覆盖范围、验证矩阵与诚实边界</a><a class="lvl-3" href="#端到端实测验证矩阵">端到端实测验证矩阵</a><a class="lvl-3" href="#诚实边界与实用建议">诚实边界与实用建议</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -220,6 +340,8 @@ synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&q
   </div>
 
   <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

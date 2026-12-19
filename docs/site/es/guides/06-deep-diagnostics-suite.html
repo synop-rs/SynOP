@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../../" data-page="guides/06-deep-diagnostics-suite.html" data-copied="¡Copiado!" data-search-empty="Escribe para buscar guías, APIs, símbolos FFI, entrenadores RL o reglas del transpilador..." data-search-no-hits="No se encontraron coincidencias.">
   <header class="topbar">
@@ -69,11 +70,11 @@
 
     <main class="content">
       <h1 id="06-suite-de-diagnóstico-profundo-synop-inspect">06 — Suite de diagnóstico profundo (<code>synop-inspect</code>)<a class="anchor" href="#06-suite-de-diagnóstico-profundo-synop-inspect" aria-label="Link to section">#</a></h1>
-<p>Los errores numéricos silenciosos —reglas backward personalizadas incorrectas, jacobianos de capa que explotan o se desvanecen, picos de gradiente, desbordamiento en FP8 o kernels no deterministas— desperdician días de cómputo.</p>
-<p>La <strong>Suite de diagnóstico profundo de SynOP</strong> (<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>0 crates externos</strong>) ofrece a los ingenieros introspección en tiempo real con rigor matemático en <strong>los 6 lenguajes</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23 / KMP).</p>
+<p>Los errores numéricos silenciosos —reglas backward personalizadas incorrectas, jacobianos de capa que explotan o se desvanecen, picos de gradiente, saturación FP8 E4M3, subdesbordamiento subnormal en BF16 o reducciones atómicas no deterministas— desperdician días de cómputo en clúster antes de que la curva de pérdida estalle de forma visible.</p>
+<p>La <strong>Suite de diagnóstico profundo de SynOP</strong> (<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>0 crates externos</strong>, sondas deterministas <code>PhiloxRng</code> de L0) ofrece a los ingenieros de ML introspección matemáticamente rigurosa en tiempo real en <strong>los 6 lenguajes</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity IL2CPP y Java 23 Panama FFM / KMP).</p>
 <hr />
 <h2 id="1-visión-general-de-la-arquitectura">1. Visión general de la arquitectura<a class="anchor" href="#1-visión-general-de-la-arquitectura" aria-label="Link to section">#</a></h2>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 957.6 461.0" width="958" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1015.4 461.0" width="1015" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -82,123 +83,294 @@
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 478.8 76.0 C 478.8 106.4, 160.1 108.9, 160.1 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 478.8 76.0 C 478.8 101.9, 471.4 104.1, 471.4 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 478.8 76.0 C 478.8 101.9, 790.1 104.1, 790.1 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 160.1 212.8 C 160.1 243.1, 478.8 245.6, 478.8 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 471.4 222.0 C 471.4 247.9, 478.8 250.1, 478.8 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 790.1 222.0 C 790.1 247.9, 478.8 250.1, 478.8 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 478.8 328.0 C 478.8 354.6, 102.5 356.9, 102.5 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 478.8 328.0 C 478.8 354.6, 271.7 356.9, 271.7 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 478.8 328.0 C 478.8 353.9, 494.2 356.1, 494.2 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 478.8 328.0 C 478.8 353.9, 783.3 356.1, 783.3 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 507.7 76.0 C 507.7 106.4, 182.3 108.9, 182.3 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 507.7 76.0 C 507.7 101.9, 501.0 104.1, 501.0 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 507.7 76.0 C 507.7 101.9, 826.4 104.1, 826.4 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 182.3 212.8 C 182.3 243.1, 507.7 245.6, 507.7 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 501.0 222.0 C 501.0 247.9, 507.7 250.1, 507.7 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 826.4 222.0 C 826.4 247.9, 507.7 250.1, 507.7 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 507.7 328.0 C 507.7 354.6, 105.5 356.9, 105.5 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 507.7 328.0 C 507.7 354.6, 274.7 356.9, 274.7 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 507.7 328.0 C 507.7 353.9, 515.7 356.1, 515.7 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 507.7 328.0 C 507.7 353.9, 830.7 356.1, 830.7 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="313.8" y="24.0" width="330.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="314.8" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="478.8" y="54.0" text-anchor="middle" class="dg-title">Modelo / Op personalizado / Paso de entrenamiento</text>
+    <rect x="342.7" y="24.0" width="330.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="343.7" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="507.7" y="54.0" text-anchor="middle" class="dg-title">Modelo / Operador personalizado / Paso de entrenamiento</text>
   </g>
   <g class="dg-node">
-    <rect x="24.0" y="139.2" width="272.2" height="73.5" rx="9" class="dg-box" />
-    <rect x="25.0" y="140.2" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="160.1" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
-    <text x="160.1" y="180.0" text-anchor="middle" class="dg-sub">SVD de Jacobi exacto y sin matriz</text>
-    <text x="160.1" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz</text>
+    <rect x="24.0" y="139.2" width="316.6" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="140.2" width="314.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="182.3" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
+    <text x="182.3" y="180.0" text-anchor="middle" class="dg-sub">SVD Jacobi exacto y</text>
+    <text x="182.3" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz sin matrices</text>
   </g>
   <g class="dg-node">
-    <rect x="324.2" y="130.0" width="294.4" height="92.0" rx="9" class="dg-box" />
-    <rect x="325.2" y="131.0" width="292.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="471.4" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
-    <text x="471.4" y="170.8" text-anchor="middle" class="dg-sub">Forward 1st / Central 2nd /</text>
-    <text x="471.4" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4th / Adjunto O(1) /</text>
-    <text x="471.4" y="207.8" text-anchor="middle" class="dg-sub">Simetría del Hessiano / Determinismo</text>
+    <rect x="368.6" y="130.0" width="264.8" height="92.0" rx="9" class="dg-box" />
+    <rect x="369.6" y="131.0" width="262.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="501.0" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
+    <text x="501.0" y="170.8" text-anchor="middle" class="dg-sub">Forward 1.º / Central 2.º /</text>
+    <text x="501.0" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4.º / Adjunto O(1) /</text>
+    <text x="501.0" y="207.8" text-anchor="middle" class="dg-sub">Simetría hessiana / Determinismo</text>
   </g>
   <g class="dg-node">
-    <rect x="646.6" y="130.0" width="287.0" height="92.0" rx="9" class="dg-box" />
-    <rect x="647.6" y="131.0" width="285.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="790.1" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
-    <text x="790.1" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/Espectral/StableRank</text>
-    <text x="790.1" y="189.2" text-anchor="middle" class="dg-sub">Margen FP8 y BF16</text>
-    <text x="790.1" y="207.8" text-anchor="middle" class="dg-sub">Update-to-Weight y picos Welford</text>
+    <rect x="661.4" y="130.0" width="330.0" height="92.0" rx="9" class="dg-box" />
+    <rect x="662.4" y="131.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="826.4" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
+    <text x="826.4" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/Espectral/Rango estable</text>
+    <text x="826.4" y="189.2" text-anchor="middle" class="dg-sub">Margen FP8 y BF16</text>
+    <text x="826.4" y="207.8" text-anchor="middle" class="dg-sub">Relación actualización-peso y picos Welford</text>
   </g>
   <g class="dg-node">
-    <rect x="405.6" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
-    <rect x="406.6" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="478.8" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+    <rect x="434.5" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="435.5" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="507.7" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
   </g>
   <g class="dg-node">
-    <rect x="34.5" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="35.5" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="102.5" y="413.5" text-anchor="middle" class="dg-title">JSON RFC 8259</text>
+    <rect x="37.5" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="38.5" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="105.5" y="413.5" text-anchor="middle" class="dg-title">JSON RFC 8259</text>
   </g>
   <g class="dg-node">
-    <rect x="198.5" y="383.5" width="146.4" height="52.0" rx="9" class="dg-box" />
-    <rect x="199.5" y="384.5" width="144.4" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="271.7" y="413.5" text-anchor="middle" class="dg-title">Informe Markdown</text>
+    <rect x="201.5" y="383.5" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="202.5" y="384.5" width="144.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="274.7" y="413.5" text-anchor="middle" class="dg-title">Informe Markdown</text>
   </g>
   <g class="dg-node">
-    <rect x="372.9" y="382.0" width="242.6" height="55.0" rx="9" class="dg-box" />
-    <rect x="373.9" y="383.0" width="240.6" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="494.2" y="404.2" text-anchor="middle" class="dg-title">HTML SVG interactivo autónomo</text>
-    <text x="494.2" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
+    <rect x="375.9" y="382.0" width="279.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="376.9" y="383.0" width="277.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="515.7" y="404.2" text-anchor="middle" class="dg-title">HTML SVG interactivo autocontenido</text>
+    <text x="515.7" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
   </g>
   <g class="dg-node">
-    <rect x="643.5" y="382.0" width="279.6" height="55.0" rx="9" class="dg-box" />
-    <rect x="644.5" y="383.0" width="277.6" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="783.3" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
-    <text x="783.3" y="422.8" text-anchor="middle" class="dg-sub">(Hook de entrenador del framework)</text>
+    <rect x="683.5" y="382.0" width="294.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="684.5" y="383.0" width="292.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="830.7" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
+    <text x="830.7" y="422.8" text-anchor="middle" class="dg-sub">(Gancho de entrenador del framework)</text>
   </g>
 </svg></figure>
+<p>Cada módulo de diagnóstico reside estrictamente en la <strong>Capa 3b</strong> con cero dependencias ascendentes hacia <code>synop-model</code> y cero dependencias externas de BLAS/LAPACK, por lo que puedes ejecutar exactamente el mismo verificador matemático dentro de una prueba unitaria de un kernel CUDA personalizado, un bucle de preentrenamiento PyTorch/SynOP, un runtime C++20 de Unreal Engine o una puerta de control CI en pull requests.</p>
 <hr />
-<h2 id="2-jacobianlens-análisis-espectral-y-de-isometría-dinámica">2. <code>JacobianLens</code> — Análisis espectral y de isometría dinámica<a class="anchor" href="#2-jacobianlens-análisis-espectral-y-de-isometría-dinámica" aria-label="Link to section">#</a></h2>
-<p>Analiza la sensibilidad lineal local <span class="math">J = \frac{\partial f(x)}{\partial x}</span> para diagnosticar propagación de señales que se desvanecen o explotan y problemas de mal condicionamiento:</p>
-<ul><li><strong>SVD de Jacobi exacto</strong>: materializa el jacobiano completo mediante sondeo JVP/diferencias finitas para capas pequeñas o medianas y calcula los valores singulares exactos <span class="math">\sigma_1 \ge \dots \ge \sigma_r</span>, el número de condición <span class="math">\kappa = \sigma_1 / \sigma_r</span>, la norma de Frobenius, el rango efectivo y el rango estable <span class="math">\|J\|_F^2 / \|J\|_2^2</span>.</li><li><strong>Análisis espectral a gran escala sin matriz</strong>: para capas de alta dimensión donde materializar <span class="math">J</span> resulta inviable:</li><li><strong>Estimador de traza de Hutchinson</strong> (sondas de Rademacher/gaussianas) para <span class="math">\|J\|_F^2 = \mathrm{tr}(J^\top J)</span></li><li><strong>Rayleigh-Ritz / iteración de potencias</strong> mediante clausuras JVP y VJP para los mayores valores singulares <span class="math">\sigma_{\max}</span></li><li><strong>Perfil multicapa de isometría dinámica</strong>: rastrea la dispersión de los valores singulares a lo largo de la profundidad para verificar si la varianza de la señal permanece cerca de <span class="math">1.0</span> a través de pilas profundas residuales o de atención.</li><li><strong>Mapa de sensibilidad direccional</strong>: identifica qué coordenadas de entrada ejercen la máxima sensibilidad sobre la salida.</li></ul>
+<h2 id="2-jacobianlens-geometría-espectral-e-isometría-dinámica">2. <code>JacobianLens</code> — Geometría espectral e isometría dinámica<a class="anchor" href="#2-jacobianlens-geometría-espectral-e-isometría-dinámica" aria-label="Link to section">#</a></h2>
+<p>Para una capa <span class="math">$f: \mathbb{R}^{n} \to \mathbb{R}^{m}$</span>, la aplicación lineal local <span class="math">$J = \frac{\partial f(x)}{\partial x} \in \mathbb{R}^{m \times n}$</span> gobierna tanto la propagación de señales en forward como el flujo de gradientes en backward. <code>JacobianLens</code> soporta dos regímenes automáticamente (en <code>analyze_dynamical_isometry</code>, las capas con <span class="math">$\min(m, n) \le 32$</span> usan SVD exacto; las capas más grandes cambian sin interrupción a sondeo sin matrices):</p>
+<h3 id="svd-jacobi-exacto-frente-a-sondeo-aleatorizado-sin-matrices">SVD Jacobi exacto frente a sondeo aleatorizado sin matrices<a class="anchor" href="#svd-jacobi-exacto-frente-a-sondeo-aleatorizado-sin-matrices" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Modo</th><th>Algoritmo y coste</th><th>Fórmulas</th><th>Cuándo usarlo</th></tr></thead><tbody><tr><td><strong>Materialización exacta + SVD Jacobi cíclico</strong></td><td>Materializa <span class="math">$J$</span> mediante <code>exact_jacobian_from_jvp</code> (<span class="math">$n$</span> llamadas JVP), <code>exact_jacobian_from_vjp</code> (<span class="math">$m$</span> llamadas VJP) o diferencias finitas centrales de 2.º orden (<code>exact_jacobian_from_fd</code>). Ejecuta un solucionador propio de valores propios Jacobi cíclico en <code>f64</code> puro en Rust (hasta 128 barridos) sobre la matriz de Gram más pequeña (<span class="math">$J^\top J$</span> si <span class="math">$n \le m$</span>, de lo contrario <span class="math">$J J^\top$</span>). Coste: memoria <span class="math">$O(mn)$</span>, SVD <span class="math">$O(\min(m,n)^3)$</span>.</td><td><span class="math">$\sigma_i = \sqrt{\lambda_i(J^\top J)}$</span> exacto a precisión de máquina</td><td>Operadores pequeños/medianos, activaciones personalizadas, pruebas unitarias, capas con <span class="math">$\min(m,n) \le 32$</span></td></tr><tr><td><strong>Hutchinson sin matrices + subespacio Rayleigh-Ritz</strong></td><td>Nunca materializa <span class="math">$J$</span>. Combina <code>hutchinson_probes</code> (predeterminado <code>32</code>) sondas Rademacher deterministas <code>PhiloxRng</code> <span class="math">$z_r \in \{-1, +1\}^n$</span> con iteración de subespacio Gram-Schmidt modificada de dos pasadas (<code>power_iters=32</code>, <code>top_k=8</code>, sobremuestreo <code>+2</code>) + proyección Rayleigh-Ritz. Coste: <span class="math">$O(P + \text{iters} \cdot (k + 2))$</span> llamadas JVP/VJP, memoria <span class="math">$O((m+n)k)$</span>.</td><td>$\widehat{\</td><td>J\</td><td>_F^2} = \frac{1}{P}\sum_{r=1}^{P} \</td><td>J z_r\</td><td>_2^2<span class="math">$ (¡exacto en matrices diagonales!), top-$</span>k<span class="math">$ valores singulares $</span>\hat{\sigma}_1 \ge \dots \ge \hat{\sigma}_k<span class="math">$ mediante Rayleigh-Ritz sobre $</span>J^\top J$</td><td>Bloques de atención de alta dimensión, MLPs, ResBlocks, UNets de difusión (<span class="math">$d \ge 256$</span>)</td></tr></tbody></table></div>
+<h3 id="cómo-leer-jacobianspectrumreport-la-isometría-dinámica-y-los-mapas-de-sensibilidad">Cómo leer <code>JacobianSpectrumReport</code>, la isometría dinámica y los mapas de sensibilidad<a class="anchor" href="#cómo-leer-jacobianspectrumreport-la-isometría-dinámica-y-los-mapas-de-sensibilidad" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Campo / Métrica</th><th>Fórmula</th><th>Rango saludable e interpretación</th></tr></thead><tbody><tr><td><code>sigma_max</code> (<span class="math">$\sigma_{\max}$</span>)</td><td>$\</td><td>J\</td><td>_2 = \max_{\</td><td>v\</td><td>_2=1} \</td><td>Jv\</td><td>_2$</td><td>Cercano a <span class="math">$1.0$</span> por bloque; <code>&lt; vanishing_threshold</code> (<code>1e-3</code>) marca ganancia evanescente, <code>&gt; exploding_threshold</code> (<code>1e2</code>) marca ganancia explosiva</td></tr><tr><td><code>sigma_min</code> (<span class="math">$\sigma_{\min}$</span>)</td><td>Menor valor singular de <span class="math">$J$</span></td><td>Cercano a <code>0</code> implica espacio nulo / pérdida de información en ciertas direcciones de entrada</td></tr><tr><td><code>condition_number</code> (<span class="math">$\kappa$</span>)</td><td><span class="math">$\sigma_{\max} / \sigma_{\min}$</span></td><td><code>&lt; 10</code> ideal; <code>&gt; ill_conditioned_threshold</code> (<code>1e4</code>) frena drásticamente a los optimizadores de primer orden</td></tr><tr><td><code>mean_squared_gain_chi1</code> (<span class="math">$\chi_1$</span>)</td><td>$\</td><td>J\</td><td>_F^2 / n_{\text{in}} = \frac{1}{n_{\text{in}}}\sum_i \sigma_i^2$</td><td><strong>Objetivo de isometría dinámica</strong>: <span class="math">$\chi_1 \approx 1.0$</span> preserva la varianza de activaciones y gradientes a lo largo de la profundidad</td></tr><tr><td><code>stable_rank</code></td><td>$\</td><td>J\</td><td>_F^2 / \sigma_{\max}^2 \in [1, \min(m, n)]$</td><td>Aproximación continua del rango numérico; cae cerca de <code>1.0</code> durante el colapso de representaciones (<code>rank_collapse_ratio = 0.15</code>)</td></tr><tr><td><code>effective_rank</code></td><td><span class="math">$\exp\!\big(-\sum_i p_i \ln p_i\big)$</span>, <span class="math">$p_i = \sigma_i^2 / \sum_j \sigma_j^2$</span></td><td>Entropía de Shannon del espectro singular al cuadrado; mide cuán uniformemente se aprovecha la capacidad</td></tr><tr><td><code>cumulative_log_gain</code></td><td><span class="math">$\sum_{\ell=0}^{L} \ln \sigma_{\max}^{(\ell)}$</span></td><td>Dentro de <code>DynamicalIsometryProfile</code>: se mantiene cerca de <code>0</code> en pilas isométricas; señala <code>worst_vanishing_layer</code>, <code>worst_exploding_layer</code> y <code>worst_rank_collapse_layer</code></td></tr><tr><td><code>SensitivityMap</code></td><td>Normas de columna $\</td><td>J_{\cdot, j}\</td><td>_2<span class="math">$, normas de fila $</span>\</td><td>J_{i, \cdot}\</td><td>_2$</td><td><code>sensitivity_from_matrix</code> clasifica <code>top_influential_inputs</code> para exponer características atajo o canales de salida muertos</td></tr></tbody></table></div>
+<h3 id="valores-predeterminados-de-jacobianlensconfig-y-guía-práctica">Valores predeterminados de <code>JacobianLensConfig</code> y guía práctica<a class="anchor" href="#valores-predeterminados-de-jacobianlensconfig-y-guía-práctica" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Parámetro</th><th>Predeterminado</th><th>Función</th></tr></thead><tbody><tr><td><code>power_iters</code></td><td><code>32</code></td><td>Barridos de iteración de subespacio sobre <span class="math">$J^\top J$</span> (súbelo a <code>48–64</code> cuando los mayores valores singulares estén muy agrupados)</td></tr><tr><td><code>top_k</code></td><td><code>8</code></td><td>Número de mayores valores singulares extraídos en modo sin matrices (sobremuestreados internamente en <code>+2</code>)</td></tr><tr><td><code>hutchinson_probes</code></td><td><code>32</code></td><td>Sondas Rademacher deterministas <code>PhiloxRng</code> para $\widehat{\</td><td>J\</td><td>_F^2}<span class="math">$ (súbelo a <code>64–128</code> para menor varianza en $</span>\chi_1$)</td></tr><tr><td><code>seed</code></td><td><code>0x51A0_7AC0</code></td><td>Semilla Philox L0 reproducible para que instantáneas diagnósticas repetidas sean idénticas bit a bit</td></tr><tr><td><code>vanishing_threshold</code></td><td><code>1e-3</code></td><td>Marca capas con <span class="math">$\sigma_{\max} &lt; 10^{-3}$</span> en <code>DynamicalIsometryProfile</code> y <code>DiagnosticsSuite</code></td></tr><tr><td><code>exploding_threshold</code></td><td><code>1e2</code></td><td>Marca capas con <span class="math">$\sigma_{\max} &gt; 10^2$</span> como ganancia explosiva</td></tr><tr><td><code>ill_conditioned_threshold</code></td><td><code>1e4</code></td><td>Marca capas con <span class="math">$\kappa = \sigma_{\max} / \sigma_{\min} &gt; 10^4$</span></td></tr><tr><td><code>rank_collapse_ratio</code></td><td><code>0.15</code></td><td>Marca capas donde <span class="math">$\text{stable\_rank} / \min(m, n) &lt; 0.15$</span></td></tr></tbody></table></div>
+<p><strong>Regla práctica para pilas profundas (32–128 capas Transformer):</strong> Ejecuta <code>analyze_dynamical_isometry</code> en la inicialización (paso 0) y tras el calentamiento (paso 500). En una red residual isométrica, el <code>log_sigma_max</code> de cada bloque permanece cerca de <code>0.0</code> (digamos <span class="math">$[-0.1, +0.15]$</span>) de modo que <code>total_log_gain</code> se mantiene acotado en lugar de derivar hacia <span class="math">$\pm 30$</span> (¡lo que equivale a un escalado de gradiente de <span class="math">$e^{\pm 30} \approx 10^{\pm 13}$</span>!). Usa <code>sensitivity_from_matrix</code> en cabezas pequeñas de enrutamiento/compuertas para verificar que ninguna coordenada de entrada domine por sí sola la varianza de salida.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-python">from synop.inspect import JacobianLens
+
+lens = JacobianLens(power_iters=40, top_k=4, hutchinson_probes=64, seed=42)
+profile = lens.analyze_dynamical_isometry([
+    (&quot;embed&quot;, 4, 4, lambda v: [1.0 * x for x in v], lambda u: [1.0 * y for y in u]),
+    (&quot;bottleneck&quot;, 4, 4, lambda v: [1e-4 * x for x in v], lambda u: [1e-4 * y for y in u]),
+    (&quot;mlp_block&quot;, 4, 4, lambda v: [250.0 * x for x in v], lambda u: [250.0 * y for y in u]),
+    (&quot;lm_head&quot;, 4, 4, lambda v: [0.95 * x for x in v], lambda u: [0.95 * y for y in u]),
+])
+assert profile[&quot;worst_vanishing_layer&quot;] == 1  # bottleneck
+assert profile[&quot;worst_exploding_layer&quot;] == 2  # mlp_block
+
+# Pinpoint which input dimensions drive output changes:
+sens = JacobianLens.sensitivity_from_matrix([1.0, 0.0, 3.0, 0.0, 2.0, 4.0], out_dim=2, in_dim=3, top_k=2)
+print(&quot;Top influential input indices:&quot;, sens[&quot;top_influential_inputs&quot;])  # [(2, 5.0), (1, 2.0)]</code></pre></div>
 <hr />
-<h2 id="3-gradientchecker-verificación-numérica-y-adjunta-en-4-modos">3. <code>GradientChecker</code> — Verificación numérica y adjunta en 4 modos<a class="anchor" href="#3-gradientchecker-verificación-numérica-y-adjunta-en-4-modos" aria-label="Link to section">#</a></h2>
-<p>Verifica pasadas hacia atrás analíticas (<code>autograd</code> o kernels personalizados) con precisión matemática:</p>
-<div class="table-wrap"><table><thead><tr><th>Modo</th><th>Fórmula / Método</th><th>Error de truncamiento</th><th>Ideal para</th></tr></thead><tbody><tr><td><strong><code>Forward1st</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x)}{h}</span></td><td><span class="math">O(h)</span></td><td>Comprobaciones rápidas de cordura</td></tr><tr><td><strong><code>Central2nd</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x - h e_i)}{2h}</span></td><td><span class="math">O(h^2)</span></td><td><code>gradcheck</code> estándar en producción</td></tr><tr><td><strong><code>Richardson4th</code></strong></td><td><span class="math">\frac{4 D_c(h/2) - D_c(h)}{3}</span></td><td><strong><span class="math">O(h^4)</span></strong></td><td>Verificación de alta precisión en kernels sensibles (Softmax, RMSNorm, RoPE, SDEs)</td></tr><tr><td><strong>Prueba adjunta VJP–JVP <code>O(1)</code></strong></td><td><span class="math">\langle \mathrm{JVP}(v), u \rangle \stackrel{?}{=} \langle v, \mathrm{VJP}(u) \rangle</span></td><td><span class="math">\epsilon</span> de máquina</td><td><strong>Tensores arbitrariamente grandes</strong> (1M+ parámetros) en <span class="math">O(1)</span> llamadas forward/backward</td></tr></tbody></table></div>
-<p>Comprobaciones integradas adicionales:</p>
-<ul><li><strong>Simetría del Hessiano y <code>gradgradcheck</code> (HVP)</strong>: verifica <span class="math">v^\top H w = w^\top H v</span> y diferencias finitas de segundo orden.</li><li><strong>Comprobación de determinismo bit a bit</strong>: ejecuta evaluaciones repetidas para detectar condiciones de carrera ocultas o reducciones atómicas no deterministas.</li></ul>
+<h2 id="3-gradientchecker-verificación-numérica-y-de-adjuntos-en-4-modos">3. <code>GradientChecker</code> — Verificación numérica y de adjuntos en 4 modos<a class="anchor" href="#3-gradientchecker-verificación-numérica-y-de-adjuntos-en-4-modos" aria-label="Link to section">#</a></h2>
+<p>Un error sutil de signo, un factor omitido de la regla de la cadena o un paso (stride) incorrecto de reducción en un kernel backward personalizado puede degradar silenciosamente la calidad del modelo sin provocar un fallo. <code>GradientChecker</code> verifica gradientes escalares (<code>check_scalar_grad</code>), jacobianos completos (<code>check_jacobian</code>), adjuntos sin matrices (<code>check_adjoint_vjp_jvp</code>), HVPs de segundo orden (<code>check_hessian_symmetry</code>, <code>check_gradgrad</code>) y determinismo bit a bit (<code>check_determinism</code>).</p>
+<h3 id="derivación-completa-y-comparación-de-los-4-modos-de-verificación">Derivación completa y comparación de los 4 modos de verificación<a class="anchor" href="#derivación-completa-y-comparación-de-los-4-modos-de-verificación" aria-label="Link to section">#</a></h3>
+<ol><li><strong><code>Forward1st</code></strong> — Error de truncamiento <span class="math">$O(h)$</span> (predeterminado <code>eps = 1e-6</code>): $<span class="math">$D_f(h) = \frac{f(x + h e_i) - f(x)}{h} = f&#x27;(x_i) + \frac{h}{2} f&#x27;&#x27;(x_i) + O(h^2)$</span><span class="math">$ Requiere $</span>n + 1<span class="math">$ evaluaciones forward. Comprobación rápida de humo, pero no distingue errores sutiles de $</span>10^{-5}$ en kernels frente al error de truncamiento.</li></ol>
+<ol><li><strong><code>Central2nd</code></strong> — Error de truncamiento <span class="math">$O(h^2)$</span> (predeterminado <code>eps = 1e-4</code>): $<span class="math">$D_c(h) = \frac{f(x + h e_i) - f(x - h e_i)}{2h} = f&#x27;(x_i) + \frac{h^2}{6} f&#x27;&#x27;&#x27;(x_i) + O(h^4)$</span><span class="math">$ Requiere $</span>2n<span class="math">$ evaluaciones forward. Las perturbaciones simétricas cancelan todos los términos pares de Taylor ($</span>f&#x27;&#x27;<span class="math">$, $</span>f^{(4)}<span class="math">$, $</span>\dots$).</li></ol>
+<ol><li><strong><code>Richardson4th</code> (predeterminado)</strong> — Error de truncamiento <span class="math">$O(h^4)$</span> (predeterminado <code>eps = 1e-3</code>): Aplicando un paso de extrapolación de Richardson para cancelar el término <span class="math">$O(h^2)$</span> en <span class="math">$D_c(h)$</span> y <span class="math">$D_c(h/2)$</span>: $<span class="math">$D_R(h) = \frac{4\, D_c(h/2) - D_c(h)}{3} = \frac{-f(x + h e_i) + 8 f(x + \tfrac{h}{2} e_i) - 8 f(x - \tfrac{h}{2} e_i) + f(x - h e_i)}{6h} = f&#x27;(x_i) - \frac{h^4}{120} f^{(5)}(x_i) + O(h^6)$</span><span class="math">$ Requiere $</span>4n<span class="math">$ evaluaciones y elimina tanto los errores $</span>O(h^2)<span class="math">$ como $</span>O(h^3)$.</li></ol>
+<blockquote class="callout"><p><strong>Por qué <code>h = 1e-4 .. 1e-3</code> supera a <code>h = 1e-7</code> en IEEE-754 <code>f64</code>:</strong> El error numérico total es la suma del <strong>error de truncamiento</strong> y el <strong>error de redondeo por cancelación en punto flotante</strong>: $<span class="math">$E_{\text{total}}(h) \approx C_{\text{trunc}}\, h^p + C_{\text{round}}\, \frac{\epsilon_{\text{mach}}}{h}, \qquad \epsilon_{\text{mach}} \approx 2.22 \times 10^{-16}$</span><span class="math">$ Minimizar $</span>E_{\text{total}}(h)<span class="math">$ produce $</span>h^<em> \sim \epsilon_{\text{mach}}^{1/(p+1)}<span class="math">$. Para <code>Central2nd</code> ($</span>p=2<span class="math">$), $</span>h^</em> \approx 6 \times 10^{-6}<span class="math">$ (mejor precisión $</span>\sim 10^{-11}<span class="math">$); para <code>Richardson4th</code> ($</span>p=4<span class="math">$), $</span>h^* \approx 7 \times 10^{-4}<span class="math">$ (¡mejor precisión <strong>$</span>\sim 10^{-13}<span class="math">$</strong>!). Elegir $</span>h = 10^{-7}<span class="math">$ desperdicia 7 dígitos por cancelación catastrófica en $</span>f(x+h) - f(x-h)<span class="math">$ sin ganar nada por reducir $</span>h^4$. Usa <code>Richardson4th</code> con <code>eps=1e-4..1e-3</code> siempre que verifiques operadores de alta curvatura como Softmax, LogSumExp, RMSNorm, RoPE o log-probs SDE.</p></blockquote>
+<ol><li><strong>Prueba de adjunto VJP–JVP sin matrices <code>O(1)</code></strong> (<code>check_adjoint_vjp_jvp</code>): Las diferencias finitas escalan como <span class="math">$O(n)$</span> pasadas forward, lo que las hace inviables en un kernel de atención o MoE de 10M parámetros. Por definición de la transpuesta, para <strong>cualquier</strong> tangente de entrada aleatoria <span class="math">$v \in \mathbb{R}^n$</span> y cotangente de salida <span class="math">$u \in \mathbb{R}^m$</span>: $<span class="math">$\langle \mathrm{JVP}(v),\; u \rangle = \langle J v,\; u \rangle \stackrel{?}{=} \langle v,\; J^\top u \rangle = \langle v,\; \mathrm{VJP}(u) \rangle$</span><span class="math">$ Ejecutar <code>adjoint_probes = 16</code> pares deterministas <code>PhiloxRng</code> verifica un kernel personalizado arbitrariamente grande en <strong>$</span>O(1)$ llamadas forward + backward</strong> hasta el épsilon de máquina de punto flotante.</li></ol>
+<h3 id="referencia-rápida-de-selección-de-modo">Referencia rápida de selección de modo<a class="anchor" href="#referencia-rápida-de-selección-de-modo" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Modo</th><th>Llamadas forward/backward</th><th>Error de truncamiento</th><th><code>eps</code> predeterminado</th><th>Mejor caso de uso</th></tr></thead><tbody><tr><td><code>Forward1st</code></td><td><span class="math">$n + 1$</span> forward</td><td><span class="math">$O(h)$</span></td><td><code>1e-6</code></td><td>Prueba rápida de humo durante prototipado</td></tr><tr><td><code>Central2nd</code></td><td><span class="math">$2n$</span> forward</td><td><span class="math">$O(h^2)$</span></td><td><code>1e-4</code></td><td><code>gradcheck</code> estándar en operadores pequeños/medianos</td></tr><tr><td><code>Richardson4th</code></td><td><span class="math">$4n$</span> forward</td><td><strong><span class="math">$O(h^4)$</span></strong></td><td><code>1e-3</code></td><td>Verificación de alta precisión en operadores curvos (Softmax, RMSNorm, RoPE, SDEs)</td></tr><tr><td><code>check_adjoint_vjp_jvp</code></td><td><span class="math">$16$</span> JVP + <span class="math">$16$</span> VJP</td><td><span class="math">$\epsilon$</span> de máquina</td><td>N/A</td><td>Capas a escala de producción (<span class="math">$10^5\text{–}10^8$</span> parám.) en tiempo <span class="math">$O(1)$</span></td></tr></tbody></table></div>
+<h3 id="tolerancias-de-aprobaciónfallo-y-comprobaciones-de-segundo-orden-determinismo">Tolerancias de aprobación/fallo y comprobaciones de segundo orden / determinismo<a class="anchor" href="#tolerancias-de-aprobaciónfallo-y-comprobaciones-de-segundo-orden-determinismo" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Criterio de aprobación por elemento</strong>: <span class="math">$|a_i - n_i| \le \text{atol} + \text{rtol} \cdot |n_i|$</span> (predeterminados <code>rtol = 1e-4</code>, <code>atol = 1e-5</code>), informando <code>max_abs_err</code>, <code>max_rel_err</code>, <code>mean_abs_err</code>, <code>worst_index</code>, <code>analytic_at_worst</code>, <code>numeric_at_worst</code> y <code>non_finite_count</code>.</li><li><strong>Simetría hessiana (<code>check_hessian_symmetry</code>)</strong>: Sondea <span class="math">$u^\top (H v) \stackrel{?}{=} v^\top (H u)$</span> mediante <code>adjoint_probes</code> pares aleatorios usando un cierre HVP. Detecta de inmediato reglas rotas de doble-backward o segundo orden.</li><li><strong>Gradiente de gradiente (<code>check_gradgrad</code>)</strong>: Verifica un producto hessiano-vector direccional analítico <span class="math">$H(x)v$</span> frente a diferencias finitas de <span class="math">$\nabla f(x + t v)$</span> a lo largo de la dirección <span class="math">$v$</span> usando el esquema configurado (<code>Forward1st</code> / <code>Central2nd</code> / <code>Richardson4th</code>).</li><li><strong>Determinismo bit a bit (<code>check_determinism</code>)</strong>: Invoca <code>eval_fn</code> <code>determinism_trials = 4</code> veces y compara los patrones binarios IEEE-754 crudos (<code>f64::to_bits</code>), informando <code>bitwise_deterministic</code>, <code>max_drift</code>, <code>non_finite_count</code> y <code>subnormal_count</code> para atrapar reducciones <code>atomicAdd</code> no deterministas en GPU o búferes sin inicializar.</li></ul>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-python">from synop.inspect import GradientChecker
+
+gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-3, rtol=1e-6, atol=1e-8)
+
+# Second-order checks: Hessian symmetry + directional HVP (gradgradcheck)
+# For f(x) = 0.5 * (2*x0^2 + 2*x0*x1 + 5*x1^2), H = [[2, 1], [1, 5]]
+h_sym = gc.check_hessian_symmetry(dim=2, hvp_fn=lambda v: [2.0 * v[0] + v[1], v[0] + 5.0 * v[1]])
+assert h_sym[&quot;passed&quot;]
+
+gg = gc.check_gradgrad(
+    x=[0.4, -0.7], v=[1.0, -0.5],
+    analytic_hvp=[2.0 * 1.0 + (-0.5), 1.0 + 5.0 * (-0.5)],
+    grad_fn=lambda pt: [2.0 * pt[0] + pt[1], pt[0] + 5.0 * pt[1]],
+)
+assert gg[&quot;passed&quot;]
+
+# Bitwise determinism &amp; subnormal audit
+det = gc.check_determinism(eval_fn=lambda: [0.125, -2.5, 1.0])
+assert det[&quot;bitwise_deterministic&quot;] and det[&quot;non_finite_count&quot;] == 0</code></pre></div>
 <hr />
-<h2 id="4-normchecker-multinorma-margen-de-precisión-y-detección-de-picos">4. <code>NormChecker</code> — Multinorma, margen de precisión y detección de picos<a class="anchor" href="#4-normchecker-multinorma-margen-de-precisión-y-detección-de-picos" aria-label="Link to section">#</a></h2>
-<p>Supervisa la salud de tensores, pesos, gradientes y actualizaciones del optimizador sin dependencias externas:</p>
-<ul><li><strong>Métricas multinorma</strong>: <span class="math">L_1</span>, <span class="math">L_2</span>, <span class="math">L_\infty</span>, RMS, recuento de valores no finitos (<code>NaN</code>/<code>Inf</code>), fracción de ceros, <strong>norma espectral 2D <span class="math">\sigma_{\max}</span></strong> y <strong>rango estable</strong>.</li><li><strong>Margen de baja precisión</strong>:</li><li>Razón de saturación finita máxima de <code>FP8 E4M3</code> (<code>FP8_E4M3_MAX_FINITE = 448.0</code>)</li><li>Riesgo de subnormales / subdesbordamiento de <code>BF16</code> (<code>BF16_MIN_NORMAL</code>)</li><li><strong>Razones de optimización y flujo</strong>:</li><li><strong>Razón gradiente-a-peso</strong> (<span class="math">\|\nabla W\|_2 / \|W\|_2</span>)</li><li><strong>Razón actualización-a-peso</strong> (<span class="math">\|\Delta W\|_2 / \|W\|_2</span>, zona saludable habitualmente <span class="math">10^{-4} \sim 10^{-2}</span>)</li><li><strong>Razón de flujo entre capas adyacentes</strong> (<span class="math">\|a_{\ell+1}\|_2 / \|a_\ell\|_2</span>)</li><li><strong>Alertas de picos Welford en línea</strong>: rastrea la media y varianza continuas de las normas por paso mediante <code>OnlineWelfordState</code> de 4.º orden y emite hallazgos <code>Warn</code> / <code>Critical</code> ante picos súbitos en el puntaje z.</li></ul>
+<h2 id="4-normchecker-multinorma-margen-de-precisión-y-alertas-de-picos-welford">4. <code>NormChecker</code> — Multinorma, margen de precisión y alertas de picos Welford<a class="anchor" href="#4-normchecker-multinorma-margen-de-precisión-y-alertas-de-picos-welford" aria-label="Link to section">#</a></h2>
+<p><code>NormChecker</code> (<code>crates/synop-inspect/src/norm_checker.rs</code>) inspecciona pesos, gradientes, activaciones y actualizaciones del optimizador en cada paso de entrenamiento con memoria <span class="math">$O(1)$</span> por capa.</p>
+<h3 id="métricas-de-un-solo-tensor-tensornormmetrics-mediante-compute-tensor-norms">Métricas de un solo tensor (<code>TensorNormMetrics</code> mediante <code>compute_tensor_norms</code>)<a class="anchor" href="#métricas-de-un-solo-tensor-tensornormmetrics-mediante-compute-tensor-norms" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Métrica</th><th>Definición matemática</th><th>Propósito diagnóstico</th></tr></thead><tbody><tr><td><code>l1_norm</code>, <code>l2_norm</code>, <code>linf_norm</code></td><td>$\sum</td><td>x_i</td><td><span class="math">$, $</span>\sqrt{\sum x_i^2}<span class="math">$, $</span>\max</td><td>x_i</td><td>$</td><td>Energía global, dispersión frente a magnitud densa, pico atípico</td></tr><tr><td><code>rms_norm</code></td><td><span class="math">$\sqrt{\frac{1}{N} \sum x_i^2}$</span></td><td>Escala normalizada por dimensión comparable entre capas de distinto ancho</td></tr><tr><td><code>crest_factor</code></td><td><span class="math">$L_\infty / \max(\text{RMS}, \epsilon)$</span></td><td>Agudeza de valores atípicos; advierte en <code>15.0</code>, crítico en <code>50.0</code> (predice saturación de cuantización y explosión de logits de atención)</td></tr><tr><td><code>zero_fraction</code></td><td><span class="math">$\frac{1}{N} \sum \mathbb{1}[x_i = 0]$</span></td><td>Detector de ReLU muertas, LoRA colapsado o canales enmascarados (<code>dead_fraction_warn = 0.5</code>)</td></tr><tr><td><code>subnormal_fraction</code></td><td>Fracción de subnormales IEEE-754 <code>f32</code></td><td>Detecta pérdida de precisión y trampas de rendimiento en ruta lenta CPU/GPU</td></tr><tr><td><code>nan_count</code>, <code>pos_inf_count</code>, <code>neg_inf_count</code></td><td>Conteos exactos no finitos (<code>has_non_finite</code>)</td><td>Hallazgo inmediato <code>Critical</code> sin abortar la generación del resumen</td></tr><tr><td><code>fp8_e4m3_headroom_db</code></td><td><span class="math">$20 \log_{10}\!\big(\frac{448.0}{\max(L_\infty, \epsilon)}\big)$</span></td><td>Margen en dB por debajo de <code>FP8_E4M3_MAX_FINITE = 448.0</code>; <strong>¡negativo = desbordamiento/saturación FP8!</strong></td></tr><tr><td><code>bf16_min_normal_margin</code></td><td>$\log_{10}\!\big(\frac{\min_{x_i \neq 0}</td><td>x_i</td><td>}{2^{-126}}\big)$</td><td>Décadas por encima de <code>BF16_MIN_NORMAL = f32::MIN_POSITIVE</code>; <strong>¡negativo = riesgo de subdesbordamiento BF16!</strong></td></tr><tr><td><code>spectral_norm</code> y <code>stable_rank</code></td><td><span class="math">$\sigma_{\max}(W)$</span> (20 iteraciones de potencia) y $\</td><td>W\</td><td>_F^2 / \sigma_{\max}^2$</td><td>Calculados siempre que se pasa <code>matrix_shape = (rows, cols)</code>; rastrea colapso de rango de pesos y crecimiento de Lipschitz</td></tr></tbody></table></div>
+<h3 id="razones-de-capa-por-paso-flujo-y-picos-welford-en-línea-de-4º-orden-observe-step">Razones de capa por paso, flujo y picos Welford en línea de 4.º orden (<code>observe_step</code>)<a class="anchor" href="#razones-de-capa-por-paso-flujo-y-picos-welford-en-línea-de-4º-orden-observe-step" aria-label="Link to section">#</a></h3>
+<p>Cuando pasas capas ordenadas (<code>weights</code>, opcionalmente <code>grads</code>, <code>activations</code>, <code>updates</code>, <code>weight_shape</code>) a <code>observe_step(step, layers, grad_clip_threshold)</code>:</p>
+<ol><li><strong>Razón gradiente-peso</strong> (<span class="math">$\|\nabla W\|_2 / \|W\|_2$</span>): Advierte en <code>grad_weight_ratio_warn = 1.0</code>, crítico en <code>grad_weight_ratio_critical = 10.0</code>.</li><li><strong>Razón actualización-peso</strong> (<span class="math">$\|\Delta W\|_2 / \|W\|_2$</span>): Indicador clásico de estabilidad Karpathy/DeepMind: <strong>la zona saludable suele estar entre <span class="math">$10^{-4}\text{–}10^{-2}$</span></strong>. <code>NormCheckerConfig</code> alerta por debajo de <code>update_weight_ratio_min = 1e-5</code> (capa congelada o con paso insuficiente), advierte por encima de <code>update_weight_ratio_max = 1e-2</code> y marca crítico por encima de <code>update_weight_ratio_critical = 1e-1</code> (tamaño de paso que sobrepasa la escala de los parámetros).</li><li><strong>Razón de flujo de gradiente entre capas adyacentes</strong> (<code>LayerFlowRatio</code>): Calcula <span class="math">$\|\nabla_{\text{from}}\|_2 / \max(\|\nabla_{\text{to}}\|_2, \epsilon)$</span> entre capas consecutivas con gradientes finitos, alertando fuera de <code>[layer_flow_ratio_min = 1e-2, layer_flow_ratio_max = 1e2]</code> (y <code>Critical</code> fuera de <code>[1e-3, 1e3]</code>), junto con monitorización opcional de <code>activation_norms</code> para atrapar atenuaciones forward/backward.</li><li><strong>Detección de picos Welford en línea</strong>: Mantiene un <code>OnlineWelfordState</code> de 4.º orden por <code>path_id</code> con media y varianza en streaming sobre la norma <span class="math">$L_2$</span> del gradiente de cada capa. Una vez calentado, cualquier paso con <span class="math">$|g_t - \mu| / \sigma &gt; \text{z\_score\_spike\_threshold}$</span> (predeterminado <code>4.0</code> en <code>NormChecker</code>, <code>4.5</code> en <code>DiagnosticsCallback</code>) emite un hallazgo <code>Warn</code> con el <code>grad_norm_z_score</code> exacto.</li><li><strong>Seguimiento de saturación del recorte (clip)</strong>: Registra <code>clip_saturated</code> por capa y <code>clip_saturation_rate</code> / <code>global_clip_saturation_rate()</code> a lo largo de los pasos: una saturación sostenida <code>&gt; 50%</code> significa que tu tasa de aprendizaje o escalado de pérdida está luchando contra el recortador de gradientes en cada paso.</li></ol>
+<h3 id="resumen-de-umbrales-de-normcheckerconfig">Resumen de umbrales de <code>NormCheckerConfig</code><a class="anchor" href="#resumen-de-umbrales-de-normcheckerconfig" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Campo de config</th><th>Predeterminado</th><th>Disparador de severidad</th></tr></thead><tbody><tr><td><code>update_weight_ratio_min</code> / <code>_max</code> / <code>_critical</code></td><td><code>1e-5</code> / <code>1e-2</code> / <code>1e-1</code></td><td><code>Warn</code> fuera de <code>[1e-5, 1e-2]</code>; <code>Critical</code> por encima de <code>1e-1</code></td></tr><tr><td><code>grad_weight_ratio_warn</code> / <code>_critical</code></td><td><code>1.0</code> / <code>10.0</code></td><td><code>Warn</code> por encima de <code>1.0</code>; <code>Critical</code> por encima de <code>10.0</code></td></tr><tr><td><code>crest_factor_warn</code> / <code>_critical</code></td><td><code>15.0</code> / <code>50.0</code></td><td><code>Warn</code> por encima de <code>15.0</code>; <code>Critical</code> por encima de <code>50.0</code></td></tr><tr><td><code>layer_flow_ratio_min</code> / <code>_max</code></td><td><code>1e-2</code> / <code>1e2</code></td><td><code>Warn</code> fuera de <code>[1e-2, 1e2]</code>; <code>Critical</code> fuera de <code>[1e-3, 1e3]</code></td></tr><tr><td><code>dead_fraction_warn</code></td><td><code>0.5</code></td><td><code>Warn</code> cuando la fracción de ceros exactos supera <code>50%</code></td></tr><tr><td><code>z_score_spike_threshold</code></td><td><code>4.0</code></td><td><code>Warn</code> cuando el z-score Welford del gradiente <span class="math">$L_2$</span> por capa supera <code>4.0σ</code></td></tr><tr><td><code>spectral_power_iters</code> / <code>eps</code></td><td><code>20</code> / <code>1e-12</code></td><td>Controla la precisión de <span class="math">$\sigma_{\max}$</span> 2D y el piso de seguridad contra división por cero</td></tr></tbody></table></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-python">from synop.inspect import NormChecker
+
+nc = NormChecker(z_score_spike_threshold=4.0)
+for step in range(1, 8):
+    scale = 25.0 if step == 7 else 1.0  # simulate a sudden step-7 gradient spike
+    rep = nc.observe_step(
+        step=step,
+        layers=[
+            {&quot;path_id&quot;: 0, &quot;layer_name&quot;: &quot;attn.q_proj&quot;, &quot;weights&quot;: [0.5, -0.3, 0.2, 0.4],
+             &quot;weight_shape&quot;: (2, 2), &quot;grads&quot;: [0.02 * scale, -0.01 * scale, 0.01 * scale, 0.02 * scale]},
+            {&quot;path_id&quot;: 1, &quot;layer_name&quot;: &quot;mlp.down&quot;, &quot;weights&quot;: [0.4, 0.1, -0.5, 0.3],
+             &quot;weight_shape&quot;: (2, 2), &quot;grads&quot;: [0.01, -0.02, 0.01, -0.01]},
+        ],
+        grad_clip_threshold=1.0,
+    )
+print(&quot;Step 7 findings:&quot;, rep[&quot;findings&quot;])
+print(&quot;Adjacent flow ratios:&quot;, rep[&quot;flow_ratios&quot;])
+print(&quot;Global clip saturation rate:&quot;, nc.global_clip_saturation_rate())</code></pre></div>
 <hr />
 <h2 id="5-diagnosticssuite-y-diagnosticscallback">5. <code>DiagnosticsSuite</code> y <code>DiagnosticsCallback</code><a class="anchor" href="#5-diagnosticssuite-y-diagnosticscallback" aria-label="Link to section">#</a></h2>
-<p>Agrega instantáneas de <code>JacobianLens</code>, <code>GradientChecker</code> y <code>NormChecker</code> a lo largo de los pasos de entrenamiento y exporta:</p>
-<ul><li><strong>JSON RFC 8259</strong> (<code>to_json()</code>) para compuertas automáticas de CI e ingesta de telemetría</li><li><strong>Markdown</strong> (<code>to_markdown()</code>) para registros de experimentos y resúmenes de PR</li><li><strong>HTML SVG interactivo autónomo</strong> (<code>to_html()</code>) — cero dependencias externas de JS/CDN, se renderiza en línea en Jupyter mediante <code>_repr_html_()</code></li><li><strong><code>DiagnosticsCallback</code></strong>: callback acoplable a los entrenadores de <code>synop-framework</code> para monitorización automática paso a paso durante ejecuciones de SFT, RL o preentrenamiento.</li></ul>
+<p><code>DiagnosticsSuite</code> unifica las salidas de <code>NormChecker</code>, <code>JacobianLens</code> y <code>GradientChecker</code> en un único <code>DiagnosticsSnapshot</code> con <strong>exportadores sin dependencias</strong>:</p>
+<ul><li><strong>JSON RFC 8259 (<code>to_json()</code> / <code>export_json()</code>)</strong>: JSON estrictamente conforme: los flotantes no finitos (<code>NaN</code>, <code>±Inf</code>) se serializan como <code>null</code> mientras los conteos enteros exactos <code>nan_count</code> / <code>pos_inf_count</code> permanecen intactos. Ideal para puertas de regresión en CI: ``<code>json { &quot;step&quot;: 100, &quot;model_name&quot;: &quot;transformer_7b&quot;, &quot;summary&quot;: { &quot;critical_count&quot;: 0, &quot;warn_count&quot;: 1, &quot;info_count&quot;: 0, &quot;has_critical&quot;: false, &quot;norm_layer_count&quot;: 32, &quot;jacobian_layer_count&quot;: 8, &quot;grad_check_count&quot;: 2, &quot;grad_check_passed_count&quot;: 2 }, &quot;norm_report&quot;: { &quot;step&quot;: 100, &quot;global_param_l2&quot;: 42.1, &quot;global_grad_l2&quot;: 0.85, &quot;layers&quot;: [], &quot;flow_ratios&quot;: [] }, &quot;jacobian_layers&quot;: [], &quot;grad_checks&quot;: [], &quot;findings&quot;: [] } </code>``</li><li><strong>Markdown estilo GitHub (<code>to_markdown()</code> / <code>export_markdown()</code>)</strong>: Listo para pegar en comentarios de PR, registros de experimentos o resúmenes de Slack/GitHub Actions.</li><li><strong>HTML SVG interactivo autocontenido (<code>to_html()</code> / <code>export_html()</code> + <code>_repr_html_()</code> en Python)</strong>: Cero JS externo ni enlaces CDN: se abre sin conexión en cualquier navegador y se renderiza automáticamente en línea dentro de notebooks de Jupyter.</li><li><strong><code>DiagnosticsCallback</code> (<code>synop-framework</code>)</strong>: Se conecta directamente a cualquier entrenador de Capa 6 (<code>SftTrainer</code>, <code>GrpoTrainer</code>, <code>PpoTrainer</code>, <code>DpoTrainer</code>, <code>EnvPpoTrainer</code>, etc.). Configura <code>DiagnosticsCallbackConfig { model_name, every_n_steps, max_history, spike_z_threshold, stop_on_critical }</code>, o adjunta <code>DiagnosticsCallback::with_probe(cfg, probe_fn)</code> para inyectar instantáneas completas de <code>JacobianLens</code> / <code>NormChecker</code> cada <span class="math">$N$</span> pasos.</li><li><strong>Patrón de puerta CI automatizada</strong>: Analiza <code>to_json()</code> al final de una prueba de humo de 10 pasos y haz fallar el pipeline si <code>summary.has_critical == true</code> o <code>summary.grad_check_passed_count &lt; summary.grad_check_count</code>, atrapando kernels personalizados rotos, NaNs o desbordamientos FP8 <em>antes</em> de lanzar una ejecución multinodo.</li></ul>
 <hr />
-<h2 id="6-inicio-rápido-en-python">6. Inicio rápido en Python<a class="anchor" href="#6-inicio-rápido-en-python" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-python">from synop.inspect import (
-    JacobianLens,
-    GradientChecker,
-    NormChecker,
-    DiagnosticsSuite,
-)
+<h2 id="6-ejemplos-ejecutables-completos-en-los-6-lenguajes">6. Ejemplos ejecutables completos en los 6 lenguajes<a class="anchor" href="#6-ejemplos-ejecutables-completos-en-los-6-lenguajes" aria-label="Link to section">#</a></h2>
+<h3 id="1-python-synopinspect">1. Python (<code>synop.inspect</code>)<a class="anchor" href="#1-python-synopinspect" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-python">import json, math
+from synop.inspect import JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite
 
-# 1. Richardson 4th-order finite-difference gradient check
-gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-4, rtol=1e-6, atol=1e-8)
-report = gc.check_scalar(
-    fn=lambda x: sum(v * v * v for v in x),
-    analytic_grad=lambda x: [3.0 * v * v for v in x],
+# 1. Richardson 4th-order gradient check + O(1) VJP-JVP adjoint test
+gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-3, rtol=1e-6, atol=1e-8)
+g_rep = gc.check_scalar_grad(
     x=[0.5, -1.2, 0.8],
+    analytic_grad=[3.0 * v * v for v in [0.5, -1.2, 0.8]],
+    f=lambda x: sum(v * v * v for v in x),
 )
-assert report[&quot;passed&quot;] and report[&quot;max_rel_err&quot;] &lt; 1e-9
+assert g_rep[&quot;passed&quot;] and g_rep[&quot;max_rel_err&quot;] &lt; 1e-9
 
-# 2. Exact Jacobian SVD &amp; dynamical isometry
-jl = JacobianLens()
-spec = jl.analyze_dense_jacobian([[2.0, 0.0], [0.0, 0.5]])
-print(&quot;singular_values:&quot;, spec[&quot;singular_values&quot;], &quot;cond:&quot;, spec[&quot;condition_number&quot;])
+adj = gc.check_adjoint_vjp_jvp(
+    in_dim=3, out_dim=2,
+    jvp_fn=lambda v: [2.0 * v[0] - v[1], v[1] + 3.0 * v[2]],
+    vjp_fn=lambda u: [2.0 * u[0], -u[0] + u[1], 3.0 * u[1]],
+)
+assert adj[&quot;passed&quot;]
 
-# 3. Norm health + FP8 headroom + Welford spike detection
+# 2. Exact Jacobian SVD + matrix-free spectral analysis
+spec = JacobianLens.analyze_exact_matrix([3.0, 0.0, 4.0, 0.0, 0.0, 2.0], out_dim=3, in_dim=2)
+assert math.isclose(spec[&quot;sigma_max&quot;], 5.0, rel_tol=1e-12)
+
+# 3. NormChecker standalone + DiagnosticsSuite unified dashboard (renders inline in Jupyter!)
 nc = NormChecker()
-norms = nc.compute_tensor_norms([0.1, -0.4, 1.2, 0.8], rows=2, cols=2)
+t_norms = nc.compute_tensor_norms([0.1, -0.4, 1.2, 0.8], matrix_shape=(2, 2))
+print(&quot;FP8 headroom (dB):&quot;, t_norms[&quot;fp8_e4m3_headroom_db&quot;], &quot;spectral:&quot;, t_norms[&quot;spectral_norm&quot;])
 
-# 4. Unified suite -&gt; JSON / Markdown / Interactive SVG HTML
-suite = DiagnosticsSuite()
-suite.record_step(step=1, grad_check=report, norm_layers={&quot;fc1&quot;: norms})
-html_dashboard = suite.to_html()</code></pre></div><nav class="pager"><a href="05-universal-rl-and-post-training.html">&larr; 05. RL universal y postentrenamiento</a><a href="07-synop-central-hub-transpiler.html">07. Transpilador central SynOP &rarr;</a></nav>
+suite = DiagnosticsSuite(model_name=&quot;demo_mlp&quot;)
+suite.observe_layer(step=1, path_id=0, layer_name=&quot;fc1&quot;, weights=[0.1, -0.4, 1.2, 0.8],
+                    shape=(2, 2), grads=[0.01, -0.02, 0.03, 0.01], updates=[1e-4, -2e-4, 3e-4, 1e-4])
+suite.record_jacobian(path_id=0, layer_name=&quot;fc1&quot;, spectrum_dict=spec)
+suite.record_grad_check(path_id=0, name=&quot;cubic_loss&quot;, report_dict=g_rep)
+assert not suite.has_critical
+payload = json.loads(suite.to_json())
+html = suite.to_html()  # also returned by suite._repr_html_() in Jupyter</code></pre></div>
+<h3 id="2-rust-synop-inspect-diagnosticscallback">2. Rust (<code>synop_inspect</code> + <code>DiagnosticsCallback</code>)<a class="anchor" href="#2-rust-synop-inspect-diagnosticscallback" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-rust">use std::sync::Arc;
+use synop_framework::{DiagnosticsCallback, DiagnosticsCallbackConfig};
+use synop_inspect::{
+    DiagnosticsSnapshot, FiniteDiffMethod, GradCheckConfig, GradientChecker,
+    JacobianLens, JacobianLensConfig, LayerNormInput, NormChecker, NormCheckerConfig,
+};
+
+let gc = GradientChecker::new(GradCheckConfig::for_method(FiniteDiffMethod::Richardson4th));
+let rep = gc.check_scalar_grad(&amp;[0.5, -1.2], &amp;[0.75, 4.32], |x| Ok(x.iter().map(|v| v * v * v).sum()))?;
+assert!(rep.passed);
+
+let spec = JacobianLens::analyze_exact_matrix(&amp;[3.0, 0.0, 4.0, 0.0, 0.0, 2.0], 3, 2)?;
+let mut nc = NormChecker::new(NormCheckerConfig::default())?;
+let norm_rep = nc.observe_step(1, &amp;[LayerNormInput::new(0, &quot;fc1&quot;, &amp;[0.1, -0.4, 1.2, 0.8])
+    .with_weight_shape(2, 2).with_grads(&amp;[0.01, -0.02, 0.03, 0.01])], Some(1.0))?;
+
+let snap = DiagnosticsSnapshot::new(1, &quot;demo_mlp&quot;).with_norm_report(norm_rep);
+let _json = snap.to_json();
+let _cb = DiagnosticsCallback::with_probe(DiagnosticsCallbackConfig::default(),
+    Arc::new(move |step, _metrics| Some(DiagnosticsSnapshot::new(step as u64, &quot;demo_mlp&quot;))));</code></pre></div>
+<h3 id="3-typescript-synopcore-node-api-v9">3. TypeScript (<code>@synop/core</code> Node-API v9)<a class="anchor" href="#3-typescript-synopcore-node-api-v9" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-ts">import { JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite } from &quot;@synop/core&quot;;
+
+const spec = JacobianLens.analyzeExactMatrix([4.0, 0.0, 0.0, 0.9, 0.0, 1.2], 3, 2);
+const gc = new GradientChecker({ method: &quot;richardson4th&quot;, eps: 1e-3, rtol: 1e-6, atol: 1e-8 });
+const gRep = gc.checkScalarGrad([0.5, -1.2], [0.75, 4.32], (x) =&gt; x.reduce((a, v) =&gt; a + v ** 3, 0));
+const tNorm = new NormChecker().computeTensorNorms([0.1, -0.4, 1.2, 0.8], [2, 2]);
+
+using suite = new DiagnosticsSuite(&quot;ts_model&quot;);
+suite.observeLayer(&quot;fc1&quot;, [0.1, -0.4, 1.2, 0.8], { shape: [2, 2], grads: [0.01, -0.02, 0.03, 0.01] });
+const html: string = suite.toHtml();</code></pre></div>
+<h3 id="4-c20-synopdiagnosticshpp-limpio-con--fno-exceptions">4. C++20 (<code>synop/diagnostics.hpp</code>, limpio con <code>-fno-exceptions</code>)<a class="anchor" href="#4-c20-synopdiagnosticshpp-limpio-con--fno-exceptions" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-cpp">#include &quot;synop/diagnostics.hpp&quot;
+using namespace synop::diagnostics;
+
+// 1. 4th-order Richardson gradient check + matrix-free O(1) adjoint check
+const double x[2] = {0.5, -1.2}, grad[2] = {0.75, 4.32};
+auto gc = grad_check_scalar(x, grad, [](std::span&lt;const double&gt; pt) {
+    return pt[0]*pt[0]*pt[0] + pt[1]*pt[1]*pt[1];
+}, FiniteDiffMethod::Richardson4th, 1e-3, 1e-6, 1e-8);
+
+auto adj = grad_check_adjoint(
+    2, 2,
+    [](std::span&lt;const double&gt; v, std::span&lt;double&gt; y) { y[0] = 2.0*v[0]; y[1] = 3.0*v[1]; },
+    [](std::span&lt;const double&gt; u, std::span&lt;double&gt; g) { g[0] = 2.0*u[0]; g[1] = 3.0*u[1]; });
+
+if (gc.has_value() &amp;&amp; gc-&gt;info.passed != 0 &amp;&amp; adj.has_value() &amp;&amp; adj-&gt;passed != 0) {
+    auto suite = DiagnosticsSuite::create(&quot;cpp_model&quot;);
+    if (suite.has_value()) {
+        const float w[4] = {0.1f, -0.4f, 1.2f, 0.8f};
+        const float g[4] = {0.01f, -0.02f, 0.03f, 0.01f};
+        (void)suite-&gt;observe_layer(1, 0, &quot;fc1&quot;, w, 2, 2, g);
+        auto json = suite-&gt;export_json(); // RFC 8259 JSON, zero C++ exceptions
+    }
+}</code></pre></div>
+<h3 id="5-c-unity-synopinspect">5. C# / Unity (<code>SynOP.Inspect</code>)<a class="anchor" href="#5-c-unity-synopinspect" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-csharp">using SynOP.Inspect;
+using SynOP.Safety;
+
+var spec = JacobianLens.AnalyzeExactMatrix(new[] { 3.0, 0.0, 0.0, 0.0, 4.0, 0.0 }, 2, 3).Unwrap();
+var gc = GradientChecker.CheckScalarGrad(
+    new[] { 0.5, -1.2 }, new[] { 0.75, 4.32 },
+    (ReadOnlySpan&lt;double&gt; pt, out double v) =&gt; { v = pt[0]*pt[0]*pt[0] + pt[1]*pt[1]*pt[1]; return SynopStatus.Ok; },
+    method: FiniteDiffMethod.Richardson4th, eps: 1e-3, rtol: 1e-6, atol: 1e-8).Unwrap();
+
+using var suite = DiagnosticsSuite.Create(&quot;unity_policy&quot;).Unwrap();
+suite.ObserveLayer(
+    step: 1, pathId: 0, layerName: &quot;policy_head&quot;,
+    weights: new[] { 0.1f, -0.4f, 1.2f, 0.8f }, rows: 2, cols: 2,
+    grads: new[] { 0.01f, -0.02f, 0.03f, 0.01f }).Unwrap();
+string html = suite.ExportHtml().Unwrap();</code></pre></div>
+<h3 id="6-java-23-panama-ffm-rssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM (<code>rs.synop.diagnostics.Diagnostics</code>)<a class="anchor" href="#6-java-23-panama-ffm-rssynopdiagnosticsdiagnostics" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-java">import rs.synop.diagnostics.*;
+import rs.synop.diagnostics.Diagnostics.*;
+
+JacobianSpectrum spec = JacobianLens.analyzeExactMatrix(
+    new double[]{5.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.5}, 3, 3).unwrap();
+TensorNormMetrics norms = NormChecker.computeTensorNorms(
+    new float[]{0.1f, -0.4f, 1.2f, 0.8f}, 2, 2, 20).unwrap();
+
+try (DiagnosticsSuite suite = DiagnosticsSuite.create(&quot;jvm_model&quot;).unwrap()) {
+    suite.observeLayer(1L, 0, &quot;fc1&quot;, new float[]{0.1f, -0.4f, 1.2f, 0.8f}, 2, 2,
+        new float[]{0.01f, -0.02f, 0.03f, 0.01f}, null, 1.0).unwrap();
+    String json = suite.exportJson().unwrap();
+    String html = suite.exportHtml().unwrap();
+}</code></pre></div>
+<hr />
+<h2 id="7-hoja-de-triaje-diagnóstico">7. Hoja de triaje diagnóstico<a class="anchor" href="#7-hoja-de-triaje-diagnóstico" aria-label="Link to section">#</a></h2>
+<p>Utiliza este mapa de referencia rápida cada vez que una ejecución de entrenamiento se estanque, diverja o produzca gradientes inesperados:</p>
+<div class="table-wrap"><table><thead><tr><th>Síntoma observado</th><th>Métrica / herramienta a comprobar</th><th>Causa raíz probable</th><th>Solución concreta</th></tr></thead><tbody><tr><td>La pérdida se estanca de inmediato en un nuevo operador personalizado</td><td><code>GradientChecker::check_adjoint_vjp_jvp</code> y <code>check_scalar_grad</code> (<code>Richardson4th</code>)</td><td>Inversión de signo, transpuesta omitida o escala de reducción faltante en VJP personalizado</td><td>Corrige la fórmula backward hasta que <code>adjoint</code> pase a <span class="math">$\epsilon$</span> de máquina y <code>Richardson4th</code> pase <code>&lt; 1e-8</code></td></tr><tr><td>Una red profunda solo entrena capas superiores; las iniciales están congeladas</td><td><code>JacobianLens::analyze_dynamical_isometry</code> (<code>cumulative_log_gain</code>, <code>worst_vanishing_layer</code>) y <code>NormChecker::flow_ratios</code></td><td><span class="math">$\sigma_{\max} \ll 1$</span> o <span class="math">$\chi_1 \ll 1$</span> en cuello de botella o rama residual</td><td>Cambia a inicialización ortogonal/muP, añade Pre-LN / RMSNorm o escala las ramas residuales por <span class="math">$1/\sqrt{2L}$</span></td></tr><tr><td><code>NaN</code> repentino tras cientos de pasos saludables</td><td><code>NormChecker</code>: <code>grad_norm_z_score &gt; 4.0</code>, <code>crest_factor &gt; 50</code>, <code>fp8_e4m3_headroom_db &lt; 0</code></td><td>Valor atípico en logits de atención o saturación FP8 E4M3 (<code>&gt; 448.0</code>)</td><td>Activa QK-Norm / soft-capping de logits, aplica ecualización de canales SmoothQuant, añade <code>VerifiedGrads::clip_and_verify</code></td></tr><tr><td>El entrenamiento oscila; los pesos derivan descontroladamente</td><td><code>update_to_weight_ratio &gt; 1e-2</code> (o <code>&gt; 1e-1</code> crítico) y <code>clip_saturation_rate &gt; 0.5</code></td><td>Tasa de aprendizaje demasiado alta o warmup de AdamW demasiado corto</td><td>Reduce el LR pico 2–3×, alarga el warmup y verifica que <code>update_to_weight_ratio</code> se estabilice en <span class="math">$10^{-4}\text{–}10^{-2}$</span></td></tr><tr><td>Pérdida silenciosa de precisión en BF16 / precisión mixta</td><td><code>bf16_min_normal_margin &lt; 0</code> o <code>subnormal_fraction</code> en aumento</td><td>Gradientes o pérdidas minúsculas colapsando a subnormales BF16 o cero</td><td>Activa escalado dinámico de pérdida <code>GradScaler</code> o mantén acumuladores y reducciones de log-prob en <code>f32</code></td></tr><tr><td>Colapso de representación / LoRA (baja diversidad de salida)</td><td><code>stable_rank</code> / <code>effective_rank</code> desplomándose hacia <code>1.0</code>; <code>zero_fraction &gt; 0.5</code></td><td>Decaimiento de pesos demasiado agresivo, unidades ReLU muertas o dominancia de gradiente de rango 1</td><td>Cambia ReLU por SiLU/GELU, reduce weight decay en normas/sesgos, revisa <code>GradConflictAnalyzer</code> para tareas opuestas</td></tr><tr><td>La misma semilla produce curvas de pérdida distintas entre ejecuciones</td><td><code>GradientChecker::check_determinism</code> (<code>bitwise_deterministic == false</code>)</td><td><code>atomicAdd</code> no determinista en GPU, dropout sin semilla o condición de carrera</td><td>Habilita kernels de reducción deterministas y pasa semillas L0 <code>PhiloxRng</code> a todas las operaciones estocásticas</td></tr><tr><td>Un optimizador de 2.º orden / MAML / meta-grad diverge</td><td><code>GradientChecker::check_hessian_symmetry</code> y <code>check_gradgrad</code></td><td>Grafo HVP de segundo orden asimétrico u obsoleto (<code>u^T H v != v^T H u</code>)</td><td>Retén correctamente el grafo de cómputo de primer orden y verifica la simetría HVP por debajo de <code>&lt; 1e-6</code> antes de entrenar</td></tr></tbody></table></div><nav class="pager"><a href="05-universal-rl-and-post-training.html">&larr; 05. RL universal y postentrenamiento</a><a href="07-synop-central-hub-transpiler.html">07. Transpilador central SynOP &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">En esta página</div><a class="lvl-2" href="#1-visión-general-de-la-arquitectura">1. Visión general de la arquitectura</a><a class="lvl-2" href="#2-jacobianlens-análisis-espectral-y-de-isometría-dinámica">2. JacobianLens — Análisis espectral y de isometría dinámica</a><a class="lvl-2" href="#3-gradientchecker-verificación-numérica-y-adjunta-en-4-modos">3. GradientChecker — Verificación numérica y adjunta en 4 modos</a><a class="lvl-2" href="#4-normchecker-multinorma-margen-de-precisión-y-detección-de-picos">4. NormChecker — Multinorma, margen de precisión y detección de picos</a><a class="lvl-2" href="#5-diagnosticssuite-y-diagnosticscallback">5. DiagnosticsSuite y DiagnosticsCallback</a><a class="lvl-2" href="#6-inicio-rápido-en-python">6. Inicio rápido en Python</a></aside>
+    <aside class="toc"><div class="toc-title">En esta página</div><a class="lvl-2" href="#1-visión-general-de-la-arquitectura">1. Visión general de la arquitectura</a><a class="lvl-2" href="#2-jacobianlens-geometría-espectral-e-isometría-dinámica">2. JacobianLens — Geometría espectral e isometría dinámica</a><a class="lvl-3" href="#svd-jacobi-exacto-frente-a-sondeo-aleatorizado-sin-matrices">SVD Jacobi exacto frente a sondeo aleatorizado sin matrices</a><a class="lvl-3" href="#cómo-leer-jacobianspectrumreport-la-isometría-dinámica-y-los-mapas-de-sensibilidad">Cómo leer JacobianSpectrumReport, la isometría dinámica y los mapas de sensibilidad</a><a class="lvl-3" href="#valores-predeterminados-de-jacobianlensconfig-y-guía-práctica">Valores predeterminados de JacobianLensConfig y guía práctica</a><a class="lvl-2" href="#3-gradientchecker-verificación-numérica-y-de-adjuntos-en-4-modos">3. GradientChecker — Verificación numérica y de adjuntos en 4 modos</a><a class="lvl-3" href="#derivación-completa-y-comparación-de-los-4-modos-de-verificación">Derivación completa y comparación de los 4 modos de verificación</a><a class="lvl-3" href="#referencia-rápida-de-selección-de-modo">Referencia rápida de selección de modo</a><a class="lvl-3" href="#tolerancias-de-aprobaciónfallo-y-comprobaciones-de-segundo-orden-determinismo">Tolerancias de aprobación/fallo y comprobaciones de segundo orden / determinismo</a><a class="lvl-2" href="#4-normchecker-multinorma-margen-de-precisión-y-alertas-de-picos-welford">4. NormChecker — Multinorma, margen de precisión y alertas de picos Welford</a><a class="lvl-3" href="#métricas-de-un-solo-tensor-tensornormmetrics-mediante-compute-tensor-norms">Métricas de un solo tensor (TensorNormMetrics mediante compute_tensor_norms)</a><a class="lvl-3" href="#razones-de-capa-por-paso-flujo-y-picos-welford-en-línea-de-4º-orden-observe-step">Razones de capa por paso, flujo y picos Welford en línea de 4.º orden (observe_step)</a><a class="lvl-3" href="#resumen-de-umbrales-de-normcheckerconfig">Resumen de umbrales de NormCheckerConfig</a><a class="lvl-2" href="#5-diagnosticssuite-y-diagnosticscallback">5. DiagnosticsSuite y DiagnosticsCallback</a><a class="lvl-2" href="#6-ejemplos-ejecutables-completos-en-los-6-lenguajes">6. Ejemplos ejecutables completos en los 6 lenguajes</a><a class="lvl-3" href="#1-python-synopinspect">1. Python (synop.inspect)</a><a class="lvl-3" href="#2-rust-synop-inspect-diagnosticscallback">2. Rust (synop_inspect + DiagnosticsCallback)</a><a class="lvl-3" href="#3-typescript-synopcore-node-api-v9">3. TypeScript (@synop/core Node-API v9)</a><a class="lvl-3" href="#4-c20-synopdiagnosticshpp-limpio-con--fno-exceptions">4. C++20 (synop/diagnostics.hpp, limpio con -fno-exceptions)</a><a class="lvl-3" href="#5-c-unity-synopinspect">5. C# / Unity (SynOP.Inspect)</a><a class="lvl-3" href="#6-java-23-panama-ffm-rssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM (rs.synop.diagnostics.Diagnostics)</a><a class="lvl-2" href="#7-hoja-de-triaje-diagnóstico">7. Hoja de triaje diagnóstico</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -209,6 +381,8 @@ html_dashboard = suite.to_html()</code></pre></div><nav class="pager"><a href="0
   </div>
 
   <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

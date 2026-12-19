@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
@@ -69,10 +70,15 @@
 
     <main class="content">
       <h1 id="02-안전성-및-수치-무결성-아키텍처">02 — 안전성 및 수치 무결성 아키텍처<a class="anchor" href="#02-안전성-및-수치-무결성-아키텍처" aria-label="Link to section">#</a></h1>
-<p>딥러닝 프레임워크에서는 눈에 띄지 않는 프로덕션 버그가 빈번히 발생합니다. OOM이나 크기 0 할당 이후 발생하는 널 디바이스 포인터, 인과 어텐션 마스크(causal attention mask)나 혼합 정밀도 역전파 과정에서 조용히 전파되는 <code>NaN</code>/<code>Inf</code>, 그리고 비결정적인 전역 RNG 상태 변이가 대표적인 예입니다.</p>
-<p>SynOP은 <strong>NULL, NaN, Inf 제거를 사후 보완이 아닌 일급(first-class) 타입 시스템 불변량</strong>으로 다룹니다.</p>
+<p>딥러닝 프레임워크는 프로덕션 환경에서 흔히 <strong>조용히(silently)</strong> 실패합니다. 버그가 발생하면 HTTP 500을 반환하는 웹 서버와 달리, 신경망의 수치 버그는 겉보기에 그럴듯한 텐서를 계속 출력하다가 사흘째 학습이 <code>NaN</code>으로 붕괴하거나, 고객 머신에서 실행 중인 게임 엔진 추론 워커가 세그폴트를 일으키고 나서야 드러납니다.</p>
+<p>SynOP은 <strong>NULL, NaN, Inf 및 비결정성 제거를 일급(first-class) 타입 시스템 불변식</strong>으로 취급하며, 이를 <code>#![no_std]</code> 스칼라 리프 계층부터 C++20, C#, Java 23 바인딩에 이르기까지 일관되게 강제합니다.</p>
 <hr />
-<h2 id="1-5계층-방어-모델">1. 5계층 방어 모델<a class="anchor" href="#1-5계층-방어-모델" aria-label="Link to section">#</a></h2>
+<h2 id="1-딥러닝-프레임워크가-프로덕션에서-조용히-실패하는-이유">1. 딥러닝 프레임워크가 프로덕션에서 조용히 실패하는 이유<a class="anchor" href="#1-딥러닝-프레임워크가-프로덕션에서-조용히-실패하는-이유" aria-label="Link to section">#</a></h2>
+<p>SynOP의 타입 시스템을 살펴보기 전에, 기존 프레임워크에서 매주 반복되는 다섯 가지 구체적인 실패 양상을 확인해 봅니다.</p>
+<ol><li><strong>OOM 또는 빈 뷰(Empty View) 이후의 NULL / 0바이트 디바이스 포인터</strong>: 길이가 0인 슬라이스(<code>shape = [0, 768]</code>)나 실패한 GPU 할당이 주소 <code>0x0</code>을 반환합니다. 후속 C/CUDA 커널이 이를 검사하지 않고 역참조하면 드라이버 세그폴트나 FFI 경계 너머의 미정의 동작(UB)이 발생합니다.</li><li><strong>인과 어텐션 <code>-Inf</code>가 그래디언트나 선형 레이어로 누출됨</strong>: 상삼각 인과 마스크는 <code>softmax</code> 직전에 정당하게 <code>-Inf</code>를 사용합니다. 그런데 마스킹된 로짓 텐서가 실수로 투영 레이어나 잔차 합(residual sum)에 도달하거나, 전체가 패딩인 행이 모두 <code>-Inf</code> 값만 담고 있으면(<code>exp(-Inf) / 0.0 = 0.0 / 0.0 = NaN</code>), <code>NaN</code>이 역전파 전체를 조용히 오염시킵니다.</li><li><strong>NaN이 옵티마이저 모멘트를 영구 오염시킴</strong>: 단 한 번의 FP16 오버플로가 <code>NaN</code> 그래디언트 하나를 만들어냅니다. 유한성 검증 없이 <code>optimizer.step()</code>이 실행되면 AdamW의 1차·2차 모멘트 버퍼(<code>m</code>, <code>v</code>)가 영구적으로 <code>NaN</code>에 고착되어, 다음 배치가 정상이어도 체크포인트 전체가 망가집니다.</li><li><strong>전역 가변 RNG 드리프트(<code>torch.manual_seed</code>)</strong>: 전역 RNG 상태는 <em>어떤</em> 하위 시스템이든 난수를 뽑을 때마다 변합니다. 로깅 프로브를 하나 추가하거나 비동기 워커 순서를 바꾸거나 랭크 간 샤딩을 변경하는 것만으로 이후의 모든 드롭아웃 마스크와 토큰 샘플이 어긋나 비트 단위 재현성이 깨집니다.</li><li><strong>NaN 침묵 정렬과 인플레이스 에일리어싱</strong>: 표준 IEEE-754 부동소수점 비교(<code>partial_cmp</code>)는 <code>NaN</code>에 대해 <code>None</code>을 반환하므로 <code>sort_by</code>, <code>argmax</code>, MoE top-<span class="math">$k$</span> 전문가 라우팅을 조용히 망가뜨립니다. 동시에 동적 그래프에서 검사되지 않은 인플레이스 에일리어싱은 역전파에 여전히 필요한 활성화 값을 덮어씁니다.</li></ol>
+<hr />
+<h2 id="2-5계층-방어-모델">2. 5계층 방어 모델<a class="anchor" href="#2-5계층-방어-모델" aria-label="Link to section">#</a></h2>
+<p>SynOP은 중첩된 다섯 개의 방어 계층(그리고 모든 계층을 관통하는 키 기반 PRNG 결정론)을 통해 각 실패 양상을 가능한 가장 이른 경계에서 차단합니다.</p>
 <figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 320.2 650.0" width="320" height="650" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -123,42 +129,240 @@
     <text x="160.1" y="611.8" text-anchor="middle" class="dg-sub">아핀 VerifiedGrads&lt;&#x27;a&gt;</text>
   </g>
 </svg></figure>
+<p>모든 계층은 <strong>핫패스 런타임 비용 제로</strong>를 목표로 설계되었습니다. 팬텀 마커는 <code>0</code>바이트를 차지하고, 도메인 스칼라는 <code>#[repr(transparent)]</code> 4바이트/8바이트 값이며, 수치 오류 래치는 옵티마이저 스텝당 한 번만 검사하는 단일 4바이트 <code>AtomicU32</code>입니다.</p>
 <hr />
-<h2 id="2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책">2. 크레이트 수준 <code>unsafe</code> 격리 및 <code>.unwrap()</code> 제로 정책<a class="anchor" href="#2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책" aria-label="Link to section">#</a></h2>
-<ul><li><strong>순수 Rust 코어 크레이트</strong>(<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-dist</code>, <code>synop-graph</code>, <code>synop-tensor</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-serve</code>, <code>synop-framework</code>, <code>synop-translate</code>)는 크레이트 루트에서 <code>#![forbid(unsafe_code)]</code>를 강제합니다.</li><li><strong><code>unsafe</code> 격리</strong>: <code>unsafe</code>는 OS 및 하드웨어 경계 모듈(<code>synop-hal::pal</code>, 디바이스 드라이버 동적 로더, <code>synop-ffi</code> / <code>synop-node</code>의 FFI ABI 진입점) 내부에만 엄격히 한정되며 명시적인 불변량에 따라 감사됩니다.</li><li><strong>프로덕션 <code>.unwrap()</code> 금지</strong>: 프로덕션 코드는 패닉(panic)을 일으키는 대신 타입이 지정된 오류(<code>ComputeError</code>, <code>HalError</code>, <code>InspectError</code>, <code>TranslateError</code> 등)를 반환합니다.</li><li><strong>NaN 비안전 정렬 금지</strong>: <code>clippy.toml</code>에서 <code>partial_cmp</code> 사용을 금지하고 전순서 비교(<code>f32::total_cmp</code> / <code>f64::total_cmp</code>)를 강제하여, <code>NaN</code>이 정렬, <code>argmax</code>, top-<span class="math">k</span> 라우팅을 조용히 망가뜨리지 않도록 합니다.</li></ul>
-<hr />
-<h2 id="3-물리적-null-배제-synop-hal">3. 물리적 NULL 배제 (<code>synop-hal</code>)<a class="anchor" href="#3-물리적-null-배제-synop-hal" aria-label="Link to section">#</a></h2>
-<p>크기 0 텐서와 미할당 버퍼는 GPU 드라이버와 C FFI 경계 전반에서 널 포인터 역참조를 유발하는 흔한 원인입니다.</p>
-<p>SynOP은 <code>synop-hal</code>에서 백킹 스토리지를 구조적으로 분리합니다:</p>
-<ul><li><code>DeviceAddr(NonZeroU64)</code>: 할당된 디바이스 포인터는 타입 수준에서 0이 아님이 보장됩니다. <code>DeviceAddr::new(0)</code> 호출은 <code>Err(HalError::NullPointer)</code>를 반환합니다.</li><li><code>DeviceBacking</code>:</li><li><code>DeviceBacking::Empty</code> — 크기 0 뷰/텐서이며 디바이스 주소로 역참조할 수 없습니다.</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, bytes: usize, ... }</code> — 물리적으로 널이 아닌 할당 영역입니다.</li><li>C99/C++20/C#/Java FFI(<code>synop-ffi</code>) 전반에서 모든 불투명 핸들은 널 검사 방화벽과 스레드 로컬 <code>PanicFirewall</code>(<code>catch_unwind</code> + 오류 코드 + <code>synop_last_error_message()</code>)을 통과하므로, Rust 패닉이 ABI 경계를 넘어 언와인드(unwind)되는 일이 절대 발생하지 않습니다.</li></ul>
-<hr />
-<h2 id="4-도메인-수치-뉴타입-synop-dtype">4. 도메인 수치 뉴타입 (<code>synop-dtype</code>)<a class="anchor" href="#4-도메인-수치-뉴타입-synop-dtype" aria-label="Link to section">#</a></h2>
-<p>하이퍼파라미터, 확률, 손실 가중치, 학습률은 오버헤드가 없는 뉴타입(newtype)을 통해 생성 시점에 단 한 번 검증됩니다:</p>
-<div class="table-wrap"><table><thead><tr><th>타입</th><th>불변량</th><th>주요 용도</th></tr></thead><tbody><tr><td><code>FiniteF32</code> / <code>FiniteF64</code></td><td><code>v.is_finite()</code> (<code>NaN</code>, <code>+Inf</code>, <code>-Inf</code> 거부)</td><td>손실값, 보상(reward), 그래디언트 클립, 온도(temperature)</td></tr><tr><td><code>PositiveF32</code> / <code>PositiveF64</code></td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>eps</code>, 학습률, 분산 하한, RoPE <code>theta</code></td></tr><tr><td><code>NonNegativeF32</code></td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td>가중치 감쇠(weight decay), L1/L2 노름, KL 페널티</td></tr><tr><td><code>UnitIntervalF32</code></td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td>드롭아웃 비율, EMA 감쇠율, PPO 클립 <span class="math">\epsilon</span></td></tr><tr><td><code>LogProbF32</code></td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td>RLVR(<code>GRPO</code>, <code>PPO</code>, <code>DPO</code>)에서의 토큰 로그 확률</td></tr></tbody></table></div>
-<hr />
-<h2 id="5-0바이트-팬텀-타입스테이트-typedtensors-synop-compute">5. 0바이트 팬텀 타입스테이트: <code>TypedTensor&lt;S&gt;</code> (<code>synop-compute</code>)<a class="anchor" href="#5-0바이트-팬텀-타입스테이트-typedtensors-synop-compute" aria-label="Link to section">#</a></h2>
-<p>인과 어텐션 마스크는 <code>softmax</code> 적용 전에 정당하게 <span class="math">-\infty</span> (<code>-inf</code>)를 포함합니다. 모든 텐서를 일괄적으로 &quot;유한(finite)&quot;으로 취급하면 표준 인과 마스킹을 금지하거나 NaN/Inf 검사를 통째로 포기해야 하는 딜레마에 빠집니다.</p>
-<p>SynOP은 이를 <strong>0바이트 <code>PhantomData</code> 타입스테이트</strong>(<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code>)로 해결합니다:</p>
-<ul><li><code>TypedTensor&lt;Unverified&gt;</code>: 새로 로드되었거나 외부에서 유입된 텐서이며, 안전한 수치 파이프라인에 진입하기 전에 반드시 검증해야 합니다.</li><li><code>TypedTensor&lt;Finite&gt;</code>: <code>NaN</code> 및 <code>±Inf</code>가 없음이 증명된 상태입니다.</li><li><code>TypedTensor&lt;MaskSafe&gt;</code>: <code>NaN</code> 및 <code>+Inf</code>가 없음이 증명되었으며, 가산 어텐션 마스크 용도에 한해 <code>-Inf</code>를 허용하는 상태입니다.</li></ul>
-<h3 id="상태-전이-컴파일-타임-강제">상태 전이 (컴파일 타임 강제)<a class="anchor" href="#상태-전이-컴파일-타임-강제" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">DenseTensor / Unverified
-   ├── verify_finite() ──────────▶ TypedTensor&lt;Finite&gt;
-   └── causal_mask_f32() ────────▶ TypedTensor&lt;MaskSafe&gt;
+<h2 id="3-계층-1-forbidunsafe-code-감사된-경계-제로-unwrap-및-clippytoml">3. 계층 1 — <code>#![forbid(unsafe_code)]</code>, 감사된 경계, 제로 <code>.unwrap()</code> 및 <code>clippy.toml</code><a class="anchor" href="#3-계층-1-forbidunsafe-code-감사된-경계-제로-unwrap-및-clippytoml" aria-label="Link to section">#</a></h2>
+<h3 id="31-크레이트-루트-forbidunsafe-code-및-감사된-unsafe-경계-지도">3.1 크레이트 루트 <code>#![forbid(unsafe_code)]</code> 및 감사된 Unsafe 경계 지도<a class="anchor" href="#31-크레이트-루트-forbidunsafe-code-및-감사된-unsafe-경계-지도" aria-label="Link to section">#</a></h3>
+<p>12개의 순수 Rust 코어 크레이트는 크레이트 루트에서 <code>#![forbid(unsafe_code)]</code>를 강제합니다. <code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-graph</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-framework</code>, <code>synop-translate</code>가 여기에 해당합니다. 또한 <code>synop-compute</code> 내부의 안전 연산 모듈(<code>typed_tensor.rs</code>, <code>rng.rs</code>, <code>optim_ops.rs</code>, <code>kernels/</code>, <code>domains/</code>)도 <code>#![forbid(unsafe_code)]</code>를 강제합니다.</p>
+<p><code>unsafe</code>는 감사된 하드웨어/OS/ABI 경계에만 엄격하게 격리됩니다.</p>
+<div class="table-wrap"><table><thead><tr><th>경계 크레이트 / 모듈</th><th><code>unsafe</code>가 존재하는 이유</th><th>감사된 불변식</th></tr></thead><tbody><tr><td><code>synop-hal::pal</code></td><td><code>dlopen</code> / <code>dlsym</code> 동적 드라이버 로딩, OS 메모리 조회</td><td>널 검사된 심볼 포인터, 포크 에포크 가드</td></tr><tr><td><code>synop-hal::cpu</code></td><td>명시적 AVX2+FMA+F16C 인트린식, Linux THP 슬랩, MXCSR <code>DenormalGuard</code></td><td>디스패치 전 런타임 ISA 프로브, 범위 검사된 슬라이스</td></tr><tr><td><code>synop-hal::accel</code></td><td>CUDA Driver/NVRTC/cuBLASLt, ROCm/HIP, Metal, Vulkan, TPU PJRT C API</td><td>모든 디바이스 포인터를 <code>DeviceAddr</code>/<code>DeviceBacking</code>으로 래핑</td></tr><tr><td><code>synop-ffi</code></td><td>C99/C++20/C#/Java/UE5/Unity용 <code>extern &quot;C&quot;</code> 진입점</td><td>모든 진입점을 <code>ffi_guard</code>(<code>PanicFirewall</code>) + <code>NonNull</code>로 감쌈</td></tr><tr><td><code>synop-node</code> / <code>src/python</code></td><td>Node-API v9 (<code>napi-rs</code>) 및 PyO3 FFI 바인딩</td><td>검증된 핸들, Rust 패닉을 JS/Python 예외로 변환</td></tr><tr><td><code>synop-dist</code> / <code>synop-io</code> / <code>synop-serve</code></td><td>런타임 <code>libnccl.so.2</code>, mmap 체크포인트 I/O, 저수준 풀 프리미티브</td><td>접근 전 범위 검증 및 헤더 매직/정렬 검사</td></tr></tbody></table></div>
+<h3 id="32-프로덕션-unwrap-제로-및-워크스페이스-clippytoml의-partial-cmp-금지">3.2 프로덕션 <code>.unwrap()</code> 제로 및 워크스페이스 <code>clippy.toml</code>의 <code>partial_cmp</code> 금지<a class="anchor" href="#32-프로덕션-unwrap-제로-및-워크스페이스-clippytoml의-partial-cmp-금지" aria-label="Link to section">#</a></h3>
+<p>프로덕션 코드 경로에서는 절대 <code>.unwrap()</code>이나 <code>.expect()</code>를 호출하지 않으며, 항상 타입이 지정된 오류(<code>ComputeError</code>, <code>HalError</code>, <code>NonFiniteError</code>, <code>DomainScalarError</code>, <code>InspectError</code>, <code>TranslateError</code>)를 반환합니다.</p>
+<p>또한 저장소 루트의 <code>clippy.toml</code>은 워크스페이스 전역에서 <code>core::cmp::PartialOrd::partial_cmp</code> 사용을 금지합니다.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">toml</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-toml"># clippy.toml
+disallowed-methods = [
+    { path = &quot;core::cmp::PartialOrd::partial_cmp&quot;, reason = &quot;Use FiniteF32/FiniteF64::cmp or validate finiteness + f32/f64::total_cmp to prevent silent NaN ordering corruption&quot; },
+]</code></pre></div>
+<p><strong>나쁜 예(BAD) — Clippy가 거부함 (<code>NaN</code> 발생 시 top-<span class="math">$k$</span> 라우팅을 조용히 망가뜨림):</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">// FAILS clippy (`disallowed_methods`): partial_cmp returns None on NaN,
+// turning unwrap_or(Ordering::Equal) into arbitrary order corruption!
+scores.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));</code></pre></div>
+<p><strong>좋은 예(GOOD) — 건전한 전순서(total ordering)로 깔끔하게 컴파일됨:</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_dtype::FiniteF32;
 
-TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
-   └── apply_additive_mask() ────▶ TypedTensor&lt;MaskSafe&gt;
-           └── softmax_mask_safe() ──▶ TypedTensor&lt;Finite&gt;   (purifies -inf -&gt; 0.0!)</code></pre></div>
-<p>이 동일한 타입스테이트는 Rust(<code>synop_compute::TypedTensor&lt;S&gt;</code>)뿐만 아니라 <strong>C++20</strong>(<code>synop::TypedTensor&lt;synop::FiniteState&gt;</code> / <code>MaskSafeState</code> / <code>UnverifiedState</code>, 런타임 오버헤드 0)과 <strong>C#</strong>(<code>TypedTensor&lt;FiniteState&gt;</code>)에서도 그대로 유지됩니다.</p>
+// Option A: Validate once into FiniteF32, which implements Ord + Eq + Hash soundly.
+let mut finite_scores: Vec&lt;FiniteF32&gt; = raw
+    .iter()
+    .map(|&amp;v| FiniteF32::try_new(v))
+    .collect::&lt;Result&lt;_, _&gt;&gt;()?;
+finite_scores.sort_by(|a, b| b.cmp(a));
+
+// Option B: After validating finiteness with validate_slice_f32(&amp;scores)?, use f32::total_cmp.
+scores.sort_by(|a, b| b.total_cmp(a));</code></pre></div>
 <hr />
-<h2 id="6-추가-패스-없는-수치-래치-및-아핀-verifiedgradsa">6. 추가 패스 없는 수치 래치 및 아핀 <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#6-추가-패스-없는-수치-래치-및-아핀-verifiedgradsa" aria-label="Link to section">#</a></h2>
-<p>대규모 모델에서 모든 그래디언트 텐서를 별도의 커널로 검사하면 메모리 대역폭이 크게 낭비됩니다. SynOP은 2단계 무추가패스(zero-extra-pass) 설계를 사용합니다:</p>
-<ol><li><strong>4바이트 락프리 <code>DeviceNumericStatus</code> 래치</strong>: 연산 커널과 역전파 패스가 출력을 기록하는 동일한 메모리 패스 안에서 비트플래그(<code>HAS_NAN</code>, <code>HAS_INF</code>, <code>HAS_SUBNORMAL</code>)를 원자적으로 설정합니다.</li><li><strong>아핀 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 토큰</strong>:</li><li><code>verify_grads(...)</code>가 래치 및 그래디언트 버퍼를 검사하여 모든 그래디언트가 유한할 때만 일회용 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 권한 토큰을 생성합니다.</li><li><code>Optimizer::step_verified(&amp;mut self, verified: VerifiedGrads&lt;&#x27;_&gt;)</code>는 이 토큰을 값으로 <strong>소비(consume)</strong>하므로, 손상된 <code>NaN</code>/<code>Inf</code> 그래디언트가 모델 파라미터에 적용될 수 없음을 컴파일 타임에 보장합니다.</li></ol>
+<h2 id="4-계층-2-물리적-null-배제synop-hal-및-ffi-panicfirewallsynop-ffi">4. 계층 2 — 물리적 NULL 배제(<code>synop-hal</code>) 및 FFI <code>PanicFirewall</code>(<code>synop-ffi</code>)<a class="anchor" href="#4-계층-2-물리적-null-배제synop-hal-및-ffi-panicfirewallsynop-ffi" aria-label="Link to section">#</a></h2>
+<h3 id="41-deviceaddrnonzerou64와-devicebackingempty-allocated">4.1 <code>DeviceAddr(NonZeroU64)</code>와 <code>DeviceBacking::{Empty, Allocated}</code><a class="anchor" href="#41-deviceaddrnonzerou64와-devicebackingempty-allocated" aria-label="Link to section">#</a></h3>
+<p><code>synop-hal::core::types</code>에서는 디바이스 포인터가 조용히 <code>0</code>이 될 수 없습니다.</p>
+<ul><li><code>DeviceAddr(core::num::NonZeroU64)</code>: <code>#[repr(transparent)]</code>, 8바이트입니다. <code>DeviceAddr::new(0)</code>은 <code>None</code>을 반환하며, <code>checked_add(offset)</code>은 <code>u64</code> 랩어라운드를 거부합니다.</li><li><code>DeviceBacking</code>: 0바이트 뷰와 실제 할당을 구조적으로 분리합니다.</li><li><code>DeviceBacking::Empty</code> — 0바이트 텐서이며 <strong>주소 필드 자체를 가지지 않습니다</strong>.</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, len: NonZeroUsize }</code> — 물리적으로 논널(non-null)인 포인터와 0이 아님이 보장된 바이트 길이를 쌍으로 보유합니다.</li><li><code>DeviceBacking::from_raw(raw_ptr, byte_len, op)</code>는 <code>byte_len == 0</code>일 때 <code>Ok(DeviceBacking::Empty)</code>, 둘 다 0이 아닐 때 <code>Ok(DeviceBacking::Allocated { .. })</code>를 반환하며, <code>byte_len &gt; 0 &amp;&amp; raw_ptr == 0</code>이면 즉시 <strong><code>Err(HalError::NullPointer { op })</code></strong>를 반환합니다.</li></ul>
+<p><strong>나쁜 예(BAD) — 원시 포인터 + 길이 쌍은 비어 있지 않은 버퍼에서 NULL 역참조를 허용함:</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">fn launch_kernel(raw_ptr: u64, byte_len: usize) {
+    // Nothing prevents raw_ptr == 0 while byte_len == 4096!
+    cuda_launch_raw(raw_ptr, byte_len); // Segfault or silent driver corruption
+}</code></pre></div>
+<p><strong>좋은 예(GOOD) — 커널 런치에 NULL을 전달하는 것이 구조적으로 불가능함:</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_hal::{DeviceBacking, HalResult};
+
+fn prepare_kernel_arg(raw_ptr: u64, byte_len: usize) -&gt; HalResult&lt;()&gt; {
+    // Rejects (raw_ptr == 0, byte_len &gt; 0) immediately with Err(HalError::NullPointer).
+    let backing = DeviceBacking::from_raw(raw_ptr, byte_len, &quot;prepare_kernel_arg&quot;)?;
+
+    // Must explicitly handle Empty vs Allocated; require_allocated() returns (DeviceAddr, NonZeroUsize).
+    let (addr, len) = backing.require_allocated(&quot;prepare_kernel_arg&quot;)?;
+    let non_zero_ptr: u64 = addr.get(); // Type-guaranteed != 0
+    let non_zero_len: usize = len.get();
+    let _ = (non_zero_ptr, non_zero_len);
+    Ok(())
+}</code></pre></div>
+<h3 id="42-ffi-panicfirewall-및-1032바이트-dlclose-안전-tls-errorslot">4.2 FFI <code>PanicFirewall</code> 및 1032바이트 <code>dlclose</code> 안전 TLS <code>ErrorSlot</code><a class="anchor" href="#42-ffi-panicfirewall-및-1032바이트-dlclose-안전-tls-errorslot" aria-label="Link to section">#</a></h3>
+<p>Rust 패닉이 <code>extern &quot;C&quot;</code> 경계를 넘어 언와인딩되면 즉시 미정의 동작(UB)이 됩니다. 더 나아가, 동적 로드된 <code>.so</code>/<code>.dll</code> 내부의 <code>thread_local!</code>에 힙 할당된 <code>String</code>을 저장하면 Unity, UE5 또는 JVM이 <code>dlclose</code> / <code>FreeLibrary</code>로 라이브러리를 언로드할 때 등록된 TLS 소멸자 때문에 크래시가 발생할 수 있습니다.</p>
+<p><code>synop-ffi</code>는 <code>crates/synop-ffi/src/firewall.rs</code>에서 두 문제를 모두 해결합니다.</p>
+<ol><li><strong><code>ffi_guard</code></strong>: 모든 <code>extern &quot;C&quot;</code> 진입점은 <code>std::panic::catch_unwind(AssertUnwindSafe(f))</code> 내부에서 실행되어, <code>Ok(())</code>는 <code>SYNOP_OK (0)</code>으로, 타입 오류는 고정 폭 <code>SynopStatus</code> 코드(<code>SYNOP_ERR_NULL_POINTER = 1</code>, <code>SYNOP_ERR_INVALID_ARG = 2</code>, <code>SYNOP_ERR_NON_FINITE = 3</code>, <code>SYNOP_ERR_OUT_OF_DOMAIN = 4</code>, <code>SYNOP_ERR_COMPUTE = 5</code>, <code>SYNOP_ERR_RL = 6</code>)로, 예기치 않은 패닉은 <code>SYNOP_ERR_PANIC (255)</code>로 매핑합니다.</li><li><strong>1032바이트 <code>Copy</code>(<code>!needs_drop</code>) TLS <code>ErrorSlot</code></strong>: ``<code>rust #[repr(C)] #[derive(Clone, Copy)] pub struct ErrorSlot { pub code: SynopStatus, // 4 bytes pub len: u32,          // 4 bytes pub msg: [u8; 1024],   // 1024 bytes (NUL-terminated UTF-8) } // Compile-time proof: size_of::&lt;ErrorSlot&gt;() == 1032 &amp;&amp; !needs_drop::&lt;ErrorSlot&gt;() </code>`<code> </code>ErrorSlot<code>은 힙 할당이 전혀 없고 </code>!needs_drop<code>이므로 **TLS 소멸자가 전혀 필요하지 않으며** </code>dlclose<code>/</code>FreeLibrary`에 완전히 안전합니다.</li><li><strong>진단 C99 API</strong>: 호출자는 현재 스레드의 오류를 <code>synop_last_error_code()</code>, <code>synop_last_error_utf8(&amp;out_len)</code>, <code>synop_clear_last_error()</code>로 조회할 수 있습니다(C++20에서는 <code>synop::last_error_code()</code>, C#에서는 <code>SynopSafety.LastErrorCode()</code>, Java 23에서는 <code>SynopRuntime.lastErrorCode()</code>로 래핑됨).</li></ol>
 <hr />
-<h2 id="7-결정적-키-기반-prng-philoxrng">7. 결정적 키 기반 PRNG (<code>PhiloxRng</code>)<a class="anchor" href="#7-결정적-키-기반-prng-philoxrng" aria-label="Link to section">#</a></h2>
-<p>전역 가변 RNG 상태는 다중 GPU, 다중 스레드 및 크로스 프레임워크 실행에서 재현성을 깨뜨립니다.</p>
-<ul><li><code>synop-dtype::PhiloxRng</code>는 명시적 도메인 분리(<code>RngDomain::WEIGHT_INIT</code>, <code>RngDomain::DROPOUT</code>, <code>RngDomain::SAMPLING</code>, <code>RngDomain::EXPLORATION</code>)를 갖춘 카운터 기반 <strong>Philox-4x32-10</strong>을 구현합니다.</li><li><code>synop-translate</code>가 상태 기반 <code>torch.randn(...)</code>을 사용하는 PyTorch 모델을 수집하면, <code>DialectVerifier</code>(캐노니컬 모드)와 <code>SourceRewriter</code>(하이브리드 리라이트 모드) 모두 이를 명시적인 키 기반 <code>PhiloxRng</code> / <code>jax.random.split</code> 스트림으로 자동 승격(lift)합니다.</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. 시작하기 및 다중 언어 빌드 매트릭스</a><a href="03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인 &rarr;</a></nav>
+<h2 id="5-계층-3-도메인-스칼라-뉴타입synop-dtype">5. 계층 3 — 도메인 스칼라 뉴타입(<code>synop-dtype</code>)<a class="anchor" href="#5-계층-3-도메인-스칼라-뉴타입synop-dtype" aria-label="Link to section">#</a></h2>
+<p>원시 <code>f32</code> 하이퍼파라미터를 그대로 전달하면 0으로 나누기(<code>eps = 0.0</code>), 음수 temperature, 범위 밖 드롭아웃 비율(<code>p = 1.5</code>), 손상된 양수 로그 확률(<code>log_p = +0.2</code>, 즉 <span class="math">$p &gt; 1$</span>) 같은 버그가 쉽게 침투합니다.</p>
+<p><code>synop-dtype::finite</code>는 생성 시점의 <code>try_new(...)</code>에서 단 한 번 검증되는 제로 오버헤드 <code>#[repr(transparent)]</code> 뉴타입 6종을 정의합니다.</p>
+<div class="table-wrap"><table><thead><tr><th>뉴타입</th><th>크기</th><th>불변식</th><th>도우미 / 상수</th><th>방지하는 버그 유형</th></tr></thead><tbody><tr><td><code>FiniteF32</code></td><td>4B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code> (<code>-0.0</code> → <code>+0.0</code>)</td><td><code>ZERO</code>, <code>ONE</code>, <code>checked_add/sub/mul/div</code>, <code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>보상·손실·클립의 침묵 <code>NaN</code>/<code>Inf</code>, <code>-0.0</code> 해시 불일치</td></tr><tr><td><code>FiniteF64</code></td><td>8B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code> (<code>-0.0</code> → <code>+0.0</code>)</td><td><code>ZERO</code>, <code>ONE</code>, <code>checked_add/sub/mul/div</code>, <code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>고정밀 손실·어드밴티지·메트릭 오염</td></tr><tr><td><code>PositiveF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>EPS_1E5</code>, <code>EPS_1E8</code>, <code>ONE</code>, <code>as_finite()</code></td><td>RMSNorm/Adam <code>eps</code> 0 나눗셈, 샘플링 <code>temperature</code>, <code>max_norm</code> 오류</td></tr><tr><td><code>NonNegativeF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td><code>ZERO</code>, <code>ONE</code>, <code>as_finite()</code></td><td>음수 학습률, 가중치 감쇠, KL 페널티 가중치</td></tr><tr><td><code>UnitIntervalF32</code></td><td>4B</td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td><code>ZERO</code>, <code>ONE</code>, <code>complement()</code> (<code>1.0 - v</code>)</td><td>잘못된 드롭아웃 <code>p</code>, Adam <code>beta1</code>/<code>beta2</code>, <code>top_p</code>, GAE <code>lambda</code></td></tr><tr><td><code>LogProbF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td><code>ZERO</code>, <code>as_finite()</code></td><td>GRPO/PPO/DPO 중요도 비율을 망가뜨리는 양수 로그 확률(<span class="math">$p &gt; 1$</span>) 또는 <code>-Inf</code></td></tr></tbody></table></div>
+<p><strong>나쁜 예(BAD) — 원시 <code>f32</code>는 <code>eps = 0.0</code>이나 양수 로그 확률이 수학 커널에 도달하는 것을 막지 못함:</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">// Nothing stops a caller from passing eps = 0.0 or log_prob = +0.5!
+let bad_eps = 0.0_f32;
+let bad_logp = 0.5_f32; // mathematically impossible: exp(0.5) = 1.65 &gt; 1.0</code></pre></div>
+<p><strong>좋은 예(GOOD) — 경계에서 도메인 불변식을 강제하고 후속 연산에서는 런타임 비용 0:</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_dtype::{DomainScalarError, LogProbF32, PositiveF32, UnitIntervalF32};
+
+fn configure_rl_step(eps: f32, dropout: f32, token_lp: f32) -&gt; Result&lt;(), DomainScalarError&gt; {
+    let eps = PositiveF32::try_new(eps)?;           // rejects 0.0, -1e-5, NaN, +Inf
+    let drop_p = UnitIntervalF32::try_new(dropout)?; // rejects &lt; 0.0 or &gt; 1.0
+    let keep_p = drop_p.complement();                // guaranteed still in [0.0, 1.0]
+    let logp = LogProbF32::try_new(token_lp)?;       // rejects &gt; 0.0, -Inf, NaN
+
+    let _ = (eps.get(), keep_p.get(), logp.get());
+    Ok(())
+}</code></pre></div>
+<p>이 여섯 가지 타입은 모두 C++20(<code>synop/safety.hpp</code>), C#(<code>SynOP.Safety</code>), Java 23(<code>rs.synop.safety.DomainScalars</code>)에 정확히 동일한 4B/8B 미러 타입을 갖습니다.</p>
+<hr />
+<h2 id="6-계층-4-0바이트-팬텀-타입스테이트-typedtensorssynop-compute">6. 계층 4 — 0바이트 팬텀 타입스테이트: <code>TypedTensor&lt;S&gt;</code>(<code>synop-compute</code>)<a class="anchor" href="#6-계층-4-0바이트-팬텀-타입스테이트-typedtensorssynop-compute" aria-label="Link to section">#</a></h2>
+<p>단순하게 &quot;모든 곳에서 무한대를 금지&quot;하는 규칙은 표준 트랜스포머 어텐션을 깨뜨립니다. 인과 마스크는 <code>softmax</code> 내부에서 <code>exp(-Inf) == 0.0</code>이 되도록 미래 위치에 의도적으로 <code>-Inf</code>를 더하기 때문입니다.</p>
+<p>SynOP은 <code>crates/synop-compute/src/typed_tensor.rs</code>의 봉인된 <strong>0바이트 <code>PhantomData</code> 타입스테이트</strong>로 이 문제를 깔끔하게 해결합니다.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">#[repr(transparent)]
+pub struct TypedTensor&lt;M: NumericState = Finite&gt; {
+    inner: DenseTensor,
+    _marker: PhantomData&lt;M&gt;,
+}
+// Enforced at compile time via `const _`:
+// size_of::&lt;TypedTensor&lt;Finite&gt;&gt;()     == size_of::&lt;DenseTensor&gt;()
+// size_of::&lt;TypedTensor&lt;MaskSafe&gt;&gt;()   == size_of::&lt;DenseTensor&gt;()
+// size_of::&lt;TypedTensor&lt;Unverified&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code></pre></div>
+<h3 id="61-정확한-상태-전이-표">6.1 정확한 상태 전이 표<a class="anchor" href="#61-정확한-상태-전이-표" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>시작 상태</th><th>연산</th><th>결과 상태</th><th>증명 / 수행 내용</th></tr></thead><tbody><tr><td><code>DenseTensor</code></td><td><code>TypedTensor::&lt;Unverified&gt;::from_raw(t)</code></td><td><code>TypedTensor&lt;Unverified&gt;</code></td><td>미검증 FFI/디스크 입력을 감쌈(제로 카피)</td></tr><tr><td><code>TypedTensor&lt;Unverified&gt;</code></td><td><code>.verify_finite(&amp;ctx, op)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td><code>NaN</code>, <code>+Inf</code>, <code>-Inf</code> 거부</td></tr><tr><td><code>TypedTensor&lt;Unverified&gt;</code></td><td><code>.verify_mask_safe(&amp;ctx, op)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td><code>NaN</code>과 <code>+Inf</code> 거부, <code>-Inf</code> 허용</td></tr><tr><td><code>TypedTensor&lt;Finite&gt;</code></td><td><code>.into_mask_safe()</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>제로 비용 확장(<code>Finite ⊂ MaskSafe</code>)</td></tr><tr><td><code>TypedTensor&lt;Finite&gt;</code> + <code>Finite</code></td><td><code>add_finite(&amp;ctx, &amp;a, &amp;b)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td><code>±Inf</code>로의 오버플로 거부</td></tr><tr><td>—</td><td><code>TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(&amp;ctx, seq)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>상삼각 <code>0.0</code> / <code>-Inf</code> 마스크 생성</td></tr><tr><td><code>Finite</code> + <code>MaskSafe</code></td><td><code>apply_additive_mask(&amp;ctx, &amp;scores, &amp;mask)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>인과/패딩 마스크 적용, <code>NaN</code> / <code>+Inf</code> 거부</td></tr><tr><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td><code>softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td><code>-Inf -&gt; 0.0</code> <strong>정화</strong>(전체가 <code>-Inf</code>인 행도 <code>NaN</code> 대신 <code>0.0</code>으로 매핑)</td></tr><tr><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td><code>log_softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>마스킹된 <code>-Inf</code> 항목은 <code>-Inf</code> 유지, <code>NaN</code> / <code>+Inf</code> 거부</td></tr></tbody></table></div>
+<h3 id="62-rust-코드-워크스루-bad컴파일-오류-vs-good정상-컴파일">6.2 Rust 코드 워크스루: BAD(컴파일 오류) vs GOOD(정상 컴파일)<a class="anchor" href="#62-rust-코드-워크스루-bad컴파일-오류-vs-good정상-컴파일" aria-label="Link to section">#</a></h3>
+<p><strong>나쁜 예(BAD) — 컴파일되지 않음 (<code>MaskSafe</code>나 <code>Unverified</code>는 <code>add_finite</code>에 침투할 수 없음):</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_compute::{add_finite, apply_additive_mask, ComputeContext, Finite, MaskSafe, TypedTensor};
+
+fn broken_attention(ctx: &amp;ComputeContext) {
+    let scores = TypedTensor::&lt;Finite&gt;::from_f32_slice(ctx, &amp;[2, 2], &amp;[1.0, 2.0, 0.5, 1.5]).unwrap();
+    let mask = TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(ctx, 2).unwrap();
+    let masked: TypedTensor&lt;MaskSafe&gt; = apply_additive_mask(ctx, &amp;scores, &amp;mask).unwrap();
+
+    // COMPILE ERROR [E0308]: expected `&amp;TypedTensor&lt;Finite&gt;`, found `&amp;TypedTensor&lt;MaskSafe&gt;`!
+    // The compiler physically blocks `-Inf` masked logits from entering a finite residual add.
+    let _leaked = add_finite(ctx, &amp;masked, &amp;scores);
+}</code></pre></div>
+<p><strong>좋은 예(GOOD) — 먼저 <code>softmax_mask_safe</code>로 <code>MaskSafe -&gt; Finite</code> 정화 수행:</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_compute::{
+    add_finite, apply_additive_mask, softmax_mask_safe, ComputeContext, ComputeResult, Finite,
+    MaskSafe, TypedTensor,
+};
+
+fn safe_attention(ctx: &amp;ComputeContext) -&gt; ComputeResult&lt;TypedTensor&lt;Finite&gt;&gt; {
+    let scores = TypedTensor::&lt;Finite&gt;::from_f32_slice(ctx, &amp;[2, 2], &amp;[1.0, 2.0, 0.5, 1.5])?;
+    let mask = TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(ctx, 2)?;
+    let masked: TypedTensor&lt;MaskSafe&gt; = apply_additive_mask(ctx, &amp;scores, &amp;mask)?;
+
+    // Purifying transition: MaskSafe -&gt; Finite (`-Inf` becomes exact `0.0`).
+    let probs: TypedTensor&lt;Finite&gt; = softmax_mask_safe(ctx, &amp;masked)?;
+    let residual = TypedTensor::&lt;Finite&gt;::zeros_f32(ctx, &amp;[2, 2])?;
+
+    // Compiles cleanly because `probs` is proven `Finite`!
+    add_finite(ctx, &amp;probs, &amp;residual)
+}</code></pre></div>
+<h3 id="63-c20-워크스루-cppincludesynoptensorhpp-c20-requires">6.3 C++20 워크스루 (<code>cpp/include/synop/tensor.hpp</code>, C++20 <code>requires</code>)<a class="anchor" href="#63-c20-워크스루-cppincludesynoptensorhpp-c20-requires" aria-label="Link to section">#</a></h3>
+<p>C++20에서도 8바이트 <code>static_assert(sizeof(TypedTensor&lt;State&gt;) == sizeof(void*))</code>와 C++20 콘셉트(<code>requires std::is_same_v&lt;State, ...&gt;</code>)로 정확히 동일한 타입스테이트를 강제합니다.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+
+void cpp_typestate_demo() {
+    const int64_t dims[2] = {2, 2};
+    const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
+
+    auto fin  = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(scores, dims);
+    auto mask = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(2);
+    if (!fin || !mask) return;
+
+    auto masked = fin.value().apply_additive_mask(mask.value()); // TypedTensor&lt;MaskSafeState&gt;
+    if (!masked) return;
+
+    // BAD — COMPILE ERROR: `add_finite` requires `std::is_same_v&lt;State, FiniteState&gt;`!
+    // auto bad = masked.value().add_finite(fin.value());
+
+    // GOOD — `softmax_mask_safe()` requires `MaskSafeState` and returns `TypedTensor&lt;FiniteState&gt;`.
+    auto probs = masked.value().softmax_mask_safe();
+    if (probs) {
+        auto combined = probs.value().add_finite(fin.value()); // Compiles cleanly!
+        (void)combined;
+    }
+}</code></pre></div>
+<p>C# 역시 <code>TypedTensor&lt;FiniteState&gt;</code>, <code>TypedTensor&lt;MaskSafeState&gt;</code>, <code>TypedTensor&lt;UnverifiedState&gt;</code>와 <code>TypedTensorOps</code>의 확장 메서드(<code>AddFinite</code>, <code>ApplyAdditiveMask</code>, <code>SoftmaxMaskSafe</code>, <code>LogSoftmaxMaskSafe</code>)로 동일한 컴파일 타임 API를 미러링합니다.</p>
+<hr />
+<h2 id="7-계층-5-락프리-4바이트-devicenumericstatus-래치-및-아핀-verifiedgradsa">7. 계층 5 — 락프리 4바이트 <code>DeviceNumericStatus</code> 래치 및 아핀 <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#7-계층-5-락프리-4바이트-devicenumericstatus-래치-및-아핀-verifiedgradsa" aria-label="Link to section">#</a></h2>
+<h3 id="71-별도의-nan-검사-커널이-대역폭을-해치는-이유">7.1 별도의 NaN 검사 커널이 대역폭을 해치는 이유<a class="anchor" href="#71-별도의-nan-검사-커널이-대역폭을-해치는-이유" aria-label="Link to section">#</a></h3>
+<p>7B–70B 파라미터 모델에서 매 연산 뒤에 별도의 <code>is_finite</code> 리덕션 커널을 실행하면 HBM 트래픽이 두 배로 늘어나고 잦은 CPU–GPU 동기화 스톨이 발생합니다. SynOP은 <strong>4바이트 락프리 래치</strong>(<code>synop_compute::DeviceNumericStatus</code>, CPU에서는 단일 <code>AtomicU32</code>, GPU에서는 4바이트 <code>atomicOr</code> 플래그 기반)로 두 비용을 모두 제거합니다.</p>
+<div class="table-wrap"><table><thead><tr><th>비트</th><th>마스크</th><th>상수</th><th>의미</th></tr></thead><tbody><tr><td>Bit 31</td><td><code>0x8000_0000</code></td><td><code>FLAG_NAN</code></td><td>마지막 초기화 이후 <code>NaN</code>이 하나 이상 관측됨</td></tr><tr><td>Bit 30</td><td><code>0x4000_0000</code></td><td><code>FLAG_POS_INF</code></td><td>마지막 초기화 이후 <code>+Inf</code>가 하나 이상 관측됨</td></tr><tr><td>Bit 29</td><td><code>0x2000_0000</code></td><td><code>FLAG_NEG_INF</code></td><td>마지막 초기화 이후 <code>-Inf</code>가 하나 이상 관측됨</td></tr><tr><td>Bits 0..=28</td><td><code>0x1FFF_FFFF</code></td><td><code>OP_TAG_MASK</code></td><td>최초 위반 <code>op_tag</code> / <code>OpCode</code> (후속 오류 발생 시에도 보존됨)</td></tr></tbody></table></div>
+<p>커널은 단일 relaxed 원자적 쓰기만으로 오류를 래치합니다(호스트/디바이스 동기화 제로). 옵티마이저 스텝 경계에서는 <code>ctx.numeric_status().check_and_clear()</code>가 한 번의 원자적 연산으로 32비트 전체를 읽고 초기화합니다.</p>
+<h3 id="72-일회성-아핀-verifiedgradsa-및-optimizerstep-verified">7.2 일회성 아핀 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 및 <code>Optimizer::step_verified</code><a class="anchor" href="#72-일회성-아핀-verifiedgradsa-및-optimizerstep-verified" aria-label="Link to section">#</a></h3>
+<p><code>crates/synop-autograd/src/optim.rs</code>의 <code>VerifiedGrads&lt;&#x27;a&gt;</code>는 비공개 필드를 가진 <strong>비-<code>Copy</code>, 비-<code>Clone</code> 아핀 권한 토큰(affine capability token)</strong>입니다.</p>
+<ul><li>오직 <code>VerifiedGrads::verify(ctx, &amp;grads)</code>, <code>VerifiedGrads::clip_and_verify(ctx, &amp;mut grads, max_norm)</code>(<strong>단일 융합 메모리 패스</strong>로 전역 L2 노름과 유한성을 동시 계산), 또는 <code>GradScaler::try_unscale_and_verify(ctx, &amp;mut grads)</code>를 통해서만 생성할 수 있습니다.</li><li><code>&amp;&#x27;a [DenseTensor]</code>를 빌려오므로 Rust 차용 검사기가 검증과 옵티마이저 스텝 사이에 그래디언트를 수정하는 것을 원천 차단합니다.</li><li><code>Optimizer::step_verified(&amp;mut self, params, grads: VerifiedGrads&lt;&#x27;_&gt;)</code>는 <strong><code>VerifiedGrads</code>를 값으로 소비(move)</strong>하므로, 미검증 업데이트와 실수로 인한 이중 스텝이 모두 컴파일되지 않습니다.</li></ul>
+<p><strong>나쁜 예(BAD) — 컴파일되지 않음 (토큰 위조 및 이중 스텝 불가):</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">// 1. COMPILE ERROR: private fields prevent constructing VerifiedGrads directly!
+// let forged = VerifiedGrads { grads: &amp;grads, total_norm: FiniteF32::ONE };
+
+// 2. COMPILE ERROR [E0382]: use of moved value `verified` (prevents accidental double-step)!
+let verified = VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, PositiveF32::ONE)?;
+opt.step_verified(&amp;mut params, verified)?;
+opt.step_verified(&amp;mut params, verified)?; // &lt;-- rejected by Rust borrow checker!</code></pre></div>
+<p><strong>좋은 예(GOOD) — <code>GradScaler</code>와 <code>synop-inspect</code>를 결합한 트랜잭션 AMP 스텝 및 깔끔한 NaN 복구:</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_autograd::{GradScaler, Optimizer};
+use synop_compute::{ComputeContext, ComputeResult, DenseTensor};
+use synop_inspect::NormChecker;
+
+fn train_step_amp&lt;O: Optimizer&gt;(
+    ctx: &amp;ComputeContext,
+    scaler: &amp;mut GradScaler,
+    opt: &amp;mut O,
+    params: &amp;mut [&amp;mut DenseTensor],
+    grads: &amp;mut [DenseTensor],
+    step: usize,
+) -&gt; ComputeResult&lt;bool&gt; {
+    // Unscales by 1/scale, checks DeviceNumericStatus + gradient finiteness.
+    // On NaN/Inf: backs off `scaler.scale`, clears latch, increments `skipped_steps`, returns Ok(None).
+    match scaler.try_unscale_and_verify(ctx, grads)? {
+        Some(verified) =&gt; {
+            // Consumes the affine VerifiedGrads token; weights only mutate when 100% proven finite.
+            opt.step_verified(params, verified)?;
+            Ok(true)
+        }
+        None =&gt; {
+            // Clean recovery: weights and optimizer moments were NEVER touched.
+            let checker = NormChecker::default();
+            for (idx, g) in grads.iter().enumerate() {
+                if let Ok(slice) = g.as_host_f32() {
+                    let m = checker.compute_tensor_norms(slice, None);
+                    if m.nan_count &gt; 0 || m.pos_inf_count &gt; 0 || m.neg_inf_count &gt; 0 {
+                        eprintln!(
+                            &quot;[step {step}] skipped update: grad[{idx}] had {} NaN, {} +Inf, {} -Inf; new loss scale={}&quot;,
+                            m.nan_count, m.pos_inf_count, m.neg_inf_count, scaler.scale
+                        );
+                    }
+                }
+            }
+            Ok(false)
+        }
+    }
+}</code></pre></div>
+<p>(레이어 2 <code>synop_tensor::Tensor</code> 핸들의 경우, <code>synop_inspect::scan_non_finite(ctx, &amp;tensor)</code>로 읽기 전용 <code>(nan_count, inf_count)</code> 직접 스캔도 수행할 수 있습니다.)</p>
+<hr />
+<h2 id="8-결정론적-키-기반-prng-philoxrng-rngdomain">8. 결정론적 키 기반 PRNG (<code>PhiloxRng</code> + <code>RngDomain</code>)<a class="anchor" href="#8-결정론적-키-기반-prng-philoxrng-rngdomain" aria-label="Link to section">#</a></h2>
+<p>전역 가변 RNG(<code>torch.manual_seed</code>)는 독립된 하위 시스템들을 서로 얽히게 만듭니다. 드롭아웃 비율을 바꾸거나 랜덤 프로브를 로깅하면 이후의 가중치 초기화와 데이터 셔플링까지 조용히 달라집니다.</p>
+<p><code>synop-dtype::rng</code>는 카운터 기반 <strong>Philox-4x32-10</strong>(<code>Philox4x32</code>, <code>PhiloxKey</code>, <code>PhiloxRng</code>)을 구현하며 네 가지 수학적 보장을 제공합니다.</p>
+<ol><li><strong>명시적 <code>RngDomain</code> 분리</strong>: 10라운드 Philox 믹싱(<code>PhiloxKey::from_seed_domain</code>)으로 폴딩되는 고유한 64비트 태그를 사용하여, 동일한 사용자 시드를 쓰더라도 하위 시스템 간 키스트림 충돌이 전혀 발생하지 않습니다. <code>WEIGHT_INIT</code>, <code>DROPOUT</code>, <code>DIFFUSION_INIT</code>, <code>DIFFUSION_STEP</code>, <code>DIFFUSION_TIMESTEP</code>, <code>DLM_CORRUPT</code>, <code>DLM_SAMPLE</code>, <code>DLM_REMASK</code>, <code>TOKEN_SAMPLE</code>, <code>SPEC_VERIFY</code>, <code>DATA_SHUFFLE</code>, <code>SKETCH_LINALG</code>, <code>TELEMETRY</code>.</li><li><strong>암호학적 자식 분기(<code>fork</code>)</strong>: <code>rng.fork(rank_id)</code> 또는 <code>rng.fork(layer_idx)</code>로 GPU 수나 스레드 수에 무관하게 비상관 스트림을 결정론적으로 파생합니다.</li><li><strong>모듈로 편향 제로</strong>: <code>next_bounded_u32</code> / <code>next_bounded_u64</code> 및 <code>shuffle</code>은 Lemire의 정확한 상위 곱셈 기각법(multiply-high rejection)을 사용합니다.</li><li><strong><code>ln(0)</code> 크래시 방지 및 53비트 전체 정밀도</strong>: <code>next_open01_f64()</code>는 엄격히 <code>(0.0, 1.0)</code> 구간으로 매핑되어(Box-Muller 가우시안과 Gumbel-Max <code>-ln(-ln(u))</code>에 안전함) 대규모 어휘에서 24비트 범주형 양자화 편향을 방지합니다.</li></ol>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_dtype::{PhiloxRng, RngDomain};
+
+let mut init_rng = PhiloxRng::from_seed(2026, RngDomain::WEIGHT_INIT);
+let mut drop_rng = PhiloxRng::from_seed(2026, RngDomain::DROPOUT);
+
+// Independent per-layer child stream: unaffected by how many draws happen in other layers.
+let mut layer3_drop = drop_rng.fork(3);
+let u = layer3_drop.next_open01_f64(); // strictly in (0.0, 1.0)
+let mut indices = [0usize, 1, 2, 3, 4];
+init_rng.shuffle(&amp;mut indices);       // unbiased Fisher-Yates shuffle
+let _ = (u, indices);</code></pre></div>
+<p><code>synop-translate</code>가 상태 기반 <code>torch.randn(...)</code> 호출이 포함된 PyTorch 모델을 수집하면, <code>DialectVerifier</code>(표준 모드)와 <code>SourceRewriter</code>(하이브리드 재작성 모드) 모두 해당 호출을 명시적 키 기반 <code>PhiloxRng</code> / <code>jax.random.split</code> 스트림으로 자동 승격합니다.</p>
+<hr />
+<h2 id="9-안전성-불변식-치트-시트">9. 안전성 불변식 치트 시트<a class="anchor" href="#9-안전성-불변식-치트-시트" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>계층</th><th>메커니즘</th><th>강제 시점</th><th>핫패스 오버헤드</th><th>주요 크레이트</th></tr></thead><tbody><tr><td><strong>L1</strong></td><td><code>#![forbid(unsafe_code)]</code>, <code>.unwrap()</code> 제로, <code>clippy.toml</code> <code>partial_cmp</code> 금지</td><td>컴파일 타임</td><td><code>0</code></td><td>12개 순수 Rust 코어 크레이트 전체</td></tr><tr><td><strong>L2</strong></td><td><code>DeviceAddr(NonZeroU64)</code> + <code>DeviceBacking::{Empty, Allocated}</code></td><td>컴파일 타임 + 경계</td><td>추가 <code>0</code>바이트 (<code>NonZero</code> 니치)</td><td><code>synop-hal</code></td></tr><tr><td><strong>L2 (FFI)</strong></td><td><code>PanicFirewall</code> (<code>ffi_guard</code>) + 1032B <code>Copy</code> TLS <code>ErrorSlot</code></td><td>런타임 경계</td><td>FFI 호출당 TLS 셀 초기화 1회</td><td><code>synop-ffi</code></td></tr><tr><td><strong>L3</strong></td><td><code>FiniteF32</code>, <code>FiniteF64</code>, <code>PositiveF32</code>, <code>NonNegativeF32</code>, <code>UnitIntervalF32</code>, <code>LogProbF32</code></td><td>생성 시 + 컴파일 타임</td><td><code>0</code> (<code>#[repr(transparent)]</code>, 4B/8B)</td><td><code>synop-dtype</code></td></tr><tr><td><strong>L4</strong></td><td>`TypedTensor&lt;Unverified \</td><td>Finite \</td><td>MaskSafe&gt;<code> (</code>PhantomData`)</td><td>컴파일 타임 + 유입 경계</td><td><code>0</code>바이트 (<code>size_of == DenseTensor</code>)</td><td><code>synop-compute</code>, <code>cpp</code>, <code>csharp</code>, <code>jvm</code></td></tr><tr><td><strong>L5</strong></td><td>4B <code>DeviceNumericStatus</code> + 아핀 <code>VerifiedGrads&lt;&#x27;a&gt;</code> + <code>step_verified</code></td><td>단일 융합 패스 + 컴파일 타임</td><td>추가 메모리 패스 <code>0</code></td><td><code>synop-compute</code>, <code>synop-autograd</code></td></tr><tr><td><strong>PRNG</strong></td><td><code>PhiloxRng</code> + <code>RngDomain</code> + <code>fork()</code> + Lemire 기각법</td><td>생성 시 + 명시적 키</td><td>4워드 블록 캐시 (라운드 4배 감소)</td><td><code>synop-dtype</code></td></tr></tbody></table></div>
+<hr />
+<h2 id="10-faq-및-문제-해결">10. FAQ 및 문제 해결<a class="anchor" href="#10-faq-및-문제-해결" aria-label="Link to section">#</a></h2>
+<ul><li><strong><code>TypedTensor&lt;S&gt;</code>가 메모리나 런타임 오버헤드를 추가하나요?</strong> 아니요. <code>TypedTensor&lt;S&gt;</code>는 0바이트 <code>PhantomData&lt;S&gt;</code> 마커를 가진 <code>#[repr(transparent)]</code> 래퍼입니다(Rust에서는 <code>const _</code> 단언이 <code>DenseTensor</code>와 동일한 크기를 증명하고, C++20에서는 <code>static_assert(sizeof == sizeof(void*))</code>가 8바이트임을 증명합니다). 검증은 외부 입력 경계나 상태 전이 지점에서만 실행됩니다.</li><li><strong><code>softmax_mask_safe</code>가 모든 원소가 <code>-Inf</code>인 행에서 <code>NaN</code> 대신 정상 결과를 반환하는 이유는 무엇인가요?</strong> 가변 길이 패딩 배치에서는 완전히 패딩된 쿼리 행의 모든 키가 <code>-Inf</code>로 마스킹될 수 있습니다. 일반적인 <code>exp(x - max)</code>는 <code>exp(-Inf - (-Inf)) = exp(NaN) = NaN</code>을 계산합니다. <code>softmax_mask_safe</code>는 전체가 <code>-Inf</code>인 행을 명시적으로 정확한 <code>0.0</code> 확률로 매핑하여 반환되는 <code>TypedTensor&lt;Finite&gt;</code> 불변식이 항상 성립하도록 보장합니다.</li><li><strong>Clippy가 <code>.partial_cmp()</code> 호출을 거부했습니다. 대신 무엇을 작성해야 하나요?</strong> 먼저 유한성을 검증(<code>FiniteF32::try_new</code> 또는 <code>validate_slice_f32</code>)한 뒤 <code>FiniteF32::cmp</code> 또는 <code>f32::total_cmp</code> / <code>f64::total_cmp</code>를 사용합니다.</li><li><strong>C++20, C#, Java에서 <code>SYNOP_ERR_NON_FINITE</code>(코드 <code>3</code>)를 어떻게 진단하나요?</strong> 스레드 로컬 진단 메시지(<code>synop::Expected</code>의 <code>err.message</code> / <code>SynopResult</code> / <code>synop_last_error_utf8</code>)를 확인하고, <code>numeric_status_clear()</code>로 초기화하기 전에 <code>numeric_status_snapshot()</code>(<code>has_nan</code>, <code>has_pos_inf</code>, <code>has_neg_inf</code>, <code>first_op_tag</code>)을 조회합니다.</li><li><strong><code>VerifiedGrads::clip_and_verify</code>와 <code>GradScaler::try_unscale_and_verify</code>는 각각 언제 사용해야 하나요?</strong> FP32/BF16 학습에서 단일 패스로 L2 그래디언트 클리핑과 유한성 검증을 동시에 수행하려면 <code>VerifiedGrads::clip_and_verify</code>를 사용합니다. FP16 AMP 학습에서는 <code>&amp;mut params</code>를 차용하기 전에 동적 손실 스케일 언스케일링, 오버플로 감지, 자동 백오프, 스텝 건너뛰기를 원자적으로 처리하는 <code>GradScaler::try_unscale_and_verify</code>를 사용합니다.</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. 시작하기 및 다중 언어 빌드 매트릭스</a><a href="03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-5계층-방어-모델">1. 5계층 방어 모델</a><a class="lvl-2" href="#2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책">2. 크레이트 수준 unsafe 격리 및 .unwrap() 제로 정책</a><a class="lvl-2" href="#3-물리적-null-배제-synop-hal">3. 물리적 NULL 배제 (synop-hal)</a><a class="lvl-2" href="#4-도메인-수치-뉴타입-synop-dtype">4. 도메인 수치 뉴타입 (synop-dtype)</a><a class="lvl-2" href="#5-0바이트-팬텀-타입스테이트-typedtensors-synop-compute">5. 0바이트 팬텀 타입스테이트: TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#상태-전이-컴파일-타임-강제">상태 전이 (컴파일 타임 강제)</a><a class="lvl-2" href="#6-추가-패스-없는-수치-래치-및-아핀-verifiedgradsa">6. 추가 패스 없는 수치 래치 및 아핀 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-2" href="#7-결정적-키-기반-prng-philoxrng">7. 결정적 키 기반 PRNG (PhiloxRng)</a></aside>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-딥러닝-프레임워크가-프로덕션에서-조용히-실패하는-이유">1. 딥러닝 프레임워크가 프로덕션에서 조용히 실패하는 이유</a><a class="lvl-2" href="#2-5계층-방어-모델">2. 5계층 방어 모델</a><a class="lvl-2" href="#3-계층-1-forbidunsafe-code-감사된-경계-제로-unwrap-및-clippytoml">3. 계층 1 — #![forbid(unsafe_code)], 감사된 경계, 제로 .unwrap() 및 clippy.toml</a><a class="lvl-3" href="#31-크레이트-루트-forbidunsafe-code-및-감사된-unsafe-경계-지도">3.1 크레이트 루트 #![forbid(unsafe_code)] 및 감사된 Unsafe 경계 지도</a><a class="lvl-3" href="#32-프로덕션-unwrap-제로-및-워크스페이스-clippytoml의-partial-cmp-금지">3.2 프로덕션 .unwrap() 제로 및 워크스페이스 clippy.toml의 partial_cmp 금지</a><a class="lvl-2" href="#4-계층-2-물리적-null-배제synop-hal-및-ffi-panicfirewallsynop-ffi">4. 계층 2 — 물리적 NULL 배제(synop-hal) 및 FFI PanicFirewall(synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64와-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64)와 DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-및-1032바이트-dlclose-안전-tls-errorslot">4.2 FFI PanicFirewall 및 1032바이트 dlclose 안전 TLS ErrorSlot</a><a class="lvl-2" href="#5-계층-3-도메인-스칼라-뉴타입synop-dtype">5. 계층 3 — 도메인 스칼라 뉴타입(synop-dtype)</a><a class="lvl-2" href="#6-계층-4-0바이트-팬텀-타입스테이트-typedtensorssynop-compute">6. 계층 4 — 0바이트 팬텀 타입스테이트: TypedTensor&lt;S&gt;(synop-compute)</a><a class="lvl-3" href="#61-정확한-상태-전이-표">6.1 정확한 상태 전이 표</a><a class="lvl-3" href="#62-rust-코드-워크스루-bad컴파일-오류-vs-good정상-컴파일">6.2 Rust 코드 워크스루: BAD(컴파일 오류) vs GOOD(정상 컴파일)</a><a class="lvl-3" href="#63-c20-워크스루-cppincludesynoptensorhpp-c20-requires">6.3 C++20 워크스루 (cpp/include/synop/tensor.hpp, C++20 requires)</a><a class="lvl-2" href="#7-계층-5-락프리-4바이트-devicenumericstatus-래치-및-아핀-verifiedgradsa">7. 계층 5 — 락프리 4바이트 DeviceNumericStatus 래치 및 아핀 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-별도의-nan-검사-커널이-대역폭을-해치는-이유">7.1 별도의 NaN 검사 커널이 대역폭을 해치는 이유</a><a class="lvl-3" href="#72-일회성-아핀-verifiedgradsa-및-optimizerstep-verified">7.2 일회성 아핀 VerifiedGrads&lt;&#x27;a&gt; 및 Optimizer::step_verified</a><a class="lvl-2" href="#8-결정론적-키-기반-prng-philoxrng-rngdomain">8. 결정론적 키 기반 PRNG (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-안전성-불변식-치트-시트">9. 안전성 불변식 치트 시트</a><a class="lvl-2" href="#10-faq-및-문제-해결">10. FAQ 및 문제 해결</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -169,6 +373,8 @@ TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
   </div>
 
   <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

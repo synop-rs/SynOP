@@ -289,6 +289,22 @@ tbody tr:hover { background: var(--accent-soft); }
   border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
+.math-block {
+  margin: 1.1rem 0;
+  padding: 0.95rem 1.2rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+}
+.math {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: var(--text);
+}
 .diagram-card {
   background: var(--bg-surface);
   background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);

@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
@@ -69,10 +70,15 @@
 
     <main class="content">
       <h1 id="02-安全性与数值完整性架构">02 — 安全性与数值完整性架构<a class="anchor" href="#02-安全性与数值完整性架构" aria-label="Link to section">#</a></h1>
-<p>深度学习框架在生产环境中常面临静默缺陷：OOM 或零尺寸内存分配导致的空设备指针、因果注意力掩码或混合精度反向传播中悄然扩散的 <code>NaN</code>/<code>Inf</code>，以及全局可变 RNG 状态引发的不可复现性。</p>
-<p>SynOP 将<strong>消除 NULL、NaN 与 Inf 确立为类型系统的一等不变量</strong>，而非事后补救手段。</p>
+<p>深度学习框架在生产环境中经常<strong>静默失效</strong>。与遇到缺陷时会返回 HTTP 500 的 Web 服务器不同，神经网络中的数值缺陷往往会悄无声息地输出看似合理的张量，直到运行了三天的训练任务突然崩塌为 <code>NaN</code>，或者游戏引擎中的推理工作线程在玩家设备上触发段错误（segfault）。</p>
+<p>SynOP 将<strong>消除 NULL、NaN、Inf 与非确定性</strong>视为一等类型系统不变量，从 <code>#![no_std]</code> 标量叶层一路强制贯彻到 C++20、C# 与 Java 23 绑定。</p>
 <hr />
-<h2 id="1-五层纵深防御模型">1. 五层纵深防御模型<a class="anchor" href="#1-五层纵深防御模型" aria-label="Link to section">#</a></h2>
+<h2 id="1-为什么深度学习框架会在生产环境中静默失效">1. 为什么深度学习框架会在生产环境中静默失效<a class="anchor" href="#1-为什么深度学习框架会在生产环境中静默失效" aria-label="Link to section">#</a></h2>
+<p>在介绍 SynOP 的类型系统之前，先看五种在传统框架中每周都在上演的真实失效模式：</p>
+<ol><li><strong>OOM 或空视图后的 NULL / 零字节设备指针</strong>：零长度切片（<code>shape = [0, 768]</code>）或失败的 GPU 分配返回地址 <code>0x0</code>。下游 C/CUDA 内核未经检查便直接解引用，导致驱动段错误或跨 FFI 的未定义行为。</li><li><strong>因果注意力 <code>-Inf</code> 泄漏至梯度或线性层</strong>：上三角因果掩码在 <code>softmax</code> 之前合法地使用 <code>-Inf</code>。如果带掩码的 logit 张量意外流入投影层或残差相加——或者全填充（all-padding）行中所有位置都是 <code>-Inf</code>（<code>exp(-Inf) / 0.0 = 0.0 / 0.0 = NaN</code>）——<code>NaN</code> 就会静默污染整条反向传播路径。</li><li><strong>NaN 毒化优化器动量缓冲区</strong>：单次 FP16 溢出就会产生一个 <code>NaN</code> 梯度。如果 <code>optimizer.step()</code> 在未验证有限性的情况下执行，AdamW 的一阶与二阶矩缓冲区（<code>m</code>、<code>v</code>）就会永久锁死在 <code>NaN</code>，即使后续 batch 完全干净，检查点也已彻底损毁。</li><li><strong>全局可变 RNG 状态漂移（<code>torch.manual_seed</code>）</strong>：每当<em>任意</em>子系统抽取随机数时，全局 RNG 状态都会被修改。增加一个日志探针、重排异步工作线程或跨 rank 分片，都会偏移后续所有 dropout 掩码与 token 采样结果，破坏逐比特可复现性。</li><li><strong>对 NaN 静默的排序与原地别名覆盖</strong>：标准 IEEE-754 浮点比较（<code>partial_cmp</code>）在遇到 <code>NaN</code> 时返回 <code>None</code>，静默破坏 <code>sort_by</code>、<code>argmax</code> 以及 MoE top-<span class="math">$k$</span> 专家路由。与此同时，动态图中未经检查的原地别名操作会覆写反向传播仍需读取的激活值。</li></ol>
+<hr />
+<h2 id="2-五层纵深防御模型">2. 五层纵深防御模型<a class="anchor" href="#2-五层纵深防御模型" aria-label="Link to section">#</a></h2>
+<p>SynOP 通过五层叠加防御（外加横切全栈的密钥化 PRNG 确定性），在尽可能早的边界阻断上述每一种失效模式：</p>
 <figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 320.2 650.0" width="320" height="650" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -91,12 +97,12 @@
     <rect x="62.0" y="25.0" width="196.2" height="3" rx="1.5" class="dg-bar-copper" />
     <text x="160.1" y="46.2" text-anchor="middle" class="dg-title">1. Crate 边界</text>
     <text x="160.1" y="64.8" text-anchor="middle" class="dg-sub">#![forbid(unsafe_code)]</text>
-    <text x="160.1" y="83.2" text-anchor="middle" class="dg-sub">0 生产级 .unwrap()</text>
+    <text x="160.1" y="83.2" text-anchor="middle" class="dg-sub">生产代码 0 个 .unwrap()</text>
   </g>
   <g class="dg-node">
     <rect x="24.0" y="151.5" width="272.2" height="73.5" rx="9" class="dg-box" />
     <rect x="25.0" y="152.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="160.1" y="173.8" text-anchor="middle" class="dg-title">2. 物理级 NULL 排除</text>
+    <text x="160.1" y="173.8" text-anchor="middle" class="dg-title">2. 物理 NULL 排除</text>
     <text x="160.1" y="192.2" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64)</text>
     <text x="160.1" y="210.8" text-anchor="middle" class="dg-sub">DeviceBacking::{Empty, Allocated}</text>
   </g>
@@ -123,42 +129,240 @@
     <text x="160.1" y="611.8" text-anchor="middle" class="dg-sub">仿射 VerifiedGrads&lt;&#x27;a&gt;</text>
   </g>
 </svg></figure>
+<p>每一层均按<strong>零热路径运行时开销</strong>设计：幽灵标记（phantom marker）占用 <code>0</code> 字节，领域标量为 <code>#[repr(transparent)]</code> 的 4 字节/8 字节值，数值故障锁存器则是单个 4 字节 <code>AtomicU32</code>，每个优化器步仅检查一次。</p>
 <hr />
-<h2 id="2-crate-级-unsafe-隔离与零-unwrap">2. Crate 级 <code>unsafe</code> 隔离与零 <code>.unwrap()</code><a class="anchor" href="#2-crate-级-unsafe-隔离与零-unwrap" aria-label="Link to section">#</a></h2>
-<ul><li><strong>纯 Rust 核心 crate</strong>（<code>synop-dtype</code>、<code>synop-opschema</code>、<code>synop-dist</code>、<code>synop-graph</code>、<code>synop-tensor</code>、<code>synop-autograd</code>、<code>synop-nn</code>、<code>synop-vision</code>、<code>synop-audio</code>、<code>synop-3d</code>、<code>synop-inspect</code>、<code>synop-model</code>、<code>synop-serve</code>、<code>synop-framework</code>、<code>synop-translate</code>）均在 crate 根部强制启用 <code>#![forbid(unsafe_code)]</code>。</li><li><strong><code>unsafe</code> 边界隔离</strong>：<code>unsafe</code> 严格限定在操作系统/硬件边界模块（<code>synop-hal::pal</code>、设备驱动动态加载器以及 <code>synop-ffi</code> / <code>synop-node</code> 中的 FFI ABI 入口点），并针对明确的不变量逐一审计。</li><li><strong>生产代码零 <code>.unwrap()</code></strong>：生产路径一律返回类型化错误（<code>ComputeError</code>、<code>HalError</code>、<code>InspectError</code>、<code>TranslateError</code> 等），绝不触发 panic。</li><li><strong>禁止 NaN 不安全排序</strong>：<code>clippy.toml</code> 禁用 <code>partial_cmp</code>，强制使用全序比较（<code>f32::total_cmp</code> / <code>f64::total_cmp</code>），确保 <code>NaN</code> 永远不会静默破坏排序、<code>argmax</code> 或 top-<span class="math">k</span> 路由逻辑。</li></ul>
-<hr />
-<h2 id="3-物理级-null-排除synop-hal">3. 物理级 NULL 排除（<code>synop-hal</code>）<a class="anchor" href="#3-物理级-null-排除synop-hal" aria-label="Link to section">#</a></h2>
-<p>零字节张量与未分配缓冲区是 GPU 驱动及 C FFI 边界空指针解引用的常见根源。</p>
-<p>SynOP 在 <code>synop-hal</code> 中从结构上拆分了底层存储表示：</p>
-<ul><li><code>DeviceAddr(NonZeroU64)</code>：已分配的设备指针在类型级别即保证非零。调用 <code>DeviceAddr::new(0)</code> 将返回 <code>Err(HalError::NullPointer)</code>。</li><li><code>DeviceBacking</code>：</li><li><code>DeviceBacking::Empty</code> — 零尺寸视图/张量，无法作为设备地址解引用。</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, bytes: usize, ... }</code> — 物理上严格非空的内存分配。</li><li>跨越 C99/C++20/C#/Java FFI（<code>synop-ffi</code>）时，每个不透明句柄均经过空指针检查防火墙及线程局部 <code>PanicFirewall</code>（<code>catch_unwind</code> + 错误码 + <code>synop_last_error_message()</code>），确保 Rust panic 绝不会跨越 ABI 边界展开。</li></ul>
-<hr />
-<h2 id="4-领域数值新类型synop-dtype">4. 领域数值新类型（<code>synop-dtype</code>）<a class="anchor" href="#4-领域数值新类型synop-dtype" aria-label="Link to section">#</a></h2>
-<p>超参数、概率值、损失权重与学习率在构造时即通过零开销新类型（newtype）完成一次性校验：</p>
-<div class="table-wrap"><table><thead><tr><th>类型</th><th>不变量</th><th>典型用途</th></tr></thead><tbody><tr><td><code>FiniteF32</code> / <code>FiniteF64</code></td><td><code>v.is_finite()</code>（拒绝 <code>NaN</code>、<code>+Inf</code>、<code>-Inf</code>）</td><td>损失值、奖励值、梯度裁剪阈值、温度参数</td></tr><tr><td><code>PositiveF32</code> / <code>PositiveF64</code></td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>eps</code>、学习率、方差下界、RoPE <code>theta</code></td></tr><tr><td><code>NonNegativeF32</code></td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td>权重衰减、L1/L2 范数、KL 惩罚系数</td></tr><tr><td><code>UnitIntervalF32</code></td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td>Dropout 比例、EMA 衰减率、PPO 裁剪系数 <span class="math">\epsilon</span></td></tr><tr><td><code>LogProbF32</code></td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td>RLVR（<code>GRPO</code>、<code>PPO</code>、<code>DPO</code>）中的 token 对数概率</td></tr></tbody></table></div>
-<hr />
-<h2 id="5-零字节幽灵类型状态typedtensorssynop-compute">5. 零字节幽灵类型状态：<code>TypedTensor&lt;S&gt;</code>（<code>synop-compute</code>）<a class="anchor" href="#5-零字节幽灵类型状态typedtensorssynop-compute" aria-label="Link to section">#</a></h2>
-<p>因果注意力掩码在进入 <code>softmax</code> 之前合法地包含 <span class="math">-\infty</span>（<code>-inf</code>）。若将所有张量一刀切地视为“有限值”，要么会禁止标准因果掩码，要么只能彻底关闭 NaN/Inf 检查。</p>
-<p>SynOP 通过<strong>零字节 <code>PhantomData</code> 类型状态</strong>（<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code>）解决了这一两难问题：</p>
-<ul><li><code>TypedTensor&lt;Unverified&gt;</code>：新加载或从外部导入的张量；在进入安全数学流水线之前必须先通过校验。</li><li><code>TypedTensor&lt;Finite&gt;</code>：经证明不含任何 <code>NaN</code> 和 <code>±Inf</code>。</li><li><code>TypedTensor&lt;MaskSafe&gt;</code>：经证明不含 <code>NaN</code> 和 <code>+Inf</code>，仅允许为加性注意力掩码保留 <code>-Inf</code>。</li></ul>
-<h3 id="状态转移编译期强制检查">状态转移（编译期强制检查）<a class="anchor" href="#状态转移编译期强制检查" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-text">DenseTensor / Unverified
-   ├── verify_finite() ──────────▶ TypedTensor&lt;Finite&gt;
-   └── causal_mask_f32() ────────▶ TypedTensor&lt;MaskSafe&gt;
+<h2 id="3-第一层-forbidunsafe-code审计边界零-unwrap-与-clippytoml">3. 第一层 — <code>#![forbid(unsafe_code)]</code>、审计边界、零 <code>.unwrap()</code> 与 <code>clippy.toml</code><a class="anchor" href="#3-第一层-forbidunsafe-code审计边界零-unwrap-与-clippytoml" aria-label="Link to section">#</a></h2>
+<h3 id="31-crate-根级-forbidunsafe-code-与经审计的-unsafe-边界表">3.1 Crate 根级 <code>#![forbid(unsafe_code)]</code> 与经审计的 Unsafe 边界表<a class="anchor" href="#31-crate-根级-forbidunsafe-code-与经审计的-unsafe-边界表" aria-label="Link to section">#</a></h3>
+<p>十二个纯 Rust 核心 crate 在 crate 根部强制声明 <code>#![forbid(unsafe_code)]</code>： <code>synop-dtype</code>、<code>synop-opschema</code>、<code>synop-graph</code>、<code>synop-autograd</code>、<code>synop-nn</code>、<code>synop-vision</code>、<code>synop-audio</code>、<code>synop-3d</code>、<code>synop-inspect</code>、<code>synop-model</code>、<code>synop-framework</code> 与 <code>synop-translate</code>。此外，<code>synop-compute</code> 内部的计算安全模块（<code>typed_tensor.rs</code>、<code>rng.rs</code>、<code>optim_ops.rs</code>、<code>kernels/</code> 与 <code>domains/</code>）同样强制执行 <code>#![forbid(unsafe_code)]</code>。</p>
+<p><code>unsafe</code> 被严格隔离在经过审计的硬件/操作系统/ABI 边界中：</p>
+<div class="table-wrap"><table><thead><tr><th>边界 Crate / 模块</th><th>存在 <code>unsafe</code> 的原因</th><th>经审计的不变量</th></tr></thead><tbody><tr><td><code>synop-hal::pal</code></td><td><code>dlopen</code> / <code>dlsym</code> 动态驱动加载、操作系统内存查询</td><td>符号指针空值检查；fork 纪元守卫</td></tr><tr><td><code>synop-hal::cpu</code></td><td>显式 AVX2+FMA+F16C 内联指令、Linux THP slab、MXCSR <code>DenormalGuard</code></td><td>分发前进行运行时 ISA 探测；切片边界检查</td></tr><tr><td><code>synop-hal::accel</code></td><td>CUDA Driver/NVRTC/cuBLASLt、ROCm/HIP、Metal、Vulkan、TPU PJRT C API</td><td>所有设备指针均封装于 <code>DeviceAddr</code>/<code>DeviceBacking</code> 中</td></tr><tr><td><code>synop-ffi</code></td><td>面向 C99/C++20/C#/Java/UE5/Unity 的 <code>extern &quot;C&quot;</code> 入口点</td><td>每个入口点均包裹在 <code>ffi_guard</code>（<code>PanicFirewall</code>）与 <code>NonNull</code> 校验之中</td></tr><tr><td><code>synop-node</code> / <code>src/python</code></td><td>Node-API v9（<code>napi-rs</code>）与 PyO3 FFI 绑定</td><td>受检句柄；Rust panic 转换为 JS/Python 异常</td></tr><tr><td><code>synop-dist</code> / <code>synop-io</code> / <code>synop-serve</code></td><td>运行时 <code>libnccl.so.2</code>、mmap 检查点 I/O、底层内存池原语</td><td>访问前执行边界校验与头部魔数/对齐检查</td></tr></tbody></table></div>
+<h3 id="32-生产代码零-unwrap-与工作区-clippytoml-禁用-partial-cmp">3.2 生产代码零 <code>.unwrap()</code> 与工作区 <code>clippy.toml</code> 禁用 <code>partial_cmp</code><a class="anchor" href="#32-生产代码零-unwrap-与工作区-clippytoml-禁用-partial-cmp" aria-label="Link to section">#</a></h3>
+<p>生产代码路径绝不调用 <code>.unwrap()</code> 或 <code>.expect()</code>，而是返回强类型错误（<code>ComputeError</code>、<code>HalError</code>、<code>NonFiniteError</code>、<code>DomainScalarError</code>、<code>InspectError</code>、<code>TranslateError</code>）。</p>
+<p>此外，仓库根目录的 <code>clippy.toml</code> 在整个工作区范围内禁用 <code>core::cmp::PartialOrd::partial_cmp</code>：</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">toml</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-toml"># clippy.toml
+disallowed-methods = [
+    { path = &quot;core::cmp::PartialOrd::partial_cmp&quot;, reason = &quot;Use FiniteF32/FiniteF64::cmp or validate finiteness + f32/f64::total_cmp to prevent silent NaN ordering corruption&quot; },
+]</code></pre></div>
+<p><strong>错误示范 — 被 Clippy 拒绝（若出现 <code>NaN</code> 会静默破坏 top-<span class="math">$k$</span> 路由）：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">// FAILS clippy (`disallowed_methods`): partial_cmp returns None on NaN,
+// turning unwrap_or(Ordering::Equal) into arbitrary order corruption!
+scores.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));</code></pre></div>
+<p><strong>正确示范 — 通过编译并保证健全的全序比较：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_dtype::FiniteF32;
 
-TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
-   └── apply_additive_mask() ────▶ TypedTensor&lt;MaskSafe&gt;
-           └── softmax_mask_safe() ──▶ TypedTensor&lt;Finite&gt;   (purifies -inf -&gt; 0.0!)</code></pre></div>
-<p>这一严格的类型状态不仅在 Rust（<code>synop_compute::TypedTensor&lt;S&gt;</code>）中生效，还完整延续到了 <strong>C++20</strong>（<code>synop::TypedTensor&lt;synop::FiniteState&gt;</code> / <code>MaskSafeState</code> / <code>UnverifiedState</code>，零运行时开销）和 <strong>C#</strong>（<code>TypedTensor&lt;FiniteState&gt;</code>）。</p>
+// Option A: Validate once into FiniteF32, which implements Ord + Eq + Hash soundly.
+let mut finite_scores: Vec&lt;FiniteF32&gt; = raw
+    .iter()
+    .map(|&amp;v| FiniteF32::try_new(v))
+    .collect::&lt;Result&lt;_, _&gt;&gt;()?;
+finite_scores.sort_by(|a, b| b.cmp(a));
+
+// Option B: After validating finiteness with validate_slice_f32(&amp;scores)?, use f32::total_cmp.
+scores.sort_by(|a, b| b.total_cmp(a));</code></pre></div>
 <hr />
-<h2 id="6-零额外遍历数值锁存器与仿射-verifiedgradsa">6. 零额外遍历数值锁存器与仿射 <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#6-零额外遍历数值锁存器与仿射-verifiedgradsa" aria-label="Link to section">#</a></h2>
-<p>在大型模型上单独启动内核逐一扫描梯度张量会严重浪费显存带宽。SynOP 采用两段式零额外遍历设计：</p>
-<ol><li><strong>4 字节无锁 <code>DeviceNumericStatus</code> 锁存器</strong>：计算内核与反向传播算子在同一次内存写入遍历中，原子性地置位标志位（<code>HAS_NAN</code>、<code>HAS_INF</code>、<code>HAS_SUBNORMAL</code>）。</li><li><strong>仿射（Affine）<code>VerifiedGrads&lt;&#x27;a&gt;</code> 凭证</strong>：</li><li><code>verify_grads(...)</code> 检查锁存器或梯度缓冲区，仅当全部梯度均为有限值时，才生成一次性 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 能力凭证。</li><li><code>Optimizer::step_verified(&amp;mut self, verified: VerifiedGrads&lt;&#x27;_&gt;)</code> 按值<strong>消耗</strong>该凭证，从而在编译期保证优化器更新步骤绝不可能将损坏的 <code>NaN</code>/<code>Inf</code> 梯度写入模型参数。</li></ol>
+<h2 id="4-第二层-物理-null-排除synop-hal与-ffi-panicfirewallsynop-ffi">4. 第二层 — 物理 NULL 排除（<code>synop-hal</code>）与 FFI <code>PanicFirewall</code>（<code>synop-ffi</code>）<a class="anchor" href="#4-第二层-物理-null-排除synop-hal与-ffi-panicfirewallsynop-ffi" aria-label="Link to section">#</a></h2>
+<h3 id="41-deviceaddrnonzerou64-与-devicebackingempty-allocated">4.1 <code>DeviceAddr(NonZeroU64)</code> 与 <code>DeviceBacking::{Empty, Allocated}</code><a class="anchor" href="#41-deviceaddrnonzerou64-与-devicebackingempty-allocated" aria-label="Link to section">#</a></h3>
+<p>在 <code>synop-hal::core::types</code> 中，设备指针永远不可能静默等于 <code>0</code>：</p>
+<ul><li><code>DeviceAddr(core::num::NonZeroU64)</code>：<code>#[repr(transparent)]</code>，占 8 字节。<code>DeviceAddr::new(0)</code> 返回 <code>None</code>；<code>checked_add(offset)</code> 拒绝 <code>u64</code> 回绕溢出。</li><li><code>DeviceBacking</code>：从结构上将零字节视图与有效分配分离：</li><li><code>DeviceBacking::Empty</code> —— 零字节张量，<strong>完全不携带地址字段</strong>。</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, len: NonZeroUsize }</code> —— 物理非空指针与保证非零的字节长度成对绑定。</li><li><code>DeviceBacking::from_raw(raw_ptr, byte_len, op)</code> 在 <code>byte_len == 0</code> 时返回 <code>Ok(DeviceBacking::Empty)</code>，在二者均非零时返回 <code>Ok(DeviceBacking::Allocated { .. })</code>，而在 <code>byte_len &gt; 0 &amp;&amp; raw_ptr == 0</code> 时直接返回 <strong><code>Err(HalError::NullPointer { op })</code></strong>。</li></ul>
+<p><strong>错误示范 — 裸指针 + 长度允许非空缓冲区触发 NULL 解引用：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">fn launch_kernel(raw_ptr: u64, byte_len: usize) {
+    // Nothing prevents raw_ptr == 0 while byte_len == 4096!
+    cuda_launch_raw(raw_ptr, byte_len); // Segfault or silent driver corruption
+}</code></pre></div>
+<p><strong>正确示范 — 从结构上杜绝向内核启动传入 NULL：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_hal::{DeviceBacking, HalResult};
+
+fn prepare_kernel_arg(raw_ptr: u64, byte_len: usize) -&gt; HalResult&lt;()&gt; {
+    // Rejects (raw_ptr == 0, byte_len &gt; 0) immediately with Err(HalError::NullPointer).
+    let backing = DeviceBacking::from_raw(raw_ptr, byte_len, &quot;prepare_kernel_arg&quot;)?;
+
+    // Must explicitly handle Empty vs Allocated; require_allocated() returns (DeviceAddr, NonZeroUsize).
+    let (addr, len) = backing.require_allocated(&quot;prepare_kernel_arg&quot;)?;
+    let non_zero_ptr: u64 = addr.get(); // Type-guaranteed != 0
+    let non_zero_len: usize = len.get();
+    let _ = (non_zero_ptr, non_zero_len);
+    Ok(())
+}</code></pre></div>
+<h3 id="42-ffi-panicfirewall-与-1032-字节-dlclose-安全-tls-errorslot">4.2 FFI <code>PanicFirewall</code> 与 1032 字节 <code>dlclose</code> 安全 TLS <code>ErrorSlot</code><a class="anchor" href="#42-ffi-panicfirewall-与-1032-字节-dlclose-安全-tls-errorslot" aria-label="Link to section">#</a></h3>
+<p>让 Rust panic 跨越 <code>extern &quot;C&quot;</code> 栈展开会立即导致未定义行为（UB）。更棘手的是，在动态加载的 <code>.so</code>/<code>.dll</code> 的 <code>thread_local!</code> 中存放堆分配的 <code>String</code>，当 Unity、UE5 或 JVM 通过 <code>dlclose</code> / <code>FreeLibrary</code> 卸载库而 TLS 析构器仍处于注册状态时，极易引发进程崩溃。</p>
+<p><code>synop-ffi</code> 在 <code>crates/synop-ffi/src/firewall.rs</code> 中同时解决了这两个问题：</p>
+<ol><li><strong><code>ffi_guard</code></strong>：每个 <code>extern &quot;C&quot;</code> 入口点都在 <code>std::panic::catch_unwind(AssertUnwindSafe(f))</code> 中执行，将 <code>Ok(())</code> 映射为 <code>SYNOP_OK (0)</code>，将强类型错误映射为定宽 <code>SynopStatus</code> 状态码（<code>SYNOP_ERR_NULL_POINTER = 1</code>、<code>SYNOP_ERR_INVALID_ARG = 2</code>、<code>SYNOP_ERR_NON_FINITE = 3</code>、<code>SYNOP_ERR_OUT_OF_DOMAIN = 4</code>、<code>SYNOP_ERR_COMPUTE = 5</code>、<code>SYNOP_ERR_RL = 6</code>），并将任何未捕获的 panic 映射为 <code>SYNOP_ERR_PANIC (255)</code>。</li><li><strong>1032 字节 <code>Copy</code>（<code>!needs_drop</code>）TLS <code>ErrorSlot</code></strong>： ``<code>rust #[repr(C)] #[derive(Clone, Copy)] pub struct ErrorSlot { pub code: SynopStatus, // 4 bytes pub len: u32,          // 4 bytes pub msg: [u8; 1024],   // 1024 bytes (NUL-terminated UTF-8) } // Compile-time proof: size_of::&lt;ErrorSlot&gt;() == 1032 &amp;&amp; !needs_drop::&lt;ErrorSlot&gt;() </code>`<code> 由于 </code>ErrorSlot<code> 零堆分配且满足 </code>!needs_drop<code>，它**无需任何 TLS 析构器**，因此对 </code>dlclose<code>/</code>FreeLibrary` 完全安全。</li><li><strong>诊断 C99 API</strong>：调用方可通过 <code>synop_last_error_code()</code>、<code>synop_last_error_utf8(&amp;out_len)</code> 与 <code>synop_clear_last_error()</code> 检查当前线程的错误信息（在 C++20 中封装为 <code>synop::last_error_code()</code>，在 C# 中为 <code>SynopSafety.LastErrorCode()</code>，在 Java 23 中为 <code>SynopRuntime.lastErrorCode()</code>）。</li></ol>
 <hr />
-<h2 id="7-确定性带密钥伪随机数生成器philoxrng">7. 确定性带密钥伪随机数生成器（<code>PhiloxRng</code>）<a class="anchor" href="#7-确定性带密钥伪随机数生成器philoxrng" aria-label="Link to section">#</a></h2>
-<p>全局可变 RNG 状态会破坏多卡、多线程以及跨框架运行的可复现性。</p>
-<ul><li><code>synop-dtype::PhiloxRng</code> 实现了基于计数器的 <strong>Philox-4x32-10</strong> 算法，并提供显式域隔离（<code>RngDomain::WEIGHT_INIT</code>、<code>RngDomain::DROPOUT</code>、<code>RngDomain::SAMPLING</code>、<code>RngDomain::EXPLORATION</code>）。</li><li>当 <code>synop-translate</code> 导入使用了有状态 <code>torch.randn(...)</code> 的 PyTorch 模型时，<code>DialectVerifier</code>（规范模式）与 <code>SourceRewriter</code>（混合重写模式）都会自动将其提升为显式带密钥的 <code>PhiloxRng</code> / <code>jax.random.split</code> 随机流。</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. 快速开始与构建矩阵</a><a href="03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域 &rarr;</a></nav>
+<h2 id="5-第三层-领域标量新类型synop-dtype">5. 第三层 — 领域标量新类型（<code>synop-dtype</code>）<a class="anchor" href="#5-第三层-领域标量新类型synop-dtype" aria-label="Link to section">#</a></h2>
+<p>传递裸 <code>f32</code> 超参数会招致除零错误（<code>eps = 0.0</code>）、负温度参数、越界 dropout 概率（<code>p = 1.5</code>）以及被破坏的正对数概率（<code>log_p = +0.2</code>，意味着 <span class="math">$p &gt; 1$</span>）。</p>
+<p><code>synop-dtype::finite</code> 定义了六种零开销 <code>#[repr(transparent)]</code> 新类型，在构造时通过 <code>try_new(...)</code> 一次性完成校验：</p>
+<div class="table-wrap"><table><thead><tr><th>新类型</th><th>大小</th><th>不变量</th><th>辅助常量 / 方法</th><th>防止的缺陷类别</th></tr></thead><tbody><tr><td><code>FiniteF32</code></td><td>4B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code>（<code>-0.0</code> → <code>+0.0</code>）</td><td><code>ZERO</code>、<code>ONE</code>、<code>checked_add/sub/mul/div</code>、<code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>奖励、损失、裁剪值中的静默 <code>NaN</code>/<code>Inf</code>；<code>-0.0</code> 哈希不一致</td></tr><tr><td><code>FiniteF64</code></td><td>8B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code>（<code>-0.0</code> → <code>+0.0</code>）</td><td><code>ZERO</code>、<code>ONE</code>、<code>checked_add/sub/mul/div</code>、<code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>高精度损失/优势值/指标污染</td></tr><tr><td><code>PositiveF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>EPS_1E5</code>、<code>EPS_1E8</code>、<code>ONE</code>、<code>as_finite()</code></td><td>RMSNorm/Adam <code>eps</code>、采样 <code>temperature</code>、<code>max_norm</code> 中的除零错误</td></tr><tr><td><code>NonNegativeF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td><code>ZERO</code>、<code>ONE</code>、<code>as_finite()</code></td><td>负学习率、负权重衰减或负 KL 惩罚权重</td></tr><tr><td><code>UnitIntervalF32</code></td><td>4B</td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td><code>ZERO</code>、<code>ONE</code>、<code>complement()</code>（<code>1.0 - v</code>）</td><td>非法 dropout <code>p</code>、Adam <code>beta1</code>/<code>beta2</code>、<code>top_p</code>、GAE <code>lambda</code></td></tr><tr><td><code>LogProbF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td><code>ZERO</code>、<code>as_finite()</code></td><td>正对数概率（<code>p &gt; 1</code>）或 <code>-Inf</code> 导致 GRPO/PPO/DPO 重要性比率崩溃</td></tr></tbody></table></div>
+<p><strong>错误示范 — 裸 <code>f32</code> 允许 <code>eps = 0.0</code> 或正对数概率直接流入数学内核：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">// Nothing stops a caller from passing eps = 0.0 or log_prob = +0.5!
+let bad_eps = 0.0_f32;
+let bad_logp = 0.5_f32; // mathematically impossible: exp(0.5) = 1.65 &gt; 1.0</code></pre></div>
+<p><strong>正确示范 — 在边界强制执行领域不变量，下游零运行时开销：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_dtype::{DomainScalarError, LogProbF32, PositiveF32, UnitIntervalF32};
+
+fn configure_rl_step(eps: f32, dropout: f32, token_lp: f32) -&gt; Result&lt;(), DomainScalarError&gt; {
+    let eps = PositiveF32::try_new(eps)?;           // rejects 0.0, -1e-5, NaN, +Inf
+    let drop_p = UnitIntervalF32::try_new(dropout)?; // rejects &lt; 0.0 or &gt; 1.0
+    let keep_p = drop_p.complement();                // guaranteed still in [0.0, 1.0]
+    let logp = LogProbF32::try_new(token_lp)?;       // rejects &gt; 0.0, -Inf, NaN
+
+    let _ = (eps.get(), keep_p.get(), logp.get());
+    Ok(())
+}</code></pre></div>
+<p>这六种类型在 C++20（<code>synop/safety.hpp</code>）、C#（<code>SynOP.Safety</code>）和 Java 23（<code>rs.synop.safety.DomainScalars</code>）中均有精确的 4B/8B 镜像类型。</p>
+<hr />
+<h2 id="6-第四层-零字节幽灵类型状态typedtensorssynop-compute">6. 第四层 — 零字节幽灵类型状态：<code>TypedTensor&lt;S&gt;</code>（<code>synop-compute</code>）<a class="anchor" href="#6-第四层-零字节幽灵类型状态typedtensorssynop-compute" aria-label="Link to section">#</a></h2>
+<p>简单粗暴的“处处禁止无穷大”规则会破坏标准 Transformer 注意力机制，因为因果掩码刻意在未来位置上叠加 <code>-Inf</code>，从而在 <code>softmax</code> 内部令 <code>exp(-Inf) == 0.0</code>。</p>
+<p>SynOP 在 <code>crates/synop-compute/src/typed_tensor.rs</code> 中通过封闭的、<strong>0 字节 <code>PhantomData</code> 类型状态</strong>优雅地解决了这一矛盾：</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">#[repr(transparent)]
+pub struct TypedTensor&lt;M: NumericState = Finite&gt; {
+    inner: DenseTensor,
+    _marker: PhantomData&lt;M&gt;,
+}
+// Enforced at compile time via `const _`:
+// size_of::&lt;TypedTensor&lt;Finite&gt;&gt;()     == size_of::&lt;DenseTensor&gt;()
+// size_of::&lt;TypedTensor&lt;MaskSafe&gt;&gt;()   == size_of::&lt;DenseTensor&gt;()
+// size_of::&lt;TypedTensor&lt;Unverified&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code></pre></div>
+<h3 id="61-精确状态转换表">6.1 精确状态转换表<a class="anchor" href="#61-精确状态转换表" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>源状态</th><th>操作</th><th>目标状态</th><th>所证明的不变量 / 语义</th></tr></thead><tbody><tr><td><code>DenseTensor</code></td><td><code>TypedTensor::&lt;Unverified&gt;::from_raw(t)</code></td><td><code>TypedTensor&lt;Unverified&gt;</code></td><td>封装未经校验的 FFI/磁盘输入（零拷贝）</td></tr><tr><td><code>TypedTensor&lt;Unverified&gt;</code></td><td><code>.verify_finite(&amp;ctx, op)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td>拒绝 <code>NaN</code>、<code>+Inf</code> 与 <code>-Inf</code></td></tr><tr><td><code>TypedTensor&lt;Unverified&gt;</code></td><td><code>.verify_mask_safe(&amp;ctx, op)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>拒绝 <code>NaN</code> 与 <code>+Inf</code>；允许 <code>-Inf</code></td></tr><tr><td><code>TypedTensor&lt;Finite&gt;</code></td><td><code>.into_mask_safe()</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>零成本状态放宽（<code>Finite ⊂ MaskSafe</code>）</td></tr><tr><td><code>TypedTensor&lt;Finite&gt;</code> + <code>Finite</code></td><td><code>add_finite(&amp;ctx, &amp;a, &amp;b)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td>拒绝溢出至 <code>±Inf</code></td></tr><tr><td>—</td><td><code>TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(&amp;ctx, seq)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>上三角 <code>0.0</code> / <code>-Inf</code> 掩码</td></tr><tr><td><code>Finite</code> + <code>MaskSafe</code></td><td><code>apply_additive_mask(&amp;ctx, &amp;scores, &amp;mask)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>叠加因果/填充掩码；拒绝 <code>NaN</code> / <code>+Inf</code></td></tr><tr><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td><code>softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td><strong>净化</strong> <code>-Inf -&gt; 0.0</code>（即使全 <code>-Inf</code> 行也变为 <code>0.0</code>，绝不产生 <code>NaN</code>）</td></tr><tr><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td><code>log_softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>保持被掩码的 <code>-Inf</code> 条目为 <code>-Inf</code>；拒绝 <code>NaN</code> / <code>+Inf</code></td></tr></tbody></table></div>
+<h3 id="62-rust-演练错误示范编译报错vs-正确示范编译通过">6.2 Rust 演练：错误示范（编译报错）vs 正确示范（编译通过）<a class="anchor" href="#62-rust-演练错误示范编译报错vs-正确示范编译通过" aria-label="Link to section">#</a></h3>
+<p><strong>错误示范 — 无法编译（<code>MaskSafe</code> 或 <code>Unverified</code> 不可能混入 <code>add_finite</code>）：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_compute::{add_finite, apply_additive_mask, ComputeContext, Finite, MaskSafe, TypedTensor};
+
+fn broken_attention(ctx: &amp;ComputeContext) {
+    let scores = TypedTensor::&lt;Finite&gt;::from_f32_slice(ctx, &amp;[2, 2], &amp;[1.0, 2.0, 0.5, 1.5]).unwrap();
+    let mask = TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(ctx, 2).unwrap();
+    let masked: TypedTensor&lt;MaskSafe&gt; = apply_additive_mask(ctx, &amp;scores, &amp;mask).unwrap();
+
+    // COMPILE ERROR [E0308]: expected `&amp;TypedTensor&lt;Finite&gt;`, found `&amp;TypedTensor&lt;MaskSafe&gt;`!
+    // The compiler physically blocks `-Inf` masked logits from entering a finite residual add.
+    let _leaked = add_finite(ctx, &amp;masked, &amp;scores);
+}</code></pre></div>
+<p><strong>正确示范 — 先经由 <code>softmax_mask_safe</code> 将 <code>MaskSafe</code> 净化为 <code>Finite</code>：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_compute::{
+    add_finite, apply_additive_mask, softmax_mask_safe, ComputeContext, ComputeResult, Finite,
+    MaskSafe, TypedTensor,
+};
+
+fn safe_attention(ctx: &amp;ComputeContext) -&gt; ComputeResult&lt;TypedTensor&lt;Finite&gt;&gt; {
+    let scores = TypedTensor::&lt;Finite&gt;::from_f32_slice(ctx, &amp;[2, 2], &amp;[1.0, 2.0, 0.5, 1.5])?;
+    let mask = TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(ctx, 2)?;
+    let masked: TypedTensor&lt;MaskSafe&gt; = apply_additive_mask(ctx, &amp;scores, &amp;mask)?;
+
+    // Purifying transition: MaskSafe -&gt; Finite (`-Inf` becomes exact `0.0`).
+    let probs: TypedTensor&lt;Finite&gt; = softmax_mask_safe(ctx, &amp;masked)?;
+    let residual = TypedTensor::&lt;Finite&gt;::zeros_f32(ctx, &amp;[2, 2])?;
+
+    // Compiles cleanly because `probs` is proven `Finite`!
+    add_finite(ctx, &amp;probs, &amp;residual)
+}</code></pre></div>
+<h3 id="63-c20-演练cppincludesynoptensorhppc20-requires">6.3 C++20 演练（<code>cpp/include/synop/tensor.hpp</code>，C++20 <code>requires</code>）<a class="anchor" href="#63-c20-演练cppincludesynoptensorhppc20-requires" aria-label="Link to section">#</a></h3>
+<p>C++20 通过 8 字节 <code>static_assert(sizeof(TypedTensor&lt;State&gt;) == sizeof(void*))</code> 与 C++20 概念约束（<code>requires std::is_same_v&lt;State, ...&gt;</code>）强制执行完全相同的类型状态：</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+
+void cpp_typestate_demo() {
+    const int64_t dims[2] = {2, 2};
+    const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
+
+    auto fin  = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(scores, dims);
+    auto mask = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(2);
+    if (!fin || !mask) return;
+
+    auto masked = fin.value().apply_additive_mask(mask.value()); // TypedTensor&lt;MaskSafeState&gt;
+    if (!masked) return;
+
+    // BAD — COMPILE ERROR: `add_finite` requires `std::is_same_v&lt;State, FiniteState&gt;`!
+    // auto bad = masked.value().add_finite(fin.value());
+
+    // GOOD — `softmax_mask_safe()` requires `MaskSafeState` and returns `TypedTensor&lt;FiniteState&gt;`.
+    auto probs = masked.value().softmax_mask_safe();
+    if (probs) {
+        auto combined = probs.value().add_finite(fin.value()); // Compiles cleanly!
+        (void)combined;
+    }
+}</code></pre></div>
+<p>C# 通过 <code>TypedTensor&lt;FiniteState&gt;</code>、<code>TypedTensor&lt;MaskSafeState&gt;</code>、<code>TypedTensor&lt;UnverifiedState&gt;</code> 以及 <code>TypedTensorOps</code> 中的扩展方法（<code>AddFinite</code>、<code>ApplyAdditiveMask</code>、<code>SoftmaxMaskSafe</code>、<code>LogSoftmaxMaskSafe</code>）精确镜像了这一编译期 API。</p>
+<hr />
+<h2 id="7-第五层-无锁-4-字节-devicenumericstatus-锁存器与仿射-verifiedgradsa">7. 第五层 — 无锁 4 字节 <code>DeviceNumericStatus</code> 锁存器与仿射 <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#7-第五层-无锁-4-字节-devicenumericstatus-锁存器与仿射-verifiedgradsa" aria-label="Link to section">#</a></h2>
+<h3 id="71-为什么单独的-nan-检查内核会损耗显存带宽">7.1 为什么单独的 NaN 检查内核会损耗显存带宽<a class="anchor" href="#71-为什么单独的-nan-检查内核会损耗显存带宽" aria-label="Link to section">#</a></h3>
+<p>在 7B–70B 参数模型上，若在每个算子之后都启动一次独立的 <code>is_finite</code> 归约内核，HBM 带宽流量将直接翻倍，并引发频繁的 CPU–GPU 同步停顿。SynOP 使用一个 <strong>4 字节无锁锁存器</strong>（<code>synop_compute::DeviceNumericStatus</code>，CPU 上为单个 <code>AtomicU32</code>，GPU 上为 4 字节 <code>atomicOr</code> 标志）彻底消除了这两种开销：</p>
+<div class="table-wrap"><table><thead><tr><th>位段</th><th>掩码</th><th>常量</th><th>含义</th></tr></thead><tbody><tr><td>Bit 31</td><td><code>0x8000_0000</code></td><td><code>FLAG_NAN</code></td><td>自上次清零以来至少观测到一个 <code>NaN</code></td></tr><tr><td>Bit 30</td><td><code>0x4000_0000</code></td><td><code>FLAG_POS_INF</code></td><td>自上次清零以来至少观测到一个 <code>+Inf</code></td></tr><tr><td>Bit 29</td><td><code>0x2000_0000</code></td><td><code>FLAG_NEG_INF</code></td><td>自上次清零以来至少观测到一个 <code>-Inf</code></td></tr><tr><td>Bits 0..=28</td><td><code>0x1FFF_FFFF</code></td><td><code>OP_TAG_MASK</code></td><td>首个触发故障的 <code>op_tag</code> / <code>OpCode</code>（后续故障不会覆盖）</td></tr></tbody></table></div>
+<p>计算内核仅通过一次 relaxed 原子写操作锁存故障（零主机/设备同步）。在优化器步边界处，<code>ctx.numeric_status().check_and_clear()</code> 以单次原子操作读取并清零全部 32 位。</p>
+<h3 id="72-单次消费的仿射-verifiedgradsa-与-optimizerstep-verified">7.2 单次消费的仿射 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 与 <code>Optimizer::step_verified</code><a class="anchor" href="#72-单次消费的仿射-verifiedgradsa-与-optimizerstep-verified" aria-label="Link to section">#</a></h3>
+<p>在 <code>crates/synop-autograd/src/optim.rs</code> 中，<code>VerifiedGrads&lt;&#x27;a&gt;</code> 是一个字段私有的<strong>不可 <code>Copy</code>、不可 <code>Clone</code> 仿射能力令牌</strong>：</p>
+<ul><li>它只能通过 <code>VerifiedGrads::verify(ctx, &amp;grads)</code>、<code>VerifiedGrads::clip_and_verify(ctx, &amp;mut grads, max_norm)</code>（在<strong>单次融合内存遍历</strong>中同时完成全局 L2 范数裁剪与有限性校验）或 <code>GradScaler::try_unscale_and_verify(ctx, &amp;mut grads)</code> 构造。</li><li>由于其借用了 <code>&amp;&#x27;a [DenseTensor]</code>，Rust 借用检查器会在校验与优化器步之间禁止对梯度进行任何修改。</li><li><code>Optimizer::step_verified(&amp;mut self, params, grads: VerifiedGrads&lt;&#x27;_&gt;)</code> 按值<strong>消费 <code>VerifiedGrads</code></strong>，使得未校验的权重更新与意外的双重步进在编译期均无法通过。</li></ul>
+<p><strong>错误示范 — 无法编译（不能伪造令牌，也不能重复步进）：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">// 1. COMPILE ERROR: private fields prevent constructing VerifiedGrads directly!
+// let forged = VerifiedGrads { grads: &amp;grads, total_norm: FiniteF32::ONE };
+
+// 2. COMPILE ERROR [E0382]: use of moved value `verified` (prevents accidental double-step)!
+let verified = VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, PositiveF32::ONE)?;
+opt.step_verified(&amp;mut params, verified)?;
+opt.step_verified(&amp;mut params, verified)?; // &lt;-- rejected by Rust borrow checker!</code></pre></div>
+<p><strong>正确示范 — 事务性 AMP 步进 + 结合 <code>GradScaler</code> 与 <code>synop-inspect</code> 的无损 NaN 恢复：</strong></p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_autograd::{GradScaler, Optimizer};
+use synop_compute::{ComputeContext, ComputeResult, DenseTensor};
+use synop_inspect::NormChecker;
+
+fn train_step_amp&lt;O: Optimizer&gt;(
+    ctx: &amp;ComputeContext,
+    scaler: &amp;mut GradScaler,
+    opt: &amp;mut O,
+    params: &amp;mut [&amp;mut DenseTensor],
+    grads: &amp;mut [DenseTensor],
+    step: usize,
+) -&gt; ComputeResult&lt;bool&gt; {
+    // Unscales by 1/scale, checks DeviceNumericStatus + gradient finiteness.
+    // On NaN/Inf: backs off `scaler.scale`, clears latch, increments `skipped_steps`, returns Ok(None).
+    match scaler.try_unscale_and_verify(ctx, grads)? {
+        Some(verified) =&gt; {
+            // Consumes the affine VerifiedGrads token; weights only mutate when 100% proven finite.
+            opt.step_verified(params, verified)?;
+            Ok(true)
+        }
+        None =&gt; {
+            // Clean recovery: weights and optimizer moments were NEVER touched.
+            let checker = NormChecker::default();
+            for (idx, g) in grads.iter().enumerate() {
+                if let Ok(slice) = g.as_host_f32() {
+                    let m = checker.compute_tensor_norms(slice, None);
+                    if m.nan_count &gt; 0 || m.pos_inf_count &gt; 0 || m.neg_inf_count &gt; 0 {
+                        eprintln!(
+                            &quot;[step {step}] skipped update: grad[{idx}] had {} NaN, {} +Inf, {} -Inf; new loss scale={}&quot;,
+                            m.nan_count, m.pos_inf_count, m.neg_inf_count, scaler.scale
+                        );
+                    }
+                }
+            }
+            Ok(false)
+        }
+    }
+}</code></pre></div>
+<p>（对于 Layer 2 的 <code>synop_tensor::Tensor</code> 句柄，<code>synop_inspect::scan_non_finite(ctx, &amp;tensor)</code> 也提供了直接的只读 <code>(nan_count, inf_count)</code> 扫描接口。）</p>
+<hr />
+<h2 id="8-确定性密钥化-prngphiloxrng-rngdomain">8. 确定性密钥化 PRNG（<code>PhiloxRng</code> + <code>RngDomain</code>）<a class="anchor" href="#8-确定性密钥化-prngphiloxrng-rngdomain" aria-label="Link to section">#</a></h2>
+<p>全局可变 RNG（<code>torch.manual_seed</code>）会将本应相互独立的子系统强耦合在一起：修改 dropout 比例或添加一次随机探针日志，就会悄然改变下游的权重初始化与数据洗牌顺序。</p>
+<p><code>synop-dtype::rng</code> 实现了基于计数器的 <strong>Philox-4x32-10</strong>（<code>Philox4x32</code>、<code>PhiloxKey</code>、<code>PhiloxRng</code>），提供四项数学保障：</p>
+<ol><li><strong>显式 <code>RngDomain</code> 隔离</strong>：将不同的 64 位域标签折叠进 10 轮 Philox 混合（<code>PhiloxKey::from_seed_domain</code>），即使使用相同的用户种子，各子系统之间也绝无密钥流碰撞： <code>WEIGHT_INIT</code>、<code>DROPOUT</code>、<code>DIFFUSION_INIT</code>、<code>DIFFUSION_STEP</code>、<code>DIFFUSION_TIMESTEP</code>、<code>DLM_CORRUPT</code>、<code>DLM_SAMPLE</code>、<code>DLM_REMASK</code>、<code>TOKEN_SAMPLE</code>、<code>SPEC_VERIFY</code>、<code>DATA_SHUFFLE</code>、<code>SKETCH_LINALG</code> 与 <code>TELEMETRY</code>。</li><li><strong>密码学级子流派生（<code>fork</code>）</strong>：<code>rng.fork(rank_id)</code> 或 <code>rng.fork(layer_idx)</code> 可在任意数量的 GPU 或线程间确定性地派生彼此不相关的随机流。</li><li><strong>零取模偏差</strong>：<code>next_bounded_u32</code> / <code>next_bounded_u64</code> 与 <code>shuffle</code> 采用 Lemire 精确高位乘法拒绝采样法。</li><li><strong>杜绝 <code>ln(0)</code> 崩溃与完整 53 位精度</strong>：<code>next_open01_f64()</code> 严格映射到开区间 <code>(0.0, 1.0)</code>（对 Box-Muller 高斯采样与 Gumbel-Max <code>-ln(-ln(u))</code> 完全安全），避免超大词表上的 24 位分类量化偏差。</li></ol>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_dtype::{PhiloxRng, RngDomain};
+
+let mut init_rng = PhiloxRng::from_seed(2026, RngDomain::WEIGHT_INIT);
+let mut drop_rng = PhiloxRng::from_seed(2026, RngDomain::DROPOUT);
+
+// Independent per-layer child stream: unaffected by how many draws happen in other layers.
+let mut layer3_drop = drop_rng.fork(3);
+let u = layer3_drop.next_open01_f64(); // strictly in (0.0, 1.0)
+let mut indices = [0usize, 1, 2, 3, 4];
+init_rng.shuffle(&amp;mut indices);       // unbiased Fisher-Yates shuffle
+let _ = (u, indices);</code></pre></div>
+<p>当 <code>synop-translate</code> 导入包含有状态 <code>torch.randn(...)</code> 调用的 PyTorch 模型时，<code>DialectVerifier</code>（规范模式）与 <code>SourceRewriter</code>（混合重写模式）都会自动将这些调用提升为显式密钥化的 <code>PhiloxRng</code> / <code>jax.random.split</code> 随机流。</p>
+<hr />
+<h2 id="9-安全不变量速查表">9. 安全不变量速查表<a class="anchor" href="#9-安全不变量速查表" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>层级</th><th>机制</th><th>强制时机</th><th>热路径开销</th><th>主责 Crate</th></tr></thead><tbody><tr><td><strong>L1</strong></td><td><code>#![forbid(unsafe_code)]</code>、零 <code>.unwrap()</code>、<code>clippy.toml</code> 禁用 <code>partial_cmp</code></td><td>编译期</td><td><code>0</code></td><td>全部 12 个纯 Rust 核心 crate</td></tr><tr><td><strong>L2</strong></td><td><code>DeviceAddr(NonZeroU64)</code> + <code>DeviceBacking::{Empty, Allocated}</code></td><td>编译期 + 边界</td><td><code>0</code> 额外字节（<code>NonZero</code> niche 优化）</td><td><code>synop-hal</code></td></tr><tr><td><strong>L2 (FFI)</strong></td><td><code>PanicFirewall</code>（<code>ffi_guard</code>）+ 1032B <code>Copy</code> TLS <code>ErrorSlot</code></td><td>运行时边界</td><td>每次 FFI 调用清零 1 个 TLS 槽</td><td><code>synop-ffi</code></td></tr><tr><td><strong>L3</strong></td><td><code>FiniteF32</code>、<code>FiniteF64</code>、<code>PositiveF32</code>、<code>NonNegativeF32</code>、<code>UnitIntervalF32</code>、<code>LogProbF32</code></td><td>构造期 + 编译期</td><td><code>0</code>（<code>#[repr(transparent)]</code>，4B/8B）</td><td><code>synop-dtype</code></td></tr><tr><td><strong>L4</strong></td><td>`TypedTensor&lt;Unverified \</td><td>Finite \</td><td>MaskSafe&gt;<code>（</code>PhantomData`）</td><td>编译期 + 入口</td><td><code>0</code> 字节（<code>size_of == DenseTensor</code>）</td><td><code>synop-compute</code>、<code>cpp</code>、<code>csharp</code>、<code>jvm</code></td></tr><tr><td><strong>L5</strong></td><td>4B <code>DeviceNumericStatus</code> + 仿射 <code>VerifiedGrads&lt;&#x27;a&gt;</code> + <code>step_verified</code></td><td>单次融合遍历 + 编译期</td><td><code>0</code> 次额外内存遍历</td><td><code>synop-compute</code>、<code>synop-autograd</code></td></tr><tr><td><strong>PRNG</strong></td><td><code>PhiloxRng</code> + <code>RngDomain</code> + <code>fork()</code> + Lemire 拒绝采样</td><td>构造期 + 显式密钥</td><td>4 字块缓存（轮数减少 4×）</td><td><code>synop-dtype</code></td></tr></tbody></table></div>
+<hr />
+<h2 id="10-常见问题与故障排查">10. 常见问题与故障排查<a class="anchor" href="#10-常见问题与故障排查" aria-label="Link to section">#</a></h2>
+<ul><li><strong><code>TypedTensor&lt;S&gt;</code> 会增加内存或运行时开销吗？</strong> 不会。<code>TypedTensor&lt;S&gt;</code> 是带有 0 字节 <code>PhantomData&lt;S&gt;</code> 标记的 <code>#[repr(transparent)]</code> 类型（Rust 中通过 <code>const _</code> 断言证明其大小与 <code>DenseTensor</code> 完全相同，C++20 中通过 <code>static_assert(sizeof == sizeof(void*))</code> 证明其为 8 字节）。校验仅在外部入口或状态转换边界运行。</li><li><strong>为什么 <code>softmax_mask_safe</code> 在全 <code>-Inf</code> 行上会成功返回而不是输出 <code>NaN</code>？</strong> 在带填充的可变长度批次中，完全被填充的 query 行可能会使所有 key 都被掩码为 <code>-Inf</code>。标准的 <code>exp(x - max)</code> 会计算 <code>exp(-Inf - (-Inf)) = exp(NaN) = NaN</code>。<code>softmax_mask_safe</code> 显式地将全 <code>-Inf</code> 行映射为精确的 <code>0.0</code> 概率，从而确保返回的 <code>TypedTensor&lt;Finite&gt;</code> 不变量始终成立。</li><li><strong>Clippy 拒绝了我的 <code>.partial_cmp()</code> 调用——应该改写为什么？</strong> 先校验有限性（<code>FiniteF32::try_new</code> 或 <code>validate_slice_f32</code>），然后使用 <code>FiniteF32::cmp</code> 或 <code>f32::total_cmp</code> / <code>f64::total_cmp</code>。</li><li><strong>在 C++20、C# 或 Java 中如何诊断 <code>SYNOP_ERR_NON_FINITE</code>（错误码 <code>3</code>）？</strong> 检查线程局部诊断信息（<code>synop::Expected</code> / <code>SynopResult</code> 中的 <code>err.message</code> 或 <code>synop_last_error_utf8</code>），并调用 <code>numeric_status_snapshot()</code>（获取 <code>has_nan</code>、<code>has_pos_inf</code>、<code>has_neg_inf</code>、<code>first_op_tag</code>），排查完成后再调用 <code>numeric_status_clear()</code> 清零。</li><li><strong>何时应使用 <code>VerifiedGrads::clip_and_verify</code>，何时应使用 <code>GradScaler::try_unscale_and_verify</code>？</strong> 在 FP32/BF16 训练中，若希望在单次遍历内同时完成 L2 梯度裁剪与有限性校验，请使用 <code>VerifiedGrads::clip_and_verify</code>。在 FP16 AMP 训练中，请使用 <code>GradScaler::try_unscale_and_verify</code>，以便在借用 <code>&amp;mut params</code> 之前原子性地完成动态损失缩放反缩放、溢出检测、自动回退与跳过更新。</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. 快速开始与构建矩阵</a><a href="03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-五层纵深防御模型">1. 五层纵深防御模型</a><a class="lvl-2" href="#2-crate-级-unsafe-隔离与零-unwrap">2. Crate 级 unsafe 隔离与零 .unwrap()</a><a class="lvl-2" href="#3-物理级-null-排除synop-hal">3. 物理级 NULL 排除（synop-hal）</a><a class="lvl-2" href="#4-领域数值新类型synop-dtype">4. 领域数值新类型（synop-dtype）</a><a class="lvl-2" href="#5-零字节幽灵类型状态typedtensorssynop-compute">5. 零字节幽灵类型状态：TypedTensor&lt;S&gt;（synop-compute）</a><a class="lvl-3" href="#状态转移编译期强制检查">状态转移（编译期强制检查）</a><a class="lvl-2" href="#6-零额外遍历数值锁存器与仿射-verifiedgradsa">6. 零额外遍历数值锁存器与仿射 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-2" href="#7-确定性带密钥伪随机数生成器philoxrng">7. 确定性带密钥伪随机数生成器（PhiloxRng）</a></aside>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-为什么深度学习框架会在生产环境中静默失效">1. 为什么深度学习框架会在生产环境中静默失效</a><a class="lvl-2" href="#2-五层纵深防御模型">2. 五层纵深防御模型</a><a class="lvl-2" href="#3-第一层-forbidunsafe-code审计边界零-unwrap-与-clippytoml">3. 第一层 — #![forbid(unsafe_code)]、审计边界、零 .unwrap() 与 clippy.toml</a><a class="lvl-3" href="#31-crate-根级-forbidunsafe-code-与经审计的-unsafe-边界表">3.1 Crate 根级 #![forbid(unsafe_code)] 与经审计的 Unsafe 边界表</a><a class="lvl-3" href="#32-生产代码零-unwrap-与工作区-clippytoml-禁用-partial-cmp">3.2 生产代码零 .unwrap() 与工作区 clippy.toml 禁用 partial_cmp</a><a class="lvl-2" href="#4-第二层-物理-null-排除synop-hal与-ffi-panicfirewallsynop-ffi">4. 第二层 — 物理 NULL 排除（synop-hal）与 FFI PanicFirewall（synop-ffi）</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-与-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) 与 DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-与-1032-字节-dlclose-安全-tls-errorslot">4.2 FFI PanicFirewall 与 1032 字节 dlclose 安全 TLS ErrorSlot</a><a class="lvl-2" href="#5-第三层-领域标量新类型synop-dtype">5. 第三层 — 领域标量新类型（synop-dtype）</a><a class="lvl-2" href="#6-第四层-零字节幽灵类型状态typedtensorssynop-compute">6. 第四层 — 零字节幽灵类型状态：TypedTensor&lt;S&gt;（synop-compute）</a><a class="lvl-3" href="#61-精确状态转换表">6.1 精确状态转换表</a><a class="lvl-3" href="#62-rust-演练错误示范编译报错vs-正确示范编译通过">6.2 Rust 演练：错误示范（编译报错）vs 正确示范（编译通过）</a><a class="lvl-3" href="#63-c20-演练cppincludesynoptensorhppc20-requires">6.3 C++20 演练（cpp/include/synop/tensor.hpp，C++20 requires）</a><a class="lvl-2" href="#7-第五层-无锁-4-字节-devicenumericstatus-锁存器与仿射-verifiedgradsa">7. 第五层 — 无锁 4 字节 DeviceNumericStatus 锁存器与仿射 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-为什么单独的-nan-检查内核会损耗显存带宽">7.1 为什么单独的 NaN 检查内核会损耗显存带宽</a><a class="lvl-3" href="#72-单次消费的仿射-verifiedgradsa-与-optimizerstep-verified">7.2 单次消费的仿射 VerifiedGrads&lt;&#x27;a&gt; 与 Optimizer::step_verified</a><a class="lvl-2" href="#8-确定性密钥化-prngphiloxrng-rngdomain">8. 确定性密钥化 PRNG（PhiloxRng + RngDomain）</a><a class="lvl-2" href="#9-安全不变量速查表">9. 安全不变量速查表</a><a class="lvl-2" href="#10-常见问题与故障排查">10. 常见问题与故障排查</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -169,6 +373,8 @@ TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
   </div>
 
   <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

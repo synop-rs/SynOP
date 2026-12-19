@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="" data-root="../" data-page="ai-docs.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
@@ -79,7 +80,7 @@
     <tr><td><code>llms.txt</code></td><td><a href="https://llmstxt.org" target="_blank" rel="noopener">llmstxt.org</a></td><td>Concise top-level index of SynOP architecture, metrics, and 6-locale guide URLs</td><td><a href="../llms.txt">llms.txt</a></td></tr>
     <tr><td><code>llms-full.txt</code></td><td>Markdown Context</td><td>Complete single-file context combining all 8 guides, 22 crates, 20 RL trainers &amp; 58 Hub rewrite rules</td><td><a href="../llms-full.txt">llms-full.txt</a></td></tr>
     <tr><td><code>synop-api-catalog.json</code></td><td>RFC 8259 JSON</td><td>Live source-extracted inventory: 1,759 C99 FFI symbols, 179 PODs, 63 core ops, 22 crates</td><td><a href="../synop-api-catalog.json">synop-api-catalog.json</a></td></tr>
-    <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>100 pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a></td></tr>
+    <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>211 pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a></td></tr>
     <tr><td><code>SynOP-Handbook.html</code></td><td>Offline HTML / PDF</td><td>Self-contained printable reference handbook (localized)</td><td><a href="SynOP-Handbook.html">SynOP-Handbook.html</a></td></tr>
   </tbody>
 </table>
@@ -107,6 +108,8 @@ python3 scripts/build_docs.py --verify</code></pre></div>
   </div>
 
   <script src="../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

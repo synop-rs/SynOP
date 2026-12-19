@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../../" data-page="guides/07-synop-central-hub-transpiler.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
@@ -68,15 +69,19 @@
     </aside>
 
     <main class="content">
-      <h1 id="07-synop-central-hub-트랜스파일러-및-정밀-소스-리라이터-synop-translate">07 — SynOP Central Hub 트랜스파일러 및 정밀 소스 리라이터 (<code>synop-translate</code>)<a class="anchor" href="#07-synop-central-hub-트랜스파일러-및-정밀-소스-리라이터-synop-translate" aria-label="Link to section">#</a></h1>
-<p><code>synop-translate</code>(<strong>상호운용 축 1</strong>, <code>#![forbid(unsafe_code)]</code>, <strong>외부 크레이트 0개</strong>)는 <strong>7개 방언(dialect)</strong> 전반에 걸쳐 자율적인 크로스 프레임워크 코드 변환, 가중치 레이아웃 변환 및 수치 동치성 인증을 수행하는 <strong>필수 중앙 허브</strong>로 SynOP을 자리매김합니다:</p>
+      <h1 id="07-synop-센트럴-허브-트랜스파일러-및-정밀-소스-재작성기-synop-translate">07 — SynOP 센트럴 허브 트랜스파일러 및 정밀 소스 재작성기 (<code>synop-translate</code>)<a class="anchor" href="#07-synop-센트럴-허브-트랜스파일러-및-정밀-소스-재작성기-synop-translate" aria-label="Link to section">#</a></h1>
+<p><code>synop-translate</code>(<strong>상호운용 축 1</strong>, <code>#![forbid(unsafe_code)]</code>, <strong>외부 크레이트 0개</strong>, 프로덕션 경로 <code>.unwrap()</code> 0건)는 <strong>SynOP을 필수 중앙 허브</strong>로 삼아 <strong>7개 ML 방언(dialect)</strong> 전반에 걸쳐 자율적 크로스 프레임워크 코드 변환, 양방향 가중치 레이아웃 변환, 그리고 실시간 수치 동치성 인증을 수행합니다.</p>
 <p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
-<p>취약한 <span class="math">N \times N</span> 쌍별 변환기를 각각 작성하는 대신 <strong>모든 소스가 SynOP Central Hub를 통과</strong>(<code>N -&gt; SynOP Hub -&gt; N</code>)하므로, 일관된 정화(purification), 레이아웃 대수 변환 및 수치 검증이 보장됩니다.</p>
+<p>HuggingFace LLM <code>config.json</code>을 JAX Flax NNX로 변환하든, 동적 KV 캐시 분기를 포함한 PyTorch 연구 프로토타입을 SynOP Rust/Python으로 이식하든, 리매핑된 가중치가 프레임워크 간 수치적으로 동일한 활성화를 생성함을 인증하든, 모든 아티팩트는 단일 감사 가능 Rust 허브를 통과합니다.</p>
 <hr />
-<h2 id="1-허브-앤-스포크hub-and-spoke-이중-모드-아키텍처">1. 허브 앤 스포크(Hub-and-Spoke) 이중 모드 아키텍처<a class="anchor" href="#1-허브-앤-스포크hub-and-spoke-이중-모드-아키텍처" aria-label="Link to section">#</a></h2>
-<p>실제 ML 코드는 두 범주로 나뉩니다. <strong>정적 아키텍처 모델</strong>(설정 기반 LLM/ViT, 잔차 MLP, 표준 블록)과 <strong>동적 호스트 로직 모델</strong>(<code>if use_cache:</code>, <code>for layer in self.layers:</code>, KV-캐시 슬라이싱, MoE 라우팅, 다중 튜플 반환)입니다.</p>
-<p>SynOP은 단일 통합 API(<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>)를 통해 <strong>두 범주를 모두</strong> 처리합니다:</p>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 880.6 778.0" width="881" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<h2 id="1-왜-허브-앤-스포크n---synop---n가-쌍별n-n-변환기보다-우월한가">1. 왜 허브-앤-스포크(<code>N -&gt; SynOP -&gt; N</code>)가 쌍별(<code>N × N</code>) 변환기보다 우월한가<a class="anchor" href="#1-왜-허브-앤-스포크n---synop---n가-쌍별n-n-변환기보다-우월한가" aria-label="Link to section">#</a></h2>
+<p>단순한 크로스 프레임워크 변환기는 모든 프레임워크 쌍마다 직접 브리지를 작성합니다(<code>PyTorch -&gt; Flax Linen</code>, <code>Flax Linen -&gt; PyTorch</code>, <code>PyTorch -&gt; Flax NNX</code>, <code>HF -&gt; Pure JAX</code>, …). 방언이 <span class="math">$N = 7$</span>개일 때 완전 메시 방식은 <span class="math">$N(N - 1) = 42$</span>개의 독립 변환기를 요구합니다.</p>
+<ul><li><strong>이차적 드리프트</strong>: <code>PyTorch -&gt; Flax Linen</code>에서 RoPE 행 순열 버그나 GELU 근사 불일치를 고쳐도 <code>HF -&gt; Flax NNX</code>, <code>Flax NNX -&gt; PyTorch</code>, <code>PyTorch -&gt; Pure JAX</code>는 조용히 어긋난 상태로 남습니다.</li><li><strong>중복된 안전성 검사</strong>: 인플레이스 변이 탐지, 상태 기반 RNG 승격, 인과 마스크 오염 추적, 4D Conv2d 레이아웃 규칙이 모든 쌍마다 일관성 없이 재구현됩니다.</li><li><strong>공유 수치 오라클 부재</strong>: 단일 표준 참조 구현이 없으면 쌍별 브리지마다 제각각 임시 동치성 하네스를 만들어야 하며, 두 프레임워크가 공통으로 가진 버그는 탐지되지 않습니다.</li></ul>
+<p>SynOP은 <span class="math">$N \times N$</span> 쌍별 브리지를 <strong>허브-앤-스포크 아키텍처</strong>(단일 Rust 단일 진실 공급원을 중심으로 회전하는 <span class="math">$2N = 14$</span>개 스포크)로 대체합니다.</p>
+<ol><li><strong>수집(Ingest)</strong>: 지원하는 모든 소스(Python AST, HuggingFace <code>config.json</code>, 또는 표준 IR JSON)를 허브로 수집합니다.</li><li><strong>정화, 검증 및 인증</strong>: 순수 Rust 내부(<code>DialectVerifier</code> + <code>WeightTranslator</code> + <code>HubOracle</code>)에서 단 한 번 수행합니다.</li><li><strong>투영(Project)</strong>: 정확한 수학적 동치성, 감사 가능한 <code>MigrationReceipt</code>, 독립 실행형 safetensors 가중치 리매핑 스크립트와 함께 원하는 타깃 방언(또는 7개 전체)으로 깔끔하게 투영합니다.</li></ol>
+<h3 id="이중-모드-허브-앤-스포크-아키텍처">이중 모드 허브-앤-스포크 아키텍처<a class="anchor" href="#이중-모드-허브-앤-스포크-아키텍처" aria-label="Link to section">#</a></h3>
+<p>실제 ML 코드는 두 가지 뚜렷한 범주로 나뉩니다. <strong>정적 아키텍처 모델</strong>(설정 기반 LLM/ViT, 잔차 MLP, 표준 인코더/디코더 블록)과 <strong>동적 호스트 로직 모델</strong>(<code>if use_cache:</code>, <code>for layer in self.layers:</code>, <code>while</code>, KV 캐시 슬라이싱, MoE 라우팅, 다중 튜플/딕셔너리 반환)입니다. SynOP은 하나의 통합 API(<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>)로 두 범주를 모두 매끄럽게 처리합니다.</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 903.7 778.0" width="904" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -85,131 +90,246 @@
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 440.3 97.5 C 440.3 123.4, 440.3 125.6, 440.3 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 440.3 210.5 C 440.3 248.9, 314.8 252.1, 314.8 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 314.8 345.5 C 314.8 383.9, 141.7 387.1, 141.7 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 141.7 517.5 C 141.7 543.4, 327.2 545.6, 327.2 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 141.7 517.5 C 141.7 543.4, 587.6 545.6, 587.6 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 327.2 645.0 C 327.2 670.9, 440.3 673.1, 440.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 587.6 645.0 C 587.6 670.9, 440.3 673.1, 440.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 440.3 210.5 C 440.3 248.9, 619.3 252.1, 619.3 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 619.3 345.5 C 619.3 388.3, 416.0 391.9, 416.0 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
-  <path d="M 619.3 345.5 C 619.3 392.8, 714.7 396.7, 714.7 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 451.9 97.5 C 451.9 123.4, 451.9 125.6, 451.9 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 451.9 210.5 C 451.9 248.9, 326.3 252.1, 326.3 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 326.3 345.5 C 326.3 383.9, 144.6 387.1, 144.6 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 144.6 517.5 C 144.6 543.4, 338.8 545.6, 338.8 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 144.6 517.5 C 144.6 543.4, 599.2 545.6, 599.2 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 338.8 645.0 C 338.8 670.9, 451.9 673.1, 451.9 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 599.2 645.0 C 599.2 670.9, 451.9 673.1, 451.9 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 451.9 210.5 C 451.9 248.9, 630.9 252.1, 630.9 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 630.9 345.5 C 630.9 388.3, 423.9 391.9, 423.9 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
+  <path d="M 630.9 345.5 C 630.9 392.8, 731.2 396.7, 731.2 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="275.3" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
-    <rect x="276.3" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="440.3" y="46.2" text-anchor="middle" class="dg-title">소스 입력</text>
-    <text x="440.3" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
-    <text x="440.3" y="83.2" text-anchor="middle" class="dg-sub">또는 HuggingFace config.json</text>
+    <rect x="286.9" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="287.9" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="451.9" y="46.2" text-anchor="middle" class="dg-title">소스 입력</text>
+    <text x="451.9" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
+    <text x="451.9" y="83.2" text-anchor="middle" class="dg-sub">또는 HuggingFace config.json</text>
   </g>
   <g class="dg-node dg-node-decision">
-    <polygon points="367.8,151.5 512.8,151.5 524.8,163.5 524.8,198.5 512.8,210.5 367.8,210.5 355.8,198.5 355.8,163.5" class="dg-box-decision" />
-    <text x="440.3" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
-    <text x="440.3" y="194.2" text-anchor="middle" class="dg-sub">동적 제어 흐름 존재?</text>
+    <polygon points="379.4,151.5 524.4,151.5 536.4,163.5 536.4,198.5 524.4,210.5 379.4,210.5 367.4,198.5 367.4,163.5" class="dg-box-decision" />
+    <text x="451.9" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
+    <text x="451.9" y="194.2" text-anchor="middle" class="dg-sub">동적 제어 흐름 존재?</text>
   </g>
   <g class="dg-node">
-    <rect x="149.8" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="150.8" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="314.8" y="312.8" text-anchor="middle" class="dg-title">Canonical 모드</text>
-    <text x="314.8" y="331.2" text-anchor="middle" class="dg-sub">AST 수집 / HF 수집 -&gt; SynopCanonicalModel IR</text>
+    <rect x="161.3" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="162.3" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="326.3" y="312.8" text-anchor="middle" class="dg-title">표준 모드 (Canonical Mode)</text>
+    <text x="326.3" y="331.2" text-anchor="middle" class="dg-sub">AST 수집 / HF 수집 -&gt; SynopCanonicalModel IR</text>
   </g>
   <g class="dg-node">
-    <rect x="24.0" y="425.5" width="235.3" height="92.0" rx="9" class="dg-box" />
-    <rect x="25.0" y="426.5" width="233.3" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="141.7" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
-    <text x="141.7" y="466.2" text-anchor="middle" class="dg-sub">in-place -&gt; SSA</text>
-    <text x="141.7" y="484.8" text-anchor="middle" class="dg-sub">상태 기반 RNG -&gt; PhiloxRng</text>
-    <text x="141.7" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe &amp; 하이퍼파라미터 감사</text>
+    <rect x="24.0" y="425.5" width="241.1" height="92.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="426.5" width="239.1" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="144.6" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
+    <text x="144.6" y="466.2" text-anchor="middle" class="dg-sub">in-place -&gt; SSA</text>
+    <text x="144.6" y="484.8" text-anchor="middle" class="dg-sub">상태 RNG -&gt; PhiloxRng</text>
+    <text x="144.6" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe 및 하이퍼파라미터 감사</text>
   </g>
   <g class="dg-node">
-    <rect x="193.9" y="571.5" width="266.6" height="73.5" rx="9" class="dg-box" />
-    <rect x="194.9" y="572.5" width="264.6" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="327.2" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
-    <text x="327.2" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng 가중치 + f64 골든 오라클</text>
-    <text x="327.2" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
+    <rect x="205.5" y="571.5" width="266.6" height="73.5" rx="9" class="dg-box" />
+    <rect x="206.5" y="572.5" width="264.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="338.8" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
+    <text x="338.8" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng 가중치 + f64 골든 오라클</text>
+    <text x="338.8" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
   </g>
   <g class="dg-node">
-    <rect x="488.5" y="571.5" width="198.2" height="73.5" rx="9" class="dg-box" />
-    <rect x="489.5" y="572.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="587.6" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
-    <text x="587.6" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
-    <text x="587.6" y="630.8" text-anchor="middle" class="dg-sub">QKV 분할/융합, RoPE 순열</text>
+    <rect x="500.1" y="571.5" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="501.1" y="572.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="599.2" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
+    <text x="599.2" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
+    <text x="599.2" y="630.8" text-anchor="middle" class="dg-sub">QKV 분할/융합, RoPE 순열</text>
   </g>
   <g class="dg-node">
-    <rect x="300.0" y="699.0" width="280.6" height="55.0" rx="9" class="dg-box" />
-    <rect x="301.0" y="700.0" width="278.6" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="440.3" y="721.2" text-anchor="middle" class="dg-title">7-타깃 CodeEmitter</text>
-    <text x="440.3" y="739.8" text-anchor="middle" class="dg-sub">(단일 캐노니컬 소스 -&gt; 전체 7개 타깃)</text>
+    <rect x="324.7" y="699.0" width="254.3" height="55.0" rx="9" class="dg-box" />
+    <rect x="325.7" y="700.0" width="252.3" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="451.9" y="721.2" text-anchor="middle" class="dg-title">7타깃 CodeEmitter</text>
+    <text x="451.9" y="739.8" text-anchor="middle" class="dg-sub">(단일 표준 소스 -&gt; 7개 타깃 전체)</text>
   </g>
   <g class="dg-node">
-    <rect x="507.8" y="290.5" width="223.1" height="55.0" rx="9" class="dg-box" />
-    <rect x="508.8" y="291.5" width="221.1" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="619.3" y="312.8" text-anchor="middle" class="dg-title">정밀 AST SourceRewriter</text>
-    <text x="619.3" y="331.2" text-anchor="middle" class="dg-sub">호스트 제어 흐름 및 로직 보존</text>
+    <rect x="519.3" y="290.5" width="223.1" height="55.0" rx="9" class="dg-box" />
+    <rect x="520.3" y="291.5" width="221.1" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="630.9" y="312.8" text-anchor="middle" class="dg-title">정밀 AST SourceRewriter</text>
+    <text x="630.9" y="331.2" text-anchor="middle" class="dg-sub">호스트 제어 흐름 및 로직 보존</text>
   </g>
   <g class="dg-node">
-    <rect x="287.3" y="434.8" width="257.4" height="73.5" rx="9" class="dg-box" />
-    <rect x="288.3" y="435.8" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="416.0" y="457.0" text-anchor="middle" class="dg-title">Rust Hub RewriteRegistry (SSOT)</text>
-    <text x="416.0" y="475.5" text-anchor="middle" class="dg-sub">58개 CanonicalOpKeys</text>
-    <text x="416.0" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
+    <rect x="293.1" y="434.8" width="261.5" height="73.5" rx="9" class="dg-box" />
+    <rect x="294.1" y="435.8" width="259.5" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="423.9" y="457.0" text-anchor="middle" class="dg-title">Rust 허브 RewriteRegistry (SSOT)</text>
+    <text x="423.9" y="475.5" text-anchor="middle" class="dg-sub">58개 CanonicalOpKey</text>
+    <text x="423.9" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
   </g>
   <g class="dg-node">
-    <rect x="572.7" y="444.0" width="283.9" height="55.0" rx="9" class="dg-box" />
-    <rect x="573.7" y="445.0" width="281.9" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="714.7" y="466.2" text-anchor="middle" class="dg-title">변환된 타깃 소스 + Unified Diff</text>
-    <text x="714.7" y="484.8" text-anchor="middle" class="dg-sub">+ 가중치 리맵 스크립트 + JAX JIT 경고</text>
+    <rect x="582.7" y="444.0" width="297.1" height="55.0" rx="9" class="dg-box" />
+    <rect x="583.7" y="445.0" width="295.1" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="731.2" y="466.2" text-anchor="middle" class="dg-title">재작성된 타깃 소스 + Unified Diff</text>
+    <text x="731.2" y="484.8" text-anchor="middle" class="dg-sub">+ 가중치 리매핑 스크립트 + JAX JIT 경고</text>
   </g>
-  <g class="dg-edge-label"><rect x="277.5" y="240.5" width="200.1" height="20.0" rx="9" /><text x="377.6" y="254.3" text-anchor="middle">아니오 (정적 모델 / HF Config)</text></g>
-  <g class="dg-edge-label"><rect x="377.5" y="240.5" width="304.6" height="20.0" rx="9" /><text x="529.8" y="254.3" text-anchor="middle">예 (if / for / while / KV-Cache / ModuleList)</text></g>
-  <g class="dg-edge-label"><rect x="444.6" y="380.1" width="146.1" height="20.0" rx="9" /><text x="517.7" y="393.9" text-anchor="middle">모든 심볼 및 인자 질의</text></g>
+  <g class="dg-edge-label"><rect x="289.0" y="240.5" width="200.1" height="20.0" rx="9" /><text x="389.1" y="254.3" text-anchor="middle">아니요 (정적 모델 / HF Config)</text></g>
+  <g class="dg-edge-label"><rect x="389.1" y="240.5" width="304.6" height="20.0" rx="9" /><text x="541.4" y="254.3" text-anchor="middle">예 (if / for / while / KV-Cache / ModuleList)</text></g>
+  <g class="dg-edge-label"><rect x="434.0" y="380.1" width="186.7" height="20.0" rx="9" /><text x="527.4" y="393.9" text-anchor="middle">모든 심볼 및 키워드 인자 질의</text></g>
 </svg></figure>
+<h3 id="올바른-모드-선택하기">올바른 모드 선택하기<a class="anchor" href="#올바른-모드-선택하기" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>모드</th><th>선택 규칙</th><th>최적 용도</th><th>주요 출력물</th></tr></thead><tbody><tr><td><code>mode=&quot;auto&quot;</code> <em>(기본값)</em></td><td><code>has_dynamic_control_flow(source)</code> 호출</td><td>범용 마이그레이션 파이프라인</td><td><code>canonical</code> 또는 <code>rewrite</code> 자동 선택</td></tr><tr><td><code>mode=&quot;canonical&quot;</code></td><td>명시적 정적 IR 변환 또는 모든 HF <code>config.json</code></td><td>7타깃 동시 생성, <code>HubOracle</code> 인증, 실시간 PyTorch/HF 동치성 검증</td><td>검증된 IR JSON, 타깃 코드, <code>WeightRemapPlan</code>, <code>HubCertificationReport</code></td></tr><tr><td><code>mode=&quot;rewrite&quot;</code></td><td>호스트 Python 제어 흐름을 원문 그대로 보존</td><td>KV 캐시 디코더, <code>nn.ModuleList</code> 루프, MoE 게이팅, 튜플/딕셔너리 반환</td><td>재작성 소스, 통합 <code>diff</code>, <code>rewrite_log</code>, JAX JIT 경고, 가중치 스크립트</td></tr></tbody></table></div>
 <hr />
-<h2 id="2-모드-1-캐노니컬-ir-허브-및-7-타깃-위빙-modecanonical">2. 모드 1 — 캐노니컬 IR 허브 및 7-타깃 위빙 (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-모드-1-캐노니컬-ir-허브-및-7-타깃-위빙-modecanonical" aria-label="Link to section">#</a></h2>
-<h3 id="핵심-rust-컴포넌트-cratessynop-translatesrc">핵심 Rust 컴포넌트 (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#핵심-rust-컴포넌트-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>모듈</th><th>책임</th></tr></thead><tbody><tr><td><code>ir.rs</code></td><td><code>SynopCanonicalModel</code> IR(<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>), 7개 <code>FrameworkDialect</code>, 15종 <code>LayerKind</code>(<code>Linear</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv2d</code>, <code>MultiHeadAttention</code>, <code>MlaAttention</code>, <code>SwiGluMlp</code>, <code>GeluMlp</code>, <code>MoeBlock</code>, <code>SsmMamba</code>, <code>TransformerBlock</code>, <code>Dropout</code>, <code>Custom</code>), 20종 SSA <code>GraphOp</code>, 제로 의존성 RFC 8259 JSON 왕복 직렬화를 제공합니다.</td></tr><tr><td><code>verifier.rs</code></td><td><code>DialectVerifier::purify_and_verify</code> — <code>InPlaceFlagged</code>(<code>+=</code>, <code>relu_</code> 등)를 순수 SSA로 자동 정화하고, 비어 있는 <code>RandomNormal</code> 키를 <code>synop_philox_key_*</code>로 자동 승격하며, 비순환 SSA def-before-use, 하이퍼파라미터 및 <code>tied_to</code> 가중치 별칭을 검증하고, <code>MaskSafe</code> 전파를 추적하며 모든 <code>Custom</code> 연산에 대해 명시적 <code>Warn</code>과 <code>coverage_pct</code>를 보고합니다.</td></tr><tr><td><code>hf_ingest.rs</code></td><td><strong>11개 HuggingFace <code>config.json</code> 패밀리</strong>(<code>llama</code>, <code>qwen2</code>/<code>qwen3</code>, <code>mistral</code>, <code>gemma</code>/<code>gemma2</code>/<code>gemma3</code>, <code>deepseek_v2</code>/<code>deepseek_v3</code> MLA+MoE, <code>mixtral</code>, <code>mamba</code>/<code>mamba2</code>, <code>gpt2</code>/<code>gpt_neox</code>, <code>vit</code>/<code>dinov2</code>/<code>siglip</code>, <code>whisper</code>, <code>dit</code>/<code>flux</code>)를 파싱합니다.</td></tr><tr><td><code>weights.rs</code></td><td><code>WeightTranslator</code> — 검증된 정밀 텐서 레이아웃 변환(<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, <code>SplitFusedQkv</code> / <code>FuseQkv</code>, <code>RopeInterleavedToHalf</code> / <code>RopeHalfToInterleaved</code>, <code>TiedAlias</code>), JSON 플랜 내보내기, 그리고 독립 실행 가능한 NumPy/Safetensors 리매핑 스크립트 생성을 담당합니다.</td></tr><tr><td><code>oracle.rs</code></td><td><code>HubOracle</code> — 결정적 <code>PhiloxRng</code> 가중치 초기화, 순수 Rust <code>f64</code> 누적 캐노니컬 순전파 실행, <code>verify_numerical_equivalence</code>, 그리고 <code>synop-inspect::NormChecker</code> + <code>GradientChecker</code> 기반의 다중 배치 <code>certify_model_hub</code>를 제공합니다.</td></tr><tr><td><code>emitter.rs</code></td><td><code>CodeEmitter</code> — 검증된 단일 <code>SynopCanonicalModel</code>을 <strong>7개 타깃</strong>(<code>synop_rust</code>, <code>synop_python</code>, <code>pytorch</code>, <code>huggingface</code> + 동반 <code>config.json</code>, <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, <code>jax_pure</code>) 전체로 투영하며, 프레임워크 간 정확한 수학적 동치성(JAX/SynOP과 일치하는 PyTorch <code>F.gelu(..., approximate=&quot;tanh&quot;)</code> 포함)을 보존합니다.</td></tr></tbody></table></div>
-<h3 id="예제-단일-모델을-전체-7개-타깃으로-위빙하고-라이브-인증하기">예제: 단일 모델을 전체 7개 타깃으로 위빙하고 라이브 인증하기<a class="anchor" href="#예제-단일-모델을-전체-7개-타깃으로-위빙하고-라이브-인증하기" aria-label="Link to section">#</a></h3>
+<h2 id="2-모드-1-표준-ir-허브-단계별-심층-분석-modecanonical">2. 모드 1 — 표준 IR 허브 단계별 심층 분석 (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-모드-1-표준-ir-허브-단계별-심층-분석-modecanonical" aria-label="Link to section">#</a></h2>
+<h3 id="단계-21-synopcanonicalmodel-ir-해부-cratessynop-translatesrcirrs">단계 2.1: <code>SynopCanonicalModel</code> IR 해부 (<code>crates/synop-translate/src/ir.rs</code>)<a class="anchor" href="#단계-21-synopcanonicalmodel-ir-해부-cratessynop-translatesrcirrs" aria-label="Link to section">#</a></h3>
+<p>모드 1의 중심에는 엄격한 RFC 8259 JSON 왕복 직렬화(<code>SynopCanonicalModel::to_json()</code> / <code>from_json()</code>)를 지원하는 순수 Rust 무의존성 IR인 <code>SynopCanonicalModel</code>(<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>)이 자리합니다.</p>
+<p>모든 표준 모델은 다섯 개의 구조화된 섹션을 담습니다.</p>
+<ul><li><strong>방언 및 타입 포트</strong>: <code>source_dialect</code>(7종 <code>FrameworkDialect</code> 중 하나: <code>SynopRust</code>, <code>SynopPython</code>, <code>PyTorch</code>, <code>HuggingFace</code>, <code>JaxFlaxLinen</code>, <code>JaxFlaxNnx</code>, <code>JaxPure</code>), <code>architecture_family</code>, 타입 지정 <code>inputs</code> 및 <code>outputs</code>(<code>F32 | F16 | BF16 | F64 | I64 | I32 | U32 | Bool</code> 기반 <code>TensorPort { name, shape, dtype }</code>), 그리고 <code>metadata</code>.</li><li><strong>15종 고수준 <code>LayerKind</code></strong> (<code>layers: Vec&lt;LayerSpec&gt;</code>):</li><li>코어 투영 및 임베딩: <code>Linear</code>, <code>Embedding</code>, <code>Conv2d</code>, <code>Dropout</code></li><li>정규화: <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code></li><li>어텐션 및 시퀀스: <code>MultiHeadAttention</code>(MHA/GQA/MQA + RoPE), <code>MlaAttention</code>(Multi-Head Latent Attention), <code>SsmMamba</code></li><li>피드포워드 및 라우팅: <code>SwiGluMlp</code>, <code>GeluMlp</code>, <code>MoeBlock</code>, <code>TransformerBlock</code></li><li>정직한 탈출구: <code>Custom { op_name, attrs }</code> (절대 조용히 누락하지 않으며 항상 <code>DialectVerifier</code>가 노출함)</li><li><strong>20종 순수 SSA <code>GraphOp</code></strong> (<code>nodes: Vec&lt;IrNode&gt;</code>):</li><li><code>CallLayer</code>, <code>Add</code>, <code>Sub</code>, <code>Mul</code>, <code>MatMul</code>, <code>Scale</code>, <code>Silu</code>, <code>Gelu</code>, <code>Relu</code>, <code>Tanh</code>, <code>Sigmoid</code>, <code>Softmax</code>, <code>LogSoftmax</code>, <code>Reshape</code>, <code>Transpose</code>, <code>CausalMask</code>, <code>ResidualAdd</code>, <code>RandomNormal</code>, <code>InPlaceFlagged</code>, <code>CustomOp</code>.</li><li><strong>표준 파라미터 목록</strong> (<code>params: Vec&lt;ParamSpec&gt;</code>):</li><li>모든 파라미터는 SynOP 표준 레이아웃(선형 가중치는 <code>OutIn</code> <code>[out, in]</code>, Conv2d는 <code>Oihw</code> <code>[O, I, kH, kW]</code>, 비융합 Q/K/V)으로 정규화되며, <code>ParamRole</code>(<code>Weight | Bias | Buffer | TiedAlias</code>) 및 선택적 <code>tied_to: Option&lt;String&gt;</code> 태그가 붙습니다.</li><li><strong>정화 감사 추적</strong> (<code>rewrites: Vec&lt;RewriteRecord&gt;</code>):</li><li>허브가 적용한 모든 자동 정화 내역(<code>kind</code>, <code>location</code>, <code>detail</code>)을 기록합니다.</li></ul>
+<div class="code-block"><div class="code-bar"><span class="code-lang">json</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-json">{
+  &quot;schema_version&quot;: 1,
+  &quot;name&quot;: &quot;ResidualMlp&quot;,
+  &quot;source_dialect&quot;: &quot;pytorch&quot;,
+  &quot;architecture_family&quot;: &quot;mlp&quot;,
+  &quot;inputs&quot;:  [{ &quot;name&quot;: &quot;x&quot;, &quot;shape&quot;: [-1, 32], &quot;dtype&quot;: &quot;f32&quot; }],
+  &quot;outputs&quot;: [{ &quot;name&quot;: &quot;n3&quot;, &quot;shape&quot;: [-1, 32], &quot;dtype&quot;: &quot;f32&quot; }],
+  &quot;layers&quot;: [
+    { &quot;name&quot;: &quot;norm&quot;, &quot;kind&quot;: { &quot;type&quot;: &quot;RmsNorm&quot;, &quot;dim&quot;: 32, &quot;eps&quot;: 1e-6 } },
+    { &quot;name&quot;: &quot;fc1&quot;,  &quot;kind&quot;: { &quot;type&quot;: &quot;Linear&quot;, &quot;in_features&quot;: 32, &quot;out_features&quot;: 32, &quot;bias&quot;: true } }
+  ],
+  &quot;nodes&quot;: [
+    { &quot;id&quot;: &quot;n1&quot;, &quot;op&quot;: { &quot;type&quot;: &quot;CallLayer&quot;, &quot;layer_name&quot;: &quot;norm&quot; }, &quot;inputs&quot;: [&quot;x&quot;], &quot;mask_safe&quot;: false },
+    { &quot;id&quot;: &quot;n2&quot;, &quot;op&quot;: { &quot;type&quot;: &quot;CallLayer&quot;, &quot;layer_name&quot;: &quot;fc1&quot; },  &quot;inputs&quot;: [&quot;n1&quot;], &quot;mask_safe&quot;: false },
+    { &quot;id&quot;: &quot;n3&quot;, &quot;op&quot;: { &quot;type&quot;: &quot;Add&quot; }, &quot;inputs&quot;: [&quot;x&quot;, &quot;n2&quot;], &quot;mask_safe&quot;: false }
+  ],
+  &quot;params&quot;: [
+    { &quot;name&quot;: &quot;fc1.weight&quot;, &quot;shape&quot;: [32, 32], &quot;dtype&quot;: &quot;f32&quot;, &quot;role&quot;: &quot;weight&quot;, &quot;layout&quot;: &quot;out_in&quot;, &quot;tied_to&quot;: null }
+  ],
+  &quot;rewrites&quot;: [
+    { &quot;kind&quot;: &quot;inplace_to_ssa&quot;, &quot;location&quot;: &quot;node:n3&quot;, &quot;detail&quot;: &quot;purified in-place op `+=` on node `n3` to pure SSA `Add`&quot; }
+  ]
+}</code></pre></div>
+<h3 id="단계-22-dialectverifier-자동-정화-및-구조적-감사-verifierrs">단계 2.2: <code>DialectVerifier</code> — 자동 정화 및 구조적 감사 (<code>verifier.rs</code>)<a class="anchor" href="#단계-22-dialectverifier-자동-정화-및-구조적-감사-verifierrs" aria-label="Link to section">#</a></h3>
+<p>타깃 코드나 가중치 계획을 방출하기 전에 <code>DialectVerifier::purify_and_verify(&amp;mut model)</code>가 일곱 개의 결정론적 패스를 실행하여 <code>synop-inspect::InspectReport</code> 기반의 <code>VerificationReport</code>를 생성합니다.</p>
+<ol><li><strong>인플레이스 변이 정화 (<code>inplace_to_ssa</code>)</strong>: PyTorch AST 수집에서 포착된 모든 <code>GraphOp::InPlaceFlagged</code>를 자동으로 순수 SSA로 재작성하고 <code>model.rewrites</code>에 기록합니다.</li><li><code>+=</code> / <code>add_</code> → <code>GraphOp::Add</code></li><li><code>-=</code> / <code>sub_</code> → <code>GraphOp::Sub</code></li><li><code>*=</code> / <code>mul_</code> → <code>GraphOp::Mul</code></li><li><code>relu_</code> → <code>GraphOp::Relu</code> · <code>silu_</code> → <code>GraphOp::Silu</code> · <code>gelu_</code> → <code>GraphOp::Gelu</code> · <code>tanh_</code> → <code>GraphOp::Tanh</code> · <code>sigmoid_</code> → <code>GraphOp::Sigmoid</code></li><li>안전하게 정화할 수 없는 미지의 인플레이스 연산은 코드 방출을 차단하는 <code>SeverityLevel::Critical</code>(<code>inplace_unpurifiable</code>) 소견을 방출합니다.</li><li><strong>상태 기반 RNG 승격 (<code>stateful_rng_to_philox</code>)</strong>: <code>prng_key</code>가 비어 있는 모든 <code>GraphOp::RandomNormal</code>을 결정론적 키 스트림(<code>synop_philox_key_{idx}</code>)으로 자동 승격하여 JAX 순수성과 프레임워크 간 재현성을 보장합니다.</li><li><strong>비순환 SSA 정의-우선-사용(Def-Before-Use)</strong>: 고유한 레이어/노드/입력 ID, 위상 정렬된 정의-우선-사용 순서, 유효한 <code>CallLayer</code> 참조를 검증합니다.</li><li><strong>하이퍼파라미터 불변식</strong>: 비양수 차원(<code>dim == 0</code>), 비유한 또는 비양수 <code>eps</code>, 유효하지 않은 GQA 나눗셈(<code>num_heads % num_kv_heads != 0</code>), 범위 밖 드롭아웃 확률(<code>p &lt; 0</code> 또는 <code>p &gt;= 1</code>), 비유한 <code>Scale::factor</code>를 거부합니다.</li><li><strong><code>MaskSafe</code> 오염 전파</strong>: 후속 노드를 따라 <code>-inf</code> 인과 마스크 유입(<code>GraphOp::CausalMask</code>)을 추적하고 Softmax 정화(<code>MaskSafe -&gt; Finite</code>)를 검증하여 마스킹된 로짓이 하위 유한 레이어로 <code>-inf</code>를 누출하지 못하도록 차단합니다.</li><li><strong>표준 파라미터 합성 및 <code>tied_to</code> 별칭 감사</strong>: 누락된 <code>ParamSpec</code>을 표준 레이아웃으로 합성하고 모든 <code>tied_to</code> 대상이 <code>model.params</code>에 존재하는지 확인합니다.</li><li><strong>정직한 <code>Custom</code> 연산 경고 및 <code>coverage_pct</code></strong>: 모든 <code>LayerKind::Custom</code>과 <code>GraphOp::CustomOp</code>는 명시적인 <code>SeverityLevel::Warn</code>을 방출하고 <code>coverage_pct = 100.0 * known_op_count / (known_op_count + custom_op_count)</code>를 갱신합니다 — 조용한 플레이스홀더는 단 하나도 허용하지 않습니다.</li></ol>
+<h3 id="단계-23-hfingest-11개-huggingface-아키텍처-계열-20종-model-type-hf-ingestrs">단계 2.3: <code>HfIngest</code> — 11개 HuggingFace 아키텍처 계열 (20종 <code>model_type</code>) (<code>hf_ingest.rs</code>)<a class="anchor" href="#단계-23-hfingest-11개-huggingface-아키텍처-계열-20종-model-type-hf-ingestrs" aria-label="Link to section">#</a></h3>
+<p><code>ingest_hf_config_json(config_json, model_name_override)</code>는 순수 Rust(<code>serde_json</code> 제로)로 HuggingFace <code>config.json</code> 파일을 직접 파싱하고, 중첩된 멀티모달 하위 설정(Gemma의 <code>text_config</code>, ViT/DINOv2/SigLIP의 <code>vision_config</code>)을 자동으로 읽으며, 최대 <code>DEFAULT_MAX_EXPANDED_LAYERS = 64</code>개 블록까지 깔끔하게 전개합니다.</p>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>계열</th><th><code>model_type</code> 문자열</th><th><code>SynopCanonicalModel</code> 내 전개된 표준 레이어</th></tr></thead><tbody><tr><td>1</td><td><strong>Llama</strong></td><td><code>llama</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span> (<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + RoPE] + <code>RmsNorm</code> + <code>SwiGluMlp</code>) + 최종 <code>RmsNorm</code> + <code>Linear</code> (<code>lm_head</code>, 선택적 <code>tied_to</code>)</td></tr><tr><td>2</td><td><strong>Qwen</strong></td><td><code>qwen2</code>, <code>qwen3</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span> (<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + RoPE + QKV 편향 / QK-norm 메타데이터] + <code>RmsNorm</code> + <code>SwiGluMlp</code>) + 최종 <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>3</td><td><strong>Mistral</strong></td><td><code>mistral</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span> (<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + 슬라이딩 윈도우 메타데이터 + RoPE] + <code>RmsNorm</code> + <code>SwiGluMlp</code>) + 최종 <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>4</td><td><strong>Gemma</strong></td><td><code>gemma</code>, <code>gemma2</code>, <code>gemma3</code></td><td><code>Embedding</code> (중첩 <code>text_config</code> 읽기) + <span class="math">$L \times$</span> (<code>RmsNorm</code> + <code>MultiHeadAttention</code> + <code>RmsNorm</code> + <code>GeluMlp</code>/<code>SwiGluMlp</code>) + 최종 <code>RmsNorm</code> + 공유 <code>lm_head</code></td></tr><tr><td>5</td><td><strong>DeepSeek</strong></td><td><code>deepseek_v2</code>, <code>deepseek_v3</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span> (<code>RmsNorm</code> + <code>MlaAttention</code> [KV/Q LoRA 랭크 + RoPE 헤드 차원] + <code>RmsNorm</code> + 밀집 <code>SwiGluMlp</code> 또는 희소 <code>MoeBlock</code>) + <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>6</td><td><strong>Mixtral</strong></td><td><code>mixtral</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span> (<code>RmsNorm</code> + <code>MultiHeadAttention</code> [GQA + RoPE] + <code>RmsNorm</code> + <code>MoeBlock</code> [<code>num_experts</code>, <code>top_k</code>]) + <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>7</td><td><strong>Mamba</strong></td><td><code>mamba</code>, <code>mamba2</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span> (<code>RmsNorm</code> + <code>SsmMamba</code> [<code>hidden_size</code>, <code>state_size</code>, <code>conv_kernel</code>]) + 최종 <code>RmsNorm</code> + <code>lm_head</code></td></tr><tr><td>8</td><td><strong>GPT</strong></td><td><code>gpt2</code>, <code>gpt_neox</code></td><td><code>Embedding</code> + <span class="math">$L \times$</span> (<code>LayerNorm</code> + <code>MultiHeadAttention</code> + <code>LayerNorm</code> + <code>GeluMlp</code>) + 최종 <code>LayerNorm</code> + <code>lm_head</code></td></tr><tr><td>9</td><td><strong>Vision Transformer</strong></td><td><code>vit</code>, <code>dinov2</code>, <code>siglip</code></td><td><code>Conv2d</code> 패치 임베딩 (중첩 <code>vision_config</code> 읽기) + <span class="math">$L \times$</span> (<code>LayerNorm</code> + <code>MultiHeadAttention</code> [비인과] + <code>LayerNorm</code> + <code>GeluMlp</code>) + 최종 <code>LayerNorm</code></td></tr><tr><td>10</td><td><strong>Whisper</strong></td><td><code>whisper</code></td><td>2레이어 <code>Conv2d</code> 오디오 피처 스템 + <span class="math">$L \times$</span> 인코더 블록 (<code>LayerNorm</code> + <code>MultiHeadAttention</code> + <code>LayerNorm</code> + <code>GeluMlp</code>) + 최종 <code>LayerNorm</code></td></tr><tr><td>11</td><td><strong>Diffusion Transformer</strong></td><td><code>dit</code>, <code>flux</code></td><td>패치/잠재 <code>Linear</code> 투영 + <span class="math">$L \times$</span> (<code>LayerNorm</code>/<code>RmsNorm</code> + <code>MultiHeadAttention</code> [비인과] + <code>GeluMlp</code>/<code>SwiGluMlp</code>) + 최종 투영 <code>Linear</code></td></tr></tbody></table></div>
+<p><code>target=&quot;huggingface&quot;</code>로 방출할 때 <code>CodeEmitter</code>는 실행 가능한 <code>PretrainedConfig</code> + <code>PreTrainedModel</code> Python 모듈(<code>receipt.code</code>)<strong>과</strong> <code>AutoConfig.from_pretrained(...)</code>에 즉시 사용할 수 있는 동반 <code>receipt.extra_files[&quot;config.json&quot;]</code>을 함께 생성합니다.</p>
+<h3 id="단계-24-weighttranslator-정확한-양방향-레이아웃-대수-weightsrs">단계 2.4: <code>WeightTranslator</code> — 정확한 양방향 레이아웃 대수 (<code>weights.rs</code>)<a class="anchor" href="#단계-24-weighttranslator-정확한-양방향-레이아웃-대수-weightsrs" aria-label="Link to section">#</a></h3>
+<p><code>SynopCanonicalModel</code>의 모든 파라미터가 단일 표준 메모리 레이아웃(<code>OutIn</code>, <code>Oihw</code>, 비융합 Q/K/V)에 존재하므로, <code>WeightTranslator</code>는 감사 가능한 <code>WeightRemapPlan</code>(JSON)을 구축하고 오버플로 검사 인덱스 수학을 갖춘 <strong>독립 실행형 Python 3 safetensors 리매핑 스크립트</strong>를 생성합니다.</p>
+<div class="table-wrap"><table><thead><tr><th><code>WeightTransform</code> 변형</th><th>프레임워크 경계</th><th>정확한 수학적 순열</th><th>Rust / Python / C99 커널</th></tr></thead><tbody><tr><td><code>Identity</code></td><td>동일 레이아웃 복사 (<code>Bias</code>, <code>Norm</code>, <code>Embedding</code>)</td><td><span class="math">$W_{\text{dst}} = W_{\text{src}}$</span></td><td><code>copy</code></td></tr><tr><td><code>Transpose2d</code></td><td>PyTorch/SynOP <code>OutIn</code> <span class="math">$[O, I]$</span> ↔ Flax/JAX <code>InOut</code> <span class="math">$[I, O]$</span></td><td><span class="math">$W_{\text{dst}} = W_{\text{src}}^T$</span> (<code>W.T</code>)</td><td><code>transpose_2d_f32</code></td></tr><tr><td><code>Transpose4dOihwToHwio</code></td><td>PyTorch/SynOP <code>OIHW</code> → Flax/JAX <code>HWIO</code></td><td><code>W.transpose(2, 3, 1, 0)</code> (<span class="math">$[O, I, k_H, k_W] \to [k_H, k_W, I, O]$</span>)</td><td><code>transpose_oihw_to_hwio_f32</code></td></tr><tr><td><code>Transpose4dHwioToOihw</code></td><td>Flax/JAX <code>HWIO</code> → PyTorch/SynOP <code>OIHW</code></td><td><code>W.transpose(3, 2, 0, 1)</code> (<span class="math">$[k_H, k_W, I, O] \to [O, I, k_H, k_W]$</span>)</td><td><code>transpose_hwio_to_oihw_f32</code></td></tr><tr><td><code>SplitFusedQkv</code> / <code>FuseQkv</code></td><td>융합 <code>c_attn</code> / <code>qkv_proj</code> ↔ 분리 <code>q_proj</code>, <code>k_proj</code>, <code>v_proj</code></td><td><code>[q_dim + k_dim + v_dim, in_dim]</code> 축 행 분할 / 행 연결</td><td><code>split_fused_qkv_f32</code> / <code>fuse_qkv_f32</code></td></tr><tr><td><code>RopeInterleavedToHalf</code></td><td>Meta Llama 인터리브 <code>(re₀, im₀, …)</code> → HuggingFace 분할 반쪽</td><td><code>w.reshape(H, D//2, 2, I).transpose(0, 2, 1, 3).reshape(H*D, I)</code></td><td><code>rope_interleaved_to_half_f32</code></td></tr><tr><td><code>RopeHalfToInterleaved</code></td><td>HuggingFace 분할 반쪽 → Meta Llama 인터리브</td><td><code>w.reshape(H, 2, D//2, I).transpose(0, 2, 1, 3).reshape(H*D, I)</code></td><td><code>rope_half_to_interleaved_f32</code></td></tr><tr><td><code>TiedAlias</code></td><td>공유 <code>lm_head.weight</code> ↔ <code>embed_tokens.weight</code></td><td>표준 원본 텐서 복사 및 유한성 검증</td><td><code>TiedAlias { source_key }</code></td></tr></tbody></table></div>
+<h4 id="생성된-가중치-리매핑-스크립트-실행하기">생성된 가중치 리매핑 스크립트 실행하기<a class="anchor" href="#생성된-가중치-리매핑-스크립트-실행하기" aria-label="Link to section">#</a></h4>
+<p>모든 <code>MigrationReceipt</code>에는 <code>numpy</code>와 <code>safetensors.numpy</code>를 사용하고 대상 체크포인트를 쓰기 전에 <code>NaN</code>/<code>Inf</code>를 거부하는 내장 <code>_check_finite(...)</code> 가드를 갖춘 독립 실행형 Python 3 스크립트 <code>receipt.weight_remap_script</code>가 내장되어 있습니다.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-bash"># 1. Extract the emitted weight remapping script from a MigrationReceipt
+python -c &#x27;
+from synop import translate as st
+receipt = st.transpile_hf_config(open(&quot;config.json&quot;).read(), target=&quot;jax_flax_nnx&quot;)
+open(&quot;remap_to_flax.py&quot;, &quot;w&quot;).write(receipt.weight_remap_script)
+&#x27;
+
+# 2. Convert a PyTorch/HF safetensors checkpoint into Flax NNX layout
+python remap_to_flax.py model_pytorch.safetensors model_flax_nnx.safetensors</code></pre></div>
+<h3 id="단계-25-huboracle-및-실시간-동치성-인증-oraclers-transpilerpy">단계 2.5: <code>HubOracle</code> 및 실시간 동치성 인증 (<code>oracle.rs</code> + <code>transpiler.py</code>)<a class="anchor" href="#단계-25-huboracle-및-실시간-동치성-인증-oraclers-transpilerpy" aria-label="Link to section">#</a></h3>
+<p>문법만 변환하는 것으로는 부족합니다. 누락된 전치 하나나 어긋난 <code>eps</code> 하나가 모델 품질을 조용히 떨어뜨립니다. SynOP은 2단계 검증 파이프라인을 제공합니다.</p>
+<ol><li><strong>순수 Rust <code>HubOracle</code> (<code>certify_hub=True</code>)</strong>:</li><li><code>PhiloxRng</code>로 모든 표준 파라미터를 결정론적으로 초기화합니다(<code>init_deterministic_params(model, seed)</code>).</li><li>치명적 유효숫자 상쇄를 제거하기 위해 <strong><code>f64</code> 누산 내적 및 리덕션</strong>(<code>execute_canonical_f32</code>)을 사용하여 순수 Rust에서 표준 그래프를 실행합니다.</li><li>여러 배치 크기(<code>batch_dims=(1, 2, 4)</code>)에 걸쳐 <code>certify_model_hub</code>를 실행하며, <code>synop-inspect::NormChecker</code>(폭주/소실 파라미터 및 활성화 노름 탐지)와 <code>synop-inspect::GradientChecker</code>(최대 64개 좌표 중앙 유한차분 검증)를 호출합니다.</li><li><strong>실시간 크로스 프레임워크 실행 (<code>verify_live_torch=True</code> / <code>verify_huggingface_live</code>)</strong>:</li><li><code>verify_pytorch_equivalence</code>는 방출된 PyTorch 모듈을 메모리에서 컴파일하고 정확한 <code>PhiloxRng</code> 가중치를 로드한 뒤, <code>batch_dims=(1, 2, 4)</code>의 결정론적 프로브 입력으로 라이브 PyTorch 모델과 Rust <code>HubOracle</code>을 모두 실행하여 <code>max_abs_err</code>, <code>max_rel_err</code>, <code>cosine_similarity</code>, <code>non_finite_count</code>를 검증합니다.</li><li><code>verify_huggingface_live</code>는 방출된 <code>PretrainedConfig</code> + <code>PreTrainedModel</code> 코드를 컴파일하고 라이브 <code>transformers</code> + <code>torch</code> 순전파를 실행해 유한 로짓과 정확한 출력 형상을 검증합니다.</li></ol>
 <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">from synop import translate as st
 
-# 1. Translate Flax NNX -&gt; SynOP Hub -&gt; PyTorch with full Hub Certification &amp; Live PyTorch Equivalence
+# Full Hub Certification + Live PyTorch vs Rust HubOracle verification
 receipt = st.transpile_code(
     flax_nnx_source,
     target=&quot;pytorch&quot;,
-    certify_hub=True,         # Rust HubOracle + NormChecker + GradientChecker across batch={1,2,4}
+    certify_hub=True,         # PhiloxRng + f64 HubOracle + NormChecker + GradientChecker
     verify_live_torch=True,   # Compiles &amp; runs emitted PyTorch live vs Rust HubOracle
     batch_dims=(1, 2, 4),
+    seed=42,
 )
 print(receipt.to_markdown())
-print(receipt.code)
-print(receipt.weight_remap_script)
+assert receipt.certification[&quot;certified&quot;] is True
+assert receipt.live_equivalence[&quot;all_passed&quot;] is True
+assert receipt.live_equivalence[&quot;worst_max_abs_err&quot;] &lt; 1e-5
 
-# 2. Weave ONE SynOP / PyTorch / HF config source into ALL 7 targets at once
+# Weave ONE HuggingFace config.json into ALL 7 targets at once, then verify HF live
 woven = st.weave_all_targets(llama_config_json, is_hf_config=True)
-rust_code = woven[&quot;synop_rust&quot;].code
-flax_code = woven[&quot;jax_flax_linen&quot;].code
-hf_code   = woven[&quot;huggingface&quot;].code
-hf_config = woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;]</code></pre></div>
+hf_check = st.verify_huggingface_live(
+    woven[&quot;huggingface&quot;].code,
+    woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;],
+    batch_size=2,
+    seq_len=4,
+)
+assert hf_check[&quot;all_finite&quot;] is True</code></pre></div>
+<blockquote class="callout"><p><strong>실전 수치 동치성 사례 연구 — PyTorch <code>F.gelu(x)</code> (정확한 <code>erf</code>) vs <code>approximate=&quot;tanh&quot;</code> (JAX 및 SynOP)</strong>  GELU 모델을 PyTorch와 JAX/Flax 사이에서 변환할 때마다 악명 높은 침묵 수치 버그가 발생합니다. - <strong>PyTorch 기본값</strong> <code>F.gelu(x)</code>는 <span class="math">$\operatorname{erf}(x / \sqrt{2})$</span>를 사용하는 정확한 가우시안 CDF를 계산합니다. - <strong>JAX 기본값</strong> <code>jax.nn.gelu(x)</code>(<code>approximate=True</code>)와 <strong>SynOP</strong>은 Hendrycks &amp; Gimpel tanh 근사를 계산합니다.   $<span class="math">$\operatorname{GELU}_{\text{tanh}}(x) = \frac{x}{2}\left(1 + \tanh\!\left(\sqrt{\frac{2}{\pi}}\left(x + 0.044715\,x^3\right)\right)\right)$</span><span class="math">$  $</span>x \approx \pm 0.8$ 부근에서 두 곡선은 <strong>레이어당</strong> <code>~2.1e-4</code>만큼 차이 납니다. 24레이어 트랜스포머를 거치면 이 불일치가 <code>1e-3</code>을 넘어 누적되어 로짓 동치성이 깨집니다. SynOP은 허브에서 이 불일치를 원천 제거합니다. <code>CodeEmitter</code>(모드 1)와 <code>RewriteRegistry</code>(모드 2) 모두 PyTorch에는 <code>F.gelu(x, approximate=&quot;tanh&quot;)</code>, JAX/Flax에는 <code>jax.nn.gelu(x, approximate=True)</code>를 명시적으로 방출하여 일관되게 <code>max_abs_err &lt; 1e-5</code> 및 <code>cosine_similarity &gt; 0.999999</code>를 달성합니다.</p></blockquote>
 <hr />
-<h2 id="3-모드-2-하이브리드-정밀-소스-리라이터-moderewrite-auto">3. 모드 2 — 하이브리드 정밀 소스 리라이터 (<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>)<a class="anchor" href="#3-모드-2-하이브리드-정밀-소스-리라이터-moderewrite-auto" aria-label="Link to section">#</a></h2>
-<p>모델에 동적 호스트 제어 흐름(<code>if</code>, <code>for</code>, <code>while</code>, <code>ModuleList</code>, KV-캐시 슬라이싱, MoE 라우팅, dict/tuple 반환)이 포함되어 있으면 <code>has_dynamic_control_flow(source)</code>가 <code>True</code>를 반환하며, <code>mode=&quot;auto&quot;</code>는 자동으로 <strong>정밀 AST 소스 리라이터</strong>(<code>python/synop/translate/source_rewriter.py</code>)를 가동합니다:</p>
-<ul><li><strong>Rust SSOT 규칙 엔진 (<code>crates/synop-translate/src/rewriter.rs</code>)</strong>: 모든 레이어, 연산, 메서드 및 키워드 인자는 <strong>58개 <code>CanonicalOpKey</code></strong>(<code>N -&gt; SynOP Canonical -&gt; N</code>)를 거쳐 변환됩니다.</li><li><code>torch.cat([h, x], dim=-1)</code> → <code>synop::op::concat</code> → JAX <code>jnp.concatenate([h, x], axis=-1)</code> / SynOP Python <code>sc.cat_dim([h, x], dim=-1)</code></li><li><code>h.mean(dim=-1, keepdim=True)</code> → <code>synop::op::mean</code> → JAX <code>jnp.mean(h, axis=-1, keepdims=True)</code> / SynOP Python <code>sc.mean_dim(h, dim=-1, keepdim=True)</code></li><li><code>nn.Linear(in, out, bias=True)</code> → <code>synop::layer::linear</code> → Flax Linen <code>nn.Dense(out, use_bias=True)</code> / Flax NNX <code>nnx.Linear(in, out, use_bias=True, rngs=rngs)</code> / SynOP Python <code>snn.Linear(in, out, bias=True)</code></li><li><strong>루프 내부의 인플레이스 연산 및 RNG 정화</strong>:</li><li><code>for</code>/<code>if</code> 블록 내부의 <code>h += delta</code> 및 <code>delta.relu_()</code>는 제자리에서 순수 SSA(<code>h = h + delta</code>, <code>delta = jnn.relu(delta)</code>)로 정화됩니다.</li><li>동적 분기 내부의 상태 기반 <code>torch.randn_like(h)</code>는 <code>rng_key, _synop_subkey_1 = jax.random.split(rng_key)</code> + <code>jax.random.normal(_synop_subkey_1, h.shape)</code>(메서드 시그니처에 <code>rng_key=None</code> 자동 주입 포함) 또는 SynOP <code>sc.randn_like(..., seed=...)</code>로 승격됩니다.</li><li><strong>JAX JIT 안전성 경고</strong>: <code>if h.sum() &gt; 0:</code> 같은 데이터 의존적 조건문은 구조를 보존하되 <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code> 주석을 명시적으로 부착합니다.</li><li><strong>완전한 감사 추적</strong>: <code>receipt.diff</code>(unified patch), <code>receipt.rewrite_log</code>, <code>receipt.warnings</code> 및 Rust가 생성한 <code>weight_remap_script</code>를 반환합니다.</li></ul>
-<h3 id="예제-동적-kv-캐시-루프-모델-리라이트하기">예제: 동적 KV-캐시 / 루프 모델 리라이트하기<a class="anchor" href="#예제-동적-kv-캐시-루프-모델-리라이트하기" aria-label="Link to section">#</a></h3>
+<h2 id="3-모드-2-정밀-소스-재작성-단계별-심층-분석-moderewrite-auto">3. 모드 2 — 정밀 소스 재작성 단계별 심층 분석 (<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>)<a class="anchor" href="#3-모드-2-정밀-소스-재작성-단계별-심층-분석-moderewrite-auto" aria-label="Link to section">#</a></h2>
+<h3 id="왜-동적-제어-흐름을-평탄화flatten하면-안-되는가">왜 동적 제어 흐름을 평탄화(Flatten)하면 안 되는가<a class="anchor" href="#왜-동적-제어-흐름을-평탄화flatten하면-안-되는가" aria-label="Link to section">#</a></h3>
+<p>정적 그래프 트레이싱은 모델에 실제 추론이나 학습 로직이 들어가는 순간 무너집니다.</p>
+<ul><li>자기회귀 KV 캐시 분기 (<code>if use_cache:</code> / <code>if past_key_value is not None:</code>)</li><li><code>nn.ModuleList</code> 루프 (<code>for idx, block in enumerate(self.layers):</code>)</li><li>동적 <code>while</code> 루프, Mixture-of-Experts 라우팅, 튜플/딕셔너리를 반환하는 헬퍼 메서드 (<code>return logits, new_cache</code>)</li></ul>
+<p>이를 단일 정적 DAG로 평탄화하면 분기가 사라지거나 한 가지 트레이스 경로만 하드코딩됩니다. <code>has_dynamic_control_flow(source)</code>가 이러한 구문을 감지하면 <code>mode=&quot;auto&quot;</code>는 자동으로 <strong>정밀 AST 소스 재작성기</strong>(<code>python/synop/translate/source_rewriter.py</code>)를 가동합니다.</p>
+<h3 id="58개-연산자-rust-rewriteregistry-ssot-cratessynop-translatesrcrewriterrs">58개 연산자 Rust <code>RewriteRegistry</code> SSOT (<code>crates/synop-translate/src/rewriter.rs</code>)<a class="anchor" href="#58개-연산자-rust-rewriteregistry-ssot-cratessynop-translatesrcrewriterrs" aria-label="Link to section">#</a></h3>
+<p>모드 2에서도 <strong>프레임워크 간 직접 지름길은 일절 허용되지 않습니다</strong>. 모든 AST 레이어, 텐서 연산, 메서드 호출, 키워드 인자는 <code>N -&gt; CanonicalOpKey -&gt; N</code> 경로로 Rust의 <code>RewriteRegistry</code>를 통과합니다.</p>
+<ul><li><strong>8개 범주에 걸친 58개 <code>CanonicalOpKey</code></strong>:</li><li><strong>10개 레이어 / 컨테이너</strong>: <code>linear</code>, <code>embedding</code>, <code>rmsnorm</code>, <code>layernorm</code>, <code>groupnorm</code>, <code>conv2d</code>, <code>dropout</code>, <code>mha</code>, <code>module_list</code>, <code>sequential</code></li><li><strong>7개 활성화</strong>: <code>silu</code>, <code>gelu</code>, <code>relu</code>, <code>tanh</code>, <code>sigmoid</code>, <code>softmax</code>, <code>log_softmax</code></li><li><strong>11개 산술 및 원소별 연산</strong>: <code>add</code>, <code>sub</code>, <code>mul</code>, <code>matmul</code>, <code>sqrt</code>, <code>rsqrt</code>, <code>exp</code>, <code>log</code>, <code>abs</code>, <code>where</code>, <code>clip</code></li><li><strong>4개 리덕션</strong>: <code>sum</code>, <code>mean</code>, <code>max</code>, <code>argmax</code></li><li><strong>13개 형상 및 생성</strong>: <code>concat</code>, <code>stack</code>, <code>reshape</code>, <code>transpose</code>, <code>permute</code>, <code>squeeze</code>, <code>unsqueeze</code>, <code>zeros</code>, <code>ones</code>, <code>full</code>, <code>arange</code>, <code>zeros_like</code>, <code>ones_like</code></li><li><strong>2개 어텐션 / 축약</strong>: <code>sdpa</code>, <code>einsum</code></li><li><strong>3개 상태 기반 RNG</strong>: <code>randn</code>, <code>randn_like</code>, <code>rand</code></li><li><strong>8개 인플레이스 변이</strong>: <code>inplace_add</code>, <code>inplace_sub</code>, <code>inplace_mul</code>, <code>inplace_relu</code>, <code>inplace_silu</code>, <code>inplace_gelu</code>, <code>inplace_tanh</code>, <code>inplace_sigmoid</code></li></ul>
+<h4 id="허브-심볼-및-키워드-인자-투영-dimaxis-keepdimkeepdims-biasuse-bias-epsepsilon">허브 심볼 및 키워드 인자 투영 (<code>dim↔axis</code>, <code>keepdim↔keepdims</code>, <code>bias↔use_bias</code>, <code>eps↔epsilon</code>)<a class="anchor" href="#허브-심볼-및-키워드-인자-투영-dimaxis-keepdimkeepdims-biasuse-bias-epsepsilon" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>소스 표현식 (PyTorch)</th><th>SynOP 허브 키</th><th>투영된 <code>jax_flax_nnx</code></th><th>투영된 <code>synop_python</code></th></tr></thead><tbody><tr><td><code>nn.Linear(d, d, bias=True)</code></td><td><code>synop::layer::linear</code></td><td><code>nnx.Linear(d, d, use_bias=True, rngs=rngs)</code></td><td><code>snn.Linear(d, d, bias=True)</code></td></tr><tr><td><code>nn.LayerNorm(d, eps=1e-5)</code></td><td><code>synop::layer::layernorm</code></td><td><code>nnx.LayerNorm(d, epsilon=1e-5, rngs=rngs)</code></td><td><code>snn.LayerNorm(d, eps=1e-5)</code></td></tr><tr><td><code>torch.cat([h, x], dim=-1)</code></td><td><code>synop::op::concat</code></td><td><code>jnp.concatenate([h, x], axis=-1)</code></td><td><code>sc.cat_dim([h, x], dim=-1)</code></td></tr><tr><td><code>h.mean(dim=-1, keepdim=True)</code></td><td><code>synop::op::mean</code></td><td><code>jnp.mean(h, axis=-1, keepdims=True)</code></td><td><code>sc.mean_dim(h, dim=-1, keepdim=True)</code></td></tr><tr><td><code>F.gelu(h)</code></td><td><code>synop::op::gelu</code></td><td><code>jnn.gelu(h, approximate=True)</code></td><td><code>sc.gelu(h)</code></td></tr></tbody></table></div>
+<blockquote class="callout"><p><strong>실전 PyTorch 에일리어싱 함정 사례 연구 — <code>h = x; h += delta</code>가 <code>x</code>를 조용히 오염시키는 이유</strong>  PyTorch로 흔히 작성하는 잔차 루프를 살펴봅니다. ``<code>python h = x for layer in self.layers:     delta = layer(h)     delta.relu_()     h += delta  # &lt;-- BUG: mutates caller&#x27;s </code>x<code> in place through alias </code>h<code>! </code>`<code> PyTorch에서 </code>h = x<code>는 정확히 동일한 기저 스토리지에 두 번째 이름을 바인딩할 뿐입니다. </code>h += delta<code>를 실행하면 호출자의 </code>x<code>가 조용히 덮어쓰여 잔차 스킵 연결이나 캐시된 KV 텐서가 망가지거나, </code>RuntimeError: one of the variables needed for gradient computation has been modified by an inplace operation<code>이 터집니다. JAX에서는 인플레이스 변이 자체가 원천 금지됩니다.  SynOP의 </code>SourceRewriter<code>는 </code>for<code> 루프는 건드리지 않으면서 루프 내부의 두 변이를 모두 순수 SSA로 정화합니다. </code>`<code>python delta = jnn.relu(delta) h = h + delta </code>`<code> 이제 </code>x`는 절대 변이되지 않고 모든 중간 텐서가 불변 SSA가 되어, 재작성된 모듈은 JAX 순수성과 PyTorch 오토그래드 안전성을 동시에 만족합니다.</p></blockquote>
+<h3 id="상태-기반-rng-승격-jax-jit-경고-diff-및-synop-rust-스켈레톤">상태 기반 RNG 승격, JAX JIT 경고, Diff 및 <code>synop_rust</code> 스켈레톤<a class="anchor" href="#상태-기반-rng-승격-jax-jit-경고-diff-및-synop-rust-스켈레톤" aria-label="Link to section">#</a></h3>
+<ul><li><strong><code>jax.random.split</code> 승격</strong>: 동적 분기나 루프 내부의 <code>torch.randn_like(h)</code>는 다음과 같이 재작성됩니다. ``<code>python rng_key, _synop_subkey_1 = jax.random.split(rng_key) noise = jax.random.normal(_synop_subkey_1, h.shape) </code>`<code> 그리고 </code>SourceRewriter<code>가 감싸는 메서드 시그니처에 </code>rng_key=None<code>을 자동 주입합니다(</code>synop_python<code>에서는 결정론적 </code>sc.randn_like(h, seed=...)`로 재작성됩니다).</li><li><strong>JAX JIT 데이터 의존 분기 경고</strong>: JAX/Flax를 타깃으로 할 때 텐서 리덕션을 읽는 조건문(<code>if h.sum() &gt; 0:</code>, <code>mean</code>, <code>any</code>, <code>all</code>, <code>item</code>, <code>norm</code>)은 호스트 로직을 깨뜨리지 않고 그대로 보존하되, 인라인으로 <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code> 주석을 달고 <code>receipt.warnings</code>에도 기록합니다.</li><li><strong>완전한 감사 추적</strong>: 모든 재작성은 <code>receipt.diff</code>(표준 unified 패치), <code>receipt.rewrite_log</code>(노드별 구조화 규칙 로그), <code>receipt.warnings</code>, 그리고 Rust가 생성한 <code>receipt.weight_remap_script</code>를 반환합니다.</li><li><strong>동적 Python → <code>synop_rust</code> 구조적 스켈레톤</strong>: 정적 모델은 완전하고 컴파일 가능한 Rust 구조체와 순전파 메서드를 방출합니다. <code>synop_rust</code>를 타깃으로 하는 동적 Python 제어 흐름 재작성은 정적 Rust 타입 주석이 필요한 동적 Python 표현식 위치마다 명시적인 <code>// TODO(synop-hub)</code> 마커가 포함된 구조적 Rust <code>struct</code> + <code>if</code>/<code>for</code> 스켈레톤을 방출합니다.</li></ul>
 <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">from synop import translate as st
 
-# Automatically detects `for` / `if use_cache:` and uses surgical hub-backed rewriting
-receipt = st.transpile_code(dynamic_pytorch_source, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
+receipt = st.transpile_code(dynamic_kv_cache_pytorch, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
 assert receipt.mode == &quot;rewrite&quot;
-print(receipt.diff)       # Unified diff of exact changes
-print(receipt.code)       # Runnable Flax NNX preserving every `if`/`for`/KV-cache branch
-print(receipt.warnings)   # Includes any JAX JIT data-dependent branch notices
+print(receipt.diff)          # Exact unified diff of surgical rewrites
+print(receipt.warnings)      # JAX JIT data-dependent branch notices (if any)
+print(receipt.rewrite_log)   # Every CanonicalOpKey applied
 
-# Or rewrite directly to live SynOP Python (runs natively on Rust `snn`/`sc` kernels!)
-synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&quot;)</code></pre></div>
+# Or target SynOP Python directly (runs natively on Rust `snn`/`sc` kernels!)
+synop_rw = st.rewrite_source(dynamic_kv_cache_pytorch, target=&quot;synop_python&quot;)</code></pre></div>
 <hr />
-<h2 id="4-검증-범위-및-한계-명시">4. 검증 범위 및 한계 명시<a class="anchor" href="#4-검증-범위-및-한계-명시" aria-label="Link to section">#</a></h2>
-<ul><li><strong>전체 6개 언어 종단 간 라이브 검증 완료</strong>:</li><li><strong>Rust</strong>: <code>synop-translate</code> <strong>44 / 44 PASS</strong>(<code>RUSTFLAGS=&quot;-D warnings&quot;</code>, <code>#![forbid(unsafe_code)]</code>) + <code>synop-ffi</code> <strong>5 / 5 PASS</strong>(C99 심볼 20개 + <code>synop_string_free</code>, 고정 레이아웃 POD 2종 <code>48B</code>/<code>32B</code>).</li><li><strong>Python</strong>: 제로 의존성 <code>.venv</code> <strong>102 / 102</strong> PASS + 라이브 <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + 라이브 SynOP Rust 커널 실행 <strong>17 / 17</strong> PASS(캐노니컬 정적 모델 및 다중 분기 동적 <code>if</code>/<code>for</code>/<code>ModuleList</code> 모델 모두 <code>max_abs_err &lt; 1e-5</code>, <code>cosine_similarity &gt; 0.999999</code>).</li><li><strong>TypeScript (<code>@synop-rs/synop</code>, Node-API v9)</strong>: Node 20 테스트 <strong>80 / 80</strong> PASS(Translate N-API 연산 22개, <code>tsc --noEmit</code> strict).</li><li><strong>C99 &amp; C++20 (<code>-fno-exceptions -fno-rtti</code>)</strong>: CTest <strong>14 / 14</strong> PASS(엄격한 C99 <code>-pedantic</code>, <code>synop_translate_test</code>, <code>synop_translate_no_except_test</code> 포함).</li><li><strong>C# / Unity (<code>netstandard2.1</code> + <code>net8.0</code>)</strong>: xUnit <strong>43 / 43</strong> PASS(<code>TreatWarningsAsErrors</code>, <code>Unsafe.SizeOf</code>로 <code>48B</code>/<code>32B</code> 검증).</li><li><strong>Java 23 Panama FFM + Kotlin Multiplatform</strong>: Gradle JUnit 5 <strong>187 / 187</strong> PASS(<code>javac -Xlint:all -Werror</code>, <code>kotlinc allWarningsAsErrors = true</code>, <code>androidMain</code> <code>kotlinc -Werror</code> PASS).</li><li><strong>구문 및 대수 검증 완료 (런타임 선택 사항)</strong>:</li><li>생성된 <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, <code>jax_pure</code> 타깃은 <code>ast.parse</code> + <code>compile</code> 및 정밀 Rust 가중치 전치 수학(<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, QKV, RoPE)으로 검증되었습니다. 전체 JAX 런타임 실행을 위해서는 Python 환경에 <code>jax</code>와 <code>flax</code>를 별도로 설치해야 합니다.</li><li><strong>동적 Python → Rust (<code>synop_rust</code>)</strong>:</li><li>정적 모델은 컴파일 가능한 완전한 Rust 구조체와 순전파 함수를 출력합니다. 동적 Python 제어 흐름을 <code>synop_rust</code>로 리라이트할 때는 구조적 <code>struct</code> + <code>if</code>/<code>for</code> 스켈레톤을 생성하며, Python 표현식에 정적 Rust 타입 어노테이션이 필요한 위치마다 명시적인 <code>// TODO(synop-hub)</code> 마커를 남깁니다.</li></ul><nav class="pager"><a href="06-deep-diagnostics-suite.html">&larr; 06. 심층 진단 스위트</a><a href="08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진 &rarr;</a></nav>
+<h2 id="4-6개-언어-전체에서-synop-translate-호출하기">4. 6개 언어 전체에서 <code>synop-translate</code> 호출하기<a class="anchor" href="#4-6개-언어-전체에서-synop-translate-호출하기" aria-label="Link to section">#</a></h2>
+<p><code>synop-translate</code>는 <code>crates/synop-ffi</code>(<strong>순수 C99 심볼 20개</strong> + <strong>고정 레이아웃 POD 2개</strong>: <code>SynopEquivalenceReport</code> <code>48B</code>, <code>SynopHubCertSummary</code> <code>32B</code>)와 <code>crates/synop-node</code>(<strong>N-API 연산 22개</strong>)를 통해 노출되므로, 모든 호스트 언어가 정확히 동일한 Rust 허브를 호출합니다.</p>
+<h3 id="1-python-synoptranslate">1. Python (<code>synop.translate</code>)<a class="anchor" href="#1-python-synoptranslate" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">from synop import translate as st
+
+receipt = st.transpile_hf_config(llama_cfg_json, target=&quot;jax_flax_linen&quot;, certify_hub=True)
+w_flax = st.transpose_2d_f32(w_pytorch_out_in, rows=64, cols=32)</code></pre></div>
+<h3 id="2-rust-synop-translate">2. Rust (<code>synop_translate</code>)<a class="anchor" href="#2-rust-synop-translate" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use synop_translate::{FrameworkDialect, HubOracle, SynopTranslationHub};
+
+let receipt = SynopTranslationHub::transpile_hf_config(
+    llama_cfg_json,
+    FrameworkDialect::JaxFlaxNnx,
+    Some(&quot;TinyLlama&quot;),
+)?;
+let cert = HubOracle::certify_model_hub(&amp;receipt.canonical_model, &amp;[1, 2, 4], 42)?;
+assert!(cert.is_certified());</code></pre></div>
+<h3 id="3-typescript-synop-rssynop-synoptranslatehub">3. TypeScript (<code>@synop-rs/synop</code>, <code>SynopTranslateHub</code>)<a class="anchor" href="#3-typescript-synop-rssynop-synoptranslatehub" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-ts">import { translate } from &quot;@synop-rs/synop&quot;;
+
+const receipt = translate.SynopTranslateHub.transpileHfConfig(llamaCfg, &quot;jax_flax_nnx&quot;);
+const wFlax: Float32Array = translate.SynopTranslateHub.transpose2dF32(wTorch, 64, 32);
+const rule = translate.SynopTranslateHub.translateSymbolThroughHub(&quot;pytorch&quot;, &quot;torch.cat&quot;, &quot;jax_flax_nnx&quot;);
+console.log(receipt.weight_entry_count, rule?.target_symbol);</code></pre></div>
+<h3 id="4-c20-synoptranslatehpp--fno-exceptions--fno-rtti">4. C++20 (<code>synop/translate.hpp</code>, <code>-fno-exceptions -fno-rtti</code>)<a class="anchor" href="#4-c20-synoptranslatehpp--fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-cpp">#include &quot;synop/translate.hpp&quot;
+
+auto receipt = synop::translate::transpile_hf_config(llama_cfg_json, &quot;pytorch&quot;, &quot;TinyLlama&quot;);
+if (!receipt) {
+    std::fprintf(stderr, &quot;translate failed: %.*s\n&quot;,
+                 static_cast&lt;int&gt;(receipt.error().len), receipt.error().message);
+    return 1;
+}
+auto plan = synop::translate::build_weight_plan(ir_json, &quot;jax_flax_linen&quot;);</code></pre></div>
+<h3 id="5-c-net-unity-synoptranslatesynoptranslationhub">5. C# / .NET / Unity (<code>SynOP.Translate.SynopTranslationHub</code>)<a class="anchor" href="#5-c-net-unity-synoptranslatesynoptranslationhub" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-csharp">using SynOP.Translate;
+
+var receipt = SynopTranslationHub.TranspileHfConfig(llamaCfgJson, &quot;jax_flax_nnx&quot;, &quot;TinyLlama&quot;);
+if (!receipt.IsOk) throw new InvalidOperationException(receipt.Error.Message);
+var hwio = SynopTranslationHub.TransposeOihwToHwioF32(oihwWeights, o: 16, i: 3, kh: 3, kw: 3);</code></pre></div>
+<h3 id="6-java-23-panama-ffm-synoptranslate-및-kotlin-multiplatform-synoptranslatekmp">6. Java 23 Panama FFM (<code>SynopTranslate</code>) 및 Kotlin Multiplatform (<code>SynopTranslateKmp</code>)<a class="anchor" href="#6-java-23-panama-ffm-synoptranslate-및-kotlin-multiplatform-synoptranslatekmp" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-java">// Java 23 (jvm/synop-java) — confined Arena + automatic synop_string_free in finally
+SynopResult&lt;String&gt; receiptJson = SynopTranslate.transpileHfConfig(llamaCfgJson, &quot;pytorch&quot;, &quot;TinyLlama&quot;);
+if (!receiptJson.isOk()) throw new IllegalStateException(receiptJson.error().message());</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">kotlin</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-kotlin">// Kotlin Multiplatform commonMain (jvm/synop-kmp) — runs on JVM, Android, and iOS
+val receipt = SynopTranslateKmp.transpileHfConfig(llamaCfgJson, targetDialect = &quot;jax_flax_nnx&quot;)
+val plan = SynopTranslateKmp.buildWeightPlan(irJson, targetDialect = &quot;jax_flax_nnx&quot;)</code></pre></div>
+<hr />
+<h2 id="5-범위-검증-매트릭스-및-정직한-경계">5. 범위, 검증 매트릭스 및 정직한 경계<a class="anchor" href="#5-범위-검증-매트릭스-및-정직한-경계" aria-label="Link to section">#</a></h2>
+<h3 id="라이브-엔드투엔드-검증-매트릭스">라이브 엔드투엔드 검증 매트릭스<a class="anchor" href="#라이브-엔드투엔드-검증-매트릭스" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>언어 / 타깃</th><th>크레이트 / 스위트</th><th>검증된 커버리지</th></tr></thead><tbody><tr><td><strong>Rust 코어</strong></td><td><code>crates/synop-translate</code></td><td><strong>44 / 44 PASS</strong> (<code>RUSTFLAGS=&quot;-D warnings&quot;</code>, <code>#![forbid(unsafe_code)]</code>, 외부 크레이트 0개)</td></tr><tr><td><strong>순수 C99 FFI</strong></td><td><code>crates/synop-ffi</code></td><td><strong>5 / 5 PASS</strong> (C99 심볼 20개 + <code>synop_string_free</code>, <code>48B</code>/<code>32B</code> 정적 단언 POD)</td></tr><tr><td><strong>Python (무의존성 + 라이브 ML)</strong></td><td><code>python/synop/translate</code></td><td>무의존성 <code>.venv</code> <strong>102 / 102</strong> PASS + 라이브 <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + 라이브 SynOP Rust 커널 실행 <strong>17 / 17</strong> PASS (표준 정적 모델 및 동적 <code>if</code>/<code>for</code>/<code>ModuleList</code> 모델 모두 <code>max_abs_err &lt; 1e-5</code>, <code>cosine_similarity &gt; 0.999999</code>)</td></tr><tr><td><strong>TypeScript (Node-API v9)</strong></td><td><code>@synop-rs/synop</code></td><td>Node 20 테스트 <strong>80 / 80</strong> PASS (N-API translate 연산 22개, 엄격 <code>tsc --noEmit</code>)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td><code>cpp/</code> (CTest)</td><td>CTest <strong>14 / 14</strong> PASS (엄격 C99 <code>-pedantic</code>, <code>synop_translate_test</code>, <code>-fno-exceptions -fno-rtti</code> 기반 <code>synop_translate_no_except_test</code>)</td></tr><tr><td><strong>C# / Unity</strong></td><td><code>csharp/</code> (<code>netstandard2.1</code> + <code>net8.0</code>)</td><td>xUnit <strong>43 / 43</strong> PASS (<code>TreatWarningsAsErrors</code>, <code>Unsafe.SizeOf</code>로 <code>48B</code>/<code>32B</code> 검증)</td></tr><tr><td><strong>Java 23 + KMP</strong></td><td><code>jvm/synop-java</code> + <code>jvm/synop-kmp</code></td><td>Gradle JUnit 5 <strong>187 / 187</strong> PASS (<code>javac -Xlint:all -Werror</code>, <code>kotlinc allWarningsAsErrors = true</code>, <code>androidMain</code> <code>kotlinc -Werror</code> PASS)</td></tr></tbody></table></div>
+<h3 id="정직한-경계-및-실전-팁">정직한 경계 및 실전 팁<a class="anchor" href="#정직한-경계-및-실전-팁" aria-label="Link to section">#</a></h3>
+<ul><li><strong>JAX 런타임 실행은 선택 사항입니다</strong>: 생성된 <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, <code>jax_pure</code> 타깃은 <code>ast.parse</code> + <code>compile</code>과 정확한 Rust 가중치 전치 대수(<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, QKV 분할/융합, RoPE 순열)로 검증됩니다. 라이브 JAX 실행을 위해서는 Python 환경에 <code>jax</code>와 <code>flax</code>를 설치해야 합니다.</li><li><strong>동적 Python → <code>synop_rust</code></strong>: 정적 표준 모델은 완전하고 컴파일 가능한 Rust 구조체와 순전파 함수를 방출합니다. <code>synop_rust</code>를 타깃으로 하는 동적 Python 제어 흐름 재작성은 동적 Python 표현식에 정적 Rust 타입 주석이 필요한 위치마다 명시적인 <code>// TODO(synop-hub)</code> 마커가 포함된 구조적 <code>struct</code> + <code>if</code>/<code>for</code> 스켈레톤을 방출합니다.</li><li><strong>커스텀 연산은 절대 조용히 누락되지 않습니다</strong>: 인식되지 않은 레이어나 연산은 <code>LayerKind::Custom</code> / <code>GraphOp::CustomOp</code>로 명시적으로 유지되고 <code>SeverityLevel::Warn</code>을 방출하며 <code>verification.coverage_pct</code>를 정직하게 낮춰 배포 전 모든 공백을 점검할 수 있게 합니다.</li><li><strong>JAX 배포 전에 항상 <code>receipt.warnings</code>를 확인하십시오</strong>: 재작성된 코드를 <code>@jax.jit</code>로 감싸기 전에 <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code> 주석을 모두 검토하십시오.</li></ul><nav class="pager"><a href="06-deep-diagnostics-suite.html">&larr; 06. 심층 진단 스위트</a><a href="08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-허브-앤-스포크hub-and-spoke-이중-모드-아키텍처">1. 허브 앤 스포크(Hub-and-Spoke) 이중 모드 아키텍처</a><a class="lvl-2" href="#2-모드-1-캐노니컬-ir-허브-및-7-타깃-위빙-modecanonical">2. 모드 1 — 캐노니컬 IR 허브 및 7-타깃 위빙 (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#핵심-rust-컴포넌트-cratessynop-translatesrc">핵심 Rust 컴포넌트 (crates/synop-translate/src/)</a><a class="lvl-3" href="#예제-단일-모델을-전체-7개-타깃으로-위빙하고-라이브-인증하기">예제: 단일 모델을 전체 7개 타깃으로 위빙하고 라이브 인증하기</a><a class="lvl-2" href="#3-모드-2-하이브리드-정밀-소스-리라이터-moderewrite-auto">3. 모드 2 — 하이브리드 정밀 소스 리라이터 (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#예제-동적-kv-캐시-루프-모델-리라이트하기">예제: 동적 KV-캐시 / 루프 모델 리라이트하기</a><a class="lvl-2" href="#4-검증-범위-및-한계-명시">4. 검증 범위 및 한계 명시</a></aside>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-왜-허브-앤-스포크n---synop---n가-쌍별n-n-변환기보다-우월한가">1. 왜 허브-앤-스포크(N -&gt; SynOP -&gt; N)가 쌍별(N × N) 변환기보다 우월한가</a><a class="lvl-3" href="#이중-모드-허브-앤-스포크-아키텍처">이중 모드 허브-앤-스포크 아키텍처</a><a class="lvl-3" href="#올바른-모드-선택하기">올바른 모드 선택하기</a><a class="lvl-2" href="#2-모드-1-표준-ir-허브-단계별-심층-분석-modecanonical">2. 모드 1 — 표준 IR 허브 단계별 심층 분석 (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#단계-21-synopcanonicalmodel-ir-해부-cratessynop-translatesrcirrs">단계 2.1: SynopCanonicalModel IR 해부 (crates/synop-translate/src/ir.rs)</a><a class="lvl-3" href="#단계-22-dialectverifier-자동-정화-및-구조적-감사-verifierrs">단계 2.2: DialectVerifier — 자동 정화 및 구조적 감사 (verifier.rs)</a><a class="lvl-3" href="#단계-23-hfingest-11개-huggingface-아키텍처-계열-20종-model-type-hf-ingestrs">단계 2.3: HfIngest — 11개 HuggingFace 아키텍처 계열 (20종 model_type) (hf_ingest.rs)</a><a class="lvl-3" href="#단계-24-weighttranslator-정확한-양방향-레이아웃-대수-weightsrs">단계 2.4: WeightTranslator — 정확한 양방향 레이아웃 대수 (weights.rs)</a><a class="lvl-3" href="#단계-25-huboracle-및-실시간-동치성-인증-oraclers-transpilerpy">단계 2.5: HubOracle 및 실시간 동치성 인증 (oracle.rs + transpiler.py)</a><a class="lvl-2" href="#3-모드-2-정밀-소스-재작성-단계별-심층-분석-moderewrite-auto">3. 모드 2 — 정밀 소스 재작성 단계별 심층 분석 (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#왜-동적-제어-흐름을-평탄화flatten하면-안-되는가">왜 동적 제어 흐름을 평탄화(Flatten)하면 안 되는가</a><a class="lvl-3" href="#58개-연산자-rust-rewriteregistry-ssot-cratessynop-translatesrcrewriterrs">58개 연산자 Rust RewriteRegistry SSOT (crates/synop-translate/src/rewriter.rs)</a><a class="lvl-3" href="#상태-기반-rng-승격-jax-jit-경고-diff-및-synop-rust-스켈레톤">상태 기반 RNG 승격, JAX JIT 경고, Diff 및 synop_rust 스켈레톤</a><a class="lvl-2" href="#4-6개-언어-전체에서-synop-translate-호출하기">4. 6개 언어 전체에서 synop-translate 호출하기</a><a class="lvl-3" href="#1-python-synoptranslate">1. Python (synop.translate)</a><a class="lvl-3" href="#2-rust-synop-translate">2. Rust (synop_translate)</a><a class="lvl-3" href="#3-typescript-synop-rssynop-synoptranslatehub">3. TypeScript (@synop-rs/synop, SynopTranslateHub)</a><a class="lvl-3" href="#4-c20-synoptranslatehpp--fno-exceptions--fno-rtti">4. C++20 (synop/translate.hpp, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#5-c-net-unity-synoptranslatesynoptranslationhub">5. C# / .NET / Unity (SynOP.Translate.SynopTranslationHub)</a><a class="lvl-3" href="#6-java-23-panama-ffm-synoptranslate-및-kotlin-multiplatform-synoptranslatekmp">6. Java 23 Panama FFM (SynopTranslate) 및 Kotlin Multiplatform (SynopTranslateKmp)</a><a class="lvl-2" href="#5-범위-검증-매트릭스-및-정직한-경계">5. 범위, 검증 매트릭스 및 정직한 경계</a><a class="lvl-3" href="#라이브-엔드투엔드-검증-매트릭스">라이브 엔드투엔드 검증 매트릭스</a><a class="lvl-3" href="#정직한-경계-및-실전-팁">정직한 경계 및 실전 팁</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -220,6 +340,8 @@ synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&q
   </div>
 
   <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>

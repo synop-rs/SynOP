@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../../assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
 </head>
 <body data-base="../" data-root="../../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
@@ -69,44 +70,317 @@
 
     <main class="content">
       <h1 id="05-범용-강화학습-및-사후-학습-synop-frameworkrl">05 — 범용 강화학습 및 사후 학습 (<code>synop-framework::rl</code>)<a class="anchor" href="#05-범용-강화학습-및-사후-학습-synop-frameworkrl" aria-label="Link to section">#</a></h1>
-<p>Layer 6(<code>synop-framework::rl</code>)은 <strong>LLM 사후 학습 / RLVR, 온폴리시 및 분포 매칭 증류(distillation), 디퓨전/플로 RL, 비디오 네이티브 RL, 오디오 코덱-LM RL, 고전 제어/로보틱스 RL, 그리고 모델 기반 월드 모델 RL</strong>을 <strong>20개의 라이브 콜백 브리지 트레이너</strong>로 통합하며, 모든 <strong>6개 언어</strong>(Rust, Python, TypeScript, C99/C++20, C#/Unity IL2CPP, Java 23 Panama FFM)에서 100% 동일한 기능 정합성을 제공합니다.</p>
+<p>레이어 6(<code>synop-framework::rl</code>)은 <strong>LLM 사후 학습 및 RLVR, 온-폴리시 및 분포 매칭 증류, 이미지/비디오 디퓨전 및 플로우 RL, 비디오 네이티브 자기회귀 RL, 다중 코드북 오디오-LM RL, 고전 제어/로보틱스 RL, 모델 기반 월드 모델 RL</strong>을 <strong>7개 트레이너 계열과 20개의 라이브 콜백 브리지 트레이너</strong>로 통합하며, <strong>6개 언어 전체</strong>(Rust, Python, TypeScript, C99/C++20/UE5, C#/Unity IL2CPP, Java 23 Panama FFM / Android JNI)에서 100% 동등하게 동작합니다.</p>
 <hr />
-<h2 id="1-전체-20개-트레이너-카탈로그">1. 전체 20개 트레이너 카탈로그<a class="anchor" href="#1-전체-20개-트레이너-카탈로그" aria-label="Link to section">#</a></h2>
-<h3 id="a-llm-멀티모달-사후-학습-및-rlvr-rltrainersllm-5개-트레이너">A. LLM / 멀티모달 사후 학습 및 RLVR (<code>rl::trainers::llm</code> — 5개 트레이너)<a class="anchor" href="#a-llm-멀티모달-사후-학습-및-rlvr-rltrainersllm-5개-트레이너" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘 / 변형</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>GrpoTrainer</code></td><td><code>GRPO</code>, <code>Dr.GRPO</code>, <code>DAPO</code>, <code>RLOO</code></td><td>그룹 상대 검증 가능 보상 RL(<code>GrpoAdvantageKind</code>), clip-higher, KL 페널티, 토큰 단위 마스킹</td></tr><tr><td><code>PpoTrainer</code></td><td><code>PPO</code> (GAE + Value Head)</td><td>클리핑된 정책 대리 목적함수, 가치 클리핑, KL 컨트롤러, 크리틱 업데이트</td></tr><tr><td><code>DpoTrainer</code></td><td><code>DPO</code>, <code>IPO</code>, <code>SimPO</code>, <code>KTO</code>, <code>ORPO</code></td><td><code>PreferenceAlgorithm</code>을 통한 통합 선호도 최적화</td></tr><tr><td><code>SftTrainer</code></td><td>지도 미세조정 (Supervised Fine-Tuning)</td><td>프롬프트 마스킹 교차 엔트로피, 패킹, 그래디언트 누적</td></tr><tr><td><code>RewardTrainer</code></td><td>Bradley-Terry 보상 모델링</td><td>쌍별 마진 랭킹 손실 및 보정(calibration) 진단</td></tr></tbody></table></div>
-<h3 id="b-온폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">B. 온폴리시 및 분포 매칭 증류 (<code>rl::trainers::distill</code> — 3개 트레이너)<a class="anchor" href="#b-온폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>적용 도메인</th></tr></thead><tbody><tr><td><code>OpdTrainer</code></td><td>On-Policy Distillation (<code>OPD</code> / <code>GKD</code>)</td><td>학생 롤아웃 + 교사 토큰 단위 reverse/forward/JS KL</td></tr><tr><td><code>DmdTrainer</code></td><td>Distribution Matching Distillation (<code>DMD</code> / <code>DMD2</code>)</td><td>가짜 스코어 크리틱(fake-score critic)을 활용한 소수 스텝 / 1스텝 디퓨전 및 플로 생성기 증류</td></tr><tr><td><code>ScmTrainer</code></td><td>Continuous-Time Consistency (<code>sCM</code>)</td><td>TrigFlow / 연속 시간 일관성(consistency) 증류</td></tr></tbody></table></div>
-<h3 id="c-이미지-및-비디오-디퓨전-플로-rl-rltrainersdiffusion-3개-트레이너">C. 이미지 및 비디오 디퓨전 / 플로 RL (<code>rl::trainers::diffusion</code> — 3개 트레이너)<a class="anchor" href="#c-이미지-및-비디오-디퓨전-플로-rl-rltrainersdiffusion-3개-트레이너" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>FlowGrpoTrainer</code></td><td>Flow-GRPO / DDPO</td><td>Rectified Flow 및 디퓨전 궤적 상의 그룹 상대 SDE/ODE 궤적 RL</td></tr><tr><td><code>DiffusionDpoTrainer</code></td><td>Diffusion-DPO</td><td>쌍으로 생성된 샘플에 대한 직접 선호도 최적화</td></tr><tr><td><code>ReflTrainer</code></td><td>ReFL / DRaFT</td><td>미분 가능한 보상 모델(<code>DifferentiableReward</code>)을 통한 직접 역전파</td></tr></tbody></table></div>
-<h3 id="d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">D. 비디오 네이티브 RL 및 자기회귀 비디오 증류 (<code>rl::trainers::video</code> — 2개 트레이너)<a class="anchor" href="#d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>VideoGrpoTrainer</code></td><td>Video-GRPO</td><td>시공간 그룹 롤아웃 채점(시간적 일관성 + 모션 + 미적 보상)</td></tr><tr><td><code>SelfForcingVideoTrainer</code></td><td>CausVid / Self-Forcing</td><td>학생 모델 자체의 캐시된 프레임 위에서 수행하는 자기회귀 인과 비디오 생성 학습</td></tr></tbody></table></div>
-<h3 id="e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">E. 오디오 언어 모델 / 음성 코덱-LM RL (<code>rl::trainers::audio_lm</code> — 3개 트레이너)<a class="anchor" href="#e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>AudioLmGrpoTrainer</code></td><td>Multi-Codebook RVQ GRPO</td><td>음향/의미 코드북 가중 검증 가능 보상(ASR WER, 화자 유사도, MOS)</td></tr><tr><td><code>AudioLmDpoTrainer</code></td><td>Multi-Codebook RVQ DPO</td><td>계층적 오디오 코덱 스트림 전반에 걸친 선호도 최적화</td></tr><tr><td><code>AudioLmOpdTrainer</code></td><td>Audio-LM On-Policy Distillation</td><td>프레임/코드북 정렬 교사-학생 KL(<code>AudioLmOpdMode</code>)</td></tr></tbody></table></div>
-<h3 id="f-고전-제어-로보틱스-및-월드-모델-rl-rltrainerscontrol-world-4개-트레이너">F. 고전 제어, 로보틱스 및 월드 모델 RL (<code>rl::trainers::{control, world}</code> — 4개 트레이너)<a class="anchor" href="#f-고전-제어-로보틱스-및-월드-모델-rl-rltrainerscontrol-world-4개-트레이너" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>EnvPpoTrainer</code></td><td>벡터화 환경 PPO</td><td><code>SyncVecEnv</code> 및 GAE 기반 온폴리시 연속/이산 제어</td></tr><tr><td><code>SacTrainer</code></td><td>Soft Actor-Critic (<code>SAC</code>)</td><td>자동 alpha 튜닝 및 리플레이 버퍼를 갖춘 오프폴리시 최대 엔트로피 액터-크리틱</td></tr><tr><td><code>DqnTrainer</code></td><td>Double-DQN (<code>DDQN</code>)</td><td>타깃 네트워크 및 우선순위/균등 리플레이를 갖춘 이산 행동 오프폴리시 Q-러닝</td></tr><tr><td><code>DreamerTrainer</code></td><td>DreamerV3 / Dyna</td><td>학습된 잠재 RSSM 월드 모델 + 상상(imagination) 롤아웃 + symlog two-hot 가치 학습</td></tr></tbody></table></div>
+<h2 id="1-아키텍처-개요-분리된-spi-콜백이-어디서나-작동하는-이유">1. 아키텍처 개요: 분리된 SPI 콜백이 어디서나 작동하는 이유<a class="anchor" href="#1-아키텍처-개요-분리된-spi-콜백이-어디서나-작동하는-이유" aria-label="Link to section">#</a></h2>
+<p>대부분의 RL 프레임워크는 손실 수학을 단일 모델 런타임, 롤아웃 엔진, 또는 시뮬레이터에 강하게 결합합니다. 텍스트 LLM에서 정류 플로우(rectified-flow) 비디오 모델, 다중 코드북 음성 코덱, 혹은 Unity/UE5 물리 루프로 옮겨가는 순간 전체 학습 스택을 처음부터 다시 작성해야 합니다.</p>
+<p>SynOP은 레이어 6을 좁은 <strong>서비스 제공자 인터페이스(<code>crates/synop-framework/src/rl/spi.rs</code>)</strong> 경계로 깔끔하게 분리합니다.</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1006.6 717.0" width="1007" height="717" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 145.3 76.0 C 145.3 115.1, 682.3 118.4, 682.3 157.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 459.6 76.0 C 459.6 114.4, 421.3 117.6, 421.3 156.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 503.3 561.0 C 503.3 650.8, 503.3 284.2, 503.3 374.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 817.6 76.0 C 817.6 219.0, 503.3 231.0, 503.3 374.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 503.3 429.0 C 503.3 467.4, 503.3 470.6, 503.3 509.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 503.3 561.0 C 503.3 599.4, 503.3 602.6, 503.3 641.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 682.3 209.5 C 682.3 236.1, 503.3 238.4, 503.3 265.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="24.0" y="24.0" width="242.6" height="52.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="25.0" width="240.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="145.3" y="54.0" text-anchor="middle" class="dg-title">RolloutBackend / Env / VecEnv</text>
+  </g>
+  <g class="dg-node">
+    <rect x="338.3" y="509.0" width="330.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="339.3" y="510.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="503.3" y="539.0" text-anchor="middle" class="dg-title">PolicyBackend / GeneratorBackend / WorldModelBackend</text>
+  </g>
+  <g class="dg-node">
+    <rect x="294.6" y="24.0" width="330.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="295.6" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="459.6" y="54.0" text-anchor="middle" class="dg-title">RewardFn / CompositeReward / DifferentiableReward</text>
+  </g>
+  <g class="dg-node">
+    <rect x="652.6" y="24.0" width="330.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="653.6" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="817.6" y="54.0" text-anchor="middle" class="dg-title">ReferencePolicy / TeacherPolicy / ScoreCriticBackend</text>
+  </g>
+  <g class="dg-node">
+    <rect x="435.3" y="641.0" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="436.3" y="642.0" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="503.3" y="671.0" text-anchor="middle" class="dg-title">WeightSyncPort</text>
+  </g>
+  <g class="dg-node">
+    <rect x="256.3" y="156.0" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="257.3" y="157.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="421.3" y="178.2" text-anchor="middle" class="dg-title">어드밴티지 추정기</text>
+    <text x="421.3" y="196.8" text-anchor="middle" class="dg-sub">GRPO / Dr.GRPO / RLOO / GAE / Lambda-Returns</text>
+  </g>
+  <g class="dg-node">
+    <rect x="338.3" y="374.0" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="339.3" y="375.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="503.3" y="396.2" text-anchor="middle" class="dg-title">순수 함수형 손실 커널</text>
+    <text x="503.3" y="414.8" text-anchor="middle" class="dg-sub">Clipped Surrogate / DPO 계열 / OPD / DMD2 / sCM / SAC / DDQN</text>
+  </g>
+  <g class="dg-node">
+    <rect x="356.1" y="265.0" width="294.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="357.1" y="266.0" width="292.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="503.3" y="287.2" text-anchor="middle" class="dg-title">CallbackChain</text>
+    <text x="503.3" y="305.8" text-anchor="middle" class="dg-sub">DiagnosticsCallback / CheckpointPort</text>
+  </g>
+  <g class="dg-node">
+    <rect x="614.3" y="157.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="615.3" y="158.5" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="682.3" y="187.5" text-anchor="middle" class="dg-title">Core</text>
+  </g>
+  <g class="dg-edge-label"><rect x="331.2" y="106.8" width="165.2" height="20.0" rx="9" /><text x="413.8" y="120.5" text-anchor="middle">RolloutSample / EnvStep</text></g>
+  <g class="dg-edge-label"><rect x="389.9" y="106.0" width="101.2" height="20.0" rx="9" /><text x="440.5" y="119.8" text-anchor="middle">RewardOutcome</text></g>
+  <g class="dg-edge-label"><rect x="404.7" y="457.5" width="197.2" height="20.0" rx="9" /><text x="503.3" y="471.3" text-anchor="middle">log_probs / values / latents</text></g>
+  <g class="dg-edge-label"><rect x="536.2" y="215.0" width="248.4" height="20.0" rx="9" /><text x="660.5" y="228.8" text-anchor="middle">ref_log_probs / teacher / real_score</text></g>
+  <g class="dg-edge-label"><rect x="430.9" y="459.0" width="144.7" height="20.0" rx="9" /><text x="503.3" y="472.8" text-anchor="middle">검증된 그래디언트 신호</text></g>
+  <g class="dg-edge-label"><rect x="446.3" y="591.0" width="114.0" height="20.0" rx="9" /><text x="503.3" y="604.8" text-anchor="middle">snapshot_params</text></g>
+</svg></figure>
+<p>모든 트레이너는 <strong>오케스트레이션, 어드밴티지 정규화, 수치 가드레일(<code>NumericFirewall</code>), KL/선호도/증류 수학, 메트릭 집계, 수명주기 콜백</strong>을 직접 책임지고, 모델별 순전파·역전파와 환경 스텝 진행은 교체 가능한 트레이트에 위임합니다.</p>
+<div class="table-wrap"><table><thead><tr><th>SPI 트레이트</th><th>책임</th><th>대표적인 프로덕션 구현</th></tr></thead><tbody><tr><td><code>PolicyBackend</code></td><td><code>compute_log_probs</code>, <code>compute_values</code>, <code>apply_step</code>, <code>weight_generation</code>, <code>snapshot_params</code></td><td>SynOP 네이티브 모델, PyTorch/FSDP 브리지, LoRA 어댑터</td></tr><tr><td><code>RolloutBackend</code></td><td><code>generate(prompts, group_size) -&gt; Vec&lt;RolloutSample&gt;</code></td><td><code>synop-serve</code>, 원격 vLLM/SGLang 클러스터, 디퓨전/플로우 샘플러</td></tr><tr><td><code>RewardFn</code> / <code>CompositeReward</code></td><td><code>score(samples) -&gt; Vec&lt;RewardOutcome&gt;</code> (가중 합성 및 세부 내역 포함)</td><td>수학/코드 검증기, 신경망 RM, CLIP/PickScore, ASR WER, 원격 RPC</td></tr><tr><td><code>ReferencePolicy</code> / <code>TeacherPolicy</code></td><td>동결된 <code>ref_log_probs</code> 또는 <code>teacher_log_probs</code> (<code>CachedRefPolicy</code> 지원)</td><td>기본 가중치, LoRA 비활성화 순전파, 대형 교사 서버</td></tr><tr><td><code>WeightSyncPort</code></td><td><code>sync_weights(generation, params) -&gt; WeightSyncReceipt</code></td><td><code>synop-serve::WeightHotSwapCoordinator</code>, NCCL 브로드캐스트, HTTP/gRPC</td></tr><tr><td><code>GeneratorBackend</code> / <code>ScoreCriticBackend</code></td><td>소수 스텝 잠재 생성기 + 동결 실제 스코어 및 온라인 가짜 스코어 크리틱</td><td>DMD2, sCM, Self-Forcing용 DiT / UNet / 인과 비디오 DiT</td></tr><tr><td><code>DifferentiableReward</code></td><td>잠재/픽셀 공간에서 스칼라 보상 <strong>및</strong> <span class="math">$\nabla_x R(x)$</span> 직접 반환</td><td>미분 가능 심미성, PickScore 또는 물리 보상 헤드(ReFL)</td></tr><tr><td><code>Env</code> / <code>VecEnv</code> / <code>SyncVecEnv</code></td><td>에피소드 종료/절단 시 자동 리셋을 포함한 <code>reset</code> / <code>step</code></td><td>Gymnasium, MuJoCo, IsaacLab, Unity ML-Agents, UE5, Android JNI</td></tr><tr><td><code>ControlActorCritic</code> / <code>SacAgentBackend</code> / <code>DqnAgentBackend</code> / <code>WorldModelBackend</code></td><td>특화된 액터-크리틱, Q-네트워크, RSSM 상상 백엔드</td><td>연속/이산 로보틱스 정책 및 잠재 월드 모델</td></tr></tbody></table></div>
+<p>모든 손실 커널이 검증된 <code>f32</code>/<code>f64</code> 로그 확률, 잠재 텐서, 스칼라 신호 위에서 동작하므로 <strong>정책이 PyTorch, C++20/UE5, Unity IL2CPP, Node.js, Java 23 중 어디에 있든 정확히 동일한 Rust 수치 엔진이 동일하게 실행됩니다</strong>.</p>
 <hr />
-<h2 id="2-라이브-다중-언어-콜백-브리지-아키텍처">2. 라이브 다중 언어 콜백 브리지 아키텍처<a class="anchor" href="#2-라이브-다중-언어-콜백-브리지-아키텍처" aria-label="Link to section">#</a></h2>
-<p>단순히 설정 구조체만 노출하는 모의(toy) 바인딩과 달리, <strong>20개 트레이너 모두 호스트 언어의 콜백(보상, 정책 로그 확률, 환경, 크리틱)을 Rust로 직접 브리지하여 모든 언어에서 실제 학습 스텝을 실행</strong>합니다:</p>
-<div class="table-wrap"><table><thead><tr><th>호스트 언어</th><th>콜백 메커니즘</th><th>무크래시(Zero-Crash) 보장</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td>네이티브 트레이트 객체 (<code>Fn</code> / <code>Send + Sync</code>)</td><td>오버헤드 없는 직접 호출</td></tr><tr><td><strong>Python</strong></td><td><code>PyO3</code> <code>Py&lt;PyAny&gt;</code> 트램펄린 (<code>src/python/rl_trainers.rs</code>)</td><td>GIL 관리 하의 Python 예외 전파</td></tr><tr><td><strong>TypeScript</strong></td><td>Node-API v9 <code>JsFunction</code> 콜백 (<code>crates/synop-node</code>)</td><td>구조화된 JS <code>Error</code> 전파</td></tr><tr><td><strong>C99 / C++20 / UE5</strong></td><td>타입 지정 C 함수 포인터 + <code>void* user_data</code> (<code>synop_c_rl_trainers.h</code>)</td><td><code>PanicFirewall</code> + <code>synop::Expected&lt;T&gt;</code> (<code>-fno-exceptions</code>)</td></tr><tr><td><strong>C# / Unity IL2CPP</strong></td><td><code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> + <code>[MonoPInvokeCallback]</code></td><td>IL2CPP AOT 정적 델리게이트 + <code>GCHandle</code> 피닝</td></tr><tr><td><strong>Java 23 / Android JNI</strong></td><td><code>Linker.upcallStub</code> (Panama FFM) 및 <code>JavaVM</code> <code>GlobalRef</code> (<code>SyncVecEnv</code> JNI)</td><td>스코프 제한 <code>Arena</code> 수명 관리 및 JNI 예외 검사</td></tr></tbody></table></div>
+<h2 id="2-전체-워크스루-7개-계열-및-20개-라이브-트레이너-전체">2. 전체 워크스루: 7개 계열 및 20개 라이브 트레이너 전체<a class="anchor" href="#2-전체-워크스루-7개-계열-및-20개-라이브-트레이너-전체" aria-label="Link to section">#</a></h2>
+<p>모든 트레이너는 공통 <code>TrainConfig</code>(<code>learning_rate</code>, <code>max_grad_norm</code>, <code>weight_sync_every</code>, <code>seed</code>)를 포함하며 <code>CallbackChain</code>에 <code>TrainEvent::StepEnd</code>를 방출합니다.</p>
+<h3 id="한눈에-보는-카탈로그-전체-20개-트레이너">한눈에 보는 카탈로그 (전체 20개 트레이너)<a class="anchor" href="#한눈에-보는-카탈로그-전체-20개-트레이너" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>계열</th><th>트레이너</th><th>설정 구조체</th><th>기본 메트릭 접두사</th></tr></thead><tbody><tr><td>1</td><td>LLM / RLVR</td><td><code>GrpoTrainer</code></td><td><code>GrpoConfig</code></td><td><code>grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>kl</code>, <code>clip_fraction</code>)</td></tr><tr><td>2</td><td>LLM / RLVR</td><td><code>PpoTrainer</code></td><td><code>PpoConfig</code></td><td><code>ppo/*</code> (<code>loss</code>, <code>policy_loss</code>, <code>value_loss</code>, <code>approx_kl</code>)</td></tr><tr><td>3</td><td>LLM / RLVR</td><td><code>DpoTrainer</code></td><td><code>DpoConfig</code></td><td><code>dpo/*</code>, <code>orpo/*</code>, <code>kto/*</code> (<code>loss</code>, <code>margin</code>, <code>accuracy</code>)</td></tr><tr><td>4</td><td>LLM / RLVR</td><td><code>SftTrainer</code></td><td><code>SftConfig</code></td><td><code>sft/*</code> (<code>loss</code>, <code>perplexity</code>)</td></tr><tr><td>5</td><td>LLM / RLVR</td><td><code>RewardTrainer</code></td><td><code>RewardConfig</code></td><td><code>rm/*</code> (<code>loss</code>, <code>accuracy</code>, <code>margin</code>)</td></tr><tr><td>6</td><td>증류 (Distillation)</td><td><code>OpdTrainer</code></td><td><code>OpdConfig</code></td><td><code>opd/*</code> (<code>loss</code>, <code>distill_loss</code>, <code>mean_log_ratio</code>)</td></tr><tr><td>7</td><td>증류 (Distillation)</td><td><code>DmdTrainer</code></td><td><code>DmdConfig</code></td><td><code>dmd/*</code> (<code>loss</code>, <code>fake_score_loss</code>, <code>gan_loss</code>)</td></tr><tr><td>8</td><td>증류 (Distillation)</td><td><code>ScmTrainer</code></td><td><code>ScmConfig</code></td><td><code>scm/*</code> (<code>loss</code>, <code>warmup_scale</code>)</td></tr><tr><td>9</td><td>디퓨전 / 플로우</td><td><code>FlowGrpoTrainer</code></td><td><code>FlowGrpoConfig</code></td><td><code>flow_grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>kl</code>, <code>clip_fraction</code>)</td></tr><tr><td>10</td><td>디퓨전 / 플로우</td><td><code>DiffusionDpoTrainer</code></td><td><code>DiffusionDpoConfig</code></td><td><code>diffusion_dpo/*</code> (<code>loss</code>, <code>margin</code>, <code>accuracy</code>)</td></tr><tr><td>11</td><td>디퓨전 / 플로우</td><td><code>ReflTrainer</code></td><td><code>ReflConfig</code></td><td><code>refl/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>anchor_loss</code>)</td></tr><tr><td>12</td><td>비디오 네이티브</td><td><code>VideoGrpoTrainer</code></td><td><code>VideoGrpoConfig</code></td><td><code>video_grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>temporal_penalty</code>)</td></tr><tr><td>13</td><td>비디오 네이티브</td><td><code>SelfForcingVideoTrainer</code></td><td><code>SelfForcingConfig</code></td><td><code>self_forcing/*</code> (<code>loss</code>, <code>fake_score_loss</code>, <code>continuity_loss</code>)</td></tr><tr><td>14</td><td>오디오-LM</td><td><code>AudioLmGrpoTrainer</code></td><td><code>AudioLmGrpoConfig</code></td><td><code>audio_grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>alignment_penalty</code>)</td></tr><tr><td>15</td><td>오디오-LM</td><td><code>AudioLmDpoTrainer</code></td><td><code>AudioLmDpoConfig</code></td><td><code>audio_dpo/*</code> (<code>loss</code>, <code>margin</code>, <code>accuracy</code>)</td></tr><tr><td>16</td><td>오디오-LM</td><td><code>AudioLmOpdTrainer</code></td><td><code>AudioLmOpdConfig</code></td><td><code>audio_opd/*</code> (<code>loss</code>, <code>distill_loss</code>, <code>acoustic_anchor_kl</code>)</td></tr><tr><td>17</td><td>제어 / 로보틱스</td><td><code>EnvPpoTrainer</code></td><td><code>EnvPpoConfig</code></td><td><code>env_ppo/*</code> (<code>loss</code>, <code>policy_loss</code>, <code>value_loss</code>, <code>entropy</code>)</td></tr><tr><td>18</td><td>제어 / 로보틱스</td><td><code>SacTrainer</code></td><td><code>SacConfig</code></td><td><code>sac/*</code> (<code>critic_loss</code>, <code>actor_loss</code>, <code>alpha</code>, <code>alpha_loss</code>)</td></tr><tr><td>19</td><td>제어 / 로보틱스</td><td><code>DqnTrainer</code></td><td><code>DqnConfig</code></td><td><code>dqn/*</code> (<code>loss</code>, <code>epsilon</code>, <code>mean_q</code>)</td></tr><tr><td>20</td><td>월드 모델</td><td><code>DreamerTrainer</code></td><td><code>DreamerConfig</code></td><td><code>dreamer/*</code> (<code>total_loss</code>, <code>world_model_loss</code>, <code>dynamics_kl</code>, <code>actor_loss</code>, <code>critic_loss</code>)</td></tr></tbody></table></div>
+<h3 id="계열-a-llm-및-멀티모달-사후-학습-rlvr-rltrainersllm-5개-트레이너">계열 A — LLM 및 멀티모달 사후 학습 / RLVR (<code>rl::trainers::llm</code> — 5개 트레이너)<a class="anchor" href="#계열-a-llm-및-멀티모달-사후-학습-rlvr-rltrainersllm-5개-트레이너" aria-label="Link to section">#</a></h3>
+<h4 id="1-grpotrainer-grpo-drgrpo-dapo-및-rloo">1. <code>GrpoTrainer</code> — GRPO, Dr.GRPO, DAPO 및 RLOO<a class="anchor" href="#1-grpotrainer-grpo-drgrpo-dapo-및-rloo" aria-label="Link to section">#</a></h4>
+<p>그룹 상대 검증 가능 보상 강화학습(RLVR)은 프롬프트 <span class="math">$x$</span>당 <span class="math">$K = \text{group\_size}$</span>개의 롤아웃 <span class="math">$\{y_1, \dots, y_K\}$</span>를 채점하고 <code>GrpoAdvantageKind</code>로 그룹 내 어드밴티지를 계산함으로써 메모리 집약적인 크리틱 네트워크를 완전히 제거합니다.</p>
+<ul><li><strong><code>StandardGrpo</code> (기본값)</strong>: <span class="math">$A_i = \frac{r_i - \mu_g}{\sigma_g + \epsilon}$</span> (<span class="math">$\epsilon = 10^{-6}$</span>). 프롬프트별 보상 스케일을 정규화하여 보상 크기에 무관한 학습을 수행합니다.</li><li><strong><code>DrGrpo</code></strong>: <span class="math">$A_i = r_i - \mu_g$</span> (<code>GrpoGroupNormalizer::dr_grpo()</code>). 쉬운·어려운 극단 프롬프트에 과도한 가중치를 주는 <span class="math">$1/\sigma_g$</span> 난이도 편향을 제거하고 긴 추론 체인의 길이 편향을 억제합니다.</li><li><strong><code>Rloo</code></strong>: <span class="math">$A_i = r_i - \frac{1}{K - 1}\sum_{j \neq i} r_j = \frac{K}{K - 1}(r_i - \mu_g)$</span> (<code>RlooEstimator</code>). 단일 샘플 베이스라인보다 분산이 낮은 비편향 leave-one-out REINFORCE 베이스라인입니다.</li><li><strong>DAPO 레시피</strong>: 비대칭 <strong>Clip-Higher</strong>(<code>clip_low = 0.2</code>, <code>clip_high = 0.28</code>)를 구성하고, KL을 비활성화하거나 줄이며(<code>kl_beta = 0.0</code>), <code>RolloutBackend</code>에서 분산이 0인 그룹(<span class="math">$\sigma_g \approx 0$</span>)을 필터링(동적 샘플링)하여 희귀 탐색 토큰이 조기 클리핑 없이 성장하도록 합니다.</li></ul>
+<p>Schulman KL(<code>KlEstimator::K1</code>, <code>K2</code>, 또는 비음수 저분산 <code>K3</code> <span class="math">$= e^{\log\pi_{\text{ref}} - \log\pi_\theta} - (\log\pi_{\text{ref}} - \log\pi_\theta) - 1$</span>)이 결합된 토큰별 클립 대리 손실은 다음과 같습니다.</p>
+<div class="math-block">$$\mathcal{L}_{\text{GRPO}}(\theta) = -\frac{1}{N}\sum_{t=1}^{N} \min\!\left(\rho_t A_t,\; \mathrm{clip}(\rho_t, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}) A_t\right) + \beta_{\text{KL}}\, \widehat{D}_{\text{KL}}(\pi_\theta \,\|\, \pi_{\text{ref}})$$</div>
+<p>여기서 <span class="math">$\rho_t = \exp(\mathrm{clamp}(\log\pi_\theta(a_t) - \log\pi_{\text{old}}(a_t), -20, 20))$</span>입니다.</p>
+<ul><li><strong>기본값 (<code>GrpoConfig</code>)</strong>: <code>group_size=4</code>, <code>ppo_epochs=1</code>, <code>clip_low=0.2</code>, <code>clip_high=0.2</code>, <code>kl_beta=0.04</code>, <code>kl_estimator=KlEstimator::K3</code>, <code>advantage_kind=StandardGrpo</code>.</li><li><strong>튜닝 팁</strong>: 검증 가능한 수학/코드 태스크에서는 <code>group_size=8..16</code>으로 시작합니다. 추론 길이가 급격히 줄어들거나 조기 정체되면 <code>DrGrpo</code> + <code>clip_high=0.28</code> + <code>kl_beta=0.0..0.01</code>로 전환합니다.</li></ul>
+<h4 id="2-ppotrainer-gae-기반-토큰-수준-액터-크리틱-ppo">2. <code>PpoTrainer</code> — GAE 기반 토큰 수준 액터-크리틱 PPO<a class="anchor" href="#2-ppotrainer-gae-기반-토큰-수준-액터-크리틱-ppo" aria-label="Link to section">#</a></h4>
+<p>학습된 가치 헤드(<code>PolicyBackend::compute_values</code>)와 <code>GaeEstimator</code>(<span class="math">$\delta_t = r_t + \gamma V(s_{t+1})(1 - d_t) - V(s_t)$</span>, <span class="math">$A_t^{\text{GAE}} = \sum_{l \ge 0}(\gamma\lambda)^l \delta_{t+l}$</span>)를 사용하여 조밀한 토큰 수준 신용 할당을 제공합니다.</p>
+<ul><li><strong>기본값 (<code>PpoConfig</code>)</strong>: <code>ppo_epochs=2</code>, <code>gamma=1.0</code>, <code>gae_lambda=0.95</code>, <code>clip_range=0.2</code>, <code>vf_coef=0.5</code>, <code>entropy_coef=0.01</code>, <code>kl_coef=0.05</code>, <code>kl_estimator=K3</code>.</li><li><strong>튜닝 팁</strong>: 에피소드형 LLM 응답에는 <code>gamma=1.0</code>을 사용합니다. 보상 스케일이 급격히 변하면 정책 학습률을 올리기 전에 10–20스텝 동안 크리틱(<code>vf_coef=0.5..1.0</code>)을 먼저 워밍업합니다.</li></ul>
+<h4 id="3-dpotrainer-통합-선호도-최적화-dpo-ipo-cdpo-simpo-kto-orpo">3. <code>DpoTrainer</code> — 통합 선호도 최적화 (DPO, IPO, cDPO, SimPO, KTO, ORPO)<a class="anchor" href="#3-dpotrainer-통합-선호도-최적화-dpo-ipo-cdpo-simpo-kto-orpo" aria-label="Link to section">#</a></h4>
+<p>단일 트레이너가 <code>PreferenceAlgorithm</code>과 <code>DpoLossKind</code>를 통해 여섯 가지 선호도 목적함수를 모두 구동합니다.</p>
+<div class="table-wrap"><table><thead><tr><th>알고리즘</th><th>설정 변형</th><th>수학적 목적함수</th><th>참조 모델 필요?</th></tr></thead><tbody><tr><td><strong>DPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::Sigmoid)</code></td><td><span class="math">$-\log \sigma(\beta (\Delta_\theta - \Delta_{\text{ref}}))$</span> (단, <span class="math">$\Delta = \log\pi(y^+) - \log\pi(y^-)$</span>)</td><td>예</td></tr><tr><td><strong>IPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::Ipo)</code></td><td><span class="math">$\big((\Delta_\theta - \Delta_{\text{ref}}) - \frac{1}{2\beta}\big)^2$</span> (결정론적 쌍의 과적합 방지)</td><td>예</td></tr><tr><td><strong>cDPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::Cdpo { label_smoothing })</code></td><td><span class="math">$(1-\varepsilon)(-\log\sigma(\beta h)) + \varepsilon(-\log\sigma(-\beta h))$</span> (잡음 라벨 대응)</td><td>예</td></tr><tr><td><strong>SimPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::SimPo { gamma })</code></td><td>$-\log\sigma\big(\beta(\frac{1}{</td><td>y^+</td><td>}\log\pi(y^+) - \frac{1}{</td><td>y^-</td><td>}\log\pi(y^-)) - \gamma\big)$</td><td><strong>아니요</strong></td></tr><tr><td><strong>KTO</strong></td><td><code>PreferenceAlgorithm::Kto { desirable_weight, undesirable_weight }</code></td><td><strong>비쌍(unpaired)</strong> 이진 피드백용 Kahneman-Tversky 전망 이론 손실(<code>step_kto</code>)</td><td>예</td></tr><tr><td><strong>ORPO</strong></td><td><code>PreferenceAlgorithm::Orpo { lambda }</code></td><td><span class="math">$\mathcal{L}_{\text{SFT}}(y^+) - \lambda \log\sigma\big(\log\frac{\text{odds}_\theta(y^+)}{\text{odds}_\theta(y^-)}\big)$</span></td><td><strong>아니요</strong></td></tr></tbody></table></div>
+<ul><li><strong>기본값 (<code>DpoConfig</code>)</strong>: <code>beta=0.1</code>, <code>algorithm=Dpo(Sigmoid)</code>, <code>length_normalize=false</code> (SimPO 및 ORPO에서는 <code>length_normalize=true</code> 설정).</li><li><strong>튜닝 팁</strong>: 잡음이 있는 인간 선호도 라벨에는 <code>IPO</code>나 <code>cDPO(0.1)</code>를 권장합니다. GPU 메모리에 참조 모델을 올릴 수 없다면 <code>SimPO</code>(<code>beta=2.0..2.5</code>, <code>gamma=0.5..1.5</code>, <code>length_normalize=true</code>)를 사용합니다.</li></ul>
+<h4 id="4-sfttrainer-및-5-rewardtrainer">4. <code>SftTrainer</code> 및 5. <code>RewardTrainer</code><a class="anchor" href="#4-sfttrainer-및-5-rewardtrainer" aria-label="Link to section">#</a></h4>
+<ul><li><strong><code>SftTrainer</code></strong>: <code>loss_mask=false</code>로 프롬프트 그래디언트를 0으로 마스킹하는 프롬프트 마스크 교차 엔트로피(<code>sft_masked_ce_loss</code>, <code>SftConfig { completion_only: true }</code>)를 계산하며 <code>sft/loss</code>와 <code>sft/perplexity</code>를 기록합니다.</li><li><strong><code>RewardTrainer</code></strong>: <code>RewardConfig { margin: 0.0 }</code> 기반 쌍별 Bradley-Terry 마진 순위 손실(<code>bradley_terry_reward_loss</code>), <span class="math">$\mathcal{L}_{\text{RM}} = -\log\sigma(r(y^+) - r(y^-) - m)$</span>을 최적화하며 <code>rm/loss</code>와 <code>rm/accuracy</code>를 기록합니다.</li></ul>
 <hr />
-<h2 id="3-최소-python-예제-grpotrainer-diagnosticscallback">3. 최소 Python 예제 (<code>GrpoTrainer</code> + <code>DiagnosticsCallback</code>)<a class="anchor" href="#3-최소-python-예제-grpotrainer-diagnosticscallback" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">import synop.rl as srl
-from synop.inspect import DiagnosticsSuite
+<h3 id="계열-b-온-폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">계열 B — 온-폴리시 및 분포 매칭 증류 (<code>rl::trainers::distill</code> — 3개 트레이너)<a class="anchor" href="#계열-b-온-폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너" aria-label="Link to section">#</a></h3>
+<h4 id="6-opdtrainer-온-폴리시-증류-opd-gkd-하이브리드-opdrlvr">6. <code>OpdTrainer</code> — 온-폴리시 증류 (OPD / GKD / 하이브리드 OPD+RLVR)<a class="anchor" href="#6-opdtrainer-온-폴리시-증류-opd-gkd-하이브리드-opdrlvr" aria-label="Link to section">#</a></h4>
+<p>표준 오프라인 증류는 학습·추론 분포 불일치(노출 편향, exposure bias)에 시달립니다. <code>OpdTrainer</code>는 <strong>학생 모델에서 직접 롤아웃을 생성</strong>하고 동결된 <code>TeacherPolicy</code>로 그 정확한 궤적을 채점한 뒤, 전체 어휘 로짓을 RPC로 전송하지 않고 샘플링된 스칼라 로그 확률만으로 토큰 수준 발산(<code>OpdDivergenceKind</code>)을 최소화합니다.</p>
+<ul><li><strong><code>ReverseKl</code> (기본값)</strong>: 모드 추구(mode-seeking) K3 추정기 <span class="math">$e^{\ell_t - \ell_s} - (\ell_t - \ell_s) - 1$</span>로, 학생 용량이 교사보다 작을 때 이상적입니다.</li><li><strong><code>ForwardKl</code></strong>: 모드 포괄(mode-covering) 중요도 가중 대리 손실 <span class="math">$\frac{1}{2} w_{\text{is}}(\ell_s - \ell_t)^2$</span> (<span class="math">$w_{\text{is}} = \mathrm{clamp}(e^{\ell_t - \ell_s}, 0.1, 10)$</span>).</li><li><strong><code>GeneralizedJsd { beta }</code></strong>: 모드 포괄과 모드 추구를 혼합하는 대칭 혼합 발산 <span class="math">$D_{\text{JSD}_\beta}(\pi_t \,\|\, \pi_s)$</span>.</li><li><strong><code>SkewKl { alpha }</code></strong>: <span class="math">$\pi_t \ll \pi_s$</span>일 때 안정적인 그래디언트를 위해 혼합 분포 <span class="math">$\alpha \pi_s + (1-\alpha)\pi_t$</span>에 대한 편향 역 KL을 계산합니다.</li><li><strong>하이브리드 OPD + RLVR</strong>: <code>with_reward_fn</code>을 부착하고 <code>rl_weight &gt; 0.0</code>을 설정하면 클립 PPO 대리 손실 내부에서 토큰별 하이브리드 어드밴티지 <span class="math">$A_t = w_{\text{rl}} A_{\text{RL}} + w_{\text{opd}}(\ell_t - \ell_s)$</span>를 구성합니다.</li><li><strong>기본값 (<code>OpdConfig</code>)</strong>: <code>group_size=2</code>, <code>divergence=ReverseKl</code>, <code>distill_weight=1.0</code>, <code>rl_weight=0.0</code>, <code>clip_range=0.2</code>.</li></ul>
+<h4 id="7-dmdtrainer-분포-매칭-증류-dmd-dmd2">7. <code>DmdTrainer</code> — 분포 매칭 증류 (DMD / DMD2)<a class="anchor" href="#7-dmdtrainer-분포-매칭-증류-dmd-dmd2" aria-label="Link to section">#</a></h4>
+<p>재노이징된 학생 분포 <span class="math">$p_{\text{fake},t}$</span>를 실제 교사 분포 <span class="math">$p_{\text{real},t}$</span>에 매칭하여 다단계 디퓨전 또는 플로우 교사 모델을 <strong>1스텝 또는 4스텝 생성기</strong>로 증류합니다.</p>
+<div class="math-block">$$\nabla_\theta \mathcal{L}_{\text{DMD}} = \mathbb{E}_{z, t}\!\left[\frac{s_{\text{fake}}(x_t, t) - s_{\text{real}}(x_t, t)}{\mathrm{mean}(|x_{\text{fake}} - s_{\text{real}}|)}\, \frac{\partial x_{\text{fake}}}{\partial \theta}\right]$$</div>
+<p><code>DmdTrainer</code>는 <strong>이중 시간 척도 루프</strong>를 실행합니다. 생성기 업데이트 1회당 온라인 <code>ScoreCriticBackend</code>(가짜 스코어 네트워크)를 <code>fake_score_steps_per_gen_step</code>회 업데이트하여 크리틱 지연을 방지합니다.</p>
+<ul><li><strong>기본값 (<code>DmdConfig</code>)</strong>: <code>fake_score_lr=1e-4</code>, <code>fake_score_steps_per_gen_step=2</code>(순수 DMD2에서는 <code>3..5</code> 사용), <code>normalize_dmd_grad=true</code>, <code>gan_weight=0.0</code>(DMD2 GAN 판별기 헤드 사용 시 <code>real_sample</code>과 함께 <code>&gt; 0</code> 설정), <code>regression_anchor_weight=0.0</code>(원본 DMD에서는 <code>ode_anchor</code>와 함께 활성화).</li></ul>
+<h4 id="8-scmtrainer-연속-시간-일관성-모델-scm-trigflow">8. <code>ScmTrainer</code> — 연속 시간 일관성 모델 (<code>sCM</code> / TrigFlow)<a class="anchor" href="#8-scmtrainer-연속-시간-일관성-모델-scm-trigflow" aria-label="Link to section">#</a></h4>
+<p><span class="math">$\theta = \frac{\pi}{2} t$</span>인 <strong>TrigFlow 구면 보간</strong> <span class="math">$x_t = \cos(\theta) x_0 + \sin(\theta)\epsilon$</span>을 사용하여 노이즈 상태를 1–2스텝 만에 깨끗한 잠재 표현으로 매핑하며, 선형 탄젠트 워밍업으로 스케일링된 Pseudo-Huber 손실 <span class="math">$\sqrt{\|\Delta\|_2^2 + c^2} - c$</span> 하에서 자기 일관성 <span class="math">$G_\theta(x_{t_{\text{hi}}}, c, t_{\text{hi}}) \approx \mathrm{sg}(G_\theta(x_{t_{\text{lo}}}, c, t_{\text{lo}}))$</span>(및 <span class="math">$t_{\text{lo}} \le 10^{-4}$</span>일 때 정확한 경계 <span class="math">$x_0$</span>)을 강제합니다.</p>
+<ul><li><strong>기본값 (<code>ScmConfig</code>)</strong>: <code>huber_c=0.05</code>, <code>tangent_warmup_steps=10</code>.</li></ul>
+<hr />
+<h3 id="계열-c-이미지-및-비디오-디퓨전-플로우-rl-rltrainersdiffusion-3개-트레이너">계열 C — 이미지 및 비디오 디퓨전 / 플로우 RL (<code>rl::trainers::diffusion</code> — 3개 트레이너)<a class="anchor" href="#계열-c-이미지-및-비디오-디퓨전-플로우-rl-rltrainersdiffusion-3개-트레이너" aria-label="Link to section">#</a></h3>
+<h4 id="9-flowgrpotrainer-flow-grpo-ddpo-및-dancegrpo">9. <code>FlowGrpoTrainer</code> — Flow-GRPO, DDPO 및 DanceGRPO<a class="anchor" href="#9-flowgrpotrainer-flow-grpo-ddpo-및-dancegrpo" aria-label="Link to section">#</a></h4>
+<p>역방향 SDE/ODE 디노이징 궤적을 5D <code>[B, T, C, H, W]</code> 잠재 텐서(<code>T == 1</code> 이미지, <code>T &gt; 1</code> 비디오) 위의 MDP로 취급합니다. 각 디노이징 전이 <span class="math">$x_{t_k} \to x_{t_{k-1}}$</span>은 해석적 가우시안 SDE 로그 확률 <span class="math">$\log p_\theta(x_{t_{k-1}} \mid x_{t_k}, c)$</span>를 기여하며, 그룹 상대 어드밴티지(<code>StandardGrpo</code>, <code>DrGrpo</code> 또는 <code>Rloo</code>)와 스텝별 클립 대리 손실 + K3 KL(<code>ddpo_flow_grpo_loss</code>)로 학습합니다.</p>
+<ul><li><strong>기본값 (<code>FlowGrpoConfig</code>)</strong>: <code>group_size=4</code>, <code>ppo_epochs=1</code>, <code>clip_low=0.1</code>, <code>clip_high=0.1</code>, <code>kl_beta=0.02</code>, <code>kl_estimator=K3</code>, <code>video_early_step_boost=1.0</code>(전역 움직임이 형성되는 초기 디노이징 스텝을 강조하려면 비디오 궤적에서 <code>1.2..1.5</code>로 상향).</li></ul>
+<h4 id="10-diffusiondpotrainer-diffusion-dpo-flow-dpo">10. <code>DiffusionDpoTrainer</code> — Diffusion-DPO / Flow-DPO<a class="anchor" href="#10-diffusiondpotrainer-diffusion-dpo-flow-dpo" aria-label="Link to section">#</a></h4>
+<p>동결된 참조 모델 대비 디노이징 MSE/속도 오차 마진으로 승리/패배 생성 쌍을 직접 최적화합니다: <span class="math">$\mathcal{L} = -\log\sigma\big(-\beta [(\|e_\theta^+\|^2 - \|e_{\text{ref}}^+\|^2) - (\|e_\theta^-\|^2 - \|e_{\text{ref}}^-\|^2)]\big)$</span>.</p>
+<ul><li><strong>기본값 (<code>DiffusionDpoConfig</code>)</strong>: <code>beta=100.0</code> (원시 픽셀/잠재 디퓨전 MSE에서는 <code>500..5000</code>, 단위 정규화 정류 플로우 속도 타깃에서는 <code>1.0..10.0</code>으로 튜닝).</li></ul>
+<h4 id="11-refltrainer-refl-및-draft-k-미분-가능-보상-역전파">11. <code>ReflTrainer</code> — ReFL 및 DRaFT-K 미분 가능 보상 역전파<a class="anchor" href="#11-refltrainer-refl-및-draft-k-미분-가능-보상-역전파" aria-label="Link to section">#</a></h4>
+<p>보상 모델이 미분 가능한 경우(예: PickScore, HPSv2, 미분 가능 물리), <code>ReflTrainer</code>는 분산이 큰 정책 그래디언트 추정기를 건너뛰고 마지막 <code>trunc_backprop_steps</code>개 디노이징 스텝(<code>DRaFT-K</code>)을 통해 <span class="math">$-\text{reward\_scale} \cdot \nabla_x R(x_0)$</span>를 직접 역전파하며, 사전학습 속도 예측에 대한 앵커 MSE 항(<code>anchor_weight</code>)으로 안정화합니다.</p>
+<ul><li><strong>기본값 (<code>ReflConfig</code>)</strong>: <code>reward_scale=1.0</code>, <code>anchor_weight=0.1</code>, <code>trunc_backprop_steps=1</code>.</li></ul>
+<hr />
+<h3 id="계열-d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">계열 D — 비디오 네이티브 RL 및 자기회귀 비디오 증류 (<code>rl::trainers::video</code> — 2개 트레이너)<a class="anchor" href="#계열-d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너" aria-label="Link to section">#</a></h3>
+<h4 id="12-videogrpotrainer-시공간-인과-청크-grpo">12. <code>VideoGrpoTrainer</code> — 시공간 인과 청크 GRPO<a class="anchor" href="#12-videogrpotrainer-시공간-인과-청크-grpo" aria-label="Link to section">#</a></h4>
+<p>외부 심미성/정렬 보상에 내장 물리적 시간 정규화(<code>video_temporal_consistency_loss</code>)를 결합하여 장시간 인과 비디오 생성기로 그룹 상대 RL을 확장합니다.</p>
+<div class="math-block">$$r_{\text{eff}} = r_{\text{raw}} - w_{\text{smooth}} \frac{1}{T-1}\sum_t \|f_{t+1} - f_t\|_2^2 - w_{\text{flicker}} \frac{1}{T-2}\sum_t \|f_{t+2} - 2 f_{t+1} + f_t\|_2^2$$</div>
+<p>또한 초기 인과 청크의 그래디언트에 <code>early_chunk_weight</code>를 곱하여 장면 레이아웃과 전역 궤적이 먼저 안정적으로 고정되도록 합니다.</p>
+<ul><li><strong>기본값 (<code>VideoGrpoConfig</code>)</strong>: <code>group_size=4</code>, <code>ppo_epochs=1</code>, <code>clip_low=0.1</code>, <code>clip_high=0.1</code>, <code>kl_beta=0.02</code>, <code>temporal_smoothness_penalty=0.1</code>, <code>flicker_penalty=0.2</code>, <code>early_chunk_weight=1.25</code>.</li></ul>
+<h4 id="13-selfforcingvideotrainer-causvid-self-forcing-증류">13. <code>SelfForcingVideoTrainer</code> — CausVid / Self-Forcing 증류<a class="anchor" href="#13-selfforcingvideotrainer-causvid-self-forcing-증류" aria-label="Link to section">#</a></h4>
+<p>스트리밍 자기회귀 비디오 모델의 교사 강제(teacher-forcing) 노출 편향을 제거합니다. 청크 <span class="math">$k$</span>는 정답 프레임이 아니라 <strong>학생 자신이 KV 캐시에 생성해 둔 이전 청크들에 조건부로</strong> 디노이징되며, 청크별 독립 Diffusion Forcing 타임스텝(<code>SelfForcingVideoItem</code>), 동결 양방향 교사 대비 DMD2 스코어 매칭, 청크 경계 이음매 연속성 정규화(<code>boundary_continuity_weight</code>), 그리고 분 단위 장편 비디오를 위한 선택적 그래디언트 지평 절단(<code>grad_horizon_chunks</code>)을 결합합니다.</p>
+<ul><li><strong>기본값 (<code>SelfForcingConfig</code>)</strong>: <code>fake_score_lr=1e-4</code>, <code>fake_score_steps_per_gen_step=2</code>, <code>normalize_dmd_grad=true</code>, <code>boundary_continuity_weight=0.1</code>, <code>grad_horizon_chunks=None</code>.</li></ul>
+<hr />
+<h3 id="계열-e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">계열 E — 오디오 언어 모델 / 음성 코덱-LM RL (<code>rl::trainers::audio_lm</code> — 3개 트레이너)<a class="anchor" href="#계열-e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너" aria-label="Link to section">#</a></h3>
+<p>전이중(Full-duplex) Speech-to-Speech / Codec-LM은 인터리빙된 <strong>텍스트 전사 채널</strong>과 <strong><span class="math">$Q$</span>개의 계층적 잔차 벡터 양자화(RVQ) 음향 코드북</strong>(코드북 0의 거친 의미 토큰 → 코드북 <span class="math">$1 \dots Q-1$</span>의 미세 음색/운율)을 함께 방출합니다.</p>
+<h4 id="14-audiolmgrpotrainer-다중-코드북-rvq-grpo">14. <code>AudioLmGrpoTrainer</code> — 다중 코드북 RVQ GRPO<a class="anchor" href="#14-audiolmgrpotrainer-다중-코드북-rvq-grpo" aria-label="Link to section">#</a></h4>
+<p>검증 가능한 음성 보상(ASR WER, 화자 코사인 유사도, MOS)과 텍스트 토큰당 음향 프레임 비율이 <code>[min_frames_per_tok, max_frames_per_tok]</code> 범위를 벗어날 때 페널티를 주는 전이중 발화 속도 정렬 페널티(<code>audio_text_alignment_loss</code>)를 결합해 코드북 가중 클립 정책 그래디언트(<code>rvq_multi_codebook_grpo_loss</code>)를 계산합니다.</p>
+<ul><li><strong>기본값 (<code>AudioLmGrpoConfig</code>)</strong>: <code>group_size=4</code>, <code>clip_low=0.2</code>, <code>clip_high=0.2</code>, <code>kl_beta=0.04</code>, <code>text_weight=1.0</code>, <code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>, <code>alignment_penalty_weight=0.05</code>, <code>min_frames_per_tok=1.0</code>, <code>max_frames_per_tok=8.0</code>.</li></ul>
+<h4 id="15-audiolmdpotrainer-다중-코드북-rvq-dpo">15. <code>AudioLmDpoTrainer</code> — 다중 코드북 RVQ DPO<a class="anchor" href="#15-audiolmdpotrainer-다중-코드북-rvq-dpo" aria-label="Link to section">#</a></h4>
+<p>긴 발화가 선호도 마진을 왜곡하지 않도록 길이 정규화를 기본 활성화한 상태에서 계층적 텍스트 + RVQ 코드북 로그 확률 전체에 <code>DpoLossKind</code>(<code>Sigmoid</code>, <code>Ipo</code>, <code>Cdpo</code>, <code>SimPo</code>)를 적용합니다.</p>
+<ul><li><strong>기본값 (<code>AudioLmDpoConfig</code>)</strong>: <code>beta=0.1</code>, <code>loss_kind=Sigmoid</code>, <code>text_weight=1.0</code>, <code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>, <code>length_normalize=true</code>.</li></ul>
+<h4 id="16-audiolmopdtrainer-speech-to-speech-및-크로스-모달-오디오-opd">16. <code>AudioLmOpdTrainer</code> — Speech-to-Speech 및 크로스 모달 오디오 OPD<a class="anchor" href="#16-audiolmopdtrainer-speech-to-speech-및-크로스-모달-오디오-opd" aria-label="Link to section">#</a></h4>
+<p>두 가지 <code>AudioLmOpdMode</code> 설정을 지원합니다.</p>
+<ul><li><strong><code>SpeechToSpeech</code> (기본값)</strong>: 전체 오디오-LM 교사가 텍스트 + RVQ 로그 확률을 제공합니다.</li><li><strong><code>TextTeacherToAudioStudent</code></strong>: 크로스 모달 증류입니다! 강력한 <strong>텍스트 전용 LLM 교사</strong>가 학생의 전사 채널을 지도하는 동안, 동결된 음향 <code>ReferencePolicy</code>가 학생의 RVQ 코드북을 고정(<code>acoustic_anchor_weight=0.2</code>)하여 추론 능력이 향상되는 동안 음성 품질이 결코 저하되지 않도록 보장합니다.</li><li><strong>기본값 (<code>AudioLmOpdConfig</code>)</strong>: <code>group_size=2</code>, <code>mode=SpeechToSpeech</code>, <code>divergence=ReverseKl</code>, <code>text_weight=1.0</code>, <code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>, <code>acoustic_anchor_weight=0.2</code>.</li></ul>
+<hr />
+<h3 id="계열-f-고전-제어-및-로보틱스-rl-rltrainerscontrol-3개-트레이너">계열 F — 고전 제어 및 로보틱스 RL (<code>rl::trainers::control</code> — 3개 트레이너)<a class="anchor" href="#계열-f-고전-제어-및-로보틱스-rl-rltrainerscontrol-3개-트레이너" aria-label="Link to section">#</a></h3>
+<h4 id="17-envppotrainer-벡터화-온-폴리시-제어-ppo">17. <code>EnvPpoTrainer</code> — 벡터화 온-폴리시 제어 PPO<a class="anchor" href="#17-envppotrainer-벡터화-온-폴리시-제어-ppo" aria-label="Link to section">#</a></h4>
+<p>자동 에피소드 리셋을 지원하는 <code>num_envs</code>개의 병렬 인스턴스(<code>SyncVecEnv</code>)를 <code>rollout_steps</code>만큼 진행하고, GAE(<span class="math">$\gamma, \lambda$</span>)를 계산한 뒤 <code>ControlActorCritic</code>을 통해 <code>ppo_epochs</code>회 클립 정책 + 가치 + 엔트로피 업데이트를 실행합니다.</p>
+<ul><li><strong>기본값 (<code>EnvPpoConfig</code>)</strong>: <code>rollout_steps=32</code>, <code>ppo_epochs=4</code>, <code>gamma=0.99</code>, <code>gae_lambda=0.95</code>, <code>clip_range=0.2</code>, <code>vf_coef=0.5</code>, <code>entropy_coef=0.01</code>.</li></ul>
+<h4 id="18-sactrainer-soft-actor-critic-연속-제어">18. <code>SacTrainer</code> — Soft Actor-Critic (연속 제어)<a class="anchor" href="#18-sactrainer-soft-actor-critic-연속-제어" aria-label="Link to section">#</a></h4>
+<p>트윈 Q-크리틱(<span class="math">$y = r + \gamma(1-d)(\min(Q&#x27;_1, Q&#x27;_2) - \alpha \log\pi(a&#x27;|s&#x27;))$</span>), 소프트 Polyak 타깃 업데이트(<span class="math">$\theta&#x27; \leftarrow \tau\theta + (1-\tau)\theta&#x27;$</span>), 균등 또는 우선순위 경험 리플레이(<code>ReplayBuffer</code>), 그리고 <span class="math">$J(\alpha) = \mathbb{E}[-\alpha(\log\pi(a|s) + \mathcal{H}_{\text{target}})]$</span>를 최소화하는 자동 엔트로피 온도 튜닝을 갖춘 오프-폴리시 최대 엔트로피 RL입니다.</p>
+<ul><li><strong>기본값 (<code>SacConfig</code>)</strong>: <code>gamma=0.99</code>, <code>tau=0.005</code>, <code>batch_size=32</code>, <code>learning_starts=32</code>, <code>initial_alpha=0.2</code>, <code>auto_alpha=true</code>, <code>target_entropy=-1.0</code>(경험 법칙: <span class="math">$-\dim(\mathcal{A})$</span>), <code>alpha_lr=3e-4</code>.</li></ul>
+<h4 id="19-dqntrainer-double-dqn-이산-제어">19. <code>DqnTrainer</code> — Double-DQN (이산 제어)<a class="anchor" href="#19-dqntrainer-double-dqn-이산-제어" aria-label="Link to section">#</a></h4>
+<p>행동 선택(<span class="math">$a^<em> = \arg\max_a Q_\theta(s&#x27;, a)$</span>)과 가치 평가(<span class="math">$Q_{\theta&#x27;}(s&#x27;, a^</em>)$</span>)를 분리하여 Q-값 과대추정을 제거하며, 선형 <span class="math">$\epsilon$</span>-탐욕 어닐링과 주기적 또는 Polyak 타깃 동기화를 결합해 Huber 손실(<code>double_dqn_huber_loss</code>)을 최적화합니다.</p>
+<ul><li><strong>기본값 (<code>DqnConfig</code>)</strong>: <code>gamma=0.99</code>, <code>batch_size=32</code>, <code>learning_starts=32</code>, <code>target_update_every=10</code>, <code>target_tau=1.0</code>, <code>huber_delta=1.0</code>, <code>eps_start=1.0</code>, <code>eps_end=0.05</code>, <code>eps_decay_steps=500</code>.</li></ul>
+<hr />
+<h3 id="계열-g-모델-기반-월드-모델-rl-rltrainersworld-1개-트레이너">계열 G — 모델 기반 월드 모델 RL (<code>rl::trainers::world</code> — 1개 트레이너)<a class="anchor" href="#계열-g-모델-기반-월드-모델-rl-rltrainersworld-1개-트레이너" aria-label="Link to section">#</a></h3>
+<h4 id="20-dreamertrainer-dreamerv3-dyna-잠재-상상latent-imagination">20. <code>DreamerTrainer</code> — DreamerV3 / Dyna 잠재 상상(Latent Imagination)<a class="anchor" href="#20-dreamertrainer-dreamerv3-dyna-잠재-상상latent-imagination" aria-label="Link to section">#</a></h4>
+<p>실제 <code>Env</code> 전이로부터 컴팩트한 잠재 동역학 월드 모델(RSSM)을 학습한 뒤(자유 비트 <span class="math">$\max(b_{\text{free}}, D_{\text{KL}}(q \,\|\, p))$</span>가 포함된 <code>world_dynamics_kl_loss</code> + 복원·보상·지속 헤드), <code>dreamer_lambda_returns</code>를 사용하여 길이 <code>imagination_horizon</code>의 <strong>순수 상상 잠재 롤아웃 내부에서만</strong> 액터-크리틱을 학습합니다.</p>
+<div class="math-block">$$R_t^\lambda = r_t + \gamma c_t \Big((1-\lambda) V_{t+1} + \lambda R_{t+1}^\lambda\Big)$$</div>
+<p>SynOP 내장의 스케일 불변 <code>symlog(x) = \mathrm{sign}(x)\ln(|x| + 1)</code> 및 <code>symexp(x) = \mathrm{sign}(x)(\exp(|x|) - 1)</code> 투-핫(two-hot) 가치 헤드와 결합하면 <span class="math">$10^{-3}$</span>부터 <span class="math">$10^{6}$</span>까지 폭넓은 보상 스케일에서도 단일 하이퍼파라미터 프리셋으로 동작합니다.</p>
+<ul><li><strong>기본값 (<code>DreamerConfig</code>)</strong>: <code>world_model_lr=3e-4</code>, <code>batch_size=16</code>, <code>learning_starts=16</code>, <code>imagination_horizon=8</code>, <code>gamma=0.99</code>, <code>lambda=0.95</code>.</li></ul>
+<hr />
+<h2 id="3-의사결정-매트릭스-어떤-트레이너를-선택해야-할까요">3. 의사결정 매트릭스: 어떤 트레이너를 선택해야 할까요?<a class="anchor" href="#3-의사결정-매트릭스-어떤-트레이너를-선택해야-할까요" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>시나리오 / 모달리티</th><th>권장 트레이너</th><th>주요 이유 및 우선 튜닝 항목</th></tr></thead><tbody><tr><td>검증 가능한 통과/실패 보상이 있는 LLM 수학·코드·도구 사용</td><td><code>GrpoTrainer</code> (<code>DrGrpo</code> + Clip-Higher)</td><td>크리틱 불필요, 메모리 효율적; <code>group_size=8..16</code>, <code>clip_high=0.28</code>, <code>kl_beta=0.0..0.01</code> 설정</td></tr><tr><td>학습된 신경망 보상 모델과 조밀한 신용 할당이 필요한 LLM RLHF</td><td><code>PpoTrainer</code></td><td>가치 헤드 + GAE가 연속 RM 점수의 분산을 감소; <code>gamma=1.0</code>, <code>kl_coef=0.05</code></td></tr><tr><td>오프라인 인간 선호도 쌍 (고메모리 vs 저메모리)</td><td><code>DpoTrainer</code> (<code>IPO</code> / <code>SimPO</code>)</td><td><code>IPO</code>는 잡음 쌍 과적합에 강함; <code>SimPO</code>(<code>length_normalize=true</code>)는 참조 모델 제거</td></tr><tr><td>프로덕션 환경의 비쌍 좋아요/싫어요 로그</td><td><code>DpoTrainer</code> (<code>Kto</code>, <code>step_kto</code>)</td><td>동일 프롬프트에 대한 <code>(chosen, rejected)</code> 쌍이 불필요</td></tr><tr><td>70B 추론 교사를 7B 학생으로 증류</td><td><code>OpdTrainer</code> (<code>ReverseKl</code> 또는 <code>JSD</code>)</td><td>온-폴리시 학생 롤아웃으로 노출 편향 방지; 하이브리드 OPD+RLVR은 <code>rl_weight &gt; 0</code> 추가</td></tr><tr><td>50스텝 DiT/플로우 모델을 1–4스텝으로 압축</td><td><code>DmdTrainer</code> 또는 <code>ScmTrainer</code></td><td><code>DmdTrainer</code>(DMD2)는 가장 선명한 1–4스텝 품질; <code>ScmTrainer</code>는 가짜 스코어 크리틱 불필요</td></tr><tr><td>미분 불가능한 보상으로 이미지/비디오 플로우 모델 정렬</td><td><code>FlowGrpoTrainer</code> / <code>VideoGrpoTrainer</code></td><td>그룹 SDE 로그 확률 RL; 깜빡임·시간적 매끄러움이 중요하면 <code>VideoGrpoTrainer</code> 선택</td></tr><tr><td>미분 가능한 심미성/물리 보상으로 디퓨전 정렬</td><td><code>ReflTrainer</code></td><td>직접 <span class="math">$\nabla_x R(x)$</span> 역전파로 정책 그래디언트 대비 5–10배 빠른 수렴 (<code>trunc_backprop_steps=1..4</code>)</td></tr><tr><td>드리프트 없는 실시간 스트리밍 인과 비디오 생성</td><td><code>SelfForcingVideoTrainer</code></td><td>학생이 자신의 KV 캐시 청크 위에서 학습; 장편 비디오는 <code>grad_horizon_chunks</code> 설정</td></tr><tr><td>WER/화자 보상이 있거나 텍스트-LLM 증류가 필요한 음성 코덱-LM</td><td><code>AudioLmGrpoTrainer</code> / <code>AudioLmOpdTrainer</code></td><td><code>codebook_weights</code> 및 <code>TextTeacherToAudioStudent</code>로 음향 RVQ 충실도 보존</td></tr><tr><td>고속 병렬 물리 시뮬레이션 (Gymnasium, IsaacLab, Unity, UE5)</td><td><code>EnvPpoTrainer</code> (온-폴리시) / <code>SacTrainer</code> (샘플 효율)</td><td><code>EnvPpoTrainer</code>는 1000+ 환경으로 확장; 비용이 큰 연속 로보틱스는 <code>SacTrainer</code>가 유리</td></tr><tr><td>극한의 샘플 효율성이 필요한 실세계/저속 시뮬레이션 로보틱스</td><td><code>DreamerTrainer</code></td><td>잠재 월드 모델을 학습하고 상상 공간에서 액터-크리틱 학습 (<code>imagination_horizon=8..15</code>)</td></tr></tbody></table></div>
+<hr />
+<h2 id="4-라이브-폴리글롯-콜백-브리지-아키텍처-6개-언어-전체">4. 라이브 폴리글롯 콜백 브리지 아키텍처 (6개 언어 전체)<a class="anchor" href="#4-라이브-폴리글롯-콜백-브리지-아키텍처-6개-언어-전체" aria-label="Link to section">#</a></h2>
+<p>20개 트레이너는 모두 호스트 언어로 작성된 콜백에 의해 구동되는 <strong>실제 Rust 학습 스텝</strong>을 실행합니다. 각 브리지는 엄격한 메모리 안전성, 수명 고정, 경계 간 오류 변환을 강제합니다.</p>
+<ol><li><strong>Rust (네이티브)</strong>: 제로 오버헤드 <code>Arc&lt;dyn Trait&gt;</code>(<code>Send + Sync</code>). 트레이트는 <code>synop-framework::rl::spi</code>에 직접 정의되어 있습니다.</li><li><strong>Python (<code>PyO3</code> — <code>src/python/rl_trainers.rs</code>)</strong>: 호스트 콜러블을 Rust SPI 어댑터 내부에 <code>Py&lt;PyAny&gt;</code>로 저장합니다. 각 콜백 호출은 <code>Python::with_gil</code>로 GIL을 획득하고 Python 메서드/람다를 호출하며 출력 형상을 검증하고, 발생한 <code>PyErr</code>(<code>ValueError</code>, <code>TypeError</code>, <code>RuntimeError</code>)를 <code>FrameworkError::ExternalServiceError</code>로 변환했다가 반환 시 원래 Python 예외 클래스로 복원합니다.</li><li><strong>TypeScript (Node-API v9 — <code>crates/synop-node/src/rl_trainers.rs</code>)</strong>: <code>owner_thread: ThreadId</code>가 기록된 <code>napi_create_reference</code> 기반 <code>JsCallback</code>으로 <code>JsFunction</code> 핸들을 래핑합니다. 모든 트레이너 <code>step()</code>은 라이브 <code>napi_env</code>를 스레드 로컬 스토리지에 바인딩하는 RAII <code>EnvScope</code>에 진입해 JS 예외를 깔끔하게 보관하며, <code>using trainer = new GrpoTrainer(...)</code>(<code>Symbol.dispose</code>)를 통한 결정론적 자원 해제를 지원합니다.</li><li><strong>C99 / C++20 / UE5 (<code>crates/synop-ffi/src/rl_trainers.rs</code>, <code>cpp/include/synop/rl_trainers.hpp</code>)</strong>: <code>void* user_data</code>와 선택적 <code>SynopRlDropFn</code> 소멸자가 쌍을 이루는 타입 지정 <code>extern &quot;C&quot;</code> 함수 포인터를 노출합니다. 모든 FFI 진입점은 <code>PanicFirewall</code>로 감싸져 C ABI 경계 언와인딩이 전혀 발생하지 않으며, C++20 헤더는 <code>synop::Expected&lt;T&gt;</code>를 반환해 Unreal Engine 5처럼 <code>-fno-exceptions</code>로 컴파일되는 엔진도 C++ 예외 없이 오류를 처리합니다.</li><li><strong>C# / Unity IL2CPP (<code>csharp/src/SynOP/Rl/Rl.cs</code>, <code>RlTrainers.cs</code>)</strong>: IL2CPP AOT는 인스턴스 클로저에 대한 런타임 JIT 델리게이트 마샬링을 금지하므로, SynOP은 <code>IntPtr userData</code>로 전달되는 <code>GCHandle.Alloc(bundle)</code>을 할당하고 <code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code>과 <code>[AOT.MonoPInvokeCallback(typeof(...))]</code>가 부착된 <code>static</code> 메서드로 모든 네이티브 콜백을 라우팅한 뒤, 네이티브 <code>Drop</code> 트램펄린에서 <code>GCHandle</code>을 결정론적으로 해제합니다.</li><li><strong>Java 23 Panama FFM 및 Android JNI (<code>jvm/synop-java</code>, <code>jvm/synop-jni/native/synop_jni.c</code>)</strong>:</li><li><strong>데스크톱/서버 Java 23</strong>: 트레이너 소유의 <code>Arena.ofShared()</code> 내부에서 <code>Linker.nativeLinker().upcallStub(...)</code>으로 네이티브 업콜 함수 포인터를 할당하며, <code>AutoCloseable.close()</code>에서 <code>synop_rl_*_trainer_free</code>가 완료된 <em>이후에만</em> 아레나를 닫습니다.</li><li><strong>Android JNI (<code>SyncVecEnv</code>)</strong>: <code>JavaVM*</code>을 캐싱하고 Kotlin/Java <code>SynopEnvCallback</code> 객체를 <code>(*env)-&gt;NewGlobalRef(env, callback)</code>로 고정하며, 모든 <code>onReset</code>/<code>onStep</code> 업콜 직후 <code>(*env)-&gt;ExceptionCheck(env)</code>를 확인하고 <code>rlSyncVecEnvFree</code>에서 <code>DeleteGlobalRef</code>를 호출합니다.</li></ol>
+<h3 id="구체적인-다중-언어-콜백-예제">구체적인 다중 언어 콜백 예제<a class="anchor" href="#구체적인-다중-언어-콜백-예제" aria-label="Link to section">#</a></h3>
+<h4 id="python-synoprlgrpotrainer">Python (<code>synop.rl.GrpoTrainer</code>)<a class="anchor" href="#python-synoprlgrpotrainer" aria-label="Link to section">#</a></h4>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">from synop import rl
 
-# Build GRPO config (supports GRPO, Dr.GRPO, DAPO, RLOO)
-cfg = srl.GrpoConfig(
-    group_size=4,
-    clip_eps=0.2,
-    kl_beta=0.01,
+class MyPolicy:
+    def __init__(self) -&gt; None:
+        self.bias, self.gen = -0.3, 0
+    def compute_log_probs(self, samples):
+        return [[self.bias - 0.05 * ((t % 5) + 1) for t in s[&quot;response_ids&quot;]] for s in samples]
+    def apply_step(self, samples, grad_signals, learning_rate, max_grad_norm=None):
+        flat = [g for row in grad_signals for g in row]
+        gn = sum(g * g for g in flat) ** 0.5
+        self.bias -= learning_rate * (sum(flat) / max(len(flat), 1))
+        self.gen += 1
+        return gn
+    def weight_generation(self) -&gt; int: return self.gen
+    def snapshot_params(self): return {&quot;bias&quot;: [self.bias]}
+
+policy = MyPolicy()
+trainer = rl.GrpoTrainer(
+    policy, rollout_backend,
+    reward_fn=lambda samples: [1.0 if sum(s[&quot;response_ids&quot;]) % 2 == 0 else 0.0 for s in samples],
+    use_cached_ref=True, group_size=4, clip_low=0.2, clip_high=0.28, kl_beta=0.01,
+    advantage_kind=&quot;dr_grpo&quot;, learning_rate=1e-4,
 )
+summary = trainer.step([{&quot;prompt_id&quot;: 1, &quot;token_ids&quot;: [1, 2, 3]}])
+print(summary[&quot;step&quot;], summary[&quot;metrics&quot;][&quot;grpo/reward_mean&quot;])</code></pre></div>
+<h4 id="typescript-node-api-v9-using-명시적-자원-관리">TypeScript (Node-API v9 + <code>using</code> 명시적 자원 관리)<a class="anchor" href="#typescript-node-api-v9-using-명시적-자원-관리" aria-label="Link to section">#</a></h4>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-ts">import { GrpoTrainer } from &quot;@synop/core&quot;;
 
-# Run verifiable reward scoring + policy gradient step via live callback bridge
-# Attach DiagnosticsSuite / DiagnosticsCallback to monitor norms &amp; gradient spikes each step.
-suite = DiagnosticsSuite()
-print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
-<p>C++, C#/Unity, TypeScript, Java 23에서의 콜백 등록 방법은 <a href="08-polyglot-interop-and-engines.html">08 — 다중 언어 네이티브 상호운용 및 게임/모바일 엔진</a>을 참고하시기 바랍니다.</p><nav class="pager"><a href="04-models-and-serving.html">&larr; 04. 모델 및 고처리량 서빙</a><a href="06-deep-diagnostics-suite.html">06. 심층 진단 스위트 &rarr;</a></nav>
+let theta = -0.8;
+using trainer = new GrpoTrainer(
+  {
+    generate: (prompt, idx) =&gt; ({
+      promptIds: prompt.tokenIds ?? [1, 2],
+      responseIds: [10 + idx, 11 + idx, 12 + idx],
+      oldLogProbs: [theta, theta - 0.02, theta - 0.04],
+      refLogProbs: [-0.9, -0.85, -0.8],
+    }),
+    score: (sample) =&gt; (sample.responseIds[0] ?? 10) * 0.25,
+    computeLogProbs: (sample) =&gt; sample.responseIds.map((_, i) =&gt; theta - 0.02 * i),
+    applyStep: (_samples, grads, lr) =&gt; {
+      const gn = Math.hypot(...grads.flatMap((g) =&gt; Array.from(g)));
+      theta -= lr * gn * 0.1;
+      return gn;
+    },
+  },
+  { groupSize: 4, ppoEpochs: 2, klBeta: 0.04, klKind: &quot;k3&quot;, useCachedRef: true },
+);
+const s1 = trainer.step([{ promptId: 1, tokenIds: [1, 2, 3] }]);</code></pre></div>
+<h4 id="c20--fno-exceptions-void-user-data-트램펄린">C++20 (<code>-fno-exceptions</code> + <code>void* user_data</code> 트램펄린)<a class="anchor" href="#c20--fno-exceptions-void-user-data-트램펄린" aria-label="Link to section">#</a></h4>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-cpp">#include &quot;synop/rl_trainers.hpp&quot;
+
+auto cfg = synop::rl::default_env_ppo_config();
+cfg.num_envs = 4; cfg.obs_dim = 8; cfg.action_dim = 2; cfg.rollout_steps = 32;
+// EnvPpoTrainer binds C++ lambdas via static noexcept trampolines + void* user_data,
+// returning synop::Expected&lt;EnvPpoTrainer&gt; with zero C++ exceptions across the C99 ABI.</code></pre></div>
+<h4 id="c-unity-il2cpp-monopinvokecallback-gchandle">C# / Unity IL2CPP (<code>[MonoPInvokeCallback]</code> + <code>GCHandle</code>)<a class="anchor" href="#c-unity-il2cpp-monopinvokecallback-gchandle" aria-label="Link to section">#</a></h4>
+<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-csharp">// Inside SynOP.Rl: managed callbacks are pinned via GCHandle and dispatched through AOT-safe static stubs.
+[AOT.MonoPInvokeCallback(typeof(SynopRlRewardSampleFn))]
+private static SynopStatus RewardTrampoline(
+    ref SynopRlSampleViewNative sample, IntPtr userData, out float outScore)
+{
+    var cb = (Func&lt;RlSampleView, float&gt;)GCHandle.FromIntPtr(userData).Target!;
+    outScore = cb(RlSampleView.FromNative(ref sample));
+    return SynopStatus.Ok;
+}</code></pre></div>
+<h4 id="java-23-panama-ffm-arenaofshared-linkerupcallstub-및-android-jni-syncvecenv">Java 23 Panama FFM (<code>Arena.ofShared</code> + <code>Linker.upcallStub</code>) 및 Android JNI (<code>SyncVecEnv</code>)<a class="anchor" href="#java-23-panama-ffm-arenaofshared-linkerupcallstub-및-android-jni-syncvecenv" aria-label="Link to section">#</a></h4>
+<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-java">// Java 23 Panama FFM: GrpoTrainer pins all Linker.upcallStub pointers in an Arena.ofShared()
+// freed deterministically after synop_rl_grpo_trainer_free inside try-with-resources.
+try (GrpoTrainer trainer = GrpoTrainer.create(
+        cfg, policyLogProbsFn, policyApplyStepFn, rolloutFn, rewardFn, refLogProbsFn, null).unwrap()) {
+    RlStepSummary s = trainer.step(List.of(new RolloutPrompt(1L, new int[]{1, 2, 3}))).unwrap();
+}
+
+// Android JNI: JavaVM caches a NewGlobalRef(callback) for zero-overhead vectorized stepping.
+long[] outHandle = new long[1];
+int st = SynopJniBridge.rlSyncVecEnvCreate(numEnvs, obsDim, actionDim, envCallback, outHandle);</code></pre></div>
+<hr />
+<h2 id="5-rl-수치-안정성-및-디버깅-플레이북">5. RL 수치 안정성 및 디버깅 플레이북<a class="anchor" href="#5-rl-수치-안정성-및-디버깅-플레이북" aria-label="Link to section">#</a></h2>
+<p>RL은 지도 학습보다 훨씬 자주 조용히 실패합니다. 단 하나의 양수 로그 확률, 클리핑되지 않은 중요도 비율, 또는 분산이 0인 GRPO 그룹만으로도 손실이 <code>NaN</code>에 도달하기 전에 10,000 GPU-시간의 학습이 망가질 수 있습니다. SynOP은 <strong>3계층 방어</strong>를 강제합니다.</p>
+<ol><li><strong>도메인 타입 입력 및 <code>NumericFirewall</code></strong>:</li><li>경계에서 <code>LogProbF32::try_new(v)</code>(<code>v &lt;= 0.0 &amp;&amp; v.is_finite()</code>)로 정책 로그 확률을 검증합니다. 양수 로그 확률은 깨진 log-softmax나 정밀도 오버플로를 즉시 알려줍니다.</li><li>모든 손실 커널은 입력, 출력, <code>MetricMap</code> 스칼라에 <code>ensure_finite_f32</code>/<code>ensure_finite_f64</code>를 실행하고 지수 연산 전에 중요도 샘플링 로그 비율을 <code>[-20.0, 20.0]</code>으로 클램핑합니다.</li><li><strong>추가 패스 제로 <code>VerifiedGrads</code> 아핀 토큰</strong>:</li><li>옵티마이저 스텝 전에 <code>VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, max_norm)</code>(단일 융합 패스로 <code>NaN</code>/<code>Inf</code> 검사 + 전역 <span class="math">$L_2$</span> 노름 계산 + 클리핑 수행)을 호출합니다. 오직 유효한 <code>VerifiedGrads</code> 증거 토큰만 <code>Optimizer::step_verified</code>에 전달할 수 있으므로, 미검증 파라미터 오염은 컴파일 타임에 표현 자체가 불가능합니다.</li><li><strong>실시간 <code>DiagnosticsCallback</code></strong>:</li><li>임의의 레이어 6 트레이너에 <code>DiagnosticsCallback::new(DiagnosticsCallbackConfig { every_n_steps: 1, spike_z_threshold: 4.5, stop_on_critical: true, ..Default::default() })</code>를 부착합니다. <code>loss</code>와 <code>grad_norm</code>에 대해 4차 <code>OnlineWelfordState</code>를 유지하며 비유한 메트릭을 즉시 탐지하고, 최신 체크포인트가 오염되기 전에 선택적으로 학습을 중단(<code>CallbackAction::StopTraining</code>)할 수 있습니다.</li></ol>
+<h4 id="3계층-안전망-통합-예제-rust">3계층 안전망 통합 예제 (Rust)<a class="anchor" href="#3계층-안전망-통합-예제-rust" aria-label="Link to section">#</a></h4>
+<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-rust">use std::sync::Arc;
+use synop_autograd::{Optimizer, VerifiedGrads};
+use synop_dtype::{LogProbF32, PositiveF32};
+use synop_framework::{
+    DiagnosticsCallback, DiagnosticsCallbackConfig,
+    rl::{CompositeReward, GrpoAdvantageKind, GrpoConfig, GrpoTrainer, KlEstimator},
+};
+
+// 1. Guard policy log-probs at the model boundary (rejects positive or NaN/Inf log-probs).
+let lp = LogProbF32::try_new(-0.42)?;
+let _raw: f32 = lp.get();
+
+// 2. Inside your PolicyBackend::apply_step, issue a compile-time VerifiedGrads witness:
+let max_norm = PositiveF32::try_new(1.0)?;
+let verified = VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, max_norm)?;
+optimizer.step_verified(&amp;mut params, verified)?;
+
+// 3. Compose verifiable + style rewards and wire DiagnosticsCallback onto GrpoTrainer:
+let mut reward = CompositeReward::new();
+reward.add(1.0, accuracy_verifier)?.add(0.1, format_verifier)?;
+
+let diag_cb = DiagnosticsCallback::new(DiagnosticsCallbackConfig {
+    model_name: &quot;qwen_math_grpo&quot;.into(),
+    every_n_steps: 1,
+    max_history: 256,
+    spike_z_threshold: 4.5,
+    stop_on_critical: true,
+});
+
+let mut trainer = GrpoTrainer::new(
+    GrpoConfig {
+        group_size: 8,
+        clip_low: 0.2,
+        clip_high: 0.28, // DAPO Clip-Higher
+        kl_beta: 0.01,
+        kl_estimator: KlEstimator::K3,
+        advantage_kind: GrpoAdvantageKind::DrGrpo,
+        ..GrpoConfig::default()
+    },
+    policy,
+    rollout_backend,
+    Arc::new(reward),
+)?
+.with_ref_policy(ref_policy)
+.with_weight_sync(weight_sync_port)
+.with_callback(diag_cb.clone());
+
+// Export live HTML / JSON telemetry after any step:
+if let Some(html) = diag_cb.export_latest_html() {
+    std::fs::write(&quot;grpo_diagnostics.html&quot;, html)?;
+}</code></pre></div>
+<h3 id="흔한-rl-실패-양상-및-즉각적인-처방">흔한 RL 실패 양상 및 즉각적인 처방<a class="anchor" href="#흔한-rl-실패-양상-및-즉각적인-처방" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>실패 양상</th><th>징후 메트릭</th><th>근본 원인</th><th>SynOP에서의 구체적 해결책</th></tr></thead><tbody><tr><td><strong>보상 해킹 (Reward Hacking)</strong></td><td><code>reward_mean</code>은 치솟는데 평가 정확도는 붕괴, <code>approx_kl &gt; 0.2</code></td><td>정책이 프록시 보상의 허점을 악용하거나 기본 모델에서 너무 멀리 이탈</td><td><code>KlEstimator::K3</code>로 <code>kl_beta</code> 상향(<code>0.02 -&gt; 0.08</code>), <code>CompositeReward</code>로 검증 가능 규칙 + RM 결합, 샘플 감사</td></tr><tr><td><strong>KL 폭발</strong></td><td><code>kl_loss</code> 지수적 급등, <code>clip_fraction &gt; 0.3</code>, <code>grad_norm</code> Welford z-score <code>&gt; 4.5</code></td><td>학습률 과다, 오래된 롤아웃(<code>weight_sync_every</code> 과다), 또는 오프-폴리시 <code>ppo_epochs</code> 과다</td><td>LR 3배 감소, <code>ppo_epochs</code>를 <code>1</code>로 축소, 매 스텝 가중치 동기화(<code>weight_sync_every=1</code>), <code>stop_on_critical=true</code> 활성화</td></tr><tr><td><strong>분산 0 GRPO 그룹</strong></td><td><code>grpo/loss ≈ 0</code>, <code>grad_norm ≈ 0</code>, <code>reward_mean</code>이 <code>0.0</code> 또는 <code>1.0</code>에 고착</td><td>프롬프트 그룹 내 <span class="math">$K$</span>개 롤아웃이 모두 동일 점수를 받아 모든 토큰의 <span class="math">$A_i = 0$</span></td><td><code>group_size</code> 확대(<code>4 -&gt; 16</code>), 롤아웃 온도 상향(<code>0.7 -&gt; 1.0</code>), 퇴화 그룹을 재샘플링하는 DAPO 동적 샘플링 구현</td></tr><tr><td><strong>엔트로피 붕괴</strong></td><td><code>entropy_bonus</code>가 <code>0</code>으로 추락, 생성 결과가 반복 템플릿으로 고정</td><td><code>clip_high</code>가 저확률 탐색 토큰을 억제하거나 공격적인 <code>ppo_epochs</code>에서 <code>entropy_coef = 0</code></td><td>DAPO Clip-Higher(<code>clip_low=0.2, clip_high=0.28</code>) 활성화, <code>DrGrpo</code> 전환, <code>entropy_coef=0.01</code>(PPO/EnvPPO) 또는 <code>auto_alpha=true</code>(SAC) 적용</td></tr><tr><td><strong>길이 / 난이도 편향</strong></td><td>오답에서 응답이 <code>max_tokens</code>까지 부풀거나 극단적으로 짧아짐</td><td>표준 GRPO의 <span class="math">$1/\sigma_g$</span>가 극단 그룹에 과가중, 비정규화 DPO가 긴/짧은 시퀀스 편향</td><td><code>GrpoAdvantageKind::StandardGrpo -&gt; DrGrpo</code> 전환, <code>DpoConfig</code> / <code>AudioLmDpoConfig</code>에서 <code>length_normalize=true</code> 설정</td></tr><tr><td><strong>크리틱 / 가짜 스코어 지연</strong></td><td><code>ppo/value_loss</code> 상승, <code>dmd/loss</code> 진동 또는 흐릿한 생성 아티팩트</td><td>가치 헤드 또는 DMD2 가짜 스코어 크리틱이 빠르게 변하는 정책/생성기를 따라가지 못함</td><td><code>DmdConfig</code>/<code>SelfForcingConfig</code>에서 <code>fake_score_steps_per_gen_step</code>(<code>2 -&gt; 4</code>)과 <code>fake_score_lr</code> 상향, <code>PpoConfig</code>에서 <code>vf_coef</code> 상향</td></tr></tbody></table></div>
+<p>세부 FFI ABI 레이아웃, 게임 엔진 스레딩, 모바일 패키징은 <a href="08-polyglot-interop-and-engines.html">08 — 폴리글롯 상호운용성 및 게임·모바일 엔진</a>을 참고하십시오. 레이어별 심층 야코비안, 그래디언트, 노름 포렌식은 <a href="06-deep-diagnostics-suite.html">06 — 심층 진단 스위트</a>로 이어서 살펴보십시오.</p><nav class="pager"><a href="04-models-and-serving.html">&larr; 04. 모델 및 고처리량 서빙</a><a href="06-deep-diagnostics-suite.html">06. 심층 진단 스위트 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-전체-20개-트레이너-카탈로그">1. 전체 20개 트레이너 카탈로그</a><a class="lvl-3" href="#a-llm-멀티모달-사후-학습-및-rlvr-rltrainersllm-5개-트레이너">A. LLM / 멀티모달 사후 학습 및 RLVR (rl::trainers::llm — 5개 트레이너)</a><a class="lvl-3" href="#b-온폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">B. 온폴리시 및 분포 매칭 증류 (rl::trainers::distill — 3개 트레이너)</a><a class="lvl-3" href="#c-이미지-및-비디오-디퓨전-플로-rl-rltrainersdiffusion-3개-트레이너">C. 이미지 및 비디오 디퓨전 / 플로 RL (rl::trainers::diffusion — 3개 트레이너)</a><a class="lvl-3" href="#d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">D. 비디오 네이티브 RL 및 자기회귀 비디오 증류 (rl::trainers::video — 2개 트레이너)</a><a class="lvl-3" href="#e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">E. 오디오 언어 모델 / 음성 코덱-LM RL (rl::trainers::audio_lm — 3개 트레이너)</a><a class="lvl-3" href="#f-고전-제어-로보틱스-및-월드-모델-rl-rltrainerscontrol-world-4개-트레이너">F. 고전 제어, 로보틱스 및 월드 모델 RL (rl::trainers::{control, world} — 4개 트레이너)</a><a class="lvl-2" href="#2-라이브-다중-언어-콜백-브리지-아키텍처">2. 라이브 다중 언어 콜백 브리지 아키텍처</a><a class="lvl-2" href="#3-최소-python-예제-grpotrainer-diagnosticscallback">3. 최소 Python 예제 (GrpoTrainer + DiagnosticsCallback)</a></aside>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-아키텍처-개요-분리된-spi-콜백이-어디서나-작동하는-이유">1. 아키텍처 개요: 분리된 SPI 콜백이 어디서나 작동하는 이유</a><a class="lvl-2" href="#2-전체-워크스루-7개-계열-및-20개-라이브-트레이너-전체">2. 전체 워크스루: 7개 계열 및 20개 라이브 트레이너 전체</a><a class="lvl-3" href="#한눈에-보는-카탈로그-전체-20개-트레이너">한눈에 보는 카탈로그 (전체 20개 트레이너)</a><a class="lvl-3" href="#계열-a-llm-및-멀티모달-사후-학습-rlvr-rltrainersllm-5개-트레이너">계열 A — LLM 및 멀티모달 사후 학습 / RLVR (rl::trainers::llm — 5개 트레이너)</a><a class="lvl-3" href="#계열-b-온-폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">계열 B — 온-폴리시 및 분포 매칭 증류 (rl::trainers::distill — 3개 트레이너)</a><a class="lvl-3" href="#계열-c-이미지-및-비디오-디퓨전-플로우-rl-rltrainersdiffusion-3개-트레이너">계열 C — 이미지 및 비디오 디퓨전 / 플로우 RL (rl::trainers::diffusion — 3개 트레이너)</a><a class="lvl-3" href="#계열-d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">계열 D — 비디오 네이티브 RL 및 자기회귀 비디오 증류 (rl::trainers::video — 2개 트레이너)</a><a class="lvl-3" href="#계열-e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">계열 E — 오디오 언어 모델 / 음성 코덱-LM RL (rl::trainers::audio_lm — 3개 트레이너)</a><a class="lvl-3" href="#계열-f-고전-제어-및-로보틱스-rl-rltrainerscontrol-3개-트레이너">계열 F — 고전 제어 및 로보틱스 RL (rl::trainers::control — 3개 트레이너)</a><a class="lvl-3" href="#계열-g-모델-기반-월드-모델-rl-rltrainersworld-1개-트레이너">계열 G — 모델 기반 월드 모델 RL (rl::trainers::world — 1개 트레이너)</a><a class="lvl-2" href="#3-의사결정-매트릭스-어떤-트레이너를-선택해야-할까요">3. 의사결정 매트릭스: 어떤 트레이너를 선택해야 할까요?</a><a class="lvl-2" href="#4-라이브-폴리글롯-콜백-브리지-아키텍처-6개-언어-전체">4. 라이브 폴리글롯 콜백 브리지 아키텍처 (6개 언어 전체)</a><a class="lvl-3" href="#구체적인-다중-언어-콜백-예제">구체적인 다중 언어 콜백 예제</a><a class="lvl-2" href="#5-rl-수치-안정성-및-디버깅-플레이북">5. RL 수치 안정성 및 디버깅 플레이북</a><a class="lvl-3" href="#흔한-rl-실패-양상-및-즉각적인-처방">흔한 RL 실패 양상 및 즉각적인 처방</a></aside>
   </div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
@@ -117,6 +391,8 @@ print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
   </div>
 
   <script src="../../assets/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="if(window.renderMathInElement){renderMathInElement(document.querySelector('main.content'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code']});}"></script>
   
 </body>
 </html>
