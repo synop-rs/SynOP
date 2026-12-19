@@ -2,7 +2,7 @@
 <html lang="fr" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>02. Sûreté et intégrité numérique — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="Copié !" data-search-empty="Saisissez des mots-clés pour rechercher des guides, API, symboles FFI, entraîneurs RL ou règles de transpilation..." data-search-no-hits="Aucun résultat trouvé.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Rechercher <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Thème</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Rechercher"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Rechercher</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Thème" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Thème</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Vue d&#x27;ensemble</div>
         <a href="../index.html">Accueil</a>
         <a href="../api-explorer.html">Explorateur API</a>
         <a href="../ai-docs.html">IA / llms.txt</a>
         <a href="../architecture.html">Architecture</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manuel développeur</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>Sur cette page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-pourquoi-les-frameworks-de-deep-learning-échouent-en-silence-en-production">1. Pourquoi les frameworks de deep learning échouent en silence en production</a><a class="lvl-2" href="#2-le-modèle-de-défense-en-cinq-couches">2. Le modèle de défense en cinq couches</a><a class="lvl-2" href="#3-couche-1-forbidunsafe-code-frontières-auditées-zéro-unwrap-et-clippytoml">3. Couche 1 — #![forbid(unsafe_code)], frontières auditées, zéro .unwrap() et clippy.toml</a><a class="lvl-3" href="#31-forbidunsafe-code-à-la-racine-des-crates-et-carte-des-frontières-unsafe-auditées">3.1 #![forbid(unsafe_code)] à la racine des crates et carte des frontières unsafe auditées</a><a class="lvl-3" href="#32-zéro-unwrap-en-production-et-interdiction-de-partial-cmp-dans-clippytoml">3.2 Zéro .unwrap() en production et interdiction de partial_cmp dans clippy.toml</a><a class="lvl-2" href="#4-couche-2-exclusion-physique-de-null-synop-hal-et-panicfirewall-ffi-synop-ffi">4. Couche 2 — Exclusion physique de NULL (synop-hal) et PanicFirewall FFI (synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-et-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) et DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-panicfirewall-ffi-et-errorslot-tls-de-1032-octets-sûr-pour-dlclose">4.2 PanicFirewall FFI et ErrorSlot TLS de 1032 octets sûr pour dlclose</a><a class="lvl-2" href="#5-couche-3-newtypes-scalaires-de-domaine-synop-dtype">5. Couche 3 — Newtypes scalaires de domaine (synop-dtype)</a><a class="lvl-2" href="#6-couche-4-typestate-fantôme-à-zéro-octet-typedtensors-synop-compute">6. Couche 4 — Typestate fantôme à zéro octet : TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#61-table-exacte-des-transitions-détats">6.1 Table exacte des transitions d&#x27;états</a><a class="lvl-3" href="#62-visite-guidée-rust-à-éviter-erreur-de-compilation-vs-recommandé-compile-proprement">6.2 Visite guidée Rust : À ÉVITER (erreur de compilation) vs RECOMMANDÉ (compile proprement)</a><a class="lvl-3" href="#63-visite-guidée-c20-cppincludesynoptensorhpp-requires-c20">6.3 Visite guidée C++20 (cpp/include/synop/tensor.hpp, requires C++20)</a><a class="lvl-2" href="#7-couche-5-verrou-sans-blocage-devicenumericstatus-de-4-octets-et-verifiedgradsa-affine">7. Couche 5 — Verrou sans blocage DeviceNumericStatus de 4 octets et VerifiedGrads&lt;&#x27;a&gt; affine</a><a class="lvl-3" href="#71-pourquoi-des-noyaux-de-vérification-nan-séparés-pénalisent-la-bande-passante">7.1 Pourquoi des noyaux de vérification NaN séparés pénalisent la bande passante</a><a class="lvl-3" href="#72-verifiedgradsa-affine-à-usage-unique-et-optimizerstep-verified">7.2 VerifiedGrads&lt;&#x27;a&gt; affine à usage unique et Optimizer::step_verified</a><a class="lvl-2" href="#8-prng-déterministe-à-clé-philoxrng-rngdomain">8. PRNG déterministe à clé (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-aide-mémoire-des-invariants-de-sûreté">9. Aide-mémoire des invariants de sûreté</a><a class="lvl-2" href="#10-faq-et-dépannage">10. FAQ et dépannage</a></div></details>
       <h1 id="02-architecture-de-sûreté-et-dintégrité-numérique">02 — Architecture de sûreté et d&#x27;intégrité numérique<a class="anchor" href="#02-architecture-de-sûreté-et-dintégrité-numérique" aria-label="Link to section">#</a></h1>
 <p>Les frameworks de deep learning échouent couramment <strong>en silence</strong> en production. Contrairement aux serveurs web qui renvoient une erreur HTTP 500 lors d&#x27;un bogue, un bogue numérique dans un réseau neuronal produit silencieusement des tenseurs d&#x27;apparence plausible jusqu&#x27;à ce qu&#x27;un entraînement de trois jours s&#x27;effondre en <code>NaN</code> ou qu&#x27;un worker d&#x27;inférence de moteur de jeu provoque une erreur de segmentation chez un client.</p>
 <p>SynOP traite <strong>l&#x27;élimination de NULL, NaN, Inf et du non-déterminisme comme des invariants de premier ordre du système de types</strong>, appliqués depuis la couche scalaire <code>#![no_std]</code> jusqu&#x27;aux liaisons C++20, C# et Java 23.</p>
@@ -365,9 +372,14 @@ let _ = (u, indices);</code></pre></div>
     <aside class="toc"><div class="toc-title">Sur cette page</div><a class="lvl-2" href="#1-pourquoi-les-frameworks-de-deep-learning-échouent-en-silence-en-production">1. Pourquoi les frameworks de deep learning échouent en silence en production</a><a class="lvl-2" href="#2-le-modèle-de-défense-en-cinq-couches">2. Le modèle de défense en cinq couches</a><a class="lvl-2" href="#3-couche-1-forbidunsafe-code-frontières-auditées-zéro-unwrap-et-clippytoml">3. Couche 1 — #![forbid(unsafe_code)], frontières auditées, zéro .unwrap() et clippy.toml</a><a class="lvl-3" href="#31-forbidunsafe-code-à-la-racine-des-crates-et-carte-des-frontières-unsafe-auditées">3.1 #![forbid(unsafe_code)] à la racine des crates et carte des frontières unsafe auditées</a><a class="lvl-3" href="#32-zéro-unwrap-en-production-et-interdiction-de-partial-cmp-dans-clippytoml">3.2 Zéro .unwrap() en production et interdiction de partial_cmp dans clippy.toml</a><a class="lvl-2" href="#4-couche-2-exclusion-physique-de-null-synop-hal-et-panicfirewall-ffi-synop-ffi">4. Couche 2 — Exclusion physique de NULL (synop-hal) et PanicFirewall FFI (synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-et-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) et DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-panicfirewall-ffi-et-errorslot-tls-de-1032-octets-sûr-pour-dlclose">4.2 PanicFirewall FFI et ErrorSlot TLS de 1032 octets sûr pour dlclose</a><a class="lvl-2" href="#5-couche-3-newtypes-scalaires-de-domaine-synop-dtype">5. Couche 3 — Newtypes scalaires de domaine (synop-dtype)</a><a class="lvl-2" href="#6-couche-4-typestate-fantôme-à-zéro-octet-typedtensors-synop-compute">6. Couche 4 — Typestate fantôme à zéro octet : TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#61-table-exacte-des-transitions-détats">6.1 Table exacte des transitions d&#x27;états</a><a class="lvl-3" href="#62-visite-guidée-rust-à-éviter-erreur-de-compilation-vs-recommandé-compile-proprement">6.2 Visite guidée Rust : À ÉVITER (erreur de compilation) vs RECOMMANDÉ (compile proprement)</a><a class="lvl-3" href="#63-visite-guidée-c20-cppincludesynoptensorhpp-requires-c20">6.3 Visite guidée C++20 (cpp/include/synop/tensor.hpp, requires C++20)</a><a class="lvl-2" href="#7-couche-5-verrou-sans-blocage-devicenumericstatus-de-4-octets-et-verifiedgradsa-affine">7. Couche 5 — Verrou sans blocage DeviceNumericStatus de 4 octets et VerifiedGrads&lt;&#x27;a&gt; affine</a><a class="lvl-3" href="#71-pourquoi-des-noyaux-de-vérification-nan-séparés-pénalisent-la-bande-passante">7.1 Pourquoi des noyaux de vérification NaN séparés pénalisent la bande passante</a><a class="lvl-3" href="#72-verifiedgradsa-affine-à-usage-unique-et-optimizerstep-verified">7.2 VerifiedGrads&lt;&#x27;a&gt; affine à usage unique et Optimizer::step_verified</a><a class="lvl-2" href="#8-prng-déterministe-à-clé-philoxrng-rngdomain">8. PRNG déterministe à clé (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-aide-mémoire-des-invariants-de-sûreté">9. Aide-mémoire des invariants de sûreté</a><a class="lvl-2" href="#10-faq-et-dépannage">10. FAQ et dépannage</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Rechercher dans les guides SynOP, API, symboles FFI, entraîneurs RL..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Rechercher dans les guides SynOP, API, symboles FFI, entraîneurs RL..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

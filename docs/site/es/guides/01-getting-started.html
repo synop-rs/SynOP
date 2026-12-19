@@ -2,7 +2,7 @@
 <html lang="es" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>01. Primeros pasos y matriz de compilación — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/01-getting-started.html" data-copied="¡Copiado!" data-search-empty="Escribe para buscar guías, APIs, símbolos FFI, entrenadores RL o reglas del transpilador..." data-search-no-hits="No se encontraron coincidencias.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es" selected>ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Buscar <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Tema</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Buscar"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Buscar</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Tema" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Tema</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Resumen</div>
         <a href="../index.html">Inicio</a>
         <a href="../api-explorer.html">Explorador API</a>
         <a href="../ai-docs.html">IA / llms.txt</a>
         <a href="../architecture.html">Arquitectura</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manual de desarrollo</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>En esta página</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-para-quién-es-esta-guía-y-cómo-está-estructurado-synop">1. Para quién es esta guía y cómo está estructurado SynOP</a><a class="lvl-3" href="#los-22-crates-del-workspace-de-un-vistazo">Los 22 crates del workspace de un vistazo</a><a class="lvl-2" href="#2-matriz-de-requisitos-previos">2. Matriz de requisitos previos</a><a class="lvl-2" href="#3-instalación-paso-a-paso-y-configuración-del-entorno">3. Instalación paso a paso y configuración del entorno</a><a class="lvl-3" href="#31-núcleo-rust-los-22-crates-del-workspace">3.1 Núcleo Rust (los 22 crates del workspace)</a><a class="lvl-3" href="#32-python-uv-maturin-entorno-opcional-de-equivalencia-pytorchhf">3.2 Python (uv + maturin + entorno opcional de equivalencia PyTorch/HF)</a><a class="lvl-3" href="#33-typescript-nodejs-synop-rssynop-node-api-v9">3.3 TypeScript / Node.js (@synop-rs/synop, Node-API v9)</a><a class="lvl-3" href="#34-c99-y-c20-libsynop-ffi--fno-exceptions--fno-rtti">3.4 C99 y C++20 (libsynop_ffi, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#35-plugin-nativo-de-unreal-engine-53">3.5 Plugin nativo de Unreal Engine 5.3+</a><a class="lvl-3" href="#36-c-net-unity-netstandard21-net80-upm-il2cpp">3.6 C# / .NET / Unity (netstandard2.1 + net8.0 + UPM + IL2CPP)</a><a class="lvl-3" href="#37-java-23-panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework">3.7 Java 23 (Panama FFM) / Kotlin Multiplatform / Android AAR / iOS XCFramework</a><a class="lvl-2" href="#4-primeros-programas-completos-recorrido-línea-por-línea">4. Primeros programas completos (recorrido línea por línea)</a><a class="lvl-3" href="#41-rust-softmax-de-atención-causal-seguro-en-tiempo-de-compilación">4.1 Rust — Softmax de atención causal seguro en tiempo de compilación</a><a class="lvl-3" href="#42-python-rmsnorm-nativo-silu-proyección-lineal">4.2 Python — RMSNorm nativo + SiLU + proyección lineal</a><a class="lvl-3" href="#43-typescript-raii-determinista-using-matmul-diagnósticos-de-norma">4.3 TypeScript — RAII determinista (using) + MatMul + diagnósticos de norma</a><a class="lvl-3" href="#44-c20--fno-exceptions--fno-rtti-pipeline-typedtensor-sin-sobrecarga">4.4 C++20 (-fno-exceptions -fno-rtti) — Pipeline TypedTensor sin sobrecarga</a><a class="lvl-3" href="#45-c-net-softmax-causal-con-span-y-cero-asignaciones-en-el-gc">4.5 C# / .NET — Softmax causal con Span y cero asignaciones en el GC</a><a class="lvl-3" href="#46-java-23-panama-ffm-pipeline-nativo-typedtensor-sin-jni">4.6 Java 23 (Panama FFM) — Pipeline nativo TypedTensor sin JNI</a><a class="lvl-2" href="#5-recorrido-por-el-directorio-del-workspace">5. Recorrido por el directorio del workspace</a><a class="lvl-2" href="#6-lista-de-verificación-de-ci">6. Lista de verificación de CI</a><a class="lvl-2" href="#7-solución-de-problemas-comunes-de-configuración">7. Solución de problemas comunes de configuración</a><a class="lvl-2" href="#8-próximos-pasos">8. Próximos pasos</a></div></details>
       <h1 id="01-primeros-pasos-y-matriz-de-compilación-multilenguaje">01 — Primeros pasos y matriz de compilación multilenguaje<a class="anchor" href="#01-primeros-pasos-y-matriz-de-compilación-multilenguaje" aria-label="Link to section">#</a></h1>
 <p>Bienvenido a <strong>SynOP</strong>, un framework puro y nativo en Rust, multihardware (CPU, CUDA, ROCm, Metal, Vulkan, TPU/PJRT y OOT/NPU personalizados) para aprendizaje profundo, servicio de inferencia y aprendizaje por refuerzo universal.</p>
 <p>Este manual te guía paso a paso por la organización del workspace, cómo instalar y compilar SynOP en cada lenguaje y motor de videojuegos soportado, cómo escribir y ejecutar tu primer programa de extremo a extremo en seis lenguajes, y cómo resolver los problemas de entorno más habituales.</p>
@@ -335,9 +342,14 @@ public final class QuickStart {
     <aside class="toc"><div class="toc-title">En esta página</div><a class="lvl-2" href="#1-para-quién-es-esta-guía-y-cómo-está-estructurado-synop">1. Para quién es esta guía y cómo está estructurado SynOP</a><a class="lvl-3" href="#los-22-crates-del-workspace-de-un-vistazo">Los 22 crates del workspace de un vistazo</a><a class="lvl-2" href="#2-matriz-de-requisitos-previos">2. Matriz de requisitos previos</a><a class="lvl-2" href="#3-instalación-paso-a-paso-y-configuración-del-entorno">3. Instalación paso a paso y configuración del entorno</a><a class="lvl-3" href="#31-núcleo-rust-los-22-crates-del-workspace">3.1 Núcleo Rust (los 22 crates del workspace)</a><a class="lvl-3" href="#32-python-uv-maturin-entorno-opcional-de-equivalencia-pytorchhf">3.2 Python (uv + maturin + entorno opcional de equivalencia PyTorch/HF)</a><a class="lvl-3" href="#33-typescript-nodejs-synop-rssynop-node-api-v9">3.3 TypeScript / Node.js (@synop-rs/synop, Node-API v9)</a><a class="lvl-3" href="#34-c99-y-c20-libsynop-ffi--fno-exceptions--fno-rtti">3.4 C99 y C++20 (libsynop_ffi, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#35-plugin-nativo-de-unreal-engine-53">3.5 Plugin nativo de Unreal Engine 5.3+</a><a class="lvl-3" href="#36-c-net-unity-netstandard21-net80-upm-il2cpp">3.6 C# / .NET / Unity (netstandard2.1 + net8.0 + UPM + IL2CPP)</a><a class="lvl-3" href="#37-java-23-panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework">3.7 Java 23 (Panama FFM) / Kotlin Multiplatform / Android AAR / iOS XCFramework</a><a class="lvl-2" href="#4-primeros-programas-completos-recorrido-línea-por-línea">4. Primeros programas completos (recorrido línea por línea)</a><a class="lvl-3" href="#41-rust-softmax-de-atención-causal-seguro-en-tiempo-de-compilación">4.1 Rust — Softmax de atención causal seguro en tiempo de compilación</a><a class="lvl-3" href="#42-python-rmsnorm-nativo-silu-proyección-lineal">4.2 Python — RMSNorm nativo + SiLU + proyección lineal</a><a class="lvl-3" href="#43-typescript-raii-determinista-using-matmul-diagnósticos-de-norma">4.3 TypeScript — RAII determinista (using) + MatMul + diagnósticos de norma</a><a class="lvl-3" href="#44-c20--fno-exceptions--fno-rtti-pipeline-typedtensor-sin-sobrecarga">4.4 C++20 (-fno-exceptions -fno-rtti) — Pipeline TypedTensor sin sobrecarga</a><a class="lvl-3" href="#45-c-net-softmax-causal-con-span-y-cero-asignaciones-en-el-gc">4.5 C# / .NET — Softmax causal con Span y cero asignaciones en el GC</a><a class="lvl-3" href="#46-java-23-panama-ffm-pipeline-nativo-typedtensor-sin-jni">4.6 Java 23 (Panama FFM) — Pipeline nativo TypedTensor sin JNI</a><a class="lvl-2" href="#5-recorrido-por-el-directorio-del-workspace">5. Recorrido por el directorio del workspace</a><a class="lvl-2" href="#6-lista-de-verificación-de-ci">6. Lista de verificación de CI</a><a class="lvl-2" href="#7-solución-de-problemas-comunes-de-configuración">7. Solución de problemas comunes de configuración</a><a class="lvl-2" href="#8-próximos-pasos">8. Próximos pasos</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Buscar guías de SynOP, APIs, símbolos FFI, entrenadores RL..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Buscar guías de SynOP, APIs, símbolos FFI, entrenadores RL..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

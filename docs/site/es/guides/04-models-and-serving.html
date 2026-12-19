@@ -2,7 +2,7 @@
 <html lang="es" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>04. Modelos y servicio de alto rendimiento — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/04-models-and-serving.html" data-copied="¡Copiado!" data-search-empty="Escribe para buscar guías, APIs, símbolos FFI, entrenadores RL o reglas del transpilador..." data-search-no-hits="No se encontraron coincidencias.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es" selected>ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Buscar <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Tema</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Buscar"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Buscar</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Tema" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Tema</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Resumen</div>
         <a href="../index.html">Inicio</a>
         <a href="../api-explorer.html">Explorador API</a>
         <a href="../ai-docs.html">IA / llms.txt</a>
         <a href="../architecture.html">Arquitectura</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manual de desarrollo</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>En esta página</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-capa-4-organización-de-modelos-y-estado-en-tiempo-de-ejecución-synop-model">1. Capa 4 — Organización de modelos y estado en tiempo de ejecución (synop-model)</a><a class="lvl-3" href="#11-separación-estricta-en-3-vías-topología-frente-a-pesos-frente-a-estado-cow-en-tiempo-de-ejecución">1.1 Separación estricta en 3 vías: topología frente a pesos frente a estado CoW en tiempo de ejecución</a><a class="lvl-3" href="#12-las-más-de-31-recetas-de-modelos-integradas-architectureregistrywith-builtins">1.2 Las más de 31 recetas de modelos integradas (ArchitectureRegistry::with_builtins())</a><a class="lvl-3" href="#13-paso-a-paso-carga-de-checkpoints-y-tokenizadores-nativos-en-rust">1.3 Paso a paso: carga de checkpoints y tokenizadores nativos en Rust</a><a class="lvl-2" href="#2-capa-5-motor-de-servicio-en-producción-synop-serve">2. Capa 5 — Motor de servicio en producción (synop-serve)</a><a class="lvl-3" href="#21-planificador-de-continuous-batching-coresched-y-execgov-and-transport">2.1 Planificador de Continuous Batching (core::sched y exec::gov_and_transport)</a><a class="lvl-3" href="#22-caché-kv-paginada-y-cálculo-de-ahorro-de-memoria-mla-corekv-y-offload-kv">2.2 Caché KV paginada y cálculo de ahorro de memoria MLA (core::kv y offload_kv)</a><a class="lvl-3" href="#23-caché-prefix-radix-coreprefix-radix">2.3 Caché Prefix Radix (core::prefix_radix)</a><a class="lvl-3" href="#24-intercambio-en-caliente-multi-lora-y-cambio-de-pesos-sin-inanición-execspec-and-lora">2.4 Intercambio en caliente Multi-LoRA y cambio de pesos sin inanición (exec::spec_and_lora)</a><a class="lvl-3" href="#25-decodificación-especulativa-y-por-difusión-en-bloques-execspec-and-lora-y-speculative-bridge">2.5 Decodificación especulativa y por difusión en bloques (exec::spec_and_lora y speculative_bridge)</a><a class="lvl-3" href="#26-controles-de-decodificación-y-observabilidad-sin-bloqueos-coredecode-exectelemetry">2.6 Controles de decodificación y observabilidad sin bloqueos (core::decode, exec::telemetry)</a><a class="lvl-3" href="#27-traza-paso-a-paso-una-iteración-completa-del-motor">2.7 Traza paso a paso: una iteración completa del motor</a><a class="lvl-2" href="#3-los-6-paradigmas-de-servicio-execpipeline-y-execdisagg">3. Los 6 paradigmas de servicio (exec::pipeline y exec::disagg)</a><a class="lvl-2" href="#4-ejemplos-funcionales-de-extremo-a-extremo">4. Ejemplos funcionales de extremo a extremo</a><a class="lvl-3" href="#41-python-kv-paginado-caché-prefix-radix-de-4-tupla-continuous-batching-muestreo">4.1 Python: KV paginado + caché Prefix Radix de 4-tupla + Continuous Batching + muestreo</a><a class="lvl-3" href="#42-rust-composición-de-servingengine-con-multi-lora-y-verificación-especulativa">4.2 Rust: Composición de ServingEngine con Multi-LoRA y verificación especulativa</a><a class="lvl-2" href="#5-lista-de-verificación-para-el-ajuste-de-configuración-en-producción">5. Lista de verificación para el ajuste de configuración en producción</a><a class="lvl-2" href="#6-manual-de-solución-de-problemas-comunes-en-servicio">6. Manual de solución de problemas comunes en servicio</a><a class="lvl-2" href="#7-lista-de-verificación-rápida-capas-45">7. Lista de verificación rápida (Capas 4–5)</a></div></details>
       <h1 id="04-modelos-y-servicio-de-alto-rendimiento-synop-model-y-synop-serve">04 — Modelos y servicio de alto rendimiento (<code>synop-model</code> y <code>synop-serve</code>)<a class="anchor" href="#04-modelos-y-servicio-de-alto-rendimiento-synop-model-y-synop-serve" aria-label="Link to section">#</a></h1>
 <p>Las Capas 4 y 5 ensamblan los bloques neuronales de Capa 3 en <strong>más de 31 arquitecturas de modelos de producción</strong> (<code>synop-model</code>) y los ejecutan dentro de un motor de servicio puro en Rust sin dependencias externas (<code>synop-serve</code>) a lo largo de <strong>6 paradigmas de inferencia</strong>. Ambos crates imponen una estricta separación arquitectónica (<code>INV-5</code>): <strong>cero bucles de entrenamiento, cero optimizadores y cero ramas de dispositivo codificadas en duro</strong>, de modo que exactamente el mismo código de servicio se ejecuta de forma idéntica en CPU, GPUs NVIDIA, Apple Metal UMA, Vulkan y aceleradores fuera del árbol (OOT).</p>
 <hr />
@@ -308,9 +315,14 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_layer4_5.py \
     <aside class="toc"><div class="toc-title">En esta página</div><a class="lvl-2" href="#1-capa-4-organización-de-modelos-y-estado-en-tiempo-de-ejecución-synop-model">1. Capa 4 — Organización de modelos y estado en tiempo de ejecución (synop-model)</a><a class="lvl-3" href="#11-separación-estricta-en-3-vías-topología-frente-a-pesos-frente-a-estado-cow-en-tiempo-de-ejecución">1.1 Separación estricta en 3 vías: topología frente a pesos frente a estado CoW en tiempo de ejecución</a><a class="lvl-3" href="#12-las-más-de-31-recetas-de-modelos-integradas-architectureregistrywith-builtins">1.2 Las más de 31 recetas de modelos integradas (ArchitectureRegistry::with_builtins())</a><a class="lvl-3" href="#13-paso-a-paso-carga-de-checkpoints-y-tokenizadores-nativos-en-rust">1.3 Paso a paso: carga de checkpoints y tokenizadores nativos en Rust</a><a class="lvl-2" href="#2-capa-5-motor-de-servicio-en-producción-synop-serve">2. Capa 5 — Motor de servicio en producción (synop-serve)</a><a class="lvl-3" href="#21-planificador-de-continuous-batching-coresched-y-execgov-and-transport">2.1 Planificador de Continuous Batching (core::sched y exec::gov_and_transport)</a><a class="lvl-3" href="#22-caché-kv-paginada-y-cálculo-de-ahorro-de-memoria-mla-corekv-y-offload-kv">2.2 Caché KV paginada y cálculo de ahorro de memoria MLA (core::kv y offload_kv)</a><a class="lvl-3" href="#23-caché-prefix-radix-coreprefix-radix">2.3 Caché Prefix Radix (core::prefix_radix)</a><a class="lvl-3" href="#24-intercambio-en-caliente-multi-lora-y-cambio-de-pesos-sin-inanición-execspec-and-lora">2.4 Intercambio en caliente Multi-LoRA y cambio de pesos sin inanición (exec::spec_and_lora)</a><a class="lvl-3" href="#25-decodificación-especulativa-y-por-difusión-en-bloques-execspec-and-lora-y-speculative-bridge">2.5 Decodificación especulativa y por difusión en bloques (exec::spec_and_lora y speculative_bridge)</a><a class="lvl-3" href="#26-controles-de-decodificación-y-observabilidad-sin-bloqueos-coredecode-exectelemetry">2.6 Controles de decodificación y observabilidad sin bloqueos (core::decode, exec::telemetry)</a><a class="lvl-3" href="#27-traza-paso-a-paso-una-iteración-completa-del-motor">2.7 Traza paso a paso: una iteración completa del motor</a><a class="lvl-2" href="#3-los-6-paradigmas-de-servicio-execpipeline-y-execdisagg">3. Los 6 paradigmas de servicio (exec::pipeline y exec::disagg)</a><a class="lvl-2" href="#4-ejemplos-funcionales-de-extremo-a-extremo">4. Ejemplos funcionales de extremo a extremo</a><a class="lvl-3" href="#41-python-kv-paginado-caché-prefix-radix-de-4-tupla-continuous-batching-muestreo">4.1 Python: KV paginado + caché Prefix Radix de 4-tupla + Continuous Batching + muestreo</a><a class="lvl-3" href="#42-rust-composición-de-servingengine-con-multi-lora-y-verificación-especulativa">4.2 Rust: Composición de ServingEngine con Multi-LoRA y verificación especulativa</a><a class="lvl-2" href="#5-lista-de-verificación-para-el-ajuste-de-configuración-en-producción">5. Lista de verificación para el ajuste de configuración en producción</a><a class="lvl-2" href="#6-manual-de-solución-de-problemas-comunes-en-servicio">6. Manual de solución de problemas comunes en servicio</a><a class="lvl-2" href="#7-lista-de-verificación-rápida-capas-45">7. Lista de verificación rápida (Capas 4–5)</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Buscar guías de SynOP, APIs, símbolos FFI, entrenadores RL..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Buscar guías de SynOP, APIs, símbolos FFI, entrenadores RL..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

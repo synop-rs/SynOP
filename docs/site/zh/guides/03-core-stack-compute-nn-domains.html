@@ -2,7 +2,7 @@
 <html lang="zh" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>03. 核心技术栈：HAL、计算与多领域 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/03-core-stack-compute-nn-domains.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh" selected>ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="搜索"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">搜索</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="主题" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">主题</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">概览</div>
         <a href="../index.html">首页</a>
         <a href="../api-explorer.html">API 浏览器</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">系统架构</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-为什么采用严格无环的分层技术栈">1. 为什么采用严格无环的分层技术栈？</a><a class="lvl-2" href="#2-基础层synop-dtype-与-synop-opschema">2. 基础层（synop-dtype 与 synop-opschema）</a><a class="lvl-3" href="#21-synop-dtype33-种-scalardtype-与-storageformat">2.1 synop-dtype：33 种 ScalarDType 与 StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-与-6-语言-ssot-代码生成">2.2 synop-opschema 与 6 语言 SSOT 代码生成</a><a class="lvl-2" href="#3-layer-0-硬件与操作系统抽象层synop-hal">3. Layer 0 — 硬件与操作系统抽象层（synop-hal）</a><a class="lvl-3" href="#31-13-行跨平台操作系统抽象层synop-halpal">3.1 13 行跨平台操作系统抽象层（synop-hal::pal）</a><a class="lvl-3" href="#32-并行-cpu-后端零-openmp">3.2 并行 CPU 后端（零 OpenMP）</a><a class="lvl-3" href="#33-加速器画像与统一-24-字节-haleventtoken">3.3 加速器画像与统一 24 字节 HalEventToken</a><a class="lvl-2" href="#4-layer-1-与-layer-15-计算分布式与图-jit">4. Layer 1 与 Layer 1.5 — 计算、分布式与图 JIT</a><a class="lvl-3" href="#41-synop-compute注意力量化-gemm-与时序扫描">4.1 synop-compute：注意力、量化 GEMM 与时序扫描</a><a class="lvl-3" href="#42-synop-distdevicemeshdtensor-与可组合-n-维并行">4.2 synop-dist：DeviceMesh、DTensor 与可组合 N 维并行</a><a class="lvl-3" href="#43-synop-graphssa-ir算子融合与-synpaot3-二进制缓存">4.3 synop-graph：SSA IR、算子融合与 SYNPAOT3 二进制缓存</a><a class="lvl-2" href="#5-layer-2-独立张量数学与零-pickle-io">5. Layer 2 — 独立张量数学与零 Pickle I/O</a><a class="lvl-3" href="#51-synop-tensor批量线性代数与稀疏格式">5.1 synop-tensor：批量线性代数与稀疏格式</a><a class="lvl-3" href="#52-synop-io零-pickle-检查点与无死锁-dataloader">5.2 synop-io：零 Pickle 检查点与无死锁 DataLoader</a><a class="lvl-2" href="#6-layer-3-自动微分优化器神经网络模块与科学领域">6. Layer 3 — 自动微分、优化器、神经网络模块与科学领域</a><a class="lvl-3" href="#61-synop-autograd四种微分模式选型">6.1 synop-autograd：四种微分模式选型</a><a class="lvl-3" href="#62-全部-12-种内置优化器支持-verifiedgrads-安全保障">6.2 全部 12 种内置优化器（支持 VerifiedGrads 安全保障）</a><a class="lvl-3" href="#63-synop-nn-前沿模块snngnn-与多模态领域-crate">6.3 synop-nn 前沿模块、SNN、GNN 与多模态领域 Crate</a><a class="lvl-2" href="#7-快速验证清单基础层-layer-3">7. 快速验证清单（基础层 → Layer 3）</a></div></details>
       <h1 id="03-核心技术栈hal计算分布式jit自动微分神经网络与多领域">03 — 核心技术栈：HAL、计算、分布式、JIT、自动微分、神经网络与多领域<a class="anchor" href="#03-核心技术栈hal计算分布式jit自动微分神经网络与多领域" aria-label="Link to section">#</a></h1>
 <p>本手册将自底向上带你走完 SynOP 工作区的<strong>基础层（Foundation）至第 3 层（Layer 3）</strong>——即纯 Rust 的数值、硬件、编译器、神经网络与科学智能核心。从 <code>synop-dtype</code> 到 <code>synop-3d</code> 的每一个 crate 均以<strong>零外部运行时依赖</strong>编译，并在硬件边界之上处处强制执行 <code>#![forbid(unsafe_code)]</code>。</p>
 <hr />
@@ -241,9 +248,14 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/
     <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-为什么采用严格无环的分层技术栈">1. 为什么采用严格无环的分层技术栈？</a><a class="lvl-2" href="#2-基础层synop-dtype-与-synop-opschema">2. 基础层（synop-dtype 与 synop-opschema）</a><a class="lvl-3" href="#21-synop-dtype33-种-scalardtype-与-storageformat">2.1 synop-dtype：33 种 ScalarDType 与 StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-与-6-语言-ssot-代码生成">2.2 synop-opschema 与 6 语言 SSOT 代码生成</a><a class="lvl-2" href="#3-layer-0-硬件与操作系统抽象层synop-hal">3. Layer 0 — 硬件与操作系统抽象层（synop-hal）</a><a class="lvl-3" href="#31-13-行跨平台操作系统抽象层synop-halpal">3.1 13 行跨平台操作系统抽象层（synop-hal::pal）</a><a class="lvl-3" href="#32-并行-cpu-后端零-openmp">3.2 并行 CPU 后端（零 OpenMP）</a><a class="lvl-3" href="#33-加速器画像与统一-24-字节-haleventtoken">3.3 加速器画像与统一 24 字节 HalEventToken</a><a class="lvl-2" href="#4-layer-1-与-layer-15-计算分布式与图-jit">4. Layer 1 与 Layer 1.5 — 计算、分布式与图 JIT</a><a class="lvl-3" href="#41-synop-compute注意力量化-gemm-与时序扫描">4.1 synop-compute：注意力、量化 GEMM 与时序扫描</a><a class="lvl-3" href="#42-synop-distdevicemeshdtensor-与可组合-n-维并行">4.2 synop-dist：DeviceMesh、DTensor 与可组合 N 维并行</a><a class="lvl-3" href="#43-synop-graphssa-ir算子融合与-synpaot3-二进制缓存">4.3 synop-graph：SSA IR、算子融合与 SYNPAOT3 二进制缓存</a><a class="lvl-2" href="#5-layer-2-独立张量数学与零-pickle-io">5. Layer 2 — 独立张量数学与零 Pickle I/O</a><a class="lvl-3" href="#51-synop-tensor批量线性代数与稀疏格式">5.1 synop-tensor：批量线性代数与稀疏格式</a><a class="lvl-3" href="#52-synop-io零-pickle-检查点与无死锁-dataloader">5.2 synop-io：零 Pickle 检查点与无死锁 DataLoader</a><a class="lvl-2" href="#6-layer-3-自动微分优化器神经网络模块与科学领域">6. Layer 3 — 自动微分、优化器、神经网络模块与科学领域</a><a class="lvl-3" href="#61-synop-autograd四种微分模式选型">6.1 synop-autograd：四种微分模式选型</a><a class="lvl-3" href="#62-全部-12-种内置优化器支持-verifiedgrads-安全保障">6.2 全部 12 种内置优化器（支持 VerifiedGrads 安全保障）</a><a class="lvl-3" href="#63-synop-nn-前沿模块snngnn-与多模态领域-crate">6.3 synop-nn 前沿模块、SNN、GNN 与多模态领域 Crate</a><a class="lvl-2" href="#7-快速验证清单基础层-layer-3">7. 快速验证清单（基础层 → Layer 3）</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

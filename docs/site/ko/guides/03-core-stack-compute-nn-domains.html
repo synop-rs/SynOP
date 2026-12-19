@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>03. 코어 스택: HAL, 연산, NN 및 도메인 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/03-core-stack-compute-nn-domains.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">개요</div>
         <a href="../index.html">홈</a>
         <a href="../api-explorer.html">API 탐색기</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>이 페이지 목차</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-왜-엄격한-비순환acyclic-계층-스택인가">1. 왜 엄격한 비순환(Acyclic) 계층 스택인가?</a><a class="lvl-2" href="#2-기반-계층-synop-dtype-및-synop-opschema">2. 기반 계층 (synop-dtype 및 synop-opschema)</a><a class="lvl-3" href="#21-synop-dtype-33종의-scalardtype-및-storageformat">2.1 synop-dtype: 33종의 ScalarDType 및 StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-및-6개-언어-ssot-코드-생성">2.2 synop-opschema 및 6개 언어 SSOT 코드 생성</a><a class="lvl-2" href="#3-레이어-0-하드웨어-및-os-추상화-synop-hal">3. 레이어 0 — 하드웨어 및 OS 추상화 (synop-hal)</a><a class="lvl-3" href="#31-13행-크로스-플랫폼-os-pal-synop-halpal">3.1 13행 크로스 플랫폼 OS PAL (synop-hal::pal)</a><a class="lvl-3" href="#32-병렬-cpu-백엔드-openmp-제로">3.2 병렬 CPU 백엔드 (OpenMP 제로)</a><a class="lvl-3" href="#33-가속기-프로파일-및-통합-24바이트-haleventtoken">3.3 가속기 프로파일 및 통합 24바이트 HalEventToken</a><a class="lvl-2" href="#4-레이어-1-및-레이어-15-compute-분산-및-그래프-jit">4. 레이어 1 및 레이어 1.5 — Compute, 분산 및 그래프 JIT</a><a class="lvl-3" href="#41-synop-compute-어텐션-양자화-gemm-및-시계열-스캔">4.1 synop-compute: 어텐션, 양자화 GEMM 및 시계열 스캔</a><a class="lvl-3" href="#42-synop-dist-devicemesh-dtensor-및-조합-가능한-n차원-병렬화">4.2 synop-dist: DeviceMesh, DTensor 및 조합 가능한 N차원 병렬화</a><a class="lvl-3" href="#43-synop-graph-ssa-ir-퓨전-및-synpaot3-바이너리-캐시">4.3 synop-graph: SSA IR, 퓨전 및 SYNPAOT3 바이너리 캐시</a><a class="lvl-2" href="#5-레이어-2-독립-텐서-수학-및-제로-피클zero-pickle-io">5. 레이어 2 — 독립 텐서 수학 및 제로 피클(Zero-Pickle) I/O</a><a class="lvl-3" href="#51-synop-tensor-배치-선형대수-및-희소-포맷">5.1 synop-tensor: 배치 선형대수 및 희소 포맷</a><a class="lvl-3" href="#52-synop-io-제로-피클-체크포인트-및-교착-없는-dataloader">5.2 synop-io: 제로 피클 체크포인트 및 교착 없는 DataLoader</a><a class="lvl-2" href="#6-레이어-3-오토그래드-옵티마이저-신경망-블록-및-과학-도메인">6. 레이어 3 — 오토그래드, 옵티마이저, 신경망 블록 및 과학 도메인</a><a class="lvl-3" href="#61-synop-autograd-4가지-미분-모드-선택-가이드">6.1 synop-autograd: 4가지 미분 모드 선택 가이드</a><a class="lvl-3" href="#62-내장-옵티마이저-12종-전체-verifiedgrads-안전성-포함">6.2 내장 옵티마이저 12종 전체 (VerifiedGrads 안전성 포함)</a><a class="lvl-3" href="#63-synop-nn-프런티어-블록-snn-gnn-및-멀티모달-도메인-크레이트">6.3 synop-nn 프런티어 블록, SNN, GNN 및 멀티모달 도메인 크레이트</a><a class="lvl-2" href="#7-빠른-검증-체크리스트-foundation-layer-3">7. 빠른 검증 체크리스트 (Foundation → Layer 3)</a></div></details>
       <h1 id="03-코어-스택-hal-compute-분산-jit-autograd-nn-및-도메인">03 — 코어 스택: HAL, Compute, 분산, JIT, Autograd, NN 및 도메인<a class="anchor" href="#03-코어-스택-hal-compute-분산-jit-autograd-nn-및-도메인" aria-label="Link to section">#</a></h1>
 <p>이 매뉴얼은 SynOP 워크스페이스의 <strong>기반(Foundation)부터 레이어 3까지</strong> — 순수 Rust 기반의 수치 연산, 하드웨어, 컴파일러, 신경망, 과학 AI 코어를 상향식으로 안내합니다. <code>synop-dtype</code>에서 <code>synop-3d</code>까지 모든 크레이트는 <strong>외부 런타임 의존성 제로</strong>로 컴파일되며, 하드웨어 경계 위의 모든 계층에서 <code>#![forbid(unsafe_code)]</code>를 강제합니다.</p>
 <hr />
@@ -241,9 +248,14 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/
     <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-왜-엄격한-비순환acyclic-계층-스택인가">1. 왜 엄격한 비순환(Acyclic) 계층 스택인가?</a><a class="lvl-2" href="#2-기반-계층-synop-dtype-및-synop-opschema">2. 기반 계층 (synop-dtype 및 synop-opschema)</a><a class="lvl-3" href="#21-synop-dtype-33종의-scalardtype-및-storageformat">2.1 synop-dtype: 33종의 ScalarDType 및 StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-및-6개-언어-ssot-코드-생성">2.2 synop-opschema 및 6개 언어 SSOT 코드 생성</a><a class="lvl-2" href="#3-레이어-0-하드웨어-및-os-추상화-synop-hal">3. 레이어 0 — 하드웨어 및 OS 추상화 (synop-hal)</a><a class="lvl-3" href="#31-13행-크로스-플랫폼-os-pal-synop-halpal">3.1 13행 크로스 플랫폼 OS PAL (synop-hal::pal)</a><a class="lvl-3" href="#32-병렬-cpu-백엔드-openmp-제로">3.2 병렬 CPU 백엔드 (OpenMP 제로)</a><a class="lvl-3" href="#33-가속기-프로파일-및-통합-24바이트-haleventtoken">3.3 가속기 프로파일 및 통합 24바이트 HalEventToken</a><a class="lvl-2" href="#4-레이어-1-및-레이어-15-compute-분산-및-그래프-jit">4. 레이어 1 및 레이어 1.5 — Compute, 분산 및 그래프 JIT</a><a class="lvl-3" href="#41-synop-compute-어텐션-양자화-gemm-및-시계열-스캔">4.1 synop-compute: 어텐션, 양자화 GEMM 및 시계열 스캔</a><a class="lvl-3" href="#42-synop-dist-devicemesh-dtensor-및-조합-가능한-n차원-병렬화">4.2 synop-dist: DeviceMesh, DTensor 및 조합 가능한 N차원 병렬화</a><a class="lvl-3" href="#43-synop-graph-ssa-ir-퓨전-및-synpaot3-바이너리-캐시">4.3 synop-graph: SSA IR, 퓨전 및 SYNPAOT3 바이너리 캐시</a><a class="lvl-2" href="#5-레이어-2-독립-텐서-수학-및-제로-피클zero-pickle-io">5. 레이어 2 — 독립 텐서 수학 및 제로 피클(Zero-Pickle) I/O</a><a class="lvl-3" href="#51-synop-tensor-배치-선형대수-및-희소-포맷">5.1 synop-tensor: 배치 선형대수 및 희소 포맷</a><a class="lvl-3" href="#52-synop-io-제로-피클-체크포인트-및-교착-없는-dataloader">5.2 synop-io: 제로 피클 체크포인트 및 교착 없는 DataLoader</a><a class="lvl-2" href="#6-레이어-3-오토그래드-옵티마이저-신경망-블록-및-과학-도메인">6. 레이어 3 — 오토그래드, 옵티마이저, 신경망 블록 및 과학 도메인</a><a class="lvl-3" href="#61-synop-autograd-4가지-미분-모드-선택-가이드">6.1 synop-autograd: 4가지 미분 모드 선택 가이드</a><a class="lvl-3" href="#62-내장-옵티마이저-12종-전체-verifiedgrads-안전성-포함">6.2 내장 옵티마이저 12종 전체 (VerifiedGrads 안전성 포함)</a><a class="lvl-3" href="#63-synop-nn-프런티어-블록-snn-gnn-및-멀티모달-도메인-크레이트">6.3 synop-nn 프런티어 블록, SNN, GNN 및 멀티모달 도메인 크레이트</a><a class="lvl-2" href="#7-빠른-검증-체크리스트-foundation-layer-3">7. 빠른 검증 체크리스트 (Foundation → Layer 3)</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

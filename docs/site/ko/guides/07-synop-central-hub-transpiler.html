@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>07. SynOP Central Hub 트랜스파일러 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/07-synop-central-hub-transpiler.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">개요</div>
         <a href="../index.html">홈</a>
         <a href="../api-explorer.html">API 탐색기</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>이 페이지 목차</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-왜-허브-앤-스포크n---synop---n가-쌍별n-n-변환기보다-우월한가">1. 왜 허브-앤-스포크(N -&gt; SynOP -&gt; N)가 쌍별(N × N) 변환기보다 우월한가</a><a class="lvl-3" href="#이중-모드-허브-앤-스포크-아키텍처">이중 모드 허브-앤-스포크 아키텍처</a><a class="lvl-3" href="#올바른-모드-선택하기">올바른 모드 선택하기</a><a class="lvl-2" href="#2-모드-1-표준-ir-허브-단계별-심층-분석-modecanonical">2. 모드 1 — 표준 IR 허브 단계별 심층 분석 (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#단계-21-synopcanonicalmodel-ir-해부-cratessynop-translatesrcirrs">단계 2.1: SynopCanonicalModel IR 해부 (crates/synop-translate/src/ir.rs)</a><a class="lvl-3" href="#단계-22-dialectverifier-자동-정화-및-구조적-감사-verifierrs">단계 2.2: DialectVerifier — 자동 정화 및 구조적 감사 (verifier.rs)</a><a class="lvl-3" href="#단계-23-hfingest-11개-huggingface-아키텍처-계열-20종-model-type-hf-ingestrs">단계 2.3: HfIngest — 11개 HuggingFace 아키텍처 계열 (20종 model_type) (hf_ingest.rs)</a><a class="lvl-3" href="#단계-24-weighttranslator-정확한-양방향-레이아웃-대수-weightsrs">단계 2.4: WeightTranslator — 정확한 양방향 레이아웃 대수 (weights.rs)</a><a class="lvl-3" href="#단계-25-huboracle-및-실시간-동치성-인증-oraclers-transpilerpy">단계 2.5: HubOracle 및 실시간 동치성 인증 (oracle.rs + transpiler.py)</a><a class="lvl-2" href="#3-모드-2-정밀-소스-재작성-단계별-심층-분석-moderewrite-auto">3. 모드 2 — 정밀 소스 재작성 단계별 심층 분석 (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#왜-동적-제어-흐름을-평탄화flatten하면-안-되는가">왜 동적 제어 흐름을 평탄화(Flatten)하면 안 되는가</a><a class="lvl-3" href="#58개-연산자-rust-rewriteregistry-ssot-cratessynop-translatesrcrewriterrs">58개 연산자 Rust RewriteRegistry SSOT (crates/synop-translate/src/rewriter.rs)</a><a class="lvl-3" href="#상태-기반-rng-승격-jax-jit-경고-diff-및-synop-rust-스켈레톤">상태 기반 RNG 승격, JAX JIT 경고, Diff 및 synop_rust 스켈레톤</a><a class="lvl-2" href="#4-6개-언어-전체에서-synop-translate-호출하기">4. 6개 언어 전체에서 synop-translate 호출하기</a><a class="lvl-3" href="#1-python-synoptranslate">1. Python (synop.translate)</a><a class="lvl-3" href="#2-rust-synop-translate">2. Rust (synop_translate)</a><a class="lvl-3" href="#3-typescript-synop-rssynop-synoptranslatehub">3. TypeScript (@synop-rs/synop, SynopTranslateHub)</a><a class="lvl-3" href="#4-c20-synoptranslatehpp--fno-exceptions--fno-rtti">4. C++20 (synop/translate.hpp, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#5-c-net-unity-synoptranslatesynoptranslationhub">5. C# / .NET / Unity (SynOP.Translate.SynopTranslationHub)</a><a class="lvl-3" href="#6-java-23-panama-ffm-synoptranslate-및-kotlin-multiplatform-synoptranslatekmp">6. Java 23 Panama FFM (SynopTranslate) 및 Kotlin Multiplatform (SynopTranslateKmp)</a><a class="lvl-2" href="#5-범위-검증-매트릭스-및-정직한-경계">5. 범위, 검증 매트릭스 및 정직한 경계</a><a class="lvl-3" href="#라이브-엔드투엔드-검증-매트릭스">라이브 엔드투엔드 검증 매트릭스</a><a class="lvl-3" href="#정직한-경계-및-실전-팁">정직한 경계 및 실전 팁</a></div></details>
       <h1 id="07-synop-센트럴-허브-트랜스파일러-및-정밀-소스-재작성기-synop-translate">07 — SynOP 센트럴 허브 트랜스파일러 및 정밀 소스 재작성기 (<code>synop-translate</code>)<a class="anchor" href="#07-synop-센트럴-허브-트랜스파일러-및-정밀-소스-재작성기-synop-translate" aria-label="Link to section">#</a></h1>
 <p><code>synop-translate</code>(<strong>상호운용 축 1</strong>, <code>#![forbid(unsafe_code)]</code>, <strong>외부 크레이트 0개</strong>, 프로덕션 경로 <code>.unwrap()</code> 0건)는 <strong>SynOP을 필수 중앙 허브</strong>로 삼아 <strong>7개 ML 방언(dialect)</strong> 전반에 걸쳐 자율적 크로스 프레임워크 코드 변환, 양방향 가중치 레이아웃 변환, 그리고 실시간 수치 동치성 인증을 수행합니다.</p>
 <p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
@@ -332,9 +339,14 @@ val plan = SynopTranslateKmp.buildWeightPlan(irJson, targetDialect = &quot;jax_f
     <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-왜-허브-앤-스포크n---synop---n가-쌍별n-n-변환기보다-우월한가">1. 왜 허브-앤-스포크(N -&gt; SynOP -&gt; N)가 쌍별(N × N) 변환기보다 우월한가</a><a class="lvl-3" href="#이중-모드-허브-앤-스포크-아키텍처">이중 모드 허브-앤-스포크 아키텍처</a><a class="lvl-3" href="#올바른-모드-선택하기">올바른 모드 선택하기</a><a class="lvl-2" href="#2-모드-1-표준-ir-허브-단계별-심층-분석-modecanonical">2. 모드 1 — 표준 IR 허브 단계별 심층 분석 (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#단계-21-synopcanonicalmodel-ir-해부-cratessynop-translatesrcirrs">단계 2.1: SynopCanonicalModel IR 해부 (crates/synop-translate/src/ir.rs)</a><a class="lvl-3" href="#단계-22-dialectverifier-자동-정화-및-구조적-감사-verifierrs">단계 2.2: DialectVerifier — 자동 정화 및 구조적 감사 (verifier.rs)</a><a class="lvl-3" href="#단계-23-hfingest-11개-huggingface-아키텍처-계열-20종-model-type-hf-ingestrs">단계 2.3: HfIngest — 11개 HuggingFace 아키텍처 계열 (20종 model_type) (hf_ingest.rs)</a><a class="lvl-3" href="#단계-24-weighttranslator-정확한-양방향-레이아웃-대수-weightsrs">단계 2.4: WeightTranslator — 정확한 양방향 레이아웃 대수 (weights.rs)</a><a class="lvl-3" href="#단계-25-huboracle-및-실시간-동치성-인증-oraclers-transpilerpy">단계 2.5: HubOracle 및 실시간 동치성 인증 (oracle.rs + transpiler.py)</a><a class="lvl-2" href="#3-모드-2-정밀-소스-재작성-단계별-심층-분석-moderewrite-auto">3. 모드 2 — 정밀 소스 재작성 단계별 심층 분석 (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#왜-동적-제어-흐름을-평탄화flatten하면-안-되는가">왜 동적 제어 흐름을 평탄화(Flatten)하면 안 되는가</a><a class="lvl-3" href="#58개-연산자-rust-rewriteregistry-ssot-cratessynop-translatesrcrewriterrs">58개 연산자 Rust RewriteRegistry SSOT (crates/synop-translate/src/rewriter.rs)</a><a class="lvl-3" href="#상태-기반-rng-승격-jax-jit-경고-diff-및-synop-rust-스켈레톤">상태 기반 RNG 승격, JAX JIT 경고, Diff 및 synop_rust 스켈레톤</a><a class="lvl-2" href="#4-6개-언어-전체에서-synop-translate-호출하기">4. 6개 언어 전체에서 synop-translate 호출하기</a><a class="lvl-3" href="#1-python-synoptranslate">1. Python (synop.translate)</a><a class="lvl-3" href="#2-rust-synop-translate">2. Rust (synop_translate)</a><a class="lvl-3" href="#3-typescript-synop-rssynop-synoptranslatehub">3. TypeScript (@synop-rs/synop, SynopTranslateHub)</a><a class="lvl-3" href="#4-c20-synoptranslatehpp--fno-exceptions--fno-rtti">4. C++20 (synop/translate.hpp, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#5-c-net-unity-synoptranslatesynoptranslationhub">5. C# / .NET / Unity (SynOP.Translate.SynopTranslationHub)</a><a class="lvl-3" href="#6-java-23-panama-ffm-synoptranslate-및-kotlin-multiplatform-synoptranslatekmp">6. Java 23 Panama FFM (SynopTranslate) 및 Kotlin Multiplatform (SynopTranslateKmp)</a><a class="lvl-2" href="#5-범위-검증-매트릭스-및-정직한-경계">5. 범위, 검증 매트릭스 및 정직한 경계</a><a class="lvl-3" href="#라이브-엔드투엔드-검증-매트릭스">라이브 엔드투엔드 검증 매트릭스</a><a class="lvl-3" href="#정직한-경계-및-실전-팁">정직한 경계 및 실전 팁</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

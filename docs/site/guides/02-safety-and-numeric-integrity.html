@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>02. Safety &amp; Numeric Integrity — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Search"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Search</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Theme" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Theme</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Overview</div>
         <a href="../index.html">Home</a>
         <a href="../api-explorer.html">API Explorer</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">Architecture</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>On This Page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-why-deep-learning-frameworks-fail-silently-in-production">1. Why Deep Learning Frameworks Fail Silently in Production</a><a class="lvl-2" href="#2-the-five-layer-defense-model">2. The Five-Layer Defense Model</a><a class="lvl-2" href="#3-layer-1-forbidunsafe-code-audited-boundaries-zero-unwrap-clippytoml">3. Layer 1 — #![forbid(unsafe_code)], Audited Boundaries, Zero .unwrap(), &amp; clippy.toml</a><a class="lvl-3" href="#31-crate-root-forbidunsafe-code-audited-unsafe-boundary-map">3.1 Crate-Root #![forbid(unsafe_code)] &amp; Audited Unsafe Boundary Map</a><a class="lvl-3" href="#32-zero-production-unwrap-workspace-clippytoml-ban-on-partial-cmp">3.2 Zero Production .unwrap() &amp; Workspace clippy.toml Ban on partial_cmp</a><a class="lvl-2" href="#4-layer-2-physical-null-exclusion-synop-hal-ffi-panicfirewall-synop-ffi">4. Layer 2 — Physical NULL Exclusion (synop-hal) &amp; FFI PanicFirewall (synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-and-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) and DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-1032-byte-dlclose-safe-tls-errorslot">4.2 FFI PanicFirewall &amp; 1032-Byte dlclose-Safe TLS ErrorSlot</a><a class="lvl-2" href="#5-layer-3-domain-scalar-newtypes-synop-dtype">5. Layer 3 — Domain Scalar Newtypes (synop-dtype)</a><a class="lvl-2" href="#6-layer-4-zero-byte-phantom-typestate-typedtensors-synop-compute">6. Layer 4 — Zero-Byte Phantom Typestate: TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#61-exact-state-transition-table">6.1 Exact State Transition Table</a><a class="lvl-3" href="#62-rust-walkthrough-bad-compile-error-vs-good-compiles-cleanly">6.2 Rust Walkthrough: BAD (Compile Error) vs GOOD (Compiles Cleanly)</a><a class="lvl-3" href="#63-c20-walkthrough-cppincludesynoptensorhpp-c20-requires">6.3 C++20 Walkthrough (cpp/include/synop/tensor.hpp, C++20 requires)</a><a class="lvl-2" href="#7-layer-5-lock-free-4-byte-devicenumericstatus-latch-affine-verifiedgradsa">7. Layer 5 — Lock-Free 4-Byte DeviceNumericStatus Latch &amp; Affine VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-why-separate-nan-checking-kernels-hurt-bandwidth">7.1 Why Separate NaN-Checking Kernels Hurt Bandwidth</a><a class="lvl-3" href="#72-single-use-affine-verifiedgradsa-optimizerstep-verified">7.2 Single-Use Affine VerifiedGrads&lt;&#x27;a&gt; &amp; Optimizer::step_verified</a><a class="lvl-2" href="#8-deterministic-keyed-prng-philoxrng-rngdomain">8. Deterministic Keyed PRNG (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-safety-invariants-cheat-sheet">9. Safety Invariants Cheat Sheet</a><a class="lvl-2" href="#10-faq-troubleshooting">10. FAQ &amp; Troubleshooting</a></div></details>
       <h1 id="02-safety-numeric-integrity-architecture">02 — Safety &amp; Numeric Integrity Architecture<a class="anchor" href="#02-safety-numeric-integrity-architecture" aria-label="Link to section">#</a></h1>
 <p>Deep learning frameworks routinely fail <strong>silently</strong> in production. Unlike web servers that return HTTP 500 on a bug, a numerical bug in a neural network quietly produces plausible-looking tensors until a three-day training run collapses to <code>NaN</code> or a game-engine inference worker segfaults on a customer&#x27;s machine.</p>
 <p>SynOP treats <strong>NULL, NaN, Inf, and non-determinism elimination as first-class type-system invariants</strong> enforced from the <code>#![no_std]</code> scalar leaf layer all the way through C++20, C#, and Java 23 bindings.</p>
@@ -365,9 +372,14 @@ let _ = (u, indices);</code></pre></div>
     <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-why-deep-learning-frameworks-fail-silently-in-production">1. Why Deep Learning Frameworks Fail Silently in Production</a><a class="lvl-2" href="#2-the-five-layer-defense-model">2. The Five-Layer Defense Model</a><a class="lvl-2" href="#3-layer-1-forbidunsafe-code-audited-boundaries-zero-unwrap-clippytoml">3. Layer 1 — #![forbid(unsafe_code)], Audited Boundaries, Zero .unwrap(), &amp; clippy.toml</a><a class="lvl-3" href="#31-crate-root-forbidunsafe-code-audited-unsafe-boundary-map">3.1 Crate-Root #![forbid(unsafe_code)] &amp; Audited Unsafe Boundary Map</a><a class="lvl-3" href="#32-zero-production-unwrap-workspace-clippytoml-ban-on-partial-cmp">3.2 Zero Production .unwrap() &amp; Workspace clippy.toml Ban on partial_cmp</a><a class="lvl-2" href="#4-layer-2-physical-null-exclusion-synop-hal-ffi-panicfirewall-synop-ffi">4. Layer 2 — Physical NULL Exclusion (synop-hal) &amp; FFI PanicFirewall (synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-and-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) and DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-1032-byte-dlclose-safe-tls-errorslot">4.2 FFI PanicFirewall &amp; 1032-Byte dlclose-Safe TLS ErrorSlot</a><a class="lvl-2" href="#5-layer-3-domain-scalar-newtypes-synop-dtype">5. Layer 3 — Domain Scalar Newtypes (synop-dtype)</a><a class="lvl-2" href="#6-layer-4-zero-byte-phantom-typestate-typedtensors-synop-compute">6. Layer 4 — Zero-Byte Phantom Typestate: TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#61-exact-state-transition-table">6.1 Exact State Transition Table</a><a class="lvl-3" href="#62-rust-walkthrough-bad-compile-error-vs-good-compiles-cleanly">6.2 Rust Walkthrough: BAD (Compile Error) vs GOOD (Compiles Cleanly)</a><a class="lvl-3" href="#63-c20-walkthrough-cppincludesynoptensorhpp-c20-requires">6.3 C++20 Walkthrough (cpp/include/synop/tensor.hpp, C++20 requires)</a><a class="lvl-2" href="#7-layer-5-lock-free-4-byte-devicenumericstatus-latch-affine-verifiedgradsa">7. Layer 5 — Lock-Free 4-Byte DeviceNumericStatus Latch &amp; Affine VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-why-separate-nan-checking-kernels-hurt-bandwidth">7.1 Why Separate NaN-Checking Kernels Hurt Bandwidth</a><a class="lvl-3" href="#72-single-use-affine-verifiedgradsa-optimizerstep-verified">7.2 Single-Use Affine VerifiedGrads&lt;&#x27;a&gt; &amp; Optimizer::step_verified</a><a class="lvl-2" href="#8-deterministic-keyed-prng-philoxrng-rngdomain">8. Deterministic Keyed PRNG (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-safety-invariants-cheat-sheet">9. Safety Invariants Cheat Sheet</a><a class="lvl-2" href="#10-faq-troubleshooting">10. FAQ &amp; Troubleshooting</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>05. Universal RL &amp; Post-Training — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Search"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Search</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Theme" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Theme</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Overview</div>
         <a href="../index.html">Home</a>
         <a href="../api-explorer.html">API Explorer</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">Architecture</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>On This Page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-architectural-overview-why-decoupled-spi-callbacks-work-everywhere">1. Architectural Overview: Why Decoupled SPI Callbacks Work Everywhere</a><a class="lvl-2" href="#2-complete-walkthrough-all-7-families-all-20-live-trainers">2. Complete Walkthrough: All 7 Families &amp; All 20 Live Trainers</a><a class="lvl-3" href="#quick-scan-catalog-all-20-trainers">Quick-Scan Catalog (All 20 Trainers)</a><a class="lvl-3" href="#family-a-llm-multimodal-post-training-rlvr-rltrainersllm-5-trainers">Family A — LLM &amp; Multimodal Post-Training / RLVR (rl::trainers::llm — 5 Trainers)</a><a class="lvl-3" href="#family-b-on-policy-distribution-matching-distillation-rltrainersdistill-3-trainers">Family B — On-Policy &amp; Distribution-Matching Distillation (rl::trainers::distill — 3 Trainers)</a><a class="lvl-3" href="#family-c-image-video-diffusion-flow-rl-rltrainersdiffusion-3-trainers">Family C — Image &amp; Video Diffusion / Flow RL (rl::trainers::diffusion — 3 Trainers)</a><a class="lvl-3" href="#family-d-video-native-rl-autoregressive-video-distillation-rltrainersvideo-2-trainers">Family D — Video-Native RL &amp; Autoregressive Video Distillation (rl::trainers::video — 2 Trainers)</a><a class="lvl-3" href="#family-e-audio-language-model-speech-codec-lm-rl-rltrainersaudio-lm-3-trainers">Family E — Audio Language Model / Speech Codec-LM RL (rl::trainers::audio_lm — 3 Trainers)</a><a class="lvl-3" href="#family-f-classic-control-robotics-rl-rltrainerscontrol-3-trainers">Family F — Classic Control &amp; Robotics RL (rl::trainers::control — 3 Trainers)</a><a class="lvl-3" href="#family-g-model-based-world-model-rl-rltrainersworld-1-trainer">Family G — Model-Based World-Model RL (rl::trainers::world — 1 Trainer)</a><a class="lvl-2" href="#3-decision-matrix-which-trainer-should-i-pick">3. Decision Matrix: Which Trainer Should I Pick?</a><a class="lvl-2" href="#4-live-polyglot-callback-bridge-architecture-all-6-languages">4. Live Polyglot Callback Bridge Architecture (All 6 Languages)</a><a class="lvl-3" href="#concrete-multi-language-callback-examples">Concrete Multi-Language Callback Examples</a><a class="lvl-2" href="#5-rl-numerical-stability-debugging-playbook">5. RL Numerical Stability &amp; Debugging Playbook</a><a class="lvl-3" href="#common-rl-failure-modes-immediate-remedies">Common RL Failure Modes &amp; Immediate Remedies</a></div></details>
       <h1 id="05-universal-rl-post-training-synop-frameworkrl">05 — Universal RL &amp; Post-Training (<code>synop-framework::rl</code>)<a class="anchor" href="#05-universal-rl-post-training-synop-frameworkrl" aria-label="Link to section">#</a></h1>
 <p>Layer 6 (<code>synop-framework::rl</code>) unifies <strong>LLM post-training &amp; RLVR, on-policy &amp; distribution-matching distillation, image/video diffusion &amp; flow RL, video-native autoregressive RL, multi-codebook audio-LM RL, classic control/robotics RL, and model-based world-model RL</strong> into <strong>7 trainer families and 20 live, callback-bridged trainers</strong> with 100% parity across all <strong>6 languages</strong> (Rust, Python, TypeScript, C99/C++20/UE5, C#/Unity IL2CPP, and Java 23 Panama FFM / Android JNI).</p>
 <hr />
@@ -383,9 +390,14 @@ if let Some(html) = diag_cb.export_latest_html() {
     <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-architectural-overview-why-decoupled-spi-callbacks-work-everywhere">1. Architectural Overview: Why Decoupled SPI Callbacks Work Everywhere</a><a class="lvl-2" href="#2-complete-walkthrough-all-7-families-all-20-live-trainers">2. Complete Walkthrough: All 7 Families &amp; All 20 Live Trainers</a><a class="lvl-3" href="#quick-scan-catalog-all-20-trainers">Quick-Scan Catalog (All 20 Trainers)</a><a class="lvl-3" href="#family-a-llm-multimodal-post-training-rlvr-rltrainersllm-5-trainers">Family A — LLM &amp; Multimodal Post-Training / RLVR (rl::trainers::llm — 5 Trainers)</a><a class="lvl-3" href="#family-b-on-policy-distribution-matching-distillation-rltrainersdistill-3-trainers">Family B — On-Policy &amp; Distribution-Matching Distillation (rl::trainers::distill — 3 Trainers)</a><a class="lvl-3" href="#family-c-image-video-diffusion-flow-rl-rltrainersdiffusion-3-trainers">Family C — Image &amp; Video Diffusion / Flow RL (rl::trainers::diffusion — 3 Trainers)</a><a class="lvl-3" href="#family-d-video-native-rl-autoregressive-video-distillation-rltrainersvideo-2-trainers">Family D — Video-Native RL &amp; Autoregressive Video Distillation (rl::trainers::video — 2 Trainers)</a><a class="lvl-3" href="#family-e-audio-language-model-speech-codec-lm-rl-rltrainersaudio-lm-3-trainers">Family E — Audio Language Model / Speech Codec-LM RL (rl::trainers::audio_lm — 3 Trainers)</a><a class="lvl-3" href="#family-f-classic-control-robotics-rl-rltrainerscontrol-3-trainers">Family F — Classic Control &amp; Robotics RL (rl::trainers::control — 3 Trainers)</a><a class="lvl-3" href="#family-g-model-based-world-model-rl-rltrainersworld-1-trainer">Family G — Model-Based World-Model RL (rl::trainers::world — 1 Trainer)</a><a class="lvl-2" href="#3-decision-matrix-which-trainer-should-i-pick">3. Decision Matrix: Which Trainer Should I Pick?</a><a class="lvl-2" href="#4-live-polyglot-callback-bridge-architecture-all-6-languages">4. Live Polyglot Callback Bridge Architecture (All 6 Languages)</a><a class="lvl-3" href="#concrete-multi-language-callback-examples">Concrete Multi-Language Callback Examples</a><a class="lvl-2" href="#5-rl-numerical-stability-debugging-playbook">5. RL Numerical Stability &amp; Debugging Playbook</a><a class="lvl-3" href="#common-rl-failure-modes-immediate-remedies">Common RL Failure Modes &amp; Immediate Remedies</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

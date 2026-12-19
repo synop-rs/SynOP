@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>06. Deep Diagnostics Suite — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../" data-page="guides/06-deep-diagnostics-suite.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Search"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Search</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Theme" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Theme</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Overview</div>
         <a href="../index.html">Home</a>
         <a href="../api-explorer.html">API Explorer</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">Architecture</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>On This Page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-architecture-overview">1. Architecture Overview</a><a class="lvl-2" href="#2-jacobianlens-spectral-geometry-dynamical-isometry">2. JacobianLens — Spectral Geometry &amp; Dynamical Isometry</a><a class="lvl-3" href="#exact-jacobi-svd-vs-matrix-free-randomized-probing">Exact Jacobi SVD vs. Matrix-Free Randomized Probing</a><a class="lvl-3" href="#how-to-read-jacobianspectrumreport-dynamical-isometry-sensitivity-maps">How to Read JacobianSpectrumReport, Dynamical Isometry &amp; Sensitivity Maps</a><a class="lvl-3" href="#jacobianlensconfig-defaults-practical-walkthrough">JacobianLensConfig Defaults &amp; Practical Walkthrough</a><a class="lvl-2" href="#3-gradientchecker-4-mode-numerical-adjoint-verification">3. GradientChecker — 4-Mode Numerical &amp; Adjoint Verification</a><a class="lvl-3" href="#complete-derivation-comparison-of-all-4-verification-modes">Complete Derivation &amp; Comparison of All 4 Verification Modes</a><a class="lvl-3" href="#mode-selection-quick-reference">Mode Selection Quick-Reference</a><a class="lvl-3" href="#passfail-tolerance-second-order-determinism-checks">Pass/Fail Tolerance &amp; Second-Order / Determinism Checks</a><a class="lvl-2" href="#4-normchecker-multi-norm-precision-headroom-welford-spike-alerts">4. NormChecker — Multi-Norm, Precision Headroom &amp; Welford Spike Alerts</a><a class="lvl-3" href="#single-tensor-metrics-tensornormmetrics-via-compute-tensor-norms">Single-Tensor Metrics (TensorNormMetrics via compute_tensor_norms)</a><a class="lvl-3" href="#step-level-layer-ratios-flow-4th-order-online-welford-spikes-observe-step">Step-Level Layer Ratios, Flow &amp; 4th-Order Online Welford Spikes (observe_step)</a><a class="lvl-3" href="#normcheckerconfig-threshold-summary">NormCheckerConfig Threshold Summary</a><a class="lvl-2" href="#5-diagnosticssuite-diagnosticscallback">5. DiagnosticsSuite &amp; DiagnosticsCallback</a><a class="lvl-2" href="#6-complete-runnable-examples-across-all-6-languages">6. Complete Runnable Examples Across All 6 Languages</a><a class="lvl-3" href="#1-python-synopinspect">1. Python (synop.inspect)</a><a class="lvl-3" href="#2-rust-synop-inspect-diagnosticscallback">2. Rust (synop_inspect + DiagnosticsCallback)</a><a class="lvl-3" href="#3-typescript-synopcore-node-api-v9">3. TypeScript (@synop/core Node-API v9)</a><a class="lvl-3" href="#4-c20-synopdiagnosticshpp--fno-exceptions-clean">4. C++20 (synop/diagnostics.hpp, -fno-exceptions Clean)</a><a class="lvl-3" href="#5-c-unity-synopinspect">5. C# / Unity (SynOP.Inspect)</a><a class="lvl-3" href="#6-java-23-panama-ffm-rssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM (rs.synop.diagnostics.Diagnostics)</a><a class="lvl-2" href="#7-diagnostic-triage-cheat-sheet">7. Diagnostic Triage Cheat Sheet</a></div></details>
       <h1 id="06-deep-diagnostics-suite-synop-inspect">06 — Deep Diagnostics Suite (<code>synop-inspect</code>)<a class="anchor" href="#06-deep-diagnostics-suite-synop-inspect" aria-label="Link to section">#</a></h1>
 <p>Silent numerical bugs — wrong custom backward rules, exploding or vanishing layer Jacobians, gradient spikes, FP8 E4M3 saturation, BF16 subnormal underflow, or non-deterministic atomic reductions — waste days of cluster compute before a loss curve visibly blows up.</p>
 <p><strong>SynOP Deep Diagnostics Suite</strong> (<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>0 external crates</strong>, deterministic L0 <code>PhiloxRng</code> probes) gives ML engineers mathematically rigorous, real-time introspection across <strong>all 6 languages</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity IL2CPP, and Java 23 Panama FFM / KMP).</p>
@@ -373,9 +380,14 @@ try (DiagnosticsSuite suite = DiagnosticsSuite.create(&quot;jvm_model&quot;).unw
     <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-architecture-overview">1. Architecture Overview</a><a class="lvl-2" href="#2-jacobianlens-spectral-geometry-dynamical-isometry">2. JacobianLens — Spectral Geometry &amp; Dynamical Isometry</a><a class="lvl-3" href="#exact-jacobi-svd-vs-matrix-free-randomized-probing">Exact Jacobi SVD vs. Matrix-Free Randomized Probing</a><a class="lvl-3" href="#how-to-read-jacobianspectrumreport-dynamical-isometry-sensitivity-maps">How to Read JacobianSpectrumReport, Dynamical Isometry &amp; Sensitivity Maps</a><a class="lvl-3" href="#jacobianlensconfig-defaults-practical-walkthrough">JacobianLensConfig Defaults &amp; Practical Walkthrough</a><a class="lvl-2" href="#3-gradientchecker-4-mode-numerical-adjoint-verification">3. GradientChecker — 4-Mode Numerical &amp; Adjoint Verification</a><a class="lvl-3" href="#complete-derivation-comparison-of-all-4-verification-modes">Complete Derivation &amp; Comparison of All 4 Verification Modes</a><a class="lvl-3" href="#mode-selection-quick-reference">Mode Selection Quick-Reference</a><a class="lvl-3" href="#passfail-tolerance-second-order-determinism-checks">Pass/Fail Tolerance &amp; Second-Order / Determinism Checks</a><a class="lvl-2" href="#4-normchecker-multi-norm-precision-headroom-welford-spike-alerts">4. NormChecker — Multi-Norm, Precision Headroom &amp; Welford Spike Alerts</a><a class="lvl-3" href="#single-tensor-metrics-tensornormmetrics-via-compute-tensor-norms">Single-Tensor Metrics (TensorNormMetrics via compute_tensor_norms)</a><a class="lvl-3" href="#step-level-layer-ratios-flow-4th-order-online-welford-spikes-observe-step">Step-Level Layer Ratios, Flow &amp; 4th-Order Online Welford Spikes (observe_step)</a><a class="lvl-3" href="#normcheckerconfig-threshold-summary">NormCheckerConfig Threshold Summary</a><a class="lvl-2" href="#5-diagnosticssuite-diagnosticscallback">5. DiagnosticsSuite &amp; DiagnosticsCallback</a><a class="lvl-2" href="#6-complete-runnable-examples-across-all-6-languages">6. Complete Runnable Examples Across All 6 Languages</a><a class="lvl-3" href="#1-python-synopinspect">1. Python (synop.inspect)</a><a class="lvl-3" href="#2-rust-synop-inspect-diagnosticscallback">2. Rust (synop_inspect + DiagnosticsCallback)</a><a class="lvl-3" href="#3-typescript-synopcore-node-api-v9">3. TypeScript (@synop/core Node-API v9)</a><a class="lvl-3" href="#4-c20-synopdiagnosticshpp--fno-exceptions-clean">4. C++20 (synop/diagnostics.hpp, -fno-exceptions Clean)</a><a class="lvl-3" href="#5-c-unity-synopinspect">5. C# / Unity (SynOP.Inspect)</a><a class="lvl-3" href="#6-java-23-panama-ffm-rssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM (rs.synop.diagnostics.Diagnostics)</a><a class="lvl-2" href="#7-diagnostic-triage-cheat-sheet">7. Diagnostic Triage Cheat Sheet</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

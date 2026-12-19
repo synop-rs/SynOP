@@ -2,7 +2,7 @@
 <html lang="es" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>03. Pila central: HAL, cómputo y dominios — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/03-core-stack-compute-nn-domains.html" data-copied="¡Copiado!" data-search-empty="Escribe para buscar guías, APIs, símbolos FFI, entrenadores RL o reglas del transpilador..." data-search-no-hits="No se encontraron coincidencias.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es" selected>ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Buscar <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Tema</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Buscar"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Buscar</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Tema" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Tema</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Resumen</div>
         <a href="../index.html">Inicio</a>
         <a href="../api-explorer.html">Explorador API</a>
         <a href="../ai-docs.html">IA / llms.txt</a>
         <a href="../architecture.html">Arquitectura</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manual de desarrollo</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>En esta página</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-por-qué-una-pila-en-capas-estrictamente-acíclica">1. Por qué una pila en capas estrictamente acíclica</a><a class="lvl-2" href="#2-base-synop-dtype-y-synop-opschema">2. Base (synop-dtype y synop-opschema)</a><a class="lvl-3" href="#21-synop-dtype-33-scalardtype-y-storageformat">2.1 synop-dtype: 33 ScalarDType y StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-y-generación-de-código-ssot-en-6-lenguajes">2.2 synop-opschema y generación de código SSOT en 6 lenguajes</a><a class="lvl-2" href="#3-capa-0-abstracción-de-hardware-y-so-synop-hal">3. Capa 0 — Abstracción de hardware y SO (synop-hal)</a><a class="lvl-3" href="#31-la-pal-del-so-multiplataforma-de-13-filas-synop-halpal">3.1 La PAL del SO multiplataforma de 13 filas (synop-hal::pal)</a><a class="lvl-3" href="#32-backend-paralelo-en-cpu-cero-openmp">3.2 Backend paralelo en CPU (cero OpenMP)</a><a class="lvl-3" href="#33-perfiles-de-aceleradores-y-haleventtoken-unificado-de-24-bytes">3.3 Perfiles de aceleradores y HalEventToken unificado de 24 bytes</a><a class="lvl-2" href="#4-capa-1-y-capa-15-cómputo-distribuido-y-grafo-jit">4. Capa 1 y Capa 1.5 — Cómputo, distribuido y grafo JIT</a><a class="lvl-3" href="#41-synop-compute-atención-gemm-cuantizado-y-escaneos-temporales">4.1 synop-compute: Atención, GEMM cuantizado y escaneos temporales</a><a class="lvl-3" href="#42-synop-dist-devicemesh-dtensor-y-paralelismo-n-d-componible">4.2 synop-dist: DeviceMesh, DTensor y paralelismo N-D componible</a><a class="lvl-3" href="#43-synop-graph-ir-ssa-fusión-y-caché-binaria-synpaot3">4.3 synop-graph: IR SSA, fusión y caché binaria SYNPAOT3</a><a class="lvl-2" href="#5-capa-2-matemática-tensorial-independiente-y-es-sin-pickle">5. Capa 2 — Matemática tensorial independiente y E/S sin pickle</a><a class="lvl-3" href="#51-synop-tensor-álgebra-lineal-por-lotes-y-formatos-dispersos">5.1 synop-tensor: Álgebra lineal por lotes y formatos dispersos</a><a class="lvl-3" href="#52-synop-io-checkpoints-sin-pickle-y-dataloader-libre-de-interbloqueos">5.2 synop-io: Checkpoints sin pickle y DataLoader libre de interbloqueos</a><a class="lvl-2" href="#6-capa-3-autograd-optimizadores-bloques-neuronales-y-dominios-científicos">6. Capa 3 — Autograd, optimizadores, bloques neuronales y dominios científicos</a><a class="lvl-3" href="#61-synop-autograd-elección-entre-los-4-modos-de-diferenciación">6.1 synop-autograd: Elección entre los 4 modos de diferenciación</a><a class="lvl-3" href="#62-los-12-optimizadores-integrados-con-seguridad-verifiedgrads">6.2 Los 12 optimizadores integrados (con seguridad VerifiedGrads)</a><a class="lvl-3" href="#63-bloques-de-frontera-en-synop-nn-snn-gnn-y-crates-de-dominio-multimodal">6.3 Bloques de frontera en synop-nn, SNN, GNN y crates de dominio multimodal</a><a class="lvl-2" href="#7-lista-de-verificación-rápida-base-capa-3">7. Lista de verificación rápida (Base → Capa 3)</a></div></details>
       <h1 id="03-pila-central-hal-cómputo-distribuido-jit-autograd-nn-y-dominios">03 — Pila central: HAL, cómputo, distribuido, JIT, Autograd, NN y dominios<a class="anchor" href="#03-pila-central-hal-cómputo-distribuido-jit-autograd-nn-y-dominios" aria-label="Link to section">#</a></h1>
 <p>Este manual te guía de abajo hacia arriba desde <strong>Base hasta la Capa 3</strong> del workspace de SynOP: el núcleo en Rust puro para matemática numérica, hardware, compilación, redes neuronales e IA científica. Cada crate desde <code>synop-dtype</code> hasta <code>synop-3d</code> compila con <strong>cero dependencias externas en tiempo de ejecución</strong> e impone <code>#![forbid(unsafe_code)]</code> en todas partes por encima de la frontera de hardware.</p>
 <hr />
@@ -241,9 +248,14 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/
     <aside class="toc"><div class="toc-title">En esta página</div><a class="lvl-2" href="#1-por-qué-una-pila-en-capas-estrictamente-acíclica">1. Por qué una pila en capas estrictamente acíclica</a><a class="lvl-2" href="#2-base-synop-dtype-y-synop-opschema">2. Base (synop-dtype y synop-opschema)</a><a class="lvl-3" href="#21-synop-dtype-33-scalardtype-y-storageformat">2.1 synop-dtype: 33 ScalarDType y StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-y-generación-de-código-ssot-en-6-lenguajes">2.2 synop-opschema y generación de código SSOT en 6 lenguajes</a><a class="lvl-2" href="#3-capa-0-abstracción-de-hardware-y-so-synop-hal">3. Capa 0 — Abstracción de hardware y SO (synop-hal)</a><a class="lvl-3" href="#31-la-pal-del-so-multiplataforma-de-13-filas-synop-halpal">3.1 La PAL del SO multiplataforma de 13 filas (synop-hal::pal)</a><a class="lvl-3" href="#32-backend-paralelo-en-cpu-cero-openmp">3.2 Backend paralelo en CPU (cero OpenMP)</a><a class="lvl-3" href="#33-perfiles-de-aceleradores-y-haleventtoken-unificado-de-24-bytes">3.3 Perfiles de aceleradores y HalEventToken unificado de 24 bytes</a><a class="lvl-2" href="#4-capa-1-y-capa-15-cómputo-distribuido-y-grafo-jit">4. Capa 1 y Capa 1.5 — Cómputo, distribuido y grafo JIT</a><a class="lvl-3" href="#41-synop-compute-atención-gemm-cuantizado-y-escaneos-temporales">4.1 synop-compute: Atención, GEMM cuantizado y escaneos temporales</a><a class="lvl-3" href="#42-synop-dist-devicemesh-dtensor-y-paralelismo-n-d-componible">4.2 synop-dist: DeviceMesh, DTensor y paralelismo N-D componible</a><a class="lvl-3" href="#43-synop-graph-ir-ssa-fusión-y-caché-binaria-synpaot3">4.3 synop-graph: IR SSA, fusión y caché binaria SYNPAOT3</a><a class="lvl-2" href="#5-capa-2-matemática-tensorial-independiente-y-es-sin-pickle">5. Capa 2 — Matemática tensorial independiente y E/S sin pickle</a><a class="lvl-3" href="#51-synop-tensor-álgebra-lineal-por-lotes-y-formatos-dispersos">5.1 synop-tensor: Álgebra lineal por lotes y formatos dispersos</a><a class="lvl-3" href="#52-synop-io-checkpoints-sin-pickle-y-dataloader-libre-de-interbloqueos">5.2 synop-io: Checkpoints sin pickle y DataLoader libre de interbloqueos</a><a class="lvl-2" href="#6-capa-3-autograd-optimizadores-bloques-neuronales-y-dominios-científicos">6. Capa 3 — Autograd, optimizadores, bloques neuronales y dominios científicos</a><a class="lvl-3" href="#61-synop-autograd-elección-entre-los-4-modos-de-diferenciación">6.1 synop-autograd: Elección entre los 4 modos de diferenciación</a><a class="lvl-3" href="#62-los-12-optimizadores-integrados-con-seguridad-verifiedgrads">6.2 Los 12 optimizadores integrados (con seguridad VerifiedGrads)</a><a class="lvl-3" href="#63-bloques-de-frontera-en-synop-nn-snn-gnn-y-crates-de-dominio-multimodal">6.3 Bloques de frontera en synop-nn, SNN, GNN y crates de dominio multimodal</a><a class="lvl-2" href="#7-lista-de-verificación-rápida-base-capa-3">7. Lista de verificación rápida (Base → Capa 3)</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Buscar guías de SynOP, APIs, símbolos FFI, entrenadores RL..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Buscar guías de SynOP, APIs, símbolos FFI, entrenadores RL..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

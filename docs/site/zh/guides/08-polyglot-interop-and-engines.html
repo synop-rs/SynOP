@@ -2,7 +2,7 @@
 <html lang="zh" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>08. 多语言互操作与游戏/移动端引擎 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/08-polyglot-interop-and-engines.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh" selected>ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="搜索"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">搜索</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="主题" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">主题</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">概览</div>
         <a href="../index.html">首页</a>
         <a href="../api-explorer.html">API 浏览器</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">系统架构</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-完整-6-语言-4-引擎能力对等矩阵">1. 完整 6 语言 + 4 引擎能力对等矩阵</a><a class="lvl-2" href="#2-深入剖析纯-c99-abi-防火墙cratessynop-ffi">2. 深入剖析纯 C99 ABI 防火墙（crates/synop-ffi）</a><a class="lvl-3" href="#21-panicfirewall-与-dlclose-安全-tls-错误槽cratessynop-ffisrcfirewallrs">2.1 PanicFirewall 与 dlclose 安全 TLS 错误槽（crates/synop-ffi/src/firewall.rs）</a><a class="lvl-3" href="#22-四层-pod-内存布局验证">2.2 四层 POD 内存布局验证</a><a class="lvl-3" href="#23-内存所有权与确定性释放契约">2.3 内存所有权与确定性释放契约</a><a class="lvl-2" href="#3-各语言与游戏-移动端引擎分步集成指南">3. 各语言与游戏 / 移动端引擎分步集成指南</a><a class="lvl-3" href="#31-pythonpyo3-023-maturin">3.1 Python（PyO3 0.23 + maturin）</a></div></details>
       <h1 id="08-多语言原生互操作与游戏-移动端引擎">08 — 多语言原生互操作与游戏 / 移动端引擎<a class="anchor" href="#08-多语言原生互操作与游戏-移动端引擎" aria-label="Link to section">#</a></h1>
 <p>SynOP 从单一编译的原生引擎出发，将纯 Rust 计算、数值安全、深度诊断、强化学习与中心枢纽转译器核心全面暴露给 <strong>6 种宿主语言</strong>与 <strong>4 大游戏/移动端部署平台</strong>——全程<strong>零 <code>Python.h</code></strong>、<strong>零 V8 C++ 头文件</strong>、<strong>零 <code>msvcp140</code> 运行时依赖</strong>，且实现 <strong>100% 符号与 POD 内存布局对等</strong>。</p>
 <p>本手册将先深入剖析位于 SynOP 心脏地带的纯 C99 ABI 防火墙，再逐一详解每种受支持语言与游戏/移动端引擎的构建、内存生命周期、错误处理、回调桥接、打包流程与常见陷阱排查。</p>
@@ -343,9 +350,14 @@ int main(void) {
     <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-完整-6-语言-4-引擎能力对等矩阵">1. 完整 6 语言 + 4 引擎能力对等矩阵</a><a class="lvl-2" href="#2-深入剖析纯-c99-abi-防火墙cratessynop-ffi">2. 深入剖析纯 C99 ABI 防火墙（crates/synop-ffi）</a><a class="lvl-3" href="#21-panicfirewall-与-dlclose-安全-tls-错误槽cratessynop-ffisrcfirewallrs">2.1 PanicFirewall 与 dlclose 安全 TLS 错误槽（crates/synop-ffi/src/firewall.rs）</a><a class="lvl-3" href="#22-四层-pod-内存布局验证">2.2 四层 POD 内存布局验证</a><a class="lvl-3" href="#23-内存所有权与确定性释放契约">2.3 内存所有权与确定性释放契约</a><a class="lvl-2" href="#3-各语言与游戏-移动端引擎分步集成指南">3. 各语言与游戏 / 移动端引擎分步集成指南</a><a class="lvl-3" href="#31-pythonpyo3-023-maturin">3.1 Python（PyO3 0.23 + maturin）</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

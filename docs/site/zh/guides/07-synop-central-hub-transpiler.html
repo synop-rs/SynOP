@@ -2,7 +2,7 @@
 <html lang="zh" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>07. SynOP 中心枢纽转译器 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/07-synop-central-hub-transpiler.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh" selected>ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="搜索"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">搜索</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="主题" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">主题</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">概览</div>
         <a href="../index.html">首页</a>
         <a href="../api-explorer.html">API 浏览器</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">系统架构</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-为什么中心辐射n---synop---n完胜两两直连n-n转译器">1. 为什么中心辐射（N -&gt; SynOP -&gt; N）完胜两两直连（N × N）转译器</a><a class="lvl-3" href="#双模式中心辐射架构">双模式中心辐射架构</a><a class="lvl-3" href="#模式选型对照">模式选型对照</a><a class="lvl-2" href="#2-模式-1-深入解析规范-ir-中心枢纽modecanonical">2. 模式 1 — 深入解析规范 IR 中心枢纽（mode=&quot;canonical&quot;）</a><a class="lvl-3" href="#步骤-21synopcanonicalmodel-ir-解剖cratessynop-translatesrcirrs">步骤 2.1：SynopCanonicalModel IR 解剖（crates/synop-translate/src/ir.rs）</a><a class="lvl-3" href="#步骤-22dialectverifier-自动净化与结构审计verifierrs">步骤 2.2：DialectVerifier — 自动净化与结构审计（verifier.rs）</a><a class="lvl-3" href="#步骤-23hfingest-11-大-huggingface-架构家族20-种-model-typehf-ingestrs">步骤 2.3：HfIngest — 11 大 HuggingFace 架构家族（20 种 model_type）（hf_ingest.rs）</a><a class="lvl-3" href="#步骤-24weighttranslator-精确双向布局代数weightsrs">步骤 2.4：WeightTranslator — 精确双向布局代数（weights.rs）</a><a class="lvl-3" href="#步骤-25huboracle-与实机等价性认证oraclers-transpilerpy">步骤 2.5：HubOracle 与实机等价性认证（oracle.rs + transpiler.py）</a><a class="lvl-2" href="#3-模式-2-深入解析精准源码重写器moderewrite-auto">3. 模式 2 — 深入解析精准源码重写器（mode=&quot;rewrite&quot; / &quot;auto&quot;）</a><a class="lvl-3" href="#为什么不应拍平动态控制流">为什么不应拍平动态控制流</a><a class="lvl-3" href="#58-算子-rust-rewriteregistry-ssotcratessynop-translatesrcrewriterrs">58 算子 Rust RewriteRegistry SSOT（crates/synop-translate/src/rewriter.rs）</a><a class="lvl-3" href="#有状态-rng-提升jax-jit-警告diff-审计与-synop-rust-结构骨架">有状态 RNG 提升、JAX JIT 警告、Diff 审计与 synop_rust 结构骨架</a><a class="lvl-2" href="#4-在全部-6-种语言中调用-synop-translate">4. 在全部 6 种语言中调用 synop-translate</a><a class="lvl-3" href="#1-pythonsynoptranslate">1. Python（synop.translate）</a><a class="lvl-3" href="#2-rustsynop-translate">2. Rust（synop_translate）</a><a class="lvl-3" href="#3-typescriptsynop-rssynopsynoptranslatehub">3. TypeScript（@synop-rs/synop，SynopTranslateHub）</a><a class="lvl-3" href="#4-c20synoptranslatehpp-fno-exceptions--fno-rtti">4. C++20（synop/translate.hpp，-fno-exceptions -fno-rtti）</a><a class="lvl-3" href="#5-c-net-unitysynoptranslatesynoptranslationhub">5. C# / .NET / Unity（SynOP.Translate.SynopTranslationHub）</a><a class="lvl-3" href="#6-java-23-panama-ffmsynoptranslate与-kotlin-multiplatformsynoptranslatekmp">6. Java 23 Panama FFM（SynopTranslate）与 Kotlin Multiplatform（SynopTranslateKmp）</a><a class="lvl-2" href="#5-覆盖范围验证矩阵与诚实边界">5. 覆盖范围、验证矩阵与诚实边界</a><a class="lvl-3" href="#端到端实测验证矩阵">端到端实测验证矩阵</a><a class="lvl-3" href="#诚实边界与实用建议">诚实边界与实用建议</a></div></details>
       <h1 id="07-synop-中心枢纽转译器与精准源码重写器synop-translate">07 — SynOP 中心枢纽转译器与精准源码重写器（<code>synop-translate</code>）<a class="anchor" href="#07-synop-中心枢纽转译器与精准源码重写器synop-translate" aria-label="Link to section">#</a></h1>
 <p><code>synop-translate</code>（<strong>互操作轴 1</strong>，强制 <code>#![forbid(unsafe_code)]</code>，<strong>0 个外部 crate 依赖</strong>，生产路径零 <code>.unwrap()</code>）使 <strong>SynOP 成为强制中心枢纽</strong>，覆盖 <strong>7 大机器学习方言</strong>，提供自主跨框架代码转换、双向权重布局翻译以及实机数值等价性认证：</p>
 <p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
@@ -332,9 +339,14 @@ val plan = SynopTranslateKmp.buildWeightPlan(irJson, targetDialect = &quot;jax_f
     <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-为什么中心辐射n---synop---n完胜两两直连n-n转译器">1. 为什么中心辐射（N -&gt; SynOP -&gt; N）完胜两两直连（N × N）转译器</a><a class="lvl-3" href="#双模式中心辐射架构">双模式中心辐射架构</a><a class="lvl-3" href="#模式选型对照">模式选型对照</a><a class="lvl-2" href="#2-模式-1-深入解析规范-ir-中心枢纽modecanonical">2. 模式 1 — 深入解析规范 IR 中心枢纽（mode=&quot;canonical&quot;）</a><a class="lvl-3" href="#步骤-21synopcanonicalmodel-ir-解剖cratessynop-translatesrcirrs">步骤 2.1：SynopCanonicalModel IR 解剖（crates/synop-translate/src/ir.rs）</a><a class="lvl-3" href="#步骤-22dialectverifier-自动净化与结构审计verifierrs">步骤 2.2：DialectVerifier — 自动净化与结构审计（verifier.rs）</a><a class="lvl-3" href="#步骤-23hfingest-11-大-huggingface-架构家族20-种-model-typehf-ingestrs">步骤 2.3：HfIngest — 11 大 HuggingFace 架构家族（20 种 model_type）（hf_ingest.rs）</a><a class="lvl-3" href="#步骤-24weighttranslator-精确双向布局代数weightsrs">步骤 2.4：WeightTranslator — 精确双向布局代数（weights.rs）</a><a class="lvl-3" href="#步骤-25huboracle-与实机等价性认证oraclers-transpilerpy">步骤 2.5：HubOracle 与实机等价性认证（oracle.rs + transpiler.py）</a><a class="lvl-2" href="#3-模式-2-深入解析精准源码重写器moderewrite-auto">3. 模式 2 — 深入解析精准源码重写器（mode=&quot;rewrite&quot; / &quot;auto&quot;）</a><a class="lvl-3" href="#为什么不应拍平动态控制流">为什么不应拍平动态控制流</a><a class="lvl-3" href="#58-算子-rust-rewriteregistry-ssotcratessynop-translatesrcrewriterrs">58 算子 Rust RewriteRegistry SSOT（crates/synop-translate/src/rewriter.rs）</a><a class="lvl-3" href="#有状态-rng-提升jax-jit-警告diff-审计与-synop-rust-结构骨架">有状态 RNG 提升、JAX JIT 警告、Diff 审计与 synop_rust 结构骨架</a><a class="lvl-2" href="#4-在全部-6-种语言中调用-synop-translate">4. 在全部 6 种语言中调用 synop-translate</a><a class="lvl-3" href="#1-pythonsynoptranslate">1. Python（synop.translate）</a><a class="lvl-3" href="#2-rustsynop-translate">2. Rust（synop_translate）</a><a class="lvl-3" href="#3-typescriptsynop-rssynopsynoptranslatehub">3. TypeScript（@synop-rs/synop，SynopTranslateHub）</a><a class="lvl-3" href="#4-c20synoptranslatehpp-fno-exceptions--fno-rtti">4. C++20（synop/translate.hpp，-fno-exceptions -fno-rtti）</a><a class="lvl-3" href="#5-c-net-unitysynoptranslatesynoptranslationhub">5. C# / .NET / Unity（SynOP.Translate.SynopTranslationHub）</a><a class="lvl-3" href="#6-java-23-panama-ffmsynoptranslate与-kotlin-multiplatformsynoptranslatekmp">6. Java 23 Panama FFM（SynopTranslate）与 Kotlin Multiplatform（SynopTranslateKmp）</a><a class="lvl-2" href="#5-覆盖范围验证矩阵与诚实边界">5. 覆盖范围、验证矩阵与诚实边界</a><a class="lvl-3" href="#端到端实测验证矩阵">端到端实测验证矩阵</a><a class="lvl-3" href="#诚实边界与实用建议">诚实边界与实用建议</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

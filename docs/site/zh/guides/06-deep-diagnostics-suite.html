@@ -2,7 +2,7 @@
 <html lang="zh" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>06. 深度诊断套件 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/06-deep-diagnostics-suite.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh" selected>ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="搜索"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">搜索</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="主题" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">主题</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">概览</div>
         <a href="../index.html">首页</a>
         <a href="../api-explorer.html">API 浏览器</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">系统架构</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-架构总览">1. 架构总览</a><a class="lvl-2" href="#2-jacobianlens-谱几何与动力学等距性">2. JacobianLens — 谱几何与动力学等距性</a><a class="lvl-3" href="#精确-jacobi-svd-vs-无矩阵随机探针">精确 Jacobi SVD vs 无矩阵随机探针</a><a class="lvl-3" href="#如何解读-jacobianspectrumreport动力学等距性与灵敏度图">如何解读 JacobianSpectrumReport、动力学等距性与灵敏度图</a><a class="lvl-3" href="#jacobianlensconfig-默认值与实践指南">JacobianLensConfig 默认值与实践指南</a><a class="lvl-2" href="#3-gradientchecker-4-模式数值与伴随梯度校验">3. GradientChecker — 4 模式数值与伴随梯度校验</a><a class="lvl-3" href="#全部-4-种校验模式的完整推导与对比">全部 4 种校验模式的完整推导与对比</a><a class="lvl-3" href="#模式选择速查表">模式选择速查表</a><a class="lvl-3" href="#通过失败容差与二阶-确定性检查">通过/失败容差与二阶 / 确定性检查</a><a class="lvl-2" href="#4-normchecker-多范数精度裕量与-welford-尖峰告警">4. NormChecker — 多范数、精度裕量与 Welford 尖峰告警</a><a class="lvl-3" href="#单张量指标经由-compute-tensor-norms-返回-tensornormmetrics">单张量指标（经由 compute_tensor_norms 返回 TensorNormMetrics）</a><a class="lvl-3" href="#步级层间比率梯度流与四阶在线-welford-尖峰检测observe-step">步级层间比率、梯度流与四阶在线 Welford 尖峰检测（observe_step）</a><a class="lvl-3" href="#normcheckerconfig-阈值汇总">NormCheckerConfig 阈值汇总</a><a class="lvl-2" href="#5-diagnosticssuite-与-diagnosticscallback">5. DiagnosticsSuite 与 DiagnosticsCallback</a><a class="lvl-2" href="#6-全部-6-种语言的完整可运行示例">6. 全部 6 种语言的完整可运行示例</a><a class="lvl-3" href="#1-pythonsynopinspect">1. Python（synop.inspect）</a><a class="lvl-3" href="#2-rustsynop-inspect-diagnosticscallback">2. Rust（synop_inspect + DiagnosticsCallback）</a><a class="lvl-3" href="#3-typescriptsynopcore-node-api-v9">3. TypeScript（@synop/core Node-API v9）</a><a class="lvl-3" href="#4-c20synopdiagnosticshpp严格兼容--fno-exceptions">4. C++20（synop/diagnostics.hpp，严格兼容 -fno-exceptions）</a><a class="lvl-3" href="#5-c-unitysynopinspect">5. C# / Unity（SynOP.Inspect）</a><a class="lvl-3" href="#6-java-23-panama-ffmrssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM（rs.synop.diagnostics.Diagnostics）</a><a class="lvl-2" href="#7-诊断分诊速查表">7. 诊断分诊速查表</a></div></details>
       <h1 id="06-深度诊断套件synop-inspect">06 — 深度诊断套件（<code>synop-inspect</code>）<a class="anchor" href="#06-深度诊断套件synop-inspect" aria-label="Link to section">#</a></h1>
 <p>静默的数值缺陷——写错的自定义反向规则、爆炸或消失的层雅可比矩阵、梯度尖峰、FP8 E4M3 饱和、BF16 非规格化下溢，或是非确定性的原子归约——往往在损失曲线肉眼可见地崩溃之前，就已经浪费了数天的集群算力。</p>
 <p><strong>SynOP 深度诊断套件</strong>（<code>crates/synop-inspect</code>，强制 <code>#![forbid(unsafe_code)]</code>，<strong>0 个外部 crate 依赖</strong>，采用确定性 L0 <code>PhiloxRng</code> 探针）为机器学习工程师在<strong>全部 6 种语言</strong>（Rust、Python、TypeScript、C99/C++20、C#/Unity IL2CPP 以及 Java 23 Panama FFM / KMP）中提供数学严谨的实时内省能力。</p>
@@ -373,9 +380,14 @@ try (DiagnosticsSuite suite = DiagnosticsSuite.create(&quot;jvm_model&quot;).unw
     <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-架构总览">1. 架构总览</a><a class="lvl-2" href="#2-jacobianlens-谱几何与动力学等距性">2. JacobianLens — 谱几何与动力学等距性</a><a class="lvl-3" href="#精确-jacobi-svd-vs-无矩阵随机探针">精确 Jacobi SVD vs 无矩阵随机探针</a><a class="lvl-3" href="#如何解读-jacobianspectrumreport动力学等距性与灵敏度图">如何解读 JacobianSpectrumReport、动力学等距性与灵敏度图</a><a class="lvl-3" href="#jacobianlensconfig-默认值与实践指南">JacobianLensConfig 默认值与实践指南</a><a class="lvl-2" href="#3-gradientchecker-4-模式数值与伴随梯度校验">3. GradientChecker — 4 模式数值与伴随梯度校验</a><a class="lvl-3" href="#全部-4-种校验模式的完整推导与对比">全部 4 种校验模式的完整推导与对比</a><a class="lvl-3" href="#模式选择速查表">模式选择速查表</a><a class="lvl-3" href="#通过失败容差与二阶-确定性检查">通过/失败容差与二阶 / 确定性检查</a><a class="lvl-2" href="#4-normchecker-多范数精度裕量与-welford-尖峰告警">4. NormChecker — 多范数、精度裕量与 Welford 尖峰告警</a><a class="lvl-3" href="#单张量指标经由-compute-tensor-norms-返回-tensornormmetrics">单张量指标（经由 compute_tensor_norms 返回 TensorNormMetrics）</a><a class="lvl-3" href="#步级层间比率梯度流与四阶在线-welford-尖峰检测observe-step">步级层间比率、梯度流与四阶在线 Welford 尖峰检测（observe_step）</a><a class="lvl-3" href="#normcheckerconfig-阈值汇总">NormCheckerConfig 阈值汇总</a><a class="lvl-2" href="#5-diagnosticssuite-与-diagnosticscallback">5. DiagnosticsSuite 与 DiagnosticsCallback</a><a class="lvl-2" href="#6-全部-6-种语言的完整可运行示例">6. 全部 6 种语言的完整可运行示例</a><a class="lvl-3" href="#1-pythonsynopinspect">1. Python（synop.inspect）</a><a class="lvl-3" href="#2-rustsynop-inspect-diagnosticscallback">2. Rust（synop_inspect + DiagnosticsCallback）</a><a class="lvl-3" href="#3-typescriptsynopcore-node-api-v9">3. TypeScript（@synop/core Node-API v9）</a><a class="lvl-3" href="#4-c20synopdiagnosticshpp严格兼容--fno-exceptions">4. C++20（synop/diagnostics.hpp，严格兼容 -fno-exceptions）</a><a class="lvl-3" href="#5-c-unitysynopinspect">5. C# / Unity（SynOP.Inspect）</a><a class="lvl-3" href="#6-java-23-panama-ffmrssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM（rs.synop.diagnostics.Diagnostics）</a><a class="lvl-2" href="#7-诊断分诊速查表">7. 诊断分诊速查表</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

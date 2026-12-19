@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>03. Core Stack: HAL, Compute &amp; Domains — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../" data-page="guides/03-core-stack-compute-nn-domains.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Search"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Search</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Theme" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Theme</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Overview</div>
         <a href="../index.html">Home</a>
         <a href="../api-explorer.html">API Explorer</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">Architecture</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>On This Page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-why-a-strictly-acyclic-layered-stack">1. Why a Strictly Acyclic Layered Stack?</a><a class="lvl-2" href="#2-foundation-synop-dtype-synop-opschema">2. Foundation (synop-dtype &amp; synop-opschema)</a><a class="lvl-3" href="#21-synop-dtype-33-scalardtypes-storageformat">2.1 synop-dtype: 33 ScalarDTypes &amp; StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-6-language-ssot-codegen">2.2 synop-opschema &amp; 6-Language SSOT Codegen</a><a class="lvl-2" href="#3-layer-0-hardware-os-abstraction-synop-hal">3. Layer 0 — Hardware &amp; OS Abstraction (synop-hal)</a><a class="lvl-3" href="#31-the-13-row-cross-platform-os-pal-synop-halpal">3.1 The 13-Row Cross-Platform OS PAL (synop-hal::pal)</a><a class="lvl-3" href="#32-parallel-cpu-backend-zero-openmp">3.2 Parallel-CPU Backend (Zero OpenMP)</a><a class="lvl-3" href="#33-accelerator-profiles-unified-24-byte-haleventtoken">3.3 Accelerator Profiles &amp; Unified 24-Byte HalEventToken</a><a class="lvl-2" href="#4-layer-1-layer-15-compute-distributed-graph-jit">4. Layer 1 &amp; Layer 1.5 — Compute, Distributed &amp; Graph JIT</a><a class="lvl-3" href="#41-synop-compute-attention-quantized-gemm-temporal-scans">4.1 synop-compute: Attention, Quantized GEMM &amp; Temporal Scans</a><a class="lvl-3" href="#42-synop-dist-devicemesh-dtensor-composable-n-d-parallelism">4.2 synop-dist: DeviceMesh, DTensor &amp; Composable N-D Parallelism</a><a class="lvl-3" href="#43-synop-graph-ssa-ir-fusion-synpaot3-binary-cache">4.3 synop-graph: SSA IR, Fusion &amp; SYNPAOT3 Binary Cache</a><a class="lvl-2" href="#5-layer-2-standalone-tensor-math-zero-pickle-io">5. Layer 2 — Standalone Tensor Math &amp; Zero-Pickle IO</a><a class="lvl-3" href="#51-synop-tensor-batched-linear-algebra-sparse-formats">5.1 synop-tensor: Batched Linear Algebra &amp; Sparse Formats</a><a class="lvl-3" href="#52-synop-io-zero-pickle-checkpoints-deadlock-free-dataloader">5.2 synop-io: Zero-Pickle Checkpoints &amp; Deadlock-Free DataLoader</a><a class="lvl-2" href="#6-layer-3-autograd-optimizers-neural-blocks-scientific-domains">6. Layer 3 — Autograd, Optimizers, Neural Blocks &amp; Scientific Domains</a><a class="lvl-3" href="#61-synop-autograd-choosing-among-all-4-differentiation-modes">6.1 synop-autograd: Choosing Among All 4 Differentiation Modes</a><a class="lvl-3" href="#62-all-12-built-in-optimizers-with-verifiedgrads-safety">6.2 All 12 Built-in Optimizers (With VerifiedGrads Safety)</a><a class="lvl-3" href="#63-synop-nn-frontier-blocks-snn-gnn-multimodal-domain-crates">6.3 synop-nn Frontier Blocks, SNN, GNN &amp; Multimodal Domain Crates</a><a class="lvl-2" href="#7-quick-verification-checklist-foundation-layer-3">7. Quick Verification Checklist (Foundation → Layer 3)</a></div></details>
       <h1 id="03-core-stack-hal-compute-distributed-jit-autograd-nn-domains">03 — Core Stack: HAL, Compute, Distributed, JIT, Autograd, NN &amp; Domains<a class="anchor" href="#03-core-stack-hal-compute-distributed-jit-autograd-nn-domains" aria-label="Link to section">#</a></h1>
 <p>This manual walks you bottom-up through <strong>Foundation through Layer 3</strong> of the SynOP workspace — the pure-Rust numerical, hardware, compiler, neural network, and scientific-AI core. Every crate from <code>synop-dtype</code> up to <code>synop-3d</code> compiles with <strong>zero external runtime dependencies</strong> and enforces <code>#![forbid(unsafe_code)]</code> everywhere above the hardware boundary.</p>
 <hr />
@@ -241,9 +248,14 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_foundation.py tests/
     <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-why-a-strictly-acyclic-layered-stack">1. Why a Strictly Acyclic Layered Stack?</a><a class="lvl-2" href="#2-foundation-synop-dtype-synop-opschema">2. Foundation (synop-dtype &amp; synop-opschema)</a><a class="lvl-3" href="#21-synop-dtype-33-scalardtypes-storageformat">2.1 synop-dtype: 33 ScalarDTypes &amp; StorageFormat</a><a class="lvl-3" href="#22-synop-opschema-6-language-ssot-codegen">2.2 synop-opschema &amp; 6-Language SSOT Codegen</a><a class="lvl-2" href="#3-layer-0-hardware-os-abstraction-synop-hal">3. Layer 0 — Hardware &amp; OS Abstraction (synop-hal)</a><a class="lvl-3" href="#31-the-13-row-cross-platform-os-pal-synop-halpal">3.1 The 13-Row Cross-Platform OS PAL (synop-hal::pal)</a><a class="lvl-3" href="#32-parallel-cpu-backend-zero-openmp">3.2 Parallel-CPU Backend (Zero OpenMP)</a><a class="lvl-3" href="#33-accelerator-profiles-unified-24-byte-haleventtoken">3.3 Accelerator Profiles &amp; Unified 24-Byte HalEventToken</a><a class="lvl-2" href="#4-layer-1-layer-15-compute-distributed-graph-jit">4. Layer 1 &amp; Layer 1.5 — Compute, Distributed &amp; Graph JIT</a><a class="lvl-3" href="#41-synop-compute-attention-quantized-gemm-temporal-scans">4.1 synop-compute: Attention, Quantized GEMM &amp; Temporal Scans</a><a class="lvl-3" href="#42-synop-dist-devicemesh-dtensor-composable-n-d-parallelism">4.2 synop-dist: DeviceMesh, DTensor &amp; Composable N-D Parallelism</a><a class="lvl-3" href="#43-synop-graph-ssa-ir-fusion-synpaot3-binary-cache">4.3 synop-graph: SSA IR, Fusion &amp; SYNPAOT3 Binary Cache</a><a class="lvl-2" href="#5-layer-2-standalone-tensor-math-zero-pickle-io">5. Layer 2 — Standalone Tensor Math &amp; Zero-Pickle IO</a><a class="lvl-3" href="#51-synop-tensor-batched-linear-algebra-sparse-formats">5.1 synop-tensor: Batched Linear Algebra &amp; Sparse Formats</a><a class="lvl-3" href="#52-synop-io-zero-pickle-checkpoints-deadlock-free-dataloader">5.2 synop-io: Zero-Pickle Checkpoints &amp; Deadlock-Free DataLoader</a><a class="lvl-2" href="#6-layer-3-autograd-optimizers-neural-blocks-scientific-domains">6. Layer 3 — Autograd, Optimizers, Neural Blocks &amp; Scientific Domains</a><a class="lvl-3" href="#61-synop-autograd-choosing-among-all-4-differentiation-modes">6.1 synop-autograd: Choosing Among All 4 Differentiation Modes</a><a class="lvl-3" href="#62-all-12-built-in-optimizers-with-verifiedgrads-safety">6.2 All 12 Built-in Optimizers (With VerifiedGrads Safety)</a><a class="lvl-3" href="#63-synop-nn-frontier-blocks-snn-gnn-multimodal-domain-crates">6.3 synop-nn Frontier Blocks, SNN, GNN &amp; Multimodal Domain Crates</a><a class="lvl-2" href="#7-quick-verification-checklist-foundation-layer-3">7. Quick Verification Checklist (Foundation → Layer 3)</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

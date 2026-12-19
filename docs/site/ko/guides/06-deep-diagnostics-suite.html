@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>06. 심층 진단 스위트 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/06-deep-diagnostics-suite.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">개요</div>
         <a href="../index.html">홈</a>
         <a href="../api-explorer.html">API 탐색기</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>이 페이지 목차</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-아키텍처-개요">1. 아키텍처 개요</a><a class="lvl-2" href="#2-jacobianlens-스펙트럼-기하학-및-동역학적-등거리성">2. JacobianLens — 스펙트럼 기하학 및 동역학적 등거리성</a><a class="lvl-3" href="#정확한-jacobi-svd-vs-행렬-비생성-무작위-프로빙">정확한 Jacobi SVD vs 행렬 비생성 무작위 프로빙</a><a class="lvl-3" href="#jacobianspectrumreport-동역학적-등거리성-및-민감도-맵-해석-방법">JacobianSpectrumReport, 동역학적 등거리성 및 민감도 맵 해석 방법</a><a class="lvl-3" href="#jacobianlensconfig-기본값-및-실전-워크스루">JacobianLensConfig 기본값 및 실전 워크스루</a><a class="lvl-2" href="#3-gradientchecker-4모드-수치-및-수반-검증">3. GradientChecker — 4모드 수치 및 수반 검증</a><a class="lvl-3" href="#4가지-검증-모드의-완전한-유도-및-비교">4가지 검증 모드의 완전한 유도 및 비교</a><a class="lvl-3" href="#모드-선택-빠른-참조">모드 선택 빠른 참조</a><a class="lvl-3" href="#통과실패-허용-오차-및-2차결정론-검사">통과/실패 허용 오차 및 2차·결정론 검사</a><a class="lvl-2" href="#4-normchecker-다중-노름-정밀도-여유도-및-welford-스파이크-경보">4. NormChecker — 다중 노름, 정밀도 여유도 및 Welford 스파이크 경보</a><a class="lvl-3" href="#단일-텐서-메트릭-compute-tensor-norms의-tensornormmetrics">단일 텐서 메트릭 (compute_tensor_norms의 TensorNormMetrics)</a><a class="lvl-3" href="#스텝-수준-레이어-비율-흐름-및-4차-온라인-welford-스파이크-observe-step">스텝 수준 레이어 비율, 흐름 및 4차 온라인 Welford 스파이크 (observe_step)</a><a class="lvl-3" href="#normcheckerconfig-임계값-요약">NormCheckerConfig 임계값 요약</a><a class="lvl-2" href="#5-diagnosticssuite-및-diagnosticscallback">5. DiagnosticsSuite 및 DiagnosticsCallback</a><a class="lvl-2" href="#6-6개-언어-전체-실행-가능-완전-예제">6. 6개 언어 전체 실행 가능 완전 예제</a><a class="lvl-3" href="#1-python-synopinspect">1. Python (synop.inspect)</a><a class="lvl-3" href="#2-rust-synop-inspect-diagnosticscallback">2. Rust (synop_inspect + DiagnosticsCallback)</a><a class="lvl-3" href="#3-typescript-synopcore-node-api-v9">3. TypeScript (@synop/core Node-API v9)</a><a class="lvl-3" href="#4-c20-synopdiagnosticshpp--fno-exceptions-완전-호환">4. C++20 (synop/diagnostics.hpp, -fno-exceptions 완전 호환)</a><a class="lvl-3" href="#5-c-unity-synopinspect">5. C# / Unity (SynOP.Inspect)</a><a class="lvl-3" href="#6-java-23-panama-ffm-rssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM (rs.synop.diagnostics.Diagnostics)</a><a class="lvl-2" href="#7-진단-트리아지-치트-시트">7. 진단 트리아지 치트 시트</a></div></details>
       <h1 id="06-심층-진단-스위트-synop-inspect">06 — 심층 진단 스위트 (<code>synop-inspect</code>)<a class="anchor" href="#06-심층-진단-스위트-synop-inspect" aria-label="Link to section">#</a></h1>
 <p>잘못된 커스텀 역전파 규칙, 폭주하거나 소실되는 레이어 야코비안, 그래디언트 스파이크, FP8 E4M3 포화, BF16 비정규화 수 언더플로, 비결정적 원자적 리덕션 같은 침묵하는 수치 버그는 손실 곡선이 눈에 띄게 폭발하기 전까지 수일 치의 클러스터 연산 자원을 낭비합니다.</p>
 <p><strong>SynOP 심층 진단 스위트</strong>(<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>외부 크레이트 0개</strong>, 결정론적 L0 <code>PhiloxRng</code> 프로브)는 ML 엔지니어에게 <strong>6개 언어 전체</strong>(Rust, Python, TypeScript, C99/C++20, C#/Unity IL2CPP, Java 23 Panama FFM / KMP)에서 수학적으로 엄밀한 실시간 내부 점검 기능을 제공합니다.</p>
@@ -373,9 +380,14 @@ try (DiagnosticsSuite suite = DiagnosticsSuite.create(&quot;jvm_model&quot;).unw
     <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-아키텍처-개요">1. 아키텍처 개요</a><a class="lvl-2" href="#2-jacobianlens-스펙트럼-기하학-및-동역학적-등거리성">2. JacobianLens — 스펙트럼 기하학 및 동역학적 등거리성</a><a class="lvl-3" href="#정확한-jacobi-svd-vs-행렬-비생성-무작위-프로빙">정확한 Jacobi SVD vs 행렬 비생성 무작위 프로빙</a><a class="lvl-3" href="#jacobianspectrumreport-동역학적-등거리성-및-민감도-맵-해석-방법">JacobianSpectrumReport, 동역학적 등거리성 및 민감도 맵 해석 방법</a><a class="lvl-3" href="#jacobianlensconfig-기본값-및-실전-워크스루">JacobianLensConfig 기본값 및 실전 워크스루</a><a class="lvl-2" href="#3-gradientchecker-4모드-수치-및-수반-검증">3. GradientChecker — 4모드 수치 및 수반 검증</a><a class="lvl-3" href="#4가지-검증-모드의-완전한-유도-및-비교">4가지 검증 모드의 완전한 유도 및 비교</a><a class="lvl-3" href="#모드-선택-빠른-참조">모드 선택 빠른 참조</a><a class="lvl-3" href="#통과실패-허용-오차-및-2차결정론-검사">통과/실패 허용 오차 및 2차·결정론 검사</a><a class="lvl-2" href="#4-normchecker-다중-노름-정밀도-여유도-및-welford-스파이크-경보">4. NormChecker — 다중 노름, 정밀도 여유도 및 Welford 스파이크 경보</a><a class="lvl-3" href="#단일-텐서-메트릭-compute-tensor-norms의-tensornormmetrics">단일 텐서 메트릭 (compute_tensor_norms의 TensorNormMetrics)</a><a class="lvl-3" href="#스텝-수준-레이어-비율-흐름-및-4차-온라인-welford-스파이크-observe-step">스텝 수준 레이어 비율, 흐름 및 4차 온라인 Welford 스파이크 (observe_step)</a><a class="lvl-3" href="#normcheckerconfig-임계값-요약">NormCheckerConfig 임계값 요약</a><a class="lvl-2" href="#5-diagnosticssuite-및-diagnosticscallback">5. DiagnosticsSuite 및 DiagnosticsCallback</a><a class="lvl-2" href="#6-6개-언어-전체-실행-가능-완전-예제">6. 6개 언어 전체 실행 가능 완전 예제</a><a class="lvl-3" href="#1-python-synopinspect">1. Python (synop.inspect)</a><a class="lvl-3" href="#2-rust-synop-inspect-diagnosticscallback">2. Rust (synop_inspect + DiagnosticsCallback)</a><a class="lvl-3" href="#3-typescript-synopcore-node-api-v9">3. TypeScript (@synop/core Node-API v9)</a><a class="lvl-3" href="#4-c20-synopdiagnosticshpp--fno-exceptions-완전-호환">4. C++20 (synop/diagnostics.hpp, -fno-exceptions 완전 호환)</a><a class="lvl-3" href="#5-c-unity-synopinspect">5. C# / Unity (SynOP.Inspect)</a><a class="lvl-3" href="#6-java-23-panama-ffm-rssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM (rs.synop.diagnostics.Diagnostics)</a><a class="lvl-2" href="#7-진단-트리아지-치트-시트">7. 진단 트리아지 치트 시트</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

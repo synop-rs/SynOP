@@ -2,7 +2,7 @@
 <html lang="de" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>08. Polyglotte Interop &amp; Engines — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/08-polyglot-interop-and-engines.html" data-copied="Kopiert!" data-search-empty="Suchbegriff eingeben für Leitfäden, APIs, FFI-Symbole, RL-Trainer oder Transpiler-Regeln..." data-search-no-hits="Keine Treffer gefunden.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de" selected>DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Suche <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Design</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Suche"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Suche</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Design" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Design</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Übersicht</div>
         <a href="../index.html">Startseite</a>
         <a href="../api-explorer.html">API-Explorer</a>
         <a href="../ai-docs.html">KI / llms.txt</a>
         <a href="../architecture.html">Architektur</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Entwicklerhandbuch</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>Auf dieser Seite</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-vollständige-6-sprachen--4-engines-paritätsmatrix">1. Vollständige 6-Sprachen- + 4-Engines-Paritätsmatrix</a><a class="lvl-2" href="#2-vertiefung-in-die-reine-c99-abi-firewall-cratessynop-ffi">2. Vertiefung in die reine C99-ABI-Firewall (crates/synop-ffi)</a><a class="lvl-3" href="#21-panicfirewall-dlclose-sicherer-tls-error-slot-cratessynop-ffisrcfirewallrs">2.1 PanicFirewall &amp; dlclose-sicherer TLS-Error-Slot (crates/synop-ffi/src/firewall.rs)</a><a class="lvl-3" href="#22-vierschichtige-pod-layout-verifikation">2.2 Vierschichtige POD-Layout-Verifikation</a><a class="lvl-3" href="#23-speichereigentum-deterministischer-freigabevertrag">2.3 Speichereigentum &amp; deterministischer Freigabevertrag</a><a class="lvl-2" href="#3-schritt-für-schritt-leitfaden-je-sprache-game-mobile-engine">3. Schritt-für-Schritt-Leitfaden je Sprache &amp; Game-/Mobile-Engine</a><a class="lvl-3" href="#31-python-pyo3-023-maturin">3.1 Python (PyO3 0.23 + maturin)</a></div></details>
       <h1 id="08-polyglot-native-interop-game-mobile-engines">08 — Polyglot-Native-Interop &amp; Game-/Mobile-Engines<a class="anchor" href="#08-polyglot-native-interop-game-mobile-engines" aria-label="Link to section">#</a></h1>
 <p>SynOP stellt seinen rein Rust-nativen Kern für Compute, numerische Sicherheit, Diagnostik, RL und den Central-Hub-Transpiler über <strong>6 Host-Sprachen</strong> und <strong>4 Game-/Mobile-Deployment-Plattformen</strong> aus einer einzigen kompilierten nativen Engine bereit — mit <strong>null <code>Python.h</code></strong>, <strong>null V8-C++-Headern</strong>, <strong>null <code>msvcp140</code>-Laufzeitabhängigkeit</strong> und <strong>100 % Symbol- &amp; POD-Layout-Parität</strong>.</p>
 <p>Dieses Handbuch führt durch die C99-ABI-Firewall im Herzen von SynOP, gefolgt von Schritt-für-Schritt-Anleitungen zu Build, Speicherlebenszyklus, Fehlerbehandlung, Callbacks, Paketierung und Fehlerbehebung für jede unterstützte Sprache und Engine.</p>
@@ -343,9 +350,14 @@ Jede Schicht validiert exakt denselben kompilierten Rust-Kern — bestehen also 
     <aside class="toc"><div class="toc-title">Auf dieser Seite</div><a class="lvl-2" href="#1-vollständige-6-sprachen--4-engines-paritätsmatrix">1. Vollständige 6-Sprachen- + 4-Engines-Paritätsmatrix</a><a class="lvl-2" href="#2-vertiefung-in-die-reine-c99-abi-firewall-cratessynop-ffi">2. Vertiefung in die reine C99-ABI-Firewall (crates/synop-ffi)</a><a class="lvl-3" href="#21-panicfirewall-dlclose-sicherer-tls-error-slot-cratessynop-ffisrcfirewallrs">2.1 PanicFirewall &amp; dlclose-sicherer TLS-Error-Slot (crates/synop-ffi/src/firewall.rs)</a><a class="lvl-3" href="#22-vierschichtige-pod-layout-verifikation">2.2 Vierschichtige POD-Layout-Verifikation</a><a class="lvl-3" href="#23-speichereigentum-deterministischer-freigabevertrag">2.3 Speichereigentum &amp; deterministischer Freigabevertrag</a><a class="lvl-2" href="#3-schritt-für-schritt-leitfaden-je-sprache-game-mobile-engine">3. Schritt-für-Schritt-Leitfaden je Sprache &amp; Game-/Mobile-Engine</a><a class="lvl-3" href="#31-python-pyo3-023-maturin">3.1 Python (PyO3 0.23 + maturin)</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

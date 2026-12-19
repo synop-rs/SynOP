@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>02. 안전성 및 수치 무결성 아키텍처 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">개요</div>
         <a href="../index.html">홈</a>
         <a href="../api-explorer.html">API 탐색기</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>이 페이지 목차</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-딥러닝-프레임워크가-프로덕션에서-조용히-실패하는-이유">1. 딥러닝 프레임워크가 프로덕션에서 조용히 실패하는 이유</a><a class="lvl-2" href="#2-5계층-방어-모델">2. 5계층 방어 모델</a><a class="lvl-2" href="#3-계층-1-forbidunsafe-code-감사된-경계-제로-unwrap-및-clippytoml">3. 계층 1 — #![forbid(unsafe_code)], 감사된 경계, 제로 .unwrap() 및 clippy.toml</a><a class="lvl-3" href="#31-크레이트-루트-forbidunsafe-code-및-감사된-unsafe-경계-지도">3.1 크레이트 루트 #![forbid(unsafe_code)] 및 감사된 Unsafe 경계 지도</a><a class="lvl-3" href="#32-프로덕션-unwrap-제로-및-워크스페이스-clippytoml의-partial-cmp-금지">3.2 프로덕션 .unwrap() 제로 및 워크스페이스 clippy.toml의 partial_cmp 금지</a><a class="lvl-2" href="#4-계층-2-물리적-null-배제synop-hal-및-ffi-panicfirewallsynop-ffi">4. 계층 2 — 물리적 NULL 배제(synop-hal) 및 FFI PanicFirewall(synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64와-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64)와 DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-및-1032바이트-dlclose-안전-tls-errorslot">4.2 FFI PanicFirewall 및 1032바이트 dlclose 안전 TLS ErrorSlot</a><a class="lvl-2" href="#5-계층-3-도메인-스칼라-뉴타입synop-dtype">5. 계층 3 — 도메인 스칼라 뉴타입(synop-dtype)</a><a class="lvl-2" href="#6-계층-4-0바이트-팬텀-타입스테이트-typedtensorssynop-compute">6. 계층 4 — 0바이트 팬텀 타입스테이트: TypedTensor&lt;S&gt;(synop-compute)</a><a class="lvl-3" href="#61-정확한-상태-전이-표">6.1 정확한 상태 전이 표</a><a class="lvl-3" href="#62-rust-코드-워크스루-bad컴파일-오류-vs-good정상-컴파일">6.2 Rust 코드 워크스루: BAD(컴파일 오류) vs GOOD(정상 컴파일)</a><a class="lvl-3" href="#63-c20-워크스루-cppincludesynoptensorhpp-c20-requires">6.3 C++20 워크스루 (cpp/include/synop/tensor.hpp, C++20 requires)</a><a class="lvl-2" href="#7-계층-5-락프리-4바이트-devicenumericstatus-래치-및-아핀-verifiedgradsa">7. 계층 5 — 락프리 4바이트 DeviceNumericStatus 래치 및 아핀 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-별도의-nan-검사-커널이-대역폭을-해치는-이유">7.1 별도의 NaN 검사 커널이 대역폭을 해치는 이유</a><a class="lvl-3" href="#72-일회성-아핀-verifiedgradsa-및-optimizerstep-verified">7.2 일회성 아핀 VerifiedGrads&lt;&#x27;a&gt; 및 Optimizer::step_verified</a><a class="lvl-2" href="#8-결정론적-키-기반-prng-philoxrng-rngdomain">8. 결정론적 키 기반 PRNG (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-안전성-불변식-치트-시트">9. 안전성 불변식 치트 시트</a><a class="lvl-2" href="#10-faq-및-문제-해결">10. FAQ 및 문제 해결</a></div></details>
       <h1 id="02-안전성-및-수치-무결성-아키텍처">02 — 안전성 및 수치 무결성 아키텍처<a class="anchor" href="#02-안전성-및-수치-무결성-아키텍처" aria-label="Link to section">#</a></h1>
 <p>딥러닝 프레임워크는 프로덕션 환경에서 흔히 <strong>조용히(silently)</strong> 실패합니다. 버그가 발생하면 HTTP 500을 반환하는 웹 서버와 달리, 신경망의 수치 버그는 겉보기에 그럴듯한 텐서를 계속 출력하다가 사흘째 학습이 <code>NaN</code>으로 붕괴하거나, 고객 머신에서 실행 중인 게임 엔진 추론 워커가 세그폴트를 일으키고 나서야 드러납니다.</p>
 <p>SynOP은 <strong>NULL, NaN, Inf 및 비결정성 제거를 일급(first-class) 타입 시스템 불변식</strong>으로 취급하며, 이를 <code>#![no_std]</code> 스칼라 리프 계층부터 C++20, C#, Java 23 바인딩에 이르기까지 일관되게 강제합니다.</p>
@@ -365,9 +372,14 @@ let _ = (u, indices);</code></pre></div>
     <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-딥러닝-프레임워크가-프로덕션에서-조용히-실패하는-이유">1. 딥러닝 프레임워크가 프로덕션에서 조용히 실패하는 이유</a><a class="lvl-2" href="#2-5계층-방어-모델">2. 5계층 방어 모델</a><a class="lvl-2" href="#3-계층-1-forbidunsafe-code-감사된-경계-제로-unwrap-및-clippytoml">3. 계층 1 — #![forbid(unsafe_code)], 감사된 경계, 제로 .unwrap() 및 clippy.toml</a><a class="lvl-3" href="#31-크레이트-루트-forbidunsafe-code-및-감사된-unsafe-경계-지도">3.1 크레이트 루트 #![forbid(unsafe_code)] 및 감사된 Unsafe 경계 지도</a><a class="lvl-3" href="#32-프로덕션-unwrap-제로-및-워크스페이스-clippytoml의-partial-cmp-금지">3.2 프로덕션 .unwrap() 제로 및 워크스페이스 clippy.toml의 partial_cmp 금지</a><a class="lvl-2" href="#4-계층-2-물리적-null-배제synop-hal-및-ffi-panicfirewallsynop-ffi">4. 계층 2 — 물리적 NULL 배제(synop-hal) 및 FFI PanicFirewall(synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64와-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64)와 DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-및-1032바이트-dlclose-안전-tls-errorslot">4.2 FFI PanicFirewall 및 1032바이트 dlclose 안전 TLS ErrorSlot</a><a class="lvl-2" href="#5-계층-3-도메인-스칼라-뉴타입synop-dtype">5. 계층 3 — 도메인 스칼라 뉴타입(synop-dtype)</a><a class="lvl-2" href="#6-계층-4-0바이트-팬텀-타입스테이트-typedtensorssynop-compute">6. 계층 4 — 0바이트 팬텀 타입스테이트: TypedTensor&lt;S&gt;(synop-compute)</a><a class="lvl-3" href="#61-정확한-상태-전이-표">6.1 정확한 상태 전이 표</a><a class="lvl-3" href="#62-rust-코드-워크스루-bad컴파일-오류-vs-good정상-컴파일">6.2 Rust 코드 워크스루: BAD(컴파일 오류) vs GOOD(정상 컴파일)</a><a class="lvl-3" href="#63-c20-워크스루-cppincludesynoptensorhpp-c20-requires">6.3 C++20 워크스루 (cpp/include/synop/tensor.hpp, C++20 requires)</a><a class="lvl-2" href="#7-계층-5-락프리-4바이트-devicenumericstatus-래치-및-아핀-verifiedgradsa">7. 계층 5 — 락프리 4바이트 DeviceNumericStatus 래치 및 아핀 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-별도의-nan-검사-커널이-대역폭을-해치는-이유">7.1 별도의 NaN 검사 커널이 대역폭을 해치는 이유</a><a class="lvl-3" href="#72-일회성-아핀-verifiedgradsa-및-optimizerstep-verified">7.2 일회성 아핀 VerifiedGrads&lt;&#x27;a&gt; 및 Optimizer::step_verified</a><a class="lvl-2" href="#8-결정론적-키-기반-prng-philoxrng-rngdomain">8. 결정론적 키 기반 PRNG (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-안전성-불변식-치트-시트">9. 안전성 불변식 치트 시트</a><a class="lvl-2" href="#10-faq-및-문제-해결">10. FAQ 및 문제 해결</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

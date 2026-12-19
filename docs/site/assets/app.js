@@ -14,8 +14,39 @@
 
   const menuBtn = document.getElementById("menu-toggle");
   const sidebar = document.getElementById("sidebar");
-  if (menuBtn && sidebar) {
-    menuBtn.addEventListener("click", () => sidebar.classList.toggle("open"));
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const drawerClose = document.getElementById("drawer-close");
+
+  function setDrawer(open) {
+    if (!sidebar) return;
+    sidebar.classList.toggle("open", open);
+    backdrop?.classList.toggle("open", open);
+    document.body.classList.toggle("drawer-open", open);
+    menuBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  menuBtn?.addEventListener("click", () => setDrawer(!sidebar?.classList.contains("open")));
+  backdrop?.addEventListener("click", () => setDrawer(false));
+  drawerClose?.addEventListener("click", () => setDrawer(false));
+  sidebar?.querySelectorAll("a").forEach((a) => {
+    a.addEventListener("click", () => setDrawer(false));
+  });
+
+  // Auto-collapse mobile On-This-Page TOC when tapping a section link
+  const mobileToc = document.querySelector(".mobile-toc");
+  mobileToc?.querySelectorAll("a").forEach((a) => {
+    a.addEventListener("click", () => {
+      mobileToc.removeAttribute("open");
+    });
+  });
+
+  // Back-to-top floating pill
+  const btt = document.getElementById("back-to-top");
+  if (btt) {
+    const toggleBtt = () => btt.classList.toggle("visible", window.scrollY > 420);
+    window.addEventListener("scroll", toggleBtt, { passive: true });
+    toggleBtt();
+    btt.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
   }
 
   // Seamless cross-page language switcher (preserves current guide/page path!)
@@ -115,6 +146,7 @@
   }
 
   document.getElementById("search-trigger")?.addEventListener("click", openSearch);
+  document.getElementById("search-close")?.addEventListener("click", closeSearch);
   modal?.addEventListener("click", (e) => {
     if (e.target === modal) closeSearch();
   });
@@ -125,6 +157,7 @@
       openSearch();
     } else if (e.key === "Escape") {
       closeSearch();
+      setDrawer(false);
     }
   });
 })();

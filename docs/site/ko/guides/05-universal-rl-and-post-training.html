@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>05. 범용 강화학습 및 사후 학습 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">개요</div>
         <a href="../index.html">홈</a>
         <a href="../api-explorer.html">API 탐색기</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>이 페이지 목차</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-아키텍처-개요-분리된-spi-콜백이-어디서나-작동하는-이유">1. 아키텍처 개요: 분리된 SPI 콜백이 어디서나 작동하는 이유</a><a class="lvl-2" href="#2-전체-워크스루-7개-계열-및-20개-라이브-트레이너-전체">2. 전체 워크스루: 7개 계열 및 20개 라이브 트레이너 전체</a><a class="lvl-3" href="#한눈에-보는-카탈로그-전체-20개-트레이너">한눈에 보는 카탈로그 (전체 20개 트레이너)</a><a class="lvl-3" href="#계열-a-llm-및-멀티모달-사후-학습-rlvr-rltrainersllm-5개-트레이너">계열 A — LLM 및 멀티모달 사후 학습 / RLVR (rl::trainers::llm — 5개 트레이너)</a><a class="lvl-3" href="#계열-b-온-폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">계열 B — 온-폴리시 및 분포 매칭 증류 (rl::trainers::distill — 3개 트레이너)</a><a class="lvl-3" href="#계열-c-이미지-및-비디오-디퓨전-플로우-rl-rltrainersdiffusion-3개-트레이너">계열 C — 이미지 및 비디오 디퓨전 / 플로우 RL (rl::trainers::diffusion — 3개 트레이너)</a><a class="lvl-3" href="#계열-d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">계열 D — 비디오 네이티브 RL 및 자기회귀 비디오 증류 (rl::trainers::video — 2개 트레이너)</a><a class="lvl-3" href="#계열-e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">계열 E — 오디오 언어 모델 / 음성 코덱-LM RL (rl::trainers::audio_lm — 3개 트레이너)</a><a class="lvl-3" href="#계열-f-고전-제어-및-로보틱스-rl-rltrainerscontrol-3개-트레이너">계열 F — 고전 제어 및 로보틱스 RL (rl::trainers::control — 3개 트레이너)</a><a class="lvl-3" href="#계열-g-모델-기반-월드-모델-rl-rltrainersworld-1개-트레이너">계열 G — 모델 기반 월드 모델 RL (rl::trainers::world — 1개 트레이너)</a><a class="lvl-2" href="#3-의사결정-매트릭스-어떤-트레이너를-선택해야-할까요">3. 의사결정 매트릭스: 어떤 트레이너를 선택해야 할까요?</a><a class="lvl-2" href="#4-라이브-폴리글롯-콜백-브리지-아키텍처-6개-언어-전체">4. 라이브 폴리글롯 콜백 브리지 아키텍처 (6개 언어 전체)</a><a class="lvl-3" href="#구체적인-다중-언어-콜백-예제">구체적인 다중 언어 콜백 예제</a><a class="lvl-2" href="#5-rl-수치-안정성-및-디버깅-플레이북">5. RL 수치 안정성 및 디버깅 플레이북</a><a class="lvl-3" href="#흔한-rl-실패-양상-및-즉각적인-처방">흔한 RL 실패 양상 및 즉각적인 처방</a></div></details>
       <h1 id="05-범용-강화학습-및-사후-학습-synop-frameworkrl">05 — 범용 강화학습 및 사후 학습 (<code>synop-framework::rl</code>)<a class="anchor" href="#05-범용-강화학습-및-사후-학습-synop-frameworkrl" aria-label="Link to section">#</a></h1>
 <p>레이어 6(<code>synop-framework::rl</code>)은 <strong>LLM 사후 학습 및 RLVR, 온-폴리시 및 분포 매칭 증류, 이미지/비디오 디퓨전 및 플로우 RL, 비디오 네이티브 자기회귀 RL, 다중 코드북 오디오-LM RL, 고전 제어/로보틱스 RL, 모델 기반 월드 모델 RL</strong>을 <strong>7개 트레이너 계열과 20개의 라이브 콜백 브리지 트레이너</strong>로 통합하며, <strong>6개 언어 전체</strong>(Rust, Python, TypeScript, C99/C++20/UE5, C#/Unity IL2CPP, Java 23 Panama FFM / Android JNI)에서 100% 동등하게 동작합니다.</p>
 <hr />
@@ -383,9 +390,14 @@ if let Some(html) = diag_cb.export_latest_html() {
     <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-아키텍처-개요-분리된-spi-콜백이-어디서나-작동하는-이유">1. 아키텍처 개요: 분리된 SPI 콜백이 어디서나 작동하는 이유</a><a class="lvl-2" href="#2-전체-워크스루-7개-계열-및-20개-라이브-트레이너-전체">2. 전체 워크스루: 7개 계열 및 20개 라이브 트레이너 전체</a><a class="lvl-3" href="#한눈에-보는-카탈로그-전체-20개-트레이너">한눈에 보는 카탈로그 (전체 20개 트레이너)</a><a class="lvl-3" href="#계열-a-llm-및-멀티모달-사후-학습-rlvr-rltrainersllm-5개-트레이너">계열 A — LLM 및 멀티모달 사후 학습 / RLVR (rl::trainers::llm — 5개 트레이너)</a><a class="lvl-3" href="#계열-b-온-폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">계열 B — 온-폴리시 및 분포 매칭 증류 (rl::trainers::distill — 3개 트레이너)</a><a class="lvl-3" href="#계열-c-이미지-및-비디오-디퓨전-플로우-rl-rltrainersdiffusion-3개-트레이너">계열 C — 이미지 및 비디오 디퓨전 / 플로우 RL (rl::trainers::diffusion — 3개 트레이너)</a><a class="lvl-3" href="#계열-d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">계열 D — 비디오 네이티브 RL 및 자기회귀 비디오 증류 (rl::trainers::video — 2개 트레이너)</a><a class="lvl-3" href="#계열-e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">계열 E — 오디오 언어 모델 / 음성 코덱-LM RL (rl::trainers::audio_lm — 3개 트레이너)</a><a class="lvl-3" href="#계열-f-고전-제어-및-로보틱스-rl-rltrainerscontrol-3개-트레이너">계열 F — 고전 제어 및 로보틱스 RL (rl::trainers::control — 3개 트레이너)</a><a class="lvl-3" href="#계열-g-모델-기반-월드-모델-rl-rltrainersworld-1개-트레이너">계열 G — 모델 기반 월드 모델 RL (rl::trainers::world — 1개 트레이너)</a><a class="lvl-2" href="#3-의사결정-매트릭스-어떤-트레이너를-선택해야-할까요">3. 의사결정 매트릭스: 어떤 트레이너를 선택해야 할까요?</a><a class="lvl-2" href="#4-라이브-폴리글롯-콜백-브리지-아키텍처-6개-언어-전체">4. 라이브 폴리글롯 콜백 브리지 아키텍처 (6개 언어 전체)</a><a class="lvl-3" href="#구체적인-다중-언어-콜백-예제">구체적인 다중 언어 콜백 예제</a><a class="lvl-2" href="#5-rl-수치-안정성-및-디버깅-플레이북">5. RL 수치 안정성 및 디버깅 플레이북</a><a class="lvl-3" href="#흔한-rl-실패-양상-및-즉각적인-처방">흔한 RL 실패 양상 및 즉각적인 처방</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

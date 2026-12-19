@@ -2,7 +2,7 @@
 <html lang="zh" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>05. 通用强化学习与后训练 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh" selected>ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="搜索"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">搜索</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="主题" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">主题</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">概览</div>
         <a href="../index.html">首页</a>
         <a href="../api-explorer.html">API 浏览器</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">系统架构</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-架构总览为什么解耦的-spi-回调可以处处运行">1. 架构总览：为什么解耦的 SPI 回调可以处处运行</a><a class="lvl-2" href="#2-全景导览全部-7-大训练器家族与-20-个实时训练器">2. 全景导览：全部 7 大训练器家族与 20 个实时训练器</a><a class="lvl-3" href="#速查目录全部-20-个训练器">速查目录（全部 20 个训练器）</a><a class="lvl-3" href="#家族-a-llm-与多模态后训练-rlvrrltrainersllm-5-个训练器">家族 A — LLM 与多模态后训练 / RLVR（rl::trainers::llm — 5 个训练器）</a><a class="lvl-3" href="#家族-b-在线策略与分布匹配蒸馏rltrainersdistill-3-个训练器">家族 B — 在线策略与分布匹配蒸馏（rl::trainers::distill — 3 个训练器）</a><a class="lvl-3" href="#家族-c-图像与视频扩散-流匹配-rlrltrainersdiffusion-3-个训练器">家族 C — 图像与视频扩散 / 流匹配 RL（rl::trainers::diffusion — 3 个训练器）</a><a class="lvl-3" href="#家族-d-视频原生-rl-与自回归视频蒸馏rltrainersvideo-2-个训练器">家族 D — 视频原生 RL 与自回归视频蒸馏（rl::trainers::video — 2 个训练器）</a><a class="lvl-3" href="#家族-e-音频语言模型-语音编解码-lm-强化学习rltrainersaudio-lm-3-个训练器">家族 E — 音频语言模型 / 语音编解码 LM 强化学习（rl::trainers::audio_lm — 3 个训练器）</a><a class="lvl-3" href="#家族-f-经典控制与机器人强化学习rltrainerscontrol-3-个训练器">家族 F — 经典控制与机器人强化学习（rl::trainers::control — 3 个训练器）</a><a class="lvl-3" href="#家族-g-基于模型的世界模型强化学习rltrainersworld-1-个训练器">家族 G — 基于模型的世界模型强化学习（rl::trainers::world — 1 个训练器）</a><a class="lvl-2" href="#3-选型决策矩阵应该选用哪个训练器">3. 选型决策矩阵：应该选用哪个训练器？</a><a class="lvl-2" href="#4-实时多语言回调桥接架构全部-6-种语言">4. 实时多语言回调桥接架构（全部 6 种语言）</a><a class="lvl-3" href="#多语言回调实战示例">多语言回调实战示例</a><a class="lvl-2" href="#5-强化学习数值稳定性与调试手册">5. 强化学习数值稳定性与调试手册</a><a class="lvl-3" href="#常见强化学习失效模式与即时修复方案">常见强化学习失效模式与即时修复方案</a></div></details>
       <h1 id="05-通用强化学习与后训练synop-frameworkrl">05 — 通用强化学习与后训练（<code>synop-framework::rl</code>）<a class="anchor" href="#05-通用强化学习与后训练synop-frameworkrl" aria-label="Link to section">#</a></h1>
 <p>第 6 层（<code>synop-framework::rl</code>）将 <strong>LLM 后训练与 RLVR、在线策略与分布匹配蒸馏、图像/视频扩散与流匹配 RL、视频原生自回归 RL、多码本音频语言模型 RL、经典控制/机器人 RL 以及基于模型的世界模型 RL</strong> 统一整合为 <strong>7 大训练器家族与 20 个实时回调桥接训练器</strong>，并在全部 <strong>6 种语言</strong>（Rust、Python、TypeScript、C99/C++20/UE5、C#/Unity IL2CPP 以及 Java 23 Panama FFM / Android JNI）间实现 100% 能力对等。</p>
 <hr />
@@ -383,9 +390,14 @@ if let Some(html) = diag_cb.export_latest_html() {
     <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-架构总览为什么解耦的-spi-回调可以处处运行">1. 架构总览：为什么解耦的 SPI 回调可以处处运行</a><a class="lvl-2" href="#2-全景导览全部-7-大训练器家族与-20-个实时训练器">2. 全景导览：全部 7 大训练器家族与 20 个实时训练器</a><a class="lvl-3" href="#速查目录全部-20-个训练器">速查目录（全部 20 个训练器）</a><a class="lvl-3" href="#家族-a-llm-与多模态后训练-rlvrrltrainersllm-5-个训练器">家族 A — LLM 与多模态后训练 / RLVR（rl::trainers::llm — 5 个训练器）</a><a class="lvl-3" href="#家族-b-在线策略与分布匹配蒸馏rltrainersdistill-3-个训练器">家族 B — 在线策略与分布匹配蒸馏（rl::trainers::distill — 3 个训练器）</a><a class="lvl-3" href="#家族-c-图像与视频扩散-流匹配-rlrltrainersdiffusion-3-个训练器">家族 C — 图像与视频扩散 / 流匹配 RL（rl::trainers::diffusion — 3 个训练器）</a><a class="lvl-3" href="#家族-d-视频原生-rl-与自回归视频蒸馏rltrainersvideo-2-个训练器">家族 D — 视频原生 RL 与自回归视频蒸馏（rl::trainers::video — 2 个训练器）</a><a class="lvl-3" href="#家族-e-音频语言模型-语音编解码-lm-强化学习rltrainersaudio-lm-3-个训练器">家族 E — 音频语言模型 / 语音编解码 LM 强化学习（rl::trainers::audio_lm — 3 个训练器）</a><a class="lvl-3" href="#家族-f-经典控制与机器人强化学习rltrainerscontrol-3-个训练器">家族 F — 经典控制与机器人强化学习（rl::trainers::control — 3 个训练器）</a><a class="lvl-3" href="#家族-g-基于模型的世界模型强化学习rltrainersworld-1-个训练器">家族 G — 基于模型的世界模型强化学习（rl::trainers::world — 1 个训练器）</a><a class="lvl-2" href="#3-选型决策矩阵应该选用哪个训练器">3. 选型决策矩阵：应该选用哪个训练器？</a><a class="lvl-2" href="#4-实时多语言回调桥接架构全部-6-种语言">4. 实时多语言回调桥接架构（全部 6 种语言）</a><a class="lvl-3" href="#多语言回调实战示例">多语言回调实战示例</a><a class="lvl-2" href="#5-强化学习数值稳定性与调试手册">5. 强化学习数值稳定性与调试手册</a><a class="lvl-3" href="#常见强化学习失效模式与即时修复方案">常见强化学习失效模式与即时修复方案</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

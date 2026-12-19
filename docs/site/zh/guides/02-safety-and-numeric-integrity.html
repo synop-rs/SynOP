@@ -2,7 +2,7 @@
 <html lang="zh" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>02. 安全性与数值完整性 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh" selected>ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="搜索"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">搜索</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="主题" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">主题</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">概览</div>
         <a href="../index.html">首页</a>
         <a href="../api-explorer.html">API 浏览器</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">系统架构</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">开发者手册</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-为什么深度学习框架会在生产环境中静默失效">1. 为什么深度学习框架会在生产环境中静默失效</a><a class="lvl-2" href="#2-五层纵深防御模型">2. 五层纵深防御模型</a><a class="lvl-2" href="#3-第一层-forbidunsafe-code审计边界零-unwrap-与-clippytoml">3. 第一层 — #![forbid(unsafe_code)]、审计边界、零 .unwrap() 与 clippy.toml</a><a class="lvl-3" href="#31-crate-根级-forbidunsafe-code-与经审计的-unsafe-边界表">3.1 Crate 根级 #![forbid(unsafe_code)] 与经审计的 Unsafe 边界表</a><a class="lvl-3" href="#32-生产代码零-unwrap-与工作区-clippytoml-禁用-partial-cmp">3.2 生产代码零 .unwrap() 与工作区 clippy.toml 禁用 partial_cmp</a><a class="lvl-2" href="#4-第二层-物理-null-排除synop-hal与-ffi-panicfirewallsynop-ffi">4. 第二层 — 物理 NULL 排除（synop-hal）与 FFI PanicFirewall（synop-ffi）</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-与-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) 与 DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-与-1032-字节-dlclose-安全-tls-errorslot">4.2 FFI PanicFirewall 与 1032 字节 dlclose 安全 TLS ErrorSlot</a><a class="lvl-2" href="#5-第三层-领域标量新类型synop-dtype">5. 第三层 — 领域标量新类型（synop-dtype）</a><a class="lvl-2" href="#6-第四层-零字节幽灵类型状态typedtensorssynop-compute">6. 第四层 — 零字节幽灵类型状态：TypedTensor&lt;S&gt;（synop-compute）</a><a class="lvl-3" href="#61-精确状态转换表">6.1 精确状态转换表</a><a class="lvl-3" href="#62-rust-演练错误示范编译报错vs-正确示范编译通过">6.2 Rust 演练：错误示范（编译报错）vs 正确示范（编译通过）</a><a class="lvl-3" href="#63-c20-演练cppincludesynoptensorhppc20-requires">6.3 C++20 演练（cpp/include/synop/tensor.hpp，C++20 requires）</a><a class="lvl-2" href="#7-第五层-无锁-4-字节-devicenumericstatus-锁存器与仿射-verifiedgradsa">7. 第五层 — 无锁 4 字节 DeviceNumericStatus 锁存器与仿射 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-为什么单独的-nan-检查内核会损耗显存带宽">7.1 为什么单独的 NaN 检查内核会损耗显存带宽</a><a class="lvl-3" href="#72-单次消费的仿射-verifiedgradsa-与-optimizerstep-verified">7.2 单次消费的仿射 VerifiedGrads&lt;&#x27;a&gt; 与 Optimizer::step_verified</a><a class="lvl-2" href="#8-确定性密钥化-prngphiloxrng-rngdomain">8. 确定性密钥化 PRNG（PhiloxRng + RngDomain）</a><a class="lvl-2" href="#9-安全不变量速查表">9. 安全不变量速查表</a><a class="lvl-2" href="#10-常见问题与故障排查">10. 常见问题与故障排查</a></div></details>
       <h1 id="02-安全性与数值完整性架构">02 — 安全性与数值完整性架构<a class="anchor" href="#02-安全性与数值完整性架构" aria-label="Link to section">#</a></h1>
 <p>深度学习框架在生产环境中经常<strong>静默失效</strong>。与遇到缺陷时会返回 HTTP 500 的 Web 服务器不同，神经网络中的数值缺陷往往会悄无声息地输出看似合理的张量，直到运行了三天的训练任务突然崩塌为 <code>NaN</code>，或者游戏引擎中的推理工作线程在玩家设备上触发段错误（segfault）。</p>
 <p>SynOP 将<strong>消除 NULL、NaN、Inf 与非确定性</strong>视为一等类型系统不变量，从 <code>#![no_std]</code> 标量叶层一路强制贯彻到 C++20、C# 与 Java 23 绑定。</p>
@@ -365,9 +372,14 @@ let _ = (u, indices);</code></pre></div>
     <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-为什么深度学习框架会在生产环境中静默失效">1. 为什么深度学习框架会在生产环境中静默失效</a><a class="lvl-2" href="#2-五层纵深防御模型">2. 五层纵深防御模型</a><a class="lvl-2" href="#3-第一层-forbidunsafe-code审计边界零-unwrap-与-clippytoml">3. 第一层 — #![forbid(unsafe_code)]、审计边界、零 .unwrap() 与 clippy.toml</a><a class="lvl-3" href="#31-crate-根级-forbidunsafe-code-与经审计的-unsafe-边界表">3.1 Crate 根级 #![forbid(unsafe_code)] 与经审计的 Unsafe 边界表</a><a class="lvl-3" href="#32-生产代码零-unwrap-与工作区-clippytoml-禁用-partial-cmp">3.2 生产代码零 .unwrap() 与工作区 clippy.toml 禁用 partial_cmp</a><a class="lvl-2" href="#4-第二层-物理-null-排除synop-hal与-ffi-panicfirewallsynop-ffi">4. 第二层 — 物理 NULL 排除（synop-hal）与 FFI PanicFirewall（synop-ffi）</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-与-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) 与 DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-与-1032-字节-dlclose-安全-tls-errorslot">4.2 FFI PanicFirewall 与 1032 字节 dlclose 安全 TLS ErrorSlot</a><a class="lvl-2" href="#5-第三层-领域标量新类型synop-dtype">5. 第三层 — 领域标量新类型（synop-dtype）</a><a class="lvl-2" href="#6-第四层-零字节幽灵类型状态typedtensorssynop-compute">6. 第四层 — 零字节幽灵类型状态：TypedTensor&lt;S&gt;（synop-compute）</a><a class="lvl-3" href="#61-精确状态转换表">6.1 精确状态转换表</a><a class="lvl-3" href="#62-rust-演练错误示范编译报错vs-正确示范编译通过">6.2 Rust 演练：错误示范（编译报错）vs 正确示范（编译通过）</a><a class="lvl-3" href="#63-c20-演练cppincludesynoptensorhppc20-requires">6.3 C++20 演练（cpp/include/synop/tensor.hpp，C++20 requires）</a><a class="lvl-2" href="#7-第五层-无锁-4-字节-devicenumericstatus-锁存器与仿射-verifiedgradsa">7. 第五层 — 无锁 4 字节 DeviceNumericStatus 锁存器与仿射 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-为什么单独的-nan-检查内核会损耗显存带宽">7.1 为什么单独的 NaN 检查内核会损耗显存带宽</a><a class="lvl-3" href="#72-单次消费的仿射-verifiedgradsa-与-optimizerstep-verified">7.2 单次消费的仿射 VerifiedGrads&lt;&#x27;a&gt; 与 Optimizer::step_verified</a><a class="lvl-2" href="#8-确定性密钥化-prngphiloxrng-rngdomain">8. 确定性密钥化 PRNG（PhiloxRng + RngDomain）</a><a class="lvl-2" href="#9-安全不变量速查表">9. 安全不变量速查表</a><a class="lvl-2" href="#10-常见问题与故障排查">10. 常见问题与故障排查</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

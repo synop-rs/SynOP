@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>08. 다중 언어 상호운용 및 게임/모바일 엔진 — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/08-polyglot-interop-and-engines.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="검색"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">검색</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="테마" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">테마</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">개요</div>
         <a href="../index.html">홈</a>
         <a href="../api-explorer.html">API 탐색기</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">아키텍처</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">개발자 매뉴얼</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>이 페이지 목차</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-완전한-6개-언어-4개-엔진-동등성-매트릭스">1. 완전한 6개 언어 + 4개 엔진 동등성 매트릭스</a><a class="lvl-2" href="#2-순수-c99-abi-방화벽-심층-분석-cratessynop-ffi">2. 순수 C99 ABI 방화벽 심층 분석 (crates/synop-ffi)</a><a class="lvl-3" href="#21-panicfirewall-및-dlclose-안전-tls-오류-슬롯-cratessynop-ffisrcfirewallrs">2.1 PanicFirewall 및 dlclose 안전 TLS 오류 슬롯 (crates/synop-ffi/src/firewall.rs)</a><a class="lvl-3" href="#22-4계층-pod-레이아웃-검증">2.2 4계층 POD 레이아웃 검증</a><a class="lvl-3" href="#23-메모리-소유권-및-결정론적-해제-계약">2.3 메모리 소유권 및 결정론적 해제 계약</a><a class="lvl-2" href="#3-언어-및-게임모바일-엔진별-단계별-가이드">3. 언어 및 게임·모바일 엔진별 단계별 가이드</a><a class="lvl-3" href="#31-python-pyo3-023-maturin">3.1 Python (PyO3 0.23 + maturin)</a></div></details>
       <h1 id="08-폴리글롯-네이티브-상호운용성-및-게임모바일-엔진">08 — 폴리글롯 네이티브 상호운용성 및 게임·모바일 엔진<a class="anchor" href="#08-폴리글롯-네이티브-상호운용성-및-게임모바일-엔진" aria-label="Link to section">#</a></h1>
 <p>SynOP은 순수 Rust 기반의 연산, 수치 안전성, 진단, RL, 센트럴 허브 트랜스파일러 코어를 단 하나의 컴파일된 네이티브 엔진에서 <strong>6개 호스트 언어</strong>와 <strong>4개 게임·모바일 배포 플랫폼</strong>으로 노출합니다. <strong><code>Python.h</code> 제로</strong>, <strong>V8 C++ 헤더 제로</strong>, <strong><code>msvcp140</code> 런타임 의존성 제로</strong>, 그리고 <strong>100% 심볼 및 POD 레이아웃 동등성</strong>을 달성합니다.</p>
 <p>이 매뉴얼은 SynOP의 심장부인 C99 ABI 방화벽을 살펴본 뒤, 지원하는 모든 언어와 엔진별 빌드, 메모리 수명주기, 오류 처리, 콜백, 패키징 및 문제 해결 절차를 단계별로 안내합니다.</p>
@@ -343,9 +350,14 @@ int main(void) {
     <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-완전한-6개-언어-4개-엔진-동등성-매트릭스">1. 완전한 6개 언어 + 4개 엔진 동등성 매트릭스</a><a class="lvl-2" href="#2-순수-c99-abi-방화벽-심층-분석-cratessynop-ffi">2. 순수 C99 ABI 방화벽 심층 분석 (crates/synop-ffi)</a><a class="lvl-3" href="#21-panicfirewall-및-dlclose-안전-tls-오류-슬롯-cratessynop-ffisrcfirewallrs">2.1 PanicFirewall 및 dlclose 안전 TLS 오류 슬롯 (crates/synop-ffi/src/firewall.rs)</a><a class="lvl-3" href="#22-4계층-pod-레이아웃-검증">2.2 4계층 POD 레이아웃 검증</a><a class="lvl-3" href="#23-메모리-소유권-및-결정론적-해제-계약">2.3 메모리 소유권 및 결정론적 해제 계약</a><a class="lvl-2" href="#3-언어-및-게임모바일-엔진별-단계별-가이드">3. 언어 및 게임·모바일 엔진별 단계별 가이드</a><a class="lvl-3" href="#31-python-pyo3-023-maturin">3.1 Python (PyO3 0.23 + maturin)</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

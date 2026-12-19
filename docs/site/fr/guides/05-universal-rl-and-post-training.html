@@ -2,7 +2,7 @@
 <html lang="fr" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>05. RL universel et post-entraînement — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="Copié !" data-search-empty="Saisissez des mots-clés pour rechercher des guides, API, symboles FFI, entraîneurs RL ou règles de transpilation..." data-search-no-hits="Aucun résultat trouvé.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Rechercher <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Thème</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Rechercher"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Rechercher</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Thème" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Thème</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Vue d&#x27;ensemble</div>
         <a href="../index.html">Accueil</a>
         <a href="../api-explorer.html">Explorateur API</a>
         <a href="../ai-docs.html">IA / llms.txt</a>
         <a href="../architecture.html">Architecture</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Manuel développeur</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>Sur cette page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-vue-densemble-architecturale-pourquoi-des-callbacks-spi-découplés-fonctionnent-partout">1. Vue d&#x27;ensemble architecturale : pourquoi des callbacks SPI découplés fonctionnent partout</a><a class="lvl-2" href="#2-visite-complète-les-7-familles-et-les-20-entraîneurs-actifs">2. Visite complète : les 7 familles et les 20 entraîneurs actifs</a><a class="lvl-3" href="#catalogue-rapide-les-20-entraîneurs">Catalogue rapide (les 20 entraîneurs)</a><a class="lvl-3" href="#famille-a-post-entraînement-llm-et-multimodal-rlvr-rltrainersllm-5-entraîneurs">Famille A — Post-entraînement LLM et multimodal / RLVR (rl::trainers::llm — 5 entraîneurs)</a><a class="lvl-3" href="#famille-b-distillation-on-policy-et-par-appariement-de-distributions-rltrainersdistill-3-entraîneurs">Famille B — Distillation on-policy et par appariement de distributions (rl::trainers::distill — 3 entraîneurs)</a><a class="lvl-3" href="#famille-c-rl-diffusion-et-flux-image-et-vidéo-rltrainersdiffusion-3-entraîneurs">Famille C — RL Diffusion et Flux image et vidéo (rl::trainers::diffusion — 3 entraîneurs)</a><a class="lvl-3" href="#famille-d-rl-natif-vidéo-et-distillation-vidéo-autorégressive-rltrainersvideo-2-entraîneurs">Famille D — RL natif vidéo et distillation vidéo autorégressive (rl::trainers::video — 2 entraîneurs)</a><a class="lvl-3" href="#famille-e-rl-pour-modèles-de-langage-audio-speech-codec-lm-rltrainersaudio-lm-3-entraîneurs">Famille E — RL pour modèles de langage audio / Speech Codec-LM (rl::trainers::audio_lm — 3 entraîneurs)</a><a class="lvl-3" href="#famille-f-rl-de-contrôle-classique-et-robotique-rltrainerscontrol-3-entraîneurs">Famille F — RL de contrôle classique et robotique (rl::trainers::control — 3 entraîneurs)</a><a class="lvl-3" href="#famille-g-rl-basé-sur-des-modèles-du-monde-rltrainersworld-1-entraîneur">Famille G — RL basé sur des modèles du monde (rl::trainers::world — 1 entraîneur)</a><a class="lvl-2" href="#3-matrice-de-décision-quel-entraîneur-choisir">3. Matrice de décision : quel entraîneur choisir ?</a><a class="lvl-2" href="#4-architecture-du-pont-de-callbacks-polyglotte-en-direct-les-6-langages">4. Architecture du pont de callbacks polyglotte en direct (les 6 langages)</a><a class="lvl-3" href="#exemples-concrets-de-callbacks-multi-langages">Exemples concrets de callbacks multi-langages</a><a class="lvl-2" href="#5-guide-de-stabilité-numérique-et-de-débogage-rl">5. Guide de stabilité numérique et de débogage RL</a><a class="lvl-3" href="#modes-de-défaillance-rl-courants-et-remèdes-immédiats">Modes de défaillance RL courants et remèdes immédiats</a></div></details>
       <h1 id="05-rl-universel-et-post-entraînement-synop-frameworkrl">05 — RL universel et post-entraînement (<code>synop-framework::rl</code>)<a class="anchor" href="#05-rl-universel-et-post-entraînement-synop-frameworkrl" aria-label="Link to section">#</a></h1>
 <p>La couche 6 (<code>synop-framework::rl</code>) unifie <strong>le post-entraînement LLM et RLVR, la distillation on-policy et par appariement de distributions, le RL diffusion et flux image/vidéo, le RL autorégressif natif vidéo, le RL Audio-LM multi-dictionnaires, le RL de contrôle/robotique classique et le RL basé sur des modèles du monde</strong> en <strong>7 familles d&#x27;entraîneurs et 20 entraîneurs actifs reliés par callbacks</strong> avec une parité de 100 % sur les <strong>6 langages</strong> (Rust, Python, TypeScript, C99/C++20/UE5, C#/Unity IL2CPP et Java 23 Panama FFM / Android JNI).</p>
 <hr />
@@ -383,9 +390,14 @@ if let Some(html) = diag_cb.export_latest_html() {
     <aside class="toc"><div class="toc-title">Sur cette page</div><a class="lvl-2" href="#1-vue-densemble-architecturale-pourquoi-des-callbacks-spi-découplés-fonctionnent-partout">1. Vue d&#x27;ensemble architecturale : pourquoi des callbacks SPI découplés fonctionnent partout</a><a class="lvl-2" href="#2-visite-complète-les-7-familles-et-les-20-entraîneurs-actifs">2. Visite complète : les 7 familles et les 20 entraîneurs actifs</a><a class="lvl-3" href="#catalogue-rapide-les-20-entraîneurs">Catalogue rapide (les 20 entraîneurs)</a><a class="lvl-3" href="#famille-a-post-entraînement-llm-et-multimodal-rlvr-rltrainersllm-5-entraîneurs">Famille A — Post-entraînement LLM et multimodal / RLVR (rl::trainers::llm — 5 entraîneurs)</a><a class="lvl-3" href="#famille-b-distillation-on-policy-et-par-appariement-de-distributions-rltrainersdistill-3-entraîneurs">Famille B — Distillation on-policy et par appariement de distributions (rl::trainers::distill — 3 entraîneurs)</a><a class="lvl-3" href="#famille-c-rl-diffusion-et-flux-image-et-vidéo-rltrainersdiffusion-3-entraîneurs">Famille C — RL Diffusion et Flux image et vidéo (rl::trainers::diffusion — 3 entraîneurs)</a><a class="lvl-3" href="#famille-d-rl-natif-vidéo-et-distillation-vidéo-autorégressive-rltrainersvideo-2-entraîneurs">Famille D — RL natif vidéo et distillation vidéo autorégressive (rl::trainers::video — 2 entraîneurs)</a><a class="lvl-3" href="#famille-e-rl-pour-modèles-de-langage-audio-speech-codec-lm-rltrainersaudio-lm-3-entraîneurs">Famille E — RL pour modèles de langage audio / Speech Codec-LM (rl::trainers::audio_lm — 3 entraîneurs)</a><a class="lvl-3" href="#famille-f-rl-de-contrôle-classique-et-robotique-rltrainerscontrol-3-entraîneurs">Famille F — RL de contrôle classique et robotique (rl::trainers::control — 3 entraîneurs)</a><a class="lvl-3" href="#famille-g-rl-basé-sur-des-modèles-du-monde-rltrainersworld-1-entraîneur">Famille G — RL basé sur des modèles du monde (rl::trainers::world — 1 entraîneur)</a><a class="lvl-2" href="#3-matrice-de-décision-quel-entraîneur-choisir">3. Matrice de décision : quel entraîneur choisir ?</a><a class="lvl-2" href="#4-architecture-du-pont-de-callbacks-polyglotte-en-direct-les-6-langages">4. Architecture du pont de callbacks polyglotte en direct (les 6 langages)</a><a class="lvl-3" href="#exemples-concrets-de-callbacks-multi-langages">Exemples concrets de callbacks multi-langages</a><a class="lvl-2" href="#5-guide-de-stabilité-numérique-et-de-débogage-rl">5. Guide de stabilité numérique et de débogage RL</a><a class="lvl-3" href="#modes-de-défaillance-rl-courants-et-remèdes-immédiats">Modes de défaillance RL courants et remèdes immédiats</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Rechercher dans les guides SynOP, API, symboles FFI, entraîneurs RL..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Rechercher dans les guides SynOP, API, symboles FFI, entraîneurs RL..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

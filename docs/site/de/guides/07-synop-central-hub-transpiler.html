@@ -2,7 +2,7 @@
 <html lang="de" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>07. SynOP Central Hub Transpiler — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../../" data-page="guides/07-synop-central-hub-transpiler.html" data-copied="Kopiert!" data-search-empty="Suchbegriff eingeben für Leitfäden, APIs, FFI-Symbole, RL-Trainer oder Transpiler-Regeln..." data-search-no-hits="Keine Treffer gefunden.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de" selected>DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Suche <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Design</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Suche"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Suche</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Design" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Design</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Übersicht</div>
         <a href="../index.html">Startseite</a>
         <a href="../api-explorer.html">API-Explorer</a>
         <a href="../ai-docs.html">KI / llms.txt</a>
         <a href="../architecture.html">Architektur</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Entwicklerhandbuch</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>Auf dieser Seite</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-warum-hub-and-spoke-n---synop---n-paarweise-n-n-übersetzer-schlägt">1. Warum Hub-and-Spoke (N -&gt; SynOP -&gt; N) paarweise (N × N) Übersetzer schlägt</a><a class="lvl-3" href="#dual-mode-hub-and-spoke-architektur">Dual-Mode-Hub-and-Spoke-Architektur</a><a class="lvl-3" href="#den-passenden-modus-wählen">Den passenden Modus wählen</a><a class="lvl-2" href="#2-modus-1-schritt-für-schritt-vertiefung-in-den-kanonischen-ir-hub-modecanonical">2. Modus 1 — Schritt-für-Schritt-Vertiefung in den kanonischen IR-Hub (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#schritt-21-anatomie-der-synopcanonicalmodel-ir-cratessynop-translatesrcirrs">Schritt 2.1: Anatomie der SynopCanonicalModel-IR (crates/synop-translate/src/ir.rs)</a><a class="lvl-3" href="#schritt-22-dialectverifier-automatische-bereinigung-strukturaudit-verifierrs">Schritt 2.2: DialectVerifier — Automatische Bereinigung &amp; Strukturaudit (verifier.rs)</a><a class="lvl-3" href="#schritt-23-hfingest-11-huggingface-architekturfamilien-20-model-types-hf-ingestrs">Schritt 2.3: HfIngest — 11 HuggingFace-Architekturfamilien (20 model_types) (hf_ingest.rs)</a><a class="lvl-3" href="#schritt-24-weighttranslator-exakte-bidirektionale-layout-algebra-weightsrs">Schritt 2.4: WeightTranslator — Exakte bidirektionale Layout-Algebra (weights.rs)</a><a class="lvl-3" href="#schritt-25-huboracle-live-äquivalenzzertifizierung-oraclers-transpilerpy">Schritt 2.5: HubOracle &amp; Live-Äquivalenzzertifizierung (oracle.rs + transpiler.py)</a><a class="lvl-2" href="#3-modus-2-schritt-für-schritt-vertiefung-in-chirurgisches-source-rewriting-moderewrite-auto">3. Modus 2 — Schritt-für-Schritt-Vertiefung in chirurgisches Source-Rewriting (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#warum-dynamischer-kontrollfluss-nicht-flachgeklopft-werden-sollte">Warum dynamischer Kontrollfluss nicht flachgeklopft werden sollte</a><a class="lvl-3" href="#die-58-op-rust-rewriteregistry-als-ssot-cratessynop-translatesrcrewriterrs">Die 58-Op-Rust-RewriteRegistry als SSOT (crates/synop-translate/src/rewriter.rs)</a><a class="lvl-3" href="#anheben-zustandsbehafteter-rngs-jax-jit-warnungen-diffs-synop-rust-skelette">Anheben zustandsbehafteter RNGs, JAX-JIT-Warnungen, Diffs &amp; synop_rust-Skelette</a><a class="lvl-2" href="#4-synop-translate-aus-allen-6-sprachen-aufrufen">4. synop-translate aus allen 6 Sprachen aufrufen</a><a class="lvl-3" href="#1-python-synoptranslate">1. Python (synop.translate)</a><a class="lvl-3" href="#2-rust-synop-translate">2. Rust (synop_translate)</a><a class="lvl-3" href="#3-typescript-synop-rssynop-synoptranslatehub">3. TypeScript (@synop-rs/synop, SynopTranslateHub)</a><a class="lvl-3" href="#4-c20-synoptranslatehpp--fno-exceptions--fno-rtti">4. C++20 (synop/translate.hpp, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#5-c-net-unity-synoptranslatesynoptranslationhub">5. C# / .NET / Unity (SynOP.Translate.SynopTranslationHub)</a><a class="lvl-3" href="#6-java-23-panama-ffm-synoptranslate-kotlin-multiplatform-synoptranslatekmp">6. Java 23 Panama FFM (SynopTranslate) &amp; Kotlin Multiplatform (SynopTranslateKmp)</a><a class="lvl-2" href="#5-umfang-verifikationsmatrix-ehrliche-grenzen">5. Umfang, Verifikationsmatrix &amp; ehrliche Grenzen</a><a class="lvl-3" href="#live-end-to-end-verifikationsmatrix">Live-End-to-End-Verifikationsmatrix</a><a class="lvl-3" href="#ehrliche-grenzen-praxistipps">Ehrliche Grenzen &amp; Praxistipps</a></div></details>
       <h1 id="07-synop-central-hub-transpiler-chirurgischer-source-rewriter-synop-translate">07 — SynOP Central Hub Transpiler &amp; Chirurgischer Source-Rewriter (<code>synop-translate</code>)<a class="anchor" href="#07-synop-central-hub-transpiler-chirurgischer-source-rewriter-synop-translate" aria-label="Link to section">#</a></h1>
 <p><code>synop-translate</code> (<strong>Interop-Achse 1</strong>, <code>#![forbid(unsafe_code)]</code>, <strong>0 externe Crates</strong>, null <code>.unwrap()</code> in Produktivpfaden) macht <strong>SynOP zum verpflichtenden zentralen Hub</strong> für autonome frameworkübergreifende Code-Konvertierung, bidirektionale Gewichtslayout-Übersetzung und Live-Zertifizierung numerischer Äquivalenz über <strong>7 ML-Dialekte</strong> hinweg:</p>
 <p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
@@ -332,9 +339,14 @@ val plan = SynopTranslateKmp.buildWeightPlan(irJson, targetDialect = &quot;jax_f
     <aside class="toc"><div class="toc-title">Auf dieser Seite</div><a class="lvl-2" href="#1-warum-hub-and-spoke-n---synop---n-paarweise-n-n-übersetzer-schlägt">1. Warum Hub-and-Spoke (N -&gt; SynOP -&gt; N) paarweise (N × N) Übersetzer schlägt</a><a class="lvl-3" href="#dual-mode-hub-and-spoke-architektur">Dual-Mode-Hub-and-Spoke-Architektur</a><a class="lvl-3" href="#den-passenden-modus-wählen">Den passenden Modus wählen</a><a class="lvl-2" href="#2-modus-1-schritt-für-schritt-vertiefung-in-den-kanonischen-ir-hub-modecanonical">2. Modus 1 — Schritt-für-Schritt-Vertiefung in den kanonischen IR-Hub (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#schritt-21-anatomie-der-synopcanonicalmodel-ir-cratessynop-translatesrcirrs">Schritt 2.1: Anatomie der SynopCanonicalModel-IR (crates/synop-translate/src/ir.rs)</a><a class="lvl-3" href="#schritt-22-dialectverifier-automatische-bereinigung-strukturaudit-verifierrs">Schritt 2.2: DialectVerifier — Automatische Bereinigung &amp; Strukturaudit (verifier.rs)</a><a class="lvl-3" href="#schritt-23-hfingest-11-huggingface-architekturfamilien-20-model-types-hf-ingestrs">Schritt 2.3: HfIngest — 11 HuggingFace-Architekturfamilien (20 model_types) (hf_ingest.rs)</a><a class="lvl-3" href="#schritt-24-weighttranslator-exakte-bidirektionale-layout-algebra-weightsrs">Schritt 2.4: WeightTranslator — Exakte bidirektionale Layout-Algebra (weights.rs)</a><a class="lvl-3" href="#schritt-25-huboracle-live-äquivalenzzertifizierung-oraclers-transpilerpy">Schritt 2.5: HubOracle &amp; Live-Äquivalenzzertifizierung (oracle.rs + transpiler.py)</a><a class="lvl-2" href="#3-modus-2-schritt-für-schritt-vertiefung-in-chirurgisches-source-rewriting-moderewrite-auto">3. Modus 2 — Schritt-für-Schritt-Vertiefung in chirurgisches Source-Rewriting (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#warum-dynamischer-kontrollfluss-nicht-flachgeklopft-werden-sollte">Warum dynamischer Kontrollfluss nicht flachgeklopft werden sollte</a><a class="lvl-3" href="#die-58-op-rust-rewriteregistry-als-ssot-cratessynop-translatesrcrewriterrs">Die 58-Op-Rust-RewriteRegistry als SSOT (crates/synop-translate/src/rewriter.rs)</a><a class="lvl-3" href="#anheben-zustandsbehafteter-rngs-jax-jit-warnungen-diffs-synop-rust-skelette">Anheben zustandsbehafteter RNGs, JAX-JIT-Warnungen, Diffs &amp; synop_rust-Skelette</a><a class="lvl-2" href="#4-synop-translate-aus-allen-6-sprachen-aufrufen">4. synop-translate aus allen 6 Sprachen aufrufen</a><a class="lvl-3" href="#1-python-synoptranslate">1. Python (synop.translate)</a><a class="lvl-3" href="#2-rust-synop-translate">2. Rust (synop_translate)</a><a class="lvl-3" href="#3-typescript-synop-rssynop-synoptranslatehub">3. TypeScript (@synop-rs/synop, SynopTranslateHub)</a><a class="lvl-3" href="#4-c20-synoptranslatehpp--fno-exceptions--fno-rtti">4. C++20 (synop/translate.hpp, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#5-c-net-unity-synoptranslatesynoptranslationhub">5. C# / .NET / Unity (SynOP.Translate.SynopTranslationHub)</a><a class="lvl-3" href="#6-java-23-panama-ffm-synoptranslate-kotlin-multiplatform-synoptranslatekmp">6. Java 23 Panama FFM (SynopTranslate) &amp; Kotlin Multiplatform (SynopTranslateKmp)</a><a class="lvl-2" href="#5-umfang-verifikationsmatrix-ehrliche-grenzen">5. Umfang, Verifikationsmatrix &amp; ehrliche Grenzen</a><a class="lvl-3" href="#live-end-to-end-verifikationsmatrix">Live-End-to-End-Verifikationsmatrix</a><a class="lvl-3" href="#ehrliche-grenzen-praxistipps">Ehrliche Grenzen &amp; Praxistipps</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>

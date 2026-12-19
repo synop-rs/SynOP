@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>04. Models &amp; High-Throughput Serving — SynOP Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,8 +12,8 @@
 </head>
 <body data-base="../" data-root="../" data-page="guides/04-models-and-serving.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:0.75rem;">
-      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+    <div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">
+      <button id="menu-toggle" class="menu-btn" type="button" aria-label="Menu" aria-expanded="false"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
       <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
@@ -32,19 +32,25 @@
 <option value="de">DE · Deutsch</option>
 <option value="es">ES · Español</option>
 <option value="zh">ZH · 中文</option></select>
-      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      <button id="search-trigger" class="search-trigger" type="button" aria-label="Search"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg><span class="btn-label">Search</span> <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" aria-label="Theme" title="Toggle light/dark theme"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="btn-label">Theme</span></button>
     </div>
   </header>
 
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
   <div class="layout">
-    <aside id="sidebar" class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="drawer-header">
+        <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span></a>
+        <button id="drawer-close" class="drawer-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
       <div class="nav-group">
         <div class="nav-group-title">Overview</div>
         <a href="../index.html">Home</a>
         <a href="../api-explorer.html">API Explorer</a>
         <a href="../ai-docs.html">AI / llms.txt</a>
         <a href="../architecture.html">Architecture</a>
+        <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub &nearr;</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -69,6 +75,7 @@
     </aside>
 
     <main class="content">
+      <details class="mobile-toc"><summary>On This Page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-layer-4-model-organization-runtime-state-synop-model">1. Layer 4 — Model Organization &amp; Runtime State (synop-model)</a><a class="lvl-3" href="#11-strict-3-way-separation-topology-vs-weights-vs-cow-runtime-state">1.1 Strict 3-Way Separation: Topology vs. Weights vs. CoW Runtime State</a><a class="lvl-3" href="#12-all-31-built-in-model-recipes-architectureregistrywith-builtins">1.2 All 31+ Built-In Model Recipes (ArchitectureRegistry::with_builtins())</a><a class="lvl-3" href="#13-step-by-step-loading-checkpoints-native-rust-tokenizers">1.3 Step-by-Step: Loading Checkpoints &amp; Native Rust Tokenizers</a><a class="lvl-2" href="#2-layer-5-production-serving-engine-synop-serve">2. Layer 5 — Production Serving Engine (synop-serve)</a><a class="lvl-3" href="#21-continuous-batching-scheduler-coresched-execgov-and-transport">2.1 Continuous Batching Scheduler (core::sched &amp; exec::gov_and_transport)</a><a class="lvl-3" href="#22-paged-kv-cache-mla-memory-savings-math-corekv-offload-kv">2.2 Paged KV Cache &amp; MLA Memory Savings Math (core::kv &amp; offload_kv)</a><a class="lvl-3" href="#23-prefix-radix-cache-coreprefix-radix">2.3 Prefix Radix Cache (core::prefix_radix)</a><a class="lvl-3" href="#24-multi-lora-hot-swapping-starvation-free-weight-cutover-execspec-and-lora">2.4 Multi-LoRA Hot-Swapping &amp; Starvation-Free Weight Cutover (exec::spec_and_lora)</a><a class="lvl-3" href="#25-speculative-block-diffusion-decoding-execspec-and-lora-speculative-bridge">2.5 Speculative &amp; Block-Diffusion Decoding (exec::spec_and_lora &amp; speculative_bridge)</a><a class="lvl-3" href="#26-decoding-controls-lock-free-observability-coredecode-exectelemetry">2.6 Decoding Controls &amp; Lock-Free Observability (core::decode, exec::telemetry)</a><a class="lvl-3" href="#27-step-by-step-trace-one-complete-engine-iteration">2.7 Step-by-Step Trace: One Complete Engine Iteration</a><a class="lvl-2" href="#3-all-6-serving-paradigms-execpipeline-execdisagg">3. All 6 Serving Paradigms (exec::pipeline &amp; exec::disagg)</a><a class="lvl-2" href="#4-end-to-end-working-examples">4. End-to-End Working Examples</a><a class="lvl-3" href="#41-python-paged-kv-4-tuple-prefix-radix-cache-continuous-batching-sampling">4.1 Python: Paged KV + 4-Tuple Prefix Radix Cache + Continuous Batching + Sampling</a><a class="lvl-3" href="#42-rust-composing-servingengine-with-multi-lora-speculative-verification">4.2 Rust: Composing ServingEngine With Multi-LoRA &amp; Speculative Verification</a><a class="lvl-2" href="#5-production-configuration-tuning-checklist">5. Production Configuration Tuning Checklist</a><a class="lvl-2" href="#6-common-serving-troubleshooting-playbook">6. Common Serving Troubleshooting Playbook</a><a class="lvl-2" href="#7-quick-verification-checklist-layers-45">7. Quick Verification Checklist (Layers 4–5)</a></div></details>
       <h1 id="04-models-high-throughput-serving-synop-model-synop-serve">04 — Models &amp; High-Throughput Serving (<code>synop-model</code> &amp; <code>synop-serve</code>)<a class="anchor" href="#04-models-high-throughput-serving-synop-model-synop-serve" aria-label="Link to section">#</a></h1>
 <p>Layers 4 and 5 assemble Layer 3 neural building blocks into <strong>31+ production model architectures</strong> (<code>synop-model</code>) and execute them inside a pure-Rust, zero-external-dependency serving engine (<code>synop-serve</code>) across <strong>6 inference paradigms</strong>. Both crates enforce strict architectural separation (<code>INV-5</code>): <strong>zero training loops, zero optimizers, and zero hardcoded device branches</strong>, so the exact same serving code runs identically on CPU, NVIDIA GPUs, Apple Metal UMA, Vulkan, and Out-of-Tree (OOT) accelerators.</p>
 <hr />
@@ -308,9 +315,14 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_layer4_5.py \
     <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-layer-4-model-organization-runtime-state-synop-model">1. Layer 4 — Model Organization &amp; Runtime State (synop-model)</a><a class="lvl-3" href="#11-strict-3-way-separation-topology-vs-weights-vs-cow-runtime-state">1.1 Strict 3-Way Separation: Topology vs. Weights vs. CoW Runtime State</a><a class="lvl-3" href="#12-all-31-built-in-model-recipes-architectureregistrywith-builtins">1.2 All 31+ Built-In Model Recipes (ArchitectureRegistry::with_builtins())</a><a class="lvl-3" href="#13-step-by-step-loading-checkpoints-native-rust-tokenizers">1.3 Step-by-Step: Loading Checkpoints &amp; Native Rust Tokenizers</a><a class="lvl-2" href="#2-layer-5-production-serving-engine-synop-serve">2. Layer 5 — Production Serving Engine (synop-serve)</a><a class="lvl-3" href="#21-continuous-batching-scheduler-coresched-execgov-and-transport">2.1 Continuous Batching Scheduler (core::sched &amp; exec::gov_and_transport)</a><a class="lvl-3" href="#22-paged-kv-cache-mla-memory-savings-math-corekv-offload-kv">2.2 Paged KV Cache &amp; MLA Memory Savings Math (core::kv &amp; offload_kv)</a><a class="lvl-3" href="#23-prefix-radix-cache-coreprefix-radix">2.3 Prefix Radix Cache (core::prefix_radix)</a><a class="lvl-3" href="#24-multi-lora-hot-swapping-starvation-free-weight-cutover-execspec-and-lora">2.4 Multi-LoRA Hot-Swapping &amp; Starvation-Free Weight Cutover (exec::spec_and_lora)</a><a class="lvl-3" href="#25-speculative-block-diffusion-decoding-execspec-and-lora-speculative-bridge">2.5 Speculative &amp; Block-Diffusion Decoding (exec::spec_and_lora &amp; speculative_bridge)</a><a class="lvl-3" href="#26-decoding-controls-lock-free-observability-coredecode-exectelemetry">2.6 Decoding Controls &amp; Lock-Free Observability (core::decode, exec::telemetry)</a><a class="lvl-3" href="#27-step-by-step-trace-one-complete-engine-iteration">2.7 Step-by-Step Trace: One Complete Engine Iteration</a><a class="lvl-2" href="#3-all-6-serving-paradigms-execpipeline-execdisagg">3. All 6 Serving Paradigms (exec::pipeline &amp; exec::disagg)</a><a class="lvl-2" href="#4-end-to-end-working-examples">4. End-to-End Working Examples</a><a class="lvl-3" href="#41-python-paged-kv-4-tuple-prefix-radix-cache-continuous-batching-sampling">4.1 Python: Paged KV + 4-Tuple Prefix Radix Cache + Continuous Batching + Sampling</a><a class="lvl-3" href="#42-rust-composing-servingengine-with-multi-lora-speculative-verification">4.2 Rust: Composing ServingEngine With Multi-LoRA &amp; Speculative Verification</a><a class="lvl-2" href="#5-production-configuration-tuning-checklist">5. Production Configuration Tuning Checklist</a><a class="lvl-2" href="#6-common-serving-troubleshooting-playbook">6. Common Serving Troubleshooting Playbook</a><a class="lvl-2" href="#7-quick-verification-checklist-layers-45">7. Quick Verification Checklist (Layers 4–5)</a></aside>
   </div>
 
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div class="modal-search-bar">
+        <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+        <button id="search-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div id="search-results" class="search-results"></div>
     </div>
   </div>
