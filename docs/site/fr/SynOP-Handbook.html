@@ -296,9 +296,90 @@ tbody tr:hover { background: var(--accent-soft); }
   border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
-.mermaid-wrap {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1.1rem; margin: 1.15rem 0; overflow-x: auto;
+.diagram-card {
+  background: var(--bg-surface);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.15rem 1rem;
+  margin: 1.25rem 0 1.6rem;
+  overflow-x: auto;
+  text-align: center;
+}
+.synop-diagram {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+.dg-box {
+  fill: var(--bg-card);
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+}
+.dg-box-decision {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.dg-bar-copper { fill: var(--accent); }
+.dg-bar-teal { fill: var(--teal); }
+.dg-edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.65;
+}
+.dg-arrow-head { fill: var(--accent); }
+.dg-edge-label rect {
+  fill: var(--bg-surface);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.dg-edge-label text {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dg-title {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.2px;
+  font-weight: 700;
+}
+.dg-sub {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.6px;
+  font-weight: 500;
+}
+.arch-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 1.1rem;
+  margin: 1.2rem 0 2rem;
+}
+.arch-fig {
+  margin: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.arch-fig img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+  padding: 0.65rem;
+}
+.arch-fig figcaption {
+  padding: 0.7rem 0.95rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
 }
 
 /* Prev / Next */
@@ -381,7 +462,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; FRANÇAIS</div>
     <h1>Documentation développeur et IA de SynOP</h1>
     <p>Deep learning natif en Rust pur et multi-matériel (CPU / GPU / TPU / NPU), service d&#x27;inférence, RL universel, diagnostics avancés et transpilation inter-frameworks via hub central — conçu pour l&#x27;élimination de NULL / NaN / Inf à la compilation et une parité de 100 % sur 6 langages.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:00:42Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:12:14Z</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -507,14 +588,56 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
 <p>SynOP traite <strong>l&#x27;élimination des valeurs NULL, NaN et Inf comme un invariant de premier ordre du système de types</strong>, et non comme une vérification a posteriori.</p>
 <hr />
 <h2 id="1-le-modèle-de-défense-en-cinq-couches">1. Le modèle de défense en cinq couches<a class="anchor" href="#1-le-modèle-de-défense-en-cinq-couches" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    L1[&quot;1. Frontière de crate&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;0 .unwrap() en production&quot;]
-    L2[&quot;2. Exclusion physique de NULL&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
-    L3[&quot;3. Newtypes scalaires de domaine&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
-    L4[&quot;4. Typestate zéro octet&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
-    L5[&quot;5. Verrou zéro passe supplémentaire&lt;br/&gt;DeviceNumericStatus 4 o&lt;br/&gt;VerifiedGrads&amp;lt;&#x27;a&amp;gt; affine&quot;]
-
-    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 335.0 650.0" width="335" height="650" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 167.5 97.5 C 167.5 123.4, 167.5 125.6, 167.5 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 167.5 225.0 C 167.5 250.9, 167.5 253.1, 167.5 279.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 167.5 352.5 C 167.5 378.4, 167.5 380.6, 167.5 406.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 167.5 498.5 C 167.5 524.4, 167.5 526.6, 167.5 552.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="61.0" y="24.0" width="213.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="62.0" y="25.0" width="211.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="167.5" y="46.2" text-anchor="middle" class="dg-title">1. Frontière de crate</text>
+    <text x="167.5" y="64.8" text-anchor="middle" class="dg-sub">#![forbid(unsafe_code)]</text>
+    <text x="167.5" y="83.2" text-anchor="middle" class="dg-sub">0 .unwrap() en production</text>
+  </g>
+  <g class="dg-node">
+    <rect x="31.4" y="151.5" width="272.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="32.4" y="152.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="167.5" y="173.8" text-anchor="middle" class="dg-title">2. Exclusion physique de NULL</text>
+    <text x="167.5" y="192.2" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64)</text>
+    <text x="167.5" y="210.8" text-anchor="middle" class="dg-sub">DeviceBacking::{Empty, Allocated}</text>
+  </g>
+  <g class="dg-node">
+    <rect x="35.1" y="279.0" width="264.8" height="73.5" rx="9" class="dg-box" />
+    <rect x="36.1" y="280.0" width="262.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="167.5" y="301.2" text-anchor="middle" class="dg-title">3. Newtypes scalaires de domaine</text>
+    <text x="167.5" y="319.8" text-anchor="middle" class="dg-sub">FiniteF32 / PositiveF32</text>
+    <text x="167.5" y="338.2" text-anchor="middle" class="dg-sub">LogProbF32 / UnitIntervalF32</text>
+  </g>
+  <g class="dg-node">
+    <rect x="68.4" y="406.5" width="198.2" height="92.0" rx="9" class="dg-box" />
+    <rect x="69.4" y="407.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="167.5" y="428.8" text-anchor="middle" class="dg-title">4. Typestate zéro octet</text>
+    <text x="167.5" y="447.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Finite&gt;</text>
+    <text x="167.5" y="465.8" text-anchor="middle" class="dg-sub">TypedTensor&lt;MaskSafe&gt;</text>
+    <text x="167.5" y="484.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Unverified&gt;</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="552.5" width="287.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="553.5" width="285.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="167.5" y="574.8" text-anchor="middle" class="dg-title">5. Verrou zéro passe supplémentaire</text>
+    <text x="167.5" y="593.2" text-anchor="middle" class="dg-sub">DeviceNumericStatus 4 o</text>
+    <text x="167.5" y="611.8" text-anchor="middle" class="dg-sub">VerifiedGrads&lt;&#x27;a&gt; affine</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-confinement-de-unsafe-par-crate-et-zéro-unwrap">2. Confinement de <code>unsafe</code> par crate et zéro <code>.unwrap()</code><a class="anchor" href="#2-confinement-de-unsafe-par-crate-et-zéro-unwrap" aria-label="Link to section">#</a></h2>
 <ul><li><strong>Crates cœur en Rust pur</strong> (<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-dist</code>, <code>synop-graph</code>, <code>synop-tensor</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-serve</code>, <code>synop-framework</code>, <code>synop-translate</code>) imposent <code>#![forbid(unsafe_code)]</code> à la racine du crate.</li><li><strong>Isolation du code <code>unsafe</code></strong> : le mot-clé <code>unsafe</code> existe strictement dans les modules frontières OS/matériel (<code>synop-hal::pal</code>, chargeurs dynamiques de pilotes matériels et points d&#x27;entrée ABI FFI dans <code>synop-ffi</code> / <code>synop-node</code>), audités par rapport à des invariants explicites.</li><li><strong>Zéro <code>.unwrap()</code> en production</strong> : le code de production renvoie des erreurs typées (<code>ComputeError</code>, <code>HalError</code>, <code>InspectError</code>, <code>TranslateError</code>, etc.) plutôt que de paniquer.</li><li><strong>Interdiction des comparaisons sensibles à NaN</strong> : <code>clippy.toml</code> proscrit <code>partial_cmp</code> au profit d&#x27;un ordre total (<code>f32::total_cmp</code> / <code>f64::total_cmp</code>), afin qu&#x27;un <code>NaN</code> ne corrompe jamais silencieusement un tri, un <code>argmax</code> ou un routage top-<span class="math">k</span>.</li></ul>
@@ -595,14 +718,72 @@ TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
 <h2 id="2-couche-5-moteur-de-service-en-production-synop-serve">2. Couche 5 — Moteur de service en production (<code>synop-serve</code>)<a class="anchor" href="#2-couche-5-moteur-de-service-en-production-synop-serve" aria-label="Link to section">#</a></h2>
 <p><code>synop-serve</code> offre un moteur d&#x27;inférence embarquable en Rust pur, conçu pour un service à faible latence et haut débit sans dépendances C++ externes.</p>
 <h3 id="sous-systèmes-de-service-cœur">Sous-systèmes de service cœur<a class="anchor" href="#sous-systèmes-de-service-cœur" aria-label="Link to section">#</a></h3>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    REQ[&quot;Requêtes entrantes&lt;br/&gt;(Texte / Image / Vidéo / Audio)&quot;] --&gt; SCH[&quot;Ordonnanceur&lt;br/&gt;Continuous Batching&quot;]
-    SCH --&gt; RAD[&quot;Prefix Radix Cache&lt;br/&gt;(KV de prompt partagé)&quot;]
-    SCH --&gt; PKV[&quot;Allocateur de blocs Paged KV&lt;br/&gt;(Zéro fragmentation)&quot;]
-    SCH --&gt; LORA[&quot;Routeur Multi-LoRA&lt;br/&gt;(Adaptateurs par requête)&quot;]
-    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;Moteur d&#x27;exécution&lt;br/&gt;(Prefill / Decode / Désagrégé)&quot;]
-    EXEC --&gt; SPEC[&quot;Vérificateur spéculatif&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
-    SPEC --&gt; OUT[&quot;Sortie en streaming + Télémétrie&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 743.0 645.0" width="743" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 371.5 79.0 C 371.5 104.9, 371.5 107.1, 371.5 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 188.0 C 371.5 213.9, 119.4 216.1, 119.4 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 188.0 C 371.5 213.9, 360.4 216.1, 360.4 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 188.0 C 371.5 213.9, 612.5 216.1, 612.5 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 119.4 297.0 C 119.4 322.9, 371.5 325.1, 371.5 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 360.4 297.0 C 360.4 322.9, 371.5 325.1, 371.5 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 612.5 297.0 C 612.5 322.9, 371.5 325.1, 371.5 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 406.0 C 371.5 431.9, 371.5 434.1, 371.5 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 515.0 C 371.5 540.9, 371.5 543.1, 371.5 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="242.8" y="24.0" width="257.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="243.8" y="25.0" width="255.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="371.5" y="46.2" text-anchor="middle" class="dg-title">Requêtes entrantes</text>
+    <text x="371.5" y="64.8" text-anchor="middle" class="dg-sub">(Texte / Image / Vidéo / Audio)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="287.2" y="133.0" width="168.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="288.2" y="134.0" width="166.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="371.5" y="155.2" text-anchor="middle" class="dg-title">Ordonnanceur</text>
+    <text x="371.5" y="173.8" text-anchor="middle" class="dg-sub">Continuous Batching</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="242.0" width="190.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="243.0" width="188.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="119.4" y="264.2" text-anchor="middle" class="dg-title">Prefix Radix Cache</text>
+    <text x="119.4" y="282.8" text-anchor="middle" class="dg-sub">(KV de prompt partagé)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="242.8" y="242.0" width="235.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="243.8" y="243.0" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="360.4" y="264.2" text-anchor="middle" class="dg-title">Allocateur de blocs Paged KV</text>
+    <text x="360.4" y="282.8" text-anchor="middle" class="dg-sub">(Zéro fragmentation)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="506.0" y="242.0" width="213.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="507.0" y="243.0" width="211.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="612.5" y="264.2" text-anchor="middle" class="dg-title">Routeur Multi-LoRA</text>
+    <text x="612.5" y="282.8" text-anchor="middle" class="dg-sub">(Adaptateurs par requête)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="246.5" y="351.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="247.5" y="352.0" width="248.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="371.5" y="373.2" text-anchor="middle" class="dg-title">Moteur d&#x27;exécution</text>
+    <text x="371.5" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / Désagrégé)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="272.4" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="273.4" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="371.5" y="482.2" text-anchor="middle" class="dg-title">Vérificateur spéculatif</text>
+    <text x="371.5" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="239.1" y="569.0" width="264.8" height="52.0" rx="9" class="dg-box" />
+    <rect x="240.1" y="570.0" width="262.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="371.5" y="599.0" text-anchor="middle" class="dg-title">Sortie en streaming + Télémétrie</text>
+  </g>
+</svg></figure>
 <ul><li><strong>Ordonnanceur Continuous Batching</strong> : ordonnancement par itération au niveau du token avec préemption, prefill segmenté (chunked prefill), files de priorité et suivi des SLA de latence.</li><li><strong>Paged KV Cache</strong> : blocs KV physiques de taille fixe mappés via des tables de blocs par séquence (<code>paged_attention_splitk</code> et <code>absorbed_mla_paged_attention</code>), éliminant la fragmentation mémoire externe.</li><li><strong>Prefix Radix Cache</strong> : partage automatique des préfixes entre prompts système, modèles few-shot et déploiements tree-of-thought (zéro calcul de prefill redondant).</li><li><strong>Échange à chaud Multi-LoRA</strong> : sert simultanément plusieurs adaptateurs LoRA affinés au sein d&#x27;un même lot continu.</li><li><strong>Ébauche spéculative et par diffusion par blocs</strong> :</li><li><code>DSparkConfidenceDrafter</code> (ébauche spéculative conditionnée par la confiance)</li><li><code>DFlashBlockDiffusionDrafter</code> (ébauche parallèle par diffusion par blocs)</li><li><code>MtpModuleChain</code> (têtes de prédiction multi-tokens) avec échantillonnage par rejet exact afin que les distributions de sortie demeurent mathématiquement identiques au modèle cible.</li></ul>
 <h3 id="6-paradigmes-de-service">6 paradigmes de service<a class="anchor" href="#6-paradigmes-de-service" aria-label="Link to section">#</a></h3>
 <ol><li><strong>Streaming autorégressif de tokens</strong> (LLM et VLM avec Paged KV + décodage spéculatif)</li><li><strong>Débruitage itératif / échantillonnage de flux</strong> (Image/Video DiT, Flux, Rectified Flow, générateurs en quelques étapes DMD2/sCM)</li><li><strong>Encodeur-décodeur / streaming audio</strong> (Whisper, Conformer-RNNT, Audio-LM multi-codebook)</li><li><strong>Lots d&#x27;embeddings et de reclassement (reranking)</strong> (encodeurs bidirectionnels à haut débit)</li><li><strong>Prefill / Decode désagrégés</strong> (pools de prefill et de décodage séparés connectés par transfert KV)</li><li><strong>Service embarqué / Edge en binaire unique</strong> (service quantifié GGUF <code>Q4_0</code>/<code>Q4_K</code> sur CPU, Metal UMA, Android JNI, iOS, Unity et Unreal Engine 5)</li></ol>
@@ -656,16 +837,81 @@ print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
 <p>La <strong>Suite de diagnostics avancés SynOP</strong> (<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>0 crate externe</strong>) offre aux ingénieurs une introspection mathématiquement rigoureuse en temps réel dans <strong>les 6 langages</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23 / KMP).</p>
 <hr />
 <h2 id="1-vue-densemble-de-larchitecture">1. Vue d&#x27;ensemble de l&#x27;architecture<a class="anchor" href="#1-vue-densemble-de-larchitecture" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    M[&quot;Modèle / Op personnalisé / Étape d&#x27;entraînement&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;SVD Jacobi exacte &amp;amp; sans matrice&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
-    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;Directe 1er / Centrée 2e /&lt;br/&gt;Richardson 4e / Adjoint O(1) /&lt;br/&gt;Symétrie Hessien / Déterminisme&quot;]
-    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spectral/StableRank&lt;br/&gt;Marge FP8 &amp;amp; BF16&lt;br/&gt;Ratio MAJ/Poids &amp;amp; Pics Welford&quot;]
-
-    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
-    DS --&gt; JSON[&quot;JSON RFC 8259&quot;]
-    DS --&gt; MD[&quot;Rapport Markdown&quot;]
-    DS --&gt; HTML[&quot;HTML SVG interactif autonome&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
-    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(Hook d&#x27;entraîneur Framework)&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 905.8 461.0" width="906" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 452.9 76.0 C 452.9 106.4, 156.4 108.9, 156.4 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 452.9 76.0 C 452.9 101.9, 445.5 104.1, 445.5 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 452.9 76.0 C 452.9 101.9, 742.0 104.1, 742.0 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 156.4 212.8 C 156.4 243.1, 452.9 245.6, 452.9 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 445.5 222.0 C 445.5 247.9, 452.9 250.1, 452.9 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 742.0 222.0 C 742.0 247.9, 452.9 250.1, 452.9 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 452.9 328.0 C 452.9 354.6, 98.8 356.9, 98.8 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 452.9 328.0 C 452.9 354.6, 268.0 356.9, 268.0 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 452.9 328.0 C 452.9 353.9, 486.8 356.1, 486.8 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 452.9 328.0 C 452.9 353.9, 753.7 356.1, 753.7 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="287.9" y="24.0" width="330.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="288.9" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="452.9" y="54.0" text-anchor="middle" class="dg-title">Modèle / Op personnalisé / Étape d&#x27;entraînement</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="139.2" width="264.8" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="140.2" width="262.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="156.4" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
+    <text x="156.4" y="180.0" text-anchor="middle" class="dg-sub">SVD Jacobi exacte &amp; sans matrice</text>
+    <text x="156.4" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz</text>
+  </g>
+  <g class="dg-node">
+    <rect x="316.8" y="130.0" width="257.4" height="92.0" rx="9" class="dg-box" />
+    <rect x="317.8" y="131.0" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="445.5" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
+    <text x="445.5" y="170.8" text-anchor="middle" class="dg-sub">Directe 1er / Centrée 2e /</text>
+    <text x="445.5" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4e / Adjoint O(1) /</text>
+    <text x="445.5" y="207.8" text-anchor="middle" class="dg-sub">Symétrie Hessien / Déterminisme</text>
+  </g>
+  <g class="dg-node">
+    <rect x="602.2" y="130.0" width="279.6" height="92.0" rx="9" class="dg-box" />
+    <rect x="603.2" y="131.0" width="277.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="742.0" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
+    <text x="742.0" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/Spectral/StableRank</text>
+    <text x="742.0" y="189.2" text-anchor="middle" class="dg-sub">Marge FP8 &amp; BF16</text>
+    <text x="742.0" y="207.8" text-anchor="middle" class="dg-sub">Ratio MAJ/Poids &amp; Pics Welford</text>
+  </g>
+  <g class="dg-node">
+    <rect x="379.7" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="380.7" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="452.9" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+  </g>
+  <g class="dg-node">
+    <rect x="30.8" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="31.8" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="98.8" y="413.5" text-anchor="middle" class="dg-title">JSON RFC 8259</text>
+  </g>
+  <g class="dg-node">
+    <rect x="194.8" y="383.5" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="195.8" y="384.5" width="144.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="268.0" y="413.5" text-anchor="middle" class="dg-title">Rapport Markdown</text>
+  </g>
+  <g class="dg-node">
+    <rect x="369.2" y="382.0" width="235.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="370.2" y="383.0" width="233.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="486.8" y="404.2" text-anchor="middle" class="dg-title">HTML SVG interactif autonome</text>
+    <text x="486.8" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
+  </g>
+  <g class="dg-node">
+    <rect x="632.4" y="382.0" width="242.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="633.4" y="383.0" width="240.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="753.7" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
+    <text x="753.7" y="422.8" text-anchor="middle" class="dg-sub">(Hook d&#x27;entraîneur Framework)</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-jacobianlens-analyse-spectrale-et-disométrie-dynamique">2. <code>JacobianLens</code> — Analyse spectrale et d&#x27;isométrie dynamique<a class="anchor" href="#2-jacobianlens-analyse-spectrale-et-disométrie-dynamique" aria-label="Link to section">#</a></h2>
 <p>Analyse la sensibilité linéaire locale <span class="math">J = \frac{\partial f(x)}{\partial x}</span> pour diagnostiquer la disparition ou l&#x27;explosion du signal et le mauvais conditionnement :</p>
@@ -723,18 +969,94 @@ html_dashboard = suite.to_html()</code></pre></div></section>
 <h2 id="1-architecture-bimode-en-étoile-hub-and-spoke">1. Architecture bimode en étoile (Hub-and-Spoke)<a class="anchor" href="#1-architecture-bimode-en-étoile-hub-and-spoke" aria-label="Link to section">#</a></h2>
 <p>Le code ML réel relève de deux catégories : les <strong>modèles architecturaux statiques</strong> (LLM/ViT pilotés par configuration, MLP résiduels, blocs standards) et les <strong>modèles à logique hôte dynamique</strong> (<code>if use_cache:</code>, <code>for layer in self.layers:</code>, découpage de KV-cache, routage MoE, retours multi-tuples).</p>
 <p>SynOP traite <strong>les deux</strong> via une API unifiée unique (<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>) :</p>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    SRC[&quot;Entrée source&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;ou HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;Flux de contrôle dynamique ?&quot;}
-
-    DET --&gt;|&quot;Non (Modèle statique / Config HF)&quot;| CAN[&quot;Mode canonique&lt;br/&gt;Ingestion AST / HF -&gt; IR SynopCanonicalModel&quot;]
-    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;in-place -&gt; SSA&lt;br/&gt;RNG à état -&gt; PhiloxRng&lt;br/&gt;Audit MaskSafe &amp;amp; Hyperparamètres&quot;]
-    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;Poids PhiloxRng + Oracle d&#x27;or f64&lt;br/&gt;NormChecker + GradientChecker&quot;]
-    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;Split/Fuse QKV, Permutation RoPE&quot;]
-    ORA &amp; WT --&gt; EMI[&quot;CodeEmitter 7 cibles&lt;br/&gt;(Une source canonique -&gt; les 7 cibles)&quot;]
-
-    DET --&gt;|&quot;Oui (if / for / while / KV-Cache / ModuleList)&quot;| SRW[&quot;Surgical AST SourceRewriter&lt;br/&gt;Préserve flux de contrôle et logique hôte&quot;]
-    SRW &lt;--&gt;|&quot;Chaque requête de symbole et kwarg&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
-    SRW --&gt; DIFF[&quot;Code cible réécrit + Diff unifié&lt;br/&gt;+ Script remappage poids + Alertes JAX JIT&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 956.2 778.0" width="956" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 478.1 97.5 C 478.1 123.4, 478.1 125.6, 478.1 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 478.1 210.5 C 478.1 248.9, 299.1 252.1, 299.1 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 299.1 345.5 C 299.1 383.9, 156.4 387.1, 156.4 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 156.4 517.5 C 156.4 543.4, 331.7 545.6, 331.7 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 156.4 517.5 C 156.4 543.4, 628.2 545.6, 628.2 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 331.7 645.0 C 331.7 670.9, 478.1 673.1, 478.1 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 628.2 645.0 C 628.2 670.9, 478.1 673.1, 478.1 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 478.1 210.5 C 478.1 248.9, 657.1 252.1, 657.1 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 657.1 345.5 C 657.1 388.3, 445.5 391.9, 445.5 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
+  <path d="M 657.1 345.5 C 657.1 392.8, 767.2 396.7, 767.2 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="313.1" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="314.1" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="478.1" y="46.2" text-anchor="middle" class="dg-title">Entrée source</text>
+    <text x="478.1" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
+    <text x="478.1" y="83.2" text-anchor="middle" class="dg-sub">ou HuggingFace config.json</text>
+  </g>
+  <g class="dg-node dg-node-decision">
+    <polygon points="369.5,151.5 586.7,151.5 598.7,163.5 598.7,198.5 586.7,210.5 369.5,210.5 357.5,198.5 357.5,163.5" class="dg-box-decision" />
+    <text x="478.1" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
+    <text x="478.1" y="194.2" text-anchor="middle" class="dg-sub">Flux de contrôle dynamique ?</text>
+  </g>
+  <g class="dg-node">
+    <rect x="134.1" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="135.1" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="299.1" y="312.8" text-anchor="middle" class="dg-title">Mode canonique</text>
+    <text x="299.1" y="331.2" text-anchor="middle" class="dg-sub">Ingestion AST / HF -&gt; IR SynopCanonicalModel</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="425.5" width="264.8" height="92.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="426.5" width="262.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="156.4" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
+    <text x="156.4" y="466.2" text-anchor="middle" class="dg-sub">in-place -&gt; SSA</text>
+    <text x="156.4" y="484.8" text-anchor="middle" class="dg-sub">RNG à état -&gt; PhiloxRng</text>
+    <text x="156.4" y="503.2" text-anchor="middle" class="dg-sub">Audit MaskSafe &amp; Hyperparamètres</text>
+  </g>
+  <g class="dg-node">
+    <rect x="195.6" y="571.5" width="272.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="196.6" y="572.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="331.7" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
+    <text x="331.7" y="612.2" text-anchor="middle" class="dg-sub">Poids PhiloxRng + Oracle d&#x27;or f64</text>
+    <text x="331.7" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
+  </g>
+  <g class="dg-node">
+    <rect x="495.8" y="571.5" width="264.8" height="73.5" rx="9" class="dg-box" />
+    <rect x="496.8" y="572.5" width="262.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="628.2" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
+    <text x="628.2" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
+    <text x="628.2" y="630.8" text-anchor="middle" class="dg-sub">Split/Fuse QKV, Permutation RoPE</text>
+  </g>
+  <g class="dg-node">
+    <rect x="323.5" y="699.0" width="309.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="324.5" y="700.0" width="307.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="478.1" y="721.2" text-anchor="middle" class="dg-title">CodeEmitter 7 cibles</text>
+    <text x="478.1" y="739.8" text-anchor="middle" class="dg-sub">(Une source canonique -&gt; les 7 cibles)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="492.1" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="493.1" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="657.1" y="312.8" text-anchor="middle" class="dg-title">Surgical AST SourceRewriter</text>
+    <text x="657.1" y="331.2" text-anchor="middle" class="dg-sub">Préserve flux de contrôle et logique hôte</text>
+  </g>
+  <g class="dg-node">
+    <rect x="316.8" y="434.8" width="257.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="317.8" y="435.8" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="445.5" y="457.0" text-anchor="middle" class="dg-title">Rust Hub RewriteRegistry (SSOT)</text>
+    <text x="445.5" y="475.5" text-anchor="middle" class="dg-sub">58 CanonicalOpKeys</text>
+    <text x="445.5" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
+  </g>
+  <g class="dg-node">
+    <rect x="602.2" y="444.0" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="603.2" y="445.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="767.2" y="466.2" text-anchor="middle" class="dg-title">Code cible réécrit + Diff unifié</text>
+    <text x="767.2" y="484.8" text-anchor="middle" class="dg-sub">+ Script remappage poids + Alertes JAX JIT</text>
+  </g>
+  <g class="dg-edge-label"><rect x="274.0" y="240.5" width="229.2" height="20.0" rx="9" /><text x="388.6" y="254.3" text-anchor="middle">Non (Modèle statique / Config HF)</text></g>
+  <g class="dg-edge-label"><rect x="411.4" y="240.5" width="312.4" height="20.0" rx="9" /><text x="567.6" y="254.3" text-anchor="middle">Oui (if / for / while / KV-Cache / ModuleList)</text></g>
+  <g class="dg-edge-label"><rect x="433.5" y="380.1" width="235.6" height="20.0" rx="9" /><text x="551.3" y="393.9" text-anchor="middle">Chaque requête de symbole et kwarg</text></g>
+</svg></figure>
 <hr />
 <h2 id="2-mode-1-hub-ir-canonique-et-tissage-vers-7-cibles-modecanonical">2. Mode 1 — Hub IR canonique et tissage vers 7 cibles (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-mode-1-hub-ir-canonique-et-tissage-vers-7-cibles-modecanonical" aria-label="Link to section">#</a></h2>
 <h3 id="composants-rust-cœur-cratessynop-translatesrc">Composants Rust cœur (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#composants-rust-cœur-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>

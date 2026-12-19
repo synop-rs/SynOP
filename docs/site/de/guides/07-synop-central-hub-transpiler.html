@@ -76,18 +76,94 @@
 <h2 id="1-hub-and-spoke-dual-mode-architektur">1. Hub-and-Spoke-Dual-Mode-Architektur<a class="anchor" href="#1-hub-and-spoke-dual-mode-architektur" aria-label="Link to section">#</a></h2>
 <p>Praxisnaher ML-Code zerfällt in zwei Kategorien: <strong>statische Architekturmodelle</strong> (konfigurationsgesteuerte LLMs/ViTs, Residual-MLPs, Standardblöcke) und <strong>Modelle mit dynamischer Host-Logik</strong> (<code>if use_cache:</code>, <code>for layer in self.layers:</code>, KV-Cache-Slicing, MoE-Routing, Multi-Tupel-Rückgaben).</p>
 <p>SynOP deckt <strong>beide</strong> über eine einzige einheitliche API ab (<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>):</p>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    SRC[&quot;Quell-Eingabe&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;oder HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;Dynamischer Kontrollfluss?&quot;}
-
-    DET --&gt;|&quot;Nein (Statisches Modell / HF-Konfig)&quot;| CAN[&quot;Kanonischer Modus&lt;br/&gt;AST Ingest / HF Ingest -&gt; SynopCanonicalModel IR&quot;]
-    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;in-place -&gt; SSA&lt;br/&gt;stateful RNG -&gt; PhiloxRng&lt;br/&gt;MaskSafe- &amp;amp; Hyperparam-Audit&quot;]
-    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;PhiloxRng-Gewichte + f64-Golden-Oracle&lt;br/&gt;NormChecker + GradientChecker&quot;]
-    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;QKV Split/Fuse, RoPE Permute&quot;]
-    ORA &amp; WT --&gt; EMI[&quot;7-Ziel-CodeEmitter&lt;br/&gt;(Eine kanonische Quelle -&gt; Alle 7 Ziele)&quot;]
-
-    DET --&gt;|&quot;Ja (if / for / while / KV-Cache / ModuleList)&quot;| SRW[&quot;Chirurgischer AST SourceRewriter&lt;br/&gt;Erhält Host-Kontrollfluss &amp;amp; Logik&quot;]
-    SRW &lt;--&gt;|&quot;Jede Symbol- &amp;amp; Kwarg-Abfrage&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
-    SRW --&gt; DIFF[&quot;Umgeschriebener Zielcode + Unified Diff&lt;br/&gt;+ Weight-Remap-Skript + JAX-JIT-Warnungen&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 926.6 778.0" width="927" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 463.3 97.5 C 463.3 123.4, 463.3 125.6, 463.3 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 463.3 210.5 C 463.3 248.9, 313.2 252.1, 313.2 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 313.2 345.5 C 313.2 383.9, 141.6 387.1, 141.6 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 141.6 517.5 C 141.6 543.4, 331.7 545.6, 331.7 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 141.6 517.5 C 141.6 543.4, 631.9 545.6, 631.9 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 331.7 645.0 C 331.7 670.9, 463.3 673.1, 463.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 631.9 645.0 C 631.9 670.9, 463.3 673.1, 463.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 463.3 210.5 C 463.3 248.9, 642.3 252.1, 642.3 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 642.3 345.5 C 642.3 388.3, 415.9 391.9, 415.9 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
+  <path d="M 642.3 345.5 C 642.3 392.8, 737.6 396.7, 737.6 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="298.3" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="299.3" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="463.3" y="46.2" text-anchor="middle" class="dg-title">Quell-Eingabe</text>
+    <text x="463.3" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
+    <text x="463.3" y="83.2" text-anchor="middle" class="dg-sub">oder HuggingFace config.json</text>
+  </g>
+  <g class="dg-node dg-node-decision">
+    <polygon points="362.1,151.5 564.5,151.5 576.5,163.5 576.5,198.5 564.5,210.5 362.1,210.5 350.1,198.5 350.1,163.5" class="dg-box-decision" />
+    <text x="463.3" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
+    <text x="463.3" y="194.2" text-anchor="middle" class="dg-sub">Dynamischer Kontrollfluss?</text>
+  </g>
+  <g class="dg-node">
+    <rect x="148.2" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="149.2" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="313.2" y="312.8" text-anchor="middle" class="dg-title">Kanonischer Modus</text>
+    <text x="313.2" y="331.2" text-anchor="middle" class="dg-sub">AST Ingest / HF Ingest -&gt; SynopCanonicalModel IR</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="425.5" width="235.2" height="92.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="426.5" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="141.6" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
+    <text x="141.6" y="466.2" text-anchor="middle" class="dg-sub">in-place -&gt; SSA</text>
+    <text x="141.6" y="484.8" text-anchor="middle" class="dg-sub">stateful RNG -&gt; PhiloxRng</text>
+    <text x="141.6" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe- &amp; Hyperparam-Audit</text>
+  </g>
+  <g class="dg-node">
+    <rect x="177.1" y="571.5" width="309.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="178.1" y="572.5" width="307.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="331.7" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
+    <text x="331.7" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng-Gewichte + f64-Golden-Oracle</text>
+    <text x="331.7" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
+  </g>
+  <g class="dg-node">
+    <rect x="514.3" y="571.5" width="235.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="515.3" y="572.5" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="631.9" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
+    <text x="631.9" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
+    <text x="631.9" y="630.8" text-anchor="middle" class="dg-sub">QKV Split/Fuse, RoPE Permute</text>
+  </g>
+  <g class="dg-node">
+    <rect x="301.3" y="699.0" width="324.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="302.3" y="700.0" width="322.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="463.3" y="721.2" text-anchor="middle" class="dg-title">7-Ziel-CodeEmitter</text>
+    <text x="463.3" y="739.8" text-anchor="middle" class="dg-sub">(Eine kanonische Quelle -&gt; Alle 7 Ziele)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="506.2" y="290.5" width="272.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="507.2" y="291.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="642.3" y="312.8" text-anchor="middle" class="dg-title">Chirurgischer AST SourceRewriter</text>
+    <text x="642.3" y="331.2" text-anchor="middle" class="dg-sub">Erhält Host-Kontrollfluss &amp; Logik</text>
+  </g>
+  <g class="dg-node">
+    <rect x="287.2" y="434.8" width="257.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="288.2" y="435.8" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="415.9" y="457.0" text-anchor="middle" class="dg-title">Rust Hub RewriteRegistry (SSOT)</text>
+    <text x="415.9" y="475.5" text-anchor="middle" class="dg-sub">58 CanonicalOpKeys</text>
+    <text x="415.9" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
+  </g>
+  <g class="dg-node">
+    <rect x="572.6" y="444.0" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="573.6" y="445.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="737.6" y="466.2" text-anchor="middle" class="dg-title">Umgeschriebener Zielcode + Unified Diff</text>
+    <text x="737.6" y="484.8" text-anchor="middle" class="dg-sub">+ Weight-Remap-Skript + JAX-JIT-Warnungen</text>
+  </g>
+  <g class="dg-edge-label"><rect x="264.1" y="240.5" width="248.4" height="20.0" rx="9" /><text x="388.2" y="254.3" text-anchor="middle">Nein (Statisches Modell / HF-Konfig)</text></g>
+  <g class="dg-edge-label"><rect x="399.8" y="240.5" width="306.0" height="20.0" rx="9" /><text x="552.8" y="254.3" text-anchor="middle">Ja (if / for / while / KV-Cache / ModuleList)</text></g>
+  <g class="dg-edge-label"><rect x="430.5" y="380.1" width="197.2" height="20.0" rx="9" /><text x="529.1" y="393.9" text-anchor="middle">Jede Symbol- &amp; Kwarg-Abfrage</text></g>
+</svg></figure>
 <hr />
 <h2 id="2-modus-1-kanonischer-ir-hub-7-ziel-weaving-modecanonical">2. Modus 1 — Kanonischer IR-Hub &amp; 7-Ziel-Weaving (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-modus-1-kanonischer-ir-hub-7-ziel-weaving-modecanonical" aria-label="Link to section">#</a></h2>
 <h3 id="zentrale-rust-komponenten-cratessynop-translatesrc">Zentrale Rust-Komponenten (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#zentrale-rust-komponenten-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
@@ -144,21 +220,6 @@ synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&q
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

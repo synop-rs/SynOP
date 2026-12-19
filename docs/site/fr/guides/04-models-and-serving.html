@@ -81,14 +81,72 @@
 <h2 id="2-couche-5-moteur-de-service-en-production-synop-serve">2. Couche 5 — Moteur de service en production (<code>synop-serve</code>)<a class="anchor" href="#2-couche-5-moteur-de-service-en-production-synop-serve" aria-label="Link to section">#</a></h2>
 <p><code>synop-serve</code> offre un moteur d&#x27;inférence embarquable en Rust pur, conçu pour un service à faible latence et haut débit sans dépendances C++ externes.</p>
 <h3 id="sous-systèmes-de-service-cœur">Sous-systèmes de service cœur<a class="anchor" href="#sous-systèmes-de-service-cœur" aria-label="Link to section">#</a></h3>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    REQ[&quot;Requêtes entrantes&lt;br/&gt;(Texte / Image / Vidéo / Audio)&quot;] --&gt; SCH[&quot;Ordonnanceur&lt;br/&gt;Continuous Batching&quot;]
-    SCH --&gt; RAD[&quot;Prefix Radix Cache&lt;br/&gt;(KV de prompt partagé)&quot;]
-    SCH --&gt; PKV[&quot;Allocateur de blocs Paged KV&lt;br/&gt;(Zéro fragmentation)&quot;]
-    SCH --&gt; LORA[&quot;Routeur Multi-LoRA&lt;br/&gt;(Adaptateurs par requête)&quot;]
-    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;Moteur d&#x27;exécution&lt;br/&gt;(Prefill / Decode / Désagrégé)&quot;]
-    EXEC --&gt; SPEC[&quot;Vérificateur spéculatif&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
-    SPEC --&gt; OUT[&quot;Sortie en streaming + Télémétrie&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 743.0 645.0" width="743" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 371.5 79.0 C 371.5 104.9, 371.5 107.1, 371.5 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 188.0 C 371.5 213.9, 119.4 216.1, 119.4 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 188.0 C 371.5 213.9, 360.4 216.1, 360.4 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 188.0 C 371.5 213.9, 612.5 216.1, 612.5 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 119.4 297.0 C 119.4 322.9, 371.5 325.1, 371.5 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 360.4 297.0 C 360.4 322.9, 371.5 325.1, 371.5 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 612.5 297.0 C 612.5 322.9, 371.5 325.1, 371.5 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 406.0 C 371.5 431.9, 371.5 434.1, 371.5 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 371.5 515.0 C 371.5 540.9, 371.5 543.1, 371.5 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="242.8" y="24.0" width="257.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="243.8" y="25.0" width="255.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="371.5" y="46.2" text-anchor="middle" class="dg-title">Requêtes entrantes</text>
+    <text x="371.5" y="64.8" text-anchor="middle" class="dg-sub">(Texte / Image / Vidéo / Audio)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="287.2" y="133.0" width="168.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="288.2" y="134.0" width="166.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="371.5" y="155.2" text-anchor="middle" class="dg-title">Ordonnanceur</text>
+    <text x="371.5" y="173.8" text-anchor="middle" class="dg-sub">Continuous Batching</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="242.0" width="190.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="243.0" width="188.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="119.4" y="264.2" text-anchor="middle" class="dg-title">Prefix Radix Cache</text>
+    <text x="119.4" y="282.8" text-anchor="middle" class="dg-sub">(KV de prompt partagé)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="242.8" y="242.0" width="235.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="243.8" y="243.0" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="360.4" y="264.2" text-anchor="middle" class="dg-title">Allocateur de blocs Paged KV</text>
+    <text x="360.4" y="282.8" text-anchor="middle" class="dg-sub">(Zéro fragmentation)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="506.0" y="242.0" width="213.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="507.0" y="243.0" width="211.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="612.5" y="264.2" text-anchor="middle" class="dg-title">Routeur Multi-LoRA</text>
+    <text x="612.5" y="282.8" text-anchor="middle" class="dg-sub">(Adaptateurs par requête)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="246.5" y="351.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="247.5" y="352.0" width="248.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="371.5" y="373.2" text-anchor="middle" class="dg-title">Moteur d&#x27;exécution</text>
+    <text x="371.5" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / Désagrégé)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="272.4" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="273.4" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="371.5" y="482.2" text-anchor="middle" class="dg-title">Vérificateur spéculatif</text>
+    <text x="371.5" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="239.1" y="569.0" width="264.8" height="52.0" rx="9" class="dg-box" />
+    <rect x="240.1" y="570.0" width="262.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="371.5" y="599.0" text-anchor="middle" class="dg-title">Sortie en streaming + Télémétrie</text>
+  </g>
+</svg></figure>
 <ul><li><strong>Ordonnanceur Continuous Batching</strong> : ordonnancement par itération au niveau du token avec préemption, prefill segmenté (chunked prefill), files de priorité et suivi des SLA de latence.</li><li><strong>Paged KV Cache</strong> : blocs KV physiques de taille fixe mappés via des tables de blocs par séquence (<code>paged_attention_splitk</code> et <code>absorbed_mla_paged_attention</code>), éliminant la fragmentation mémoire externe.</li><li><strong>Prefix Radix Cache</strong> : partage automatique des préfixes entre prompts système, modèles few-shot et déploiements tree-of-thought (zéro calcul de prefill redondant).</li><li><strong>Échange à chaud Multi-LoRA</strong> : sert simultanément plusieurs adaptateurs LoRA affinés au sein d&#x27;un même lot continu.</li><li><strong>Ébauche spéculative et par diffusion par blocs</strong> :</li><li><code>DSparkConfidenceDrafter</code> (ébauche spéculative conditionnée par la confiance)</li><li><code>DFlashBlockDiffusionDrafter</code> (ébauche parallèle par diffusion par blocs)</li><li><code>MtpModuleChain</code> (têtes de prédiction multi-tokens) avec échantillonnage par rejet exact afin que les distributions de sortie demeurent mathématiquement identiques au modèle cible.</li></ul>
 <h3 id="6-paradigmes-de-service">6 paradigmes de service<a class="anchor" href="#6-paradigmes-de-service" aria-label="Link to section">#</a></h3>
 <ol><li><strong>Streaming autorégressif de tokens</strong> (LLM et VLM avec Paged KV + décodage spéculatif)</li><li><strong>Débruitage itératif / échantillonnage de flux</strong> (Image/Video DiT, Flux, Rectified Flow, générateurs en quelques étapes DMD2/sCM)</li><li><strong>Encodeur-décodeur / streaming audio</strong> (Whisper, Conformer-RNNT, Audio-LM multi-codebook)</li><li><strong>Lots d&#x27;embeddings et de reclassement (reranking)</strong> (encodeurs bidirectionnels à haut débit)</li><li><strong>Prefill / Decode désagrégés</strong> (pools de prefill et de décodage séparés connectés par transfert KV)</li><li><strong>Service embarqué / Edge en binaire unique</strong> (service quantifié GGUF <code>Q4_0</code>/<code>Q4_K</code> sur CPU, Metal UMA, Android JNI, iOS, Unity et Unreal Engine 5)</li></ol>
@@ -112,21 +170,6 @@ print(cfg)</code></pre></div>
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

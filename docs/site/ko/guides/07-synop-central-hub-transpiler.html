@@ -76,18 +76,94 @@
 <h2 id="1-허브-앤-스포크hub-and-spoke-이중-모드-아키텍처">1. 허브 앤 스포크(Hub-and-Spoke) 이중 모드 아키텍처<a class="anchor" href="#1-허브-앤-스포크hub-and-spoke-이중-모드-아키텍처" aria-label="Link to section">#</a></h2>
 <p>실제 ML 코드는 두 범주로 나뉩니다. <strong>정적 아키텍처 모델</strong>(설정 기반 LLM/ViT, 잔차 MLP, 표준 블록)과 <strong>동적 호스트 로직 모델</strong>(<code>if use_cache:</code>, <code>for layer in self.layers:</code>, KV-캐시 슬라이싱, MoE 라우팅, 다중 튜플 반환)입니다.</p>
 <p>SynOP은 단일 통합 API(<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>)를 통해 <strong>두 범주를 모두</strong> 처리합니다:</p>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    SRC[&quot;소스 입력&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;또는 HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;동적 제어 흐름 존재?&quot;}
-
-    DET --&gt;|&quot;아니오 (정적 모델 / HF Config)&quot;| CAN[&quot;Canonical 모드&lt;br/&gt;AST 수집 / HF 수집 -&gt; SynopCanonicalModel IR&quot;]
-    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;in-place -&gt; SSA&lt;br/&gt;상태 기반 RNG -&gt; PhiloxRng&lt;br/&gt;MaskSafe &amp;amp; 하이퍼파라미터 감사&quot;]
-    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;PhiloxRng 가중치 + f64 골든 오라클&lt;br/&gt;NormChecker + GradientChecker&quot;]
-    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;QKV 분할/융합, RoPE 순열&quot;]
-    ORA &amp; WT --&gt; EMI[&quot;7-타깃 CodeEmitter&lt;br/&gt;(단일 캐노니컬 소스 -&gt; 전체 7개 타깃)&quot;]
-
-    DET --&gt;|&quot;예 (if / for / while / KV-Cache / ModuleList)&quot;| SRW[&quot;정밀 AST SourceRewriter&lt;br/&gt;호스트 제어 흐름 및 로직 보존&quot;]
-    SRW &lt;--&gt;|&quot;모든 심볼 및 인자 질의&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58개 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
-    SRW --&gt; DIFF[&quot;변환된 타깃 소스 + Unified Diff&lt;br/&gt;+ 가중치 리맵 스크립트 + JAX JIT 경고&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 880.6 778.0" width="881" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 440.3 97.5 C 440.3 123.4, 440.3 125.6, 440.3 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 440.3 210.5 C 440.3 248.9, 314.8 252.1, 314.8 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 314.8 345.5 C 314.8 383.9, 141.7 387.1, 141.7 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 141.7 517.5 C 141.7 543.4, 327.2 545.6, 327.2 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 141.7 517.5 C 141.7 543.4, 587.6 545.6, 587.6 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 327.2 645.0 C 327.2 670.9, 440.3 673.1, 440.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 587.6 645.0 C 587.6 670.9, 440.3 673.1, 440.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 440.3 210.5 C 440.3 248.9, 619.3 252.1, 619.3 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 619.3 345.5 C 619.3 388.3, 416.0 391.9, 416.0 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
+  <path d="M 619.3 345.5 C 619.3 392.8, 714.7 396.7, 714.7 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="275.3" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="276.3" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="440.3" y="46.2" text-anchor="middle" class="dg-title">소스 입력</text>
+    <text x="440.3" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
+    <text x="440.3" y="83.2" text-anchor="middle" class="dg-sub">또는 HuggingFace config.json</text>
+  </g>
+  <g class="dg-node dg-node-decision">
+    <polygon points="367.8,151.5 512.8,151.5 524.8,163.5 524.8,198.5 512.8,210.5 367.8,210.5 355.8,198.5 355.8,163.5" class="dg-box-decision" />
+    <text x="440.3" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
+    <text x="440.3" y="194.2" text-anchor="middle" class="dg-sub">동적 제어 흐름 존재?</text>
+  </g>
+  <g class="dg-node">
+    <rect x="149.8" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="150.8" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="314.8" y="312.8" text-anchor="middle" class="dg-title">Canonical 모드</text>
+    <text x="314.8" y="331.2" text-anchor="middle" class="dg-sub">AST 수집 / HF 수집 -&gt; SynopCanonicalModel IR</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="425.5" width="235.3" height="92.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="426.5" width="233.3" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="141.7" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
+    <text x="141.7" y="466.2" text-anchor="middle" class="dg-sub">in-place -&gt; SSA</text>
+    <text x="141.7" y="484.8" text-anchor="middle" class="dg-sub">상태 기반 RNG -&gt; PhiloxRng</text>
+    <text x="141.7" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe &amp; 하이퍼파라미터 감사</text>
+  </g>
+  <g class="dg-node">
+    <rect x="193.9" y="571.5" width="266.6" height="73.5" rx="9" class="dg-box" />
+    <rect x="194.9" y="572.5" width="264.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="327.2" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
+    <text x="327.2" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng 가중치 + f64 골든 오라클</text>
+    <text x="327.2" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
+  </g>
+  <g class="dg-node">
+    <rect x="488.5" y="571.5" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="489.5" y="572.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="587.6" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
+    <text x="587.6" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
+    <text x="587.6" y="630.8" text-anchor="middle" class="dg-sub">QKV 분할/융합, RoPE 순열</text>
+  </g>
+  <g class="dg-node">
+    <rect x="300.0" y="699.0" width="280.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="301.0" y="700.0" width="278.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="440.3" y="721.2" text-anchor="middle" class="dg-title">7-타깃 CodeEmitter</text>
+    <text x="440.3" y="739.8" text-anchor="middle" class="dg-sub">(단일 캐노니컬 소스 -&gt; 전체 7개 타깃)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="507.8" y="290.5" width="223.1" height="55.0" rx="9" class="dg-box" />
+    <rect x="508.8" y="291.5" width="221.1" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="619.3" y="312.8" text-anchor="middle" class="dg-title">정밀 AST SourceRewriter</text>
+    <text x="619.3" y="331.2" text-anchor="middle" class="dg-sub">호스트 제어 흐름 및 로직 보존</text>
+  </g>
+  <g class="dg-node">
+    <rect x="287.3" y="434.8" width="257.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="288.3" y="435.8" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="416.0" y="457.0" text-anchor="middle" class="dg-title">Rust Hub RewriteRegistry (SSOT)</text>
+    <text x="416.0" y="475.5" text-anchor="middle" class="dg-sub">58개 CanonicalOpKeys</text>
+    <text x="416.0" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
+  </g>
+  <g class="dg-node">
+    <rect x="572.7" y="444.0" width="283.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="573.7" y="445.0" width="281.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="714.7" y="466.2" text-anchor="middle" class="dg-title">변환된 타깃 소스 + Unified Diff</text>
+    <text x="714.7" y="484.8" text-anchor="middle" class="dg-sub">+ 가중치 리맵 스크립트 + JAX JIT 경고</text>
+  </g>
+  <g class="dg-edge-label"><rect x="277.5" y="240.5" width="200.1" height="20.0" rx="9" /><text x="377.6" y="254.3" text-anchor="middle">아니오 (정적 모델 / HF Config)</text></g>
+  <g class="dg-edge-label"><rect x="377.5" y="240.5" width="304.6" height="20.0" rx="9" /><text x="529.8" y="254.3" text-anchor="middle">예 (if / for / while / KV-Cache / ModuleList)</text></g>
+  <g class="dg-edge-label"><rect x="444.6" y="380.1" width="146.1" height="20.0" rx="9" /><text x="517.7" y="393.9" text-anchor="middle">모든 심볼 및 인자 질의</text></g>
+</svg></figure>
 <hr />
 <h2 id="2-모드-1-캐노니컬-ir-허브-및-7-타깃-위빙-modecanonical">2. 모드 1 — 캐노니컬 IR 허브 및 7-타깃 위빙 (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-모드-1-캐노니컬-ir-허브-및-7-타깃-위빙-modecanonical" aria-label="Link to section">#</a></h2>
 <h3 id="핵심-rust-컴포넌트-cratessynop-translatesrc">핵심 Rust 컴포넌트 (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#핵심-rust-컴포넌트-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
@@ -144,21 +220,6 @@ synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&q
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

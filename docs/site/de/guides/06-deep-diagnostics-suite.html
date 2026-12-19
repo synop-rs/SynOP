@@ -73,16 +73,81 @@
 <p>Die <strong>SynOP Deep Diagnostics Suite</strong> (<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>0 externe Crates</strong>) bietet Entwicklern mathematisch fundierte Echtzeit-Introspektion in <strong>allen 6 Sprachen</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23 / KMP).</p>
 <hr />
 <h2 id="1-architekturübersicht">1. Architekturübersicht<a class="anchor" href="#1-architekturübersicht" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    M[&quot;Modell / Custom Op / Trainingsschritt&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;Exakte Jacobi-SVD &amp;amp; Matrix-Free&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
-    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;Forward 1st / Central 2nd /&lt;br/&gt;Richardson 4th / O(1) Adjoint /&lt;br/&gt;Hesse-Symmetrie / Determinismus&quot;]
-    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spektral/StableRank&lt;br/&gt;FP8- &amp;amp; BF16-Headroom&lt;br/&gt;Update-to-Weight &amp;amp; Welford-Spikes&quot;]
-
-    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
-    DS --&gt; JSON[&quot;RFC 8259 JSON&quot;]
-    DS --&gt; MD[&quot;Markdown-Bericht&quot;]
-    DS --&gt; HTML[&quot;Eigenständiges interaktives SVG-HTML&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
-    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(Framework-Trainer-Hook)&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 914.4 461.0" width="914" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 457.2 76.0 C 457.2 106.4, 160.7 108.9, 160.7 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 457.2 76.0 C 457.2 101.9, 446.1 104.1, 446.1 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 457.2 76.0 C 457.2 101.9, 742.6 104.1, 742.6 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 160.7 212.8 C 160.7 243.1, 457.2 245.6, 457.2 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 446.1 222.0 C 446.1 247.9, 457.2 250.1, 457.2 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 742.6 222.0 C 742.6 247.9, 457.2 250.1, 457.2 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 457.2 328.0 C 457.2 354.6, 92.0 356.9, 92.0 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 457.2 328.0 C 457.2 354.6, 261.2 356.9, 261.2 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 457.2 328.0 C 457.2 353.9, 509.6 356.1, 509.6 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 457.2 328.0 C 457.2 353.9, 787.6 356.1, 787.6 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="306.3" y="24.0" width="301.8" height="52.0" rx="9" class="dg-box" />
+    <rect x="307.3" y="25.0" width="299.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="457.2" y="54.0" text-anchor="middle" class="dg-title">Modell / Custom Op / Trainingsschritt</text>
+  </g>
+  <g class="dg-node">
+    <rect x="32.0" y="139.2" width="257.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="33.0" y="140.2" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="160.7" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
+    <text x="160.7" y="180.0" text-anchor="middle" class="dg-sub">Exakte Jacobi-SVD &amp; Matrix-Free</text>
+    <text x="160.7" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz</text>
+  </g>
+  <g class="dg-node">
+    <rect x="317.4" y="130.0" width="257.4" height="92.0" rx="9" class="dg-box" />
+    <rect x="318.4" y="131.0" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="446.1" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
+    <text x="446.1" y="170.8" text-anchor="middle" class="dg-sub">Forward 1st / Central 2nd /</text>
+    <text x="446.1" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4th / O(1) Adjoint /</text>
+    <text x="446.1" y="207.8" text-anchor="middle" class="dg-sub">Hesse-Symmetrie / Determinismus</text>
+  </g>
+  <g class="dg-node">
+    <rect x="602.8" y="130.0" width="279.6" height="92.0" rx="9" class="dg-box" />
+    <rect x="603.8" y="131.0" width="277.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="742.6" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
+    <text x="742.6" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/Spektral/StableRank</text>
+    <text x="742.6" y="189.2" text-anchor="middle" class="dg-sub">FP8- &amp; BF16-Headroom</text>
+    <text x="742.6" y="207.8" text-anchor="middle" class="dg-sub">Update-to-Weight &amp; Welford-Spikes</text>
+  </g>
+  <g class="dg-node">
+    <rect x="384.0" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="385.0" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="457.2" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="92.0" y="413.5" text-anchor="middle" class="dg-title">RFC 8259 JSON</text>
+  </g>
+  <g class="dg-node">
+    <rect x="188.0" y="383.5" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="189.0" y="384.5" width="144.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="261.2" y="413.5" text-anchor="middle" class="dg-title">Markdown-Bericht</text>
+  </g>
+  <g class="dg-node">
+    <rect x="362.4" y="382.0" width="294.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="363.4" y="383.0" width="292.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="509.6" y="404.2" text-anchor="middle" class="dg-title">Eigenständiges interaktives SVG-HTML</text>
+    <text x="509.6" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
+  </g>
+  <g class="dg-node">
+    <rect x="684.8" y="382.0" width="205.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="685.8" y="383.0" width="203.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="787.6" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
+    <text x="787.6" y="422.8" text-anchor="middle" class="dg-sub">(Framework-Trainer-Hook)</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-jacobianlens-spektral--dynamische-isometrieanalyse">2. <code>JacobianLens</code> — Spektral- &amp; Dynamische Isometrieanalyse<a class="anchor" href="#2-jacobianlens-spektral--dynamische-isometrieanalyse" aria-label="Link to section">#</a></h2>
 <p>Analysiert die lokale lineare Sensitivität <span class="math">J = \frac{\partial f(x)}{\partial x}</span>, um verschwindende oder explodierende Signalausbreitung sowie schlechte Konditionierung frühzeitig aufzudecken:</p>
@@ -144,21 +209,6 @@ html_dashboard = suite.to_html()</code></pre></div><nav class="pager"><a href="0
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

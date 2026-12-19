@@ -81,14 +81,72 @@
 <h2 id="2-layer-5-프로덕션-서빙-엔진-synop-serve">2. Layer 5 — 프로덕션 서빙 엔진 (<code>synop-serve</code>)<a class="anchor" href="#2-layer-5-프로덕션-서빙-엔진-synop-serve" aria-label="Link to section">#</a></h2>
 <p><code>synop-serve</code>는 외부 C++ 의존성 없이 저지연·고처리량 서빙을 구현하도록 설계된 임베딩 가능한 순수 Rust 추론 런타임입니다.</p>
 <h3 id="핵심-서빙-서브시스템">핵심 서빙 서브시스템<a class="anchor" href="#핵심-서빙-서브시스템" aria-label="Link to section">#</a></h3>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    REQ[&quot;수신 요청&lt;br/&gt;(텍스트 / 이미지 / 비디오 / 오디오)&quot;] --&gt; SCH[&quot;Continuous Batching&lt;br/&gt;스케줄러&quot;]
-    SCH --&gt; RAD[&quot;Prefix Radix Cache&lt;br/&gt;(공유 프롬프트 KV)&quot;]
-    SCH --&gt; PKV[&quot;Paged KV 블록 할당기&lt;br/&gt;(단편화 제로)&quot;]
-    SCH --&gt; LORA[&quot;Multi-LoRA 라우터&lt;br/&gt;(요청별 어댑터)&quot;]
-    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;실행 엔진&lt;br/&gt;(Prefill / Decode / 분리 실행)&quot;]
-    EXEC --&gt; SPEC[&quot;추측 검증기&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
-    SPEC --&gt; OUT[&quot;스트리밍 출력 + 텔레메트리&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 582.0 645.0" width="582" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 291.0 79.0 C 291.0 104.9, 291.0 107.1, 291.0 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 188.0 C 291.0 213.9, 104.6 216.1, 104.6 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 188.0 C 291.0 213.9, 297.1 216.1, 297.1 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 188.0 C 291.0 213.9, 483.5 216.1, 483.5 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 104.6 297.0 C 104.6 322.9, 291.0 325.1, 291.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 297.1 297.0 C 297.1 322.9, 291.0 325.1, 291.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 483.5 297.0 C 483.5 322.9, 291.0 325.1, 291.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 406.0 C 291.0 431.9, 291.0 434.1, 291.0 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 515.0 C 291.0 540.9, 291.0 543.1, 291.0 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="157.3" y="24.0" width="267.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="158.3" y="25.0" width="265.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="291.0" y="46.2" text-anchor="middle" class="dg-title">수신 요청</text>
+    <text x="291.0" y="64.8" text-anchor="middle" class="dg-sub">(텍스트 / 이미지 / 비디오 / 오디오)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="206.7" y="133.0" width="168.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="207.7" y="134.0" width="166.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.0" y="155.2" text-anchor="middle" class="dg-title">Continuous Batching</text>
+    <text x="291.0" y="173.8" text-anchor="middle" class="dg-sub">스케줄러</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="242.0" width="161.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="243.0" width="159.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="104.6" y="264.2" text-anchor="middle" class="dg-title">Prefix Radix Cache</text>
+    <text x="104.6" y="282.8" text-anchor="middle" class="dg-sub">(공유 프롬프트 KV)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="213.2" y="242.0" width="167.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="214.2" y="243.0" width="165.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="297.1" y="264.2" text-anchor="middle" class="dg-title">Paged KV 블록 할당기</text>
+    <text x="297.1" y="282.8" text-anchor="middle" class="dg-sub">(단편화 제로)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="409.1" y="242.0" width="148.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="410.1" y="243.0" width="146.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="483.5" y="264.2" text-anchor="middle" class="dg-title">Multi-LoRA 라우터</text>
+    <text x="483.5" y="282.8" text-anchor="middle" class="dg-sub">(요청별 어댑터)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="169.2" y="351.0" width="243.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="170.2" y="352.0" width="241.5" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.0" y="373.2" text-anchor="middle" class="dg-title">실행 엔진</text>
+    <text x="291.0" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / 분리 실행)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="191.9" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="192.9" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.0" y="482.2" text-anchor="middle" class="dg-title">추측 검증기</text>
+    <text x="291.0" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="189.7" y="569.0" width="202.5" height="52.0" rx="9" class="dg-box" />
+    <rect x="190.7" y="570.0" width="200.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="291.0" y="599.0" text-anchor="middle" class="dg-title">스트리밍 출력 + 텔레메트리</text>
+  </g>
+</svg></figure>
 <ul><li><strong>Continuous Batching 스케줄러</strong>: 선점(preemption), 청크 프리필(chunked prefill), 우선순위 큐 및 지연 시간 SLA 추적을 지원하는 토큰 단위 이터레이션 스케줄링을 수행합니다.</li><li><strong>Paged KV 캐시</strong>: 시퀀스별 블록 테이블을 통해 고정 크기 물리 KV 블록을 매핑하여(<code>paged_attention_splitk</code> 및 <code>absorbed_mla_paged_attention</code>), 외부 메모리 단편화를 제거합니다.</li><li><strong>Prefix Radix 캐시</strong>: 시스템 프롬프트, 퓨샷(few-shot) 템플릿, 트리 오브 소트(Tree-of-Thought) 롤아웃 간의 접두사를 자동으로 공유하여 중복 프리필 연산을 제거합니다.</li><li><strong>Multi-LoRA 핫 스와핑</strong>: 단일 연속 배치 내에서 여러 파인튜닝된 LoRA 어댑터를 동시에 서빙합니다.</li><li><strong>추측 및 블록 디퓨전 드래프팅</strong>:</li><li><code>DSparkConfidenceDrafter</code> (신뢰도 게이팅 기반 추측 드래프팅)</li><li><code>DFlashBlockDiffusionDrafter</code> (병렬 블록 디퓨전 드래프팅)</li><li><code>MtpModuleChain</code> (다중 토큰 예측 헤드) 정확한 기각 샘플링(rejection sampling)을 적용하여 출력 분포가 타깃 모델과 수학적으로 완전히 동일하게 유지됩니다.</li></ul>
 <h3 id="6가지-서빙-패러다임">6가지 서빙 패러다임<a class="anchor" href="#6가지-서빙-패러다임" aria-label="Link to section">#</a></h3>
 <ol><li><strong>자기회귀 토큰 스트리밍</strong> (Paged KV + 추측 디코딩을 적용한 LLM 및 VLM)</li><li><strong>반복 디노이징 / 플로 샘플링</strong> (이미지/비디오 DiT, Flux, Rectified Flow, DMD2/sCM 소수 스텝 생성기)</li><li><strong>인코더-디코더 / 오디오 스트리밍</strong> (Whisper, Conformer-RNNT, Multi-Codebook Audio-LM)</li><li><strong>임베딩 및 리랭킹 배치</strong> (고처리량 양방향 인코더)</li><li><strong>분리형 프리필 / 디코드(Disaggregated Prefill / Decode)</strong> (KV 전송으로 연결된 독립 프리필 및 디코드 풀)</li><li><strong>엣지 / 임베디드 단일 바이너리 서빙</strong> (CPU, Metal UMA, Android JNI, iOS, Unity, Unreal Engine 5 환경에서의 GGUF <code>Q4_0</code>/<code>Q4_K</code> 양자화 서빙)</li></ol>
@@ -112,21 +170,6 @@ print(cfg)</code></pre></div>
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

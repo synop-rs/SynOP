@@ -296,9 +296,90 @@ tbody tr:hover { background: var(--accent-soft); }
   border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
-.mermaid-wrap {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1.1rem; margin: 1.15rem 0; overflow-x: auto;
+.diagram-card {
+  background: var(--bg-surface);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.15rem 1rem;
+  margin: 1.25rem 0 1.6rem;
+  overflow-x: auto;
+  text-align: center;
+}
+.synop-diagram {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+.dg-box {
+  fill: var(--bg-card);
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+}
+.dg-box-decision {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.dg-bar-copper { fill: var(--accent); }
+.dg-bar-teal { fill: var(--teal); }
+.dg-edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.65;
+}
+.dg-arrow-head { fill: var(--accent); }
+.dg-edge-label rect {
+  fill: var(--bg-surface);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.dg-edge-label text {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dg-title {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.2px;
+  font-weight: 700;
+}
+.dg-sub {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.6px;
+  font-weight: 500;
+}
+.arch-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 1.1rem;
+  margin: 1.2rem 0 2rem;
+}
+.arch-fig {
+  margin: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.arch-fig img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+  padding: 0.65rem;
+}
+.arch-fig figcaption {
+  padding: 0.7rem 0.95rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
 }
 
 /* Prev / Next */
@@ -381,7 +462,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; 한국어</div>
     <h1>SynOP 개발자 및 AI 문서 포털</h1>
     <p>NULL·NaN·Inf를 컴파일 타임에 원천 차단하는 22개 크레이트 순수 Rust 딥러닝 프레임워크입니다. 1,759개 C99 FFI 심볼, 20개 라이브 RL 트레이너, 7개 방언 중앙 허브 트랜스파일러를 6개 언어와 게임·모바일 엔진에서 동일하게 제공합니다.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:00:42Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:12:14Z</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -507,14 +588,56 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
 <p>SynOP은 <strong>NULL, NaN, Inf 제거를 사후 보완이 아닌 일급(first-class) 타입 시스템 불변량</strong>으로 다룹니다.</p>
 <hr />
 <h2 id="1-5계층-방어-모델">1. 5계층 방어 모델<a class="anchor" href="#1-5계층-방어-모델" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    L1[&quot;1. 크레이트 경계&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;프로덕션 .unwrap() 0건&quot;]
-    L2[&quot;2. 물리적 NULL 배제&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
-    L3[&quot;3. 도메인 스칼라 뉴타입&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
-    L4[&quot;4. 0바이트 타입스테이트&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
-    L5[&quot;5. 추가 패스 없는 래치&lt;br/&gt;4B DeviceNumericStatus&lt;br/&gt;아핀 VerifiedGrads&amp;lt;&#x27;a&amp;gt;&quot;]
-
-    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 320.2 650.0" width="320" height="650" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 160.1 97.5 C 160.1 123.4, 160.1 125.6, 160.1 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 160.1 225.0 C 160.1 250.9, 160.1 253.1, 160.1 279.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 160.1 352.5 C 160.1 378.4, 160.1 380.6, 160.1 406.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 160.1 498.5 C 160.1 524.4, 160.1 526.6, 160.1 552.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="61.0" y="24.0" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="62.0" y="25.0" width="196.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="160.1" y="46.2" text-anchor="middle" class="dg-title">1. 크레이트 경계</text>
+    <text x="160.1" y="64.8" text-anchor="middle" class="dg-sub">#![forbid(unsafe_code)]</text>
+    <text x="160.1" y="83.2" text-anchor="middle" class="dg-sub">프로덕션 .unwrap() 0건</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="151.5" width="272.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="152.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="160.1" y="173.8" text-anchor="middle" class="dg-title">2. 물리적 NULL 배제</text>
+    <text x="160.1" y="192.2" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64)</text>
+    <text x="160.1" y="210.8" text-anchor="middle" class="dg-sub">DeviceBacking::{Empty, Allocated}</text>
+  </g>
+  <g class="dg-node">
+    <rect x="42.5" y="279.0" width="235.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="43.5" y="280.0" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="160.1" y="301.2" text-anchor="middle" class="dg-title">3. 도메인 스칼라 뉴타입</text>
+    <text x="160.1" y="319.8" text-anchor="middle" class="dg-sub">FiniteF32 / PositiveF32</text>
+    <text x="160.1" y="338.2" text-anchor="middle" class="dg-sub">LogProbF32 / UnitIntervalF32</text>
+  </g>
+  <g class="dg-node">
+    <rect x="61.0" y="406.5" width="198.2" height="92.0" rx="9" class="dg-box" />
+    <rect x="62.0" y="407.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="160.1" y="428.8" text-anchor="middle" class="dg-title">4. 0바이트 타입스테이트</text>
+    <text x="160.1" y="447.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Finite&gt;</text>
+    <text x="160.1" y="465.8" text-anchor="middle" class="dg-sub">TypedTensor&lt;MaskSafe&gt;</text>
+    <text x="160.1" y="484.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Unverified&gt;</text>
+  </g>
+  <g class="dg-node">
+    <rect x="64.7" y="552.5" width="190.8" height="73.5" rx="9" class="dg-box" />
+    <rect x="65.7" y="553.5" width="188.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="160.1" y="574.8" text-anchor="middle" class="dg-title">5. 추가 패스 없는 래치</text>
+    <text x="160.1" y="593.2" text-anchor="middle" class="dg-sub">4B DeviceNumericStatus</text>
+    <text x="160.1" y="611.8" text-anchor="middle" class="dg-sub">아핀 VerifiedGrads&lt;&#x27;a&gt;</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책">2. 크레이트 수준 <code>unsafe</code> 격리 및 <code>.unwrap()</code> 제로 정책<a class="anchor" href="#2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책" aria-label="Link to section">#</a></h2>
 <ul><li><strong>순수 Rust 코어 크레이트</strong>(<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-dist</code>, <code>synop-graph</code>, <code>synop-tensor</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-serve</code>, <code>synop-framework</code>, <code>synop-translate</code>)는 크레이트 루트에서 <code>#![forbid(unsafe_code)]</code>를 강제합니다.</li><li><strong><code>unsafe</code> 격리</strong>: <code>unsafe</code>는 OS 및 하드웨어 경계 모듈(<code>synop-hal::pal</code>, 디바이스 드라이버 동적 로더, <code>synop-ffi</code> / <code>synop-node</code>의 FFI ABI 진입점) 내부에만 엄격히 한정되며 명시적인 불변량에 따라 감사됩니다.</li><li><strong>프로덕션 <code>.unwrap()</code> 금지</strong>: 프로덕션 코드는 패닉(panic)을 일으키는 대신 타입이 지정된 오류(<code>ComputeError</code>, <code>HalError</code>, <code>InspectError</code>, <code>TranslateError</code> 등)를 반환합니다.</li><li><strong>NaN 비안전 정렬 금지</strong>: <code>clippy.toml</code>에서 <code>partial_cmp</code> 사용을 금지하고 전순서 비교(<code>f32::total_cmp</code> / <code>f64::total_cmp</code>)를 강제하여, <code>NaN</code>이 정렬, <code>argmax</code>, top-<span class="math">k</span> 라우팅을 조용히 망가뜨리지 않도록 합니다.</li></ul>
@@ -595,14 +718,72 @@ TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
 <h2 id="2-layer-5-프로덕션-서빙-엔진-synop-serve">2. Layer 5 — 프로덕션 서빙 엔진 (<code>synop-serve</code>)<a class="anchor" href="#2-layer-5-프로덕션-서빙-엔진-synop-serve" aria-label="Link to section">#</a></h2>
 <p><code>synop-serve</code>는 외부 C++ 의존성 없이 저지연·고처리량 서빙을 구현하도록 설계된 임베딩 가능한 순수 Rust 추론 런타임입니다.</p>
 <h3 id="핵심-서빙-서브시스템">핵심 서빙 서브시스템<a class="anchor" href="#핵심-서빙-서브시스템" aria-label="Link to section">#</a></h3>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    REQ[&quot;수신 요청&lt;br/&gt;(텍스트 / 이미지 / 비디오 / 오디오)&quot;] --&gt; SCH[&quot;Continuous Batching&lt;br/&gt;스케줄러&quot;]
-    SCH --&gt; RAD[&quot;Prefix Radix Cache&lt;br/&gt;(공유 프롬프트 KV)&quot;]
-    SCH --&gt; PKV[&quot;Paged KV 블록 할당기&lt;br/&gt;(단편화 제로)&quot;]
-    SCH --&gt; LORA[&quot;Multi-LoRA 라우터&lt;br/&gt;(요청별 어댑터)&quot;]
-    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;실행 엔진&lt;br/&gt;(Prefill / Decode / 분리 실행)&quot;]
-    EXEC --&gt; SPEC[&quot;추측 검증기&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
-    SPEC --&gt; OUT[&quot;스트리밍 출력 + 텔레메트리&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 582.0 645.0" width="582" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 291.0 79.0 C 291.0 104.9, 291.0 107.1, 291.0 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 188.0 C 291.0 213.9, 104.6 216.1, 104.6 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 188.0 C 291.0 213.9, 297.1 216.1, 297.1 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 188.0 C 291.0 213.9, 483.5 216.1, 483.5 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 104.6 297.0 C 104.6 322.9, 291.0 325.1, 291.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 297.1 297.0 C 297.1 322.9, 291.0 325.1, 291.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 483.5 297.0 C 483.5 322.9, 291.0 325.1, 291.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 406.0 C 291.0 431.9, 291.0 434.1, 291.0 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 291.0 515.0 C 291.0 540.9, 291.0 543.1, 291.0 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="157.3" y="24.0" width="267.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="158.3" y="25.0" width="265.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="291.0" y="46.2" text-anchor="middle" class="dg-title">수신 요청</text>
+    <text x="291.0" y="64.8" text-anchor="middle" class="dg-sub">(텍스트 / 이미지 / 비디오 / 오디오)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="206.7" y="133.0" width="168.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="207.7" y="134.0" width="166.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.0" y="155.2" text-anchor="middle" class="dg-title">Continuous Batching</text>
+    <text x="291.0" y="173.8" text-anchor="middle" class="dg-sub">스케줄러</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="242.0" width="161.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="243.0" width="159.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="104.6" y="264.2" text-anchor="middle" class="dg-title">Prefix Radix Cache</text>
+    <text x="104.6" y="282.8" text-anchor="middle" class="dg-sub">(공유 프롬프트 KV)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="213.2" y="242.0" width="167.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="214.2" y="243.0" width="165.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="297.1" y="264.2" text-anchor="middle" class="dg-title">Paged KV 블록 할당기</text>
+    <text x="297.1" y="282.8" text-anchor="middle" class="dg-sub">(단편화 제로)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="409.1" y="242.0" width="148.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="410.1" y="243.0" width="146.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="483.5" y="264.2" text-anchor="middle" class="dg-title">Multi-LoRA 라우터</text>
+    <text x="483.5" y="282.8" text-anchor="middle" class="dg-sub">(요청별 어댑터)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="169.2" y="351.0" width="243.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="170.2" y="352.0" width="241.5" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.0" y="373.2" text-anchor="middle" class="dg-title">실행 엔진</text>
+    <text x="291.0" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / 분리 실행)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="191.9" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="192.9" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.0" y="482.2" text-anchor="middle" class="dg-title">추측 검증기</text>
+    <text x="291.0" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="189.7" y="569.0" width="202.5" height="52.0" rx="9" class="dg-box" />
+    <rect x="190.7" y="570.0" width="200.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="291.0" y="599.0" text-anchor="middle" class="dg-title">스트리밍 출력 + 텔레메트리</text>
+  </g>
+</svg></figure>
 <ul><li><strong>Continuous Batching 스케줄러</strong>: 선점(preemption), 청크 프리필(chunked prefill), 우선순위 큐 및 지연 시간 SLA 추적을 지원하는 토큰 단위 이터레이션 스케줄링을 수행합니다.</li><li><strong>Paged KV 캐시</strong>: 시퀀스별 블록 테이블을 통해 고정 크기 물리 KV 블록을 매핑하여(<code>paged_attention_splitk</code> 및 <code>absorbed_mla_paged_attention</code>), 외부 메모리 단편화를 제거합니다.</li><li><strong>Prefix Radix 캐시</strong>: 시스템 프롬프트, 퓨샷(few-shot) 템플릿, 트리 오브 소트(Tree-of-Thought) 롤아웃 간의 접두사를 자동으로 공유하여 중복 프리필 연산을 제거합니다.</li><li><strong>Multi-LoRA 핫 스와핑</strong>: 단일 연속 배치 내에서 여러 파인튜닝된 LoRA 어댑터를 동시에 서빙합니다.</li><li><strong>추측 및 블록 디퓨전 드래프팅</strong>:</li><li><code>DSparkConfidenceDrafter</code> (신뢰도 게이팅 기반 추측 드래프팅)</li><li><code>DFlashBlockDiffusionDrafter</code> (병렬 블록 디퓨전 드래프팅)</li><li><code>MtpModuleChain</code> (다중 토큰 예측 헤드) 정확한 기각 샘플링(rejection sampling)을 적용하여 출력 분포가 타깃 모델과 수학적으로 완전히 동일하게 유지됩니다.</li></ul>
 <h3 id="6가지-서빙-패러다임">6가지 서빙 패러다임<a class="anchor" href="#6가지-서빙-패러다임" aria-label="Link to section">#</a></h3>
 <ol><li><strong>자기회귀 토큰 스트리밍</strong> (Paged KV + 추측 디코딩을 적용한 LLM 및 VLM)</li><li><strong>반복 디노이징 / 플로 샘플링</strong> (이미지/비디오 DiT, Flux, Rectified Flow, DMD2/sCM 소수 스텝 생성기)</li><li><strong>인코더-디코더 / 오디오 스트리밍</strong> (Whisper, Conformer-RNNT, Multi-Codebook Audio-LM)</li><li><strong>임베딩 및 리랭킹 배치</strong> (고처리량 양방향 인코더)</li><li><strong>분리형 프리필 / 디코드(Disaggregated Prefill / Decode)</strong> (KV 전송으로 연결된 독립 프리필 및 디코드 풀)</li><li><strong>엣지 / 임베디드 단일 바이너리 서빙</strong> (CPU, Metal UMA, Android JNI, iOS, Unity, Unreal Engine 5 환경에서의 GGUF <code>Q4_0</code>/<code>Q4_K</code> 양자화 서빙)</li></ol>
@@ -656,16 +837,81 @@ print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
 <p><strong>SynOP 심층 진단 스위트</strong>(<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>외부 크레이트 0개</strong>)는 <strong>전체 6개 언어</strong>(Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23 / KMP)에서 수학적으로 엄밀한 실시간 내부 진단을 제공합니다.</p>
 <hr />
 <h2 id="1-아키텍처-개요">1. 아키텍처 개요<a class="anchor" href="#1-아키텍처-개요" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    M[&quot;모델 / 커스텀 연산 / 학습 스텝&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;정밀 Jacobi SVD &amp;amp; 행렬-프리&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
-    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;전방 1차 / 중앙 2차 /&lt;br/&gt;Richardson 4차 / O(1) Adjoint /&lt;br/&gt;헤시안 대칭성 / 결정성&quot;]
-    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spectral/StableRank&lt;br/&gt;FP8 &amp;amp; BF16 헤드룸&lt;br/&gt;Update-to-Weight &amp;amp; Welford 스파이크&quot;]
-
-    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
-    DS --&gt; JSON[&quot;RFC 8259 JSON&quot;]
-    DS --&gt; MD[&quot;Markdown 리포트&quot;]
-    DS --&gt; HTML[&quot;단독 실행 인터랙티브 SVG HTML&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
-    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(프레임워크 트레이너 훅)&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 860.7 461.0" width="861" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 430.3 76.0 C 430.3 106.4, 134.2 108.9, 134.2 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 76.0 C 430.3 101.9, 400.3 104.1, 400.3 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 76.0 C 430.3 101.9, 696.4 104.1, 696.4 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 134.2 212.8 C 134.2 243.1, 430.3 245.6, 430.3 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 400.3 222.0 C 400.3 247.9, 430.3 250.1, 430.3 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 696.4 222.0 C 696.4 247.9, 430.3 250.1, 430.3 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 354.6, 111.7 356.9, 111.7 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 354.6, 275.7 356.9, 275.7 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 353.9, 485.7 356.1, 485.7 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 353.9, 722.3 356.1, 722.3 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="314.3" y="24.0" width="232.1" height="52.0" rx="9" class="dg-box" />
+    <rect x="315.3" y="25.0" width="230.1" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="430.3" y="54.0" text-anchor="middle" class="dg-title">모델 / 커스텀 연산 / 학습 스텝</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="139.2" width="220.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="140.2" width="218.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="134.2" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
+    <text x="134.2" y="180.0" text-anchor="middle" class="dg-sub">정밀 Jacobi SVD &amp; 행렬-프리</text>
+    <text x="134.2" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz</text>
+  </g>
+  <g class="dg-node">
+    <rect x="272.4" y="130.0" width="255.8" height="92.0" rx="9" class="dg-box" />
+    <rect x="273.4" y="131.0" width="253.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="400.3" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
+    <text x="400.3" y="170.8" text-anchor="middle" class="dg-sub">전방 1차 / 중앙 2차 /</text>
+    <text x="400.3" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4차 / O(1) Adjoint /</text>
+    <text x="400.3" y="207.8" text-anchor="middle" class="dg-sub">헤시안 대칭성 / 결정성</text>
+  </g>
+  <g class="dg-node">
+    <rect x="556.2" y="130.0" width="280.5" height="92.0" rx="9" class="dg-box" />
+    <rect x="557.2" y="131.0" width="278.5" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="696.4" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
+    <text x="696.4" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/Spectral/StableRank</text>
+    <text x="696.4" y="189.2" text-anchor="middle" class="dg-sub">FP8 &amp; BF16 헤드룸</text>
+    <text x="696.4" y="207.8" text-anchor="middle" class="dg-sub">Update-to-Weight &amp; Welford 스파이크</text>
+  </g>
+  <g class="dg-node">
+    <rect x="357.1" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="358.1" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="430.3" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+  </g>
+  <g class="dg-node">
+    <rect x="43.7" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="44.7" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="111.7" y="413.5" text-anchor="middle" class="dg-title">RFC 8259 JSON</text>
+  </g>
+  <g class="dg-node">
+    <rect x="207.7" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="208.7" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="275.7" y="413.5" text-anchor="middle" class="dg-title">Markdown 리포트</text>
+  </g>
+  <g class="dg-node">
+    <rect x="371.7" y="382.0" width="227.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="372.7" y="383.0" width="225.9" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="485.7" y="404.2" text-anchor="middle" class="dg-title">단독 실행 인터랙티브 SVG HTML</text>
+    <text x="485.7" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
+  </g>
+  <g class="dg-node">
+    <rect x="627.6" y="382.0" width="189.3" height="55.0" rx="9" class="dg-box" />
+    <rect x="628.6" y="383.0" width="187.3" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="722.3" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
+    <text x="722.3" y="422.8" text-anchor="middle" class="dg-sub">(프레임워크 트레이너 훅)</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-jacobianlens-스펙트럼-및-동역학적-등거리성dynamical-isometry-분석">2. <code>JacobianLens</code> — 스펙트럼 및 동역학적 등거리성(Dynamical Isometry) 분석<a class="anchor" href="#2-jacobianlens-스펙트럼-및-동역학적-등거리성dynamical-isometry-분석" aria-label="Link to section">#</a></h2>
 <p>국소 선형 민감도 <span class="math">J = \frac{\partial f(x)}{\partial x}</span> 를 분석하여 신호 전파의 소실/폭발 및 조건 불량(ill-conditioning)을 진단합니다:</p>
@@ -723,18 +969,94 @@ html_dashboard = suite.to_html()</code></pre></div></section>
 <h2 id="1-허브-앤-스포크hub-and-spoke-이중-모드-아키텍처">1. 허브 앤 스포크(Hub-and-Spoke) 이중 모드 아키텍처<a class="anchor" href="#1-허브-앤-스포크hub-and-spoke-이중-모드-아키텍처" aria-label="Link to section">#</a></h2>
 <p>실제 ML 코드는 두 범주로 나뉩니다. <strong>정적 아키텍처 모델</strong>(설정 기반 LLM/ViT, 잔차 MLP, 표준 블록)과 <strong>동적 호스트 로직 모델</strong>(<code>if use_cache:</code>, <code>for layer in self.layers:</code>, KV-캐시 슬라이싱, MoE 라우팅, 다중 튜플 반환)입니다.</p>
 <p>SynOP은 단일 통합 API(<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>)를 통해 <strong>두 범주를 모두</strong> 처리합니다:</p>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    SRC[&quot;소스 입력&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;또는 HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;동적 제어 흐름 존재?&quot;}
-
-    DET --&gt;|&quot;아니오 (정적 모델 / HF Config)&quot;| CAN[&quot;Canonical 모드&lt;br/&gt;AST 수집 / HF 수집 -&gt; SynopCanonicalModel IR&quot;]
-    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;in-place -&gt; SSA&lt;br/&gt;상태 기반 RNG -&gt; PhiloxRng&lt;br/&gt;MaskSafe &amp;amp; 하이퍼파라미터 감사&quot;]
-    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;PhiloxRng 가중치 + f64 골든 오라클&lt;br/&gt;NormChecker + GradientChecker&quot;]
-    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;QKV 분할/융합, RoPE 순열&quot;]
-    ORA &amp; WT --&gt; EMI[&quot;7-타깃 CodeEmitter&lt;br/&gt;(단일 캐노니컬 소스 -&gt; 전체 7개 타깃)&quot;]
-
-    DET --&gt;|&quot;예 (if / for / while / KV-Cache / ModuleList)&quot;| SRW[&quot;정밀 AST SourceRewriter&lt;br/&gt;호스트 제어 흐름 및 로직 보존&quot;]
-    SRW &lt;--&gt;|&quot;모든 심볼 및 인자 질의&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58개 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
-    SRW --&gt; DIFF[&quot;변환된 타깃 소스 + Unified Diff&lt;br/&gt;+ 가중치 리맵 스크립트 + JAX JIT 경고&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 880.6 778.0" width="881" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 440.3 97.5 C 440.3 123.4, 440.3 125.6, 440.3 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 440.3 210.5 C 440.3 248.9, 314.8 252.1, 314.8 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 314.8 345.5 C 314.8 383.9, 141.7 387.1, 141.7 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 141.7 517.5 C 141.7 543.4, 327.2 545.6, 327.2 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 141.7 517.5 C 141.7 543.4, 587.6 545.6, 587.6 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 327.2 645.0 C 327.2 670.9, 440.3 673.1, 440.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 587.6 645.0 C 587.6 670.9, 440.3 673.1, 440.3 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 440.3 210.5 C 440.3 248.9, 619.3 252.1, 619.3 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 619.3 345.5 C 619.3 388.3, 416.0 391.9, 416.0 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
+  <path d="M 619.3 345.5 C 619.3 392.8, 714.7 396.7, 714.7 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="275.3" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="276.3" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="440.3" y="46.2" text-anchor="middle" class="dg-title">소스 입력</text>
+    <text x="440.3" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
+    <text x="440.3" y="83.2" text-anchor="middle" class="dg-sub">또는 HuggingFace config.json</text>
+  </g>
+  <g class="dg-node dg-node-decision">
+    <polygon points="367.8,151.5 512.8,151.5 524.8,163.5 524.8,198.5 512.8,210.5 367.8,210.5 355.8,198.5 355.8,163.5" class="dg-box-decision" />
+    <text x="440.3" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
+    <text x="440.3" y="194.2" text-anchor="middle" class="dg-sub">동적 제어 흐름 존재?</text>
+  </g>
+  <g class="dg-node">
+    <rect x="149.8" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="150.8" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="314.8" y="312.8" text-anchor="middle" class="dg-title">Canonical 모드</text>
+    <text x="314.8" y="331.2" text-anchor="middle" class="dg-sub">AST 수집 / HF 수집 -&gt; SynopCanonicalModel IR</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="425.5" width="235.3" height="92.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="426.5" width="233.3" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="141.7" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
+    <text x="141.7" y="466.2" text-anchor="middle" class="dg-sub">in-place -&gt; SSA</text>
+    <text x="141.7" y="484.8" text-anchor="middle" class="dg-sub">상태 기반 RNG -&gt; PhiloxRng</text>
+    <text x="141.7" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe &amp; 하이퍼파라미터 감사</text>
+  </g>
+  <g class="dg-node">
+    <rect x="193.9" y="571.5" width="266.6" height="73.5" rx="9" class="dg-box" />
+    <rect x="194.9" y="572.5" width="264.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="327.2" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
+    <text x="327.2" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng 가중치 + f64 골든 오라클</text>
+    <text x="327.2" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
+  </g>
+  <g class="dg-node">
+    <rect x="488.5" y="571.5" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="489.5" y="572.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="587.6" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
+    <text x="587.6" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
+    <text x="587.6" y="630.8" text-anchor="middle" class="dg-sub">QKV 분할/융합, RoPE 순열</text>
+  </g>
+  <g class="dg-node">
+    <rect x="300.0" y="699.0" width="280.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="301.0" y="700.0" width="278.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="440.3" y="721.2" text-anchor="middle" class="dg-title">7-타깃 CodeEmitter</text>
+    <text x="440.3" y="739.8" text-anchor="middle" class="dg-sub">(단일 캐노니컬 소스 -&gt; 전체 7개 타깃)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="507.8" y="290.5" width="223.1" height="55.0" rx="9" class="dg-box" />
+    <rect x="508.8" y="291.5" width="221.1" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="619.3" y="312.8" text-anchor="middle" class="dg-title">정밀 AST SourceRewriter</text>
+    <text x="619.3" y="331.2" text-anchor="middle" class="dg-sub">호스트 제어 흐름 및 로직 보존</text>
+  </g>
+  <g class="dg-node">
+    <rect x="287.3" y="434.8" width="257.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="288.3" y="435.8" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="416.0" y="457.0" text-anchor="middle" class="dg-title">Rust Hub RewriteRegistry (SSOT)</text>
+    <text x="416.0" y="475.5" text-anchor="middle" class="dg-sub">58개 CanonicalOpKeys</text>
+    <text x="416.0" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
+  </g>
+  <g class="dg-node">
+    <rect x="572.7" y="444.0" width="283.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="573.7" y="445.0" width="281.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="714.7" y="466.2" text-anchor="middle" class="dg-title">변환된 타깃 소스 + Unified Diff</text>
+    <text x="714.7" y="484.8" text-anchor="middle" class="dg-sub">+ 가중치 리맵 스크립트 + JAX JIT 경고</text>
+  </g>
+  <g class="dg-edge-label"><rect x="277.5" y="240.5" width="200.1" height="20.0" rx="9" /><text x="377.6" y="254.3" text-anchor="middle">아니오 (정적 모델 / HF Config)</text></g>
+  <g class="dg-edge-label"><rect x="377.5" y="240.5" width="304.6" height="20.0" rx="9" /><text x="529.8" y="254.3" text-anchor="middle">예 (if / for / while / KV-Cache / ModuleList)</text></g>
+  <g class="dg-edge-label"><rect x="444.6" y="380.1" width="146.1" height="20.0" rx="9" /><text x="517.7" y="393.9" text-anchor="middle">모든 심볼 및 인자 질의</text></g>
+</svg></figure>
 <hr />
 <h2 id="2-모드-1-캐노니컬-ir-허브-및-7-타깃-위빙-modecanonical">2. 모드 1 — 캐노니컬 IR 허브 및 7-타깃 위빙 (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-모드-1-캐노니컬-ir-허브-및-7-타깃-위빙-modecanonical" aria-label="Link to section">#</a></h2>
 <h3 id="핵심-rust-컴포넌트-cratessynop-translatesrc">핵심 Rust 컴포넌트 (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#핵심-rust-컴포넌트-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>

@@ -296,9 +296,90 @@ tbody tr:hover { background: var(--accent-soft); }
   border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
-.mermaid-wrap {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1.1rem; margin: 1.15rem 0; overflow-x: auto;
+.diagram-card {
+  background: var(--bg-surface);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.15rem 1rem;
+  margin: 1.25rem 0 1.6rem;
+  overflow-x: auto;
+  text-align: center;
+}
+.synop-diagram {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+.dg-box {
+  fill: var(--bg-card);
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+}
+.dg-box-decision {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.dg-bar-copper { fill: var(--accent); }
+.dg-bar-teal { fill: var(--teal); }
+.dg-edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.65;
+}
+.dg-arrow-head { fill: var(--accent); }
+.dg-edge-label rect {
+  fill: var(--bg-surface);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.dg-edge-label text {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dg-title {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.2px;
+  font-weight: 700;
+}
+.dg-sub {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.6px;
+  font-weight: 500;
+}
+.arch-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 1.1rem;
+  margin: 1.2rem 0 2rem;
+}
+.arch-fig {
+  margin: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.arch-fig img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+  padding: 0.65rem;
+}
+.arch-fig figcaption {
+  padding: 0.7rem 0.95rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
 }
 
 /* Prev / Next */
@@ -381,7 +462,7 @@ tbody tr:hover { background: var(--accent-soft); }
     <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; 中文</div>
     <h1>SynOP 开发者与 AI 文档中心</h1>
     <p>纯 Rust 原生跨硬件（CPU / GPU / TPU / NPU）深度学习、高吞吐推理服务、通用强化学习、深度数值诊断与跨框架中心枢纽转译框架——专为编译期消除 NULL / NaN / Inf 与 6 语言 100% 能力对等而打造。</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:00:42Z</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:12:14Z</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -507,14 +588,56 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
 <p>SynOP 将<strong>消除 NULL、NaN 与 Inf 确立为类型系统的一等不变量</strong>，而非事后补救手段。</p>
 <hr />
 <h2 id="1-五层纵深防御模型">1. 五层纵深防御模型<a class="anchor" href="#1-五层纵深防御模型" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    L1[&quot;1. Crate 边界&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;0 生产级 .unwrap()&quot;]
-    L2[&quot;2. 物理级 NULL 排除&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
-    L3[&quot;3. 领域标量新类型&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
-    L4[&quot;4. 零字节类型状态&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
-    L5[&quot;5. 零额外遍历锁存器&lt;br/&gt;4B DeviceNumericStatus&lt;br/&gt;仿射 VerifiedGrads&amp;lt;&#x27;a&amp;gt;&quot;]
-
-    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 320.2 650.0" width="320" height="650" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 160.1 97.5 C 160.1 123.4, 160.1 125.6, 160.1 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 160.1 225.0 C 160.1 250.9, 160.1 253.1, 160.1 279.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 160.1 352.5 C 160.1 378.4, 160.1 380.6, 160.1 406.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 160.1 498.5 C 160.1 524.4, 160.1 526.6, 160.1 552.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="61.0" y="24.0" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="62.0" y="25.0" width="196.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="160.1" y="46.2" text-anchor="middle" class="dg-title">1. Crate 边界</text>
+    <text x="160.1" y="64.8" text-anchor="middle" class="dg-sub">#![forbid(unsafe_code)]</text>
+    <text x="160.1" y="83.2" text-anchor="middle" class="dg-sub">0 生产级 .unwrap()</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="151.5" width="272.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="152.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="160.1" y="173.8" text-anchor="middle" class="dg-title">2. 物理级 NULL 排除</text>
+    <text x="160.1" y="192.2" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64)</text>
+    <text x="160.1" y="210.8" text-anchor="middle" class="dg-sub">DeviceBacking::{Empty, Allocated}</text>
+  </g>
+  <g class="dg-node">
+    <rect x="42.5" y="279.0" width="235.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="43.5" y="280.0" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="160.1" y="301.2" text-anchor="middle" class="dg-title">3. 领域标量新类型</text>
+    <text x="160.1" y="319.8" text-anchor="middle" class="dg-sub">FiniteF32 / PositiveF32</text>
+    <text x="160.1" y="338.2" text-anchor="middle" class="dg-sub">LogProbF32 / UnitIntervalF32</text>
+  </g>
+  <g class="dg-node">
+    <rect x="61.0" y="406.5" width="198.2" height="92.0" rx="9" class="dg-box" />
+    <rect x="62.0" y="407.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="160.1" y="428.8" text-anchor="middle" class="dg-title">4. 零字节类型状态</text>
+    <text x="160.1" y="447.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Finite&gt;</text>
+    <text x="160.1" y="465.8" text-anchor="middle" class="dg-sub">TypedTensor&lt;MaskSafe&gt;</text>
+    <text x="160.1" y="484.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Unverified&gt;</text>
+  </g>
+  <g class="dg-node">
+    <rect x="64.7" y="552.5" width="190.8" height="73.5" rx="9" class="dg-box" />
+    <rect x="65.7" y="553.5" width="188.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="160.1" y="574.8" text-anchor="middle" class="dg-title">5. 零额外遍历锁存器</text>
+    <text x="160.1" y="593.2" text-anchor="middle" class="dg-sub">4B DeviceNumericStatus</text>
+    <text x="160.1" y="611.8" text-anchor="middle" class="dg-sub">仿射 VerifiedGrads&lt;&#x27;a&gt;</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-crate-级-unsafe-隔离与零-unwrap">2. Crate 级 <code>unsafe</code> 隔离与零 <code>.unwrap()</code><a class="anchor" href="#2-crate-级-unsafe-隔离与零-unwrap" aria-label="Link to section">#</a></h2>
 <ul><li><strong>纯 Rust 核心 crate</strong>（<code>synop-dtype</code>、<code>synop-opschema</code>、<code>synop-dist</code>、<code>synop-graph</code>、<code>synop-tensor</code>、<code>synop-autograd</code>、<code>synop-nn</code>、<code>synop-vision</code>、<code>synop-audio</code>、<code>synop-3d</code>、<code>synop-inspect</code>、<code>synop-model</code>、<code>synop-serve</code>、<code>synop-framework</code>、<code>synop-translate</code>）均在 crate 根部强制启用 <code>#![forbid(unsafe_code)]</code>。</li><li><strong><code>unsafe</code> 边界隔离</strong>：<code>unsafe</code> 严格限定在操作系统/硬件边界模块（<code>synop-hal::pal</code>、设备驱动动态加载器以及 <code>synop-ffi</code> / <code>synop-node</code> 中的 FFI ABI 入口点），并针对明确的不变量逐一审计。</li><li><strong>生产代码零 <code>.unwrap()</code></strong>：生产路径一律返回类型化错误（<code>ComputeError</code>、<code>HalError</code>、<code>InspectError</code>、<code>TranslateError</code> 等），绝不触发 panic。</li><li><strong>禁止 NaN 不安全排序</strong>：<code>clippy.toml</code> 禁用 <code>partial_cmp</code>，强制使用全序比较（<code>f32::total_cmp</code> / <code>f64::total_cmp</code>），确保 <code>NaN</code> 永远不会静默破坏排序、<code>argmax</code> 或 top-<span class="math">k</span> 路由逻辑。</li></ul>
@@ -595,14 +718,72 @@ TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
 <h2 id="2-layer-5-生产级推理服务引擎synop-serve">2. Layer 5 — 生产级推理服务引擎（<code>synop-serve</code>）<a class="anchor" href="#2-layer-5-生产级推理服务引擎synop-serve" aria-label="Link to section">#</a></h2>
 <p><code>synop-serve</code> 提供可嵌入的纯 Rust 推理运行时，专为低延迟、高吞吐在线服务打造，且不依赖任何外部 C++ 库。</p>
 <h3 id="核心服务子系统">核心服务子系统<a class="anchor" href="#核心服务子系统" aria-label="Link to section">#</a></h3>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    REQ[&quot;传入请求&lt;br/&gt;(Text / Image / Video / Audio)&quot;] --&gt; SCH[&quot;连续批处理调度器&lt;br/&gt;(Continuous Batching)&quot;]
-    SCH --&gt; RAD[&quot;前缀基数树缓存&lt;br/&gt;(Shared Prompt KV)&quot;]
-    SCH --&gt; PKV[&quot;分页 KV 块分配器&lt;br/&gt;(Zero Fragmentation)&quot;]
-    SCH --&gt; LORA[&quot;多 LoRA 路由器&lt;br/&gt;(Per-Request Adapters)&quot;]
-    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;执行引擎&lt;br/&gt;(Prefill / Decode / Disaggregated)&quot;]
-    EXEC --&gt; SPEC[&quot;投机解码验证器&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
-    SPEC --&gt; OUT[&quot;流式输出 + 遥测监控&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 632.0 645.0" width="632" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 316.0 79.0 C 316.0 104.9, 316.0 107.1, 316.0 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 188.0 C 316.0 213.9, 104.6 216.1, 104.6 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 188.0 C 316.0 213.9, 301.2 216.1, 301.2 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 188.0 C 316.0 213.9, 512.6 216.1, 512.6 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 104.6 297.0 C 104.6 322.9, 316.0 325.1, 316.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 301.2 297.0 C 301.2 322.9, 316.0 325.1, 316.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 512.6 297.0 C 512.6 322.9, 316.0 325.1, 316.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 406.0 C 316.0 431.9, 316.0 434.1, 316.0 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 515.0 C 316.0 540.9, 316.0 543.1, 316.0 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="191.0" y="24.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="192.0" y="25.0" width="248.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="316.0" y="46.2" text-anchor="middle" class="dg-title">传入请求</text>
+    <text x="316.0" y="64.8" text-anchor="middle" class="dg-sub">(Text / Image / Video / Audio)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="224.3" y="133.0" width="183.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="225.3" y="134.0" width="181.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="316.0" y="155.2" text-anchor="middle" class="dg-title">连续批处理调度器</text>
+    <text x="316.0" y="173.8" text-anchor="middle" class="dg-sub">(Continuous Batching)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="242.0" width="161.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="243.0" width="159.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="104.6" y="264.2" text-anchor="middle" class="dg-title">前缀基数树缓存</text>
+    <text x="104.6" y="282.8" text-anchor="middle" class="dg-sub">(Shared Prompt KV)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="213.2" y="242.0" width="176.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="214.2" y="243.0" width="174.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="301.2" y="264.2" text-anchor="middle" class="dg-title">分页 KV 块分配器</text>
+    <text x="301.2" y="282.8" text-anchor="middle" class="dg-sub">(Zero Fragmentation)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="417.2" y="242.0" width="190.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="418.2" y="243.0" width="188.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="512.6" y="264.2" text-anchor="middle" class="dg-title">多 LoRA 路由器</text>
+    <text x="512.6" y="282.8" text-anchor="middle" class="dg-sub">(Per-Request Adapters)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="176.2" y="351.0" width="279.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="177.2" y="352.0" width="277.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="316.0" y="373.2" text-anchor="middle" class="dg-title">执行引擎</text>
+    <text x="316.0" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / Disaggregated)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="216.9" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="217.9" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="316.0" y="482.2" text-anchor="middle" class="dg-title">投机解码验证器</text>
+    <text x="316.0" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="238.2" y="569.0" width="155.6" height="52.0" rx="9" class="dg-box" />
+    <rect x="239.2" y="570.0" width="153.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="316.0" y="599.0" text-anchor="middle" class="dg-title">流式输出 + 遥测监控</text>
+  </g>
+</svg></figure>
 <ul><li><strong>连续批处理调度器（Continuous Batching Scheduler）</strong>：支持 token 级迭代调度，内置抢占机制、分块预填充（chunked prefill）、优先级队列与延迟 SLA 跟踪。</li><li><strong>分页 KV 缓存（Paged KV Cache）</strong>：通过每序列块表将定长物理 KV 块映射至逻辑序列（配合 <code>paged_attention_splitk</code> 与 <code>absorbed_mla_paged_attention</code>），彻底消除外部显存碎片。</li><li><strong>前缀基数树缓存（Prefix Radix Cache）</strong>：跨系统提示词、少样本模板与思维树（Tree-of-Thought）展开自动共享公共前缀，避免重复 Prefill 计算。</li><li><strong>多 LoRA 热切换（Multi-LoRA Hot-Swapping）</strong>：在同一连续批次内并发服务多个微调 LoRA 适配器。</li><li><strong>投机解码与分块扩散草稿（Speculative &amp; Block-Diffusion Drafting）</strong>：</li><li><code>DSparkConfidenceDrafter</code>（基于置信度门控的投机草稿生成）</li><li><code>DFlashBlockDiffusionDrafter</code>（并行分块扩散草稿生成）</li><li><code>MtpModuleChain</code>（多 token 预测头） 采用严格拒绝采样（exact rejection sampling），确保最终输出分布与目标模型在数学上完全一致。</li></ul>
 <h3 id="6-种推理服务范式">6 种推理服务范式<a class="anchor" href="#6-种推理服务范式" aria-label="Link to section">#</a></h3>
 <ol><li><strong>自回归 Token 流式生成</strong>（结合分页 KV 与投机解码的 LLM 与 VLM）</li><li><strong>迭代去噪 / 流采样</strong>（图像/视频 DiT、Flux、Rectified Flow 以及 DMD2/sCM 少步生成器）</li><li><strong>编码器-解码器 / 音频流式处理</strong>（Whisper、Conformer-RNNT、多码本 Audio-LM）</li><li><strong>向量嵌入与重排序批处理</strong>（高吞吐双向编码器）</li><li><strong>Prefill / Decode 分离式部署</strong>（通过 KV 传输互联的独立预填充池与解码池）</li><li><strong>边缘端 / 嵌入式单二进制推理</strong>（在 CPU、Metal UMA、Android JNI、iOS、Unity 与 Unreal Engine 5 上运行 GGUF <code>Q4_0</code>/<code>Q4_K</code> 量化模型）</li></ol>
@@ -656,16 +837,81 @@ print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
 <p><strong>SynOP 深度诊断套件</strong>（<code>crates/synop-inspect</code>，<code>#![forbid(unsafe_code)]</code>，<strong>零外部 crate 依赖</strong>）在全部 <strong>6 种语言</strong>（Rust、Python、TypeScript、C99/C++20、C#/Unity、Java 23 / KMP）中为工程师提供数学严谨的实时自省与诊断能力。</p>
 <hr />
 <h2 id="1-架构概览">1. 架构概览<a class="anchor" href="#1-架构概览" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    M[&quot;模型 / 自定义算子 / 训练步&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;精确 Jacobi SVD 与无矩阵&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
-    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;Forward 1st / Central 2nd /&lt;br/&gt;Richardson 4th / O(1) Adjoint /&lt;br/&gt;Hessian 对称性 / 确定性校验&quot;]
-    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spectral/StableRank&lt;br/&gt;FP8 &amp;amp; BF16 精度余量&lt;br/&gt;Update-to-Weight 与 Welford 尖峰检测&quot;]
-
-    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
-    DS --&gt; JSON[&quot;RFC 8259 JSON&quot;]
-    DS --&gt; MD[&quot;Markdown 报告&quot;]
-    DS --&gt; HTML[&quot;自包含交互式 SVG HTML&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
-    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(Framework 训练器钩子)&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 868.1 461.0" width="868" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 434.0 76.0 C 434.0 106.4, 134.2 108.9, 134.2 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 434.0 76.0 C 434.0 101.9, 401.1 104.1, 401.1 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 434.0 76.0 C 434.0 101.9, 700.9 104.1, 700.9 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 134.2 212.8 C 134.2 243.1, 434.0 245.6, 434.0 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 401.1 222.0 C 401.1 247.9, 434.0 250.1, 434.0 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 700.9 222.0 C 700.9 247.9, 434.0 250.1, 434.0 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 434.0 328.0 C 434.0 354.6, 126.2 356.9, 126.2 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 434.0 328.0 C 434.0 354.6, 290.2 356.9, 290.2 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 434.0 328.0 C 434.0 353.9, 492.7 356.1, 492.7 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 434.0 328.0 C 434.0 353.9, 718.5 356.1, 718.5 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="332.0" y="24.0" width="204.1" height="52.0" rx="9" class="dg-box" />
+    <rect x="333.0" y="25.0" width="202.1" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="434.0" y="54.0" text-anchor="middle" class="dg-title">模型 / 自定义算子 / 训练步</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="139.2" width="220.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="140.2" width="218.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="134.2" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
+    <text x="134.2" y="180.0" text-anchor="middle" class="dg-sub">精确 Jacobi SVD 与无矩阵</text>
+    <text x="134.2" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz</text>
+  </g>
+  <g class="dg-node">
+    <rect x="272.4" y="130.0" width="257.4" height="92.0" rx="9" class="dg-box" />
+    <rect x="273.4" y="131.0" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="401.1" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
+    <text x="401.1" y="170.8" text-anchor="middle" class="dg-sub">Forward 1st / Central 2nd /</text>
+    <text x="401.1" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4th / O(1) Adjoint /</text>
+    <text x="401.1" y="207.8" text-anchor="middle" class="dg-sub">Hessian 对称性 / 确定性校验</text>
+  </g>
+  <g class="dg-node">
+    <rect x="557.8" y="130.0" width="286.3" height="92.0" rx="9" class="dg-box" />
+    <rect x="558.8" y="131.0" width="284.3" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="700.9" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
+    <text x="700.9" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/Spectral/StableRank</text>
+    <text x="700.9" y="189.2" text-anchor="middle" class="dg-sub">FP8 &amp; BF16 精度余量</text>
+    <text x="700.9" y="207.8" text-anchor="middle" class="dg-sub">Update-to-Weight 与 Welford 尖峰检测</text>
+  </g>
+  <g class="dg-node">
+    <rect x="360.8" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="361.8" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="434.0" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+  </g>
+  <g class="dg-node">
+    <rect x="58.2" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="59.2" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="126.2" y="413.5" text-anchor="middle" class="dg-title">RFC 8259 JSON</text>
+  </g>
+  <g class="dg-node">
+    <rect x="222.2" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="223.2" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="290.2" y="413.5" text-anchor="middle" class="dg-title">Markdown 报告</text>
+  </g>
+  <g class="dg-node">
+    <rect x="386.2" y="382.0" width="213.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="387.2" y="383.0" width="211.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="492.7" y="404.2" text-anchor="middle" class="dg-title">自包含交互式 SVG HTML</text>
+    <text x="492.7" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
+  </g>
+  <g class="dg-node">
+    <rect x="627.2" y="382.0" width="182.7" height="55.0" rx="9" class="dg-box" />
+    <rect x="628.2" y="383.0" width="180.7" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="718.5" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
+    <text x="718.5" y="422.8" text-anchor="middle" class="dg-sub">(Framework 训练器钩子)</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-jacobianlens-谱分析与动力等距性诊断">2. <code>JacobianLens</code> — 谱分析与动力等距性诊断<a class="anchor" href="#2-jacobianlens-谱分析与动力等距性诊断" aria-label="Link to section">#</a></h2>
 <p>通过分析局部线性灵敏度 <span class="math">J = \frac{\partial f(x)}{\partial x}</span>，诊断信号传播中的梯度消失/爆炸以及病态条件问题：</p>
@@ -723,18 +969,94 @@ html_dashboard = suite.to_html()</code></pre></div></section>
 <h2 id="1-中心辐射hub-and-spoke双模架构">1. 中心辐射（Hub-and-Spoke）双模架构<a class="anchor" href="#1-中心辐射hub-and-spoke双模架构" aria-label="Link to section">#</a></h2>
 <p>真实世界中的机器学习代码主要分为两类：<strong>静态架构模型</strong>（配置驱动的 LLM/ViT、残差 MLP、标准网络块）与<strong>动态宿主逻辑模型</strong>（<code>if use_cache:</code>、<code>for layer in self.layers:</code>、KV 缓存切片、MoE 路由、多元组返回值）。</p>
 <p>SynOP 通过单一统一接口（<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>）同时处理<strong>两类场景</strong>：</p>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    SRC[&quot;源码输入&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;或 HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;包含动态控制流？&quot;}
-
-    DET --&gt;|&quot;否（静态模型 / HF 配置）&quot;| CAN[&quot;规范模式 (Canonical Mode)&lt;br/&gt;AST 导入 / HF 导入 -&gt; SynopCanonicalModel IR&quot;]
-    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;原地修改 -&gt; SSA&lt;br/&gt;有状态 RNG -&gt; PhiloxRng&lt;br/&gt;MaskSafe 与超参数审计&quot;]
-    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;PhiloxRng 权重 + f64 黄金参考&lt;br/&gt;NormChecker + GradientChecker&quot;]
-    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;QKV 拆分/融合, RoPE 置换&quot;]
-    ORA &amp; WT --&gt; EMI[&quot;7 目标 CodeEmitter&lt;br/&gt;(一份规范源码 -&gt; 全部 7 种目标)&quot;]
-
-    DET --&gt;|&quot;是（if / for / while / KV-Cache / ModuleList）&quot;| SRW[&quot;精准 AST 源码重写器 (SourceRewriter)&lt;br/&gt;保留宿主控制流与业务逻辑&quot;]
-    SRW &lt;--&gt;|&quot;逐符号与关键字参数查询&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58 个 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
-    SRW --&gt; DIFF[&quot;重写后目标源码 + Unified Diff&lt;br/&gt;+ 权重重映射脚本 + JAX JIT 告警&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 797.5 778.0" width="797" height="778" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 398.7 97.5 C 398.7 123.4, 398.7 125.6, 398.7 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 398.7 210.5 C 398.7 248.9, 243.2 252.1, 243.2 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 243.2 345.5 C 243.2 383.9, 120.7 387.1, 120.7 425.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 120.7 517.5 C 120.7 543.4, 285.6 545.6, 285.6 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 120.7 517.5 C 120.7 543.4, 534.0 545.6, 534.0 571.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 285.6 645.0 C 285.6 670.9, 398.7 673.1, 398.7 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 534.0 645.0 C 534.0 670.9, 398.7 673.1, 398.7 699.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 398.7 210.5 C 398.7 248.9, 577.7 252.1, 577.7 290.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 577.7 345.5 C 577.7 388.3, 374.0 391.9, 374.0 434.8" class="dg-edge" marker-end="url(#synop-arrow-end-1)" marker-start="url(#synop-arrow-start-1)" />
+  <path d="M 577.7 345.5 C 577.7 392.8, 652.1 396.7, 652.1 444.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="233.7" y="24.0" width="330.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="234.7" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="398.7" y="46.2" text-anchor="middle" class="dg-title">源码输入</text>
+    <text x="398.7" y="64.8" text-anchor="middle" class="dg-sub">PyTorch / HF / Flax Linen / Flax NNX / SynOP .py</text>
+    <text x="398.7" y="83.2" text-anchor="middle" class="dg-sub">或 HuggingFace config.json</text>
+  </g>
+  <g class="dg-node dg-node-decision">
+    <polygon points="341.0,151.5 456.4,151.5 468.4,163.5 468.4,198.5 456.4,210.5 341.0,210.5 329.0,198.5 329.0,163.5" class="dg-box-decision" />
+    <text x="398.7" y="175.8" text-anchor="middle" class="dg-title">mode=&#x27;auto&#x27;</text>
+    <text x="398.7" y="194.2" text-anchor="middle" class="dg-sub">包含动态控制流？</text>
+  </g>
+  <g class="dg-node">
+    <rect x="78.2" y="290.5" width="330.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="79.2" y="291.5" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="243.2" y="312.8" text-anchor="middle" class="dg-title">规范模式 (Canonical Mode)</text>
+    <text x="243.2" y="331.2" text-anchor="middle" class="dg-sub">AST 导入 / HF 导入 -&gt; SynopCanonicalModel IR</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="425.5" width="193.3" height="92.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="426.5" width="191.3" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="120.7" y="447.8" text-anchor="middle" class="dg-title">DialectVerifier</text>
+    <text x="120.7" y="466.2" text-anchor="middle" class="dg-sub">原地修改 -&gt; SSA</text>
+    <text x="120.7" y="484.8" text-anchor="middle" class="dg-sub">有状态 RNG -&gt; PhiloxRng</text>
+    <text x="120.7" y="503.2" text-anchor="middle" class="dg-sub">MaskSafe 与超参数审计</text>
+  </g>
+  <g class="dg-node">
+    <rect x="164.3" y="571.5" width="242.6" height="73.5" rx="9" class="dg-box" />
+    <rect x="165.3" y="572.5" width="240.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="285.6" y="593.8" text-anchor="middle" class="dg-title">HubOracle + synop-inspect</text>
+    <text x="285.6" y="612.2" text-anchor="middle" class="dg-sub">PhiloxRng 权重 + f64 黄金参考</text>
+    <text x="285.6" y="630.8" text-anchor="middle" class="dg-sub">NormChecker + GradientChecker</text>
+  </g>
+  <g class="dg-node">
+    <rect x="434.9" y="571.5" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="435.9" y="572.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="534.0" y="593.8" text-anchor="middle" class="dg-title">WeightTranslator</text>
+    <text x="534.0" y="612.2" text-anchor="middle" class="dg-sub">OutIn↔InOut, OIHW↔HWIO,</text>
+    <text x="534.0" y="630.8" text-anchor="middle" class="dg-sub">QKV 拆分/融合, RoPE 置换</text>
+  </g>
+  <g class="dg-node">
+    <rect x="279.0" y="699.0" width="239.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="280.0" y="700.0" width="237.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="398.7" y="721.2" text-anchor="middle" class="dg-title">7 目标 CodeEmitter</text>
+    <text x="398.7" y="739.8" text-anchor="middle" class="dg-sub">(一份规范源码 -&gt; 全部 7 种目标)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="436.2" y="290.5" width="283.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="437.2" y="291.5" width="281.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="577.7" y="312.8" text-anchor="middle" class="dg-title">精准 AST 源码重写器 (SourceRewriter)</text>
+    <text x="577.7" y="331.2" text-anchor="middle" class="dg-sub">保留宿主控制流与业务逻辑</text>
+  </g>
+  <g class="dg-node">
+    <rect x="245.3" y="434.8" width="257.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="246.3" y="435.8" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="374.0" y="457.0" text-anchor="middle" class="dg-title">Rust Hub RewriteRegistry (SSOT)</text>
+    <text x="374.0" y="475.5" text-anchor="middle" class="dg-sub">58 个 CanonicalOpKeys</text>
+    <text x="374.0" y="494.0" text-anchor="middle" class="dg-sub">N -&gt; SynOP Canonical -&gt; N</text>
+  </g>
+  <g class="dg-node">
+    <rect x="530.7" y="444.0" width="242.7" height="55.0" rx="9" class="dg-box" />
+    <rect x="531.7" y="445.0" width="240.7" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="652.1" y="466.2" text-anchor="middle" class="dg-title">重写后目标源码 + Unified Diff</text>
+    <text x="652.1" y="484.8" text-anchor="middle" class="dg-sub">+ 权重重映射脚本 + JAX JIT 告警</text>
+  </g>
+  <g class="dg-edge-label"><rect x="241.5" y="240.5" width="158.9" height="20.0" rx="9" /><text x="321.0" y="254.3" text-anchor="middle">否（静态模型 / HF 配置）</text></g>
+  <g class="dg-edge-label"><rect x="334.1" y="240.5" width="308.2" height="20.0" rx="9" /><text x="488.2" y="254.3" text-anchor="middle">是（if / for / while / KV-Cache / ModuleList）</text></g>
+  <g class="dg-edge-label"><rect x="404.2" y="380.1" width="143.3" height="20.0" rx="9" /><text x="475.9" y="393.9" text-anchor="middle">逐符号与关键字参数查询</text></g>
+</svg></figure>
 <hr />
 <h2 id="2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical">2. 模式 1 — 规范 IR 枢纽与 7 目标编织（<code>mode=&quot;canonical&quot;</code>）<a class="anchor" href="#2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical" aria-label="Link to section">#</a></h2>
 <h3 id="rust-核心组件cratessynop-translatesrc">Rust 核心组件（<code>crates/synop-translate/src/</code>）<a class="anchor" href="#rust-核心组件cratessynop-translatesrc" aria-label="Link to section">#</a></h3>

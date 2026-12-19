@@ -73,14 +73,56 @@
 <p>SynOP behandelt <strong>die Eliminierung von NULL, NaN und Inf als erstklassige Invariante des Typsystems</strong> — nicht als nachträgliche Fehlerbehandlung.</p>
 <hr />
 <h2 id="1-das-fünf-schichten-abwehrmodell">1. Das Fünf-Schichten-Abwehrmodell<a class="anchor" href="#1-das-fünf-schichten-abwehrmodell" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    L1[&quot;1. Crate-Grenze&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;0 produktive .unwrap()&quot;]
-    L2[&quot;2. Physischer NULL-Ausschluss&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
-    L3[&quot;3. Domänenspezifische Skalar-Newtypes&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
-    L4[&quot;4. Zero-Byte-Typestate&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
-    L5[&quot;5. Zero-Extra-Pass-Latch&lt;br/&gt;4B DeviceNumericStatus&lt;br/&gt;Affines VerifiedGrads&amp;lt;&#x27;a&amp;gt;&quot;]
-
-    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 349.8 650.0" width="350" height="650" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 174.9 97.5 C 174.9 123.4, 174.9 125.6, 174.9 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 174.9 225.0 C 174.9 250.9, 174.9 253.1, 174.9 279.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 174.9 352.5 C 174.9 378.4, 174.9 380.6, 174.9 406.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 174.9 498.5 C 174.9 524.4, 174.9 526.6, 174.9 552.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="75.8" y="24.0" width="198.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="76.8" y="25.0" width="196.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="174.9" y="46.2" text-anchor="middle" class="dg-title">1. Crate-Grenze</text>
+    <text x="174.9" y="64.8" text-anchor="middle" class="dg-sub">#![forbid(unsafe_code)]</text>
+    <text x="174.9" y="83.2" text-anchor="middle" class="dg-sub">0 produktive .unwrap()</text>
+  </g>
+  <g class="dg-node">
+    <rect x="38.8" y="151.5" width="272.2" height="73.5" rx="9" class="dg-box" />
+    <rect x="39.8" y="152.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="174.9" y="173.8" text-anchor="middle" class="dg-title">2. Physischer NULL-Ausschluss</text>
+    <text x="174.9" y="192.2" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64)</text>
+    <text x="174.9" y="210.8" text-anchor="middle" class="dg-sub">DeviceBacking::{Empty, Allocated}</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="279.0" width="301.8" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="280.0" width="299.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="174.9" y="301.2" text-anchor="middle" class="dg-title">3. Domänenspezifische Skalar-Newtypes</text>
+    <text x="174.9" y="319.8" text-anchor="middle" class="dg-sub">FiniteF32 / PositiveF32</text>
+    <text x="174.9" y="338.2" text-anchor="middle" class="dg-sub">LogProbF32 / UnitIntervalF32</text>
+  </g>
+  <g class="dg-node">
+    <rect x="75.8" y="406.5" width="198.2" height="92.0" rx="9" class="dg-box" />
+    <rect x="76.8" y="407.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="174.9" y="428.8" text-anchor="middle" class="dg-title">4. Zero-Byte-Typestate</text>
+    <text x="174.9" y="447.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Finite&gt;</text>
+    <text x="174.9" y="465.8" text-anchor="middle" class="dg-sub">TypedTensor&lt;MaskSafe&gt;</text>
+    <text x="174.9" y="484.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Unverified&gt;</text>
+  </g>
+  <g class="dg-node">
+    <rect x="68.4" y="552.5" width="213.0" height="73.5" rx="9" class="dg-box" />
+    <rect x="69.4" y="553.5" width="211.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="174.9" y="574.8" text-anchor="middle" class="dg-title">5. Zero-Extra-Pass-Latch</text>
+    <text x="174.9" y="593.2" text-anchor="middle" class="dg-sub">4B DeviceNumericStatus</text>
+    <text x="174.9" y="611.8" text-anchor="middle" class="dg-sub">Affines VerifiedGrads&lt;&#x27;a&gt;</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-crate-weite-unsafe-eindämmung-null-unwrap">2. Crate-weite <code>unsafe</code>-Eindämmung &amp; null <code>.unwrap()</code><a class="anchor" href="#2-crate-weite-unsafe-eindämmung-null-unwrap" aria-label="Link to section">#</a></h2>
 <ul><li><strong>Reine Rust-Kern-Crates</strong> (<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-dist</code>, <code>synop-graph</code>, <code>synop-tensor</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-serve</code>, <code>synop-framework</code>, <code>synop-translate</code>) erzwingen <code>#![forbid(unsafe_code)]</code> direkt im Crate-Root.</li><li><strong>Isolation von <code>unsafe</code></strong>: <code>unsafe</code>-Code existiert ausschließlich in OS-/Hardware-Grenzmodulen (<code>synop-hal::pal</code>, dynamischen Gerätetreiber-Loadern sowie FFI-ABI-Einstiegspunkten in <code>synop-ffi</code> / <code>synop-node</code>) und ist anhand expliziter Invarianten auditiert.</li><li><strong>Kein produktives <code>.unwrap()</code></strong>: Produktivcode gibt typisierte Fehler (<code>ComputeError</code>, <code>HalError</code>, <code>InspectError</code>, <code>TranslateError</code> usw.) zurück, statt Panics auszulösen.</li><li><strong>Verbot NaN-unsicherer Ordnung</strong>: <code>clippy.toml</code> untersagt <code>partial_cmp</code> zugunsten totaler Ordnung (<code>f32::total_cmp</code> / <code>f64::total_cmp</code>), sodass <code>NaN</code> niemals stillschweigend Sortierungen, <code>argmax</code> oder Top-<span class="math">k</span>-Routing verfälscht.</li></ul>
@@ -127,21 +169,6 @@ TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

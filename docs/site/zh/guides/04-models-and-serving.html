@@ -81,14 +81,72 @@
 <h2 id="2-layer-5-生产级推理服务引擎synop-serve">2. Layer 5 — 生产级推理服务引擎（<code>synop-serve</code>）<a class="anchor" href="#2-layer-5-生产级推理服务引擎synop-serve" aria-label="Link to section">#</a></h2>
 <p><code>synop-serve</code> 提供可嵌入的纯 Rust 推理运行时，专为低延迟、高吞吐在线服务打造，且不依赖任何外部 C++ 库。</p>
 <h3 id="核心服务子系统">核心服务子系统<a class="anchor" href="#核心服务子系统" aria-label="Link to section">#</a></h3>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    REQ[&quot;传入请求&lt;br/&gt;(Text / Image / Video / Audio)&quot;] --&gt; SCH[&quot;连续批处理调度器&lt;br/&gt;(Continuous Batching)&quot;]
-    SCH --&gt; RAD[&quot;前缀基数树缓存&lt;br/&gt;(Shared Prompt KV)&quot;]
-    SCH --&gt; PKV[&quot;分页 KV 块分配器&lt;br/&gt;(Zero Fragmentation)&quot;]
-    SCH --&gt; LORA[&quot;多 LoRA 路由器&lt;br/&gt;(Per-Request Adapters)&quot;]
-    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;执行引擎&lt;br/&gt;(Prefill / Decode / Disaggregated)&quot;]
-    EXEC --&gt; SPEC[&quot;投机解码验证器&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
-    SPEC --&gt; OUT[&quot;流式输出 + 遥测监控&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 632.0 645.0" width="632" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 316.0 79.0 C 316.0 104.9, 316.0 107.1, 316.0 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 188.0 C 316.0 213.9, 104.6 216.1, 104.6 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 188.0 C 316.0 213.9, 301.2 216.1, 301.2 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 188.0 C 316.0 213.9, 512.6 216.1, 512.6 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 104.6 297.0 C 104.6 322.9, 316.0 325.1, 316.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 301.2 297.0 C 301.2 322.9, 316.0 325.1, 316.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 512.6 297.0 C 512.6 322.9, 316.0 325.1, 316.0 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 406.0 C 316.0 431.9, 316.0 434.1, 316.0 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 316.0 515.0 C 316.0 540.9, 316.0 543.1, 316.0 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="191.0" y="24.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="192.0" y="25.0" width="248.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="316.0" y="46.2" text-anchor="middle" class="dg-title">传入请求</text>
+    <text x="316.0" y="64.8" text-anchor="middle" class="dg-sub">(Text / Image / Video / Audio)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="224.3" y="133.0" width="183.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="225.3" y="134.0" width="181.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="316.0" y="155.2" text-anchor="middle" class="dg-title">连续批处理调度器</text>
+    <text x="316.0" y="173.8" text-anchor="middle" class="dg-sub">(Continuous Batching)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="242.0" width="161.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="243.0" width="159.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="104.6" y="264.2" text-anchor="middle" class="dg-title">前缀基数树缓存</text>
+    <text x="104.6" y="282.8" text-anchor="middle" class="dg-sub">(Shared Prompt KV)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="213.2" y="242.0" width="176.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="214.2" y="243.0" width="174.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="301.2" y="264.2" text-anchor="middle" class="dg-title">分页 KV 块分配器</text>
+    <text x="301.2" y="282.8" text-anchor="middle" class="dg-sub">(Zero Fragmentation)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="417.2" y="242.0" width="190.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="418.2" y="243.0" width="188.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="512.6" y="264.2" text-anchor="middle" class="dg-title">多 LoRA 路由器</text>
+    <text x="512.6" y="282.8" text-anchor="middle" class="dg-sub">(Per-Request Adapters)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="176.2" y="351.0" width="279.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="177.2" y="352.0" width="277.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="316.0" y="373.2" text-anchor="middle" class="dg-title">执行引擎</text>
+    <text x="316.0" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / Disaggregated)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="216.9" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="217.9" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="316.0" y="482.2" text-anchor="middle" class="dg-title">投机解码验证器</text>
+    <text x="316.0" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="238.2" y="569.0" width="155.6" height="52.0" rx="9" class="dg-box" />
+    <rect x="239.2" y="570.0" width="153.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="316.0" y="599.0" text-anchor="middle" class="dg-title">流式输出 + 遥测监控</text>
+  </g>
+</svg></figure>
 <ul><li><strong>连续批处理调度器（Continuous Batching Scheduler）</strong>：支持 token 级迭代调度，内置抢占机制、分块预填充（chunked prefill）、优先级队列与延迟 SLA 跟踪。</li><li><strong>分页 KV 缓存（Paged KV Cache）</strong>：通过每序列块表将定长物理 KV 块映射至逻辑序列（配合 <code>paged_attention_splitk</code> 与 <code>absorbed_mla_paged_attention</code>），彻底消除外部显存碎片。</li><li><strong>前缀基数树缓存（Prefix Radix Cache）</strong>：跨系统提示词、少样本模板与思维树（Tree-of-Thought）展开自动共享公共前缀，避免重复 Prefill 计算。</li><li><strong>多 LoRA 热切换（Multi-LoRA Hot-Swapping）</strong>：在同一连续批次内并发服务多个微调 LoRA 适配器。</li><li><strong>投机解码与分块扩散草稿（Speculative &amp; Block-Diffusion Drafting）</strong>：</li><li><code>DSparkConfidenceDrafter</code>（基于置信度门控的投机草稿生成）</li><li><code>DFlashBlockDiffusionDrafter</code>（并行分块扩散草稿生成）</li><li><code>MtpModuleChain</code>（多 token 预测头） 采用严格拒绝采样（exact rejection sampling），确保最终输出分布与目标模型在数学上完全一致。</li></ul>
 <h3 id="6-种推理服务范式">6 种推理服务范式<a class="anchor" href="#6-种推理服务范式" aria-label="Link to section">#</a></h3>
 <ol><li><strong>自回归 Token 流式生成</strong>（结合分页 KV 与投机解码的 LLM 与 VLM）</li><li><strong>迭代去噪 / 流采样</strong>（图像/视频 DiT、Flux、Rectified Flow 以及 DMD2/sCM 少步生成器）</li><li><strong>编码器-解码器 / 音频流式处理</strong>（Whisper、Conformer-RNNT、多码本 Audio-LM）</li><li><strong>向量嵌入与重排序批处理</strong>（高吞吐双向编码器）</li><li><strong>Prefill / Decode 分离式部署</strong>（通过 KV 传输互联的独立预填充池与解码池）</li><li><strong>边缘端 / 嵌入式单二进制推理</strong>（在 CPU、Metal UMA、Android JNI、iOS、Unity 与 Unreal Engine 5 上运行 GGUF <code>Q4_0</code>/<code>Q4_K</code> 量化模型）</li></ol>
@@ -112,21 +170,6 @@ print(cfg)</code></pre></div>
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

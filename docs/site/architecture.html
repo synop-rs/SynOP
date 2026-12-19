@@ -72,6 +72,9 @@
 <h1>Formal UML Architecture &amp; Diagrams</h1>
 <p>Formal architecture specification documents and rendered PlantUML diagrams covering Deployment, Component, Object, Sequence, and Class views. (<strong>13</strong> specs &middot; <strong>371</strong> rendered PlantUML diagrams)</p>
 
+<div class="arch-gallery"><figure class="arch-fig"><a href="assets/diagrams/01-full-layer-dag.png" target="_blank" rel="noopener"><img src="assets/diagrams/01-full-layer-dag.png" alt="01. Full Layer Dependency DAG (Foundation → L0–L6 → Interop)" loading="lazy" /></a><figcaption>01. Full Layer Dependency DAG (Foundation → L0–L6 → Interop)</figcaption></figure><figure class="arch-fig"><a href="assets/diagrams/02-compute-and-quantization.png" target="_blank" rel="noopener"><img src="assets/diagrams/02-compute-and-quantization.png" alt="02. Compute Core, Attention &amp; Block Quantization Architecture" loading="lazy" /></a><figcaption>02. Compute Core, Attention &amp; Block Quantization Architecture</figcaption></figure><figure class="arch-fig"><a href="assets/diagrams/03-introspection-and-control.png" target="_blank" rel="noopener"><img src="assets/diagrams/03-introspection-and-control.png" alt="03. Deep Introspection, Telemetry &amp; Safety Control Plane" loading="lazy" /></a><figcaption>03. Deep Introspection, Telemetry &amp; Safety Control Plane</figcaption></figure><figure class="arch-fig"><a href="assets/diagrams/04-dual-axis-translator.png" target="_blank" rel="noopener"><img src="assets/diagrams/04-dual-axis-translator.png" alt="04. Dual-Axis Interop: Central Hub Translator &amp; C99 FFI" loading="lazy" /></a><figcaption>04. Dual-Axis Interop: Central Hub Translator &amp; C99 FFI</figcaption></figure></div>
+
+<h2>UML Specifications</h2>
 <div class="table-wrap">
 <table>
   <thead><tr><th>Specification</th><th>Title</th><th>Source</th></tr></thead>
@@ -103,21 +106,6 @@
   </div>
 
   <script src="assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

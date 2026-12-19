@@ -27,6 +27,8 @@ import json
 import pathlib
 import re
 import shutil
+import unicodedata
+import xml.etree.ElementTree as ET
 from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -424,6 +426,315 @@ def render_inline(text: str, page_is_guide: bool = True) -> str:
     return s
 
 
+def _display_width(text: str) -> float:
+    """Estimates visual character width accounting for wide CJK glyphs (KO/ZH)."""
+    w = 0.0
+    for ch in text:
+        eaw = unicodedata.east_asian_width(ch)
+        w += 1.78 if eaw in ("W", "F") else 1.0
+    return w
+
+
+def render_mermaid_to_svg(code: str, diagram_idx: int) -> str:
+    """Compiles Mermaid `flowchart LR` / `flowchart TD` blocks into crisp, theme-aware inline SVG.
+
+    Zero external JS/CDN dependency: renders instantly offline, inside PDF handbooks, and
+    adapts dynamically to Dark / Light themes via CSS variables.
+    """
+    raw_lines = [ln.strip() for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("%%")]
+    if not raw_lines:
+        return ""
+
+    header = raw_lines[0]
+    m_dir = re.match(r"^(?:flowchart|graph)\s+(LR|RL|TD|TB)\b", header, re.I)
+    direction = m_dir.group(1).upper() if m_dir else "TD"
+    is_lr = direction in ("LR", "RL")
+
+    nodes: dict[str, dict[str, Any]] = {}
+    node_order: list[str] = []
+    edges: list[dict[str, Any]] = []
+
+    def _register_node(nid: str, shape: str = "box", raw_label: str | None = None) -> None:
+        if nid not in nodes:
+            nodes[nid] = {"id": nid, "shape": shape, "lines": [nid]}
+            node_order.append(nid)
+        if raw_label is not None:
+            unesc = html.unescape(raw_label)
+            split_lines = [s.strip() for s in re.split(r"<br\s*/?>", unesc, flags=re.I) if s.strip()]
+            nodes[nid]["lines"] = split_lines or [nid]
+            nodes[nid]["shape"] = shape
+
+    node_pat = re.compile(
+        r"""([A-Za-z0-9_]+)(?:\s*(?:\["([^"]*)"\]|\{"([^"]*)"\}|\("([^"]*)"\)|\[([^\]]*)\]))?"""
+    )
+
+    def _split_top_level_amp(expr: str) -> list[str]:
+        parts: list[str] = []
+        buf: list[str] = []
+        in_quote = False
+        depth = 0
+        for ch in expr:
+            if ch == '"':
+                in_quote = not in_quote
+                buf.append(ch)
+            elif not in_quote and ch in "[{(":
+                depth += 1
+                buf.append(ch)
+            elif not in_quote and ch in "]})":
+                depth = max(0, depth - 1)
+                buf.append(ch)
+            elif not in_quote and depth == 0 and ch == "&":
+                parts.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
+        if buf:
+            parts.append("".join(buf).strip())
+        return [p for p in parts if p]
+
+    def _parse_group(expr: str) -> list[str]:
+        ids: list[str] = []
+        for part in _split_top_level_amp(expr):
+            if not part:
+                continue
+            m = node_pat.match(part)
+            if not m:
+                continue
+            nid = m.group(1)
+            if m.group(2) is not None:
+                _register_node(nid, "box", m.group(2))
+            elif m.group(3) is not None:
+                _register_node(nid, "diamond", m.group(3))
+            elif m.group(4) is not None:
+                _register_node(nid, "round", m.group(4))
+            elif m.group(5) is not None:
+                _register_node(nid, "box", m.group(5))
+            else:
+                _register_node(nid)
+            ids.append(nid)
+        return ids
+
+    arrow_split = re.compile(r"\s*(<-->|-->)\s*(?:\|\"?([^|\"]*)\"?\|)?\s*")
+
+    for line in raw_lines[1:]:
+        if line.startswith(("subgraph ", "end", "style ", "classDef ", "class ")):
+            continue
+        # Tokenize chained edges: A --> B -->|label| C
+        pos = 0
+        segments: list[str] = []
+        connectors: list[tuple[str, str]] = []
+        for m in arrow_split.finditer(line):
+            segments.append(line[pos : m.start()].strip())
+            connectors.append((m.group(1), html.unescape((m.group(2) or "").strip())))
+            pos = m.end()
+        segments.append(line[pos:].strip())
+
+        if len(segments) == 1:
+            _parse_group(segments[0])
+        else:
+            parsed_groups = [_parse_group(seg) for seg in segments]
+            for i_conn, (arrow, elabel) in enumerate(connectors):
+                srcs = parsed_groups[i_conn]
+                dsts = parsed_groups[i_conn + 1]
+                for s_id in srcs:
+                    for d_id in dsts:
+                        edges.append(
+                            {
+                                "src": s_id,
+                                "dst": d_id,
+                                "bidir": arrow == "<-->",
+                                "label": elabel,
+                            }
+                        )
+
+    if not node_order:
+        return f'<pre class="mermaid-fallback">{html.escape(code)}</pre>'
+
+    # Measure each node box accurately for Latin + CJK text
+    char_px = 7.4
+    line_h = 18.5
+    for nid in node_order:
+        nd = nodes[nid]
+        max_w = max((_display_width(ln) for ln in nd["lines"]), default=6.0)
+        pad_x = 34 if nd["shape"] == "diamond" else 28
+        pad_y = 22 if nd["shape"] == "diamond" else 18
+        nd["w"] = max(136.0, min(330.0, max_w * char_px + pad_x))
+        nd["h"] = max(52.0, len(nd["lines"]) * line_h + pad_y)
+
+    # Topological longest-path layer assignment (handles cycles/bidir safely)
+    in_adj: dict[str, list[str]] = {nid: [] for nid in node_order}
+    out_adj: dict[str, list[str]] = {nid: [] for nid in node_order}
+    for e in edges:
+        if e["src"] != e["dst"]:
+            out_adj[e["src"]].append(e["dst"])
+            in_adj[e["dst"]].append(e["src"])
+
+    rank: dict[str, int] = {nid: 0 for nid in node_order}
+    for _ in range(len(node_order)):
+        changed = False
+        for e in edges:
+            s_id, d_id = e["src"], e["dst"]
+            if s_id == d_id:
+                continue
+            # Keep bidirectional side-kick nodes (like SRW <--> REG with in_deg==1) on next rank or same branch
+            if rank[d_id] < rank[s_id] + 1:
+                rank[d_id] = rank[s_id] + 1
+                changed = True
+        if not changed:
+            break
+
+    layers: dict[int, list[str]] = {}
+    for nid in node_order:
+        layers.setdefault(rank[nid], []).append(nid)
+    sorted_ranks = sorted(layers.keys())
+
+    # Wide 5+ stage LR pipelines render far crisper and more legibly as top-down flows
+    if is_lr and len(sorted_ranks) >= 5:
+        is_lr = False
+
+    # Coordinates layout
+    gap_main = 56.0 if is_lr else 54.0
+    gap_cross = 24.0 if is_lr else 28.0
+    margin = 24.0
+
+    # Extra main-axis gap if any edge leaving a layer carries a label
+    layer_extra_gap: dict[int, float] = {r: 0.0 for r in sorted_ranks}
+    for e in edges:
+        if e["label"]:
+            r_src = rank[e["src"]]
+            layer_extra_gap[r_src] = max(layer_extra_gap.get(r_src, 0.0), 26.0 if not is_lr else 44.0)
+
+    if is_lr:
+        # Compute column widths and total cross height per column
+        col_w = {r: max(nodes[nid]["w"] for nid in layers[r]) for r in sorted_ranks}
+        col_h = {
+            r: sum(nodes[nid]["h"] for nid in layers[r]) + gap_cross * max(0, len(layers[r]) - 1)
+            for r in sorted_ranks
+        }
+        max_h = max(col_h.values(), default=80.0)
+        x_cur = margin
+        for r in sorted_ranks:
+            c_nodes = layers[r]
+            y_cur = margin + (max_h - col_h[r]) / 2.0
+            for nid in c_nodes:
+                nd = nodes[nid]
+                nd["x"] = x_cur + (col_w[r] - nd["w"]) / 2.0
+                nd["y"] = y_cur
+                y_cur += nd["h"] + gap_cross
+            x_cur += col_w[r] + gap_main + layer_extra_gap.get(r, 0.0)
+        total_w = x_cur - gap_main - layer_extra_gap.get(sorted_ranks[-1], 0.0) + margin
+        total_h = max_h + 2 * margin
+    else:
+        row_h = {r: max(nodes[nid]["h"] for nid in layers[r]) for r in sorted_ranks}
+        row_w = {
+            r: sum(nodes[nid]["w"] for nid in layers[r]) + gap_cross * max(0, len(layers[r]) - 1)
+            for r in sorted_ranks
+        }
+        max_w = max(row_w.values(), default=240.0)
+        y_cur = margin
+        for r in sorted_ranks:
+            r_nodes = layers[r]
+            x_cur = margin + (max_w - row_w[r]) / 2.0
+            for nid in r_nodes:
+                nd = nodes[nid]
+                nd["x"] = x_cur
+                nd["y"] = y_cur + (row_h[r] - nd["h"]) / 2.0
+                x_cur += nd["w"] + gap_cross
+            y_cur += row_h[r] + gap_main + layer_extra_gap.get(r, 0.0)
+        total_w = max_w + 2 * margin
+        total_h = y_cur - gap_main - layer_extra_gap.get(sorted_ranks[-1], 0.0) + margin
+
+    # Emit crisp theme-aware SVG
+    marker_end = f"synop-arrow-end-{diagram_idx}"
+    marker_start = f"synop-arrow-start-{diagram_idx}"
+    svg: list[str] = [
+        f'<svg class="synop-diagram" viewBox="0 0 {total_w:.1f} {total_h:.1f}" '
+        f'width="{total_w:.0f}" height="{total_h:.0f}" role="img" aria-label="SynOP architecture diagram" '
+        f'xmlns="http://www.w3.org/2000/svg">',
+        "<defs>",
+        f'  <marker id="{marker_end}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">',
+        '    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />',
+        "  </marker>",
+        f'  <marker id="{marker_start}" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">',
+        '    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />',
+        "  </marker>",
+        "</defs>",
+    ]
+
+    # Draw edges first so nodes sit cleanly on top
+    edge_labels_svg: list[str] = []
+    for e in edges:
+        s = nodes[e["src"]]
+        d = nodes[e["dst"]]
+        if is_lr:
+            x1, y1 = s["x"] + s["w"], s["y"] + s["h"] / 2.0
+            x2, y2 = d["x"], d["y"] + d["h"] / 2.0
+            dx = max(24.0, abs(x2 - x1) * 0.45)
+            path_d = f"M {x1:.1f} {y1:.1f} C {x1 + dx:.1f} {y1:.1f}, {x2 - dx:.1f} {y2:.1f}, {x2:.1f} {y2:.1f}"
+            mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+        else:
+            x1, y1 = s["x"] + s["w"] / 2.0, s["y"] + s["h"]
+            x2, y2 = d["x"] + d["w"] / 2.0, d["y"]
+            dy = max(22.0, abs(y2 - y1) * 0.48)
+            path_d = f"M {x1:.1f} {y1:.1f} C {x1:.1f} {y1 + dy:.1f}, {x2:.1f} {y2 - dy:.1f}, {x2:.1f} {y2:.1f}"
+            mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+
+        m_start_attr = f' marker-start="url(#{marker_start})"' if e["bidir"] else ""
+        svg.append(
+            f'  <path d="{path_d}" class="dg-edge" marker-end="url(#{marker_end})"{m_start_attr} />'
+        )
+        if e["label"]:
+            lbl = e["label"]
+            bw = max(56.0, _display_width(lbl) * 6.4 + 18.0)
+            bh = 20.0
+            edge_labels_svg.append(
+                f'  <g class="dg-edge-label">'
+                f'<rect x="{mx - bw / 2.0:.1f}" y="{my - bh / 2.0:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="9" />'
+                f'<text x="{mx:.1f}" y="{my + 3.8:.1f}" text-anchor="middle">{html.escape(lbl)}</text>'
+                f"</g>"
+            )
+
+    # Draw nodes
+    for nid in node_order:
+        nd = nodes[nid]
+        x, y, w, h = nd["x"], nd["y"], nd["w"], nd["h"]
+        is_decision = nd["shape"] == "diamond"
+        cls = "dg-node dg-node-decision" if is_decision else "dg-node"
+        svg.append(f'  <g class="{cls}">')
+        if is_decision:
+            # Crisp chamfered decision octagon/pill with forged-copper accent
+            ch = 12.0
+            pts = (
+                f"{x + ch:.1f},{y:.1f} {x + w - ch:.1f},{y:.1f} "
+                f"{x + w:.1f},{y + ch:.1f} {x + w:.1f},{y + h - ch:.1f} "
+                f"{x + w - ch:.1f},{y + h:.1f} {x + ch:.1f},{y + h:.1f} "
+                f"{x:.1f},{y + h - ch:.1f} {x:.1f},{y + ch:.1f}"
+            )
+            svg.append(f'    <polygon points="{pts}" class="dg-box-decision" />')
+        else:
+            svg.append(f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="9" class="dg-box" />')
+            # Crisp top accent hairline on every box
+            accent_cls = "dg-bar-copper" if rank[nid] == 0 or rank[nid] == sorted_ranks[-1] else "dg-bar-teal"
+            svg.append(
+                f'    <rect x="{x + 1:.1f}" y="{y + 1:.1f}" width="{w - 2:.1f}" height="3" rx="1.5" class="{accent_cls}" />'
+            )
+
+        n_lines = len(nd["lines"])
+        start_y = y + (h - (n_lines - 1) * line_h) / 2.0 + 4.0
+        cx = x + w / 2.0
+        for li, text_ln in enumerate(nd["lines"]):
+            t_cls = "dg-title" if li == 0 else "dg-sub"
+            svg.append(
+                f'    <text x="{cx:.1f}" y="{start_y + li * line_h:.1f}" text-anchor="middle" class="{t_cls}">'
+                f"{html.escape(text_ln)}</text>"
+            )
+        svg.append("  </g>")
+
+    svg.extend(edge_labels_svg)
+    svg.append("</svg>")
+    return "\n".join(svg)
+
+
 def render_markdown(
     md_text: str,
     *,
@@ -434,6 +745,7 @@ def render_markdown(
     out: list[str] = []
     toc: list[dict[str, Any]] = []
     used_ids: set[str] = set()
+    diagram_counter = 0
     i = 0
     n = len(lines)
 
@@ -470,7 +782,9 @@ def render_markdown(
             i += 1
             raw_code = "\n".join(code_lines)
             if lang == "mermaid":
-                out.append(f'<div class="mermaid-wrap"><pre class="mermaid">{html.escape(raw_code)}</pre></div>')
+                diagram_counter += 1
+                svg_html = render_mermaid_to_svg(raw_code, diagram_counter)
+                out.append(f'<figure class="diagram-card">{svg_html}</figure>')
             else:
                 lang_label = lang or "text"
                 out.append(
@@ -982,9 +1296,90 @@ tbody tr:hover { background: var(--accent-soft); }
   border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
-.mermaid-wrap {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1.1rem; margin: 1.15rem 0; overflow-x: auto;
+.diagram-card {
+  background: var(--bg-surface);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.15rem 1rem;
+  margin: 1.25rem 0 1.6rem;
+  overflow-x: auto;
+  text-align: center;
+}
+.synop-diagram {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+.dg-box {
+  fill: var(--bg-card);
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+}
+.dg-box-decision {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.dg-bar-copper { fill: var(--accent); }
+.dg-bar-teal { fill: var(--teal); }
+.dg-edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.65;
+}
+.dg-arrow-head { fill: var(--accent); }
+.dg-edge-label rect {
+  fill: var(--bg-surface);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.dg-edge-label text {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dg-title {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.2px;
+  font-weight: 700;
+}
+.dg-sub {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.6px;
+  font-weight: 500;
+}
+.arch-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 1.1rem;
+  margin: 1.2rem 0 2rem;
+}
+.arch-fig {
+  margin: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.arch-fig img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+  padding: 0.65rem;
+}
+.arch-fig figcaption {
+  padding: 0.7rem 0.95rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
 }
 
 /* Prev / Next */
@@ -1302,21 +1697,6 @@ def render_shell(
   </div>
 
   <script src="{root_base}assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {{
-      try {{
-        const {{ default: mermaid }} = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({{
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? {{ primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }}
-            : {{ primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }}
-        }});
-      }} catch (_) {{ /* offline fallback displays clean pre block */ }}
-    }}
-  </script>
   {extra_scripts}
 </body>
 </html>
@@ -1585,6 +1965,23 @@ python3 scripts/build_docs.py --verify</code></pre></div>
 
 def build_architecture_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], root_base: str) -> str:
     s = catalog["summary"]
+    overview_pngs = [
+        ("01-full-layer-dag.png", "01. Full Layer Dependency DAG (Foundation → L0–L6 → Interop)"),
+        ("02-compute-and-quantization.png", "02. Compute Core, Attention & Block Quantization Architecture"),
+        ("03-introspection-and-control.png", "03. Deep Introspection, Telemetry & Safety Control Plane"),
+        ("04-dual-axis-translator.png", "04. Dual-Axis Interop: Central Hub Translator & C99 FFI"),
+    ]
+    gallery_items = []
+    for fname, cap in overview_pngs:
+        if (ARCH_DIR / "diagrams" / "01-architecture" / "rendered" / fname).exists():
+            gallery_items.append(
+                f'<figure class="arch-fig">'
+                f'<a href="{root_base}assets/diagrams/{fname}" target="_blank" rel="noopener">'
+                f'<img src="{root_base}assets/diagrams/{fname}" alt="{html.escape(cap)}" loading="lazy" />'
+                f'</a><figcaption>{html.escape(cap)}</figcaption></figure>'
+            )
+    gallery_html = f'<div class="arch-gallery">{"".join(gallery_items)}</div>' if gallery_items else ""
+
     rows = "\n".join(
         f'<tr><td><code>{html.escape(d["file"])}</code></td><td>{html.escape(d["title"])}</td>'
         f'<td><a href="{REPO_URL}/blob/main/{html.escape(d["path"])}" target="_blank" rel="noopener">GitHub Spec</a></td></tr>'
@@ -1594,6 +1991,9 @@ def build_architecture_page(lang: str, ui: dict[str, Any], catalog: dict[str, An
 <h1>{html.escape(ui["arch_title"])}</h1>
 <p>{html.escape(ui["arch_desc"])} (<strong>{s['architecture_specs']}</strong> specs &middot; <strong>{s['rendered_uml_diagrams']}</strong> rendered PlantUML diagrams)</p>
 
+{gallery_html}
+
+<h2>UML Specifications</h2>
 <div class="table-wrap">
 <table>
   <thead><tr><th>Specification</th><th>Title</th><th>Source</th></tr></thead>
@@ -1804,6 +2204,12 @@ def build_all() -> dict[str, Any]:
     logo_src = REPO_ROOT / "SynOP_logo.png"
     if logo_src.exists():
         shutil.copy2(logo_src, SITE_DIR / "assets" / "SynOP_logo.png")
+    arch_png_dir = ARCH_DIR / "diagrams" / "01-architecture" / "rendered"
+    if arch_png_dir.exists():
+        dst_diag = SITE_DIR / "assets" / "diagrams"
+        dst_diag.mkdir(parents=True, exist_ok=True)
+        for png in sorted(arch_png_dir.glob("*.png")):
+            shutil.copy2(png, dst_diag / png.name)
 
     # Build English first to obtain canonical RAG chunks & root handbook
     en_chunks, en_search_n, en_handbook = build_locale("en", catalog, 0)
@@ -1849,10 +2255,16 @@ def verify_built_site() -> None:
             json.loads(line)
 
     broken: list[tuple[str, str]] = []
+    svg_count = 0
     for html_file in sorted(SITE_DIR.rglob("*.html")):
+        text = html_file.read_text(encoding="utf-8")
+        # Validate every build-time compiled inline SVG is strict well-formed XML
+        for sm in re.finditer(r"<svg\b.*?</svg>", text, re.S):
+            ET.fromstring(sm.group(0))
+            svg_count += 1
+        assert '<pre class="mermaid">' not in text, f"unrendered raw mermaid block in {html_file}"
         if html_file.name == "SynOP-Handbook.html":
             continue
-        text = html_file.read_text(encoding="utf-8")
         for m in re.finditer(r'(?:href|src)="([^"]+)"', text):
             href = m.group(1)
             if href.startswith(("http://", "https://", "mailto:", "#")) or "rustdoc/" in href:
@@ -1863,6 +2275,8 @@ def verify_built_site() -> None:
             target = (html_file.parent / rel).resolve()
             if not target.exists():
                 broken.append((str(html_file.relative_to(SITE_DIR)), href))
+    if svg_count < 24:
+        raise RuntimeError(f"Expected >= 24 compiled SVG diagrams across 6 locales, got {svg_count}")
     if broken:
         raise RuntimeError(f"Broken internal links in docs/site: {broken[:10]}")
 

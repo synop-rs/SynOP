@@ -81,14 +81,72 @@
 <h2 id="2-layer-5-produktions-serving-engine-synop-serve">2. Layer 5 — Produktions-Serving-Engine (<code>synop-serve</code>)<a class="anchor" href="#2-layer-5-produktions-serving-engine-synop-serve" aria-label="Link to section">#</a></h2>
 <p><code>synop-serve</code> bietet eine einbettbare, rein in Rust geschriebene Inferenz-Runtime für niedrige Latenz und hohen Durchsatz — ganz ohne externe C++-Abhängigkeiten.</p>
 <h3 id="zentrale-serving-subsysteme">Zentrale Serving-Subsysteme<a class="anchor" href="#zentrale-serving-subsysteme" aria-label="Link to section">#</a></h3>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
-    REQ[&quot;Eingehende Anfragen&lt;br/&gt;(Text / Bild / Video / Audio)&quot;] --&gt; SCH[&quot;Continuous-Batching-&lt;br/&gt;Scheduler&quot;]
-    SCH --&gt; RAD[&quot;Prefix-Radix-Cache&lt;br/&gt;(Gemeinsames Prompt-KV)&quot;]
-    SCH --&gt; PKV[&quot;Paged-KV-Block-Allokator&lt;br/&gt;(Keine Fragmentierung)&quot;]
-    SCH --&gt; LORA[&quot;Multi-LoRA-Router&lt;br/&gt;(Adapter pro Anfrage)&quot;]
-    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;Execution Engine&lt;br/&gt;(Prefill / Decode / Disaggregated)&quot;]
-    EXEC --&gt; SPEC[&quot;Speculative Verifier&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
-    SPEC --&gt; OUT[&quot;Streaming-Ausgabe + Telemetrie&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 691.2 645.0" width="691" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 345.6 79.0 C 345.6 104.9, 345.6 107.1, 345.6 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 345.6 188.0 C 345.6 213.9, 123.1 216.1, 123.1 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 345.6 188.0 C 345.6 213.9, 353.0 216.1, 353.0 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 345.6 188.0 C 345.6 213.9, 575.5 216.1, 575.5 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 123.1 297.0 C 123.1 322.9, 345.6 325.1, 345.6 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 353.0 297.0 C 353.0 322.9, 345.6 325.1, 345.6 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 575.5 297.0 C 575.5 322.9, 345.6 325.1, 345.6 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 345.6 406.0 C 345.6 431.9, 345.6 434.1, 345.6 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 345.6 515.0 C 345.6 540.9, 345.6 543.1, 345.6 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="224.3" y="24.0" width="242.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="225.3" y="25.0" width="240.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="345.6" y="46.2" text-anchor="middle" class="dg-title">Eingehende Anfragen</text>
+    <text x="345.6" y="64.8" text-anchor="middle" class="dg-sub">(Text / Bild / Video / Audio)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="257.6" y="133.0" width="176.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="258.6" y="134.0" width="174.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="345.6" y="155.2" text-anchor="middle" class="dg-title">Continuous-Batching-</text>
+    <text x="345.6" y="173.8" text-anchor="middle" class="dg-sub">Scheduler</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="242.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="25.0" y="243.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="123.1" y="264.2" text-anchor="middle" class="dg-title">Prefix-Radix-Cache</text>
+    <text x="123.1" y="282.8" text-anchor="middle" class="dg-sub">(Gemeinsames Prompt-KV)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="250.2" y="242.0" width="205.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="251.2" y="243.0" width="203.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="353.0" y="264.2" text-anchor="middle" class="dg-title">Paged-KV-Block-Allokator</text>
+    <text x="353.0" y="282.8" text-anchor="middle" class="dg-sub">(Keine Fragmentierung)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="483.8" y="242.0" width="183.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="484.8" y="243.0" width="181.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="575.5" y="264.2" text-anchor="middle" class="dg-title">Multi-LoRA-Router</text>
+    <text x="575.5" y="282.8" text-anchor="middle" class="dg-sub">(Adapter pro Anfrage)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="205.8" y="351.0" width="279.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="206.8" y="352.0" width="277.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="345.6" y="373.2" text-anchor="middle" class="dg-title">Execution Engine</text>
+    <text x="345.6" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / Disaggregated)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="246.5" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="247.5" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="345.6" y="482.2" text-anchor="middle" class="dg-title">Speculative Verifier</text>
+    <text x="345.6" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="220.6" y="569.0" width="250.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="221.6" y="570.0" width="248.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="345.6" y="599.0" text-anchor="middle" class="dg-title">Streaming-Ausgabe + Telemetrie</text>
+  </g>
+</svg></figure>
 <ul><li><strong>Continuous-Batching-Scheduler</strong>: Token-genaues Iterations-Scheduling mit Preemption, Chunked Prefill, Prioritätswarteschlangen und Latenz-SLA-Überwachung.</li><li><strong>Paged KV Cache</strong>: Physische KV-Blöcke fester Größe, abgebildet über sequenzspezifische Blocktabellen (<code>paged_attention_splitk</code> &amp; <code>absorbed_mla_paged_attention</code>), wodurch externe Speicherfragmentierung vollständig entfällt.</li><li><strong>Prefix Radix Cache</strong>: Automatische gemeinsame Nutzung von Präfixen über System-Prompts, Few-Shot-Templates und Tree-of-Thought-Rollouts hinweg (keine redundante Prefill-Berechnung).</li><li><strong>Multi-LoRA Hot-Swapping</strong>: Parallele Bedienung mehrerer feinabgestimmter LoRA-Adapter innerhalb eines einzigen kontinuierlichen Batches.</li><li><strong>Speculative &amp; Block-Diffusion Drafting</strong>:</li><li><code>DSparkConfidenceDrafter</code> (konfidenzgesteuertes spekulatives Drafting)</li><li><code>DFlashBlockDiffusionDrafter</code> (paralleles Block-Diffusion-Drafting)</li><li><code>MtpModuleChain</code> (Multi-Token-Prediction-Heads) mit exaktem Rejection Sampling, sodass die Ausgabeverteilungen mathematisch identisch zum Zielmodell bleiben.</li></ul>
 <h3 id="6-serving-paradigmen">6 Serving-Paradigmen<a class="anchor" href="#6-serving-paradigmen" aria-label="Link to section">#</a></h3>
 <ol><li><strong>Autoregressives Token-Streaming</strong> (LLMs &amp; VLMs mit Paged KV + Speculative Decoding)</li><li><strong>Iteratives Denoising / Flow Sampling</strong> (Bild-/Video-DiT, Flux, Rectified Flow, DMD2-/sCM-Few-Step-Generatoren)</li><li><strong>Encoder-Decoder- / Audio-Streaming</strong> (Whisper, Conformer-RNNT, Multi-Codebook Audio-LM)</li><li><strong>Embedding- &amp; Reranking-Batches</strong> (Hochdurchsatz-Bidirektional-Encoder)</li><li><strong>Disaggregated Prefill / Decode</strong> (Getrennte Prefill- und Decode-Pools verbunden über KV-Transfer)</li><li><strong>Edge- / Embedded-Single-Binary-Serving</strong> (Quantisiertes GGUF-<code>Q4_0</code>/<code>Q4_K</code>-Serving auf CPU, Metal UMA, Android JNI, iOS, Unity und Unreal Engine 5)</li></ol>
@@ -112,21 +170,6 @@ print(cfg)</code></pre></div>
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>

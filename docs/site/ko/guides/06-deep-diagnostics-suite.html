@@ -73,16 +73,81 @@
 <p><strong>SynOP 심층 진단 스위트</strong>(<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>외부 크레이트 0개</strong>)는 <strong>전체 6개 언어</strong>(Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23 / KMP)에서 수학적으로 엄밀한 실시간 내부 진단을 제공합니다.</p>
 <hr />
 <h2 id="1-아키텍처-개요">1. 아키텍처 개요<a class="anchor" href="#1-아키텍처-개요" aria-label="Link to section">#</a></h2>
-<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
-    M[&quot;모델 / 커스텀 연산 / 학습 스텝&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;정밀 Jacobi SVD &amp;amp; 행렬-프리&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
-    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;전방 1차 / 중앙 2차 /&lt;br/&gt;Richardson 4차 / O(1) Adjoint /&lt;br/&gt;헤시안 대칭성 / 결정성&quot;]
-    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spectral/StableRank&lt;br/&gt;FP8 &amp;amp; BF16 헤드룸&lt;br/&gt;Update-to-Weight &amp;amp; Welford 스파이크&quot;]
-
-    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
-    DS --&gt; JSON[&quot;RFC 8259 JSON&quot;]
-    DS --&gt; MD[&quot;Markdown 리포트&quot;]
-    DS --&gt; HTML[&quot;단독 실행 인터랙티브 SVG HTML&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
-    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(프레임워크 트레이너 훅)&quot;]</pre></div>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 860.7 461.0" width="861" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 430.3 76.0 C 430.3 106.4, 134.2 108.9, 134.2 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 76.0 C 430.3 101.9, 400.3 104.1, 400.3 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 76.0 C 430.3 101.9, 696.4 104.1, 696.4 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 134.2 212.8 C 134.2 243.1, 430.3 245.6, 430.3 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 400.3 222.0 C 400.3 247.9, 430.3 250.1, 430.3 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 696.4 222.0 C 696.4 247.9, 430.3 250.1, 430.3 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 354.6, 111.7 356.9, 111.7 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 354.6, 275.7 356.9, 275.7 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 353.9, 485.7 356.1, 485.7 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 430.3 328.0 C 430.3 353.9, 722.3 356.1, 722.3 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="314.3" y="24.0" width="232.1" height="52.0" rx="9" class="dg-box" />
+    <rect x="315.3" y="25.0" width="230.1" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="430.3" y="54.0" text-anchor="middle" class="dg-title">모델 / 커스텀 연산 / 학습 스텝</text>
+  </g>
+  <g class="dg-node">
+    <rect x="24.0" y="139.2" width="220.4" height="73.5" rx="9" class="dg-box" />
+    <rect x="25.0" y="140.2" width="218.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="134.2" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
+    <text x="134.2" y="180.0" text-anchor="middle" class="dg-sub">정밀 Jacobi SVD &amp; 행렬-프리</text>
+    <text x="134.2" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz</text>
+  </g>
+  <g class="dg-node">
+    <rect x="272.4" y="130.0" width="255.8" height="92.0" rx="9" class="dg-box" />
+    <rect x="273.4" y="131.0" width="253.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="400.3" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
+    <text x="400.3" y="170.8" text-anchor="middle" class="dg-sub">전방 1차 / 중앙 2차 /</text>
+    <text x="400.3" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4차 / O(1) Adjoint /</text>
+    <text x="400.3" y="207.8" text-anchor="middle" class="dg-sub">헤시안 대칭성 / 결정성</text>
+  </g>
+  <g class="dg-node">
+    <rect x="556.2" y="130.0" width="280.5" height="92.0" rx="9" class="dg-box" />
+    <rect x="557.2" y="131.0" width="278.5" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="696.4" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
+    <text x="696.4" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/Spectral/StableRank</text>
+    <text x="696.4" y="189.2" text-anchor="middle" class="dg-sub">FP8 &amp; BF16 헤드룸</text>
+    <text x="696.4" y="207.8" text-anchor="middle" class="dg-sub">Update-to-Weight &amp; Welford 스파이크</text>
+  </g>
+  <g class="dg-node">
+    <rect x="357.1" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
+    <rect x="358.1" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="430.3" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+  </g>
+  <g class="dg-node">
+    <rect x="43.7" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="44.7" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="111.7" y="413.5" text-anchor="middle" class="dg-title">RFC 8259 JSON</text>
+  </g>
+  <g class="dg-node">
+    <rect x="207.7" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
+    <rect x="208.7" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="275.7" y="413.5" text-anchor="middle" class="dg-title">Markdown 리포트</text>
+  </g>
+  <g class="dg-node">
+    <rect x="371.7" y="382.0" width="227.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="372.7" y="383.0" width="225.9" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="485.7" y="404.2" text-anchor="middle" class="dg-title">단독 실행 인터랙티브 SVG HTML</text>
+    <text x="485.7" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
+  </g>
+  <g class="dg-node">
+    <rect x="627.6" y="382.0" width="189.3" height="55.0" rx="9" class="dg-box" />
+    <rect x="628.6" y="383.0" width="187.3" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="722.3" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
+    <text x="722.3" y="422.8" text-anchor="middle" class="dg-sub">(프레임워크 트레이너 훅)</text>
+  </g>
+</svg></figure>
 <hr />
 <h2 id="2-jacobianlens-스펙트럼-및-동역학적-등거리성dynamical-isometry-분석">2. <code>JacobianLens</code> — 스펙트럼 및 동역학적 등거리성(Dynamical Isometry) 분석<a class="anchor" href="#2-jacobianlens-스펙트럼-및-동역학적-등거리성dynamical-isometry-분석" aria-label="Link to section">#</a></h2>
 <p>국소 선형 민감도 <span class="math">J = \frac{\partial f(x)}{\partial x}</span> 를 분석하여 신호 전파의 소실/폭발 및 조건 불량(ill-conditioning)을 진단합니다:</p>
@@ -144,21 +209,6 @@ html_dashboard = suite.to_html()</code></pre></div><nav class="pager"><a href="0
   </div>
 
   <script src="../../assets/app.js"></script>
-  <script type="module">
-    if (document.querySelector(".mermaid")) {
-      try {
-        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        const isLight = document.documentElement.getAttribute("data-theme") === "light";
-        mermaid.initialize({
-          startOnLoad: true,
-          theme: isLight ? "neutral" : "dark",
-          themeVariables: isLight
-            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
-            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
-        });
-      } catch (_) { /* offline fallback displays clean pre block */ }
-    }
-  </script>
   
 </body>
 </html>
