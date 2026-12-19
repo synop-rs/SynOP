@@ -12,6 +12,19 @@ SynOP is organized as a **22-crate acyclic Rust workspace** built around three e
 
 ## Documentation Map
 
+### Interactive Website, Offline Handbook & AI-Readable Documents
+
+Regenerate all developer site pages and zero-drift AI artifacts directly from source via `python3 scripts/build_docs.py --verify`:
+
+| Artifact | Audience | Description |
+| :--- | :--- | :--- |
+| [docs/site/index.html](site/index.html) | Developers (Web) | Interactive Docs Website (dark/light mode, `Ctrl/Cmd+K` search, 6-language quickstarts, 1,759-symbol API/FFI Explorer, auto-deployed to GitHub Pages) |
+| [docs/dist/SynOP-Handbook.html](dist/SynOP-Handbook.html) | Developers (Offline / PDF) | Self-contained single-file reference handbook ready for offline reading or browser Print → PDF |
+| [llms.txt](../llms.txt) | AI Agents (`llmstxt.org`) | Concise top-level AI agent entry index |
+| [llms-full.txt](../llms-full.txt) | LLMs (Full Context) | Complete single-file LLM context combining all 8 guides, 22 crates, 20 RL trainers & 58 Hub rewrite rules |
+| [docs/dist/synop-api-catalog.json](dist/synop-api-catalog.json) | AI / Tooling (JSON) | Zero-drift machine-readable catalog extracted directly from source (22 crates, 63 core ops, 1,759 C99 FFI symbols, 179 PODs, 20 RL trainers, 58 rewrite ops) |
+| [docs/dist/synop-rag-chunks.jsonl](dist/synop-rag-chunks.jsonl) | RAG / Vector DBs | Section-level pre-chunked JSONL documentation with stable URLs & token estimates |
+
 ### Developer Guides (`docs/guides/`)
 
 | Guide | Scope | Key Modules & Crates |

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI &amp; LLM Docs — SynOP Docs</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body data-base="">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="index.html">Home</a>
+      <a href="guides/01-getting-started.html">Guides</a>
+      <a href="api-explorer.html">API Explorer</a>
+      <a href="architecture.html">Architecture</a>
+      <a href="ai-docs.html" class="active">AI / llms.txt</a>
+      <a href="rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+    </div>
+  </header>
+
+  <div class="layout wide">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Overview</div>
+        <a href="index.html">Documentation Home</a>
+        <a href="api-explorer.html">Interactive API &amp; FFI Explorer</a>
+        <a href="ai-docs.html" class="active">AI &amp; LLM Docs (llms.txt)</a>
+        <a href="architecture.html">UML Architecture &amp; Diagrams</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Developer Manual</div>
+        <a href="guides/01-getting-started.html">01. Getting Started &amp; Build Matrix</a>
+<a href="guides/02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity</a>
+<a href="guides/03-core-stack-compute-nn-domains.html">03. Core Stack: HAL, Compute &amp; Domains</a>
+<a href="guides/04-models-and-serving.html">04. Models &amp; High-Throughput Serving</a>
+<a href="guides/05-universal-rl-and-post-training.html">05. Universal RL &amp; Post-Training</a>
+<a href="guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="guides/08-polyglot-interop-and-engines.html">08. Polyglot Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Reference</div>
+        <a href="llms.txt">llms.txt (AI Index)</a>
+        <a href="llms-full.txt">llms-full.txt (Full Context)</a>
+        <a href="synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="SynOP-Handbook.html">Offline Single-File Handbook</a>
+        <a href="rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      
+<h1>AI Agent &amp; LLM Documentation Hub</h1>
+<p>SynOP publishes first-class, machine-readable documentation artifacts alongside the human developer portal so coding agents, IDE assistants, and RAG pipelines always consume exact, zero-drift API contracts.</p>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Artifact</th><th>Standard / Format</th><th>Contents</th><th>Direct Download</th></tr></thead>
+  <tbody>
+    <tr><td><code>llms.txt</code></td><td><a href="https://llmstxt.org" target="_blank" rel="noopener">llmstxt.org</a></td><td>Concise top-level index of SynOP architecture, metrics, and guide URLs</td><td><a href="llms.txt">Open llms.txt</a></td></tr>
+    <tr><td><code>llms-full.txt</code></td><td>Plain Markdown Context</td><td>Complete single-file context combining all 8 guides, 22 crates, 20 RL trainers &amp; 58 Hub rewrite rules</td><td><a href="llms-full.txt">Open llms-full.txt</a></td></tr>
+    <tr><td><code>synop-api-catalog.json</code></td><td>Strict RFC 8259 JSON</td><td>Live source-extracted inventory: 1,759 C99 FFI symbols, 179 PODs, 63 core ops, 22 crates</td><td><a href="synop-api-catalog.json">Open JSON Catalog</a></td></tr>
+    <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>100 pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="synop-rag-chunks.jsonl">Open RAG JSONL</a></td></tr>
+    <tr><td><code>SynOP-Handbook.html</code></td><td>Offline Standalone HTML</td><td>Self-contained printable reference handbook (Save as PDF via browser print)</td><td><a href="SynOP-Handbook.html">Open Handbook</a></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>Using SynOP Docs with AI Coding Agents</h2>
+<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code># 1. Point Claude Code / Cursor / Gemini / Copilot at the llms.txt entrypoint:
+curl -s https://synop-rs.github.io/SynOP/llms.txt
+
+# 2. Query exact FFI symbols or POD byte sizes programmatically (zero hallucination):
+python3 -c 'import json; cat = json.load(open("docs/dist/synop-api-catalog.json")); print(cat["summary"])'
+
+# 3. Rebuild all developer &amp; AI docs directly from source after any code change:
+python3 scripts/build_docs.py</code></pre></div>
+
+    </main>
+    
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        mermaid.initialize({ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

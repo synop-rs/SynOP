@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>07. SynOP Central Hub Transpiler — SynOP Docs</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-base="../">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Home</a>
+      <a href="../guides/01-getting-started.html">Guides</a>
+      <a href="../api-explorer.html">API Explorer</a>
+      <a href="../architecture.html">Architecture</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Overview</div>
+        <a href="../index.html">Documentation Home</a>
+        <a href="../api-explorer.html">Interactive API &amp; FFI Explorer</a>
+        <a href="../ai-docs.html">AI &amp; LLM Docs (llms.txt)</a>
+        <a href="../architecture.html">UML Architecture &amp; Diagrams</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Developer Manual</div>
+        <a href="../guides/01-getting-started.html">01. Getting Started &amp; Build Matrix</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Core Stack: HAL, Compute &amp; Domains</a>
+<a href="../guides/04-models-and-serving.html">04. Models &amp; High-Throughput Serving</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. Universal RL &amp; Post-Training</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="../guides/07-synop-central-hub-transpiler.html" class="active">07. SynOP Central Hub Transpiler</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglot Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Reference</div>
+        <a href="../llms.txt">llms.txt (AI Index)</a>
+        <a href="../llms-full.txt">llms-full.txt (Full Context)</a>
+        <a href="../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Offline Single-File Handbook</a>
+        <a href="../rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="07-synop-central-hub-transpiler-surgical-source-rewriter-synop-translate">07 — SynOP Central Hub Transpiler &amp; Surgical Source Rewriter (<code>synop-translate</code>)<a class="anchor" href="#07-synop-central-hub-transpiler-surgical-source-rewriter-synop-translate" aria-label="Link to section">#</a></h1>
+<p><code>synop-translate</code> (<strong>Interop Axis 1</strong>, <code>#![forbid(unsafe_code)]</code>, <strong>0 external crates</strong>) makes <strong>SynOP the mandatory central hub</strong> for autonomous cross-framework code conversion, weight layout translation, and numerical equivalence certification across <strong>7 dialects</strong>:</p>
+<p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
+<p>Rather than writing fragile <span class="math">N \times N</span> pairwise translators, <strong>every source passes through the SynOP Central Hub</strong> (<code>N -&gt; SynOP Hub -&gt; N</code>), guaranteeing uniform purification, layout algebra, and numerical verification.</p>
+<hr />
+<h2 id="1-hub-and-spoke-dual-mode-architecture">1. Hub-and-Spoke Dual-Mode Architecture<a class="anchor" href="#1-hub-and-spoke-dual-mode-architecture" aria-label="Link to section">#</a></h2>
+<p>Real-world ML code falls into two categories: <strong>static architectural models</strong> (config-driven LLMs/ViTs, residual MLPs, standard blocks) and <strong>dynamic host-logic models</strong> (<code>if use_cache:</code>, <code>for layer in self.layers:</code>, KV-cache slicing, MoE routing, multi-tuple returns).</p>
+<p>SynOP handles <strong>both</strong> through a single unified API (<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>):</p>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
+    SRC[&quot;Source Input&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;or HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;Dynamic Control Flow?&quot;}
+
+    DET --&gt;|&quot;No (Static Model / HF Config)&quot;| CAN[&quot;Canonical Mode&lt;br/&gt;AST Ingest / HF Ingest -&gt; SynopCanonicalModel IR&quot;]
+    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;in-place -&gt; SSA&lt;br/&gt;stateful RNG -&gt; PhiloxRng&lt;br/&gt;MaskSafe &amp;amp; Hyperparam Audit&quot;]
+    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;PhiloxRng Weights + f64 Golden Oracle&lt;br/&gt;NormChecker + GradientChecker&quot;]
+    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;QKV Split/Fuse, RoPE Permute&quot;]
+    ORA &amp; WT --&gt; EMI[&quot;7-Target CodeEmitter&lt;br/&gt;(One Canonical Source -&gt; All 7 Targets)&quot;]
+
+    DET --&gt;|&quot;Yes (if / for / while / KV-Cache / ModuleList)&quot;| SRW[&quot;Surgical AST SourceRewriter&lt;br/&gt;Preserves Host Control Flow &amp;amp; Logic&quot;]
+    SRW &lt;--&gt;|&quot;Every Symbol &amp;amp; Kwarg Query&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
+    SRW --&gt; DIFF[&quot;Rewritten Target Source + Unified Diff&lt;br/&gt;+ Weight Remap Script + JAX JIT Warnings&quot;]</pre></div>
+<hr />
+<h2 id="2-mode-1-canonical-ir-hub-7-target-weaving-modecanonical">2. Mode 1 — Canonical IR Hub &amp; 7-Target Weaving (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-mode-1-canonical-ir-hub-7-target-weaving-modecanonical" aria-label="Link to section">#</a></h2>
+<h3 id="core-rust-components-cratessynop-translatesrc">Core Rust Components (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#core-rust-components-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Module</th><th>Responsibility</th></tr></thead><tbody><tr><td><code>ir.rs</code></td><td><code>SynopCanonicalModel</code> IR (<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>), 7 <code>FrameworkDialect</code>s, 15 <code>LayerKind</code>s (<code>Linear</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv2d</code>, <code>MultiHeadAttention</code>, <code>MlaAttention</code>, <code>SwiGluMlp</code>, <code>GeluMlp</code>, <code>MoeBlock</code>, <code>SsmMamba</code>, <code>TransformerBlock</code>, <code>Dropout</code>, <code>Custom</code>), 20 SSA <code>GraphOp</code>s, zero-dep RFC 8259 JSON round-trip.</td></tr><tr><td><code>verifier.rs</code></td><td><code>DialectVerifier::purify_and_verify</code> — auto-purifies <code>InPlaceFlagged</code> (<code>+=</code>, <code>relu_</code>, etc.) into pure SSA, auto-lifts empty <code>RandomNormal</code> keys to <code>synop_philox_key_*</code>, checks acyclic SSA def-before-use, validates hyperparameters &amp; <code>tied_to</code> weight aliases, tracks <code>MaskSafe</code> propagation, and reports explicit <code>Warn</code> + <code>coverage_pct</code> for any <code>Custom</code> op.</td></tr><tr><td><code>hf_ingest.rs</code></td><td>Parses <strong>11 HuggingFace <code>config.json</code> families</strong> (<code>llama</code>, <code>qwen2</code>/<code>qwen3</code>, <code>mistral</code>, <code>gemma</code>/<code>gemma2</code>/<code>gemma3</code>, <code>deepseek_v2</code>/<code>deepseek_v3</code> MLA+MoE, <code>mixtral</code>, <code>mamba</code>/<code>mamba2</code>, <code>gpt2</code>/<code>gpt_neox</code>, <code>vit</code>/<code>dinov2</code>/<code>siglip</code>, <code>whisper</code>, <code>dit</code>/<code>flux</code>).</td></tr><tr><td><code>weights.rs</code></td><td><code>WeightTranslator</code> — exact checked tensor layout transformations (<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, <code>SplitFusedQkv</code> / <code>FuseQkv</code>, <code>RopeInterleavedToHalf</code> / <code>RopeHalfToInterleaved</code>, <code>TiedAlias</code>), JSON plan export, and standalone executable NumPy/Safetensors remapping script generation.</td></tr><tr><td><code>oracle.rs</code></td><td><code>HubOracle</code> — deterministic <code>PhiloxRng</code> weight initialization, pure-Rust <code>f64</code>-accumulated canonical forward execution, <code>verify_numerical_equivalence</code>, and multi-batch <code>certify_model_hub</code> backed by <code>synop-inspect::NormChecker</code> + <code>GradientChecker</code>.</td></tr><tr><td><code>emitter.rs</code></td><td><code>CodeEmitter</code> — projects one verified <code>SynopCanonicalModel</code> into all <strong>7 targets</strong> (<code>synop_rust</code>, <code>synop_python</code>, <code>pytorch</code>, <code>huggingface</code> + companion <code>config.json</code>, <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, <code>jax_pure</code>), preserving exact cross-framework math parity (including PyTorch <code>F.gelu(..., approximate=&quot;tanh&quot;)</code> matching JAX/SynOP).</td></tr></tbody></table></div>
+<h3 id="example-weave-one-model-to-all-7-targets-certify-live">Example: Weave One Model to All 7 Targets &amp; Certify Live<a class="anchor" href="#example-weave-one-model-to-all-7-targets-certify-live" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop import translate as st
+
+# 1. Translate Flax NNX -&gt; SynOP Hub -&gt; PyTorch with full Hub Certification &amp; Live PyTorch Equivalence
+receipt = st.transpile_code(
+    flax_nnx_source,
+    target=&quot;pytorch&quot;,
+    certify_hub=True,         # Rust HubOracle + NormChecker + GradientChecker across batch={1,2,4}
+    verify_live_torch=True,   # Compiles &amp; runs emitted PyTorch live vs Rust HubOracle
+    batch_dims=(1, 2, 4),
+)
+print(receipt.to_markdown())
+print(receipt.code)
+print(receipt.weight_remap_script)
+
+# 2. Weave ONE SynOP / PyTorch / HF config source into ALL 7 targets at once
+woven = st.weave_all_targets(llama_config_json, is_hf_config=True)
+rust_code = woven[&quot;synop_rust&quot;].code
+flax_code = woven[&quot;jax_flax_linen&quot;].code
+hf_code   = woven[&quot;huggingface&quot;].code
+hf_config = woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;]</code></pre></div>
+<hr />
+<h2 id="3-mode-2-hybrid-surgical-source-rewriter-moderewrite-auto">3. Mode 2 — Hybrid Surgical Source Rewriter (<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>)<a class="anchor" href="#3-mode-2-hybrid-surgical-source-rewriter-moderewrite-auto" aria-label="Link to section">#</a></h2>
+<p>When a model contains dynamic host control flow (<code>if</code>, <code>for</code>, <code>while</code>, <code>ModuleList</code>, KV-cache slicing, MoE routing, dict/tuple returns), <code>has_dynamic_control_flow(source)</code> returns <code>True</code> and <code>mode=&quot;auto&quot;</code> automatically engages the <strong>Surgical AST Source Rewriter</strong> (<code>python/synop/translate/source_rewriter.py</code>):</p>
+<ul><li><strong>Rust SSOT Rule Engine (<code>crates/synop-translate/src/rewriter.rs</code>)</strong>: Every layer, op, method, and keyword argument is translated through <strong>58 <code>CanonicalOpKey</code>s</strong> (<code>N -&gt; SynOP Canonical -&gt; N</code>).</li><li><code>torch.cat([h, x], dim=-1)</code> → <code>synop::op::concat</code> → JAX <code>jnp.concatenate([h, x], axis=-1)</code> / SynOP Python <code>sc.cat_dim([h, x], dim=-1)</code></li><li><code>h.mean(dim=-1, keepdim=True)</code> → <code>synop::op::mean</code> → JAX <code>jnp.mean(h, axis=-1, keepdims=True)</code> / SynOP Python <code>sc.mean_dim(h, dim=-1, keepdim=True)</code></li><li><code>nn.Linear(in, out, bias=True)</code> → <code>synop::layer::linear</code> → Flax Linen <code>nn.Dense(out, use_bias=True)</code> / Flax NNX <code>nnx.Linear(in, out, use_bias=True, rngs=rngs)</code> / SynOP Python <code>snn.Linear(in, out, bias=True)</code></li><li><strong>In-Place &amp; RNG Purification Inside Loops</strong>:</li><li><code>h += delta</code> and <code>delta.relu_()</code> inside <code>for</code>/<code>if</code> blocks are purified in place to pure SSA (<code>h = h + delta</code>, <code>delta = jnn.relu(delta)</code>).</li><li>Stateful <code>torch.randn_like(h)</code> inside dynamic branches is lifted to <code>rng_key, _synop_subkey_1 = jax.random.split(rng_key)</code> + <code>jax.random.normal(_synop_subkey_1, h.shape)</code> (with automatic <code>rng_key=None</code> method signature injection) or SynOP <code>sc.randn_like(..., seed=...)</code>.</li><li><strong>JAX JIT Safety Warnings</strong>: Data-dependent conditions such as <code>if h.sum() &gt; 0:</code> are preserved and explicitly annotated with <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code>.</li><li><strong>Full Audit Trail</strong>: Returns <code>receipt.diff</code> (unified patch), <code>receipt.rewrite_log</code>, <code>receipt.warnings</code>, and a Rust-generated <code>weight_remap_script</code>.</li></ul>
+<h3 id="example-rewrite-dynamic-kv-cache-loop-model">Example: Rewrite Dynamic KV-Cache / Loop Model<a class="anchor" href="#example-rewrite-dynamic-kv-cache-loop-model" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop import translate as st
+
+# Automatically detects `for` / `if use_cache:` and uses surgical hub-backed rewriting
+receipt = st.transpile_code(dynamic_pytorch_source, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
+assert receipt.mode == &quot;rewrite&quot;
+print(receipt.diff)       # Unified diff of exact changes
+print(receipt.code)       # Runnable Flax NNX preserving every `if`/`for`/KV-cache branch
+print(receipt.warnings)   # Includes any JAX JIT data-dependent branch notices
+
+# Or rewrite directly to live SynOP Python (runs natively on Rust `snn`/`sc` kernels!)
+synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&quot;)</code></pre></div>
+<hr />
+<h2 id="4-honest-scope-verification-boundaries">4. Honest Scope &amp; Verification Boundaries<a class="anchor" href="#4-honest-scope-verification-boundaries" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Verified Live End-to-End Across All 6 Languages</strong>:</li><li><strong>Rust</strong>: <code>synop-translate</code> <strong>44 / 44 PASS</strong> (<code>RUSTFLAGS=&quot;-D warnings&quot;</code>, <code>#![forbid(unsafe_code)]</code>) + <code>synop-ffi</code> <strong>5 / 5 PASS</strong> (20 C99 symbols + <code>synop_string_free</code>, 2 fixed-layout PODs <code>48B</code>/<code>32B</code>).</li><li><strong>Python</strong>: <strong>102 / 102</strong> zero-dep <code>.venv</code> PASS + <strong>17 / 17</strong> live <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + live SynOP Rust kernel execution (<code>max_abs_err &lt; 1e-5</code>, <code>cosine_similarity &gt; 0.999999</code>) for both canonical static models and multi-branch dynamic <code>if</code>/<code>for</code>/<code>ModuleList</code> models.</li><li><strong>TypeScript (<code>@synop-rs/synop</code>, Node-API v9)</strong>: <strong>80 / 80</strong> Node 20 tests PASS (22 N-API translate ops, <code>tsc --noEmit</code> strict).</li><li><strong>C99 &amp; C++20 (<code>-fno-exceptions -fno-rtti</code>)</strong>: <strong>14 / 14</strong> CTest PASS (incl. strict C99 <code>-pedantic</code>, <code>synop_translate_test</code>, and <code>synop_translate_no_except_test</code>).</li><li><strong>C# / Unity (<code>netstandard2.1</code> + <code>net8.0</code>)</strong>: <strong>43 / 43</strong> xUnit PASS (<code>TreatWarningsAsErrors</code>, <code>Unsafe.SizeOf</code> verified <code>48B</code>/<code>32B</code>).</li><li><strong>Java 23 Panama FFM + Kotlin Multiplatform</strong>: <strong>187 / 187</strong> Gradle JUnit 5 PASS (<code>javac -Xlint:all -Werror</code>, <code>kotlinc allWarningsAsErrors = true</code>, <code>androidMain</code> <code>kotlinc -Werror</code> PASS).</li><li><strong>Syntax &amp; Algebra Verified (Runtime Optional)</strong>:</li><li>Generated <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, and <code>jax_pure</code> targets are verified with <code>ast.parse</code> + <code>compile</code> and exact Rust weight-transposition math (<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, QKV, RoPE); full JAX runtime execution requires installing <code>jax</code> and <code>flax</code> in your Python environment.</li><li><strong>Dynamic Python → Rust (<code>synop_rust</code>)</strong>:</li><li>Static models emit complete compilable Rust structs/forward functions. Dynamic Python control-flow rewrites to <code>synop_rust</code> emit structural <code>struct</code> + <code>if</code>/<code>for</code> skeletons with explicit <code>// TODO(synop-hub)</code> markers wherever Python expressions require static Rust type annotations.</li></ul><nav class="pager"><a href="06-deep-diagnostics-suite.html">&larr; 06. Deep Diagnostics Suite</a><a href="08-polyglot-interop-and-engines.html">08. Polyglot Interop &amp; Engines &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-hub-and-spoke-dual-mode-architecture">1. Hub-and-Spoke Dual-Mode Architecture</a><a class="lvl-2" href="#2-mode-1-canonical-ir-hub-7-target-weaving-modecanonical">2. Mode 1 — Canonical IR Hub &amp; 7-Target Weaving (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#core-rust-components-cratessynop-translatesrc">Core Rust Components (crates/synop-translate/src/)</a><a class="lvl-3" href="#example-weave-one-model-to-all-7-targets-certify-live">Example: Weave One Model to All 7 Targets &amp; Certify Live</a><a class="lvl-2" href="#3-mode-2-hybrid-surgical-source-rewriter-moderewrite-auto">3. Mode 2 — Hybrid Surgical Source Rewriter (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#example-rewrite-dynamic-kv-cache-loop-model">Example: Rewrite Dynamic KV-Cache / Loop Model</a><a class="lvl-2" href="#4-honest-scope-verification-boundaries">4. Honest Scope &amp; Verification Boundaries</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        mermaid.initialize({ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

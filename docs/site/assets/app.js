@@ -1,0 +1,112 @@
+(function () {
+  const root = document.documentElement;
+  const saved = localStorage.getItem("synop-docs-theme");
+  if (saved) root.setAttribute("data-theme", saved);
+
+  const themeBtn = document.getElementById("theme-toggle");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+      root.setAttribute("data-theme", next);
+      localStorage.setItem("synop-docs-theme", next);
+    });
+  }
+
+  const menuBtn = document.getElementById("menu-toggle");
+  const sidebar = document.getElementById("sidebar");
+  if (menuBtn && sidebar) {
+    menuBtn.addEventListener("click", () => sidebar.classList.toggle("open"));
+  }
+
+  // Copy buttons
+  document.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.closest(".code-block")?.querySelector("code")?.textContent || "";
+      navigator.clipboard?.writeText(code).then(() => {
+        const old = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => (btn.textContent = old), 1200);
+      });
+    });
+  });
+
+  // Language quickstart tabs
+  document.querySelectorAll(".tabs-container").forEach((box) => {
+    const btns = box.querySelectorAll(".tab-btn");
+    const panels = box.querySelectorAll(".tab-panel");
+    btns.forEach((b) => {
+      b.addEventListener("click", () => {
+        const key = b.getAttribute("data-tab");
+        btns.forEach((x) => x.classList.toggle("active", x === b));
+        panels.forEach((p) => p.classList.toggle("active", p.getAttribute("data-panel") === key));
+      });
+    });
+  });
+
+  // Instant Ctrl/Cmd+K Search
+  const modal = document.getElementById("search-modal");
+  const input = document.getElementById("search-input");
+  const resultsEl = document.getElementById("search-results");
+  const basePrefix = document.body.getAttribute("data-base") || "";
+  let searchIndex = null;
+
+  async function ensureIndex() {
+    if (searchIndex) return searchIndex;
+    try {
+      const resp = await fetch(basePrefix + "search-index.json");
+      searchIndex = await resp.json();
+    } catch {
+      searchIndex = [];
+    }
+    return searchIndex;
+  }
+
+  function renderResults(q) {
+    if (!resultsEl || !searchIndex) return;
+    const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) {
+      resultsEl.innerHTML = '<div style="padding:0.9rem;color:var(--text-muted)">Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules...</div>';
+      return;
+    }
+    const hits = [];
+    for (const item of searchIndex) {
+      const hay = (item.title + " " + item.section + " " + item.excerpt).toLowerCase();
+      if (terms.every((t) => hay.includes(t))) hits.push(item);
+      if (hits.length >= 25) break;
+    }
+    if (!hits.length) {
+      resultsEl.innerHTML = '<div style="padding:0.9rem;color:var(--text-muted)">No matches found.</div>';
+      return;
+    }
+    resultsEl.innerHTML = hits
+      .map(
+        (h) =>
+          `<a class="search-item" href="${basePrefix}${h.url}"><strong>${h.title}</strong> — ${h.section}<small>${h.excerpt.slice(0, 140)}...</small></a>`
+      )
+      .join("");
+  }
+
+  function openSearch() {
+    if (!modal || !input) return;
+    modal.classList.add("open");
+    input.focus();
+    ensureIndex().then(() => renderResults(input.value));
+  }
+  function closeSearch() {
+    modal?.classList.remove("open");
+  }
+
+  document.getElementById("search-trigger")?.addEventListener("click", openSearch);
+  modal?.addEventListener("click", (e) => {
+    if (e.target === modal) closeSearch();
+  });
+  input?.addEventListener("input", () => renderResults(input.value));
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openSearch();
+    } else if (e.key === "Escape") {
+      closeSearch();
+    }
+  });
+})();

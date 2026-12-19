@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>05. Universal RL &amp; Post-Training — SynOP Docs</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-base="../">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Home</a>
+      <a href="../guides/01-getting-started.html">Guides</a>
+      <a href="../api-explorer.html">API Explorer</a>
+      <a href="../architecture.html">Architecture</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Overview</div>
+        <a href="../index.html">Documentation Home</a>
+        <a href="../api-explorer.html">Interactive API &amp; FFI Explorer</a>
+        <a href="../ai-docs.html">AI &amp; LLM Docs (llms.txt)</a>
+        <a href="../architecture.html">UML Architecture &amp; Diagrams</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Developer Manual</div>
+        <a href="../guides/01-getting-started.html">01. Getting Started &amp; Build Matrix</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Core Stack: HAL, Compute &amp; Domains</a>
+<a href="../guides/04-models-and-serving.html">04. Models &amp; High-Throughput Serving</a>
+<a href="../guides/05-universal-rl-and-post-training.html" class="active">05. Universal RL &amp; Post-Training</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglot Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Reference</div>
+        <a href="../llms.txt">llms.txt (AI Index)</a>
+        <a href="../llms-full.txt">llms-full.txt (Full Context)</a>
+        <a href="../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Offline Single-File Handbook</a>
+        <a href="../rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="05-universal-rl-post-training-synop-frameworkrl">05 — Universal RL &amp; Post-Training (<code>synop-framework::rl</code>)<a class="anchor" href="#05-universal-rl-post-training-synop-frameworkrl" aria-label="Link to section">#</a></h1>
+<p>Layer 6 (<code>synop-framework::rl</code>) unifies <strong>LLM post-training / RLVR, on-policy &amp; distribution-matching distillation, diffusion/flow RL, video-native RL, audio codec-LM RL, classic control/robotics RL, and model-based world-model RL</strong> into <strong>20 live, callback-bridged trainers</strong> with 100% parity across all <strong>6 languages</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity IL2CPP, Java 23 Panama FFM).</p>
+<hr />
+<h2 id="1-complete-20-trainer-catalog">1. Complete 20-Trainer Catalog<a class="anchor" href="#1-complete-20-trainer-catalog" aria-label="Link to section">#</a></h2>
+<h3 id="a-llm-multimodal-post-training-rlvr-rltrainersllm-5-trainers">A. LLM / Multimodal Post-Training &amp; RLVR (<code>rl::trainers::llm</code> — 5 Trainers)<a class="anchor" href="#a-llm-multimodal-post-training-rlvr-rltrainersllm-5-trainers" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithms / Variants</th><th>Core Capability</th></tr></thead><tbody><tr><td><code>GrpoTrainer</code></td><td><code>GRPO</code>, <code>Dr.GRPO</code>, <code>DAPO</code>, <code>RLOO</code></td><td>Group-relative verifiable reward RL (<code>GrpoAdvantageKind</code>), clip-higher, KL penalty, token-level masking</td></tr><tr><td><code>PpoTrainer</code></td><td><code>PPO</code> (GAE + Value Head)</td><td>Clipped policy surrogate, value clipping, KL controller, critic updates</td></tr><tr><td><code>DpoTrainer</code></td><td><code>DPO</code>, <code>IPO</code>, <code>SimPO</code>, <code>KTO</code>, <code>ORPO</code></td><td>Unified preference optimization via <code>PreferenceAlgorithm</code></td></tr><tr><td><code>SftTrainer</code></td><td>Supervised Fine-Tuning</td><td>Prompt-masked cross-entropy, packing, gradient accumulation</td></tr><tr><td><code>RewardTrainer</code></td><td>Bradley-Terry Reward Modeling</td><td>Pairwise margin ranking loss + calibration diagnostics</td></tr></tbody></table></div>
+<h3 id="b-on-policy-distribution-matching-distillation-rltrainersdistill-3-trainers">B. On-Policy &amp; Distribution-Matching Distillation (<code>rl::trainers::distill</code> — 3 Trainers)<a class="anchor" href="#b-on-policy-distribution-matching-distillation-rltrainersdistill-3-trainers" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithm</th><th>Target Domain</th></tr></thead><tbody><tr><td><code>OpdTrainer</code></td><td>On-Policy Distillation (<code>OPD</code> / <code>GKD</code>)</td><td>Student rollout + teacher token-level reverse/forward/JS KL</td></tr><tr><td><code>DmdTrainer</code></td><td>Distribution Matching Distillation (<code>DMD</code> / <code>DMD2</code>)</td><td>Few-step / 1-step diffusion &amp; flow generator distillation with fake-score critic</td></tr><tr><td><code>ScmTrainer</code></td><td>Continuous-Time Consistency (<code>sCM</code>)</td><td>TrigFlow / continuous consistency distillation</td></tr></tbody></table></div>
+<h3 id="c-image-video-diffusion-flow-rl-rltrainersdiffusion-3-trainers">C. Image &amp; Video Diffusion / Flow RL (<code>rl::trainers::diffusion</code> — 3 Trainers)<a class="anchor" href="#c-image-video-diffusion-flow-rl-rltrainersdiffusion-3-trainers" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithm</th><th>Core Capability</th></tr></thead><tbody><tr><td><code>FlowGrpoTrainer</code></td><td>Flow-GRPO / DDPO</td><td>Group-relative SDE/ODE trajectory RL on rectified flow &amp; diffusion trajectories</td></tr><tr><td><code>DiffusionDpoTrainer</code></td><td>Diffusion-DPO</td><td>Direct preference optimization on paired generated samples</td></tr><tr><td><code>ReflTrainer</code></td><td>ReFL / DRaFT</td><td>Direct backpropagation through differentiable reward models (<code>DifferentiableReward</code>)</td></tr></tbody></table></div>
+<h3 id="d-video-native-rl-autoregressive-video-distillation-rltrainersvideo-2-trainers">D. Video-Native RL &amp; Autoregressive Video Distillation (<code>rl::trainers::video</code> — 2 Trainers)<a class="anchor" href="#d-video-native-rl-autoregressive-video-distillation-rltrainersvideo-2-trainers" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithm</th><th>Core Capability</th></tr></thead><tbody><tr><td><code>VideoGrpoTrainer</code></td><td>Video-GRPO</td><td>Spatio-temporal group rollout scoring (temporal consistency + motion + aesthetic rewards)</td></tr><tr><td><code>SelfForcingVideoTrainer</code></td><td>CausVid / Self-Forcing</td><td>Autoregressive causal video generation training on student&#x27;s own cached frames</td></tr></tbody></table></div>
+<h3 id="e-audio-language-model-speech-codec-lm-rl-rltrainersaudio-lm-3-trainers">E. Audio Language Model / Speech Codec-LM RL (<code>rl::trainers::audio_lm</code> — 3 Trainers)<a class="anchor" href="#e-audio-language-model-speech-codec-lm-rl-rltrainersaudio-lm-3-trainers" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithm</th><th>Core Capability</th></tr></thead><tbody><tr><td><code>AudioLmGrpoTrainer</code></td><td>Multi-Codebook RVQ GRPO</td><td>Acoustic/semantic codebook-weighted verifiable rewards (ASR WER, speaker sim, MOS)</td></tr><tr><td><code>AudioLmDpoTrainer</code></td><td>Multi-Codebook RVQ DPO</td><td>Preference optimization across hierarchical audio codec streams</td></tr><tr><td><code>AudioLmOpdTrainer</code></td><td>Audio-LM On-Policy Distillation</td><td>Frame/codebook-aligned teacher-student KL (<code>AudioLmOpdMode</code>)</td></tr></tbody></table></div>
+<h3 id="f-classic-control-robotics-world-model-rl-rltrainerscontrol-world-4-trainers">F. Classic Control, Robotics &amp; World-Model RL (<code>rl::trainers::{control, world}</code> — 4 Trainers)<a class="anchor" href="#f-classic-control-robotics-world-model-rl-rltrainerscontrol-world-4-trainers" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithm</th><th>Core Capability</th></tr></thead><tbody><tr><td><code>EnvPpoTrainer</code></td><td>Vectorized Env PPO</td><td>On-policy continuous/discrete control with <code>SyncVecEnv</code> &amp; GAE</td></tr><tr><td><code>SacTrainer</code></td><td>Soft Actor-Critic (<code>SAC</code>)</td><td>Off-policy maximum-entropy actor-critic with automatic alpha tuning &amp; replay buffer</td></tr><tr><td><code>DqnTrainer</code></td><td>Double-DQN (<code>DDQN</code>)</td><td>Discrete action off-policy Q-learning with target network &amp; prioritized/uniform replay</td></tr><tr><td><code>DreamerTrainer</code></td><td>DreamerV3 / Dyna</td><td>Learned latent RSSM world model + imagination rollouts + symlog two-hot value learning</td></tr></tbody></table></div>
+<hr />
+<h2 id="2-live-polyglot-callback-bridge-architecture">2. Live Polyglot Callback Bridge Architecture<a class="anchor" href="#2-live-polyglot-callback-bridge-architecture" aria-label="Link to section">#</a></h2>
+<p>Unlike toy bindings that only expose config structs, <strong>all 20 trainers execute real training steps across every language</strong> by bridging host-language callbacks (rewards, policy log-probs, environments, critics) directly into Rust:</p>
+<div class="table-wrap"><table><thead><tr><th>Host Language</th><th>Callback Mechanism</th><th>Zero-Crash Guarantee</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td>Native trait objects (<code>Fn</code> / <code>Send + Sync</code>)</td><td>Direct zero-overhead calls</td></tr><tr><td><strong>Python</strong></td><td><code>PyO3</code> <code>Py&lt;PyAny&gt;</code> trampolines (<code>src/python/rl_trainers.rs</code>)</td><td>GIL-managed Python exception propagation</td></tr><tr><td><strong>TypeScript</strong></td><td>Node-API v9 <code>JsFunction</code> callbacks (<code>crates/synop-node</code>)</td><td>Structured JS <code>Error</code> propagation</td></tr><tr><td><strong>C99 / C++20 / UE5</strong></td><td>Typed C function pointers + <code>void* user_data</code> (<code>synop_c_rl_trainers.h</code>)</td><td><code>PanicFirewall</code> + <code>synop::Expected&lt;T&gt;</code> (<code>-fno-exceptions</code>)</td></tr><tr><td><strong>C# / Unity IL2CPP</strong></td><td><code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> + <code>[MonoPInvokeCallback]</code></td><td>IL2CPP AOT static delegates + <code>GCHandle</code> pinning</td></tr><tr><td><strong>Java 23 / Android JNI</strong></td><td><code>Linker.upcallStub</code> (Panama FFM) &amp; <code>JavaVM</code> <code>GlobalRef</code> (<code>SyncVecEnv</code> JNI)</td><td>Scoped <code>Arena</code> lifetime &amp; JNI exception checks</td></tr></tbody></table></div>
+<hr />
+<h2 id="3-minimal-python-example-grpotrainer-diagnosticscallback">3. Minimal Python Example (<code>GrpoTrainer</code> + <code>DiagnosticsCallback</code>)<a class="anchor" href="#3-minimal-python-example-grpotrainer-diagnosticscallback" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop.rl as srl
+from synop.inspect import DiagnosticsSuite
+
+# Build GRPO config (supports GRPO, Dr.GRPO, DAPO, RLOO)
+cfg = srl.GrpoConfig(
+    group_size=4,
+    clip_eps=0.2,
+    kl_beta=0.01,
+)
+
+# Run verifiable reward scoring + policy gradient step via live callback bridge
+# Attach DiagnosticsSuite / DiagnosticsCallback to monitor norms &amp; gradient spikes each step.
+suite = DiagnosticsSuite()
+print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
+<p>For callback registration in C++, C#/Unity, TypeScript, and Java 23, see <a href="08-polyglot-interop-and-engines.html">08 — Polyglot Interop &amp; Game/Mobile Engines</a>.</p><nav class="pager"><a href="04-models-and-serving.html">&larr; 04. Models &amp; High-Throughput Serving</a><a href="06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-complete-20-trainer-catalog">1. Complete 20-Trainer Catalog</a><a class="lvl-3" href="#a-llm-multimodal-post-training-rlvr-rltrainersllm-5-trainers">A. LLM / Multimodal Post-Training &amp; RLVR (rl::trainers::llm — 5 Trainers)</a><a class="lvl-3" href="#b-on-policy-distribution-matching-distillation-rltrainersdistill-3-trainers">B. On-Policy &amp; Distribution-Matching Distillation (rl::trainers::distill — 3 Trainers)</a><a class="lvl-3" href="#c-image-video-diffusion-flow-rl-rltrainersdiffusion-3-trainers">C. Image &amp; Video Diffusion / Flow RL (rl::trainers::diffusion — 3 Trainers)</a><a class="lvl-3" href="#d-video-native-rl-autoregressive-video-distillation-rltrainersvideo-2-trainers">D. Video-Native RL &amp; Autoregressive Video Distillation (rl::trainers::video — 2 Trainers)</a><a class="lvl-3" href="#e-audio-language-model-speech-codec-lm-rl-rltrainersaudio-lm-3-trainers">E. Audio Language Model / Speech Codec-LM RL (rl::trainers::audio_lm — 3 Trainers)</a><a class="lvl-3" href="#f-classic-control-robotics-world-model-rl-rltrainerscontrol-world-4-trainers">F. Classic Control, Robotics &amp; World-Model RL (rl::trainers::{control, world} — 4 Trainers)</a><a class="lvl-2" href="#2-live-polyglot-callback-bridge-architecture">2. Live Polyglot Callback Bridge Architecture</a><a class="lvl-2" href="#3-minimal-python-example-grpotrainer-diagnosticscallback">3. Minimal Python Example (GrpoTrainer + DiagnosticsCallback)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        mermaid.initialize({ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

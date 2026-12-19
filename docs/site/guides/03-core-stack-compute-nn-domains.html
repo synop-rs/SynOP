@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>03. Core Stack: HAL, Compute &amp; Domains — SynOP Docs</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-base="../">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Home</a>
+      <a href="../guides/01-getting-started.html">Guides</a>
+      <a href="../api-explorer.html">API Explorer</a>
+      <a href="../architecture.html">Architecture</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Overview</div>
+        <a href="../index.html">Documentation Home</a>
+        <a href="../api-explorer.html">Interactive API &amp; FFI Explorer</a>
+        <a href="../ai-docs.html">AI &amp; LLM Docs (llms.txt)</a>
+        <a href="../architecture.html">UML Architecture &amp; Diagrams</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Developer Manual</div>
+        <a href="../guides/01-getting-started.html">01. Getting Started &amp; Build Matrix</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html" class="active">03. Core Stack: HAL, Compute &amp; Domains</a>
+<a href="../guides/04-models-and-serving.html">04. Models &amp; High-Throughput Serving</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. Universal RL &amp; Post-Training</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglot Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Reference</div>
+        <a href="../llms.txt">llms.txt (AI Index)</a>
+        <a href="../llms-full.txt">llms-full.txt (Full Context)</a>
+        <a href="../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Offline Single-File Handbook</a>
+        <a href="../rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="03-core-stack-hal-compute-distributed-jit-autograd-nn-domains">03 — Core Stack: HAL, Compute, Distributed, JIT, Autograd, NN &amp; Domains<a class="anchor" href="#03-core-stack-hal-compute-distributed-jit-autograd-nn-domains" aria-label="Link to section">#</a></h1>
+<p>This guide documents <strong>Foundation through Layer 3</strong> of the SynOP workspace — the pure-Rust numerical, hardware, compiler, neural network, and scientific-AI core.</p>
+<hr />
+<h2 id="1-foundation-no-std-zero-external-crates">1. Foundation (<code>no_std</code>, Zero External Crates)<a class="anchor" href="#1-foundation-no-std-zero-external-crates" aria-label="Link to section">#</a></h2>
+<h3 id="synop-dtype"><code>synop-dtype</code><a class="anchor" href="#synop-dtype" aria-label="Link to section">#</a></h3>
+<ul><li><strong>33 <code>ScalarDType</code>s</strong>: <code>F64</code>, <code>F32</code>, <code>F16</code>, <code>BF16</code>, <code>F128</code>, <code>C64</code>, <code>C128</code>, <code>C256</code>, <strong>9× FP8 formats</strong> (<code>E4M3FN</code>, <code>E4M3FNUZ</code>, <code>E5M2</code>, <code>E5M2FNUZ</code>, <code>E4M3B11FNUZ</code>, <code>E8M0</code>, etc.), <code>FP4</code>/<code>MXFP4</code>/<code>NVFP4</code>, signed/unsigned integers (<code>I8</code>..<code>I64</code>, <code>U8</code>..<code>U64</code>), <code>Bool</code>, and <code>BitPacked1</code> (1-bit spikes for SNNs).</li><li><strong>26 Block Quantization Schemes</strong>: GGUF <code>Q4_0</code>, <code>Q4_1</code>, <code>Q4_K</code>, <code>Q5_0</code>, <code>Q5_K</code>, <code>Q6_K</code>, <code>Q8_0</code>, <code>IQ2</code>/<code>IQ3</code>/<code>IQ4</code>, <code>NF4</code>, <code>MXFP4</code>, <code>NVFP4</code>, <code>FP8</code> blockwise scales, plus alignment-checked <code>QuantLayoutDescriptor</code>.</li><li><strong>Counter-based <code>PhiloxRng</code></strong> and <strong>domain numeric newtypes</strong> (<code>FiniteF32</code>, <code>PositiveF32</code>, <code>LogProbF32</code>).</li></ul>
+<h3 id="synop-opschema-synop-xtask"><code>synop-opschema</code> &amp; <code>synop-xtask</code><a class="anchor" href="#synop-opschema-synop-xtask" aria-label="Link to section">#</a></h3>
+<ul><li><strong>63 Core Ops</strong> pinned in <code>.rodata</code> (<code>CORE_OP_TABLE</code>) with zero heap allocation, fixed-bit <code>OpFlags(u64)</code>, and a 5-axis numeric safety policy.</li><li><strong><code>synop-xtask codegen</code></strong>: Emits synchronized operator schema bindings across <strong>6 languages</strong> (Rust, Python, TypeScript, C99/C++20, C#, Java, Kotlin) under <code>generated/</code>. Verify parity at any time via <code>cargo run -p synop-xtask -- codegen --check</code>.</li></ul>
+<hr />
+<h2 id="2-layer-0-hardware-os-abstraction-synop-hal">2. Layer 0 — Hardware &amp; OS Abstraction (<code>synop-hal</code>)<a class="anchor" href="#2-layer-0-hardware-os-abstraction-synop-hal" aria-label="Link to section">#</a></h2>
+<ul><li><strong>13-Row Cross-Platform OS PAL (<code>synop-hal::pal</code>)</strong>: Isolates Linux, Windows, and macOS differences (virtual memory, <code>mmap</code>, W^X JIT memory, thread affinity/NUMA, dynamic library loading, IPC handle transfer, <code>ForkGuard</code>) behind a single platform abstraction layer with zero <code>#[cfg(target_os)]</code> outside PAL.</li><li><strong>Parallel-CPU Backend</strong>: Zero-OpenMP NUMA-aware thread pool with lock-free barriers, SIMD dispatch (AVX2/AVX-512/NEON), and W^X JIT execution support.</li><li><strong>Accelerator Profiles</strong>:</li><li><strong>NVIDIA CUDA (<code>SM70</code>..<code>SM121</code>)</strong>: Volta/Ampere, Hopper <code>wgmma</code>, Blackwell Datacenter (<code>tcgen05</code> + TMEM), Blackwell Workstation (<code>SM120</code>), CUDA Graph capture with private pool VA isolation.</li><li><strong>AMD ROCm</strong>, <strong>Apple Metal</strong> (UMA 4-tier zero-copy + 3-tier AOT Metallib), <strong>Vulkan</strong> (Timeline Semaphores), <strong>Google TPU</strong> (<code>PJRT</code>), <strong>Edge NPU</strong>, and <strong>Out-of-Tree (OOT) Neuromorphic/Custom Devices</strong>.</li><li>Unified 24-byte <code>HalEventToken</code> synchronizes completion across heterogeneous accelerators.</li></ul>
+<hr />
+<h2 id="3-layer-1-15-compute-distributed-graph-jit">3. Layer 1 &amp; 1.5 — Compute, Distributed &amp; Graph JIT<a class="anchor" href="#3-layer-1-15-compute-distributed-graph-jit" aria-label="Link to section">#</a></h2>
+<h3 id="synop-compute"><code>synop-compute</code><a class="anchor" href="#synop-compute" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Attention Kernels</strong>: FlashAttention 1–4 dispatch, Variable-Length FlashAttention, Paged Attention Split-K, Absorbed MLA Paged Attention, Block Diffusion Attention, Sparse MSA-2 Attention, and Cascade LSE Merge.</li><li><strong>Quantized &amp; Low-Precision GEMM</strong>: Native <code>FP8</code>, <code>NVFP4</code>, <code>MXFP4</code>, <code>NF4</code>, and <code>Q4_0</code> matmul kernels alongside <code>f32</code>/<code>bf16</code>/<code>f16</code> matmul and unary/binary/broadcast/reduction kernels (<code>sum_dim</code>, <code>mean_dim</code>, <code>argmax_dim</code>, <code>cat_dim</code>, <code>stack_dim</code>, <code>permute_nd</code>, <code>where_select</code>, <code>softmax</code>, <code>log_softmax</code>, <code>rmsnorm</code>, <code>layernorm</code>, <code>groupnorm</code>, <code>rope</code>, <code>swiglu</code>, <code>geglu</code>).</li><li><strong>Temporal &amp; Sequence Scans</strong>: Sequential fused scan (with Binomial Revolve checkpointing), <code>parallel_associative_scan</code> (Mamba SSD / Gated DeltaNet / RWKV-7 / TTT), and Log-Semiring DP scan.</li><li><strong>Scientific &amp; Domain Kernels</strong>: 1D/2D FFT (<code>SpectralOps</code>), Deformable Conv2d (<code>DCNv2–v4</code>), Spiking Neuron kernels (<code>LIF</code>/<code>PLIF</code>/<code>ALIF</code>/<code>AELIF</code>/<code>Izhikevich</code>), <code>BitPacked1</code> add-only <code>bitpacked_spike_matmul</code>, GNN sparse aggregation, E(3)/SE(3) spherical harmonics &amp; Clebsch-Gordan tensor products (<code>e3_cg_tp</code>), and 3D volume rendering / point cloud ops.</li></ul>
+<h3 id="synop-dist"><code>synop-dist</code><a class="anchor" href="#synop-dist" aria-label="Link to section">#</a></h3>
+<ul><li><strong>N-D <code>DeviceMesh</code> &amp; <code>DTensor</code></strong>: Strided/orthogonal sharding specifications (<code>Shard</code>, <code>Replicate</code>, <code>Partial</code>).</li><li><strong>Parallelism Strategies</strong>: FSDP2 / HSDP (fixed arena slots, 3-lane stream overlap), Tensor Parallelism (TP), Sequence Parallelism (SP), Context Parallelism (CP / <code>MagiSparse</code>), and Pipeline Parallelism (PP-1F1B).</li><li><strong>Collective Health</strong>: Flight recorder ring buffer and SWAR NaN checks on collective payloads.</li></ul>
+<h3 id="synop-graph"><code>synop-graph</code><a class="anchor" href="#synop-graph" aria-label="Link to section">#</a></h3>
+<ul><li><strong>SSA IR &amp; Fusion Compiler</strong>: Operator fusion, dead-code elimination, memory planning, and Tiered JIT / AOT binary caching (<code>SYNPAOT3</code> format).</li></ul>
+<hr />
+<h2 id="4-layer-2-standalone-tensor-zero-pickle-io">4. Layer 2 — Standalone Tensor &amp; Zero-Pickle IO<a class="anchor" href="#4-layer-2-standalone-tensor-zero-pickle-io" aria-label="Link to section">#</a></h2>
+<h3 id="synop-tensor"><code>synop-tensor</code><a class="anchor" href="#synop-tensor" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Batched Linear Algebra</strong>: Cholesky, SVD, symmetric eigendecomposition (<code>eigh</code>), triangular &amp; linear <code>solve</code>, matrix exponential (<code>expm</code>), and Newton-Schulz orthogonalization (backing the <code>Muon</code> optimizer).</li><li><strong>Sparse Tensors</strong>: <code>CSR</code>, <code>CSC</code>, <code>COO</code>, and <code>BSR</code> layouts with sparse-dense GEMM (<code>SpMM</code>) and sampled dense-dense matmul (<code>SDDMM</code>).</li></ul>
+<h3 id="synop-io"><code>synop-io</code><a class="anchor" href="#synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Zero-Pickle Model Formats</strong>: Memory-mapped <strong>Safetensors</strong> and <strong>GGUF v3</strong> readers/writers with strict bounds and finite-value checks — zero arbitrary code execution risk.</li><li><strong>Parallel DataLoader</strong>: Lock-free prefetch pipeline (<code>BatchPrefetchIter</code>) with deterministic epoch shuffling and deadlock-free drop semantics.</li></ul>
+<hr />
+<h2 id="5-layer-3-autograd-neural-networks-multimodal-domains">5. Layer 3 — Autograd, Neural Networks &amp; Multimodal Domains<a class="anchor" href="#5-layer-3-autograd-neural-networks-multimodal-domains" aria-label="Link to section">#</a></h2>
+<h3 id="synop-autograd"><code>synop-autograd</code><a class="anchor" href="#synop-autograd" aria-label="Link to section">#</a></h3>
+<ul><li><strong>4 Differentiation Modes</strong>:</li><li><strong>Reverse-Mode Tape</strong> (standard backprop with checkpointing)</li><li><strong>Forward-Mode Dual Numbers / JVP</strong> &amp; <strong>Hessian-Vector Products (HVP)</strong></li><li><strong>Implicit Function Theorem (IFT)</strong> fixed-point differentiation</li><li><strong>Continuous-Time Neural ODE Adjoint</strong> &amp; <span class="math">k</span>-th order PINN derivatives</li></ul>
+<h3 id="synop-nn"><code>synop-nn</code><a class="anchor" href="#synop-nn" aria-label="Link to section">#</a></h3>
+<ul><li><strong>12 Optimizers</strong>: <code>SGD</code> (momentum/Nesterov), <code>Adam</code>, <code>AdamW</code>, <code>Muon</code> (Newton-Schulz spectral orthogonalization), <code>Lion</code>, <code>L-BFGS</code>, <code>Adagrad</code>, <code>Adadelta</code>, <code>RMSprop</code>, <code>RAdam</code>, <code>NAdam</code>, <code>Adafactor</code> — all supporting <code>step_verified(VerifiedGrads&lt;&#x27;_&gt;)</code>.</li><li><strong>Modern Sequence &amp; Transformer Blocks</strong>: <code>Linear</code>, <code>QuantizedLinearQ4_0</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv1d/2d/3d</code>, <code>DeformConv2d</code>, <code>MultiHeadAttention</code> (MHA/GQA/MQA), <code>UniversalAttention</code>, <code>LinearAttention</code>, <code>SsmBlock</code> (Mamba), <code>TttLinearBlock</code>, <code>LlamaBlock</code>, <code>LoopedTransformerBlock</code>, <code>MoeLayer</code> / <code>UniversalMoeBlock</code> (with <code>AuxLossFreeBiasState</code>), <code>HyperConnection</code> / <code>ManifoldHyperConnection</code> (<code>mHC-Raon</code>), <code>EngramMemoryBlock</code>, <code>HNetBlock</code>, <code>ConditionedDiTBlock</code>, <code>KvCache</code>.</li><li><strong>Speculative Decoding Drafters</strong>: <code>DSparkConfidenceDrafter</code>, <code>DFlashBlockDiffusionDrafter</code>, <code>MtpDepthHead</code>, <code>MtpModuleChain</code>.</li><li><strong>Spiking Neural Networks (SNN) Full-Stack</strong>: <code>LifNeuron</code>, <code>PlifNeuron</code>, <code>AlifNeuron</code>, <code>AelifNeuron</code>, <code>AelifSpikingBlock</code>, <code>IzhikevichNeuron</code>, <code>SpikformerBlock</code>, <code>BitPackedSpikeLinear</code>, <code>EpropLinear</code>, <code>StdpSynapse</code>.</li><li><strong>Graph Neural Networks (GNN) &amp; Equivariant Layers</strong>: <code>GcnConv</code>, <code>GatV2Conv</code>, <code>GraphSageConv</code>, <code>GinConv</code>, <code>MpnnEdgeConv</code>, <code>RGcnConv</code>, <code>GraphTransformerGpsBlock</code>, <code>EquivariantTpLayer</code>, <code>Fno2dBlock</code> (Fourier Neural Operator).</li></ul>
+<h3 id="domain-crates-synop-vision-synop-audio-synop-3d">Domain Crates (<code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>)<a class="anchor" href="#domain-crates-synop-vision-synop-audio-synop-3d" aria-label="Link to section">#</a></h3>
+<ul><li><strong><code>synop-vision</code></strong>: Image transforms, RoI Align, NMS, PatchEmbed, ViT/ConvNeXt/UNet/DiT vision building blocks, multi-scale deformable attention.</li><li><strong><code>synop-audio</code></strong>: <code>STFT</code> / <code>iSTFT</code>, <code>LogMelSpectrogram</code>, <code>MFCC</code>, <code>Conformer</code>, <code>RNN-T</code> transducer loss, Residual Vector Quantization (<code>RVQ</code>), Finite Scalar Quantization (<code>FSQ</code>), Whisper/Codec-LM frontends.</li><li><strong><code>synop-3d</code></strong>: 3D Gaussian Splatting (<code>3DGS</code>) tile rasterizer, Instant-NGP multi-resolution <code>HashGrid</code> NeRF, <code>PointNet++</code>, Ball Query, Farthest Point Sampling (<code>FPS</code>), and <code>VoxelRulebook</code> submanifold 3D sparse convolutions.</li></ul><nav class="pager"><a href="02-safety-and-numeric-integrity.html">&larr; 02. Safety &amp; Numeric Integrity</a><a href="04-models-and-serving.html">04. Models &amp; High-Throughput Serving &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-foundation-no-std-zero-external-crates">1. Foundation (no_std, Zero External Crates)</a><a class="lvl-3" href="#synop-dtype">synop-dtype</a><a class="lvl-3" href="#synop-opschema-synop-xtask">synop-opschema &amp; synop-xtask</a><a class="lvl-2" href="#2-layer-0-hardware-os-abstraction-synop-hal">2. Layer 0 — Hardware &amp; OS Abstraction (synop-hal)</a><a class="lvl-2" href="#3-layer-1-15-compute-distributed-graph-jit">3. Layer 1 &amp; 1.5 — Compute, Distributed &amp; Graph JIT</a><a class="lvl-3" href="#synop-compute">synop-compute</a><a class="lvl-3" href="#synop-dist">synop-dist</a><a class="lvl-3" href="#synop-graph">synop-graph</a><a class="lvl-2" href="#4-layer-2-standalone-tensor-zero-pickle-io">4. Layer 2 — Standalone Tensor &amp; Zero-Pickle IO</a><a class="lvl-3" href="#synop-tensor">synop-tensor</a><a class="lvl-3" href="#synop-io">synop-io</a><a class="lvl-2" href="#5-layer-3-autograd-neural-networks-multimodal-domains">5. Layer 3 — Autograd, Neural Networks &amp; Multimodal Domains</a><a class="lvl-3" href="#synop-autograd">synop-autograd</a><a class="lvl-3" href="#synop-nn">synop-nn</a><a class="lvl-3" href="#domain-crates-synop-vision-synop-audio-synop-3d">Domain Crates (synop-vision, synop-audio, synop-3d)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        mermaid.initialize({ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

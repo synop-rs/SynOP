@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>API &amp; FFI Explorer — SynOP Docs</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body data-base="">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="index.html">Home</a>
+      <a href="guides/01-getting-started.html">Guides</a>
+      <a href="api-explorer.html" class="active">API Explorer</a>
+      <a href="architecture.html">Architecture</a>
+      <a href="ai-docs.html">AI / llms.txt</a>
+      <a href="rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+    </div>
+  </header>
+
+  <div class="layout wide">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Overview</div>
+        <a href="index.html">Documentation Home</a>
+        <a href="api-explorer.html" class="active">Interactive API &amp; FFI Explorer</a>
+        <a href="ai-docs.html">AI &amp; LLM Docs (llms.txt)</a>
+        <a href="architecture.html">UML Architecture &amp; Diagrams</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Developer Manual</div>
+        <a href="guides/01-getting-started.html">01. Getting Started &amp; Build Matrix</a>
+<a href="guides/02-safety-and-numeric-integrity.html">02. Safety &amp; Numeric Integrity</a>
+<a href="guides/03-core-stack-compute-nn-domains.html">03. Core Stack: HAL, Compute &amp; Domains</a>
+<a href="guides/04-models-and-serving.html">04. Models &amp; High-Throughput Serving</a>
+<a href="guides/05-universal-rl-and-post-training.html">05. Universal RL &amp; Post-Training</a>
+<a href="guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="guides/08-polyglot-interop-and-engines.html">08. Polyglot Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Reference</div>
+        <a href="llms.txt">llms.txt (AI Index)</a>
+        <a href="llms-full.txt">llms-full.txt (Full Context)</a>
+        <a href="synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="SynOP-Handbook.html">Offline Single-File Handbook</a>
+        <a href="rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      
+<h1>Interactive API, FFI &amp; Hub Explorer</h1>
+<p>Live, zero-drift index extracted directly from SynOP's Rust workspace, <code>synop-opschema</code> SSOT, C99 FFI headers, RL trainer registry, and <code>synop-translate</code> RewriteRegistry.</p>
+
+<div class="explorer-bar">
+  <select id="exp-kind">
+    <option value="ffi_symbols">C99 FFI Symbols (1,759)</option>
+    <option value="ffi_pods">Fixed-Layout PODs (179)</option>
+    <option value="crates">Workspace Crates (22)</option>
+    <option value="core_ops">SSOT Core Ops (63)</option>
+    <option value="rl_trainers">Live RL Trainers (20)</option>
+    <option value="rewrite_ops">Hub Rewrite Ops (58)</option>
+  </select>
+  <input id="exp-query" type="search" placeholder="Filter by symbol, crate, header, module, or op name..." />
+  <span id="exp-count" class="pill">Loading...</span>
+</div>
+
+<div class="table-wrap">
+  <table id="exp-table">
+    <thead id="exp-head"></thead>
+    <tbody id="exp-body"></tbody>
+  </table>
+</div>
+
+    </main>
+    
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        mermaid.initialize({ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  <script>
+(async function () {
+  const kindEl = document.getElementById("exp-kind");
+  const queryEl = document.getElementById("exp-query");
+  const headEl = document.getElementById("exp-head");
+  const bodyEl = document.getElementById("exp-body");
+  const countEl = document.getElementById("exp-count");
+  const resp = await fetch("synop-api-catalog.json");
+  const cat = await resp.json();
+
+  function render() {
+    const kind = kindEl.value;
+    const q = queryEl.value.trim().toLowerCase();
+    let cols = [], rows = [];
+    if (kind === "ffi_symbols") {
+      cols = ["C99 Symbol", "Module", "Header"];
+      rows = cat.ffi_symbols
+        .filter((x) => !q || (x.symbol + " " + x.module + " " + x.header).toLowerCase().includes(q))
+        .map((x) => [`<code>${x.symbol}</code>`, `<span class="pill">${x.module}</span>`, `<code>${x.header}</code>`]);
+    } else if (kind === "ffi_pods") {
+      cols = ["POD Struct", "Exact Size (Bytes)", "Module", "Header"];
+      rows = cat.ffi_pods
+        .filter((x) => !q || (x.name + " " + x.module + " " + x.header).toLowerCase().includes(q))
+        .map((x) => [`<code>${x.name}</code>`, `${x.size_bytes} B`, `<span class="pill">${x.module}</span>`, `<code>${x.header}</code>`]);
+    } else if (kind === "crates") {
+      cols = ["Crate", "Path", "Safety", "Internal Dependencies", "Description"];
+      rows = cat.crates
+        .filter((x) => !q || (x.name + " " + x.description + " " + x.path).toLowerCase().includes(q))
+        .map((x) => [
+          `<code>${x.name}</code>`,
+          `<code>${x.path}</code>`,
+          x.forbids_unsafe ? '<span class="pill">forbid(unsafe)</span>' : "audited-boundary",
+          x.internal_deps.map((d) => `<code>${d}</code>`).join(" ") || "—",
+          x.description || "—"
+        ]);
+    } else if (kind === "core_ops") {
+      cols = ["OpCode", "Hex", "Decimal"];
+      rows = cat.core_ops
+        .filter((x) => !q || x.name.toLowerCase().includes(q))
+        .map((x) => [`<code>${x.name}</code>`, `<code>${x.hex}</code>`, String(x.opcode)]);
+    } else if (kind === "rl_trainers") {
+      cols = ["Trainer", "Family"];
+      rows = cat.rl_trainers
+        .filter((x) => !q || (x.name + " " + x.family).toLowerCase().includes(q))
+        .map((x) => [`<code>${x.name}</code>`, `<span class="pill">${x.family}</span>`]);
+    } else if (kind === "rewrite_ops") {
+      cols = ["Canonical Hub Key", "Rust Variant", "Category"];
+      rows = cat.translate.rewrite_ops
+        .filter((x) => !q || (x.canonical_key + " " + x.variant + " " + x.category).toLowerCase().includes(q))
+        .map((x) => [`<code>${x.canonical_key}</code>`, `<code>${x.variant}</code>`, `<span class="pill">${x.category}</span>`]);
+    }
+
+    const limit = 250;
+    countEl.textContent = rows.length > limit ? `Showing ${limit} of ${rows.length}` : `${rows.length} items`;
+    headEl.innerHTML = "<tr>" + cols.map((c) => `<th>${c}</th>`).join("") + "</tr>";
+    bodyEl.innerHTML = rows.slice(0, limit).map((r) => "<tr>" + r.map((c) => `<td>${c}</td>`).join("") + "</tr>").join("");
+  }
+
+  kindEl.addEventListener("change", render);
+  queryEl.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

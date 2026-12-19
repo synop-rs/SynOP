@@ -23,7 +23,11 @@
 
 **SynOP** is a pure-Rust multi-hardware deep learning, inference serving, universal reinforcement learning, deep diagnostics, and cross-framework central-hub transpilation framework engineered around **compile-time elimination of NULL, NaN, and Inf bugs**, **zero-dependency OS/accelerator abstraction**, and **100% polyglot parity** across **Rust, Python, TypeScript, C99/C++20, Unreal Engine 5, C#/Unity, Java 23, Kotlin Multiplatform, Android, and iOS**.
 
-> **Full Documentation Portal**: Start at [docs/README.md](docs/README.md) for the complete 8-part developer manual and 371-diagram UML architecture repository.
+> **Developer Docs Site & AI Documents**:
+> - **Interactive Docs Portal**: `python3 scripts/build_docs.py --verify` → open [docs/site/index.html](docs/site/index.html) (with `Ctrl+K` search, 6-language tabs, and interactive 1,759-symbol API/FFI Explorer; auto-deployed via [.github/workflows/docs.yml](.github/workflows/docs.yml))
+> - **Offline Single-File Handbook (PDF-Ready)**: [docs/dist/SynOP-Handbook.html](docs/dist/SynOP-Handbook.html)
+> - **AI-Readable Standard Files**: [llms.txt](llms.txt) · [llms-full.txt](llms-full.txt) · [synop-api-catalog.json](docs/dist/synop-api-catalog.json) · [synop-rag-chunks.jsonl](docs/dist/synop-rag-chunks.jsonl)
+> - **Markdown Manual & UML Specs**: [docs/README.md](docs/README.md)
 
 ---
 
