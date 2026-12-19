@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""SynOP Developer Docs Site & AI-Readable Document Generator (Zero-Drift, Zero-Dep).
+"""SynOP Multi-Language Developer Docs Site & AI Document Generator (Zero-Drift, Zero-Dep).
 
 Generates BOTH:
-1. Interactive Developer Docs Website (`docs/site/` — GitHub Pages & local-ready):
-   - Landing page with 6-language tabs & live source-extracted metrics
-   - All 8 developer guides (`docs/guides/*.md` -> HTML with TOC, prev/next, Mermaid, copy buttons)
-   - Interactive API / FFI / POD / Core Op / RL / Hub Rewrite Explorer (`api-explorer.html`)
-   - Architecture & UML Specifications browser (`architecture.html`)
-   - AI Agent Integration Hub (`ai-docs.html`)
-   - Instant Ctrl/Cmd+K search modal backed by `search-index.json`
+1. Interactive 6-Language Developer Docs Website (`docs/site/` — GitHub Pages & local-ready):
+   - Locales: English (root `/`), Korean (`/ko/`), French (`/fr/`), German (`/de/`),
+     Spanish (`/es/`), and Simplified Chinese (`/zh/`)
+   - Refined Rust-Copper + Carbon + Warm-Alabaster editorial theme (zero purple!),
+     dark/light mode toggle, seamless cross-page language switcher, Ctrl/Cmd+K per-locale
+     instant search, interactive 1,759-symbol API/FFI Explorer, Mermaid rendering, and
+     embedded `SynOP_logo.png`.
 2. AI-Readable & Offline Document Files:
    - `llms.txt` & `llms-full.txt` (repo root + `docs/site/`, llmstxt.org standard)
    - `docs/dist/synop-api-catalog.json` (+ `docs/site/`, live-extracted from Cargo/C99/Rust sources)
    - `docs/dist/synop-rag-chunks.jsonl` (+ `docs/site/`, section-level RAG chunks)
-   - `docs/dist/SynOP-Handbook.html` (single self-contained offline & PDF-printable handbook)
+   - `docs/dist/SynOP-Handbook.html` (+ per-locale printable offline handbooks)
 
 Uses Python 3 standard library only (zero external packages required).
 """
@@ -27,12 +27,12 @@ import json
 import pathlib
 import re
 import shutil
-import sys
 from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
 GUIDES_DIR = DOCS_DIR / "guides"
+I18N_DIR = DOCS_DIR / "i18n"
 ARCH_DIR = DOCS_DIR / "architecture"
 SITE_DIR = DOCS_DIR / "site"
 DIST_DIR = DOCS_DIR / "dist"
@@ -40,16 +40,114 @@ DIST_DIR = DOCS_DIR / "dist"
 SITE_BASE_URL = "https://synop-rs.github.io/SynOP"
 REPO_URL = "https://github.com/synop-rs/SynOP"
 
-GUIDE_META = [
-    ("01-getting-started", "01. Getting Started & Build Matrix", "Toolchains, quickstarts, build & test commands across 6 languages"),
-    ("02-safety-and-numeric-integrity", "02. Safety & Numeric Integrity", "Compile-time NULL/NaN/Inf elimination, TypedTensor<S>, VerifiedGrads"),
-    ("03-core-stack-compute-nn-domains", "03. Core Stack: HAL, Compute & Domains", "13-row OS PAL, FlashAttn 1-4, Quant, FSDP2, Autograd, NN, SNN, GNN, Vision, Audio, 3D"),
-    ("04-models-and-serving", "04. Models & High-Throughput Serving", "31+ model families, tokenizers, Paged KV, Prefix Radix Cache, Multi-LoRA, Speculative Decoding"),
-    ("05-universal-rl-and-post-training", "05. Universal RL & Post-Training", "20 live callback-bridged RL/distillation trainers across LLM, Diffusion, Video, Audio-LM & Control"),
-    ("06-deep-diagnostics-suite", "06. Deep Diagnostics Suite", "JacobianLens SVD/Hutchinson, 4-mode GradientChecker, NormChecker, SVG-HTML DiagnosticsSuite"),
-    ("07-synop-central-hub-transpiler", "07. SynOP Central Hub Transpiler", "Hub-and-Spoke N->SynOP->N transpiler, 11 HF families, WeightTranslator & Hybrid AST SourceRewriter"),
-    ("08-polyglot-interop-and-engines", "08. Polyglot Interop & Engines", "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR & iOS"),
+LOCALES: list[tuple[str, str, str]] = [
+    ("en", "EN", "English"),
+    ("ko", "KO", "한국어"),
+    ("fr", "FR", "Français"),
+    ("de", "DE", "Deutsch"),
+    ("es", "ES", "Español"),
+    ("zh", "ZH", "中文"),
 ]
+
+EN_UI: dict[str, Any] = {
+    "lang": "en",
+    "native_name": "English",
+    "site_tagline": "Pure Rust Multi-Hardware Deep Learning, Serving, Universal RL & Central Hub Transpiler",
+    "nav_home": "Home",
+    "nav_guides": "Guides",
+    "nav_api": "API Explorer",
+    "nav_arch": "Architecture",
+    "nav_ai": "AI / llms.txt",
+    "nav_rustdoc": "Rustdoc",
+    "sidebar_overview": "Overview",
+    "sidebar_manual": "Developer Manual",
+    "sidebar_downloads": "Downloads & Reference",
+    "toc_title": "On This Page",
+    "search_btn": "Search",
+    "search_placeholder": "Search guides, APIs, FFI symbols, RL trainers...",
+    "search_empty": "Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules...",
+    "search_no_hits": "No matches found.",
+    "theme_btn": "Theme",
+    "copy_btn": "Copy",
+    "copied_btn": "Copied",
+    "hero_title": "SynOP Developer & AI Documentation",
+    "hero_desc": (
+        "Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, serving, "
+        "universal RL, deep diagnostics, and cross-framework central-hub transpilation — "
+        "engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language parity."
+    ),
+    "cta_start": "Get Started",
+    "cta_api": "Interactive API Explorer",
+    "cta_ai": "AI / llms.txt Hub",
+    "cta_handbook": "Offline Handbook (PDF)",
+    "stat_crates": "Workspace Crates",
+    "stat_ffi": "Pure C99 FFI Symbols",
+    "stat_pods": "Fixed-Layout PODs",
+    "stat_rl": "Live RL Trainers (6 Langs)",
+    "stat_dialects": "Transpiler Dialects",
+    "stat_ops": "SSOT Core Ops",
+    "sec_quickstart": "Quickstart Across 6 Languages",
+    "sec_manual": "Developer Manual (8 Guides)",
+    "sec_ai": "AI-Readable & Machine-Consumable Documents",
+    "api_title": "Interactive API, FFI & Hub Explorer",
+    "api_desc": (
+        "Live, zero-drift index extracted directly from SynOP's Rust workspace, synop-opschema SSOT, "
+        "C99 FFI headers, RL trainer registry, and synop-translate RewriteRegistry."
+    ),
+    "api_filter_placeholder": "Filter by symbol, crate, header, module, or op name...",
+    "ai_title": "AI Agent & LLM Documentation Hub",
+    "ai_desc": (
+        "SynOP publishes first-class, machine-readable documentation artifacts alongside the developer "
+        "portal so coding agents, IDE assistants, and RAG pipelines consume exact, zero-drift contracts."
+    ),
+    "arch_title": "Formal UML Architecture & Diagrams",
+    "arch_desc": (
+        "Formal architecture specification documents and rendered PlantUML diagrams covering "
+        "Deployment, Component, Object, Sequence, and Class views."
+    ),
+    "guides": [
+        {
+            "slug": "01-getting-started",
+            "title": "01. Getting Started & Build Matrix",
+            "desc": "Toolchains, quickstarts, build & test commands across 6 languages",
+        },
+        {
+            "slug": "02-safety-and-numeric-integrity",
+            "title": "02. Safety & Numeric Integrity",
+            "desc": "Compile-time NULL/NaN/Inf elimination, TypedTensor<S>, VerifiedGrads",
+        },
+        {
+            "slug": "03-core-stack-compute-nn-domains",
+            "title": "03. Core Stack: HAL, Compute & Domains",
+            "desc": "13-row OS PAL, FlashAttn 1-4, Quant, FSDP2, Autograd, NN, SNN, GNN, Vision, Audio, 3D",
+        },
+        {
+            "slug": "04-models-and-serving",
+            "title": "04. Models & High-Throughput Serving",
+            "desc": "31+ model families, tokenizers, Paged KV, Prefix Radix Cache, Multi-LoRA, Speculative Decoding",
+        },
+        {
+            "slug": "05-universal-rl-and-post-training",
+            "title": "05. Universal RL & Post-Training",
+            "desc": "20 live callback-bridged RL/distillation trainers across LLM, Diffusion, Video, Audio-LM & Control",
+        },
+        {
+            "slug": "06-deep-diagnostics-suite",
+            "title": "06. Deep Diagnostics Suite",
+            "desc": "JacobianLens SVD/Hutchinson, 4-mode GradientChecker, NormChecker, SVG-HTML DiagnosticsSuite",
+        },
+        {
+            "slug": "07-synop-central-hub-transpiler",
+            "title": "07. SynOP Central Hub Transpiler",
+            "desc": "Hub-and-Spoke N->SynOP->N transpiler, 11 HF families, WeightTranslator & Hybrid AST SourceRewriter",
+        },
+        {
+            "slug": "08-polyglot-interop-and-engines",
+            "title": "08. Polyglot Interop & Engines",
+            "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR & iOS",
+        },
+    ],
+}
 
 
 # ============================================================================
@@ -71,7 +169,6 @@ def extract_workspace_crates() -> list[dict[str, Any]]:
         name_m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', txt)
         desc_m = re.search(r'(?m)^description\s*=\s*"([^"]+)"', txt)
         deps = sorted(set(re.findall(r'(?m)^(synop(?:-[a-z0-9]+)?)\s*=', txt)))
-        # Detect #![forbid(unsafe_code)] in src/lib.rs
         lib_rs = c_dir / "src" / "lib.rs"
         forbids_unsafe = bool(lib_rs.exists() and "#![forbid(unsafe_code)]" in lib_rs.read_text(encoding="utf-8"))
         crates.append(
@@ -155,15 +252,12 @@ def extract_translate_metadata() -> dict[str, Any]:
     hf_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "hf_ingest.rs").read_text(encoding="utf-8")
     rw_rs = (REPO_ROOT / "crates" / "synop-translate" / "src" / "rewriter.rs").read_text(encoding="utf-8")
 
-    # 7 target dialects
     m_dial = re.search(r"impl FrameworkDialect\s*\{.*?fn as_str.*?match self\s*\{(.*?)\}", ir_rs, re.S)
     dialects = re.findall(r'"([a-z0-9_]+)"', m_dial.group(1)) if m_dial else []
 
-    # HF families
     m_hf = re.search(r"SUPPORTED_HF_FAMILIES[^=]*=\s*&?\[(.*?)\];", hf_rs, re.S)
     hf_families = re.findall(r'"([^"]+)"', m_hf.group(1)) if m_hf else []
 
-    # 58 CanonicalOpKeys
     m_rw = re.search(r"impl CanonicalOpKey\s*\{.*?fn as_str.*?match self\s*\{(.*?)\}", rw_rs, re.S)
     rewrite_ops: list[dict[str, str]] = []
     if m_rw:
@@ -217,6 +311,7 @@ def build_api_catalog() -> dict[str, Any]:
         "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "repository": REPO_URL,
         "docs_url": SITE_BASE_URL,
+        "available_locales": [code for code, _, _ in LOCALES],
         "summary": {
             "workspace_crates": len(crates),
             "forbid_unsafe_crates": sum(1 for c in crates if c["forbids_unsafe"]),
@@ -229,6 +324,7 @@ def build_api_catalog() -> dict[str, Any]:
             "translate_rewrite_ops": len(tr_meta["rewrite_ops"]),
             "architecture_specs": len(arch_docs),
             "rendered_uml_diagrams": len(diagrams),
+            "docs_languages": len(LOCALES),
             "host_languages": [
                 "Rust",
                 "Python (PyO3)",
@@ -248,13 +344,36 @@ def build_api_catalog() -> dict[str, Any]:
     }
 
 
+def load_locale_ui(lang: str) -> dict[str, Any]:
+    if lang == "en":
+        return EN_UI
+    ui_path = I18N_DIR / lang / "ui.json"
+    if not ui_path.exists():
+        return EN_UI
+    loaded = json.loads(ui_path.read_text(encoding="utf-8"))
+    merged = dict(EN_UI)
+    merged.update(loaded)
+    if not isinstance(merged.get("guides"), list) or len(merged["guides"]) != len(EN_UI["guides"]):
+        merged["guides"] = EN_UI["guides"]
+    return merged
+
+
+def resolve_guide_md_path(lang: str, slug: str) -> pathlib.Path:
+    if lang != "en":
+        cand = I18N_DIR / lang / "guides" / f"{slug}.md"
+        if cand.exists():
+            return cand
+    return GUIDES_DIR / f"{slug}.md"
+
+
 # ============================================================================
 # 2. Clean Zero-Dependency Markdown -> HTML Renderer + TOC + Chunk Extractor
 # ============================================================================
 
 def slugify(text: str) -> str:
     clean = re.sub(r"`([^`]+)`", r"\1", text)
-    clean = re.sub(r"[^a-zA-Z0-9\s\-_]", "", clean).strip().lower()
+    # Preserve Unicode letters/digits for multilingual headings + ASCII hyphenation
+    clean = re.sub(r"[^\w\s\-]", "", clean, flags=re.UNICODE).strip().lower()
     clean = re.sub(r"[\s_]+", "-", clean)
     return clean or "section"
 
@@ -262,7 +381,6 @@ def slugify(text: str) -> str:
 def _rewrite_md_link(url: str, page_is_guide: bool) -> str:
     if url.startswith(("http://", "https://", "mailto:", "#")):
         return url
-    # Rewrite `.md` links between guides & docs cleanly to `.html`
     if url.endswith(".md") or ".md#" in url:
         base, _, frag = url.partition("#")
         frag_sfx = f"#{frag}" if frag else ""
@@ -280,7 +398,6 @@ def _rewrite_md_link(url: str, page_is_guide: bool) -> str:
 
 
 def render_inline(text: str, page_is_guide: bool = True) -> str:
-    # Protect inline code spans first
     code_tokens: list[str] = []
 
     def _stash_code(m: re.Match[str]) -> str:
@@ -291,7 +408,6 @@ def render_inline(text: str, page_is_guide: bool = True) -> str:
     s = re.sub(r"`([^`]+)`", _stash_code, text)
     s = html.escape(s)
 
-    # Links [label](url)
     def _link(m: re.Match[str]) -> str:
         label = m.group(1)
         href = _rewrite_md_link(html.unescape(m.group(2)), page_is_guide)
@@ -299,10 +415,8 @@ def render_inline(text: str, page_is_guide: bool = True) -> str:
         return f'<a href="{html.escape(href, quote=True)}"{ext}>{label}</a>'
 
     s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _link, s)
-    # Bold & italic
     s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
     s = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", s)
-    # Clean KaTeX inline $...$ markers into styled math spans
     s = re.sub(r"\$([^$]+)\$", r'<span class="math">\1</span>', s)
 
     for idx, tok in enumerate(code_tokens):
@@ -310,8 +424,12 @@ def render_inline(text: str, page_is_guide: bool = True) -> str:
     return s
 
 
-def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, list[dict[str, Any]]]:
-    """Converts GFM Markdown to clean HTML and extracts a structured heading TOC."""
+def render_markdown(
+    md_text: str,
+    *,
+    page_is_guide: bool = True,
+    copy_label: str = "Copy",
+) -> tuple[str, list[dict[str, Any]]]:
     lines = md_text.splitlines()
     out: list[str] = []
     toc: list[dict[str, Any]] = []
@@ -337,13 +455,11 @@ def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, l
             i += 1
             continue
 
-        # Horizontal rule
         if re.match(r"^-{3,}$|^\*{3,}$", stripped):
             out.append("<hr />")
             i += 1
             continue
 
-        # Fenced code block
         if stripped.startswith("```"):
             lang = stripped[3:].strip().lower()
             code_lines: list[str] = []
@@ -351,20 +467,20 @@ def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, l
             while i < n and not lines[i].strip().startswith("```"):
                 code_lines.append(lines[i])
                 i += 1
-            i += 1  # consume closing fence
+            i += 1
             raw_code = "\n".join(code_lines)
             if lang == "mermaid":
                 out.append(f'<div class="mermaid-wrap"><pre class="mermaid">{html.escape(raw_code)}</pre></div>')
             else:
                 lang_label = lang or "text"
                 out.append(
-                    f'<div class="code-block"><div class="code-bar"><span>{html.escape(lang_label)}</span>'
-                    f'<button class="copy-btn" type="button" data-copy>Copy</button></div>'
+                    f'<div class="code-block"><div class="code-bar">'
+                    f'<span class="code-lang">{html.escape(lang_label)}</span>'
+                    f'<button class="copy-btn" type="button" data-copy>{html.escape(copy_label)}</button></div>'
                     f'<pre><code class="language-{html.escape(lang_label)}">{html.escape(raw_code)}</code></pre></div>'
                 )
             continue
 
-        # Heading
         m_h = re.match(r"^(#{1,4})\s+(.*)$", line)
         if m_h:
             level = len(m_h.group(1))
@@ -379,7 +495,6 @@ def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, l
             i += 1
             continue
 
-        # Blockquote / Callout
         if stripped.startswith(">"):
             q_lines: list[str] = []
             while i < n and lines[i].strip().startswith(">"):
@@ -388,7 +503,6 @@ def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, l
             out.append(f'<blockquote class="callout"><p>{render_inline(" ".join(q_lines), page_is_guide)}</p></blockquote>')
             continue
 
-        # GFM Table
         if "|" in line and i + 1 < n and re.match(r"^\s*\|?[\s:\-|]+\|[\s:\-|]*$", lines[i + 1]):
             def _split_row(r: str) -> list[str]:
                 r = r.strip()
@@ -399,23 +513,22 @@ def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, l
                 return [c.strip() for c in r.split("|")]
 
             headers = _split_row(line)
-            i += 2  # skip separator
+            i += 2
             rows: list[list[str]] = []
             while i < n and "|" in lines[i] and lines[i].strip():
                 rows.append(_split_row(lines[i]))
                 i += 1
             th_html = "".join(f"<th>{render_inline(h, page_is_guide)}</th>" for h in headers)
-            body_html = []
-            for row in rows:
-                tds = "".join(f"<td>{render_inline(c, page_is_guide)}</td>" for c in row)
-                body_html.append(f"<tr>{tds}</tr>")
+            body_html = [
+                "<tr>" + "".join(f"<td>{render_inline(c, page_is_guide)}</td>" for c in row) + "</tr>"
+                for row in rows
+            ]
             out.append(
                 f'<div class="table-wrap"><table><thead><tr>{th_html}</tr></thead>'
                 f'<tbody>{"".join(body_html)}</tbody></table></div>'
             )
             continue
 
-        # Unordered / Ordered list
         if re.match(r"^\s*([-*]|\d+\.)\s+", line):
             is_ol = bool(re.match(r"^\s*\d+\.\s+", line))
             tag = "ol" if is_ol else "ul"
@@ -430,7 +543,6 @@ def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, l
             out.append(f"<{tag}>{''.join(items)}</{tag}>")
             continue
 
-        # Paragraph
         para_lines: list[str] = [stripped]
         i += 1
         while (
@@ -450,7 +562,6 @@ def render_markdown(md_text: str, *, page_is_guide: bool = True) -> tuple[str, l
 
 
 def chunk_markdown_for_rag(doc_id: str, url: str, md_text: str, tags: list[str]) -> list[dict[str, Any]]:
-    """Splits a markdown guide into clean section-level RAG chunks."""
     chunks: list[dict[str, Any]] = []
     current_heading = doc_id
     buf: list[str] = []
@@ -486,7 +597,7 @@ def chunk_markdown_for_rag(doc_id: str, url: str, md_text: str, tags: list[str])
 
 
 # ============================================================================
-# 3. AI-Readable Document Generators (`llms.txt`, `llms-full.txt`, JSONL)
+# 3. AI-Readable Document Generators (`llms.txt`, `llms-full.txt`)
 # ============================================================================
 
 def generate_llms_txt(catalog: dict[str, Any]) -> str:
@@ -504,12 +615,20 @@ def generate_llms_txt(catalog: dict[str, Any]) -> str:
         f"- Pure C99 FFI ABI (`libsynop_ffi`): {s['ffi_c99_symbols']} symbols, {s['ffi_fixed_pods']} fixed-layout `#[repr(C)]` PODs",
         f"- Live Universal RL & Distillation Trainers: {s['live_rl_trainers']} across 7 modality families (6-language callback parity)",
         f"- SynOP Central Hub Transpiler (`synop-translate`): {s['translate_dialects']} target dialects, "
-        f"{s['translate_hf_families']} HuggingFace families, {s['translate_rewrite_ops']} canonical source-rewrite ops",
+        f"{s['translate_hf_families']} HuggingFace model types, {s['translate_rewrite_ops']} canonical source-rewrite ops",
+        "",
+        "## Multilingual Documentation Portals (6 Languages)",
+        f"- [English (Default)]({SITE_BASE_URL}/)",
+        f"- [한국어 (Korean)]({SITE_BASE_URL}/ko/)",
+        f"- [Français (French)]({SITE_BASE_URL}/fr/)",
+        f"- [Deutsch (German)]({SITE_BASE_URL}/de/)",
+        f"- [Español (Spanish)]({SITE_BASE_URL}/es/)",
+        f"- [中文 (Chinese)]({SITE_BASE_URL}/zh/)",
         "",
         "## Developer Guides",
     ]
-    for slug, title, desc in GUIDE_META:
-        lines.append(f"- [{title}]({SITE_BASE_URL}/guides/{slug}.html): {desc}")
+    for g in EN_UI["guides"]:
+        lines.append(f"- [{g['title']}]({SITE_BASE_URL}/guides/{g['slug']}.html): {g['desc']}")
     lines.extend(
         [
             "",
@@ -550,17 +669,17 @@ def generate_llms_full_txt(catalog: dict[str, Any]) -> str:
 
     parts.append("\n## SynOP Central Hub Transpiler (`synop-translate`)")
     parts.append(f"- Target Dialects ({len(catalog['translate']['dialects'])}): {', '.join(catalog['translate']['dialects'])}")
-    parts.append(f"- Supported HF Config Families ({len(catalog['translate']['hf_families'])}): {', '.join(catalog['translate']['hf_families'])}")
+    parts.append(f"- Supported HF Config Types ({len(catalog['translate']['hf_families'])}): {', '.join(catalog['translate']['hf_families'])}")
     parts.append(
         f"- Canonical Hub Rewrite Ops ({len(catalog['translate']['rewrite_ops'])}): "
         + ", ".join(r["canonical_key"] for r in catalog["translate"]["rewrite_ops"])
     )
 
-    for slug, title, _ in GUIDE_META:
-        md_path = GUIDES_DIR / f"{slug}.md"
+    for g in EN_UI["guides"]:
+        md_path = GUIDES_DIR / f"{g['slug']}.md"
         if md_path.exists():
             parts.append("\n" + "=" * 78)
-            parts.append(f"SOURCE: docs/guides/{slug}.md — {title}")
+            parts.append(f"SOURCE: docs/guides/{g['slug']}.md — {g['title']}")
             parts.append("=" * 78 + "\n")
             parts.append(md_path.read_text(encoding="utf-8").strip())
 
@@ -568,42 +687,50 @@ def generate_llms_full_txt(catalog: dict[str, Any]) -> str:
 
 
 # ============================================================================
-# 4. Interactive Developer Website Templates (CSS / JS / HTML Layout)
+# 4. Refined Zero-Purple Editorial Design System (Forged Rust Copper + Carbon + Warm Stone)
 # ============================================================================
 
 SITE_CSS = """\
 :root {
-  --bg: #0b0f17;
-  --bg-elev: #111827;
-  --bg-card: #151e2e;
-  --bg-code: #0d1320;
-  --border: #233046;
-  --text: #e6edf7;
-  --text-muted: #93a4bd;
-  --accent: #38bdf8;
-  --accent-2: #818cf8;
-  --accent-bg: rgba(56, 189, 248, 0.12);
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-  --radius: 10px;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Dark Theme: Deep Neutral Carbon + Forged Rust Copper + Precision Teal */
+  --bg: #0b0d10;
+  --bg-elev: rgba(15, 18, 22, 0.88);
+  --bg-surface: #12151b;
+  --bg-card: #151920;
+  --bg-code: #0e1116;
+  --border: #222730;
+  --border-strong: #323a46;
+  --text: #eef1f5;
+  --text-muted: #939da9;
+  --accent: #e46c37;
+  --accent-hover: #f2824f;
+  --accent-soft: rgba(228, 108, 55, 0.13);
+  --teal: #2ea89c;
+  --teal-soft: rgba(46, 168, 156, 0.13);
+  --grid-dot: rgba(255, 255, 255, 0.055);
+  --shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
+  --radius: 11px;
+  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans KR", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 [data-theme="light"] {
-  --bg: #f8fafc;
-  --bg-elev: #ffffff;
+  /* Light Theme: Warm Alabaster Editorial Paper + Burnished Copper + Deep Teal */
+  --bg: #f9f8f4;
+  --bg-elev: rgba(255, 255, 255, 0.90);
+  --bg-surface: #ffffff;
   --bg-card: #ffffff;
-  --bg-code: #f1f5f9;
-  --border: #dbe4f0;
-  --text: #0f172a;
-  --text-muted: #475569;
-  --accent: #0284c7;
-  --accent-2: #4f46e5;
-  --accent-bg: rgba(2, 132, 199, 0.10);
-  --ok: #059669;
-  --warn: #d97706;
-  --shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+  --bg-code: #f3f1eb;
+  --border: #e5e1d8;
+  --border-strong: #cfc9bc;
+  --text: #15181d;
+  --text-muted: #565f6c;
+  --accent: #c4491b;
+  --accent-hover: #a63b14;
+  --accent-soft: rgba(196, 73, 27, 0.09);
+  --teal: #0f766e;
+  --teal-soft: rgba(15, 118, 110, 0.10);
+  --grid-dot: rgba(21, 24, 29, 0.07);
+  --shadow: 0 12px 30px rgba(21, 24, 29, 0.07);
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -612,241 +739,318 @@ body {
   font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text);
-  line-height: 1.68;
+  line-height: 1.72;
   font-size: 15.5px;
+  -webkit-font-smoothing: antialiased;
 }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+a { color: var(--accent); text-decoration: none; transition: color 0.14s ease; }
+a:hover { color: var(--accent-hover); text-decoration: underline; }
 code {
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: 0.86em;
   background: var(--bg-code);
   border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 0.12em 0.38em;
+  padding: 0.12em 0.4em;
 }
-pre code { border: none; background: transparent; padding: 0; font-size: 0.86rem; }
+pre code { border: none; background: transparent; padding: 0; font-size: 0.845rem; }
 
-/* Top Header */
+/* Sticky Glass Topbar */
 .topbar {
   position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-  height: 60px; padding: 0 1.4rem;
+  height: 62px; padding: 0 1.5rem;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(10px);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
-.brand { display: flex; align-items: center; gap: 0.65rem; font-weight: 800; font-size: 1.05rem; color: var(--text); }
+.brand {
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  font-weight: 800; font-size: 1.05rem; color: var(--text); letter-spacing: -0.02em;
+}
+.brand:hover { text-decoration: none; color: var(--text); }
+.brand-logo {
+  width: 26px; height: 26px; border-radius: 6px; object-fit: contain;
+  background: var(--bg-card); border: 1px solid var(--border); padding: 2px;
+}
 .brand-badge {
-  font-size: 0.72rem; font-weight: 700; padding: 0.18rem 0.5rem;
-  border-radius: 999px; background: var(--accent-bg); color: var(--accent);
+  font-family: var(--font-mono); font-size: 0.69rem; font-weight: 700;
+  padding: 0.16rem 0.48rem; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
   border: 1px solid var(--border);
 }
-.top-nav { display: flex; align-items: center; gap: 1.1rem; font-size: 0.92rem; }
+.top-nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.9rem; }
 .top-nav a { color: var(--text-muted); font-weight: 500; }
-.top-nav a:hover, .top-nav a.active { color: var(--accent); text-decoration: none; }
-.top-actions { display: flex; align-items: center; gap: 0.6rem; }
-.search-trigger, .theme-btn, .menu-btn {
+.top-nav a:hover, .top-nav a.active { color: var(--text); text-decoration: none; }
+.top-nav a.active { box-shadow: inset 0 -2px 0 var(--accent); padding: 0.25rem 0; }
+.top-actions { display: flex; align-items: center; gap: 0.55rem; }
+
+.search-trigger, .theme-btn, .menu-btn, .lang-select {
   background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
-  border-radius: 8px; padding: 0.38rem 0.72rem; cursor: pointer; font-size: 0.86rem;
-  display: inline-flex; align-items: center; gap: 0.5rem;
+  border-radius: 8px; padding: 0.36rem 0.68rem; cursor: pointer; font-size: 0.84rem;
+  font-family: var(--font-sans); font-weight: 500;
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
-.search-trigger:hover, .theme-btn:hover { border-color: var(--accent); }
+.search-trigger:hover, .theme-btn:hover, .lang-select:hover { border-color: var(--accent); }
+.lang-select { padding-right: 0.55rem; outline: none; }
 .kbd {
-  font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted);
-  border: 1px solid var(--border); border-radius: 4px; padding: 0.05rem 0.32rem;
+  font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: 4px; padding: 0.04rem 0.3rem;
 }
 .menu-btn { display: none; }
 
-/* Main 3-Column Layout */
+/* 3-Column Editorial Layout */
 .layout {
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr) 230px;
-  max-width: 1460px;
+  grid-template-columns: 278px minmax(0, 1fr) 236px;
+  max-width: 1480px;
   margin: 0 auto;
-  min-height: calc(100vh - 60px);
+  min-height: calc(100vh - 62px);
 }
-.layout.wide { grid-template-columns: 270px minmax(0, 1fr); }
+.layout.wide { grid-template-columns: 278px minmax(0, 1fr); }
+
 .sidebar {
   border-right: 1px solid var(--border);
-  padding: 1.3rem 1rem 2rem;
-  position: sticky; top: 60px; height: calc(100vh - 60px); overflow-y: auto;
+  padding: 1.4rem 0.95rem 2.5rem;
+  position: sticky; top: 62px; height: calc(100vh - 62px); overflow-y: auto;
   background: var(--bg);
 }
-.nav-group { margin-bottom: 1.25rem; }
+.nav-group { margin-bottom: 1.35rem; }
 .nav-group-title {
-  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--text-muted); font-weight: 700; margin: 0 0 0.45rem 0.5rem;
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--text-muted); font-weight: 700; margin: 0 0 0.48rem 0.6rem;
 }
 .sidebar a {
-  display: block; padding: 0.42rem 0.65rem; border-radius: 7px;
-  color: var(--text-muted); font-size: 0.89rem; margin-bottom: 2px;
+  display: block; padding: 0.44rem 0.68rem; border-radius: 8px;
+  color: var(--text-muted); font-size: 0.88rem; margin-bottom: 2px;
+  border-left: 2px solid transparent;
 }
 .sidebar a:hover { background: var(--bg-card); color: var(--text); text-decoration: none; }
-.sidebar a.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
-
-.content { padding: 2rem 2.6rem 4rem; min-width: 0; }
-.content h1 { font-size: 2rem; line-height: 1.25; margin: 0 0 1rem; letter-spacing: -0.02em; }
-.content h2 {
-  font-size: 1.35rem; margin: 2.2rem 0 0.8rem; padding-bottom: 0.4rem;
-  border-bottom: 1px solid var(--border); letter-spacing: -0.01em;
+.sidebar a.active {
+  background: var(--accent-soft); color: var(--accent);
+  font-weight: 650; border-left-color: var(--accent);
 }
-.content h3 { font-size: 1.08rem; margin: 1.5rem 0 0.5rem; }
+
+.content { padding: 2.2rem 2.9rem 4.5rem; min-width: 0; max-width: 1020px; }
+.layout.wide .content { max-width: 1120px; }
+.content h1 { font-size: 2.08rem; line-height: 1.22; margin: 0 0 1rem; letter-spacing: -0.025em; font-weight: 800; }
+.content h2 {
+  font-size: 1.35rem; margin: 2.4rem 0 0.85rem; padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border); letter-spacing: -0.015em; font-weight: 750;
+}
+.content h3 { font-size: 1.08rem; margin: 1.55rem 0 0.5rem; font-weight: 700; }
 .anchor { opacity: 0; margin-left: 0.4rem; font-weight: 400; color: var(--text-muted); }
 h1:hover .anchor, h2:hover .anchor, h3:hover .anchor { opacity: 1; }
-hr { border: none; border-top: 1px solid var(--border); margin: 1.8rem 0; }
+hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
 
 .toc {
-  padding: 1.5rem 1rem; position: sticky; top: 60px; height: calc(100vh - 60px);
-  overflow-y: auto; border-left: 1px solid var(--border); font-size: 0.83rem;
+  padding: 1.6rem 1.05rem; position: sticky; top: 62px; height: calc(100vh - 62px);
+  overflow-y: auto; border-left: 1px solid var(--border); font-size: 0.82rem;
 }
 .toc-title {
-  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--text-muted); font-weight: 700; margin-bottom: 0.6rem;
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--text-muted); font-weight: 700; margin-bottom: 0.65rem;
 }
-.toc a { display: block; color: var(--text-muted); padding: 0.24rem 0; }
-.toc a.lvl-3 { padding-left: 0.85rem; font-size: 0.8rem; }
+.toc a { display: block; color: var(--text-muted); padding: 0.25rem 0; line-height: 1.45; }
+.toc a.lvl-3 { padding-left: 0.9rem; font-size: 0.79rem; }
 .toc a:hover { color: var(--accent); text-decoration: none; }
 
-/* Hero & Cards */
+/* Architectural Hero (Clean Engineered Dot Grid) */
 .hero {
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(129, 140, 248, 0.14));
-  border: 1px solid var(--border); border-radius: 14px; padding: 2rem 2.2rem; margin-bottom: 1.8rem;
+  position: relative;
+  background-color: var(--bg-surface);
+  background-image: radial-gradient(var(--grid-dot) 1.15px, transparent 1.15px);
+  background-size: 20px 20px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: 14px;
+  padding: 2.2rem 2.4rem;
+  margin-bottom: 1.9rem;
+  box-shadow: var(--shadow);
 }
-.hero h1 { font-size: 2.35rem; margin-bottom: 0.6rem; }
-.hero p { color: var(--text-muted); font-size: 1.04rem; max-width: 780px; margin: 0 0 1.2rem; }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 0.7rem; }
+.hero-kicker {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600;
+  color: var(--teal); background: var(--teal-soft);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.22rem 0.7rem; margin-bottom: 0.95rem;
+}
+.hero-head { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.7rem; }
+.hero-logo {
+  width: 52px; height: 52px; border-radius: 12px; object-fit: contain;
+  background: var(--bg-card); border: 1px solid var(--border); padding: 5px;
+  flex-shrink: 0;
+}
+.hero h1 { font-size: 2.35rem; margin: 0; line-height: 1.16; }
+.hero p { color: var(--text-muted); font-size: 1.03rem; max-width: 780px; margin: 0.5rem 0 1.4rem; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+
 .btn {
   display: inline-flex; align-items: center; gap: 0.45rem;
-  padding: 0.58rem 1.05rem; border-radius: 8px; font-weight: 600; font-size: 0.9rem;
-  border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+  padding: 0.6rem 1.1rem; border-radius: 9px; font-weight: 650; font-size: 0.89rem;
+  border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text);
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
 }
-.btn.primary { background: var(--accent); color: #06131f; border-color: transparent; }
-.btn:hover { text-decoration: none; filter: brightness(1.06); }
+.btn:hover { text-decoration: none; border-color: var(--accent); color: var(--text); transform: translateY(-1px); }
+.btn.primary {
+  background: var(--accent); color: #ffffff; border-color: transparent;
+}
+.btn.primary:hover { background: var(--accent-hover); color: #ffffff; }
 
+/* Metrics Strip */
 .stats-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
-  gap: 0.85rem; margin: 1.4rem 0 2rem;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 0.85rem; margin: 1.5rem 0 2.2rem;
 }
 .stat-card {
   background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 0.95rem 1.05rem;
+  border-top: 2px solid var(--border-strong);
+  border-radius: var(--radius); padding: 1rem 1.1rem;
+  transition: border-top-color 0.16s ease;
 }
-.stat-val { font-size: 1.55rem; font-weight: 800; color: var(--accent); line-height: 1.15; }
-.stat-lbl { font-size: 0.8rem; color: var(--text-muted); margin-top: 0.25rem; }
+.stat-card:hover { border-top-color: var(--accent); }
+.stat-val {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: 1.62rem; font-weight: 800; color: var(--text); line-height: 1.15;
+}
+.stat-val span { color: var(--accent); }
+.stat-lbl { font-size: 0.79rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500; }
 
+/* Feature Cards */
 .card-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
-  gap: 1rem; margin: 1rem 0 1.8rem;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem; margin: 1.1rem 0 2rem;
 }
 .card {
+  display: flex; flex-direction: column; justify-content: space-between;
   background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1.15rem 1.25rem;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  border-radius: var(--radius); padding: 1.2rem 1.3rem;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
-.card:hover { border-color: var(--accent); transform: translateY(-2px); text-decoration: none; }
-.card h3 { margin: 0 0 0.4rem; color: var(--text); font-size: 1rem; }
-.card p { margin: 0; color: var(--text-muted); font-size: 0.88rem; }
+.card:hover {
+  border-color: var(--accent); transform: translateY(-2px);
+  box-shadow: var(--shadow); text-decoration: none;
+}
+.card h3 { margin: 0 0 0.45rem; color: var(--text); font-size: 0.99rem; font-weight: 700; }
+.card p { margin: 0; color: var(--text-muted); font-size: 0.87rem; line-height: 1.55; }
 
-/* Code Blocks & Tabs */
+/* Code Blocks & Language Tabs */
 .code-block {
   border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--bg-code); margin: 1rem 0; overflow: hidden;
+  background: var(--bg-code); margin: 1.05rem 0; overflow: hidden;
 }
 .code-bar {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 0.35rem 0.85rem; border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted);
+  padding: 0.4rem 0.9rem; border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-muted);
 }
+.code-lang { text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
 .copy-btn {
-  background: transparent; color: var(--text-muted); border: 1px solid var(--border);
-  border-radius: 5px; padding: 0.15rem 0.5rem; font-size: 0.72rem; cursor: pointer;
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 6px; padding: 0.16rem 0.55rem; font-size: 0.72rem; cursor: pointer;
+  font-family: var(--font-sans); font-weight: 600;
 }
 .copy-btn:hover { color: var(--accent); border-color: var(--accent); }
-.code-block pre { margin: 0; padding: 0.95rem 1.1rem; overflow-x: auto; line-height: 1.52; }
+.code-block pre { margin: 0; padding: 1rem 1.15rem; overflow-x: auto; line-height: 1.56; }
 
-.tabs-bar { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: -1px; }
+.tabs-bar { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.4rem; }
 .tab-btn {
   background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
-  border-bottom: none; border-radius: 8px 8px 0 0; padding: 0.42rem 0.85rem;
-  cursor: pointer; font-weight: 600; font-size: 0.84rem;
+  border-radius: 8px; padding: 0.42rem 0.85rem;
+  cursor: pointer; font-weight: 600; font-size: 0.83rem; font-family: var(--font-sans);
+  transition: all 0.14s ease;
 }
-.tab-btn.active { background: var(--bg-code); color: var(--accent); border-color: var(--accent); }
+.tab-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.tab-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
 /* Tables & Callouts */
-.table-wrap { overflow-x: auto; margin: 1rem 0 1.4rem; border: 1px solid var(--border); border-radius: var(--radius); }
-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-th, td { padding: 0.62rem 0.85rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-th { background: var(--bg-card); font-weight: 700; color: var(--text); }
+.table-wrap { overflow-x: auto; margin: 1.05rem 0 1.5rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+th, td { padding: 0.68rem 0.9rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { background: var(--bg-surface); font-weight: 700; color: var(--text); font-size: 0.82rem; letter-spacing: 0.02em; }
 tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--accent-soft); }
+
 .callout {
-  margin: 1.1rem 0; padding: 0.85rem 1.1rem;
-  border-left: 3px solid var(--accent); background: var(--accent-bg);
-  border-radius: 0 8px 8px 0;
+  margin: 1.2rem 0; padding: 0.92rem 1.15rem;
+  border-left: 3px solid var(--teal); background: var(--teal-soft);
+  border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
 .mermaid-wrap {
-  background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1rem; margin: 1.1rem 0; overflow-x: auto;
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 1.1rem; margin: 1.15rem 0; overflow-x: auto;
 }
 
 /* Prev / Next */
 .pager {
   display: flex; justify-content: space-between; gap: 1rem;
-  margin-top: 3rem; padding-top: 1.4rem; border-top: 1px solid var(--border);
+  margin-top: 3.2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);
 }
 .pager a {
   background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: 9px; padding: 0.7rem 1rem; font-size: 0.9rem; font-weight: 600;
+  border-radius: 10px; padding: 0.72rem 1.05rem; font-size: 0.89rem; font-weight: 600; color: var(--text);
 }
-.pager a:hover { border-color: var(--accent); text-decoration: none; }
+.pager a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 
 /* Search Modal */
 .modal-backdrop {
-  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.62); z-index: 80;
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 80;
   display: none; align-items: flex-start; justify-content: center; padding-top: 10vh;
+  backdrop-filter: blur(4px);
 }
 .modal-backdrop.open { display: flex; }
 .modal {
-  width: min(680px, 92vw); background: var(--bg-elev);
-  border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+  width: min(680px, 92vw); background: var(--bg-surface);
+  border: 1px solid var(--border-strong); border-radius: 13px; box-shadow: var(--shadow); overflow: hidden;
 }
 .modal input {
-  width: 100%; padding: 0.95rem 1.1rem; background: transparent; color: var(--text);
+  width: 100%; padding: 1rem 1.2rem; background: transparent; color: var(--text);
   border: none; border-bottom: 1px solid var(--border); font-size: 1rem; outline: none;
+  font-family: var(--font-sans);
 }
-.search-results { max-height: 55vh; overflow-y: auto; padding: 0.5rem; }
+.search-results { max-height: 55vh; overflow-y: auto; padding: 0.55rem; }
 .search-item {
-  display: block; padding: 0.65rem 0.85rem; border-radius: 8px; color: var(--text);
+  display: block; padding: 0.68rem 0.9rem; border-radius: 8px; color: var(--text);
 }
-.search-item:hover { background: var(--accent-bg); text-decoration: none; }
+.search-item:hover { background: var(--accent-soft); text-decoration: none; }
 .search-item small { display: block; color: var(--text-muted); font-size: 0.8rem; margin-top: 0.15rem; }
 
 /* Explorer Controls */
-.explorer-bar { display: flex; flex-wrap: wrap; gap: 0.7rem; margin: 1rem 0; }
+.explorer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; margin: 1.1rem 0; }
 .explorer-bar input, .explorer-bar select {
   background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
-  border-radius: 8px; padding: 0.5rem 0.8rem; font-size: 0.9rem;
+  border-radius: 8px; padding: 0.52rem 0.82rem; font-size: 0.9rem; font-family: var(--font-sans);
 }
-.explorer-bar input { flex: 1 1 260px; }
+.explorer-bar input { flex: 1 1 260px; outline: none; }
+.explorer-bar input:focus, .explorer-bar select:focus { border-color: var(--accent); }
 .pill {
-  display: inline-block; font-family: var(--font-mono); font-size: 0.74rem;
-  padding: 0.12rem 0.45rem; border-radius: 999px; background: var(--accent-bg); color: var(--accent);
+  display: inline-block; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600;
+  padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--teal-soft); color: var(--teal);
+  border: 1px solid var(--border);
+}
+.pill-accent {
+  background: var(--accent-soft); color: var(--accent);
 }
 
-@media (max-width: 1120px) {
-  .layout { grid-template-columns: 245px minmax(0, 1fr); }
+@media (max-width: 1140px) {
+  .layout { grid-template-columns: 250px minmax(0, 1fr); }
   .toc { display: none; }
 }
-@media (max-width: 820px) {
+@media (max-width: 840px) {
   .layout, .layout.wide { grid-template-columns: 1fr; }
-  .sidebar { display: none; position: fixed; left: 0; top: 60px; width: 280px; z-index: 50; box-shadow: var(--shadow); }
+  .sidebar { display: none; position: fixed; left: 0; top: 62px; width: 284px; z-index: 50; box-shadow: var(--shadow); }
   .sidebar.open { display: block; }
   .menu-btn { display: inline-flex; }
   .top-nav { display: none; }
   .content { padding: 1.4rem 1.1rem 3rem; }
+  .hero { padding: 1.5rem 1.3rem; }
+  .hero h1 { font-size: 1.75rem; }
 }
 """
 
@@ -871,13 +1075,29 @@ SITE_JS = """\
     menuBtn.addEventListener("click", () => sidebar.classList.toggle("open"));
   }
 
+  // Seamless cross-page language switcher (preserves current guide/page path!)
+  const langSel = document.getElementById("lang-switcher");
+  if (langSel) {
+    langSel.addEventListener("change", () => {
+      const targetLang = langSel.value;
+      const rootPrefix = document.body.getAttribute("data-root") || "";
+      const pagePath = document.body.getAttribute("data-page") || "index.html";
+      localStorage.setItem("synop-docs-lang", targetLang);
+      const dest = targetLang === "en"
+        ? rootPrefix + pagePath
+        : rootPrefix + targetLang + "/" + pagePath;
+      window.location.href = dest;
+    });
+  }
+
   // Copy buttons
+  const copiedText = document.body.getAttribute("data-copied") || "Copied";
   document.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const code = btn.closest(".code-block")?.querySelector("code")?.textContent || "";
       navigator.clipboard?.writeText(code).then(() => {
         const old = btn.textContent;
-        btn.textContent = "Copied!";
+        btn.textContent = copiedText;
         setTimeout(() => (btn.textContent = old), 1200);
       });
     });
@@ -896,17 +1116,19 @@ SITE_JS = """\
     });
   });
 
-  // Instant Ctrl/Cmd+K Search
+  // Instant Ctrl/Cmd+K Search (per-locale search-index.json)
   const modal = document.getElementById("search-modal");
   const input = document.getElementById("search-input");
   const resultsEl = document.getElementById("search-results");
-  const basePrefix = document.body.getAttribute("data-base") || "";
+  const localeBase = document.body.getAttribute("data-base") || "";
+  const emptyMsg = document.body.getAttribute("data-search-empty") || "Type to search...";
+  const noHitsMsg = document.body.getAttribute("data-search-no-hits") || "No matches found.";
   let searchIndex = null;
 
   async function ensureIndex() {
     if (searchIndex) return searchIndex;
     try {
-      const resp = await fetch(basePrefix + "search-index.json");
+      const resp = await fetch(localeBase + "search-index.json");
       searchIndex = await resp.json();
     } catch {
       searchIndex = [];
@@ -918,7 +1140,7 @@ SITE_JS = """\
     if (!resultsEl || !searchIndex) return;
     const terms = q.trim().toLowerCase().split(/\\s+/).filter(Boolean);
     if (!terms.length) {
-      resultsEl.innerHTML = '<div style="padding:0.9rem;color:var(--text-muted)">Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules...</div>';
+      resultsEl.innerHTML = `<div style="padding:0.9rem;color:var(--text-muted)">${emptyMsg}</div>`;
       return;
     }
     const hits = [];
@@ -928,13 +1150,13 @@ SITE_JS = """\
       if (hits.length >= 25) break;
     }
     if (!hits.length) {
-      resultsEl.innerHTML = '<div style="padding:0.9rem;color:var(--text-muted)">No matches found.</div>';
+      resultsEl.innerHTML = `<div style="padding:0.9rem;color:var(--text-muted)">${noHitsMsg}</div>`;
       return;
     }
     resultsEl.innerHTML = hits
       .map(
         (h) =>
-          `<a class="search-item" href="${basePrefix}${h.url}"><strong>${h.title}</strong> — ${h.section}<small>${h.excerpt.slice(0, 140)}...</small></a>`
+          `<a class="search-item" href="${localeBase}${h.url}"><strong>${h.title}</strong> — ${h.section}<small>${h.excerpt.slice(0, 140)}...</small></a>`
       )
       .join("");
   }
@@ -968,77 +1190,101 @@ SITE_JS = """\
 
 def render_shell(
     *,
+    lang: str,
+    ui: dict[str, Any],
     title: str,
     body_html: str,
     active_key: str,
-    base: str = "",
+    page_rel: str,
+    locale_base: str,
+    root_base: str,
     toc: list[dict[str, Any]] | None = None,
     wide: bool = False,
     extra_scripts: str = "",
 ) -> str:
     def _nav_link(href: str, label: str, key: str) -> str:
         cls = ' class="active"' if key == active_key else ""
-        return f'<a href="{base}{href}"{cls}>{html.escape(label)}</a>'
+        return f'<a href="{locale_base}{href}"{cls}>{html.escape(label)}</a>'
 
-    guide_links = "\n".join(_nav_link(f"guides/{s}.html", t, s) for s, t, _ in GUIDE_META)
+    guide_links = "\n".join(
+        _nav_link(f"guides/{g['slug']}.html", g["title"], g["slug"]) for g in ui["guides"]
+    )
+    lang_options = "\n".join(
+        f'<option value="{code}"{" selected" if code == lang else ""}>{short} · {html.escape(native)}</option>'
+        for code, short, native in LOCALES
+    )
+
     toc_html = ""
     if not wide:
         toc_items = "".join(
             f'<a class="lvl-{item["level"]}" href="#{item["id"]}">{html.escape(item["text"])}</a>'
             for item in (toc or [])
         )
-        toc_html = f'<aside class="toc"><div class="toc-title">On This Page</div>{toc_items or "<span style=color:var(--text-muted)>Overview</span>"}</aside>'
+        toc_html = (
+            f'<aside class="toc"><div class="toc-title">{html.escape(ui["toc_title"])}</div>'
+            f'{toc_items or "<span style=color:var(--text-muted)>—</span>"}</aside>'
+        )
+
+    logo_img = (
+        f'<img class="brand-logo" src="{root_base}assets/SynOP_logo.png" alt="SynOP" />'
+        if (REPO_ROOT / "SynOP_logo.png").exists()
+        else ""
+    )
 
     return f"""<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="{html.escape(lang)}" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{html.escape(title)} — SynOP Docs</title>
-  <link rel="stylesheet" href="{base}assets/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{root_base}assets/style.css" />
 </head>
-<body data-base="{base}">
+<body data-base="{locale_base}" data-root="{root_base}" data-page="{html.escape(page_rel)}" data-copied="{html.escape(ui['copied_btn'])}" data-search-empty="{html.escape(ui['search_empty'])}" data-search-no-hits="{html.escape(ui['search_no_hits'])}">
   <header class="topbar">
     <div style="display:flex;align-items:center;gap:0.75rem;">
       <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
-      <a class="brand" href="{base}index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+      <a class="brand" href="{locale_base}index.html">{logo_img}<span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
-      {_nav_link("index.html", "Home", "home")}
-      {_nav_link("guides/01-getting-started.html", "Guides", "01-getting-started")}
-      {_nav_link("api-explorer.html", "API Explorer", "api-explorer")}
-      {_nav_link("architecture.html", "Architecture", "architecture")}
-      {_nav_link("ai-docs.html", "AI / llms.txt", "ai-docs")}
-      <a href="{base}rustdoc/synop/index.html">Rustdoc</a>
+      {_nav_link("index.html", ui["nav_home"], "home")}
+      {_nav_link("guides/01-getting-started.html", ui["nav_guides"], "01-getting-started")}
+      {_nav_link("api-explorer.html", ui["nav_api"], "api-explorer")}
+      {_nav_link("architecture.html", ui["nav_arch"], "architecture")}
+      {_nav_link("ai-docs.html", ui["nav_ai"], "ai-docs")}
+      <a href="{root_base}rustdoc/synop/index.html">{html.escape(ui["nav_rustdoc"])}</a>
       <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="top-actions">
-      <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
-      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      <select id="lang-switcher" class="lang-select" aria-label="Language">{lang_options}</select>
+      <button id="search-trigger" class="search-trigger" type="button">{html.escape(ui["search_btn"])} <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">{html.escape(ui["theme_btn"])}</button>
     </div>
   </header>
 
   <div class="layout{' wide' if wide else ''}">
     <aside id="sidebar" class="sidebar">
       <div class="nav-group">
-        <div class="nav-group-title">Overview</div>
-        {_nav_link("index.html", "Documentation Home", "home")}
-        {_nav_link("api-explorer.html", "Interactive API & FFI Explorer", "api-explorer")}
-        {_nav_link("ai-docs.html", "AI & LLM Docs (llms.txt)", "ai-docs")}
-        {_nav_link("architecture.html", "UML Architecture & Diagrams", "architecture")}
+        <div class="nav-group-title">{html.escape(ui["sidebar_overview"])}</div>
+        {_nav_link("index.html", ui["nav_home"], "home")}
+        {_nav_link("api-explorer.html", ui["nav_api"], "api-explorer")}
+        {_nav_link("ai-docs.html", ui["nav_ai"], "ai-docs")}
+        {_nav_link("architecture.html", ui["nav_arch"], "architecture")}
       </div>
       <div class="nav-group">
-        <div class="nav-group-title">Developer Manual</div>
+        <div class="nav-group-title">{html.escape(ui["sidebar_manual"])}</div>
         {guide_links}
       </div>
       <div class="nav-group">
-        <div class="nav-group-title">Downloads &amp; Reference</div>
-        <a href="{base}llms.txt">llms.txt (AI Index)</a>
-        <a href="{base}llms-full.txt">llms-full.txt (Full Context)</a>
-        <a href="{base}synop-api-catalog.json">synop-api-catalog.json</a>
-        <a href="{base}synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
-        <a href="{base}SynOP-Handbook.html">Offline Single-File Handbook</a>
-        <a href="{base}rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+        <div class="nav-group-title">{html.escape(ui["sidebar_downloads"])}</div>
+        <a href="{root_base}llms.txt">llms.txt</a>
+        <a href="{root_base}llms-full.txt">llms-full.txt</a>
+        <a href="{root_base}synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="{root_base}synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="{locale_base}SynOP-Handbook.html">{html.escape(ui["cta_handbook"])}</a>
+        <a href="{root_base}rustdoc/synop/index.html">{html.escape(ui["nav_rustdoc"])} (22 Crates)</a>
       </div>
     </aside>
 
@@ -1050,17 +1296,24 @@ def render_shell(
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <input id="search-input" type="search" placeholder="{html.escape(ui['search_placeholder'])}" autocomplete="off" />
       <div id="search-results" class="search-results"></div>
     </div>
   </div>
 
-  <script src="{base}assets/app.js"></script>
+  <script src="{root_base}assets/app.js"></script>
   <script type="module">
     if (document.querySelector(".mermaid")) {{
       try {{
         const {{ default: mermaid }} = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        mermaid.initialize({{ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" }});
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({{
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? {{ primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }}
+            : {{ primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }}
+        }});
       }} catch (_) {{ /* offline fallback displays clean pre block */ }}
     }}
   </script>
@@ -1070,34 +1323,44 @@ def render_shell(
 """
 
 
-def build_index_page(catalog: dict[str, Any]) -> str:
+def build_index_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], root_base: str) -> str:
     s = catalog["summary"]
+    copy_lbl = html.escape(ui["copy_btn"])
     cards = "\n".join(
-        f'<a class="card" href="guides/{slug}.html"><h3>{html.escape(title)}</h3><p>{html.escape(desc)}</p></a>'
-        for slug, title, desc in GUIDE_META
+        f'<a class="card" href="guides/{g["slug"]}.html"><h3>{html.escape(g["title"])}</h3><p>{html.escape(g["desc"])}</p></a>'
+        for g in ui["guides"]
+    )
+    hero_logo = (
+        f'<img class="hero-logo" src="{root_base}assets/SynOP_logo.png" alt="SynOP Logo" />'
+        if (REPO_ROOT / "SynOP_logo.png").exists()
+        else ""
     )
     body = f"""
 <section class="hero">
-  <h1>SynOP Developer &amp; AI Documentation</h1>
-  <p>Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, serving, universal RL, deep diagnostics, and cross-framework central-hub transpilation — engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language parity.</p>
+  <div class="hero-kicker">PURE RUST &middot; 0-UNSAFE CORE &middot; 6 HOST LANGUAGES &middot; 6 DOCS LOCALES</div>
+  <div class="hero-head">
+    {hero_logo}
+    <h1>{html.escape(ui["hero_title"])}</h1>
+  </div>
+  <p>{html.escape(ui["hero_desc"])}</p>
   <div class="hero-actions">
-    <a class="btn primary" href="guides/01-getting-started.html">Get Started</a>
-    <a class="btn" href="api-explorer.html">Interactive API Explorer</a>
-    <a class="btn" href="ai-docs.html">AI / llms.txt Hub</a>
-    <a class="btn" href="SynOP-Handbook.html">Single-File Handbook (PDF-Ready)</a>
+    <a class="btn primary" href="guides/01-getting-started.html">{html.escape(ui["cta_start"])}</a>
+    <a class="btn" href="api-explorer.html">{html.escape(ui["cta_api"])}</a>
+    <a class="btn" href="ai-docs.html">{html.escape(ui["cta_ai"])}</a>
+    <a class="btn" href="SynOP-Handbook.html">{html.escape(ui["cta_handbook"])}</a>
   </div>
 </section>
 
 <div class="stats-grid">
-  <div class="stat-card"><div class="stat-val">{s['workspace_crates']}</div><div class="stat-lbl">Workspace Crates ({s['forbid_unsafe_crates']} 0-unsafe)</div></div>
-  <div class="stat-card"><div class="stat-val">{s['ffi_c99_symbols']:,}</div><div class="stat-lbl">Pure C99 FFI Symbols</div></div>
-  <div class="stat-card"><div class="stat-val">{s['ffi_fixed_pods']}</div><div class="stat-lbl">Fixed-Layout PODs</div></div>
-  <div class="stat-card"><div class="stat-val">{s['live_rl_trainers']}</div><div class="stat-lbl">Live RL Trainers (6 Langs)</div></div>
-  <div class="stat-card"><div class="stat-val">{s['translate_dialects']}</div><div class="stat-lbl">Transpiler Target Dialects</div></div>
-  <div class="stat-card"><div class="stat-val">{s['core_ops']}</div><div class="stat-lbl">SSOT Core Ops</div></div>
+  <div class="stat-card"><div class="stat-val">{s['workspace_crates']}</div><div class="stat-lbl">{html.escape(ui["stat_crates"])}</div></div>
+  <div class="stat-card"><div class="stat-val">{s['ffi_c99_symbols']:,}</div><div class="stat-lbl">{html.escape(ui["stat_ffi"])}</div></div>
+  <div class="stat-card"><div class="stat-val">{s['ffi_fixed_pods']}</div><div class="stat-lbl">{html.escape(ui["stat_pods"])}</div></div>
+  <div class="stat-card"><div class="stat-val">{s['live_rl_trainers']}</div><div class="stat-lbl">{html.escape(ui["stat_rl"])}</div></div>
+  <div class="stat-card"><div class="stat-val">{s['translate_dialects']}</div><div class="stat-lbl">{html.escape(ui["stat_dialects"])}</div></div>
+  <div class="stat-card"><div class="stat-val">{s['core_ops']}</div><div class="stat-lbl">{html.escape(ui["stat_ops"])}</div></div>
 </div>
 
-<h2>Quickstart Across 6 Languages</h2>
+<h2>{html.escape(ui["sec_quickstart"])}</h2>
 <div class="tabs-container">
   <div class="tabs-bar">
     <button class="tab-btn active" data-tab="py" type="button">Python (Central Hub)</button>
@@ -1108,16 +1371,15 @@ def build_index_page(catalog: dict[str, Any]) -> str:
     <button class="tab-btn" data-tab="java" type="button">Java 23 Panama FFM</button>
   </div>
   <div class="tab-panel active" data-panel="py">
-    <div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>from synop import translate as st
+    <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>from synop import translate as st
 
-# Automatically routes static models through Canonical IR + HubOracle
-# and dynamic if/for/KV-cache models through the Surgical AST Rewriter
+# Static models -> Canonical IR + HubOracle; Dynamic if/for/KV-cache -> Surgical AST Rewriter
 receipt = st.transpile_code(source_code, target="jax_flax_nnx", mode="auto")
 print(receipt.code)
 print(receipt.weight_remap_script)</code></pre></div>
   </div>
   <div class="tab-panel" data-panel="rs">
-    <div class="code-block"><div class="code-bar"><span>rust</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>use synop_translate::{{FrameworkDialect, SynopTranslationHub, ingest_hf_config_json}};
+    <div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>use synop_translate::{{FrameworkDialect, SynopTranslationHub, ingest_hf_config_json}};
 
 let model = ingest_hf_config_json(llama_cfg_json, Some("TinyLlama"))?;
 let (_verified, report, all_seven) = SynopTranslationHub::weave_all(model)?;
@@ -1125,51 +1387,61 @@ assert!(report.passed);
 let flax_code = &amp;all_seven[&amp;FrameworkDialect::JaxFlaxLinen].0.code;</code></pre></div>
   </div>
   <div class="tab-panel" data-panel="ts">
-    <div class="code-block"><div class="code-bar"><span>typescript</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>import {{ SynopTranslateHub }} from "@synop-rs/synop";
+    <div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>import {{ SynopTranslateHub }} from "@synop-rs/synop";
 
 const ir = SynopTranslateHub.ingestHfConfig(llamaConfigJson, "TinyLlama");
 const woven = SynopTranslateHub.weaveAll(ir);
 console.log(Object.keys(woven.targets)); // all 7 target dialects</code></pre></div>
   </div>
   <div class="tab-panel" data-panel="cpp">
-    <div class="code-block"><div class="code-bar"><span>cpp</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>#include "synop/synop.hpp"
+    <div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>#include "synop/synop.hpp"
 
 auto woven = synop::translate::weave_all(canonical_ir_json);
 auto probs = fin.value().apply_additive_mask(mask.value()).value().softmax_mask_safe();</code></pre></div>
   </div>
   <div class="tab-panel" data-panel="cs">
-    <div class="code-block"><div class="code-bar"><span>csharp</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>using SynOP.Translate;
+    <div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>using SynOP.Translate;
 
 string ir = SynopTranslationHub.IngestHfConfig(llamaConfigJson, "TinyLlama");
 string wovenJson = SynopTranslationHub.WeaveAll(ir);</code></pre></div>
   </div>
   <div class="tab-panel" data-panel="java">
-    <div class="code-block"><div class="code-bar"><span>java</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code>import rs.synop.translate.SynopTranslate;
+    <div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code>import rs.synop.translate.SynopTranslate;
 
 String ir = SynopTranslate.ingestHfConfig(llamaConfigJson, "TinyLlama").unwrap();
 String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
   </div>
 </div>
 
-<h2>Developer Manual (8 Guides)</h2>
+<h2>{html.escape(ui["sec_manual"])}</h2>
 <div class="card-grid">{cards}</div>
 
-<h2>AI-Readable &amp; Machine-Consumable Documents</h2>
+<h2>{html.escape(ui["sec_ai"])}</h2>
 <div class="card-grid">
-  <a class="card" href="llms.txt"><h3>llms.txt</h3><p>Concise llmstxt.org standard entry index for AI coding assistants (Claude Code, Cursor, Gemini, Copilot).</p></a>
-  <a class="card" href="llms-full.txt"><h3>llms-full.txt</h3><p>Full single-file LLM context bundle combining all 8 guides, 22 crates, 20 RL trainers, and Hub rules.</p></a>
-  <a class="card" href="synop-api-catalog.json"><h3>synop-api-catalog.json</h3><p>Zero-drift JSON catalog directly extracted from source: {s['ffi_c99_symbols']:,} FFI symbols, {s['ffi_fixed_pods']} PODs, {s['core_ops']} core ops, {s['translate_rewrite_ops']} rewrite rules.</p></a>
-  <a class="card" href="synop-rag-chunks.jsonl"><h3>synop-rag-chunks.jsonl</h3><p>Pre-chunked section JSONL dataset ready for vector databases and local RAG retrieval.</p></a>
+  <a class="card" href="{root_base}llms.txt"><h3>llms.txt</h3><p>llmstxt.org standard entry index for AI coding assistants (Claude Code, Cursor, Gemini, Copilot).</p></a>
+  <a class="card" href="{root_base}llms-full.txt"><h3>llms-full.txt</h3><p>Full single-file LLM context bundle combining all 8 guides, 22 crates, 20 RL trainers, and Hub rules.</p></a>
+  <a class="card" href="{root_base}synop-api-catalog.json"><h3>synop-api-catalog.json</h3><p>Zero-drift JSON catalog: {s['ffi_c99_symbols']:,} FFI symbols, {s['ffi_fixed_pods']} PODs, {s['core_ops']} core ops, {s['translate_rewrite_ops']} rewrite rules.</p></a>
+  <a class="card" href="{root_base}synop-rag-chunks.jsonl"><h3>synop-rag-chunks.jsonl</h3><p>Pre-chunked section JSONL dataset ready for vector databases and local RAG retrieval.</p></a>
 </div>
 """
-    return render_shell(title="Home", body_html=body, active_key="home", base="", wide=True)
+    return render_shell(
+        lang=lang,
+        ui=ui,
+        title=ui["nav_home"],
+        body_html=body,
+        active_key="home",
+        page_rel="index.html",
+        locale_base="",
+        root_base=root_base,
+        wide=True,
+    )
 
 
-def build_api_explorer_page(catalog: dict[str, Any]) -> str:
+def build_api_explorer_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], root_base: str) -> str:
     s = catalog["summary"]
     body = f"""
-<h1>Interactive API, FFI &amp; Hub Explorer</h1>
-<p>Live, zero-drift index extracted directly from SynOP's Rust workspace, <code>synop-opschema</code> SSOT, C99 FFI headers, RL trainer registry, and <code>synop-translate</code> RewriteRegistry.</p>
+<h1>{html.escape(ui["api_title"])}</h1>
+<p>{html.escape(ui["api_desc"])}</p>
 
 <div class="explorer-bar">
   <select id="exp-kind">
@@ -1180,8 +1452,8 @@ def build_api_explorer_page(catalog: dict[str, Any]) -> str:
     <option value="rl_trainers">Live RL Trainers ({s['live_rl_trainers']})</option>
     <option value="rewrite_ops">Hub Rewrite Ops ({s['translate_rewrite_ops']})</option>
   </select>
-  <input id="exp-query" type="search" placeholder="Filter by symbol, crate, header, module, or op name..." />
-  <span id="exp-count" class="pill">Loading...</span>
+  <input id="exp-query" type="search" placeholder="{html.escape(ui['api_filter_placeholder'])}" />
+  <span id="exp-count" class="pill pill-accent">Loading...</span>
 </div>
 
 <div class="table-wrap">
@@ -1191,121 +1463,136 @@ def build_api_explorer_page(catalog: dict[str, Any]) -> str:
   </table>
 </div>
 """
-    script = """<script>
-(async function () {
+    script = f"""<script>
+(async function () {{
   const kindEl = document.getElementById("exp-kind");
   const queryEl = document.getElementById("exp-query");
   const headEl = document.getElementById("exp-head");
   const bodyEl = document.getElementById("exp-body");
   const countEl = document.getElementById("exp-count");
-  const resp = await fetch("synop-api-catalog.json");
+  const resp = await fetch("{root_base}synop-api-catalog.json");
   const cat = await resp.json();
 
-  function render() {
+  function render() {{
     const kind = kindEl.value;
     const q = queryEl.value.trim().toLowerCase();
     let cols = [], rows = [];
-    if (kind === "ffi_symbols") {
+    if (kind === "ffi_symbols") {{
       cols = ["C99 Symbol", "Module", "Header"];
       rows = cat.ffi_symbols
         .filter((x) => !q || (x.symbol + " " + x.module + " " + x.header).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.symbol}</code>`, `<span class="pill">${x.module}</span>`, `<code>${x.header}</code>`]);
-    } else if (kind === "ffi_pods") {
+        .map((x) => [`<code>${{x.symbol}}</code>`, `<span class="pill">${{x.module}}</span>`, `<code>${{x.header}}</code>`]);
+    }} else if (kind === "ffi_pods") {{
       cols = ["POD Struct", "Exact Size (Bytes)", "Module", "Header"];
       rows = cat.ffi_pods
         .filter((x) => !q || (x.name + " " + x.module + " " + x.header).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.name}</code>`, `${x.size_bytes} B`, `<span class="pill">${x.module}</span>`, `<code>${x.header}</code>`]);
-    } else if (kind === "crates") {
+        .map((x) => [`<code>${{x.name}}</code>`, `${{x.size_bytes}} B`, `<span class="pill">${{x.module}}</span>`, `<code>${{x.header}}</code>`]);
+    }} else if (kind === "crates") {{
       cols = ["Crate", "Path", "Safety", "Internal Dependencies", "Description"];
       rows = cat.crates
         .filter((x) => !q || (x.name + " " + x.description + " " + x.path).toLowerCase().includes(q))
         .map((x) => [
-          `<code>${x.name}</code>`,
-          `<code>${x.path}</code>`,
-          x.forbids_unsafe ? '<span class="pill">forbid(unsafe)</span>' : "audited-boundary",
-          x.internal_deps.map((d) => `<code>${d}</code>`).join(" ") || "—",
+          `<code>${{x.name}}</code>`,
+          `<code>${{x.path}}</code>`,
+          x.forbids_unsafe ? '<span class="pill">forbid(unsafe)</span>' : '<span class="pill pill-accent">audited</span>',
+          x.internal_deps.map((d) => `<code>${{d}}</code>`).join(" ") || "—",
           x.description || "—"
         ]);
-    } else if (kind === "core_ops") {
-      cols = ["OpCode", "Hex", "Decimal"];
+    }} else if (kind === "core_ops") {{
+      cols = ["Canonical Core Op", "Hex", "Inputs", "Outputs", "Flags"];
       rows = cat.core_ops
         .filter((x) => !q || x.name.toLowerCase().includes(q))
-        .map((x) => [`<code>${x.name}</code>`, `<code>${x.hex}</code>`, String(x.opcode)]);
-    } else if (kind === "rl_trainers") {
+        .map((x) => [`<code>${{x.name}}</code>`, `<code>${{x.hex}}</code>`, String(x.num_inputs), String(x.num_outputs), `<code>${{x.flags_hex}}</code>`]);
+    }} else if (kind === "rl_trainers") {{
       cols = ["Trainer", "Family"];
       rows = cat.rl_trainers
         .filter((x) => !q || (x.name + " " + x.family).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.name}</code>`, `<span class="pill">${x.family}</span>`]);
-    } else if (kind === "rewrite_ops") {
+        .map((x) => [`<code>${{x.name}}</code>`, `<span class="pill">${{x.family}}</span>`]);
+    }} else if (kind === "rewrite_ops") {{
       cols = ["Canonical Hub Key", "Rust Variant", "Category"];
       rows = cat.translate.rewrite_ops
         .filter((x) => !q || (x.canonical_key + " " + x.variant + " " + x.category).toLowerCase().includes(q))
-        .map((x) => [`<code>${x.canonical_key}</code>`, `<code>${x.variant}</code>`, `<span class="pill">${x.category}</span>`]);
-    }
+        .map((x) => [`<code>${{x.canonical_key}}</code>`, `<code>${{x.variant}}</code>`, `<span class="pill">${{x.category}}</span>`]);
+    }}
 
     const limit = 250;
-    countEl.textContent = rows.length > limit ? `Showing ${limit} of ${rows.length}` : `${rows.length} items`;
-    headEl.innerHTML = "<tr>" + cols.map((c) => `<th>${c}</th>`).join("") + "</tr>";
-    bodyEl.innerHTML = rows.slice(0, limit).map((r) => "<tr>" + r.map((c) => `<td>${c}</td>`).join("") + "</tr>").join("");
-  }
+    countEl.textContent = rows.length > limit ? `Showing ${{limit}} / ${{rows.length}}` : `${{rows.length}} items`;
+    headEl.innerHTML = "<tr>" + cols.map((c) => `<th>${{c}}</th>`).join("") + "</tr>";
+    bodyEl.innerHTML = rows.slice(0, limit).map((r) => "<tr>" + r.map((c) => `<td>${{c}}</td>`).join("") + "</tr>").join("");
+  }}
 
   kindEl.addEventListener("change", render);
   queryEl.addEventListener("input", render);
   render();
-})();
+}})();
 </script>"""
     return render_shell(
-        title="API & FFI Explorer",
+        lang=lang,
+        ui=ui,
+        title=ui["nav_api"],
         body_html=body,
         active_key="api-explorer",
-        base="",
+        page_rel="api-explorer.html",
+        locale_base="",
+        root_base=root_base,
         wide=True,
         extra_scripts=script,
     )
 
 
-def build_ai_docs_page(catalog: dict[str, Any], chunk_count: int) -> str:
+def build_ai_docs_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], chunk_count: int, root_base: str) -> str:
     s = catalog["summary"]
+    copy_lbl = html.escape(ui["copy_btn"])
     body = f"""
-<h1>AI Agent &amp; LLM Documentation Hub</h1>
-<p>SynOP publishes first-class, machine-readable documentation artifacts alongside the human developer portal so coding agents, IDE assistants, and RAG pipelines always consume exact, zero-drift API contracts.</p>
+<h1>{html.escape(ui["ai_title"])}</h1>
+<p>{html.escape(ui["ai_desc"])}</p>
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Artifact</th><th>Standard / Format</th><th>Contents</th><th>Direct Download</th></tr></thead>
+  <thead><tr><th>Artifact</th><th>Format</th><th>Contents</th><th>Link</th></tr></thead>
   <tbody>
-    <tr><td><code>llms.txt</code></td><td><a href="https://llmstxt.org" target="_blank" rel="noopener">llmstxt.org</a></td><td>Concise top-level index of SynOP architecture, metrics, and guide URLs</td><td><a href="llms.txt">Open llms.txt</a></td></tr>
-    <tr><td><code>llms-full.txt</code></td><td>Plain Markdown Context</td><td>Complete single-file context combining all 8 guides, 22 crates, 20 RL trainers &amp; 58 Hub rewrite rules</td><td><a href="llms-full.txt">Open llms-full.txt</a></td></tr>
-    <tr><td><code>synop-api-catalog.json</code></td><td>Strict RFC 8259 JSON</td><td>Live source-extracted inventory: {s['ffi_c99_symbols']:,} C99 FFI symbols, {s['ffi_fixed_pods']} PODs, {s['core_ops']} core ops, {s['workspace_crates']} crates</td><td><a href="synop-api-catalog.json">Open JSON Catalog</a></td></tr>
-    <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>{chunk_count} pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="synop-rag-chunks.jsonl">Open RAG JSONL</a></td></tr>
-    <tr><td><code>SynOP-Handbook.html</code></td><td>Offline Standalone HTML</td><td>Self-contained printable reference handbook (Save as PDF via browser print)</td><td><a href="SynOP-Handbook.html">Open Handbook</a></td></tr>
+    <tr><td><code>llms.txt</code></td><td><a href="https://llmstxt.org" target="_blank" rel="noopener">llmstxt.org</a></td><td>Concise top-level index of SynOP architecture, metrics, and 6-locale guide URLs</td><td><a href="{root_base}llms.txt">llms.txt</a></td></tr>
+    <tr><td><code>llms-full.txt</code></td><td>Markdown Context</td><td>Complete single-file context combining all 8 guides, 22 crates, 20 RL trainers &amp; 58 Hub rewrite rules</td><td><a href="{root_base}llms-full.txt">llms-full.txt</a></td></tr>
+    <tr><td><code>synop-api-catalog.json</code></td><td>RFC 8259 JSON</td><td>Live source-extracted inventory: {s['ffi_c99_symbols']:,} C99 FFI symbols, {s['ffi_fixed_pods']} PODs, {s['core_ops']} core ops, {s['workspace_crates']} crates</td><td><a href="{root_base}synop-api-catalog.json">synop-api-catalog.json</a></td></tr>
+    <tr><td><code>synop-rag-chunks.jsonl</code></td><td>JSON Lines (RAG)</td><td>{chunk_count} pre-chunked documentation sections with stable anchor URLs &amp; token counts</td><td><a href="{root_base}synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a></td></tr>
+    <tr><td><code>SynOP-Handbook.html</code></td><td>Offline HTML / PDF</td><td>Self-contained printable reference handbook (localized)</td><td><a href="SynOP-Handbook.html">SynOP-Handbook.html</a></td></tr>
   </tbody>
 </table>
 </div>
 
-<h2>Using SynOP Docs with AI Coding Agents</h2>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" data-copy type="button">Copy</button></div><pre><code># 1. Point Claude Code / Cursor / Gemini / Copilot at the llms.txt entrypoint:
+<h2>CLI / Agent Integration</h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" data-copy type="button">{copy_lbl}</button></div><pre><code># 1. Fetch llmstxt.org entrypoint:
 curl -s {SITE_BASE_URL}/llms.txt
 
-# 2. Query exact FFI symbols or POD byte sizes programmatically (zero hallucination):
+# 2. Inspect exact live-extracted FFI/POD/Op counts programmatically:
 python3 -c 'import json; cat = json.load(open("docs/dist/synop-api-catalog.json")); print(cat["summary"])'
 
-# 3. Rebuild all developer &amp; AI docs directly from source after any code change:
-python3 scripts/build_docs.py</code></pre></div>
+# 3. Rebuild all 6 language sites &amp; AI artifacts directly from source:
+python3 scripts/build_docs.py --verify</code></pre></div>
 """
-    return render_shell(title="AI & LLM Docs", body_html=body, active_key="ai-docs", base="", wide=True)
+    return render_shell(
+        lang=lang,
+        ui=ui,
+        title=ui["nav_ai"],
+        body_html=body,
+        active_key="ai-docs",
+        page_rel="ai-docs.html",
+        locale_base="",
+        root_base=root_base,
+        wide=True,
+    )
 
 
-def build_architecture_page(catalog: dict[str, Any]) -> str:
+def build_architecture_page(lang: str, ui: dict[str, Any], catalog: dict[str, Any], root_base: str) -> str:
     s = catalog["summary"]
     rows = "\n".join(
         f'<tr><td><code>{html.escape(d["file"])}</code></td><td>{html.escape(d["title"])}</td>'
-        f'<td><a href="{REPO_URL}/blob/main/{html.escape(d["path"])}" target="_blank" rel="noopener">View Spec on GitHub</a></td></tr>'
+        f'<td><a href="{REPO_URL}/blob/main/{html.escape(d["path"])}" target="_blank" rel="noopener">GitHub Spec</a></td></tr>'
         for d in catalog["architecture_specs"]
     )
     body = f"""
-<h1>Formal UML Architecture &amp; Diagrams</h1>
-<p>SynOP maintains <strong>{s['architecture_specs']} formal architecture specification documents</strong> and <strong>{s['rendered_uml_diagrams']} rendered PlantUML diagrams</strong> covering Architecture Overviews, Deployment (13 views), Component (22 views), Object (64 atomic runtime snapshots), Sequence (62 protocols), and Class (206 source-module views).</p>
+<h1>{html.escape(ui["arch_title"])}</h1>
+<p>{html.escape(ui["arch_desc"])} (<strong>{s['architecture_specs']}</strong> specs &middot; <strong>{s['rendered_uml_diagrams']}</strong> rendered PlantUML diagrams)</p>
 
 <div class="table-wrap">
 <table>
@@ -1314,14 +1601,29 @@ def build_architecture_page(catalog: dict[str, Any]) -> str:
 </table>
 </div>
 """
-    return render_shell(title="Architecture", body_html=body, active_key="architecture", base="", wide=True)
+    return render_shell(
+        lang=lang,
+        ui=ui,
+        title=ui["nav_arch"],
+        body_html=body,
+        active_key="architecture",
+        page_rel="architecture.html",
+        locale_base="",
+        root_base=root_base,
+        wide=True,
+    )
 
 
-def build_offline_handbook(catalog: dict[str, Any], guide_html_sections: list[tuple[str, str]]) -> str:
+def build_offline_handbook(
+    lang: str,
+    ui: dict[str, Any],
+    catalog: dict[str, Any],
+    guide_html_sections: list[tuple[str, str]],
+) -> str:
     s = catalog["summary"]
     toc_links = "\n".join(
-        f'<li><a href="#guide-{slug}">{html.escape(title)}</a></li>'
-        for slug, title, _ in GUIDE_META
+        f'<li><a href="#guide-{g["slug"]}">{html.escape(g["title"])}</a></li>'
+        for g in ui["guides"]
     )
     crate_rows = "\n".join(
         f'<tr><td><code>{html.escape(c["name"])}</code></td><td><code>{html.escape(c["path"])}</code></td>'
@@ -1337,17 +1639,17 @@ def build_offline_handbook(catalog: dict[str, Any], guide_html_sections: list[tu
         for slug, inner in guide_html_sections
     )
     return f"""<!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="{html.escape(lang)}" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SynOP Complete Reference Handbook</title>
+  <title>SynOP Complete Reference Handbook ({html.escape(ui['native_name'])})</title>
   <style>
     {SITE_CSS}
     body {{ max-width: 980px; margin: 0 auto; padding: 2rem 2.2rem 4rem; }}
     .chapter {{ margin-top: 3rem; padding-top: 1.5rem; border-top: 2px solid var(--border); }}
     @media print {{
-      body {{ padding: 0; font-size: 11pt; }}
+      body {{ padding: 0; font-size: 10.5pt; }}
       .chapter {{ page-break-before: always; border-top: none; }}
       .copy-btn {{ display: none; }}
     }}
@@ -1355,9 +1657,10 @@ def build_offline_handbook(catalog: dict[str, Any], guide_html_sections: list[tu
 </head>
 <body>
   <header class="hero">
-    <h1>SynOP Complete Reference Handbook</h1>
-    <p>Self-contained offline developer &amp; architecture manual (browser Print &rarr; Save as PDF supported). Generated UTC: {catalog['generated_utc']}.</p>
-    <p><strong>{s['workspace_crates']} Crates</strong> &middot; <strong>{s['ffi_c99_symbols']:,} C99 FFI Symbols</strong> &middot; <strong>{s['ffi_fixed_pods']} Fixed-Layout PODs</strong> &middot; <strong>{s['live_rl_trainers']} Live RL Trainers</strong> &middot; <strong>{s['translate_dialects']} Transpiler Targets</strong> &middot; <strong>{s['core_ops']} Core Ops</strong></p>
+    <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; {html.escape(ui['native_name'].upper())}</div>
+    <h1>{html.escape(ui["hero_title"])}</h1>
+    <p>{html.escape(ui["hero_desc"])}</p>
+    <p><strong>{s['workspace_crates']} Crates</strong> &middot; <strong>{s['ffi_c99_symbols']:,} C99 FFI Symbols</strong> &middot; <strong>{s['ffi_fixed_pods']} PODs</strong> &middot; <strong>{s['live_rl_trainers']} Live RL Trainers</strong> &middot; <strong>{s['translate_dialects']} Dialects</strong> &middot; <strong>{s['core_ops']} Core Ops</strong> &middot; UTC {catalog['generated_utc']}</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -1380,57 +1683,68 @@ def build_offline_handbook(catalog: dict[str, Any], guide_html_sections: list[tu
 
 
 # ============================================================================
-# 5. Main Orchestrator
+# 5. Multi-Locale Site Builder
 # ============================================================================
 
-def build_all() -> dict[str, Any]:
-    catalog = build_api_catalog()
+def build_locale(
+    lang: str,
+    catalog: dict[str, Any],
+    rag_chunk_count_global: int,
+) -> tuple[list[dict[str, Any]], int, str]:
+    """Builds all pages for a single locale (`en` at site root, others at `docs/site/<lang>/`)."""
+    ui = load_locale_ui(lang)
+    out_dir = SITE_DIR if lang == "en" else SITE_DIR / lang
+    root_base_top = "" if lang == "en" else "../"
+    root_base_guide = "../" if lang == "en" else "../../"
+    url_prefix = SITE_BASE_URL if lang == "en" else f"{SITE_BASE_URL}/{lang}"
 
-    # Clean & prepare output directories
-    if SITE_DIR.exists():
-        shutil.rmtree(SITE_DIR)
-    (SITE_DIR / "assets").mkdir(parents=True, exist_ok=True)
-    (SITE_DIR / "guides").mkdir(parents=True, exist_ok=True)
-    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    (out_dir / "guides").mkdir(parents=True, exist_ok=True)
 
-    (SITE_DIR / "assets" / "style.css").write_text(SITE_CSS, encoding="utf-8")
-    (SITE_DIR / "assets" / "app.js").write_text(SITE_JS, encoding="utf-8")
-    (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
-
-    # Render all 8 guides + collect RAG chunks & search index
     search_index: list[dict[str, str]] = []
-    rag_chunks: list[dict[str, Any]] = []
+    locale_rag_chunks: list[dict[str, Any]] = []
     handbook_sections: list[tuple[str, str]] = []
+    guides_list = ui["guides"]
 
-    for idx, (slug, title, desc) in enumerate(GUIDE_META):
-        md_path = GUIDES_DIR / f"{slug}.md"
+    for idx, g in enumerate(guides_list):
+        slug = g["slug"]
+        title = g["title"]
+        md_path = resolve_guide_md_path(lang, slug)
         md_text = md_path.read_text(encoding="utf-8")
-        body_html, toc = render_markdown(md_text, page_is_guide=True)
+        body_html, toc = render_markdown(md_text, page_is_guide=True, copy_label=ui["copy_btn"])
         handbook_sections.append((slug, body_html))
 
         prev_link = (
-            f'<a href="{GUIDE_META[idx - 1][0]}.html">&larr; {html.escape(GUIDE_META[idx - 1][1])}</a>'
+            f'<a href="{guides_list[idx - 1]["slug"]}.html">&larr; {html.escape(guides_list[idx - 1]["title"])}</a>'
             if idx > 0
             else "<span></span>"
         )
         next_link = (
-            f'<a href="{GUIDE_META[idx + 1][0]}.html">{html.escape(GUIDE_META[idx + 1][1])} &rarr;</a>'
-            if idx + 1 < len(GUIDE_META)
-            else '<a href="../api-explorer.html">Interactive API Explorer &rarr;</a>'
+            f'<a href="{guides_list[idx + 1]["slug"]}.html">{html.escape(guides_list[idx + 1]["title"])} &rarr;</a>'
+            if idx + 1 < len(guides_list)
+            else f'<a href="../api-explorer.html">{html.escape(ui["nav_api"])} &rarr;</a>'
         )
         full_body = body_html + f'<nav class="pager">{prev_link}{next_link}</nav>'
         page_html = render_shell(
+            lang=lang,
+            ui=ui,
             title=title,
             body_html=full_body,
             active_key=slug,
-            base="../",
+            page_rel=f"guides/{slug}.html",
+            locale_base="../",
+            root_base=root_base_guide,
             toc=toc,
             wide=False,
         )
-        (SITE_DIR / "guides" / f"{slug}.html").write_text(page_html, encoding="utf-8")
+        (out_dir / "guides" / f"{slug}.html").write_text(page_html, encoding="utf-8")
 
-        chunks = chunk_markdown_for_rag(slug, f"{SITE_BASE_URL}/guides/{slug}.html", md_text, ["guide", slug])
-        rag_chunks.extend(chunks)
+        chunks = chunk_markdown_for_rag(
+            f"{lang}/{slug}" if lang != "en" else slug,
+            f"{url_prefix}/guides/{slug}.html",
+            md_text,
+            ["guide", lang, slug],
+        )
+        locale_rag_chunks.extend(chunks)
         for ch in chunks:
             plain = re.sub(r"[#*`>\[\]()]", " ", ch["content"])
             plain = re.sub(r"\s+", " ", plain).strip()
@@ -1443,14 +1757,13 @@ def build_all() -> dict[str, Any]:
                 }
             )
 
-    # Also index key catalog entries in search-index.json
     for t in catalog["rl_trainers"]:
         search_index.append(
             {
                 "title": f"RL Trainer: {t['name']}",
                 "section": f"family={t['family']}",
                 "url": "api-explorer.html",
-                "excerpt": f"Live universal RL trainer {t['name']} in family {t['family']} with 6-language callback bridge parity.",
+                "excerpt": f"Live universal RL trainer {t['name']} ({t['family']}).",
             }
         )
     for c in catalog["crates"]:
@@ -1459,50 +1772,79 @@ def build_all() -> dict[str, Any]:
                 "title": f"Crate: {c['name']}",
                 "section": c["path"],
                 "url": "api-explorer.html",
-                "excerpt": c["description"] or f"SynOP workspace crate {c['name']}.",
+                "excerpt": c["description"] or f"SynOP crate {c['name']}.",
             }
         )
 
-    # Write AI-readable standard artifacts (both repo/dist and site root)
+    handbook_html = build_offline_handbook(lang, ui, catalog, handbook_sections)
+    (out_dir / "SynOP-Handbook.html").write_text(handbook_html, encoding="utf-8")
+    (out_dir / "search-index.json").write_text(json.dumps(search_index, ensure_ascii=False), encoding="utf-8")
+    (out_dir / "index.html").write_text(build_index_page(lang, ui, catalog, root_base_top), encoding="utf-8")
+    (out_dir / "api-explorer.html").write_text(build_api_explorer_page(lang, ui, catalog, root_base_top), encoding="utf-8")
+    (out_dir / "ai-docs.html").write_text(
+        build_ai_docs_page(lang, ui, catalog, rag_chunk_count_global or len(locale_rag_chunks), root_base_top),
+        encoding="utf-8",
+    )
+    (out_dir / "architecture.html").write_text(build_architecture_page(lang, ui, catalog, root_base_top), encoding="utf-8")
+
+    return locale_rag_chunks, len(search_index), handbook_html
+
+
+def build_all() -> dict[str, Any]:
+    catalog = build_api_catalog()
+
+    if SITE_DIR.exists():
+        shutil.rmtree(SITE_DIR)
+    (SITE_DIR / "assets").mkdir(parents=True, exist_ok=True)
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+
+    (SITE_DIR / "assets" / "style.css").write_text(SITE_CSS, encoding="utf-8")
+    (SITE_DIR / "assets" / "app.js").write_text(SITE_JS, encoding="utf-8")
+    (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
+    logo_src = REPO_ROOT / "SynOP_logo.png"
+    if logo_src.exists():
+        shutil.copy2(logo_src, SITE_DIR / "assets" / "SynOP_logo.png")
+
+    # Build English first to obtain canonical RAG chunks & root handbook
+    en_chunks, en_search_n, en_handbook = build_locale("en", catalog, 0)
+    locale_stats: dict[str, dict[str, int]] = {"en": {"chunks": len(en_chunks), "search_entries": en_search_n}}
+
+    for code, _, _ in LOCALES:
+        if code == "en":
+            continue
+        loc_chunks, loc_search_n, _ = build_locale(code, catalog, len(en_chunks))
+        locale_stats[code] = {"chunks": len(loc_chunks), "search_entries": loc_search_n}
+
+    # Write AI-readable standard artifacts
     llms_txt = generate_llms_txt(catalog)
     llms_full_txt = generate_llms_full_txt(catalog)
     catalog_json = json.dumps(catalog, indent=2) + "\n"
-    rag_jsonl = "\n".join(json.dumps(ch, ensure_ascii=False) for ch in rag_chunks) + "\n"
-    handbook_html = build_offline_handbook(catalog, handbook_sections)
+    rag_jsonl = "\n".join(json.dumps(ch, ensure_ascii=False) for ch in en_chunks) + "\n"
 
     (REPO_ROOT / "llms.txt").write_text(llms_txt, encoding="utf-8")
     (REPO_ROOT / "llms-full.txt").write_text(llms_full_txt, encoding="utf-8")
     (DIST_DIR / "synop-api-catalog.json").write_text(catalog_json, encoding="utf-8")
     (DIST_DIR / "synop-rag-chunks.jsonl").write_text(rag_jsonl, encoding="utf-8")
-    (DIST_DIR / "SynOP-Handbook.html").write_text(handbook_html, encoding="utf-8")
+    (DIST_DIR / "SynOP-Handbook.html").write_text(en_handbook, encoding="utf-8")
 
-    # Mirror machine artifacts into docs/site/ for GitHub Pages single-origin serving
     (SITE_DIR / "llms.txt").write_text(llms_txt, encoding="utf-8")
     (SITE_DIR / "llms-full.txt").write_text(llms_full_txt, encoding="utf-8")
     (SITE_DIR / "synop-api-catalog.json").write_text(catalog_json, encoding="utf-8")
     (SITE_DIR / "synop-rag-chunks.jsonl").write_text(rag_jsonl, encoding="utf-8")
-    (SITE_DIR / "SynOP-Handbook.html").write_text(handbook_html, encoding="utf-8")
-    (SITE_DIR / "search-index.json").write_text(json.dumps(search_index, ensure_ascii=False), encoding="utf-8")
-
-    # Build top-level site pages
-    (SITE_DIR / "index.html").write_text(build_index_page(catalog), encoding="utf-8")
-    (SITE_DIR / "api-explorer.html").write_text(build_api_explorer_page(catalog), encoding="utf-8")
-    (SITE_DIR / "ai-docs.html").write_text(build_ai_docs_page(catalog, len(rag_chunks)), encoding="utf-8")
-    (SITE_DIR / "architecture.html").write_text(build_architecture_page(catalog), encoding="utf-8")
 
     return {
         "summary": catalog["summary"],
-        "rag_chunks": len(rag_chunks),
-        "search_entries": len(search_index),
+        "locales": locale_stats,
         "site_files": len(list(SITE_DIR.rglob("*"))),
     }
 
 
 def verify_built_site() -> None:
-    """Validates generated JSON/JSONL syntax and checks that every local href in `docs/site/*.html` resolves."""
     json.loads((DIST_DIR / "synop-api-catalog.json").read_text(encoding="utf-8"))
-    json.loads((SITE_DIR / "search-index.json").read_text(encoding="utf-8"))
-    for idx, line in enumerate((DIST_DIR / "synop-rag-chunks.jsonl").read_text(encoding="utf-8").splitlines(), 1):
+    for code, _, _ in LOCALES:
+        idx_path = SITE_DIR / ("search-index.json" if code == "en" else f"{code}/search-index.json")
+        json.loads(idx_path.read_text(encoding="utf-8"))
+    for line in (DIST_DIR / "synop-rag-chunks.jsonl").read_text(encoding="utf-8").splitlines():
         if line.strip():
             json.loads(line)
 
@@ -1511,7 +1853,7 @@ def verify_built_site() -> None:
         if html_file.name == "SynOP-Handbook.html":
             continue
         text = html_file.read_text(encoding="utf-8")
-        for m in re.finditer(r'href="([^"]+)"', text):
+        for m in re.finditer(r'(?:href|src)="([^"]+)"', text):
             href = m.group(1)
             if href.startswith(("http://", "https://", "mailto:", "#")) or "rustdoc/" in href:
                 continue
@@ -1526,14 +1868,14 @@ def verify_built_site() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build SynOP Developer Docs Site & AI Document Suite")
+    parser = argparse.ArgumentParser(description="Build SynOP 6-Language Developer Docs Site & AI Document Suite")
     parser.add_argument("--verify", action="store_true", help="Verify generated artifacts and links after build")
     args = parser.parse_args()
 
     stats = build_all()
     if args.verify:
         verify_built_site()
-    print(json.dumps(stats, indent=2))
+    print(json.dumps(stats, indent=2, ensure_ascii=False))
     return 0
 
 

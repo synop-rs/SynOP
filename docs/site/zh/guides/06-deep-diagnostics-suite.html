@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>06. 深度诊断套件 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/06-deep-diagnostics-suite.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">首页</a>
+      <a href="../guides/01-getting-started.html">开发指南</a>
+      <a href="../api-explorer.html">API 浏览器</a>
+      <a href="../architecture.html">系统架构</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh" selected>ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">概览</div>
+        <a href="../index.html">首页</a>
+        <a href="../api-explorer.html">API 浏览器</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">系统架构</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发者手册</div>
+        <a href="../guides/01-getting-started.html">01. 快速开始与构建矩阵</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 安全性与数值完整性</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域</a>
+<a href="../guides/04-models-and-serving.html">04. 模型库与高吞吐推理服务</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 通用强化学习与后训练</a>
+<a href="../guides/06-deep-diagnostics-suite.html" class="active">06. 深度诊断套件</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">下载与参考资料</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">单文件离线手册（支持打印 PDF）</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="06-深度诊断套件synop-inspect">06 — 深度诊断套件（<code>synop-inspect</code>）<a class="anchor" href="#06-深度诊断套件synop-inspect" aria-label="Link to section">#</a></h1>
+<p>静默的数值缺陷——如错误的自定义反向规则、爆炸或消失的层级雅可比矩阵、梯度尖峰、FP8 溢出或非确定性内核——往往会白白浪费数天算力。</p>
+<p><strong>SynOP 深度诊断套件</strong>（<code>crates/synop-inspect</code>，<code>#![forbid(unsafe_code)]</code>，<strong>零外部 crate 依赖</strong>）在全部 <strong>6 种语言</strong>（Rust、Python、TypeScript、C99/C++20、C#/Unity、Java 23 / KMP）中为工程师提供数学严谨的实时自省与诊断能力。</p>
+<hr />
+<h2 id="1-架构概览">1. 架构概览<a class="anchor" href="#1-架构概览" aria-label="Link to section">#</a></h2>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
+    M[&quot;模型 / 自定义算子 / 训练步&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;精确 Jacobi SVD 与无矩阵&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
+    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;Forward 1st / Central 2nd /&lt;br/&gt;Richardson 4th / O(1) Adjoint /&lt;br/&gt;Hessian 对称性 / 确定性校验&quot;]
+    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spectral/StableRank&lt;br/&gt;FP8 &amp;amp; BF16 精度余量&lt;br/&gt;Update-to-Weight 与 Welford 尖峰检测&quot;]
+
+    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
+    DS --&gt; JSON[&quot;RFC 8259 JSON&quot;]
+    DS --&gt; MD[&quot;Markdown 报告&quot;]
+    DS --&gt; HTML[&quot;自包含交互式 SVG HTML&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
+    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(Framework 训练器钩子)&quot;]</pre></div>
+<hr />
+<h2 id="2-jacobianlens-谱分析与动力等距性诊断">2. <code>JacobianLens</code> — 谱分析与动力等距性诊断<a class="anchor" href="#2-jacobianlens-谱分析与动力等距性诊断" aria-label="Link to section">#</a></h2>
+<p>通过分析局部线性灵敏度 <span class="math">J = \frac{\partial f(x)}{\partial x}</span>，诊断信号传播中的梯度消失/爆炸以及病态条件问题：</p>
+<ul><li><strong>精确 Jacobi SVD</strong>：针对中小型网络层，通过 JVP 或有限差分探测显式构建完整雅可比矩阵，计算精确奇异值 <span class="math">\sigma_1 \ge \dots \ge \sigma_r</span>、条件数 <span class="math">\kappa = \sigma_1 / \sigma_r</span>、Frobenius 范数、有效秩（effective rank）以及稳定秩 <span class="math">\|J\|_F^2 / \|J\|_2^2</span>。</li><li><strong>大规模无矩阵谱分析</strong>：针对无法显式物化 <span class="math">J</span> 的高维网络层：</li><li><strong>Hutchinson 迹估计器</strong>（Rademacher/高斯随机探测），用于估计 <span class="math">\|J\|_F^2 = \mathrm{tr}(J^\top J)</span></li><li><strong>Rayleigh-Ritz / 幂迭代（Power Iteration）</strong>，仅依赖 JVP 与 VJP 闭包求解最大奇异值 <span class="math">\sigma_{\max}</span></li><li><strong>多层动力等距性剖面（Dynamical Isometry Profile）</strong>：沿网络深度追踪奇异值分布跨度，验证信号方差在深层残差/注意力堆叠中是否保持接近 <span class="math">1.0</span>。</li><li><strong>方向灵敏度图（Directional Sensitivity Map）</strong>：定位对输出影响最大的输入坐标维度。</li></ul>
+<hr />
+<h2 id="3-gradientchecker-四模式数值与伴随梯度校验">3. <code>GradientChecker</code> — 四模式数值与伴随梯度校验<a class="anchor" href="#3-gradientchecker-四模式数值与伴随梯度校验" aria-label="Link to section">#</a></h2>
+<p>以严格数学精度验证解析反向传播（<code>autograd</code> 或自定义内核）的正确性：</p>
+<div class="table-wrap"><table><thead><tr><th>模式</th><th>公式 / 方法</th><th>截断误差</th><th>适用场景</th></tr></thead><tbody><tr><td><strong><code>Forward1st</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x)}{h}</span></td><td><span class="math">O(h)</span></td><td>极速冒烟与基本正确性检查</td></tr><tr><td><strong><code>Central2nd</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x - h e_i)}{2h}</span></td><td><span class="math">O(h^2)</span></td><td>标准生产级 <code>gradcheck</code></td></tr><tr><td><strong><code>Richardson4th</code></strong></td><td><span class="math">\frac{4 D_c(h/2) - D_c(h)}{3}</span></td><td><strong><span class="math">O(h^4)</span></strong></td><td>对数值敏感算子（Softmax、RMSNorm、RoPE、SDE）的高精度验证</td></tr><tr><td><strong><code>O(1)</code> VJP–JVP 伴随测试</strong></td><td><span class="math">\langle \mathrm{JVP}(v), u \rangle \stackrel{?}{=} \langle v, \mathrm{VJP}(u) \rangle</span></td><td>机器精度 <span class="math">\epsilon</span></td><td>仅需 <span class="math">O(1)</span> 次前向/反向调用即可校验<strong>任意规模张量</strong>（百万级以上参数）！</td></tr></tbody></table></div>
+<p>其他内置校验能力：</p>
+<ul><li><strong>Hessian 对称性与 <code>gradgradcheck</code>（HVP）</strong>：验证 <span class="math">v^\top H w = w^\top H v</span> 及二阶有限差分一致性。</li><li><strong>逐比特确定性检查（Bitwise Determinism Check）</strong>：重复执行多次求值，捕获隐藏的竞态条件或非确定性原子归约。</li></ul>
+<hr />
+<h2 id="4-normchecker-多范数低精度余量与尖峰检测">4. <code>NormChecker</code> — 多范数、低精度余量与尖峰检测<a class="anchor" href="#4-normchecker-多范数低精度余量与尖峰检测" aria-label="Link to section">#</a></h2>
+<p>零外部依赖地追踪张量、权重、梯度及优化器更新的健康状态：</p>
+<ul><li><strong>多范数指标</strong>：<span class="math">L_1</span>、<span class="math">L_2</span>、<span class="math">L_\infty</span>、RMS、非有限值计数（<code>NaN</code>/<code>Inf</code>）、零值比例、<strong>二维谱范数 <span class="math">\sigma_{\max}</span></strong> 与<strong>稳定秩（Stable Rank）</strong>。</li><li><strong>低精度余量（Low-Precision Headroom）</strong>：</li><li><code>FP8 E4M3</code> 最大有限值饱和度比例（<code>FP8_E4M3_MAX_FINITE = 448.0</code>）</li><li><code>BF16</code> 次正规数 / 下溢风险检测（<code>BF16_MIN_NORMAL</code>）</li><li><strong>优化比例与层间流动</strong>：</li><li><strong>梯度-权重比</strong>（<span class="math">\|\nabla W\|_2 / \|W\|_2</span>）</li><li><strong>更新-权重比</strong>（<span class="math">\|\Delta W\|_2 / \|W\|_2</span>，健康区间通常位于 <span class="math">10^{-4} \sim 10^{-2}</span>）</li><li><strong>相邻层激活流比</strong>（<span class="math">\|a_{\ell+1}\|_2 / \|a_\ell\|_2</span>）</li><li><strong>在线 Welford 尖峰告警</strong>：利用四阶 <code>OnlineWelfordState</code> 实时维护步级范数的均值与方差，在出现突发性 z-score 尖峰时触发 <code>Warn</code> / <code>Critical</code> 诊断结论。</li></ul>
+<hr />
+<h2 id="5-diagnosticssuite-与-diagnosticscallback">5. <code>DiagnosticsSuite</code> 与 <code>DiagnosticsCallback</code><a class="anchor" href="#5-diagnosticssuite-与-diagnosticscallback" aria-label="Link to section">#</a></h2>
+<p>跨训练步聚合 <code>JacobianLens</code>、<code>GradientChecker</code> 与 <code>NormChecker</code> 的诊断快照，并支持多种格式导出：</p>
+<ul><li><strong>RFC 8259 JSON</strong>（<code>to_json()</code>）：便于接入自动化 CI 门禁与遥测管线</li><li><strong>Markdown</strong>（<code>to_markdown()</code>）：便于生成实验日志与 PR 摘要</li><li><strong>自包含交互式 SVG HTML</strong>（<code>to_html()</code>）：零外部 JS/CDN 依赖，并可通过 <code>_repr_html_()</code> 在 Jupyter 中内联渲染</li><li><strong><code>DiagnosticsCallback</code></strong>：可插拔的 <code>synop-framework</code> 训练器回调，在 SFT/RL/预训练运行期间自动执行每步监控。</li></ul>
+<hr />
+<h2 id="6-python-快速上手">6. Python 快速上手<a class="anchor" href="#6-python-快速上手" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop.inspect import (
+    JacobianLens,
+    GradientChecker,
+    NormChecker,
+    DiagnosticsSuite,
+)
+
+# 1. Richardson 4th-order finite-difference gradient check
+gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-4, rtol=1e-6, atol=1e-8)
+report = gc.check_scalar(
+    fn=lambda x: sum(v * v * v for v in x),
+    analytic_grad=lambda x: [3.0 * v * v for v in x],
+    x=[0.5, -1.2, 0.8],
+)
+assert report[&quot;passed&quot;] and report[&quot;max_rel_err&quot;] &lt; 1e-9
+
+# 2. Exact Jacobian SVD &amp; dynamical isometry
+jl = JacobianLens()
+spec = jl.analyze_dense_jacobian([[2.0, 0.0], [0.0, 0.5]])
+print(&quot;singular_values:&quot;, spec[&quot;singular_values&quot;], &quot;cond:&quot;, spec[&quot;condition_number&quot;])
+
+# 3. Norm health + FP8 headroom + Welford spike detection
+nc = NormChecker()
+norms = nc.compute_tensor_norms([0.1, -0.4, 1.2, 0.8], rows=2, cols=2)
+
+# 4. Unified suite -&gt; JSON / Markdown / Interactive SVG HTML
+suite = DiagnosticsSuite()
+suite.record_step(step=1, grad_check=report, norm_layers={&quot;fc1&quot;: norms})
+html_dashboard = suite.to_html()</code></pre></div><nav class="pager"><a href="05-universal-rl-and-post-training.html">&larr; 05. 通用强化学习与后训练</a><a href="07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-架构概览">1. 架构概览</a><a class="lvl-2" href="#2-jacobianlens-谱分析与动力等距性诊断">2. JacobianLens — 谱分析与动力等距性诊断</a><a class="lvl-2" href="#3-gradientchecker-四模式数值与伴随梯度校验">3. GradientChecker — 四模式数值与伴随梯度校验</a><a class="lvl-2" href="#4-normchecker-多范数低精度余量与尖峰检测">4. NormChecker — 多范数、低精度余量与尖峰检测</a><a class="lvl-2" href="#5-diagnosticssuite-与-diagnosticscallback">5. DiagnosticsSuite 与 DiagnosticsCallback</a><a class="lvl-2" href="#6-python-快速上手">6. Python 快速上手</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

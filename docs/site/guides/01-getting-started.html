@@ -4,13 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>01. Getting Started &amp; Build Matrix — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/style.css" />
 </head>
-<body data-base="../">
+<body data-base="../" data-root="../" data-page="guides/01-getting-started.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
     <div style="display:flex;align-items:center;gap:0.75rem;">
       <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
-      <a class="brand" href="../index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
       <a href="../index.html">Home</a>
@@ -22,6 +25,12 @@
       <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en" selected>EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
       <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
       <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
     </div>
@@ -31,10 +40,10 @@
     <aside id="sidebar" class="sidebar">
       <div class="nav-group">
         <div class="nav-group-title">Overview</div>
-        <a href="../index.html">Documentation Home</a>
-        <a href="../api-explorer.html">Interactive API &amp; FFI Explorer</a>
-        <a href="../ai-docs.html">AI &amp; LLM Docs (llms.txt)</a>
-        <a href="../architecture.html">UML Architecture &amp; Diagrams</a>
+        <a href="../index.html">Home</a>
+        <a href="../api-explorer.html">API Explorer</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">Architecture</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -49,12 +58,12 @@
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Downloads &amp; Reference</div>
-        <a href="../llms.txt">llms.txt (AI Index)</a>
-        <a href="../llms-full.txt">llms-full.txt (Full Context)</a>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="../llms-full.txt">llms-full.txt</a>
         <a href="../synop-api-catalog.json">synop-api-catalog.json</a>
         <a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
-        <a href="../SynOP-Handbook.html">Offline Single-File Handbook</a>
-        <a href="../rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+        <a href="../SynOP-Handbook.html">Offline Handbook (PDF)</a>
+        <a href="../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
       </div>
     </aside>
 
@@ -68,7 +77,7 @@
 <hr />
 <h2 id="2-build-verify-by-language">2. Build &amp; Verify by Language<a class="anchor" href="#2-build-verify-by-language" aria-label="Link to section">#</a></h2>
 <h3 id="rust-all-22-workspace-crates">Rust (All 22 Workspace Crates)<a class="anchor" href="#rust-all-22-workspace-crates" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Verify core typestate and numeric safety
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Verify core typestate and numeric safety
 CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor
 
 # Verify Deep Diagnostics Suite (JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite)
@@ -80,7 +89,7 @@ CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-tran
 # Verify SSOT 6-language OpSchema codegen is up to date
 CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
 <h3 id="python-pyo3-maturin">Python (<code>PyO3</code> + <code>maturin</code>)<a class="anchor" href="#python-pyo3-maturin" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Editable native extension build (uv-managed venv recommended)
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Editable native extension build (uv-managed venv recommended)
 CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv
 
 # Full zero-dependency Python test suite (102 core tests)
@@ -89,7 +98,7 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/
 # Optional: run live PyTorch + HuggingFace numerical equivalence tests in an env with torch &amp; transformers
 CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div>
 <p>Minimal Python quickstart:</p>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop
 import synop.nn as snn
 import synop.compute as sc
 
@@ -101,22 +110,22 @@ h = sc.activation(norm(x), &quot;silu&quot;)
 out = proj(h)
 print(out.shape, out.tolist())</code></pre></div>
 <h3 id="typescript-synop-rssynop-node-api-v9">TypeScript (<code>@synop-rs/synop</code>, Node-API v9)<a class="anchor" href="#typescript-synop-rssynop-node-api-v9" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node
 cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test</code></pre></div>
 <p>Minimal TypeScript quickstart:</p>
-<div class="code-block"><div class="code-bar"><span>ts</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-ts">import { Tensor, inspect } from &quot;@synop-rs/synop&quot;;
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-ts">import { Tensor, inspect } from &quot;@synop-rs/synop&quot;;
 
 using x = Tensor.fromF32([1.0, 2.0, 3.0, 4.0], [2, 2]);
 const checker = new inspect.NormChecker();
 const stats = checker.computeTensorNorms([1.0, 2.0, 3.0, 4.0], 2, 2);
 console.log({ l2: stats.l2, spectralNorm: stats.spectralNorm });</code></pre></div>
 <h3 id="c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">C99 &amp; C++20 (<code>libsynop_ffi</code>, <code>-fno-exceptions -fno-rtti</code>)<a class="anchor" href="#c99-c20-libsynop-ffi--fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build
 CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j
 CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V</code></pre></div>
 <p>Minimal C++20 quickstart (zero exceptions, zero RTTI, compile-time <code>TypedTensor</code> typestate):</p>
-<div class="code-block"><div class="code-bar"><span>cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
 
 int main() {
     const int64_t dims[2] = {2, 2};
@@ -131,24 +140,24 @@ int main() {
     return probs.has_value() ? 0 : 1;
 }</code></pre></div>
 <h3 id="c-net-unity-netstandard21-net-80-upm">C# / .NET / Unity (<code>netstandard2.1</code> + <code>.NET 8.0</code> + UPM)<a class="anchor" href="#c-net-unity-netstandard21-net-80-upm" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
 # Stage managed DLL + native library into unity/Packages/com.synop.runtime/Plugins/
 ./scripts/pack_unity_upm.sh</code></pre></div>
 <h3 id="java-23-panama-ffm-kotlin-multiplatform-android-jni-ios">Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS<a class="anchor" href="#java-23-panama-ffm-kotlin-multiplatform-android-jni-ios" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= gradle -p jvm check
 
 # Mobile packaging (requires Android NDK or macOS Xcode respectively)
 ./scripts/pack_android_aar.sh
 ./scripts/pack_ios_xcframework.sh</code></pre></div>
 <h3 id="unreal-engine-53-native-plugin">Unreal Engine 5.3+ Native Plugin<a class="anchor" href="#unreal-engine-53-native-plugin" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
 ./scripts/pack_unreal_plugin.sh
 # Copy unreal/Plugins/SynOP/ into &lt;YourUEProject&gt;/Plugins/SynOP/</code></pre></div>
 <hr />
 <h2 id="3-repository-layout-overview">3. Repository Layout Overview<a class="anchor" href="#3-repository-layout-overview" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span>text</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-text">SynOP/
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-text">SynOP/
 ├── Cargo.toml                 # 22-crate workspace manifest
 ├── src/                       # Root `synop` facade + PyO3 native extension (`src/python/`)
 ├── crates/                    # 21 modular crates (Foundation, L0–L6, Translate, FFI, Node)
@@ -173,7 +182,7 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
       <div id="search-results" class="search-results"></div>
     </div>
   </div>
@@ -183,7 +192,14 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
     if (document.querySelector(".mermaid")) {
       try {
         const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        mermaid.initialize({ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" });
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
       } catch (_) { /* offline fallback displays clean pre block */ }
     }
   </script>

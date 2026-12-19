@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>04. 모델 및 고처리량 서빙 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/04-models-and-serving.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">홈</a>
+      <a href="../guides/01-getting-started.html">가이드</a>
+      <a href="../api-explorer.html">API 탐색기</a>
+      <a href="../architecture.html">아키텍처</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko" selected>KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">개요</div>
+        <a href="../index.html">홈</a>
+        <a href="../api-explorer.html">API 탐색기</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">아키텍처</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개발자 매뉴얼</div>
+        <a href="../guides/01-getting-started.html">01. 시작하기 및 다중 언어 빌드 매트릭스</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 안전성 및 수치 무결성 아키텍처</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인</a>
+<a href="../guides/04-models-and-serving.html" class="active">04. 모델 및 고처리량 서빙</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 범용 강화학습 및 사후 학습</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">다운로드 및 레퍼런스</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">오프라인 단일 핸드북</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="04-모델-및-고처리량-서빙-synop-model-synop-serve">04 — 모델 및 고처리량 서빙 (<code>synop-model</code> &amp; <code>synop-serve</code>)<a class="anchor" href="#04-모델-및-고처리량-서빙-synop-model-synop-serve" aria-label="Link to section">#</a></h1>
+<p>Layer 4와 Layer 5는 내장 모델 레지스트리, 제로 카피 런타임 상태 관리, 다국어 토크나이징, 그리고 <strong>6가지 추론 패러다임</strong>에 걸친 프로덕션급 서빙 파이프라인을 제공합니다.</p>
+<hr />
+<h2 id="1-layer-4-내장-모델-아키텍처-카탈로그-synop-model">1. Layer 4 — 내장 모델 아키텍처 카탈로그 (<code>synop-model</code>)<a class="anchor" href="#1-layer-4-내장-모델-아키텍처-카탈로그-synop-model" aria-label="Link to section">#</a></h2>
+<p><code>synop-model</code>은 텍스트, 비전, 오디오, 비디오, 3D, 멀티모달, 상태 공간(SSM), 스파이킹 아키텍처를 아우르는 <strong>31종 이상의 내장 모델 레시피</strong>를 제공하며, Copy-on-Write(<code>CoW</code>) 런타임 상태 컨테이너 및 Blake2b 파라미터 무결성 해싱을 함께 지원합니다.</p>
+<h3 id="지원-모델-패밀리">지원 모델 패밀리<a class="anchor" href="#지원-모델-패밀리" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>모달리티 / 패러다임</th><th>내장 모델 패밀리</th></tr></thead><tbody><tr><td><strong>자기회귀 LLM</strong></td><td>Llama (1/2/3/4), Qwen (2/2.5/3), Mistral, Gemma (1/2/3), DeepSeek (V2/V3 MLA + MoE), Mixtral, GPT-2, GPT-NeoX, Phi</td></tr><tr><td><strong>선형 / 하이브리드 / SSM</strong></td><td>Mamba, Mamba-2 (SSD), RWKV-7, Gated DeltaNet, Hybrid Transformer-SSM, TTT-Linear, H-Net</td></tr><tr><td><strong>비전 및 멀티모달</strong></td><td>ViT, DINOv2, SigLIP, CLIP, ConvNeXt, Vision-Language (<code>VLM</code>), Deformable DETR</td></tr><tr><td><strong>디퓨전 및 플로 매칭</strong></td><td>DiT, Flux, SD3 / Rectified Flow, Video DiT, Discrete Block Diffusion</td></tr><tr><td><strong>오디오 및 음성</strong></td><td>Whisper, Conformer-RNNT, Speech Codec-LM (Multi-Codebook RVQ/FSQ)</td></tr><tr><td><strong>3D / 과학 / SNN</strong></td><td>Instant-NGP NeRF, 3DGS, FNO-2D, Equivariant GNN, Spikformer / AELIF SNN</td></tr></tbody></table></div>
+<h3 id="토크나이저-및-가중치-synop-model-synop-io">토크나이저 및 가중치 (<code>synop-model</code> + <code>synop-io</code>)<a class="anchor" href="#토크나이저-및-가중치-synop-model-synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>네이티브 Rust 토크나이저</strong>: 특수 토큰 및 챗 템플릿을 지원하는 제로 의존성 BPE(바이트 레벨 / TikToken / HuggingFace <code>tokenizer.json</code>), WordPiece, Unigram/SentencePiece 토크나이저를 내장합니다.</li><li><strong>제로 피클 가중치 로딩</strong>: 형상(shape), dtype, 유한성 검증 및 LoRA 어댑터 핫 어태치먼트(<code>adapter.rs</code>)를 포함하여 <strong>Safetensors</strong> 및 <strong>GGUF v3</strong>(<code>Q4_0</code>, <code>Q4_K</code>, <code>Q6_K</code>, <code>Q8_0</code>, <code>BF16</code>, <code>F16</code>, <code>F32</code>, <code>FP8</code>)에서 메모리 매핑으로 직접 로드합니다.</li><li><strong>CoW 런타임 상태</strong>: O(1) <code>Arc</code> copy-on-write 핸들을 통해 KV-캐시, 순환 SSM 상태, 어댑터 오버레이를 복제할 수 있습니다.</li></ul>
+<hr />
+<h2 id="2-layer-5-프로덕션-서빙-엔진-synop-serve">2. Layer 5 — 프로덕션 서빙 엔진 (<code>synop-serve</code>)<a class="anchor" href="#2-layer-5-프로덕션-서빙-엔진-synop-serve" aria-label="Link to section">#</a></h2>
+<p><code>synop-serve</code>는 외부 C++ 의존성 없이 저지연·고처리량 서빙을 구현하도록 설계된 임베딩 가능한 순수 Rust 추론 런타임입니다.</p>
+<h3 id="핵심-서빙-서브시스템">핵심 서빙 서브시스템<a class="anchor" href="#핵심-서빙-서브시스템" aria-label="Link to section">#</a></h3>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    REQ[&quot;수신 요청&lt;br/&gt;(텍스트 / 이미지 / 비디오 / 오디오)&quot;] --&gt; SCH[&quot;Continuous Batching&lt;br/&gt;스케줄러&quot;]
+    SCH --&gt; RAD[&quot;Prefix Radix Cache&lt;br/&gt;(공유 프롬프트 KV)&quot;]
+    SCH --&gt; PKV[&quot;Paged KV 블록 할당기&lt;br/&gt;(단편화 제로)&quot;]
+    SCH --&gt; LORA[&quot;Multi-LoRA 라우터&lt;br/&gt;(요청별 어댑터)&quot;]
+    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;실행 엔진&lt;br/&gt;(Prefill / Decode / 분리 실행)&quot;]
+    EXEC --&gt; SPEC[&quot;추측 검증기&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
+    SPEC --&gt; OUT[&quot;스트리밍 출력 + 텔레메트리&quot;]</pre></div>
+<ul><li><strong>Continuous Batching 스케줄러</strong>: 선점(preemption), 청크 프리필(chunked prefill), 우선순위 큐 및 지연 시간 SLA 추적을 지원하는 토큰 단위 이터레이션 스케줄링을 수행합니다.</li><li><strong>Paged KV 캐시</strong>: 시퀀스별 블록 테이블을 통해 고정 크기 물리 KV 블록을 매핑하여(<code>paged_attention_splitk</code> 및 <code>absorbed_mla_paged_attention</code>), 외부 메모리 단편화를 제거합니다.</li><li><strong>Prefix Radix 캐시</strong>: 시스템 프롬프트, 퓨샷(few-shot) 템플릿, 트리 오브 소트(Tree-of-Thought) 롤아웃 간의 접두사를 자동으로 공유하여 중복 프리필 연산을 제거합니다.</li><li><strong>Multi-LoRA 핫 스와핑</strong>: 단일 연속 배치 내에서 여러 파인튜닝된 LoRA 어댑터를 동시에 서빙합니다.</li><li><strong>추측 및 블록 디퓨전 드래프팅</strong>:</li><li><code>DSparkConfidenceDrafter</code> (신뢰도 게이팅 기반 추측 드래프팅)</li><li><code>DFlashBlockDiffusionDrafter</code> (병렬 블록 디퓨전 드래프팅)</li><li><code>MtpModuleChain</code> (다중 토큰 예측 헤드) 정확한 기각 샘플링(rejection sampling)을 적용하여 출력 분포가 타깃 모델과 수학적으로 완전히 동일하게 유지됩니다.</li></ul>
+<h3 id="6가지-서빙-패러다임">6가지 서빙 패러다임<a class="anchor" href="#6가지-서빙-패러다임" aria-label="Link to section">#</a></h3>
+<ol><li><strong>자기회귀 토큰 스트리밍</strong> (Paged KV + 추측 디코딩을 적용한 LLM 및 VLM)</li><li><strong>반복 디노이징 / 플로 샘플링</strong> (이미지/비디오 DiT, Flux, Rectified Flow, DMD2/sCM 소수 스텝 생성기)</li><li><strong>인코더-디코더 / 오디오 스트리밍</strong> (Whisper, Conformer-RNNT, Multi-Codebook Audio-LM)</li><li><strong>임베딩 및 리랭킹 배치</strong> (고처리량 양방향 인코더)</li><li><strong>분리형 프리필 / 디코드(Disaggregated Prefill / Decode)</strong> (KV 전송으로 연결된 독립 프리필 및 디코드 풀)</li><li><strong>엣지 / 임베디드 단일 바이너리 서빙</strong> (CPU, Metal UMA, Android JNI, iOS, Unity, Unreal Engine 5 환경에서의 GGUF <code>Q4_0</code>/<code>Q4_K</code> 양자화 서빙)</li></ol>
+<hr />
+<h2 id="3-빠른-예제-python">3. 빠른 예제 (Python)<a class="anchor" href="#3-빠른-예제-python" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">import synop.serve as ss
+
+# Configure continuous batching + paged KV serving engine
+cfg = ss.EngineConfig(max_batch_size=32, max_seq_len=4096, kv_block_size=16)
+print(cfg)</code></pre></div>
+<p>C99/C++20, C#, TypeScript, Java용 전체 서빙 API는 <a href="08-polyglot-interop-and-engines.html">08 — 다중 언어 네이티브 상호운용 및 게임/모바일 엔진</a>을 참고하시기 바랍니다.</p><nav class="pager"><a href="03-core-stack-compute-nn-domains.html">&larr; 03. 코어 스택: HAL, 연산, NN 및 도메인</a><a href="05-universal-rl-and-post-training.html">05. 범용 강화학습 및 사후 학습 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-layer-4-내장-모델-아키텍처-카탈로그-synop-model">1. Layer 4 — 내장 모델 아키텍처 카탈로그 (synop-model)</a><a class="lvl-3" href="#지원-모델-패밀리">지원 모델 패밀리</a><a class="lvl-3" href="#토크나이저-및-가중치-synop-model-synop-io">토크나이저 및 가중치 (synop-model + synop-io)</a><a class="lvl-2" href="#2-layer-5-프로덕션-서빙-엔진-synop-serve">2. Layer 5 — 프로덕션 서빙 엔진 (synop-serve)</a><a class="lvl-3" href="#핵심-서빙-서브시스템">핵심 서빙 서브시스템</a><a class="lvl-3" href="#6가지-서빙-패러다임">6가지 서빙 패러다임</a><a class="lvl-2" href="#3-빠른-예제-python">3. 빠른 예제 (Python)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

@@ -3,40 +3,48 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SynOP Complete Reference Handbook</title>
+  <title>SynOP Complete Reference Handbook (English)</title>
   <style>
     :root {
-  --bg: #0b0f17;
-  --bg-elev: #111827;
-  --bg-card: #151e2e;
-  --bg-code: #0d1320;
-  --border: #233046;
-  --text: #e6edf7;
-  --text-muted: #93a4bd;
-  --accent: #38bdf8;
-  --accent-2: #818cf8;
-  --accent-bg: rgba(56, 189, 248, 0.12);
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-  --radius: 10px;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Dark Theme: Deep Neutral Carbon + Forged Rust Copper + Precision Teal */
+  --bg: #0b0d10;
+  --bg-elev: rgba(15, 18, 22, 0.88);
+  --bg-surface: #12151b;
+  --bg-card: #151920;
+  --bg-code: #0e1116;
+  --border: #222730;
+  --border-strong: #323a46;
+  --text: #eef1f5;
+  --text-muted: #939da9;
+  --accent: #e46c37;
+  --accent-hover: #f2824f;
+  --accent-soft: rgba(228, 108, 55, 0.13);
+  --teal: #2ea89c;
+  --teal-soft: rgba(46, 168, 156, 0.13);
+  --grid-dot: rgba(255, 255, 255, 0.055);
+  --shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
+  --radius: 11px;
+  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans KR", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 [data-theme="light"] {
-  --bg: #f8fafc;
-  --bg-elev: #ffffff;
+  /* Light Theme: Warm Alabaster Editorial Paper + Burnished Copper + Deep Teal */
+  --bg: #f9f8f4;
+  --bg-elev: rgba(255, 255, 255, 0.90);
+  --bg-surface: #ffffff;
   --bg-card: #ffffff;
-  --bg-code: #f1f5f9;
-  --border: #dbe4f0;
-  --text: #0f172a;
-  --text-muted: #475569;
-  --accent: #0284c7;
-  --accent-2: #4f46e5;
-  --accent-bg: rgba(2, 132, 199, 0.10);
-  --ok: #059669;
-  --warn: #d97706;
-  --shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+  --bg-code: #f3f1eb;
+  --border: #e5e1d8;
+  --border-strong: #cfc9bc;
+  --text: #15181d;
+  --text-muted: #565f6c;
+  --accent: #c4491b;
+  --accent-hover: #a63b14;
+  --accent-soft: rgba(196, 73, 27, 0.09);
+  --teal: #0f766e;
+  --teal-soft: rgba(15, 118, 110, 0.10);
+  --grid-dot: rgba(21, 24, 29, 0.07);
+  --shadow: 0 12px 30px rgba(21, 24, 29, 0.07);
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -45,247 +53,324 @@ body {
   font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text);
-  line-height: 1.68;
+  line-height: 1.72;
   font-size: 15.5px;
+  -webkit-font-smoothing: antialiased;
 }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+a { color: var(--accent); text-decoration: none; transition: color 0.14s ease; }
+a:hover { color: var(--accent-hover); text-decoration: underline; }
 code {
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: 0.86em;
   background: var(--bg-code);
   border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 0.12em 0.38em;
+  padding: 0.12em 0.4em;
 }
-pre code { border: none; background: transparent; padding: 0; font-size: 0.86rem; }
+pre code { border: none; background: transparent; padding: 0; font-size: 0.845rem; }
 
-/* Top Header */
+/* Sticky Glass Topbar */
 .topbar {
   position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-  height: 60px; padding: 0 1.4rem;
+  height: 62px; padding: 0 1.5rem;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(10px);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
-.brand { display: flex; align-items: center; gap: 0.65rem; font-weight: 800; font-size: 1.05rem; color: var(--text); }
+.brand {
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  font-weight: 800; font-size: 1.05rem; color: var(--text); letter-spacing: -0.02em;
+}
+.brand:hover { text-decoration: none; color: var(--text); }
+.brand-logo {
+  width: 26px; height: 26px; border-radius: 6px; object-fit: contain;
+  background: var(--bg-card); border: 1px solid var(--border); padding: 2px;
+}
 .brand-badge {
-  font-size: 0.72rem; font-weight: 700; padding: 0.18rem 0.5rem;
-  border-radius: 999px; background: var(--accent-bg); color: var(--accent);
+  font-family: var(--font-mono); font-size: 0.69rem; font-weight: 700;
+  padding: 0.16rem 0.48rem; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
   border: 1px solid var(--border);
 }
-.top-nav { display: flex; align-items: center; gap: 1.1rem; font-size: 0.92rem; }
+.top-nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.9rem; }
 .top-nav a { color: var(--text-muted); font-weight: 500; }
-.top-nav a:hover, .top-nav a.active { color: var(--accent); text-decoration: none; }
-.top-actions { display: flex; align-items: center; gap: 0.6rem; }
-.search-trigger, .theme-btn, .menu-btn {
+.top-nav a:hover, .top-nav a.active { color: var(--text); text-decoration: none; }
+.top-nav a.active { box-shadow: inset 0 -2px 0 var(--accent); padding: 0.25rem 0; }
+.top-actions { display: flex; align-items: center; gap: 0.55rem; }
+
+.search-trigger, .theme-btn, .menu-btn, .lang-select {
   background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
-  border-radius: 8px; padding: 0.38rem 0.72rem; cursor: pointer; font-size: 0.86rem;
-  display: inline-flex; align-items: center; gap: 0.5rem;
+  border-radius: 8px; padding: 0.36rem 0.68rem; cursor: pointer; font-size: 0.84rem;
+  font-family: var(--font-sans); font-weight: 500;
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
-.search-trigger:hover, .theme-btn:hover { border-color: var(--accent); }
+.search-trigger:hover, .theme-btn:hover, .lang-select:hover { border-color: var(--accent); }
+.lang-select { padding-right: 0.55rem; outline: none; }
 .kbd {
-  font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted);
-  border: 1px solid var(--border); border-radius: 4px; padding: 0.05rem 0.32rem;
+  font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: 4px; padding: 0.04rem 0.3rem;
 }
 .menu-btn { display: none; }
 
-/* Main 3-Column Layout */
+/* 3-Column Editorial Layout */
 .layout {
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr) 230px;
-  max-width: 1460px;
+  grid-template-columns: 278px minmax(0, 1fr) 236px;
+  max-width: 1480px;
   margin: 0 auto;
-  min-height: calc(100vh - 60px);
+  min-height: calc(100vh - 62px);
 }
-.layout.wide { grid-template-columns: 270px minmax(0, 1fr); }
+.layout.wide { grid-template-columns: 278px minmax(0, 1fr); }
+
 .sidebar {
   border-right: 1px solid var(--border);
-  padding: 1.3rem 1rem 2rem;
-  position: sticky; top: 60px; height: calc(100vh - 60px); overflow-y: auto;
+  padding: 1.4rem 0.95rem 2.5rem;
+  position: sticky; top: 62px; height: calc(100vh - 62px); overflow-y: auto;
   background: var(--bg);
 }
-.nav-group { margin-bottom: 1.25rem; }
+.nav-group { margin-bottom: 1.35rem; }
 .nav-group-title {
-  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--text-muted); font-weight: 700; margin: 0 0 0.45rem 0.5rem;
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--text-muted); font-weight: 700; margin: 0 0 0.48rem 0.6rem;
 }
 .sidebar a {
-  display: block; padding: 0.42rem 0.65rem; border-radius: 7px;
-  color: var(--text-muted); font-size: 0.89rem; margin-bottom: 2px;
+  display: block; padding: 0.44rem 0.68rem; border-radius: 8px;
+  color: var(--text-muted); font-size: 0.88rem; margin-bottom: 2px;
+  border-left: 2px solid transparent;
 }
 .sidebar a:hover { background: var(--bg-card); color: var(--text); text-decoration: none; }
-.sidebar a.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
-
-.content { padding: 2rem 2.6rem 4rem; min-width: 0; }
-.content h1 { font-size: 2rem; line-height: 1.25; margin: 0 0 1rem; letter-spacing: -0.02em; }
-.content h2 {
-  font-size: 1.35rem; margin: 2.2rem 0 0.8rem; padding-bottom: 0.4rem;
-  border-bottom: 1px solid var(--border); letter-spacing: -0.01em;
+.sidebar a.active {
+  background: var(--accent-soft); color: var(--accent);
+  font-weight: 650; border-left-color: var(--accent);
 }
-.content h3 { font-size: 1.08rem; margin: 1.5rem 0 0.5rem; }
+
+.content { padding: 2.2rem 2.9rem 4.5rem; min-width: 0; max-width: 1020px; }
+.layout.wide .content { max-width: 1120px; }
+.content h1 { font-size: 2.08rem; line-height: 1.22; margin: 0 0 1rem; letter-spacing: -0.025em; font-weight: 800; }
+.content h2 {
+  font-size: 1.35rem; margin: 2.4rem 0 0.85rem; padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border); letter-spacing: -0.015em; font-weight: 750;
+}
+.content h3 { font-size: 1.08rem; margin: 1.55rem 0 0.5rem; font-weight: 700; }
 .anchor { opacity: 0; margin-left: 0.4rem; font-weight: 400; color: var(--text-muted); }
 h1:hover .anchor, h2:hover .anchor, h3:hover .anchor { opacity: 1; }
-hr { border: none; border-top: 1px solid var(--border); margin: 1.8rem 0; }
+hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
 
 .toc {
-  padding: 1.5rem 1rem; position: sticky; top: 60px; height: calc(100vh - 60px);
-  overflow-y: auto; border-left: 1px solid var(--border); font-size: 0.83rem;
+  padding: 1.6rem 1.05rem; position: sticky; top: 62px; height: calc(100vh - 62px);
+  overflow-y: auto; border-left: 1px solid var(--border); font-size: 0.82rem;
 }
 .toc-title {
-  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--text-muted); font-weight: 700; margin-bottom: 0.6rem;
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--text-muted); font-weight: 700; margin-bottom: 0.65rem;
 }
-.toc a { display: block; color: var(--text-muted); padding: 0.24rem 0; }
-.toc a.lvl-3 { padding-left: 0.85rem; font-size: 0.8rem; }
+.toc a { display: block; color: var(--text-muted); padding: 0.25rem 0; line-height: 1.45; }
+.toc a.lvl-3 { padding-left: 0.9rem; font-size: 0.79rem; }
 .toc a:hover { color: var(--accent); text-decoration: none; }
 
-/* Hero & Cards */
+/* Architectural Hero (Clean Engineered Dot Grid) */
 .hero {
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(129, 140, 248, 0.14));
-  border: 1px solid var(--border); border-radius: 14px; padding: 2rem 2.2rem; margin-bottom: 1.8rem;
+  position: relative;
+  background-color: var(--bg-surface);
+  background-image: radial-gradient(var(--grid-dot) 1.15px, transparent 1.15px);
+  background-size: 20px 20px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: 14px;
+  padding: 2.2rem 2.4rem;
+  margin-bottom: 1.9rem;
+  box-shadow: var(--shadow);
 }
-.hero h1 { font-size: 2.35rem; margin-bottom: 0.6rem; }
-.hero p { color: var(--text-muted); font-size: 1.04rem; max-width: 780px; margin: 0 0 1.2rem; }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 0.7rem; }
+.hero-kicker {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600;
+  color: var(--teal); background: var(--teal-soft);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.22rem 0.7rem; margin-bottom: 0.95rem;
+}
+.hero-head { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.7rem; }
+.hero-logo {
+  width: 52px; height: 52px; border-radius: 12px; object-fit: contain;
+  background: var(--bg-card); border: 1px solid var(--border); padding: 5px;
+  flex-shrink: 0;
+}
+.hero h1 { font-size: 2.35rem; margin: 0; line-height: 1.16; }
+.hero p { color: var(--text-muted); font-size: 1.03rem; max-width: 780px; margin: 0.5rem 0 1.4rem; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+
 .btn {
   display: inline-flex; align-items: center; gap: 0.45rem;
-  padding: 0.58rem 1.05rem; border-radius: 8px; font-weight: 600; font-size: 0.9rem;
-  border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+  padding: 0.6rem 1.1rem; border-radius: 9px; font-weight: 650; font-size: 0.89rem;
+  border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text);
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
 }
-.btn.primary { background: var(--accent); color: #06131f; border-color: transparent; }
-.btn:hover { text-decoration: none; filter: brightness(1.06); }
+.btn:hover { text-decoration: none; border-color: var(--accent); color: var(--text); transform: translateY(-1px); }
+.btn.primary {
+  background: var(--accent); color: #ffffff; border-color: transparent;
+}
+.btn.primary:hover { background: var(--accent-hover); color: #ffffff; }
 
+/* Metrics Strip */
 .stats-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
-  gap: 0.85rem; margin: 1.4rem 0 2rem;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 0.85rem; margin: 1.5rem 0 2.2rem;
 }
 .stat-card {
   background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 0.95rem 1.05rem;
+  border-top: 2px solid var(--border-strong);
+  border-radius: var(--radius); padding: 1rem 1.1rem;
+  transition: border-top-color 0.16s ease;
 }
-.stat-val { font-size: 1.55rem; font-weight: 800; color: var(--accent); line-height: 1.15; }
-.stat-lbl { font-size: 0.8rem; color: var(--text-muted); margin-top: 0.25rem; }
+.stat-card:hover { border-top-color: var(--accent); }
+.stat-val {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: 1.62rem; font-weight: 800; color: var(--text); line-height: 1.15;
+}
+.stat-val span { color: var(--accent); }
+.stat-lbl { font-size: 0.79rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500; }
 
+/* Feature Cards */
 .card-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
-  gap: 1rem; margin: 1rem 0 1.8rem;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem; margin: 1.1rem 0 2rem;
 }
 .card {
+  display: flex; flex-direction: column; justify-content: space-between;
   background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1.15rem 1.25rem;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  border-radius: var(--radius); padding: 1.2rem 1.3rem;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
-.card:hover { border-color: var(--accent); transform: translateY(-2px); text-decoration: none; }
-.card h3 { margin: 0 0 0.4rem; color: var(--text); font-size: 1rem; }
-.card p { margin: 0; color: var(--text-muted); font-size: 0.88rem; }
+.card:hover {
+  border-color: var(--accent); transform: translateY(-2px);
+  box-shadow: var(--shadow); text-decoration: none;
+}
+.card h3 { margin: 0 0 0.45rem; color: var(--text); font-size: 0.99rem; font-weight: 700; }
+.card p { margin: 0; color: var(--text-muted); font-size: 0.87rem; line-height: 1.55; }
 
-/* Code Blocks & Tabs */
+/* Code Blocks & Language Tabs */
 .code-block {
   border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--bg-code); margin: 1rem 0; overflow: hidden;
+  background: var(--bg-code); margin: 1.05rem 0; overflow: hidden;
 }
 .code-bar {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 0.35rem 0.85rem; border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted);
+  padding: 0.4rem 0.9rem; border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-muted);
 }
+.code-lang { text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
 .copy-btn {
-  background: transparent; color: var(--text-muted); border: 1px solid var(--border);
-  border-radius: 5px; padding: 0.15rem 0.5rem; font-size: 0.72rem; cursor: pointer;
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 6px; padding: 0.16rem 0.55rem; font-size: 0.72rem; cursor: pointer;
+  font-family: var(--font-sans); font-weight: 600;
 }
 .copy-btn:hover { color: var(--accent); border-color: var(--accent); }
-.code-block pre { margin: 0; padding: 0.95rem 1.1rem; overflow-x: auto; line-height: 1.52; }
+.code-block pre { margin: 0; padding: 1rem 1.15rem; overflow-x: auto; line-height: 1.56; }
 
-.tabs-bar { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: -1px; }
+.tabs-bar { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.4rem; }
 .tab-btn {
   background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
-  border-bottom: none; border-radius: 8px 8px 0 0; padding: 0.42rem 0.85rem;
-  cursor: pointer; font-weight: 600; font-size: 0.84rem;
+  border-radius: 8px; padding: 0.42rem 0.85rem;
+  cursor: pointer; font-weight: 600; font-size: 0.83rem; font-family: var(--font-sans);
+  transition: all 0.14s ease;
 }
-.tab-btn.active { background: var(--bg-code); color: var(--accent); border-color: var(--accent); }
+.tab-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.tab-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
 /* Tables & Callouts */
-.table-wrap { overflow-x: auto; margin: 1rem 0 1.4rem; border: 1px solid var(--border); border-radius: var(--radius); }
-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-th, td { padding: 0.62rem 0.85rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-th { background: var(--bg-card); font-weight: 700; color: var(--text); }
+.table-wrap { overflow-x: auto; margin: 1.05rem 0 1.5rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+th, td { padding: 0.68rem 0.9rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { background: var(--bg-surface); font-weight: 700; color: var(--text); font-size: 0.82rem; letter-spacing: 0.02em; }
 tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--accent-soft); }
+
 .callout {
-  margin: 1.1rem 0; padding: 0.85rem 1.1rem;
-  border-left: 3px solid var(--accent); background: var(--accent-bg);
-  border-radius: 0 8px 8px 0;
+  margin: 1.2rem 0; padding: 0.92rem 1.15rem;
+  border-left: 3px solid var(--teal); background: var(--teal-soft);
+  border-radius: 0 9px 9px 0;
 }
 .callout p { margin: 0; }
 .mermaid-wrap {
-  background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 1rem; margin: 1.1rem 0; overflow-x: auto;
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 1.1rem; margin: 1.15rem 0; overflow-x: auto;
 }
 
 /* Prev / Next */
 .pager {
   display: flex; justify-content: space-between; gap: 1rem;
-  margin-top: 3rem; padding-top: 1.4rem; border-top: 1px solid var(--border);
+  margin-top: 3.2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);
 }
 .pager a {
   background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: 9px; padding: 0.7rem 1rem; font-size: 0.9rem; font-weight: 600;
+  border-radius: 10px; padding: 0.72rem 1.05rem; font-size: 0.89rem; font-weight: 600; color: var(--text);
 }
-.pager a:hover { border-color: var(--accent); text-decoration: none; }
+.pager a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 
 /* Search Modal */
 .modal-backdrop {
-  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.62); z-index: 80;
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 80;
   display: none; align-items: flex-start; justify-content: center; padding-top: 10vh;
+  backdrop-filter: blur(4px);
 }
 .modal-backdrop.open { display: flex; }
 .modal {
-  width: min(680px, 92vw); background: var(--bg-elev);
-  border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+  width: min(680px, 92vw); background: var(--bg-surface);
+  border: 1px solid var(--border-strong); border-radius: 13px; box-shadow: var(--shadow); overflow: hidden;
 }
 .modal input {
-  width: 100%; padding: 0.95rem 1.1rem; background: transparent; color: var(--text);
+  width: 100%; padding: 1rem 1.2rem; background: transparent; color: var(--text);
   border: none; border-bottom: 1px solid var(--border); font-size: 1rem; outline: none;
+  font-family: var(--font-sans);
 }
-.search-results { max-height: 55vh; overflow-y: auto; padding: 0.5rem; }
+.search-results { max-height: 55vh; overflow-y: auto; padding: 0.55rem; }
 .search-item {
-  display: block; padding: 0.65rem 0.85rem; border-radius: 8px; color: var(--text);
+  display: block; padding: 0.68rem 0.9rem; border-radius: 8px; color: var(--text);
 }
-.search-item:hover { background: var(--accent-bg); text-decoration: none; }
+.search-item:hover { background: var(--accent-soft); text-decoration: none; }
 .search-item small { display: block; color: var(--text-muted); font-size: 0.8rem; margin-top: 0.15rem; }
 
 /* Explorer Controls */
-.explorer-bar { display: flex; flex-wrap: wrap; gap: 0.7rem; margin: 1rem 0; }
+.explorer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; margin: 1.1rem 0; }
 .explorer-bar input, .explorer-bar select {
   background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
-  border-radius: 8px; padding: 0.5rem 0.8rem; font-size: 0.9rem;
+  border-radius: 8px; padding: 0.52rem 0.82rem; font-size: 0.9rem; font-family: var(--font-sans);
 }
-.explorer-bar input { flex: 1 1 260px; }
+.explorer-bar input { flex: 1 1 260px; outline: none; }
+.explorer-bar input:focus, .explorer-bar select:focus { border-color: var(--accent); }
 .pill {
-  display: inline-block; font-family: var(--font-mono); font-size: 0.74rem;
-  padding: 0.12rem 0.45rem; border-radius: 999px; background: var(--accent-bg); color: var(--accent);
+  display: inline-block; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600;
+  padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--teal-soft); color: var(--teal);
+  border: 1px solid var(--border);
+}
+.pill-accent {
+  background: var(--accent-soft); color: var(--accent);
 }
 
-@media (max-width: 1120px) {
-  .layout { grid-template-columns: 245px minmax(0, 1fr); }
+@media (max-width: 1140px) {
+  .layout { grid-template-columns: 250px minmax(0, 1fr); }
   .toc { display: none; }
 }
-@media (max-width: 820px) {
+@media (max-width: 840px) {
   .layout, .layout.wide { grid-template-columns: 1fr; }
-  .sidebar { display: none; position: fixed; left: 0; top: 60px; width: 280px; z-index: 50; box-shadow: var(--shadow); }
+  .sidebar { display: none; position: fixed; left: 0; top: 62px; width: 284px; z-index: 50; box-shadow: var(--shadow); }
   .sidebar.open { display: block; }
   .menu-btn { display: inline-flex; }
   .top-nav { display: none; }
   .content { padding: 1.4rem 1.1rem 3rem; }
+  .hero { padding: 1.5rem 1.3rem; }
+  .hero h1 { font-size: 1.75rem; }
 }
 
     body { max-width: 980px; margin: 0 auto; padding: 2rem 2.2rem 4rem; }
     .chapter { margin-top: 3rem; padding-top: 1.5rem; border-top: 2px solid var(--border); }
     @media print {
-      body { padding: 0; font-size: 11pt; }
+      body { padding: 0; font-size: 10.5pt; }
       .chapter { page-break-before: always; border-top: none; }
       .copy-btn { display: none; }
     }
@@ -293,9 +378,10 @@ tr:last-child td { border-bottom: none; }
 </head>
 <body>
   <header class="hero">
-    <h1>SynOP Complete Reference Handbook</h1>
-    <p>Self-contained offline developer &amp; architecture manual (browser Print &rarr; Save as PDF supported). Generated UTC: 2026-12-19T02:25:00Z.</p>
-    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 Fixed-Layout PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Transpiler Targets</strong> &middot; <strong>63 Core Ops</strong></p>
+    <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; ENGLISH</div>
+    <h1>SynOP Developer &amp; AI Documentation</h1>
+    <p>Pure Rust-native multi-hardware (CPU / GPU / TPU / NPU) deep learning, serving, universal RL, deep diagnostics, and cross-framework central-hub transpilation — engineered for compile-time NULL / NaN / Inf elimination and 100% 6-language parity.</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:00:42Z</p>
   </header>
 
   <h2>Table of Contents</h2>
@@ -317,7 +403,7 @@ tr:last-child td { border-bottom: none; }
 <hr />
 <h2 id="2-build-verify-by-language">2. Build &amp; Verify by Language<a class="anchor" href="#2-build-verify-by-language" aria-label="Link to section">#</a></h2>
 <h3 id="rust-all-22-workspace-crates">Rust (All 22 Workspace Crates)<a class="anchor" href="#rust-all-22-workspace-crates" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Verify core typestate and numeric safety
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Verify core typestate and numeric safety
 CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor
 
 # Verify Deep Diagnostics Suite (JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite)
@@ -329,7 +415,7 @@ CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-tran
 # Verify SSOT 6-language OpSchema codegen is up to date
 CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
 <h3 id="python-pyo3-maturin">Python (<code>PyO3</code> + <code>maturin</code>)<a class="anchor" href="#python-pyo3-maturin" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Editable native extension build (uv-managed venv recommended)
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># Editable native extension build (uv-managed venv recommended)
 CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv
 
 # Full zero-dependency Python test suite (102 core tests)
@@ -338,7 +424,7 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/
 # Optional: run live PyTorch + HuggingFace numerical equivalence tests in an env with torch &amp; transformers
 CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div>
 <p>Minimal Python quickstart:</p>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop
 import synop.nn as snn
 import synop.compute as sc
 
@@ -350,22 +436,22 @@ h = sc.activation(norm(x), &quot;silu&quot;)
 out = proj(h)
 print(out.shape, out.tolist())</code></pre></div>
 <h3 id="typescript-synop-rssynop-node-api-v9">TypeScript (<code>@synop-rs/synop</code>, Node-API v9)<a class="anchor" href="#typescript-synop-rssynop-node-api-v9" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node
 cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test</code></pre></div>
 <p>Minimal TypeScript quickstart:</p>
-<div class="code-block"><div class="code-bar"><span>ts</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-ts">import { Tensor, inspect } from &quot;@synop-rs/synop&quot;;
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-ts">import { Tensor, inspect } from &quot;@synop-rs/synop&quot;;
 
 using x = Tensor.fromF32([1.0, 2.0, 3.0, 4.0], [2, 2]);
 const checker = new inspect.NormChecker();
 const stats = checker.computeTensorNorms([1.0, 2.0, 3.0, 4.0], 2, 2);
 console.log({ l2: stats.l2, spectralNorm: stats.spectralNorm });</code></pre></div>
 <h3 id="c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">C99 &amp; C++20 (<code>libsynop_ffi</code>, <code>-fno-exceptions -fno-rtti</code>)<a class="anchor" href="#c99-c20-libsynop-ffi--fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build
 CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j
 CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V</code></pre></div>
 <p>Minimal C++20 quickstart (zero exceptions, zero RTTI, compile-time <code>TypedTensor</code> typestate):</p>
-<div class="code-block"><div class="code-bar"><span>cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
 
 int main() {
     const int64_t dims[2] = {2, 2};
@@ -380,24 +466,24 @@ int main() {
     return probs.has_value() ? 0 : 1;
 }</code></pre></div>
 <h3 id="c-net-unity-netstandard21-net-80-upm">C# / .NET / Unity (<code>netstandard2.1</code> + <code>.NET 8.0</code> + UPM)<a class="anchor" href="#c-net-unity-netstandard21-net-80-upm" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
 # Stage managed DLL + native library into unity/Packages/com.synop.runtime/Plugins/
 ./scripts/pack_unity_upm.sh</code></pre></div>
 <h3 id="java-23-panama-ffm-kotlin-multiplatform-android-jni-ios">Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS<a class="anchor" href="#java-23-panama-ffm-kotlin-multiplatform-android-jni-ios" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= gradle -p jvm check
 
 # Mobile packaging (requires Android NDK or macOS Xcode respectively)
 ./scripts/pack_android_aar.sh
 ./scripts/pack_ios_xcframework.sh</code></pre></div>
 <h3 id="unreal-engine-53-native-plugin">Unreal Engine 5.3+ Native Plugin<a class="anchor" href="#unreal-engine-53-native-plugin" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
 ./scripts/pack_unreal_plugin.sh
 # Copy unreal/Plugins/SynOP/ into &lt;YourUEProject&gt;/Plugins/SynOP/</code></pre></div>
 <hr />
 <h2 id="3-repository-layout-overview">3. Repository Layout Overview<a class="anchor" href="#3-repository-layout-overview" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span>text</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-text">SynOP/
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-text">SynOP/
 ├── Cargo.toml                 # 22-crate workspace manifest
 ├── src/                       # Root `synop` facade + PyO3 native extension (`src/python/`)
 ├── crates/                    # 21 modular crates (Foundation, L0–L6, Translate, FFI, Node)
@@ -447,7 +533,7 @@ CUDA_VISIBLE_DEVICES= gradle -p jvm check
 <p>SynOP solves this with a <strong>zero-byte <code>PhantomData</code> typestate</strong> (<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code>):</p>
 <ul><li><code>TypedTensor&lt;Unverified&gt;</code>: Newly loaded or externally imported tensor; must be verified before entering safe math pipelines.</li><li><code>TypedTensor&lt;Finite&gt;</code>: Proven free of <code>NaN</code> and <code>±Inf</code>.</li><li><code>TypedTensor&lt;MaskSafe&gt;</code>: Proven free of <code>NaN</code> and <code>+Inf</code>, permitting <code>-Inf</code> exclusively for additive attention masks.</li></ul>
 <h3 id="state-transitions-enforced-at-compile-time">State Transitions (Enforced at Compile Time)<a class="anchor" href="#state-transitions-enforced-at-compile-time" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>text</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-text">DenseTensor / Unverified
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-text">DenseTensor / Unverified
    ├── verify_finite() ──────────▶ TypedTensor&lt;Finite&gt;
    └── causal_mask_f32() ────────▶ TypedTensor&lt;MaskSafe&gt;
 
@@ -522,7 +608,7 @@ TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
 <ol><li><strong>Autoregressive Token Streaming</strong> (LLMs &amp; VLMs with Paged KV + Speculative Decoding)</li><li><strong>Iterative Denoising / Flow Sampling</strong> (Image/Video DiT, Flux, Rectified Flow, DMD2/sCM few-step generators)</li><li><strong>Encoder-Decoder / Audio Streaming</strong> (Whisper, Conformer-RNNT, Multi-Codebook Audio-LM)</li><li><strong>Embedding &amp; Reranking Batches</strong> (High-throughput bidirectional encoders)</li><li><strong>Disaggregated Prefill / Decode</strong> (Separate prefill and decode pools connected over KV transfer)</li><li><strong>Edge / Embedded Single-Binary Serving</strong> (GGUF <code>Q4_0</code>/<code>Q4_K</code> quantized serving on CPU, Metal UMA, Android JNI, iOS, Unity, and Unreal Engine 5)</li></ol>
 <hr />
 <h2 id="3-quick-example-python">3. Quick Example (Python)<a class="anchor" href="#3-quick-example-python" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop.serve as ss
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop.serve as ss
 
 # Configure continuous batching + paged KV serving engine
 cfg = ss.EngineConfig(max_batch_size=32, max_seq_len=4096, kv_block_size=16)
@@ -550,7 +636,7 @@ print(cfg)</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th>Host Language</th><th>Callback Mechanism</th><th>Zero-Crash Guarantee</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td>Native trait objects (<code>Fn</code> / <code>Send + Sync</code>)</td><td>Direct zero-overhead calls</td></tr><tr><td><strong>Python</strong></td><td><code>PyO3</code> <code>Py&lt;PyAny&gt;</code> trampolines (<code>src/python/rl_trainers.rs</code>)</td><td>GIL-managed Python exception propagation</td></tr><tr><td><strong>TypeScript</strong></td><td>Node-API v9 <code>JsFunction</code> callbacks (<code>crates/synop-node</code>)</td><td>Structured JS <code>Error</code> propagation</td></tr><tr><td><strong>C99 / C++20 / UE5</strong></td><td>Typed C function pointers + <code>void* user_data</code> (<code>synop_c_rl_trainers.h</code>)</td><td><code>PanicFirewall</code> + <code>synop::Expected&lt;T&gt;</code> (<code>-fno-exceptions</code>)</td></tr><tr><td><strong>C# / Unity IL2CPP</strong></td><td><code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> + <code>[MonoPInvokeCallback]</code></td><td>IL2CPP AOT static delegates + <code>GCHandle</code> pinning</td></tr><tr><td><strong>Java 23 / Android JNI</strong></td><td><code>Linker.upcallStub</code> (Panama FFM) &amp; <code>JavaVM</code> <code>GlobalRef</code> (<code>SyncVecEnv</code> JNI)</td><td>Scoped <code>Arena</code> lifetime &amp; JNI exception checks</td></tr></tbody></table></div>
 <hr />
 <h2 id="3-minimal-python-example-grpotrainer-diagnosticscallback">3. Minimal Python Example (<code>GrpoTrainer</code> + <code>DiagnosticsCallback</code>)<a class="anchor" href="#3-minimal-python-example-grpotrainer-diagnosticscallback" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop.rl as srl
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop.rl as srl
 from synop.inspect import DiagnosticsSuite
 
 # Build GRPO config (supports GRPO, Dr.GRPO, DAPO, RLOO)
@@ -600,7 +686,7 @@ print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
 <ul><li><strong>RFC 8259 JSON</strong> (<code>to_json()</code>) for automated CI gates and telemetry ingestion</li><li><strong>Markdown</strong> (<code>to_markdown()</code>) for experiment logs and PR summaries</li><li><strong>Self-Contained Interactive SVG HTML</strong> (<code>to_html()</code>) — zero external JS/CDN dependencies, renders inline in Jupyter via <code>_repr_html_()</code></li><li><strong><code>DiagnosticsCallback</code></strong>: Pluggable <code>synop-framework</code> trainer callback for automatic step-level monitoring during SFT/RL/pretraining runs.</li></ul>
 <hr />
 <h2 id="6-python-quickstart">6. Python Quickstart<a class="anchor" href="#6-python-quickstart" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop.inspect import (
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop.inspect import (
     JacobianLens,
     GradientChecker,
     NormChecker,
@@ -654,7 +740,7 @@ html_dashboard = suite.to_html()</code></pre></div></section>
 <h3 id="core-rust-components-cratessynop-translatesrc">Core Rust Components (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#core-rust-components-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
 <div class="table-wrap"><table><thead><tr><th>Module</th><th>Responsibility</th></tr></thead><tbody><tr><td><code>ir.rs</code></td><td><code>SynopCanonicalModel</code> IR (<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>), 7 <code>FrameworkDialect</code>s, 15 <code>LayerKind</code>s (<code>Linear</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv2d</code>, <code>MultiHeadAttention</code>, <code>MlaAttention</code>, <code>SwiGluMlp</code>, <code>GeluMlp</code>, <code>MoeBlock</code>, <code>SsmMamba</code>, <code>TransformerBlock</code>, <code>Dropout</code>, <code>Custom</code>), 20 SSA <code>GraphOp</code>s, zero-dep RFC 8259 JSON round-trip.</td></tr><tr><td><code>verifier.rs</code></td><td><code>DialectVerifier::purify_and_verify</code> — auto-purifies <code>InPlaceFlagged</code> (<code>+=</code>, <code>relu_</code>, etc.) into pure SSA, auto-lifts empty <code>RandomNormal</code> keys to <code>synop_philox_key_*</code>, checks acyclic SSA def-before-use, validates hyperparameters &amp; <code>tied_to</code> weight aliases, tracks <code>MaskSafe</code> propagation, and reports explicit <code>Warn</code> + <code>coverage_pct</code> for any <code>Custom</code> op.</td></tr><tr><td><code>hf_ingest.rs</code></td><td>Parses <strong>11 HuggingFace <code>config.json</code> families</strong> (<code>llama</code>, <code>qwen2</code>/<code>qwen3</code>, <code>mistral</code>, <code>gemma</code>/<code>gemma2</code>/<code>gemma3</code>, <code>deepseek_v2</code>/<code>deepseek_v3</code> MLA+MoE, <code>mixtral</code>, <code>mamba</code>/<code>mamba2</code>, <code>gpt2</code>/<code>gpt_neox</code>, <code>vit</code>/<code>dinov2</code>/<code>siglip</code>, <code>whisper</code>, <code>dit</code>/<code>flux</code>).</td></tr><tr><td><code>weights.rs</code></td><td><code>WeightTranslator</code> — exact checked tensor layout transformations (<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, <code>SplitFusedQkv</code> / <code>FuseQkv</code>, <code>RopeInterleavedToHalf</code> / <code>RopeHalfToInterleaved</code>, <code>TiedAlias</code>), JSON plan export, and standalone executable NumPy/Safetensors remapping script generation.</td></tr><tr><td><code>oracle.rs</code></td><td><code>HubOracle</code> — deterministic <code>PhiloxRng</code> weight initialization, pure-Rust <code>f64</code>-accumulated canonical forward execution, <code>verify_numerical_equivalence</code>, and multi-batch <code>certify_model_hub</code> backed by <code>synop-inspect::NormChecker</code> + <code>GradientChecker</code>.</td></tr><tr><td><code>emitter.rs</code></td><td><code>CodeEmitter</code> — projects one verified <code>SynopCanonicalModel</code> into all <strong>7 targets</strong> (<code>synop_rust</code>, <code>synop_python</code>, <code>pytorch</code>, <code>huggingface</code> + companion <code>config.json</code>, <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, <code>jax_pure</code>), preserving exact cross-framework math parity (including PyTorch <code>F.gelu(..., approximate=&quot;tanh&quot;)</code> matching JAX/SynOP).</td></tr></tbody></table></div>
 <h3 id="example-weave-one-model-to-all-7-targets-certify-live">Example: Weave One Model to All 7 Targets &amp; Certify Live<a class="anchor" href="#example-weave-one-model-to-all-7-targets-certify-live" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop import translate as st
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop import translate as st
 
 # 1. Translate Flax NNX -&gt; SynOP Hub -&gt; PyTorch with full Hub Certification &amp; Live PyTorch Equivalence
 receipt = st.transpile_code(
@@ -679,7 +765,7 @@ hf_config = woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;]<
 <p>When a model contains dynamic host control flow (<code>if</code>, <code>for</code>, <code>while</code>, <code>ModuleList</code>, KV-cache slicing, MoE routing, dict/tuple returns), <code>has_dynamic_control_flow(source)</code> returns <code>True</code> and <code>mode=&quot;auto&quot;</code> automatically engages the <strong>Surgical AST Source Rewriter</strong> (<code>python/synop/translate/source_rewriter.py</code>):</p>
 <ul><li><strong>Rust SSOT Rule Engine (<code>crates/synop-translate/src/rewriter.rs</code>)</strong>: Every layer, op, method, and keyword argument is translated through <strong>58 <code>CanonicalOpKey</code>s</strong> (<code>N -&gt; SynOP Canonical -&gt; N</code>).</li><li><code>torch.cat([h, x], dim=-1)</code> → <code>synop::op::concat</code> → JAX <code>jnp.concatenate([h, x], axis=-1)</code> / SynOP Python <code>sc.cat_dim([h, x], dim=-1)</code></li><li><code>h.mean(dim=-1, keepdim=True)</code> → <code>synop::op::mean</code> → JAX <code>jnp.mean(h, axis=-1, keepdims=True)</code> / SynOP Python <code>sc.mean_dim(h, dim=-1, keepdim=True)</code></li><li><code>nn.Linear(in, out, bias=True)</code> → <code>synop::layer::linear</code> → Flax Linen <code>nn.Dense(out, use_bias=True)</code> / Flax NNX <code>nnx.Linear(in, out, use_bias=True, rngs=rngs)</code> / SynOP Python <code>snn.Linear(in, out, bias=True)</code></li><li><strong>In-Place &amp; RNG Purification Inside Loops</strong>:</li><li><code>h += delta</code> and <code>delta.relu_()</code> inside <code>for</code>/<code>if</code> blocks are purified in place to pure SSA (<code>h = h + delta</code>, <code>delta = jnn.relu(delta)</code>).</li><li>Stateful <code>torch.randn_like(h)</code> inside dynamic branches is lifted to <code>rng_key, _synop_subkey_1 = jax.random.split(rng_key)</code> + <code>jax.random.normal(_synop_subkey_1, h.shape)</code> (with automatic <code>rng_key=None</code> method signature injection) or SynOP <code>sc.randn_like(..., seed=...)</code>.</li><li><strong>JAX JIT Safety Warnings</strong>: Data-dependent conditions such as <code>if h.sum() &gt; 0:</code> are preserved and explicitly annotated with <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code>.</li><li><strong>Full Audit Trail</strong>: Returns <code>receipt.diff</code> (unified patch), <code>receipt.rewrite_log</code>, <code>receipt.warnings</code>, and a Rust-generated <code>weight_remap_script</code>.</li></ul>
 <h3 id="example-rewrite-dynamic-kv-cache-loop-model">Example: Rewrite Dynamic KV-Cache / Loop Model<a class="anchor" href="#example-rewrite-dynamic-kv-cache-loop-model" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop import translate as st
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">from synop import translate as st
 
 # Automatically detects `for` / `if use_cache:` and uses surgical hub-backed rewriting
 receipt = st.transpile_code(dynamic_pytorch_source, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
@@ -719,7 +805,7 @@ synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&q
 <hr />
 <h2 id="5-ssot-operator-schema-codegen-synop-xtask">5. SSOT Operator Schema Codegen (<code>synop-xtask</code>)<a class="anchor" href="#5-ssot-operator-schema-codegen-synop-xtask" aria-label="Link to section">#</a></h2>
 <p>All 6 languages stay synchronized with <code>synop-opschema::CORE_OP_TABLE</code> via:</p>
-<div class="code-block"><div class="code-bar"><span>bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen
 CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
 <p>Generated artifacts live under <code>generated/</code> (<code>python/</code>, <code>typescript/</code>, <code>cpp/</code>, <code>csharp/</code>, <code>java/</code>, <code>kotlin/</code>).</p></section>
 

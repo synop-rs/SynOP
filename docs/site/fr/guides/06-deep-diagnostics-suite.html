@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>06. Suite de diagnostics avancés — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/06-deep-diagnostics-suite.html" data-copied="Copié !" data-search-empty="Saisissez des mots-clés pour rechercher des guides, API, symboles FFI, entraîneurs RL ou règles de transpilation..." data-search-no-hits="Aucun résultat trouvé.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Accueil</a>
+      <a href="../guides/01-getting-started.html">Guides</a>
+      <a href="../api-explorer.html">Explorateur API</a>
+      <a href="../architecture.html">Architecture</a>
+      <a href="../ai-docs.html">IA / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr" selected>FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">Rechercher <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Thème</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Vue d&#x27;ensemble</div>
+        <a href="../index.html">Accueil</a>
+        <a href="../api-explorer.html">Explorateur API</a>
+        <a href="../ai-docs.html">IA / llms.txt</a>
+        <a href="../architecture.html">Architecture</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Manuel développeur</div>
+        <a href="../guides/01-getting-started.html">01. Démarrage rapide et matrice de compilation</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Sûreté et intégrité numérique</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Pile cœur : HAL, Compute et Domaines</a>
+<a href="../guides/04-models-and-serving.html">04. Modèles et service à haut débit</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. RL universel et post-entraînement</a>
+<a href="../guides/06-deep-diagnostics-suite.html" class="active">06. Suite de diagnostics avancés</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. Transpileur central Hub SynOP</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Interopérabilité polyglotte et moteurs</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Téléchargements et référence</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Manuel autonome (prêt PDF)</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="06-suite-de-diagnostics-avancés-synop-inspect">06 — Suite de diagnostics avancés (<code>synop-inspect</code>)<a class="anchor" href="#06-suite-de-diagnostics-avancés-synop-inspect" aria-label="Link to section">#</a></h1>
+<p>Les bogues numériques silencieux — règles de rétropropagation personnalisées erronées, jacobiens de couches explosifs ou évanescents, pics de gradients, dépassements FP8 ou noyaux non déterministes — gaspillent des jours de calcul.</p>
+<p>La <strong>Suite de diagnostics avancés SynOP</strong> (<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>0 crate externe</strong>) offre aux ingénieurs une introspection mathématiquement rigoureuse en temps réel dans <strong>les 6 langages</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23 / KMP).</p>
+<hr />
+<h2 id="1-vue-densemble-de-larchitecture">1. Vue d&#x27;ensemble de l&#x27;architecture<a class="anchor" href="#1-vue-densemble-de-larchitecture" aria-label="Link to section">#</a></h2>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
+    M[&quot;Modèle / Op personnalisé / Étape d&#x27;entraînement&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;SVD Jacobi exacte &amp;amp; sans matrice&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
+    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;Directe 1er / Centrée 2e /&lt;br/&gt;Richardson 4e / Adjoint O(1) /&lt;br/&gt;Symétrie Hessien / Déterminisme&quot;]
+    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spectral/StableRank&lt;br/&gt;Marge FP8 &amp;amp; BF16&lt;br/&gt;Ratio MAJ/Poids &amp;amp; Pics Welford&quot;]
+
+    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
+    DS --&gt; JSON[&quot;JSON RFC 8259&quot;]
+    DS --&gt; MD[&quot;Rapport Markdown&quot;]
+    DS --&gt; HTML[&quot;HTML SVG interactif autonome&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
+    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(Hook d&#x27;entraîneur Framework)&quot;]</pre></div>
+<hr />
+<h2 id="2-jacobianlens-analyse-spectrale-et-disométrie-dynamique">2. <code>JacobianLens</code> — Analyse spectrale et d&#x27;isométrie dynamique<a class="anchor" href="#2-jacobianlens-analyse-spectrale-et-disométrie-dynamique" aria-label="Link to section">#</a></h2>
+<p>Analyse la sensibilité linéaire locale <span class="math">J = \frac{\partial f(x)}{\partial x}</span> pour diagnostiquer la disparition ou l&#x27;explosion du signal et le mauvais conditionnement :</p>
+<ul><li><strong>SVD de Jacobi exacte</strong> : matérialise le jacobien complet par sondage JVP/différences finies pour les couches petites à moyennes et calcule les valeurs singulières exactes <span class="math">\sigma_1 \ge \dots \ge \sigma_r</span>, le nombre de conditionnement <span class="math">\kappa = \sigma_1 / \sigma_r</span>, la norme de Frobenius, le rang effectif et le rang stable <span class="math">\|J\|_F^2 / \|J\|_2^2</span>.</li><li><strong>Analyse spectrale à grande échelle sans matérialisation de matrice</strong> : pour les couches de grande dimension où former <span class="math">J</span> est irréalisable :</li><li><strong>Estimateur de trace de Hutchinson</strong> (sondes de Rademacher/gaussiennes) pour <span class="math">\|J\|_F^2 = \mathrm{tr}(J^\top J)</span></li><li><strong>Rayleigh-Ritz / itération de puissance</strong> via fermetures JVP et VJP pour les plus grandes valeurs singulières <span class="math">\sigma_{\max}</span></li><li><strong>Profil d&#x27;isométrie dynamique multicouche</strong> : suit la dispersion des valeurs singulières en profondeur afin de vérifier que la variance du signal reste proche de <span class="math">1.0</span> à travers les piles profondes résiduelles ou d&#x27;attention.</li><li><strong>Carte de sensibilité directionnelle</strong> : identifie quelles coordonnées d&#x27;entrée exercent la sensibilité maximale en sortie.</li></ul>
+<hr />
+<h2 id="3-gradientchecker-vérification-numérique-et-adjointe-en-4-modes">3. <code>GradientChecker</code> — Vérification numérique et adjointe en 4 modes<a class="anchor" href="#3-gradientchecker-vérification-numérique-et-adjointe-en-4-modes" aria-label="Link to section">#</a></h2>
+<p>Vérifie les passes arrière analytiques (<code>autograd</code> ou noyaux personnalisés) avec une précision mathématique :</p>
+<div class="table-wrap"><table><thead><tr><th>Mode</th><th>Formule / Méthode</th><th>Erreur de troncature</th><th>Idéal pour</th></tr></thead><tbody><tr><td><strong><code>Forward1st</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x)}{h}</span></td><td><span class="math">O(h)</span></td><td>Vérifications rapides de cohérence</td></tr><tr><td><strong><code>Central2nd</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x - h e_i)}{2h}</span></td><td><span class="math">O(h^2)</span></td><td><code>gradcheck</code> standard en production</td></tr><tr><td><strong><code>Richardson4th</code></strong></td><td><span class="math">\frac{4 D_c(h/2) - D_c(h)}{3}</span></td><td><strong><span class="math">O(h^4)</span></strong></td><td>Vérification haute précision de noyaux sensibles (Softmax, RMSNorm, RoPE, EDO/EDS)</td></tr><tr><td><strong>Test adjoint VJP–JVP en <code>O(1)</code></strong></td><td><span class="math">\langle \mathrm{JVP}(v), u \rangle \stackrel{?}{=} \langle v, \mathrm{VJP}(u) \rangle</span></td><td><span class="math">\epsilon</span> machine</td><td><strong>Tenseurs arbitrairement grands</strong> (plus de 1 M de paramètres) en <span class="math">O(1)</span> appels direct/arrière</td></tr></tbody></table></div>
+<p>Vérifications intégrées supplémentaires :</p>
+<ul><li><strong>Symétrie du Hessien et <code>gradgradcheck</code> (HVP)</strong> : vérifie <span class="math">v^\top H w = w^\top H v</span> et les différences finies du second ordre.</li><li><strong>Vérification du déterminisme bit à bit</strong> : exécute des évaluations répétées pour détecter les conditions de concurrence cachées ou les réductions atomiques non déterministes.</li></ul>
+<hr />
+<h2 id="4-normchecker-multi-normes-marges-de-précision-et-détection-de-pics">4. <code>NormChecker</code> — Multi-normes, marges de précision et détection de pics<a class="anchor" href="#4-normchecker-multi-normes-marges-de-précision-et-détection-de-pics" aria-label="Link to section">#</a></h2>
+<p>Suit la santé des tenseurs, poids, gradients et mises à jour d&#x27;optimiseur sans aucune dépendance externe :</p>
+<ul><li><strong>Métriques multi-normes</strong> : <span class="math">L_1</span>, <span class="math">L_2</span>, <span class="math">L_\infty</span>, RMS, nombre de valeurs non finies (<code>NaN</code>/<code>Inf</code>), fraction de zéros, <strong>norme spectrale 2D <span class="math">\sigma_{\max}</span></strong> et <strong>rang stable</strong>.</li><li><strong>Marges de basse précision</strong> :</li><li>Ratio de saturation finie maximale <code>FP8 E4M3</code> (<code>FP8_E4M3_MAX_FINITE = 448.0</code>)</li><li>Risque de sous-normalisation / soupassement <code>BF16</code> (<code>BF16_MIN_NORMAL</code>)</li><li><strong>Ratios d&#x27;optimisation et flux</strong> :</li><li><strong>Ratio gradient / poids</strong> (<span class="math">\|\nabla W\|_2 / \|W\|_2</span>)</li><li><strong>Ratio mise à jour / poids</strong> (<span class="math">\|\Delta W\|_2 / \|W\|_2</span>, zone saine typiquement <span class="math">10^{-4} \sim 10^{-2}</span>)</li><li><strong>Ratio de flux inter-couches adjacentes</strong> (<span class="math">\|a_{\ell+1}\|_2 / \|a_\ell\|_2</span>)</li><li><strong>Alertes de pics Welford en ligne</strong> : suit la moyenne et la variance courantes des normes par étape grâce à <code>OnlineWelfordState</code> d&#x27;ordre 4 et émet des alertes <code>Warn</code> / <code>Critical</code> en cas de pic soudain de z-score.</li></ul>
+<hr />
+<h2 id="5-diagnosticssuite-diagnosticscallback">5. <code>DiagnosticsSuite</code> &amp; <code>DiagnosticsCallback</code><a class="anchor" href="#5-diagnosticssuite-diagnosticscallback" aria-label="Link to section">#</a></h2>
+<p>Agrège les instantanés de <code>JacobianLens</code>, <code>GradientChecker</code> et <code>NormChecker</code> au fil des étapes d&#x27;entraînement et les exporte sous forme de :</p>
+<ul><li><strong>JSON RFC 8259</strong> (<code>to_json()</code>) pour les portails CI automatisés et l&#x27;ingestion de télémétrie</li><li><strong>Markdown</strong> (<code>to_markdown()</code>) pour les journaux d&#x27;expériences et les résumés de PR</li><li><strong>HTML SVG interactif autonome</strong> (<code>to_html()</code>) — zéro dépendance JS/CDN externe, rendu intégré dans Jupyter via <code>_repr_html_()</code></li><li><strong><code>DiagnosticsCallback</code></strong> : callback enfichable pour les entraîneurs <code>synop-framework</code> permettant une surveillance automatique à chaque étape durant le SFT, le RL ou le pré-entraînement.</li></ul>
+<hr />
+<h2 id="6-démarrage-rapide-en-python">6. Démarrage rapide en Python<a class="anchor" href="#6-démarrage-rapide-en-python" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copier</button></div><pre><code class="language-python">from synop.inspect import (
+    JacobianLens,
+    GradientChecker,
+    NormChecker,
+    DiagnosticsSuite,
+)
+
+# 1. Richardson 4th-order finite-difference gradient check
+gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-4, rtol=1e-6, atol=1e-8)
+report = gc.check_scalar(
+    fn=lambda x: sum(v * v * v for v in x),
+    analytic_grad=lambda x: [3.0 * v * v for v in x],
+    x=[0.5, -1.2, 0.8],
+)
+assert report[&quot;passed&quot;] and report[&quot;max_rel_err&quot;] &lt; 1e-9
+
+# 2. Exact Jacobian SVD &amp; dynamical isometry
+jl = JacobianLens()
+spec = jl.analyze_dense_jacobian([[2.0, 0.0], [0.0, 0.5]])
+print(&quot;singular_values:&quot;, spec[&quot;singular_values&quot;], &quot;cond:&quot;, spec[&quot;condition_number&quot;])
+
+# 3. Norm health + FP8 headroom + Welford spike detection
+nc = NormChecker()
+norms = nc.compute_tensor_norms([0.1, -0.4, 1.2, 0.8], rows=2, cols=2)
+
+# 4. Unified suite -&gt; JSON / Markdown / Interactive SVG HTML
+suite = DiagnosticsSuite()
+suite.record_step(step=1, grad_check=report, norm_layers={&quot;fc1&quot;: norms})
+html_dashboard = suite.to_html()</code></pre></div><nav class="pager"><a href="05-universal-rl-and-post-training.html">&larr; 05. RL universel et post-entraînement</a><a href="07-synop-central-hub-transpiler.html">07. Transpileur central Hub SynOP &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">Sur cette page</div><a class="lvl-2" href="#1-vue-densemble-de-larchitecture">1. Vue d&#x27;ensemble de l&#x27;architecture</a><a class="lvl-2" href="#2-jacobianlens-analyse-spectrale-et-disométrie-dynamique">2. JacobianLens — Analyse spectrale et d&#x27;isométrie dynamique</a><a class="lvl-2" href="#3-gradientchecker-vérification-numérique-et-adjointe-en-4-modes">3. GradientChecker — Vérification numérique et adjointe en 4 modes</a><a class="lvl-2" href="#4-normchecker-multi-normes-marges-de-précision-et-détection-de-pics">4. NormChecker — Multi-normes, marges de précision et détection de pics</a><a class="lvl-2" href="#5-diagnosticssuite-diagnosticscallback">5. DiagnosticsSuite &amp; DiagnosticsCallback</a><a class="lvl-2" href="#6-démarrage-rapide-en-python">6. Démarrage rapide en Python</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="Rechercher dans les guides SynOP, API, symboles FFI, entraîneurs RL..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

@@ -4,13 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>05. Universal RL &amp; Post-Training — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/style.css" />
 </head>
-<body data-base="../">
+<body data-base="../" data-root="../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="Copied" data-search-empty="Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules..." data-search-no-hits="No matches found.">
   <header class="topbar">
     <div style="display:flex;align-items:center;gap:0.75rem;">
       <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
-      <a class="brand" href="../index.html">SynOP <span class="brand-badge">Docs v1.5</span></a>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
     </div>
     <nav class="top-nav">
       <a href="../index.html">Home</a>
@@ -22,6 +25,12 @@
       <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en" selected>EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
       <button id="search-trigger" class="search-trigger" type="button">Search <span class="kbd">Ctrl K</span></button>
       <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Theme</button>
     </div>
@@ -31,10 +40,10 @@
     <aside id="sidebar" class="sidebar">
       <div class="nav-group">
         <div class="nav-group-title">Overview</div>
-        <a href="../index.html">Documentation Home</a>
-        <a href="../api-explorer.html">Interactive API &amp; FFI Explorer</a>
-        <a href="../ai-docs.html">AI &amp; LLM Docs (llms.txt)</a>
-        <a href="../architecture.html">UML Architecture &amp; Diagrams</a>
+        <a href="../index.html">Home</a>
+        <a href="../api-explorer.html">API Explorer</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">Architecture</a>
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Developer Manual</div>
@@ -49,12 +58,12 @@
       </div>
       <div class="nav-group">
         <div class="nav-group-title">Downloads &amp; Reference</div>
-        <a href="../llms.txt">llms.txt (AI Index)</a>
-        <a href="../llms-full.txt">llms-full.txt (Full Context)</a>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="../llms-full.txt">llms-full.txt</a>
         <a href="../synop-api-catalog.json">synop-api-catalog.json</a>
         <a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
-        <a href="../SynOP-Handbook.html">Offline Single-File Handbook</a>
-        <a href="../rustdoc/synop/index.html">Rustdoc API (22 Crates)</a>
+        <a href="../SynOP-Handbook.html">Offline Handbook (PDF)</a>
+        <a href="../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
       </div>
     </aside>
 
@@ -81,7 +90,7 @@
 <div class="table-wrap"><table><thead><tr><th>Host Language</th><th>Callback Mechanism</th><th>Zero-Crash Guarantee</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td>Native trait objects (<code>Fn</code> / <code>Send + Sync</code>)</td><td>Direct zero-overhead calls</td></tr><tr><td><strong>Python</strong></td><td><code>PyO3</code> <code>Py&lt;PyAny&gt;</code> trampolines (<code>src/python/rl_trainers.rs</code>)</td><td>GIL-managed Python exception propagation</td></tr><tr><td><strong>TypeScript</strong></td><td>Node-API v9 <code>JsFunction</code> callbacks (<code>crates/synop-node</code>)</td><td>Structured JS <code>Error</code> propagation</td></tr><tr><td><strong>C99 / C++20 / UE5</strong></td><td>Typed C function pointers + <code>void* user_data</code> (<code>synop_c_rl_trainers.h</code>)</td><td><code>PanicFirewall</code> + <code>synop::Expected&lt;T&gt;</code> (<code>-fno-exceptions</code>)</td></tr><tr><td><strong>C# / Unity IL2CPP</strong></td><td><code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> + <code>[MonoPInvokeCallback]</code></td><td>IL2CPP AOT static delegates + <code>GCHandle</code> pinning</td></tr><tr><td><strong>Java 23 / Android JNI</strong></td><td><code>Linker.upcallStub</code> (Panama FFM) &amp; <code>JavaVM</code> <code>GlobalRef</code> (<code>SyncVecEnv</code> JNI)</td><td>Scoped <code>Arena</code> lifetime &amp; JNI exception checks</td></tr></tbody></table></div>
 <hr />
 <h2 id="3-minimal-python-example-grpotrainer-diagnosticscallback">3. Minimal Python Example (<code>GrpoTrainer</code> + <code>DiagnosticsCallback</code>)<a class="anchor" href="#3-minimal-python-example-grpotrainer-diagnosticscallback" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span>python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop.rl as srl
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-python">import synop.rl as srl
 from synop.inspect import DiagnosticsSuite
 
 # Build GRPO config (supports GRPO, Dr.GRPO, DAPO, RLOO)
@@ -102,7 +111,7 @@ print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
 
   <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="modal">
-      <input id="search-input" type="search" placeholder="Search SynOP guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
+      <input id="search-input" type="search" placeholder="Search guides, APIs, FFI symbols, RL trainers..." autocomplete="off" />
       <div id="search-results" class="search-results"></div>
     </div>
   </div>
@@ -112,7 +121,14 @@ print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
     if (document.querySelector(".mermaid")) {
       try {
         const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        mermaid.initialize({ startOnLoad: true, theme: document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark" });
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
       } catch (_) { /* offline fallback displays clean pre block */ }
     }
   </script>

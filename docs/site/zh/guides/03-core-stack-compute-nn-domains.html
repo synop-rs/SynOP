@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>03. 核心技术栈：HAL、计算与多领域 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/03-core-stack-compute-nn-domains.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">首页</a>
+      <a href="../guides/01-getting-started.html">开发指南</a>
+      <a href="../api-explorer.html">API 浏览器</a>
+      <a href="../architecture.html">系统架构</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh" selected>ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">概览</div>
+        <a href="../index.html">首页</a>
+        <a href="../api-explorer.html">API 浏览器</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">系统架构</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发者手册</div>
+        <a href="../guides/01-getting-started.html">01. 快速开始与构建矩阵</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 安全性与数值完整性</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html" class="active">03. 核心技术栈：HAL、计算与多领域</a>
+<a href="../guides/04-models-and-serving.html">04. 模型库与高吞吐推理服务</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 通用强化学习与后训练</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">下载与参考资料</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">单文件离线手册（支持打印 PDF）</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="03-核心技术栈hal计算分布式jit自动微分神经网络与多领域扩展">03 — 核心技术栈：HAL、计算、分布式、JIT、自动微分、神经网络与多领域扩展<a class="anchor" href="#03-核心技术栈hal计算分布式jit自动微分神经网络与多领域扩展" aria-label="Link to section">#</a></h1>
+<p>本指南介绍 SynOP 工作区的 <strong>Foundation 至 Layer 3</strong>——涵盖纯 Rust 数值底座、硬件抽象、图编译器、神经网络与科学智能（AI for Science）核心层。</p>
+<hr />
+<h2 id="1-foundation-基础层no-std零外部-crate-依赖">1. Foundation 基础层（<code>no_std</code>，零外部 Crate 依赖）<a class="anchor" href="#1-foundation-基础层no-std零外部-crate-依赖" aria-label="Link to section">#</a></h2>
+<h3 id="synop-dtype"><code>synop-dtype</code><a class="anchor" href="#synop-dtype" aria-label="Link to section">#</a></h3>
+<ul><li><strong>33 种 <code>ScalarDType</code></strong>：<code>F64</code>、<code>F32</code>、<code>F16</code>、<code>BF16</code>、<code>F128</code>、<code>C64</code>、<code>C128</code>、<code>C256</code>、<strong>9 种 FP8 格式</strong>（<code>E4M3FN</code>、<code>E4M3FNUZ</code>、<code>E5M2</code>、<code>E5M2FNUZ</code>、<code>E4M3B11FNUZ</code>、<code>E8M0</code> 等）、<code>FP4</code>/<code>MXFP4</code>/<code>NVFP4</code>、有符号/无符号整数（<code>I8</code>..<code>I64</code>、<code>U8</code>..<code>U64</code>）、<code>Bool</code> 以及 <code>BitPacked1</code>（面向脉冲神经网络 SNN 的 1-bit 脉冲表示）。</li><li><strong>26 种分块量化方案</strong>：GGUF <code>Q4_0</code>、<code>Q4_1</code>、<code>Q4_K</code>、<code>Q5_0</code>、<code>Q5_K</code>、<code>Q6_K</code>、<code>Q8_0</code>、<code>IQ2</code>/<code>IQ3</code>/<code>IQ4</code>、<code>NF4</code>、<code>MXFP4</code>、<code>NVFP4</code>、<code>FP8</code> 分块缩放因子，并配有对齐校验的 <code>QuantLayoutDescriptor</code>。</li><li><strong>基于计数器的 <code>PhiloxRng</code></strong> 与<strong>领域数值新类型</strong>（<code>FiniteF32</code>、<code>PositiveF32</code>、<code>LogProbF32</code>）。</li></ul>
+<h3 id="synop-opschema-与-synop-xtask"><code>synop-opschema</code> 与 <code>synop-xtask</code><a class="anchor" href="#synop-opschema-与-synop-xtask" aria-label="Link to section">#</a></h3>
+<ul><li><strong>63 个核心算子（Core Ops）</strong>固定存储于 <code>.rodata</code> 只读数据段（<code>CORE_OP_TABLE</code>），零堆内存分配，具备定长位标志 <code>OpFlags(u64)</code> 与五轴数值安全策略。</li><li><strong><code>synop-xtask codegen</code></strong>：在 <code>generated/</code> 目录下同步生成覆盖 <strong>6 种语言</strong>（Rust、Python、TypeScript、C99/C++20、C#、Java、Kotlin）的算子模式绑定。随时可通过 <code>cargo run -p synop-xtask -- codegen --check</code> 校验一致性。</li></ul>
+<hr />
+<h2 id="2-layer-0-硬件与操作系统抽象层synop-hal">2. Layer 0 — 硬件与操作系统抽象层（<code>synop-hal</code>）<a class="anchor" href="#2-layer-0-硬件与操作系统抽象层synop-hal" aria-label="Link to section">#</a></h2>
+<ul><li><strong>13 行跨平台 OS PAL（<code>synop-hal::pal</code>）</strong>：将 Linux、Windows 与 macOS 的底层差异（虚拟内存、<code>mmap</code>、W^X JIT 可执行内存、线程亲和性/NUMA、动态库加载、IPC 句柄传递、<code>ForkGuard</code>）统一封装于单一平台抽象层之后，PAL 之外零 <code>#[cfg(target_os)]</code>。</li><li><strong>Parallel-CPU 后端</strong>：零 OpenMP 依赖的 NUMA 感知线程池，配备无锁屏障、SIMD 分发（AVX2/AVX-512/NEON）以及 W^X JIT 执行支持。</li><li><strong>加速器配置（Accelerator Profiles）</strong>：</li><li><strong>NVIDIA CUDA（<code>SM70</code>..<code>SM121</code>）</strong>：支持 Volta/Ampere、Hopper <code>wgmma</code>、Blackwell 数据中心（<code>tcgen05</code> + TMEM）、Blackwell 工作站（<code>SM120</code>），以及带私有内存池虚拟地址隔离的 CUDA Graph 捕获。</li><li><strong>AMD ROCm</strong>、<strong>Apple Metal</strong>（UMA 四级零拷贝 + 三级 AOT Metallib）、<strong>Vulkan</strong>（时间线信号量 Timeline Semaphores）、<strong>Google TPU</strong>（<code>PJRT</code>）、<strong>边缘 NPU</strong>，以及<strong>树外（Out-of-Tree，OOT）神经形态/定制设备</strong>。</li><li>统一的 24 字节 <code>HalEventToken</code> 用于跨异构加速器的完成同步。</li></ul>
+<hr />
+<h2 id="3-layer-1-与-15-计算分布式与图-jit-编译">3. Layer 1 与 1.5 — 计算、分布式与图 JIT 编译<a class="anchor" href="#3-layer-1-与-15-计算分布式与图-jit-编译" aria-label="Link to section">#</a></h2>
+<h3 id="synop-compute"><code>synop-compute</code><a class="anchor" href="#synop-compute" aria-label="Link to section">#</a></h3>
+<ul><li><strong>注意力内核</strong>：支持 FlashAttention 1–4 分发、变长（Variable-Length）FlashAttention、分页注意力 Paged Attention Split-K、吸收式 MLA 分页注意力（Absorbed MLA Paged Attention）、分块扩散注意力（Block Diffusion Attention）、稀疏 MSA-2 注意力以及级联 LSE 合并（Cascade LSE Merge）。</li><li><strong>量化与低精度 GEMM</strong>：原生 <code>FP8</code>、<code>NVFP4</code>、<code>MXFP4</code>、<code>NF4</code> 与 <code>Q4_0</code> 矩阵乘法内核，同时覆盖 <code>f32</code>/<code>bf16</code>/<code>f16</code> 矩阵乘法及一元/二元/广播/归约算子（<code>sum_dim</code>、<code>mean_dim</code>、<code>argmax_dim</code>、<code>cat_dim</code>、<code>stack_dim</code>、<code>permute_nd</code>、<code>where_select</code>、<code>softmax</code>、<code>log_softmax</code>、<code>rmsnorm</code>、<code>layernorm</code>、<code>groupnorm</code>、<code>rope</code>、<code>swiglu</code>、<code>geglu</code>）。</li><li><strong>时序与序列扫描</strong>：顺序融合扫描（支持 Binomial Revolve 梯度检查点）、<code>parallel_associative_scan</code>（Mamba SSD / Gated DeltaNet / RWKV-7 / TTT）以及对数半环（Log-Semiring）动态规划扫描。</li><li><strong>科学与领域专用内核</strong>：1D/2D FFT（<code>SpectralOps</code>）、可变形二维卷积（<code>DCNv2–v4</code>）、脉冲神经元内核（<code>LIF</code>/<code>PLIF</code>/<code>ALIF</code>/<code>AELIF</code>/<code>Izhikevich</code>）、<code>BitPacked1</code> 纯加法 <code>bitpacked_spike_matmul</code>、GNN 稀疏聚合、E(3)/SE(3) 球谐函数与 Clebsch-Gordan 张量积（<code>e3_cg_tp</code>），以及 3D 体渲染与点云算子。</li></ul>
+<h3 id="synop-dist"><code>synop-dist</code><a class="anchor" href="#synop-dist" aria-label="Link to section">#</a></h3>
+<ul><li><strong>N 维 <code>DeviceMesh</code> 与 <code>DTensor</code></strong>：支持跨步/正交分片规约（<code>Shard</code>、<code>Replicate</code>、<code>Partial</code>）。</li><li><strong>并行策略</strong>：FSDP2 / HSDP（固定内存池槽位、三通道流重叠）、张量并行（TP）、序列并行（SP）、上下文并行（CP / <code>MagiSparse</code>）以及流水线并行（PP-1F1B）。</li><li><strong>集合通信健康度</strong>：内置飞行记录器环形缓冲区（Flight Recorder）及针对集合通信负载的 SWAR NaN 检测。</li></ul>
+<h3 id="synop-graph"><code>synop-graph</code><a class="anchor" href="#synop-graph" aria-label="Link to section">#</a></h3>
+<ul><li><strong>SSA IR 与融合编译器</strong>：支持算子融合、死代码消除（DCE）、内存规划以及分层 JIT / AOT 二进制缓存（<code>SYNPAOT3</code> 格式）。</li></ul>
+<hr />
+<h2 id="4-layer-2-独立张量库与零-pickle-io">4. Layer 2 — 独立张量库与零 Pickle IO<a class="anchor" href="#4-layer-2-独立张量库与零-pickle-io" aria-label="Link to section">#</a></h2>
+<h3 id="synop-tensor"><code>synop-tensor</code><a class="anchor" href="#synop-tensor" aria-label="Link to section">#</a></h3>
+<ul><li><strong>批量线性代数</strong>：Cholesky 分解、SVD、对称特征值分解（<code>eigh</code>）、三角与线性方程组求解（<code>solve</code>）、矩阵指数（<code>expm</code>）以及 Newton-Schulz 正交化（为 <code>Muon</code> 优化器提供底层支撑）。</li><li><strong>稀疏张量</strong>：支持 <code>CSR</code>、<code>CSC</code>、<code>COO</code> 与 <code>BSR</code> 存储格式，内置稀疏-稠密矩阵乘法（<code>SpMM</code>）与采样稠密-稠密矩阵乘法（<code>SDDMM</code>）。</li></ul>
+<h3 id="synop-io"><code>synop-io</code><a class="anchor" href="#synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>零 Pickle 模型格式</strong>：基于内存映射（mmap）的 <strong>Safetensors</strong> 与 <strong>GGUF v3</strong> 读写器，具备严格边界与有限值校验——彻底杜绝任意代码执行风险。</li><li><strong>并行 DataLoader</strong>：无锁预取流水线（<code>BatchPrefetchIter</code>），支持确定性 epoch 洗牌与无死锁的释放语义。</li></ul>
+<hr />
+<h2 id="5-layer-3-自动微分神经网络与多模态领域">5. Layer 3 — 自动微分、神经网络与多模态领域<a class="anchor" href="#5-layer-3-自动微分神经网络与多模态领域" aria-label="Link to section">#</a></h2>
+<h3 id="synop-autograd"><code>synop-autograd</code><a class="anchor" href="#synop-autograd" aria-label="Link to section">#</a></h3>
+<ul><li><strong>4 种微分模式</strong>：</li><li><strong>反向模式计算带（Reverse-Mode Tape）</strong>（支持激活检查点的标准反向传播）</li><li><strong>前向模式对偶数 / JVP</strong> 与 <strong>Hessian-向量积（HVP）</strong></li><li><strong>隐函数定理（IFT）</strong>不动点微分</li><li><strong>连续时间神经 ODE 伴随法（Adjoint）</strong>与 <span class="math">k</span> 阶 PINN 导数</li></ul>
+<h3 id="synop-nn"><code>synop-nn</code><a class="anchor" href="#synop-nn" aria-label="Link to section">#</a></h3>
+<ul><li><strong>12 种优化器</strong>：<code>SGD</code>（含动量/Nesterov）、<code>Adam</code>、<code>AdamW</code>、<code>Muon</code>（Newton-Schulz 谱正交化）、<code>Lion</code>、<code>L-BFGS</code>、<code>Adagrad</code>、<code>Adadelta</code>、<code>RMSprop</code>、<code>RAdam</code>、<code>NAdam</code>、<code>Adafactor</code>——全部支持 <code>step_verified(VerifiedGrads&lt;&#x27;_&gt;)</code>。</li><li><strong>现代序列与 Transformer 模块</strong>：<code>Linear</code>、<code>QuantizedLinearQ4_0</code>、<code>Embedding</code>、<code>RmsNorm</code>、<code>LayerNorm</code>、<code>GroupNorm</code>、<code>Conv1d/2d/3d</code>、<code>DeformConv2d</code>、<code>MultiHeadAttention</code>（MHA/GQA/MQA）、<code>UniversalAttention</code>、<code>LinearAttention</code>、<code>SsmBlock</code>（Mamba）、<code>TttLinearBlock</code>、<code>LlamaBlock</code>、<code>LoopedTransformerBlock</code>、<code>MoeLayer</code> / <code>UniversalMoeBlock</code>（含 <code>AuxLossFreeBiasState</code>）、<code>HyperConnection</code> / <code>ManifoldHyperConnection</code>（<code>mHC-Raon</code>）、<code>EngramMemoryBlock</code>、<code>HNetBlock</code>、<code>ConditionedDiTBlock</code>、<code>KvCache</code>。</li><li><strong>投机解码草稿模型（Speculative Decoding Drafters）</strong>：<code>DSparkConfidenceDrafter</code>、<code>DFlashBlockDiffusionDrafter</code>、<code>MtpDepthHead</code>、<code>MtpModuleChain</code>。</li><li><strong>全栈脉冲神经网络（SNN）</strong>：<code>LifNeuron</code>、<code>PlifNeuron</code>、<code>AlifNeuron</code>、<code>AelifNeuron</code>、<code>AelifSpikingBlock</code>、<code>IzhikevichNeuron</code>、<code>SpikformerBlock</code>、<code>BitPackedSpikeLinear</code>、<code>EpropLinear</code>、<code>StdpSynapse</code>。</li><li><strong>图神经网络（GNN）与等变网络层</strong>：<code>GcnConv</code>、<code>GatV2Conv</code>、<code>GraphSageConv</code>、<code>GinConv</code>、<code>MpnnEdgeConv</code>、<code>RGcnConv</code>、<code>GraphTransformerGpsBlock</code>、<code>EquivariantTpLayer</code>、<code>Fno2dBlock</code>（傅里叶神经算子）。</li></ul>
+<h3 id="领域专用-cratesynop-visionsynop-audiosynop-3d">领域专用 Crate（<code>synop-vision</code>、<code>synop-audio</code>、<code>synop-3d</code>）<a class="anchor" href="#领域专用-cratesynop-visionsynop-audiosynop-3d" aria-label="Link to section">#</a></h3>
+<ul><li><strong><code>synop-vision</code></strong>：图像变换、RoI Align、NMS、PatchEmbed、ViT/ConvNeXt/UNet/DiT 视觉基础组件以及多尺度可变形注意力。</li><li><strong><code>synop-audio</code></strong>：<code>STFT</code> / <code>iSTFT</code>、<code>LogMelSpectrogram</code>、<code>MFCC</code>、<code>Conformer</code>、<code>RNN-T</code> 变换器损失、残差矢量量化（<code>RVQ</code>）、有限标量量化（<code>FSQ</code>）及 Whisper/Codec-LM 音频前端。</li><li><strong><code>synop-3d</code></strong>：3D 高斯溅射（<code>3DGS</code>）分块光栅化器、Instant-NGP 多分辨率 <code>HashGrid</code> NeRF、<code>PointNet++</code>、球查询（Ball Query）、最远点采样（<code>FPS</code>）以及 <code>VoxelRulebook</code> 子流形 3D 稀疏卷积。</li></ul><nav class="pager"><a href="02-safety-and-numeric-integrity.html">&larr; 02. 安全性与数值完整性</a><a href="04-models-and-serving.html">04. 模型库与高吞吐推理服务 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-foundation-基础层no-std零外部-crate-依赖">1. Foundation 基础层（no_std，零外部 Crate 依赖）</a><a class="lvl-3" href="#synop-dtype">synop-dtype</a><a class="lvl-3" href="#synop-opschema-与-synop-xtask">synop-opschema 与 synop-xtask</a><a class="lvl-2" href="#2-layer-0-硬件与操作系统抽象层synop-hal">2. Layer 0 — 硬件与操作系统抽象层（synop-hal）</a><a class="lvl-2" href="#3-layer-1-与-15-计算分布式与图-jit-编译">3. Layer 1 与 1.5 — 计算、分布式与图 JIT 编译</a><a class="lvl-3" href="#synop-compute">synop-compute</a><a class="lvl-3" href="#synop-dist">synop-dist</a><a class="lvl-3" href="#synop-graph">synop-graph</a><a class="lvl-2" href="#4-layer-2-独立张量库与零-pickle-io">4. Layer 2 — 独立张量库与零 Pickle IO</a><a class="lvl-3" href="#synop-tensor">synop-tensor</a><a class="lvl-3" href="#synop-io">synop-io</a><a class="lvl-2" href="#5-layer-3-自动微分神经网络与多模态领域">5. Layer 3 — 自动微分、神经网络与多模态领域</a><a class="lvl-3" href="#synop-autograd">synop-autograd</a><a class="lvl-3" href="#synop-nn">synop-nn</a><a class="lvl-3" href="#领域专用-cratesynop-visionsynop-audiosynop-3d">领域专用 Crate（synop-vision、synop-audio、synop-3d）</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>02. Sicherheit &amp; numerische Integrität — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="Kopiert!" data-search-empty="Suchbegriff eingeben für Leitfäden, APIs, FFI-Symbole, RL-Trainer oder Transpiler-Regeln..." data-search-no-hits="Keine Treffer gefunden.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Startseite</a>
+      <a href="../guides/01-getting-started.html">Handbuch</a>
+      <a href="../api-explorer.html">API-Explorer</a>
+      <a href="../architecture.html">Architektur</a>
+      <a href="../ai-docs.html">KI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de" selected>DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">Suche <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Design</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Übersicht</div>
+        <a href="../index.html">Startseite</a>
+        <a href="../api-explorer.html">API-Explorer</a>
+        <a href="../ai-docs.html">KI / llms.txt</a>
+        <a href="../architecture.html">Architektur</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Entwicklerhandbuch</div>
+        <a href="../guides/01-getting-started.html">01. Erste Schritte &amp; Build-Matrix</a>
+<a href="../guides/02-safety-and-numeric-integrity.html" class="active">02. Sicherheit &amp; numerische Integrität</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Kern-Stack: HAL, Compute &amp; Domänen</a>
+<a href="../guides/04-models-and-serving.html">04. Modelle &amp; Hochdurchsatz-Serving</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. Universelles RL &amp; Post-Training</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglotte Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Referenz</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Einzeldatei-Handbuch (PDF-bereit)</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="02-sicherheits--numerische-integritätsarchitektur">02 — Sicherheits- &amp; Numerische Integritätsarchitektur<a class="anchor" href="#02-sicherheits--numerische-integritätsarchitektur" aria-label="Link to section">#</a></h1>
+<p>Deep-Learning-Frameworks kämpfen im Produktivbetrieb regelmäßig mit stillen Fehlern: Null-Gerätezeigern nach OOM oder Null-Byte-Allokationen, unbemerkter <code>NaN</code>/<code>Inf</code>-Ausbreitung durch kausale Attention-Masken oder Mixed-Precision-Backward-Pässe sowie nicht-deterministischer Mutation globaler Zufallszahlengeneratoren (RNG).</p>
+<p>SynOP behandelt <strong>die Eliminierung von NULL, NaN und Inf als erstklassige Invariante des Typsystems</strong> — nicht als nachträgliche Fehlerbehandlung.</p>
+<hr />
+<h2 id="1-das-fünf-schichten-abwehrmodell">1. Das Fünf-Schichten-Abwehrmodell<a class="anchor" href="#1-das-fünf-schichten-abwehrmodell" aria-label="Link to section">#</a></h2>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    L1[&quot;1. Crate-Grenze&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;0 produktive .unwrap()&quot;]
+    L2[&quot;2. Physischer NULL-Ausschluss&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
+    L3[&quot;3. Domänenspezifische Skalar-Newtypes&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
+    L4[&quot;4. Zero-Byte-Typestate&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
+    L5[&quot;5. Zero-Extra-Pass-Latch&lt;br/&gt;4B DeviceNumericStatus&lt;br/&gt;Affines VerifiedGrads&amp;lt;&#x27;a&amp;gt;&quot;]
+
+    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<hr />
+<h2 id="2-crate-weite-unsafe-eindämmung-null-unwrap">2. Crate-weite <code>unsafe</code>-Eindämmung &amp; null <code>.unwrap()</code><a class="anchor" href="#2-crate-weite-unsafe-eindämmung-null-unwrap" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Reine Rust-Kern-Crates</strong> (<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-dist</code>, <code>synop-graph</code>, <code>synop-tensor</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-serve</code>, <code>synop-framework</code>, <code>synop-translate</code>) erzwingen <code>#![forbid(unsafe_code)]</code> direkt im Crate-Root.</li><li><strong>Isolation von <code>unsafe</code></strong>: <code>unsafe</code>-Code existiert ausschließlich in OS-/Hardware-Grenzmodulen (<code>synop-hal::pal</code>, dynamischen Gerätetreiber-Loadern sowie FFI-ABI-Einstiegspunkten in <code>synop-ffi</code> / <code>synop-node</code>) und ist anhand expliziter Invarianten auditiert.</li><li><strong>Kein produktives <code>.unwrap()</code></strong>: Produktivcode gibt typisierte Fehler (<code>ComputeError</code>, <code>HalError</code>, <code>InspectError</code>, <code>TranslateError</code> usw.) zurück, statt Panics auszulösen.</li><li><strong>Verbot NaN-unsicherer Ordnung</strong>: <code>clippy.toml</code> untersagt <code>partial_cmp</code> zugunsten totaler Ordnung (<code>f32::total_cmp</code> / <code>f64::total_cmp</code>), sodass <code>NaN</code> niemals stillschweigend Sortierungen, <code>argmax</code> oder Top-<span class="math">k</span>-Routing verfälscht.</li></ul>
+<hr />
+<h2 id="3-physischer-null-ausschluss-synop-hal">3. Physischer NULL-Ausschluss (<code>synop-hal</code>)<a class="anchor" href="#3-physischer-null-ausschluss-synop-hal" aria-label="Link to section">#</a></h2>
+<p>Null-Byte-Tensoren und unallokierte Puffer sind eine häufige Ursache für Nullzeiger-Dereferenzierungen über GPU-Treiber und C-FFI-Grenzen hinweg.</p>
+<p>SynOP trennt den zugrunde liegenden Speicher in <code>synop-hal</code> strukturell auf:</p>
+<ul><li><code>DeviceAddr(NonZeroU64)</code>: Ein allokierter Gerätezeiger ist auf Typebene garantiert ungleich null. Der Aufruf <code>DeviceAddr::new(0)</code> liefert <code>Err(HalError::NullPointer)</code>.</li><li><code>DeviceBacking</code>:</li><li><code>DeviceBacking::Empty</code> — View oder Tensor der Größe 0; kann nicht als Geräteadresse dereferenziert werden.</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, bytes: usize, ... }</code> — physisch nicht-leere Allokation.</li><li>Über die C99-/C++20-/C#-/Java-FFI (<code>synop-ffi</code>) passiert jedes opake Handle eine Null-Prüf-Firewall sowie eine Thread-lokale <code>PanicFirewall</code> (<code>catch_unwind</code> + Fehlercode + <code>synop_last_error_message()</code>), sodass Rust-Panics niemals über ABI-Grenzen hinweg abwickeln.</li></ul>
+<hr />
+<h2 id="4-domänenspezifische-numerische-newtypes-synop-dtype">4. Domänenspezifische numerische Newtypes (<code>synop-dtype</code>)<a class="anchor" href="#4-domänenspezifische-numerische-newtypes-synop-dtype" aria-label="Link to section">#</a></h2>
+<p>Hyperparameter, Wahrscheinlichkeiten, Verlustgewichte und Lernraten werden einmalig bei der Konstruktion über Zero-Overhead-Newtypes validiert:</p>
+<div class="table-wrap"><table><thead><tr><th>Typ</th><th>Invariante</th><th>Typische Verwendung</th></tr></thead><tbody><tr><td><code>FiniteF32</code> / <code>FiniteF64</code></td><td><code>v.is_finite()</code> (weist <code>NaN</code>, <code>+Inf</code>, <code>-Inf</code> ab)</td><td>Verluste, Belohnungen, Gradienten-Clips, Temperaturen</td></tr><tr><td><code>PositiveF32</code> / <code>PositiveF64</code></td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>eps</code>, Lernraten, Varianz-Untergrenzen, RoPE-<code>theta</code></td></tr><tr><td><code>NonNegativeF32</code></td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td>Weight Decay, L1/L2-Normen, KL-Strafen</td></tr><tr><td><code>UnitIntervalF32</code></td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td>Dropout-Raten, EMA-Decay, PPO-Clip <span class="math">\epsilon</span></td></tr><tr><td><code>LogProbF32</code></td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td>Token-Log-Wahrscheinlichkeiten in RLVR (<code>GRPO</code>, <code>PPO</code>, <code>DPO</code>)</td></tr></tbody></table></div>
+<hr />
+<h2 id="5-zero-byte-phantom-typestate-typedtensors-synop-compute">5. Zero-Byte-Phantom-Typestate: <code>TypedTensor&lt;S&gt;</code> (<code>synop-compute</code>)<a class="anchor" href="#5-zero-byte-phantom-typestate-typedtensors-synop-compute" aria-label="Link to section">#</a></h2>
+<p>Kausale Attention-Masken enthalten vor <code>softmax</code> legitimerweise <span class="math">-\infty</span> (<code>-inf</code>). Würde man alle Tensoren pauschal als „endlich“ behandeln, müsste man entweder Standard-Kausalmaskierung verbieten oder die NaN/Inf-Prüfung komplett abschalten.</p>
+<p>SynOP löst dieses Problem durch einen <strong>Zero-Byte-<code>PhantomData</code>-Typestate</strong> (<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code>):</p>
+<ul><li><code>TypedTensor&lt;Unverified&gt;</code>: Neu geladener oder extern importierter Tensor; muss vor dem Eintritt in sichere Rechen-Pipelines verifiziert werden.</li><li><code>TypedTensor&lt;Finite&gt;</code>: Nachweislich frei von <code>NaN</code> und <code>±Inf</code>.</li><li><code>TypedTensor&lt;MaskSafe&gt;</code>: Nachweislich frei von <code>NaN</code> und <code>+Inf</code>; erlaubt <code>-Inf</code> ausschließlich für additive Attention-Masken.</li></ul>
+<h3 id="zustandsübergänge-zur-kompilierzeit-erzwungen">Zustandsübergänge (zur Kompilierzeit erzwungen)<a class="anchor" href="#zustandsübergänge-zur-kompilierzeit-erzwungen" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-text">DenseTensor / Unverified
+   ├── verify_finite() ──────────▶ TypedTensor&lt;Finite&gt;
+   └── causal_mask_f32() ────────▶ TypedTensor&lt;MaskSafe&gt;
+
+TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
+   └── apply_additive_mask() ────▶ TypedTensor&lt;MaskSafe&gt;
+           └── softmax_mask_safe() ──▶ TypedTensor&lt;Finite&gt;   (purifies -inf -&gt; 0.0!)</code></pre></div>
+<p>Genau dieser Typestate bleibt nicht nur in Rust (<code>synop_compute::TypedTensor&lt;S&gt;</code>) erhalten, sondern auch in <strong>C++20</strong> (<code>synop::TypedTensor&lt;synop::FiniteState&gt;</code> / <code>MaskSafeState</code> / <code>UnverifiedState</code>, ohne Laufzeit-Overhead) und <strong>C#</strong> (<code>TypedTensor&lt;FiniteState&gt;</code>).</p>
+<hr />
+<h2 id="6-zero-extra-pass-numeric-latch-affines-verifiedgradsa">6. Zero-Extra-Pass-Numeric-Latch &amp; affines <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#6-zero-extra-pass-numeric-latch-affines-verifiedgradsa" aria-label="Link to section">#</a></h2>
+<p>Jeden Gradiententensor in einem separaten Kernel zu prüfen, verschwendet bei großen Modellen wertvolle Speicherbandbreite. SynOP setzt daher auf ein zweistufiges Zero-Extra-Pass-Design:</p>
+<ol><li><strong>4-Byte Lock-Free <code>DeviceNumericStatus</code>-Latch</strong>: Compute-Kernel und Backward-Pässe setzen atomar Bitflags (<code>HAS_NAN</code>, <code>HAS_INF</code>, <code>HAS_SUBNORMAL</code>), während die Ausgaben im selben Speicherdurchlauf geschrieben werden.</li><li><strong>Affines <code>VerifiedGrads&lt;&#x27;a&gt;</code>-Token</strong>:</li><li><code>verify_grads(...)</code> prüft den Latch bzw. die Gradientenpuffer und erzeugt genau dann ein einmalig verwendbares <code>VerifiedGrads&lt;&#x27;a&gt;</code>-Capability-Token, wenn sämtliche Gradienten endlich sind.</li><li><code>Optimizer::step_verified(&amp;mut self, verified: VerifiedGrads&lt;&#x27;_&gt;)</code> <strong>konsumiert</strong> das Token by-value und garantiert zur Kompilierzeit, dass ein Optimiererschritt keine korrupten <code>NaN</code>/<code>Inf</code>-Gradienten auf Modellparameter anwenden kann.</li></ol>
+<hr />
+<h2 id="7-deterministischer-keyed-prng-philoxrng">7. Deterministischer Keyed-PRNG (<code>PhiloxRng</code>)<a class="anchor" href="#7-deterministischer-keyed-prng-philoxrng" aria-label="Link to section">#</a></h2>
+<p>Globaler, veränderlicher RNG-Zustand zerstört die Reproduzierbarkeit über Multi-GPU-, Multi-Threaded- und Cross-Framework-Läufe hinweg.</p>
+<ul><li><code>synop-dtype::PhiloxRng</code> implementiert den zählerbasierten <strong>Philox-4x32-10</strong> mit expliziter Domänentrennung (<code>RngDomain::WEIGHT_INIT</code>, <code>RngDomain::DROPOUT</code>, <code>RngDomain::SAMPLING</code>, <code>RngDomain::EXPLORATION</code>).</li><li>Wenn <code>synop-translate</code> ein PyTorch-Modell mit zustandsbehaftetem <code>torch.randn(...)</code> einliest, heben sowohl <code>DialectVerifier</code> (kanonischer Modus) als auch <code>SourceRewriter</code> (hybrider Rewrite-Modus) diesen Aufruf automatisch in explizite, schlüsselbasierte <code>PhiloxRng</code>- bzw. <code>jax.random.split</code>-Streams an.</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. Erste Schritte &amp; Build-Matrix</a><a href="03-core-stack-compute-nn-domains.html">03. Kern-Stack: HAL, Compute &amp; Domänen &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">Auf dieser Seite</div><a class="lvl-2" href="#1-das-fünf-schichten-abwehrmodell">1. Das Fünf-Schichten-Abwehrmodell</a><a class="lvl-2" href="#2-crate-weite-unsafe-eindämmung-null-unwrap">2. Crate-weite unsafe-Eindämmung &amp; null .unwrap()</a><a class="lvl-2" href="#3-physischer-null-ausschluss-synop-hal">3. Physischer NULL-Ausschluss (synop-hal)</a><a class="lvl-2" href="#4-domänenspezifische-numerische-newtypes-synop-dtype">4. Domänenspezifische numerische Newtypes (synop-dtype)</a><a class="lvl-2" href="#5-zero-byte-phantom-typestate-typedtensors-synop-compute">5. Zero-Byte-Phantom-Typestate: TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#zustandsübergänge-zur-kompilierzeit-erzwungen">Zustandsübergänge (zur Kompilierzeit erzwungen)</a><a class="lvl-2" href="#6-zero-extra-pass-numeric-latch-affines-verifiedgradsa">6. Zero-Extra-Pass-Numeric-Latch &amp; affines VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-2" href="#7-deterministischer-keyed-prng-philoxrng">7. Deterministischer Keyed-PRNG (PhiloxRng)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

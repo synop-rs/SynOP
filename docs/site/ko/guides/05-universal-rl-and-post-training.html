@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>05. 범용 강화학습 및 사후 학습 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">홈</a>
+      <a href="../guides/01-getting-started.html">가이드</a>
+      <a href="../api-explorer.html">API 탐색기</a>
+      <a href="../architecture.html">아키텍처</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko" selected>KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">개요</div>
+        <a href="../index.html">홈</a>
+        <a href="../api-explorer.html">API 탐색기</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">아키텍처</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개발자 매뉴얼</div>
+        <a href="../guides/01-getting-started.html">01. 시작하기 및 다중 언어 빌드 매트릭스</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 안전성 및 수치 무결성 아키텍처</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인</a>
+<a href="../guides/04-models-and-serving.html">04. 모델 및 고처리량 서빙</a>
+<a href="../guides/05-universal-rl-and-post-training.html" class="active">05. 범용 강화학습 및 사후 학습</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">다운로드 및 레퍼런스</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">오프라인 단일 핸드북</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="05-범용-강화학습-및-사후-학습-synop-frameworkrl">05 — 범용 강화학습 및 사후 학습 (<code>synop-framework::rl</code>)<a class="anchor" href="#05-범용-강화학습-및-사후-학습-synop-frameworkrl" aria-label="Link to section">#</a></h1>
+<p>Layer 6(<code>synop-framework::rl</code>)은 <strong>LLM 사후 학습 / RLVR, 온폴리시 및 분포 매칭 증류(distillation), 디퓨전/플로 RL, 비디오 네이티브 RL, 오디오 코덱-LM RL, 고전 제어/로보틱스 RL, 그리고 모델 기반 월드 모델 RL</strong>을 <strong>20개의 라이브 콜백 브리지 트레이너</strong>로 통합하며, 모든 <strong>6개 언어</strong>(Rust, Python, TypeScript, C99/C++20, C#/Unity IL2CPP, Java 23 Panama FFM)에서 100% 동일한 기능 정합성을 제공합니다.</p>
+<hr />
+<h2 id="1-전체-20개-트레이너-카탈로그">1. 전체 20개 트레이너 카탈로그<a class="anchor" href="#1-전체-20개-트레이너-카탈로그" aria-label="Link to section">#</a></h2>
+<h3 id="a-llm-멀티모달-사후-학습-및-rlvr-rltrainersllm-5개-트레이너">A. LLM / 멀티모달 사후 학습 및 RLVR (<code>rl::trainers::llm</code> — 5개 트레이너)<a class="anchor" href="#a-llm-멀티모달-사후-학습-및-rlvr-rltrainersllm-5개-트레이너" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘 / 변형</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>GrpoTrainer</code></td><td><code>GRPO</code>, <code>Dr.GRPO</code>, <code>DAPO</code>, <code>RLOO</code></td><td>그룹 상대 검증 가능 보상 RL(<code>GrpoAdvantageKind</code>), clip-higher, KL 페널티, 토큰 단위 마스킹</td></tr><tr><td><code>PpoTrainer</code></td><td><code>PPO</code> (GAE + Value Head)</td><td>클리핑된 정책 대리 목적함수, 가치 클리핑, KL 컨트롤러, 크리틱 업데이트</td></tr><tr><td><code>DpoTrainer</code></td><td><code>DPO</code>, <code>IPO</code>, <code>SimPO</code>, <code>KTO</code>, <code>ORPO</code></td><td><code>PreferenceAlgorithm</code>을 통한 통합 선호도 최적화</td></tr><tr><td><code>SftTrainer</code></td><td>지도 미세조정 (Supervised Fine-Tuning)</td><td>프롬프트 마스킹 교차 엔트로피, 패킹, 그래디언트 누적</td></tr><tr><td><code>RewardTrainer</code></td><td>Bradley-Terry 보상 모델링</td><td>쌍별 마진 랭킹 손실 및 보정(calibration) 진단</td></tr></tbody></table></div>
+<h3 id="b-온폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">B. 온폴리시 및 분포 매칭 증류 (<code>rl::trainers::distill</code> — 3개 트레이너)<a class="anchor" href="#b-온폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>적용 도메인</th></tr></thead><tbody><tr><td><code>OpdTrainer</code></td><td>On-Policy Distillation (<code>OPD</code> / <code>GKD</code>)</td><td>학생 롤아웃 + 교사 토큰 단위 reverse/forward/JS KL</td></tr><tr><td><code>DmdTrainer</code></td><td>Distribution Matching Distillation (<code>DMD</code> / <code>DMD2</code>)</td><td>가짜 스코어 크리틱(fake-score critic)을 활용한 소수 스텝 / 1스텝 디퓨전 및 플로 생성기 증류</td></tr><tr><td><code>ScmTrainer</code></td><td>Continuous-Time Consistency (<code>sCM</code>)</td><td>TrigFlow / 연속 시간 일관성(consistency) 증류</td></tr></tbody></table></div>
+<h3 id="c-이미지-및-비디오-디퓨전-플로-rl-rltrainersdiffusion-3개-트레이너">C. 이미지 및 비디오 디퓨전 / 플로 RL (<code>rl::trainers::diffusion</code> — 3개 트레이너)<a class="anchor" href="#c-이미지-및-비디오-디퓨전-플로-rl-rltrainersdiffusion-3개-트레이너" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>FlowGrpoTrainer</code></td><td>Flow-GRPO / DDPO</td><td>Rectified Flow 및 디퓨전 궤적 상의 그룹 상대 SDE/ODE 궤적 RL</td></tr><tr><td><code>DiffusionDpoTrainer</code></td><td>Diffusion-DPO</td><td>쌍으로 생성된 샘플에 대한 직접 선호도 최적화</td></tr><tr><td><code>ReflTrainer</code></td><td>ReFL / DRaFT</td><td>미분 가능한 보상 모델(<code>DifferentiableReward</code>)을 통한 직접 역전파</td></tr></tbody></table></div>
+<h3 id="d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">D. 비디오 네이티브 RL 및 자기회귀 비디오 증류 (<code>rl::trainers::video</code> — 2개 트레이너)<a class="anchor" href="#d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>VideoGrpoTrainer</code></td><td>Video-GRPO</td><td>시공간 그룹 롤아웃 채점(시간적 일관성 + 모션 + 미적 보상)</td></tr><tr><td><code>SelfForcingVideoTrainer</code></td><td>CausVid / Self-Forcing</td><td>학생 모델 자체의 캐시된 프레임 위에서 수행하는 자기회귀 인과 비디오 생성 학습</td></tr></tbody></table></div>
+<h3 id="e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">E. 오디오 언어 모델 / 음성 코덱-LM RL (<code>rl::trainers::audio_lm</code> — 3개 트레이너)<a class="anchor" href="#e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>AudioLmGrpoTrainer</code></td><td>Multi-Codebook RVQ GRPO</td><td>음향/의미 코드북 가중 검증 가능 보상(ASR WER, 화자 유사도, MOS)</td></tr><tr><td><code>AudioLmDpoTrainer</code></td><td>Multi-Codebook RVQ DPO</td><td>계층적 오디오 코덱 스트림 전반에 걸친 선호도 최적화</td></tr><tr><td><code>AudioLmOpdTrainer</code></td><td>Audio-LM On-Policy Distillation</td><td>프레임/코드북 정렬 교사-학생 KL(<code>AudioLmOpdMode</code>)</td></tr></tbody></table></div>
+<h3 id="f-고전-제어-로보틱스-및-월드-모델-rl-rltrainerscontrol-world-4개-트레이너">F. 고전 제어, 로보틱스 및 월드 모델 RL (<code>rl::trainers::{control, world}</code> — 4개 트레이너)<a class="anchor" href="#f-고전-제어-로보틱스-및-월드-모델-rl-rltrainerscontrol-world-4개-트레이너" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>트레이너</th><th>알고리즘</th><th>핵심 기능</th></tr></thead><tbody><tr><td><code>EnvPpoTrainer</code></td><td>벡터화 환경 PPO</td><td><code>SyncVecEnv</code> 및 GAE 기반 온폴리시 연속/이산 제어</td></tr><tr><td><code>SacTrainer</code></td><td>Soft Actor-Critic (<code>SAC</code>)</td><td>자동 alpha 튜닝 및 리플레이 버퍼를 갖춘 오프폴리시 최대 엔트로피 액터-크리틱</td></tr><tr><td><code>DqnTrainer</code></td><td>Double-DQN (<code>DDQN</code>)</td><td>타깃 네트워크 및 우선순위/균등 리플레이를 갖춘 이산 행동 오프폴리시 Q-러닝</td></tr><tr><td><code>DreamerTrainer</code></td><td>DreamerV3 / Dyna</td><td>학습된 잠재 RSSM 월드 모델 + 상상(imagination) 롤아웃 + symlog two-hot 가치 학습</td></tr></tbody></table></div>
+<hr />
+<h2 id="2-라이브-다중-언어-콜백-브리지-아키텍처">2. 라이브 다중 언어 콜백 브리지 아키텍처<a class="anchor" href="#2-라이브-다중-언어-콜백-브리지-아키텍처" aria-label="Link to section">#</a></h2>
+<p>단순히 설정 구조체만 노출하는 모의(toy) 바인딩과 달리, <strong>20개 트레이너 모두 호스트 언어의 콜백(보상, 정책 로그 확률, 환경, 크리틱)을 Rust로 직접 브리지하여 모든 언어에서 실제 학습 스텝을 실행</strong>합니다:</p>
+<div class="table-wrap"><table><thead><tr><th>호스트 언어</th><th>콜백 메커니즘</th><th>무크래시(Zero-Crash) 보장</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td>네이티브 트레이트 객체 (<code>Fn</code> / <code>Send + Sync</code>)</td><td>오버헤드 없는 직접 호출</td></tr><tr><td><strong>Python</strong></td><td><code>PyO3</code> <code>Py&lt;PyAny&gt;</code> 트램펄린 (<code>src/python/rl_trainers.rs</code>)</td><td>GIL 관리 하의 Python 예외 전파</td></tr><tr><td><strong>TypeScript</strong></td><td>Node-API v9 <code>JsFunction</code> 콜백 (<code>crates/synop-node</code>)</td><td>구조화된 JS <code>Error</code> 전파</td></tr><tr><td><strong>C99 / C++20 / UE5</strong></td><td>타입 지정 C 함수 포인터 + <code>void* user_data</code> (<code>synop_c_rl_trainers.h</code>)</td><td><code>PanicFirewall</code> + <code>synop::Expected&lt;T&gt;</code> (<code>-fno-exceptions</code>)</td></tr><tr><td><strong>C# / Unity IL2CPP</strong></td><td><code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> + <code>[MonoPInvokeCallback]</code></td><td>IL2CPP AOT 정적 델리게이트 + <code>GCHandle</code> 피닝</td></tr><tr><td><strong>Java 23 / Android JNI</strong></td><td><code>Linker.upcallStub</code> (Panama FFM) 및 <code>JavaVM</code> <code>GlobalRef</code> (<code>SyncVecEnv</code> JNI)</td><td>스코프 제한 <code>Arena</code> 수명 관리 및 JNI 예외 검사</td></tr></tbody></table></div>
+<hr />
+<h2 id="3-최소-python-예제-grpotrainer-diagnosticscallback">3. 최소 Python 예제 (<code>GrpoTrainer</code> + <code>DiagnosticsCallback</code>)<a class="anchor" href="#3-최소-python-예제-grpotrainer-diagnosticscallback" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-python">import synop.rl as srl
+from synop.inspect import DiagnosticsSuite
+
+# Build GRPO config (supports GRPO, Dr.GRPO, DAPO, RLOO)
+cfg = srl.GrpoConfig(
+    group_size=4,
+    clip_eps=0.2,
+    kl_beta=0.01,
+)
+
+# Run verifiable reward scoring + policy gradient step via live callback bridge
+# Attach DiagnosticsSuite / DiagnosticsCallback to monitor norms &amp; gradient spikes each step.
+suite = DiagnosticsSuite()
+print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
+<p>C++, C#/Unity, TypeScript, Java 23에서의 콜백 등록 방법은 <a href="08-polyglot-interop-and-engines.html">08 — 다중 언어 네이티브 상호운용 및 게임/모바일 엔진</a>을 참고하시기 바랍니다.</p><nav class="pager"><a href="04-models-and-serving.html">&larr; 04. 모델 및 고처리량 서빙</a><a href="06-deep-diagnostics-suite.html">06. 심층 진단 스위트 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-전체-20개-트레이너-카탈로그">1. 전체 20개 트레이너 카탈로그</a><a class="lvl-3" href="#a-llm-멀티모달-사후-학습-및-rlvr-rltrainersllm-5개-트레이너">A. LLM / 멀티모달 사후 학습 및 RLVR (rl::trainers::llm — 5개 트레이너)</a><a class="lvl-3" href="#b-온폴리시-및-분포-매칭-증류-rltrainersdistill-3개-트레이너">B. 온폴리시 및 분포 매칭 증류 (rl::trainers::distill — 3개 트레이너)</a><a class="lvl-3" href="#c-이미지-및-비디오-디퓨전-플로-rl-rltrainersdiffusion-3개-트레이너">C. 이미지 및 비디오 디퓨전 / 플로 RL (rl::trainers::diffusion — 3개 트레이너)</a><a class="lvl-3" href="#d-비디오-네이티브-rl-및-자기회귀-비디오-증류-rltrainersvideo-2개-트레이너">D. 비디오 네이티브 RL 및 자기회귀 비디오 증류 (rl::trainers::video — 2개 트레이너)</a><a class="lvl-3" href="#e-오디오-언어-모델-음성-코덱-lm-rl-rltrainersaudio-lm-3개-트레이너">E. 오디오 언어 모델 / 음성 코덱-LM RL (rl::trainers::audio_lm — 3개 트레이너)</a><a class="lvl-3" href="#f-고전-제어-로보틱스-및-월드-모델-rl-rltrainerscontrol-world-4개-트레이너">F. 고전 제어, 로보틱스 및 월드 모델 RL (rl::trainers::{control, world} — 4개 트레이너)</a><a class="lvl-2" href="#2-라이브-다중-언어-콜백-브리지-아키텍처">2. 라이브 다중 언어 콜백 브리지 아키텍처</a><a class="lvl-2" href="#3-최소-python-예제-grpotrainer-diagnosticscallback">3. 최소 Python 예제 (GrpoTrainer + DiagnosticsCallback)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

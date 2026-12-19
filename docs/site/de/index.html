@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Startseite — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body data-base="" data-root="../" data-page="index.html" data-copied="Kopiert!" data-search-empty="Suchbegriff eingeben für Leitfäden, APIs, FFI-Symbole, RL-Trainer oder Transpiler-Regeln..." data-search-no-hits="Keine Treffer gefunden.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="index.html"><img class="brand-logo" src="../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="index.html" class="active">Startseite</a>
+      <a href="guides/01-getting-started.html">Handbuch</a>
+      <a href="api-explorer.html">API-Explorer</a>
+      <a href="architecture.html">Architektur</a>
+      <a href="ai-docs.html">KI / llms.txt</a>
+      <a href="../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de" selected>DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">Suche <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Design</button>
+    </div>
+  </header>
+
+  <div class="layout wide">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Übersicht</div>
+        <a href="index.html" class="active">Startseite</a>
+        <a href="api-explorer.html">API-Explorer</a>
+        <a href="ai-docs.html">KI / llms.txt</a>
+        <a href="architecture.html">Architektur</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Entwicklerhandbuch</div>
+        <a href="guides/01-getting-started.html">01. Erste Schritte &amp; Build-Matrix</a>
+<a href="guides/02-safety-and-numeric-integrity.html">02. Sicherheit &amp; numerische Integrität</a>
+<a href="guides/03-core-stack-compute-nn-domains.html">03. Kern-Stack: HAL, Compute &amp; Domänen</a>
+<a href="guides/04-models-and-serving.html">04. Modelle &amp; Hochdurchsatz-Serving</a>
+<a href="guides/05-universal-rl-and-post-training.html">05. Universelles RL &amp; Post-Training</a>
+<a href="guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="guides/08-polyglot-interop-and-engines.html">08. Polyglotte Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Referenz</div>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="../llms-full.txt">llms-full.txt</a>
+        <a href="../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="SynOP-Handbook.html">Einzeldatei-Handbuch (PDF-bereit)</a>
+        <a href="../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      
+<section class="hero">
+  <div class="hero-kicker">PURE RUST &middot; 0-UNSAFE CORE &middot; 6 HOST LANGUAGES &middot; 6 DOCS LOCALES</div>
+  <div class="hero-head">
+    <img class="hero-logo" src="../assets/SynOP_logo.png" alt="SynOP Logo" />
+    <h1>SynOP Entwickler- &amp; KI-Dokumentation</h1>
+  </div>
+  <p>Rein in Rust entwickeltes Multi-Hardware-(CPU / GPU / TPU / NPU)-Framework für Deep Learning, Serving, universelles RL, Tiefendiagnostik und frameworkübergreifende Central-Hub-Transpilation — konstruiert für Compile-Time-NULL-/NaN-/Inf-Eliminierung und 100 % Parität über 6 Sprachen.</p>
+  <div class="hero-actions">
+    <a class="btn primary" href="guides/01-getting-started.html">Erste Schritte</a>
+    <a class="btn" href="api-explorer.html">Interaktiver API-Explorer</a>
+    <a class="btn" href="ai-docs.html">KI- / llms.txt-Hub</a>
+    <a class="btn" href="SynOP-Handbook.html">Einzeldatei-Handbuch (PDF-bereit)</a>
+  </div>
+</section>
+
+<div class="stats-grid">
+  <div class="stat-card"><div class="stat-val">22</div><div class="stat-lbl">Workspace-Crates (12 ohne unsafe)</div></div>
+  <div class="stat-card"><div class="stat-val">1,759</div><div class="stat-lbl">Reine C99-FFI-Symbole</div></div>
+  <div class="stat-card"><div class="stat-val">179</div><div class="stat-lbl">Fixed-Layout-PODs</div></div>
+  <div class="stat-card"><div class="stat-val">20</div><div class="stat-lbl">Live-RL-Trainer (6 Sprachen)</div></div>
+  <div class="stat-card"><div class="stat-val">7</div><div class="stat-lbl">Transpiler-Zieldialekte</div></div>
+  <div class="stat-card"><div class="stat-val">63</div><div class="stat-lbl">SSOT Core Ops</div></div>
+</div>
+
+<h2>Schnellstart in 6 Sprachen</h2>
+<div class="tabs-container">
+  <div class="tabs-bar">
+    <button class="tab-btn active" data-tab="py" type="button">Python (Central Hub)</button>
+    <button class="tab-btn" data-tab="rs" type="button">Rust</button>
+    <button class="tab-btn" data-tab="ts" type="button">TypeScript (N-API v9)</button>
+    <button class="tab-btn" data-tab="cpp" type="button">C++20 (-fno-exceptions)</button>
+    <button class="tab-btn" data-tab="cs" type="button">C# / Unity IL2CPP</button>
+    <button class="tab-btn" data-tab="java" type="button">Java 23 Panama FFM</button>
+  </div>
+  <div class="tab-panel active" data-panel="py">
+    <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>from synop import translate as st
+
+# Static models -> Canonical IR + HubOracle; Dynamic if/for/KV-cache -> Surgical AST Rewriter
+receipt = st.transpile_code(source_code, target="jax_flax_nnx", mode="auto")
+print(receipt.code)
+print(receipt.weight_remap_script)</code></pre></div>
+  </div>
+  <div class="tab-panel" data-panel="rs">
+    <div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>use synop_translate::{FrameworkDialect, SynopTranslationHub, ingest_hf_config_json};
+
+let model = ingest_hf_config_json(llama_cfg_json, Some("TinyLlama"))?;
+let (_verified, report, all_seven) = SynopTranslationHub::weave_all(model)?;
+assert!(report.passed);
+let flax_code = &amp;all_seven[&amp;FrameworkDialect::JaxFlaxLinen].0.code;</code></pre></div>
+  </div>
+  <div class="tab-panel" data-panel="ts">
+    <div class="code-block"><div class="code-bar"><span class="code-lang">typescript</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>import { SynopTranslateHub } from "@synop-rs/synop";
+
+const ir = SynopTranslateHub.ingestHfConfig(llamaConfigJson, "TinyLlama");
+const woven = SynopTranslateHub.weaveAll(ir);
+console.log(Object.keys(woven.targets)); // all 7 target dialects</code></pre></div>
+  </div>
+  <div class="tab-panel" data-panel="cpp">
+    <div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>#include "synop/synop.hpp"
+
+auto woven = synop::translate::weave_all(canonical_ir_json);
+auto probs = fin.value().apply_additive_mask(mask.value()).value().softmax_mask_safe();</code></pre></div>
+  </div>
+  <div class="tab-panel" data-panel="cs">
+    <div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>using SynOP.Translate;
+
+string ir = SynopTranslationHub.IngestHfConfig(llamaConfigJson, "TinyLlama");
+string wovenJson = SynopTranslationHub.WeaveAll(ir);</code></pre></div>
+  </div>
+  <div class="tab-panel" data-panel="java">
+    <div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" data-copy type="button">Kopieren</button></div><pre><code>import rs.synop.translate.SynopTranslate;
+
+String ir = SynopTranslate.ingestHfConfig(llamaConfigJson, "TinyLlama").unwrap();
+String wovenJson = SynopTranslate.weaveAll(ir).unwrap();</code></pre></div>
+  </div>
+</div>
+
+<h2>Entwicklerhandbuch (8 Leitfäden)</h2>
+<div class="card-grid"><a class="card" href="guides/01-getting-started.html"><h3>01. Erste Schritte &amp; Build-Matrix</h3><p>Toolchains, Schnellstarts sowie Build- und Testbefehle für 6 Sprachen</p></a>
+<a class="card" href="guides/02-safety-and-numeric-integrity.html"><h3>02. Sicherheit &amp; numerische Integrität</h3><p>Compile-Time-NULL-/NaN-/Inf-Eliminierung, TypedTensor&lt;S&gt;, VerifiedGrads</p></a>
+<a class="card" href="guides/03-core-stack-compute-nn-domains.html"><h3>03. Kern-Stack: HAL, Compute &amp; Domänen</h3><p>13-Zeilen-OS-PAL, FlashAttn 1–4, Quantisierung, FSDP2, Autograd, NN, SNN, GNN, Vision, Audio, 3D</p></a>
+<a class="card" href="guides/04-models-and-serving.html"><h3>04. Modelle &amp; Hochdurchsatz-Serving</h3><p>31+ Modellfamilien, Tokenizer, Paged KV, Prefix Radix Cache, Multi-LoRA, Speculative Decoding</p></a>
+<a class="card" href="guides/05-universal-rl-and-post-training.html"><h3>05. Universelles RL &amp; Post-Training</h3><p>20 Live-RL-/Destillations-Trainer mit Callback-Brücke für LLM, Diffusion, Video, Audio-LM &amp; Control</p></a>
+<a class="card" href="guides/06-deep-diagnostics-suite.html"><h3>06. Deep Diagnostics Suite</h3><p>JacobianLens SVD/Hutchinson, 4-Modi-GradientChecker, NormChecker, SVG-HTML DiagnosticsSuite</p></a>
+<a class="card" href="guides/07-synop-central-hub-transpiler.html"><h3>07. SynOP Central Hub Transpiler</h3><p>Hub-and-Spoke-N-&gt;SynOP-&gt;N-Transpiler, 11 HF-Familien, WeightTranslator &amp; hybrider AST SourceRewriter</p></a>
+<a class="card" href="guides/08-polyglot-interop-and-engines.html"><h3>08. Polyglotte Interop &amp; Engines</h3><p>C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR &amp; iOS</p></a></div>
+
+<h2>KI-lesbare &amp; maschinenverarbeitbare Dokumente</h2>
+<div class="card-grid">
+  <a class="card" href="../llms.txt"><h3>llms.txt</h3><p>llmstxt.org standard entry index for AI coding assistants (Claude Code, Cursor, Gemini, Copilot).</p></a>
+  <a class="card" href="../llms-full.txt"><h3>llms-full.txt</h3><p>Full single-file LLM context bundle combining all 8 guides, 22 crates, 20 RL trainers, and Hub rules.</p></a>
+  <a class="card" href="../synop-api-catalog.json"><h3>synop-api-catalog.json</h3><p>Zero-drift JSON catalog: 1,759 FFI symbols, 179 PODs, 63 core ops, 58 rewrite rules.</p></a>
+  <a class="card" href="../synop-rag-chunks.jsonl"><h3>synop-rag-chunks.jsonl</h3><p>Pre-chunked section JSONL dataset ready for vector databases and local RAG retrieval.</p></a>
+</div>
+
+    </main>
+    
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

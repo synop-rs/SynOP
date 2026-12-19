@@ -1,0 +1,86 @@
+{
+  "lang": "fr",
+  "native_name": "Français",
+  "site_tagline": "Docs v1.5",
+  "nav_home": "Accueil",
+  "nav_guides": "Guides",
+  "nav_api": "Explorateur API",
+  "nav_arch": "Architecture",
+  "nav_ai": "IA / llms.txt",
+  "nav_rustdoc": "Rustdoc",
+  "sidebar_overview": "Vue d'ensemble",
+  "sidebar_manual": "Manuel développeur",
+  "sidebar_downloads": "Téléchargements et référence",
+  "toc_title": "Sur cette page",
+  "search_btn": "Rechercher",
+  "search_placeholder": "Rechercher dans les guides SynOP, API, symboles FFI, entraîneurs RL...",
+  "search_empty": "Saisissez des mots-clés pour rechercher des guides, API, symboles FFI, entraîneurs RL ou règles de transpilation...",
+  "search_no_hits": "Aucun résultat trouvé.",
+  "theme_btn": "Thème",
+  "copy_btn": "Copier",
+  "copied_btn": "Copié !",
+  "hero_title": "Documentation développeur et IA de SynOP",
+  "hero_desc": "Deep learning natif en Rust pur et multi-matériel (CPU / GPU / TPU / NPU), service d'inférence, RL universel, diagnostics avancés et transpilation inter-frameworks via hub central — conçu pour l'élimination de NULL / NaN / Inf à la compilation et une parité de 100 % sur 6 langages.",
+  "cta_start": "Démarrer",
+  "cta_api": "Explorateur API interactif",
+  "cta_ai": "Hub IA / llms.txt",
+  "cta_handbook": "Manuel autonome (prêt PDF)",
+  "stat_crates": "Crates du workspace (12 sans unsafe)",
+  "stat_ffi": "Symboles FFI C99 purs",
+  "stat_pods": "POD à disposition fixe",
+  "stat_rl": "Entraîneurs RL actifs (6 langages)",
+  "stat_dialects": "Dialectes cibles du transpileur",
+  "stat_ops": "Core Ops SSOT",
+  "sec_quickstart": "Démarrage rapide dans 6 langages",
+  "sec_manual": "Manuel développeur (8 guides)",
+  "sec_ai": "Documents lisibles par l'IA et exploitables par machine",
+  "api_title": "Explorateur interactif API, FFI et Hub",
+  "api_desc": "Index en direct et sans dérive extrait directement du workspace Rust de SynOP, du SSOT synop-opschema, des en-têtes FFI C99, du registre des entraîneurs RL et du RewriteRegistry de synop-translate.",
+  "api_filter_placeholder": "Filtrer par symbole, crate, en-tête, module ou nom d'opérateur...",
+  "ai_title": "Hub de documentation pour agents IA et LLM",
+  "ai_desc": "SynOP publie des artefacts de documentation lisibles par machine de premier ordre aux côtés du portail développeur humain afin que les agents de code, assistants IDE et pipelines RAG consomment toujours des contrats API exacts et sans dérive.",
+  "arch_title": "Architecture UML formelle et diagrammes",
+  "arch_desc": "SynOP maintient 13 spécifications formelles d'architecture et 371 diagrammes PlantUML rendus couvrant les vues d'ensemble, de déploiement (13 vues), de composants (22 vues), d'objets (64 instantanés), de séquences (62 protocoles) et de classes (206 vues).",
+  "guides": [
+    {
+      "slug": "01-getting-started",
+      "title": "01. Démarrage rapide et matrice de compilation",
+      "desc": "Chaînes d'outils, démarrages rapides, commandes de compilation et de test dans 6 langages"
+    },
+    {
+      "slug": "02-safety-and-numeric-integrity",
+      "title": "02. Sûreté et intégrité numérique",
+      "desc": "Élimination de NULL/NaN/Inf à la compilation, TypedTensor<S>, VerifiedGrads"
+    },
+    {
+      "slug": "03-core-stack-compute-nn-domains",
+      "title": "03. Pile cœur : HAL, Compute et Domaines",
+      "desc": "PAL OS 13 lignes, FlashAttn 1-4, Quant, FSDP2, Autograd, NN, SNN, GNN, Vision, Audio, 3D"
+    },
+    {
+      "slug": "04-models-and-serving",
+      "title": "04. Modèles et service à haut débit",
+      "desc": "31+ familles de modèles, tokéniseurs, Paged KV, Prefix Radix Cache, Multi-LoRA, décodage spéculatif"
+    },
+    {
+      "slug": "05-universal-rl-and-post-training",
+      "title": "05. RL universel et post-entraînement",
+      "desc": "20 entraîneurs RL/distillation actifs par callbacks pour LLM, Diffusion, Vidéo, Audio-LM et Contrôle"
+    },
+    {
+      "slug": "06-deep-diagnostics-suite",
+      "title": "06. Suite de diagnostics avancés",
+      "desc": "JacobianLens SVD/Hutchinson, GradientChecker 4 modes, NormChecker, DiagnosticsSuite SVG-HTML"
+    },
+    {
+      "slug": "07-synop-central-hub-transpiler",
+      "title": "07. Transpileur central Hub SynOP",
+      "desc": "Transpileur en étoile N->SynOP->N, 11 familles HF, WeightTranslator et Surgical AST SourceRewriter"
+    },
+    {
+      "slug": "08-polyglot-interop-and-engines",
+      "title": "08. Interopérabilité polyglotte et moteurs",
+      "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR et iOS"
+    }
+  ]
+}

@@ -7,7 +7,15 @@
 - Core Operator Schema (`synop-opschema`): 63 core ops with 6-language SSOT codegen
 - Pure C99 FFI ABI (`libsynop_ffi`): 1759 symbols, 179 fixed-layout `#[repr(C)]` PODs
 - Live Universal RL & Distillation Trainers: 20 across 7 modality families (6-language callback parity)
-- SynOP Central Hub Transpiler (`synop-translate`): 7 target dialects, 20 HuggingFace families, 58 canonical source-rewrite ops
+- SynOP Central Hub Transpiler (`synop-translate`): 7 target dialects, 20 HuggingFace model types, 58 canonical source-rewrite ops
+
+## Multilingual Documentation Portals (6 Languages)
+- [English (Default)](https://synop-rs.github.io/SynOP/)
+- [한국어 (Korean)](https://synop-rs.github.io/SynOP/ko/)
+- [Français (French)](https://synop-rs.github.io/SynOP/fr/)
+- [Deutsch (German)](https://synop-rs.github.io/SynOP/de/)
+- [Español (Spanish)](https://synop-rs.github.io/SynOP/es/)
+- [中文 (Chinese)](https://synop-rs.github.io/SynOP/zh/)
 
 ## Developer Guides
 - [01. Getting Started & Build Matrix](https://synop-rs.github.io/SynOP/guides/01-getting-started.html): Toolchains, quickstarts, build & test commands across 6 languages

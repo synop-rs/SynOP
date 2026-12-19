@@ -18,13 +18,29 @@
     menuBtn.addEventListener("click", () => sidebar.classList.toggle("open"));
   }
 
+  // Seamless cross-page language switcher (preserves current guide/page path!)
+  const langSel = document.getElementById("lang-switcher");
+  if (langSel) {
+    langSel.addEventListener("change", () => {
+      const targetLang = langSel.value;
+      const rootPrefix = document.body.getAttribute("data-root") || "";
+      const pagePath = document.body.getAttribute("data-page") || "index.html";
+      localStorage.setItem("synop-docs-lang", targetLang);
+      const dest = targetLang === "en"
+        ? rootPrefix + pagePath
+        : rootPrefix + targetLang + "/" + pagePath;
+      window.location.href = dest;
+    });
+  }
+
   // Copy buttons
+  const copiedText = document.body.getAttribute("data-copied") || "Copied";
   document.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const code = btn.closest(".code-block")?.querySelector("code")?.textContent || "";
       navigator.clipboard?.writeText(code).then(() => {
         const old = btn.textContent;
-        btn.textContent = "Copied!";
+        btn.textContent = copiedText;
         setTimeout(() => (btn.textContent = old), 1200);
       });
     });
@@ -43,17 +59,19 @@
     });
   });
 
-  // Instant Ctrl/Cmd+K Search
+  // Instant Ctrl/Cmd+K Search (per-locale search-index.json)
   const modal = document.getElementById("search-modal");
   const input = document.getElementById("search-input");
   const resultsEl = document.getElementById("search-results");
-  const basePrefix = document.body.getAttribute("data-base") || "";
+  const localeBase = document.body.getAttribute("data-base") || "";
+  const emptyMsg = document.body.getAttribute("data-search-empty") || "Type to search...";
+  const noHitsMsg = document.body.getAttribute("data-search-no-hits") || "No matches found.";
   let searchIndex = null;
 
   async function ensureIndex() {
     if (searchIndex) return searchIndex;
     try {
-      const resp = await fetch(basePrefix + "search-index.json");
+      const resp = await fetch(localeBase + "search-index.json");
       searchIndex = await resp.json();
     } catch {
       searchIndex = [];
@@ -65,7 +83,7 @@
     if (!resultsEl || !searchIndex) return;
     const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) {
-      resultsEl.innerHTML = '<div style="padding:0.9rem;color:var(--text-muted)">Type to search guides, APIs, FFI symbols, RL trainers, or transpiler rules...</div>';
+      resultsEl.innerHTML = `<div style="padding:0.9rem;color:var(--text-muted)">${emptyMsg}</div>`;
       return;
     }
     const hits = [];
@@ -75,13 +93,13 @@
       if (hits.length >= 25) break;
     }
     if (!hits.length) {
-      resultsEl.innerHTML = '<div style="padding:0.9rem;color:var(--text-muted)">No matches found.</div>';
+      resultsEl.innerHTML = `<div style="padding:0.9rem;color:var(--text-muted)">${noHitsMsg}</div>`;
       return;
     }
     resultsEl.innerHTML = hits
       .map(
         (h) =>
-          `<a class="search-item" href="${basePrefix}${h.url}"><strong>${h.title}</strong> — ${h.section}<small>${h.excerpt.slice(0, 140)}...</small></a>`
+          `<a class="search-item" href="${localeBase}${h.url}"><strong>${h.title}</strong> — ${h.section}<small>${h.excerpt.slice(0, 140)}...</small></a>`
       )
       .join("");
   }

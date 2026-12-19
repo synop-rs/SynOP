@@ -1,6 +1,6 @@
 # SynOP — Complete AI Reference (`llms-full.txt`)
 
-Generated UTC: 2026-12-19T02:25:00Z | Workspace Crates: 22 | C99 FFI Symbols: 1759 | PODs: 179 | Core Ops: 63 | Live RL Trainers: 20
+Generated UTC: 2026-12-19T13:00:42Z | Workspace Crates: 22 | C99 FFI Symbols: 1759 | PODs: 179 | Core Ops: 63 | Live RL Trainers: 20
 
 ## 22-Crate Workspace Inventory
 - `synop` (.): Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework | internal_deps=[synop-3d, synop-audio, synop-autograd, synop-compute, synop-dist, synop-dtype, synop-framework, synop-graph, synop-hal, synop-inspect, synop-io, synop-model, synop-nn, synop-opschema, synop-serve, synop-tensor, synop-translate, synop-vision]
@@ -50,7 +50,7 @@ Generated UTC: 2026-12-19T02:25:00Z | Workspace Crates: 22 | C99 FFI Symbols: 17
 
 ## SynOP Central Hub Transpiler (`synop-translate`)
 - Target Dialects (7): synop_rust, synop_python, pytorch, huggingface, jax_flax_linen, jax_flax_nnx, jax_pure
-- Supported HF Config Families (20): llama, qwen2, qwen3, mistral, gemma, gemma2, gemma3, deepseek_v2, deepseek_v3, mixtral, mamba, mamba2, gpt2, gpt_neox, vit, dinov2, siglip, whisper, dit, flux
+- Supported HF Config Types (20): llama, qwen2, qwen3, mistral, gemma, gemma2, gemma3, deepseek_v2, deepseek_v3, mixtral, mamba, mamba2, gpt2, gpt_neox, vit, dinov2, siglip, whisper, dit, flux
 - Canonical Hub Rewrite Ops (58): synop::layer::linear, synop::layer::embedding, synop::layer::rmsnorm, synop::layer::layernorm, synop::layer::groupnorm, synop::layer::conv2d, synop::layer::dropout, synop::layer::mha, synop::layer::module_list, synop::layer::sequential, synop::op::silu, synop::op::gelu, synop::op::relu, synop::op::tanh, synop::op::sigmoid, synop::op::softmax, synop::op::log_softmax, synop::op::add, synop::op::sub, synop::op::mul, synop::op::matmul, synop::op::sqrt, synop::op::rsqrt, synop::op::exp, synop::op::log, synop::op::abs, synop::op::where, synop::op::clip, synop::op::sum, synop::op::mean, synop::op::max, synop::op::argmax, synop::op::concat, synop::op::stack, synop::op::reshape, synop::op::transpose, synop::op::permute, synop::op::squeeze, synop::op::unsqueeze, synop::op::zeros, synop::op::ones, synop::op::full, synop::op::arange, synop::op::zeros_like, synop::op::ones_like, synop::op::sdpa, synop::op::einsum, synop::rng::randn, synop::rng::randn_like, synop::rng::rand, synop::inplace::add, synop::inplace::sub, synop::inplace::mul, synop::inplace::relu, synop::inplace::silu, synop::inplace::gelu, synop::inplace::tanh, synop::inplace::sigmoid
 
 ==============================================================================

@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SynOP Complete Reference Handbook (Deutsch)</title>
+  <style>
+    :root {
+  /* Dark Theme: Deep Neutral Carbon + Forged Rust Copper + Precision Teal */
+  --bg: #0b0d10;
+  --bg-elev: rgba(15, 18, 22, 0.88);
+  --bg-surface: #12151b;
+  --bg-card: #151920;
+  --bg-code: #0e1116;
+  --border: #222730;
+  --border-strong: #323a46;
+  --text: #eef1f5;
+  --text-muted: #939da9;
+  --accent: #e46c37;
+  --accent-hover: #f2824f;
+  --accent-soft: rgba(228, 108, 55, 0.13);
+  --teal: #2ea89c;
+  --teal-soft: rgba(46, 168, 156, 0.13);
+  --grid-dot: rgba(255, 255, 255, 0.055);
+  --shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
+  --radius: 11px;
+  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans KR", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+[data-theme="light"] {
+  /* Light Theme: Warm Alabaster Editorial Paper + Burnished Copper + Deep Teal */
+  --bg: #f9f8f4;
+  --bg-elev: rgba(255, 255, 255, 0.90);
+  --bg-surface: #ffffff;
+  --bg-card: #ffffff;
+  --bg-code: #f3f1eb;
+  --border: #e5e1d8;
+  --border-strong: #cfc9bc;
+  --text: #15181d;
+  --text-muted: #565f6c;
+  --accent: #c4491b;
+  --accent-hover: #a63b14;
+  --accent-soft: rgba(196, 73, 27, 0.09);
+  --teal: #0f766e;
+  --teal-soft: rgba(15, 118, 110, 0.10);
+  --grid-dot: rgba(21, 24, 29, 0.07);
+  --shadow: 0 12px 30px rgba(21, 24, 29, 0.07);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.72;
+  font-size: 15.5px;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-decoration: none; transition: color 0.14s ease; }
+a:hover { color: var(--accent-hover); text-decoration: underline; }
+code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.12em 0.4em;
+}
+pre code { border: none; background: transparent; padding: 0; font-size: 0.845rem; }
+
+/* Sticky Glass Topbar */
+.topbar {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  height: 62px; padding: 0 1.5rem;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  font-weight: 800; font-size: 1.05rem; color: var(--text); letter-spacing: -0.02em;
+}
+.brand:hover { text-decoration: none; color: var(--text); }
+.brand-logo {
+  width: 26px; height: 26px; border-radius: 6px; object-fit: contain;
+  background: var(--bg-card); border: 1px solid var(--border); padding: 2px;
+}
+.brand-badge {
+  font-family: var(--font-mono); font-size: 0.69rem; font-weight: 700;
+  padding: 0.16rem 0.48rem; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
+  border: 1px solid var(--border);
+}
+.top-nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.9rem; }
+.top-nav a { color: var(--text-muted); font-weight: 500; }
+.top-nav a:hover, .top-nav a.active { color: var(--text); text-decoration: none; }
+.top-nav a.active { box-shadow: inset 0 -2px 0 var(--accent); padding: 0.25rem 0; }
+.top-actions { display: flex; align-items: center; gap: 0.55rem; }
+
+.search-trigger, .theme-btn, .menu-btn, .lang-select {
+  background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 0.36rem 0.68rem; cursor: pointer; font-size: 0.84rem;
+  font-family: var(--font-sans); font-weight: 500;
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.search-trigger:hover, .theme-btn:hover, .lang-select:hover { border-color: var(--accent); }
+.lang-select { padding-right: 0.55rem; outline: none; }
+.kbd {
+  font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: 4px; padding: 0.04rem 0.3rem;
+}
+.menu-btn { display: none; }
+
+/* 3-Column Editorial Layout */
+.layout {
+  display: grid;
+  grid-template-columns: 278px minmax(0, 1fr) 236px;
+  max-width: 1480px;
+  margin: 0 auto;
+  min-height: calc(100vh - 62px);
+}
+.layout.wide { grid-template-columns: 278px minmax(0, 1fr); }
+
+.sidebar {
+  border-right: 1px solid var(--border);
+  padding: 1.4rem 0.95rem 2.5rem;
+  position: sticky; top: 62px; height: calc(100vh - 62px); overflow-y: auto;
+  background: var(--bg);
+}
+.nav-group { margin-bottom: 1.35rem; }
+.nav-group-title {
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--text-muted); font-weight: 700; margin: 0 0 0.48rem 0.6rem;
+}
+.sidebar a {
+  display: block; padding: 0.44rem 0.68rem; border-radius: 8px;
+  color: var(--text-muted); font-size: 0.88rem; margin-bottom: 2px;
+  border-left: 2px solid transparent;
+}
+.sidebar a:hover { background: var(--bg-card); color: var(--text); text-decoration: none; }
+.sidebar a.active {
+  background: var(--accent-soft); color: var(--accent);
+  font-weight: 650; border-left-color: var(--accent);
+}
+
+.content { padding: 2.2rem 2.9rem 4.5rem; min-width: 0; max-width: 1020px; }
+.layout.wide .content { max-width: 1120px; }
+.content h1 { font-size: 2.08rem; line-height: 1.22; margin: 0 0 1rem; letter-spacing: -0.025em; font-weight: 800; }
+.content h2 {
+  font-size: 1.35rem; margin: 2.4rem 0 0.85rem; padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border); letter-spacing: -0.015em; font-weight: 750;
+}
+.content h3 { font-size: 1.08rem; margin: 1.55rem 0 0.5rem; font-weight: 700; }
+.anchor { opacity: 0; margin-left: 0.4rem; font-weight: 400; color: var(--text-muted); }
+h1:hover .anchor, h2:hover .anchor, h3:hover .anchor { opacity: 1; }
+hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
+
+.toc {
+  padding: 1.6rem 1.05rem; position: sticky; top: 62px; height: calc(100vh - 62px);
+  overflow-y: auto; border-left: 1px solid var(--border); font-size: 0.82rem;
+}
+.toc-title {
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--text-muted); font-weight: 700; margin-bottom: 0.65rem;
+}
+.toc a { display: block; color: var(--text-muted); padding: 0.25rem 0; line-height: 1.45; }
+.toc a.lvl-3 { padding-left: 0.9rem; font-size: 0.79rem; }
+.toc a:hover { color: var(--accent); text-decoration: none; }
+
+/* Architectural Hero (Clean Engineered Dot Grid) */
+.hero {
+  position: relative;
+  background-color: var(--bg-surface);
+  background-image: radial-gradient(var(--grid-dot) 1.15px, transparent 1.15px);
+  background-size: 20px 20px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: 14px;
+  padding: 2.2rem 2.4rem;
+  margin-bottom: 1.9rem;
+  box-shadow: var(--shadow);
+}
+.hero-kicker {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600;
+  color: var(--teal); background: var(--teal-soft);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.22rem 0.7rem; margin-bottom: 0.95rem;
+}
+.hero-head { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.7rem; }
+.hero-logo {
+  width: 52px; height: 52px; border-radius: 12px; object-fit: contain;
+  background: var(--bg-card); border: 1px solid var(--border); padding: 5px;
+  flex-shrink: 0;
+}
+.hero h1 { font-size: 2.35rem; margin: 0; line-height: 1.16; }
+.hero p { color: var(--text-muted); font-size: 1.03rem; max-width: 780px; margin: 0.5rem 0 1.4rem; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  padding: 0.6rem 1.1rem; border-radius: 9px; font-weight: 650; font-size: 0.89rem;
+  border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text);
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.btn:hover { text-decoration: none; border-color: var(--accent); color: var(--text); transform: translateY(-1px); }
+.btn.primary {
+  background: var(--accent); color: #ffffff; border-color: transparent;
+}
+.btn.primary:hover { background: var(--accent-hover); color: #ffffff; }
+
+/* Metrics Strip */
+.stats-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 0.85rem; margin: 1.5rem 0 2.2rem;
+}
+.stat-card {
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-top: 2px solid var(--border-strong);
+  border-radius: var(--radius); padding: 1rem 1.1rem;
+  transition: border-top-color 0.16s ease;
+}
+.stat-card:hover { border-top-color: var(--accent); }
+.stat-val {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: 1.62rem; font-weight: 800; color: var(--text); line-height: 1.15;
+}
+.stat-val span { color: var(--accent); }
+.stat-lbl { font-size: 0.79rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500; }
+
+/* Feature Cards */
+.card-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem; margin: 1.1rem 0 2rem;
+}
+.card {
+  display: flex; flex-direction: column; justify-content: space-between;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 1.2rem 1.3rem;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.card:hover {
+  border-color: var(--accent); transform: translateY(-2px);
+  box-shadow: var(--shadow); text-decoration: none;
+}
+.card h3 { margin: 0 0 0.45rem; color: var(--text); font-size: 0.99rem; font-weight: 700; }
+.card p { margin: 0; color: var(--text-muted); font-size: 0.87rem; line-height: 1.55; }
+
+/* Code Blocks & Language Tabs */
+.code-block {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-code); margin: 1.05rem 0; overflow: hidden;
+}
+.code-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 0.4rem 0.9rem; border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-muted);
+}
+.code-lang { text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+.copy-btn {
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 6px; padding: 0.16rem 0.55rem; font-size: 0.72rem; cursor: pointer;
+  font-family: var(--font-sans); font-weight: 600;
+}
+.copy-btn:hover { color: var(--accent); border-color: var(--accent); }
+.code-block pre { margin: 0; padding: 1rem 1.15rem; overflow-x: auto; line-height: 1.56; }
+
+.tabs-bar { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.4rem; }
+.tab-btn {
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 8px; padding: 0.42rem 0.85rem;
+  cursor: pointer; font-weight: 600; font-size: 0.83rem; font-family: var(--font-sans);
+  transition: all 0.14s ease;
+}
+.tab-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.tab-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+/* Tables & Callouts */
+.table-wrap { overflow-x: auto; margin: 1.05rem 0 1.5rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+th, td { padding: 0.68rem 0.9rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { background: var(--bg-surface); font-weight: 700; color: var(--text); font-size: 0.82rem; letter-spacing: 0.02em; }
+tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--accent-soft); }
+
+.callout {
+  margin: 1.2rem 0; padding: 0.92rem 1.15rem;
+  border-left: 3px solid var(--teal); background: var(--teal-soft);
+  border-radius: 0 9px 9px 0;
+}
+.callout p { margin: 0; }
+.mermaid-wrap {
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 1.1rem; margin: 1.15rem 0; overflow-x: auto;
+}
+
+/* Prev / Next */
+.pager {
+  display: flex; justify-content: space-between; gap: 1rem;
+  margin-top: 3.2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);
+}
+.pager a {
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 0.72rem 1.05rem; font-size: 0.89rem; font-weight: 600; color: var(--text);
+}
+.pager a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+
+/* Search Modal */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 80;
+  display: none; align-items: flex-start; justify-content: center; padding-top: 10vh;
+  backdrop-filter: blur(4px);
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+  width: min(680px, 92vw); background: var(--bg-surface);
+  border: 1px solid var(--border-strong); border-radius: 13px; box-shadow: var(--shadow); overflow: hidden;
+}
+.modal input {
+  width: 100%; padding: 1rem 1.2rem; background: transparent; color: var(--text);
+  border: none; border-bottom: 1px solid var(--border); font-size: 1rem; outline: none;
+  font-family: var(--font-sans);
+}
+.search-results { max-height: 55vh; overflow-y: auto; padding: 0.55rem; }
+.search-item {
+  display: block; padding: 0.68rem 0.9rem; border-radius: 8px; color: var(--text);
+}
+.search-item:hover { background: var(--accent-soft); text-decoration: none; }
+.search-item small { display: block; color: var(--text-muted); font-size: 0.8rem; margin-top: 0.15rem; }
+
+/* Explorer Controls */
+.explorer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; margin: 1.1rem 0; }
+.explorer-bar input, .explorer-bar select {
+  background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 0.52rem 0.82rem; font-size: 0.9rem; font-family: var(--font-sans);
+}
+.explorer-bar input { flex: 1 1 260px; outline: none; }
+.explorer-bar input:focus, .explorer-bar select:focus { border-color: var(--accent); }
+.pill {
+  display: inline-block; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600;
+  padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--teal-soft); color: var(--teal);
+  border: 1px solid var(--border);
+}
+.pill-accent {
+  background: var(--accent-soft); color: var(--accent);
+}
+
+@media (max-width: 1140px) {
+  .layout { grid-template-columns: 250px minmax(0, 1fr); }
+  .toc { display: none; }
+}
+@media (max-width: 840px) {
+  .layout, .layout.wide { grid-template-columns: 1fr; }
+  .sidebar { display: none; position: fixed; left: 0; top: 62px; width: 284px; z-index: 50; box-shadow: var(--shadow); }
+  .sidebar.open { display: block; }
+  .menu-btn { display: inline-flex; }
+  .top-nav { display: none; }
+  .content { padding: 1.4rem 1.1rem 3rem; }
+  .hero { padding: 1.5rem 1.3rem; }
+  .hero h1 { font-size: 1.75rem; }
+}
+
+    body { max-width: 980px; margin: 0 auto; padding: 2rem 2.2rem 4rem; }
+    .chapter { margin-top: 3rem; padding-top: 1.5rem; border-top: 2px solid var(--border); }
+    @media print {
+      body { padding: 0; font-size: 10.5pt; }
+      .chapter { page-break-before: always; border-top: none; }
+      .copy-btn { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-kicker">SYNOP COMPLETE REFERENCE HANDBOOK &middot; DEUTSCH</div>
+    <h1>SynOP Entwickler- &amp; KI-Dokumentation</h1>
+    <p>Rein in Rust entwickeltes Multi-Hardware-(CPU / GPU / TPU / NPU)-Framework für Deep Learning, Serving, universelles RL, Tiefendiagnostik und frameworkübergreifende Central-Hub-Transpilation — konstruiert für Compile-Time-NULL-/NaN-/Inf-Eliminierung und 100 % Parität über 6 Sprachen.</p>
+    <p><strong>22 Crates</strong> &middot; <strong>1,759 C99 FFI Symbols</strong> &middot; <strong>179 PODs</strong> &middot; <strong>20 Live RL Trainers</strong> &middot; <strong>7 Dialects</strong> &middot; <strong>63 Core Ops</strong> &middot; UTC 2026-12-19T13:00:42Z</p>
+  </header>
+
+  <h2>Table of Contents</h2>
+  <ol><li><a href="#guide-01-getting-started">01. Erste Schritte &amp; Build-Matrix</a></li>
+<li><a href="#guide-02-safety-and-numeric-integrity">02. Sicherheit &amp; numerische Integrität</a></li>
+<li><a href="#guide-03-core-stack-compute-nn-domains">03. Kern-Stack: HAL, Compute &amp; Domänen</a></li>
+<li><a href="#guide-04-models-and-serving">04. Modelle &amp; Hochdurchsatz-Serving</a></li>
+<li><a href="#guide-05-universal-rl-and-post-training">05. Universelles RL &amp; Post-Training</a></li>
+<li><a href="#guide-06-deep-diagnostics-suite">06. Deep Diagnostics Suite</a></li>
+<li><a href="#guide-07-synop-central-hub-transpiler">07. SynOP Central Hub Transpiler</a></li>
+<li><a href="#guide-08-polyglot-interop-and-engines">08. Polyglotte Interop &amp; Engines</a></li><li><a href="#appendix-crates">Appendix A — 22 Workspace Crates</a></li><li><a href="#appendix-pods">Appendix B — 179 Fixed-Layout FFI PODs</a></li></ol>
+
+  <section id="guide-01-getting-started" class="chapter"><h1 id="01-erste-schritte-multi-language-build-matrix">01 — Erste Schritte &amp; Multi-Language-Build-Matrix<a class="anchor" href="#01-erste-schritte-multi-language-build-matrix" aria-label="Link to section">#</a></h1>
+<p>Dieser Leitfaden beschreibt die Systemvoraussetzungen, Build-Befehle, Verifikationssuiten und minimale lauffähige Beispiele für jede von <strong>SynOP</strong> unterstützte Sprache und Engine.</p>
+<blockquote class="callout"><p><strong>Konvention zur GPU-Isolation</strong>: Alle CPU-Unit- und Integrationstests lassen sich sicher ausführen, ohne lokale GPUs zu berühren, indem Befehlen <code>CUDA_VISIBLE_DEVICES=</code> vorangestellt wird.</p></blockquote>
+<hr />
+<h2 id="1-voraussetzungen-im-überblick">1. Voraussetzungen im Überblick<a class="anchor" href="#1-voraussetzungen-im-überblick" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Zielplattform</th><th>Minimale Toolchain</th><th>Build- / Test-Werkzeug</th><th>Paketierungsartefakt</th></tr></thead><tbody><tr><td><strong>Rust Core</strong></td><td>Rust 1.75+ (2021 Edition)</td><td><code>cargo</code></td><td><code>crates.io</code> (<code>synop</code>, 22 Workspace-Crates)</td></tr><tr><td><strong>Python</strong></td><td>Python 3.10+ (getestet 3.11)</td><td><code>uv</code> + <code>maturin</code> + <code>pytest</code></td><td>PyPI-Wheel (<code>synop-rs</code>)</td></tr><tr><td><strong>TypeScript / JS</strong></td><td>Node.js 18+ (getestet 20.20)</td><td><code>npm</code> + <code>napi-rs</code></td><td><code>@synop-rs/synop</code> (<code>.node</code>-Addon)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td>GCC 11+ / Clang 14+ / MSVC 2022, CMake 3.20+</td><td><code>cargo</code> + <code>cmake</code> + <code>ctest</code></td><td><code>libsynop_ffi.{so,dylib,dll,a}</code> + <code>cpp/include/synop/</code></td></tr><tr><td><strong>Unreal Engine 5</strong></td><td>UE 5.3+ (C++20)</td><td><code>./scripts/pack_unreal_plugin.sh</code></td><td><code>unreal/Plugins/SynOP/</code></td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td>.NET 8 SDK (<code>netstandard2.1</code> + <code>net8.0</code>), Unity 2021.3+</td><td><code>dotnet test</code> + <code>./scripts/pack_unity_upm.sh</code></td><td>NuGet <code>SynOP.NET</code> &amp; UPM <code>com.synop.runtime</code></td></tr><tr><td><strong>Java / Kotlin / Mobile</strong></td><td>JDK 23 (Panama FFM), Gradle 8.12+, Android NDK / Xcode</td><td><code>gradle -p jvm check</code> + <code>pack_android_aar.sh</code> / <code>pack_ios_xcframework.sh</code></td><td>Maven JAR, Android AAR, iOS <code>SynOPFFI.xcframework</code></td></tr></tbody></table></div>
+<hr />
+<h2 id="2-build-verifikation-nach-sprache">2. Build &amp; Verifikation nach Sprache<a class="anchor" href="#2-build-verifikation-nach-sprache" aria-label="Link to section">#</a></h2>
+<h3 id="rust-alle-22-workspace-crates">Rust (alle 22 Workspace-Crates)<a class="anchor" href="#rust-alle-22-workspace-crates" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash"># Verify core typestate and numeric safety
+CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor
+
+# Verify Deep Diagnostics Suite (JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite)
+CUDA_VISIBLE_DEVICES= cargo test -p synop-inspect
+
+# Verify SynOP Central Hub Transpiler &amp; Source Rewriter Registry
+CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-translate
+
+# Verify SSOT 6-language OpSchema codegen is up to date
+CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
+<h3 id="python-pyo3-maturin">Python (<code>PyO3</code> + <code>maturin</code>)<a class="anchor" href="#python-pyo3-maturin" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash"># Editable native extension build (uv-managed venv recommended)
+CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv
+
+# Full zero-dependency Python test suite (102 core tests)
+CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/
+
+# Optional: run live PyTorch + HuggingFace numerical equivalence tests in an env with torch &amp; transformers
+CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div>
+<p>Minimaler Python-Schnellstart:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">import synop
+import synop.nn as snn
+import synop.compute as sc
+
+x = synop.Tensor.from_list([1.0, -0.5, 0.25, 2.0, 0.1, -1.2, 0.8, 0.3], [2, 4])
+norm = snn.RmsNorm(4, eps=1e-6)
+proj = snn.Linear(4, 2, bias=True)
+
+h = sc.activation(norm(x), &quot;silu&quot;)
+out = proj(h)
+print(out.shape, out.tolist())</code></pre></div>
+<h3 id="typescript-synop-rssynop-node-api-v9">TypeScript (<code>@synop-rs/synop</code>, Node-API v9)<a class="anchor" href="#typescript-synop-rssynop-node-api-v9" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node
+cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test</code></pre></div>
+<p>Minimaler TypeScript-Schnellstart:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-ts">import { Tensor, inspect } from &quot;@synop-rs/synop&quot;;
+
+using x = Tensor.fromF32([1.0, 2.0, 3.0, 4.0], [2, 2]);
+const checker = new inspect.NormChecker();
+const stats = checker.computeTensorNorms([1.0, 2.0, 3.0, 4.0], 2, 2);
+console.log({ l2: stats.l2, spectralNorm: stats.spectralNorm });</code></pre></div>
+<h3 id="c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">C99 &amp; C++20 (<code>libsynop_ffi</code>, <code>-fno-exceptions -fno-rtti</code>)<a class="anchor" href="#c99-c20-libsynop-ffi--fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build
+CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j
+CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V</code></pre></div>
+<p>Minimaler C++20-Schnellstart (ohne Exceptions, ohne RTTI, mit Compile-Time-<code>TypedTensor</code>-Typestate):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+
+int main() {
+    const int64_t dims[2] = {2, 2};
+    const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
+
+    auto fin  = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(scores, dims);
+    auto mask = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(2);
+    if (!fin || !mask) return 1;
+
+    auto masked = fin.value().apply_additive_mask(mask.value());
+    auto probs  = masked.value().softmax_mask_safe(); // returns TypedTensor&lt;FiniteState&gt;
+    return probs.has_value() ? 0 : 1;
+}</code></pre></div>
+<h3 id="c-net-unity-netstandard21-net-80-upm">C# / .NET / Unity (<code>netstandard2.1</code> + <code>.NET 8.0</code> + UPM)<a class="anchor" href="#c-net-unity-netstandard21-net-80-upm" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
+# Stage managed DLL + native library into unity/Packages/com.synop.runtime/Plugins/
+./scripts/pack_unity_upm.sh</code></pre></div>
+<h3 id="java-23-panama-ffm-kotlin-multiplatform-android-jni-ios">Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS<a class="anchor" href="#java-23-panama-ffm-kotlin-multiplatform-android-jni-ios" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= gradle -p jvm check
+
+# Mobile packaging (requires Android NDK or macOS Xcode respectively)
+./scripts/pack_android_aar.sh
+./scripts/pack_ios_xcframework.sh</code></pre></div>
+<h3 id="unreal-engine-53-native-plugin">Unreal Engine 5.3+ Native Plugin<a class="anchor" href="#unreal-engine-53-native-plugin" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+./scripts/pack_unreal_plugin.sh
+# Copy unreal/Plugins/SynOP/ into &lt;YourUEProject&gt;/Plugins/SynOP/</code></pre></div>
+<hr />
+<h2 id="3-überblick-über-die-repository-struktur">3. Überblick über die Repository-Struktur<a class="anchor" href="#3-überblick-über-die-repository-struktur" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-text">SynOP/
+├── Cargo.toml                 # 22-crate workspace manifest
+├── src/                       # Root `synop` facade + PyO3 native extension (`src/python/`)
+├── crates/                    # 21 modular crates (Foundation, L0–L6, Translate, FFI, Node)
+├── python/synop/              # Pythonic wrapper package (incl. `synop.translate`, `synop.inspect`)
+├── ts/                        # TypeScript package (`@synop-rs/synop`, Node-API v9)
+├── cpp/                       # Pure C99 headers + C++20 RAII headers + CTest suite
+├── csharp/                    # SynOP.NET (`netstandard2.1` + `net8.0`) + xUnit tests
+├── unity/Packages/com.synop.runtime/  # Unity UPM package (Mono + IL2CPP AOT)
+├── unreal/Plugins/SynOP/      # Unreal Engine 5.3+ native plugin
+├── jvm/                       # `synop-java` (Panama FFM), `synop-jni`, `synop-android` (AAR), `synop-kmp`
+├── ios/                       # Swift / Kotlin/Native iOS `cinterop` bindings
+├── generated/                 # SSOT 6-language schema artifacts emitted by `synop-xtask`
+├── scripts/                   # UPM / UE5 / Android AAR / iOS XCFramework packaging scripts
+├── tests/python/              # Python pytest suite (102 core + live PyTorch/HF/SynOP equivalence)
+└── docs/                      # Developer guides (`docs/guides/`) + UML architecture (`docs/architecture/`)</code></pre></div>
+<hr />
+<h2 id="4-nächste-schritte">4. Nächste Schritte<a class="anchor" href="#4-nächste-schritte" aria-label="Link to section">#</a></h2>
+<ul><li>Erfahren Sie, wie SynOP NULL-, NaN- und Inf-Fehler bereits zur Kompilierzeit ausschließt: <a href="02-safety-and-numeric-integrity.html">02 — Sicherheit &amp; numerische Integrität</a></li><li>Übersetzen Sie PyTorch-, HuggingFace- und JAX-Modelle über SynOP: <a href="07-synop-central-hub-transpiler.html">07 — SynOP Central Hub Transpiler &amp; Source Rewriter</a></li><li>Analysieren Sie Jacobi-Matrizen, Finite-Differenzen-Gradienten und Norm-Stabilität: <a href="06-deep-diagnostics-suite.html">06 — Deep Diagnostics Suite</a></li></ul></section>
+<section id="guide-02-safety-and-numeric-integrity" class="chapter"><h1 id="02-sicherheits--numerische-integritätsarchitektur">02 — Sicherheits- &amp; Numerische Integritätsarchitektur<a class="anchor" href="#02-sicherheits--numerische-integritätsarchitektur" aria-label="Link to section">#</a></h1>
+<p>Deep-Learning-Frameworks kämpfen im Produktivbetrieb regelmäßig mit stillen Fehlern: Null-Gerätezeigern nach OOM oder Null-Byte-Allokationen, unbemerkter <code>NaN</code>/<code>Inf</code>-Ausbreitung durch kausale Attention-Masken oder Mixed-Precision-Backward-Pässe sowie nicht-deterministischer Mutation globaler Zufallszahlengeneratoren (RNG).</p>
+<p>SynOP behandelt <strong>die Eliminierung von NULL, NaN und Inf als erstklassige Invariante des Typsystems</strong> — nicht als nachträgliche Fehlerbehandlung.</p>
+<hr />
+<h2 id="1-das-fünf-schichten-abwehrmodell">1. Das Fünf-Schichten-Abwehrmodell<a class="anchor" href="#1-das-fünf-schichten-abwehrmodell" aria-label="Link to section">#</a></h2>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    L1[&quot;1. Crate-Grenze&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;0 produktive .unwrap()&quot;]
+    L2[&quot;2. Physischer NULL-Ausschluss&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
+    L3[&quot;3. Domänenspezifische Skalar-Newtypes&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
+    L4[&quot;4. Zero-Byte-Typestate&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
+    L5[&quot;5. Zero-Extra-Pass-Latch&lt;br/&gt;4B DeviceNumericStatus&lt;br/&gt;Affines VerifiedGrads&amp;lt;&#x27;a&amp;gt;&quot;]
+
+    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<hr />
+<h2 id="2-crate-weite-unsafe-eindämmung-null-unwrap">2. Crate-weite <code>unsafe</code>-Eindämmung &amp; null <code>.unwrap()</code><a class="anchor" href="#2-crate-weite-unsafe-eindämmung-null-unwrap" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Reine Rust-Kern-Crates</strong> (<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-dist</code>, <code>synop-graph</code>, <code>synop-tensor</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-serve</code>, <code>synop-framework</code>, <code>synop-translate</code>) erzwingen <code>#![forbid(unsafe_code)]</code> direkt im Crate-Root.</li><li><strong>Isolation von <code>unsafe</code></strong>: <code>unsafe</code>-Code existiert ausschließlich in OS-/Hardware-Grenzmodulen (<code>synop-hal::pal</code>, dynamischen Gerätetreiber-Loadern sowie FFI-ABI-Einstiegspunkten in <code>synop-ffi</code> / <code>synop-node</code>) und ist anhand expliziter Invarianten auditiert.</li><li><strong>Kein produktives <code>.unwrap()</code></strong>: Produktivcode gibt typisierte Fehler (<code>ComputeError</code>, <code>HalError</code>, <code>InspectError</code>, <code>TranslateError</code> usw.) zurück, statt Panics auszulösen.</li><li><strong>Verbot NaN-unsicherer Ordnung</strong>: <code>clippy.toml</code> untersagt <code>partial_cmp</code> zugunsten totaler Ordnung (<code>f32::total_cmp</code> / <code>f64::total_cmp</code>), sodass <code>NaN</code> niemals stillschweigend Sortierungen, <code>argmax</code> oder Top-<span class="math">k</span>-Routing verfälscht.</li></ul>
+<hr />
+<h2 id="3-physischer-null-ausschluss-synop-hal">3. Physischer NULL-Ausschluss (<code>synop-hal</code>)<a class="anchor" href="#3-physischer-null-ausschluss-synop-hal" aria-label="Link to section">#</a></h2>
+<p>Null-Byte-Tensoren und unallokierte Puffer sind eine häufige Ursache für Nullzeiger-Dereferenzierungen über GPU-Treiber und C-FFI-Grenzen hinweg.</p>
+<p>SynOP trennt den zugrunde liegenden Speicher in <code>synop-hal</code> strukturell auf:</p>
+<ul><li><code>DeviceAddr(NonZeroU64)</code>: Ein allokierter Gerätezeiger ist auf Typebene garantiert ungleich null. Der Aufruf <code>DeviceAddr::new(0)</code> liefert <code>Err(HalError::NullPointer)</code>.</li><li><code>DeviceBacking</code>:</li><li><code>DeviceBacking::Empty</code> — View oder Tensor der Größe 0; kann nicht als Geräteadresse dereferenziert werden.</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, bytes: usize, ... }</code> — physisch nicht-leere Allokation.</li><li>Über die C99-/C++20-/C#-/Java-FFI (<code>synop-ffi</code>) passiert jedes opake Handle eine Null-Prüf-Firewall sowie eine Thread-lokale <code>PanicFirewall</code> (<code>catch_unwind</code> + Fehlercode + <code>synop_last_error_message()</code>), sodass Rust-Panics niemals über ABI-Grenzen hinweg abwickeln.</li></ul>
+<hr />
+<h2 id="4-domänenspezifische-numerische-newtypes-synop-dtype">4. Domänenspezifische numerische Newtypes (<code>synop-dtype</code>)<a class="anchor" href="#4-domänenspezifische-numerische-newtypes-synop-dtype" aria-label="Link to section">#</a></h2>
+<p>Hyperparameter, Wahrscheinlichkeiten, Verlustgewichte und Lernraten werden einmalig bei der Konstruktion über Zero-Overhead-Newtypes validiert:</p>
+<div class="table-wrap"><table><thead><tr><th>Typ</th><th>Invariante</th><th>Typische Verwendung</th></tr></thead><tbody><tr><td><code>FiniteF32</code> / <code>FiniteF64</code></td><td><code>v.is_finite()</code> (weist <code>NaN</code>, <code>+Inf</code>, <code>-Inf</code> ab)</td><td>Verluste, Belohnungen, Gradienten-Clips, Temperaturen</td></tr><tr><td><code>PositiveF32</code> / <code>PositiveF64</code></td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>eps</code>, Lernraten, Varianz-Untergrenzen, RoPE-<code>theta</code></td></tr><tr><td><code>NonNegativeF32</code></td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td>Weight Decay, L1/L2-Normen, KL-Strafen</td></tr><tr><td><code>UnitIntervalF32</code></td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td>Dropout-Raten, EMA-Decay, PPO-Clip <span class="math">\epsilon</span></td></tr><tr><td><code>LogProbF32</code></td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td>Token-Log-Wahrscheinlichkeiten in RLVR (<code>GRPO</code>, <code>PPO</code>, <code>DPO</code>)</td></tr></tbody></table></div>
+<hr />
+<h2 id="5-zero-byte-phantom-typestate-typedtensors-synop-compute">5. Zero-Byte-Phantom-Typestate: <code>TypedTensor&lt;S&gt;</code> (<code>synop-compute</code>)<a class="anchor" href="#5-zero-byte-phantom-typestate-typedtensors-synop-compute" aria-label="Link to section">#</a></h2>
+<p>Kausale Attention-Masken enthalten vor <code>softmax</code> legitimerweise <span class="math">-\infty</span> (<code>-inf</code>). Würde man alle Tensoren pauschal als „endlich“ behandeln, müsste man entweder Standard-Kausalmaskierung verbieten oder die NaN/Inf-Prüfung komplett abschalten.</p>
+<p>SynOP löst dieses Problem durch einen <strong>Zero-Byte-<code>PhantomData</code>-Typestate</strong> (<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code>):</p>
+<ul><li><code>TypedTensor&lt;Unverified&gt;</code>: Neu geladener oder extern importierter Tensor; muss vor dem Eintritt in sichere Rechen-Pipelines verifiziert werden.</li><li><code>TypedTensor&lt;Finite&gt;</code>: Nachweislich frei von <code>NaN</code> und <code>±Inf</code>.</li><li><code>TypedTensor&lt;MaskSafe&gt;</code>: Nachweislich frei von <code>NaN</code> und <code>+Inf</code>; erlaubt <code>-Inf</code> ausschließlich für additive Attention-Masken.</li></ul>
+<h3 id="zustandsübergänge-zur-kompilierzeit-erzwungen">Zustandsübergänge (zur Kompilierzeit erzwungen)<a class="anchor" href="#zustandsübergänge-zur-kompilierzeit-erzwungen" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-text">DenseTensor / Unverified
+   ├── verify_finite() ──────────▶ TypedTensor&lt;Finite&gt;
+   └── causal_mask_f32() ────────▶ TypedTensor&lt;MaskSafe&gt;
+
+TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
+   └── apply_additive_mask() ────▶ TypedTensor&lt;MaskSafe&gt;
+           └── softmax_mask_safe() ──▶ TypedTensor&lt;Finite&gt;   (purifies -inf -&gt; 0.0!)</code></pre></div>
+<p>Genau dieser Typestate bleibt nicht nur in Rust (<code>synop_compute::TypedTensor&lt;S&gt;</code>) erhalten, sondern auch in <strong>C++20</strong> (<code>synop::TypedTensor&lt;synop::FiniteState&gt;</code> / <code>MaskSafeState</code> / <code>UnverifiedState</code>, ohne Laufzeit-Overhead) und <strong>C#</strong> (<code>TypedTensor&lt;FiniteState&gt;</code>).</p>
+<hr />
+<h2 id="6-zero-extra-pass-numeric-latch-affines-verifiedgradsa">6. Zero-Extra-Pass-Numeric-Latch &amp; affines <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#6-zero-extra-pass-numeric-latch-affines-verifiedgradsa" aria-label="Link to section">#</a></h2>
+<p>Jeden Gradiententensor in einem separaten Kernel zu prüfen, verschwendet bei großen Modellen wertvolle Speicherbandbreite. SynOP setzt daher auf ein zweistufiges Zero-Extra-Pass-Design:</p>
+<ol><li><strong>4-Byte Lock-Free <code>DeviceNumericStatus</code>-Latch</strong>: Compute-Kernel und Backward-Pässe setzen atomar Bitflags (<code>HAS_NAN</code>, <code>HAS_INF</code>, <code>HAS_SUBNORMAL</code>), während die Ausgaben im selben Speicherdurchlauf geschrieben werden.</li><li><strong>Affines <code>VerifiedGrads&lt;&#x27;a&gt;</code>-Token</strong>:</li><li><code>verify_grads(...)</code> prüft den Latch bzw. die Gradientenpuffer und erzeugt genau dann ein einmalig verwendbares <code>VerifiedGrads&lt;&#x27;a&gt;</code>-Capability-Token, wenn sämtliche Gradienten endlich sind.</li><li><code>Optimizer::step_verified(&amp;mut self, verified: VerifiedGrads&lt;&#x27;_&gt;)</code> <strong>konsumiert</strong> das Token by-value und garantiert zur Kompilierzeit, dass ein Optimiererschritt keine korrupten <code>NaN</code>/<code>Inf</code>-Gradienten auf Modellparameter anwenden kann.</li></ol>
+<hr />
+<h2 id="7-deterministischer-keyed-prng-philoxrng">7. Deterministischer Keyed-PRNG (<code>PhiloxRng</code>)<a class="anchor" href="#7-deterministischer-keyed-prng-philoxrng" aria-label="Link to section">#</a></h2>
+<p>Globaler, veränderlicher RNG-Zustand zerstört die Reproduzierbarkeit über Multi-GPU-, Multi-Threaded- und Cross-Framework-Läufe hinweg.</p>
+<ul><li><code>synop-dtype::PhiloxRng</code> implementiert den zählerbasierten <strong>Philox-4x32-10</strong> mit expliziter Domänentrennung (<code>RngDomain::WEIGHT_INIT</code>, <code>RngDomain::DROPOUT</code>, <code>RngDomain::SAMPLING</code>, <code>RngDomain::EXPLORATION</code>).</li><li>Wenn <code>synop-translate</code> ein PyTorch-Modell mit zustandsbehaftetem <code>torch.randn(...)</code> einliest, heben sowohl <code>DialectVerifier</code> (kanonischer Modus) als auch <code>SourceRewriter</code> (hybrider Rewrite-Modus) diesen Aufruf automatisch in explizite, schlüsselbasierte <code>PhiloxRng</code>- bzw. <code>jax.random.split</code>-Streams an.</li></ul></section>
+<section id="guide-03-core-stack-compute-nn-domains" class="chapter"><h1 id="03-kern-stack-hal-compute-distributed-jit-autograd-nn-domänen">03 — Kern-Stack: HAL, Compute, Distributed, JIT, Autograd, NN &amp; Domänen<a class="anchor" href="#03-kern-stack-hal-compute-distributed-jit-autograd-nn-domänen" aria-label="Link to section">#</a></h1>
+<p>Dieser Leitfaden dokumentiert <strong>Foundation bis Layer 3</strong> des SynOP-Workspaces — den rein in Rust implementierten Kern für Numerik, Hardware-Abstraktion, Compiler, neuronale Netze und Scientific AI.</p>
+<hr />
+<h2 id="1-foundation-no-std-null-externe-crates">1. Foundation (<code>no_std</code>, null externe Crates)<a class="anchor" href="#1-foundation-no-std-null-externe-crates" aria-label="Link to section">#</a></h2>
+<h3 id="synop-dtype"><code>synop-dtype</code><a class="anchor" href="#synop-dtype" aria-label="Link to section">#</a></h3>
+<ul><li><strong>33 <code>ScalarDType</code>s</strong>: <code>F64</code>, <code>F32</code>, <code>F16</code>, <code>BF16</code>, <code>F128</code>, <code>C64</code>, <code>C128</code>, <code>C256</code>, <strong>9× FP8-Formate</strong> (<code>E4M3FN</code>, <code>E4M3FNUZ</code>, <code>E5M2</code>, <code>E5M2FNUZ</code>, <code>E4M3B11FNUZ</code>, <code>E8M0</code> usw.), <code>FP4</code>/<code>MXFP4</code>/<code>NVFP4</code>, vorzeichenbehaftete und vorzeichenlose Ganzzahlen (<code>I8</code>..<code>I64</code>, <code>U8</code>..<code>U64</code>), <code>Bool</code> sowie <code>BitPacked1</code> (1-Bit-Spikes für SNNs).</li><li><strong>26 Block-Quantisierungsschemata</strong>: GGUF <code>Q4_0</code>, <code>Q4_1</code>, <code>Q4_K</code>, <code>Q5_0</code>, <code>Q5_K</code>, <code>Q6_K</code>, <code>Q8_0</code>, <code>IQ2</code>/<code>IQ3</code>/<code>IQ4</code>, <code>NF4</code>, <code>MXFP4</code>, <code>NVFP4</code>, blockweise <code>FP8</code>-Skalen sowie der ausrichtungsgeprüfte <code>QuantLayoutDescriptor</code>.</li><li><strong>Zählerbasierter <code>PhiloxRng</code></strong> und <strong>domänenspezifische numerische Newtypes</strong> (<code>FiniteF32</code>, <code>PositiveF32</code>, <code>LogProbF32</code>).</li></ul>
+<h3 id="synop-opschema-synop-xtask"><code>synop-opschema</code> &amp; <code>synop-xtask</code><a class="anchor" href="#synop-opschema-synop-xtask" aria-label="Link to section">#</a></h3>
+<ul><li><strong>63 Core Ops</strong>, ohne Heap-Allokation fest in <code>.rodata</code> (<code>CORE_OP_TABLE</code>) verankert, mit Bitfeld <code>OpFlags(u64)</code> und einer 5-Achsen-Richtlinie für numerische Sicherheit.</li><li><strong><code>synop-xtask codegen</code></strong>: Erzeugt synchronisierte Operator-Schema-Bindings über <strong>6 Sprachen</strong> hinweg (Rust, Python, TypeScript, C99/C++20, C#, Java, Kotlin) unter <code>generated/</code>. Die Parität lässt sich jederzeit über <code>cargo run -p synop-xtask -- codegen --check</code> überprüfen.</li></ul>
+<hr />
+<h2 id="2-layer-0-hardware--os-abstraktion-synop-hal">2. Layer 0 — Hardware- &amp; OS-Abstraktion (<code>synop-hal</code>)<a class="anchor" href="#2-layer-0-hardware--os-abstraktion-synop-hal" aria-label="Link to section">#</a></h2>
+<ul><li><strong>13-Zeilen-Cross-Platform-OS-PAL (<code>synop-hal::pal</code>)</strong>: Kapselt Unterschiede zwischen Linux, Windows und macOS (virtueller Speicher, <code>mmap</code>, W^X-JIT-Speicher, Thread-Affinität/NUMA, dynamisches Laden von Bibliotheken, IPC-Handle-Transfer, <code>ForkGuard</code>) hinter einer einzigen Plattform-Abstraktionsschicht — mit null <code>#[cfg(target_os)]</code> außerhalb von PAL.</li><li><strong>Parallel-CPU-Backend</strong>: OpenMP-freier, NUMA-bewusster Thread-Pool mit Lock-Free-Barrieren, SIMD-Dispatch (AVX2/AVX-512/NEON) und Unterstützung für W^X-JIT-Ausführung.</li><li><strong>Beschleuniger-Profile</strong>:</li><li><strong>NVIDIA CUDA (<code>SM70</code>..<code>SM121</code>)</strong>: Volta/Ampere, Hopper <code>wgmma</code>, Blackwell Datacenter (<code>tcgen05</code> + TMEM), Blackwell Workstation (<code>SM120</code>), CUDA-Graph-Erfassung mit privater Pool-VA-Isolation.</li><li><strong>AMD ROCm</strong>, <strong>Apple Metal</strong> (4-stufiges UMA-Zero-Copy + 3-stufige AOT-Metallib), <strong>Vulkan</strong> (Timeline Semaphores), <strong>Google TPU</strong> (<code>PJRT</code>), <strong>Edge NPU</strong> sowie <strong>Out-of-Tree (OOT) Neuromorphic/Custom Devices</strong>.</li><li>Ein einheitliches 24-Byte-<code>HalEventToken</code> synchronisiert den Abschluss von Operationen über heterogene Beschleuniger hinweg.</li></ul>
+<hr />
+<h2 id="3-layer-1-15-compute-distributed-graph-jit">3. Layer 1 &amp; 1.5 — Compute, Distributed &amp; Graph-JIT<a class="anchor" href="#3-layer-1-15-compute-distributed-graph-jit" aria-label="Link to section">#</a></h2>
+<h3 id="synop-compute"><code>synop-compute</code><a class="anchor" href="#synop-compute" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Attention-Kernel</strong>: FlashAttention 1–4 Dispatch, Variable-Length FlashAttention, Paged Attention Split-K, Absorbed MLA Paged Attention, Block Diffusion Attention, Sparse MSA-2 Attention und Cascade LSE Merge.</li><li><strong>Quantisierte &amp; Low-Precision-GEMM</strong>: Native <code>FP8</code>-, <code>NVFP4</code>-, <code>MXFP4</code>-, <code>NF4</code>- und <code>Q4_0</code>-Matmul-Kernel neben <code>f32</code>/<code>bf16</code>/<code>f16</code>-Matmul sowie unären, binären, Broadcast- und Reduktions-Kerneln (<code>sum_dim</code>, <code>mean_dim</code>, <code>argmax_dim</code>, <code>cat_dim</code>, <code>stack_dim</code>, <code>permute_nd</code>, <code>where_select</code>, <code>softmax</code>, <code>log_softmax</code>, <code>rmsnorm</code>, <code>layernorm</code>, <code>groupnorm</code>, <code>rope</code>, <code>swiglu</code>, <code>geglu</code>).</li><li><strong>Zeitliche &amp; Sequenz-Scans</strong>: Sequenzieller fusionierter Scan (mit Binomial-Revolve-Checkpointing), <code>parallel_associative_scan</code> (Mamba SSD / Gated DeltaNet / RWKV-7 / TTT) sowie Log-Semiring-DP-Scan.</li><li><strong>Wissenschaftliche &amp; Domänen-Kernel</strong>: 1D/2D-FFT (<code>SpectralOps</code>), Deformable Conv2d (<code>DCNv2–v4</code>), Spiking-Neuron-Kernel (<code>LIF</code>/<code>PLIF</code>/<code>ALIF</code>/<code>AELIF</code>/<code>Izhikevich</code>), rein additive <code>BitPacked1</code>-<code>bitpacked_spike_matmul</code>, spärliche GNN-Aggregation, E(3)/SE(3)-Kugelflächenfunktionen &amp; Clebsch-Gordan-Tensorprodukte (<code>e3_cg_tp</code>) sowie 3D-Volumenrendering- und Punktwolken-Operationen.</li></ul>
+<h3 id="synop-dist"><code>synop-dist</code><a class="anchor" href="#synop-dist" aria-label="Link to section">#</a></h3>
+<ul><li><strong>N-D <code>DeviceMesh</code> &amp; <code>DTensor</code></strong>: Strided- und orthogonale Sharding-Spezifikationen (<code>Shard</code>, <code>Replicate</code>, <code>Partial</code>).</li><li><strong>Parallelisierungsstrategien</strong>: FSDP2 / HSDP (feste Arena-Slots, 3-Lane-Stream-Overlap), Tensor Parallelism (TP), Sequence Parallelism (SP), Context Parallelism (CP / <code>MagiSparse</code>) und Pipeline Parallelism (PP-1F1B).</li><li><strong>Collective-Gesundheit</strong>: Flight-Recorder-Ringpuffer und SWAR-NaN-Prüfungen auf kollektiven Nutzdaten.</li></ul>
+<h3 id="synop-graph"><code>synop-graph</code><a class="anchor" href="#synop-graph" aria-label="Link to section">#</a></h3>
+<ul><li><strong>SSA-IR &amp; Fusion-Compiler</strong>: Operator-Fusion, Dead-Code-Elimination, Speicherplanung und gestuftes JIT-/AOT-Binär-Caching (Format <code>SYNPAOT3</code>).</li></ul>
+<hr />
+<h2 id="4-layer-2-eigenständige-tensoren-zero-pickle-io">4. Layer 2 — Eigenständige Tensoren &amp; Zero-Pickle-IO<a class="anchor" href="#4-layer-2-eigenständige-tensoren-zero-pickle-io" aria-label="Link to section">#</a></h2>
+<h3 id="synop-tensor"><code>synop-tensor</code><a class="anchor" href="#synop-tensor" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Batched Lineare Algebra</strong>: Cholesky-Zerlegung, SVD, symmetrische Eigenwertzerlegung (<code>eigh</code>), Dreiecks- und lineare Gleichungssysteme (<code>solve</code>), Matrixexponential (<code>expm</code>) und Newton-Schulz-Orthogonalisierung (Basis des <code>Muon</code>-Optimierers).</li><li><strong>Spärliche Tensoren</strong>: <code>CSR</code>-, <code>CSC</code>-, <code>COO</code>- und <code>BSR</code>-Layouts mit Sparse-Dense-GEMM (<code>SpMM</code>) und Sampled-Dense-Dense-Matmul (<code>SDDMM</code>).</li></ul>
+<h3 id="synop-io"><code>synop-io</code><a class="anchor" href="#synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Zero-Pickle-Modellformate</strong>: Speicherabgebildete (<code>mmap</code>) <strong>Safetensors</strong>- und <strong>GGUF v3</strong>-Reader/Writer mit strikten Bereichs- und Endlichkeitsprüfungen — ohne jedes Risiko beliebiger Codeausführung.</li><li><strong>Paralleler DataLoader</strong>: Lock-Free-Prefetch-Pipeline (<code>BatchPrefetchIter</code>) mit deterministischem Epochen-Shuffling und Deadlock-freier Drop-Semantik.</li></ul>
+<hr />
+<h2 id="5-layer-3-autograd-neuronale-netze-multimodale-domänen">5. Layer 3 — Autograd, neuronale Netze &amp; multimodale Domänen<a class="anchor" href="#5-layer-3-autograd-neuronale-netze-multimodale-domänen" aria-label="Link to section">#</a></h2>
+<h3 id="synop-autograd"><code>synop-autograd</code><a class="anchor" href="#synop-autograd" aria-label="Link to section">#</a></h3>
+<ul><li><strong>4 Differenzierungsmodi</strong>:</li><li><strong>Reverse-Mode-Tape</strong> (klassisches Backprop mit Checkpointing)</li><li><strong>Forward-Mode Dual Numbers / JVP</strong> &amp; <strong>Hessian-Vector Products (HVP)</strong></li><li><strong>Implicit Function Theorem (IFT)</strong> für Fixpunkt-Differenzierung</li><li><strong>Continuous-Time Neural ODE Adjoint</strong> &amp; PINN-Ableitungen <span class="math">k</span>-ter Ordnung</li></ul>
+<h3 id="synop-nn"><code>synop-nn</code><a class="anchor" href="#synop-nn" aria-label="Link to section">#</a></h3>
+<ul><li><strong>12 Optimierer</strong>: <code>SGD</code> (Momentum/Nesterov), <code>Adam</code>, <code>AdamW</code>, <code>Muon</code> (spektrale Newton-Schulz-Orthogonalisierung), <code>Lion</code>, <code>L-BFGS</code>, <code>Adagrad</code>, <code>Adadelta</code>, <code>RMSprop</code>, <code>RAdam</code>, <code>NAdam</code>, <code>Adafactor</code> — sämtlich mit Unterstützung für <code>step_verified(VerifiedGrads&lt;&#x27;_&gt;)</code>.</li><li><strong>Moderne Sequenz- &amp; Transformer-Blöcke</strong>: <code>Linear</code>, <code>QuantizedLinearQ4_0</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv1d/2d/3d</code>, <code>DeformConv2d</code>, <code>MultiHeadAttention</code> (MHA/GQA/MQA), <code>UniversalAttention</code>, <code>LinearAttention</code>, <code>SsmBlock</code> (Mamba), <code>TttLinearBlock</code>, <code>LlamaBlock</code>, <code>LoopedTransformerBlock</code>, <code>MoeLayer</code> / <code>UniversalMoeBlock</code> (mit <code>AuxLossFreeBiasState</code>), <code>HyperConnection</code> / <code>ManifoldHyperConnection</code> (<code>mHC-Raon</code>), <code>EngramMemoryBlock</code>, <code>HNetBlock</code>, <code>ConditionedDiTBlock</code>, <code>KvCache</code>.</li><li><strong>Speculative-Decoding-Drafter</strong>: <code>DSparkConfidenceDrafter</code>, <code>DFlashBlockDiffusionDrafter</code>, <code>MtpDepthHead</code>, <code>MtpModuleChain</code>.</li><li><strong>Spiking Neural Networks (SNN) Full-Stack</strong>: <code>LifNeuron</code>, <code>PlifNeuron</code>, <code>AlifNeuron</code>, <code>AelifNeuron</code>, <code>AelifSpikingBlock</code>, <code>IzhikevichNeuron</code>, <code>SpikformerBlock</code>, <code>BitPackedSpikeLinear</code>, <code>EpropLinear</code>, <code>StdpSynapse</code>.</li><li><strong>Graph Neural Networks (GNN) &amp; äquivariante Layer</strong>: <code>GcnConv</code>, <code>GatV2Conv</code>, <code>GraphSageConv</code>, <code>GinConv</code>, <code>MpnnEdgeConv</code>, <code>RGcnConv</code>, <code>GraphTransformerGpsBlock</code>, <code>EquivariantTpLayer</code>, <code>Fno2dBlock</code> (Fourier Neural Operator).</li></ul>
+<h3 id="domänen-crates-synop-vision-synop-audio-synop-3d">Domänen-Crates (<code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>)<a class="anchor" href="#domänen-crates-synop-vision-synop-audio-synop-3d" aria-label="Link to section">#</a></h3>
+<ul><li><strong><code>synop-vision</code></strong>: Bildtransformationen, RoI Align, NMS, PatchEmbed, ViT/ConvNeXt/UNet/DiT-Vision-Bausteine, Multi-Scale Deformable Attention.</li><li><strong><code>synop-audio</code></strong>: <code>STFT</code> / <code>iSTFT</code>, <code>LogMelSpectrogram</code>, <code>MFCC</code>, <code>Conformer</code>, <code>RNN-T</code>-Transducer-Loss, Residual Vector Quantization (<code>RVQ</code>), Finite Scalar Quantization (<code>FSQ</code>), Whisper-/Codec-LM-Frontends.</li><li><strong><code>synop-3d</code></strong>: 3D-Gaussian-Splatting-(<code>3DGS</code>)-Tile-Rasterizer, Instant-NGP-Multi-Resolution-<code>HashGrid</code>-NeRF, <code>PointNet++</code>, Ball Query, Farthest Point Sampling (<code>FPS</code>) sowie <code>VoxelRulebook</code> für spärliche 3D-Submanifold-Faltungen.</li></ul></section>
+<section id="guide-04-models-and-serving" class="chapter"><h1 id="04-modelle-hochdurchsatz-serving-synop-model-synop-serve">04 — Modelle &amp; Hochdurchsatz-Serving (<code>synop-model</code> &amp; <code>synop-serve</code>)<a class="anchor" href="#04-modelle-hochdurchsatz-serving-synop-model-synop-serve" aria-label="Link to section">#</a></h1>
+<p>Die Schichten 4 und 5 liefern integrierte Modellregister, Zero-Copy-Laufzeitzustandsverwaltung, mehrsprachige Tokenisierung und produktionstaugliche Serving-Pipelines für <strong>6 Inferenzparadigmen</strong>.</p>
+<hr />
+<h2 id="1-layer-4-katalog-integrierter-modellarchitekturen-synop-model">1. Layer 4 — Katalog integrierter Modellarchitekturen (<code>synop-model</code>)<a class="anchor" href="#1-layer-4-katalog-integrierter-modellarchitekturen-synop-model" aria-label="Link to section">#</a></h2>
+<p><code>synop-model</code> enthält <strong>31+ integrierte Modellrezepte</strong> für Text, Vision, Audio, Video, 3D, Multimodalität, State-Space-Modelle und Spiking-Architekturen — kombiniert mit einem Copy-on-Write-(<code>CoW</code>)-Laufzeitzustandscontainer und Blake2b-Integritäts-Hashing für Parameter.</p>
+<h3 id="unterstützte-modellfamilien">Unterstützte Modellfamilien<a class="anchor" href="#unterstützte-modellfamilien" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Modalität / Paradigma</th><th>Integrierte Familien</th></tr></thead><tbody><tr><td><strong>Autoregressive LLMs</strong></td><td>Llama (1/2/3/4), Qwen (2/2.5/3), Mistral, Gemma (1/2/3), DeepSeek (V2/V3 MLA + MoE), Mixtral, GPT-2, GPT-NeoX, Phi</td></tr><tr><td><strong>Linear / Hybrid / SSM</strong></td><td>Mamba, Mamba-2 (SSD), RWKV-7, Gated DeltaNet, Hybrid Transformer-SSM, TTT-Linear, H-Net</td></tr><tr><td><strong>Vision &amp; Multimodal</strong></td><td>ViT, DINOv2, SigLIP, CLIP, ConvNeXt, Vision-Language (<code>VLM</code>), Deformable DETR</td></tr><tr><td><strong>Diffusion &amp; Flow Matching</strong></td><td>DiT, Flux, SD3 / Rectified Flow, Video DiT, Discrete Block Diffusion</td></tr><tr><td><strong>Audio &amp; Sprache</strong></td><td>Whisper, Conformer-RNNT, Speech Codec-LM (Multi-Codebook RVQ/FSQ)</td></tr><tr><td><strong>3D / Scientific / SNN</strong></td><td>Instant-NGP NeRF, 3DGS, FNO-2D, Equivariant GNN, Spikformer / AELIF SNN</td></tr></tbody></table></div>
+<h3 id="tokenizer-gewichte-synop-model-synop-io">Tokenizer &amp; Gewichte (<code>synop-model</code> + <code>synop-io</code>)<a class="anchor" href="#tokenizer-gewichte-synop-model-synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Native Rust-Tokenizer</strong>: Abhängigkeitsfreie BPE- (Byte-Level / TikToken / HuggingFace <code>tokenizer.json</code>), WordPiece- und Unigram-/SentencePiece-Tokenizer mit Unterstützung für Spezial-Tokens und Chat-Templates.</li><li><strong>Zero-Pickle-Gewichtsladen</strong>: Direktes speicherabgebildetes Laden aus <strong>Safetensors</strong> und <strong>GGUF v3</strong> (<code>Q4_0</code>, <code>Q4_K</code>, <code>Q6_K</code>, <code>Q8_0</code>, <code>BF16</code>, <code>F16</code>, <code>F32</code>, <code>FP8</code>) mit Shape-, Dtype- und Endlichkeitsprüfung sowie Hot-Attachment für LoRA-Adapter (<code>adapter.rs</code>).</li><li><strong>CoW-Laufzeitzustand</strong>: Klonbare KV-Caches, rekurrente SSM-Zustände und Adapter-Overlays über <code>Arc</code>-Copy-on-Write-Handles in O(1).</li></ul>
+<hr />
+<h2 id="2-layer-5-produktions-serving-engine-synop-serve">2. Layer 5 — Produktions-Serving-Engine (<code>synop-serve</code>)<a class="anchor" href="#2-layer-5-produktions-serving-engine-synop-serve" aria-label="Link to section">#</a></h2>
+<p><code>synop-serve</code> bietet eine einbettbare, rein in Rust geschriebene Inferenz-Runtime für niedrige Latenz und hohen Durchsatz — ganz ohne externe C++-Abhängigkeiten.</p>
+<h3 id="zentrale-serving-subsysteme">Zentrale Serving-Subsysteme<a class="anchor" href="#zentrale-serving-subsysteme" aria-label="Link to section">#</a></h3>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    REQ[&quot;Eingehende Anfragen&lt;br/&gt;(Text / Bild / Video / Audio)&quot;] --&gt; SCH[&quot;Continuous-Batching-&lt;br/&gt;Scheduler&quot;]
+    SCH --&gt; RAD[&quot;Prefix-Radix-Cache&lt;br/&gt;(Gemeinsames Prompt-KV)&quot;]
+    SCH --&gt; PKV[&quot;Paged-KV-Block-Allokator&lt;br/&gt;(Keine Fragmentierung)&quot;]
+    SCH --&gt; LORA[&quot;Multi-LoRA-Router&lt;br/&gt;(Adapter pro Anfrage)&quot;]
+    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;Execution Engine&lt;br/&gt;(Prefill / Decode / Disaggregated)&quot;]
+    EXEC --&gt; SPEC[&quot;Speculative Verifier&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
+    SPEC --&gt; OUT[&quot;Streaming-Ausgabe + Telemetrie&quot;]</pre></div>
+<ul><li><strong>Continuous-Batching-Scheduler</strong>: Token-genaues Iterations-Scheduling mit Preemption, Chunked Prefill, Prioritätswarteschlangen und Latenz-SLA-Überwachung.</li><li><strong>Paged KV Cache</strong>: Physische KV-Blöcke fester Größe, abgebildet über sequenzspezifische Blocktabellen (<code>paged_attention_splitk</code> &amp; <code>absorbed_mla_paged_attention</code>), wodurch externe Speicherfragmentierung vollständig entfällt.</li><li><strong>Prefix Radix Cache</strong>: Automatische gemeinsame Nutzung von Präfixen über System-Prompts, Few-Shot-Templates und Tree-of-Thought-Rollouts hinweg (keine redundante Prefill-Berechnung).</li><li><strong>Multi-LoRA Hot-Swapping</strong>: Parallele Bedienung mehrerer feinabgestimmter LoRA-Adapter innerhalb eines einzigen kontinuierlichen Batches.</li><li><strong>Speculative &amp; Block-Diffusion Drafting</strong>:</li><li><code>DSparkConfidenceDrafter</code> (konfidenzgesteuertes spekulatives Drafting)</li><li><code>DFlashBlockDiffusionDrafter</code> (paralleles Block-Diffusion-Drafting)</li><li><code>MtpModuleChain</code> (Multi-Token-Prediction-Heads) mit exaktem Rejection Sampling, sodass die Ausgabeverteilungen mathematisch identisch zum Zielmodell bleiben.</li></ul>
+<h3 id="6-serving-paradigmen">6 Serving-Paradigmen<a class="anchor" href="#6-serving-paradigmen" aria-label="Link to section">#</a></h3>
+<ol><li><strong>Autoregressives Token-Streaming</strong> (LLMs &amp; VLMs mit Paged KV + Speculative Decoding)</li><li><strong>Iteratives Denoising / Flow Sampling</strong> (Bild-/Video-DiT, Flux, Rectified Flow, DMD2-/sCM-Few-Step-Generatoren)</li><li><strong>Encoder-Decoder- / Audio-Streaming</strong> (Whisper, Conformer-RNNT, Multi-Codebook Audio-LM)</li><li><strong>Embedding- &amp; Reranking-Batches</strong> (Hochdurchsatz-Bidirektional-Encoder)</li><li><strong>Disaggregated Prefill / Decode</strong> (Getrennte Prefill- und Decode-Pools verbunden über KV-Transfer)</li><li><strong>Edge- / Embedded-Single-Binary-Serving</strong> (Quantisiertes GGUF-<code>Q4_0</code>/<code>Q4_K</code>-Serving auf CPU, Metal UMA, Android JNI, iOS, Unity und Unreal Engine 5)</li></ol>
+<hr />
+<h2 id="3-kurzbeispiel-python">3. Kurzbeispiel (Python)<a class="anchor" href="#3-kurzbeispiel-python" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">import synop.serve as ss
+
+# Configure continuous batching + paged KV serving engine
+cfg = ss.EngineConfig(max_batch_size=32, max_seq_len=4096, kv_block_size=16)
+print(cfg)</code></pre></div>
+<p>Die vollständigen Serving-APIs für C99/C++20, C#, TypeScript und Java finden Sie unter <a href="08-polyglot-interop-and-engines.html">08 — Polyglotte Interoperabilität &amp; Spiel-/Mobil-Engines</a>.</p></section>
+<section id="guide-05-universal-rl-and-post-training" class="chapter"><h1 id="05-universelles-rl-post-training-synop-frameworkrl">05 — Universelles RL &amp; Post-Training (<code>synop-framework::rl</code>)<a class="anchor" href="#05-universelles-rl-post-training-synop-frameworkrl" aria-label="Link to section">#</a></h1>
+<p>Layer 6 (<code>synop-framework::rl</code>) vereint <strong>LLM-Post-Training / RLVR, On-Policy- &amp; Distribution-Matching-Destillation, Diffusion-/Flow-RL, Video-natives RL, Audio-Codec-LM-RL, klassisches Control-/Robotik-RL sowie modellbasiertes World-Model-RL</strong> in <strong>20 produktiven, über Callbacks angebundenen Trainern</strong> mit 100 % Parität über alle <strong>6 Sprachen</strong> hinweg (Rust, Python, TypeScript, C99/C++20, C#/Unity IL2CPP, Java 23 Panama FFM).</p>
+<hr />
+<h2 id="1-vollständiger-katalog-der-20-trainer">1. Vollständiger Katalog der 20 Trainer<a class="anchor" href="#1-vollständiger-katalog-der-20-trainer" aria-label="Link to section">#</a></h2>
+<h3 id="a-llm--multimodales-post-training-rlvr-rltrainersllm-5-trainer">A. LLM- / Multimodales Post-Training &amp; RLVR (<code>rl::trainers::llm</code> — 5 Trainer)<a class="anchor" href="#a-llm--multimodales-post-training-rlvr-rltrainersllm-5-trainer" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithmen / Varianten</th><th>Kernfunktion</th></tr></thead><tbody><tr><td><code>GrpoTrainer</code></td><td><code>GRPO</code>, <code>Dr.GRPO</code>, <code>DAPO</code>, <code>RLOO</code></td><td>Gruppenrelatives RL mit verifizierbaren Belohnungen (<code>GrpoAdvantageKind</code>), Clip-Higher, KL-Strafe, Token-Level-Maskierung</td></tr><tr><td><code>PpoTrainer</code></td><td><code>PPO</code> (GAE + Value Head)</td><td>Geclipptes Policy-Surrogat, Value-Clipping, KL-Regler, Critic-Updates</td></tr><tr><td><code>DpoTrainer</code></td><td><code>DPO</code>, <code>IPO</code>, <code>SimPO</code>, <code>KTO</code>, <code>ORPO</code></td><td>Einheitliche Präferenzoptimierung über <code>PreferenceAlgorithm</code></td></tr><tr><td><code>SftTrainer</code></td><td>Supervised Fine-Tuning</td><td>Prompt-maskierte Cross-Entropy, Packing, Gradientenakkumulation</td></tr><tr><td><code>RewardTrainer</code></td><td>Bradley-Terry Reward Modeling</td><td>Paarweiser Margin-Ranking-Loss + Kalibrierungsdiagnostik</td></tr></tbody></table></div>
+<h3 id="b-on-policy--distribution-matching-destillation-rltrainersdistill-3-trainer">B. On-Policy- &amp; Distribution-Matching-Destillation (<code>rl::trainers::distill</code> — 3 Trainer)<a class="anchor" href="#b-on-policy--distribution-matching-destillation-rltrainersdistill-3-trainer" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithmus</th><th>Zieldomäne</th></tr></thead><tbody><tr><td><code>OpdTrainer</code></td><td>On-Policy Distillation (<code>OPD</code> / <code>GKD</code>)</td><td>Student-Rollout + Token-basierte Reverse-/Forward-/JS-KL zum Teacher</td></tr><tr><td><code>DmdTrainer</code></td><td>Distribution Matching Distillation (<code>DMD</code> / <code>DMD2</code>)</td><td>Few-Step- / 1-Step-Destillation für Diffusion- &amp; Flow-Generatoren mit Fake-Score-Critic</td></tr><tr><td><code>ScmTrainer</code></td><td>Continuous-Time Consistency (<code>sCM</code>)</td><td>TrigFlow / zeitkontinuierliche Konsistenzdestillation</td></tr></tbody></table></div>
+<h3 id="c-bild--video-diffusion--flow-rl-rltrainersdiffusion-3-trainer">C. Bild- &amp; Video-Diffusion- / Flow-RL (<code>rl::trainers::diffusion</code> — 3 Trainer)<a class="anchor" href="#c-bild--video-diffusion--flow-rl-rltrainersdiffusion-3-trainer" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithmus</th><th>Kernfunktion</th></tr></thead><tbody><tr><td><code>FlowGrpoTrainer</code></td><td>Flow-GRPO / DDPO</td><td>Gruppenrelatives SDE-/ODE-Trajektorien-RL auf Rectified-Flow- &amp; Diffusion-Trajektorien</td></tr><tr><td><code>DiffusionDpoTrainer</code></td><td>Diffusion-DPO</td><td>Direkte Präferenzoptimierung auf gepaarten generierten Samples</td></tr><tr><td><code>ReflTrainer</code></td><td>ReFL / DRaFT</td><td>Direkte Backpropagation durch differenzierbare Reward-Modelle (<code>DifferentiableReward</code>)</td></tr></tbody></table></div>
+<h3 id="d-video-natives-rl-autoregressive-videodestillation-rltrainersvideo-2-trainer">D. Video-natives RL &amp; autoregressive Videodestillation (<code>rl::trainers::video</code> — 2 Trainer)<a class="anchor" href="#d-video-natives-rl-autoregressive-videodestillation-rltrainersvideo-2-trainer" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithmus</th><th>Kernfunktion</th></tr></thead><tbody><tr><td><code>VideoGrpoTrainer</code></td><td>Video-GRPO</td><td>Raum-zeitliches Gruppen-Rollout-Scoring (zeitliche Konsistenz + Bewegung + Ästhetik-Rewards)</td></tr><tr><td><code>SelfForcingVideoTrainer</code></td><td>CausVid / Self-Forcing</td><td>Autoregressives kausales Videogenerierungstraining auf den eigenen zwischengespeicherten Frames des Students</td></tr></tbody></table></div>
+<h3 id="e-audio-language-model--speech-codec-lm-rl-rltrainersaudio-lm-3-trainer">E. Audio-Language-Model- / Speech-Codec-LM-RL (<code>rl::trainers::audio_lm</code> — 3 Trainer)<a class="anchor" href="#e-audio-language-model--speech-codec-lm-rl-rltrainersaudio-lm-3-trainer" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithmus</th><th>Kernfunktion</th></tr></thead><tbody><tr><td><code>AudioLmGrpoTrainer</code></td><td>Multi-Codebook RVQ GRPO</td><td>Akustisch/semantisch codebook-gewichtete verifizierbare Belohnungen (ASR WER, Sprecherähnlichkeit, MOS)</td></tr><tr><td><code>AudioLmDpoTrainer</code></td><td>Multi-Codebook RVQ DPO</td><td>Präferenzoptimierung über hierarchische Audio-Codec-Streams</td></tr><tr><td><code>AudioLmOpdTrainer</code></td><td>Audio-LM On-Policy Distillation</td><td>Frame-/Codebook-ausgerichtete Teacher-Student-KL (<code>AudioLmOpdMode</code>)</td></tr></tbody></table></div>
+<h3 id="f-klassische-regelung-robotik-world-model-rl-rltrainerscontrol-world-4-trainer">F. Klassische Regelung, Robotik &amp; World-Model-RL (<code>rl::trainers::{control, world}</code> — 4 Trainer)<a class="anchor" href="#f-klassische-regelung-robotik-world-model-rl-rltrainerscontrol-world-4-trainer" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Algorithmus</th><th>Kernfunktion</th></tr></thead><tbody><tr><td><code>EnvPpoTrainer</code></td><td>Vektorisiertes Env-PPO</td><td>On-Policy-Regelung für kontinuierliche/diskrete Aktionen mit <code>SyncVecEnv</code> &amp; GAE</td></tr><tr><td><code>SacTrainer</code></td><td>Soft Actor-Critic (<code>SAC</code>)</td><td>Off-Policy-Maximum-Entropy-Actor-Critic mit automatischer Alpha-Anpassung &amp; Replay-Puffer</td></tr><tr><td><code>DqnTrainer</code></td><td>Double-DQN (<code>DDQN</code>)</td><td>Off-Policy-Q-Learning für diskrete Aktionen mit Zielnetzwerk &amp; priorisiertem/gleichförmigem Replay</td></tr><tr><td><code>DreamerTrainer</code></td><td>DreamerV3 / Dyna</td><td>Gelernter latenter RSSM-World-Model-Ansatz + Imagination-Rollouts + Symlog-Two-Hot-Value-Learning</td></tr></tbody></table></div>
+<hr />
+<h2 id="2-live-architektur-der-polyglotten-callback-brücke">2. Live-Architektur der polyglotten Callback-Brücke<a class="anchor" href="#2-live-architektur-der-polyglotten-callback-brücke" aria-label="Link to section">#</a></h2>
+<p>Anders als Spielzeug-Bindings, die lediglich Konfigurations-Structs bereitstellen, führen <strong>alle 20 Trainer echte Trainingsschritte in jeder Sprache aus</strong>, indem sie Host-Sprachen-Callbacks (Belohnungen, Policy-Log-Wahrscheinlichkeiten, Umgebungen, Critics) direkt nach Rust durchreichen:</p>
+<div class="table-wrap"><table><thead><tr><th>Host-Sprache</th><th>Callback-Mechanismus</th><th>Zero-Crash-Garantie</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td>Native Trait-Objekte (<code>Fn</code> / <code>Send + Sync</code>)</td><td>Direkte Aufrufe ohne Overhead</td></tr><tr><td><strong>Python</strong></td><td><code>PyO3</code> <code>Py&lt;PyAny&gt;</code>-Trampoline (<code>src/python/rl_trainers.rs</code>)</td><td>GIL-verwaltete Weiterleitung von Python-Exceptions</td></tr><tr><td><strong>TypeScript</strong></td><td>Node-API v9 <code>JsFunction</code>-Callbacks (<code>crates/synop-node</code>)</td><td>Strukturierte Weiterleitung von JS-<code>Error</code>-Objekten</td></tr><tr><td><strong>C99 / C++20 / UE5</strong></td><td>Typisierte C-Funktionszeiger + <code>void* user_data</code> (<code>synop_c_rl_trainers.h</code>)</td><td><code>PanicFirewall</code> + <code>synop::Expected&lt;T&gt;</code> (<code>-fno-exceptions</code>)</td></tr><tr><td><strong>C# / Unity IL2CPP</strong></td><td><code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> + <code>[MonoPInvokeCallback]</code></td><td>Statische IL2CPP-AOT-Delegates + <code>GCHandle</code>-Pinning</td></tr><tr><td><strong>Java 23 / Android JNI</strong></td><td><code>Linker.upcallStub</code> (Panama FFM) &amp; <code>JavaVM</code> <code>GlobalRef</code> (<code>SyncVecEnv</code> JNI)</td><td>Gebundene <code>Arena</code>-Lebensdauer &amp; JNI-Exception-Prüfungen</td></tr></tbody></table></div>
+<hr />
+<h2 id="3-minimales-python-beispiel-grpotrainer-diagnosticscallback">3. Minimales Python-Beispiel (<code>GrpoTrainer</code> + <code>DiagnosticsCallback</code>)<a class="anchor" href="#3-minimales-python-beispiel-grpotrainer-diagnosticscallback" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">import synop.rl as srl
+from synop.inspect import DiagnosticsSuite
+
+# Build GRPO config (supports GRPO, Dr.GRPO, DAPO, RLOO)
+cfg = srl.GrpoConfig(
+    group_size=4,
+    clip_eps=0.2,
+    kl_beta=0.01,
+)
+
+# Run verifiable reward scoring + policy gradient step via live callback bridge
+# Attach DiagnosticsSuite / DiagnosticsCallback to monitor norms &amp; gradient spikes each step.
+suite = DiagnosticsSuite()
+print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
+<p>Hinweise zur Callback-Registrierung in C++, C#/Unity, TypeScript und Java 23 finden Sie unter <a href="08-polyglot-interop-and-engines.html">08 — Polyglotte Interoperabilität &amp; Spiel-/Mobil-Engines</a>.</p></section>
+<section id="guide-06-deep-diagnostics-suite" class="chapter"><h1 id="06-deep-diagnostics-suite-synop-inspect">06 — Deep Diagnostics Suite (<code>synop-inspect</code>)<a class="anchor" href="#06-deep-diagnostics-suite-synop-inspect" aria-label="Link to section">#</a></h1>
+<p>Stille numerische Fehler — fehlerhafte benutzerdefinierte Backward-Regeln, explodierende oder verschwindende Layer-Jacobi-Matrizen, Gradienten-Spikes, FP8-Überläufe oder nicht-deterministische Kernel — verschwenden Tage an Rechenzeit.</p>
+<p>Die <strong>SynOP Deep Diagnostics Suite</strong> (<code>crates/synop-inspect</code>, <code>#![forbid(unsafe_code)]</code>, <strong>0 externe Crates</strong>) bietet Entwicklern mathematisch fundierte Echtzeit-Introspektion in <strong>allen 6 Sprachen</strong> (Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23 / KMP).</p>
+<hr />
+<h2 id="1-architekturübersicht">1. Architekturübersicht<a class="anchor" href="#1-architekturübersicht" aria-label="Link to section">#</a></h2>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
+    M[&quot;Modell / Custom Op / Trainingsschritt&quot;] --&gt; JL[&quot;JacobianLens&lt;br/&gt;Exakte Jacobi-SVD &amp;amp; Matrix-Free&lt;br/&gt;Hutchinson / Rayleigh-Ritz&quot;]
+    M --&gt; GC[&quot;GradientChecker&lt;br/&gt;Forward 1st / Central 2nd /&lt;br/&gt;Richardson 4th / O(1) Adjoint /&lt;br/&gt;Hesse-Symmetrie / Determinismus&quot;]
+    M --&gt; NC[&quot;NormChecker&lt;br/&gt;L1/L2/Linf/RMS/Spektral/StableRank&lt;br/&gt;FP8- &amp;amp; BF16-Headroom&lt;br/&gt;Update-to-Weight &amp;amp; Welford-Spikes&quot;]
+
+    JL &amp; GC &amp; NC --&gt; DS[&quot;DiagnosticsSuite&quot;]
+    DS --&gt; JSON[&quot;RFC 8259 JSON&quot;]
+    DS --&gt; MD[&quot;Markdown-Bericht&quot;]
+    DS --&gt; HTML[&quot;Eigenständiges interaktives SVG-HTML&lt;br/&gt;(+ Jupyter _repr_html_())&quot;]
+    DS --&gt; CB[&quot;DiagnosticsCallback&lt;br/&gt;(Framework-Trainer-Hook)&quot;]</pre></div>
+<hr />
+<h2 id="2-jacobianlens-spektral--dynamische-isometrieanalyse">2. <code>JacobianLens</code> — Spektral- &amp; Dynamische Isometrieanalyse<a class="anchor" href="#2-jacobianlens-spektral--dynamische-isometrieanalyse" aria-label="Link to section">#</a></h2>
+<p>Analysiert die lokale lineare Sensitivität <span class="math">J = \frac{\partial f(x)}{\partial x}</span>, um verschwindende oder explodierende Signalausbreitung sowie schlechte Konditionierung frühzeitig aufzudecken:</p>
+<ul><li><strong>Exakte Jacobi-SVD</strong>: Materialisiert die vollständige Jacobi-Matrix per JVP-/Finite-Differenzen-Abtastung für kleine bis mittlere Schichten und berechnet exakte Singulärwerte <span class="math">\sigma_1 \ge \dots \ge \sigma_r</span>, Konditionszahl <span class="math">\kappa = \sigma_1 / \sigma_r</span>, Frobenius-Norm, effektiven Rang sowie den stabilen Rang <span class="math">\|J\|_F^2 / \|J\|_2^2</span>.</li><li><strong>Matrixfreie Spektralanalyse im Großmaßstab</strong>: Für hochdimensionale Schichten, bei denen das Materialisieren von <span class="math">J</span> nicht praktikabel ist:</li><li><strong>Hutchinson-Spurschätzer</strong> (Rademacher-/Gauß-Sonden) für <span class="math">\|J\|_F^2 = \mathrm{tr}(J^\top J)</span></li><li><strong>Rayleigh-Ritz / Potenziteration</strong> über JVP- &amp; VJP-Closures für die größten Singulärwerte <span class="math">\sigma_{\max}</span></li><li><strong>Mehrschichtiges Profil für dynamische Isometrie</strong>: Verfolgt die Streuung der Singulärwerte über die Tiefe, um zu prüfen, ob die Signalvarianz in tiefen Residual-/Attention-Stacks nahe <span class="math">1.0</span> bleibt.</li><li><strong>Direktionale Sensitivitätskarte</strong>: Identifiziert, welche Eingangskoordinaten den stärksten Einfluss auf die Ausgabe ausüben.</li></ul>
+<hr />
+<h2 id="3-gradientchecker-numerische-adjungierte-verifikation-in-4-modi">3. <code>GradientChecker</code> — Numerische &amp; Adjungierte Verifikation in 4 Modi<a class="anchor" href="#3-gradientchecker-numerische-adjungierte-verifikation-in-4-modi" aria-label="Link to section">#</a></h2>
+<p>Überprüft analytische Backward-Pässe (<code>autograd</code> oder benutzerdefinierte Kernel) mit mathematischer Präzision:</p>
+<div class="table-wrap"><table><thead><tr><th>Modus</th><th>Formel / Verfahren</th><th>Abbruchfehler</th><th>Optimal für</th></tr></thead><tbody><tr><td><strong><code>Forward1st</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x)}{h}</span></td><td><span class="math">O(h)</span></td><td>Sehr schnelle Plausibilitäts- und Smoke-Checks</td></tr><tr><td><strong><code>Central2nd</code></strong></td><td><span class="math">\frac{f(x + h e_i) - f(x - h e_i)}{2h}</span></td><td><span class="math">O(h^2)</span></td><td>Produktiven Standard-<code>gradcheck</code></td></tr><tr><td><strong><code>Richardson4th</code></strong></td><td><span class="math">\frac{4 D_c(h/2) - D_c(h)}{3}</span></td><td><strong><span class="math">O(h^4)</span></strong></td><td>Hochpräzise Verifikation empfindlicher Kernel (Softmax, RMSNorm, RoPE, SDEs)</td></tr><tr><td><strong><code>O(1)</code> VJP–JVP-Adjungiertentest</strong></td><td><span class="math">\langle \mathrm{JVP}(v), u \rangle \stackrel{?}{=} \langle v, \mathrm{VJP}(u) \rangle</span></td><td>Maschinen-<span class="math">\epsilon</span></td><td><strong>Beliebig große Tensoren</strong> (1M+ Parameter) in <span class="math">O(1)</span> Forward-/Backward-Aufrufen!</td></tr></tbody></table></div>
+<p>Zusätzliche integrierte Prüfungen:</p>
+<ul><li><strong>Hesse-Symmetrie &amp; <code>gradgradcheck</code> (HVP)</strong>: Verifiziert <span class="math">v^\top H w = w^\top H v</span> sowie finite Differenzen zweiter Ordnung.</li><li><strong>Bitgenauer Determinismus-Test</strong>: Führt wiederholte Auswertungen aus, um versteckte Race Conditions oder nicht-deterministische atomare Reduktionen aufzuspüren.</li></ul>
+<hr />
+<h2 id="4-normchecker-multi-norm-präzisions-headroom-spike-erkennung">4. <code>NormChecker</code> — Multi-Norm, Präzisions-Headroom &amp; Spike-Erkennung<a class="anchor" href="#4-normchecker-multi-norm-präzisions-headroom-spike-erkennung" aria-label="Link to section">#</a></h2>
+<p>Überwacht die Gesundheit von Tensoren, Gewichten, Gradienten und Optimierer-Updates ohne externe Abhängigkeiten:</p>
+<ul><li><strong>Multi-Norm-Metriken</strong>: <span class="math">L_1</span>, <span class="math">L_2</span>, <span class="math">L_\infty</span>, RMS, Anzahl nicht-endlicher Werte (<code>NaN</code>/<code>Inf</code>), Null-Anteil, <strong>2D-Spektralnorm <span class="math">\sigma_{\max}</span></strong> &amp; <strong>Stable Rank</strong>.</li><li><strong>Low-Precision-Headroom</strong>:</li><li>Sättigungsverhältnis gegen das Maximum von <code>FP8 E4M3</code> (<code>FP8_E4M3_MAX_FINITE = 448.0</code>)</li><li>Subnormal-/Underflow-Risiko für <code>BF16</code> (<code>BF16_MIN_NORMAL</code>)</li><li><strong>Optimierungsverhältnisse &amp; Signalfluss</strong>:</li><li><strong>Gradient-to-Weight Ratio</strong> (<span class="math">\|\nabla W\|_2 / \|W\|_2</span>)</li><li><strong>Update-to-Weight Ratio</strong> (<span class="math">\|\Delta W\|_2 / \|W\|_2</span>, gesunder Bereich typischerweise <span class="math">10^{-4} \sim 10^{-2}</span>)</li><li><strong>Adjacent-Layer Flow Ratio</strong> (<span class="math">\|a_{\ell+1}\|_2 / \|a_\ell\|_2</span>)</li><li><strong>Online-Welford-Spike-Warnungen</strong>: Verfolgt laufenden Mittelwert und Varianz der Schrittnormen mit <code>OnlineWelfordState</code> 4. Ordnung und meldet <code>Warn</code>-/<code>Critical</code>-Befunde bei plötzlichen Z-Score-Ausreißern.</li></ul>
+<hr />
+<h2 id="5-diagnosticssuite-diagnosticscallback">5. <code>DiagnosticsSuite</code> &amp; <code>DiagnosticsCallback</code><a class="anchor" href="#5-diagnosticssuite-diagnosticscallback" aria-label="Link to section">#</a></h2>
+<p>Aggregiert Schnappschüsse von <code>JacobianLens</code>, <code>GradientChecker</code> und <code>NormChecker</code> über Trainingsschritte hinweg und exportiert sie als:</p>
+<ul><li><strong>RFC 8259 JSON</strong> (<code>to_json()</code>) für automatisierte CI-Gates und Telemetrie-Ingestion</li><li><strong>Markdown</strong> (<code>to_markdown()</code>) für Experimentprotokolle und PR-Zusammenfassungen</li><li><strong>Eigenständiges interaktives SVG-HTML</strong> (<code>to_html()</code>) — ohne externe JS-/CDN-Abhängigkeiten, direkt inline in Jupyter über <code>_repr_html_()</code> darstellbar</li><li><strong><code>DiagnosticsCallback</code></strong>: Einbindbarer Trainer-Callback für <code>synop-framework</code> zur automatischen schrittweisen Überwachung während SFT-, RL- und Pretraining-Läufen.</li></ul>
+<hr />
+<h2 id="6-python-schnellstart">6. Python-Schnellstart<a class="anchor" href="#6-python-schnellstart" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">from synop.inspect import (
+    JacobianLens,
+    GradientChecker,
+    NormChecker,
+    DiagnosticsSuite,
+)
+
+# 1. Richardson 4th-order finite-difference gradient check
+gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-4, rtol=1e-6, atol=1e-8)
+report = gc.check_scalar(
+    fn=lambda x: sum(v * v * v for v in x),
+    analytic_grad=lambda x: [3.0 * v * v for v in x],
+    x=[0.5, -1.2, 0.8],
+)
+assert report[&quot;passed&quot;] and report[&quot;max_rel_err&quot;] &lt; 1e-9
+
+# 2. Exact Jacobian SVD &amp; dynamical isometry
+jl = JacobianLens()
+spec = jl.analyze_dense_jacobian([[2.0, 0.0], [0.0, 0.5]])
+print(&quot;singular_values:&quot;, spec[&quot;singular_values&quot;], &quot;cond:&quot;, spec[&quot;condition_number&quot;])
+
+# 3. Norm health + FP8 headroom + Welford spike detection
+nc = NormChecker()
+norms = nc.compute_tensor_norms([0.1, -0.4, 1.2, 0.8], rows=2, cols=2)
+
+# 4. Unified suite -&gt; JSON / Markdown / Interactive SVG HTML
+suite = DiagnosticsSuite()
+suite.record_step(step=1, grad_check=report, norm_layers={&quot;fc1&quot;: norms})
+html_dashboard = suite.to_html()</code></pre></div></section>
+<section id="guide-07-synop-central-hub-transpiler" class="chapter"><h1 id="07-synop-central-hub-transpiler-chirurgischer-source-rewriter-synop-translate">07 — SynOP Central Hub Transpiler &amp; Chirurgischer Source Rewriter (<code>synop-translate</code>)<a class="anchor" href="#07-synop-central-hub-transpiler-chirurgischer-source-rewriter-synop-translate" aria-label="Link to section">#</a></h1>
+<p><code>synop-translate</code> (<strong>Interop-Achse 1</strong>, <code>#![forbid(unsafe_code)]</code>, <strong>0 externe Crates</strong>) macht <strong>SynOP zum verpflichtenden zentralen Hub</strong> für autonome frameworkübergreifende Codekonvertierung, Gewichtslayout-Übersetzung und Zertifizierung numerischer Äquivalenz über <strong>7 Dialekte</strong> hinweg:</p>
+<p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
+<p>Statt fehleranfällige paarweise <span class="math">N \times N</span>-Übersetzer zu pflegen, durchläuft <strong>jede Quelle den SynOP Central Hub</strong> (<code>N -&gt; SynOP Hub -&gt; N</code>) — und garantiert so einheitliche Purifizierung, Layout-Algebra und numerische Verifikation.</p>
+<hr />
+<h2 id="1-hub-and-spoke-dual-mode-architektur">1. Hub-and-Spoke-Dual-Mode-Architektur<a class="anchor" href="#1-hub-and-spoke-dual-mode-architektur" aria-label="Link to section">#</a></h2>
+<p>Praxisnaher ML-Code zerfällt in zwei Kategorien: <strong>statische Architekturmodelle</strong> (konfigurationsgesteuerte LLMs/ViTs, Residual-MLPs, Standardblöcke) und <strong>Modelle mit dynamischer Host-Logik</strong> (<code>if use_cache:</code>, <code>for layer in self.layers:</code>, KV-Cache-Slicing, MoE-Routing, Multi-Tupel-Rückgaben).</p>
+<p>SynOP deckt <strong>beide</strong> über eine einzige einheitliche API ab (<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>):</p>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
+    SRC[&quot;Quell-Eingabe&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;oder HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;Dynamischer Kontrollfluss?&quot;}
+
+    DET --&gt;|&quot;Nein (Statisches Modell / HF-Konfig)&quot;| CAN[&quot;Kanonischer Modus&lt;br/&gt;AST Ingest / HF Ingest -&gt; SynopCanonicalModel IR&quot;]
+    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;in-place -&gt; SSA&lt;br/&gt;stateful RNG -&gt; PhiloxRng&lt;br/&gt;MaskSafe- &amp;amp; Hyperparam-Audit&quot;]
+    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;PhiloxRng-Gewichte + f64-Golden-Oracle&lt;br/&gt;NormChecker + GradientChecker&quot;]
+    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;QKV Split/Fuse, RoPE Permute&quot;]
+    ORA &amp; WT --&gt; EMI[&quot;7-Ziel-CodeEmitter&lt;br/&gt;(Eine kanonische Quelle -&gt; Alle 7 Ziele)&quot;]
+
+    DET --&gt;|&quot;Ja (if / for / while / KV-Cache / ModuleList)&quot;| SRW[&quot;Chirurgischer AST SourceRewriter&lt;br/&gt;Erhält Host-Kontrollfluss &amp;amp; Logik&quot;]
+    SRW &lt;--&gt;|&quot;Jede Symbol- &amp;amp; Kwarg-Abfrage&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
+    SRW --&gt; DIFF[&quot;Umgeschriebener Zielcode + Unified Diff&lt;br/&gt;+ Weight-Remap-Skript + JAX-JIT-Warnungen&quot;]</pre></div>
+<hr />
+<h2 id="2-modus-1-kanonischer-ir-hub-7-ziel-weaving-modecanonical">2. Modus 1 — Kanonischer IR-Hub &amp; 7-Ziel-Weaving (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-modus-1-kanonischer-ir-hub-7-ziel-weaving-modecanonical" aria-label="Link to section">#</a></h2>
+<h3 id="zentrale-rust-komponenten-cratessynop-translatesrc">Zentrale Rust-Komponenten (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#zentrale-rust-komponenten-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Modul</th><th>Zuständigkeit</th></tr></thead><tbody><tr><td><code>ir.rs</code></td><td><code>SynopCanonicalModel</code>-IR (<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>), 7 <code>FrameworkDialect</code>s, 15 <code>LayerKind</code>s (<code>Linear</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv2d</code>, <code>MultiHeadAttention</code>, <code>MlaAttention</code>, <code>SwiGluMlp</code>, <code>GeluMlp</code>, <code>MoeBlock</code>, <code>SsmMamba</code>, <code>TransformerBlock</code>, <code>Dropout</code>, <code>Custom</code>), 20 SSA-<code>GraphOp</code>s, abhängigkeitsfreier RFC-8259-JSON-Roundtrip.</td></tr><tr><td><code>verifier.rs</code></td><td><code>DialectVerifier::purify_and_verify</code> — purifiziert <code>InPlaceFlagged</code> (<code>+=</code>, <code>relu_</code> usw.) automatisch in reine SSA, hebt leere <code>RandomNormal</code>-Schlüssel automatisch auf <code>synop_philox_key_*</code> an, prüft azyklische SSA-Def-before-Use-Beziehungen, validiert Hyperparameter &amp; <code>tied_to</code>-Gewichtsaliase, verfolgt die <code>MaskSafe</code>-Propagierung und meldet explizites <code>Warn</code> + <code>coverage_pct</code> für jede <code>Custom</code>-Operation.</td></tr><tr><td><code>hf_ingest.rs</code></td><td>Parst <strong>11 HuggingFace-<code>config.json</code>-Familien</strong> (<code>llama</code>, <code>qwen2</code>/<code>qwen3</code>, <code>mistral</code>, <code>gemma</code>/<code>gemma2</code>/<code>gemma3</code>, <code>deepseek_v2</code>/<code>deepseek_v3</code> MLA+MoE, <code>mixtral</code>, <code>mamba</code>/<code>mamba2</code>, <code>gpt2</code>/<code>gpt_neox</code>, <code>vit</code>/<code>dinov2</code>/<code>siglip</code>, <code>whisper</code>, <code>dit</code>/<code>flux</code>).</td></tr><tr><td><code>weights.rs</code></td><td><code>WeightTranslator</code> — exakte geprüfte Tensor-Layout-Transformationen (<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, <code>SplitFusedQkv</code> / <code>FuseQkv</code>, <code>RopeInterleavedToHalf</code> / <code>RopeHalfToInterleaved</code>, <code>TiedAlias</code>), JSON-Planexport sowie Generierung eigenständiger ausführbarer NumPy-/Safetensors-Remapping-Skripte.</td></tr><tr><td><code>oracle.rs</code></td><td><code>HubOracle</code> — deterministische <code>PhiloxRng</code>-Gewichtsinitialisierung, rein in Rust ausgeführter kanonischer Forward-Pass mit <code>f64</code>-Akkumulation, <code>verify_numerical_equivalence</code> sowie Multi-Batch-<code>certify_model_hub</code> gestützt auf <code>synop-inspect::NormChecker</code> + <code>GradientChecker</code>.</td></tr><tr><td><code>emitter.rs</code></td><td><code>CodeEmitter</code> — projiziert ein einziges verifiziertes <code>SynopCanonicalModel</code> in alle <strong>7 Ziele</strong> (<code>synop_rust</code>, <code>synop_python</code>, <code>pytorch</code>, <code>huggingface</code> + zugehörige <code>config.json</code>, <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, <code>jax_pure</code>) bei exakter mathematischer Parität über Frameworks hinweg (einschließlich PyTorch <code>F.gelu(..., approximate=&quot;tanh&quot;)</code> passend zu JAX/SynOP).</td></tr></tbody></table></div>
+<h3 id="beispiel-ein-modell-in-alle-7-ziele-ausgeben-live-zertifizieren">Beispiel: Ein Modell in alle 7 Ziele ausgeben &amp; live zertifizieren<a class="anchor" href="#beispiel-ein-modell-in-alle-7-ziele-ausgeben-live-zertifizieren" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">from synop import translate as st
+
+# 1. Translate Flax NNX -&gt; SynOP Hub -&gt; PyTorch with full Hub Certification &amp; Live PyTorch Equivalence
+receipt = st.transpile_code(
+    flax_nnx_source,
+    target=&quot;pytorch&quot;,
+    certify_hub=True,         # Rust HubOracle + NormChecker + GradientChecker across batch={1,2,4}
+    verify_live_torch=True,   # Compiles &amp; runs emitted PyTorch live vs Rust HubOracle
+    batch_dims=(1, 2, 4),
+)
+print(receipt.to_markdown())
+print(receipt.code)
+print(receipt.weight_remap_script)
+
+# 2. Weave ONE SynOP / PyTorch / HF config source into ALL 7 targets at once
+woven = st.weave_all_targets(llama_config_json, is_hf_config=True)
+rust_code = woven[&quot;synop_rust&quot;].code
+flax_code = woven[&quot;jax_flax_linen&quot;].code
+hf_code   = woven[&quot;huggingface&quot;].code
+hf_config = woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;]</code></pre></div>
+<hr />
+<h2 id="3-modus-2-hybrider-chirurgischer-source-rewriter-moderewrite-auto">3. Modus 2 — Hybrider chirurgischer Source Rewriter (<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>)<a class="anchor" href="#3-modus-2-hybrider-chirurgischer-source-rewriter-moderewrite-auto" aria-label="Link to section">#</a></h2>
+<p>Enthält ein Modell dynamischen Host-Kontrollfluss (<code>if</code>, <code>for</code>, <code>while</code>, <code>ModuleList</code>, KV-Cache-Slicing, MoE-Routing, Dict-/Tupel-Rückgaben), liefert <code>has_dynamic_control_flow(source)</code> <code>True</code> und <code>mode=&quot;auto&quot;</code> schaltet automatisch auf den <strong>chirurgischen AST Source Rewriter</strong> (<code>python/synop/translate/source_rewriter.py</code>) um:</p>
+<ul><li><strong>Rust-SSOT-Regel-Engine (<code>crates/synop-translate/src/rewriter.rs</code>)</strong>: Jeder Layer, jede Operation, jede Methode und jedes Schlüsselwortargument wird über <strong>58 <code>CanonicalOpKey</code>s</strong> (<code>N -&gt; SynOP Canonical -&gt; N</code>) übersetzt.</li><li><code>torch.cat([h, x], dim=-1)</code> → <code>synop::op::concat</code> → JAX <code>jnp.concatenate([h, x], axis=-1)</code> / SynOP Python <code>sc.cat_dim([h, x], dim=-1)</code></li><li><code>h.mean(dim=-1, keepdim=True)</code> → <code>synop::op::mean</code> → JAX <code>jnp.mean(h, axis=-1, keepdims=True)</code> / SynOP Python <code>sc.mean_dim(h, dim=-1, keepdim=True)</code></li><li><code>nn.Linear(in, out, bias=True)</code> → <code>synop::layer::linear</code> → Flax Linen <code>nn.Dense(out, use_bias=True)</code> / Flax NNX <code>nnx.Linear(in, out, use_bias=True, rngs=rngs)</code> / SynOP Python <code>snn.Linear(in, out, bias=True)</code></li><li><strong>In-Place- &amp; RNG-Purifizierung innerhalb von Schleifen</strong>:</li><li><code>h += delta</code> und <code>delta.relu_()</code> innerhalb von <code>for</code>-/<code>if</code>-Blöcken werden direkt an Ort und Stelle in reine SSA überführt (<code>h = h + delta</code>, <code>delta = jnn.relu(delta)</code>).</li><li>Zustandsbehaftetes <code>torch.randn_like(h)</code> in dynamischen Zweigen wird zu <code>rng_key, _synop_subkey_1 = jax.random.split(rng_key)</code> + <code>jax.random.normal(_synop_subkey_1, h.shape)</code> (mit automatischer Injektion von <code>rng_key=None</code> in die Methodensignatur) oder SynOP <code>sc.randn_like(..., seed=...)</code> angehoben.</li><li><strong>JAX-JIT-Sicherheitswarnungen</strong>: Datenabhängige Bedingungen wie <code>if h.sum() &gt; 0:</code> bleiben erhalten und werden explizit mit <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code> annotiert.</li><li><strong>Vollständiger Audit-Trail</strong>: Gibt <code>receipt.diff</code> (Unified Patch), <code>receipt.rewrite_log</code>, <code>receipt.warnings</code> sowie ein von Rust generiertes <code>weight_remap_script</code> zurück.</li></ul>
+<h3 id="beispiel-dynamisches-kv-cache-schleifen-modell-umschreiben">Beispiel: Dynamisches KV-Cache-/Schleifen-Modell umschreiben<a class="anchor" href="#beispiel-dynamisches-kv-cache-schleifen-modell-umschreiben" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">from synop import translate as st
+
+# Automatically detects `for` / `if use_cache:` and uses surgical hub-backed rewriting
+receipt = st.transpile_code(dynamic_pytorch_source, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
+assert receipt.mode == &quot;rewrite&quot;
+print(receipt.diff)       # Unified diff of exact changes
+print(receipt.code)       # Runnable Flax NNX preserving every `if`/`for`/KV-cache branch
+print(receipt.warnings)   # Includes any JAX JIT data-dependent branch notices
+
+# Or rewrite directly to live SynOP Python (runs natively on Rust `snn`/`sc` kernels!)
+synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&quot;)</code></pre></div>
+<hr />
+<h2 id="4-ehrlicher-funktionsumfang-verifikationsgrenzen">4. Ehrlicher Funktionsumfang &amp; Verifikationsgrenzen<a class="anchor" href="#4-ehrlicher-funktionsumfang-verifikationsgrenzen" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Ende-zu-Ende live über alle 6 Sprachen verifiziert</strong>:</li><li><strong>Rust</strong>: <code>synop-translate</code> <strong>44 / 44 PASS</strong> (<code>RUSTFLAGS=&quot;-D warnings&quot;</code>, <code>#![forbid(unsafe_code)]</code>) + <code>synop-ffi</code> <strong>5 / 5 PASS</strong> (20 C99-Symbole + <code>synop_string_free</code>, 2 Fixed-Layout-PODs <code>48B</code>/<code>32B</code>).</li><li><strong>Python</strong>: <strong>102 / 102</strong> abhängigkeitsfreie <code>.venv</code>-Tests PASS + <strong>17 / 17</strong> Live-Tests mit <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + nativer SynOP-Rust-Kernel-Ausführung (<code>max_abs_err &lt; 1e-5</code>, <code>cosine_similarity &gt; 0.999999</code>) sowohl für kanonische statische Modelle als auch für mehrzweigige dynamische <code>if</code>/<code>for</code>/<code>ModuleList</code>-Modelle.</li><li><strong>TypeScript (<code>@synop-rs/synop</code>, Node-API v9)</strong>: <strong>80 / 80</strong> Node-20-Tests PASS (22 N-API-Translate-Ops, <code>tsc --noEmit</code> strict).</li><li><strong>C99 &amp; C++20 (<code>-fno-exceptions -fno-rtti</code>)</strong>: <strong>14 / 14</strong> CTest PASS (inkl. striktem C99 <code>-pedantic</code>, <code>synop_translate_test</code> und <code>synop_translate_no_except_test</code>).</li><li><strong>C# / Unity (<code>netstandard2.1</code> + <code>net8.0</code>)</strong>: <strong>43 / 43</strong> xUnit PASS (<code>TreatWarningsAsErrors</code>, <code>Unsafe.SizeOf</code> verifiziert <code>48B</code>/<code>32B</code>).</li><li><strong>Java 23 Panama FFM + Kotlin Multiplatform</strong>: <strong>187 / 187</strong> Gradle JUnit 5 PASS (<code>javac -Xlint:all -Werror</code>, <code>kotlinc allWarningsAsErrors = true</code>, <code>androidMain</code> <code>kotlinc -Werror</code> PASS).</li><li><strong>Syntax &amp; Algebra verifiziert (Laufzeit optional)</strong>:</li><li>Generierte Ziele <code>jax_flax_linen</code>, <code>jax_flax_nnx</code> und <code>jax_pure</code> sind über <code>ast.parse</code> + <code>compile</code> sowie exakte Rust-Gewichtstranspositions-Mathematik (<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, QKV, RoPE) verifiziert; die vollständige JAX-Laufzeitausführung erfordert die Installation von <code>jax</code> und <code>flax</code> in Ihrer Python-Umgebung.</li><li><strong>Dynamisches Python → Rust (<code>synop_rust</code>)</strong>:</li><li>Statische Modelle erzeugen vollständig kompilierbare Rust-Structs und Forward-Funktionen. Rewrites dynamischer Python-Kontrollflüsse nach <code>synop_rust</code> erzeugen strukturelle <code>struct</code>- und <code>if</code>/<code>for</code>-Skelette mit expliziten <code>// TODO(synop-hub)</code>-Markierungen überall dort, wo Python-Ausdrücke statische Rust-Typannotationen erfordern.</li></ul></section>
+<section id="guide-08-polyglot-interop-and-engines" class="chapter"><h1 id="08-polyglotte-native-interoperabilität-spiel--mobil-engines">08 — Polyglotte native Interoperabilität &amp; Spiel- / Mobil-Engines<a class="anchor" href="#08-polyglotte-native-interoperabilität-spiel--mobil-engines" aria-label="Link to section">#</a></h1>
+<p>SynOP stellt seinen reinen Rust-Kern für <strong>6 Host-Sprachen</strong> und <strong>4 Spiel-/Mobil-Zielplattformen</strong> aus einem einzigen kompilierten nativen Kern bereit — mit <strong>null <code>Python.h</code></strong>, <strong>null V8-C++-Headern</strong>, <strong>null <code>msvcp140</code>-Laufzeitabhängigkeit</strong> und <strong>100 % Symbol- und POD-Layout-Parität</strong>.</p>
+<hr />
+<h2 id="1-polyglotte-paritätsmatrix">1. Polyglotte Paritätsmatrix<a class="anchor" href="#1-polyglotte-paritätsmatrix" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Sprache / Plattform</th><th>Binding-Crate / Verzeichnis</th><th>ABI / Transport</th><th>Symbole / PODs</th><th>Live-RL-Trainer</th><th>Diagnostik &amp; Translate</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td><code>synop</code> + 21 Crates</td><td>Direkte Rust-API</td><td>Native 22-Crate-API</td><td>20 / 20</td><td>Vollständig</td></tr><tr><td><strong>Python</strong></td><td><code>src/python/</code> + <code>python/synop/</code></td><td><code>PyO3 0.23</code> + <code>maturin</code></td><td>Vollständige 18-Crate + <code>translate</code></td><td>20 / 20</td><td>Vollständig + Jupyter-HTML + AST-Rewriter</td></tr><tr><td><strong>TypeScript / JS</strong></td><td><code>crates/synop-node</code> + <code>ts/</code></td><td>Reines C Node-API v9 (<code>napi-rs</code>)</td><td>Vollständige 18-Crate + <code>Symbol.dispose</code></td><td>20 / 20</td><td>Vollständig (22 Translate-N-API-Ops)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td><code>crates/synop-ffi</code> + <code>cpp/</code></td><td>Reines C99 <code>libsynop_ffi</code></td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> PODs</td><td>20 / 20</td><td>Vollständig (20 Translate-C99-Ops)</td></tr><tr><td><strong>Unreal Engine 5.3+</strong></td><td><code>unreal/Plugins/SynOP/</code></td><td>C++20 <code>-fno-exceptions -fno-rtti</code> + UHT-Split</td><td><strong>1,759 / 1,759</strong> + <code>USynopVecEnvComponent</code></td><td>20 / 20</td><td>Vollständig</td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td><code>csharp/</code> + <code>unity/Packages/com.synop.runtime/</code></td><td>P/Invoke (<code>netstandard2.1</code> + <code>net8.0</code>, IL2CPP <code>__Internal</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>Unsafe.SizeOf</code></td><td>20 / 20</td><td>Vollständig (<code>SynopTranslationHub</code>)</td></tr><tr><td><strong>Java 23 (Desktop/Server)</strong></td><td><code>jvm/synop-java</code></td><td>JDK 23 Panama FFM (<code>MethodHandle</code> + <code>Linker.upcallStub</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>StructLayout</code></td><td>20 / 20</td><td>Vollständig (<code>SynopTranslate</code>)</td></tr><tr><td><strong>Android (Java 17 / Kotlin)</strong></td><td><code>jvm/synop-jni</code> + <code>jvm/synop-android</code></td><td>C99 JNI + <code>DirectByteBuffer</code> + <code>JavaVM</code> <code>GlobalRef</code></td><td><strong>74 / 74</strong> JNI-Parität + AAR</td><td><code>SyncVecEnv</code> Live-Brücke</td><td>Core + KMP-Fallback</td></tr><tr><td><strong>Kotlin Multiplatform &amp; iOS</strong></td><td><code>jvm/synop-kmp</code> + <code>ios/</code></td><td>KMP <code>commonMain</code>/<code>jvmMain</code>/<code>androidMain</code>/<code>iosMain</code> + <code>cinterop</code></td><td>Einheitliche KMP-API + <code>SynOPFFI.xcframework</code></td><td>Einheitliche KMP-API</td><td>Vollständig (<code>SynopTranslateKmp</code>)</td></tr></tbody></table></div>
+<hr />
+<h2 id="2-reine-c99-abi-firewall-cratessynop-ffi">2. Reine C99-ABI-Firewall (<code>crates/synop-ffi</code>)<a class="anchor" href="#2-reine-c99-abi-firewall-cratessynop-ffi" aria-label="Link to section">#</a></h2>
+<p><code>libsynop_ffi</code> (<code>cdylib</code> + <code>staticlib</code>) bildet das gemeinsame binäre Fundament für C, C++20, Unreal Engine 5, C#, Unity IL2CPP, Java 23 Panama FFM, Android JNI und iOS <code>cinterop</code>:</p>
+<ul><li><strong>Panic-Firewall</strong>: Jeder <code>extern &quot;C&quot;</code>-Einstiegspunkt umschließt die Ausführung mit <code>catch_unwind</code>, gestützt durch einen 1032-Byte-<code>Copy</code>-, <code>dlclose</code>-sicheren Thread-lokalen Fehlerpuffer (<code>synop_last_error_code()</code>, <code>synop_last_error_message()</code>). Rust-Panics wickeln niemals über FFI-Grenzen ab.</li><li><strong>Exakte POD-Layout-Verträge</strong>: Alle <strong>179</strong> <code>#[repr(C)]</code>-POD-Structs werden gleichzeitig verifiziert durch:</li><li>Rust <code>const _: () = assert!(size_of::&lt;T&gt;() == ...)</code></li><li>C99/C++20 <code>STATIC_ASSERT(sizeof(...))</code> (<code>cpp/include/synop/synop_c*.h</code>)</li><li>C# <code>Unsafe.SizeOf&lt;T&gt;()</code> (<code>csharp/SynOP.Tests/</code>)</li><li>Java 23 <code>MemoryLayout.byteSize()</code> (<code>jvm/synop-java/</code>)</li><li><strong>Zero-Exception C++20 RAII (<code>cpp/include/synop/</code>)</strong>:</li><li>Kompiliert sauber unter <code>-fno-exceptions -fno-rtti</code> (erforderlich für Unreal Engine sowie Embedded- und Game-Builds).</li><li>Jedes Handle ist ein 8-Byte-Move-Only-RAII-Wrapper mit Rückgabetyp <code>synop::Expected&lt;T, Error&gt;</code>.</li><li>Enthält das Zero-Byte-Compile-Time-<code>synop::TypedTensor&lt;FiniteState | MaskSafeState | UnverifiedState&gt;</code>.</li></ul>
+<hr />
+<h2 id="3-spiel-engine-integrationen">3. Spiel-Engine-Integrationen<a class="anchor" href="#3-spiel-engine-integrationen" aria-label="Link to section">#</a></h2>
+<h3 id="unreal-engine-53-unrealpluginssynop">Unreal Engine 5.3+ (<code>unreal/Plugins/SynOP/</code>)<a class="anchor" href="#unreal-engine-53-unrealpluginssynop" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Makrosichere Header-Hygiene</strong>: Getestet unter simulierter Unreal-Makro-Verschmutzung (<code>check</code>, <code>verify</code>, <code>TEXT</code>, <code>PI</code>, <code>MIN</code>, <code>MAX</code>, <code>UE_LOG</code>) in <code>cpp/tests/ue5_adapter_test.cpp</code>.</li><li><strong>Saubere UHT-Trennung</strong>:</li><li><code>SynopVecEnvBridge.h</code>: Reine C++20-Brücke (kompilierbar außerhalb des Unreal Header Tool)</li><li><code>SynopVecEnvComponent.h</code>: Top-Level-<code>UCLASS()</code> <code>USynopVecEnvComponent</code> ActorComponent für Blueprint-/C++-RL-Umgebungen</li><li><strong>Paketierung</strong>: ``<code>bash CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release ./scripts/pack_unreal_plugin.sh </code>``</li></ul>
+<h3 id="unity-unitypackagescomsynopruntime">Unity (<code>unity/Packages/com.synop.runtime/</code>)<a class="anchor" href="#unity-unitypackagescomsynopruntime" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Duales Ziel</strong>: <code>netstandard2.1</code> (C# 9.0, Unity 2021.3+ Mono &amp; IL2CPP AOT) sowie <code>.NET 8.0</code>.</li><li><strong>IL2CPP-AOT-bereit</strong>:</li><li>iOS &amp; WebGL linken <code>libsynop_ffi.a</code> (<code>staticlib</code>) über <code>[DllImport(&quot;__Internal&quot;)]</code>.</li><li>Sämtliche RL- und Diagnostik-Callbacks nutzen statische <code>[MonoPInvokeCallback]</code>-Delegates + <code>GCHandle</code>-Kontext-Pinning (kein Laufzeit-JIT-Emit).</li><li>Zero-GC-Adapter für <code>Span&lt;float&gt;</code> / <code>NativeArray&lt;float&gt;</code> unter <code>Runtime/Unity/</code> (verifiziert unter <code>#define UNITY_5_3_OR_NEWER</code>).</li><li><strong>Paketierung</strong>: ``<code>bash CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release ./scripts/pack_unity_upm.sh </code>``</li></ul>
+<hr />
+<h2 id="4-jvm--kotlin-multiplatform--mobil-integrationen">4. JVM-, Kotlin-Multiplatform- &amp; Mobil-Integrationen<a class="anchor" href="#4-jvm--kotlin-multiplatform--mobil-integrationen" aria-label="Link to section">#</a></h2>
+<h3 id="java-23-panama-ffm-jvmsynop-java">Java 23 Panama FFM (<code>jvm/synop-java</code>)<a class="anchor" href="#java-23-panama-ffm-jvmsynop-java" aria-label="Link to section">#</a></h3>
+<ul><li>Null JNI-Boilerplate auf Desktop-/Server-JVMs: Bindet alle <strong>1,759</strong> C99-Symbole direkt über <code>java.lang.foreign.Linker</code> und <code>MemorySegment</code>, mit deterministischem Off-Heap-Lebenszyklus via <code>Arena</code> (<code>AutoCloseable</code>) und Live-RL-/Diagnostik-Callbacks über <code>Linker.upcallStub</code>.</li></ul>
+<h3 id="android-art-jni-aar-jvmsynop-jni-jvmsynop-android">Android ART JNI &amp; AAR (<code>jvm/synop-jni</code>, <code>jvm/synop-android</code>)<a class="anchor" href="#android-art-jni-aar-jvmsynop-jni-jvmsynop-android" aria-label="Link to section">#</a></h3>
+<ul><li>Zielt auf Java 17 / Android ART (das kein Panama FFM mitliefert) über einen schlanken C99-JNI-Shim (<code>74 / 74</code> Methoden) mit Zero-Copy-<code>DirectByteBuffer</code> und einer Live-<code>JavaVM</code>-<code>GlobalRef</code>-<code>SyncVecEnv</code>-RL-Callback-Brücke.</li><li>Paketierung (erfordert Android NDK): <code>./scripts/pack_android_aar.sh</code></li></ul>
+<h3 id="kotlin-multiplatform-ios-jvmsynop-kmp-ios">Kotlin Multiplatform &amp; iOS (<code>jvm/synop-kmp</code>, <code>ios/</code>)<a class="anchor" href="#kotlin-multiplatform-ios-jvmsynop-kmp-ios" aria-label="Link to section">#</a></h3>
+<ul><li>Gemeinsame <code>commonMain</code>-Kotlin-API, gestützt durch <code>jvmMain</code> (Panama FFM), <code>androidMain</code> (JNI) und <code>iosMain</code> (Kotlin/Native <code>cinterop</code> gegen <code>synop_c.h</code> + <code>libsynop_ffi.a</code>).</li><li>Paketierung (erfordert macOS Xcode): <code>./scripts/pack_ios_xcframework.sh</code></li></ul>
+<hr />
+<h2 id="5-ssot-operator-schema-codegen-synop-xtask">5. SSOT Operator-Schema-Codegen (<code>synop-xtask</code>)<a class="anchor" href="#5-ssot-operator-schema-codegen-synop-xtask" aria-label="Link to section">#</a></h2>
+<p>Alle 6 Sprachen bleiben mit <code>synop-opschema::CORE_OP_TABLE</code> synchronisiert über:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen
+CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
+<p>Die generierten Artefakte liegen unter <code>generated/</code> (<code>python/</code>, <code>typescript/</code>, <code>cpp/</code>, <code>csharp/</code>, <code>java/</code>, <code>kotlin/</code>).</p></section>
+
+  <section id="appendix-crates" class="chapter">
+    <h1>Appendix A — 22 Workspace Crates</h1>
+    <div class="table-wrap"><table><thead><tr><th>Crate</th><th>Path</th><th>Safety</th><th>Description</th></tr></thead><tbody><tr><td><code>synop</code></td><td><code>.</code></td><td>audited</td><td>Pure Rust-native multi-hardware (GPU/TPU/NPU) deep learning framework</td></tr>
+<tr><td><code>synop-dtype</code></td><td><code>crates/synop-dtype</code></td><td>forbid(unsafe)</td><td>SynOP v1.3 #![no_std] zero-dependency storage formats, pure-integer SoftFloat, FP8, BitPacked1, and block quantization codecs</td></tr>
+<tr><td><code>synop-opschema</code></td><td><code>crates/synop-opschema</code></td><td>forbid(unsafe)</td><td>SynOP v1.3 L0 operator schema, 64B OpDescriptor, symbolic shape inference, and 14 domain op specs (no_std, zero external deps)</td></tr>
+<tr><td><code>synop-hal</code></td><td><code>crates/synop-hal</code></td><td>audited</td><td>SynOP v1.3 L0 Hardware Abstraction Layer — zero-external-dep PAL dynamic loader, dyn-compatible device traits, and runtime-loaded CUDA Driver/NVRTC backend.</td></tr>
+<tr><td><code>synop-xtask</code></td><td><code>crates/synop-xtask</code></td><td>audited</td><td>Deterministic single-AST 4-language ABI codegen (C99/C++20, Python ctypes, TypeScript) from synop-opschema (zero external deps)</td></tr>
+<tr><td><code>synop-compute</code></td><td><code>crates/synop-compute</code></td><td>audited</td><td>SynOP v1.3 L1 compute engine — caching block allocator, DenseTensor, and fused CPU (AVX2+FMA) &amp; GPU (CUDA NVRTC/cuBLASLt) deep learning kernels (zero external deps)</td></tr>
+<tr><td><code>synop-dist</code></td><td><code>crates/synop-dist</code></td><td>audited</td><td>SynOP L1.5 Multi-GPU Distributed Collectives (Runtime libnccl.so.2, Pluggable CollectiveBackend SPI, DDP, FSDP ZeRO-3)</td></tr>
+<tr><td><code>synop-tensor</code></td><td><code>crates/synop-tensor</code></td><td>audited</td><td>SynOP Layer 2: Standalone Matrix, Einsum, ScaledBlas/GroupedMM, Exact/Iterative/Randomized Linear Algebra (cuSOLVER + CPU), Sparse CSR/COO &amp; Spatial kNN (Zero-NN-Dep)</td></tr>
+<tr><td><code>synop-graph</code></td><td><code>crates/synop-graph</code></td><td>forbid(unsafe)</td><td>SynOP v1.3 L2 Static SSA Graph IR, Compiler Passes (DCE/CSE/Fusion), Static Memory Planner &amp; CUDA Graph Capture/Replay</td></tr>
+<tr><td><code>synop-autograd</code></td><td><code>crates/synop-autograd</code></td><td>forbid(unsafe)</td><td>SynOP v1.3 L2/L3a reverse-mode automatic differentiation Tape/VJP engine and fused AdamW optimizer (zero external deps)</td></tr>
+<tr><td><code>synop-io</code></td><td><code>crates/synop-io</code></td><td>audited</td><td>SynOP v1.3 native zero-dependency Safetensors v1 and GGUF v3 checkpoint/weight I/O</td></tr>
+<tr><td><code>synop-nn</code></td><td><code>crates/synop-nn</code></td><td>forbid(unsafe)</td><td>SynOP v1.3 L4 Neural Network Modules, KV-Cache, and LlamaForCausalLM (zero external crates)</td></tr>
+<tr><td><code>synop-vision</code></td><td><code>crates/synop-vision</code></td><td>forbid(unsafe)</td><td>SynOP Vision Ecosystem (torchvision &amp; timm): RoIAlign/GridSample/NMS/GIoU/SwinWindow ops, VisionTransforms (Mixup/CutMix/Augment), and ConvNeXt/Swin/ViT/MBConv/FPN/SE backbones — zero external crates</td></tr>
+<tr><td><code>synop-audio</code></td><td><code>crates/synop-audio</code></td><td>forbid(unsafe)</td><td>SynOP Audio Ecosystem (torchaudio): STFT/Mel/MFCC/Griffin-Lim/SincResample/MuLaw/SpecAugment/RNN-T DSP kernels, acoustic frontends, and Conformer/RNN-T/RVQ/FSQ speech models — zero external crates</td></tr>
+<tr><td><code>synop-3d</code></td><td><code>crates/synop-3d</code></td><td>forbid(unsafe)</td><td>SynOP 3D &amp; Neural Rendering Ecosystem: 3D Gaussian Splatting (EWA projection + tile rasterizer), Instant-NGP HashGrid NeRF volume rendering, and PointNet++ 3D spatial layers — zero external crates</td></tr>
+<tr><td><code>synop-inspect</code></td><td><code>crates/synop-inspect</code></td><td>forbid(unsafe)</td><td>SynOP Layer 3b: Zero-Overhead Introspection, ActiveSessionRegistry, Online Welford, Param Geometry, Pre/Post-Sync GradTap, Higher-Order Curvature, CKA/Procrustes, N-Shadow SQNR &amp; Domain Forensics</td></tr>
+<tr><td><code>synop-model</code></td><td><code>crates/synop-model</code></td><td>forbid(unsafe)</td><td>SynOP Layer 4: Model Organization, Frozen Multi-Net Topology, Zero-Copy WeightBank, CoW StateBank, 4-Domain PrecisionMap, Orthogonal AdapterBank &amp; 6-Family ModalityRouter</td></tr>
+<tr><td><code>synop-serve</code></td><td><code>crates/synop-serve</code></td><td>audited</td><td>SynOP Layer 5: Pure Inference Serving Engine (Continuous Batching, Paged KV/State Pool, Collision-Proof Prefix Radix Cache, Stateless Philox Decode, Disaggregated KV Transfer, Speculative + Multi-LoRA SGMV, Zero-Stall Telemetry &amp; Governance — Zero Training / Zero External Crates)</td></tr>
+<tr><td><code>synop-framework</code></td><td><code>crates/synop-framework</code></td><td>forbid(unsafe)</td><td>SynOP Layer 6: Thin composable training and universal RL framework (LLM RLHF/TRL, Image/Video Diffusion &amp; Flow RL, General On/Off-Policy Control RL)</td></tr>
+<tr><td><code>synop-translate</code></td><td><code>crates/synop-translate</code></td><td>forbid(unsafe)</td><td>SynOP Interop Axis 1: Central Hub Canonical Model IR, DialectVerifier, Bidirectional Weight/Layout Translator, Multi-Target Code Emitter (PyTorch / HF / JAX-Flax / SynOP), and Live Numerical Equivalence Oracle</td></tr>
+<tr><td><code>synop-ffi</code></td><td><code>crates/synop-ffi</code></td><td>audited</td><td>Pure C99 ABI + PanicFirewall + C++20 RAII bridge for SynOP</td></tr>
+<tr><td><code>synop-node</code></td><td><code>crates/synop-node</code></td><td>audited</td><td>Pure C Node-API v9 (napi-rs) native addon for SynOP TypeScript/JavaScript (@synop-rs/synop)</td></tr></tbody></table></div>
+  </section>
+
+  <section id="appendix-pods" class="chapter">
+    <h1>Appendix B — 179 Fixed-Layout C99 FFI PODs</h1>
+    <div class="table-wrap"><table><thead><tr><th>POD Struct</th><th>Size</th><th>Header</th></tr></thead><tbody><tr><td><code>SynopAudioCatalog</code></td><td>72 B</td><td><code>synop_c_audio.h</code></td></tr>
+<tr><td><code>SynopAudioStftConfig</code></td><td>20 B</td><td><code>synop_c_audio.h</code></td></tr>
+<tr><td><code>SynopAdadeltaConfig</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopAdafactorConfig</code></td><td>20 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopAdagradConfig</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopAdamConfig</code></td><td>24 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopAdamWConfig</code></td><td>24 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopAutogradRuntimeCatalog</code></td><td>24 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopFixedPointInfo</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopImplicitVjpInfo</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopLbfgsConfig</code></td><td>32 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopLbfgsStepResult</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopLionConfig</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopMuonConfig</code></td><td>24 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopNAdamConfig</code></td><td>24 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopRAdamConfig</code></td><td>20 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopRmspropConfig</code></td><td>24 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopSgdConfig</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopTapeLossNode</code></td><td>16 B</td><td><code>synop_c_autograd.h</code></td></tr>
+<tr><td><code>SynopAelifParams</code></td><td>48 B</td><td><code>synop_c_compute.h</code></td></tr>
+<tr><td><code>SynopComplex64</code></td><td>16 B</td><td><code>synop_c_compute.h</code></td></tr>
+<tr><td><code>SynopComputeKernelCatalog</code></td><td>48 B</td><td><code>synop_c_compute.h</code></td></tr>
+<tr><td><code>SynopFlashAttnReceipt</code></td><td>136 B</td><td><code>synop_c_compute.h</code></td></tr>
+<tr><td><code>SynopGrpoLossResult</code></td><td>40 B</td><td><code>synop_c.h</code></td></tr>
+<tr><td><code>SynopNumericStatusInfo</code></td><td>12 B</td><td><code>synop_c.h</code></td></tr>
+<tr><td><code>SynopAdjointCheckInfo</code></td><td>48 B</td><td><code>synop_c_diagnostics.h</code></td></tr>
+<tr><td><code>SynopGradCheckInfo</code></td><td>56 B</td><td><code>synop_c_diagnostics.h</code></td></tr>
+<tr><td><code>SynopJacobianSpectrumInfo</code></td><td>80 B</td><td><code>synop_c_diagnostics.h</code></td></tr>
+<tr><td><code>SynopLayerHealthInfo</code></td><td>64 B</td><td><code>synop_c_diagnostics.h</code></td></tr>
+<tr><td><code>SynopTensorNormInfo</code></td><td>112 B</td><td><code>synop_c_diagnostics.h</code></td></tr>
+<tr><td><code>SynopDistRuntimeCatalog</code></td><td>28 B</td><td><code>synop_c_dist.h</code></td></tr>
+<tr><td><code>SynopCompileContextCheck</code></td><td>132 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopComplex128Pair</code></td><td>16 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopDTypeCodecCatalog</code></td><td>52 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopDTypeInfo</code></td><td>112 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopFloatSpecInfo</code></td><td>64 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopFloatSpecLimitsInfo</code></td><td>96 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopInferredTensorMeta</code></td><td>136 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopNvfp4TwoLevelScales</code></td><td>16 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopOpDescriptorInfo</code></td><td>592 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopOpDetailsInfo</code></td><td>1056 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopOpNumericPolicyInfo</code></td><td>208 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopOpSchemaSlotCatalog</code></td><td>36 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopQuantBlockSpecInfo</code></td><td>108 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopQuantSliceVerdict</code></td><td>72 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopRngDomains</code></td><td>104 B</td><td><code>synop_c_foundation.h</code></td></tr>
+<tr><td><code>SynopCheckpointMetaInfo</code></td><td>160 B</td><td><code>synop_c_framework.h</code></td></tr>
+<tr><td><code>SynopFrameworkCatalog</code></td><td>32 B</td><td><code>synop_c_framework.h</code></td></tr>
+<tr><td><code>SynopMetricEntry</code></td><td>72 B</td><td><code>synop_c_framework.h</code></td></tr>
+<tr><td><code>SynopStepSummaryInfo</code></td><td>40 B</td><td><code>synop_c_framework.h</code></td></tr>
+<tr><td><code>SynopTrainConfigInfo</code></td><td>80 B</td><td><code>synop_c_framework.h</code></td></tr>
+<tr><td><code>SynopTrainRunSummaryInfo</code></td><td>32 B</td><td><code>synop_c_framework.h</code></td></tr>
+<tr><td><code>SynopGeneralFusionReport</code></td><td>20 B</td><td><code>synop_c_graph.h</code></td></tr>
+<tr><td><code>SynopGraphCompilerCatalog</code></td><td>128 B</td><td><code>synop_c_graph.h</code></td></tr>
+<tr><td><code>SynopPassReport</code></td><td>24 B</td><td><code>synop_c_graph.h</code></td></tr>
+<tr><td><code>SynopSymBinding</code></td><td>16 B</td><td><code>synop_c_graph.h</code></td></tr>
+<tr><td><code>SynopSymBounds</code></td><td>16 B</td><td><code>synop_c_graph.h</code></td></tr>
+<tr><td><code>SynopCpuIsaInfo</code></td><td>72 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopDeviceInfo</code></td><td>320 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopForkEpochInfo</code></td><td>16 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopGpuArchProfileInfo</code></td><td>120 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopHalAbiCatalog</code></td><td>56 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopLaunchGridInfo</code></td><td>40 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopNvrtcTargetInfo</code></td><td>124 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopPjrtBufferTypes</code></td><td>16 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopSlabProbeInfo</code></td><td>88 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopWxCodeBufferInfo</code></td><td>12 B</td><td><code>synop_c_hal.h</code></td></tr>
+<tr><td><code>SynopActivationStatsInfo</code></td><td>64 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopAttentionForensicsInfo</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopChannelEqualizationInfo</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopGradConflictInfo</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopGradSnrInfo</code></td><td>40 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopGradTapInfo</code></td><td>32 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopHessianSpectrumInfo</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopHwTelemetrySampleInfo</code></td><td>40 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopInspectRuntimeCatalog</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopLayerQuantMetricsInfo</code></td><td>48 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopMoeRoutingForensicsInfo</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopNonFiniteCounts</code></td><td>16 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopParamDeltaInfo</code></td><td>48 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopParamDistributionInfo</code></td><td>88 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopParamSpectralInfo</code></td><td>88 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopPluginSummaryInfo</code></td><td>192 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopProbeStreamRecordInfo</code></td><td>88 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopProbeWeaveDirectiveInfo</code></td><td>32 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopQuantPathRecInfo</code></td><td>80 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopQuantRecommendationHeader</code></td><td>32 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopSpikeForensicsInfo</code></td><td>24 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopStepBoundaryMarkerInfo</code></td><td>32 B</td><td><code>synop_c_inspect.h</code></td></tr>
+<tr><td><code>SynopGgmlConstants</code></td><td>36 B</td><td><code>synop_c_io.h</code></td></tr>
+<tr><td><code>SynopGgufTensorInfo</code></td><td>288 B</td><td><code>synop_c_io.h</code></td></tr>
+<tr><td><code>SynopIoFormatCatalog</code></td><td>60 B</td><td><code>synop_c_io.h</code></td></tr>
+<tr><td><code>SynopModelArchitectureCatalog</code></td><td>48 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelCardInfo</code></td><td>208 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelEncoderProjectorBridgeInfo</code></td><td>144 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelHfConfigInfo</code></td><td>112 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelKvCachePrecisionInfo</code></td><td>84 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelModalitySpanHeaderInfo</code></td><td>112 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelPrecisionPathInfo</code></td><td>104 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelPrecisionScopeInfo</code></td><td>152 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelQatStePolicyInfo</code></td><td>8 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelStateStampInfo</code></td><td>24 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelTopologyInfo</code></td><td>120 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopModelWeightSourceInfo</code></td><td>64 B</td><td><code>synop_c_model.h</code></td></tr>
+<tr><td><code>SynopNnBitPackedStats</code></td><td>16 B</td><td><code>synop_c_nn.h</code></td></tr>
+<tr><td><code>SynopNnCatalog</code></td><td>64 B</td><td><code>synop_c_nn.h</code></td></tr>
+<tr><td><code>SynopNnDiffusionStepConfig</code></td><td>32 B</td><td><code>synop_c_nn.h</code></td></tr>
+<tr><td><code>SynopNnLlamaConfig</code></td><td>32 B</td><td><code>synop_c_nn.h</code></td></tr>
+<tr><td><code>SynopNnMaskedDiffusionElbo</code></td><td>16 B</td><td><code>synop_c_nn.h</code></td></tr>
+<tr><td><code>SynopNnMoeTelemetry</code></td><td>32 B</td><td><code>synop_c_nn.h</code></td></tr>
+<tr><td><code>SynopNnRaonProjectionMetrics</code></td><td>16 B</td><td><code>synop_c_nn.h</code></td></tr>
+<tr><td><code>SynopRlAlignmentSpan</code></td><td>32 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlCatalog</code></td><td>32 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlDiffusionDpoSummary</code></td><td>16 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlDpoConfig</code></td><td>72 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlEnvStepInfo</code></td><td>16 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlGrpoConfig</code></td><td>72 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlOpdConfig</code></td><td>72 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlOpdLossSummary</code></td><td>16 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlPolicyLossSummary</code></td><td>48 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlPpoConfig</code></td><td>88 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlPreferenceLossSummary</code></td><td>40 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlReplayTransitionInfo</code></td><td>40 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlRewardConfig</code></td><td>24 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlSacAlphaSummary</code></td><td>16 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlSftConfig</code></td><td>24 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlStepSummary</code></td><td>64 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlWeightSyncReceipt</code></td><td>48 B</td><td><code>synop_c_rl.h</code></td></tr>
+<tr><td><code>SynopRlAudioLmDpoConfig</code></td><td>128 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlAudioLmGrpoConfig</code></td><td>176 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlAudioLmOpdConfig</code></td><td>144 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlDiffusionDpoConfig</code></td><td>24 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlDmdConfig</code></td><td>56 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlDqnConfig</code></td><td>112 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlDreamerConfig</code></td><td>96 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlEnvPpoConfig</code></td><td>88 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlFlowGrpoConfig</code></td><td>80 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlReflConfig</code></td><td>40 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlSacConfig</code></td><td>104 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlScmConfig</code></td><td>32 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlSelfForcingConfig</code></td><td>48 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlVideoGrpoConfig</code></td><td>96 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopRlWorldModelUpdateStats</code></td><td>40 B</td><td><code>synop_c_rl_trainers.h</code></td></tr>
+<tr><td><code>SynopServeCatalogInfo</code></td><td>48 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeCoalescedPageRun</code></td><td>32 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeDecodeBucketStats</code></td><td>24 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeDisaggConfig</code></td><td>24 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeKvLayerTelemetryRec</code></td><td>32 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeKvQuantDescInfo</code></td><td>24 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeKvRewindInfo</code></td><td>32 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeMinMaxUs</code></td><td>16 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeOffloadPrefetchStats</code></td><td>48 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServePreemptionAction</code></td><td>16 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServePreemptionCandidate</code></td><td>32 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServePrefixCacheMetrics</code></td><td>56 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServePrefixMatchInfo</code></td><td>24 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeResponseInfo</code></td><td>24 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeSampledTokenInfo</code></td><td>32 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeSamplingParams</code></td><td>48 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeSloSnapshot</code></td><td>80 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeStateSlotHandle</code></td><td>16 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeStepPlanInfo</code></td><td>16 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeSubmittedIds</code></td><td>16 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeTokenBudgetPlanner</code></td><td>48 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeTokenStreamFrame</code></td><td>32 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopServeWeightSwapReceipt</code></td><td>24 B</td><td><code>synop_c_serve.h</code></td></tr>
+<tr><td><code>SynopKrylovStats</code></td><td>16 B</td><td><code>synop_c_tensor.h</code></td></tr>
+<tr><td><code>SynopLinalgTelemetryInfo</code></td><td>24 B</td><td><code>synop_c_tensor.h</code></td></tr>
+<tr><td><code>SynopRadiusNeighbor</code></td><td>16 B</td><td><code>synop_c_tensor.h</code></td></tr>
+<tr><td><code>SynopSlogdetResult</code></td><td>16 B</td><td><code>synop_c_tensor.h</code></td></tr>
+<tr><td><code>SynopTensorBackendCatalog</code></td><td>48 B</td><td><code>synop_c_tensor.h</code></td></tr>
+<tr><td><code>SynopTensorMetaInfo</code></td><td>184 B</td><td><code>synop_c_tensor.h</code></td></tr>
+<tr><td><code>SynopCameraIntrinsics</code></td><td>72 B</td><td><code>synop_c_three_d.h</code></td></tr>
+<tr><td><code>SynopHashGridConfig</code></td><td>20 B</td><td><code>synop_c_three_d.h</code></td></tr>
+<tr><td><code>SynopThreeDCatalog</code></td><td>44 B</td><td><code>synop_c_three_d.h</code></td></tr>
+<tr><td><code>SynopEquivalenceReport</code></td><td>48 B</td><td><code>synop_c_translate.h</code></td></tr>
+<tr><td><code>SynopHubCertSummary</code></td><td>32 B</td><td><code>synop_c_translate.h</code></td></tr>
+<tr><td><code>SynopVisionBox4</code></td><td>16 B</td><td><code>synop_c_vision.h</code></td></tr>
+<tr><td><code>SynopVisionLayerCatalog</code></td><td>128 B</td><td><code>synop_c_vision.h</code></td></tr></tbody></table></div>
+  </section>
+</body>
+</html>

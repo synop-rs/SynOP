@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>02. 안전성 및 수치 무결성 아키텍처 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">홈</a>
+      <a href="../guides/01-getting-started.html">가이드</a>
+      <a href="../api-explorer.html">API 탐색기</a>
+      <a href="../architecture.html">아키텍처</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko" selected>KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">개요</div>
+        <a href="../index.html">홈</a>
+        <a href="../api-explorer.html">API 탐색기</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">아키텍처</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개발자 매뉴얼</div>
+        <a href="../guides/01-getting-started.html">01. 시작하기 및 다중 언어 빌드 매트릭스</a>
+<a href="../guides/02-safety-and-numeric-integrity.html" class="active">02. 안전성 및 수치 무결성 아키텍처</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인</a>
+<a href="../guides/04-models-and-serving.html">04. 모델 및 고처리량 서빙</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 범용 강화학습 및 사후 학습</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">다운로드 및 레퍼런스</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">오프라인 단일 핸드북</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="02-안전성-및-수치-무결성-아키텍처">02 — 안전성 및 수치 무결성 아키텍처<a class="anchor" href="#02-안전성-및-수치-무결성-아키텍처" aria-label="Link to section">#</a></h1>
+<p>딥러닝 프레임워크에서는 눈에 띄지 않는 프로덕션 버그가 빈번히 발생합니다. OOM이나 크기 0 할당 이후 발생하는 널 디바이스 포인터, 인과 어텐션 마스크(causal attention mask)나 혼합 정밀도 역전파 과정에서 조용히 전파되는 <code>NaN</code>/<code>Inf</code>, 그리고 비결정적인 전역 RNG 상태 변이가 대표적인 예입니다.</p>
+<p>SynOP은 <strong>NULL, NaN, Inf 제거를 사후 보완이 아닌 일급(first-class) 타입 시스템 불변량</strong>으로 다룹니다.</p>
+<hr />
+<h2 id="1-5계층-방어-모델">1. 5계층 방어 모델<a class="anchor" href="#1-5계층-방어-모델" aria-label="Link to section">#</a></h2>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    L1[&quot;1. 크레이트 경계&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;프로덕션 .unwrap() 0건&quot;]
+    L2[&quot;2. 물리적 NULL 배제&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
+    L3[&quot;3. 도메인 스칼라 뉴타입&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
+    L4[&quot;4. 0바이트 타입스테이트&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
+    L5[&quot;5. 추가 패스 없는 래치&lt;br/&gt;4B DeviceNumericStatus&lt;br/&gt;아핀 VerifiedGrads&amp;lt;&#x27;a&amp;gt;&quot;]
+
+    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<hr />
+<h2 id="2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책">2. 크레이트 수준 <code>unsafe</code> 격리 및 <code>.unwrap()</code> 제로 정책<a class="anchor" href="#2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책" aria-label="Link to section">#</a></h2>
+<ul><li><strong>순수 Rust 코어 크레이트</strong>(<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-dist</code>, <code>synop-graph</code>, <code>synop-tensor</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-serve</code>, <code>synop-framework</code>, <code>synop-translate</code>)는 크레이트 루트에서 <code>#![forbid(unsafe_code)]</code>를 강제합니다.</li><li><strong><code>unsafe</code> 격리</strong>: <code>unsafe</code>는 OS 및 하드웨어 경계 모듈(<code>synop-hal::pal</code>, 디바이스 드라이버 동적 로더, <code>synop-ffi</code> / <code>synop-node</code>의 FFI ABI 진입점) 내부에만 엄격히 한정되며 명시적인 불변량에 따라 감사됩니다.</li><li><strong>프로덕션 <code>.unwrap()</code> 금지</strong>: 프로덕션 코드는 패닉(panic)을 일으키는 대신 타입이 지정된 오류(<code>ComputeError</code>, <code>HalError</code>, <code>InspectError</code>, <code>TranslateError</code> 등)를 반환합니다.</li><li><strong>NaN 비안전 정렬 금지</strong>: <code>clippy.toml</code>에서 <code>partial_cmp</code> 사용을 금지하고 전순서 비교(<code>f32::total_cmp</code> / <code>f64::total_cmp</code>)를 강제하여, <code>NaN</code>이 정렬, <code>argmax</code>, top-<span class="math">k</span> 라우팅을 조용히 망가뜨리지 않도록 합니다.</li></ul>
+<hr />
+<h2 id="3-물리적-null-배제-synop-hal">3. 물리적 NULL 배제 (<code>synop-hal</code>)<a class="anchor" href="#3-물리적-null-배제-synop-hal" aria-label="Link to section">#</a></h2>
+<p>크기 0 텐서와 미할당 버퍼는 GPU 드라이버와 C FFI 경계 전반에서 널 포인터 역참조를 유발하는 흔한 원인입니다.</p>
+<p>SynOP은 <code>synop-hal</code>에서 백킹 스토리지를 구조적으로 분리합니다:</p>
+<ul><li><code>DeviceAddr(NonZeroU64)</code>: 할당된 디바이스 포인터는 타입 수준에서 0이 아님이 보장됩니다. <code>DeviceAddr::new(0)</code> 호출은 <code>Err(HalError::NullPointer)</code>를 반환합니다.</li><li><code>DeviceBacking</code>:</li><li><code>DeviceBacking::Empty</code> — 크기 0 뷰/텐서이며 디바이스 주소로 역참조할 수 없습니다.</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, bytes: usize, ... }</code> — 물리적으로 널이 아닌 할당 영역입니다.</li><li>C99/C++20/C#/Java FFI(<code>synop-ffi</code>) 전반에서 모든 불투명 핸들은 널 검사 방화벽과 스레드 로컬 <code>PanicFirewall</code>(<code>catch_unwind</code> + 오류 코드 + <code>synop_last_error_message()</code>)을 통과하므로, Rust 패닉이 ABI 경계를 넘어 언와인드(unwind)되는 일이 절대 발생하지 않습니다.</li></ul>
+<hr />
+<h2 id="4-도메인-수치-뉴타입-synop-dtype">4. 도메인 수치 뉴타입 (<code>synop-dtype</code>)<a class="anchor" href="#4-도메인-수치-뉴타입-synop-dtype" aria-label="Link to section">#</a></h2>
+<p>하이퍼파라미터, 확률, 손실 가중치, 학습률은 오버헤드가 없는 뉴타입(newtype)을 통해 생성 시점에 단 한 번 검증됩니다:</p>
+<div class="table-wrap"><table><thead><tr><th>타입</th><th>불변량</th><th>주요 용도</th></tr></thead><tbody><tr><td><code>FiniteF32</code> / <code>FiniteF64</code></td><td><code>v.is_finite()</code> (<code>NaN</code>, <code>+Inf</code>, <code>-Inf</code> 거부)</td><td>손실값, 보상(reward), 그래디언트 클립, 온도(temperature)</td></tr><tr><td><code>PositiveF32</code> / <code>PositiveF64</code></td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>eps</code>, 학습률, 분산 하한, RoPE <code>theta</code></td></tr><tr><td><code>NonNegativeF32</code></td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td>가중치 감쇠(weight decay), L1/L2 노름, KL 페널티</td></tr><tr><td><code>UnitIntervalF32</code></td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td>드롭아웃 비율, EMA 감쇠율, PPO 클립 <span class="math">\epsilon</span></td></tr><tr><td><code>LogProbF32</code></td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td>RLVR(<code>GRPO</code>, <code>PPO</code>, <code>DPO</code>)에서의 토큰 로그 확률</td></tr></tbody></table></div>
+<hr />
+<h2 id="5-0바이트-팬텀-타입스테이트-typedtensors-synop-compute">5. 0바이트 팬텀 타입스테이트: <code>TypedTensor&lt;S&gt;</code> (<code>synop-compute</code>)<a class="anchor" href="#5-0바이트-팬텀-타입스테이트-typedtensors-synop-compute" aria-label="Link to section">#</a></h2>
+<p>인과 어텐션 마스크는 <code>softmax</code> 적용 전에 정당하게 <span class="math">-\infty</span> (<code>-inf</code>)를 포함합니다. 모든 텐서를 일괄적으로 &quot;유한(finite)&quot;으로 취급하면 표준 인과 마스킹을 금지하거나 NaN/Inf 검사를 통째로 포기해야 하는 딜레마에 빠집니다.</p>
+<p>SynOP은 이를 <strong>0바이트 <code>PhantomData</code> 타입스테이트</strong>(<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code>)로 해결합니다:</p>
+<ul><li><code>TypedTensor&lt;Unverified&gt;</code>: 새로 로드되었거나 외부에서 유입된 텐서이며, 안전한 수치 파이프라인에 진입하기 전에 반드시 검증해야 합니다.</li><li><code>TypedTensor&lt;Finite&gt;</code>: <code>NaN</code> 및 <code>±Inf</code>가 없음이 증명된 상태입니다.</li><li><code>TypedTensor&lt;MaskSafe&gt;</code>: <code>NaN</code> 및 <code>+Inf</code>가 없음이 증명되었으며, 가산 어텐션 마스크 용도에 한해 <code>-Inf</code>를 허용하는 상태입니다.</li></ul>
+<h3 id="상태-전이-컴파일-타임-강제">상태 전이 (컴파일 타임 강제)<a class="anchor" href="#상태-전이-컴파일-타임-강제" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>복사</button></div><pre><code class="language-text">DenseTensor / Unverified
+   ├── verify_finite() ──────────▶ TypedTensor&lt;Finite&gt;
+   └── causal_mask_f32() ────────▶ TypedTensor&lt;MaskSafe&gt;
+
+TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
+   └── apply_additive_mask() ────▶ TypedTensor&lt;MaskSafe&gt;
+           └── softmax_mask_safe() ──▶ TypedTensor&lt;Finite&gt;   (purifies -inf -&gt; 0.0!)</code></pre></div>
+<p>이 동일한 타입스테이트는 Rust(<code>synop_compute::TypedTensor&lt;S&gt;</code>)뿐만 아니라 <strong>C++20</strong>(<code>synop::TypedTensor&lt;synop::FiniteState&gt;</code> / <code>MaskSafeState</code> / <code>UnverifiedState</code>, 런타임 오버헤드 0)과 <strong>C#</strong>(<code>TypedTensor&lt;FiniteState&gt;</code>)에서도 그대로 유지됩니다.</p>
+<hr />
+<h2 id="6-추가-패스-없는-수치-래치-및-아핀-verifiedgradsa">6. 추가 패스 없는 수치 래치 및 아핀 <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#6-추가-패스-없는-수치-래치-및-아핀-verifiedgradsa" aria-label="Link to section">#</a></h2>
+<p>대규모 모델에서 모든 그래디언트 텐서를 별도의 커널로 검사하면 메모리 대역폭이 크게 낭비됩니다. SynOP은 2단계 무추가패스(zero-extra-pass) 설계를 사용합니다:</p>
+<ol><li><strong>4바이트 락프리 <code>DeviceNumericStatus</code> 래치</strong>: 연산 커널과 역전파 패스가 출력을 기록하는 동일한 메모리 패스 안에서 비트플래그(<code>HAS_NAN</code>, <code>HAS_INF</code>, <code>HAS_SUBNORMAL</code>)를 원자적으로 설정합니다.</li><li><strong>아핀 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 토큰</strong>:</li><li><code>verify_grads(...)</code>가 래치 및 그래디언트 버퍼를 검사하여 모든 그래디언트가 유한할 때만 일회용 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 권한 토큰을 생성합니다.</li><li><code>Optimizer::step_verified(&amp;mut self, verified: VerifiedGrads&lt;&#x27;_&gt;)</code>는 이 토큰을 값으로 <strong>소비(consume)</strong>하므로, 손상된 <code>NaN</code>/<code>Inf</code> 그래디언트가 모델 파라미터에 적용될 수 없음을 컴파일 타임에 보장합니다.</li></ol>
+<hr />
+<h2 id="7-결정적-키-기반-prng-philoxrng">7. 결정적 키 기반 PRNG (<code>PhiloxRng</code>)<a class="anchor" href="#7-결정적-키-기반-prng-philoxrng" aria-label="Link to section">#</a></h2>
+<p>전역 가변 RNG 상태는 다중 GPU, 다중 스레드 및 크로스 프레임워크 실행에서 재현성을 깨뜨립니다.</p>
+<ul><li><code>synop-dtype::PhiloxRng</code>는 명시적 도메인 분리(<code>RngDomain::WEIGHT_INIT</code>, <code>RngDomain::DROPOUT</code>, <code>RngDomain::SAMPLING</code>, <code>RngDomain::EXPLORATION</code>)를 갖춘 카운터 기반 <strong>Philox-4x32-10</strong>을 구현합니다.</li><li><code>synop-translate</code>가 상태 기반 <code>torch.randn(...)</code>을 사용하는 PyTorch 모델을 수집하면, <code>DialectVerifier</code>(캐노니컬 모드)와 <code>SourceRewriter</code>(하이브리드 리라이트 모드) 모두 이를 명시적인 키 기반 <code>PhiloxRng</code> / <code>jax.random.split</code> 스트림으로 자동 승격(lift)합니다.</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. 시작하기 및 다중 언어 빌드 매트릭스</a><a href="03-core-stack-compute-nn-domains.html">03. 코어 스택: HAL, 연산, NN 및 도메인 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-5계층-방어-모델">1. 5계층 방어 모델</a><a class="lvl-2" href="#2-크레이트-수준-unsafe-격리-및-unwrap-제로-정책">2. 크레이트 수준 unsafe 격리 및 .unwrap() 제로 정책</a><a class="lvl-2" href="#3-물리적-null-배제-synop-hal">3. 물리적 NULL 배제 (synop-hal)</a><a class="lvl-2" href="#4-도메인-수치-뉴타입-synop-dtype">4. 도메인 수치 뉴타입 (synop-dtype)</a><a class="lvl-2" href="#5-0바이트-팬텀-타입스테이트-typedtensors-synop-compute">5. 0바이트 팬텀 타입스테이트: TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#상태-전이-컴파일-타임-강제">상태 전이 (컴파일 타임 강제)</a><a class="lvl-2" href="#6-추가-패스-없는-수치-래치-및-아핀-verifiedgradsa">6. 추가 패스 없는 수치 래치 및 아핀 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-2" href="#7-결정적-키-기반-prng-philoxrng">7. 결정적 키 기반 PRNG (PhiloxRng)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>07. SynOP 中心枢纽转译器 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/07-synop-central-hub-transpiler.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">首页</a>
+      <a href="../guides/01-getting-started.html">开发指南</a>
+      <a href="../api-explorer.html">API 浏览器</a>
+      <a href="../architecture.html">系统架构</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh" selected>ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">概览</div>
+        <a href="../index.html">首页</a>
+        <a href="../api-explorer.html">API 浏览器</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">系统架构</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发者手册</div>
+        <a href="../guides/01-getting-started.html">01. 快速开始与构建矩阵</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 安全性与数值完整性</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域</a>
+<a href="../guides/04-models-and-serving.html">04. 模型库与高吞吐推理服务</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 通用强化学习与后训练</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
+<a href="../guides/07-synop-central-hub-transpiler.html" class="active">07. SynOP 中心枢纽转译器</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">下载与参考资料</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">单文件离线手册（支持打印 PDF）</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="07-synop-中心枢纽转译器与精准源码重写器synop-translate">07 — SynOP 中心枢纽转译器与精准源码重写器（<code>synop-translate</code>）<a class="anchor" href="#07-synop-中心枢纽转译器与精准源码重写器synop-translate" aria-label="Link to section">#</a></h1>
+<p><code>synop-translate</code>（<strong>互操作轴 1</strong>，<code>#![forbid(unsafe_code)]</code>，<strong>零外部 crate 依赖</strong>）将 <strong>SynOP 确立为必经中心枢纽</strong>，在 <strong>7 种目标方言</strong>之间实现自动化跨框架代码转换、权重布局转置与数值等价性认证：</p>
+<p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
+<p>与脆弱的 <span class="math">N \times N</span> 两两互转不同，<strong>所有源框架都必须经由 SynOP 中心枢纽中转</strong>（<code>N -&gt; SynOP Hub -&gt; N</code>），从而统一保障副作用净化、布局代数变换与数值校验。</p>
+<hr />
+<h2 id="1-中心辐射hub-and-spoke双模架构">1. 中心辐射（Hub-and-Spoke）双模架构<a class="anchor" href="#1-中心辐射hub-and-spoke双模架构" aria-label="Link to section">#</a></h2>
+<p>真实世界中的机器学习代码主要分为两类：<strong>静态架构模型</strong>（配置驱动的 LLM/ViT、残差 MLP、标准网络块）与<strong>动态宿主逻辑模型</strong>（<code>if use_cache:</code>、<code>for layer in self.layers:</code>、KV 缓存切片、MoE 路由、多元组返回值）。</p>
+<p>SynOP 通过单一统一接口（<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>）同时处理<strong>两类场景</strong>：</p>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
+    SRC[&quot;源码输入&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;或 HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;包含动态控制流？&quot;}
+
+    DET --&gt;|&quot;否（静态模型 / HF 配置）&quot;| CAN[&quot;规范模式 (Canonical Mode)&lt;br/&gt;AST 导入 / HF 导入 -&gt; SynopCanonicalModel IR&quot;]
+    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;原地修改 -&gt; SSA&lt;br/&gt;有状态 RNG -&gt; PhiloxRng&lt;br/&gt;MaskSafe 与超参数审计&quot;]
+    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;PhiloxRng 权重 + f64 黄金参考&lt;br/&gt;NormChecker + GradientChecker&quot;]
+    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;QKV 拆分/融合, RoPE 置换&quot;]
+    ORA &amp; WT --&gt; EMI[&quot;7 目标 CodeEmitter&lt;br/&gt;(一份规范源码 -&gt; 全部 7 种目标)&quot;]
+
+    DET --&gt;|&quot;是（if / for / while / KV-Cache / ModuleList）&quot;| SRW[&quot;精准 AST 源码重写器 (SourceRewriter)&lt;br/&gt;保留宿主控制流与业务逻辑&quot;]
+    SRW &lt;--&gt;|&quot;逐符号与关键字参数查询&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58 个 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
+    SRW --&gt; DIFF[&quot;重写后目标源码 + Unified Diff&lt;br/&gt;+ 权重重映射脚本 + JAX JIT 告警&quot;]</pre></div>
+<hr />
+<h2 id="2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical">2. 模式 1 — 规范 IR 枢纽与 7 目标编织（<code>mode=&quot;canonical&quot;</code>）<a class="anchor" href="#2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical" aria-label="Link to section">#</a></h2>
+<h3 id="rust-核心组件cratessynop-translatesrc">Rust 核心组件（<code>crates/synop-translate/src/</code>）<a class="anchor" href="#rust-核心组件cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>模块</th><th>核心职责</th></tr></thead><tbody><tr><td><code>ir.rs</code></td><td><code>SynopCanonicalModel</code> 中间表示（<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>），涵盖 7 种 <code>FrameworkDialect</code>、15 种 <code>LayerKind</code>（<code>Linear</code>、<code>Embedding</code>、<code>RmsNorm</code>、<code>LayerNorm</code>、<code>GroupNorm</code>、<code>Conv2d</code>、<code>MultiHeadAttention</code>、<code>MlaAttention</code>、<code>SwiGluMlp</code>、<code>GeluMlp</code>、<code>MoeBlock</code>、<code>SsmMamba</code>、<code>TransformerBlock</code>、<code>Dropout</code>、<code>Custom</code>）、20 种 SSA <code>GraphOp</code> 以及零依赖 RFC 8259 JSON 往返序列化。</td></tr><tr><td><code>verifier.rs</code></td><td><code>DialectVerifier::purify_and_verify</code> — 自动将 <code>InPlaceFlagged</code>（<code>+=</code>、<code>relu_</code> 等）净化为纯 SSA 形式，将空 <code>RandomNormal</code> 密钥自动提升为 <code>synop_philox_key_*</code>，校验无环 SSA 定义先于使用（def-before-use），审核超参数与 <code>tied_to</code> 共享权重别名，追踪 <code>MaskSafe</code> 传播，并对任何 <code>Custom</code> 算子输出显式 <code>Warn</code> 告警及 <code>coverage_pct</code> 覆盖率。</td></tr><tr><td><code>hf_ingest.rs</code></td><td>解析 <strong>11 大 HuggingFace <code>config.json</code> 家族</strong>（<code>llama</code>、<code>qwen2</code>/<code>qwen3</code>、<code>mistral</code>、<code>gemma</code>/<code>gemma2</code>/<code>gemma3</code>、<code>deepseek_v2</code>/<code>deepseek_v3</code> MLA+MoE、<code>mixtral</code>、<code>mamba</code>/<code>mamba2</code>、<code>gpt2</code>/<code>gpt_neox</code>、<code>vit</code>/<code>dinov2</code>/<code>siglip</code>、<code>whisper</code>、<code>dit</code>/<code>flux</code>）。</td></tr><tr><td><code>weights.rs</code></td><td><code>WeightTranslator</code> — 执行经过校验的精确张量布局变换（<code>OutIn &lt;-&gt; InOut</code>、<code>OIHW &lt;-&gt; HWIO</code>、<code>SplitFusedQkv</code> / <code>FuseQkv</code>、<code>RopeInterleavedToHalf</code> / <code>RopeHalfToInterleaved</code>、<code>TiedAlias</code>），支持导出 JSON 计划并生成独立可执行的 NumPy/Safetensors 权重重映射脚本。</td></tr><tr><td><code>oracle.rs</code></td><td><code>HubOracle</code> — 确定性 <code>PhiloxRng</code> 权重初始化、纯 Rust <code>f64</code> 累加的规范前向黄金参考、<code>verify_numerical_equivalence</code>，以及依托 <code>synop-inspect::NormChecker</code> + <code>GradientChecker</code> 的多批次 <code>certify_model_hub</code> 认证。</td></tr><tr><td><code>emitter.rs</code></td><td><code>CodeEmitter</code> — 将一份通过验证的 <code>SynopCanonicalModel</code> 同步投影为全部 <strong>7 种目标代码</strong>（<code>synop_rust</code>、<code>synop_python</code>、<code>pytorch</code>、<code>huggingface</code> 及配套 <code>config.json</code>、<code>jax_flax_linen</code>、<code>jax_flax_nnx</code>、<code>jax_pure</code>），严格保持跨框架数学一致性（包括 PyTorch <code>F.gelu(..., approximate=&quot;tanh&quot;)</code> 与 JAX/SynOP 对齐）。</td></tr></tbody></table></div>
+<h3 id="示例单源编织至全部-7-种目标并执行实时认证">示例：单源编织至全部 7 种目标并执行实时认证<a class="anchor" href="#示例单源编织至全部-7-种目标并执行实时认证" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop import translate as st
+
+# 1. Translate Flax NNX -&gt; SynOP Hub -&gt; PyTorch with full Hub Certification &amp; Live PyTorch Equivalence
+receipt = st.transpile_code(
+    flax_nnx_source,
+    target=&quot;pytorch&quot;,
+    certify_hub=True,         # Rust HubOracle + NormChecker + GradientChecker across batch={1,2,4}
+    verify_live_torch=True,   # Compiles &amp; runs emitted PyTorch live vs Rust HubOracle
+    batch_dims=(1, 2, 4),
+)
+print(receipt.to_markdown())
+print(receipt.code)
+print(receipt.weight_remap_script)
+
+# 2. Weave ONE SynOP / PyTorch / HF config source into ALL 7 targets at once
+woven = st.weave_all_targets(llama_config_json, is_hf_config=True)
+rust_code = woven[&quot;synop_rust&quot;].code
+flax_code = woven[&quot;jax_flax_linen&quot;].code
+hf_code   = woven[&quot;huggingface&quot;].code
+hf_config = woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;]</code></pre></div>
+<hr />
+<h2 id="3-模式-2-混合精准源码重写器moderewrite-auto">3. 模式 2 — 混合精准源码重写器（<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>）<a class="anchor" href="#3-模式-2-混合精准源码重写器moderewrite-auto" aria-label="Link to section">#</a></h2>
+<p>当模型包含动态宿主控制流（<code>if</code>、<code>for</code>、<code>while</code>、<code>ModuleList</code>、KV 缓存切片、MoE 路由、字典/元组返回）时，<code>has_dynamic_control_flow(source)</code> 会返回 <code>True</code>，<code>mode=&quot;auto&quot;</code> 将自动切换至<strong>精准 AST 源码重写器</strong>（<code>python/synop/translate/source_rewriter.py</code>）：</p>
+<ul><li><strong>Rust SSOT 规则引擎（<code>crates/synop-translate/src/rewriter.rs</code>）</strong>：每一个网络层、算子、方法调用与关键字参数均通过 <strong>58 个 <code>CanonicalOpKey</code></strong> 经由枢纽转译（<code>N -&gt; SynOP Canonical -&gt; N</code>）。</li><li><code>torch.cat([h, x], dim=-1)</code> → <code>synop::op::concat</code> → JAX <code>jnp.concatenate([h, x], axis=-1)</code> / SynOP Python <code>sc.cat_dim([h, x], dim=-1)</code></li><li><code>h.mean(dim=-1, keepdim=True)</code> → <code>synop::op::mean</code> → JAX <code>jnp.mean(h, axis=-1, keepdims=True)</code> / SynOP Python <code>sc.mean_dim(h, dim=-1, keepdim=True)</code></li><li><code>nn.Linear(in, out, bias=True)</code> → <code>synop::layer::linear</code> → Flax Linen <code>nn.Dense(out, use_bias=True)</code> / Flax NNX <code>nnx.Linear(in, out, use_bias=True, rngs=rngs)</code> / SynOP Python <code>snn.Linear(in, out, bias=True)</code></li><li><strong>循环内部的原地操作与 RNG 净化</strong>：</li><li><code>for</code>/<code>if</code> 代码块内的 <code>h += delta</code> 与 <code>delta.relu_()</code> 会就地净化为纯 SSA 表达（<code>h = h + delta</code>、<code>delta = jnn.relu(delta)</code>）。</li><li>动态分支内的有状态 <code>torch.randn_like(h)</code> 会自动提升为 <code>rng_key, _synop_subkey_1 = jax.random.split(rng_key)</code> + <code>jax.random.normal(_synop_subkey_1, h.shape)</code>（自动向方法签名注入 <code>rng_key=None</code>），或转换为 SynOP <code>sc.randn_like(..., seed=...)</code>。</li><li><strong>JAX JIT 安全告警</strong>：对于 <code>if h.sum() &gt; 0:</code> 等数据依赖条件分支，工具会保留原逻辑并显式标注 <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code>。</li><li><strong>完整审计追踪</strong>：返回 <code>receipt.diff</code>（统一补丁）、<code>receipt.rewrite_log</code>、<code>receipt.warnings</code> 以及 Rust 生成的 <code>weight_remap_script</code>。</li></ul>
+<h3 id="示例重写动态-kv-cache-循环模型">示例：重写动态 KV-Cache / 循环模型<a class="anchor" href="#示例重写动态-kv-cache-循环模型" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop import translate as st
+
+# Automatically detects `for` / `if use_cache:` and uses surgical hub-backed rewriting
+receipt = st.transpile_code(dynamic_pytorch_source, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
+assert receipt.mode == &quot;rewrite&quot;
+print(receipt.diff)       # Unified diff of exact changes
+print(receipt.code)       # Runnable Flax NNX preserving every `if`/`for`/KV-cache branch
+print(receipt.warnings)   # Includes any JAX JIT data-dependent branch notices
+
+# Or rewrite directly to live SynOP Python (runs natively on Rust `snn`/`sc` kernels!)
+synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&quot;)</code></pre></div>
+<hr />
+<h2 id="4-真实范围与验证边界">4. 真实范围与验证边界<a class="anchor" href="#4-真实范围与验证边界" aria-label="Link to section">#</a></h2>
+<ul><li><strong>跨全部 6 种语言的端到端实测验证</strong>：</li><li><strong>Rust</strong>：<code>synop-translate</code> <strong>44 / 44 PASS</strong>（<code>RUSTFLAGS=&quot;-D warnings&quot;</code>，<code>#![forbid(unsafe_code)]</code>）+ <code>synop-ffi</code> <strong>5 / 5 PASS</strong>（20 个 C99 符号 + <code>synop_string_free</code>，2 个定长布局 POD <code>48B</code>/<code>32B</code>）。</li><li><strong>Python</strong>：零依赖 <code>.venv</code> <strong>102 / 102 PASS</strong> + 实时 <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + SynOP Rust 内核端到端执行 <strong>17 / 17 PASS</strong>（<code>max_abs_err &lt; 1e-5</code>，<code>cosine_similarity &gt; 0.999999</code>），同时覆盖静态规范模型与多分支动态 <code>if</code>/<code>for</code>/<code>ModuleList</code> 模型。</li><li><strong>TypeScript（<code>@synop-rs/synop</code>，Node-API v9）</strong>：Node 20 测试 <strong>80 / 80 PASS</strong>（22 个 N-API 转译算子，严格 <code>tsc --noEmit</code> 通过）。</li><li><strong>C99 &amp; C++20（<code>-fno-exceptions -fno-rtti</code>）</strong>：CTest <strong>14 / 14 PASS</strong>（含严格 C99 <code>-pedantic</code>、<code>synop_translate_test</code> 与 <code>synop_translate_no_except_test</code>）。</li><li><strong>C# / Unity（<code>netstandard2.1</code> + <code>net8.0</code>）</strong>：xUnit <strong>43 / 43 PASS</strong>（启用 <code>TreatWarningsAsErrors</code>，<code>Unsafe.SizeOf</code> 验证 <code>48B</code>/<code>32B</code>）。</li><li><strong>Java 23 Panama FFM + Kotlin Multiplatform</strong>：Gradle JUnit 5 <strong>187 / 187 PASS</strong>（<code>javac -Xlint:all -Werror</code>、<code>kotlinc allWarningsAsErrors = true</code>、<code>androidMain</code> <code>kotlinc -Werror</code> 全部通过）。</li><li><strong>语法与代数已验证（运行时按需安装）</strong>：</li><li>生成的 <code>jax_flax_linen</code>、<code>jax_flax_nnx</code> 与 <code>jax_pure</code> 目标代码均已通过 <code>ast.parse</code> + <code>compile</code> 校验以及精确的 Rust 权重转置数学验证（<code>OutIn &lt;-&gt; InOut</code>、<code>OIHW &lt;-&gt; HWIO</code>、QKV、RoPE）；若需执行完整的 JAX 运行时测试，请在 Python 环境中自行安装 <code>jax</code> 与 <code>flax</code>。</li><li><strong>动态 Python → Rust（<code>synop_rust</code>）</strong>：</li><li>静态模型会生成完整可编译的 Rust 结构体与前向函数。包含动态控制流的 Python 代码在重写至 <code>synop_rust</code> 时，会生成结构化的 <code>struct</code> 与 <code>if</code>/<code>for</code> 代码骨架，并在需要静态 Rust 类型标注的 Python 表达式处标记显式 <code>// TODO(synop-hub)</code> 注释。</li></ul><nav class="pager"><a href="06-deep-diagnostics-suite.html">&larr; 06. 深度诊断套件</a><a href="08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-中心辐射hub-and-spoke双模架构">1. 中心辐射（Hub-and-Spoke）双模架构</a><a class="lvl-2" href="#2-模式-1-规范-ir-枢纽与-7-目标编织modecanonical">2. 模式 1 — 规范 IR 枢纽与 7 目标编织（mode=&quot;canonical&quot;）</a><a class="lvl-3" href="#rust-核心组件cratessynop-translatesrc">Rust 核心组件（crates/synop-translate/src/）</a><a class="lvl-3" href="#示例单源编织至全部-7-种目标并执行实时认证">示例：单源编织至全部 7 种目标并执行实时认证</a><a class="lvl-2" href="#3-模式-2-混合精准源码重写器moderewrite-auto">3. 模式 2 — 混合精准源码重写器（mode=&quot;rewrite&quot; / &quot;auto&quot;）</a><a class="lvl-3" href="#示例重写动态-kv-cache-循环模型">示例：重写动态 KV-Cache / 循环模型</a><a class="lvl-2" href="#4-真实范围与验证边界">4. 真实范围与验证边界</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

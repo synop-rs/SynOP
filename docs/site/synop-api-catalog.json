@@ -2,9 +2,17 @@
   "schema_version": 1,
   "project": "SynOP",
   "version": "0.0.1",
-  "generated_utc": "2026-12-19T02:25:00Z",
+  "generated_utc": "2026-12-19T13:00:42Z",
   "repository": "https://github.com/synop-rs/SynOP",
   "docs_url": "https://synop-rs.github.io/SynOP",
+  "available_locales": [
+    "en",
+    "ko",
+    "fr",
+    "de",
+    "es",
+    "zh"
+  ],
   "summary": {
     "workspace_crates": 22,
     "forbid_unsafe_crates": 12,
@@ -17,6 +25,7 @@
     "translate_rewrite_ops": 58,
     "architecture_specs": 13,
     "rendered_uml_diagrams": 371,
+    "docs_languages": 6,
     "host_languages": [
       "Rust",
       "Python (PyO3)",

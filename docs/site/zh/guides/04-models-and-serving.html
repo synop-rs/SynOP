@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>04. 模型库与高吞吐推理服务 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/04-models-and-serving.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">首页</a>
+      <a href="../guides/01-getting-started.html">开发指南</a>
+      <a href="../api-explorer.html">API 浏览器</a>
+      <a href="../architecture.html">系统架构</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh" selected>ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">概览</div>
+        <a href="../index.html">首页</a>
+        <a href="../api-explorer.html">API 浏览器</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">系统架构</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发者手册</div>
+        <a href="../guides/01-getting-started.html">01. 快速开始与构建矩阵</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 安全性与数值完整性</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域</a>
+<a href="../guides/04-models-and-serving.html" class="active">04. 模型库与高吞吐推理服务</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 通用强化学习与后训练</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">下载与参考资料</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">单文件离线手册（支持打印 PDF）</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="04-模型库与高吞吐推理服务synop-model-synop-serve">04 — 模型库与高吞吐推理服务（<code>synop-model</code> &amp; <code>synop-serve</code>）<a class="anchor" href="#04-模型库与高吞吐推理服务synop-model-synop-serve" aria-label="Link to section">#</a></h1>
+<p>Layer 4 与 Layer 5 提供内置模型注册表、零拷贝运行时状态管理、多语言分词器，以及覆盖 <strong>6 种推理范式</strong>的生产级推理服务流水线。</p>
+<hr />
+<h2 id="1-layer-4-内置模型架构目录synop-model">1. Layer 4 — 内置模型架构目录（<code>synop-model</code>）<a class="anchor" href="#1-layer-4-内置模型架构目录synop-model" aria-label="Link to section">#</a></h2>
+<p><code>synop-model</code> 内置 <strong>31+ 种模型架构配方</strong>，全面覆盖文本、视觉、音频、视频、3D、多模态、状态空间模型（SSM）与脉冲神经网络，并配备写时复制（<code>CoW</code>）运行时状态容器与 Blake2b 参数完整性校验哈希。</p>
+<h3 id="支持的模型家族">支持的模型家族<a class="anchor" href="#支持的模型家族" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>模态 / 范式</th><th>内置模型家族</th></tr></thead><tbody><tr><td><strong>自回归大语言模型（LLM）</strong></td><td>Llama（1/2/3/4）、Qwen（2/2.5/3）、Mistral、Gemma（1/2/3）、DeepSeek（V2/V3 MLA + MoE）、Mixtral、GPT-2、GPT-NeoX、Phi</td></tr><tr><td><strong>线性 / 混合 / 状态空间（SSM）</strong></td><td>Mamba、Mamba-2（SSD）、RWKV-7、Gated DeltaNet、Hybrid Transformer-SSM、TTT-Linear、H-Net</td></tr><tr><td><strong>视觉与多模态</strong></td><td>ViT、DINOv2、SigLIP、CLIP、ConvNeXt、视觉语言模型（<code>VLM</code>）、Deformable DETR</td></tr><tr><td><strong>扩散与流匹配（Diffusion &amp; Flow Matching）</strong></td><td>DiT、Flux、SD3 / Rectified Flow、Video DiT、离散分块扩散（Discrete Block Diffusion）</td></tr><tr><td><strong>音频与语音</strong></td><td>Whisper、Conformer-RNNT、语音 Codec-LM（多码本 RVQ/FSQ）</td></tr><tr><td><strong>3D / 科学计算 / SNN</strong></td><td>Instant-NGP NeRF、3DGS、FNO-2D、等变 GNN、Spikformer / AELIF SNN</td></tr></tbody></table></div>
+<h3 id="分词器与权重加载synop-model-synop-io">分词器与权重加载（<code>synop-model</code> + <code>synop-io</code>）<a class="anchor" href="#分词器与权重加载synop-model-synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>原生 Rust 分词器</strong>：零外部依赖的 BPE（字节级 / TikToken / HuggingFace <code>tokenizer.json</code>）、WordPiece 以及 Unigram/SentencePiece 分词器，支持特殊 token 与对话模板（chat template）。</li><li><strong>零 Pickle 权重加载</strong>：直接基于内存映射（mmap）加载 <strong>Safetensors</strong> 与 <strong>GGUF v3</strong>（<code>Q4_0</code>、<code>Q4_K</code>、<code>Q6_K</code>、<code>Q8_0</code>、<code>BF16</code>、<code>F16</code>、<code>F32</code>、<code>FP8</code>），自动执行形状、数据类型与有限值校验，并支持 LoRA 适配器热挂载（<code>adapter.rs</code>）。</li><li><strong>CoW 运行时状态</strong>：借助 O(1) <code>Arc</code> 写时复制句柄，实现可轻量克隆的 KV 缓存、循环 SSM 状态与适配器覆盖层。</li></ul>
+<hr />
+<h2 id="2-layer-5-生产级推理服务引擎synop-serve">2. Layer 5 — 生产级推理服务引擎（<code>synop-serve</code>）<a class="anchor" href="#2-layer-5-生产级推理服务引擎synop-serve" aria-label="Link to section">#</a></h2>
+<p><code>synop-serve</code> 提供可嵌入的纯 Rust 推理运行时，专为低延迟、高吞吐在线服务打造，且不依赖任何外部 C++ 库。</p>
+<h3 id="核心服务子系统">核心服务子系统<a class="anchor" href="#核心服务子系统" aria-label="Link to section">#</a></h3>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    REQ[&quot;传入请求&lt;br/&gt;(Text / Image / Video / Audio)&quot;] --&gt; SCH[&quot;连续批处理调度器&lt;br/&gt;(Continuous Batching)&quot;]
+    SCH --&gt; RAD[&quot;前缀基数树缓存&lt;br/&gt;(Shared Prompt KV)&quot;]
+    SCH --&gt; PKV[&quot;分页 KV 块分配器&lt;br/&gt;(Zero Fragmentation)&quot;]
+    SCH --&gt; LORA[&quot;多 LoRA 路由器&lt;br/&gt;(Per-Request Adapters)&quot;]
+    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;执行引擎&lt;br/&gt;(Prefill / Decode / Disaggregated)&quot;]
+    EXEC --&gt; SPEC[&quot;投机解码验证器&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
+    SPEC --&gt; OUT[&quot;流式输出 + 遥测监控&quot;]</pre></div>
+<ul><li><strong>连续批处理调度器（Continuous Batching Scheduler）</strong>：支持 token 级迭代调度，内置抢占机制、分块预填充（chunked prefill）、优先级队列与延迟 SLA 跟踪。</li><li><strong>分页 KV 缓存（Paged KV Cache）</strong>：通过每序列块表将定长物理 KV 块映射至逻辑序列（配合 <code>paged_attention_splitk</code> 与 <code>absorbed_mla_paged_attention</code>），彻底消除外部显存碎片。</li><li><strong>前缀基数树缓存（Prefix Radix Cache）</strong>：跨系统提示词、少样本模板与思维树（Tree-of-Thought）展开自动共享公共前缀，避免重复 Prefill 计算。</li><li><strong>多 LoRA 热切换（Multi-LoRA Hot-Swapping）</strong>：在同一连续批次内并发服务多个微调 LoRA 适配器。</li><li><strong>投机解码与分块扩散草稿（Speculative &amp; Block-Diffusion Drafting）</strong>：</li><li><code>DSparkConfidenceDrafter</code>（基于置信度门控的投机草稿生成）</li><li><code>DFlashBlockDiffusionDrafter</code>（并行分块扩散草稿生成）</li><li><code>MtpModuleChain</code>（多 token 预测头） 采用严格拒绝采样（exact rejection sampling），确保最终输出分布与目标模型在数学上完全一致。</li></ul>
+<h3 id="6-种推理服务范式">6 种推理服务范式<a class="anchor" href="#6-种推理服务范式" aria-label="Link to section">#</a></h3>
+<ol><li><strong>自回归 Token 流式生成</strong>（结合分页 KV 与投机解码的 LLM 与 VLM）</li><li><strong>迭代去噪 / 流采样</strong>（图像/视频 DiT、Flux、Rectified Flow 以及 DMD2/sCM 少步生成器）</li><li><strong>编码器-解码器 / 音频流式处理</strong>（Whisper、Conformer-RNNT、多码本 Audio-LM）</li><li><strong>向量嵌入与重排序批处理</strong>（高吞吐双向编码器）</li><li><strong>Prefill / Decode 分离式部署</strong>（通过 KV 传输互联的独立预填充池与解码池）</li><li><strong>边缘端 / 嵌入式单二进制推理</strong>（在 CPU、Metal UMA、Android JNI、iOS、Unity 与 Unreal Engine 5 上运行 GGUF <code>Q4_0</code>/<code>Q4_K</code> 量化模型）</li></ol>
+<hr />
+<h2 id="3-快速示例python">3. 快速示例（Python）<a class="anchor" href="#3-快速示例python" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import synop.serve as ss
+
+# Configure continuous batching + paged KV serving engine
+cfg = ss.EngineConfig(max_batch_size=32, max_seq_len=4096, kv_block_size=16)
+print(cfg)</code></pre></div>
+<p>如需查阅完整的 C99/C++20、C#、TypeScript 与 Java 推理服务 API，请参阅 <a href="08-polyglot-interop-and-engines.html">08 — 多语言原生互操作与游戏/移动端引擎</a>。</p><nav class="pager"><a href="03-core-stack-compute-nn-domains.html">&larr; 03. 核心技术栈：HAL、计算与多领域</a><a href="05-universal-rl-and-post-training.html">05. 通用强化学习与后训练 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-layer-4-内置模型架构目录synop-model">1. Layer 4 — 内置模型架构目录（synop-model）</a><a class="lvl-3" href="#支持的模型家族">支持的模型家族</a><a class="lvl-3" href="#分词器与权重加载synop-model-synop-io">分词器与权重加载（synop-model + synop-io）</a><a class="lvl-2" href="#2-layer-5-生产级推理服务引擎synop-serve">2. Layer 5 — 生产级推理服务引擎（synop-serve）</a><a class="lvl-3" href="#核心服务子系统">核心服务子系统</a><a class="lvl-3" href="#6-种推理服务范式">6 种推理服务范式</a><a class="lvl-2" href="#3-快速示例python">3. 快速示例（Python）</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

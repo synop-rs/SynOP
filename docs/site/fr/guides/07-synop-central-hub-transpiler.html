@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>07. Transpileur central Hub SynOP — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/07-synop-central-hub-transpiler.html" data-copied="Copié !" data-search-empty="Saisissez des mots-clés pour rechercher des guides, API, symboles FFI, entraîneurs RL ou règles de transpilation..." data-search-no-hits="Aucun résultat trouvé.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Accueil</a>
+      <a href="../guides/01-getting-started.html">Guides</a>
+      <a href="../api-explorer.html">Explorateur API</a>
+      <a href="../architecture.html">Architecture</a>
+      <a href="../ai-docs.html">IA / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr" selected>FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">Rechercher <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Thème</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Vue d&#x27;ensemble</div>
+        <a href="../index.html">Accueil</a>
+        <a href="../api-explorer.html">Explorateur API</a>
+        <a href="../ai-docs.html">IA / llms.txt</a>
+        <a href="../architecture.html">Architecture</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Manuel développeur</div>
+        <a href="../guides/01-getting-started.html">01. Démarrage rapide et matrice de compilation</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Sûreté et intégrité numérique</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Pile cœur : HAL, Compute et Domaines</a>
+<a href="../guides/04-models-and-serving.html">04. Modèles et service à haut débit</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. RL universel et post-entraînement</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Suite de diagnostics avancés</a>
+<a href="../guides/07-synop-central-hub-transpiler.html" class="active">07. Transpileur central Hub SynOP</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Interopérabilité polyglotte et moteurs</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Téléchargements et référence</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Manuel autonome (prêt PDF)</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="07-transpileur-central-hub-synop-et-réécrivain-chirurgical-de-code-source-synop-translate">07 — Transpileur central Hub SynOP et réécrivain chirurgical de code source (<code>synop-translate</code>)<a class="anchor" href="#07-transpileur-central-hub-synop-et-réécrivain-chirurgical-de-code-source-synop-translate" aria-label="Link to section">#</a></h1>
+<p><code>synop-translate</code> (<strong>Axe d&#x27;interopérabilité 1</strong>, <code>#![forbid(unsafe_code)]</code>, <strong>0 crate externe</strong>) fait de <strong>SynOP le hub central obligatoire</strong> pour la conversion autonome de code inter-frameworks, la traduction de disposition des poids et la certification d&#x27;équivalence numérique entre <strong>7 dialectes</strong> :</p>
+<p><code>synop_rust</code> · <code>synop_python</code> · <code>pytorch</code> · <code>huggingface</code> · <code>jax_flax_linen</code> · <code>jax_flax_nnx</code> · <code>jax_pure</code></p>
+<p>Plutôt que d&#x27;écrire des traducteurs fragiles deux à deux en <span class="math">N \times N</span>, <strong>chaque source transite par le Hub central SynOP</strong> (<code>N -&gt; SynOP Hub -&gt; N</code>), garantissant une purification uniforme, une algèbre exacte des dispositions de tenseurs et une vérification numérique systématique.</p>
+<hr />
+<h2 id="1-architecture-bimode-en-étoile-hub-and-spoke">1. Architecture bimode en étoile (Hub-and-Spoke)<a class="anchor" href="#1-architecture-bimode-en-étoile-hub-and-spoke" aria-label="Link to section">#</a></h2>
+<p>Le code ML réel relève de deux catégories : les <strong>modèles architecturaux statiques</strong> (LLM/ViT pilotés par configuration, MLP résiduels, blocs standards) et les <strong>modèles à logique hôte dynamique</strong> (<code>if use_cache:</code>, <code>for layer in self.layers:</code>, découpage de KV-cache, routage MoE, retours multi-tuples).</p>
+<p>SynOP traite <strong>les deux</strong> via une API unifiée unique (<code>mode=&quot;auto&quot; | &quot;canonical&quot; | &quot;rewrite&quot;</code>) :</p>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart TD
+    SRC[&quot;Entrée source&lt;br/&gt;PyTorch / HF / Flax Linen / Flax NNX / SynOP .py&lt;br/&gt;ou HuggingFace config.json&quot;] --&gt; DET{&quot;mode=&#x27;auto&#x27;&lt;br/&gt;Flux de contrôle dynamique ?&quot;}
+
+    DET --&gt;|&quot;Non (Modèle statique / Config HF)&quot;| CAN[&quot;Mode canonique&lt;br/&gt;Ingestion AST / HF -&gt; IR SynopCanonicalModel&quot;]
+    CAN --&gt; VER[&quot;DialectVerifier&lt;br/&gt;in-place -&gt; SSA&lt;br/&gt;RNG à état -&gt; PhiloxRng&lt;br/&gt;Audit MaskSafe &amp;amp; Hyperparamètres&quot;]
+    VER --&gt; ORA[&quot;HubOracle + synop-inspect&lt;br/&gt;Poids PhiloxRng + Oracle d&#x27;or f64&lt;br/&gt;NormChecker + GradientChecker&quot;]
+    VER --&gt; WT[&quot;WeightTranslator&lt;br/&gt;OutIn↔InOut, OIHW↔HWIO,&lt;br/&gt;Split/Fuse QKV, Permutation RoPE&quot;]
+    ORA &amp; WT --&gt; EMI[&quot;CodeEmitter 7 cibles&lt;br/&gt;(Une source canonique -&gt; les 7 cibles)&quot;]
+
+    DET --&gt;|&quot;Oui (if / for / while / KV-Cache / ModuleList)&quot;| SRW[&quot;Surgical AST SourceRewriter&lt;br/&gt;Préserve flux de contrôle et logique hôte&quot;]
+    SRW &lt;--&gt;|&quot;Chaque requête de symbole et kwarg&quot;| REG[&quot;Rust Hub RewriteRegistry (SSOT)&lt;br/&gt;58 CanonicalOpKeys&lt;br/&gt;N -&gt; SynOP Canonical -&gt; N&quot;]
+    SRW --&gt; DIFF[&quot;Code cible réécrit + Diff unifié&lt;br/&gt;+ Script remappage poids + Alertes JAX JIT&quot;]</pre></div>
+<hr />
+<h2 id="2-mode-1-hub-ir-canonique-et-tissage-vers-7-cibles-modecanonical">2. Mode 1 — Hub IR canonique et tissage vers 7 cibles (<code>mode=&quot;canonical&quot;</code>)<a class="anchor" href="#2-mode-1-hub-ir-canonique-et-tissage-vers-7-cibles-modecanonical" aria-label="Link to section">#</a></h2>
+<h3 id="composants-rust-cœur-cratessynop-translatesrc">Composants Rust cœur (<code>crates/synop-translate/src/</code>)<a class="anchor" href="#composants-rust-cœur-cratessynop-translatesrc" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Module</th><th>Responsabilité</th></tr></thead><tbody><tr><td><code>ir.rs</code></td><td>IR <code>SynopCanonicalModel</code> (<code>CANONICAL_IR_SCHEMA_VERSION = 1</code>), 7 <code>FrameworkDialect</code>, 15 <code>LayerKind</code> (<code>Linear</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv2d</code>, <code>MultiHeadAttention</code>, <code>MlaAttention</code>, <code>SwiGluMlp</code>, <code>GeluMlp</code>, <code>MoeBlock</code>, <code>SsmMamba</code>, <code>TransformerBlock</code>, <code>Dropout</code>, <code>Custom</code>), 20 <code>GraphOp</code> SSA, aller-retour JSON RFC 8259 sans dépendance.</td></tr><tr><td><code>verifier.rs</code></td><td><code>DialectVerifier::purify_and_verify</code> — purifie automatiquement <code>InPlaceFlagged</code> (<code>+=</code>, <code>relu_</code>, etc.) en SSA pur, élève automatiquement les clés <code>RandomNormal</code> vides en <code>synop_philox_key_*</code>, vérifie la définition avant usage en SSA acyclique, valide les hyperparamètres et les alias de poids <code>tied_to</code>, suit la propagation <code>MaskSafe</code> et rapporte un <code>Warn</code> explicite + <code>coverage_pct</code> pour toute opération <code>Custom</code>.</td></tr><tr><td><code>hf_ingest.rs</code></td><td>Analyse <strong>11 familles <code>config.json</code> HuggingFace</strong> (<code>llama</code>, <code>qwen2</code>/<code>qwen3</code>, <code>mistral</code>, <code>gemma</code>/<code>gemma2</code>/<code>gemma3</code>, <code>deepseek_v2</code>/<code>deepseek_v3</code> MLA+MoE, <code>mixtral</code>, <code>mamba</code>/<code>mamba2</code>, <code>gpt2</code>/<code>gpt_neox</code>, <code>vit</code>/<code>dinov2</code>/<code>siglip</code>, <code>whisper</code>, <code>dit</code>/<code>flux</code>).</td></tr><tr><td><code>weights.rs</code></td><td><code>WeightTranslator</code> — transformations exactes et vérifiées de disposition tensorielle (<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, <code>SplitFusedQkv</code> / <code>FuseQkv</code>, <code>RopeInterleavedToHalf</code> / <code>RopeHalfToInterleaved</code>, <code>TiedAlias</code>), export de plan JSON et génération d&#x27;un script exécutable autonome NumPy/Safetensors de remappage.</td></tr><tr><td><code>oracle.rs</code></td><td><code>HubOracle</code> — initialisation déterministe des poids via <code>PhiloxRng</code>, exécution directe canonique en Rust pur accumulée en <code>f64</code>, <code>verify_numerical_equivalence</code> et certification multi-lots <code>certify_model_hub</code> adossée à <code>synop-inspect::NormChecker</code> + <code>GradientChecker</code>.</td></tr><tr><td><code>emitter.rs</code></td><td><code>CodeEmitter</code> — projette un unique <code>SynopCanonicalModel</code> vérifié vers les <strong>7 cibles</strong> (<code>synop_rust</code>, <code>synop_python</code>, <code>pytorch</code>, <code>huggingface</code> + <code>config.json</code> compagnon, <code>jax_flax_linen</code>, <code>jax_flax_nnx</code>, <code>jax_pure</code>), tout en préservant une parité mathématique exacte entre frameworks (notamment PyTorch <code>F.gelu(..., approximate=&quot;tanh&quot;)</code> aligné sur JAX/SynOP).</td></tr></tbody></table></div>
+<h3 id="exemple-tisser-un-modèle-vers-les-7-cibles-et-certifier-en-direct">Exemple : tisser un modèle vers les 7 cibles et certifier en direct<a class="anchor" href="#exemple-tisser-un-modèle-vers-les-7-cibles-et-certifier-en-direct" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copier</button></div><pre><code class="language-python">from synop import translate as st
+
+# 1. Translate Flax NNX -&gt; SynOP Hub -&gt; PyTorch with full Hub Certification &amp; Live PyTorch Equivalence
+receipt = st.transpile_code(
+    flax_nnx_source,
+    target=&quot;pytorch&quot;,
+    certify_hub=True,         # Rust HubOracle + NormChecker + GradientChecker across batch={1,2,4}
+    verify_live_torch=True,   # Compiles &amp; runs emitted PyTorch live vs Rust HubOracle
+    batch_dims=(1, 2, 4),
+)
+print(receipt.to_markdown())
+print(receipt.code)
+print(receipt.weight_remap_script)
+
+# 2. Weave ONE SynOP / PyTorch / HF config source into ALL 7 targets at once
+woven = st.weave_all_targets(llama_config_json, is_hf_config=True)
+rust_code = woven[&quot;synop_rust&quot;].code
+flax_code = woven[&quot;jax_flax_linen&quot;].code
+hf_code   = woven[&quot;huggingface&quot;].code
+hf_config = woven[&quot;huggingface&quot;].extra_files[&quot;config.json&quot;]</code></pre></div>
+<hr />
+<h2 id="3-mode-2-réécrivain-chirurgical-hybride-de-code-source-moderewrite-auto">3. Mode 2 — Réécrivain chirurgical hybride de code source (<code>mode=&quot;rewrite&quot;</code> / <code>&quot;auto&quot;</code>)<a class="anchor" href="#3-mode-2-réécrivain-chirurgical-hybride-de-code-source-moderewrite-auto" aria-label="Link to section">#</a></h2>
+<p>Lorsqu&#x27;un modèle contient un flux de contrôle hôte dynamique (<code>if</code>, <code>for</code>, <code>while</code>, <code>ModuleList</code>, découpage de KV-cache, routage MoE, retours dict/tuple), <code>has_dynamic_control_flow(source)</code> renvoie <code>True</code> et <code>mode=&quot;auto&quot;</code> active automatiquement le <strong>Surgical AST Source Rewriter</strong> (<code>python/synop/translate/source_rewriter.py</code>) :</p>
+<ul><li><strong>Moteur de règles SSOT en Rust (<code>crates/synop-translate/src/rewriter.rs</code>)</strong> : chaque couche, opération, méthode et argument nommé est traduit à travers <strong>58 <code>CanonicalOpKey</code></strong> (<code>N -&gt; SynOP Canonical -&gt; N</code>).</li><li><code>torch.cat([h, x], dim=-1)</code> → <code>synop::op::concat</code> → JAX <code>jnp.concatenate([h, x], axis=-1)</code> / SynOP Python <code>sc.cat_dim([h, x], dim=-1)</code></li><li><code>h.mean(dim=-1, keepdim=True)</code> → <code>synop::op::mean</code> → JAX <code>jnp.mean(h, axis=-1, keepdims=True)</code> / SynOP Python <code>sc.mean_dim(h, dim=-1, keepdim=True)</code></li><li><code>nn.Linear(in, out, bias=True)</code> → <code>synop::layer::linear</code> → Flax Linen <code>nn.Dense(out, use_bias=True)</code> / Flax NNX <code>nnx.Linear(in, out, use_bias=True, rngs=rngs)</code> / SynOP Python <code>snn.Linear(in, out, bias=True)</code></li><li><strong>Purification in-place et RNG au sein des boucles</strong> :</li><li><code>h += delta</code> et <code>delta.relu_()</code> dans des blocs <code>for</code>/<code>if</code> sont purifiés sur place en SSA pur (<code>h = h + delta</code>, <code>delta = jnn.relu(delta)</code>).</li><li>Un <code>torch.randn_like(h)</code> à état implicite dans des branches dynamiques est converti en <code>rng_key, _synop_subkey_1 = jax.random.split(rng_key)</code> + <code>jax.random.normal(_synop_subkey_1, h.shape)</code> (avec injection automatique de <code>rng_key=None</code> dans la signature de méthode) ou en <code>sc.randn_like(..., seed=...)</code> SynOP.</li><li><strong>Avertissements de sûreté JAX JIT</strong> : les conditions dépendantes des données telles que <code>if h.sum() &gt; 0:</code> sont préservées et explicitement annotées par <code># [SynOP-Hub WARN: data-dependent branch -&gt; consider jax.lax.cond]</code>.</li><li><strong>Piste d&#x27;audit complète</strong> : renvoie <code>receipt.diff</code> (correctif unifié), <code>receipt.rewrite_log</code>, <code>receipt.warnings</code> ainsi qu&#x27;un <code>weight_remap_script</code> généré par Rust.</li></ul>
+<h3 id="exemple-réécrire-un-modèle-dynamique-avec-kv-cache-boucles">Exemple : réécrire un modèle dynamique avec KV-Cache / boucles<a class="anchor" href="#exemple-réécrire-un-modèle-dynamique-avec-kv-cache-boucles" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copier</button></div><pre><code class="language-python">from synop import translate as st
+
+# Automatically detects `for` / `if use_cache:` and uses surgical hub-backed rewriting
+receipt = st.transpile_code(dynamic_pytorch_source, target=&quot;jax_flax_nnx&quot;, mode=&quot;auto&quot;)
+assert receipt.mode == &quot;rewrite&quot;
+print(receipt.diff)       # Unified diff of exact changes
+print(receipt.code)       # Runnable Flax NNX preserving every `if`/`for`/KV-cache branch
+print(receipt.warnings)   # Includes any JAX JIT data-dependent branch notices
+
+# Or rewrite directly to live SynOP Python (runs natively on Rust `snn`/`sc` kernels!)
+synop_rw = st.rewrite_source(dynamic_pytorch_source, target=&quot;synop_python&quot;)</code></pre></div>
+<hr />
+<h2 id="4-périmètre-transparent-et-limites-de-vérification">4. Périmètre transparent et limites de vérification<a class="anchor" href="#4-périmètre-transparent-et-limites-de-vérification" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Vérifié de bout en bout en direct dans les 6 langages</strong> :</li><li><strong>Rust</strong> : <code>synop-translate</code> <strong>44 / 44 PASS</strong> (<code>RUSTFLAGS=&quot;-D warnings&quot;</code>, <code>#![forbid(unsafe_code)]</code>) + <code>synop-ffi</code> <strong>5 / 5 PASS</strong> (20 symboles C99 + <code>synop_string_free</code>, 2 POD à disposition fixe <code>48B</code>/<code>32B</code>).</li><li><strong>Python</strong> : <strong>102 / 102</strong> PASS dans <code>.venv</code> sans dépendance + <strong>17 / 17</strong> exécutions en direct avec <code>torch 2.10.0</code> + <code>transformers 4.57.6</code> + noyaux Rust SynOP (<code>max_abs_err &lt; 1e-5</code>, <code>cosine_similarity &gt; 0.999999</code>), tant pour les modèles statiques canoniques que pour les modèles dynamiques multi-branches <code>if</code>/<code>for</code>/<code>ModuleList</code>.</li><li><strong>TypeScript (<code>@synop-rs/synop</code>, Node-API v9)</strong> : <strong>80 / 80</strong> tests Node 20 PASS (22 opérations N-API translate, <code>tsc --noEmit</code> strict).</li><li><strong>C99 &amp; C++20 (<code>-fno-exceptions -fno-rtti</code>)</strong> : <strong>14 / 14</strong> CTest PASS (dont C99 strict <code>-pedantic</code>, <code>synop_translate_test</code> et <code>synop_translate_no_except_test</code>).</li><li><strong>C# / Unity (<code>netstandard2.1</code> + <code>net8.0</code>)</strong> : <strong>43 / 43</strong> xUnit PASS (<code>TreatWarningsAsErrors</code>, <code>Unsafe.SizeOf</code> vérifié <code>48B</code>/<code>32B</code>).</li><li><strong>Java 23 Panama FFM + Kotlin Multiplatform</strong> : <strong>187 / 187</strong> Gradle JUnit 5 PASS (<code>javac -Xlint:all -Werror</code>, <code>kotlinc allWarningsAsErrors = true</code>, <code>androidMain</code> <code>kotlinc -Werror</code> PASS).</li><li><strong>Syntaxe et algèbre vérifiées (exécution runtime optionnelle)</strong> :</li><li>Les cibles générées <code>jax_flax_linen</code>, <code>jax_flax_nnx</code> et <code>jax_pure</code> sont vérifiées par <code>ast.parse</code> + <code>compile</code> et par les calculs exacts de transposition de poids en Rust (<code>OutIn &lt;-&gt; InOut</code>, <code>OIHW &lt;-&gt; HWIO</code>, QKV, RoPE) ; l&#x27;exécution complète du runtime JAX requiert l&#x27;installation de <code>jax</code> et <code>flax</code> dans votre environnement Python.</li><li><strong>Python dynamique → Rust (<code>synop_rust</code>)</strong> :</li><li>Les modèles statiques produisent des structures et fonctions <code>forward</code> Rust complètes et compilables. Les réécritures de flux de contrôle Python dynamique vers <code>synop_rust</code> émettent des squelettes structurels <code>struct</code> + <code>if</code>/<code>for</code> accompagnés de marqueurs explicites <code>// TODO(synop-hub)</code> partout où des expressions Python requièrent des annotations de type Rust statiques.</li></ul><nav class="pager"><a href="06-deep-diagnostics-suite.html">&larr; 06. Suite de diagnostics avancés</a><a href="08-polyglot-interop-and-engines.html">08. Interopérabilité polyglotte et moteurs &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">Sur cette page</div><a class="lvl-2" href="#1-architecture-bimode-en-étoile-hub-and-spoke">1. Architecture bimode en étoile (Hub-and-Spoke)</a><a class="lvl-2" href="#2-mode-1-hub-ir-canonique-et-tissage-vers-7-cibles-modecanonical">2. Mode 1 — Hub IR canonique et tissage vers 7 cibles (mode=&quot;canonical&quot;)</a><a class="lvl-3" href="#composants-rust-cœur-cratessynop-translatesrc">Composants Rust cœur (crates/synop-translate/src/)</a><a class="lvl-3" href="#exemple-tisser-un-modèle-vers-les-7-cibles-et-certifier-en-direct">Exemple : tisser un modèle vers les 7 cibles et certifier en direct</a><a class="lvl-2" href="#3-mode-2-réécrivain-chirurgical-hybride-de-code-source-moderewrite-auto">3. Mode 2 — Réécrivain chirurgical hybride de code source (mode=&quot;rewrite&quot; / &quot;auto&quot;)</a><a class="lvl-3" href="#exemple-réécrire-un-modèle-dynamique-avec-kv-cache-boucles">Exemple : réécrire un modèle dynamique avec KV-Cache / boucles</a><a class="lvl-2" href="#4-périmètre-transparent-et-limites-de-vérification">4. Périmètre transparent et limites de vérification</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="Rechercher dans les guides SynOP, API, symboles FFI, entraîneurs RL..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

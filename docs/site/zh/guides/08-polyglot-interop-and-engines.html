@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>08. 多语言互操作与游戏/移动端引擎 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/08-polyglot-interop-and-engines.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">首页</a>
+      <a href="../guides/01-getting-started.html">开发指南</a>
+      <a href="../api-explorer.html">API 浏览器</a>
+      <a href="../architecture.html">系统架构</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh" selected>ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">概览</div>
+        <a href="../index.html">首页</a>
+        <a href="../api-explorer.html">API 浏览器</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">系统架构</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发者手册</div>
+        <a href="../guides/01-getting-started.html">01. 快速开始与构建矩阵</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 安全性与数值完整性</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域</a>
+<a href="../guides/04-models-and-serving.html">04. 模型库与高吞吐推理服务</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 通用强化学习与后训练</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
+<a href="../guides/08-polyglot-interop-and-engines.html" class="active">08. 多语言互操作与游戏/移动端引擎</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">下载与参考资料</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">单文件离线手册（支持打印 PDF）</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="08-多语言原生互操作与游戏移动端引擎">08 — 多语言原生互操作与游戏/移动端引擎<a class="anchor" href="#08-多语言原生互操作与游戏移动端引擎" aria-label="Link to section">#</a></h1>
+<p>SynOP 从单一编译后的纯 Rust 核心出发，向 <strong>6 种宿主语言</strong>与 <strong>4 大游戏/移动端部署平台</strong>提供原生能力——<strong>零 <code>Python.h</code> 依赖</strong>、<strong>零 V8 C++ 头文件</strong>、<strong>零 <code>msvcp140</code> 运行时依赖</strong>，并保持 <strong>100% 符号与 POD 内存布局对等</strong>。</p>
+<hr />
+<h2 id="1-多语言对等矩阵">1. 多语言对等矩阵<a class="anchor" href="#1-多语言对等矩阵" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>语言 / 平台</th><th>绑定 Crate / 目录</th><th>ABI / 传输层</th><th>符号 / POD 数量</th><th>实时 RL 训练器</th><th>诊断与转译能力</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td><code>synop</code> + 21 个 crate</td><td>原生 Rust API</td><td>原生 22-crate API</td><td>20 / 20</td><td>完整支持</td></tr><tr><td><strong>Python</strong></td><td><code>src/python/</code> + <code>python/synop/</code></td><td><code>PyO3 0.23</code> + <code>maturin</code></td><td>完整 18-crate + <code>translate</code></td><td>20 / 20</td><td>完整支持 + Jupyter HTML + AST 重写器</td></tr><tr><td><strong>TypeScript / JS</strong></td><td><code>crates/synop-node</code> + <code>ts/</code></td><td>纯 C Node-API v9（<code>napi-rs</code>）</td><td>完整 18-crate + <code>Symbol.dispose</code></td><td>20 / 20</td><td>完整支持（22 个 Translate N-API 算子）</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td><code>crates/synop-ffi</code> + <code>cpp/</code></td><td>纯 C99 <code>libsynop_ffi</code></td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> POD</td><td>20 / 20</td><td>完整支持（20 个 Translate C99 算子）</td></tr><tr><td><strong>Unreal Engine 5.3+</strong></td><td><code>unreal/Plugins/SynOP/</code></td><td>C++20 <code>-fno-exceptions -fno-rtti</code> + UHT 拆分</td><td><strong>1,759 / 1,759</strong> + <code>USynopVecEnvComponent</code></td><td>20 / 20</td><td>完整支持</td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td><code>csharp/</code> + <code>unity/Packages/com.synop.runtime/</code></td><td>P/Invoke（<code>netstandard2.1</code> + <code>net8.0</code>，IL2CPP <code>__Internal</code>）</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>Unsafe.SizeOf</code></td><td>20 / 20</td><td>完整支持（<code>SynopTranslationHub</code>）</td></tr><tr><td><strong>Java 23（桌面/服务端）</strong></td><td><code>jvm/synop-java</code></td><td>JDK 23 Panama FFM（<code>MethodHandle</code> + <code>Linker.upcallStub</code>）</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>StructLayout</code></td><td>20 / 20</td><td>完整支持（<code>SynopTranslate</code>）</td></tr><tr><td><strong>Android（Java 17 / Kotlin）</strong></td><td><code>jvm/synop-jni</code> + <code>jvm/synop-android</code></td><td>C99 JNI + <code>DirectByteBuffer</code> + <code>JavaVM</code> <code>GlobalRef</code></td><td><strong>74 / 74</strong> JNI 对等 + AAR</td><td><code>SyncVecEnv</code> 实时桥接</td><td>核心功能 + KMP 回退</td></tr><tr><td><strong>Kotlin Multiplatform &amp; iOS</strong></td><td><code>jvm/synop-kmp</code> + <code>ios/</code></td><td>KMP <code>commonMain</code>/<code>jvmMain</code>/<code>androidMain</code>/<code>iosMain</code> + <code>cinterop</code></td><td>统一 KMP API + <code>SynOPFFI.xcframework</code></td><td>统一 KMP API</td><td>完整支持（<code>SynopTranslateKmp</code>）</td></tr></tbody></table></div>
+<hr />
+<h2 id="2-纯-c99-abi-防火墙cratessynop-ffi">2. 纯 C99 ABI 防火墙（<code>crates/synop-ffi</code>）<a class="anchor" href="#2-纯-c99-abi-防火墙cratessynop-ffi" aria-label="Link to section">#</a></h2>
+<p><code>libsynop_ffi</code>（同时产出 <code>cdylib</code> 与 <code>staticlib</code>）是 C、C++20、Unreal Engine 5、C#、Unity IL2CPP、Java 23 Panama FFM、Android JNI 与 iOS <code>cinterop</code> 共同依赖的单一二进制底座：</p>
+<ul><li><strong>Panic 防火墙（Panic Firewall）</strong>：每个 <code>extern &quot;C&quot;</code> 入口点均将执行逻辑包裹于 <code>catch_unwind</code> 中，并由 1032 字节的 <code>Copy</code>、<code>dlclose</code> 安全线程局部错误缓冲区提供支撑（<code>synop_last_error_code()</code>、<code>synop_last_error_message()</code>），确保 Rust panic 绝不跨越 FFI 展开。</li><li><strong>严格 POD 内存布局契约</strong>：全部 <strong>179</strong> 个 <code>#[repr(C)]</code> POD 结构体均由四端同步执行静态尺寸校验：</li><li>Rust <code>const _: () = assert!(size_of::&lt;T&gt;() == ...)</code></li><li>C99/C++20 <code>STATIC_ASSERT(sizeof(...))</code>（<code>cpp/include/synop/synop_c*.h</code>）</li><li>C# <code>Unsafe.SizeOf&lt;T&gt;()</code>（<code>csharp/SynOP.Tests/</code>）</li><li>Java 23 <code>MemoryLayout.byteSize()</code>（<code>jvm/synop-java/</code>）</li><li><strong>零异常 C++20 RAII 封装（<code>cpp/include/synop/</code>）</strong>：</li><li>在 <code>-fno-exceptions -fno-rtti</code> 编译选项下零警告通过（满足 Unreal Engine 及嵌入式/游戏构建规范）。</li><li>每个句柄均为 8 字节只移动（move-only）RAII 包装器，统一返回 <code>synop::Expected&lt;T, Error&gt;</code>。</li><li>内置编译期零字节 <code>synop::TypedTensor&lt;FiniteState | MaskSafeState | UnverifiedState&gt;</code>。</li></ul>
+<hr />
+<h2 id="3-游戏引擎集成">3. 游戏引擎集成<a class="anchor" href="#3-游戏引擎集成" aria-label="Link to section">#</a></h2>
+<h3 id="unreal-engine-53unrealpluginssynop">Unreal Engine 5.3+（<code>unreal/Plugins/SynOP/</code>）<a class="anchor" href="#unreal-engine-53unrealpluginssynop" aria-label="Link to section">#</a></h3>
+<ul><li><strong>宏安全头文件隔离</strong>：在 <code>cpp/tests/ue5_adapter_test.cpp</code> 中通过模拟 Unreal 常见宏污染（<code>check</code>、<code>verify</code>、<code>TEXT</code>、<code>PI</code>、<code>MIN</code>、<code>MAX</code>、<code>UE_LOG</code>）完成严格验证。</li><li><strong>清晰的 UHT 拆分</strong>：</li><li><code>SynopVecEnvBridge.h</code>：纯 C++20 桥接层（可在 Unreal Header Tool 之外独立编译）</li><li><code>SynopVecEnvComponent.h</code>：顶层 <code>UCLASS()</code> <code>USynopVecEnvComponent</code> ActorComponent，供 Blueprint 与 C++ 强化学习环境直接挂载</li><li><strong>打包命令</strong>： ``<code>bash CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release ./scripts/pack_unreal_plugin.sh </code>``</li></ul>
+<h3 id="unityunitypackagescomsynopruntime">Unity（<code>unity/Packages/com.synop.runtime/</code>）<a class="anchor" href="#unityunitypackagescomsynopruntime" aria-label="Link to section">#</a></h3>
+<ul><li><strong>双目标编译</strong>：同时面向 <code>netstandard2.1</code>（C# 9.0，兼容 Unity 2021.3+ Mono 与 IL2CPP AOT）以及 <code>.NET 8.0</code>。</li><li><strong>IL2CPP AOT 就绪</strong>：</li><li>iOS 与 WebGL 通过 <code>[DllImport(&quot;__Internal&quot;)]</code> 静态链接 <code>libsynop_ffi.a</code>（<code>staticlib</code>）。</li><li>所有 RL 与诊断回调均采用静态 <code>[MonoPInvokeCallback]</code> 委托配合 <code>GCHandle</code> 上下文固定（零运行时 JIT 代码生成）。</li><li><code>Runtime/Unity/</code> 目录下提供零 GC 的 <code>Span&lt;float&gt;</code> / <code>NativeArray&lt;float&gt;</code> 适配器（已在 <code>#define UNITY_5_3_OR_NEWER</code> 条件下验证）。</li><li><strong>打包命令</strong>： ``<code>bash CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release ./scripts/pack_unity_upm.sh </code>``</li></ul>
+<hr />
+<h2 id="4-jvmkotlin-multiplatform-与移动端集成">4. JVM、Kotlin Multiplatform 与移动端集成<a class="anchor" href="#4-jvmkotlin-multiplatform-与移动端集成" aria-label="Link to section">#</a></h2>
+<h3 id="java-23-panama-ffmjvmsynop-java">Java 23 Panama FFM（<code>jvm/synop-java</code>）<a class="anchor" href="#java-23-panama-ffmjvmsynop-java" aria-label="Link to section">#</a></h3>
+<ul><li>在桌面与服务端 JVM 上彻底告别 JNI 样板代码：直接通过 <code>java.lang.foreign.Linker</code> 与 <code>MemorySegment</code> 绑定全部 <strong>1,759</strong> 个 C99 符号，借助 <code>Arena</code>（<code>AutoCloseable</code>）实现确定性堆外内存生命周期管理，并通过 <code>Linker.upcallStub</code> 支持实时 RL 与诊断回调。</li></ul>
+<h3 id="android-art-jni-与-aarjvmsynop-jnijvmsynop-android">Android ART JNI 与 AAR（<code>jvm/synop-jni</code>、<code>jvm/synop-android</code>）<a class="anchor" href="#android-art-jni-与-aarjvmsynop-jnijvmsynop-android" aria-label="Link to section">#</a></h3>
+<ul><li>面向 Java 17 / Android ART（未搭载 Panama FFM），通过轻量级 C99 JNI 垫片（<code>74 / 74</code> 方法对等）结合零拷贝 <code>DirectByteBuffer</code> 与实时 <code>JavaVM</code> <code>GlobalRef</code> <code>SyncVecEnv</code> RL 回调桥接提供支持。</li><li>打包命令（需安装 Android NDK）：<code>./scripts/pack_android_aar.sh</code></li></ul>
+<h3 id="kotlin-multiplatform-与-iosjvmsynop-kmpios">Kotlin Multiplatform 与 iOS（<code>jvm/synop-kmp</code>、<code>ios/</code>）<a class="anchor" href="#kotlin-multiplatform-与-iosjvmsynop-kmpios" aria-label="Link to section">#</a></h3>
+<ul><li>共享 <code>commonMain</code> Kotlin API，底层分别由 <code>jvmMain</code>（Panama FFM）、<code>androidMain</code>（JNI）与 <code>iosMain</code>（基于 <code>synop_c.h</code> + <code>libsynop_ffi.a</code> 的 Kotlin/Native <code>cinterop</code>）实现。</li><li>打包命令（需 macOS Xcode）：<code>./scripts/pack_ios_xcframework.sh</code></li></ul>
+<hr />
+<h2 id="5-ssot-算子模式代码生成synop-xtask">5. SSOT 算子模式代码生成（<code>synop-xtask</code>）<a class="anchor" href="#5-ssot-算子模式代码生成synop-xtask" aria-label="Link to section">#</a></h2>
+<p>全部 6 种语言通过以下命令与 <code>synop-opschema::CORE_OP_TABLE</code> 保持严格同步：</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen
+CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
+<p>生成的产物统一位于 <code>generated/</code> 目录下（<code>python/</code>、<code>typescript/</code>、<code>cpp/</code>、<code>csharp/</code>、<code>java/</code>、<code>kotlin/</code>）。</p><nav class="pager"><a href="07-synop-central-hub-transpiler.html">&larr; 07. SynOP 中心枢纽转译器</a><a href="../api-explorer.html">API 浏览器 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-多语言对等矩阵">1. 多语言对等矩阵</a><a class="lvl-2" href="#2-纯-c99-abi-防火墙cratessynop-ffi">2. 纯 C99 ABI 防火墙（crates/synop-ffi）</a><a class="lvl-2" href="#3-游戏引擎集成">3. 游戏引擎集成</a><a class="lvl-3" href="#unreal-engine-53unrealpluginssynop">Unreal Engine 5.3+（unreal/Plugins/SynOP/）</a><a class="lvl-3" href="#unityunitypackagescomsynopruntime">Unity（unity/Packages/com.synop.runtime/）</a><a class="lvl-2" href="#4-jvmkotlin-multiplatform-与移动端集成">4. JVM、Kotlin Multiplatform 与移动端集成</a><a class="lvl-3" href="#java-23-panama-ffmjvmsynop-java">Java 23 Panama FFM（jvm/synop-java）</a><a class="lvl-3" href="#android-art-jni-与-aarjvmsynop-jnijvmsynop-android">Android ART JNI 与 AAR（jvm/synop-jni、jvm/synop-android）</a><a class="lvl-3" href="#kotlin-multiplatform-与-iosjvmsynop-kmpios">Kotlin Multiplatform 与 iOS（jvm/synop-kmp、ios/）</a><a class="lvl-2" href="#5-ssot-算子模式代码生成synop-xtask">5. SSOT 算子模式代码生成（synop-xtask）</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

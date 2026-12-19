@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>01. Erste Schritte &amp; Build-Matrix — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/01-getting-started.html" data-copied="Kopiert!" data-search-empty="Suchbegriff eingeben für Leitfäden, APIs, FFI-Symbole, RL-Trainer oder Transpiler-Regeln..." data-search-no-hits="Keine Treffer gefunden.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Startseite</a>
+      <a href="../guides/01-getting-started.html" class="active">Handbuch</a>
+      <a href="../api-explorer.html">API-Explorer</a>
+      <a href="../architecture.html">Architektur</a>
+      <a href="../ai-docs.html">KI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de" selected>DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">Suche <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Design</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Übersicht</div>
+        <a href="../index.html">Startseite</a>
+        <a href="../api-explorer.html">API-Explorer</a>
+        <a href="../ai-docs.html">KI / llms.txt</a>
+        <a href="../architecture.html">Architektur</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Entwicklerhandbuch</div>
+        <a href="../guides/01-getting-started.html" class="active">01. Erste Schritte &amp; Build-Matrix</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Sicherheit &amp; numerische Integrität</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Kern-Stack: HAL, Compute &amp; Domänen</a>
+<a href="../guides/04-models-and-serving.html">04. Modelle &amp; Hochdurchsatz-Serving</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. Universelles RL &amp; Post-Training</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglotte Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Referenz</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Einzeldatei-Handbuch (PDF-bereit)</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="01-erste-schritte-multi-language-build-matrix">01 — Erste Schritte &amp; Multi-Language-Build-Matrix<a class="anchor" href="#01-erste-schritte-multi-language-build-matrix" aria-label="Link to section">#</a></h1>
+<p>Dieser Leitfaden beschreibt die Systemvoraussetzungen, Build-Befehle, Verifikationssuiten und minimale lauffähige Beispiele für jede von <strong>SynOP</strong> unterstützte Sprache und Engine.</p>
+<blockquote class="callout"><p><strong>Konvention zur GPU-Isolation</strong>: Alle CPU-Unit- und Integrationstests lassen sich sicher ausführen, ohne lokale GPUs zu berühren, indem Befehlen <code>CUDA_VISIBLE_DEVICES=</code> vorangestellt wird.</p></blockquote>
+<hr />
+<h2 id="1-voraussetzungen-im-überblick">1. Voraussetzungen im Überblick<a class="anchor" href="#1-voraussetzungen-im-überblick" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Zielplattform</th><th>Minimale Toolchain</th><th>Build- / Test-Werkzeug</th><th>Paketierungsartefakt</th></tr></thead><tbody><tr><td><strong>Rust Core</strong></td><td>Rust 1.75+ (2021 Edition)</td><td><code>cargo</code></td><td><code>crates.io</code> (<code>synop</code>, 22 Workspace-Crates)</td></tr><tr><td><strong>Python</strong></td><td>Python 3.10+ (getestet 3.11)</td><td><code>uv</code> + <code>maturin</code> + <code>pytest</code></td><td>PyPI-Wheel (<code>synop-rs</code>)</td></tr><tr><td><strong>TypeScript / JS</strong></td><td>Node.js 18+ (getestet 20.20)</td><td><code>npm</code> + <code>napi-rs</code></td><td><code>@synop-rs/synop</code> (<code>.node</code>-Addon)</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td>GCC 11+ / Clang 14+ / MSVC 2022, CMake 3.20+</td><td><code>cargo</code> + <code>cmake</code> + <code>ctest</code></td><td><code>libsynop_ffi.{so,dylib,dll,a}</code> + <code>cpp/include/synop/</code></td></tr><tr><td><strong>Unreal Engine 5</strong></td><td>UE 5.3+ (C++20)</td><td><code>./scripts/pack_unreal_plugin.sh</code></td><td><code>unreal/Plugins/SynOP/</code></td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td>.NET 8 SDK (<code>netstandard2.1</code> + <code>net8.0</code>), Unity 2021.3+</td><td><code>dotnet test</code> + <code>./scripts/pack_unity_upm.sh</code></td><td>NuGet <code>SynOP.NET</code> &amp; UPM <code>com.synop.runtime</code></td></tr><tr><td><strong>Java / Kotlin / Mobile</strong></td><td>JDK 23 (Panama FFM), Gradle 8.12+, Android NDK / Xcode</td><td><code>gradle -p jvm check</code> + <code>pack_android_aar.sh</code> / <code>pack_ios_xcframework.sh</code></td><td>Maven JAR, Android AAR, iOS <code>SynOPFFI.xcframework</code></td></tr></tbody></table></div>
+<hr />
+<h2 id="2-build-verifikation-nach-sprache">2. Build &amp; Verifikation nach Sprache<a class="anchor" href="#2-build-verifikation-nach-sprache" aria-label="Link to section">#</a></h2>
+<h3 id="rust-alle-22-workspace-crates">Rust (alle 22 Workspace-Crates)<a class="anchor" href="#rust-alle-22-workspace-crates" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash"># Verify core typestate and numeric safety
+CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor
+
+# Verify Deep Diagnostics Suite (JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite)
+CUDA_VISIBLE_DEVICES= cargo test -p synop-inspect
+
+# Verify SynOP Central Hub Transpiler &amp; Source Rewriter Registry
+CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-translate
+
+# Verify SSOT 6-language OpSchema codegen is up to date
+CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
+<h3 id="python-pyo3-maturin">Python (<code>PyO3</code> + <code>maturin</code>)<a class="anchor" href="#python-pyo3-maturin" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash"># Editable native extension build (uv-managed venv recommended)
+CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv
+
+# Full zero-dependency Python test suite (102 core tests)
+CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/
+
+# Optional: run live PyTorch + HuggingFace numerical equivalence tests in an env with torch &amp; transformers
+CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div>
+<p>Minimaler Python-Schnellstart:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">import synop
+import synop.nn as snn
+import synop.compute as sc
+
+x = synop.Tensor.from_list([1.0, -0.5, 0.25, 2.0, 0.1, -1.2, 0.8, 0.3], [2, 4])
+norm = snn.RmsNorm(4, eps=1e-6)
+proj = snn.Linear(4, 2, bias=True)
+
+h = sc.activation(norm(x), &quot;silu&quot;)
+out = proj(h)
+print(out.shape, out.tolist())</code></pre></div>
+<h3 id="typescript-synop-rssynop-node-api-v9">TypeScript (<code>@synop-rs/synop</code>, Node-API v9)<a class="anchor" href="#typescript-synop-rssynop-node-api-v9" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node
+cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test</code></pre></div>
+<p>Minimaler TypeScript-Schnellstart:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-ts">import { Tensor, inspect } from &quot;@synop-rs/synop&quot;;
+
+using x = Tensor.fromF32([1.0, 2.0, 3.0, 4.0], [2, 2]);
+const checker = new inspect.NormChecker();
+const stats = checker.computeTensorNorms([1.0, 2.0, 3.0, 4.0], 2, 2);
+console.log({ l2: stats.l2, spectralNorm: stats.spectralNorm });</code></pre></div>
+<h3 id="c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">C99 &amp; C++20 (<code>libsynop_ffi</code>, <code>-fno-exceptions -fno-rtti</code>)<a class="anchor" href="#c99-c20-libsynop-ffi--fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build
+CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j
+CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V</code></pre></div>
+<p>Minimaler C++20-Schnellstart (ohne Exceptions, ohne RTTI, mit Compile-Time-<code>TypedTensor</code>-Typestate):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+
+int main() {
+    const int64_t dims[2] = {2, 2};
+    const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
+
+    auto fin  = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(scores, dims);
+    auto mask = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(2);
+    if (!fin || !mask) return 1;
+
+    auto masked = fin.value().apply_additive_mask(mask.value());
+    auto probs  = masked.value().softmax_mask_safe(); // returns TypedTensor&lt;FiniteState&gt;
+    return probs.has_value() ? 0 : 1;
+}</code></pre></div>
+<h3 id="c-net-unity-netstandard21-net-80-upm">C# / .NET / Unity (<code>netstandard2.1</code> + <code>.NET 8.0</code> + UPM)<a class="anchor" href="#c-net-unity-netstandard21-net-80-upm" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
+# Stage managed DLL + native library into unity/Packages/com.synop.runtime/Plugins/
+./scripts/pack_unity_upm.sh</code></pre></div>
+<h3 id="java-23-panama-ffm-kotlin-multiplatform-android-jni-ios">Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS<a class="anchor" href="#java-23-panama-ffm-kotlin-multiplatform-android-jni-ios" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+CUDA_VISIBLE_DEVICES= gradle -p jvm check
+
+# Mobile packaging (requires Android NDK or macOS Xcode respectively)
+./scripts/pack_android_aar.sh
+./scripts/pack_ios_xcframework.sh</code></pre></div>
+<h3 id="unreal-engine-53-native-plugin">Unreal Engine 5.3+ Native Plugin<a class="anchor" href="#unreal-engine-53-native-plugin" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+./scripts/pack_unreal_plugin.sh
+# Copy unreal/Plugins/SynOP/ into &lt;YourUEProject&gt;/Plugins/SynOP/</code></pre></div>
+<hr />
+<h2 id="3-überblick-über-die-repository-struktur">3. Überblick über die Repository-Struktur<a class="anchor" href="#3-überblick-über-die-repository-struktur" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-text">SynOP/
+├── Cargo.toml                 # 22-crate workspace manifest
+├── src/                       # Root `synop` facade + PyO3 native extension (`src/python/`)
+├── crates/                    # 21 modular crates (Foundation, L0–L6, Translate, FFI, Node)
+├── python/synop/              # Pythonic wrapper package (incl. `synop.translate`, `synop.inspect`)
+├── ts/                        # TypeScript package (`@synop-rs/synop`, Node-API v9)
+├── cpp/                       # Pure C99 headers + C++20 RAII headers + CTest suite
+├── csharp/                    # SynOP.NET (`netstandard2.1` + `net8.0`) + xUnit tests
+├── unity/Packages/com.synop.runtime/  # Unity UPM package (Mono + IL2CPP AOT)
+├── unreal/Plugins/SynOP/      # Unreal Engine 5.3+ native plugin
+├── jvm/                       # `synop-java` (Panama FFM), `synop-jni`, `synop-android` (AAR), `synop-kmp`
+├── ios/                       # Swift / Kotlin/Native iOS `cinterop` bindings
+├── generated/                 # SSOT 6-language schema artifacts emitted by `synop-xtask`
+├── scripts/                   # UPM / UE5 / Android AAR / iOS XCFramework packaging scripts
+├── tests/python/              # Python pytest suite (102 core + live PyTorch/HF/SynOP equivalence)
+└── docs/                      # Developer guides (`docs/guides/`) + UML architecture (`docs/architecture/`)</code></pre></div>
+<hr />
+<h2 id="4-nächste-schritte">4. Nächste Schritte<a class="anchor" href="#4-nächste-schritte" aria-label="Link to section">#</a></h2>
+<ul><li>Erfahren Sie, wie SynOP NULL-, NaN- und Inf-Fehler bereits zur Kompilierzeit ausschließt: <a href="02-safety-and-numeric-integrity.html">02 — Sicherheit &amp; numerische Integrität</a></li><li>Übersetzen Sie PyTorch-, HuggingFace- und JAX-Modelle über SynOP: <a href="07-synop-central-hub-transpiler.html">07 — SynOP Central Hub Transpiler &amp; Source Rewriter</a></li><li>Analysieren Sie Jacobi-Matrizen, Finite-Differenzen-Gradienten und Norm-Stabilität: <a href="06-deep-diagnostics-suite.html">06 — Deep Diagnostics Suite</a></li></ul><nav class="pager"><span></span><a href="02-safety-and-numeric-integrity.html">02. Sicherheit &amp; numerische Integrität &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">Auf dieser Seite</div><a class="lvl-2" href="#1-voraussetzungen-im-überblick">1. Voraussetzungen im Überblick</a><a class="lvl-2" href="#2-build-verifikation-nach-sprache">2. Build &amp; Verifikation nach Sprache</a><a class="lvl-3" href="#rust-alle-22-workspace-crates">Rust (alle 22 Workspace-Crates)</a><a class="lvl-3" href="#python-pyo3-maturin">Python (PyO3 + maturin)</a><a class="lvl-3" href="#typescript-synop-rssynop-node-api-v9">TypeScript (@synop-rs/synop, Node-API v9)</a><a class="lvl-3" href="#c99-c20-libsynop-ffi--fno-exceptions--fno-rtti">C99 &amp; C++20 (libsynop_ffi, -fno-exceptions -fno-rtti)</a><a class="lvl-3" href="#c-net-unity-netstandard21-net-80-upm">C# / .NET / Unity (netstandard2.1 + .NET 8.0 + UPM)</a><a class="lvl-3" href="#java-23-panama-ffm-kotlin-multiplatform-android-jni-ios">Java 23 (Panama FFM) / Kotlin Multiplatform / Android JNI / iOS</a><a class="lvl-3" href="#unreal-engine-53-native-plugin">Unreal Engine 5.3+ Native Plugin</a><a class="lvl-2" href="#3-überblick-über-die-repository-struktur">3. Überblick über die Repository-Struktur</a><a class="lvl-2" href="#4-nächste-schritte">4. Nächste Schritte</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

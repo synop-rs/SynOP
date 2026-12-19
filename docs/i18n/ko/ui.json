@@ -1,0 +1,86 @@
+{
+  "lang": "ko",
+  "native_name": "한국어",
+  "site_tagline": "순수 Rust 멀티 하드웨어 딥러닝 · 고처리량 서빙 · 범용 RL · 심층 진단 · 크로스 프레임워크 중앙 허브 트랜스파일러",
+  "nav_home": "홈",
+  "nav_guides": "가이드",
+  "nav_api": "API 탐색기",
+  "nav_arch": "아키텍처",
+  "nav_ai": "AI / llms.txt",
+  "nav_rustdoc": "Rustdoc",
+  "sidebar_overview": "개요",
+  "sidebar_manual": "개발자 매뉴얼",
+  "sidebar_downloads": "다운로드 및 레퍼런스",
+  "toc_title": "이 페이지 목차",
+  "search_btn": "검색",
+  "search_placeholder": "가이드, API, FFI 심볼, RL 트레이너 검색...",
+  "search_empty": "검색어를 입력하세요...",
+  "search_no_hits": "검색 결과가 없습니다.",
+  "theme_btn": "테마",
+  "copy_btn": "복사",
+  "copied_btn": "복사됨!",
+  "hero_title": "SynOP 개발자 및 AI 문서 포털",
+  "hero_desc": "NULL·NaN·Inf를 컴파일 타임에 원천 차단하는 22개 크레이트 순수 Rust 딥러닝 프레임워크입니다. 1,759개 C99 FFI 심볼, 20개 라이브 RL 트레이너, 7개 방언 중앙 허브 트랜스파일러를 6개 언어와 게임·모바일 엔진에서 동일하게 제공합니다.",
+  "cta_start": "시작하기",
+  "cta_api": "인터랙티브 API 탐색기",
+  "cta_ai": "AI / llms.txt 허브",
+  "cta_handbook": "오프라인 단일 핸드북",
+  "stat_crates": "워크스페이스 크레이트",
+  "stat_ffi": "순수 C99 FFI 심볼",
+  "stat_pods": "고정 레이아웃 POD",
+  "stat_rl": "라이브 RL 트레이너 (6개 언어)",
+  "stat_dialects": "트랜스파일러 타깃 방언",
+  "stat_ops": "SSOT 코어 연산",
+  "sec_quickstart": "6개 언어 빠른 시작",
+  "sec_manual": "개발자 매뉴얼 (8개 가이드)",
+  "sec_ai": "AI 및 기계판독 문서",
+  "api_title": "인터랙티브 API · FFI · Hub 탐색기",
+  "api_desc": "소스 코드에서 드리프트 없이 직접 추출한 22개 워크스페이스 크레이트, 63개 SSOT 코어 연산, 1,759개 순수 C99 FFI 심볼, 179개 고정 레이아웃 POD, 20개 라이브 RL 트레이너, 58개 Hub 리라이트 연산을 실시간으로 검색하고 필터링합니다.",
+  "api_filter_placeholder": "심볼, 크레이트, 헤더, 모듈, 연산명으로 필터링...",
+  "ai_title": "AI 에이전트 및 LLM 문서 허브",
+  "ai_desc": "코딩 에이전트, LLM 컨텍스트 주입 및 RAG 파이프라인을 위해 소스에서 자동 생성된 제로 드리프트 기계판독 문서(llms.txt, llms-full.txt, API 카탈로그 JSON, RAG 청크 JSONL)를 제공합니다.",
+  "arch_title": "UML 아키텍처 명세 및 다이어그램",
+  "arch_desc": "시스템 헌법 불변량(INV-1..INV-9), 아키텍처 결정 기록(ADR-001..ADR-019), CI 거버넌스 게이트, 그리고 배포·컴포넌트·시퀀스·클래스 전반의 371개 PlantUML 다이어그램을 탐색합니다.",
+  "guides": [
+    {
+      "slug": "01-getting-started",
+      "title": "01. 시작하기 및 다중 언어 빌드 매트릭스",
+      "desc": "6개 언어 및 게임·모바일 엔진별 툴체인, 빠른 시작 예제, 빌드·테스트·패키징 명령"
+    },
+    {
+      "slug": "02-safety-and-numeric-integrity",
+      "title": "02. 안전성 및 수치 무결성 아키텍처",
+      "desc": "컴파일 타임 NULL/NaN/Inf 제거, TypedTensor<S>, DeviceNumericStatus, VerifiedGrads"
+    },
+    {
+      "slug": "03-core-stack-compute-nn-domains",
+      "title": "03. 코어 스택: HAL, 연산, NN 및 도메인",
+      "desc": "13행 OS PAL, FlashAttention 1–4, 양자화, FSDP2, 자동미분, NN, SNN, GNN, 비전, 오디오, 3D"
+    },
+    {
+      "slug": "04-models-and-serving",
+      "title": "04. 모델 및 고처리량 서빙",
+      "desc": "31종 이상 모델 패밀리, 토크나이저, Paged KV, Prefix Radix Cache, Multi-LoRA, 추측 디코딩"
+    },
+    {
+      "slug": "05-universal-rl-and-post-training",
+      "title": "05. 범용 강화학습 및 사후 학습",
+      "desc": "LLM, 증류, 디퓨전/플로, 비디오, 오디오-LM, 제어 및 월드 모델을 아우르는 20개 라이브 RL 트레이너"
+    },
+    {
+      "slug": "06-deep-diagnostics-suite",
+      "title": "06. 심층 진단 스위트",
+      "desc": "JacobianLens SVD/Hutchinson, 4모드 GradientChecker, NormChecker, 인터랙티브 SVG-HTML DiagnosticsSuite"
+    },
+    {
+      "slug": "07-synop-central-hub-transpiler",
+      "title": "07. SynOP Central Hub 트랜스파일러",
+      "desc": "허브 앤 스포크 N->SynOP->N 트랜스파일러, 11개 HF 패밀리, WeightTranslator 및 하이브리드 AST SourceRewriter"
+    },
+    {
+      "slug": "08-polyglot-interop-and-engines",
+      "title": "08. 다중 언어 상호운용 및 게임/모바일 엔진",
+      "desc": "C99/C++20, Unreal Engine 5.3+, C#/Unity IL2CPP UPM, Java 23 Panama FFM, KMP, Android AAR 및 iOS"
+    }
+  ]
+}

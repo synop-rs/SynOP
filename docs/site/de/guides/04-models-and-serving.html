@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>04. Modelle &amp; Hochdurchsatz-Serving — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/04-models-and-serving.html" data-copied="Kopiert!" data-search-empty="Suchbegriff eingeben für Leitfäden, APIs, FFI-Symbole, RL-Trainer oder Transpiler-Regeln..." data-search-no-hits="Keine Treffer gefunden.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">Startseite</a>
+      <a href="../guides/01-getting-started.html">Handbuch</a>
+      <a href="../api-explorer.html">API-Explorer</a>
+      <a href="../architecture.html">Architektur</a>
+      <a href="../ai-docs.html">KI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de" selected>DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">Suche <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">Design</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">Übersicht</div>
+        <a href="../index.html">Startseite</a>
+        <a href="../api-explorer.html">API-Explorer</a>
+        <a href="../ai-docs.html">KI / llms.txt</a>
+        <a href="../architecture.html">Architektur</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Entwicklerhandbuch</div>
+        <a href="../guides/01-getting-started.html">01. Erste Schritte &amp; Build-Matrix</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. Sicherheit &amp; numerische Integrität</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. Kern-Stack: HAL, Compute &amp; Domänen</a>
+<a href="../guides/04-models-and-serving.html" class="active">04. Modelle &amp; Hochdurchsatz-Serving</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. Universelles RL &amp; Post-Training</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. Deep Diagnostics Suite</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub Transpiler</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. Polyglotte Interop &amp; Engines</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Downloads &amp; Referenz</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">Einzeldatei-Handbuch (PDF-bereit)</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="04-modelle-hochdurchsatz-serving-synop-model-synop-serve">04 — Modelle &amp; Hochdurchsatz-Serving (<code>synop-model</code> &amp; <code>synop-serve</code>)<a class="anchor" href="#04-modelle-hochdurchsatz-serving-synop-model-synop-serve" aria-label="Link to section">#</a></h1>
+<p>Die Schichten 4 und 5 liefern integrierte Modellregister, Zero-Copy-Laufzeitzustandsverwaltung, mehrsprachige Tokenisierung und produktionstaugliche Serving-Pipelines für <strong>6 Inferenzparadigmen</strong>.</p>
+<hr />
+<h2 id="1-layer-4-katalog-integrierter-modellarchitekturen-synop-model">1. Layer 4 — Katalog integrierter Modellarchitekturen (<code>synop-model</code>)<a class="anchor" href="#1-layer-4-katalog-integrierter-modellarchitekturen-synop-model" aria-label="Link to section">#</a></h2>
+<p><code>synop-model</code> enthält <strong>31+ integrierte Modellrezepte</strong> für Text, Vision, Audio, Video, 3D, Multimodalität, State-Space-Modelle und Spiking-Architekturen — kombiniert mit einem Copy-on-Write-(<code>CoW</code>)-Laufzeitzustandscontainer und Blake2b-Integritäts-Hashing für Parameter.</p>
+<h3 id="unterstützte-modellfamilien">Unterstützte Modellfamilien<a class="anchor" href="#unterstützte-modellfamilien" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Modalität / Paradigma</th><th>Integrierte Familien</th></tr></thead><tbody><tr><td><strong>Autoregressive LLMs</strong></td><td>Llama (1/2/3/4), Qwen (2/2.5/3), Mistral, Gemma (1/2/3), DeepSeek (V2/V3 MLA + MoE), Mixtral, GPT-2, GPT-NeoX, Phi</td></tr><tr><td><strong>Linear / Hybrid / SSM</strong></td><td>Mamba, Mamba-2 (SSD), RWKV-7, Gated DeltaNet, Hybrid Transformer-SSM, TTT-Linear, H-Net</td></tr><tr><td><strong>Vision &amp; Multimodal</strong></td><td>ViT, DINOv2, SigLIP, CLIP, ConvNeXt, Vision-Language (<code>VLM</code>), Deformable DETR</td></tr><tr><td><strong>Diffusion &amp; Flow Matching</strong></td><td>DiT, Flux, SD3 / Rectified Flow, Video DiT, Discrete Block Diffusion</td></tr><tr><td><strong>Audio &amp; Sprache</strong></td><td>Whisper, Conformer-RNNT, Speech Codec-LM (Multi-Codebook RVQ/FSQ)</td></tr><tr><td><strong>3D / Scientific / SNN</strong></td><td>Instant-NGP NeRF, 3DGS, FNO-2D, Equivariant GNN, Spikformer / AELIF SNN</td></tr></tbody></table></div>
+<h3 id="tokenizer-gewichte-synop-model-synop-io">Tokenizer &amp; Gewichte (<code>synop-model</code> + <code>synop-io</code>)<a class="anchor" href="#tokenizer-gewichte-synop-model-synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Native Rust-Tokenizer</strong>: Abhängigkeitsfreie BPE- (Byte-Level / TikToken / HuggingFace <code>tokenizer.json</code>), WordPiece- und Unigram-/SentencePiece-Tokenizer mit Unterstützung für Spezial-Tokens und Chat-Templates.</li><li><strong>Zero-Pickle-Gewichtsladen</strong>: Direktes speicherabgebildetes Laden aus <strong>Safetensors</strong> und <strong>GGUF v3</strong> (<code>Q4_0</code>, <code>Q4_K</code>, <code>Q6_K</code>, <code>Q8_0</code>, <code>BF16</code>, <code>F16</code>, <code>F32</code>, <code>FP8</code>) mit Shape-, Dtype- und Endlichkeitsprüfung sowie Hot-Attachment für LoRA-Adapter (<code>adapter.rs</code>).</li><li><strong>CoW-Laufzeitzustand</strong>: Klonbare KV-Caches, rekurrente SSM-Zustände und Adapter-Overlays über <code>Arc</code>-Copy-on-Write-Handles in O(1).</li></ul>
+<hr />
+<h2 id="2-layer-5-produktions-serving-engine-synop-serve">2. Layer 5 — Produktions-Serving-Engine (<code>synop-serve</code>)<a class="anchor" href="#2-layer-5-produktions-serving-engine-synop-serve" aria-label="Link to section">#</a></h2>
+<p><code>synop-serve</code> bietet eine einbettbare, rein in Rust geschriebene Inferenz-Runtime für niedrige Latenz und hohen Durchsatz — ganz ohne externe C++-Abhängigkeiten.</p>
+<h3 id="zentrale-serving-subsysteme">Zentrale Serving-Subsysteme<a class="anchor" href="#zentrale-serving-subsysteme" aria-label="Link to section">#</a></h3>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    REQ[&quot;Eingehende Anfragen&lt;br/&gt;(Text / Bild / Video / Audio)&quot;] --&gt; SCH[&quot;Continuous-Batching-&lt;br/&gt;Scheduler&quot;]
+    SCH --&gt; RAD[&quot;Prefix-Radix-Cache&lt;br/&gt;(Gemeinsames Prompt-KV)&quot;]
+    SCH --&gt; PKV[&quot;Paged-KV-Block-Allokator&lt;br/&gt;(Keine Fragmentierung)&quot;]
+    SCH --&gt; LORA[&quot;Multi-LoRA-Router&lt;br/&gt;(Adapter pro Anfrage)&quot;]
+    RAD &amp; PKV &amp; LORA --&gt; EXEC[&quot;Execution Engine&lt;br/&gt;(Prefill / Decode / Disaggregated)&quot;]
+    EXEC --&gt; SPEC[&quot;Speculative Verifier&lt;br/&gt;(DSpark / DFlash / MTP)&quot;]
+    SPEC --&gt; OUT[&quot;Streaming-Ausgabe + Telemetrie&quot;]</pre></div>
+<ul><li><strong>Continuous-Batching-Scheduler</strong>: Token-genaues Iterations-Scheduling mit Preemption, Chunked Prefill, Prioritätswarteschlangen und Latenz-SLA-Überwachung.</li><li><strong>Paged KV Cache</strong>: Physische KV-Blöcke fester Größe, abgebildet über sequenzspezifische Blocktabellen (<code>paged_attention_splitk</code> &amp; <code>absorbed_mla_paged_attention</code>), wodurch externe Speicherfragmentierung vollständig entfällt.</li><li><strong>Prefix Radix Cache</strong>: Automatische gemeinsame Nutzung von Präfixen über System-Prompts, Few-Shot-Templates und Tree-of-Thought-Rollouts hinweg (keine redundante Prefill-Berechnung).</li><li><strong>Multi-LoRA Hot-Swapping</strong>: Parallele Bedienung mehrerer feinabgestimmter LoRA-Adapter innerhalb eines einzigen kontinuierlichen Batches.</li><li><strong>Speculative &amp; Block-Diffusion Drafting</strong>:</li><li><code>DSparkConfidenceDrafter</code> (konfidenzgesteuertes spekulatives Drafting)</li><li><code>DFlashBlockDiffusionDrafter</code> (paralleles Block-Diffusion-Drafting)</li><li><code>MtpModuleChain</code> (Multi-Token-Prediction-Heads) mit exaktem Rejection Sampling, sodass die Ausgabeverteilungen mathematisch identisch zum Zielmodell bleiben.</li></ul>
+<h3 id="6-serving-paradigmen">6 Serving-Paradigmen<a class="anchor" href="#6-serving-paradigmen" aria-label="Link to section">#</a></h3>
+<ol><li><strong>Autoregressives Token-Streaming</strong> (LLMs &amp; VLMs mit Paged KV + Speculative Decoding)</li><li><strong>Iteratives Denoising / Flow Sampling</strong> (Bild-/Video-DiT, Flux, Rectified Flow, DMD2-/sCM-Few-Step-Generatoren)</li><li><strong>Encoder-Decoder- / Audio-Streaming</strong> (Whisper, Conformer-RNNT, Multi-Codebook Audio-LM)</li><li><strong>Embedding- &amp; Reranking-Batches</strong> (Hochdurchsatz-Bidirektional-Encoder)</li><li><strong>Disaggregated Prefill / Decode</strong> (Getrennte Prefill- und Decode-Pools verbunden über KV-Transfer)</li><li><strong>Edge- / Embedded-Single-Binary-Serving</strong> (Quantisiertes GGUF-<code>Q4_0</code>/<code>Q4_K</code>-Serving auf CPU, Metal UMA, Android JNI, iOS, Unity und Unreal Engine 5)</li></ol>
+<hr />
+<h2 id="3-kurzbeispiel-python">3. Kurzbeispiel (Python)<a class="anchor" href="#3-kurzbeispiel-python" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Kopieren</button></div><pre><code class="language-python">import synop.serve as ss
+
+# Configure continuous batching + paged KV serving engine
+cfg = ss.EngineConfig(max_batch_size=32, max_seq_len=4096, kv_block_size=16)
+print(cfg)</code></pre></div>
+<p>Die vollständigen Serving-APIs für C99/C++20, C#, TypeScript und Java finden Sie unter <a href="08-polyglot-interop-and-engines.html">08 — Polyglotte Interoperabilität &amp; Spiel-/Mobil-Engines</a>.</p><nav class="pager"><a href="03-core-stack-compute-nn-domains.html">&larr; 03. Kern-Stack: HAL, Compute &amp; Domänen</a><a href="05-universal-rl-and-post-training.html">05. Universelles RL &amp; Post-Training &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">Auf dieser Seite</div><a class="lvl-2" href="#1-layer-4-katalog-integrierter-modellarchitekturen-synop-model">1. Layer 4 — Katalog integrierter Modellarchitekturen (synop-model)</a><a class="lvl-3" href="#unterstützte-modellfamilien">Unterstützte Modellfamilien</a><a class="lvl-3" href="#tokenizer-gewichte-synop-model-synop-io">Tokenizer &amp; Gewichte (synop-model + synop-io)</a><a class="lvl-2" href="#2-layer-5-produktions-serving-engine-synop-serve">2. Layer 5 — Produktions-Serving-Engine (synop-serve)</a><a class="lvl-3" href="#zentrale-serving-subsysteme">Zentrale Serving-Subsysteme</a><a class="lvl-3" href="#6-serving-paradigmen">6 Serving-Paradigmen</a><a class="lvl-2" href="#3-kurzbeispiel-python">3. Kurzbeispiel (Python)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="SynOP-Leitfäden, APIs, FFI-Symbole, RL-Trainer durchsuchen..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

@@ -1,0 +1,86 @@
+{
+  "lang": "zh",
+  "native_name": "中文",
+  "site_tagline": "纯 Rust 跨硬件深度学习、推理服务、通用强化学习与中心枢纽转译框架",
+  "nav_home": "首页",
+  "nav_guides": "开发指南",
+  "nav_api": "API 浏览器",
+  "nav_arch": "系统架构",
+  "nav_ai": "AI / llms.txt",
+  "nav_rustdoc": "Rustdoc",
+  "sidebar_overview": "概览",
+  "sidebar_manual": "开发者手册",
+  "sidebar_downloads": "下载与参考资料",
+  "toc_title": "本页目录",
+  "search_btn": "搜索",
+  "search_placeholder": "搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则...",
+  "search_empty": "输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则...",
+  "search_no_hits": "未找到匹配结果。",
+  "theme_btn": "主题",
+  "copy_btn": "复制",
+  "copied_btn": "已复制！",
+  "hero_title": "SynOP 开发者与 AI 文档中心",
+  "hero_desc": "纯 Rust 原生跨硬件（CPU / GPU / TPU / NPU）深度学习、高吞吐推理服务、通用强化学习、深度数值诊断与跨框架中心枢纽转译框架——专为编译期消除 NULL / NaN / Inf 与 6 语言 100% 能力对等而打造。",
+  "cta_start": "快速开始",
+  "cta_api": "交互式 API 浏览器",
+  "cta_ai": "AI / llms.txt 中心",
+  "cta_handbook": "单文件离线手册（支持打印 PDF）",
+  "stat_crates": "工作区 Crate（含 0-unsafe 核心）",
+  "stat_ffi": "纯 C99 FFI 符号",
+  "stat_pods": "定长布局 POD 结构体",
+  "stat_rl": "实时 RL 训练器（6 语言对等）",
+  "stat_dialects": "转译器目标方言",
+  "stat_ops": "SSOT 核心算子",
+  "sec_quickstart": "6 语言快速上手",
+  "sec_manual": "开发者手册（8 篇指南）",
+  "sec_ai": "面向 AI 与机器可读文档",
+  "api_title": "交互式 API、FFI 与枢纽规则浏览器",
+  "api_desc": "直接从 SynOP Rust 工作区、synop-opschema SSOT、C99 FFI 头文件、RL 训练器注册表与 synop-translate RewriteRegistry 实时提取的零漂移索引。",
+  "api_filter_placeholder": "按符号名、crate、头文件、模块或算子名筛选...",
+  "ai_title": "AI 智能体与 LLM 文档中心",
+  "ai_desc": "SynOP 与开发者门户同步发布一等机器可读文档产物，确保编程智能体、IDE 助手与 RAG 管线始终获取精确、零漂移的 API 契约。",
+  "arch_title": "形式化 UML 架构与图表规范",
+  "arch_desc": "SynOP 维护完整的形式化架构规范文档与渲染后的 PlantUML 图表，全面覆盖架构总览、部署视图、组件视图、对象快照、时序协议与类视图。",
+  "guides": [
+    {
+      "slug": "01-getting-started",
+      "title": "01. 快速开始与构建矩阵",
+      "desc": "覆盖全部 6 种语言与引擎的工具链前置条件、快速上手示例、构建测试与打包命令"
+    },
+    {
+      "slug": "02-safety-and-numeric-integrity",
+      "title": "02. 安全性与数值完整性",
+      "desc": "编译期消除 NULL/NaN/Inf、零字节 TypedTensor<S>、数值锁存器与仿射 VerifiedGrads"
+    },
+    {
+      "slug": "03-core-stack-compute-nn-domains",
+      "title": "03. 核心技术栈：HAL、计算与多领域",
+      "desc": "13 行 OS PAL、FlashAttention 1–4、量化、FSDP2、自动微分、NN、SNN、GNN、视觉、音频与 3D"
+    },
+    {
+      "slug": "04-models-and-serving",
+      "title": "04. 模型库与高吞吐推理服务",
+      "desc": "31+ 内置模型家族、原生分词器、分页 KV、前缀基数树缓存、多 LoRA 与投机解码"
+    },
+    {
+      "slug": "05-universal-rl-and-post-training",
+      "title": "05. 通用强化学习与后训练",
+      "desc": "20 个实时回调桥接 RL 与蒸馏训练器，覆盖 LLM、扩散、视频、音频 LM 与经典控制"
+    },
+    {
+      "slug": "06-deep-diagnostics-suite",
+      "title": "06. 深度诊断套件",
+      "desc": "JacobianLens SVD/Hutchinson、4 模式 GradientChecker、NormChecker 与交互式 SVG-HTML 报告"
+    },
+    {
+      "slug": "07-synop-central-hub-transpiler",
+      "title": "07. SynOP 中心枢纽转译器",
+      "desc": "中心辐射 N->SynOP->N 转译器、11 大 HF 家族、WeightTranslator 与混合精准 AST 源码重写器"
+    },
+    {
+      "slug": "08-polyglot-interop-and-engines",
+      "title": "08. 多语言互操作与游戏/移动端引擎",
+      "desc": "C99/C++20、Unreal Engine 5.3+、C#/Unity IL2CPP UPM、Java 23 Panama FFM、KMP、Android AAR 与 iOS"
+    }
+  ]
+}

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>02. 安全性与数值完整性 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/02-safety-and-numeric-integrity.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">首页</a>
+      <a href="../guides/01-getting-started.html">开发指南</a>
+      <a href="../api-explorer.html">API 浏览器</a>
+      <a href="../architecture.html">系统架构</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh" selected>ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">概览</div>
+        <a href="../index.html">首页</a>
+        <a href="../api-explorer.html">API 浏览器</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">系统架构</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发者手册</div>
+        <a href="../guides/01-getting-started.html">01. 快速开始与构建矩阵</a>
+<a href="../guides/02-safety-and-numeric-integrity.html" class="active">02. 安全性与数值完整性</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域</a>
+<a href="../guides/04-models-and-serving.html">04. 模型库与高吞吐推理服务</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 通用强化学习与后训练</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">下载与参考资料</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">单文件离线手册（支持打印 PDF）</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="02-安全性与数值完整性架构">02 — 安全性与数值完整性架构<a class="anchor" href="#02-安全性与数值完整性架构" aria-label="Link to section">#</a></h1>
+<p>深度学习框架在生产环境中常面临静默缺陷：OOM 或零尺寸内存分配导致的空设备指针、因果注意力掩码或混合精度反向传播中悄然扩散的 <code>NaN</code>/<code>Inf</code>，以及全局可变 RNG 状态引发的不可复现性。</p>
+<p>SynOP 将<strong>消除 NULL、NaN 与 Inf 确立为类型系统的一等不变量</strong>，而非事后补救手段。</p>
+<hr />
+<h2 id="1-五层纵深防御模型">1. 五层纵深防御模型<a class="anchor" href="#1-五层纵深防御模型" aria-label="Link to section">#</a></h2>
+<div class="mermaid-wrap"><pre class="mermaid">flowchart LR
+    L1[&quot;1. Crate 边界&lt;br/&gt;#![forbid(unsafe_code)]&lt;br/&gt;0 生产级 .unwrap()&quot;]
+    L2[&quot;2. 物理级 NULL 排除&lt;br/&gt;DeviceAddr(NonZeroU64)&lt;br/&gt;DeviceBacking::{Empty, Allocated}&quot;]
+    L3[&quot;3. 领域标量新类型&lt;br/&gt;FiniteF32 / PositiveF32&lt;br/&gt;LogProbF32 / UnitIntervalF32&quot;]
+    L4[&quot;4. 零字节类型状态&lt;br/&gt;TypedTensor&amp;lt;Finite&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;MaskSafe&amp;gt;&lt;br/&gt;TypedTensor&amp;lt;Unverified&amp;gt;&quot;]
+    L5[&quot;5. 零额外遍历锁存器&lt;br/&gt;4B DeviceNumericStatus&lt;br/&gt;仿射 VerifiedGrads&amp;lt;&#x27;a&amp;gt;&quot;]
+
+    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5</pre></div>
+<hr />
+<h2 id="2-crate-级-unsafe-隔离与零-unwrap">2. Crate 级 <code>unsafe</code> 隔离与零 <code>.unwrap()</code><a class="anchor" href="#2-crate-级-unsafe-隔离与零-unwrap" aria-label="Link to section">#</a></h2>
+<ul><li><strong>纯 Rust 核心 crate</strong>（<code>synop-dtype</code>、<code>synop-opschema</code>、<code>synop-dist</code>、<code>synop-graph</code>、<code>synop-tensor</code>、<code>synop-autograd</code>、<code>synop-nn</code>、<code>synop-vision</code>、<code>synop-audio</code>、<code>synop-3d</code>、<code>synop-inspect</code>、<code>synop-model</code>、<code>synop-serve</code>、<code>synop-framework</code>、<code>synop-translate</code>）均在 crate 根部强制启用 <code>#![forbid(unsafe_code)]</code>。</li><li><strong><code>unsafe</code> 边界隔离</strong>：<code>unsafe</code> 严格限定在操作系统/硬件边界模块（<code>synop-hal::pal</code>、设备驱动动态加载器以及 <code>synop-ffi</code> / <code>synop-node</code> 中的 FFI ABI 入口点），并针对明确的不变量逐一审计。</li><li><strong>生产代码零 <code>.unwrap()</code></strong>：生产路径一律返回类型化错误（<code>ComputeError</code>、<code>HalError</code>、<code>InspectError</code>、<code>TranslateError</code> 等），绝不触发 panic。</li><li><strong>禁止 NaN 不安全排序</strong>：<code>clippy.toml</code> 禁用 <code>partial_cmp</code>，强制使用全序比较（<code>f32::total_cmp</code> / <code>f64::total_cmp</code>），确保 <code>NaN</code> 永远不会静默破坏排序、<code>argmax</code> 或 top-<span class="math">k</span> 路由逻辑。</li></ul>
+<hr />
+<h2 id="3-物理级-null-排除synop-hal">3. 物理级 NULL 排除（<code>synop-hal</code>）<a class="anchor" href="#3-物理级-null-排除synop-hal" aria-label="Link to section">#</a></h2>
+<p>零字节张量与未分配缓冲区是 GPU 驱动及 C FFI 边界空指针解引用的常见根源。</p>
+<p>SynOP 在 <code>synop-hal</code> 中从结构上拆分了底层存储表示：</p>
+<ul><li><code>DeviceAddr(NonZeroU64)</code>：已分配的设备指针在类型级别即保证非零。调用 <code>DeviceAddr::new(0)</code> 将返回 <code>Err(HalError::NullPointer)</code>。</li><li><code>DeviceBacking</code>：</li><li><code>DeviceBacking::Empty</code> — 零尺寸视图/张量，无法作为设备地址解引用。</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, bytes: usize, ... }</code> — 物理上严格非空的内存分配。</li><li>跨越 C99/C++20/C#/Java FFI（<code>synop-ffi</code>）时，每个不透明句柄均经过空指针检查防火墙及线程局部 <code>PanicFirewall</code>（<code>catch_unwind</code> + 错误码 + <code>synop_last_error_message()</code>），确保 Rust panic 绝不会跨越 ABI 边界展开。</li></ul>
+<hr />
+<h2 id="4-领域数值新类型synop-dtype">4. 领域数值新类型（<code>synop-dtype</code>）<a class="anchor" href="#4-领域数值新类型synop-dtype" aria-label="Link to section">#</a></h2>
+<p>超参数、概率值、损失权重与学习率在构造时即通过零开销新类型（newtype）完成一次性校验：</p>
+<div class="table-wrap"><table><thead><tr><th>类型</th><th>不变量</th><th>典型用途</th></tr></thead><tbody><tr><td><code>FiniteF32</code> / <code>FiniteF64</code></td><td><code>v.is_finite()</code>（拒绝 <code>NaN</code>、<code>+Inf</code>、<code>-Inf</code>）</td><td>损失值、奖励值、梯度裁剪阈值、温度参数</td></tr><tr><td><code>PositiveF32</code> / <code>PositiveF64</code></td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>eps</code>、学习率、方差下界、RoPE <code>theta</code></td></tr><tr><td><code>NonNegativeF32</code></td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td>权重衰减、L1/L2 范数、KL 惩罚系数</td></tr><tr><td><code>UnitIntervalF32</code></td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td>Dropout 比例、EMA 衰减率、PPO 裁剪系数 <span class="math">\epsilon</span></td></tr><tr><td><code>LogProbF32</code></td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td>RLVR（<code>GRPO</code>、<code>PPO</code>、<code>DPO</code>）中的 token 对数概率</td></tr></tbody></table></div>
+<hr />
+<h2 id="5-零字节幽灵类型状态typedtensorssynop-compute">5. 零字节幽灵类型状态：<code>TypedTensor&lt;S&gt;</code>（<code>synop-compute</code>）<a class="anchor" href="#5-零字节幽灵类型状态typedtensorssynop-compute" aria-label="Link to section">#</a></h2>
+<p>因果注意力掩码在进入 <code>softmax</code> 之前合法地包含 <span class="math">-\infty</span>（<code>-inf</code>）。若将所有张量一刀切地视为“有限值”，要么会禁止标准因果掩码，要么只能彻底关闭 NaN/Inf 检查。</p>
+<p>SynOP 通过<strong>零字节 <code>PhantomData</code> 类型状态</strong>（<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code>）解决了这一两难问题：</p>
+<ul><li><code>TypedTensor&lt;Unverified&gt;</code>：新加载或从外部导入的张量；在进入安全数学流水线之前必须先通过校验。</li><li><code>TypedTensor&lt;Finite&gt;</code>：经证明不含任何 <code>NaN</code> 和 <code>±Inf</code>。</li><li><code>TypedTensor&lt;MaskSafe&gt;</code>：经证明不含 <code>NaN</code> 和 <code>+Inf</code>，仅允许为加性注意力掩码保留 <code>-Inf</code>。</li></ul>
+<h3 id="状态转移编译期强制检查">状态转移（编译期强制检查）<a class="anchor" href="#状态转移编译期强制检查" aria-label="Link to section">#</a></h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-text">DenseTensor / Unverified
+   ├── verify_finite() ──────────▶ TypedTensor&lt;Finite&gt;
+   └── causal_mask_f32() ────────▶ TypedTensor&lt;MaskSafe&gt;
+
+TypedTensor&lt;Finite&gt; + TypedTensor&lt;MaskSafe&gt;
+   └── apply_additive_mask() ────▶ TypedTensor&lt;MaskSafe&gt;
+           └── softmax_mask_safe() ──▶ TypedTensor&lt;Finite&gt;   (purifies -inf -&gt; 0.0!)</code></pre></div>
+<p>这一严格的类型状态不仅在 Rust（<code>synop_compute::TypedTensor&lt;S&gt;</code>）中生效，还完整延续到了 <strong>C++20</strong>（<code>synop::TypedTensor&lt;synop::FiniteState&gt;</code> / <code>MaskSafeState</code> / <code>UnverifiedState</code>，零运行时开销）和 <strong>C#</strong>（<code>TypedTensor&lt;FiniteState&gt;</code>）。</p>
+<hr />
+<h2 id="6-零额外遍历数值锁存器与仿射-verifiedgradsa">6. 零额外遍历数值锁存器与仿射 <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#6-零额外遍历数值锁存器与仿射-verifiedgradsa" aria-label="Link to section">#</a></h2>
+<p>在大型模型上单独启动内核逐一扫描梯度张量会严重浪费显存带宽。SynOP 采用两段式零额外遍历设计：</p>
+<ol><li><strong>4 字节无锁 <code>DeviceNumericStatus</code> 锁存器</strong>：计算内核与反向传播算子在同一次内存写入遍历中，原子性地置位标志位（<code>HAS_NAN</code>、<code>HAS_INF</code>、<code>HAS_SUBNORMAL</code>）。</li><li><strong>仿射（Affine）<code>VerifiedGrads&lt;&#x27;a&gt;</code> 凭证</strong>：</li><li><code>verify_grads(...)</code> 检查锁存器或梯度缓冲区，仅当全部梯度均为有限值时，才生成一次性 <code>VerifiedGrads&lt;&#x27;a&gt;</code> 能力凭证。</li><li><code>Optimizer::step_verified(&amp;mut self, verified: VerifiedGrads&lt;&#x27;_&gt;)</code> 按值<strong>消耗</strong>该凭证，从而在编译期保证优化器更新步骤绝不可能将损坏的 <code>NaN</code>/<code>Inf</code> 梯度写入模型参数。</li></ol>
+<hr />
+<h2 id="7-确定性带密钥伪随机数生成器philoxrng">7. 确定性带密钥伪随机数生成器（<code>PhiloxRng</code>）<a class="anchor" href="#7-确定性带密钥伪随机数生成器philoxrng" aria-label="Link to section">#</a></h2>
+<p>全局可变 RNG 状态会破坏多卡、多线程以及跨框架运行的可复现性。</p>
+<ul><li><code>synop-dtype::PhiloxRng</code> 实现了基于计数器的 <strong>Philox-4x32-10</strong> 算法，并提供显式域隔离（<code>RngDomain::WEIGHT_INIT</code>、<code>RngDomain::DROPOUT</code>、<code>RngDomain::SAMPLING</code>、<code>RngDomain::EXPLORATION</code>）。</li><li>当 <code>synop-translate</code> 导入使用了有状态 <code>torch.randn(...)</code> 的 PyTorch 模型时，<code>DialectVerifier</code>（规范模式）与 <code>SourceRewriter</code>（混合重写模式）都会自动将其提升为显式带密钥的 <code>PhiloxRng</code> / <code>jax.random.split</code> 随机流。</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. 快速开始与构建矩阵</a><a href="03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-五层纵深防御模型">1. 五层纵深防御模型</a><a class="lvl-2" href="#2-crate-级-unsafe-隔离与零-unwrap">2. Crate 级 unsafe 隔离与零 .unwrap()</a><a class="lvl-2" href="#3-物理级-null-排除synop-hal">3. 物理级 NULL 排除（synop-hal）</a><a class="lvl-2" href="#4-领域数值新类型synop-dtype">4. 领域数值新类型（synop-dtype）</a><a class="lvl-2" href="#5-零字节幽灵类型状态typedtensorssynop-compute">5. 零字节幽灵类型状态：TypedTensor&lt;S&gt;（synop-compute）</a><a class="lvl-3" href="#状态转移编译期强制检查">状态转移（编译期强制检查）</a><a class="lvl-2" href="#6-零额外遍历数值锁存器与仿射-verifiedgradsa">6. 零额外遍历数值锁存器与仿射 VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-2" href="#7-确定性带密钥伪随机数生成器philoxrng">7. 确定性带密钥伪随机数生成器（PhiloxRng）</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

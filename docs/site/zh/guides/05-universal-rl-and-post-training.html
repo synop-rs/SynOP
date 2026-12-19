@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>05. 通用强化学习与后训练 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/05-universal-rl-and-post-training.html" data-copied="已复制！" data-search-empty="输入关键词以搜索开发指南、API、FFI 符号、RL 训练器或转译规则..." data-search-no-hits="未找到匹配结果。">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">首页</a>
+      <a href="../guides/01-getting-started.html">开发指南</a>
+      <a href="../api-explorer.html">API 浏览器</a>
+      <a href="../architecture.html">系统架构</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko">KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh" selected>ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">搜索 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">主题</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">概览</div>
+        <a href="../index.html">首页</a>
+        <a href="../api-explorer.html">API 浏览器</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">系统架构</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发者手册</div>
+        <a href="../guides/01-getting-started.html">01. 快速开始与构建矩阵</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 安全性与数值完整性</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html">03. 核心技术栈：HAL、计算与多领域</a>
+<a href="../guides/04-models-and-serving.html">04. 模型库与高吞吐推理服务</a>
+<a href="../guides/05-universal-rl-and-post-training.html" class="active">05. 通用强化学习与后训练</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 深度诊断套件</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 多语言互操作与游戏/移动端引擎</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">下载与参考资料</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">单文件离线手册（支持打印 PDF）</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="05-通用强化学习与后训练synop-frameworkrl">05 — 通用强化学习与后训练（<code>synop-framework::rl</code>）<a class="anchor" href="#05-通用强化学习与后训练synop-frameworkrl" aria-label="Link to section">#</a></h1>
+<p>Layer 6（<code>synop-framework::rl</code>）将 <strong>LLM 后训练 / RLVR、同策略与分布匹配蒸馏、扩散/流模型强化学习、视频原生强化学习、音频编解码语言模型（Audio Codec-LM）强化学习、经典控制/机器人强化学习以及基于模型的世界模型强化学习</strong>统一整合为 <strong>20 个实时回调桥接训练器</strong>，并在全部 <strong>6 种语言</strong>（Rust、Python、TypeScript、C99/C++20、C#/Unity IL2CPP、Java 23 Panama FFM）上实现 100% 能力对等。</p>
+<hr />
+<h2 id="1-完整-20-训练器目录">1. 完整 20 训练器目录<a class="anchor" href="#1-完整-20-训练器目录" aria-label="Link to section">#</a></h2>
+<h3 id="a-llm-多模态后训练与-rlvrrltrainersllm-5-个训练器">A. LLM / 多模态后训练与 RLVR（<code>rl::trainers::llm</code> — 5 个训练器）<a class="anchor" href="#a-llm-多模态后训练与-rlvrrltrainersllm-5-个训练器" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>训练器</th><th>算法 / 变体</th><th>核心能力</th></tr></thead><tbody><tr><td><code>GrpoTrainer</code></td><td><code>GRPO</code>、<code>Dr.GRPO</code>、<code>DAPO</code>、<code>RLOO</code></td><td>组相对可验证奖励强化学习（<code>GrpoAdvantageKind</code>）、高界裁剪（clip-higher）、KL 惩罚与 token 级掩码</td></tr><tr><td><code>PpoTrainer</code></td><td><code>PPO</code>（GAE + 价值头）</td><td>裁剪策略代理目标、价值裁剪、KL 控制器与 Critic 更新</td></tr><tr><td><code>DpoTrainer</code></td><td><code>DPO</code>、<code>IPO</code>、<code>SimPO</code>、<code>KTO</code>、<code>ORPO</code></td><td>基于 <code>PreferenceAlgorithm</code> 的统一偏好优化</td></tr><tr><td><code>SftTrainer</code></td><td>监督微调（Supervised Fine-Tuning）</td><td>提示词掩码交叉熵、序列打包（packing）与梯度累积</td></tr><tr><td><code>RewardTrainer</code></td><td>Bradley-Terry 奖励建模</td><td>成对间隔排序损失（pairwise margin ranking loss）与校准诊断</td></tr></tbody></table></div>
+<h3 id="b-同策略与分布匹配蒸馏rltrainersdistill-3-个训练器">B. 同策略与分布匹配蒸馏（<code>rl::trainers::distill</code> — 3 个训练器）<a class="anchor" href="#b-同策略与分布匹配蒸馏rltrainersdistill-3-个训练器" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>训练器</th><th>算法</th><th>目标领域</th></tr></thead><tbody><tr><td><code>OpdTrainer</code></td><td>同策略蒸馏（<code>OPD</code> / <code>GKD</code>）</td><td>学生采样轨迹 + 教师 token 级反向/前向/JS KL 散度</td></tr><tr><td><code>DmdTrainer</code></td><td>分布匹配蒸馏（<code>DMD</code> / <code>DMD2</code>）</td><td>结合伪分数 Critic 的少步 / 单步扩散与流生成器蒸馏</td></tr><tr><td><code>ScmTrainer</code></td><td>连续时间一致性蒸馏（<code>sCM</code>）</td><td>TrigFlow / 连续一致性蒸馏</td></tr></tbody></table></div>
+<h3 id="c-图像与视频扩散-流强化学习rltrainersdiffusion-3-个训练器">C. 图像与视频扩散 / 流强化学习（<code>rl::trainers::diffusion</code> — 3 个训练器）<a class="anchor" href="#c-图像与视频扩散-流强化学习rltrainersdiffusion-3-个训练器" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>训练器</th><th>算法</th><th>核心能力</th></tr></thead><tbody><tr><td><code>FlowGrpoTrainer</code></td><td>Flow-GRPO / DDPO</td><td>面向 Rectified Flow 与扩散采样轨迹的组相对 SDE/ODE 轨迹强化学习</td></tr><tr><td><code>DiffusionDpoTrainer</code></td><td>Diffusion-DPO</td><td>基于成对生成样本的直接偏好优化</td></tr><tr><td><code>ReflTrainer</code></td><td>ReFL / DRaFT</td><td>通过可微奖励模型（<code>DifferentiableReward</code>）直接反向传播优化</td></tr></tbody></table></div>
+<h3 id="d-视频原生强化学习与自回归视频蒸馏rltrainersvideo-2-个训练器">D. 视频原生强化学习与自回归视频蒸馏（<code>rl::trainers::video</code> — 2 个训练器）<a class="anchor" href="#d-视频原生强化学习与自回归视频蒸馏rltrainersvideo-2-个训练器" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>训练器</th><th>算法</th><th>核心能力</th></tr></thead><tbody><tr><td><code>VideoGrpoTrainer</code></td><td>Video-GRPO</td><td>时空组展开评分（时序一致性 + 运动流畅度 + 美学奖励）</td></tr><tr><td><code>SelfForcingVideoTrainer</code></td><td>CausVid / Self-Forcing</td><td>基于学生模型自身缓存帧的自回归因果视频生成训练</td></tr></tbody></table></div>
+<h3 id="e-音频语言模型-语音编解码语言模型强化学习rltrainersaudio-lm-3-个训练器">E. 音频语言模型 / 语音编解码语言模型强化学习（<code>rl::trainers::audio_lm</code> — 3 个训练器）<a class="anchor" href="#e-音频语言模型-语音编解码语言模型强化学习rltrainersaudio-lm-3-个训练器" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>训练器</th><th>算法</th><th>核心能力</th></tr></thead><tbody><tr><td><code>AudioLmGrpoTrainer</code></td><td>多码本 RVQ GRPO</td><td>声学/语义码本加权可验证奖励（ASR WER、说话人相似度、MOS）</td></tr><tr><td><code>AudioLmDpoTrainer</code></td><td>多码本 RVQ DPO</td><td>跨层级音频编解码流的偏好优化</td></tr><tr><td><code>AudioLmOpdTrainer</code></td><td>Audio-LM 同策略蒸馏</td><td>帧级/码本级对齐的师生 KL 蒸馏（<code>AudioLmOpdMode</code>）</td></tr></tbody></table></div>
+<h3 id="f-经典控制机器人与世界模型强化学习rltrainerscontrol-world-4-个训练器">F. 经典控制、机器人与世界模型强化学习（<code>rl::trainers::{control, world}</code> — 4 个训练器）<a class="anchor" href="#f-经典控制机器人与世界模型强化学习rltrainerscontrol-world-4-个训练器" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>训练器</th><th>算法</th><th>核心能力</th></tr></thead><tbody><tr><td><code>EnvPpoTrainer</code></td><td>向量化环境 PPO</td><td>基于 <code>SyncVecEnv</code> 与 GAE 的同策略连续/离散控制</td></tr><tr><td><code>SacTrainer</code></td><td>Soft Actor-Critic（<code>SAC</code>）</td><td>带自动温度系数 alpha 调节与经验回放池的异策略最大熵 Actor-Critic</td></tr><tr><td><code>DqnTrainer</code></td><td>Double-DQN（<code>DDQN</code>）</td><td>配备目标网络与优先/均匀经验回放的离散动作异策略 Q 学习</td></tr><tr><td><code>DreamerTrainer</code></td><td>DreamerV3 / Dyna</td><td>隐空间 RSSM 世界模型学习 + 想象轨迹展开 + symlog two-hot 价值学习</td></tr></tbody></table></div>
+<hr />
+<h2 id="2-实时多语言回调桥接架构">2. 实时多语言回调桥接架构<a class="anchor" href="#2-实时多语言回调桥接架构" aria-label="Link to section">#</a></h2>
+<p>与仅暴露配置结构体的玩具级绑定不同，SynOP 的<strong>全部 20 个训练器均能在每种语言中执行真实训练步</strong>，通过将宿主语言回调（奖励函数、策略对数概率、环境交互、Critic 评估）直接桥接至 Rust 内核：</p>
+<div class="table-wrap"><table><thead><tr><th>宿主语言</th><th>回调机制</th><th>零崩溃保障</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td>原生 trait 对象（<code>Fn</code> / <code>Send + Sync</code>）</td><td>零开销直接调用</td></tr><tr><td><strong>Python</strong></td><td><code>PyO3</code> <code>Py&lt;PyAny&gt;</code> 跳板函数（<code>src/python/rl_trainers.rs</code>）</td><td>GIL 托管的 Python 异常传播</td></tr><tr><td><strong>TypeScript</strong></td><td>Node-API v9 <code>JsFunction</code> 回调（<code>crates/synop-node</code>）</td><td>结构化 JS <code>Error</code> 传播</td></tr><tr><td><strong>C99 / C++20 / UE5</strong></td><td>类型化 C 函数指针 + <code>void* user_data</code>（<code>synop_c_rl_trainers.h</code>）</td><td><code>PanicFirewall</code> + <code>synop::Expected&lt;T&gt;</code>（<code>-fno-exceptions</code>）</td></tr><tr><td><strong>C# / Unity IL2CPP</strong></td><td><code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> + <code>[MonoPInvokeCallback]</code></td><td>IL2CPP AOT 静态委托 + <code>GCHandle</code> 内存固定</td></tr><tr><td><strong>Java 23 / Android JNI</strong></td><td><code>Linker.upcallStub</code>（Panama FFM）与 <code>JavaVM</code> <code>GlobalRef</code>（<code>SyncVecEnv</code> JNI）</td><td>作用域 <code>Arena</code> 生命周期管理与 JNI 异常检查</td></tr></tbody></table></div>
+<hr />
+<h2 id="3-最小-python-示例grpotrainer-diagnosticscallback">3. 最小 Python 示例（<code>GrpoTrainer</code> + <code>DiagnosticsCallback</code>）<a class="anchor" href="#3-最小-python-示例grpotrainer-diagnosticscallback" aria-label="Link to section">#</a></h2>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import synop.rl as srl
+from synop.inspect import DiagnosticsSuite
+
+# Build GRPO config (supports GRPO, Dr.GRPO, DAPO, RLOO)
+cfg = srl.GrpoConfig(
+    group_size=4,
+    clip_eps=0.2,
+    kl_beta=0.01,
+)
+
+# Run verifiable reward scoring + policy gradient step via live callback bridge
+# Attach DiagnosticsSuite / DiagnosticsCallback to monitor norms &amp; gradient spikes each step.
+suite = DiagnosticsSuite()
+print(&quot;GRPO config initialized:&quot;, cfg)</code></pre></div>
+<p>如需查阅 C++、C#/Unity、TypeScript 与 Java 23 中的回调注册方式，请参阅 <a href="08-polyglot-interop-and-engines.html">08 — 多语言原生互操作与游戏/移动端引擎</a>。</p><nav class="pager"><a href="04-models-and-serving.html">&larr; 04. 模型库与高吞吐推理服务</a><a href="06-deep-diagnostics-suite.html">06. 深度诊断套件 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-完整-20-训练器目录">1. 完整 20 训练器目录</a><a class="lvl-3" href="#a-llm-多模态后训练与-rlvrrltrainersllm-5-个训练器">A. LLM / 多模态后训练与 RLVR（rl::trainers::llm — 5 个训练器）</a><a class="lvl-3" href="#b-同策略与分布匹配蒸馏rltrainersdistill-3-个训练器">B. 同策略与分布匹配蒸馏（rl::trainers::distill — 3 个训练器）</a><a class="lvl-3" href="#c-图像与视频扩散-流强化学习rltrainersdiffusion-3-个训练器">C. 图像与视频扩散 / 流强化学习（rl::trainers::diffusion — 3 个训练器）</a><a class="lvl-3" href="#d-视频原生强化学习与自回归视频蒸馏rltrainersvideo-2-个训练器">D. 视频原生强化学习与自回归视频蒸馏（rl::trainers::video — 2 个训练器）</a><a class="lvl-3" href="#e-音频语言模型-语音编解码语言模型强化学习rltrainersaudio-lm-3-个训练器">E. 音频语言模型 / 语音编解码语言模型强化学习（rl::trainers::audio_lm — 3 个训练器）</a><a class="lvl-3" href="#f-经典控制机器人与世界模型强化学习rltrainerscontrol-world-4-个训练器">F. 经典控制、机器人与世界模型强化学习（rl::trainers::{control, world} — 4 个训练器）</a><a class="lvl-2" href="#2-实时多语言回调桥接架构">2. 实时多语言回调桥接架构</a><a class="lvl-2" href="#3-最小-python-示例grpotrainer-diagnosticscallback">3. 最小 Python 示例（GrpoTrainer + DiagnosticsCallback）</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="搜索 SynOP 指南、API、FFI 符号、RL 训练器或转译规则..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>

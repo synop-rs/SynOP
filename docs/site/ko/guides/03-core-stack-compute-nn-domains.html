@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>03. 코어 스택: HAL, 연산, NN 및 도메인 — SynOP Docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/style.css" />
+</head>
+<body data-base="../" data-root="../../" data-page="guides/03-core-stack-compute-nn-domains.html" data-copied="복사됨!" data-search-empty="검색어를 입력하세요..." data-search-no-hits="검색 결과가 없습니다.">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <button id="menu-toggle" class="menu-btn" type="button">Menu</button>
+      <a class="brand" href="../index.html"><img class="brand-logo" src="../../assets/SynOP_logo.png" alt="SynOP" /><span>SynOP</span><span class="brand-badge">v1.5</span></a>
+    </div>
+    <nav class="top-nav">
+      <a href="../index.html">홈</a>
+      <a href="../guides/01-getting-started.html">가이드</a>
+      <a href="../api-explorer.html">API 탐색기</a>
+      <a href="../architecture.html">아키텍처</a>
+      <a href="../ai-docs.html">AI / llms.txt</a>
+      <a href="../../rustdoc/synop/index.html">Rustdoc</a>
+      <a href="https://github.com/synop-rs/SynOP" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="top-actions">
+      <select id="lang-switcher" class="lang-select" aria-label="Language"><option value="en">EN · English</option>
+<option value="ko" selected>KO · 한국어</option>
+<option value="fr">FR · Français</option>
+<option value="de">DE · Deutsch</option>
+<option value="es">ES · Español</option>
+<option value="zh">ZH · 中文</option></select>
+      <button id="search-trigger" class="search-trigger" type="button">검색 <span class="kbd">Ctrl K</span></button>
+      <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light/dark theme">테마</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-group">
+        <div class="nav-group-title">개요</div>
+        <a href="../index.html">홈</a>
+        <a href="../api-explorer.html">API 탐색기</a>
+        <a href="../ai-docs.html">AI / llms.txt</a>
+        <a href="../architecture.html">아키텍처</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">개발자 매뉴얼</div>
+        <a href="../guides/01-getting-started.html">01. 시작하기 및 다중 언어 빌드 매트릭스</a>
+<a href="../guides/02-safety-and-numeric-integrity.html">02. 안전성 및 수치 무결성 아키텍처</a>
+<a href="../guides/03-core-stack-compute-nn-domains.html" class="active">03. 코어 스택: HAL, 연산, NN 및 도메인</a>
+<a href="../guides/04-models-and-serving.html">04. 모델 및 고처리량 서빙</a>
+<a href="../guides/05-universal-rl-and-post-training.html">05. 범용 강화학습 및 사후 학습</a>
+<a href="../guides/06-deep-diagnostics-suite.html">06. 심층 진단 스위트</a>
+<a href="../guides/07-synop-central-hub-transpiler.html">07. SynOP Central Hub 트랜스파일러</a>
+<a href="../guides/08-polyglot-interop-and-engines.html">08. 다중 언어 상호운용 및 게임/모바일 엔진</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">다운로드 및 레퍼런스</div>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="../../llms-full.txt">llms-full.txt</a>
+        <a href="../../synop-api-catalog.json">synop-api-catalog.json</a>
+        <a href="../../synop-rag-chunks.jsonl">synop-rag-chunks.jsonl</a>
+        <a href="../SynOP-Handbook.html">오프라인 단일 핸드북</a>
+        <a href="../../rustdoc/synop/index.html">Rustdoc (22 Crates)</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 id="03-코어-스택-hal-연산-분산-jit-자동미분-nn-및-도메인">03 — 코어 스택: HAL, 연산, 분산, JIT, 자동미분, NN 및 도메인<a class="anchor" href="#03-코어-스택-hal-연산-분산-jit-자동미분-nn-및-도메인" aria-label="Link to section">#</a></h1>
+<p>이 가이드는 SynOP 워크스페이스의 <strong>Foundation부터 Layer 3까지</strong> — 순수 Rust 수치 연산, 하드웨어 추상화, 컴파일러, 신경망 및 과학 AI 코어를 설명합니다.</p>
+<hr />
+<h2 id="1-foundation-no-std-외부-크레이트-0개">1. Foundation (<code>no_std</code>, 외부 크레이트 0개)<a class="anchor" href="#1-foundation-no-std-외부-크레이트-0개" aria-label="Link to section">#</a></h2>
+<h3 id="synop-dtype"><code>synop-dtype</code><a class="anchor" href="#synop-dtype" aria-label="Link to section">#</a></h3>
+<ul><li><strong>33종 <code>ScalarDType</code></strong>: <code>F64</code>, <code>F32</code>, <code>F16</code>, <code>BF16</code>, <code>F128</code>, <code>C64</code>, <code>C128</code>, <code>C256</code>, <strong>9종의 FP8 포맷</strong>(<code>E4M3FN</code>, <code>E4M3FNUZ</code>, <code>E5M2</code>, <code>E5M2FNUZ</code>, <code>E4M3B11FNUZ</code>, <code>E8M0</code> 등), <code>FP4</code>/<code>MXFP4</code>/<code>NVFP4</code>, 부호 있는/없는 정수(<code>I8</code>..<code>I64</code>, <code>U8</code>..<code>U64</code>), <code>Bool</code>, 그리고 SNN용 1비트 스파이크 타입인 <code>BitPacked1</code>을 제공합니다.</li><li><strong>26종 블록 양자화 스킴</strong>: GGUF <code>Q4_0</code>, <code>Q4_1</code>, <code>Q4_K</code>, <code>Q5_0</code>, <code>Q5_K</code>, <code>Q6_K</code>, <code>Q8_0</code>, <code>IQ2</code>/<code>IQ3</code>/<code>IQ4</code>, <code>NF4</code>, <code>MXFP4</code>, <code>NVFP4</code>, <code>FP8</code> 블록별 스케일과 정렬 검사가 포함된 <code>QuantLayoutDescriptor</code>를 지원합니다.</li><li><strong>카운터 기반 <code>PhiloxRng</code></strong> 및 <strong>도메인 수치 뉴타입</strong>(<code>FiniteF32</code>, <code>PositiveF32</code>, <code>LogProbF32</code>)을 제공합니다.</li></ul>
+<h3 id="synop-opschema-synop-xtask"><code>synop-opschema</code> &amp; <code>synop-xtask</code><a class="anchor" href="#synop-opschema-synop-xtask" aria-label="Link to section">#</a></h3>
+<ul><li><strong>63개 코어 연산</strong>이 힙 할당 없이 <code>.rodata</code>(<code>CORE_OP_TABLE</code>)에 고정되어 있으며, 고정 비트 <code>OpFlags(u64)</code>와 5축 수치 안전 정책을 갖추고 있습니다.</li><li><strong><code>synop-xtask codegen</code></strong>: 동기화된 연산자 스키마 바인딩을 <strong>6개 언어</strong>(Rust, Python, TypeScript, C99/C++20, C#, Java, Kotlin)용으로 <code>generated/</code> 디렉터리에 생성합니다. <code>cargo run -p synop-xtask -- codegen --check</code> 명령으로 언제든지 정합성을 검증할 수 있습니다.</li></ul>
+<hr />
+<h2 id="2-layer-0-하드웨어-및-os-추상화-synop-hal">2. Layer 0 — 하드웨어 및 OS 추상화 (<code>synop-hal</code>)<a class="anchor" href="#2-layer-0-하드웨어-및-os-추상화-synop-hal" aria-label="Link to section">#</a></h2>
+<ul><li><strong>13행 크로스 플랫폼 OS PAL (<code>synop-hal::pal</code>)</strong>: Linux, Windows, macOS 간의 차이(가상 메모리, <code>mmap</code>, W^X JIT 메모리, 스레드 친화도/NUMA, 동적 라이브러리 로딩, IPC 핸들 전달, <code>ForkGuard</code>)를 단일 플랫폼 추상화 계층 뒤로 격리하여, PAL 외부에는 <code>#[cfg(target_os)]</code>가 전혀 존재하지 않습니다.</li><li><strong>병렬 CPU 백엔드</strong>: OpenMP 없이 동작하는 NUMA 인식 스레드 풀, 락프리 배리어, SIMD 디스패치(AVX2/AVX-512/NEON) 및 W^X JIT 실행을 지원합니다.</li><li><strong>가속기 프로파일</strong>:</li><li><strong>NVIDIA CUDA (<code>SM70</code>..<code>SM121</code>)</strong>: Volta/Ampere, Hopper <code>wgmma</code>, Blackwell Datacenter(<code>tcgen05</code> + TMEM), Blackwell Workstation(<code>SM120</code>), 프라이빗 풀 VA 격리를 적용한 CUDA Graph 캡처를 지원합니다.</li><li><strong>AMD ROCm</strong>, <strong>Apple Metal</strong>(UMA 4계층 제로 카피 + 3계층 AOT Metallib), <strong>Vulkan</strong>(타임라인 세마포어), <strong>Google TPU</strong>(<code>PJRT</code>), <strong>Edge NPU</strong>, 그리고 <strong>Out-of-Tree(OOT) 뉴로모픽/커스텀 디바이스</strong>를 지원합니다.</li><li>통합된 24바이트 <code>HalEventToken</code>이 이기종 가속기 간의 완료 동기화를 수행합니다.</li></ul>
+<hr />
+<h2 id="3-layer-1-15-연산-분산-및-그래프-jit">3. Layer 1 &amp; 1.5 — 연산, 분산 및 그래프 JIT<a class="anchor" href="#3-layer-1-15-연산-분산-및-그래프-jit" aria-label="Link to section">#</a></h2>
+<h3 id="synop-compute"><code>synop-compute</code><a class="anchor" href="#synop-compute" aria-label="Link to section">#</a></h3>
+<ul><li><strong>어텐션 커널</strong>: FlashAttention 1–4 디스패치, 가변 길이 FlashAttention, Paged Attention Split-K, Absorbed MLA Paged Attention, Block Diffusion Attention, Sparse MSA-2 Attention 및 Cascade LSE Merge를 제공합니다.</li><li><strong>양자화 및 저정밀도 GEMM</strong>: <code>f32</code>/<code>bf16</code>/<code>f16</code> 행렬 곱셈 및 단항/이항/브로드캐스트/리덕션 커널(<code>sum_dim</code>, <code>mean_dim</code>, <code>argmax_dim</code>, <code>cat_dim</code>, <code>stack_dim</code>, <code>permute_nd</code>, <code>where_select</code>, <code>softmax</code>, <code>log_softmax</code>, <code>rmsnorm</code>, <code>layernorm</code>, <code>groupnorm</code>, <code>rope</code>, <code>swiglu</code>, <code>geglu</code>)과 함께 네이티브 <code>FP8</code>, <code>NVFP4</code>, <code>MXFP4</code>, <code>NF4</code>, <code>Q4_0</code> 행렬 곱셈 커널을 제공합니다.</li><li><strong>시계열 및 시퀀스 스캔</strong>: 순차 융합 스캔(Binomial Revolve 체크포인팅 포함), <code>parallel_associative_scan</code>(Mamba SSD / Gated DeltaNet / RWKV-7 / TTT) 및 Log-Semiring DP 스캔을 지원합니다.</li><li><strong>과학 및 도메인 커널</strong>: 1D/2D FFT(<code>SpectralOps</code>), Deformable Conv2d(<code>DCNv2–v4</code>), 스파이킹 뉴런 커널(<code>LIF</code>/<code>PLIF</code>/<code>ALIF</code>/<code>AELIF</code>/<code>Izhikevich</code>), <code>BitPacked1</code> 가산 전용 <code>bitpacked_spike_matmul</code>, GNN 희소 집계, E(3)/SE(3) 구면 조화 함수 및 Clebsch-Gordan 텐서 곱(<code>e3_cg_tp</code>), 3D 볼륨 렌더링 및 포인트 클라우드 연산을 포함합니다.</li></ul>
+<h3 id="synop-dist"><code>synop-dist</code><a class="anchor" href="#synop-dist" aria-label="Link to section">#</a></h3>
+<ul><li><strong>N차원 <code>DeviceMesh</code> &amp; <code>DTensor</code></strong>: 스트라이드/직교 샤딩 명세(<code>Shard</code>, <code>Replicate</code>, <code>Partial</code>)를 지원합니다.</li><li><strong>병렬화 전략</strong>: FSDP2 / HSDP(고정 아레나 슬롯, 3레인 스트림 중첩), 텐서 병렬화(TP), 시퀀스 병렬화(SP), 컨텍스트 병렬화(CP / <code>MagiSparse</code>) 및 파이프라인 병렬화(PP-1F1B)를 제공합니다.</li><li><strong>집합 통신 건전성</strong>: 플라이트 레코더 링 버퍼와 집합 통신 페이로드 대상 SWAR NaN 검사를 수행합니다.</li></ul>
+<h3 id="synop-graph"><code>synop-graph</code><a class="anchor" href="#synop-graph" aria-label="Link to section">#</a></h3>
+<ul><li><strong>SSA IR 및 융합 컴파일러</strong>: 연산자 융합(operator fusion), 죽은 코드 제거(DCE), 메모리 플래닝, 그리고 계층형 JIT / AOT 바이너리 캐싱(<code>SYNPAOT3</code> 포맷)을 제공합니다.</li></ul>
+<hr />
+<h2 id="4-layer-2-독립형-텐서-및-제로-피클zero-pickle-io">4. Layer 2 — 독립형 텐서 및 제로 피클(Zero-Pickle) IO<a class="anchor" href="#4-layer-2-독립형-텐서-및-제로-피클zero-pickle-io" aria-label="Link to section">#</a></h2>
+<h3 id="synop-tensor"><code>synop-tensor</code><a class="anchor" href="#synop-tensor" aria-label="Link to section">#</a></h3>
+<ul><li><strong>배치 선형대수</strong>: Cholesky 분해, SVD, 대칭 고윳값 분해(<code>eigh</code>), 삼각 및 선형 방정식 <code>solve</code>, 행렬 지수(<code>expm</code>), 그리고 <code>Muon</code> 옵티마이저를 뒷받침하는 Newton-Schulz 직교화를 지원합니다.</li><li><strong>희소 텐서</strong>: <code>CSR</code>, <code>CSC</code>, <code>COO</code>, <code>BSR</code> 레이아웃과 희소-밀집 GEMM(<code>SpMM</code>), 샘플링된 밀집-밀집 행렬 곱(<code>SDDMM</code>)을 지원합니다.</li></ul>
+<h3 id="synop-io"><code>synop-io</code><a class="anchor" href="#synop-io" aria-label="Link to section">#</a></h3>
+<ul><li><strong>제로 피클 모델 포맷</strong>: 엄격한 경계 검사 및 유한값 검사를 수행하는 메모리 매핑 기반 <strong>Safetensors</strong> 및 <strong>GGUF v3</strong> 리더/라이터를 제공하여, 임의 코드 실행 위험을 원천 차단합니다.</li><li><strong>병렬 DataLoader</strong>: 결정적 에폭 셔플링과 데드락 없는 드롭 시맨틱을 갖춘 락프리 프리페치 파이프라인(<code>BatchPrefetchIter</code>)을 제공합니다.</li></ul>
+<hr />
+<h2 id="5-layer-3-자동미분-신경망-및-멀티모달-도메인">5. Layer 3 — 자동미분, 신경망 및 멀티모달 도메인<a class="anchor" href="#5-layer-3-자동미분-신경망-및-멀티모달-도메인" aria-label="Link to section">#</a></h2>
+<h3 id="synop-autograd"><code>synop-autograd</code><a class="anchor" href="#synop-autograd" aria-label="Link to section">#</a></h3>
+<ul><li><strong>4가지 미분 모드</strong>:</li><li><strong>역방향 모드 테이프(Reverse-Mode Tape)</strong> (체크포인팅을 포함한 표준 역전파)</li><li><strong>순방향 모드 이원수(Dual Numbers) / JVP</strong> 및 <strong>헤시안-벡터 곱(HVP)</strong></li><li><strong>음함수 정리(IFT)</strong> 고정점 미분</li><li><strong>연속 시간 Neural ODE 수반법(Adjoint)</strong> 및 <span class="math">k</span>차 PINN 도함수</li></ul>
+<h3 id="synop-nn"><code>synop-nn</code><a class="anchor" href="#synop-nn" aria-label="Link to section">#</a></h3>
+<ul><li><strong>12종 옵티마이저</strong>: <code>SGD</code>(모멘텀/네스테로프), <code>Adam</code>, <code>AdamW</code>, <code>Muon</code>(Newton-Schulz 스펙트럼 직교화), <code>Lion</code>, <code>L-BFGS</code>, <code>Adagrad</code>, <code>Adadelta</code>, <code>RMSprop</code>, <code>RAdam</code>, <code>NAdam</code>, <code>Adafactor</code> — 모두 <code>step_verified(VerifiedGrads&lt;&#x27;_&gt;)</code>를 지원합니다.</li><li><strong>최신 시퀀스 및 트랜스포머 블록</strong>: <code>Linear</code>, <code>QuantizedLinearQ4_0</code>, <code>Embedding</code>, <code>RmsNorm</code>, <code>LayerNorm</code>, <code>GroupNorm</code>, <code>Conv1d/2d/3d</code>, <code>DeformConv2d</code>, <code>MultiHeadAttention</code>(MHA/GQA/MQA), <code>UniversalAttention</code>, <code>LinearAttention</code>, <code>SsmBlock</code>(Mamba), <code>TttLinearBlock</code>, <code>LlamaBlock</code>, <code>LoopedTransformerBlock</code>, <code>MoeLayer</code> / <code>UniversalMoeBlock</code>(<code>AuxLossFreeBiasState</code> 포함), <code>HyperConnection</code> / <code>ManifoldHyperConnection</code>(<code>mHC-Raon</code>), <code>EngramMemoryBlock</code>, <code>HNetBlock</code>, <code>ConditionedDiTBlock</code>, <code>KvCache</code>.</li><li><strong>추측 디코딩(Speculative Decoding) 드래프터</strong>: <code>DSparkConfidenceDrafter</code>, <code>DFlashBlockDiffusionDrafter</code>, <code>MtpDepthHead</code>, <code>MtpModuleChain</code>.</li><li><strong>스파이킹 신경망(SNN) 풀스택</strong>: <code>LifNeuron</code>, <code>PlifNeuron</code>, <code>AlifNeuron</code>, <code>AelifNeuron</code>, <code>AelifSpikingBlock</code>, <code>IzhikevichNeuron</code>, <code>SpikformerBlock</code>, <code>BitPackedSpikeLinear</code>, <code>EpropLinear</code>, <code>StdpSynapse</code>.</li><li><strong>그래프 신경망(GNN) 및 등변(Equivariant) 레이어</strong>: <code>GcnConv</code>, <code>GatV2Conv</code>, <code>GraphSageConv</code>, <code>GinConv</code>, <code>MpnnEdgeConv</code>, <code>RGcnConv</code>, <code>GraphTransformerGpsBlock</code>, <code>EquivariantTpLayer</code>, <code>Fno2dBlock</code>(Fourier Neural Operator).</li></ul>
+<h3 id="도메인-크레이트-synop-vision-synop-audio-synop-3d">도메인 크레이트 (<code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>)<a class="anchor" href="#도메인-크레이트-synop-vision-synop-audio-synop-3d" aria-label="Link to section">#</a></h3>
+<ul><li><strong><code>synop-vision</code></strong>: 이미지 변환, RoI Align, NMS, PatchEmbed, ViT/ConvNeXt/UNet/DiT 비전 빌딩 블록, 다중 스케일 deformable attention을 제공합니다.</li><li><strong><code>synop-audio</code></strong>: <code>STFT</code> / <code>iSTFT</code>, <code>LogMelSpectrogram</code>, <code>MFCC</code>, <code>Conformer</code>, <code>RNN-T</code> 트랜스듀서 손실, 잔차 벡터 양자화(<code>RVQ</code>), 유한 스칼라 양자화(<code>FSQ</code>), Whisper/Codec-LM 프런트엔드를 제공합니다.</li><li><strong><code>synop-3d</code></strong>: 3D Gaussian Splatting(<code>3DGS</code>) 타일 래스터라이저, Instant-NGP 다중 해상도 <code>HashGrid</code> NeRF, <code>PointNet++</code>, Ball Query, Farthest Point Sampling(<code>FPS</code>), 그리고 <code>VoxelRulebook</code> 서브매니폴드 3D 희소 합성곱을 제공합니다.</li></ul><nav class="pager"><a href="02-safety-and-numeric-integrity.html">&larr; 02. 안전성 및 수치 무결성 아키텍처</a><a href="04-models-and-serving.html">04. 모델 및 고처리량 서빙 &rarr;</a></nav>
+    </main>
+    <aside class="toc"><div class="toc-title">이 페이지 목차</div><a class="lvl-2" href="#1-foundation-no-std-외부-크레이트-0개">1. Foundation (no_std, 외부 크레이트 0개)</a><a class="lvl-3" href="#synop-dtype">synop-dtype</a><a class="lvl-3" href="#synop-opschema-synop-xtask">synop-opschema &amp; synop-xtask</a><a class="lvl-2" href="#2-layer-0-하드웨어-및-os-추상화-synop-hal">2. Layer 0 — 하드웨어 및 OS 추상화 (synop-hal)</a><a class="lvl-2" href="#3-layer-1-15-연산-분산-및-그래프-jit">3. Layer 1 &amp; 1.5 — 연산, 분산 및 그래프 JIT</a><a class="lvl-3" href="#synop-compute">synop-compute</a><a class="lvl-3" href="#synop-dist">synop-dist</a><a class="lvl-3" href="#synop-graph">synop-graph</a><a class="lvl-2" href="#4-layer-2-독립형-텐서-및-제로-피클zero-pickle-io">4. Layer 2 — 독립형 텐서 및 제로 피클(Zero-Pickle) IO</a><a class="lvl-3" href="#synop-tensor">synop-tensor</a><a class="lvl-3" href="#synop-io">synop-io</a><a class="lvl-2" href="#5-layer-3-자동미분-신경망-및-멀티모달-도메인">5. Layer 3 — 자동미분, 신경망 및 멀티모달 도메인</a><a class="lvl-3" href="#synop-autograd">synop-autograd</a><a class="lvl-3" href="#synop-nn">synop-nn</a><a class="lvl-3" href="#도메인-크레이트-synop-vision-synop-audio-synop-3d">도메인 크레이트 (synop-vision, synop-audio, synop-3d)</a></aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="modal">
+      <input id="search-input" type="search" placeholder="가이드, API, FFI 심볼, RL 트레이너 검색..." autocomplete="off" />
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script type="module">
+    if (document.querySelector(".mermaid")) {
+      try {
+        const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: isLight ? "neutral" : "dark",
+          themeVariables: isLight
+            ? { primaryColor: "#f3f1eb", primaryBorderColor: "#c4491b", lineColor: "#565f6c" }
+            : { primaryColor: "#151920", primaryBorderColor: "#e46c37", lineColor: "#939da9" }
+        });
+      } catch (_) { /* offline fallback displays clean pre block */ }
+    }
+  </script>
+  
+</body>
+</html>
