@@ -48,8 +48,8 @@
     }
   ],
   "internals": {
-    "en": "Bit layout matches both CPU `AtomicU32` and GPU `atomicOr`: bit 31 = `FLAG_NAN` (`0x8000_0000`), bit 30 = `FLAG_POS_INF` (`0x4000_0000`), bit 29 = `FLAG_NEG_INF` (`0x2000_0000`), bits 0..=28 = `OP_TAG_MASK` (`0x1FFF_FFFF`). `record` uses a CAS loop (`Release`/`Relaxed`) to preserve the first non-zero tag while accumulating all fault bits. Exposed over C99 via `synop_numeric_status_snapshot` (`20`-byte `SynopNumericStatusInfo`) and `synop_numeric_status_clear`, and in C++20 via `synop::numeric_status_snapshot()` / `numeric_status_clear()`.",
-    "ko": "비트 배치는 CPU `AtomicU32`와 GPU `atomicOr`에서 동일합니다: bit 31=`FLAG_NAN`, bit 30=`FLAG_POS_INF`, bit 29=`FLAG_NEG_INF`, bits 0..=28=`OP_TAG_MASK`. `record`는 CAS 루프로 모든 결함 플래그를 누적하면서도 최초의 0이 아닌 태그를 보존합니다. C99에서는 20바이트 `SynopNumericStatusInfo`로, C++20에서는 `numeric_status_snapshot()`으로 조회합니다."
+    "en": "Bit layout matches both CPU `AtomicU32` and GPU `atomicOr`: bit 31 = `FLAG_NAN` (`0x8000_0000`), bit 30 = `FLAG_POS_INF` (`0x4000_0000`), bit 29 = `FLAG_NEG_INF` (`0x2000_0000`), bits 0..=28 = `OP_TAG_MASK` (`0x1FFF_FFFF`). `record` uses a CAS loop (`Release`/`Relaxed`) to preserve the first non-zero tag while accumulating all fault bits. Exposed over C99 via `synop_numeric_status_snapshot` (`12`-byte `SynopNumericStatusInfo`) and `synop_numeric_status_clear`, and in C++20 via `synop::numeric_status_snapshot()` / `numeric_status_clear()`.",
+    "ko": "비트 배치는 CPU `AtomicU32`와 GPU `atomicOr`에서 동일합니다: bit 31=`FLAG_NAN`, bit 30=`FLAG_POS_INF`, bit 29=`FLAG_NEG_INF`, bits 0..=28=`OP_TAG_MASK`. `record`는 CAS 루프로 모든 결함 플래그를 누적하면서도 최초의 0이 아닌 태그를 보존합니다. C99에서는 12바이트 `SynopNumericStatusInfo`로, C++20에서는 `numeric_status_snapshot()`으로 조회합니다."
   },
   "calls": {
     "rs": "ctx.numeric_status().check_and_clear()?",

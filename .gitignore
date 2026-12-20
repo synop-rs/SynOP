@@ -15,6 +15,7 @@ venv/
 build/
 dist/
 !docs/dist/
+!jvm/synop-java/src/main/java/rs/synop/dist/
 wheels/
 *.egg-info/
 .pytest_cache/

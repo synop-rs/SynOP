@@ -97,7 +97,7 @@ impl SynopTensorHandle {
     }
 }
 
-/// C99 POD snapshot of the 4-byte `DeviceNumericStatus` latch (`20` bytes, `align(4)`).
+/// C99 POD snapshot of the 4-byte `DeviceNumericStatus` latch (`12` bytes, `align(4)`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SynopNumericStatusInfo {
