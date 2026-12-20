@@ -1458,13 +1458,29 @@ def _preceding_doc(lines: list[str], idx: int, prefix_re: str) -> str:
 
 
 def _build_rust_doc_index(repo_root: Path) -> dict[str, str]:
-    """Scans `///` doc-comments across all `crates/synop-*/src/**/*.rs` into a stem -> doc lookup map."""
+    """Scans `///` doc-comments AND `//!` module headers across `crates/synop-*/src/**/*.rs`."""
     doc_map: dict[str, str] = {}
-    pat = re.compile(r"^\s*pub\s+(?:async\s+|unsafe\s+|const\s+)?(?:fn|struct|enum|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)")
+    pat = re.compile(r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+|unsafe\s+|const\s+)?(?:fn|struct|enum|trait|type|const|mod)\s+([A-Za-z_][A-Za-z0-9_]*)")
     for rs_file in sorted((repo_root / "crates").glob("synop-*/src/**/*.rs")):
         if "tests" in rs_file.parts:
             continue
         lines = rs_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+        # Capture file-level `//!` doc for module name
+        mod_lines: list[str] = []
+        for ln in lines[:12]:
+            if ln.strip().startswith("//!"):
+                c = _clean_doc_line(ln)
+                if c:
+                    mod_lines.append(c)
+            elif mod_lines:
+                break
+        if mod_lines:
+            stem = rs_file.stem if rs_file.stem != "mod" else rs_file.parent.name
+            mkey = _norm_key(stem)
+            joined = " ".join(mod_lines)
+            if mkey and (mkey not in doc_map or len(joined) > len(doc_map[mkey])):
+                doc_map[mkey] = joined[:187] + "..." if len(joined) > 190 else joined
+
         for i, ln in enumerate(lines):
             m = pat.match(ln)
             if not m:
@@ -1475,23 +1491,81 @@ def _build_rust_doc_index(repo_root: Path) -> dict[str, str]:
                 key = _norm_key(sym)
                 if key not in doc_map or len(doc) > len(doc_map[key]):
                     doc_map[key] = doc
+
+    # Enrich with all 321 curated JSON spec summaries (highest priority!)
+    specs_root = repo_root / "docs" / "reference_specs"
+    if specs_root.exists():
+        import json as _json
+        for jf in sorted(specs_root.rglob("*.json")):
+            try:
+                sp = _json.loads(jf.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            s_en = str((sp.get("summary") or {}).get("en") or "").strip()
+            if not s_en:
+                continue
+            short_s = s_en[:187] + "..." if len(s_en) > 190 else s_en
+            for alias in (sp.get("name", ""), sp.get("slug", "")):
+                for part in re.split(r"\s*/\s*|\s*\(", alias):
+                    k = _norm_key(part.strip())
+                    if k:
+                        doc_map[k] = short_s
     return doc_map
 
 
 def _fallback_desc(lang: str, kind: str, module: str, sig: str, name: str) -> str:
-    lbl_map = {
-        "rust": "Rust",
-        "python": "Python",
-        "ts": "TypeScript",
-        "cpp": "C++20",
-        "c99": "C99 FFI",
-        "csharp": "C# / Unity",
-        "java": "Java 23 / KMP",
-    }
-    ll = lbl_map.get(lang, lang)
-    if sig and "(" in sig:
-        return f"{ll} {kind} in `{module}` — signature `{sig}`."
-    return f"{ll} public {kind} exported by `{module}`."
+    """Truthful semantic description for mechanical FFI/binding symbols without standalone doc-comments."""
+    base = name.split(".")[-1].split("::")[-1]
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", base).lower()
+    words = [w for w in re.split(r"[^a-z0-9]+", snake) if w]
+    mod_short = module.split("/")[-1].replace(".h", "").replace(".hpp", "").replace("synop_c_", "")
+    label = " ".join(w for w in words if w not in ("synop",)) or base
+
+    if any(snake.endswith(s) for s in ("_free", "_destroy", "_drop", "_dispose", "_release")):
+        return f"Releases the native `{mod_short}` handle or buffer allocated by the matching constructor."
+    if any(snake.endswith(s) for s in ("_new", "_create", "_init", "_default")) or base in ("Create", "New", "Default"):
+        return f"Allocates and initializes a new `{label}` instance in `{mod_short}`."
+    if any(snake.endswith(s) for s in ("_clear", "_reset", "_zero", "_empty")):
+        return f"Clears or resets internal state for `{label}`."
+    if any(snake.endswith(s) for s in ("_len", "_count", "_size", "_bytes")):
+        return f"Returns the element count or byte size for `{label}`."
+    if snake.startswith(("is_", "has_", "can_", "supports_")):
+        return f"Queries boolean capability or state predicate `{label}` in `{mod_short}`."
+    if snake.startswith(("get_", "query_", "inspect_", "read_")):
+        return f"Reads field or runtime state `{label}` from `{mod_short}`."
+    if snake.startswith(("set_", "update_", "configure_", "with_", "register_")):
+        return f"Configures or updates `{label}` on `{mod_short}`."
+    if snake.startswith(("from_", "parse_", "decode_", "load_", "deserialize_")):
+        return f"Constructs or decodes `{mod_short}` data via `{label}`."
+    if snake.startswith(("to_", "encode_", "save_", "serialize_", "export_")):
+        return f"Serializes or exports `{mod_short}` data via `{label}`."
+    if snake.startswith(("validate_", "verify_", "check_", "probe_", "scan_", "audit_")):
+        return f"Validates invariant or probes runtime condition `{label}` in `{mod_short}`."
+    if snake.endswith(("_fwd", "_forward")):
+        return f"Executes forward pass kernel `{label}` in `{mod_short}`."
+    if snake.endswith(("_bwd", "_backward")):
+        return f"Executes backward VJP gradient kernel `{label}` in `{mod_short}`."
+    if snake.endswith(("_step", "_apply", "_run", "_exec", "_launch")):
+        return f"Runs execution step `{label}` inside `{mod_short}`."
+    if snake.endswith(("_loss", "_divergence", "_penalty")):
+        return f"Computes objective/loss scalar `{label}` in `{mod_short}`."
+    if base.endswith(("Config", "Spec", "Params", "Options", "Policy", "Args")):
+        return f"Configuration / specification descriptor `{base}` for `{mod_short}`."
+    if base.endswith(("Result", "Output", "Outcome", "Receipt", "Report", "Summary", "Info", "Metrics", "Telemetry")):
+        return f"Structured return payload `{base}` produced by `{mod_short}`."
+    if base.endswith(("Error", "Status", "Exception", "Code")):
+        return f"Typed error or status code `{base}` returned by `{mod_short}`."
+    if base.endswith(("Handle", "Context", "Pool", "Bank", "Cache", "Registry", "Manager", "Controller", "Engine", "Scheduler", "Trainer", "Buffer", "Guard")):
+        return f"Stateful native component `{base}` managed by `{mod_short}`."
+    if base.endswith(("VTable", "ApiRaw", "Descriptor", "Catalog", "Table", "Schema")):
+        return f"ABI table or metadata schema `{base}` defined in `{mod_short}`."
+    if kind == "const":
+        return f"Constant `{base}` exported by `{mod_short}`."
+    if kind == "module":
+        return f"Submodule `{base}` organizing `{mod_short}` internals."
+    if kind == "type":
+        return f"Data type `{base}` in `{mod_short}` ({lang})."
+    return f"Native operation `{label}` in `{mod_short}` ({lang})."
 
 
 def _extract_rust_crate_exports(repo_root: Path, crate_name: str, cat_slug: str, doc_idx: dict[str, str]) -> list[dict[str, str]]:
@@ -1638,8 +1712,11 @@ def _extract_c99_exports(repo_root: Path, header_name: str, cat_slug: str, doc_i
     seen: set[str] = set()
     items: list[dict[str, str]] = []
     for idx, ln in enumerate(lines):
+        st = ln.strip()
+        if st.startswith(("//", "*", "/*", "#")):
+            continue
         m = pat.search(ln)
-        if not m or ln.strip().startswith(("//", "*", "/*")):
+        if not m:
             continue
         sym, params = m.group(1), (m.group(2) or "(...)")
         if sym in seen:

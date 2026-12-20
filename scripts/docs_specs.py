@@ -191,6 +191,22 @@ CONCEPTS_META: list[dict[str, Any]] = [
         },
         "category": "diagnostics-inspect",
     },
+    {
+        "slug": "c99-abi-firewall-and-pod-verification",
+        "titles": {
+            "en": "What Is C99 ABI Firewall & 4-Layer POD Verification?",
+            "ko": "C99 ABI 방화벽과 4계층 POD 검증이란 무엇인가?",
+            "fr": "Pare-feu ABI C99 et vérification POD à 4 couches ?",
+            "de": "Was ist die C99-ABI-Firewall & 4-Schichten-POD-Prüfung?",
+            "es": "¿Qué es el firewall ABI C99 y verificación POD de 4 capas?",
+            "zh": "什么是 C99 ABI 防火墙与 4 层 POD 布局验证？",
+        },
+        "descs": {
+            "en": "How PanicFirewall, 1032B dlclose-safe ErrorSlot, and compile-time size proofs lock 179 PODs across Rust, C99, C#, and Java 23.",
+            "ko": "PanicFirewall, 1032B dlclose 안전 ErrorSlot 및 Rust·C99·C#·Java 23 4계층 POD 크기 단언 구조",
+        },
+        "category": "safety-types",
+    },
 ]
 
 SPEC_LABELS: dict[str, dict[str, str]] = {

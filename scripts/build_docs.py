@@ -35,6 +35,7 @@ from typing import Any
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import docs_reference as dr
 import docs_specs as ds
+import docs_pods as dp
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
@@ -2564,6 +2565,13 @@ tbody tr:hover { background: var(--accent-soft); }
 }
 .rel-chip:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 .rel-chip code { border: none; background: transparent; padding: 0; font-size: 0.82rem; }
+
+/* Fixed-Layout 179 POD Field & Offset Explorer */
+.pod-list { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.75rem; }
+.pod-card { margin: 0; }
+.pod-card summary { gap: 0.6rem; flex-wrap: wrap; }
+.pod-sum-left, .pod-sum-right { display: inline-flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+.pod-sum-right { margin-left: auto; }
 .dg-edge-label rect {
   fill: var(--bg-surface);
   stroke: var(--border-strong);
@@ -2985,7 +2993,8 @@ def render_shell(
     )
     rui = dr.REF_UI.get(lang, dr.REF_UI["en"])
     ref_links = "\n".join(
-        [_nav_link("reference/index.html", rui["master_title"], "ref-index")]
+        [_nav_link("reference/index.html", rui["master_title"], "ref-index"),
+         _nav_link("reference/ffi-pods.html", dp.POD_UI.get(lang, dp.POD_UI["en"])["nav"], "ref-ffi-pods")]
         + [
             _nav_link(f"reference/{c['slug']}.html", c["titles"].get(lang, c["titles"]["en"]), f"ref-{c['slug']}")
             for c in dr.CATEGORIES
@@ -3678,6 +3687,7 @@ def build_locale(
     catalog: dict[str, Any],
     sym_data: dict[str, Any],
     specs_by_cat: dict[str, list[dict[str, Any]]],
+    pod_schemas: list[dict[str, Any]],
     rag_chunk_count_global: int,
 ) -> tuple[list[dict[str, Any]], int, str]:
     """Builds all pages for a single locale (`en` at site root, others at `docs/site/<lang>/`)."""
@@ -3837,6 +3847,29 @@ def build_locale(
         wide=True,
     )
     (out_dir / "reference" / "index.html").write_text(ref_master_html, encoding="utf-8")
+    p_ui = dp.POD_UI.get(lang, dp.POD_UI["en"])
+    pods_body, pods_script = dp.build_pods_page(lang, pod_schemas, root_base_guide)
+    pods_html = render_shell(
+        lang=lang,
+        ui=ui,
+        title=p_ui["title"],
+        body_html=pods_body,
+        active_key="ref-ffi-pods",
+        page_rel="reference/ffi-pods.html",
+        locale_base="../",
+        root_base=root_base_guide,
+        wide=True,
+        extra_scripts=pods_script,
+    )
+    (out_dir / "reference" / "ffi-pods.html").write_text(pods_html, encoding="utf-8")
+    search_index.append(
+        {
+            "title": p_ui["title"],
+            "section": rui["sidebar_ref"],
+            "url": "reference/ffi-pods.html",
+            "excerpt": p_ui["desc"][:240],
+        }
+    )
     search_index.append(
         {
             "title": rui["master_title"],
@@ -3963,12 +3996,14 @@ def build_all() -> dict[str, Any]:
     catalog = build_api_catalog()
     sym_data = dr.extract_all_language_symbols(REPO_ROOT)
     specs_by_cat = ds.load_all_specs(REPO_ROOT)
+    pod_schemas = dp.extract_pod_schemas(REPO_ROOT, catalog)
     valid_cats = {c["slug"] for c in dr.CATEGORIES}
     spec_total = ds.validate_specs(specs_by_cat, valid_cats)
     catalog["summary"]["multi_lang_commands_and_symbols"] = sym_data["total_symbols"]
     catalog["summary"]["symbols_by_language"] = sym_data["counts_by_lang"]
     catalog["summary"]["dedicated_spec_pages"] = spec_total
     catalog["summary"]["concept_primers"] = len(ds.CONCEPTS_META)
+    catalog["summary"]["pod_schemas_extracted"] = len(pod_schemas)
 
     if SITE_DIR.exists():
         shutil.rmtree(SITE_DIR)
@@ -3989,13 +4024,13 @@ def build_all() -> dict[str, Any]:
             shutil.copy2(png, dst_diag / png.name)
 
     # Build English first to obtain canonical RAG chunks & root handbook
-    en_chunks, en_search_n, en_handbook = build_locale("en", catalog, sym_data, specs_by_cat, 0)
+    en_chunks, en_search_n, en_handbook = build_locale("en", catalog, sym_data, specs_by_cat, pod_schemas, 0)
     locale_stats: dict[str, dict[str, int]] = {"en": {"chunks": len(en_chunks), "search_entries": en_search_n}}
 
     for code, _, _ in LOCALES:
         if code == "en":
             continue
-        loc_chunks, loc_search_n, _ = build_locale(code, catalog, sym_data, specs_by_cat, len(en_chunks))
+        loc_chunks, loc_search_n, _ = build_locale(code, catalog, sym_data, specs_by_cat, pod_schemas, len(en_chunks))
         locale_stats[code] = {"chunks": len(loc_chunks), "search_entries": loc_search_n}
 
     # Write AI-readable standard artifacts
@@ -4003,12 +4038,14 @@ def build_all() -> dict[str, Any]:
     llms_full_txt = generate_llms_full_txt(catalog)
     catalog_json = json.dumps(catalog, indent=2) + "\n"
     commands_json = json.dumps(sym_data["items"], ensure_ascii=False)
+    pods_json = json.dumps(pod_schemas, ensure_ascii=False)
     rag_jsonl = "\n".join(json.dumps(ch, ensure_ascii=False) for ch in en_chunks) + "\n"
 
     (REPO_ROOT / "llms.txt").write_text(llms_txt, encoding="utf-8")
     (REPO_ROOT / "llms-full.txt").write_text(llms_full_txt, encoding="utf-8")
     (DIST_DIR / "synop-api-catalog.json").write_text(catalog_json, encoding="utf-8")
     (DIST_DIR / "synop-commands-index.json").write_text(commands_json, encoding="utf-8")
+    (DIST_DIR / "synop-pods-schema.json").write_text(pods_json, encoding="utf-8")
     (DIST_DIR / "synop-rag-chunks.jsonl").write_text(rag_jsonl, encoding="utf-8")
     (DIST_DIR / "SynOP-Handbook.html").write_text(en_handbook, encoding="utf-8")
 
@@ -4016,6 +4053,7 @@ def build_all() -> dict[str, Any]:
     (SITE_DIR / "llms-full.txt").write_text(llms_full_txt, encoding="utf-8")
     (SITE_DIR / "synop-api-catalog.json").write_text(catalog_json, encoding="utf-8")
     (SITE_DIR / "synop-commands-index.json").write_text(commands_json, encoding="utf-8")
+    (SITE_DIR / "synop-pods-schema.json").write_text(pods_json, encoding="utf-8")
     (SITE_DIR / "synop-rag-chunks.jsonl").write_text(rag_jsonl, encoding="utf-8")
 
     return {
