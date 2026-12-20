@@ -75,86 +75,171 @@
     </aside>
 
     <main class="content">
-      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-适用读者与-synop-架构组织">1. 适用读者与 SynOP 架构组织</a><a class="lvl-3" href="#22-个工作区-crate-一览">22 个工作区 Crate 一览</a><a class="lvl-2" href="#2-工具链前置条件矩阵">2. 工具链前置条件矩阵</a><a class="lvl-2" href="#3-分步安装与环境配置">3. 分步安装与环境配置</a><a class="lvl-3" href="#31-rust-核心全部-22-个工作区-crate">3.1 Rust 核心（全部 22 个工作区 Crate）</a><a class="lvl-3" href="#32-pythonuv-maturin-可选-pytorchhf-等价性验证环境">3.2 Python（uv + maturin + 可选 PyTorch/HF 等价性验证环境）</a><a class="lvl-3" href="#33-typescript-nodejssynop-rssynopnode-api-v9">3.3 TypeScript / Node.js（@synop-rs/synop，Node-API v9）</a><a class="lvl-3" href="#34-c99-与-c20libsynop-ffi-fno-exceptions--fno-rtti">3.4 C99 与 C++20（libsynop_ffi，-fno-exceptions -fno-rtti）</a><a class="lvl-3" href="#35-unreal-engine-53-原生插件">3.5 Unreal Engine 5.3+ 原生插件</a><a class="lvl-3" href="#36-c-net-unitynetstandard21-net80-upm-il2cpp">3.6 C# / .NET / Unity（netstandard2.1 + net8.0 + UPM + IL2CPP）</a><a class="lvl-3" href="#37-java-23panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework">3.7 Java 23（Panama FFM）/ Kotlin Multiplatform / Android AAR / iOS XCFramework</a><a class="lvl-2" href="#4-首批完整程序逐行导览">4. 首批完整程序（逐行导览）</a><a class="lvl-3" href="#41-rust-编译期安全的因果注意力-softmax">4.1 Rust — 编译期安全的因果注意力 Softmax</a><a class="lvl-3" href="#42-python-原生-rmsnorm-silu-线性投影">4.2 Python — 原生 RMSNorm + SiLU + 线性投影</a><a class="lvl-3" href="#43-typescript-确定性-raiiusing-矩阵乘法-范数诊断">4.3 TypeScript — 确定性 RAII（using）+ 矩阵乘法 + 范数诊断</a><a class="lvl-3" href="#44-c20-fno-exceptions--fno-rtti-零开销-typedtensor-流水线">4.4 C++20（-fno-exceptions -fno-rtti）— 零开销 TypedTensor 流水线</a><a class="lvl-3" href="#45-c-net-零-gc-span-因果-softmax">4.5 C# / .NET — 零 GC Span 因果 Softmax</a><a class="lvl-3" href="#46-java-23panama-ffm-零-jni-原生-typedtensor-流水线">4.6 Java 23（Panama FFM）— 零 JNI 原生 TypedTensor 流水线</a><a class="lvl-2" href="#5-工作区目录导览">5. 工作区目录导览</a><a class="lvl-2" href="#6-ci-验证清单">6. CI 验证清单</a><a class="lvl-2" href="#7-常见环境配置故障排查">7. 常见环境配置故障排查</a><a class="lvl-2" href="#8-延伸阅读">8. 延伸阅读</a></div></details>
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-架构与-ssot-流水线">1. 架构与 SSOT 流水线</a><a class="lvl-2" href="#2-安装与构建步骤">2. 安装与构建步骤</a><a class="lvl-2" href="#3-首个可运行程序">3. 首个可运行程序</a><a class="lvl-2" href="#4-深度参考">4. 深度参考</a><a class="lvl-3" href="#下一步">下一步</a></div></details>
       <h1 id="01-快速开始与多语言构建矩阵">01 — 快速开始与多语言构建矩阵<a class="anchor" href="#01-快速开始与多语言构建矩阵" aria-label="Link to section">#</a></h1>
-<p>欢迎使用 <strong>SynOP</strong> —— 一个纯 Rust 原生、跨硬件（CPU、CUDA、ROCm、Metal、Vulkan、TPU/PJRT 及自定义 OOT/NPU）的深度学习、推理服务与通用强化学习框架。</p>
-<p>本手册将循序渐进地介绍工作区的组织方式，如何在每种受支持的语言和游戏引擎中安装与构建 SynOP，如何用六种语言编写并运行你的第一个端到端程序，以及如何排查常见的环境问题。</p>
-<blockquote class="callout"><p><strong>GPU 隔离约定</strong>：在运行活跃 GPU 负载的工作站上，本指南中的所有 CPU 单元测试、集成测试和代码生成检查均可通过在命令前添加 <code>CUDA_VISIBLE_DEVICES=</code> 安全执行。</p></blockquote>
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">目标</div><div class="tldr-v">在 Rust、Python、TypeScript、C99/C++20、UE5、C#/Unity 与 Java 23/KMP/移动端构建、验证并运行 SynOP。</div></div><div class="tldr-cell"><div class="tldr-k">路径</div><div class="tldr-v">架构与 SSOT 流水线 -&gt; 克隆与宿主语言构建 -&gt; 首个可运行程序 -&gt; 深度参考表。</div></div><div class="tldr-cell"><div class="tldr-k">保证</div><div class="tldr-v">单一纯 Rust 22-crate 引擎、面向 6 种语言生成的 63 个 SSOT 核心算子，以及共享的编译期数值安全。</div></div></div>
 <hr />
-<h2 id="1-适用读者与-synop-架构组织">1. 适用读者与 SynOP 架构组织<a class="anchor" href="#1-适用读者与-synop-架构组织" aria-label="Link to section">#</a></h2>
-<p>无论你是编写零分配 Rust 或 C++20 内核的<strong>系统工程师</strong>、在 Python 中结合 PyTorch/HuggingFace 互操作进行迭代的<strong>机器学习研究员</strong>、在 Node.js 中运行诊断套件的<strong>全栈 TypeScript 工程师</strong>，还是在 Unreal Engine 5、Unity、Android 或 iOS 中交付推理能力的<strong>游戏/移动端开发者</strong>——你所交互的都是完全一致的 Rust 执行引擎。</p>
-<p>SynOP 在整个代码仓库中强制执行三条架构准则：</p>
-<ol><li><strong>核心技术栈零外部运行时依赖</strong>：从 FP8/GGUF 量化与 BLIS GEMM，到自动微分、神经网络层、推理服务、深度诊断与跨框架转译器，全部实现于 22 个模块化工作区 crate 之中。</li><li><strong>单一事实来源（SSOT）ABI 代码生成</strong>：<code>synop-opschema</code> 定义了规范的 63 个核心算子与模式常量；<code>synop-xtask</code> 确定性地为 <strong>6 种语言</strong>生成完全同步的头文件与绑定（<code>generated/{include,python,ts,csharp,java,kotlin}</code>）。</li><li><strong>编译期安全优先</strong>：数值有限性、物理 NULL 排除以及 FFI panic 防火墙是所有语言绑定共享的核心不变量（参见 <a href="02-safety-and-numeric-integrity.html">02 — 安全性与数值完整性</a>）。</li></ol>
-<h3 id="22-个工作区-crate-一览">22 个工作区 Crate 一览<a class="anchor" href="#22-个工作区-crate-一览" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>层级</th><th>Crate</th><th>核心职责</th><th>何时需要接触</th></tr></thead><tbody><tr><td><strong>根门面</strong></td><td><code>synop</code> (<code>.</code>)</td><td>统一 Rust 门面，重导出所有层级并提供可选 PyO3 Python 扩展（<code>src/python/</code>）</td><td>在 Rust 应用中引入 SynOP，或通过 <code>maturin</code> 构建 Python wheel</td></tr><tr><td><strong>基础层</strong></td><td><code>synop-dtype</code></td><td><code>#![no_std]</code> 数值格式、SoftFloat、FP8（9 种类型）、BitPacked1、17 种量化方案、领域标量（<code>FiniteF32</code>..<code>LogProbF32</code>）与 <code>PhiloxRng</code></td><td>新增量化编解码器、dtype、领域标量或确定性随机数逻辑</td></tr><tr><td><strong>基础层</strong></td><td><code>synop-opschema</code></td><td><code>#![no_std]</code> 64B <code>OpDescriptor</code>、63 个核心算子模式、符号形状推断与 14 个领域算子规范</td><td>在运行 <code>synop-xtask</code> 之前新增或修改规范算子签名</td></tr><tr><td><strong>Layer 0 (HAL)</strong></td><td><code>synop-hal</code></td><td>OS PAL 动态驱动加载器（<code>dlopen</code>）、<code>DeviceAddr</code>/<code>DeviceBacking</code>、AVX2+FMA CPU BLIS GEMM，以及运行时加载的 CUDA/ROCm/Metal/Vulkan/TPU-PJRT 后端</td><td>移植到新硬件、调优 SIMD/GPU 驱动或调试设备发现</td></tr><tr><td><strong>Layer 1</strong></td><td><code>synop-compute</code></td><td>缓存块分配器、<code>DenseTensor</code>、零字节 <code>TypedTensor&lt;S&gt;</code>、<code>DeviceNumericStatus</code> 锁存器以及融合 CPU/GPU 计算内核</td><td>实现或优化张量内核、FlashAttention 或类型状态转换</td></tr><tr><td><strong>Layer 1.5</strong></td><td><code>synop-dist</code></td><td>运行时 <code>libnccl.so.2</code> 加载器、可插拔 <code>CollectiveBackend</code> SPI、DDP 与 FSDP ZeRO-3</td><td>配置多卡集合通信或分片分布式训练</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-tensor</code></td><td>独立矩阵数学、einsum、缩放/分组 BLAS、精确/迭代/随机化线性代数（cuSOLVER + CPU）、稀疏 CSR/COO 与空间 kNN</td><td>在不引入神经网络依赖的情况下执行数值线性代数或稀疏/空间算子</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-graph</code></td><td>静态 SSA 图 IR、编译器 Pass（DCE/CSE/融合）、静态内存规划器与 CUDA Graph 捕获/重放</td><td>编译静态执行图或降低内核启动开销</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-io</code></td><td>零依赖 Safetensors v1 与 GGUF v3 检查点读写器</td><td>加载 HuggingFace <code>.safetensors</code> 或量化 <code>.gguf</code> 权重</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-autograd</code></td><td>反向模式 Tape/VJP 引擎、10 种融合优化器（<code>AdamW</code>、<code>Lion</code>、<code>Adafactor</code> 等）、<code>VerifiedGrads&lt;&#x27;a&gt;</code> 与 <code>GradScaler</code></td><td>编写自定义反向传播、优化器或混合精度训练循环</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-nn</code></td><td>核心网络层（<code>Linear</code>、<code>RmsNorm</code>、<code>Embedding</code>、<code>Conv</code>）、KV 缓存、<code>LlamaForCausalLM</code>、MoE、SSM、DiT、DLM 与投机草稿器</td><td>构建模型架构或训练神经网络模块</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-vision</code></td><td><code>RoIAlign</code>、<code>GridSample</code>、NMS、GIoU、Swin 窗口、Mixup/CutMix 与 ConvNeXt/Swin/ViT/MBConv/FPN 主干网络</td><td>计算机视觉预处理、目标检测或主干模型</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-audio</code></td><td>STFT、Mel、MFCC、Griffin-Lim、SincResample、SpecAugment 与 Conformer/RNN-T/RVQ/FSQ 语音模块</td><td>音频 DSP 前端或语音/声学建模</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-3d</code></td><td>3D 高斯泼溅（EWA 投影 + 分块光栅化器）、Instant-NGP HashGrid NeRF 与 PointNet++ 网络层</td><td>神经渲染、点云处理或 3D 空间游戏引擎集成</td></tr><tr><td><strong>Layer 3b</strong></td><td><code>synop-inspect</code></td><td>零开销 <code>ActiveSessionRegistry</code>、<code>JacobianLens</code>、<code>GradientChecker</code>、<code>NormChecker</code>、<code>DiagnosticsSuite</code>、CKA 与量化 SQNR 取证</td><td>排查 NaN/梯度爆炸、校验 VJP/JVP 伴随或分析各层健康度</td></tr><tr><td><strong>Layer 4</strong></td><td><code>synop-model</code></td><td>冻结多网络拓扑、零拷贝 <code>WeightBank</code>、CoW <code>StateBank</code>、4 域 <code>PrecisionMap</code>、<code>AdapterBank</code> 与 <code>ModalityRouter</code></td><td>管理多适配器模型、LoRA 权重库或混合精度计划</td></tr><tr><td><strong>Layer 5</strong></td><td><code>synop-serve</code></td><td>纯推理引擎：连续批处理、分页 KV 池、前缀基数树缓存、无状态 Philox 解码、投机解码与多 LoRA SGMV</td><td>部署无训练开销的低延迟 LLM/多模态推理服务</td></tr><tr><td><strong>Layer 6</strong></td><td><code>synop-framework</code></td><td>轻量可组合训练与通用强化学习框架（<code>GRPO</code>、<code>Dr.GRPO</code>、<code>RLOO</code>、<code>PPO</code>、<code>DPO</code>、<code>SimPO</code>、<code>OPD</code>、扩散/流 RL、控制 RL）</td><td>运行后训练 RLVR、蒸馏或控制类强化学习循环</td></tr><tr><td><strong>互操作轴</strong></td><td><code>synop-translate</code></td><td>中心枢纽规范 IR、<code>DialectVerifier</code>、<code>SourceRewriter</code>、权重/布局翻译器、多目标代码生成器（PyTorch/HF/JAX/SynOP）与等价性预言机</td><td>将 PyTorch/HuggingFace/JAX 模型导入 SynOP 或跨框架导出</td></tr><tr><td><strong>FFI 桥接</strong></td><td><code>synop-ffi</code></td><td>纯 C99 ABI（<code>libsynop_ffi</code>）、1032B <code>dlclose</code> 安全 TLS <code>PanicFirewall</code>，以及 C++20/C#/Java/UE5/Unity/移动端原生目标</td><td>向 C99、C++20、C#、Java、Kotlin、Swift、UE5 或 Unity 暴露新的 Rust API</td></tr><tr><td><strong>Node 桥接</strong></td><td><code>synop-node</code></td><td>纯 C Node-API v9（<code>napi-rs</code>）原生插件（<code>synop_node.node</code>），支撑 <code>@synop-rs/synop</code></td><td>向 TypeScript 与 Node.js 暴露新的 Rust API</td></tr><tr><td><strong>代码生成工具</strong></td><td><code>synop-xtask</code></td><td>确定性 SSOT 代码生成器，向 <code>generated/</code> 输出 ABI 头文件与算子表</td><td>编辑 <code>synop-opschema</code> 后重新生成或校验（<code>--check</code>）6 语言模式产物</td></tr></tbody></table></div>
+<h2 id="1-架构与-ssot-流水线">1. 架构与 SSOT 流水线<a class="anchor" href="#1-架构与-ssot-流水线" aria-label="Link to section">#</a></h2>
+<p>每种语言绑定与游戏引擎插件均调用同一套 22-crate Rust 执行引擎。<code>synop-opschema</code> 定义规范的 63 个核心算子与 14 个领域算子规范，<code>synop-xtask</code> 为全部六个宿主目标输出同步的 ABI 产物。</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1088.2 484.0" width="1088" height="484" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-arrow-start-1" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <g class="dg-subgraph">
+    <rect x="257.6" y="10.0" width="572.9" height="93.0" rx="11" />
+    <text x="268.6" y="26.0">1. 基础层与 SSOT Schema (#![no_std] · 2 个 Crate)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="47.5" y="129.0" width="993.3" height="93.0" rx="11" />
+    <text x="58.5" y="145.0">2. HAL、计算、领域与代码生成 (13 个 Crate)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="22.0" y="248.0" width="1044.2" height="93.0" rx="11" />
+    <text x="33.0" y="264.0">3. 推理服务、RL、Hub、FFI 与生成 ABI (7 个 Crate)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="128.8" y="367.0" width="830.6" height="93.0" rx="11" />
+    <text x="139.8" y="383.0">4. 六种宿主语言与游戏 / 移动端引擎</text>
+  </g>
+  <path d="M 407.4 91.0 C 407.4 121.7, 230.9 124.3, 230.9 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 694.8 91.0 C 694.8 121.7, 230.9 124.3, 230.9 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 694.8 91.0 C 694.8 121.7, 610.3 124.3, 610.3 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 694.8 91.0 C 694.8 121.7, 923.5 124.3, 923.5 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 230.9 210.0 C 230.9 240.7, 216.0 243.3, 216.0 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 610.3 210.0 C 610.3 240.7, 216.0 243.3, 216.0 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 610.3 210.0 C 610.3 240.7, 569.5 243.3, 569.5 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 923.5 210.0 C 923.5 240.7, 897.6 243.3, 897.6 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 216.0 329.0 C 216.0 359.7, 264.1 362.3, 264.1 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 569.5 329.0 C 569.5 359.7, 264.1 362.3, 264.1 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 569.5 329.0 C 569.5 359.7, 544.1 362.3, 544.1 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 897.6 329.0 C 897.6 359.7, 544.1 362.3, 544.1 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 569.5 329.0 C 569.5 359.7, 824.1 362.3, 824.1 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 897.6 329.0 C 897.6 359.7, 824.1 362.3, 824.1 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-node">
+    <rect x="271.6" y="36.0" width="271.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="272.6" y="37.0" width="269.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="407.4" y="58.2" text-anchor="middle" class="dg-title">synop-dtype</text>
+    <text x="407.4" y="76.8" text-anchor="middle" class="dg-sub">FP8 · 17 种量化 · 标量 · PhiloxRng</text>
+  </g>
+  <g class="dg-node">
+    <rect x="573.1" y="36.0" width="243.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="574.1" y="37.0" width="241.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="694.8" y="58.2" text-anchor="middle" class="dg-title">synop-opschema</text>
+    <text x="694.8" y="76.8" text-anchor="middle" class="dg-sub">64B OpDescriptor · 63 核心算子</text>
+  </g>
+  <g class="dg-node">
+    <rect x="61.5" y="155.0" width="338.8" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="62.5" y="156.0" width="336.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="230.9" y="177.2" text-anchor="middle" class="dg-title">L0–L2 HAL、计算与 IR</text>
+    <text x="230.9" y="195.8" text-anchor="middle" class="dg-sub">hal · compute · dist · tensor · graph · io</text>
+  </g>
+  <g class="dg-node">
+    <rect x="430.3" y="155.0" width="360.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="431.3" y="156.0" width="358.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="610.3" y="177.2" text-anchor="middle" class="dg-title">L3a–L3b 训练、领域与诊断</text>
+    <text x="610.3" y="195.8" text-anchor="middle" class="dg-sub">autograd · nn · vision · audio · 3d · inspect</text>
+  </g>
+  <g class="dg-node">
+    <rect x="820.3" y="155.0" width="206.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="821.3" y="156.0" width="204.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="923.5" y="177.2" text-anchor="middle" class="dg-title">synop-xtask 代码生成</text>
+    <text x="923.5" y="195.8" text-anchor="middle" class="dg-sub">63 核心算子 -&gt; generated/</text>
+  </g>
+  <g class="dg-node">
+    <rect x="36.0" y="274.0" width="360.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="37.0" y="275.0" width="358.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="216.0" y="296.2" text-anchor="middle" class="dg-title">L4–L6 模型、服务、RL 与 Hub</text>
+    <text x="216.0" y="314.8" text-anchor="middle" class="dg-sub">model · serve · framework · translate · synop</text>
+  </g>
+  <g class="dg-node">
+    <rect x="426.0" y="274.0" width="287.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="427.0" y="275.0" width="285.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="569.5" y="296.2" text-anchor="middle" class="dg-title">原生 FFI 桥接</text>
+    <text x="569.5" y="314.8" text-anchor="middle" class="dg-sub">PyO3 · synop-node · synop-ffi (C99)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="743.0" y="274.0" width="309.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="744.0" y="275.0" width="307.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="897.6" y="296.2" text-anchor="middle" class="dg-title">generated/ SSOT 产物</text>
+    <text x="897.6" y="314.8" text-anchor="middle" class="dg-sub">include · py · ts · csharp · java · kt</text>
+  </g>
+  <g class="dg-node">
+    <rect x="142.8" y="393.0" width="242.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="143.8" y="394.0" width="240.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="264.1" y="415.2" text-anchor="middle" class="dg-title">Rust · Python · TypeScript</text>
+    <text x="264.1" y="433.8" text-anchor="middle" class="dg-sub">Cargo · maturin · Node-API v9</text>
+  </g>
+  <g class="dg-node">
+    <rect x="415.4" y="393.0" width="257.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="416.4" y="394.0" width="255.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="544.1" y="415.2" text-anchor="middle" class="dg-title">C99 / C++20 · Unreal Engine 5</text>
+    <text x="544.1" y="433.8" text-anchor="middle" class="dg-sub">-fno-exceptions · SynOP.uplugin</text>
+  </g>
+  <g class="dg-node">
+    <rect x="702.8" y="393.0" width="242.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="703.8" y="394.0" width="240.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="824.1" y="415.2" text-anchor="middle" class="dg-title">C#/Unity · Java 23 / KMP</text>
+    <text x="824.1" y="433.8" text-anchor="middle" class="dg-sub">IL2CPP UPM · Panama · AAR/iOS</text>
+  </g>
+</svg></figure>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">ZERO-DEP CORE</span><div class="decision-title">22 个自包含工作区 Crate</div><div class="decision-body"><p>FP8/GGUF 量化、BLIS GEMM、自动微分、神经网络层、推理服务、诊断套件与跨框架转译器均零外部运行时依赖。</p></div></div><div class="decision-card"><span class="decision-tag">SSOT CODEGEN</span><div class="decision-title">一套 Schema，六种语言</div><div class="decision-body"><p><code>synop-opschema</code> 定义 63 个核心算子；<code>synop-xtask</code> 确定性地在 <code>generated/{include,python,ts,csharp,java,kotlin}</code> 下生成同步的头文件与算子表。</p></div></div><div class="decision-card"><span class="decision-tag">SAFETY FIRST</span><div class="decision-title">共享编译期不变量</div><div class="decision-body"><p>数值有限性（<code>TypedTensor&lt;S&gt;</code>）、物理 NULL 排除（<code>DeviceBacking</code>）与 FFI panic 防火墙在所有绑定中保持一致——参见 <a href="02-safety-and-numeric-integrity.html">02 — 安全与数值完整性架构</a>。</p></div></div></div>
+<details class="ref-fold"><summary>完整 22-Crate 工作区矩阵</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>层级</th><th>Crate</th><th>核心职责</th><th>何时修改</th></tr></thead><tbody><tr><td><strong>根门面</strong></td><td><code>synop</code> (<code>.</code>)</td><td>统一 Rust 门面，重导出所有层级并提供可选 PyO3 Python 扩展（<code>src/python/</code>）</td><td>在 Rust 应用中导入 SynOP 或通过 <code>maturin</code> 构建 Python wheel</td></tr><tr><td><strong>基础层</strong></td><td><code>synop-dtype</code></td><td><code>#![no_std]</code> 格式、SoftFloat、FP8（9 种类型）、BitPacked1、17 种量化方案、领域标量（<code>FiniteF32</code>..<code>LogProbF32</code>）与 <code>PhiloxRng</code></td><td>新增量化编解码、数据类型、领域标量或确定性 RNG 逻辑</td></tr><tr><td><strong>基础层</strong></td><td><code>synop-opschema</code></td><td><code>#![no_std]</code> 64B <code>OpDescriptor</code>、63 个核心算子 Schema、符号形状推导与 14 个领域算子规范</td><td>在运行 <code>synop-xtask</code> 前新增或修改规范算子签名</td></tr><tr><td><strong>Layer 0 (HAL)</strong></td><td><code>synop-hal</code></td><td>OS PAL 动态驱动加载器（<code>dlopen</code>）、<code>DeviceAddr</code>/<code>DeviceBacking</code>、AVX2+FMA CPU BLIS GEMM 与运行时加载的 CUDA/ROCm/Metal/Vulkan/TPU-PJRT 后端</td><td>移植新硬件、调优 SIMD/GPU 驱动或排查设备发现问题</td></tr><tr><td><strong>Layer 1</strong></td><td><code>synop-compute</code></td><td>缓存块分配器、<code>DenseTensor</code>、零字节 <code>TypedTensor&lt;S&gt;</code>、<code>DeviceNumericStatus</code> 锁存器与融合 CPU/GPU 计算内核</td><td>实现或优化张量内核、FlashAttention 或 typestate 状态转换</td></tr><tr><td><strong>Layer 1.5</strong></td><td><code>synop-dist</code></td><td>运行时 <code>libnccl.so.2</code> 加载器、可插拔 <code>CollectiveBackend</code> SPI、DDP 与 FSDP ZeRO-3</td><td>配置多 GPU 集合通信或分片分布式训练</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-tensor</code></td><td>独立矩阵数学、einsum、缩放/分组 BLAS、精确/迭代/随机线性代数（cuSOLVER + CPU）、稀疏 CSR/COO 与空间 kNN</td><td>在不引入神经网络依赖的情况下执行数值线性代数或稀疏/空间算子</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-graph</code></td><td>静态 SSA Graph IR、编译 Pass（DCE/CSE/融合）、静态内存规划器与 CUDA Graph 捕获/重放</td><td>编译静态执行图或降低内核启动开销</td></tr><tr><td><strong>Layer 2</strong></td><td><code>synop-io</code></td><td>零依赖 Safetensors v1 与 GGUF v3 检查点读写器</td><td>加载 HuggingFace <code>.safetensors</code> 或量化 <code>.gguf</code> 权重</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-autograd</code></td><td>反向模式 Tape/VJP 引擎、10 种融合优化器（<code>AdamW</code>、<code>Lion</code>、<code>Adafactor</code> 等）、<code>VerifiedGrads&lt;&#x27;a&gt;</code> 与 <code>GradScaler</code></td><td>编写自定义反向传播、优化器或混合精度训练循环</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-nn</code></td><td>核心层（<code>Linear</code>、<code>RmsNorm</code>、<code>Embedding</code>、<code>Conv</code>）、KV-cache、<code>LlamaForCausalLM</code>、MoE、SSM、DiT、DLM 与投机草稿器</td><td>构建模型架构或训练神经网络模块</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-vision</code></td><td><code>RoIAlign</code>、<code>GridSample</code>、NMS、GIoU、Swin 窗口、Mixup/CutMix 与 ConvNeXt/Swin/ViT/MBConv/FPN 骨干网络</td><td>计算机视觉预处理、检测或骨干模型</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-audio</code></td><td>STFT、Mel、MFCC、Griffin-Lim、SincResample、SpecAugment 与 Conformer/RNN-T/RVQ/FSQ 语音模块</td><td>音频 DSP 前端或语音/声学建模</td></tr><tr><td><strong>Layer 3a</strong></td><td><code>synop-3d</code></td><td>3D Gaussian Splatting（EWA 投影 + 分块光栅化器）、Instant-NGP HashGrid NeRF 与 PointNet++ 层</td><td>神经渲染、点云或 3D 空间游戏引擎集成</td></tr><tr><td><strong>Layer 3b</strong></td><td><code>synop-inspect</code></td><td>零开销 <code>ActiveSessionRegistry</code>、<code>JacobianLens</code>、<code>GradientChecker</code>、<code>NormChecker</code>、<code>DiagnosticsSuite</code>、CKA 与量化 SQNR 取证</td><td>排查 NaN/梯度爆炸、校验 VJP/JVP 伴随或分析层级健康度</td></tr><tr><td><strong>Layer 4</strong></td><td><code>synop-model</code></td><td>冻结多网络拓扑、零拷贝 <code>WeightBank</code>、CoW <code>StateBank</code>、4 域 <code>PrecisionMap</code>、<code>AdapterBank</code> 与 <code>ModalityRouter</code></td><td>管理多适配器模型、LoRA 库或混合精度方案</td></tr><tr><td><strong>Layer 5</strong></td><td><code>synop-serve</code></td><td>纯推理引擎：连续批处理、分页 KV 池、前缀基数缓存、无状态 Philox 解码、投机解码 + 多 LoRA SGMV</td><td>无训练开销地部署低延迟 LLM/多模态推理服务</td></tr><tr><td><strong>Layer 6</strong></td><td><code>synop-framework</code></td><td>轻量可组合训练与通用 RL 框架（<code>GRPO</code>、<code>Dr.GRPO</code>、<code>RLOO</code>、<code>PPO</code>、<code>DPO</code>、<code>SimPO</code>、<code>OPD</code>、扩散/流 RL、控制 RL）</td><td>运行后训练 RLVR、蒸馏或控制 RL 循环</td></tr><tr><td><strong>互操作轴</strong></td><td><code>synop-translate</code></td><td>Central Hub 规范 IR、<code>DialectVerifier</code>、<code>SourceRewriter</code>、权重/布局转换器、多目标代码生成器（PyTorch/HF/JAX/SynOP）与等价性校验器</td><td>将 PyTorch/HuggingFace/JAX 模型导入 SynOP 或跨框架导出</td></tr><tr><td><strong>FFI 桥接</strong></td><td><code>synop-ffi</code></td><td>纯 C99 ABI（<code>libsynop_ffi</code>）、1032B <code>dlclose</code> 安全 TLS <code>PanicFirewall</code>，面向 C++20/C#/Java/UE5/Unity/移动端原生目标</td><td>向 C99、C++20、C#、Java、Kotlin、Swift、UE5 或 Unity 暴露新 Rust API</td></tr><tr><td><strong>Node 桥接</strong></td><td><code>synop-node</code></td><td>支撑 <code>@synop-rs/synop</code> 的纯 C Node-API v9（<code>napi-rs</code>）原生插件（<code>synop_node.node</code>）</td><td>向 TypeScript 与 Node.js 暴露新 Rust API</td></tr><tr><td><strong>代码生成工具</strong></td><td><code>synop-xtask</code></td><td>确定性 SSOT 代码生成器，向 <code>generated/</code> 输出 ABI 头文件与算子表</td><td>修改 <code>synop-opschema</code> 后重新生成或校验（<code>--check</code>）6 语言 Schema 产物</td></tr></tbody></table></div></div></details>
 <hr />
-<h2 id="2-工具链前置条件矩阵">2. 工具链前置条件矩阵<a class="anchor" href="#2-工具链前置条件矩阵" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>目标平台</th><th>最低工具链要求</th><th>构建 / 测试命令</th><th>打包产物</th></tr></thead><tbody><tr><td><strong>Rust 核心</strong></td><td>Rust 1.75+（2021 edition）</td><td><code>cargo test</code></td><td>工作区 crate（<code>synop</code> + 21 个 crate）</td></tr><tr><td><strong>Python</strong></td><td>Python 3.10+（已测 3.11）</td><td><code>uv</code> + <code>maturin</code> + <code>pytest</code></td><td>PyPI wheel（<code>synop</code>）</td></tr><tr><td><strong>TypeScript / JS</strong></td><td>Node.js 20.0+（ESM + TC39 <code>using</code>）</td><td><code>cargo</code> + <code>node ./scripts/stage-native.mjs</code> + <code>npm test</code></td><td><code>@synop-rs/synop</code>（<code>synop_node.node</code> + <code>dist/</code>）</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td>GCC 11+ / Clang 14+ / MSVC 2022，CMake 3.20+</td><td><code>cargo</code> + <code>cmake</code> + <code>ctest</code></td><td><code>libsynop_ffi.{so,dylib,dll,a}</code> + <code>cpp/include/synop/</code></td></tr><tr><td><strong>Unreal Engine 5</strong></td><td>UE 5.3+（C++20）</td><td><code>./scripts/pack_unreal_plugin.sh</code></td><td><code>unreal/Plugins/SynOP/</code></td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td>.NET 8 SDK（<code>netstandard2.1</code> + <code>net8.0</code>），Unity 2022.3+</td><td><code>dotnet test csharp/SynOP.sln</code> + <code>./scripts/pack_unity_upm.sh</code></td><td><code>SynOP.dll</code> 与 UPM <code>unity/Packages/com.synop.runtime/</code></td></tr><tr><td><strong>Java / KMP / 移动端</strong></td><td>JDK 23（Panama FFM），Gradle 8.12+，Android NDK / Xcode</td><td><code>gradle -p jvm check</code> + <code>pack_android_aar.sh</code> / <code>pack_ios_xcframework.sh</code></td><td>Maven JAR、Android <code>jniLibs</code> AAR、iOS <code>SynOPFFI.xcframework</code></td></tr></tbody></table></div>
-<hr />
-<h2 id="3-分步安装与环境配置">3. 分步安装与环境配置<a class="anchor" href="#3-分步安装与环境配置" aria-label="Link to section">#</a></h2>
-<p>首先克隆代码仓库并进入工作区根目录：</p>
+<h2 id="2-安装与构建步骤">2. 安装与构建步骤<a class="anchor" href="#2-安装与构建步骤" aria-label="Link to section">#</a></h2>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">克隆工作区并启用 GPU 隔离</div><p>克隆仓库并进入工作区根目录。运行 CPU 单元测试、集成测试与代码生成检查时加上 <code>CUDA_VISIBLE_DEVICES=</code> 前缀，避免干扰活跃的 GPU 任务。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">git clone https://github.com/synop-rs/SynOP.git
-cd SynOP</code></pre></div>
-<h3 id="31-rust-核心全部-22-个工作区-crate">3.1 Rust 核心（全部 22 个工作区 Crate）<a class="anchor" href="#31-rust-核心全部-22-个工作区-crate" aria-label="Link to section">#</a></h3>
-<p>确认 <code>rustc --version</code> 输出 <code>1.75.0</code> 或更高版本（<code>rustup update stable</code>）。CPU 构建无需任何系统 C 库：</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash"># Verify TypedTensor typestate safety, Deep Diagnostics Suite, Transpiler, and SSOT codegen
-CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor
+cd SynOP</code></pre></div></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">选择宿主语言并构建</div><p>点击目标语言一次，该选择将与第 3 节的可运行程序同步。</p>
+<div class="tabs-container" data-tab-group="lang"><div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="ue5" type="button">Unreal Engine 5</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div><div class="tab-panel active" data-panel="rs"><p>需要 Rust 1.75+（2021 edition），CPU 构建零外部 C 库依赖。</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo test -p synop-compute --lib typed_tensor
 CUDA_VISIBLE_DEVICES= cargo test -p synop-inspect
 CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-translate
-CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div>
-<h3 id="32-pythonuv-maturin-可选-pytorchhf-等价性验证环境">3.2 Python（<code>uv</code> + <code>maturin</code> + 可选 PyTorch/HF 等价性验证环境）<a class="anchor" href="#32-pythonuv-maturin-可选-pytorchhf-等价性验证环境" aria-label="Link to section">#</a></h3>
-<p>SynOP 使用 <code>uv</code> 构建快速且可复现的 Python 环境，并通过 <code>maturin</code> 编译 PyO3 原生模块（<code>synop._core</code>）：</p>
+CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div></div><div class="tab-panel" data-panel="py"><p>使用 <code>uv</code> 创建隔离的 Python 3.10+（已测 3.11）环境，并通过 <code>maturin</code> 编译 PyO3 原生模块（<code>synop._core</code>）。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">uv venv --python 3.11 .venv
 uv pip install --python .venv/bin/python maturin pytest
 CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv      # Editable PyO3 build into .venv
 CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/   # Full zero-dep Python suite</code></pre></div>
-<p><strong>可选的实机 PyTorch + HuggingFace 数值等价性测试</strong>：将 <code>torch</code> 和 <code>transformers</code> 安装在独立环境中，以保持 <code>.venv</code> 零依赖，然后运行：</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div>
-<h3 id="33-typescript-nodejssynop-rssynopnode-api-v9">3.3 TypeScript / Node.js（<code>@synop-rs/synop</code>，Node-API v9）<a class="anchor" href="#33-typescript-nodejssynop-rssynopnode-api-v9" aria-label="Link to section">#</a></h3>
-<p>确认 <code>node --version</code> 为 <code>&gt;=20.0.0</code>（<code>ts/package.json</code> 要求支持原生 ESM、<code>node:test</code> 以及 TC39 <code>using</code> / <code>Symbol.dispose</code>）：</p>
+<p>将 <code>torch</code> 与 <code>transformers</code> 放在独立环境中，用于实机 PyTorch/HuggingFace 数值等价性测试：</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= PYTHONPATH=python /path/to/torch-env/bin/python -m pytest -v tests/python/test_translate.py</code></pre></div></div><div class="tab-panel" data-panel="ts"><p><code>@synop-rs/synop</code>（Node-API v9）需要 Node.js 20.0+（原生 ESM、<code>node:test</code> 与 TC39 <code>using</code> / <code>Symbol.dispose</code>）。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">(cd ts &amp;&amp; npm install)
 CUDA_VISIBLE_DEVICES= cargo build -p synop-node
 # Stage target/debug/libsynop_node.{so,dylib,dll} -&gt; ts/synop_node.node and sync _opschema_generated.ts
 node ts/scripts/stage-native.mjs
-# (Release: cargo build -p synop-node --release &amp;&amp; SYNOP_PROFILE=release node ts/scripts/stage-native.mjs)
+# Release: cargo build -p synop-node --release &amp;&amp; SYNOP_PROFILE=release node ts/scripts/stage-native.mjs
 (cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test)</code></pre></div>
-<p>也可以一次性执行 <code>(cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm run build &amp;&amp; npm test)</code>。</p>
-<h3 id="34-c99-与-c20libsynop-ffi-fno-exceptions--fno-rtti">3.4 C99 与 C++20（<code>libsynop_ffi</code>，<code>-fno-exceptions -fno-rtti</code>）<a class="anchor" href="#34-c99-与-c20libsynop-ffi-fno-exceptions--fno-rtti" aria-label="Link to section">#</a></h3>
-<p><code>cpp/include/synop/</code> 中的每个 C++20 头文件都在标准 C++20 以及严格的 <code>-fno-exceptions -fno-rtti</code>（返回 <code>synop::Expected&lt;T&gt;</code> 而非抛出异常）两种模式下通过测试：</p>
+<p>一键构建与测试：<code>(cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm run build &amp;&amp; npm test)</code>。</p></div><div class="tab-panel" data-panel="cpp"><p><code>cpp/include/synop/</code> 下的所有头文件均在标准 C++20 与严格 <code>-fno-exceptions -fno-rtti</code>（返回 <code>synop::Expected&lt;T&gt;</code>）模式下通过测试。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 # Defaults SYNOP_FFI_LIB_DIR to target/debug; pass -DSYNOP_FFI_LIB_DIR=$PWD/target/release for release
 CUDA_VISIBLE_DEVICES= cmake -S cpp -B cpp/build
 CUDA_VISIBLE_DEVICES= cmake --build cpp/build -j
 CUDA_VISIBLE_DEVICES= ctest --test-dir cpp/build --output-on-failure -V</code></pre></div>
-<p>在你自己的 CMake 项目中，直接链接 <code>SynOP::synop</code>（该目标会自动导出 <code>cpp/include</code>、<code>generated/include</code>、<code>cxx_std_20</code> 与 <code>libsynop_ffi</code>）。</p>
-<h3 id="35-unreal-engine-53-原生插件">3.5 Unreal Engine 5.3+ 原生插件<a class="anchor" href="#35-unreal-engine-53-原生插件" aria-label="Link to section">#</a></h3>
-<p>SynOP 内置 UE5 插件描述文件（<code>unreal/Plugins/SynOP/SynOP.uplugin</code>，支持 UE <code>5.3.0+</code>，覆盖 <code>Win64</code>、<code>Linux</code>、<code>Mac</code>、<code>Android</code> 与 <code>IOS</code>）：</p>
+<p>外部 CMake 目标直接链接 <code>SynOP::synop</code>（导出 <code>cpp/include</code>、<code>generated/include</code>、<code>cxx_std_20</code> 与 <code>libsynop_ffi</code>）。</p></div><div class="tab-panel" data-panel="ue5"><p>内置 UE 5.3+ 原生插件（<code>unreal/Plugins/SynOP/SynOP.uplugin</code>），支持 <code>Win64</code>、<code>Linux</code>、<code>Mac</code>、<code>Android</code> 与 <code>IOS</code>。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash"># Validates SynOP.uplugin, builds release synop-ffi, and stages headers + synop_abi.h + native lib
 CUDA_VISIBLE_DEVICES= ./scripts/pack_unreal_plugin.sh   # Optional flags: --debug, --skip-rust
 cp -r unreal/Plugins/SynOP /path/to/YourUEProject/Plugins/SynOP</code></pre></div>
-<p>随后在 <code>.uproject</code> 中启用 <code>&quot;SynOP&quot;</code>，在 <code>&lt;YourGame&gt;.Build.cs</code> 的 <code>PublicDependencyModuleNames</code> 中加入 <code>&quot;SynOPRuntime&quot;</code>，重新生成项目文件，并 <code>#include &quot;synop/synop.hpp&quot;</code>（完全兼容 Unreal 默认的 <code>-fno-exceptions -fno-rtti</code> 编译选项）。</p>
-<h3 id="36-c-net-unitynetstandard21-net80-upm-il2cpp">3.6 C# / .NET / Unity（<code>netstandard2.1</code> + <code>net8.0</code> + UPM + IL2CPP）<a class="anchor" href="#36-c-net-unitynetstandard21-net80-upm-il2cpp" aria-label="Link to section">#</a></h3>
-<p><code>csharp/src/SynOP/SynOP.csproj</code> 同时面向 <code>netstandard2.1</code>（Unity Mono + IL2CPP）与 <code>net8.0</code>（桌面/服务端 .NET）多目标编译：</p>
+<p>在 <code>.uproject</code> 中启用 <code>&quot;SynOP&quot;</code>，在 <code>&lt;YourGame&gt;.Build.cs</code> 的 <code>PublicDependencyModuleNames</code> 中加入 <code>&quot;SynOPRuntime&quot;</code>，重新生成工程文件后直接 <code>#include &quot;synop/synop.hpp&quot;</code>（兼容 Unreal 默认的 <code>-fno-exceptions -fno-rtti</code>）。</p></div><div class="tab-panel" data-panel="cs"><p><code>csharp/src/SynOP/SynOP.csproj</code> 同时面向 <code>netstandard2.1</code>（Unity Mono + IL2CPP）与 <code>net8.0</code>。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
 CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh       # Optional flags: --debug, --skip-rust, --skip-dotnet</code></pre></div>
-<p><code>pack_unity_upm.sh</code> 会校验 <code>unity/Packages/com.synop.runtime/Runtime/</code> 中不存在同目录 <code>.asmdef</code> 冲突或空 <code>.asmdef</code> 目录，然后将 <code>SynOP.dll</code> 暂存到 <code>Plugins/Managed/</code>，并将 <code>libsynop_ffi.*</code> 暂存到 <code>Plugins/&lt;OS&gt;/&lt;Arch&gt;/</code>。在 Unity 2022.3+ 中，通过 <strong>Package Manager → Add package from disk... → <code>unity/Packages/com.synop.runtime/package.json</code></strong> 即可导入。</p>
-<blockquote class="callout"><p><strong>Unity IL2CPP AOT 说明</strong>：所有 P/Invoke 结构体（<code>FiniteF32</code>、<code>DeviceAddr</code>、<code>SynopNumericStatusInfoNative</code>、<code>SynopGrpoLossResultNative</code>）均为严格可直传（blittable）类型，并附带与 C99 对齐的布局断言。热路径 API 接受 <code>ReadOnlySpan&lt;float&gt;</code> / <code>Span&lt;float&gt;</code>（支持 <code>stackalloc</code> 与 <code>NativeArray&lt;T&gt;</code>），确保在 IL2CPP 下实现<strong>零 GC</strong> 的逐帧更新。</p></blockquote>
-<h3 id="37-java-23panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework">3.7 Java 23（Panama FFM）/ Kotlin Multiplatform / Android AAR / iOS XCFramework<a class="anchor" href="#37-java-23panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework" aria-label="Link to section">#</a></h3>
-<p><code>jvm/</code> 包含 <code>:synop-java</code>（JDK 23 Panama FFM —— 零 JNI 样板代码）、<code>:synop-jni</code>（Android/旧版 JVM）、<code>:synop-kmp</code>（Kotlin Multiplatform）以及 <code>:synop-android</code>（在设置了 <code>ANDROID_HOME</code> 或 <code>ANDROID_SDK_ROOT</code> 时自动启用）：</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash"># Ensure JDK 23 is active (`java -version`); use GRADLE_OPTS if Gradle needs extra heap or no daemon
-CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
+<p><code>pack_unity_upm.sh</code> 会校验 <code>unity/Packages/com.synop.runtime/Runtime/</code> 中无 <code>.asmdef</code> 冲突或空目录，再将 <code>SynOP.dll</code> 归档至 <code>Plugins/Managed/</code>、将 <code>libsynop_ffi.*</code> 归档至 <code>Plugins/&lt;OS&gt;/&lt;Arch&gt;/</code>。在 Unity 中通过 <strong>Package Manager -&gt; Add package from disk... -&gt; <code>unity/Packages/com.synop.runtime/package.json</code></strong> 导入。</p>
+<blockquote class="callout"><p><strong>Unity IL2CPP AOT</strong>：所有 P/Invoke 结构体（<code>FiniteF32</code>、<code>DeviceAddr</code>、<code>SynopNumericStatusInfoNative</code>、<code>SynopGrpoLossResultNative</code>）均严格 blittable 并与 C99 布局一致。热路径 API 接受 <code>ReadOnlySpan&lt;float&gt;</code> / <code>Span&lt;float&gt;</code>（支持 <code>stackalloc</code> 与 <code>NativeArray&lt;T&gt;</code>），实现每帧零 GC 更新。</p></blockquote></div><div class="tab-panel" data-panel="java"><p><code>jvm/</code> 提供 <code>:synop-java</code>（JDK 23 Panama FFM——零 JNI 样板代码）、<code>:synop-jni</code>、<code>:synop-kmp</code> 与 <code>:synop-android</code>（设置 <code>ANDROID_HOME</code> 或 <code>ANDROID_SDK_ROOT</code> 时自动启用）。</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi
 CUDA_VISIBLE_DEVICES= GRADLE_OPTS=&quot;-Xmx2g -Dorg.gradle.daemon=false&quot; gradle -p jvm check
 
 # Android AAR (requires ANDROID_NDK_HOME, `cargo install cargo-ndk`, and Android rustup targets)
 ANDROID_NDK_HOME=/path/to/ndk ./scripts/pack_android_aar.sh   # Flags: --arm64-only, --api 28, --debug
 
 # iOS XCFramework (macOS + Xcode + aarch64-apple-ios / aarch64-apple-ios-sim targets)
-./scripts/pack_ios_xcframework.sh   # Outputs ios/build/SynOPFFI.xcframework</code></pre></div>
+./scripts/pack_ios_xcframework.sh   # Outputs ios/build/SynOPFFI.xcframework</code></pre></div></div></div></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">运行 CI 验证门禁</div><p>提交 PR 或发布版本前，按需执行对应的工作区门禁。</p>
+<ul><li>[ ] <strong>Rust 核心与安全</strong>：<code>CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd</code></li><li>[ ] <strong>诊断与转译器</strong>：<code>CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-inspect -p synop-translate</code></li><li>[ ] <strong>SSOT 6 语言代码生成</strong>：<code>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></li><li>[ ] <strong>Python 测试套件</strong>：<code>CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv &amp;&amp; CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/</code></li><li>[ ] <strong>TypeScript 测试套件</strong>：<code>CUDA_VISIBLE_DEVICES= cargo build -p synop-node &amp;&amp; node ts/scripts/stage-native.mjs &amp;&amp; (cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test)</code></li><li>[ ] <strong>C99 与 C++20（<code>-fno-exceptions -fno-rtti</code>）</strong>：<code>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi &amp;&amp; cmake -S cpp -B cpp/build &amp;&amp; cmake --build cpp/build -j &amp;&amp; ctest --test-dir cpp/build --output-on-failure</code></li><li>[ ] <strong>C# / .NET</strong>：<code>CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln</code></li><li>[ ] <strong>Java 23 / KMP</strong>：<code>CUDA_VISIBLE_DEVICES= gradle -p jvm check</code></li></ul></div></div></div>
 <hr />
-<h2 id="4-首批完整程序逐行导览">4. 首批完整程序（逐行导览）<a class="anchor" href="#4-首批完整程序逐行导览" aria-label="Link to section">#</a></h2>
-<p>下面的每个示例都使用仓库测试套件中已验证的 API 构建一条真实的端到端 SynOP 流水线。</p>
-<h3 id="41-rust-编译期安全的因果注意力-softmax">4.1 Rust — 编译期安全的因果注意力 Softmax<a class="anchor" href="#41-rust-编译期安全的因果注意力-softmax" aria-label="Link to section">#</a></h3>
+<h2 id="3-首个可运行程序">3. 首个可运行程序<a class="anchor" href="#3-首个可运行程序" aria-label="Link to section">#</a></h2>
+<p>以下各标签页均提供经过仓库测试套件验证的端到端示例。</p>
+<div class="tabs-container" data-tab-group="lang"><div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / KMP</button></div><div class="tab-panel active" data-panel="rs"><p>编译期安全的因果注意力 Softmax（<code>Finite</code> + <code>MaskSafe</code> -&gt; <code>MaskSafe</code> -&gt; <code>Finite</code>）。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use synop_compute::{
     apply_additive_mask, softmax_mask_safe, ComputeContext, ComputeResult, Finite, MaskSafe,
     TypedTensor,
@@ -182,8 +267,7 @@ fn main() -&gt; ComputeResult&lt;()&gt; {
     Ok(())
 }
 // Expected output:
-// shape=[2, 2] probs=[1.0, 0.0, 0.26894143, 0.7310586]</code></pre></div>
-<h3 id="42-python-原生-rmsnorm-silu-线性投影">4.2 Python — 原生 RMSNorm + SiLU + 线性投影<a class="anchor" href="#42-python-原生-rmsnorm-silu-线性投影" aria-label="Link to section">#</a></h3>
+// shape=[2, 2] probs=[1.0, 0.0, 0.26894143, 0.7310586]</code></pre></div></div><div class="tab-panel" data-panel="py"><p>原生 Rust RMSNorm + SiLU 激活 + 确定性 Philox 种子 Linear 投影。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import synop
 import synop.compute as sc
 import synop.nn as snn
@@ -204,8 +288,7 @@ print(&quot;shape:&quot;, out.shape)
 print(&quot;values:&quot;, [round(v, 4) for v in out.tolist()])
 # Expected output:
 # shape: [2, 2]
-# values: [&lt;4 deterministic finite floats for seed=42&gt;]</code></pre></div>
-<h3 id="43-typescript-确定性-raiiusing-矩阵乘法-范数诊断">4.3 TypeScript — 确定性 RAII（<code>using</code>）+ 矩阵乘法 + 范数诊断<a class="anchor" href="#43-typescript-确定性-raiiusing-矩阵乘法-范数诊断" aria-label="Link to section">#</a></h3>
+# values: [&lt;4 deterministic finite floats for seed=42&gt;]</code></pre></div></div><div class="tab-panel" data-panel="ts"><p>确定性 TC39 <code>using</code> RAII、原生 Rust 矩阵乘法与 <code>NormChecker</code> 诊断。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-ts">import { NormChecker, Tensor } from &quot;@synop-rs/synop&quot;;
 
 // 1. Allocate native Rust tensors backed by TC39 Symbol.dispose (`using` frees deterministically).
@@ -227,8 +310,7 @@ console.log({
 });
 // Expected output:
 // matmul: [ 19, 22, 43, 50 ]
-// { l2Norm: 72.0694, spectralNorm: 72.0659, fp8HeadroomDb: 19.04, hasNonFinite: false }</code></pre></div>
-<h3 id="44-c20-fno-exceptions--fno-rtti-零开销-typedtensor-流水线">4.4 C++20（<code>-fno-exceptions -fno-rtti</code>）— 零开销 <code>TypedTensor</code> 流水线<a class="anchor" href="#44-c20-fno-exceptions--fno-rtti-零开销-typedtensor-流水线" aria-label="Link to section">#</a></h3>
+// { l2Norm: 72.0694, spectralNorm: 72.0659, fp8HeadroomDb: 19.04, hasNonFinite: false }</code></pre></div></div><div class="tab-panel" data-panel="cpp"><p>在 <code>-fno-exceptions -fno-rtti</code> 下无警告编译的零开销 <code>TypedTensor</code> 流水线。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-cpp">#include &lt;cstdio&gt;
 #include &quot;synop/synop.hpp&quot;
 
@@ -259,8 +341,7 @@ int main() {
     return 0;
 }
 // Expected output:
-// probs = [1.0000, 0.0000, 0.2689, 0.7311]</code></pre></div>
-<h3 id="45-c-net-零-gc-span-因果-softmax">4.5 C# / .NET — 零 GC <code>Span</code> 因果 Softmax<a class="anchor" href="#45-c-net-零-gc-span-因果-softmax" aria-label="Link to section">#</a></h3>
+// probs = [1.0000, 0.0000, 0.2689, 0.7311]</code></pre></div></div><div class="tab-panel" data-panel="cs"><p>兼容 Unity IL2CPP AOT 的零 GC <code>stackalloc</code> <code>Span&lt;float&gt;</code> 因果 Softmax。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-csharp">using System;
 using SynOP.Core;
 
@@ -281,8 +362,7 @@ Span&lt;float&gt; outBuf = stackalloc float[4];
 tProbs.AsTensor.CopyF32To(outBuf).Unwrap();
 Console.WriteLine($&quot;probs = [{outBuf[0]:F4}, {outBuf[1]:F4}, {outBuf[2]:F4}, {outBuf[3]:F4}]&quot;);
 // Expected output:
-// probs = [1.0000, 0.0000, 0.2689, 0.7311]</code></pre></div>
-<h3 id="46-java-23panama-ffm-零-jni-原生-typedtensor-流水线">4.6 Java 23（Panama FFM）— 零 JNI 原生 <code>TypedTensor</code> 流水线<a class="anchor" href="#46-java-23panama-ffm-零-jni-原生-typedtensor-流水线" aria-label="Link to section">#</a></h3>
+// probs = [1.0000, 0.0000, 0.2689, 0.7311]</code></pre></div></div><div class="tab-panel" data-panel="java"><p>基于 JDK 23 Panama FFM 的零 JNI 原生 <code>TypedTensor</code> 流水线，结合 try-with-resources 确定性释放句柄。</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-java">import java.util.Arrays;
 import rs.synop.SynopRuntime;
 import rs.synop.core.TypedTensor;
@@ -308,10 +388,11 @@ public final class QuickStart {
 }
 // Expected output:
 // SynOP 0.0.1 ops=63
-// probs = [1.0, 0.0, 0.26894143, 0.7310586]</code></pre></div>
+// probs = [1.0, 0.0, 0.26894143, 0.7310586]</code></pre></div></div></div>
 <hr />
-<h2 id="5-工作区目录导览">5. 工作区目录导览<a class="anchor" href="#5-工作区目录导览" aria-label="Link to section">#</a></h2>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-text">SynOP/
+<h2 id="4-深度参考">4. 深度参考<a class="anchor" href="#4-深度参考" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>环境依赖矩阵</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>目标平台</th><th>最低工具链要求</th><th>构建 / 测试命令</th><th>打包产物</th></tr></thead><tbody><tr><td><strong>Rust 核心</strong></td><td>Rust 1.75+（2021 edition）</td><td><code>cargo test</code></td><td>工作区 Crate（<code>synop</code> + 21 个 Crate）</td></tr><tr><td><strong>Python</strong></td><td>Python 3.10+（已测 3.11）</td><td><code>uv</code> + <code>maturin</code> + <code>pytest</code></td><td>PyPI wheel（<code>synop</code>）</td></tr><tr><td><strong>TypeScript / JS</strong></td><td>Node.js 20.0+（ESM + TC39 <code>using</code>）</td><td><code>cargo</code> + <code>node ./scripts/stage-native.mjs</code> + <code>npm test</code></td><td><code>@synop-rs/synop</code>（<code>synop_node.node</code> + <code>dist/</code>）</td></tr><tr><td><strong>C99 &amp; C++20</strong></td><td>GCC 11+ / Clang 14+ / MSVC 2022，CMake 3.20+</td><td><code>cargo</code> + <code>cmake</code> + <code>ctest</code></td><td><code>libsynop_ffi.{so,dylib,dll,a}</code> + <code>cpp/include/synop/</code></td></tr><tr><td><strong>Unreal Engine 5</strong></td><td>UE 5.3+（C++20）</td><td><code>./scripts/pack_unreal_plugin.sh</code></td><td><code>unreal/Plugins/SynOP/</code></td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td>.NET 8 SDK（<code>netstandard2.1</code> + <code>net8.0</code>），Unity 2022.3+</td><td><code>dotnet test csharp/SynOP.sln</code> + <code>./scripts/pack_unity_upm.sh</code></td><td><code>SynOP.dll</code> 与 UPM <code>unity/Packages/com.synop.runtime/</code></td></tr><tr><td><strong>Java / KMP / 移动端</strong></td><td>JDK 23（Panama FFM），Gradle 8.12+，Android NDK / Xcode</td><td><code>gradle -p jvm check</code> + <code>pack_android_aar.sh</code> / <code>pack_ios_xcframework.sh</code></td><td>Maven JAR、Android <code>jniLibs</code> AAR、iOS <code>SynOPFFI.xcframework</code></td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>工作区目录结构</summary><div class="ref-fold-body"><div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-text">SynOP/
 ├── Cargo.toml                         # 22-crate workspace manifest &amp; root `synop` package
 ├── clippy.toml                        # Workspace-wide lint gates (bans NaN-unsafe partial_cmp)
 ├── src/                               # Root Rust facade + PyO3 Python bindings (`src/python/`)
@@ -327,19 +408,12 @@ public final class QuickStart {
 ├── generated/                         # SSOT 6-language schema artifacts (`include`, `python`, `ts`, `csharp`, `java`, `kotlin`)
 ├── scripts/                           # `pack_unreal_plugin.sh`, `pack_unity_upm.sh`, `pack_android_aar.sh`, `pack_ios_xcframework.sh`
 ├── tests/python/                      # Pytest suite (core, diagnostics, RL trainers, translate parity)
-└── docs/guides/                       # Engineering manuals 01–08</code></pre></div>
-<hr />
-<h2 id="6-ci-验证清单">6. CI 验证清单<a class="anchor" href="#6-ci-验证清单" aria-label="Link to section">#</a></h2>
-<p>在提交 Pull Request 或发布新版本之前，请在工作区根目录依次运行以下命令：</p>
-<ul><li>[ ] <strong>Rust 核心与安全</strong>：<code>CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd</code></li><li>[ ] <strong>诊断套件与转译器</strong>：<code>CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-inspect -p synop-translate</code></li><li>[ ] <strong>SSOT 6 语言代码生成</strong>：<code>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></li><li>[ ] <strong>Python 测试套件</strong>：<code>CUDA_VISIBLE_DEVICES= .venv/bin/maturin develop --uv &amp;&amp; CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/</code></li><li>[ ] <strong>TypeScript 测试套件</strong>：<code>CUDA_VISIBLE_DEVICES= cargo build -p synop-node &amp;&amp; node ts/scripts/stage-native.mjs &amp;&amp; (cd ts &amp;&amp; CUDA_VISIBLE_DEVICES= npm test)</code></li><li>[ ] <strong>C99 与 C++20（<code>-fno-exceptions -fno-rtti</code>）</strong>：<code>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi &amp;&amp; cmake -S cpp -B cpp/build &amp;&amp; cmake --build cpp/build -j &amp;&amp; ctest --test-dir cpp/build --output-on-failure</code></li><li>[ ] <strong>C# / .NET</strong>：<code>CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln</code></li><li>[ ] <strong>Java 23 / KMP</strong>：<code>CUDA_VISIBLE_DEVICES= gradle -p jvm check</code></li></ul>
-<hr />
-<h2 id="7-常见环境配置故障排查">7. 常见环境配置故障排查<a class="anchor" href="#7-常见环境配置故障排查" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>现象</th><th>常见原因</th><th>解决方案</th></tr></thead><tbody><tr><td>测试在繁忙服务器上意外分配了 GPU 显存</td><td>未清空 <code>CUDA_VISIBLE_DEVICES</code></td><td>在命令前加上 <code>CUDA_VISIBLE_DEVICES=</code> 以强制仅使用 CPU 执行。</td></tr><tr><td><code>maturin develop</code> 找不到 Python 或误用系统 <code>pip</code></td><td>缺少 <code>--uv</code> 标志或虚拟环境不匹配</td><td>先通过 <code>uv venv --python 3.11 .venv</code> 创建 <code>.venv</code>，再运行 <code>.venv/bin/maturin develop --uv</code>。</td></tr><tr><td><code>ts/npm test</code> 报错 <code>Cannot find module &#x27;.../synop_node.node&#x27;</code></td><td>原生插件已编译但未暂存到 <code>ts/</code></td><td>运行 <code>cargo build -p synop-node &amp;&amp; node ts/scripts/stage-native.mjs</code>（Release 构建请加上 <code>SYNOP_PROFILE=release</code>）。</td></tr><tr><td>C++/C#/Java 运行时无法加载 <code>libsynop_ffi.so</code></td><td>共享库尚未构建或不在动态加载路径中</td><td>运行 <code>cargo build -p synop-ffi</code>；对于 CTest 之外的自定义二进制文件，请设置 <code>LD_LIBRARY_PATH=$PWD/target/debug</code>（Linux）或 <code>DYLD_LIBRARY_PATH</code>（macOS）。</td></tr><tr><td>执行 <code>--release</code> 构建后 CMake 找不到 <code>synop_ffi</code></td><td><code>SYNOP_FFI_LIB_DIR</code> 默认指向 <code>target/debug</code></td><td>使用 <code>cmake -S cpp -B cpp/build -DSYNOP_FFI_LIB_DIR=$PWD/target/release</code> 重新配置。</td></tr><tr><td><code>gradle -p jvm check</code> 遇到 OOM、JDK 版本错误或 Panama 异常</td><td>当前激活的 JDK 低于 23 或守护进程堆内存过小</td><td>将 <code>JAVA_HOME</code> 指向 JDK 23 并运行 <code>GRADLE_OPTS=&quot;-Xmx2g -Dorg.gradle.daemon=false&quot; gradle -p jvm check</code>。</td></tr><tr><td><code>synop-xtask -- codegen --check</code> 校验失败</td><td>修改 <code>synop-opschema</code> 后未重新生成产物</td><td>运行 <code>cargo run -p synop-xtask -- codegen</code> 并提交 <code>generated/</code> 下的更新文件。</td></tr><tr><td><code>pack_android_aar.sh</code> 启动后立即退出</td><td>缺少 <code>ANDROID_NDK_HOME</code> 或 <code>cargo-ndk</code></td><td>导出 <code>ANDROID_NDK_HOME=/path/to/ndk</code>，安装 <code>cargo install cargo-ndk</code>，并通过 <code>rustup target add</code> 添加 <code>aarch64-linux-android</code> / <code>x86_64-linux-android</code>。</td></tr></tbody></table></div>
-<hr />
-<h2 id="8-延伸阅读">8. 延伸阅读<a class="anchor" href="#8-延伸阅读" aria-label="Link to section">#</a></h2>
-<ul><li><strong>深入了解 SynOP 的五层编译期安全保障</strong>：<a href="02-safety-and-numeric-integrity.html">02 — 安全性与数值完整性</a></li><li><strong>探索计算、神经网络、视觉、音频与 3D 核心技术栈</strong>：<a href="03-core-stack-compute-nn-domains.html">03 — 核心技术栈：计算、NN 与多领域</a></li><li><strong>深入检查雅可比谱、有限差分梯度与范数健康度</strong>：<a href="06-deep-diagnostics-suite.html">06 — 深度诊断套件</a></li><li><strong>通过 SynOP 转译 PyTorch / HuggingFace / JAX 模型</strong>：<a href="07-synop-central-hub-transpiler.html">07 — SynOP 中心枢纽转译器</a></li><li><strong>深入了解 C++/C#/Unity/UE5/Java/移动端 FFI 互操作</strong>：<a href="08-polyglot-interop-and-engines.html">08 — 多语言互操作与游戏引擎</a></li></ul><nav class="pager"><span></span><a href="02-safety-and-numeric-integrity.html">02. 安全性与数值完整性 &rarr;</a></nav>
+└── docs/guides/                       # Engineering manuals 01–08</code></pre></div></div></details>
+<details class="ref-fold"><summary>安装排查矩阵</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>现象</th><th>常见原因</th><th>解决方法</th></tr></thead><tbody><tr><td>测试在繁忙服务器上误占 GPU 显存</td><td>未清空 <code>CUDA_VISIBLE_DEVICES</code></td><td>命令前加 <code>CUDA_VISIBLE_DEVICES=</code> 强制仅在 CPU 运行。</td></tr><tr><td><code>maturin develop</code> 找不到 Python 或误用系统 <code>pip</code></td><td>缺少 <code>--uv</code> 参数或虚拟环境不对</td><td>先用 <code>uv venv --python 3.11 .venv</code> 创建环境，再运行 <code>.venv/bin/maturin develop --uv</code>。</td></tr><tr><td><code>ts/npm test</code> 报 <code>Cannot find module &#x27;.../synop_node.node&#x27;</code></td><td>原生插件已编译但未归档</td><td>运行 <code>cargo build -p synop-node &amp;&amp; node ts/scripts/stage-native.mjs</code>（Release 模式加 <code>SYNOP_PROFILE=release</code>）。</td></tr><tr><td>C++/C#/Java 运行时无法加载 <code>libsynop_ffi.so</code></td><td>共享库未编译或不在动态库搜索路径中</td><td>运行 <code>cargo build -p synop-ffi</code>；CTest 以外的自定义二进制请设置 <code>LD_LIBRARY_PATH=$PWD/target/debug</code>（Linux）或 <code>DYLD_LIBRARY_PATH</code>（macOS）。</td></tr><tr><td><code>--release</code> 构建后 CMake 找不到 <code>synop_ffi</code></td><td><code>SYNOP_FFI_LIB_DIR</code> 默认指向 <code>target/debug</code></td><td>使用 <code>cmake -S cpp -B cpp/build -DSYNOP_FFI_LIB_DIR=$PWD/target/release</code> 重新配置。</td></tr><tr><td><code>gradle -p jvm check</code> 遇到 OOM、JDK 版本不符或 Panama 报错</td><td>当前 <code>JAVA_HOME</code> 低于 JDK 23 或守护进程堆内存不足</td><td>将 <code>JAVA_HOME</code> 指向 JDK 23，并运行 <code>GRADLE_OPTS=&quot;-Xmx2g -Dorg.gradle.daemon=false&quot; gradle -p jvm check</code>。</td></tr><tr><td><code>synop-xtask -- codegen --check</code> 失败</td><td>修改了 <code>synop-opschema</code> 但未重新生成产物</td><td>运行 <code>cargo run -p synop-xtask -- codegen</code> 并提交 <code>generated/</code> 下的更新文件。</td></tr><tr><td><code>pack_android_aar.sh</code> 立即退出</td><td>缺少 <code>ANDROID_NDK_HOME</code> 或 <code>cargo-ndk</code></td><td>导出 <code>ANDROID_NDK_HOME=/path/to/ndk</code>，安装 <code>cargo install cargo-ndk</code>，并通过 <code>rustup target add</code> 添加 <code>aarch64-linux-android</code> / <code>x86_64-linux-android</code>。</td></tr></tbody></table></div></div></details>
+<h3 id="下一步">下一步<a class="anchor" href="#下一步" aria-label="Link to section">#</a></h3>
+<ul><li><a href="02-safety-and-numeric-integrity.html">02 — 安全与数值完整性架构</a> — 5 层编译期 NULL、NaN 与 Inf 消除机制。</li><li><a href="03-core-stack-compute-nn-domains.html">03 — 核心计算栈：计算、神经网络与多模态领域</a> — HAL、FlashAttention、量化、自动微分、视觉、音频与 3D。</li><li><a href="06-deep-diagnostics-suite.html">06 — 深度诊断套件</a> — Jacobian SVD、有限差分梯度检验与范数取证。</li><li><a href="07-synop-central-hub-transpiler.html">07 — SynOP Central Hub 转译器</a> — PyTorch、HuggingFace 与 JAX 双向转译。</li><li><a href="08-polyglot-interop-and-engines.html">08 — 多语言互操作与游戏引擎</a> — C99/C++20、UE5、C#/Unity IL2CPP、Java 23、KMP、Android 与 iOS。</li></ul><nav class="pager"><span></span><a href="02-safety-and-numeric-integrity.html">02. 安全性与数值完整性 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-适用读者与-synop-架构组织">1. 适用读者与 SynOP 架构组织</a><a class="lvl-3" href="#22-个工作区-crate-一览">22 个工作区 Crate 一览</a><a class="lvl-2" href="#2-工具链前置条件矩阵">2. 工具链前置条件矩阵</a><a class="lvl-2" href="#3-分步安装与环境配置">3. 分步安装与环境配置</a><a class="lvl-3" href="#31-rust-核心全部-22-个工作区-crate">3.1 Rust 核心（全部 22 个工作区 Crate）</a><a class="lvl-3" href="#32-pythonuv-maturin-可选-pytorchhf-等价性验证环境">3.2 Python（uv + maturin + 可选 PyTorch/HF 等价性验证环境）</a><a class="lvl-3" href="#33-typescript-nodejssynop-rssynopnode-api-v9">3.3 TypeScript / Node.js（@synop-rs/synop，Node-API v9）</a><a class="lvl-3" href="#34-c99-与-c20libsynop-ffi-fno-exceptions--fno-rtti">3.4 C99 与 C++20（libsynop_ffi，-fno-exceptions -fno-rtti）</a><a class="lvl-3" href="#35-unreal-engine-53-原生插件">3.5 Unreal Engine 5.3+ 原生插件</a><a class="lvl-3" href="#36-c-net-unitynetstandard21-net80-upm-il2cpp">3.6 C# / .NET / Unity（netstandard2.1 + net8.0 + UPM + IL2CPP）</a><a class="lvl-3" href="#37-java-23panama-ffm-kotlin-multiplatform-android-aar-ios-xcframework">3.7 Java 23（Panama FFM）/ Kotlin Multiplatform / Android AAR / iOS XCFramework</a><a class="lvl-2" href="#4-首批完整程序逐行导览">4. 首批完整程序（逐行导览）</a><a class="lvl-3" href="#41-rust-编译期安全的因果注意力-softmax">4.1 Rust — 编译期安全的因果注意力 Softmax</a><a class="lvl-3" href="#42-python-原生-rmsnorm-silu-线性投影">4.2 Python — 原生 RMSNorm + SiLU + 线性投影</a><a class="lvl-3" href="#43-typescript-确定性-raiiusing-矩阵乘法-范数诊断">4.3 TypeScript — 确定性 RAII（using）+ 矩阵乘法 + 范数诊断</a><a class="lvl-3" href="#44-c20-fno-exceptions--fno-rtti-零开销-typedtensor-流水线">4.4 C++20（-fno-exceptions -fno-rtti）— 零开销 TypedTensor 流水线</a><a class="lvl-3" href="#45-c-net-零-gc-span-因果-softmax">4.5 C# / .NET — 零 GC Span 因果 Softmax</a><a class="lvl-3" href="#46-java-23panama-ffm-零-jni-原生-typedtensor-流水线">4.6 Java 23（Panama FFM）— 零 JNI 原生 TypedTensor 流水线</a><a class="lvl-2" href="#5-工作区目录导览">5. 工作区目录导览</a><a class="lvl-2" href="#6-ci-验证清单">6. CI 验证清单</a><a class="lvl-2" href="#7-常见环境配置故障排查">7. 常见环境配置故障排查</a><a class="lvl-2" href="#8-延伸阅读">8. 延伸阅读</a></aside>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-架构与-ssot-流水线">1. 架构与 SSOT 流水线</a><a class="lvl-2" href="#2-安装与构建步骤">2. 安装与构建步骤</a><a class="lvl-2" href="#3-首个可运行程序">3. 首个可运行程序</a><a class="lvl-2" href="#4-深度参考">4. 深度参考</a><a class="lvl-3" href="#下一步">下一步</a></aside>
   </div>
 
   <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>

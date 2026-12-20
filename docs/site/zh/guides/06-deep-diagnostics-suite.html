@@ -75,13 +75,12 @@
     </aside>
 
     <main class="content">
-      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-架构总览">1. 架构总览</a><a class="lvl-2" href="#2-jacobianlens-谱几何与动力学等距性">2. JacobianLens — 谱几何与动力学等距性</a><a class="lvl-3" href="#精确-jacobi-svd-vs-无矩阵随机探针">精确 Jacobi SVD vs 无矩阵随机探针</a><a class="lvl-3" href="#如何解读-jacobianspectrumreport动力学等距性与灵敏度图">如何解读 JacobianSpectrumReport、动力学等距性与灵敏度图</a><a class="lvl-3" href="#jacobianlensconfig-默认值与实践指南">JacobianLensConfig 默认值与实践指南</a><a class="lvl-2" href="#3-gradientchecker-4-模式数值与伴随梯度校验">3. GradientChecker — 4 模式数值与伴随梯度校验</a><a class="lvl-3" href="#全部-4-种校验模式的完整推导与对比">全部 4 种校验模式的完整推导与对比</a><a class="lvl-3" href="#模式选择速查表">模式选择速查表</a><a class="lvl-3" href="#通过失败容差与二阶-确定性检查">通过/失败容差与二阶 / 确定性检查</a><a class="lvl-2" href="#4-normchecker-多范数精度裕量与-welford-尖峰告警">4. NormChecker — 多范数、精度裕量与 Welford 尖峰告警</a><a class="lvl-3" href="#单张量指标经由-compute-tensor-norms-返回-tensornormmetrics">单张量指标（经由 compute_tensor_norms 返回 TensorNormMetrics）</a><a class="lvl-3" href="#步级层间比率梯度流与四阶在线-welford-尖峰检测observe-step">步级层间比率、梯度流与四阶在线 Welford 尖峰检测（observe_step）</a><a class="lvl-3" href="#normcheckerconfig-阈值汇总">NormCheckerConfig 阈值汇总</a><a class="lvl-2" href="#5-diagnosticssuite-与-diagnosticscallback">5. DiagnosticsSuite 与 DiagnosticsCallback</a><a class="lvl-2" href="#6-全部-6-种语言的完整可运行示例">6. 全部 6 种语言的完整可运行示例</a><a class="lvl-3" href="#1-pythonsynopinspect">1. Python（synop.inspect）</a><a class="lvl-3" href="#2-rustsynop-inspect-diagnosticscallback">2. Rust（synop_inspect + DiagnosticsCallback）</a><a class="lvl-3" href="#3-typescriptsynopcore-node-api-v9">3. TypeScript（@synop/core Node-API v9）</a><a class="lvl-3" href="#4-c20synopdiagnosticshpp严格兼容--fno-exceptions">4. C++20（synop/diagnostics.hpp，严格兼容 -fno-exceptions）</a><a class="lvl-3" href="#5-c-unitysynopinspect">5. C# / Unity（SynOP.Inspect）</a><a class="lvl-3" href="#6-java-23-panama-ffmrssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM（rs.synop.diagnostics.Diagnostics）</a><a class="lvl-2" href="#7-诊断分诊速查表">7. 诊断分诊速查表</a></div></details>
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-零开销诊断工作流">1. 零开销诊断工作流</a><a class="lvl-2" href="#2-探针生命周期与验证时序">2. 探针生命周期与验证时序</a><a class="lvl-2" href="#3-二阶中心差分-vs-四阶-richardson-有限差分">3. 二阶中心差分 vs 四阶 Richardson 有限差分</a><a class="lvl-2" href="#4-可运行诊断示例全部-6-种语言">4. 可运行诊断示例（全部 6 种语言）</a><a class="lvl-2" href="#5-深度参考">5. 深度参考</a></div></details>
       <h1 id="06-深度诊断套件synop-inspect">06 — 深度诊断套件（<code>synop-inspect</code>）<a class="anchor" href="#06-深度诊断套件synop-inspect" aria-label="Link to section">#</a></h1>
-<p>静默的数值缺陷——写错的自定义反向规则、爆炸或消失的层雅可比矩阵、梯度尖峰、FP8 E4M3 饱和、BF16 非规格化下溢，或是非确定性的原子归约——往往在损失曲线肉眼可见地崩溃之前，就已经浪费了数天的集群算力。</p>
-<p><strong>SynOP 深度诊断套件</strong>（<code>crates/synop-inspect</code>，强制 <code>#![forbid(unsafe_code)]</code>，<strong>0 个外部 crate 依赖</strong>，采用确定性 L0 <code>PhiloxRng</code> 探针）为机器学习工程师在<strong>全部 6 种语言</strong>（Rust、Python、TypeScript、C99/C++20、C#/Unity IL2CPP 以及 Java 23 Panama FFM / KMP）中提供数学严谨的实时内省能力。</p>
-<hr />
-<h2 id="1-架构总览">1. 架构总览<a class="anchor" href="#1-架构总览" aria-label="Link to section">#</a></h2>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 787.5 461.0" width="788" height="461" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">目标</div><div class="tldr-v">在耗费集群算力之前捕获错误的自定义反向内核、爆炸的 Jacobian、FP8/BF16 精度陷阱、CKA 漂移与量化 SQNR 损失。</div></div><div class="tldr-cell"><div class="tldr-k">路径</div><div class="tldr-v">范数与余量扫描（<code>NormChecker</code>）-&gt; 有限差分与伴随检验（<code>GradientChecker</code>）-&gt; 谱等距分析（<code>JacobianLens</code>）-&gt; CKA 与量化 SQNR（<code>RepresentationSimilarityProbe</code> / <code>QuantSensitivityForensics</code>）。</div></div><div class="tldr-cell"><div class="tldr-k">保证</div><div class="tldr-v"><code>#![forbid(unsafe_code)]</code>、零外部 Crate、<code>ActiveSessionRegistry</code> 0.0% 空闲旁路、确定性 L0 <code>PhiloxRng</code> 探针，以及 6 语言一致接口。</div></div></div>
+<h2 id="1-零开销诊断工作流">1. 零开销诊断工作流<a class="anchor" href="#1-零开销诊断工作流" aria-label="Link to section">#</a></h2>
+<p>Layer 3b（<code>crates/synop-inspect</code>）严格位于 <code>synop-model</code> 之下且零 BLAS/LAPACK 依赖，可在 CUDA 内核测试、训练循环、UE5/Unity 运行时与 CI 门禁中运行同一套数学校验器。五大专职分析器汇入 <code>DiagnosticsSuite</code> 与 <code>InspectReport</code>，输出 RFC 8259 JSON、Markdown 与离线交互式 SVG HTML。</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1296.7 484.0" width="1297" height="484" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -90,169 +89,226 @@
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 393.8 76.0 C 393.8 106.4, 134.2 108.9, 134.2 139.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 393.8 76.0 C 393.8 101.9, 391.3 104.1, 391.3 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 393.8 76.0 C 393.8 101.9, 650.8 104.1, 650.8 130.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 134.2 212.8 C 134.2 243.1, 393.8 245.6, 393.8 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 391.3 222.0 C 391.3 247.9, 393.8 250.1, 393.8 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 650.8 222.0 C 650.8 247.9, 393.8 250.1, 393.8 276.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 393.8 328.0 C 393.8 354.6, 93.0 356.9, 93.0 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 393.8 328.0 C 393.8 354.6, 257.0 356.9, 257.0 383.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 393.8 328.0 C 393.8 353.9, 459.5 356.1, 459.5 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 393.8 328.0 C 393.8 353.9, 678.3 356.1, 678.3 382.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-subgraph">
+    <rect x="542.6" y="10.0" width="211.4" height="93.0" rx="11" />
+    <text x="553.6" y="26.0">模型 / 自定义算子 / 训练步</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="22.0" y="129.0" width="1252.7" height="93.0" rx="11" />
+    <text x="33.0" y="145.0">5 个 Layer-3b 诊断工具</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="501.9" y="248.0" width="292.8" height="212.0" rx="11" />
+    <text x="512.9" y="264.0">统一报告与导出器</text>
+  </g>
+  <path d="M 648.3 91.0 C 648.3 121.7, 138.4 124.3, 138.4 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 648.3 91.0 C 648.3 121.7, 370.4 124.3, 370.4 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 648.3 91.0 C 648.3 121.7, 613.0 124.3, 613.0 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 648.3 91.0 C 648.3 121.7, 877.4 124.3, 877.4 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 648.3 91.0 C 648.3 121.7, 1144.7 124.3, 1144.7 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 138.4 210.0 C 138.4 240.7, 648.3 243.3, 648.3 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 370.4 210.0 C 370.4 240.7, 648.3 243.3, 648.3 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 613.0 210.0 C 613.0 240.7, 648.3 243.3, 648.3 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 877.4 210.0 C 877.4 240.7, 648.3 243.3, 648.3 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 1144.7 210.0 C 1144.7 240.7, 648.3 243.3, 648.3 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 648.3 329.0 C 648.3 359.7, 648.3 362.3, 648.3 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="291.7" y="24.0" width="204.1" height="52.0" rx="9" class="dg-box" />
-    <rect x="292.7" y="25.0" width="202.1" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="393.8" y="54.0" text-anchor="middle" class="dg-title">模型 / 自定义算子 / 训练步</text>
+    <rect x="556.6" y="36.0" width="183.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="557.6" y="37.0" width="181.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="648.3" y="58.2" text-anchor="middle" class="dg-title">ActiveSessionRegistry</text>
+    <text x="648.3" y="76.8" text-anchor="middle" class="dg-sub">单次加载 0.0% 空闲旁路</text>
   </g>
   <g class="dg-node">
-    <rect x="24.0" y="139.2" width="220.4" height="73.5" rx="9" class="dg-box" />
-    <rect x="25.0" y="140.2" width="218.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="134.2" y="161.5" text-anchor="middle" class="dg-title">JacobianLens</text>
-    <text x="134.2" y="180.0" text-anchor="middle" class="dg-sub">精确 Jacobi SVD &amp; 无矩阵</text>
-    <text x="134.2" y="198.5" text-anchor="middle" class="dg-sub">Hutchinson / Rayleigh-Ritz</text>
+    <rect x="36.0" y="155.0" width="204.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="37.0" y="156.0" width="202.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="138.4" y="177.2" text-anchor="middle" class="dg-title">NormChecker</text>
+    <text x="138.4" y="195.8" text-anchor="middle" class="dg-sub">多范数、FP8/BF16、Welford</text>
   </g>
   <g class="dg-node">
-    <rect x="272.4" y="130.0" width="237.7" height="92.0" rx="9" class="dg-box" />
-    <rect x="273.4" y="131.0" width="235.7" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="391.3" y="152.2" text-anchor="middle" class="dg-title">GradientChecker</text>
-    <text x="391.3" y="170.8" text-anchor="middle" class="dg-sub">前向 1 阶 / 中心 2 阶 /</text>
-    <text x="391.3" y="189.2" text-anchor="middle" class="dg-sub">Richardson 4 阶 / O(1) 伴随 /</text>
-    <text x="391.3" y="207.8" text-anchor="middle" class="dg-sub">Hessian 对称性 / 确定性</text>
+    <rect x="270.9" y="155.0" width="199.1" height="55.0" rx="9" class="dg-box" />
+    <rect x="271.9" y="156.0" width="197.1" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="370.4" y="177.2" text-anchor="middle" class="dg-title">GradientChecker</text>
+    <text x="370.4" y="195.8" text-anchor="middle" class="dg-sub">1/2/4 阶 FD 与 O(1) 伴随</text>
   </g>
   <g class="dg-node">
-    <rect x="538.1" y="130.0" width="225.4" height="92.0" rx="9" class="dg-box" />
-    <rect x="539.1" y="131.0" width="223.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="650.8" y="152.2" text-anchor="middle" class="dg-title">NormChecker</text>
-    <text x="650.8" y="170.8" text-anchor="middle" class="dg-sub">L1/L2/Linf/RMS/谱范数/稳定秩</text>
-    <text x="650.8" y="189.2" text-anchor="middle" class="dg-sub">FP8 &amp; BF16 裕量</text>
-    <text x="650.8" y="207.8" text-anchor="middle" class="dg-sub">更新-权重比 &amp; Welford 尖峰</text>
+    <rect x="499.9" y="155.0" width="226.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="500.9" y="156.0" width="224.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="613.0" y="177.2" text-anchor="middle" class="dg-title">JacobianLens</text>
+    <text x="613.0" y="195.8" text-anchor="middle" class="dg-sub">Jacobi SVD 与 Hutchinson/RR</text>
   </g>
   <g class="dg-node">
-    <rect x="320.6" y="276.0" width="146.4" height="52.0" rx="9" class="dg-box" />
-    <rect x="321.6" y="277.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="393.8" y="306.0" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+    <rect x="756.1" y="155.0" width="242.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="757.1" y="156.0" width="240.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="877.4" y="177.2" text-anchor="middle" class="dg-title">RepresentationSimilarityProbe</text>
+    <text x="877.4" y="195.8" text-anchor="middle" class="dg-sub">线性 CKA 与 Procrustes</text>
   </g>
   <g class="dg-node">
-    <rect x="25.0" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="26.0" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="93.0" y="413.5" text-anchor="middle" class="dg-title">RFC 8259 JSON</text>
+    <rect x="1028.7" y="155.0" width="231.9" height="55.0" rx="9" class="dg-box" />
+    <rect x="1029.7" y="156.0" width="229.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="1144.7" y="177.2" text-anchor="middle" class="dg-title">QuantSensitivityForensics</text>
+    <text x="1144.7" y="195.8" text-anchor="middle" class="dg-sub">N-Shadow O(1) SQNR (26 方案)</text>
   </g>
   <g class="dg-node">
-    <rect x="189.0" y="383.5" width="136.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="190.0" y="384.5" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="257.0" y="413.5" text-anchor="middle" class="dg-title">Markdown 报告</text>
+    <rect x="515.9" y="274.0" width="264.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="516.9" y="275.0" width="262.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="648.3" y="296.2" text-anchor="middle" class="dg-title">DiagnosticsSuite / InspectReport</text>
+    <text x="648.3" y="314.8" text-anchor="middle" class="dg-sub">SeverityLevel 发现与 CI 门禁</text>
   </g>
   <g class="dg-node">
-    <rect x="353.0" y="382.0" width="213.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="354.0" y="383.0" width="211.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="459.5" y="404.2" text-anchor="middle" class="dg-title">自包含交互式 SVG HTML</text>
-    <text x="459.5" y="422.8" text-anchor="middle" class="dg-sub">(+ Jupyter _repr_html_())</text>
-  </g>
-  <g class="dg-node">
-    <rect x="594.0" y="382.0" width="168.6" height="55.0" rx="9" class="dg-box" />
-    <rect x="595.0" y="383.0" width="166.6" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="678.3" y="404.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
-    <text x="678.3" y="422.8" text-anchor="middle" class="dg-sub">(框架训练器钩子)</text>
+    <rect x="524.1" y="393.0" width="248.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="525.1" y="394.0" width="246.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="648.3" y="415.2" text-anchor="middle" class="dg-title">JSON / Markdown / SVG HTML</text>
+    <text x="648.3" y="433.8" text-anchor="middle" class="dg-sub">DiagnosticsCallback 与 Jupyter</text>
   </g>
 </svg></figure>
-<p>所有诊断模块严格位于 <strong>Layer 3b</strong>，对 <code>synop-model</code> 零向上依赖，且零外部 BLAS/LAPACK 依赖，因此你可以在自定义 CUDA 内核单元测试、PyTorch/SynOP 预训练循环、Unreal Engine C++20 运行时或 CI Pull Request 门禁中运行完全一致的数学验证器。</p>
-<hr />
-<h2 id="2-jacobianlens-谱几何与动力学等距性">2. <code>JacobianLens</code> — 谱几何与动力学等距性<a class="anchor" href="#2-jacobianlens-谱几何与动力学等距性" aria-label="Link to section">#</a></h2>
-<p>对于网络层 <span class="math">$f: \mathbb{R}^{n} \to \mathbb{R}^{m}$</span>，局部线性映射 <span class="math">$J = \frac{\partial f(x)}{\partial x} \in \mathbb{R}^{m \times n}$</span> 同时支配着前向信号传播与反向梯度流。<code>JacobianLens</code> 自动支持两种计算机制（在 <code>analyze_dynamical_isometry</code> 中，<span class="math">$\min(m, n) \le 32$</span> 的层采用精确 SVD；更大维度的层自动无缝切换至无矩阵随机探针）：</p>
-<h3 id="精确-jacobi-svd-vs-无矩阵随机探针">精确 Jacobi SVD vs 无矩阵随机探针<a class="anchor" href="#精确-jacobi-svd-vs-无矩阵随机探针" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>模式</th><th>算法与计算开销</th><th>核心公式</th><th>适用场景</th></tr></thead><tbody><tr><td><strong>精确物化 + 循环 Jacobi SVD</strong></td><td>通过 <code>exact_jacobian_from_jvp</code>（<span class="math">$n$</span> 次 JVP）、<code>exact_jacobian_from_vjp</code>（<span class="math">$m$</span> 次 VJP）或二阶中心有限差分（<code>exact_jacobian_from_fd</code>）物化完整 <span class="math">$J$</span>。在较小维度的 Gram 矩阵（<span class="math">$n \le m$</span> 时取 <span class="math">$J^\top J$</span>，否则取 <span class="math">$J J^\top$</span>）上运行纯 Rust <code>f64</code> 循环 Jacobi 特征求解器（最多 128 轮扫描）。开销：<span class="math">$O(mn)$</span> 内存，<span class="math">$O(\min(m,n)^3)$</span> SVD。</td><td><span class="math">$\sigma_i = \sqrt{\lambda_i(J^\top J)}$</span>，精确至机器精度</td><td>中小型算子、自定义激活函数、单元测试、<span class="math">$\min(m,n) \le 32$</span> 的层</td></tr><tr><td><strong>无矩阵 Hutchinson + 子空间 Rayleigh-Ritz</strong></td><td>绝不物化完整 <span class="math">$J$</span>。结合 <code>hutchinson_probes</code>（默认 <code>32</code>）个确定性 <code>PhiloxRng</code> Rademacher 探针 <span class="math">$z_r \in \{-1, +1\}^n$</span>，以及双遍历修正 Gram-Schmidt 子空间迭代（<code>power_iters=32</code>、<code>top_k=8</code>、过采样 <code>+2</code>）+ Rayleigh-Ritz 投影。开销：<span class="math">$O(P + \text{iters} \cdot (k + 2))$</span> 次 JVP/VJP 调用，<span class="math">$O((m+n)k)$</span> 内存。</td><td>$\widehat{\</td><td>J\</td><td>_F^2} = \frac{1}{P}\sum_{r=1}^{P} \</td><td>J z_r\</td><td>_2^2<span class="math">$（对角矩阵上精确！），通过对 $</span>J^\top J<span class="math">$ 的 Rayleigh-Ritz 投影求取前 $</span>k<span class="math">$ 大奇异值 $</span>\hat{\sigma}_1 \ge \dots \ge \hat{\sigma}_k$</td><td>高维注意力块、MLP、ResBlock、扩散 UNet（<span class="math">$d \ge 256$</span>）</td></tr></tbody></table></div>
-<h3 id="如何解读-jacobianspectrumreport动力学等距性与灵敏度图">如何解读 <code>JacobianSpectrumReport</code>、动力学等距性与灵敏度图<a class="anchor" href="#如何解读-jacobianspectrumreport动力学等距性与灵敏度图" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>字段 / 指标</th><th>公式</th><th>健康区间与诊断含义</th></tr></thead><tbody><tr><td><code>sigma_max</code>（<span class="math">$\sigma_{\max}$</span>）</td><td>$\</td><td>J\</td><td>_2 = \max_{\</td><td>v\</td><td>_2=1} \</td><td>Jv\</td><td>_2$</td><td>单块理想值接近 <span class="math">$1.0$</span>；<code>&lt; vanishing_threshold</code>（<code>1e-3</code>）标记增益消失，<code>&gt; exploding_threshold</code>（<code>1e2</code>）标记增益爆炸</td></tr><tr><td><code>sigma_min</code>（<span class="math">$\sigma_{\min}$</span>）</td><td><span class="math">$J$</span> 的最小奇异值</td><td>接近 <code>0</code> 意味着存在零空间 / 某些输入方向发生信息丢失</td></tr><tr><td><code>condition_number</code>（<span class="math">$\kappa$</span>）</td><td><span class="math">$\sigma_{\max} / \sigma_{\min}$</span></td><td><code>&lt; 10</code> 为理想状态；<code>&gt; ill_conditioned_threshold</code>（<code>1e4</code>）会严重拖慢一阶优化器收敛</td></tr><tr><td><code>mean_squared_gain_chi1</code>（<span class="math">$\chi_1$</span>）</td><td>$\</td><td>J\</td><td>_F^2 / n_{\text{in}} = \frac{1}{n_{\text{in}}}\sum_i \sigma_i^2$</td><td><strong>动力学等距目标</strong>：<span class="math">$\chi_1 \approx 1.0$</span> 能在深层网络中保持激活与梯度方差稳定</td></tr><tr><td><code>stable_rank</code></td><td>$\</td><td>J\</td><td>_F^2 / \sigma_{\max}^2 \in [1, \min(m, n)]$</td><td>数值秩的连续代理指标；发生表征坍缩时跌向 <code>1.0</code>（<code>rank_collapse_ratio = 0.15</code>）</td></tr><tr><td><code>effective_rank</code></td><td><span class="math">$\exp\!\big(-\sum_i p_i \ln p_i\big)$</span>，<span class="math">$p_i = \sigma_i^2 / \sum_j \sigma_j^2$</span></td><td>奇异值平方谱的香农熵，刻画模型容量的均匀利用程度</td></tr><tr><td><code>cumulative_log_gain</code></td><td><span class="math">$\sum_{\ell=0}^{L} \ln \sigma_{\max}^{(\ell)}$</span></td><td>位于 <code>DynamicalIsometryProfile</code> 中：等距堆叠应贴近 <code>0</code>；可精准定位 <code>worst_vanishing_layer</code>、<code>worst_exploding_layer</code> 与 <code>worst_rank_collapse_layer</code></td></tr><tr><td><code>SensitivityMap</code></td><td>列范数 $\</td><td>J_{\cdot, j}\</td><td>_2<span class="math">$、行范数 $</span>\</td><td>J_{i, \cdot}\</td><td>_2$</td><td><code>sensitivity_from_matrix</code> 按 <code>top_influential_inputs</code> 排序，揭示捷径特征或死亡输出通道</td></tr></tbody></table></div>
-<h3 id="jacobianlensconfig-默认值与实践指南"><code>JacobianLensConfig</code> 默认值与实践指南<a class="anchor" href="#jacobianlensconfig-默认值与实践指南" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>参数</th><th>默认值</th><th>作用</th></tr></thead><tbody><tr><td><code>power_iters</code></td><td><code>32</code></td><td>在 <span class="math">$J^\top J$</span> 上的子空间迭代轮数（当头部奇异值紧密聚集时可提高至 <code>48–64</code>）</td></tr><tr><td><code>top_k</code></td><td><code>8</code></td><td>无矩阵模式下提取的前 <span class="math">$k$</span> 大奇异值个数（内部自动额外过采样 <code>+2</code>）</td></tr><tr><td><code>hutchinson_probes</code></td><td><code>32</code></td><td>估计 $\widehat{\</td><td>J\</td><td>_F^2}<span class="math">$ 的确定性 <code>PhiloxRng</code> Rademacher 探针数（需要更小 $</span>\chi_1$ 方差时可提高至 <code>64–128</code>）</td></tr><tr><td><code>seed</code></td><td><code>0x51A0_7AC0</code></td><td>可复现的 L0 Philox 种子，确保重复诊断快照逐比特一致</td></tr><tr><td><code>vanishing_threshold</code></td><td><code>1e-3</code></td><td>在 <code>DynamicalIsometryProfile</code> 与 <code>DiagnosticsSuite</code> 中将 <span class="math">$\sigma_{\max} &lt; 10^{-3}$</span> 的层标记为消失</td></tr><tr><td><code>exploding_threshold</code></td><td><code>1e2</code></td><td>将 <span class="math">$\sigma_{\max} &gt; 10^2$</span> 的层标记为增益爆炸</td></tr><tr><td><code>ill_conditioned_threshold</code></td><td><code>1e4</code></td><td>将 <span class="math">$\kappa = \sigma_{\max} / \sigma_{\min} &gt; 10^4$</span> 的层标记为病态条件数</td></tr><tr><td><code>rank_collapse_ratio</code></td><td><code>0.15</code></td><td>将满足 <span class="math">$\text{stable\_rank} / \min(m, n) &lt; 0.15$</span> 的层标记为秩坍缩</td></tr></tbody></table></div>
-<p><strong>深层堆叠（32–128 层 Transformer）实战经验法则：</strong> 建议在初始化（第 0 步）与预热结束（第 500 步）时运行 <code>analyze_dynamical_isometry</code>。在动力学等距的残差网络中，每个块的 <code>log_sigma_max</code> 应紧贴 <code>0.0</code>（例如 <span class="math">$[-0.1, +0.15]$</span>），使 <code>total_log_gain</code> 保持有界而不漂移至 <span class="math">$\pm 30$</span>（那意味着 <span class="math">$e^{\pm 30} \approx 10^{\pm 13}$</span> 的梯度缩放！）。对小型路由/门控头调用 <code>sensitivity_from_matrix</code>，即可验证是否出现单一输入维度垄断输出方差的问题。</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop.inspect import JacobianLens
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">EVERY STEP</span><div class="decision-title">NormChecker</div><div class="decision-body"><p>每步每层 <span class="math">$O(1)$</span> 内存。追踪 <span class="math">$L_1/L_2/L_\infty/\text{RMS}$</span>、谱范数、更新-权重比、相邻层梯度流比、FP8 E4M3 / BF16 精度余量、裁剪饱和率与 4 阶 Welford 梯度尖峰。</p></div></div><div class="decision-card"><span class="decision-tag">UNIT / CI</span><div class="decision-title">GradientChecker</div><div class="decision-body"><p>通过 <code>Forward1st</code>、<code>Central2nd</code>、<code>Richardson4th</code>、<span class="math">$O(1)$</span> 无矩阵 VJP–JVP 伴随校验、Hessian 对称性、<code>gradgradcheck</code> 与逐比特确定性校验自定义反向内核与二阶 HVP。</p></div></div><div class="decision-card"><span class="decision-tag">INIT / WARMUP</span><div class="decision-title">JacobianLens</div><div class="decision-body"><p>提取精确循环 Jacobi SVD（<span class="math">$\min(m,n) \le 32$</span>）或无矩阵 Hutchinson + Rayleigh-Ritz 奇异值谱（<span class="math">$\sigma_{\max}, \sigma_{\min}, \kappa, \chi_1$</span>、稳定秩/有效秩）、<code>DynamicalIsometryProfile</code> 与 <code>SensitivityMap</code>。</p></div></div><div class="decision-card"><span class="decision-tag">DRIFT / ALIGN</span><div class="decision-title">RepresentationSimilarityProbe</div><div class="decision-body"><p>跨检查点、教师/学生层或剪枝块计算 <code>linear_cka</code> 与 <code>orthogonal_procrustes</code>，检测表征坍塌与特征漂移。</p></div></div><div class="decision-card"><span class="decision-tag">QUANT</span><div class="decision-title">QuantSensitivityForensics</div><div class="decision-body"><p>跨全部 26 种 <code>QuantScheme</code>（及自定义编解码）剖析 N-Shadow <span class="math">$O(1)$</span> SQNR，生成 <code>QuantRecommendationReport</code> / <code>PrecisionMap</code> 方案及 SmoothQuant <code>ChannelEqualizationPlan</code>。</p></div></div></div>
+<h2 id="2-探针生命周期与验证时序">2. 探针生命周期与验证时序<a class="anchor" href="#2-探针生命周期与验证时序" aria-label="Link to section">#</a></h2>
+<p>未注册 <code>ProbeSession</code> 时，<code>ActiveSessionRegistry</code> 在单次原子加载后直接短路（0.0% 开销）。激活会话后，采样点经无锁 <code>StepBoundaryMarker</code> / <code>ProbeSessionStream</code> 流入 <code>DiagnosticsSuite</code> 与 <code>InspectReport</code>。</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-seq" viewBox="0 0 1233.1 420.0" width="1233" height="420" role="img" aria-label="SynOP execution sequence diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-seq-end-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-seq-dash-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-teal" />
+  </marker>
+</defs>
+  <line x1="82.0" y1="60.0" x2="82.0" y2="360.0" class="dg-lifeline" />
+  <line x1="333.9" y1="60.0" x2="333.9" y2="360.0" class="dg-lifeline" />
+  <line x1="587.3" y1="60.0" x2="587.3" y2="360.0" class="dg-lifeline" />
+  <line x1="867.3" y1="60.0" x2="867.3" y2="360.0" class="dg-lifeline" />
+  <line x1="1147.3" y1="60.0" x2="1147.3" y2="360.0" class="dg-lifeline" />
+  <g class="dg-node">
+    <rect x="26.0" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="82.0" y="45.5" text-anchor="middle" class="dg-title">模型 / 算子</text>
+  </g>
+  <g class="dg-node">
+    <rect x="245.3" y="22.0" width="177.2" height="38.0" rx="8" class="dg-box" />
+    <rect x="246.3" y="23.0" width="175.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="333.9" y="45.5" text-anchor="middle" class="dg-title">ActiveSessionRegistry</text>
+  </g>
+  <g class="dg-node">
+    <rect x="531.3" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="532.3" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="587.3" y="45.5" text-anchor="middle" class="dg-title">前向 / VJP</text>
+  </g>
+  <g class="dg-node">
+    <rect x="796.7" y="22.0" width="141.2" height="38.0" rx="8" class="dg-box" />
+    <rect x="797.7" y="23.0" width="139.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="867.3" y="45.5" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1087.5" y="22.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="1088.5" y="23.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1147.3" y="45.5" text-anchor="middle" class="dg-title">InspectReport</text>
+  </g>
+  <g class="dg-node">
+    <rect x="26.0" y="360.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="361.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="82.0" y="383.5" text-anchor="middle" class="dg-title">模型 / 算子</text>
+  </g>
+  <g class="dg-node">
+    <rect x="245.3" y="360.0" width="177.2" height="38.0" rx="8" class="dg-box" />
+    <rect x="246.3" y="361.0" width="175.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="333.9" y="383.5" text-anchor="middle" class="dg-title">ActiveSessionRegistry</text>
+  </g>
+  <g class="dg-node">
+    <rect x="531.3" y="360.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="532.3" y="361.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="587.3" y="383.5" text-anchor="middle" class="dg-title">前向 / VJP</text>
+  </g>
+  <g class="dg-node">
+    <rect x="796.7" y="360.0" width="141.2" height="38.0" rx="8" class="dg-box" />
+    <rect x="797.7" y="361.0" width="139.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="867.3" y="383.5" text-anchor="middle" class="dg-title">DiagnosticsSuite</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1087.5" y="360.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="1088.5" y="361.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1147.3" y="383.5" text-anchor="middle" class="dg-title">InspectReport</text>
+  </g>
+  <line x1="82.0" y1="92.0" x2="329.9" y2="92.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="92.2" y="71.0" width="231.6" height="20" rx="10" />
+    <circle cx="103.2" cy="81.0" r="7.5" class="dg-step-dot" />
+    <text x="103.2" y="84.5" text-anchor="middle" class="dg-step-num">1</text>
+    <text x="115.2" y="84.7" text-anchor="start">active_signature() (单次原子加载)</text>
+  </g>
+  <line x1="333.9" y1="136.0" x2="583.3" y2="136.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="344.1" y="115.0" width="233.0" height="20" rx="10" />
+    <circle cx="355.1" cy="125.0" r="7.5" class="dg-step-dot" />
+    <text x="355.1" y="128.5" text-anchor="middle" class="dg-step-num">2</text>
+    <text x="367.1" y="128.7" text-anchor="start">ProbeWeavePlan (空闲时 0.0% 旁路)</text>
+  </g>
+  <line x1="587.3" y1="180.0" x2="863.3" y2="180.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="585.3" y="159.0" width="284.0" height="20" rx="10" />
+    <circle cx="596.3" cy="169.0" r="7.5" class="dg-step-dot" />
+    <text x="596.3" y="172.5" text-anchor="middle" class="dg-step-num">3</text>
+    <text x="608.3" y="172.7" text-anchor="start">observe_step / GradTap / ActivationStats</text>
+  </g>
+  <line x1="587.3" y1="224.0" x2="863.3" y2="224.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="553.8" y="203.0" width="347.0" height="20" rx="10" />
+    <circle cx="564.8" cy="213.0" r="7.5" class="dg-step-dot" />
+    <text x="564.8" y="216.5" text-anchor="middle" class="dg-step-num">4</text>
+    <text x="576.8" y="216.7" text-anchor="start">check_adjoint_vjp_jvp / analyze_dynamical_isometry</text>
+  </g>
+  <line x1="867.3" y1="268.0" x2="1143.3" y2="268.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="860.4" y="247.0" width="293.8" height="20" rx="10" />
+    <circle cx="871.4" cy="257.0" r="7.5" class="dg-step-dot" />
+    <text x="871.4" y="260.5" text-anchor="middle" class="dg-step-num">5</text>
+    <text x="883.4" y="260.7" text-anchor="start">聚合 DiagnosticFinding + HwTelemetrySample</text>
+  </g>
+  <line x1="1147.3" y1="312.0" x2="86.0" y2="312.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="448.1" y="291.0" width="333.0" height="20" rx="10" />
+    <circle cx="459.1" cy="301.0" r="7.5" class="dg-step-dot" />
+    <text x="459.1" y="304.5" text-anchor="middle" class="dg-step-num">6</text>
+    <text x="471.1" y="304.7" text-anchor="start">to_json() / to_html() / Critical 时 StopTraining</text>
+  </g>
+</svg></figure>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">执行零开销范数与精度余量扫描</div><p>优先调用 <code>NormChecker::observe_step</code>。检查 <code>has_non_finite</code>、<code>grad_norm_z_score &gt; 4.0</code>、<code>crest_factor &gt; 50.0</code>、<code>update_to_weight_ratio</code> 越出 <code>[1e-5, 1e-2]</code>、<code>clip_saturation_rate &gt; 0.5</code>、<code>fp8_e4m3_headroom_db &lt; 0</code> 与 <code>bf16_min_normal_margin &lt; 0</code>。</p></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">用有限差分梯度检验排查自定义内核</div><p>对可疑算子运行 <code>GradientChecker::check_scalar_grad</code>（<code>Richardson4th</code>、<code>eps=1e-3</code>、<code>rtol=1e-6</code>、<code>atol=1e-8</code>）与 <code>check_determinism</code>（<code>determinism_trials=4</code>，IEEE-754 <code>f64::to_bits</code>），定位符号翻转、步幅错误或非确定性 GPU <code>atomicAdd</code> 归约。</p></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">审计 VJP/JVP 伴随与 Jacobian 奇异值</div><p>在大型层（<span class="math">$10^5\text{–}10^8$</span> 参数）上，用 <span class="math">$O(1)$</span> <code>check_adjoint_vjp_jvp</code>（16 个 <code>PhiloxRng</code> 探针）校验 <span class="math">$\langle \mathrm{JVP}(v), u \rangle = \langle v, \mathrm{VJP}(u) \rangle$</span>，对二阶算子运行 <code>check_hessian_symmetry</code> / <code>check_gradgrad</code>。在第 0 步与预热后执行 <code>JacobianLens::analyze_dynamical_isometry</code>，定位 <code>worst_vanishing_layer</code>、<code>worst_exploding_layer</code> 与 <code>worst_rank_collapse_layer</code>。</p></div></div><div class="step-item"><div class="step-badge">04</div><div class="step-content"><div class="step-title">运行 CKA 与量化 SQNR 取证</div><p>用 <code>RepresentationSimilarityProbe::linear_cka</code> / <code>orthogonal_procrustes</code> 对比健康与退化激活。使用 <code>QuantSensitivityForensics::observe_n_shadow_tap</code> -&gt; <code>recommend_precision_map</code> 剖析量化误差，并用 <code>ActivationDistributionProbe::compute_channel_equalization</code> 均衡离群通道。</p></div></div></div>
+<h2 id="3-二阶中心差分-vs-四阶-richardson-有限差分">3. 二阶中心差分 vs 四阶 Richardson 有限差分<a class="anchor" href="#3-二阶中心差分-vs-四阶-richardson-有限差分" aria-label="Link to section">#</a></h2>
+<p>有限差分总误差在截断误差与浮点相消舍入误差之间权衡：<span class="math">$E_{\text{total}}(h) \approx C_{\text{trunc}} h^p + C_{\text{round}} \epsilon_{\text{mach}}/h$</span>（<span class="math">$\epsilon_{\text{mach}} \approx 2.22 \times 10^{-16}$</span>），对应最优步长 <span class="math">$h^* \sim \epsilon_{\text{mach}}^{1/(p+1)}$</span>。</p>
+<div class="compare-grid"><div class="compare-col compare-a"><div class="compare-head"><span class="compare-mark">A</span><span>二阶中心差分 — O(h^2)</span></div><div class="compare-body"><div class="math-block">$$D_c(h) = \frac{f(x + h e_i) - f(x - h e_i)}{2h} = f&#x27;(x_i) + \frac{h^2}{6} f&#x27;&#x27;&#x27;(x_i) + O(h^4)$$</div>
+<ul><li><strong>开销与默认值</strong>：<span class="math">$2n$</span> 次前向调用；默认 <code>eps = 1e-4</code>。</li><li><strong>最优步长</strong>：<span class="math">$h^* \approx 6 \times 10^{-6}$</span>，精度上限 <span class="math">$\sim 10^{-11}$</span>。</li><li><strong>适用场景</strong>：中小规模平滑层的标准 <code>gradcheck</code>。</li></ul></div></div><div class="compare-col compare-b"><div class="compare-head"><span class="compare-mark">B</span><span>四阶 Richardson 外推 — O(h^4)（默认）</span></div><div class="compare-body"><div class="math-block">$$D_R(h) = \frac{4 D_c(h/2) - D_c(h)}{3} = \frac{-f(x + h e_i) + 8 f(x + \tfrac{h}{2} e_i) - 8 f(x - \tfrac{h}{2} e_i) + f(x - h e_i)}{6h} = f&#x27;(x_i) - \frac{h^4}{120} f^{(5)}(x_i) + O(h^6)$$</div>
+<ul><li><strong>开销与默认值</strong>：<span class="math">$4n$</span> 次前向调用；默认 <code>eps = 1e-3</code>。</li><li><strong>最优步长</strong>：<span class="math">$h^* \approx 7 \times 10^{-4}$</span>，精度上限 <strong><span class="math">$\sim 10^{-13}$</span></strong>（切勿使用 <code>h = 1e-7</code>，否则相消误差会损失约 7 位有效数字）。</li><li><strong>适用场景</strong>：高曲率算子（Softmax、LogSumExp、RMSNorm、RoPE、SDE 对数概率）。</li></ul></div></div></div>
+<div class="table-wrap"><table><thead><tr><th>模式</th><th>调用次数</th><th>截断阶</th><th>默认 <code>eps</code></th><th>最佳适用场景</th></tr></thead><tbody><tr><td><code>Forward1st</code></td><td><span class="math">$n + 1$</span> 次前向</td><td><span class="math">$O(h)$</span></td><td><code>1e-6</code></td><td>快速原型冒烟检查（<span class="math">$D_f(h) = (f(x+he_i)-f(x))/h$</span>）</td></tr><tr><td><code>Central2nd</code></td><td><span class="math">$2n$</span> 次前向</td><td><span class="math">$O(h^2)$</span></td><td><code>1e-4</code></td><td>标准中小算子 <code>gradcheck</code></td></tr><tr><td><code>Richardson4th</code></td><td><span class="math">$4n$</span> 次前向</td><td><strong><span class="math">$O(h^4)$</span></strong></td><td><code>1e-3</code></td><td>高曲率算子（Softmax、RMSNorm、RoPE、SDE）</td></tr><tr><td><code>check_adjoint_vjp_jvp</code></td><td><span class="math">$16$</span> 次 JVP + <span class="math">$16$</span> 次 VJP</td><td>机器 <span class="math">$\epsilon$</span></td><td>N/A</td><td>生产大模型层（<span class="math">$10^5\text{–}10^8$</span> 参数）通过 <span class="math">$\langle Jv, u \rangle = \langle v, J^\top u \rangle$</span> 实现 <span class="math">$O(1)$</span> 验证</td></tr></tbody></table></div>
+<h2 id="4-可运行诊断示例全部-6-种语言">4. 可运行诊断示例（全部 6 种语言）<a class="anchor" href="#4-可运行诊断示例全部-6-种语言" aria-label="Link to section">#</a></h2>
+<div class="tabs-container" data-tab-group="lang"><div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23</button></div><div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use std::sync::Arc;
+use synop_framework::{DiagnosticsCallback, DiagnosticsCallbackConfig};
+use synop_inspect::{
+    ActiveSessionRegistry, DiagnosticsSnapshot, FiniteDiffMethod, GradCheckConfig,
+    GradientChecker, JacobianLens, LayerNormInput, NormChecker, NormCheckerConfig,
+};
 
-lens = JacobianLens(power_iters=40, top_k=4, hutchinson_probes=64, seed=42)
-profile = lens.analyze_dynamical_isometry([
-    (&quot;embed&quot;, 4, 4, lambda v: [1.0 * x for x in v], lambda u: [1.0 * y for y in u]),
-    (&quot;bottleneck&quot;, 4, 4, lambda v: [1e-4 * x for x in v], lambda u: [1e-4 * y for y in u]),
-    (&quot;mlp_block&quot;, 4, 4, lambda v: [250.0 * x for x in v], lambda u: [250.0 * y for y in u]),
-    (&quot;lm_head&quot;, 4, 4, lambda v: [0.95 * x for x in v], lambda u: [0.95 * y for y in u]),
-])
-assert profile[&quot;worst_vanishing_layer&quot;] == 1  # bottleneck
-assert profile[&quot;worst_exploding_layer&quot;] == 2  # mlp_block
+// Zero-overhead check: 1 atomic load returns true when no ProbeSession is attached.
+let registry = ActiveSessionRegistry::new();
+assert!(registry.is_detached());
 
-# Pinpoint which input dimensions drive output changes:
-sens = JacobianLens.sensitivity_from_matrix([1.0, 0.0, 3.0, 0.0, 2.0, 4.0], out_dim=2, in_dim=3, top_k=2)
-print(&quot;Top influential input indices:&quot;, sens[&quot;top_influential_inputs&quot;])  # [(2, 5.0), (1, 2.0)]</code></pre></div>
-<hr />
-<h2 id="3-gradientchecker-4-模式数值与伴随梯度校验">3. <code>GradientChecker</code> — 4 模式数值与伴随梯度校验<a class="anchor" href="#3-gradientchecker-4-模式数值与伴随梯度校验" aria-label="Link to section">#</a></h2>
-<p>自定义反向内核中一个不起眼的符号反转、遗漏的链式法则因子或错误的归约步幅，都会在不触发崩溃的情况下悄悄拉低模型质量。<code>GradientChecker</code> 全面校验标量梯度（<code>check_scalar_grad</code>）、完整雅可比矩阵（<code>check_jacobian</code>）、无矩阵伴随一致性（<code>check_adjoint_vjp_jvp</code>）、二阶 HVP（<code>check_hessian_symmetry</code>、<code>check_gradgrad</code>）以及逐比特确定性（<code>check_determinism</code>）。</p>
-<h3 id="全部-4-种校验模式的完整推导与对比">全部 4 种校验模式的完整推导与对比<a class="anchor" href="#全部-4-种校验模式的完整推导与对比" aria-label="Link to section">#</a></h3>
-<ol><li><strong><code>Forward1st</code></strong> — <span class="math">$O(h)$</span> 截断误差（默认 <code>eps = 1e-6</code>）： $<span class="math">$D_f(h) = \frac{f(x + h e_i) - f(x)}{h} = f&#x27;(x_i) + \frac{h}{2} f&#x27;&#x27;(x_i) + O(h^2)$</span><span class="math">$ 需要 $</span>n + 1<span class="math">$ 次前向求值。适合快速冒烟检查，但难以将细微的 $</span>10^{-5}$ 内核缺陷与截断误差区分开。</li></ol>
-<ol><li><strong><code>Central2nd</code></strong> — <span class="math">$O(h^2)$</span> 截断误差（默认 <code>eps = 1e-4</code>）： $<span class="math">$D_c(h) = \frac{f(x + h e_i) - f(x - h e_i)}{2h} = f&#x27;(x_i) + \frac{h^2}{6} f&#x27;&#x27;&#x27;(x_i) + O(h^4)$</span><span class="math">$ 需要 $</span>2n<span class="math">$ 次前向求值。对称扰动抵消了所有偶数阶泰勒项（$</span>f&#x27;&#x27;<span class="math">$、$</span>f^{(4)}<span class="math">$、$</span>\dots$）。</li></ol>
-<ol><li><strong><code>Richardson4th</code>（默认）</strong> — <span class="math">$O(h^4)$</span> 截断误差（默认 <code>eps = 1e-3</code>）： 对 <span class="math">$D_c(h)$</span> 与 <span class="math">$D_c(h/2)$</span> 施加一步 Richardson 外推以消除 <span class="math">$O(h^2)$</span> 项： $<span class="math">$D_R(h) = \frac{4\, D_c(h/2) - D_c(h)}{3} = \frac{-f(x + h e_i) + 8 f(x + \tfrac{h}{2} e_i) - 8 f(x - \tfrac{h}{2} e_i) + f(x - h e_i)}{6h} = f&#x27;(x_i) - \frac{h^4}{120} f^{(5)}(x_i) + O(h^6)$</span><span class="math">$ 需要 $</span>4n<span class="math">$ 次求值，同时消除 $</span>O(h^2)<span class="math">$ 与 $</span>O(h^3)$ 误差！</li></ol>
-<blockquote class="callout"><p><strong>为什么在 IEEE-754 <code>f64</code> 下 <code>h = 1e-4 .. 1e-3</code> 优于 <code>h = 1e-7</code>：</strong> 总数值误差等于<strong>截断误差</strong>与<strong>浮点相减抵消舍入误差</strong>之和： $<span class="math">$E_{\text{total}}(h) \approx C_{\text{trunc}}\, h^p + C_{\text{round}}\, \frac{\epsilon_{\text{mach}}}{h}, \qquad \epsilon_{\text{mach}} \approx 2.22 \times 10^{-16}$</span><span class="math">$ 令 $</span>E_{\text{total}}(h)<span class="math">$ 最小化可得 $</span>h^<em> \sim \epsilon_{\text{mach}}^{1/(p+1)}<span class="math">$。对 <code>Central2nd</code>（$</span>p=2<span class="math">$），$</span>h^</em> \approx 6 \times 10^{-6}<span class="math">$（最高精度 $</span>\sim 10^{-11}<span class="math">$）；对 <code>Richardson4th</code>（$</span>p=4<span class="math">$），$</span>h^* \approx 7 \times 10^{-4}<span class="math">$（最高精度可达 <strong>$</span>\sim 10^{-13}<span class="math">$</strong>！）。若盲目选择 $</span>h = 10^{-7}<span class="math">$，会在 $</span>f(x+h) - f(x-h)<span class="math">$ 的灾难性相消中损失 7 位有效数字，而更小的 $</span>h^4$ 却毫无额外收益。每当验证 Softmax、LogSumExp、RMSNorm、RoPE 或 SDE 对数概率等高曲率算子时，请优先使用 <code>Richardson4th</code> 与 <code>eps=1e-4..1e-3</code>。</p></blockquote>
-<ol><li><strong><code>O(1)</code> 无矩阵 VJP–JVP 伴随测试</strong>（<code>check_adjoint_vjp_jvp</code>）： 有限差分的前向调用次数随输入维度呈 <span class="math">$O(n)$</span> 增长，无法直接用于千万参数级的注意力或 MoE 内核。根据转置定义，对于<strong>任意</strong>随机输入切向量 <span class="math">$v \in \mathbb{R}^n$</span> 与输出余切向量 <span class="math">$u \in \mathbb{R}^m$</span>： $<span class="math">$\langle \mathrm{JVP}(v),\; u \rangle = \langle J v,\; u \rangle \stackrel{?}{=} \langle v,\; J^\top u \rangle = \langle v,\; \mathrm{VJP}(u) \rangle$</span><span class="math">$ 仅需运行 <code>adjoint_probes = 16</code> 对确定性 <code>PhiloxRng</code> 探针，即可在 <strong>$</span>O(1)$ 次前向 + 反向调用</strong>内将任意规模的自定义内核校验至浮点机器精度！</li></ol>
-<h3 id="模式选择速查表">模式选择速查表<a class="anchor" href="#模式选择速查表" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>模式</th><th>前向/反向调用次数</th><th>截断误差</th><th>默认 <code>eps</code></th><th>最佳适用场景</th></tr></thead><tbody><tr><td><code>Forward1st</code></td><td><span class="math">$n + 1$</span> 次前向</td><td><span class="math">$O(h)$</span></td><td><code>1e-6</code></td><td>原型开发阶段的极速冒烟检查</td></tr><tr><td><code>Central2nd</code></td><td><span class="math">$2n$</span> 次前向</td><td><span class="math">$O(h^2)$</span></td><td><code>1e-4</code></td><td>中小型算子的标准 <code>gradcheck</code></td></tr><tr><td><code>Richardson4th</code></td><td><span class="math">$4n$</span> 次前向</td><td><strong><span class="math">$O(h^4)$</span></strong></td><td><code>1e-3</code></td><td>高曲率算子（Softmax、RMSNorm、RoPE、SDE）的高精度验证</td></tr><tr><td><code>check_adjoint_vjp_jvp</code></td><td><span class="math">$16$</span> 次 JVP + <span class="math">$16$</span> 次 VJP</td><td>机器精度 <span class="math">$\epsilon$</span></td><td>无</td><td>生产规模网络层（<span class="math">$10^5\text{–}10^8$</span> 参数）的 <span class="math">$O(1)$</span> 时间验证</td></tr></tbody></table></div>
-<h3 id="通过失败容差与二阶-确定性检查">通过/失败容差与二阶 / 确定性检查<a class="anchor" href="#通过失败容差与二阶-确定性检查" aria-label="Link to section">#</a></h3>
-<ul><li><strong>逐元素通过判据</strong>：<span class="math">$|a_i - n_i| \le \text{atol} + \text{rtol} \cdot |n_i|$</span>（默认 <code>rtol = 1e-4</code>、<code>atol = 1e-5</code>），完整报告 <code>max_abs_err</code>、<code>max_rel_err</code>、<code>mean_abs_err</code>、<code>worst_index</code>、<code>analytic_at_worst</code>、<code>numeric_at_worst</code> 与 <code>non_finite_count</code>。</li><li><strong>Hessian 对称性（<code>check_hessian_symmetry</code>）</strong>：通过 HVP 闭包与 <code>adjoint_probes</code> 对随机向量校验 <span class="math">$u^\top (H v) \stackrel{?}{=} v^\top (H u)$</span>，立即捕获损坏的二次反向传播 / 二阶导数规则。</li><li><strong>二阶梯度校验（<code>check_gradgrad</code>）</strong>：使用配置的差分模板（<code>Forward1st</code> / <code>Central2nd</code> / <code>Richardson4th</code>）沿方向 <span class="math">$v$</span> 对 <span class="math">$\nabla f(x + t v)$</span> 求有限差分，验证解析方向 Hessian-向量积 <span class="math">$H(x)v$</span>。</li><li><strong>逐比特确定性（<code>check_determinism</code>）</strong>：调用 <code>eval_fn</code> 共 <code>determinism_trials = 4</code> 次并比对原始 IEEE-754 位模式（<code>f64::to_bits</code>），输出 <code>bitwise_deterministic</code>、<code>max_drift</code>、<code>non_finite_count</code> 与 <code>subnormal_count</code>——精准捕获非确定性 GPU <code>atomicAdd</code> 归约或未初始化缓冲区。</li></ul>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop.inspect import GradientChecker
+// 1. 4th-order Richardson gradient check + exact Jacobi SVD
+let gc = GradientChecker::new(GradCheckConfig::for_method(FiniteDiffMethod::Richardson4th));
+let rep = gc.check_scalar_grad(&amp;[0.5, -1.2], &amp;[0.75, 4.32], |x| Ok(x.iter().map(|v| v * v * v).sum()))?;
+assert!(rep.passed);
 
-gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-3, rtol=1e-6, atol=1e-8)
+let _spec = JacobianLens::analyze_exact_matrix(&amp;[3.0, 0.0, 4.0, 0.0, 0.0, 2.0], 3, 2)?;
 
-# Second-order checks: Hessian symmetry + directional HVP (gradgradcheck)
-# For f(x) = 0.5 * (2*x0^2 + 2*x0*x1 + 5*x1^2), H = [[2, 1], [1, 5]]
-h_sym = gc.check_hessian_symmetry(dim=2, hvp_fn=lambda v: [2.0 * v[0] + v[1], v[0] + 5.0 * v[1]])
-assert h_sym[&quot;passed&quot;]
+// 2. Step-level NormChecker + DiagnosticsSnapshot + Trainer callback hook
+let mut nc = NormChecker::new(NormCheckerConfig::default())?;
+let norm_rep = nc.observe_step(1, &amp;[LayerNormInput::new(0, &quot;fc1&quot;, &amp;[0.1, -0.4, 1.2, 0.8])
+    .with_weight_shape(2, 2).with_grads(&amp;[0.01, -0.02, 0.03, 0.01])], Some(1.0))?;
 
-gg = gc.check_gradgrad(
-    x=[0.4, -0.7], v=[1.0, -0.5],
-    analytic_hvp=[2.0 * 1.0 + (-0.5), 1.0 + 5.0 * (-0.5)],
-    grad_fn=lambda pt: [2.0 * pt[0] + pt[1], pt[0] + 5.0 * pt[1]],
-)
-assert gg[&quot;passed&quot;]
-
-# Bitwise determinism &amp; subnormal audit
-det = gc.check_determinism(eval_fn=lambda: [0.125, -2.5, 1.0])
-assert det[&quot;bitwise_deterministic&quot;] and det[&quot;non_finite_count&quot;] == 0</code></pre></div>
-<hr />
-<h2 id="4-normchecker-多范数精度裕量与-welford-尖峰告警">4. <code>NormChecker</code> — 多范数、精度裕量与 Welford 尖峰告警<a class="anchor" href="#4-normchecker-多范数精度裕量与-welford-尖峰告警" aria-label="Link to section">#</a></h2>
-<p><code>NormChecker</code>（<code>crates/synop-inspect/src/norm_checker.rs</code>）以每层 <span class="math">$O(1)$</span> 内存开销，在每个训练步持续检查权重、梯度、激活值与优化器更新量。</p>
-<h3 id="单张量指标经由-compute-tensor-norms-返回-tensornormmetrics">单张量指标（经由 <code>compute_tensor_norms</code> 返回 <code>TensorNormMetrics</code>）<a class="anchor" href="#单张量指标经由-compute-tensor-norms-返回-tensornormmetrics" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>指标</th><th>数学定义</th><th>诊断用途</th></tr></thead><tbody><tr><td><code>l1_norm</code>、<code>l2_norm</code>、<code>linf_norm</code></td><td>$\sum</td><td>x_i</td><td><span class="math">$、$</span>\sqrt{\sum x_i^2}<span class="math">$、$</span>\max</td><td>x_i</td><td>$</td><td>整体能量、稀疏度与稠密幅值对比、峰值离群点</td></tr><tr><td><code>rms_norm</code></td><td><span class="math">$\sqrt{\frac{1}{N} \sum x_i^2}$</span></td><td>维度归一化的尺度，可在不同宽度网络层之间横向对比</td></tr><tr><td><code>crest_factor</code></td><td><span class="math">$L_\infty / \max(\text{RMS}, \epsilon)$</span></td><td>离群尖峰程度；<code>15.0</code> 告警、<code>50.0</code> 严重告警（预示量化失真与注意力 logit 爆炸）</td></tr><tr><td><code>zero_fraction</code></td><td><span class="math">$\frac{1}{N} \sum \mathbb{1}[x_i = 0]$</span></td><td>死亡 ReLU / 坍缩 LoRA / 被掩蔽通道探测器（<code>dead_fraction_warn = 0.5</code>）</td></tr><tr><td><code>subnormal_fraction</code></td><td>IEEE-754 <code>f32</code> 非规格化数占比</td><td>检测精度损失及 CPU/GPU 慢路径性能陷阱</td></tr><tr><td><code>nan_count</code>、<code>pos_inf_count</code>、<code>neg_inf_count</code></td><td>精确非有限值计数（<code>has_non_finite</code>）</td><td>立即生成 <code>Critical</code> 诊断结论而不中断摘要输出</td></tr><tr><td><code>fp8_e4m3_headroom_db</code></td><td><span class="math">$20 \log_{10}\!\big(\frac{448.0}{\max(L_\infty, \epsilon)}\big)$</span></td><td>距离 <code>FP8_E4M3_MAX_FINITE = 448.0</code> 的分贝裕量；<strong>为负即表示 FP8 溢出/饱和！</strong></td></tr><tr><td><code>bf16_min_normal_margin</code></td><td>$\log_{10}\!\big(\frac{\min_{x_i \neq 0}</td><td>x_i</td><td>}{2^{-126}}\big)$</td><td>高出 <code>BF16_MIN_NORMAL = f32::MIN_POSITIVE</code> 的数量级；<strong>为负即存在 BF16 下溢风险！</strong></td></tr><tr><td><code>spectral_norm</code> 与 <code>stable_rank</code></td><td><span class="math">$\sigma_{\max}(W)$</span>（20 次幂迭代）与 $\</td><td>W\</td><td>_F^2 / \sigma_{\max}^2$</td><td>传入 <code>matrix_shape = (rows, cols)</code> 时自动计算；追踪权重秩坍缩与 Lipschitz 常数增长</td></tr></tbody></table></div>
-<h3 id="步级层间比率梯度流与四阶在线-welford-尖峰检测observe-step">步级层间比率、梯度流与四阶在线 Welford 尖峰检测（<code>observe_step</code>）<a class="anchor" href="#步级层间比率梯度流与四阶在线-welford-尖峰检测observe-step" aria-label="Link to section">#</a></h3>
-<p>当你向 <code>observe_step(step, layers, grad_clip_threshold)</code> 传入有序层列表（<code>weights</code> 及可选的 <code>grads</code>、<code>activations</code>、<code>updates</code>、<code>weight_shape</code>）时，套件会自动追踪五类指标：</p>
-<ol><li><strong>梯度-权重比</strong>（<span class="math">$\|\nabla W\|_2 / \|W\|_2$</span>）：超过 <code>grad_weight_ratio_warn = 1.0</code> 告警，超过 <code>grad_weight_ratio_critical = 10.0</code> 严重告警。</li><li><strong>更新-权重比</strong>（<span class="math">$\|\Delta W\|_2 / \|W\|_2$</span>）：经典的 Karpathy/DeepMind 稳定性指标——<strong>健康区间通常在 <span class="math">$10^{-4}\text{–}10^{-2}$</span></strong>。<code>NormCheckerConfig</code> 在低于 <code>update_weight_ratio_min = 1e-5</code>（层冻结/更新停滞）或高于 <code>update_weight_ratio_max = 1e-2</code> 时发出告警，超过 <code>update_weight_ratio_critical = 1e-1</code>（单步更新量盖过参数本身尺度）时触发严重告警。</li><li><strong>相邻层梯度流比</strong>（<code>LayerFlowRatio</code>）：对相邻且梯度有限的层计算 <span class="math">$\|\nabla_{\text{from}}\|_2 / \max(\|\nabla_{\text{to}}\|_2, \epsilon)$</span>，超出 <code>[layer_flow_ratio_min = 1e-2, layer_flow_ratio_max = 1e2]</code> 时告警（超出 <code>[1e-3, 1e3]</code> 时触发 <code>Critical</code>），并可结合可选 <code>activation_norms</code> 捕获前向/反向衰减。</li><li><strong>在线 Welford 尖峰检测</strong>：按 <code>path_id</code> 维护四阶 <code>OnlineWelfordState</code>，流式追踪每层梯度 <span class="math">$L_2$</span> 范数的均值与方差。预热完成后，任何满足 <span class="math">$|g_t - \mu| / \sigma &gt; \text{z\_score\_spike\_threshold}$</span>（<code>NormChecker</code> 默认 <code>4.0</code>，<code>DiagnosticsCallback</code> 默认 <code>4.5</code>）的训练步都会发出带精确 <code>grad_norm_z_score</code> 的 <code>Warn</code> 诊断。</li><li><strong>裁剪饱和率追踪</strong>：逐层记录 <code>clip_saturated</code>，并在跨步层面统计 <code>clip_saturation_rate</code> / <code>global_clip_saturation_rate()</code>——若持续饱和率 <code>&gt; 50%</code>，说明你的学习率或损失缩放每一步都在与梯度裁剪器对抗。</li></ol>
-<h3 id="normcheckerconfig-阈值汇总"><code>NormCheckerConfig</code> 阈值汇总<a class="anchor" href="#normcheckerconfig-阈值汇总" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>配置字段</th><th>默认值</th><th>严重度触发条件</th></tr></thead><tbody><tr><td><code>update_weight_ratio_min</code> / <code>_max</code> / <code>_critical</code></td><td><code>1e-5</code> / <code>1e-2</code> / <code>1e-1</code></td><td>超出 <code>[1e-5, 1e-2]</code> 触发 <code>Warn</code>；高于 <code>1e-1</code> 触发 <code>Critical</code></td></tr><tr><td><code>grad_weight_ratio_warn</code> / <code>_critical</code></td><td><code>1.0</code> / <code>10.0</code></td><td>高于 <code>1.0</code> 触发 <code>Warn</code>；高于 <code>10.0</code> 触发 <code>Critical</code></td></tr><tr><td><code>crest_factor_warn</code> / <code>_critical</code></td><td><code>15.0</code> / <code>50.0</code></td><td>高于 <code>15.0</code> 触发 <code>Warn</code>；高于 <code>50.0</code> 触发 <code>Critical</code></td></tr><tr><td><code>layer_flow_ratio_min</code> / <code>_max</code></td><td><code>1e-2</code> / <code>1e2</code></td><td>超出 <code>[1e-2, 1e2]</code> 触发 <code>Warn</code>；超出 <code>[1e-3, 1e3]</code> 触发 <code>Critical</code></td></tr><tr><td><code>dead_fraction_warn</code></td><td><code>0.5</code></td><td>精确零值占比超过 <code>50%</code> 时触发 <code>Warn</code></td></tr><tr><td><code>z_score_spike_threshold</code></td><td><code>4.0</code></td><td>逐层 Welford 梯度 <span class="math">$L_2$</span> z-score 超过 <code>4.0σ</code> 时触发 <code>Warn</code></td></tr><tr><td><code>spectral_power_iters</code> / <code>eps</code></td><td><code>20</code> / <code>1e-12</code></td><td>控制 2D <span class="math">$\sigma_{\max}$</span> 迭代精度与防除零安全下界</td></tr></tbody></table></div>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop.inspect import NormChecker
-
-nc = NormChecker(z_score_spike_threshold=4.0)
-for step in range(1, 8):
-    scale = 25.0 if step == 7 else 1.0  # simulate a sudden step-7 gradient spike
-    rep = nc.observe_step(
-        step=step,
-        layers=[
-            {&quot;path_id&quot;: 0, &quot;layer_name&quot;: &quot;attn.q_proj&quot;, &quot;weights&quot;: [0.5, -0.3, 0.2, 0.4],
-             &quot;weight_shape&quot;: (2, 2), &quot;grads&quot;: [0.02 * scale, -0.01 * scale, 0.01 * scale, 0.02 * scale]},
-            {&quot;path_id&quot;: 1, &quot;layer_name&quot;: &quot;mlp.down&quot;, &quot;weights&quot;: [0.4, 0.1, -0.5, 0.3],
-             &quot;weight_shape&quot;: (2, 2), &quot;grads&quot;: [0.01, -0.02, 0.01, -0.01]},
-        ],
-        grad_clip_threshold=1.0,
-    )
-print(&quot;Step 7 findings:&quot;, rep[&quot;findings&quot;])
-print(&quot;Adjacent flow ratios:&quot;, rep[&quot;flow_ratios&quot;])
-print(&quot;Global clip saturation rate:&quot;, nc.global_clip_saturation_rate())</code></pre></div>
-<hr />
-<h2 id="5-diagnosticssuite-与-diagnosticscallback">5. <code>DiagnosticsSuite</code> 与 <code>DiagnosticsCallback</code><a class="anchor" href="#5-diagnosticssuite-与-diagnosticscallback" aria-label="Link to section">#</a></h2>
-<p><code>DiagnosticsSuite</code> 将 <code>NormChecker</code>、<code>JacobianLens</code> 与 <code>GradientChecker</code> 的输出统一汇总为单一 <code>DiagnosticsSnapshot</code>，并内置<strong>零外部依赖的导出器</strong>：</p>
-<ul><li><strong>RFC 8259 JSON（<code>to_json()</code> / <code>export_json()</code>）</strong>：严格遵循 RFC 8259 规范——非有限浮点数（<code>NaN</code>、<code>±Inf</code>）序列化为 <code>null</code>，同时完整保留精确的 <code>nan_count</code> / <code>pos_inf_count</code> 整数字段。非常适合作为 CI 回归门禁： ``<code>json { &quot;step&quot;: 100, &quot;model_name&quot;: &quot;transformer_7b&quot;, &quot;summary&quot;: { &quot;critical_count&quot;: 0, &quot;warn_count&quot;: 1, &quot;info_count&quot;: 0, &quot;has_critical&quot;: false, &quot;norm_layer_count&quot;: 32, &quot;jacobian_layer_count&quot;: 8, &quot;grad_check_count&quot;: 2, &quot;grad_check_passed_count&quot;: 2 }, &quot;norm_report&quot;: { &quot;step&quot;: 100, &quot;global_param_l2&quot;: 42.1, &quot;global_grad_l2&quot;: 0.85, &quot;layers&quot;: [], &quot;flow_ratios&quot;: [] }, &quot;jacobian_layers&quot;: [], &quot;grad_checks&quot;: [], &quot;findings&quot;: [] } </code>``</li><li><strong>GitHub 风格 Markdown（<code>to_markdown()</code> / <code>export_markdown()</code>）</strong>：可直接粘贴至 PR 评论、实验日志或 Slack/GitHub Actions 摘要。</li><li><strong>自包含交互式 SVG HTML（<code>to_html()</code> / <code>export_html()</code> + Python <code>_repr_html_()</code>）</strong>：零外部 JS 或 CDN 链接——可在任何浏览器中离线打开，并在 Jupyter Notebook 中自动内联渲染！</li><li><strong><code>DiagnosticsCallback</code>（<code>synop-framework</code>）</strong>：可直接挂载到任意 Layer 6 训练器（<code>SftTrainer</code>、<code>GrpoTrainer</code>、<code>PpoTrainer</code>、<code>DpoTrainer</code>、<code>EnvPpoTrainer</code> 等）。支持配置 <code>DiagnosticsCallbackConfig { model_name, every_n_steps, max_history, spike_z_threshold, stop_on_critical }</code>，或通过 <code>DiagnosticsCallback::with_probe(cfg, probe_fn)</code> 每 <span class="math">$N$</span> 步注入完整的 <code>JacobianLens</code> / <code>NormChecker</code> 快照。</li><li><strong>自动化 CI 门禁模式</strong>：在 10 步冒烟测试结束时解析 <code>to_json()</code>，若 <code>summary.has_critical == true</code> 或 <code>summary.grad_check_passed_count &lt; summary.grad_check_count</code> 则立即阻断流水线——在启动多节点大规模训练<em>之前</em>截获损坏的自定义内核、NaN 或 FP8 溢出。</li></ul>
-<hr />
-<h2 id="6-全部-6-种语言的完整可运行示例">6. 全部 6 种语言的完整可运行示例<a class="anchor" href="#6-全部-6-种语言的完整可运行示例" aria-label="Link to section">#</a></h2>
-<h3 id="1-pythonsynopinspect">1. Python（<code>synop.inspect</code>）<a class="anchor" href="#1-pythonsynopinspect" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import json, math
+let snap = DiagnosticsSnapshot::new(1, &quot;demo_mlp&quot;).with_norm_report(norm_rep);
+let _json = snap.to_json();
+let _cb = DiagnosticsCallback::with_probe(DiagnosticsCallbackConfig::default(),
+    Arc::new(move |step, _metrics| Some(DiagnosticsSnapshot::new(step as u64, &quot;demo_mlp&quot;))));</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import json, math
 from synop.inspect import JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite
 
-# 1. Richardson 4th-order gradient check + O(1) VJP-JVP adjoint test
+# 1. Richardson 4th-order gradient check, O(1) VJP-JVP adjoint, 2nd-order HVP &amp; determinism
 gc = GradientChecker(method=&quot;richardson4th&quot;, eps=1e-3, rtol=1e-6, atol=1e-8)
 g_rep = gc.check_scalar_grad(
     x=[0.5, -1.2, 0.8],
@@ -267,13 +323,29 @@ adj = gc.check_adjoint_vjp_jvp(
     vjp_fn=lambda u: [2.0 * u[0], -u[0] + u[1], 3.0 * u[1]],
 )
 assert adj[&quot;passed&quot;]
+assert gc.check_hessian_symmetry(dim=2, hvp_fn=lambda v: [2.0 * v[0] + v[1], v[0] + 5.0 * v[1]])[&quot;passed&quot;]
+assert gc.check_gradgrad(
+    x=[0.4, -0.7], v=[1.0, -0.5], analytic_hvp=[1.5, -1.5],
+    grad_fn=lambda pt: [2.0 * pt[0] + pt[1], pt[0] + 5.0 * pt[1]],
+)[&quot;passed&quot;]
+assert gc.check_determinism(eval_fn=lambda: [0.125, -2.5, 1.0])[&quot;bitwise_deterministic&quot;]
 
-# 2. Exact Jacobian SVD + matrix-free spectral analysis
+# 2. Exact Jacobian SVD, dynamical isometry profile &amp; sensitivity map
 spec = JacobianLens.analyze_exact_matrix([3.0, 0.0, 4.0, 0.0, 0.0, 2.0], out_dim=3, in_dim=2)
 assert math.isclose(spec[&quot;sigma_max&quot;], 5.0, rel_tol=1e-12)
 
-# 3. NormChecker standalone + DiagnosticsSuite unified dashboard (renders inline in Jupyter!)
-nc = NormChecker()
+lens = JacobianLens(power_iters=40, top_k=4, hutchinson_probes=64, seed=42)
+profile = lens.analyze_dynamical_isometry([
+    (&quot;embed&quot;, 4, 4, lambda v: [1.0 * x for x in v], lambda u: [1.0 * y for y in u]),
+    (&quot;bottleneck&quot;, 4, 4, lambda v: [1e-4 * x for x in v], lambda u: [1e-4 * y for y in u]),
+    (&quot;mlp_block&quot;, 4, 4, lambda v: [250.0 * x for x in v], lambda u: [250.0 * y for y in u]),
+    (&quot;lm_head&quot;, 4, 4, lambda v: [0.95 * x for x in v], lambda u: [0.95 * y for y in u]),
+])
+assert profile[&quot;worst_vanishing_layer&quot;] == 1 and profile[&quot;worst_exploding_layer&quot;] == 2
+sens = JacobianLens.sensitivity_from_matrix([1.0, 0.0, 3.0, 0.0, 2.0, 4.0], out_dim=2, in_dim=3, top_k=2)
+
+# 3. NormChecker + DiagnosticsSuite unified dashboard (renders inline in Jupyter via _repr_html_)
+nc = NormChecker(z_score_spike_threshold=4.0)
 t_norms = nc.compute_tensor_norms([0.1, -0.4, 1.2, 0.8], matrix_shape=(2, 2))
 print(&quot;FP8 headroom (dB):&quot;, t_norms[&quot;fp8_e4m3_headroom_db&quot;], &quot;spectral:&quot;, t_norms[&quot;spectral_norm&quot;])
 
@@ -284,30 +356,7 @@ suite.record_jacobian(path_id=0, layer_name=&quot;fc1&quot;, spectrum_dict=spec)
 suite.record_grad_check(path_id=0, name=&quot;cubic_loss&quot;, report_dict=g_rep)
 assert not suite.has_critical
 payload = json.loads(suite.to_json())
-html = suite.to_html()  # also returned by suite._repr_html_() in Jupyter</code></pre></div>
-<h3 id="2-rustsynop-inspect-diagnosticscallback">2. Rust（<code>synop_inspect</code> + <code>DiagnosticsCallback</code>）<a class="anchor" href="#2-rustsynop-inspect-diagnosticscallback" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use std::sync::Arc;
-use synop_framework::{DiagnosticsCallback, DiagnosticsCallbackConfig};
-use synop_inspect::{
-    DiagnosticsSnapshot, FiniteDiffMethod, GradCheckConfig, GradientChecker,
-    JacobianLens, JacobianLensConfig, LayerNormInput, NormChecker, NormCheckerConfig,
-};
-
-let gc = GradientChecker::new(GradCheckConfig::for_method(FiniteDiffMethod::Richardson4th));
-let rep = gc.check_scalar_grad(&amp;[0.5, -1.2], &amp;[0.75, 4.32], |x| Ok(x.iter().map(|v| v * v * v).sum()))?;
-assert!(rep.passed);
-
-let spec = JacobianLens::analyze_exact_matrix(&amp;[3.0, 0.0, 4.0, 0.0, 0.0, 2.0], 3, 2)?;
-let mut nc = NormChecker::new(NormCheckerConfig::default())?;
-let norm_rep = nc.observe_step(1, &amp;[LayerNormInput::new(0, &quot;fc1&quot;, &amp;[0.1, -0.4, 1.2, 0.8])
-    .with_weight_shape(2, 2).with_grads(&amp;[0.01, -0.02, 0.03, 0.01])], Some(1.0))?;
-
-let snap = DiagnosticsSnapshot::new(1, &quot;demo_mlp&quot;).with_norm_report(norm_rep);
-let _json = snap.to_json();
-let _cb = DiagnosticsCallback::with_probe(DiagnosticsCallbackConfig::default(),
-    Arc::new(move |step, _metrics| Some(DiagnosticsSnapshot::new(step as u64, &quot;demo_mlp&quot;))));</code></pre></div>
-<h3 id="3-typescriptsynopcore-node-api-v9">3. TypeScript（<code>@synop/core</code> Node-API v9）<a class="anchor" href="#3-typescriptsynopcore-node-api-v9" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-ts">import { JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite } from &quot;@synop/core&quot;;
+html = suite.to_html()</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-ts">import { JacobianLens, GradientChecker, NormChecker, DiagnosticsSuite } from &quot;@synop/core&quot;;
 
 const spec = JacobianLens.analyzeExactMatrix([4.0, 0.0, 0.0, 0.9, 0.0, 1.2], 3, 2);
 const gc = new GradientChecker({ method: &quot;richardson4th&quot;, eps: 1e-3, rtol: 1e-6, atol: 1e-8 });
@@ -316,12 +365,10 @@ const tNorm = new NormChecker().computeTensorNorms([0.1, -0.4, 1.2, 0.8], [2, 2]
 
 using suite = new DiagnosticsSuite(&quot;ts_model&quot;);
 suite.observeLayer(&quot;fc1&quot;, [0.1, -0.4, 1.2, 0.8], { shape: [2, 2], grads: [0.01, -0.02, 0.03, 0.01] });
-const html: string = suite.toHtml();</code></pre></div>
-<h3 id="4-c20synopdiagnosticshpp严格兼容--fno-exceptions">4. C++20（<code>synop/diagnostics.hpp</code>，严格兼容 <code>-fno-exceptions</code>）<a class="anchor" href="#4-c20synopdiagnosticshpp严格兼容--fno-exceptions" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-cpp">#include &quot;synop/diagnostics.hpp&quot;
+const html: string = suite.toHtml();</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-cpp">#include &quot;synop/diagnostics.hpp&quot;
 using namespace synop::diagnostics;
 
-// 1. 4th-order Richardson gradient check + matrix-free O(1) adjoint check
+// 4th-order Richardson gradient check + matrix-free O(1) adjoint check (-fno-exceptions clean)
 const double x[2] = {0.5, -1.2}, grad[2] = {0.75, 4.32};
 auto gc = grad_check_scalar(x, grad, [](std::span&lt;const double&gt; pt) {
     return pt[0]*pt[0]*pt[0] + pt[1]*pt[1]*pt[1];
@@ -340,9 +387,7 @@ if (gc.has_value() &amp;&amp; gc-&gt;info.passed != 0 &amp;&amp; adj.has_value()
         (void)suite-&gt;observe_layer(1, 0, &quot;fc1&quot;, w, 2, 2, g);
         auto json = suite-&gt;export_json(); // RFC 8259 JSON, zero C++ exceptions
     }
-}</code></pre></div>
-<h3 id="5-c-unitysynopinspect">5. C# / Unity（<code>SynOP.Inspect</code>）<a class="anchor" href="#5-c-unitysynopinspect" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-csharp">using SynOP.Inspect;
+}</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-csharp">using SynOP.Inspect;
 using SynOP.Safety;
 
 var spec = JacobianLens.AnalyzeExactMatrix(new[] { 3.0, 0.0, 0.0, 0.0, 4.0, 0.0 }, 2, 3).Unwrap();
@@ -356,9 +401,7 @@ suite.ObserveLayer(
     step: 1, pathId: 0, layerName: &quot;policy_head&quot;,
     weights: new[] { 0.1f, -0.4f, 1.2f, 0.8f }, rows: 2, cols: 2,
     grads: new[] { 0.01f, -0.02f, 0.03f, 0.01f }).Unwrap();
-string html = suite.ExportHtml().Unwrap();</code></pre></div>
-<h3 id="6-java-23-panama-ffmrssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM（<code>rs.synop.diagnostics.Diagnostics</code>）<a class="anchor" href="#6-java-23-panama-ffmrssynopdiagnosticsdiagnostics" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-java">import rs.synop.diagnostics.*;
+string html = suite.ExportHtml().Unwrap();</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-java">import rs.synop.diagnostics.*;
 import rs.synop.diagnostics.Diagnostics.*;
 
 JacobianSpectrum spec = JacobianLens.analyzeExactMatrix(
@@ -371,13 +414,35 @@ try (DiagnosticsSuite suite = DiagnosticsSuite.create(&quot;jvm_model&quot;).unw
         new float[]{0.01f, -0.02f, 0.03f, 0.01f}, null, 1.0).unwrap();
     String json = suite.exportJson().unwrap();
     String html = suite.exportHtml().unwrap();
+}</code></pre></div></div></div>
+<h2 id="5-深度参考">5. 深度参考<a class="anchor" href="#5-深度参考" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>诊断严重级别与阈值规范</summary><div class="ref-fold-body"><h4 id="severitylevel导出器与-ci-门禁模式"><code>SeverityLevel</code>、导出器与 CI 门禁模式<a class="anchor" href="#severitylevel导出器与-ci-门禁模式" aria-label="Link to section">#</a></h4>
+<ul><li><strong>严重分级</strong>：<code>SeverityLevel::Info = 0</code>、<code>SeverityLevel::Warn = 1</code>、<code>SeverityLevel::Critical = 2</code>。</li><li><strong>导出器</strong>：<code>to_json()</code> / <code>export_json()</code>（兼容 RFC 8259；非有限浮点序列化为 <code>null</code>，同时保留精确 <code>nan_count</code>/<code>pos_inf_count</code>）、<code>to_markdown()</code> / <code>export_markdown()</code>，以及离线自包含 SVG <code>to_html()</code> / <code>export_html()</code>（Jupyter 中支持 <code>_repr_html_()</code>）。</li><li><strong>CI 门禁</strong>：若 10 步冒烟测试中出现 <code>summary.has_critical == true</code> 或 <code>summary.grad_check_passed_count &lt; summary.grad_check_count</code>，立即判定失败。</li></ul>
+<div class="code-block"><div class="code-bar"><span class="code-lang">json</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-json">{
+  &quot;step&quot;: 100,
+  &quot;model_name&quot;: &quot;transformer_7b&quot;,
+  &quot;summary&quot;: {
+    &quot;critical_count&quot;: 0, &quot;warn_count&quot;: 1, &quot;info_count&quot;: 0, &quot;has_critical&quot;: false,
+    &quot;norm_layer_count&quot;: 32, &quot;jacobian_layer_count&quot;: 8,
+    &quot;grad_check_count&quot;: 2, &quot;grad_check_passed_count&quot;: 2
+  },
+  &quot;norm_report&quot;: { &quot;step&quot;: 100, &quot;global_param_l2&quot;: 42.1, &quot;global_grad_l2&quot;: 0.85, &quot;layers&quot;: [], &quot;flow_ratios&quot;: [] },
+  &quot;jacobian_layers&quot;: [], &quot;grad_checks&quot;: [], &quot;findings&quot;: []
 }</code></pre></div>
-<hr />
-<h2 id="7-诊断分诊速查表">7. 诊断分诊速查表<a class="anchor" href="#7-诊断分诊速查表" aria-label="Link to section">#</a></h2>
-<p>每当训练停滞、发散或出现异常梯度时，可按此速查表快速定位根因：</p>
-<div class="table-wrap"><table><thead><tr><th>观测现象</th><th>检查指标 / 工具</th><th>常见根因</th><th>具体修复方案</th></tr></thead><tbody><tr><td>新写的自定义算子导致损失立刻停滞</td><td><code>GradientChecker::check_adjoint_vjp_jvp</code> 与 <code>check_scalar_grad</code>（<code>Richardson4th</code>）</td><td>自定义 VJP 存在符号反转、漏掉转置或丢失归约缩放系数</td><td>修正反向公式直至 <code>adjoint</code> 在机器精度 <span class="math">$\epsilon$</span> 通过且 <code>Richardson4th</code> 误差 <code>&lt; 1e-8</code></td></tr><tr><td>深层网络只有顶层在学，浅层完全冻结</td><td><code>JacobianLens::analyze_dynamical_isometry</code>（<code>cumulative_log_gain</code>、<code>worst_vanishing_layer</code>）与 <code>NormChecker::flow_ratios</code></td><td>瓶颈层或残差分支出现 <span class="math">$\sigma_{\max} \ll 1$</span> 或 <span class="math">$\chi_1 \ll 1$</span></td><td>切换为正交/muP 初始化，增加 Pre-LN / RMSNorm，或将残差分支按 <span class="math">$1/\sqrt{2L}$</span> 缩放</td></tr><tr><td>健康运行数百步后突然出现 <code>NaN</code></td><td><code>NormChecker</code>：<code>grad_norm_z_score &gt; 4.0</code>、<code>crest_factor &gt; 50</code>、<code>fp8_e4m3_headroom_db &lt; 0</code></td><td>注意力 logit 离群尖峰或 FP8 E4M3 饱和（<code>&gt; 448.0</code>）</td><td>启用 QK-Norm / logit 软截断，应用 SmoothQuant 通道均衡，接入 <code>VerifiedGrads::clip_and_verify</code></td></tr><tr><td>训练剧烈震荡，权重剧烈漂移</td><td><code>update_to_weight_ratio &gt; 1e-2</code>（或 <code>&gt; 1e-1</code> 严重告警）且 <code>clip_saturation_rate &gt; 0.5</code></td><td>学习率过高或 AdamW 预热步数过短</td><td>将峰值学习率降低 2–3×，延长预热，确保 <code>update_to_weight_ratio</code> 稳定落入 <span class="math">$10^{-4}\text{–}10^{-2}$</span></td></tr><tr><td>BF16 / 混合精度下静默丢失精度</td><td><code>bf16_min_normal_margin &lt; 0</code> 或 <code>subnormal_fraction</code> 持续上升</td><td>极小梯度或损失值冲刷至 BF16 非规格化数或零</td><td>启用 <code>GradScaler</code> 动态损失缩放，或将累加器与对数概率归约保持在 <code>f32</code></td></tr><tr><td>表征 / LoRA 坍缩（输出多样性骤降）</td><td><code>stable_rank</code> / <code>effective_rank</code> 跌向 <code>1.0</code>；<code>zero_fraction &gt; 0.5</code></td><td>权重衰减过激、ReLU 神经元死亡或秩-1 梯度主导</td><td>将 ReLU 换为 SiLU/GELU，降低归一化/偏置层的权重衰减，使用 <code>GradConflictAnalyzer</code> 检查多任务冲突</td></tr><tr><td>相同种子在不同运行中产生不同损失曲线</td><td><code>GradientChecker::check_determinism</code>（<code>bitwise_deterministic == false</code>）</td><td>非确定性 GPU <code>atomicAdd</code>、未播种的 dropout 或线程竞态</td><td>启用确定性归约内核，并将 L0 <code>PhiloxRng</code> 种子贯穿所有随机算子</td></tr><tr><td>二阶优化器 / MAML / 元梯度发散</td><td><code>GradientChecker::check_hessian_symmetry</code> 与 <code>check_gradgrad</code></td><td>二阶 HVP 计算图不对称或陈旧（<code>u^T H v != v^T H u</code>）</td><td>正确保留一阶计算图，并在训练前验证 HVP 对称性误差 <code>&lt; 1e-6</code></td></tr></tbody></table></div><nav class="pager"><a href="05-universal-rl-and-post-training.html">&larr; 05. 通用强化学习与后训练</a><a href="07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器 &rarr;</a></nav>
+<h4 id="normchecker-单张量指标与步级阈值"><code>NormChecker</code> 单张量指标与步级阈值<a class="anchor" href="#normchecker-单张量指标与步级阈值" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>指标 / 配置字段</th><th>公式 / 默认值</th><th>健康区间与告警触发</th></tr></thead><tbody><tr><td><code>l1_norm</code>、<code>l2_norm</code>、<code>linf_norm</code>、<code>rms_norm</code></td><td><span class="math">$\sum \lvert x_i \rvert$</span>、<span class="math">$\sqrt{\sum x_i^2}$</span>、<span class="math">$\max \lvert x_i \rvert$</span>、<span class="math">$\sqrt{\frac{1}{N}\sum x_i^2}$</span></td><td>跨宽度尺度对比</td></tr><tr><td><code>crest_factor</code>（<code>crest_factor_warn</code> / <code>_critical</code>）</td><td><span class="math">$L_\infty / \max(\text{RMS}, \epsilon)$</span>；<code>15.0</code> / <code>50.0</code></td><td><code>Warn &gt; 15.0</code>、<code>Critical &gt; 50.0</code>（logit/量化离群峰）</td></tr><tr><td><code>zero_fraction</code>（<code>dead_fraction_warn</code>）</td><td><span class="math">$\frac{1}{N}\sum \mathbb{1}[x_i = 0]$</span>；<code>0.5</code></td><td><code>Warn &gt; 50%</code>（死亡 ReLU / 坍塌 LoRA）</td></tr><tr><td><code>subnormal_fraction</code>、<code>nan_count</code>、<code>pos_inf_count</code>、<code>neg_inf_count</code></td><td>IEEE-754 <code>f32</code> 次正规数与精确非有限计数</td><td>任意非有限值即触发 <code>Critical</code></td></tr><tr><td><code>fp8_e4m3_headroom_db</code></td><td><span class="math">$20\log_{10}(448.0 / \max(L_\infty, \epsilon))$</span>（<code>FP8_E4M3_MAX_FINITE = 448.0</code>）</td><td>负值 = FP8 E4M3 溢出/饱和</td></tr><tr><td><code>bf16_min_normal_margin</code></td><td><span class="math">$\log_{10}(\min_{x_i \neq 0}\lvert x_i \rvert / 2^{-126})$</span>（<code>BF16_MIN_NORMAL = f32::MIN_POSITIVE</code>）</td><td>负值 = BF16 次正规下溢风险</td></tr><tr><td><code>spectral_norm</code> 与 <code>stable_rank</code></td><td><span class="math">$\sigma_{\max}(W)$</span>（<code>spectral_power_iters = 20</code>）与 <span class="math">$\lVert W \rVert_F^2 / \sigma_{\max}^2$</span></td><td>传入 <code>matrix_shape = (rows, cols)</code> 时计算</td></tr><tr><td><code>grad_weight_ratio_warn</code> / <code>_critical</code></td><td><span class="math">$\lVert \nabla W \rVert_2 / \lVert W \rVert_2$</span>；<code>1.0</code> / <code>10.0</code></td><td><code>Warn &gt; 1.0</code>、<code>Critical &gt; 10.0</code></td></tr><tr><td><code>update_weight_ratio_min</code> / <code>_max</code> / <code>_critical</code></td><td><span class="math">$\lVert \Delta W \rVert_2 / \lVert W \rVert_2$</span>；<code>1e-5</code> / <code>1e-2</code> / <code>1e-1</code></td><td>健康区间 <span class="math">$10^{-4}\text{–}10^{-2}$</span>；超出 <code>[1e-5, 1e-2]</code> 报 <code>Warn</code>，<code>&gt; 1e-1</code> 报 <code>Critical</code></td></tr><tr><td><code>layer_flow_ratio_min</code> / <code>_max</code></td><td><span class="math">$\lVert \nabla_{\text{from}} \rVert_2 / \max(\lVert \nabla_{\text{to}} \rVert_2, \epsilon)$</span>；<code>1e-2</code> / <code>1e2</code></td><td>超出 <code>[1e-2, 1e2]</code> 报 <code>Warn</code>；超出 <code>[1e-3, 1e3]</code> 报 <code>Critical</code></td></tr><tr><td><code>z_score_spike_threshold</code> / <code>clip_saturation_rate</code></td><td>4 阶 <code>OnlineWelfordState</code>；<code>4.0</code>（<code>DiagnosticsCallback</code> 中为 <code>4.5</code>）</td><td><code>Warn &gt; 4.0σ</code>；持续裁剪饱和 <code>&gt; 50%</code> 提示学习率过高</td></tr></tbody></table></div>
+<h4 id="jacobianlens-求解区间指标与默认值"><code>JacobianLens</code> 求解区间、指标与默认值<a class="anchor" href="#jacobianlens-求解区间指标与默认值" aria-label="Link to section">#</a></h4>
+<ul><li><strong>精确循环 Jacobi SVD</strong>（<span class="math">$\min(m, n) \le 32$</span>）：通过 <code>exact_jacobian_from_jvp</code>（<span class="math">$n$</span> 次调用）、<code>exact_jacobian_from_vjp</code>（<span class="math">$m$</span> 次调用）或 <code>exact_jacobian_from_fd</code> 显式构造 <span class="math">$J$</span>；在 <span class="math">$J^\top J$</span> 或 <span class="math">$J J^\top$</span> 上执行最多 128 轮纯 Rust <code>f64</code> 循环 Jacobi 扫描（<span class="math">$O(mn)$</span> 内存、<span class="math">$O(\min(m,n)^3)$</span> SVD）。</li><li><strong>无矩阵 Hutchinson + 子空间 Rayleigh-Ritz</strong>（<span class="math">$d \ge 256$</span>）：使用 <code>hutchinson_probes = 32</code> 个确定性 <code>PhiloxRng</code> Rademacher 探针（<span class="math">$\widehat{\lVert J \rVert_F^2} = \frac{1}{P}\sum_r \lVert J z_r \rVert_2^2$</span>）配合两遍改进 Gram-Schmidt 子空间迭代（<code>power_iters = 32</code>、<code>top_k = 8</code>、过采样 <code>+2</code>），内存仅 <span class="math">$O((m+n)k)$</span>。</li></ul>
+<div class="table-wrap"><table><thead><tr><th>字段 / 配置</th><th>公式 / 默认值</th><th>诊断含义</th></tr></thead><tbody><tr><td><code>sigma_max</code> / <code>sigma_min</code></td><td><span class="math">$\lVert J \rVert_2$</span> / 最小奇异值</td><td>目标接近 <code>1.0</code>；<code>vanishing_threshold = 1e-3</code>、<code>exploding_threshold = 1e2</code></td></tr><tr><td><code>condition_number</code>（<span class="math">$\kappa$</span>）</td><td><span class="math">$\sigma_{\max} / \sigma_{\min}$</span></td><td><code>&lt; 10</code> 为理想；<code>ill_conditioned_threshold = 1e4</code></td></tr><tr><td><code>mean_squared_gain_chi1</code>（<span class="math">$\chi_1$</span>）</td><td><span class="math">$\lVert J \rVert_F^2 / n_{\text{in}} = \frac{1}{n_{\text{in}}}\sum_i \sigma_i^2$</span></td><td>动力学等距目标：<span class="math">$\chi_1 \approx 1.0$</span></td></tr><tr><td><code>stable_rank</code> / <code>effective_rank</code></td><td><span class="math">$\lVert J \rVert_F^2 / \sigma_{\max}^2$</span> / <span class="math">$\exp(-\sum_i p_i \ln p_i)$</span></td><td>当 <span class="math">$\text{stable\_rank} / \min(m, n) &lt; 0.15$</span>（<code>rank_collapse_ratio</code>）时标记秩坍塌</td></tr><tr><td><code>cumulative_log_gain</code> / <code>SensitivityMap</code></td><td><span class="math">$\sum_{\ell} \ln \sigma_{\max}^{(\ell)}$</span> / 列与行 <span class="math">$L_2$</span> 范数</td><td>约束深度缩放（<span class="math">$e^{\pm 30} \approx 10^{\pm 13}$</span>）；<code>top_influential_inputs</code> 暴露捷径特征</td></tr><tr><td><code>seed</code> / <code>eps</code></td><td><code>0x51A0_7AC0</code> / <code>1e-12</code></td><td>逐比特一致的 L0 <code>PhiloxRng</code> 探针序列</td></tr></tbody></table></div>
+<h4 id="gradientchecker-通过准则与二阶检验"><code>GradientChecker</code> 通过准则与二阶检验<a class="anchor" href="#gradientchecker-通过准则与二阶检验" aria-label="Link to section">#</a></h4>
+<ul><li><strong>逐元素通过准则</strong>：<span class="math">$\lvert a_i - n_i \rvert \le \text{atol} + \text{rtol} \cdot \lvert n_i \rvert$</span>（默认 <code>rtol = 1e-4</code>、<code>atol = 1e-5</code>），报告 <code>max_abs_err</code>、<code>max_rel_err</code>、<code>mean_abs_err</code>、<code>worst_index</code>、<code>analytic_at_worst</code>、<code>numeric_at_worst</code> 与 <code>non_finite_count</code>。</li><li><strong>二阶与确定性检验</strong>：<code>check_hessian_symmetry</code>（<span class="math">$u^\top H v \stackrel{?}{=} v^\top H u$</span>）、<code>check_gradgrad</code>（方向 HVP 对比 <span class="math">$\nabla f(x + tv)$</span> 有限差分）以及 <code>check_determinism</code>（<code>determinism_trials = 4</code>，原始 <code>f64::to_bits</code> 对比 + <code>subnormal_count</code>）。</li></ul></div></details>
+<details class="ref-fold"><summary>完整诊断 API 与 C99 FFI 接口</summary><div class="ref-fold-body"><h4 id="rust-synop-inspect-模块地图cratessynop-inspectsrclibrs">Rust <code>synop-inspect</code> 模块地图（<code>crates/synop-inspect/src/lib.rs</code>）<a class="anchor" href="#rust-synop-inspect-模块地图cratessynop-inspectsrclibrs" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>模块</th><th>公开类型与函数</th></tr></thead><tbody><tr><td><code>session</code></td><td><code>ActiveSessionRegistry</code>、<code>ProbeSession</code>、<code>StepBoundaryMarker</code>（32B seqlock）、<code>ProbeSessionStream</code>、<code>OnlineWelfordState</code>、<code>ProbeWeavePlan</code>、<code>ActiveProbeSignature</code></td></tr><tr><td><code>telemetry_reports</code></td><td><code>HwTelemetrySample</code>（48B）、<code>TelemetryCollector</code>、<code>InspectReport</code>、<code>DiagnosticFinding</code>、<code>SeverityLevel</code></td></tr><tr><td><code>param_grad</code></td><td><code>ParamMatrixSpectralAnalyzer</code>（ESD/MP/Hill-<span class="math">$\alpha$</span>）、<code>ParamDistributionAnalyzer</code>、<code>ParamSnapshotDeltaAnalyzer</code>、<code>GradTap</code>（32B）、<code>GradConflictAnalyzer</code>、<code>GradScaleAndSnrAnalyzer</code>、<code>scan_non_finite</code></td></tr><tr><td><code>ext</code></td><td><code>HessianSpectrumProbe</code>、<code>ActivationDistributionProbe</code>、<code>ChannelEqualizationPlan</code>、<code>RepresentationSimilarityProbe</code>（<code>linear_cka</code>、<code>orthogonal_procrustes</code>）、<code>QuantSensitivityForensics</code>（<code>observe_n_shadow_tap</code>、<code>recommend_precision_map</code>）、<code>analyze_attention_weights</code>、<code>analyze_moe_routing</code>、<code>analyze_spike_rates</code>、<code>AnalyzerPlugin</code></td></tr><tr><td><code>jacobian_lens</code></td><td><code>JacobianLens</code>、<code>JacobianLensConfig</code>、<code>JacobianSpectrumReport</code>、<code>DynamicalIsometryProfile</code>、<code>SensitivityMap</code></td></tr><tr><td><code>grad_checker</code></td><td><code>GradientChecker</code>、<code>GradCheckConfig</code>、<code>FiniteDiffMethod</code>、<code>GradCheckReport</code>、<code>AdjointCheckReport</code>、<code>HessianSymmetryReport</code>、<code>DeterminismCheckReport</code></td></tr><tr><td><code>norm_checker</code></td><td><code>NormChecker</code>、<code>NormCheckerConfig</code>、<code>LayerNormInput</code>、<code>TensorNormMetrics</code>、<code>NormCheckReport</code>、<code>LayerFlowRatio</code>、<code>FP8_E4M3_MAX_FINITE</code>、<code>BF16_MIN_NORMAL</code></td></tr><tr><td><code>diagnostics</code></td><td><code>DiagnosticsSuite</code>、<code>DiagnosticsSnapshot</code>（+ <code>synop_framework::DiagnosticsCallback</code>）</td></tr></tbody></table></div>
+<h4 id="纯-iso-c99-abicppincludesynopsynop-c-diagnosticsh">纯 ISO C99 ABI（<code>cpp/include/synop/synop_c_diagnostics.h</code>）<a class="anchor" href="#纯-iso-c99-abicppincludesynopsynop-c-diagnosticsh" aria-label="Link to section">#</a></h4>
+<ul><li><strong>回调（3）</strong>：<code>SynopDiagScalarFn</code>、<code>SynopDiagVecFn</code>、<code>SynopDiagDropFn</code></li><li><strong>不透明句柄（1）</strong>：<code>SynopDiagnosticsSuiteHandle</code></li><li><strong>定长 POD 结构体（5）</strong>：<code>SynopJacobianSpectrumInfo</code>（80B）、<code>SynopGradCheckInfo</code>（56B）、<code>SynopAdjointCheckInfo</code>（48B）、<code>SynopTensorNormInfo</code>（112B）、<code>SynopLayerHealthInfo</code>（64B）</li><li><strong>差分模板常量（3）</strong>：<code>SYNOP_FD_FORWARD_1ST</code>（<code>0u</code>）、<code>SYNOP_FD_CENTRAL_2ND</code>（<code>1u</code>）、<code>SYNOP_FD_RICHARDSON_4TH</code>（<code>2u</code>）</li><li><strong>C99 函数（16）</strong>：</li><li>Jacobian：<code>synop_diag_jacobian_exact_matrix</code>、<code>synop_diag_jacobian_matrix_free</code>、<code>synop_diag_jacobian_sensitivity</code></li><li>梯度：<code>synop_diag_grad_check_scalar</code>、<code>synop_diag_grad_check_adjoint</code>、<code>synop_diag_grad_check_hessian_symmetry</code></li><li>范数：<code>synop_diag_tensor_norms</code></li><li>套件生命周期与导出：<code>synop_diag_suite_new</code>、<code>synop_diag_suite_free</code>、<code>synop_diag_suite_observe_layer</code>、<code>synop_diag_suite_record_jacobian</code>、<code>synop_diag_suite_record_grad_check</code>、<code>synop_diag_suite_export_json</code>、<code>synop_diag_suite_export_markdown</code>、<code>synop_diag_suite_export_html</code>、<code>synop_diag_suite_has_critical</code></li></ul></div></details>
+<details class="ref-fold"><summary>故障现象 -&gt; 诊断工具分诊表</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>观测现象</th><th>优先检查的指标 / 工具</th><th>常见根因</th><th>具体修复</th></tr></thead><tbody><tr><td>新自定义算子导致损失停滞</td><td><code>GradientChecker::check_adjoint_vjp_jvp</code> 与 <code>check_scalar_grad</code>（<code>Richardson4th</code>）</td><td>自定义 VJP 中存在符号翻转、漏转置或丢失归约缩放</td><td>修复反向规则直至 <code>adjoint</code> 达机器 <span class="math">$\epsilon$</span> 且 <code>Richardson4th</code> <code>&lt; 1e-8</code></td></tr><tr><td>深层网络仅顶层在学，浅层冻结</td><td><code>JacobianLens::analyze_dynamical_isometry</code>（<code>cumulative_log_gain</code>、<code>worst_vanishing_layer</code>）与 <code>NormChecker::flow_ratios</code></td><td>瓶颈层或残差分支 <span class="math">$\sigma_{\max} \ll 1$</span> 或 <span class="math">$\chi_1 \ll 1$</span></td><td>采用正交/muP 初始化、Pre-LN / RMSNorm 或 <span class="math">$1/\sqrt{2L}$</span> 残差缩放</td></tr><tr><td>正常训练数百步后突发 <code>NaN</code></td><td><code>NormChecker</code>：<code>grad_norm_z_score &gt; 4.0</code>、<code>crest_factor &gt; 50</code>、<code>fp8_e4m3_headroom_db &lt; 0</code></td><td>注意力 logit 离群峰或 FP8 E4M3 饱和（<code>&gt; 448.0</code>）</td><td>启用 QK-Norm / logit soft-capping、应用 SmoothQuant（<code>ChannelEqualizationPlan</code>）、接入 <code>VerifiedGrads::clip_and_verify</code></td></tr><tr><td>训练剧烈震荡、权重发散</td><td><code>update_to_weight_ratio &gt; 1e-2</code>（<code>&gt; 1e-1</code> 为 Critical）且 <code>clip_saturation_rate &gt; 0.5</code></td><td>学习率过高或 AdamW 预热过短</td><td>将峰值学习率降至 1/2–1/3、延长预热，确认 <code>update_to_weight_ratio</code> 落回 <span class="math">$10^{-4}\text{–}10^{-2}$</span></td></tr><tr><td>BF16 / 混合精度下静默掉点</td><td><code>bf16_min_normal_margin &lt; 0</code> 或 <code>subnormal_fraction</code> 攀升</td><td>微小梯度下溢为 BF16 次正规数或零</td><td>启用 <code>GradScaler</code> 动态损失缩放，或将对数概率/累加归约保持在 <code>f32</code></td></tr><tr><td>表征或 LoRA 坍塌</td><td><code>stable_rank</code> / <code>effective_rank -&gt; 1.0</code>、<code>zero_fraction &gt; 0.5</code>、<code>linear_cka</code> 下滑</td><td>权重衰减过大、死亡 ReLU 单元或秩-1 梯度主导</td><td>将 ReLU 换为 SiLU/GELU、对 norm/bias 关闭权重衰减、排查 <code>GradConflictAnalyzer</code></td></tr><tr><td>同一种子跑出不同损失曲线</td><td><code>GradientChecker::check_determinism</code>（<code>bitwise_deterministic == false</code>）</td><td>非确定性 GPU <code>atomicAdd</code>、未固定种子的 dropout 或竞态</td><td>开启确定性归约，并将 L0 <code>PhiloxRng</code> 种子贯穿所有随机算子</td></tr><tr><td>二阶优化器 / MAML / 元梯度发散</td><td><code>GradientChecker::check_hessian_symmetry</code> 与 <code>check_gradgrad</code></td><td>二阶 HVP 图不对称或陈旧（<span class="math">$u^\top H v \neq v^\top H u$</span>）</td><td>干净保留一阶计算图，并在训练前校验 HVP 对称误差 <code>&lt; 1e-6</code></td></tr></tbody></table></div></div></details><nav class="pager"><a href="05-universal-rl-and-post-training.html">&larr; 05. 通用强化学习与后训练</a><a href="07-synop-central-hub-transpiler.html">07. SynOP 中心枢纽转译器 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-架构总览">1. 架构总览</a><a class="lvl-2" href="#2-jacobianlens-谱几何与动力学等距性">2. JacobianLens — 谱几何与动力学等距性</a><a class="lvl-3" href="#精确-jacobi-svd-vs-无矩阵随机探针">精确 Jacobi SVD vs 无矩阵随机探针</a><a class="lvl-3" href="#如何解读-jacobianspectrumreport动力学等距性与灵敏度图">如何解读 JacobianSpectrumReport、动力学等距性与灵敏度图</a><a class="lvl-3" href="#jacobianlensconfig-默认值与实践指南">JacobianLensConfig 默认值与实践指南</a><a class="lvl-2" href="#3-gradientchecker-4-模式数值与伴随梯度校验">3. GradientChecker — 4 模式数值与伴随梯度校验</a><a class="lvl-3" href="#全部-4-种校验模式的完整推导与对比">全部 4 种校验模式的完整推导与对比</a><a class="lvl-3" href="#模式选择速查表">模式选择速查表</a><a class="lvl-3" href="#通过失败容差与二阶-确定性检查">通过/失败容差与二阶 / 确定性检查</a><a class="lvl-2" href="#4-normchecker-多范数精度裕量与-welford-尖峰告警">4. NormChecker — 多范数、精度裕量与 Welford 尖峰告警</a><a class="lvl-3" href="#单张量指标经由-compute-tensor-norms-返回-tensornormmetrics">单张量指标（经由 compute_tensor_norms 返回 TensorNormMetrics）</a><a class="lvl-3" href="#步级层间比率梯度流与四阶在线-welford-尖峰检测observe-step">步级层间比率、梯度流与四阶在线 Welford 尖峰检测（observe_step）</a><a class="lvl-3" href="#normcheckerconfig-阈值汇总">NormCheckerConfig 阈值汇总</a><a class="lvl-2" href="#5-diagnosticssuite-与-diagnosticscallback">5. DiagnosticsSuite 与 DiagnosticsCallback</a><a class="lvl-2" href="#6-全部-6-种语言的完整可运行示例">6. 全部 6 种语言的完整可运行示例</a><a class="lvl-3" href="#1-pythonsynopinspect">1. Python（synop.inspect）</a><a class="lvl-3" href="#2-rustsynop-inspect-diagnosticscallback">2. Rust（synop_inspect + DiagnosticsCallback）</a><a class="lvl-3" href="#3-typescriptsynopcore-node-api-v9">3. TypeScript（@synop/core Node-API v9）</a><a class="lvl-3" href="#4-c20synopdiagnosticshpp严格兼容--fno-exceptions">4. C++20（synop/diagnostics.hpp，严格兼容 -fno-exceptions）</a><a class="lvl-3" href="#5-c-unitysynopinspect">5. C# / Unity（SynOP.Inspect）</a><a class="lvl-3" href="#6-java-23-panama-ffmrssynopdiagnosticsdiagnostics">6. Java 23 Panama FFM（rs.synop.diagnostics.Diagnostics）</a><a class="lvl-2" href="#7-诊断分诊速查表">7. 诊断分诊速查表</a></aside>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-零开销诊断工作流">1. 零开销诊断工作流</a><a class="lvl-2" href="#2-探针生命周期与验证时序">2. 探针生命周期与验证时序</a><a class="lvl-2" href="#3-二阶中心差分-vs-四阶-richardson-有限差分">3. 二阶中心差分 vs 四阶 Richardson 有限差分</a><a class="lvl-2" href="#4-可运行诊断示例全部-6-种语言">4. 可运行诊断示例（全部 6 种语言）</a><a class="lvl-2" href="#5-深度参考">5. 深度参考</a></aside>
   </div>
 
   <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>

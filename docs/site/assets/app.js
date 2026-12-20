@@ -77,15 +77,33 @@
     });
   });
 
-  // Language quickstart tabs
-  document.querySelectorAll(".tabs-container").forEach((box) => {
+  // Synchronized multi-language / multi-mode tabs (persists per tab-group)
+  function activateTab(box, key) {
     const btns = box.querySelectorAll(".tab-btn");
     const panels = box.querySelectorAll(".tab-panel");
-    btns.forEach((b) => {
+    const hasKey = Array.from(btns).some((b) => b.getAttribute("data-tab") === key);
+    if (!hasKey) return;
+    btns.forEach((x) => x.classList.toggle("active", x.getAttribute("data-tab") === key));
+    panels.forEach((p) => p.classList.toggle("active", p.getAttribute("data-panel") === key));
+  }
+
+  document.querySelectorAll(".tabs-container").forEach((box) => {
+    const grp = box.getAttribute("data-tab-group");
+    if (grp) {
+      const savedKey = localStorage.getItem("synop-docs-tab-" + grp);
+      if (savedKey) activateTab(box, savedKey);
+    }
+    box.querySelectorAll(".tab-btn").forEach((b) => {
       b.addEventListener("click", () => {
         const key = b.getAttribute("data-tab");
-        btns.forEach((x) => x.classList.toggle("active", x === b));
-        panels.forEach((p) => p.classList.toggle("active", p.getAttribute("data-panel") === key));
+        if (grp) {
+          localStorage.setItem("synop-docs-tab-" + grp, key);
+          document.querySelectorAll(`.tabs-container[data-tab-group="${grp}"]`).forEach((other) => {
+            activateTab(other, key);
+          });
+        } else {
+          activateTab(box, key);
+        }
       });
     });
   });

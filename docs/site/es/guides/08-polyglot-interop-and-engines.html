@@ -75,14 +75,12 @@
     </aside>
 
     <main class="content">
-      <details class="mobile-toc"><summary>En esta página</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-matriz-completa-de-paridad-en-6-lenguajes-4-motores">1. Matriz completa de paridad en 6 lenguajes + 4 motores</a><a class="lvl-2" href="#2-inmersión-profunda-en-el-cortafuegos-abi-c99-puro-cratessynop-ffi">2. Inmersión profunda en el cortafuegos ABI C99 puro (crates/synop-ffi)</a><a class="lvl-3" href="#21-panicfirewall-y-ranura-tls-de-error-segura-ante-dlclose-cratessynop-ffisrcfirewallrs">2.1 PanicFirewall y ranura TLS de error segura ante dlclose (crates/synop-ffi/src/firewall.rs)</a><a class="lvl-3" href="#22-verificación-de-disposición-de-pods-en-cuatro-capas">2.2 Verificación de disposición de PODs en cuatro capas</a><a class="lvl-3" href="#23-propiedad-de-memoria-y-contrato-de-limpieza-determinista">2.3 Propiedad de memoria y contrato de limpieza determinista</a><a class="lvl-2" href="#3-guía-paso-a-paso-por-lenguaje-y-motor-de-videojuegos-móvil">3. Guía paso a paso por lenguaje y motor de videojuegos / móvil</a><a class="lvl-3" href="#31-python-pyo3-023-maturin">3.1 Python (PyO3 0.23 + maturin)</a></div></details>
-      <h1 id="08-interoperabilidad-nativa-políglota-y-motores-de-videojuegos-móvil">08 — Interoperabilidad nativa políglota y motores de videojuegos / móvil<a class="anchor" href="#08-interoperabilidad-nativa-políglota-y-motores-de-videojuegos-móvil" aria-label="Link to section">#</a></h1>
-<p>SynOP expone su núcleo puro en Rust de cómputo, seguridad numérica, diagnóstico, RL y transpilador central a través de <strong>6 lenguajes anfitriones</strong> y <strong>4 plataformas de despliegue de videojuegos y móvil</strong> a partir de un único motor nativo compilado, con <strong>cero <code>Python.h</code></strong>, <strong>cero cabeceras C++ de V8</strong>, <strong>cero dependencia en tiempo de ejecución de <code>msvcp140</code></strong> y <strong>100% de paridad en símbolos y disposición de PODs</strong>.</p>
-<p>Este manual recorre el cortafuegos de ABI C99 en el corazón de SynOP, seguido de instrucciones paso a paso de compilación, ciclo de vida de memoria, manejo de errores, callbacks, empaquetado y solución de problemas para cada lenguaje y motor soportado.</p>
-<hr />
-<h2 id="1-matriz-completa-de-paridad-en-6-lenguajes-4-motores">1. Matriz completa de paridad en 6 lenguajes + 4 motores<a class="anchor" href="#1-matriz-completa-de-paridad-en-6-lenguajes-4-motores" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>Lenguaje / Plataforma</th><th>Crate / Directorio de bindings</th><th>ABI / Transporte</th><th>Símbolos / PODs</th><th>Entrenadores RL activos</th><th>Diagnóstico y traducción</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td><code>synop</code> + 21 crates</td><td>API directa en Rust</td><td>API nativa de 22 crates</td><td>20 / 20</td><td>Completo</td></tr><tr><td><strong>Python</strong></td><td><code>src/python/</code> + <code>python/synop/</code></td><td><code>PyO3 0.23</code> + <code>maturin</code></td><td>18 crates completos + <code>translate</code></td><td>20 / 20</td><td>Completo + HTML Jupyter + Reescritor AST</td></tr><tr><td><strong>TypeScript / JS</strong></td><td><code>crates/synop-node</code> + <code>ts/</code></td><td>Node-API v9 en C puro (<code>napi-rs</code>)</td><td>18 crates completos + <code>Symbol.dispose</code></td><td>20 / 20</td><td>Completo (22 ops N-API de traducción)</td></tr><tr><td><strong>C99 y C++20</strong></td><td><code>crates/synop-ffi</code> + <code>cpp/</code></td><td><code>libsynop_ffi</code> en C99 puro</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> PODs</td><td>20 / 20</td><td>Completo (20 ops C99 de traducción)</td></tr><tr><td><strong>Unreal Engine 5.3+</strong></td><td><code>unreal/Plugins/SynOP/</code></td><td>C++20 <code>-fno-exceptions -fno-rtti</code> + división UHT</td><td><strong>1,759 / 1,759</strong> + <code>USynopVecEnvComponent</code></td><td>20 / 20</td><td>Completo</td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td><code>csharp/</code> + <code>unity/Packages/com.synop.runtime/</code></td><td>P/Invoke (<code>netstandard2.1</code> + <code>net8.0</code>, IL2CPP <code>__Internal</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>Unsafe.SizeOf</code></td><td>20 / 20</td><td>Completo (<code>SynopTranslationHub</code>)</td></tr><tr><td><strong>Java 23 (escritorio/servidor)</strong></td><td><code>jvm/synop-java</code></td><td>JDK 23 Panama FFM (<code>MethodHandle</code> + <code>Linker.upcallStub</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>StructLayout</code></td><td>20 / 20</td><td>Completo (<code>SynopTranslate</code>)</td></tr><tr><td><strong>Android (Java 17 / Kotlin)</strong></td><td><code>jvm/synop-jni</code> + <code>jvm/synop-android</code></td><td>JNI C99 + <code>DirectByteBuffer</code> + <code>JavaVM</code> <code>GlobalRef</code></td><td><strong>74 / 74</strong> paridad JNI + AAR</td><td>Puente activo <code>SyncVecEnv</code></td><td>Núcleo + respaldo KMP</td></tr><tr><td><strong>Kotlin Multiplatform e iOS</strong></td><td><code>jvm/synop-kmp</code> + <code>ios/</code></td><td>KMP <code>commonMain</code>/<code>jvmMain</code>/<code>androidMain</code>/<code>iosMain</code> + <code>cinterop</code></td><td>API KMP unificada + <code>SynOPFFI.xcframework</code></td><td>API KMP unificada</td><td>Completo (<code>SynopTranslateKmp</code>)</td></tr></tbody></table></div>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1267.8 419.0" width="1268" height="419" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+      <details class="mobile-toc"><summary>En esta página</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-topología-de-puentes-y-cortafuegos-abi">1. Topología de puentes y cortafuegos ABI</a><a class="lvl-2" href="#2-secuencia-de-llamada-ffi-y-limpieza">2. Secuencia de llamada FFI y limpieza</a><a class="lvl-3" href="#añadir-un-nuevo-operador-vía-codegen-ssot-synop-xtask">Añadir un nuevo operador vía codegen SSOT synop-xtask</a><a class="lvl-2" href="#3-guías-de-integración-por-lenguaje-y-motor">3. Guías de integración por lenguaje y motor</a><a class="lvl-2" href="#4-referencia-técnica">4. Referencia técnica</a></div></details>
+      <h1 id="08-interoperabilidad-nativa-políglota-y-motores-de-juegos-móviles">08 — Interoperabilidad nativa políglota y motores de juegos / móviles<a class="anchor" href="#08-interoperabilidad-nativa-políglota-y-motores-de-juegos-móviles" aria-label="Link to section">#</a></h1>
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">Objetivo</div><div class="tldr-v">Ejecutar cómputo en Rust puro, seguridad, diagnósticos, 20 entrenadores RL y transpilador de SynOP en 6 lenguajes anfitrión y 4 motores gráficos/móviles desde un único núcleo nativo compilado.</div></div><div class="tldr-cell"><div class="tldr-k">Orden</div><div class="tldr-v">Comprender el cortafuegos ABI C99 -&gt; seguir el ciclo de codegen SSOT <code>synop-xtask</code> -&gt; integrar la guía de su lenguaje o motor -&gt; ejecutar la suite CI políglota de 6 compuertas.</div></div><div class="tldr-cell"><div class="tldr-k">Garantía</div><div class="tldr-v">Cero <code>Python.h</code>, cero cabeceras C++ de V8, cero <code>msvcp140</code>, 1,759 símbolos C99, 179 PODs con tamaño bloqueado y un <code>PanicFirewall</code> TLS de 1032B seguro ante <code>dlclose</code>.</div></div></div>
+<h2 id="1-topología-de-puentes-y-cortafuegos-abi">1. Topología de puentes y cortafuegos ABI<a class="anchor" href="#1-topología-de-puentes-y-cortafuegos-abi" aria-label="Link to section">#</a></h2>
+<p>Un único núcleo en Rust de 22 crates se despliega mediante tres puentes nativos (<code>PyO3 0.23</code>, <code>Node-API v9</code> y <code>libsynop_ffi</code> compilado como <code>cdylib</code> y <code>staticlib</code>) hacia todos los runtimes de escritorio, servidor, videojuegos y móviles soportados.</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1175.6 484.0" width="1176" height="484" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -91,97 +89,357 @@
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 325.8 209.5 C 369.3 209.5, 379.0 121.2, 422.5 121.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 325.8 209.5 C 359.3 209.5, 366.8 200.2, 400.3 200.2" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 325.8 209.5 C 351.0 209.5, 356.6 288.5, 381.8 288.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 654.0 288.5 C 685.9 288.5, 692.9 51.5, 724.8 51.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 952.6 51.5 C 997.8 51.5, 1007.8 170.0, 1053.0 170.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 654.0 288.5 C 684.2 288.5, 690.9 130.5, 721.1 130.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 654.0 288.5 C 700.8 288.5, 711.3 209.5, 758.1 209.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 654.0 288.5 C 679.2 288.5, 684.8 288.5, 710.0 288.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 654.0 288.5 C 685.9 288.5, 692.9 367.5, 724.8 367.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 919.3 209.5 C 966.1 209.5, 976.6 249.0, 1023.4 249.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 967.4 288.5 C 992.6 288.5, 998.2 249.0, 1023.4 249.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 952.6 367.5 C 984.5 367.5, 991.5 249.0, 1023.4 249.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-subgraph">
+    <rect x="296.1" y="129.0" width="583.4" height="93.0" rx="11" />
+    <text x="307.1" y="145.0">Puentes nativos (Sin Python.h ni cabeceras V8)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="22.0" y="248.0" width="1131.6" height="93.0" rx="11" />
+    <text x="33.0" y="264.0">6 lenguajes anfitrión</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="125.0" y="367.0" width="925.6" height="93.0" rx="11" />
+    <text x="136.0" y="383.0">4 motores de juegos y móviles</text>
+  </g>
+  <path d="M 587.8 91.0 C 587.8 121.7, 383.3 124.3, 383.3 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 587.8 91.0 C 587.8 121.7, 554.5 124.3, 554.5 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 587.8 91.0 C 587.8 121.7, 759.0 124.3, 759.0 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 383.3 210.0 C 383.3 240.7, 127.7 243.3, 127.7 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 554.5 210.0 C 554.5 240.7, 337.4 243.3, 337.4 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 759.0 210.0 C 759.0 240.7, 561.9 243.3, 561.9 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 759.0 210.0 C 759.0 240.7, 804.9 243.3, 804.9 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 759.0 210.0 C 759.0 240.7, 1040.5 243.3, 1040.5 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 561.9 329.0 C 561.9 359.7, 256.6 362.3, 256.6 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 804.9 329.0 C 804.9 359.7, 507.0 362.3, 507.0 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 1040.5 329.0 C 1040.5 359.7, 735.2 362.3, 735.2 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 1040.5 329.0 C 1040.5 359.7, 948.6 362.3, 948.6 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="24.0" y="183.5" width="301.8" height="52.0" rx="9" class="dg-box" />
-    <rect x="25.0" y="184.5" width="299.8" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="174.9" y="213.5" text-anchor="middle" class="dg-title">Núcleo SynOP en Rust puro (22 crates)</text>
+    <rect x="462.8" y="36.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="463.8" y="37.0" width="248.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="587.8" y="58.2" text-anchor="middle" class="dg-title">Núcleo SynOP en Rust puro</text>
+    <text x="587.8" y="76.8" text-anchor="middle" class="dg-sub">22 crates · Cero deps externas</text>
   </g>
   <g class="dg-node">
-    <rect x="422.5" y="93.8" width="190.8" height="55.0" rx="9" class="dg-box" />
-    <rect x="423.5" y="94.8" width="188.8" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="517.9" y="116.0" text-anchor="middle" class="dg-title">PyO3 0.23</text>
-    <text x="517.9" y="134.5" text-anchor="middle" class="dg-sub">Python (.venv / torch)</text>
+    <rect x="310.1" y="155.0" width="146.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="311.1" y="156.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="383.3" y="177.2" text-anchor="middle" class="dg-title">PyO3 0.23</text>
+    <text x="383.3" y="195.8" text-anchor="middle" class="dg-sub">Extensión Python</text>
   </g>
   <g class="dg-node">
-    <rect x="400.3" y="172.8" width="235.2" height="55.0" rx="9" class="dg-box" />
-    <rect x="401.3" y="173.8" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="517.9" y="195.0" text-anchor="middle" class="dg-title">Node-API v9</text>
-    <text x="517.9" y="213.5" text-anchor="middle" class="dg-sub">TypeScript (@synop-rs/synop)</text>
+    <rect x="486.5" y="155.0" width="136.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="487.5" y="156.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="554.5" y="177.2" text-anchor="middle" class="dg-title">Node-API v9</text>
+    <text x="554.5" y="195.8" text-anchor="middle" class="dg-sub">libsynop_node</text>
   </g>
   <g class="dg-node">
-    <rect x="381.8" y="251.8" width="272.2" height="73.5" rx="9" class="dg-box" />
-    <rect x="382.8" y="252.8" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="517.9" y="274.0" text-anchor="middle" class="dg-title">Cortafuegos ABI C99 puro</text>
-    <text x="517.9" y="292.5" text-anchor="middle" class="dg-sub">libsynop_ffi (cdylib + staticlib)</text>
-    <text x="517.9" y="311.0" text-anchor="middle" class="dg-sub">1,759 símbolos · 179 PODs</text>
+    <rect x="652.5" y="155.0" width="213.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="653.5" y="156.0" width="211.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="759.0" y="177.2" text-anchor="middle" class="dg-title">libsynop_ffi (ABI C99)</text>
+    <text x="759.0" y="195.8" text-anchor="middle" class="dg-sub">1,759 símbolos · 179 PODs</text>
   </g>
   <g class="dg-node">
-    <rect x="724.8" y="24.0" width="227.8" height="55.0" rx="9" class="dg-box" />
-    <rect x="725.8" y="25.0" width="225.8" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="838.7" y="46.2" text-anchor="middle" class="dg-title">C99 y C++20</text>
-    <text x="838.7" y="64.8" text-anchor="middle" class="dg-sub">(-fno-exceptions -fno-rtti)</text>
+    <rect x="36.0" y="274.0" width="183.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="37.0" y="275.0" width="181.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="127.7" y="296.2" text-anchor="middle" class="dg-title">Python 3.10+</text>
+    <text x="127.7" y="314.8" text-anchor="middle" class="dg-sub">33 DTypes · Cero deps</text>
   </g>
   <g class="dg-node">
-    <rect x="1053.0" y="142.5" width="161.2" height="55.0" rx="9" class="dg-box" />
-    <rect x="1054.0" y="143.5" width="159.2" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="1133.6" y="164.8" text-anchor="middle" class="dg-title">Unreal Engine 5.3+</text>
-    <text x="1133.6" y="183.2" text-anchor="middle" class="dg-sub">SynOP.uplugin</text>
+    <rect x="249.4" y="274.0" width="176.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="250.4" y="275.0" width="174.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="337.4" y="296.2" text-anchor="middle" class="dg-title">TypeScript / Node 20</text>
+    <text x="337.4" y="314.8" text-anchor="middle" class="dg-sub">Float32Array · using</text>
   </g>
   <g class="dg-node">
-    <rect x="721.1" y="103.0" width="235.2" height="55.0" rx="9" class="dg-box" />
-    <rect x="722.1" y="104.0" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="838.7" y="125.2" text-anchor="middle" class="dg-title">C# / .NET 8 y netstandard2.1</text>
-    <text x="838.7" y="143.8" text-anchor="middle" class="dg-sub">Unity UPM (Mono + IL2CPP)</text>
+    <rect x="455.4" y="274.0" width="213.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="456.4" y="275.0" width="211.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="561.9" y="296.2" text-anchor="middle" class="dg-title">C99 y C++20</text>
+    <text x="561.9" y="314.8" text-anchor="middle" class="dg-sub">-fno-exceptions -fno-rtti</text>
   </g>
   <g class="dg-node">
-    <rect x="758.1" y="182.0" width="161.2" height="55.0" rx="9" class="dg-box" />
-    <rect x="759.1" y="183.0" width="159.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="838.7" y="204.2" text-anchor="middle" class="dg-title">Java 23 Panama FFM</text>
-    <text x="838.7" y="222.8" text-anchor="middle" class="dg-sub">(jvm/synop-java)</text>
+    <rect x="698.4" y="274.0" width="213.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="699.4" y="275.0" width="211.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="804.9" y="296.2" text-anchor="middle" class="dg-title">C# / .NET 8</text>
+    <text x="804.9" y="314.8" text-anchor="middle" class="dg-sub">netstandard2.1 · P/Invoke</text>
   </g>
   <g class="dg-node">
-    <rect x="710.0" y="261.0" width="257.4" height="55.0" rx="9" class="dg-box" />
-    <rect x="711.0" y="262.0" width="255.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="838.7" y="283.2" text-anchor="middle" class="dg-title">Android ART JNI + AAR</text>
-    <text x="838.7" y="301.8" text-anchor="middle" class="dg-sub">(jvm/synop-jni / synop-android)</text>
+    <rect x="941.4" y="274.0" width="198.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="942.4" y="275.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="1040.5" y="296.2" text-anchor="middle" class="dg-title">Java 23 y Kotlin (KMP)</text>
+    <text x="1040.5" y="314.8" text-anchor="middle" class="dg-sub">Panama · JNI · cinterop</text>
   </g>
   <g class="dg-node">
-    <rect x="724.8" y="340.0" width="227.8" height="55.0" rx="9" class="dg-box" />
-    <rect x="725.8" y="341.0" width="225.8" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="838.7" y="362.2" text-anchor="middle" class="dg-title">iOS XCFramework</text>
-    <text x="838.7" y="380.8" text-anchor="middle" class="dg-sub">(cinterop + libsynop_ffi.a)</text>
+    <rect x="139.0" y="393.0" width="235.2" height="55.0" rx="9" class="dg-box" />
+    <rect x="140.0" y="394.0" width="233.2" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="256.6" y="415.2" text-anchor="middle" class="dg-title">Unreal Engine 5.3+</text>
+    <text x="256.6" y="433.8" text-anchor="middle" class="dg-sub">SynOP.uplugin · División UHT</text>
   </g>
   <g class="dg-node">
-    <rect x="1023.4" y="221.5" width="220.4" height="55.0" rx="9" class="dg-box" />
-    <rect x="1024.4" y="222.5" width="218.4" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="1133.6" y="243.8" text-anchor="middle" class="dg-title">Kotlin Multiplatform</text>
-    <text x="1133.6" y="262.2" text-anchor="middle" class="dg-sub">(jvm/synop-kmp commonMain)</text>
+    <rect x="404.2" y="393.0" width="205.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="405.2" y="394.0" width="203.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="507.0" y="415.2" text-anchor="middle" class="dg-title">Unity 2022.3+ UPM</text>
+    <text x="507.0" y="433.8" text-anchor="middle" class="dg-sub">Mono + IL2CPP __Internal</text>
+  </g>
+  <g class="dg-node">
+    <rect x="639.8" y="393.0" width="190.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="640.8" y="394.0" width="188.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="735.2" y="415.2" text-anchor="middle" class="dg-title">Android ART AAR</text>
+    <text x="735.2" y="433.8" text-anchor="middle" class="dg-sub">74 ops JNI · DirectBuf</text>
+  </g>
+  <g class="dg-node">
+    <rect x="860.6" y="393.0" width="176.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="861.6" y="394.0" width="174.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="948.6" y="415.2" text-anchor="middle" class="dg-title">iOS XCFramework</text>
+    <text x="948.6" y="433.8" text-anchor="middle" class="dg-sub">SynOPFFI.xcframework</text>
   </g>
 </svg></figure>
+<p>Cada punto de entrada C99 en <code>crates/synop-ffi</code> aplica tres contratos ABI estrictos para que editores de videojuegos, JVMs y sandboxes móviles nunca colapsen al cruzar la frontera nativa.</p>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">CERO PÁNICOS</span><div class="decision-title"><code>PanicFirewall</code> (<code>firewall.rs</code>)</div><div class="decision-body"><p>Los 1,759 símbolos C99 se ejecutan dentro de <code>ffi_guard(...)</code> (<code>std::panic::catch_unwind(AssertUnwindSafe(...))</code>), traduciendo todo fallo o pánico al tipo fijo <code>SynopStatus</code> (<code>uint32_t</code>: <code>0..6</code> o <code>255</code>).</p></div></div><div class="decision-card"><span class="decision-tag">SEGURO ANTE DLCLOSE</span><div class="decision-title"><code>ErrorSlot</code> TLS de 1032B <code>!needs_drop</code></div><div class="decision-body"><p>El detalle del error vive en una estructura <code>#[repr(C)]</code> <code>Copy</code> (<code>code: u32</code>, <code>len: u32</code>, <code>msg: [u8; 1024]</code>) sin destructor TLS — segura para recarga en caliente de UE5 y recarga de dominio del Editor de Unity vía <code>dlclose</code>/<code>FreeLibrary</code>.</p></div></div><div class="decision-card"><span class="decision-tag">BLOQUEO EN 4 CAPAS</span><div class="decision-title">179 PODs con tamaño verificado</div><div class="decision-body"><p>Cada POD <code>#[repr(C)]</code> se verifica simultáneamente al compilar/probar en Rust (<code>size_of</code>), C99/C++20 (<code>SYNOP_STATIC_ASSERT</code>), C# (<code>Unsafe.SizeOf</code>) y Java 23 Panama (<code>MemoryLayout.byteSize</code>).</p></div></div></div>
 <hr />
-<h2 id="2-inmersión-profunda-en-el-cortafuegos-abi-c99-puro-cratessynop-ffi">2. Inmersión profunda en el cortafuegos ABI C99 puro (<code>crates/synop-ffi</code>)<a class="anchor" href="#2-inmersión-profunda-en-el-cortafuegos-abi-c99-puro-cratessynop-ffi" aria-label="Link to section">#</a></h2>
-<p><code>libsynop_ffi</code> (compilada simultáneamente como <code>cdylib</code> y <code>staticlib</code>) es el único binario nativo que respalda a C99, C++20, Unreal Engine 5, C#/.NET, Unity IL2CPP, Java 23 Panama FFM, Android JNI e iOS <code>cinterop</code>. Tres garantías de ingeniería innegociables la hacen segura dentro de motores de videojuegos, JVMs y entornos sandbox móviles.</p>
-<h3 id="21-panicfirewall-y-ranura-tls-de-error-segura-ante-dlclose-cratessynop-ffisrcfirewallrs">2.1 <code>PanicFirewall</code> y ranura TLS de error segura ante <code>dlclose</code> (<code>crates/synop-ffi/src/firewall.rs</code>)<a class="anchor" href="#21-panicfirewall-y-ranura-tls-de-error-segura-ante-dlclose-cratessynop-ffisrcfirewallrs" aria-label="Link to section">#</a></h3>
-<p>Desenrollar un pánico de Rust a través de <code>extern &quot;C&quot;</code> constituye Comportamiento Indefinido inmediato. Cada uno de los <strong>1,759</strong> símbolos C exportados se ejecuta dentro de <code>ffi_guard(...)</code>:</p>
-<ol><li><strong>Limpiar y atrapar</strong>: Limpia la ranura de error del hilo invocador y ejecuta el cuerpo FFI dentro de <code>std::panic::catch_unwind(AssertUnwindSafe(...))</code>.</li><li><strong><code>SynopStatus</code> de ancho fijo (<code>uint32_t</code>)</strong>: Mapea <code>Ok(())</code>, errores de dominio, punteros NULL, flotantes no finitos y pánicos capturados a códigos de estado deterministas:</li><li><code>SYNOP_OK = 0</code> · <code>SYNOP_ERR_NULL_POINTER = 1</code> · <code>SYNOP_ERR_INVALID_ARG = 2</code> · <code>SYNOP_ERR_NON_FINITE = 3</code> · <code>SYNOP_ERR_OUT_OF_DOMAIN = 4</code> · <code>SYNOP_ERR_COMPUTE = 5</code> · <code>SYNOP_ERR_RL = 6</code> · <code>SYNOP_ERR_PANIC = 255</code>.</li><li><strong>Búfer TLS <code>Copy</code> de 1032 bytes seguro ante <code>dlclose</code></strong>: El contexto de error reside en una estructura <code>#[repr(C)]</code> <code>Copy</code> (<code>!needs_drop</code>, verificada en compilación con <code>size_of::&lt;ErrorSlot&gt;() == 1032</code>: <code>code: u32</code>, <code>len: u32</code>, <code>msg: [u8; 1024]</code>). Como no se ejecuta ningún destructor TLS al finalizar un hilo worker, descargar dinámicamente <code>libsynop_ffi.so</code> mediante <code>dlclose</code>/<code>FreeLibrary</code> (recarga en caliente de Unreal Editor, recarga de dominio de Unity Editor) nunca provoca fallos de segmentación.</li><li><strong>Símbolos C99 de inspección de errores</strong>:</li><li><code>SynopStatus synop_last_error_code(void)</code> — devuelve el último código de estado del hilo.</li><li><code>const char* synop_last_error_utf8(size_t* out_len)</code> — devuelve un puntero a un mensaje de diagnóstico UTF-8 terminado en NUL válido hasta el siguiente error FFI en ese hilo (los bindings de alto nivel lo exponen como <code>.message</code> / <code>ErrorInfo</code>).</li><li><code>void synop_clear_last_error(void)</code> — limpia la ranura de error del hilo invocador.</li></ol>
-<div class="table-wrap"><table><thead><tr><th>Constante <code>SynopStatus</code></th><th>Código</th><th>Condición de disparo</th><th>Acción recomendada del anfitrión</th></tr></thead><tbody><tr><td><code>SYNOP_OK</code></td><td><code>0</code></td><td>Llamada exitosa</td><td>Leer búferes / handles de salida con seguridad</td></tr><tr><td><code>SYNOP_ERR_NULL_POINTER</code></td><td><code>1</code></td><td>Se pasó <code>NULL</code> a un puntero obligatorio o porción no vacía</td><td>Corregir el marshaling / asignación de búfer del invocador</td></tr><tr><td><code>SYNOP_ERR_INVALID_ARG</code></td><td><code>2</code></td><td>Forma, rango, nombre de dialecto incorrectos o JSON malformado</td><td>Mostrar <code>synop_last_error_utf8</code> al usuario</td></tr><tr><td><code>SYNOP_ERR_NON_FINITE</code></td><td><code>3</code></td><td><code>NaN</code> o <code>±Inf</code> rechazados en la frontera finita o matemática</td><td>Inspeccionar entradas aguas arriba o usar ingreso <code>MaskSafe</code></td></tr><tr><td><code>SYNOP_ERR_OUT_OF_DOMAIN</code></td><td><code>4</code></td><td>Violación de escalar de dominio (<code>PositiveF32</code>, <code>UnitIntervalF32</code>, <code>LogProbF32</code>)</td><td>Recortar/validar el hiperparámetro antes de la llamada FFI</td></tr><tr><td><code>SYNOP_ERR_COMPUTE</code></td><td><code>5</code></td><td>Error de ejecución de kernel o HAL</td><td>Inspeccionar <code>synop_numeric_status_snapshot</code> y el texto del error</td></tr><tr><td><code>SYNOP_ERR_RL</code></td><td><code>6</code></td><td>Fallo del entrenador RL, búfer de rollout o callback de entorno</td><td>Comprobar código de retorno del callback y dimensiones del entorno</td></tr><tr><td><code>SYNOP_ERR_PANIC</code></td><td><code>255</code></td><td>Pánico de Rust atrapado en la frontera <code>PanicFirewall</code></td><td>Registrar reporte de error; el proceso anfitrión sigue vivo y seguro</td></tr></tbody></table></div>
-<h3 id="22-verificación-de-disposición-de-pods-en-cuatro-capas">2.2 Verificación de disposición de PODs en cuatro capas<a class="anchor" href="#22-verificación-de-disposición-de-pods-en-cuatro-capas" aria-label="Link to section">#</a></h3>
-<p>Todas las <strong>179</strong> estructuras POD <code>#[repr(C)]</code> tienen el tamaño bloqueado simultáneamente en cuatro lenguajes para que cualquier deriva de campo o alineación falle en tiempo de compilación o pruebas:</p>
-<div class="table-wrap"><table><thead><tr><th>Capa de verificación</th><th>Mecanismo exacto</th><th>Ejemplos de tamaños POD bloqueados</th></tr></thead><tbody><tr><td><strong>Rust (<code>crates/synop-ffi</code>)</strong></td><td><code>const _: () = assert!(core::mem::size_of::&lt;T&gt;() == N);</code></td><td><code>SynopNumericStatusInfo</code> = <code>12B</code> · <code>ErrorSlot</code> = <code>1032B</code></td></tr><tr><td><strong>C99 / C++20 (<code>cpp/include/synop/</code>)</strong></td><td><code>SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)</code></td><td><code>SynopHubCertSummary</code> = <code>32B</code> · <code>SynopGrpoLossResult</code> = <code>40B</code></td></tr><tr><td><strong>C# / Unity (<code>csharp/SynOP.Tests/</code>)</strong></td><td>Aserciones <code>Unsafe.SizeOf&lt;T&gt;()</code> (<code>netstandard2.1</code> + <code>net8.0</code>)</td><td><code>SynopEquivalenceReport</code> = <code>48B</code> (los 179 PODs)</td></tr><tr><td><strong>Java 23 Panama (<code>jvm/synop-java/</code>)</strong></td><td>Aserciones <code>MemoryLayout.byteSize()</code></td><td>Los 179 <code>StructLayout</code> verificados contra las cabeceras C99</td></tr></tbody></table></div>
-<h3 id="23-propiedad-de-memoria-y-contrato-de-limpieza-determinista">2.3 Propiedad de memoria y contrato de limpieza determinista<a class="anchor" href="#23-propiedad-de-memoria-y-contrato-de-limpieza-determinista" aria-label="Link to section">#</a></h3>
-<ul><li><strong>Rechazo físico de NULL</strong>: Cada parámetro puntero pasa por <code>NonNull::new</code> antes de desreferenciarse; <code>NULL</code> devuelve limpiamente <code>SYNOP_ERR_NULL_POINTER</code>.</li><li><strong>Cadenas UTF-8 propiedad de Rust</strong>: Toda cadena <code>char** out_*</code> asignada por Rust <strong>debe</strong> liberarse mediante <code>synop_string_free(char* ptr)</code>, nunca con el <code>free()</code> del anfitrión.</li><li><strong>Handles opacos de 8 bytes</strong>: Cada handle opaco (<code>SynopTensorHandle*</code>, <code>SynopSyncVecEnvHandle*</code>, handles de entrenadores, monitores de diagnóstico) se libera mediante su función emparejada <code>*_free</code> (<code>NULL</code> es una operación inocua segura):</li></ul>
+<h2 id="2-secuencia-de-llamada-ffi-y-limpieza">2. Secuencia de llamada FFI y limpieza<a class="anchor" href="#2-secuencia-de-llamada-ffi-y-limpieza" aria-label="Link to section">#</a></h2>
+<p>Toda llamada C99 limpia el estado de error local al hilo, atrapa pánicos antes de cruzar <code>extern &quot;C&quot;</code> y confía en liberaciones emparejadas deterministas (<code>synop_string_free</code> / <code>*_free</code>).</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-seq" viewBox="0 0 883.3 508.0" width="883" height="508" role="img" aria-label="SynOP execution sequence diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-seq-end-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-seq-dash-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-teal" />
+  </marker>
+</defs>
+  <line x1="100.2" y1="60.0" x2="100.2" y2="448.0" class="dg-lifeline" />
+  <line x1="380.2" y1="60.0" x2="380.2" y2="448.0" class="dg-lifeline" />
+  <line x1="653.7" y1="60.0" x2="653.7" y2="448.0" class="dg-lifeline" />
+  <line x1="797.5" y1="60.0" x2="797.5" y2="448.0" class="dg-lifeline" />
+  <g class="dg-node">
+    <rect x="26.0" y="22.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="23.0" width="146.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="100.2" y="45.5" text-anchor="middle" class="dg-title">Runtime anfitrión</text>
+  </g>
+  <g class="dg-node">
+    <rect x="320.4" y="22.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="321.4" y="23.0" width="117.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="380.2" y="45.5" text-anchor="middle" class="dg-title">PanicFirewall</text>
+  </g>
+  <g class="dg-node">
+    <rect x="597.7" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="598.7" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="653.7" y="45.5" text-anchor="middle" class="dg-title">Núcleo Rust</text>
+  </g>
+  <g class="dg-node">
+    <rect x="737.7" y="22.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="738.7" y="23.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="797.5" y="45.5" text-anchor="middle" class="dg-title">ErrorSlot TLS</text>
+  </g>
+  <g class="dg-node">
+    <rect x="26.0" y="448.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="449.0" width="146.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="100.2" y="471.5" text-anchor="middle" class="dg-title">Runtime anfitrión</text>
+  </g>
+  <g class="dg-node">
+    <rect x="320.4" y="448.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="321.4" y="449.0" width="117.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="380.2" y="471.5" text-anchor="middle" class="dg-title">PanicFirewall</text>
+  </g>
+  <g class="dg-node">
+    <rect x="597.7" y="448.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="598.7" y="449.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="653.7" y="471.5" text-anchor="middle" class="dg-title">Núcleo Rust</text>
+  </g>
+  <g class="dg-node">
+    <rect x="737.7" y="448.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="738.7" y="449.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="797.5" y="471.5" text-anchor="middle" class="dg-title">ErrorSlot TLS</text>
+  </g>
+  <line x1="100.2" y1="92.0" x2="376.2" y2="92.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="120.2" y="71.0" width="239.9" height="20" rx="10" />
+    <circle cx="131.2" cy="81.0" r="7.5" class="dg-step-dot" />
+    <text x="131.2" y="84.5" text-anchor="middle" class="dg-step-num">1</text>
+    <text x="143.2" y="84.7" text-anchor="start">Llamar símbolo C99 (libsynop_ffi)</text>
+  </g>
+  <line x1="380.2" y1="136.0" x2="793.5" y2="136.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="456.3" y="115.0" width="265.1" height="20" rx="10" />
+    <circle cx="467.3" cy="125.0" r="7.5" class="dg-step-dot" />
+    <text x="467.3" y="128.5" text-anchor="middle" class="dg-step-num">2</text>
+    <text x="479.3" y="128.7" text-anchor="start">Limpiar slot Copy 1032B (!needs_drop)</text>
+  </g>
+  <line x1="380.2" y1="180.0" x2="649.7" y2="180.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="390.7" y="159.0" width="252.5" height="20" rx="10" />
+    <circle cx="401.7" cy="169.0" r="7.5" class="dg-step-dot" />
+    <text x="401.7" y="172.5" text-anchor="middle" class="dg-step-num">3</text>
+    <text x="413.7" y="172.7" text-anchor="start">Comprobación NonNull + catch_unwind</text>
+  </g>
+  <line x1="653.7" y1="224.0" x2="384.2" y2="224.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="393.9" y="203.0" width="246.2" height="20" rx="10" />
+    <circle cx="404.9" cy="213.0" r="7.5" class="dg-step-dot" />
+    <text x="404.9" y="216.5" text-anchor="middle" class="dg-step-num">4</text>
+    <text x="416.9" y="216.7" text-anchor="start">Ok(result) o Err / pánico atrapado</text>
+  </g>
+  <line x1="380.2" y1="268.0" x2="793.5" y2="268.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="443.7" y="247.0" width="290.3" height="20" rx="10" />
+    <circle cx="454.7" cy="257.0" r="7.5" class="dg-step-dot" />
+    <text x="454.7" y="260.5" text-anchor="middle" class="dg-step-num">5</text>
+    <text x="466.7" y="260.7" text-anchor="start">Si falla: guardar SynopStatus + msg UTF-8</text>
+  </g>
+  <line x1="380.2" y1="312.0" x2="104.2" y2="312.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="120.2" y="291.0" width="239.9" height="20" rx="10" />
+    <circle cx="131.2" cy="301.0" r="7.5" class="dg-step-dot" />
+    <text x="131.2" y="304.5" text-anchor="middle" class="dg-step-num">6</text>
+    <text x="143.2" y="304.7" text-anchor="start">Devolver SynopStatus (0..6 o 255)</text>
+  </g>
+  <line x1="100.2" y1="356.0" x2="793.5" y2="356.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="300.6" y="335.0" width="296.6" height="20" rx="10" />
+    <circle cx="311.6" cy="345.0" r="7.5" class="dg-step-dot" />
+    <text x="311.6" y="348.5" text-anchor="middle" class="dg-step-num">7</text>
+    <text x="323.6" y="348.7" text-anchor="start">synop_last_error_utf8(&amp;len) si != SYNOP_OK</text>
+  </g>
+  <line x1="100.2" y1="400.0" x2="376.2" y2="400.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="107.6" y="379.0" width="265.1" height="20" rx="10" />
+    <circle cx="118.6" cy="389.0" r="7.5" class="dg-step-dot" />
+    <text x="118.6" y="392.5" text-anchor="middle" class="dg-step-num">8</text>
+    <text x="130.6" y="392.7" text-anchor="start">synop_string_free / *_free (limpieza)</text>
+  </g>
+</svg></figure>
+<h3 id="añadir-un-nuevo-operador-vía-codegen-ssot-synop-xtask">Añadir un nuevo operador vía codegen SSOT <code>synop-xtask</code><a class="anchor" href="#añadir-un-nuevo-operador-vía-codegen-ssot-synop-xtask" aria-label="Link to section">#</a></h3>
+<p>Los 6 lenguajes anfitrión permanecen sincronizados con <code>synop-opschema::CORE_OP_TABLE</code> y <code>SCHEMA_ABI_VERSION</code>. Nunca edite manualmente los archivos bajo <code>generated/</code>.</p>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">Editar <code>synop-opschema</code></div><p>Registre el operador una vez en <code>crates/synop-opschema/</code> (<code>CORE_OP_TABLE</code>) e incremente <code>SCHEMA_ABI_VERSION</code> si cambia el formato en cable.</p></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">Ejecutar <code>synop-xtask codegen</code></div><p>Regenere atómicamente los artefactos de esquema para los 6 lenguajes:</p>
+<ul><li><code>generated/include/synop_abi.h</code> (C99, C++20, UE5, iOS <code>cinterop</code>)</li><li><code>generated/python/synop_opschema.py</code> (Python)</li><li><code>generated/ts/synop_opschema.ts</code> (TypeScript, sincronizado en <code>ts/src/_opschema_generated.ts</code>)</li><li><code>generated/csharp/SynopOpSchema.g.cs</code> (C# / .NET / Unity UPM)</li><li><code>generated/java/SynopOpSchema.java</code> (Java 23 / Android JNI)</li><li><code>generated/kotlin/SynopOpSchema.kt</code> (Kotlin Multiplatform)</li></ul>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen</code></pre></div></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">Empaquetar paquetes de motores y verificar <code>--check</code></div><p>Sincronice los bindings empaquetados (<code>node ts/scripts/stage-native.mjs</code>, <code>./scripts/pack_unreal_plugin.sh</code>, <code>./scripts/pack_unity_upm.sh</code>) y ejecute la compuerta CI sin deriva:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</code></pre></div></div></div><div class="step-item"><div class="step-badge">04</div><div class="step-content"><div class="step-title">Ejecutar la suite de paridad en 6 lenguajes</div><p>Ejecute Rust <code>synop-ffi</code>/<code>synop-translate</code>, CTest (<code>-pedantic</code> + <code>-fno-exceptions -fno-rtti</code>), Python <code>pytest</code>, Node 20 <code>npm test</code>, <code>dotnet test</code> y Gradle <code>:synop-java:test</code> + <code>:synop-kmp</code> (comandos en Referencia técnica).</p></div></div></div>
+<hr />
+<h2 id="3-guías-de-integración-por-lenguaje-y-motor">3. Guías de integración por lenguaje y motor<a class="anchor" href="#3-guías-de-integración-por-lenguaje-y-motor" aria-label="Link to section">#</a></h2>
+<p>Seleccione su runtime objetivo para obtener comandos de compilación, ciclos de memoria/error, código listo para copiar y particularidades de plataforma.</p>
+<div class="tabs-container" data-tab-group="lang"><div class="tabs-bar"><button class="tab-btn active" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C99 / C++20</button><button class="tab-btn" data-tab="ue5" type="button">Unreal Engine 5</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 FFM</button><button class="tab-btn" data-tab="android" type="button">Android AAR</button><button class="tab-btn" data-tab="kmp" type="button">KMP / iOS</button></div><div class="tab-panel active" data-panel="py"><p><strong>Transporte</strong>: <code>PyO3 0.23</code> + <code>maturin</code> (<code>src/python/</code>, <code>python/synop/</code>). Los kernels pesados liberan el GIL (<code>py.allow_threads(...)</code>), <code>Tensor.tolist()</code> soporta los <strong>33 DTypes de SynOP</strong> y <code>.venv</code> ejecuta el 100% de SynOP sin dependencias ML externas (instalar <code>torch</code> + <code>transformers</code> habilita <code>verify_pytorch_equivalence</code> y <code>verify_huggingface_live</code> en vivo).</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= uv run maturin develop --release</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-python">import synop
+from synop import translate as st
+
+t = synop.Tensor.from_f32_finite([1.0, 2.0, 3.0, 4.0], [2, 2])
+assert t.tolist() == [[1.0, 2.0], [3.0, 4.0]]  # Supports all 33 SynOP DTypes
+dialects = st.supported_dialects()             # Zero external ML deps required</code></pre></div>
+<ul><li><strong>Ciclo de vida y errores</strong>: <code>#[pyclass]</code> enlaza el <code>Drop</code> de Rust a la finalización del objeto Python; los errores de Rust se traducen a <code>ValueError</code> / <code>RuntimeError</code>.</li><li><strong>Precauciones</strong>: Nunca mezcle <code>pip install</code> en un <code>.venv</code> gestionado por <code>uv</code>; anteponga <code>CUDA_VISIBLE_DEVICES=</code> a pruebas de CPU cuando haya cargas activas en GPU.</li></ul></div><div class="tab-panel" data-panel="ts"><p><strong>Transporte</strong>: Node-API v9 en C puro (<code>crates/synop-node</code>, <code>@synop-rs/synop</code>, cero cabeceras C++ de V8). Acepta y devuelve búferes <code>Float32Array</code> sin copia e implementa TC39 <code>using</code> / <code>[Symbol.dispose]()</code> en todos los handles.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-node --release
+SYNOP_PROFILE=release node ts/scripts/stage-native.mjs
+cd ts &amp;&amp; npm run build &amp;&amp; npm test</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-ts">import { Tensor, compute, translate } from &quot;@synop-rs/synop&quot;;
+
+{
+  using a = Tensor.fromF32Finite(new Float32Array([1, 2, 3, 4]), [2, 2]);
+  using b = Tensor.fromF32Finite(new Float32Array([5, 6, 7, 8]), [2, 2]);
+  using c = compute.matmul(a, b);
+  console.log(&quot;matmul:&quot;, c.toFloat32Array());
+} // Deterministic Rust drop on block exit — zero GC lag
+
+const dialects = translate.SynopTranslateHub.supportedDialects();</code></pre></div>
+<ul><li><strong>Ciclo de vida y errores</strong>: <code>stage-native.mjs</code> copia <code>target/&lt;profile&gt;/libsynop_node.{so,dylib,dll}</code> a <code>ts/synop_node.node</code> y sincroniza <code>generated/ts/synop_opschema.ts</code> -&gt; <code>ts/src/_opschema_generated.ts</code>. Los fallos <code>SynopStatus</code> lanzan JS <code>Error</code>; el paquete pasa <code>tsc --noEmit</code> estricto.</li><li><strong>Precauciones</strong>: Referenciar un handle <code>using</code> ya liberado lanza error de inmediato; defina <code>SYNOP_PROFILE=release</code> para binarios release (por defecto <code>debug</code>).</li></ul></div><div class="tab-panel" data-panel="cpp"><p><strong>Transporte</strong>: <code>libsynop_ffi</code> en C99 puro + C++20 solo cabeceras (<code>cpp/include/synop/</code>). Supera <code>gcc -std=c99 -Wall -Wextra -Werror -pedantic</code> y <code>g++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti</code>.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/build &amp;&amp; ctest --test-dir cpp/build --output-on-failure</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cmake</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-cmake">target_include_directories(my_app PRIVATE ${SYNOP_ROOT}/cpp/include ${SYNOP_ROOT}/generated/include)
+target_link_libraries(my_app PRIVATE ${SYNOP_ROOT}/target/release/libsynop_ffi.so)</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-cpp">#include &quot;synop/tensor.hpp&quot;
+
+auto logits = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(raw_logits, dims);
+auto mask   = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(seq_len);
+if (!logits || !mask) {
+    std::fprintf(stderr, &quot;SynOP error %u: %s\n&quot;, logits.error().code, logits.error().message);
+}</code></pre></div>
+<ul><li><strong>Ciclo de vida y errores</strong>: Handles RAII solo-movibles de 8 bytes (<code>synop::Tensor</code>, <code>synop::translate::OwnedCString</code>), <code>synop::Expected&lt;T&gt;</code> con <code>synop::ErrorInfo</code> fijo de 288B y <code>TypedTensor&lt;FiniteState | MaskSafeState | UnverifiedState&gt;</code> de cero bytes en compilación (<code>sizeof == 8</code>).</li><li><strong>Precauciones</strong>: Marque como <code>noexcept</code> los callbacks nativos en C y devuelva un código <code>SynopStatus</code> — nunca propague excepciones C++ a través de <code>libsynop_ffi</code>.</li></ul></div><div class="tab-panel" data-panel="ue5"><p><strong>Transporte</strong>: <code>unreal/Plugins/SynOP/</code> (UE 5.3+, C++20 <code>-fno-exceptions -fno-rtti</code>). Las 4 cabeceras del plugin pasan <code>cpp/tests/ue5_adapter_test.cpp</code> con las 15 macros invasivas de Unreal/Windows predefinidas (<code>check</code>, <code>verify</code>, <code>ensure</code>, <code>checkf</code>, <code>TEXT</code>, <code>PI</code>, <code>TRUE</code>, <code>FALSE</code>, <code>ERROR</code>, <code>near</code>, <code>far</code>, <code>small</code>, <code>interface</code>, <code>min</code>, <code>max</code>).</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash"># Validates SynOP.uplugin, builds synop-ffi (release), stages headers + synop_abi.h + native libs
+CUDA_VISIBLE_DEVICES= ./scripts/pack_unreal_plugin.sh
+# Optional flags: --skip-rust | --debug</code></pre></div>
+<p><strong>División UHT limpia</strong>: <code>SynopVecEnvBridge.h</code> ofrece <code>ISynopVecEnvHandler</code> / <code>FSynopVecEnvBridge</code> en C++20 puro (síncrono en el game thread, cero hilos ocultos); <code>SynopVecEnvComponent.h</code> lo envuelve en un <code>UCLASS()</code> instanciable desde Blueprint.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-cpp">UCLASS(ClassGroup = (SynOP), meta = (BlueprintSpawnableComponent))
+class UMyAgentEnvComponent : public USynopVecEnvComponent {
+    GENERATED_BODY()
+public:
+    synop::Expected&lt;void&gt; OnResetEnv(size_t EnvIndex, std::optional&lt;uint64_t&gt; Seed, std::span&lt;float&gt; OutObs) noexcept override {
+        std::fill(OutObs.begin(), OutObs.end(), 0.0f);
+        return {};
+    }
+    synop::Expected&lt;synop::rl::EnvStepOutput&gt; OnStepEnv(size_t EnvIndex, std::span&lt;const float&gt; Action, std::span&lt;float&gt; OutObs) noexcept override {
+        return synop::rl::EnvStepOutput{/*reward=*/1.0f, /*terminated=*/false, /*truncated=*/false};
+    }
+};</code></pre></div>
+<ul><li><strong>Instalación</strong>: Copie <code>unreal/Plugins/SynOP/</code> (poblado en <code>Source/ThirdParty/SynOPFFI/{Include/synop,GeneratedInclude/synop_abi.h,Lib}</code>) dentro de <code>&lt;Project&gt;/Plugins/SynOP/</code>, habilite <code>&quot;SynOP&quot;</code> en <code>.uproject</code> y regenere los archivos del proyecto.</li><li><strong>Precauciones</strong>: Mantenga <code>*.generated.h</code> como último <code>#include</code>; llame a <code>Bridge.Shutdown()</code> en <code>EndPlay()</code> antes del cierre de PIE.</li></ul></div><div class="tab-panel" data-panel="cs"><p><strong>Transporte</strong>: P/Invoke para <code>netstandard2.1</code> (C# 9.0, Unity 2021.3+ Mono e IL2CPP AOT) y <code>net8.0</code> (<code>csharp/</code>, <code>unity/Packages/com.synop.runtime/</code>). <code>SynopNativeLib.LibName</code> cambia a <code>[DllImport(&quot;__Internal&quot;)]</code> bajo <code>(UNITY_IOS || UNITY_TVOS || UNITY_VISIONOS || UNITY_WEBGL) &amp;&amp; !UNITY_EDITOR</code> (<code>libsynop_ffi.a</code> estática) y <code>&quot;synop_ffi&quot;</code> en el resto.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash"># Checks zero .asmdef collisions, builds synop-ffi + SynOP.dll, stages UPM package
+CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh
+# Optional flags: --skip-rust | --skip-dotnet | --debug</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-csharp">using SynOP.Core;
+using SynOP.Rl;
+using SynOP.Safety;
+using SynOP.Unity;
+using Unity.Collections;
+
+public sealed class CartPoleEnv : SynopVecEnvBehaviour {
+    protected override SynopUnitResult OnResetEnv(int envIndex, ulong? seed, Span&lt;float&gt; obsOut) {
+        obsOut.Clear();
+        return SynopUnitResult.Ok();
+    }
+    protected override SynopResult&lt;EnvStepOutput&gt; OnStepEnv(int envIndex, ReadOnlySpan&lt;float&gt; action, Span&lt;float&gt; nextObsOut) {
+        nextObsOut.Clear();
+        return SynopResult&lt;EnvStepOutput&gt;.Ok(new EnvStepOutput(reward: 1.0f, terminated: false, truncated: false));
+    }
+}
+
+// Zero-GC Unity NativeArray&lt;float&gt; round-trip (#if UNITY_5_3_OR_NEWER, Jobs/Burst friendly)
+using var obsTensor = SynopUnityExtensions.FromNativeArrayFinite(nativeObs, stackalloc long[] { 1, 8 }).Unwrap();
+obsTensor.CopyF32ToNativeArray(nativeOut);</code></pre></div>
+<ul><li><strong>Instalación y callbacks</strong>: Añada <code>unity/Packages/com.synop.runtime/package.json</code> desde Unity Package Manager (<strong>Add package from disk...</strong>). Los trampolines estáticos <code>[AOT.MonoPInvokeCallback(typeof(...))]</code> fijan el contexto con <code>GCHandle</code> (liberado en <code>drop_fn</code>).</li><li><strong>Precauciones</strong>: Nunca pase lambdas de instancia como punteros a función nativos bajo IL2CPP; mantenga scripts de Unity en <code>Runtime/Unity/</code> (<code>SynOP.Unity.asmdef</code>) para evitar colisiones <code>.asmdef</code> con <code>SynOP.dll</code>.</li></ul></div><div class="tab-panel" data-panel="java"><p><strong>Transporte</strong>: JDK 23 Panama FFM (<code>jvm/synop-java</code>) enlazando directamente los <strong>1,759</strong> símbolos C99 y <strong>179</strong> <code>StructLayout</code> mediante <code>java.lang.foreign.Linker</code>, <code>MethodHandle</code> y <code>MemorySegment</code> — cero código C JNI.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash">CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+cd jvm &amp;&amp; ./gradlew :synop-java:test</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-java">// 1. Live RL SyncVecEnv with Linker.upcallStub callbacks in owned Arena.ofShared()
+try (SyncVecEnv env = SyncVecEnv.create(4, 8, 2, resetFn, stepFn).unwrap()) {
+    VecEnvStepResult step = env.step(actions).unwrap();
+    System.out.println(&quot;rewards=&quot; + step.rewards().length);
+}
+
+// 2. Central Hub Transpiler (uses Arena.ofConfined() + synop_string_free in finally)
+SynopResult&lt;String&gt; dialects = SynopTranslate.supportedDialectsJson();
+if (!dialects.isOk()) {
+    throw new IllegalStateException(&quot;SynOP FFI error: &quot; + dialects.error().message());
+}</code></pre></div>
+<ul><li><strong>Ciclo de vida</strong>: <code>SyncVecEnv.close()</code> libera <strong>primero</strong> el handle nativo en Rust (para que Rust invoque <code>drop_fn</code> mientras los upcall stubs siguen vivos) y después cierra el <code>Arena</code> de callbacks.</li><li><strong>Precauciones</strong>: Pase <code>--enable-native-access=ALL-UNNAMED</code> en JDK 23+; nunca cierre un <code>Arena</code> compartido de callbacks antes de cerrar su handle nativo propietario.</li></ul></div><div class="tab-panel" data-panel="android"><p><strong>Transporte</strong>: Puente JNI compacto en C99 (<code>jvm/synop-jni</code>, <code>jvm/synop-android</code>, <strong>74 / 74</strong> métodos de paridad JNI) para Android ART Java 17 (sin Panama FFM). Emplea <code>ByteBuffer.allocateDirect(...).order(ByteOrder.nativeOrder())</code> sin copia (<code>GetDirectBufferAddress</code>) y <code>JavaVM</code> + <code>GlobalRef</code> para callbacks de <code>SyncVecEnv</code>.</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash"># Requires: ANDROID_NDK_HOME, rustup targets aarch64-linux-android + x86_64-linux-android, `cargo install cargo-ndk`
+./scripts/pack_android_aar.sh          # Builds arm64-v8a + x86_64 (API 26) -&gt; jvm/synop-android/src/main/jniLibs/
+cd jvm &amp;&amp; ./gradlew :synop-android:assembleRelease</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-java">SynopEnvCallback cb = new SynopEnvCallback() {
+    @Override public int onReset(int envIdx, boolean hasSeed, long seed, float[] outObs) {
+        java.util.Arrays.fill(outObs, 0.0f);
+        return SynopJniBridge.SYNOP_OK;
+    }
+    @Override public int onStep(int envIdx, float[] action, float[] outObs, float[] outRewardAndFlags) {
+        outRewardAndFlags[OUT_REWARD_INDEX] = 1.0f;
+        outRewardAndFlags[OUT_TERMINATED_INDEX] = 0.0f;
+        outRewardAndFlags[OUT_TRUNCATED_INDEX] = 0.0f;
+        return SynopJniBridge.SYNOP_OK;
+    }
+};</code></pre></div>
+<ul><li><strong>Precauciones</strong>: <code>ByteBuffer.allocate(...)</code> en heap falla la extracción de dirección directa — use siempre <code>allocateDirect(...)</code>; pase <code>--arm64-only</code> a <code>pack_android_aar.sh</code> para iterar más rápido en dispositivo y cierre <code>SyncVecEnv</code> en <code>Activity.onDestroy</code>.</li></ul></div><div class="tab-panel" data-panel="kmp"><p><strong>Transporte</strong>: <code>expect</code>/<code>actual</code> en <code>commonMain</code> de <code>jvm/synop-kmp</code> respaldado por <code>jvmMain</code> (<code>:synop-java</code> Panama FFM), <code>androidMain</code> (<code>:synop-jni</code> + kernels puros Kotlin de layout/equivalencia <code>SynopTranslateKmp</code>) e <code>iosMain</code> (<code>libsynop_ffi.a</code> + las 18 cabeceras ISO C99 <code>cpp/include/synop/synop_c*.h</code> vía <code>cinterop</code> de Kotlin/Native).</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash"># Requires: macOS Xcode (`xcodebuild`), rustup targets aarch64-apple-ios &amp; aarch64-apple-ios-sim
+./scripts/pack_ios_xcframework.sh
+# Outputs: ios/build/SynOPFFI.xcframework (device arm64 + simulator arm64 + ios/module.modulemap)</code></pre></div>
+<div class="code-block"><div class="code-bar"><span class="code-lang">kotlin</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-kotlin">// Shared commonMain code — compiles identically for JVM, Android, and iOS
+val receipt = SynopTranslateKmp.transpileHfConfig(configJson, targetDialect = &quot;pytorch&quot;)
+val transposed = SynopTranslateKmp.transpose2dF32(weights, rows = 32, cols = 16)</code></pre></div>
+<ul><li><strong>Precauciones</strong>: <code>xcodebuild -create-xcframework</code> solo corre en macOS (CI en Linux compila <code>jvmMain</code> y <code>androidMain</code> con <code>kotlinc -Werror</code>); envuelva objetos Kotlin pasados a callbacks C en <code>iosMain</code> con <code>kotlinx.cinterop.StableRef.create(obj)</code> y libérelos en <code>drop_fn</code>.</li></ul></div></div>
+<hr />
+<h2 id="4-referencia-técnica">4. Referencia técnica<a class="anchor" href="#4-referencia-técnica" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>Matriz completa de paridad en 6 lenguajes y 4 motores (1,759 símbolos, 179 PODs)</summary><div class="ref-fold-body"><div class="table-wrap"><table><thead><tr><th>Lenguaje / Plataforma</th><th>Crate / Directorio de binding</th><th>ABI / Transporte</th><th>Símbolos / PODs</th><th>Entrenadores RL en vivo</th><th>Diagnósticos y Translate</th></tr></thead><tbody><tr><td><strong>Rust</strong></td><td><code>synop</code> + 21 crates</td><td>API Rust directa</td><td>API nativa de 22 crates</td><td>20 / 20</td><td>Completo</td></tr><tr><td><strong>Python</strong></td><td><code>src/python/</code> + <code>python/synop/</code></td><td><code>PyO3 0.23</code> + <code>maturin</code></td><td>18 crates completos + <code>translate</code></td><td>20 / 20</td><td>Completo + HTML Jupyter + Reescritor AST</td></tr><tr><td><strong>TypeScript / JS</strong></td><td><code>crates/synop-node</code> + <code>ts/</code></td><td>Node-API v9 en C puro (<code>napi-rs</code>)</td><td>18 crates completos + <code>Symbol.dispose</code></td><td>20 / 20</td><td>Completo (22 ops N-API Translate)</td></tr><tr><td><strong>C99 y C++20</strong></td><td><code>crates/synop-ffi</code> + <code>cpp/</code></td><td><code>libsynop_ffi</code> en C99 puro</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> PODs</td><td>20 / 20</td><td>Completo (20 ops C99 Translate)</td></tr><tr><td><strong>Unreal Engine 5.3+</strong></td><td><code>unreal/Plugins/SynOP/</code></td><td>C++20 <code>-fno-exceptions -fno-rtti</code> + división UHT</td><td><strong>1,759 / 1,759</strong> + <code>USynopVecEnvComponent</code></td><td>20 / 20</td><td>Completo</td></tr><tr><td><strong>C# / .NET / Unity</strong></td><td><code>csharp/</code> + <code>unity/Packages/com.synop.runtime/</code></td><td>P/Invoke (<code>netstandard2.1</code> + <code>net8.0</code>, IL2CPP <code>__Internal</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>Unsafe.SizeOf</code></td><td>20 / 20</td><td>Completo (<code>SynopTranslationHub</code>)</td></tr><tr><td><strong>Java 23 (Escritorio/Servidor)</strong></td><td><code>jvm/synop-java</code></td><td>JDK 23 Panama FFM (<code>MethodHandle</code> + <code>Linker.upcallStub</code>)</td><td><strong>1,759 / 1,759</strong> · <strong>179 / 179</strong> <code>StructLayout</code></td><td>20 / 20</td><td>Completo (<code>SynopTranslate</code>)</td></tr><tr><td><strong>Android (Java 17 / Kotlin)</strong></td><td><code>jvm/synop-jni</code> + <code>jvm/synop-android</code></td><td>C99 JNI + <code>DirectByteBuffer</code> + <code>JavaVM</code> <code>GlobalRef</code></td><td><strong>74 / 74</strong> paridad JNI + AAR</td><td>Puente en vivo <code>SyncVecEnv</code></td><td>Núcleo + respaldo KMP</td></tr><tr><td><strong>Kotlin Multiplatform e iOS</strong></td><td><code>jvm/synop-kmp</code> + <code>ios/</code></td><td>KMP <code>commonMain</code>/<code>jvmMain</code>/<code>androidMain</code>/<code>iosMain</code> + <code>cinterop</code></td><td>API KMP unificada + <code>SynOPFFI.xcframework</code></td><td>API KMP unificada</td><td>Completo (<code>SynopTranslateKmp</code>)</td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>Verificación de PODs en 4 capas y contrato de propiedad de memoria</summary><div class="ref-fold-body"><h3 id="códigos-synopstatus-y-símbolos-de-inspección-de-error">Códigos <code>SynopStatus</code> y símbolos de inspección de error<a class="anchor" href="#códigos-synopstatus-y-símbolos-de-inspección-de-error" aria-label="Link to section">#</a></h3>
+<p>Símbolos de inspección locales al hilo: <code>SynopStatus synop_last_error_code(void)</code>, <code>const char* synop_last_error_utf8(size_t* out_len)</code> (UTF-8 terminado en NUL válido hasta el siguiente error en ese hilo) y <code>void synop_clear_last_error(void)</code>.</p>
+<div class="table-wrap"><table><thead><tr><th>Constante <code>SynopStatus</code></th><th>Código</th><th>Condición desencadenante</th><th>Acción recomendada en el host</th></tr></thead><tbody><tr><td><code>SYNOP_OK</code></td><td><code>0</code></td><td>Llamada exitosa</td><td>Leer búferes / handles de salida con seguridad</td></tr><tr><td><code>SYNOP_ERR_NULL_POINTER</code></td><td><code>1</code></td><td><code>NULL</code> pasado a un puntero requerido o slice no vacío</td><td>Corregir marshaling / asignación de búfer en el llamador</td></tr><tr><td><code>SYNOP_ERR_INVALID_ARG</code></td><td><code>2</code></td><td>Forma, rango, dialecto o JSON malformado</td><td>Mostrar <code>synop_last_error_utf8</code> al usuario</td></tr><tr><td><code>SYNOP_ERR_NON_FINITE</code></td><td><code>3</code></td><td><code>NaN</code> o <code>+/-Inf</code> rechazado en entrada finita / frontera matemática</td><td>Inspeccionar entradas previas o usar entrada <code>MaskSafe</code></td></tr><tr><td><code>SYNOP_ERR_OUT_OF_DOMAIN</code></td><td><code>4</code></td><td>Violación escalar de dominio (<code>PositiveF32</code>, <code>UnitIntervalF32</code>, <code>LogProbF32</code>)</td><td>Acotar/validar el hiperparámetro antes de la llamada FFI</td></tr><tr><td><code>SYNOP_ERR_COMPUTE</code></td><td><code>5</code></td><td>Error de ejecución en kernel o HAL</td><td>Revisar <code>synop_numeric_status_snapshot</code> y el texto de error</td></tr><tr><td><code>SYNOP_ERR_RL</code></td><td><code>6</code></td><td>Fallo en entrenador RL, búfer de rollout o callback de entorno</td><td>Comprobar código de retorno del callback y dimensiones del entorno</td></tr><tr><td><code>SYNOP_ERR_PANIC</code></td><td><code>255</code></td><td>Pánico de Rust atrapado en la frontera <code>PanicFirewall</code></td><td>Registrar reporte de error; el proceso host sigue vivo</td></tr></tbody></table></div>
+<h3 id="bloqueo-de-tamaño-pod-en-4-capas-179-estructuras">Bloqueo de tamaño POD en 4 capas (179 estructuras)<a class="anchor" href="#bloqueo-de-tamaño-pod-en-4-capas-179-estructuras" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Capa de verificación</th><th>Mecanismo exacto</th><th>Ejemplos de tamaños POD bloqueados</th></tr></thead><tbody><tr><td><strong>Rust (<code>crates/synop-ffi</code>)</strong></td><td><code>const _: () = assert!(core::mem::size_of::&lt;T&gt;() == N);</code></td><td><code>SynopNumericStatusInfo</code> = <code>12B</code> · <code>ErrorSlot</code> = <code>1032B</code></td></tr><tr><td><strong>C99 / C++20 (<code>cpp/include/synop/</code>)</strong></td><td><code>SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)</code></td><td><code>SynopHubCertSummary</code> = <code>32B</code> · <code>SynopGrpoLossResult</code> = <code>40B</code></td></tr><tr><td><strong>C# / Unity (<code>csharp/SynOP.Tests/</code>)</strong></td><td>Aserciones <code>Unsafe.SizeOf&lt;T&gt;()</code> (<code>netstandard2.1</code> + <code>net8.0</code>)</td><td><code>SynopEquivalenceReport</code> = <code>48B</code> (los 179 PODs)</td></tr><tr><td><strong>Java 23 Panama (<code>jvm/synop-java/</code>)</strong></td><td>Aserciones <code>MemoryLayout.byteSize()</code></td><td>Los 179 <code>StructLayout</code> verificados contra cabeceras C99</td></tr></tbody></table></div>
+<h3 id="reglas-de-propiedad-y-ejemplo-mínimo-en-c99">Reglas de propiedad y ejemplo mínimo en C99<a class="anchor" href="#reglas-de-propiedad-y-ejemplo-mínimo-en-c99" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Rechazo físico de NULL</strong>: Todo puntero pasa por <code>NonNull::new</code>; <code>NULL</code> devuelve <code>SYNOP_ERR_NULL_POINTER</code>.</li><li><strong>Cadenas UTF-8 propiedad de Rust</strong>: Libere cada asignación <code>char** out_*</code> con <code>synop_string_free(char* ptr)</code> — nunca con <code>free()</code> del host.</li><li><strong>Handles opacos de 8 bytes</strong>: Libere <code>SynopTensorHandle*</code>, <code>SynopSyncVecEnvHandle*</code>, handles de entrenadores y monitores de diagnóstico con su <code>*_free</code> emparejado (<code>NULL</code> es un no-op seguro).</li></ul>
 <div class="code-block"><div class="code-bar"><span class="code-lang">c</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-c">#include &lt;stdio.h&gt;
 #include &quot;synop/synop_c.h&quot;
 #include &quot;synop/synop_c_translate.h&quot;
@@ -196,158 +454,34 @@ int main(void) {
         return 1;
     }
     printf(&quot;Dialects: %s\n&quot;, dialects_json);
-    synop_string_free(dialects_json); /* Always release Rust heap strings via synop_string_free */
+    synop_string_free(dialects_json);
     return 0;
-}</code></pre></div>
-<hr />
-<h2 id="3-guía-paso-a-paso-por-lenguaje-y-motor-de-videojuegos-móvil">3. Guía paso a paso por lenguaje y motor de videojuegos / móvil<a class="anchor" href="#3-guía-paso-a-paso-por-lenguaje-y-motor-de-videojuegos-móvil" aria-label="Link to section">#</a></h2>
-<h3 id="31-python-pyo3-023-maturin">3.1 Python (<code>PyO3 0.23</code> + <code>maturin</code>)<a class="anchor" href="#31-python-pyo3-023-maturin" aria-label="Link to section">#</a></h3>
-<ul><li><strong>Compilación e instalación</strong>: ``<code>bash CUDA_VISIBLE_DEVICES= uv run maturin develop --release </code>``</li><li><strong>Gestión del GIL e interoperabilidad con 33 DTypes</strong>: Los puntos de entrada de Rust intensivos en cómputo liberan el GIL de Python (<code>py.allow_threads(...)</code>), permitiendo que workers Python multihilo escalen a través de los núcleos. <code>Tensor.tolist()</code> y la entrada de búferes admiten los <strong>33 DTypes de SynOP</strong> (<code>F32</code>, <code>F64</code>, <code>F16</code>, <code>BF16</code>, <code>FP8</code>, enteros y formatos cuantizados) con estricta validación de finitud.</li><li><strong>Núcleo sin dependencias frente a integración ML en vivo</strong>:</li><li>El entorno <code>.venv</code> sin dependencias ejecuta el <strong>100% de SynOP</strong> —cómputo central, diagnósticos, los 20 entrenadores RL, el hub canónico <code>synop.translate</code>, <code>HubOracle</code> y <code>SourceRewriter</code>— sin <code>torch</code> ni <code>transformers</code>.</li><li>Instalar <code>torch</code> y <code>transformers</code> habilita las puertas de paridad en vivo <code>verify_pytorch_equivalence</code> y <code>verify_huggingface_live</code>. ```python import synop from synop import translate as st</li></ul>
-<p>t = synop.Tensor.from_f32_finite([1.0, 2.0, 3.0, 4.0], [2, 2]) assert t.tolist() == [[1.0, 2.0], [3.0, 4.0]]  # Supports all 33 SynOP DTypes dialects = st.supported_dialects()             # Zero external ML deps required</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Ciclo de vida de memoria y errores**: Los envoltorios `#[pyclass]` de PyO3 vinculan las liberaciones nativas de `Arc`/box de Rust a la finalización de objetos de Python; los errores de Rust se traducen a excepciones tipadas de Python (`ValueError`, `RuntimeError`) sin fallos de segmentación crudos.
-- **Errores frecuentes**:
-  - Nunca mezcles `pip install` dentro de un entorno gestionado por `uv`; utiliza siempre `uv run maturin develop`.
-  - Antepón `CUDA_VISIBLE_DEVICES=` a los comandos de prueba en CPU cuando haya un entrenamiento GPU activo en la misma máquina.
+}</code></pre></div></div></details>
+<details class="ref-fold"><summary>Comandos completos de verificación CI políglota</summary><div class="ref-fold-body"><p>Ejecute localmente las 6 compuertas antes de publicar una versión o cambiar cualquier símbolo/POD C99 (mantenga <code>CUDA_VISIBLE_DEVICES=</code> siempre que haya ejecuciones activas en GPU):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-bash"># 1. SSOT schema drift gate &amp; Rust core + FFI crates
+CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check
+CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-ffi -p synop-translate
 
-### 3.2 TypeScript / JavaScript (`@synop-rs/synop`, Node-API v9)
+# 2. C99 (-pedantic) &amp; C++20 (-fno-exceptions -fno-rtti) + UE5 macro-pollution tests
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build cpp/build
+ctest --test-dir cpp/build --output-on-failure
 
-- **Compilación y preparación nativa**:</code></pre></div>
-<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-node --release SYNOP_PROFILE=release node ts/scripts/stage-native.mjs cd ts &amp;&amp; npm run build &amp;&amp; npm test</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">  `ts/scripts/stage-native.mjs` copia `target/&lt;profile&gt;/libsynop_node.{so,dylib,dll}` a `ts/synop_node.node` y copia `generated/ts/synop_opschema.ts` a `ts/src/_opschema_generated.ts`.
-- **`Float32Array` sin copias y TC39 `using` / `Symbol.dispose`**: Las APIs numéricas aceptan y devuelven `Float32Array` directamente sobre búferes de arreglos tipados Node-API v9 (cero acoplamiento a cabeceras C++ de V8). Cada handle nativo (`Tensor`, monitores de diagnóstico, entrenadores RL) implementa `[Symbol.dispose]()` para liberación determinista fuera del heap:</code></pre></div>
-<p>import { Tensor, compute, translate } from &quot;@synop-rs/synop&quot;;</p>
-<p>{ using a = Tensor.fromF32Finite(new Float32Array([1, 2, 3, 4]), [2, 2]); using b = Tensor.fromF32Finite(new Float32Array([5, 6, 7, 8]), [2, 2]); using c = compute.matmul(a, b); console.log(&quot;matmul:&quot;, c.toFloat32Array()); } // Deterministic Rust drop on block exit — zero GC lag</p>
-<p>const dialects = translate.SynopTranslateHub.supportedDialects();</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Manejo de errores y tipado**: Todos los fallos de `SynopStatus` lanzan objetos estándar `Error` de JS con el mensaje de diagnóstico de Rust; todo el paquete pasa `tsc --noEmit` estricto.
-- **Errores frecuentes**:
-  - No referencies un handle `using` tras salir de su bloque (o después de llamar a `.dispose()`); SynOP protege contra use-after-free y lanza una excepción de inmediato.
-  - Pasa `SYNOP_PROFILE=release` a `stage-native.mjs` para binarios release (por defecto usa `debug`).
+# 3. Python (zero-dep .venv)
+CUDA_VISIBLE_DEVICES= uv run pytest
 
-### 3.3 C99 y C++20 (`cpp/include/synop/`)
+# 4. TypeScript (Node-API v9 + strict tsc)
+CUDA_VISIBLE_DEVICES= cargo build -p synop-node --release
+SYNOP_PROFILE=release node ts/scripts/stage-native.mjs
+(cd ts &amp;&amp; npm run build &amp;&amp; npm test)
 
-- **Compilación e integración con CMake**:</code></pre></div>
-<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release cmake --build cpp/build &amp;&amp; ctest --test-dir cpp/build --output-on-failure</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">  Intégralo en cualquier proyecto CMake:</code></pre></div>
-<p>target_include_directories(my_app PRIVATE <span class="math">${SYNOP_ROOT}/cpp/include $</span>{SYNOP_ROOT}/generated/include) target_link_libraries(my_app PRIVATE ${SYNOP_ROOT}/target/release/libsynop_ffi.so)</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **RAII bajo `-fno-exceptions -fno-rtti`, `Expected&lt;T&gt;` y `TypedTensor` de cero bytes**:
-  - Todas las cabeceras C99 pasan `gcc -std=c99 -Wall -Wextra -Werror -pedantic`; todas las cabeceras C++20 pasan `g++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti`.
-  - Cada handle (`synop::Tensor`, `synop::translate::OwnedCString`) es un envoltorio RAII de 8 bytes solo movible (move-only).
-  - Las funciones falibles devuelven `synop::Expected&lt;T&gt;` (valor `T` o un `synop::ErrorInfo` fijo de 288 bytes poblado mediante `synop_last_error_utf8`).
-  - `synop::TypedTensor&lt;FiniteState | MaskSafeState | UnverifiedState&gt;` codifica la seguridad numérica en tiempo de compilación con **0 bytes de sobrecarga en tiempo de ejecución** (`sizeof(TypedTensor&lt;S&gt;) == 8`):</code></pre></div>
-<p>#include &quot;synop/tensor.hpp&quot;</p>
-<p>auto logits = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(raw_logits, dims); auto mask   = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(seq_len); if (!logits || !mask) { std::fprintf(stderr, &quot;SynOP error %u: %s\n&quot;, logits.error().code, logits.error().message); }</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Errores frecuentes**: Nunca permitas que excepciones C++ se desenrollen fuera de callbacks C pasados a `libsynop_ffi`; marca los callbacks como `noexcept` y devuelve un código de error `SynopStatus`.
+# 5. C# / .NET / Unity (netstandard2.1 + net8.0 + Unsafe.SizeOf POD checks)
+CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release
 
-### 3.4 Unreal Engine 5.3+ (`unreal/Plugins/SynOP/`)
-
-- **Higiene de macros**: `CoreMinimal.h` de Unreal y `Windows.h` definen 15 macros notoriamente invasivas (`check`, `verify`, `ensure`, `checkf`, `TEXT`, `PI`, `TRUE`, `FALSE`, `ERROR`, `near`, `far`, `small`, `interface`, `min`, `max`). `cpp/tests/ue5_adapter_test.cpp` compila y ejecuta las 4 cabeceras del plugin UE5 con todas y cada una de esas macros predefinidas antes de su inclusión.
-- **División limpia para UHT (`Source/SynOPRuntime/Public/`)**:
-  - `SynopVecEnvBridge.h`: `synop::unreal::ISynopVecEnvHandler` y `FSynopVecEnvBridge` en C++20 puro (compila de forma independiente sin Unreal Header Tool; ejecuta callbacks sincrónicamente en el hilo de juego/simulación sin hilos ocultos).
-  - `SynopVecEnvComponent.h`: `UCLASS()` de nivel superior `USynopVecEnvComponent : public UActorComponent, public synop::unreal::ISynopVecEnvHandler` listo para actores Blueprint/C++:</code></pre></div>
-<p>UCLASS(ClassGroup = (SynOP), meta = (BlueprintSpawnableComponent)) class UMyAgentEnvComponent : public USynopVecEnvComponent { GENERATED_BODY() public: synop::Expected&lt;void&gt; OnResetEnv(size_t EnvIndex, std::optional&lt;uint64_t&gt; Seed, std::span&lt;float&gt; OutObs) noexcept override { std::fill(OutObs.begin(), OutObs.end(), 0.0f); return {}; } synop::Expected&lt;synop::rl::EnvStepOutput&gt; OnStepEnv(size_t EnvIndex, std::span&lt;const float&gt; Action, std::span&lt;float&gt; OutObs) noexcept override { // Step Unreal simulation on game thread and fill OutObs + reward/terminated/truncated return synop::rl::EnvStepOutput{/<em>reward=</em>/1.0f, /<em>terminated=</em>/false, /<em>truncated=</em>/false}; } };</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Empaquetado e instalación**:</code></pre></div>
-<p># Validates SynOP.uplugin, builds synop-ffi (release), stages C/C++20 headers + synop_abi.h + native libs CUDA_VISIBLE_DEVICES= ./scripts/pack_unreal_plugin.sh</p>
-<p># Optional flags: --skip-rust (re-stage existing libs) | --debug (stage target/debug)</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">  El script puebla `unreal/Plugins/SynOP/Source/ThirdParty/SynOPFFI/` (`Include/synop/`, `GeneratedInclude/synop_abi.h`, `Lib/`). Copia `unreal/Plugins/SynOP/` en `&lt;YourUE5Project&gt;/Plugins/SynOP/`, habilita `&quot;SynOP&quot;` en tu `.uproject` y regenera los archivos de proyecto de Visual Studio / Rider / Xcode.
-- **Errores frecuentes**: Mantén siempre `*.generated.h` como el último `#include` en cabeceras UHT y deja que `EndPlay()` llame a `Bridge.Shutdown()` antes de finalizar PIE (Play-In-Editor).
-
-### 3.5 C# / .NET (`netstandard2.1` + `net8.0`) y Unity UPM (`com.synop.runtime`)
-
-- **Doble destino y enlazado IL2CPP AOT**:
-  - Compila limpiamente tanto para `netstandard2.1` (C# 9.0, Unity 2021.3+ Mono e IL2CPP AOT) como para `.NET 8.0`.
-  - `SynopNativeLib.LibName` selecciona automáticamente `[DllImport(&quot;__Internal&quot;)]` bajo `(UNITY_IOS || UNITY_TVOS || UNITY_VISIONOS || UNITY_WEBGL) &amp;&amp; !UNITY_EDITOR` (enlazando estáticamente `libsynop_ffi.a` dentro de la compilación IL2CPP) y `&quot;synop_ffi&quot;` en el resto de plataformas.
-- **Callbacks seguros para IL2CPP y `Span&lt;float&gt;` / `NativeArray&lt;float&gt;` con cero GC**:
-  - Cada callback de RL o diagnóstico se enruta a través de trampolines estáticos `[AOT.MonoPInvokeCallback(typeof(...))]` emparejados con fijación de contexto `GCHandle` (cero emisión JIT en tiempo de ejecución; `GCHandle.Free()` se ejecuta automáticamente dentro de `drop_fn`).
-  - Subclasifica `SynopVecEnvBehaviour` (`Runtime/Unity/SynopVecEnvBehaviour.cs`) para entornos RL listos para usar en Unity, o utiliza `SynopUnityExtensions` (`#if UNITY_5_3_OR_NEWER`) para transferencias `NativeArray&lt;float&gt;` con Burst/Jobs y cero asignaciones en el GC:</code></pre></div>
-<p>using SynOP.Core; using SynOP.Rl; using SynOP.Safety; using SynOP.Unity; using Unity.Collections;</p>
-<p>public sealed class CartPoleEnv : SynopVecEnvBehaviour { protected override SynopUnitResult OnResetEnv(int envIndex, ulong? seed, Span&lt;float&gt; obsOut) { obsOut.Clear(); return SynopUnitResult.Ok(); } protected override SynopResult&lt;EnvStepOutput&gt; OnStepEnv(int envIndex, ReadOnlySpan&lt;float&gt; action, Span&lt;float&gt; nextObsOut) { nextObsOut.Clear(); return SynopResult&lt;EnvStepOutput&gt;.Ok(new EnvStepOutput(reward: 1.0f, terminated: false, truncated: false)); } }</p>
-<p>// Zero-GC Unity NativeArray&lt;float&gt; round-trip (Unity Jobs / Burst friendly) using var obsTensor = SynopUnityExtensions.FromNativeArrayFinite(nativeObs, stackalloc long[] { 1, 8 }).Unwrap(); obsTensor.CopyF32ToNativeArray(nativeOut);</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Empaquetado e instalación en Unity**:</code></pre></div>
-<p># Checks zero .asmdef same-directory collisions, builds synop-ffi + SynOP.dll, stages into UPM CUDA_VISIBLE_DEVICES= ./scripts/pack_unity_upm.sh</p>
-<p># Optional flags: --skip-rust | --skip-dotnet | --debug</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">  En Unity Package Manager, haz clic en **Add package from disk…** y elige `unity/Packages/com.synop.runtime/package.json`.
-- **Errores frecuentes**: Nunca pases una lambda de instancia directamente como puntero a función nativo bajo IL2CPP; mantén los scripts exclusivos de Unity dentro de `Runtime/Unity/` (con `SynOP.Unity.asmdef`) para evitar colisiones de `.asmdef` con `SynOP.dll`.
-
-### 3.6 Java 23 Panama FFM (`jvm/synop-java`)
-
-- **Compilación y pruebas**:</code></pre></div>
-<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release cd jvm &amp;&amp; ./gradlew :synop-java:test</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Arquitectura sin JNI y ciclo de vida determinista**:
-  - Vincula los **1,759** símbolos C99 y **179** `StructLayout` directamente mediante `java.lang.foreign.Linker`, `MethodHandle` y `MemorySegment`, sin código repetitivo JNI en C.
-  - Las llamadas de corta duración asignan dentro de `try (Arena arena = Arena.ofConfined())` y liberan las cadenas del heap de Rust mediante `synop_string_free` en bloques `finally`.
-  - `SyncVecEnv` fija los callbacks `Linker.upcallStub` en un `Arena.ofShared()` de su propiedad. Al ejecutar `close()`, **libera primero el handle nativo de Rust** (de modo que Rust invoque `drop_fn` mientras los stubs upcall siguen siendo válidos) y **después** cierra el `Arena` de callbacks:</code></pre></div>
-<p>// 1. Live RL SyncVecEnv with Linker.upcallStub callbacks try (SyncVecEnv env = SyncVecEnv.create(4, 8, 2, resetFn, stepFn).unwrap()) { VecEnvStepResult step = env.step(actions).unwrap(); System.out.println(&quot;rewards=&quot; + step.rewards().length); }</p>
-<p>// 2. Central Hub Transpiler (uses Arena.ofConfined() + synop_string_free internally) SynopResult&lt;String&gt; dialects = SynopTranslate.supportedDialectsJson(); if (!dialects.isOk()) { throw new IllegalStateException(&quot;SynOP FFI error: &quot; + dialects.error().message()); }</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Errores frecuentes**: Pasa `--enable-native-access=ALL-UNNAMED` en JDK 23+; nunca cierres un `Arena` compartido de callbacks antes de cerrar el handle nativo propietario.
-
-### 3.7 Android ART JNI y AAR (`jvm/synop-jni`, `jvm/synop-android`)
-
-- **Por qué JNI en Android**: Android ART apunta a Java 17 y no incluye Panama FFM de JDK 23. `jvm/synop-jni` envuelve `libsynop_ffi.so` con un puente JNI compacto en C99 (**74 / 74** métodos de paridad):
-  - **`DirectByteBuffer` sin copias**: Utiliza `ByteBuffer.allocateDirect(...).order(ByteOrder.nativeOrder())` (`GetDirectBufferAddress`) para intercambiar flotantes sin copias de arreglos por paso.
-  - **Puente activo `SyncVecEnv` con `JavaVM` + `GlobalRef`**: `SynopJniBridge` adjunta un `GlobalRef` JNI a tu `SynopEnvCallback` (`onReset`, `onStep`) y lo libera limpiamente cuando se libera el handle nativo del entorno:</code></pre></div>
-<p>SynopEnvCallback cb = new SynopEnvCallback() { @Override public int onReset(int envIdx, boolean hasSeed, long seed, float[] outObs) { java.util.Arrays.fill(outObs, 0.0f); return SynopJniBridge.SYNOP_OK; } @Override public int onStep(int envIdx, float[] action, float[] outObs, float[] outRewardAndFlags) { outRewardAndFlags[OUT_REWARD_INDEX] = 1.0f; outRewardAndFlags[OUT_TERMINATED_INDEX] = 0.0f; outRewardAndFlags[OUT_TRUNCATED_INDEX] = 0.0f; return SynopJniBridge.SYNOP_OK; } };</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Empaquetado del AAR de Android**:</code></pre></div>
-<p># Prerequisites: ANDROID_NDK_HOME set, rustup targets aarch64-linux-android + x86_64-linux-android, <code>cargo install cargo-ndk</code> ./scripts/pack_android_aar.sh                 # Builds arm64-v8a + x86_64 (API 26) -&gt; jvm/synop-android/src/main/jniLibs/ cd jvm &amp;&amp; ./gradlew :synop-android:assembleRelease</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Errores frecuentes**: `ByteBuffer.allocate(...)` respaldado en heap falla al extraer la dirección directa —usa siempre `allocateDirect(...)`—; pasa `--arm64-only` a `pack_android_aar.sh` para compilaciones más rápidas en dispositivo y cierra `SyncVecEnv` en `Activity.onDestroy`.
-
-### 3.8 Kotlin Multiplatform e iOS (`jvm/synop-kmp`, `ios/`)
-
-- **Arquitectura `expect` / `actual` de `commonMain`**:
-  `jvm/synop-kmp/src/commonMain/kotlin/rs/synop/kmp/` declara una única API compartida en Kotlin (`SynopTranslateKmp`, tensores, diagnósticos, RL) implementada por tres plataformas `actual`:
-  - `jvmMain` → delega en `:synop-java` (Java 23 Panama FFM).
-  - `androidMain` → delega en `:synop-jni` + kernels puros en Kotlin de disposición/equivalencia para `SynopTranslateKmp`.
-  - `iosMain` → enlaza `libsynop_ffi.a` + las 18 cabeceras ISO C99 (`cpp/include/synop/synop_c*.h`) directamente mediante `cinterop` de Kotlin/Native.</code></pre></div>
-<p>// Shared commonMain code — compiles identically for JVM, Android, and iOS val receipt = SynopTranslateKmp.transpileHfConfig(configJson, targetDialect = &quot;pytorch&quot;) val transposed = SynopTranslateKmp.transpose2dF32(weights, rows = 32, cols = 16)</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Empaquetado de `SynOPFFI.xcframework` (requiere macOS + Xcode)**:</code></pre></div>
-<p># Prerequisites: macOS Xcode (<code>xcodebuild</code>), rustup targets aarch64-apple-ios &amp; aarch64-apple-ios-sim ./scripts/pack_ios_xcframework.sh</p>
-<p># Outputs: ios/build/SynOPFFI.xcframework (device arm64 + simulator arm64 + ios/module.modulemap)</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">- **Errores frecuentes**: `xcodebuild -create-xcframework` solo se ejecuta en macOS (la CI en Linux compila y verifica `jvmMain` y `androidMain` con `kotlinc -Werror`); envuelve los objetos Kotlin pasados a callbacks C de `iosMain` con `kotlinx.cinterop.StableRef.create(obj)` y libéralos en `drop_fn`.
-
----
-
-## 4. Generación de código de esquema de operadores SSOT en 6 lenguajes (`synop-xtask`)
-
-Los 6 lenguajes anfitriones permanecen sincronizados con una única Fuente Única de Verdad —`synop-opschema::CORE_OP_TABLE` y `SCHEMA_ABI_VERSION`— mediante `crates/synop-xtask`. Nunca edites manualmente los archivos bajo `generated/`.
-
-### Flujo de trabajo paso a paso para añadir un nuevo operador
-
-1. **Registra el operador una sola vez** en `crates/synop-opschema/` (`CORE_OP_TABLE`), incrementando `SCHEMA_ABI_VERSION` si cambia la disposición binaria.
-2. **Ejecuta el generador de 6 lenguajes**:</code></pre></div>
-<p>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">   Esto regenera atómicamente los artefactos de esquema en los 6 lenguajes:
-   - `generated/include/synop_abi.h` — C99, C++20, Unreal Engine 5, iOS `cinterop`
-   - `generated/python/synop_opschema.py` — Python
-   - `generated/ts/synop_opschema.ts` — TypeScript (sincronizado a `ts/src/_opschema_generated.ts` por `stage-native.mjs`)
-   - `generated/csharp/SynopOpSchema.g.cs` — C# / .NET / Unity UPM
-   - `generated/java/SynopOpSchema.java` — Java 23 / Android JNI
-   - `generated/kotlin/SynopOpSchema.kt` — Kotlin Multiplatform
-3. **Actualiza los paquetes de motores preparados**: Ejecuta `node ts/scripts/stage-native.mjs`, `./scripts/pack_unreal_plugin.sh` y `./scripts/pack_unity_upm.sh` según corresponda.
-4. **Verifica cero deriva (puerta de CI)**:</code></pre></div>
-<p>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">   Si cualquier archivo de esquema generado diverge de `CORE_OP_TABLE`, `--check` sale inmediatamente con código distinto de cero antes de ejecutar las suites de pruebas de los lenguajes dependientes.
-
----
-
-## 5. Lista de verificación políglota de extremo a extremo
-
-Antes de publicar una versión o modificar cualquier símbolo/POD C99, ejecuta localmente la suite completa de verificación políglota (manteniendo `CUDA_VISIBLE_DEVICES=` cuando haya ejecuciones de GPU activas):
-</code></pre></div>
-<h1 id="1-ssot-schema-drift-gate-rust-core-ffi-crates">1. SSOT schema drift gate &amp; Rust core + FFI crates<a class="anchor" href="#1-ssot-schema-drift-gate-rust-core-ffi-crates" aria-label="Link to section">#</a></h1>
-<p>CUDA_VISIBLE_DEVICES= cargo run -p synop-xtask -- codegen --check CUDA_VISIBLE_DEVICES= RUSTFLAGS=&quot;-D warnings&quot; cargo test -p synop-ffi -p synop-translate</p>
-<h1 id="2-c99--pedantic-c20--fno-exceptions--fno-rtti-ue5-macro-pollution-tests">2. C99 (-pedantic) &amp; C++20 (-fno-exceptions -fno-rtti) + UE5 macro-pollution tests<a class="anchor" href="#2-c99--pedantic-c20--fno-exceptions--fno-rtti-ue5-macro-pollution-tests" aria-label="Link to section">#</a></h1>
-<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi --release cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build cpp/build ctest --test-dir cpp/build --output-on-failure</p>
-<h1 id="3-python-zero-dep-venv">3. Python (zero-dep .venv)<a class="anchor" href="#3-python-zero-dep-venv" aria-label="Link to section">#</a></h1>
-<p>CUDA_VISIBLE_DEVICES= uv run pytest</p>
-<h1 id="4-typescript-node-api-v9-strict-tsc">4. TypeScript (Node-API v9 + strict tsc)<a class="anchor" href="#4-typescript-node-api-v9-strict-tsc" aria-label="Link to section">#</a></h1>
-<p>CUDA_VISIBLE_DEVICES= cargo build -p synop-node --release SYNOP_PROFILE=release node ts/scripts/stage-native.mjs (cd ts &amp;&amp; npm run build &amp;&amp; npm test)</p>
-<h1 id="5-c-net-unity-netstandard21-net80-unsafesizeof-pod-checks">5. C# / .NET / Unity (netstandard2.1 + net8.0 + Unsafe.SizeOf POD checks)<a class="anchor" href="#5-c-net-unity-netstandard21-net80-unsafesizeof-pod-checks" aria-label="Link to section">#</a></h1>
-<p>CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln -c Release</p>
-<h1 id="6-java-23-panama-ffm-kotlin-multiplatform-jvmmain-androidmain--werror">6. Java 23 Panama FFM + Kotlin Multiplatform (jvmMain + androidMain -Werror)<a class="anchor" href="#6-java-23-panama-ffm-kotlin-multiplatform-jvmmain-androidmain--werror" aria-label="Link to section">#</a></h1>
-<p>(cd jvm &amp;&amp; ./gradlew :synop-java:test :synop-kmp:jvmTest :synop-kmp:compileDebugKotlinAndroid)</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">text</span><button class="copy-btn" type="button" data-copy>Copiar</button></div><pre><code class="language-text">
-Cada capa valida exactamente el mismo núcleo Rust compilado, por lo que cuando las seis puertas pasan, cuentas con paridad de extremo a extremo en ABI, disposición, seguridad de memoria y exactitud numérica en escritorio, servidor, web, Unreal Engine 5, Unity, Android e iOS.</code></pre></div><nav class="pager"><a href="07-synop-central-hub-transpiler.html">&larr; 07. Transpilador central SynOP</a><a href="../api-explorer.html">Explorador API &rarr;</a></nav>
+# 6. Java 23 Panama FFM + Kotlin Multiplatform (jvmMain + androidMain -Werror)
+(cd jvm &amp;&amp; ./gradlew :synop-java:test :synop-kmp:jvmTest :synop-kmp:compileDebugKotlinAndroid)</code></pre></div></div></details><nav class="pager"><a href="07-synop-central-hub-transpiler.html">&larr; 07. Transpilador central SynOP</a><a href="../api-explorer.html">Explorador API &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">En esta página</div><a class="lvl-2" href="#1-matriz-completa-de-paridad-en-6-lenguajes-4-motores">1. Matriz completa de paridad en 6 lenguajes + 4 motores</a><a class="lvl-2" href="#2-inmersión-profunda-en-el-cortafuegos-abi-c99-puro-cratessynop-ffi">2. Inmersión profunda en el cortafuegos ABI C99 puro (crates/synop-ffi)</a><a class="lvl-3" href="#21-panicfirewall-y-ranura-tls-de-error-segura-ante-dlclose-cratessynop-ffisrcfirewallrs">2.1 PanicFirewall y ranura TLS de error segura ante dlclose (crates/synop-ffi/src/firewall.rs)</a><a class="lvl-3" href="#22-verificación-de-disposición-de-pods-en-cuatro-capas">2.2 Verificación de disposición de PODs en cuatro capas</a><a class="lvl-3" href="#23-propiedad-de-memoria-y-contrato-de-limpieza-determinista">2.3 Propiedad de memoria y contrato de limpieza determinista</a><a class="lvl-2" href="#3-guía-paso-a-paso-por-lenguaje-y-motor-de-videojuegos-móvil">3. Guía paso a paso por lenguaje y motor de videojuegos / móvil</a><a class="lvl-3" href="#31-python-pyo3-023-maturin">3.1 Python (PyO3 0.23 + maturin)</a></aside>
+    <aside class="toc"><div class="toc-title">En esta página</div><a class="lvl-2" href="#1-topología-de-puentes-y-cortafuegos-abi">1. Topología de puentes y cortafuegos ABI</a><a class="lvl-2" href="#2-secuencia-de-llamada-ffi-y-limpieza">2. Secuencia de llamada FFI y limpieza</a><a class="lvl-3" href="#añadir-un-nuevo-operador-vía-codegen-ssot-synop-xtask">Añadir un nuevo operador vía codegen SSOT synop-xtask</a><a class="lvl-2" href="#3-guías-de-integración-por-lenguaje-y-motor">3. Guías de integración por lenguaje y motor</a><a class="lvl-2" href="#4-referencia-técnica">4. Referencia técnica</a></aside>
   </div>
 
   <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>

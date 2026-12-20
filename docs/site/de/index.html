@@ -101,8 +101,15 @@
   <div class="stat-card"><div class="stat-val">63</div><div class="stat-lbl">SSOT Core Ops</div></div>
 </div>
 
+<h2>Empfohlene Lesereihenfolge</h2>
+<div class="reading-path"><a class="path-step" href="guides/01-getting-started.html"><div class="path-num">SCHRITT 01</div><div class="path-title">Setup &amp; Build</div><div class="path-desc">Toolchain einrichten und die 4 Kern-Gates prüfen.</div></a>
+<a class="path-step" href="guides/02-safety-and-numeric-integrity.html"><div class="path-num">SCHRITT 02</div><div class="path-title">Numerische Sicherheit</div><div class="path-desc">NULL, NaN und Inf zur Compile-Zeit und per 4B-Latch blocken.</div></a>
+<a class="path-step" href="guides/03-core-stack-compute-nn-domains.html"><div class="path-num">SCHRITT 03</div><div class="path-title">Kern &amp; Serving</div><div class="path-desc">Tensoren, Autograd und Paged-KV-Inferenz aufbauen.</div></a>
+<a class="path-step" href="guides/05-universal-rl-and-post-training.html"><div class="path-num">SCHRITT 04</div><div class="path-title">RL &amp; Diagnose</div><div class="path-desc">20 RL-Trainer nutzen und Jacobi-Matrix/Gradienten prüfen.</div></a>
+<a class="path-step" href="guides/07-synop-central-hub-transpiler.html"><div class="path-num">SCHRITT 05</div><div class="path-title">Transpiler &amp; FFI</div><div class="path-desc">PyTorch/HF/JAX konvertieren und in 6 Sprachen einbetten.</div></a></div>
+
 <h2>Schnellstart in 6 Sprachen</h2>
-<div class="tabs-container">
+<div class="tabs-container" data-tab-group="lang">
   <div class="tabs-bar">
     <button class="tab-btn active" data-tab="py" type="button">Python (Central Hub)</button>
     <button class="tab-btn" data-tab="rs" type="button">Rust</button>

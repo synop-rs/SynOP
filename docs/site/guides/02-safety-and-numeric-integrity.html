@@ -75,18 +75,13 @@
     </aside>
 
     <main class="content">
-      <details class="mobile-toc"><summary>On This Page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-why-deep-learning-frameworks-fail-silently-in-production">1. Why Deep Learning Frameworks Fail Silently in Production</a><a class="lvl-2" href="#2-the-five-layer-defense-model">2. The Five-Layer Defense Model</a><a class="lvl-2" href="#3-layer-1-forbidunsafe-code-audited-boundaries-zero-unwrap-clippytoml">3. Layer 1 — #![forbid(unsafe_code)], Audited Boundaries, Zero .unwrap(), &amp; clippy.toml</a><a class="lvl-3" href="#31-crate-root-forbidunsafe-code-audited-unsafe-boundary-map">3.1 Crate-Root #![forbid(unsafe_code)] &amp; Audited Unsafe Boundary Map</a><a class="lvl-3" href="#32-zero-production-unwrap-workspace-clippytoml-ban-on-partial-cmp">3.2 Zero Production .unwrap() &amp; Workspace clippy.toml Ban on partial_cmp</a><a class="lvl-2" href="#4-layer-2-physical-null-exclusion-synop-hal-ffi-panicfirewall-synop-ffi">4. Layer 2 — Physical NULL Exclusion (synop-hal) &amp; FFI PanicFirewall (synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-and-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) and DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-1032-byte-dlclose-safe-tls-errorslot">4.2 FFI PanicFirewall &amp; 1032-Byte dlclose-Safe TLS ErrorSlot</a><a class="lvl-2" href="#5-layer-3-domain-scalar-newtypes-synop-dtype">5. Layer 3 — Domain Scalar Newtypes (synop-dtype)</a><a class="lvl-2" href="#6-layer-4-zero-byte-phantom-typestate-typedtensors-synop-compute">6. Layer 4 — Zero-Byte Phantom Typestate: TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#61-exact-state-transition-table">6.1 Exact State Transition Table</a><a class="lvl-3" href="#62-rust-walkthrough-bad-compile-error-vs-good-compiles-cleanly">6.2 Rust Walkthrough: BAD (Compile Error) vs GOOD (Compiles Cleanly)</a><a class="lvl-3" href="#63-c20-walkthrough-cppincludesynoptensorhpp-c20-requires">6.3 C++20 Walkthrough (cpp/include/synop/tensor.hpp, C++20 requires)</a><a class="lvl-2" href="#7-layer-5-lock-free-4-byte-devicenumericstatus-latch-affine-verifiedgradsa">7. Layer 5 — Lock-Free 4-Byte DeviceNumericStatus Latch &amp; Affine VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-why-separate-nan-checking-kernels-hurt-bandwidth">7.1 Why Separate NaN-Checking Kernels Hurt Bandwidth</a><a class="lvl-3" href="#72-single-use-affine-verifiedgradsa-optimizerstep-verified">7.2 Single-Use Affine VerifiedGrads&lt;&#x27;a&gt; &amp; Optimizer::step_verified</a><a class="lvl-2" href="#8-deterministic-keyed-prng-philoxrng-rngdomain">8. Deterministic Keyed PRNG (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-safety-invariants-cheat-sheet">9. Safety Invariants Cheat Sheet</a><a class="lvl-2" href="#10-faq-troubleshooting">10. FAQ &amp; Troubleshooting</a></div></details>
+      <details class="mobile-toc"><summary>On This Page</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-the-5-layer-defense-pipeline">1. The 5-Layer Defense Pipeline</a><a class="lvl-2" href="#2-compile-time-typestate-runtime-execution-order">2. Compile-Time Typestate &amp; Runtime Execution Order</a><a class="lvl-3" href="#typestate-transitions-typedtensors">Typestate Transitions (TypedTensor&lt;S&gt;)</a><a class="lvl-3" href="#training-step-execution-order">Training Step Execution Order</a><a class="lvl-3" href="#five-step-safety-lifecycle">Five-Step Safety Lifecycle</a><a class="lvl-2" href="#3-unsafe-patterns-vs-synop-guarantees">3. Unsafe Patterns vs SynOP Guarantees</a><a class="lvl-3" href="#1-ordering-clippytoml-partial-cmp-ban">1. Ordering &amp; clippy.toml partial_cmp Ban</a><a class="lvl-3" href="#2-raw-device-pointers-vs-devicebacking">2. Raw Device Pointers vs DeviceBacking</a><a class="lvl-3" href="#3-unchecked-updates-leaked-masks-vs-typestate-affine-token">3. Unchecked Updates &amp; Leaked Masks vs Typestate + Affine Token</a><a class="lvl-2" href="#4-ffi-panicfirewall-keyed-determinism">4. FFI PanicFirewall &amp; Keyed Determinism</a><a class="lvl-2" href="#5-deep-reference">5. Deep Reference</a></div></details>
       <h1 id="02-safety-numeric-integrity-architecture">02 — Safety &amp; Numeric Integrity Architecture<a class="anchor" href="#02-safety-numeric-integrity-architecture" aria-label="Link to section">#</a></h1>
-<p>Deep learning frameworks routinely fail <strong>silently</strong> in production. Unlike web servers that return HTTP 500 on a bug, a numerical bug in a neural network quietly produces plausible-looking tensors until a three-day training run collapses to <code>NaN</code> or a game-engine inference worker segfaults on a customer&#x27;s machine.</p>
-<p>SynOP treats <strong>NULL, NaN, Inf, and non-determinism elimination as first-class type-system invariants</strong> enforced from the <code>#![no_std]</code> scalar leaf layer all the way through C++20, C#, and Java 23 bindings.</p>
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">Goal</div><div class="tldr-v">Eliminate NULL device pointers, silent NaN/Inf propagation, corrupted optimizer moments, and global RNG drift across all 6 languages.</div></div><div class="tldr-cell"><div class="tldr-k">Order</div><div class="tldr-v">5-layer pipeline -&gt; Typestate &amp; step sequence -&gt; Unsafe vs SynOP comparisons -&gt; FFI PanicFirewall &amp; PhiloxRng -&gt; Deep reference.</div></div><div class="tldr-cell"><div class="tldr-k">Guarantee</div><div class="tldr-v">Zero hot-path runtime tax: <code>0</code>-byte phantom typestates, <code>#[repr(transparent)]</code> 4B/8B scalars, and a single 4B <code>AtomicU32</code> fault latch.</div></div></div>
 <hr />
-<h2 id="1-why-deep-learning-frameworks-fail-silently-in-production">1. Why Deep Learning Frameworks Fail Silently in Production<a class="anchor" href="#1-why-deep-learning-frameworks-fail-silently-in-production" aria-label="Link to section">#</a></h2>
-<p>Before looking at SynOP&#x27;s type system, consider five concrete failure modes that occur every week in traditional frameworks:</p>
-<ol><li><strong>NULL / Zero-Byte Device Pointers After OOM or Empty Views</strong>: A zero-length slice (<code>shape = [0, 768]</code>) or failed GPU allocation returns address <code>0x0</code>. Downstream C/CUDA kernels dereference it without checking, causing a driver segfault or undefined behavior across FFI.</li><li><strong>Causal Attention <code>-Inf</code> Leaking Into Gradients or Linear Layers</strong>: Upper-triangular causal masks legitimately use <code>-Inf</code> before <code>softmax</code>. If a masked logit tensor accidentally reaches a projection layer or residual sum—or if an all-padding row contains all <code>-Inf</code> values (<code>exp(-Inf) / 0.0 = 0.0 / 0.0 = NaN</code>)—<code>NaN</code> silently infects the entire backward pass.</li><li><strong>NaN Poisoning Optimizer Moments</strong>: A single FP16 overflow produces one <code>NaN</code> gradient. If <code>optimizer.step()</code> runs without verifying finiteness, AdamW&#x27;s first and second moment buffers (<code>m</code>, <code>v</code>) permanently latch to <code>NaN</code>, destroying the checkpoint even if the next batch is clean.</li><li><strong>Global Mutable RNG Drift (<code>torch.manual_seed</code>)</strong>: Global RNG state mutates whenever <em>any</em> subsystem draws random numbers. Adding a logging probe, reordering async workers, or sharding across ranks shifts every subsequent dropout mask and token sample, breaking bit-exact reproducibility.</li><li><strong>NaN-Silent Ordering &amp; In-Place Aliasing</strong>: Standard IEEE-754 floating-point comparison (<code>partial_cmp</code>) returns <code>None</code> for <code>NaN</code>, silently corrupting <code>sort_by</code>, <code>argmax</code>, and MoE top-<span class="math">$k$</span> expert routing. Meanwhile, unchecked in-place aliasing in dynamic graphs overwrites activations still needed by backward passes.</li></ol>
-<hr />
-<h2 id="2-the-five-layer-defense-model">2. The Five-Layer Defense Model<a class="anchor" href="#2-the-five-layer-defense-model" aria-label="Link to section">#</a></h2>
-<p>SynOP stops each of these failure modes at the earliest possible boundary using five stacked layers (plus cross-cutting keyed PRNG determinism):</p>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 320.2 650.0" width="320" height="650" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<h2 id="1-the-5-layer-defense-pipeline">1. The 5-Layer Defense Pipeline<a class="anchor" href="#1-the-5-layer-defense-pipeline" aria-label="Link to section">#</a></h2>
+<p>SynOP stops numerical and memory faults at the earliest compile-time or boundary gate using five stacked layers plus keyed PRNG determinism.</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 394.2 539.0" width="394" height="539" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -95,217 +90,217 @@
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 160.1 97.5 C 160.1 123.4, 160.1 125.6, 160.1 151.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 160.1 225.0 C 160.1 250.9, 160.1 253.1, 160.1 279.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 160.1 352.5 C 160.1 378.4, 160.1 380.6, 160.1 406.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 160.1 498.5 C 160.1 524.4, 160.1 526.6, 160.1 552.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 197.1 79.0 C 197.1 104.9, 197.1 107.1, 197.1 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 197.1 188.0 C 197.1 213.9, 197.1 216.1, 197.1 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 197.1 297.0 C 197.1 322.9, 197.1 325.1, 197.1 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 197.1 406.0 C 197.1 431.9, 197.1 434.1, 197.1 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="61.0" y="24.0" width="198.2" height="73.5" rx="9" class="dg-box" />
-    <rect x="62.0" y="25.0" width="196.2" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="160.1" y="46.2" text-anchor="middle" class="dg-title">1. Crate Boundary</text>
-    <text x="160.1" y="64.8" text-anchor="middle" class="dg-sub">#![forbid(unsafe_code)]</text>
-    <text x="160.1" y="83.2" text-anchor="middle" class="dg-sub">0 production .unwrap()</text>
+    <rect x="46.2" y="24.0" width="301.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="47.2" y="25.0" width="299.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="197.1" y="46.2" text-anchor="middle" class="dg-title">1. Crate Boundary</text>
+    <text x="197.1" y="64.8" text-anchor="middle" class="dg-sub">#![forbid(unsafe_code)] · clippy.toml</text>
   </g>
   <g class="dg-node">
-    <rect x="24.0" y="151.5" width="272.2" height="73.5" rx="9" class="dg-box" />
-    <rect x="25.0" y="152.5" width="270.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="160.1" y="173.8" text-anchor="middle" class="dg-title">2. Physical NULL Exclusion</text>
-    <text x="160.1" y="192.2" text-anchor="middle" class="dg-sub">DeviceAddr(NonZeroU64)</text>
-    <text x="160.1" y="210.8" text-anchor="middle" class="dg-sub">DeviceBacking::{Empty, Allocated}</text>
+    <rect x="53.6" y="133.0" width="287.0" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="54.6" y="134.0" width="285.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="197.1" y="155.2" text-anchor="middle" class="dg-title">2. Physical NULL &amp; FFI</text>
+    <text x="197.1" y="173.8" text-anchor="middle" class="dg-sub">DeviceBacking · 1032B PanicFirewall</text>
   </g>
   <g class="dg-node">
-    <rect x="42.5" y="279.0" width="235.2" height="73.5" rx="9" class="dg-box" />
-    <rect x="43.5" y="280.0" width="233.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="160.1" y="301.2" text-anchor="middle" class="dg-title">3. Domain Scalar Newtypes</text>
-    <text x="160.1" y="319.8" text-anchor="middle" class="dg-sub">FiniteF32 / PositiveF32</text>
-    <text x="160.1" y="338.2" text-anchor="middle" class="dg-sub">LogProbF32 / UnitIntervalF32</text>
+    <rect x="49.9" y="242.0" width="294.4" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="50.9" y="243.0" width="292.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="197.1" y="264.2" text-anchor="middle" class="dg-title">3. Domain Scalar Newtypes</text>
+    <text x="197.1" y="282.8" text-anchor="middle" class="dg-sub">FiniteF32 · PositiveF32 · LogProbF32</text>
   </g>
   <g class="dg-node">
-    <rect x="61.0" y="406.5" width="198.2" height="92.0" rx="9" class="dg-box" />
-    <rect x="62.0" y="407.5" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="160.1" y="428.8" text-anchor="middle" class="dg-title">4. Zero-Byte Typestate</text>
-    <text x="160.1" y="447.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Finite&gt;</text>
-    <text x="160.1" y="465.8" text-anchor="middle" class="dg-sub">TypedTensor&lt;MaskSafe&gt;</text>
-    <text x="160.1" y="484.2" text-anchor="middle" class="dg-sub">TypedTensor&lt;Unverified&gt;</text>
+    <rect x="24.0" y="351.0" width="346.2" height="55.0" rx="9" class="dg-box-safe" />
+    <rect x="25.0" y="352.0" width="344.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="197.1" y="373.2" text-anchor="middle" class="dg-title">4. Zero-Byte Typestate</text>
+    <text x="197.1" y="391.8" text-anchor="middle" class="dg-sub">TypedTensor&lt;Unverified · MaskSafe · Finite&gt;</text>
   </g>
   <g class="dg-node">
-    <rect x="57.3" y="552.5" width="205.6" height="73.5" rx="9" class="dg-box" />
-    <rect x="58.3" y="553.5" width="203.6" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="160.1" y="574.8" text-anchor="middle" class="dg-title">5. Zero-Extra-Pass Latch</text>
-    <text x="160.1" y="593.2" text-anchor="middle" class="dg-sub">4B DeviceNumericStatus</text>
-    <text x="160.1" y="611.8" text-anchor="middle" class="dg-sub">Affine VerifiedGrads&lt;&#x27;a&gt;</text>
+    <rect x="27.7" y="460.0" width="338.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="28.7" y="461.0" width="336.8" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="197.1" y="482.2" text-anchor="middle" class="dg-title">5. Fault Latch &amp; Affine Token</text>
+    <text x="197.1" y="500.8" text-anchor="middle" class="dg-sub">4B DeviceNumericStatus · VerifiedGrads&lt;&#x27;a&gt;</text>
   </g>
 </svg></figure>
-<p>Every layer is designed for <strong>zero hot-path runtime tax</strong>: phantom markers occupy <code>0</code> bytes, domain scalars are <code>#[repr(transparent)]</code> 4-byte/8-byte values, and the numeric fault latch is a single 4-byte <code>AtomicU32</code> inspected once per optimizer step.</p>
+<div class="table-wrap"><table><thead><tr><th>Production Failure Mode</th><th>Root Cause in Traditional Frameworks</th><th>SynOP Defense Layer</th><th>Primary Crate(s)</th></tr></thead><tbody><tr><td><strong>NULL / zero-byte device deref</strong></td><td>OOM or empty view (<code>[0, 768]</code>) passes <code>0x0</code> into C/CUDA kernels</td><td><strong>L2</strong>: <code>DeviceAddr(NonZeroU64)</code> + <code>DeviceBacking::{Empty, Allocated}</code></td><td><code>synop-hal</code></td></tr><tr><td><strong>Causal <code>-Inf</code> leak / all-<code>-Inf</code> NaN</strong></td><td>Masked logits enter linear layers or <code>exp(-Inf)/0 = NaN</code></td><td><strong>L4</strong>: <code>TypedTensor&lt;MaskSafe&gt;</code> purified via <code>softmax_mask_safe</code> -&gt; <code>Finite</code></td><td><code>synop-compute</code>, <code>cpp</code>, <code>csharp</code>, <code>jvm</code></td></tr><tr><td><strong>NaN-poisoned optimizer moments</strong></td><td>Unchecked <code>optimizer.step()</code> latches AdamW <code>(m, v)</code> to <code>NaN</code></td><td><strong>L5</strong>: 4B <code>DeviceNumericStatus</code> + affine <code>VerifiedGrads&lt;&#x27;a&gt;</code> + <code>GradScaler</code></td><td><code>synop-compute</code>, <code>synop-autograd</code></td></tr><tr><td><strong>Global mutable RNG drift</strong></td><td><code>torch.manual_seed</code> couples dropout, logging, and rank sharding</td><td><strong>PRNG</strong>: <code>PhiloxRng</code> + 13 <code>RngDomain</code> tags + cryptographic <code>fork()</code></td><td><code>synop-dtype</code>, <code>synop-translate</code></td></tr><tr><td><strong>NaN-silent sort &amp; <code>.unwrap()</code> panics</strong></td><td><code>partial_cmp</code> returns <code>None</code> on <code>NaN</code>, corrupting top-<span class="math">$k$</span> routing</td><td><strong>L1</strong>: <code>#![forbid(unsafe_code)]</code>, zero <code>.unwrap()</code>, <code>clippy.toml</code> <code>partial_cmp</code> ban</td><td>12 core crates + <code>clippy.toml</code></td></tr></tbody></table></div>
 <hr />
-<h2 id="3-layer-1-forbidunsafe-code-audited-boundaries-zero-unwrap-clippytoml">3. Layer 1 — <code>#![forbid(unsafe_code)]</code>, Audited Boundaries, Zero <code>.unwrap()</code>, &amp; <code>clippy.toml</code><a class="anchor" href="#3-layer-1-forbidunsafe-code-audited-boundaries-zero-unwrap-clippytoml" aria-label="Link to section">#</a></h2>
-<h3 id="31-crate-root-forbidunsafe-code-audited-unsafe-boundary-map">3.1 Crate-Root <code>#![forbid(unsafe_code)]</code> &amp; Audited Unsafe Boundary Map<a class="anchor" href="#31-crate-root-forbidunsafe-code-audited-unsafe-boundary-map" aria-label="Link to section">#</a></h3>
-<p>Twelve pure-Rust core crates enforce <code>#![forbid(unsafe_code)]</code> at the crate root: <code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-graph</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-framework</code>, and <code>synop-translate</code>. In addition, compute safety modules inside <code>synop-compute</code> (<code>typed_tensor.rs</code>, <code>rng.rs</code>, <code>optim_ops.rs</code>, <code>kernels/</code>, and <code>domains/</code>) also enforce <code>#![forbid(unsafe_code)]</code>.</p>
-<p><code>unsafe</code> is isolated strictly to audited hardware/OS/ABI boundaries:</p>
-<div class="table-wrap"><table><thead><tr><th>Boundary Crate / Module</th><th>Why <code>unsafe</code> Exists</th><th>Audited Invariant</th></tr></thead><tbody><tr><td><code>synop-hal::pal</code></td><td><code>dlopen</code> / <code>dlsym</code> dynamic driver loading, OS memory queries</td><td>Null-checked symbol pointers; fork epoch guards</td></tr><tr><td><code>synop-hal::cpu</code></td><td>Explicit AVX2+FMA+F16C intrinsics, Linux THP slab, MXCSR <code>DenormalGuard</code></td><td>Runtime ISA probe before dispatch; bounds-checked slices</td></tr><tr><td><code>synop-hal::accel</code></td><td>CUDA Driver/NVRTC/cuBLASLt, ROCm/HIP, Metal, Vulkan, TPU PJRT C APIs</td><td>Every device pointer wrapped in <code>DeviceAddr</code>/<code>DeviceBacking</code></td></tr><tr><td><code>synop-ffi</code></td><td><code>extern &quot;C&quot;</code> entry points for C99/C++20/C#/Java/UE5/Unity</td><td>Every entry point wrapped in <code>ffi_guard</code> (<code>PanicFirewall</code>) + <code>NonNull</code></td></tr><tr><td><code>synop-node</code> / <code>src/python</code></td><td>Node-API v9 (<code>napi-rs</code>) and PyO3 FFI bindings</td><td>Checked handles; Rust panics converted to JS/Python exceptions</td></tr><tr><td><code>synop-dist</code> / <code>synop-io</code> / <code>synop-serve</code></td><td>Runtime <code>libnccl.so.2</code>, mmap checkpoint I/O, low-level pool primitives</td><td>Bounds validation + header magic/alignment checks before access</td></tr></tbody></table></div>
-<h3 id="32-zero-production-unwrap-workspace-clippytoml-ban-on-partial-cmp">3.2 Zero Production <code>.unwrap()</code> &amp; Workspace <code>clippy.toml</code> Ban on <code>partial_cmp</code><a class="anchor" href="#32-zero-production-unwrap-workspace-clippytoml-ban-on-partial-cmp" aria-label="Link to section">#</a></h3>
-<p>Production code paths never <code>.unwrap()</code> or <code>.expect()</code>; they return typed errors (<code>ComputeError</code>, <code>HalError</code>, <code>NonFiniteError</code>, <code>DomainScalarError</code>, <code>InspectError</code>, <code>TranslateError</code>).</p>
-<p>Additionally, <code>clippy.toml</code> at the repository root bans <code>core::cmp::PartialOrd::partial_cmp</code> workspace-wide:</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">toml</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-toml"># clippy.toml
-disallowed-methods = [
-    { path = &quot;core::cmp::PartialOrd::partial_cmp&quot;, reason = &quot;Use FiniteF32/FiniteF64::cmp or validate finiteness + f32/f64::total_cmp to prevent silent NaN ordering corruption&quot; },
-]</code></pre></div>
-<p><strong>BAD — Rejected by Clippy (silently breaks top-<span class="math">$k$</span> routing if <code>NaN</code> appears):</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">// FAILS clippy (`disallowed_methods`): partial_cmp returns None on NaN,
-// turning unwrap_or(Ordering::Equal) into arbitrary order corruption!
-scores.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));</code></pre></div>
-<p><strong>GOOD — Compiles cleanly with sound total ordering:</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_dtype::FiniteF32;
-
-// Option A: Validate once into FiniteF32, which implements Ord + Eq + Hash soundly.
-let mut finite_scores: Vec&lt;FiniteF32&gt; = raw
-    .iter()
-    .map(|&amp;v| FiniteF32::try_new(v))
-    .collect::&lt;Result&lt;_, _&gt;&gt;()?;
-finite_scores.sort_by(|a, b| b.cmp(a));
-
-// Option B: After validating finiteness with validate_slice_f32(&amp;scores)?, use f32::total_cmp.
-scores.sort_by(|a, b| b.total_cmp(a));</code></pre></div>
-<hr />
-<h2 id="4-layer-2-physical-null-exclusion-synop-hal-ffi-panicfirewall-synop-ffi">4. Layer 2 — Physical NULL Exclusion (<code>synop-hal</code>) &amp; FFI <code>PanicFirewall</code> (<code>synop-ffi</code>)<a class="anchor" href="#4-layer-2-physical-null-exclusion-synop-hal-ffi-panicfirewall-synop-ffi" aria-label="Link to section">#</a></h2>
-<h3 id="41-deviceaddrnonzerou64-and-devicebackingempty-allocated">4.1 <code>DeviceAddr(NonZeroU64)</code> and <code>DeviceBacking::{Empty, Allocated}</code><a class="anchor" href="#41-deviceaddrnonzerou64-and-devicebackingempty-allocated" aria-label="Link to section">#</a></h3>
-<p>In <code>synop-hal::core::types</code>, a device pointer can never silently equal <code>0</code>:</p>
-<ul><li><code>DeviceAddr(core::num::NonZeroU64)</code>: <code>#[repr(transparent)]</code>, 8 bytes. <code>DeviceAddr::new(0)</code> returns <code>None</code>; <code>checked_add(offset)</code> rejects u64 wrap-around.</li><li><code>DeviceBacking</code>: Splits zero-byte views from live allocations structurally:</li><li><code>DeviceBacking::Empty</code> — zero-byte tensor; holds <strong>no address field at all</strong>.</li><li><code>DeviceBacking::Allocated { addr: DeviceAddr, len: NonZeroUsize }</code> — physically non-null pointer paired with a guaranteed non-zero byte length.</li><li><code>DeviceBacking::from_raw(raw_ptr, byte_len, op)</code> returns <code>Ok(DeviceBacking::Empty)</code> when <code>byte_len == 0</code>, <code>Ok(DeviceBacking::Allocated { .. })</code> when both are non-zero, and <strong><code>Err(HalError::NullPointer { op })</code></strong> if <code>byte_len &gt; 0 &amp;&amp; raw_ptr == 0</code>.</li></ul>
-<p><strong>BAD — Raw pointer + length allows NULL dereference on non-empty buffer:</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">fn launch_kernel(raw_ptr: u64, byte_len: usize) {
-    // Nothing prevents raw_ptr == 0 while byte_len == 4096!
-    cuda_launch_raw(raw_ptr, byte_len); // Segfault or silent driver corruption
-}</code></pre></div>
-<p><strong>GOOD — Structurally impossible to pass NULL into a kernel launch:</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_hal::{DeviceBacking, HalResult};
-
-fn prepare_kernel_arg(raw_ptr: u64, byte_len: usize) -&gt; HalResult&lt;()&gt; {
-    // Rejects (raw_ptr == 0, byte_len &gt; 0) immediately with Err(HalError::NullPointer).
-    let backing = DeviceBacking::from_raw(raw_ptr, byte_len, &quot;prepare_kernel_arg&quot;)?;
-
-    // Must explicitly handle Empty vs Allocated; require_allocated() returns (DeviceAddr, NonZeroUsize).
-    let (addr, len) = backing.require_allocated(&quot;prepare_kernel_arg&quot;)?;
-    let non_zero_ptr: u64 = addr.get(); // Type-guaranteed != 0
-    let non_zero_len: usize = len.get();
-    let _ = (non_zero_ptr, non_zero_len);
-    Ok(())
-}</code></pre></div>
-<h3 id="42-ffi-panicfirewall-1032-byte-dlclose-safe-tls-errorslot">4.2 FFI <code>PanicFirewall</code> &amp; 1032-Byte <code>dlclose</code>-Safe TLS <code>ErrorSlot</code><a class="anchor" href="#42-ffi-panicfirewall-1032-byte-dlclose-safe-tls-errorslot" aria-label="Link to section">#</a></h3>
-<p>Unwinding a Rust panic across <code>extern &quot;C&quot;</code> is immediate Undefined Behavior. Worse, storing a heap-allocated <code>String</code> inside a <code>thread_local!</code> inside a dynamically loaded <code>.so</code>/<code>.dll</code> can crash when Unity, UE5, or the JVM unloads the library via <code>dlclose</code> / <code>FreeLibrary</code> while TLS destructors are still registered.</p>
-<p><code>synop-ffi</code> solves both problems in <code>crates/synop-ffi/src/firewall.rs</code>:</p>
-<ol><li><strong><code>ffi_guard</code></strong>: Every <code>extern &quot;C&quot;</code> entry point runs inside <code>std::panic::catch_unwind(AssertUnwindSafe(f))</code>, mapping <code>Ok(())</code> to <code>SYNOP_OK (0)</code>, typed errors to fixed-width <code>SynopStatus</code> codes (<code>SYNOP_ERR_NULL_POINTER = 1</code>, <code>SYNOP_ERR_INVALID_ARG = 2</code>, <code>SYNOP_ERR_NON_FINITE = 3</code>, <code>SYNOP_ERR_OUT_OF_DOMAIN = 4</code>, <code>SYNOP_ERR_COMPUTE = 5</code>, <code>SYNOP_ERR_RL = 6</code>), and any unexpected panic to <code>SYNOP_ERR_PANIC (255)</code>.</li><li><strong>1032-Byte <code>Copy</code> (<code>!needs_drop</code>) TLS <code>ErrorSlot</code></strong>: ``<code>rust #[repr(C)] #[derive(Clone, Copy)] pub struct ErrorSlot { pub code: SynopStatus, // 4 bytes pub len: u32,          // 4 bytes pub msg: [u8; 1024],   // 1024 bytes (NUL-terminated UTF-8) } // Compile-time proof: size_of::&lt;ErrorSlot&gt;() == 1032 &amp;&amp; !needs_drop::&lt;ErrorSlot&gt;() </code>`<code> Because </code>ErrorSlot<code> has zero heap allocations and </code>!needs_drop<code>, it requires **zero TLS destructors** and is completely </code>dlclose<code>/</code>FreeLibrary`-safe.</li><li><strong>Diagnostic C99 API</strong>: Callers inspect errors on the current thread with <code>synop_last_error_code()</code>, <code>synop_last_error_utf8(&amp;out_len)</code>, and <code>synop_clear_last_error()</code> (wrapped as <code>synop::last_error_code()</code> in C++20, <code>SynopSafety.LastErrorCode()</code> in C#, and <code>SynopRuntime.lastErrorCode()</code> in Java 23).</li></ol>
-<hr />
-<h2 id="5-layer-3-domain-scalar-newtypes-synop-dtype">5. Layer 3 — Domain Scalar Newtypes (<code>synop-dtype</code>)<a class="anchor" href="#5-layer-3-domain-scalar-newtypes-synop-dtype" aria-label="Link to section">#</a></h2>
-<p>Passing raw <code>f32</code> hyperparameters invites division-by-zero (<code>eps = 0.0</code>), negative temperatures, out-of-range dropout rates (<code>p = 1.5</code>), and corrupted positive log-probabilities (<code>log_p = +0.2</code>, which means <span class="math">$p &gt; 1$</span>).</p>
-<p><code>synop-dtype::finite</code> defines six zero-overhead <code>#[repr(transparent)]</code> newtypes validated once at construction via <code>try_new(...)</code>:</p>
-<div class="table-wrap"><table><thead><tr><th>Newtype</th><th>Size</th><th>Invariant</th><th>Helpers / Constants</th><th>Bug Class Prevented</th></tr></thead><tbody><tr><td><code>FiniteF32</code></td><td>4B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code> (<code>-0.0</code> → <code>+0.0</code>)</td><td><code>ZERO</code>, <code>ONE</code>, <code>checked_add/sub/mul/div</code>, <code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>Silent <code>NaN</code>/<code>Inf</code> in rewards, losses, clips; <code>-0.0</code> hash mismatches</td></tr><tr><td><code>FiniteF64</code></td><td>8B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code> (<code>-0.0</code> → <code>+0.0</code>)</td><td><code>ZERO</code>, <code>ONE</code>, <code>checked_add/sub/mul/div</code>, <code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>High-precision loss/advantage/metric corruption</td></tr><tr><td><code>PositiveF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>EPS_1E5</code>, <code>EPS_1E8</code>, <code>ONE</code>, <code>as_finite()</code></td><td>Division-by-zero in RMSNorm/Adam <code>eps</code>, sampling <code>temperature</code>, <code>max_norm</code></td></tr><tr><td><code>NonNegativeF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td><code>ZERO</code>, <code>ONE</code>, <code>as_finite()</code></td><td>Negative learning rates, weight decay, or KL penalty weights</td></tr><tr><td><code>UnitIntervalF32</code></td><td>4B</td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td><code>ZERO</code>, <code>ONE</code>, <code>complement()</code> (<code>1.0 - v</code>)</td><td>Invalid dropout <code>p</code>, Adam <code>beta1</code>/<code>beta2</code>, <code>top_p</code>, GAE <code>lambda</code></td></tr><tr><td><code>LogProbF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td><code>ZERO</code>, <code>as_finite()</code></td><td>Positive log-probs (<code>p &gt; 1</code>) or <code>-Inf</code> crashing GRPO/PPO/DPO importance ratios</td></tr></tbody></table></div>
-<p><strong>BAD — Raw <code>f32</code> lets <code>eps = 0.0</code> or positive log-probs reach math kernels:</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">// Nothing stops a caller from passing eps = 0.0 or log_prob = +0.5!
-let bad_eps = 0.0_f32;
-let bad_logp = 0.5_f32; // mathematically impossible: exp(0.5) = 1.65 &gt; 1.0</code></pre></div>
-<p><strong>GOOD — Domain invariants enforced at the boundary with zero runtime cost downstream:</strong></p>
+<h2 id="2-compile-time-typestate-runtime-execution-order">2. Compile-Time Typestate &amp; Runtime Execution Order<a class="anchor" href="#2-compile-time-typestate-runtime-execution-order" aria-label="Link to section">#</a></h2>
+<h3 id="typestate-transitions-typedtensors">Typestate Transitions (<code>TypedTensor&lt;S&gt;</code>)<a class="anchor" href="#typestate-transitions-typedtensors" aria-label="Link to section">#</a></h3>
+<p><code>TypedTensor&lt;S&gt;</code> (<code>crates/synop-compute/src/typed_tensor.rs</code>) is <code>#[repr(transparent)]</code> over <code>DenseTensor</code> with a <code>0</code>-byte <code>PhantomData&lt;S&gt;</code> marker (<code>size_of::&lt;TypedTensor&lt;S&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code> in Rust; <code>8</code> bytes in C++20).</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-state" viewBox="0 0 925.8 194.0" width="926" height="194" role="img" aria-label="SynOP state diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-st-end-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+</defs>
+  <path d="M 50.0 97.0 C 87.8 97.0, 96.2 97.0, 134.0 97.0" class="dg-edge" marker-end="url(#synop-st-end-2)" />
+  <path d="M 338.2 97.0 C 376.0 97.0, 384.4 54.0, 422.2 54.0" class="dg-edge" marker-end="url(#synop-st-end-2)" />
+  <path d="M 338.2 97.0 C 386.0 97.0, 396.6 140.0, 444.4 140.0" class="dg-edge" marker-end="url(#synop-st-end-2)" />
+  <path d="M 338.2 97.0 C 512.4 97.0, 551.1 97.0, 725.2 97.0" class="dg-edge" marker-end="url(#synop-st-end-2)" />
+  <path d="M 641.2 54.0 C 679.0 54.0, 687.4 97.0, 725.2 97.0" class="dg-edge" marker-end="url(#synop-st-end-2)" />
+  <g class="dg-node">
+    <rect x="134.0" y="69.0" width="204.2" height="56.0" rx="18" class="dg-box-safe" />
+    <text x="236.1" y="92.0" text-anchor="middle" class="dg-title">TypedTensor&lt;Unverified&gt;</text>
+    <text x="236.1" y="110.0" text-anchor="middle" class="dg-sub">Raw FFI / disk ingress</text>
+  </g>
+  <g class="dg-node">
+    <rect x="422.2" y="26.0" width="219.0" height="56.0" rx="18" class="dg-box-safe" />
+    <text x="531.7" y="49.0" text-anchor="middle" class="dg-title">TypedTensor&lt;MaskSafe&gt;</text>
+    <text x="531.7" y="67.0" text-anchor="middle" class="dg-sub">-Inf allowed; no NaN/+Inf</text>
+  </g>
+  <g class="dg-node">
+    <rect x="444.4" y="112.0" width="174.6" height="56.0" rx="18" class="dg-box-warn" />
+    <text x="531.7" y="135.0" text-anchor="middle" class="dg-title">NonFiniteError</text>
+    <text x="531.7" y="153.0" text-anchor="middle" class="dg-sub">NaN or Inf rejected</text>
+  </g>
+  <g class="dg-node">
+    <rect x="725.2" y="69.0" width="174.6" height="56.0" rx="18" class="dg-box-safe" />
+    <text x="812.5" y="92.0" text-anchor="middle" class="dg-title">TypedTensor&lt;Finite&gt;</text>
+    <text x="812.5" y="110.0" text-anchor="middle" class="dg-sub">100% finite values</text>
+  </g>
+  <circle cx="38.0" cy="97.0" r="8" class="dg-bar-copper" />
+  <g class="dg-edge-label"><rect x="51.5" y="87.0" width="81.0" height="20" rx="9" /><text x="92.0" y="100.8" text-anchor="middle">from_raw()</text></g>
+  <g class="dg-edge-label"><rect x="314.5" y="65.5" width="131.4" height="20" rx="9" /><text x="380.2" y="79.3" text-anchor="middle">verify_mask_safe()</text></g>
+  <g class="dg-edge-label"><rect x="354.0" y="108.5" width="74.7" height="20" rx="9" /><text x="391.3" y="122.3" text-anchor="middle">NaN / Inf</text></g>
+  <g class="dg-edge-label"><rect x="475.5" y="87.0" width="112.5" height="20" rx="9" /><text x="531.7" y="100.8" text-anchor="middle">verify_finite()</text></g>
+  <g class="dg-edge-label"><rect x="614.4" y="65.5" width="137.7" height="20" rx="9" /><text x="683.2" y="79.3" text-anchor="middle">softmax_mask_safe()</text></g>
+</svg></figure>
+<h3 id="training-step-execution-order">Training Step Execution Order<a class="anchor" href="#training-step-execution-order" aria-label="Link to section">#</a></h3>
+<p>Kernels record numeric faults via a single relaxed 4-byte atomic write (<code>DeviceNumericStatus</code>) with zero per-op host synchronization. <code>VerifiedGrads&lt;&#x27;a&gt;</code> reads and clears the latch once at the optimizer boundary before weights can mutate.</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-seq" viewBox="0 0 1193.0 506.0" width="1193" height="506" role="img" aria-label="SynOP execution sequence diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-seq-end-3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-seq-dash-3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-teal" />
+  </marker>
+</defs>
+  <line x1="82.0" y1="60.0" x2="82.0" y2="446.0" class="dg-lifeline" />
+  <line x1="277.5" y1="60.0" x2="277.5" y2="446.0" class="dg-lifeline" />
+  <line x1="551.0" y1="60.0" x2="551.0" y2="446.0" class="dg-lifeline" />
+  <line x1="831.0" y1="60.0" x2="831.0" y2="446.0" class="dg-lifeline" />
+  <line x1="1111.0" y1="60.0" x2="1111.0" y2="446.0" class="dg-lifeline" />
+  <g class="dg-node">
+    <rect x="26.0" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="82.0" y="45.5" text-anchor="middle" class="dg-title">Host</text>
+  </g>
+  <g class="dg-node">
+    <rect x="203.3" y="22.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="204.3" y="23.0" width="146.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="277.5" y="45.5" text-anchor="middle" class="dg-title">Autograd / Kernel</text>
+  </g>
+  <g class="dg-node">
+    <rect x="451.6" y="22.0" width="198.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="452.6" y="23.0" width="196.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="551.0" y="45.5" text-anchor="middle" class="dg-title">DeviceNumericStatus (4B)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="756.8" y="22.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="757.8" y="23.0" width="146.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="831.0" y="45.5" text-anchor="middle" class="dg-title">VerifiedGrads&lt;&#x27;a&gt;</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1055.0" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="1056.0" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1111.0" y="45.5" text-anchor="middle" class="dg-title">Optimizer</text>
+  </g>
+  <g class="dg-node">
+    <rect x="26.0" y="446.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="447.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="82.0" y="469.5" text-anchor="middle" class="dg-title">Host</text>
+  </g>
+  <g class="dg-node">
+    <rect x="203.3" y="446.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="204.3" y="447.0" width="146.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="277.5" y="469.5" text-anchor="middle" class="dg-title">Autograd / Kernel</text>
+  </g>
+  <g class="dg-node">
+    <rect x="451.6" y="446.0" width="198.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="452.6" y="447.0" width="196.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="551.0" y="469.5" text-anchor="middle" class="dg-title">DeviceNumericStatus (4B)</text>
+  </g>
+  <g class="dg-node">
+    <rect x="756.8" y="446.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="757.8" y="447.0" width="146.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="831.0" y="469.5" text-anchor="middle" class="dg-title">VerifiedGrads&lt;&#x27;a&gt;</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1055.0" y="446.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="1056.0" y="447.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1111.0" y="469.5" text-anchor="middle" class="dg-title">Optimizer</text>
+  </g>
+  <line x1="82.0" y1="92.0" x2="273.5" y2="92.0" class="dg-edge" marker-end="url(#synop-seq-end-3)" />
+  <g class="dg-edge-label">
+    <rect x="91.3" y="71.0" width="176.9" height="20" rx="10" />
+    <circle cx="102.3" cy="81.0" r="7.5" class="dg-step-dot" />
+    <text x="102.3" y="84.5" text-anchor="middle" class="dg-step-num">1</text>
+    <text x="114.3" y="84.7" text-anchor="start">forward &amp; backward pass</text>
+  </g>
+  <line x1="277.5" y1="136.0" x2="547.0" y2="136.0" class="dg-edge" marker-end="url(#synop-seq-end-3)" />
+  <g class="dg-edge-label">
+    <rect x="288.0" y="115.0" width="252.5" height="20" rx="10" />
+    <circle cx="299.0" cy="125.0" r="7.5" class="dg-step-dot" />
+    <text x="299.0" y="128.5" text-anchor="middle" class="dg-step-num">2</text>
+    <text x="311.0" y="128.7" text-anchor="start">atomicOr(flags | op_tag) on NaN/Inf</text>
+  </g>
+  <line x1="82.0" y1="180.0" x2="827.0" y2="180.0" class="dg-edge" marker-end="url(#synop-seq-end-3)" />
+  <g class="dg-edge-label">
+    <rect x="301.9" y="159.0" width="309.2" height="20" rx="10" />
+    <circle cx="312.9" cy="169.0" r="7.5" class="dg-step-dot" />
+    <text x="312.9" y="172.5" text-anchor="middle" class="dg-step-num">3</text>
+    <text x="324.9" y="172.7" text-anchor="start">clip_and_verify() / try_unscale_and_verify()</text>
+  </g>
+  <line x1="831.0" y1="224.0" x2="555.0" y2="224.0" class="dg-edge" marker-end="url(#synop-seq-end-3)" />
+  <g class="dg-edge-label">
+    <rect x="577.4" y="203.0" width="227.3" height="20" rx="10" />
+    <circle cx="588.4" cy="213.0" r="7.5" class="dg-step-dot" />
+    <text x="588.4" y="216.5" text-anchor="middle" class="dg-step-num">4</text>
+    <text x="600.4" y="216.7" text-anchor="start">check_and_clear() (atomic swap)</text>
+  </g>
+  <line x1="551.0" y1="268.0" x2="827.0" y2="268.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-3)" />
+  <g class="dg-edge-label">
+    <rect x="555.3" y="247.0" width="271.4" height="20" rx="10" />
+    <circle cx="566.3" cy="257.0" r="7.5" class="dg-step-dot" />
+    <text x="566.3" y="260.5" text-anchor="middle" class="dg-step-num">5</text>
+    <text x="578.3" y="260.7" text-anchor="start">clean (0) or fault mask + first op_tag</text>
+  </g>
+  <g class="dg-seq-note">
+    <rect x="617.4" y="294.0" width="565.6" height="26" rx="7" />
+    <text x="900.2" y="310.5" text-anchor="middle">On fault: GradScaler backs off scale, clears latch, returns None (weights untouched)</text>
+  </g>
+  <line x1="831.0" y1="354.0" x2="1107.0" y2="354.0" class="dg-edge" marker-end="url(#synop-seq-end-3)" />
+  <g class="dg-edge-label">
+    <rect x="803.8" y="333.0" width="334.4" height="20" rx="10" />
+    <circle cx="814.8" cy="343.0" r="7.5" class="dg-step-dot" />
+    <text x="814.8" y="346.5" text-anchor="middle" class="dg-step-num">6</text>
+    <text x="826.8" y="346.7" text-anchor="start">step_verified(params, verified) [consumes token]</text>
+  </g>
+  <line x1="1111.0" y1="398.0" x2="86.0" y2="398.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-3)" />
+  <g class="dg-edge-label">
+    <rect x="454.5" y="377.0" width="284.0" height="20" rx="10" />
+    <circle cx="465.5" cy="387.0" r="7.5" class="dg-step-dot" />
+    <text x="465.5" y="390.5" text-anchor="middle" class="dg-step-num">7</text>
+    <text x="477.5" y="390.7" text-anchor="start">weights updated with proven-finite grads</text>
+  </g>
+</svg></figure>
+<h3 id="five-step-safety-lifecycle">Five-Step Safety Lifecycle<a class="anchor" href="#five-step-safety-lifecycle" aria-label="Link to section">#</a></h3>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">Enforce Crate Boundaries &amp; Total Ordering</div><p>Twelve pure-Rust crates (<code>synop-dtype</code>, <code>synop-opschema</code>, <code>synop-graph</code>, <code>synop-autograd</code>, <code>synop-nn</code>, <code>synop-vision</code>, <code>synop-audio</code>, <code>synop-3d</code>, <code>synop-inspect</code>, <code>synop-model</code>, <code>synop-framework</code>, <code>synop-translate</code>) and <code>synop-compute</code>&#x27;s safety modules (<code>typed_tensor.rs</code>, <code>rng.rs</code>, <code>optim_ops.rs</code>, <code>kernels/</code>, <code>domains/</code>) enforce <code>#![forbid(unsafe_code)]</code>. Production code returns typed errors (<code>ComputeError</code>, <code>HalError</code>, <code>NonFiniteError</code>, <code>DomainScalarError</code>, <code>InspectError</code>, <code>TranslateError</code>) with zero <code>.unwrap()</code>, and workspace <code>clippy.toml</code> forbids <code>core::cmp::PartialOrd::partial_cmp</code>.</p></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">Wrap Device Memory in <code>DeviceBacking</code></div><p><code>synop-hal::core::types</code> defines 8-byte <code>DeviceAddr(NonZeroU64)</code> (with overflow-checked <code>checked_add</code>) and <code>DeviceBacking::{Empty, Allocated { addr: DeviceAddr, len: NonZeroUsize }}</code>. Calling <code>DeviceBacking::from_raw(raw_ptr, byte_len, op)</code> separates empty views (<code>byte_len == 0</code>) from live allocations and rejects <code>byte_len &gt; 0 &amp;&amp; raw_ptr == 0</code> with <code>Err(HalError::NullPointer { op })</code>.</p></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">Validate Hyperparameters into Domain Scalars</div><p>Construct <code>#[repr(transparent)]</code> scalars once at the API boundary via <code>try_new(...)</code>; C++20 (<code>synop/safety.hpp</code>), C# (<code>SynOP.Safety</code>), and Java 23 (<code>rs.synop.safety.DomainScalars</code>) expose identical 4B/8B layouts.</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_dtype::{DomainScalarError, LogProbF32, PositiveF32, UnitIntervalF32};
 
 fn configure_rl_step(eps: f32, dropout: f32, token_lp: f32) -&gt; Result&lt;(), DomainScalarError&gt; {
-    let eps = PositiveF32::try_new(eps)?;           // rejects 0.0, -1e-5, NaN, +Inf
+    let eps = PositiveF32::try_new(eps)?;            // rejects &lt;= 0.0, NaN, +Inf
     let drop_p = UnitIntervalF32::try_new(dropout)?; // rejects &lt; 0.0 or &gt; 1.0
-    let keep_p = drop_p.complement();                // guaranteed still in [0.0, 1.0]
+    let keep_p = drop_p.complement();                // guaranteed in [0.0, 1.0]
     let logp = LogProbF32::try_new(token_lp)?;       // rejects &gt; 0.0, -Inf, NaN
-
     let _ = (eps.get(), keep_p.get(), logp.get());
     Ok(())
-}</code></pre></div>
-<p>All six types have exact 4B/8B mirrors in C++20 (<code>synop/safety.hpp</code>), C# (<code>SynOP.Safety</code>), and Java 23 (<code>rs.synop.safety.DomainScalars</code>).</p>
-<hr />
-<h2 id="6-layer-4-zero-byte-phantom-typestate-typedtensors-synop-compute">6. Layer 4 — Zero-Byte Phantom Typestate: <code>TypedTensor&lt;S&gt;</code> (<code>synop-compute</code>)<a class="anchor" href="#6-layer-4-zero-byte-phantom-typestate-typedtensors-synop-compute" aria-label="Link to section">#</a></h2>
-<p>A naive &quot;ban all infinities everywhere&quot; rule breaks standard transformer attention, because causal masks intentionally add <code>-Inf</code> to future positions so <code>exp(-Inf) == 0.0</code> inside <code>softmax</code>.</p>
-<p>SynOP resolves this cleanly with a sealed, <strong>0-byte <code>PhantomData</code> typestate</strong> in <code>crates/synop-compute/src/typed_tensor.rs</code>:</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">#[repr(transparent)]
-pub struct TypedTensor&lt;M: NumericState = Finite&gt; {
-    inner: DenseTensor,
-    _marker: PhantomData&lt;M&gt;,
-}
-// Enforced at compile time via `const _`:
-// size_of::&lt;TypedTensor&lt;Finite&gt;&gt;()     == size_of::&lt;DenseTensor&gt;()
-// size_of::&lt;TypedTensor&lt;MaskSafe&gt;&gt;()   == size_of::&lt;DenseTensor&gt;()
-// size_of::&lt;TypedTensor&lt;Unverified&gt;&gt;() == size_of::&lt;DenseTensor&gt;()</code></pre></div>
-<h3 id="61-exact-state-transition-table">6.1 Exact State Transition Table<a class="anchor" href="#61-exact-state-transition-table" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>From State</th><th>Operation</th><th>To State</th><th>What It Proves / Does</th></tr></thead><tbody><tr><td><code>DenseTensor</code></td><td><code>TypedTensor::&lt;Unverified&gt;::from_raw(t)</code></td><td><code>TypedTensor&lt;Unverified&gt;</code></td><td>Wraps unvalidated FFI/disk ingress (zero copy)</td></tr><tr><td><code>TypedTensor&lt;Unverified&gt;</code></td><td><code>.verify_finite(&amp;ctx, op)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td>Rejects <code>NaN</code>, <code>+Inf</code>, and <code>-Inf</code></td></tr><tr><td><code>TypedTensor&lt;Unverified&gt;</code></td><td><code>.verify_mask_safe(&amp;ctx, op)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>Rejects <code>NaN</code> and <code>+Inf</code>; permits <code>-Inf</code></td></tr><tr><td><code>TypedTensor&lt;Finite&gt;</code></td><td><code>.into_mask_safe()</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>Zero-cost widening (<code>Finite ⊂ MaskSafe</code>)</td></tr><tr><td><code>TypedTensor&lt;Finite&gt;</code> + <code>Finite</code></td><td><code>add_finite(&amp;ctx, &amp;a, &amp;b)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td>Rejects overflow to <code>±Inf</code></td></tr><tr><td>—</td><td><code>TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(&amp;ctx, seq)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>Upper-triangular <code>0.0</code> / <code>-Inf</code> mask</td></tr><tr><td><code>Finite</code> + <code>MaskSafe</code></td><td><code>apply_additive_mask(&amp;ctx, &amp;scores, &amp;mask)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>Adds causal/padding mask; rejects <code>NaN</code> / <code>+Inf</code></td></tr><tr><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td><code>softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>TypedTensor&lt;Finite&gt;</code></td><td><strong>Purifies</strong> <code>-Inf -&gt; 0.0</code> (even all-<code>-Inf</code> rows become <code>0.0</code>, never <code>NaN</code>)</td></tr><tr><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td><code>log_softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>TypedTensor&lt;MaskSafe&gt;</code></td><td>Keeps masked <code>-Inf</code> entries as <code>-Inf</code>; rejects <code>NaN</code> / <code>+Inf</code></td></tr></tbody></table></div>
-<h3 id="62-rust-walkthrough-bad-compile-error-vs-good-compiles-cleanly">6.2 Rust Walkthrough: BAD (Compile Error) vs GOOD (Compiles Cleanly)<a class="anchor" href="#62-rust-walkthrough-bad-compile-error-vs-good-compiles-cleanly" aria-label="Link to section">#</a></h3>
-<p><strong>BAD — Does NOT compile (<code>MaskSafe</code> or <code>Unverified</code> cannot sneak into <code>add_finite</code>):</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_compute::{add_finite, apply_additive_mask, ComputeContext, Finite, MaskSafe, TypedTensor};
-
-fn broken_attention(ctx: &amp;ComputeContext) {
-    let scores = TypedTensor::&lt;Finite&gt;::from_f32_slice(ctx, &amp;[2, 2], &amp;[1.0, 2.0, 0.5, 1.5]).unwrap();
-    let mask = TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(ctx, 2).unwrap();
-    let masked: TypedTensor&lt;MaskSafe&gt; = apply_additive_mask(ctx, &amp;scores, &amp;mask).unwrap();
-
-    // COMPILE ERROR [E0308]: expected `&amp;TypedTensor&lt;Finite&gt;`, found `&amp;TypedTensor&lt;MaskSafe&gt;`!
-    // The compiler physically blocks `-Inf` masked logits from entering a finite residual add.
-    let _leaked = add_finite(ctx, &amp;masked, &amp;scores);
-}</code></pre></div>
-<p><strong>GOOD — Purify <code>MaskSafe -&gt; Finite</code> through <code>softmax_mask_safe</code> first:</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_compute::{
-    add_finite, apply_additive_mask, softmax_mask_safe, ComputeContext, ComputeResult, Finite,
-    MaskSafe, TypedTensor,
-};
-
-fn safe_attention(ctx: &amp;ComputeContext) -&gt; ComputeResult&lt;TypedTensor&lt;Finite&gt;&gt; {
-    let scores = TypedTensor::&lt;Finite&gt;::from_f32_slice(ctx, &amp;[2, 2], &amp;[1.0, 2.0, 0.5, 1.5])?;
-    let mask = TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(ctx, 2)?;
-    let masked: TypedTensor&lt;MaskSafe&gt; = apply_additive_mask(ctx, &amp;scores, &amp;mask)?;
-
-    // Purifying transition: MaskSafe -&gt; Finite (`-Inf` becomes exact `0.0`).
-    let probs: TypedTensor&lt;Finite&gt; = softmax_mask_safe(ctx, &amp;masked)?;
-    let residual = TypedTensor::&lt;Finite&gt;::zeros_f32(ctx, &amp;[2, 2])?;
-
-    // Compiles cleanly because `probs` is proven `Finite`!
-    add_finite(ctx, &amp;probs, &amp;residual)
-}</code></pre></div>
-<h3 id="63-c20-walkthrough-cppincludesynoptensorhpp-c20-requires">6.3 C++20 Walkthrough (<code>cpp/include/synop/tensor.hpp</code>, C++20 <code>requires</code>)<a class="anchor" href="#63-c20-walkthrough-cppincludesynoptensorhpp-c20-requires" aria-label="Link to section">#</a></h3>
-<p>C++20 enforces the exact same typestate with 8-byte <code>static_assert(sizeof(TypedTensor&lt;State&gt;) == sizeof(void*))</code> and C++20 concepts (<code>requires std::is_same_v&lt;State, ...&gt;</code>):</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
-
-void cpp_typestate_demo() {
-    const int64_t dims[2] = {2, 2};
-    const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
-
-    auto fin  = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(scores, dims);
-    auto mask = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(2);
-    if (!fin || !mask) return;
-
-    auto masked = fin.value().apply_additive_mask(mask.value()); // TypedTensor&lt;MaskSafeState&gt;
-    if (!masked) return;
-
-    // BAD — COMPILE ERROR: `add_finite` requires `std::is_same_v&lt;State, FiniteState&gt;`!
-    // auto bad = masked.value().add_finite(fin.value());
-
-    // GOOD — `softmax_mask_safe()` requires `MaskSafeState` and returns `TypedTensor&lt;FiniteState&gt;`.
-    auto probs = masked.value().softmax_mask_safe();
-    if (probs) {
-        auto combined = probs.value().add_finite(fin.value()); // Compiles cleanly!
-        (void)combined;
-    }
-}</code></pre></div>
-<p>C# mirrors this exact compile-time API via <code>TypedTensor&lt;FiniteState&gt;</code>, <code>TypedTensor&lt;MaskSafeState&gt;</code>, <code>TypedTensor&lt;UnverifiedState&gt;</code>, and extension methods in <code>TypedTensorOps</code> (<code>AddFinite</code>, <code>ApplyAdditiveMask</code>, <code>SoftmaxMaskSafe</code>, <code>LogSoftmaxMaskSafe</code>).</p>
-<hr />
-<h2 id="7-layer-5-lock-free-4-byte-devicenumericstatus-latch-affine-verifiedgradsa">7. Layer 5 — Lock-Free 4-Byte <code>DeviceNumericStatus</code> Latch &amp; Affine <code>VerifiedGrads&lt;&#x27;a&gt;</code><a class="anchor" href="#7-layer-5-lock-free-4-byte-devicenumericstatus-latch-affine-verifiedgradsa" aria-label="Link to section">#</a></h2>
-<h3 id="71-why-separate-nan-checking-kernels-hurt-bandwidth">7.1 Why Separate NaN-Checking Kernels Hurt Bandwidth<a class="anchor" href="#71-why-separate-nan-checking-kernels-hurt-bandwidth" aria-label="Link to section">#</a></h3>
-<p>On a 7B–70B parameter model, launching a separate <code>is_finite</code> reduction kernel after every op doubles HBM traffic and forces frequent CPU–GPU synchronization stalls. SynOP eliminates both with a <strong>4-byte lock-free latch</strong> (<code>synop_compute::DeviceNumericStatus</code>, backed by a single <code>AtomicU32</code> on CPU or a 4-byte <code>atomicOr</code> flag on GPU):</p>
-<div class="table-wrap"><table><thead><tr><th>Bits</th><th>Mask</th><th>Constant</th><th>Meaning</th></tr></thead><tbody><tr><td>Bit 31</td><td><code>0x8000_0000</code></td><td><code>FLAG_NAN</code></td><td>At least one <code>NaN</code> was observed since last clear</td></tr><tr><td>Bit 30</td><td><code>0x4000_0000</code></td><td><code>FLAG_POS_INF</code></td><td>At least one <code>+Inf</code> was observed since last clear</td></tr><tr><td>Bit 29</td><td><code>0x2000_0000</code></td><td><code>FLAG_NEG_INF</code></td><td>At least one <code>-Inf</code> was observed since last clear</td></tr><tr><td>Bits 0..=28</td><td><code>0x1FFF_FFFF</code></td><td><code>OP_TAG_MASK</code></td><td>First offending <code>op_tag</code> / <code>OpCode</code> (preserved on subsequent faults)</td></tr></tbody></table></div>
-<p>Kernels latch faults with a single relaxed atomic write (zero host/device sync). At the optimizer step boundary, <code>ctx.numeric_status().check_and_clear()</code> atomically reads and clears all 32 bits in one operation.</p>
-<h3 id="72-single-use-affine-verifiedgradsa-optimizerstep-verified">7.2 Single-Use Affine <code>VerifiedGrads&lt;&#x27;a&gt;</code> &amp; <code>Optimizer::step_verified</code><a class="anchor" href="#72-single-use-affine-verifiedgradsa-optimizerstep-verified" aria-label="Link to section">#</a></h3>
-<p>In <code>crates/synop-autograd/src/optim.rs</code>, <code>VerifiedGrads&lt;&#x27;a&gt;</code> is a <strong>non-<code>Copy</code>, non-<code>Clone</code> affine capability token</strong> with private fields:</p>
-<ul><li>It can only be constructed by <code>VerifiedGrads::verify(ctx, &amp;grads)</code>, <code>VerifiedGrads::clip_and_verify(ctx, &amp;mut grads, max_norm)</code> (which computes global L2 norm + finiteness in a <strong>single fused memory pass</strong>), or <code>GradScaler::try_unscale_and_verify(ctx, &amp;mut grads)</code>.</li><li>Because it borrows <code>&amp;&#x27;a [DenseTensor]</code>, Rust&#x27;s borrow checker forbids mutating the gradients between verification and the optimizer step.</li><li><code>Optimizer::step_verified(&amp;mut self, params, grads: VerifiedGrads&lt;&#x27;_&gt;)</code> <strong>consumes <code>VerifiedGrads</code> by value</strong>, making both unverified updates and accidental double-steps impossible to compile.</li></ul>
-<p><strong>BAD — Does NOT compile (cannot forge token or double-step):</strong></p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">// 1. COMPILE ERROR: private fields prevent constructing VerifiedGrads directly!
-// let forged = VerifiedGrads { grads: &amp;grads, total_norm: FiniteF32::ONE };
-
-// 2. COMPILE ERROR [E0382]: use of moved value `verified` (prevents accidental double-step)!
-let verified = VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, PositiveF32::ONE)?;
-opt.step_verified(&amp;mut params, verified)?;
-opt.step_verified(&amp;mut params, verified)?; // &lt;-- rejected by Rust borrow checker!</code></pre></div>
-<p><strong>GOOD — Transactional AMP step + clean NaN recovery with <code>GradScaler</code> and <code>synop-inspect</code>:</strong></p>
+}</code></pre></div></div></div><div class="step-item"><div class="step-badge">04</div><div class="step-content"><div class="step-title">Propagate <code>TypedTensor&lt;S&gt;</code> State Transitions</div><p>Every transition is checked at compile time in Rust, C++20 (<code>requires std::is_same_v&lt;State, ...&gt;</code>), and C# (<code>TypedTensorOps</code> extension methods).</p>
+<div class="table-wrap"><table><thead><tr><th>From State</th><th>Operation</th><th>To State</th><th>Guarantee</th></tr></thead><tbody><tr><td><code>DenseTensor</code></td><td><code>TypedTensor::&lt;Unverified&gt;::from_raw(t)</code></td><td><code>Unverified</code></td><td>Zero-copy ingress wrapper</td></tr><tr><td><code>Unverified</code></td><td><code>.verify_finite(&amp;ctx, op)</code></td><td><code>Finite</code></td><td>Rejects <code>NaN</code>, <code>+Inf</code>, <code>-Inf</code></td></tr><tr><td><code>Unverified</code></td><td><code>.verify_mask_safe(&amp;ctx, op)</code></td><td><code>MaskSafe</code></td><td>Rejects <code>NaN</code>, <code>+Inf</code>; allows <code>-Inf</code></td></tr><tr><td><code>Finite</code></td><td><code>.into_mask_safe()</code></td><td><code>MaskSafe</code></td><td>Zero-cost widening (<code>Finite ⊂ MaskSafe</code>)</td></tr><tr><td><code>Finite</code> + <code>Finite</code></td><td><code>add_finite(&amp;ctx, &amp;a, &amp;b)</code></td><td><code>Finite</code></td><td>Rejects overflow to <code>±Inf</code></td></tr><tr><td>—</td><td><code>TypedTensor::&lt;MaskSafe&gt;::causal_mask_f32(&amp;ctx, seq)</code></td><td><code>MaskSafe</code></td><td>Upper-triangular <code>0.0</code> / <code>-Inf</code> mask</td></tr><tr><td><code>Finite</code> + <code>MaskSafe</code></td><td><code>apply_additive_mask(&amp;ctx, &amp;scores, &amp;mask)</code></td><td><code>MaskSafe</code></td><td>Rejects <code>NaN</code> / <code>+Inf</code></td></tr><tr><td><code>MaskSafe</code></td><td><code>softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>Finite</code></td><td>Purifies <code>-Inf -&gt; 0.0</code> (all-<code>-Inf</code> rows -&gt; <code>0.0</code>, never <code>NaN</code>)</td></tr><tr><td><code>MaskSafe</code></td><td><code>log_softmax_mask_safe(&amp;ctx, &amp;logits)</code></td><td><code>MaskSafe</code></td><td>Preserves <code>-Inf</code>; rejects <code>NaN</code> / <code>+Inf</code></td></tr></tbody></table></div></div></div><div class="step-item"><div class="step-badge">05</div><div class="step-content"><div class="step-title">Commit Updates via <code>DeviceNumericStatus</code> &amp; <code>VerifiedGrads&lt;&#x27;a&gt;</code></div><p><code>DeviceNumericStatus</code> packs fault flags into one 4-byte <code>AtomicU32</code> (or GPU <code>atomicOr</code>): Bit 31 (<code>0x8000_0000</code>, <code>FLAG_NAN</code>), Bit 30 (<code>0x4000_0000</code>, <code>FLAG_POS_INF</code>), Bit 29 (<code>0x2000_0000</code>, <code>FLAG_NEG_INF</code>), and Bits 0..=28 (<code>0x1FFF_FFFF</code>, <code>OP_TAG_MASK</code> preserving the first offending <code>OpCode</code>). Construct the non-<code>Copy</code>, non-<code>Clone</code> affine token via <code>VerifiedGrads::verify</code>, <code>VerifiedGrads::clip_and_verify</code> (single fused L2-norm + finiteness pass), or <code>GradScaler::try_unscale_and_verify</code> (AMP).</p>
 <div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_autograd::{GradScaler, Optimizer};
 use synop_compute::{ComputeContext, ComputeResult, DenseTensor};
 use synop_inspect::NormChecker;
@@ -318,16 +313,14 @@ fn train_step_amp&lt;O: Optimizer&gt;(
     grads: &amp;mut [DenseTensor],
     step: usize,
 ) -&gt; ComputeResult&lt;bool&gt; {
-    // Unscales by 1/scale, checks DeviceNumericStatus + gradient finiteness.
-    // On NaN/Inf: backs off `scaler.scale`, clears latch, increments `skipped_steps`, returns Ok(None).
+    // Unscales by 1/scale and checks DeviceNumericStatus + gradient finiteness.
     match scaler.try_unscale_and_verify(ctx, grads)? {
         Some(verified) =&gt; {
-            // Consumes the affine VerifiedGrads token; weights only mutate when 100% proven finite.
-            opt.step_verified(params, verified)?;
+            opt.step_verified(params, verified)?; // Consumes affine token; weights mutate only when finite
             Ok(true)
         }
         None =&gt; {
-            // Clean recovery: weights and optimizer moments were NEVER touched.
+            // Weights and optimizer moments were never touched; diagnose offending tensors.
             let checker = NormChecker::default();
             for (idx, g) in grads.iter().enumerate() {
                 if let Ok(slice) = g.as_host_f32() {
@@ -344,32 +337,130 @@ fn train_step_amp&lt;O: Optimizer&gt;(
         }
     }
 }</code></pre></div>
-<p>(For Layer 2 <code>synop_tensor::Tensor</code> handles, <code>synop_inspect::scan_non_finite(ctx, &amp;tensor)</code> also provides a direct read-only <code>(nan_count, inf_count)</code> scan.)</p>
+<p>For Layer 2 <code>synop_tensor::Tensor</code> handles, <code>synop_inspect::scan_non_finite(ctx, &amp;tensor)</code> provides a direct read-only <code>(nan_count, inf_count)</code> scan.</p></div></div></div>
 <hr />
-<h2 id="8-deterministic-keyed-prng-philoxrng-rngdomain">8. Deterministic Keyed PRNG (<code>PhiloxRng</code> + <code>RngDomain</code>)<a class="anchor" href="#8-deterministic-keyed-prng-philoxrng-rngdomain" aria-label="Link to section">#</a></h2>
-<p>Global mutable RNG (<code>torch.manual_seed</code>) couples independent subsystems together: changing a dropout rate or logging a random probe silently alters weight initialization and data shuffling downstream.</p>
-<p><code>synop-dtype::rng</code> implements counter-based <strong>Philox-4x32-10</strong> (<code>Philox4x32</code>, <code>PhiloxKey</code>, <code>PhiloxRng</code>) with four mathematical guarantees:</p>
-<ol><li><strong>Explicit <code>RngDomain</code> Separation</strong>: Distinct 64-bit tags folded through 10-round Philox mixing (<code>PhiloxKey::from_seed_domain</code>) guarantee zero keystream collision across subsystems even with the same user seed: <code>WEIGHT_INIT</code>, <code>DROPOUT</code>, <code>DIFFUSION_INIT</code>, <code>DIFFUSION_STEP</code>, <code>DIFFUSION_TIMESTEP</code>, <code>DLM_CORRUPT</code>, <code>DLM_SAMPLE</code>, <code>DLM_REMASK</code>, <code>TOKEN_SAMPLE</code>, <code>SPEC_VERIFY</code>, <code>DATA_SHUFFLE</code>, <code>SKETCH_LINALG</code>, and <code>TELEMETRY</code>.</li><li><strong>Cryptographic Child Forking (<code>fork</code>)</strong>: <code>rng.fork(rank_id)</code> or <code>rng.fork(layer_idx)</code> derives uncorrelated streams deterministically across any number of GPUs or threads.</li><li><strong>Zero Modulo Bias</strong>: <code>next_bounded_u32</code> / <code>next_bounded_u64</code> and <code>shuffle</code> use Lemire&#x27;s exact multiply-high rejection method.</li><li><strong>No <code>ln(0)</code> Crashes &amp; Full 53-Bit Precision</strong>: <code>next_open01_f64()</code> maps strictly to <code>(0.0, 1.0)</code> (safe for Box-Muller Gaussians and Gumbel-Max <code>-ln(-ln(u))</code>), avoiding 24-bit categorical quantization bias on large vocabularies.</li></ol>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_dtype::{PhiloxRng, RngDomain};
+<h2 id="3-unsafe-patterns-vs-synop-guarantees">3. Unsafe Patterns vs SynOP Guarantees<a class="anchor" href="#3-unsafe-patterns-vs-synop-guarantees" aria-label="Link to section">#</a></h2>
+<h3 id="1-ordering-clippytoml-partial-cmp-ban">1. Ordering &amp; <code>clippy.toml</code> <code>partial_cmp</code> Ban<a class="anchor" href="#1-ordering-clippytoml-partial-cmp-ban" aria-label="Link to section">#</a></h3>
+<div class="compare-grid"><div class="compare-col compare-bad"><div class="compare-head"><span class="compare-mark">✕</span><span>NaN-Silent <code>partial_cmp</code> (Blocked by Clippy)</span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">// FAILS clippy (`disallowed_methods`):
+// partial_cmp returns None on NaN, turning
+// unwrap_or(Ordering::Equal) into top-k corruption.
+scores.sort_by(|a, b| {
+    b.partial_cmp(a)
+        .unwrap_or(std::cmp::Ordering::Equal)
+});</code></pre></div></div></div><div class="compare-col compare-good"><div class="compare-head"><span class="compare-mark">✓</span><span>Total Ordering via <code>FiniteF32</code> or <code>total_cmp</code></span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_dtype::FiniteF32;
+
+// Option A: Validate once into Ord + Eq + Hash FiniteF32.
+let mut finite: Vec&lt;FiniteF32&gt; = raw
+    .iter()
+    .map(|&amp;v| FiniteF32::try_new(v))
+    .collect::&lt;Result&lt;_, _&gt;&gt;()?;
+finite.sort_by(|a, b| b.cmp(a));
+
+// Option B: After validate_slice_f32(&amp;scores)?, sort totally.
+scores.sort_by(|a, b| b.total_cmp(a));</code></pre></div></div></div></div>
+<h3 id="2-raw-device-pointers-vs-devicebacking">2. Raw Device Pointers vs <code>DeviceBacking</code><a class="anchor" href="#2-raw-device-pointers-vs-devicebacking" aria-label="Link to section">#</a></h3>
+<div class="compare-grid"><div class="compare-col compare-bad"><div class="compare-head"><span class="compare-mark">✕</span><span>Unchecked <code>u64</code> Pointer + Length</span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">fn launch_kernel(raw_ptr: u64, byte_len: usize) {
+    // Nothing prevents raw_ptr == 0 with byte_len == 4096.
+    // Dereferences NULL inside GPU/C kernel.
+    cuda_launch_raw(raw_ptr, byte_len);
+}</code></pre></div></div></div><div class="compare-col compare-good"><div class="compare-head"><span class="compare-mark">✓</span><span><code>DeviceBacking::from_raw</code> + <code>NonZeroU64</code></span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_hal::{DeviceBacking, HalResult};
+
+fn prepare_kernel_arg(raw_ptr: u64, byte_len: usize) -&gt; HalResult&lt;()&gt; {
+    // Rejects (0, &gt;0) immediately with HalError::NullPointer.
+    let backing = DeviceBacking::from_raw(raw_ptr, byte_len, &quot;prepare_kernel_arg&quot;)?;
+    let (addr, len) = backing.require_allocated(&quot;prepare_kernel_arg&quot;)?;
+    let (_non_zero_ptr, _non_zero_len) = (addr.get(), len.get());
+    Ok(())
+}</code></pre></div></div></div></div>
+<h3 id="3-unchecked-updates-leaked-masks-vs-typestate-affine-token">3. Unchecked Updates &amp; Leaked Masks vs Typestate + Affine Token<a class="anchor" href="#3-unchecked-updates-leaked-masks-vs-typestate-affine-token" aria-label="Link to section">#</a></h3>
+<div class="compare-grid"><div class="compare-col compare-bad"><div class="compare-head"><span class="compare-mark">✕</span><span>Leaked <code>MaskSafe</code> or Double-Stepped Optimizer</span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">// 1. COMPILE ERROR [E0308]: MaskSafe cannot enter add_finite!
+let masked = apply_additive_mask(&amp;ctx, &amp;scores, &amp;mask)?;
+let _leaked = add_finite(&amp;ctx, &amp;masked, &amp;scores);
+
+// 2. COMPILE ERROR: private fields block forging VerifiedGrads;
+//    [E0382] blocks double-stepping after move!
+let verified = VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, PositiveF32::ONE)?;
+opt.step_verified(&amp;mut params, verified)?;
+opt.step_verified(&amp;mut params, verified)?; // rejected!</code></pre></div></div></div><div class="compare-col compare-good"><div class="compare-head"><span class="compare-mark">✓</span><span>Purifying <code>softmax_mask_safe</code> + Single-Use <code>step_verified</code></span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">// 1. Purify MaskSafe -&gt; Finite (`-Inf` becomes exact `0.0`).
+let masked: TypedTensor&lt;MaskSafe&gt; = apply_additive_mask(&amp;ctx, &amp;scores, &amp;mask)?;
+let probs: TypedTensor&lt;Finite&gt; = softmax_mask_safe(&amp;ctx, &amp;masked)?;
+let residual = TypedTensor::&lt;Finite&gt;::zeros_f32(&amp;ctx, &amp;[2, 2])?;
+let _out: TypedTensor&lt;Finite&gt; = add_finite(&amp;ctx, &amp;probs, &amp;residual)?;
+
+// 2. Borrow-checked, single-use affine optimizer update.
+let verified = VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, PositiveF32::ONE)?;
+opt.step_verified(&amp;mut params, verified)?;</code></pre></div></div></div></div>
+<details class="ref-fold"><summary>C++20 Equivalent (<code>cpp/include/synop/tensor.hpp</code>, <code>requires</code> Concepts)</summary><div class="ref-fold-body"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-cpp">#include &quot;synop/synop.hpp&quot;
+
+void cpp_typestate_demo() {
+    const int64_t dims[2] = {2, 2};
+    const float scores[4] = {1.0f, 2.0f, 0.5f, 1.5f};
+
+    auto fin  = synop::TypedTensor&lt;synop::FiniteState&gt;::from_f32_finite(scores, dims);
+    auto mask = synop::TypedTensor&lt;synop::MaskSafeState&gt;::causal_mask_f32(2);
+    if (!fin || !mask) return;
+
+    auto masked = fin.value().apply_additive_mask(mask.value()); // TypedTensor&lt;MaskSafeState&gt;
+    if (!masked) return;
+
+    // COMPILE ERROR: `add_finite` requires `std::is_same_v&lt;State, FiniteState&gt;`
+    // auto bad = masked.value().add_finite(fin.value());
+
+    // Compiles: `softmax_mask_safe()` requires `MaskSafeState` -&gt; returns `TypedTensor&lt;FiniteState&gt;`
+    auto probs = masked.value().softmax_mask_safe();
+    if (probs) {
+        auto combined = probs.value().add_finite(fin.value());
+        (void)combined;
+    }
+}</code></pre></div></div></details>
+<hr />
+<h2 id="4-ffi-panicfirewall-keyed-determinism">4. FFI PanicFirewall &amp; Keyed Determinism<a class="anchor" href="#4-ffi-panicfirewall-keyed-determinism" aria-label="Link to section">#</a></h2>
+<p>Unwinding a Rust panic across <code>extern &quot;C&quot;</code> is UB, and heap-allocated TLS strings crash when Unity, UE5, or the JVM calls <code>dlclose</code>/<code>FreeLibrary</code>. Separately, global mutable RNG breaks bit-exact reproducibility across workers.</p>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">FIREWALL</span><div class="decision-title"><code>ffi_guard</code> (<code>synop-ffi</code>)</div><div class="decision-body"><p>Wraps every <code>extern &quot;C&quot;</code> entry in <code>catch_unwind(AssertUnwindSafe(f))</code>, mapping typed errors to <code>SynopStatus</code> (<code>0..6</code>) and unexpected panics to <code>SYNOP_ERR_PANIC (255)</code>.</p></div></div><div class="decision-card"><span class="decision-tag">TLS</span><div class="decision-title">1032B <code>!needs_drop</code> <code>ErrorSlot</code></div><div class="decision-body"><p>Fixed <code>#[repr(C)]</code> <code>Copy</code> buffer with zero heap allocation and zero TLS destructors, inspected via <code>synop_last_error_code()</code>, <code>synop_last_error_utf8(&amp;out_len)</code>, and <code>synop_clear_last_error()</code>.</p></div></div><div class="decision-card"><span class="decision-tag">PRNG</span><div class="decision-title">Philox-4x32-10 + <code>RngDomain</code></div><div class="decision-body"><p>13 explicit 64-bit domains (<code>PhiloxKey::from_seed_domain</code>), cryptographic <code>fork(id)</code>, Lemire rejection (<code>next_bounded_u32/u64</code>, <code>shuffle</code>), and 53-bit <code>next_open01_f64()</code> in <code>(0.0, 1.0)</code>.</p></div></div><div class="decision-card"><span class="decision-tag">TRANSLATE</span><div class="decision-title">Automatic RNG Lifting</div><div class="decision-body"><p><code>synop-translate</code> (<code>DialectVerifier</code> and <code>SourceRewriter</code>) automatically lifts stateful <code>torch.randn(...)</code> calls into keyed <code>PhiloxRng</code> / <code>jax.random.split</code> streams.</p></div></div></div>
+<div class="compare-grid"><div class="compare-col compare-a"><div class="compare-head"><span class="compare-mark">A</span><span>1032-Byte <code>dlclose</code>-Safe TLS <code>ErrorSlot</code> (<code>crates/synop-ffi/src/firewall.rs</code>)</span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ErrorSlot {
+    pub code: SynopStatus, // 4 bytes
+    pub len: u32,          // 4 bytes
+    pub msg: [u8; 1024],   // 1024 bytes (NUL-terminated UTF-8)
+}
+// Compile-time proof:
+// size_of::&lt;ErrorSlot&gt;() == 1032 &amp;&amp; !needs_drop::&lt;ErrorSlot&gt;()</code></pre></div></div></div><div class="compare-col compare-b"><div class="compare-head"><span class="compare-mark">B</span><span>Domain-Separated <code>PhiloxRng</code> &amp; Child Forking (<code>synop-dtype::rng</code>)</span></div><div class="compare-body"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-rust">use synop_dtype::{PhiloxRng, RngDomain};
 
 let mut init_rng = PhiloxRng::from_seed(2026, RngDomain::WEIGHT_INIT);
 let mut drop_rng = PhiloxRng::from_seed(2026, RngDomain::DROPOUT);
 
-// Independent per-layer child stream: unaffected by how many draws happen in other layers.
+// Independent per-layer stream: unaffected by draws in other layers.
 let mut layer3_drop = drop_rng.fork(3);
 let u = layer3_drop.next_open01_f64(); // strictly in (0.0, 1.0)
 let mut indices = [0usize, 1, 2, 3, 4];
-init_rng.shuffle(&amp;mut indices);       // unbiased Fisher-Yates shuffle
-let _ = (u, indices);</code></pre></div>
-<p>When <code>synop-translate</code> ingests a PyTorch model containing stateful <code>torch.randn(...)</code> calls, both <code>DialectVerifier</code> (canonical mode) and <code>SourceRewriter</code> (hybrid rewrite mode) automatically lift those calls into explicit keyed <code>PhiloxRng</code> / <code>jax.random.split</code> streams.</p>
+init_rng.shuffle(&amp;mut indices);       // unbiased Lemire Fisher-Yates</code></pre></div></div></div></div>
 <hr />
-<h2 id="9-safety-invariants-cheat-sheet">9. Safety Invariants Cheat Sheet<a class="anchor" href="#9-safety-invariants-cheat-sheet" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>Layer</th><th>Mechanism</th><th>Enforcement</th><th>Hot-Path Overhead</th><th>Primary Crate</th></tr></thead><tbody><tr><td><strong>L1</strong></td><td><code>#![forbid(unsafe_code)]</code>, zero <code>.unwrap()</code>, <code>clippy.toml</code> <code>partial_cmp</code> ban</td><td>Compile time</td><td><code>0</code></td><td>All 12 pure-Rust core crates</td></tr><tr><td><strong>L2</strong></td><td><code>DeviceAddr(NonZeroU64)</code> + <code>DeviceBacking::{Empty, Allocated}</code></td><td>Compile time + boundary</td><td><code>0</code> bytes extra (<code>NonZero</code> niche)</td><td><code>synop-hal</code></td></tr><tr><td><strong>L2 (FFI)</strong></td><td><code>PanicFirewall</code> (<code>ffi_guard</code>) + 1032B <code>Copy</code> TLS <code>ErrorSlot</code></td><td>Runtime boundary</td><td>1 TLS cell clear per FFI call</td><td><code>synop-ffi</code></td></tr><tr><td><strong>L3</strong></td><td><code>FiniteF32</code>, <code>FiniteF64</code>, <code>PositiveF32</code>, <code>NonNegativeF32</code>, <code>UnitIntervalF32</code>, <code>LogProbF32</code></td><td>Construction + compile time</td><td><code>0</code> (<code>#[repr(transparent)]</code>, 4B/8B)</td><td><code>synop-dtype</code></td></tr><tr><td><strong>L4</strong></td><td>`TypedTensor&lt;Unverified \</td><td>Finite \</td><td>MaskSafe&gt;<code> (</code>PhantomData`)</td><td>Compile time + ingress</td><td><code>0</code> bytes (<code>size_of == DenseTensor</code>)</td><td><code>synop-compute</code>, <code>cpp</code>, <code>csharp</code>, <code>jvm</code></td></tr><tr><td><strong>L5</strong></td><td>4B <code>DeviceNumericStatus</code> + affine <code>VerifiedGrads&lt;&#x27;a&gt;</code> + <code>step_verified</code></td><td>Single fused pass + compile time</td><td><code>0</code> extra memory pass</td><td><code>synop-compute</code>, <code>synop-autograd</code></td></tr><tr><td><strong>PRNG</strong></td><td><code>PhiloxRng</code> + <code>RngDomain</code> + <code>fork()</code> + Lemire rejection</td><td>Construction + explicit key</td><td>4-word block cache (4× fewer rounds)</td><td><code>synop-dtype</code></td></tr></tbody></table></div>
-<hr />
-<h2 id="10-faq-troubleshooting">10. FAQ &amp; Troubleshooting<a class="anchor" href="#10-faq-troubleshooting" aria-label="Link to section">#</a></h2>
-<ul><li><strong>Does <code>TypedTensor&lt;S&gt;</code> add memory or runtime overhead?</strong> No. <code>TypedTensor&lt;S&gt;</code> is <code>#[repr(transparent)]</code> with a 0-byte <code>PhantomData&lt;S&gt;</code> marker (<code>const _</code> asserts prove identical size to <code>DenseTensor</code> in Rust, and <code>static_assert(sizeof == sizeof(void*))</code> proves 8 bytes in C++20). Validation runs only at external ingress or state-changing boundaries.</li><li><strong>Why does <code>softmax_mask_safe</code> succeed on an all-<code>-Inf</code> row instead of returning <code>NaN</code>?</strong> In padded variable-length batches, a fully padded query row can have every key masked to <code>-Inf</code>. Standard <code>exp(x - max)</code> computes <code>exp(-Inf - (-Inf)) = exp(NaN) = NaN</code>. <code>softmax_mask_safe</code> explicitly maps all-<code>-Inf</code> rows to exact <code>0.0</code> probabilities so the returned <code>TypedTensor&lt;Finite&gt;</code> invariant always holds.</li><li><strong>Clippy rejected my <code>.partial_cmp()</code> call — what should I write instead?</strong> Validate finiteness first (<code>FiniteF32::try_new</code> or <code>validate_slice_f32</code>), then use <code>FiniteF32::cmp</code> or <code>f32::total_cmp</code> / <code>f64::total_cmp</code>.</li><li><strong>How do I diagnose <code>SYNOP_ERR_NON_FINITE</code> (code <code>3</code>) from C++20, C#, or Java?</strong> Inspect the thread-local diagnostic message (<code>err.message</code> in <code>synop::Expected</code> / <code>SynopResult</code> / <code>synop_last_error_utf8</code>) and query <code>numeric_status_snapshot()</code> (<code>has_nan</code>, <code>has_pos_inf</code>, <code>has_neg_inf</code>, <code>first_op_tag</code>) before clearing with <code>numeric_status_clear()</code>.</li><li><strong>When should I use <code>VerifiedGrads::clip_and_verify</code> vs <code>GradScaler::try_unscale_and_verify</code>?</strong> Use <code>VerifiedGrads::clip_and_verify</code> for FP32/BF16 training where you want fused L2 gradient clipping + finite verification in one pass. Use <code>GradScaler::try_unscale_and_verify</code> for FP16 AMP training so dynamic loss-scale unscaling, overflow detection, automatic backoff, and step skipping happen atomically before borrowing <code>&amp;mut params</code>.</li></ul><nav class="pager"><a href="01-getting-started.html">&larr; 01. Getting Started &amp; Build Matrix</a><a href="03-core-stack-compute-nn-domains.html">03. Core Stack: HAL, Compute &amp; Domains &rarr;</a></nav>
+<h2 id="5-deep-reference">5. Deep Reference<a class="anchor" href="#5-deep-reference" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>Audited Unsafe Boundaries &amp; Safety Invariants Matrix</summary><div class="ref-fold-body"><h3 id="audited-unsafe-boundaries">Audited <code>unsafe</code> Boundaries<a class="anchor" href="#audited-unsafe-boundaries" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Boundary Crate / Module</th><th>Why <code>unsafe</code> Exists</th><th>Audited Invariant</th></tr></thead><tbody><tr><td><code>synop-hal::pal</code></td><td><code>dlopen</code> / <code>dlsym</code> dynamic driver loading, OS memory queries</td><td>Null-checked symbol pointers; fork epoch guards</td></tr><tr><td><code>synop-hal::cpu</code></td><td>Explicit AVX2+FMA+F16C intrinsics, Linux THP slab, MXCSR <code>DenormalGuard</code></td><td>Runtime ISA probe before dispatch; bounds-checked slices</td></tr><tr><td><code>synop-hal::accel</code></td><td>CUDA Driver/NVRTC/cuBLASLt, ROCm/HIP, Metal, Vulkan, TPU PJRT C APIs</td><td>Every device pointer wrapped in <code>DeviceAddr</code>/<code>DeviceBacking</code></td></tr><tr><td><code>synop-ffi</code></td><td><code>extern &quot;C&quot;</code> entry points for C99/C++20/C#/Java/UE5/Unity</td><td>Every entry point wrapped in <code>ffi_guard</code> (<code>PanicFirewall</code>) + <code>NonNull</code></td></tr><tr><td><code>synop-node</code> / <code>src/python</code></td><td>Node-API v9 (<code>napi-rs</code>) and PyO3 FFI bindings</td><td>Checked handles; Rust panics converted to JS/Python exceptions</td></tr><tr><td><code>synop-dist</code> / <code>synop-io</code> / <code>synop-serve</code></td><td>Runtime <code>libnccl.so.2</code>, mmap checkpoint I/O, low-level pool primitives</td><td>Bounds validation + header magic/alignment checks before access</td></tr></tbody></table></div>
+<h3 id="safety-invariants-summary">Safety Invariants Summary<a class="anchor" href="#safety-invariants-summary" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Layer</th><th>Mechanism</th><th>Enforcement</th><th>Hot-Path Overhead</th><th>Primary Crate</th></tr></thead><tbody><tr><td><strong>L1</strong></td><td><code>#![forbid(unsafe_code)]</code>, zero <code>.unwrap()</code>, <code>clippy.toml</code> <code>partial_cmp</code> ban</td><td>Compile time</td><td><code>0</code></td><td>12 pure-Rust core crates</td></tr><tr><td><strong>L2</strong></td><td><code>DeviceAddr(NonZeroU64)</code> + <code>DeviceBacking::{Empty, Allocated}</code></td><td>Compile time + boundary</td><td><code>0</code> bytes extra (<code>NonZero</code> niche)</td><td><code>synop-hal</code></td></tr><tr><td><strong>L2 (FFI)</strong></td><td><code>PanicFirewall</code> (<code>ffi_guard</code>) + 1032B <code>Copy</code> TLS <code>ErrorSlot</code></td><td>Runtime boundary</td><td>1 TLS cell clear per FFI call</td><td><code>synop-ffi</code></td></tr><tr><td><strong>L3</strong></td><td><code>FiniteF32</code>, <code>FiniteF64</code>, <code>PositiveF32</code>, <code>NonNegativeF32</code>, <code>UnitIntervalF32</code>, <code>LogProbF32</code></td><td>Construction + compile time</td><td><code>0</code> (<code>#[repr(transparent)]</code>, 4B/8B)</td><td><code>synop-dtype</code></td></tr><tr><td><strong>L4</strong></td><td><code>TypedTensor&lt;Unverified / MaskSafe / Finite&gt;</code> (<code>PhantomData</code>)</td><td>Compile time + ingress</td><td><code>0</code> bytes (<code>size_of == DenseTensor</code>)</td><td><code>synop-compute</code>, <code>cpp</code>, <code>csharp</code>, <code>jvm</code></td></tr><tr><td><strong>L5</strong></td><td>4B <code>DeviceNumericStatus</code> + affine <code>VerifiedGrads&lt;&#x27;a&gt;</code> + <code>step_verified</code></td><td>Single fused pass + compile time</td><td><code>0</code> extra memory pass</td><td><code>synop-compute</code>, <code>synop-autograd</code></td></tr><tr><td><strong>PRNG</strong></td><td><code>PhiloxRng</code> + <code>RngDomain</code> + <code>fork()</code> + Lemire rejection</td><td>Construction + explicit key</td><td>4-word block cache (4x fewer rounds)</td><td><code>synop-dtype</code></td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>Domain Scalar Newtypes, C99 Status Codes &amp; FAQ</summary><div class="ref-fold-body"><h3 id="domain-scalar-newtypes-synop-dtypefinite">Domain Scalar Newtypes (<code>synop-dtype::finite</code>)<a class="anchor" href="#domain-scalar-newtypes-synop-dtypefinite" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Newtype</th><th>Size</th><th>Invariant</th><th>Helpers / Constants</th><th>Bug Class Prevented</th></tr></thead><tbody><tr><td><code>FiniteF32</code></td><td>4B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code> (<code>-0.0</code> -&gt; <code>+0.0</code>)</td><td><code>ZERO</code>, <code>ONE</code>, <code>checked_add/sub/mul/div</code>, <code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>Silent <code>NaN</code>/<code>Inf</code> in rewards, losses, clips; <code>-0.0</code> hash mismatches</td></tr><tr><td><code>FiniteF64</code></td><td>8B</td><td><code>!is_nan() &amp;&amp; !is_infinite()</code> (<code>-0.0</code> -&gt; <code>+0.0</code>)</td><td><code>ZERO</code>, <code>ONE</code>, <code>checked_add/sub/mul/div</code>, <code>Ord</code>/<code>Eq</code>/<code>Hash</code></td><td>High-precision loss/advantage/metric corruption</td></tr><tr><td><code>PositiveF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt; 0.0</code></td><td><code>EPS_1E5</code>, <code>EPS_1E8</code>, <code>ONE</code>, <code>as_finite()</code></td><td>Division-by-zero in RMSNorm/Adam <code>eps</code>, <code>temperature</code>, <code>max_norm</code></td></tr><tr><td><code>NonNegativeF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &gt;= 0.0</code></td><td><code>ZERO</code>, <code>ONE</code>, <code>as_finite()</code></td><td>Negative learning rates, weight decay, or KL penalty weights</td></tr><tr><td><code>UnitIntervalF32</code></td><td>4B</td><td><code>0.0 &lt;= v &lt;= 1.0</code></td><td><code>ZERO</code>, <code>ONE</code>, <code>complement()</code> (<code>1.0 - v</code>)</td><td>Invalid dropout <code>p</code>, Adam <code>beta1</code>/<code>beta2</code>, <code>top_p</code>, GAE <code>lambda</code></td></tr><tr><td><code>LogProbF32</code></td><td>4B</td><td><code>v.is_finite() &amp;&amp; v &lt;= 0.0</code></td><td><code>ZERO</code>, <code>as_finite()</code></td><td>Positive log-probs (<span class="math">$p &gt; 1$</span>) or <code>-Inf</code> crashing GRPO/PPO/DPO ratios</td></tr></tbody></table></div>
+<h3 id="c99-synopstatus-codes-rngdomain-tags">C99 <code>SynopStatus</code> Codes &amp; <code>RngDomain</code> Tags<a class="anchor" href="#c99-synopstatus-codes-rngdomain-tags" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Code</th><th>Diagnostic Wrappers</th></tr></thead><tbody><tr><td><code>SYNOP_OK</code></td><td><code>0</code></td><td>Success</td></tr><tr><td><code>SYNOP_ERR_NULL_POINTER</code></td><td><code>1</code></td><td>C99: <code>synop_last_error_code()</code> / <code>synop_last_error_utf8(&amp;out_len)</code> / <code>synop_clear_last_error()</code></td></tr><tr><td><code>SYNOP_ERR_INVALID_ARG</code></td><td><code>2</code></td><td>C++20: <code>synop::last_error_code()</code>, <code>err.message</code> in <code>synop::Expected&lt;T&gt;</code></td></tr><tr><td><code>SYNOP_ERR_NON_FINITE</code></td><td><code>3</code></td><td>Query <code>numeric_status_snapshot()</code> (<code>has_nan</code>, <code>has_pos_inf</code>, <code>has_neg_inf</code>, <code>first_op_tag</code>) then <code>numeric_status_clear()</code></td></tr><tr><td><code>SYNOP_ERR_OUT_OF_DOMAIN</code></td><td><code>4</code></td><td>C#: <code>SynopSafety.LastErrorCode()</code>, <code>SynopResult</code></td></tr><tr><td><code>SYNOP_ERR_COMPUTE</code></td><td><code>5</code></td><td>Java 23: <code>SynopRuntime.lastErrorCode()</code></td></tr><tr><td><code>SYNOP_ERR_RL</code></td><td><code>6</code></td><td>RL trainer bridge error</td></tr><tr><td><code>SYNOP_ERR_PANIC</code></td><td><code>255</code></td><td>Caught Rust panic via <code>ffi_guard</code></td></tr></tbody></table></div>
+<p>All 13 <code>RngDomain</code> tags: <code>WEIGHT_INIT</code>, <code>DROPOUT</code>, <code>DIFFUSION_INIT</code>, <code>DIFFUSION_STEP</code>, <code>DIFFUSION_TIMESTEP</code>, <code>DLM_CORRUPT</code>, <code>DLM_SAMPLE</code>, <code>DLM_REMASK</code>, <code>TOKEN_SAMPLE</code>, <code>SPEC_VERIFY</code>, <code>DATA_SHUFFLE</code>, <code>SKETCH_LINALG</code>, <code>TELEMETRY</code>.</p>
+<h3 id="key-edge-case-rules">Key Edge-Case Rules<a class="anchor" href="#key-edge-case-rules" aria-label="Link to section">#</a></h3>
+<ul><li><strong>All-<code>-Inf</code> rows in <code>softmax_mask_safe</code></strong>: Standard <code>exp(x - max)</code> computes <code>exp(-Inf - (-Inf)) = NaN</code> on fully padded query rows. <code>softmax_mask_safe</code> maps all-<code>-Inf</code> rows to exact <code>0.0</code>, preserving <code>TypedTensor&lt;Finite&gt;</code>.</li><li><strong><code>clip_and_verify</code> vs <code>GradScaler::try_unscale_and_verify</code></strong>: Use <code>VerifiedGrads::clip_and_verify</code> for FP32/BF16 fused L2 clipping + verification in one pass; use <code>GradScaler::try_unscale_and_verify</code> for FP16 AMP dynamic unscaling, overflow backoff, and atomic step skipping.</li></ul></div></details>
+<details class="ref-fold"><summary>Verification Commands</summary><div class="ref-fold-body"><div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>Copy</button></div><pre><code class="language-bash"># 1. Core safety layers: Domain scalars, DeviceBacking, TypedTensor&lt;S&gt;, DeviceNumericStatus, VerifiedGrads
+CUDA_VISIBLE_DEVICES= cargo test -p synop-dtype -p synop-hal -p synop-compute -p synop-autograd
+
+# 2. Enforce workspace clippy.toml ban on partial_cmp
+CUDA_VISIBLE_DEVICES= cargo clippy -p synop-dtype -p synop-compute -p synop-autograd -- -D warnings
+
+# 3. FFI PanicFirewall, C++20 (-fno-exceptions -fno-rtti) TypedTensor, C#, and Java 23 parity
+CUDA_VISIBLE_DEVICES= cargo test -p synop-ffi
+CUDA_VISIBLE_DEVICES= cargo build -p synop-ffi &amp;&amp; cmake -S cpp -B cpp/build &amp;&amp; cmake --build cpp/build -j &amp;&amp; ctest --test-dir cpp/build --output-on-failure
+CUDA_VISIBLE_DEVICES= dotnet test csharp/SynOP.sln
+CUDA_VISIBLE_DEVICES= GRADLE_OPTS=&quot;-Xmx2g -Dorg.gradle.daemon=false&quot; gradle -p jvm check</code></pre></div></div></details><nav class="pager"><a href="01-getting-started.html">&larr; 01. Getting Started &amp; Build Matrix</a><a href="03-core-stack-compute-nn-domains.html">03. Core Stack: HAL, Compute &amp; Domains &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-why-deep-learning-frameworks-fail-silently-in-production">1. Why Deep Learning Frameworks Fail Silently in Production</a><a class="lvl-2" href="#2-the-five-layer-defense-model">2. The Five-Layer Defense Model</a><a class="lvl-2" href="#3-layer-1-forbidunsafe-code-audited-boundaries-zero-unwrap-clippytoml">3. Layer 1 — #![forbid(unsafe_code)], Audited Boundaries, Zero .unwrap(), &amp; clippy.toml</a><a class="lvl-3" href="#31-crate-root-forbidunsafe-code-audited-unsafe-boundary-map">3.1 Crate-Root #![forbid(unsafe_code)] &amp; Audited Unsafe Boundary Map</a><a class="lvl-3" href="#32-zero-production-unwrap-workspace-clippytoml-ban-on-partial-cmp">3.2 Zero Production .unwrap() &amp; Workspace clippy.toml Ban on partial_cmp</a><a class="lvl-2" href="#4-layer-2-physical-null-exclusion-synop-hal-ffi-panicfirewall-synop-ffi">4. Layer 2 — Physical NULL Exclusion (synop-hal) &amp; FFI PanicFirewall (synop-ffi)</a><a class="lvl-3" href="#41-deviceaddrnonzerou64-and-devicebackingempty-allocated">4.1 DeviceAddr(NonZeroU64) and DeviceBacking::{Empty, Allocated}</a><a class="lvl-3" href="#42-ffi-panicfirewall-1032-byte-dlclose-safe-tls-errorslot">4.2 FFI PanicFirewall &amp; 1032-Byte dlclose-Safe TLS ErrorSlot</a><a class="lvl-2" href="#5-layer-3-domain-scalar-newtypes-synop-dtype">5. Layer 3 — Domain Scalar Newtypes (synop-dtype)</a><a class="lvl-2" href="#6-layer-4-zero-byte-phantom-typestate-typedtensors-synop-compute">6. Layer 4 — Zero-Byte Phantom Typestate: TypedTensor&lt;S&gt; (synop-compute)</a><a class="lvl-3" href="#61-exact-state-transition-table">6.1 Exact State Transition Table</a><a class="lvl-3" href="#62-rust-walkthrough-bad-compile-error-vs-good-compiles-cleanly">6.2 Rust Walkthrough: BAD (Compile Error) vs GOOD (Compiles Cleanly)</a><a class="lvl-3" href="#63-c20-walkthrough-cppincludesynoptensorhpp-c20-requires">6.3 C++20 Walkthrough (cpp/include/synop/tensor.hpp, C++20 requires)</a><a class="lvl-2" href="#7-layer-5-lock-free-4-byte-devicenumericstatus-latch-affine-verifiedgradsa">7. Layer 5 — Lock-Free 4-Byte DeviceNumericStatus Latch &amp; Affine VerifiedGrads&lt;&#x27;a&gt;</a><a class="lvl-3" href="#71-why-separate-nan-checking-kernels-hurt-bandwidth">7.1 Why Separate NaN-Checking Kernels Hurt Bandwidth</a><a class="lvl-3" href="#72-single-use-affine-verifiedgradsa-optimizerstep-verified">7.2 Single-Use Affine VerifiedGrads&lt;&#x27;a&gt; &amp; Optimizer::step_verified</a><a class="lvl-2" href="#8-deterministic-keyed-prng-philoxrng-rngdomain">8. Deterministic Keyed PRNG (PhiloxRng + RngDomain)</a><a class="lvl-2" href="#9-safety-invariants-cheat-sheet">9. Safety Invariants Cheat Sheet</a><a class="lvl-2" href="#10-faq-troubleshooting">10. FAQ &amp; Troubleshooting</a></aside>
+    <aside class="toc"><div class="toc-title">On This Page</div><a class="lvl-2" href="#1-the-5-layer-defense-pipeline">1. The 5-Layer Defense Pipeline</a><a class="lvl-2" href="#2-compile-time-typestate-runtime-execution-order">2. Compile-Time Typestate &amp; Runtime Execution Order</a><a class="lvl-3" href="#typestate-transitions-typedtensors">Typestate Transitions (TypedTensor&lt;S&gt;)</a><a class="lvl-3" href="#training-step-execution-order">Training Step Execution Order</a><a class="lvl-3" href="#five-step-safety-lifecycle">Five-Step Safety Lifecycle</a><a class="lvl-2" href="#3-unsafe-patterns-vs-synop-guarantees">3. Unsafe Patterns vs SynOP Guarantees</a><a class="lvl-3" href="#1-ordering-clippytoml-partial-cmp-ban">1. Ordering &amp; clippy.toml partial_cmp Ban</a><a class="lvl-3" href="#2-raw-device-pointers-vs-devicebacking">2. Raw Device Pointers vs DeviceBacking</a><a class="lvl-3" href="#3-unchecked-updates-leaked-masks-vs-typestate-affine-token">3. Unchecked Updates &amp; Leaked Masks vs Typestate + Affine Token</a><a class="lvl-2" href="#4-ffi-panicfirewall-keyed-determinism">4. FFI PanicFirewall &amp; Keyed Determinism</a><a class="lvl-2" href="#5-deep-reference">5. Deep Reference</a></aside>
   </div>
 
   <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>

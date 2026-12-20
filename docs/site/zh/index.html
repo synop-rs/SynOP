@@ -101,8 +101,15 @@
   <div class="stat-card"><div class="stat-val">63</div><div class="stat-lbl">SSOT 核心算子</div></div>
 </div>
 
+<h2>推荐阅读与接入顺序</h2>
+<div class="reading-path"><a class="path-step" href="guides/01-getting-started.html"><div class="path-num">步骤 01</div><div class="path-title">安装与构建</div><div class="path-desc">配置宿主工具链并通过 4 项核心验证门禁。</div></a>
+<a class="path-step" href="guides/02-safety-and-numeric-integrity.html"><div class="path-num">步骤 02</div><div class="path-title">数值安全契约</div><div class="path-desc">掌握编译期阻断 NULL/NaN/Inf 与 4B 锁存器机制。</div></a>
+<a class="path-step" href="guides/03-core-stack-compute-nn-domains.html"><div class="path-num">步骤 03</div><div class="path-title">核心计算与推理</div><div class="path-desc">构建张量、自动微分与分页 KV 低延迟推理服务。</div></a>
+<a class="path-step" href="guides/05-universal-rl-and-post-training.html"><div class="path-num">步骤 04</div><div class="path-title">强化学习与诊断</div><div class="path-desc">运行 20 种 RL 训练器并执行雅可比/梯度检验。</div></a>
+<a class="path-step" href="guides/07-synop-central-hub-transpiler.html"><div class="path-num">步骤 05</div><div class="path-title">中心枢纽转译与 FFI</div><div class="path-desc">跨框架转译 PyTorch/HF/JAX 并嵌入 6 种语言。</div></a></div>
+
 <h2>6 语言快速上手</h2>
-<div class="tabs-container">
+<div class="tabs-container" data-tab-group="lang">
   <div class="tabs-bar">
     <button class="tab-btn active" data-tab="py" type="button">Python (Central Hub)</button>
     <button class="tab-btn" data-tab="rs" type="button">Rust</button>

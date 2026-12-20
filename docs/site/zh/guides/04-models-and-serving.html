@@ -75,50 +75,13 @@
     </aside>
 
     <main class="content">
-      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-layer-4-模型组织与运行时状态synop-model">1. Layer 4 — 模型组织与运行时状态（synop-model）</a><a class="lvl-3" href="#11-严格三向解耦拓扑-vs-权重-vs-cow-运行时状态">1.1 严格三向解耦：拓扑 vs 权重 vs CoW 运行时状态</a><a class="lvl-3" href="#12-全部-31-种内置模型配方architectureregistrywith-builtins">1.2 全部 31+ 种内置模型配方（ArchitectureRegistry::with_builtins()）</a><a class="lvl-3" href="#13-分步指南加载检查点与原生-rust-分词器">1.3 分步指南：加载检查点与原生 Rust 分词器</a><a class="lvl-2" href="#2-layer-5-生产级推理服务引擎synop-serve">2. Layer 5 — 生产级推理服务引擎（synop-serve）</a><a class="lvl-3" href="#21-连续批处理调度器coresched-execgov-and-transport">2.1 连续批处理调度器（core::sched &amp; exec::gov_and_transport）</a><a class="lvl-3" href="#22-分页-kv-缓存与-mla-显存节省测算corekv-offload-kv">2.2 分页 KV 缓存与 MLA 显存节省测算（core::kv &amp; offload_kv）</a><a class="lvl-3" href="#23-前缀基数树缓存coreprefix-radix">2.3 前缀基数树缓存（core::prefix_radix）</a><a class="lvl-3" href="#24-多-lora-热插拔与无饥饿权重切换execspec-and-lora">2.4 多 LoRA 热插拔与无饥饿权重切换（exec::spec_and_lora）</a><a class="lvl-3" href="#25-投机解码与块扩散解码execspec-and-lora-speculative-bridge">2.5 投机解码与块扩散解码（exec::spec_and_lora &amp; speculative_bridge）</a><a class="lvl-3" href="#26-解码控制与无锁可观测性coredecodeexectelemetry">2.6 解码控制与无锁可观测性（core::decode、exec::telemetry）</a><a class="lvl-3" href="#27-逐步追踪一次完整的引擎迭代">2.7 逐步追踪：一次完整的引擎迭代</a><a class="lvl-2" href="#3-全部-6-大推理服务范式execpipeline-execdisagg">3. 全部 6 大推理服务范式（exec::pipeline &amp; exec::disagg）</a><a class="lvl-2" href="#4-端到端可运行示例">4. 端到端可运行示例</a><a class="lvl-3" href="#41-python分页-kv-四元组前缀基数树缓存-连续批处理-确定性采样">4.1 Python：分页 KV + 四元组前缀基数树缓存 + 连续批处理 + 确定性采样</a><a class="lvl-3" href="#42-rust组装带多-lora-与投机校验的-servingengine">4.2 Rust：组装带多 LoRA 与投机校验的 ServingEngine</a><a class="lvl-2" href="#5-生产环境配置调优清单">5. 生产环境配置调优清单</a><a class="lvl-2" href="#6-常见推理服务故障排查手册">6. 常见推理服务故障排查手册</a><a class="lvl-2" href="#7-快速验证清单layer-45">7. 快速验证清单（Layer 4–5）</a></div></details>
-      <h1 id="04-模型库与高吞吐推理服务synop-model-synop-serve">04 — 模型库与高吞吐推理服务（<code>synop-model</code> &amp; <code>synop-serve</code>）<a class="anchor" href="#04-模型库与高吞吐推理服务synop-model-synop-serve" aria-label="Link to section">#</a></h1>
-<p>第 4 层与第 5 层将第 3 层神经网络基础模块组装为 <strong>31+ 种生产级模型架构</strong>（<code>synop-model</code>），并在纯 Rust、零外部依赖的推理引擎（<code>synop-serve</code>）中跨 <strong>6 大推理范式</strong>高效执行。两个 crate 均严格贯彻架构隔离准则（<code>INV-5</code>）：<strong>零训练循环、零优化器、零硬编码设备分支</strong>，因此完全相同的推理服务代码可在 CPU、NVIDIA GPU、Apple Metal UMA、Vulkan 以及树外（OOT）加速器上表现如一。</p>
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-冻结拓扑synop-modelvs-推理引擎synop-serve">1. 冻结拓扑（synop-model）vs 推理引擎（synop-serve）</a><a class="lvl-2" href="#2-请求到-token-的服务生命周期">2. 请求到 Token 的服务生命周期</a><a class="lvl-3" href="#精确无损拒绝采样保证">精确无损拒绝采样保证</a><a class="lvl-2" href="#3-硬件后端选择与权衡">3. 硬件后端选择与权衡</a><a class="lvl-2" href="#4-可运行的推理与多-lora-示例">4. 可运行的推理与多 LoRA 示例</a><a class="lvl-2" href="#5-深度参考">5. 深度参考</a></div></details>
+      <h1 id="04-模型与高吞吐推理服务synop-model-与-synop-serve">04 — 模型与高吞吐推理服务（<code>synop-model</code> 与 <code>synop-serve</code>）<a class="anchor" href="#04-模型与高吞吐推理服务synop-model-与-synop-serve" aria-label="Link to section">#</a></h1>
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">目标</div><div class="tldr-v">在 <code>synop-model</code>（Layer 4）中组装 31+ 生产模型架构，并在 <code>synop-serve</code>（Layer 5）中跨 6 种推理范式部署服务。</div></div><div class="tldr-cell"><div class="tldr-k">路径</div><div class="tldr-v">将 <code>config.json</code> 解析为冻结拓扑 → 内存映射 <code>WeightBank</code> 并绑定 <code>PrecisionMap</code>/<code>AdapterBank</code> → 执行带分页 KV、前缀基数复用与投机解码的连续批处理。</div></div><div class="tldr-cell"><div class="tldr-k">保证</div><div class="tldr-v">严格 <code>INV-5</code> 隔离（零训练循环、零优化器、LoRA/CoW 分叉零基座权重拷贝）以及数学无损拒绝采样。</div></div></div>
 <hr />
-<h2 id="1-layer-4-模型组织与运行时状态synop-model">1. Layer 4 — 模型组织与运行时状态（<code>synop-model</code>）<a class="anchor" href="#1-layer-4-模型组织与运行时状态synop-model" aria-label="Link to section">#</a></h2>
-<h3 id="11-严格三向解耦拓扑-vs-权重-vs-cow-运行时状态">1.1 严格三向解耦：拓扑 vs 权重 vs CoW 运行时状态<a class="anchor" href="#11-严格三向解耦拓扑-vs-权重-vs-cow-运行时状态" aria-label="Link to section">#</a></h3>
-<p>传统机器学习代码库往往将图结构、权重张量、KV 缓存与 LoRA 补丁全部粘连在同一个可变 <code>nn.Module</code> 对象上——导致束搜索（beam search）、多租户适配器以及零停机权重热替换极易出错。<code>synop-model</code> 将每个模型清晰拆分为<strong>六个正交子系统</strong>（全部强制 <code>#![forbid(unsafe_code)]</code>）：</p>
-<div class="table-wrap"><table><thead><tr><th>子系统</th><th>核心类型</th><th>核心职责</th></tr></thead><tbody><tr><td><strong>1. 冻结拓扑</strong>（<code>topology</code>）</td><td><code>NetRegistry</code>、<code>ModelConfig</code>（64B）、<code>ModelInstance</code>、<code>PathRegistry</code>、<code>ModelGraphBuilder</code></td><td>不可变多子网 DAG（例如 <code>VisionEncoder → Projector → CausalDecoder</code>），配备规范 <code>ParamPathId</code> 路径与 <code>PortEdgeBinding</code>。</td></tr><tr><td><strong>2. 零拷贝权重</strong>（<code>weights</code>）</td><td><code>WeightBank</code>、<code>ShardedWeightManifest</code>、<code>SafetensorsWeightSource</code>、<code>GgufWeightSource</code>、<code>AliasGroupVerifier</code></td><td>内存映射权重绑定，内置 ZIP-slip 分片防护、共享权重（tied-weight）校验与零拷贝 <code>WeightBufferView</code>。</td></tr><tr><td><strong>3. CoW 运行时状态</strong>（<code>state</code>）</td><td><code>ModelStateContainer</code>、<code>StateBank</code>、<code>StateEpochStamp</code>（32B）、<code>StateBranchId</code></td><td>纯函数式写时复制（<code>Arc</code>）状态容器，支持 <strong>O(1) <code>fork_branch</code></strong>，覆盖 4 个核心槽位（<code>KvCache</code>、<code>SsmRecurrent</code>、<code>Spiking</code>、<code>CalibrationAndStats</code>）及轨迹槽位（<code>DenoisingTrajectorySlot</code>、<code>WorldLatentSlot</code>、<code>ControlWindowSlot</code>、<code>DiscreteDiffusionStateSlot</code>）。</td></tr><tr><td><strong>4. 精度 SSOT</strong>（<code>precision</code>）</td><td><code>PrecisionMapManager</code>、<code>PathPrecisionEntry</code>（64B）、14 种 <code>QuantRecipePreset</code>、<code>KvCachePrecisionSpec</code></td><td>基于通配符的混合精度与量化规则（<code>PathGlobMatcher</code>）、<code>QatStePolicy</code> 以及 <code>GATE-07</code> FP32 坐标强制约束。</td></tr><tr><td><strong>5. 无锁适配器</strong>（<code>adapter</code>）</td><td><code>AdapterBank</code>、<code>AdapterId</code>、<code>AdapterOverlayBinding</code>、<code>ParamTransform</code></td><td>可热插拔的 <code>LoRA</code>、<code>DoRA</code>、<code>QLoRA</code>、<code>Steering</code> 覆盖层以及正交的 <code>WeightNorm</code>/<code>SpectralNorm</code>/<code>SemiStructured2To4</code> 参数变换，<strong>基础权重零字节复制</strong>。</td></tr><tr><td><strong>6. 模态与完整性</strong>（<code>modality</code>、<code>blake2b</code>）</td><td><code>ModalityRouter</code>、<code>ModalityHash</code>（32B RFC 7693 <code>Blake2b256</code>）、<code>ModalitySpanHeader</code>（48B）、<code>ActionSafetyBounds</code></td><td>面向多模态前缀缓存的内容寻址哈希，以及面向 3D 点云、体素与机器人动作块的硬件安全限幅（<code>GATE-07</code> FP32 强制）。</td></tr></tbody></table></div>
-<blockquote class="callout"><p><strong>为什么 O(1) CoW <code>fork_branch</code> 至关重要</strong>：在思维树（Tree-of-Thought）搜索、蒙特卡洛展开或束搜索过程中，整份复制一个 4 GB 的 KV 缓存或循环 SSM 状态会瞬间打满显存带宽。<code>StateBank::fork_branch</code> 仅需在纳秒内递增 <code>Arc</code> 引用计数；只有当子分支出现分歧并写入新 token 时，才会按页执行物理复制。</p></blockquote>
-<h4 id="精度完整性与适配器如何在不复制权重的前提下正交组合">精度、完整性与适配器如何在不复制权重的前提下正交组合<a class="anchor" href="#精度完整性与适配器如何在不复制权重的前提下正交组合" aria-label="Link to section">#</a></h4>
-<ol><li><strong><code>PrecisionMapManager</code> 与 14 种 <code>QuantRecipePreset</code></strong>：无需在模型代码中到处散落 <code>.to(bf16)</code> 调用，Layer 4 将每个 <code>ParamPathId</code> 绑定到一个 64 字节的 <strong><code>PathPrecisionEntry</code></strong>（前向 dtype、累加 dtype、权重存储格式与 KV 缓存 dtype）。<code>PathGlobMatcher</code> 支持声明式规则（例如 <code>&quot;*.layers.*.mlp.*&quot;</code> → <code>Nvfp4E2M1</code>、<code>&quot;*.lm_head&quot;</code> → <code>BF16</code>，同时 <code>GATE-07</code> 无条件将 3D 坐标与机器人动作块锁定为 <code>F32</code>）。</li><li><strong>RFC 7693 <code>Blake2b256</code> 完整性与 <code>ModalityHash</code></strong>：权重分片与多模态载荷（图像、音频帧、3D 点云）均经由纯 Rust <code>Blake2b256</code> 计算出 32 字节指纹摘要。检查点中的任何静默比特翻转或图像张量不匹配，都会在任何内核启动之前被不同的哈希值捕获。</li><li><strong>零拷贝 <code>AdapterBank</code> 与 <code>ScopedAdapterOverlay</code></strong>：微调后的 <code>LoRA</code>、<code>DoRA</code>、<code>QLoRA</code> 与 <code>Steering</code> 适配器驻留在按 <code>AdapterId</code> 索引的无锁快照库中。将适配器附加到前向传播仅创建一个 <code>ScopedAdapterOverlay</code>（<code>INV-5</code>：<strong>基础权重 0 字节拷贝</strong>），且正交的 <code>ParamTransform</code>（<code>WeightNorm</code>、<code>SpectralNorm</code>、<code>SemiStructured2To4</code>、<code>ScaleShift</code>）可干净地叠加其上。</li></ol>
-<h3 id="12-全部-31-种内置模型配方architectureregistrywith-builtins">1.2 全部 31+ 种内置模型配方（<code>ArchitectureRegistry::with_builtins()</code>）<a class="anchor" href="#12-全部-31-种内置模型配方architectureregistrywith-builtins" aria-label="Link to section">#</a></h3>
-<p><code>ArchitectureRegistry::with_builtins()</code> 内置 <strong>31 个具体 <code>ModelArchitectureRecipe</code> 实现</strong>，通过零外部依赖的 RFC 8259 JSON 解析器（<code>HfConfig::from_json_str</code>）覆盖 35+ 种 HuggingFace <code>model_type</code>：</p>
-<div class="table-wrap"><table><thead><tr><th>模态 / 范式</th><th>内置配方结构体（<code>synop_model::recipe</code>）</th><th>支持的模型家族（<code>model_type</code>）</th></tr></thead><tbody><tr><td><strong>自回归 LLM 与前沿架构</strong></td><td><code>CausalGqaDecoderRecipe</code>、<code>DeepSeekMlaRecipe</code>、<code>DeepSeekV4Recipe</code>、<code>Qwen4FrontierRecipe</code>、<code>KimiK3Recipe</code>、<code>RaonHelmertMhcRecipe</code>、<code>NemotronLatentMoeRecipe</code>、<code>MiniMaxM4Msa2Recipe</code>、<code>LoopedTransformerRecipe</code>、<code>MultilingualEncoderRecipe</code>、<code>MultilingualEncDecRecipe</code></td><td>Llama 1/2/3/4、Qwen 2/2.5/3/4、Mistral、Mixtral、Gemma 1/2/3、GPT-2/NeoX、Phi、DeepSeek V2/V3/V4（MLA + MoE）、KRAFTON Raon（mHC Helmert）、Kimi-K3、Nemotron Latent MoE、MiniMax MSA-2、BERT/XLM-R/BGE/T5</td></tr><tr><td><strong>线性注意力、SSM 与混合序列</strong></td><td><code>HybridSsmRecipe</code>、<code>LinearAttentionHybridRecipe</code>、<code>TttTitansRecipe</code>、<code>HNetRecipe</code></td><td>Mamba、Mamba-2（SSD）、RWKV-7、Gated DeltaNet / KDA、Hybrid Transformer-SSM、TTT-Linear / Titans、H-Net 动态分块</td></tr><tr><td><strong>视觉与多模态</strong></td><td><code>ConvNeXtVisionRecipe</code>、<code>MultimodalVlmRecipe</code></td><td>ConvNeXt、ViT、DINOv2、SigLIP、CLIP、视觉语言模型（带 <code>EncoderProjectorBridge</code> 的 <code>VLM</code>）、Deformable DETR</td></tr><tr><td><strong>扩散、流匹配与离散 DLM</strong></td><td><code>DiffusionFlowDiTRecipe</code>、<code>LLaDARecipe</code>、<code>TiDARRecipe</code>、<code>DiffusionGemmaRecipe</code></td><td>DiT、Flux、SD3 / Rectified Flow、Wan Video DiT、LLaDA、TiDAR（单次前向混合自回归/扩散）、Diffusion-Gemma</td></tr><tr><td><strong>音频与语音</strong></td><td><code>ConformerAudioRecipe</code>、<code>RnntConformerAsrRecipe</code></td><td>Whisper、Conformer-ASR、RNN-T 流式换能器、多码本音频编解码语言模型（RVQ/FSQ）</td></tr><tr><td><strong>世界模型与具身物理 AI / 机器人</strong></td><td><code>WorldModelRecipe</code>、<code>PhysicalVlaRecipe</code></td><td>Cosmos / Genie / DIAMOND / V-JEPA2-AC 世界模型、带 <code>ActionSafetyBounds</code> 的 VLA 机器人策略</td></tr><tr><td><strong>3D、科学计算与神经形态</strong></td><td><code>GaussianSplatting3dRecipe</code>、<code>InstantNgpNerfRecipe</code>、<code>Fno2dPdeRecipe</code>、<code>GraphTransformerGpsRecipe</code>、<code>SpikformerRecipe</code>、<code>AelifNeuromorphicRecipe</code></td><td>3DGS、Instant-NGP HashGrid NeRF、FNO-2D PDE 求解器、GPS 等变图 Transformer、Spikformer、AELIF SNN</td></tr></tbody></table></div>
-<h3 id="13-分步指南加载检查点与原生-rust-分词器">1.3 分步指南：加载检查点与原生 Rust 分词器<a class="anchor" href="#13-分步指南加载检查点与原生-rust-分词器" aria-label="Link to section">#</a></h3>
-<p>每次检查点加载都遵循<strong>零 Pickle 四步校验流水线</strong>：</p>
-<ol><li><strong>解析 <code>config.json</code> 并构建冻结拓扑</strong>：调用 <code>HfConfig::from_json_str</code> 与 <code>ArchitectureRegistry::with_builtins().build_from_config(&amp;cfg, seed)</code>，生成携带规范 <code>ParamPathId</code> 及负责将 HuggingFace/GGUF 张量名映射到 SynOP 路径的 <code>WeightKeyMapper</code> 的 <code>BuiltArchitecture</code>。</li><li><strong>安全内存映射权重</strong>：</li><li><strong>Safetensors v1</strong>：通过 <code>ShardedWeightManifest</code> + <code>SafetensorsWeightSource</code> 打开单文件或分片 <code>.safetensors</code>。每个分片文件名均经过 <code>synop_hal::PathNormalizer</code> 校验（拦截 <code>../</code> ZIP-slip 路径穿越），且每个张量切片都经过边界检查与可选有限性校验。</li><li><strong>GGUF v3</strong>：通过 <code>GgufWeightSource</code> 打开量化 <code>.gguf</code> 文件（<code>Q4_0</code>、<code>Q4_K</code>、<code>Q5_K</code>、<code>Q6_K</code>、<code>Q8_0</code>、<code>IQ2_XXS</code>、<code>BF16</code>、<code>F16</code>、<code>F32</code>）。量化块在 <code>WeightBank</code> 中原位保持打包存储，绝不预先展开为 float32。</li><li><strong>验证完整性并挂载可选适配器</strong>：对检查点头部/张量计算 32 字节 RFC 7693 <code>Blake2b256</code> 摘要，通过 <code>AliasGroupVerifier</code> 校验共享权重，并在不触碰基础权重缓冲区的前提下将 LoRA/DoRA 适配器注册至 <code>AdapterBank</code>。</li><li><strong>加载原生零依赖分词器</strong>：<code>TokenizerLoader</code> / <code>TokenizerRegistry</code> 原生解析 HuggingFace <code>tokenizer.json</code>，覆盖三大主流算法：</li><li><strong><code>ByteLevelBpeTokenizer</code></strong>（GPT-2/Llama-3/Qwen/DeepSeek，采用 <code>gpt2_byte_to_unicode</code>）</li><li><strong><code>WordPieceTokenizer</code></strong>（BERT/BGE/E5，<code>##</code> 续词前缀）</li><li><strong><code>UnigramTokenizer</code></strong>（SentencePiece / T5 / Gemma / XLM-R 维特比分词）</li></ol>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import json
-from synop import model
-
-# 1. Build a live architecture from HuggingFace config.json
-reg = model.ArchitectureRegistry.with_builtins()
-cfg = model.HfConfig.from_json_str(json.dumps({
-    &quot;model_type&quot;: &quot;llama&quot;, &quot;architectures&quot;: [&quot;LlamaForCausalLM&quot;],
-    &quot;vocab_size&quot;: 32000, &quot;hidden_size&quot;: 512, &quot;intermediate_size&quot;: 1536,
-    &quot;num_hidden_layers&quot;: 4, &quot;num_attention_heads&quot;: 8, &quot;num_key_value_heads&quot;: 2,
-}))
-built = reg.build_from_config(cfg, seed=7)
-print(f&quot;Built {built.family_name}: {built.subnet_count} subnets, {built.param_count:,} params&quot;)
-
-# 2. Load a native Rust tokenizer directly from HF tokenizer.json (zero tokenizers/Rust crate deps)
-tok = model.Tokenizer.from_hf_tokenizer_json(json.dumps({
-    &quot;model&quot;: {&quot;type&quot;: &quot;WordPiece&quot;, &quot;unk_token&quot;: &quot;[UNK]&quot;, &quot;continuing_subword_prefix&quot;: &quot;##&quot;,
-              &quot;vocab&quot;: {&quot;[UNK]&quot;: 0, &quot;[CLS]&quot;: 1, &quot;[SEP]&quot;: 2, &quot;synop&quot;: 3, &quot;serve&quot;: 4, &quot;##ing&quot;: 5}},
-    &quot;added_tokens&quot;: [{&quot;id&quot;: 1, &quot;content&quot;: &quot;[CLS]&quot;, &quot;special&quot;: True},
-                     {&quot;id&quot;: 2, &quot;content&quot;: &quot;[SEP]&quot;, &quot;special&quot;: True}],
-    &quot;normalizer&quot;: {&quot;lowercase&quot;: True},
-}))
-ids = tok.encode(&quot;SynOP serving&quot;, add_special_tokens=False)   # -&gt; [3, 4, 5]
-text = tok.decode(ids, skip_special_tokens=True)              # -&gt; &quot;synop serving&quot;</code></pre></div>
-<hr />
-<h2 id="2-layer-5-生产级推理服务引擎synop-serve">2. Layer 5 — 生产级推理服务引擎（<code>synop-serve</code>）<a class="anchor" href="#2-layer-5-生产级推理服务引擎synop-serve" aria-label="Link to section">#</a></h2>
-<p><code>synop-serve</code> 通过一条确定性、无锁流水线编排并发请求，在最大化 GPU/CPU 利用率的同时严守 TTFT（首 Token 延迟）与 TPOT（每输出 Token 延迟）SLO 目标。</p>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 519.8 645.0" width="520" height="645" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<h2 id="1-冻结拓扑synop-modelvs-推理引擎synop-serve">1. 冻结拓扑（<code>synop-model</code>）vs 推理引擎（<code>synop-serve</code>）<a class="anchor" href="#1-冻结拓扑synop-modelvs-推理引擎synop-serve" aria-label="Link to section">#</a></h2>
+<p><code>synop-model</code> 强制 <code>#![forbid(unsafe_code)]</code>，将不可变图结构、内存映射权重、写时复制（CoW）运行时状态、精度规则与热插拔适配器拆分为正交库。<code>synop-serve</code> 在 <code>INV-5</code> 约束下消费这些只读库，不含任何硬编码设备分支。</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 706.0 603.0" width="706" height="603" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -127,103 +90,236 @@ text = tok.decode(ids, skip_special_tokens=True)              # -&gt; &quot;syno
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 259.9 79.0 C 259.9 104.9, 259.9 107.1, 259.9 133.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 259.9 188.0 C 259.9 213.9, 95.6 216.1, 95.6 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 259.9 188.0 C 259.9 213.9, 263.5 216.1, 263.5 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 259.9 188.0 C 259.9 213.9, 427.8 216.1, 427.8 242.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 95.6 297.0 C 95.6 322.9, 259.9 325.1, 259.9 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 263.5 297.0 C 263.5 322.9, 259.9 325.1, 259.9 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 427.8 297.0 C 427.8 322.9, 259.9 325.1, 259.9 351.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 259.9 406.0 C 259.9 431.9, 259.9 434.1, 259.9 460.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 259.9 515.0 C 259.9 540.9, 259.9 543.1, 259.9 569.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-subgraph">
+    <rect x="22.0" y="10.0" width="662.0" height="212.0" rx="11" />
+    <text x="33.0" y="26.0">Layer 4 — synop-model (冻结拓扑与存储库)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="155.4" y="248.0" width="395.2" height="331.0" rx="11" />
+    <text x="166.4" y="264.0">Layer 5 — synop-serve (纯推理引擎)</text>
+  </g>
+  <path d="M 353.0 91.0 C 353.0 121.7, 104.0 124.3, 104.0 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 353.0 91.0 C 353.0 121.7, 270.0 124.3, 270.0 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 353.0 91.0 C 353.0 121.7, 436.0 124.3, 436.0 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 353.0 91.0 C 353.0 121.7, 602.0 124.3, 602.0 155.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 242.6 329.0 C 242.6 359.7, 353.0 362.3, 353.0 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 441.2 329.0 C 441.2 359.7, 353.0 362.3, 353.0 393.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 353.0 448.0 C 353.0 478.7, 353.0 481.3, 353.0 512.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 104.0 210.0 C 104.0 240.7, 441.2 243.3, 441.2 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 436.0 210.0 C 436.0 240.7, 441.2 243.3, 441.2 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 602.0 210.0 C 602.0 240.7, 441.2 243.3, 441.2 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 270.0 210.0 C 270.0 240.7, 242.6 243.3, 242.6 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 270.0 210.0 C 270.0 240.7, 441.2 243.3, 441.2 274.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="152.5" y="24.0" width="214.8" height="55.0" rx="9" class="dg-box" />
-    <rect x="153.5" y="25.0" width="212.8" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="259.9" y="46.2" text-anchor="middle" class="dg-title">传入请求</text>
-    <text x="259.9" y="64.8" text-anchor="middle" class="dg-sub">(文本 / 图像 / 视频 / 音频)</text>
+    <rect x="256.3" y="36.0" width="193.3" height="55.0" rx="9" class="dg-box" />
+    <rect x="257.3" y="37.0" width="191.3" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="353.0" y="58.2" text-anchor="middle" class="dg-title">冻结拓扑</text>
+    <text x="353.0" y="76.8" text-anchor="middle" class="dg-sub">NetRegistry 与 31+ 配方</text>
   </g>
   <g class="dg-node">
-    <rect x="191.9" y="133.0" width="136.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="192.9" y="134.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="259.9" y="155.2" text-anchor="middle" class="dg-title">连续批处理</text>
-    <text x="259.9" y="173.8" text-anchor="middle" class="dg-sub">调度器</text>
+    <rect x="36.0" y="155.0" width="136.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="37.0" y="156.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="104.0" y="177.2" text-anchor="middle" class="dg-title">WeightBank</text>
+    <text x="104.0" y="195.8" text-anchor="middle" class="dg-sub">零拷贝 Mmap</text>
   </g>
   <g class="dg-node">
-    <rect x="24.0" y="242.0" width="143.1" height="55.0" rx="9" class="dg-box" />
-    <rect x="25.0" y="243.0" width="141.1" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="95.6" y="264.2" text-anchor="middle" class="dg-title">前缀基数树缓存</text>
-    <text x="95.6" y="282.8" text-anchor="middle" class="dg-sub">(共享 Prompt KV)</text>
+    <rect x="202.0" y="155.0" width="136.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="203.0" y="156.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="270.0" y="177.2" text-anchor="middle" class="dg-title">StateBank</text>
+    <text x="270.0" y="195.8" text-anchor="middle" class="dg-sub">O(1) CoW 分叉</text>
   </g>
   <g class="dg-node">
-    <rect x="195.1" y="242.0" width="136.6" height="55.0" rx="9" class="dg-box" />
-    <rect x="196.1" y="243.0" width="134.6" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="263.5" y="264.2" text-anchor="middle" class="dg-title">分页 KV 块分配器</text>
-    <text x="263.5" y="282.8" text-anchor="middle" class="dg-sub">(零碎片)</text>
+    <rect x="368.0" y="155.0" width="136.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="369.0" y="156.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="436.0" y="177.2" text-anchor="middle" class="dg-title">PrecisionMap</text>
+    <text x="436.0" y="195.8" text-anchor="middle" class="dg-sub">14 种量化预设</text>
   </g>
   <g class="dg-node">
-    <rect x="359.8" y="242.0" width="136.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="360.8" y="243.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="427.8" y="264.2" text-anchor="middle" class="dg-title">多 LoRA 路由器</text>
-    <text x="427.8" y="282.8" text-anchor="middle" class="dg-sub">(逐请求适配器)</text>
+    <rect x="534.0" y="155.0" width="136.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="535.0" y="156.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="602.0" y="177.2" text-anchor="middle" class="dg-title">AdapterBank</text>
+    <text x="602.0" y="195.8" text-anchor="middle" class="dg-sub">无锁 LoRA</text>
   </g>
   <g class="dg-node">
-    <rect x="148.4" y="351.0" width="222.9" height="55.0" rx="9" class="dg-box" />
-    <rect x="149.4" y="352.0" width="220.9" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="259.9" y="373.2" text-anchor="middle" class="dg-title">执行引擎</text>
-    <text x="259.9" y="391.8" text-anchor="middle" class="dg-sub">(Prefill / Decode / 分离式)</text>
+    <rect x="169.4" y="274.0" width="146.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="170.4" y="275.0" width="144.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="242.6" y="296.2" text-anchor="middle" class="dg-title">PrefixRadixCache</text>
+    <text x="242.6" y="314.8" text-anchor="middle" class="dg-sub">四元组键与分页 KV</text>
   </g>
   <g class="dg-node">
-    <rect x="160.8" y="460.0" width="198.2" height="55.0" rx="9" class="dg-box" />
-    <rect x="161.8" y="461.0" width="196.2" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="259.9" y="482.2" text-anchor="middle" class="dg-title">投机解码校验器</text>
-    <text x="259.9" y="500.8" text-anchor="middle" class="dg-sub">(DSpark / DFlash / MTP)</text>
+    <rect x="345.8" y="274.0" width="190.8" height="55.0" rx="9" class="dg-box" />
+    <rect x="346.8" y="275.0" width="188.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="441.2" y="296.2" text-anchor="middle" class="dg-title">ContinuousBatch &amp; SGMV</text>
+    <text x="441.2" y="314.8" text-anchor="middle" class="dg-sub">1x 基座 GEMM + LoRA</text>
   </g>
   <g class="dg-node">
-    <rect x="191.9" y="569.0" width="136.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="192.9" y="570.0" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="259.9" y="599.0" text-anchor="middle" class="dg-title">流式输出 + 遥测</text>
+    <rect x="285.0" y="393.0" width="136.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="286.0" y="394.0" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="353.0" y="415.2" text-anchor="middle" class="dg-title">投机校验器</text>
+    <text x="353.0" y="433.8" text-anchor="middle" class="dg-sub">8 种策略与回滚</text>
+  </g>
+  <g class="dg-node">
+    <rect x="279.8" y="512.0" width="146.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="280.8" y="513.0" width="144.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="353.0" y="534.2" text-anchor="middle" class="dg-title">TokenStreamFrame</text>
+    <text x="353.0" y="552.8" text-anchor="middle" class="dg-sub">文法 FSM + 遥测</text>
   </g>
 </svg></figure>
-<h3 id="21-连续批处理调度器coresched-execgov-and-transport">2.1 连续批处理调度器（<code>core::sched</code> &amp; <code>exec::gov_and_transport</code>）<a class="anchor" href="#21-连续批处理调度器coresched-execgov-and-transport" aria-label="Link to section">#</a></h3>
-<p>静态批处理会迫使短请求空等批次中最长序列结束，白白浪费 50–80% 的加速器算力。<code>ContinuousBatchScheduler</code> 以<strong>迭代（token 步）粒度</strong>进行调度：</p>
-<ul><li><strong>基于 48B <code>TokenBudgetPlanner</code> 的分块 Prefill（Chunked Prefill）</strong>：将超长提示词（例如 16k tokens）切分为有界分块（例如 512–2048 tokens），并与活跃 Decode token 打包进同一次 <code>StepSchedulePlan</code>，避免单个超大提示词拖垮所有其他用户的 Decode TPOT。</li><li><strong>抢占调度（<code>PreemptionCoordinator</code>）</strong>：当 KV 页吃紧时，依据可配置的 <code>PreemptionPolicy</code>（换出页至主机内存或在恢复时重算）抢占低优先级序列，而非因 OOM 令整个批次崩溃。</li><li><strong>多租户 SLA 治理（<code>AdmissionGovernanceController</code>）</strong>：强制执行精确的 <strong>48 字节 <code>TenantSlaPolicy</code></strong> 预算（<code>ttft_slo_us</code>、<code>tpot_slo_us</code>、<code>max_in_flight_reqs</code>、<code>max_tokens_per_sec</code>、<code>max_kv_pages</code>、加权公平队列 <code>fair_share_weight</code> 与 <code>priority_tier</code>）。</li></ul>
-<h3 id="22-分页-kv-缓存与-mla-显存节省测算corekv-offload-kv">2.2 分页 KV 缓存与 MLA 显存节省测算（<code>core::kv</code> &amp; <code>offload_kv</code>）<a class="anchor" href="#22-分页-kv-缓存与-mla-显存节省测算corekv-offload-kv" aria-label="Link to section">#</a></h3>
-<p>为了避免为每个请求预留连续的 <code>[max_seq_len]</code> KV 缓冲区（这会因内部/外部碎片浪费 60–80% 显存），<strong><code>PagedKvPool</code></strong> 将显存切分为固定大小的物理块，由 <strong><code>KvBlockQuantDesc</code></strong>（48B，支持 <code>F32</code>、<code>BF16</code>、<code>F16</code>、<code>FP8</code> 及量化 KV）描述。<strong><code>KvCacheManager</code></strong> 通过受 RAII <strong><code>PageLeaseGuard</code></strong> 保护的 <code>PagedKvBlockTable</code> 将每条序列的逻辑位置映射到物理 <code>PagedBlockId</code>（防止异步 Decode 或经由 32B <strong><code>KvRewindReceipt</code></strong> 执行投机回滚时出现释放后使用）。</p>
-<h4 id="显存实战测算标准-gqa-vs-吸收式-mla-分页注意力">显存实战测算：标准 GQA vs 吸收式 MLA 分页注意力<a class="anchor" href="#显存实战测算标准-gqa-vs-吸收式-mla-分页注意力" aria-label="Link to section">#</a></h4>
-<p>以一个 64 层、<code>hidden_size = 5120</code>、<code>head_dim = 128</code>、采用 <code>BF16</code> KV 缓存（每元素 2 字节）且上下文长度为 <strong>32,768 tokens</strong> 的模型为例：</p>
-<div class="table-wrap"><table><thead><tr><th>注意力架构</th><th>推理内核（<code>synop-compute</code>）</th><th>每 Token 每层 KV 字节数</th><th>单条 32k 序列总 KV 显存</th><th>48 GB KV 池最大并发 32k 序列数</th></tr></thead><tbody><tr><td><strong>标准 MHA</strong>（<code>40</code> 个 KV 头）</td><td><code>paged_attention_splitk</code></td><td><code>2 × 40 × 128 × 2B = 20,480 B</code></td><td><strong>42.9 GB</strong></td><td>1 条</td></tr><tr><td><strong>GQA-8</strong>（<code>8</code> 个 KV 头，如 Llama-3）</td><td><code>paged_attention_splitk</code></td><td><code>2 × 8 × 128 × 2B = 4,096 B</code></td><td><strong>8.59 GB</strong></td><td>5 条</td></tr><tr><td><strong>吸收式 MLA</strong>（<code>d_c = 512</code>、<code>d_rope = 64</code>，DeepSeek V2/V3/V4）</td><td><code>absorbed_mla_paged_attention</code></td><td><code>(512 + 64) × 2B = 1,152 B</code></td><td><strong>2.42 GB</strong></td><td><strong>19 条</strong>（相对 GQA 提升 3.6×，相对 MHA 提升 17.8×）</td></tr><tr><td><strong>吸收式 MLA + FP8 KV</strong>（每元素 <code>1B</code>）</td><td><code>absorbed_mla_paged_attention</code></td><td><code>(512 + 64) × 1B = 576 B</code></td><td><strong>1.21 GB</strong></td><td><strong>39 条</strong></td></tr></tbody></table></div>
-<p>针对超长稀疏上下文（<code>MSA-2</code>），<strong><code>OffloadedSparseKvPrefetcher</code></strong> 利用前瞻票据（<code>LookaheadPrefetchTicket</code>）在注意力计算之前，从主机内存异步预取冷 KV 页（<code>MSA2_OFFLOAD_BLOCK_TOKENS</code> / <code>MSA2_OFFLOAD_PAGE_BYTES</code>）。</p>
-<h3 id="23-前缀基数树缓存coreprefix-radix">2.3 前缀基数树缓存（<code>core::prefix_radix</code>）<a class="anchor" href="#23-前缀基数树缓存coreprefix-radix" aria-label="Link to section">#</a></h3>
-<p>共享系统提示词、工具模式（tool schemas）、少样本示例以及思维树分支通常占到输入提示词 token 数的 70–95%。<strong><code>PrefixRadixCache</code></strong> 将已计算的 KV 页存入一棵以<strong>防碰撞四元组 <code>RadixEdgeKey</code></strong> 为键的基数树中：</p>
-<ol><li><strong>Token ID 切片</strong>（精确页对齐的 token 序列块）</li><li><strong><code>adapter_slot_id</code></strong>（杜绝 LoRA 适配器 A 的缓存 KV 状态泄漏给适配器 B）</li><li><strong>32 字节 <code>ModalityHash</code>（BLAKE2b-256）</strong>（杜绝两张共享相同 <code>&lt;image&gt;</code> 占位 token 的不同图像/音频发生缓存碰撞！）</li><li><strong>KV 精度 / 量化标签</strong></li></ol>
-<p>在显存承压时，<strong><code>PrefixRadixCache</code></strong> 通过 <strong><code>RadixEvictionGuard</code></strong> 具备 <strong>OOM 驱逐优先级 8（最先被驱逐）</strong>——未被活跃请求引用的缓存前缀页会被立即回收，绝不先抢占正在执行的请求。</p>
-<h3 id="24-多-lora-热插拔与无饥饿权重切换execspec-and-lora">2.4 多 LoRA 热插拔与无饥饿权重切换（<code>exec::spec_and_lora</code>）<a class="anchor" href="#24-多-lora-热插拔与无饥饿权重切换execspec-and-lora" aria-label="Link to section">#</a></h3>
-<p><strong><code>MultiLoraBatchDispatcher</code></strong> 能够在<strong>同一个连续批次</strong>内同时服务数十个客户微调模型，且<strong>基础模型零字节复制</strong>：</p>
-<ol><li>从 Layer 4 <code>AdapterBank</code> 固定一份不可变的 <code>Arc&lt;AdapterOverlayBinding&gt;</code> 快照。</li><li>按 <code>adapter_slot_id</code> 将批次内的 token 分组为精确的 <strong>48 字节 GPU POD <code>SgmvSegmentEntry</code></strong> 描述符（<code>SgmvBatchDescriptor</code>）。</li><li>对整个批次执行 <strong>1× 共享冻结基础 GEMM</strong>（稠密 BF16/FP8 或量化 Q4/NVFP4），随后按段叠加各自低秩 <code>LoRA</code> / <code>DoRA</code> / <code>Steering</code> 增量（<code>ΔW·x = (α/r) · B(A·x)</code>）。</li></ol>
-<p>当强化学习后训练或 CI 发布新版本基础权重时，<strong><code>WeightHotSwapCoordinator</code></strong> 原子性地切换活跃代际（48B <code>WeightSwapReceipt</code>，内嵌 24B <code>HalEventToken</code>），全程不断开在途请求流。</p>
-<h3 id="25-投机解码与块扩散解码execspec-and-lora-speculative-bridge">2.5 投机解码与块扩散解码（<code>exec::spec_and_lora</code> &amp; <code>speculative_bridge</code>）<a class="anchor" href="#25-投机解码与块扩散解码execspec-and-lora-speculative-bridge" aria-label="Link to section">#</a></h3>
-<p>自回归解码本质上是显存带宽受限的（为了生成 1 个 token 需要读取数十 GB 权重）。<strong><code>SpeculativeDecodeCoordinator</code></strong>（与 <strong><code>FrontierSpeculativeBridge</code></strong>）利用 <strong>8 种内置 <code>SpecDraftStrategy</code> 模式</strong>将解码转化为算力密集型的批量校验步骤：</p>
-<ul><li><strong><code>DSparkConfidence</code></strong>（<code>L3 DSparkConfidenceDrafter</code> + <code>HardwareAwareConfidenceScheduler</code>）：半自回归低秩门控 RNN 草稿器，结合硬件 roofline 与 token 置信度动态调节草稿长度 <code>K</code>。</li><li><strong><code>DFlashBlockDiffusion</code></strong>（<code>L3 DFlashBlockDiffusionDrafter</code>）：单次前向非因果块扩散草稿器，支持多层目标 KV 注入。</li><li><strong><code>MtpChain</code></strong>（<code>L3 MtpModuleChain</code>）：直接挂载于目标主干上的 DeepSeek-V3 / Raon 原生多 Token 预测（MTP）头。</li><li><strong><code>TiDarSelfDraft</code></strong>：在单次前向传播中同时完成因果校验与双向草稿生成的混合自草稿模式。</li><li>经典模式：<strong><code>DraftModel</code></strong>、<strong><code>MedusaHeads</code></strong>、<strong><code>EagleTree</code></strong> 以及 <strong><code>PromptNgram</code></strong>（适用于代码/RAG 编辑的提示词查找草稿）。</li></ul>
-<h4 id="精确无损拒绝采样保障">精确无损拒绝采样保障<a class="anchor" href="#精确无损拒绝采样保障" aria-label="Link to section">#</a></h4>
-<p>给定由草稿分布 <code>q(x)</code> 采样得到的 <code>K</code> 个草稿 token <code>x_1, …, x_K</code>，以及一次批量目标前向传播得到的 <code>p(x_1), …, p(x_{K+1})</code>：</p>
-<ul><li>对每个位置 <code>i = 1..K</code>，从无状态 <strong><code>Philox4x32</code></strong>（<code>StatelessTokenSampler</code>）抽取确定性均匀随机数 <code>u_i ~ Uniform(0, 1)</code>，当且仅当 <code>u_i &lt;= min(1, p(x_i) / q(x_i))</code> 时接受 <code>x_i</code>。</li><li>在首个被拒绝的位置 <code>j</code>，从残差修正分布 <code>norm(max(0, p(x) - q(x)))</code> 中采样补正 token，并<strong>原子性地同时回滚 <code>KvCacheManager</code>（<code>KvRewindReceipt</code>）与 <code>PagedStatePool</code>（SSM/SNN CoW 快照回退）</strong>至位置 <code>j</code>。</li><li><strong>数学定理</strong>：最终生成的 token 流在分布上<strong>严格等价于单独从目标模型采样</strong>——零质量折损，同时带来 2–4× 解码吞吐提升。</li></ul>
-<h4 id="如何选择合适的投机解码策略specdraftstrategy">如何选择合适的投机解码策略（<code>SpecDraftStrategy</code>）<a class="anchor" href="#如何选择合适的投机解码策略specdraftstrategy" aria-label="Link to section">#</a></h4>
-<div class="table-wrap"><table><thead><tr><th>策略</th><th>额外参数 / 显存</th><th>需要独立草稿检查点？</th><th>最佳负载与批次区间</th></tr></thead><tbody><tr><td><strong><code>DSparkConfidence</code></strong></td><td>极小型门控 RNN 草稿器</td><td>是（轻量草稿器）</td><td>通用交互式 LLM 对话（<code>batch 1–16</code>）；<code>HardwareAwareConfidenceScheduler</code> 逐 token 自适应调整 <code>K</code>。</td></tr><tr><td><strong><code>DFlashBlockDiffusion</code></strong></td><td>轻量级非因果块扩散头</td><td>是（块扩散草稿器）</td><td>推理 / 长思维链（CoT）生成，通过 8–16 个并行草稿 token 摊销庞大目标权重读取开销。</td></tr><tr><td><strong><code>MtpChain</code></strong></td><td>原生 MTP 投影头</td><td>否（内置于 DeepSeek-V3 / Raon）</td><td>只要基础检查点已包含 <code>MtpDepthHead</code> 权重即可零配置开箱提速。</td></tr><tr><td><strong><code>TiDarSelfDraft</code></strong></td><td>0 额外参数</td><td>否（单次前向自草稿）</td><td>混合 AR/扩散模型（<code>TiDARRecipe</code>），在校验前序 token 的同时生成下一块草稿。</td></tr><tr><td><strong><code>DraftModel</code></strong></td><td>小型伴随模型（如 70B 配 1B）</td><td>是（须共用分词器）</td><td>同家族存在匹配小型兄弟模型时的经典投机解码方案。</td></tr><tr><td><strong><code>EagleTree</code> / <code>MedusaHeads</code></strong></td><td>特征级树结构 / 多预测头</td><td>是（已训练预测头）</td><td>通过树状并行校验（<code>SpecTreeCandidate</code>）在低温代码/数学任务上获得高接受率。</td></tr><tr><td><strong><code>PromptNgram</code></strong></td><td>0 额外参数</td><td>否</td><td>代码修改、RAG 摘要与文档改写等大量直接复写提示词片段的任务。</td></tr></tbody></table></div>
-<h3 id="26-解码控制与无锁可观测性coredecodeexectelemetry">2.6 解码控制与无锁可观测性（<code>core::decode</code>、<code>exec::telemetry</code>）<a class="anchor" href="#26-解码控制与无锁可观测性coredecodeexectelemetry" aria-label="Link to section">#</a></h3>
-<ul><li><strong>确定性采样与语法约束</strong>：<code>StatelessTokenSampler</code>（<code>Philox4x32</code> 保证输出与批次大小无关）、<code>LogitProcessorChain</code>（<code>NoRepeatNGramLogitsProcessor</code>、<code>TypicalLogitsWarper</code>、<code>EpsilonLogitsWarper</code>、<code>EtaLogitsWarper</code>）、基于 <strong>32× <code>BitPackedWord</code> 的 <code>GrammarBitmaskFsm</code></strong>（实现零开销 JSON/正则约束解码）、<code>StopCriteriaEvaluator</code> 以及流式 UTF-8 <code>ByteVocabDetokenizer</code>。</li><li><strong>零锁遥测</strong>：<code>LiveTelemetrySidecar</code> 通过 Vyukov MPSC <strong><code>BoundedTelemetryRing</code></strong>（32B <code>KvLayerTelemetryRec</code>）收集 256 桶 <strong><code>LockFreeHdrHistogram</code></strong> 延迟分位数（TTFT 与 TPOT 的 p50/p95/p99），并向自动扩缩容控制器与 <code>synop-inspect</code> 暴露 <strong><code>ServingSloSnapshot</code></strong>。</li></ul>
-<h3 id="27-逐步追踪一次完整的引擎迭代">2.7 逐步追踪：一次完整的引擎迭代<a class="anchor" href="#27-逐步追踪一次完整的引擎迭代" aria-label="Link to section">#</a></h3>
-<p>为了直观看到所有 Layer 5 子系统如何在无锁、无停顿的前提下咬合运行，我们追踪 <code>ServingEngine</code> 中一次毫秒级迭代的六个步骤：</p>
-<ol><li><strong>准入与 SLA 校验</strong>：传入请求进入 <code>EngineCoreQueue</code> 并经过 <code>AdmissionGovernanceController::admit</code>，强制检查逐租户 <code>TenantSlaPolicy</code> 的 WFQ 权重、在途请求上限与 KV 页上限（<code>FLAG_REJECT_ON_SLO_BREACH</code> 或 <code>FLAG_ALLOW_PREEMPT</code>）。</li><li><strong>前缀基数树查找</strong>：对每个新准入的请求，<code>PrefixRadixCache::match_prefix</code> 遍历四元组基数树 <code>(tokens, adapter_slot_id, mm_hash, kv_precision)</code>，直接将命中的物理 <code>PagedBlockId</code> 挂载至该序列的 <code>PagedKvBlockTable</code>——100% 跳过命中页的 Prefill 计算。</li><li><strong>迭代计划编排</strong>：<code>ContinuousBatchScheduler::plan_next_step</code> 通过 <code>TokenBudgetPlanner</code> 将 <code>(活跃 Decode token) + (分块 Prefill 切片)</code> 打包进一次 <code>StepSchedulePlan</code>。若 <code>PagedKvPool</code> 空闲页不足，<code>RadixEvictionGuard</code> 会首先回收空闲的 8 级优先级前缀缓存页；仅在释放后仍不足时，<code>PreemptionCoordinator</code> 才抢占优先级最低的运行中序列。</li><li><strong>批量执行 + 多 LoRA SGMV</strong>：执行引擎运行 <strong>1× 冻结基础模型前向</strong>（Decode 批次经由 <code>DecodeGraphBucketRunner</code> 分桶复用 CUDA Graph，不等长 Prefill 使用 <code>flash_attn_varlen</code>），同时 <code>MultiLoraBatchDispatcher</code> 实时叠加逐请求的 <code>SgmvSegmentEntry</code> 适配器增量。</li><li><strong>投机校验与原子回滚</strong>：若开启投机解码，<code>SpeculativeDecodeCoordinator</code> 在单次前向中校验 <code>K</code> 个草稿 token，执行无状态 <code>Philox4x32</code> 拒绝采样，并在位置 <code>j &lt; K</code> 被拒绝时原子性地同时回滚 <code>KvCacheManager</code>（<code>KvRewindReceipt</code>）与 <code>PagedStatePool</code>（针对混合 SSM/SNN 模型）。</li><li><strong>语法过滤、反分词与流式推送</strong>：<code>GrammarBitmaskFsm</code> 在 <code>StatelessTokenSampler</code> 选词前屏蔽非法 token，<code>StopCriteriaEvaluator</code> 检查 EOS/停止词序列，<code>ByteVocabDetokenizer</code> 增量输出合法 UTF-8 到 <code>ServingTransportPort</code> 上的 32 字节 <code>TokenStreamFrame</code>，同时 <code>LiveTelemetrySidecar</code> 在不阻塞热路径的前提下记录本步延迟。</li></ol>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">WEIGHTS</span><div class="decision-title"><code>WeightBank</code>（零拷贝）</div><div class="decision-body"><p>通过 <code>WeightBufferView</code> 直接映射单文件/分片 Safetensors v1（<code>ShardedWeightManifest</code>、<code>SafetensorsWeightSource</code>）与量化 GGUF v3（<code>GgufWeightSource</code>），零 float32 展开。强制 <code>PathNormalizer</code> ZIP-slip 拦截、<code>AliasGroupVerifier</code> 绑定权重检查与 32 字节 RFC 7693 <code>Blake2b256</code> 完整性摘要。</p></div></div><div class="decision-card"><span class="decision-tag">STATE</span><div class="decision-title"><code>StateBank</code>（<span class="math">$O(1)$</span> CoW 分叉）</div><div class="decision-body"><p>基于 <code>Arc</code> 的函数式 <code>ModelStateContainer</code>（32B <code>StateEpochStamp</code>、<code>StateBranchId</code>），支持纳秒级 <code>fork_branch</code> 以驱动束搜索与 Tree-of-Thought 采样。涵盖 4 类核心槽位（<code>KvCache</code>、<code>SsmRecurrent</code>、<code>Spiking</code>、<code>CalibrationAndStats</code>）与轨迹槽位（<code>DenoisingTrajectorySlot</code>、<code>WorldLatentSlot</code>、<code>ControlWindowSlot</code>、<code>DiscreteDiffusionStateSlot</code>）。</p></div></div><div class="decision-card"><span class="decision-tag">PRECISION</span><div class="decision-title"><code>PrecisionMap</code>（声明式 SSOT）</div><div class="decision-body"><p><code>PrecisionMapManager</code> 通过 <code>PathGlobMatcher</code> 将规范 <code>ParamPathId</code> 绑定至 64B <code>PathPrecisionEntry</code>（如 <code>&quot;*.layers.*.mlp.*&quot;</code> → <code>Nvfp4E2M1</code>、<code>&quot;*.lm_head&quot;</code> → <code>BF16</code>）。内置 14 种 <code>QuantRecipePreset</code>、<code>KvCachePrecisionSpec</code>、<code>QatStePolicy</code> 与无条件 <code>GATE-07</code> <code>F32</code> 坐标固定。</p></div></div><div class="decision-card"><span class="decision-tag">ADAPTERS</span><div class="decision-title"><code>AdapterBank</code>（无锁叠加层）</div><div class="decision-body"><p>按 <code>AdapterId</code>（<code>AdapterOverlayBinding</code>、<code>ScopedAdapterOverlay</code>）存储可热插拔的 <code>LoRA</code>、<code>DoRA</code>、<code>QLoRA</code> 与 <code>Steering</code> 适配器，<strong>基座权重零字节重复</strong>。可组合正交 <code>ParamTransform</code>（<code>WeightNorm</code>、<code>SpectralNorm</code>、<code>SemiStructured2To4</code>、<code>ScaleShift</code>）。</p></div></div></div>
+<blockquote class="callout"><p><strong>模态完整性与原生分词器</strong>：<code>ModalityRouter</code> 将图像、音频与 3D 载荷指纹化为 32B <code>ModalityHash</code>（<code>Blake2b256</code>）+ 48B <code>ModalitySpanHeader</code>，<code>ActionSafetyBounds</code> 在 <code>GATE-07</code> 下限幅机器人 VLA 动作输出。<code>TokenizerLoader</code>/<code>TokenizerRegistry</code> 零外部 Crate 原生解析 HuggingFace <code>tokenizer.json</code>，覆盖 <code>ByteLevelBpeTokenizer</code>、<code>WordPieceTokenizer</code> 与 <code>UnigramTokenizer</code>。</p></blockquote>
 <hr />
-<h2 id="3-全部-6-大推理服务范式execpipeline-execdisagg">3. 全部 6 大推理服务范式（<code>exec::pipeline</code> &amp; <code>exec::disagg</code>）<a class="anchor" href="#3-全部-6-大推理服务范式execpipeline-execdisagg" aria-label="Link to section">#</a></h2>
-<p><code>PipelineRegistry</code> 通过统一的 <code>ServingPipeline</code> trait（<code>0 E0191</code>）覆盖六大生产部署范式：</p>
-<div class="table-wrap"><table><thead><tr><th>编号</th><th>推理服务范式</th><th>内置流水线 / 原语</th><th>具体部署建议</th></tr></thead><tbody><tr><td><strong>1</strong></td><td><strong>自回归 Token 流式生成</strong></td><td><code>AutoregressivePipeline</code>、<code>ContinuousBatchScheduler</code>、<code>PagedKvPool</code>、<code>PrefixRadixCache</code>、<code>SpeculativeDecodeCoordinator</code></td><td>LLM 与 VLM；开启分块 Prefill（<code>TokenBudgetPlanner</code>）、FP8/BF16 分页 KV、系统提示词前缀缓存以及 <code>MtpChain</code>/<code>DSparkConfidence</code> 投机草稿。</td></tr><tr><td><strong>2</strong></td><td><strong>迭代去噪 / 流匹配与离散扩散</strong></td><td><code>DenoisingFlowPipeline</code>（<code>NoiseFlowScheduler</code>、<code>DenoisingTrajectorySlot</code>）、<code>DiscreteDiffusionPipeline</code>（<code>LLaDA</code>/<code>TiDAR</code>）</td><td>图像/视频 DiT、Flux、SD3 Rectified Flow、DMD2/sCM 1–4 步生成器；按请求固定 <code>Philox4x32</code> 种子以确保批量 CFG 步间的可复现性。</td></tr><tr><td><strong>3</strong></td><td><strong>音频/语音、世界模型推演与硬实时控制</strong></td><td><code>AutoregressivePipeline</code>（编解码/Codec-LM）、<code>WorldRolloutPipeline</code>、<code>RealtimeControlPipeline</code>（<code>ActionSafetyBounds</code> + NaN 急停）</td><td>Whisper/Conformer-RNNT 流式 ASR、Cosmos/Genie 潜空间推演，或 10–500 Hz 机器人 VLA 控制循环（由 <code>LockFreeHdrHistogram</code> 监控微秒级硬截止期限 SLA）。</td></tr><tr><td><strong>4</strong></td><td><strong>向量嵌入与重排序批处理</strong></td><td><code>EncoderPipeline</code>（<code>MeanPool</code> / <code>ClsPool</code> / <code>LastTokenPool</code> + L2 归一化）</td><td>高吞吐 BERT、XLM-R、BGE 与 E5 双向编码器；关闭 KV 分配（<code>total_blocks = 0</code>）并最大化 <code>flash_attn_varlen</code> 不等长紧凑打包。</td></tr><tr><td><strong>5</strong></td><td><strong>Prefill / Decode 分离式推理</strong></td><td><code>DisaggregatedKvTransferPort</code>、<code>DisaggConfig</code>、<code>KvTransferBackend</code>、<code>CoalescedPageRun</code>（32B）、<code>handle_peer_abort</code></td><td>专用 <strong>Prefill 节点池</strong>（算力受限、高 TFLOPS）逐层将合并后的 KV 页段流式发送至 <strong>Decode 节点池</strong>（带宽受限、大 HBM 容量）；对端异常中断时干净释放租约，防止级联故障。</td></tr><tr><td><strong>6</strong></td><td><strong>边缘 / 移动端 / 游戏单文件部署</strong></td><td><code>GgufWeightSource</code>（<code>Q4_0</code>/<code>Q4_K</code>）、<code>ServingEngine</code>、<code>InMemoryFrameTransport</code>（32B <code>TokenStreamFrame</code>）</td><td>零依赖单二进制运行于 CPU AVX2/NEON、Apple Metal UMA、Android AAR、iOS XCFramework、Unity UPM 以及 Unreal Engine 5（<code>-fno-exceptions -fno-rtti</code>）。</td></tr></tbody></table></div>
-<h4 id="深入解析分离式-prefilldecode-与硬实时安全">深入解析：分离式 Prefill/Decode 与硬实时安全<a class="anchor" href="#深入解析分离式-prefilldecode-与硬实时安全" aria-label="Link to section">#</a></h4>
-<ul><li><strong>分离式推理服务（<code>exec::disagg</code>）</strong>：长提示词处理受限于计算算力，而解码阶段受限于 HBM 显存带宽。将二者拆分到独立的 Prefill（<code>DisaggRole::Prefill</code>）与 Decode（<code>DisaggRole::Decode</code>）节点池，可彻底杜绝 TTFT 突发流量拖累 TPOT。<code>DisaggregatedKvTransferPort</code> 将连续页索引合并为 32 字节的 <strong><code>CoalescedPageRun</code></strong> 描述符，校验远端 slab 授权（<code>VerifiedRemoteSlabGrant</code>），并通过 <code>KvTransferBackend</code>（RDMA/NVLink/IPC/InProcess）异步流式传输各层 KV。若对端在传输中途崩溃，<code>handle_peer_abort</code> 会返回 <code>PeerAbortReport</code> 并确定性地释放全部已租用页块。</li><li><strong>硬实时 VLA 与机器人控制（<code>RealtimeControlPipeline</code>）</strong>：在 10–500 Hz 物理控制闭环中，静默 <code>NaN</code> 输出或未限幅的力矩突变具有极高的物理危险性。<code>RealtimeControlPipeline</code> 强制执行微秒级截止期限 SLA，通过 <strong><code>ActionSafetyBounds</code></strong>（<code>lower</code>、<code>upper</code> 与单步 <code>max_abs_delta</code>）限幅每个预测动作块，并在检测到任何非有限张量时触发确定性的零速度急停回退。</li><li><strong>结构化语法约束输出（<code>GrammarBitmaskFsm</code>）</strong>：由 32 个 Layer 0 <code>BitPackedWord</code> 位集构建而成，可在微秒级直接对 logits 施加精确的 JSON Schema 或工具调用语法掩码——零 Python 正则回溯、零额外主机-设备同步。</li></ul>
+<h2 id="2-请求到-token-的服务生命周期">2. 请求到 Token 的服务生命周期<a class="anchor" href="#2-请求到-token-的服务生命周期" aria-label="Link to section">#</a></h2>
+<p><code>ServingEngine</code> 通过无锁迭代级主循环驱动请求，将分块 Prefill 切片与活跃 Decode token 混排，同时守护 TTFT 与 TPOT SLO。</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-seq" viewBox="0 0 1207.9 550.0" width="1208" height="550" role="img" aria-label="SynOP execution sequence diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-seq-end-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-seq-dash-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-teal" />
+  </marker>
+</defs>
+  <line x1="82.0" y1="60.0" x2="82.0" y2="490.0" class="dg-lifeline" />
+  <line x1="291.3" y1="60.0" x2="291.3" y2="490.0" class="dg-lifeline" />
+  <line x1="547.5" y1="60.0" x2="547.5" y2="490.0" class="dg-lifeline" />
+  <line x1="702.1" y1="60.0" x2="702.1" y2="490.0" class="dg-lifeline" />
+  <line x1="842.1" y1="60.0" x2="842.1" y2="490.0" class="dg-lifeline" />
+  <line x1="1122.1" y1="60.0" x2="1122.1" y2="490.0" class="dg-lifeline" />
+  <g class="dg-node">
+    <rect x="26.0" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="82.0" y="45.5" text-anchor="middle" class="dg-title">客户端</text>
+  </g>
+  <g class="dg-node">
+    <rect x="217.1" y="22.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="218.1" y="23.0" width="146.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.3" y="45.5" text-anchor="middle" class="dg-title">ContinuousBatcher</text>
+  </g>
+  <g class="dg-node">
+    <rect x="476.9" y="22.0" width="141.2" height="38.0" rx="8" class="dg-box" />
+    <rect x="477.9" y="23.0" width="139.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="547.5" y="45.5" text-anchor="middle" class="dg-title">RadixPrefixCache</text>
+  </g>
+  <g class="dg-node">
+    <rect x="646.1" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="647.1" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="702.1" y="45.5" text-anchor="middle" class="dg-title">PagedKvPool</text>
+  </g>
+  <g class="dg-node">
+    <rect x="786.1" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="787.1" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="842.1" y="45.5" text-anchor="middle" class="dg-title">前向 / SGMV</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1062.3" y="22.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="1063.3" y="23.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1122.1" y="45.5" text-anchor="middle" class="dg-title">PhiloxSampler</text>
+  </g>
+  <g class="dg-node">
+    <rect x="26.0" y="490.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="491.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="82.0" y="513.5" text-anchor="middle" class="dg-title">客户端</text>
+  </g>
+  <g class="dg-node">
+    <rect x="217.1" y="490.0" width="148.4" height="38.0" rx="8" class="dg-box" />
+    <rect x="218.1" y="491.0" width="146.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="291.3" y="513.5" text-anchor="middle" class="dg-title">ContinuousBatcher</text>
+  </g>
+  <g class="dg-node">
+    <rect x="476.9" y="490.0" width="141.2" height="38.0" rx="8" class="dg-box" />
+    <rect x="477.9" y="491.0" width="139.2" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="547.5" y="513.5" text-anchor="middle" class="dg-title">RadixPrefixCache</text>
+  </g>
+  <g class="dg-node">
+    <rect x="646.1" y="490.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="647.1" y="491.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="702.1" y="513.5" text-anchor="middle" class="dg-title">PagedKvPool</text>
+  </g>
+  <g class="dg-node">
+    <rect x="786.1" y="490.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="787.1" y="491.0" width="110.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="842.1" y="513.5" text-anchor="middle" class="dg-title">前向 / SGMV</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1062.3" y="490.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="1063.3" y="491.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1122.1" y="513.5" text-anchor="middle" class="dg-title">PhiloxSampler</text>
+  </g>
+  <line x1="82.0" y1="92.0" x2="287.3" y2="92.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="91.5" y="71.0" width="190.3" height="20" rx="10" />
+    <circle cx="102.5" cy="81.0" r="7.5" class="dg-step-dot" />
+    <text x="102.5" y="84.5" text-anchor="middle" class="dg-step-num">1</text>
+    <text x="114.5" y="84.7" text-anchor="start">提交请求 (TenantSlaPolicy)</text>
+  </g>
+  <line x1="291.3" y1="136.0" x2="543.5" y2="136.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="301.5" y="115.0" width="235.7" height="20" rx="10" />
+    <circle cx="312.5" cy="125.0" r="7.5" class="dg-step-dot" />
+    <text x="312.5" y="128.5" text-anchor="middle" class="dg-step-num">2</text>
+    <text x="324.5" y="128.7" text-anchor="start">match_prefix(四元组 RadixEdgeKey)</text>
+  </g>
+  <line x1="547.5" y1="180.0" x2="295.3" y2="180.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="320.0" y="159.0" width="198.7" height="20" rx="10" />
+    <circle cx="331.0" cy="169.0" r="7.5" class="dg-step-dot" />
+    <text x="331.0" y="172.5" text-anchor="middle" class="dg-step-num">3</text>
+    <text x="343.0" y="172.7" text-anchor="start">挂载命中缓存的 PagedBlockIds</text>
+  </g>
+  <line x1="291.3" y1="224.0" x2="698.1" y2="224.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="404.7" y="203.0" width="184.0" height="20" rx="10" />
+    <circle cx="415.7" cy="213.0" r="7.5" class="dg-step-dot" />
+    <text x="415.7" y="216.5" text-anchor="middle" class="dg-step-num">4</text>
+    <text x="427.7" y="216.7" text-anchor="start">租用新页 (PageLeaseGuard)</text>
+  </g>
+  <line x1="291.3" y1="268.0" x2="838.1" y2="268.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="426.1" y="247.0" width="281.2" height="20" rx="10" />
+    <circle cx="437.1" cy="257.0" r="7.5" class="dg-step-dot" />
+    <text x="437.1" y="260.5" text-anchor="middle" class="dg-step-num">5</text>
+    <text x="449.1" y="260.7" text-anchor="start">StepSchedulePlan (分块 Prefill + Decode)</text>
+  </g>
+  <line x1="842.1" y1="312.0" x2="1118.1" y2="312.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="852.3" y="291.0" width="259.6" height="20" rx="10" />
+    <circle cx="863.3" cy="301.0" r="7.5" class="dg-step-dot" />
+    <text x="863.3" y="304.5" text-anchor="middle" class="dg-step-num">6</text>
+    <text x="875.3" y="304.7" text-anchor="start">1x 基座 GEMM + SGMV logits (+ K 草稿)</text>
+  </g>
+  <g class="dg-seq-note">
+    <rect x="973.5" y="338.0" width="224.4" height="26" rx="7" />
+    <text x="1085.7" y="354.5" text-anchor="middle">GrammarBitmaskFsm + 无损拒绝采样</text>
+  </g>
+  <line x1="1122.1" y1="398.0" x2="706.1" y2="398.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="785.8" y="377.0" width="252.6" height="20" rx="10" />
+    <circle cx="796.8" cy="387.0" r="7.5" class="dg-step-dot" />
+    <text x="796.8" y="390.5" text-anchor="middle" class="dg-step-num">7</text>
+    <text x="808.8" y="390.7" text-anchor="start">拒绝时返回 KvRewindReceipt (原子回滚)</text>
+  </g>
+  <line x1="1122.1" y1="442.0" x2="86.0" y2="442.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="475.8" y="421.0" width="252.5" height="20" rx="10" />
+    <circle cx="486.8" cy="431.0" r="7.5" class="dg-step-dot" />
+    <text x="486.8" y="434.5" text-anchor="middle" class="dg-step-num">8</text>
+    <text x="498.8" y="434.7" text-anchor="start">32B TokenStreamFrame + HdrHistogram</text>
+  </g>
+</svg></figure>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">加载模型拓扑、权重与分词器</div><p>通过 <code>HfConfig::from_json_str</code> 解析 <code>config.json</code>，使用 <code>ArchitectureRegistry::with_builtins().build_from_config(&amp;cfg, seed)</code> 构建冻结 <code>BuiltArchitecture</code>（<code>NetRegistry</code>、64B <code>ModelConfig</code>、<code>ModelInstance</code>、<code>PathRegistry</code>、<code>WeightKeyMapper</code>）。内存映射 Safetensors/GGUF 权重、校验 <code>Blake2b256</code> 摘要并加载原生分词器。</p></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">绑定精度规则与多 LoRA 适配器</div><p>在 <code>PrecisionMapManager</code> 中绑定通配符量化规则，并在 <code>AdapterBank</code> 中注册租户适配器。<code>MultiLoraBatchDispatcher</code> 固定不可变 <code>Arc&lt;AdapterOverlayBinding&gt;</code> 快照，按 <code>adapter_slot_id</code> 将批次 token 分组为 48B GPU POD <code>SgmvSegmentEntry</code> 描述符（<code>SgmvBatchDescriptor</code>）；<code>WeightHotSwapCoordinator</code> 则经由 48B <code>WeightSwapReceipt</code>（内嵌 24B <code>HalEventToken</code>）原子热替换基座权重。</p></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">准入控制、前缀复用与分块 Prefill</div><p><code>AdmissionGovernanceController::admit</code> 执行 48B <code>TenantSlaPolicy</code> WFQ 预算（<code>ttft_slo_us</code>、<code>tpot_slo_us</code>、<code>max_in_flight_reqs</code>、<code>max_tokens_per_sec</code>、<code>max_kv_pages</code>、<code>fair_share_weight</code>、<code>priority_tier</code>）。<code>PrefixRadixCache::match_prefix</code> 命中四元组 <code>(tokens, adapter_slot_id, ModalityHash, kv_precision)</code> 缓存页即可跳过 Prefill；<code>ContinuousBatchScheduler::plan_next_step</code> 混排分块 Prefill（48B <code>TokenBudgetPlanner</code>）与 Decode token，并在 <code>PreemptionCoordinator</code> 抢占活跃序列前优先回收空闲的 Priority-8 前缀页（<code>RadixEvictionGuard</code>）。</p></div></div><div class="step-item"><div class="step-badge">04</div><div class="step-content"><div class="step-title">分页解码、投机校验与流式输出</div><p>在 <code>PagedKvPool</code>（48B <code>KvBlockQuantDesc</code>、<code>PageLeaseGuard</code>）上执行 1× 冻结基座前向（Decode 走 <code>DecodeGraphBucketRunner</code> CUDA Graph 分桶，变长 Prefill 走 <code>flash_attn_varlen</code>）与 SGMV 适配器增量。经 <code>GrammarBitmaskFsm</code>（32× <code>BitPackedWord</code>）、<code>LogitProcessorChain</code>（<code>NoRepeatNGramLogitsProcessor</code>、<code>Typical</code>/<code>Epsilon</code>/<code>Eta</code> warper）、<code>StatelessTokenSampler</code>（<code>Philox4x32</code>）、<code>StopCriteriaEvaluator</code> 与流式 UTF-8 <code>ByteVocabDetokenizer</code> 生成 32B <code>TokenStreamFrame</code> 输出到 <code>ServingTransportPort</code>，同时写入无锁 <code>LiveTelemetrySidecar</code>（<code>LockFreeHdrHistogram</code> + <code>BoundedTelemetryRing</code> + <code>ServingSloSnapshot</code>）。</p></div></div></div>
+<h3 id="精确无损拒绝采样保证">精确无损拒绝采样保证<a class="anchor" href="#精确无损拒绝采样保证" aria-label="Link to section">#</a></h3>
+<p>给定 <span class="math">$K$</span> 个草稿 token <span class="math">$x_1, \dots, x_K \sim q(x)$</span> 以及单次批量目标前向得到的 <span class="math">$p(x_1), \dots, p(x_{K+1})$</span>，从 <code>Philox4x32</code> 无状态采样 <span class="math">$u_i \sim \text{Uniform}(0, 1)$</span>，当且仅当满足下式时接受 <span class="math">$x_i$</span>：</p>
+<div class="math-block">$$u_i \le \min\!\left(1,\, \frac{p(x_i)}{q(x_i)}\right)$$</div>
+<p>在首个被拒位置 <span class="math">$j$</span>，从残差分布 <span class="math">$\text{norm}(\max(0,\, p(x) - q(x)))$</span> 采样修正 token，并将 <code>KvCacheManager</code>（32B <code>KvRewindReceipt</code>）与 <code>PagedStatePool</code>（SSM/SNN CoW 状态）原子回滚至位置 <span class="math">$j$</span>。最终输出分布与纯目标模型采样在数学上完全等价。</p>
 <hr />
-<h2 id="4-端到端可运行示例">4. 端到端可运行示例<a class="anchor" href="#4-端到端可运行示例" aria-label="Link to section">#</a></h2>
-<h3 id="41-python分页-kv-四元组前缀基数树缓存-连续批处理-确定性采样">4.1 Python：分页 KV + 四元组前缀基数树缓存 + 连续批处理 + 确定性采样<a class="anchor" href="#41-python分页-kv-四元组前缀基数树缓存-连续批处理-确定性采样" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import synop
+<h2 id="3-硬件后端选择与权衡">3. 硬件后端选择与权衡<a class="anchor" href="#3-硬件后端选择与权衡" aria-label="Link to section">#</a></h2>
+<p>SynOP 将保留梯度的训练态与纯推理态严格隔离，使推理二进制零优化器负担并平滑路由至六种硬件后端。</p>
+<div class="compare-grid"><div class="compare-col compare-a"><div class="compare-head"><span class="compare-mark">A</span><span>训练引擎（<code>synop-autograd</code>）</span></div><div class="compare-body"><ul><li><strong>状态管理</strong>：在 <code>Tape</code> 上保留前向激活以支持 VJP/JVP/IFT/ODE 反向传播，并分配 1×–2× 优化器动量（<code>AdamW</code>、<code>Muon</code>、<code>Lion</code>）。</li><li><strong>权重变更</strong>：严格经由 <code>VerifiedGrads</code> 有限性校验更新分片权重（<code>synop-dist</code> FSDP2/TP/CP/EP/PP）。</li><li><strong>服务交接</strong>：通过无饥饿 <code>WeightHotSwapCoordinator</code>（<code>WeightSwapReceipt</code>）将新权重热发布到在线推理服务。</li></ul></div></div><div class="compare-col compare-b"><div class="compare-head"><span class="compare-mark">B</span><span>纯推理引擎（<code>synop-serve</code>）</span></div><div class="compare-body"><ul><li><strong>不变量（<code>INV-5</code>）</strong>：零训练循环、零 autograd tape、零优化器、零硬编码设备分支。</li><li><strong>内存架构</strong>：不可变 mmap <code>WeightBank</code>、<span class="math">$O(1)$</span> CoW <code>StateBank</code>、零碎片 <code>PagedKvPool</code> 与 Priority-8 <code>PrefixRadixCache</code>。</li><li><strong>吞吐能力</strong>：连续迭代批处理、SGMV 多 LoRA、8 种投机策略、分离式 Prefill/Decode 与 6 种部署范式（<code>PipelineRegistry</code>）。</li></ul></div></div></div>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">CUDA / ROCM</span><div class="decision-title">数据中心与工作站 GPU</div><div class="decision-body"><p>动态 <code>libcuda</code>/<code>libamdhip64</code> 分发，支持 FlashAttention 1–4（<code>wgmma</code>/<code>tcgen05</code>）、FP8/NVFP4 Tensor Core、<code>DecodeGraphBucketRunner</code> CUDA Graph 分桶以及 RDMA/NVLink 分离式 KV 流传输。</p></div></div><div class="decision-card"><span class="decision-tag">CPU</span><div class="decision-title">并行 CPU 与边缘主机</div><div class="decision-body"><p>零 OpenMP <code>CpuWorkStealingPool</code> + AVX2/AVX-512/NEON <code>SimdKernelVTable</code>，直接基于 mmap 原地执行 GGUF（<code>Q4_0</code>/<code>Q4_K</code>/<code>Q6_K</code>/<code>Q8_0</code>）GEMV。</p></div></div><div class="decision-card"><span class="decision-tag">METAL</span><div class="decision-title">Apple Silicon UMA</div><div class="decision-body"><p>M1–M4 4 级统一内存零拷贝缓冲区、3 级 AOT Metallib 缓存与 <code>MTLSharedEvent</code> 同步，打包为单一零依赖二进制。</p></div></div><div class="decision-card"><span class="decision-tag">VULKAN / TPU / OOT</span><div class="decision-title">移动端、Cloud TPU 与 NPU</div><div class="decision-body"><p>面向 Android/桌面/UE5/Unity（<code>InMemoryFrameTransport</code>）的 Vulkan 1.3 SPIR-V + Timeline Semaphores、面向 Cloud TPU v4–v6e 的 OpenXLA PJRT（<code>libtpu.so</code>），以及面向自定义 NPU 的开放 <code>HalDeviceRegistry</code>（<code>OOT_BASE</code>）。</p></div></div></div>
+<hr />
+<h2 id="4-可运行的推理与多-lora-示例">4. 可运行的推理与多 LoRA 示例<a class="anchor" href="#4-可运行的推理与多-lora-示例" aria-label="Link to section">#</a></h2>
+<p>切换标签页查看覆盖分页 KV 分配、四元组前缀缓存、模型配方加载、原生分词、多 LoRA 调度与 SLA 治理的 Python 与 Rust 实战代码。</p>
+<div class="tabs-container" data-tab-group="serve"><div class="tabs-bar"><button class="tab-btn active" data-tab="py-serve" type="button">Python：分页 KV、基数缓存与采样</button><button class="tab-btn" data-tab="py-model" type="button">Python：加载模型配方与原生分词器</button><button class="tab-btn" data-tab="rs-serve" type="button">Rust：ServingEngine、多 LoRA 与 SLA 治理</button></div><div class="tab-panel active" data-panel="py-serve"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import synop
 from synop import model, serve
 
 # 1. Configure Paged KV Pool (4 tokens/page, 2 KV heads, head_dim=16, 2 layers)
@@ -255,9 +351,29 @@ print(f&quot;req={req_id} sampled token={out[&#x27;token_id&#x27;]} logprob={out
 # 5. Robotics / VLA safety bounds clamping (GATE-07 FP32 coordinate guarantee)
 bounds = model.ActionSafetyBounds(lower=[-1.0, -2.0], upper=[1.0, 2.0], max_abs_delta=0.5)
 raw_action = synop.Tensor.from_list([0.0, 0.0, 5.0, -5.0], [2, 2])
-safe_action = bounds.clamp_action_chunk(raw_action)  # step-1 delta clamped to [+0.5, -0.5]</code></pre></div>
-<h3 id="42-rust组装带多-lora-与投机校验的-servingengine">4.2 Rust：组装带多 LoRA 与投机校验的 <code>ServingEngine</code><a class="anchor" href="#42-rust组装带多-lora-与投机校验的-servingengine" aria-label="Link to section">#</a></h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use std::sync::Arc;
+safe_action = bounds.clamp_action_chunk(raw_action)  # step-1 delta clamped to [+0.5, -0.5]</code></pre></div></div><div class="tab-panel" data-panel="py-model"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">import json
+from synop import model
+
+# 1. Build a live architecture from HuggingFace config.json
+reg = model.ArchitectureRegistry.with_builtins()
+cfg = model.HfConfig.from_json_str(json.dumps({
+    &quot;model_type&quot;: &quot;llama&quot;, &quot;architectures&quot;: [&quot;LlamaForCausalLM&quot;],
+    &quot;vocab_size&quot;: 32000, &quot;hidden_size&quot;: 512, &quot;intermediate_size&quot;: 1536,
+    &quot;num_hidden_layers&quot;: 4, &quot;num_attention_heads&quot;: 8, &quot;num_key_value_heads&quot;: 2,
+}))
+built = reg.build_from_config(cfg, seed=7)
+print(f&quot;Built {built.family_name}: {built.subnet_count} subnets, {built.param_count:,} params&quot;)
+
+# 2. Load a native Rust tokenizer directly from HF tokenizer.json (zero external crate deps)
+tok = model.Tokenizer.from_hf_tokenizer_json(json.dumps({
+    &quot;model&quot;: {&quot;type&quot;: &quot;WordPiece&quot;, &quot;unk_token&quot;: &quot;[UNK]&quot;, &quot;continuing_subword_prefix&quot;: &quot;##&quot;,
+              &quot;vocab&quot;: {&quot;[UNK]&quot;: 0, &quot;[CLS]&quot;: 1, &quot;[SEP]&quot;: 2, &quot;synop&quot;: 3, &quot;serve&quot;: 4, &quot;##ing&quot;: 5}},
+    &quot;added_tokens&quot;: [{&quot;id&quot;: 1, &quot;content&quot;: &quot;[CLS]&quot;, &quot;special&quot;: True},
+                     {&quot;id&quot;: 2, &quot;content&quot;: &quot;[SEP]&quot;, &quot;special&quot;: True}],
+    &quot;normalizer&quot;: {&quot;lowercase&quot;: True},
+}))
+ids = tok.encode(&quot;SynOP serving&quot;, add_special_tokens=False)   # -&gt; [3, 4, 5]
+text = tok.decode(ids, skip_special_tokens=True)              # -&gt; &quot;synop serving&quot;</code></pre></div></div><div class="tab-panel" data-panel="rs-serve"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use std::sync::Arc;
 use synop_model::{AdapterBank, ArchitectureRegistry, HfConfig};
 use synop_serve::{
     AdmissionGovernanceController, KvBlockQuantDesc, KvCacheManager, LiveTelemetrySidecar,
@@ -288,31 +404,48 @@ fn build_serving_stack(cfg_json: &amp;str) -&gt; Result&lt;(), Box&lt;dyn std::e
     let _default_params = SamplingParams::greedy(128);
     let _ = core::any::type_name::&lt;ServingEngine&gt;();
     Ok(())
-}</code></pre></div>
+}</code></pre></div></div></div>
 <hr />
-<h2 id="5-生产环境配置调优清单">5. 生产环境配置调优清单<a class="anchor" href="#5-生产环境配置调优清单" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>参数</th><th>推荐起始值</th><th>调优权衡</th></tr></thead><tbody><tr><td><strong><code>page_size_tokens</code></strong></td><td><code>16</code>（Decode 为主）或 <code>32</code>（长上下文 Prefill）</td><td>较小的页可降低尾部浪费并提升前缀缓存命中粒度；较大的页则提升 <code>paged_attention_splitk</code> 的显存合并访问效率。</td></tr><tr><td><strong>KV 精度（<code>KvBlockQuantDesc</code>）</strong></td><td><code>BF16</code> 基线 → ≥32k 上下文切换 <code>FP8</code>（<code>E4M3FN</code>）</td><td>使 KV 显存减半、最大并发序列翻倍；上线前建议在大海捞针（needle-in-a-haystack）评测上校验困惑度。</td></tr><tr><td><strong>分块 Prefill 预算（<code>TokenBudgetPlanner</code>）</strong></td><td><code>1024–2048</code> tokens/步（交互式）/ <code>4096+</code>（离线批处理）</td><td>较小预算可在长提示词涌入时收紧 p99 Decode TPOT；较大预算则提升 Prefill TFLOPS 利用率。</td></tr><tr><td><strong><code>max_cached_pages</code>（<code>PrefixRadixCache</code>）</strong></td><td><code>PagedKvPool</code> 总块数的 <code>25–50%</code></td><td>可放心激进配置，因为 8 级优先级驱逐会在触发请求抢占前自动回收空闲前缀块。</td></tr><tr><td><strong>投机前瞻长度（<code>max_draft_tokens</code>）</strong></td><td><code>4–6</code>（<code>MtpChain</code> / <code>DSparkConfidence</code>）或 <code>8–16</code>（<code>DFlashBlockDiffusion</code>）</td><td>小批次（1–8，带宽受限）时可调高；大批次（32+）时应调低或交由 <code>HardwareAwareConfidenceScheduler</code> 自动门控。</td></tr><tr><td><strong>CUDA Graph 分桶（<code>DecodeGraphBucketRunner</code>）</strong></td><td>2 的幂（<code>1, 2, 4, 8, 16, 32, 64</code>）</td><td>消除小批次 Decode 的 CPU 启动开销，同时保持私有池虚拟地址空间占用有界。</td></tr></tbody></table></div>
-<h4 id="分步-kv-池容量规划公式">分步 KV 池容量规划公式<a class="anchor" href="#分步-kv-池容量规划公式" aria-label="Link to section">#</a></h4>
-<p>在将模型部署到生产环境前，请依据硬件显存预算精确计算 <code>PagedKvPool::new(qdesc, total_blocks)</code>，切忌凭感觉拍脑袋：</p>
-<ol><li><strong>计算可用 KV 显存</strong>： ``<code>text KV_Budget_Bytes = Total_GPU_VRAM - Model_Weight_Bytes - LoRA_Bank_Bytes - Activation_And_Graph_Headroom (typically 2–4 GB) </code>``</li><li><strong>计算单个 KV 页的精确字节数</strong>（标准 GQA 使用 <code>qdesc.block_bytes</code>，MLA 则使用压缩潜变量页大小）： ``<code>text Block_Bytes_GQA = 2 (K &amp; V) * num_layers * page_size_tokens * num_kv_heads * head_dim * dtype_bytes Block_Bytes_MLA = num_layers * page_size_tokens * (d_c + d_rope) * dtype_bytes </code>``</li><li><strong>推导 <code>total_blocks</code> 与最大并发 Token 容量</strong>： ``<code>text total_blocks       = floor(KV_Budget_Bytes / Block_Bytes) max_kv_tokens_pool = total_blocks * page_size_tokens </code>``</li><li><strong>设置安全护栏</strong>：将 <code>PrefixRadixCache</code> 的 <code>max_cached_pages</code> 设为 <code>total_blocks</code> 的 <code>25–50%</code>，在 <code>TenantSlaPolicy</code> 中为各租户配置 <code>max_kv_pages</code>，并在放开生产流量前于模拟峰值压测下监控 <code>ServingEngine::slo_snapshot()[&quot;kv_used_pages&quot;]</code> 与 <code>PrefixCacheMetrics</code>。</li></ol>
-<p><em>示例（RTX 6000 Ada 48 GB 服务 8B BF16 GQA-8 模型，32 层，<code>head_dim = 128</code>，<code>page_size_tokens = 16</code>，<code>BF16</code> KV）</em>：</p>
-<ul><li>扣除权重（<code>16 GB</code>）与余量（<code>4 GB</code>）后，剩余 <code>28 GB</code> 用于 KV 缓存。</li><li><code>Block_Bytes_GQA = 2 * 32 * 16 * 8 * 128 * 2B = 2,097,152 B</code>（精确为 <strong>2 MiB / 页</strong>）。</li><li><code>total_blocks = 28 GiB / 2 MiB = 14,336 页</code> → <strong><code>229,376</code> 个并发 KV token</strong>（例如 56 名并发 4k 上下文用户；开启 FP8 KV 后可支撑超过 110 名用户）。</li></ul>
-<hr />
-<h2 id="6-常见推理服务故障排查手册">6. 常见推理服务故障排查手册<a class="anchor" href="#6-常见推理服务故障排查手册" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>现象</th><th>常见根因</th><th><code>synop-serve</code> 中的具体修复方式</th></tr></thead><tbody><tr><td><strong>KV 池 OOM / 突发性抢占飙升</strong></td><td><code>PagedKvPool</code> 对突发 <code>max_new_tokens</code> 配置过小，或流中断时未释放 <code>PageLeaseGuard</code>。</td><td>将 KV 块切换为 <code>FP8</code>（或使用 MLA <code>absorbed_mla_paged_attention</code>），在 <code>TenantSlaPolicy</code> 中限制逐租户 <code>max_kv_pages</code>，并确认流释放后 <code>KvCacheManager::used_pages</code> 归零。</td></tr><tr><td><strong>Prefill 尾延迟高（p99 TTFT 尖刺）</strong></td><td>未分块的数千 token 提示词阻塞了 Decode 迭代，或共享系统提示词缓存未命中。</td><td>通过 <code>TokenBudgetPlanner</code> 启用分块 Prefill（<code>1024–2048</code> token 预算），检查 <code>PrefixRadixCache</code> 命中率（<code>PrefixCacheMetrics</code>），并确认系统提示词在 <code>page_size_tokens</code> 边界上整齐对齐。</td></tr><tr><td><strong>LoRA 秩 / 适配器槽位不匹配</strong></td><td>请求的 <code>adapter_slot_id</code> 未在 <code>AdapterBank</code> 中注册，或 LoRA 秩 <code>r</code> 超出分发器配置的段缓冲区。</td><td>检查 <code>MultiLoraBatchDispatcher</code> 活跃槽位，确认 <code>AdapterId::as_overlay_tag()</code> 与已加载的 <code>AdapterLayerWeights</code> 一致，并确保 <code>max_active_adapters_per_batch</code> 覆盖并发租户数。</td></tr><tr><td><strong>投机解码接受率偏低（&lt; 40%）</strong></td><td>草稿模型与目标模型存在领域漂移、采样温度过高（<code>T &gt; 1.0</code>），或大批次饱和导致校验成本高于收益。</td><td>启用 <code>HardwareAwareConfidenceScheduler</code>（<code>DSparkConfidence</code>）在低置信度 token 上自动缩短草稿长度 <code>K</code>，切换至同分布的 <code>MtpChain</code>/<code>DFlashBlockDiffusion</code>，或在批次大小超过 32 时关闭投机解码。</td></tr><tr><td><strong>前缀缓存抖动（0% 命中率）</strong></td><td>将动态时间戳/UUID 放在了系统提示词第 0 个 token 位置，或 <code>RadixEdgeKey</code> 中的 <code>ModalityHash</code> / <code>adapter_slot_id</code> 不一致。</td><td>将逐请求的动态元数据移至提示词<strong>末尾</strong>以保持静态指令前缀对齐，并校验相同图像的 <code>modality_hash</code> 输入是否具备确定性。</td></tr><tr><td><strong>工作节点崩溃后分离式节点池停滞</strong></td><td>Prefill 或 Decode 对端在传输中途断连，导致远端 KV 传输租约残留未释放。</td><td>确保传输层健康检查调用 <code>DisaggregatedKvTransferPort::handle_peer_abort</code>，检查 <code>PeerAbortReport</code> 并立即回收孤儿 <code>InFlightKvTransfer</code> 页块。</td></tr></tbody></table></div>
-<hr />
-<h2 id="7-快速验证清单layer-45">7. 快速验证清单（Layer 4–5）<a class="anchor" href="#7-快速验证清单layer-45" aria-label="Link to section">#</a></h2>
-<p>运行以下 CPU 隔离测试，全面验证全部 31 种模型配方、分词器、CoW 状态分叉、分页 KV 池、前缀基数树、多 LoRA 分发、投机校验以及推理服务治理：</p>
+<h2 id="5-深度参考">5. 深度参考<a class="anchor" href="#5-深度参考" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>31+ 内置模型配方与 6 种推理服务范式</summary><div class="ref-fold-body"><h3 id="全部-31-内置模型配方architectureregistrywith-builtins">全部 31+ 内置模型配方（<code>ArchitectureRegistry::with_builtins()</code>）<a class="anchor" href="#全部-31-内置模型配方architectureregistrywith-builtins" aria-label="Link to section">#</a></h3>
+<p>通过零外部 Crate 的 RFC 8259 JSON 解析器（<code>HfConfig::from_json_str</code>）覆盖 35+ HuggingFace <code>model_type</code>：</p>
+<div class="table-wrap"><table><thead><tr><th>模态 / 范式</th><th>内置配方结构体（<code>synop_model::recipe</code>）</th><th>支持的模型家族（<code>model_type</code>）</th></tr></thead><tbody><tr><td><strong>自回归 LLM 与前沿架构</strong></td><td><code>CausalGqaDecoderRecipe</code>、<code>DeepSeekMlaRecipe</code>、<code>DeepSeekV4Recipe</code>、<code>Qwen4FrontierRecipe</code>、<code>KimiK3Recipe</code>、<code>RaonHelmertMhcRecipe</code>、<code>NemotronLatentMoeRecipe</code>、<code>MiniMaxM4Msa2Recipe</code>、<code>LoopedTransformerRecipe</code>、<code>MultilingualEncoderRecipe</code>、<code>MultilingualEncDecRecipe</code></td><td>Llama 1–4、Qwen 2–4、Mistral、Mixtral、Gemma 1–3、GPT-2/NeoX、Phi、DeepSeek V2/V3/V4（MLA + MoE）、KRAFTON Raon（mHC Helmert）、Kimi-K3、Nemotron Latent MoE、MiniMax MSA-2、BERT/XLM-R/BGE/T5</td></tr><tr><td><strong>线性、SSM 与混合序列</strong></td><td><code>HybridSsmRecipe</code>、<code>LinearAttentionHybridRecipe</code>、<code>TttTitansRecipe</code>、<code>HNetRecipe</code></td><td>Mamba、Mamba-2（SSD）、RWKV-7、Gated DeltaNet / KDA、混合 Transformer-SSM、TTT-Linear / Titans、H-Net 动态分块</td></tr><tr><td><strong>视觉与多模态</strong></td><td><code>ConvNeXtVisionRecipe</code>、<code>MultimodalVlmRecipe</code></td><td>ConvNeXt、ViT、DINOv2、SigLIP、CLIP、VLM（<code>EncoderProjectorBridge</code>）、Deformable DETR</td></tr><tr><td><strong>扩散、流与离散 DLM</strong></td><td><code>DiffusionFlowDiTRecipe</code>、<code>LLaDARecipe</code>、<code>TiDARRecipe</code>、<code>DiffusionGemmaRecipe</code></td><td>DiT、Flux、SD3 / Rectified Flow、Wan Video DiT、LLaDA、TiDAR（单遍混合 AR/扩散）、Diffusion-Gemma</td></tr><tr><td><strong>音频与语音</strong></td><td><code>ConformerAudioRecipe</code>、<code>RnntConformerAsrRecipe</code></td><td>Whisper、Conformer-ASR、RNN-T 流式换能器、多码本音频 Codec-LM（RVQ/FSQ）</td></tr><tr><td><strong>世界模型与具身 AI / 机器人</strong></td><td><code>WorldModelRecipe</code>、<code>PhysicalVlaRecipe</code></td><td>Cosmos / Genie / DIAMOND / V-JEPA2-AC 世界模型、带 <code>ActionSafetyBounds</code> 的 VLA 策略</td></tr><tr><td><strong>3D、科学计算与神经形态</strong></td><td><code>GaussianSplatting3dRecipe</code>、<code>InstantNgpNerfRecipe</code>、<code>Fno2dPdeRecipe</code>、<code>GraphTransformerGpsRecipe</code>、<code>SpikformerRecipe</code>、<code>AelifNeuromorphicRecipe</code></td><td>3DGS、Instant-NGP HashGrid NeRF、FNO-2D PDE 求解器、GPS 等变图 Transformer、Spikformer、AELIF SNN</td></tr></tbody></table></div>
+<h3 id="全部-6-种推理服务范式pipelineregistry-与-servingpipeline">全部 6 种推理服务范式（<code>PipelineRegistry</code> 与 <code>ServingPipeline</code>）<a class="anchor" href="#全部-6-种推理服务范式pipelineregistry-与-servingpipeline" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>推理范式</th><th>内置流水线 / 原语</th><th>部署配方</th></tr></thead><tbody><tr><td><strong>1</strong></td><td><strong>自回归 Token 流式生成</strong></td><td><code>AutoregressivePipeline</code>、<code>ContinuousBatchScheduler</code>、<code>PagedKvPool</code>、<code>PrefixRadixCache</code>、<code>SpeculativeDecodeCoordinator</code></td><td>支持分块 Prefill（<code>TokenBudgetPlanner</code>）、FP8/BF16 分页 KV、前缀缓存与 <code>MtpChain</code>/<code>DSparkConfidence</code> 的 LLM/VLM 服务。</td></tr><tr><td><strong>2</strong></td><td><strong>迭代去噪 / 流匹配与离散 DLM</strong></td><td><code>DenoisingFlowPipeline</code>（<code>NoiseFlowScheduler</code>、<code>DenoisingTrajectorySlot</code>）、<code>DiscreteDiffusionPipeline</code>（<code>LLaDA</code>/<code>TiDAR</code>）</td><td>DiT、Flux、SD3、DMD2/sCM 1–4 步生成器；跨批量 CFG 步为每个请求固定 <code>Philox4x32</code> 种子。</td></tr><tr><td><strong>3</strong></td><td><strong>音频、世界推演与实时控制</strong></td><td><code>AutoregressivePipeline</code>、<code>WorldRolloutPipeline</code>、<code>RealtimeControlPipeline</code>（<code>ActionSafetyBounds</code> + NaN 急停）</td><td>Whisper/Conformer-RNNT 语音识别、Cosmos/Genie 推演，或带微秒截止期限 SLA 的 10–500 Hz 机器人 VLA 控制循环。</td></tr><tr><td><strong>4</strong></td><td><strong>Embedding 与重排批处理</strong></td><td><code>EncoderPipeline</code>（<code>MeanPool</code> / <code>ClsPool</code> / <code>LastTokenPool</code> + L2 归一化）</td><td>BERT、XLM-R、BGE、E5 双向编码器；设置 <code>total_blocks = 0</code> 并最大化 <code>flash_attn_varlen</code> 变长紧缩批处理。</td></tr><tr><td><strong>5</strong></td><td><strong>分离式 Prefill / Decode</strong></td><td><code>DisaggregatedKvTransferPort</code>、<code>DisaggConfig</code>、<code>DisaggRole::{Prefill,Decode}</code>、<code>KvTransferBackend</code>、<code>CoalescedPageRun</code>（32B）、<code>VerifiedRemoteSlabGrant</code>、<code>handle_peer_abort</code>（<code>PeerAbortReport</code>）</td><td>计算密集的 Prefill 池通过 RDMA/NVLink/IPC/InProcess 向显存带宽密集的 Decode 池流式传输合并 KV 页段；对端宕机时确定性回收 <code>InFlightKvTransfer</code> 租约。</td></tr><tr><td><strong>6</strong></td><td><strong>边缘 / 移动端 / 游戏单二进制</strong></td><td><code>GgufWeightSource</code>（<code>Q4_0</code>/<code>Q4_K</code>）、<code>ServingEngine</code>、<code>InMemoryFrameTransport</code>（32B <code>TokenStreamFrame</code>）</td><td>在 CPU AVX2/NEON、Apple Metal UMA、Android AAR、iOS XCFramework、Unity UPM 与 UE5（<code>-fno-exceptions -fno-rtti</code>）上运行零依赖单二进制。</td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>硬件 HAL 后端矩阵（CPU / CUDA / ROCm / Metal / Vulkan / TPU / OOT）</summary><div class="ref-fold-body"><p><code>synop-serve</code> 中的全部推理代码均与硬件无关；<code>synop-hal</code> 在运行时通过 <code>DynamicLib</code> 动态探测厂商驱动，并经由 24 字节 POD <code>HalEventToken</code> 协调跨设备缓冲区交接。</p>
+<div class="table-wrap"><table><thead><tr><th>后端</th><th>硬件覆盖</th><th>推理运行时亮点</th></tr></thead><tbody><tr><td><strong>并行 CPU</strong></td><td>x86_64（AVX2+FMA/AVX-512）、ARM64（NEON）</td><td>零 OpenMP <code>CpuWorkStealingPool</code>、BLIS GEMM、原地 GGUF <code>Q4_0</code>/<code>Q4_K</code>/<code>Q8_0</code> GEMV、NUMA 固定 slab。</td></tr><tr><td><strong>NVIDIA CUDA</strong></td><td><code>SM70</code>..<code>SM121</code>（Volta → Blackwell <code>SM100</code>/<code>SM120</code>）</td><td>FA1–FA4（<code>wgmma</code>/<code>tcgen05</code>）、FP8/NVFP4 Tensor Core、<code>DecodeGraphBucketRunner</code> 私有池 CUDA Graphs、<code>CudaVmmService</code>、<code>CudaGreenContextCarveout</code>。</td></tr><tr><td><strong>AMD ROCm / HIP</strong></td><td>CDNA2/3（MI250/MI300）、RDNA3/4</td><td>动态 <code>libamdhip64</code> + <code>libhiprtc</code> JIT（<code>HiprtcCompiler</code>），原生 <code>F8E4M3FNUZ</code>/<code>F8E5M2FNUZ</code> FP8 支持。</td></tr><tr><td><strong>Apple Metal</strong></td><td>M1/M2/M3/M4 Apple Silicon</td><td>4 级 UMA 零拷贝主机/GPU 缓冲区、3 级 AOT Metallib 缓存、<code>MTLSharedEvent</code>。</td></tr><tr><td><strong>Vulkan 1.3</strong></td><td>桌面端、Android、嵌入式 GPU</td><td>面向游戏引擎与移动端的 SPIR-V 计算着色器、<code>VkFence</code> 与 Timeline Semaphores。</td></tr><tr><td><strong>Google TPU（<code>PJRT</code>）</strong></td><td>Cloud TPU v4/v5e/v5p/v6e</td><td>直连 OpenXLA PJRT C API（<code>libtpu.so</code> / <code>PJRT_PLUGIN_PATH</code>、<code>PjrtProgram</code>）。</td></tr><tr><td><strong>边缘 NPU 与 OOT</strong></td><td>自定义 NPU 与神经形态加速器</td><td>无需改动 SynOP 核心即可通过开放 <code>HalDeviceRegistry</code>（<code>DeviceKind::OOT_BASE</code>）接入。</td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>推理核心特性：投机解码、SGMV 多 LoRA 与 KV 缓存容量估算</summary><div class="ref-fold-body"><h3 id="8-种内置投机解码策略specdraftstrategy">8 种内置投机解码策略（<code>SpecDraftStrategy</code>）<a class="anchor" href="#8-种内置投机解码策略specdraftstrategy" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>策略</th><th>额外参数 / 显存</th><th>需要独立草稿权重？</th><th>最佳负载与批大小区间</th></tr></thead><tbody><tr><td><strong><code>DSparkConfidence</code></strong></td><td>极小门控 RNN 草稿器（<code>DSparkConfidenceDrafter</code>）</td><td>是</td><td>交互对话（<code>batch 1–16</code>）；<code>HardwareAwareConfidenceScheduler</code> 根据屋顶线与置信度自适应调整 <span class="math">$K$</span>。</td></tr><tr><td><strong><code>DFlashBlockDiffusion</code></strong></td><td>轻量非因果块预测头（<code>DFlashBlockDiffusionDrafter</code>）</td><td>是</td><td>推理 / 长思维链，8–16 个并行草稿 token 摊销大目标权重访存。</td></tr><tr><td><strong><code>MtpChain</code></strong></td><td>原生 MTP 预测头（<code>MtpModuleChain</code> / <code>MtpDepthHead</code>）</td><td>否</td><td>基座权重自带 MTP 头（DeepSeek-V3 / Raon）时的零配置加速。</td></tr><tr><td><strong><code>TiDarSelfDraft</code></strong></td><td>0 额外参数</td><td>否</td><td>混合 AR/扩散模型（<code>TiDARRecipe</code>），单遍同时校验前块并草拟下块。</td></tr><tr><td><strong><code>DraftModel</code></strong></td><td>小型配套模型（如 70B 配 1B）</td><td>是（同分词器）</td><td>经典的同族小模型投机解码。</td></tr><tr><td><strong><code>EagleTree</code> / <code>MedusaHeads</code></strong></td><td>特征级树 / 多预测头（<code>SpecTreeCandidate</code>）</td><td>是</td><td>低温度代码/数学任务的树状并行校验。</td></tr><tr><td><strong><code>PromptNgram</code></strong></td><td>0 额外参数</td><td>否</td><td>代码编辑、RAG 摘要与改写等频繁复用提示词片段的场景。</td></tr></tbody></table></div>
+<h3 id="sgmv-多-lora-执行">SGMV 多 LoRA 执行<a class="anchor" href="#sgmv-多-lora-执行" aria-label="Link to section">#</a></h3>
+<p><code>MultiLoraBatchDispatcher</code> 对连续批次中的所有租户仅执行 1× 共享冻结基座 GEMM，再按每个 <code>SgmvSegmentEntry</code>（48B GPU POD）原地叠加低秩增量：</p>
+<div class="math-block">$$\Delta W \cdot x = \frac{\alpha}{r}\, B(A \cdot x)$$</div>
+<h3 id="kv-缓存显存对比mha-vs-gqa-8-vs-吸收式-mla">KV 缓存显存对比：MHA vs GQA-8 vs 吸收式 MLA<a class="anchor" href="#kv-缓存显存对比mha-vs-gqa-8-vs-吸收式-mla" aria-label="Link to section">#</a></h3>
+<p>参考模型：64 层、<code>hidden_size = 5120</code>、<code>head_dim = 128</code>、<code>BF16</code> KV（2B/元素）、32,768 token 上下文：</p>
+<div class="table-wrap"><table><thead><tr><th>注意力架构</th><th>推理内核（<code>synop-compute</code>）</th><th>KV 字节 / Token / 层</th><th>总 KV 显存（1 序列 @ 32k）</th><th>48 GB 并发 32k 序列数</th></tr></thead><tbody><tr><td><strong>标准 MHA</strong>（40 KV 头）</td><td><code>paged_attention_splitk</code></td><td><span class="math">$2 \times 40 \times 128 \times 2\text{B} = 20{,}480\text{ B}$</span></td><td><strong>42.9 GB</strong></td><td>1 条</td></tr><tr><td><strong>GQA-8</strong>（8 KV 头，如 Llama-3）</td><td><code>paged_attention_splitk</code></td><td><span class="math">$2 \times 8 \times 128 \times 2\text{B} = 4{,}096\text{ B}$</span></td><td><strong>8.59 GB</strong></td><td>5 条</td></tr><tr><td><strong>吸收式 MLA</strong>（<span class="math">$d_c = 512$</span>, <span class="math">$d_{\text{rope}} = 64$</span>）</td><td><code>absorbed_mla_paged_attention</code></td><td><span class="math">$(512 + 64) \times 2\text{B} = 1{,}152\text{ B}$</span></td><td><strong>2.42 GB</strong></td><td><strong>19 条</strong>（GQA 的 3.6×）</td></tr><tr><td><strong>吸收式 MLA + FP8 KV</strong>（1B/元素）</td><td><code>absorbed_mla_paged_attention</code></td><td><span class="math">$(512 + 64) \times 1\text{B} = 576\text{ B}$</span></td><td><strong>1.21 GB</strong></td><td><strong>39 条</strong></td></tr></tbody></table></div>
+<p>针对超长稀疏上下文（<code>MSA-2</code>），<code>OffloadedSparseKvPrefetcher</code> 通过 <code>LookaheadPrefetchTicket</code> 异步预取主机冷页（<code>MSA2_OFFLOAD_BLOCK_TOKENS</code> / <code>MSA2_OFFLOAD_PAGE_BYTES</code>）。</p>
+<h3 id="kv-池容量逐步估算公式">KV 池容量逐步估算公式<a class="anchor" href="#kv-池容量逐步估算公式" aria-label="Link to section">#</a></h3>
+<div class="math-block">$$\text{KV\_Budget\_Bytes} = \text{Total\_GPU\_VRAM} - \text{Model\_Weight\_Bytes} - \text{LoRA\_Bank\_Bytes} - \text{Headroom}_{\text{(2--4 GB)}}$$</div>
+<div class="math-block">$$\text{Block\_Bytes}_{\text{GQA}} = 2 \cdot L \cdot P \cdot H_{\text{kv}} \cdot D_{\text{head}} \cdot B_{\text{dtype}}, \qquad
+\text{Block\_Bytes}_{\text{MLA}} = L \cdot P \cdot (d_c + d_{\text{rope}}) \cdot B_{\text{dtype}}$$</div>
+<div class="math-block">$$\text{total\_blocks} = \left\lfloor \frac{\text{KV\_Budget\_Bytes}}{\text{Block\_Bytes}} \right\rfloor, \qquad
+\text{max\_kv\_tokens\_pool} = \text{total\_blocks} \times P$$</div>
+<p><em>算例（RTX 6000 Ada 48 GB，8B BF16 GQA-8，<span class="math">$L = 32$</span>，<span class="math">$H_{\text{kv}} = 8$</span>，<span class="math">$D_{\text{head}} = 128$</span>，<span class="math">$P = 16$</span>，BF16 KV）</em>：</p>
+<ul><li><code>16 GB</code> 权重 + <code>4 GB</code> 余量后剩余 <code>28 GB</code> KV 预算。</li><li><span class="math">$\text{Block\_Bytes}_{\text{GQA}} = 2 \times 32 \times 16 \times 8 \times 128 \times 2\text{B} = 2{,}097{,}152\text{ B}$</span>（<strong>2 MiB/页</strong>）。</li><li><code>total_blocks</code> <span class="math">$= 28\text{ GiB} / 2\text{ MiB} = 14{,}336$</span> 页 → <strong>229,376 并发 KV token</strong>（支持 56 名 4k 并发用户；开启 FP8 KV 后超 110 名）。将 <code>PrefixRadixCache</code> 的 <code>max_cached_pages</code> 设为 <code>total_blocks</code> 的 25–50%，并监控 <code>ServingEngine::slo_snapshot()[&quot;kv_used_pages&quot;]</code> 与 <code>PrefixCacheMetrics</code>。</li></ul></div></details>
+<details class="ref-fold"><summary>诊断、生产调优与排查手册</summary><div class="ref-fold-body"><h3 id="生产配置调优建议">生产配置调优建议<a class="anchor" href="#生产配置调优建议" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>参数</th><th>推荐起点</th><th>调优权衡</th></tr></thead><tbody><tr><td><strong><code>page_size_tokens</code></strong></td><td><code>16</code>（偏 Decode）/ <code>32</code>（长上下文 Prefill）</td><td>页越小尾部浪费越少、前缀命中率越高；页越大越利于 <code>paged_attention_splitk</code> 访存合并。</td></tr><tr><td><strong>KV 精度（<code>KvBlockQuantDesc</code>）</strong></td><td>基线用 <code>BF16</code> → ≥32k 上下文切 <code>FP8</code>（<code>E4M3FN</code>）</td><td>KV 显存减半、并发翻倍；上线前先验证大海捞针困惑度。</td></tr><tr><td><strong>分块 Prefill（<code>TokenBudgetPlanner</code>）</strong></td><td><code>1024–2048</code> tokens/步（交互）/ <code>4096+</code>（离线批处理）</td><td>预算越小长提示词下 p99 TPOT 越稳；预算越大 Prefill 算力利用率越高。</td></tr><tr><td><strong><code>max_cached_pages</code>（<code>PrefixRadixCache</code>）</strong></td><td><code>PagedKvPool</code> 总块数的 <code>25–50%</code></td><td>可放心设大：Priority-8 驱逐会在抢占活跃序列前优先回收空闲前缀页。</td></tr><tr><td><strong>投机前瞻（<code>max_draft_tokens</code>）</strong></td><td><code>4–6</code>（<code>MtpChain</code>/<code>DSparkConfidence</code>）/ <code>8–16</code>（<code>DFlashBlockDiffusion</code>）</td><td>小批次（1–8）调大；批次 ≥32 时用 <code>HardwareAwareConfidenceScheduler</code> 自动门控。</td></tr><tr><td><strong>CUDA Graph 分桶（<code>DecodeGraphBucketRunner</code>）</strong></td><td>2 的幂次（<code>1, 2, 4, 8, 16, 32, 64</code>）</td><td>消除小批次 Decode 的 CPU 启动税，同时限制私有池虚拟地址占用。</td></tr></tbody></table></div>
+<h3 id="常见推理故障排查手册">常见推理故障排查手册<a class="anchor" href="#常见推理故障排查手册" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table><thead><tr><th>现象</th><th>常见根因</th><th><code>synop-serve</code> 对应修复</th></tr></thead><tbody><tr><td><strong>KV 池 OOM / 抢占激增</strong></td><td><code>PagedKvPool</code> 偏小，或中断流泄漏 <code>PageLeaseGuard</code>。</td><td>KV 改用 <code>FP8</code>（或 MLA <code>absorbed_mla_paged_attention</code>），在 <code>TenantSlaPolicy</code> 中限制单租户 <code>max_kv_pages</code>，并核查流释放后 <code>KvCacheManager::used_pages</code> 归零。</td></tr><tr><td><strong>Prefill 尾延迟（p99 TTFT 飙升）</strong></td><td>未分块的数千 token 提示词阻塞 Decode，或前缀缓存未命中。</td><td>开启分块 Prefill（<code>TokenBudgetPlanner</code> <code>1024–2048</code>），查看 <code>PrefixCacheMetrics</code>，并将静态系统提示词对齐至 <code>page_size_tokens</code> 边界。</td></tr><tr><td><strong>LoRA 秩 / 适配器槽位不匹配</strong></td><td>未注册 <code>adapter_slot_id</code>，或秩 <span class="math">$r$</span> 超出调度器分段缓冲区。</td><td>检查 <code>MultiLoraBatchDispatcher</code> 活跃槽位，确认 <code>AdapterId::as_overlay_tag()</code> 与已加载 <code>AdapterLayerWeights</code> 匹配，调高 <code>max_active_adapters_per_batch</code>。</td></tr><tr><td><strong>投机接受率偏低（&lt; 40%）</strong></td><td>草稿/目标分布偏移、高温度（<span class="math">$T &gt; 1.0$</span>）或大批次算力饱和。</td><td>启用 <code>HardwareAwareConfidenceScheduler</code>（<code>DSparkConfidence</code>），切换同分布 <code>MtpChain</code>/<code>DFlashBlockDiffusion</code>，或在批次超过 32 时关闭投机。</td></tr><tr><td><strong>前缀缓存抖动（命中率 0%）</strong></td><td>动态时间戳/UUID 放在 token 0，或 <code>ModalityHash</code>/<code>adapter_slot_id</code> 不一致。</td><td>将动态元数据移至提示词<strong>末尾</strong>以保持静态指令前缀对齐；核查 <code>modality_hash</code> 输入的确定性。</td></tr><tr><td><strong>宕机后分离池卡死</strong></td><td>Prefill/Decode 对端断连后残留未关闭的远端 KV 租约。</td><td>将传输健康探针接入 <code>DisaggregatedKvTransferPort::handle_peer_abort</code>，检查 <code>PeerAbortReport</code> 并回收孤立的 <code>InFlightKvTransfer</code> 页。</td></tr></tbody></table></div>
+<h3 id="快速验证清单layer-45">快速验证清单（Layer 4–5）<a class="anchor" href="#快速验证清单layer-45" aria-label="Link to section">#</a></h3>
 <div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-bash"># 1. Pure-Rust Layer 4 &amp; Layer 5 test suites
 CUDA_VISIBLE_DEVICES= cargo test -p synop-model -p synop-serve
 
 # 2. End-to-end Python parity for Layer 4 (31 recipes, tokenizers, GATE-07) &amp; Layer 5 (serve)
 CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_layer4_5.py \
-  tests/python/test_wave4_parity.py tests/python/test_wave6_parity.py</code></pre></div>
+  tests/python/test_wave4_parity.py tests/python/test_wave6_parity.py</code></pre></div></div></details>
 <hr />
-<p>如需了解 C99/C++20、C#/.NET/Unity、TypeScript、Java/Kotlin 以及 Android/iOS 的推理服务绑定，请参阅 <a href="08-polyglot-interop-and-engines.html">08 — 多语言互操作与游戏/移动端引擎</a>。如需了解将更新后权重热替换进 <code>ServingEngine</code> 的强化学习后训练流水线，请参阅 <a href="05-universal-rl-and-post-training.html">05 — 通用强化学习与后训练</a>。</p><nav class="pager"><a href="03-core-stack-compute-nn-domains.html">&larr; 03. 核心技术栈：HAL、计算与多领域</a><a href="05-universal-rl-and-post-training.html">05. 通用强化学习与后训练 &rarr;</a></nav>
+<p><strong>下一步</strong>：查阅 <a href="08-polyglot-interop-and-engines.html">08 — 多语言互操作与游戏/移动端引擎</a> 获取 C99/C++20、C#/.NET/Unity、TypeScript、Java/Kotlin 及 Android/iOS 推理绑定；查阅 <a href="05-universal-rl-and-post-training.html">05 — 通用强化学习与后训练</a> 了解如何将 RL 后训练权重热更新到 <code>ServingEngine</code>。</p><nav class="pager"><a href="03-core-stack-compute-nn-domains.html">&larr; 03. 核心技术栈：HAL、计算与多领域</a><a href="05-universal-rl-and-post-training.html">05. 通用强化学习与后训练 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-layer-4-模型组织与运行时状态synop-model">1. Layer 4 — 模型组织与运行时状态（synop-model）</a><a class="lvl-3" href="#11-严格三向解耦拓扑-vs-权重-vs-cow-运行时状态">1.1 严格三向解耦：拓扑 vs 权重 vs CoW 运行时状态</a><a class="lvl-3" href="#12-全部-31-种内置模型配方architectureregistrywith-builtins">1.2 全部 31+ 种内置模型配方（ArchitectureRegistry::with_builtins()）</a><a class="lvl-3" href="#13-分步指南加载检查点与原生-rust-分词器">1.3 分步指南：加载检查点与原生 Rust 分词器</a><a class="lvl-2" href="#2-layer-5-生产级推理服务引擎synop-serve">2. Layer 5 — 生产级推理服务引擎（synop-serve）</a><a class="lvl-3" href="#21-连续批处理调度器coresched-execgov-and-transport">2.1 连续批处理调度器（core::sched &amp; exec::gov_and_transport）</a><a class="lvl-3" href="#22-分页-kv-缓存与-mla-显存节省测算corekv-offload-kv">2.2 分页 KV 缓存与 MLA 显存节省测算（core::kv &amp; offload_kv）</a><a class="lvl-3" href="#23-前缀基数树缓存coreprefix-radix">2.3 前缀基数树缓存（core::prefix_radix）</a><a class="lvl-3" href="#24-多-lora-热插拔与无饥饿权重切换execspec-and-lora">2.4 多 LoRA 热插拔与无饥饿权重切换（exec::spec_and_lora）</a><a class="lvl-3" href="#25-投机解码与块扩散解码execspec-and-lora-speculative-bridge">2.5 投机解码与块扩散解码（exec::spec_and_lora &amp; speculative_bridge）</a><a class="lvl-3" href="#26-解码控制与无锁可观测性coredecodeexectelemetry">2.6 解码控制与无锁可观测性（core::decode、exec::telemetry）</a><a class="lvl-3" href="#27-逐步追踪一次完整的引擎迭代">2.7 逐步追踪：一次完整的引擎迭代</a><a class="lvl-2" href="#3-全部-6-大推理服务范式execpipeline-execdisagg">3. 全部 6 大推理服务范式（exec::pipeline &amp; exec::disagg）</a><a class="lvl-2" href="#4-端到端可运行示例">4. 端到端可运行示例</a><a class="lvl-3" href="#41-python分页-kv-四元组前缀基数树缓存-连续批处理-确定性采样">4.1 Python：分页 KV + 四元组前缀基数树缓存 + 连续批处理 + 确定性采样</a><a class="lvl-3" href="#42-rust组装带多-lora-与投机校验的-servingengine">4.2 Rust：组装带多 LoRA 与投机校验的 ServingEngine</a><a class="lvl-2" href="#5-生产环境配置调优清单">5. 生产环境配置调优清单</a><a class="lvl-2" href="#6-常见推理服务故障排查手册">6. 常见推理服务故障排查手册</a><a class="lvl-2" href="#7-快速验证清单layer-45">7. 快速验证清单（Layer 4–5）</a></aside>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-冻结拓扑synop-modelvs-推理引擎synop-serve">1. 冻结拓扑（synop-model）vs 推理引擎（synop-serve）</a><a class="lvl-2" href="#2-请求到-token-的服务生命周期">2. 请求到 Token 的服务生命周期</a><a class="lvl-3" href="#精确无损拒绝采样保证">精确无损拒绝采样保证</a><a class="lvl-2" href="#3-硬件后端选择与权衡">3. 硬件后端选择与权衡</a><a class="lvl-2" href="#4-可运行的推理与多-lora-示例">4. 可运行的推理与多 LoRA 示例</a><a class="lvl-2" href="#5-深度参考">5. 深度参考</a></aside>
   </div>
 
   <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>

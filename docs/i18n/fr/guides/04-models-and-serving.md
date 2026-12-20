@@ -1,220 +1,155 @@
-# 04 — Modèles et service à haut débit (`synop-model` et `synop-serve`)
+# 04 — Modèles & inférence haut débit (`synop-model` & `synop-serve`)
 
-Les couches 4 et 5 assemblent les briques neuronales de la couche 3 en **31+ architectures de modèles de production** (`synop-model`) et les exécutent au sein d'un moteur de service en Rust pur sans dépendance externe (`synop-serve`) couvrant **6 paradigmes d'inférence**. Les deux crates imposent une séparation architecturale stricte (`INV-5`) : **zéro boucle d'entraînement, zéro optimiseur et zéro branchement matériel codé en dur**, afin qu'exactement le même code de service s'exécute à l'identique sur CPU, GPU NVIDIA, Apple Metal UMA, Vulkan et accélérateurs Out-of-Tree (OOT).
-
----
-
-## 1. Couche 4 — Organisation des modèles et état d'exécution (`synop-model`)
-
-### 1.1 Séparation stricte en 3 axes : Topologie vs Poids vs État d'exécution CoW
-
-Les bases de code ML classiques collent la structure du graphe, les tenseurs de poids, les caches KV et les correctifs LoRA dans un unique objet `nn.Module` mutable — ce qui rend la recherche par faisceau, les adaptateurs multi-locataires et le rechargement de poids sans interruption sujets aux erreurs. `synop-model` découpe chaque modèle en **six sous-systèmes orthogonaux** (tous en `#![forbid(unsafe_code)]`) :
-
-| Sous-système | Types cœur | Responsabilité |
-| :--- | :--- | :--- |
-| **1. Topologie figée** (`topology`) | `NetRegistry`, `ModelConfig` (64B), `ModelInstance`, `PathRegistry`, `ModelGraphBuilder` | DAG multi-sous-réseaux immuable (par ex., `VisionEncoder → Projector → CausalDecoder`) avec chemins canoniques `ParamPathId` et liaisons `PortEdgeBinding`. |
-| **2. Poids zéro-copie** (`weights`) | `WeightBank`, `ShardedWeightManifest`, `SafetensorsWeightSource`, `GgufWeightSource`, `AliasGroupVerifier` | Liaisons de poids mappées en mémoire avec protection anti-ZIP-slip sur les partitions, vérification des poids liés et vues `WeightBufferView` zéro-copie. |
-| **3. État d'exécution CoW** (`state`) | `ModelStateContainer`, `StateBank`, `StateEpochStamp` (32B), `StateBranchId` | Conteneur d'état purement fonctionnel Copy-on-Write (`Arc`) avec **`fork_branch` en O(1)** sur 4 emplacements cœur (`KvCache`, `SsmRecurrent`, `Spiking`, `CalibrationAndStats`) ainsi que des emplacements de trajectoire (`DenoisingTrajectorySlot`, `WorldLatentSlot`, `ControlWindowSlot`, `DiscreteDiffusionStateSlot`). |
-| **4. SSOT de précision** (`precision`) | `PrecisionMapManager`, `PathPrecisionEntry` (64B), 14 `QuantRecipePreset`, `KvCachePrecisionSpec` | Règles de précision mixte et quantification par motif glob (`PathGlobMatcher`), `QatStePolicy` et imposition des coordonnées FP32 `GATE-07`. |
-| **5. Adaptateurs sans verrou** (`adapter`) | `AdapterBank`, `AdapterId`, `AdapterOverlayBinding`, `ParamTransform` | Surcouches `LoRA`, `DoRA`, `QLoRA` et `Steering` échangeables à chaud + transformations orthogonales `WeightNorm`/`SpectralNorm`/`SemiStructured2To4` avec **0 octet de duplication des poids de base**. |
-| **6. Modalité et intégrité** (`modality`, `blake2b`) | `ModalityRouter`, `ModalityHash` (32B RFC 7693 `Blake2b256`), `ModalitySpanHeader` (48B), `ActionSafetyBounds` | Hachage adressé par contenu pour le cache préfixe multimodal et écrêtage sûr matériellement (imposition FP32 `GATE-07` pour nuages de points 3D, voxels et tronçons d'actions robotiques). |
-
-> **Pourquoi le `fork_branch` CoW en O(1) est déterminant** : Lors d'une recherche Tree-of-Thought, de rollouts Monte-Carlo ou d'une recherche par faisceau, cloner un cache KV ou un état récurrent SSM de 4 Go saturerait la bande passante mémoire. `StateBank::fork_branch` incrémente un compteur de références `Arc` en quelques nanosecondes ; les pages physiques ne sont copiées que lorsqu'une branche enfant diverge et écrit un nouveau token.
-
-#### Comment précision, intégrité et adaptateurs se composent sans copier les poids
-
-1. **`PrecisionMapManager` et 14 `QuantRecipePreset`** : Au lieu de disperser des appels `.to(bf16)` dans le code du modèle, la couche 4 lie chaque `ParamPathId` à une **`PathPrecisionEntry`** de 64 octets (dtype avant, dtype d'accumulation, format de stockage des poids et dtype du cache KV). `PathGlobMatcher` vous permet d'écrire des règles déclaratives (par ex., `"*.layers.*.mlp.*"` → `Nvfp4E2M1`, `"*.lm_head"` → `BF16`, tandis que `GATE-07` épingle inconditionnellement les coordonnées 3D et tronçons d'actions robotiques en `F32`).
-2. **Intégrité RFC 7693 `Blake2b256` et `ModalityHash`** : Les partitions de poids comme les charges multimodales (images, trames audio, nuages de points 3D) reçoivent une empreinte de 32 octets via `Blake2b256` en Rust pur. Tout basculement silencieux de bit dans un checkpoint ou toute image discordante produit un hachage distinct avant même le lancement d'un seul noyau.
-3. **`AdapterBank` zéro-copie et `ScopedAdapterOverlay`** : Les adaptateurs fine-tunés `LoRA`, `DoRA`, `QLoRA` et `Steering` vivent dans une banque d'instantanés sans verrou indexée par `AdapterId`. Attacher un adaptateur à une passe avant crée un `ScopedAdapterOverlay` (`INV-5` : **0 octet de copie des poids de base**), et les `ParamTransform` orthogonales (`WeightNorm`, `SpectralNorm`, `SemiStructured2To4`, `ScaleShift`) se composent proprement par-dessus.
-
-### 1.2 Les 31+ recettes de modèles intégrées (`ArchitectureRegistry::with_builtins()`)
-
-`ArchitectureRegistry::with_builtins()` livre **31 implémentations concrètes de `ModelArchitectureRecipe`** couvrant 35+ `model_type` HuggingFace via un parseur JSON RFC 8259 sans crate externe (`HfConfig::from_json_str`) :
-
-| Modalité / Paradigme | Structures de recettes intégrées (`synop_model::recipe`) | Familles de modèles prises en charge (`model_type`) |
-| :--- | :--- | :--- |
-| **LLM autorégressifs et de pointe** | `CausalGqaDecoderRecipe`, `DeepSeekMlaRecipe`, `DeepSeekV4Recipe`, `Qwen4FrontierRecipe`, `KimiK3Recipe`, `RaonHelmertMhcRecipe`, `NemotronLatentMoeRecipe`, `MiniMaxM4Msa2Recipe`, `LoopedTransformerRecipe`, `MultilingualEncoderRecipe`, `MultilingualEncDecRecipe` | Llama 1/2/3/4, Qwen 2/2.5/3/4, Mistral, Mixtral, Gemma 1/2/3, GPT-2/NeoX, Phi, DeepSeek V2/V3/V4 (MLA + MoE), KRAFTON Raon (mHC Helmert), Kimi-K3, Nemotron Latent MoE, MiniMax MSA-2, BERT/XLM-R/BGE/T5 |
-| **Séquences linéaires, SSM et hybrides** | `HybridSsmRecipe`, `LinearAttentionHybridRecipe`, `TttTitansRecipe`, `HNetRecipe` | Mamba, Mamba-2 (SSD), RWKV-7, Gated DeltaNet / KDA, Transformer-SSM hybride, TTT-Linear / Titans, découpage dynamique H-Net |
-| **Vision et multimodal** | `ConvNeXtVisionRecipe`, `MultimodalVlmRecipe` | ConvNeXt, ViT, DINOv2, SigLIP, CLIP, Vision-Langage (`VLM` avec `EncoderProjectorBridge`), Deformable DETR |
-| **Diffusion, flux et DLM discret** | `DiffusionFlowDiTRecipe`, `LLaDARecipe`, `TiDARRecipe`, `DiffusionGemmaRecipe` | DiT, Flux, SD3 / Rectified Flow, Wan Video DiT, LLaDA, TiDAR (hybride AR/diffusion 1 passe), Diffusion-Gemma |
-| **Audio et parole** | `ConformerAudioRecipe`, `RnntConformerAsrRecipe` | Whisper, Conformer-ASR, transducteurs streaming RNN-T, Codec-LM audio multi-dictionnaires (RVQ/FSQ) |
-| **Modèles du monde et IA physique / Robotique** | `WorldModelRecipe`, `PhysicalVlaRecipe` | Modèles du monde Cosmos / Genie / DIAMOND / V-JEPA2-AC, politiques robotiques VLA avec `ActionSafetyBounds` |
-| **3D, scientifique et neuromorphique** | `GaussianSplatting3dRecipe`, `InstantNgpNerfRecipe`, `Fno2dPdeRecipe`, `GraphTransformerGpsRecipe`, `SpikformerRecipe`, `AelifNeuromorphicRecipe` | 3DGS, NeRF HashGrid Instant-NGP, solveurs EDP FNO-2D, Transformers de graphes équivariants GPS, Spikformer, SNN AELIF |
-
-### 1.3 Étape par étape : chargement de checkpoints et tokéniseurs Rust natifs
-
-Chaque chargement de checkpoint suit un **pipeline de vérification en 4 étapes sans pickle** :
-
-1. **Analyser `config.json` et construire la topologie figée** : Appelez `HfConfig::from_json_str` et `ArchitectureRegistry::with_builtins().build_from_config(&cfg, seed)` pour produire une `BuiltArchitecture` munie de `ParamPathId` canoniques et d'un `WeightKeyMapper` qui fait correspondre les noms de tenseurs HuggingFace/GGUF aux chemins SynOP.
-2. **Mapper les poids en mémoire en toute sécurité** :
-   - **Safetensors v1** : Ouvrez des fichiers `.safetensors` uniques ou partitionnés via `ShardedWeightManifest` + `SafetensorsWeightSource`. Chaque nom de fichier de partition passe par `synop_hal::PathNormalizer` (bloquant toute traversée ZIP-slip `../`), et chaque tranche tensorielle est vérifiée aux bornes et éventuellement vérifiée finie.
-   - **GGUF v3** : Ouvrez des fichiers `.gguf` quantifiés via `GgufWeightSource` (`Q4_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_0`, `IQ2_XXS`, `BF16`, `F16`, `F32`). Les blocs restent empaquetés en place dans `WeightBank` — aucune expansion préalable en float32.
-3. **Vérifier l'intégrité et attacher d'éventuels adaptateurs** : Calculez une empreinte RFC 7693 `Blake2b256` de 32 octets sur les en-têtes/tenseurs du checkpoint, vérifiez les poids liés via `AliasGroupVerifier` et enregistrez les adaptateurs LoRA/DoRA dans `AdapterBank` sans toucher aux tampons de poids de base.
-4. **Charger un tokéniseur natif sans crate externe** : `TokenizerLoader` / `TokenizerRegistry` analyse nativement `tokenizer.json` de HuggingFace pour les trois grands algorithmes :
-   - **`ByteLevelBpeTokenizer`** (GPT-2/Llama-3/Qwen/DeepSeek, utilisant `gpt2_byte_to_unicode`)
-   - **`WordPieceTokenizer`** (BERT/BGE/E5, préfixes de continuation `##`)
-   - **`UnigramTokenizer`** (segmentation de Viterbi SentencePiece / T5 / Gemma / XLM-R)
-
-```python
-import json
-from synop import model
-
-# 1. Build a live architecture from HuggingFace config.json
-reg = model.ArchitectureRegistry.with_builtins()
-cfg = model.HfConfig.from_json_str(json.dumps({
-    "model_type": "llama", "architectures": ["LlamaForCausalLM"],
-    "vocab_size": 32000, "hidden_size": 512, "intermediate_size": 1536,
-    "num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 2,
-}))
-built = reg.build_from_config(cfg, seed=7)
-print(f"Built {built.family_name}: {built.subnet_count} subnets, {built.param_count:,} params")
-
-# 2. Load a native Rust tokenizer directly from HF tokenizer.json (zero tokenizers/Rust crate deps)
-tok = model.Tokenizer.from_hf_tokenizer_json(json.dumps({
-    "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
-              "vocab": {"[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "synop": 3, "serve": 4, "##ing": 5}},
-    "added_tokens": [{"id": 1, "content": "[CLS]", "special": True},
-                     {"id": 2, "content": "[SEP]", "special": True}],
-    "normalizer": {"lowercase": True},
-}))
-ids = tok.encode("SynOP serving", add_special_tokens=False)   # -> [3, 4, 5]
-text = tok.decode(ids, skip_special_tokens=True)              # -> "synop serving"
-```
+:::tldr
+- **Objectif** | Assembler plus de 31 architectures de production dans `synop-model` (Couche 4) et les servir selon 6 paradigmes d'inférence dans `synop-serve` (Couche 5).
+- **Ordre** | Analyser `config.json` en topologie figée → mapper `WeightBank` & attacher `PrecisionMap`/`AdapterBank` → exécuter le batching continu avec KV paginé, réutilisation radix de préfixes et décodage spéculatif.
+- **Garantie** | Séparation stricte `INV-5` (zéro boucle d'entraînement, zéro optimiseur, zéro copie des poids de base pour LoRA/forks CoW) et échantillonnage par rejet mathématiquement sans perte.
+:::
 
 ---
 
-## 2. Couche 5 — Moteur de service de production (`synop-serve`)
+## 1. Topologie figée (`synop-model`) vs moteur d'inférence (`synop-serve`)
 
-`synop-serve` orchestre les requêtes entrantes à travers un pipeline déterministe sans verrou conçu pour maximiser l'utilisation GPU/CPU tout en respectant des SLO stricts de latence TTFT (Time-To-First-Token) et TPOT (Time-Per-Output-Token).
+`synop-model` impose `#![forbid(unsafe_code)]` et sépare structure de graphe immuable, poids mappés en mémoire, état runtime Copy-on-Write, règles de précision et adaptateurs interchangeables à chaud dans des banques orthogonales. `synop-serve` consomme ces banques en lecture seule sous `INV-5` sans aucun branchement matériel codé en dur.
 
 ```mermaid
-flowchart LR
-    REQ["Requêtes entrantes<br/>(Texte / Image / Vidéo / Audio)"] --> SCH["Ordonnanceur de<br/>batching continu"]
-    SCH --> RAD["Cache Radix de préfixes<br/>(KV de prompt partagé)"]
-    SCH --> PKV["Allocateur de blocs KV paginés<br/>(Zéro fragmentation)"]
-    SCH --> LORA["Routeur Multi-LoRA<br/>(Adaptateurs par requête)"]
-    RAD & PKV & LORA --> EXEC["Moteur d'exécution<br/>(Prefill / Decode / Désagrégé)"]
-    EXEC --> SPEC["Vérificateur spéculatif<br/>(DSpark / DFlash / MTP)"]
-    SPEC --> OUT["Flux de sortie + Télémétrie"]
+flowchart TD
+    subgraph L4["Couche 4 — synop-model (Topologie figée &amp; Banques)"]
+        TOPO["Topologie figée<br/>NetRegistry &amp; 31+ recettes"]
+        WB["WeightBank<br/>Mmap zéro-copie"]
+        SB["StateBank<br/>Forks CoW O(1)"]
+        PM["PrecisionMap<br/>14 préréglages Quant"]
+        AB["AdapterBank<br/>LoRA sans verrou"]
+        TOPO --> WB
+        TOPO --> SB
+        TOPO --> PM
+        TOPO --> AB
+    end
+
+    subgraph L5["Couche 5 — synop-serve (Moteur d'inférence pur)"]
+        RADIX["PrefixRadixCache<br/>Clé 4-uplet &amp; KV paginé"]
+        EXEC["ContinuousBatch &amp; SGMV<br/>1x Base GEMM + LoRA"]
+        SPEC["Vérificateur spéculatif<br/>8 stratégies &amp; rollback"]
+        OUT["TokenStreamFrame<br/>FSM grammaire + Télémétrie"]
+        RADIX --> SPEC
+        EXEC --> SPEC
+        SPEC --> OUT
+    end
+
+    WB --> EXEC
+    PM --> EXEC
+    AB --> EXEC
+    SB --> RADIX
+    SB --> EXEC
 ```
 
-### 2.1 Ordonnanceur de batching continu (`core::sched` et `exec::gov_and_transport`)
+:::cards
+@card [POIDS] `WeightBank` (zéro-copie)
+Mappe directement Safetensors v1 unique ou fragmenté (`ShardedWeightManifest`, `SafetensorsWeightSource`) et GGUF v3 quantifié (`GgufWeightSource`) via `WeightBufferView` sans décompression float32. Applique le blocage ZIP-slip `PathNormalizer`, les contrôles de poids liés `AliasGroupVerifier` et les empreintes d'intégrité `Blake2b256` RFC 7693 sur 32 octets.
 
-Le batching statique force les requêtes rapides à attendre la séquence la plus longue du lot, gaspillant 50 à 80 % des FLOPs de l'accélérateur. `ContinuousBatchScheduler` ordonnance à la **granularité de l'itération (pas de token)** :
+@card [ÉTAT] `StateBank` (forks CoW $O(1)$)
+`ModelStateContainer` fonctionnel sur `Arc` (`StateEpochStamp` 32 o, `StateBranchId`) offrant `fork_branch` à la nanoseconde pour le beam search et Tree-of-Thought. Couvre 4 emplacements de base (`KvCache`, `SsmRecurrent`, `Spiking`, `CalibrationAndStats`) et 4 emplacements trajectoire (`DenoisingTrajectorySlot`, `WorldLatentSlot`, `ControlWindowSlot`, `DiscreteDiffusionStateSlot`).
 
-- **Pré-remplissage découpé via `TokenBudgetPlanner` 48B** : Découpe les longs prompts (par ex., 16k tokens) en tronçons bornés (par ex., 512–2048 tokens) et les regroupe avec les tokens de décodage actifs dans un seul `StepSchedulePlan`. Cela empêche un unique prompt massif de bloquer la TPOT de décodage pour tous les autres utilisateurs.
-- **Préemption (`PreemptionCoordinator`)** : Lorsque les pages KV viennent à manquer, les séquences de faible priorité sont préemptées selon une `PreemptionPolicy` configurable (échange des pages vers la RAM hôte ou recalcul à la reprise) plutôt que de faire planter le lot par OOM.
-- **Gouvernance SLA multi-locataires (`AdmissionGovernanceController`)** : Applique des budgets exacts **`TenantSlaPolicy` de 48 octets** (`ttft_slo_us`, `tpot_slo_us`, `max_in_flight_reqs`, `max_tokens_per_sec`, `max_kv_pages`, file équitable pondérée WFQ `fair_share_weight` et `priority_tier`).
+@card [PRÉCISION] `PrecisionMap` (SSOT déclaratif)
+`PrecisionMapManager` relie chaque `ParamPathId` canonique à une `PathPrecisionEntry` de 64 o via `PathGlobMatcher` (`"*.layers.*.mlp.*"` → `Nvfp4E2M1`, `"*.lm_head"` → `BF16`). Intègre 14 `QuantRecipePreset`, `KvCachePrecisionSpec`, `QatStePolicy` et l'épinglage inconditionnel `F32` des coordonnées sous `GATE-07`.
 
-### 2.2 Cache KV paginé et calcul d'économie mémoire MLA (`core::kv` et `offload_kv`)
+@card [ADAPTATEURS] `AdapterBank` (surcouches sans verrou)
+Stocke les adaptateurs `LoRA`, `DoRA`, `QLoRA` et `Steering` interchangeables à chaud indexés par `AdapterId` (`AdapterOverlayBinding`, `ScopedAdapterOverlay`) avec **0 octet de duplication des poids de base**. Compose des `ParamTransform` orthogonaux (`WeightNorm`, `SpectralNorm`, `SemiStructured2To4`, `ScaleShift`).
+:::
 
-Au lieu de réserver un tampon KV contigu `[max_seq_len]` par requête (ce qui gaspille 60 à 80 % de VRAM en fragmentation interne/externe), **`PagedKvPool`** découpe la VRAM en blocs physiques de taille fixe décrits par **`KvBlockQuantDesc`** (48B, prenant en charge `F32`, `BF16`, `F16`, `FP8` et KV quantifié). **`KvCacheManager`** associe les positions logiques de chaque séquence aux `PagedBlockId` physiques via une `PagedKvBlockTable` protégée par des **`PageLeaseGuard`** RAII (empêchant tout use-after-free pendant le décodage asynchrone ou le retour arrière spéculatif via **`KvRewindReceipt`** 32B).
-
-#### Calcul mémoire concret : GQA standard vs Attention paginée MLA absorbée
-
-Considérons un modèle de 64 couches avec `hidden_size = 5120`, `head_dim = 128`, cache KV `BF16` (2 octets/élément) et un **contexte de 32,768 tokens** :
-
-| Architecture d'attention | Noyau de service (`synop-compute`) | Octets KV / Token / Couche | RAM KV totale (1 séq @ 32k) | Séq 32k concurrentes dans un pool KV de 48 Go |
-| :--- | :--- | :--- | :---: | :---: |
-| **MHA standard** (`40` têtes KV) | `paged_attention_splitk` | `2 × 40 × 128 × 2B = 20,480 B` | **42.9 GB** | 1 séq |
-| **GQA-8** (`8` têtes KV, ex. Llama-3) | `paged_attention_splitk` | `2 × 8 × 128 × 2B = 4,096 B` | **8.59 GB** | 5 séq |
-| **MLA absorbée** (`d_c = 512`, `d_rope = 64`, DeepSeek V2/V3/V4) | `absorbed_mla_paged_attention` | `(512 + 64) × 2B = 1,152 B` | **2.42 GB** | **19 séq** (3.6× par rapport à GQA, 17.8× par rapport à MHA) |
-| **MLA absorbée + KV FP8** (`1B` / élem) | `absorbed_mla_paged_attention` | `(512 + 64) × 1B = 576 B` | **1.21 GB** | **39 séq** |
-
-Pour les contextes creux ultra-longs (`MSA-2`), **`OffloadedSparseKvPrefetcher`** prépare de manière asynchrone les pages KV froides (`MSA2_OFFLOAD_BLOCK_TOKENS` / `MSA2_OFFLOAD_PAGE_BYTES`) depuis la RAM hôte avant l'attention grâce à des tickets d'anticipation (`LookaheadPrefetchTicket`).
-
-### 2.3 Cache Radix de préfixes (`core::prefix_radix`)
-
-Les prompts système partagés, schémas d'outils, exemples few-shot et branches Tree-of-Thought représentent souvent 70 à 95 % des tokens d'un prompt. **`PrefixRadixCache`** stocke les pages KV calculées dans un arbre radix indexé par un **quadruplet `RadixEdgeKey` résistant aux collisions** :
-
-1. **Tronçon d'IDs de tokens** (tranche exacte alignée sur la taille de page)
-2. **`adapter_slot_id`** (empêche un adaptateur LoRA A de fuiter des états KV en cache vers un adaptateur B)
-3. **`ModalityHash` de 32 octets (BLAKE2b-256)** (empêche deux images ou extraits audio différents partageant les mêmes tokens de remplacement `<image>` d'entrer en collision !)
-4. **Étiquette de précision / quantification KV**
-
-Sous pression mémoire, **`PrefixRadixCache`** porte la **priorité d'éviction OOM 8 (évincé EN PREMIER)** via **`RadixEvictionGuard`** — les blocs de préfixes en cache non référencés sont récupérés immédiatement avant qu'aucune requête active ne soit jamais préemptée.
-
-### 2.4 Échange à chaud Multi-LoRA et bascule de poids sans famine (`exec::spec_and_lora`)
-
-**`MultiLoraBatchDispatcher`** sert des dizaines de modèles fine-tunés clients au sein d'un **unique lot continu** avec **0 octet de duplication du modèle de base** :
-1. Épingle un instantané immuable `Arc<AdapterOverlayBinding>` issu de `AdapterBank` de couche 4.
-2. Regroupe les tokens du lot par `adapter_slot_id` dans des descripteurs GPU POD exacts de **48 octets `SgmvSegmentEntry`** (`SgmvBatchDescriptor`).
-3. Exécute **1× GEMM de base figé partagé** (dense BF16/FP8 ou quantifié Q4/NVFP4) sur l'ensemble du lot, puis ajoute le delta bas rang `LoRA` / `DoRA` / `Steering` de chaque segment (`ΔW·x = (α/r) · B(A·x)`).
-
-Lorsque le post-entraînement RL ou la CI publie de nouveaux poids de base, **`WeightHotSwapCoordinator`** bascule atomiquement la génération active (`WeightSwapReceipt`, 48B embarquant un `HalEventToken` de 24B) sans interrompre les flux en cours.
-
-### 2.5 Décodage spéculatif et par diffusion de blocs (`exec::spec_and_lora` et `speculative_bridge`)
-
-Le décodage autorégressif est limité par la bande passante mémoire (lire des dizaines de Go de poids pour générer 1 token). **`SpeculativeDecodeCoordinator`** (et **`FrontierSpeculativeBridge`**) transforme le décodage en une étape de vérification par lots limitée par le calcul en s'appuyant sur l'un des **8 modes `SpecDraftStrategy` intégrés** :
-
-- **`DSparkConfidence`** (`DSparkConfidenceDrafter` L3 + `HardwareAwareConfidenceScheduler`) : Brouillon semi-AR RNN à portes bas rang qui ajuste dynamiquement la longueur de brouillon `K` à partir du roofline matériel et de la confiance par token.
-- **`DFlashBlockDiffusion`** (`DFlashBlockDiffusionDrafter` L3) : Brouillon par diffusion de blocs non causal en 1 passe avec injection KV cible multi-couches.
-- **`MtpChain`** (`MtpModuleChain` L3) : Têtes natives Multi-Token Prediction de DeepSeek-V3 / Raon attachées directement au tronc cible.
-- **`TiDarSelfDraft`** : Vérification causale + brouillon bidirectionnel hybride en 1 seule passe avant.
-- Les stratégies classiques **`DraftModel`**, **`MedusaHeads`**, **`EagleTree`** et **`PromptNgram`** (brouillon par recherche pour l'édition de code / RAG).
-
-#### Garantie exacte d'échantillonnage par rejet sans perte
-
-Étant donné `K` tokens brouillons `x_1, …, x_K` échantillonnés depuis la distribution brouillon `q(x)` et une seule passe avant cible par lots produisant `p(x_1), …, p(x_{K+1})` :
-- Pour chaque position `i = 1..K`, tirez une variable uniforme déterministe `u_i ~ Uniform(0, 1)` depuis **`Philox4x32`** sans état (`StatelessTokenSampler`) et acceptez `x_i` ssi `u_i <= min(1, p(x_i) / q(x_i))`.
-- Au premier rejet `j`, échantillonnez un token de correction résiduel depuis `norm(max(0, p(x) - q(x)))` et **rembobinez atomiquement À LA FOIS `KvCacheManager` (`KvRewindReceipt`) ET `PagedStatePool` (retour arrière d'instantané CoW SSM/SNN)** jusqu'à la position `j`.
-- **Théorème mathématique** : Le flux de tokens résultant est **prouvé identique en distribution** à l'échantillonnage à partir du modèle cible seul — zéro dégradation de qualité, tout en offrant un débit de décodage 2 à 4× supérieur.
-
-#### Choisir la bonne stratégie spéculative (`SpecDraftStrategy`)
-
-| Stratégie | Params / Mémoire suppl. | Nécessite un checkpoint brouillon séparé ? | Meilleure charge et régime de lot |
-| :--- | :--- | :---: | :--- |
-| **`DSparkConfidence`** | Minuscule brouillon RNN à portes | Oui (brouillon léger) | Chat LLM interactif général (`batch 1–16`) ; `HardwareAwareConfidenceScheduler` adapte automatiquement `K` par token. |
-| **`DFlashBlockDiffusion`** | Tête de bloc non causale légère | Oui (brouillon diffusion par blocs) | Raisonnement / longue génération CoT où 8–16 tokens brouillons parallèles amortissent les poids cibles lourds. |
-| **`MtpChain`** | Têtes de projection MTP natives | Non (inclus dans DeepSeek-V3 / Raon) | Accélération native sans configuration dès que le checkpoint de base contient déjà les poids `MtpDepthHead`. |
-| **`TiDarSelfDraft`** | 0 param suppl. | Non (auto-brouillon en 1 passe) | Modèles hybrides AR/diffusion (`TiDARRecipe`) vérifiant les tokens précédents tout en rédigeant simultanément le bloc suivant. |
-| **`DraftModel`** | Petit modèle compagnon (ex. 1B pour 70B) | Oui (même tokéniseur requis) | Décodage spéculatif classique lorsqu'un petit modèle frère existe dans la même famille. |
-| **`EagleTree` / `MedusaHeads`** | Arbre de caractéristiques / multi-têtes | Oui (têtes entraînées) | Haut taux d'acceptation sur les tâches de code/maths à basse température via vérification arborescente (`SpecTreeCandidate`). |
-| **`PromptNgram`** | 0 param suppl. | Non | Édition de code, résumé RAG et réécriture de documents où les tokens de sortie recopient des segments du prompt. |
-
-### 2.6 Contrôles de décodage et observabilité sans verrou (`core::decode`, `exec::telemetry`)
-
-- **Échantillonnage déterministe et contraintes grammaticales** : `StatelessTokenSampler` (`Philox4x32` garantit des sorties invariantes à la taille du lot), `LogitProcessorChain` (`NoRepeatNGramLogitsProcessor`, `TypicalLogitsWarper`, `EpsilonLogitsWarper`, `EtaLogitsWarper`), **`GrammarBitmaskFsm`** à 32× `BitPackedWord` pour le décodage contraint JSON/regex sans surcoût, `StopCriteriaEvaluator` et `ByteVocabDetokenizer` UTF-8 en streaming.
-- **Télémétrie sans verrou** : `LiveTelemetrySidecar` collecte des quantiles de latence **`LockFreeHdrHistogram`** à 256 compartiments (TTFT & TPOT p50/p95/p99) sur un **`BoundedTelemetryRing`** MPSC de Vyukov (`KvLayerTelemetryRec` 32B) et expose **`ServingSloSnapshot`** pour les autoscalers et `synop-inspect`.
-
-### 2.7 Trace étape par étape : une itération complète du moteur
-
-Pour voir comment tous les sous-systèmes de couche 5 s'imbriquent sans verrous ni blocages, suivons un pas à l'échelle de la milliseconde au sein de `ServingEngine` :
-
-1. **Admission et vérification SLA** : Les requêtes entrantes arrivent dans `EngineCoreQueue` et passent par `AdmissionGovernanceController::admit`, qui applique les poids WFQ `TenantSlaPolicy` par locataire, les plafonds de requêtes en vol et les plafonds de pages KV (`FLAG_REJECT_ON_SLO_BREACH` ou `FLAG_ALLOW_PREEMPT`).
-2. **Recherche dans le cache Radix de préfixes** : Pour chaque requête nouvellement admise, `PrefixRadixCache::match_prefix` parcourt l'arbre radix à quadruplet `(tokens, adapter_slot_id, mm_hash, kv_precision)` et rattache directement les `PagedBlockId` physiques existants à la `PagedKvBlockTable` de la séquence — économisant 100 % du calcul de pré-remplissage sur les pages correspondantes.
-3. **Planification de l'itération** : `ContinuousBatchScheduler::plan_next_step` utilise `TokenBudgetPlanner` pour empaqueter `(tokens de décodage actifs) + (tranches de pré-remplissage découpées)` dans un seul `StepSchedulePlan`. Si `PagedKvPool` ne peut satisfaire les nouveaux baux de pages, `RadixEvictionGuard` récupère d'abord les pages préfixes inactives de priorité 8 ; ce n'est que si les blocs libres restent insuffisants que `PreemptionCoordinator` évince la séquence active la moins prioritaire.
-4. **Exécution par lots + SGMV Multi-LoRA** : Le moteur d'exécution lance **1× passe du modèle de base figé** (compartimentée CUDA Graph via `DecodeGraphBucketRunner` pour les lots de décodage, ou `flash_attn_varlen` pour le pré-remplissage irrégulier) tandis que `MultiLoraBatchDispatcher` superpose à la volée les deltas d'adaptateurs `SgmvSegmentEntry` par requête.
-5. **Vérification spéculative et retour arrière atomique** : Si la spéculation est active, `SpeculativeDecodeCoordinator` vérifie `K` tokens brouillons en une passe avant, exécute l'échantillonnage par rejet sans état `Philox4x32` et rembobine atomiquement à la fois `KvCacheManager` (`KvRewindReceipt`) et `PagedStatePool` (pour les modèles hybrides SSM/SNN) si le token `j < K` est rejeté.
-6. **Filtrage grammatical, détokénisation et streaming** : `GrammarBitmaskFsm` masque les tokens invalides avant que `StatelessTokenSampler` ne sélectionne le token suivant, `StopCriteriaEvaluator` vérifie les séquences EOS/d'arrêt, `ByteVocabDetokenizer` émet de l'UTF-8 valide de manière incrémentale dans une trame `TokenStreamFrame` de 32 octets sur `ServingTransportPort`, et `LiveTelemetrySidecar` enregistre la latence du pas sans bloquer le chemin chaud.
+> **Intégrité multimodale & tokenizers natifs** : `ModalityRouter` calcule l'empreinte des charges image, audio et 3D dans un `ModalityHash` 32 o (`Blake2b256`) + `ModalitySpanHeader` 48 o, tandis que `ActionSafetyBounds` borne les sorties VLA robotiques sous `GATE-07`. `TokenizerLoader`/`TokenizerRegistry` lisent `tokenizer.json` HuggingFace nativement sans crate externe sur `ByteLevelBpeTokenizer`, `WordPieceTokenizer` et `UnigramTokenizer`.
 
 ---
 
-## 3. Les 6 paradigmes de service (`exec::pipeline` et `exec::disagg`)
+## 2. Cycle de vie requête-vers-jeton
 
-`PipelineRegistry` expose un trait uniforme `ServingPipeline` (`0 E0191`) à travers six paradigmes de déploiement en production :
+`ServingEngine` pilote les requêtes entrantes dans une boucle par itération sans verrou qui entrelace tranches de prefill découpées et jetons de décodage actifs afin de protéger les SLO TTFT et TPOT.
 
-| # | Paradigme de service | Pipeline / Primitives intégrés | Recette concrète de déploiement |
-| :-: | :--- | :--- | :--- |
-| **1** | **Streaming de tokens autorégressif** | `AutoregressivePipeline`, `ContinuousBatchScheduler`, `PagedKvPool`, `PrefixRadixCache`, `SpeculativeDecodeCoordinator` | LLM et VLM ; activez le pré-remplissage découpé (`TokenBudgetPlanner`), le KV paginé FP8/BF16, le cache de préfixes pour prompts système et le brouillon `MtpChain`/`DSparkConfidence`. |
-| **2** | **Débruitage itératif / Flux et Diffusion discrète** | `DenoisingFlowPipeline` (`NoiseFlowScheduler`, `DenoisingTrajectorySlot`), `DiscreteDiffusionPipeline` (`LLaDA`/`TiDAR`) | Image/Vidéo DiT, Flux, SD3 Rectified Flow, générateurs DMD2/sCM en 1–4 pas ; épinglez les graines `Philox4x32` par requête pour des graines reproductibles sur les pas CFG par lots. |
-| **3** | **Audio / Parole, Rollout du monde et Contrôle temps réel** | `AutoregressivePipeline` (Encodeur-Décodeur/Codec-LM), `WorldRolloutPipeline`, `RealtimeControlPipeline` (`ActionSafetyBounds` + arrêt d'urgence NaN) | ASR streaming Whisper/Conformer-RNNT, rollouts latents Cosmos/Genie, ou boucles de contrôle robotique VLA 10–500 Hz avec SLA d'échéance dure à la microseconde suivis par `LockFreeHdrHistogram`. |
-| **4** | **Lots d'embeddings et de reranking** | `EncoderPipeline` (`MeanPool` / `ClsPool` / `LastTokenPool` + normalisation L2) | Encodeurs bidirectionnels BERT, XLM-R, BGE et E5 à haut débit ; désactivez l'allocation KV (`total_blocks = 0`) et maximisez l'empaquetage irrégulier `flash_attn_varlen`. |
-| **5** | **Prefill / Decode désagrégé** | `DisaggregatedKvTransferPort`, `DisaggConfig`, `KvTransferBackend`, `CoalescedPageRun` (32B), `handle_peer_abort` | Un **Pool Prefill** dédié (limité par le calcul, hauts TFLOPS) diffuse des plages de pages KV coalescées couche par couche vers un **Pool Decode** (limité par la bande passante, grande capacité HBM) ; les abandons de pairs libèrent proprement les baux sans défaillances en cascade. |
-| **6** | **Binaire unique Edge / Mobile / Jeu** | `GgufWeightSource` (`Q4_0`/`Q4_K`), `ServingEngine`, `InMemoryFrameTransport` (`TokenStreamFrame` 32B) | Binaire unique sans dépendance sur CPU AVX2/NEON, Apple Metal UMA, Android AAR, iOS XCFramework, Unity UPM et Unreal Engine 5 (`-fno-exceptions -fno-rtti`). |
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Client as Client
+    participant Batcher as ContinuousBatcher
+    participant Radix as RadixPrefixCache
+    participant KvPool as PagedKvPool
+    participant Forward as Forward / SGMV
+    participant Sampler as PhiloxSampler
 
-#### Zoom approfondi : Prefill/Decode désagrégé et sûreté temps réel dur
+    Client->>Batcher: Soumettre requête (TenantSlaPolicy)
+    Batcher->>Radix: match_prefix(RadixEdgeKey 4-uplet)
+    Radix-->>Batcher: Attacher PagedBlockIds en cache
+    Batcher->>KvPool: Louer pages neuves (PageLeaseGuard)
+    Batcher->>Forward: StepSchedulePlan (prefill découpé + decode)
+    Forward->>Sampler: 1x Base GEMM + logits SGMV (+ K brouillons)
+    Note over Sampler: GrammarBitmaskFsm + rejet sans perte
+    Sampler-->>KvPool: KvRewindReceipt si rejet (rollback atomique)
+    Sampler-->>Client: TokenStreamFrame 32 o + HdrHistogram
+```
 
-- **Service désagrégé (`exec::disagg`)** : Les longs prompts sont limités par le calcul alors que le décodage est limité par la bande passante HBM. Les séparer entre pools Prefill (`DisaggRole::Prefill`) et Decode (`DisaggRole::Decode`) empêche les pics de TTFT de dégrader la TPOT. `DisaggregatedKvTransferPort` fusionne les indices de pages contigus en descripteurs **`CoalescedPageRun`** de 32 octets, vérifie les autorisations de slab distantes (`VerifiedRemoteSlabGrant`) et diffuse les couches KV de manière asynchrone via `KvTransferBackend` (RDMA/NVLink/IPC/InProcess). Si un pair plante en plein vol, `handle_peer_abort` renvoie un `PeerAbortReport` et libère chaque bloc loué de manière déterministe.
-- **Contrôle VLA et robotique temps réel dur (`RealtimeControlPipeline`)** : Pour les boucles de contrôle physique à 10–500 Hz, des sorties `NaN` silencieuses ou des deltas de couple non bornés sont physiquement dangereux. `RealtimeControlPipeline` applique des SLA d'échéance à la microseconde, écrête chaque tronçon d'action prédit à travers **`ActionSafetyBounds`** (`lower`, `upper` et `max_abs_delta` par pas) et déclenche un repli d'arrêt d'urgence déterministe à vitesse nulle sur tout tenseur non fini.
-- **Sortie structurée contrainte (`GrammarBitmaskFsm`)** : Construit à partir de 32× ensembles de bits `BitPackedWord` de couche 0, `GrammarBitmaskFsm` applique des masques exacts de schéma JSON ou de grammaire d'appels d'outils directement sur les logits en quelques microsecondes — zéro retour arrière regex Python ni synchronisation hôte-périphérique supplémentaire.
+:::steps
+#### 1. Charger topologie, poids et tokenizer
+Analysez `config.json` via `HfConfig::from_json_str` et construisez une `BuiltArchitecture` figée (`NetRegistry`, `ModelConfig` 64 o, `ModelInstance`, `PathRegistry`, `WeightKeyMapper`) avec `ArchitectureRegistry::with_builtins().build_from_config(&cfg, seed)`. Mappez les poids Safetensors/GGUF, vérifiez les empreintes `Blake2b256` et chargez le tokenizer natif.
+
+#### 2. Attacher les règles de précision et les adaptateurs Multi-LoRA
+Associez les règles de quantification par glob dans `PrecisionMapManager` et enregistrez les adaptateurs clients dans `AdapterBank`. `MultiLoraBatchDispatcher` épingle des instantanés `Arc<AdapterOverlayBinding>` immuables et regroupe les jetons du lot par `adapter_slot_id` en descripteurs GPU POD `SgmvSegmentEntry` de 48 o (`SgmvBatchDescriptor`), tandis que `WeightHotSwapCoordinator` remplace les poids de base de manière atomique via `WeightSwapReceipt` 48 o (intégrant un `HalEventToken` 24 o).
+
+#### 3. Admettre les requêtes, réutiliser les préfixes et découper le prefill
+`AdmissionGovernanceController::admit` applique les budgets WFQ `TenantSlaPolicy` de 48 o (`ttft_slo_us`, `tpot_slo_us`, `max_in_flight_reqs`, `max_tokens_per_sec`, `max_kv_pages`, `fair_share_weight`, `priority_tier`). `PrefixRadixCache::match_prefix` évite le prefill sur les pages correspondant au 4-uplet `(tokens, adapter_slot_id, ModalityHash, kv_precision)` ; `ContinuousBatchScheduler::plan_next_step` compacte prefill découpé (`TokenBudgetPlanner` 48 o) + jetons de décodage, récupérant les pages de préfixe inactives de priorité 8 (`RadixEvictionGuard`) avant que `PreemptionCoordinator` ne préempte une séquence active.
+
+#### 4. Exécuter le décodage paginé, vérifier la spéculation et diffuser
+Lancez 1× passe de base figée (paniers CUDA Graph `DecodeGraphBucketRunner` en décodage, `flash_attn_varlen` en prefill irrégulier) plus les deltas SGMV sur `PagedKvPool` (`KvBlockQuantDesc` 48 o, `PageLeaseGuard`). Appliquez `GrammarBitmaskFsm` (32× `BitPackedWord`), `LogitProcessorChain` (`NoRepeatNGramLogitsProcessor`, warpers `Typical`/`Epsilon`/`Eta`), `StatelessTokenSampler` (`Philox4x32`), `StopCriteriaEvaluator`, `ByteVocabDetokenizer` UTF-8 en flux vers `TokenStreamFrame` 32 o sur `ServingTransportPort`, et `LiveTelemetrySidecar` sans verrou (`LockFreeHdrHistogram` + `BoundedTelemetryRing` + `ServingSloSnapshot`).
+:::
+
+### Garantie exacte d'échantillonnage par rejet sans perte
+
+Étant donnés $K$ jetons brouillons $x_1, \dots, x_K \sim q(x)$ et une passe cible groupée produisant $p(x_1), \dots, p(x_{K+1})$, tirez $u_i \sim \text{Uniform}(0, 1)$ sans état depuis `Philox4x32` et acceptez $x_i$ si et seulement si :
+
+$$
+u_i \le \min\!\left(1,\, \frac{p(x_i)}{q(x_i)}\right)
+$$
+
+Au premier rejet $j$, tirez un jeton correctif résiduel depuis $\text{norm}(\max(0,\, p(x) - q(x)))$ et rembobinez atomiquement `KvCacheManager` (`KvRewindReceipt`, 32 o) ainsi que `PagedStatePool` (rollback CoW SSM/SNN) à la position $j$. La distribution résultante est mathématiquement identique à celle du modèle cible seul.
 
 ---
 
-## 4. Exemples fonctionnels de bout en bout
+## 3. Choix du backend matériel & compromis
 
-### 4.1 Python : KV paginé + Cache Radix de préfixes à quadruplet + Batching continu + Échantillonnage
+SynOP isole l'état d'entraînement conservant les gradients de l'inférence pure afin que les binaires de serving n'embarquent aucun surcoût d'optimiseur et s'exécutent proprement sur six backends matériels.
 
+:::compare
+@col a Moteur d'entraînement (`synop-autograd`)
+- **État** : Conserve les activations forward sur `Tape` pour les passes backward VJP/JVP/IFT/ODE et alloue 1×–2× moments d'optimiseur (`AdamW`, `Muon`, `Lion`).
+- **Mutation** : Met à jour les poids partitionnés (`synop-dist` FSDP2/TP/CP/EP/PP) uniquement après validation de finitude `VerifiedGrads`.
+- **Passation** : Publie les poids entraînés en inférence en direct via `WeightHotSwapCoordinator` sans famine (`WeightSwapReceipt`).
+
+@col b Moteur d'inférence pur (`synop-serve`)
+- **Invariant (`INV-5`)** : Zéro boucle d'entraînement, zéro tape autograd, zéro optimiseur et aucun branchement matériel codé en dur.
+- **Mémoire** : `WeightBank` mmap immuable, `StateBank` CoW $O(1)$, `PagedKvPool` sans fragmentation et `PrefixRadixCache` priorité 8.
+- **Débit** : Batching continu par itération, SGMV Multi-LoRA, 8 stratégies spéculatives, prefill/decode désagrégé et 6 paradigmes de déploiement (`PipelineRegistry`).
+:::
+
+:::cards
+@card [CUDA / ROCM] GPU datacenter & station de travail
+Dispatch dynamique `libcuda`/`libamdhip64` avec FlashAttention 1–4 (`wgmma`/`tcgen05`), Tensor Cores FP8/NVFP4, paniers CUDA Graph `DecodeGraphBucketRunner` et transfert KV désagrégé RDMA/NVLink.
+
+@card [CPU] Hôtes CPU parallèle & Edge
+`CpuWorkStealingPool` sans OpenMP + `SimdKernelVTable` AVX2/AVX-512/NEON exécutant des GEMV GGUF (`Q4_0`/`Q4_K`/`Q6_K`/`Q8_0`) sur place directement depuis mmap.
+
+@card [METAL] Apple Silicon UMA
+Tampons mémoire unifiée zéro-copie 4 niveaux M1–M4, cache Metallib AOT 3 niveaux et synchronisation `MTLSharedEvent` dans un binaire unique sans dépendance.
+
+@card [VULKAN / TPU / OOT] Mobile, Cloud TPU & NPU
+Vulkan 1.3 SPIR-V + Timeline Semaphores pour Android/desktop/UE5/Unity (`InMemoryFrameTransport`), OpenXLA PJRT (`libtpu.so`) pour Cloud TPU v4–v6e et `HalDeviceRegistry` ouvert (`OOT_BASE`) pour NPU sur mesure.
+:::
+
+---
+
+## 4. Exemples exécutables d'inférence & Multi-LoRA
+
+Changez d'onglet pour voir les workflows Python et Rust complets couvrant allocation KV paginée, cache de préfixes 4-uplet, chargement de recette modèle, tokenisation native, dispatch Multi-LoRA et gouvernance SLA.
+
+:::tabs group=serve
+@tab [py-serve] Python : KV paginé, cache Radix & échantillonnage
 ```python
 import synop
 from synop import model, serve
@@ -251,8 +186,34 @@ raw_action = synop.Tensor.from_list([0.0, 0.0, 5.0, -5.0], [2, 2])
 safe_action = bounds.clamp_action_chunk(raw_action)  # step-1 delta clamped to [+0.5, -0.5]
 ```
 
-### 4.2 Rust : Composer `ServingEngine` avec Multi-LoRA et vérification spéculative
+@tab [py-model] Python : Recette modèle & tokenizer natif
+```python
+import json
+from synop import model
 
+# 1. Build a live architecture from HuggingFace config.json
+reg = model.ArchitectureRegistry.with_builtins()
+cfg = model.HfConfig.from_json_str(json.dumps({
+    "model_type": "llama", "architectures": ["LlamaForCausalLM"],
+    "vocab_size": 32000, "hidden_size": 512, "intermediate_size": 1536,
+    "num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 2,
+}))
+built = reg.build_from_config(cfg, seed=7)
+print(f"Built {built.family_name}: {built.subnet_count} subnets, {built.param_count:,} params")
+
+# 2. Load a native Rust tokenizer directly from HF tokenizer.json (zero external crate deps)
+tok = model.Tokenizer.from_hf_tokenizer_json(json.dumps({
+    "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
+              "vocab": {"[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "synop": 3, "serve": 4, "##ing": 5}},
+    "added_tokens": [{"id": 1, "content": "[CLS]", "special": True},
+                     {"id": 2, "content": "[SEP]", "special": True}],
+    "normalizer": {"lowercase": True},
+}))
+ids = tok.encode("SynOP serving", add_special_tokens=False)   # -> [3, 4, 5]
+text = tok.decode(ids, skip_special_tokens=True)              # -> "synop serving"
+```
+
+@tab [rs-serve] Rust : ServingEngine, Multi-LoRA & gouvernance SLA
 ```rust
 use std::sync::Arc;
 use synop_model::{AdapterBank, ArchitectureRegistry, HfConfig};
@@ -287,63 +248,133 @@ fn build_serving_stack(cfg_json: &str) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 ```
+:::
 
 ---
 
-## 5. Liste de contrôle de réglage de configuration en production
+## 5. Référence approfondie
+
+:::details 31+ recettes de modèles intégrées & 6 paradigmes d'inférence
+### Les 31+ recettes intégrées (`ArchitectureRegistry::with_builtins()`)
+
+Couvre plus de 35 `model_type` HuggingFace via un parseur JSON RFC 8259 zéro-crate (`HfConfig::from_json_str`) :
+
+| Modalité / paradigme | Structures de recette (`synop_model::recipe`) | Familles supportées (`model_type`) |
+| :--- | :--- | :--- |
+| **LLM autorégressifs & frontier** | `CausalGqaDecoderRecipe`, `DeepSeekMlaRecipe`, `DeepSeekV4Recipe`, `Qwen4FrontierRecipe`, `KimiK3Recipe`, `RaonHelmertMhcRecipe`, `NemotronLatentMoeRecipe`, `MiniMaxM4Msa2Recipe`, `LoopedTransformerRecipe`, `MultilingualEncoderRecipe`, `MultilingualEncDecRecipe` | Llama 1–4, Qwen 2–4, Mistral, Mixtral, Gemma 1–3, GPT-2/NeoX, Phi, DeepSeek V2/V3/V4 (MLA + MoE), KRAFTON Raon (mHC Helmert), Kimi-K3, Nemotron Latent MoE, MiniMax MSA-2, BERT/XLM-R/BGE/T5 |
+| **Séquences linéaires, SSM & hybrides** | `HybridSsmRecipe`, `LinearAttentionHybridRecipe`, `TttTitansRecipe`, `HNetRecipe` | Mamba, Mamba-2 (SSD), RWKV-7, Gated DeltaNet / KDA, Transformer-SSM hybride, TTT-Linear / Titans, découpage dynamique H-Net |
+| **Vision & multimodal** | `ConvNeXtVisionRecipe`, `MultimodalVlmRecipe` | ConvNeXt, ViT, DINOv2, SigLIP, CLIP, VLM (`EncoderProjectorBridge`), Deformable DETR |
+| **Diffusion, flux & DLM discret** | `DiffusionFlowDiTRecipe`, `LLaDARecipe`, `TiDARRecipe`, `DiffusionGemmaRecipe` | DiT, Flux, SD3 / Rectified Flow, Wan Video DiT, LLaDA, TiDAR (hybride AR/diffusion 1 passe), Diffusion-Gemma |
+| **Audio & parole** | `ConformerAudioRecipe`, `RnntConformerAsrRecipe` | Whisper, Conformer-ASR, transducteurs streaming RNN-T, Audio Codec-LM multi-codebooks (RVQ/FSQ) |
+| **Modèles du monde & IA physique / robotique** | `WorldModelRecipe`, `PhysicalVlaRecipe` | Modèles du monde Cosmos / Genie / DIAMOND / V-JEPA2-AC, politiques VLA avec `ActionSafetyBounds` |
+| **3D, scientifique & neuromorphique** | `GaussianSplatting3dRecipe`, `InstantNgpNerfRecipe`, `Fno2dPdeRecipe`, `GraphTransformerGpsRecipe`, `SpikformerRecipe`, `AelifNeuromorphicRecipe` | 3DGS, Instant-NGP HashGrid NeRF, solveurs EDP FNO-2D, Graph Transformers équivariants GPS, Spikformer, SNN AELIF |
+
+### Les 6 paradigmes d'inférence (`PipelineRegistry` & `ServingPipeline`)
+
+| # | Paradigme d'inférence | Pipeline / primitives intégrées | Recette de déploiement |
+| :-: | :--- | :--- | :--- |
+| **1** | **Streaming autorégressif de jetons** | `AutoregressivePipeline`, `ContinuousBatchScheduler`, `PagedKvPool`, `PrefixRadixCache`, `SpeculativeDecodeCoordinator` | LLM/VLM avec prefill découpé (`TokenBudgetPlanner`), KV paginé FP8/BF16, cache de préfixes et `MtpChain`/`DSparkConfidence`. |
+| **2** | **Débruitage itératif / Flux & DLM discret** | `DenoisingFlowPipeline` (`NoiseFlowScheduler`, `DenoisingTrajectorySlot`), `DiscreteDiffusionPipeline` (`LLaDA`/`TiDAR`) | DiT, Flux, SD3, générateurs 1–4 étapes DMD2/sCM ; figez les graines `Philox4x32` par requête sur les étapes CFG groupées. |
+| **3** | **Audio, rollouts monde & contrôle temps réel** | `AutoregressivePipeline`, `WorldRolloutPipeline`, `RealtimeControlPipeline` (`ActionSafetyBounds` + arrêt d'urgence NaN) | ASR Whisper/Conformer-RNNT, rollouts Cosmos/Genie ou boucles VLA robotiques 10–500 Hz avec SLA à la microseconde. |
+| **4** | **Lots d'embeddings & reranking** | `EncoderPipeline` (`MeanPool` / `ClsPool` / `LastTokenPool` + norme L2) | Encodeurs bidirectionnels BERT, XLM-R, BGE, E5 ; réglez `total_blocks = 0` et maximisez le compactage `flash_attn_varlen`. |
+| **5** | **Prefill / Decode désagrégé** | `DisaggregatedKvTransferPort`, `DisaggConfig`, `DisaggRole::{Prefill,Decode}`, `KvTransferBackend`, `CoalescedPageRun` (32 o), `VerifiedRemoteSlabGrant`, `handle_peer_abort` (`PeerAbortReport`) | Le pool Prefill (limité calcul) diffuse les blocs KV fusionnés via RDMA/NVLink/IPC/InProcess vers le pool Decode (limité HBM) ; toute panne d'un pair libère déterministiquement les baux `InFlightKvTransfer`. |
+| **6** | **Binaire unique Edge / Mobile / Jeu** | `GgufWeightSource` (`Q4_0`/`Q4_K`), `ServingEngine`, `InMemoryFrameTransport` (`TokenStreamFrame` 32 o) | Binaire zéro-dep sur CPU AVX2/NEON, Apple Metal UMA, Android AAR, iOS XCFramework, Unity UPM et UE5 (`-fno-exceptions -fno-rtti`). |
+:::
+
+:::details Matrice des backends HAL matériel (CPU / CUDA / ROCm / Metal / Vulkan / TPU / OOT)
+Tout le code d'inférence dans `synop-serve` est indépendant du matériel ; `synop-hal` sonde dynamiquement les pilotes constructeurs au runtime (`DynamicLib`) et coordonne les transferts inter-matériels via `HalEventToken` POD de 24 octets.
+
+| Backend | Couverture matériel | Points forts en inférence |
+| :--- | :--- | :--- |
+| **CPU parallèle** | x86_64 (AVX2+FMA/AVX-512), ARM64 (NEON) | `CpuWorkStealingPool` sans OpenMP, BLIS GEMM, GEMV GGUF `Q4_0`/`Q4_K`/`Q8_0` sur place, slabs épinglés NUMA. |
+| **NVIDIA CUDA** | `SM70`..`SM121` (Volta → Blackwell `SM100`/`SM120`) | FA1–FA4 (`wgmma`/`tcgen05`), Tensor Cores FP8/NVFP4, CUDA Graphs sur pool privé `DecodeGraphBucketRunner`, `CudaVmmService`, `CudaGreenContextCarveout`. |
+| **AMD ROCm / HIP** | CDNA2/3 (MI250/MI300), RDNA3/4 | `libamdhip64` + JIT `libhiprtc` dynamiques (`HiprtcCompiler`), support FP8 natif `F8E4M3FNUZ`/`F8E5M2FNUZ`. |
+| **Apple Metal** | Apple Silicon M1/M2/M3/M4 | Tampons hôte/GPU zéro-copie UMA 4 niveaux, cache Metallib AOT 3 niveaux, `MTLSharedEvent`. |
+| **Vulkan 1.3** | GPU desktop, Android, embarqués | Shaders compute SPIR-V, `VkFence` & Timeline Semaphores pour moteurs de jeu & mobile. |
+| **Google TPU (`PJRT`)** | Cloud TPU v4/v5e/v5p/v6e | API C OpenXLA PJRT directe (`libtpu.so` / `PJRT_PLUGIN_PATH`, `PjrtProgram`). |
+| **Edge NPU & OOT** | NPU dédiés & accélérateurs neuromorphiques | `HalDeviceRegistry` ouvert (`DeviceKind::OOT_BASE`) sans modifier le cœur SynOP. |
+:::
+
+:::details Fonctionnalités de serving : décodage spéculatif, SGMV Multi-LoRA & budget KV
+### 8 stratégies spéculatives intégrées (`SpecDraftStrategy`)
+
+| Stratégie | Paramètres / mémoire supp. | Checkpoint draft séparé ? | Charge & régime de lot optimaux |
+| :--- | :--- | :---: | :--- |
+| **`DSparkConfidence`** | Mini drafter RNN à portes (`DSparkConfidenceDrafter`) | Oui | Chat interactif (`batch 1–16`) ; `HardwareAwareConfidenceScheduler` adapte automatiquement $K$ selon roofline + confiance. |
+| **`DFlashBlockDiffusion`** | Tête de bloc non causale légère (`DFlashBlockDiffusionDrafter`) | Oui | Raisonnement / long CoT où 8–16 jetons parallèles amortissent des poids cibles lourds. |
+| **`MtpChain`** | Têtes MTP natives (`MtpModuleChain` / `MtpDepthHead`) | Non | Accélération sans configuration dès que les poids incluent des têtes MTP (DeepSeek-V3 / Raon). |
+| **`TiDarSelfDraft`** | 0 param supp. | Non | Modèles hybrides AR/diffusion (`TiDARRecipe`) vérifiant les jetons précédents tout en rédigeant le bloc suivant en 1 passe. |
+| **`DraftModel`** | Petit modèle compagnon (ex. 1B pour 70B) | Oui (même tokenizer) | Décodage spéculatif classique avec un modèle frère compatible. |
+| **`EagleTree` / `MedusaHeads`** | Arbre de caractéristiques / multi-têtes (`SpecTreeCandidate`) | Oui | Tâches code/maths basse température avec vérification arborescente. |
+| **`PromptNgram`** | 0 param supp. | Non | Édition de code, synthèse RAG et réécritures recopiant des segments du prompt. |
+
+### Exécution SGMV Multi-LoRA
+
+`MultiLoraBatchDispatcher` exécute 1× GEMM de base figée partagée pour tous les clients d'un lot continu, puis applique sur place chaque delta bas rang `SgmvSegmentEntry` (GPU POD 48 o) :
+
+$$
+\Delta W \cdot x = \frac{\alpha}{r}\, B(A \cdot x)
+$$
+
+### Calcul mémoire du cache KV : MHA vs GQA-8 vs MLA absorbée
+
+Référence : modèle 64 couches, `hidden_size = 5120`, `head_dim = 128`, KV `BF16` (2 o/élém.), contexte 32 768 jetons :
+
+| Architecture d'attention | Noyau (`synop-compute`) | Octets KV / jeton / couche | RAM KV totale (1 seq @ 32k) | Séquences 32k simultanées dans 48 Go |
+| :--- | :--- | :--- | :---: | :---: |
+| **MHA standard** (40 têtes KV) | `paged_attention_splitk` | $2 \times 40 \times 128 \times 2\text{B} = 20{,}480\text{ B}$ | **42,9 Go** | 1 seq |
+| **GQA-8** (8 têtes KV, ex. Llama-3) | `paged_attention_splitk` | $2 \times 8 \times 128 \times 2\text{B} = 4{,}096\text{ B}$ | **8,59 Go** | 5 seqs |
+| **MLA absorbée** ($d_c = 512$, $d_{\text{rope}} = 64$) | `absorbed_mla_paged_attention` | $(512 + 64) \times 2\text{B} = 1{,}152\text{ B}$ | **2,42 Go** | **19 seqs** (3,6× vs GQA) |
+| **MLA absorbée + KV FP8** (1 o/élém.) | `absorbed_mla_paged_attention` | $(512 + 64) \times 1\text{B} = 576\text{ B}$ | **1,21 Go** | **39 seqs** |
+
+Pour les contextes creux ultra-longs (`MSA-2`), `OffloadedSparseKvPrefetcher` précharge de façon asynchrone les pages hôtes froides (`MSA2_OFFLOAD_BLOCK_TOKENS` / `MSA2_OFFLOAD_PAGE_BYTES`) via `LookaheadPrefetchTicket`.
+
+### Formule de dimensionnement de capacité du pool KV
+
+$$
+\text{KV\_Budget\_Bytes} = \text{Total\_GPU\_VRAM} - \text{Model\_Weight\_Bytes} - \text{LoRA\_Bank\_Bytes} - \text{Headroom}_{\text{(2--4 GB)}}
+$$
+
+$$
+\text{Block\_Bytes}_{\text{GQA}} = 2 \cdot L \cdot P \cdot H_{\text{kv}} \cdot D_{\text{head}} \cdot B_{\text{dtype}}, \qquad
+\text{Block\_Bytes}_{\text{MLA}} = L \cdot P \cdot (d_c + d_{\text{rope}}) \cdot B_{\text{dtype}}
+$$
+
+$$
+\text{total\_blocks} = \left\lfloor \frac{\text{KV\_Budget\_Bytes}}{\text{Block\_Bytes}} \right\rfloor, \qquad
+\text{max\_kv\_tokens\_pool} = \text{total\_blocks} \times P
+$$
+
+*Exemple chiffré (RTX 6000 Ada 48 Go, 8B BF16 GQA-8, $L = 32$, $H_{\text{kv}} = 8$, $D_{\text{head}} = 128$, $P = 16$, KV BF16)* :
+- `16 Go` de poids + `4 Go` de marge laissent `28 Go` de budget KV.
+- $\text{Block\_Bytes}_{\text{GQA}} = 2 \times 32 \times 16 \times 8 \times 128 \times 2\text{B} = 2{,}097{,}152\text{ B}$ (**2 Mio/page**).
+- `total_blocks` $= 28\text{ GiB} / 2\text{ MiB} = 14{,}336$ pages → **229 376 jetons KV simultanés** (56 utilisateurs 4k concurrents, ou >110 en KV FP8). Réglez `max_cached_pages` de `PrefixRadixCache` à 25–50 % de `total_blocks` et surveillez `ServingEngine::slo_snapshot()["kv_used_pages"]` + `PrefixCacheMetrics`.
+:::
+
+:::details Diagnostics, réglage production & guide de dépannage
+### Réglage de configuration en production
 
 | Paramètre | Point de départ recommandé | Compromis de réglage |
 | :--- | :--- | :--- |
-| **`page_size_tokens`** | `16` (forte charge décodage) ou `32` (pré-remplissage long contexte) | Des pages plus petites réduisent le gaspillage en fin de séquence et affinent la granularité du cache préfixe ; des pages plus grandes améliorent la coalescence mémoire de `paged_attention_splitk`. |
-| **Précision KV (`KvBlockQuantDesc`)** | `BF16` de référence → `FP8` (`E4M3FN`) pour contextes ≥32k | Divise par deux la VRAM KV et double le nombre max de séquences concurrentes ; validez la perplexité sur des évaluations aiguille-dans-une-botte-de-foin avant activation. |
-| **Budget de pré-remplissage découpé (`TokenBudgetPlanner`)** | `1024–2048` tokens/pas (interactif) / `4096+` (batch hors ligne) | Des budgets réduits resserrent la TPOT p99 de décodage lors d'arrivées de longs prompts ; des budgets plus élevés augmentent l'utilisation TFLOPS en pré-remplissage. |
-| **`max_cached_pages` (`PrefixRadixCache`)** | `25–50%` des blocs `PagedKvPool` | Peut être dimensionné de manière agressive sans risque, car l'éviction de priorité 8 récupère automatiquement les blocs de préfixes inactifs avant toute préemption. |
-| **Anticipation spéculative (`max_draft_tokens`)** | `4–6` (`MtpChain` / `DSparkConfidence`) ou `8–16` (`DFlashBlockDiffusion`) | Augmentez lorsque la taille de lot est petite (1–8, limitée par la bande passante) ; réduisez ou laissez `HardwareAwareConfidenceScheduler` réguler automatiquement aux grandes tailles de lot (32+). |
-| **Compartiments CUDA Graph (`DecodeGraphBucketRunner`)** | Puissances de 2 (`1, 2, 4, 8, 16, 32, 64`) | Élimine le surcoût de lancement CPU pour le décodage à petits lots tout en gardant bornée l'empreinte VA du pool privé. |
+| **`page_size_tokens`** | `16` (décodage intense) / `32` (prefill contexte long) | Les petites pages réduisent le gaspillage en fin de séquence et augmentent les hits préfixe ; les grandes améliorent la coalescence de `paged_attention_splitk`. |
+| **Précision KV (`KvBlockQuantDesc`)** | `BF16` par défaut → `FP8` (`E4M3FN`) dès ≥32k | Divise la VRAM KV par 2 et double la concurrence ; validez d'abord la perplexité needle-in-a-haystack. |
+| **Prefill découpé (`TokenBudgetPlanner`)** | `1024–2048` jetons/étape (interactif) / `4096+` (lot) | Un budget réduit resserre le TPOT p99 sur les longs prompts ; un budget élevé augmente les TFLOPS prefill. |
+| **`max_cached_pages` (`PrefixRadixCache`)** | `25–50%` des blocs de `PagedKvPool` | Peut être dimensionné généreusement car l'éviction priorité 8 récupère les pages préfixe inactives avant toute préemption. |
+| **Anticipation spéculative (`max_draft_tokens`)** | `4–6` (`MtpChain`/`DSparkConfidence`) / `8–16` (`DFlashBlockDiffusion`) | À augmenter sur petits lots (1–8) ; auto-filtré par `HardwareAwareConfidenceScheduler` dès batch 32+. |
+| **Paniers CUDA Graph (`DecodeGraphBucketRunner`)** | Puissances de 2 (`1, 2, 4, 8, 16, 32, 64`) | Supprime le coût CPU de lancement en décodage petit lot tout en bornant la mémoire virtuelle du pool privé. |
 
-#### Formule étape par étape de dimensionnement de capacité du pool KV
+### Guide de dépannage courant en inférence
 
-Avant de déployer un modèle en production, dimensionnez `PagedKvPool::new(qdesc, total_blocks)` à partir de votre budget mémoire matériel plutôt que de deviner :
-
-1. **Calculez la VRAM KV disponible** :
-   ```text
-   KV_Budget_Bytes = Total_GPU_VRAM - Model_Weight_Bytes - LoRA_Bank_Bytes - Activation_And_Graph_Headroom (typically 2–4 GB)
-   ```
-2. **Calculez les octets exacts par page KV** (`qdesc.block_bytes` pour le GQA standard, ou taille de page latente compressée pour MLA) :
-   ```text
-   Block_Bytes_GQA = 2 (K & V) * num_layers * page_size_tokens * num_kv_heads * head_dim * dtype_bytes
-   Block_Bytes_MLA = num_layers * page_size_tokens * (d_c + d_rope) * dtype_bytes
-   ```
-3. **Déduisez `total_blocks` et la capacité maximale de tokens concurrents** :
-   ```text
-   total_blocks       = floor(KV_Budget_Bytes / Block_Bytes)
-   max_kv_tokens_pool = total_blocks * page_size_tokens
-   ```
-4. **Définissez les garde-fous** : Fixez `max_cached_pages` de `PrefixRadixCache` à `25–50%` de `total_blocks`, configurez `max_kv_pages` par locataire dans `TenantSlaPolicy`, et surveillez `ServingEngine::slo_snapshot()["kv_used_pages"]` + `PrefixCacheMetrics` sous charge de pointe synthétique avant d'ouvrir le trafic de production.
-
-*Exemple (RTX 6000 Ada 48 Go servant un modèle GQA-8 8B en BF16, 32 couches, `head_dim = 128`, `page_size_tokens = 16`, KV `BF16`)* :
-- Les poids (`16 GB`) + marge (`4 GB`) laissent `28 GB` pour le cache KV.
-- `Block_Bytes_GQA = 2 * 32 * 16 * 8 * 128 * 2B = 2,097,152 B` (exactement **2 MiB / page**).
-- `total_blocks = 28 GiB / 2 MiB = 14,336 pages` → **`229,376` tokens KV concurrents** (soit 56 utilisateurs simultanés en contexte 4k, ou >110 utilisateurs avec KV FP8).
-
----
-
-## 6. Guide de dépannage courant du service d'inférence
-
-| Symptôme | Cause racine probable | Solution concrète dans `synop-serve` |
+| Symptôme | Cause racine probable | Correctif concret dans `synop-serve` |
 | :--- | :--- | :--- |
-| **OOM du pool KV / Pics soudains de préemption** | `PagedKvPool` sous-dimensionné pour des rafales de `max_new_tokens`, ou fuite de `PageLeaseGuard` sur des flux abandonnés. | Basculez les blocs KV en `FP8` (ou utilisez MLA `absorbed_mla_paged_attention`), plafonnez `max_kv_pages` par locataire dans `TenantSlaPolicy` et vérifiez que `KvCacheManager::used_pages` retombe à 0 après abandon d'un flux. |
-| **Latence de queue en pré-remplissage (pics p99 TTFT)** | Prompts de plusieurs milliers de tokens non découpés bloquant les itérations de décodage, ou défauts de cache sur prompts système partagés. | Activez le pré-remplissage découpé via `TokenBudgetPlanner` (budget `1024–2048` tokens) et vérifiez le taux de succès de `PrefixRadixCache` (`PrefixCacheMetrics`) ; contrôlez que les prompts système s'alignent proprement sur les bornes `page_size_tokens`. |
-| **Désaccord de rang LoRA / emplacement d'adaptateur** | `adapter_slot_id` de la requête non enregistré dans `AdapterBank`, ou rang LoRA `r` dépassant le tampon de segment configuré du dispatcher. | Inspectez les emplacements actifs de `MultiLoraBatchDispatcher`, confirmez que `AdapterId::as_overlay_tag()` correspond aux `AdapterLayerWeights` chargés et vérifiez que `max_active_adapters_per_batch` couvre le nombre de locataires concurrents. |
-| **Faible taux d'acceptation spéculatif (< 40 %)** | Décalage de distribution entre brouillon et modèle cible, température d'échantillonnage élevée (`T > 1.0`) ou saturation à grands lots où le coût de vérification dépasse le gain. | Activez `HardwareAwareConfidenceScheduler` (`DSparkConfidence`) pour raccourcir automatiquement la longueur `K` sur les tokens peu confiants, passez à `MtpChain`/`DFlashBlockDiffusion` en distribution ou désactivez la spéculation au-delà d'une taille de lot de 32. |
-| **Effondrement du cache de préfixes (0 % de succès)** | Horodatages/UUID dynamiques placés au token 0 du prompt système, ou `ModalityHash` / `adapter_slot_id` discordant dans `RadixEdgeKey`. | Déplacez les métadonnées dynamiques par requête à la **fin** du prompt afin que les instructions statiques restent alignées en préfixe, et vérifiez que les entrées de `modality_hash` sont déterministes pour des images identiques. |
-| **Blocage du pool désagrégé après plantage d'un worker** | Bail de transfert KV distant obsolète laissé ouvert lorsqu'un pair prefill ou decode se déconnecte en plein transfert. | Veillez à ce que les moniteurs de santé transport invoquent `DisaggregatedKvTransferPort::handle_peer_abort` pour inspecter `PeerAbortReport` et libérer immédiatement les pages `InFlightKvTransfer` orphelines. |
+| **OOM pool KV / pics de préemption** | `PagedKvPool` sous-dimensionné ou fuite de `PageLeaseGuard` sur flux interrompus. | Basculez le KV en `FP8` (ou MLA `absorbed_mla_paged_attention`), plafonnez `max_kv_pages` par client dans `TenantSlaPolicy`, vérifiez le retour à 0 de `KvCacheManager::used_pages` après drop. |
+| **Latence de queue prefill (pics TTFT p99)** | Prompts multi-milliers de jetons non découpés bloquant le décodage, ou défauts préfixe. | Activez le prefill découpé (`TokenBudgetPlanner` `1024–2048`), inspectez `PrefixCacheMetrics`, alignez les prompts système statiques sur des multiples de `page_size_tokens`. |
+| **Incompatibilité rang LoRA / slot adaptateur** | `adapter_slot_id` non enregistré ou rang $r$ dépassant le tampon segment du répartiteur. | Inspectez les slots actifs de `MultiLoraBatchDispatcher`, vérifiez que `AdapterId::as_overlay_tag()` correspond aux `AdapterLayerWeights` chargés, augmentez `max_active_adapters_per_batch`. |
+| **Faible taux d'acceptation spéculative (< 40 %)** | Écart de domaine draft/cible, température élevée ($T > 1.0$) ou saturation grand lot. | Activez `HardwareAwareConfidenceScheduler` (`DSparkConfidence`), passez sur `MtpChain`/`DFlashBlockDiffusion` en distribution ou désactivez la spéculation au-delà de batch 32. |
+| **Bavardage cache préfixe (0 % de hit)** | Horodatages/UUID dynamiques au jeton 0, ou `ModalityHash`/`adapter_slot_id` divergent. | Déplacez les métadonnées dynamiques à la **fin** du prompt pour garder les instructions statiques alignées ; vérifiez le déterminisme des entrées `modality_hash`. |
+| **Blocage du pool désagrégé après panne** | Bail KV distant obsolète resté ouvert après déconnexion d'un pair prefill/decode. | Reliez les sondes santé transport à `DisaggregatedKvTransferPort::handle_peer_abort` pour inspecter `PeerAbortReport` et libérer les pages `InFlightKvTransfer` orphelines. |
 
----
-
-## 7. Liste de vérification rapide (Couches 4–5)
-
-Exécutez ces tests isolés sur CPU pour vérifier les 31 recettes de modèles, les tokéniseurs, les forks d'état CoW, les pools KV paginés, les arbres radix de préfixes, le dispatch multi-LoRA, la vérification spéculative et la gouvernance de service :
+### Liste de vérification rapide (Couches 4–5)
 
 ```bash
 # 1. Pure-Rust Layer 4 & Layer 5 test suites
@@ -353,7 +384,8 @@ CUDA_VISIBLE_DEVICES= cargo test -p synop-model -p synop-serve
 CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/test_layer4_5.py \
   tests/python/test_wave4_parity.py tests/python/test_wave6_parity.py
 ```
+:::
 
 ---
 
-Pour les liaisons de service C99/C++20, C#/.NET/Unity, TypeScript, Java/Kotlin et Android/iOS, consultez [08 — Interopérabilité polyglotte et moteurs de jeu/mobile](08-polyglot-interop-and-engines.md). Pour les pipelines de post-entraînement RL qui basculent à chaud les poids mis à jour dans `ServingEngine`, consultez [05 — RL universel et post-entraînement](05-universal-rl-and-post-training.md).
+**Suite** : Pour les bindings d'inférence C99/C++20, C#/.NET/Unity, TypeScript, Java/Kotlin et Android/iOS, consultez [08 — Interop polyglotte & moteurs de jeu](08-polyglot-interop-and-engines.md). Pour les pipelines de post-entraînement RL injectant à chaud les poids mis à jour dans `ServingEngine`, poursuivez avec [05 — RL universel & post-entraînement](05-universal-rl-and-post-training.md).

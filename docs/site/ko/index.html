@@ -101,8 +101,15 @@
   <div class="stat-card"><div class="stat-val">63</div><div class="stat-lbl">SSOT 코어 연산</div></div>
 </div>
 
+<h2>권장 학습 및 도입 순서</h2>
+<div class="reading-path"><a class="path-step" href="guides/01-getting-started.html"><div class="path-num">STEP 01</div><div class="path-title">설치 및 빌드</div><div class="path-desc">호스트 언어별 툴체인을 구성하고 핵심 4개 게이트를 통과합니다.</div></a>
+<a class="path-step" href="guides/02-safety-and-numeric-integrity.html"><div class="path-num">STEP 02</div><div class="path-title">안전성 계약</div><div class="path-desc">NULL·NaN·Inf를 컴파일 타임과 4B 래치로 차단하는 구조를 익힙니다.</div></a>
+<a class="path-step" href="guides/03-core-stack-compute-nn-domains.html"><div class="path-num">STEP 03</div><div class="path-title">코어 및 서빙</div><div class="path-desc">텐서·오토그래드와 페이징 KV 기반 저지연 서빙을 구성합니다.</div></a>
+<a class="path-step" href="guides/05-universal-rl-and-post-training.html"><div class="path-num">STEP 04</div><div class="path-title">RL 및 진단</div><div class="path-desc">20종 RL 학습기를 실행하고 Jacobian·그래디언트를 검증합니다.</div></a>
+<a class="path-step" href="guides/07-synop-central-hub-transpiler.html"><div class="path-num">STEP 05</div><div class="path-title">변환 및 FFI</div><div class="path-desc">PyTorch/HF/JAX 모델을 중앙 허브로 변환하고 6개 언어에 탑재합니다.</div></a></div>
+
 <h2>6개 언어 빠른 시작</h2>
-<div class="tabs-container">
+<div class="tabs-container" data-tab-group="lang">
   <div class="tabs-bar">
     <button class="tab-btn active" data-tab="py" type="button">Python (Central Hub)</button>
     <button class="tab-btn" data-tab="rs" type="button">Rust</button>

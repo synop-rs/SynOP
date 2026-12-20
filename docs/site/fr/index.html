@@ -101,8 +101,15 @@
   <div class="stat-card"><div class="stat-val">63</div><div class="stat-lbl">Core Ops SSOT</div></div>
 </div>
 
+<h2>Ordre de lecture recommandé</h2>
+<div class="reading-path"><a class="path-step" href="guides/01-getting-started.html"><div class="path-num">ÉTAPE 01</div><div class="path-title">Installation</div><div class="path-desc">Configurez votre chaîne d&#x27;outils et validez les 4 tests clés.</div></a>
+<a class="path-step" href="guides/02-safety-and-numeric-integrity.html"><div class="path-num">ÉTAPE 02</div><div class="path-title">Sûreté numérique</div><div class="path-desc">Bloquez NULL, NaN et Inf dès la compilation et le latch 4o.</div></a>
+<a class="path-step" href="guides/03-core-stack-compute-nn-domains.html"><div class="path-num">ÉTAPE 03</div><div class="path-title">Cœur &amp; Serving</div><div class="path-desc">Tensors, autograd et inférence à cache KV paginé.</div></a>
+<a class="path-step" href="guides/05-universal-rl-and-post-training.html"><div class="path-num">ÉTAPE 04</div><div class="path-title">RL &amp; Diagnostic</div><div class="path-desc">20 entraîneurs RL et vérification Jacobien / gradients.</div></a>
+<a class="path-step" href="guides/07-synop-central-hub-transpiler.html"><div class="path-num">ÉTAPE 05</div><div class="path-title">Transpilation &amp; FFI</div><div class="path-desc">Convertissez PyTorch/HF/JAX et intégrez dans 6 langages.</div></a></div>
+
 <h2>Démarrage rapide dans 6 langages</h2>
-<div class="tabs-container">
+<div class="tabs-container" data-tab-group="lang">
   <div class="tabs-bar">
     <button class="tab-btn active" data-tab="py" type="button">Python (Central Hub)</button>
     <button class="tab-btn" data-tab="rs" type="button">Rust</button>

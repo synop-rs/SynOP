@@ -75,14 +75,12 @@
     </aside>
 
     <main class="content">
-      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-架构总览为什么解耦的-spi-回调可以处处运行">1. 架构总览：为什么解耦的 SPI 回调可以处处运行</a><a class="lvl-2" href="#2-全景导览全部-7-大训练器家族与-20-个实时训练器">2. 全景导览：全部 7 大训练器家族与 20 个实时训练器</a><a class="lvl-3" href="#速查目录全部-20-个训练器">速查目录（全部 20 个训练器）</a><a class="lvl-3" href="#家族-a-llm-与多模态后训练-rlvrrltrainersllm-5-个训练器">家族 A — LLM 与多模态后训练 / RLVR（rl::trainers::llm — 5 个训练器）</a><a class="lvl-3" href="#家族-b-在线策略与分布匹配蒸馏rltrainersdistill-3-个训练器">家族 B — 在线策略与分布匹配蒸馏（rl::trainers::distill — 3 个训练器）</a><a class="lvl-3" href="#家族-c-图像与视频扩散-流匹配-rlrltrainersdiffusion-3-个训练器">家族 C — 图像与视频扩散 / 流匹配 RL（rl::trainers::diffusion — 3 个训练器）</a><a class="lvl-3" href="#家族-d-视频原生-rl-与自回归视频蒸馏rltrainersvideo-2-个训练器">家族 D — 视频原生 RL 与自回归视频蒸馏（rl::trainers::video — 2 个训练器）</a><a class="lvl-3" href="#家族-e-音频语言模型-语音编解码-lm-强化学习rltrainersaudio-lm-3-个训练器">家族 E — 音频语言模型 / 语音编解码 LM 强化学习（rl::trainers::audio_lm — 3 个训练器）</a><a class="lvl-3" href="#家族-f-经典控制与机器人强化学习rltrainerscontrol-3-个训练器">家族 F — 经典控制与机器人强化学习（rl::trainers::control — 3 个训练器）</a><a class="lvl-3" href="#家族-g-基于模型的世界模型强化学习rltrainersworld-1-个训练器">家族 G — 基于模型的世界模型强化学习（rl::trainers::world — 1 个训练器）</a><a class="lvl-2" href="#3-选型决策矩阵应该选用哪个训练器">3. 选型决策矩阵：应该选用哪个训练器？</a><a class="lvl-2" href="#4-实时多语言回调桥接架构全部-6-种语言">4. 实时多语言回调桥接架构（全部 6 种语言）</a><a class="lvl-3" href="#多语言回调实战示例">多语言回调实战示例</a><a class="lvl-2" href="#5-强化学习数值稳定性与调试手册">5. 强化学习数值稳定性与调试手册</a><a class="lvl-3" href="#常见强化学习失效模式与即时修复方案">常见强化学习失效模式与即时修复方案</a></div></details>
+      <details class="mobile-toc"><summary>本页目录</summary><div class="mobile-toc-list"><a class="lvl-2" href="#1-统一-rl-架构">1. 统一 RL 架构</a><a class="lvl-2" href="#2-rlvr-后训练步执行顺序">2. RLVR 后训练步执行顺序</a><a class="lvl-2" href="#3-算法对比与核心目标">3. 算法对比与核心目标</a><a class="lvl-3" href="#grpo-drgrpo-rloo-裁剪代理目标">GRPO / Dr.GRPO / RLOO 裁剪代理目标</a><a class="lvl-3" href="#dpo-与无参考模型-simpo">DPO 与无参考模型 SimPO</a><a class="lvl-3" href="#同策略蒸馏opdtrainer-混合-opdrlvr">同策略蒸馏（OpdTrainer / 混合 OPD+RLVR）</a><a class="lvl-2" href="#4-可运行示例全部-6-种语言">4. 可运行示例（全部 6 种语言）</a><a class="lvl-2" href="#5-深度参考">5. 深度参考</a></div></details>
       <h1 id="05-通用强化学习与后训练synop-frameworkrl">05 — 通用强化学习与后训练（<code>synop-framework::rl</code>）<a class="anchor" href="#05-通用强化学习与后训练synop-frameworkrl" aria-label="Link to section">#</a></h1>
-<p>第 6 层（<code>synop-framework::rl</code>）将 <strong>LLM 后训练与 RLVR、在线策略与分布匹配蒸馏、图像/视频扩散与流匹配 RL、视频原生自回归 RL、多码本音频语言模型 RL、经典控制/机器人 RL 以及基于模型的世界模型 RL</strong> 统一整合为 <strong>7 大训练器家族与 20 个实时回调桥接训练器</strong>，并在全部 <strong>6 种语言</strong>（Rust、Python、TypeScript、C99/C++20/UE5、C#/Unity IL2CPP 以及 Java 23 Panama FFM / Android JNI）间实现 100% 能力对等。</p>
-<hr />
-<h2 id="1-架构总览为什么解耦的-spi-回调可以处处运行">1. 架构总览：为什么解耦的 SPI 回调可以处处运行<a class="anchor" href="#1-架构总览为什么解耦的-spi-回调可以处处运行" aria-label="Link to section">#</a></h2>
-<p>大多数强化学习框架都将损失数学强耦合到单一模型运行时、采样引擎或仿真器上。一旦你需要从文本 LLM 转向修正流（Rectified Flow）视频模型、多码本语音编解码模型，或是 Unity/UE5 物理循环，就不得不重写整套训练栈。</p>
-<p>SynOP 通过一套精炼的<strong>服务提供者接口（SPI，<code>crates/synop-framework/src/rl/spi.rs</code>）</strong>将第 6 层清晰解耦：</p>
-<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1006.6 717.0" width="1007" height="717" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
+<div class="tldr-strip"><div class="tldr-cell"><div class="tldr-k">目标</div><div class="tldr-v">在 6 种宿主语言下，基于同一套 Rust 数值核心运行全部 20 个 RL、偏好优化、蒸馏、扩散/视频/音频与控制训练器。</div></div><div class="tldr-cell"><div class="tldr-k">路径</div><div class="tldr-v">实现 SPI 回调 -&gt; 采样轨迹与奖励打分 -&gt; 计算优势与 KL 守卫 -&gt; 执行 <code>VerifiedGrads</code> 更新并同步权重。</div></div><div class="tldr-cell"><div class="tldr-k">保证</div><div class="tldr-v">每个训练器均强制 <code>LogProbF32</code> 边界校验、<code>[-20, 20]</code> 对数比率裁剪、<code>NumericFirewall</code> 与编译期 <code>VerifiedGrads</code> 见证。</div></div></div>
+<h2 id="1-统一-rl-架构">1. 统一 RL 架构<a class="anchor" href="#1-统一-rl-架构" aria-label="Link to section">#</a></h2>
+<p>Layer 6（<code>synop-framework::rl</code>）通过精简的服务提供者接口（SPI，<code>crates/synop-framework/src/rl/spi.rs</code>）将数值 RL 内核与模型运行时、仿真环境解耦。训练器统一掌管优势归一化、损失计算、<code>NumericFirewall</code> 与 <code>CallbackChain</code>；Rust、Python、TypeScript、C++20/UE5、C#/Unity 或 Java 23 宿主代码仅负责提供采样、奖励、策略前向/反向与权重同步。</p>
+<figure class="diagram-card"><svg class="synop-diagram" viewBox="0 0 1025.0 774.0" width="1025" height="774" role="img" aria-label="SynOP architecture diagram" xmlns="http://www.w3.org/2000/svg">
 <defs>
   <marker id="synop-arrow-end-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
@@ -91,248 +89,245 @@
     <path d="M 10 1.2 L 1 5 L 10 8.8 z" class="dg-arrow-head" />
   </marker>
 </defs>
-  <path d="M 145.3 76.0 C 145.3 115.1, 682.3 118.4, 682.3 157.5" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 459.6 76.0 C 459.6 114.4, 421.3 117.6, 421.3 156.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 503.3 561.0 C 503.3 650.8, 503.3 284.2, 503.3 374.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 817.6 76.0 C 817.6 219.0, 503.3 231.0, 503.3 374.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 503.3 429.0 C 503.3 467.4, 503.3 470.6, 503.3 509.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 503.3 561.0 C 503.3 599.4, 503.3 602.6, 503.3 641.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
-  <path d="M 682.3 209.5 C 682.3 236.1, 503.3 238.4, 503.3 265.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <g class="dg-subgraph">
+    <rect x="22.0" y="10.0" width="981.0" height="93.0" rx="11" />
+    <text x="33.0" y="26.0">1. 采样与验证器 (6 种宿主语言)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="351.3" y="155.0" width="322.4" height="331.0" rx="11" />
+    <text x="362.3" y="171.0">2. 优势与 KL 守卫 (Rust 核心)</text>
+  </g>
+  <g class="dg-subgraph">
+    <rect x="258.1" y="538.0" width="508.7" height="212.0" rx="11" />
+    <text x="269.1" y="554.0">3. 经验证更新与遥测</text>
+  </g>
+  <path d="M 125.7 91.0 C 125.7 134.2, 512.5 137.8, 512.5 181.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 618.0 91.0 C 618.0 134.2, 512.5 137.8, 512.5 181.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 363.4 91.0 C 363.4 191.3, 512.5 199.7, 512.5 300.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 871.7 91.0 C 871.7 248.4, 512.5 261.6, 512.5 419.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 512.5 236.0 C 512.5 266.7, 512.5 269.3, 512.5 300.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 512.5 355.0 C 512.5 385.7, 512.5 388.3, 512.5 419.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 512.5 474.0 C 512.5 517.2, 397.1 520.8, 397.1 564.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 397.1 619.0 C 397.1 649.7, 512.5 652.3, 512.5 683.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
+  <path d="M 512.5 474.0 C 512.5 517.2, 652.5 520.8, 652.5 564.0" class="dg-edge" marker-end="url(#synop-arrow-end-1)" />
   <g class="dg-node">
-    <rect x="24.0" y="24.0" width="242.6" height="52.0" rx="9" class="dg-box" />
-    <rect x="25.0" y="25.0" width="240.6" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="145.3" y="54.0" text-anchor="middle" class="dg-title">RolloutBackend / Env / VecEnv</text>
+    <rect x="36.0" y="36.0" width="179.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="37.0" y="37.0" width="177.4" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="125.7" y="58.2" text-anchor="middle" class="dg-title">RolloutBackend / Env</text>
+    <text x="125.7" y="76.8" text-anchor="middle" class="dg-sub">提示分组与 VecEnv 步进</text>
   </g>
   <g class="dg-node">
-    <rect x="338.3" y="509.0" width="330.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="339.3" y="510.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="503.3" y="539.0" text-anchor="middle" class="dg-title">PolicyBackend / GeneratorBackend / WorldModelBackend</text>
+    <rect x="245.4" y="36.0" width="236.1" height="55.0" rx="9" class="dg-box" />
+    <rect x="246.4" y="37.0" width="234.1" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="363.4" y="58.2" text-anchor="middle" class="dg-title">RewardFn / CompositeReward</text>
+    <text x="363.4" y="76.8" text-anchor="middle" class="dg-sub">验证器与 DifferentiableReward</text>
   </g>
   <g class="dg-node">
-    <rect x="294.6" y="24.0" width="330.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="295.6" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="459.6" y="54.0" text-anchor="middle" class="dg-title">RewardFn / CompositeReward / DifferentiableReward</text>
+    <rect x="511.5" y="36.0" width="213.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="512.5" y="37.0" width="211.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="618.0" y="58.2" text-anchor="middle" class="dg-title">PolicyBackend / Generator</text>
+    <text x="618.0" y="76.8" text-anchor="middle" class="dg-sub">log_probs、价值、潜变量</text>
   </g>
   <g class="dg-node">
-    <rect x="652.6" y="24.0" width="330.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="653.6" y="25.0" width="328.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="817.6" y="54.0" text-anchor="middle" class="dg-title">ReferencePolicy / TeacherPolicy / ScoreCriticBackend</text>
+    <rect x="754.5" y="36.0" width="234.5" height="55.0" rx="9" class="dg-box" />
+    <rect x="755.5" y="37.0" width="232.5" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="871.7" y="58.2" text-anchor="middle" class="dg-title">ReferencePolicy / Teacher</text>
+    <text x="871.7" y="76.8" text-anchor="middle" class="dg-sub">冻结参考与 ScoreCriticBackend</text>
   </g>
   <g class="dg-node">
-    <rect x="435.3" y="641.0" width="136.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="436.3" y="642.0" width="134.0" height="3" rx="1.5" class="dg-bar-copper" />
-    <text x="503.3" y="671.0" text-anchor="middle" class="dg-title">WeightSyncPort</text>
+    <rect x="397.3" y="181.0" width="230.3" height="55.0" rx="9" class="dg-box" />
+    <rect x="398.3" y="182.0" width="228.3" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="512.5" y="203.2" text-anchor="middle" class="dg-title">NumericFirewall</text>
+    <text x="512.5" y="221.8" text-anchor="middle" class="dg-sub">LogProbF32 与 [-20, 20] 裁剪</text>
   </g>
   <g class="dg-node">
-    <rect x="256.3" y="156.0" width="330.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="257.3" y="157.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="421.3" y="178.2" text-anchor="middle" class="dg-title">优势估计器</text>
-    <text x="421.3" y="196.8" text-anchor="middle" class="dg-sub">GRPO / Dr.GRPO / RLOO / GAE / Lambda-Returns</text>
+    <rect x="365.3" y="300.0" width="294.4" height="55.0" rx="9" class="dg-box" />
+    <rect x="366.3" y="301.0" width="292.4" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="512.5" y="322.2" text-anchor="middle" class="dg-title">优势估计器</text>
+    <text x="512.5" y="340.8" text-anchor="middle" class="dg-sub">GRPO / Dr.GRPO / RLOO / GAE / Lambda</text>
   </g>
   <g class="dg-node">
-    <rect x="338.3" y="374.0" width="330.0" height="55.0" rx="9" class="dg-box" />
-    <rect x="339.3" y="375.0" width="328.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="503.3" y="396.2" text-anchor="middle" class="dg-title">纯函数式损失内核</text>
-    <text x="503.3" y="414.8" text-anchor="middle" class="dg-sub">Clipped Surrogate / DPO 家族 / OPD / DMD2 / sCM / SAC / DDQN</text>
+    <rect x="372.7" y="419.0" width="279.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="373.7" y="420.0" width="277.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="512.5" y="441.2" text-anchor="middle" class="dg-title">纯损失内核</text>
+    <text x="512.5" y="459.8" text-anchor="middle" class="dg-sub">Surrogate / DPO / OPD / DMD2 / SAC</text>
   </g>
   <g class="dg-node">
-    <rect x="356.1" y="265.0" width="294.4" height="55.0" rx="9" class="dg-box" />
-    <rect x="357.1" y="266.0" width="292.4" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="503.3" y="287.2" text-anchor="middle" class="dg-title">CallbackChain</text>
-    <text x="503.3" y="305.8" text-anchor="middle" class="dg-sub">DiagnosticsCallback / CheckpointPort</text>
+    <rect x="272.1" y="564.0" width="250.0" height="55.0" rx="9" class="dg-box" />
+    <rect x="273.1" y="565.0" width="248.0" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="397.1" y="586.2" text-anchor="middle" class="dg-title">VerifiedGrads::clip_and_verify</text>
+    <text x="397.1" y="604.8" text-anchor="middle" class="dg-sub">单遍 NaN/Inf + L2 裁剪</text>
   </g>
   <g class="dg-node">
-    <rect x="614.3" y="157.5" width="136.0" height="52.0" rx="9" class="dg-box" />
-    <rect x="615.3" y="158.5" width="134.0" height="3" rx="1.5" class="dg-bar-teal" />
-    <text x="682.3" y="187.5" text-anchor="middle" class="dg-title">Core</text>
+    <rect x="409.7" y="683.0" width="205.6" height="55.0" rx="9" class="dg-box" />
+    <rect x="410.7" y="684.0" width="203.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="512.5" y="705.2" text-anchor="middle" class="dg-title">Optimizer::step_verified</text>
+    <text x="512.5" y="723.8" text-anchor="middle" class="dg-sub">WeightSyncPort 热替换</text>
   </g>
-  <g class="dg-edge-label"><rect x="331.2" y="106.8" width="165.2" height="20.0" rx="9" /><text x="413.8" y="120.5" text-anchor="middle">RolloutSample / EnvStep</text></g>
-  <g class="dg-edge-label"><rect x="389.9" y="106.0" width="101.2" height="20.0" rx="9" /><text x="440.5" y="119.8" text-anchor="middle">RewardOutcome</text></g>
-  <g class="dg-edge-label"><rect x="404.7" y="457.5" width="197.2" height="20.0" rx="9" /><text x="503.3" y="471.3" text-anchor="middle">log_probs / values / latents</text></g>
-  <g class="dg-edge-label"><rect x="536.2" y="215.0" width="248.4" height="20.0" rx="9" /><text x="660.5" y="228.8" text-anchor="middle">ref_log_probs / teacher / real_score</text></g>
-  <g class="dg-edge-label"><rect x="454.4" y="459.0" width="97.7" height="20.0" rx="9" /><text x="503.3" y="472.8" text-anchor="middle">经校验梯度信号</text></g>
-  <g class="dg-edge-label"><rect x="446.3" y="591.0" width="114.0" height="20.0" rx="9" /><text x="503.3" y="604.8" text-anchor="middle">snapshot_params</text></g>
+  <g class="dg-node">
+    <rect x="552.1" y="564.0" width="200.7" height="55.0" rx="9" class="dg-box" />
+    <rect x="553.1" y="565.0" width="198.7" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="652.5" y="586.2" text-anchor="middle" class="dg-title">DiagnosticsCallback</text>
+    <text x="652.5" y="604.8" text-anchor="middle" class="dg-sub">Welford 尖峰与 HTML/JSON</text>
+  </g>
+  <g class="dg-edge-label"><rect x="230.1" y="126.0" width="178.0" height="20.0" rx="9" /><text x="319.1" y="139.8" text-anchor="middle">RolloutSample / log_probs</text></g>
+  <g class="dg-edge-label"><rect x="476.2" y="126.0" width="178.0" height="20.0" rx="9" /><text x="565.2" y="139.8" text-anchor="middle">RolloutSample / log_probs</text></g>
+  <g class="dg-edge-label"><rect x="387.4" y="185.5" width="101.2" height="20.0" rx="9" /><text x="438.0" y="199.3" text-anchor="middle">RewardOutcome</text></g>
+  <g class="dg-edge-label"><rect x="599.9" y="245.0" width="184.4" height="20.0" rx="9" /><text x="692.1" y="258.8" text-anchor="middle">ref / teacher / real_score</text></g>
+  <g class="dg-edge-label"><rect x="405.9" y="509.0" width="97.7" height="20.0" rx="9" /><text x="454.8" y="522.8" text-anchor="middle">经验证梯度信号</text></g>
+  <g class="dg-edge-label"><rect x="512.7" y="509.0" width="139.6" height="20.0" rx="9" /><text x="582.5" y="522.8" text-anchor="middle">TrainEvent::StepEnd</text></g>
 </svg></figure>
-<p>每个训练器都全权负责<strong>流程编排、优势归一化、数值护栏（<code>NumericFirewall</code>）、KL/偏好/蒸馏数学计算、指标聚合与生命周期回调</strong>，而将模型专属的前向/反向传播与环境步进委托给可插拔的 trait：</p>
-<div class="table-wrap"><table><thead><tr><th>SPI Trait</th><th>核心职责</th><th>典型生产实现</th></tr></thead><tbody><tr><td><code>PolicyBackend</code></td><td><code>compute_log_probs</code>、<code>compute_values</code>、<code>apply_step</code>、<code>weight_generation</code>、<code>snapshot_params</code></td><td>SynOP 原生模型、PyTorch/FSDP 桥接、LoRA 适配器</td></tr><tr><td><code>RolloutBackend</code></td><td><code>generate(prompts, group_size) -&gt; Vec&lt;RolloutSample&gt;</code></td><td><code>synop-serve</code>、远端 vLLM/SGLang 集群、扩散/流采样器</td></tr><tr><td><code>RewardFn</code> / <code>CompositeReward</code></td><td><code>score(samples) -&gt; Vec&lt;RewardOutcome&gt;</code>（加权组合 + 分项明细）</td><td>数学/代码验证器、神经奖励模型、CLIP/PickScore、ASR WER、远端 RPC</td></tr><tr><td><code>ReferencePolicy</code> / <code>TeacherPolicy</code></td><td>冻结的 <code>ref_log_probs</code> 或 <code>teacher_log_probs</code>（支持 <code>CachedRefPolicy</code>）</td><td>基础权重、关闭 LoRA 的前向传播、更大规模的教师服务</td></tr><tr><td><code>WeightSyncPort</code></td><td><code>sync_weights(generation, params) -&gt; WeightSyncReceipt</code></td><td><code>synop-serve::WeightHotSwapCoordinator</code>、NCCL 广播、HTTP/gRPC</td></tr><tr><td><code>GeneratorBackend</code> / <code>ScoreCriticBackend</code></td><td>少步潜空间生成器 + 冻结真实分数网络与在线伪分数评论家</td><td>用于 DMD2、sCM、Self-Forcing 的 DiT / UNet / 因果视频 DiT</td></tr><tr><td><code>DifferentiableReward</code></td><td>直接在潜空间/像素空间返回标量奖励<strong>及</strong> <span class="math">$\nabla_x R(x)$</span></td><td>可微美学评分、PickScore 或物理奖励头（ReFL）</td></tr><tr><td><code>Env</code> / <code>VecEnv</code> / <code>SyncVecEnv</code></td><td><code>reset</code> / <code>step</code>，在回合终止或截断时自动重置</td><td>Gymnasium、MuJoCo、IsaacLab、Unity ML-Agents、UE5、Android JNI</td></tr><tr><td><code>ControlActorCritic</code> / <code>SacAgentBackend</code> / <code>DqnAgentBackend</code> / <code>WorldModelBackend</code></td><td>专用 Actor-Critic、Q 网络与 RSSM 潜空间想象后端</td><td>连续/离散机器人策略与潜空间世界模型</td></tr></tbody></table></div>
-<p>由于每个损失内核均在经校验的 <code>f32</code>/<code>f64</code> 对数概率、潜变量与标量信号上运行，<strong>无论你的策略驻留在 PyTorch、C++20/UE5、Unity IL2CPP、Node.js 还是 Java 23 中，底层执行的都是完全一致的 Rust 数值引擎</strong>。</p>
-<hr />
-<h2 id="2-全景导览全部-7-大训练器家族与-20-个实时训练器">2. 全景导览：全部 7 大训练器家族与 20 个实时训练器<a class="anchor" href="#2-全景导览全部-7-大训练器家族与-20-个实时训练器" aria-label="Link to section">#</a></h2>
-<p>每个训练器都封装了共享的 <code>TrainConfig</code>（<code>learning_rate</code>、<code>max_grad_norm</code>、<code>weight_sync_every</code>、<code>seed</code>），并向其 <code>CallbackChain</code> 发送 <code>TrainEvent::StepEnd</code> 事件。</p>
-<h3 id="速查目录全部-20-个训练器">速查目录（全部 20 个训练器）<a class="anchor" href="#速查目录全部-20-个训练器" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>编号</th><th>家族</th><th>训练器</th><th>配置结构体</th><th>主要指标前缀</th></tr></thead><tbody><tr><td>1</td><td>LLM / RLVR</td><td><code>GrpoTrainer</code></td><td><code>GrpoConfig</code></td><td><code>grpo/*</code>（<code>loss</code>、<code>reward_mean</code>、<code>kl</code>、<code>clip_fraction</code>）</td></tr><tr><td>2</td><td>LLM / RLVR</td><td><code>PpoTrainer</code></td><td><code>PpoConfig</code></td><td><code>ppo/*</code>（<code>loss</code>、<code>policy_loss</code>、<code>value_loss</code>、<code>approx_kl</code>）</td></tr><tr><td>3</td><td>LLM / RLVR</td><td><code>DpoTrainer</code></td><td><code>DpoConfig</code></td><td><code>dpo/*</code>、<code>orpo/*</code>、<code>kto/*</code>（<code>loss</code>、<code>margin</code>、<code>accuracy</code>）</td></tr><tr><td>4</td><td>LLM / RLVR</td><td><code>SftTrainer</code></td><td><code>SftConfig</code></td><td><code>sft/*</code>（<code>loss</code>、<code>perplexity</code>）</td></tr><tr><td>5</td><td>LLM / RLVR</td><td><code>RewardTrainer</code></td><td><code>RewardConfig</code></td><td><code>rm/*</code>（<code>loss</code>、<code>accuracy</code>、<code>margin</code>）</td></tr><tr><td>6</td><td>蒸馏</td><td><code>OpdTrainer</code></td><td><code>OpdConfig</code></td><td><code>opd/*</code>（<code>loss</code>、<code>distill_loss</code>、<code>mean_log_ratio</code>）</td></tr><tr><td>7</td><td>蒸馏</td><td><code>DmdTrainer</code></td><td><code>DmdConfig</code></td><td><code>dmd/*</code>（<code>loss</code>、<code>fake_score_loss</code>、<code>gan_loss</code>）</td></tr><tr><td>8</td><td>蒸馏</td><td><code>ScmTrainer</code></td><td><code>ScmConfig</code></td><td><code>scm/*</code>（<code>loss</code>、<code>warmup_scale</code>）</td></tr><tr><td>9</td><td>扩散 / 流匹配</td><td><code>FlowGrpoTrainer</code></td><td><code>FlowGrpoConfig</code></td><td><code>flow_grpo/*</code>（<code>loss</code>、<code>reward_mean</code>、<code>kl</code>、<code>clip_fraction</code>）</td></tr><tr><td>10</td><td>扩散 / 流匹配</td><td><code>DiffusionDpoTrainer</code></td><td><code>DiffusionDpoConfig</code></td><td><code>diffusion_dpo/*</code>（<code>loss</code>、<code>margin</code>、<code>accuracy</code>）</td></tr><tr><td>11</td><td>扩散 / 流匹配</td><td><code>ReflTrainer</code></td><td><code>ReflConfig</code></td><td><code>refl/*</code>（<code>loss</code>、<code>reward_mean</code>、<code>anchor_loss</code>）</td></tr><tr><td>12</td><td>视频原生</td><td><code>VideoGrpoTrainer</code></td><td><code>VideoGrpoConfig</code></td><td><code>video_grpo/*</code>（<code>loss</code>、<code>reward_mean</code>、<code>temporal_penalty</code>）</td></tr><tr><td>13</td><td>视频原生</td><td><code>SelfForcingVideoTrainer</code></td><td><code>SelfForcingConfig</code></td><td><code>self_forcing/*</code>（<code>loss</code>、<code>fake_score_loss</code>、<code>continuity_loss</code>）</td></tr><tr><td>14</td><td>音频语言模型</td><td><code>AudioLmGrpoTrainer</code></td><td><code>AudioLmGrpoConfig</code></td><td><code>audio_grpo/*</code>（<code>loss</code>、<code>reward_mean</code>、<code>alignment_penalty</code>）</td></tr><tr><td>15</td><td>音频语言模型</td><td><code>AudioLmDpoTrainer</code></td><td><code>AudioLmDpoConfig</code></td><td><code>audio_dpo/*</code>（<code>loss</code>、<code>margin</code>、<code>accuracy</code>）</td></tr><tr><td>16</td><td>音频语言模型</td><td><code>AudioLmOpdTrainer</code></td><td><code>AudioLmOpdConfig</code></td><td><code>audio_opd/*</code>（<code>loss</code>、<code>distill_loss</code>、<code>acoustic_anchor_kl</code>）</td></tr><tr><td>17</td><td>控制 / 机器人</td><td><code>EnvPpoTrainer</code></td><td><code>EnvPpoConfig</code></td><td><code>env_ppo/*</code>（<code>loss</code>、<code>policy_loss</code>、<code>value_loss</code>、<code>entropy</code>）</td></tr><tr><td>18</td><td>控制 / 机器人</td><td><code>SacTrainer</code></td><td><code>SacConfig</code></td><td><code>sac/*</code>（<code>critic_loss</code>、<code>actor_loss</code>、<code>alpha</code>、<code>alpha_loss</code>）</td></tr><tr><td>19</td><td>控制 / 机器人</td><td><code>DqnTrainer</code></td><td><code>DqnConfig</code></td><td><code>dqn/*</code>（<code>loss</code>、<code>epsilon</code>、<code>mean_q</code>）</td></tr><tr><td>20</td><td>世界模型</td><td><code>DreamerTrainer</code></td><td><code>DreamerConfig</code></td><td><code>dreamer/*</code>（<code>total_loss</code>、<code>world_model_loss</code>、<code>dynamics_kl</code>、<code>actor_loss</code>、<code>critic_loss</code>）</td></tr></tbody></table></div>
-<h3 id="家族-a-llm-与多模态后训练-rlvrrltrainersllm-5-个训练器">家族 A — LLM 与多模态后训练 / RLVR（<code>rl::trainers::llm</code> — 5 个训练器）<a class="anchor" href="#家族-a-llm-与多模态后训练-rlvrrltrainersllm-5-个训练器" aria-label="Link to section">#</a></h3>
-<h4 id="1-grpotrainer-grpodrgrpodapo-与-rloo">1. <code>GrpoTrainer</code> — GRPO、Dr.GRPO、DAPO 与 RLOO<a class="anchor" href="#1-grpotrainer-grpodrgrpodapo-与-rloo" aria-label="Link to section">#</a></h4>
-<p>组相对可验证奖励强化学习（GRPO）通过对每条提示词 <span class="math">$x$</span> 采样 <span class="math">$K = \text{group\_size}$</span> 条回答 <span class="math">$\{y_1, \dots, y_K\}$</span> 并经由 <code>GrpoAdvantageKind</code> 计算组内优势，彻底省去了显存开销庞大的评论家网络：</p>
-<ul><li><strong><code>StandardGrpo</code>（默认）</strong>：<span class="math">$A_i = \frac{r_i - \mu_g}{\sigma_g + \epsilon}$</span>，其中 <span class="math">$\epsilon = 10^{-6}$</span>。按提示词归一化奖励尺度，使训练对奖励幅值不敏感。</li><li><strong><code>DrGrpo</code></strong>：<span class="math">$A_i = r_i - \mu_g$</span>（<code>GrpoGroupNormalizer::dr_grpo()</code>）。消除了过度放大极易/极难样本权重的 <span class="math">$1/\sigma_g$</span> 难度偏差，并抑制长推理链上的长度偏差。</li><li><strong><code>Rloo</code></strong>：<span class="math">$A_i = r_i - \frac{1}{K - 1}\sum_{j \neq i} r_j = \frac{K}{K - 1}(r_i - \mu_g)$</span>（<code>RlooEstimator</code>）。无偏留一法 REINFORCE 基线，方差低于单样本基线。</li><li><strong>DAPO 配方</strong>：配置非对称 <strong>Clip-Higher</strong>（<code>clip_low = 0.2</code>，<code>clip_high = 0.28</code>），关闭或降低 KL（<code>kl_beta = 0.0</code>），并在 <code>RolloutBackend</code> 中过滤零方差组（<span class="math">$\sigma_g \approx 0$</span>，即动态采样），使稀有探索 token 得以增长而不被过早裁剪。</li></ul>
-<p>带 Schulman KL（<code>KlEstimator::K1</code>、<code>K2</code>，或非负低方差 <code>K3</code> <span class="math">$= e^{\log\pi_{\text{ref}} - \log\pi_\theta} - (\log\pi_{\text{ref}} - \log\pi_\theta) - 1$</span>）的逐 token 裁剪代理目标为：</p>
+<div class="decision-grid"><div class="decision-card"><span class="decision-tag">RLVR</span><div class="decision-title">推理与策略梯度</div><div class="decision-body"><p><code>GrpoTrainer</code>（GRPO、Dr.GRPO、DAPO、RLOO）、<code>PpoTrainer</code>（GAE 演员-评论家）、<code>SftTrainer</code> 与 <code>RewardTrainer</code>。可验证数学/代码/工具奖励且无需 Critic 网络时首选 <code>GrpoTrainer</code>。</p></div></div><div class="decision-card"><span class="decision-tag">OFFLINE</span><div class="decision-title">偏好优化</div><div class="decision-body"><p><code>DpoTrainer</code> 驱动 6 种目标：<code>Sigmoid</code> DPO、<code>Ipo</code>、<code>Cdpo</code>、<code>SimPo</code>、<code>Kto</code>（非成对）与 <code>Orpo</code>。当显存无法容纳冻结参考模型时选用 <code>SimPO</code> 或 <code>ORPO</code>。</p></div></div><div class="decision-card"><span class="decision-tag">DISTILL</span><div class="decision-title">同策略与分数蒸馏</div><div class="decision-body"><p><code>OpdTrainer</code>（OPD / GKD / 混合 OPD+RLVR）、<code>DmdTrainer</code>（DMD / DMD2）与 <code>ScmTrainer</code>（<code>sCM</code> / TrigFlow）。消除暴露偏差，并将 50 步生成器压缩为 1–4 步。</p></div></div><div class="decision-card"><span class="decision-tag">MULTIMODAL</span><div class="decision-title">扩散、视频与音频 LM</div><div class="decision-body"><p><code>FlowGrpoTrainer</code>、<code>DiffusionDpoTrainer</code>、<code>ReflTrainer</code>、<code>VideoGrpoTrainer</code>、<code>SelfForcingVideoTrainer</code>、<code>AudioLmGrpoTrainer</code>、<code>AudioLmDpoTrainer</code> 与 <code>AudioLmOpdTrainer</code>。支持 5D <code>[B, T, C, H, W]</code> 潜变量、KV 缓存因果块与分层 RVQ 码本。</p></div></div><div class="decision-card"><span class="decision-tag">CONTROL</span><div class="decision-title">机器人与世界模型</div><div class="decision-body"><p><code>EnvPpoTrainer</code>（<code>SyncVecEnv</code>）、<code>SacTrainer</code>（双 Q + 自动 <span class="math">$\alpha$</span>）、<code>DqnTrainer</code>（Double-DQN + Huber）与 <code>DreamerTrainer</code>（带 <code>symlog</code>/<code>symexp</code> 价值头的 RSSM 潜空间想象）。</p></div></div></div>
+<h2 id="2-rlvr-后训练步执行顺序">2. RLVR 后训练步执行顺序<a class="anchor" href="#2-rlvr-后训练步执行顺序" aria-label="Link to section">#</a></h2>
+<p>单次 <code>GrpoTrainer::step</code> 严格按序执行轨迹生成、宿主奖励打分、Rust 优势/KL 计算以及经验证参数更新。</p>
+<figure class="diagram-card"><svg class="synop-diagram synop-seq" viewBox="0 0 1325.4 508.0" width="1325" height="508" role="img" aria-label="SynOP execution sequence diagram" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="synop-seq-end-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-head" />
+  </marker>
+  <marker id="synop-seq-dash-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" class="dg-arrow-teal" />
+  </marker>
+</defs>
+  <line x1="85.8" y1="60.0" x2="85.8" y2="448.0" class="dg-lifeline" />
+  <line x1="333.3" y1="60.0" x2="333.3" y2="448.0" class="dg-lifeline" />
+  <line x1="586.6" y1="60.0" x2="586.6" y2="448.0" class="dg-lifeline" />
+  <line x1="737.5" y1="60.0" x2="737.5" y2="448.0" class="dg-lifeline" />
+  <line x1="989.4" y1="60.0" x2="989.4" y2="448.0" class="dg-lifeline" />
+  <line x1="1243.4" y1="60.0" x2="1243.4" y2="448.0" class="dg-lifeline" />
+  <g class="dg-node">
+    <rect x="26.0" y="22.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="23.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="85.8" y="45.5" text-anchor="middle" class="dg-title">PolicyBackend</text>
+  </g>
+  <g class="dg-node">
+    <rect x="269.9" y="22.0" width="126.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="270.9" y="23.0" width="124.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="333.3" y="45.5" text-anchor="middle" class="dg-title">RolloutBackend</text>
+  </g>
+  <g class="dg-node">
+    <rect x="523.2" y="22.0" width="126.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="524.2" y="23.0" width="124.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="586.6" y="45.5" text-anchor="middle" class="dg-title">RewardCallback</text>
+  </g>
+  <g class="dg-node">
+    <rect x="678.0" y="22.0" width="118.9" height="38.0" rx="8" class="dg-box" />
+    <rect x="679.0" y="23.0" width="116.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="737.5" y="45.5" text-anchor="middle" class="dg-title">优势与 KL 核心</text>
+  </g>
+  <g class="dg-node">
+    <rect x="929.6" y="22.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="930.6" y="23.0" width="117.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="989.4" y="45.5" text-anchor="middle" class="dg-title">VerifiedGrads</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1187.4" y="22.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="1188.4" y="23.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1243.4" y="45.5" text-anchor="middle" class="dg-title">优化器与同步</text>
+  </g>
+  <g class="dg-node">
+    <rect x="26.0" y="448.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="27.0" y="449.0" width="117.6" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="85.8" y="471.5" text-anchor="middle" class="dg-title">PolicyBackend</text>
+  </g>
+  <g class="dg-node">
+    <rect x="269.9" y="448.0" width="126.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="270.9" y="449.0" width="124.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="333.3" y="471.5" text-anchor="middle" class="dg-title">RolloutBackend</text>
+  </g>
+  <g class="dg-node">
+    <rect x="523.2" y="448.0" width="126.8" height="38.0" rx="8" class="dg-box" />
+    <rect x="524.2" y="449.0" width="124.8" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="586.6" y="471.5" text-anchor="middle" class="dg-title">RewardCallback</text>
+  </g>
+  <g class="dg-node">
+    <rect x="678.0" y="448.0" width="118.9" height="38.0" rx="8" class="dg-box" />
+    <rect x="679.0" y="449.0" width="116.9" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="737.5" y="471.5" text-anchor="middle" class="dg-title">优势与 KL 核心</text>
+  </g>
+  <g class="dg-node">
+    <rect x="929.6" y="448.0" width="119.6" height="38.0" rx="8" class="dg-box" />
+    <rect x="930.6" y="449.0" width="117.6" height="3" rx="1.5" class="dg-bar-teal" />
+    <text x="989.4" y="471.5" text-anchor="middle" class="dg-title">VerifiedGrads</text>
+  </g>
+  <g class="dg-node">
+    <rect x="1187.4" y="448.0" width="112.0" height="38.0" rx="8" class="dg-box" />
+    <rect x="1188.4" y="449.0" width="110.0" height="3" rx="1.5" class="dg-bar-copper" />
+    <text x="1243.4" y="471.5" text-anchor="middle" class="dg-title">优化器与同步</text>
+  </g>
+  <line x1="85.8" y1="92.0" x2="329.3" y2="92.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="95.9" y="71.0" width="227.3" height="20" rx="10" />
+    <circle cx="106.9" cy="81.0" r="7.5" class="dg-step-dot" />
+    <text x="106.9" y="84.5" text-anchor="middle" class="dg-step-num">1</text>
+    <text x="118.9" y="84.7" text-anchor="start">generate(prompts, group_size=K)</text>
+  </g>
+  <line x1="333.3" y1="136.0" x2="733.5" y2="136.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="383.9" y="115.0" width="302.9" height="20" rx="10" />
+    <circle cx="394.9" cy="125.0" r="7.5" class="dg-step-dot" />
+    <text x="394.9" y="128.5" text-anchor="middle" class="dg-step-num">2</text>
+    <text x="406.9" y="128.7" text-anchor="start">RolloutSample[K] (old_log_probs, token_ids)</text>
+  </g>
+  <line x1="333.3" y1="180.0" x2="582.6" y2="180.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="343.5" y="159.0" width="233.0" height="20" rx="10" />
+    <circle cx="354.5" cy="169.0" r="7.5" class="dg-step-dot" />
+    <text x="354.5" y="172.5" text-anchor="middle" class="dg-step-num">3</text>
+    <text x="366.5" y="172.7" text-anchor="start">经 6 语言 SPI 调用 score(samples)</text>
+  </g>
+  <line x1="586.6" y1="224.0" x2="733.5" y2="224.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="595.7" y="203.0" width="132.8" height="20" rx="10" />
+    <circle cx="606.7" cy="213.0" r="7.5" class="dg-step-dot" />
+    <text x="606.7" y="216.5" text-anchor="middle" class="dg-step-num">4</text>
+    <text x="618.7" y="216.7" text-anchor="start">RewardOutcome[K]</text>
+  </g>
+  <line x1="85.8" y1="268.0" x2="733.5" y2="268.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="291.7" y="247.0" width="239.9" height="20" rx="10" />
+    <circle cx="302.7" cy="257.0" r="7.5" class="dg-step-dot" />
+    <text x="302.7" y="260.5" text-anchor="middle" class="dg-step-num">5</text>
+    <text x="314.7" y="260.7" text-anchor="start">compute_log_probs + ref_log_probs</text>
+  </g>
+  <line x1="737.5" y1="312.0" x2="985.4" y2="312.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="747.7" y="291.0" width="231.6" height="20" rx="10" />
+    <circle cx="758.7" cy="301.0" r="7.5" class="dg-step-dot" />
+    <text x="758.7" y="304.5" text-anchor="middle" class="dg-step-num">6</text>
+    <text x="770.7" y="304.7" text-anchor="start">裁剪代理目标 + K3 KL grad_signals</text>
+  </g>
+  <line x1="989.4" y1="356.0" x2="1239.4" y2="356.0" class="dg-edge" marker-end="url(#synop-seq-end-2)" />
+  <g class="dg-edge-label">
+    <rect x="999.6" y="335.0" width="233.6" height="20" rx="10" />
+    <circle cx="1010.6" cy="345.0" r="7.5" class="dg-step-dot" />
+    <text x="1010.6" y="348.5" text-anchor="middle" class="dg-step-num">7</text>
+    <text x="1022.6" y="348.7" text-anchor="start">clip_and_verify -&gt; step_verified</text>
+  </g>
+  <line x1="1243.4" y1="400.0" x2="337.3" y2="400.0" class="dg-edge dg-edge-dashed" marker-end="url(#synop-seq-dash-2)" />
+  <g class="dg-edge-label">
+    <rect x="668.4" y="379.0" width="239.9" height="20" rx="10" />
+    <circle cx="679.4" cy="389.0" r="7.5" class="dg-step-dot" />
+    <text x="679.4" y="392.5" text-anchor="middle" class="dg-step-num">8</text>
+    <text x="691.4" y="392.7" text-anchor="start">WeightSyncPort::sync_weights(gen)</text>
+  </g>
+</svg></figure>
+<div class="stepper"><div class="step-item"><div class="step-badge">01</div><div class="step-content"><div class="step-title">采样一组轨迹</div><p><code>RolloutBackend::generate(prompts, group_size)</code> 为每条提示生成 <span class="math">$K$</span> 条轨迹（<code>RolloutSample</code>），附带行为策略 <code>old_log_probs</code> 与可选缓存的 <code>ref_log_probs</code>。如需 DAPO 动态采样，可在采样后端内过滤并重采零方差组（<span class="math">$\sigma_g \approx 0$</span>）。</p></div></div><div class="step-item"><div class="step-badge">02</div><div class="step-content"><div class="step-title">通过 6 语言奖励回调打分</div><p><code>RewardFn</code> 或加权 <code>CompositeReward</code> 跨 Rust、Python、TypeScript、C++20、C# 或 Java 使用数学/代码验证器、神经奖励模型、CLIP/PickScore 或 ASR WER 对每条轨迹打分，返回 <code>RewardOutcome</code> 标量与分项明细。</p></div></div><div class="step-item"><div class="step-badge">03</div><div class="step-content"><div class="step-title">计算归一化优势与 KL 守卫</div><p><code>NumericFirewall</code> 在入口校验 <code>LogProbF32</code>（有限且 <span class="math">$v \le 0.0$</span>），并在求指数前将对数比率裁剪至 <code>[-20.0, 20.0]</code>。组内优势（<code>StandardGrpo</code>、<code>DrGrpo</code> 或 <code>Rloo</code>）与非对称裁剪（<code>clip_low</code>、<code>clip_high</code>）及 Schulman <code>KlEstimator::K3</code> 组合。</p></div></div><div class="step-item"><div class="step-badge">04</div><div class="step-content"><div class="step-title">执行经验证梯度步并同步权重</div><p>在 <code>PolicyBackend::apply_step</code> 内部，<code>VerifiedGrads::clip_and_verify</code> 单遍完成 <code>NaN</code>/<code>Inf</code> 校验与全局 <span class="math">$L_2$</span> 范数裁剪，签发供 <code>Optimizer::step_verified</code> 消费的编译期见证。每隔 <code>weight_sync_every</code> 步，<code>snapshot_params</code> 将新权重推送至 <code>WeightSyncPort</code>。</p></div></div></div>
+<h2 id="3-算法对比与核心目标">3. 算法对比与核心目标<a class="anchor" href="#3-算法对比与核心目标" aria-label="Link to section">#</a></h2>
+<div class="compare-grid"><div class="compare-col compare-a"><div class="compare-head"><span class="compare-mark">A</span><span>GRPO / Dr.GRPO / RLOO（在线 RLVR）</span></div><div class="compare-body"><ul><li>每条提示实时生成同策略轨迹组（<span class="math">$K = 4\text{–}16$</span>），省去 Critic 网络。</li><li>支持 DAPO <strong>Clip-Higher</strong>（<code>clip_low=0.2</code>、<code>clip_high=0.28</code>）、<code>kl_beta=0.0..0.04</code> 与 <code>KlEstimator::K3</code>。</li><li>长推理链场景使用 <code>DrGrpo</code>，消除 <span class="math">$1/\sigma_g$</span> 难度偏差与长度偏差。</li></ul></div></div><div class="compare-col compare-b"><div class="compare-head"><span class="compare-mark">B</span><span>DPO / SimPO / ORPO（离线偏好优化）</span></div><div class="compare-body"><ul><li>直接在静态 <code>(chosen, rejected)</code> 成对数据或非成对 <code>KTO</code> 二元日志（<code>step_kto</code>）上训练，无需采样引擎。</li><li><code>IPO</code> 与 <code>cDPO</code> 对含噪人工偏好标签更具抗过拟合能力。</li><li><code>SimPO</code>（<code>beta=2.0..2.5</code>、<code>gamma=0.5..1.5</code>、<code>length_normalize=true</code>）与 <code>ORPO</code> 无需参考模型。</li></ul></div></div></div>
+<h3 id="grpo-drgrpo-rloo-裁剪代理目标">GRPO / Dr.GRPO / RLOO 裁剪代理目标<a class="anchor" href="#grpo-drgrpo-rloo-裁剪代理目标" aria-label="Link to section">#</a></h3>
 <div class="math-block">$$\mathcal{L}_{\text{GRPO}}(\theta) = -\frac{1}{N}\sum_{t=1}^{N} \min\!\left(\rho_t A_t,\; \mathrm{clip}(\rho_t, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}) A_t\right) + \beta_{\text{KL}}\, \widehat{D}_{\text{KL}}(\pi_\theta \,\|\, \pi_{\text{ref}})$$</div>
-<p>其中 <span class="math">$\rho_t = \exp(\mathrm{clamp}(\log\pi_\theta(a_t) - \log\pi_{\text{old}}(a_t), -20, 20))$</span>。</p>
-<ul><li><strong>默认值（<code>GrpoConfig</code>）</strong>：<code>group_size=4</code>、<code>ppo_epochs=1</code>、<code>clip_low=0.2</code>、<code>clip_high=0.2</code>、<code>kl_beta=0.04</code>、<code>kl_estimator=KlEstimator::K3</code>、<code>advantage_kind=StandardGrpo</code>。</li><li><strong>调优建议</strong>：可验证数学/代码任务建议从 <code>group_size=8..16</code> 起步；若推理轨迹长度坍缩或过早停滞，切换至 <code>DrGrpo</code> + <code>clip_high=0.28</code> + <code>kl_beta=0.0..0.01</code>。</li></ul>
-<h4 id="2-ppotrainer-带-gae-的-token-级-actor-critic-ppo">2. <code>PpoTrainer</code> — 带 GAE 的 Token 级 Actor-Critic PPO<a class="anchor" href="#2-ppotrainer-带-gae-的-token-级-actor-critic-ppo" aria-label="Link to section">#</a></h4>
-<p>利用学习型价值头（<code>PolicyBackend::compute_values</code>）与 <code>GaeEstimator</code>（<span class="math">$\delta_t = r_t + \gamma V(s_{t+1})(1 - d_t) - V(s_t)$</span>，<span class="math">$A_t^{\text{GAE}} = \sum_{l \ge 0}(\gamma\lambda)^l \delta_{t+l}$</span>）提供稠密的 token 级信用分配。</p>
-<ul><li><strong>默认值（<code>PpoConfig</code>）</strong>：<code>ppo_epochs=2</code>、<code>gamma=1.0</code>、<code>gae_lambda=0.95</code>、<code>clip_range=0.2</code>、<code>vf_coef=0.5</code>、<code>entropy_coef=0.01</code>、<code>kl_coef=0.05</code>、<code>kl_estimator=K3</code>。</li><li><strong>调优建议</strong>：对于回合制 LLM 生成使用 <code>gamma=1.0</code>；若奖励尺度发生突变，先以 <code>vf_coef=0.5..1.0</code> 预热评论家 10–20 步后再提高策略学习率。</li></ul>
-<h4 id="3-dpotrainer-统一偏好优化dpoipocdposimpoktoorpo">3. <code>DpoTrainer</code> — 统一偏好优化（DPO、IPO、cDPO、SimPO、KTO、ORPO）<a class="anchor" href="#3-dpotrainer-统一偏好优化dpoipocdposimpoktoorpo" aria-label="Link to section">#</a></h4>
-<p>单个训练器通过 <code>PreferenceAlgorithm</code> 与 <code>DpoLossKind</code> 驱动六种偏好优化目标：</p>
-<div class="table-wrap"><table><thead><tr><th>算法</th><th>配置变体</th><th>数学目标</th><th>是否需要参考模型？</th></tr></thead><tbody><tr><td><strong>DPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::Sigmoid)</code></td><td><span class="math">$-\log \sigma(\beta (\Delta_\theta - \Delta_{\text{ref}}))$</span>，其中 <span class="math">$\Delta = \log\pi(y^+) - \log\pi(y^-)$</span></td><td>是</td></tr><tr><td><strong>IPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::Ipo)</code></td><td><span class="math">$\big((\Delta_\theta - \Delta_{\text{ref}}) - \frac{1}{2\beta}\big)^2$</span>（防止对确定性样本对过拟合）</td><td>是</td></tr><tr><td><strong>cDPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::Cdpo { label_smoothing })</code></td><td><span class="math">$(1-\varepsilon)(-\log\sigma(\beta h)) + \varepsilon(-\log\sigma(-\beta h))$</span>（抗噪声标签）</td><td>是</td></tr><tr><td><strong>SimPO</strong></td><td><code>PreferenceAlgorithm::Dpo(DpoLossKind::SimPo { gamma })</code></td><td>$-\log\sigma\big(\beta(\frac{1}{</td><td>y^+</td><td>}\log\pi(y^+) - \frac{1}{</td><td>y^-</td><td>}\log\pi(y^-)) - \gamma\big)$</td><td><strong>否</strong></td></tr><tr><td><strong>KTO</strong></td><td><code>PreferenceAlgorithm::Kto { desirable_weight, undesirable_weight }</code></td><td>面向<strong>非成对</strong>二元反馈的 Kahneman-Tversky 前景理论损失（<code>step_kto</code>）</td><td>是</td></tr><tr><td><strong>ORPO</strong></td><td><code>PreferenceAlgorithm::Orpo { lambda }</code></td><td><span class="math">$\mathcal{L}_{\text{SFT}}(y^+) - \lambda \log\sigma\big(\log\frac{\text{odds}_\theta(y^+)}{\text{odds}_\theta(y^-)}\big)$</span></td><td><strong>否</strong></td></tr></tbody></table></div>
-<ul><li><strong>默认值（<code>DpoConfig</code>）</strong>：<code>beta=0.1</code>、<code>algorithm=Dpo(Sigmoid)</code>、<code>length_normalize=false</code>（SimPO 与 ORPO 请设为 <code>length_normalize=true</code>）。</li><li><strong>调优建议</strong>：在含噪人工偏好标签上优先选用 <code>IPO</code> 或 <code>cDPO(0.1)</code>；当显存无法容纳参考模型时，选用 <code>SimPO</code>（<code>beta=2.0..2.5</code>、<code>gamma=0.5..1.5</code>、<code>length_normalize=true</code>）。</li></ul>
-<h4 id="4-sfttrainer-与-5-rewardtrainer">4. <code>SftTrainer</code> 与 5. <code>RewardTrainer</code><a class="anchor" href="#4-sfttrainer-与-5-rewardtrainer" aria-label="Link to section">#</a></h4>
-<ul><li><strong><code>SftTrainer</code></strong>：带提示词掩码的交叉熵（<code>sft_masked_ce_loss</code>），<code>loss_mask=false</code> 会将提示词部分的梯度置零（<code>SftConfig { completion_only: true }</code>）。记录 <code>sft/loss</code> 与 <code>sft/perplexity</code>。</li><li><strong><code>RewardTrainer</code></strong>：成对 Bradley-Terry 边际排序损失（<code>bradley_terry_reward_loss</code>），<span class="math">$\mathcal{L}_{\text{RM}} = -\log\sigma(r(y^+) - r(y^-) - m)$</span>，配置为 <code>RewardConfig { margin: 0.0 }</code>。记录 <code>rm/loss</code> 与 <code>rm/accuracy</code>。</li></ul>
-<hr />
-<h3 id="家族-b-在线策略与分布匹配蒸馏rltrainersdistill-3-个训练器">家族 B — 在线策略与分布匹配蒸馏（<code>rl::trainers::distill</code> — 3 个训练器）<a class="anchor" href="#家族-b-在线策略与分布匹配蒸馏rltrainersdistill-3-个训练器" aria-label="Link to section">#</a></h3>
-<h4 id="6-opdtrainer-在线策略蒸馏opd-gkd-混合-opdrlvr">6. <code>OpdTrainer</code> — 在线策略蒸馏（OPD / GKD / 混合 OPD+RLVR）<a class="anchor" href="#6-opdtrainer-在线策略蒸馏opd-gkd-混合-opdrlvr" aria-label="Link to section">#</a></h4>
-<p>传统离线蒸馏存在训练/推理分布失配（曝光偏差，exposure bias）。<code>OpdTrainer</code> <strong>由学生模型自行生成轨迹</strong>，再用冻结的 <code>TeacherPolicy</code> 对这些轨迹打分，并仅凭采样 token 的标量对数概率最小化 token 级散度（<code>OpdDivergenceKind</code>），无需跨 RPC 传输全词表 logits：</p>
-<ul><li><strong><code>ReverseKl</code>（默认）</strong>：寻峰型（mode-seeking）K3 估计器 <span class="math">$e^{\ell_t - \ell_s} - (\ell_t - \ell_s) - 1$</span>，最适合学生容量小于教师的场景。</li><li><strong><code>ForwardKl</code></strong>：覆盖型（mode-covering）重要性加权代理目标 <span class="math">$\frac{1}{2} w_{\text{is}}(\ell_s - \ell_t)^2$</span>，其中 <span class="math">$w_{\text{is}} = \mathrm{clamp}(e^{\ell_t - \ell_s}, 0.1, 10)$</span>。</li><li><strong><code>GeneralizedJsd { beta }</code></strong>：混合覆盖型与寻峰型的对称广义 Jensen-Shannon 散度 <span class="math">$D_{\text{JSD}_\beta}(\pi_t \,\|\, \pi_s)$</span>。</li><li><strong><code>SkewKl { alpha }</code></strong>：相对混合分布 <span class="math">$\alpha \pi_s + (1-\alpha)\pi_t$</span> 的偏斜反向 KL，在 <span class="math">$\pi_t \ll \pi_s$</span> 时保持梯度稳定。</li><li><strong>混合 OPD + RLVR</strong>：挂载 <code>with_reward_fn</code> 并将 <code>rl_weight &gt; 0.0</code>，即可在裁剪 PPO 代理目标中构造逐 token 混合优势 <span class="math">$A_t = w_{\text{rl}} A_{\text{RL}} + w_{\text{opd}}(\ell_t - \ell_s)$</span>！</li><li><strong>默认值（<code>OpdConfig</code>）</strong>：<code>group_size=2</code>、<code>divergence=ReverseKl</code>、<code>distill_weight=1.0</code>、<code>rl_weight=0.0</code>、<code>clip_range=0.2</code>。</li></ul>
-<h4 id="7-dmdtrainer-分布匹配蒸馏dmd-dmd2">7. <code>DmdTrainer</code> — 分布匹配蒸馏（DMD / DMD2）<a class="anchor" href="#7-dmdtrainer-分布匹配蒸馏dmd-dmd2" aria-label="Link to section">#</a></h4>
-<p>通过将重加噪后的学生分布 <span class="math">$p_{\text{fake},t}$</span> 与真实教师分布 <span class="math">$p_{\text{real},t}$</span> 对齐，将多步扩散或流匹配教师模型蒸馏为 <strong>1 步或 4 步生成器</strong>：</p>
-<div class="math-block">$$\nabla_\theta \mathcal{L}_{\text{DMD}} = \mathbb{E}_{z, t}\!\left[\frac{s_{\text{fake}}(x_t, t) - s_{\text{real}}(x_t, t)}{\mathrm{mean}(|x_{\text{fake}} - s_{\text{real}}|)}\, \frac{\partial x_{\text{fake}}}{\partial \theta}\right]$$</div>
-<p><code>DmdTrainer</code> 运行<strong>双时间尺度循环</strong>：生成器每更新一次，在线 <code>ScoreCriticBackend</code>（伪分数网络）更新 <code>fake_score_steps_per_gen_step</code> 次，从而避免评论家滞后。</p>
-<ul><li><strong>默认值（<code>DmdConfig</code>）</strong>：<code>fake_score_lr=1e-4</code>、<code>fake_score_steps_per_gen_step=2</code>（纯 DMD2 建议使用 <code>3..5</code>）、<code>normalize_dmd_grad=true</code>、<code>gan_weight=0.0</code>（开启 <code>&gt; 0</code> 并提供 <code>real_sample</code> 以启用 DMD2 GAN 判别头）、<code>regression_anchor_weight=0.0</code>（配合 <code>ode_anchor</code> 开启原始 DMD 回归锚定）。</li></ul>
-<h4 id="8-scmtrainer-连续时间一致性模型scm-trigflow">8. <code>ScmTrainer</code> — 连续时间一致性模型（<code>sCM</code> / TrigFlow）<a class="anchor" href="#8-scmtrainer-连续时间一致性模型scm-trigflow" aria-label="Link to section">#</a></h4>
-<p>利用 <strong>TrigFlow 球面插值</strong> <span class="math">$x_t = \cos(\theta) x_0 + \sin(\theta)\epsilon$</span>（其中 <span class="math">$\theta = \frac{\pi}{2} t$</span>）将含噪状态在 1–2 步内直接映射回干净潜变量，在经线性切线预热缩放的 Pseudo-Huber 损失 <span class="math">$\sqrt{\|\Delta\|_2^2 + c^2} - c$</span> 下强制满足自洽性 <span class="math">$G_\theta(x_{t_{\text{hi}}}, c, t_{\text{hi}}) \approx \mathrm{sg}(G_\theta(x_{t_{\text{lo}}}, c, t_{\text{lo}}))$</span>（当 <span class="math">$t_{\text{lo}} \le 10^{-4}$</span> 时对齐精确边界 <span class="math">$x_0$</span>）。</p>
-<ul><li><strong>默认值（<code>ScmConfig</code>）</strong>：<code>huber_c=0.05</code>、<code>tangent_warmup_steps=10</code>。</li></ul>
-<hr />
-<h3 id="家族-c-图像与视频扩散-流匹配-rlrltrainersdiffusion-3-个训练器">家族 C — 图像与视频扩散 / 流匹配 RL（<code>rl::trainers::diffusion</code> — 3 个训练器）<a class="anchor" href="#家族-c-图像与视频扩散-流匹配-rlrltrainersdiffusion-3-个训练器" aria-label="Link to section">#</a></h3>
-<h4 id="9-flowgrpotrainer-flow-grpoddpo-与-dancegrpo">9. <code>FlowGrpoTrainer</code> — Flow-GRPO、DDPO 与 DanceGRPO<a class="anchor" href="#9-flowgrpotrainer-flow-grpoddpo-与-dancegrpo" aria-label="Link to section">#</a></h4>
-<p>将逆向 SDE/ODE 去噪轨迹建模为 5D <code>[B, T, C, H, W]</code> 潜张量上的 MDP（<code>T == 1</code> 为图像，<code>T &gt; 1</code> 为视频）。每次去噪转移 <span class="math">$x_{t_k} \to x_{t_{k-1}}$</span> 贡献解析的高斯 SDE 对数概率 <span class="math">$\log p_\theta(x_{t_{k-1}} \mid x_{t_k}, c)$</span>，结合组相对优势（<code>StandardGrpo</code>、<code>DrGrpo</code> 或 <code>Rloo</code>）与逐去噪步裁剪代理目标 + K3 KL（<code>ddpo_flow_grpo_loss</code>）进行优化。</p>
-<ul><li><strong>默认值（<code>FlowGrpoConfig</code>）</strong>：<code>group_size=4</code>、<code>ppo_epochs=1</code>、<code>clip_low=0.1</code>、<code>clip_high=0.1</code>、<code>kl_beta=0.02</code>、<code>kl_estimator=K3</code>、<code>video_early_step_boost=1.0</code>（在视频轨迹上建议提升至 <code>1.2..1.5</code> 以强化决定全局运动的早期去噪步）。</li></ul>
-<h4 id="10-diffusiondpotrainer-diffusion-dpo-flow-dpo">10. <code>DiffusionDpoTrainer</code> — Diffusion-DPO / Flow-DPO<a class="anchor" href="#10-diffusiondpotrainer-diffusion-dpo-flow-dpo" aria-label="Link to section">#</a></h4>
-<p>直接基于相对冻结参考模型的去噪 MSE/速度误差边际来优化成对胜/负样本：<span class="math">$\mathcal{L} = -\log\sigma\big(-\beta [(\|e_\theta^+\|^2 - \|e_{\text{ref}}^+\|^2) - (\|e_\theta^-\|^2 - \|e_{\text{ref}}^-\|^2)]\big)$</span>。</p>
-<ul><li><strong>默认值（<code>DiffusionDpoConfig</code>）</strong>：<code>beta=100.0</code>（原始像素/潜空间扩散 MSE 可调至 <code>500..5000</code>；单位归一化修正流速度目标可调至 <code>1.0..10.0</code>）。</li></ul>
-<h4 id="11-refltrainer-refl-与-draft-k-可微奖励反向传播">11. <code>ReflTrainer</code> — ReFL 与 DRaFT-K 可微奖励反向传播<a class="anchor" href="#11-refltrainer-refl-与-draft-k-可微奖励反向传播" aria-label="Link to section">#</a></h4>
-<p>当奖励模型本身可微（例如 PickScore、HPSv2、可微物理引擎）时，<code>ReflTrainer</code> 跳过高方差策略梯度估计器，直接将 <span class="math">$-\text{reward\_scale} \cdot \nabla_x R(x_0)$</span> 通过最后 <code>trunc_backprop_steps</code> 个去噪步反向传播（<code>DRaFT-K</code>），并辅以相对预训练速度预测的锚定 MSE 项（<code>anchor_weight</code>）稳定训练。</p>
-<ul><li><strong>默认值（<code>ReflConfig</code>）</strong>：<code>reward_scale=1.0</code>、<code>anchor_weight=0.1</code>、<code>trunc_backprop_steps=1</code>。</li></ul>
-<hr />
-<h3 id="家族-d-视频原生-rl-与自回归视频蒸馏rltrainersvideo-2-个训练器">家族 D — 视频原生 RL 与自回归视频蒸馏（<code>rl::trainers::video</code> — 2 个训练器）<a class="anchor" href="#家族-d-视频原生-rl-与自回归视频蒸馏rltrainersvideo-2-个训练器" aria-label="Link to section">#</a></h3>
-<h4 id="12-videogrpotrainer-时空因果分块-grpo">12. <code>VideoGrpoTrainer</code> — 时空因果分块 GRPO<a class="anchor" href="#12-videogrpotrainer-时空因果分块-grpo" aria-label="Link to section">#</a></h4>
-<p>将组相对强化学习扩展至长时程因果视频生成器，将外部美学/对齐奖励与内置物理时间正则项（<code>video_temporal_consistency_loss</code>）结合：</p>
-<div class="math-block">$$r_{\text{eff}} = r_{\text{raw}} - w_{\text{smooth}} \frac{1}{T-1}\sum_t \|f_{t+1} - f_t\|_2^2 - w_{\text{flicker}} \frac{1}{T-2}\sum_t \|f_{t+2} - 2 f_{t+1} + f_t\|_2^2$$</div>
-<p>同时将早期因果块的梯度乘以 <code>early_chunk_weight</code>，优先锁定场景布局与全局运动轨迹。</p>
-<ul><li><strong>默认值（<code>VideoGrpoConfig</code>）</strong>：<code>group_size=4</code>、<code>ppo_epochs=1</code>、<code>clip_low=0.1</code>、<code>clip_high=0.1</code>、<code>kl_beta=0.02</code>、<code>temporal_smoothness_penalty=0.1</code>、<code>flicker_penalty=0.2</code>、<code>early_chunk_weight=1.25</code>。</li></ul>
-<h4 id="13-selfforcingvideotrainer-causvid-self-forcing-蒸馏">13. <code>SelfForcingVideoTrainer</code> — CausVid / Self-Forcing 蒸馏<a class="anchor" href="#13-selfforcingvideotrainer-causvid-self-forcing-蒸馏" aria-label="Link to section">#</a></h4>
-<p>彻底消除流式自回归视频模型中的教师强制（teacher-forcing）曝光偏差：第 <span class="math">$k$</span> 块在去噪时<strong>以学生自己先前生成并缓存于 KV 中的视频块为条件</strong>（而非真实视频帧！），结合独立的 Diffusion Forcing 逐块时间步（<code>SelfForcingVideoItem</code>）、针对冻结双向教师的 DMD2 分数匹配、跨块接缝连续性正则（<code>boundary_continuity_weight</code>），以及面向分钟级长视频的可选梯度截断视界（<code>grad_horizon_chunks</code>）。</p>
-<ul><li><strong>默认值（<code>SelfForcingConfig</code>）</strong>：<code>fake_score_lr=1e-4</code>、<code>fake_score_steps_per_gen_step=2</code>、<code>normalize_dmd_grad=true</code>、<code>boundary_continuity_weight=0.1</code>、<code>grad_horizon_chunks=None</code>。</li></ul>
-<hr />
-<h3 id="家族-e-音频语言模型-语音编解码-lm-强化学习rltrainersaudio-lm-3-个训练器">家族 E — 音频语言模型 / 语音编解码 LM 强化学习（<code>rl::trainers::audio_lm</code> — 3 个训练器）<a class="anchor" href="#家族-e-音频语言模型-语音编解码-lm-强化学习rltrainersaudio-lm-3-个训练器" aria-label="Link to section">#</a></h3>
-<p>全双工语音到语音 / Codec-LM 同时输出交错的<strong>文本转录通道</strong>与 <strong><span class="math">$Q$</span> 层分层残差矢量量化（RVQ）声学码本</strong>（码本 0 承载粗粒度语义 token → 码本 <span class="math">$1 \dots Q-1$</span> 承载细腻音色与韵律）。</p>
-<h4 id="14-audiolmgrpotrainer-多码本-rvq-grpo">14. <code>AudioLmGrpoTrainer</code> — 多码本 RVQ GRPO<a class="anchor" href="#14-audiolmgrpotrainer-多码本-rvq-grpo" aria-label="Link to section">#</a></h4>
-<p>结合可验证语音奖励（ASR WER、说话人余弦相似度、MOS）计算码本加权裁剪策略梯度（<code>rvq_multi_codebook_grpo_loss</code>），并附带双工语速对齐惩罚（<code>audio_text_alignment_loss</code>），惩罚每文本 token 对应声学帧数偏离 <code>[min_frames_per_tok, max_frames_per_tok]</code> 的漂移。</p>
-<ul><li><strong>默认值（<code>AudioLmGrpoConfig</code>）</strong>：<code>group_size=4</code>、<code>clip_low=0.2</code>、<code>clip_high=0.2</code>、<code>kl_beta=0.04</code>、<code>text_weight=1.0</code>、<code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>、<code>alignment_penalty_weight=0.05</code>、<code>min_frames_per_tok=1.0</code>、<code>max_frames_per_tok=8.0</code>。</li></ul>
-<h4 id="15-audiolmdpotrainer-多码本-rvq-dpo">15. <code>AudioLmDpoTrainer</code> — 多码本 RVQ DPO<a class="anchor" href="#15-audiolmdpotrainer-多码本-rvq-dpo" aria-label="Link to section">#</a></h4>
-<p>在分层文本 + RVQ 码本对数概率上应用 <code>DpoLossKind</code>（<code>Sigmoid</code>、<code>Ipo</code>、<code>Cdpo</code>、<code>SimPo</code>），默认开启长度归一化，防止长语音扭曲偏好边际。</p>
-<ul><li><strong>默认值（<code>AudioLmDpoConfig</code>）</strong>：<code>beta=0.1</code>、<code>loss_kind=Sigmoid</code>、<code>text_weight=1.0</code>、<code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>、<code>length_normalize=true</code>。</li></ul>
-<h4 id="16-audiolmopdtrainer-语音到语音与跨模态音频-opd">16. <code>AudioLmOpdTrainer</code> — 语音到语音与跨模态音频 OPD<a class="anchor" href="#16-audiolmopdtrainer-语音到语音与跨模态音频-opd" aria-label="Link to section">#</a></h4>
-<p>支持两种 <code>AudioLmOpdMode</code> 模式：</p>
-<ul><li><strong><code>SpeechToSpeech</code>（默认）</strong>：完整音频语言模型教师同时提供文本与 RVQ 对数概率。</li><li><strong><code>TextTeacherToAudioStudent</code></strong>：跨模态蒸馏！由强大的<strong>纯文本 LLM 教师</strong>监督学生的文本转录通道，同时由冻结的声学 <code>ReferencePolicy</code> 锚定学生的 RVQ 码本（<code>acoustic_anchor_weight=0.2</code>），在提升推理能力的同时确保音质丝毫不退化。</li><li><strong>默认值（<code>AudioLmOpdConfig</code>）</strong>：<code>group_size=2</code>、<code>mode=SpeechToSpeech</code>、<code>divergence=ReverseKl</code>、<code>text_weight=1.0</code>、<code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>、<code>acoustic_anchor_weight=0.2</code>。</li></ul>
-<hr />
-<h3 id="家族-f-经典控制与机器人强化学习rltrainerscontrol-3-个训练器">家族 F — 经典控制与机器人强化学习（<code>rl::trainers::control</code> — 3 个训练器）<a class="anchor" href="#家族-f-经典控制与机器人强化学习rltrainerscontrol-3-个训练器" aria-label="Link to section">#</a></h3>
-<h4 id="17-envppotrainer-向量化在线策略控制-ppo">17. <code>EnvPpoTrainer</code> — 向量化在线策略控制 PPO<a class="anchor" href="#17-envppotrainer-向量化在线策略控制-ppo" aria-label="Link to section">#</a></h4>
-<p>驱动 <code>SyncVecEnv</code> 在 <code>num_envs</code> 个并行实例上步进 <code>rollout_steps</code> 步（回合结束自动重置），计算 GAE(<span class="math">$\gamma, \lambda$</span>)，并通过 <code>ControlActorCritic</code> 执行 <code>ppo_epochs</code> 轮裁剪策略 + 价值 + 熵正则更新。</p>
-<ul><li><strong>默认值（<code>EnvPpoConfig</code>）</strong>：<code>rollout_steps=32</code>、<code>ppo_epochs=4</code>、<code>gamma=0.99</code>、<code>gae_lambda=0.95</code>、<code>clip_range=0.2</code>、<code>vf_coef=0.5</code>、<code>entropy_coef=0.01</code>。</li></ul>
-<h4 id="18-sactrainer-软演员-评论家连续控制">18. <code>SacTrainer</code> — 软演员-评论家（连续控制）<a class="anchor" href="#18-sactrainer-软演员-评论家连续控制" aria-label="Link to section">#</a></h4>
-<p>离线策略最大熵强化学习，采用双 Q 评论家（<span class="math">$y = r + \gamma(1-d)(\min(Q&#x27;_1, Q&#x27;_2) - \alpha \log\pi(a&#x27;|s&#x27;))$</span>）、Polyak 软目标更新（<span class="math">$\theta&#x27; \leftarrow \tau\theta + (1-\tau)\theta&#x27;$</span>）、均匀或优先级经验回放（<code>ReplayBuffer</code>），以及最小化 <span class="math">$J(\alpha) = \mathbb{E}[-\alpha(\log\pi(a|s) + \mathcal{H}_{\text{target}})]$</span> 的自动熵温度调节。</p>
-<ul><li><strong>默认值（<code>SacConfig</code>）</strong>：<code>gamma=0.99</code>、<code>tau=0.005</code>、<code>batch_size=32</code>、<code>learning_starts=32</code>、<code>initial_alpha=0.2</code>、<code>auto_alpha=true</code>、<code>target_entropy=-1.0</code>（经验法则：<span class="math">$-\dim(\mathcal{A})$</span>）、<code>alpha_lr=3e-4</code>。</li></ul>
-<h4 id="19-dqntrainer-double-dqn离散控制">19. <code>DqnTrainer</code> — Double-DQN（离散控制）<a class="anchor" href="#19-dqntrainer-double-dqn离散控制" aria-label="Link to section">#</a></h4>
-<p>将动作选择（<span class="math">$a^<em> = \arg\max_a Q_\theta(s&#x27;, a)$</span>）与价值评估（<span class="math">$Q_{\theta&#x27;}(s&#x27;, a^</em>)$</span>）解耦以消除 Q 值高估，采用 Huber 损失（<code>double_dqn_huber_loss</code>）、线性 <span class="math">$\epsilon$</span>-贪婪退火以及周期性或 Polyak 目标网络同步。</p>
-<ul><li><strong>默认值（<code>DqnConfig</code>）</strong>：<code>gamma=0.99</code>、<code>batch_size=32</code>、<code>learning_starts=32</code>、<code>target_update_every=10</code>、<code>target_tau=1.0</code>、<code>huber_delta=1.0</code>、<code>eps_start=1.0</code>、<code>eps_end=0.05</code>、<code>eps_decay_steps=500</code>。</li></ul>
-<hr />
-<h3 id="家族-g-基于模型的世界模型强化学习rltrainersworld-1-个训练器">家族 G — 基于模型的世界模型强化学习（<code>rl::trainers::world</code> — 1 个训练器）<a class="anchor" href="#家族-g-基于模型的世界模型强化学习rltrainersworld-1-个训练器" aria-label="Link to section">#</a></h3>
-<h4 id="20-dreamertrainer-dreamerv3-dyna-潜空间想象">20. <code>DreamerTrainer</code> — DreamerV3 / Dyna 潜空间想象<a class="anchor" href="#20-dreamertrainer-dreamerv3-dyna-潜空间想象" aria-label="Link to section">#</a></h4>
-<p>从真实 <code>Env</code> 转移中学习紧凑的潜空间动力学世界模型（RSSM，包含带 free-bits 的 <code>world_dynamics_kl_loss</code> <span class="math">$\max(b_{\text{free}}, D_{\text{KL}}(q \,\|\, p))$</span> 以及重建、奖励与继续标志预测头），随后<strong>完全在长度为 <code>imagination_horizon</code> 的想象潜空间轨迹中</strong>利用 <code>dreamer_lambda_returns</code> 训练 Actor-Critic：</p>
-<div class="math-block">$$R_t^\lambda = r_t + \gamma c_t \Big((1-\lambda) V_{t+1} + \lambda R_{t+1}^\lambda\Big)$$</div>
-<p>搭配 SynOP 内置的尺度不变 <code>symlog(x) = \mathrm{sign}(x)\ln(|x| + 1)</code> 与 <code>symexp(x) = \mathrm{sign}(x)(\exp(|x|) - 1)</code> two-hot 价值头，同一组超参数预设即可覆盖从 <span class="math">$10^{-3}$</span> 到 <span class="math">$10^{6}$</span> 的奖励量级。</p>
-<ul><li><strong>默认值（<code>DreamerConfig</code>）</strong>：<code>world_model_lr=3e-4</code>、<code>batch_size=16</code>、<code>learning_starts=16</code>、<code>imagination_horizon=8</code>、<code>gamma=0.99</code>、<code>lambda=0.95</code>。</li></ul>
-<hr />
-<h2 id="3-选型决策矩阵应该选用哪个训练器">3. 选型决策矩阵：应该选用哪个训练器？<a class="anchor" href="#3-选型决策矩阵应该选用哪个训练器" aria-label="Link to section">#</a></h2>
-<div class="table-wrap"><table><thead><tr><th>场景 / 模态</th><th>推荐训练器</th><th>首选理由与优先调优旋钮</th></tr></thead><tbody><tr><td>带可验证通过/失败奖励的 LLM 数学 / 代码 / 工具调用</td><td><code>GrpoTrainer</code>（<code>DrGrpo</code> + Clip-Higher）</td><td>无评论家、显存高效；设置 <code>group_size=8..16</code>、<code>clip_high=0.28</code>、<code>kl_beta=0.0..0.01</code></td></tr><tr><td>带神经奖励模型与稠密信用分配的 LLM RLHF</td><td><code>PpoTrainer</code></td><td>价值头 + GAE 显著降低连续 RM 分数的方差；<code>gamma=1.0</code>、<code>kl_coef=0.05</code></td></tr><tr><td>离线人工偏好样本对（高显存 vs 低显存）</td><td><code>DpoTrainer</code>（<code>IPO</code> / <code>SimPO</code>）</td><td><code>IPO</code> 抵抗噪声标签过拟合；<code>SimPO</code>（<code>length_normalize=true</code>）无需参考模型</td></tr><tr><td>生产日志中的非成对点赞 / 点踩反馈</td><td><code>DpoTrainer</code>（<code>Kto</code>、<code>step_kto</code>）</td><td>无需为同一提示词成对构造 <code>(chosen, rejected)</code> 回答</td></tr><tr><td>将 70B 推理教师蒸馏至 7B 学生模型</td><td><code>OpdTrainer</code>（<code>ReverseKl</code> 或 <code>JSD</code>）</td><td>学生在线策略采样消除曝光偏差；设置 <code>rl_weight &gt; 0</code> 即可实现混合 OPD+RLVR</td></tr><tr><td>将 50 步 DiT / 流匹配模型压缩为 1–4 步</td><td><code>DmdTrainer</code> 或 <code>ScmTrainer</code></td><td><code>DmdTrainer</code>（DMD2）在 1–4 步保真度最高；<code>ScmTrainer</code> 无需伪分数评论家</td></tr><tr><td>使用不可微奖励对齐图像/视频流匹配模型</td><td><code>FlowGrpoTrainer</code> / <code>VideoGrpoTrainer</code></td><td>组相对 SDE 对数概率 RL；若关注闪烁/时间平滑度则选 <code>VideoGrpoTrainer</code></td></tr><tr><td>使用可微美学/物理奖励对齐扩散模型</td><td><code>ReflTrainer</code></td><td>直接反向传播 <span class="math">$\nabla_x R(x)$</span>，收敛比策略梯度快 5–10×（<code>trunc_backprop_steps=1..4</code>）</td></tr><tr><td>无漂移的流式实时因果视频生成</td><td><code>SelfForcingVideoTrainer</code></td><td>学生基于自身 KV 缓存块训练；长视频可配置 <code>grad_horizon_chunks</code></td></tr><tr><td>带 WER/说话人奖励或文本 LLM 蒸馏的语音 Codec-LM</td><td><code>AudioLmGrpoTrainer</code> / <code>AudioLmOpdTrainer</code></td><td>通过 <code>codebook_weights</code> 与 <code>TextTeacherToAudioStudent</code> 保持 RVQ 声学保真度</td></tr><tr><td>高速并行物理仿真（Gymnasium、IsaacLab、Unity、UE5）</td><td><code>EnvPpoTrainer</code>（在线）/ <code>SacTrainer</code>（高样本效率）</td><td><code>EnvPpoTrainer</code> 可扩展至 1000+ 并行环境；<code>SacTrainer</code> 适合昂贵的连续机器人控制</td></tr><tr><td>追求极致样本效率的真机或慢速仿真机器人</td><td><code>DreamerTrainer</code></td><td>学习潜空间世界模型并在想象中训练 Actor-Critic（<code>imagination_horizon=8..15</code>）</td></tr></tbody></table></div>
-<hr />
-<h2 id="4-实时多语言回调桥接架构全部-6-种语言">4. 实时多语言回调桥接架构（全部 6 种语言）<a class="anchor" href="#4-实时多语言回调桥接架构全部-6-种语言" aria-label="Link to section">#</a></h2>
-<p>全部 20 个训练器均由宿主语言编写的回调驱动，执行<strong>真实的 Rust 训练步</strong>。每种语言的桥接都严格保障内存安全、生命周期固定与跨边界异常翻译：</p>
-<ol><li><strong>Rust（原生）</strong>：零开销 <code>Arc&lt;dyn Trait&gt;</code>（<code>Send + Sync</code>）。所有 trait 直接位于 <code>synop-framework::rl::spi</code>。</li><li><strong>Python（<code>PyO3</code> — <code>src/python/rl_trainers.rs</code>）</strong>：将宿主可调用对象以 <code>Py&lt;PyAny&gt;</code> 存入 Rust SPI 适配器。每次回调均通过 <code>Python::with_gil</code> 获取 GIL，调用 Python 方法/lambda、校验输出形状，并将任意 <code>PyErr</code>（<code>ValueError</code>、<code>TypeError</code>、<code>RuntimeError</code>）转换为 <code>FrameworkError::ExternalServiceError</code>，返回 Python 时再还原为原始异常类型。</li><li><strong>TypeScript（Node-API v9 — <code>crates/synop-node/src/rl_trainers.rs</code>）</strong>：将 <code>JsFunction</code> 句柄封装在由 <code>napi_create_reference</code> 支撑的 <code>JsCallback</code> 中，并记录 <code>owner_thread: ThreadId</code>。每次训练器 <code>step()</code> 进入 RAII <code>EnvScope</code> 将活跃 <code>napi_env</code> 绑定到线程局部存储，干净暂存 JS 异常，并支持通过 <code>using trainer = new GrpoTrainer(...)</code>（<code>Symbol.dispose</code>）实现确定性资源释放。</li><li><strong>C99 / C++20 / UE5（<code>crates/synop-ffi/src/rl_trainers.rs</code>、<code>cpp/include/synop/rl_trainers.hpp</code>）</strong>：暴露强类型 <code>extern &quot;C&quot;</code> 函数指针，配对 <code>void* user_data</code> 与可选 <code>SynopRlDropFn</code> 析构器。每个 FFI 入口均由 <code>PanicFirewall</code> 包裹（零跨 C ABI 栈展开），C++20 头文件返回 <code>synop::Expected&lt;T&gt;</code>，确保开启 <code>-fno-exceptions</code> 编译的引擎（如 Unreal Engine 5）无需 C++ 异常即可处理错误。</li><li><strong>C# / Unity IL2CPP（<code>csharp/src/SynOP/Rl/Rl.cs</code>、<code>RlTrainers.cs</code>）</strong>：由于 IL2CPP AOT 禁止对实例闭包进行运行时 JIT 委托封送，SynOP 分配 <code>GCHandle.Alloc(bundle)</code> 作为 <code>IntPtr userData</code> 传入，并通过带有 <code>[UnmanagedFunctionPointer(CallingConvention.Cdecl)]</code> 和 <code>[AOT.MonoPInvokeCallback(typeof(...))]</code> 标注的 <code>static</code> 方法分发每个原生回调，最后在原生 <code>Drop</code> 跳板中确定性释放 <code>GCHandle</code>。</li><li><strong>Java 23 Panama FFM 与 Android JNI（<code>jvm/synop-java</code>、<code>jvm/synop-jni/native/synop_jni.c</code>）</strong>：</li><li><strong>桌面/服务端 Java 23</strong>：在训练器独占的 <code>Arena.ofShared()</code> 中通过 <code>Linker.nativeLinker().upcallStub(...)</code> 分配原生上调函数指针，并在 <code>AutoCloseable.close()</code> 中等待 <code>synop_rl_*_trainer_free</code> 完成后再关闭该 arena。</li><li><strong>Android JNI（<code>SyncVecEnv</code>）</strong>：缓存 <code>JavaVM*</code>，通过 <code>(*env)-&gt;NewGlobalRef(env, callback)</code> 固定 Kotlin/Java <code>SynopEnvCallback</code> 对象，在每次 <code>onReset</code>/<code>onStep</code> 上调后调用 <code>(*env)-&gt;ExceptionCheck(env)</code>，并在 <code>rlSyncVecEnvFree</code> 时执行 <code>DeleteGlobalRef</code>。</li></ol>
-<h3 id="多语言回调实战示例">多语言回调实战示例<a class="anchor" href="#多语言回调实战示例" aria-label="Link to section">#</a></h3>
-<h4 id="pythonsynoprlgrpotrainer">Python（<code>synop.rl.GrpoTrainer</code>）<a class="anchor" href="#pythonsynoprlgrpotrainer" aria-label="Link to section">#</a></h4>
-<div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop import rl
-
-class MyPolicy:
-    def __init__(self) -&gt; None:
-        self.bias, self.gen = -0.3, 0
-    def compute_log_probs(self, samples):
-        return [[self.bias - 0.05 * ((t % 5) + 1) for t in s[&quot;response_ids&quot;]] for s in samples]
-    def apply_step(self, samples, grad_signals, learning_rate, max_grad_norm=None):
-        flat = [g for row in grad_signals for g in row]
-        gn = sum(g * g for g in flat) ** 0.5
-        self.bias -= learning_rate * (sum(flat) / max(len(flat), 1))
-        self.gen += 1
-        return gn
-    def weight_generation(self) -&gt; int: return self.gen
-    def snapshot_params(self): return {&quot;bias&quot;: [self.bias]}
-
-policy = MyPolicy()
-trainer = rl.GrpoTrainer(
-    policy, rollout_backend,
-    reward_fn=lambda samples: [1.0 if sum(s[&quot;response_ids&quot;]) % 2 == 0 else 0.0 for s in samples],
-    use_cached_ref=True, group_size=4, clip_low=0.2, clip_high=0.28, kl_beta=0.01,
-    advantage_kind=&quot;dr_grpo&quot;, learning_rate=1e-4,
-)
-summary = trainer.step([{&quot;prompt_id&quot;: 1, &quot;token_ids&quot;: [1, 2, 3]}])
-print(summary[&quot;step&quot;], summary[&quot;metrics&quot;][&quot;grpo/reward_mean&quot;])</code></pre></div>
-<h4 id="typescriptnode-api-v9-using-显式资源管理">TypeScript（Node-API v9 + <code>using</code> 显式资源管理）<a class="anchor" href="#typescriptnode-api-v9-using-显式资源管理" aria-label="Link to section">#</a></h4>
-<div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-ts">import { GrpoTrainer } from &quot;@synop/core&quot;;
-
-let theta = -0.8;
-using trainer = new GrpoTrainer(
-  {
-    generate: (prompt, idx) =&gt; ({
-      promptIds: prompt.tokenIds ?? [1, 2],
-      responseIds: [10 + idx, 11 + idx, 12 + idx],
-      oldLogProbs: [theta, theta - 0.02, theta - 0.04],
-      refLogProbs: [-0.9, -0.85, -0.8],
-    }),
-    score: (sample) =&gt; (sample.responseIds[0] ?? 10) * 0.25,
-    computeLogProbs: (sample) =&gt; sample.responseIds.map((_, i) =&gt; theta - 0.02 * i),
-    applyStep: (_samples, grads, lr) =&gt; {
-      const gn = Math.hypot(...grads.flatMap((g) =&gt; Array.from(g)));
-      theta -= lr * gn * 0.1;
-      return gn;
-    },
-  },
-  { groupSize: 4, ppoEpochs: 2, klBeta: 0.04, klKind: &quot;k3&quot;, useCachedRef: true },
-);
-const s1 = trainer.step([{ promptId: 1, tokenIds: [1, 2, 3] }]);</code></pre></div>
-<h4 id="c20-fno-exceptions-void-user-data-跳板">C++20（<code>-fno-exceptions</code> + <code>void* user_data</code> 跳板）<a class="anchor" href="#c20-fno-exceptions-void-user-data-跳板" aria-label="Link to section">#</a></h4>
-<div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-cpp">#include &quot;synop/rl_trainers.hpp&quot;
-
-auto cfg = synop::rl::default_env_ppo_config();
-cfg.num_envs = 4; cfg.obs_dim = 8; cfg.action_dim = 2; cfg.rollout_steps = 32;
-// EnvPpoTrainer binds C++ lambdas via static noexcept trampolines + void* user_data,
-// returning synop::Expected&lt;EnvPpoTrainer&gt; with zero C++ exceptions across the C99 ABI.</code></pre></div>
-<h4 id="c-unity-il2cppmonopinvokecallback-gchandle">C# / Unity IL2CPP（<code>[MonoPInvokeCallback]</code> + <code>GCHandle</code>）<a class="anchor" href="#c-unity-il2cppmonopinvokecallback-gchandle" aria-label="Link to section">#</a></h4>
-<div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-csharp">// Inside SynOP.Rl: managed callbacks are pinned via GCHandle and dispatched through AOT-safe static stubs.
-[AOT.MonoPInvokeCallback(typeof(SynopRlRewardSampleFn))]
-private static SynopStatus RewardTrampoline(
-    ref SynopRlSampleViewNative sample, IntPtr userData, out float outScore)
-{
-    var cb = (Func&lt;RlSampleView, float&gt;)GCHandle.FromIntPtr(userData).Target!;
-    outScore = cb(RlSampleView.FromNative(ref sample));
-    return SynopStatus.Ok;
-}</code></pre></div>
-<h4 id="java-23-panama-ffmarenaofshared-linkerupcallstub与-android-jnisyncvecenv">Java 23 Panama FFM（<code>Arena.ofShared</code> + <code>Linker.upcallStub</code>）与 Android JNI（<code>SyncVecEnv</code>）<a class="anchor" href="#java-23-panama-ffmarenaofshared-linkerupcallstub与-android-jnisyncvecenv" aria-label="Link to section">#</a></h4>
-<div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-java">// Java 23 Panama FFM: GrpoTrainer pins all Linker.upcallStub pointers in an Arena.ofShared()
-// freed deterministically after synop_rl_grpo_trainer_free inside try-with-resources.
-try (GrpoTrainer trainer = GrpoTrainer.create(
-        cfg, policyLogProbsFn, policyApplyStepFn, rolloutFn, rewardFn, refLogProbsFn, null).unwrap()) {
-    RlStepSummary s = trainer.step(List.of(new RolloutPrompt(1L, new int[]{1, 2, 3}))).unwrap();
-}
-
-// Android JNI: JavaVM caches a NewGlobalRef(callback) for zero-overhead vectorized stepping.
-long[] outHandle = new long[1];
-int st = SynopJniBridge.rlSyncVecEnvCreate(numEnvs, obsDim, actionDim, envCallback, outHandle);</code></pre></div>
-<hr />
-<h2 id="5-强化学习数值稳定性与调试手册">5. 强化学习数值稳定性与调试手册<a class="anchor" href="#5-强化学习数值稳定性与调试手册" aria-label="Link to section">#</a></h2>
-<p>强化学习比监督学习更容易静默崩坏：单个正对数概率、未裁剪的重要性比率或零方差 GRPO 组，往往会在损失变成 <code>NaN</code> 之前就毁掉一场耗时 10,000 GPU 小时的训练。SynOP 为此强制部署了<strong>三层防线</strong>：</p>
-<ol><li><strong>领域类型输入与 <code>NumericFirewall</code></strong>：</li><li>在边界处用 <code>LogProbF32::try_new(v)</code>（<code>v &lt;= 0.0 &amp;&amp; v.is_finite()</code>）校验策略对数概率。一旦出现正对数概率，就立刻暴露出损坏的 log-softmax 或精度溢出。</li><li>每个损失内核都对输入、输出与 <code>MetricMap</code> 标量执行 <code>ensure_finite_f32</code>/<code>ensure_finite_f64</code>，并在求指数前将重要性采样对数比率钳位至 <code>[-20.0, 20.0]</code>。</li><li><strong>零额外遍历的 <code>VerifiedGrads</code> 仿射令牌</strong>：</li><li>在执行优化器步前调用 <code>VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, max_norm)</code>（在单次融合遍历中完成 <code>NaN</code>/<code>Inf</code> 检查 + 全局 <span class="math">$L_2$</span> 范数计算 + 梯度裁剪）。只有有效的 <code>VerifiedGrads</code> 凭证才能传入 <code>Optimizer::step_verified</code>，在编译期彻底杜绝未校验的参数毒化。</li><li><strong>实时 <code>DiagnosticsCallback</code></strong>：</li><li>将 <code>DiagnosticsCallback::new(DiagnosticsCallbackConfig { every_n_steps: 1, spike_z_threshold: 4.5, stop_on_critical: true, ..Default::default() })</code> 挂载到任意 Layer 6 训练器上。它在 <code>loss</code> 与 <code>grad_norm</code> 上维护四阶 <code>OnlineWelfordState</code>，瞬时捕获非有限指标，并可在损毁最新检查点前主动终止训练（<code>CallbackAction::StopTraining</code>）。</li></ol>
-<h4 id="组合三层安全网rust-完整示例">组合三层安全网（Rust 完整示例）<a class="anchor" href="#组合三层安全网rust-完整示例" aria-label="Link to section">#</a></h4>
-<div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use std::sync::Arc;
+<p>其中 <span class="math">$\rho_t = \exp(\mathrm{clamp}(\log\pi_\theta(a_t) - \log\pi_{\text{old}}(a_t), -20, 20))$</span>，非负 Schulman <code>KlEstimator::K3</code> 为 <span class="math">$e^{\log\pi_{\text{ref}} - \log\pi_\theta} - (\log\pi_{\text{ref}} - \log\pi_\theta) - 1$</span>。</p>
+<ul><li><strong><code>StandardGrpo</code>（默认）</strong>：<span class="math">$A_i = \frac{r_i - \mu_g}{\sigma_g + \epsilon}$</span>（<span class="math">$\epsilon = 10^{-6}$</span>），按提示尺度不变。</li><li><strong><code>DrGrpo</code></strong>（<code>GrpoGroupNormalizer::dr_grpo()</code>）：<span class="math">$A_i = r_i - \mu_g$</span>，消除 <span class="math">$1/\sigma_g$</span> 离群放权与长度偏差。</li><li><strong><code>Rloo</code></strong>（<code>RlooEstimator</code>）：<span class="math">$A_i = r_i - \frac{1}{K - 1}\sum_{j \neq i} r_j = \frac{K}{K - 1}(r_i - \mu_g)$</span>，无偏留一基线。</li></ul>
+<h3 id="dpo-与无参考模型-simpo">DPO 与无参考模型 SimPO<a class="anchor" href="#dpo-与无参考模型-simpo" aria-label="Link to section">#</a></h3>
+<div class="math-block">$$\mathcal{L}_{\text{DPO}}(\theta) = -\log\sigma\!\big(\beta(\Delta_\theta - \Delta_{\text{ref}})\big), \qquad \Delta = \log\pi(y^+) - \log\pi(y^-)$$</div>
+<div class="math-block">$$\mathcal{L}_{\text{SimPO}}(\theta) = -\log\sigma\!\left(\beta\!\left(\frac{1}{|y^+|}\log\pi_\theta(y^+) - \frac{1}{|y^-|}\log\pi_\theta(y^-)\right) - \gamma\right)$$</div>
+<h3 id="同策略蒸馏opdtrainer-混合-opdrlvr">同策略蒸馏（<code>OpdTrainer</code> / 混合 OPD+RLVR）<a class="anchor" href="#同策略蒸馏opdtrainer-混合-opdrlvr" aria-label="Link to section">#</a></h3>
+<p><code>OpdTrainer</code> 由学生模型生成轨迹，仅向冻结 <code>TeacherPolicy</code> 查询采样 token 的标量对数概率 <span class="math">$\ell_t$</span>（跨 RPC 零全词表 logits 传输）。默认 <code>ReverseKl</code> 采用 K3 估计 <span class="math">$e^{\ell_t - \ell_s} - (\ell_t - \ell_s) - 1$</span>；挂载 <code>with_reward_fn</code> 且 <code>rl_weight &gt; 0.0</code> 时，在裁剪 PPO 代理目标内构造混合逐 token 优势：</p>
+<div class="math-block">$$A_t = w_{\text{rl}} A_{\text{RL}} + w_{\text{opd}}(\ell_t - \ell_s)$$</div>
+<h2 id="4-可运行示例全部-6-种语言">4. 可运行示例（全部 6 种语言）<a class="anchor" href="#4-可运行示例全部-6-种语言" aria-label="Link to section">#</a></h2>
+<p>每种绑定均执行相同的 Rust 训练步，同时强制宿主侧内存安全与错误转换（<code>PyO3</code> GIL + <code>PyErr</code>、Node-API v9 <code>EnvScope</code> + <code>using</code>、C99 <code>PanicFirewall</code> + C++20 <code>Expected&lt;T&gt;</code>、Unity IL2CPP <code>GCHandle</code> + <code>[AOT.MonoPInvokeCallback]</code>、Java 23 <code>Arena.ofShared()</code> + <code>Linker.upcallStub</code>，以及 Android JNI <code>NewGlobalRef</code>）。</p>
+<div class="tabs-container" data-tab-group="lang"><div class="tabs-bar"><button class="tab-btn active" data-tab="rs" type="button">Rust</button><button class="tab-btn" data-tab="py" type="button">Python</button><button class="tab-btn" data-tab="ts" type="button">TypeScript</button><button class="tab-btn" data-tab="cpp" type="button">C++20</button><button class="tab-btn" data-tab="cs" type="button">C# / Unity</button><button class="tab-btn" data-tab="java" type="button">Java 23 / Android</button></div><div class="tab-panel active" data-panel="rs"><div class="code-block"><div class="code-bar"><span class="code-lang">rust</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-rust">use std::sync::Arc;
 use synop_autograd::{Optimizer, VerifiedGrads};
 use synop_dtype::{LogProbF32, PositiveF32};
 use synop_framework::{
@@ -340,11 +335,11 @@ use synop_framework::{
     rl::{CompositeReward, GrpoAdvantageKind, GrpoConfig, GrpoTrainer, KlEstimator},
 };
 
-// 1. Guard policy log-probs at the model boundary (rejects positive or NaN/Inf log-probs).
+// 1. Validate policy log-probs at the boundary (rejects &gt; 0.0 or NaN/Inf).
 let lp = LogProbF32::try_new(-0.42)?;
 let _raw: f32 = lp.get();
 
-// 2. Inside your PolicyBackend::apply_step, issue a compile-time VerifiedGrads witness:
+// 2. Inside PolicyBackend::apply_step, issue a compile-time VerifiedGrads witness:
 let max_norm = PositiveF32::try_new(1.0)?;
 let verified = VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, max_norm)?;
 optimizer.step_verified(&amp;mut params, verified)?;
@@ -379,15 +374,98 @@ let mut trainer = GrpoTrainer::new(
 .with_weight_sync(weight_sync_port)
 .with_callback(diag_cb.clone());
 
-// Export live HTML / JSON telemetry after any step:
 if let Some(html) = diag_cb.export_latest_html() {
     std::fs::write(&quot;grpo_diagnostics.html&quot;, html)?;
-}</code></pre></div>
-<h3 id="常见强化学习失效模式与即时修复方案">常见强化学习失效模式与即时修复方案<a class="anchor" href="#常见强化学习失效模式与即时修复方案" aria-label="Link to section">#</a></h3>
-<div class="table-wrap"><table><thead><tr><th>失效模式</th><th>典型指标征兆</th><th>根本原因</th><th>SynOP 中的具体修复方式</th></tr></thead><tbody><tr><td><strong>奖励黑客（Reward Hacking）</strong></td><td><code>reward_mean</code> 飙升但评测准确率崩塌；<code>approx_kl &gt; 0.2</code></td><td>策略钻了代理奖励的漏洞，或大幅偏离基础模型</td><td>结合 <code>KlEstimator::K3</code> 提高 <code>kl_beta</code>（<code>0.02 -&gt; 0.08</code>）；通过 <code>CompositeReward</code> 融合可验证规则与 RM；人工抽检样本</td></tr><tr><td><strong>KL 爆炸</strong></td><td><code>kl_loss</code> 呈指数级飙升；<code>clip_fraction &gt; 0.3</code>；<code>grad_norm</code> Welford z-score <code>&gt; 4.5</code></td><td>学习率过高、采样陈旧（<code>weight_sync_every</code> 过大）或离策略 <code>ppo_epochs</code> 过多</td><td>将学习率降低 3×，将 <code>ppo_epochs</code> 降至 <code>1</code>，每步同步权重（<code>weight_sync_every=1</code>），开启 <code>stop_on_critical=true</code></td></tr><tr><td><strong>零方差 GRPO 组</strong></td><td><code>grpo/loss ≈ 0</code>，<code>grad_norm ≈ 0</code>，<code>reward_mean</code> 卡死在 <code>0.0</code> 或 <code>1.0</code></td><td>同一提示词组内全部 <span class="math">$K$</span> 条采样得分完全相同，导致每个 token 的 <span class="math">$A_i = 0$</span></td><td>增大 <code>group_size</code>（<code>4 -&gt; 16</code>），提高采样温度（<code>0.7 -&gt; 1.0</code>），实现 DAPO 动态采样重采退化组</td></tr><tr><td><strong>熵坍缩（Entropy Collapse）</strong></td><td><code>entropy_bonus</code> 趋近于 <code>0</code>；生成内容退化为重复模板</td><td><code>clip_high</code> 压制了低概率探索 token，或 <code>entropy_coef = 0</code> 且 <code>ppo_epochs</code> 过激</td><td>启用 DAPO Clip-Higher（<code>clip_low=0.2, clip_high=0.28</code>），切换为 <code>DrGrpo</code>，增加 <code>entropy_coef=0.01</code>（PPO/EnvPPO）或开启 <code>auto_alpha=true</code>（SAC）</td></tr><tr><td><strong>长度 / 难度偏差</strong></td><td>错误回答无限拉长至 <code>max_tokens</code>，或回答萎缩成极短残句</td><td>标准 GRPO 的 <span class="math">$1/\sigma_g$</span> 放大了极端组权重；未归一化的 DPO 偏爱过长/过短序列</td><td>将 <code>GrpoAdvantageKind::StandardGrpo</code> 切换为 <code>DrGrpo</code>；在 <code>DpoConfig</code> / <code>AudioLmDpoConfig</code> 中开启 <code>length_normalize=true</code></td></tr><tr><td><strong>评论家 / 伪分数网络滞后</strong></td><td><code>ppo/value_loss</code> 攀升；<code>dmd/loss</code> 震荡或产出模糊伪影</td><td>价值头或 DMD2 伪分数评论家跟不上快速变化的策略/生成器</td><td>在 <code>DmdConfig</code>/<code>SelfForcingConfig</code> 中提高 <code>fake_score_steps_per_gen_step</code>（<code>2 -&gt; 4</code>）与 <code>fake_score_lr</code>；在 <code>PpoConfig</code> 中提高 <code>vf_coef</code></td></tr></tbody></table></div>
-<p>关于详细的 FFI ABI 布局、游戏引擎线程模型与移动端打包流程，请参阅 <a href="08-polyglot-interop-and-engines.html">08 — 多语言互操作与游戏/移动端引擎</a>。关于逐层雅可比谱、有限差分梯度与范数健康度深度取证，请继续阅读 <a href="06-deep-diagnostics-suite.html">06 — 深度诊断套件</a>。</p><nav class="pager"><a href="04-models-and-serving.html">&larr; 04. 模型库与高吞吐推理服务</a><a href="06-deep-diagnostics-suite.html">06. 深度诊断套件 &rarr;</a></nav>
+}</code></pre></div></div><div class="tab-panel" data-panel="py"><div class="code-block"><div class="code-bar"><span class="code-lang">python</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-python">from synop import rl
+
+class MyPolicy:
+    def __init__(self) -&gt; None:
+        self.bias, self.gen = -0.3, 0
+    def compute_log_probs(self, samples):
+        return [[self.bias - 0.05 * ((t % 5) + 1) for t in s[&quot;response_ids&quot;]] for s in samples]
+    def apply_step(self, samples, grad_signals, learning_rate, max_grad_norm=None):
+        flat = [g for row in grad_signals for g in row]
+        gn = sum(g * g for g in flat) ** 0.5
+        self.bias -= learning_rate * (sum(flat) / max(len(flat), 1))
+        self.gen += 1
+        return gn
+    def weight_generation(self) -&gt; int: return self.gen
+    def snapshot_params(self): return {&quot;bias&quot;: [self.bias]}
+
+policy = MyPolicy()
+trainer = rl.GrpoTrainer(
+    policy, rollout_backend,
+    reward_fn=lambda samples: [1.0 if sum(s[&quot;response_ids&quot;]) % 2 == 0 else 0.0 for s in samples],
+    use_cached_ref=True, group_size=4, clip_low=0.2, clip_high=0.28, kl_beta=0.01,
+    advantage_kind=&quot;dr_grpo&quot;, learning_rate=1e-4,
+)
+summary = trainer.step([{&quot;prompt_id&quot;: 1, &quot;token_ids&quot;: [1, 2, 3]}])
+print(summary[&quot;step&quot;], summary[&quot;metrics&quot;][&quot;grpo/reward_mean&quot;])</code></pre></div></div><div class="tab-panel" data-panel="ts"><div class="code-block"><div class="code-bar"><span class="code-lang">ts</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-ts">import { GrpoTrainer } from &quot;@synop/core&quot;;
+
+let theta = -0.8;
+using trainer = new GrpoTrainer(
+  {
+    generate: (prompt, idx) =&gt; ({
+      promptIds: prompt.tokenIds ?? [1, 2],
+      responseIds: [10 + idx, 11 + idx, 12 + idx],
+      oldLogProbs: [theta, theta - 0.02, theta - 0.04],
+      refLogProbs: [-0.9, -0.85, -0.8],
+    }),
+    score: (sample) =&gt; (sample.responseIds[0] ?? 10) * 0.25,
+    computeLogProbs: (sample) =&gt; sample.responseIds.map((_, i) =&gt; theta - 0.02 * i),
+    applyStep: (_samples, grads, lr) =&gt; {
+      const gn = Math.hypot(...grads.flatMap((g) =&gt; Array.from(g)));
+      theta -= lr * gn * 0.1;
+      return gn;
+    },
+  },
+  { groupSize: 4, ppoEpochs: 2, klBeta: 0.04, klKind: &quot;k3&quot;, useCachedRef: true },
+);
+const s1 = trainer.step([{ promptId: 1, tokenIds: [1, 2, 3] }]);</code></pre></div></div><div class="tab-panel" data-panel="cpp"><div class="code-block"><div class="code-bar"><span class="code-lang">cpp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-cpp">#include &quot;synop/rl_trainers.hpp&quot;
+
+auto cfg = synop::rl::default_env_ppo_config();
+cfg.num_envs = 4; cfg.obs_dim = 8; cfg.action_dim = 2; cfg.rollout_steps = 32;
+// EnvPpoTrainer binds C++ lambdas via static noexcept trampolines + void* user_data
+// and an optional SynopRlDropFn destructor, returning synop::Expected&lt;EnvPpoTrainer&gt;
+// so -fno-exceptions engines (UE5) handle errors without C++ exceptions across C99 ABI.</code></pre></div></div><div class="tab-panel" data-panel="cs"><div class="code-block"><div class="code-bar"><span class="code-lang">csharp</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-csharp">// Managed callbacks are pinned via GCHandle and dispatched through IL2CPP AOT-safe static stubs;
+// the native Drop trampoline frees the GCHandle deterministically on disposal.
+[AOT.MonoPInvokeCallback(typeof(SynopRlRewardSampleFn))]
+private static SynopStatus RewardTrampoline(
+    ref SynopRlSampleViewNative sample, IntPtr userData, out float outScore)
+{
+    var cb = (Func&lt;RlSampleView, float&gt;)GCHandle.FromIntPtr(userData).Target!;
+    outScore = cb(RlSampleView.FromNative(ref sample));
+    return SynopStatus.Ok;
+}</code></pre></div></div><div class="tab-panel" data-panel="java"><div class="code-block"><div class="code-bar"><span class="code-lang">java</span><button class="copy-btn" type="button" data-copy>复制</button></div><pre><code class="language-java">// Java 23 Panama FFM: pins Linker.upcallStub pointers in Arena.ofShared(),
+// closed only after synop_rl_grpo_trainer_free finishes in try-with-resources.
+try (GrpoTrainer trainer = GrpoTrainer.create(
+        cfg, policyLogProbsFn, policyApplyStepFn, rolloutFn, rewardFn, refLogProbsFn, null).unwrap()) {
+    RlStepSummary s = trainer.step(List.of(new RolloutPrompt(1L, new int[]{1, 2, 3}))).unwrap();
+}
+
+// Android JNI: caches JavaVM* + NewGlobalRef(callback), checking ExceptionCheck after every upcall.
+long[] outHandle = new long[1];
+int st = SynopJniBridge.rlSyncVecEnvCreate(numEnvs, obsDim, actionDim, envCallback, outHandle);</code></pre></div></div></div>
+<h2 id="5-深度参考">5. 深度参考<a class="anchor" href="#5-深度参考" aria-label="Link to section">#</a></h2>
+<details class="ref-fold"><summary>完整 20 个实时 RL 训练器矩阵（7 大模态家族）</summary><div class="ref-fold-body"><p>每个训练器均包装 <code>TrainConfig</code>（<code>learning_rate</code>、<code>max_grad_norm</code>、<code>weight_sync_every</code>、<code>seed</code>），并向 <code>CallbackChain</code> 发送 <code>TrainEvent::StepEnd</code>。</p>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>家族</th><th>训练器</th><th>配置结构体</th><th>关键默认值与模式</th><th>指标前缀</th></tr></thead><tbody><tr><td>1</td><td>LLM / RLVR</td><td><code>GrpoTrainer</code></td><td><code>GrpoConfig</code></td><td><code>group_size=4</code>, <code>ppo_epochs=1</code>, <code>clip_low=0.2</code>, <code>clip_high=0.2</code>, <code>kl_beta=0.04</code>, <code>kl_estimator=K3</code>, <code>StandardGrpo</code>/<code>DrGrpo</code>/<code>Rloo</code></td><td><code>grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>kl</code>, <code>clip_fraction</code>)</td></tr><tr><td>2</td><td>LLM / RLVR</td><td><code>PpoTrainer</code></td><td><code>PpoConfig</code></td><td><code>GaeEstimator</code>: <code>ppo_epochs=2</code>, <code>gamma=1.0</code>, <code>gae_lambda=0.95</code>, <code>clip_range=0.2</code>, <code>vf_coef=0.5</code>, <code>entropy_coef=0.01</code>, <code>kl_coef=0.05</code></td><td><code>ppo/*</code> (<code>loss</code>, <code>policy_loss</code>, <code>value_loss</code>, <code>approx_kl</code>)</td></tr><tr><td>3</td><td>LLM / RLVR</td><td><code>DpoTrainer</code></td><td><code>DpoConfig</code></td><td><code>beta=0.1</code>, <code>length_normalize=false</code>; 6 种变体：<code>Sigmoid</code>, <code>Ipo</code>, <code>Cdpo</code>, <code>SimPo</code>, <code>Kto</code> (<code>step_kto</code>), <code>Orpo</code></td><td><code>dpo/*</code>, <code>orpo/*</code>, <code>kto/*</code> (<code>loss</code>, <code>margin</code>, <code>accuracy</code>)</td></tr><tr><td>4</td><td>LLM / RLVR</td><td><code>SftTrainer</code></td><td><code>SftConfig</code></td><td><code>completion_only=true</code>（<code>sft_masked_ce_loss</code>，<code>loss_mask=false</code> 将提示词梯度清零）</td><td><code>sft/*</code> (<code>loss</code>, <code>perplexity</code>)</td></tr><tr><td>5</td><td>LLM / RLVR</td><td><code>RewardTrainer</code></td><td><code>RewardConfig</code></td><td><code>margin=0.0</code>，Bradley-Terry <span class="math">$-\log\sigma(r(y^+) - r(y^-) - m)$</span></td><td><code>rm/*</code> (<code>loss</code>, <code>accuracy</code>, <code>margin</code>)</td></tr><tr><td>6</td><td>蒸馏</td><td><code>OpdTrainer</code></td><td><code>OpdConfig</code></td><td><code>group_size=2</code>, <code>distill_weight=1.0</code>, <code>rl_weight=0.0</code>, <code>clip_range=0.2</code>; <code>ReverseKl</code>, <code>ForwardKl</code>, <code>GeneralizedJsd{beta}</code>, <code>SkewKl{alpha}</code></td><td><code>opd/*</code> (<code>loss</code>, <code>distill_loss</code>, <code>mean_log_ratio</code>)</td></tr><tr><td>7</td><td>蒸馏</td><td><code>DmdTrainer</code></td><td><code>DmdConfig</code></td><td><code>fake_score_lr=1e-4</code>, <code>fake_score_steps_per_gen_step=2</code>, <code>normalize_dmd_grad=true</code>, <code>gan_weight=0.0</code>, <code>regression_anchor_weight=0.0</code></td><td><code>dmd/*</code> (<code>loss</code>, <code>fake_score_loss</code>, <code>gan_loss</code>)</td></tr><tr><td>8</td><td>蒸馏</td><td><code>ScmTrainer</code></td><td><code>ScmConfig</code></td><td>TrigFlow <span class="math">$x_t = \cos(\frac{\pi}{2}t)x_0 + \sin(\frac{\pi}{2}t)\epsilon$</span>，Pseudo-Huber <code>huber_c=0.05</code>，<code>tangent_warmup_steps=10</code></td><td><code>scm/*</code> (<code>loss</code>, <code>warmup_scale</code>)</td></tr><tr><td>9</td><td>扩散 / 流</td><td><code>FlowGrpoTrainer</code></td><td><code>FlowGrpoConfig</code></td><td>5D <code>[B,T,C,H,W]</code> SDE 对数概率（<code>ddpo_flow_grpo_loss</code>）：<code>group_size=4</code>, <code>clip_low=0.1</code>, <code>clip_high=0.1</code>, <code>kl_beta=0.02</code>, <code>video_early_step_boost=1.0</code></td><td><code>flow_grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>kl</code>, <code>clip_fraction</code>)</td></tr><tr><td>10</td><td>扩散 / 流</td><td><code>DiffusionDpoTrainer</code></td><td><code>DiffusionDpoConfig</code></td><td>去噪误差相对参考模型间隔；<code>beta=100.0</code>（像素/潜空间 MSE 取 <code>500..5000</code>；速度目标取 <code>1..10</code>）</td><td><code>diffusion_dpo/*</code> (<code>loss</code>, <code>margin</code>, <code>accuracy</code>)</td></tr><tr><td>11</td><td>扩散 / 流</td><td><code>ReflTrainer</code></td><td><code>ReflConfig</code></td><td>经 <code>DRaFT-K</code> 直接传播 <span class="math">$-\text{reward\_scale}\cdot\nabla_x R(x_0)$</span>：<code>reward_scale=1.0</code>, <code>anchor_weight=0.1</code>, <code>trunc_backprop_steps=1</code></td><td><code>refl/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>anchor_loss</code>)</td></tr><tr><td>12</td><td>原生视频</td><td><code>VideoGrpoTrainer</code></td><td><code>VideoGrpoConfig</code></td><td><code>group_size=4</code>, <code>clip_low=0.1</code>, <code>clip_high=0.1</code>, <code>kl_beta=0.02</code>, <code>temporal_smoothness_penalty=0.1</code>, <code>flicker_penalty=0.2</code>, <code>early_chunk_weight=1.25</code></td><td><code>video_grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>temporal_penalty</code>)</td></tr><tr><td>13</td><td>原生视频</td><td><code>SelfForcingVideoTrainer</code></td><td><code>SelfForcingConfig</code></td><td>学生 KV 缓存因果块（<code>SelfForcingVideoItem</code>）+ DMD2：<code>fake_score_lr=1e-4</code>, <code>fake_score_steps_per_gen_step=2</code>, <code>boundary_continuity_weight=0.1</code>, <code>grad_horizon_chunks=None</code></td><td><code>self_forcing/*</code> (<code>loss</code>, <code>fake_score_loss</code>, <code>continuity_loss</code>)</td></tr><tr><td>14</td><td>音频 LM</td><td><code>AudioLmGrpoTrainer</code></td><td><code>AudioLmGrpoConfig</code></td><td><code>rvq_multi_codebook_grpo_loss</code> + <code>audio_text_alignment_loss</code>：<code>text_weight=1.0</code>, <code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>, <code>alignment_penalty_weight=0.05</code>, <code>[1.0, 8.0]</code> 帧/token</td><td><code>audio_grpo/*</code> (<code>loss</code>, <code>reward_mean</code>, <code>alignment_penalty</code>)</td></tr><tr><td>15</td><td>音频 LM</td><td><code>AudioLmDpoTrainer</code></td><td><code>AudioLmDpoConfig</code></td><td><code>beta=0.1</code>, <code>loss_kind=Sigmoid</code>/<code>Ipo</code>/<code>Cdpo</code>/<code>SimPo</code>, <code>text_weight=1.0</code>, <code>codebook_weights=[1.0, 0.5, 0.25, 0.25]</code>, <code>length_normalize=true</code></td><td><code>audio_dpo/*</code> (<code>loss</code>, <code>margin</code>, <code>accuracy</code>)</td></tr><tr><td>16</td><td>音频 LM</td><td><code>AudioLmOpdTrainer</code></td><td><code>AudioLmOpdConfig</code></td><td><code>group_size=2</code>, <code>mode=SpeechToSpeech</code> 或 <code>TextTeacherToAudioStudent</code>, <code>divergence=ReverseKl</code>, <code>acoustic_anchor_weight=0.2</code></td><td><code>audio_opd/*</code> (<code>loss</code>, <code>distill_loss</code>, <code>acoustic_anchor_kl</code>)</td></tr><tr><td>17</td><td>控制 / 机器人</td><td><code>EnvPpoTrainer</code></td><td><code>EnvPpoConfig</code></td><td><code>SyncVecEnv</code> + <code>ControlActorCritic</code>：<code>rollout_steps=32</code>, <code>ppo_epochs=4</code>, <code>gamma=0.99</code>, <code>gae_lambda=0.95</code>, <code>clip_range=0.2</code>, <code>vf_coef=0.5</code>, <code>entropy_coef=0.01</code></td><td><code>env_ppo/*</code> (<code>loss</code>, <code>policy_loss</code>, <code>value_loss</code>, <code>entropy</code>)</td></tr><tr><td>18</td><td>控制 / 机器人</td><td><code>SacTrainer</code></td><td><code>SacConfig</code></td><td>双 Q + Polyak + <code>ReplayBuffer</code>：<code>gamma=0.99</code>, <code>tau=0.005</code>, <code>batch_size=32</code>, <code>learning_starts=32</code>, <code>initial_alpha=0.2</code>, <code>auto_alpha=true</code>, <code>target_entropy=-1.0</code>, <code>alpha_lr=3e-4</code></td><td><code>sac/*</code> (<code>critic_loss</code>, <code>actor_loss</code>, <code>alpha</code>, <code>alpha_loss</code>)</td></tr><tr><td>19</td><td>控制 / 机器人</td><td><code>DqnTrainer</code></td><td><code>DqnConfig</code></td><td>Double-DQN（<code>double_dqn_huber_loss</code>）：<code>gamma=0.99</code>, <code>batch_size=32</code>, <code>learning_starts=32</code>, <code>target_update_every=10</code>, <code>target_tau=1.0</code>, <code>huber_delta=1.0</code>, <code>eps=1.0-&gt;0.05</code>（500 步）</td><td><code>dqn/*</code> (<code>loss</code>, <code>epsilon</code>, <code>mean_q</code>)</td></tr><tr><td>20</td><td>世界模型</td><td><code>DreamerTrainer</code></td><td><code>DreamerConfig</code></td><td>RSSM（<code>world_dynamics_kl_loss</code> 自由比特）+ <code>dreamer_lambda_returns</code> + <code>symlog</code>/<code>symexp</code>：<code>world_model_lr=3e-4</code>, <code>batch_size=16</code>, <code>learning_starts=16</code>, <code>imagination_horizon=8</code>, <code>gamma=0.99</code>, <code>lambda=0.95</code></td><td><code>dreamer/*</code> (<code>total_loss</code>, <code>world_model_loss</code>, <code>dynamics_kl</code>, <code>actor_loss</code>, <code>critic_loss</code>)</td></tr></tbody></table></div>
+<h4 id="dpotrainer-六种偏好目标preferencealgorithm-dpolosskind"><code>DpoTrainer</code> 六种偏好目标（<code>PreferenceAlgorithm</code> / <code>DpoLossKind</code>）<a class="anchor" href="#dpotrainer-六种偏好目标preferencealgorithm-dpolosskind" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>算法</th><th>配置变体</th><th>数学目标</th><th>需要参考模型？</th></tr></thead><tbody><tr><td><strong>DPO</strong></td><td><code>Dpo(DpoLossKind::Sigmoid)</code></td><td><span class="math">$-\log\sigma(\beta(\Delta_\theta - \Delta_{\text{ref}}))$</span></td><td>是</td></tr><tr><td><strong>IPO</strong></td><td><code>Dpo(DpoLossKind::Ipo)</code></td><td><span class="math">$((\Delta_\theta - \Delta_{\text{ref}}) - \frac{1}{2\beta})^2$</span></td><td>是</td></tr><tr><td><strong>cDPO</strong></td><td><code>Dpo(DpoLossKind::Cdpo { label_smoothing })</code></td><td><span class="math">$(1-\varepsilon)(-\log\sigma(\beta h)) + \varepsilon(-\log\sigma(-\beta h))$</span></td><td>是</td></tr><tr><td><strong>SimPO</strong></td><td><code>Dpo(DpoLossKind::SimPo { gamma })</code></td><td><span class="math">$-\log\sigma(\beta(\frac{1}{\lvert y^+ \rvert}\log\pi(y^+) - \frac{1}{\lvert y^- \rvert}\log\pi(y^-)) - \gamma)$</span></td><td><strong>否</strong></td></tr><tr><td><strong>KTO</strong></td><td><code>Kto { desirable_weight, undesirable_weight }</code></td><td>基于非成对二元反馈的前景理论损失（<code>step_kto</code>）</td><td>是</td></tr><tr><td><strong>ORPO</strong></td><td><code>Orpo { lambda }</code></td><td><span class="math">$\mathcal{L}_{\text{SFT}}(y^+) - \lambda\log\sigma(\log(\text{odds}_\theta(y^+) / \text{odds}_\theta(y^-)))$</span></td><td><strong>否</strong></td></tr></tbody></table></div>
+<h4 id="特定模态核心方程">特定模态核心方程<a class="anchor" href="#特定模态核心方程" aria-label="Link to section">#</a></h4>
+<ul><li><strong>DMD / DMD2 分数匹配（<code>DmdTrainer</code>）</strong>： $<span class="math">$\nabla_\theta \mathcal{L}_{\text{DMD}} = \mathbb{E}_{z, t}\!\left[\frac{s_{\text{fake}}(x_t, t) - s_{\text{real}}(x_t, t)}{\mathrm{mean}(|x_{\text{fake}} - s_{\text{real}}|)}\, \frac{\partial x_{\text{fake}}}{\partial \theta}\right]$</span>$</li><li><strong>Diffusion-DPO（<code>DiffusionDpoTrainer</code>）</strong>： $<span class="math">$\mathcal{L} = -\log\sigma\!\big(-\beta [(\|e_\theta^+\|^2 - \|e_{\text{ref}}^+\|^2) - (\|e_\theta^-\|^2 - \|e_{\text{ref}}^-\|^2)]\big)$</span>$</li><li><strong>视频时序一致性（<code>VideoGrpoTrainer</code>）</strong>： $<span class="math">$r_{\text{eff}} = r_{\text{raw}} - w_{\text{smooth}} \frac{1}{T-1}\sum_t \|f_{t+1} - f_t\|_2^2 - w_{\text{flicker}} \frac{1}{T-2}\sum_t \|f_{t+2} - 2 f_{t+1} + f_t\|_2^2$</span>$</li><li><strong>DreamerV3 想象 <span class="math">$\lambda$</span>-回报（<code>DreamerTrainer</code>）</strong>： $<span class="math">$R_t^\lambda = r_t + \gamma c_t \Big((1-\lambda) V_{t+1} + \lambda R_{t+1}^\lambda\Big), \qquad \mathrm{symlog}(x) = \mathrm{sign}(x)\ln(|x| + 1)$</span>$</li></ul>
+<h4 id="spi-trait-契约cratessynop-frameworksrcrlspirs">SPI Trait 契约（<code>crates/synop-framework/src/rl/spi.rs</code>）<a class="anchor" href="#spi-trait-契约cratessynop-frameworksrcrlspirs" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>SPI Trait</th><th>核心方法</th><th>生产实现</th></tr></thead><tbody><tr><td><code>PolicyBackend</code></td><td><code>compute_log_probs</code>、<code>compute_values</code>、<code>apply_step</code>、<code>weight_generation</code>、<code>snapshot_params</code></td><td>SynOP 原生模型、PyTorch/FSDP 桥接、LoRA 适配器</td></tr><tr><td><code>RolloutBackend</code></td><td><code>generate(prompts, group_size) -&gt; Vec&lt;RolloutSample&gt;</code></td><td><code>synop-serve</code>、远端 vLLM/SGLang 集群、扩散/流采样器</td></tr><tr><td><code>RewardFn</code> / <code>CompositeReward</code></td><td><code>score(samples) -&gt; Vec&lt;RewardOutcome&gt;</code></td><td>数学/代码验证器、神经 RM、CLIP/PickScore、ASR WER、RPC</td></tr><tr><td><code>ReferencePolicy</code> / <code>TeacherPolicy</code></td><td>冻结 <code>ref_log_probs</code> 或 <code>teacher_log_probs</code>（<code>CachedRefPolicy</code>）</td><td>基座权重、禁用 LoRA 前向、更大教师服务</td></tr><tr><td><code>WeightSyncPort</code></td><td><code>sync_weights(generation, params) -&gt; WeightSyncReceipt</code></td><td><code>synop-serve::WeightHotSwapCoordinator</code>、NCCL 广播、HTTP/gRPC</td></tr><tr><td><code>GeneratorBackend</code> / <code>ScoreCriticBackend</code></td><td>少步潜变量生成器 + 冻结真实分数与在线伪分数 Critic</td><td>面向 DMD2、sCM、Self-Forcing 的 DiT / UNet / 因果视频 DiT</td></tr><tr><td><code>DifferentiableReward</code></td><td>潜空间/像素空间的标量奖励与 <span class="math">$\nabla_x R(x)$</span></td><td>可微美学、PickScore 或物理奖励头（<code>ReflTrainer</code>）</td></tr><tr><td><code>Env</code> / <code>VecEnv</code> / <code>SyncVecEnv</code></td><td>终止/截断时自动重置的 <code>reset</code> / <code>step</code></td><td>Gymnasium、MuJoCo、IsaacLab、Unity ML-Agents、UE5、Android JNI</td></tr><tr><td><code>ControlActorCritic</code> / <code>SacAgentBackend</code> / <code>DqnAgentBackend</code> / <code>WorldModelBackend</code></td><td>演员-评论家、双 Q、Q 网络与 RSSM 想象后端</td><td>连续/离散机器人策略与潜空间世界模型</td></tr></tbody></table></div>
+<h4 id="场景到训练器选型矩阵">场景到训练器选型矩阵<a class="anchor" href="#场景到训练器选型矩阵" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>场景 / 模态</th><th>训练器</th><th>首要调优旋钮</th></tr></thead><tbody><tr><td>带可验证奖励的 LLM 数学 / 代码 / 工具调用</td><td><code>GrpoTrainer</code>（<code>DrGrpo</code> + Clip-Higher）</td><td><code>group_size=8..16</code>、<code>clip_high=0.28</code>、<code>kl_beta=0.0..0.01</code></td></tr><tr><td>带学习型神经 RM 与稠密信用分配的 LLM RLHF</td><td><code>PpoTrainer</code></td><td><code>gamma=1.0</code>、<code>kl_coef=0.05</code>、先预热 Critic（<code>vf_coef=0.5..1.0</code>）</td></tr><tr><td>离线偏好对（含噪 vs 低显存）</td><td><code>DpoTrainer</code>（<code>IPO</code> / <code>SimPO</code>）</td><td>含噪对选 <code>IPO</code>；省参考模型选 <code>SimPO</code>（<code>length_normalize=true</code>）</td></tr><tr><td>非成对点赞 / 点踩日志</td><td><code>DpoTrainer</code>（<code>Kto</code>、<code>step_kto</code>）</td><td>调节 <code>desirable_weight</code> / <code>undesirable_weight</code></td></tr><tr><td>将 70B 教师蒸馏至 7B 学生</td><td><code>OpdTrainer</code>（<code>ReverseKl</code> / <code>GeneralizedJsd</code>）</td><td>设 <code>rl_weight &gt; 0</code> 启用混合 OPD+RLVR</td></tr><tr><td>将 50 步 DiT/Flow 压缩至 1–4 步</td><td><code>DmdTrainer</code> 或 <code>ScmTrainer</code></td><td>追求最锐利 1–4 步保真度选 <code>DmdTrainer</code>（<code>fake_score_steps_per_gen_step=3..5</code>）</td></tr><tr><td>不可微奖励的图像/视频流 RL</td><td><code>FlowGrpoTrainer</code> / <code>VideoGrpoTrainer</code></td><td><code>video_early_step_boost=1.2..1.5</code>；调优 <code>flicker_penalty</code></td></tr><tr><td>可微美学/物理奖励的扩散微调</td><td><code>ReflTrainer</code></td><td><code>trunc_backprop_steps=1..4</code>、<code>anchor_weight=0.1</code></td></tr><tr><td>无暴露偏差漂移的流式因果视频</td><td><code>SelfForcingVideoTrainer</code></td><td>为分钟级视频设置 <code>grad_horizon_chunks</code></td></tr><tr><td>语音 Codec-LM RL 或跨模态文本蒸馏</td><td><code>AudioLmGrpoTrainer</code> / <code>AudioLmOpdTrainer</code></td><td>调优 <code>codebook_weights</code> 与 <code>TextTeacherToAudioStudent</code>（<code>acoustic_anchor_weight=0.2</code>）</td></tr><tr><td>高速并行物理 vs 高成本连续机器人控制</td><td><code>EnvPpoTrainer</code> / <code>SacTrainer</code> / <code>DreamerTrainer</code></td><td>千级并行环境用 <code>EnvPpoTrainer</code>；连续控制用 <code>SacTrainer</code>（<code>target_entropy=-dim(A)</code>）；高样本效率用 <code>DreamerTrainer</code>（<code>imagination_horizon=8..15</code>）</td></tr></tbody></table></div></div></details>
+<details class="ref-fold"><summary>稳定性守卫与故障排查</summary><div class="ref-fold-body"><h4 id="三层数值防线">三层数值防线<a class="anchor" href="#三层数值防线" aria-label="Link to section">#</a></h4>
+<ol><li><strong>领域类型化输入与 <code>NumericFirewall</code></strong>：<code>LogProbF32::try_new(v)</code> 在入口拒绝正值或非有限对数概率。每个损失内核均对输入、输出与 <code>MetricMap</code> 标量执行 <code>ensure_finite_f32</code>/<code>ensure_finite_f64</code>，并将对数比率裁剪在 <code>[-20.0, 20.0]</code>。</li><li><strong>编译期 <code>VerifiedGrads</code> 见证</strong>：<code>VerifiedGrads::clip_and_verify(&amp;ctx, &amp;mut grads, max_norm)</code> 单遍完成有限性校验与全局 <span class="math">$L_2$</span> 裁剪；<code>Optimizer::step_verified</code> 拒绝任何未经校验的梯度缓冲区。</li><li><strong>实时 <code>DiagnosticsCallback</code></strong>：对 <code>loss</code> 与 <code>grad_norm</code> 维护 4 阶 <code>OnlineWelfordState</code>，立即标记非有限指标，并在 <code>stop_on_critical=true</code> 时优雅停机（<code>CallbackAction::StopTraining</code>）。</li></ol>
+<h4 id="多语言回调桥接架构">多语言回调桥接架构<a class="anchor" href="#多语言回调桥接架构" aria-label="Link to section">#</a></h4>
+<ul><li><strong>Rust</strong>：<code>synop-framework::rl::spi</code> 中零开销 <code>Arc&lt;dyn Trait&gt;</code>（<code>Send + Sync</code>）。</li><li><strong>Python（<code>src/python/rl_trainers.rs</code>）</strong>：<code>Py&lt;PyAny&gt;</code> 适配器经 <code>Python::with_gil</code> 获取 GIL、校验形状，并将 <code>PyErr</code> 经 <code>FrameworkError::ExternalServiceError</code> 透传回传。</li><li><strong>TypeScript（<code>crates/synop-node/src/rl_trainers.rs</code>）</strong>：<code>napi_create_reference</code> + <code>owner_thread: ThreadId</code> + RAII <code>EnvScope</code> + <code>Symbol.dispose</code>（<code>using</code>）。</li><li><strong>C99 / C++20（<code>crates/synop-ffi/src/rl_trainers.rs</code>、<code>cpp/include/synop/rl_trainers.hpp</code>）</strong>：<code>extern &quot;C&quot;</code> 函数指针 + <code>void* user_data</code> + <code>SynopRlDropFn</code>，由 <code>PanicFirewall</code> 包裹并返回 <code>synop::Expected&lt;T&gt;</code>。</li><li><strong>C# / Unity IL2CPP（<code>csharp/src/SynOP/Rl/RlTrainers.cs</code>）</strong>：将 <code>GCHandle.Alloc</code> 固定为 <code>IntPtr userData</code>，经 <code>static</code> <code>[AOT.MonoPInvokeCallback]</code> 桩函数分发，并在原生 <code>Drop</code> 跳板中释放。</li><li><strong>Java 23 Panama FFM 与 Android JNI（<code>jvm/synop-java</code>、<code>jvm/synop-jni/native/synop_jni.c</code>）</strong>：在 <code>Arena.ofShared()</code> 中固定 <code>Linker.upcallStub</code>（仅在释放后关闭），或使用 <code>JavaVM*</code> + <code>NewGlobalRef</code> + <code>ExceptionCheck</code> + <code>DeleteGlobalRef</code>。</li></ul>
+<h4 id="故障模式与具体修复">故障模式与具体修复<a class="anchor" href="#故障模式与具体修复" aria-label="Link to section">#</a></h4>
+<div class="table-wrap"><table><thead><tr><th>故障模式</th><th>典型指标信号</th><th>根因</th><th>SynOP 对应修复</th></tr></thead><tbody><tr><td><strong>奖励黑客（Reward Hacking）</strong></td><td><code>reward_mean</code> 飙升而评测崩塌；<code>approx_kl &gt; 0.2</code></td><td>策略钻代理奖励漏洞</td><td>使用 <code>KlEstimator::K3</code> 调高 <code>kl_beta</code>（<code>0.02 -&gt; 0.08</code>）；在 <code>CompositeReward</code> 中组合可验证规则与 RM</td></tr><tr><td><strong>KL 爆炸</strong></td><td><code>kl_loss</code> 骤升；<code>clip_fraction &gt; 0.3</code>；<code>grad_norm</code> z-score <code>&gt; 4.5</code></td><td>学习率过高、旧采样过期或 <code>ppo_epochs</code> 过多</td><td>学习率降至 1/3，设 <code>ppo_epochs=1</code>、<code>weight_sync_every=1</code>、<code>stop_on_critical=true</code></td></tr><tr><td><strong>零方差组</strong></td><td><code>grpo/loss ≈ 0</code>、<code>grad_norm ≈ 0</code>、<code>reward_mean</code> 卡死在 <code>0</code> 或 <code>1</code></td><td>同组 <span class="math">$K$</span> 条轨迹得分完全相同（<span class="math">$A_i = 0$</span>）</td><td>增大 <code>group_size</code>（<code>4 -&gt; 16</code>）、提高温度（<code>0.7 -&gt; 1.0</code>）、重采退化组（DAPO）</td></tr><tr><td><strong>熵坍塌</strong></td><td><code>entropy_bonus -&gt; 0</code>；输出陷入重复模板</td><td><code>clip_high</code> 压制低概率 token 或 <code>entropy_coef=0</code></td><td>启用 DAPO Clip-Higher（<code>clip_low=0.2</code>、<code>clip_high=0.28</code>）、切换 <code>DrGrpo</code>、开启 <code>entropy_coef=0.01</code> / <code>auto_alpha=true</code></td></tr><tr><td><strong>长度 / 难度偏差</strong></td><td>错误回答撞满 <code>max_tokens</code> 或缩水成极短残句</td><td>标准 GRPO 的 <span class="math">$1/\sigma_g$</span> 放大极端组；DPO 未做长度归一化</td><td>从 <code>StandardGrpo</code> 切换至 <code>DrGrpo</code>；在 <code>DpoConfig</code> / <code>AudioLmDpoConfig</code> 中开启 <code>length_normalize=true</code></td></tr><tr><td><strong>Critic / 伪分数滞后</strong></td><td><code>ppo/value_loss</code> 持续攀升；<code>dmd/loss</code> 震荡或画面模糊</td><td>Critic 落后于快速变化的策略/生成器</td><td>在 <code>DmdConfig</code>/<code>SelfForcingConfig</code> 中提高 <code>fake_score_steps_per_gen_step</code>（<code>2 -&gt; 4</code>）与 <code>fake_score_lr</code>；调高 <code>vf_coef</code></td></tr></tbody></table></div></div></details>
+<p>如需了解 C99 ABI 内存布局、UE5/Unity 线程模型与移动端打包，请查阅 <a href="08-polyglot-interop-and-engines.html">08 — 多语言互操作与游戏/移动端引擎</a>。如需层级 Jacobian、梯度与范数取证，请继续阅读 <a href="06-deep-diagnostics-suite.html">06 — 深度诊断套件</a>。</p><nav class="pager"><a href="04-models-and-serving.html">&larr; 04. 模型库与高吞吐推理服务</a><a href="06-deep-diagnostics-suite.html">06. 深度诊断套件 &rarr;</a></nav>
     </main>
-    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-架构总览为什么解耦的-spi-回调可以处处运行">1. 架构总览：为什么解耦的 SPI 回调可以处处运行</a><a class="lvl-2" href="#2-全景导览全部-7-大训练器家族与-20-个实时训练器">2. 全景导览：全部 7 大训练器家族与 20 个实时训练器</a><a class="lvl-3" href="#速查目录全部-20-个训练器">速查目录（全部 20 个训练器）</a><a class="lvl-3" href="#家族-a-llm-与多模态后训练-rlvrrltrainersllm-5-个训练器">家族 A — LLM 与多模态后训练 / RLVR（rl::trainers::llm — 5 个训练器）</a><a class="lvl-3" href="#家族-b-在线策略与分布匹配蒸馏rltrainersdistill-3-个训练器">家族 B — 在线策略与分布匹配蒸馏（rl::trainers::distill — 3 个训练器）</a><a class="lvl-3" href="#家族-c-图像与视频扩散-流匹配-rlrltrainersdiffusion-3-个训练器">家族 C — 图像与视频扩散 / 流匹配 RL（rl::trainers::diffusion — 3 个训练器）</a><a class="lvl-3" href="#家族-d-视频原生-rl-与自回归视频蒸馏rltrainersvideo-2-个训练器">家族 D — 视频原生 RL 与自回归视频蒸馏（rl::trainers::video — 2 个训练器）</a><a class="lvl-3" href="#家族-e-音频语言模型-语音编解码-lm-强化学习rltrainersaudio-lm-3-个训练器">家族 E — 音频语言模型 / 语音编解码 LM 强化学习（rl::trainers::audio_lm — 3 个训练器）</a><a class="lvl-3" href="#家族-f-经典控制与机器人强化学习rltrainerscontrol-3-个训练器">家族 F — 经典控制与机器人强化学习（rl::trainers::control — 3 个训练器）</a><a class="lvl-3" href="#家族-g-基于模型的世界模型强化学习rltrainersworld-1-个训练器">家族 G — 基于模型的世界模型强化学习（rl::trainers::world — 1 个训练器）</a><a class="lvl-2" href="#3-选型决策矩阵应该选用哪个训练器">3. 选型决策矩阵：应该选用哪个训练器？</a><a class="lvl-2" href="#4-实时多语言回调桥接架构全部-6-种语言">4. 实时多语言回调桥接架构（全部 6 种语言）</a><a class="lvl-3" href="#多语言回调实战示例">多语言回调实战示例</a><a class="lvl-2" href="#5-强化学习数值稳定性与调试手册">5. 强化学习数值稳定性与调试手册</a><a class="lvl-3" href="#常见强化学习失效模式与即时修复方案">常见强化学习失效模式与即时修复方案</a></aside>
+    <aside class="toc"><div class="toc-title">本页目录</div><a class="lvl-2" href="#1-统一-rl-架构">1. 统一 RL 架构</a><a class="lvl-2" href="#2-rlvr-后训练步执行顺序">2. RLVR 后训练步执行顺序</a><a class="lvl-2" href="#3-算法对比与核心目标">3. 算法对比与核心目标</a><a class="lvl-3" href="#grpo-drgrpo-rloo-裁剪代理目标">GRPO / Dr.GRPO / RLOO 裁剪代理目标</a><a class="lvl-3" href="#dpo-与无参考模型-simpo">DPO 与无参考模型 SimPO</a><a class="lvl-3" href="#同策略蒸馏opdtrainer-混合-opdrlvr">同策略蒸馏（OpdTrainer / 混合 OPD+RLVR）</a><a class="lvl-2" href="#4-可运行示例全部-6-种语言">4. 可运行示例（全部 6 种语言）</a><a class="lvl-2" href="#5-深度参考">5. 深度参考</a></aside>
   </div>
 
   <button id="back-to-top" class="back-to-top" type="button" aria-label="Back to top"><svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
